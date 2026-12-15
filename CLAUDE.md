@@ -1,9 +1,11 @@
 # To the Moon
 
-A co-op (2-4 players, listen server), physics-based Unreal Engine game about running a commercial
-business that ships cargo and passengers to outer space. Players build, load and launch rockets,
-take contracts, and grow the company. Chaos is part of the fun: cargo topples, rockets wobble,
-and friends have to coordinate to get the job done.
+A co-op (2-4 players, listen server), first-person, physics-based Unreal Engine game. The players are the
+alien crew of a shuttle for Gopher Spacelines (mascot: Gibby the gopher), a satirical, cheery 1960s space airline that cuts every corner. They take cargo
+runs, passenger runs and mixed runs to orbit, the Moon, Mars and invented worlds, where passengers visit
+attractions and must be rounded up again. Chaos is part of the fun: cargo topples, passengers wander, the
+ship wobbles, and friends have to coordinate to get the job done. Look: 1960s retro-future, low poly
+(see `Docs/Vision.md` and `Docs/ArtStyle.md`).
 
 - Project folder on Jake's PC: `C:\Users\Mulli\Projects\To_the_Moon`
 - Engine: Unreal Engine 5.8 (`C:/Program Files/Epic Games/UE_5.8`). Confirm before the project is created.
@@ -23,6 +25,7 @@ session. Pass each agent the task, the files and docs that matter, and what the 
 | `economy-designer` | The business sim: money, prices, contracts, upgrades, costs, balance. Data tables in `Data/`, sim scripts in `Tools/EconomySim/`, `Docs/Economy.md` | Gameplay C++, the editor |
 | `gameplay-coder` | Gameplay C++: player, interaction, tools, business systems, UI code, save/load, online sessions | Physics sim and physics replication (goes to `physics-netcode`), the open editor |
 | `physics-netcode` | Chaos physics, rocket flight, cargo stacking and tethering, vehicles, replicated physics, network prediction, physics performance | General gameplay, the open editor |
+| `art-director` | The look: `Docs/ArtStyle.md`, color bible, shape language, art briefs in `Docs/Art/`, style reviews of screenshots and assets | Models, imports, code, the editor |
 | `pipeline-artist` | Models, materials, icons, VFX setup, procedural content, headless imports (Blender MCP, Python, commandlets) | The open editor |
 | `editor-operator` | The ONLY agent that touches the running editor (unreal-mcp), Editor builds, packaging, PIE/Simulate and scripted tests, screenshots | Writing gameplay C++ or design docs |
 | `reviewer-qa` | Reviews finished changes for real bugs, writes playtest checklists, keeps `Docs/Mechanics.md` current | Editing code or assets |
@@ -30,11 +33,13 @@ session. Pass each agent the task, the files and docs that matter, and what the 
 ### Routing a task
 1. New feature or idea: `game-designer` writes or updates the spec in `Docs/`. If it touches money,
    prices or progression, `economy-designer` adds the numbers and a balance check.
-2. Build it: `gameplay-coder` and/or `physics-netcode` write the C++. `pipeline-artist` makes the content.
+2. Build it: `gameplay-coder` and/or `physics-netcode` write the C++. `pipeline-artist` makes the content
+   from an `art-director` brief.
    They can run in parallel when they touch different files.
 3. Wire it up and test it: `editor-operator` places actors, edits Blueprints, builds the Editor target and
    runs the test. Only one `editor-operator` at a time.
-4. Check it: `reviewer-qa` reviews the change and updates `Docs/Mechanics.md`.
+4. Check it: `reviewer-qa` reviews the change and updates `Docs/Mechanics.md`. `art-director` reviews
+   anything visual against `Docs/ArtStyle.md`.
 5. The main session reports to Jake with the evidence (screenshots, logs, numbers).
 
 Small fixes can skip steps 1 and 4. Physics or replication bugs always go to `physics-netcode`.
@@ -50,6 +55,7 @@ Small fixes can skip steps 1 and 4. Physics or replication bugs always go to `ph
 
 ## Docs
 - `Docs/Vision.md`: pillars and the one-page pitch (game-designer)
+- `Docs/ArtStyle.md`: art direction and color bible, swatch sheet in `Docs/Art/` (art-director)
 - `Docs/Mechanics.md`: living record of every built mechanic with status (reviewer-qa)
 - `Docs/Economy.md`: the business model and balance (economy-designer)
 - `Docs/Roadmap.md`: milestones and what's next (main session)

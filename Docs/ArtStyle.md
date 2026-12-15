@@ -1,0 +1,295 @@
+# Art Style and Color Bible
+
+**Status: DRAFT for Jake to react to.** Direction is set (below); every hex value is still a starting point. Read with `Docs/Vision.md` (pillar 5: stylized and readable).
+
+## The goal in one line
+
+A 1960s "world of tomorrow" built in chunky low poly, seen in first person: big readable shapes, a small fixed palette, and color that always tells the
+player what matters while everything is flying around.
+
+## Direction: Retro-Future Low Poly (decided by Jake, 15 Dec 2026)
+
+The space age as 1960s ads and world's-fair posters imagined it, built from clean low-poly shapes.
+
+**Retro-future motifs (use these):**
+- Fins, bullet noses, portholes, rounded-rectangle "TV screen" windows and monitors.
+- Chrome trim strips, big analog dials, toggle switches, chunky push buttons, ribbon-cable bundles.
+- Boomerang, starburst and atom shapes on signs, carpets, upholstery and the company logo.
+- Googie architecture at the launch base and stations: swooping roofs, tilted pylons, neon-style signs.
+- Space-age interiors: molded plastic seats, egg chairs, wood-grain veneer panels on consoles.
+
+**Avoid:** modern sci-fi (glowing holograms, sleek black glass, greebles everywhere), grime and realism,
+photo textures.
+
+**Low-poly rules:**
+- **Flat-shaded facets** on rocks, planets and terrain; **smooth-shaded large bevels** on manufactured objects
+  (ship, props, seats) so they read as molded plastic and painted metal.
+- Low-poly does not mean blocky everywhere: curves (fins, noses, portholes) get just enough segments to read as
+  round, typically 12-16 around.
+- **No outlines.** Facets and strong value contrast carry the shapes. (We can test an outline on grabbable props
+  only, if they get lost.)
+- **Gradient skies and fog** do the atmospheric work; geometry stays simple.
+- **Clean image (decided):** no grain, halftone or print overlay. The 60s feel comes from shapes, palette and
+  motifs, not filters.
+
+## Reference board (from Jake, 15 Dec 2026)
+
+These set the **vibe**, not the rendering. Jake's rule: **not realistic; everything we make is low poly.** Take the
+shapes, colors and attitude; translate the painted detail into simple facets and flat palette colors.
+
+Images live outside git (third-party art): project files `vision-and-art/reference/ref01-18.png`; on Jake's PC
+put them in `Art/Reference/` and add them to the PureRef board. Keep them out of commits.
+
+| Ref | What it is | What we take |
+| --- | --- | --- |
+| 01 | Sleek saucer-ships over a teal-to-orange horizon, silver dome with an orange stripe | Sky gradients (teal fading into a hot orange band), sweeping orange livery stripes on curved hulls |
+| 02 | Retro cars parked on a promenade in space, Earth and Moon huge in the sky | Space tourism as mundane 60s leisure: the attraction vibe, giant planets filling the sky |
+| 03 | Paperback cover: robot, reel-to-reel computers, button-grid consoles | Cockpit and console language: reel tapes, round CRT screens, grids of chunky colored buttons |
+| 04 | Fan-petal space station, red-orange suits with bubble helmets | Station silhouettes (petals, spokes, domes); orange suits against white hulls |
+| 05 | Bulbous yellow ship with a tail fin and stencilled numbers, red nebula | Chunky, friendly ship bodies; big stencil numbers and markings as livery |
+| 06 | Orange cylinder rocket with porthole lights, spiky moon peaks | Rows of round lit portholes, cream trim bands; spiky alien rock formations (flat-shaded) |
+| 07 | Real space shuttle landing | The base silhouette of our shuttle: delta wings, tail fin, landing gear, glide landing |
+| 08 | Figure in a white suit, egg-shaped bubble helmet, ear-disc radios | Helmet shape: tall egg bubble with radio discs at the ears |
+| 09 | Stylized 3D astronaut: teal suit, white helmet and chest plate, rocket pack | Closest to our 3D target: chunky shapes, chest plate, utility belt, knee pads, twin-tank pack |
+| 10 | Comic: blue suits with fishbowl helmets, magenta ground with circuit patterns | Flat bold colors, strong contrast; graphic patterns on alien terrain |
+
+### Interiors (refs 11-18)
+
+| Ref | What it is | What we take |
+| --- | --- | --- |
+| 11 | 70s jumbo-jet lounge: barrel-vault ceiling, red curved sofa, cream armchairs, glowing wall panels | The first-class lounge: curved conversation pit, ribbed vaulted ceiling, warm red carpet. A shore-leave-style "luxury" room the airline brags about |
+| 12 | Old airliner cabin, teal seats, tables, net luggage racks, round portholes | Economy cabin: teal seats in rows, fold-out tables, **net overhead racks** (great for falling luggage), round portholes with curtains |
+| 13 | 60s airline crew posing in pink and orange striped seats | Seat upholstery stripes and bold patterned fabric; matching uniforms with scarves for the airline mascot and posters |
+| 14 | Restored retro cabin: red tufted sofas, plaid swivel seats, golden archway bar | A bar or galley at the end of the aisle framed by an arch; plaid and tufted fabrics as cosmetic unlocks |
+| 15 | Private-jet lounge: tan ribbed sofas, black swivel chairs on white pods, wood panels, CRT TV | Pod-base swivel chairs, ribbed tan benches, wood-veneer bulkheads, a built-in CRT set |
+| 16 | Cockpit with two orange leather seats, big round dials, toggle switches, small screens | **Our cockpit layout:** two seats, a central stack of big dials and switches, windows above. Keep the layout and warmth; drop the cables, grime and realism |
+| 17 | Round command module: porthole ring, cream consoles, gold dome lights | Round rooms, a ring of portholes with Earth outside, cream and brass consoles, warm sunlight through windows |
+| 18 | Cargo hold with stacked cardboard boxes and a bulkhead door (watermarked stock image) | **Cargo hold layout only:** ribbed tunnel walls, floor tie-down rails and marked bays, a big bulkhead door. Ignore its dark modern sci-fi look: our hold is cream and slate with Hi-Vis tie-down points. Watermarked, so reference only, never trace |
+
+**Interiors, from the board:** cream, rounded, ribbed tunnel walls with portholes; warm carpets and bold
+upholstery (orange, teal, red); wood veneer and chrome trim; warm practical lighting (dome lights, glowing panels).
+The cabin is the promise (comfy lounge, bar, stripes); the cargo hold and the cockpit's tape-patched corners are
+the reality.
+
+**The shuttle, from the board:** a winged shuttle silhouette (07) dressed as 60s retro-future (05, 06): bulbous
+nose, rows of lit portholes, a big tail fin, cream hull, an orange livery stripe (01) and stencilled fleet numbers.
+
+**The crew suit, from the board:** one-piece jumpsuit, egg-shaped bubble helmet with ear discs (08), chest plate,
+utility belt, contrasting gloves, boots and knee pads, optional twin-tank pack (09). Company colors: Shuttle
+Orange suit, Cabin Teal trim, Hull Cream helmet and plate.
+
+## Logo (decided)
+
+Gopher Spacelines uses **both**: Gibby's face in a round badge (tail fins, seat backs, cups, app icon) and a 60s
+script wordmark "Gopher Spacelines" with a rocket swoosh underline (posters, hull side, signage). Full lockup: badge
+left, wordmark right. Shuttle Orange and Cabin Teal on Hull Cream; one-color Ink version for stencils and decals.
+
+## Cabin progression (decided)
+
+One cabin that gets nicer over time through upgrades, not separate classes. It starts as the shabby economy cabin
+(teal rows, net racks, patched panels, ref 12) and upgrades swap in pieces from the lounge references (refs 11,
+13-15): better seats and upholstery, carpet, wood-veneer bulkheads, a bar under an arch, a CRT set, a lounge
+corner. Build cabin pieces as modular swaps on fixed sockets so each upgrade is a visible change.
+
+## Brand and voice in the art
+
+The game is a satirical, cheery 1960s space airline that cuts corners, and the art sells the joke:
+- **The promise:** spotless posters, a grinning mascot, glossy brochures, "The Future Is Boarding!" slogans, all in
+  clean Shuttle Orange and Cabin Teal.
+- **The reality:** the same livery with duct tape, mismatched replacement panels, a "temporarily out of order"
+  sign on half the cabin, a safety card that shows the wrong ship.
+- Keep the contrast inside the palette: wear is a few patch decals and off-swatch replacement panels (Panel Slate
+  on a cream hull), never grime or realistic damage.
+
+## The mascot: Gibbous "Gibby" the gopher (decided)
+
+- **Gopher Spacelines'** mascot is **Gibbous, "Gibby" for short** (a gibbous moon is the nearly full one), a gopher: grinning, buck-toothed, thumbs-up, in a pilot's cap and an orange-and-teal
+  uniform. It's on every poster, safety card, cup, seat back and loading-screen ad, and it voices the chirpy
+  announcements. Pun on hand: "Go-pher the stars!"
+- Drawn as a flat 60s ad illustration on posters and signs, and as a chunky low-poly statue, bobblehead and plush
+  in the world (great physics props and cosmetic rewards).
+- The joke: it's everywhere the promise is (pristine posters) and gets battered where the reality is (a peeling
+  sticker in the hold, a dented statue at the launch base).
+- **Keep it original.** Other well-known gopher mascots exist (for example the Go programming language's). Ours
+  must not look like them: give it its own silhouette (cap, uniform, big cheek pouches, a distinct tooth shape and
+  body), and art-director checks the design against known gopher mascots before it's final.
+
+## Crew characters: simple aliens
+
+- Simple, stylized alien men and women: one body base with a few head shapes (round, bean, antenna, big-eyed),
+  and big readable faces seen through the bubble helmet.
+- **Skin tones (decided):** green, blue, purple, yellow and orange. Swatches: Alien Green `#8CCB5E`, Alien Blue
+  `#6FA8DC`, Alien Purple `#A07CC5`, Alien Yellow `#F3E37C`, Alien Orange `#F4A261`. They are softer than the
+  reserved gameplay colors on purpose; skin is never used as a signal.
+- Low poly, smooth-shaded, around 3 heads tall so hands and expressions read from across the cabin.
+- Wearing the company uniform: Shuttle Orange jumpsuit, teal trim, 60s bubble helmet for EVA. Each player gets a
+  colour stripe or helmet tint so friends are easy to tell apart.
+- Customisation (a mission reward): head shape, skin tone, antenna, hats, badges, uniform variants.
+- **Passengers are humans only (decided).** Same low-poly style and proportions, dressed as 60s travellers (suits,
+  hats, dresses, tour-group shirts) in muted versions of the palette, so the alien crew in their bright uniforms
+  always stands out.
+
+## Cockpit: simple but tactile (decided)
+
+- Two seats, one central console stack (ref 16): a throttle lever, a stick or yoke, a launch key, 6-10 big toggle
+  switches and push buttons, 4-6 analog dials. No more.
+- Every control is a real mesh that moves: levers travel, switches flip with a visible arm, buttons sink, dials'
+  needles swing. Pair each with a click or thunk sound.
+- Controls use the reserved colors only for their meaning: Hi-Vis Yellow grab handles, Hazard Red for the abort
+  button and warnings, Go Green for "ready" lamps.
+- Dials read by colour zones and needle angle; small screens are round CRTs with chunky monochrome text.
+
+## Planets and destinations
+
+- **Big and dramatic, not to scale (decided):** planets and moons fill a large part of the sky (ref 02), with
+  simple gradient shading and a soft rim glow. They are sky dressing, not playable spheres.
+- **Destinations are limited areas or levels:** a landing pad, the attraction and a small surrounding area, framed
+  by flat-shaded cliffs, domes or barriers, with the dramatic sky as the backdrop.
+
+## First person: what that changes
+
+- **The cabin is the main view.** Most screen time is the shuttle interior, so the interior gets the most art
+  attention: consoles, seats, windows, signage. Planets are seen mostly through portholes and the windscreen.
+- **Hands and tools are always on screen.** Crew gloves, held tools and carried items need the best finish in the
+  game; they sit at the bottom of every frame.
+- **Readable at arm's length.** Buttons, levers, dials and handles 1.5x real size with big, simple labels.
+  Gauges read by colour zone and needle position, not by small numbers.
+- **Other crew are seen in third person.** Crew suits need strong, distinct silhouettes and a colour per player
+  (helmet or suit stripe) so you can tell friends apart across a messy cabin.
+- **Motion comfort.** Camera shake and cabin tilt are gameplay; keep the horizon readable through windows and offer
+  a reduced-shake option.
+
+## Color bible
+
+![Color bible swatch sheet](Art/ColorBible.png)
+
+### Rules first
+
+1. **One palette, fixed.** Every asset picks from the swatches below. No new hex values without adding them here.
+2. **60 / 30 / 10.** About 60% neutral (hull cream, slate, the destination's ground), 30% the destination's
+   palette, 10% accents. Accents are what the eye goes to, so keep them rare.
+3. **Reserved colors mean one thing only.** They are never used for decoration (see the next table).
+4. **Value before hue.** Every scene must still read in grayscale: dark space, mid-tone ship, light characters.
+5. **Never color alone.** Every gameplay color is paired with a shape or icon, so colorblind players get the same
+   information.
+
+### Reserved gameplay colors
+
+| Name | Hex | Means | Paired shape |
+| --- | --- | --- | --- |
+| Hazard Red | `#E63946` | Danger, fire, alarm, a hull breach | Triangle, flashing |
+| Hi-Vis Yellow | `#FFC93C` | You can grab, press or use this | Handle strip, chevrons |
+| Go Green | `#2EC4B6` | Safe, done, docked, buckled in | Circle, check mark |
+| Signal Blue | `#3A86FF` | Information, objectives, the waypoint | Diamond |
+| Hazard stripe | `#FFC93C` + `#1B1B1F` | Moving or dangerous machinery | 45° stripes |
+
+### Company brand (orange and teal confirmed by Jake)
+
+| Name | Hex | Use |
+| --- | --- | --- |
+| Shuttle Orange | `#FF7A2F` | Company logo, crew suits, the shuttle's livery stripe |
+| Hull Cream | `#F4EAD5` | Main shuttle hull, interior panels |
+| Cabin Teal | `#1F7A8C` | Seats, carpet, the company's second color |
+| Panel Slate | `#4A5266` | Consoles, frames, metal trim |
+| Ink | `#1B1B1F` | Text, decals, darkest shadows (never pure black) |
+| Chrome Trim | `#C9D1D9` | Trim strips, fins' edges, dial bezels (shiny roughness band) |
+| Walnut Veneer | `#8B5A3C` | Console and cabinet panels, the 60s living-room touch |
+
+### Space and sky
+
+| Name | Hex | Use |
+| --- | --- | --- |
+| Deep Space | `#14172E` | Space background (never pure black) |
+| Nebula Violet | `#4B2E83` | Gradients, distant nebula |
+| Starlight | `#FFF6D8` | Stars, specular highlights |
+| Earth Sky | `#8ECAE6` | Launch-day sky |
+| Sunset Haze | `#FFB4A2` | Horizon gradient at launch and re-entry |
+
+### Destination palettes
+
+Each destination owns three colors: ground, accent and sky/light. Its hazard should be easy to spot against them.
+
+| Destination | Ground | Accent | Sky / light | Mood |
+| --- | --- | --- | --- | --- |
+| Launch base (Earth) | `#7FB069` grass | `#FF7A2F` gantry | `#8ECAE6` | Bright, sunny, first day of school |
+| Orbit station | `#D9D4C7` panels | `#3A86FF` lights | `#14172E` | Clean and calm, Earth below |
+| The Moon | `#BFC0C9` regolith | `#F4EAD5` lander | `#14172E` | Quiet, silver, long shadows |
+| Mars | `#C1502E` dust | `#F2A65A` rock | `#E9A178` | Warm, dusty, hazy |
+| Bramblewick (debris) | `#5E6B3C` moss-rock | `#A3B18A` | `#2B3A2E` | Overgrown junkyard |
+| Thimble (shifting gravity) | `#E0B1CB` crystal | `#9F86C0` | `#231942` | Dreamy, upside-down |
+| Gloamhollow (magnetic storms) | `#2B2D42` basalt | `#00F5D4` aurora | `#0B0C1E` | Dark with electric glow |
+| Cinderlow (heat, fires) | `#3D2B2B` ash | `#FF5400` lava | `#6A040F` | Hot, smoky, dangerous |
+| The Teacup (tilting pad) | `#6FB7B7` sea | `#F7EDE2` pad | `#B8E0D2` | Breezy, pastel, seaside |
+
+Note: Cinderlow's lava sits close to Hazard Red. There, fires get the flashing triangle and a hotter white-yellow
+core so they still stand out. Watch for this whenever a world's palette nears a reserved color.
+
+### Cargo labels
+
+Crates and barrels are Hull Cream or Panel Slate bodies with one colored stencil band and an icon, so a player can
+read the load from across the hold.
+
+| Cargo | Band | Icon |
+| --- | --- | --- |
+| Standard | Cabin Teal `#1F7A8C` | Box |
+| Fragile | Sunset Haze `#FFB4A2` | Wine glass |
+| Heavy | Panel Slate `#4A5266` on cream | Weight |
+| Live / perishable | Starlight `#FFF6D8` on teal | Paw or leaf |
+| Hazardous | Hazard stripe | Triangle |
+
+### Passenger mood colors
+
+Mood shows on a small icon over each passenger (and later their face), not by tinting the whole body.
+
+| Mood | Hex | Icon |
+| --- | --- | --- |
+| Happy | `#2EC4B6` | Smile |
+| Fine | `#F4EAD5` | Flat line |
+| Uneasy | `#FFC93C` | Sweat drop |
+| Upset | `#FF7A2F` | Storm cloud |
+| Furious / sick | `#E63946` | Lightning or a green swirl for space-sick |
+
+## Shape language
+
+- **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
+- **Square = cargo and structure.** Crates, luggage, walls, the floor. Stable, stackable, "you can put things on this".
+- **Triangle and spikes = danger.** Debris, warning signs, broken panels, the edges of fire.
+- **Proportions:** about 1.3x exaggerated. Big hands and heads on characters; handles, buttons and levers 1.5x
+  real size so they are easy to hit while wobbling.
+- **Silhouette test:** every grabbable prop and passenger type must be recognisable as a solid black shape.
+
+## Material and shader rules
+
+- **One master material** (`M_Toon_Master` or similar) with a few instances. No one-off materials.
+- **Palette texture, not hex.** Colors come from a small palette texture or a Material Parameter Collection. Artists
+  pick a swatch index, so changing the palette in one place recolors the game.
+- **No photo textures.** Flat color plus, at most, one shared hand-painted noise or grunge mask for wear.
+- **Roughness bands:** matte (0.8), satin (0.5), shiny (0.2). Nothing else. Metal only for chrome trim.
+- **Emissive is for signals only** (lights, screens, aurora, lava, reserved gameplay colors).
+- **Facets:** flat shading for natural surfaces, smoothing groups on manufactured ones (see Low-poly rules).
+- **Lighting rig per destination:** one sun, one sky color, one fog color, one post-process color grade (LUT). Saved
+  as a preset so every level of that world matches.
+
+## Ways to keep the style consistent
+
+1. **This doc is the art source of truth.** Agents read it before making anything; new colors and rules get added here.
+2. **Reference boards.** A PureRef board (or a folder under `Art/Reference/`) for each area: shuttle, passengers,
+   crew, each destination, UI. A short "do / don't" row on each board.
+3. **Golden assets.** Build 3-5 "style anchors" first (a passenger, a crate, a seat, a console, a corner of the
+   cabin) and get them right. Every new asset is compared against them side by side.
+4. **A style test level.** One Unreal map with the golden assets, a gray scale chart and every swatch, lit with each
+   destination's rig. New assets get dropped in and screenshotted before they are accepted.
+5. **Squint and grayscale checks.** Every new screen gets a grayscale screenshot: if the important thing does not
+   pop, fix values before hues.
+6. **Asset checklist** for pipeline-artist and reviewer-qa: palette swatches only, right roughness band, shape
+   language, silhouette test, proportions, collision that matches the shape.
+7. **Shared Blender start file** with the palette as materials, the scale reference figure and export settings, so
+   every model starts the same way.
+8. **Naming and folders:** `Art/<Area>/<AssetType>_<Name>`, plus the `SM_`, `M_`, `MI_`, `T_` prefixes.
+9. **UI kit:** one font family (a rounded sans for UI, a bold display face for headers), one corner radius, one
+   icon stroke width. Icons use the same shape language.
+10. **Owner.** The `art-director` agent owns this doc and reviews new art against it.
+
+## Open questions for Jake
+
+(None right now. New questions get added here.)
