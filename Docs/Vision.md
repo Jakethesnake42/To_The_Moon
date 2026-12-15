@@ -164,6 +164,7 @@ Each step adds one new hazard on top of everything before it.
 | # | Destination | Hook | New hazard | Attraction (shore leave) |
 | --- | --- | --- | --- | --- |
 | 1 | Low orbit | The tutorial joyride: up, look at the view, come back down. | Launch shake and the first zero-g moment. | None, it's a fly-by. A viewing window and a gift cart on board. |
+| 1b | Gibby's Orbital Depot | A rusty company space station: the first real delivery stop (first playable). | Docking: line up with the dock while the cargo shifts. | None for cargo runs; a vending-machine lounge later. Station cargo dock and fuel hose. |
 | 2 | The Moon | First real landing on another body. | Low-gravity landing and a long flight that needs food and toilets. | The Lunar Bounce House: low-g trampolines where passengers bounce off in every direction. |
 | 3 | Mars | A long-haul trip with a dusty arrival. | Dust storms on approach (low visibility, sand in the vents). | Olympus Mini-Golf and a rover ride; passengers wander off down the canyon. |
 | 4 | Bramblewick | A ringed giant's moon where tourists come for the view of the rings. | Debris field: rocks dent the hull and cause leaks. | Ring-viewing deck with coin telescopes; passengers drift out onto the debris. |
@@ -248,7 +249,7 @@ No numbers here; economy-designer owns them. What each should feel like:
 - First-person crew movement, pick up / carry / drop / throw physics objects.
 - Cargo runs first: crates, tie-down straps and a client loading dock. Passenger runs follow as the next stage.
 - (Next stage) Passengers who board, sit, belt in, have 2-3 needs and a mood meter, and can be knocked around.
-- Launch to orbit and back, with a simple flight phase.
+- Launch to the orbital station with a simple flight phase (the ship stays still in the world; the sky moves and forces shake the cabin).
 - 3-4 events: turbulence, hull leak (two-person), gravity flicker, shifting load (runaway passenger once passengers arrive).
 - 2-player listen server co-op.
 - A simple results screen with pay.
