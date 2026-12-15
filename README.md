@@ -1,6 +1,6 @@
-# To the Moon
+# To_The_Moon
 
-A co-op, physics-based Unreal Engine game about running a commercial business that ships to outer space.
+Video game for running commercial business to take passengers to outer space.
 
-This repo starts with the Claude Code agent swarm (`.claude/agents/`) and the project rules (`CLAUDE.md`).
-The Unreal project goes here next.
+A co-op, physics-based Unreal Engine game. This repo starts with the Claude Code agent swarm
+(`.claude/agents/`) and the project rules (`CLAUDE.md`). The Unreal project goes here next.
