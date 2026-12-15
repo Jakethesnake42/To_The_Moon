@@ -1,0 +1,510 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Mission/MissionDirectorComponent.h"
+#include "Mission/MissionTemplate.h"
+#include "GameFramework/GameStateBase.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
+#include "Net/UnrealNetwork.h"
+
+#define LOCTEXT_NAMESPACE "MissionDirector"
+
+UMissionDirectorComponent::UMissionDirectorComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+}
+
+UMissionDirectorComponent* UMissionDirectorComponent::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? GameState->FindComponentByClass<UMissionDirectorComponent>() : nullptr;
+}
+
+void UMissionDirectorComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UMissionDirectorComponent, PhaseState);
+	DOREPLIFETIME(UMissionDirectorComponent, ActivePhases);
+	DOREPLIFETIME(UMissionDirectorComponent, FeeLedger);
+}
+
+void UMissionDirectorComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+bool UMissionDirectorComponent::HasServerAuthority() const
+{
+	const AActor* Owner = GetOwner();
+	return Owner && Owner->HasAuthority();
+}
+
+double UMissionDirectorComponent::GetServerWorldTime() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0.0;
+	}
+
+	const AGameStateBase* GameState = World->GetGameState();
+	return GameState ? GameState->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server
+
+bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMissionTemplate* Template)
+{
+	if (!HasServerAuthority())
+	{
+		UE_LOG(LogMission, Warning, TEXT("StartMission called without authority; ignored."));
+		return false;
+	}
+
+	if (IsMissionActive())
+	{
+		UE_LOG(LogMission, Log, TEXT("Restarting: the mission in progress (%s) is dropped."), *GetPhaseDisplayName(PhaseState.Phase).ToString());
+	}
+
+	// Pick the phase list: the template's, or the built-in fallback
+	TArray<FMissionPhaseEntry> SourcePhases;
+	FString SourceName;
+	if (Template && Template->Phases.Num() > 0)
+	{
+		SourcePhases = Template->Phases;
+		SourceName = Template->GetName();
+	}
+	else
+	{
+		SourcePhases = UMissionTemplate::MakeDefaultPhases(RunType);
+		SourceName = TEXT("built-in fallback");
+	}
+
+	// Sanitise: drop None/Complete, keep a single Payout and make it the last phase
+	TArray<FMissionPhaseEntry> CleanPhases;
+	FMissionPhaseEntry PayoutEntry(EMissionPhase::Payout, 0.0f, 0);
+	bool bFoundPayout = false;
+	for (const FMissionPhaseEntry& Entry : SourcePhases)
+	{
+		if (Entry.Phase == EMissionPhase::None || Entry.Phase == EMissionPhase::Complete)
+		{
+			UE_LOG(LogMission, Warning, TEXT("Template %s lists %s; skipped."), *SourceName, *GetPhaseDisplayName(Entry.Phase).ToString());
+			continue;
+		}
+
+		if (Entry.Phase == EMissionPhase::Payout)
+		{
+			if (!bFoundPayout)
+			{
+				PayoutEntry = Entry;
+				bFoundPayout = true;
+			}
+			continue;
+		}
+
+		CleanPhases.Add(Entry);
+	}
+
+	if (!bFoundPayout)
+	{
+		UE_LOG(LogMission, Warning, TEXT("Template %s has no Payout phase; one was added at the end."), *SourceName);
+	}
+	CleanPhases.Add(PayoutEntry);
+
+	// Reset the mission
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+	}
+
+	ActivePhases = MoveTemp(CleanPhases);
+	PhaseState.RunType = RunType;
+
+	if (FeeLedger.Num() > 0)
+	{
+		FeeLedger.Reset();
+		OnFeeLedgerChanged.Broadcast();
+	}
+
+	UE_LOG(LogMission, Log, TEXT("Mission started: %s run, %d phases (%s)."),
+		*GetRunTypeDisplayName(RunType).ToString(), ActivePhases.Num(), *SourceName);
+
+	EnterPhaseAtIndex(0);
+	return true;
+}
+
+bool UMissionDirectorComponent::AdvancePhase()
+{
+	if (!HasServerAuthority())
+	{
+		return false;
+	}
+
+	if (!IsMissionActive())
+	{
+		UE_LOG(LogMission, Warning, TEXT("AdvancePhase: no mission in progress."));
+		return false;
+	}
+
+	// Payout finishes the mission
+	if (PhaseState.Phase == EMissionPhase::Payout)
+	{
+		CompleteMission();
+		return true;
+	}
+
+	// No played return flight: refuel cuts straight to the payout
+	if (PhaseState.Phase == EMissionPhase::Refuel)
+	{
+		const int32 PayoutIndex = ActivePhases.IndexOfByPredicate([](const FMissionPhaseEntry& Entry) { return Entry.Phase == EMissionPhase::Payout; });
+		if (PayoutIndex != INDEX_NONE)
+		{
+			EnterPhaseAtIndex(PayoutIndex);
+			return true;
+		}
+	}
+
+	const int32 NextIndex = PhaseState.PhaseIndex + 1;
+	if (ActivePhases.IsValidIndex(NextIndex))
+	{
+		EnterPhaseAtIndex(NextIndex);
+	}
+	else
+	{
+		CompleteMission();
+	}
+
+	return true;
+}
+
+bool UMissionDirectorComponent::JumpToPhase(EMissionPhase Phase)
+{
+	if (!HasServerAuthority())
+	{
+		return false;
+	}
+
+	if (ActivePhases.Num() == 0)
+	{
+		UE_LOG(LogMission, Warning, TEXT("JumpToPhase: no mission has been started."));
+		return false;
+	}
+
+	if (PhaseState.Phase == EMissionPhase::Complete)
+	{
+		UE_LOG(LogMission, Warning, TEXT("JumpToPhase: the mission is complete; use StartMission for a new one."));
+		return false;
+	}
+
+	if (Phase == EMissionPhase::Complete)
+	{
+		CompleteMission();
+		return true;
+	}
+
+	const int32 Index = ActivePhases.IndexOfByPredicate([Phase](const FMissionPhaseEntry& Entry) { return Entry.Phase == Phase; });
+	if (Index == INDEX_NONE)
+	{
+		UE_LOG(LogMission, Warning, TEXT("JumpToPhase: %s is not part of this %s run."),
+			*GetPhaseDisplayName(Phase).ToString(), *GetRunTypeDisplayName(PhaseState.RunType).ToString());
+		return false;
+	}
+
+	EnterPhaseAtIndex(Index);
+	return true;
+}
+
+bool UMissionDirectorComponent::ForceExpireTimer()
+{
+	if (!HasServerAuthority())
+	{
+		return false;
+	}
+
+	return ExpireCurrentTimer(true);
+}
+
+void UMissionDirectorComponent::RecordFee(EMissionPhase Phase, const FText& Reason, int32 Amount)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	FMissionFeeEntry& Entry = FeeLedger.AddDefaulted_GetRef();
+	Entry.Phase = Phase;
+	Entry.Reason = Reason;
+	Entry.Amount = Amount;
+
+	UE_LOG(LogMission, Warning, TEXT("Fee recorded: %d (%s) in %s. Total fees: %d."),
+		Amount, *Reason.ToString(), *GetPhaseDisplayName(Phase).ToString(), GetTotalFees());
+
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+
+	OnFeeLedgerChanged.Broadcast();
+}
+
+void UMissionDirectorComponent::EnterPhaseAtIndex(int32 Index)
+{
+	check(ActivePhases.IsValidIndex(Index));
+
+	UWorld* World = GetWorld();
+	if (World)
+	{
+		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+	}
+
+	const EMissionPhase OldPhase = PhaseState.Phase;
+	const FMissionPhaseEntry& Entry = ActivePhases[Index];
+
+	PhaseState.Phase = Entry.Phase;
+	PhaseState.PhaseIndex = Index;
+	PhaseState.PhaseStartServerTime = GetServerWorldTime();
+	PhaseState.PhaseDuration = FMath::Max(0.0f, Entry.TimerSeconds);
+	PhaseState.bTimerExpired = false;
+	++PhaseState.PhaseSerial;
+
+	if (World && PhaseState.PhaseDuration > 0.0f)
+	{
+		World->GetTimerManager().SetTimer(PhaseTimerHandle, this, &UMissionDirectorComponent::HandlePhaseTimerElapsed, PhaseState.PhaseDuration, false);
+	}
+
+	if (PhaseState.PhaseDuration > 0.0f)
+	{
+		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (timer %.0f s, late fee %d)."),
+			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString(), PhaseState.PhaseDuration, Entry.LateFee);
+	}
+	else
+	{
+		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (untimed)."),
+			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString());
+	}
+
+	BroadcastPhaseChange(OldPhase);
+}
+
+void UMissionDirectorComponent::CompleteMission()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+	}
+
+	const EMissionPhase OldPhase = PhaseState.Phase;
+
+	PhaseState.Phase = EMissionPhase::Complete;
+	PhaseState.PhaseIndex = INDEX_NONE;
+	PhaseState.PhaseStartServerTime = GetServerWorldTime();
+	PhaseState.PhaseDuration = 0.0f;
+	PhaseState.bTimerExpired = false;
+	++PhaseState.PhaseSerial;
+
+	UE_LOG(LogMission, Log, TEXT("Mission complete (%s run). Fees: %d across %d line(s)."),
+		*GetRunTypeDisplayName(PhaseState.RunType).ToString(), GetTotalFees(), FeeLedger.Num());
+
+	BroadcastPhaseChange(OldPhase);
+}
+
+void UMissionDirectorComponent::HandlePhaseTimerElapsed()
+{
+	ExpireCurrentTimer(false);
+}
+
+bool UMissionDirectorComponent::ExpireCurrentTimer(bool bForced)
+{
+	if (!IsMissionActive() || !ActivePhases.IsValidIndex(PhaseState.PhaseIndex))
+	{
+		UE_LOG(LogMission, Warning, TEXT("No mission phase in progress; no timer to expire."));
+		return false;
+	}
+
+	if (PhaseState.PhaseDuration <= 0.0f)
+	{
+		UE_LOG(LogMission, Warning, TEXT("%s is untimed; no timer to expire."), *GetPhaseDisplayName(PhaseState.Phase).ToString());
+		return false;
+	}
+
+	if (PhaseState.bTimerExpired)
+	{
+		UE_LOG(LogMission, Log, TEXT("%s timer already ran out; no second fee."), *GetPhaseDisplayName(PhaseState.Phase).ToString());
+		return false;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+	}
+
+	PhaseState.bTimerExpired = true;
+
+	if (bForced)
+	{
+		// Move the deadline to now so overtime counts up from the moment it was forced
+		// (the authored length stays in ActivePhases[PhaseIndex].TimerSeconds). Kept above 0 so the phase still reads as timed.
+		const double Elapsed = GetServerWorldTime() - PhaseState.PhaseStartServerTime;
+		PhaseState.PhaseDuration = FMath::Max(0.01f, static_cast<float>(Elapsed));
+	}
+
+	const FMissionPhaseEntry& Entry = ActivePhases[PhaseState.PhaseIndex];
+	UE_LOG(LogMission, Warning, TEXT("%s timer ran out%s. The phase carries on (soft timer)."),
+		*GetPhaseDisplayName(Entry.Phase).ToString(), bForced ? TEXT(" (forced by debug command)") : TEXT(""));
+
+	// A phase's late fee is charged at most once per mission, even if the phase is re-entered (debug jumps).
+	// The ledger is cleared by StartMission, so it doubles as the "already fined" record.
+	const FText LateFeeReason = FText::Format(LOCTEXT("LateFeeReason", "Late: {0}"), GetPhaseDisplayName(Entry.Phase));
+	const bool bAlreadyFined = FeeLedger.ContainsByPredicate([&Entry, &LateFeeReason](const FMissionFeeEntry& Fee)
+	{
+		return Fee.Phase == Entry.Phase && Fee.Reason.EqualTo(LateFeeReason);
+	});
+
+	if (Entry.LateFee > 0 && bAlreadyFined)
+	{
+		UE_LOG(LogMission, Log, TEXT("%s late fee was already charged this mission; not charged again."), *GetPhaseDisplayName(Entry.Phase).ToString());
+		if (AActor* Owner = GetOwner())
+		{
+			Owner->ForceNetUpdate();
+		}
+	}
+	else if (Entry.LateFee > 0)
+	{
+		// RecordFee forces the net update and broadcasts the ledger change
+		RecordFee(Entry.Phase, LateFeeReason, Entry.LateFee);
+	}
+	else if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+
+	bLastSeenTimerExpired = true;
+	OnTimerExpired.Broadcast(Entry.Phase);
+	return true;
+}
+
+void UMissionDirectorComponent::BroadcastPhaseChange(EMissionPhase OldPhase)
+{
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+
+	LastSeenPhase = PhaseState.Phase;
+	LastSeenPhaseSerial = PhaseState.PhaseSerial;
+	bLastSeenTimerExpired = PhaseState.bTimerExpired;
+
+	OnPhaseChanged.Broadcast(PhaseState.Phase, OldPhase);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Clients
+
+void UMissionDirectorComponent::OnRep_PhaseState()
+{
+	if (PhaseState.PhaseSerial != LastSeenPhaseSerial)
+	{
+		const EMissionPhase OldPhase = LastSeenPhase;
+		LastSeenPhase = PhaseState.Phase;
+		LastSeenPhaseSerial = PhaseState.PhaseSerial;
+		bLastSeenTimerExpired = PhaseState.bTimerExpired;
+
+		OnPhaseChanged.Broadcast(PhaseState.Phase, OldPhase);
+
+		// The timer may have run out before this client saw the phase (late join or a dropped update)
+		if (PhaseState.bTimerExpired)
+		{
+			OnTimerExpired.Broadcast(PhaseState.Phase);
+		}
+		return;
+	}
+
+	if (PhaseState.bTimerExpired && !bLastSeenTimerExpired)
+	{
+		bLastSeenTimerExpired = true;
+		OnTimerExpired.Broadcast(PhaseState.Phase);
+	}
+}
+
+void UMissionDirectorComponent::OnRep_FeeLedger()
+{
+	OnFeeLedgerChanged.Broadcast();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Queries
+
+bool UMissionDirectorComponent::IsMissionActive() const
+{
+	return PhaseState.Phase != EMissionPhase::None && PhaseState.Phase != EMissionPhase::Complete;
+}
+
+int32 UMissionDirectorComponent::GetTotalFees() const
+{
+	int32 Total = 0;
+	for (const FMissionFeeEntry& Entry : FeeLedger)
+	{
+		Total += Entry.Amount;
+	}
+	return Total;
+}
+
+bool UMissionDirectorComponent::IsCurrentPhaseTimed() const
+{
+	return IsMissionActive() && PhaseState.PhaseDuration > 0.0f;
+}
+
+float UMissionDirectorComponent::GetTimeLeftSeconds() const
+{
+	if (!IsCurrentPhaseTimed())
+	{
+		return 0.0f;
+	}
+
+	const double Elapsed = GetServerWorldTime() - PhaseState.PhaseStartServerTime;
+	return static_cast<float>(static_cast<double>(PhaseState.PhaseDuration) - Elapsed);
+}
+
+FText UMissionDirectorComponent::GetPhaseDisplayName(EMissionPhase Phase)
+{
+	// Spelled out here (not UEnum display names) because those are editor-only metadata in game builds
+	switch (Phase)
+	{
+	case EMissionPhase::None:			return LOCTEXT("PhaseNone", "No Mission");
+	case EMissionPhase::Boarding:		return LOCTEXT("PhaseBoarding", "Boarding");
+	case EMissionPhase::PreflightChecks:return LOCTEXT("PhasePreflight", "Pre-flight Checks");
+	case EMissionPhase::Launch:			return LOCTEXT("PhaseLaunch", "Launch");
+	case EMissionPhase::TicketCheck:	return LOCTEXT("PhaseTicketCheck", "Boarding-pass Check");
+	case EMissionPhase::Cruise:			return LOCTEXT("PhaseCruise", "Cruise");
+	case EMissionPhase::InFlightEvents:	return LOCTEXT("PhaseInFlightEvents", "In-flight Events");
+	case EMissionPhase::Arrival:		return LOCTEXT("PhaseArrival", "Arrival (Docking)");
+	case EMissionPhase::CargoUnload:	return LOCTEXT("PhaseCargoUnload", "Cargo Unload");
+	case EMissionPhase::ShoreLeave:		return LOCTEXT("PhaseShoreLeave", "Shore Leave");
+	case EMissionPhase::Refuel:			return LOCTEXT("PhaseRefuel", "Refuel");
+	case EMissionPhase::Payout:			return LOCTEXT("PhasePayout", "Payout");
+	case EMissionPhase::Complete:		return LOCTEXT("PhaseComplete", "Mission Complete");
+	default:							return LOCTEXT("PhaseUnknown", "Unknown");
+	}
+}
+
+FText UMissionDirectorComponent::GetRunTypeDisplayName(EMissionRunType RunType)
+{
+	switch (RunType)
+	{
+	case EMissionRunType::Cargo:		return LOCTEXT("RunCargo", "Cargo");
+	case EMissionRunType::Passenger:	return LOCTEXT("RunPassenger", "Passenger");
+	case EMissionRunType::Mixed:		return LOCTEXT("RunMixed", "Mixed");
+	default:							return LOCTEXT("RunUnknown", "Unknown");
+	}
+}
+
+#undef LOCTEXT_NAMESPACE

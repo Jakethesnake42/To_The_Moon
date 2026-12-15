@@ -1,0 +1,148 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Mission/MissionTypes.h"
+#include "MissionDirectorComponent.generated.h"
+
+class UMissionTemplate;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FMissionPhaseChangedSignature, EMissionPhase, NewPhase, EMissionPhase, OldPhase);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FMissionTimerExpiredSignature, EMissionPhase, Phase);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FMissionFeeLedgerChangedSignature);
+
+/**
+ *  The mission director: the server-owned phase state machine for one mission.
+ *  Lives on AToTheMoonGameState so every client gets its replicated state.
+ *
+ *  Server: StartMission / AdvancePhase / JumpToPhase / ForceExpireTimer / RecordFee change the state.
+ *          Soft timers run on the server only; running out charges the phase's late fee once and the
+ *          phase carries on. After Refuel the director goes straight to Payout; advancing from Payout
+ *          completes the mission.
+ *  Clients: read the replicated state; time left is computed locally from the server world time.
+ *  Both:   OnPhaseChanged / OnTimerExpired / OnFeeLedgerChanged fire on the server when the change
+ *          happens and on clients from OnRep.
+ */
+UCLASS(ClassGroup = (Mission), meta = (BlueprintSpawnableComponent))
+class UMissionDirectorComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+
+	UMissionDirectorComponent();
+
+	/** Finds the director on the world's game state. Works on server and clients. */
+	static UMissionDirectorComponent* Get(const UObject* WorldContextObject);
+
+	// ---- Server only ----
+
+	/** Starts (or restarts) a mission. Uses the template's phases, or the built-in fallback when Template is null. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
+	bool StartMission(EMissionRunType RunType, const UMissionTemplate* Template);
+
+	/** Moves to the next phase. Refuel goes straight to Payout; Payout completes the mission. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
+	bool AdvancePhase();
+
+	/** Jumps to a phase in the current mission's list (Complete ends the mission). Fails if the run type skips it. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
+	bool JumpToPhase(EMissionPhase Phase);
+
+	/** Runs out the current phase's timer now (debug). Fails on untimed or already expired phases. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
+	bool ForceExpireTimer();
+
+	/** Adds a line to the fee ledger. Future stages use this for their own fees (e.g. per-crate late fees). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
+	void RecordFee(EMissionPhase Phase, const FText& Reason, int32 Amount);
+
+	// ---- Any side ----
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	const FMissionPhaseState& GetPhaseState() const { return PhaseState; }
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	EMissionPhase GetCurrentPhase() const { return PhaseState.Phase; }
+
+	/** True between StartMission and Complete. */
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	bool IsMissionActive() const;
+
+	/** The current mission's phase list (replicated, for UI such as "next up"). */
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	const TArray<FMissionPhaseEntry>& GetActivePhases() const { return ActivePhases; }
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	const TArray<FMissionFeeEntry>& GetFeeLedger() const { return FeeLedger; }
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	int32 GetTotalFees() const;
+
+	/** True if the current phase has a soft timer. */
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	bool IsCurrentPhaseTimed() const;
+
+	/** Seconds left on the current phase's timer, from the server world time. Negative = overtime. 0 if untimed. */
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	float GetTimeLeftSeconds() const;
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	static FText GetPhaseDisplayName(EMissionPhase Phase);
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	static FText GetRunTypeDisplayName(EMissionRunType RunType);
+
+	/** Fires when the phase changes (including mission start and Complete). */
+	UPROPERTY(BlueprintAssignable, Category = "Mission")
+	FMissionPhaseChangedSignature OnPhaseChanged;
+
+	/** Fires once when a phase's soft timer runs out. */
+	UPROPERTY(BlueprintAssignable, Category = "Mission")
+	FMissionTimerExpiredSignature OnTimerExpired;
+
+	/** Fires when a fee is added or the ledger is cleared. */
+	UPROPERTY(BlueprintAssignable, Category = "Mission")
+	FMissionFeeLedgerChangedSignature OnFeeLedgerChanged;
+
+protected:
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+
+	bool HasServerAuthority() const;
+	double GetServerWorldTime() const;
+
+	void EnterPhaseAtIndex(int32 Index);
+	void CompleteMission();
+	void HandlePhaseTimerElapsed();
+	bool ExpireCurrentTimer(bool bForced);
+	void BroadcastPhaseChange(EMissionPhase OldPhase);
+
+	UFUNCTION()
+	void OnRep_PhaseState();
+
+	UFUNCTION()
+	void OnRep_FeeLedger();
+
+	UPROPERTY(ReplicatedUsing = OnRep_PhaseState)
+	FMissionPhaseState PhaseState;
+
+	UPROPERTY(Replicated)
+	TArray<FMissionPhaseEntry> ActivePhases;
+
+	UPROPERTY(ReplicatedUsing = OnRep_FeeLedger)
+	TArray<FMissionFeeEntry> FeeLedger;
+
+	/** Server: soft timer for the current phase. */
+	FTimerHandle PhaseTimerHandle;
+
+	/** Client: what we last broadcast, so OnRep only fires events for real changes. */
+	EMissionPhase LastSeenPhase = EMissionPhase::None;
+	int32 LastSeenPhaseSerial = 0;
+	bool bLastSeenTimerExpired = false;
+};
