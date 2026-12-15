@@ -1,0 +1,165 @@
+"""Imports the first-playable kit (Art/FirstPlayable) into the open Unreal editor.
+
+Run inside the editor (Python), e.g. console:  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py"
+Creates only new assets under /Game/Art/FirstPlayable/ (Textures, Materials, Meshes). Touches nothing else.
+Safe to re-run: assets are replaced in place.
+"""
+import os
+import unreal
+
+SRC = os.path.dirname(os.path.abspath(__file__)).replace('\\', '/')
+ROOT = '/Game/Art/FirstPlayable'
+TEX_DIR, MAT_DIR, MESH_DIR = ROOT + '/Textures', ROOT + '/Materials', ROOT + '/Meshes'
+
+at = unreal.AssetToolsHelpers.get_asset_tools()
+eal = unreal.EditorAssetLibrary
+mel = unreal.MaterialEditingLibrary
+log = []
+
+
+def task(filename, dest, options=None):
+    t = unreal.AssetImportTask()
+    t.set_editor_property('filename', filename)
+    t.set_editor_property('destination_path', dest)
+    t.set_editor_property('automated', True)
+    t.set_editor_property('replace_existing', True)
+    t.set_editor_property('save', False)
+    if options is not None:
+        t.set_editor_property('options', options)
+    return t
+
+
+# ---------------------------------------------------------------- textures
+at.import_asset_tasks([task(f'{SRC}/Textures/T_Palette_BaseColor.png', TEX_DIR),
+                       task(f'{SRC}/Textures/T_Palette_RMA.png', TEX_DIR)])
+tex_col = unreal.load_asset(TEX_DIR + '/T_Palette_BaseColor')
+tex_rma = unreal.load_asset(TEX_DIR + '/T_Palette_RMA')
+for tex, srgb in ((tex_col, True), (tex_rma, False)):
+    tex.set_editor_property('srgb', srgb)
+    tex.set_editor_property('filter', unreal.TextureFilter.TF_NEAREST)
+    tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+    tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_EDITOR_ICON)
+    tex.set_editor_property('lod_group', unreal.TextureGroup.TEXTUREGROUP_PIXELS2D)
+
+
+# ---------------------------------------------------------------- materials
+def get_or_create(name, path, cls, factory):
+    full = f'{path}/{name}'
+    if eal.does_asset_exist(full):
+        return unreal.load_asset(full)
+    return at.create_asset(name, path, cls, factory)
+
+
+master = get_or_create('M_Toon_Master', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
+mel.delete_all_material_expressions(master)
+s_col = mel.create_material_expression(master, unreal.MaterialExpressionTextureSampleParameter2D, -700, -100)
+s_col.set_editor_property('parameter_name', 'PaletteColor')
+s_col.set_editor_property('texture', tex_col)
+s_col.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+s_rma = mel.create_material_expression(master, unreal.MaterialExpressionTextureSampleParameter2D, -700, 250)
+s_rma.set_editor_property('parameter_name', 'PaletteRMA')
+s_rma.set_editor_property('texture', tex_rma)
+s_rma.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+glow = mel.create_material_expression(master, unreal.MaterialExpressionScalarParameter, -700, 550)
+glow.set_editor_property('parameter_name', 'EmissiveStrength')
+glow.set_editor_property('default_value', 6.0)
+m1 = mel.create_material_expression(master, unreal.MaterialExpressionMultiply, -350, 300)
+m2 = mel.create_material_expression(master, unreal.MaterialExpressionMultiply, -200, 400)
+mel.connect_material_property(s_col, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
+mel.connect_material_property(s_rma, 'R', unreal.MaterialProperty.MP_ROUGHNESS)
+mel.connect_material_property(s_rma, 'G', unreal.MaterialProperty.MP_METALLIC)
+mel.connect_material_expressions(s_col, 'RGB', m1, 'A')
+mel.connect_material_expressions(s_rma, 'B', m1, 'B')
+mel.connect_material_expressions(m1, '', m2, 'A')
+mel.connect_material_expressions(glow, '', m2, 'B')
+mel.connect_material_property(m2, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+mel.recompile_material(master)
+
+mi_pal = get_or_create('MI_Palette', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+mel.set_material_instance_parent(mi_pal, master)
+
+screen = get_or_create('M_CRT_Screen', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
+mel.delete_all_material_expressions(screen)
+c_base = mel.create_material_expression(screen, unreal.MaterialExpressionVectorParameter, -500, 0)
+c_base.set_editor_property('parameter_name', 'ScreenBase')
+c_base.set_editor_property('default_value', unreal.LinearColor(0.007, 0.008, 0.027, 1))   # Deep Space #14172E
+c_glow = mel.create_material_expression(screen, unreal.MaterialExpressionVectorParameter, -500, 250)
+c_glow.set_editor_property('parameter_name', 'ScreenGlow')
+c_glow.set_editor_property('default_value', unreal.LinearColor(0.027, 0.552, 0.479, 1))   # Go Green #2EC4B6
+c_str = mel.create_material_expression(screen, unreal.MaterialExpressionScalarParameter, -500, 450)
+c_str.set_editor_property('parameter_name', 'GlowStrength')
+c_str.set_editor_property('default_value', 0.6)
+c_mul = mel.create_material_expression(screen, unreal.MaterialExpressionMultiply, -250, 300)
+c_rough = mel.create_material_expression(screen, unreal.MaterialExpressionConstant, -250, 100)
+c_rough.set_editor_property('r', 0.2)
+mel.connect_material_property(c_base, '', unreal.MaterialProperty.MP_BASE_COLOR)
+mel.connect_material_property(c_rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
+mel.connect_material_expressions(c_glow, '', c_mul, 'A')
+mel.connect_material_expressions(c_str, '', c_mul, 'B')
+mel.connect_material_property(c_mul, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+mel.recompile_material(screen)
+mi_scr = get_or_create('MI_CRT_Screen', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+mel.set_material_instance_parent(mi_scr, screen)
+
+# ---------------------------------------------------------------- meshes (legacy FBX path: honours UCX and our options)
+unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 0')
+fbx_dir = f'{SRC}/FBX'
+tasks = []
+for fn in sorted(os.listdir(fbx_dir)):
+    if not fn.lower().endswith('.fbx'):
+        continue
+    ui = unreal.FbxImportUI()
+    ui.set_editor_property('import_mesh', True)
+    ui.set_editor_property('import_as_skeletal', False)
+    ui.set_editor_property('import_materials', False)
+    ui.set_editor_property('import_textures', False)
+    ui.set_editor_property('import_animations', False)
+    ui.set_editor_property('mesh_type_to_import', unreal.FBXImportType.FBXIT_STATIC_MESH)
+    sd = ui.static_mesh_import_data
+    sd.set_editor_property('combine_meshes', True)
+    sd.set_editor_property('auto_generate_collision', False)
+    sd.set_editor_property('generate_lightmap_u_vs', True)
+    sd.set_editor_property('one_convex_hull_per_ucx', True)
+    # FBX is written in metres (UnitScaleFactor 100); without this the legacy importer reads 1 m as 1 cm.
+    sd.set_editor_property('convert_scene_unit', True)
+    tasks.append(task(f'{fbx_dir}/{fn}', MESH_DIR, ui))
+    # Re-runs: the legacy factory reimports an existing mesh with the asset's stored import data, not `ui`.
+    old = f'{MESH_DIR}/{fn[:-4]}'
+    if eal.does_asset_exist(old):
+        aid = unreal.load_asset(old).get_editor_property('asset_import_data')
+        if isinstance(aid, unreal.FbxStaticMeshImportData):
+            aid.set_editor_property('convert_scene_unit', True)
+at.import_asset_tasks(tasks)
+unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 1')
+
+for fn in sorted(os.listdir(fbx_dir)):
+    if not fn.lower().endswith('.fbx'):
+        continue
+    name = fn[:-4]
+    sm = unreal.load_asset(f'{MESH_DIR}/{name}')
+    if not isinstance(sm, unreal.StaticMesh):
+        log.append(f'MISSING {name}')
+        continue
+    n_slots = len(sm.static_materials)
+    for i in range(max(1, n_slots)):
+        sm.set_material(i, mi_scr if (name == 'SM_Ctrl_CRT' and i == 1) else mi_pal)
+    ext = sm.get_bounds().box_extent
+    body = sm.get_editor_property('body_setup')
+    n_col = 0
+    if body:
+        agg = body.get_editor_property('agg_geom')
+        n_col = len(agg.get_editor_property('box_elems')) + len(agg.get_editor_property('convex_elems'))
+    log.append(f'{name}: size {2*ext.x:.0f} x {2*ext.y:.0f} x {2*ext.z:.0f} cm, slots {n_slots}, collision prims {n_col}')
+
+# stray materials an importer may have created next to the meshes
+for p in eal.list_assets(MESH_DIR, recursive=False):
+    a = unreal.load_asset(p)
+    if isinstance(a, (unreal.Material, unreal.MaterialInstance)):
+        eal.delete_asset(p)
+        log.append(f'deleted stray {p}')
+
+eal.save_directory(ROOT, only_if_is_dirty=False, recursive=True)
+out = '\n'.join(log)
+unreal.log('FirstPlayable import:\n' + out)
+with open(f'{SRC}/import_report.txt', 'w') as f:
+    f.write(out + '\n')
