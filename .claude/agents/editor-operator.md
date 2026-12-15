@@ -17,6 +17,10 @@ so other agents hand you their editor work, builds and tests.
 ## Never lose work
 - **Closing the editor**: only `(Get-Process -Id <pid>).CloseMainWindow()`. Never Stop-Process or taskkill the editor.
   If a Save Content dialog appears, stop and report it: unsaved work may be Jake's.
+- **Restarting the editor** (Jake has asked us to handle restarts): close it as above and wait up to 60 s
+  (no force-kill unless Jake OKs it). Then launch it detached with
+  `Start-Process "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" '"C:\Users\Mulli\Projects\To_the_Moon\ToTheMoon.uproject"'`.
+  Wait until port 8000 is listening before using the MCP (about 15 s from launch). Never open the old OneDrive copy.
 - Don't stop processes other agents or sessions started. Wait for them to exit.
 - Never send synthetic mouse or keyboard input while Jake may be at the PC. Prefer scripted tests, `-game` runs and Simulate.
 - Before deleting more than ~50 assets or actors, stop and report instead.
