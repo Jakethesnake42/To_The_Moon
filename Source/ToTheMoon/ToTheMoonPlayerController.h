@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "Mission/MissionTypes.h"
 #include "ToTheMoonPlayerController.generated.h"
 
 class UInputMappingContext;
@@ -54,4 +55,49 @@ protected:
 
 	/** Returns true if the player should use UMG touch controls */
 	bool ShouldUseTouchControls() const;
+
+public:
+
+	// ---- Mission debug console commands (any player; forwarded to the server; disabled in Shipping) ----
+
+	/** MissionStart [Cargo|Passenger|Mixed]: starts (or restarts) a mission. Default Cargo. */
+	UFUNCTION(Exec)
+	void MissionStart(const FString& RunTypeName);
+
+	/** MissionNext: advances to the next phase (Refuel goes to Payout, Payout completes). */
+	UFUNCTION(Exec)
+	void MissionNext();
+
+	/** MissionJump <Phase>: jumps to a phase of the current run, e.g. MissionJump CargoUnload. */
+	UFUNCTION(Exec)
+	void MissionJump(const FString& PhaseName);
+
+	/** MissionExpire: runs out the current phase's soft timer now (charges its late fee once). */
+	UFUNCTION(Exec)
+	void MissionExpire();
+
+	/** MissionStatus: prints this client's view of the mission (phase, time, fee ledger) to the console and log. */
+	UFUNCTION(Exec)
+	void MissionStatus();
+
+	/** MissionHUD: shows or hides the debug mission line on this client's screen. */
+	UFUNCTION(Exec)
+	void MissionHUD();
+
+protected:
+
+	UFUNCTION(Server, Reliable)
+	void ServerMissionStart(EMissionRunType RunType);
+
+	UFUNCTION(Server, Reliable)
+	void ServerMissionNext();
+
+	UFUNCTION(Server, Reliable)
+	void ServerMissionJump(EMissionPhase Phase);
+
+	UFUNCTION(Server, Reliable)
+	void ServerMissionExpire();
+
+	/** Prints a line to this player's console and to the log. */
+	void PrintMissionDebug(const FString& Line);
 };

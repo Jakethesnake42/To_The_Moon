@@ -814,6 +814,17 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
 21. **Polish extras:** duty-free, slide show, net gun, hose whip and kinks. Each tested alone.
     [gameplay-coder, physics-netcode]
 
+**Stage 1 status (15 Dec 2026): built, 2-player PIE test passed, reviewed by reviewer-qa; the Shipping debug line and double-late-fee findings are fixed and retested.**
+
+**Stage 1 playtest checklist (mission director)**
+- Solo: `MissionStart Cargo`, then `MissionNext` through all 9 phases; the line reads Phase n/9 and ends at Mission Complete. Try Passenger (10 phases) and Mixed (11).
+- Solo: `MissionJump CargoUnload`, `MissionExpire`: fee 750 appears once; a second `MissionExpire` is refused. `MissionNext` from Refuel lands on Payout.
+- Solo: leave Boarding alone for 3 minutes: the line goes amber with OVERTIME and one fee of 500, and the phase does not end.
+- 2 players: host and client both show the same phase, time left (within about a second) and fee total after every command. Run commands from the client as well as the host.
+- 2 players: join a second client mid-Boarding, and again after a fee: the newcomer shows the right phase, time and fees.
+- With lag (`NetEmulation PktLag=200` or the PIE lag setting): time left drifts by about the ping and never shows below 0:00 before OVERTIME; phase and fees still match once packets arrive.
+- Break it: `MissionStart` mid-phase from both players at once; `MissionJump` back to Boarding after its fee (timer restarts, no second fee); `MissionNext` after Complete (refused with a message); `MissionJump Foo` and `MissionJump TicketCheck` on a Cargo run (refused with a message); mash `MissionNext` and `MissionExpire` from both players in the same second; host quits mid-mission (clients must not crash); `MissionHUD` hides the line.
+
 **Smallest version worth playtesting:** stages 1-5 on a cargo run with 2 players: timed loading, a 4-item
 checklist with one seeded consequence, launch, one event, timed unload, refuel with the hose. If the hose and the
 skipped-check payoff are funny, the phase structure works.

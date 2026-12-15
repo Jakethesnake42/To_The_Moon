@@ -1,0 +1,118 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "MissionTypes.generated.h"
+
+/** Log category for the mission director and everything that drives mission phases. */
+DECLARE_LOG_CATEGORY_EXTERN(LogMission, Log, All);
+
+/** The kind of run. Each run type has its own phase list (see UMissionTemplate). */
+UENUM(BlueprintType)
+enum class EMissionRunType : uint8
+{
+	Cargo,
+	Passenger,
+	Mixed
+};
+
+/**
+ *  Every phase a mission can go through, in mission order (see Docs/MissionFlow_Plan.md, "The mission at a glance").
+ *  Run types skip the phases they don't use. None = no mission started; Complete = payout done, mission over.
+ *  Assets store these by name, so new values can be inserted later without breaking saved templates.
+ */
+UENUM(BlueprintType)
+enum class EMissionPhase : uint8
+{
+	None			UMETA(DisplayName = "No Mission"),
+	Boarding,
+	PreflightChecks	UMETA(DisplayName = "Pre-flight Checks"),
+	Launch,
+	TicketCheck		UMETA(DisplayName = "Boarding-pass Check"),
+	Cruise,
+	InFlightEvents	UMETA(DisplayName = "In-flight Events"),
+	Arrival			UMETA(DisplayName = "Arrival (Docking)"),
+	CargoUnload		UMETA(DisplayName = "Cargo Unload"),
+	ShoreLeave		UMETA(DisplayName = "Shore Leave"),
+	Refuel,
+	Payout,
+	Complete		UMETA(DisplayName = "Mission Complete")
+};
+
+/** One step of a mission template: which phase, its soft timer, and the fee charged once if the timer runs out. */
+USTRUCT(BlueprintType)
+struct FMissionPhaseEntry
+{
+	GENERATED_BODY()
+
+	/** The phase this entry runs. None and Complete are ignored if put in a template. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	EMissionPhase Phase = EMissionPhase::None;
+
+	/** Soft timer in seconds. 0 = untimed. Running out never ends the phase; it only charges LateFee once. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (ClampMin = "0", Units = "Seconds"))
+	float TimerSeconds = 0.0f;
+
+	/** Fee charged once when the timer runs out. PLACEHOLDER numbers until economy-designer sets them. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (ClampMin = "0"))
+	int32 LateFee = 0;
+
+	FMissionPhaseEntry() = default;
+	FMissionPhaseEntry(EMissionPhase InPhase, float InTimerSeconds, int32 InLateFee)
+		: Phase(InPhase), TimerSeconds(InTimerSeconds), LateFee(InLateFee) {}
+};
+
+/** One line of the mission's fee ledger (late fees now; payout lines later). */
+USTRUCT(BlueprintType)
+struct FMissionFeeEntry
+{
+	GENERATED_BODY()
+
+	/** Phase the fee was charged in. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	EMissionPhase Phase = EMissionPhase::None;
+
+	/** Why the crew was charged, for the results screen. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	FText Reason;
+
+	/** Amount charged (positive = money taken off the payout). */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	int32 Amount = 0;
+};
+
+/** The replicated "where are we" of the mission. Replicated as one struct so clients get it in one piece. */
+USTRUCT(BlueprintType)
+struct FMissionPhaseState
+{
+	GENERATED_BODY()
+
+	/** Current phase. None before a mission starts, Complete after payout. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	EMissionPhase Phase = EMissionPhase::None;
+
+	/** Index of the current phase in the active phase list (INDEX_NONE when None or Complete). */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	int32 PhaseIndex = INDEX_NONE;
+
+	/** Run type of the current mission. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	EMissionRunType RunType = EMissionRunType::Cargo;
+
+	/** Server world time (AGameStateBase::GetServerWorldTimeSeconds) when the phase started. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	double PhaseStartServerTime = 0.0;
+
+	/** Soft timer length in seconds; 0 = untimed. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	float PhaseDuration = 0.0f;
+
+	/** True once this phase's timer has run out (the fee has been charged; the phase carries on). */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	bool bTimerExpired = false;
+
+	/** Goes up by one every time a phase is entered, so clients notice a re-entry of the same phase. */
+	UPROPERTY()
+	int32 PhaseSerial = 0;
+};
