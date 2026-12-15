@@ -66,22 +66,34 @@ runs combine both. Later destinations can favour one type (a mining moon wants e
 
 ## Core loop
 
+The full phase-by-phase design (with timers, co-op roles and failure states) is in `Docs/MissionFlow_Plan.md`.
+Cargo runs skip the passenger phases; passenger runs skip the cargo unload; mixed runs do both.
+
 1. **Mission prep (hangar / pad).** Pick a contract from the board (passenger, cargo or mixed; destination,
-   load size, special requests). Refuel, stock supplies (food, oxygen canisters, spare parts), load luggage, board and seat
-   passengers. Optional: buy or fit upgrades.
-2. **Launch.** A short, tense sequence: checklist, ignition, the shake of ascent. Loose things fall over; badly
+   load size, special requests). Stock supplies (food, oxygen canisters, spare parts). Optional: buy or fit upgrades.
+2. **Boarding (timed).** Before the launch window closes: load and strap cargo, take and stow luggage, board and
+   seat passengers.
+3. **Pre-flight checks.** The crew works a physical checklist around the ship. Skipped checks come back as
+   problems in flight.
+4. **Launch.** A short, tense sequence: checklist, ignition, the shake of ascent. Loose things fall over; badly
    strapped passengers get thrown around.
-3. **Flight.** The main part of the mission. Keep systems running, look after passengers, and handle random events
-   and disturbances as they come. Length grows with destination.
-4. **Arrival.** Dock or land at the destination. Unload passengers, luggage and cargo. Some destinations have
-   their own landing hazard.
-5. **Shore leave (passenger and mixed runs).** Passengers spread out to the destination's attraction for a set
-   time. When the timer runs out (or the departure window closes), the crew has to find them, pry them away and
-   herd or carry them back aboard. Stragglers cost money; losing one is a disaster.
-6. **Payout.** Pay is based on passengers delivered, their mood on arrival, luggage intact, speed, and any special
-   requests met. Damage and losses cost money. A short results screen with funny stats ("passengers who left via
-   airlock: 0, nearly 1").
-7. **Upgrade.** Mission rewards unlock cosmetics and ship upgrades; money buys repairs, upgrades, new rooms
+5. **Flight.** The main part of the mission. Check boarding passes and deal with stowaways, serve passengers and
+   keep their moods up, keep systems running, and handle random events and disturbances as they come (asteroids,
+   repairs, EVA, recovering anyone blown out of the ship). Length grows with destination.
+6. **Arrival.** Dock or land at the destination. Some destinations have their own landing hazard.
+   - **Cargo unload (cargo and mixed runs):** unload the freight before the client's dock slot runs out.
+   - **Shore leave (passenger and mixed runs):** passengers spread out to the destination's attraction for a set
+     time. When the timer runs out (or the departure window closes), the crew has to find them, pry them away and
+     herd or carry them back aboard. Stragglers cost money; losing one is a disaster.
+7. **Refuel.** At the destination, drag the fuel hose to the ship, plug it in and pump before leaving. (The ship
+   starts each mission already fuelled by the ground crew; there is no hose job at home.)
+8. **Payout.** There is no played return flight: once the arrival work is done and the ship is refuelled, the
+   mission cuts straight to the payout. Timers are soft: running late or missing a criterion docks a fee, it
+   never ends the mission. Pay is based on passengers delivered, their mood on arrival, luggage and cargo intact,
+   speed, and any special requests met. Damage and losses cost money. A short results screen with funny stats
+   ("passengers who left via airlock: 0, nearly 1"). If side gigs are on, each player's secret side gig and
+   pranks are revealed here; the crew always wins or loses together (see `Docs/MissionFlow_Plan.md`).
+9. **Upgrade.** Mission rewards unlock cosmetics and ship upgrades; money buys repairs, upgrades, new rooms
    and crew tools. Reputation unlocks new
    destinations and bigger contracts. Back to step 1.
 
