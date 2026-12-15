@@ -20,7 +20,8 @@ the Blender MCP), Python generator scripts under `Tools/`, and headless Unreal c
 - **Mass and scale** come from the design doc. Model at real-world-ish scale in cm, pivot where it makes sense to
   grab or attach (rocket parts: pivot on the attach point).
 - **Readable silhouettes.** Players need to tell cargo types and rocket parts apart at a glance while things are flying around.
-- Keep the style consistent with `Docs/ArtStyle.md`. If there isn't one yet, propose it in your report.
+- Keep the style consistent with `Docs/ArtStyle.md` and work from the art-director's brief in `Docs/Art/Briefs/`
+  when there is one. Visual results go back to art-director for a style review.
 
 ## Rules
 - **Never use the unreal-mcp tools.** For anything inside the open editor, write the editor script and hand it to
