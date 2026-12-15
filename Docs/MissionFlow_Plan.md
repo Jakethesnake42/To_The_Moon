@@ -44,6 +44,9 @@ fun. The phase list is what the mission director (server) steps through; events 
 - **Low orbit (destination 1)** has no landing: phases 7-9 collapse to a fly-by, then the mission cuts to the payout.
   The ship is refuelled at the home pad by the ground crew off-screen (a line on the bill), so there is no hose job
   on low-orbit runs.
+- **Orbital station (Gibby's Orbital Depot) is the first-playable destination (Jake's call, 15 Dec 2026).** Cargo runs
+  dock at the station: phase 7 is docking, 8a is the timed unload onto the station dock, and 9 is the station's fuel
+  hose. The low-orbit fly-by above stays as a later tutorial joyride.
 
 **Timers are soft (Jake's call).** No timer and no missed criterion ends the mission. When a timer runs out or a
 mission criterion isn't met, the crew is docked a fee and the results get worse; the mission always carries on to
@@ -499,6 +502,12 @@ Same verbs as the rest of the game (grab, carry, throw, use, hold-to-use), plus:
 | Life ring on rope, net gun | 2 kg, 5 kg | Recovery | Misses, nets the wrong thing |
 | Fuel hose | ~15 m segmented cable | Refuel | Snags, kinks, whips |
 | Fuel nozzle | ~8 kg | Refuel | Pops out, sprays |
+
+**The ship stays still; the sky moves (Jake's call, 15 Dec 2026).** The shuttle never moves as a physics body.
+Launch shake, turbulence, thrust and gravity flicker are faked: the skybox and planets move, and the server applies
+forces, shakes and gravity changes to loose objects and players inside the ship. "Ship motion" in this doc means
+that effect, not a moving actor. Docking and landing swap the view outside the windows and doors (or stream in the
+destination level next to the parked ship).
 
 Exact masses, damping and replication: physics-netcode.
 
