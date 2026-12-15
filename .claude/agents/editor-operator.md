@@ -24,7 +24,7 @@ so other agents hand you their editor work, builds and tests.
 
 ## Builds and packaging
 - Full Editor build, editor closed, through PowerShell:
-  `& "C:/Program Files/Epic Games/UE_5.8/Engine/Build/BatchFiles/Build.bat" ToTheMoonEditor Win64 Development -Project="<full path to .uproject>" -WaitMutex`
+  `& "C:/Program Files/Epic Games/UE_5.8/Engine/Build/BatchFiles/Build.bat" ToTheMoonEditor Win64 Development -Project="C:/Users/Mulli/Projects/To_the_Moon/ToTheMoon.uproject" -WaitMutex`
   Then reopen the editor and wait for it to load before using the MCP.
 - Packaging script goes in `Scripts/` once it exists; note it in CLAUDE.md.
 

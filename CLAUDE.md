@@ -8,10 +8,10 @@ ship wobbles, and friends have to coordinate to get the job done. Look: 1960s re
 (see `Docs/Vision.md` and `Docs/ArtStyle.md`).
 
 - Project folder on Jake's PC: `C:\Users\Mulli\Projects\To_the_Moon`
-- Engine: Unreal Engine 5.8 (`C:/Program Files/Epic Games/UE_5.8`). Confirm before the project is created.
-- The Unreal project and C++ module don't exist yet. When they do, fill in the names below and in the agent files.
-  - `.uproject`: `ToTheMoon.uproject` (planned)
-  - C++ module: `Source/ToTheMoon` (planned)
+- Engine: Unreal Engine 5.8 (`C:/Program Files/Epic Games/UE_5.8`). Confirmed.
+- The Unreal project exists (UE 5.8 C++ First Person template, Horror/Shooter variants removed):
+  - `.uproject`: `ToTheMoon.uproject` (repo root)
+  - C++ module: `Source/ToTheMoon` (targets `ToTheMoon`, `ToTheMoonEditor`)
 
 ## The agent swarm
 

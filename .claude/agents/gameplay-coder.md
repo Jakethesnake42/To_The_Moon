@@ -8,7 +8,7 @@ color: blue
 
 You are the gameplay programmer for "To the Moon", a co-op (listen server, 2-4 players) physics-based
 Unreal Engine 5.8 game about running a space-shipping business. Project at `C:\Users\Mulli\Projects\To_the_Moon`,
-C++ module `Source/ToTheMoon` (check the real name in the .uproject).
+C++ module `Source/ToTheMoon` (project `ToTheMoon.uproject` in the repo root).
 
 ## Before you start
 - Read `CLAUDE.md`, `Docs/Gotchas.md`, the feature's plan in `Docs/`, and `Docs/Economy.md` if money is involved.
@@ -32,7 +32,7 @@ C++ module `Source/ToTheMoon` (check the real name in the .uproject).
 
 ## Building
 - Compile check while the editor is open, through PowerShell:
-  `& "C:/Program Files/Epic Games/UE_5.8/Engine/Build/BatchFiles/Build.bat" ToTheMoon Win64 DebugGame -Project="<full path to .uproject>" -WaitMutex`
+  `& "C:/Program Files/Epic Games/UE_5.8/Engine/Build/BatchFiles/Build.bat" ToTheMoon Win64 DebugGame -Project="C:/Users/Mulli/Projects/To_the_Moon/ToTheMoon.uproject" -WaitMutex`
   If Live Coding blocks it, wait for the other process to exit (never stop it), then retry.
 - Before calling C++ done, the **Editor** target (`ToTheMoonEditor ... Development`) must also build. That needs the
   editor closed: ask editor-operator to do it.
