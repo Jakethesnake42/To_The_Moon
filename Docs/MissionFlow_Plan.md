@@ -509,6 +509,10 @@ forces, shakes and gravity changes to loose objects and players inside the ship.
 that effect, not a moving actor. Docking and landing swap the view outside the windows and doors (or stream in the
 destination level next to the parked ship).
 
+**Update (16 Dec 2026): the ship is pilotable.** The pilot flies a server-owned nav state and the exterior moves
+around the still ship from it; ship motion now comes from the pilot as well as from scripted shakes. AUTO reproduces
+the automatic cruise and docking described here. See `Docs/ShipFlightDamage_Plan.md`.
+
 Exact masses, damping and replication: physics-netcode.
 
 ## Economy hooks
@@ -809,9 +813,9 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
 **Milestone 5: mixed runs and the reward loop**
 14. **Mixed run template.** Mission director runs both 8a and 8b in parallel; boarding has both passengers and
     cargo. Test: 4-player PIE, crew splits at arrival. [gameplay-coder; economy-designer for mixed pay]
-15. **Asteroid avoidance.** Spawned asteroid paths, radar scope, hits cause damage and leaks. [physics-netcode for
+15. **Asteroid avoidance.** (Moved to milestone 4F, stage F4 in `Docs/ShipFlightDamage_Plan.md`.) Spawned asteroid paths, radar scope, hits cause damage and leaks. [physics-netcode for
     ship hits; gameplay-coder for scope and damage]
-16. **EVA.** Suit up, tether, grab rails, windshield scraping. [physics-netcode for tether and zero-g movement;
+16. **EVA.** (Moved to milestone 4F, stage F6 in `Docs/ShipFlightDamage_Plan.md`.) Suit up, tether, grab rails, windshield scraping. [physics-netcode for tether and zero-g movement;
     gameplay-coder for the job]
 17. **Side gigs.** Owner-only gig assignment at mission start, 3 gigs (one cosmetic, one cash, one upgrade reward),
     progress tracking, rewards, capped team cost, lobby toggle (default On). Test: 3 players, each sees only their

@@ -130,6 +130,19 @@ The Pilot station should feel like working a real 60s machine without needing a 
 - **Physics touches the cockpit too:** a loose mug rolls across the console, a jolt bumps the throttle, a broken
   switch needs a smack.
 - No menus or complex flight model. Depth comes from doing simple things while the ship falls apart.
+- **The ship is really flown (Jake, 16 Dec 2026).** Yoke and throttle steer the shuttle through a flight lane:
+  dodge hazards, trade speed for fuel, dock by hand. An AUTO button holds course (it never dodges) so the pilot can
+  leave the seat. The ship still stays still in the world; the outside moves around it. See
+  `Docs/ShipFlightDamage_Plan.md`.
+- **Hull Status Board:** a light-up ship outline above the windshield shows every damaged zone.
+
+## Ship damage and repairs (Jake, 16 Dec 2026)
+
+Damage is visible: hits dent, hole, scorch and set fire to zones of the ship, shown on the inside wall, on the
+outer hull and on the Hull Status Board. Some damage is fixed inside (wiring, fires, patching a hole), some only
+outside on an EVA (thrusters, antenna, windshield junk, riveting a new plate over a patched hole). Damage changes
+the flying (a broken thruster pulls to one side). Unrepaired damage is a repair bill at payout; the mission never
+fails from damage, the tug tows you in instead. Full spec: `Docs/ShipFlightDamage_Plan.md`.
 
 ## NPC passengers
 
@@ -250,6 +263,7 @@ No numbers here; economy-designer owns them. What each should feel like:
 - Cargo runs first: crates, tie-down straps and a client loading dock. Passenger runs follow as the next stage.
 - (Next stage) Passengers who board, sit, belt in, have 2-3 needs and a mood meter, and can be knocked around.
 - Launch to the orbital station with a simple flight phase (the ship stays still in the world; the sky moves and forces shake the cabin).
+- (Milestone 4F) A pilotable ship with AUTO, visible damage zones, inside repairs and EVA outside repairs, asteroid hazards.
 - 3-4 events: turbulence, hull leak (two-person), gravity flicker, shifting load (runaway passenger once passengers arrive).
 - 2-player listen server co-op.
 - A simple results screen with pay.
@@ -263,7 +277,7 @@ No numbers here; economy-designer owns them. What each should feel like:
 
 **Could**
 - 3-5 invented worlds.
-- EVA (spacewalk) events.
+- EVA beyond the repair jobs (mag-boots hull walking, a dorsal rock-blaster turret).
 - Pets, VIPs, multi-stop routes.
 - Ship customisation and cosmetics.
 - Proximity voice chat, ship intercom.
@@ -281,8 +295,8 @@ The next slice adds four passengers and one attraction with a shore-leave round-
    space station?
 3. **The ship:** does the crew build or assemble the shuttle, or is it a fixed shuttle that gets upgraded (new
    rooms, parts)? Or one shuttle early and a choice of shuttles later?
-4. **Piloting:** how much real flying is there? Full manual control, or mostly autopilot with the pilot handling
-   key moments (launch, hazards, landing)?
+4. ~~**Piloting:**~~ Answered 16 Dec 2026: real manual flying (lane, hazards, throttle, manual docking) with an
+   AUTO button for solo play and for leaving the seat.
 5. **Failure rules:** can a mission fail outright (ship destroyed, all passengers lost), or does it always end and
    just pay less? What happens if a passenger is lost?
 6. **Mission length:** roughly how long should a flight be (5 minutes? 20?) and should later destinations be much
