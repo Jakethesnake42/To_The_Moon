@@ -6,11 +6,11 @@ Milestones and what's next. The main session keeps this current with Jake.
 2. Project setup: UE 5.8 C++ project, unreal-mcp plugin, git — done: UE 5.8 C++ First Person project ToTheMoon, Unreal MCP server (Auto Start on, port 8000) with the editor toolsets, connection verified
 3. First playable (cargo run): load and strap down crates, launch, survive two events, dock at the orbital station (Gibby's Orbital Depot), unload under the dock clock, refuel with the hose, get paid — built (stages 1-6, see `Docs/Mechanics.md`)
 4. Passenger runs: boarding, moods, one destination attraction with a shore-leave round-up — in progress: stage 7
-   (boarding) built, stage 12 (moods) being built. **Paused after the moods PR** for milestone 4F, then resumes with
+   (boarding) and stage 12 (moods) built (PRs 14 and 16). **Paused** for milestone 4F, then resumes with
    stages 13, 11, 8, 9 (see `Docs/PassengerRuns_Plan.md`).
 4F. **Fly it, break it, fix it:** a pilotable ship (yoke, throttle, AUTO, manual docking), visible damage zones on
    the inside walls and the outer hull, a Hull Status Board, asteroid hazards, inside repairs and EVA outside
-   repairs. Stages F1-F7 in `Docs/ShipFlightDamage_Plan.md` — next after the moods PR (Jake, 16 Dec 2026)
+   repairs. Stages F1-F7 in `Docs/ShipFlightDamage_Plan.md` — in progress: F1 started 16 Dec 2026
 5. Mixed runs and the reward loop (cosmetics, ship upgrades) — not started. Asteroid avoidance (old stage 15) and
    EVA (old stage 16) moved into milestone 4F.
 

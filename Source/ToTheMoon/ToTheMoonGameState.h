@@ -15,6 +15,7 @@ class UCargoDeliveryComponent;
 class URefuelComponent;
 class UPayoutComponent;
 class UPassengerManifestComponent;
+class UShipNavComponent;
 
 /**
  *  Replicated game state shared by the whole crew.
@@ -25,7 +26,8 @@ class UPassengerManifestComponent;
  *  the arrival sequence (server-run docking timeline, replicated to every client)
  *  the cargo delivery (server-run unload tally and delivery receipt, replicated to every client)
  *  the refuel (server-run pump, tank and fuel bill, replicated to every client)
- *  and the payout (server-built run summary and Gibby's stamp, replicated to every client).
+ *  the payout (server-built run summary and Gibby's stamp, replicated to every client)
+ *  and the ship's nav state (server-run flight sim at 30 Hz, interpolated on clients). Replicates at 30 Hz for it.
  */
 UCLASS()
 class AToTheMoonGameState : public AGameStateBase
@@ -72,6 +74,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Passengers")
 	UPassengerManifestComponent* GetPassengerManifest() const { return PassengerManifest; }
 
+	/** The ship's nav state (flight sim, pilot, AUTO; Docs/ShipFlightDamage_Plan.md F1). Valid on server and clients. */
+	UFUNCTION(BlueprintPure, Category = "Flight")
+	UShipNavComponent* GetShipNav() const { return ShipNav; }
+
 private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission", meta = (AllowPrivateAccess = "true"))
@@ -100,4 +106,7 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passengers", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPassengerManifestComponent> PassengerManifest;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UShipNavComponent> ShipNav;
 };

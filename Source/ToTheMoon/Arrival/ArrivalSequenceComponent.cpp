@@ -4,6 +4,7 @@
 #include "Arrival/ArrivalMotionBridge.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
+#include "Flight/ShipNavComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/ShipMotionBridge.h"
@@ -200,7 +201,14 @@ float UArrivalSequenceComponent::GetSecondsUntilArrival(const UObject* WorldCont
 	}
 
 	// The current phase's own countdown, then every phase before Arrival must move on by itself too
-	const float CurrentLeft = Director->GetAutoAdvanceSecondsLeft();
+	float CurrentLeft = Director->GetAutoAdvanceSecondsLeft();
+
+	// Since F1 the nav state ends Cruise on arrival distance (Docs/ShipFlightDamage_Plan.md): its own estimate
+	if (CurrentLeft < 0.0f && State.Phase == EMissionPhase::Cruise && State.bAutoAdvanceSuspended)
+	{
+		const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject);
+		CurrentLeft = Nav ? Nav->GetSecondsToArrival() : -1.0f;
+	}
 	if (CurrentLeft < 0.0f)
 	{
 		return -1.0f;

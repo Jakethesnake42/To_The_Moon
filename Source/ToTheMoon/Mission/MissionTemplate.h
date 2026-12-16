@@ -10,6 +10,7 @@
 #include "Refuel/RefuelTypes.h"
 #include "Payout/PayoutTypes.h"
 #include "Passengers/PassengerTypes.h"
+#include "Flight/ShipNavTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -54,6 +55,12 @@ public:
 	/** Where the run goes; the HUD says "Arriving at <this> in 0:31" and "Docked at <this>" (Docs/ArrivalUnload_Plan.md). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")
 	FText DestinationName = NSLOCTEXT("MissionTemplate", "DefaultDestination", "Gibby's Orbital Depot");
+
+	/** The nav state's flight feel for this run: speeds, yoke response, wobble, lane size, fuel dial, felt motion
+	 *  (Docs/ShipFlightDamage_Plan.md, F1). The leg length is AutoCruiseSpeedMs x the Cruise entry's AutoAdvanceSeconds.
+	 *  PLACEHOLDERS (physics-netcode). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Flight")
+	FShipNavTuning FlightTuning;
 
 	/** The docking timeline at Arrival (brake, clunk, exterior switch, length). PLACEHOLDERS. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")

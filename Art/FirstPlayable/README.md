@@ -10,8 +10,9 @@ Rebuild everything (FBX, textures, .blend, renders) in about a minute:
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable
 ```
 
-Add `--only PassengerBoarding` (or `--only PassengerMoods`) after the folder to export FBX and render previews for that section only (the
-whole kit is still built and the `.blend` saved; the other sections' FBX, renders and palette files are left alone).
+Add `--only PassengerBoarding` (or `--only PassengerMoods`, `--only FlightDeck`) after the folder to export FBX and render previews for that section only (the
+whole kit is still built and the `.blend` saved; the other sections' FBX and renders are left alone, and the palette
+files are rewritten only if the swatch list changed).
 
 ## How the colour works (the "palette texture" rule)
 
@@ -104,7 +105,8 @@ Imported 16 Dec 2026: all eight sockets come through. `import_to_unreal.py` clea
 `Tag.001` / `Tag.002` (Blender's unique-name suffix) to `Tag`, and undoes the extra local roll of -90 the FBX importer
 gives every empty, so the frames match the convention above (checked with a TextRender on the seat's Label: "1A" reads
 upright). Use TextRender vertical alignment Center, or the text hangs above the plate. A face listed as -Y here faces
-+Y in Unreal.
++Y in Unreal. It also resets every socket's relative scale to 1: the importer gives each one scale 100 (see the import
+notes), which made anything attached with KeepRelativeTransform 100x too big.
 
 | Mesh | Socket | Location (m) | Faces | TextRender |
 | --- | --- | --- | --- | --- |
@@ -199,12 +201,126 @@ existing `SM_Ctrl_Toggle_Base` (at the plate's `Toggle` socket) + `SM_Ctrl_Toggl
 | SM_Ctrl_SeatBeltPlate | Toggle | (0, 0, 0.006) | +Z out of the panel |
 | SM_Ctrl_SeatBeltPlate | RepeaterLens | (0.058, 0.055, 0.006) | +Z out of the panel |
 
-**Notes:** the lit call lens uses `MI_Palette_Sign` (1.5x glow; at 6x its Signal Blue clipped to the same pale cyan as the Go Green belt lamp); the lit repeater uses plain `MI_Palette`. The call-lamp stalk passes under
+**Notes:** the lit call lens uses `MI_Palette_Lamp` (exposure-compensated, so its Signal Blue stays blue; it was on `MI_Palette_Sign` before the flight deck added the lamp MI, and at 6x it clipped to the same pale cyan as the Go Green belt lamp); the lit repeater uses plain `MI_Palette`. The call-lamp stalk passes under
 1 cm behind the brim of the sun hat on the grey-box seated stand-in; check it against the real seated mannequin and
 raise `CALL_Z` or move `CALL_X` back in the script if a hat hides the lens. The dispenser is static (no physics); the
 cup simulates (0.3 kg on the Blueprint).
 
+## Flight deck (milestone 4F, stage F1; built 16 Dec 2026, not yet imported)
+
+Section 8 of `build_first_playable.py` (`--only FlightDeck`), from `Docs/Art/FlightDeck_Brief.md`. Previews:
+`Renders/10_FlightDeck.png` (+ `_Gray`), a 4 x 4 sheet: 3/4 overview in two hold segments closed by the nose wall; the
+cabin-door view (about 6 m, AUTO on); the nose wall; over the pilot's right shoulder; the seat from behind; the left
+wing (launch key, gyro toggle, belt plate); the yoke pulled back -12 and pushed forward +10 (side views); roll -40 /
++40; throttle idle / cruise / full; AUTO off / on; the course ball level, nose up 20 + roll 30, rolled 90; the OFF COURSE
+lamp off / on; speed and fuel dials at empty / half / full; the docking reticle placed. `Renders/11_FlightDeck_PilotEye.png`
+(+ `_Gray`): camera at `PilotEye`, 90 deg horizontal FOV, 16:9, level, -8 deg, and -8 deg with a pale depot-hull card
+behind the glass and the reticle shown. The starfield and depot cards are preview-only (never exported).
+
+Rebuild: the Blender command at the top with `--only FlightDeck`. A partial run now also rewrites the palette files when
+the swatch list changed (it did here: **cell 22 `EarthSky` `#8ECAE6`**, U 0.8125, V 0.625, satin 0.5, not metal, no
+emissive; no other cell changed).
+
+**Deck frame** = the console's pivot (floor centre of its footprint): +X toward the nose (the pilot faces +X), +Y = the
+pilot's left, +Z up. In Unreal flip Y (see the import notes). **Panel frame** (sockets on the console's slope and hood
+face): +Z out of the panel toward the pilot, +X up the panel, +Y = the pilot's left, as `SM_Ctrl_SeatBeltPlate`.
+
+| Asset | What it is | Pivot / moving part | Tris (budget) | Collision |
+| --- | --- | --- | --- | --- |
+| SM_FlightDeck_PilotSeat | Captain's chair 0.72 x 0.74 x 1.28: cream bucket shell, orange cushions with tuck seams, egg-chair head wings, chrome pedestal, slate armrests (right one 10 cm short), badges front and back of the head, taped cushion split, CAPTAIN / OR WHOEVER card | Floor centre, faces +X; at console `PilotSeat` | 2,184 (2,500) | 2 UCX: pan block 0.72 x 0.74 x 0.47, back box on the 12 deg tilt |
+| SM_FlightDeck_Console | Low console 2.0 x 0.8 x 1.06: slate body, walnut knee panel with orange stripe and GOPHER SPACELINES plaque, walnut slope panel, slate hood face with 1.5 cm Ink recesses (dials and hull slot r 0.13, radar slot r 0.14) and the course-ball well (r 0.14, 0.34 deep), chrome strip, glare shield with a cream round-nosed lip at x -0.11 | Floor centre; holds every control by socket | 1,161 (2,500) | 3 UCX 2 cm under the panels: knee block, slope wedge hull, hood hull |
+| SM_FlightDeck_YokeColumn | Slate floor plate, Ink bellows boot, slate tube, chrome collar at 0.82, fork cap | Floor boot; pitch about local Y, -12 (back) to +10 | 408 (600) | 1 UCX box 0.20 x 0.20 x 0.82 |
+| SM_FlightDeck_YokeWheel | Chrome hub with a Gibby badge toward the pilot, slate ram's-horn U, Hi-Vis capsule grips (top at deck z 1.00), chrome tip domes, Ink thumb button (left horn) | Hub centre; roll about local X, +/-40 | 944 (1,200) | none |
+| SM_FlightDeck_ThrottleQuadrant | Slate housing 0.14 x 0.34 x 0.09, arched top, chrome top plates either side of an Ink slot, Go Green idle band (Ink dot) and Hazard Red full band (Ink triangle) on the +Y edge, IDLE / FULL strip on the +Y side | Base centre on the panel | 525 (900) | 1 UCX box (the mug stops here) |
+| SM_FlightDeck_ThrottleLever | Twin chrome shafts 0.04 apart, 0.24 tall, Hi-Vis crossbar grip, chrome end rings | At quadrant `LeverPivot`; about local Y: idle -30 (toward the pilot), full +30 | 320 (400) | none |
+| SM_FlightDeck_AutoBase | Slate plinth 0.18 x 0.16, Hi-Vis square collar centred 2.5 cm up the slope, AUTOPILOT / (MOSTLY) placard toward the pilot | Base centre on the panel | 471 (500) | none (console UCX under it) |
+| SM_FlightDeck_AutoCap_Off / _On | Soft square cap 9 x 9 x 4 with an AUTO legend 2 mm proud. Off: Panel Slate cap, Hull Cream legend (dark off, Review 1). On: Go Green glow (`MI_Palette_Lamp`), Ink legend | Same pivot as the base; sinks along local -Z: press 1.5 cm, engaged latched at 1.0 cm | 157 each (300) | none |
+| SM_FlightDeck_CourseBallHousing | Deep Ink cup r 0.155 behind the ball, chrome bezel r 0.15 / 0.13 on the hood face (leaning back with it), slate lamp tab | Ball centre, deck axes (console `CourseBall`) | 460 (700) | none |
+| SM_FlightDeck_CourseBall | r 0.13 UV sphere 24 x 16: Earth Sky top, walnut bottom, Ink horizon, orange line with Ink edges round the vertical XZ great circle, Ink pitch ladder front and back | Sphere centre, deck axes; code sets its relative rotation | 896 (1,000) | none |
+| SM_FlightDeck_CourseBallMarker | Placeholder Gibby G badge r 0.03 floating 1 cm in front of the ball, orange Ink-edged wings, chrome arm from the bezel bottom | Ball centre (same socket, zero offset) | 288 (300) | none |
+| SM_FlightDeck_OffCourseLamp_Off / _On | Rounded triangle lens 4.5 cm a side, 1.2 cm thick, pointing up the panel. Off: Panel Slate. On: Hazard Red glow (`MI_Palette_Lamp`) | Base centre at housing `OffCourseLamp` | 32 each (60) | none |
+| SM_FlightDeck_DialFace_Speed | Chrome bezel r 0.115, cream face, 270 deg sweep, Go Green 0-15% (dot), Hazard Red 80-100% (triangle), 9 ticks, SPEED, rocket icon | Face back centre, +Z out, 12 o'clock = +X | 506 (700) | none |
+| SM_FlightDeck_DialFace_Fuel | Same with Hazard Red 0-20% (triangle), FUEL, E / F, fuel-drop icon | as above | 462 (700) | none |
+| SM_FlightDeck_DialNeedle | Ink tapered blade 8.8 cm along +X, chrome hub cap (shared by both dials) | At face `Needle`; about local +Z: angle = 135 - 270 x value | 48 (60) | none |
+| SM_FlightDeck_BlankPlate | Slate plug filling the 1.5 cm recess + slate flange r 0.135, four chrome screws, taped INSTRUMENT / ON ORDER card | Back centre (recess floor), +Z out, +X up. Radar slot: scale (1.1, 1.1, 1.0) | 419 (450, raised in Review 1 for the joke card's text) | none |
+| SM_FlightDeck_NoseBulkhead | Hold outline (as `SM_Hold_Bulkhead`), 15 cm thick, 2.4 x 1.0 rounded windshield opening (z 0.98-1.98), slate reveal, chrome mullions at Y +/-0.62, chrome frame ring with 24 rivets, slate dado + orange stripe, empty board mount tilted 15 deg | Floor centre, wall X 0..0.15, cabin face at X 0; place at deck x +0.50 | 1,150 (2,200) | 4 wall boxes round the opening + 1 thin box filling the opening at the glass plane |
+| SM_FlightDeck_WindshieldGlass | Three flat single-sided panes toward the cabin + six glint strips (vertex alpha 1; panes 0). Slot 0 = `M_Windshield_Glass` | Floor centre in the glass plane; at bulkhead `Glass` | 42 (200) | none |
+| SM_FlightDeck_DockReticle | Orange hand-painted ring 0.40 across with four outside ticks, 0.4 cm Ink edges, taped LINE UP HERE / (APPROX.) card. Opaque `MI_Palette`, 3 mm in front of the glass | Ring centre, deck axes; at bulkhead `Reticle`. F1: placed hidden | 341 (400) | none |
+
+Whole deck as placed (both meshes of every two-state pair, the radar plate twice, plus the reused left-wing controls):
+about 12,000 tris, under the 18,000 budget.
+
+**Sockets** (Blender metres, deck frame for the console; in Unreal multiply by 100 and flip Y; `import_to_unreal.py`
+undoes the importer's extra roll, see above):
+
+| Mesh | Socket | Location | Frame | What goes there |
+| --- | --- | --- | --- | --- |
+| Console | PilotSeat | (-1.08, 0, 0) | deck axes | `SM_FlightDeck_PilotSeat` |
+| Console | YokePivot | (-0.55, 0, 0) | deck axes | `SM_FlightDeck_YokeColumn` |
+| Console | CourseBall | (0.06, 0, 0.89) | deck axes, no tilt | housing, ball, marker |
+| Console | Dial_Speed / Dial_Fuel | hood face y +0.42 / -0.82, z 0.89, on the recess floor | panel frame (hood, leans back 11.3 deg) | dial face + needle |
+| Console | Slot_HullDial / Slot_Radar | hood face y +0.82 / -0.44, z 0.89, recess floor | panel frame | `SM_FlightDeck_BlankPlate` (radar scaled 1.1, 1.1, 1.0); F3 hull dial / F4 radar scope later |
+| Console | Auto / Throttle | slope halfway up (0.175 m), y +0.34 / -0.36, on the walnut panel | panel frame (slope 23.6 deg) | AUTO base + cap / quadrant + lever |
+| Console | LaunchKey | slope halfway, y +0.88 | panel frame | `SM_Ctrl_LaunchKey_Base` + key (key 0.03 above) |
+| Console | GyroToggle | slope halfway + 0.08, y +0.72 | panel frame | `SM_Ctrl_Toggle_Base` + arm (arm 0.025 above) |
+| Console | SeatBeltPlate | slope halfway - 0.05, y +0.58 | panel frame | `SM_Ctrl_SeatBeltPlate` + toggle + repeater lens (its own sockets) |
+| Console | Spare_1 / Spare_2 | slope halfway, y -0.66 / -0.88 | panel frame | empty in F1 |
+| PilotSeat | SitPoint / PilotEye / ExitPoint | (0.05, 0, 0.47) / (0.18, 0, 1.22) = deck (-0.90, 0, 1.22) / (0, 0.80, 0) | +X forward | pelvis / seated camera (pitch -8, no head bob) / stand point on the pilot's left |
+| YokeColumn | Wheel | (0, 0, 0.88) | +X toward the nose | `SM_FlightDeck_YokeWheel` |
+| YokeWheel | Grip_L / Grip_R | (0, +/-0.17, 0.06) | +X toward the nose | hand IK |
+| ThrottleQuadrant | LeverPivot | (0, 0, 0.05) | panel frame | `SM_FlightDeck_ThrottleLever` |
+| CourseBallHousing | OffCourseLamp | on the lamp tab at the bezel's 10 o'clock (pilot's upper left) | +Z out of the hood face, +X up it | OFF COURSE lamp pair |
+| DialFace_Speed / _Fuel | Needle | (0, 0, 0.05) | +Z out | `SM_FlightDeck_DialNeedle` |
+| NoseBulkhead | Glass | (0.10, 0, 0) | deck axes | `SM_FlightDeck_WindshieldGlass` |
+| NoseBulkhead | HullBoard | board plate centre, (-0.065, 0, 2.24) | +Z out toward the cabin (tilted 15 deg down), +X up | F3 Hull Status Board (1.20 x 0.35) |
+| NoseBulkhead | Reticle | (0.097, 0, 1.22) | deck axes | `SM_FlightDeck_DockReticle` |
+
+**Two-state pairs** (same pivot, show one, hide the other): AUTO cap `_Off` / `_On` (the On cap also sits 1.0 cm down
+when engaged), OFF COURSE lamp `_Off` / `_On`.
+
+**Materials:** `SM_FlightDeck_AutoCap_On` and `SM_FlightDeck_OffCourseLamp_On` use `MI_Palette_Lamp` (child of
+`M_Toon_Master` with `ExposureCompensate` on, EmissiveStrength 1.0: emissive x EyeAdaptationInverse, so the lamp keeps
+its swatch's hue at any exposure). `SM_FlightDeck_WindshieldGlass` uses `M_Windshield_Glass` (translucent, Surface
+ForwardShading, Starlight, opacity lerp(0.06, 0.30, vertex alpha), roughness 0.2, specular 0.5, no refraction). Everything
+else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow and the glass with the same opacity rule.
+
+**Departures from the brief** (geometry that did not fit as written; all accepted in the brief's Review 1, yoke pitch now -12..+6):
+1. Ball well and radar recess are r 0.14, not 0.16: the hood face is 0.30 m tall round z 0.89, so r 0.16 would cut
+   into the glare shield and the slope. The blank plate is r 0.135 with a plug, so it covers both (radar at 1.1x, not 1.25x).
+2. OFF COURSE lamp at the bezel's 10 o'clock, not on top: on top it sits under the glare-shield lip and is hidden
+   from `PilotEye`.
+3. Throttle slot: the twin shafts are 4 cm apart, so the Ink slot is 6 cm wide (the brief's 3 cm would not pass them).
+   The housing top is a gentle arc (radius 0.30 about a point below the panel); the bands sit at the ends of the plate
+   (0-15% and 85-100% of its length), where the grip hangs over them at idle and full.
+4. Reticle: the 6 o'clock tick is 2.3 cm, not 10 (the ring's bottom is 4 cm above the sill, z 0.98), and the card sits
+   left of the ring at z 1.06 instead of below-left (below would be inside the wall).
+5. Yoke at +10 deg clears the walnut knee panel's top edge by about 0.6 cm, not 4 cm (column r 0.035 from x -0.55).
+   +6 deg gives 4.6 cm: gameplay-coder may want -12..+6.
+6. From `PilotEye` at -8 deg, the throttle grip (cruise) covers the lower right of the radar slot. Fine for the blank
+   plate; check again when F4's scope goes in.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
+
+**Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
+scales the mesh root x100 to reach centimetres, and the legacy importer copies that inherited 100 into every socket's
+relative scale. `fix_sockets` resets each socket to scale 1 on every run (the report lists `scale 100->1`), so a
+re-import no longer brings it back. An export-side fix would be to write centimetres with the scale baked into the
+data (`apply_scale_options='FBX_SCALE_NONE'` plus `bake_space_transform=True`, so `UnitScaleFactor` is 1 and the
+importer has nothing to convert), but that rewrites every FBX through Blender's experimental "Apply Transform" path and
+needs a full re-export and re-import check first, so the export is left as it is.
+
+**Lamp materials:** slot 0 of `SM_FlightDeck_AutoCap_On`, `SM_FlightDeck_OffCourseLamp_On` and
+`SM_Cabin_Seat_CallLampOn` gets `MI_Palette_Lamp`; `SM_Cabin_SeatBeltSign_FaceOn` gets `MI_Palette_Sign`. Only a
+full or `--set FlightDeck` run (re)builds `MI_Palette_Lamp`; a `--set PassengerMoods` run loads it and falls back to
+`MI_Palette` if it does not exist yet.
+
+Import just the flight deck set (21 meshes; also re-imports the two palette textures for cell 22, adds the
+`ExposureCompensate` switch to `M_Toon_Master` if it is missing without touching the rest of its graph, and builds
+`MI_Palette_Lamp` and `M_Windshield_Glass`). It writes `import_report_FlightDeck.txt`:
+
+```
+py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set FlightDeck
+```
 
 Import just the passenger moods set (7 meshes and the 8 icon textures into `Textures/Icons/`: sRGB on,
 UserInterface2D (RGBA), mips SimpleAverage, never stream, filter default). It only loads the stage 7 materials and

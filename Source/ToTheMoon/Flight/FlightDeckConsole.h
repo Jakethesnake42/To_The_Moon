@@ -1,0 +1,269 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "FlightDeckConsole.generated.h"
+
+class AAutopilotButton;
+class APilotSeat;
+class UBoxComponent;
+class USceneComponent;
+class UStaticMesh;
+class UStaticMeshComponent;
+
+/**
+ *  The flight deck console and its moving instruments (Docs/ShipFlightDamage_Plan.md section 1, stage F1;
+ *  Docs/Art/FlightDeck_Brief.md sections 2-8; sockets in Art/FirstPlayable/README.md "Flight deck").
+ *  Place one actor where the console stands (pivot = floor centre of the console, X toward the nose). Every instrument
+ *  is a component on the console mesh's socket: yoke column + wheel, throttle quadrant + lever, course ball (housing,
+ *  ball, gopher marker, OFF COURSE lamp), speed and fuel dials, the two "ON ORDER" blank plates. Without the mesh (not
+ *  imported yet) the parts sit at the brief's numbers. The pilot seat and the AUTO button are their own actors (they are
+ *  Use targets): set LinkedPilotSeat / LinkedAutoButton and press "Snap Linked Actors" to put them on their sockets.
+ *
+ *  Collision: only the static parts collide (the console's UCX, the throttle quadrant's, and YokeBlocker, a fixed box
+ *  where the yoke column stands). Every moving part (yoke column and wheel, lever, course ball, needles) is NoCollision,
+ *  so the per-frame animation never pushes crates or players.
+ *
+ *  Not replicated, purely cosmetic: every machine animates the parts each frame from UShipNavComponent's smoothed getters
+ *  (the yoke and lever from GetYoke / GetThrottleLever, the ball from the attitude and lane offset, the needles from
+ *  speed and fuel). On the seated pilot's own machine, while AUTO is off, the yoke and lever show the local input at once.
+ *
+ *  Signs are in Unreal terms (the brief's numbers are Blender's; its Y axis is flipped on import): the values below are
+ *  the defaults to check once in PIE (see each property).
+ */
+UCLASS()
+class TOTHEMOON_API AFlightDeckConsole : public AActor
+{
+	GENERATED_BODY()
+
+public:
+
+	AFlightDeckConsole();
+
+	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	/** Editor: moves LinkedPilotSeat to the PilotSeat socket and LinkedAutoButton to the Auto socket. */
+	UFUNCTION(CallInEditor, BlueprintCallable, Category = "Flight Deck")
+	void SnapLinkedActors();
+
+	/** World transform of a console socket (or the brief's spot for it when the mesh has none). Any side. */
+	UFUNCTION(BlueprintPure, Category = "Flight Deck")
+	FTransform GetDeckSocketTransform(FName Socket) const;
+
+	/** World transform of a yoke grip (wheel sockets Grip_L / Grip_R), for hand IK later. Any side. */
+	UFUNCTION(BlueprintPure, Category = "Flight Deck")
+	FTransform GetYokeGripTransform(bool bLeft) const;
+
+protected:
+
+	virtual void BeginPlay() override;
+
+	// ---- Components ----
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck")
+	TObjectPtr<USceneComponent> Root;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck")
+	TObjectPtr<UStaticMeshComponent> ConsoleMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Yoke")
+	TObjectPtr<UStaticMeshComponent> YokeColumn;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Yoke")
+	TObjectPtr<UStaticMeshComponent> YokeWheel;
+
+	/** Static stand-in for the yoke column's collision (the column's own UCX box, 20 x 20 x 82 cm, at its rest pose). The
+	 *  animated column and wheel are NoCollision, so they never shove props; this box never moves. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Yoke")
+	TObjectPtr<UBoxComponent> YokeBlocker;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Throttle")
+	TObjectPtr<UStaticMeshComponent> ThrottleQuadrant;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Throttle")
+	TObjectPtr<UStaticMeshComponent> ThrottleLever;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Course Ball")
+	TObjectPtr<UStaticMeshComponent> CourseBallHousing;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Course Ball")
+	TObjectPtr<UStaticMeshComponent> CourseBall;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Course Ball")
+	TObjectPtr<UStaticMeshComponent> CourseBallMarker;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Course Ball")
+	TObjectPtr<UStaticMeshComponent> OffCourseLamp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
+	TObjectPtr<UStaticMeshComponent> SpeedDialFace;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
+	TObjectPtr<UStaticMeshComponent> SpeedNeedle;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
+	TObjectPtr<UStaticMeshComponent> FuelDialFace;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
+	TObjectPtr<UStaticMeshComponent> FuelNeedle;
+
+	/** "INSTRUMENT ON ORDER" plates in the F3 hull dial and F4 radar slots. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
+	TObjectPtr<UStaticMeshComponent> HullSlotPlate;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
+	TObjectPtr<UStaticMeshComponent> RadarSlotPlate;
+
+	// ---- Linked actors (editor placement helper) ----
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
+	TObjectPtr<APilotSeat> LinkedPilotSeat;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
+	TObjectPtr<AAutopilotButton> LinkedAutoButton;
+
+	// ---- Art (soft defaults under /Game/Art/FirstPlayable/Meshes, skipped until imported) ----
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ConsoleMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> YokeColumnMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> YokeWheelMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrottleQuadrantMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrottleLeverMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> CourseBallHousingMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> CourseBallMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> CourseBallMarkerMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> OffCourseLampOffMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> OffCourseLampOnMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> SpeedDialFaceMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> FuelDialFaceMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> NeedleMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> BlankPlateMeshAsset;
+
+	/** The radar slot is a little bigger: the blank plate is scaled this much there (README: 1.1, 1.1, 1.0). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	FVector RadarPlateScale = FVector(1.1, 1.1, 1.0);
+
+	// ---- Animation (Unreal rotation signs; check once in PIE) ----
+
+	/** Column pitch (UE FRotator pitch about local Y) at full pull back and full push. UE pitch + tilts the top toward -X,
+	 *  the pilot: pulled back = +12. Pushed = -6 (README: +10 in Blender clears the knee panel by only 0.6 cm). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Yoke")
+	float YokePulledPitchDeg = 12.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Yoke")
+	float YokePushedPitchDeg = -6.0f;
+
+	/** Wheel roll (UE roll about local X) at full right bank. UE roll + = right horn down = clockwise as the pilot sees it. */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Yoke")
+	float WheelRollAtFullRightDeg = 40.0f;
+
+	/** Lever pitch (UE pitch about local Y, panel frame) at idle and full. UE pitch + leans the lever toward -X (the pilot):
+	 *  idle = +30 (Blender's -30), full = -30. */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Throttle")
+	float ThrottleIdlePitchDeg = 30.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Throttle")
+	float ThrottleFullPitchDeg = -30.0f;
+
+	/** Needle yaw (UE yaw about the face's +Z) at empty and full. UE yaw + turns +X (12 o'clock) toward +Y (the pilot's
+	 *  right on the face), so 7:30 empty = -135 and 4:30 full = +135 (the brief's 135 - 270 x value is Blender's sign). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Dials")
+	float NeedleEmptyYawDeg = -135.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Dials")
+	float NeedleFullYawDeg = 135.0f;
+
+	/** Needles ease toward their value with this time constant (s): a mechanical feel. 0 = no easing. */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Dials", meta = (ClampMin = "0"))
+	float NeedleResponseSeconds = 0.2f;
+
+	/** Speed dial full scale (m/s). 0 = the nav's MaxSpeedMs (200). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Dials", meta = (ClampMin = "0"))
+	float SpeedDialFullScaleMs = 0.0f;
+
+	/** Course ball: the orange line leads the gopher back to the lane centre. At the lane wall (offset 1) the line sits
+	 *  this far (deg of heading) toward the centre. 0 = the line shows the route heading only. */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Course Ball", meta = (ClampMin = "0", ClampMax = "60"))
+	float CourseBallLaneLeadDeg = 30.0f;
+
+	/** Course ball sign check: multiply the ball's pitch, yaw and roll by these (+1 or -1) if a PIE check shows an axis
+	 *  turning the wrong way. */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Course Ball")
+	FVector CourseBallAxisSigns = FVector(1.0, 1.0, 1.0);
+
+	/** OFF COURSE lamp: lit (flashing) in flight in the lane wall, or past this share of the lane half size. */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Course Ball", meta = (ClampMin = "0.1", ClampMax = "1.5"))
+	float OffCourseLaneFraction = 0.9f;
+
+	/** Flashes per second (0 = steady). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Course Ball", meta = (ClampMin = "0"))
+	float OffCourseFlashHz = 2.0f;
+
+private:
+
+	struct FDeckPart
+	{
+		UStaticMeshComponent* Component = nullptr;
+		USceneComponent* Parent = nullptr;
+		FName Socket;
+		FTransform Fallback;
+		FVector Scale = FVector::OneVector;
+	};
+
+	/** Any side: loads the meshes and puts each part on its socket (or the fallback spot). Records the rest poses. */
+	void PlaceParts();
+	void GatherParts(TArray<FDeckPart>& OutParts) const;
+
+	/** The brief's spot for a console socket, in the console's frame (UE axes). */
+	static bool GetFallbackSocketTransform(FName Socket, FTransform& OutLocal);
+
+	void AnimateFromNav(float DeltaSeconds);
+	void SetLamp(bool bLit);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> LoadedLampOff;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> LoadedLampOn;
+
+	FRotator YokeColumnRest = FRotator::ZeroRotator;
+	FRotator YokeWheelRest = FRotator::ZeroRotator;
+	FRotator ThrottleLeverRest = FRotator::ZeroRotator;
+	FRotator SpeedNeedleRest = FRotator::ZeroRotator;
+	FRotator FuelNeedleRest = FRotator::ZeroRotator;
+	FRotator CourseBallRest = FRotator::ZeroRotator;
+	float ShownSpeedValue = 0.0f;
+	float ShownFuelValue = 1.0f;
+	bool bLampLit = false;
+	bool bLampMeshSet = false;
+};

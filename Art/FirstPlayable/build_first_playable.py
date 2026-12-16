@@ -51,6 +51,7 @@ SW = [
     ('HazardRed_Glow', 'E63946', 0.5, 0, 1), ('HiVis_Glow', 'FFC93C', 0.5, 0, 1),
     ('GoGreen_Glow', '2EC4B6', 0.5, 0, 1), ('SignalBlue_Glow', '3A86FF', 0.5, 0, 1),
     ('Starlight_Glow', 'FFF6D8', 0.5, 0, 1), ('ShuttleOrange_Glow', 'FF7A2F', 0.5, 0, 1),
+    ('EarthSky', '8ECAE6', 0.5, 0, 0),     # 22: flight deck brief, the course ball's "up" half
 ]
 IDX = {s[0]: i for i, s in enumerate(SW)}
 COLS, ROWS, CELL = 8, 4, 16
@@ -87,18 +88,24 @@ def make_palette():
                 pr[k:k + 4] = [r, m, e, 1.0]
     col.pixels = pc
     rma.pixels = pr
-    if ONLY:            # partial run: the palette files are unchanged, leave them alone
+    import io
+    buf = io.StringIO(newline='')
+    w = csv.writer(buf)
+    w.writerow(['Index', 'Name', 'Hex', 'U', 'V', 'Roughness', 'Metallic', 'Emissive'])
+    for i, (n, hx, r, m, e) in enumerate(SW):
+        u, v = cell_uv(n)
+        w.writerow([i, n, '#' + hx, round(u, 4), round(v, 4), r, m, e])
+    csv_path = os.path.join(OUT, 'Textures', 'Palette.csv')
+    old = open(csv_path, newline='').read() if os.path.isfile(csv_path) else ''
+    if ONLY and old == buf.getvalue():      # partial run and no swatch change: leave the palette files alone
         return col, rma
     for img in (col, rma):
         img.filepath_raw = os.path.join(OUT, 'Textures', img.name + '.png')
         img.file_format = 'PNG'
         img.save()
-    with open(os.path.join(OUT, 'Textures', 'Palette.csv'), 'w', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(['Index', 'Name', 'Hex', 'U', 'V', 'Roughness', 'Metallic', 'Emissive'])
-        for i, (n, hx, r, m, e) in enumerate(SW):
-            u, v = cell_uv(n)
-            w.writerow([i, n, '#' + hx, round(u, 4), round(v, 4), r, m, e])
+    with open(csv_path, 'w', newline='') as f:
+        f.write(buf.getvalue())
+    print('PALETTE written:', len(SW), 'swatches')
     return col, rma
 
 
@@ -292,8 +299,9 @@ scene.collection.children.link(PREVIEW)
 ASSETS = {}
 
 
-def merge(dst, src, sw, mat, mat_index=0, planar=False, smooth_angle=40):
-    suv = None
+def merge(dst, src, sw, mat, mat_index=0, planar=False, smooth_angle=40, keep_uv=False):
+    """keep_uv: copy the part's own UVs (boolean results whose faces carry their operand's swatch)."""
+    suv = src.loops.layers.uv.verify() if keep_uv else None
     if planar:
         suv = src.loops.layers.uv.verify()
         xs = [v.co.x for v in src.verts]; ys = [v.co.y for v in src.verts]
@@ -316,7 +324,7 @@ def merge(dst, src, sw, mat, mat_index=0, planar=False, smooth_angle=40):
         nf.smooth = True
         nf.material_index = mat_index
         for ls, ld in zip(f.loops, nf.loops):
-            ld[uvl].uv = ls[suv].uv if planar else cu
+            ld[uvl].uv = ls[suv].uv if (planar or keep_uv) else cu
     src.free()
 
 
@@ -1453,10 +1461,579 @@ for nm, sw, st in (('SM_Ctrl_IndicatorLens_Off', 'PanelSlate', 'off (Panel Slate
     ln = Asset(nm, f'Generic cockpit repeater lens, {st}: dome r 0.014 m. Pivot at its base centre, +Z out of the panel. No collision.', nocol=True)
     ln.add(bm_lathe_open([(0, 0.014), (0.014 * math.sin(math.radians(45)), 0.014 * math.cos(math.radians(45))), (0.014, 0)], 12), sw)
 
+# ================================================================ 8. FLIGHT DECK
+# Brief: Docs/Art/FlightDeck_Brief.md (milestone 4F, stage F1). Deck frame = SM_FlightDeck_Console's pivot (floor
+# centre of its footprint): +X toward the nose (the pilot faces +X), +Y = the pilot's left, +Z up. The brief is in cm,
+# this script in metres. Panel frames (sockets on the console's slope and hood face, like SM_Ctrl_SeatBeltPlate):
+# +Z out of the panel toward the pilot, +X up the panel, +Y = the pilot's left.
+SECTION = 'FlightDeck'
+BOOL_SOLVERS = [i.identifier for i in bpy.types.BooleanModifier.bl_rna.properties['solver'].enum_items]
+
+
+def bm_uv(bm, sw):
+    """Give every loop the swatch's UV without merge() (boolean operands must stay manifold)."""
+    uvl = bm.loops.layers.uv.verify()
+    cu = cell_uv(sw)
+    for f in bm.faces:
+        for l in f.loops:
+            l[uvl].uv = cu
+    return bm
+
+
+def bm_xf(bm, mat):
+    bmesh.ops.transform(bm, matrix=mat, verts=bm.verts)
+    return bm
+
+
+def bm_profile_y(pts, y0, y1, tri=True):
+    """Closed (x, z) profile, convex or not, extruded along Y from y0 to y1. tri: ear-clip the caps."""
+    bm = bmesh.new()
+    a = [bm.verts.new((x, y0, z)) for x, z in pts]
+    b = [bm.verts.new((x, y1, z)) for x, z in pts]
+    caps = [bm.faces.new(a), bm.faces.new(b)]
+    n = len(pts)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((a[i], a[j], b[j], b[i]))
+    if tri:
+        bmesh.ops.triangulate(bm, faces=caps, quad_method='BEAUTY', ngon_method='EAR_CLIP')
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def bm_flat_polys(polys, z=0.0):
+    """One single-sided face per 2D polygon, all facing +Z (decals on glass, flat cards, ticks)."""
+    bm = bmesh.new()
+    for pts in polys:
+        bm.faces.new([bm.verts.new((x, y, z)) for x, y in pts])
+    bm.normal_update()
+    for f in bm.faces:
+        if f.normal.z < 0:
+            f.normal_flip()
+    bm.normal_update()
+    return bm
+
+
+def bm_outward(bm, centre=(0, 0, 0)):
+    """Point every face away from centre (open lathes, whose recalc can pick either side)."""
+    c = Vector(centre)
+    bm.normal_update()
+    for f in bm.faces:
+        if f.normal.dot(f.calc_center_median() - c) < 0:
+            f.normal_flip()
+    bm.normal_update()
+    return bm
+
+
+def bm_capsule(r, L, n=12):
+    """Capsule along Z, total length L including the hemispherical ends, centred on the origin."""
+    h = L / 2 - r
+    prof = ([(0, h + r)] + [(r * math.sin(math.radians(g)), h + r * math.cos(math.radians(g))) for g in (30, 60)]
+            + [(r, h), (r, -h)] + [(r * math.sin(math.radians(g)), -h - r * math.cos(math.radians(g))) for g in (60, 30)]
+            + [(0, -h - r)])
+    return bm_lathe(prof, n)
+
+
+def bm_sweep_yz(path, half_a, half_b, n=8):
+    """Tube along a (y, z) polyline in the x = 0 plane, elliptical section: half_a along X, half_b in the plane."""
+    bm = bmesh.new()
+    rings = []
+    for i, p in enumerate(path):
+        t = (Vector(path[min(i + 1, len(path) - 1)]) - Vector(path[max(i - 1, 0)])).normalized()
+        nb = Vector((-t.y, t.x))
+        rings.append([bm.verts.new((half_a * math.cos(2 * math.pi * k / n),
+                                    p[0] + half_b * math.sin(2 * math.pi * k / n) * nb.x,
+                                    p[1] + half_b * math.sin(2 * math.pi * k / n) * nb.y)) for k in range(n)])
+    for A, B in zip(rings, rings[1:]):
+        for k in range(n):
+            bm.faces.new((A[k], A[(k + 1) % n], B[(k + 1) % n], B[k]))
+    bm.faces.new(rings[0])
+    bm.faces.new(list(reversed(rings[-1])))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def bool_cut(base, cutters):
+    """Boolean DIFFERENCE (exact solver) of cutter bmeshes from base. Faces keep their operand's UVs, so a cutter given
+    an Ink UV lines its hole in Ink. Consumes the inputs; returns a triangulated bmesh."""
+    tmp = []
+
+    def to_obj(b, nm):
+        me = bpy.data.meshes.new(nm)
+        b.to_mesh(me)
+        b.free()
+        o = bpy.data.objects.new(nm, me)
+        scene.collection.objects.link(o)
+        tmp.append(o)
+        return o
+    ob = to_obj(base, 'tmp_bool')
+    for c in cutters:
+        md = ob.modifiers.new('cut', 'BOOLEAN')
+        md.operation = 'DIFFERENCE'
+        md.solver = 'EXACT' if 'EXACT' in BOOL_SOLVERS else BOOL_SOLVERS[0]
+        md.object = to_obj(c, 'tmp_cut')
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(ob.evaluated_get(dg))
+    out = bmesh.new()
+    out.from_mesh(me)
+    bpy.data.meshes.remove(me)
+    for o in tmp:
+        m_ = o.data
+        bpy.data.objects.remove(o, do_unlink=True)
+        bpy.data.meshes.remove(m_)
+    bmesh.ops.triangulate(out, faces=[f for f in out.faces if len(f.verts) > 3], quad_method='BEAUTY', ngon_method='EAR_CLIP')
+    return out
+
+
+def clip_to(poly, pane):
+    """Clip a convex polygon to the inside of a convex CCW polygon."""
+    for i in range(len(pane)):
+        P, Q = pane[i], pane[(i + 1) % len(pane)]
+        a_, b_ = Q[1] - P[1], -(Q[0] - P[0])
+        poly = clip(poly, a_, b_, a_ * P[0] + b_ * P[1])
+        if len(poly) < 3:
+            return []
+    return poly
+
+
+def strip2d(c, L, w, d=(0.7071, 0.7071)):
+    """Rectangle of length L along unit direction d and width w, centred on c."""
+    p = (-d[1], d[0])
+    return [(c[0] + sx * d[0] * L / 2 + sy * p[0] * w / 2, c[1] + sx * d[1] * L / 2 + sy * p[1] * w / 2)
+            for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+
+
+def rtri(s=0.045, rc=0.006, k=3):
+    """Rounded triangle (side about s) pointing local +X, centred on the origin."""
+    Ri = s / math.sqrt(3) - 2 * rc
+    pts = []
+    for i in range(3):
+        a0 = 120 * i
+        for j in range(k):
+            a = math.radians(a0 - 60 + 120 * j / (k - 1))
+            pts.append((Ri * math.cos(math.radians(a0)) + rc * math.cos(a), Ri * math.sin(math.radians(a0)) + rc * math.sin(a)))
+    return pts
+
+
+# ---------------------------------------------------------------- console frames
+FD_S0, FD_S1 = Vector((-0.40, 0.60)), Vector((-0.08, 0.74))    # main slope, (x, z) in the deck frame
+FD_H0, FD_H1 = Vector((-0.08, 0.74)), Vector((-0.02, 1.04))    # hood face (leans back 11 deg)
+FD_SLEN = (FD_S1 - FD_S0).length
+FD_SMID = FD_SLEN / 2                                           # "halfway up the slope"
+FD_SA = math.degrees(math.atan2(FD_S1.y - FD_S0.y, FD_S1.x - FD_S0.x))
+FD_HA = math.degrees(math.atan2(FD_H1.y - FD_H0.y, FD_H1.x - FD_H0.x))
+FD_BALL = Vector((0.06, 0.0, 0.89))                             # course ball centre (socket CourseBall)
+FD_RECESS = 0.015                                               # instrument recess depth
+# hood-face instruments: socket -> (y, recess radius). The brief's r 0.16 for the ball hole and the radar slot does
+# not fit the 0.30 m hood face round z 0.89 (it would cut through the glare shield), so both are r 0.14.
+FD_HOOD = {'Dial_Speed': (0.42, 0.13), 'Dial_Fuel': (-0.82, 0.13), 'Slot_HullDial': (0.82, 0.13), 'Slot_Radar': (-0.44, 0.14)}
+FD_BALL_HOLE = 0.14
+
+
+def fd_frame(p0, p1, s, y, lift):
+    d = (p1 - p0).normalized()
+    p = p0 + d * s + Vector((-d.y, d.x)) * lift
+    return T(p.x, y, p.y) @ R(0, -math.degrees(math.atan2(d.y, d.x)), 0)
+
+
+def fd_slope(s, y, lift=0.0):
+    """Panel frame on the main slope: s metres up it from the knee edge, lift out of it."""
+    return fd_frame(FD_S0, FD_S1, s, y, lift)
+
+
+def fd_hood(y, z=0.89, lift=0.0):
+    """Panel frame on the hood face at the face point of height z."""
+    return fd_frame(FD_H0, FD_H1, (z - FD_H0.y) / (FD_H1.y - FD_H0.y) * (FD_H1 - FD_H0).length, y, lift)
+
+
+# ---------------------------------------------------------------- 1. pilot seat (pivot floor centre, pilot faces +X)
+PS_BACK = T(-0.17, 0, 0.40) @ R(0, -12, 0)      # back frame: rear-bottom edge, tilted back 12 deg
+ps = Asset('SM_FlightDeck_PilotSeat', "Captain's chair: orange-cushioned cream bucket seat with egg-chair head wings on a chrome pedestal, 0.72 x 0.74 x 1.28 m, pan top 0.47. Pilot faces +X. Pivot at floor centre; place at the console's SOCKET_PilotSeat.")
+ps.add(bm_cyl(0.30, 0.03, 16, bev=0.008, segs=1), 'PanelSlate', (0.03, 0, 0.015))
+ps.add(bm_cyl(0.09, 0.34, 12), 'ChromeTrim', (0.03, 0, 0.20))
+ps.add(bm_box(0.62, 0.66, 0.08, 0.035, 2), 'HullCream', (0.04, 0, 0.40))            # pan shell, x -0.27..0.35
+for sy in (-1, 1):
+    ps.add(bm_box(0.50, 0.05, 0.12, 0.02, 2), 'HullCream', (0.07, sy * 0.305, 0.48))  # bucket sides, 12 cm up
+ps.add(bm_box(0.37, 0.54, 0.03, 0.012, 2), 'ShuttleOrange', (0.125, 0, 0.455))      # pan cushion, top at 0.47
+ps.add(bm_box(0.08, 0.66, 0.62, 0.035, 2), 'HullCream', mat=PS_BACK @ T(0.04, 0, 0.31))
+ps.add(bm_box(0.08, 0.72, 0.30, 0.035, 2), 'HullCream', mat=PS_BACK @ T(0.04, 0, 0.75))   # flared head, to 1.28
+for sy in (-1, 1):                                                                   # egg-chair wings curl forward
+    ps.add(bm_box(0.15, 0.04, 0.30, 0.018, 2), 'HullCream', mat=PS_BACK @ T(0.105, sy * 0.34, 0.75) @ R(0, 0, -sy * 15))
+ps.add(bm_box(0.03, 0.58, 0.74, 0.012, 2), 'ShuttleOrange', mat=PS_BACK @ T(0.095, 0, 0.45))
+for z_ in (0.36, 0.58):                                                              # tuck seams
+    ps.add(bm_box(0.004, 0.56, 0.006), 'Ink', mat=PS_BACK @ T(0.111, 0, z_))
+for sy, xc in ((1, 0.22), (-1, 0.12)):          # armrests; the right one (-Y) ends 10 cm short (throttle reach)
+    ps.add(bm_box(0.26, 0.07, 0.05, 0.015, 2), 'PanelSlate', (xc, sy * 0.37, 0.65))
+    ps.add(bm_cyl(0.012, 0.19, 8), 'ChromeTrim', (xc, sy * 0.37, 0.53))
+    ps.add(bm_box(0.04, 0.05, 0.02, 0.005, 1), 'ChromeTrim', (xc, sy * 0.345, 0.45))
+ps.add(bm_box(0.015, 0.66, 0.02), 'ChromeTrim', (0.355, 0, 0.43))                    # chrome front edge
+badge(ps, 0.06, PS_BACK @ T(0, 0, 0.75) @ FACE['-X'])                                 # for the crew behind
+badge(ps, 0.04, PS_BACK @ T(0.08, 0, 0.86) @ FACE['+X'])
+# reality: a split taped across the cushion's front edge, and the CAPTAIN / OR WHOEVER card under the rear badge
+TP = T(0.27, 0.12, 0.47)
+ps.add(bm_flat_polys([rect(-0.004, -0.04, 0.004, 0.04)], 0.0005), 'Ink', mat=TP)
+for g in (35, -35):
+    ps.add(bm_flat_polys([rot2(rect(-0.06, -0.015, 0.06, 0.015), g)], 0.001 if g > 0 else 0.0015), 'Regolith', mat=TP)
+CC = PS_BACK @ T(0, 0, 0.56) @ FACE['-X']
+ps.add(bm_flat_polys([rect(-0.06, -0.03, 0.06, 0.03)], 0.001), 'HullCream', mat=CC)
+text(ps, 'CAPTAIN', 0.014, 'Ink', CC, 0, 0.011, 0.0015, max_w=0.105, res=2)
+text(ps, 'OR WHOEVER', 0.014, 'Ink', CC, 0, -0.012, 0.0015, max_w=0.105, res=2)
+for cx_, g in ((-0.06, 20), (0.06, -20)):
+    ps.add(bm_flat_polys([rot2(rect(-0.008, -0.02, 0.008, 0.02), g, cx_, 0.0)], 0.002), 'Regolith', mat=CC)
+ps.socket('SitPoint', (0.05, 0, 0.47))
+ps.socket('PilotEye', (0.18, 0, 1.22))
+ps.socket('ExitPoint', (0, 0.80, 0))
+ps.col((0.72, 0.74, 0.47), (0, 0, 0.235))
+ps.col((0.10, 0.66, 0.90), mat=PS_BACK @ T(0.05, 0, 0.45))
+
+# ---------------------------------------------------------------- 2. console (pivot floor centre of the footprint)
+cn = Asset('SM_FlightDeck_Console', 'Low flight-deck console, 2.0 x 0.8 x 1.06 m: walnut knee face with an orange stripe and the GOPHER SPACELINES plaque, walnut main slope, slate hood face with instrument recesses and the course-ball hole, cream glare-shield lip. Pilot at -X. Pivot at floor centre; every control mounts on its sockets.')
+body = bm_profile_y([(-0.40, 0.0), (0.40, 0.0), (0.40, 1.04), (-0.02, 1.04), (-0.08, 0.74), (-0.40, 0.60)], -1.0, 1.0, tri=False)
+bevel_sharp(body, 0.015, 2)
+cuts = [bm_xf(bm_uv(bm_cyl(r_, 0.05, 16), 'Ink'), fd_hood(y_) @ T(0, 0, 0.025 - FD_RECESS)) for y_, r_ in FD_HOOD.values()]
+cuts.append(bm_xf(bm_uv(bm_cyl(FD_BALL_HOLE, 0.36, 16), 'Ink'), fd_hood(0) @ T(0, 0, -0.16)))   # ball well, 0.34 deep
+cn.add(bool_cut(bm_uv(body, 'PanelSlate'), cuts), None, mat=Matrix.Identity(4), keep_uv=True)
+cn.add(bm_box(0.01, 1.80, 0.44, 0.004, 1), 'WalnutVeneer', (-0.405, 0, 0.34))       # knee panel z 0.12..0.56
+cn.add(bm_box(0.004, 1.80, 0.05), 'ShuttleOrange', (-0.412, 0, 0.525))              # stripe z 0.50..0.55
+cn.add(bm_box(0.32, 1.92, 0.01, 0.003, 1), 'WalnutVeneer', mat=fd_slope(FD_SMID, 0, 0.005))
+cn.add(bm_box(0.01, 1.96, 0.01), 'ChromeTrim', mat=fd_hood(0, 0.752, 0.005))        # hood bottom strip
+cn.add(bm_box(0.495, 2.0, 0.02, 0.005, 1), 'PanelSlate', (0.1525, 0, 1.05))         # glare shield, top 1.06
+cn.add(bm_cyl(0.015, 2.0, 12), 'HullCream', (-0.095, 0, 1.045), (90, 0, 0))         # round-nosed lip, edge x -0.11
+PLQ = T(-0.41, 0, 0.30) @ FACE['-X']
+cn.add(bm_box(0.30, 0.06, 0.004, 0.0015, 1), 'ChromeTrim', mat=PLQ @ T(0.02, 0, 0.002))
+text(cn, 'GOPHER SPACELINES', 0.024, 'Ink', PLQ, 0.02, 0, 0.0045, max_w=0.27, res=2)
+badge(cn, 0.035, PLQ @ T(-0.17, 0, 0))
+cn.socket('PilotSeat', (-1.08, 0, 0))
+cn.socket('YokePivot', (-0.55, 0, 0))
+cn.socket('CourseBall', tuple(FD_BALL))
+for sk, (y_, r_) in FD_HOOD.items():
+    cn.socket(sk, mat=fd_hood(y_) @ T(0, 0, -FD_RECESS))                           # on the recess floor
+for sk, s_, y_ in (('Auto', FD_SMID, 0.34), ('Throttle', FD_SMID, -0.36), ('LaunchKey', FD_SMID, 0.88),
+                   ('GyroToggle', FD_SMID + 0.08, 0.72), ('SeatBeltPlate', FD_SMID - 0.05, 0.58),
+                   ('Spare_1', FD_SMID, -0.66), ('Spare_2', FD_SMID, -0.88)):
+    cn.socket(sk, mat=fd_slope(s_, y_, 0.01))                                       # on the walnut panel
+# collision: 3 UCX kept 2 cm under every panel surface so the controls stick out of them (Gotchas: old console)
+cn.col((0.78, 1.96, 0.58), (0.01, 0, 0.29))
+_ns = Vector((-(FD_S1 - FD_S0).normalized().y, (FD_S1 - FD_S0).normalized().x))
+_nh = Vector((-(FD_H1 - FD_H0).normalized().y, (FD_H1 - FD_H0).normalized().x))
+q0, q1 = FD_S0 - _ns * 0.02, FD_S1 - _ns * 0.02
+cn.col_hull([(x_, y_, z_) for x_, z_ in ((q0.x, q0.y), (q1.x, q1.y), (q1.x, 0.58), (q0.x, 0.58)) for y_ in (-0.98, 0.98)])
+h0, h1 = FD_H0 - _nh * 0.02, FD_H1 - _nh * 0.02
+cn.col_hull([(x_, y_, z_) for x_, z_ in ((h0.x, h0.y), (h1.x, h1.y), (h1.x, 1.06), (0.40, 1.06), (0.40, 0.58), (h0.x, 0.58))
+             for y_ in (-0.98, 0.98)])
+
+# ---------------------------------------------------------------- 3. yoke (column pitches on local Y, wheel rolls on local X)
+yc = Asset('SM_FlightDeck_YokeColumn', 'Yoke floor column: slate plate, Ink bellows boot, slate tube to a chrome collar at 0.82 and a fork cap. Pivot at the floor boot (console SOCKET_YokePivot); pitch = rotation about local Y, -12 (pulled back) to +10 deg. SOCKET_Wheel at the hub (0, 0, 0.88).')
+yc.add(bm_cyl(0.14, 0.02, 16), 'PanelSlate', (0, 0, 0.01))
+yc.add(bm_lathe([(0.0, 0.02), (0.10, 0.02), (0.085, 0.0425), (0.095, 0.065), (0.078, 0.0875), (0.085, 0.11),
+                 (0.070, 0.1325), (0.074, 0.155), (0.062, 0.1775), (0.06, 0.20), (0.0, 0.20)], 12), 'Ink')
+yc.add(bm_cyl(0.035, 0.64, 12), 'PanelSlate', (0, 0, 0.50))
+yc.add(bm_cyl(0.042, 0.02, 12), 'ChromeTrim', (0, 0, 0.82))
+yc.add(bm_cyl(0.035, 0.05, 12, r2=0.045), 'PanelSlate', (0, 0, 0.855))
+yc.socket('Wheel', (0, 0, 0.88))
+yc.col((0.20, 0.20, 0.82), (0, 0, 0.41))
+
+yw = Asset('SM_FlightDeck_YokeWheel', "Ram's-horn yoke: chrome hub with a Gibby badge toward the pilot, slate U crossbar, Hi-Vis capsule grips (top at hub + 0.12) with chrome tip domes, Ink thumb button on the left horn. Pivot at the hub centre; roll = rotation about local X, +/-40 deg. No collision.", nocol=True)
+yw.add(bm_cyl(0.06, 0.05, 16, bev=0.008, segs=1), 'ChromeTrim', (-0.005, 0, 0), (0, 90, 0))
+badge(yw, 0.045, T(-0.0305, 0, 0) @ FACE['-X'])
+YOKE_PATH = ([(0.17, 0.11), (0.17, 0.03)]
+             + [(0.12 + 0.05 * math.cos(math.radians(g)), 0.03 + 0.05 * math.sin(math.radians(g))) for g in (-22.5, -45, -67.5)]
+             + [(0.12, -0.02), (-0.12, -0.02)]
+             + [(-0.12 + 0.05 * math.cos(math.radians(g)), 0.03 + 0.05 * math.sin(math.radians(g))) for g in (-112.5, -135, -157.5)]
+             + [(-0.17, 0.03), (-0.17, 0.11)])
+yw.add(bm_sweep_yz(YOKE_PATH, 0.0175, 0.02, 8), 'PanelSlate')
+for sy in (-1, 1):
+    yw.add(bm_capsule(0.025, 0.12, 12), 'HiVisYellow', (0, sy * 0.17, 0.06))
+    yw.add(bm_lathe([(0, 0.028), (0.028 * math.sin(math.radians(45)), 0.028 * math.cos(math.radians(45))), (0.028, 0), (0, 0)], 12),
+           'ChromeTrim', (0, sy * 0.17, 0.112))
+yw.add(bm_cyl(0.01, 0.008, 8), 'Ink', (-0.025, 0.17, 0.095), (0, 90, 0))           # thumb button, left horn
+yw.socket('Grip_L', (0, 0.17, 0.06))
+yw.socket('Grip_R', (0, -0.17, 0.06))
+
+# ---------------------------------------------------------------- 4. throttle (panel frame at console SOCKET_Throttle)
+TQ_R, TQ_ZC = 0.30, 0.09 - 0.30                 # housing top: an arc of radius 0.30, 0.09 high at the centre
+
+
+def tq_z(x, off=0.0):
+    return TQ_ZC + math.sqrt(TQ_R ** 2 - x * x) + off
+
+
+def tq_band(x0, x1, y0, y1, o0, o1, n=8):
+    """A strip lying on the housing's arc top, from offset o0 to o1 above it."""
+    xs = [x0 + (x1 - x0) * k / n for k in range(n + 1)]
+    return bm_profile_y([(x, tq_z(x, o1)) for x in xs] + [(x, tq_z(x, o0)) for x in reversed(xs)], y0, y1)
+
+
+def tq_frame(x, y, off):
+    return T(x, y, tq_z(x, off)) @ R(0, math.degrees(math.asin(x / TQ_R)), 0)
+
+
+tq = Asset('SM_FlightDeck_ThrottleQuadrant', 'Throttle quadrant: slate housing 0.14 x 0.34 x 0.09 with an arched top, chrome top plates either side of an Ink slot, Go Green (idle 0-15%, Ink dot) and Hazard Red (85-100%, Ink triangle) bands on the +Y edge, IDLE / FULL strip on the +Y side. Pivot at the base centre on the panel (+X up the slope = full). SOCKET_LeverPivot at (0, 0, 0.05).')
+hs_ = bm_profile_y([(-0.17, 0.0)] + [(-0.17 + 0.034 * k, tq_z(-0.17 + 0.034 * k)) for k in range(11)] + [(0.17, 0.0)], -0.07, 0.07, tri=False)
+bevel_sharp(hs_, 0.012, 2)
+tq.add(hs_, 'PanelSlate')
+for sy in (-1, 1):
+    tq.add(tq_band(-0.16, 0.16, min(sy * 0.03, sy * 0.068), max(sy * 0.03, sy * 0.068), 0.0, 0.004), 'ChromeTrim')
+tq.add(tq_band(-0.16, 0.16, -0.03, 0.03, -0.001, 0.001), 'Ink')
+tq.add(tq_band(-0.16, -0.112, 0.036, 0.062, 0.004, 0.0055, 3), 'GoGreen')
+tq.add(tq_band(0.112, 0.16, 0.036, 0.062, 0.004, 0.0055, 3), 'HazardRed')
+tq.add(bm_flat_polys([ngon(0.006, 8)]), 'Ink', mat=tq_frame(-0.136, 0.049, 0.0058))
+tq.add(bm_flat_polys([ngon(0.009, 3)]), 'Ink', mat=tq_frame(0.152, 0.049, 0.0058))
+tq.add(bm_box(0.30, 0.002, 0.03), 'HullCream', (0, 0.071, 0.025))
+LBF = T(0, 0.072, 0.025) @ FACE['+Y']          # reader's right = -X (the pilot's end)
+text(tq, 'IDLE', 0.018, 'Ink', LBF, 0.11, 0, 0.0005, res=2)
+text(tq, 'FULL', 0.018, 'Ink', LBF, -0.11, 0, 0.0005, res=2)
+tq.socket('LeverPivot', (0, 0, 0.05))
+tq.col((0.34, 0.14, 0.09), (0, 0, 0.045))
+
+tl = Asset('SM_FlightDeck_ThrottleLever', 'Twin throttle levers, ganged: two chrome shafts 0.04 apart up 0.24 m to a Hi-Vis crossbar grip with chrome end rings. Pivot at the quadrant SOCKET_LeverPivot; throttle = rotation about local Y: idle -30 (toward the pilot), full +30. No collision.', nocol=True)
+for sy in (-1, 1):
+    tl.add(bm_cyl(0.009, 0.24, 12), 'ChromeTrim', (0, sy * 0.02, 0.12))
+    tl.add(bm_cyl(0.024, 0.006, 12), 'ChromeTrim', (0, sy * 0.0575, 0.24), (90, 0, 0))
+tl.add(bm_capsule(0.0225, 0.16, 12), 'HiVisYellow', (0, 0, 0.24), (90, 0, 0))
+
+# ---------------------------------------------------------------- 5. AUTO button (panel frame at console SOCKET_Auto)
+AUTO_CX = 0.025                                 # collar and cap centre, up the slope from the base centre
+ab_ = Asset('SM_FlightDeck_AutoBase', 'AUTO push-button base: slate plinth 0.18 x 0.16, square Hi-Vis collar (0.13 outer, 0.10 inner, 2.5 cm tall) centred 2.5 cm up the slope, AUTOPILOT / (MOSTLY) placard toward the pilot. Pivot at the base centre on the panel. No collision (the console UCX sits under it).', nocol=True)
+ab_.add(bm_box(0.18, 0.16, 0.015, 0.005, 2), 'PanelSlate', (0, 0, 0.0075))
+for sy in (-1, 1):
+    ab_.add(bm_box(0.13, 0.015, 0.025, 0.006, 1), 'HiVisYellow', (AUTO_CX, sy * 0.0575, 0.0275))
+    ab_.add(bm_box(0.015, 0.10, 0.025, 0.006, 1), 'HiVisYellow', (AUTO_CX + sy * 0.0575, 0, 0.0275))
+ab_.add(bm_box(0.04, 0.15, 0.002), 'HullCream', (-0.062, 0, 0.016))
+PLC = T(-0.062, 0, 0.017) @ R(0, 0, -90)        # text frame: x = reader's right (-Y), y = up the slope (+X)
+text(ab_, 'AUTOPILOT', 0.016, 'Ink', PLC, 0, 0.007, 0.0005, max_w=0.14, res=2)
+text(ab_, '(MOSTLY)', 0.009, 'Ink', PLC, 0, -0.011, 0.0005, res=2)
+
+
+def auto_cap(name, sw, ink, state):
+    a = Asset(name, f'AUTO cap, {state}: soft square cap 0.09 x 0.09 x 0.04 above the plinth with an AUTO legend 2 mm proud on the top (never on the glow). Same pivot as SM_FlightDeck_AutoBase; sinks along local -Z (press 1.5 cm, engaged latched at 1.0 cm). No collision.', nocol=True)
+    a.add(bm_box(0.09, 0.09, 0.04, 0.015, 2), sw, (AUTO_CX, 0, 0.035))
+    text(a, 'AUTO', 0.024, ink, T(AUTO_CX, 0, 0.057) @ R(0, 0, -90), 0, 0, 0.0, max_w=0.062, res=2)
+    return a
+
+
+# Review 1, fix 1: off is the dark cap (lamp rule: dark off, bright on, also in grey)
+auto_cap('SM_FlightDeck_AutoCap_Off', 'PanelSlate', 'HullCream', 'off (Panel Slate, Hull Cream legend)')
+auto_cap('SM_FlightDeck_AutoCap_On', 'GoGreen_Glow', 'Ink', 'on (Go Green glow, Ink legend, MI_Palette_Lamp)')
+
+# ---------------------------------------------------------------- 6. course ball (pivot = ball centre, deck axes)
+BZ = T(*(fd_hood(0).translation - FD_BALL)) @ R(0, -FD_HA, 0)   # bezel frame in ball space (on the hood face)
+cbh = Asset('SM_FlightDeck_CourseBallHousing', 'Course-ball housing: deep Ink cup behind the ball (r 0.155) and a chrome bezel (r 0.15 / 0.13, 2.5 cm) on the hood face, leaning back with it; slate lamp tab at 10 o\'clock with SOCKET_OffCourseLamp. Pivot at the ball centre (console SOCKET_CourseBall, deck axes). No collision (the console UCX covers it).', nocol=True)
+cbh.add(bm_lathe([(0, -0.158)] + [(0.158 * math.sin(math.radians(g)), -0.158 * math.cos(math.radians(g))) for g in (22.5, 45, 67.5, 90)]
+                 + [(0.155 * math.sin(math.radians(g)), -0.155 * math.cos(math.radians(g))) for g in (90, 67.5, 45, 22.5)] + [(0, -0.155)], 16),
+        'Ink', mat=R(0, -FD_HA, 0))
+cbh.add(bm_lathe([(0.13, 0.0), (0.15, 0.0), (0.15, 0.015), (0.145, 0.025), (0.13, 0.025)], 16), 'ChromeTrim', mat=BZ)
+# the brief puts the lamp on the bezel top, but there the glare-shield lip hides it from PilotEye: 10 o'clock instead
+LAMP_AT = BZ @ T(0.165 * math.cos(math.radians(60)), 0.165 * math.sin(math.radians(60)), 0)
+cbh.add(bm_box(0.034, 0.034, 0.02, 0.006, 1), 'PanelSlate', mat=LAMP_AT @ T(0, 0, 0.01))
+cbh.socket('OffCourseLamp', mat=LAMP_AT @ T(0, 0, 0.02))
+
+
+def hemi(r, u, v, upper):
+    b = bm_sphere(r, u, v)
+    bmesh.ops.delete(b, geom=[f for f in b.faces if (f.calc_center_median().z < 0) == upper], context='FACES')
+    return b
+
+
+cb = Asset('SM_FlightDeck_CourseBall', 'Course ball (attitude "8-ball"), r 0.13, UV sphere 24 x 16: Earth Sky upper half, walnut lower half, Ink horizon band, the orange line (Ink-edged) round the vertical XZ great circle, Ink pitch ticks at +/-15..60 on the front and back. Pivot at the sphere centre, authored in deck axes (the pilot sees its -X side); code sets its relative rotation. No collision.', nocol=True)
+cb.add(hemi(0.13, 24, 16, True), 'EarthSky')
+cb.add(hemi(0.13, 24, 16, False), 'WalnutVeneer')
+cb.add(bm_outward(bm_lathe_open([(0.1312, -0.006), (0.1312, 0.006)], 24)), 'Ink')
+cb.add(bm_outward(bm_lathe_open([(0.1316, -0.0165), (0.1316, 0.0165)], 24)), 'Ink', rot=(90, 0, 0))
+cb.add(bm_outward(bm_lathe_open([(0.1320, -0.0125), (0.1320, 0.0125)], 24)), 'ShuttleOrange', rot=(90, 0, 0))
+for side in (-1, 1):                            # -1 = front (the pilot's side), +1 = back
+    for lat, L in ((15, 0.02), (30, 0.04), (45, 0.02), (60, 0.04)):
+        for sl in (-1, 1):
+            n_ = Vector((side * math.cos(math.radians(lat)), 0, sl * math.sin(math.radians(lat))))
+            xa = Vector((0, 1, 0)).cross(n_)
+            fr = Matrix((xa, (0, 1, 0), n_)).transposed().to_4x4()
+            cb.add(bm_flat_polys([rect(-0.002, -L / 2, 0.002, L / 2)]), 'Ink', mat=T(*(n_ * 0.1325)) @ fr)
+
+mk = Asset('SM_FlightDeck_CourseBallMarker', 'Fixed course-ball marker: the gopher (placeholder Gibby G badge, r 0.03) 1 cm in front of the ball centre with two orange Ink-edged wings, held on a chrome arm from the bezel bottom. Pivot at the ball centre (same socket as the ball, zero offset). No collision.', nocol=True)
+badge(mk, 0.03, T(-0.141, 0, 0) @ FACE['-X'])   # GIBBY: one-line swap for the real head later (keep it within r 0.03)
+for sy in (-1, 1):
+    mk.add(bm_box(0.003, 0.058, 0.020), 'Ink', (-0.1435, sy * 0.062, 0))
+    mk.add(bm_box(0.002, 0.050, 0.012), 'ShuttleOrange', (-0.1455, sy * 0.062, 0))
+_bz_bottom = BZ @ Vector((-0.14, 0, 0.0125))
+cord(mk, [tuple(_bz_bottom), (-0.145, 0, -0.028)], 0.004, 'ChromeTrim')
+
+for nm, sw, st in (('SM_FlightDeck_OffCourseLamp_Off', 'PanelSlate', 'off (Panel Slate)'),
+                   ('SM_FlightDeck_OffCourseLamp_On', 'HazardRed_Glow', 'on (Hazard Red glow, MI_Palette_Lamp)')):
+    ln = Asset(nm, f'OFF COURSE lamp, {st}: rounded triangle lens, 4.5 cm a side, 1.2 cm thick, pointing up the panel (+X). Pivot at the base centre on the housing SOCKET_OffCourseLamp, +Z out. No collision.', nocol=True)
+    ln.add(bm_prism(rtri(0.045, 0.006), 0.0, 0.012), sw)
+
+# ---------------------------------------------------------------- 7. dials (12 o'clock = local +X; value angle = 135 - 270 v)
+
+
+def dial_angle(v):
+    return 135 - 270 * v
+
+
+def dial_face(name, note, bands, legend, icon, ends=False):
+    a = Asset(name, note, nocol=True)
+    a.add(bm_lathe([(0.096, 0.0), (0.115, 0.0), (0.115, 0.032), (0.109, 0.044), (0.099, 0.044), (0.097, 0.04)], 16), 'ChromeTrim')
+    a.add(bm_cyl(0.098, 0.04, 16), 'HullCream', (0, 0, 0.02))
+    for v0, v1, sw, shape in bands:
+        a.add(bm_sector(0.068, 0.092, dial_angle(v0), dial_angle(v1), max(2, int(round(18 * (v1 - v0)))), 0.04, 0.0425), sw)
+        am = math.radians(dial_angle((v0 + v1) / 2))
+        poly = ngon(0.0055, 8) if shape == 'dot' else ngon(0.0085, 3, rot=math.degrees(am))
+        a.add(bm_flat_polys([poly]), 'Ink', mat=T(0.08 * math.cos(am), 0.08 * math.sin(am), 0.0428))
+    for k in range(9):
+        am = math.radians(dial_angle(k / 8))
+        a.add(bm_box(0.012, 0.003, 0.002), 'Ink', mat=T(0.058 * math.cos(am), 0.058 * math.sin(am), 0.041) @ R(0, 0, math.degrees(am)))
+    TF = T(0, 0, 0.0405) @ R(0, 0, -90)           # x = reader's right, y = up (12 o'clock)
+    text(a, legend, 0.016, 'Ink', TF, 0, -0.038, 0.0, max_w=0.075, res=2)
+    a.add(bm_flat_polys(icon), 'Ink', mat=TF @ T(0, 0.036, 0))
+    if ends:
+        text(a, 'E', 0.018, 'Ink', TF, -0.035, -0.0606, 0.0, res=2)
+        text(a, 'F', 0.018, 'Ink', TF, 0.035, -0.0606, 0.0, res=2)
+    a.socket('Needle', (0, 0, 0.05))
+    return a
+
+
+ROCKET_ICON = [rect(-0.011, -0.004, 0.005, 0.004), [(0.005, -0.004), (0.013, 0.0), (0.005, 0.004)],
+               [(-0.011, 0.004), (-0.005, 0.004), (-0.012, 0.0125)], [(-0.011, -0.004), (-0.012, -0.0125), (-0.005, -0.004)]]
+DROP_ICON = [[(0.0, 0.0125)] + [(0.0075 * math.cos(math.radians(g)), -0.004 + 0.0075 * math.sin(math.radians(g)))
+                                for g in range(27, -208, -26)]]
+dial_face('SM_FlightDeck_DialFace_Speed', "Speed dial: chrome bezel r 0.115, cream face, 270 deg sweep (empty 7:30, full 4:30), Go Green 0-15% (docking speed, Ink dot) and Hazard Red 80-100% (overspeed, Ink triangle) bands, 9 ticks, SPEED legend, rocket icon. 12 o'clock = local +X. Pivot at the face back centre, +Z out; SOCKET_Needle at (0, 0, 0.05). No collision.",
+          [(0.0, 0.15, 'GoGreen', 'dot'), (0.80, 1.0, 'HazardRed', 'tri')], 'SPEED', ROCKET_ICON)
+dial_face('SM_FlightDeck_DialFace_Fuel', "Fuel dial: as the speed dial with a Hazard Red 0-20% (low fuel, Ink triangle) band, FUEL legend, E and F at the ends, fuel-drop icon. 12 o'clock = local +X. Pivot at the face back centre, +Z out; SOCKET_Needle at (0, 0, 0.05). No collision.",
+          [(0.0, 0.20, 'HazardRed', 'tri')], 'FUEL', DROP_ICON, ends=True)
+nd = Asset('SM_FlightDeck_DialNeedle', 'Shared dial needle: Ink tapered blade 8.8 cm along local +X (12 o\'clock at rotation 0), chrome hub cap. Pivot at the hub (face SOCKET_Needle); value = rotation about local +Z, angle = 135 - 270 x value. No collision.', nocol=True)
+nd.add(bm_prism([(0.0, -0.008), (0.088, -0.0025), (0.088, 0.0025), (0.0, 0.008)], 0.0, 0.003), 'Ink')
+nd.add(bm_cyl(0.014, 0.006, 10), 'ChromeTrim', (0, 0, 0.004))
+
+# ---------------------------------------------------------------- 8. blank plate (F3 / F4 slots)
+bk = Asset('SM_FlightDeck_BlankPlate', 'Blank instrument cover for the hull-dial and radar slots: slate plug filling the 1.5 cm recess and a slate flange r 0.135 on the face, four chrome screws, taped INSTRUMENT / ON ORDER card. Pivot at the back centre (recess floor), +Z out, +X up. Radar slot: scale (1.1, 1.1, 1). No collision.', nocol=True)
+bk.add(bm_outward(bm_lathe_open([(0.128, 0.0), (0.128, 0.015)], 16)), 'PanelSlate')
+bk.add(bm_cyl(0.135, 0.01, 16), 'PanelSlate', (0, 0, 0.02))
+for k in range(4):
+    g = math.radians(45 + 90 * k)
+    bk.add(bm_lathe([(0, 0.004), (0.0042, 0.003), (0.006, 0), (0, 0)], 6), 'ChromeTrim', (0.115 * math.cos(g), 0.115 * math.sin(g), 0.025))
+BKC = T(0, 0, 0.025) @ R(0, 0, -86)             # card frame, taped 4 deg askew
+bk.add(bm_flat_polys([rect(-0.07, -0.035, 0.07, 0.035)], 0.0005), 'HullCream', mat=BKC)
+text(bk, 'INSTRUMENT', 0.014, 'Ink', BKC, 0, 0.011, 0.001, max_w=0.125, res=2)
+text(bk, 'ON ORDER', 0.014, 'Ink', BKC, 0, -0.012, 0.001, max_w=0.125, res=2)
+for cx_, g in ((-0.07, 15), (0.07, -10)):
+    bk.add(bm_flat_polys([rot2(rect(-0.009, -0.022, 0.009, 0.022), g, cx_, 0.0)], 0.0015), 'Regolith', mat=BKC)
+
+# ---------------------------------------------------------------- 9. nose bulkhead (windshield frame)
+WS_W, WS_H, WS_R, WS_Z = 2.4, 1.0, 0.2, 1.48    # opening: 2.4 x 1.0, corner r 0.2, z 0.98..1.98
+WS_MULL = 0.62
+nb = Asset('SM_FlightDeck_NoseBulkhead', 'Nose end wall of the hold (same outline as SM_Hold_Bulkhead, wall X 0..0.15, cabin face at X 0 pointing -X) with the 2.4 x 1.0 m rounded "TV screen" windshield opening (z 0.98..1.98), chrome mullions at Y +/-0.62, chrome frame and rivets, slate reveal, slate dado and orange stripe, tilted board mount above. Pivot at floor centre; place at deck x +0.50.')
+wall = bm_xf(bm_prism(region, 0.0, 0.15), YZ_TO_XYZ)
+hole = bm_xf(bm_prism(rrect(WS_W, WS_H, WS_R, 6, 0, WS_Z), -0.1, 0.25), YZ_TO_XYZ)
+nb.add(bool_cut(bm_uv(wall, 'HullCream'), [bm_uv(hole, 'PanelSlate')]), None, mat=Matrix.Identity(4), keep_uv=True)
+nb.add(bm_box(0.02, 4.0, 0.60), 'PanelSlate', (-0.01, 0, 0.30))
+nb.add(bm_box(0.02, 4.0, 0.15), 'ShuttleOrange', (-0.01, 0, 0.675))
+for sy in (-1, 1):
+    nb.add(bm_box(0.15, 0.06, WS_H, 0.01, 1), 'ChromeTrim', (0.075, sy * WS_MULL, WS_Z))
+YZ_CABIN = Matrix(((0, 0, -1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))   # (x, y, z) -> (-z, x, y): out of the cabin face
+_fo = rrect(WS_W + 0.12, WS_H + 0.12, WS_R + 0.06, 6, 0, WS_Z)
+_fi = rrect(WS_W, WS_H, WS_R, 6, 0, WS_Z)
+nb.add(bm_band(_fo + _fo[:1], _fi + _fi[:1], 0.0, 0.025), 'ChromeTrim', mat=YZ_CABIN)
+BM = T(-0.06, 0, 2.24) @ R(0, -15, 0)           # board mount: tilted 15 deg down toward the cabin
+nb.add(bm_box(0.01, 1.24, 0.39, 0.004, 1), 'PanelSlate', mat=BM)
+_wb = [BM @ Vector((0.005, y_, z_)) for y_ in (-0.6, 0.6) for z_ in (-0.19, 0.19)]
+nb.add(bm_hexa([(0.0, -0.6, _wb[0].z), tuple(_wb[0]), tuple(_wb[1]), (0.0, -0.6, _wb[1].z),
+                (0.0, 0.6, _wb[2].z), tuple(_wb[2]), tuple(_wb[3]), (0.0, 0.6, _wb[3].z)]), 'PanelSlate')
+for z_ in (WS_Z + WS_H / 2 + 0.03, WS_Z - WS_H / 2 - 0.03):         # 12 rivets along the frame's top and bottom
+    for i in range(12):
+        nb.add(bm_lathe([(0, 0.008), (0.0071, 0.0057), (0.01, 0), (0, 0)], 6), 'ChromeTrim',
+               mat=T(-0.025, -0.99 + 1.98 * i / 11, z_) @ FACE['-X'])
+nb.socket('Glass', (0.10, 0, 0))
+nb.socket('HullBoard', mat=BM @ T(-0.005, 0, 0) @ R(0, -90, 0))
+nb.socket('Reticle', (0.097, 0, 1.22))
+for pc in (clip(region, 1, 0, -WS_W / 2), clip(region, -1, 0, -WS_W / 2),
+           clip(clip(clip(region, -1, 0, WS_W / 2), 1, 0, WS_W / 2), 0, -1, -(WS_Z + WS_H / 2)),
+           clip(clip(clip(region, -1, 0, WS_W / 2), 1, 0, WS_W / 2), 0, 1, WS_Z - WS_H / 2)):
+    ys = [p[0] for p in pc]; zs = [p[1] for p in pc]
+    nb.col((0.15, max(ys) - min(ys), max(zs) - min(zs)), (0.075, (max(ys) + min(ys)) / 2, (max(zs) + min(zs)) / 2))
+nb.col((0.02, WS_W, WS_H), (0.10, 0, WS_Z))    # fills the opening at the glass plane (the glass has none)
+
+# ---------------------------------------------------------------- 10. windshield glass (own material, M_Windshield_Glass)
+MAT_GLASS = bpy.data.materials.new('M_Windshield_Glass')
+MAT_GLASS.use_nodes = True
+_gn = MAT_GLASS.node_tree
+_gb = next(n for n in _gn.nodes if n.type == 'BSDF_PRINCIPLED')
+_gb.inputs['Base Color'].default_value = [srgb_to_lin(c) for c in hex_srgb('FFF6D8')] + [1]
+_gb.inputs['Roughness'].default_value = 0.2
+_vc = _gn.nodes.new('ShaderNodeVertexColor')
+_vc.layer_name = 'Col'
+_mr = _gn.nodes.new('ShaderNodeMapRange')
+_mr.inputs['To Min'].default_value = 0.06
+_mr.inputs['To Max'].default_value = 0.30
+_gn.links.new(_vc.outputs['Alpha'], _mr.inputs['Value'])
+_gn.links.new(_mr.outputs['Result'], _gb.inputs['Alpha'])
+for _attr, _val in (('surface_render_method', 'BLENDED'), ('blend_method', 'BLEND')):
+    try:
+        setattr(MAT_GLASS, _attr, _val)
+    except (AttributeError, TypeError):
+        pass
+
+GL_F = FACE['-X']                               # glass drawing frame: u = reader's right (-Y), v = up, out = -X
+gl = Asset('SM_FlightDeck_WindshieldGlass', 'Windshield glass: three flat single-sided panes filling the opening between frame and mullions, normals toward the cabin, plus cartoon glint strips (vertex alpha 1; 0 elsewhere). Slot 0 = M_Windshield_Glass (translucent). Pivot at floor centre in the glass plane; place at the bulkhead SOCKET_Glass. No collision (the bulkhead has a UCX in the opening).', nocol=True)
+gl.mats = [MAT_GLASS]
+_pane = rrect(WS_W, WS_H, WS_R, 6, 0, WS_Z)
+PANES = [clip(clip(_pane, 1, 0, WS_MULL), -1, 0, WS_MULL), clip(_pane, 1, 0, -WS_MULL), clip(_pane, -1, 0, -WS_MULL)]
+gl.add(bm_flat_polys(PANES), None, mat=GL_F)
+FD_GLINT0 = len(gl.bm.faces)                    # faces from here on are glints (vertex alpha 1)
+_glints = []
+for (cu_, cv_), pane in (((-0.45, 1.78), PANES[0]), ((-0.97, 1.75), PANES[1]), ((0.97, 1.75), PANES[2])):
+    for L_, w_, off in ((0.35, 0.05, 0.0), (0.25, 0.02, -0.055)):
+        c_ = (cu_ + off * -0.7071, cv_ + off * 0.7071)
+        poly = clip_to(strip2d(c_, L_, w_), pane)
+        if poly:
+            _glints.append(poly)
+gl.add(bm_flat_polys(_glints, 0.0005), None, mat=GL_F)
+
+# ---------------------------------------------------------------- 11. docking reticle (F7; placed hidden in F1)
+RT_F = FACE['-X']
+rt = Asset('SM_FlightDeck_DockReticle', 'Docking reticle painted on the glass (F7): orange ring 0.40 across with a hand-painted stroke (1.3-1.7 cm), four outside ticks, 0.4 cm Ink edges, taped LINE UP HERE / (APPROX.) card below-left. Opaque MI_Palette, single-sided toward the cabin. Pivot at the ring centre, deck axes; place at the bulkhead SOCKET_Reticle (3 mm in front of the glass). No collision.', nocol=True)
+RT_N, RT_R = 24, 0.20
+
+
+def rt_ring(edge):
+    quads = []
+    for k in range(RT_N):
+        q = []
+        for kk, out in ((k, False), (k, True), (k + 1, True), (k + 1, False)):
+            g = 2 * math.pi * kk / RT_N
+            w_ = 0.015 + 0.002 * math.sin(3 * g + 1.0) + 0.0005 * math.sin(7 * g)   # 1.3 .. 1.7 cm
+            rr = RT_R + (1 if out else -1) * (w_ / 2 + edge)
+            q.append((rr * math.cos(g), rr * math.sin(g)))
+        quads.append(q)
+    return quads
+
+
+def rt_ticks(edge):
+    out = []
+    for g in (0, 90, 180, 270):
+        r0, r1 = 0.212, 0.312 if g != 270 else 0.235   # the 6 o'clock tick stops 0.5 cm above the sill
+        out.append(rot2(rect(r0 - edge, -0.0075 - edge, r1 + edge, 0.0075 + edge), g))
+    return out
+
+
+rt.add(bm_flat_polys(rt_ring(0.004) + rt_ticks(0.004), 0.0), 'Ink', mat=RT_F)
+rt.add(bm_flat_polys(rt_ring(0.0) + rt_ticks(0.0), 0.0005), 'ShuttleOrange', mat=RT_F)
+RTC = RT_F @ T(-0.36, -0.16, 0)                 # card below-left (reader's left = -u), clear of the sill
+rt.add(bm_flat_polys([rect(-0.07, -0.025, 0.07, 0.025)], 0.001), 'HullCream', mat=RTC)
+text(rt, 'LINE UP HERE', 0.013, 'Ink', RTC, 0, 0.008, 0.0015, max_w=0.125, res=2)
+text(rt, '(APPROX.)', 0.013, 'Ink', RTC, 0, -0.011, 0.0015, max_w=0.125, res=2)
+rt.add(bm_flat_polys([rot2(rect(-0.009, -0.02, 0.009, 0.02), -25, 0.065, 0.02)], 0.002), 'Regolith', mat=RTC)
+
 SECTION = 'Kit'
 
 for a in ASSETS.values():
     a.build()
+
+# glass glints: vertex alpha 1 on the glint faces, 0 on the panes (M_Windshield_Glass lerps opacity 0.06 -> 0.30 by it)
+_gme = ASSETS['SM_FlightDeck_WindshieldGlass'].obj.data
+_ca = _gme.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
+for p in _gme.polygons:
+    for li in p.loop_indices:
+        _ca.data[li].color = (1.0, 1.0, 1.0, 1.0 if p.index >= FD_GLINT0 else 0.0)
+_gme.color_attributes.active_color = _ca
 
 # ================================================================ preview layouts
 
@@ -1673,6 +2250,126 @@ for i, (arm, lens) in enumerate(((-25, 'SM_Ctrl_IndicatorLens_Off'), (25, 'SM_Ct
     inst('SM_Ctrl_Toggle_Base', m @ T(0, 0, 0.006)); inst('SM_Ctrl_Toggle_Arm', m @ T(0, 0, 0.006 + 0.025) @ R(0, arm, 0))
     inst(lens, m @ T(*LENS_AT))
 
+# flight deck preview at x = 280 (section 8): the deck in two hold segments closed by the nose wall, plus test benches
+FDX = 280
+MAT_LAMP = MAT.copy(); MAT_LAMP.name = 'M_Palette_Lamp'      # MI_Palette_Lamp stand-in: EmissiveStrength 1.0
+next(n for n in MAT_LAMP.node_tree.nodes if n.type == 'MATH').inputs[1].default_value = 1.0
+
+
+def fd_sock(asset, name):
+    return dict(ASSETS[asset].sockets)[name]
+
+
+def inst_lamp(name, mat):
+    o = inst(name, mat)
+    o.material_slots[0].link = 'OBJECT'
+    o.material_slots[0].material = MAT_LAMP
+    return o
+
+
+def inst_state(off_name, on_name, mat, on):
+    """Both meshes of a two-state pair at one transform, the other one hidden (as editor-operator will set it up)."""
+    o_off, o_on = inst(off_name, mat), inst_lamp(on_name, mat)
+    o_off.hide_render, o_on.hide_render = on, not on
+    return o_off, o_on
+
+
+def fd_ball(m, rot=(0, 0, 0), lamp_on=False):
+    inst('SM_FlightDeck_CourseBallHousing', m)
+    inst('SM_FlightDeck_CourseBall', m @ R(*rot))
+    inst('SM_FlightDeck_CourseBallMarker', m)
+    return inst_state('SM_FlightDeck_OffCourseLamp_Off', 'SM_FlightDeck_OffCourseLamp_On',
+                      m @ fd_sock('SM_FlightDeck_CourseBallHousing', 'OffCourseLamp'), lamp_on)
+
+
+def fd_dial(m, face, v):
+    inst(face, m)
+    inst('SM_FlightDeck_DialNeedle', m @ fd_sock(face, 'Needle') @ R(0, 0, dial_angle(v)))
+
+
+def fd_yoke(m, pitch=0.0, roll=0.0):
+    yk = m @ R(0, pitch, 0)
+    inst('SM_FlightDeck_YokeColumn', yk)
+    inst('SM_FlightDeck_YokeWheel', yk @ fd_sock('SM_FlightDeck_YokeColumn', 'Wheel') @ R(roll, 0, 0))
+
+
+def fd_throttle(m, a):
+    inst('SM_FlightDeck_ThrottleQuadrant', m)
+    inst('SM_FlightDeck_ThrottleLever', m @ fd_sock('SM_FlightDeck_ThrottleQuadrant', 'LeverPivot') @ R(0, a, 0))
+
+
+def fd_auto(m, on):
+    inst('SM_FlightDeck_AutoBase', m)
+    return inst_state('SM_FlightDeck_AutoCap_Off', 'SM_FlightDeck_AutoCap_On', m @ T(0, 0, -0.01 if on else 0.0), on)
+
+
+def fd_deck(base, pitch=0.0, roll=0.0, seat=True):
+    """The whole deck from the console's sockets (the way editor-operator places it). Returns the two-state pairs."""
+    S = lambda n: base @ fd_sock('SM_FlightDeck_Console', n)
+    inst('SM_FlightDeck_Console', base)
+    if seat:
+        inst('SM_FlightDeck_PilotSeat', S('PilotSeat'))
+    fd_yoke(S('YokePivot'), pitch, roll)
+    lamp = fd_ball(S('CourseBall'))
+    fd_dial(S('Dial_Speed'), 'SM_FlightDeck_DialFace_Speed', 0.45)
+    fd_dial(S('Dial_Fuel'), 'SM_FlightDeck_DialFace_Fuel', 0.7)
+    inst('SM_FlightDeck_BlankPlate', S('Slot_HullDial'))
+    inst('SM_FlightDeck_BlankPlate', S('Slot_Radar') @ Matrix.Diagonal((1.1, 1.1, 1.0, 1.0)))
+    auto = fd_auto(S('Auto'), False)
+    fd_throttle(S('Throttle'), 0.0)
+    m = S('LaunchKey')
+    inst('SM_Ctrl_LaunchKey_Base', m); inst('SM_Ctrl_LaunchKey', m @ T(0, 0, 0.03) @ R(0, 0, -45))
+    m = S('GyroToggle')
+    inst('SM_Ctrl_Toggle_Base', m); inst('SM_Ctrl_Toggle_Arm', m @ T(0, 0, 0.025) @ R(0, 25, 0))
+    m = S('SeatBeltPlate')
+    inst('SM_Ctrl_SeatBeltPlate', m)
+    inst('SM_Ctrl_Toggle_Base', m @ T(0, 0, 0.006)); inst('SM_Ctrl_Toggle_Arm', m @ T(0, 0, 0.006 + 0.025) @ R(0, -25, 0))
+    inst('SM_Ctrl_IndicatorLens_Off', m @ T(*LENS_AT))
+    return {'auto': auto, 'lamp': lamp}
+
+
+FDB = T(FDX, 0, 0)
+inst('SM_Hold_Segment', T(FDX - 7.5, 0, 0)); inst('SM_Hold_Segment', T(FDX - 3.5, 0, 0))
+NBM = T(FDX + 0.5, 0, 0)
+inst('SM_FlightDeck_NoseBulkhead', NBM)
+inst('SM_FlightDeck_WindshieldGlass', NBM @ fd_sock('SM_FlightDeck_NoseBulkhead', 'Glass'))
+FD_RETICLE = inst('SM_FlightDeck_DockReticle', NBM @ fd_sock('SM_FlightDeck_NoseBulkhead', 'Reticle'))
+FD_RETICLE.hide_render = True                   # F1: placed hidden
+FD_MAIN = fd_deck(FDB)
+import random
+random.seed(7)
+_stars = [(bm_box(0.05, 40, 30), 'DeepSpaceGlass', T(FDX + 9.0, 0, 2.0))]
+for _ in range(450):
+    s_ = random.uniform(0.02, 0.06)
+    _stars.append((bm_box(0.01, s_, s_), 'Starlight_Glow', T(FDX + 8.97, random.uniform(-18, 18), random.uniform(-10, 14))))
+pv_mesh('pv_fd_starfield', _stars)
+FD_DEPOT = pv_mesh('pv_fd_depot_hull', [(bm_box(0.1, 6.0, 3.0), 'StationPanel', T(FDX + 3.2, 0.4, 1.6)),
+                                        (bm_box(0.12, 6.0, 0.08), 'PanelSlate', T(FDX + 3.15, 0.4, 1.0)),
+                                        (bm_box(0.12, 6.0, 0.08), 'PanelSlate', T(FDX + 3.15, 0.4, 2.2))])
+FD_DEPOT.hide_render = True
+# benches (outside the hold, y >= 10)
+pv_floor('pv_fd_bench', 16, 50, (FDX, 34))
+fd_deck(T(FDX - 6, 50, 0), pitch=-12, seat=False)       # yoke pulled back
+fd_deck(T(FDX + 6, 50, 0), pitch=10, seat=False)        # yoke pushed forward: knee clearance
+for i, rl in enumerate((-40, 40)):
+    fd_yoke(T(FDX, 20 + 0.8 * i, 0), 0, rl)
+SLP_ = R(0, -FD_SA, 0)
+pv_mesh('pv_fd_thr_plank', [(bm_box(0.42, 1.0, 0.02), 'WalnutVeneer', T(FDX, 24.3, 0.8) @ SLP_ @ T(0, 0, -0.01))])
+for i, a_ in enumerate((-30, 0, 30)):                   # idle, cruise, full
+    fd_throttle(T(FDX, 24.0 + 0.3 * i, 0.8) @ SLP_, a_)
+pv_mesh('pv_fd_auto_plank', [(bm_box(0.30, 0.6, 0.02), 'WalnutVeneer', T(FDX, 28.2, 0.8) @ SLP_ @ T(0, 0, -0.01))])
+for i, on_ in enumerate((False, True)):
+    fd_auto(T(FDX, 28.32 - 0.24 * i, 0.8) @ SLP_, on_)
+for i, rot_ in enumerate(((0, 0, 0), (30, -20, 0), (90, 0, 0))):   # level; nose up 20 + roll 30; rolled 90
+    fd_ball(T(FDX, 32.45 - 0.42 * i, 0.9), rot_)
+for i, on_ in enumerate((False, True)):
+    fd_ball(T(FDX, 36.2 - 0.42 * i, 0.9), (0, 0, 0), on_)
+HOODR = R(0, -FD_HA, 0)
+for k, (face, y0) in enumerate((('SM_FlightDeck_DialFace_Speed', 40.0), ('SM_FlightDeck_DialFace_Fuel', 44.0))):
+    pv_mesh(f'pv_fd_dial_plank{k}', [(bm_box(0.36, 0.9, 0.02), 'PanelSlate', T(FDX, y0, 0.89) @ HOODR @ T(0, 0, -0.01))])
+    for i, v_ in enumerate((0.0, 0.5, 1.0)):            # empty, half, full (left to right as the pilot sees them)
+        fd_dial(T(FDX, y0 + 0.27 - 0.27 * i, 0.89) @ HOODR, face, v_)
+
 # ================================================================ export FBX
 
 for a in ASSETS.values():
@@ -1815,5 +2512,58 @@ if not ONLY or ONLY == 'PassengerMoods':
     shot('_m3.png', (MX - 2.4, 9.0, 1.75), (MX - 0.25, 10.66, 1.15), 32)
     shot('_m4.png', (MX - 0.62, 20.15, 1.42), (MX, 20.15, 1.0), 55)
     contact_sheet(['_m1.png', '_m2.png', '_m3.png', '_m4.png'], 2, '09_PassengerMoods.png', '09_PassengerMoods_Gray.png')
+    scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+if not ONLY or ONLY == 'FlightDeck':
+    for x_, z_, e_ in ((FDX - 1.5, 3.0, 260), (FDX - 5.5, 3.0, 260), (FDX - 0.7, 2.6, 90)):
+        pl = bpy.data.lights.new(f'DeckLamp{x_}', 'POINT'); pl.energy = e_; pl.color = lin('FFF6D8')[:3]; pl.shadow_soft_size = 0.3
+        po = bpy.data.objects.new(pl.name, pl); scene.collection.objects.link(po); po.location = (x_, 0, z_)
+    scene.render.resolution_x, scene.render.resolution_y = 800, 500
+    E = FDB @ fd_sock('SM_FlightDeck_Console', 'PilotSeat') @ fd_sock('SM_FlightDeck_PilotSeat', 'PilotEye')
+    EYE = tuple(E.translation)
+    tiles = []
+
+    def fshot(loc, target, lens):
+        tiles.append(f'_fd{len(tiles):02d}.png')
+        shot(tiles[-1], loc, target, lens)
+
+    fshot((FDX - 2.7, -1.6, 2.15), (FDX - 0.25, 0.25, 0.85), 20)            # 3/4 overview
+    for o in FD_MAIN['auto']:
+        o.hide_render = not o.hide_render                                  # AUTO on for the door view
+    fshot((FDX - 6.6, -0.7, 1.65), (FDX - 0.5, 0.0, 0.9), 30)               # from the cabin door, about 6 m
+    for o in FD_MAIN['auto']:
+        o.hide_render = not o.hide_render
+    fshot((FDX - 3.2, 1.3, 1.75), (FDX + 0.5, 0.0, 1.55), 24)               # nose wall and windshield frame
+    fshot((FDX - 1.5, -0.6, 1.5), (FDX - 0.1, 0.15, 0.88), 24)              # over the pilot's right shoulder
+    fshot((FDX - 2.6, 1.0, 1.55), (FDX - 1.1, 0.0, 0.85), 32)               # seat from behind (badge, card)
+    fshot((FDX - 0.75, 0.72, 1.4), (FDX - 0.24, 0.72, 0.66), 32)            # left wing: key, gyro, belt plate
+    fshot((FDX - 6.5, 51.9, 0.65), (FDX - 6.45, 50, 0.55), 30)             # yoke pulled back -12
+    fshot((FDX + 5.5, 51.9, 0.65), (FDX + 5.55, 50, 0.55), 30)             # yoke forward +10 (knee clearance)
+    fshot((FDX - 1.7, 20.4, 1.0), (FDX, 20.4, 0.9), 45)                     # roll -40 / +40
+    fshot((FDX - 0.95, 25.15, 1.35), (FDX, 24.3, 0.86), 35)                 # throttle idle / cruise / full
+    fshot((FDX - 0.62, 28.2, 1.2), (FDX, 28.2, 0.82), 50)                   # AUTO off / on
+    fshot((FDX - 1.35, 32.03, 1.40), (FDX, 32.03, 0.9), 35)                 # course ball attitudes
+    fshot((FDX - 0.95, 35.99, 1.25), (FDX - 0.04, 35.99, 0.95), 40)         # OFF COURSE lamp off / on
+    for y0 in (40.0, 44.0):                                                 # speed, fuel: empty / half / full
+        fshot((FDX - 0.9, y0, 0.89 + 0.18), (FDX, y0, 0.89), 35)
+    FD_RETICLE.hide_render = False
+    fshot(EYE, (FDX + 0.6, 0.15, 1.17), 40)                                 # the reticle, placed (shown for this shot)
+    contact_sheet(tiles, 4, '10_FlightDeck.png', '10_FlightDeck_Gray.png')
+    # pilot's eye: 90 deg horizontal FOV, 16:9
+    scene.render.resolution_x, scene.render.resolution_y = 1280, 720
+    FD_RETICLE.hide_render = True
+    eye_tiles = []
+    for k, (pitch_, depot) in enumerate(((0, False), (-8, False), (-8, True))):
+        FD_DEPOT.hide_render = not depot
+        FD_RETICLE.hide_render = not depot                                  # third shot: reticle on the pale hull
+        eye_tiles.append(f'_fe{k}.png')
+        cam_d.sensor_fit = 'HORIZONTAL'
+        tgt = Vector(EYE) + Vector((math.cos(math.radians(pitch_)), 0, math.sin(math.radians(pitch_))))
+        cam.location = EYE
+        cam.rotation_euler = (tgt - Vector(EYE)).to_track_quat('-Z', 'Y').to_euler()
+        cam_d.angle = math.radians(90)
+        scene.render.filepath = os.path.join(OUT, 'Renders', eye_tiles[-1])
+        bpy.ops.render.render(write_still=True)
+    cam_d.sensor_fit = 'AUTO'
+    contact_sheet(eye_tiles, 1, '11_FlightDeck_PilotEye.png', '11_FlightDeck_PilotEye_Gray.png')
     scene.render.resolution_x, scene.render.resolution_y = 1600, 900
 print('ASSETS', len(ASSETS))

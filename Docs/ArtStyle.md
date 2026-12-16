@@ -143,6 +143,14 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
 - Controls use the reserved colors only for their meaning: Hi-Vis Yellow grab handles, Hazard Red for the abort
   button and warnings, Go Green for "ready" lamps.
 - Dials read by colour zones and needle angle; small screens are round CRTs with chunky monochrome text.
+- **Dial and lever bands use red and green only** (Hazard Red = danger end, Go Green = the safe or docking end), each
+  with an Ink triangle or dot beside it. No Hi-Vis "caution" band: Hi-Vis means "use this". (The old
+  `SM_Ctrl_Dial_Face` and `SM_Ctrl_Lever_Base` still have one; restyle them when next touched.)
+- **Flight deck (milestone 4F, F1):** a low console under the windshield, so the pilot flies by looking out: a 60s
+  ram's-horn yoke on a floor column, a twin-lever throttle quadrant, a square AUTO push button that latches in and lights
+  Go Green, and an instrument row under the glare shield (hull, speed, the course ball, radar, fuel). The course ball is
+  a 60s attitude ball: Earth Sky over Walnut, an orange "line", and a fixed "G" badge (the gopher) to keep on it. Full
+  spec, sizes and the console layout: `Docs/Art/FlightDeck_Brief.md`. **[art-director, 16 Dec 2026]**
 
 ## Planets and destinations
 
@@ -207,7 +215,7 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
 | Deep Space | `#14172E` | Space background (never pure black) |
 | Nebula Violet | `#4B2E83` | Gradients, distant nebula |
 | Starlight | `#FFF6D8` | Stars, specular highlights |
-| Earth Sky | `#8ECAE6` | Launch-day sky |
+| Earth Sky | `#8ECAE6` | Launch-day sky; the course ball's "up" half (palette cell 22, satin) |
 | Sunset Haze | `#FFB4A2` | Horizon gradient at launch and re-entry |
 
 ### Destination palettes
@@ -305,6 +313,17 @@ round yellow shape. An uneasy passenger does want crew attention, so the "go dea
   **Hue rule:** at 6x the tonemapper clips Signal Blue and Go Green to the same pale cyan. So a coloured lamp that
   must be told apart by hue from another lit lamp near it also uses `MI_Palette_Sign`. The first case is the seat
   call lamp (Signal Blue) beside the belt lamp (Go Green). **[art-director, 16 Dec 2026]**
+- **Emissive lamps keep their hue (`MI_Palette_Lamp`).** In game, the cabin's auto exposure (about EV100 -4) clips
+  both strengths above to white (see `Docs/Gotchas.md`). So `M_Toon_Master` gets a static switch `ExposureCompensate`
+  (default off) that multiplies emissive by `EyeAdaptationInverse`, and the instance `MI_Palette_Lamp` turns it on
+  (EmissiveStrength about 1, one value tuned in PIE). Every lamp whose colour carries meaning uses it: the flight deck
+  lamps first, then the seat call lamp, the belt lamp and the cockpit repeater. A lamp also flips value (dark off,
+  bright on: the off state is Panel Slate, never Hull Cream, which is brighter in grey than a lit Go Green) and pairs
+  its hue with a shape; Ink legends on a lit face are never emissive. Pass test: the lit lens's
+  centre pixel keeps its swatch's strongest channel and is not white. **[art-director, 16 Dec 2026]**
+- **Glass is the second material exception** (after the CRT screen): `M_Windshield_Glass`, translucent, Starlight at
+  opacity 0.06, cartoon glint strips by vertex alpha. Used on the windshield, later on portholes that show the
+  exterior. Opaque portholes keep the `DeepSpaceGlass` swatch. **[art-director, 16 Dec 2026]**
 - **Facets:** flat shading for natural surfaces, smoothing groups on manufactured ones (see Low-poly rules).
 - **Lighting rig per destination:** one sun, one sky color, one fog color, one post-process color grade (LUT). Saved
   as a preset so every level of that world matches.
@@ -345,3 +364,7 @@ round yellow shape. An uneasy passenger does want crew attention, so the "go dea
    sticker only. See "Passenger mood colors". Jake can still overrule it.
 6. **Space-sick colour.** The mood table asks for "a green swirl", but the only green is Go Green (reserved: safe,
    buckled). Add a sickly non-reserved green swatch when space-sickness is built, or draw the swirl in Ink on Hazard Red?
+7. **One pilot seat or two.** "Cockpit" above says two seats around a central console. The F1 flight deck
+   (`Docs/Art/FlightDeck_Brief.md`) has one pilot seat on the centre line, because the yoke, the course ball and the
+   painted docking reticle all need the pilot in the middle. Add a second seat (co-pilot, spotter or gunner) behind or
+   beside it later, or keep one?

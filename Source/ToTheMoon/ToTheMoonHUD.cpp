@@ -12,6 +12,8 @@
 #include "Cargo/UseInteractable.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
+#include "Flight/ShipNavComponent.h"
+#include "Flight/PilotSeat.h"
 #include "ToTheMoonPlayerController.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -155,6 +157,29 @@ void AToTheMoonHUD::DrawHUD()
 			DrawText(Notice, FLinearColor::Black, NoticeX + 1.0f, NoticeY + 1.0f, NoticeFont);
 			DrawText(Notice, FLinearColor(1.0f, 0.75f, 0.3f), NoticeX, NoticeY, NoticeFont);
 		}
+
+		// Seated pilot (F1): status, keys and a hint, centred at the bottom of the screen (ships in Shipping)
+		TArray<FString> PilotLines;
+		bool bPilotHintAmber = false;
+		if (PC && APilotSeat::BuildPilotPanelLines(PC, PilotLines, bPilotHintAmber))
+		{
+			UFont* PilotFont = GEngine->GetMediumFont();
+			const float LineStep = 22.0f;
+			float PilotY = Canvas->ClipY - 32.0f - LineStep * PilotLines.Num();
+			for (int32 Index = 0; Index < PilotLines.Num(); ++Index)
+			{
+				const FString& PilotLine = PilotLines[Index];
+				float LineWidth = 0.0f;
+				float LineHeight = 0.0f;
+				GetTextSize(PilotLine, LineWidth, LineHeight, PilotFont);
+				const float LineX = Canvas->ClipX * 0.5f - LineWidth * 0.5f;
+				const bool bAmber = bPilotHintAmber && Index == PilotLines.Num() - 1;
+				const FLinearColor Color = bAmber ? FLinearColor(1.0f, 0.55f, 0.1f) : (Index == 0 ? FLinearColor(0.3f, 1.0f, 0.4f) : FLinearColor::White);
+				DrawText(PilotLine, FLinearColor::Black, LineX + 1.0f, PilotY + 1.0f, PilotFont);
+				DrawText(PilotLine, Color, LineX, PilotY, PilotFont);
+				PilotY += LineStep;
+			}
+		}
 	}
 
 #if !UE_BUILD_SHIPPING
@@ -252,6 +277,16 @@ void AToTheMoonHUD::DrawHUD()
 		const bool bDocking = Arrival && Arrival->GetNetState().bDocking;
 		DrawText(ArrivalLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
 		DrawText(ArrivalLine, bDocking ? FLinearColor(1.0f, 0.55f, 0.1f) : FLinearColor::White, X, NextY, Font);
+		NextY += 24.0f;
+	}
+
+	// "Nav Flight AUTO on schedule | pilot: none | 120 m/s ..." in flight (F1; amber when drifting or in the lane wall)
+	FLinearColor NavColor = FLinearColor::White;
+	const FString NavLine = UShipNavComponent::BuildNavLine(this, NavColor);
+	if (!NavLine.IsEmpty())
+	{
+		DrawText(NavLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(NavLine, NavColor, X, NextY, Font);
 		NextY += 24.0f;
 	}
 

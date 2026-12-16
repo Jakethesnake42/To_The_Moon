@@ -52,6 +52,14 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool JumpToPhase(EMissionPhase Phase);
 
+	/**
+	 *  Another system takes over ending the current phase (the nav state ends Cruise when the ship reaches the arrival
+	 *  distance, Docs/ShipFlightDamage_Plan.md F1): cancels the phase's auto-advance timer. GetAutoAdvanceSecondsLeft then
+	 *  returns -1 until the next phase. Fails if PhaseSerial is not the current phase's or there is no auto-advance.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
+	bool SuspendAutoAdvance(int32 PhaseSerial);
+
 	/** Runs out the current phase's timer now (debug). Fails on untimed or already expired phases. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool ForceExpireTimer();
@@ -94,7 +102,7 @@ public:
 	bool IsCurrentPhaseTimed() const;
 
 	/** Seconds until the director moves on by itself (the current entry's AutoAdvanceSeconds), from the server world
-	 *  time. Negative = never (no auto-advance). Any side. */
+	 *  time. Negative = never (no auto-advance, or another system took it over: SuspendAutoAdvance). Any side. */
 	UFUNCTION(BlueprintPure, Category = "Mission")
 	float GetAutoAdvanceSecondsLeft() const;
 
