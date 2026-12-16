@@ -760,6 +760,7 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
    into their own later stage (2f), before launch shake needs them.
 3. **Pre-flight checklist.** 4-6 items with station check buttons; skipped items seed one matching event each
    (cargo door pops, loose cart). Test: skip one check, launch, confirm the matching event fires. [gameplay-coder]
+   **Build spec: `Docs/PreflightChecks_Plan.md`** (five items, straps folded in from 2f, signed vs true, launch key, minimal launch shake, seeded consequences).
 4. **Timed cargo unload.** Client pallets, foreman sign-off, dock clock (soft: late fee per crate), condition per
    crate. Test: unload in time vs. late, compare results. [gameplay-coder]
 5. **Refuel hose.** Hose cable, nozzle plug-in snap, pump lever, fuel level. Test: 2 players plug in and fill;

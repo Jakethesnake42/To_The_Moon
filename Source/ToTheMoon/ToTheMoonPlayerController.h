@@ -56,6 +56,14 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Input|Use", meta = (ClampMin = "50", Units = "Centimeters"))
 	float UseReach = 250.0f;
 
+	/**
+	 *  Most time the server credits from the client's own measured hold when the press reached it late (packet loss
+	 *  delays the reliable begin RPC). The actual allowance is the player's ping + 0.15 s, capped by this and by half
+	 *  the target's hold time, so a hold the server saw for less than that is still refused.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Input|Use", meta = (ClampMin = "0", ClampMax = "2", Units = "Seconds"))
+	float UseHoldLagAllowanceMaxSeconds = 0.6f;
+
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 
@@ -87,29 +95,38 @@ protected:
 	void OnUsePressed();
 	void OnUseReleased();
 
-	/** Local: stops a local hold and tells the server. */
-	void StopLocalUse();
+	/** Local: stops a local hold and tells the server how long it was held. Why is for the log. */
+	void StopLocalUse(const TCHAR* Why);
 
 	/** Local: line trace from the camera for a usable actor. */
 	AActor* TraceForUsable() const;
 
-	/** Server: start holding Use on Target (validates range and the target's own rules). */
+	/** Server: start holding Use on Target (validates range and the target's own rules). HoldId tags this press. */
 	UFUNCTION(Server, Reliable)
-	void ServerBeginUse(AActor* Target);
+	void ServerBeginUse(AActor* Target, uint8 HoldId);
 
-	/** Server: the player let go. */
+	/**
+	 *  Server: the player let go of press HoldId after holding it ClientHeldSeconds on their own clock. The server
+	 *  credits the client's time up to its own count + a lag allowance (see UseHoldLagAllowanceMaxSeconds).
+	 */
 	UFUNCTION(Server, Reliable)
-	void ServerEndUse();
+	void ServerEndUse(uint8 HoldId, float ClientHeldSeconds);
 
-	/** Owning client: the server ended the hold (completed, refused or cancelled); clears the local progress. */
+	/** Owning client: the server ended press HoldId (completed, refused or cancelled); clears the local progress. */
 	UFUNCTION(Client, Reliable)
-	void ClientUseEnded(bool bCompleted);
+	void ClientUseEnded(uint8 HoldId, bool bCompleted);
 
 	/** Server: checks range and hold time while Use is held. */
 	void ServerTickUse();
 
-	/** Server: ends the current hold (bCompleted runs the target's OnUseCompleted). bNotifyClient = false when the client already let go. */
-	void ServerFinishUse(bool bCompleted, bool bNotifyClient = true);
+	/**
+	 *  Server: ends the current hold (bCompleted runs the target's OnUseCompleted) and logs Why.
+	 *  bNotifyClient = false when the client already let go.
+	 */
+	void ServerFinishUse(bool bCompleted, bool bNotifyClient, const FString& Why);
+
+	/** Server: seconds of the client's own hold time the server may credit beyond its own count (ping-based, capped). */
+	float GetUseHoldLagAllowance(float HoldSeconds) const;
 
 	/** Server: is Target within reach of this player's pawn? */
 	bool IsWithinUseReach(const AActor* Target) const;
@@ -120,13 +137,18 @@ protected:
 	/** Local: what the crosshair is on. */
 	TWeakObjectPtr<AActor> UseFocusActor;
 
-	/** Local: the actor Use is being held on, and since when (world time). */
+	/** Local: the actor Use is being held on, since when (world time), and the id of this press. */
 	TWeakObjectPtr<AActor> LocalUseTarget;
 	double LocalUseStartTime = 0.0;
+	uint8 LocalUseHoldId = 0;
 
-	/** Server: the actor this player is holding Use on, and since when (world time). */
+	/** Local: when the crosshair left LocalUseTarget (world time), or -1 while it is on it. */
+	double LocalUseFocusLostTime = -1.0;
+
+	/** Server: the actor this player is holding Use on, since when (world time), and the client's id for the press. */
 	TWeakObjectPtr<AActor> ServerUseTarget;
 	double ServerUseStartTime = 0.0;
+	uint8 ServerUseHoldId = 0;
 	FTimerHandle ServerUseTimerHandle;
 
 public:

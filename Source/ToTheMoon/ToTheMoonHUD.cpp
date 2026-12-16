@@ -149,8 +149,9 @@ void AToTheMoonHUD::DrawUsePrompt()
 	const AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetOwningPlayerController());
 	const AActor* Target = PC ? PC->GetUseFocusActor() : nullptr;
 	const IUseInteractable* Usable = Cast<IUseInteractable>(Target);
-	if (!Usable)
+	if (!Usable || !Usable->CanUse(PC))
 	{
+		// Nothing to use, or not usable right now (e.g. the Ready button outside Boarding): no prompt
 		return;
 	}
 

@@ -17,7 +17,8 @@ class UStaticMeshComponent;
  *
  *  Server: validates the phase (refused outside Boarding with a [Mission] message), counts who is pressing,
  *          calls AdvancePhase once. Two players finishing in the same frame give one phase change.
- *  Clients: the pressed state replicates; the cap sinks while anyone holds it (cosmetic).
+ *  Clients: the pressed state replicates; the cap sinks while anyone holds it (cosmetic). CanUse reads the replicated
+ *           mission phase, so the HUD prompt only shows during Boarding.
  *  Meshes: set Base Mesh = SM_Ctrl_Button_Base and Cap Mesh = SM_Ctrl_Button_Cap_Green on the Blueprint or instance.
  */
 UCLASS()
@@ -32,6 +33,7 @@ public:
 	// IUseInteractable
 	virtual FText GetUsePrompt() const override;
 	virtual float GetUseHoldSeconds() const override { return HoldSeconds; }
+	virtual bool CanUse(const APlayerController* User) const override;
 	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
 	virtual void OnUseStarted(APlayerController* User) override;
 	virtual void OnUseStopped(APlayerController* User, bool bCompleted) override;

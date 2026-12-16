@@ -7,6 +7,7 @@
 #include "GameFramework/Actor.h"
 #include "Net/UnrealNetwork.h"
 #include "Engine/World.h"
+#include "TimerManager.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "PhysicsReplicationInterface.h"
 
@@ -37,6 +38,10 @@ void UGrabbableComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (GetOwner() && GetOwner()->HasAuthority())
 	{
 		ReleaseAllHolders();
+	}
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(LocalShoveTimer);
 	}
 	Super::EndPlay(EndPlayReason);
 }
@@ -224,32 +229,88 @@ void UGrabbableComponent::SetLocalHoldPredictor(UGrabberComponent* Grabber, floa
 	{
 		return;
 	}
-	UWorld* World = GetWorld();
-	UPrimitiveComponent* Body = GetPhysicsBody();
-	if (Grabber && World && Body)
+	if (Grabber)
 	{
 		// Drop any server target still being chased, so it does not tug against the local hold
-		if (FPhysScene* Scene = World->GetPhysicsScene())
-		{
-			if (IPhysicsReplication* Replication = Scene->GetPhysicsReplication())
-			{
-				Replication->RemoveReplicatedTarget(Body);
-			}
-		}
+		ClearReplicatedTarget();
 	}
-	else if (!Grabber && bWasPredicted && Owner->IsReplicatingMovement())
+	else if (bWasPredicted && Owner->IsReplicatingMovement())
 	{
 		// Prediction over: converge on the latest server state right away instead of waiting for the next update
 		Owner->PostNetReceivePhysicState();
 	}
 }
 
-bool UGrabbableComponent::ShouldSkipReplicatedTarget(const FVector& ServerLocation) const
+void UGrabbableComponent::ClearReplicatedTarget()
+{
+	UWorld* World = GetWorld();
+	UPrimitiveComponent* Body = GetPhysicsBody();
+	FPhysScene* Scene = World ? World->GetPhysicsScene() : nullptr;
+	IPhysicsReplication* Replication = Scene ? Scene->GetPhysicsReplication() : nullptr;
+	if (Replication && Body)
+	{
+		Replication->RemoveReplicatedTarget(Body);
+	}
+}
+
+void UGrabbableComponent::NoteLocalShove(float Seconds, float MaxErrorCm, float LeadSeconds)
+{
+	AActor* Owner = GetOwner();
+	UWorld* World = GetWorld();
+	if (!Owner || Owner->HasAuthority() || !World || Seconds <= 0.f)
+	{
+		return;
+	}
+
+	const double Now = World->GetTimeSeconds();
+	if (Now >= LocalShoveUntil)
+	{
+		// New window: stop chasing the server's pre-shove position
+		ClearReplicatedTarget();
+	}
+	LocalShoveUntil = Now + Seconds;
+	LocalShoveMaxErrorCm = MaxErrorCm;
+	LocalShoveLeadSeconds = FMath::Max(LeadSeconds, 0.f);
+	World->GetTimerManager().SetTimer(LocalShoveTimer, this, &UGrabbableComponent::OnLocalShoveExpired, Seconds, false);
+}
+
+void UGrabbableComponent::OnLocalShoveExpired()
+{
+	// Deliberately no "converge on the latest server state now" here. That state left the server a ping ago and shows the
+	// crate where it was before our last shoves reached it; chasing it yanked the copy 200+ cm back into (and under) the
+	// pusher (C-01/C-03 retest). The window runs a round trip past the last contact, so the next update shows the crate
+	// after our shoves and is taken as usual; a crate that has come to rest sends none, and the crate's rest check
+	// (ACargoCrate::UpdateClientRestCheck) lines the copy up with its final resting state instead.
+	LocalShoveUntil = -1.0;
+}
+
+bool UGrabbableComponent::IsLocallyPredicting() const
+{
+	const UWorld* World = GetWorld();
+	return LocalHoldPredictor.IsValid() || (World && World->GetTimeSeconds() < LocalShoveUntil);
+}
+
+bool UGrabbableComponent::ShouldSkipReplicatedTarget(const FVector& ServerLocation, const FVector& ServerVelocity) const
 {
 	const UPrimitiveComponent* Body = GetPhysicsBody();
-	if (!LocalHoldPredictor.IsValid() || !Body)
+	if (!Body)
 	{
 		return false;
 	}
-	return FVector::DistSquared(Body->GetComponentLocation(), ServerLocation) <= FMath::Square(LocalHoldMaxErrorCm);
+	const double DistSq = FVector::DistSquared(Body->GetComponentLocation(), ServerLocation);
+	if (LocalHoldPredictor.IsValid())
+	{
+		return DistSq <= FMath::Square(LocalHoldMaxErrorCm);
+	}
+	const UWorld* World = GetWorld();
+	if (World && World->GetTimeSeconds() < LocalShoveUntil)
+	{
+		// The server's state is a round trip behind our shoves, so a moving crate is expected to be about
+		// speed x round trip ahead of it (a 0.9-factor Small crate at 200 ms: ~110 cm). Allow that lead on top of the
+		// fixed tolerance; only a real disagreement beyond it is taken.
+		const float LeadSpeed = FMath::Max(Body->GetPhysicsLinearVelocity().Size(), ServerVelocity.Size());
+		const float Allowed = LocalShoveMaxErrorCm + LeadSpeed * LocalShoveLeadSeconds;
+		return DistSq <= FMath::Square(Allowed);
+	}
+	return false;
 }

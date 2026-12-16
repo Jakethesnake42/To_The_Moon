@@ -20,7 +20,7 @@ class UUseInteractable : public UInterface
  *  on the server: CanStartUse -> OnUseStarted -> (hold time) -> OnUseStopped(true) + OnUseCompleted,
  *  or OnUseStopped(false) if the player lets go, looks away or walks off.
  *
- *  Client: GetUsePrompt / GetUseHoldSeconds for the HUD hint. Server: everything else.
+ *  Any side: GetUsePrompt / GetUseHoldSeconds / CanUse (the HUD hint reads them). Server: everything else.
  */
 class IUseInteractable
 {
@@ -33,6 +33,12 @@ public:
 
 	/** Seconds the Use input must be held. 0 = instant. */
 	virtual float GetUseHoldSeconds() const { return 0.0f; }
+
+	/**
+	 *  Any side: can this be used right now? Read replicated state only, so the local HUD and the server agree.
+	 *  False hides the HUD prompt. It is a hint: the server still decides with CanStartUse when Use is pressed.
+	 */
+	virtual bool CanUse(const APlayerController* User) const { return true; }
 
 	/** Server: may this player start using it now? OutRefusal is sent to that player's console if not. */
 	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const { return true; }

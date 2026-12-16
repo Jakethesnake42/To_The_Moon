@@ -46,8 +46,21 @@ public:
 	/** Client: skips the server's physics target while the local player predicts holding this crate (see UGrabberComponent). */
 	virtual void PostNetReceivePhysicState() override;
 
+	/** Client: notes when the server last sent a movement update (rest check). */
+	virtual void OnRep_ReplicatedMovement() override;
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
 protected:
 	virtual void BeginPlay() override;
+
+	/** Bumped by every ResetToTransform. Clients then snap the crate to the replicated transform instead of letting
+	 *  physics replication slide it across the dock (through the players standing in the way). */
+	UPROPERTY(ReplicatedUsing=OnRep_ResetCount)
+	uint8 ResetCount = 0;
+
+	UFUNCTION()
+	void OnRep_ResetCount();
 
 	/** Physics root: the crate mesh. Use the UCX box collision, never complex-as-simple. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Crate", meta=(AllowPrivateAccess="true"))
@@ -85,8 +98,35 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Safety", meta=(ClampMin="30"))
 	float MaxAngularSpeedDegS = 720.f;
 
+	/** Client: when the server's crate is at rest and this client's copy is further than this from it (cm), the copy
+	 *  is sent back to the server's spot. A resting server crate sends no updates, so without this a copy nudged only on
+	 *  this client (by a locally predicted held crate) kept its own resting spot until the next reset. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Network", meta=(ClampMin="1"))
+	float RestMismatchToleranceCm = 5.f;
+
+	/** Client: same check for rotation (degrees). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Network", meta=(ClampMin="1"))
+	float RestMismatchToleranceDeg = 5.f;
+
+	/** Client: the copy first glides back (physics replication target); if it is still off after this long (s), for
+	 *  example wedged on another crate, it is snapped there. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Network", meta=(ClampMin="0.1"))
+	float RestMismatchSnapSeconds = 0.5f;
+
+	/** Client: gaps up to this (cm, and twice the angle tolerance) snap straight away. Physics replication treats small
+	 *  errors as close enough and never glides them closed, and a snap that small is hard to see. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Network", meta=(ClampMin="0"))
+	float RestMismatchSnapBelowCm = 15.f;
+
 private:
 	void ApplyPhysicsSettings();
+
+	/** Client tick: converge a copy that disagrees with a resting server crate (see RestMismatchToleranceCm). */
+	void UpdateClientRestCheck();
+
+	/** Client: last time a replicated physics state arrived, and when the current rest mismatch was first seen (-1 = none). */
+	double LastRepMovementTime = -1000.0;
+	double RestMismatchStartTime = -1.0;
 
 	/** Where the crate started; it returns here if it falls out of the world. */
 	FTransform SpawnTransform;
