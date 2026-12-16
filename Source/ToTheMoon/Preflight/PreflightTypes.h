@@ -22,7 +22,10 @@ enum class EPreflightItem : uint8
 	Straps,
 	CartClamp,
 	Gyro,
-	FuelHose
+	FuelHose,
+	/** Passenger and mixed runs (Docs/PassengerRuns_Plan.md, stage 7): every passenger aboard is seated and belted.
+	 *  Reported by APassengerSeat; its consequence (thrown from the seat) is run by UPassengerManifestComponent. */
+	SeatBelts
 };
 
 /** What the snapshot made of an item (Decision 3). Pending = no snapshot yet this mission. */

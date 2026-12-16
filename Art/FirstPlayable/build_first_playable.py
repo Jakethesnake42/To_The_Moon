@@ -20,6 +20,10 @@ import bpy, bmesh, math, os, sys, csv
 from mathutils import Vector, Matrix, Euler
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+# Optional "--only <Section>" (e.g. --only PassengerBoarding): still builds the whole kit and saves the .blend, but
+# exports FBX and renders previews for that section only, so the other sections' tracked files are not rewritten.
+ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None
+argv = [a for i, a in enumerate(argv) if a != '--only' and (i == 0 or argv[i - 1] != '--only')]
 OUT = os.path.abspath(argv[0] if argv else os.path.dirname(__file__))
 for d in ('FBX', 'Textures', 'Renders', 'Source'):
     os.makedirs(os.path.join(OUT, d), exist_ok=True)
@@ -83,6 +87,8 @@ def make_palette():
                 pr[k:k + 4] = [r, m, e, 1.0]
     col.pixels = pc
     rma.pixels = pr
+    if ONLY:            # partial run: the palette files are unchanged, leave them alone
+        return col, rma
     for img in (col, rma):
         img.filepath_raw = os.path.join(OUT, 'Textures', img.name + '.png')
         img.file_format = 'PNG'
@@ -314,11 +320,17 @@ def merge(dst, src, sw, mat, mat_index=0, planar=False, smooth_angle=40):
     src.free()
 
 
+SECTION = 'Kit'     # set at the top of each section; `--only` filters exports and renders by it
+
+
 class Asset:
-    def __init__(self, name, note=''):
+    def __init__(self, name, note='', nocol=False):
         self.name, self.note = name, note
         self.bm = bmesh.new()
         self.cols = []          # (size, matrix)
+        self.sockets = []       # (name, matrix)
+        self.nocol = nocol      # True: export no UCX at all (hats, belts, sign faces)
+        self.section = SECTION
         self.mats = [MAT]
         ASSETS[name] = self
 
@@ -328,6 +340,12 @@ class Asset:
 
     def col(self, size, loc=(0, 0, 0), rot=(0, 0, 0), mat=None):
         self.cols.append((size, mat if mat is not None else M(loc, rot)))
+        return self
+
+    def socket(self, name, loc=(0, 0, 0), rot=(0, 0, 0), mat=None):
+        """Static-mesh socket: an empty SOCKET_<name> parented to the mesh (UE's FBX importer turns it into a socket).
+        Convention: socket +X points out of the face toward the reader, +Z is up."""
+        self.sockets.append((name, mat if mat is not None else M(loc, rot)))
         return self
 
     def build(self):
@@ -340,7 +358,17 @@ class Asset:
         EXPORT.objects.link(ob)
         ob.hide_render = True
         self.obj = ob
-        if not self.cols:   # default collision: the bounding box
+        self.tris = sum(len(p.vertices) - 2 for p in me.polygons)
+        self.socket_objs = []
+        for sname, smat in self.sockets:
+            e = bpy.data.objects.new('SOCKET_' + sname, None)
+            e.empty_display_type = 'ARROWS'
+            e.empty_display_size = 0.1
+            EXPORT.objects.link(e)
+            e.parent = ob
+            e.matrix_world = smat
+            self.socket_objs.append(e)
+        if not self.cols and not self.nocol:   # default collision: the bounding box
             xs = [v.co.x for v in me.vertices]; ys = [v.co.y for v in me.vertices]; zs = [v.co.z for v in me.vertices]
             self.cols.append(((max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)),
                               T((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2, (max(zs) + min(zs)) / 2)))
@@ -755,6 +783,493 @@ crt.add(bm_box(0.36, 0.28, 0.012, 0.004), 'ChromeTrim', (0, 0, 0.096))
 for i, c in enumerate(('GoGreen_Glow', 'HiVis_Glow', 'HazardRed_Glow')):
     crt.add(bm_cyl(0.012, 0.012, 10), c, (-0.1 + 0.1 * i, -0.145, 0.1))
 
+# ================================================================ 6. PASSENGER BOARDING
+# Brief: Docs/Art/PassengerBoarding_Brief.md (milestone 4, stage 7). Numbered 6 here because 5 is the cockpit.
+SECTION = 'PassengerBoarding'
+
+# Face frames: local x = reader's right, y = up, z = out of the face.
+FACE = {'-Y': R(90, 0, 0), '+Y': R(90, 0, 180), '-X': R(90, 0, -90), '+X': R(90, 0, 90), '+Z': Matrix.Identity(4)}
+# Socket frames: +X out of the face (toward the reader), +Z up, so a TextRender on it reads left to right.
+SOCK = {'-Y': R(0, 0, -90), '+Y': R(0, 0, 90), '-X': R(0, 0, 180), '+X': Matrix.Identity(4)}
+TEXT_FIT = []           # notes when a baked line had to shrink to fit its panel
+
+
+def bm_text(s, cap_h, max_w=None):
+    """Baked sign text: built-in font, ALL CAPS, letter spacing 1.1, flat in XY (+Z out), centred on the cap line."""
+    cu = bpy.data.curves.new('tmp_text', 'FONT')
+    cu.body = s.upper()
+    cu.align_x = 'CENTER'
+    cu.resolution_u = 1 if cap_h < 0.08 else 2      # small lines: half the curve steps (review fix 4)
+    cu.size = cap_h / 0.72
+    cu.space_character = 1.1
+    cu.extrude = 0
+    ob = bpy.data.objects.new('tmp_text', cu)
+    scene.collection.objects.link(ob)
+    me = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bpy.data.objects.remove(ob, do_unlink=True)
+    bpy.data.curves.remove(cu)
+    bpy.data.meshes.remove(me)
+    xs = [v.co.x for v in bm.verts]
+    w = max(xs) - min(xs)
+    k = 1.0
+    if max_w and w > max_w:
+        k = max_w / w
+        TEXT_FIT.append(f'"{s}" cap {cap_h} m scaled to {cap_h * k:.3f} m to fit {max_w} m')
+    cx = (max(xs) + min(xs)) / 2
+    for v in bm.verts:
+        v.co.x = (v.co.x - cx) * k
+        v.co.y = (v.co.y - cap_h / 2) * k
+        v.co.z = 0.0
+    bm.normal_update()
+    for f in bm.faces:              # all glyph faces face +Z
+        if f.normal.z < 0:
+            f.normal_flip()
+    return bm
+
+
+def bm_lathe(prof, n=16):
+    """Revolve a closed (r, z) profile around Z. Points with r == 0 become poles."""
+    bm = bmesh.new()
+    rings = []
+    for r, z in prof:
+        if r < 1e-6:
+            rings.append([bm.verts.new((0, 0, z))])
+        else:
+            rings.append([bm.verts.new((r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n), z))
+                          for k in range(n)])
+    for i in range(len(prof)):
+        A, B = rings[i], rings[(i + 1) % len(prof)]
+        if len(A) == 1 and len(B) == 1:
+            continue
+        for k in range(n):
+            k2 = (k + 1) % n
+            if len(A) == 1:
+                bm.faces.new((A[0], B[k], B[k2]))
+            elif len(B) == 1:
+                bm.faces.new((A[k], A[k2], B[0]))
+            else:
+                bm.faces.new((A[k], A[k2], B[k2], B[k]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def bm_band(outer, inner, z0, z1):
+    """A strip between two matching 2D polylines, extruded from z0 to z1 (crescents, curved swooshes)."""
+    bm = bmesh.new()
+    o0 = [bm.verts.new((x, y, z0)) for x, y in outer]; o1 = [bm.verts.new((x, y, z1)) for x, y in outer]
+    i0 = [bm.verts.new((x, y, z0)) for x, y in inner]; i1 = [bm.verts.new((x, y, z1)) for x, y in inner]
+    for k in range(len(outer) - 1):
+        j = k + 1
+        for f in ((o1[k], o1[j], i1[j], i1[k]), (o0[k], i0[k], i0[j], o0[j]),
+                  (o0[k], o0[j], o1[j], o1[k]), (i0[k], i1[k], i1[j], i0[j])):
+            bm.faces.new(f)
+    bm.faces.new((o0[0], o1[0], i1[0], i0[0]))
+    bm.faces.new((o0[-1], i0[-1], i1[-1], o1[-1]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def bm_crescent(cx, cy, r, a0, a1, w, n=10, z0=0.0, z1=0.003):
+    """Thin crescent along a circle arc (angles in degrees), thickest (w) in the middle, blunt tips."""
+    outer, inner = [], []
+    for k in range(n + 1):
+        t = k / n
+        a = math.radians(a0 + (a1 - a0) * t)
+        th = w * (0.15 + 0.85 * math.sin(math.pi * t))
+        outer.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+        inner.append((cx + (r - th) * math.cos(a), cy + (r - th) * math.sin(a)))
+    return bm_band(outer, inner, z0, z1)
+
+
+def rrect(w, h, r, n=3, cx=0.0, cy=0.0):
+    """Convex rounded rectangle polygon."""
+    pts = []
+    for qx, qy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)):
+        ox, oy = cx + qx * (w / 2 - r), cy + qy * (h / 2 - r)
+        for k in range(n + 1):
+            a = math.radians(a0 + 90 * k / n)
+            pts.append((ox + r * math.cos(a), oy + r * math.sin(a)))
+    return pts
+
+
+def poly_beam(p0, p1, w):
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    L = math.hypot(dx, dy)
+    nx, ny = -dy / L * w / 2, dx / L * w / 2
+    return [(p0[0] - nx, p0[1] - ny), (p1[0] - nx, p1[1] - ny), (p1[0] + nx, p1[1] + ny), (p0[0] + nx, p0[1] + ny)]
+
+
+def rot2(pts, deg, cx=0.0, cy=0.0):
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return [(cx + x * c - y * s, cy + x * s + y * c) for x, y in pts]
+
+
+def starburst(r0, r1, n=8, w0=0.035, w1=0.018, rot=0.0):
+    """Blunt rays (trapezoids) round the origin, as 2D polygons."""
+    return [rot2([(r0, -w0), (r1, -w1), (r1, w1), (r0, w0)], rot + 360 * i / n) for i in range(n)]
+
+
+def boomerang(cx, cy, s):
+    """Googie boomerang pointing +x: two convex arms meeting at the elbow."""
+    return [poly_beam((cx - 0.55 * s, cy + 0.5 * s), (cx + 0.1 * s, cy), 0.22 * s),
+            poly_beam((cx + 0.1 * s, cy), (cx - 0.55 * s, cy - 0.5 * s), 0.22 * s)]
+
+
+def along(p0, p1):
+    """Matrix placing a Z-aligned part centred between p0 and p1, its local Z along p1 - p0."""
+    p0, p1 = Vector(p0), Vector(p1)
+    d = p1 - p0
+    return T(*((p0 + p1) / 2)) @ d.to_track_quat('Z', 'Y').to_matrix().to_4x4(), d.length
+
+
+def cord(asset, pts, r, sw, n=6):
+    for a_, b_ in zip(pts, pts[1:]):
+        m, L = along(a_, b_)
+        asset.add(bm_cyl(r, L + r, n), sw, mat=m)
+
+
+def beam(asset, p0, p1, w, t, sw, bev=0.0):
+    m, L = along(p0, p1)
+    asset.add(bm_box(w, t, L, bev, 2), sw, mat=m)
+
+
+def flat(asset, polys, sw, frame, z0=0.0, z1=0.003):
+    """Flat decal prisms on a face frame (x right, y up, z out)."""
+    for pts in polys:
+        asset.add(bm_prism(pts, z0, z1), sw, mat=frame)
+
+
+def text(asset, s, cap, sw, frame, x=0.0, y=0.0, z=0.003, max_w=None):
+    asset.add(bm_text(s, cap, max_w), sw, mat=frame @ T(x, y, z))
+
+
+def badge(asset, r, frame):
+    """Placeholder Gibby badge (no gopher face yet): orange ring, cream disc, Ink G, teal swoosh. frame z = out."""
+    d = 0.008
+    n = 12 if r < 0.1 else 16                   # small badges: 12 segments (review fix 4)
+    asset.add(bm_lathe([(0.8 * r, 0), (r, 0), (r, d), (0.8 * r, d)], n), 'ShuttleOrange', mat=frame)
+    asset.add(bm_cyl(0.8 * r, 0.006, n), 'HullCream', mat=frame @ T(0, 0, 0.003))
+    text(asset, 'G', 0.9 * r, 'Ink', frame, 0, 0.12 * r, 0.0065)
+    asset.add(bm_crescent(0, 0.25 * r, 0.7 * r, 212, 328, 0.12 * r, 8, 0, 0.0005), 'CabinTeal',
+              mat=frame @ T(0, 0, 0.006))
+
+
+# ---------------------------------------------------------------- hats (pivot = centre of the inner rim, front +X)
+fed = Asset('SM_Pax_Hat_Fedora', 'Passenger hat: fedora, crown pinched at the front. Pivot at the inner rim centre, front +X. No collision.', nocol=True)
+fed.add(bm_cyl(0.19, 0.012, 20, bev=0.005, segs=1), 'WalnutVeneer', mat=M((0, 0, 0.006), scale=(1, 0.9, 1)))
+crown = bm_cyl(0.105, 0.13, 10, r2=0.09)
+for v in crown.verts:
+    if v.co.z > 0 and v.co.x > 0:
+        v.co.z -= 0.02 * v.co.x / 0.09            # the front pinch
+bmesh.ops.triangulate(crown, faces=[f for f in crown.faces if len(f.verts) > 4])
+fed.add(crown, 'WalnutVeneer', (0, 0, 0.065))
+fed.add(bm_cyl(0.108, 0.028, 10, r2=0.104), 'Ink', (0, 0, 0.026))
+
+pill = Asset('SM_Pax_Hat_Pillbox', 'Passenger hat: pillbox with a bow, tipped back 15 deg. Pivot at the inner rim centre, front +X. No collision.', nocol=True)
+PB = R(0, -15, 0)
+pill.add(bm_cyl(0.10, 0.08, 20, bev=0.01, segs=1), 'CabinTeal', mat=PB @ T(0, 0, 0.04))
+pill.add(bm_cyl(0.1025, 0.016, 20), 'Starlight', mat=PB @ T(0, 0, 0.018))
+for a_ in (28, 52):
+    pill.add(bm_sphere(0.025, 10, 6), 'Starlight',
+             mat=PB @ T(0.104 * math.cos(math.radians(a_)), 0.104 * math.sin(math.radians(a_)), 0.035))
+
+sun = Asset('SM_Pax_Hat_SunHat', 'Passenger hat: huge drooping sun hat with ribbon tails at the back. Pivot at the inner rim centre, front +X. No collision.', nocol=True)
+sun.add(bm_lathe([(0.11, 0.012), (0.21, 0.002), (0.30, -0.018), (0.30, -0.03), (0.11, 0.0)], 24), 'Starlight')
+sun.add(bm_lathe([(0, 0.088)] + [(0.11 * math.sin(math.radians(a_)), 0.088 * math.cos(math.radians(a_)))
+                                 for a_ in (22.5, 45, 67.5, 90)] + [(0, 0.004)], 16), 'Starlight')
+sun.add(bm_cyl(0.113, 0.03, 16, r2=0.105), 'SunsetHaze', (0, 0, 0.019))
+for sy in (-1, 1):
+    sun.add(bm_box(0.012, 0.03, 0.09), 'SunsetHaze', mat=M((-0.118, sy * 0.025, -0.012), (sy * 12, 0, 0)))
+
+bowl = Asset('SM_Pax_Hat_Bowler', 'Passenger hat: bowler, round dome and rolled brim. Pivot at the inner rim centre, front +X. No collision.', nocol=True)
+bowl.add(bm_lathe([(0, 0.12)] + [(0.105 * math.sin(math.radians(a_)), 0.12 * math.cos(math.radians(a_)))
+                                 for a_ in (22.5, 45, 67.5, 90)] + [(0, 0.006)], 16), 'Regolith', (0, 0, 0.006))
+bowl.add(bm_cyl(0.145, 0.01, 16), 'Regolith', (0, 0, 0.005))
+bowl.add(bm_torus(0.141, 0.012, 16, 4), 'Regolith', (0, 0, 0.012))
+bowl.add(bm_cyl(0.108, 0.025, 16, r2=0.106), 'Ink', (0, 0, 0.0225))
+
+# ---------------------------------------------------------------- cabin seat (pivot floor centre, passenger faces +X)
+BELT_Z = 0.62                                   # lap strap height, tuned against the seated mannequin
+BELT_X = 0.02
+BACK = T(-0.28, 0, 0.46) @ R(0, -12, 0)         # seat back frame: rear-bottom edge, tilted back 12 deg
+LAMP = BACK @ T(0.06, 0, 0.732)                 # belt lamp on top of the back
+
+seat = Asset('SM_Cabin_Seat', 'Molded plastic economy seat (golden seat). Passenger faces +X. Pivot at floor centre. Belt state is the sibling mesh SM_Cabin_Seat_BeltOpen / _BeltBuckled.')
+for sy in (-1, 1):
+    seat.add(bm_box(0.50, 0.06, 0.04, 0.012, 2), 'PanelSlate', (0, sy * 0.22, 0.02))
+    for sx in (-1, 1):
+        seat.add(bm_cyl(0.025, 0.33, 10), 'ChromeTrim', (sx * 0.19, sy * 0.22, 0.04 + 0.165))
+seat.add(bm_box(0.56, 0.54, 0.11, 0.04, 3), 'CabinTeal', (0, 0, 0.415))
+seat.add(bm_box(0.50, 0.48, 0.04, 0.02, 2), 'CabinTeal', (0.01, 0, 0.49))
+for y in (-0.12, 0.0, 0.12):                    # 60s upholstery pinstripes
+    seat.add(bm_box(0.46, 0.012, 0.004), 'Starlight', (0.01, y, 0.5105))
+seat.add(bm_box(0.12, 0.54, 0.74, 0.05, 3), 'CabinTeal', mat=BACK @ T(0.06, 0, 0.37))
+seat.add(bm_box(0.13, 0.40, 0.20, 0.02, 2), 'HullCream', mat=BACK @ T(0.068, 0, 0.645))   # antimacassar
+for sy in (-1, 1):
+    seat.add(bm_box(0.48, 0.06, 0.06, 0.02, 2), 'CabinTeal', (0.02, sy * 0.28, 0.66))
+    for px in (-0.12, 0.17):
+        seat.add(bm_box(0.04, 0.04, 0.17, 0.01, 1), 'CabinTeal', (px, sy * 0.28, 0.555))
+    seat.add(bm_box(0.02, 0.064, 0.064, 0.008, 1), 'ChromeTrim', (0.265, sy * 0.28, 0.66))
+LBL = BACK @ T(0, 0, 0.60) @ FACE['-X']         # label plate on the rear of the back
+flat(seat, [rrect(0.16, 0.10, 0.02)], 'Ink', LBL, 0.0, 0.004)
+flat(seat, [rrect(0.148, 0.088, 0.015)], 'HullCream', LBL, 0.004, 0.007)
+badge(seat, 0.08, BACK @ T(0, 0, 0.40) @ FACE['-X'])
+seat.socket('SitPoint', (-0.03, 0, 0.47))
+seat.socket('Label', mat=BACK @ T(-0.008, 0, 0.60) @ SOCK['-X'])
+seat.col((0.70, 0.66, 0.47), (-0.07, 0, 0.235))
+seat.col((0.12, 0.54, 0.74), mat=BACK @ T(0.06, 0, 0.37))
+
+
+LAMP_R, LAMP_LIFT = 0.05, 0.02                  # review fix 1: 1.5x dome, lifted clear of the back's top bevel
+
+
+def belt_lamp(a, sw):
+    a.add(bm_cyl(0.018, LAMP_LIFT + 0.01, 10), 'ChromeTrim', mat=LAMP @ T(0, 0, (LAMP_LIFT + 0.01) / 2 - 0.005))
+    a.add(bm_cyl(LAMP_R + 0.007, 0.012, 14), 'ChromeTrim', mat=LAMP @ T(0, 0, LAMP_LIFT + 0.006))
+    a.add(bm_lathe([(0, LAMP_R)] + [(LAMP_R * math.sin(math.radians(g)), LAMP_R * math.cos(math.radians(g)))
+                                    for g in (30, 60, 90)] + [(0, 0)], 14), sw, mat=LAMP @ T(0, 0, LAMP_LIFT + 0.012))
+
+
+bo = Asset('SM_Cabin_Seat_BeltOpen', 'Seat belt, open: strap halves hang over the pan edges with Hi-Vis tongues; lamp off. Same pivot as SM_Cabin_Seat. No collision.', nocol=True)
+for sy in (-1, 1):
+    bo.add(bm_box(0.05, 0.035, 0.008), 'PanelSlate', (-0.06, sy * 0.257, 0.474))
+    bo.add(bm_box(0.05, 0.008, 0.18), 'PanelSlate', (-0.06, sy * 0.278, 0.385))
+    bo.add(bm_box(0.05, 0.014, 0.07, 0.005, 1), 'HiVisYellow', (-0.06, sy * 0.278, 0.26))
+belt_lamp(bo, 'PanelSlate')
+
+bb = Asset('SM_Cabin_Seat_BeltBuckled', 'Seat belt, buckled: lap strap at BELT_Z with a round Go Green buckle; lamp lit Go Green. Same pivot as SM_Cabin_Seat. No collision.', nocol=True)
+bb.add(bm_box(0.06, 0.46, 0.01), 'PanelSlate', mat=M((BELT_X, 0, BELT_Z), (0, 20, 0)))
+for sy in (-1, 1):
+    beam(bb, (-0.07, sy * 0.262, 0.47), (BELT_X - 0.005, sy * 0.225, BELT_Z), 0.05, 0.01, 'PanelSlate')
+bb.add(bm_cyl(0.045, 0.012, 16, bev=0.003, segs=1), 'GoGreen', mat=M((BELT_X, 0, BELT_Z), (0, 20, 0)) @ T(0, 0, 0.009))
+belt_lamp(bb, 'GoGreen_Glow')
+
+# ---------------------------------------------------------------- bags (pivot bottom centre, UCX = the body box)
+
+
+def bag_body(a, w, d, h, sw, bev, studs=True):
+    """Body from z 0.004 to h - 0.002 (tag lies flush at h); recessed Ink studs fill the 4 mm under it."""
+    a.add(bm_box(w, d, h - 0.006, bev, 3), sw, (0, 0, 0.004 + (h - 0.006) / 2))
+    if studs:
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                a.add(bm_cyl(0.018, 0.006, 8), 'Ink', (sx * (w / 2 - bev - 0.03), sy * (d / 2 - bev - 0.03), 0.003))
+    a.col((w, d, h), (0, 0, h / 2))
+
+
+def luggage_tag(a, F, cx, cy, half_d, top, bev, end_x, end_z):
+    """Starlight card flush on the top face (in frame F, handle side = local +Y), Ink punch hole, chrome cord over the
+    rounded edge down to the handle base, SOCKET_Tag facing up (text runs along the card, up toward the handle)."""
+    a.add(bm_box(0.15, 0.08, 0.004, 0.002, 1), 'Starlight', mat=F @ T(cx, cy, top - 0.002))
+    hx = cx + 0.058
+    a.add(bm_cyl(0.008, 0.002, 10), 'Ink', mat=F @ T(hx, cy, top))
+    r = 0.004
+    yc, zc = half_d - bev, top - 0.002 - bev
+    pts = [(hx, cy, top + r * 0.5)]
+    for k, g in enumerate((0, 30, 60, 90)):
+        x = hx + (end_x - hx) * (k + 1) / 6
+        pts.append((x, yc + (bev + r) * math.sin(math.radians(g)), zc + (bev + r) * math.cos(math.radians(g))))
+    pts.append((end_x, half_d + r, end_z))
+    cord(a, [tuple(F @ Vector(p)) for p in pts], r, 'ChromeTrim')
+    a.socket('Tag', mat=F @ T(cx - 0.015, cy, top + 0.001) @ Matrix(((0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 0), (0, 0, 0, 1))))
+
+
+co = Asset('SM_Bag_CarryOn', "Gopher Spacelines free flight bag, 0.45 x 0.30 x 0.20 m. Loop handle on +Y. Pivot bottom centre. 6 kg (set on the Blueprint).")
+W_, D_, H_ = 0.45, 0.30, 0.20
+bag_body(co, W_, D_, H_, 'ShuttleOrange', 0.05)
+co.add(bm_prism(rrect(W_ + 0.006, D_ + 0.006, 0.053, 4), 0.07, 0.13), 'HullCream')
+for side in (-1, 1):
+    badge(co, 0.06, T(0, side * (D_ / 2 + 0.003), 0.10) @ FACE['-Y' if side < 0 else '+Y'])
+for px in (-0.10, 0.10):                        # loop handle: an arch of three boxes, 1.5x size
+    co.add(bm_box(0.03, 0.07, 0.03, 0.008, 1), 'HiVisYellow', (px, D_ / 2 + 0.035, 0.10))
+co.add(bm_box(0.23, 0.03, 0.035, 0.01, 2), 'HiVisYellow', (0, D_ / 2 + 0.055, 0.10))
+luggage_tag(co, Matrix.Identity(4), -0.06, 0.05, D_ / 2, H_, 0.05, 0.10, 0.115)
+
+sc_ = Asset('SM_Bag_Suitcase', 'Hard-shell suitcase lying flat, 0.70 x 0.45 x 0.25 m. Bar handle on +Y. Pivot bottom centre. 14 kg (set on the Blueprint).')
+W_, D_, H_ = 0.70, 0.45, 0.25
+bag_body(sc_, W_, D_, H_, 'CabinTeal', 0.03)
+sc_.add(bm_prism(rrect(W_ + 0.006, D_ + 0.006, 0.033, 3), H_ / 2 - 0.015, H_ / 2 + 0.015), 'HullCream')
+for px in (-0.09, 0.09):
+    sc_.add(bm_box(0.03, 0.05, 0.03, 0.008, 1), 'HiVisYellow', (px, D_ / 2 + 0.025, 0.15))
+sc_.add(bm_cyl(0.02, 0.21, 12), 'HiVisYellow', (0, D_ / 2 + 0.05, 0.15), (0, 90, 0))
+for px in (-0.21, 0.21):
+    sc_.add(bm_box(0.05, 0.012, 0.045, 0.004, 1), 'ChromeTrim', (px, D_ / 2 + 0.005, H_ / 2 + 0.005))
+for sx in (-1, 1):
+    for sy in (-1, 1):
+        sc_.add(bm_cyl(0.03, H_ - 0.05, 8), 'ChromeTrim', (sx * (W_ / 2 - 0.025), sy * (D_ / 2 - 0.025), 0.004 + (H_ - 0.006) / 2))
+luggage_tag(sc_, Matrix.Identity(4), -0.12, 0.13, D_ / 2, H_, 0.03, 0.09, 0.165)
+
+tr_ = Asset('SM_Bag_Trunk', 'Steamer trunk with a flat lid (stacks), 0.90 x 0.55 x 0.50 m. Hi-Vis bar handles on +/-X, hasp on +Y. Pivot bottom centre. 25 kg (set on the Blueprint).')
+W_, D_, H_ = 0.90, 0.55, 0.50
+bag_body(tr_, W_, D_, H_, 'WalnutVeneer', 0.02, studs=False)
+for bz in (0.16, 0.36):
+    tr_.add(bm_prism(rrect(W_ + 0.008, D_ + 0.008, 0.024, 2), bz - 0.025, bz + 0.025), 'PanelSlate')
+for sx in (-1, 1):                              # chrome corner caps; the bottom four are the feet
+    for sy in (-1, 1):
+        for cz in (0.04, H_ - 0.04):
+            tr_.add(bm_box(0.08, 0.08, 0.08, 0.01, 1), 'ChromeTrim', (sx * (W_ / 2 - 0.037), sy * (D_ / 2 - 0.037), cz))
+tr_.add(bm_box(0.08, 0.012, 0.11, 0.006, 1), 'ChromeTrim', (0, D_ / 2 + 0.004, H_ - 0.075))   # hasp
+tr_.add(bm_torus(0.02, 0.006, 10, 4), 'ChromeTrim', (0, D_ / 2 + 0.012, H_ - 0.13), (90, 0, 0))
+for side in (-1, 1):                            # crate-style Hi-Vis bar handles
+    for py in (-0.12, 0.12):
+        tr_.add(bm_box(0.06, 0.04, 0.04, 0.01, 1), 'HiVisYellow', (side * (W_ / 2 + 0.03), py, 0.30))
+    tr_.add(bm_cyl(0.022, 0.29, 12), 'HiVisYellow', (side * (W_ / 2 + 0.06), 0, 0.30), (90, 0, 0))
+# tag near the +X handle: build in a frame whose +Y is world +X
+luggage_tag(tr_, R(0, 0, -90), 0.0, 0.30, W_ / 2, H_, 0.02, -0.12, 0.32)
+
+# ---------------------------------------------------------------- gate (faces -Y, pivot floor centre)
+brd = Asset('SM_Gate_DepartureBoard', 'Departure board: three rows of 14 blank flip cards; row text is a TextRender on SOCKET_Row1..3. Face is -Y. Pivot at floor centre.')
+FZ = 2.5
+brd.add(bm_box(3.0, 0.25, 1.3, 0.03, 2), 'Ink', (0, 0, FZ))
+for dz in (-1, 1):
+    brd.add(bm_box(3.16, 0.3, 0.08, 0.02, 2), 'ShuttleOrange', (0, 0, FZ + dz * 0.69))
+for dx in (-1, 1):
+    brd.add(bm_box(0.08, 0.3, 1.46, 0.02, 2), 'ShuttleOrange', (dx * 1.54, 0, FZ))
+brd.add(bm_box(2.6, 0.32, 0.3, 0.03, 2), 'HullCream', (0, 0, 3.25))
+HF = T(0, -0.16, 3.25) @ FACE['-Y']
+text(brd, 'DEPARTURES', 0.16, 'Ink', HF, 0.12, 0.0)
+badge(brd, 0.12, HF @ T(-1.12, 0, 0))
+for ri, rz in enumerate((2.9, 2.5, 2.1)):
+    for i in range(14):
+        brd.add(bm_box(0.18, 0.02, 0.28), 'Starlight', (-1.325 + 0.09 + 0.19 * i, -0.135, rz))
+    brd.add(bm_box(2.66, 0.024, 0.012), 'Ink', (0, -0.137, rz))          # the flip split line
+    brd.socket(f'Row{ri + 1}', (-1.30, -0.15, rz), mat=T(-1.30, -0.15, rz) @ SOCK['-Y'])
+for dx in (-1, 1):
+    brd.add(bm_cyl(0.05, 1.79, 12), 'ChromeTrim', (dx * 1.0, 0, 0.895))
+    brd.add(bm_box(0.4, 0.4, 0.06, 0.02, 2), 'PanelSlate', (dx * 1.0, 0, 0.03))
+    brd.col((0.12, 0.12, 1.79), (dx * 1.0, 0, 0.895))
+brd.col((3.2, 0.32, 1.65), (0, 0, 1.765 + 0.825))
+
+mat_ = Asset('SM_Gate_BagDropMat', 'BAG DROP floor mat, 2.8 x 1.0 m: where bags wait (not a goal colour). Text reads from -Y. Pivot at floor centre.')
+mat_.add(bm_box(2.8, 1.0, 0.02, 0.005, 1), 'CabinTeal', (0, 0, 0.01))
+for sy in (-1, 1):
+    mat_.add(bm_box(2.76, 0.06, 0.004), 'HullCream', (0, sy * 0.46, 0.0205))
+for sx in (-1, 1):
+    mat_.add(bm_box(0.06, 0.86, 0.004), 'HullCream', (sx * 1.36, 0, 0.0205))
+MT = T(0, 0, 0.02)
+text(mat_, 'BAG DROP', 0.16, 'HullCream', MT, 0, -0.23)
+text(mat_, 'YOUR LUGGAGE IS IN SAFE HANDS. OURS.', 0.045, 'HullCream', MT, 0, -0.355)
+for bx in (-0.47, 0.47):
+    flat(mat_, boomerang(bx, 0.17, 0.32), 'HullCream', MT)
+mat_.col((2.8, 1.0, 0.02), (0, 0, 0.01))
+
+gs = Asset('SM_Gate_Sign', 'GATE 1 - GOPHER SPACELINES Googie sign on two legs, same on both faces, starburst lamp at the right end. Pivot at floor centre.')
+BZ = 2.6
+gs.add(bm_box(2.4, 0.12, 0.8, 0.06, 3), 'ShuttleOrange', (0, 0, BZ))
+for F in (T(0, -0.06, BZ) @ FACE['-Y'], T(0, 0.06, BZ) @ FACE['+Y']):
+    badge(gs, 0.3, F @ T(-0.80, 0, 0))
+    text(gs, 'GATE 1', 0.30, 'HullCream', F, 0.25, 0.15)
+    text(gs, 'GOPHER SPACELINES', 0.10, 'HullCream', F, 0.25, -0.10)
+    if F[1][3] < 0:     # the joke sub-line on the queue (-Y) face only
+        text(gs, 'NOW DEPARTING EARTH. EVENTUALLY.', 0.04, 'HullCream', F, 0.25, -0.20)
+    gs.add(bm_crescent(0.25, 3.7, 4.0, 259, 281, 0.035, 12), 'CabinTeal', mat=F)
+FIN = T(0, 0, 3.0) @ R(90, 0, 0)               # boomerang fin on top, flat in XZ
+for pts in ([(-0.62, -0.02), (-0.32, -0.02), (0.08, 0.36), (-0.08, 0.40)],
+            [(-0.08, 0.40), (0.08, 0.36), (0.55, 0.20), (0.50, 0.24)]):
+    gs.add(bm_prism(pts, -0.02, 0.02), 'HullCream', mat=FIN)
+gs.add(bm_cyl(0.02, 0.45, 8), 'ChromeTrim', (0.95, 0, 3.2))
+SB = T(0.95, 0, 3.45) @ R(90, 0, 0)
+gs.add(bm_sphere(0.07, 12, 6), 'Starlight_Glow', mat=SB)
+for pts in starburst(0.05, 0.165, 8, 0.03, 0.04, 22.5):      # review fix 2: shorter, tips 2x wider and flat (paddle rays)
+    gs.add(bm_prism(pts, -0.015, 0.015), 'Starlight_Glow', mat=SB)
+for dx in (-1, 1):
+    gs.add(bm_cyl(0.05, 2.22, 12), 'ChromeTrim', (dx * 0.9, 0, 1.11))
+    gs.add(bm_box(0.35, 0.35, 0.06, 0.02, 2), 'PanelSlate', (dx * 0.9, 0, 0.03))
+    gs.col((0.1, 0.1, 2.22), (dx * 0.9, 0, 1.11))
+gs.col((2.4, 0.12, 0.8), (0, 0, BZ))
+
+pst = Asset('SM_Gate_GibbyPoster', 'Gibby sandwich-board poster on a walnut A-frame, card tilted back 10 deg (a dawdle point). Face is -Y. Pivot at floor centre.')
+FC = T(0, 0, 0.55) @ R(-10, 0, 0)               # card frame: bottom edge centre, tilted back
+pst.add(bm_box(0.8, 0.03, 1.2, 0.008, 1), 'HullCream', mat=FC @ T(0, 0, 0.6))
+PF = FC @ T(0, -0.015, 0.6) @ FACE['-Y']        # face frame, card centre
+flat(pst, [rect(-0.392, 0.40, 0.392, 0.592)], 'ShuttleOrange', PF)
+text(pst, 'GO-PHER', 0.06, 'HullCream', PF, 0, 0.535, 0.006)
+text(pst, 'THE STARS!', 0.06, 'HullCream', PF, 0, 0.445, 0.006)
+flat(pst, starburst(0.17, 0.33, 8, 0.05, 0.03, 22.5), 'Starlight', PF @ T(-0.06, 0.06, 0))
+badge(pst, 0.22, PF @ T(-0.06, 0.06, 0.003))
+RK = PF @ T(0.30, 0.10, 0) @ R(0, 0, 10)        # rocket silhouette swooshing up the right edge
+flat(pst, [[(-0.03, -0.12), (0.03, -0.12), (0.03, 0.08), (0.02, 0.125), (0, 0.15), (-0.02, 0.125), (-0.03, 0.08)],
+           [(-0.03, -0.05), (-0.065, -0.15), (-0.03, -0.12)], [(0.03, -0.05), (0.03, -0.12), (0.065, -0.15)],
+           rect(-0.006, -0.16, 0.006, -0.10)], 'CabinTeal', RK)
+pst.add(bm_crescent(0.75, -0.05, 0.62, 150, 205, 0.03, 10), 'CabinTeal', mat=PF)
+text(pst, 'LEGROOM SOLD SEPARATELY.', 0.025, 'Ink', PF, 0, -0.42)
+text(pst, 'GOPHER SPACELINES', 0.05, 'Ink', PF, 0, -0.52, max_w=0.74)
+tape = rot2(rect(-0.14, -0.05, 0.14, 0.05), 45, -0.37, 0.57)
+tape = clip(clip(tape, -1, 0, 0.4), 0, 1, 0.6)
+flat(pst, [tape], 'Regolith', PF, 0.006, 0.009)
+for sx in (-1, 1):                              # A-frame: two front legs, one back leg
+    pst.add(bm_box(0.04, 0.03, 1.80, 0.008, 1), 'WalnutVeneer', mat=FC @ T(sx * 0.43, 0.02, 0.335))
+top_back = FC @ Vector((0, 0.035, 1.15))
+beam(pst, tuple(top_back), (0, 0.72, 0.0), 0.05, 0.03, 'WalnutVeneer', 0.008)
+pst.add(bm_cyl(0.012, 0.9, 8), 'ChromeTrim', mat=FC @ T(0, 0.035, 1.15) @ R(0, 90, 0))   # hinge bar
+pst.col((0.8, 0.03, 1.2), mat=FC @ T(0, 0, 0.6))
+pst.col((0.9, 0.85, 0.5), (0, 0.33, 0.25))
+
+# ---------------------------------------------------------------- cabin luggage rack, seat belt sign
+rf = Asset('SM_Cabin_LuggageRack_Floor', 'LUGGAGE drop zone floor plate, 2.0 x 1.5 m: Signal Blue border and diamond (an objective). Aisle side is -Y. Pivot at floor centre.')
+rf.add(bm_box(2.0, 1.5, 0.015, 0.004, 1), 'HullCream', (0, 0, 0.0075))
+for sy in (-1, 1):
+    rf.add(bm_box(1.90, 0.06, 0.004), 'SignalBlue', (0, sy * 0.67, 0.0155))
+for sx in (-1, 1):
+    rf.add(bm_box(0.06, 1.28, 0.004), 'SignalBlue', (sx * 0.92, 0, 0.0155))
+flat(rf, [ngon(0.15, 4)], 'SignalBlue', T(0, 0, 0.015), 0.0, 0.0025)
+text(rf, 'LUGGAGE', 0.16, 'Ink', T(0, 0, 0.015), 0, -0.48)
+rf.col((2.0, 1.5, 0.015), (0, 0, 0.0075))
+
+rk = Asset('SM_Cabin_LuggageRack_Frame', 'Chrome luggage rack frame, 2.0 x 1.5 x 2.0 m, open on the aisle side (-Y), hanging LUGGAGE sign. Pivot at floor centre.')
+PX, PY = 0.97, 0.72
+for sx in (-1, 1):
+    for sy in (-1, 1):
+        rk.add(bm_cyl(0.03, 2.0, 12), 'ChromeTrim', (sx * PX, sy * PY, 1.0))
+        rk.add(bm_box(0.12, 0.12, 0.012, 0.004, 1), 'PanelSlate', (sx * PX, sy * PY, 0.006))
+        rk.col((0.06, 0.06, 2.0), (sx * PX, sy * PY, 1.0))
+for sy in (-1, 1):
+    rk.add(bm_cyl(0.025, 2 * PX, 12), 'ChromeTrim', (0, sy * PY, 1.975), (0, 90, 0))
+for sx in (-1, 1):
+    rk.add(bm_cyl(0.025, 2 * PY, 12), 'ChromeTrim', (sx * PX, 0, 1.975), (90, 0, 0))
+    rk.add(bm_cyl(0.025, 2 * PY, 12), 'ChromeTrim', (sx * PX, 0, 0.9), (90, 0, 0))
+    rk.col((0.05, 2 * PY, 0.05), (sx * PX, 0, 0.9))
+rk.add(bm_cyl(0.025, 2 * PX, 12), 'ChromeTrim', (0, PY, 0.9), (0, 90, 0))
+rk.col((2 * PX, 0.05, 0.05), (0, PY, 0.9))
+SZ = 1.80
+rk.add(bm_box(0.8, 0.03, 0.25, 0.01, 1), 'HullCream', (0, -PY, SZ))
+for hx in (-0.3, 0.3):
+    rk.add(bm_cyl(0.006, 0.07, 6), 'ChromeTrim', (hx, -PY, SZ + 0.155))
+for F in (T(0, -PY - 0.015, SZ) @ FACE['-Y'], T(0, -PY + 0.015, SZ) @ FACE['+Y']):
+    flat(rk, [rrect(0.10, 0.07, 0.012, 2, -0.31, -0.015), rrect(0.045, 0.025, 0.008, 2, -0.31, 0.03)], 'Ink', F)
+    text(rk, 'LUGGAGE', 0.08, 'Ink', F, 0.02, 0.0, max_w=0.52)
+    flat(rk, [ngon(0.045, 4, 0.335, 0.0)], 'SignalBlue', F)
+
+hs = Asset('SM_Cabin_SeatBeltSign', 'FASTEN SEAT BELTS sign housing with chrome bezel. Face (-Y) is the sibling mesh _FaceOn / _FaceOff. Pivot at the centre of the back (mounting) face.')
+hs.add(bm_box(1.0, 0.10, 0.30, 0.03, 2), 'PanelSlate', (0, -0.05, 0))
+for dz in (-1, 1):
+    hs.add(bm_box(0.96, 0.012, 0.02, 0.004, 1), 'ChromeTrim', (0, -0.104, dz * 0.12))
+for dx in (-1, 1):
+    hs.add(bm_box(0.02, 0.012, 0.26, 0.004, 1), 'ChromeTrim', (dx * 0.47, -0.104, 0))
+hs.col((1.0, 0.10, 0.30), (0, -0.05, 0))
+
+
+def belt_sign_face(name, on):
+    a = Asset(name, f'FASTEN SEAT BELTS face, {"lit (Starlight glow, Ink text)" if on else "off (Panel Slate, Station Panel text)"}. Same pivot as SM_Cabin_SeatBeltSign. No collision.', nocol=True)
+    plate, ink = ('Starlight_Glow', 'Ink') if on else ('PanelSlate', 'StationPanel')
+    a.add(bm_box(0.92, 0.005, 0.22), plate, (0, -0.1025, 0))
+    F = T(0, -0.105, 0) @ FACE['-Y']
+    for lx in (-0.42, 0.42):
+        a.add(bm_cyl(0.034, 0.006, 16), plate, mat=F @ T(lx, 0, 0.003))
+        a.add(bm_lathe([(0.034, 0), (0.04, 0), (0.04, 0.006), (0.034, 0.006)], 16), ink, mat=F @ T(lx, 0, 0))
+    flat(a, [poly_beam((-0.36, 0.085), (-0.29, -0.03), 0.03), poly_beam((-0.20, 0.085), (-0.27, -0.03), 0.03),
+             ngon(0.042, 14, -0.28, -0.045)], ink, F)
+    text(a, 'FASTEN', 0.07, ink, F, 0.10, 0.05)
+    text(a, 'SEAT BELTS', 0.07, ink, F, 0.10, -0.05, max_w=0.54)
+
+
+belt_sign_face('SM_Cabin_SeatBeltSign_FaceOn', True)
+belt_sign_face('SM_Cabin_SeatBeltSign_FaceOff', False)
+
+SECTION = 'Kit'
+
 for a in ASSETS.values():
     a.build()
 
@@ -829,20 +1344,141 @@ cf = bm_box(6, 6, 0.1); cm_ = bpy.data.meshes.new('pv_cockpit_floor'); ub = bmes
 merge(ub, cf, 'CabinTeal', T(CX - 1, 0, -0.05)); ub.to_mesh(cm_); ub.free(); cm_.materials.append(MAT)
 PREVIEW.objects.link(bpy.data.objects.new('pv_cockpit_floor', cm_))
 
+
+# passenger boarding: preview-only stand-ins (never exported) and layouts
+def pv_mesh(name, parts):
+    """A preview-only mesh from (bmesh, swatch, matrix) parts."""
+    b = bmesh.new()
+    for part, sw, m in parts:
+        merge(b, part, sw, m)
+    me = bpy.data.meshes.new(name); b.to_mesh(me); b.free(); me.materials.append(MAT)
+    o = bpy.data.objects.new(name, me); PREVIEW.objects.link(o)
+    return o
+
+
+def pv_floor(name, sx, sy, loc, sw='StationPanel'):
+    return pv_mesh(name, [(bm_box(sx, sy, 0.1), sw, T(loc[0], loc[1], -0.05))])
+
+
+HAT_Z = 0.045                                   # head centre to hat rim on the r 0.11 stand-in head
+SIGN_GLOW = 1.5     # emissive strength for the lit sign face (MI_Palette_Sign in Unreal); 6x washes thin Ink text out
+MAT_SIGN = MAT.copy(); MAT_SIGN.name = 'M_Palette_Sign'
+next(n for n in MAT_SIGN.node_tree.nodes if n.type == 'MATH').inputs[1].default_value = SIGN_GLOW
+
+
+def inst_sign_face(name, mat):
+    o = inst(name, mat)
+    if name.endswith('_FaceOn'):
+        o.material_slots[0].link = 'OBJECT'
+        o.material_slots[0].material = MAT_SIGN
+    return o
+
+
+def standin(name, base, tint, hat, seated=False):
+    """Crude grey-box passenger (preview only, NOT the mannequin): tint is the body MI swatch, hat the hat mesh."""
+    if seated:          # base = the seat's pivot; hips on SOCKET_SitPoint
+        parts = [(bm_box(0.44, 0.36, 0.10, 0.04), tint, base @ T(0.08, 0, 0.56)),
+                 (bm_box(0.12, 0.30, 0.50, 0.04), tint, base @ T(0.33, 0, 0.30)),
+                 (bm_cyl(0.17, 0.58, 14, r2=0.15), tint, base @ T(-0.12, 0, 0.80) @ R(0, -12, 0)),
+                 (bm_sphere(0.11, 14, 8), tint, base @ T(-0.17, 0, 1.20))]
+        head = base @ T(-0.17, 0, 1.20)
+    else:
+        parts = [(bm_cyl(0.19, 1.05, 14, r2=0.15), tint, base @ T(0, 0, 0.525)),
+                 (bm_cyl(0.16, 0.42, 14, r2=0.13), tint, base @ T(0, 0, 1.26)),
+                 (bm_sphere(0.11, 14, 8), tint, base @ T(0, 0, 1.62))]
+        head = base @ T(0, 0, 1.62)
+    pv_mesh(name, parts)
+    inst(hat, head @ T(0, 0, HAT_Z))
+
+
+# fixed default looks (brief's roster table): id -> (body swatch, hat)
+ROSTER = [('P-01', 'Regolith', 'SM_Pax_Hat_Pillbox'), ('P-02', 'SunsetHaze', 'SM_Pax_Hat_Fedora'),
+          ('P-03', 'PanelSlate', 'SM_Pax_Hat_SunHat'), ('P-04', 'WalnutVeneer', 'SM_Pax_Hat_Bowler'),
+          ('P-05', 'WalnutVeneer', 'SM_Pax_Hat_Pillbox'), ('P-06', 'StationPanel', 'SM_Pax_Hat_Bowler')]
+
+SX = 160                                        # the preview sheet area
+pv_floor('pv_pax_floor', 40, 50, (SX + 2, 8))
+# tile 1: the six roster looks, side on (hat silhouettes), plus the four bare hats in a row
+for i, (pid, tint, hat) in enumerate(ROSTER):
+    standin('pv_' + pid, T(SX + 0.75 * i, -10, 0), tint, hat)
+for i, hat in enumerate(('SM_Pax_Hat_Fedora', 'SM_Pax_Hat_Pillbox', 'SM_Pax_Hat_SunHat', 'SM_Pax_Hat_Bowler')):
+    hx = SX + 0.35 + 1.05 * i
+    pv_mesh(f'pv_hatstand{i}', [(bm_cyl(0.06, 0.62, 10), 'PanelSlate', T(hx, -11.6, 0.31)),
+                                (bm_sphere(0.11, 14, 8), 'StationPanel', T(hx, -11.6, 0.72))])
+    inst(hat, T(hx, -11.6, 0.72 + HAT_Z))
+pv_mesh('pv_backdrop', [(bm_box(9, 0.1, 4), 'StationPanel', T(SX + 1.9, -8.2, 2.0))])
+# tile 2: seats (open, buckled, buckled + seated stand-in), one turned to show its back, both belt sign states
+for i, belt in enumerate(('SM_Cabin_Seat_BeltOpen', 'SM_Cabin_Seat_BeltBuckled', 'SM_Cabin_Seat_BeltBuckled')):
+    m = T(SX, 0.66 * i, 0)
+    inst('SM_Cabin_Seat', m); inst(belt, m)
+standin('pv_seated', T(SX, 1.32, 0), 'SunsetHaze', 'SM_Pax_Hat_Fedora', seated=True)
+inst('SM_Cabin_Seat', T(SX - 0.3, -0.9, 0) @ R(0, 0, 200)); inst('SM_Cabin_Seat_BeltOpen', T(SX - 0.3, -0.9, 0) @ R(0, 0, 200))
+for i, face in enumerate(('SM_Cabin_SeatBeltSign_FaceOn', 'SM_Cabin_SeatBeltSign_FaceOff')):
+    m = T(SX - 0.9, 0.0 + 1.15 * i, 1.75) @ R(0, 0, 50)
+    inst('SM_Cabin_SeatBeltSign', m); inst_sign_face(face, m)
+    pv_mesh(f'pv_signpost{i}', [(bm_cyl(0.03, 1.6, 8), 'PanelSlate', m @ T(0, 0.03, -0.95))])
+# tile 3: bags, stacked and side by side
+inst('SM_Bag_Trunk', T(SX, 10, 0)); inst('SM_Bag_Suitcase', T(SX + 0.05, 10, 0.5) @ R(0, 0, 4))
+inst('SM_Bag_CarryOn', T(SX - 0.02, 10.02, 0.75) @ R(0, 0, -6))
+inst('SM_Bag_CarryOn', T(SX + 1.2, 9.6, 0) @ R(0, 0, 200))   # +Y loop handle toward the camera
+inst('SM_Bag_Suitcase', T(SX + 1.4, 10.4, 0) @ R(0, 0, -10))
+inst('SM_Bag_Trunk', T(SX - 1.3, 10.6, 0) @ R(0, 0, 25))
+# tile 4: the gate (home dock) set
+GY = 20
+inst('SM_Gate_DepartureBoard', T(SX + 0.5, GY + 3.5, 0))
+inst('SM_Gate_Sign', T(SX - 3.2, GY + 2.2, 0) @ R(0, 0, 20))
+inst('SM_Gate_BagDropMat', T(SX + 0.5, GY + 0.8, 0))
+inst('SM_Bag_CarryOn', T(SX - 0.4, GY + 0.95, 0.02) @ R(0, 0, 5)); inst('SM_Bag_Suitcase', T(SX + 0.5, GY + 0.95, 0.02) @ R(0, 0, -4))
+inst('SM_Bag_Trunk', T(SX + 1.45, GY + 0.95, 0.02) @ R(0, 0, 3))
+inst('SM_Gate_GibbyPoster', T(SX + 3.6, GY + 1.0, 0) @ R(0, 0, 25))
+inst('SM_Cabin_LuggageRack_Floor', T(SX + 5.6, GY + 3.2, 0) @ R(0, 0, 10)); inst('SM_Cabin_LuggageRack_Frame', T(SX + 5.6, GY + 3.2, 0) @ R(0, 0, 10))
+for i, (pid, tint, hat) in enumerate(ROSTER[:4]):
+    standin('pv_gate_' + pid, T(SX - 2.2 + 0.6 * i, GY + 0.2 - 0.3 * (i % 2), 0) @ R(0, 0, 90 + 25 * i), tint, hat)
+
+# cabin mock-up at x = 200: two hold segments and the bulkhead, three rows of two seats, the rack with bags
+KX = 200
+inst('SM_Hold_Segment', T(KX, 0, 0)); inst('SM_Hold_Segment', T(KX + 4, 0, 0))
+inst('SM_Hold_Bulkhead', T(KX + 8, 0, 0)); inst('SM_Hold_DoorLeaf', T(KX + 8.075, 0, 0))
+BELTED = [[True, False], [True, True], [False, True]]
+SEATED = {(0, 0): ROSTER[0], (1, 0): ROSTER[1], (1, 1): ROSTER[3], (2, 1): ROSTER[2]}
+for r_ in range(3):
+    for c_, sy in enumerate((-1.30, -0.68)):
+        m = T(KX + 3.3 + 0.95 * r_, sy, 0)
+        inst('SM_Cabin_Seat', m)
+        inst('SM_Cabin_Seat_BeltBuckled' if BELTED[r_][c_] else 'SM_Cabin_Seat_BeltOpen', m)
+        if (r_, c_) in SEATED:
+            pid, tint, hat = SEATED[(r_, c_)]
+            standin(f'pv_cabin_{pid}', m, tint, hat, seated=True)
+RKM = T(KX + 6.2, 0.98, 0)
+inst('SM_Cabin_LuggageRack_Floor', RKM); inst('SM_Cabin_LuggageRack_Frame', RKM)
+inst('SM_Bag_Trunk', RKM @ T(-0.45, 0.35, 0.015)); inst('SM_Bag_Suitcase', RKM @ T(-0.45, 0.35, 0.515) @ R(0, 0, 3))
+inst('SM_Bag_CarryOn', RKM @ T(0.55, 0.4, 0.015) @ R(0, 0, -8)); inst('SM_Bag_CarryOn', RKM @ T(0.55, 0.4, 0.215) @ R(0, 0, 6))
+inst('SM_Bag_Suitcase', RKM @ T(0.0, -0.45, 0.015) @ R(0, 0, 80))
+for i, face in enumerate(('SM_Cabin_SeatBeltSign_FaceOn',)):
+    m = T(KX + 7.85, -0.95, 2.45) @ R(0, 0, -90)
+    inst('SM_Cabin_SeatBeltSign', m); inst_sign_face(face, m)
+
 # ================================================================ export FBX
 
 for a in ASSETS.values():
+    if ONLY and a.section != ONLY:
+        continue
     for o in scene.objects:
         o.select_set(False)
     a.obj.select_set(True)
     for u in a.ucx:
         u.hide_set(False); u.select_set(True)
+    for s_ in a.socket_objs:
+        s_.select_set(True)
     bpy.context.view_layer.objects.active = a.obj
     bpy.ops.export_scene.fbx(filepath=os.path.join(OUT, 'FBX', a.name + '.fbx'), use_selection=True,
-                             object_types={'MESH'}, apply_scale_options='FBX_SCALE_UNITS', mesh_smooth_type='FACE',
+                             object_types={'MESH', 'EMPTY'}, apply_scale_options='FBX_SCALE_UNITS', mesh_smooth_type='FACE',
                              use_mesh_modifiers=True, add_leaf_bones=False, bake_anim=False, path_mode='STRIP')
     for u in a.ucx:
         u.hide_set(True)
+    print(f'EXPORTED {a.name}: {a.tris} tris, {len(a.ucx)} UCX, sockets {[n for n, _ in a.sockets]}')
+for n_ in TEXT_FIT:
+    print('TEXT_FIT', n_)
 
 # ================================================================ render setup
 
@@ -895,11 +1531,58 @@ def shot(fname, loc, target, lens=35):
     print('rendered', fname)
 
 
+for x in (KX + 1.0, KX + 3.0, KX + 5.0, KX + 7.0):     # cabin mock-up lamps (same as the hold preview)
+    pl = bpy.data.lights.new(f'CabinLamp{x}', 'POINT'); pl.energy = 260; pl.color = lin('FFF6D8')[:3]; pl.shadow_soft_size = 0.3
+    po = bpy.data.objects.new(pl.name, pl); scene.collection.objects.link(po); po.location = (x, 0, HOLD_TOP - 0.4)
+
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'Source', 'FirstPlayable.blend'))
 
-shot('01_Crates.png', (3.4 - 40, -38.5, 3.2), (3.4 - 40, -30, 0.5), 35)
-shot('02_CargoHold.png', (0.4, 0.6, 1.65), (8, -0.3, 1.0), 18)
-shot('03_StationDock.png', (DX - 9, -11, 7), (DX, 0.5, 0.8), 30)
-shot('04_FuelHose.png', (FX + 1.0, -4.2, 1.9), (FX + 1.2, -0.3, 1.0), 35)
-shot('05_Cockpit.png', (CX - 1.25, -0.25, 1.45), (CX + 0.1, 0, 1.05), 22)
+if not ONLY:
+    shot('01_Crates.png', (3.4 - 40, -38.5, 3.2), (3.4 - 40, -30, 0.5), 35)
+    shot('02_CargoHold.png', (0.4, 0.6, 1.65), (8, -0.3, 1.0), 18)
+    shot('03_StationDock.png', (DX - 9, -11, 7), (DX, 0.5, 0.8), 30)
+    shot('04_FuelHose.png', (FX + 1.0, -4.2, 1.9), (FX + 1.2, -0.3, 1.0), 35)
+    shot('05_Cockpit.png', (CX - 1.25, -0.25, 1.45), (CX + 0.1, 0, 1.05), 22)
+
+
+def contact_sheet(tiles, cols, fname, gray_fname):
+    """Stitch rendered tiles (same size) into one sheet, plus a luminance-only copy for the value check."""
+    import numpy as np
+    imgs = [bpy.data.images.load(os.path.join(OUT, 'Renders', t)) for t in tiles]
+    tw, th = imgs[0].size
+    rows = (len(imgs) + cols - 1) // cols
+    sheet = np.zeros((th * rows, tw * cols, 4), dtype=np.float32)
+    for n, img in enumerate(imgs):
+        a = np.empty(tw * th * 4, dtype=np.float32)
+        img.pixels.foreach_get(a)
+        oy = (rows - 1 - n // cols) * th                                # Blender rows start at the bottom
+        sheet[oy:oy + th, (n % cols) * tw:(n % cols + 1) * tw] = a.reshape(th, tw, 4)
+    sheet[..., 3] = 1.0
+    lin_ = np.where(sheet[..., :3] <= 0.04045, sheet[..., :3] / 12.92, ((sheet[..., :3] + 0.055) / 1.055) ** 2.4)
+    lum = lin_ @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    v = np.where(lum <= 0.0031308, 12.92 * lum, 1.055 * np.power(lum, 1 / 2.4) - 0.055)
+    gray = sheet.copy()
+    gray[..., 0] = gray[..., 1] = gray[..., 2] = v
+    for name, data in ((fname, sheet), (gray_fname, gray)):
+        out_img = bpy.data.images.new(name, tw * cols, th * rows, alpha=False)
+        out_img.pixels.foreach_set(data.ravel())
+        out_img.filepath_raw = os.path.join(OUT, 'Renders', name)
+        out_img.file_format = 'PNG'
+        out_img.save()
+        print('rendered', name)
+    for img in imgs:                            # the tiles are intermediates
+        bpy.data.images.remove(img)
+    for t in tiles:
+        os.remove(os.path.join(OUT, 'Renders', t))
+
+
+if not ONLY or ONLY == 'PassengerBoarding':
+    scene.render.resolution_x, scene.render.resolution_y = 960, 600
+    shot('_t1.png', (SX + 1.9, -15.4, 1.45), (SX + 1.9, -10.4, 1.05), 30)
+    shot('_t2.png', (SX + 2.4, -1.5, 1.55), (SX - 0.2, 0.55, 0.95), 28)
+    shot('_t3.png', (SX + 1.9, 7.0, 1.6), (SX + 0.05, 10.1, 0.45), 32)
+    shot('_t4.png', (SX + 1.0, GY - 5.6, 2.3), (SX + 1.0, GY + 1.8, 1.55), 24)
+    contact_sheet(['_t1.png', '_t2.png', '_t3.png', '_t4.png'], 2, '06_PassengerBoarding.png', '06_PassengerBoarding_Gray.png')
+    scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+    shot('07_CabinMockup.png', (KX + 0.5, 0.45, 1.75), (KX + 7.0, -0.55, 1.0), 18)
 print('ASSETS', len(ASSETS))

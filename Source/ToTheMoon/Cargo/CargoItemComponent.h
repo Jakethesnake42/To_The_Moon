@@ -52,6 +52,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
 	bool bCountsOnManifest = true;
 
+	/** Bags only (a crate type with bIsLuggage): the passenger who owns it (P-01..), for "Fitch's trunk" labels. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
+	FName OwnerPassengerId;
+
 	/** Where the crate was placed in the level (recorded at BeginPlay). MissionStart puts it back here. */
 	const FTransform& GetPlacedTransform() const { return PlacedTransform; }
 

@@ -17,6 +17,7 @@ public class ToTheMoon : ModuleRules
 			"Chaos",
 			"EnhancedInput",
 			"AIModule",
+			"NavigationSystem",
 			"StateTreeModule",
 			"GameplayStateTreeModule",
 			"UMG",

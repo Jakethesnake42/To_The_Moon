@@ -129,7 +129,7 @@ def server_pawn(name):
     host = pc("server")
     if name == "server":
         return host.get_controlled_pawn()
-    others = [c for c in unreal.GameplayStatics.get_all_actors_of_class(host, unreal.Character) if c != host.get_controlled_pawn()]
+    others = [c for c in unreal.GameplayStatics.get_all_actors_of_class(host, unreal.Character) if c != host.get_controlled_pawn() and c.get_controller() is not None and c.get_controller().get_class().get_name().find('PlayerController') >= 0]  # crew only (passengers are Characters too)
     return others[int(name[6:] or 1) - 1]
 
 

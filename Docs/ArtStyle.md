@@ -100,6 +100,11 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   sign on half the cabin, a safety card that shows the wrong ship.
 - Keep the contrast inside the palette: wear is a few patch decals and off-swatch replacement panels (Panel Slate
   on a cream hull), never grime or realistic damage.
+- **Signage voice:** a sign says the job in two to four words, ALL CAPS; the joke goes in a small second line or on
+  a poster, never in the way of the instruction. Ink on cream, cream on orange, Ink on a lit Starlight face. No real
+  airlines, brands, people or slogans. Examples in `Docs/Art/PassengerBoarding_Brief.md`.
+- **Gibby placeholder:** until Gibby's design is final, badges and posters use a round "G" badge (orange ring, cream
+  disc, Ink G, teal swoosh) with no gopher face.
 
 ## The mascot: Gibbous "Gibby" the gopher (decided)
 
@@ -180,7 +185,7 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
 | Hazard Red | `#E63946` | Danger, fire, alarm, a hull breach | Triangle, flashing |
 | Hi-Vis Yellow | `#FFC93C` | You can grab, press or use this | Handle strip, chevrons |
 | Go Green | `#2EC4B6` | Safe, done, docked, buckled in | Circle, check mark |
-| Signal Blue | `#3A86FF` | Information, objectives, the waypoint | Diamond |
+| Signal Blue | `#3A86FF` | Information, objectives, the waypoint, delivery zones (unload bays, the LUGGAGE rack) | Diamond |
 | Hazard stripe | `#FFC93C` + `#1B1B1F` | Moving or dangerous machinery | 45° stripes |
 
 ### Company brand (orange and teal confirmed by Jake)
@@ -266,6 +271,9 @@ Mood shows on a small icon over each passenger (and later their face), not by ti
 - **No photo textures.** Flat color plus, at most, one shared hand-painted noise or grunge mask for wear.
 - **Roughness bands:** matte (0.8), satin (0.5), shiny (0.2). Nothing else. Metal only for chrome trim.
 - **Emissive is for signals only** (lights, screens, aurora, lava, reserved gameplay colors).
+- **Two emissive strengths.** Lamps, lenses and neon with no text on them use `MI_Palette` (`_Glow` swatches,
+  EmissiveStrength 6). A lit face that carries Ink text or an icon (seat belt sign, future lit signage) uses
+  `MI_Palette_Sign` (same master, EmissiveStrength 1.5) so the glow doesn't bloom over the lettering. No other strengths.
 - **Facets:** flat shading for natural surfaces, smoothing groups on manufactured ones (see Low-poly rules).
 - **Lighting rig per destination:** one sun, one sky color, one fog color, one post-process color grade (LUT). Saved
   as a preset so every level of that world matches.
@@ -292,4 +300,13 @@ Mood shows on a small icon over each passenger (and later their face), not by ti
 
 ## Open questions for Jake
 
-(None right now. New questions get added here.)
+1. **Fonts for the UI kit and signage.** Signs use Blender's built-in font and in-game text the engine default as
+   placeholders. Pick one rounded sans (UI) and one bold display face (headers, signs), both with a license that
+   allows shipping (for example an SIL Open Font License font).
+2. **Gibby's final design.** Needed before any real poster, badge or statue; until then the "G" badge placeholder.
+3. **Passenger clothing colours.** ArtStyle asks for "muted versions of the palette" but has no muted swatches.
+   Placeholders use Regolith, Sunset Haze, Panel Slate, Walnut Veneer and Station Panel. Add a small muted passenger
+   set (4-6 swatches) when the real human passengers are made?
+4. **Fixed or random passenger looks.** The passenger spec rolls a random tint and hat; the art brief gives each
+   roster entry a fixed look so players learn faces and the hat always contrasts with the body. (Owner:
+   game-designer with art-director.)

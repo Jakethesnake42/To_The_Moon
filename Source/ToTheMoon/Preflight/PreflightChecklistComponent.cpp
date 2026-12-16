@@ -19,7 +19,8 @@ namespace TTMChecklistHelpers
 {
 	/** Every item, in checklist order. */
 	constexpr EPreflightItem AllChecklistItems[] = {
-		EPreflightItem::Door, EPreflightItem::Straps, EPreflightItem::CartClamp, EPreflightItem::Gyro, EPreflightItem::FuelHose
+		EPreflightItem::Door, EPreflightItem::Straps, EPreflightItem::CartClamp, EPreflightItem::Gyro, EPreflightItem::FuelHose,
+		EPreflightItem::SeatBelts
 	};
 
 	/** Phases after Pre-flight Checks in mission order (EMissionPhase is declared in mission order; Complete counts). */
@@ -466,6 +467,7 @@ FText UPreflightChecklistComponent::GetItemLabel(EPreflightItem Item)
 	case EPreflightItem::CartClamp:	return LOCTEXT("ItemCart", "CART CLAMP");
 	case EPreflightItem::Gyro:		return LOCTEXT("ItemGyro", "GYRO");
 	case EPreflightItem::FuelHose:	return LOCTEXT("ItemFuel", "FUEL HOSE");
+	case EPreflightItem::SeatBelts:	return LOCTEXT("ItemBelts", "SEAT BELTS");
 	default:						return LOCTEXT("ItemUnknown", "UNKNOWN");
 	}
 }
@@ -479,6 +481,7 @@ FString UPreflightChecklistComponent::GetItemShortName(EPreflightItem Item)
 	case EPreflightItem::CartClamp:	return TEXT("CART");
 	case EPreflightItem::Gyro:		return TEXT("GYRO");
 	case EPreflightItem::FuelHose:	return TEXT("HOSE");
+	case EPreflightItem::SeatBelts:	return TEXT("BELTS");
 	default:						return TEXT("?");
 	}
 }

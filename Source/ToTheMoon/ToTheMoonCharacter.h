@@ -148,8 +148,9 @@ public:
 	UFUNCTION(Exec)
 	void ShipBrake(const FString& Intensity);
 
-	/** ShipClunk [SidewaysCmS]: the clamp clunk: KickAllLoose sideways (default 80 cm/s) + 30 cm/s hop, 20 cm/s random
-	 *  spread, camera jolt on every screen. Secured bodies must not move. */
+	/** ShipClunk [SidewaysCmS]: the clamp clunk: KickAllLoose sideways + 30 cm/s hop, 20 cm/s random spread, camera jolt
+	 *  on every screen. Secured bodies must not move. Signed: 80 = 80 cm/s toward the volume's GetSideDirection(), -80 =
+	 *  the other way; no argument (or 0) = 80 cm/s toward a random side. */
 	UFUNCTION(Exec)
 	void ShipClunk(const FString& SidewaysCmS);
 

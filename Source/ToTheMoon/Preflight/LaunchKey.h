@@ -57,6 +57,7 @@ public:
 protected:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void BeginPlay() override;
 	virtual bool IsMovingPartActive() const override;
 	virtual void OnPressedChanged() override;
 
@@ -75,7 +76,14 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Launch Key")
 	TObjectPtr<UAudioComponent> BuzzerAudio;
 
+	/** Played once at the key when it is turned and launches the ship (every machine). Suggested: /Game/Audio/SFX/SFX_KeyTurn. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Launch Key")
+	TObjectPtr<USoundBase> KeyTurnSound;
+
 private:
+
+	/** Last bTurned this machine played the click for (seeded at BeginPlay from the replicated value). */
+	int8 ShownTurned = 0;
 
 	UFUNCTION()
 	void OnRep_Turned();

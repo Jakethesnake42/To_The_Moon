@@ -1,0 +1,24 @@
+MI_Pax_Regolith: SwatchUV (0.9375, 0.6250) = Regolith
+MI_Pax_SunsetHaze: SwatchUV (0.4375, 0.6250) = SunsetHaze
+MI_Pax_PanelSlate: SwatchUV (0.1875, 0.8750) = PanelSlate
+MI_Pax_WalnutVeneer: SwatchUV (0.8125, 0.8750) = WalnutVeneer
+MI_Pax_StationPanel: SwatchUV (0.6875, 0.6250) = StationPanel
+SM_Bag_CarryOn: size 46 x 38 x 21 cm, slots 1, collision prims 1, sockets ['Tag @(-7.5, -5.0, 20.1) rot(P 90, Y 90, R 0)']
+SM_Bag_Suitcase: size 71 x 53 x 26 cm, slots 1, collision prims 1, sockets ['Tag @(-13.5, -13.0, 25.1) rot(P 90, Y 90, R 0)']
+SM_Bag_Trunk: size 106 x 57 x 51 cm, slots 1, collision prims 1, sockets ['Tag @(30.0, -1.5, 50.1) rot(P 90, Y -180, R 0)']
+SM_Cabin_LuggageRack_Floor: size 200 x 150 x 2 cm, slots 1, collision prims 1
+SM_Cabin_LuggageRack_Frame: size 206 x 156 x 200 cm, slots 1, collision prims 7
+SM_Cabin_Seat: size 71 x 62 x 121 cm, slots 1, collision prims 2, sockets ['Label @(-41.3, -0.0, 104.5) rot(P -12, Y 180, R 0)', 'SitPoint @(-3.0, -0.0, 47.0) rot(P 0, Y 0, R -0)']
+SM_Cabin_SeatBeltSign: size 100 x 11 x 30 cm, slots 1, collision prims 1
+SM_Cabin_SeatBeltSign_FaceOff: size 92 x 1 x 22 cm, slots 1, collision prims 0
+SM_Cabin_SeatBeltSign_FaceOn: size 92 x 1 x 22 cm, slots 1, collision prims 0
+SM_Cabin_Seat_BeltBuckled: size 50 x 57 x 80 cm, slots 1, collision prims 0
+SM_Cabin_Seat_BeltOpen: size 40 x 57 x 104 cm, slots 1, collision prims 0
+SM_Gate_BagDropMat: size 280 x 100 x 2 cm, slots 1, collision prims 1
+SM_Gate_DepartureBoard: size 316 x 40 x 340 cm, slots 1, collision prims 3, sockets ['Row1 @(-130.0, 15.0, 290.0) rot(P 0, Y 90, R -0)', 'Row2 @(-130.0, 15.0, 250.0) rot(P 0, Y 90, R -0)', 'Row3 @(-130.0, 15.0, 210.0) rot(P 0, Y 90, R -0)']
+SM_Gate_GibbyPoster: size 90 x 82 x 178 cm, slots 1, collision prims 2
+SM_Gate_Sign: size 240 x 35 x 362 cm, slots 1, collision prims 3
+SM_Pax_Hat_Bowler: size 31 x 31 x 13 cm, slots 1, collision prims 0
+SM_Pax_Hat_Fedora: size 38 x 34 x 13 cm, slots 1, collision prims 0
+SM_Pax_Hat_Pillbox: size 22 x 21 x 12 cm, slots 1, collision prims 0
+SM_Pax_Hat_SunHat: size 60 x 60 x 15 cm, slots 1, collision prims 0

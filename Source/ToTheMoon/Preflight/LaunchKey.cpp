@@ -10,6 +10,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
 
@@ -186,6 +187,11 @@ void ALaunchKey::OnUseCompleted(APlayerController* User)
 	if (TryLaunch(User, this, TEXT("launch key")))
 	{
 		bTurned = true;
+		ShownTurned = 1;
+		if (KeyTurnSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, KeyTurnSound, GetActorLocation());
+		}
 		RefreshMovingPart();
 		ForceNetUpdate();
 	}
@@ -247,8 +253,23 @@ void ALaunchKey::OnPressedChanged()
 	RefreshBuzzer();
 }
 
+void ALaunchKey::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// Seeded from the first replicated copy (it arrives before BeginPlay and never fires OnRep): a late joiner who finds
+	// the key already turned hears nothing
+	ShownTurned = bTurned ? 1 : 0;
+}
+
 void ALaunchKey::OnRep_Turned()
 {
+	// The turn's click, once per turn (ShownTurned is seeded in BeginPlay)
+	if (ShownTurned != 1 && bTurned && KeyTurnSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, KeyTurnSound, GetActorLocation());
+	}
+	ShownTurned = bTurned ? 1 : 0;
 	RefreshMovingPart();
 }
 

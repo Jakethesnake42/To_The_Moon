@@ -36,6 +36,10 @@ struct FArrivalNetState
 	/** "Gibby's Orbital Depot": the run's destination (from the mission template, set at MissionStart). */
 	UPROPERTY(BlueprintReadOnly, Category = "Arrival")
 	FString DestinationName;
+
+	/** Bumped at every clamp clunk: every machine plays ClampClunkSound once per bump. */
+	UPROPERTY(BlueprintReadOnly, Category = "Arrival")
+	uint8 ClunkCount = 0;
 };
 
 /**
@@ -101,6 +105,13 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	/**
+	 *  The docking clamps closing (every machine, once per clunk). There is no Blueprint game state to set it on, so the
+	 *  default is /Game/Audio/SFX/SFX_ClampClunk (ConstructorHelpers; /Game/Audio is in DirectoriesToAlwaysCook).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Arrival|Sound")
+	TObjectPtr<class USoundBase> ClampClunkSound;
+
 private:
 
 	bool HasServerAuthority() const;
@@ -144,8 +155,17 @@ private:
 	/** Cargo Unload, Shore Leave, Refuel, Payout: the ship is docked at the destination. */
 	static bool IsAfterArrivalPhase(EMissionPhase Phase);
 
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = OnRep_NetState)
 	FArrivalNetState NetState;
+
+	UFUNCTION()
+	void OnRep_NetState();
+
+	/** Any side: the clunk sound at the ship. */
+	void PlayClunkSound() const;
+
+	/** ClunkCount this machine last played (seeded at BeginPlay). */
+	int32 ShownClunkCount = 0;
 
 	/** Server: the timeline's events done this docking. */
 	bool bBrakeStarted = false;

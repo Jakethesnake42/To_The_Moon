@@ -440,6 +440,12 @@ void UCargoDeliveryComponent::BuildEntriesFromManifest()
 	TArray<FDeliveryReceiptEntry> NewEntries;
 	for (const FCargoManifestEntry& Source : Manifest->GetManifest().Entries)
 	{
+		// Passengers' bags are never delivered cargo (no pay, never "undelivered"; Docs/PassengerRuns_Plan.md)
+		if (UCargoManifestComponent::IsLuggageEntry(Source))
+		{
+			continue;
+		}
+
 		FDeliveryReceiptEntry& Entry = NewEntries.AddDefaulted_GetRef();
 		if (const FDeliveryReceiptEntry* Existing = Receipt.Entries.FindByPredicate([&Source](const FDeliveryReceiptEntry& E) { return E.ManifestId == Source.ManifestId; }))
 		{

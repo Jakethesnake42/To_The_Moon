@@ -12,6 +12,10 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
+#include "Physics/ShipInteriorVolume.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY(LogArrival);
@@ -20,6 +24,8 @@ namespace TTMArrivalSeqHelpers
 {
 	/** The docking timeline's step (s). */
 	constexpr float ArrivalTimelineStepSeconds = 0.1f;
+
+	const TCHAR* const ArrivalClampClunkSoundPath = TEXT("/Game/Audio/SFX/SFX_ClampClunk.SFX_ClampClunk");
 
 	FString ArrivalPhaseName(EMissionPhase Phase)
 	{
@@ -39,6 +45,45 @@ UArrivalSequenceComponent::UArrivalSequenceComponent()
 	PrimaryComponentTick.bCanEverTick = false;
 	SetIsReplicatedByDefault(true);
 	NetState.DestinationName = UMissionTemplate::GetDefaultDestinationName().ToString();
+
+	// The game state has no Blueprint to set it on: a code default (cooked via DirectoriesToAlwaysCook /Game/Audio)
+	static ConstructorHelpers::FObjectFinder<USoundBase> ArrivalClunkSoundFinder(TTMArrivalSeqHelpers::ArrivalClampClunkSoundPath);
+	if (ArrivalClunkSoundFinder.Succeeded())
+	{
+		ClampClunkSound = ArrivalClunkSoundFinder.Object;
+	}
+}
+
+void UArrivalSequenceComponent::OnRep_NetState()
+{
+	// A new mission resets the count to 0: silent, and the next mission's first clunk (1) plays again. Only a change to
+	// a non-zero count is a clunk.
+	if (NetState.ClunkCount == 0)
+	{
+		ShownClunkCount = 0;
+	}
+	else if (ShownClunkCount != NetState.ClunkCount)
+	{
+		ShownClunkCount = NetState.ClunkCount;
+		PlayClunkSound();
+	}
+}
+
+void UArrivalSequenceComponent::PlayClunkSound() const
+{
+	if (!ClampClunkSound)
+	{
+		return;
+	}
+	// At the ship (the interior volume), else 2D
+	if (const AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, ClampClunkSound, Volume->GetActorLocation());
+	}
+	else
+	{
+		UGameplayStatics::PlaySound2D(this, ClampClunkSound);
+	}
 }
 
 UArrivalSequenceComponent* UArrivalSequenceComponent::Get(const UObject* WorldContextObject)
@@ -58,6 +103,9 @@ void UArrivalSequenceComponent::GetLifetimeReplicatedProps(TArray<FLifetimePrope
 void UArrivalSequenceComponent::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Clunks after this play (initial values never fire OnRep)
+	ShownClunkCount = NetState.ClunkCount;
 
 	if (!HasServerAuthority())
 	{
@@ -280,6 +328,7 @@ void UArrivalSequenceComponent::HandleMissionStarted(EMissionRunType RunType)
 	ActiveTuning = GetDockingTuning(RunType);
 
 	NetState = FArrivalNetState();
+	ShownClunkCount = 0;
 	NetState.DockingSeconds = ActiveTuning.DockingSeconds;
 	NetState.DestinationName = GetTemplateDestinationName(RunType);
 	ReplicateNow();
@@ -457,6 +506,12 @@ void UArrivalSequenceComponent::DoClunk()
 
 	const FVector DeltaV = Side * T.ClunkSidewaysCmS + FVector::UpVector * T.ClunkHopCmS;
 	const int32 Kicked = TTMArrivalMotionBridge::KickAllLoose(this, DeltaV, T.ClunkRandomSpreadCmS);
+
+	// The clunk's sound on every machine (here for the host, OnRep for clients)
+	++NetState.ClunkCount;
+	ShownClunkCount = NetState.ClunkCount;
+	PlayClunkSound();
+	ReplicateNow();
 
 	// The real KickAllLoose plays its own camera jolt (tuned on the volume); the fallback needs one here
 	if (!TTMArrivalMotionBridge::HasKickAllLoose() && T.ClunkCameraJolt > 0.0f)

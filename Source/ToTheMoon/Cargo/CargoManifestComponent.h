@@ -54,8 +54,11 @@ public:
 	/** Looks up the entry of a crate actor. Null if the actor is not on the manifest (ship props, passenger runs). */
 	const FCargoManifestEntry* FindEntryForCrate(const AActor* Crate) const;
 
-	/** "C-04 Heavy" for an entry. */
+	/** "C-04 Heavy" for an entry; "L-04 Fitch's trunk" for a bag. */
 	static FString GetEntryLabel(const FCargoManifestEntry& Entry);
+
+	/** A passenger's bag (its crate type has bIsLuggage): fees go under Passengers, no delivery pay. */
+	static bool IsLuggageEntry(const FCargoManifestEntry& Entry);
 
 	/**
 	 *  Server (launch sequence, stage 3d): the crate is gone in flight (lost overboard, or left on the dock at lift-off).

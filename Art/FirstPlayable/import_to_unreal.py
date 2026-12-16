@@ -3,8 +3,16 @@
 Run inside the editor (Python), e.g. console:  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py"
 Creates only new assets under /Game/Art/FirstPlayable/ (Textures, Materials, Meshes). Touches nothing else.
 Safe to re-run: assets are replaced in place.
+
+Import one set only (leaves every other mesh, the palette textures and M_Toon_Master as they are):
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerBoarding
+Headless (editor closed, or the assets not loaded in it):
+  UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
+Every run (re)builds the passenger materials (M_Pax_Placeholder, MI_Pax_*) and MI_Palette_Sign.
 """
+import csv
 import os
+import sys
 import unreal
 
 SRC = os.path.dirname(os.path.abspath(__file__)).replace('\\', '/')
@@ -15,6 +23,25 @@ at = unreal.AssetToolsHelpers.get_asset_tools()
 eal = unreal.EditorAssetLibrary
 mel = unreal.MaterialEditingLibrary
 log = []
+
+# Mesh sets that can be imported on their own (see README). None = every FBX in the folder.
+SETS = {
+    'PassengerBoarding': [
+        'SM_Pax_Hat_Fedora', 'SM_Pax_Hat_Pillbox', 'SM_Pax_Hat_SunHat', 'SM_Pax_Hat_Bowler',
+        'SM_Cabin_Seat', 'SM_Cabin_Seat_BeltOpen', 'SM_Cabin_Seat_BeltBuckled',
+        'SM_Bag_CarryOn', 'SM_Bag_Suitcase', 'SM_Bag_Trunk',
+        'SM_Gate_DepartureBoard', 'SM_Gate_BagDropMat', 'SM_Gate_Sign', 'SM_Gate_GibbyPoster',
+        'SM_Cabin_LuggageRack_Floor', 'SM_Cabin_LuggageRack_Frame',
+        'SM_Cabin_SeatBeltSign', 'SM_Cabin_SeatBeltSign_FaceOn', 'SM_Cabin_SeatBeltSign_FaceOff',
+    ],
+}
+ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
+ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
+# Meshes whose slot 0 gets MI_Palette_Sign (lit sign faces: 6x emission washes thin Ink text out) instead of MI_Palette.
+SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn'}
+# Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).
+PAX_TINTS = {'MI_Pax_Regolith': 'Regolith', 'MI_Pax_SunsetHaze': 'SunsetHaze', 'MI_Pax_PanelSlate': 'PanelSlate',
+             'MI_Pax_WalnutVeneer': 'WalnutVeneer', 'MI_Pax_StationPanel': 'StationPanel'}
 
 
 def task(filename, dest, options=None):
@@ -30,11 +57,16 @@ def task(filename, dest, options=None):
 
 
 # ---------------------------------------------------------------- textures
-at.import_asset_tasks([task(f'{SRC}/Textures/T_Palette_BaseColor.png', TEX_DIR),
-                       task(f'{SRC}/Textures/T_Palette_RMA.png', TEX_DIR)])
+# A set-only run keeps the existing palette textures and M_Toon_Master (they are shared by every kit mesh).
+KIT_BASE = ONLY is None or not all(eal.does_asset_exist(p) for p in (
+    TEX_DIR + '/T_Palette_BaseColor', TEX_DIR + '/T_Palette_RMA', MAT_DIR + '/M_Toon_Master', MAT_DIR + '/MI_Palette',
+    MAT_DIR + '/MI_CRT_Screen'))
+if KIT_BASE:
+    at.import_asset_tasks([task(f'{SRC}/Textures/T_Palette_BaseColor.png', TEX_DIR),
+                           task(f'{SRC}/Textures/T_Palette_RMA.png', TEX_DIR)])
 tex_col = unreal.load_asset(TEX_DIR + '/T_Palette_BaseColor')
 tex_rma = unreal.load_asset(TEX_DIR + '/T_Palette_RMA')
-for tex, srgb in ((tex_col, True), (tex_rma, False)):
+for tex, srgb in ((tex_col, True), (tex_rma, False)) if KIT_BASE else ():
     tex.set_editor_property('srgb', srgb)
     tex.set_editor_property('filter', unreal.TextureFilter.TF_NEAREST)
     tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
@@ -50,64 +82,122 @@ def get_or_create(name, path, cls, factory):
     return at.create_asset(name, path, cls, factory)
 
 
-master = get_or_create('M_Toon_Master', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
-mel.delete_all_material_expressions(master)
-s_col = mel.create_material_expression(master, unreal.MaterialExpressionTextureSampleParameter2D, -700, -100)
-s_col.set_editor_property('parameter_name', 'PaletteColor')
-s_col.set_editor_property('texture', tex_col)
-s_col.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
-s_rma = mel.create_material_expression(master, unreal.MaterialExpressionTextureSampleParameter2D, -700, 250)
-s_rma.set_editor_property('parameter_name', 'PaletteRMA')
-s_rma.set_editor_property('texture', tex_rma)
-s_rma.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
-glow = mel.create_material_expression(master, unreal.MaterialExpressionScalarParameter, -700, 550)
-glow.set_editor_property('parameter_name', 'EmissiveStrength')
-glow.set_editor_property('default_value', 6.0)
-m1 = mel.create_material_expression(master, unreal.MaterialExpressionMultiply, -350, 300)
-m2 = mel.create_material_expression(master, unreal.MaterialExpressionMultiply, -200, 400)
-mel.connect_material_property(s_col, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
-mel.connect_material_property(s_rma, 'R', unreal.MaterialProperty.MP_ROUGHNESS)
-mel.connect_material_property(s_rma, 'G', unreal.MaterialProperty.MP_METALLIC)
-mel.connect_material_expressions(s_col, 'RGB', m1, 'A')
-mel.connect_material_expressions(s_rma, 'B', m1, 'B')
-mel.connect_material_expressions(m1, '', m2, 'A')
-mel.connect_material_expressions(glow, '', m2, 'B')
-mel.connect_material_property(m2, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-mel.recompile_material(master)
+def build_kit_materials():
+    """M_Toon_Master, MI_Palette, M_CRT_Screen, MI_CRT_Screen (unchanged from the cargo-run import)."""
+    master = get_or_create('M_Toon_Master', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
+    mel.delete_all_material_expressions(master)
+    s_col = mel.create_material_expression(master, unreal.MaterialExpressionTextureSampleParameter2D, -700, -100)
+    s_col.set_editor_property('parameter_name', 'PaletteColor')
+    s_col.set_editor_property('texture', tex_col)
+    s_col.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    s_rma = mel.create_material_expression(master, unreal.MaterialExpressionTextureSampleParameter2D, -700, 250)
+    s_rma.set_editor_property('parameter_name', 'PaletteRMA')
+    s_rma.set_editor_property('texture', tex_rma)
+    s_rma.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    glow = mel.create_material_expression(master, unreal.MaterialExpressionScalarParameter, -700, 550)
+    glow.set_editor_property('parameter_name', 'EmissiveStrength')
+    glow.set_editor_property('default_value', 6.0)
+    m1 = mel.create_material_expression(master, unreal.MaterialExpressionMultiply, -350, 300)
+    m2 = mel.create_material_expression(master, unreal.MaterialExpressionMultiply, -200, 400)
+    mel.connect_material_property(s_col, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
+    mel.connect_material_property(s_rma, 'R', unreal.MaterialProperty.MP_ROUGHNESS)
+    mel.connect_material_property(s_rma, 'G', unreal.MaterialProperty.MP_METALLIC)
+    mel.connect_material_expressions(s_col, 'RGB', m1, 'A')
+    mel.connect_material_expressions(s_rma, 'B', m1, 'B')
+    mel.connect_material_expressions(m1, '', m2, 'A')
+    mel.connect_material_expressions(glow, '', m2, 'B')
+    mel.connect_material_property(m2, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(master)
 
-mi_pal = get_or_create('MI_Palette', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
-mel.set_material_instance_parent(mi_pal, master)
+    mi_pal = get_or_create('MI_Palette', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mel.set_material_instance_parent(mi_pal, master)
 
-screen = get_or_create('M_CRT_Screen', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
-mel.delete_all_material_expressions(screen)
-c_base = mel.create_material_expression(screen, unreal.MaterialExpressionVectorParameter, -500, 0)
-c_base.set_editor_property('parameter_name', 'ScreenBase')
-c_base.set_editor_property('default_value', unreal.LinearColor(0.007, 0.008, 0.027, 1))   # Deep Space #14172E
-c_glow = mel.create_material_expression(screen, unreal.MaterialExpressionVectorParameter, -500, 250)
-c_glow.set_editor_property('parameter_name', 'ScreenGlow')
-c_glow.set_editor_property('default_value', unreal.LinearColor(0.027, 0.552, 0.479, 1))   # Go Green #2EC4B6
-c_str = mel.create_material_expression(screen, unreal.MaterialExpressionScalarParameter, -500, 450)
-c_str.set_editor_property('parameter_name', 'GlowStrength')
-c_str.set_editor_property('default_value', 0.6)
-c_mul = mel.create_material_expression(screen, unreal.MaterialExpressionMultiply, -250, 300)
-c_rough = mel.create_material_expression(screen, unreal.MaterialExpressionConstant, -250, 100)
-c_rough.set_editor_property('r', 0.2)
-mel.connect_material_property(c_base, '', unreal.MaterialProperty.MP_BASE_COLOR)
-mel.connect_material_property(c_rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
-mel.connect_material_expressions(c_glow, '', c_mul, 'A')
-mel.connect_material_expressions(c_str, '', c_mul, 'B')
-mel.connect_material_property(c_mul, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-mel.recompile_material(screen)
-mi_scr = get_or_create('MI_CRT_Screen', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
-mel.set_material_instance_parent(mi_scr, screen)
+    screen = get_or_create('M_CRT_Screen', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
+    mel.delete_all_material_expressions(screen)
+    c_base = mel.create_material_expression(screen, unreal.MaterialExpressionVectorParameter, -500, 0)
+    c_base.set_editor_property('parameter_name', 'ScreenBase')
+    c_base.set_editor_property('default_value', unreal.LinearColor(0.007, 0.008, 0.027, 1))   # Deep Space #14172E
+    c_glow = mel.create_material_expression(screen, unreal.MaterialExpressionVectorParameter, -500, 250)
+    c_glow.set_editor_property('parameter_name', 'ScreenGlow')
+    c_glow.set_editor_property('default_value', unreal.LinearColor(0.027, 0.552, 0.479, 1))   # Go Green #2EC4B6
+    c_str = mel.create_material_expression(screen, unreal.MaterialExpressionScalarParameter, -500, 450)
+    c_str.set_editor_property('parameter_name', 'GlowStrength')
+    c_str.set_editor_property('default_value', 0.6)
+    c_mul = mel.create_material_expression(screen, unreal.MaterialExpressionMultiply, -250, 300)
+    c_rough = mel.create_material_expression(screen, unreal.MaterialExpressionConstant, -250, 100)
+    c_rough.set_editor_property('r', 0.2)
+    mel.connect_material_property(c_base, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    mel.connect_material_property(c_rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    mel.connect_material_expressions(c_glow, '', c_mul, 'A')
+    mel.connect_material_expressions(c_str, '', c_mul, 'B')
+    mel.connect_material_property(c_mul, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(screen)
+    mi_scr = get_or_create('MI_CRT_Screen', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mel.set_material_instance_parent(mi_scr, screen)
+    return master, mi_pal, mi_scr
+
+
+if KIT_BASE:
+    master, mi_pal, mi_scr = build_kit_materials()
+else:
+    master = unreal.load_asset(MAT_DIR + '/M_Toon_Master')
+    mi_pal = unreal.load_asset(MAT_DIR + '/MI_Palette')
+    mi_scr = unreal.load_asset(MAT_DIR + '/MI_CRT_Screen')
+
+# lit sign faces: same master, softer glow so the Ink text survives bloom
+mi_sign = get_or_create('MI_Palette_Sign', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+mel.set_material_instance_parent(mi_sign, master)
+mel.set_material_instance_scalar_parameter_value(mi_sign, 'EmissiveStrength', 1.5)
+
+# ---------------------------------------------------------------- passenger placeholder tint (stage 7)
+# Samples the palette at a constant UV (SwatchUV), so the template mannequin's own UVs don't matter and the
+# palette-texture rule holds. UE's texture V runs top-down: SwatchUV = (U, 1 - V) from Palette.csv.
+pax = get_or_create('M_Pax_Placeholder', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
+pax.set_editor_property('used_with_skeletal_mesh', True)
+mel.delete_all_material_expressions(pax)
+p_uv = mel.create_material_expression(pax, unreal.MaterialExpressionVectorParameter, -1000, 100)
+p_uv.set_editor_property('parameter_name', 'SwatchUV')
+p_uv.set_editor_property('default_value', unreal.LinearColor(0.9375, 0.625, 0, 0))     # Regolith
+p_mask = mel.create_material_expression(pax, unreal.MaterialExpressionComponentMask, -800, 100)
+p_mask.set_editor_property('r', True)
+p_mask.set_editor_property('g', True)
+p_mask.set_editor_property('b', False)
+p_mask.set_editor_property('a', False)
+p_col = mel.create_material_expression(pax, unreal.MaterialExpressionTextureSampleParameter2D, -550, -100)
+p_col.set_editor_property('parameter_name', 'PaletteColor')
+p_col.set_editor_property('texture', tex_col)
+p_col.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+p_rma = mel.create_material_expression(pax, unreal.MaterialExpressionTextureSampleParameter2D, -550, 250)
+p_rma.set_editor_property('parameter_name', 'PaletteRMA')
+p_rma.set_editor_property('texture', tex_rma)
+p_rma.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+mel.connect_material_expressions(p_uv, '', p_mask, '')
+mel.connect_material_expressions(p_mask, '', p_col, 'UVs')
+mel.connect_material_expressions(p_mask, '', p_rma, 'UVs')
+mel.connect_material_property(p_col, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
+mel.connect_material_property(p_rma, 'R', unreal.MaterialProperty.MP_ROUGHNESS)
+mel.connect_material_property(p_rma, 'G', unreal.MaterialProperty.MP_METALLIC)
+mel.recompile_material(pax)
+
+with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
+    SWATCH_UV = {r['Name']: (float(r['U']), float(r['V'])) for r in csv.DictReader(f)}
+for mi_name, sw in PAX_TINTS.items():
+    mi = get_or_create(mi_name, MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mel.set_material_instance_parent(mi, pax)
+    u, v = SWATCH_UV[sw]
+    mel.set_material_instance_vector_parameter_value(mi, 'SwatchUV', unreal.LinearColor(u, 1.0 - v, 0, 0))
+    log.append(f'{mi_name}: SwatchUV ({u:.4f}, {1.0 - v:.4f}) = {sw}')
 
 # ---------------------------------------------------------------- meshes (legacy FBX path: honours UCX and our options)
 unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 0')
 fbx_dir = f'{SRC}/FBX'
+FBX_NAMES = [fn[:-4] for fn in sorted(os.listdir(fbx_dir))
+             if fn.lower().endswith('.fbx') and (ONLY is None or fn[:-4] in ONLY)]
+if ONLY:
+    for n in sorted(ONLY - set(FBX_NAMES)):
+        log.append(f'MISSING FBX {n}.fbx (run build_first_playable.py first)')
 tasks = []
-for fn in sorted(os.listdir(fbx_dir)):
-    if not fn.lower().endswith('.fbx'):
-        continue
+for fn in [n + '.fbx' for n in FBX_NAMES]:
     ui = unreal.FbxImportUI()
     ui.set_editor_property('import_mesh', True)
     ui.set_editor_property('import_as_skeletal', False)
@@ -132,24 +222,52 @@ for fn in sorted(os.listdir(fbx_dir)):
 at.import_asset_tasks(tasks)
 unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 1')
 
-for fn in sorted(os.listdir(fbx_dir)):
-    if not fn.lower().endswith('.fbx'):
-        continue
-    name = fn[:-4]
+def fix_sockets(sm):
+    """Cleans up the sockets the FBX importer just made from SOCKET_<name> empties. Returns report strings.
+    1. Blender makes object names unique, so a second SOCKET_Tag arrives as 'Tag.001': drop the suffix (replacing any
+       older socket of that name, which a re-import leaves behind as a stale copy).
+    2. Every empty arrives with an extra local roll of -90 (SitPoint, identity in Blender, came in as roll -90), so
+       undo it: true = (roll +90 first, then the imported rotation). Runs after every import, which rewrites the
+       socket transforms from the FBX, so it never applies twice. Socket +X out of the face, +Z up (README)."""
+    import re
+    res = []
+    for sk in list(sm.get_sockets_by_tag('')):
+        sname = str(sk.get_editor_property('socket_name'))
+        m = re.match(r'^(.*)\.\d{3}$', sname)
+        if m:
+            base = m.group(1)
+            old = sm.find_socket(base)
+            if old is not None and old != sk:
+                sm.remove_socket(old)
+            sk.set_editor_property('socket_name', base)
+            sname = base
+        rot = unreal.MathLibrary.compose_rotators(unreal.Rotator(roll=90.0, pitch=0.0, yaw=0.0),
+                                                  sk.get_editor_property('relative_rotation'))
+        sk.set_editor_property('relative_rotation', rot)
+        l = sk.get_editor_property('relative_location')
+        res.append(f'{sname} @({l.x:.1f}, {l.y:.1f}, {l.z:.1f}) rot(P {rot.pitch:.0f}, Y {rot.yaw:.0f}, R {rot.roll:.0f})')
+    if res:
+        sm.modify()
+    return res
+
+
+for name in FBX_NAMES:
     sm = unreal.load_asset(f'{MESH_DIR}/{name}')
     if not isinstance(sm, unreal.StaticMesh):
         log.append(f'MISSING {name}')
         continue
     n_slots = len(sm.static_materials)
     for i in range(max(1, n_slots)):
-        sm.set_material(i, mi_scr if (name == 'SM_Ctrl_CRT' and i == 1) else mi_pal)
+        sm.set_material(i, mi_scr if (name == 'SM_Ctrl_CRT' and i == 1) else (mi_sign if name in SIGN_FACES else mi_pal))
     ext = sm.get_bounds().box_extent
     body = sm.get_editor_property('body_setup')
     n_col = 0
     if body:
         agg = body.get_editor_property('agg_geom')
         n_col = len(agg.get_editor_property('box_elems')) + len(agg.get_editor_property('convex_elems'))
-    log.append(f'{name}: size {2*ext.x:.0f} x {2*ext.y:.0f} x {2*ext.z:.0f} cm, slots {n_slots}, collision prims {n_col}')
+    sockets = fix_sockets(sm)
+    log.append(f'{name}: size {2*ext.x:.0f} x {2*ext.y:.0f} x {2*ext.z:.0f} cm, slots {n_slots}, collision prims {n_col}'
+               + (f', sockets {sockets}' if sockets else ''))
 
 # stray materials an importer may have created next to the meshes
 for p in eal.list_assets(MESH_DIR, recursive=False):
@@ -158,8 +276,8 @@ for p in eal.list_assets(MESH_DIR, recursive=False):
         eal.delete_asset(p)
         log.append(f'deleted stray {p}')
 
-eal.save_directory(ROOT, only_if_is_dirty=False, recursive=True)
+eal.save_directory(ROOT, only_if_is_dirty=ONLY is not None, recursive=True)   # a set run saves only what it touched
 out = '\n'.join(log)
 unreal.log('FirstPlayable import:\n' + out)
-with open(f'{SRC}/import_report.txt', 'w') as f:
+with open(f'{SRC}/import_report{"_" + ONLY_SET if ONLY_SET else ""}.txt', 'w') as f:
     f.write(out + '\n')

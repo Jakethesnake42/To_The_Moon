@@ -125,6 +125,37 @@ struct FRunCategoryTotal
 	int32 LineCount = 0;
 };
 
+/** One passenger on the statement (passenger and mixed runs, Docs/PassengerRuns_Plan.md stage 7). */
+USTRUCT(BlueprintType)
+struct FRunPassengerLine
+{
+	GENERATED_BODY()
+
+	/** "P-01 Mrs. Dorothy Ploom". */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FString Label;
+
+	/** Aboard at lift-off: the fare is paid. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bFlew = false;
+
+	/** Left at the gate (rebooked; the fee is on the ledger). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bLeftBehind = false;
+
+	/** Falls this mission (thrown from a seat, knocked down). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 Tumbles = 0;
+
+	/** Fare x the template's ContractPayMultiplier (what flying would pay). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 BaseFare = 0;
+
+	/** Paid: BaseFare if they flew, else 0. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 Fare = 0;
+};
+
 /**
  *  Everything the results screen shows, replicated as one struct on the game state (UPayoutComponent), and the
  *  milestone 4 hook (OnRunCompleted). Computed from the frozen receipt, the checklist results, the closed refuel and
@@ -220,6 +251,20 @@ struct FRunSummary
 
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 CratesLost = 0;
+
+	/** Passengers (passenger and mixed runs): one line each; fares are part of GrossPay. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TArray<FRunPassengerLine> Passengers;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 PassengerFares = 0;
+
+	/** Left at the gate, and bags lost (gate or overboard): either rules out EXEMPLARY. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 PassengersLeftBehind = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 LuggageLost = 0;
 
 	/** NetProfit / BestPossibleNet (0 when the best is not positive). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")

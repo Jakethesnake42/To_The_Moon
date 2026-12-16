@@ -48,6 +48,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
 	bool bTwoPersonLift = false;
 
+	/**
+	 *  A passenger's bag (Carry-on, Suitcase, Trunk; Docs/PassengerRuns_Plan.md). Bags are on the manifest on Passenger and
+	 *  Mixed runs only, ordinary crates on Cargo and Mixed runs only. Bags earn no delivery pay; losing one charges
+	 *  ForfeitFee (left at the gate) or DeclaredValue (overboard) under the Passengers category.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
+	bool bIsLuggage = false;
+
 	/** Put on every material slot of the crate's mesh while it is damaged (a red "DAMAGED" stencil look). Empty = no swap. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo|Condition")
 	TObjectPtr<UMaterialInterface> DamagedMaterial;

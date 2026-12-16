@@ -7,6 +7,7 @@
 #include "Cargo/CargoManifestComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
+#include "Passengers/PassengerManifestComponent.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Refuel/RefuelComponent.h"
 #include "ToTheMoonGameMode.h"
@@ -29,6 +30,7 @@ namespace TTMPayoutHelpers
 	{
 		EMissionFeeCategory::LateFees,
 		EMissionFeeCategory::CargoLosses,
+		EMissionFeeCategory::Passengers,
 		EMissionFeeCategory::Consequences,
 		EMissionFeeCategory::Crew,
 		EMissionFeeCategory::Fuel,
@@ -499,6 +501,10 @@ void UPayoutComponent::BuildSummary()
 	{
 		for (const FDeliveryReceiptEntry& Entry : Receipt->Entries)
 		{
+			if (Entry.CrateType && Entry.CrateType->bIsLuggage)
+			{
+				continue;
+			}
 			AddCrateLine(Entry.ManifestId, Entry.CrateType, Entry.Outcome, Entry.Condition, Entry.DentCount, Entry.bLate);
 		}
 	}
@@ -506,9 +512,41 @@ void UPayoutComponent::BuildSummary()
 	{
 		for (const FCargoManifestEntry& Entry : Manifest->GetManifest().Entries)
 		{
+			// Bags are not cargo: no pay, never undelivered (their losses are counted below)
+			if (UCargoManifestComponent::IsLuggageEntry(Entry))
+			{
+				continue;
+			}
 			const EDeliveryOutcome Outcome = Entry.bForfeited ? EDeliveryOutcome::Forfeited
 				: (Entry.bLost ? EDeliveryOutcome::Lost : EDeliveryOutcome::Pending);
 			AddCrateLine(Entry.ManifestId, Entry.CrateType, Outcome, ECargoCondition::Intact, 0, false);
+		}
+	}
+
+	// ---- Passengers and their bags (stage 7): fare x ContractPayMultiplier for everyone aboard at lift-off ----
+	if (const UPassengerManifestComponent* PassengerManifest = UPassengerManifestComponent::Get(this))
+	{
+		const int32 BaseFare = FMath::RoundToInt(Template->PassengerTuning.Fare * ContractPayMultiplier);
+		for (const FPassengerManifestEntry& Entry : PassengerManifest->GetManifest().Entries)
+		{
+			FRunPassengerLine& Line = Summary.Passengers.AddDefaulted_GetRef();
+			Line.Label = FString::Printf(TEXT("%s %s"), *Entry.PassengerId.ToString(), *Entry.DisplayName);
+			Line.bFlew = Entry.bAboardAtLiftoff;
+			Line.bLeftBehind = Entry.bLeftBehind;
+			Line.Tumbles = Entry.Tumbles;
+			Line.BaseFare = BaseFare;
+			Line.Fare = Entry.bAboardAtLiftoff ? BaseFare : 0;
+			Summary.PassengerFares += Line.Fare;
+			Summary.PassengersLeftBehind += Entry.bLeftBehind ? 1 : 0;
+			BestPay += BaseFare;
+		}
+		Summary.GrossPay += Summary.PassengerFares;
+	}
+	if (const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this))
+	{
+		for (const FCargoManifestEntry& Entry : Manifest->GetManifest().Entries)
+		{
+			Summary.LuggageLost += (UCargoManifestComponent::IsLuggageEntry(Entry) && (Entry.bForfeited || Entry.bLost)) ? 1 : 0;
 		}
 	}
 
@@ -615,7 +653,7 @@ void UPayoutComponent::BuildSummary()
 	// ---- Money and the stamp ----
 	Summary.NetProfit = Summary.GrossPay + Summary.BonusTotal - Summary.FeeTotal;
 
-	// Best possible net: every manifest crate delivered intact and on time, minus a full fill from the arrival level at
+	// Best possible net: every manifest crate delivered intact and on time and every passenger's fare (stage 7), minus a full fill from the arrival level at
 	// the depot price (the template's tank and arrival level, the same every run in milestone 3). Bonuses not counted.
 	const float FullFillLitres = RefuelTuning.TankLitres * FMath::Clamp(100.0f - RefuelTuning.ArrivalFuelPercent, 0.0f, 100.0f) / 100.0f;
 	Summary.BestPossiblePay = BestPay;
@@ -633,7 +671,8 @@ void UPayoutComponent::BuildSummary()
 		// Nothing to measure against (no contract pay on this run): not negative, so no complaint
 		Summary.Rating = ECrewRating::Adequate;
 	}
-	else if (Summary.RatingRatio >= Tuning.RatingExemplaryRatio && Summary.CratesLost == 0)
+	else if (Summary.RatingRatio >= Tuning.RatingExemplaryRatio && Summary.CratesLost == 0
+		&& Summary.PassengersLeftBehind == 0 && Summary.LuggageLost == 0)
 	{
 		Summary.Rating = ECrewRating::Exemplary;
 	}
@@ -810,6 +849,18 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 			Line.Condition == ECargoCondition::Intact ? TEXT("Intact") : (Line.Condition == ECargoCondition::Damaged ? TEXT("Damaged") : TEXT("Smashed")),
 			Line.DentCount, Line.bLate ? TEXT("late") : TEXT("on time"),
 			*TTMPayoutHelpers::PayoutMoney(Line.BasePay), Line.PayMultiplier, *TTMPayoutHelpers::PayoutMoney(Line.Pay)));
+	}
+
+	if (Summary.Passengers.Num() > 0)
+	{
+		OutLines.Add(FString::Printf(TEXT("Passengers (fares %s, %d left behind, %d bag(s) lost):"),
+			*TTMPayoutHelpers::PayoutMoney(Summary.PassengerFares), Summary.PassengersLeftBehind, Summary.LuggageLost));
+		for (const FRunPassengerLine& Line : Summary.Passengers)
+		{
+			OutLines.Add(FString::Printf(TEXT("  %s: %s | tumbles %d | fare %s"), *Line.Label,
+				Line.bFlew ? TEXT("flew") : (Line.bLeftBehind ? TEXT("left at the gate") : TEXT("did not fly")),
+				Line.Tumbles, *TTMPayoutHelpers::PayoutMoney(Line.Fare)));
+		}
 	}
 	OutLines.Add(FString::Printf(TEXT("  Contract pay: %s"), *TTMPayoutHelpers::PayoutMoney(Summary.GrossPay)));
 

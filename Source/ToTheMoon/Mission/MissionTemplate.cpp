@@ -29,6 +29,11 @@ namespace TTMMissionTemplateDefaults
 	// until the events stage gives it content. Cargo and Mixed runs only, as in the plan.
 	constexpr float CruiseAutoAdvanceSeconds = 45.0f;
 	constexpr float InFlightEventsAutoAdvanceSeconds = 1.0f;
+
+	// Passenger runs (Docs/PassengerRuns_Plan.md, stage 7): the ticket check and shore leave are placeholders that blip
+	// past until stages 8 and 13 give them content. Mixed runs get the same, so they never stall on an empty phase.
+	constexpr float TicketCheckAutoAdvanceSeconds = 1.0f;
+	constexpr float ShoreLeaveAutoAdvanceSeconds = 1.0f;
 }
 
 TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType InRunType)
@@ -45,13 +50,13 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 	// Cargo runs skip the ticket check for now (crate inspection for stowaways comes in a later milestone)
 	if (InRunType != EMissionRunType::Cargo)
 	{
-		Result.Emplace(EMissionPhase::TicketCheck, 0.0f, 0);
+		Result.Emplace(EMissionPhase::TicketCheck, 0.0f, 0, TicketCheckAutoAdvanceSeconds);
 	}
 
-	// Cruise: services and moods on passenger runs, the quiet re-strapping stretch on cargo runs
-	const bool bAutoFlight = InRunType != EMissionRunType::Passenger;
-	Result.Emplace(EMissionPhase::Cruise, 0.0f, 0, bAutoFlight ? CruiseAutoAdvanceSeconds : 0.0f);
-	Result.Emplace(EMissionPhase::InFlightEvents, 0.0f, 0, bAutoFlight ? InFlightEventsAutoAdvanceSeconds : 0.0f);
+	// Cruise: services and moods on passenger runs (stage 10), the quiet re-strapping stretch on cargo runs. Until the
+	// passenger content exists every run type flies on the same auto-advances.
+	Result.Emplace(EMissionPhase::Cruise, 0.0f, 0, CruiseAutoAdvanceSeconds);
+	Result.Emplace(EMissionPhase::InFlightEvents, 0.0f, 0, InFlightEventsAutoAdvanceSeconds);
 
 	// Arrival: docking at Gibby's Orbital Depot for the first destination
 	Result.Emplace(EMissionPhase::Arrival, 0.0f, 0);
@@ -63,7 +68,7 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 
 	if (InRunType != EMissionRunType::Cargo)
 	{
-		Result.Emplace(EMissionPhase::ShoreLeave, ShoreLeaveSeconds, ShoreLeaveLateFee);
+		Result.Emplace(EMissionPhase::ShoreLeave, ShoreLeaveSeconds, ShoreLeaveLateFee, ShoreLeaveAutoAdvanceSeconds);
 	}
 
 	// No played return flight: refuel, then straight to payout

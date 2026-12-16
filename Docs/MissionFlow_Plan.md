@@ -775,9 +775,11 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
 **Milestone 4: passenger runs**
 7. **Passenger boarding.** Bags on the scale, seat assignment, belts, departure board. Test: board 4 passengers in
    2-player PIE; one left behind if the window closes. [gameplay-coder]
+   **Build spec: `Docs/PassengerRuns_Plan.md`** (milestone 4 is built in the order 7, 12, 13, 11 (with 10), 8, 9, one PR each; stage 7 in full: passengers as server-driven characters, lead by the hand and carry, crew-only belts, bags on the cargo manifest, departure board, left behind, the SEAT BELTS check, tumbles at launch and docking, fares at Payout, test level `Lvl_PassengerRun`).
 8. **Ticket check and one stowaway.** Boarding passes, manifest, punch, verified flag; a stowaway hides in a bin or
    the toilet and runs when found. Test: find and catch the stowaway with 2 players. [gameplay-coder; pipeline-artist
    for passes and punch]
+   **Build spec: `Docs/PassengerRuns_Plan.md`** (stage 8, fifth PR of milestone 4).
 9. **Ticket offer, airlock and Express Disembarkation.** Walk-up fare ticket book and the server-rolled buy chance
    (start about 80%); a buyer pays and is seated; a refuser goes to the airlock. Inner door wheel, guarded lever,
    ejection with bubble helmet and ring, tug pickup line and fee on results; refund and reputation if wrong. Test:
@@ -785,19 +787,24 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
    results. Also the no-farming rules: airlock recharge fee and refill gauge, one bounty per stowaway. Test: jettison
    and reel in the same stowaway three times; the results must show a net loss. [gameplay-coder for state; physics-netcode for the eject impulse; pipeline-artist for helmet, ring,
    airlock, ticket book; economy-designer for fare, bounty and buy chance; art-director tone review]
+   **Build spec: `Docs/PassengerRuns_Plan.md`** (stage 9, last PR of milestone 4, with the faulty interlock from stage 10).
 10. **Faulty interlock decompression.** Cabin-wide pull toward the airlock for a few seconds when the inner door is
     open; unbelted people and loose items go out. Test: one belted and one unbelted crew member, 2-player PIE.
     [physics-netcode]
+    **Build spec: `Docs/PassengerRuns_Plan.md`** (the cabin-wide pull is built in stage 11 for the door blowout; the airlock version comes with stage 9).
 11. **Recovery.** Life ring on a rope and anchor, reeling in, float-ring timer, rescue bonus, tug pickup and fee on
     timeout, crew respawn, and the server tag for what put each person outside (event or lever). Test: a crew member
     thrown out by an event and rescued (bonus on results); one thrown out with the lever and rescued (no bonus);
     another left to time out (fee, no bonus). [physics-netcode for rope; gameplay-coder for timer, bonus and respawn; economy-designer for bonus
     sizes]
+    **Build spec: `Docs/PassengerRuns_Plan.md`** (stage 11, fourth PR: the cabin door blowout event, outside state and cause tag, life ring on the hose tether, reel, tug, crew respawn).
 12. **In-flight services and moods.** Galley cart, coffee pour, trays, 2-3 wants, mood icon. Test: serve 4
     passengers, check mood changes on both clients. [gameplay-coder; physics-netcode for cart and liquid; economy-
     designer for mood-to-pay curve]
+    **Build spec: `Docs/PassengerRuns_Plan.md`** (stage 12, second PR: mood meter, Drink and Calm wants, one Furious behaviour, mood to pay; the galley cart and coffee slip to milestone 5).
 13. **Shore leave and round-up** (already Roadmap milestone 4): tour flag, recall horn, aboard counter, soft
     departure timer (fee per passenger not aboard), cut to payout once all are aboard and refuelled. [gameplay-coder]
+    **Build spec: `Docs/PassengerRuns_Plan.md`** (stage 13, third PR: Gibby's Starview Lounge at the depot, free time with the pump open, recall horn, round-up behaviours, aboard counter, depart with someone missing).
 
 **Milestone 5: mixed runs and the reward loop**
 14. **Mixed run template.** Mission director runs both 8a and 8b in parallel; boarding has both passengers and

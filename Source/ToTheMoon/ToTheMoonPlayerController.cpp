@@ -30,11 +30,48 @@
 #include "Refuel/RefuelComponent.h"
 #include "Payout/PayoutComponent.h"
 #include "Cargo/CargoItemComponent.h"
+#include "Passengers/PassengerCharacter.h"
+#include "Passengers/PassengerManifestComponent.h"
+#include "Passengers/PassengerSeat.h"
+#include "Physics/GrabberComponent.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "CollisionQueryParams.h"
 #include "GameFramework/Pawn.h"
 #include "TimerManager.h"
+#include "EngineUtils.h"
+
+namespace TTMPaxTraceHelpers
+{
+	/** A passenger over the player's shoulder (attached to the pawn) never blocks the player's own traces. */
+	void IgnoreAttachedActors(const AActor* PlayerPawn, FCollisionQueryParams& Params)
+	{
+		if (!PlayerPawn)
+		{
+			return;
+		}
+		TArray<AActor*> Attached;
+		PlayerPawn->GetAttachedActors(Attached, /*bResetArray*/ true, /*bRecursivelyIncludeAttachedActors*/ true);
+		Params.AddIgnoredActors(Attached);
+	}
+
+	/** Standing passengers are never in the way of Use (they are not usable; a seated one stands for its seat), so the
+	 *  check buttons, the launch key and the seats behind them still work with a passenger in the aisle. */
+	void IgnoreStandingPassengers(const UWorld* World, FCollisionQueryParams& Params, const AActor* Except)
+	{
+		if (!World)
+		{
+			return;
+		}
+		for (TActorIterator<APassengerCharacter> It(World); It; ++It)
+		{
+			if (*It != Except && !It->GetNetState().Seat)
+			{
+				Params.AddIgnoredActor(*It);
+			}
+		}
+	}
+}
 
 AToTheMoonPlayerController::AToTheMoonPlayerController()
 {
@@ -242,6 +279,8 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 	GetPlayerViewPoint(ViewLocation, ViewRotation);
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseTrace), false, GetPawn());
+	TTMPaxTraceHelpers::IgnoreAttachedActors(GetPawn(), Params);
+	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, nullptr);
 	FHitResult Hit;
 	if (World->LineTraceSingleByChannel(Hit, ViewLocation, ViewLocation + ViewRotation.Vector() * UseReach, ECC_Visibility, Params))
 	{
@@ -249,6 +288,13 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 		if (HitActor && HitActor->Implements<UUseInteractable>())
 		{
 			return HitActor;
+		}
+
+		// A seated passenger stands for their seat (Use buckles them)
+		const APassengerCharacter* HitPassenger = Cast<APassengerCharacter>(HitActor);
+		if (HitPassenger && HitPassenger->GetNetState().Seat)
+		{
+			return HitPassenger->GetNetState().Seat;
 		}
 
 		// A prop that stands for a usable actor (the seated depot nozzle stands for the fuel port: Use on it braces)
@@ -604,6 +650,8 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 
 	// Same channel as the client's focus trace. Crew standing in the way are not walls.
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseSightTrace), false, ControlledPawn);
+	TTMPaxTraceHelpers::IgnoreAttachedActors(ControlledPawn, Params);
+	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, Target);
 	if (const AGameStateBase* GameState = World->GetGameState())
 	{
 		for (const APlayerState* CrewState : GameState->PlayerArray)
@@ -625,8 +673,11 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 	for (const FVector& AimPoint : AimPoints)
 	{
 		FHitResult Hit;
-		if (!World->LineTraceSingleByChannel(Hit, EyeLocation, AimPoint, ECC_Visibility, Params) || Hit.GetActor() == Target
-			|| URefuelComponent::GetUseRedirect(Hit.GetActor()) == Target)
+		const bool bBlocked = World->LineTraceSingleByChannel(Hit, EyeLocation, AimPoint, ECC_Visibility, Params);
+		const APassengerCharacter* HitPassenger = bBlocked ? Cast<APassengerCharacter>(Hit.GetActor()) : nullptr;
+		if (!bBlocked || Hit.GetActor() == Target
+			|| URefuelComponent::GetUseRedirect(Hit.GetActor()) == Target
+			|| (HitPassenger && HitPassenger->GetNetState().Seat == Target))
 		{
 			return true;
 		}
@@ -1683,6 +1734,162 @@ void AToTheMoonPlayerController::ServerRequestNextRun_Implementation(bool bDebug
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Passengers (stage 7). Pax* commands run on the server; Grab / Throw on a passenger is decided here on the owning
+// client and validated by the passenger manifest on the server.
+
+void AToTheMoonPlayerController::PaxStatus()
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Status"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::PaxRelease(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Release"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxAboard(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Aboard"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxSeat(const FString& IdAndSeat)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Seat"), IdAndSeat.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxBelt(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Belt"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxUnbelt(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Unbelt"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxStand(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Stand"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxToGate(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("ToGate"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxTumble(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Tumble"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxDawdle(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Dawdle"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::ServerPaxCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	if (UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
+	{
+		Passengers->RunDebugCommand(Command.Left(16), Args.Left(64), Lines);
+	}
+	else
+	{
+		Lines.Add(TEXT("no passenger manifest (game state is not AToTheMoonGameState)."));
+	}
+
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("Pax%s: %s (requested by %s)"), *Command, *Lines[Index], *GetNameSafe(PlayerState));
+		// Only the first line goes on screen; the rest are console lines
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Cabin] Pax%s: %s"), *Command, *Lines[Index]) : Lines[Index]);
+	}
+#endif
+}
+
+bool AToTheMoonPlayerController::HandlePassengerGrabInput(bool bThrowButton)
+{
+	APawn* ControlledPawn = GetPawn();
+	const UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this);
+	if (!ControlledPawn || !Passengers || Passengers->GetManifest().Entries.Num() == 0)
+	{
+		return false;
+	}
+
+	// Already leading or carrying: this press is about that passenger
+	if (APassengerCharacter* Led = Passengers->FindLedBy(ControlledPawn))
+	{
+		ServerPassengerAction(Led, static_cast<uint8>(bThrowButton ? EPassengerHandAction::PickUp : EPassengerHandAction::LetGo));
+		return true;
+	}
+	if (APassengerCharacter* Carried = Passengers->FindCarriedBy(ControlledPawn))
+	{
+		ServerPassengerAction(Carried, static_cast<uint8>(EPassengerHandAction::PutDown));
+		return true;
+	}
+
+	// Holding a crate: the grabber's press
+	const UGrabberComponent* Grabber = ControlledPawn->FindComponentByClass<UGrabberComponent>();
+	if (Grabber && Grabber->IsHolding())
+	{
+		return false;
+	}
+
+	// Looking at a passenger within grab reach
+	UWorld* World = GetWorld();
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const float Reach = Grabber ? Grabber->ReachCm : 200.0f;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMPaxGrabTrace), false, ControlledPawn);
+	TTMPaxTraceHelpers::IgnoreAttachedActors(ControlledPawn, Params);
+	FHitResult Hit;
+	if (World && World->LineTraceSingleByChannel(Hit, ViewLocation, ViewLocation + ViewRotation.Vector() * Reach, ECC_Visibility, Params))
+	{
+		if (APassengerCharacter* Passenger = Cast<APassengerCharacter>(Hit.GetActor()))
+		{
+			ServerPassengerAction(Passenger, static_cast<uint8>(bThrowButton ? EPassengerHandAction::PickUp : EPassengerHandAction::TakeHand));
+			return true;
+		}
+	}
+	return false;
+}
+
+void AToTheMoonPlayerController::ServerPassengerAction_Implementation(APassengerCharacter* Passenger, uint8 Action)
+{
+	if (Action > static_cast<uint8>(EPassengerHandAction::PutDown))
+	{
+		return;
+	}
+	if (UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
+	{
+		Passengers->HandlePassengerAction(this, Passenger, static_cast<EPassengerHandAction>(Action));
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Run results screen hook (local). Stage 6b supplies the widget (UPayoutComponent::GetDefaultRunResultsWidgetClass).
 
 void AToTheMoonPlayerController::RefreshRunResultsVisibility()
@@ -1762,7 +1969,7 @@ void AToTheMoonPlayerController::ClientMessage_Implementation(const FString& S, 
 	Super::ClientMessage_Implementation(S, Type, MsgLifeTime);
 
 	// Player notices (refusals, "you were shuttled aboard", command replies) also show on screen for a few seconds
-	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]"), TEXT("[Depot]") };
+	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]"), TEXT("[Depot]"), TEXT("[Cabin]") };
 	for (const TCHAR* Prefix : NoticePrefixes)
 	{
 		if (S.StartsWith(Prefix))
