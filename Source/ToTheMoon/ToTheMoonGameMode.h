@@ -33,6 +33,10 @@ public:
 
 	UMissionDirectorComponent* GetMissionDirector() const;
 
+	/** While the ship is in flight (after lift-off), new and respawning players start at the CrewQuarters point, never on the hidden dock. */
+	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
+	virtual bool ShouldSpawnAtStartSpot(AController* Player) override;
+
 protected:
 
 	/** Designer phase lists, one per run type. Run types without one use the built-in fallback. */
@@ -46,4 +50,10 @@ protected:
 	/** Run type for the automatic start. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (EditCondition = "bAutoStartMission"))
 	EMissionRunType AutoStartRunType = EMissionRunType::Cargo;
+
+private:
+
+	/** ChoosePlayerStart runs twice per join in one frame: the in-flight spawn line is logged once. */
+	TWeakObjectPtr<AController> LastFlightSpawnLogController;
+	uint64 LastFlightSpawnLogFrame = 0;
 };

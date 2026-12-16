@@ -40,6 +40,10 @@ struct FCargoManifestEntry
 	/** Taken away by the ground crew at Launch (hidden until the next MissionStart). */
 	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
 	bool bRemoved = false;
+
+	/** Aboard when Boarding ended, but gone since: lost overboard in flight, or left on the dock at lift-off (hidden until the next MissionStart). */
+	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
+	bool bLost = false;
 };
 
 /** The whole manifest, replicated as one struct so clients get the count and the closed flag together. */
@@ -60,12 +64,23 @@ struct FCargoManifestState
 	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
 	bool bClosed = false;
 
+	/** Crates aboard now: in the hold (live during Boarding, frozen at its end) and not lost since. */
 	int32 CountAboard() const
 	{
 		int32 Count = 0;
 		for (const FCargoManifestEntry& Entry : Entries)
 		{
-			Count += Entry.bAboard ? 1 : 0;
+			Count += (Entry.bAboard && !Entry.bLost) ? 1 : 0;
+		}
+		return Count;
+	}
+
+	int32 CountLost() const
+	{
+		int32 Count = 0;
+		for (const FCargoManifestEntry& Entry : Entries)
+		{
+			Count += Entry.bLost ? 1 : 0;
 		}
 		return Count;
 	}

@@ -8,11 +8,15 @@
 
 class UMissionDirectorComponent;
 class UCargoManifestComponent;
+class UPreflightChecklistComponent;
+class ULaunchSequenceComponent;
 
 /**
  *  Replicated game state shared by the whole crew.
  *  Owns the mission director (server-owned phase state machine, replicated to every client)
- *  and the cargo manifest (server-owned crate count for the mission, replicated to every client).
+ *  the cargo manifest (server-owned crate count for the mission, replicated to every client)
+ *  the pre-flight checklist (server-owned signatures, snapshot and outcomes, replicated to every client)
+ *  and the launch sequence (server-run lift-off, consequences and exterior switch, replicated to every client).
  */
 UCLASS()
 class AToTheMoonGameState : public AGameStateBase
@@ -31,6 +35,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cargo")
 	UCargoManifestComponent* GetCargoManifest() const { return CargoManifest; }
 
+	/** The pre-flight checklist. Valid on server and clients. */
+	UFUNCTION(BlueprintPure, Category = "Preflight")
+	UPreflightChecklistComponent* GetPreflightChecklist() const { return PreflightChecklist; }
+
+	/** The launch sequence. Valid on server and clients. */
+	UFUNCTION(BlueprintPure, Category = "Preflight")
+	ULaunchSequenceComponent* GetLaunchSequence() const { return LaunchSequence; }
+
 private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission", meta = (AllowPrivateAccess = "true"))
@@ -38,4 +50,10 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cargo", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UCargoManifestComponent> CargoManifest;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Preflight", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPreflightChecklistComponent> PreflightChecklist;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Preflight", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<ULaunchSequenceComponent> LaunchSequence;
 };

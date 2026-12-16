@@ -1,0 +1,696 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Physics/ShipInteriorVolume.h"
+#include "Physics/CargoCrate.h"
+#include "Physics/GrabbableComponent.h"
+#include "Physics/CargoPhysicsLog.h"
+#include "Physics/ShipRumbleCameraShake.h"
+#include "Components/BoxComponent.h"
+#include "Components/ArrowComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Camera/CameraShakeBase.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/CollisionProfile.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "Engine/OverlapResult.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "Net/UnrealNetwork.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicsEngine/BodyInstance.h"
+#include "CollisionQueryParams.h"
+
+namespace ShipInteriorVolumeLocal
+{
+	/** Every placed volume (any world: PIE runs the server and clients side by side). */
+	TArray<TWeakObjectPtr<AShipInteriorVolume>> GShipInteriorVolumeRegistry;
+
+	/** Server: the body list is refreshed this often while shake or draft runs (s). */
+	constexpr double ShipVolumeBodyRefreshSeconds = 0.1;
+
+	/** Friction of a body's own physical material (0.7 if none), like the drag code. */
+	float ShipVolumeBodyFriction(const UPrimitiveComponent* Body)
+	{
+		const FBodyInstance* BodyInstance = Body ? Body->GetBodyInstance() : nullptr;
+		const UPhysicalMaterial* Material = BodyInstance ? BodyInstance->GetSimplePhysicalMaterial() : nullptr;
+		return Material ? FMath::Clamp(Material->Friction, 0.f, 2.f) : 0.7f;
+	}
+
+	/** Share of the top speed over which a push fades out (0.3 = full push up to 70 % of the cap, none at the cap). */
+	constexpr float ShipVolumeSpeedTaperBand = 0.3f;
+
+	/** 1 well below MaxSpeed, fading to 0 at MaxSpeed (speed along the push). MaxSpeed <= 0 = no limit. */
+	float ShipVolumeSpeedTaper(float SpeedAlong, float MaxSpeed)
+	{
+		if (MaxSpeed <= 0.f)
+		{
+			return 1.f;
+		}
+		return FMath::Clamp((MaxSpeed - SpeedAlong) / (ShipVolumeSpeedTaperBand * MaxSpeed), 0.f, 1.f);
+	}
+
+	/** True if Body's actor is a crate (or prop) that is secured: strapped, clamped, plugged in. */
+	bool ShipVolumeIsSecured(const UPrimitiveComponent* Body)
+	{
+		const ACargoCrate* Crate = Body ? Cast<ACargoCrate>(Body->GetOwner()) : nullptr;
+		return Crate && Crate->IsSecured();
+	}
+
+	bool ShipVolumeIsHeld(const UPrimitiveComponent* Body)
+	{
+		const AActor* Owner = Body ? Body->GetOwner() : nullptr;
+		const UGrabbableComponent* Grabbable = Owner ? Owner->FindComponentByClass<UGrabbableComponent>() : nullptr;
+		return Grabbable && Grabbable->IsHeld();
+	}
+
+	/** The simulating root body of Actor, or null (pawns never count: players are not pushed in this pass). */
+	UPrimitiveComponent* ShipVolumeLooseRoot(AActor* Actor)
+	{
+		if (!Actor || Actor->IsA<APawn>())
+		{
+			return nullptr;
+		}
+		UPrimitiveComponent* Root = Cast<UPrimitiveComponent>(Actor->GetRootComponent());
+		return (Root && Root->IsSimulatingPhysics()) ? Root : nullptr;
+	}
+}
+
+AShipInteriorVolume::AShipInteriorVolume()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickGroup = TG_PrePhysics;	// forces land in this frame's physics step
+
+	Box = CreateDefaultSubobject<UBoxComponent>(TEXT("Box"));
+	RootComponent = Box;
+	Box->SetBoxExtent(FVector(600.f, 300.f, 200.f));
+	Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Box->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+	Box->SetGenerateOverlapEvents(false);
+	Box->SetCanEverAffectNavigation(false);
+	Box->SetHiddenInGame(true);
+	Box->ShapeColor = FColor(80, 200, 255);
+
+#if WITH_EDITORONLY_DATA
+	AftArrow = CreateEditorOnlyDefaultSubobject<UArrowComponent>(TEXT("AftArrow"));
+	if (AftArrow)
+	{
+		AftArrow->SetupAttachment(Box);
+		AftArrow->ArrowColor = FColor(255, 120, 40);
+		AftArrow->ArrowSize = 4.f;
+		AftArrow->bIsScreenSizeScaled = false;
+	}
+#endif
+
+	CameraShakeClass = UShipRumbleCameraShake::StaticClass();
+
+	bReplicates = true;
+	bAlwaysRelevant = true;	// every player needs the shake state, wherever they stand
+	SetReplicatingMovement(false);
+	SetNetUpdateFrequency(10.f);	// state changes call ForceNetUpdate
+}
+
+void AShipInteriorVolume::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AShipInteriorVolume, NetState);
+}
+
+void AShipInteriorVolume::BeginPlay()
+{
+	Super::BeginPlay();
+	ShipInteriorVolumeLocal::GShipInteriorVolumeRegistry.AddUnique(this);
+}
+
+void AShipInteriorVolume::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ShipInteriorVolumeLocal::GShipInteriorVolumeRegistry.RemoveAll([this](const TWeakObjectPtr<AShipInteriorVolume>& Entry)
+	{
+		return !Entry.IsValid() || Entry.Get() == this;
+	});
+	for (FLocalShake& Shake : LocalShakes)
+	{
+		APlayerController* PC = Shake.Controller.Get();
+		if (PC && PC->PlayerCameraManager && Shake.Instance.IsValid())
+		{
+			PC->PlayerCameraManager->StopCameraShake(Shake.Instance.Get(), true);
+		}
+	}
+	LocalShakes.Reset();
+	Super::EndPlay(EndPlayReason);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Queries (any side)
+
+AShipInteriorVolume* AShipInteriorVolume::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	if (!World)
+	{
+		return nullptr;
+	}
+	for (const TWeakObjectPtr<AShipInteriorVolume>& Entry : ShipInteriorVolumeLocal::GShipInteriorVolumeRegistry)
+	{
+		if (Entry.IsValid() && Entry->GetWorld() == World)
+		{
+			return Entry.Get();
+		}
+	}
+	return nullptr;
+}
+
+bool AShipInteriorVolume::ContainsPoint(const FVector& WorldPoint) const
+{
+	if (!Box)
+	{
+		return false;
+	}
+	const FVector Local = Box->GetComponentTransform().InverseTransformPosition(WorldPoint);
+	const FVector Extent = Box->GetUnscaledBoxExtent();
+	return FMath::Abs(Local.X) <= Extent.X && FMath::Abs(Local.Y) <= Extent.Y && FMath::Abs(Local.Z) <= Extent.Z;
+}
+
+FVector AShipInteriorVolume::GetAftDirection() const
+{
+	// Horizontal: gravity stays world -Z in the hold; the "climb" is the aft push
+	const FVector Aft = GetActorForwardVector().GetSafeNormal2D();
+	return Aft.IsNearlyZero() ? FVector::ForwardVector : Aft;
+}
+
+FVector AShipInteriorVolume::GetAftFaceCentre() const
+{
+	if (!Box)
+	{
+		return GetActorLocation();
+	}
+	return Box->GetComponentTransform().TransformPosition(FVector(Box->GetUnscaledBoxExtent().X, 0.f, 0.f));
+}
+
+double AShipInteriorVolume::GetMotionTime() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0.0;
+	}
+	const AGameStateBase* GameState = World->GetGameState();
+	return GameState ? GameState->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+}
+
+float AShipInteriorVolume::ComputeShakeEnvelope(const FShipShakeParams& Params, double Elapsed)
+{
+	const float Duration = FMath::Max(Params.DurationSeconds, 0.f);
+	if (Elapsed < 0.0 || Elapsed >= Duration)
+	{
+		return 0.f;
+	}
+	// Ramps never overlap: if they add up to more than the shake, they share it
+	float RampUp = FMath::Max(Params.RampUpSeconds, 0.f);
+	float RampDown = FMath::Max(Params.RampDownSeconds, 0.f);
+	if (RampUp + RampDown > Duration && RampUp + RampDown > 0.f)
+	{
+		const float Squeeze = Duration / (RampUp + RampDown);
+		RampUp *= Squeeze;
+		RampDown *= Squeeze;
+	}
+	const float T = static_cast<float>(Elapsed);
+	float Envelope = 1.f;
+	if (RampUp > 0.f && T < RampUp)
+	{
+		Envelope = T / RampUp;
+	}
+	if (RampDown > 0.f && T > Duration - RampDown)
+	{
+		Envelope = FMath::Min(Envelope, (Duration - T) / RampDown);
+	}
+	return FMath::Clamp(Envelope, 0.f, 1.f);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Server API
+
+void AShipInteriorVolume::StartLaunchShake(const FShipShakeParams& Params)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	NetState.bShaking = Params.DurationSeconds > 0.f;
+	NetState.ShakeStartServerTime = GetMotionTime();
+	NetState.Shake = Params;
+	NextJoltTime = NetState.ShakeStartServerTime + FMath::FRandRange(Params.JoltIntervalMinSeconds, FMath::Max(Params.JoltIntervalMinSeconds, Params.JoltIntervalMaxSeconds));
+	NextBodyRefreshTime = 0.0;
+	PeakPushedBodies = 0;
+	SpinClampCount = 0;
+	RefreshBodies();
+	ForceNetUpdate();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Launch shake started: %.1f s, aft %.2f g (+%.2f friction relief at the floor) up to %.0f cm/s, jolts %.0f cm/s (hop %.2f) every %.1f-%.1f s, intensity %.1f, spin damping %.1f / cap %.0f deg/s, %d body candidate(s) in the volume"),
+		Params.DurationSeconds, Params.AftAccelG, Params.FloorGripRelief, Params.AftMaxSpeedCmS, Params.JoltSpeedCmS, Params.JoltHopRatio,
+		Params.JoltIntervalMinSeconds, Params.JoltIntervalMaxSeconds, Params.Intensity, Params.AngularDamping, Params.MaxAngularSpeedDegS,
+		CachedBodies.Num());
+}
+
+void AShipInteriorVolume::StopShake()
+{
+	if (!HasAuthority() || !NetState.bShaking)
+	{
+		return;
+	}
+	NetState.bShaking = false;
+	ForceNetUpdate();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Launch shake stopped (peak %d bodies pushed in one frame, %d spin clamps)"), PeakPushedBodies, SpinClampCount);
+}
+
+void AShipInteriorVolume::StartDraft(const FVector& DoorwayCentre, const FVector& OutwardDir, bool bBurst)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	FVector Outward = OutwardDir.GetSafeNormal();
+	if (Outward.IsNearlyZero())
+	{
+		Outward = GetAftDirection();
+	}
+	NetState.bDrafting = true;
+	NetState.bDraftBurst = bBurst;
+	NetState.DraftStartServerTime = GetMotionTime();
+	NetState.DraftDoorwayCentre = DoorwayCentre;
+	NetState.DraftOutwardDir = Outward;
+	NextBodyRefreshTime = 0.0;
+	RefreshBodies();
+	ForceNetUpdate();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft started (%s) at %s, outward %s, %d body candidate(s)"),
+		bBurst ? TEXT("burst, then steady") : TEXT("steady"), *DoorwayCentre.ToCompactString(), *Outward.ToCompactString(), CachedBodies.Num());
+}
+
+void AShipInteriorVolume::StopDraft()
+{
+	if (!HasAuthority() || !NetState.bDrafting)
+	{
+		return;
+	}
+	NetState.bDrafting = false;
+	ForceNetUpdate();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft stopped"));
+}
+
+void AShipInteriorVolume::KickActor(AActor* Prop, const FVector& DeltaVelocityCmS)
+{
+	if (!HasAuthority() || !Prop)
+	{
+		return;
+	}
+	FVector DeltaV = DeltaVelocityCmS;
+	if (MaxKickSpeedCmS > 0.f && DeltaV.SizeSquared() > FMath::Square(MaxKickSpeedCmS))
+	{
+		UE_LOG(LogCargoPhysics, Warning, TEXT("[Ship] Kick on %s clamped from %.0f to %.0f cm/s"), *GetNameSafe(Prop), DeltaV.Size(), MaxKickSpeedCmS);
+		DeltaV = DeltaV.GetClampedToMaxSize(MaxKickSpeedCmS);
+	}
+
+	// Crates and props: their own kick (ignores secured, applies their own clamp)
+	if (ACargoCrate* Crate = Cast<ACargoCrate>(Prop))
+	{
+		if (Crate->IsSecured())
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Kick on %s ignored (secured)"), *GetNameSafe(Prop));
+			return;
+		}
+		Crate->Kick(DeltaV);
+		return;
+	}
+
+	UPrimitiveComponent* Body = ShipInteriorVolumeLocal::ShipVolumeLooseRoot(Prop);
+	if (!Body)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Kick on %s ignored (no simulating root body)"), *GetNameSafe(Prop));
+		return;
+	}
+	Body->WakeAllRigidBodies();
+	Body->AddImpulse(DeltaV, NAME_None, true);
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Kicked %s by %s cm/s"), *GetNameSafe(Prop), *DeltaV.ToCompactString());
+}
+
+void AShipInteriorVolume::ResetMotion()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	const bool bWasActive = NetState.bShaking || NetState.bDrafting;
+	NetState.bShaking = false;
+	NetState.bDrafting = false;
+	NetState.bDraftBurst = false;
+	CachedBodies.Reset();
+	ForceNetUpdate();
+	if (bWasActive)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Motion reset (shake and draft stopped)"));
+	}
+}
+
+void AShipInteriorVolume::PlayCameraJolt(float Strength)
+{
+	if (!HasAuthority() || Strength <= 0.f)
+	{
+		return;
+	}
+	++NetState.JoltCount;
+	NetState.LastJoltCameraScale = Strength;
+	ForceNetUpdate();
+}
+
+void AShipInteriorVolume::GatherLooseBodies(TArray<UPrimitiveComponent*>& OutBodies) const
+{
+	using namespace ShipInteriorVolumeLocal;
+
+	OutBodies.Reset();
+	const UWorld* World = GetWorld();
+	if (!World || !Box)
+	{
+		return;
+	}
+	FCollisionObjectQueryParams ObjectParams;
+	ObjectParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipInteriorVolumeBodies), false, this);
+
+	TArray<FOverlapResult> Overlaps;
+	World->OverlapMultiByObjectType(Overlaps, Box->GetComponentLocation(), Box->GetComponentQuat(), ObjectParams,
+		FCollisionShape::MakeBox(Box->GetScaledBoxExtent()), Params);
+
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		UPrimitiveComponent* Body = ShipVolumeLooseRoot(Overlap.GetActor());
+		if (Body && !OutBodies.Contains(Body) && !ShipVolumeIsSecured(Body) && ContainsPoint(Body->GetCenterOfMass()))
+		{
+			OutBodies.Add(Body);
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Tick
+
+void AShipInteriorVolume::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (HasAuthority())
+	{
+		ServerTickMotion(DeltaSeconds);
+	}
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		UpdateLocalCameraShakes(DeltaSeconds);
+	}
+}
+
+void AShipInteriorVolume::RefreshBodies()
+{
+	TArray<UPrimitiveComponent*> Bodies;
+	GatherLooseBodies(Bodies);
+
+	// Stability / perf cap: nearest to the centre first
+	if (Bodies.Num() > MaxPushedBodies)
+	{
+		const FVector Centre = GetActorLocation();
+		Bodies.Sort([&Centre](const UPrimitiveComponent& A, const UPrimitiveComponent& B)
+		{
+			return FVector::DistSquared(A.GetComponentLocation(), Centre) < FVector::DistSquared(B.GetComponentLocation(), Centre);
+		});
+		if (!bLoggedBodyCap)
+		{
+			bLoggedBodyCap = true;
+			UE_LOG(LogCargoPhysics, Warning, TEXT("[Ship] %d loose bodies in the ship; only the nearest %d are pushed (MaxPushedBodies)"),
+				Bodies.Num(), MaxPushedBodies);
+		}
+		Bodies.SetNum(MaxPushedBodies);
+	}
+
+	CachedBodies.Reset(Bodies.Num());
+	for (UPrimitiveComponent* Body : Bodies)
+	{
+		CachedBodies.Add(Body);
+	}
+}
+
+void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
+{
+	using namespace ShipInteriorVolumeLocal;
+
+	const double Now = GetMotionTime();
+
+	// The shake ends by itself
+	if (NetState.bShaking && Now - NetState.ShakeStartServerTime >= NetState.Shake.DurationSeconds)
+	{
+		NetState.bShaking = false;
+		ForceNetUpdate();
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Launch shake finished (peak %d bodies pushed in one frame, %d spin clamps)"), PeakPushedBodies, SpinClampCount);
+	}
+
+	if (!NetState.bShaking && !NetState.bDrafting)
+	{
+		CachedBodies.Reset();
+		return;
+	}
+
+	if (Now >= NextBodyRefreshTime)
+	{
+		NextBodyRefreshTime = Now + ShipVolumeBodyRefreshSeconds;
+		RefreshBodies();
+	}
+
+	const UWorld* World = GetWorld();
+	const float Gravity = World ? FMath::Abs(World->GetGravityZ()) : 980.f;
+	const FVector Aft = GetAftDirection();
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, Aft).GetSafeNormal();
+
+	// ---- Shake: envelope and this frame's jolt ----
+	const FShipShakeParams& Shake = NetState.Shake;
+	const float ShakeEnvelope = NetState.bShaking ? ComputeShakeEnvelope(Shake, Now - NetState.ShakeStartServerTime) : 0.f;
+
+	bool bJolt = false;
+	FVector JoltDeltaV = FVector::ZeroVector;
+	if (NetState.bShaking && Now >= NextJoltTime)
+	{
+		const float MinInterval = FMath::Max(Shake.JoltIntervalMinSeconds, 0.05f);
+		NextJoltTime = Now + FMath::FRandRange(MinInterval, FMath::Max(MinInterval, Shake.JoltIntervalMaxSeconds));
+
+		const float Speed = Shake.JoltSpeedCmS * Shake.Intensity * ShakeEnvelope * FMath::FRandRange(0.5f, 1.5f);
+		if (Speed > 1.f)
+		{
+			// Mostly sideways (random side), a little fore/aft, a little hop
+			const float SideSign = FMath::RandBool() ? 1.f : -1.f;
+			const FVector Horizontal = (Side * SideSign + Aft * FMath::FRandRange(-Shake.JoltAftRatio, Shake.JoltAftRatio)).GetSafeNormal();
+			JoltDeltaV = Horizontal * Speed + FVector::UpVector * (Speed * Shake.JoltHopRatio);
+			if (MaxJoltSpeedCmS > 0.f && JoltDeltaV.SizeSquared() > FMath::Square(MaxJoltSpeedCmS))
+			{
+				UE_LOG(LogCargoPhysics, Warning, TEXT("[Ship] Jolt clamped from %.0f to %.0f cm/s (intensity %.1f)"),
+					JoltDeltaV.Size(), MaxJoltSpeedCmS, Shake.Intensity);
+				JoltDeltaV = JoltDeltaV.GetClampedToMaxSize(MaxJoltSpeedCmS);
+			}
+			bJolt = true;
+
+			// Every screen kicks with it (cosmetic)
+			++NetState.JoltCount;
+			NetState.LastJoltCameraScale = Shake.JoltSpeedCmS > KINDA_SMALL_NUMBER ? Speed / Shake.JoltSpeedCmS : 1.f;
+			ForceNetUpdate();
+		}
+	}
+
+	// ---- Draft: strength this frame ----
+	float DraftAccelG = 0.f;
+	if (NetState.bDrafting)
+	{
+		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
+		DraftAccelG = bInBurst ? DraftTuning.BurstAccelG : DraftTuning.SteadyAccelG;
+	}
+	const FVector Doorway = NetState.DraftDoorwayCentre;
+	const FVector Outward = FVector(NetState.DraftOutwardDir).GetSafeNormal();
+
+	// ---- Apply to every loose body inside ----
+	int32 Pushed = 0;
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Entry : CachedBodies)
+	{
+		UPrimitiveComponent* Body = Entry.Get();
+		if (!Body || !Body->IsSimulatingPhysics() || ShipVolumeIsSecured(Body))
+		{
+			continue;
+		}
+		const FVector Centre = Body->GetCenterOfMass();
+		if (!ContainsPoint(Centre))
+		{
+			continue;
+		}
+		const float Scale = ShipVolumeIsHeld(Body) ? HeldBodyScale : 1.f;
+		if (Scale <= 0.f)
+		{
+			continue;
+		}
+		const FVector Velocity = Body->GetPhysicsLinearVelocity();
+		FVector Accel = FVector::ZeroVector;		// at the centre of mass (no torque)
+		FVector BaseAccel = FVector::ZeroVector;	// at the contact level, under the centre of mass
+
+		// Launch: aft push plus friction relief (the rumble lets things walk). The relief goes in at the floor, where the
+		// friction it cancels acts: applied at the centre of mass, friction at the base and the push at the centre made a
+		// tipping couple of about mu x g x COM height, and tall crates cartwheeled down the hold (3c test, 0 ms).
+		// Both fade out smoothly over the top of the speed band instead of switching off at the cap (on/off pulses).
+		if (ShakeEnvelope > 0.f)
+		{
+			const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, Aft), Shake.AftMaxSpeedCmS);
+			const float Strength = Gravity * ShakeEnvelope * SpeedScale;
+			Accel += Aft * (Shake.AftAccelG * Strength);
+			BaseAccel += Aft * (Shake.FloorGripRelief * ShipVolumeBodyFriction(Body) * Strength);
+		}
+
+		// Draft: toward the doorway, leaning out through it, fading with distance
+		if (DraftAccelG > 0.f)
+		{
+			const FVector ToDoor = Doorway - Centre;
+			const float Distance = ToDoor.Size();
+			const FVector Direction = (ToDoor.GetSafeNormal() + Outward * DraftTuning.OutwardBias).GetSafeNormal();
+			if (!Direction.IsNearlyZero())
+			{
+				const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, Direction), DraftTuning.MaxSpeedCmS);
+				const float Falloff = FMath::Lerp(1.f, DraftTuning.FarScale, FMath::Clamp(Distance / DraftTuning.RangeCm, 0.f, 1.f));
+				Accel += Direction * (DraftAccelG * Gravity * Falloff * SpeedScale);
+			}
+		}
+
+		const bool bPush = !Accel.IsNearlyZero() || !BaseAccel.IsNearlyZero();
+		if (!Body->IsAnyRigidBodyAwake())
+		{
+			if (!bPush && !bJolt)
+			{
+				continue;	// asleep and nothing to do: let it sleep
+			}
+			Body->WakeAllRigidBodies();
+		}
+		if (!Accel.IsNearlyZero())
+		{
+			// Acceleration change: mass independent (a 120 kg crate slides like a 10 kg one)
+			Body->AddForce(Accel * Scale, NAME_None, true);
+		}
+		if (!BaseAccel.IsNearlyZero())
+		{
+			// No acceleration-change variant at a location: scale by mass. Lowest point of the body, under its centre.
+			const FVector BasePoint(Centre.X, Centre.Y, Body->Bounds.Origin.Z - Body->Bounds.BoxExtent.Z);
+			Body->AddForceAtLocation(BaseAccel * (Scale * Body->GetMass()), BasePoint);
+		}
+		if (bJolt)
+		{
+			Body->AddImpulse(JoltDeltaV * Scale, NAME_None, true);
+		}
+
+		// Tumble guard while the ship moves: extra angular damping and a spin cap. Crates still slide, hop and can tip
+		// onto a side; they don't cartwheel. (The cart's own upright drive keeps it flat as before.)
+		const FShipShakeParams& Spin = NetState.bShaking ? Shake : LaunchShakeTuning;
+		FVector AngularVelocity = Body->GetPhysicsAngularVelocityInRadians();
+		const float MaxSpin = FMath::DegreesToRadians(Spin.MaxAngularSpeedDegS);
+		if (MaxSpin > 0.f && AngularVelocity.SizeSquared() > FMath::Square(MaxSpin))
+		{
+			AngularVelocity = AngularVelocity.GetClampedToMaxSize(MaxSpin);
+			Body->SetPhysicsAngularVelocityInRadians(AngularVelocity);
+			++SpinClampCount;
+		}
+		if (Spin.AngularDamping > 0.f && !AngularVelocity.IsNearlyZero(1.e-3f))
+		{
+			Body->AddTorqueInRadians(-AngularVelocity * (Spin.AngularDamping * Scale), NAME_None, true);
+		}
+		++Pushed;
+	}
+	PeakPushedBodies = FMath::Max(PeakPushedBodies, Pushed);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Camera (every machine with local players; cosmetic)
+
+float AShipInteriorVolume::ComputeCameraScale(double Now) const
+{
+	float Scale = 0.f;
+	if (NetState.bShaking)
+	{
+		const FShipShakeParams& Shake = NetState.Shake;
+		Scale += ComputeShakeEnvelope(Shake, Now - NetState.ShakeStartServerTime) * Shake.Intensity * Shake.CameraShakeScale;
+	}
+	if (NetState.bDrafting)
+	{
+		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
+		Scale += bInBurst ? DraftTuning.CameraBurstScale : DraftTuning.CameraSteadyScale;
+	}
+	return Scale;
+}
+
+void AShipInteriorVolume::UpdateLocalCameraShakes(float DeltaSeconds)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// Jolt kicks: react to a changed count, but not to the count a late joiner first receives
+	const int32 JoltCount = NetState.JoltCount;
+	if (LastSeenJoltCount >= 0 && JoltCount != LastSeenJoltCount)
+	{
+		CameraKick = FMath::Max(CameraKick, NetState.LastJoltCameraScale * CameraJoltKickScale);
+	}
+	LastSeenJoltCount = JoltCount;
+	CameraKick = FMath::Max(0.f, CameraKick - DeltaSeconds * (CameraJoltKickScale / CameraJoltDecaySeconds));
+
+	const float Scale = ComputeCameraScale(GetMotionTime()) + CameraKick;
+	const bool bWantShake = Scale > 0.001f && CameraShakeClass;
+
+	// Nothing running and nothing wanted: done
+	if (!bWantShake && LocalShakes.Num() == 0)
+	{
+		return;
+	}
+
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* PC = It->Get();
+		if (!PC || !PC->IsLocalController() || !PC->PlayerCameraManager)
+		{
+			continue;
+		}
+		FLocalShake* Entry = LocalShakes.FindByPredicate([PC](const FLocalShake& Item) { return Item.Controller.Get() == PC; });
+		if (!Entry)
+		{
+			if (!bWantShake)
+			{
+				continue;
+			}
+			Entry = &LocalShakes.AddDefaulted_GetRef();
+			Entry->Controller = PC;
+		}
+
+		UCameraShakeBase* Instance = Entry->Instance.Get();
+		const bool bInstanceLive = Instance && Instance->IsActive() && Instance->GetCameraManager() == PC->PlayerCameraManager;
+		if (bWantShake)
+		{
+			if (!bInstanceLive)
+			{
+				Entry->Instance = PC->PlayerCameraManager->StartCameraShake(CameraShakeClass, Scale);
+			}
+			else
+			{
+				Instance->ShakeScale = Scale;
+			}
+		}
+		else if (bInstanceLive)
+		{
+			PC->PlayerCameraManager->StopCameraShake(Instance, true);
+			Entry->Instance = nullptr;
+		}
+	}
+
+	// Forget controllers that left, and entries with no shake once nothing is wanted
+	LocalShakes.RemoveAll([bWantShake](const FLocalShake& Item)
+	{
+		return !Item.Controller.IsValid() || (!bWantShake && !Item.Instance.IsValid());
+	});
+}

@@ -5,6 +5,8 @@
 #include "ToTheMoonHUD.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
+#include "Preflight/LaunchSequenceComponent.h"
+#include "Preflight/PreflightTypes.h"
 
 AToTheMoonGameMode::AToTheMoonGameMode()
 {
@@ -49,4 +51,41 @@ const UMissionTemplate* AToTheMoonGameMode::FindMissionTemplate(EMissionRunType 
 UMissionDirectorComponent* AToTheMoonGameMode::GetMissionDirector() const
 {
 	return UMissionDirectorComponent::Get(this);
+}
+
+AActor* AToTheMoonGameMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+	if (ULaunchSequenceComponent::IsShipInFlight(this))
+	{
+		// The engine asks twice per join (login, then the first spawn) in the same frame: log once
+		const bool bAlreadyLogged = LastFlightSpawnLogController.Get() == Player && LastFlightSpawnLogFrame == GFrameCounter;
+		LastFlightSpawnLogController = Player;
+		LastFlightSpawnLogFrame = GFrameCounter;
+
+		if (AActor* CrewQuarters = ULaunchSequenceComponent::FindCrewQuarters(this))
+		{
+			if (!bAlreadyLogged)
+			{
+				UE_LOG(LogPreflight, Log, TEXT("%s joins in flight: starting at crew quarters (%s)."), *GetNameSafe(Player), *CrewQuarters->GetName());
+			}
+			return CrewQuarters;
+		}
+		if (!bAlreadyLogged)
+		{
+			UE_LOG(LogPreflight, Warning, TEXT("%s joins in flight but no actor is tagged %s: using a normal player start (on the hidden dock)."),
+				*GetNameSafe(Player), *ULaunchSequenceComponent::CrewQuartersTag.ToString());
+		}
+	}
+
+	return Super::ChoosePlayerStart_Implementation(Player);
+}
+
+bool AToTheMoonGameMode::ShouldSpawnAtStartSpot(AController* Player)
+{
+	// The remembered start spot is on the dock; in flight, pick again (crew quarters)
+	if (ULaunchSequenceComponent::IsShipInFlight(this))
+	{
+		return false;
+	}
+	return Super::ShouldSpawnAtStartSpot(Player);
 }

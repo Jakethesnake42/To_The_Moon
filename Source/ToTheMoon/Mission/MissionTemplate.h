@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Mission/MissionTypes.h"
+#include "Preflight/LaunchSequenceTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -29,6 +30,11 @@ public:
 	/** Phases in order. Leave out the phases this run type skips. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (TitleProperty = "Phase"))
 	TArray<FMissionPhaseEntry> Phases;
+
+	/** What skipped pre-flight checks cost in flight (Docs/PreflightChecks_Plan.md, Decision 6). PLACEHOLDER numbers.
+	 *  Without a template asset the launch sequence uses these defaults. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Pre-flight")
+	FPreflightConsequenceFees ConsequenceFees;
 
 	/** Built-in fallback phase list for a run type, used when no template asset is assigned. PLACEHOLDER numbers. */
 	static TArray<FMissionPhaseEntry> MakeDefaultPhases(EMissionRunType InRunType);

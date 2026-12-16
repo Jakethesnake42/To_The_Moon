@@ -101,3 +101,38 @@ Rules and co-op: the client traces and sends `ServerBeginUse`. The server checks
 Code: `ToTheMoonPlayerController.h/.cpp` (Use input and RPCs), `Cargo/LaunchReadyButton`, `Cargo/UseInteractable`, `ToTheMoonHUD`. Input `IA_Use`; `BP_LaunchReadyButton` (scaled 2.5x).
 
 Fixed in the lag pass: D (Ready under loss: 30/30 completed) and H (prompt after Boarding). Open: the button cap blooms near-white.
+
+## Pre-flight checklist, ship motion and launch
+
+Status: **Built, needs playtest** (stage 3a-3d, 16 Dec 2026; code reviewed, editor-operator test pending). All numbers are PLACEHOLDERS (fees for economy-designer, forces for physics-netcode). Spec: `Docs/PreflightChecks_Plan.md`.
+
+What the player does: after Ready to Launch the phase is Pre-flight Checks with a 90 s soft "launch slot" (late fee 300, once). The HUD shows `Checklist 2/5 signed | DOOR ok | STRAPS - ...`. Five jobs, each with a check button (Hi-Vis cap, hold Use to sign; turns green for everyone):
+- CARGO DOOR: door button (instant, the leaf slides shut in 1.5 s) and a latch lever (hold 1.5 s; only on a shut door; the door button is refused while latched).
+- CARGO STRAPS: push a crate next to a tie-down point (within 160 cm, moving under 20 cm/s, not held) and hold Use 1.5 s to strap it; hold 1 s to unstrap. A strapped crate is locked in place and cannot be grabbed.
+- CART CLAMP: push the hold cart into its bay and hold Use on the lever for 1 s. Clamped with the cart in the bay locks it; clamped on nothing locks nothing.
+- GYRO: toggle in the cockpit (instant).
+- FUEL HOSE: hold Use 1 s on the port; the nozzle pops out and drops.
+The pilot holds Use on the launch key: 1 s with every button green, 3 s with a buzzer otherwise (never blocked). An item is only on the list if its ship part is in the level.
+
+Rules (the button records a signature, not the truth):
+- Truth is read once, when Pre-flight Checks ends by any route (launch key, `MissionNext`, `MissionJump`, `LaunchNow`), or on entering a later phase without going through it. Outcome per item: done, done but not signed, faked (signed while false), came undone, skipped. Every item false at that moment is armed; fixing it before it fires lets it fizzle ("fixed in flight"). Backing out to Boarding with a jump also takes the snapshot, and the checklist stays closed until the next `MissionStart`.
+- Lift-off (the snapshot moment): the ground crew take loose cargo that is outside the ship off the dock (fee: forfeit fee for a manifest crate, a per-prop fee for the cart, none for the nozzle) and shuttle players left outside to the `CrewQuarters` point (fee 100 each). Then the dock and its collision vanish, stars appear, and a pawn wall closes the doorway (crates and thrown things can still leave).
+- Launch (12 s, from the ship volume's tuned shake; 16 s at double intensity with the gyro off, fee 250): loose crates and the cart get an aft push, random sideways jolts, and every screen shakes. Held crates get 30% of the push. Secured crates and players are never pushed. Then the director moves to Cruise by itself.
+- Consequences, each once: hose still plugged = ripped off at lift-off (fee 400); door open at lift-off = open to space (fee 150); door shut but unlatched = pops open 8 s into Cruise with a burst draft (fee 150) unless someone latches it first; cart not clamped = kicked aft at T+2 s (fee 200) and nudged every 10 s in Cruise until clamped; each unstrapped crate that ends the Launch more than 100 cm from where it started = "Load shifted" fee 100.
+- Lost overboard (every 0.25 s in flight): a crate or prop whose centre crosses the exterior volume beyond the open door is removed, flagged Lost on the manifest, and charged its declared value (cart 500). An open door starts a steady draft toward the doorway (a burst when it pops); shutting the door against it takes 2 s.
+- The results line after Launch reads `Checks skipped: N (N faked) | consequences: N | fixed in flight: N`. Fees are in the `MissionStatus` ledger.
+- Joining in flight: new and respawning players start at the `CrewQuarters` point. `MissionStart` puts everything back (door open, straps off, clamp off, nozzle plugged, gyro off, dock visible, shake and draft stopped).
+
+Co-op: all of this runs on the server (fees, truth, shake, draft, overboard). Replicated: the checklist (on the game state), the launch state (exterior switch, lift-off, launch timer), the door state (server clock), strapped crate, clamp, plug, gyro and key; each crate's secured lock (kinematic on every machine, snapped to its exact spot); the ship volume's shake and draft state, so every screen shakes together within a ping. Late joiners get the checklist, the door and the dock/space state.
+
+Debug (not in Shipping): `ChecklistStatus`, `CheckSign <Item|All>`, `PreflightAllDone`, `LaunchNow`, `DoorPop`, `LaunchStatus`, `ShipShake`, `ShipDraft`, `ShipStop`, `ShipKick`, `PropSecure`. They are no-ops in Shipping, but the Server RPCs still exist.
+
+Code: `Source/ToTheMoon/Preflight/` (`PreflightChecklistComponent`, `LaunchSequenceComponent`, `HoldDoor`, `HoldDoorControl`, `TieDownPoint`, `CartBay`, `FuelPortSocket`, `GyroToggle`, `LaunchKey`, `PreflightCheckButton`, `ShipExteriorVolume`, `ShipMotionBridge`), `Physics/ShipInteriorVolume`, `Physics/HoldCart`, `Physics/ShipRumbleCameraShake`, `ACargoCrate::SetSecured/Kick`, `ToTheMoonGameMode` (crew quarters spawn), `UMissionTemplate::ConsequenceFees`. Content in `/Game/Preflight/`; test level `Lvl_CargoRun`.
+
+Known issues (from code review, not yet tested):
+- The server's trusted-position rule near crates could let a client be adopted into the pawn wall or a wall; confirm the wall sweep covers the pawn wall.
+- Lost-overboard uses a segment test between 4 Hz samples: a crate teleported by the server (a reset, `CargoToHold`) can cross the exterior volume and count as lost.
+- A crate swept off the dock while unstrapped may show as "fixed in flight" in the results line.
+- Pre-snapshot truth (`true when signed`) replicates to clients inside the checklist struct; nothing player-facing shows it.
+- Fee numbers are placeholders in code defaults (`FPreflightConsequenceFees`), not in `Data/`.
+- Players standing on the doorway plane when the pawn wall appears may be pushed outside and fall out of the world (they respawn at the crew quarters).

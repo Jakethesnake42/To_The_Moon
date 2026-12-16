@@ -10,7 +10,32 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "ToTheMoon.h"
 #include "Physics/GrabberComponent.h"
+#include "Physics/CargoCrate.h"
+#include "Physics/CargoPhysicsLog.h"
+#include "Physics/ShipInteriorVolume.h"
 #include "ToTheMoonCharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/World.h"
+#include "CollisionQueryParams.h"
+
+namespace ToTheMoonCharacterLocal
+{
+	/** ServerShipMotionDebug commands. */
+	enum class EShipDebugCmd : uint8
+	{
+		Shake,
+		DraftBurst,
+		DraftSteady,
+		Stop,
+		Kick,
+		SecureOn,
+		SecureOff,
+		SecureToggle
+	};
+
+	/** PropSecure reach from the eyes (cm). */
+	constexpr float ShipDebugSecureReachCm = 300.f;
+}
 
 AToTheMoonCharacter::AToTheMoonCharacter(const FObjectInitializer& ObjectInitializer)
 	// Carry speed and jump block are part of the predicted move (see ToTheMoonCharacterMovementComponent.h)
@@ -169,4 +194,145 @@ void AToTheMoonCharacter::UnPossessed()
 		Grabber->ForceRelease(EGrabReleaseReason::HolderLeft);
 	}
 	Super::UnPossessed();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Debug: ship motion (not in Shipping)
+
+void AToTheMoonCharacter::ShipShake(const FString& Intensity)
+{
+#if !UE_BUILD_SHIPPING
+	// String, not float: a missing float argument fails to import and the command never runs
+	const float Value = FCString::Atof(*Intensity);
+	ServerShipMotionDebug(static_cast<uint8>(ToTheMoonCharacterLocal::EShipDebugCmd::Shake), Value > 0.f ? FMath::Min(Value, 10.f) : 1.f);
+#endif
+}
+
+void AToTheMoonCharacter::ShipDraft(const FString& Mode)
+{
+#if !UE_BUILD_SHIPPING
+	using ToTheMoonCharacterLocal::EShipDebugCmd;
+	const FString Trimmed = Mode.TrimStartAndEnd();
+	const bool bSteady = Trimmed.Equals(TEXT("steady"), ESearchCase::IgnoreCase) || Trimmed == TEXT("0");
+	ServerShipMotionDebug(static_cast<uint8>(bSteady ? EShipDebugCmd::DraftSteady : EShipDebugCmd::DraftBurst), 0.f);
+#endif
+}
+
+void AToTheMoonCharacter::ShipStop()
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipMotionDebug(static_cast<uint8>(ToTheMoonCharacterLocal::EShipDebugCmd::Stop), 0.f);
+#endif
+}
+
+void AToTheMoonCharacter::ShipKick(const FString& SpeedCmS)
+{
+#if !UE_BUILD_SHIPPING
+	const float Value = FCString::Atof(*SpeedCmS);
+	ServerShipMotionDebug(static_cast<uint8>(ToTheMoonCharacterLocal::EShipDebugCmd::Kick), Value > 0.f ? Value : 300.f);
+#endif
+}
+
+void AToTheMoonCharacter::PropSecure(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	using ToTheMoonCharacterLocal::EShipDebugCmd;
+	const FString Trimmed = OnOff.TrimStartAndEnd();
+	EShipDebugCmd Command = EShipDebugCmd::SecureToggle;
+	if (Trimmed == TEXT("1") || Trimmed.Equals(TEXT("on"), ESearchCase::IgnoreCase))
+	{
+		Command = EShipDebugCmd::SecureOn;
+	}
+	else if (Trimmed == TEXT("0") || Trimmed.Equals(TEXT("off"), ESearchCase::IgnoreCase))
+	{
+		Command = EShipDebugCmd::SecureOff;
+	}
+	ServerShipMotionDebug(static_cast<uint8>(Command), 0.f);
+#endif
+}
+
+void AToTheMoonCharacter::ServerShipMotionDebug_Implementation(uint8 Command, float Value)
+{
+#if !UE_BUILD_SHIPPING
+	using ToTheMoonCharacterLocal::EShipDebugCmd;
+
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	auto Reply = [this, PC](const FString& Text)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[ShipDebug] %s: %s"), *GetNameSafe(this), *Text);
+		if (PC)
+		{
+			PC->ClientMessage(Text);
+		}
+	};
+
+	const EShipDebugCmd Cmd = static_cast<EShipDebugCmd>(Command);
+
+	// Secure / release the prop we look at
+	if (Cmd == EShipDebugCmd::SecureOn || Cmd == EShipDebugCmd::SecureOff || Cmd == EShipDebugCmd::SecureToggle)
+	{
+		FVector EyeLocation;
+		FRotator EyeRotation;
+		GetActorEyesViewPoint(EyeLocation, EyeRotation);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipDebugSecureTrace), false, this);
+		FHitResult Hit;
+		const FVector End = EyeLocation + EyeRotation.Vector() * ToTheMoonCharacterLocal::ShipDebugSecureReachCm;
+		ACargoCrate* Crate = (GetWorld() && GetWorld()->LineTraceSingleByChannel(Hit, EyeLocation, End, ECC_Visibility, Params))
+			? Cast<ACargoCrate>(Hit.GetActor()) : nullptr;
+		if (!Crate)
+		{
+			Reply(TEXT("PropSecure: look at a crate or prop within 3 m"));
+			return;
+		}
+		const bool bSecure = Cmd == EShipDebugCmd::SecureOn || (Cmd == EShipDebugCmd::SecureToggle && !Crate->IsSecured());
+		Crate->SetSecured(bSecure);
+		Reply(FString::Printf(TEXT("PropSecure: %s %s"), *Crate->GetName(), bSecure ? TEXT("secured") : TEXT("released")));
+		return;
+	}
+
+	AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this);
+	if (!Volume)
+	{
+		Reply(TEXT("No AShipInteriorVolume in this level"));
+		return;
+	}
+
+	switch (Cmd)
+	{
+	case EShipDebugCmd::Shake:
+	{
+		FShipShakeParams Params = Volume->GetLaunchShakeTuning();
+		Params.Intensity = FMath::Clamp(Value, 0.f, 10.f);
+		Volume->StartLaunchShake(Params);
+		Reply(FString::Printf(TEXT("ShipShake: %.0f s at intensity %.1f"), Params.DurationSeconds, Params.Intensity));
+		break;
+	}
+	case EShipDebugCmd::DraftBurst:
+	case EShipDebugCmd::DraftSteady:
+	{
+		const bool bBurst = Cmd == EShipDebugCmd::DraftBurst;
+		Volume->StartDraft(Volume->GetAftFaceCentre(), Volume->GetAftDirection(), bBurst);
+		Reply(FString::Printf(TEXT("ShipDraft: %s out of the aft face (ShipStop to end)"), bBurst ? TEXT("burst then steady") : TEXT("steady")));
+		break;
+	}
+	case EShipDebugCmd::Stop:
+		Volume->ResetMotion();
+		Reply(TEXT("ShipStop: shake and draft stopped"));
+		break;
+	case EShipDebugCmd::Kick:
+	{
+		TArray<UPrimitiveComponent*> Bodies;
+		Volume->GatherLooseBodies(Bodies);
+		for (UPrimitiveComponent* Body : Bodies)
+		{
+			Volume->KickActor(Body->GetOwner(), Volume->GetAftDirection() * FMath::Clamp(Value, 0.f, 2000.f));
+		}
+		Reply(FString::Printf(TEXT("ShipKick: %d loose bod%s kicked aft at %.0f cm/s"), Bodies.Num(), Bodies.Num() == 1 ? TEXT("y") : TEXT("ies"), Value));
+		break;
+	}
+	default:
+		Reply(FString::Printf(TEXT("Unknown ship debug command %d"), Command));
+		break;
+	}
+#endif
 }

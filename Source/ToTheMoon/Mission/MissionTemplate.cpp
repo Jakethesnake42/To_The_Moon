@@ -11,6 +11,10 @@ namespace TTMMissionTemplateDefaults
 	constexpr float BoardingSeconds = 180.0f;
 	constexpr int32 BoardingLateFee = 500;
 
+	// The "launch slot" (Docs/PreflightChecks_Plan.md, Decision 5): soft, so going over costs one fee
+	constexpr float PreflightChecksSeconds = 90.0f;
+	constexpr int32 PreflightChecksLateFee = 300;
+
 	constexpr float CargoUnloadSeconds = 240.0f;
 	constexpr int32 CargoUnloadLateFee = 750;
 
@@ -26,7 +30,7 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 
 	// Pre-launch and flight, shared by every run type
 	Result.Emplace(EMissionPhase::Boarding, BoardingSeconds, BoardingLateFee);
-	Result.Emplace(EMissionPhase::PreflightChecks, 0.0f, 0);
+	Result.Emplace(EMissionPhase::PreflightChecks, PreflightChecksSeconds, PreflightChecksLateFee);
 	Result.Emplace(EMissionPhase::Launch, 0.0f, 0);
 
 	// Cargo runs skip the ticket check for now (crate inspection for stowaways comes in a later milestone)

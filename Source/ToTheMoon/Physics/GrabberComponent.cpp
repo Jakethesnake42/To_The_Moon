@@ -203,7 +203,19 @@ void UGrabberComponent::RequestGrabOrDrop()
 
 	AActor* HitActor = Hit.GetActor();
 	UGrabbableComponent* Target = HitActor ? HitActor->FindComponentByClass<UGrabbableComponent>() : nullptr;
-	if (!Target || Target->FindFreeGrabPoint(Hit.ImpactPoint) == INDEX_NONE)
+	if (!Target)
+	{
+		return;
+	}
+	// Secured (strapped, clamped, plugged in): refused here, without a request, so nothing is predicted
+	if (Target->IsGrabBlocked())
+	{
+		const FString& Reason = Target->GetGrabBlockedReason();
+		PC->ClientMessage(Reason.IsEmpty() ? FString(TEXT("Locked in place")) : Reason);
+		UE_LOG(LogCargoPhysics, Verbose, TEXT("[Grab] %s: %s is secured (%s)"), *GetNameSafe(Character), *GetNameSafe(HitActor), *Reason);
+		return;
+	}
+	if (Target->FindFreeGrabPoint(Hit.ImpactPoint) == INDEX_NONE)
 	{
 		return;
 	}
@@ -293,7 +305,14 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 		LastGrabRequestTime = Now;
 	}
 
-	if (!bCoolingDown && Character && TargetActor && !NetState.Grabbable && GetWorld())
+	// Secured since the client looked (its copy had not heard yet): refused, the ack ends the client's prediction
+	const bool bSecured = Target && Target->IsGrabBlocked();
+	if (bSecured)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (secured)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
+	}
+
+	if (!bCoolingDown && !bSecured && Character && TargetActor && !NetState.Grabbable && GetWorld())
 	{
 		const FVector ViewLocation = GetViewLocation();
 		const bool bInReach = FVector::Dist(ViewLocation, HitLocation) <= ReachCm + ServerReachToleranceCm;

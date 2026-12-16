@@ -1,0 +1,1601 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Preflight/LaunchSequenceComponent.h"
+#include "Preflight/CartBay.h"
+#include "Preflight/FuelPortSocket.h"
+#include "Preflight/HoldDoor.h"
+#include "Preflight/PreflightChecklistComponent.h"
+#include "Preflight/ShipExteriorVolume.h"
+#include "Preflight/ShipMotionBridge.h"
+#include "Cargo/CargoCrateBridge.h"
+#include "Cargo/CargoCrateType.h"
+#include "Cargo/CargoItemComponent.h"
+#include "Cargo/CargoManifestComponent.h"
+#include "Cargo/HoldVolume.h"
+#include "Mission/MissionDirectorComponent.h"
+#include "Mission/MissionTemplate.h"
+#include "ToTheMoonGameMode.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+
+#define LOCTEXT_NAMESPACE "LaunchSequence"
+
+const FName ULaunchSequenceComponent::ExteriorDockTag(TEXT("ShipExterior_Dock"));
+const FName ULaunchSequenceComponent::ExteriorSpaceTag(TEXT("ShipExterior_Space"));
+const FName ULaunchSequenceComponent::CrewQuartersTag(TEXT("CrewQuarters"));
+
+namespace TTMLaunchSeqHelpers
+{
+	constexpr EPreflightItem LaunchSeqAllItems[] = {
+		EPreflightItem::Door, EPreflightItem::Straps, EPreflightItem::CartClamp, EPreflightItem::Gyro, EPreflightItem::FuelHose
+	};
+
+	/** Spacing between players shuttled to the crew quarters point at the same moment (cm). */
+	constexpr float LaunchSeqShuttleSpacingCm = 90.0f;
+
+	FString LaunchSeqPhaseName(EMissionPhase Phase)
+	{
+		return UMissionDirectorComponent::GetPhaseDisplayName(Phase).ToString();
+	}
+
+	FString LaunchSeqItemName(EPreflightItem Item)
+	{
+		return UPreflightChecklistComponent::GetItemLabel(Item).ToString();
+	}
+
+	/** "C-02 Standard" for a manifest crate, else the cargo item id (CART), else the actor name. */
+	FString LaunchSeqCargoLabel(const AActor* Actor, const UCargoItemComponent* Item)
+	{
+		const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(Actor);
+		if (const FCargoManifestEntry* Entry = Manifest ? Manifest->FindEntryForCrate(Actor) : nullptr)
+		{
+			return UCargoManifestComponent::GetEntryLabel(*Entry);
+		}
+		return (Item && !Item->ManifestId.IsNone()) ? Item->ManifestId.ToString() : GetNameSafe(Actor);
+	}
+
+	/**
+	 *  The crate's teleport counter (ACargoCrate::ResetCount, bumped by every server reset), read by reflection so
+	 *  this works whatever its access level and for any class that has one. -1 = no such property.
+	 */
+	int32 LaunchSeqReadResetCount(const AActor* Actor)
+	{
+		if (!Actor)
+		{
+			return -1;
+		}
+
+		static const FName LaunchSeqResetCountName(TEXT("ResetCount"));
+		if (const FByteProperty* Property = FindFProperty<FByteProperty>(Actor->GetClass(), LaunchSeqResetCountName))
+		{
+			return static_cast<int32>(Property->GetPropertyValue_InContainer(Actor));
+		}
+		if (const FIntProperty* IntProperty = FindFProperty<FIntProperty>(Actor->GetClass(), LaunchSeqResetCountName))
+		{
+			return IntProperty->GetPropertyValue_InContainer(Actor);
+		}
+		return -1;
+	}
+
+	template <typename TActorClass>
+	TActorClass* LaunchSeqFindFirst(const UObject* WorldContextObject)
+	{
+		UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+		if (World)
+		{
+			for (TActorIterator<TActorClass> It(World); It; ++It)
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+}
+
+ULaunchSequenceComponent::ULaunchSequenceComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+}
+
+ULaunchSequenceComponent* ULaunchSequenceComponent::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? GameState->FindComponentByClass<ULaunchSequenceComponent>() : nullptr;
+}
+
+void ULaunchSequenceComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(ULaunchSequenceComponent, NetState);
+}
+
+void ULaunchSequenceComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// Every machine: the level starts docked (starfield hidden); a late joiner gets whatever the state says
+	ApplyExteriorSwitch(NetState.bExteriorSpace, true);
+
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr;
+	if (!Director)
+	{
+		UE_LOG(LogPreflight, Error, TEXT("Launch sequence: no mission director on %s; there will be no launch."), *GetNameSafe(GetOwner()));
+		return;
+	}
+
+	Director->OnMissionStarted.AddDynamic(this, &ULaunchSequenceComponent::HandleMissionStarted);
+	Director->OnPhaseChanged.AddDynamic(this, &ULaunchSequenceComponent::HandlePhaseChanged);
+
+	UE_LOG(LogPreflight, Log, TEXT("Launch sequence ready (exterior volume: %s, crew quarters: %s)."),
+		AShipExteriorVolume::FindFirst(this) ? TEXT("found") : TEXT("none, nothing can be lost overboard and no pawn wall"),
+		FindCrewQuarters(this) ? TEXT("found") : TEXT("none, tag a target point CrewQuarters"));
+}
+
+void ULaunchSequenceComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(LaunchTimerHandle);
+		World->GetTimerManager().ClearTimer(FlightTickHandle);
+		World->GetTimerManager().ClearTimer(LiftoffTimerHandle);
+	}
+
+	if (UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr)
+	{
+		Director->OnMissionStarted.RemoveDynamic(this, &ULaunchSequenceComponent::HandleMissionStarted);
+		Director->OnPhaseChanged.RemoveDynamic(this, &ULaunchSequenceComponent::HandlePhaseChanged);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+bool ULaunchSequenceComponent::HasServerAuthority() const
+{
+	const AActor* Owner = GetOwner();
+	return Owner && Owner->HasAuthority();
+}
+
+double ULaunchSequenceComponent::GetNow() const
+{
+	return UPreflightChecklistComponent::GetServerWorldSeconds(this);
+}
+
+EMissionPhase ULaunchSequenceComponent::GetCurrentPhase() const
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	return Director ? Director->GetCurrentPhase() : EMissionPhase::None;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Any side: queries
+
+bool ULaunchSequenceComponent::IsFlightPhase(EMissionPhase Phase)
+{
+	return Phase == EMissionPhase::Launch || Phase == EMissionPhase::TicketCheck
+		|| Phase == EMissionPhase::Cruise || Phase == EMissionPhase::InFlightEvents;
+}
+
+bool ULaunchSequenceComponent::IsShipInFlight(const UObject* WorldContextObject)
+{
+	const ULaunchSequenceComponent* LaunchSequence = Get(WorldContextObject);
+	return LaunchSequence && LaunchSequence->NetState.bExteriorSpace;
+}
+
+AActor* ULaunchSequenceComponent::FindCrewQuarters(const UObject* WorldContextObject)
+{
+	UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	if (!World)
+	{
+		return nullptr;
+	}
+
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (It->ActorHasTag(CrewQuartersTag))
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+float ULaunchSequenceComponent::GetLaunchElapsedSeconds() const
+{
+	if (!NetState.bLaunchRunning)
+	{
+		return 0.0f;
+	}
+	return static_cast<float>(FMath::Max(0.0, GetNow() - NetState.LaunchStartServerTime));
+}
+
+FString ULaunchSequenceComponent::BuildLaunchLine(const UObject* WorldContextObject)
+{
+	const ULaunchSequenceComponent* LaunchSequence = Get(WorldContextObject);
+	if (!LaunchSequence || !LaunchSequence->NetState.bLaunchRunning)
+	{
+		return FString();
+	}
+
+	const int32 Elapsed = FMath::Min(FMath::FloorToInt(LaunchSequence->GetLaunchElapsedSeconds()), FMath::CeilToInt(LaunchSequence->NetState.LaunchSeconds));
+	return FString::Printf(TEXT("Launch T+%d s of %d s"), Elapsed, FMath::RoundToInt(LaunchSequence->NetState.LaunchSeconds));
+}
+
+void ULaunchSequenceComponent::GetDebugStatusLines(TArray<FString>& OutLines) const
+{
+	FString Launch = TEXT("not running");
+	if (NetState.bLaunchRunning)
+	{
+		Launch = FString::Printf(TEXT("running, T+%.1f s of %.1f s%s"), GetLaunchElapsedSeconds(), NetState.LaunchSeconds, NetState.bRoughRide ? TEXT(", rough ride (gyro off)") : TEXT(""));
+	}
+	else if (NetState.bLiftedOff)
+	{
+		Launch = NetState.LaunchSeconds > 0.0f
+			? FString::Printf(TEXT("done (%.0f s%s)"), NetState.LaunchSeconds, NetState.bRoughRide ? TEXT(", rough ride") : TEXT(""))
+			: FString(TEXT("skipped (debug jump past Launch)"));
+	}
+
+	OutLines.Add(FString::Printf(TEXT("Launch sequence: lifted off %s | exterior %s | launch %s"),
+		NetState.bLiftedOff ? TEXT("yes") : TEXT("no"), NetState.bExteriorSpace ? TEXT("SPACE (dock hidden, pawn wall on)") : TEXT("dock"), *Launch));
+
+	if (!HasServerAuthority())
+	{
+		OutLines.Add(TEXT("  (pending events are only known on the server; run LaunchStatus on the host for them)"));
+		return;
+	}
+
+	const double Now = GetNow();
+	TArray<FString> Pending;
+	if (CartKickAtTime >= 0.0)
+	{
+		Pending.Add(FString::Printf(TEXT("cart kick in %.1f s"), CartKickAtTime - Now));
+	}
+	if (NextCartSwayTime >= 0.0)
+	{
+		Pending.Add(FString::Printf(TEXT("cart sway in %.1f s"), NextCartSwayTime - Now));
+	}
+	if (DoorPopAtTime >= 0.0)
+	{
+		Pending.Add(FString::Printf(TEXT("door pop in %.1f s"), DoorPopAtTime - Now));
+	}
+	else if (bDoorPopPending)
+	{
+		Pending.Add(TEXT("door pop waits for Cruise"));
+	}
+	OutLines.Add(FString::Printf(TEXT("  Server: %s | draft %s | %d cargo item(s) watched for overboard%s"),
+		Pending.Num() > 0 ? *FString::Join(Pending, TEXT(", ")) : TEXT("nothing pending"),
+		bDraftOn ? TEXT("on") : TEXT("off"), CargoTracks.Num(), bLanded ? TEXT(" | landed (consequences settled)") : TEXT("")));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: mission hooks
+
+void ULaunchSequenceComponent::HandleMissionStarted(EMissionRunType RunType)
+{
+	ResetForNewMission();
+}
+
+void ULaunchSequenceComponent::ResetForNewMission()
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(LaunchTimerHandle);
+		World->GetTimerManager().ClearTimer(FlightTickHandle);
+		World->GetTimerManager().ClearTimer(LiftoffTimerHandle);
+	}
+
+	const bool bWasAway = NetState.bLiftedOff;
+	NetState = FLaunchSequenceNetState();
+
+	LooseCratesAtLiftoff.Reset();
+	CargoTracks.Reset();
+	CartKickAtTime = -1.0;
+	NextCartSwayTime = -1.0;
+	DoorPopAtTime = -1.0;
+	CruisingEnteredTime = -1.0;
+	LastOverboardCheckTime = -1.0;
+	CartSwaySign = -1.0f;
+	bDoorPopPending = false;
+	bInCruise = false;
+	bLanded = false;
+	bLiftoffQueued = false;
+
+	// The checklist's reset already stops ship motion; the draft flag and the door's "against the wind" go here
+	if (bDraftOn)
+	{
+		TTMShipMotionBridge::StopDraft(this);
+		bDraftOn = false;
+	}
+	if (AHoldDoor* Door = FindDoor())
+	{
+		Door->SetAgainstDraft(false);
+	}
+
+	ApplyExteriorSwitch(false, true);
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("Launch sequence reset (%s)."), bWasAway ? TEXT("the ship is back at the dock") : TEXT("docked"));
+}
+
+void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	const FString PhaseName = TTMLaunchSeqHelpers::LaunchSeqPhaseName(NewPhase);
+
+	// Leaving Launch by any route (timer, MissionNext, MissionJump, Complete): stop the shake, count shifted crates
+	if (NetState.bLaunchRunning && NewPhase != EMissionPhase::Launch)
+	{
+		FinishLaunch(FString::Printf(TEXT("left Launch for %s"), *PhaseName));
+	}
+
+	// The unlatched door goes at Cruise + delay, or at once if the crew leaves Cruise first
+	if (bInCruise && NewPhase != EMissionPhase::Cruise)
+	{
+		bInCruise = false;
+		if (bDoorPopPending)
+		{
+			FireDoorConsequence(TEXT("the crew left Cruise before it went"));
+		}
+	}
+
+	if (IsFlightPhase(NewPhase))
+	{
+		if (!NetState.bLiftedOff)
+		{
+			// Lift-off does the rest (exterior, flight check, cruising) itself, now or next tick
+			RequestLiftoff();
+			return;
+		}
+
+		if (NewPhase == EMissionPhase::Launch)
+		{
+			UE_LOG(LogPreflight, Log, TEXT("Back in Launch: the ship already lifted off this mission (no second launch until MissionStart)."));
+		}
+
+		EnterCruisingIfNeeded(NewPhase);
+		StartFlightTick();
+		UpdateDraft();
+	}
+	else if (NetState.bLiftedOff)
+	{
+		Land(NewPhase);
+	}
+
+	UpdateExteriorAndReplicate();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: lift-off and the Launch
+
+void ULaunchSequenceComponent::RequestLiftoff()
+{
+	if (bLiftoffQueued)
+	{
+		return;
+	}
+
+	// A debug jump straight out of Boarding: let the manifest close (forfeits) before the ground crew sweeps
+	const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this);
+	UWorld* World = GetWorld();
+	if (Manifest && Manifest->GetManifest().bOpen && World)
+	{
+		bLiftoffQueued = true;
+		LiftoffTimerHandle = World->GetTimerManager().SetTimerForNextTick(this, &ULaunchSequenceComponent::DoDeferredLiftoff);
+		UE_LOG(LogPreflight, Log, TEXT("Lift-off next tick (the manifest closes first)."));
+		return;
+	}
+
+	Liftoff();
+}
+
+void ULaunchSequenceComponent::DoDeferredLiftoff()
+{
+	bLiftoffQueued = false;
+	if (!NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()))
+	{
+		Liftoff();
+	}
+}
+
+void ULaunchSequenceComponent::Liftoff()
+{
+	const EMissionPhase Phase = GetCurrentPhase();
+	const bool bWithLaunch = Phase == EMissionPhase::Launch;
+	const FString PhaseName = TTMLaunchSeqHelpers::LaunchSeqPhaseName(Phase);
+	const FPreflightConsequenceFees Fees = GetFees();
+	const FLaunchSequenceTuning Tuning = GetTuning();
+
+	NetState.bLiftedOff = true;
+	bLanded = false;
+
+	UE_LOG(LogPreflight, Log, TEXT("Lift-off into %s%s."), *PhaseName, bWithLaunch ? TEXT("") : TEXT(" (Launch skipped by a debug jump: no shake)"));
+
+	// 1. The truth that counts (no-op if leaving Pre-flight Checks already took it)
+	if (UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this))
+	{
+		Checklist->TakeSnapshot(FString::Printf(TEXT("lift-off into %s"), *PhaseName));
+	}
+
+	// 2. T+0: the fuel hose rips (before the sweep, so the torn-off nozzle goes with the rest)
+	GatherCargoActors();
+	ResolveHoseAtLiftoff();
+
+	// 3. Ground crew: loose cargo outside the ship is taken away, players outside are shuttled aboard
+	GroundCrewSweep();
+	ShuttlePlayersAboard();
+
+	// 4. Gyro: rough ride for the whole Launch
+	bool bRoughRide = false;
+	if (IsArmed(EPreflightItem::Gyro))
+	{
+		if (ReadTruth(EPreflightItem::Gyro))
+		{
+			SettleQuietly(EPreflightItem::Gyro, TEXT("switched on before lift-off"));
+		}
+		else if (bWithLaunch)
+		{
+			bRoughRide = true;
+			FireConsequence(EPreflightItem::Gyro, LOCTEXT("FeeRoughRide", "Rough ride: hull stress inspection"), Fees.RoughRideFee);
+		}
+		else
+		{
+			SettleQuietly(EPreflightItem::Gyro, TEXT("no Launch (debug jump)"));
+		}
+	}
+
+	// 5. Door: open now = fires now; shut but unlatched = pops in Cruise
+	ResolveDoorAtLiftoff();
+
+	// 6. Straps: where each loose crate starts the Launch
+	if (IsArmed(EPreflightItem::Straps))
+	{
+		if (bWithLaunch)
+		{
+			RecordLooseCrates();
+		}
+		else
+		{
+			SettleQuietly(EPreflightItem::Straps, TEXT("no Launch (debug jump)"));
+		}
+	}
+
+	// 7. Cart: the runaway kick at T+2 s
+	if (IsArmed(EPreflightItem::CartClamp) && bWithLaunch)
+	{
+		CartKickAtTime = GetNow() + Tuning.CartKickDelaySeconds;
+	}
+
+	// 8. The shake and the Launch timer
+	if (bWithLaunch)
+	{
+		StartLaunch(bRoughRide);
+	}
+
+	EnterCruisingIfNeeded(Phase);
+	StartFlightTick();
+
+	// 9. Dock gone, stars out, pawn wall on (after the sweep and the shuttle), then the draft if the door is open
+	UpdateExteriorAndReplicate();
+	UpdateDraft();
+}
+
+void ULaunchSequenceComponent::StartLaunch(bool bRoughRide)
+{
+	const FLaunchSequenceTuning Tuning = GetTuning();
+	const float TunedSeconds = TTMShipMotionBridge::GetLaunchShakeSeconds(this, Tuning.FallbackLaunchSeconds);
+	const float Seconds = FMath::Max(0.5f, TunedSeconds + (bRoughRide ? Tuning.GyroOffExtraSeconds : 0.0f));
+	const float Intensity = bRoughRide ? Tuning.GyroOffIntensity : 1.0f;
+
+	TTMShipMotionBridge::StartLaunchShake(this, Intensity, Seconds);
+
+	NetState.bLaunchRunning = true;
+	NetState.bRoughRide = bRoughRide;
+	NetState.LaunchStartServerTime = GetNow();
+	NetState.LaunchSeconds = Seconds;
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(LaunchTimerHandle, this, &ULaunchSequenceComponent::OnLaunchTimerElapsed, Seconds, false);
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("Launch: %.1f s shake at intensity %.1f%s."), Seconds, Intensity, bRoughRide ? TEXT(" (gyro off: rough ride)") : TEXT(""));
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+}
+
+void ULaunchSequenceComponent::OnLaunchTimerElapsed()
+{
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (Director && Director->GetCurrentPhase() == EMissionPhase::Launch)
+	{
+		UE_LOG(LogPreflight, Log, TEXT("Launch timer done: on to the next phase."));
+		Director->AdvancePhase();	// leaving Launch runs FinishLaunch through HandlePhaseChanged
+	}
+
+	if (NetState.bLaunchRunning)
+	{
+		FinishLaunch(TEXT("launch timer (the phase did not change)"));
+	}
+}
+
+void ULaunchSequenceComponent::FinishLaunch(const FString& Why)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(LaunchTimerHandle);
+	}
+
+	const float Elapsed = GetLaunchElapsedSeconds();
+	NetState.bLaunchRunning = false;
+	TTMShipMotionBridge::StopShake(this);
+
+	// A Launch cut short before T+2 s: the cart's turn comes with the cruise sways instead
+	CartKickAtTime = -1.0;
+
+	// CARGO STRAPS: which loose crates shifted
+	if (IsArmed(EPreflightItem::Straps))
+	{
+		const FPreflightConsequenceFees Fees = GetFees();
+		const FLaunchSequenceTuning Tuning = GetTuning();
+
+		int32 ShiftedCount = 0;
+		int32 GoneCount = 0;
+		int32 TotalFees = 0;
+		for (const FLooseCrateRecord& Record : LooseCratesAtLiftoff)
+		{
+			const AActor* Crate = Record.Crate.Get();
+			const UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+			if (!Item || Item->IsRemovedByGroundCrew())
+			{
+				// Gone out of the door: the lost-overboard fee already covers it
+				++GoneCount;
+				continue;
+			}
+
+			const double Moved = FVector::Dist(Item->GetCargoCentre(), Record.StartCentre);
+			if (Moved > Tuning.LoadShiftedDistanceCm)
+			{
+				++ShiftedCount;
+				TotalFees += FMath::Max(0, Fees.LoadShiftedFeePerCrate);
+				ChargeFee(FText::Format(LOCTEXT("FeeLoadShifted", "Load shifted in launch: {0}"), FText::FromString(Record.Label)),
+					Fees.LoadShiftedFeePerCrate, EMissionPhase::Launch);
+				UE_LOG(LogPreflight, Log, TEXT("  %s shifted %.0f cm in the launch."), *Record.Label, Moved);
+			}
+		}
+
+		if (ShiftedCount + GoneCount > 0)
+		{
+			if (UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this))
+			{
+				Checklist->SetConsequenceState(EPreflightItem::Straps, EPreflightConsequenceState::Fired, TotalFees);
+			}
+			UE_LOG(LogPreflight, Log, TEXT("CARGO STRAPS: %d loose crate(s) shifted, %d went overboard."), ShiftedCount, GoneCount);
+		}
+		else
+		{
+			SettleQuietly(EPreflightItem::Straps, TEXT("no loose crate moved far"));
+		}
+	}
+	LooseCratesAtLiftoff.Reset();
+
+	UE_LOG(LogPreflight, Log, TEXT("Launch over after %.1f s (%s)."), Elapsed, *Why);
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+}
+
+void ULaunchSequenceComponent::EnterCruisingIfNeeded(EMissionPhase Phase)
+{
+	if (Phase != EMissionPhase::Cruise && Phase != EMissionPhase::InFlightEvents)
+	{
+		return;
+	}
+
+	if (Phase == EMissionPhase::Cruise)
+	{
+		bInCruise = true;
+	}
+
+	// The first time only: a debug re-entry does not restart the clocks
+	if (CruisingEnteredTime >= 0.0)
+	{
+		return;
+	}
+
+	const FLaunchSequenceTuning Tuning = GetTuning();
+	const double Now = GetNow();
+	CruisingEnteredTime = Now;
+
+	if (bDoorPopPending)
+	{
+		DoorPopAtTime = Now + Tuning.DoorPopDelaySeconds;
+		UE_LOG(LogPreflight, Log, TEXT("The unlatched cargo door will pop in %.0f s."), Tuning.DoorPopDelaySeconds);
+	}
+
+	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+	const FPreflightItemState* CartEntry = Checklist ? Checklist->GetChecklist().Find(EPreflightItem::CartClamp) : nullptr;
+	if (CartEntry && (CartEntry->Consequence == EPreflightConsequenceState::Armed || CartEntry->Consequence == EPreflightConsequenceState::Fired))
+	{
+		NextCartSwayTime = Now + Tuning.CartSwayIntervalSeconds;
+	}
+}
+
+void ULaunchSequenceComponent::Land(EMissionPhase NewPhase)
+{
+	StopFlightTick();
+	if (bDraftOn)
+	{
+		StopDraftNow(TEXT("out of flight"));
+	}
+	TTMShipMotionBridge::StopShake(this);
+	CartKickAtTime = -1.0;
+	NextCartSwayTime = -1.0;
+
+	if (bLanded)
+	{
+		return;
+	}
+	bLanded = true;
+
+	// The unlatched door still goes (it was armed); the rest settles by what is true now
+	if (bDoorPopPending)
+	{
+		FireDoorConsequence(TEXT("the ship left flight before it went"));
+	}
+	DoorPopAtTime = -1.0;
+
+	for (const EPreflightItem Item : TTMLaunchSeqHelpers::LaunchSeqAllItems)
+	{
+		if (IsArmed(Item))
+		{
+			SettleQuietly(Item, TEXT("left flight"));
+		}
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("Out of flight (%s): ship motion stopped, consequences settled."), *TTMLaunchSeqHelpers::LaunchSeqPhaseName(NewPhase));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: the flight check
+
+void ULaunchSequenceComponent::StartFlightTick()
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetTimerManager().IsTimerActive(FlightTickHandle))
+	{
+		return;
+	}
+
+	World->GetTimerManager().SetTimer(FlightTickHandle, this, &ULaunchSequenceComponent::FlightTick,
+		FMath::Max(0.05f, GetTuning().FlightCheckIntervalSeconds), true);
+}
+
+void ULaunchSequenceComponent::StopFlightTick()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(FlightTickHandle);
+	}
+}
+
+void ULaunchSequenceComponent::FlightTick()
+{
+	const EMissionPhase Phase = GetCurrentPhase();
+	if (!NetState.bLiftedOff || !IsFlightPhase(Phase))
+	{
+		StopFlightTick();
+		return;
+	}
+
+	const FLaunchSequenceTuning Tuning = GetTuning();
+	const double Now = GetNow();
+
+	// Cart: the runaway kick at T+2 s (Launch only)
+	if (CartKickAtTime >= 0.0 && Now >= CartKickAtTime)
+	{
+		CartKickAtTime = -1.0;
+		if (Phase == EMissionPhase::Launch && IsArmed(EPreflightItem::CartClamp))
+		{
+			KickCart(Tuning.CartKickSpeedCmS, 1.0f, TEXT("launch T+2 s"));
+		}
+	}
+
+	// Door: the unlatched door pops
+	if (DoorPopAtTime >= 0.0 && Now >= DoorPopAtTime)
+	{
+		FireDoorConsequence(TEXT("Cruise + delay"));
+	}
+
+	// Cart: sways while it is loose in flight after the Launch
+	if (NextCartSwayTime >= 0.0 && Now >= NextCartSwayTime && (Phase == EMissionPhase::Cruise || Phase == EMissionPhase::InFlightEvents))
+	{
+		NextCartSwayTime = Now + Tuning.CartSwayIntervalSeconds;
+		KickCart(Tuning.CartSwaySpeedCmS, CartSwaySign, TEXT("cruise sway"));
+		CartSwaySign = -CartSwaySign;
+	}
+
+	UpdateDraft();
+	CheckOverboard();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: consequences
+
+void ULaunchSequenceComponent::ResolveHoseAtLiftoff()
+{
+	if (!IsArmed(EPreflightItem::FuelHose))
+	{
+		return;
+	}
+
+	TArray<AFuelPortSocket*> PluggedPorts;
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<AFuelPortSocket> It(World); It; ++It)
+		{
+			if (It->IsPlugged())
+			{
+				PluggedPorts.Add(*It);
+			}
+		}
+	}
+
+	if (PluggedPorts.Num() == 0)
+	{
+		SettleQuietly(EPreflightItem::FuelHose, TEXT("unplugged before lift-off"));
+		return;
+	}
+
+	for (AFuelPortSocket* Port : PluggedPorts)
+	{
+		// Torn out, not popped: the ground crew sweep takes the nozzle away right after
+		Port->Unplug(false, TEXT("ripped off at lift-off"));
+	}
+
+	TTMShipMotionBridge::PlayCameraJolt(this, GetTuning().HoseRipCameraJolt);
+	UE_LOG(LogPreflight, Warning, TEXT("FUEL HOSE was still plugged in: ripped off the pump at lift-off."));
+	FireConsequence(EPreflightItem::FuelHose, LOCTEXT("FeeHoseRip", "Ripped the fuel hose off the pump (ground crew bill)"), GetFees().HoseRipFee);
+}
+
+void ULaunchSequenceComponent::ResolveDoorAtLiftoff()
+{
+	bDoorPopPending = false;
+	if (!IsArmed(EPreflightItem::Door))
+	{
+		return;
+	}
+
+	if (ReadTruth(EPreflightItem::Door))
+	{
+		SettleQuietly(EPreflightItem::Door, TEXT("latched before lift-off"));
+		return;
+	}
+
+	const AHoldDoor* Door = FindDoor();
+	if (!Door)
+	{
+		SettleQuietly(EPreflightItem::Door, TEXT("no door in the level"));
+		return;
+	}
+
+	if (Door->IsFullyClosed())
+	{
+		bDoorPopPending = true;
+		UE_LOG(LogPreflight, Log, TEXT("CARGO DOOR is shut but not latched: it will pop %.0f s into Cruise unless someone latches it."), GetTuning().DoorPopDelaySeconds);
+		return;
+	}
+
+	UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open at lift-off: the hold is open to space."));
+	FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorOpen", "Cargo door open in flight"), GetFees().DoorOpenInFlightFee);
+}
+
+void ULaunchSequenceComponent::FireDoorConsequence(const TCHAR* Why)
+{
+	bDoorPopPending = false;
+	DoorPopAtTime = -1.0;
+
+	if (!IsArmed(EPreflightItem::Door))
+	{
+		return;
+	}
+
+	if (ReadTruth(EPreflightItem::Door))
+	{
+		SettleQuietly(EPreflightItem::Door, TEXT("latched in flight"));
+		return;
+	}
+
+	AHoldDoor* Door = FindDoor();
+	if (!Door)
+	{
+		SettleQuietly(EPreflightItem::Door, TEXT("no door in the level"));
+		return;
+	}
+
+	const FPreflightConsequenceFees Fees = GetFees();
+	if (Door->IsFullyClosed())
+	{
+		// Bang: the latch gives, the leaf slams open, a strong draft for a few seconds
+		Door->PopOpen();
+		TTMShipMotionBridge::PlayCameraJolt(this, GetTuning().DoorPopCameraJolt);
+		if (NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()))
+		{
+			StartDraftNow(true);
+		}
+		UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR popped open in flight (%s)."), Why);
+		FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorPopped", "Cargo door popped in flight"), Fees.DoorPoppedFee);
+	}
+	else
+	{
+		// Someone opened it meanwhile: it is open in flight either way
+		UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR was open when its moment came (%s)."), Why);
+		FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorOpenLate", "Cargo door open in flight"), Fees.DoorOpenInFlightFee);
+	}
+}
+
+void ULaunchSequenceComponent::KickCart(float SpeedCmS, float DirectionSign, const TCHAR* Why)
+{
+	// Clamped in its bay since: fixed in flight, the sways stop
+	if (ReadTruth(EPreflightItem::CartClamp))
+	{
+		if (IsArmed(EPreflightItem::CartClamp))
+		{
+			SettleQuietly(EPreflightItem::CartClamp, TEXT("clamped in flight"));
+		}
+		NextCartSwayTime = -1.0;
+		return;
+	}
+
+	const ACartBay* Bay = TTMLaunchSeqHelpers::LaunchSeqFindFirst<ACartBay>(this);
+	AActor* Cart = Bay ? Bay->GetCart() : nullptr;
+	const UCargoItemComponent* Item = Cart ? Cart->FindComponentByClass<UCargoItemComponent>() : nullptr;
+	if (!Cart || (Item && Item->IsRemovedByGroundCrew()))
+	{
+		// Left on the dock or gone out of the door: losing it was the consequence (its own fee line covers it)
+		if (IsArmed(EPreflightItem::CartClamp))
+		{
+			FireConsequence(EPreflightItem::CartClamp, FText::GetEmpty(), 0);
+		}
+		NextCartSwayTime = -1.0;
+		return;
+	}
+
+	const FVector Kick = GetAftDirection() * (SpeedCmS * DirectionSign);
+	TTMShipMotionBridge::KickProp(this, Cart, Kick);
+	UE_LOG(LogPreflight, Log, TEXT("Loose cart kicked %s (%s, %.0f cm/s)."), DirectionSign >= 0.0f ? TEXT("aft") : TEXT("toward the nose"), Why, SpeedCmS);
+
+	if (IsArmed(EPreflightItem::CartClamp))
+	{
+		FireConsequence(EPreflightItem::CartClamp, LOCTEXT("FeeRunawayCart", "Runaway cart: dents and scuffs"), GetFees().RunawayCartFee);
+	}
+}
+
+void ULaunchSequenceComponent::RecordLooseCrates()
+{
+	LooseCratesAtLiftoff.Reset();
+
+	const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this);
+	if (!Manifest)
+	{
+		return;
+	}
+
+	TArray<FString> Labels;
+	for (const FCargoManifestEntry& Entry : Manifest->GetManifest().Entries)
+	{
+		AActor* Crate = Entry.Crate;
+		const UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (!Item || !Entry.bAboard || Entry.bForfeited || Entry.bRemoved || Entry.bLost || Item->IsRemovedByGroundCrew()
+			|| TTMShipMotionBridge::IsPropSecured(Crate))
+		{
+			continue;
+		}
+
+		FLooseCrateRecord& Record = LooseCratesAtLiftoff.AddDefaulted_GetRef();
+		Record.Crate = Crate;
+		Record.Label = UCargoManifestComponent::GetEntryLabel(Entry);
+		Record.StartCentre = Item->GetCargoCentre();
+		Labels.Add(Entry.ManifestId.ToString());
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("CARGO STRAPS: %d loose crate(s) at lift-off%s%s."), LooseCratesAtLiftoff.Num(),
+		Labels.Num() > 0 ? TEXT(": ") : TEXT(""), *FString::Join(Labels, TEXT(", ")));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: ground crew, lost overboard, draft
+
+void ULaunchSequenceComponent::GatherCargoActors()
+{
+	CargoTracks.Reset();
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		const UCargoItemComponent* Item = It->FindComponentByClass<UCargoItemComponent>();
+		if (Item)
+		{
+			FCargoTrack& Track = CargoTracks.AddDefaulted_GetRef();
+			Track.Actor = *It;
+			Track.LastCentre = Item->GetCargoCentre();
+			Track.LastResetCount = TTMLaunchSeqHelpers::LaunchSeqReadResetCount(*It);
+		}
+	}
+	LastOverboardCheckTime = GetNow();
+}
+
+bool ULaunchSequenceComponent::CanJudgeInsideShip() const
+{
+	bool bKnown = false;
+	TTMShipMotionBridge::IsPointInShip(this, FVector::ZeroVector, bKnown);
+	return bKnown || TTMLaunchSeqHelpers::LaunchSeqFindFirst<AHoldVolume>(this) != nullptr;
+}
+
+bool ULaunchSequenceComponent::IsInsideShip(const FVector& WorldPoint) const
+{
+	bool bKnown = false;
+	if (TTMShipMotionBridge::IsPointInShip(this, WorldPoint, bKnown))
+	{
+		return true;
+	}
+
+	// The hold counts too, so a crate the manifest calls aboard is never swept off a ship volume drawn a bit small
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<AHoldVolume> It(World); It; ++It)
+		{
+			if (It->ContainsPoint(WorldPoint))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+void ULaunchSequenceComponent::GroundCrewSweep()
+{
+	UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this);
+	const FPreflightConsequenceFees Fees = GetFees();
+	const bool bCanJudge = CanJudgeInsideShip();
+	if (!bCanJudge)
+	{
+		UE_LOG(LogPreflight, Warning, TEXT("Ground crew sweep skipped: no AShipInteriorVolume or AHoldVolume to tell inside from outside."));
+	}
+
+	int32 Swept = 0;
+	for (const FCargoTrack& Track : CargoTracks)
+	{
+		AActor* Actor = Track.Actor.Get();
+		UCargoItemComponent* Item = Actor ? Actor->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (!Item || Item->IsRemovedByGroundCrew())
+		{
+			continue;
+		}
+
+		const FCargoManifestEntry* Entry = Manifest ? Manifest->FindEntryForCrate(Actor) : nullptr;
+
+		// Forfeited crates: the manifest charged them and takes them back on entering Launch; this covers a debug
+		// jump past Launch. No fee here.
+		if (Entry && Entry->bForfeited)
+		{
+			TTMCargoCrateBridge::ResetCrate(Actor, Actor->GetActorTransform());
+			Item->SetRemovedByGroundCrew(true);
+			continue;
+		}
+
+		if (!bCanJudge || IsInsideShip(Item->GetCargoCentre()))
+		{
+			continue;
+		}
+
+		const FString Label = TTMLaunchSeqHelpers::LaunchSeqCargoLabel(Actor, Item);
+		int32 Fee = 0;
+		if (Entry)
+		{
+			Fee = Entry->CrateType ? Entry->CrateType->ForfeitFee : 0;
+		}
+		else if (const int32* PropFee = Fees.LostPropFees.Find(Item->ManifestId))
+		{
+			Fee = *PropFee;
+		}
+
+		// Out of anyone's hands (and out of any lock), then away
+		TTMCargoCrateBridge::ResetCrate(Actor, Actor->GetActorTransform());
+		Item->SetRemovedByGroundCrew(true);
+		if (Entry && Manifest)
+		{
+			Manifest->MarkCrateLost(Actor);
+		}
+		++Swept;
+
+		UE_LOG(LogPreflight, Log, TEXT("Ground crew took %s off the dock at lift-off%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
+		ChargeFee(FText::Format(LOCTEXT("FeeLeftOnDock", "Left on the dock at launch: {0}"), FText::FromString(Label)), Fee);
+	}
+
+	if (Swept > 0)
+	{
+		UE_LOG(LogPreflight, Log, TEXT("Ground crew sweep: %d item(s) taken off the dock."), Swept);
+	}
+}
+
+void ULaunchSequenceComponent::ShuttlePlayersAboard()
+{
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (!GameState)
+	{
+		return;
+	}
+
+	// Players need the whole-ship volume: the hold alone would shuttle the pilot out of the cockpit
+	bool bShipVolumeKnown = false;
+	TTMShipMotionBridge::IsPointInShip(this, FVector::ZeroVector, bShipVolumeKnown);
+	if (!bShipVolumeKnown)
+	{
+		UE_LOG(LogPreflight, Warning, TEXT("Ground crew shuttle skipped: no AShipInteriorVolume to tell inside the ship from outside."));
+		return;
+	}
+
+	FVector Base = FVector::ZeroVector;
+	FRotator Facing = FRotator::ZeroRotator;
+	if (!FindShuttleDestination(Base, Facing))
+	{
+		return;
+	}
+
+	const FPreflightConsequenceFees Fees = GetFees();
+	int32 Index = 0;
+	for (APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		APawn* Pawn = PlayerState ? PlayerState->GetPawn() : nullptr;
+		if (!Pawn || IsInsideShip(Pawn->GetActorLocation()))
+		{
+			continue;
+		}
+
+		const FString PlayerName = PlayerState->GetPlayerName();
+		const bool bMoved = ShuttlePawn(Pawn, Index++, Base, Facing);
+		UE_LOG(LogPreflight, Log, TEXT("Ground crew shuttle: %s was outside at lift-off, %s."), *PlayerName,
+			bMoved ? TEXT("moved to crew quarters") : TEXT("NO ROOM at crew quarters (left where they are)"));
+
+		if (APlayerController* PlayerController = Cast<APlayerController>(Pawn->GetController()))
+		{
+			PlayerController->ClientMessage(FString::Printf(TEXT("[Ship] You were left outside at lift-off: the ground crew shuttled you aboard (fee %d)."), Fees.GroundCrewShuttleFee));
+		}
+
+		ChargeFee(FText::Format(LOCTEXT("FeeShuttle", "Ground crew shuttle: {0}"), FText::FromString(PlayerName)), Fees.GroundCrewShuttleFee);
+	}
+}
+
+bool ULaunchSequenceComponent::FindShuttleDestination(FVector& OutBase, FRotator& OutFacing) const
+{
+	// The crew quarters point, else the hold's middle
+	if (const AActor* Quarters = FindCrewQuarters(this))
+	{
+		OutBase = Quarters->GetActorLocation();
+		OutFacing = FRotator(0.0f, Quarters->GetActorRotation().Yaw, 0.0f);
+		return true;
+	}
+
+	if (const AHoldVolume* Hold = TTMLaunchSeqHelpers::LaunchSeqFindFirst<AHoldVolume>(this))
+	{
+		const FTransform Drop = Hold->GetDebugDropTransform(0, 1);
+		OutBase = Drop.GetLocation();
+		OutFacing = FRotator(0.0f, Drop.Rotator().Yaw, 0.0f);
+		UE_LOG(LogPreflight, Warning, TEXT("No actor tagged %s: players are shuttled to the middle of the hold."), *CrewQuartersTag.ToString());
+		return true;
+	}
+
+	UE_LOG(LogPreflight, Warning, TEXT("No actor tagged %s and no hold: players can't be shuttled aboard (left where they are)."), *CrewQuartersTag.ToString());
+	return false;
+}
+
+bool ULaunchSequenceComponent::ShuttlePawn(APawn* Pawn, int32 SlotIndex, const FVector& Base, const FRotator& Facing)
+{
+	if (!Pawn)
+	{
+		return false;
+	}
+
+	// Side by side across the point: 0, +1, -1, +2, ...
+	const float Step = static_cast<float>((SlotIndex + 1) / 2) * ((SlotIndex % 2) == 1 ? 1.0f : -1.0f);
+	const FVector Destination = Base + Facing.RotateVector(FVector(0.0f, Step * TTMLaunchSeqHelpers::LaunchSeqShuttleSpacingCm, 0.0f));
+
+	const bool bMoved = Pawn->TeleportTo(Destination, Facing, false, false);
+	if (bMoved)
+	{
+		if (APlayerController* PlayerController = Cast<APlayerController>(Pawn->GetController()))
+		{
+			PlayerController->ClientSetRotation(Facing);
+		}
+	}
+	return bMoved;
+}
+
+void ULaunchSequenceComponent::ClearPawnsFromDoorways()
+{
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (!GameState)
+	{
+		return;
+	}
+
+	TArray<const AShipExteriorVolume*> Volumes;
+	for (TActorIterator<AShipExteriorVolume> It(World); It; ++It)
+	{
+		Volumes.Add(*It);
+	}
+	if (Volumes.Num() == 0)
+	{
+		return;
+	}
+
+	FVector Base = FVector::ZeroVector;
+	FRotator Facing = FRotator::ZeroRotator;
+	bool bHaveDestination = false;
+	int32 ShuttleIndex = 0;
+
+	for (APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		APawn* Pawn = PlayerState ? PlayerState->GetPawn() : nullptr;
+		if (!Pawn)
+		{
+			continue;
+		}
+
+		float Radius = 0.0f;
+		float HalfHeight = 0.0f;
+		Pawn->GetSimpleCollisionCylinder(Radius, HalfHeight);
+
+		for (const AShipExteriorVolume* Volume : Volumes)
+		{
+			FVector SafeLocation = FVector::ZeroVector;
+			const AShipExteriorVolume::EPawnDoorwayClearance Clearance = Volume->GetPawnClearance(Pawn->GetActorLocation(), Radius, HalfHeight, SafeLocation);
+			if (Clearance == AShipExteriorVolume::EPawnDoorwayClearance::Clear)
+			{
+				continue;
+			}
+
+			const FString PlayerName = PlayerState->GetPlayerName();
+			const double StepCm = FVector::Dist(SafeLocation, Pawn->GetActorLocation());
+			if (Clearance == AShipExteriorVolume::EPawnDoorwayClearance::InDoorway
+				&& Pawn->TeleportTo(SafeLocation, Pawn->GetActorRotation(), false, false))
+			{
+				UE_LOG(LogPreflight, Log, TEXT("%s was in the doorway as the pawn wall came on: stepped inward %.0f cm."), *PlayerName, StepCm);
+				break;
+			}
+
+			// Beyond the doorway plane (or no room to step in): crew quarters, no fee (the ship's own wall did this)
+			if (!bHaveDestination)
+			{
+				bHaveDestination = FindShuttleDestination(Base, Facing);
+			}
+			const bool bMoved = bHaveDestination && ShuttlePawn(Pawn, ShuttleIndex++, Base, Facing);
+			UE_LOG(LogPreflight, Log, TEXT("%s was outside the doorway as the pawn wall came on: %s."), *PlayerName,
+				bMoved ? TEXT("moved to crew quarters (no fee)") : TEXT("could NOT be moved (may be pushed out)"));
+			break;
+		}
+	}
+}
+
+void ULaunchSequenceComponent::CheckOverboard()
+{
+	TArray<const AShipExteriorVolume*> Volumes;
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<AShipExteriorVolume> It(World); It; ++It)
+		{
+			Volumes.Add(*It);
+		}
+	}
+
+	if (Volumes.Num() == 0)
+	{
+		if (!bWarnedNoExteriorVolume)
+		{
+			bWarnedNoExteriorVolume = true;
+			UE_LOG(LogPreflight, Warning, TEXT("No AShipExteriorVolume in the level: nothing can be lost overboard."));
+		}
+		return;
+	}
+
+	// The furthest a thrown, blown or falling item can honestly go since the last check; more = it was teleported
+	const double Now = GetNow();
+	const double SinceLastCheck = LastOverboardCheckTime >= 0.0 ? FMath::Max(0.0, Now - LastOverboardCheckTime) : 0.0;
+	LastOverboardCheckTime = Now;
+	const FLaunchSequenceTuning Tuning = GetTuning();
+	const double MaxHonestMoveCm = static_cast<double>(Tuning.MaxPlausibleCargoSpeedCmS)
+		* FMath::Max(SinceLastCheck, static_cast<double>(Tuning.FlightCheckIntervalSeconds));
+
+	for (FCargoTrack& Track : CargoTracks)
+	{
+		AActor* Actor = Track.Actor.Get();
+		UCargoItemComponent* Item = Actor ? Actor->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (!Item || Item->IsRemovedByGroundCrew())
+		{
+			continue;
+		}
+
+		const FVector Centre = Item->GetCargoCentre();
+		const int32 ResetCount = TTMLaunchSeqHelpers::LaunchSeqReadResetCount(Actor);
+		const bool bReset = ResetCount != Track.LastResetCount;
+		const bool bJumped = FVector::Dist(Track.LastCentre, Centre) > MaxHonestMoveCm;
+		Track.LastResetCount = ResetCount;
+
+		// A server teleport (CargoToHold / CargoToDock, PreflightAllDone, a reset, fell out of the world) is not a
+		// trip through the doorway: start following it from where it landed
+		if (bReset || bJumped)
+		{
+			UE_LOG(LogPreflight, Verbose, TEXT("Overboard check: %s was teleported (%s), not counted."), *GetNameSafe(Actor),
+				bReset ? TEXT("reset") : TEXT("moved too far in one check"));
+			Track.LastCentre = Centre;
+			continue;
+		}
+
+		bool bOut = false;
+		for (const AShipExteriorVolume* Volume : Volumes)
+		{
+			if (Volume->DoesSegmentTouch(Track.LastCentre, Centre))
+			{
+				bOut = true;
+				break;
+			}
+		}
+		Track.LastCentre = Centre;
+
+		if (bOut)
+		{
+			LoseOverboard(Actor, Item);
+		}
+	}
+}
+
+void ULaunchSequenceComponent::LoseOverboard(AActor* Actor, UCargoItemComponent* Item)
+{
+	UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this);
+	const FCargoManifestEntry* Entry = Manifest ? Manifest->FindEntryForCrate(Actor) : nullptr;
+	const FString Label = TTMLaunchSeqHelpers::LaunchSeqCargoLabel(Actor, Item);
+	const FPreflightConsequenceFees Fees = GetFees();
+
+	int32 Fee = 0;
+	if (Entry)
+	{
+		Fee = Entry->CrateType ? Entry->CrateType->DeclaredValue : 0;
+	}
+	else if (const int32* PropFee = Fees.LostPropFees.Find(Item->ManifestId))
+	{
+		Fee = *PropFee;
+	}
+
+	// Same removal as the ground crew's: out of anyone's hands, hidden, no collision
+	TTMCargoCrateBridge::ResetCrate(Actor, Actor->GetActorTransform());
+	Item->SetRemovedByGroundCrew(true);
+	if (Entry && Manifest)
+	{
+		Manifest->MarkCrateLost(Actor);
+	}
+
+	UE_LOG(LogPreflight, Warning, TEXT("Lost overboard: %s%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
+	ChargeFee(FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee);
+
+	// The loose cart rolling out of the door is the runaway cart's consequence
+	const ACartBay* Bay = TTMLaunchSeqHelpers::LaunchSeqFindFirst<ACartBay>(this);
+	if (Bay && Bay->GetCart() == Actor && IsArmed(EPreflightItem::CartClamp))
+	{
+		FireConsequence(EPreflightItem::CartClamp, FText::GetEmpty(), 0);
+	}
+}
+
+void ULaunchSequenceComponent::UpdateDraft()
+{
+	const AHoldDoor* Door = FindDoor();
+	const bool bWantDraft = NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()) && Door && !Door->IsFullyClosed();
+	if (bWantDraft && !bDraftOn)
+	{
+		StartDraftNow(false);
+	}
+	else if (!bWantDraft && bDraftOn)
+	{
+		StopDraftNow((Door && Door->IsFullyClosed()) ? TEXT("the cargo door is shut") : TEXT("out of flight"));
+	}
+}
+
+void ULaunchSequenceComponent::StartDraftNow(bool bBurst)
+{
+	const AShipExteriorVolume* Volume = AShipExteriorVolume::FindFirst(this);
+	AHoldDoor* Door = FindDoor();
+	if (!Volume && !Door)
+	{
+		return;
+	}
+
+	const FVector Centre = Volume ? Volume->GetDoorwayCentre() : Door->GetDoorwayCentre();
+	const FVector Outward = Volume ? Volume->GetOutwardDirection() : GetAftDirection();
+	TTMShipMotionBridge::StartDraft(this, Centre, Outward, bBurst);
+	bDraftOn = true;
+	if (Door)
+	{
+		Door->SetAgainstDraft(true);
+	}
+	UE_LOG(LogPreflight, Log, TEXT("Draft through the cargo doorway: %s."), bBurst ? TEXT("burst, then steady") : TEXT("steady"));
+}
+
+void ULaunchSequenceComponent::StopDraftNow(const TCHAR* Why)
+{
+	TTMShipMotionBridge::StopDraft(this);
+	bDraftOn = false;
+	if (AHoldDoor* Door = FindDoor())
+	{
+		Door->SetAgainstDraft(false);
+	}
+	UE_LOG(LogPreflight, Log, TEXT("Draft stopped (%s)."), Why);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: debug
+
+bool ULaunchSequenceComponent::DebugPopDoor(FString& OutMessage)
+{
+	if (!HasServerAuthority())
+	{
+		OutMessage = TEXT("server only.");
+		return false;
+	}
+
+	if (bDoorPopPending && IsArmed(EPreflightItem::Door))
+	{
+		FireDoorConsequence(TEXT("DoorPop command"));
+		OutMessage = TEXT("fired the armed CARGO DOOR consequence now (see ChecklistStatus and MissionStatus for the fee).");
+		return true;
+	}
+
+	AHoldDoor* Door = FindDoor();
+	if (!Door)
+	{
+		OutMessage = TEXT("no AHoldDoor in the level.");
+		return false;
+	}
+
+	Door->PopOpen();
+	TTMShipMotionBridge::PlayCameraJolt(this, GetTuning().DoorPopCameraJolt);
+	const bool bInFlight = NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase());
+	if (bInFlight)
+	{
+		StartDraftNow(true);
+	}
+	OutMessage = bInFlight
+		? FString(TEXT("cargo door popped (debug: no armed consequence, no fee); burst draft on."))
+		: FString(TEXT("cargo door popped (debug: no armed consequence, no fee); no draft, the ship is not in flight."));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Helpers
+
+bool ULaunchSequenceComponent::IsArmed(EPreflightItem Item) const
+{
+	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+	const FPreflightItemState* Entry = Checklist ? Checklist->GetChecklist().Find(Item) : nullptr;
+	return Entry && Entry->Consequence == EPreflightConsequenceState::Armed;
+}
+
+bool ULaunchSequenceComponent::ReadTruth(EPreflightItem Item) const
+{
+	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+	return Checklist && Checklist->ReadItemTruth(Item);
+}
+
+void ULaunchSequenceComponent::FireConsequence(EPreflightItem Item, const FText& FeeReason, int32 Fee, EMissionPhase FeePhase)
+{
+	const int32 Charged = (!FeeReason.IsEmpty() && Fee > 0) ? Fee : 0;
+	if (Charged > 0)
+	{
+		ChargeFee(FeeReason, Charged, FeePhase);
+	}
+
+	if (UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this))
+	{
+		Checklist->SetConsequenceState(Item, EPreflightConsequenceState::Fired, Charged);
+	}
+}
+
+void ULaunchSequenceComponent::SettleQuietly(EPreflightItem Item, const TCHAR* Why)
+{
+	UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+	if (!Checklist)
+	{
+		return;
+	}
+
+	// True now = the crew fixed it in flight; still false = nothing happened this time
+	bool bFixed = Checklist->ReadItemTruth(Item);
+
+	// CARGO STRAPS reads only the crates still aboard: one that was aboard at boarding's end and is gone since (left on
+	// the dock at lift-off, lost overboard) drops out of that test, so "all strapped" now is no fix
+	if (bFixed && Item == EPreflightItem::Straps)
+	{
+		const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this);
+		if (Manifest && Manifest->GetManifest().CountLost() > 0)
+		{
+			bFixed = false;
+		}
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("%s: %s (%s)."), *TTMLaunchSeqHelpers::LaunchSeqItemName(Item), bFixed ? TEXT("fixed in flight") : TEXT("got away with it"), Why);
+	Checklist->SetConsequenceState(Item, bFixed ? EPreflightConsequenceState::Fizzled : EPreflightConsequenceState::GotAwayWithIt, 0);
+}
+
+void ULaunchSequenceComponent::ChargeFee(const FText& Reason, int32 Amount, EMissionPhase Phase)
+{
+	if (Amount <= 0)
+	{
+		return;
+	}
+
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (!Director)
+	{
+		UE_LOG(LogPreflight, Error, TEXT("Fee %d (%s) not charged: no mission director."), Amount, *Reason.ToString());
+		return;
+	}
+
+	Director->RecordFee(Phase == EMissionPhase::None ? Director->GetCurrentPhase() : Phase, Reason, Amount);
+}
+
+FPreflightConsequenceFees ULaunchSequenceComponent::GetFees() const
+{
+	const UWorld* World = GetWorld();
+	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const UMissionTemplate* Template = (GameMode && Director) ? GameMode->FindMissionTemplate(Director->GetPhaseState().RunType) : nullptr;
+	return Template ? Template->ConsequenceFees : FPreflightConsequenceFees();
+}
+
+FLaunchSequenceTuning ULaunchSequenceComponent::GetTuning() const
+{
+	const AShipExteriorVolume* Volume = AShipExteriorVolume::FindFirst(this);
+	return Volume ? Volume->GetLaunchTuning() : FLaunchSequenceTuning();
+}
+
+AHoldDoor* ULaunchSequenceComponent::FindDoor() const
+{
+	if (const AShipExteriorVolume* Volume = AShipExteriorVolume::FindFirst(this))
+	{
+		if (AHoldDoor* Door = Volume->GetDoor())
+		{
+			return Door;
+		}
+	}
+	return TTMLaunchSeqHelpers::LaunchSeqFindFirst<AHoldDoor>(this);
+}
+
+FVector ULaunchSequenceComponent::GetAftDirection() const
+{
+	const FVector ShipAft = TTMShipMotionBridge::GetShipAftDirection(this);
+	if (!ShipAft.IsNearlyZero())
+	{
+		return ShipAft;
+	}
+
+	if (const AShipExteriorVolume* Volume = AShipExteriorVolume::FindFirst(this))
+	{
+		return Volume->GetOutwardDirection().GetSafeNormal2D();
+	}
+	return FVector::ForwardVector;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Exterior switch (every machine)
+
+void ULaunchSequenceComponent::UpdateExteriorAndReplicate()
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	NetState.bExteriorSpace = NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase());
+	ApplyExteriorSwitch(NetState.bExteriorSpace, false);
+
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+}
+
+void ULaunchSequenceComponent::OnRep_NetState()
+{
+	ApplyExteriorSwitch(NetState.bExteriorSpace, false);
+}
+
+void ULaunchSequenceComponent::ApplyExteriorSwitch(bool bSpace, bool bForce)
+{
+	if (!bForce && bExteriorApplied && bAppliedExteriorSpace == bSpace)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	bExteriorApplied = true;
+	bAppliedExteriorSpace = bSpace;
+
+	int32 DockCount = 0;
+	int32 SpaceCount = 0;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		AActor* Actor = *It;
+		if (Actor->ActorHasTag(ExteriorDockTag))
+		{
+			Actor->SetActorHiddenInGame(bSpace);
+			Actor->SetActorEnableCollision(!bSpace);
+			++DockCount;
+		}
+		else if (Actor->ActorHasTag(ExteriorSpaceTag))
+		{
+			// Backdrops only: never collide (a starfield card must not stop crates leaving the door)
+			Actor->SetActorHiddenInGame(!bSpace);
+			Actor->SetActorEnableCollision(false);
+			++SpaceCount;
+		}
+	}
+
+	// Server, before the wall appears: nobody may be left overlapping it (the capsule would be pushed out into space)
+	if (bSpace && HasServerAuthority())
+	{
+		ClearPawnsFromDoorways();
+	}
+
+	int32 VolumeCount = 0;
+	for (TActorIterator<AShipExteriorVolume> It(World); It; ++It)
+	{
+		It->SetPawnBlockerEnabled(bSpace);
+		++VolumeCount;
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("[%s] Exterior: %s (%d dock actor(s) %s, %d space actor(s) %s, pawn wall %s on %d doorway(s))."),
+		GetOwner() && GetOwner()->HasAuthority() ? TEXT("Server") : TEXT("Client"), bSpace ? TEXT("SPACE") : TEXT("dock"),
+		DockCount, bSpace ? TEXT("hidden") : TEXT("shown"), SpaceCount, bSpace ? TEXT("shown") : TEXT("hidden"),
+		bSpace ? TEXT("on") : TEXT("off"), VolumeCount);
+}
+
+#undef LOCTEXT_NAMESPACE

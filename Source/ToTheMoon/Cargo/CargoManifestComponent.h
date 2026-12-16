@@ -26,6 +26,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCargoManifestChangedSignature);
  *     crate not aboard is forfeited with one RecordFee(Boarding) line each, and the manifest closes until the next
  *     MissionStart (so a debug jump back to Boarding never charges twice).
  *   - Entering Launch: forfeited crates are taken away (hidden, no collision) by the ground crew.
+ *   - In flight: the launch sequence flags crates Lost (MarkCrateLost) when they go overboard or were left outside.
  *  Clients: read the replicated manifest (HUD line, ManifestStatus). OnManifestChanged fires on both sides.
  */
 UCLASS(ClassGroup = (Cargo), meta = (BlueprintSpawnableComponent))
@@ -48,8 +49,18 @@ public:
 	/** Looks up an entry by id (case-insensitive). Null if not on the manifest. */
 	const FCargoManifestEntry* FindEntry(FName ManifestId) const;
 
+	/** Looks up the entry of a crate actor. Null if the actor is not on the manifest (ship props, passenger runs). */
+	const FCargoManifestEntry* FindEntryForCrate(const AActor* Crate) const;
+
 	/** "C-04 Heavy" for an entry. */
 	static FString GetEntryLabel(const FCargoManifestEntry& Entry);
+
+	/**
+	 *  Server (launch sequence, stage 3d): the crate is gone in flight (lost overboard, or left on the dock at lift-off).
+	 *  Flags the entry Lost (the manifest line shows "Lost: C-02"); the caller removes the crate and charges the fee.
+	 *  Returns false if the crate is not on the manifest or already lost.
+	 */
+	bool MarkCrateLost(const AActor* Crate);
 
 	/** Fires when the manifest changes (server on change, clients on replication). */
 	UPROPERTY(BlueprintAssignable, Category = "Cargo")

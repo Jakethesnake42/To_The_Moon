@@ -763,6 +763,7 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
    **Build spec: `Docs/PreflightChecks_Plan.md`** (five items, straps folded in from 2f, signed vs true, launch key, minimal launch shake, seeded consequences).
 4. **Timed cargo unload.** Client pallets, foreman sign-off, dock clock (soft: late fee per crate), condition per
    crate. Test: unload in time vs. late, compare results. [gameplay-coder]
+   **Build spec: `Docs/ArrivalUnload_Plan.md`** (Cruise auto-ends, automatic docking at Gibby's Orbital Depot, a third "depot" exterior, crate condition, delivery zone and SIGN FOR DELIVERY button, receipt with Late and Damaged stamps, hooks for refuel and payout).
 5. **Refuel hose.** Hose cable, nozzle plug-in snap, pump lever, fuel level. Test: 2 players plug in and fill;
    the hose shape and plug state agree on both clients. [physics-netcode for the hose; gameplay-coder for pump and
    fuel state; pipeline-artist for pump, hose, nozzle, port]
