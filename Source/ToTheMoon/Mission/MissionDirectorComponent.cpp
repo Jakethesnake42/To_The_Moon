@@ -36,6 +36,7 @@ void UMissionDirectorComponent::EndPlay(const EEndPlayReason::Type EndPlayReason
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+		World->GetTimerManager().ClearTimer(AutoAdvanceTimerHandle);
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -124,6 +125,7 @@ bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMis
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+		World->GetTimerManager().ClearTimer(AutoAdvanceTimerHandle);
 	}
 
 	ActivePhases = MoveTemp(CleanPhases);
@@ -267,6 +269,7 @@ void UMissionDirectorComponent::EnterPhaseAtIndex(int32 Index)
 	if (World)
 	{
 		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+		World->GetTimerManager().ClearTimer(AutoAdvanceTimerHandle);
 	}
 
 	const EMissionPhase OldPhase = PhaseState.Phase;
@@ -284,15 +287,24 @@ void UMissionDirectorComponent::EnterPhaseAtIndex(int32 Index)
 		World->GetTimerManager().SetTimer(PhaseTimerHandle, this, &UMissionDirectorComponent::HandlePhaseTimerElapsed, PhaseState.PhaseDuration, false);
 	}
 
+	// The phase ends by itself (flight length): tagged with the serial so a stale timer never moves a later phase on
+	if (World && Entry.AutoAdvanceSeconds > 0.0f)
+	{
+		World->GetTimerManager().SetTimer(AutoAdvanceTimerHandle,
+			FTimerDelegate::CreateUObject(this, &UMissionDirectorComponent::HandleAutoAdvanceElapsed, PhaseState.PhaseSerial),
+			Entry.AutoAdvanceSeconds, false);
+	}
+	const FString AutoText = Entry.AutoAdvanceSeconds > 0.0f ? FString::Printf(TEXT(", moves on by itself in %.0f s"), Entry.AutoAdvanceSeconds) : FString();
+
 	if (PhaseState.PhaseDuration > 0.0f)
 	{
-		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (timer %.0f s, late fee %d)."),
-			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString(), PhaseState.PhaseDuration, Entry.LateFee);
+		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (timer %.0f s, late fee %d%s)."),
+			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString(), PhaseState.PhaseDuration, Entry.LateFee, *AutoText);
 	}
 	else
 	{
-		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (untimed)."),
-			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString());
+		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (untimed%s)."),
+			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString(), *AutoText);
 	}
 
 	BroadcastPhaseChange(OldPhase);
@@ -303,6 +315,7 @@ void UMissionDirectorComponent::CompleteMission()
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+		World->GetTimerManager().ClearTimer(AutoAdvanceTimerHandle);
 	}
 
 	const EMissionPhase OldPhase = PhaseState.Phase;
@@ -323,6 +336,17 @@ void UMissionDirectorComponent::CompleteMission()
 void UMissionDirectorComponent::HandlePhaseTimerElapsed()
 {
 	ExpireCurrentTimer(false);
+}
+
+void UMissionDirectorComponent::HandleAutoAdvanceElapsed(int32 PhaseSerial)
+{
+	if (!IsMissionActive() || PhaseSerial != PhaseState.PhaseSerial)
+	{
+		return;
+	}
+
+	UE_LOG(LogMission, Log, TEXT("%s is over (auto-advance): on to the next phase."), *GetPhaseDisplayName(PhaseState.Phase).ToString());
+	AdvancePhase();
 }
 
 bool UMissionDirectorComponent::ExpireCurrentTimer(bool bForced)
@@ -475,6 +499,23 @@ float UMissionDirectorComponent::GetTimeLeftSeconds() const
 
 	const double Elapsed = GetServerWorldTime() - PhaseState.PhaseStartServerTime;
 	return static_cast<float>(static_cast<double>(PhaseState.PhaseDuration) - Elapsed);
+}
+
+float UMissionDirectorComponent::GetAutoAdvanceSecondsLeft() const
+{
+	if (!IsMissionActive() || !ActivePhases.IsValidIndex(PhaseState.PhaseIndex))
+	{
+		return -1.0f;
+	}
+
+	const float AutoSeconds = ActivePhases[PhaseState.PhaseIndex].AutoAdvanceSeconds;
+	if (AutoSeconds <= 0.0f)
+	{
+		return -1.0f;
+	}
+
+	const double Elapsed = GetServerWorldTime() - PhaseState.PhaseStartServerTime;
+	return FMath::Max(0.0f, static_cast<float>(static_cast<double>(AutoSeconds) - Elapsed));
 }
 
 FText UMissionDirectorComponent::GetPhaseDisplayName(EMissionPhase Phase)

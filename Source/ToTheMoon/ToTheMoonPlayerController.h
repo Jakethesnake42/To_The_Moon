@@ -238,6 +238,40 @@ public:
 	UFUNCTION(Exec)
 	void LaunchStatus();
 
+	// ---- Arrival and delivery debug console commands (stage 4; any player; forwarded to the server; disabled in Shipping) ----
+
+	/** DockNow: after lift-off and before the unload, docks at once (no brake, no clunk) and jumps to the phase after Arrival. */
+	UFUNCTION(Exec)
+	void DockNow();
+
+	/** ArrivalStatus: prints the docking state (destination, exterior, T+, and on the host the timeline and physics APIs). */
+	UFUNCTION(Exec)
+	void ArrivalStatus();
+
+	/** DeliveryStatus: prints the live unload tally (each crate on the pad or not, condition) and the zones. */
+	UFUNCTION(Exec)
+	void DeliveryStatus();
+
+	/** DeliveryReceipt: prints the frozen receipt table (outcome, condition, on time or late, fee, who signed, time left). */
+	UFUNCTION(Exec)
+	void DeliveryReceipt();
+
+	/** CargoToZone <Id|All>: teleports a crate (or every crate aboard) onto the delivery pad. Only while docked. */
+	UFUNCTION(Exec)
+	void CargoToZone(const FString& IdOrAll);
+
+	/** SignDelivery: same as finishing the hold on the sign button (no range or hold time). */
+	UFUNCTION(Exec)
+	void SignDelivery();
+
+	/** CrateDamage <Id>: gives a crate one dent (damaged from the first) during a mission. */
+	UFUNCTION(Exec)
+	void CrateDamage(const FString& Id);
+
+	/** CrateStatus: prints every manifest crate's condition, dents and dent threshold. */
+	UFUNCTION(Exec)
+	void CrateStatus();
+
 protected:
 
 	UFUNCTION(Server, Reliable)
@@ -273,6 +307,18 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerDoorPop();
+
+	UFUNCTION(Server, Reliable)
+	void ServerDockNow();
+
+	UFUNCTION(Server, Reliable)
+	void ServerCargoToZone(const FString& IdOrAll);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSignDelivery();
+
+	UFUNCTION(Server, Reliable)
+	void ServerCrateDamage(const FString& Id);
 
 	/** Prints a line to this player's console and to the log. */
 	void PrintMissionDebug(const FString& Line);

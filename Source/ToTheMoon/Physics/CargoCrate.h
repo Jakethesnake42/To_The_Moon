@@ -13,6 +13,10 @@ class ACargoCrate;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCargoSecuredChanged, ACargoCrate*, Crate, bool, bSecured);
 
+/** Server: a hard knock on a crate (Docs/ArrivalUnload_Plan.md section 4). ImpactSpeedCmS is the counted speed (after any
+ *  ship-motion scale), always at or above the crate's threshold. */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCrateHardImpact, ACargoCrate* /*Crate*/, float /*ImpactSpeedCmS*/);
+
 /** Replicated "secured" lock: the flag plus the exact transform it is locked at (FRepMovement rounds rotation to about
  *  1.4 degrees, which a player brushing the crate would feel as tiny corrections). */
 USTRUCT()
@@ -42,9 +46,17 @@ struct FCargoSecuredState
  *  (kinematic: it still blocks players and crates). Ship shake, draft, kicks and player shoves do not move it, and it
  *  cannot be grabbed. Releasing it resumes simulation where it is, at rest.
  *
+ *  Hard impacts (stage 4, server only): a knock whose speed along the contact normal reaches the crate's threshold
+ *  (UCargoCrateType::HardImpactThresholdCmS from the crate's UCargoItemComponent, or HardImpactThresholdOverrideCmS)
+ *  raises OnHardImpact, at most once per HardImpactCooldownSeconds. Not counted: while secured, for
+ *  HardImpactIgnoreAfterTeleportSeconds after ResetToTransform or any server teleport, for a moment after a grab,
+ *  contacts with players (the holder or anyone else), and set-downs by a holder (contacts from below while held).
+ *  Knocks against a lighter crate count less (see EvaluateHardImpact); while the ship moves they count harder
+ *  (AShipInteriorVolume::GetImpactSpeedScale).
+ *
  *  Interface for the cargo/manifest code (gameplay-coder): ResetToTransform() and IsHeld(). Pre-flight (via
- *  Preflight/ShipMotionBridge): SetSecured(), IsSecured(), Kick(). Cargo data lives in their own component added to
- *  the Blueprint; this class does not know about it.
+ *  Preflight/ShipMotionBridge): SetSecured(), IsSecured(), Kick(). Arrival (via Arrival/ArrivalMotionBridge):
+ *  OnHardImpact. Cargo data lives in its own component; this class only reads the crate type's dent threshold from it.
  */
 UCLASS()
 class TOTHEMOON_API ACargoCrate : public AActor
@@ -79,6 +91,24 @@ public:
 	/** Fires on server and clients when the secured lock changes. */
 	UPROPERTY(BlueprintAssignable, Category="Crate")
 	FOnCargoSecuredChanged OnSecuredChanged;
+
+	/** Server only: a hard impact (see the class comment). Bind with AddUObject / AddWeakLambda; never fires on clients. */
+	FOnCrateHardImpact OnHardImpact;
+
+	/** Server: the speed a knock must reach to count (cm/s). 0 = hard impacts are not reported for this crate. */
+	UFUNCTION(BlueprintPure, Category="Crate|Damage")
+	float GetHardImpactThresholdCmS() const { return ActiveHardImpactThresholdCmS; }
+
+	/** Server: change the threshold at runtime (cm/s; 0 turns reporting off). Normally read from the crate type. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Crate|Damage")
+	void SetHardImpactThresholdCmS(float ThresholdCmS);
+
+	/** Server: count no hard impacts for Seconds (a gameplay move of the crate that is not ResetToTransform or a teleport). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Crate|Damage")
+	void IgnoreHardImpactsFor(float Seconds);
+
+	/** Server: hard impacts are evaluated here (then the usual hit dispatch). */
+	virtual void DispatchPhysicsCollisionHit(const FRigidBodyCollisionInfo& MyInfo, const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData) override;
 
 	UStaticMeshComponent* GetCrateMesh() const { return CrateMesh; }
 	UGrabbableComponent* GetGrabbable() const { return Grabbable; }
@@ -190,7 +220,67 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Network", meta=(ClampMin="0"))
 	float RestMismatchSnapBelowCm = 15.f;
 
+	/** Hard impact threshold for this crate (cm/s), overriding its crate type's HardImpactThresholdCmS. 0 = use the type
+	 *  (no type: no hard impacts, e.g. the cart and the fuel nozzle). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Damage", meta=(ClampMin="0"))
+	float HardImpactThresholdOverrideCmS = 0.f;
+
+	/** One crash = one dent: after a hard impact, further ones are ignored for this long (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Damage", meta=(ClampMin="0"))
+	float HardImpactCooldownSeconds = 0.5f;
+
+	/** No hard impacts for this long (s) after ResetToTransform or any server teleport (a crate put 1 m above the hold
+	 *  floor by CargoToHold falls about 70 cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Damage", meta=(ClampMin="0"))
+	float HardImpactIgnoreAfterTeleportSeconds = 1.f;
+
+	/** No hard impacts for this long (s) after someone grabs it (the spring yanks it to the hold point). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Damage", meta=(ClampMin="0"))
+	float HardImpactIgnoreAfterGrabSeconds = 0.3f;
+
+	/** While held, a contact whose normal points up into the crate at least this much (cos of the angle from vertical)
+	 *  is the holder setting it down, never a dent. Walls and ceilings still count. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Damage", meta=(ClampMin="0", ClampMax="1"))
+	float HeldSetDownMinNormalZ = 0.7f;
+
 private:
+	/** Server: hard impact bookkeeping (see the Crate|Damage properties). */
+	void ResolveHardImpactThreshold();
+	void EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData);
+	void SnapshotPreStepVelocity();
+	void OnCrateTransformUpdated(USceneComponent* Component, EUpdateTransformFlags Flags, ETeleportType Teleport);
+
+	UFUNCTION()
+	void OnHoldersChangedForImpacts(UGrabbableComponent* InGrabbable);
+
+	/** Server: threshold in use (cm/s; 0 = off). */
+	float ActiveHardImpactThresholdCmS = 0.f;
+
+	/** Server: hard impacts are ignored until this world time (teleport, grab) and after the last one (cooldown). */
+	double HardImpactIgnoreUntil = -1.0;
+	double LastHardImpactTime = -1000.0;
+
+	/** Server: the body's velocity at the start of this frame's physics step (game thread, TG_PrePhysics): the speed a
+	 *  contact in this step closes at. The post-step velocity is already the bounce. */
+	FVector PreStepLinearVelocity = FVector::ZeroVector;
+	FVector PreStepAngularVelocityRad = FVector::ZeroVector;
+
+	/** GFrameCounter of the snapshot (0 = none): only this frame's snapshot is used. */
+	uint64 PreStepFrame = 0;
+
+	/** Server: holders last seen (a grab is an increase). */
+	int32 LastSeenHolderCount = 0;
+
+	/** Server: bodies touched in the last few frames (a contact that persists is not a new knock). Null = unknown body. */
+	struct FCrateRecentContact
+	{
+		TWeakObjectPtr<UPrimitiveComponent> Component;
+		uint64 Frame = 0;
+	};
+	TArray<FCrateRecentContact> RecentContacts;
+
+	FDelegateHandle TransformUpdatedHandle;
+
 	/** Client tick: converge a copy that disagrees with a resting server crate (see RestMismatchToleranceCm). */
 	void UpdateClientRestCheck();
 

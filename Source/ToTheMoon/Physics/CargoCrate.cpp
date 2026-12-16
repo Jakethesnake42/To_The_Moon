@@ -3,11 +3,17 @@
 #include "Physics/CargoCrate.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/CargoPhysicsLog.h"
+#include "Physics/ShipInteriorVolume.h"
+#include "Cargo/CargoItemComponent.h"
+#include "Cargo/CargoCrateType.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Net/UnrealNetwork.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "HAL/IConsoleManager.h"
+#include "PhysicsPublic.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "PhysicsReplicationInterface.h"
 #include "CollisionQueryParams.h"
@@ -16,6 +22,24 @@ DEFINE_LOG_CATEGORY(LogCargoPhysics);
 
 namespace CargoCrateLocal
 {
+	/** Tuning aid for hard impact thresholds: logs every evaluated knock (server). */
+	static int32 GCargoCrateImpactDebug = 0;
+	static FAutoConsoleVariableRef CVarCargoCrateImpactDebug(
+		TEXT("cargo.Crate.ImpactDebug"),
+		GCargoCrateImpactDebug,
+		TEXT("1 = log every crate knock of at least 100 cm/s (counted or not, and why) on the server, for tuning the hard ")
+		TEXT("impact (dent) thresholds. 0 = only hard impacts are logged (default)."),
+		ECVF_Default);
+
+	/** Debug log floor for cargo.Crate.ImpactDebug (cm/s). */
+	constexpr float CargoCrateImpactDebugMinCmS = 100.f;
+
+	/** A pair reported again within this many frames is the same contact (resting, sliding, pushed), not a new knock. */
+	constexpr uint64 CargoCrateContactMemoryFrames = 3;
+
+	/** Contact memory entries older than this (frames) are dropped. */
+	constexpr uint64 CargoCrateContactForgetFrames = 30;
+
 	/** Rest check: a pawn this close (cm) to the crate's box counts as in the way of a snap. */
 	constexpr float CargoCratePawnClearanceCm = 3.f;
 
@@ -98,6 +122,19 @@ void ACargoCrate::BeginPlay()
 		{
 			SetSecured(true);
 		}
+
+		// Hard impacts (server only): threshold from the crate type, teleports, grabs. No dents while it settles at spawn.
+		ResolveHardImpactThreshold();
+		if (CrateMesh)
+		{
+			TransformUpdatedHandle = CrateMesh->TransformUpdated.AddUObject(this, &ACargoCrate::OnCrateTransformUpdated);
+		}
+		if (Grabbable)
+		{
+			Grabbable->OnHoldersChanged.AddDynamic(this, &ACargoCrate::OnHoldersChangedForImpacts);
+			LastSeenHolderCount = Grabbable->GetNumHolders();
+		}
+		IgnoreHardImpactsFor(HardImpactIgnoreAfterTeleportSeconds);
 	}
 	else if (SecuredState.bSecured)
 	{
@@ -128,6 +165,270 @@ void ACargoCrate::Tick(float DeltaSeconds)
 				MaxLinearSpeedCmS, Grabbable ? Grabbable->GetNumHolders() : 0);
 		}
 	}
+
+	// After the clamp: what this frame's physics step starts from (hard impacts)
+	SnapshotPreStepVelocity();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Hard impacts (server only, Docs/ArrivalUnload_Plan.md section 4)
+
+void ACargoCrate::ResolveHardImpactThreshold()
+{
+	float Threshold = HardImpactThresholdOverrideCmS;
+	if (Threshold <= 0.f)
+	{
+		const UCargoItemComponent* Item = FindComponentByClass<UCargoItemComponent>();
+		const UCargoCrateType* Type = Item ? Item->CrateType.Get() : nullptr;
+		Threshold = Type ? Type->HardImpactThresholdCmS : 0.f;
+	}
+	SetHardImpactThresholdCmS(Threshold);
+}
+
+void ACargoCrate::SetHardImpactThresholdCmS(float ThresholdCmS)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	ActiveHardImpactThresholdCmS = FMath::Max(ThresholdCmS, 0.f);
+	if (ActiveHardImpactThresholdCmS > 0.f)
+	{
+		// Hit events on (never switched off here: a Blueprint may want them for sounds), and a snapshot every frame
+		if (CrateMesh && !CrateMesh->BodyInstance.bNotifyRigidBodyCollision)
+		{
+			CrateMesh->SetNotifyRigidBodyCollision(true);
+		}
+		SetActorTickInterval(0.f);
+	}
+	UE_LOG(LogCargoPhysics, Verbose, TEXT("[Crate] %s hard impacts: %s"), *GetName(),
+		ActiveHardImpactThresholdCmS > 0.f ? *FString::Printf(TEXT("from %.0f cm/s"), ActiveHardImpactThresholdCmS) : TEXT("off"));
+}
+
+void ACargoCrate::IgnoreHardImpactsFor(float Seconds)
+{
+	const UWorld* World = GetWorld();
+	if (!HasAuthority() || !World || Seconds <= 0.f)
+	{
+		return;
+	}
+	HardImpactIgnoreUntil = FMath::Max(HardImpactIgnoreUntil, World->GetTimeSeconds() + Seconds);
+	PreStepFrame = 0;	// the snapshot is from before the move
+}
+
+void ACargoCrate::OnCrateTransformUpdated(USceneComponent* Component, EUpdateTransformFlags Flags, ETeleportType Teleport)
+{
+	// Any server teleport (ResetToTransform, a debug or gameplay SetActorLocation with teleport). Physics moving the body
+	// syncs with SkipPhysicsUpdate and no teleport, so it never gets here.
+	if (Teleport != ETeleportType::None && !EnumHasAnyFlags(Flags, EUpdateTransformFlags::SkipPhysicsUpdate))
+	{
+		IgnoreHardImpactsFor(HardImpactIgnoreAfterTeleportSeconds);
+	}
+}
+
+void ACargoCrate::OnHoldersChangedForImpacts(UGrabbableComponent* InGrabbable)
+{
+	if (!HasAuthority() || !InGrabbable)
+	{
+		return;
+	}
+	const int32 Holders = InGrabbable->GetNumHolders();
+	if (Holders > LastSeenHolderCount)
+	{
+		// The grab spring yanks it toward the hold point: not a knock
+		IgnoreHardImpactsFor(HardImpactIgnoreAfterGrabSeconds);
+	}
+	LastSeenHolderCount = Holders;
+}
+
+void ACargoCrate::SnapshotPreStepVelocity()
+{
+	// Every crate that ticks this frame (also the cart, which ticks every frame): a crate hitting it reads its snapshot
+	if (!CrateMesh || !CrateMesh->IsSimulatingPhysics())
+	{
+		PreStepFrame = 0;
+		return;
+	}
+	PreStepLinearVelocity = CrateMesh->GetPhysicsLinearVelocity();
+	PreStepAngularVelocityRad = CrateMesh->GetPhysicsAngularVelocityInRadians();
+	PreStepFrame = GFrameCounter;
+}
+
+void ACargoCrate::DispatchPhysicsCollisionHit(const FRigidBodyCollisionInfo& MyInfo, const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData)
+{
+	if (ActiveHardImpactThresholdCmS > 0.f && HasAuthority())
+	{
+		EvaluateHardImpact(OtherInfo, RigidCollisionData);
+	}
+	Super::DispatchPhysicsCollisionHit(MyInfo, OtherInfo, RigidCollisionData);
+}
+
+void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData)
+{
+	using namespace CargoCrateLocal;
+
+	const UWorld* World = GetWorld();
+	if (!World || !CrateMesh || !CrateMesh->IsSimulatingPhysics() || SecuredState.bSecured || RigidCollisionData.ContactInfos.Num() == 0)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	const bool bDebug = GCargoCrateImpactDebug != 0;
+
+	// Players never dent crates in stage 4 (walking into one, the holder's capsule, a crate thrown at a friend)
+	AActor* OtherActor = OtherInfo.Actor.Get();
+	if (OtherActor && OtherActor->IsA<APawn>())
+	{
+		return;
+	}
+
+	// Only a new contact is a knock. Chaos reports a pair every step while it touches, so a crate already against the wall
+	// that a player keeps shoving (its velocity is set into the wall every move) would otherwise dent itself repeatedly.
+	UPrimitiveComponent* OtherComp = OtherInfo.Component.Get();
+	const uint64 Frame = GFrameCounter;
+	bool bWasTouching = false;
+	{
+		FCrateRecentContact* Entry = RecentContacts.FindByPredicate([OtherComp](const FCrateRecentContact& Item) { return Item.Component.Get() == OtherComp; });
+		if (Entry)
+		{
+			bWasTouching = Entry->Frame != Frame && Frame - Entry->Frame <= CargoCrateContactMemoryFrames;
+			Entry->Frame = Frame;
+		}
+		else
+		{
+			RecentContacts.Add({ OtherComp, Frame });
+		}
+		RecentContacts.RemoveAllSwap([Frame](const FCrateRecentContact& Item)
+		{
+			return Frame - Item.Frame > CargoCrateContactForgetFrames;
+		});
+	}
+	if (bWasTouching)
+	{
+		return;
+	}
+
+	if (Now < HardImpactIgnoreUntil || Now - LastHardImpactTime < HardImpactCooldownSeconds)
+	{
+		return;
+	}
+
+	// Velocities at the start of this step: the post-step velocity is already the bounce. Without this frame's snapshot
+	// (it ticked late, or just teleported) there is nothing reliable to measure.
+	if (PreStepFrame != GFrameCounter)
+	{
+		return;
+	}
+	const FVector MyCentre = CrateMesh->GetCenterOfMass();
+	const float MyMass = FMath::Max(CrateMesh->GetMass(), 0.1f);
+
+	// The other body: another crate's own snapshot, another simulating body's current velocity, else immovable (floor,
+	// walls, the door leaf, a secured crate: velocity 0, and a knock on it counts in full)
+	FVector OtherLinear = FVector::ZeroVector;
+	FVector OtherAngular = FVector::ZeroVector;
+	FVector OtherCentre = FVector::ZeroVector;
+	float OtherMass = 0.f;
+	if (OtherComp && OtherComp->IsSimulatingPhysics())
+	{
+		const ACargoCrate* OtherCrate = Cast<ACargoCrate>(OtherActor);
+		if (OtherCrate && OtherCrate->CrateMesh == OtherComp && OtherCrate->PreStepFrame == GFrameCounter)
+		{
+			OtherLinear = OtherCrate->PreStepLinearVelocity;
+			OtherAngular = OtherCrate->PreStepAngularVelocityRad;
+		}
+		else
+		{
+			OtherLinear = OtherComp->GetPhysicsLinearVelocity();
+			OtherAngular = OtherComp->GetPhysicsAngularVelocityInRadians();
+		}
+		OtherCentre = OtherComp->GetCenterOfMass();
+		OtherMass = FMath::Max(OtherComp->GetMass(), 0.1f);
+	}
+
+	// The ship's motion makes knocks count harder (the slide itself is capped slow for stability). The multiplier only
+	// applies to the linear closing speed up to ScaleCap (what the creep and the jolts cause): a rocking crate's spin
+	// (up to ~130 cm/s at a Standard's corner at the 120 deg/s spin cap) and faster hits (the runaway cart) count once.
+	// Scaling all of it made a rocking Standard log 1182 cm/s in a launch.
+	const AShipInteriorVolume* Ship = AShipInteriorVolume::Get(this);
+	const float ShipScale = Ship ? Ship->GetImpactSpeedScale(CrateMesh) : 1.f;
+	const float ScaleCap = Ship ? Ship->GetImpactScaleMaxClosingCmS() : 0.f;
+
+	// Per contact point of this pair this step: closing speed along the normal at the point (spin included), plus the
+	// ship bonus on its linear part. The hardest point counts.
+	const bool bHeld = IsHeld();
+	float Closing = 0.f;		// raw closing speed of the hardest point (for the log)
+	float LinearClosing = 0.f;	// its centre-of-mass part
+	float Scaled = 0.f;			// closing + ship bonus, the hardest point
+	bool bSetDownSkipped = false;
+	for (const FRigidBodyContactInfo& Contact : RigidCollisionData.ContactInfos)
+	{
+		if (Contact.bContactProbe)
+		{
+			continue;
+		}
+		// Normal pointing from the other body into this crate (don't rely on the pair order)
+		FVector Normal = Contact.ContactNormal.GetSafeNormal();
+		if (Normal.IsNearlyZero())
+		{
+			continue;
+		}
+		if (FVector::DotProduct(MyCentre - Contact.ContactPosition, Normal) < 0.f)
+		{
+			Normal = -Normal;
+		}
+		// A holder lowering it onto the floor or a stack sets it down, however fast they look down
+		if (bHeld && Normal.Z >= HeldSetDownMinNormalZ)
+		{
+			bSetDownSkipped = true;
+			continue;
+		}
+		const FVector MyPointVelocity = PreStepLinearVelocity + FVector::CrossProduct(PreStepAngularVelocityRad, Contact.ContactPosition - MyCentre);
+		const FVector OtherPointVelocity = OtherMass > 0.f
+			? OtherLinear + FVector::CrossProduct(OtherAngular, Contact.ContactPosition - OtherCentre)
+			: FVector::ZeroVector;
+		const float PointClosing = -FVector::DotProduct(MyPointVelocity - OtherPointVelocity, Normal);
+		if (PointClosing <= 0.f)
+		{
+			continue;
+		}
+		const float PointLinear = -FVector::DotProduct(PreStepLinearVelocity - (OtherMass > 0.f ? OtherLinear : FVector::ZeroVector), Normal);
+		const float PointScaled = PointClosing + (ShipScale - 1.f) * FMath::Clamp(PointLinear, 0.f, ScaleCap);
+		if (PointScaled > Scaled)
+		{
+			Scaled = PointScaled;
+			Closing = PointClosing;
+			LinearClosing = PointLinear;
+		}
+	}
+	if (Scaled <= 0.f)
+	{
+		return;
+	}
+
+	// A lighter body knocks this crate less: as heavy or heavier counts in full (like a wall), lighter by
+	// 2 x other / (mine + other). A thrown Small crate (10 kg) barely moves the Heavy (120 kg): 600 cm/s counts 92 on the
+	// Heavy, and in full on the Small.
+	const float MassWeight = OtherMass > 0.f ? FMath::Min(1.f, 2.f * OtherMass / (MyMass + OtherMass)) : 1.f;
+
+	const float Counted = Scaled * MassWeight;
+	const UCargoItemComponent* Item = FindComponentByClass<UCargoItemComponent>();
+	const FString Label = (Item && !Item->ManifestId.IsNone()) ? FString::Printf(TEXT("%s (%s)"), *Item->ManifestId.ToString(), *GetName()) : GetName();
+	if (Counted < ActiveHardImpactThresholdCmS)
+	{
+		if (bDebug && Counted >= CargoCrateImpactDebugMinCmS)
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s knock %.0f cm/s (closing %.0f, linear %.0f, ship x%.1f on up to %.0f, mass x%.2f) against %s: under %.0f%s"),
+				*Label, Counted, Closing, LinearClosing, ShipScale, ScaleCap, MassWeight, *GetNameSafe(OtherActor), ActiveHardImpactThresholdCmS,
+				bSetDownSkipped ? TEXT(" (set-down contact skipped)") : TEXT(""));
+		}
+		return;
+	}
+
+	LastHardImpactTime = Now;
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s HARD IMPACT %.0f cm/s (closing %.0f, linear %.0f, ship x%.1f on up to %.0f, mass x%.2f) against %s, threshold %.0f%s"),
+		*Label, Counted, Closing, LinearClosing, ShipScale, ScaleCap, MassWeight, *GetNameSafe(OtherActor), ActiveHardImpactThresholdCmS,
+		bHeld ? TEXT(", held") : TEXT(""));
+	OnHardImpact.Broadcast(this, Counted);
 }
 
 void ACargoCrate::ResetToTransform(const FTransform& Transform)
@@ -157,6 +458,8 @@ void ACargoCrate::ResetToTransform(const FTransform& Transform)
 		// A sleeping body stays asleep through a teleport and would hang in the air where it was put
 		CrateMesh->WakeAllRigidBodies();
 	}
+	// Wherever it was put (CargoToHold drops it from 1 m above the floor), settling there is not a dent
+	IgnoreHardImpactsFor(HardImpactIgnoreAfterTeleportSeconds);
 	++ResetCount;	// clients snap instead of sliding (OnRep_ResetCount)
 	ForceNetUpdate();
 }

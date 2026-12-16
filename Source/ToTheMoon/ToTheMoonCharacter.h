@@ -142,6 +142,21 @@ public:
 	UFUNCTION(Exec)
 	void PropSecure(const FString& OnOff);
 
+	// ---- Debug: docking motion (stage 4a). Same rules as above. ----
+
+	/** ShipBrake [Intensity]: start the docking brake tuned on the AShipInteriorVolume (loose things slide to the nose). */
+	UFUNCTION(Exec)
+	void ShipBrake(const FString& Intensity);
+
+	/** ShipClunk [SidewaysCmS]: the clamp clunk: KickAllLoose sideways (default 80 cm/s) + 30 cm/s hop, 20 cm/s random
+	 *  spread, camera jolt on every screen. Secured bodies must not move. */
+	UFUNCTION(Exec)
+	void ShipClunk(const FString& SidewaysCmS);
+
+	/** ShipDock: the physics of a docking without the mission: brake, then the clunk 1 s after it ends. */
+	UFUNCTION(Exec)
+	void ShipDock();
+
 protected:
 	UFUNCTION(Server, Reliable)
 	void ServerShipMotionDebug(uint8 Command, float Value);

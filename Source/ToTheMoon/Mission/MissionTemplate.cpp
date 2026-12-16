@@ -6,20 +6,25 @@ DEFINE_LOG_CATEGORY(LogMission);
 
 namespace TTMMissionTemplateDefaults
 {
-	// PLACEHOLDER numbers for economy-designer (no Docs/Economy.md yet). Timers in seconds, fees in credits.
-	// Designers override all of these by assigning a UMissionTemplate asset on the game mode.
+	// Numbers from economy-designer: Docs/Economy.md and Data/Milestone3_Economy.csv (Shore Leave is still a
+	// placeholder). Timers in seconds, fees in credits. A UMissionTemplate asset on the game mode overrides all of these.
 	constexpr float BoardingSeconds = 180.0f;
-	constexpr int32 BoardingLateFee = 500;
+	constexpr int32 BoardingLateFee = 250;
 
 	// The "launch slot" (Docs/PreflightChecks_Plan.md, Decision 5): soft, so going over costs one fee
 	constexpr float PreflightChecksSeconds = 90.0f;
-	constexpr int32 PreflightChecksLateFee = 300;
+	constexpr int32 PreflightChecksLateFee = 150;
 
 	constexpr float CargoUnloadSeconds = 240.0f;
-	constexpr int32 CargoUnloadLateFee = 750;
+	constexpr int32 CargoUnloadLateFee = 250;
 
 	constexpr float ShoreLeaveSeconds = 300.0f;
 	constexpr int32 ShoreLeaveLateFee = 500;
+
+	// The flight length (Docs/ArrivalUnload_Plan.md, Decision 1): Cruise ends by itself, In-flight Events blips past
+	// until the events stage gives it content. Cargo and Mixed runs only, as in the plan.
+	constexpr float CruiseAutoAdvanceSeconds = 45.0f;
+	constexpr float InFlightEventsAutoAdvanceSeconds = 1.0f;
 }
 
 TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType InRunType)
@@ -40,8 +45,9 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 	}
 
 	// Cruise: services and moods on passenger runs, the quiet re-strapping stretch on cargo runs
-	Result.Emplace(EMissionPhase::Cruise, 0.0f, 0);
-	Result.Emplace(EMissionPhase::InFlightEvents, 0.0f, 0);
+	const bool bAutoFlight = InRunType != EMissionRunType::Passenger;
+	Result.Emplace(EMissionPhase::Cruise, 0.0f, 0, bAutoFlight ? CruiseAutoAdvanceSeconds : 0.0f);
+	Result.Emplace(EMissionPhase::InFlightEvents, 0.0f, 0, bAutoFlight ? InFlightEventsAutoAdvanceSeconds : 0.0f);
 
 	// Arrival: docking at Gibby's Orbital Depot for the first destination
 	Result.Emplace(EMissionPhase::Arrival, 0.0f, 0);
@@ -61,4 +67,9 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 	Result.Emplace(EMissionPhase::Payout, 0.0f, 0);
 
 	return Result;
+}
+
+FText UMissionTemplate::GetDefaultDestinationName()
+{
+	return NSLOCTEXT("MissionTemplate", "DefaultDestination", "Gibby's Orbital Depot");
 }

@@ -1,0 +1,49 @@
+system,name,value,unit,lives_in,placeholder_before,status
+Mission,SoloTimerMultiplier,1.25,x every soft timer,"New: director scales TimerSeconds of each timed phase by this when exactly 1 player is connected at phase start (2-4 players: x1.0)",none (x1.0),Must (stage 5a)
+Boarding,BoardingSeconds,180,s,"Mission/MissionTemplate.cpp TTMMissionTemplateDefaults::BoardingSeconds (or template asset Phases[Boarding].TimerSeconds)",180,Built
+Boarding,BoardingLateFee,250,credits,"Mission/MissionTemplate.cpp TTMMissionTemplateDefaults::BoardingLateFee (or template asset Phases[Boarding].LateFee)",500,Built
+Preflight,PreflightChecksSeconds,90,s,"Mission/MissionTemplate.cpp TTMMissionTemplateDefaults::PreflightChecksSeconds",90,Built
+Preflight,PreflightChecksLateFee,150,credits,"Mission/MissionTemplate.cpp TTMMissionTemplateDefaults::PreflightChecksLateFee",300,Built
+Preflight,HoseRipFee,400,credits,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::HoseRipFee",400,Built
+Preflight,RoughRideFee,200,credits,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::RoughRideFee",250,Built
+Preflight,RunawayCartFee,200,credits,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::RunawayCartFee",200,Built
+Preflight,LoadShiftedFeePerCrate,200,credits per crate,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::LoadShiftedFeePerCrate",100,Built
+Preflight,DoorOpenInFlightFee,300,credits,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::DoorOpenInFlightFee",150,Built
+Preflight,DoorPoppedFee,300,credits,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::DoorPoppedFee",150,Built
+Preflight,GroundCrewShuttleFee,200,credits per player,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::GroundCrewShuttleFee (also billed by the depot crew shuttle in Refuel)",100,Built
+Preflight,LostPropFee.CART,500,credits,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::LostPropFees[CART]",500,Built
+Preflight,ByTheBookBonus,150,credits,"New: Payout/PayoutTypes.h FPayoutTuning::ByTheBookBonus (stage 6d)",none,Should
+Cargo,DeliveryPay.Small,350,credits,"New field UCargoCrateType::DeliveryPay; asset /Game/Cargo/Types/DA_CrateType_Small",300 (declared value),Must (stage 5a)
+Cargo,DeliveryPay.Standard,600,credits,"New field UCargoCrateType::DeliveryPay; asset DA_CrateType_Standard",600 (declared value),Must (stage 5a)
+Cargo,DeliveryPay.Fragile,950,credits,"New field UCargoCrateType::DeliveryPay; asset DA_CrateType_Fragile",1000 (declared value),Must (stage 5a)
+Cargo,DeliveryPay.Heavy,1200,credits,"New field UCargoCrateType::DeliveryPay; asset DA_CrateType_Heavy",1200 (declared value),Must (stage 5a)
+Cargo,DeclaredValue.Small,500,credits,"UCargoCrateType::DeclaredValue; asset DA_CrateType_Small (= lost overboard fee)",300,Built
+Cargo,DeclaredValue.Standard,900,credits,"UCargoCrateType::DeclaredValue; asset DA_CrateType_Standard",600,Built
+Cargo,DeclaredValue.Fragile,1500,credits,"UCargoCrateType::DeclaredValue; asset DA_CrateType_Fragile",1000,Built
+Cargo,DeclaredValue.Heavy,1300,credits,"UCargoCrateType::DeclaredValue; asset DA_CrateType_Heavy",1200,Built
+Cargo,ForfeitFee.Small,300,credits,"UCargoCrateType::ForfeitFee; asset DA_CrateType_Small (forfeit, swept at lift-off, undelivered x multiplier)",150,Built
+Cargo,ForfeitFee.Standard,350,credits,"UCargoCrateType::ForfeitFee; asset DA_CrateType_Standard",300,Built
+Cargo,ForfeitFee.Fragile,450,credits,"UCargoCrateType::ForfeitFee; asset DA_CrateType_Fragile",500,Built
+Cargo,ForfeitFee.Heavy,500,credits,"UCargoCrateType::ForfeitFee; asset DA_CrateType_Heavy",600,Built
+Arrival,CargoUnloadSeconds,240,s,"Mission/MissionTemplate.cpp TTMMissionTemplateDefaults::CargoUnloadSeconds",240,Built
+Arrival,CargoUnloadLateFee,250,credits,"Mission/MissionTemplate.cpp TTMMissionTemplateDefaults::CargoUnloadLateFee",750,Built
+Arrival,UndeliveredFeeMultiplier,1.0,x forfeit fee,"Arrival/ArrivalTypes.h FDeliveryFees::UndeliveredFeeMultiplier",1.0,Built
+Arrival,DamagedPayMultiplier,0.5,x delivery pay,"Arrival/ArrivalTypes.h FDeliveryFees::DamagedPayMultiplier",0.5,Built (used in stage 6)
+Arrival,LatePayMultiplier,0.8,x delivery pay,"Arrival/ArrivalTypes.h FDeliveryFees::LatePayMultiplier",0.8,Built (used in stage 6)
+Arrival,QuickTurnaroundBonus,200,credits,"Arrival/ArrivalTypes.h FDeliveryFees::QuickTurnaroundBonus",200,Should
+Arrival,QuickTurnaroundMinSecondsLeft,60,s,"Arrival/ArrivalTypes.h FDeliveryFees::QuickTurnaroundMinSecondsLeft",60,Should
+Refuel,PumpSlotSeconds,120,s,"Mission/MissionTemplate.cpp MakeDefaultPhases Refuel entry (stage 5a)",120,Must (stage 5a)
+Refuel,PumpSlotLateFee,100,credits,"Mission/MissionTemplate.cpp MakeDefaultPhases Refuel entry (stage 5a)",400,Must (stage 5a)
+Refuel,TankLitres,2000,L,"Refuel/RefuelTypes.h FRefuelTuning (stage 5a)",2000,Must (stage 5a)
+Refuel,ArrivalFuelPercent,25,%,"Refuel/RefuelTypes.h FRefuelTuning / template ArrivalFuelPercent (stage 5a)",25,Must (stage 5a)
+Refuel,FullFlowLitresPerSecond,40,L/s,"Refuel/RefuelTypes.h FRefuelTuning (stage 5a)",40,Must (stage 5a)
+Refuel,ClippedFlowLitresPerSecond,20,L/s,"Refuel/RefuelTypes.h FRefuelTuning (stage 5a)",20,Must (stage 5a)
+Refuel,DepotFuelPricePerLitre,0.4,credits/L,"Refuel/RefuelTypes.h FFuelPrices (stage 5a); full fill from 25% = 600",0.5,Must (stage 5a)
+Refuel,SpillCleaningFee,60,credits per pop-out,"Refuel/RefuelTypes.h FFuelPrices; spill line = spilled L x depot price + this",50,Must (stage 5a)
+Refuel,EmergencyFuelPricePerLitre,1.0,credits/L,"Refuel/RefuelTypes.h FFuelPrices (2.5x depot)",1.5,Must (stage 5a)
+Refuel,EmergencyCallOutFee,250,credits,"New: Refuel/RefuelTypes.h FFuelPrices::EmergencyCallOutFee, added once when any shortfall is billed",none,Must (stage 5a)
+Refuel,DroveOffWithHoseFee,400,credits,"Refuel/RefuelTypes.h FFuelPrices (same as HoseRipFee)",400,Must (stage 5a)
+Refuel,HoseLeftOutFee,150,credits,"Refuel/RefuelTypes.h FFuelPrices (stage 5f)",50,Should
+Payout,ContractPayMultiplier,1.0,x,"Mission/MissionTemplate.h ContractPayMultiplier (stage 5a)",1.0,Must (stage 5a)
+Payout,RatingExemplaryRatio,0.85,net / best possible net,"Payout/PayoutTypes.h FPayoutTuning (stage 5a); also needs no crate lost, forfeited or undelivered",0.85,Must (stage 6a)
+Payout,RatingAdequateRatio,0.25,net / best possible net,"Payout/PayoutTypes.h FPayoutTuning (stage 5a); SEE ME below this or when net < 0",0.25,Must (stage 6a)

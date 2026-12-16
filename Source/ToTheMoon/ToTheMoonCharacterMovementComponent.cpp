@@ -284,8 +284,78 @@ bool UToTheMoonCharacterMovementComponent::IsWalkable(const FHitResult& Hit) con
 
 void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
+	// Server, remote player: a teleport between its moves (a debug command RPC, a timer) shows up here at the latest
+	CheckServerDisplacement(TEXT("tick"));
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	TrackServerLocation();	// based movement (standing on a moving crate) moves it inside the tick
 	UpdateClientCrateStandIgnores();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Server: teleports close the trust window
+
+bool UToTheMoonCharacterMovementComponent::IsServerForRemoteClient() const
+{
+	return CharacterOwner && CharacterOwner->GetLocalRole() == ROLE_Authority && CharacterOwner->GetRemoteRole() == ROLE_AutonomousProxy;
+}
+
+void UToTheMoonCharacterMovementComponent::TrackServerLocation()
+{
+	if (UpdatedComponent && IsServerForRemoteClient())
+	{
+		ServerTrackedLocation = UpdatedComponent->GetComponentLocation();
+		bServerTrackedLocationValid = true;
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::CheckServerDisplacement(const TCHAR* Where)
+{
+	if (!bServerTrackedLocationValid || !UpdatedComponent || !IsServerForRemoteClient())
+	{
+		return;
+	}
+	const float Distance = FVector::Dist(UpdatedComponent->GetComponentLocation(), ServerTrackedLocation);
+	if (Distance > ServerTeleportDetectCm)
+	{
+		NoteServerTeleport(Where, Distance);
+	}
+	TrackServerLocation();
+}
+
+void UToTheMoonCharacterMovementComponent::NoteServerTeleport(const TCHAR* How, float DistanceCm)
+{
+	const UWorld* World = GetWorld();
+	if (!World || !IsServerForRemoteClient())
+	{
+		return;
+	}
+	// Until the client has taken the teleport (its next in-sync move), its moves still carry where it was: correct them
+	// as usual, never adopt them. Contacts from before the teleport belong to the old spot too.
+	TeleportTrustBlockStart = World->GetTimeSeconds();
+	bLoggedTeleportTrustBlock = false;
+	LastPhysicsContactTime = -1000.0;
+	bTrustClientPositionThisMove = false;
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: server teleport (%s, %.0f cm): client position trust off until the client is back in sync"),
+		*GetNameSafe(CharacterOwner), How, DistanceCm);
+}
+
+void UToTheMoonCharacterMovementComponent::OnTeleported()
+{
+	Super::OnTeleported();
+	if (IsServerForRemoteClient() && UpdatedComponent)
+	{
+		const float Distance = bServerTrackedLocationValid ? FVector::Dist(UpdatedComponent->GetComponentLocation(), ServerTrackedLocation) : 0.f;
+		NoteServerTeleport(TEXT("TeleportTo"), Distance);
+		TrackServerLocation();
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData)
+{
+	CheckServerDisplacement(TEXT("between moves"));
+	Super::ServerMove_PerformMovement(MoveData);
+	// After the move and its error handling (a trusted or engine adopt moves the capsule too)
+	TrackServerLocation();
 }
 
 void UToTheMoonCharacterMovementComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -528,13 +598,38 @@ bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(f
 	using namespace ToTheMoonMovementLocal;
 
 	bTrustClientPositionThisMove = false;
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	if (!Super::ServerExceedsAllowablePositionError(ClientTimeStamp, DeltaTime, Accel, ClientWorldLocation, RelativeClientLocation, ClientMovementBaseInterfaceData, ClientBaseBoneName, ClientMovementMode))
 	{
+		if (TeleportTrustBlockStart >= 0.0)
+		{
+			// The client has taken the server's teleport: trust can resume
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: client in sync %.2f s after the server teleport; trust back on"),
+				*GetNameSafe(CharacterOwner), Now - TeleportTrustBlockStart);
+			TeleportTrustBlockStart = -1.0;
+		}
 		return false;
 	}
 	if (PhysicsContactClientTrustCm <= 0.f || !UpdatedComponent)
 	{
 		return true;
+	}
+
+	// Right after a server teleport the client's moves still carry its old position: never adopt those
+	if (TeleportTrustBlockStart >= 0.0)
+	{
+		if (Now - TeleportTrustBlockStart <= TeleportTrustBlockMaxSeconds)
+		{
+			if (!bLoggedTeleportTrustBlock)
+			{
+				bLoggedTeleportTrustBlock = true;
+				UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: did not trust client position (error %.1f cm): server teleport not taken yet; corrected"),
+					*GetNameSafe(CharacterOwner), FVector::Dist(ClientWorldLocation, UpdatedComponent->GetComponentLocation()));
+			}
+			return true;
+		}
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: teleport trust block timed out after %.1f s"), *GetNameSafe(CharacterOwner), TeleportTrustBlockMaxSeconds);
+		TeleportTrustBlockStart = -1.0;
 	}
 
 	// Modes may differ only between walking and falling (standing on a crate copy the server does not have there, or
@@ -560,7 +655,6 @@ bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(f
 
 	// Budget: the distance adopted refills at PhysicsContactTrustCmPerSecond, so leaning on crates cannot be used to
 	// move faster than allowed for long
-	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	if (TrustBudgetCm < 0.f)
 	{
 		TrustBudgetCm = PhysicsContactClientTrustCm;

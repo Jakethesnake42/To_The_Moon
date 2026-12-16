@@ -33,7 +33,7 @@ public:
 
 	UMissionDirectorComponent* GetMissionDirector() const;
 
-	/** While the ship is in flight (after lift-off), new and respawning players start at the CrewQuarters point, never on the hidden dock. */
+	/** After lift-off (in flight and docked at the depot, until MissionStart), new and respawning players start at the CrewQuarters point, never on the hidden home dock. */
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	virtual bool ShouldSpawnAtStartSpot(AController* Player) override;
 

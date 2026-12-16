@@ -25,6 +25,9 @@
 #include "Preflight/LaunchKey.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Preflight/PreflightChecklistComponent.h"
+#include "Arrival/ArrivalSequenceComponent.h"
+#include "Arrival/CargoDeliveryComponent.h"
+#include "Cargo/CargoItemComponent.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "CollisionQueryParams.h"
@@ -628,9 +631,15 @@ void AToTheMoonPlayerController::MissionStatus()
 		TArray<FString> PhaseNames;
 		for (const FMissionPhaseEntry& Entry : Phases)
 		{
-			PhaseNames.Add(Entry.TimerSeconds > 0.0f
+			FString PhaseText = Entry.TimerSeconds > 0.0f
 				? FString::Printf(TEXT("%s (%.0fs, fee %d)"), *UMissionDirectorComponent::GetPhaseDisplayName(Entry.Phase).ToString(), Entry.TimerSeconds, Entry.LateFee)
-				: UMissionDirectorComponent::GetPhaseDisplayName(Entry.Phase).ToString());
+				: UMissionDirectorComponent::GetPhaseDisplayName(Entry.Phase).ToString();
+			if (Entry.AutoAdvanceSeconds > 0.0f)
+			{
+				// Moves on by itself (the flight length)
+				PhaseText += FString::Printf(TEXT(" [auto %.0fs]"), Entry.AutoAdvanceSeconds);
+			}
+			PhaseNames.Add(PhaseText);
 		}
 		if (PhaseNames.Num() > 0)
 		{
@@ -860,6 +869,14 @@ void AToTheMoonPlayerController::ManifestStatus()
 		if (Entry.bLost)
 		{
 			Line += TEXT(", LOST (overboard or left on the dock at lift-off)");
+		}
+		if (Entry.bDelivered)
+		{
+			Line += TEXT(", delivered (taken by the depot crew)");
+		}
+		if (const UCargoItemComponent* Item = Entry.Crate ? Entry.Crate->FindComponentByClass<UCargoItemComponent>() : nullptr)
+		{
+			Line += FString::Printf(TEXT(", %s"), *UCargoItemComponent::DescribeCondition(Item->GetCondition(), Item->GetDentCount()));
 		}
 		if (TTMCargoCrateBridge::IsCrateHeld(Entry.Crate))
 		{
@@ -1170,6 +1187,231 @@ void AToTheMoonPlayerController::ServerDoorPop_Implementation()
 	FString Message;
 	const bool bDone = LaunchSequence->DebugPopDoor(Message);
 	TTMPreflightCmdHelpers::ReplyPreflightCommand(this, FString::Printf(TEXT("[Ship] DoorPop %s: %s"), bDone ? TEXT("done") : TEXT("rejected"), *Message));
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Arrival and delivery debug commands (stage 4). The status commands read this machine's replicated copy; the rest
+// run on the server.
+
+namespace TTMArrivalCmdHelpers
+{
+	/** Server: answers the player who typed an arrival / delivery command and logs it. Message carries its own prefix. */
+	void ReplyArrivalCommand(APlayerController* Requester, const FString& Message)
+	{
+		UE_LOG(LogArrival, Log, TEXT("%s (requested by %s)"), *Message, *GetNameSafe(Requester ? Requester->PlayerState : nullptr));
+		if (Requester)
+		{
+			Requester->ClientMessage(Message);
+		}
+	}
+
+	/** The crate actor for a manifest id (case-insensitive), or null. */
+	AActor* FindManifestCrate(const UObject* WorldContextObject, const FString& Id)
+	{
+		const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(WorldContextObject);
+		if (!Manifest)
+		{
+			return nullptr;
+		}
+		for (const FCargoManifestEntry& Entry : Manifest->GetManifest().Entries)
+		{
+			if (Entry.ManifestId.ToString().Equals(Id, ESearchCase::IgnoreCase))
+			{
+				return Entry.Crate;
+			}
+		}
+		return nullptr;
+	}
+}
+
+void AToTheMoonPlayerController::DockNow()
+{
+#if !UE_BUILD_SHIPPING
+	ServerDockNow();
+#endif
+}
+
+void AToTheMoonPlayerController::ArrivalStatus()
+{
+#if !UE_BUILD_SHIPPING
+	const UArrivalSequenceComponent* Arrival = UArrivalSequenceComponent::Get(this);
+	if (!Arrival)
+	{
+		PrintMissionDebug(TEXT("Arrival: none (game state is not AToTheMoonGameState)."));
+		return;
+	}
+
+	const FString ArrivalLine = UArrivalSequenceComponent::BuildArrivalLine(this);
+	if (!ArrivalLine.IsEmpty())
+	{
+		PrintMissionDebug(ArrivalLine);
+	}
+
+	TArray<FString> Lines;
+	Arrival->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::DeliveryStatus()
+{
+#if !UE_BUILD_SHIPPING
+	const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(this);
+	if (!Delivery)
+	{
+		PrintMissionDebug(TEXT("Delivery: none (game state is not AToTheMoonGameState)."));
+		return;
+	}
+
+	bool bComplete = false;
+	const FString DeliveryLine = UCargoDeliveryComponent::BuildDeliveryLine(this, bComplete);
+	if (!DeliveryLine.IsEmpty())
+	{
+		PrintMissionDebug(FString::Printf(TEXT("%s%s"), *DeliveryLine, bComplete ? TEXT("  [all on the pad: 1 s sign]") : TEXT("")));
+	}
+
+	TArray<FString> Lines;
+	Delivery->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::DeliveryReceipt()
+{
+#if !UE_BUILD_SHIPPING
+	const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(this);
+	if (!Delivery)
+	{
+		PrintMissionDebug(TEXT("Delivery: none (game state is not AToTheMoonGameState)."));
+		return;
+	}
+
+	TArray<FString> Lines;
+	Delivery->GetReceiptTableLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::CargoToZone(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCargoToZone(IdOrAll.IsEmpty() ? FString(TEXT("All")) : IdOrAll);
+#endif
+}
+
+void AToTheMoonPlayerController::SignDelivery()
+{
+#if !UE_BUILD_SHIPPING
+	ServerSignDelivery();
+#endif
+}
+
+void AToTheMoonPlayerController::CrateDamage(const FString& Id)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCrateDamage(Id);
+#endif
+}
+
+void AToTheMoonPlayerController::CrateStatus()
+{
+#if !UE_BUILD_SHIPPING
+	const UCargoManifestComponent* ManifestComponent = UCargoManifestComponent::Get(this);
+	if (!ManifestComponent || ManifestComponent->GetManifest().Entries.Num() == 0)
+	{
+		PrintMissionDebug(TEXT("Crates: no manifest (MissionStart Cargo)."));
+		return;
+	}
+
+	for (const FCargoManifestEntry& Entry : ManifestComponent->GetManifest().Entries)
+	{
+		const UCargoItemComponent* Item = Entry.Crate ? Entry.Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (!Item)
+		{
+			PrintMissionDebug(FString::Printf(TEXT("  %s: no cargo item component"), *UCargoManifestComponent::GetEntryLabel(Entry)));
+			continue;
+		}
+		const FCargoConditionState& Condition = Item->GetConditionState();
+		PrintMissionDebug(FString::Printf(TEXT("  %s: %s | dent threshold %.0f cm/s%s"), *UCargoManifestComponent::GetEntryLabel(Entry),
+			*UCargoItemComponent::DescribeCondition(Condition.Condition, Condition.DentCount), Item->GetDamageThresholdCmS(),
+			Condition.DentCount > 0 ? *FString::Printf(TEXT(" | last dent %.0f cm/s"), Condition.LastDentSpeedCmS) : TEXT("")));
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::ServerDockNow_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	UArrivalSequenceComponent* Arrival = UArrivalSequenceComponent::Get(this);
+	if (!Arrival)
+	{
+		TTMArrivalCmdHelpers::ReplyArrivalCommand(this, TEXT("[Ship] DockNow rejected: no arrival sequence."));
+		return;
+	}
+
+	FString Message;
+	const bool bDone = Arrival->DebugDockNow(Message);
+	TTMArrivalCmdHelpers::ReplyArrivalCommand(this, FString::Printf(TEXT("[Ship] %s"), *Message));
+	(void)bDone;
+#endif
+}
+
+void AToTheMoonPlayerController::ServerCargoToZone_Implementation(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(this);
+	if (!Delivery)
+	{
+		TTMArrivalCmdHelpers::ReplyArrivalCommand(this, TEXT("[Cargo] CargoToZone rejected: no cargo delivery."));
+		return;
+	}
+
+	FString Message;
+	Delivery->DebugMoveCrateToZone(IdOrAll.Left(64), Message);
+	TTMArrivalCmdHelpers::ReplyArrivalCommand(this, FString::Printf(TEXT("[Cargo] %s"), *Message));
+#endif
+}
+
+void AToTheMoonPlayerController::ServerSignDelivery_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	// Same server path as finishing the hold on the sign button (no reach, no hold time)
+	FString Message;
+	UCargoDeliveryComponent::TrySignDelivery(this, this, TEXT("SignDelivery command"), Message);
+	TTMArrivalCmdHelpers::ReplyArrivalCommand(this, Message);
+#endif
+}
+
+void AToTheMoonPlayerController::ServerCrateDamage_Implementation(const FString& Id)
+{
+#if !UE_BUILD_SHIPPING
+	const FString SafeId = Id.Left(64);
+	AActor* Crate = TTMArrivalCmdHelpers::FindManifestCrate(this, SafeId);
+	UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+	if (!Item)
+	{
+		TTMArrivalCmdHelpers::ReplyArrivalCommand(this, FString::Printf(TEXT("[Cargo] CrateDamage rejected: no crate %s on the manifest."), *SafeId));
+		return;
+	}
+
+	if (!Item->AddDent(Item->GetDamageThresholdCmS(), TEXT("CrateDamage command")))
+	{
+		TTMArrivalCmdHelpers::ReplyArrivalCommand(this, FString::Printf(TEXT("[Cargo] CrateDamage rejected: %s cannot be dented now (removed?)."), *Item->ManifestId.ToString()));
+		return;
+	}
+
+	TTMArrivalCmdHelpers::ReplyArrivalCommand(this, FString::Printf(TEXT("[Cargo] CrateDamage: %s is now %s."), *Item->ManifestId.ToString(),
+		*UCargoItemComponent::DescribeCondition(Item->GetCondition(), Item->GetDentCount())));
 #endif
 }
 

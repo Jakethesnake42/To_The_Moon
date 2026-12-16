@@ -44,6 +44,11 @@ struct FCargoManifestEntry
 	/** Aboard when Boarding ended, but gone since: lost overboard in flight, or left on the dock at lift-off (hidden until the next MissionStart). */
 	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
 	bool bLost = false;
+
+	/** Signed for at the destination and taken away by the depot crew on entering Refuel (stage 4c; hidden until the
+	 *  next MissionStart). */
+	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
+	bool bDelivered = false;
 };
 
 /** The whole manifest, replicated as one struct so clients get the count and the closed flag together. */

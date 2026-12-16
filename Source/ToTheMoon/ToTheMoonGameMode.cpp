@@ -66,13 +66,13 @@ AActor* AToTheMoonGameMode::ChoosePlayerStart_Implementation(AController* Player
 		{
 			if (!bAlreadyLogged)
 			{
-				UE_LOG(LogPreflight, Log, TEXT("%s joins in flight: starting at crew quarters (%s)."), *GetNameSafe(Player), *CrewQuarters->GetName());
+				UE_LOG(LogPreflight, Log, TEXT("%s joins after lift-off: starting at crew quarters (%s)."), *GetNameSafe(Player), *CrewQuarters->GetName());
 			}
 			return CrewQuarters;
 		}
 		if (!bAlreadyLogged)
 		{
-			UE_LOG(LogPreflight, Warning, TEXT("%s joins in flight but no actor is tagged %s: using a normal player start (on the hidden dock)."),
+			UE_LOG(LogPreflight, Warning, TEXT("%s joins after lift-off but no actor is tagged %s: using a normal player start (on the hidden home dock)."),
 				*GetNameSafe(Player), *ULaunchSequenceComponent::CrewQuartersTag.ToString());
 		}
 	}
@@ -82,7 +82,7 @@ AActor* AToTheMoonGameMode::ChoosePlayerStart_Implementation(AController* Player
 
 bool AToTheMoonGameMode::ShouldSpawnAtStartSpot(AController* Player)
 {
-	// The remembered start spot is on the dock; in flight, pick again (crew quarters)
+	// The remembered start spot is on the home dock; after lift-off (in flight or at the depot), pick again (crew quarters)
 	if (ULaunchSequenceComponent::IsShipInFlight(this))
 	{
 		return false;

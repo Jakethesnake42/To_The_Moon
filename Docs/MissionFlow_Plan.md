@@ -767,8 +767,10 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
 5. **Refuel hose.** Hose cable, nozzle plug-in snap, pump lever, fuel level. Test: 2 players plug in and fill;
    the hose shape and plug state agree on both clients. [physics-netcode for the hose; gameplay-coder for pump and
    fuel state; pipeline-artist for pump, hose, nozzle, port]
+   **Build spec: `Docs/RefuelPayout_Plan.md`** (stages 5a-5f: the hose as a 12 m server tether plus a cosmetic cable, depot nozzle locked in the pump holster until Refuel, aim-and-push plug-in into the existing `AFuelPortSocket`, dead man's pump handle and a half-rate clip, surges that pop an unbraced nozzle, auto shut-off, 120 s pump slot, depart on the launch key, fuel bill, spill and emergency top-up lines).
 6. **Cut to payout and the results screen with the new lines** (checks skipped, timer fees, fuel spilled or short).
    Placeholder numbers, then real ones. [gameplay-coder; economy-designer for numbers]
+   **Build spec: `Docs/RefuelPayout_Plan.md`** (stages 6a-6d: categories on every ledger line, contract pay per delivered crate with the Damaged and Late cuts, net profit, Gibby's stamp EXEMPLARY / ADEQUATE / SEE ME, the `FRunSummary` hook with `OnRunCompleted`, a results screen on every player with a host-only CONTINUE that starts a new mission).
 
 **Milestone 4: passenger runs**
 7. **Passenger boarding.** Bags on the scale, seat assignment, belts, departure board. Test: board 4 passengers in

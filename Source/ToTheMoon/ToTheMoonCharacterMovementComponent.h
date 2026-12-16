@@ -146,6 +146,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="0"))
 	float PhysicsContactTrustMaxVerticalCm = 30.f;
 
+	/** Server: after the server teleports this (remote) player (TeleportTo, the ground crew shuttle, a debug or gameplay
+	 *  SetActorLocation), the trust above is off until the client is back in sync (a move within the normal error
+	 *  tolerance) or this many seconds pass. Moves sent before the client heard of the teleport carry its old position;
+	 *  trusting them undid up to PhysicsContactClientTrustCm of the teleport. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="0"))
+	float TeleportTrustBlockMaxSeconds = 2.f;
+
+	/** Server: the remote player's character moved by more than this (cm) between its own moves = a server teleport. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="1"))
+	float ServerTeleportDetectCm = 30.f;
+
 	/** A crate surface is a floor only when it is this flat (gravity-space normal Z; 0.9 is about 25 degrees). A crate
 	 *  tipped or jammed at an angle is never a ramp to walk up. You can still jump onto a crate's flat top. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates", meta=(ClampMin="0", ClampMax="1"))
@@ -156,6 +167,12 @@ public:
 
 	virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** Server: a TeleportTo of a remote player blocks the trust until the client is back in sync. */
+	virtual void OnTeleported() override;
+
+	/** Server: notes teleports that happened between the client's moves (see ServerTeleportDetectCm). */
+	virtual void ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData) override;
 
 protected:
 	/** Owning client: no standing weight on crate copies (the server's character presses the real crate; see
@@ -217,6 +234,24 @@ private:
 
 	/** Server: throttle for the "trusted client position" log line. */
 	double LastTrustLogTime = -1000.0;
+
+	/** Server, remote player: true for the character of a remote (autonomous proxy) client. */
+	bool IsServerForRemoteClient() const;
+
+	/** Server, remote player: a teleport happened (How for the log); blocks the trust (TeleportTrustBlockMaxSeconds). */
+	void NoteServerTeleport(const TCHAR* How, float DistanceCm);
+
+	/** Server, remote player: compare where the character is with where our own movement code left it. */
+	void CheckServerDisplacement(const TCHAR* Where);
+	void TrackServerLocation();
+
+	/** Server: world time the current teleport block started (< 0 = none), and whether it was logged as used. */
+	double TeleportTrustBlockStart = -1.0;
+	bool bLoggedTeleportTrustBlock = false;
+
+	/** Server: where our own movement code last left the capsule (teleport detection). */
+	FVector ServerTrackedLocation = FVector::ZeroVector;
+	bool bServerTrackedLocationValid = false;
 
 	/** Locally controlled: copy the grabber's effective carry state into the move values. */
 	void PullLocalCarryState();

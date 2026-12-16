@@ -28,6 +28,7 @@
 
 const FName ULaunchSequenceComponent::ExteriorDockTag(TEXT("ShipExterior_Dock"));
 const FName ULaunchSequenceComponent::ExteriorSpaceTag(TEXT("ShipExterior_Space"));
+const FName ULaunchSequenceComponent::ExteriorDepotTag(TEXT("ShipExterior_Depot"));
 const FName ULaunchSequenceComponent::CrewQuartersTag(TEXT("CrewQuarters"));
 
 namespace TTMLaunchSeqHelpers
@@ -122,8 +123,8 @@ void ULaunchSequenceComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// Every machine: the level starts docked (starfield hidden); a late joiner gets whatever the state says
-	ApplyExteriorSwitch(NetState.bExteriorSpace, true);
+	// Every machine: the level starts at the home dock (starfield and depot hidden); a late joiner gets whatever the state says
+	ApplyExteriorSwitch(NetState.Exterior, true);
 
 	if (!HasServerAuthority())
 	{
@@ -189,10 +190,28 @@ bool ULaunchSequenceComponent::IsFlightPhase(EMissionPhase Phase)
 		|| Phase == EMissionPhase::Cruise || Phase == EMissionPhase::InFlightEvents;
 }
 
+bool ULaunchSequenceComponent::IsAwayPhase(EMissionPhase Phase)
+{
+	return IsFlightPhase(Phase) || Phase == EMissionPhase::Arrival || Phase == EMissionPhase::CargoUnload
+		|| Phase == EMissionPhase::ShoreLeave || Phase == EMissionPhase::Refuel || Phase == EMissionPhase::Payout;
+}
+
+FString ULaunchSequenceComponent::GetExteriorName(EShipExterior InExterior)
+{
+	switch (InExterior)
+	{
+	case EShipExterior::HomeDock:	return TEXT("HomeDock");
+	case EShipExterior::Space:		return TEXT("Space");
+	case EShipExterior::Depot:		return TEXT("Depot");
+	default:						return TEXT("Unknown");
+	}
+}
+
 bool ULaunchSequenceComponent::IsShipInFlight(const UObject* WorldContextObject)
 {
+	// Stage 4: "lifted off this mission" (the home dock is gone until MissionStart, also while docked at the depot)
 	const ULaunchSequenceComponent* LaunchSequence = Get(WorldContextObject);
-	return LaunchSequence && LaunchSequence->NetState.bExteriorSpace;
+	return LaunchSequence && LaunchSequence->NetState.bLiftedOff;
 }
 
 AActor* ULaunchSequenceComponent::FindCrewQuarters(const UObject* WorldContextObject)
@@ -248,8 +267,18 @@ void ULaunchSequenceComponent::GetDebugStatusLines(TArray<FString>& OutLines) co
 			: FString(TEXT("skipped (debug jump past Launch)"));
 	}
 
+	const TCHAR* ExteriorText = TEXT("home dock");
+	if (NetState.Exterior == EShipExterior::Space)
+	{
+		ExteriorText = TEXT("SPACE (dock hidden, pawn wall on, lost overboard checked)");
+	}
+	else if (NetState.Exterior == EShipExterior::Depot)
+	{
+		ExteriorText = TEXT("DEPOT (docked, no pawn wall)");
+	}
+
 	OutLines.Add(FString::Printf(TEXT("Launch sequence: lifted off %s | exterior %s | launch %s"),
-		NetState.bLiftedOff ? TEXT("yes") : TEXT("no"), NetState.bExteriorSpace ? TEXT("SPACE (dock hidden, pawn wall on)") : TEXT("dock"), *Launch));
+		NetState.bLiftedOff ? TEXT("yes") : TEXT("no"), ExteriorText, *Launch));
 
 	if (!HasServerAuthority())
 	{
@@ -275,9 +304,11 @@ void ULaunchSequenceComponent::GetDebugStatusLines(TArray<FString>& OutLines) co
 	{
 		Pending.Add(TEXT("door pop waits for Cruise"));
 	}
-	OutLines.Add(FString::Printf(TEXT("  Server: %s | draft %s | %d cargo item(s) watched for overboard%s"),
+	OutLines.Add(FString::Printf(TEXT("  Server: %s | draft %s | %d cargo item(s) watched for overboard%s%s%s"),
 		Pending.Num() > 0 ? *FString::Join(Pending, TEXT(", ")) : TEXT("nothing pending"),
-		bDraftOn ? TEXT("on") : TEXT("off"), CargoTracks.Num(), bLanded ? TEXT(" | landed (consequences settled)") : TEXT("")));
+		bDraftOn ? TEXT("on") : TEXT("off"), CargoTracks.Num(), bLanded ? TEXT(" | out of flight (consequences settled)") : TEXT(""),
+		bDockedAtDepot ? TEXT(" | docked at the depot") : TEXT(""),
+		(NetState.bLiftedOff && !bFlewThisMission) ? TEXT(" | lifted off by a debug jump past the flight") : TEXT("")));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -317,6 +348,8 @@ void ULaunchSequenceComponent::ResetForNewMission()
 	bInCruise = false;
 	bLanded = false;
 	bLiftoffQueued = false;
+	bFlewThisMission = false;
+	bDockedAtDepot = false;
 
 	// The checklist's reset already stops ship motion; the draft flag and the door's "against the wind" go here
 	if (bDraftOn)
@@ -329,13 +362,13 @@ void ULaunchSequenceComponent::ResetForNewMission()
 		Door->SetAgainstDraft(false);
 	}
 
-	ApplyExteriorSwitch(false, true);
+	ApplyExteriorSwitch(EShipExterior::HomeDock, true);
 	if (AActor* Owner = GetOwner())
 	{
 		Owner->ForceNetUpdate();
 	}
 
-	UE_LOG(LogPreflight, Log, TEXT("Launch sequence reset (%s)."), bWasAway ? TEXT("the ship is back at the dock") : TEXT("docked"));
+	UE_LOG(LogPreflight, Log, TEXT("Launch sequence reset (%s)."), bWasAway ? TEXT("the ship is back at the home dock") : TEXT("at the home dock"));
 }
 
 void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
@@ -381,11 +414,35 @@ void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissi
 		StartFlightTick();
 		UpdateDraft();
 	}
+	else if (IsAwayPhase(NewPhase) && !NetState.bLiftedOff)
+	{
+		// A debug jump into Arrival or later without a launch: lift-off bookkeeping (no flight), the ship arrives docked
+		RequestLiftoff();
+		return;
+	}
 	else if (NetState.bLiftedOff)
 	{
 		Land(NewPhase);
 	}
 
+	UpdateExteriorAndReplicate();
+}
+
+void ULaunchSequenceComponent::DockAtDepot(const FString& Why)
+{
+	if (!HasServerAuthority() || bDockedAtDepot)
+	{
+		return;
+	}
+
+	bDockedAtDepot = true;
+	if (bDraftOn)
+	{
+		StopDraftNow(TEXT("docked"));
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("Docked at the depot (%s)%s."), *Why,
+		NetState.bLiftedOff ? TEXT(": depot outside the door, pawn wall off, lost overboard stops") : TEXT(" before lift-off: the ship arrives docked"));
 	UpdateExteriorAndReplicate();
 }
 
@@ -416,7 +473,7 @@ void ULaunchSequenceComponent::RequestLiftoff()
 void ULaunchSequenceComponent::DoDeferredLiftoff()
 {
 	bLiftoffQueued = false;
-	if (!NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()))
+	if (!NetState.bLiftedOff && IsAwayPhase(GetCurrentPhase()))
 	{
 		Liftoff();
 	}
@@ -432,6 +489,14 @@ void ULaunchSequenceComponent::Liftoff()
 
 	NetState.bLiftedOff = true;
 	bLanded = false;
+
+	// A debug jump straight into Arrival or later: the bookkeeping only (Docs/ArrivalUnload_Plan.md, Decision 2)
+	if (!IsFlightPhase(Phase))
+	{
+		LiftoffWithoutFlight(Phase);
+		return;
+	}
+	bFlewThisMission = true;
 
 	UE_LOG(LogPreflight, Log, TEXT("Lift-off into %s%s."), *PhaseName, bWithLaunch ? TEXT("") : TEXT(" (Launch skipped by a debug jump: no shake)"));
 
@@ -502,6 +567,38 @@ void ULaunchSequenceComponent::Liftoff()
 	// 9. Dock gone, stars out, pawn wall on (after the sweep and the shuttle), then the draft if the door is open
 	UpdateExteriorAndReplicate();
 	UpdateDraft();
+}
+
+void ULaunchSequenceComponent::LiftoffWithoutFlight(EMissionPhase Phase)
+{
+	const FString PhaseName = TTMLaunchSeqHelpers::LaunchSeqPhaseName(Phase);
+	UE_LOG(LogPreflight, Log, TEXT("Lift-off by a debug jump straight into %s: bookkeeping only (no flight, no shake); the ship arrives docked."), *PhaseName);
+
+	// The truth that counts (no-op if leaving Pre-flight Checks already took it)
+	if (UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this))
+	{
+		Checklist->TakeSnapshot(FString::Printf(TEXT("lift-off into %s (debug jump past the flight)"), *PhaseName));
+	}
+
+	// Ground crew: forfeited crates and loose cargo outside the ship are taken away (players are not shuttled: they
+	// stand on the depot berth, which is where the home dock was)
+	GatherCargoActors();
+	GroundCrewSweep();
+
+	// No flight happened: no hose rip, no open door, no rough ride, no shifted load, no runaway cart. Land settles every
+	// armed item by what is true now.
+	bDockedAtDepot = true;
+	Land(Phase);
+	UpdateExteriorAndReplicate();
+}
+
+EShipExterior ULaunchSequenceComponent::ComputeExterior() const
+{
+	if (!NetState.bLiftedOff)
+	{
+		return EShipExterior::HomeDock;
+	}
+	return bDockedAtDepot ? EShipExterior::Depot : EShipExterior::Space;
 }
 
 void ULaunchSequenceComponent::StartLaunch(bool bRoughRide)
@@ -650,7 +747,12 @@ void ULaunchSequenceComponent::EnterCruisingIfNeeded(EMissionPhase Phase)
 
 void ULaunchSequenceComponent::Land(EMissionPhase NewPhase)
 {
-	StopFlightTick();
+	// Lost overboard keeps being checked while the exterior is still space (Arrival until the clamp); the flight check
+	// stops itself once the ship is docked
+	if (ComputeExterior() != EShipExterior::Space)
+	{
+		StopFlightTick();
+	}
 	if (bDraftOn)
 	{
 		StopDraftNow(TEXT("out of flight"));
@@ -709,9 +811,17 @@ void ULaunchSequenceComponent::StopFlightTick()
 void ULaunchSequenceComponent::FlightTick()
 {
 	const EMissionPhase Phase = GetCurrentPhase();
-	if (!NetState.bLiftedOff || !IsFlightPhase(Phase))
+	if (!NetState.bLiftedOff || ComputeExterior() != EShipExterior::Space)
 	{
 		StopFlightTick();
+		return;
+	}
+
+	// Out of flight but not docked yet (Arrival before the clamp): only lost overboard (and the draft stays off)
+	if (!IsFlightPhase(Phase))
+	{
+		UpdateDraft();
+		CheckOverboard();
 		return;
 	}
 
@@ -846,7 +956,7 @@ void ULaunchSequenceComponent::FireDoorConsequence(const TCHAR* Why)
 		// Bang: the latch gives, the leaf slams open, a strong draft for a few seconds
 		Door->PopOpen();
 		TTMShipMotionBridge::PlayCameraJolt(this, GetTuning().DoorPopCameraJolt);
-		if (NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()))
+		if (NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()) && ComputeExterior() == EShipExterior::Space)
 		{
 			StartDraftNow(true);
 		}
@@ -1324,7 +1434,8 @@ void ULaunchSequenceComponent::LoseOverboard(AActor* Actor, UCargoItemComponent*
 void ULaunchSequenceComponent::UpdateDraft()
 {
 	const AHoldDoor* Door = FindDoor();
-	const bool bWantDraft = NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()) && Door && !Door->IsFullyClosed();
+	const bool bWantDraft = NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()) && ComputeExterior() == EShipExterior::Space
+		&& Door && !Door->IsFullyClosed();
 	if (bWantDraft && !bDraftOn)
 	{
 		StartDraftNow(false);
@@ -1393,7 +1504,7 @@ bool ULaunchSequenceComponent::DebugPopDoor(FString& OutMessage)
 
 	Door->PopOpen();
 	TTMShipMotionBridge::PlayCameraJolt(this, GetTuning().DoorPopCameraJolt);
-	const bool bInFlight = NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase());
+	const bool bInFlight = NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()) && ComputeExterior() == EShipExterior::Space;
 	if (bInFlight)
 	{
 		StartDraftNow(true);
@@ -1529,8 +1640,8 @@ void ULaunchSequenceComponent::UpdateExteriorAndReplicate()
 		return;
 	}
 
-	NetState.bExteriorSpace = NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase());
-	ApplyExteriorSwitch(NetState.bExteriorSpace, false);
+	NetState.Exterior = ComputeExterior();
+	ApplyExteriorSwitch(NetState.Exterior, false);
 
 	if (AActor* Owner = GetOwner())
 	{
@@ -1540,12 +1651,12 @@ void ULaunchSequenceComponent::UpdateExteriorAndReplicate()
 
 void ULaunchSequenceComponent::OnRep_NetState()
 {
-	ApplyExteriorSwitch(NetState.bExteriorSpace, false);
+	ApplyExteriorSwitch(NetState.Exterior, false);
 }
 
-void ULaunchSequenceComponent::ApplyExteriorSwitch(bool bSpace, bool bForce)
+void ULaunchSequenceComponent::ApplyExteriorSwitch(EShipExterior InExterior, bool bForce)
 {
-	if (!bForce && bExteriorApplied && bAppliedExteriorSpace == bSpace)
+	if (!bForce && bExteriorApplied && AppliedExterior == InExterior)
 	{
 		return;
 	}
@@ -1557,18 +1668,30 @@ void ULaunchSequenceComponent::ApplyExteriorSwitch(bool bSpace, bool bForce)
 	}
 
 	bExteriorApplied = true;
-	bAppliedExteriorSpace = bSpace;
+	AppliedExterior = InExterior;
 
+	const bool bSpace = InExterior == EShipExterior::Space;
+	const bool bHomeDock = InExterior == EShipExterior::HomeDock;
+	const bool bDepot = InExterior == EShipExterior::Depot;
+
+	// The depot berth stands where the home dock stood: only one of the two sets ever has collision on
 	int32 DockCount = 0;
 	int32 SpaceCount = 0;
+	int32 DepotCount = 0;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		AActor* Actor = *It;
 		if (Actor->ActorHasTag(ExteriorDockTag))
 		{
-			Actor->SetActorHiddenInGame(bSpace);
-			Actor->SetActorEnableCollision(!bSpace);
+			Actor->SetActorHiddenInGame(!bHomeDock);
+			Actor->SetActorEnableCollision(bHomeDock);
 			++DockCount;
+		}
+		else if (Actor->ActorHasTag(ExteriorDepotTag))
+		{
+			Actor->SetActorHiddenInGame(!bDepot);
+			Actor->SetActorEnableCollision(bDepot);
+			++DepotCount;
 		}
 		else if (Actor->ActorHasTag(ExteriorSpaceTag))
 		{
@@ -1592,10 +1715,15 @@ void ULaunchSequenceComponent::ApplyExteriorSwitch(bool bSpace, bool bForce)
 		++VolumeCount;
 	}
 
-	UE_LOG(LogPreflight, Log, TEXT("[%s] Exterior: %s (%d dock actor(s) %s, %d space actor(s) %s, pawn wall %s on %d doorway(s))."),
-		GetOwner() && GetOwner()->HasAuthority() ? TEXT("Server") : TEXT("Client"), bSpace ? TEXT("SPACE") : TEXT("dock"),
-		DockCount, bSpace ? TEXT("hidden") : TEXT("shown"), SpaceCount, bSpace ? TEXT("shown") : TEXT("hidden"),
-		bSpace ? TEXT("on") : TEXT("off"), VolumeCount);
+	UE_LOG(LogPreflight, Log, TEXT("[%s] Exterior: %s (%d dock actor(s) %s, %d space actor(s) %s, %d depot actor(s) %s, pawn wall %s on %d doorway(s))."),
+		GetOwner() && GetOwner()->HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetExteriorName(InExterior),
+		DockCount, bHomeDock ? TEXT("shown") : TEXT("hidden"), SpaceCount, bSpace ? TEXT("shown") : TEXT("hidden"),
+		DepotCount, bDepot ? TEXT("shown") : TEXT("hidden"), bSpace ? TEXT("on") : TEXT("off"), VolumeCount);
+
+	if (bDepot && DepotCount == 0)
+	{
+		UE_LOG(LogPreflight, Warning, TEXT("Exterior is Depot but no actor is tagged %s: nothing outside the cargo door."), *ExteriorDepotTag.ToString());
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

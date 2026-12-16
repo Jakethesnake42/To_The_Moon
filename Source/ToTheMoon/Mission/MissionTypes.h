@@ -58,9 +58,17 @@ struct FMissionPhaseEntry
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (ClampMin = "0"))
 	int32 LateFee = 0;
 
+	/**
+	 *  The director moves on to the next phase by itself this long after the phase starts (s). 0 = never (the crew or
+	 *  another system ends the phase). Not a soft timer: no fee, no overtime. Used for the flight length (Cruise) and
+	 *  phases with no content yet (In-flight Events). Docs/ArrivalUnload_Plan.md, Decision 1.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (ClampMin = "0", Units = "Seconds"))
+	float AutoAdvanceSeconds = 0.0f;
+
 	FMissionPhaseEntry() = default;
-	FMissionPhaseEntry(EMissionPhase InPhase, float InTimerSeconds, int32 InLateFee)
-		: Phase(InPhase), TimerSeconds(InTimerSeconds), LateFee(InLateFee) {}
+	FMissionPhaseEntry(EMissionPhase InPhase, float InTimerSeconds, int32 InLateFee, float InAutoAdvanceSeconds = 0.0f)
+		: Phase(InPhase), TimerSeconds(InTimerSeconds), LateFee(InLateFee), AutoAdvanceSeconds(InAutoAdvanceSeconds) {}
 };
 
 /** One line of the mission's fee ledger (late fees now; payout lines later). */

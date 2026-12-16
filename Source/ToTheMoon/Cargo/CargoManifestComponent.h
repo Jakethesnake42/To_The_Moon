@@ -27,6 +27,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCargoManifestChangedSignature);
  *     MissionStart (so a debug jump back to Boarding never charges twice).
  *   - Entering Launch: forfeited crates are taken away (hidden, no collision) by the ground crew.
  *   - In flight: the launch sequence flags crates Lost (MarkCrateLost) when they go overboard or were left outside.
+ *   - Entering Refuel: the cargo delivery takes the delivered crates away (RemoveDeliveredCrate).
+ *   - MissionStart also puts every crate's condition back to Intact (UCargoItemComponent::ResetCondition).
  *  Clients: read the replicated manifest (HUD line, ManifestStatus). OnManifestChanged fires on both sides.
  */
 UCLASS(ClassGroup = (Cargo), meta = (BlueprintSpawnableComponent))
@@ -61,6 +63,13 @@ public:
 	 *  Returns false if the crate is not on the manifest or already lost.
 	 */
 	bool MarkCrateLost(const AActor* Crate);
+
+	/**
+	 *  Server (cargo delivery, stage 4c): the depot crew takes a delivered crate away (entering Refuel). Releases any
+	 *  holder, hides the crate without collision and flags the entry Delivered, until the next MissionStart.
+	 *  Returns false if the crate is not on the manifest or already taken.
+	 */
+	bool RemoveDeliveredCrate(const AActor* Crate);
 
 	/** Fires when the manifest changes (server on change, clients on replication). */
 	UPROPERTY(BlueprintAssignable, Category = "Cargo")

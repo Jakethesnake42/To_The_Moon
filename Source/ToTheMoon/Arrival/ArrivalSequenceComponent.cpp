@@ -1,0 +1,581 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Arrival/ArrivalSequenceComponent.h"
+#include "Arrival/ArrivalMotionBridge.h"
+#include "Mission/MissionDirectorComponent.h"
+#include "Mission/MissionTemplate.h"
+#include "Preflight/LaunchSequenceComponent.h"
+#include "Preflight/PreflightChecklistComponent.h"
+#include "Preflight/ShipMotionBridge.h"
+#include "ToTheMoonGameMode.h"
+#include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+
+DEFINE_LOG_CATEGORY(LogArrival);
+
+namespace TTMArrivalSeqHelpers
+{
+	/** The docking timeline's step (s). */
+	constexpr float ArrivalTimelineStepSeconds = 0.1f;
+
+	FString ArrivalPhaseName(EMissionPhase Phase)
+	{
+		return UMissionDirectorComponent::GetPhaseDisplayName(Phase).ToString();
+	}
+
+	/** "0:31" */
+	FString ArrivalFormatClock(float Seconds)
+	{
+		const int32 Whole = FMath::Max(0, FMath::CeilToInt(Seconds));
+		return FString::Printf(TEXT("%d:%02d"), Whole / 60, Whole % 60);
+	}
+}
+
+UArrivalSequenceComponent::UArrivalSequenceComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+	NetState.DestinationName = UMissionTemplate::GetDefaultDestinationName().ToString();
+}
+
+UArrivalSequenceComponent* UArrivalSequenceComponent::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? GameState->FindComponentByClass<UArrivalSequenceComponent>() : nullptr;
+}
+
+void UArrivalSequenceComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UArrivalSequenceComponent, NetState);
+}
+
+void UArrivalSequenceComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr;
+	if (!Director)
+	{
+		UE_LOG(LogArrival, Error, TEXT("Arrival sequence: no mission director on %s; the ship will never dock."), *GetNameSafe(GetOwner()));
+		return;
+	}
+
+	Director->OnMissionStarted.AddDynamic(this, &UArrivalSequenceComponent::HandleMissionStarted);
+	Director->OnPhaseChanged.AddDynamic(this, &UArrivalSequenceComponent::HandlePhaseChanged);
+
+	UE_LOG(LogArrival, Log, TEXT("Arrival sequence ready (docking brake: %s, clamp clunk: %s, crate hard impacts: %s)."),
+		TTMArrivalMotionBridge::HasDockingBrake() ? TEXT("physics-netcode API") : TEXT("fallback, no brake"),
+		TTMArrivalMotionBridge::HasKickAllLoose() ? TEXT("physics-netcode API") : TEXT("fallback, KickActor per body"),
+		TTMArrivalMotionBridge::HasCrateHardImpactEvent() ? TEXT("physics-netcode API") : TEXT("not built yet, only CrateDamage dents"));
+}
+
+void UArrivalSequenceComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DockingTimerHandle);
+	}
+
+	if (UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr)
+	{
+		Director->OnMissionStarted.RemoveDynamic(this, &UArrivalSequenceComponent::HandleMissionStarted);
+		Director->OnPhaseChanged.RemoveDynamic(this, &UArrivalSequenceComponent::HandlePhaseChanged);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+bool UArrivalSequenceComponent::HasServerAuthority() const
+{
+	const AActor* Owner = GetOwner();
+	return Owner && Owner->HasAuthority();
+}
+
+double UArrivalSequenceComponent::GetNow() const
+{
+	return UPreflightChecklistComponent::GetServerWorldSeconds(this);
+}
+
+EMissionPhase UArrivalSequenceComponent::GetCurrentPhase() const
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	return Director ? Director->GetCurrentPhase() : EMissionPhase::None;
+}
+
+bool UArrivalSequenceComponent::IsAfterArrivalPhase(EMissionPhase Phase)
+{
+	return Phase == EMissionPhase::CargoUnload || Phase == EMissionPhase::ShoreLeave || Phase == EMissionPhase::Refuel
+		|| Phase == EMissionPhase::Payout;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Any side
+
+FString UArrivalSequenceComponent::GetDestinationName() const
+{
+	return NetState.DestinationName.IsEmpty() ? UMissionTemplate::GetDefaultDestinationName().ToString() : NetState.DestinationName;
+}
+
+float UArrivalSequenceComponent::GetDockingElapsedSeconds() const
+{
+	if (!NetState.bDocking)
+	{
+		return 0.0f;
+	}
+	return FMath::Max(0.0f, static_cast<float>(GetNow() - NetState.DockingStartServerTime));
+}
+
+float UArrivalSequenceComponent::GetSecondsUntilArrival(const UObject* WorldContextObject)
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+	if (!Director || !Director->IsMissionActive())
+	{
+		return -1.0f;
+	}
+
+	const FMissionPhaseState& State = Director->GetPhaseState();
+	const TArray<FMissionPhaseEntry>& Phases = Director->GetActivePhases();
+	if (!Phases.IsValidIndex(State.PhaseIndex))
+	{
+		return -1.0f;
+	}
+
+	// The current phase's own countdown, then every phase before Arrival must move on by itself too
+	const float CurrentLeft = Director->GetAutoAdvanceSecondsLeft();
+	if (CurrentLeft < 0.0f)
+	{
+		return -1.0f;
+	}
+
+	float Total = CurrentLeft;
+	for (int32 Index = State.PhaseIndex + 1; Index < Phases.Num(); ++Index)
+	{
+		const FMissionPhaseEntry& Entry = Phases[Index];
+		if (Entry.Phase == EMissionPhase::Arrival)
+		{
+			return Total;
+		}
+		if (Entry.AutoAdvanceSeconds <= 0.0f)
+		{
+			return -1.0f;
+		}
+		Total += Entry.AutoAdvanceSeconds;
+	}
+	return -1.0f;
+}
+
+FString UArrivalSequenceComponent::BuildArrivalLine(const UObject* WorldContextObject)
+{
+	const UArrivalSequenceComponent* Arrival = Get(WorldContextObject);
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+	if (!Arrival || !Director || !Director->IsMissionActive())
+	{
+		return FString();
+	}
+
+	const EMissionPhase Phase = Director->GetCurrentPhase();
+	const FString Destination = Arrival->GetDestinationName();
+
+	if (Phase == EMissionPhase::Cruise || Phase == EMissionPhase::InFlightEvents || Phase == EMissionPhase::TicketCheck)
+	{
+		const float Seconds = GetSecondsUntilArrival(WorldContextObject);
+		if (Seconds < 0.0f)
+		{
+			return FString();
+		}
+		return FString::Printf(TEXT("Arriving at %s in %s"), *Destination, *TTMArrivalSeqHelpers::ArrivalFormatClock(Seconds));
+	}
+
+	if (Phase == EMissionPhase::Arrival && Arrival->NetState.bDocking)
+	{
+		const int32 Elapsed = FMath::FloorToInt(Arrival->GetDockingElapsedSeconds());
+		return FString::Printf(TEXT("Docking T+%d s of %.0f s"), FMath::Min(Elapsed, FMath::RoundToInt(Arrival->NetState.DockingSeconds)),
+			Arrival->NetState.DockingSeconds);
+	}
+
+	const ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(WorldContextObject);
+	if ((Phase == EMissionPhase::Arrival || IsAfterArrivalPhase(Phase)) && LaunchSequence && LaunchSequence->IsExteriorDepot())
+	{
+		return FString::Printf(TEXT("Docked at %s"), *Destination);
+	}
+
+	return FString();
+}
+
+void UArrivalSequenceComponent::GetDebugLines(TArray<FString>& OutLines) const
+{
+	const ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(this);
+	const FString Exterior = LaunchSequence ? ULaunchSequenceComponent::GetExteriorName(LaunchSequence->GetExterior()) : FString(TEXT("(no launch sequence)"));
+
+	OutLines.Add(FString::Printf(TEXT("Arrival: destination %s | exterior %s | phase %s"), *GetDestinationName(), *Exterior,
+		*TTMArrivalSeqHelpers::ArrivalPhaseName(GetCurrentPhase())));
+
+	if (NetState.bDocking)
+	{
+		OutLines.Add(FString::Printf(TEXT("  Docking T+%.1f s of %.0f s (%s)"), GetDockingElapsedSeconds(), NetState.DockingSeconds,
+			NetState.bWithMotion ? TEXT("with motion: brake, clunk") : TEXT("no motion: docked at once")));
+	}
+	else
+	{
+		OutLines.Add(TEXT("  Not docking."));
+	}
+
+	const float UntilArrival = GetSecondsUntilArrival(this);
+	if (UntilArrival >= 0.0f)
+	{
+		OutLines.Add(FString::Printf(TEXT("  Arrival in %.1f s (auto-advance)."), UntilArrival));
+	}
+
+	if (HasServerAuthority())
+	{
+		const FDockingTuning& T = ActiveTuning;
+		OutLines.Add(FString::Printf(TEXT("  Server: brake %s%s | clunk %s | docked %s | lifted off %s, flew %s | timeline: brake %.1f-%.1f s, clunk %.1f s, depot %.1f s, move on %.1f s"),
+			bBrakeStarted ? TEXT("started") : TEXT("not started"), bBrakeRunning ? TEXT(" (running)") : TEXT(""),
+			bClunkDone ? TEXT("done") : TEXT("not yet"),
+			(LaunchSequence && LaunchSequence->IsDockedAtDepot()) ? TEXT("yes") : TEXT("no"),
+			(LaunchSequence && LaunchSequence->HasLiftedOff()) ? TEXT("yes") : TEXT("no"),
+			(LaunchSequence && LaunchSequence->HasFlown()) ? TEXT("yes") : TEXT("no"),
+			T.BrakeStartSeconds, T.BrakeEndSeconds, T.ClampSeconds, T.ExteriorSwitchSeconds, T.DockingSeconds));
+		OutLines.Add(FString::Printf(TEXT("  Physics APIs: docking brake %s, KickAllLoose %s, crate hard impact %s"),
+			TTMArrivalMotionBridge::HasDockingBrake() ? TEXT("yes") : TEXT("FALLBACK"),
+			TTMArrivalMotionBridge::HasKickAllLoose() ? TEXT("yes") : TEXT("FALLBACK"),
+			TTMArrivalMotionBridge::HasCrateHardImpactEvent() ? TEXT("yes") : TEXT("FALLBACK")));
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: mission and phase events
+
+void UArrivalSequenceComponent::HandleMissionStarted(EMissionRunType RunType)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DockingTimerHandle);
+	}
+	if (bBrakeRunning)
+	{
+		TTMArrivalMotionBridge::StopDockingBrake(this);
+	}
+
+	bBrakeStarted = false;
+	bBrakeRunning = false;
+	bClunkDone = false;
+	bDockDone = false;
+	ActiveTuning = GetDockingTuning(RunType);
+
+	NetState = FArrivalNetState();
+	NetState.DockingSeconds = ActiveTuning.DockingSeconds;
+	NetState.DestinationName = GetTemplateDestinationName(RunType);
+	ReplicateNow();
+}
+
+void UArrivalSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	// Leaving Arrival while the timeline runs (own flag, never OldPhase: Docs/Gotchas.md)
+	if (NetState.bDocking && NewPhase != EMissionPhase::Arrival)
+	{
+		StopDocking(IsAfterArrivalPhase(NewPhase), TEXT("left Arrival early"));
+	}
+
+	if (NewPhase == EMissionPhase::Arrival)
+	{
+		StartDocking();
+	}
+	else if (IsAfterArrivalPhase(NewPhase))
+	{
+		// Got here without docking (a debug jump past Arrival): the ship is at the depot
+		DockShip(TEXT("arrived by a phase jump"));
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: the docking timeline
+
+void UArrivalSequenceComponent::StartDocking()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	World->GetTimerManager().ClearTimer(DockingTimerHandle);
+	if (bBrakeRunning)
+	{
+		TTMArrivalMotionBridge::StopDockingBrake(this);
+	}
+
+	ActiveTuning = GetDockingTuning(GetCurrentRunType());
+	bBrakeStarted = false;
+	bBrakeRunning = false;
+	bClunkDone = false;
+	bDockDone = false;
+
+	// Motion only after a real flight, and only once per mission (a jump back into Arrival after docking: no second clunk)
+	const ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(this);
+	const bool bWithMotion = LaunchSequence && LaunchSequence->HasFlown() && !LaunchSequence->IsDockedAtDepot();
+
+	NetState.bDocking = true;
+	NetState.bWithMotion = bWithMotion;
+	NetState.DockingStartServerTime = GetNow();
+	NetState.DockingSeconds = ActiveTuning.DockingSeconds;
+	ReplicateNow();
+
+	TellAllPlayers(FString::Printf(TEXT("[Ship] Now docking at %s. Please hold on to something you are not delivering."), *GetDestinationName()));
+
+	if (!bWithMotion)
+	{
+		DockShip(LaunchSequence && LaunchSequence->IsDockedAtDepot() ? TEXT("already docked") : TEXT("no flight this mission (debug jump): docked at once"));
+	}
+
+	UE_LOG(LogArrival, Log, TEXT("Arrival: docking at %s, %.0f s (%s)."), *GetDestinationName(), ActiveTuning.DockingSeconds,
+		bWithMotion ? TEXT("brake, clunk, depot") : TEXT("no motion"));
+
+	World->GetTimerManager().SetTimer(DockingTimerHandle, this, &UArrivalSequenceComponent::TickDocking, TTMArrivalSeqHelpers::ArrivalTimelineStepSeconds, true);
+	TickDocking();
+}
+
+void UArrivalSequenceComponent::TickDocking()
+{
+	if (!NetState.bDocking)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(DockingTimerHandle);
+		}
+		return;
+	}
+
+	const FDockingTuning& T = ActiveTuning;
+	const float Elapsed = static_cast<float>(GetNow() - NetState.DockingStartServerTime);
+
+	if (NetState.bWithMotion)
+	{
+		// Brake: physics-netcode's volume runs it for its duration (and ramps it out)
+		if (!bBrakeStarted && Elapsed >= T.BrakeStartSeconds && T.BrakeEndSeconds > T.BrakeStartSeconds)
+		{
+			bBrakeStarted = true;
+			bBrakeRunning = TTMArrivalMotionBridge::StartDockingBrake(this, T.BrakeEndSeconds - T.BrakeStartSeconds, T.BrakeAccelG);
+			UE_LOG(LogArrival, Log, TEXT("Docking T+%.1f s: brake toward the nose for %.1f s%s."), Elapsed, T.BrakeEndSeconds - T.BrakeStartSeconds,
+				bBrakeRunning ? TEXT("") : TEXT(" (fallback: not applied)"));
+		}
+		if (bBrakeRunning && Elapsed >= T.BrakeEndSeconds)
+		{
+			// The volume ends it by itself at its duration; only the flag here
+			bBrakeRunning = false;
+		}
+
+		if (!bClunkDone && Elapsed >= T.ClampSeconds)
+		{
+			bClunkDone = true;
+			DoClunk();
+		}
+	}
+
+	if (!bDockDone && Elapsed >= T.ExteriorSwitchSeconds)
+	{
+		DockShip(TEXT("clamps closed"));
+	}
+
+	if (Elapsed >= T.DockingSeconds)
+	{
+		StopDocking(true, TEXT("docking complete"));
+
+		UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+		if (Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Arrival)
+		{
+			UE_LOG(LogArrival, Log, TEXT("Docking T+%.1f s: docked at %s, on to the next phase."), Elapsed, *GetDestinationName());
+			Director->AdvancePhase();
+		}
+	}
+}
+
+void UArrivalSequenceComponent::StopDocking(bool bDock, const TCHAR* Why)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DockingTimerHandle);
+	}
+
+	if (bBrakeRunning)
+	{
+		TTMArrivalMotionBridge::StopDockingBrake(this);
+		bBrakeRunning = false;
+	}
+
+	const bool bWasDocking = NetState.bDocking;
+	NetState.bDocking = false;
+	ReplicateNow();
+
+	if (bDock)
+	{
+		DockShip(Why);
+	}
+
+	if (bWasDocking)
+	{
+		UE_LOG(LogArrival, Log, TEXT("Docking timeline stopped (%s)%s."), Why, (!bClunkDone && NetState.bWithMotion) ? TEXT(": clunk skipped") : TEXT(""));
+	}
+}
+
+void UArrivalSequenceComponent::DoClunk()
+{
+	const FDockingTuning& T = ActiveTuning;
+
+	// Sideways across the ship (a random side each docking), plus the little hop
+	const FVector Aft = TTMShipMotionBridge::GetShipAftDirection(this);
+	FVector Side = FVector::CrossProduct(FVector::UpVector, Aft).GetSafeNormal();
+	if (Side.IsNearlyZero())
+	{
+		Side = FVector::RightVector;
+	}
+	if (FMath::RandBool())
+	{
+		Side = -Side;
+	}
+
+	const FVector DeltaV = Side * T.ClunkSidewaysCmS + FVector::UpVector * T.ClunkHopCmS;
+	const int32 Kicked = TTMArrivalMotionBridge::KickAllLoose(this, DeltaV, T.ClunkRandomSpreadCmS);
+
+	// The real KickAllLoose plays its own camera jolt (tuned on the volume); the fallback needs one here
+	if (!TTMArrivalMotionBridge::HasKickAllLoose() && T.ClunkCameraJolt > 0.0f)
+	{
+		TTMShipMotionBridge::PlayCameraJolt(this, T.ClunkCameraJolt);
+	}
+
+	UE_LOG(LogArrival, Log, TEXT("CLUNK: the clamps close (kick %s cm/s + up to %.0f random%s)."), *DeltaV.ToCompactString(), T.ClunkRandomSpreadCmS,
+		Kicked >= 0 ? *FString::Printf(TEXT(", fallback kicked %d bodies"), Kicked) : TEXT(""));
+}
+
+void UArrivalSequenceComponent::DockShip(const TCHAR* Why)
+{
+	bDockDone = true;
+	if (ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(this))
+	{
+		LaunchSequence->DockAtDepot(Why);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: debug
+
+bool UArrivalSequenceComponent::DebugDockNow(FString& OutMessage)
+{
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(this);
+	if (!HasServerAuthority() || !Director || !LaunchSequence)
+	{
+		OutMessage = TEXT("DockNow: no mission director or launch sequence.");
+		return false;
+	}
+	if (!Director->IsMissionActive())
+	{
+		OutMessage = TEXT("DockNow: no mission running (MissionStart Cargo first).");
+		return false;
+	}
+
+	const EMissionPhase Phase = Director->GetCurrentPhase();
+	const bool bBeforeUnload = ULaunchSequenceComponent::IsFlightPhase(Phase) || Phase == EMissionPhase::Arrival;
+	if (!LaunchSequence->HasLiftedOff() || !bBeforeUnload)
+	{
+		OutMessage = FString::Printf(TEXT("DockNow: only after lift-off and before the unload (now %s%s). Use MissionJump Arrival from the dock."),
+			*TTMArrivalSeqHelpers::ArrivalPhaseName(Phase), LaunchSequence->HasLiftedOff() ? TEXT("") : TEXT(", not lifted off"));
+		return false;
+	}
+
+	// The phase after Arrival in this run's list
+	const TArray<FMissionPhaseEntry>& Phases = Director->GetActivePhases();
+	const int32 ArrivalIndex = Phases.IndexOfByPredicate([](const FMissionPhaseEntry& Entry) { return Entry.Phase == EMissionPhase::Arrival; });
+	if (ArrivalIndex == INDEX_NONE || !Phases.IsValidIndex(ArrivalIndex + 1))
+	{
+		OutMessage = TEXT("DockNow: this run has no phase after Arrival.");
+		return false;
+	}
+	const EMissionPhase Target = Phases[ArrivalIndex + 1].Phase;
+
+	// Dock first (no motion), then jump: the jump stops a running timeline, and the arrival line shows Docked
+	StopDocking(true, TEXT("DockNow"));
+	if (!Director->JumpToPhase(Target))
+	{
+		OutMessage = FString::Printf(TEXT("DockNow: docked, but the jump to %s failed."), *TTMArrivalSeqHelpers::ArrivalPhaseName(Target));
+		return false;
+	}
+
+	OutMessage = FString::Printf(TEXT("DockNow: docked at %s (no motion), now %s."), *GetDestinationName(), *TTMArrivalSeqHelpers::ArrivalPhaseName(Target));
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: helpers
+
+const UMissionTemplate* UArrivalSequenceComponent::FindTemplate(EMissionRunType RunType) const
+{
+	const UWorld* World = GetWorld();
+	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
+	return GameMode ? GameMode->FindMissionTemplate(RunType) : nullptr;
+}
+
+EMissionRunType UArrivalSequenceComponent::GetCurrentRunType() const
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	return Director ? Director->GetPhaseState().RunType : EMissionRunType::Cargo;
+}
+
+FDockingTuning UArrivalSequenceComponent::GetDockingTuning(EMissionRunType RunType) const
+{
+	const UMissionTemplate* Template = FindTemplate(RunType);
+	return Template ? Template->DockingTuning : FDockingTuning();
+}
+
+FString UArrivalSequenceComponent::GetTemplateDestinationName(EMissionRunType RunType) const
+{
+	const UMissionTemplate* Template = FindTemplate(RunType);
+	const FText Name = (Template && !Template->DestinationName.IsEmpty()) ? Template->DestinationName : UMissionTemplate::GetDefaultDestinationName();
+	return Name.ToString();
+}
+
+void UArrivalSequenceComponent::TellAllPlayers(const FString& Message) const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (APlayerController* PlayerController = It->Get())
+		{
+			PlayerController->ClientMessage(Message);
+		}
+	}
+	UE_LOG(LogArrival, Log, TEXT("PA: %s"), *Message);
+}
+
+void UArrivalSequenceComponent::ReplicateNow()
+{
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+}

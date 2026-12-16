@@ -6,6 +6,9 @@
 #include "Engine/DataAsset.h"
 #include "CargoCrateType.generated.h"
 
+class UMaterialInterface;
+class USoundBase;
+
 /**
  *  One kind of cargo crate (Small, Standard, Fragile, Heavy...). One data asset per type, made in the editor
  *  (e.g. /Game/Cargo/Types/DA_CrateType_Heavy) and referenced by each placed crate's UCargoItemComponent.
@@ -36,6 +39,23 @@ public:
 	/** True for crates that need two people to lift (the heavy crate). Informational for gameplay/UI; lift rules live in physics-netcode's grab code. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
 	bool bTwoPersonLift = false;
+
+	/** Put on every material slot of the crate's mesh while it is damaged (a red "DAMAGED" stencil look). Empty = no swap. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo|Condition")
+	TObjectPtr<UMaterialInterface> DamagedMaterial;
+
+	/** Played at the crate on every machine when it gets a dent (crunch; Fragile: crunch and glass tinkle). Optional. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo|Condition")
+	TObjectPtr<USoundBase> DamageSound;
+
+	/**
+	 *  Hard impact (dent) threshold, cm/s: a knock at least this hard along the contact normal dents the crate
+	 *  (ACargoCrate::OnHardImpact, server). 0 = never dented. Read by ACargoCrate at BeginPlay (physics-netcode).
+	 *  Tuned values (Docs/ArrivalUnload_Plan.md section 4): Small 700, Standard 500, Fragile 300, Heavy 350.
+	 *  For reference: a free fall of h cm lands at sqrt(2 x 980 x h) cm/s (30 cm = 242, 50 = 313, 100 = 443).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo|Condition", meta = (ClampMin = "0", UIMax = "1500"))
+	float HardImpactThresholdCmS = 500.f;
 
 	/** DisplayName, or the asset name if no display name was set. */
 	FText GetDisplayNameOrAssetName() const;
