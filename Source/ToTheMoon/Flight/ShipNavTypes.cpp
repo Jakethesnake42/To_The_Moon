@@ -121,6 +121,126 @@ void FShipNavTuning::Sanitize()
 	KickCooldownSeconds = FMath::Max(KickCooldownSeconds, 0.1f);
 	WallScrapeJoltSeconds = FMath::Max(WallScrapeJoltSeconds, 0.1f);
 	WallBumpMaxKickCmS = FMath::Max(WallBumpMaxKickCmS, WallBumpMinKickCmS);
+	HardManoeuvreThresholdCmS2 = TTMShipNavWire::SanitizeNavAxis(HardManoeuvreThresholdCmS2, 0.0f, 100000.0f);
+	HardManoeuvreForeAftThresholdCmS2 = TTMShipNavWire::SanitizeNavAxis(HardManoeuvreForeAftThresholdCmS2, 0.0f, 100000.0f);
+	OutOfFuelCoastDecelMs2 = FMath::Max(TTMShipNavWire::SanitizeNavAxis(OutOfFuelCoastDecelMs2, 0.1f, 100.0f), 0.1f);
+	FeltMotion.Sanitize();
+}
+
+float FShipNavTuning::GetOutOfFuelCoastDecelMs2() const
+{
+	// Never more than 0.8 x CalmG in the cabin (the hold stays asleep, nobody drifts), whatever the asset says
+	constexpr float FeltGravityCmS2 = 980.0f;
+	const float CalmCapMs2 = FeltAccelScale > KINDA_SMALL_NUMBER
+		? 0.8f * FeltMotion.CalmG * FeltGravityCmS2 / FeltAccelScale : OutOfFuelCoastDecelMs2;
+	return FMath::Max(FMath::Min(OutOfFuelCoastDecelMs2, CalmCapMs2), 0.1f);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Felt motion (F2)
+
+void FShipFeltMotionTuning::Sanitize()
+{
+	using namespace TTMShipNavWire;
+	MaxBankTiltDeg = SanitizeNavAxis(MaxBankTiltDeg, 0.0f, 45.0f);
+	PitchTiltShare = SanitizeNavAxis(PitchTiltShare, 0.0f, 1.0f);
+	TurnOutwardScale = SanitizeNavAxis(TurnOutwardScale, 0.0f, 2.0f);
+	AutoFeltScale = SanitizeNavAxis(AutoFeltScale, 0.0f, 1.0f);
+	CalmG = SanitizeNavAxis(CalmG, 0.0f, 1.0f);
+	FullSlideG = FMath::Max(SanitizeNavAxis(FullSlideG, 0.01f, 2.0f), CalmG + 0.01f);
+	SlideGripRelief = SanitizeNavAxis(SlideGripRelief, 0.0f, 1.5f);
+	MaxSlideSpeedCmS = FMath::Max(SanitizeNavAxis(MaxSlideSpeedCmS, 10.0f, 2000.0f), 10.0f);
+	TipShare = SanitizeNavAxis(TipShare, 0.0f, 1.0f);
+	ImpactSpeedScaleAtFullSlide = SanitizeNavAxis(ImpactSpeedScaleAtFullSlide, 1.0f, 10.0f);
+	PlayerDriftCmSPerG = SanitizeNavAxis(PlayerDriftCmSPerG, 0.0f, 2000.0f);
+	PlayerCalmG = SanitizeNavAxis(PlayerCalmG, 0.0f, 1.0f);
+	PlayerMaxDriftCmS = SanitizeNavAxis(PlayerMaxDriftCmS, 0.0f, 400.0f);
+	PassengerSwayG = SanitizeNavAxis(PassengerSwayG, 0.0f, 5.0f);
+	PassengerSwayCooldownSeconds = SanitizeNavAxis(PassengerSwayCooldownSeconds, 0.5f, 60.0f);
+	CameraRollPerTiltDeg = SanitizeNavAxis(CameraRollPerTiltDeg, -1.0f, 1.0f);
+	CameraRollSmoothingSeconds = FMath::Max(SanitizeNavAxis(CameraRollSmoothingSeconds, 0.01f, 5.0f), 0.01f);
+	CameraShakeAtFullManoeuvre = SanitizeNavAxis(CameraShakeAtFullManoeuvre, 0.0f, 4.0f);
+	ShakeDeadZone = SanitizeNavAxis(ShakeDeadZone, 0.0f, 0.95f);
+	ShakeFullRollRateDegS = FMath::Max(SanitizeNavAxis(ShakeFullRollRateDegS, 1.0f, 1000.0f), 1.0f);
+	ShakeFullTurnRateDegS = FMath::Max(SanitizeNavAxis(ShakeFullTurnRateDegS, 1.0f, 1000.0f), 1.0f);
+	ShakeFullLongitudinalCmS2 = FMath::Max(SanitizeNavAxis(ShakeFullLongitudinalCmS2, 1.0f, 100000.0f), 1.0f);
+	ScriptedRollSeconds = FMath::Max(SanitizeNavAxis(ScriptedRollSeconds, 2.0f, 60.0f), 2.0f);
+	ScriptedRollMaxBodySpeedCmS = FMath::Max(SanitizeNavAxis(ScriptedRollMaxBodySpeedCmS, 50.0f, 5000.0f), 50.0f);
+}
+
+FShipFeltSample ComputeShipFeltSample(const FShipNavNetState& State, const FShipNavTuning& Tuning)
+{
+	FShipFeltSample Out;
+	if (State.Mode != EShipNavMode::Flight)
+	{
+		return Out;
+	}
+
+	const FShipFeltMotionTuning& F = Tuning.FeltMotion;
+	constexpr float FeltGravityCmS2 = 980.0f;
+
+	// Fore/aft: the speed model's acceleration (m/s^2; a dry tank coasts gently), none on the AUTO rail
+	const float LongitudinalMs2 = State.bOnSchedule ? 0.0f : ComputeShipSpeedChangeMs2(State, Tuning);
+
+	// Gravity tilt from the attitude: the low wing is downhill, nose up tips things aft
+	const float RollShare = FMath::Clamp(static_cast<float>(State.Attitude.Roll) / FMath::Max(Tuning.MaxRollDeg, 1.0f), -1.0f, 1.0f);
+	Out.BankTiltDeg = RollShare * F.MaxBankTiltDeg;
+	Out.PitchTiltDeg = FMath::Clamp(static_cast<float>(State.Attitude.Pitch) * F.PitchTiltShare, -F.MaxBankTiltDeg, F.MaxBankTiltDeg);
+
+	// The turn's outward push (yaw + = nose right: outward is left), off by default
+	const float OutwardCmS2 = -State.Speed * FMath::DegreesToRadians(State.YawRate) * Tuning.FeltAccelScale * F.TurnOutwardScale;
+
+	Out.PushShipCmS2.X = -LongitudinalMs2 * Tuning.FeltAccelScale - FeltGravityCmS2 * FMath::Sin(FMath::DegreesToRadians(Out.PitchTiltDeg));
+	Out.PushShipCmS2.Y = FeltGravityCmS2 * FMath::Sin(FMath::DegreesToRadians(Out.BankTiltDeg)) + OutwardCmS2;
+	Out.PushShipCmS2.Z = 0.0f;
+
+	Out.ManoeuvreLevel = FMath::Max(
+		FMath::Max(FMath::Abs(State.RollRate) / F.ShakeFullRollRateDegS, FMath::Max(FMath::Abs(State.PitchRate), FMath::Abs(State.YawRate)) / F.ShakeFullTurnRateDegS),
+		FMath::Abs(LongitudinalMs2 * Tuning.FeltAccelScale) / F.ShakeFullLongitudinalCmS2);
+
+	// AUTO flies smoothly
+	if (State.bAutopilot)
+	{
+		Out.PushShipCmS2 *= F.AutoFeltScale;
+		Out.ManoeuvreLevel *= F.AutoFeltScale;
+	}
+	return Out;
+}
+
+bool IsShipFuelDry(const FShipNavNetState& State)
+{
+	return State.FuelPercent < 0.01f;
+}
+
+float ComputeShipSpeedChangeMs2(const FShipNavNetState& State, const FShipNavTuning& Tuning)
+{
+	const float Response = FMath::Max(Tuning.SpeedResponseSeconds, 0.1f);
+	if (IsShipFuelDry(State))
+	{
+		// Thrust off: coast toward the lane's minimum speed, never faster than the calm coast deceleration
+		const float CoastMs2 = Tuning.GetOutOfFuelCoastDecelMs2();
+		return FMath::Clamp((Tuning.MinSpeedMs - State.Speed) / Response, -CoastMs2, CoastMs2);
+	}
+	const float TargetSpeed = FMath::Lerp(Tuning.MinSpeedMs, Tuning.MaxSpeedMs, FMath::Clamp(State.Throttle, 0.0f, 1.0f));
+	return (TargetSpeed - State.Speed) / Response;
+}
+
+bool FShipScriptedRollState::GetAngleDeg(double Now, float& OutDeg) const
+{
+	OutDeg = 0.0f;
+	if (!bActive || DurationSeconds <= 0.0f)
+	{
+		return false;
+	}
+	const double Elapsed = Now - StartServerTime;
+	if (Elapsed < 0.0 || Elapsed >= DurationSeconds)
+	{
+		return false;
+	}
+	// Eased in and out: slow start (the generator flickers), fast through the ceiling, slow back onto the floor
+	const float T = FMath::Clamp(static_cast<float>(Elapsed / DurationSeconds), 0.0f, 1.0f);
+	OutDeg = 360.0f * FMath::SmoothStep(0.0f, 1.0f, T) * (Direction < 0 ? -1.0f : 1.0f);
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

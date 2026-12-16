@@ -1366,7 +1366,7 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 			{
 				bThrow = true;
 			}
-			// DockingBrake: stays seated
+			// DockingBrake, Sway (F2 felt motion): stays seated
 
 			if (bThrow)
 			{
@@ -1391,6 +1391,7 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 		switch (Kind)
 		{
 		case EPaxImpulseKind::DockingBrake:
+		case EPaxImpulseKind::Sway:	// F2: a hard bank or throttle push leans them downhill, never a fall
 			bStumble = true;
 			break;
 		case EPaxImpulseKind::DockingClunk:

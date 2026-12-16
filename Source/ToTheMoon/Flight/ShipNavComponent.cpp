@@ -36,6 +36,13 @@ namespace TTMShipNavLocal
 	constexpr float NavAlignedOffsetM = 1.0f;
 	constexpr float NavAlignedAngleDeg = 1.0f;
 
+	/** AUTO off schedule brings the speed back to cruise with a fore/aft felt push of at most this share of CalmG, so
+	 *  pressing AUTO after fast (or slow) manual flight never wakes the hold (finding 5 of the F2 review). */
+	constexpr float NavAutoSettleCalmShare = 0.8f;
+
+	/** ...but never slower than this (m/s^2), so a CalmG of 0 cannot leave AUTO stuck at the wrong speed. */
+	constexpr float NavAutoSettleMinMs2 = 2.0f;
+
 	FString FormatNavClock(float Seconds)
 	{
 		const int32 Total = FMath::Max(0, FMath::CeilToInt(Seconds));
@@ -93,6 +100,8 @@ void UShipNavComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(UShipNavComponent, NetState);
 	DOREPLIFETIME(UShipNavComponent, LegInfo);
 	DOREPLIFETIME(UShipNavComponent, PilotPawn);
+	DOREPLIFETIME(UShipNavComponent, ReplicatedTuning);
+	DOREPLIFETIME(UShipNavComponent, ScriptedRoll);
 }
 
 void UShipNavComponent::BeginPlay()
@@ -169,6 +178,7 @@ void UShipNavComponent::LoadTuning(EMissionRunType RunType)
 
 	ActiveTuning = Template->FlightTuning;
 	ActiveTuning.Sanitize();
+	ReplicatedTuning = ActiveTuning;	// clients work out the felt motion and camera with the same numbers
 
 	LegInfo.LaneHalfWidthM = ActiveTuning.LaneHalfWidthM;
 	LegInfo.LaneHalfHeightM = ActiveTuning.LaneHalfHeightM;
@@ -212,8 +222,15 @@ void UShipNavComponent::ResetForNewMission()
 	DriftBiasDegS = ActiveTuning.DriftBiasDegS * (Random.FRand() < 0.5f ? -1.0f : 1.0f);
 	bLateralWallContact = bVerticalWallContact = false;
 	bHardManoeuvreArmed = true;
+	bOutOfFuelAnnounced = false;
 	FeltPushShip = FVector::ZeroVector;
+	LastSwayTime = -100.0;
 	StepAccumulator = 0.0;
+	StopScriptedRoll(TEXT("mission reset"));
+	if (AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
+	{
+		Volume->SetNavFeltMotion(FVector::ZeroVector, ActiveTuning.FeltMotion);
+	}
 
 	BroadcastAutopilotIfChanged();
 }
@@ -292,6 +309,17 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 	{
 		Sim.Speed = ActiveTuning.AutoCruiseSpeedMs;
 		Sim.Throttle = Sim.ThrottleLever = GetAutoThrottle();
+	}
+	// The climb ends at cruise speed with the lever at full: AUTO takes over at its cruise throttle at once. Slewing the
+	// real throttle down from full would briefly target top speed, a felt push aft on AUTO (F2: AUTO stays calm).
+	if (NewMode == EShipNavMode::Flight && Sim.Mode == EShipNavMode::Ascent)
+	{
+		Sim.Throttle = GetAutoThrottle();
+	}
+	// The scripted roll only runs in Flight
+	if (NewMode != EShipNavMode::Flight)
+	{
+		StopScriptedRoll(TEXT("left Flight"));
 	}
 
 	// AUTO can only be off in Flight: every other mode (the climb, the docking approach, the pad, the dock) puts it back on
@@ -682,6 +710,7 @@ void UShipNavComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 	}
 
 	UpdateRenderState(DeltaTime);
+	UpdateRenderFelt();
 }
 
 float UShipNavComponent::GetAutoThrottle() const
@@ -698,7 +727,6 @@ float UShipNavComponent::GetAutoFuelBurnPerSecond() const
 
 void UShipNavComponent::StepSim(float Dt, double Now)
 {
-	const float PrevSpeed = Sim.Speed;
 	Sim.ServerTime = Now;
 	Sim.bAutopilot = bAutoWanted || Sim.Mode != EShipNavMode::Flight;
 
@@ -716,22 +744,26 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 	case EShipNavMode::Parked:
 	case EShipNavMode::Docked:
 	default:
-		// At rest. The lever and yoke still show what the pilot does (cockpit animation on the pad)
+		// At rest. The yoke still shows what the pilot does (cockpit animation on the pad). The lever stays at idle: AUTO is
+		// forced here, and the seated pilot's lever follows the nav lever while AUTO is on, so taking the lever from the
+		// pilot's packets only echoed the nav's own (older) value back. A mission started from flight kept the 50 % AUTO
+		// lever forever (F1 test follow-up).
 		if (HasFreshPilotInput(Now))
 		{
 			Sim.YokePitch = PilotInput.Pitch;
 			Sim.YokeYaw = PilotInput.Yaw;
 			Sim.YokeRoll = PilotInput.Roll;
-			Sim.ThrottleLever = PilotInput.Throttle;
 		}
 		else
 		{
 			Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
 		}
+		Sim.Throttle = Sim.ThrottleLever = 0.0f;
 		break;
 	}
 
-	UpdateFeltMotion(Dt, PrevSpeed, Now);
+	UpdateScriptedRoll(Now);
+	UpdateFeltMotion(Now);
 	BroadcastAutopilotIfChanged();
 	CheckLegEnd(Now);
 }
@@ -771,7 +803,23 @@ FShipPilotInput UShipNavComponent::ComputeAutopilotInput() const
 	Out.Yaw = T.MaxYawRateDegS > KINDA_SMALL_NUMBER ? FMath::Clamp(DesiredYawRate / T.MaxYawRateDegS, -T.AutoMaxYoke, T.AutoMaxYoke) : 0.0f;
 	Out.Pitch = T.MaxPitchRateDegS > KINDA_SMALL_NUMBER ? FMath::Clamp(DesiredPitchRate / T.MaxPitchRateDegS, -T.AutoMaxYoke, T.AutoMaxYoke) : 0.0f;
 	Out.Roll = T.MaxRollRateDegS > KINDA_SMALL_NUMBER ? FMath::Clamp(DesiredRollRate / T.MaxRollRateDegS, -T.AutoMaxYoke, T.AutoMaxYoke) : 0.0f;
+
+	// Speed back to cruise gently: the speed model accelerates at (throttle's target speed - speed) / SpeedResponseSeconds,
+	// and that same number is the felt fore/aft push (ComputeShipFeltSample, x FeltAccelScale x AutoFeltScale). So aim
+	// the throttle at a speed no further than the calm gap from the current one: the push stays under CalmG on every
+	// machine (they all work it out from the replicated throttle and speed), and the lever eases down instead of jumping.
 	Out.Throttle = GetAutoThrottle();
+	const float SpeedRange = T.MaxSpeedMs - T.MinSpeedMs;
+	const float FeltCmS2PerMs2 = T.FeltAccelScale * T.FeltMotion.AutoFeltScale;
+	if (SpeedRange > KINDA_SMALL_NUMBER && FeltCmS2PerMs2 > KINDA_SMALL_NUMBER)
+	{
+		constexpr float FeltGravityCmS2 = 980.0f;
+		const float MaxChangeMs2 = FMath::Max(TTMShipNavLocal::NavAutoSettleCalmShare * T.FeltMotion.CalmG * FeltGravityCmS2 / FeltCmS2PerMs2,
+			TTMShipNavLocal::NavAutoSettleMinMs2);
+		const float MaxGapMs = MaxChangeMs2 * FMath::Max(T.SpeedResponseSeconds, 0.1f);
+		const float SettleSpeed = FMath::Clamp(T.AutoCruiseSpeedMs, Sim.Speed - MaxGapMs, Sim.Speed + MaxGapMs);
+		Out.Throttle = FMath::Clamp((SettleSpeed - T.MinSpeedMs) / SpeedRange, 0.0f, 1.0f);
+	}
 	return Out;
 }
 
@@ -793,6 +841,32 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 {
 	const FShipNavTuning& T = ActiveTuning;
 	const float AutoBurn = GetAutoFuelBurnPerSecond();
+
+	// Out of fuel (design call, 16 Dec 2026): thrust off, the ship coasts and slows gently (ComputeShipSpeedChangeMs2), so
+	// the cabin stays calm, AUTO included. Said once per dry spell; a dry tank also leaves the AUTO rail (it has no thrust
+	// to hold today's schedule; with the default fuel numbers the rail never runs dry).
+	const bool bDry = IsShipFuelDry(Sim);
+	if (bDry && !bOutOfFuelAnnounced)
+	{
+		bOutOfFuelAnnounced = true;
+		UE_LOG(LogShipNav, Warning, TEXT("[Nav] OUT OF FUEL at %.0f m/s (%s): thrust off, coasting down to %.0f m/s at most %.1f m/s^2 (felt %.2f g)."),
+			Sim.Speed, Sim.bAutopilot ? TEXT("AUTO") : TEXT("manual"), T.MinSpeedMs, T.GetOutOfFuelCoastDecelMs2(),
+			T.GetOutOfFuelCoastDecelMs2() * T.FeltAccelScale / 980.0f);
+		if (Sim.bOnSchedule)
+		{
+			Sim.bOnSchedule = false;
+			UE_LOG(LogShipNav, Log, TEXT("[Nav] OUT OF FUEL: off the AUTO schedule, arrival now depends on the coast."));
+		}
+		if (AActor* Owner = GetOwner())
+		{
+			Owner->ForceNetUpdate();
+		}
+	}
+	else if (!bDry && bOutOfFuelAnnounced)
+	{
+		bOutOfFuelAnnounced = false;
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Fuel back (%.1f%%): thrust on."), Sim.FuelPercent);
+	}
 
 	// AUTO for the whole leg: on rails, exactly today's Cruise time
 	if (Sim.bOnSchedule && Sim.bAutopilot && LegInfo.bLegActive && LegInfo.LegSeconds > 0.0f)
@@ -830,11 +904,22 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 	Sim.YokeRoll = Command.Roll;
 	Sim.ThrottleLever = Command.Throttle;
 
-	// Throttle and speed (a dry tank coasts at the minimum speed)
-	const float ThrottleCap = Sim.FuelPercent > 0.0f ? 1.0f : 0.0f;
+	// Throttle and speed. A dry tank has no thrust: the real throttle drops to 0 (the lever stays where it was left) and
+	// the ship coasts toward the minimum speed at the gentle coast rate instead of the throttle's speed model, so running
+	// dry never slams the cabin (ComputeShipFeltSample reads the same law)
+	const float ThrottleCap = bDry ? 0.0f : 1.0f;
 	Sim.Throttle = FMath::FInterpConstantTo(Sim.Throttle, FMath::Min(Command.Throttle, ThrottleCap), Dt, T.ThrottleSlewPerSecond);
-	const float TargetSpeed = FMath::Lerp(T.MinSpeedMs, T.MaxSpeedMs, Sim.Throttle);
-	Sim.Speed += (TargetSpeed - Sim.Speed) * TTMShipNavLocal::ApproachExp(Dt, T.SpeedResponseSeconds);
+	if (bDry)
+	{
+		const float Gap = T.MinSpeedMs - Sim.Speed;
+		const float MaxStep = T.GetOutOfFuelCoastDecelMs2() * Dt;
+		Sim.Speed += FMath::Clamp(Gap * TTMShipNavLocal::ApproachExp(Dt, T.SpeedResponseSeconds), -MaxStep, MaxStep);
+	}
+	else
+	{
+		const float TargetSpeed = FMath::Lerp(T.MinSpeedMs, T.MaxSpeedMs, Sim.Throttle);
+		Sim.Speed += (TargetSpeed - Sim.Speed) * TTMShipNavLocal::ApproachExp(Dt, T.SpeedResponseSeconds);
+	}
 
 	// Turn rates follow the yoke (heavy), plus bank-to-turn, wobble and the drift bias; hands off levels bank and pitch
 	UpdateWobble(Dt);
@@ -1105,33 +1190,207 @@ void UShipNavComponent::KickLoose(const FVector& ShipFrameKickCmS, float RandomS
 	Volume->KickAllLoose(World, RandomSpreadCmS);
 }
 
-void UShipNavComponent::UpdateFeltMotion(float Dt, float PrevSpeed, double Now)
+bool UShipNavComponent::IsFeltAllowedAnySide(const FShipNavNetState& State) const
+{
+	// Flight only (the climb and the docking approach have their own shakes), out in space, no scripted roll running
+	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
+	return State.Mode == EShipNavMode::Flight && !ScriptedRoll.bActive && (!Launch || Launch->IsExteriorSpace());
+}
+
+void UShipNavComponent::UpdateFeltMotion(double Now)
 {
 	const FShipNavTuning& T = ActiveTuning;
+	const FShipFeltMotionTuning& F = T.FeltMotion;
+	constexpr float FeltGravityCmS2 = 980.0f;
 
-	// The ship's acceleration in its own frame (m/s^2): along the nose, centripetal from the turn rates
-	const float Longitudinal = (Sim.Speed - PrevSpeed) / FMath::Max(Dt, KINDA_SMALL_NUMBER);
-	const float Lateral = Sim.Speed * FMath::DegreesToRadians(Sim.YawRate);
-	const float Vertical = Sim.Speed * FMath::DegreesToRadians(Sim.PitchRate);
+	// The same felt push every machine works out from its render state (bank tilt downhill, throttle fore/aft); the
+	// attitude and speed model are smooth already, so no extra filtering
+	const bool bAllowed = IsKickAllowed() && IsFeltAllowedAnySide(Sim);
+	const FShipFeltSample Sample = bAllowed ? ComputeShipFeltSample(Sim, T) : FShipFeltSample();
+	FeltPushShip = Sample.PushShipCmS2;
 
-	// Loose things are pushed the other way
-	const FVector Raw = -FVector(Longitudinal, Lateral, Vertical) * T.FeltAccelScale;
-	FeltPushShip += (Raw - FeltPushShip) * TTMShipNavLocal::ApproachExp(Dt, 0.2f);
+	AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this);
+	FVector Forward, Right, Up;
+	const bool bBasis = GetShipBasis(Forward, Right, Up);
+	const FVector World = bBasis ? Forward * FeltPushShip.X + Right * FeltPushShip.Y : FVector::ZeroVector;
 
-	// Hard manoeuvre: one kick when the felt push crosses the threshold (re-armed below 70% of it). AUTO never kicks.
+	// Continuous push on loose bodies (the volume skips strapped ones and lets everything sleep under CalmG)
+	if (Volume)
+	{
+		Volume->SetNavFeltMotion(World, F);
+	}
+
 	const float Horizontal = static_cast<float>(FVector2D(FeltPushShip.X, FeltPushShip.Y).Size());
-	if (Horizontal < T.HardManoeuvreThresholdCmS2 * 0.7f)
+	const float HorizontalG = Horizontal / FeltGravityCmS2;
+
+	// Log when the cabin starts and stops feeling it (not every step)
+	if (!bFeltLoggedActive && HorizontalG >= F.CalmG)
+	{
+		bFeltLoggedActive = true;
+		FeltPeakG = HorizontalG;
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Felt motion on: %.2f g (bank tilt %+.1f, pitch tilt %+.1f deg, %s)."),
+			HorizontalG, Sample.BankTiltDeg, Sample.PitchTiltDeg, Sim.bAutopilot ? TEXT("AUTO") : TEXT("manual"));
+	}
+	else if (bFeltLoggedActive)
+	{
+		FeltPeakG = FMath::Max(FeltPeakG, HorizontalG);
+		if (HorizontalG < F.CalmG * 0.8f)
+		{
+			bFeltLoggedActive = false;
+			UE_LOG(LogShipNav, Log, TEXT("[Nav] Felt motion calm again (peak %.2f g; crates slide from about %.2f g)."), FeltPeakG, F.FullSlideG);
+		}
+	}
+
+	// Hard manoeuvre: one kick along the felt push when either axis crosses its own threshold (re-armed once both are under
+	// 70 % of theirs). Design call (16 Dec 2026): sideways (the bank) at HardManoeuvreThresholdCmS2, fore/aft (throttle,
+	// pitch) at the much higher HardManoeuvreForeAftThresholdCmS2, so a throttle chop alone never kicks; only an extreme
+	// slam does. A threshold of 0 turns its axis off. AUTO never kicks.
+	const float SideLevel = T.HardManoeuvreThresholdCmS2 > KINDA_SMALL_NUMBER
+		? FMath::Abs(static_cast<float>(FeltPushShip.Y)) / T.HardManoeuvreThresholdCmS2 : 0.0f;
+	const float ForeAftLevel = T.HardManoeuvreForeAftThresholdCmS2 > KINDA_SMALL_NUMBER
+		? FMath::Abs(static_cast<float>(FeltPushShip.X)) / T.HardManoeuvreForeAftThresholdCmS2 : 0.0f;
+	const float KickLevel = FMath::Max(SideLevel, ForeAftLevel);
+	if (KickLevel < 0.7f)
 	{
 		bHardManoeuvreArmed = true;
 	}
-
-	if (bHardManoeuvreArmed && Horizontal > T.HardManoeuvreThresholdCmS2 && Sim.Mode == EShipNavMode::Flight && !Sim.bAutopilot
+	if (bAllowed && bHardManoeuvreArmed && KickLevel > 1.0f && !Sim.bAutopilot
 		&& Now - LastKickTime >= T.KickCooldownSeconds)
 	{
 		bHardManoeuvreArmed = false;
 		const FVector Direction = FVector(FeltPushShip.X, FeltPushShip.Y, 0.0f).GetSafeNormal();
-		KickLoose(Direction * FMath::Min(Horizontal * T.FeltKickSeconds, T.FeltKickMaxCmS), 10.0f, TEXT("hard manoeuvre"), Now);
+		KickLoose(Direction * FMath::Min(Horizontal * T.FeltKickSeconds, T.FeltKickMaxCmS), 10.0f,
+			SideLevel >= ForeAftLevel ? TEXT("hard manoeuvre (bank)") : TEXT("hard manoeuvre (throttle slam)"), Now);
 	}
+
+	// Standing passengers sway (stumble downhill) on a hard push; seated and belted ones hold on
+	if (bAllowed && Volume && bBasis && F.PassengerSwayG > 0.0f && HorizontalG >= F.PassengerSwayG
+		&& Now - LastSwayTime >= F.PassengerSwayCooldownSeconds && Now - LastKickTime >= 0.5)
+	{
+		LastSwayTime = Now;
+		Volume->NotifyPassengerSway(World, HorizontalG / F.PassengerSwayG);
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Felt motion: passengers sway (%.2f g)."), HorizontalG);
+	}
+}
+
+void UShipNavComponent::UpdateScriptedRoll(double Now)
+{
+	if (!ScriptedRoll.bActive)
+	{
+		return;
+	}
+	if (Now >= ScriptedRoll.StartServerTime + ScriptedRoll.DurationSeconds)
+	{
+		StopScriptedRoll(TEXT("done"));
+	}
+}
+
+bool UShipNavComponent::StartScriptedRoll(float Seconds, int32 Direction, AActor* RequestedBy)
+{
+	if (!HasServerAuthority() || ScriptedRoll.bActive || Sim.Mode != EShipNavMode::Flight)
+	{
+		return false;
+	}
+
+	ScriptedRoll.bActive = true;
+	ScriptedRoll.StartServerTime = GetServerNow() + 0.3;	// clients get the state before it begins
+	ScriptedRoll.DurationSeconds = Seconds > 0.0f ? FMath::Clamp(Seconds, 2.0f, 60.0f) : ActiveTuning.FeltMotion.ScriptedRollSeconds;
+	ScriptedRoll.Direction = Direction < 0 ? -1 : 1;
+	++ScriptedRoll.Serial;
+	if (ScriptedRoll.Serial == 0)
+	{
+		ScriptedRoll.Serial = 1;	// a byte: skip 0 on the wrap, which means "no roll yet" (the movement's roll check needs it)
+	}
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+
+	// The gravity generator lets go: one sideways kick (unbelted passengers are thrown, standing ones may fall; passengers
+	// keep normal gravity in this prototype)
+	FVector Forward, Right, Up;
+	if (AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
+	{
+		if (GetShipBasis(Forward, Right, Up))
+		{
+			Volume->KickAllLoose(Right * (50.0f * ScriptedRoll.Direction), 10.0f);
+		}
+		Volume->SetNavFeltMotion(FVector::ZeroVector, ActiveTuning.FeltMotion);
+	}
+
+	UE_LOG(LogShipNav, Log, TEXT("[Nav] Scripted roll #%d (%s, %.1f s) requested by %s: players and loose bodies fall round the cabin."),
+		ScriptedRoll.Serial, ScriptedRoll.Direction > 0 ? TEXT("right") : TEXT("left"), ScriptedRoll.DurationSeconds, *GetNameSafe(RequestedBy));
+	return true;
+}
+
+void UShipNavComponent::StopScriptedRoll(const TCHAR* Why)
+{
+	if (!HasServerAuthority() || !ScriptedRoll.bActive)
+	{
+		return;
+	}
+	ScriptedRoll.bActive = false;
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+	UE_LOG(LogShipNav, Log, TEXT("[Nav] Scripted roll #%d ended (%s)."), ScriptedRoll.Serial, Why);
+}
+
+bool UShipNavComponent::GetScriptedRollAngleDeg(float& OutDeg) const
+{
+	return ScriptedRoll.GetAngleDeg(GetServerNow(), OutDeg);
+}
+
+FVector UShipNavComponent::GetCabinGravityDirection(float RollDeg) const
+{
+	// The ship rolled right by RollDeg: the outside "down" seen from the cabin swings toward the right wall
+	FVector Forward, Right, Up;
+	if (!GetShipBasis(Forward, Right, Up))
+	{
+		Right = FVector::RightVector;
+		Up = FVector::UpVector;
+	}
+	const float Rad = FMath::DegreesToRadians(RollDeg);
+	return (Right * FMath::Sin(Rad) - Up * FMath::Cos(Rad)).GetSafeNormal();
+}
+
+FQuat UShipNavComponent::GetDrawAttitude() const
+{
+	const FQuat Attitude = RenderState.Attitude.Quaternion();
+	float RollDeg = 0.0f;
+	if (GetScriptedRollAngleDeg(RollDeg))
+	{
+		return Attitude * FRotator(0.0f, 0.0f, RollDeg).Quaternion();
+	}
+	return Attitude;
+}
+
+void UShipNavComponent::UpdateRenderFelt()
+{
+	if (!IsFeltAllowedAnySide(RenderState))
+	{
+		RenderFelt = FShipFeltSample();
+		RenderFeltWorld = FVector::ZeroVector;
+		return;
+	}
+
+	RenderFelt = ComputeShipFeltSample(RenderState, GetTuningAnySide());
+	FVector Forward, Right, Up;
+	RenderFeltWorld = GetShipBasis(Forward, Right, Up)
+		? Forward * RenderFelt.PushShipCmS2.X + Right * RenderFelt.PushShipCmS2.Y : FVector::ZeroVector;
+}
+
+float UShipNavComponent::GetCameraFeltRollDeg() const
+{
+	return -RenderFelt.BankTiltDeg * GetFeltTuning().CameraRollPerTiltDeg;
+}
+
+float UShipNavComponent::GetCameraFeltShake() const
+{
+	const FShipFeltMotionTuning& F = GetFeltTuning();
+	const float Level = (RenderFelt.ManoeuvreLevel - F.ShakeDeadZone) / FMath::Max(1.0f - F.ShakeDeadZone, 0.05f);
+	return FMath::Clamp(Level, 0.0f, 1.5f) * F.CameraShakeAtFullManoeuvre;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1346,8 +1605,13 @@ FString UShipNavComponent::BuildNavLine(const UObject* WorldContextObject, FLine
 	{
 		Line += TEXT(" | LANE WALL");
 	}
+	const bool bOutOfFuel = (S.Mode == EShipNavMode::Flight || S.Mode == EShipNavMode::Docking) && IsShipFuelDry(S);
+	if (bOutOfFuel)
+	{
+		Line += TEXT(" | OUT OF FUEL: coasting");
+	}
 
-	if (S.bInLaneWall || bDrifting)
+	if (S.bInLaneWall || bDrifting || bOutOfFuel)
 	{
 		OutColor = FLinearColor(1.0f, 0.55f, 0.1f);
 	}
@@ -1368,6 +1632,16 @@ void UShipNavComponent::GetDebugLines(TArray<FString>& OutLines) const
 	OutLines.Add(FString::Printf(TEXT("  Rates P %.1f Y %.1f R %.1f deg/s | yoke P %.2f Y %.2f R %.2f | lever %.2f | wall bumps %d | snaps %d"),
 		RenderState.PitchRate, RenderState.YawRate, RenderState.RollRate, RenderState.YokePitch, RenderState.YokeYaw, RenderState.YokeRoll,
 		RenderState.ThrottleLever, RenderState.WallBumpCount, RenderState.SnapCount));
+
+	{
+		float RollDeg = 0.0f;
+		const bool bRolling = GetScriptedRollAngleDeg(RollDeg);
+		const FVector Push = RenderFelt.PushShipCmS2;
+		OutLines.Add(FString::Printf(TEXT("  Felt: push fwd %+.0f right %+.0f cm/s^2 (%.2f g) | tilt bank %+.1f pitch %+.1f deg | manoeuvre %.2f | camera roll %+.1f shake %.2f | roll %s"),
+			Push.X, Push.Y, FVector2D(Push.X, Push.Y).Size() / 980.0f, RenderFelt.BankTiltDeg, RenderFelt.PitchTiltDeg,
+			RenderFelt.ManoeuvreLevel, GetCameraFeltRollDeg(), GetCameraFeltShake(),
+			bRolling ? *FString::Printf(TEXT("%.0f deg"), RollDeg) : (ScriptedRoll.bActive ? TEXT("pending") : TEXT("none"))));
+	}
 
 	if (HasServerAuthority())
 	{
@@ -1424,6 +1698,65 @@ void UShipNavComponent::RunDebugCommand(APlayerController* From, const FString& 
 		{
 			ClearPilot(Pawn);
 			OutLines.Add(TEXT("you left the pilot seat."));
+		}
+	}
+	else if (Command.Equals(TEXT("Roll"), ESearchCase::IgnoreCase))
+	{
+		// NavRoll [seconds] [left|right] | stop
+		TArray<FString> Parts;
+		Arg.ParseIntoArrayWS(Parts);
+		if (Parts.Num() > 0 && Parts[0].Equals(TEXT("stop"), ESearchCase::IgnoreCase))
+		{
+			StopScriptedRoll(TEXT("NavRoll stop"));
+			OutLines.Add(TEXT("scripted roll stopped."));
+		}
+		else
+		{
+			float Seconds = 0.0f;
+			int32 Direction = 1;
+			for (const FString& Part : Parts)
+			{
+				if (Part.Equals(TEXT("left"), ESearchCase::IgnoreCase))
+				{
+					Direction = -1;
+				}
+				else if (Part.Equals(TEXT("right"), ESearchCase::IgnoreCase))
+				{
+					Direction = 1;
+				}
+				else if (Part.IsNumeric())
+				{
+					Seconds = FCString::Atof(*Part);
+				}
+			}
+			if (StartScriptedRoll(Seconds, Direction, From))
+			{
+				OutLines.Add(FString::Printf(TEXT("scripted full roll %s over %.1f s (debug prototype)."),
+					Direction > 0 ? TEXT("right") : TEXT("left"), ScriptedRoll.DurationSeconds));
+			}
+			else
+			{
+				OutLines.Add(ScriptedRoll.bActive ? TEXT("a roll is already running (NavRoll stop).")
+					: FString::Printf(TEXT("only in Flight (now %s)."), TTMShipNavLocal::NavModeName(Sim.Mode)));
+			}
+		}
+	}
+	else if (Command.Equals(TEXT("Fuel"), ESearchCase::IgnoreCase))
+	{
+		// NavFuel <percent>: set the tank (test the OUT OF FUEL coast with NavFuel 0)
+		if (Arg.IsNumeric())
+		{
+			Sim.FuelPercent = FMath::Clamp(FCString::Atof(*Arg), 0.0f, 100.0f);
+			if (AActor* Owner = GetOwner())
+			{
+				Owner->ForceNetUpdate();
+			}
+			UE_LOG(LogShipNav, Log, TEXT("[Nav] Debug: fuel set to %.1f%% (requested by %s)."), Sim.FuelPercent, *GetNameSafe(From ? From->PlayerState : nullptr));
+			OutLines.Add(FString::Printf(TEXT("fuel %.1f%%%s."), Sim.FuelPercent, IsShipFuelDry(Sim) ? TEXT(": OUT OF FUEL, the ship coasts") : TEXT("")));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("usage: NavFuel <percent 0-100> (now %.1f%%)."), Sim.FuelPercent));
 		}
 	}
 	else if (Command.Equals(TEXT("Input"), ESearchCase::IgnoreCase))

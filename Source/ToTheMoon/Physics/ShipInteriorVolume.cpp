@@ -5,6 +5,7 @@
 #include "Physics/GrabbableComponent.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/ShipRumbleCameraShake.h"
+#include "Flight/ShipNavComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/ArrowComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -20,6 +21,7 @@
 #include "Net/UnrealNetwork.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsEngine/BodyInstance.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "CollisionQueryParams.h"
 
 namespace ShipInteriorVolumeLocal
@@ -36,6 +38,18 @@ namespace ShipInteriorVolumeLocal
 		const FBodyInstance* BodyInstance = Body ? Body->GetBodyInstance() : nullptr;
 		const UPhysicalMaterial* Material = BodyInstance ? BodyInstance->GetSimplePhysicalMaterial() : nullptr;
 		return Material ? FMath::Clamp(Material->Friction, 0.f, 2.f) : 0.7f;
+	}
+
+	/** F2: the nav's felt push counts as zero when no step fed it for this long (s). */
+	constexpr double ShipVolumeNavFeltStaleSeconds = 0.25;
+
+	/** F2: scripted roll body list refresh (s). */
+	constexpr double ShipVolumeRollRefreshSeconds = 0.25;
+
+	/** F2: 0 at CalmG, 1 at FullSlideG (smooth). */
+	float ShipVolumeNavSlideFactor(float FeltG, const FShipFeltMotionTuning& Tuning)
+	{
+		return FMath::SmoothStep(Tuning.CalmG, FMath::Max(Tuning.FullSlideG, Tuning.CalmG + 0.01f), FeltG);
 	}
 
 	/** Share of the top speed over which a push fades out (0.3 = full push up to 70 % of the cap, none at the cap). */
@@ -74,6 +88,79 @@ namespace ShipInteriorVolumeLocal
 		}
 		UPrimitiveComponent* Root = Cast<UPrimitiveComponent>(Actor->GetRootComponent());
 		return (Root && Root->IsSimulatingPhysics()) ? Root : nullptr;
+	}
+
+	/** Loose body guard: a body is at rest (a spot worth going back to) under these speeds. */
+	constexpr float ShipVolumeGuardRestSpeedCmS = 15.f;
+	constexpr float ShipVolumeGuardRestSpinDegS = 30.f;
+
+	/** Loose body guard: a body outside the ship this long (s) after it was last inside is forgotten (unloaded, overboard). */
+	constexpr double ShipVolumeGuardForgetSeconds = 10.0;
+
+	/** Loose body guard: a second rescue within this long (s) goes to the cabin floor instead of the last rest spot. */
+	constexpr double ShipVolumeGuardRepeatSeconds = 10.0;
+
+	/** Loose body guard: at most this many stuck-probes per look (the rest wait for the next look). */
+	constexpr int32 ShipVolumeGuardMaxProbes = 96;
+
+	/** Loose body guard: per-body rescues logged at Warning; later ones at Verbose. */
+	constexpr int32 ShipVolumeGuardLoudRescues = 3;
+
+	/** Loose body guard: a rescued body goes this far (cm) above its spot, and is lifted in these steps (up to this many
+	 *  times) while something is in the way. */
+	constexpr float ShipVolumeGuardRescueLiftCm = 5.f;
+	constexpr float ShipVolumeGuardClearStepCm = 15.f;
+	constexpr int32 ShipVolumeGuardClearTries = 6;
+
+	/** Body's simple collision bounds in component space (scaled, not rotated), and whether that box is its exact shape:
+	 *  one unrotated box, or one convex hull with 8 corners on its bounds (an imported UCX box). False = no collision. */
+	bool ShipVolumeBodyLocalBox(const UPrimitiveComponent* Body, FBox& OutBox, bool& bOutBoxShaped)
+	{
+		bOutBoxShaped = false;
+		// GetBodySetup is not const (it only reads here)
+		UBodySetup* Setup = Body ? const_cast<UPrimitiveComponent*>(Body)->GetBodySetup() : nullptr;
+		if (!Setup)
+		{
+			return false;
+		}
+		const FKAggregateGeom& Geom = Setup->AggGeom;
+		const FVector Scale = Body->GetComponentTransform().GetScale3D();
+		OutBox = Geom.CalcAABB(FTransform(FQuat::Identity, FVector::ZeroVector, Scale));
+		if (!OutBox.IsValid)
+		{
+			return false;
+		}
+		if (Geom.GetElementCount() != 1)
+		{
+			return true;
+		}
+		if (Geom.BoxElems.Num() == 1)
+		{
+			bOutBoxShaped = Geom.BoxElems[0].Rotation.IsNearlyZero(0.5f);
+		}
+		else if (Geom.ConvexElems.Num() == 1)
+		{
+			const FKConvexElem& Convex = Geom.ConvexElems[0];
+			if (Convex.VertexData.Num() == 8 && Convex.GetTransform().GetRotation().IsIdentity(1.e-3f))
+			{
+				const FBox& Elem = Convex.ElemBox;
+				const float Tolerance = 0.5f + 0.01f * Elem.GetSize().GetMax();
+				bool bAllCorners = true;
+				for (const FVector& Vertex : Convex.VertexData)
+				{
+					const bool bCornerX = FMath::Abs(Vertex.X - Elem.Min.X) <= Tolerance || FMath::Abs(Vertex.X - Elem.Max.X) <= Tolerance;
+					const bool bCornerY = FMath::Abs(Vertex.Y - Elem.Min.Y) <= Tolerance || FMath::Abs(Vertex.Y - Elem.Max.Y) <= Tolerance;
+					const bool bCornerZ = FMath::Abs(Vertex.Z - Elem.Min.Z) <= Tolerance || FMath::Abs(Vertex.Z - Elem.Max.Z) <= Tolerance;
+					if (!(bCornerX && bCornerY && bCornerZ))
+					{
+						bAllCorners = false;
+						break;
+					}
+				}
+				bOutBoxShaped = bAllCorners;
+			}
+		}
+		return true;
 	}
 }
 
@@ -165,6 +252,7 @@ void AShipInteriorVolume::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		}
 	}
 	LocalShakes.Reset();
+	RestoreRollGravity();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -403,6 +491,7 @@ void AShipInteriorVolume::ResetMotion()
 	ActiveKickImpactScale = 1.f;
 	LastDockingBrakeTime = -1000.0;
 	CachedBodies.Reset();
+	GuardedBodies.Reset();	// a new mission puts everything somewhere new: old rest spots mean nothing
 	ForceNetUpdate();
 	if (bWasActive)
 	{
@@ -462,10 +551,16 @@ void AShipInteriorVolume::KickAllLoose(const FVector& DeltaVelocityCmS, float Ra
 	int32 Held = 0;
 	int32 Clamped = 0;
 	float Largest = 0.f;
+	int32 Stuck = 0;
 	for (UPrimitiveComponent* Body : Bodies)
 	{
 		if (!Body || !Body->IsSimulatingPhysics() || ShipVolumeIsSecured(Body))
 		{
+			continue;
+		}
+		if (IsGuardEmbedded(Body))
+		{
+			++Stuck;	// stuck in the hull: a kick would drive it further in (the guard puts it back)
 			continue;
 		}
 		// Random extra per body, mostly horizontal (a big vertical part would send crates tumbling)
@@ -495,6 +590,10 @@ void AShipInteriorVolume::KickAllLoose(const FVector& DeltaVelocityCmS, float Ra
 	if (Clamped > 0)
 	{
 		UE_LOG(LogCargoPhysics, Warning, TEXT("[Ship] KickAllLoose: %d kick(s) clamped to %.0f cm/s"), Clamped, MaxKickSpeedCmS);
+	}
+	if (Stuck > 0)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] KickAllLoose: %d bod%s stuck in the hull not kicked"), Stuck, Stuck == 1 ? TEXT("y") : TEXT("ies"));
 	}
 
 	// Knocks right after the clunk count harder (the shock through the hull)
@@ -544,7 +643,57 @@ float AShipInteriorVolume::GetImpactSpeedScale(const UPrimitiveComponent* Body) 
 	{
 		Scale = FMath::Max(Scale, ActiveKickImpactScale);
 	}
+	// F2: knocks count harder while a hard bank slides things across the hold
+	const float Slide = GetNavFeltSlideFactor();
+	if (Slide > 0.f)
+	{
+		Scale = FMath::Max(Scale, 1.f + (NavFeltTuning.ImpactSpeedScaleAtFullSlide - 1.f) * Slide);
+	}
 	return Scale;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// F2 felt motion (server)
+
+void AShipInteriorVolume::SetNavFeltMotion(const FVector& WorldPushCmS2, const FShipFeltMotionTuning& Tuning)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	NavFeltPush = FVector(WorldPushCmS2.X, WorldPushCmS2.Y, 0.f);
+	NavFeltTuning = Tuning;
+	NavFeltTime = GetMotionTime();
+}
+
+void AShipInteriorVolume::NotifyPassengerSway(const FVector& WorldDirection, float Strength)
+{
+	BroadcastMotionImpulse(EShipMotionImpulseKind::Sway, WorldDirection, Strength);
+}
+
+FVector AShipInteriorVolume::GetActiveNavFeltPush() const
+{
+	using namespace ShipInteriorVolumeLocal;
+	if (!HasAuthority() || GetMotionTime() - NavFeltTime > ShipVolumeNavFeltStaleSeconds)
+	{
+		return FVector::ZeroVector;
+	}
+	const UWorld* World = GetWorld();
+	const float Gravity = World ? FMath::Abs(World->GetGravityZ()) : 980.f;
+	return NavFeltPush.Size() >= NavFeltTuning.CalmG * Gravity ? NavFeltPush : FVector::ZeroVector;
+}
+
+float AShipInteriorVolume::GetNavFeltSlideFactor() const
+{
+	using namespace ShipInteriorVolumeLocal;
+	const FVector Push = GetActiveNavFeltPush();
+	if (Push.IsNearlyZero())
+	{
+		return 0.f;
+	}
+	const UWorld* World = GetWorld();
+	const float Gravity = World ? FMath::Abs(World->GetGravityZ()) : 980.f;
+	return ShipVolumeNavSlideFactor(Push.Size() / FMath::Max(Gravity, 1.f), NavFeltTuning);
 }
 
 void AShipInteriorVolume::GatherLooseBodies(TArray<UPrimitiveComponent*>& OutBodies) const
@@ -587,6 +736,7 @@ void AShipInteriorVolume::Tick(float DeltaSeconds)
 	{
 		ServerTickMotion(DeltaSeconds);
 	}
+	TickScriptedRollGravity(DeltaSeconds);
 	if (GetNetMode() != NM_DedicatedServer)
 	{
 		UpdateLocalCameraShakes(DeltaSeconds);
@@ -628,6 +778,9 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 
 	const double Now = GetMotionTime();
 
+	// Stability net: bodies stuck in or fallen through the hull go back (always on, a few looks a second)
+	TickLooseBodyGuard(Now);
+
 	// The shake ends by itself
 	if (NetState.bShaking && Now - NetState.ShakeStartServerTime >= NetState.Shake.DurationSeconds)
 	{
@@ -637,9 +790,27 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 			NetState.Shake.PushDirection == EShipPushDirection::Nose ? TEXT("Docking brake") : TEXT("Launch shake"), PeakPushedBodies, SpinClampCount);
 	}
 
-	if (!NetState.bShaking && !NetState.bDrafting)
+	// F2: the nav's felt push (zero under CalmG: AUTO leaves the hold asleep)
+	const FVector NavPush = GetActiveNavFeltPush();
+	const bool bNavFelt = !NavPush.IsNearlyZero();
+	if (bNavFelt != bNavFeltWasActive)
+	{
+		bNavFeltWasActive = bNavFelt;
+		if (bNavFelt)
+		{
+			NavFeltPeakBodies = 0;
+		}
+		else
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Felt motion (nav) stopped: peak %d bod%s sliding in one frame (cap %d)."),
+				NavFeltPeakBodies, NavFeltPeakBodies == 1 ? TEXT("y") : TEXT("ies"), MaxPushedBodies);
+		}
+	}
+
+	if (!NetState.bShaking && !NetState.bDrafting && !bNavFelt)
 	{
 		CachedBodies.Reset();
+		NavFeltPushedBodies = 0;
 		return;
 	}
 
@@ -707,8 +878,15 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 	const FVector Doorway = NetState.DraftDoorwayCentre;
 	const FVector Outward = FVector(NetState.DraftOutwardDir).GetSafeNormal();
 
+	// ---- F2 felt motion: how hard, which way ----
+	const float NavPushSize = NavPush.Size();
+	const FVector NavDir = bNavFelt ? NavPush / NavPushSize : FVector::ZeroVector;
+	const float NavFeltG = NavPushSize / FMath::Max(Gravity, 1.f);
+	const float NavSlide = bNavFelt ? ShipVolumeNavSlideFactor(NavFeltG, NavFeltTuning) : 0.f;
+
 	// ---- Apply to every loose body inside ----
 	int32 Pushed = 0;
+	int32 NavPushed = 0;
 	for (const TWeakObjectPtr<UPrimitiveComponent>& Entry : CachedBodies)
 	{
 		UPrimitiveComponent* Body = Entry.Get();
@@ -719,6 +897,12 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 		const FVector Centre = Body->GetCenterOfMass();
 		if (!ContainsPoint(Centre))
 		{
+			continue;
+		}
+		if (IsGuardEmbedded(Body))
+		{
+			// Stuck in the hull (deeper than a resting contact): pushing at its base drove a bag on the thin luggage rack
+			// through the floor (F2 test). Leave it to depenetrate; the loose body guard puts it back if it stays stuck.
 			continue;
 		}
 		const float Scale = ShipVolumeIsHeld(Body) ? HeldBodyScale : 1.f;
@@ -753,6 +937,23 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 				const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, Direction), DraftTuning.MaxSpeedCmS);
 				const float Falloff = FMath::Lerp(1.f, DraftTuning.FarScale, FMath::Clamp(Distance / DraftTuning.RangeCm, 0.f, 1.f));
 				Accel += Direction * (DraftAccelG * Gravity * Falloff * SpeedScale);
+			}
+		}
+
+		// F2 felt motion: the tilted cabin's downhill push (and throttle fore/aft). Most of it at floor level with grip
+		// relief like the launch rumble, a share at the centre of mass so tall things lean. A body that cannot beat its
+		// own friction with it is left alone (and stays asleep), so a gentle bank moves only the cart and loose cups.
+		if (bNavFelt)
+		{
+			const float Friction = ShipVolumeBodyFriction(Body);
+			const float ReliefG = NavSlide * NavFeltTuning.SlideGripRelief * Friction;
+			const bool bCanSlide = NavFeltG + ReliefG > Friction;
+			if (bCanSlide || Velocity.SizeSquared() > FMath::Square(5.f))
+			{
+				const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, NavDir), NavFeltTuning.MaxSlideSpeedCmS);
+				Accel += NavPush * (NavFeltTuning.TipShare * SpeedScale);
+				BaseAccel += NavPush * ((1.f - NavFeltTuning.TipShare) * SpeedScale) + NavDir * (ReliefG * Gravity * SpeedScale);
+				++NavPushed;
 			}
 		}
 
@@ -799,6 +1000,406 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 		++Pushed;
 	}
 	PeakPushedBodies = FMath::Max(PeakPushedBodies, Pushed);
+	NavFeltPushedBodies = NavPushed;
+	NavFeltPeakBodies = FMath::Max(NavFeltPeakBodies, NavPushed);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Loose body guard (server): nothing sinks into or falls through the hull for good
+
+bool AShipInteriorVolume::IsGuardEmbedded(const UPrimitiveComponent* Body) const
+{
+	const FLooseBodyGuard* Guard = Body ? GuardedBodies.Find(TWeakObjectPtr<UPrimitiveComponent>(const_cast<UPrimitiveComponent*>(Body))) : nullptr;
+	return Guard && Guard->bEmbedded;
+}
+
+bool AShipInteriorVolume::ProbeBodyEmbedded(const UPrimitiveComponent* Body) const
+{
+	using namespace ShipInteriorVolumeLocal;
+
+	const UWorld* World = GetWorld();
+	FBox LocalBox;
+	bool bBoxShaped = false;
+	if (!World || !ShipVolumeBodyLocalBox(Body, LocalBox, bBoxShaped) || !bBoxShaped)
+	{
+		return false;	// only exact boxes: a probe from a hull's bounds would see a resting cup or cart as stuck
+	}
+	const FVector Half = LocalBox.GetExtent();
+	const FVector Inset(FMath::Min(EmbeddedProbeInsetCm, Half.X * 0.3f), FMath::Min(EmbeddedProbeInsetCm, Half.Y * 0.3f),
+		FMath::Min(EmbeddedProbeInsetCm, Half.Z * 0.3f));
+	const FVector ProbeHalf = Half - Inset;
+	if (ProbeHalf.GetMin() < 0.5f)
+	{
+		return false;
+	}
+	const FTransform& Transform = Body->GetComponentTransform();
+	const FVector Centre = Transform.GetLocation() + Transform.GetRotation().RotateVector(LocalBox.GetCenter());
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeEmbedProbe), false, Body->GetOwner());
+	return World->OverlapAnyTestByObjectType(Centre, Transform.GetRotation(), FCollisionObjectQueryParams(ECC_WorldStatic),
+		FCollisionShape::MakeBox(ProbeHalf), Params);
+}
+
+FTransform AShipInteriorVolume::FindRescueTransform(const UPrimitiveComponent* Body, const FLooseBodyGuard& Guard, bool bUseSafe) const
+{
+	using namespace ShipInteriorVolumeLocal;
+
+	const UWorld* World = GetWorld();
+	const FTransform BoxTransform = Box ? Box->GetComponentTransform() : GetActorTransform();
+	const FVector Extent = Box ? Box->GetUnscaledBoxExtent() : FVector(100.f);
+	const float Top = BoxTransform.TransformPosition(FVector(0.f, 0.f, Extent.Z)).Z;
+	const float Bottom = BoxTransform.TransformPosition(FVector(0.f, 0.f, -Extent.Z)).Z;
+
+	FBox LocalBox(FVector(-10.f), FVector(10.f));
+	bool bBoxShapedUnused = false;
+	ShipVolumeBodyLocalBox(Body, LocalBox, bBoxShapedUnused);
+
+	FTransform Target;
+	if (bUseSafe && Guard.bHasSafe)
+	{
+		Target = Guard.SafeTransform;
+		Target.AddToTranslation(FVector(0.f, 0.f, ShipVolumeGuardRescueLiftCm));
+	}
+	else
+	{
+		// The floor under the middle of the volume, upright, keeping the body's heading
+		const FRotator Upright(0.f, Body->GetComponentRotation().Yaw, 0.f);
+		const FVector Middle = BoxTransform.GetLocation();
+		float FloorZ = Bottom;
+		if (World)
+		{
+			FHitResult Hit;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeRescueFloor), false, Body->GetOwner());
+			if (World->LineTraceSingleByObjectType(Hit, FVector(Middle.X, Middle.Y, Top - 5.f), FVector(Middle.X, Middle.Y, Bottom - 50.f),
+				FCollisionObjectQueryParams(ECC_WorldStatic), Params))
+			{
+				FloorZ = Hit.ImpactPoint.Z;
+			}
+		}
+		// Upright: the body's lowest point is LocalBox.Min.Z below its origin
+		Target = FTransform(Upright, FVector(Middle.X, Middle.Y, FloorZ - LocalBox.Min.Z + ShipVolumeGuardRescueLiftCm),
+			Body->GetComponentTransform().GetScale3D());
+	}
+
+	// Lift it clear of anything already there (another bag on the rack, a player), up to the volume top
+	if (World)
+	{
+		FCollisionObjectQueryParams Blockers;
+		Blockers.AddObjectTypesToQuery(ECC_WorldStatic);
+		Blockers.AddObjectTypesToQuery(ECC_WorldDynamic);
+		Blockers.AddObjectTypesToQuery(ECC_PhysicsBody);
+		Blockers.AddObjectTypesToQuery(ECC_Pawn);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeRescueClear), false, Body->GetOwner());
+		const FVector ClearHalf = (LocalBox.GetExtent() - FVector(1.f)).ComponentMax(FVector(0.5f));
+		for (int32 Try = 0; Try < ShipVolumeGuardClearTries; ++Try)
+		{
+			const FVector Centre = Target.GetLocation() + Target.GetRotation().RotateVector(LocalBox.GetCenter());
+			if (!World->OverlapAnyTestByObjectType(Centre, Target.GetRotation(), Blockers, FCollisionShape::MakeBox(ClearHalf), Params)
+				|| Target.GetLocation().Z + ShipVolumeGuardClearStepCm > Top)
+			{
+				break;
+			}
+			Target.AddToTranslation(FVector(0.f, 0.f, ShipVolumeGuardClearStepCm));
+		}
+	}
+	return Target;
+}
+
+void AShipInteriorVolume::RescueLooseBody(UPrimitiveComponent* Body, FLooseBodyGuard& Guard, const TCHAR* Why, double Now)
+{
+	using namespace ShipInteriorVolumeLocal;
+
+	AActor* BodyActor = Body ? Body->GetOwner() : nullptr;
+	if (!BodyActor)
+	{
+		return;
+	}
+	if (Now - Guard.LastRescueTime > ShipVolumeGuardRepeatSeconds)
+	{
+		Guard.RecentRescues = 0;
+	}
+	// First time: back where it last rested. Again within 10 s (that spot keeps failing): the cabin floor in the middle
+	const bool bUseSafe = Guard.bHasSafe && Guard.RecentRescues == 0;
+	const FVector From = Body->GetComponentLocation();
+	const FTransform Target = FindRescueTransform(Body, Guard, bUseSafe);
+
+	if (ACargoCrate* Crate = Cast<ACargoCrate>(BodyActor))
+	{
+		Crate->ResetToTransform(Target);	// zero velocity, wakes it, clients snap, no dent for the drop
+	}
+	else
+	{
+		Body->SetPhysicsLinearVelocity(FVector::ZeroVector);
+		Body->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		BodyActor->SetActorTransform(Target, false, nullptr, ETeleportType::ResetPhysics);
+		Body->WakeAllRigidBodies();
+		BodyActor->ForceNetUpdate();
+	}
+
+	++Guard.RecentRescues;
+	++Guard.TotalRescues;
+	++GuardRescueCount;
+	Guard.LastRescueTime = Now;
+	Guard.bEmbedded = false;
+	Guard.EmbeddedSince = -1.0;
+	Guard.bOutside = false;
+	Guard.LastSeenInside = Now;
+	Guard.LastInsideCom = Target.GetLocation();
+
+	if (Guard.TotalRescues <= ShipVolumeGuardLoudRescues)
+	{
+		UE_LOG(LogCargoPhysics, Warning, TEXT("[Ship] Loose body guard: %s %s at %s; put back %s at %s (rescue %d for it, %d in all)%s"),
+			*GetNameSafe(BodyActor), Why, *From.ToCompactString(), bUseSafe ? TEXT("where it last rested") : TEXT("on the cabin floor"),
+			*Target.GetLocation().ToCompactString(), Guard.TotalRescues, GuardRescueCount,
+			Guard.TotalRescues == ShipVolumeGuardLoudRescues ? TEXT("; further rescues of it are logged at Verbose") : TEXT(""));
+	}
+	else
+	{
+		UE_LOG(LogCargoPhysics, Verbose, TEXT("[Ship] Loose body guard: %s %s; put back (rescue %d)"), *GetNameSafe(BodyActor), Why, Guard.TotalRescues);
+	}
+}
+
+void AShipInteriorVolume::TickLooseBodyGuard(double Now)
+{
+	using namespace ShipInteriorVolumeLocal;
+
+	if (!bLooseBodyGuard || Now < NextGuardTime || !Box)
+	{
+		return;
+	}
+	NextGuardTime = Now + LooseGuardIntervalSeconds;
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// A scripted roll carries everything round the cabin on purpose: no rest spots, no rescues while it runs
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	float RollDeg = 0.f;
+	if (Nav && Nav->GetScriptedRollAngleDeg(RollDeg))
+	{
+		for (TPair<TWeakObjectPtr<UPrimitiveComponent>, FLooseBodyGuard>& Pair : GuardedBodies)
+		{
+			Pair.Value.bEmbedded = false;
+			Pair.Value.EmbeddedSince = -1.0;
+			Pair.Value.bHasSafe = false;
+		}
+		return;
+	}
+
+	// Inside: note where each loose body rests, and whether it is stuck in the hull
+	TArray<UPrimitiveComponent*> Inside;
+	GatherLooseBodies(Inside);
+	TSet<const UPrimitiveComponent*> SeenInside;
+	int32 Probes = 0;
+	for (UPrimitiveComponent* Body : Inside)
+	{
+		if (!Body || ShipVolumeIsHeld(Body) || !Body->IsGravityEnabled())
+		{
+			// Held: the holder has it (and it goes wherever they carry it). No gravity: someone else moves it.
+			GuardedBodies.Remove(Body);
+			continue;
+		}
+		SeenInside.Add(Body);
+		FLooseBodyGuard& Guard = GuardedBodies.FindOrAdd(Body);
+		Guard.LastSeenInside = Now;
+		Guard.bOutside = false;
+		Guard.LastInsideCom = Body->GetCenterOfMass();
+
+		if (!Body->IsAnyRigidBodyAwake())
+		{
+			// Asleep = at rest, and nothing sinks while asleep
+			Guard.bEmbedded = false;
+			Guard.EmbeddedSince = -1.0;
+			Guard.SafeTransform = Body->GetComponentTransform();
+			Guard.bHasSafe = true;
+			continue;
+		}
+
+		Guard.bEmbedded = Probes < ShipVolumeGuardMaxProbes && ProbeBodyEmbedded(Body);
+		++Probes;
+		if (Guard.bEmbedded)
+		{
+			if (Guard.EmbeddedSince < 0.0)
+			{
+				Guard.EmbeddedSince = Now;
+			}
+			else if (Now - Guard.EmbeddedSince >= EmbeddedRescueSeconds)
+			{
+				RescueLooseBody(Body, Guard, TEXT("stuck in the hull"), Now);
+			}
+			continue;
+		}
+		Guard.EmbeddedSince = -1.0;
+		if (Body->GetPhysicsLinearVelocity().SizeSquared() < FMath::Square(ShipVolumeGuardRestSpeedCmS)
+			&& Body->GetPhysicsAngularVelocityInDegrees().SizeSquared() < FMath::Square(ShipVolumeGuardRestSpinDegS))
+		{
+			Guard.SafeTransform = Body->GetComponentTransform();
+			Guard.bHasSafe = true;
+		}
+	}
+
+	// Gone from inside: through the hull (put back) or out of a door (left alone, forgotten after a while)
+	const FTransform BoxTransform = Box->GetComponentTransform();
+	const FVector Extent = Box->GetUnscaledBoxExtent();
+	for (auto It = GuardedBodies.CreateIterator(); It; ++It)
+	{
+		UPrimitiveComponent* Body = It.Key().Get();
+		if (!Body || !Body->GetOwner() || !Body->IsSimulatingPhysics() || ShipVolumeIsSecured(Body) || ShipVolumeIsHeld(Body))
+		{
+			It.RemoveCurrent();
+			continue;
+		}
+		if (SeenInside.Contains(Body))
+		{
+			continue;
+		}
+		FLooseBodyGuard& Guard = It.Value();
+		const FVector Com = Body->GetCenterOfMass();
+		if (ContainsPoint(Com))
+		{
+			Guard.LastSeenInside = Now;	// inside but not gathered this time (e.g. no overlap reported): keep it
+			continue;
+		}
+
+		const TCHAR* Why = nullptr;
+		const FVector Local = BoxTransform.InverseTransformPosition(Com);
+		const bool bWithinLength = FMath::Abs(Local.X) <= Extent.X;
+		if (!Guard.bOutside && bWithinLength)
+		{
+			// Its first look outside, through the floor, the side walls or the roof (not the ends: the cabin goes on past
+			// them, through hatches with sills): did the way out from its last spot inside cross the hull? A door is open.
+			Guard.bOutside = true;
+			FHitResult Hit;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeGuardExit), false, Body->GetOwner());
+			if (World->LineTraceSingleByObjectType(Hit, Guard.LastInsideCom, Com, FCollisionObjectQueryParams(ECC_WorldStatic), Params))
+			{
+				Why = TEXT("went through the hull");
+			}
+		}
+		Guard.bOutside = true;
+		if (!Why)
+		{
+			// Under the cabin floor, inside its footprint: nothing gets there except through the floor
+			if (bWithinLength && FMath::Abs(Local.Y) <= Extent.Y && Local.Z < -Extent.Z - BelowFloorRescueCm)
+			{
+				Why = TEXT("fell through the floor");
+			}
+		}
+		if (Why)
+		{
+			RescueLooseBody(Body, Guard, Why, Now);
+			continue;
+		}
+		if (Now - Guard.LastSeenInside > ShipVolumeGuardForgetSeconds)
+		{
+			It.RemoveCurrent();
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// F2 scripted full roll (every machine: the same angle from server time, so replicated bodies don't fight it)
+
+void AShipInteriorVolume::TickScriptedRollGravity(float DeltaSeconds)
+{
+	using namespace ShipInteriorVolumeLocal;
+
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	float RollDeg = 0.f;
+	if (!Nav || !Nav->GetScriptedRollAngleDeg(RollDeg))
+	{
+		if (RollGravityBodies.Num() > 0)
+		{
+			RestoreRollGravity();
+		}
+		RollCandidates.Reset();
+		return;
+	}
+
+	const double Now = GetMotionTime();
+	if (Now >= NextRollRefreshTime || RollCandidates.Num() == 0)
+	{
+		NextRollRefreshTime = Now + ShipVolumeRollRefreshSeconds;
+		TArray<UPrimitiveComponent*> Bodies;
+		GatherLooseBodies(Bodies);	// secured bodies are left out: strapped cargo rolls with the ship
+		if (Bodies.Num() > MaxPushedBodies)
+		{
+			Bodies.SetNum(MaxPushedBodies);
+		}
+		RollCandidates.Reset(Bodies.Num());
+		for (UPrimitiveComponent* Body : Bodies)
+		{
+			RollCandidates.Add(Body);
+		}
+	}
+
+	const UWorld* World = GetWorld();
+	const float Gravity = World ? FMath::Abs(World->GetGravityZ()) : 980.f;
+	const FVector GravityDir = Nav->GetCabinGravityDirection(RollDeg);
+	const float MaxSpeed = Nav->GetFeltTuning().ScriptedRollMaxBodySpeedCmS;
+
+	// Bodies that left the cabin (or got secured or picked up) get world gravity back
+	for (int32 Index = RollGravityBodies.Num() - 1; Index >= 0; --Index)
+	{
+		UPrimitiveComponent* Body = RollGravityBodies[Index].Get();
+		if (!Body)
+		{
+			RollGravityBodies.RemoveAtSwap(Index);
+			continue;
+		}
+		if (!Body->IsSimulatingPhysics() || !ContainsPoint(Body->GetCenterOfMass()) || ShipVolumeIsSecured(Body) || ShipVolumeIsHeld(Body))
+		{
+			Body->SetEnableGravity(true);
+			RollGravityBodies.RemoveAtSwap(Index);
+		}
+	}
+
+	int32 Clamped = 0;
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Entry : RollCandidates)
+	{
+		UPrimitiveComponent* Body = Entry.Get();
+		if (!Body || !Body->IsSimulatingPhysics() || ShipVolumeIsSecured(Body) || ShipVolumeIsHeld(Body) || !ContainsPoint(Body->GetCenterOfMass()))
+		{
+			continue;
+		}
+		if (Body->IsGravityEnabled())
+		{
+			Body->SetEnableGravity(false);
+			RollGravityBodies.AddUnique(Body);
+		}
+		Body->WakeAllRigidBodies();
+		Body->AddForce(GravityDir * Gravity, NAME_None, true);
+		const FVector Velocity = Body->GetPhysicsLinearVelocity();
+		if (Velocity.SizeSquared() > FMath::Square(MaxSpeed))
+		{
+			Body->SetPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(MaxSpeed));
+			++Clamped;
+		}
+	}
+	if (Clamped > 0)
+	{
+		UE_LOG(LogCargoPhysics, Verbose, TEXT("[Ship] Scripted roll: %d bod%s clamped to %.0f cm/s"), Clamped, Clamped == 1 ? TEXT("y") : TEXT("ies"), MaxSpeed);
+	}
+}
+
+void AShipInteriorVolume::RestoreRollGravity()
+{
+	int32 Restored = 0;
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Entry : RollGravityBodies)
+	{
+		if (UPrimitiveComponent* Body = Entry.Get())
+		{
+			Body->SetEnableGravity(true);
+			Body->WakeAllRigidBodies();
+			++Restored;
+		}
+	}
+	RollGravityBodies.Reset();
+	if (Restored > 0)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Scripted roll over: world gravity back on for %d bod%s"), Restored, Restored == 1 ? TEXT("y") : TEXT("ies"));
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -816,6 +1417,11 @@ float AShipInteriorVolume::ComputeCameraScale(double Now) const
 	{
 		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
 		Scale += bInBurst ? DraftTuning.CameraBurstScale : DraftTuning.CameraSteadyScale;
+	}
+	// F2: hard manoeuvres rumble (every machine, from the replicated nav state)
+	if (const UShipNavComponent* Nav = UShipNavComponent::Get(this))
+	{
+		Scale += Nav->GetCameraFeltShake();
 	}
 	return Scale;
 }

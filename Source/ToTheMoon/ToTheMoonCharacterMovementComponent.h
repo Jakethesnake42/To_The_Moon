@@ -21,6 +21,9 @@ public:
 	uint8 CarryRequestId = 0;
 	/** ETTMPassengerCarryMode the move was simulated with. */
 	uint8 PassengerMode = 0;
+	/** F2 scripted roll: cabin gravity was rotated for this move, by RollQ (angle / 360 x 256). */
+	bool bRollActive = false;
+	uint8 RollQ = 0;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
@@ -39,7 +42,7 @@ public:
 	virtual FSavedMovePtr AllocateNewMove() override;
 };
 
-/** Client-to-server move data plus the carry state (19 bits per move). */
+/** Client-to-server move data plus the carry state (20 bits per move, 28 during a scripted roll). */
 struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 {
 	typedef FCharacterNetworkMoveData Super;
@@ -49,6 +52,9 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	uint8 CarryRequestId = 0;
 	/** ETTMPassengerCarryMode (2 bits on the wire). */
 	uint8 PassengerMode = 0;
+	/** F2 scripted roll (1 bit, + 8 bits of angle while active). */
+	bool bRollActive = false;
+	uint8 RollQ = 0;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType) override;
@@ -83,6 +89,15 @@ struct FToTheMoonCharacterNetworkMoveDataContainer : public FCharacterNetworkMov
  *
  *  This class is also fine for server-driven NPCs (passengers): it then only adds the mass-aware crate shove (instead
  *  of the engine push, which launches a 6 kg bag at 2000+ cm/s) and the crate floor rule.
+ *
+ *  Ship felt motion (F2, Docs/ShipFlightDamage_Plan.md), player-controlled characters only:
+ *  - Drift: inside the ship, on the floor, the cabin's felt push (UShipNavComponent::GetFeltPushWorldCmS2, worked out
+ *    on each machine from the replicated nav state) adds a downhill drift to the player's own input acceleration
+ *    (ScaleInputAcceleration). The engine saves that acceleration in the move and the server simulates the move with
+ *    the client's acceleration, so it is predicted for free: no rubber-banding, and no more than full input can give.
+ *  - Scripted full roll (debug NavRoll): the cabin gravity direction (SetGravityDirection) for each move is in the saved
+ *    move and the move data (1 + 8 bits); the server accepts the client's angle within ScriptedRollAngleToleranceDeg of
+ *    its own (and 1 s of grace at the edges), else uses its own. The camera follows (AToTheMoonCameraManager).
  */
 UCLASS()
 class TOTHEMOON_API UToTheMoonCharacterMovementComponent : public UCharacterMovementComponent
@@ -104,6 +119,36 @@ public:
 
 	virtual float GetMaxSpeed() const override;
 	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
+
+	/** F2: the player's input acceleration plus the ship's felt drift (see the class comment). */
+	virtual FVector ScaleInputAcceleration(const FVector& InputAcceleration) const override;
+
+	/** F2: the drift velocity (cm/s, world) the felt motion asks of this character now; zero when not applicable. */
+	FVector GetFeltDriftVelocity() const;
+
+	// Read and written by the saved move and the network move data (F2 scripted roll)
+	bool bRollMoveActive = false;
+	uint8 RollMoveQ = 0;
+
+	/** F2 scripted roll: angle <-> 8 bits. The decoded angle is never exactly 180 (the gravity frame is degenerate there). */
+	static uint8 QuantizeRollAngle(float Deg);
+	static float DequantizeRollAngle(uint8 Quantized) { return (static_cast<float>(Quantized) + 0.5f) * (360.f / 256.f); }
+
+	/** Any side: set the gravity direction (and the rotation rules) for the move values bRollMoveActive / RollMoveQ.
+	 *  Called per move (new local moves, the server's copy of a client move, replays via the saved move). */
+	void ApplyRollMoveGravity();
+
+	/** Server: a client's scripted roll angle is accepted within this many degrees of the server's own. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Ship|Network", meta=(ClampMin="1", ClampMax="90"))
+	float ScriptedRollAngleToleranceDeg = 30.f;
+
+	/** Server: around the start and end of a scripted roll a client's moves may disagree about whether it runs (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Ship|Network", meta=(ClampMin="0"))
+	float ScriptedRollGraceSeconds = 1.f;
+
+	/** Yaw turn rate while the scripted roll turns the character with its gravity (deg/s; the view drives the yaw). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Ship", meta=(ClampMin="90"))
+	float ScriptedRollYawRateDegS = 1440.f;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	// Read and written by the saved move and the network move data
@@ -366,6 +411,25 @@ private:
 
 	/** Locally controlled: copy the grabber's effective carry state into the move values. */
 	void PullLocalCarryState();
+
+	// ---- F2 felt motion ----
+
+	/** Locally controlled: the scripted roll state for a new move (nav angle now, if this character takes part). */
+	void PullLocalRollState();
+
+	/** Server, remote client's move: the client's roll state if close enough to the server's, else the server's. */
+	void ServerResolveClientRoll(bool bClientActive, uint8 ClientQ);
+
+	/** Can this character take part in felt motion (player controlled, walking or falling, inside the ship)? */
+	bool IsInShipForFeltMotion() const;
+
+	/** Rotation rules saved while the roll gravity is applied. */
+	bool bRollGravityApplied = false;
+	bool bSavedUseControllerRotationYaw = true;
+	bool bSavedUseControllerDesiredRotation = false;
+	bool bSavedOrientRotationToMovement = false;
+	FRotator SavedRotationRate = FRotator::ZeroRotator;
+	double LastRollRejectLogTime = -1000.0;
 
 	mutable TWeakObjectPtr<UGrabberComponent> CachedGrabber;
 

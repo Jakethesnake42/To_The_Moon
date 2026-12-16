@@ -5,6 +5,9 @@
 #include "Physics/GrabbableComponent.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/PassengerPhysics.h"
+#include "Physics/ShipInteriorVolume.h"
+#include "Flight/ShipNavComponent.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -44,6 +47,18 @@ namespace ToTheMoonMovementLocal
 	/** Round trips above this (s) are treated as this (packet loss spikes must not open huge shove windows). */
 	constexpr float TTMMoveMaxRoundTripSeconds = 0.6f;
 
+	/** F2 roll validation. A client works out its roll angle from its own estimate of server time (AGameStateBase:
+	 *  about one way behind, plus the age of the last clock update), and its move reaches the server one way later. So
+	 *  by the time the server runs the move, the client's angle belongs to a server time about a round trip ago. The
+	 *  server accepts any angle the roll had between Now - (round trip + this allowance) and Now + the lead, plus
+	 *  ScriptedRollAngleToleranceDeg. The round trip is capped at TTMMoveMaxRoundTripSeconds, so a client can at most
+	 *  claim an angle the roll really had within the last 0.75 s: no better than a laggy player, never a free angle. */
+	constexpr double TTMMoveRollLatencyAllowanceSeconds = 0.15;
+	constexpr double TTMMoveRollClockLeadSeconds = 0.05;
+
+	/** The accepted arc (half width + tolerance) never reaches a half turn, or every angle would pass. */
+	constexpr float TTMMoveRollMaxAcceptHalfArcDeg = 170.f;
+
 	/** Trusted-move wall sweep: the capsule is shrunk by this much (cm) so the floor it stands on does not count. */
 	constexpr float TTMMoveTrustSweepShrinkCm = 4.f;
 
@@ -55,6 +70,15 @@ namespace ToTheMoonMovementLocal
 	constexpr float TTMMoveStandTopToleranceCm = 10.f;
 	constexpr float TTMMoveStandProbeDownCm = 20.f;
 	constexpr float TTMMoveStandProbeFallSeconds = 0.15f;
+
+	/** F2 felt drift is quantized (speed to this many cm/s, direction to this many degrees of yaw) so that it stays
+	 *  bit-identical from move to move while the felt push only creeps. The drift is part of the saved move's
+	 *  acceleration: un-quantized, every move differed from the last acked one by a few cm/s^2, so every move was
+	 *  "important", none combined, and a lost packet at a turnaround (walking uphill against the drift) was simulated on
+	 *  the server with the next move's acceleration, which put the server a step ahead: a burst of small corrections at
+	 *  100 ms lag (F2 2-player test, 16 Dec 2026). */
+	constexpr float TTMMoveDriftSpeedStepCmS = 5.f;
+	constexpr float TTMMoveDriftYawStepDeg = 3.f;
 
 	/** Is Component a loose (not held) simulating crate? */
 	bool TTMMoveIsLooseCrate(const UPrimitiveComponent* Component)
@@ -160,8 +184,244 @@ void UToTheMoonCharacterMovementComponent::ControlledCharacterMove(const FVector
 	if (CharacterOwner && CharacterOwner->IsLocallyControlled())
 	{
 		PullLocalCarryState();
+		PullLocalRollState();
 	}
+	ApplyRollMoveGravity();
 	Super::ControlledCharacterMove(InputVector, DeltaSeconds);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// F2 felt motion: drift (predicted through the input acceleration) and the scripted full roll (gravity in the move)
+
+bool UToTheMoonCharacterMovementComponent::IsInShipForFeltMotion() const
+{
+	if (!CharacterOwner || !UpdatedComponent || !CharacterOwner->IsPlayerControlled())
+	{
+		return false;
+	}
+	if (MovementMode != MOVE_Walking && MovementMode != MOVE_NavWalking && MovementMode != MOVE_Falling)
+	{
+		return false;	// seated (MOVE_None), flying debug modes
+	}
+	const AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this);
+	return Volume && Volume->ContainsPoint(UpdatedComponent->GetComponentLocation());
+}
+
+FVector UToTheMoonCharacterMovementComponent::GetFeltDriftVelocity() const
+{
+	if (!IsMovingOnGround() || !IsInShipForFeltMotion())
+	{
+		return FVector::ZeroVector;
+	}
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (!Nav)
+	{
+		return FVector::ZeroVector;
+	}
+	using namespace ToTheMoonMovementLocal;
+	const FVector Push = ProjectToGravityFloor(Nav->GetFeltPushWorldCmS2());
+	const float PushG = Push.Size() / 980.f;
+	const FShipFeltMotionTuning& Tuning = Nav->GetFeltTuning();
+	const float RawSpeed = FMath::Min((PushG - Tuning.PlayerCalmG) * Tuning.PlayerDriftCmSPerG, Tuning.PlayerMaxDriftCmS);
+
+	// Quantized (see TTMMoveDriftSpeedStepCmS): steady drift gives the same acceleration move after move
+	const float DriftSpeed = FMath::RoundToFloat(RawSpeed / TTMMoveDriftSpeedStepCmS) * TTMMoveDriftSpeedStepCmS;
+	if (DriftSpeed <= 0.f)
+	{
+		return FVector::ZeroVector;
+	}
+	const FVector GravityDir = GetGravityDirection();
+	if (FMath::Abs(GravityDir.Z) > 0.99f)
+	{
+		// Normal gravity (the felt push is horizontal): quantize the direction's yaw
+		const float YawDeg = FMath::RadiansToDegrees(FMath::Atan2(Push.Y, Push.X));
+		const float QYawRad = FMath::DegreesToRadians(FMath::RoundToFloat(YawDeg / TTMMoveDriftYawStepDeg) * TTMMoveDriftYawStepDeg);
+		return FVector(FMath::Cos(QYawRad), FMath::Sin(QYawRad), 0.f) * DriftSpeed;
+	}
+	// Custom gravity (a roll; the felt push is normally off then): quantize each component instead
+	const FVector Raw = Push.GetSafeNormal() * DriftSpeed;
+	return FVector(FMath::RoundToFloat(Raw.X / TTMMoveDriftSpeedStepCmS), FMath::RoundToFloat(Raw.Y / TTMMoveDriftSpeedStepCmS),
+		FMath::RoundToFloat(Raw.Z / TTMMoveDriftSpeedStepCmS)) * TTMMoveDriftSpeedStepCmS;
+}
+
+FVector UToTheMoonCharacterMovementComponent::ScaleInputAcceleration(const FVector& InputAcceleration) const
+{
+	const FVector Scaled = Super::ScaleInputAcceleration(InputAcceleration);
+
+	// Only new local moves come through here (the server and replays use the acceleration saved in the move), so the
+	// drift is part of the predicted move like the player's own stick. Its size asks for DriftSpeed through the analog
+	// input modifier (|accel| / max accel scales the max speed); with input the two add and are clamped to full input.
+	const FVector Drift = GetFeltDriftVelocity();
+	if (Drift.IsNearlyZero())
+	{
+		return Scaled;
+	}
+	const float MaxSpeed = FMath::Max(GetMaxSpeed(), 1.f);
+	const FVector DriftAccel = Drift * (GetMaxAcceleration() / MaxSpeed);
+	return (Scaled + DriftAccel).GetClampedToMaxSize(GetMaxAcceleration());
+}
+
+uint8 UToTheMoonCharacterMovementComponent::QuantizeRollAngle(float Deg)
+{
+	const float Wrapped = FMath::Fmod(FMath::Fmod(Deg, 360.f) + 360.f, 360.f);
+	return static_cast<uint8>(FMath::Clamp(FMath::FloorToInt(Wrapped * (256.f / 360.f)), 0, 255));
+}
+
+void UToTheMoonCharacterMovementComponent::PullLocalRollState()
+{
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	float Deg = 0.f;
+	if (Nav && Nav->GetScriptedRollAngleDeg(Deg) && (bRollGravityApplied || IsInShipForFeltMotion()))
+	{
+		bRollMoveActive = true;
+		RollMoveQ = QuantizeRollAngle(Deg);
+	}
+	else
+	{
+		bRollMoveActive = false;
+		RollMoveQ = 0;
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::ServerResolveClientRoll(bool bClientActive, uint8 ClientQ)
+{
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (!Nav)
+	{
+		bRollMoveActive = false;
+		RollMoveQ = 0;
+		return;
+	}
+
+	using namespace ToTheMoonMovementLocal;
+	const FShipScriptedRollState& Roll = Nav->GetScriptedRollState();
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	const double Now = GameState ? GameState->GetServerWorldTimeSeconds() : (World ? World->GetTimeSeconds() : 0.0);
+	const double Start = Roll.StartServerTime;
+	const double End = Roll.StartServerTime + Roll.DurationSeconds;
+	const double Grace = ScriptedRollGraceSeconds;
+
+	// The server times the client's angle can belong to (see TTMMoveRollLatencyAllowanceSeconds): the move's own time
+	// is about a round trip ago, give or take the clock estimate's jitter
+	const double LatencyWindow = static_cast<double>(GetClientRoundTripSeconds()) + TTMMoveRollLatencyAllowanceSeconds;
+	const double EarliestMoveTime = Now - LatencyWindow;
+	const double LatestMoveTime = Now + TTMMoveRollClockLeadSeconds;
+
+	float ServerDeg = 0.f;
+	const bool bServerRolling = Nav->GetScriptedRollAngleDeg(ServerDeg);
+
+	bool bAccept = false;
+	float AcceptMidDeg = 0.f;
+	float AcceptHalfArcDeg = 0.f;
+	if (bClientActive)
+	{
+		// A roll ran (or runs) around the move's time, and the client's angle is on (or near) the arc the roll swept
+		// in that time window (clamped to its span). The eased angle only ever grows (or shrinks, rolling left), so the
+		// arc is the angles at the two ends of the window.
+		if (Roll.Serial != 0 && LatestMoveTime >= Start - Grace && EarliestMoveTime <= End + Grace)
+		{
+			FShipScriptedRollState Clamped = Roll;
+			Clamped.bActive = true;
+			float EarlyDeg = 0.f;
+			float LateDeg = 0.f;
+			Clamped.GetAngleDeg(FMath::Clamp(EarliestMoveTime, Start, End - 0.001), EarlyDeg);
+			Clamped.GetAngleDeg(FMath::Clamp(LatestMoveTime, Start, End - 0.001), LateDeg);
+			AcceptMidDeg = 0.5f * (EarlyDeg + LateDeg);
+			AcceptHalfArcDeg = FMath::Min(0.5f * FMath::Abs(LateDeg - EarlyDeg) + ScriptedRollAngleToleranceDeg, TTMMoveRollMaxAcceptHalfArcDeg);
+			const float Diff = FMath::Abs(FMath::FindDeltaAngleDegrees(DequantizeRollAngle(ClientQ), AcceptMidDeg));
+			bAccept = Diff <= AcceptHalfArcDeg;
+		}
+	}
+	else
+	{
+		// Not rolling: fine unless the server is in the middle of a roll (the client may not have heard of it yet at
+		// the start, or stopped a moment early at the end: the angle is near 0 there anyway; both edges are a latency
+		// window wider). A client outside the cabin, or seated, does not take part either.
+		bAccept = !bServerRolling || EarliestMoveTime - Start < Grace || End - LatestMoveTime < Grace || !IsInShipForFeltMotion();
+	}
+
+	if (bAccept)
+	{
+		bRollMoveActive = bClientActive;
+		RollMoveQ = bClientActive ? ClientQ : 0;
+		return;
+	}
+
+	bRollMoveActive = bServerRolling;
+	RollMoveQ = bServerRolling ? QuantizeRollAngle(ServerDeg) : 0;
+	if (World && World->GetTimeSeconds() - LastRollRejectLogTime > 1.0)
+	{
+		LastRollRejectLogTime = World->GetTimeSeconds();
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: client's scripted roll state (%s, %.0f deg) refused; server's used (%s, %.0f deg; accepted %.0f +- %.0f deg, latency window %.0f ms)."),
+			*GetNameSafe(CharacterOwner), bClientActive ? TEXT("on") : TEXT("off"), DequantizeRollAngle(ClientQ),
+			bServerRolling ? TEXT("on") : TEXT("off"), ServerDeg, AcceptMidDeg, AcceptHalfArcDeg, LatencyWindow * 1000.0);
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::ApplyRollMoveGravity()
+{
+	if (!CharacterOwner)
+	{
+		return;
+	}
+
+	if (bRollMoveActive)
+	{
+		const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+		if (!Nav)
+		{
+			return;
+		}
+		if (!bRollGravityApplied)
+		{
+			// Turn with the gravity: PhysicsRotation keeps the capsule upright in the gravity frame and takes its yaw from
+			// the view (AToTheMoonCameraManager warps the view with the gravity). Same rules on the server and the client.
+			bRollGravityApplied = true;
+			bSavedUseControllerRotationYaw = CharacterOwner->bUseControllerRotationYaw;
+			bSavedUseControllerDesiredRotation = bUseControllerDesiredRotation;
+			bSavedOrientRotationToMovement = bOrientRotationToMovement;
+			SavedRotationRate = RotationRate;
+			CharacterOwner->bUseControllerRotationYaw = false;
+			bUseControllerDesiredRotation = true;
+			bOrientRotationToMovement = false;
+			RotationRate = FRotator(RotationRate.Pitch, FMath::Max(static_cast<float>(RotationRate.Yaw), ScriptedRollYawRateDegS), RotationRate.Roll);
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: scripted roll gravity on (%s)."), *GetNameSafe(CharacterOwner),
+				CharacterOwner->IsLocallyControlled() ? TEXT("local") : TEXT("server, remote client"));
+		}
+		else if (MovementMode != MOVE_None)
+		{
+			// The roll owns the rotation rules until it ends, so it takes them again every move, on both sides, in case
+			// something put them back mid-roll (APilotSeat keeps them while seated and leaves them alone on getting up
+			// while the gravity is turned, but other code might not). The values restored at the end stay the ones saved
+			// when the roll started.
+			CharacterOwner->bUseControllerRotationYaw = false;
+			bUseControllerDesiredRotation = true;
+			bOrientRotationToMovement = false;
+		}
+		SetGravityDirection(Nav->GetCabinGravityDirection(DequantizeRollAngle(RollMoveQ)));
+		return;
+	}
+
+	if (bRollGravityApplied)
+	{
+		bRollGravityApplied = false;
+		SetGravityDirection(DefaultGravityDirection);
+		bUseControllerDesiredRotation = bSavedUseControllerDesiredRotation;
+		bOrientRotationToMovement = bSavedOrientRotationToMovement;
+		RotationRate = SavedRotationRate;
+		if (MovementMode != MOVE_None)	// a pilot seat owns this flag while seated
+		{
+			CharacterOwner->bUseControllerRotationYaw = bSavedUseControllerRotationYaw;
+		}
+		// Stand upright again (an early stop leaves the capsule tilted)
+		if (UpdatedComponent)
+		{
+			const FRotator Current = UpdatedComponent->GetComponentRotation();
+			UpdatedComponent->SetWorldRotation(FRotator(0.f, Current.Yaw, 0.f));
+		}
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: scripted roll gravity off."), *GetNameSafe(CharacterOwner));
+	}
 }
 
 void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp, float DeltaTime, uint8 CompressedFlags, const FVector& NewAccel)
@@ -176,6 +436,10 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 
 		// Passenger carry mode: the client's, if allowed (else the server's)
 		ServerResolveClientPassengerMode(CarryData ? CarryData->PassengerMode : static_cast<uint8>(ReplicatedPassengerCarryMode));
+
+		// F2 scripted roll: the client's gravity angle, if close to the server's
+		ServerResolveClientRoll(CarryData ? CarryData->bRollActive : false, CarryData ? CarryData->RollQ : 0);
+		ApplyRollMoveGravity();
 
 		if (UGrabberComponent* Grabber = GetGrabber())
 		{
@@ -1110,6 +1374,8 @@ void FSavedMove_ToTheMoon::Clear()
 	bCarryNoJump = false;
 	CarryRequestId = 0;
 	PassengerMode = 0;
+	bRollActive = false;
+	RollQ = 0;
 }
 
 void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData)
@@ -1121,6 +1387,8 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		bCarryNoJump = Movement->bCarryNoJump;
 		CarryRequestId = Movement->CarryRequestId;
 		PassengerMode = Movement->PassengerMoveMode;
+		bRollActive = Movement->bRollMoveActive;
+		RollQ = Movement->RollMoveQ;
 	}
 }
 
@@ -1134,6 +1402,9 @@ void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
 		Movement->CarryRequestId = CarryRequestId;
 		Movement->PassengerMoveMode = PassengerMode;
 		Movement->bPassengerMoveNoJump = PassengerMode == static_cast<uint8>(ETTMPassengerCarryMode::Carrying);
+		Movement->bRollMoveActive = bRollActive;
+		Movement->RollMoveQ = RollQ;
+		Movement->ApplyRollMoveGravity();
 	}
 }
 
@@ -1141,7 +1412,7 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 {
 	const FSavedMove_ToTheMoon* Other = static_cast<const FSavedMove_ToTheMoon*>(NewMove.Get());
 	if (CarrySpeedQ != Other->CarrySpeedQ || bCarryNoJump != Other->bCarryNoJump || CarryRequestId != Other->CarryRequestId
-		|| PassengerMode != Other->PassengerMode)
+		|| PassengerMode != Other->PassengerMode || bRollActive != Other->bRollActive || RollQ != Other->RollQ)
 	{
 		return false;
 	}
@@ -1153,7 +1424,8 @@ bool FSavedMove_ToTheMoon::IsImportantMove(const FSavedMovePtr& LastAckedMove) c
 	// Resend the first move after a carry change until acked, so the server sees the change even with packet loss
 	if (const FSavedMove_ToTheMoon* Acked = static_cast<const FSavedMove_ToTheMoon*>(LastAckedMove.Get()))
 	{
-		if (CarrySpeedQ != Acked->CarrySpeedQ || bCarryNoJump != Acked->bCarryNoJump || PassengerMode != Acked->PassengerMode)
+		if (CarrySpeedQ != Acked->CarrySpeedQ || bCarryNoJump != Acked->bCarryNoJump || PassengerMode != Acked->PassengerMode
+			|| bRollActive != Acked->bRollActive)
 		{
 			return true;
 		}
@@ -1177,6 +1449,8 @@ void FToTheMoonCharacterNetworkMoveData::ClientFillNetworkMoveData(const FSavedM
 	bCarryNoJump = Move.bCarryNoJump;
 	CarryRequestId = Move.CarryRequestId;
 	PassengerMode = Move.PassengerMode;
+	bRollActive = Move.bRollActive;
+	RollQ = Move.RollQ;
 }
 
 bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType)
@@ -1191,6 +1465,17 @@ bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& 
 	uint8 PassengerBits = PassengerMode & 3;
 	Ar.SerializeBits(&PassengerBits, 2);
 	PassengerMode = PassengerBits & 3;
+	uint8 RollBit = bRollActive ? 1 : 0;
+	Ar.SerializeBits(&RollBit, 1);
+	bRollActive = (RollBit & 1) != 0;
+	if (bRollActive)
+	{
+		Ar << RollQ;
+	}
+	else
+	{
+		RollQ = 0;
+	}
 
 	return bSuperOk && !Ar.IsError();
 }

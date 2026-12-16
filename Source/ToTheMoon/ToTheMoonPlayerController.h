@@ -418,6 +418,15 @@ public:
 	UFUNCTION(Exec)
 	void NavInput(const FString& Values);
 
+	/** NavRoll [seconds] [left|right] | stop: debug prototype of the scripted full roll (F2). In Flight only: the ship
+	 *  rolls 360 degrees and players and loose bodies in the cabin fall round it (character custom gravity). */
+	UFUNCTION(Exec)
+	void NavRoll(const FString& Args);
+
+	/** NavFuel <percent>: set the ship's fuel on the server (NavFuel 0 tests the OUT OF FUEL coast). */
+	UFUNCTION(Exec)
+	void NavFuel(const FString& Percent);
+
 protected:
 
 	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */

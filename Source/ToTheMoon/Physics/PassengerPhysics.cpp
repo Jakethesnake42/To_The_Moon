@@ -777,7 +777,7 @@ FVector UPassengerPhysics::GetSuggestedReactionVelocity(EShipMotionImpulseKind K
 	const FVector Dir = FVector(Direction.X, Direction.Y, 0.f).GetSafeNormal();
 	const float SafeStrength = FMath::Max(Strength, 0.f);
 
-	if (Kind == EShipMotionImpulseKind::DockingBrake)
+	if (Kind == EShipMotionImpulseKind::DockingBrake || Kind == EShipMotionImpulseKind::Sway)
 	{
 		return Dir * (Tuning->StumbleSpeedCmS * FMath::Clamp(SafeStrength, 0.5f, 1.5f));
 	}

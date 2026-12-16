@@ -130,6 +130,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Flight")
 	float GetFuelPercent() const { return RenderState.FuelPercent; }
 
+	/** The tank is dry: no thrust, the ship coasts and slows gently (FShipNavTuning::OutOfFuelCoastDecelMs2). Any side;
+	 *  the HUD and the nav line say OUT OF FUEL. */
+	UFUNCTION(BlueprintPure, Category = "Flight")
+	bool IsOutOfFuel() const { return IsShipFuelDry(RenderState); }
+
 	UFUNCTION(BlueprintPure, Category = "Flight")
 	bool IsAutopilotOn() const { return RenderState.bAutopilot; }
 
@@ -167,8 +172,51 @@ public:
 	const FShipNavNetState& GetRenderState() const { return RenderState; }
 
 	/** Server: what a loose body in the cabin "feels" from the nav motion, ship frame (X nose, Y right, Z up), cm/s^2,
-	 *  pointing the way it is pushed (opposite to the ship's acceleration). For F2's felt motion. Zero on clients. */
+	 *  pointing the way it is pushed (ComputeShipFeltSample on the sim: bank tilt downhill, throttle fore/aft). Zero on
+	 *  clients (use GetFeltPushWorldCmS2 there). */
 	FVector GetFeltPushShipCmS2() const { return FeltPushShip; }
+
+	// ---- F2 felt motion, any side (this frame's smoothed state; Docs/ShipFlightDamage_Plan.md, "F2 felt motion") ----
+
+	/** The felt push of this frame's render state in world space (cm/s^2, horizontal). Zero outside Flight, before the
+	 *  ship is in space and during a scripted roll. Players' drift (UToTheMoonCharacterMovementComponent) reads this. */
+	FVector GetFeltPushWorldCmS2() const { return RenderFeltWorld; }
+
+	/** The felt sample of this frame (tilt angles, manoeuvre level). */
+	const FShipFeltSample& GetRenderFeltSample() const { return RenderFelt; }
+
+	/** The felt-motion knobs in use (server: the template's; clients: replicated from the server). */
+	const FShipFeltMotionTuning& GetFeltTuning() const { return GetTuningAnySide().FeltMotion; }
+
+	/** Camera roll (deg, added to the view) for the cabin tilt: - tilt x CameraRollPerTiltDeg. Cosmetic. */
+	float GetCameraFeltRollDeg() const;
+
+	/** Rumble strength (1 = a launch at full burn) for how hard the ship manoeuvres. Cosmetic; AShipInteriorVolume adds it. */
+	float GetCameraFeltShake() const;
+
+	// ---- F2 scripted full roll (debug prototype NavRoll) ----
+
+	/** Server: start a scripted full roll (Seconds <= 0: the tuning's ScriptedRollSeconds; Direction +1 right, -1 left).
+	 *  Only in Flight, one at a time. Starts 0.3 s from now so clients have the state before it begins. */
+	bool StartScriptedRoll(float Seconds, int32 Direction, AActor* RequestedBy);
+
+	/** Server: stop a running scripted roll at once (gravity snaps back). */
+	void StopScriptedRoll(const TCHAR* Why);
+
+	/** Any side: the scripted roll angle now (deg), false when none runs. Server time, so every machine agrees. */
+	bool GetScriptedRollAngleDeg(float& OutDeg) const;
+
+	/** Any side: true from the moment a roll is requested until it ends (including the 0.3 s lead). */
+	bool IsScriptedRollPending() const { return ScriptedRoll.bActive; }
+
+	/** Any side: when the running (or last) roll started and ended (server time), for the server's move validation. */
+	const FShipScriptedRollState& GetScriptedRollState() const { return ScriptedRoll; }
+
+	/** Any side: cabin gravity (unit, world) when the ship has rolled RollDeg: down rotated about the ship's nose axis. */
+	FVector GetCabinGravityDirection(float RollDeg) const;
+
+	/** Any side: the attitude the exterior is drawn with (the nav attitude plus the scripted roll). */
+	FQuat GetDrawAttitude() const;
 
 	/** Fires on every machine when AUTO goes on or off (server at once, clients from the replicated state). */
 	UPROPERTY(BlueprintAssignable, Category = "Flight")
@@ -242,8 +290,20 @@ private:
 	/** Cruise ends: arrival distance, the rail's time, or the backstop. */
 	void CheckLegEnd(double Now);
 
-	/** Felt motion from the step that just ran (hard manoeuvre kicks). */
-	void UpdateFeltMotion(float Dt, float PrevSpeed, double Now);
+	/** Felt motion from the step that just ran: the continuous push into the interior volume, hard manoeuvre kicks,
+	 *  passenger sway. */
+	void UpdateFeltMotion(double Now);
+
+	/** Server: ends the scripted roll when its time is up. */
+	void UpdateScriptedRoll(double Now);
+
+	/** Any side: the felt sample, world push, camera values of this frame's render state. */
+	void UpdateRenderFelt();
+
+	/** Any side: felt motion applies (Flight, out in space). */
+	bool IsFeltAllowedAnySide(const FShipNavNetState& State) const;
+
+	const FShipNavTuning& GetTuningAnySide() const { return HasServerAuthority() ? ActiveTuning : ReplicatedTuning; }
 	void KickLoose(const FVector& ShipFrameKickCmS, float RandomSpreadCmS, const TCHAR* Why, double Now);
 	bool GetShipBasis(FVector& OutForward, FVector& OutRight, FVector& OutUp) const;
 	bool IsKickAllowed() const;
@@ -275,8 +335,25 @@ private:
 	UPROPERTY(ReplicatedUsing = OnRep_PilotPawn)
 	TObjectPtr<APawn> PilotPawn;
 
+	/** The server's tuning (changes once per mission): clients work out the felt motion and camera from it. */
+	UPROPERTY(Replicated)
+	FShipNavTuning ReplicatedTuning;
+
+	/** The scripted full roll (debug prototype). */
+	UPROPERTY(Replicated)
+	FShipScriptedRollState ScriptedRoll;
+
 	/** Any side: this frame's smoothed state. */
 	FShipNavNetState RenderState;
+
+	/** Any side: this frame's felt sample and its world push. */
+	FShipFeltSample RenderFelt;
+	FVector RenderFeltWorld = FVector::ZeroVector;
+
+	/** Server: felt motion bookkeeping (passenger sway cooldown, slide state for the log). */
+	double LastSwayTime = -100.0;
+	bool bFeltLoggedActive = false;
+	float FeltPeakG = 0.0f;
 
 	// Server sim
 	FShipNavNetState Sim;
@@ -299,6 +376,9 @@ private:
 	double LastScrapeJoltTime = -100.0;
 	bool bHardManoeuvreArmed = true;
 	FVector FeltPushShip = FVector::ZeroVector;
+
+	/** Server: the OUT OF FUEL line was logged for the current dry spell. */
+	bool bOutOfFuelAnnounced = false;
 
 	// Docking approach
 	double DockStartServerTime = 0.0;

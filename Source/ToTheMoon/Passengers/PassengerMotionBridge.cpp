@@ -238,6 +238,7 @@ namespace TTMPassengerMotionBridge
 		case EPaxImpulseKind::DockingBrake:	return TEXT("docking brake");
 		case EPaxImpulseKind::DockingClunk:	return TEXT("docking clunk");
 		case EPaxImpulseKind::Kick:			return TEXT("kick");
+		case EPaxImpulseKind::Sway:			return TEXT("sway");
 		default:							return TEXT("?");
 		}
 	}

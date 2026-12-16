@@ -6,6 +6,7 @@
 #include "GameFramework/Actor.h"
 #include "Engine/NetSerialization.h"
 #include "Physics/PassengerPhysicsTypes.h"
+#include "Flight/ShipNavTypes.h"
 #include "ShipInteriorVolume.generated.h"
 
 class UBoxComponent;
@@ -25,7 +26,10 @@ class APlayerController;
  *  - DockingClunk: KickAllLoose while the brake runs or within ClunkAfterBrakeWindowSeconds of its end. Direction = the
  *    kick's horizontal direction (sideways), Strength = its horizontal speed / MotionImpulseKickReferenceCmS (80 = the
  *    stage 4 clamp clunk = 1.0).
- *  - Kick: any other KickAllLoose (debug ShipClunk), same Direction and Strength as DockingClunk.
+ *  - Kick: any other KickAllLoose (debug ShipClunk, F1 hard manoeuvres and lane wall bumps), same Direction and Strength
+ *    as DockingClunk.
+ *  - Sway: F2 felt motion (NotifyPassengerSway): a hard bank or throttle push. Direction = downhill, Strength = felt g /
+ *    FShipFeltMotionTuning::PassengerSwayG (1 at the threshold). Standing passengers stumble; nobody falls from it.
  */
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnShipMotionImpulse, EShipMotionImpulseKind /*Kind*/, FVector /*Direction*/, float /*Strength*/);
 
@@ -216,8 +220,15 @@ struct FShipMotionNetState
  *  Server: applies the launch shake (aft push + random jolts), the docking brake (the same toward the nose), the clamp
  *  clunk (KickAllLoose) and the door draft to every loose simulating body whose centre of mass is inside, as
  *  accelerations / velocity changes (mass independent). Secured crates (ACargoCrate::IsSecured) are skipped; held
- *  bodies get HeldBodyScale. Players are never pushed (predicted lean is a 3f Should). Bodies replicate as usual
- *  (default physics replication). While the ship moves, crates' hard impacts count harder (GetImpactSpeedScale).
+ *  bodies get HeldBodyScale. Players are never pushed by the volume (F2: players drift through their own predicted input,
+ *  UToTheMoonCharacterMovementComponent). Bodies replicate as usual (default physics replication). While the ship moves,
+ *  crates' hard impacts count harder (GetImpactSpeedScale).
+ *
+ *  F2 (Docs/ShipFlightDamage_Plan.md): in flight the nav state feeds its felt push (SetNavFeltMotion: bank tilt downhill,
+ *  throttle fore/aft) every sim step; it is applied with the same machinery as the launch push (floor-level grip relief,
+ *  smooth speed cap, spin guard) but only above FShipFeltMotionTuning::CalmG, so AUTO flight leaves the hold asleep. The
+ *  scripted full roll (debug NavRoll) turns world gravity off on loose bodies inside and pulls them along the rolled cabin
+ *  gravity instead, on every machine (the same angle from server time), so replicated copies do not fight it.
  *
  *  Every machine: a camera shake on each local player, driven by the replicated shake / draft state and the server
  *  clock, so all screens shake together within a ping. Cosmetic only (view offset, never the control rotation).
@@ -335,6 +346,24 @@ public:
 	 *  FOnShipMotionImpulse for Direction and Strength. Characters are never pushed by the volume: listeners move them. */
 	FOnShipMotionImpulse OnShipMotionImpulse;
 
+	// ---- F2 felt motion (physics-netcode; UShipNavComponent calls these) ----
+
+	/** Server: the nav's felt push for this step (world, horizontal, cm/s^2) and its knobs. UShipNavComponent calls it
+	 *  every sim step (30 Hz); zero stops it, and a value older than 0.25 s counts as zero. Applied every frame to loose
+	 *  bodies inside: nothing under Tuning.CalmG (bodies sleep), above it the push (TipShare at the centre of mass, the
+	 *  rest at floor level) plus floor grip relief rising to full at Tuning.FullSlideG, faded out toward
+	 *  Tuning.MaxSlideSpeedCmS. A body whose friction the push cannot beat is left alone (asleep). Strapped crates and the
+	 *  clamped cart are skipped (secured); held bodies get HeldBodyScale. */
+	void SetNavFeltMotion(const FVector& WorldPushCmS2, const FShipFeltMotionTuning& Tuning);
+
+	/** Server: standing passengers stumble along WorldDirection (OnShipMotionImpulse, kind Sway). Strength ~ 1 at the
+	 *  threshold. */
+	void NotifyPassengerSway(const FVector& WorldDirection, float Strength);
+
+	/** Server: the felt push applied this frame (cm/s^2, world; zero when calm or stale) and how hard it slides (0..1). */
+	FVector GetActiveNavFeltPush() const;
+	float GetNavFeltSlideFactor() const;
+
 	/** Centre of the volume's aft face (debug draft doorway). */
 	FVector GetAftFaceCentre() const;
 
@@ -417,6 +446,32 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="1"))
 	int32 MaxPushedBodies = 64;
 
+	/** Stability net (server): watch loose bodies in the ship and put one back when it sinks into the hull or falls
+	 *  through it (F2 test: a carry-on bag on the thin luggage rack plate was pushed through the floor and fell to
+	 *  z -13,000). A body is put back where it last rested (or, the second time within 10 s, on the floor in the middle of
+	 *  the cabin), once per incident, with one log line. Bodies stuck in the hull are also left out of the ship pushes
+	 *  and kicks so the push does not drive them further in. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety")
+	bool bLooseBodyGuard = true;
+
+	/** Loose body guard: how often it looks (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="0.05", EditCondition="bLooseBodyGuard"))
+	float LooseGuardIntervalSeconds = 0.2f;
+
+	/** Loose body guard: a box-shaped body whose shape, shrunk by EmbeddedProbeInsetCm, still overlaps the hull (world
+	 *  static geometry) is stuck in it; stuck for this long (s) and it is put back. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="0.05", EditCondition="bLooseBodyGuard"))
+	float EmbeddedRescueSeconds = 0.4f;
+
+	/** Loose body guard: resting contacts sink a fraction of a cm; deeper than this (cm) counts as stuck. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="0.5", EditCondition="bLooseBodyGuard"))
+	float EmbeddedProbeInsetCm = 2.f;
+
+	/** Loose body guard: a body whose centre is this far (cm) below the bottom of the volume, under the cabin, fell
+	 *  through (also caught when it leaves the volume through static geometry). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="0", EditCondition="bLooseBodyGuard"))
+	float BelowFloorRescueCm = 100.f;
+
 	/** Camera shake played on each local player (cosmetic). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Camera")
 	TSubclassOf<UCameraShakeBase> CameraShakeClass;
@@ -487,4 +542,73 @@ private:
 	/** Every machine: jolt camera kick (decays), and the jolt count last seen (-1 = none yet: no kick on join). */
 	float CameraKick = 0.f;
 	int32 LastSeenJoltCount = -1;
+
+	// ---- F2 felt motion (server) ----
+
+	/** The nav's latest felt push (world cm/s^2), its knobs and when it came (motion clock). */
+	FVector NavFeltPush = FVector::ZeroVector;
+	FShipFeltMotionTuning NavFeltTuning;
+	double NavFeltTime = -1000.0;
+
+	/** Bodies the felt push moved in the last frame, and the most in one frame since it started (log). */
+	int32 NavFeltPushedBodies = 0;
+	int32 NavFeltPeakBodies = 0;
+	bool bNavFeltWasActive = false;
+
+	// ---- F2 scripted full roll (every machine) ----
+
+	/** Every machine: pull loose bodies inside along the rolled cabin gravity while the nav's scripted roll runs. */
+	void TickScriptedRollGravity(float DeltaSeconds);
+
+	/** Every machine: world gravity back on for every body the roll turned it off for. */
+	void RestoreRollGravity();
+
+	/** Bodies whose world gravity the roll switched off (restored when the roll ends or they leave the ship). */
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> RollGravityBodies;
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> RollCandidates;
+	double NextRollRefreshTime = 0.0;
+
+	// ---- Loose body guard (server; see bLooseBodyGuard) ----
+
+	struct FLooseBodyGuard
+	{
+		/** Where it last rested inside, not stuck (body = actor transform: loose bodies are their actor's root). */
+		FTransform SafeTransform = FTransform::Identity;
+		bool bHasSafe = false;
+
+		/** Centre of mass at the last look while inside, and when that was (motion clock). */
+		FVector LastInsideCom = FVector::ZeroVector;
+		double LastSeenInside = -1000.0;
+
+		/** Stuck in the hull now, and since when (-1 = not stuck). */
+		bool bEmbedded = false;
+		double EmbeddedSince = -1.0;
+
+		/** Seen outside since it was last inside (its way out was already checked). */
+		bool bOutside = false;
+
+		double LastRescueTime = -1000.0;
+		int32 RecentRescues = 0;
+		int32 TotalRescues = 0;
+	};
+
+	/** Server: one look (rate limited by LooseGuardIntervalSeconds). Runs whatever the ship does, except in a scripted roll. */
+	void TickLooseBodyGuard(double Now);
+
+	/** Server: is a box-shaped Body deeper than EmbeddedProbeInsetCm in world static geometry? (Other shapes: never.) */
+	bool ProbeBodyEmbedded(const UPrimitiveComponent* Body) const;
+
+	/** Server: the guard's last look found Body stuck in the hull (pushes and kicks leave it alone). */
+	bool IsGuardEmbedded(const UPrimitiveComponent* Body) const;
+
+	/** Server: put Body back inside (last rest spot, or the cabin floor in the middle when that keeps failing); logs. */
+	void RescueLooseBody(UPrimitiveComponent* Body, FLooseBodyGuard& Guard, const TCHAR* Why, double Now);
+
+	/** Server: where a rescue puts Body (bUseSafe: its last rest spot, else the floor under the volume centre), lifted
+	 *  clear of anything already there. */
+	FTransform FindRescueTransform(const UPrimitiveComponent* Body, const FLooseBodyGuard& Guard, bool bUseSafe) const;
+
+	TMap<TWeakObjectPtr<UPrimitiveComponent>, FLooseBodyGuard> GuardedBodies;
+	double NextGuardTime = 0.0;
+	int32 GuardRescueCount = 0;
 };
