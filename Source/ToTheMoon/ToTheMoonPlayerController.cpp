@@ -22,6 +22,9 @@
 #include "Cargo/CargoManifestComponent.h"
 #include "Cargo/LaunchReadyButton.h"
 #include "Cargo/UseInteractable.h"
+#include "Preflight/LaunchKey.h"
+#include "Preflight/LaunchSequenceComponent.h"
+#include "Preflight/PreflightChecklistComponent.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "CollisionQueryParams.h"
@@ -854,6 +857,10 @@ void AToTheMoonPlayerController::ManifestStatus()
 		{
 			Line += TEXT(", removed by the ground crew");
 		}
+		if (Entry.bLost)
+		{
+			Line += TEXT(", LOST (overboard or left on the dock at lift-off)");
+		}
 		if (TTMCargoCrateBridge::IsCrateHeld(Entry.Crate))
 		{
 			Line += TEXT(", held");
@@ -928,6 +935,270 @@ void AToTheMoonPlayerController::ServerReadyToLaunch_Implementation()
 	// Same server path as finishing the hold on the button (refusals arrive as [Mission] messages)
 	ALaunchReadyButton::TryEndBoarding(this, this);
 #endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pre-flight debug commands. ChecklistStatus reads this machine's replicated copy; the rest run on the server.
+
+namespace TTMPreflightCmdHelpers
+{
+	/** Server: answers the player who typed a pre-flight command (their console via ClientMessage) and logs it. */
+	void ReplyPreflightCommand(APlayerController* Requester, const FString& Message)
+	{
+		UE_LOG(LogPreflight, Log, TEXT("%s (requested by %s)"), *Message, *GetNameSafe(Requester ? Requester->PlayerState : nullptr));
+		if (Requester)
+		{
+			Requester->ClientMessage(Message.StartsWith(TEXT("[")) ? Message : FString::Printf(TEXT("[Checklist] %s"), *Message));
+		}
+	}
+}
+
+void AToTheMoonPlayerController::ChecklistStatus()
+{
+#if !UE_BUILD_SHIPPING
+	const UPreflightChecklistComponent* ChecklistComponent = UPreflightChecklistComponent::Get(this);
+	if (!ChecklistComponent)
+	{
+		PrintMissionDebug(TEXT("Checklist: no checklist (game state is not AToTheMoonGameState)."));
+		return;
+	}
+
+	const FPreflightChecklistState& Checklist = ChecklistComponent->GetChecklist();
+	if (Checklist.Items.Num() == 0)
+	{
+		PrintMissionDebug(TEXT("Checklist: empty (start a mission with MissionStart Cargo; the level needs checklist ship parts: hold door, tie-down points, cart bay, gyro, fuel port)."));
+		return;
+	}
+
+	PrintMissionDebug(FString::Printf(TEXT("%s  [%s]"), *UPreflightChecklistComponent::BuildChecklistLine(this),
+		Checklist.bSnapshotTaken ? TEXT("closed, snapshot taken") : (Checklist.bOpen ? TEXT("open for signing") : TEXT("not open yet"))));
+
+	const FString ResultsLine = UPreflightChecklistComponent::BuildResultsLine(this);
+	if (!ResultsLine.IsEmpty())
+	{
+		PrintMissionDebug(FString::Printf(TEXT("  %s"), *ResultsLine));
+	}
+
+	for (const FPreflightItemState& Entry : Checklist.Items)
+	{
+		const FString Label = UPreflightChecklistComponent::GetItemLabel(Entry.Item).ToString();
+		// The truth at signing is server-only until the snapshot: clients see "hidden until launch" before then
+		bool bTrueWhenSigned = false;
+		const bool bKnowsTruthWhenSigned = ChecklistComponent->GetTrueWhenSigned(Entry.Item, bTrueWhenSigned);
+		const FString Signed = Entry.bSigned
+			? FString::Printf(TEXT("signed by %s (true when signed: %s)"), *Entry.SignerName,
+				bKnowsTruthWhenSigned ? (bTrueWhenSigned ? TEXT("yes") : TEXT("no")) : TEXT("hidden until launch"))
+			: FString(TEXT("not signed"));
+		const FString Snapshot = Checklist.bSnapshotTaken
+			? FString::Printf(TEXT(" | at snapshot: %s | %s | consequence: %s%s"), Entry.bTrueAtSnapshot ? TEXT("yes") : TEXT("no"),
+				*UPreflightChecklistComponent::GetOutcomeName(Entry.Outcome), *UPreflightChecklistComponent::GetConsequenceName(Entry.Consequence),
+				Entry.ConsequenceFees > 0 ? *FString::Printf(TEXT(", fees %d"), Entry.ConsequenceFees) : TEXT(""))
+			: FString();
+
+		// "now" is read from this machine's replicated copy of the ship parts (debug only; nothing player-facing shows truth)
+		PrintMissionDebug(FString::Printf(TEXT("  %s: %s | now: %s%s"), *Label, *Signed,
+			ChecklistComponent->ReadItemTruth(Entry.Item) ? TEXT("yes") : TEXT("no"), *Snapshot));
+
+		// Blame line for a signature that wasn't true
+		if (Entry.Outcome == EPreflightOutcome::Faked)
+		{
+			PrintMissionDebug(FString::Printf(TEXT("    %s: signed by %s. It wasn't done."), *Label, *Entry.SignerName));
+		}
+		else if (Entry.Outcome == EPreflightOutcome::CameUndone)
+		{
+			PrintMissionDebug(FString::Printf(TEXT("    %s: signed by %s, then undone before launch."), *Label, *Entry.SignerName));
+		}
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::CheckSign(const FString& ItemName)
+{
+#if !UE_BUILD_SHIPPING
+	if (ItemName.TrimStartAndEnd().Equals(TEXT("All"), ESearchCase::IgnoreCase))
+	{
+		ServerCheckSign(EPreflightItem::Door, true);
+		return;
+	}
+
+	EPreflightItem Item = EPreflightItem::Door;
+	if (!UPreflightChecklistComponent::ParseItemName(ItemName, Item))
+	{
+		PrintMissionDebug(FString::Printf(TEXT("CheckSign: unknown item '%s'. Use one of: Door, Straps, Cart, Gyro, Hose, All."), *ItemName));
+		return;
+	}
+	ServerCheckSign(Item, false);
+#endif
+}
+
+void AToTheMoonPlayerController::PreflightAllDone()
+{
+#if !UE_BUILD_SHIPPING
+	ServerPreflightAllDone();
+#endif
+}
+
+void AToTheMoonPlayerController::LaunchNow()
+{
+#if !UE_BUILD_SHIPPING
+	ServerLaunchNow();
+#endif
+}
+
+void AToTheMoonPlayerController::ServerCheckSign_Implementation(EPreflightItem Item, bool bAll)
+{
+#if !UE_BUILD_SHIPPING
+	UPreflightChecklistComponent* ChecklistComponent = UPreflightChecklistComponent::Get(this);
+	if (!ChecklistComponent)
+	{
+		TTMPreflightCmdHelpers::ReplyPreflightCommand(this, TEXT("CheckSign rejected: no checklist."));
+		return;
+	}
+
+	if (!bAll && !StaticEnum<EPreflightItem>()->IsValidEnumValue(static_cast<int64>(Item)))
+	{
+		TTMPreflightCmdHelpers::ReplyPreflightCommand(this, TEXT("CheckSign rejected: unknown item."));
+		return;
+	}
+
+	TArray<EPreflightItem> Items;
+	if (bAll)
+	{
+		for (const FPreflightItemState& Entry : ChecklistComponent->GetChecklist().Items)
+		{
+			if (!Entry.bSigned)
+			{
+				Items.Add(Entry.Item);
+			}
+		}
+		if (Items.Num() == 0)
+		{
+			TTMPreflightCmdHelpers::ReplyPreflightCommand(this, TEXT("CheckSign All: nothing left to sign."));
+			return;
+		}
+	}
+	else
+	{
+		Items.Add(Item);
+	}
+
+	// Same server path as pressing the check button (same refusals)
+	for (const EPreflightItem ToSign : Items)
+	{
+		FText Message;
+		ChecklistComponent->SignItem(ToSign, this, Message);
+		TTMPreflightCmdHelpers::ReplyPreflightCommand(this, Message.ToString());
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::ServerPreflightAllDone_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	UPreflightChecklistComponent* ChecklistComponent = UPreflightChecklistComponent::Get(this);
+	if (!ChecklistComponent)
+	{
+		TTMPreflightCmdHelpers::ReplyPreflightCommand(this, TEXT("PreflightAllDone rejected: no checklist."));
+		return;
+	}
+
+	TArray<FString> Lines;
+	ChecklistComponent->DebugMakeAllTrue(Lines);
+	if (Lines.Num() == 0)
+	{
+		Lines.Add(TEXT("nothing to do."));
+	}
+	for (const FString& Line : Lines)
+	{
+		TTMPreflightCmdHelpers::ReplyPreflightCommand(this, FString::Printf(TEXT("PreflightAllDone: %s"), *Line));
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::ServerLaunchNow_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	UE_LOG(LogPreflight, Log, TEXT("LaunchNow requested by %s."), *GetNameSafe(PlayerState));
+
+	// Same server path as finishing the hold on the launch key (refusals arrive as [Mission] messages)
+	ALaunchKey::TryLaunch(this, this, TEXT("LaunchNow command"));
+#endif
+}
+
+void AToTheMoonPlayerController::DoorPop()
+{
+#if !UE_BUILD_SHIPPING
+	ServerDoorPop();
+#endif
+}
+
+void AToTheMoonPlayerController::LaunchStatus()
+{
+#if !UE_BUILD_SHIPPING
+	const ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(this);
+	if (!LaunchSequence)
+	{
+		PrintMissionDebug(TEXT("Launch sequence: none (game state is not AToTheMoonGameState)."));
+		return;
+	}
+
+	TArray<FString> Lines;
+	LaunchSequence->GetDebugStatusLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+
+	const FString ResultsLine = UPreflightChecklistComponent::BuildResultsLine(this);
+	if (!ResultsLine.IsEmpty())
+	{
+		PrintMissionDebug(FString::Printf(TEXT("  %s"), *ResultsLine));
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::ServerDoorPop_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(this);
+	if (!LaunchSequence)
+	{
+		TTMPreflightCmdHelpers::ReplyPreflightCommand(this, TEXT("[Ship] DoorPop rejected: no launch sequence."));
+		return;
+	}
+
+	FString Message;
+	const bool bDone = LaunchSequence->DebugPopDoor(Message);
+	TTMPreflightCmdHelpers::ReplyPreflightCommand(this, FString::Printf(TEXT("[Ship] DoorPop %s: %s"), bDone ? TEXT("done") : TEXT("rejected"), *Message));
+#endif
+}
+
+void AToTheMoonPlayerController::ClientMessage_Implementation(const FString& S, FName Type, float MsgLifeTime)
+{
+	Super::ClientMessage_Implementation(S, Type, MsgLifeTime);
+
+	// Player notices (refusals, "you were shuttled aboard", command replies) also show on screen for a few seconds
+	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]") };
+	for (const TCHAR* Prefix : NoticePrefixes)
+	{
+		if (S.StartsWith(Prefix))
+		{
+			LastNotice = S;
+			LastNoticeTime = GetWorld() ? GetWorld()->GetTimeSeconds() : -1.0;
+			return;
+		}
+	}
+}
+
+bool AToTheMoonPlayerController::GetRecentNotice(FString& OutNotice) const
+{
+	const UWorld* World = GetWorld();
+	if (LastNoticeTime < 0.0 || !World || World->GetTimeSeconds() - LastNoticeTime > NoticeSeconds)
+	{
+		return false;
+	}
+	OutNotice = LastNotice;
+	return true;
 }
 
 void AToTheMoonPlayerController::PrintMissionDebug(const FString& Line)

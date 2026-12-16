@@ -84,6 +84,15 @@ public:
 	/** Server: everyone lets go (mission reset, crate removed). */
 	void ReleaseAllHolders();
 
+	/** Every machine: grabs are refused while blocked (the owner is secured: strapped, clamped, plugged in). Set by the
+	 *  owner from its replicated state, so the owning client refuses without asking the server. Reason is what the
+	 *  player is told. */
+	void SetGrabBlocked(bool bBlocked, const FString& Reason);
+
+	bool IsGrabBlocked() const { return bGrabBlocked; }
+
+	const FString& GetGrabBlockedReason() const { return GrabBlockedReason; }
+
 	/** Owning client: Grabber runs a predicted hold on this body (null = none). While set and the replicated state is
 	 *  within MaxErrorCm, the owner skips replicated physics targets (see ACargoCrate::PostNetReceivePhysicState). */
 	void SetLocalHoldPredictor(UGrabberComponent* Grabber, float MaxErrorCm);
@@ -119,6 +128,10 @@ protected:
 
 	/** Server: tell every holder the lift state may have changed, broadcast, push replication. */
 	void NotifyHoldersChanged();
+
+	/** Local mirror of the owner's secured state (see SetGrabBlocked). */
+	bool bGrabBlocked = false;
+	FString GrabBlockedReason;
 
 	/** Local only (not replicated): the owning client's grabber predicting a hold on this body. */
 	TWeakObjectPtr<UGrabberComponent> LocalHoldPredictor;

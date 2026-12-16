@@ -1,0 +1,352 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Engine/NetSerialization.h"
+#include "ShipInteriorVolume.generated.h"
+
+class UBoxComponent;
+class UArrowComponent;
+class UPrimitiveComponent;
+class UCameraShakeBase;
+class APlayerController;
+
+/**
+ *  One launch shake. All placeholders; tune on the placed volume (LaunchShakeTuning) and pass that, changing only
+ *  Intensity / DurationSeconds for the gyro-off case (see AShipInteriorVolume::GetLaunchShakeTuning).
+ */
+USTRUCT(BlueprintType)
+struct FShipShakeParams
+{
+	GENERATED_BODY()
+
+	/** Whole shake, ramps included (s). Gyro off: +4. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0"))
+	float DurationSeconds = 12.f;
+
+	/** Ignition: everything ramps from 0 to full over this long (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0"))
+	float RampUpSeconds = 2.f;
+
+	/** Taper: everything fades to 0 over the last this-many seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0"))
+	float RampDownSeconds = 2.f;
+
+	/** Steady push toward the aft (cargo door) end on every loose body, in g (mass independent). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0", UIMax="2"))
+	float AftAccelG = 0.35f;
+
+	/** Size of a random jolt (velocity change, cm/s) at Intensity 1; each jolt is 0.5x-1.5x this. Mostly sideways. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0"))
+	float JoltSpeedCmS = 70.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0.05"))
+	float JoltIntervalMinSeconds = 0.3f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0.05"))
+	float JoltIntervalMaxSeconds = 0.7f;
+
+	/** Roughness: multiplies jolts and the camera shake (not the aft push). Gyro off: 2. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0", UIMax="4"))
+	float Intensity = 1.f;
+
+	// ---- Added by physics-netcode (not in the plan's list; defaults are the tuned values) ----
+
+	/** The rumble makes things walk across the deck: this share (0-1) of a loose body's own floor friction (mu x g) is
+	 *  added to the aft push, applied at floor level so it adds no tipping. 0.35 g alone never beats crate friction
+	 *  (~0.8), so without this nothing slides. Net slide push = AftAccelG - (1 - this) x mu, in g. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0", ClampMax="1.5"))
+	float FloorGripRelief = 0.75f;
+
+	/** Top creep speed aft (cm/s): the push fades out over the top 30 % of it. Sets how far loose things travel in a
+	 *  shake (about this x 7 s for a crate on open floor; 70 = about 4-5 m). 0 = no limit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0"))
+	float AftMaxSpeedCmS = 70.f;
+
+	/** Upward part of a jolt as a fraction of its size (the "little hop"). High values send crates airborne and tumbling. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0", ClampMax="1"))
+	float JoltHopRatio = 0.12f;
+
+	/** Fore/aft wobble of a jolt's direction (0 = straight sideways, 1 = up to 45 degrees fore or aft). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake", meta=(ClampMin="0", ClampMax="1"))
+	float JoltAftRatio = 0.3f;
+
+	/** Tumble guard on shaken bodies while the ship moves (shake or draft): angular damping (1/s, mass independent).
+	 *  Higher = crates rock less and settle flatter; 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake|Tumble", meta=(ClampMin="0", UIMax="20"))
+	float AngularDamping = 4.f;
+
+	/** Tumble guard: spin is capped at this (degrees/s) while the ship moves. A crate can still tip onto its side,
+	 *  but not cartwheel. 0 = no cap. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake|Tumble", meta=(ClampMin="0"))
+	float MaxAngularSpeedDegS = 120.f;
+
+	/** Camera shake strength at full burn and Intensity 1. Cosmetic only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake|Camera", meta=(ClampMin="0"))
+	float CameraShakeScale = 1.f;
+};
+
+/** Draft through an open cargo door. Set on the placed volume; StartDraft only says where the door is. */
+USTRUCT(BlueprintType)
+struct FShipDraftParams
+{
+	GENERATED_BODY()
+
+	/** Burst (door pops open): pull toward the doorway in g, for BurstSeconds, then the steady pull. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", UIMax="3"))
+	float BurstAccelG = 1.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0"))
+	float BurstSeconds = 3.f;
+
+	/** Steady pull while the door stays open (g). Under crate friction on its own: it moves things already sliding. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", UIMax="2"))
+	float SteadyAccelG = 0.25f;
+
+	/** Pull fades from full at the doorway to FarScale at this distance (cm) and beyond. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="1"))
+	float RangeCm = 1500.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", ClampMax="1"))
+	float FarScale = 0.25f;
+
+	/** How much the pull leans out through the door rather than at its centre (0 = at the centre point). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", UIMax="3"))
+	float OutwardBias = 0.6f;
+
+	/** The pull stops while a body already moves toward the door faster than this (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0"))
+	float MaxSpeedCmS = 700.f;
+
+	/** Camera shake strength during the burst and the steady draft (cosmetic). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Camera", meta=(ClampMin="0"))
+	float CameraBurstScale = 0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Camera", meta=(ClampMin="0"))
+	float CameraSteadyScale = 0.25f;
+};
+
+/** Replicated ship motion: enough for every client to drive the same camera shake from the server's clock. */
+USTRUCT()
+struct FShipMotionNetState
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	bool bShaking = false;
+
+	/** Server world time (AGameStateBase::GetServerWorldTimeSeconds) the shake started. */
+	UPROPERTY()
+	double ShakeStartServerTime = 0.0;
+
+	UPROPERTY()
+	FShipShakeParams Shake;
+
+	UPROPERTY()
+	bool bDrafting = false;
+
+	UPROPERTY()
+	bool bDraftBurst = false;
+
+	UPROPERTY()
+	double DraftStartServerTime = 0.0;
+
+	UPROPERTY()
+	FVector_NetQuantize10 DraftDoorwayCentre = FVector::ZeroVector;
+
+	UPROPERTY()
+	FVector_NetQuantizeNormal DraftOutwardDir = FVector::ForwardVector;
+
+	/** Bumped by every jolt (and PlayCameraJolt); clients kick their camera when it changes. */
+	UPROPERTY()
+	uint8 JoltCount = 0;
+
+	/** Camera kick size of the latest jolt (1 = a full-size jolt at Intensity 1). */
+	UPROPERTY()
+	float LastJoltCameraScale = 0.f;
+};
+
+/**
+ *  The ship's interior and its motion (stage 3c). Place one per ship covering the hold and cockpit, rotated so the
+ *  arrow (actor +X) points aft, at the cargo door. Owns ship motion so nobody edits the game state for it.
+ *
+ *  Server: applies the launch shake (aft push + random jolts) and the door draft to every loose simulating body whose
+ *  centre of mass is inside, as accelerations / velocity changes (mass independent). Secured crates (ACargoCrate::
+ *  IsSecured) are skipped; held bodies get HeldBodyScale. Players are never pushed (predicted lean is a 3f Should).
+ *  Bodies replicate as usual (default physics replication).
+ *
+ *  Every machine: a camera shake on each local player, driven by the replicated shake / draft state and the server
+ *  clock, so all screens shake together within a ping. Cosmetic only (view offset, never the control rotation).
+ *
+ *  Gameplay code (Preflight/ShipMotionBridge) uses only the functions under "Plan API".
+ */
+UCLASS()
+class TOTHEMOON_API AShipInteriorVolume : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AShipInteriorVolume();
+
+	// ---- Plan API (Docs/PreflightChecks_Plan.md, Work split) ----
+
+	/** The ship volume in WorldContextObject's world, or null. Any side. */
+	UFUNCTION(BlueprintPure, Category="Ship", meta=(WorldContext="WorldContextObject"))
+	static AShipInteriorVolume* Get(const UObject* WorldContextObject);
+
+	/** Is WorldPoint inside the ship? Any side. */
+	UFUNCTION(BlueprintPure, Category="Ship")
+	bool ContainsPoint(const FVector& WorldPoint) const;
+
+	/** Unit vector toward the aft (cargo door) end, horizontal. Any side. */
+	UFUNCTION(BlueprintPure, Category="Ship")
+	FVector GetAftDirection() const;
+
+	/** Server: start (or restart) the launch shake. Ends by itself after Params.DurationSeconds. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void StartLaunchShake(const FShipShakeParams& Params);
+
+	/** Server: stop the shake now. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void StopShake();
+
+	/** Server: air rushes out of the doorway (DoorwayCentre, OutwardDir = out of the ship). bBurst: strong for
+	 *  DraftTuning.BurstSeconds first, then the steady pull; otherwise the steady pull only. Runs until StopDraft. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void StartDraft(const FVector& DoorwayCentre, const FVector& OutwardDir, bool bBurst);
+
+	/** Server: the door is shut, the draft stops. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void StopDraft();
+
+	/** Server: velocity change (cm/s, mass independent) on Prop's root body. Ignored for secured crates and non-simulating
+	 *  bodies; clamped to MaxKickSpeedCmS. Works anywhere in the world, not only inside the volume. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void KickActor(AActor* Prop, const FVector& DeltaVelocityCmS);
+
+	/** Server: stop shake and draft (mission restart). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void ResetMotion();
+
+	// ---- Extras (optional for gameplay code) ----
+
+	/** The shake tuned on this volume. Copy it, change Intensity / DurationSeconds for gyro off, pass to StartLaunchShake. */
+	UFUNCTION(BlueprintPure, Category="Ship")
+	FShipShakeParams GetLaunchShakeTuning() const { return LaunchShakeTuning; }
+
+	/** Server: one camera jolt on every screen (hose rip, door bang). 1 = a full-size launch jolt. Cosmetic. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void PlayCameraJolt(float Strength = 1.f);
+
+	UFUNCTION(BlueprintPure, Category="Ship")
+	bool IsShaking() const { return NetState.bShaking; }
+
+	UFUNCTION(BlueprintPure, Category="Ship")
+	bool IsDrafting() const { return NetState.bDrafting; }
+
+	/** Centre of the volume's aft face (debug draft doorway). */
+	FVector GetAftFaceCentre() const;
+
+	/** Server: loose (simulating, not secured) root bodies whose centre of mass is inside. Query, not cached. */
+	void GatherLooseBodies(TArray<UPrimitiveComponent*>& OutBodies) const;
+
+	virtual void Tick(float DeltaSeconds) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** The interior. Scale or set the extent to cover hold and cockpit. No collision; queries only. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Ship")
+	TObjectPtr<UBoxComponent> Box;
+
+#if WITH_EDITORONLY_DATA
+	/** Points aft (at the cargo door). */
+	UPROPERTY(VisibleAnywhere, Category="Ship")
+	TObjectPtr<UArrowComponent> AftArrow;
+#endif
+
+	/** The launch shake for this ship (see GetLaunchShakeTuning). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning")
+	FShipShakeParams LaunchShakeTuning;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning")
+	FShipDraftParams DraftTuning;
+
+	/** Held bodies get this share of the shake, jolts and draft (the holder's spring fights it anyway). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning", meta=(ClampMin="0", ClampMax="1"))
+	float HeldBodyScale = 0.3f;
+
+	/** Stability: one jolt is clamped (and logged) to this (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="0"))
+	float MaxJoltSpeedCmS = 400.f;
+
+	/** Stability: KickActor is clamped (and logged) to this (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="0"))
+	float MaxKickSpeedCmS = 800.f;
+
+	/** Stability: at most this many bodies are pushed (the nearest to the volume centre win; logged once). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="1"))
+	int32 MaxPushedBodies = 64;
+
+	/** Camera shake played on each local player (cosmetic). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Camera")
+	TSubclassOf<UCameraShakeBase> CameraShakeClass;
+
+	/** Extra camera kick per jolt, on top of the rumble, as a share of a full-size jolt. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Camera", meta=(ClampMin="0"))
+	float CameraJoltKickScale = 0.7f;
+
+	/** A camera kick fades out over this long (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Camera", meta=(ClampMin="0.05"))
+	float CameraJoltDecaySeconds = 0.3f;
+
+	UPROPERTY(Replicated)
+	FShipMotionNetState NetState;
+
+private:
+	/** Server clock on any side (the game state's replicated server time; world time if there is none). */
+	double GetMotionTime() const;
+
+	/** 0..1 shake strength at Elapsed seconds into Params (ramps up, holds, tapers). */
+	static float ComputeShakeEnvelope(const FShipShakeParams& Params, double Elapsed);
+
+	/** Server: push loose bodies for this frame (shake, jolts, draft). */
+	void ServerTickMotion(float DeltaSeconds);
+
+	/** Server: refresh the cached body list (overlap query). */
+	void RefreshBodies();
+
+	/** Every machine: start / scale / stop the camera shake on local players. */
+	void UpdateLocalCameraShakes(float DeltaSeconds);
+
+	/** Camera shake strength the replicated state asks for right now (rumble + draft, no jolt kick). */
+	float ComputeCameraScale(double Now) const;
+
+	/** Server: cached loose-body candidates (refreshed at 10 Hz while anything is active). */
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> CachedBodies;
+	double NextBodyRefreshTime = 0.0;
+	double NextJoltTime = 0.0;
+	bool bLoggedBodyCap = false;
+
+	/** Server: most bodies pushed in one frame during the current shake/draft (for the stop log). */
+	int32 PeakPushedBodies = 0;
+
+	/** Server: how often the spin cap fired during the current shake (for the stop log). */
+	int32 SpinClampCount = 0;
+
+	/** Every machine: camera shake instance per local player. */
+	struct FLocalShake
+	{
+		TWeakObjectPtr<APlayerController> Controller;
+		TWeakObjectPtr<UCameraShakeBase> Instance;
+	};
+	TArray<FLocalShake> LocalShakes;
+
+	/** Every machine: jolt camera kick (decays), and the jolt count last seen (-1 = none yet: no kick on join). */
+	float CameraKick = 0.f;
+	int32 LastSeenJoltCount = -1;
+};

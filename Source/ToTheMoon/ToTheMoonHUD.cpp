@@ -4,6 +4,8 @@
 #include "Mission/MissionDirectorComponent.h"
 #include "Cargo/CargoManifestComponent.h"
 #include "Cargo/UseInteractable.h"
+#include "Preflight/PreflightChecklistComponent.h"
+#include "Preflight/LaunchSequenceComponent.h"
 #include "ToTheMoonPlayerController.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -77,11 +79,16 @@ FString AToTheMoonHUD::BuildManifestLine(const UObject* WorldContextObject)
 	}
 
 	TArray<FString> NotAboard;
+	TArray<FString> Lost;
 	for (const FCargoManifestEntry& Entry : Manifest.Entries)
 	{
 		if (!Entry.bAboard)
 		{
 			NotAboard.Add(UCargoManifestComponent::GetEntryLabel(Entry));
+		}
+		else if (Entry.bLost)
+		{
+			Lost.Add(Entry.ManifestId.ToString());
 		}
 	}
 
@@ -92,9 +99,15 @@ FString AToTheMoonHUD::BuildManifestLine(const UObject* WorldContextObject)
 	{
 		Line += FString::Printf(TEXT(" | %s: %s"), Manifest.bClosed ? TEXT("Forfeit") : TEXT("Left"), *FString::Join(NotAboard, TEXT(", ")));
 	}
-	else
+	else if (Lost.Num() == 0)
 	{
 		Line += TEXT(" | All aboard");
+	}
+
+	// Gone in flight (overboard, or left on the dock at lift-off)
+	if (Lost.Num() > 0)
+	{
+		Line += FString::Printf(TEXT(" | Lost: %s"), *FString::Join(Lost, TEXT(", ")));
 	}
 
 	return Line;
@@ -107,6 +120,21 @@ void AToTheMoonHUD::DrawHUD()
 	if (Canvas && GEngine)
 	{
 		DrawUsePrompt();
+
+		// The latest notice for this player ([Ship] refusals, shuttled aboard, ...), amber, under the prompt for 4 s
+		const AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetOwningPlayerController());
+		FString Notice;
+		if (PC && PC->GetRecentNotice(Notice))
+		{
+			UFont* NoticeFont = GEngine->GetMediumFont();
+			float NoticeWidth = 0.0f;
+			float NoticeHeight = 0.0f;
+			GetTextSize(Notice, NoticeWidth, NoticeHeight, NoticeFont);
+			const float NoticeX = Canvas->ClipX * 0.5f - NoticeWidth * 0.5f;
+			const float NoticeY = Canvas->ClipY * 0.5f + 72.0f;
+			DrawText(Notice, FLinearColor::Black, NoticeX + 1.0f, NoticeY + 1.0f, NoticeFont);
+			DrawText(Notice, FLinearColor(1.0f, 0.75f, 0.3f), NoticeX, NoticeY, NoticeFont);
+		}
 	}
 
 #if !UE_BUILD_SHIPPING
@@ -140,6 +168,41 @@ void AToTheMoonHUD::DrawHUD()
 		const float ManifestY = Y + 24.0f;
 		DrawText(ManifestLine, FLinearColor::Black, X + 1.0f, ManifestY + 1.0f, Font);
 		DrawText(ManifestLine, bClosedShort ? FLinearColor(1.0f, 0.55f, 0.1f) : FLinearColor::White, X, ManifestY, Font);
+	}
+
+	// Checklist line during Pre-flight Checks and Launch (signatures only, never truth); results line after Launch
+	float NextY = Y + (ManifestLine.IsEmpty() ? 24.0f : 48.0f);
+	const EMissionPhase Phase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
+	if (Phase == EMissionPhase::PreflightChecks || Phase == EMissionPhase::Launch)
+	{
+		const FString ChecklistLine = UPreflightChecklistComponent::BuildChecklistLine(this);
+		if (!ChecklistLine.IsEmpty())
+		{
+			const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+			const bool bAllSigned = Checklist && Checklist->AreAllSigned();
+			DrawText(ChecklistLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+			DrawText(ChecklistLine, bAllSigned ? FLinearColor(0.3f, 1.0f, 0.4f) : FLinearColor::White, X, NextY, Font);
+			NextY += 24.0f;
+		}
+
+		// "Launch T+4 s of 12 s" while the shake runs
+		const FString LaunchLine = ULaunchSequenceComponent::BuildLaunchLine(this);
+		if (!LaunchLine.IsEmpty())
+		{
+			DrawText(LaunchLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+			DrawText(LaunchLine, FLinearColor(1.0f, 0.55f, 0.1f), X, NextY, Font);
+			NextY += 24.0f;
+		}
+	}
+	else if (static_cast<uint8>(Phase) > static_cast<uint8>(EMissionPhase::Launch))
+	{
+		const FString ResultsLine = UPreflightChecklistComponent::BuildResultsLine(this);
+		if (!ResultsLine.IsEmpty())
+		{
+			DrawText(ResultsLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+			DrawText(ResultsLine, FLinearColor::White, X, NextY, Font);
+			NextY += 24.0f;
+		}
 	}
 #endif
 }

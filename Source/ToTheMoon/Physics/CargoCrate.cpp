@@ -91,6 +91,19 @@ void ACargoCrate::BeginPlay()
 
 	// Server: safety clamps. Clients: rest check against the server's copy (UpdateClientRestCheck).
 	SetActorTickEnabled(true);
+
+	if (HasAuthority())
+	{
+		if (bStartSecured)
+		{
+			SetSecured(true);
+		}
+	}
+	else if (SecuredState.bSecured)
+	{
+		// The lock replicated before BeginPlay (late join): its OnRep may have run before the body was ready
+		ApplySecuredState();
+	}
 }
 
 void ACargoCrate::Tick(float DeltaSeconds)
@@ -124,6 +137,11 @@ void ACargoCrate::ResetToTransform(const FTransform& Transform)
 		return;
 	}
 
+	// A reset always comes back loose (the strap / clamp / port reset secures it again if it should be)
+	if (SecuredState.bSecured)
+	{
+		SetSecured(false);
+	}
 	if (Grabbable)
 	{
 		Grabbable->ReleaseAllHolders();
@@ -147,6 +165,130 @@ void ACargoCrate::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ACargoCrate, ResetCount);
+	DOREPLIFETIME(ACargoCrate, SecuredState);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Secured lock (straps, cart clamp, plugged-in nozzle)
+
+void ACargoCrate::SetSecured(bool bInSecured)
+{
+	if (!HasAuthority() || !CrateMesh || SecuredState.bSecured == bInSecured)
+	{
+		return;
+	}
+
+	if (bInSecured)
+	{
+		// Out of everyone's hands first (server-initiated release: holders keep passing through it briefly)
+		if (Grabbable)
+		{
+			Grabbable->ReleaseAllHolders();
+		}
+		const FVector Speed = CrateMesh->IsSimulatingPhysics() ? CrateMesh->GetPhysicsLinearVelocity() : FVector::ZeroVector;
+		SecuredState.bSecured = true;
+		SecuredState.Location = GetActorLocation();
+		SecuredState.Rotation = GetActorQuat();
+		ApplySecuredState();
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s secured at %s (was moving %.0f cm/s)"), *GetName(),
+			*SecuredState.Location.ToCompactString(), Speed.Size());
+	}
+	else
+	{
+		SecuredState.bSecured = false;
+		ApplySecuredState();
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s released from its lock at %s"), *GetName(), *GetActorLocation().ToCompactString());
+	}
+
+	ForceNetUpdate();
+}
+
+void ACargoCrate::OnRep_SecuredState()
+{
+	ApplySecuredState();
+}
+
+void ACargoCrate::ApplySecuredState()
+{
+	if (!CrateMesh)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	FPhysScene* Scene = World ? World->GetPhysicsScene() : nullptr;
+	IPhysicsReplication* Replication = Scene ? Scene->GetPhysicsReplication() : nullptr;
+
+	if (SecuredState.bSecured)
+	{
+		// Kinematic: still blocks players and crates, but nothing moves it. The engine would also switch a client's copy
+		// off through FRepMovement::bRepPhysics, but only when that flag changes within one update; do it here too.
+		if (CrateMesh->IsSimulatingPhysics())
+		{
+			CrateMesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+			CrateMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+			CrateMesh->SetSimulatePhysics(false);
+		}
+		if (!HasAuthority())
+		{
+			if (Replication)
+			{
+				Replication->RemoveReplicatedTarget(CrateMesh);
+			}
+			// The server's exact spot (a client copy may be a few cm off a crate that was still settling)
+			SetActorLocationAndRotation(SecuredState.Location, SecuredState.Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+	}
+	else if (!CrateMesh->IsSimulatingPhysics())
+	{
+		// Released where it is, at rest: no jump
+		CrateMesh->SetSimulatePhysics(true);
+		CrateMesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+		CrateMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		CrateMesh->WakeAllRigidBodies();
+		if (!HasAuthority() && Replication)
+		{
+			Replication->RemoveReplicatedTarget(CrateMesh);
+		}
+	}
+
+	RestMismatchStartTime = -1.0;
+	if (Grabbable)
+	{
+		Grabbable->SetGrabBlocked(SecuredState.bSecured, SecuredGrabRefusal);
+	}
+	OnSecuredChanged.Broadcast(this, SecuredState.bSecured);
+}
+
+void ACargoCrate::Kick(const FVector& DeltaVelocityCmS)
+{
+	if (!HasAuthority() || !CrateMesh || SecuredState.bSecured || !CrateMesh->IsSimulatingPhysics())
+	{
+		return;
+	}
+	FVector DeltaV = DeltaVelocityCmS;
+	if (MaxKickSpeedCmS > 0.f && DeltaV.SizeSquared() > FMath::Square(MaxKickSpeedCmS))
+	{
+		UE_LOG(LogCargoPhysics, Warning, TEXT("[Crate] %s kick clamped from %.0f to %.0f cm/s"), *GetName(), DeltaV.Size(), MaxKickSpeedCmS);
+		DeltaV = DeltaV.GetClampedToMaxSize(MaxKickSpeedCmS);
+	}
+	CrateMesh->WakeAllRigidBodies();
+	CrateMesh->AddImpulse(DeltaV, NAME_None, true);
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s kicked by %s cm/s (%d holders)"), *GetName(), *DeltaV.ToCompactString(),
+		Grabbable ? Grabbable->GetNumHolders() : 0);
+}
+
+void ACargoCrate::PostNetReceiveLocationAndRotation()
+{
+	if (SecuredState.bSecured)
+	{
+		// FRepMovement's location and rotation are rounded; the lock carries the exact transform
+		if (!GetActorLocation().Equals(SecuredState.Location, 0.01) || !GetActorQuat().Equals(SecuredState.Rotation, 1.e-5))
+		{
+			SetActorLocationAndRotation(SecuredState.Location, SecuredState.Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		return;
+	}
+	Super::PostNetReceiveLocationAndRotation();
 }
 
 void ACargoCrate::OnRep_ResetCount()
@@ -181,6 +323,11 @@ void ACargoCrate::OnRep_ResetCount()
 
 void ACargoCrate::PostNetReceivePhysicState()
 {
+	if (SecuredState.bSecured)
+	{
+		// A physics state sent just before the lock (or out of order): the lock's transform wins
+		return;
+	}
 	const FRepMovement& Rep = GetReplicatedMovement();
 	if (Grabbable && Grabbable->ShouldSkipReplicatedTarget(FRepMovement::RebaseOntoLocalOrigin(Rep.Location, this), FVector(Rep.LinearVelocity)))
 	{

@@ -45,6 +45,9 @@ namespace ToTheMoonMovementLocal
 	/** Trusted-move wall sweep: the capsule is shrunk by this much (cm) so the floor it stands on does not count. */
 	constexpr float TTMMoveTrustSweepShrinkCm = 4.f;
 
+	/** Trusted-move wall sweep: a move up to this far (cm) into something we already touch is still allowed (slop). */
+	constexpr float TTMMoveTrustPenetrationToleranceCm = 1.f;
+
 	/** Crate copies under the feet: a crate counts when its top is at most this far above our feet (cm), and while
 	 *  falling we look this far down plus TTMMoveStandProbeFallSeconds of fall. */
 	constexpr float TTMMoveStandTopToleranceCm = 10.f;
@@ -611,29 +614,49 @@ bool UToTheMoonCharacterMovementComponent::IsTrustedMoveClear(const FVector& Cli
 		return true;
 	}
 
-	// Shrunk a little so the floor we stand on (and a wall we lean on) does not count; static geometry only, since the
-	// crates and players in between are exactly what the two copies disagree about
+	// Shrunk a little so the floor we stand on (and a wall we lean on) does not count. Swept on the pawn's own channel
+	// with its own responses, so anything that blocks walking blocks the adoption: static walls, the kinematic door leaf
+	// (WorldDynamic), the in-flight doorway pawn wall (AShipExteriorVolume, blocks pawns only), secured crates. Loose
+	// physics bodies and other players are skipped: they are exactly what the two copies disagree about.
 	const FCollisionShape Shape = FCollisionShape::MakeCapsule(
 		FMath::Max(Capsule->GetScaledCapsuleRadius() - TTMMoveTrustSweepShrinkCm, 1.f),
 		FMath::Max(Capsule->GetScaledCapsuleHalfHeight() - TTMMoveTrustSweepShrinkCm, 1.f));
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ToTheMoonTrustedMoveSweep), false, CharacterOwner);
-	TArray<FHitResult> Hits;
-	World->SweepMultiByObjectType(Hits, Start, ClientWorldLocation, UpdatedComponent->GetComponentQuat(),
-		FCollisionObjectQueryParams(ECC_WorldStatic), Shape, Params);
-
+	FCollisionResponseParams ResponseParams;
+	if (UpdatedPrimitive)
+	{
+		UpdatedPrimitive->InitSweepCollisionParams(Params, ResponseParams);
+	}
 	const ECollisionChannel PawnChannel = UpdatedComponent->GetCollisionObjectType();
+
+	TArray<FHitResult> Hits;
+	World->SweepMultiByChannel(Hits, Start, ClientWorldLocation, UpdatedComponent->GetComponentQuat(), PawnChannel, Shape,
+		Params, ResponseParams);
+
+	const FVector MoveDelta = ClientWorldLocation - Start;
 	for (const FHitResult& Hit : Hits)
 	{
-		// Already inside something at the server's spot: not this move's doing, and the engine resolves it next move
-		if (Hit.bStartPenetrating)
+		if (!Hit.bBlockingHit)
 		{
 			continue;
 		}
 		const UPrimitiveComponent* HitComponent = Hit.GetComponent();
-		if (HitComponent && HitComponent->GetCollisionResponseToChannel(PawnChannel) == ECR_Block)
+		const AActor* HitActor = Hit.GetActor();
+		if ((HitComponent && HitComponent->IsSimulatingPhysics(Hit.BoneName)) || (HitActor && HitActor->IsA<APawn>()))
 		{
-			return false;
+			continue;
 		}
+		if (Hit.bStartPenetrating)
+		{
+			// Already touching it at the server's spot (a thin wall we lean on, the floor): only a move further into it
+			// (against the push-out direction) is refused; that is how a capsule pressed on a 10 cm wall would cross it
+			if (FVector::DotProduct(MoveDelta, Hit.Normal) < -TTMMoveTrustPenetrationToleranceCm)
+			{
+				return false;
+			}
+			continue;
+		}
+		return false;
 	}
 	return true;
 }

@@ -154,7 +154,8 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		Item->SetRemovedByGroundCrew(false);
 		TTMCargoCrateBridge::ResetCrate(Crate, Item->GetPlacedTransform());
 
-		if (!bCarriesCargo)
+		// Ship props (the cart, the fuel nozzle) reset with the crates but are never on the manifest
+		if (!bCarriesCargo || !Item->bCountsOnManifest)
 		{
 			continue;
 		}
@@ -512,6 +513,34 @@ bool UCargoManifestComponent::DebugMoveCrateToDock(const FString& IdOrAll, FStri
 const FCargoManifestEntry* UCargoManifestComponent::FindEntry(FName ManifestId) const
 {
 	return Manifest.Entries.FindByPredicate([ManifestId](const FCargoManifestEntry& Entry) { return Entry.ManifestId == ManifestId; });
+}
+
+const FCargoManifestEntry* UCargoManifestComponent::FindEntryForCrate(const AActor* Crate) const
+{
+	if (!Crate)
+	{
+		return nullptr;
+	}
+	return Manifest.Entries.FindByPredicate([Crate](const FCargoManifestEntry& Entry) { return Entry.Crate == Crate; });
+}
+
+bool UCargoManifestComponent::MarkCrateLost(const AActor* Crate)
+{
+	if (!HasServerAuthority() || !Crate)
+	{
+		return false;
+	}
+
+	FCargoManifestEntry* Entry = Manifest.Entries.FindByPredicate([Crate](const FCargoManifestEntry& Candidate) { return Candidate.Crate == Crate; });
+	if (!Entry || Entry->bLost)
+	{
+		return false;
+	}
+
+	Entry->bLost = true;
+	UE_LOG(LogCargo, Log, TEXT("%s marked lost (%d lost, %d/%d aboard)."), *GetEntryLabel(*Entry), Manifest.CountLost(), Manifest.CountAboard(), Manifest.Entries.Num());
+	MarkManifestChanged();
+	return true;
 }
 
 FString UCargoManifestComponent::GetEntryLabel(const FCargoManifestEntry& Entry)

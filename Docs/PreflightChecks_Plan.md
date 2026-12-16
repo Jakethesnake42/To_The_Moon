@@ -1,6 +1,6 @@
 # Pre-flight Checks Plan (milestone 3, stage 3: the pre-flight checklist)
 
-**Status: spec, not built (16 Dec 2026).** Expands stage 3 of `Docs/MissionFlow_Plan.md` (section 2 Pre-flight
+**Status: built, pending test (16 Dec 2026).** Stages 3a-3d are in code; reviewed by reviewer-qa, editor-operator test pending (see "Review and playtest checklist" at the end). Originally written as a spec. Expands stage 3 of `Docs/MissionFlow_Plan.md` (section 2 Pre-flight
 checks, section 3 Launch, section 6 events, Build stages). Builds on stage 2 as built (`Docs/CargoBoarding_Plan.md`,
 `Docs/Mechanics.md`: mission director, grab/carry, manifest, Ready button, `IUseInteractable` hold-to-use).
 
@@ -480,3 +480,28 @@ All decided by Claude while Jake was away (16 Dec 2026):
     happened not to move counts as "got away with it".
 11. **New test level** `Lvl_CargoRun` (copy of `Lvl_CargoBoarding`) for stages 3-6.
 12. **No two-person check items yet.**
+
+## Review and playtest checklist (reviewer-qa, 16 Dec 2026)
+
+| Stage | Status |
+| --- | --- |
+| 3a Checklist core | Built, needs playtest |
+| 3b Secure, straps, cart clamp, fuel port | Built, needs playtest |
+| 3c Ship motion | Built, needs playtest |
+| 3d Launch sequence and consequences | Built, needs playtest |
+| 3e Test level, Blueprints, template | `Lvl_CargoRun` and `/Game/Preflight/` exist; editor-operator test pending |
+| 3f Should items | Not started |
+
+Open review points (code read, untested): the trusted client position near crates may adopt a client through the pawn wall; lost-overboard can count a crate the server teleports across the exterior volume; a swept crate can read as "fixed in flight"; the signed-time truth replicates to clients; fee numbers live in code defaults, not `Data/`; players on the doorway plane when the wall appears.
+
+Playtest checklist:
+- Solo: `MissionStart Cargo`, get crates in, Ready. Sign every button without doing the jobs, hold the launch key (3 s and buzzer), watch the hose rip, the door open to space, crates slide, the cart kick. Then redo it doing every job: no fees. Do the jobs but sign nothing (3 s hold, no consequences). Check the results line and `MissionStatus`.
+- 2 players: one strapped and clamped while the other shuts the door and latches it. Both press the same check button in the same frame (one signature). Both hold the launch key. Shut the door with someone still on the dock (shuttled, fee 100). Unlatch and open the door mid-Cruise: draft, camera shake on both screens.
+- With lag: `Net PktLag=100`, then 200 with `Net PktLoss=2`. Shake and draft look the same on both screens within a ping; the door leaf closes without corrections when walking through; strapped crates do not twitch; the pawn wall holds a player at the open door; held crates swing in the shake without snapping.
+- Break it: sign then undo a job before the key; `MissionNext` / `MissionJump Launch` straight from Boarding; `MissionStart` mid-Launch and mid-Cruise (everything back, dock back, no shake); disconnect while holding the launch key or a check button; join mid-Launch and mid-Cruise (spawn at crew quarters, correct sky, door state); carry a crate out the open door (lost, one fee only); strap a crate then `CargoToDock` it; throw crates at the doorway; stand on the doorway as the wall appears; take a held crate to the door; two players unstrap and strap the same crate; leave the cart on the dock; unplug the hose and leave the nozzle inside the ship; check no fee is charged twice (`MissionStatus`).
+
+### Final retest notes (16 Dec 2026)
+- Final 3-player retest: 9 of 10 checks pass (doorway step-in, trust sweep at the pawn wall and door leaf at 200 ms, debug teleports never count as overboard, Straps not "fixed" after a lost crate, hidden signatures, strapping in flight, hose-rip jolt 0.5-0.8 deg, single late-join line, on-screen notices, clean run and stage 2 regression).
+- Decided by Claude while Jake was away: a player whose centre is past the doorway plane at lift-off counts as left outside and pays the 100 shuttle fee. The no-fee doorway shuttle only catches players the ground crew check missed. This is intended, not a bug.
+- Known issue (physics-netcode): right after a server-side teleport of a player next to crates (debug commands), the trust path can adopt up to 100 cm of the client's old position once. The lift-off shuttles were not affected.
+- Known issue (art-director): the amber notice line is low-contrast on the cream hull walls. Portholes are opaque, so space only shows through the open cargo door.

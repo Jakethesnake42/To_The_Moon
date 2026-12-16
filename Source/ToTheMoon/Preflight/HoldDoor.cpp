@@ -1,0 +1,258 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Preflight/HoldDoor.h"
+#include "Preflight/PreflightChecklistComponent.h"
+#include "Preflight/PreflightTypes.h"
+#include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Net/UnrealNetwork.h"
+
+#define LOCTEXT_NAMESPACE "HoldDoor"
+
+AHoldDoor::AHoldDoor()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
+	bReplicates = true;
+	SetReplicatingMovement(false);
+	bAlwaysRelevant = true;
+
+	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	SetRootComponent(Root);
+
+	LeafMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("LeafMesh"));
+	LeafMesh->SetupAttachment(Root);
+	LeafMesh->SetMobility(EComponentMobility::Movable);
+	LeafMesh->SetSimulatePhysics(false);
+	LeafMesh->SetCanEverAffectNavigation(false);
+}
+
+void AHoldDoor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AHoldDoor, DoorState);
+}
+
+void AHoldDoor::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (LeafMesh)
+	{
+		LeafShutLocation = LeafMesh->GetRelativeLocation();
+		bLeafShutRecorded = true;
+	}
+
+	if (HasAuthority())
+	{
+		DoorState.bWantClosed = !bStartsOpen;
+		DoorState.bLatched = false;
+		DoorState.StartAlpha = bStartsOpen ? 0.0f : 1.0f;
+		DoorState.MoveSeconds = 0.0f;
+		DoorState.MoveStartServerTime = UPreflightChecklistComponent::GetServerWorldSeconds(this);
+		++DoorState.ChangeCount;
+	}
+
+	ApplyLeaf();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Any side
+
+float AHoldDoor::GetClosedAlpha() const
+{
+	const float Target = DoorState.bWantClosed ? 1.0f : 0.0f;
+	if (DoorState.MoveSeconds <= KINDA_SMALL_NUMBER)
+	{
+		return Target;
+	}
+
+	const double Elapsed = FMath::Max(0.0, UPreflightChecklistComponent::GetServerWorldSeconds(this) - DoorState.MoveStartServerTime);
+	const float Travelled = static_cast<float>(Elapsed) / DoorState.MoveSeconds;
+	return DoorState.bWantClosed
+		? FMath::Min(1.0f, DoorState.StartAlpha + Travelled)
+		: FMath::Max(0.0f, DoorState.StartAlpha - Travelled);
+}
+
+FVector AHoldDoor::GetDoorwayCentre() const
+{
+	const USceneComponent* Parent = LeafMesh ? LeafMesh->GetAttachParent() : nullptr;
+	if (!Parent || !bLeafShutRecorded)
+	{
+		return GetActorLocation();
+	}
+
+	// The leaf's shut spot in world space, then the centre of its bounds there
+	const FVector ShutWorld = Parent->GetComponentTransform().TransformPosition(LeafShutLocation);
+	const FVector BoundsOffset = LeafMesh->Bounds.Origin - LeafMesh->GetComponentLocation();
+	return ShutWorld + BoundsOffset;
+}
+
+void AHoldDoor::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	ApplyLeaf();
+}
+
+void AHoldDoor::ApplyLeaf()
+{
+	if (!LeafMesh || !bLeafShutRecorded)
+	{
+		return;
+	}
+
+	const float Alpha = GetClosedAlpha();
+	const FVector Wanted = FMath::Lerp(LeafShutLocation + OpenOffset, LeafShutLocation, Alpha);
+	if (!LeafMesh->GetRelativeLocation().Equals(Wanted, 0.01))
+	{
+		// Kinematic move (not a teleport), so on the server the leaf shoves what is in the doorway
+		LeafMesh->SetRelativeLocation(Wanted, false, nullptr, ETeleportType::None);
+	}
+
+	// Tick only while moving
+	const float Target = DoorState.bWantClosed ? 1.0f : 0.0f;
+	SetActorTickEnabled(!FMath::IsNearlyEqual(Alpha, Target));
+}
+
+void AHoldDoor::OnRep_DoorState()
+{
+	ApplyLeaf();
+	OnDoorStateChanged.Broadcast(this);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server
+
+void AHoldDoor::StartMove(bool bClose, float FullTravelSeconds)
+{
+	const float CurrentAlpha = GetClosedAlpha();
+	DoorState.bWantClosed = bClose;
+	DoorState.StartAlpha = CurrentAlpha;
+	DoorState.MoveSeconds = FMath::Max(0.0f, FullTravelSeconds);
+	DoorState.MoveStartServerTime = UPreflightChecklistComponent::GetServerWorldSeconds(this);
+}
+
+void AHoldDoor::CommitState()
+{
+	++DoorState.ChangeCount;
+	ApplyLeaf();
+	ForceNetUpdate();
+	OnDoorStateChanged.Broadcast(this);
+}
+
+bool AHoldDoor::ToggleDoor(FText& OutRefusal)
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+
+	if (DoorState.bLatched)
+	{
+		OutRefusal = LOCTEXT("RefuseLatched", "[Ship] Cargo door is latched: unlatch first.");
+		return false;
+	}
+
+	const bool bClose = !DoorState.bWantClosed;
+	const float CloseTime = bAgainstDraft ? DraftCloseSeconds : CloseSeconds;
+	StartMove(bClose, bClose ? CloseTime : OpenSeconds);
+	CommitState();
+	UE_LOG(LogPreflight, Log, TEXT("Cargo door %s%s."), bClose ? TEXT("shutting") : TEXT("opening"), (bClose && bAgainstDraft) ? TEXT(" against the draft") : TEXT(""));
+	return true;
+}
+
+bool AHoldDoor::StartClosing(float CloseSecondsOverride, FText& OutRefusal)
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+
+	if (DoorState.bLatched)
+	{
+		OutRefusal = LOCTEXT("RefuseLatchedClose", "[Ship] Cargo door is latched: unlatch first.");
+		return false;
+	}
+
+	StartMove(true, CloseSecondsOverride >= 0.0f ? CloseSecondsOverride : CloseSeconds);
+	CommitState();
+	return true;
+}
+
+bool AHoldDoor::SetLatched(bool bNewLatched, FText& OutRefusal)
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+
+	if (DoorState.bLatched == bNewLatched)
+	{
+		return true;
+	}
+
+	if (bNewLatched && !IsFullyClosed())
+	{
+		OutRefusal = LOCTEXT("RefuseNotShut", "[Ship] The latch only goes on a shut door: shut the cargo door first.");
+		return false;
+	}
+
+	DoorState.bLatched = bNewLatched;
+	CommitState();
+	UE_LOG(LogPreflight, Log, TEXT("Cargo door %s."), bNewLatched ? TEXT("latched") : TEXT("unlatched"));
+	return true;
+}
+
+void AHoldDoor::PopOpen(float Seconds)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	DoorState.bLatched = false;
+	StartMove(false, Seconds > 0.0f ? Seconds : PopOpenSeconds);
+	CommitState();
+	UE_LOG(LogPreflight, Warning, TEXT("Cargo door popped open!"));
+}
+
+void AHoldDoor::ResetForNewMission()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	bAgainstDraft = false;
+	DoorState.bLatched = false;
+	DoorState.bWantClosed = !bStartsOpen;
+	DoorState.StartAlpha = bStartsOpen ? 0.0f : 1.0f;
+	DoorState.MoveSeconds = 0.0f;
+	DoorState.MoveStartServerTime = UPreflightChecklistComponent::GetServerWorldSeconds(this);
+	CommitState();
+}
+
+bool AHoldDoor::GetPreflightTruth(EPreflightItem& OutItem, bool& bOutTrue) const
+{
+	OutItem = EPreflightItem::Door;
+	bOutTrue = IsFullyClosed() && IsLatched();
+	return true;
+}
+
+void AHoldDoor::DebugMakeTrue(TArray<FString>& OutLines)
+{
+	if (IsFullyClosed() && IsLatched())
+	{
+		return;
+	}
+
+	// Shut at once (no travel), then latch
+	DoorState.bLatched = false;
+	StartMove(true, 0.0f);
+	DoorState.bLatched = true;
+	CommitState();
+	OutLines.Add(TEXT("cargo door shut and latched."));
+}
+
+#undef LOCTEXT_NAMESPACE

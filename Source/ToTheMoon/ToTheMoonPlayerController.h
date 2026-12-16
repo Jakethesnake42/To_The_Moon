@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "Mission/MissionTypes.h"
+#include "Preflight/PreflightTypes.h"
 #include "ToTheMoonPlayerController.generated.h"
 
 class UInputAction;
@@ -89,6 +90,12 @@ public:
 	/** Local: display name of the keyboard/mouse key bound to UseAction in the active mapping contexts (e.g. "E"). */
 	FText GetUseKeyLabel() const;
 
+	/** Local: the latest player notice ([Ship], [Mission], [Checklist], [Cargo] ClientMessage) if it is under NoticeSeconds old. */
+	bool GetRecentNotice(FString& OutNotice) const;
+
+	/** Local: keeps player notices for the HUD (they also still print to the console). */
+	virtual void ClientMessage_Implementation(const FString& S, FName Type, float MsgLifeTime) override;
+
 protected:
 
 	/** Local: Use pressed / released. */
@@ -145,6 +152,14 @@ protected:
 	/** Local: when the crosshair left LocalUseTarget (world time), or -1 while it is on it. */
 	double LocalUseFocusLostTime = -1.0;
 
+	/** How long a player notice stays on screen (s). */
+	UPROPERTY(EditAnywhere, Category = "HUD", meta = (ClampMin = "0.5", Units = "Seconds"))
+	float NoticeSeconds = 4.0f;
+
+	/** Local: the latest player notice and when it arrived (world time, -1 = none). */
+	FString LastNotice;
+	double LastNoticeTime = -1.0;
+
 	/** Server: the actor this player is holding Use on, since when (world time), and the client's id for the press. */
 	TWeakObjectPtr<AActor> ServerUseTarget;
 	double ServerUseStartTime = 0.0;
@@ -197,6 +212,32 @@ public:
 	UFUNCTION(Exec)
 	void ReadyToLaunch();
 
+	// ---- Pre-flight debug console commands (any player; forwarded to the server; disabled in Shipping) ----
+
+	/** ChecklistStatus: prints this machine's view of the checklist (signer, truth when signed and now, outcome, consequence). */
+	UFUNCTION(Exec)
+	void ChecklistStatus();
+
+	/** CheckSign <Item|All>: signs an item as this player, like pressing its check button (no reach). Items: Door, Straps, Cart, Gyro, Hose. */
+	UFUNCTION(Exec)
+	void CheckSign(const FString& ItemName);
+
+	/** PreflightAllDone: the server makes every item true (unplug, strap aboard crates, clamp, shut and latch, gyro on). Signs nothing. */
+	UFUNCTION(Exec)
+	void PreflightAllDone();
+
+	/** LaunchNow: same as finishing the hold on the launch key (no range or hold time): ends Pre-flight Checks and takes the snapshot. */
+	UFUNCTION(Exec)
+	void LaunchNow();
+
+	/** DoorPop: fires the armed unlatched-door consequence now (bang, burst draft, fee); otherwise bangs the cargo door open with no fee. */
+	UFUNCTION(Exec)
+	void DoorPop();
+
+	/** LaunchStatus: prints the launch sequence (lifted off, exterior, launch T+, and on the host the pending events) and the results line. */
+	UFUNCTION(Exec)
+	void LaunchStatus();
+
 protected:
 
 	UFUNCTION(Server, Reliable)
@@ -219,6 +260,19 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerReadyToLaunch();
+
+	/** Server: CheckSign. bAll signs every unsigned item (Item is ignored then). */
+	UFUNCTION(Server, Reliable)
+	void ServerCheckSign(EPreflightItem Item, bool bAll);
+
+	UFUNCTION(Server, Reliable)
+	void ServerPreflightAllDone();
+
+	UFUNCTION(Server, Reliable)
+	void ServerLaunchNow();
+
+	UFUNCTION(Server, Reliable)
+	void ServerDoorPop();
 
 	/** Prints a line to this player's console and to the log. */
 	void PrintMissionDebug(const FString& Line);

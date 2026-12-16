@@ -120,5 +120,31 @@ public:
 	/** Returns the grabber (grab, carry, throw) **/
 	UGrabberComponent* GetGrabber() const { return Grabber; }
 
+	// ---- Debug: ship motion (stage 3c). Exec on the pawn, forwarded to the server. No effect in Shipping. ----
+
+	/** ShipShake [Intensity]: start the launch shake tuned on the level's AShipInteriorVolume (Intensity 2 = gyro off). */
+	UFUNCTION(Exec)
+	void ShipShake(const FString& Intensity);
+
+	/** ShipDraft [steady]: draft out of the volume's aft face, burst then steady (or steady only). */
+	UFUNCTION(Exec)
+	void ShipDraft(const FString& Mode);
+
+	/** ShipStop: stop shake and draft. */
+	UFUNCTION(Exec)
+	void ShipStop();
+
+	/** ShipKick [SpeedCmS]: kick every loose body in the ship aft (default 300 cm/s). Secured ones must not move. */
+	UFUNCTION(Exec)
+	void ShipKick(const FString& SpeedCmS);
+
+	/** PropSecure [1|0]: secure / release the crate or prop you look at (no argument = toggle). Stand-in for straps. */
+	UFUNCTION(Exec)
+	void PropSecure(const FString& OnOff);
+
+protected:
+	UFUNCTION(Server, Reliable)
+	void ServerShipMotionDebug(uint8 Command, float Value);
+
 };
 

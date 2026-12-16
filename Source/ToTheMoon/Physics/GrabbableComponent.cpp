@@ -142,6 +142,10 @@ int32 UGrabbableComponent::AddHolder(UGrabberComponent* Grabber, const FVector& 
 	{
 		return INDEX_NONE;
 	}
+	if (bGrabBlocked)
+	{
+		return INDEX_NONE;
+	}
 	if (Holders.Num() != GetNumGrabPoints())
 	{
 		Holders.SetNum(GetNumGrabPoints());
@@ -195,6 +199,12 @@ void UGrabbableComponent::ReleaseAllHolders()
 		}
 		NotifyHoldersChanged();
 	}
+}
+
+void UGrabbableComponent::SetGrabBlocked(bool bBlocked, const FString& Reason)
+{
+	bGrabBlocked = bBlocked;
+	GrabBlockedReason = Reason;
 }
 
 void UGrabbableComponent::NotifyHoldersChanged()

@@ -40,7 +40,7 @@ void UCargoItemComponent::BeginPlay()
 		UE_LOG(LogCargo, Warning, TEXT("Crate %s has no ManifestId; set one on the placed actor's Cargo Item component."), *GetNameSafe(GetOwner()));
 	}
 
-	if (!CrateType)
+	if (!CrateType && bCountsOnManifest)
 	{
 		UE_LOG(LogCargo, Warning, TEXT("Crate %s (%s) has no CrateType; its forfeit fee will be 0."), *ManifestId.ToString(), *GetNameSafe(GetOwner()));
 	}

@@ -34,6 +34,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
 	TObjectPtr<UCargoCrateType> CrateType;
 
+	/**
+	 *  On = a manifest crate (counted aboard, forfeited, strapped). Off = a ship prop that only reuses the cargo item's
+	 *  reset and removal paths (the hold cart CART, the fuel nozzle NOZZLE): MissionStart still puts it back on its
+	 *  placed spot, but it is never on the manifest and needs no crate type.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
+	bool bCountsOnManifest = true;
+
 	/** Where the crate was placed in the level (recorded at BeginPlay). MissionStart puts it back here. */
 	const FTransform& GetPlacedTransform() const { return PlacedTransform; }
 
