@@ -7,6 +7,8 @@
 #include "Mission/MissionTypes.h"
 #include "Preflight/LaunchSequenceTypes.h"
 #include "Arrival/ArrivalTypes.h"
+#include "Refuel/RefuelTypes.h"
+#include "Payout/PayoutTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -32,6 +34,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (TitleProperty = "Phase"))
 	TArray<FMissionPhaseEntry> Phases;
 
+	/** The contract's name on the statement ("Depot Run 001 | Cargo run to Gibby's Orbital Depot"). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
+	FText ContractName = NSLOCTEXT("MissionTemplate", "DefaultContractName", "Depot Run 001");
+
+	/**
+	 *  With exactly one player connected when a timed phase starts, its soft timer is this much longer (Docs/Economy.md,
+	 *  "Co-op scaling"). 2-4 players use the phase timers as listed. The director reads it at StartMission.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (ClampMin = "0.1"))
+	float SoloTimerMultiplier = 1.25f;
+
 	/** What skipped pre-flight checks cost in flight (Docs/PreflightChecks_Plan.md, Decision 6). Numbers: Docs/Economy.md.
 	 *  Without a template asset the launch sequence uses these defaults. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Pre-flight")
@@ -49,10 +62,32 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")
 	FDeliveryFees DeliveryFees;
 
+	/** Tank, arrival level, flow, surges and departure holds at the depot (Docs/RefuelPayout_Plan.md, stage 5). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Refuel")
+	FRefuelTuning RefuelTuning;
+
+	/** What the depot bills on leaving Refuel (fuel, spill, emergency top-up, hose). Numbers: Docs/Economy.md. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Refuel")
+	FFuelPrices FuelPrices;
+
+	/** Contract pay per crate = the crate type's DeliveryPay x this (a per-contract knob for later destinations). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Payout", meta = (ClampMin = "0"))
+	float ContractPayMultiplier = 1.0f;
+
+	/** Gibby's stamp thresholds and the bonuses (Docs/RefuelPayout_Plan.md, stage 6). Numbers: Docs/Economy.md. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Payout")
+	FPayoutTuning PayoutTuning;
+
 	/** Built-in fallback phase list for a run type, used when no template asset is assigned. Numbers: Docs/Economy.md
 	 *  (Data/Milestone3_Economy.csv). */
 	static TArray<FMissionPhaseEntry> MakeDefaultPhases(EMissionRunType InRunType);
 
 	/** Without a template asset: the default destination name (the same as a new template's). */
 	static FText GetDefaultDestinationName();
+
+	/**
+	 *  Template, or the class defaults when it is null (no template asset on the game mode). Never null. Use it to read
+	 *  any template field with the code defaults as the fallback, e.g. OrDefaults(FindMissionTemplate(RunType))->FuelPrices.
+	 */
+	static const UMissionTemplate* OrDefaults(const UMissionTemplate* Template);
 };

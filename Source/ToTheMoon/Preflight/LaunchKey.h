@@ -20,6 +20,12 @@ class USoundBase;
  *           The key turns (MovingActiveRotation, 90 degrees) while held and stays turned after a launch; the buzzer
  *           plays on every machine while someone holds it with items unsigned.
  *  Note: the hold time follows the lamps live; signing a button mid-hold shortens the hold.
+ *
+ *  Stage 5 (Docs/RefuelPayout_Plan.md, Decision 5): the same key departs during Refuel ("Depart"). The hold is
+ *  DepartReadyHoldSeconds (template, 1 s) when the tank is full, no nozzle is in the port and the crew is aboard, else
+ *  DepartNotReadyHoldSeconds (3 s) with the buzzer and the first reason in the prompt. Read on the server when the
+ *  first hold starts and latched (replicated) until nobody holds the key, like the sign button. Never blocked: the
+ *  refuel's close bills the fuel, the hose and the crew (URefuelComponent::TryDepart).
  *  Meshes: Base Mesh = the key escutcheon (or none), Moving Mesh = the launch key from the console kit.
  */
 UCLASS()
@@ -37,6 +43,7 @@ public:
 	virtual bool CanUse(const APlayerController* User) const override;
 	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
 	virtual void OnUseCompleted(APlayerController* User) override;
+	virtual void OnUseStarted(APlayerController* User) override;
 
 	// IPreflightShipPart
 	virtual void ResetForNewMission() override;
@@ -79,4 +86,17 @@ private:
 	/** Server: the key launched the ship this mission (stays turned until MissionStart). */
 	UPROPERTY(ReplicatedUsing = OnRep_Turned)
 	bool bTurned = false;
+
+	UFUNCTION()
+	void OnRep_DepartLatch();
+
+	/** Any side: the mission is in Refuel (the key departs). */
+	bool IsDepartMode() const;
+
+	/** Server: the depart hold read when the first hold started, kept until nobody holds the key (replicated). */
+	UPROPERTY(ReplicatedUsing = OnRep_DepartLatch)
+	float LatchedDepartHoldSeconds = 0.0f;
+
+	UPROPERTY(ReplicatedUsing = OnRep_DepartLatch)
+	FText LatchedDepartReason;
 };

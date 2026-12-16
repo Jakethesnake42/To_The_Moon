@@ -2,6 +2,7 @@
 
 #include "Physics/GrabbableComponent.h"
 #include "Physics/GrabberComponent.h"
+#include "Physics/HoseTetherComponent.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "Components/PrimitiveComponent.h"
 #include "GameFramework/Actor.h"
@@ -21,6 +22,63 @@ void UGrabbableComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(UGrabbableComponent, Holders);
+	DOREPLIFETIME(UGrabbableComponent, bAimAlongView);
+	DOREPLIFETIME(UGrabbableComponent, AimLocalAxis);
+	DOREPLIFETIME(UGrabbableComponent, AimLocalUp);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Held aim and the hose
+
+void UGrabbableComponent::SetAimAlongView(bool bEnable, const FVector& LocalAxis, const FVector& LocalUp)
+{
+	bAimAlongView = bEnable;
+	if (!LocalAxis.IsNearlyZero())
+	{
+		AimLocalAxis = LocalAxis.GetSafeNormal();
+	}
+	if (!LocalUp.IsNearlyZero())
+	{
+		AimLocalUp = LocalUp.GetSafeNormal();
+	}
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+}
+
+FQuat UGrabbableComponent::GetAimLocalFrame() const
+{
+	const FVector Axis = AimLocalAxis.IsNearlyZero() ? FVector::ForwardVector : AimLocalAxis.GetSafeNormal();
+	FVector Up = AimLocalUp.IsNearlyZero() ? FVector::UpVector : AimLocalUp.GetSafeNormal();
+	if (FMath::Abs(FVector::DotProduct(Axis, Up)) > 0.99f)
+	{
+		// Parallel axes: any perpendicular up will do
+		Up = FMath::Abs(Axis.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector;
+	}
+	return FRotationMatrix::MakeFromXZ(Axis, Up).ToQuat();
+}
+
+FQuat UGrabbableComponent::GetAimWorldFrame(const FRotator& ViewRotation) const
+{
+	const float Pitch = FMath::Clamp(FRotator::NormalizeAxis(ViewRotation.Pitch), AimPitchMinDeg, AimPitchMaxDeg);
+	return FRotator(Pitch, ViewRotation.Yaw, 0.f).Quaternion();
+}
+
+void UGrabbableComponent::SetHoldTether(UHoseTetherComponent* InTether)
+{
+	HoldTether = InTether;
+}
+
+bool UGrabbableComponent::ConstrainHoldTarget(FVector& InOutTarget, const FVector& HandleLocalPoint, float& InOutSlipDistanceCm) const
+{
+	const UHoseTetherComponent* Tether = HoldTether.Get();
+	if (!Tether || !Tether->ConstrainHoldTarget(InOutTarget, HandleLocalPoint))
+	{
+		return false;
+	}
+	InOutSlipDistanceCm = FMath::Min(InOutSlipDistanceCm, Tether->GetTautSlipDistanceCm());
+	return true;
 }
 
 void UGrabbableComponent::BeginPlay()

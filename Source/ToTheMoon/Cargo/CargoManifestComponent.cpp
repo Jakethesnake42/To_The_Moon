@@ -6,6 +6,7 @@
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/HoldVolume.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Preflight/ShipMotionBridge.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
@@ -64,6 +65,7 @@ void UCargoManifestComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(HoldCheckTimerHandle);
+		World->GetTimerManager().ClearTimer(ResetSettleTimerHandle);
 	}
 
 	if (UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr)
@@ -134,7 +136,9 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	}
 
 	World->GetTimerManager().ClearTimer(HoldCheckTimerHandle);
+	World->GetTimerManager().ClearTimer(ResetSettleTimerHandle);
 	CachedHoldVolumes.Reset();
+	CratesLockedAtReset.Reset();
 	bWarnedNoHold = false;
 
 	// Passenger runs carry no cargo: crates still go back to the dock, but the manifest stays empty
@@ -148,6 +152,14 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		if (!Item)
 		{
 			continue;
+		}
+
+		// A crate locked (strapped) or sitting in the hold is unlocked and teleported in this one frame (the strap may be
+		// released before or after this listener): the settle check redoes it next tick
+		if (Item->bCountsOnManifest && !Item->IsRemovedByGroundCrew()
+			&& (TTMShipMotionBridge::IsPropSecured(Crate) || IsPointInAnyHold(Item->GetCargoCentre())))
+		{
+			CratesLockedAtReset.Add(Crate);
 		}
 
 		// Back from the ground crew first (restores collision and physics), then onto the placed spot (releases holders)
@@ -181,6 +193,11 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	Manifest = MoveTemp(NewManifest);
 	UpdateAboardFlags();
 
+	if (CratesLockedAtReset.Num() > 0)
+	{
+		ResetSettleTimerHandle = World->GetTimerManager().SetTimerForNextTick(this, &UCargoManifestComponent::CheckCratesSettledAfterReset);
+	}
+
 	TArray<FString> Labels;
 	for (const FCargoManifestEntry& Entry : Manifest.Entries)
 	{
@@ -190,6 +207,36 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		Labels.Num() > 0 ? TEXT(": ") : TEXT(""), *FString::Join(Labels, TEXT(", ")));
 
 	MarkManifestChanged();
+}
+
+void UCargoManifestComponent::CheckCratesSettledAfterReset()
+{
+	// A body switched from locked (kinematic) to simulated and teleported in the same frame can keep its old physics
+	// state for a step: put each crate that was locked or aboard on its placed spot once more, now that it simulates
+	TArray<FString> Lines;
+	for (const TWeakObjectPtr<AActor>& Weak : CratesLockedAtReset)
+	{
+		AActor* Crate = Weak.Get();
+		const UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (!Item || Item->IsRemovedByGroundCrew() || TTMCargoCrateBridge::IsCrateHeld(Crate))
+		{
+			continue;
+		}
+
+		const double Off = FVector::Dist(Crate->GetActorLocation(), Item->GetPlacedTransform().GetLocation());
+		TTMCargoCrateBridge::ResetCrate(Crate, Item->GetPlacedTransform());
+		Lines.Add(FString::Printf(TEXT("%s %.0f cm off%s"), *Crate->GetName(), Off, TTMShipMotionBridge::IsPropSecured(Crate) ? TEXT(", STILL LOCKED") : TEXT("")));
+	}
+	CratesLockedAtReset.Reset();
+
+	if (Lines.Num() > 0)
+	{
+		UE_LOG(LogCargo, Log, TEXT("Crates that were aboard or locked at MissionStart put back on their spots again: %s."), *FString::Join(Lines, TEXT(", ")));
+	}
+	if (UpdateAboardFlags())
+	{
+		MarkManifestChanged();
+	}
 }
 
 void UCargoManifestComponent::OpenManifest()
@@ -239,7 +286,7 @@ void UCargoManifestComponent::CloseManifest(UMissionDirectorComponent* Director)
 		{
 			Director->RecordFee(EMissionPhase::Boarding,
 				FText::Format(LOCTEXT("ForfeitReason", "Forfeited cargo: {0} (left on dock)"), FText::FromString(GetEntryLabel(Entry))),
-				Fee);
+				Fee, EMissionFeeCategory::CargoLosses);
 		}
 		else
 		{
@@ -315,7 +362,16 @@ bool UCargoManifestComponent::UpdateAboardFlags()
 		{
 			Entry.bAboard = bNowAboard;
 			bChanged = true;
-			UE_LOG(LogCargo, Verbose, TEXT("%s %s the hold."), *GetEntryLabel(Entry), bNowAboard ? TEXT("entered") : TEXT("left"));
+			// Log level while loading (a crate leaving the hold then is a forfeit in the making), Verbose otherwise
+			if (Manifest.bOpen)
+			{
+				UE_LOG(LogCargo, Log, TEXT("%s %s the hold (centre %s)."), *GetEntryLabel(Entry), bNowAboard ? TEXT("entered") : TEXT("left"),
+					Item ? *Item->GetCargoCentre().ToCompactString() : TEXT("?"));
+			}
+			else
+			{
+				UE_LOG(LogCargo, Verbose, TEXT("%s %s the hold."), *GetEntryLabel(Entry), bNowAboard ? TEXT("entered") : TEXT("left"));
+			}
 		}
 	}
 	return bChanged;

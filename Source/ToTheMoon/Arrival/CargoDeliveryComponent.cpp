@@ -258,8 +258,18 @@ void UCargoDeliveryComponent::GetReceiptTableLines(TArray<FString>& OutLines) co
 	{
 		Timing = TEXT("untimed");
 	}
-	OutLines.Add(FString::Printf(TEXT("  Ended: %s | signed by %s | at %.1f s server time | slot %s"), *R.FrozenHow,
-		R.SignedBy.IsEmpty() ? TEXT("nobody") : *R.SignedBy, R.FrozenServerTime, *Timing));
+	// FrozenHow already reads "signed by Pat" when the button ended it: name the signer only when it doesn't
+	FString SignerText;
+	if (R.SignedBy.IsEmpty())
+	{
+		SignerText = TEXT(" | not signed");
+	}
+	else if (!R.FrozenHow.Contains(R.SignedBy))
+	{
+		SignerText = FString::Printf(TEXT(" | signed by %s"), *R.SignedBy);
+	}
+	OutLines.Add(FString::Printf(TEXT("  Ended: %s%s | at %.1f s server time | slot %s"), *R.FrozenHow, *SignerText,
+		R.FrozenServerTime, *Timing));
 	OutLines.Add(TEXT("  Id    Type        Outcome      Condition            Time      Fee"));
 
 	for (const FDeliveryReceiptEntry& Entry : R.Entries)
@@ -400,7 +410,10 @@ void UCargoDeliveryComponent::OpenUnload()
 	UnloadStartServerTime = GetNow();
 	const TArray<FMissionPhaseEntry>& Phases = Director->GetActivePhases();
 	const FMissionPhaseEntry* UnloadEntry = Phases.FindByPredicate([](const FMissionPhaseEntry& Entry) { return Entry.Phase == EMissionPhase::CargoUnload; });
-	SlotSeconds = UnloadEntry ? UnloadEntry->TimerSeconds : 0.0f;
+	// The live length when the phase is running (it carries the solo timer multiplier), else the authored one
+	const FMissionPhaseState& PhaseNow = Director->GetPhaseState();
+	SlotSeconds = (PhaseNow.Phase == EMissionPhase::CargoUnload && PhaseNow.PhaseDuration > 0.0f) ? PhaseNow.PhaseDuration
+		: (UnloadEntry ? UnloadEntry->TimerSeconds : 0.0f);
 	Receipt.bSlotTimed = SlotSeconds > 0.0f;
 	UpdateTally();
 
@@ -531,7 +544,7 @@ void UCargoDeliveryComponent::FreezeReceipt(const FString& How)
 			{
 				const FText Reason = FText::Format(LOCTEXT("UndeliveredFee", "Undelivered: {0} (returned to sender)"),
 					FText::FromString(TTMDeliveryHelpers::DeliveryEntryLabel(Entry)));
-				Director->RecordFee(EMissionPhase::CargoUnload, Reason, Entry.FeeCharged);
+				Director->RecordFee(EMissionPhase::CargoUnload, Reason, Entry.FeeCharged, EMissionFeeCategory::CargoLosses);
 				TotalFees += Entry.FeeCharged;
 			}
 		}

@@ -6,6 +6,8 @@
 #include "Cargo/CargoItemComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Arrival/CargoDeliveryComponent.h"
+#include "Refuel/RefuelComponent.h"
+#include "Payout/PayoutComponent.h"
 #include "Cargo/UseInteractable.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
@@ -250,6 +252,26 @@ void AToTheMoonHUD::DrawHUD()
 		DrawText(ReceiptLine, FLinearColor::White, X, NextY, Font);
 		NextY += 24.0f;
 	}
+
+	// "Refuel | Tank 62% (+40 L/s) | Pump HELD | ..." while the refuel is open (stage 5); the component picks the colour
+	FLinearColor RefuelColor = FLinearColor::White;
+	const FString RefuelLine = URefuelComponent::BuildRefuelLine(this, RefuelColor);
+	if (!RefuelLine.IsEmpty())
+	{
+		DrawText(RefuelLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(RefuelLine, RefuelColor, X, NextY, Font);
+		NextY += 24.0f;
+	}
+
+	// "Payout: pay 3,100 | fees 750 | NET 2,350 | EXEMPLARY" during Payout and Complete (stage 6; the results screen's fallback)
+	FLinearColor PayoutColor = FLinearColor::White;
+	const FString PayoutLine = UPayoutComponent::BuildPayoutLine(this, PayoutColor);
+	if (!PayoutLine.IsEmpty())
+	{
+		DrawText(PayoutLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(PayoutLine, PayoutColor, X, NextY, Font);
+		NextY += 24.0f;
+	}
 #endif
 }
 
@@ -266,13 +288,18 @@ void AToTheMoonHUD::DrawUsePrompt()
 
 	FString Prompt;
 	const float Progress = PC->GetLocalUseProgress();
-	if (Progress >= 0.0f)
+	if (Progress >= 0.0f && Usable->IsContinuousHold())
+	{
+		// Continuous hold (pump handle, bracing): no bar, it lasts as long as the button is down
+		Prompt = FString::Printf(TEXT("%s  (holding)"), *Usable->GetUsePrompt().ToString());
+	}
+	else if (Progress >= 0.0f)
 	{
 		Prompt = FString::Printf(TEXT("%s  %d%%"), *Usable->GetUsePrompt().ToString(), FMath::FloorToInt(FMath::Clamp(Progress, 0.0f, 1.0f) * 100.0f));
 	}
 	else
 	{
-		Prompt = FString::Printf(TEXT("[%s] %s%s"), *PC->GetUseKeyLabel().ToString(), *Usable->GetUsePrompt().ToString(), Usable->GetUseHoldSeconds() > 0.0f ? TEXT(" (hold)") : TEXT(""));
+		Prompt = FString::Printf(TEXT("[%s] %s%s"), *PC->GetUseKeyLabel().ToString(), *Usable->GetUsePrompt().ToString(), (Usable->IsContinuousHold() || Usable->GetUseHoldSeconds() > 0.0f) ? TEXT(" (hold)") : TEXT(""));
 	}
 
 	UFont* Font = GEngine->GetMediumFont();

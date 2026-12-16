@@ -137,6 +137,16 @@ public:
 	 */
 	void DockAtDepot(const FString& Why);
 
+	/**
+	 *  Server (refuel, leaving Refuel): every player outside the ship volume is moved to crew quarters by the depot crew,
+	 *  told so, and charged the ground crew shuttle fee as "Depot crew shuttle: <name>" (Crew) in FeePhase.
+	 *  Returns the names shuttled. Skipped (with a warning) without an AShipInteriorVolume.
+	 */
+	TArray<FString> ShuttleCrewAboardAtDepot(EMissionPhase FeePhase);
+
+	/** Any side: is a player at WorldPoint inside the ship (the whole-ship volume)? bOutKnown false without one. */
+	static bool IsCrewPointInsideShip(const UObject* WorldContextObject, const FVector& WorldPoint, bool& bOutKnown);
+
 	/** "Launch T+4 s of 12 s" while the Launch runs, else empty (debug HUD). */
 	static FString BuildLaunchLine(const UObject* WorldContextObject);
 
@@ -223,6 +233,9 @@ private:
 	void GatherCargoActors();
 	void GroundCrewSweep();
 	void ShuttlePlayersAboard();
+
+	/** Shared by both shuttles: bAtDepot picks the depot crew's message and ledger reason. Returns the names moved. */
+	TArray<FString> ShuttleOutsidePlayers(bool bAtDepot, EMissionPhase FeePhase);
 	bool FindShuttleDestination(FVector& OutBase, FRotator& OutFacing) const;
 	bool ShuttlePawn(APawn* Pawn, int32 SlotIndex, const FVector& Base, const FRotator& Facing);
 
@@ -239,7 +252,8 @@ private:
 	bool ReadTruth(EPreflightItem Item) const;
 	void FireConsequence(EPreflightItem Item, const FText& FeeReason, int32 Fee, EMissionPhase FeePhase = EMissionPhase::None);
 	void SettleQuietly(EPreflightItem Item, const TCHAR* Why);
-	void ChargeFee(const FText& Reason, int32 Amount, EMissionPhase Phase = EMissionPhase::None);
+	/** Records a ledger line in the given statement group (FireConsequence always uses Consequences). */
+	void ChargeFee(const FText& Reason, int32 Amount, EMissionFeeCategory FeeCategory, EMissionPhase Phase = EMissionPhase::None);
 	FPreflightConsequenceFees GetFees() const;
 	FLaunchSequenceTuning GetTuning() const;
 	AHoldDoor* FindDoor() const;

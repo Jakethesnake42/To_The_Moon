@@ -77,6 +77,9 @@ protected:
 	virtual void PlayerTick(float DeltaTime) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
+	/** Server: losing the pawn ends any Use hold (continuous holds included). */
+	virtual void OnUnPossess() override;
+
 public:
 
 	// ---- Use interaction (see IUseInteractable) ----
@@ -84,13 +87,19 @@ public:
 	/** Local: the usable actor under the crosshair, or null. */
 	AActor* GetUseFocusActor() const { return UseFocusActor.Get(); }
 
-	/** Local: 0..1 while the Use input is held on the focused actor, -1 when not holding. */
+	/** Local: 0..1 while the Use input is held on the focused actor (always 0 for a continuous hold), -1 when not holding. */
 	float GetLocalUseProgress() const;
 
 	/** Local: display name of the keyboard/mouse key bound to UseAction in the active mapping contexts (e.g. "E"). */
 	FText GetUseKeyLabel() const;
 
-	/** Local: the latest player notice ([Ship], [Mission], [Checklist], [Cargo] ClientMessage) if it is under NoticeSeconds old. */
+	/**
+	 *  Server: ends every player's Use hold on Target (OnUseStopped(false), the client is told). For a target that
+	 *  stops being usable mid-hold, e.g. the refuel closing while someone holds the pump handle.
+	 */
+	static void ServerEndAllUsesOn(AActor* Target, const FString& Why);
+
+	/** Local: the latest player notice ([Ship], [Mission], [Checklist], [Cargo], [Depot] ClientMessage) if it is under NoticeSeconds old. */
 	bool GetRecentNotice(FString& OutNotice) const;
 
 	/** Local: keeps player notices for the HUD (they also still print to the console). */
@@ -143,6 +152,9 @@ protected:
 
 	/** Local: what the crosshair is on. */
 	TWeakObjectPtr<AActor> UseFocusActor;
+
+	/** Server, continuous holds: when the player lost sight of the target (world time), or -1 while in sight. */
+	double ServerUseSightLostTime = -1.0;
 
 	/** Local: the actor Use is being held on, since when (world time), and the id of this press. */
 	TWeakObjectPtr<AActor> LocalUseTarget;
@@ -272,6 +284,45 @@ public:
 	UFUNCTION(Exec)
 	void CrateStatus();
 
+	// ---- Refuel and payout debug console commands (stages 5 and 6; forwarded to the server; disabled in Shipping) ----
+
+	/** RefuelStatus: prints this machine's view of the refuel (tank, pump, nozzle, surges, bracers, spill). */
+	UFUNCTION(Exec)
+	void RefuelStatus();
+
+	/** NozzleToPort: seats the depot nozzle in the ship's fuel port (from the holster or anyone's hands). */
+	UFUNCTION(Exec)
+	void NozzleToPort();
+
+	/** RefuelFill <pct>: sets the tank level (0-100), billed as pumped. */
+	UFUNCTION(Exec)
+	void RefuelFill(float Percent);
+
+	/** FuelSurge: starts a pump surge warning now (needs fuel flowing). */
+	UFUNCTION(Exec)
+	void FuelSurge();
+
+	/** Depart: same as finishing the hold on the launch key during Refuel (no range or hold time). */
+	UFUNCTION(Exec)
+	void Depart();
+
+	/** PayoutStatus: prints this machine's view of the run summary (crates, fee groups, net, stamp). */
+	UFUNCTION(Exec)
+	void PayoutStatus();
+
+	/** NextRun: same as the host pressing CONTINUE on the results screen, from any player. */
+	UFUNCTION(Exec)
+	void NextRun();
+
+	// ---- Run results screen (stage 6b; ships in Shipping) ----
+
+	/** Local: the results screen's CONTINUE. Only the host's counts (the server checks). */
+	UFUNCTION(BlueprintCallable, Category = "Payout")
+	void RequestNextRun();
+
+	/** Local: the results screen is up on this machine. */
+	bool IsRunResultsShown() const { return bRunResultsShown; }
+
 protected:
 
 	UFUNCTION(Server, Reliable)
@@ -319,6 +370,50 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerCrateDamage(const FString& Id);
+
+	UFUNCTION(Server, Reliable)
+	void ServerNozzleToPort();
+
+	UFUNCTION(Server, Reliable)
+	void ServerRefuelFill(float Percent);
+
+	UFUNCTION(Server, Reliable)
+	void ServerFuelSurge();
+
+	UFUNCTION(Server, Reliable)
+	void ServerDepart();
+
+	/** Server: next run. bDebugAnyPlayer = the NextRun command (ignored in Shipping: only the host's CONTINUE counts there). */
+	UFUNCTION(Server, Reliable)
+	void ServerRequestNextRun(bool bDebugAnyPlayer);
+
+	/**
+	 *  Local: the results screen hook. Polled every frame (UPayoutComponent::ShouldShowRunResults) so late joiners get it
+	 *  too; calls ShowRunResults on a change.
+	 */
+	void RefreshRunResultsVisibility();
+
+	/**
+	 *  Local: shows the results screen (creates RunResultsWidgetClass, or the payout's default class, adds it to the
+	 *  screen, UI-only input with the mouse cursor) or hides it (removes it, game input, no cursor). Without a widget
+	 *  class nothing is shown and the input mode is left alone (the HUD payout line still shows).
+	 */
+	void ShowRunResults(bool bShow);
+
+	/** Results screen widget. Empty = the payout's code-built default (stage 6b); set a Blueprint subclass to restyle it. */
+	UPROPERTY(EditAnywhere, Category = "HUD")
+	TSubclassOf<UUserWidget> RunResultsWidgetClass;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> RunResultsWidget;
+
+	/** Local: the results screen should be up (also true when there is no widget class to show). */
+	bool bRunResultsShown = false;
+
+	/** Local: ShowRunResults took over the input mode (and must give it back). */
+	bool bRunResultsOwnsInput = false;
+
+	bool bWarnedNoRunResultsWidget = false;
 
 	/** Prints a line to this player's console and to the log. */
 	void PrintMissionDebug(const FString& Line);

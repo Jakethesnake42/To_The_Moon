@@ -7,6 +7,8 @@
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Arrival/CargoDeliveryComponent.h"
+#include "Refuel/RefuelComponent.h"
+#include "Payout/PayoutComponent.h"
 
 AToTheMoonGameState::AToTheMoonGameState()
 {
@@ -16,4 +18,6 @@ AToTheMoonGameState::AToTheMoonGameState()
 	LaunchSequence = CreateDefaultSubobject<ULaunchSequenceComponent>(TEXT("LaunchSequence"));
 	ArrivalSequence = CreateDefaultSubobject<UArrivalSequenceComponent>(TEXT("ArrivalSequence"));
 	CargoDelivery = CreateDefaultSubobject<UCargoDeliveryComponent>(TEXT("CargoDelivery"));
+	Refuel = CreateDefaultSubobject<URefuelComponent>(TEXT("Refuel"));
+	Payout = CreateDefaultSubobject<UPayoutComponent>(TEXT("Payout"));
 }

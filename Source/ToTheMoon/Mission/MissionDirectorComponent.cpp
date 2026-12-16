@@ -130,6 +130,7 @@ bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMis
 
 	ActivePhases = MoveTemp(CleanPhases);
 	PhaseState.RunType = RunType;
+	SoloTimerMultiplier = FMath::Max(0.01f, UMissionTemplate::OrDefaults(Template)->SoloTimerMultiplier);
 
 	if (FeeLedger.Num() > 0)
 	{
@@ -238,7 +239,16 @@ bool UMissionDirectorComponent::ForceExpireTimer()
 	return ExpireCurrentTimer(true);
 }
 
-void UMissionDirectorComponent::RecordFee(EMissionPhase Phase, const FText& Reason, int32 Amount)
+float UMissionDirectorComponent::GetTimerScaleForPhaseStart() const
+{
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	// PlayerArray holds the connected players (the listen-server host included; ones who left are not in it)
+	const int32 PlayerCount = GameState ? GameState->PlayerArray.Num() : 0;
+	return PlayerCount == 1 ? SoloTimerMultiplier : 1.0f;
+}
+
+void UMissionDirectorComponent::RecordFee(EMissionPhase Phase, const FText& Reason, int32 Amount, EMissionFeeCategory FeeCategory)
 {
 	if (!HasServerAuthority())
 	{
@@ -247,11 +257,17 @@ void UMissionDirectorComponent::RecordFee(EMissionPhase Phase, const FText& Reas
 
 	FMissionFeeEntry& Entry = FeeLedger.AddDefaulted_GetRef();
 	Entry.Phase = Phase;
+	Entry.Category = FeeCategory;
 	Entry.Reason = Reason;
 	Entry.Amount = Amount;
 
-	UE_LOG(LogMission, Warning, TEXT("Fee recorded: %d (%s) in %s. Total fees: %d."),
-		Amount, *Reason.ToString(), *GetPhaseDisplayName(Phase).ToString(), GetTotalFees());
+	if (FeeCategory == EMissionFeeCategory::Other)
+	{
+		UE_LOG(LogMission, Warning, TEXT("Fee \"%s\" was recorded without a category (Other); give its RecordFee call one."), *Reason.ToString());
+	}
+
+	UE_LOG(LogMission, Warning, TEXT("Fee recorded: %d (%s) in %s [%s]. Total fees: %d."),
+		Amount, *Reason.ToString(), *GetPhaseDisplayName(Phase).ToString(), *GetFeeCategoryDisplayName(FeeCategory).ToString(), GetTotalFees());
 
 	if (AActor* Owner = GetOwner())
 	{
@@ -278,7 +294,8 @@ void UMissionDirectorComponent::EnterPhaseAtIndex(int32 Index)
 	PhaseState.Phase = Entry.Phase;
 	PhaseState.PhaseIndex = Index;
 	PhaseState.PhaseStartServerTime = GetServerWorldTime();
-	PhaseState.PhaseDuration = FMath::Max(0.0f, Entry.TimerSeconds);
+	// Solo gets longer soft timers; read once here, so a player joining mid-phase does not change the running timer
+	PhaseState.PhaseDuration = Entry.TimerSeconds > 0.0f ? Entry.TimerSeconds * GetTimerScaleForPhaseStart() : 0.0f;
 	PhaseState.bTimerExpired = false;
 	++PhaseState.PhaseSerial;
 
@@ -298,8 +315,10 @@ void UMissionDirectorComponent::EnterPhaseAtIndex(int32 Index)
 
 	if (PhaseState.PhaseDuration > 0.0f)
 	{
-		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (timer %.0f s, late fee %d%s)."),
-			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString(), PhaseState.PhaseDuration, Entry.LateFee, *AutoText);
+		const FString SoloText = !FMath::IsNearlyEqual(PhaseState.PhaseDuration, Entry.TimerSeconds)
+			? FString::Printf(TEXT(", solo x%.2f of %.0f s"), PhaseState.PhaseDuration / Entry.TimerSeconds, Entry.TimerSeconds) : FString();
+		UE_LOG(LogMission, Log, TEXT("Phase %d/%d: %s (timer %.0f s%s, late fee %d%s)."),
+			Index + 1, ActivePhases.Num(), *GetPhaseDisplayName(Entry.Phase).ToString(), PhaseState.PhaseDuration, *SoloText, Entry.LateFee, *AutoText);
 	}
 	else
 	{
@@ -407,7 +426,7 @@ bool UMissionDirectorComponent::ExpireCurrentTimer(bool bForced)
 	else if (Entry.LateFee > 0)
 	{
 		// RecordFee forces the net update and broadcasts the ledger change
-		RecordFee(Entry.Phase, LateFeeReason, Entry.LateFee);
+		RecordFee(Entry.Phase, LateFeeReason, Entry.LateFee, EMissionFeeCategory::LateFees);
 	}
 	else if (AActor* Owner = GetOwner())
 	{
@@ -548,6 +567,21 @@ FText UMissionDirectorComponent::GetRunTypeDisplayName(EMissionRunType RunType)
 	case EMissionRunType::Passenger:	return LOCTEXT("RunPassenger", "Passenger");
 	case EMissionRunType::Mixed:		return LOCTEXT("RunMixed", "Mixed");
 	default:							return LOCTEXT("RunUnknown", "Unknown");
+	}
+}
+
+FText UMissionDirectorComponent::GetFeeCategoryDisplayName(EMissionFeeCategory FeeCategory)
+{
+	// Statement wording (Docs/RefuelPayout_Plan.md, Decision 9)
+	switch (FeeCategory)
+	{
+	case EMissionFeeCategory::LateFees:		return LOCTEXT("FeeCatLate", "Late fees");
+	case EMissionFeeCategory::CargoLosses:	return LOCTEXT("FeeCatCargo", "Cargo losses");
+	case EMissionFeeCategory::Consequences:	return LOCTEXT("FeeCatConsequences", "Checklist consequences");
+	case EMissionFeeCategory::Crew:			return LOCTEXT("FeeCatCrew", "Crew");
+	case EMissionFeeCategory::Fuel:			return LOCTEXT("FeeCatFuel", "Fuel");
+	case EMissionFeeCategory::Bonuses:		return LOCTEXT("FeeCatBonuses", "Bonuses");
+	default:								return LOCTEXT("FeeCatOther", "Other");
 	}
 }
 

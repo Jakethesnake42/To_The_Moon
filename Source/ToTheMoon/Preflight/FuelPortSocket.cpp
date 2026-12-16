@@ -5,8 +5,12 @@
 #include "Preflight/ShipMotionBridge.h"
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoItemComponent.h"
+#include "Refuel/RefuelComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -23,6 +27,22 @@ AFuelPortSocket::AFuelPortSocket()
 
 	NozzleSocket = CreateDefaultSubobject<USceneComponent>(TEXT("NozzleSocket"));
 	NozzleSocket->SetupAttachment(Root);
+
+	// The port mouth (X out of the hull): the depot nozzle's spout tip seats here, not on the home nozzle's grip point
+	DepotSeatPoint = CreateDefaultSubobject<USceneComponent>(TEXT("DepotSeatPoint"));
+	DepotSeatPoint->SetupAttachment(Root);
+
+	RingLamp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("RingLamp"));
+	RingLamp->SetupAttachment(Root);
+	RingLamp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	DialReadout = CreateDefaultSubobject<UTextRenderComponent>(TEXT("DialReadout"));
+	DialReadout->SetupAttachment(Root);
+	// Under the port (beside it at local y -52 it ran into the FUEL HOSE label)
+	DialReadout->SetRelativeLocation(FVector(5.0f, 0.0f, -38.0f));
+	DialReadout->SetHorizontalAlignment(EHTA_Center);
+	DialReadout->SetWorldSize(8.0f);
+	DialReadout->SetText(FText::GetEmpty());
 }
 
 void AFuelPortSocket::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -85,11 +105,58 @@ AActor* AFuelPortSocket::GetNozzle() const
 
 FText AFuelPortSocket::GetUsePrompt() const
 {
+	if (IsDepotBraceMode())
+	{
+		return LOCTEXT("PromptBrace", "Hold the nozzle in");
+	}
 	return LOCTEXT("PromptUnplug", "Unplug fuel hose");
+}
+
+bool AFuelPortSocket::IsDepotBraceMode() const
+{
+	const URefuelComponent* Refuel = URefuelComponent::Get(this);
+	return Refuel && Refuel->IsRefuelOpen() && Refuel->GetRefuelState().SeatedNozzle != nullptr;
+}
+
+bool AFuelPortSocket::CanContinueUse(const APlayerController* User) const
+{
+	// A brace lasts while the nozzle stays seated (the refuel also ends the holds before it unseats it)
+	return !IsContinuousHold() || IsDepotBraceMode();
+}
+
+void AFuelPortSocket::OnUseStarted(APlayerController* User)
+{
+	Super::OnUseStarted(User);
+
+	if (IsServer() && IsDepotBraceMode())
+	{
+		if (URefuelComponent* Refuel = URefuelComponent::Get(this))
+		{
+			Refuel->AddBracer(User);
+		}
+	}
+}
+
+void AFuelPortSocket::OnUseStopped(APlayerController* User, bool bCompleted)
+{
+	Super::OnUseStopped(User, bCompleted);
+
+	// Always: a brace may end after the seat is gone (the refuel ends the holds first, then unseats)
+	if (IsServer())
+	{
+		if (URefuelComponent* Refuel = URefuelComponent::Get(this))
+		{
+			Refuel->RemoveBracer(User);
+		}
+	}
 }
 
 bool AFuelPortSocket::CanStartUse(APlayerController* User, FText& OutRefusal) const
 {
+	if (IsDepotBraceMode())
+	{
+		return true;
+	}
 	if (!bPlugged)
 	{
 		OutRefusal = LOCTEXT("RefuseUnplugged", "[Ship] The fuel hose is already unplugged.");
@@ -100,7 +167,8 @@ bool AFuelPortSocket::CanStartUse(APlayerController* User, FText& OutRefusal) co
 
 void AFuelPortSocket::OnUseCompleted(APlayerController* User)
 {
-	if (!bPlugged)
+	// A brace never completes; the unplug is only for the home nozzle
+	if (!bPlugged || IsDepotBraceMode())
 	{
 		return;
 	}
@@ -182,6 +250,73 @@ void AFuelPortSocket::ResetForNewMission()
 	if (bStartsPlugged)
 	{
 		PlugInNextTick();
+	}
+}
+
+FTransform AFuelPortSocket::GetDepotSeatTransform(const FVector& SpoutTipLocal) const
+{
+	if (!DepotSeatPoint)
+	{
+		return GetActorTransform();
+	}
+
+	// Turned into the hull, then moved so the spout tip sits on the port mouth
+	const FQuat SeatRotation = DepotSeatPoint->GetComponentQuat() * DepotNozzleSeatRotation.Quaternion();
+	const FVector Pivot = DepotSeatPoint->GetComponentLocation() - SeatRotation.RotateVector(SpoutTipLocal);
+	return FTransform(SeatRotation, Pivot);
+}
+
+void AFuelPortSocket::PopDepotNozzle(AActor* DepotNozzle)
+{
+	if (!IsServer() || !DepotNozzle)
+	{
+		return;
+	}
+
+	TTMShipMotionBridge::SetPropSecured(DepotNozzle, false);
+	if (DepotSeatPoint)
+	{
+		TTMShipMotionBridge::PopProp(DepotNozzle, DepotSeatPoint->GetComponentQuat().RotateVector(DepotPopVelocityCmS));
+	}
+}
+
+void AFuelPortSocket::ForgetHomeNozzleAtDepot(const TCHAR* Why)
+{
+	if (!IsServer() || !bPlugged)
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(PlugTimerHandle);
+	}
+	bPlugged = false;
+	ForceNetUpdate();
+	UE_LOG(LogPreflight, Warning, TEXT("%s: the home nozzle was still plugged in at the depot (%s): counted unplugged, left locked where it is until MissionStart."), *GetName(), Why);
+}
+
+void AFuelPortSocket::ApplyRefuelVisuals(bool bActive, bool bSeated, bool bWarning, bool bBlinkOn, const FString& DialText,
+	UMaterialInterface* OffMaterial, UMaterialInterface* GreenMaterial, UMaterialInterface* AmberMaterial)
+{
+	UMaterialInterface* Wanted = OffMaterial;
+	if (bActive && bWarning && bSeated)
+	{
+		Wanted = bBlinkOn ? AmberMaterial : OffMaterial;
+	}
+	else if (bActive && bSeated)
+	{
+		Wanted = GreenMaterial;
+	}
+	if (RingLamp && Wanted && RingLamp->GetMaterial(0) != Wanted)
+	{
+		RingLamp->SetMaterial(0, Wanted);
+	}
+
+	const FString Dial = bActive ? DialText : FString();
+	if (DialReadout && !DialReadout->Text.ToString().Equals(Dial))
+	{
+		DialReadout->SetText(FText::FromString(Dial));
 	}
 }
 

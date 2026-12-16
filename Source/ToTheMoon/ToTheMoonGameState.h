@@ -12,6 +12,8 @@ class UPreflightChecklistComponent;
 class ULaunchSequenceComponent;
 class UArrivalSequenceComponent;
 class UCargoDeliveryComponent;
+class URefuelComponent;
+class UPayoutComponent;
 
 /**
  *  Replicated game state shared by the whole crew.
@@ -20,7 +22,9 @@ class UCargoDeliveryComponent;
  *  the pre-flight checklist (server-owned signatures, snapshot and outcomes, replicated to every client)
  *  the launch sequence (server-run lift-off, consequences and exterior switch, replicated to every client)
  *  the arrival sequence (server-run docking timeline, replicated to every client)
- *  and the cargo delivery (server-run unload tally and delivery receipt, replicated to every client).
+ *  the cargo delivery (server-run unload tally and delivery receipt, replicated to every client)
+ *  the refuel (server-run pump, tank and fuel bill, replicated to every client)
+ *  and the payout (server-built run summary and Gibby's stamp, replicated to every client).
  */
 UCLASS()
 class AToTheMoonGameState : public AGameStateBase
@@ -55,6 +59,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Arrival")
 	UCargoDeliveryComponent* GetCargoDelivery() const { return CargoDelivery; }
 
+	/** The depot refuel (pump, tank, fuel bill). Valid on server and clients. */
+	UFUNCTION(BlueprintPure, Category = "Refuel")
+	URefuelComponent* GetRefuel() const { return Refuel; }
+
+	/** The payout (run summary, rating). Valid on server and clients. */
+	UFUNCTION(BlueprintPure, Category = "Payout")
+	UPayoutComponent* GetPayout() const { return Payout; }
+
 private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission", meta = (AllowPrivateAccess = "true"))
@@ -74,4 +86,10 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Arrival", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UCargoDeliveryComponent> CargoDelivery;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Refuel", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<URefuelComponent> Refuel;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Payout", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPayoutComponent> Payout;
 };

@@ -1,6 +1,6 @@
 # Refuel and Payout Plan (milestone 3, stages 5 and 6: the depot fuel hose, then payout and the results screen)
 
-**Status: spec, not built (16 Dec 2026).** Expands stages 5 and 6 of `Docs/MissionFlow_Plan.md` (section 9 Refuel,
+**Status: built (pending test), 16 Dec 2026.** Stages 5 and 6 are in code and reviewed; set `DeliveryPay` on the four crate type assets, then test (see "Review and playtest checklist" at the end). Expands stages 5 and 6 of `Docs/MissionFlow_Plan.md` (section 9 Refuel,
 section 10 Payout, Build stages). Builds on stage 3 (`Docs/PreflightChecks_Plan.md`: `AFuelPortSocket`, the nozzle
 prop, the secured lock, the hose rip, the results line), stage 4 (`Docs/ArrivalUnload_Plan.md`: the depot exterior, the
 frozen delivery receipt, `FDeliveryFees` with the Damaged x0.5 and Late x0.8 pay cuts, delivered crates removed on
@@ -711,3 +711,58 @@ Still open for Jake:
 - **Rating and reputation:** should Gibby's stamp feed reputation in milestone 4, or stay a bragging-rights stamp?
 - **Refuel at later destinations:** should other destinations vary the job (two-handed pumps, a fuel type to choose,
   a pump at the bottom of a ladder), or stay the same job with a different price?
+
+## Review and playtest checklist (16 Dec 2026)
+
+Stage status: 5a fee categories, solo timer, template data: built. 5b hose tether, grab-releases-lock, held aim: built.
+5c pump station, controls, refuel component, continuous holds, Use redirect, depart: built. 5d close fees and depot
+shuttle: built. 6a-6d summary, rating, bonuses: built. 6b results screen and host-only next run: built. All pending
+test. Not done: `DeliveryPay` on the four crate type assets (Content), test level pump station, pump and nozzle art.
+
+Review points still open (code, not yet fixed):
+1. `DeliveryPay` is 0 in all four crate type assets. Set 350 / 600 / 950 / 1200 first or every run is a loss.
+2. A bracer who disconnects mid-brace stays in the bracer list until garbage collection (the player state is gone
+   before the hold ends). Check with a 3-player drop test; fix is to drop entries that are not valid, not only null.
+3. Launch shake x10 makes EXEMPLARY hard (dented Fragile crate = 0.81 of best net). Economy-designer to check.
+4. A surge after the handle is let go costs only the 60 cleaning fee (no litres to spill).
+5. Fees and tuning are code defaults on the template, not in `Data/`.
+
+Solo (host alone, `Lvl_CargoRun`, after signing for delivery):
+- The pump readouts say TANK 25 percent, PUMP OFF. Grab the nozzle from the holster (before signing it refuses with a
+  message). It points where you look. Seat it in the port: lamp goes green, thunk.
+- Hold Use on the handle: tank rises 40 L/s, the lever stays down while held, releasing stops it. Clip it: 20 L/s
+  hands-free. Wait for a surge warning (about 6 s): with nobody bracing the nozzle pops out, sprays, the ledger will
+  show a spill line. (Solo you cannot brace and pump at once: clip the handle, then hold Use on the port.)
+- Fill to full: auto shut-off, TANK FULL. Hold the launch key: 1 s, "Depart". Results screen appears with CONTINUE.
+- Leave short on purpose: 3 s buzzer hold, emergency top-up line. Drive off with the nozzle in: 400 fee and a jolt.
+  Leave the nozzle on the ground: 150 hose fee. Stand outside the ship at depart: 200 depot shuttle.
+- Check the maths with `PayoutStatus` (pay, bonuses, fees by group, net, best possible net, stamp).
+- Solo timers: the Refuel slot reads 150 s instead of 120 s.
+
+With 2 players:
+- One pumps (hold the handle), one braces (hold Use on the port or on the nozzle). Surges are braced, nozzle stays.
+  The brace holder cannot also pump (one Use at a time).
+- Both clients see the nozzle in the hands, the ring lamp, the tank percent, and hear the surge warning.
+- The client's results screen shows the same numbers. Only the host's CONTINUE is clickable. The client presses
+  nothing. Host presses CONTINUE: both screens close, a new run starts at Boarding.
+- Client joins during Refuel or Payout (late join): readouts, nozzle state and the results screen match.
+
+With lag (`Net PktLag=150 PktLoss=2` on the client):
+- Grab the nozzle out of the holster and walk to the end of the hose: no snapping or rubber-banding; it slips out of
+  your hands and tugs back.
+- Seating by a client holder works within a second. Release the handle: the pump stops within the lag, not later.
+- Client holds the handle while the host departs: the client's hold ends cleanly, no stuck "(holding)" prompt.
+
+Try to break it:
+- Throw the nozzle at the port: it must not seat. Throw it off the berth: it resets, no crash, no stuck lock.
+- Disconnect a client who is holding the handle, then one who is bracing: pump stops, surges stop counting them
+  (watch the bracer count in `RefuelStatus`).
+- Depart with the nozzle in someone's hands, with it seated, with it holstered: one fee each (150, 400, none) and
+  never both, never twice. Close by `MissionNext`, `MissionJump Payout`, timer, and depart: the fuel lines appear once.
+- Press the launch key from two players at once, one releasing early. Spam CONTINUE; press `NextRun` from a client.
+- Walk away from the handle, look away, die or get shuttled while holding it: the hold ends, the pump stops.
+- Two players hold the handle at once, handle plus clip, brace while the surge fires.
+- Get a net loss on purpose (no cargo, no fuel): results show NET LOSS in red, SEE ME.
+- Reach EXEMPLARY: all crates intact, full fill, no spills, checks all signed (net 2650 of 2500).
+- Press Esc, alt-tab and click on the results screen: mouse stays free, no game input leaks, input returns to normal
+  when the next run starts.

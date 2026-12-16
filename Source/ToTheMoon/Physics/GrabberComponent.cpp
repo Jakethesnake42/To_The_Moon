@@ -2,6 +2,7 @@
 
 #include "Physics/GrabberComponent.h"
 #include "Physics/GrabbableComponent.h"
+#include "Physics/CargoCrate.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -207,8 +208,10 @@ void UGrabberComponent::RequestGrabOrDrop()
 	{
 		return;
 	}
-	// Secured (strapped, clamped, plugged in): refused here, without a request, so nothing is predicted
-	if (Target->IsGrabBlocked())
+	// Secured (strapped, clamped, plugged in): refused here, without a request, so nothing is predicted. A prop whose grab
+	// releases the lock (the holstered or seated depot nozzle) goes to the server, which unlocks it into our hands.
+	const ACargoCrate* TargetCrate = Cast<ACargoCrate>(HitActor);
+	if (Target->IsGrabBlocked() && !(TargetCrate && TargetCrate->GetGrabReleasesLock()))
 	{
 		const FString& Reason = Target->GetGrabBlockedReason();
 		PC->ClientMessage(Reason.IsEmpty() ? FString(TEXT("Locked in place")) : Reason);
@@ -305,8 +308,11 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 		LastGrabRequestTime = Now;
 	}
 
-	// Secured since the client looked (its copy had not heard yet): refused, the ack ends the client's prediction
-	const bool bSecured = Target && Target->IsGrabBlocked();
+	// Secured since the client looked (its copy had not heard yet): refused, the ack ends the client's prediction. Unless
+	// a grab releases this prop's lock: then it is unlocked below, once the grab is known to be valid.
+	ACargoCrate* TargetCrate = Cast<ACargoCrate>(TargetActor);
+	const bool bUnlockOnGrab = Target && Target->IsGrabBlocked() && TargetCrate && TargetCrate->GetGrabReleasesLock();
+	const bool bSecured = Target && Target->IsGrabBlocked() && !bUnlockOnGrab;
 	if (bSecured)
 	{
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (secured)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
@@ -328,6 +334,14 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 			bLineOfSight = !bBlocked || Blocker.GetActor() == TargetActor || Blocker.Distance >= TotalDistance - GrabberHitBoundsToleranceCm;
 		}
 
+		// A valid grab on a prop whose grab releases its lock: unlock it (released where it is, at rest), then take it
+		const bool bFreeGrabPoint = Target->FindFreeGrabPoint(HitLocation) != INDEX_NONE;
+		bool bUnlocked = false;
+		if (bInReach && bOnTarget && bLineOfSight && bUnlockOnGrab && bFreeGrabPoint)
+		{
+			bUnlocked = TargetCrate->ReleaseLockForGrab();
+		}
+
 		if (bInReach && bOnTarget && bLineOfSight)
 		{
 			const int32 Index = Target->AddHolder(this, HitLocation);
@@ -337,9 +351,18 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 				NetState.GrabPointIndex = static_cast<int8>(Index);
 				OverDistanceSeconds = -GrabberAutoDropStartGraceSeconds;
 				bAccepted = true;
-				UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s grabbed %s (point %d, %d/%d holders, %.0f kg, %s)"),
+				UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s grabbed %s (point %d, %d/%d holders, %.0f kg, %s%s)"),
 					*GetNameSafe(Character), *GetNameSafe(TargetActor), Index, Target->GetNumHolders(), Target->GetNumGrabPoints(),
-					Target->GetMassKg(), Target->IsLifted() ? TEXT("lifted") : TEXT("drag"));
+					Target->GetMassKg(), Target->IsLifted() ? TEXT("lifted") : TEXT("drag"), bUnlocked ? TEXT(", out of its lock") : TEXT(""));
+				if (bUnlocked)
+				{
+					TargetCrate->OnGrabbedFromSecured.Broadcast(TargetCrate, Character);
+				}
+			}
+			else if (bUnlocked)
+			{
+				// Should not happen (the point was free a moment ago): put the lock back where it was
+				TargetCrate->SetSecured(true);
 			}
 		}
 
@@ -718,12 +741,15 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 		HandleGrabbable.Reset();
 		HandleGrabPointIndex = INDEX_NONE;
 		HandleMode = EHoldMode::None;
+		bHandleAims = false;
 		bHasLastHandleTarget = false;
 		return;
 	}
 
 	const bool bUsesHandle = Mode != EHoldMode::Drag;
-	if (HandleGrabbable.Get() == Grabbable && HandleGrabPointIndex == GrabPointIndex && HandleMode == Mode
+	// Held aim (the nozzle points where you look): only for a camera hold, picked up at the grab
+	const bool bAims = Mode == EHoldMode::Camera && Grabbable->IsAimAlongView();
+	if (HandleGrabbable.Get() == Grabbable && HandleGrabPointIndex == GrabPointIndex && HandleMode == Mode && bHandleAims == bAims
 		&& (!bUsesHandle || (Handle && Handle->GetGrabbedComponent() == Body)))
 	{
 		return;
@@ -744,6 +770,7 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 		HandleGrabbable = Grabbable;
 		HandleGrabPointIndex = GrabPointIndex;
 		HandleMode = Mode;
+		bHandleAims = false;
 		bHasLastHandleTarget = false;
 		return;
 	}
@@ -761,7 +788,14 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 	PhysicsHandle->SetAngularStiffness(HoldAngularStiffness);
 	PhysicsHandle->SetAngularDamping(GrabberDampingFromRatio(HoldAngularStiffness, HoldAngularDampingRatio));
 
-	if (Mode == EHoldMode::Camera)
+	if (bAims)
+	{
+		// The handle drives the aim frame (AimLocalAxis = X) to the view: grab it at the frame's current world rotation,
+		// so the hold starts where the prop is and turns it to the view through the angular spring
+		const FQuat AimFrameNow = Body->GetComponentQuat() * Grabbable->GetAimLocalFrame();
+		PhysicsHandle->GrabComponentAtLocationWithRotation(Body, NAME_None, GrabPoint, AimFrameNow.Rotator());
+	}
+	else if (Mode == EHoldMode::Camera)
 	{
 		// Upright, keeping the crate's current yaw relative to the view
 		const float CrateYaw = Body->GetComponentRotation().Yaw;
@@ -778,6 +812,7 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 	HandleGrabbable = Grabbable;
 	HandleGrabPointIndex = GrabPointIndex;
 	HandleMode = Mode;
+	bHandleAims = bAims;
 
 	// The handle starts where it grabbed; the target then moves toward the hold point at a limited speed
 	LastHandleTarget = GrabPoint;
@@ -807,6 +842,11 @@ FTransform UGrabberComponent::ComputeHoldTarget(const UGrabbableComponent* Grabb
 		{
 			Target += Forward * (MinHorizontalHoldCm - Ahead);
 		}
+		if (bHandleAims && HandleGrabbable.Get() == Grabbable)
+		{
+			// Held aim: the aim frame (spout along X) follows the view, pitch included
+			return FTransform(Grabbable->GetAimWorldFrame(ViewRotation), Target);
+		}
 		return FTransform(FRotator(0.f, ViewRotation.Yaw + HandleYawOffsetDeg, 0.f), Target);
 	}
 
@@ -835,15 +875,23 @@ void UGrabberComponent::UpdateHandleTarget(float DeltaTime)
 	const FTransform Desired = ComputeHoldTarget(Grabbable, HandleGrabPointIndex, HandleMode);
 	const FVector HeldPoint = GetHandlePointWorld(Grabbable);
 
-	if (HandleMode == EHoldMode::Drag)
+	// A hose (UHoseTetherComponent) keeps the hold inside its length, the same way here and on the server, so the
+	// holder's own copy never hangs past the end of the hose and snaps back. Walking on past it is the "slipped" check
+	// below, with the hose's shorter slip distance: it is pulled out of your hands.
+	const bool bDrag = HandleMode == EHoldMode::Drag;
+	float SlipDistance = bDrag ? DragSlipDistanceCm : AutoDropDistanceCm;
+	FVector ConstrainedTarget = Desired.GetLocation();
+	Grabbable->ConstrainHoldTarget(ConstrainedTarget, HandleLocalPoint, SlipDistance);
+
+	if (bDrag)
 	{
-		ApplyDragForce(Grabbable, Desired.GetLocation(), HeldPoint);
+		ApplyDragForce(Grabbable, ConstrainedTarget, HeldPoint);
 	}
 	else
 	{
 		// Limit how fast the target moves. On the server a remote holder's position jumps when its moves arrive in a
 		// burst (lag, loss); the handle's kinematic body then moves at that burst speed and its damping kicks the crate (E).
-		FVector TargetLocation = Desired.GetLocation();
+		FVector TargetLocation = ConstrainedTarget;
 		if (bHasLastHandleTarget && DeltaTime > 0.f)
 		{
 			TargetLocation = LastHandleTarget + (TargetLocation - LastHandleTarget).GetClampedToMaxSize(HoldTargetMaxSpeedCmS * DeltaTime);
@@ -879,8 +927,6 @@ void UGrabberComponent::UpdateHandleTarget(float DeltaTime)
 	// "It slipped": the crate is snagged too far from where the holder wants it
 	// A drag tows the crate right at the tether point (the force servo keeps the gap to a few cm), so a much shorter
 	// gap already means it is stuck: slip about half a second after a stall instead of a second.
-	const bool bDrag = HandleMode == EHoldMode::Drag;
-	const float SlipDistance = bDrag ? DragSlipDistanceCm : AutoDropDistanceCm;
 	const float SlipGrace = bDrag ? DragSlipGraceSeconds : AutoDropGraceSeconds;
 	FVector Error = HeldPoint - Desired.GetLocation();
 	if (bDrag)

@@ -8,6 +8,7 @@
 
 class UStaticMeshComponent;
 class UGrabbableComponent;
+class APawn;
 class UPhysicalMaterial;
 class ACargoCrate;
 
@@ -16,6 +17,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCargoSecuredChanged, ACargoCrate
 /** Server: a hard knock on a crate (Docs/ArrivalUnload_Plan.md section 4). ImpactSpeedCmS is the counted speed (after any
  *  ship-motion scale), always at or above the crate's threshold. */
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCrateHardImpact, ACargoCrate* /*Crate*/, float /*ImpactSpeedCmS*/);
+
+/** Server: a player grabbed a secured prop whose grab releases the lock (Docs/RefuelPayout_Plan.md section 2: the
+ *  holstered or seated depot nozzle). The lock is already off and the player holds it. */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCrateGrabbedFromSecured, ACargoCrate* /*Crate*/, APawn* /*Grabber*/);
 
 /** Replicated "secured" lock: the flag plus the exact transform it is locked at (FRepMovement rounds rotation to about
  *  1.4 degrees, which a player brushing the crate would feel as tiny corrections). */
@@ -56,7 +61,13 @@ struct FCargoSecuredState
  *
  *  Interface for the cargo/manifest code (gameplay-coder): ResetToTransform() and IsHeld(). Pre-flight (via
  *  Preflight/ShipMotionBridge): SetSecured(), IsSecured(), Kick(). Arrival (via Arrival/ArrivalMotionBridge):
- *  OnHardImpact. Cargo data lives in its own component; this class only reads the crate type's dent threshold from it.
+ *  OnHardImpact. Refuel (via Refuel/RefuelBridge): SetGrabReleasesLock(), SetSecuredGrabRefusal(),
+ *  OnGrabbedFromSecured, SecureAt(), TakeOutOfHands(); the hose is a UHoseTetherComponent and held aim is on
+ *  UGrabbableComponent. Cargo data lives in its own component; this class only reads the crate type's dent threshold.
+ *
+ *  Grab releases the lock (the holstered / seated depot nozzle): while secured with GetGrabReleasesLock(), a valid grab
+ *  (reach, sight, free grab point) unlocks it where it is and the player holds it in the same request; then
+ *  OnGrabbedFromSecured fires on the server. Without it, the grab is refused with SecuredGrabRefusal.
  */
 UCLASS()
 class TOTHEMOON_API ACargoCrate : public AActor
@@ -91,6 +102,33 @@ public:
 	/** Fires on server and clients when the secured lock changes. */
 	UPROPERTY(BlueprintAssignable, Category="Crate")
 	FOnCargoSecuredChanged OnSecuredChanged;
+
+	/** Server: while secured, a grab releases the lock and the player takes it in the same request (true), or is refused
+	 *  with the secured refusal (false, the default). Replicated, so the client sends the grab instead of refusing. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Crate|Secured")
+	void SetGrabReleasesLock(bool bInGrabReleasesLock);
+
+	UFUNCTION(BlueprintPure, Category="Crate|Secured")
+	bool GetGrabReleasesLock() const { return bGrabReleasesLock; }
+
+	/** Server: what a player is told when a grab is refused while secured (replicated, shown by their own machine). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Crate|Secured")
+	void SetSecuredGrabRefusal(const FString& Reason);
+
+	/** Server only: see FOnCrateGrabbedFromSecured. Never fires on clients. */
+	FOnCrateGrabbedFromSecured OnGrabbedFromSecured;
+
+	/** Server: out of everyone's hands, teleported to Transform and locked there (seating a nozzle in a port or a holster).
+	 *  Clients snap to it (no slide). Same as ResetToTransform + SetSecured(true). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Crate|Secured")
+	void SecureAt(const FTransform& Transform);
+
+	/** Server: everyone holding it lets go (server-initiated: they keep passing through it briefly). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Crate")
+	void TakeOutOfHands();
+
+	/** Server, UGrabberComponent's grab request: unlock a secured prop that allows it (GetGrabReleasesLock). */
+	bool ReleaseLockForGrab();
 
 	/** Server only: a hard impact (see the class comment). Bind with AddUObject / AddWeakLambda; never fires on clients. */
 	FOnCrateHardImpact OnHardImpact;
@@ -149,8 +187,15 @@ protected:
 	bool bStartSecured = false;
 
 	/** What a player is told when they try to grab it while secured ("Strapped down", "Clamped", "Plugged in"). */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Secured")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing=OnRep_GrabLockRules, Category="Crate|Secured")
 	FString SecuredGrabRefusal = TEXT("Strapped down");
+
+	/** See SetGrabReleasesLock. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing=OnRep_GrabLockRules, Category="Crate|Secured")
+	bool bGrabReleasesLock = false;
+
+	UFUNCTION()
+	void OnRep_GrabLockRules();
 
 	/** Stability: Kick() is clamped (and logged) to this (cm/s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Safety", meta=(ClampMin="0"))

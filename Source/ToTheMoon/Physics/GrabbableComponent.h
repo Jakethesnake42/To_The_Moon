@@ -8,6 +8,7 @@
 #include "GrabbableComponent.generated.h"
 
 class UGrabberComponent;
+class UHoseTetherComponent;
 class UPrimitiveComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnGrabHoldersChanged, UGrabbableComponent*, Grabbable);
@@ -36,6 +37,32 @@ public:
 	/** Fires on server and clients whenever a holder grabs or lets go. */
 	UPROPERTY(BlueprintAssignable, Category="Grab")
 	FOnGrabHoldersChanged OnHoldersChanged;
+
+	// ---- Held aim (Docs/RefuelPayout_Plan.md section 2: the nozzle points where you look) ----
+
+	/** Carried alone, the body turns so AimLocalAxis points along the holder's view (a soft rotation drive: the hold's
+	 *  angular spring). Off = upright, keeping its yaw relative to the view (crates). Server (replicated); a zero axis
+	 *  keeps the current one. Takes effect at the next grab. */
+	void SetAimAlongView(bool bEnable, const FVector& LocalAxis = FVector::ZeroVector, const FVector& LocalUp = FVector::ZeroVector);
+
+	UFUNCTION(BlueprintPure, Category="Grab|Aim")
+	bool IsAimAlongView() const { return bAimAlongView; }
+
+	/** The aim frame in the body's local space: X = AimLocalAxis, Z = AimLocalUp (as near as it can be). */
+	FQuat GetAimLocalFrame() const;
+
+	/** The aim frame's wanted world rotation for a view (pitch clamped to AimPitchMinDeg..AimPitchMaxDeg, no roll). */
+	FQuat GetAimWorldFrame(const FRotator& ViewRotation) const;
+
+	// ---- Hold constraint (the hose) ----
+
+	/** Every machine: a tether that keeps this body's hold inside its length (set by UHoseTetherComponent). */
+	void SetHoldTether(UHoseTetherComponent* InTether);
+	UHoseTetherComponent* GetHoldTether() const { return HoldTether.Get(); }
+
+	/** Every machine running a hold: move InOutTarget (where the hold wants HandleLocalPoint) inside any tether. Returns
+	 *  true if it moved it, and then lowers InOutSlipDistanceCm to the tether's slip distance. */
+	bool ConstrainHoldTarget(FVector& InOutTarget, const FVector& HandleLocalPoint, float& InOutSlipDistanceCm) const;
 
 	/** The simulating body that gets grabbed (the owner's root primitive). */
 	UPrimitiveComponent* GetPhysicsBody() const;
@@ -128,6 +155,28 @@ protected:
 
 	/** Server: tell every holder the lift state may have changed, broadcast, push replication. */
 	void NotifyHoldersChanged();
+
+	/** See SetAimAlongView. Set on the prop's Blueprint (BP_DepotNozzle: on, axis +X = the spout). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category="Grab|Aim")
+	bool bAimAlongView = false;
+
+	/** The axis that points along the view (body local). SM_Fuel_Nozzle's spout is +X. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category="Grab|Aim")
+	FVector AimLocalAxis = FVector(1.f, 0.f, 0.f);
+
+	/** The axis kept as near to world up as the aim allows (body local). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category="Grab|Aim")
+	FVector AimLocalUp = FVector(0.f, 0.f, 1.f);
+
+	/** View pitch range the aim follows (degrees). Looking further up or down points it only this far. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Aim")
+	float AimPitchMinDeg = -60.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Aim")
+	float AimPitchMaxDeg = 60.f;
+
+	/** Local only (each machine sets its own): see SetHoldTether. */
+	TWeakObjectPtr<UHoseTetherComponent> HoldTether;
 
 	/** Local mirror of the owner's secured state (see SetGrabBlocked). */
 	bool bGrabBlocked = false;
