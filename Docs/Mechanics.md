@@ -38,25 +38,36 @@ Playtest checklist: see `Docs/MissionFlow_Plan.md`, "Stage 1 playtest checklist"
 
 ## Grab, carry, drop, throw
 
-Status: **Built, needs playtest** (stage 2a/2b). 2-player PIE at 0, 100 and 200 ms (+2% loss): grab, drop, throw, slip, grab spam, grab race, co-lift and held-crate collisions passed. Known issues A, B, C, E, F, G below. Numbers are PLACEHOLDERS.
+Status: **Built, needs playtest** (stage 2a/2b). 2-player PIE at 0, 100 and 200 ms (+2% loss): grab, drop, throw, slip, grab spam, grab race, co-lift and held-crate collisions passed. Lag-fix pass (Dec 2026) fixed issues A-G; four client-snap cases stay open (list below). Numbers are PLACEHOLDERS.
 
 What the player does: look at a crate within 2 m and press Grab (left mouse / right trigger); press Grab again to drop; Throw (right mouse / left trigger) while holding.
 
 Rules:
 - Lift capacity 60 kg per player; holders on one crate add up. Under capacity the crate is lifted and held about 1.2 m in front of the camera, 25 cm below eye level, on a springy hold (it swings and bumps frames). Over capacity: drag only, the crate stays on the floor, walk speed x0.33.
+- Dragging (crate over capacity, not lifted): no physics handle. A force tows the crate at a low pull point (half its centre-of-mass height) so it slides instead of tipping. The force servos the crate to the holder's speed plus the gap to the tether point, with floor friction fed forward, capped at friction + 0.8 g and 400 cm/s. A soft upright drive keeps it flat. Drag has its own slip rule: the pull point more than 60 cm behind the tether point for 0.2 s drops it (about 0.4-0.5 s after a snag). With two or more holders the pull is split across them, so it does not double.
 - Heavy crate (120 kg) has two grab points (BP: +-75, 0, 60): one player drags it, two lift it. Co-lifters hang it between them with an upright drive; both walk slower (x0.55) and cannot jump. Other crates have one grab point; grabbing a held crate does nothing.
 - Measured carry speeds: about 555 small, 443 standard, 330 co-lift, 198 drag. Jump is blocked while holding more than your own capacity.
 - Throw: 900 cm/s x sqrt(10 kg / mass), 10 degrees up, capped 1500. Only single-holder lifted crates up to 60 kg; heavier ones are just dropped.
-- "It slipped": the crate drops if the grab point stays more than 150 cm from the hold point for 0.3 s (0.5 s grace after grabbing).
+- "It slipped": a lifted crate drops if the grab point stays more than 150 cm from the hold point for 0.3 s (0.5 s grace after grabbing). Drag uses the shorter rule above.
+- Held-crate limits: the hold target moves at most 2500 cm/s (smooths a remote client's burst of moves) and a held crate moves at most 1000 cm/s relative to its holder (a crate pinned in a door frame no longer slings out when it pops free).
+- Walking into a loose crate shoves it (mass-aware, replaces the engine push): the crate is set sliding at your speed into it x min(25 kg / crate mass, 0.9). Light crates scoot ahead of you, the Heavy creeps. A held crate is never shoved; walking into it only blocks you.
+- Crates are not walkable by step-up, and a crate surface is only floor when near flat (normal Z at least 0.9, about 25 degrees). A tipped or jammed crate is no ramp. Jumping onto a crate's flat top still works.
+- When the server takes a crate out of your hands (mission reset, slip, holder left) you keep passing through it for at least 0.5 s, then until you no longer overlap it.
 - The held crate ignores collision with its holder (Chaos ignore pair plus movement sweeps); other players can push it.
-- Grab cooldown 0.2 s client, 0.1 s server. Crate speed is clamped to 2500 cm/s with a log warning. A crate that falls out of the world returns to its start.
+- Grab cooldown 0.2 s client, 0.1 s server (server path verified with the cvar below). Crate speed is clamped to 2500 cm/s with a log warning (no clamps seen after the lag fix). A crate that falls out of the world returns to its start.
 - A player who is unpossessed or leaves lets go; a co-lifted crate falls back to a drag.
 
 Co-op: the client traces and sends reliable Server RPCs (grab with hit location and request id, drop, throw). The server checks reach (200 cm + 60), hit on the crate, line of sight and a free grab point, and runs the physics handle. Holders and grabber state replicate; the crate moves by replicated physics. Carry speed and the no-jump bit live in `UToTheMoonCharacterMovementComponent` saved moves (no `MaxWalkSpeed` writes); the server accepts slower client values always, faster only inside a 1 s grace. The owning client runs its own soft hold on a crate it holds alone (skipped when the server target is within 150 cm); client-held height gap p95 2.7-3.9 cm.
 
+Co-op, crates and characters (`UToTheMoonCharacterMovementComponent`, `ACargoCrate`): a client's copy of a moving crate is never where the server's is, so near physics bodies the server trusts the client's position instead of correcting it. Rules: only while touching or standing on a physics body, or with one within 25 cm, or within 0.75 s of those (holding a crate alone does not open it); error up to 100 cm and 30 cm vertical; a capsule sweep to the new spot must hit no walls or static geometry; an adopted-distance budget of 300 cm/s; walking vs falling mismatches are accepted, other modes are corrected. The server teleports the capsule there (so its body does not ram crates) and refreshes floor and base. Log: `[Move] ... trusted client position`. The owning client's shoved crate copy ignores server positions for 0.35 s while within 100 cm, then converges. Server resets bump a replicated `ResetCount` and clients snap the crate to the server transform. A sleeping server crate sends nothing, so a client rest check (crate at rest and quiet 0.5 s on the server, copy more than 5 cm or 5 degrees off) glides it back, or snaps it after 0.5 s (gaps up to 15 cm snap at once; never while held or locally predicted).
+
+Console variables: `cargo.Grab.DebugSkipClientCooldown 1` sends every grab press to the server so its cooldown can be tested (not in Shipping builds). `cargo.Move.ClientCrateStandIgnore` is OFF by default: it was tried to let the client ignore crate copies it stands on, and reverted because the client sank into the floor; leave it off.
+
 Code: `Source/ToTheMoon/Physics/` (`GrabberComponent`, `GrabbableComponent`, `CargoCrate`), `ToTheMoonCharacterMovementComponent`, `ToTheMoonCharacter` (inputs, jump block, release on unpossess). Input assets `IA_Grab`, `IA_Throw`.
 
-Known issues: A) solo heavy drag gives 2-12 cm client corrections at walk start and stop; B) `MissionStart` while co-lifting and walking snaps the client 18-97 cm; C) walking into a loose crate gives 30-60 cm corrections; E) crate speeds of 2553-3854 cm/s clamp to 2500 (grabbing a small crate while walking, or a held crate pinned in a doorway); F) the server grab cooldown never fires (client gate filters first, untested); G) the heavy crate dragged through the door can end up on end. A held 0.9 m crate blocks most of the view.
+Fixed in the lag pass: A (solo drag corrections), B (restart while co-lifting), C (walking into loose crates: clean at 100 ms; at 200 ms a 3 s push has Z 133 and corrections up to 15.5 cm), E (no clamps), F (server cooldown verified), G (drag stays flat; a snag slips in 0.4-0.5 s).
+
+Known issues (open): taps into a light crate give 28-39 cm backward hard snaps at 200 ms; a held crate pressing a stack gives 47-51 cm snaps; jumping onto the Small crate tips it and the pawn slides off with corrections (up to about 133 cm at 200 ms); grab-while-walking has many small corrections (max 8.9 cm). A held 0.9 m crate blocks most of the view.
 
 Plan and checklist: `Docs/CargoBoarding_Plan.md`.
 
@@ -83,10 +94,10 @@ Known issue: some forfeit fees are cheaper than the late fee until Payout (stage
 
 Status: **Built, needs playtest** (stage 2d). Passed at 0, 100 and 200 ms; release at 100% at 150 ms 5/5; a 0.6 s hold cancels.
 
-What the player does: look at the green button just inside the hold door; the prompt shows the bound key (E / gamepad face button left). Hold it for 1 s (the bar fills over 1.1 s); the cap sinks while anyone holds. Any one crew member completing the hold ends Boarding and the phase moves to Pre-flight Checks. Outside Boarding the press is refused with a `[Mission]` message. The `ReadyToLaunch` console command does the same with no range or hold (not in Shipping).
+What the player does: look at the green button just inside the hold door; the prompt shows the bound key (E / gamepad face button left). Hold it for 1 s (the bar fills over 1.1 s); the cap sinks while anyone holds. Any one crew member completing the hold ends Boarding and the phase moves to Pre-flight Checks. The prompt only shows during Boarding (`CanUse` reads the replicated phase); a press outside Boarding is still refused with a `[Mission]` message. The crosshair may slip off the button for 0.2 s before the hold lets go. The `ReadyToLaunch` console command does the same with no range or hold (not in Shipping).
 
-Rules and co-op: the client traces and sends `ServerBeginUse`. The server checks reach (250 cm + 100) and line of sight (walls block, crew do not), then times the hold; a release after the server has counted the full hold still completes. Leaving, dying or being unpossessed mid-hold lets go. Two completions in the same second give one phase change; the second is refused.
+Rules and co-op: the client traces and sends `ServerBeginUse`. The server checks reach (250 cm + 100) and line of sight (walls block, crew do not), then times the hold; each press carries an id, and the release carries the client's own hold time. The server credits that time up to its own count + (ping + 0.15 s), capped at 0.6 s and at half the hold, so a begin RPC delayed by packet loss no longer loses the hold, and a faked time can shorten a hold by at most half. A release after the server has counted the full hold still completes. A late answer for an old press id is ignored, so it cannot cancel the next press. Every Use decision is logged (`Use begin/end/complete #id`). Leaving, dying or being unpossessed mid-hold lets go. Two completions in the same second give one phase change; the second is refused.
 
 Code: `ToTheMoonPlayerController.h/.cpp` (Use input and RPCs), `Cargo/LaunchReadyButton`, `Cargo/UseInteractable`, `ToTheMoonHUD`. Input `IA_Use`; `BP_LaunchReadyButton` (scaled 2.5x).
 
-Known issues: D) under 2% loss 2 of about 27 holds of 1.1-1.2 s did not complete (likely the reliable begin RPC delayed); H) the "[E] Ready to Launch (hold)" prompt still shows after Boarding; the button cap blooms near-white.
+Fixed in the lag pass: D (Ready under loss: 30/30 completed) and H (prompt after Boarding). Open: the button cap blooms near-white.

@@ -98,6 +98,13 @@ FText ALaunchReadyButton::GetUsePrompt() const
 	return LOCTEXT("UsePrompt", "Ready to Launch");
 }
 
+bool ALaunchReadyButton::CanUse(const APlayerController* User) const
+{
+	// Same rule as the server refusal, from the replicated phase (works on clients)
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	return Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Boarding;
+}
+
 bool ALaunchReadyButton::CanStartUse(APlayerController* User, FText& OutRefusal) const
 {
 	const FText Refusal = TTMReadyButtonHelpers::GetReadyRefusal(UMissionDirectorComponent::Get(this));

@@ -18,9 +18,32 @@
 #include "Chaos/Collision/SpatialAccelerationBroadPhase.h"
 #include "PBDRigidsSolver.h"
 #include "PhysicsProxy/SingleParticlePhysicsProxy.h"
+#include "HAL/IConsoleManager.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 
 namespace GrabberComponentLocal
 {
+#if !UE_BUILD_SHIPPING
+	/** Test hook for the server-side grab cooldown (issue F): the client gate normally filters spam before the server sees it. */
+	static int32 GGrabberDebugSkipClientCooldown = 0;
+	static FAutoConsoleVariableRef CVarGrabberDebugSkipClientCooldown(
+		TEXT("cargo.Grab.DebugSkipClientCooldown"),
+		GGrabberDebugSkipClientCooldown,
+		TEXT("1 = the local player sends every grab press to the server, skipping the client-side grab cooldown, so the ")
+		TEXT("server's own cooldown can be tested (look for '[Grab] ... refused ... (request cooldown)' in the log)."),
+		ECVF_Default);
+#endif
+
+	/** True when the client-side grab cooldown applies (always in Shipping; the test hook above can skip it elsewhere). */
+	bool GrabberClientCooldownEnabled()
+	{
+#if !UE_BUILD_SHIPPING
+		return GGrabberDebugSkipClientCooldown == 0;
+#else
+		return true;
+#endif
+	}
+
 	/** Grab points may sit this far outside the target's bounds (cm) when the server validates a grab. */
 	constexpr float GrabberHitBoundsToleranceCm = 30.f;
 
@@ -187,7 +210,7 @@ void UGrabberComponent::RequestGrabOrDrop()
 
 	// Client side of the rate limit (the server refuses anything much faster)
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (Now - LastLocalGrabRequestTime < GrabRequestCooldownSeconds)
+	if (Now - LastLocalGrabRequestTime < GrabRequestCooldownSeconds && GrabberComponentLocal::GrabberClientCooldownEnabled())
 	{
 		return;
 	}
@@ -231,9 +254,16 @@ void UGrabberComponent::BeginPrediction(const FGrabberNetState& Predicted)
 void UGrabberComponent::OnRep_NetState()
 {
 	// The server has answered the latest request (wrap-safe compare): drop the prediction
+	const bool bWasPredicting = bHasPrediction;
 	if (bHasPrediction && static_cast<int8>(NetState.AckRequestId - NextRequestId) >= 0)
 	{
 		bHasPrediction = false;
+	}
+	// Let go without asking (mission reset, slip): keep passing through the crate a little longer, like the server does.
+	// Our copy of it may still be where we held it while the server has already moved it (issue B).
+	if (!bWasPredicting && !NetState.Grabbable)
+	{
+		bServerInitiatedRelease = true;
 	}
 	ApplyCarryEffects();
 }
@@ -364,6 +394,9 @@ void UGrabberComponent::ReleaseInternal(EGrabReleaseReason Reason, const FVector
 	{
 		return;
 	}
+
+	// Not the player's choice: the owning client learns of it a ping later, so both sides un-ignore the crate late
+	bServerInitiatedRelease = Reason != EGrabReleaseReason::Dropped && Reason != EGrabReleaseReason::Thrown;
 
 	Grabbable->RemoveHolder(this);
 
@@ -549,10 +582,15 @@ void UGrabberComponent::ApplyCarryEffects()
 		UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
 		if (AActor* OldIgnored = IgnoredActor.Get())
 		{
-			// Keep ignoring until it no longer overlaps us, so a drop at our feet does not shove the character
+			// Keep ignoring until it no longer overlaps us, so a drop at our feet does not shove the character. After a
+			// release the server made (reset, slip), also for a minimum time: the client's copy of the crate can still be
+			// where it was held while the server's has moved, and walking into that stale copy snaps the client back.
+			const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+			const double MinIgnore = bServerInitiatedRelease ? ServerReleaseIgnoreSeconds : 0.0;
 			FPendingUnignore& Pending = PendingUnignore.AddDefaulted_GetRef();
 			Pending.Actor = OldIgnored;
-			Pending.Deadline = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) + GrabberUnignoreTimeoutSeconds;
+			Pending.MinTime = Now + MinIgnore;
+			Pending.Deadline = Now + FMath::Max(GrabberUnignoreTimeoutSeconds, MinIgnore);
 		}
 		if (NewIgnored && Capsule)
 		{
@@ -562,6 +600,7 @@ void UGrabberComponent::ApplyCarryEffects()
 		}
 		IgnoredActor = NewIgnored;
 	}
+	bServerInitiatedRelease = false;
 }
 
 void UGrabberComponent::UpdatePendingUnignore()
@@ -584,7 +623,7 @@ void UGrabberComponent::UpdatePendingUnignore()
 			continue;
 		}
 		const bool bOverlapping = Actor->GetComponentsBoundingBox(true).Intersect(Capsule->Bounds.GetBox().ExpandBy(5.f));
-		if (!bOverlapping || Now >= PendingUnignore[Index].Deadline)
+		if ((!bOverlapping && Now >= PendingUnignore[Index].MinTime) || Now >= PendingUnignore[Index].Deadline)
 		{
 			Capsule->IgnoreActorWhenMoving(Actor, false);
 			SetCrateCapsuleCollisionIgnored(Actor, false);
@@ -614,7 +653,36 @@ UGrabberComponent::EHoldMode UGrabberComponent::GetDesiredHoldMode(const FGrabbe
 	{
 		return EHoldMode::None;
 	}
-	return (State.bLifted && State.NumHolders <= 1) ? EHoldMode::Camera : EHoldMode::Tether;
+	if (!State.bLifted)
+	{
+		return EHoldMode::Drag;
+	}
+	return State.NumHolders <= 1 ? EHoldMode::Camera : EHoldMode::Tether;
+}
+
+FVector UGrabberComponent::ComputeHandleLocalPoint(const UGrabbableComponent* Grabbable, int32 GrabPointIndex, EHoldMode Mode) const
+{
+	const UPrimitiveComponent* Body = Grabbable ? Grabbable->GetPhysicsBody() : nullptr;
+	if (!Body)
+	{
+		return FVector::ZeroVector;
+	}
+	const FTransform& BodyTransform = Body->GetComponentTransform();
+	FVector LocalPoint = BodyTransform.InverseTransformPosition(Grabbable->GetGrabPointWorld(GrabPointIndex));
+	if (Mode == EHoldMode::Drag && Body->IsSimulatingPhysics())
+	{
+		// Pull low: a horizontal pull high on the crate's end flips it onto that end when the far edge snags (issue G).
+		// Pivot is the bottom centre for crates, so local Z is the height above the crate's base.
+		const FVector LocalCom = BodyTransform.InverseTransformPosition(Body->GetCenterOfMass());
+		LocalPoint.Z = FMath::Min(LocalPoint.Z, LocalCom.Z * DragPullHeightRatio);
+	}
+	return LocalPoint;
+}
+
+FVector UGrabberComponent::GetHandlePointWorld(const UGrabbableComponent* Grabbable) const
+{
+	const UPrimitiveComponent* Body = Grabbable ? Grabbable->GetPhysicsBody() : nullptr;
+	return Body ? Body->GetComponentTransform().TransformPosition(HandleLocalPoint) : FVector::ZeroVector;
 }
 
 void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPointIndex, EHoldMode Mode)
@@ -631,12 +699,33 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 		HandleGrabbable.Reset();
 		HandleGrabPointIndex = INDEX_NONE;
 		HandleMode = EHoldMode::None;
+		bHasLastHandleTarget = false;
 		return;
 	}
 
+	const bool bUsesHandle = Mode != EHoldMode::Drag;
 	if (HandleGrabbable.Get() == Grabbable && HandleGrabPointIndex == GrabPointIndex && HandleMode == Mode
-		&& Handle && Handle->GetGrabbedComponent() == Body)
+		&& (!bUsesHandle || (Handle && Handle->GetGrabbedComponent() == Body)))
 	{
+		return;
+	}
+
+	HandleLocalPoint = ComputeHandleLocalPoint(Grabbable, GrabPointIndex, Mode);
+	const FVector GrabPoint = Body->GetComponentTransform().TransformPosition(HandleLocalPoint);
+
+	if (!bUsesHandle)
+	{
+		// Drag: no spring. ApplyDragForce pulls the crate with a force we control (see DragMaxPullG): the handle's
+		// drive could not beat floor friction once its pull was capped below the tipping force (crate trailed at 74 cm/s).
+		if (Handle && Handle->GetGrabbedComponent())
+		{
+			Handle->ReleaseComponent();
+		}
+		Body->WakeAllRigidBodies();
+		HandleGrabbable = Grabbable;
+		HandleGrabPointIndex = GrabPointIndex;
+		HandleMode = Mode;
+		bHasLastHandleTarget = false;
 		return;
 	}
 
@@ -653,7 +742,6 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 	PhysicsHandle->SetAngularStiffness(HoldAngularStiffness);
 	PhysicsHandle->SetAngularDamping(GrabberDampingFromRatio(HoldAngularStiffness, HoldAngularDampingRatio));
 
-	const FVector GrabPoint = Grabbable->GetGrabPointWorld(GrabPointIndex);
 	if (Mode == EHoldMode::Camera)
 	{
 		// Upright, keeping the crate's current yaw relative to the view
@@ -663,7 +751,7 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 	}
 	else
 	{
-		// Free rotation: drags pivot naturally, co-lifts hang between the two handles
+		// Free rotation: co-lifts hang between the two handles
 		PhysicsHandle->GrabComponentAtLocation(Body, NAME_None, GrabPoint);
 	}
 	Body->WakeAllRigidBodies();
@@ -671,6 +759,10 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 	HandleGrabbable = Grabbable;
 	HandleGrabPointIndex = GrabPointIndex;
 	HandleMode = Mode;
+
+	// The handle starts where it grabbed; the target then moves toward the hold point at a limited speed
+	LastHandleTarget = GrabPoint;
+	bHasLastHandleTarget = true;
 }
 
 FTransform UGrabberComponent::ComputeHoldTarget(const UGrabbableComponent* Grabbable, int32 GrabPointIndex, EHoldMode Mode) const
@@ -699,28 +791,48 @@ FTransform UGrabberComponent::ComputeHoldTarget(const UGrabbableComponent* Grabb
 		return FTransform(FRotator(0.f, ViewRotation.Yaw + HandleYawOffsetDeg, 0.f), Target);
 	}
 
-	// Tether: keep the grab point at a set distance in whatever direction it already is
-	const FVector GrabPoint = Grabbable->GetGrabPointWorld(GrabPointIndex);
+	// Tether / drag: keep the held point at a set distance in whatever direction it already is
+	const FVector GrabPoint = (HandleGrabbable.Get() == Grabbable) ? GetHandlePointWorld(Grabbable) : Grabbable->GetGrabPointWorld(GrabPointIndex);
 	FVector Flat = GrabPoint - PawnLocation;
 	Flat.Z = 0.f;
 	const FVector Direction = Flat.SizeSquared() > 1.f ? Flat.GetSafeNormal() : Character->GetActorForwardVector();
 	FVector Target = PawnLocation + Direction * TetherDistanceCm;
 
+	// Co-lift carries the end at hand height; a drag only pulls sideways (the floor takes the weight)
 	const float FeetZ = PawnLocation.Z - Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-	Target.Z = NetState.bLifted ? FeetZ + TetherCarryHeightCm : GrabPoint.Z;
+	Target.Z = (Mode == EHoldMode::Tether) ? FeetZ + TetherCarryHeightCm : GrabPoint.Z;
 	return FTransform(FRotator::ZeroRotator, Target);
 }
 
 void UGrabberComponent::UpdateHandleTarget(float DeltaTime)
 {
 	UGrabbableComponent* Grabbable = HandleGrabbable.Get();
-	if (!Handle || !Grabbable || HandleMode == EHoldMode::None)
+	if (!Grabbable || HandleMode == EHoldMode::None || (HandleMode != EHoldMode::Drag && !Handle))
 	{
 		return;
 	}
 
-	const FTransform Target = ComputeHoldTarget(Grabbable, HandleGrabPointIndex, HandleMode);
-	Handle->SetTargetLocationAndRotation(Target.GetLocation(), Target.Rotator());
+	// Where the holder wants the held point (also what the "slipped" check measures against)
+	const FTransform Desired = ComputeHoldTarget(Grabbable, HandleGrabPointIndex, HandleMode);
+	const FVector HeldPoint = GetHandlePointWorld(Grabbable);
+
+	if (HandleMode == EHoldMode::Drag)
+	{
+		ApplyDragForce(Grabbable, Desired.GetLocation(), HeldPoint);
+	}
+	else
+	{
+		// Limit how fast the target moves. On the server a remote holder's position jumps when its moves arrive in a
+		// burst (lag, loss); the handle's kinematic body then moves at that burst speed and its damping kicks the crate (E).
+		FVector TargetLocation = Desired.GetLocation();
+		if (bHasLastHandleTarget && DeltaTime > 0.f)
+		{
+			TargetLocation = LastHandleTarget + (TargetLocation - LastHandleTarget).GetClampedToMaxSize(HoldTargetMaxSpeedCmS * DeltaTime);
+		}
+		LastHandleTarget = TargetLocation;
+		bHasLastHandleTarget = true;
+		Handle->SetTargetLocationAndRotation(TargetLocation, Desired.Rotator());
+	}
 
 	// A held crate must never fall asleep (a sleeping body ignores the moving handle target)
 	UPrimitiveComponent* Body = Grabbable->GetPhysicsBody();
@@ -729,26 +841,37 @@ void UGrabberComponent::UpdateHandleTarget(float DeltaTime)
 		Body->WakeAllRigidBodies();
 	}
 
+	// Run wherever the handle runs (server, and the owning client's predicted solo hold) so both copies behave alike
+	if (HandleMode == EHoldMode::Drag)
+	{
+		ApplyUprightDrive(Grabbable, DragUprightStiffness, DragUprightDampingRatio);
+	}
+	else if (HandleMode == EHoldMode::Tether && NetState.bLifted && NetState.NumHolders >= 2)
+	{
+		ApplyUprightDrive(Grabbable, CoLiftUprightStiffness, CoLiftUprightDampingRatio);
+	}
+	LimitHeldRelativeSpeed(Grabbable);
+
 	if (!HasOwnerAuthority())
 	{
 		return;
 	}
 
-	if (HandleMode == EHoldMode::Tether && NetState.bLifted && NetState.NumHolders >= 2)
-	{
-		ApplyCoLiftUpright(Grabbable, DeltaTime);
-	}
-
 	// "It slipped": the crate is snagged too far from where the holder wants it
-	FVector Error = Grabbable->GetGrabPointWorld(HandleGrabPointIndex) - Target.GetLocation();
-	if (HandleMode == EHoldMode::Tether && !NetState.bLifted)
+	// A drag tows the crate right at the tether point (the force servo keeps the gap to a few cm), so a much shorter
+	// gap already means it is stuck: slip about half a second after a stall instead of a second.
+	const bool bDrag = HandleMode == EHoldMode::Drag;
+	const float SlipDistance = bDrag ? DragSlipDistanceCm : AutoDropDistanceCm;
+	const float SlipGrace = bDrag ? DragSlipGraceSeconds : AutoDropGraceSeconds;
+	FVector Error = HeldPoint - Desired.GetLocation();
+	if (bDrag)
 	{
 		Error.Z = 0.f;
 	}
-	if (Error.SizeSquared() > FMath::Square(AutoDropDistanceCm))
+	if (Error.SizeSquared() > FMath::Square(SlipDistance))
 	{
 		OverDistanceSeconds += DeltaTime;
-		if (OverDistanceSeconds > AutoDropGraceSeconds)
+		if (OverDistanceSeconds > SlipGrace)
 		{
 			ForceRelease(EGrabReleaseReason::Slipped);
 		}
@@ -766,6 +889,11 @@ void UGrabberComponent::UpdateHandleTarget(float DeltaTime)
 void UGrabberComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	if ((NetState.Grabbable || GetEffectiveState().Grabbable) && GetWorld())
+	{
+		LastHoldTime = GetWorld()->GetTimeSeconds();
+	}
 
 	if (HasOwnerAuthority())
 	{
@@ -862,13 +990,13 @@ void UGrabberComponent::SetCrateCapsuleCollisionIgnored(AActor* CrateActor, bool
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Two-person lift upright drive (server)
+// Upright drive (co-lift on the server; drag wherever the handle runs) and held speed limit
 
-void UGrabberComponent::ApplyCoLiftUpright(UGrabbableComponent* Grabbable, float DeltaTime)
+void UGrabberComponent::ApplyUprightDrive(UGrabbableComponent* Grabbable, float Stiffness, float DampingRatio)
 {
 	using namespace GrabberComponentLocal;
 
-	if (!Grabbable || CoLiftUprightStiffness <= 0.f)
+	if (!Grabbable || Stiffness <= 0.f)
 	{
 		return;
 	}
@@ -914,10 +1042,82 @@ void UGrabberComponent::ApplyCoLiftUpright(UGrabbableComponent* Grabbable, float
 	FVector AngularVelocity = Body->GetPhysicsAngularVelocityInRadians();
 	AngularVelocity.Z = 0.f;
 
-	const float Damping = GrabberDampingFromRatio(CoLiftUprightStiffness, CoLiftUprightDampingRatio);
-	const FVector AngularAccel = (Axis * (CoLiftUprightStiffness * Angle) - AngularVelocity * Damping).GetClampedToMaxSize(GrabberMaxUprightAccel);
+	const float Damping = GrabberDampingFromRatio(Stiffness, DampingRatio);
+	const FVector AngularAccel = (Axis * (Stiffness * Angle) - AngularVelocity * Damping).GetClampedToMaxSize(GrabberMaxUprightAccel);
 	// Acceleration change: mass and inertia independent, like the hold spring
 	Body->AddTorqueInRadians(AngularAccel, NAME_None, true);
+}
+
+float UGrabberComponent::GetDragFrictionCoefficient(const UPrimitiveComponent* Body)
+{
+	// The crate's own material (the floor's is unknown here; the controller's feedback term absorbs the difference)
+	const FBodyInstance* BodyInstance = Body ? Body->GetBodyInstance() : nullptr;
+	const UPhysicalMaterial* Material = BodyInstance ? BodyInstance->GetSimplePhysicalMaterial() : nullptr;
+	return Material ? FMath::Clamp(Material->Friction, 0.f, 2.f) : 0.7f;
+}
+
+void UGrabberComponent::ApplyDragForce(UGrabbableComponent* Grabbable, const FVector& DesiredPoint, const FVector& HeldPoint)
+{
+	UPrimitiveComponent* Body = Grabbable ? Grabbable->GetPhysicsBody() : nullptr;
+	const ACharacter* Character = GetCharacter();
+	if (!Body || !Body->IsSimulatingPhysics() || !Character)
+	{
+		return;
+	}
+	const float Gravity = GetWorld() ? FMath::Abs(GetWorld()->GetGravityZ()) : 980.f;
+
+	// Horizontal velocity servo on the held point: move with the holder, plus close the gap to where the tether wants it.
+	// Velocities are world space, not relative to the ship's floor: the ship never moves (launches move the sky), so the
+	// two are the same. Revisit if crates ever ride a moving base.
+	FVector HolderVelocity = Character->GetVelocity();
+	HolderVelocity.Z = 0.f;
+	FVector PointVelocity = Body->GetPhysicsLinearVelocityAtPoint(HeldPoint);
+	PointVelocity.Z = 0.f;
+	FVector Gap = DesiredPoint - HeldPoint;
+	Gap.Z = 0.f;
+	const FVector WantedVelocity = (HolderVelocity + Gap * DragPositionGain).GetClampedToMaxSize(DragMaxSpeedCmS);
+
+	FVector Accel = (WantedVelocity - PointVelocity) / FMath::Max(DragResponseSeconds, 0.02f);
+
+	// Feed-forward the floor friction in the direction we want to slide (mass independent: mu x g), so the crate keeps
+	// up with the holder instead of trailing by friction / gain
+	const float Friction = GetDragFrictionCoefficient(Body);
+	if (!WantedVelocity.IsNearlyZero(1.f))
+	{
+		Accel += WantedVelocity.GetSafeNormal() * (Friction * Gravity);
+	}
+
+	// Cap: friction plus DragMaxPullG. Pulled low (DragPullHeightRatio) that stays well under the force that tips the
+	// crate onto its end, so a real snag makes it slip (the slip check) instead of flipping it (issue G).
+	Accel = Accel.GetClampedToMaxSize((Friction + DragMaxPullG) * Gravity);
+
+	// Several holders dragging: each servo pulls its own grab point with its share, so the crate gets one servo's worth in
+	// total (two full servos fought each other and doubled the pull past the tip-over limit). Each still steers its end.
+	const int32 NumDragHolders = FMath::Max(1, Grabbable->GetNumHolders());
+	Body->AddForceAtLocation(Accel * (Body->GetMass() / NumDragHolders), HeldPoint);
+}
+
+void UGrabberComponent::LimitHeldRelativeSpeed(UGrabbableComponent* Grabbable)
+{
+	UPrimitiveComponent* Body = Grabbable ? Grabbable->GetPhysicsBody() : nullptr;
+	const ACharacter* Character = GetCharacter();
+	if (!Body || !Body->IsSimulatingPhysics() || !Character || HeldMaxRelativeSpeedCmS <= 0.f)
+	{
+		return;
+	}
+
+	// A crate pinned against a door frame stretches the hold spring; when it pops free the spring slings it at
+	// several thousand cm/s (issue E). Hands cannot move a crate that fast relative to the body: cap it here.
+	const FVector HolderVelocity = Character->GetVelocity();
+	const FVector Velocity = Body->GetPhysicsLinearVelocity();
+	const FVector Relative = Velocity - HolderVelocity;
+	if (Relative.SizeSquared() > FMath::Square(HeldMaxRelativeSpeedCmS))
+	{
+		Body->SetPhysicsLinearVelocity(HolderVelocity + Relative.GetClampedToMaxSize(HeldMaxRelativeSpeedCmS));
+		UE_LOG(LogCargoPhysics, Verbose, TEXT("[Grab] %s: held %s moved %.0f cm/s relative to holder, limited to %.0f (%s)"),
+			*GetNameSafe(GetOwner()), *GetNameSafe(Grabbable->GetOwner()), Relative.Size(), HeldMaxRelativeSpeedCmS,
+			HasOwnerAuthority() ? TEXT("server") : TEXT("client hold"));
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

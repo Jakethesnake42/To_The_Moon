@@ -2,7 +2,67 @@
 
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Physics/GrabberComponent.h"
+#include "Physics/GrabbableComponent.h"
+#include "Physics/CargoPhysicsLog.h"
 #include "GameFramework/Character.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Engine/World.h"
+#include "Engine/OverlapResult.h"
+#include "CollisionQueryParams.h"
+#include "GameFramework/PlayerState.h"
+#include "PhysicsEngine/BodyInstance.h"
+#include "Physics/PhysicsInterfaceCore.h"
+#include "Chaos/Collision/CollisionConstraintFlags.h"
+#include "Chaos/Collision/SpatialAccelerationBroadPhase.h"
+#include "PBDRigidsSolver.h"
+#include "PhysicsProxy/SingleParticlePhysicsProxy.h"
+#include "HAL/IConsoleManager.h"
+
+namespace ToTheMoonMovementLocal
+{
+	/** Owning client crate stand-ignore (UpdateClientCrateStandIgnores + no standing weight on crate copies). Off by
+	 *  default: in the 200 ms retest it sank the client into the floor when landing on the Small crate (Z 115 -> 74 vs
+	 *  133 on the server) and still tipped the crate. Kept for a later pass. */
+	static int32 GTTMMoveClientCrateStandIgnore = 0;
+	static FAutoConsoleVariableRef CVarTTMMoveClientCrateStandIgnore(
+		TEXT("cargo.Move.ClientCrateStandIgnore"),
+		GTTMMoveClientCrateStandIgnore,
+		TEXT("1 = on the owning client, crate copies you stand on or land on are not pushed by your capsule's physics body ")
+		TEXT("or your weight (experimental, known to sink the client on the Small crate). 0 = off (default)."),
+		ECVF_Default);
+
+	/** "Trusted client position" log: at most once per this many seconds, and only for errors at least this big. */
+	constexpr double TTMMoveTrustLogIntervalSeconds = 0.25;
+	constexpr float TTMMoveTrustLogMinErrorCm = 10.f;
+
+	/** Shove only when the push direction is mostly horizontal (not when standing on or landing on a crate). */
+	constexpr float TTMMoveShoveMinHorizontalSq = 0.25f;
+
+	/** Round trips above this (s) are treated as this (packet loss spikes must not open huge shove windows). */
+	constexpr float TTMMoveMaxRoundTripSeconds = 0.6f;
+
+	/** Trusted-move wall sweep: the capsule is shrunk by this much (cm) so the floor it stands on does not count. */
+	constexpr float TTMMoveTrustSweepShrinkCm = 4.f;
+
+	/** Crate copies under the feet: a crate counts when its top is at most this far above our feet (cm), and while
+	 *  falling we look this far down plus TTMMoveStandProbeFallSeconds of fall. */
+	constexpr float TTMMoveStandTopToleranceCm = 10.f;
+	constexpr float TTMMoveStandProbeDownCm = 20.f;
+	constexpr float TTMMoveStandProbeFallSeconds = 0.15f;
+
+	/** Is Component a loose (not held) simulating crate? */
+	bool TTMMoveIsLooseCrate(const UPrimitiveComponent* Component)
+	{
+		if (!Component || !Component->IsSimulatingPhysics())
+		{
+			return false;
+		}
+		const AActor* Owner = Component->GetOwner();
+		const UGrabbableComponent* Grabbable = Owner ? Owner->FindComponentByClass<UGrabbableComponent>() : nullptr;
+		return Grabbable && !Grabbable->IsHeld();
+	}
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Movement component
@@ -96,6 +156,512 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 		}
 	}
 	Super::MoveAutonomous(ClientTimeStamp, DeltaTime, CompressedFlags, NewAccel);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Crates and other physics bodies
+
+void UToTheMoonCharacterMovementComponent::HandleImpact(const FHitResult& Hit, float TimeSlice, const FVector& MoveDelta)
+{
+	const UPrimitiveComponent* HitComponent = Hit.GetComponent();
+	if (HitComponent && HitComponent->IsSimulatingPhysics(Hit.BoneName) && GetWorld())
+	{
+		LastPhysicsContactTime = GetWorld()->GetTimeSeconds();
+	}
+	Super::HandleImpact(Hit, TimeSlice, MoveDelta);
+}
+
+void UToTheMoonCharacterMovementComponent::ApplyImpactPhysicsForces(const FHitResult& Impact, const FVector& ImpactAcceleration, const FVector& ImpactVelocity)
+{
+	using namespace ToTheMoonMovementLocal;
+
+	UPrimitiveComponent* Body = Impact.GetComponent();
+	AActor* BodyOwner = Body ? Body->GetOwner() : nullptr;
+	UGrabbableComponent* Grabbable = BodyOwner ? BodyOwner->FindComponentByClass<UGrabbableComponent>() : nullptr;
+	if (!Grabbable)
+	{
+		Super::ApplyImpactPhysicsForces(Impact, ImpactAcceleration, ImpactVelocity);
+		return;
+	}
+
+	// Crates: a bounded, mass-aware shove instead of the engine's push. The engine adds a force of up to 750000 per
+	// move; a server running several of a client's moves in one frame stacks them, which flung crates past 2500 cm/s
+	// and moved the server's copy far from the client's (issues C, E). Setting a target speed is the same however many
+	// moves run in a frame.
+	if (!bEnablePhysicsInteraction || !Impact.bBlockingHit || !CharacterOwner || CrateShoveStrengthKg <= 0.f
+		|| !Body->IsSimulatingPhysics(Impact.BoneName))
+	{
+		return;
+	}
+
+	// Only the moving character's own simulation: the server, or the owning client's new moves (not replays after a
+	// correction, not other players' simulated proxies)
+	const bool bAuthority = CharacterOwner->GetLocalRole() == ROLE_Authority;
+	if (!bAuthority && (!CharacterOwner->IsLocallyControlled() || CharacterOwner->bClientUpdating))
+	{
+		return;
+	}
+
+	// A held crate is steered by its holders: walking into it only blocks you
+	if (Grabbable->IsHeld())
+	{
+		return;
+	}
+
+	FVector PushDirection = ProjectToGravityFloor(-Impact.ImpactNormal);
+	if (PushDirection.SizeSquared() < TTMMoveShoveMinHorizontalSq)
+	{
+		return;
+	}
+	PushDirection.Normalize();
+
+	// How fast we are trying to walk into it (input direction at full speed, like the engine's push)
+	const FVector Intent = ImpactAcceleration.IsNearlyZero() ? ImpactVelocity : ImpactAcceleration.GetSafeNormal() * GetMaxSpeed();
+	const float SpeedInto = FVector::DotProduct(Intent, PushDirection);
+	if (SpeedInto <= 1.f)
+	{
+		return;
+	}
+
+	if (!bAuthority)
+	{
+		// Our copy runs ahead of the server's (which shoves it when our move arrives): do not drag it back meanwhile.
+		// Every contact renews the window (not only the ones that speed the crate up), so it lasts while we push, and it
+		// runs a round trip past the last contact, until the server's updates show the crate after our last shove.
+		const float RoundTrip = GetClientRoundTripSeconds();
+		Grabbable->NoteLocalShove(CrateShovePredictionSeconds + RoundTrip, CrateShovePredictionMaxErrorCm, RoundTrip);
+	}
+
+	const float BodyMass = FMath::Max(Body->GetMass(), 1.f);
+	const float TargetSpeed = SpeedInto * FMath::Min(CrateShoveStrengthKg / BodyMass, CrateShoveMaxSpeedFactor);
+	FVector BodyVelocity = Body->GetPhysicsLinearVelocity();
+	const float SpeedAlong = FVector::DotProduct(BodyVelocity, PushDirection);
+	if (SpeedAlong >= TargetSpeed)
+	{
+		return;
+	}
+	BodyVelocity += PushDirection * (TargetSpeed - SpeedAlong);
+	Body->WakeAllRigidBodies();
+	Body->SetPhysicsLinearVelocity(BodyVelocity);
+}
+
+float UToTheMoonCharacterMovementComponent::GetClientRoundTripSeconds() const
+{
+	const APlayerState* PlayerState = CharacterOwner ? CharacterOwner->GetPlayerState() : nullptr;
+	if (!PlayerState)
+	{
+		return 0.f;
+	}
+	// ExactPing (local player) is the round trip in ms
+	return FMath::Clamp(PlayerState->GetPingInMilliseconds() * 0.001f, 0.f, ToTheMoonMovementLocal::TTMMoveMaxRoundTripSeconds);
+}
+
+bool UToTheMoonCharacterMovementComponent::IsWalkable(const FHitResult& Hit) const
+{
+	if (!Super::IsWalkable(Hit))
+	{
+		return false;
+	}
+	// Cheap filter first: only simulating bodies can be crates
+	const UPrimitiveComponent* HitComponent = Hit.GetComponent();
+	if (!HitComponent || !HitComponent->IsSimulatingPhysics(Hit.BoneName))
+	{
+		return true;
+	}
+	const AActor* HitActor = HitComponent->GetOwner();
+	if (HitActor && HitActor->FindComponentByClass<UGrabbableComponent>())
+	{
+		return GetGravitySpaceZ(Hit.ImpactNormal) >= CrateWalkableFloorZ;
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Owning client: crate copies under our feet
+
+void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	UpdateClientCrateStandIgnores();
+}
+
+void UToTheMoonCharacterMovementComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Entry : StandIgnoredCrates)
+	{
+		SetCrateCopyCollisionIgnored(Entry.Get(), false);
+	}
+	StandIgnoredCrates.Reset();
+	Super::EndPlay(EndPlayReason);
+}
+
+void UToTheMoonCharacterMovementComponent::ApplyDownwardForce(float DeltaSeconds)
+{
+	// Owning client standing on a crate copy: the server's character already weighs on the real crate, and the copy
+	// follows it. Pressing the copy as well (at the edge of a crate narrower than the capsule) only pushed it off.
+	if (ToTheMoonMovementLocal::GTTMMoveClientCrateStandIgnore != 0
+		&& CharacterOwner && CharacterOwner->GetLocalRole() == ROLE_AutonomousProxy
+		&& ToTheMoonMovementLocal::TTMMoveIsLooseCrate(CurrentFloor.HitResult.GetComponent()))
+	{
+		return;
+	}
+	Super::ApplyDownwardForce(DeltaSeconds);
+}
+
+void UToTheMoonCharacterMovementComponent::UpdateClientCrateStandIgnores()
+{
+	using namespace ToTheMoonMovementLocal;
+
+	// Off (cargo.Move.ClientCrateStandIgnore 0): drop any pairs left from when it was on, then do nothing
+	if (GTTMMoveClientCrateStandIgnore == 0)
+	{
+		for (const TWeakObjectPtr<UPrimitiveComponent>& Entry : StandIgnoredCrates)
+		{
+			SetCrateCopyCollisionIgnored(Entry.Get(), false);
+		}
+		StandIgnoredCrates.Reset();
+		return;
+	}
+
+	// Clients only: on the server (and the listen host's own character) the crate is the real one and is pushed as usual
+	UWorld* World = GetWorld();
+	if (!World || !CharacterOwner || CharacterOwner->GetLocalRole() != ROLE_AutonomousProxy || !UpdatedComponent)
+	{
+		return;
+	}
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	if (!Capsule)
+	{
+		return;
+	}
+	const FVector CapsuleLocation = Capsule->GetComponentLocation();
+	const float FeetZ = GetGravitySpaceZ(CapsuleLocation) - Capsule->GetScaledCapsuleHalfHeight();
+
+	TArray<UPrimitiveComponent*, TInlineAllocator<4>> UnderFeet;
+	if (IsMovingOnGround() && CurrentFloor.IsWalkableFloor())
+	{
+		UPrimitiveComponent* FloorComponent = CurrentFloor.HitResult.GetComponent();
+		if (TTMMoveIsLooseCrate(FloorComponent))
+		{
+			UnderFeet.Add(FloorComponent);
+		}
+	}
+	else if (IsFalling())
+	{
+		// About to land: look a little below our feet (further when falling fast) for crate tops
+		const float FallSpeed = FMath::Max(0.f, -GetGravitySpaceZ(Velocity));
+		const float ProbeDown = TTMMoveStandProbeDownCm + FallSpeed * TTMMoveStandProbeFallSeconds;
+		const FVector ProbeLocation = CapsuleLocation + GetGravityDirection() * ProbeDown;
+		const FCollisionShape Shape = FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight());
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(ToTheMoonCrateStandProbe), false, CharacterOwner);
+		TArray<FOverlapResult> Overlaps;
+		World->OverlapMultiByObjectType(Overlaps, ProbeLocation, UpdatedComponent->GetComponentQuat(), FCollisionObjectQueryParams(ECC_PhysicsBody), Shape, Params);
+		for (const FOverlapResult& Overlap : Overlaps)
+		{
+			UPrimitiveComponent* Component = Overlap.GetComponent();
+			if (!TTMMoveIsLooseCrate(Component))
+			{
+				continue;
+			}
+			// Under us, not beside us: its top is no higher than our feet
+			const FBox Box = Component->Bounds.GetBox();
+			const float TopZ = FMath::Max(GetGravitySpaceZ(Box.Min), GetGravitySpaceZ(Box.Max));
+			if (TopZ <= FeetZ + TTMMoveStandTopToleranceCm)
+			{
+				UnderFeet.AddUnique(Component);
+			}
+		}
+	}
+
+	for (UPrimitiveComponent* Component : UnderFeet)
+	{
+		const bool bAlready = StandIgnoredCrates.ContainsByPredicate([Component](const TWeakObjectPtr<UPrimitiveComponent>& Entry) { return Entry.Get() == Component; });
+		if (!bAlready)
+		{
+			StandIgnoredCrates.Add(Component);
+			SetCrateCopyCollisionIgnored(Component, true);
+		}
+	}
+
+	// Collide again once it is neither under us nor touching us (so stepping off does not shove it at once)
+	const FBox CapsuleBox = Capsule->Bounds.GetBox().ExpandBy(5.f);
+	for (int32 Index = StandIgnoredCrates.Num() - 1; Index >= 0; --Index)
+	{
+		UPrimitiveComponent* Component = StandIgnoredCrates[Index].Get();
+		if (!Component)
+		{
+			StandIgnoredCrates.RemoveAtSwap(Index);
+			continue;
+		}
+		if (UnderFeet.Contains(Component) || Component->Bounds.GetBox().Intersect(CapsuleBox))
+		{
+			continue;
+		}
+		SetCrateCopyCollisionIgnored(Component, false);
+		StandIgnoredCrates.RemoveAtSwap(Index);
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::SetCrateCopyCollisionIgnored(UPrimitiveComponent* CrateBody, bool bIgnore)
+{
+	AActor* CrateActor = CrateBody ? CrateBody->GetOwner() : nullptr;
+	const UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	if (!CrateActor || !Capsule)
+	{
+		return;
+	}
+	if (bIgnore)
+	{
+		// Remove the pair while the crate's body still exists if it goes first (else a stale entry stays on our capsule)
+		CrateActor->OnEndPlay.AddUniqueDynamic(this, &UToTheMoonCharacterMovementComponent::OnStandIgnoredCrateEndPlay);
+	}
+	else
+	{
+		CrateActor->OnEndPlay.RemoveDynamic(this, &UToTheMoonCharacterMovementComponent::OnStandIgnoredCrateEndPlay);
+	}
+
+	const FBodyInstance* CapsuleInstance = Capsule->GetBodyInstance();
+	const FBodyInstance* CrateInstance = CrateBody->GetBodyInstance();
+	const FPhysicsActorHandle CapsuleHandle = CapsuleInstance ? CapsuleInstance->GetPhysicsActor() : nullptr;
+	const FPhysicsActorHandle CrateHandle = CrateInstance ? CrateInstance->GetPhysicsActor() : nullptr;
+	Chaos::FPhysicsSolver* Solver = CrateHandle ? CrateHandle->GetSolver<Chaos::FPhysicsSolver>() : nullptr;
+	if (!CapsuleHandle || !Solver || CapsuleHandle->GetSolver<Chaos::FPhysicsSolver>() != Solver)
+	{
+		return;
+	}
+
+	// Same pattern as UGrabberComponent::SetCrateCapsuleCollisionIgnored. The manager counts pairs, so this and the
+	// grabber's own ignore of a held crate do not undo each other.
+	Solver->EnqueueCommandImmediate([CapsuleHandle, CrateHandle, bIgnore]()
+	{
+		Chaos::FGeometryParticleHandle* const CapsuleParticle = CapsuleHandle->GetHandle_LowLevel();
+		Chaos::FGeometryParticleHandle* const CrateParticle = CrateHandle->GetHandle_LowLevel();
+		Chaos::FPhysicsSolver* const PhysicsThreadSolver = CrateHandle->GetSolver<Chaos::FPhysicsSolver>();
+		if (!CapsuleParticle || !CrateParticle || !PhysicsThreadSolver)
+		{
+			return;
+		}
+		Chaos::FIgnoreCollisionManager& IgnoreManager = PhysicsThreadSolver->GetEvolution()->GetBroadPhase().GetIgnoreCollisionManager();
+		if (bIgnore)
+		{
+			IgnoreManager.AddIgnoreCollisions(CapsuleParticle, CrateParticle);
+		}
+		else
+		{
+			IgnoreManager.RemoveIgnoreCollisions(CapsuleParticle, CrateParticle);
+		}
+	});
+}
+
+void UToTheMoonCharacterMovementComponent::OnStandIgnoredCrateEndPlay(AActor* Actor, EEndPlayReason::Type EndPlayReason)
+{
+	for (int32 Index = StandIgnoredCrates.Num() - 1; Index >= 0; --Index)
+	{
+		UPrimitiveComponent* Component = StandIgnoredCrates[Index].Get();
+		if (!Component || Component->GetOwner() == Actor)
+		{
+			SetCrateCopyCollisionIgnored(Component, false);
+			StandIgnoredCrates.RemoveAtSwap(Index);
+		}
+	}
+}
+
+bool UToTheMoonCharacterMovementComponent::IsNearPhysicsBodies(const FVector& ClientWorldLocation) const
+{
+	const UWorld* World = GetWorld();
+	if (!World || !CharacterOwner || !UpdatedComponent)
+	{
+		return false;
+	}
+
+	// Recent contact or standing on a body. Merely holding a crate does not count (review: that kept the window open
+	// for as long as you carried something); a held crate near us is found by the probe below.
+	const double Now = World->GetTimeSeconds();
+	if (Now - LastPhysicsContactTime <= PhysicsContactTrustSeconds)
+	{
+		return true;
+	}
+	if (const UPrimitiveComponent* Base = Cast<UPrimitiveComponent>(GetMovementBaseObject()))
+	{
+		if (Base->IsSimulatingPhysics())
+		{
+			return true;
+		}
+	}
+
+	// A simulating body close to either position. Probe both: the client may be blocked by its copy of a crate that the
+	// server has already moved away, or walk freely where the server's copy now stands.
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	if (!Capsule)
+	{
+		return false;
+	}
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius() + PhysicsContactProbeMarginCm,
+		Capsule->GetScaledCapsuleHalfHeight() + PhysicsContactProbeMarginCm);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ToTheMoonPhysicsContactProbe), false, CharacterOwner);
+	const FCollisionObjectQueryParams ObjectParams(ECC_PhysicsBody);
+	const FQuat Rotation = UpdatedComponent->GetComponentQuat();
+	const FVector Locations[2] = { ClientWorldLocation, UpdatedComponent->GetComponentLocation() };
+
+	TArray<FOverlapResult> Overlaps;
+	for (const FVector& Location : Locations)
+	{
+		Overlaps.Reset();
+		World->OverlapMultiByObjectType(Overlaps, Location, Rotation, ObjectParams, Shape, Params);
+		for (const FOverlapResult& Overlap : Overlaps)
+		{
+			const UPrimitiveComponent* Component = Overlap.GetComponent();
+			if (Component && Component->IsSimulatingPhysics())
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(float ClientTimeStamp, float DeltaTime, const FVector& Accel, const FVector& ClientWorldLocation, const FVector& RelativeClientLocation, FMovementBaseInterfaceData* ClientMovementBaseInterfaceData, FName ClientBaseBoneName, uint8 ClientMovementMode)
+{
+	using namespace ToTheMoonMovementLocal;
+
+	bTrustClientPositionThisMove = false;
+	if (!Super::ServerExceedsAllowablePositionError(ClientTimeStamp, DeltaTime, Accel, ClientWorldLocation, RelativeClientLocation, ClientMovementBaseInterfaceData, ClientBaseBoneName, ClientMovementMode))
+	{
+		return false;
+	}
+	if (PhysicsContactClientTrustCm <= 0.f || !UpdatedComponent)
+	{
+		return true;
+	}
+
+	// Modes may differ only between walking and falling (standing on a crate copy the server does not have there, or
+	// the reverse); anything else is a real error
+	TEnumAsByte<EMovementMode> ClientMode(MOVE_None);
+	TEnumAsByte<EMovementMode> ClientGroundMode(MOVE_None);
+	uint8 ClientCustomMode = 0;
+	UnpackNetworkMovementMode(ClientMovementMode, ClientMode, ClientCustomMode, ClientGroundMode);
+	const bool bClientWalkOrFall = ClientMode == MOVE_Walking || ClientMode == MOVE_Falling;
+	const bool bServerWalkOrFall = MovementMode == MOVE_Walking || MovementMode == MOVE_Falling;
+	if (!bClientWalkOrFall || !bServerWalkOrFall)
+	{
+		return true;
+	}
+
+	const FVector Difference = ClientWorldLocation - UpdatedComponent->GetComponentLocation();
+	const float Error = Difference.Size();
+	const float VerticalError = FMath::Abs(GetGravitySpaceZ(Difference));
+	if (Error > PhysicsContactClientTrustCm || VerticalError > PhysicsContactTrustMaxVerticalCm || !IsNearPhysicsBodies(ClientWorldLocation))
+	{
+		return true;
+	}
+
+	// Budget: the distance adopted refills at PhysicsContactTrustCmPerSecond, so leaning on crates cannot be used to
+	// move faster than allowed for long
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (TrustBudgetCm < 0.f)
+	{
+		TrustBudgetCm = PhysicsContactClientTrustCm;
+	}
+	else
+	{
+		TrustBudgetCm = FMath::Min(PhysicsContactClientTrustCm, TrustBudgetCm + static_cast<float>(Now - TrustBudgetTime) * PhysicsContactTrustCmPerSecond);
+	}
+	TrustBudgetTime = Now;
+
+	const bool bOverBudget = Error > TrustBudgetCm;
+	if (bOverBudget || !IsTrustedMoveClear(ClientWorldLocation))
+	{
+		if (Error >= TTMMoveTrustLogMinErrorCm && Now - LastTrustLogTime >= TTMMoveTrustLogIntervalSeconds)
+		{
+			LastTrustLogTime = Now;
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: did not trust client position near physics bodies (error %.1f cm, %s); corrected"),
+				*GetNameSafe(CharacterOwner), Error, bOverBudget ? TEXT("over the per-second budget") : TEXT("a wall is in the way"));
+		}
+		return true;
+	}
+	TrustBudgetCm -= Error;
+
+	// The client's and server's copies of the bodies around it differ by a ping: take the client's word for it
+	bTrustClientPositionThisMove = true;
+	bNetworkLargeClientCorrection = false;
+
+	if (Error >= TTMMoveTrustLogMinErrorCm && Now - LastTrustLogTime >= TTMMoveTrustLogIntervalSeconds)
+	{
+		LastTrustLogTime = Now;
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: trusted client position near physics bodies (error %.1f cm, client %s, server %s)"),
+			*GetNameSafe(CharacterOwner), Error, ClientMode == MOVE_Walking ? TEXT("walking") : TEXT("falling"),
+			MovementMode == MOVE_Walking ? TEXT("walking") : TEXT("falling"));
+	}
+	return false;
+}
+
+bool UToTheMoonCharacterMovementComponent::IsTrustedMoveClear(const FVector& ClientWorldLocation) const
+{
+	using namespace ToTheMoonMovementLocal;
+
+	const UWorld* World = GetWorld();
+	const UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	if (!World || !Capsule || !UpdatedComponent)
+	{
+		return false;
+	}
+	const FVector Start = UpdatedComponent->GetComponentLocation();
+	if (Start.Equals(ClientWorldLocation, 0.1))
+	{
+		return true;
+	}
+
+	// Shrunk a little so the floor we stand on (and a wall we lean on) does not count; static geometry only, since the
+	// crates and players in between are exactly what the two copies disagree about
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(
+		FMath::Max(Capsule->GetScaledCapsuleRadius() - TTMMoveTrustSweepShrinkCm, 1.f),
+		FMath::Max(Capsule->GetScaledCapsuleHalfHeight() - TTMMoveTrustSweepShrinkCm, 1.f));
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ToTheMoonTrustedMoveSweep), false, CharacterOwner);
+	TArray<FHitResult> Hits;
+	World->SweepMultiByObjectType(Hits, Start, ClientWorldLocation, UpdatedComponent->GetComponentQuat(),
+		FCollisionObjectQueryParams(ECC_WorldStatic), Shape, Params);
+
+	const ECollisionChannel PawnChannel = UpdatedComponent->GetCollisionObjectType();
+	for (const FHitResult& Hit : Hits)
+	{
+		// Already inside something at the server's spot: not this move's doing, and the engine resolves it next move
+		if (Hit.bStartPenetrating)
+		{
+			continue;
+		}
+		const UPrimitiveComponent* HitComponent = Hit.GetComponent();
+		if (HitComponent && HitComponent->GetCollisionResponseToChannel(PawnChannel) == ECR_Block)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool UToTheMoonCharacterMovementComponent::ServerShouldUseAuthoritativePosition(float ClientTimeStamp, float DeltaTime, const FVector& Accel, const FVector& ClientWorldLocation, const FVector& RelativeClientLocation, FMovementBaseInterfaceData* ClientMovementBaseInterfaceData, FName ClientBaseBoneName, uint8 ClientMovementMode)
+{
+	if (bTrustClientPositionThisMove && UpdatedComponent)
+	{
+		bTrustClientPositionThisMove = false;
+
+		// Teleport the capsule here first. The engine's adopt is a plain move, which gives the capsule's kinematic body a
+		// velocity of (error / frame time) and rams any crate in the way. The engine then sees no location difference and
+		// only copies the client's movement mode and base, if those differ.
+		UpdatedComponent->SetWorldLocation(ClientWorldLocation, false, nullptr, ETeleportType::TeleportPhysics);
+
+		// The engine refreshes floor and base offsets only when it moves us itself, so do it here: the old floor hit
+		// (and the offset on a crate we stand on) belong to the position we just left. If the client's mode or base
+		// differ, the engine also switches to those and refreshes again.
+		UpdateFloorFromAdjustment();
+		SaveBaseLocation();
+		bForceNextFloorCheck = true;
+
+		LastUpdateLocation = UpdatedComponent->GetComponentLocation();
+		LastUpdateRotation = UpdatedComponent->GetComponentQuat();
+		LastUpdateVelocity = Velocity;
+		return true;
+	}
+	return Super::ServerShouldUseAuthoritativePosition(ClientTimeStamp, DeltaTime, Accel, ClientWorldLocation, RelativeClientLocation, ClientMovementBaseInterfaceData, ClientBaseBoneName, ClientMovementMode);
 }
 
 FNetworkPredictionData_Client* UToTheMoonCharacterMovementComponent::GetPredictionData_Client() const

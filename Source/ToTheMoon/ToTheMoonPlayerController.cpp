@@ -116,6 +116,21 @@ namespace TTMUseInteractionHelpers
 	// The local hold bar fills over HoldSeconds + this, so a player who waits for 100% has really held long enough
 	// on the server too (absorbs RPC jitter and the server's 0.05 s check tick).
 	constexpr float UseHudProgressMarginSeconds = 0.1f;
+
+	// The crosshair may slip off the target this long (a network correction nudging the camera, a crewmate walking
+	// through the line) before the local hold lets go.
+	constexpr float UseLookAwayGraceSeconds = 0.2f;
+
+	// Server: lag allowance = the player's ping + this (seconds), before the caps.
+	constexpr float UseLagAllowanceBaseSeconds = 0.15f;
+
+	// Server: a client-reported hold time above this is nonsense and gets clamped (seconds).
+	constexpr float UseMaxReportedHoldSeconds = 60.0f;
+
+	FString DescribeUser(const APlayerController* PC)
+	{
+		return GetNameSafe(PC ? PC->PlayerState.Get() : nullptr);
+	}
 }
 
 void AToTheMoonPlayerController::PlayerTick(float DeltaTime)
@@ -129,10 +144,22 @@ void AToTheMoonPlayerController::PlayerTick(float DeltaTime)
 
 	UseFocusActor = TraceForUsable();
 
-	// Looking away (or the target going away) lets go
-	if (LocalUseTarget.IsValid() && UseFocusActor.Get() != LocalUseTarget.Get())
+	// Looking away lets go, after a short grace so a one-frame slip doesn't cancel the hold
+	if (LocalUseTarget.IsValid())
 	{
-		StopLocalUse();
+		const double Now = GetWorld()->GetTimeSeconds();
+		if (UseFocusActor.Get() == LocalUseTarget.Get())
+		{
+			LocalUseFocusLostTime = -1.0;
+		}
+		else if (LocalUseFocusLostTime < 0.0)
+		{
+			LocalUseFocusLostTime = Now;
+		}
+		else if (Now - LocalUseFocusLostTime >= TTMUseInteractionHelpers::UseLookAwayGraceSeconds)
+		{
+			StopLocalUse(TEXT("looked away"));
+		}
 	}
 }
 
@@ -141,7 +168,7 @@ void AToTheMoonPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReaso
 	// Drop-out mid-hold: release the button so its pressed count stays right
 	if (HasAuthority() && ServerUseTarget.IsValid())
 	{
-		ServerFinishUse(false);
+		ServerFinishUse(false, true, TEXT("cancelled: controller ended play"));
 	}
 
 	if (UWorld* World = GetWorld())
@@ -225,73 +252,85 @@ void AToTheMoonPlayerController::OnUsePressed()
 	}
 
 	// Local state first: on a listen server the RPC runs (and may answer) immediately
+	++LocalUseHoldId;
 	LocalUseTarget = Target;
 	LocalUseStartTime = GetWorld()->GetTimeSeconds();
-	ServerBeginUse(Target);
+	LocalUseFocusLostTime = -1.0;
+	ServerBeginUse(Target, LocalUseHoldId);
 }
 
 void AToTheMoonPlayerController::OnUseReleased()
 {
-	StopLocalUse();
+	StopLocalUse(TEXT("released"));
 }
 
-void AToTheMoonPlayerController::StopLocalUse()
+void AToTheMoonPlayerController::StopLocalUse(const TCHAR* Why)
 {
 	if (LocalUseTarget.IsValid())
 	{
+		const float HeldSeconds = static_cast<float>(GetWorld()->GetTimeSeconds() - LocalUseStartTime);
+		UE_LOG(LogCargo, Log, TEXT("Use (local) #%d on %s: %s after %.2f s."), LocalUseHoldId, *GetNameSafe(LocalUseTarget.Get()), Why, HeldSeconds);
 		LocalUseTarget.Reset();
-		ServerEndUse();
+		LocalUseFocusLostTime = -1.0;
+		ServerEndUse(LocalUseHoldId, HeldSeconds);
 	}
 }
 
-void AToTheMoonPlayerController::ServerBeginUse_Implementation(AActor* Target)
+void AToTheMoonPlayerController::ServerBeginUse_Implementation(AActor* Target, uint8 HoldId)
 {
+	const FString User = TTMUseInteractionHelpers::DescribeUser(this);
+
 	// A new press replaces an old hold (the client already moved on, so no reply for the old one)
 	if (ServerUseTarget.IsValid())
 	{
-		AActor* OldTarget = ServerUseTarget.Get();
-		ServerUseTarget.Reset();
-		GetWorld()->GetTimerManager().ClearTimer(ServerUseTimerHandle);
-		if (IUseInteractable* OldUsable = Cast<IUseInteractable>(OldTarget))
-		{
-			OldUsable->OnUseStopped(this, false);
-		}
+		ServerFinishUse(false, false, FString::Printf(TEXT("replaced by press #%d"), HoldId));
 	}
 
 	IUseInteractable* Usable = Cast<IUseInteractable>(Target);
-	if (!Usable || !IsWithinUseReach(Target))
+	if (!Usable)
 	{
-		UE_LOG(LogCargo, Verbose, TEXT("Use on %s by %s refused: not usable or out of reach."), *GetNameSafe(Target), *GetNameSafe(PlayerState));
-		ClientUseEnded(false);
+		UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s refused: not usable."), HoldId, *GetNameSafe(Target), *User);
+		ClientUseEnded(HoldId, false);
+		return;
+	}
+
+	if (!IsWithinUseReach(Target))
+	{
+		UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s refused: out of reach."), HoldId, *GetNameSafe(Target), *User);
+		ClientUseEnded(HoldId, false);
 		return;
 	}
 
 	if (!HasUseLineOfSight(Target))
 	{
-		UE_LOG(LogCargo, Log, TEXT("Use on %s by %s refused: no line of sight."), *GetNameSafe(Target), *GetNameSafe(PlayerState));
-		ClientUseEnded(false);
+		UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s refused: no line of sight."), HoldId, *GetNameSafe(Target), *User);
+		ClientUseEnded(HoldId, false);
 		return;
 	}
 
 	FText Refusal;
 	if (!Usable->CanStartUse(this, Refusal))
 	{
-		UE_LOG(LogCargo, Log, TEXT("Use on %s by %s refused: %s"), *GetNameSafe(Target), *GetNameSafe(PlayerState), *Refusal.ToString());
+		UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s refused: %s"), HoldId, *GetNameSafe(Target), *User, *Refusal.ToString());
 		if (!Refusal.IsEmpty())
 		{
 			ClientMessage(Refusal.ToString());
 		}
-		ClientUseEnded(false);
+		ClientUseEnded(HoldId, false);
 		return;
 	}
 
 	ServerUseTarget = Target;
+	ServerUseHoldId = HoldId;
 	ServerUseStartTime = GetWorld()->GetTimeSeconds();
 	Usable->OnUseStarted(this);
 
-	if (Usable->GetUseHoldSeconds() <= 0.0f)
+	const float HoldSeconds = Usable->GetUseHoldSeconds();
+	UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s: accepted, hold %.2f s."), HoldId, *GetNameSafe(Target), *User, HoldSeconds);
+
+	if (HoldSeconds <= 0.0f)
 	{
-		ServerFinishUse(true);
+		ServerFinishUse(true, true, TEXT("instant use"));
 		return;
 	}
 
@@ -299,54 +338,97 @@ void AToTheMoonPlayerController::ServerBeginUse_Implementation(AActor* Target)
 	GetWorld()->GetTimerManager().SetTimer(ServerUseTimerHandle, this, &AToTheMoonPlayerController::ServerTickUse, 0.05f, true);
 }
 
-void AToTheMoonPlayerController::ServerEndUse_Implementation()
+void AToTheMoonPlayerController::ServerEndUse_Implementation(uint8 HoldId, float ClientHeldSeconds)
 {
-	if (!ServerUseTarget.IsValid())
-	{
-		return;
-	}
+	const FString User = TTMUseInteractionHelpers::DescribeUser(this);
 
-	// Let go after the server's own clock says the hold was long enough (the 0.05 s check just hadn't fired yet):
-	// that counts. The client already let go, so no reply either way.
+	// Never trust the number as sent
+	const float ReportedSeconds = FMath::IsFinite(ClientHeldSeconds)
+		? FMath::Clamp(ClientHeldSeconds, 0.0f, TTMUseInteractionHelpers::UseMaxReportedHoldSeconds)
+		: 0.0f;
+
 	AActor* Target = ServerUseTarget.Get();
-	const IUseInteractable* HeldUsable = Cast<IUseInteractable>(Target);
-	if (HeldUsable && IsWithinUseReach(Target)
-		&& GetWorld()->GetTimeSeconds() - ServerUseStartTime >= HeldUsable->GetUseHoldSeconds())
+	if (!Target || HoldId != ServerUseHoldId)
 	{
-		ServerFinishUse(true, false);
+		// The hold was refused, already completed or cancelled here, or this release belongs to an older press
+		UE_LOG(LogCargo, Log, TEXT("Use end #%d by %s (client held %.2f s): ignored, no matching hold on the server (current: %s #%d)."),
+			HoldId, *User, ReportedSeconds, *GetNameSafe(Target), ServerUseHoldId);
 		return;
 	}
 
-	ServerUseTarget.Reset();
-	GetWorld()->GetTimerManager().ClearTimer(ServerUseTimerHandle);
-	if (IUseInteractable* Usable = Cast<IUseInteractable>(Target))
+	const IUseInteractable* HeldUsable = Cast<IUseInteractable>(Target);
+	const float HoldSeconds = HeldUsable ? HeldUsable->GetUseHoldSeconds() : 0.0f;
+	const float ServerSeconds = static_cast<float>(GetWorld()->GetTimeSeconds() - ServerUseStartTime);
+	const float Allowance = GetUseHoldLagAllowance(HoldSeconds);
+
+	// The begin RPC can reach the server late (lost packet, resent), so the server's own count runs short. Credit the
+	// client's measured hold, but never more than the server's count + the lag allowance.
+	const float CreditedSeconds = FMath::Max(ServerSeconds, FMath::Min(ReportedSeconds, ServerSeconds + Allowance));
+	const FString Detail = FString::Printf(TEXT("released: client held %.2f s, server counted %.2f s, allowance %.2f s, credited %.2f of %.2f s"),
+		ReportedSeconds, ServerSeconds, Allowance, CreditedSeconds, HoldSeconds);
+
+	if (!HeldUsable)
 	{
-		Usable->OnUseStopped(this, false);
+		ServerFinishUse(false, false, Detail + TEXT(" -> cancelled (target no longer usable)"));
+	}
+	else if (!IsWithinUseReach(Target))
+	{
+		ServerFinishUse(false, false, Detail + TEXT(" -> cancelled (out of reach)"));
+	}
+	else if (CreditedSeconds >= HoldSeconds)
+	{
+		// The client already let go, so no reply either way
+		ServerFinishUse(true, false, Detail + TEXT(" -> complete"));
+	}
+	else
+	{
+		ServerFinishUse(false, false, Detail + TEXT(" -> cancelled (too short)"));
 	}
 }
 
-void AToTheMoonPlayerController::ClientUseEnded_Implementation(bool bCompleted)
+void AToTheMoonPlayerController::ClientUseEnded_Implementation(uint8 HoldId, bool bCompleted)
 {
+	// A late answer for an older press must not cancel the current one
+	if (HoldId != LocalUseHoldId)
+	{
+		UE_LOG(LogCargo, Log, TEXT("Use (local): server ended old press #%d (%s); current press is #%d, ignored."),
+			HoldId, bCompleted ? TEXT("completed") : TEXT("not completed"), LocalUseHoldId);
+		return;
+	}
+
+	if (LocalUseTarget.IsValid())
+	{
+		UE_LOG(LogCargo, Log, TEXT("Use (local) #%d on %s: server ended it (%s)."),
+			HoldId, *GetNameSafe(LocalUseTarget.Get()), bCompleted ? TEXT("completed") : TEXT("refused or cancelled"));
+	}
 	LocalUseTarget.Reset();
+	LocalUseFocusLostTime = -1.0;
 }
 
 void AToTheMoonPlayerController::ServerTickUse()
 {
 	AActor* Target = ServerUseTarget.Get();
 	const IUseInteractable* Usable = Cast<IUseInteractable>(Target);
-	if (!Usable || !IsWithinUseReach(Target))
+	if (!Usable)
 	{
-		ServerFinishUse(false);
+		ServerFinishUse(false, true, TEXT("cancelled: target gone"));
 		return;
 	}
 
-	if (GetWorld()->GetTimeSeconds() - ServerUseStartTime >= Usable->GetUseHoldSeconds())
+	if (!IsWithinUseReach(Target))
 	{
-		ServerFinishUse(true);
+		ServerFinishUse(false, true, TEXT("cancelled: walked out of reach"));
+		return;
+	}
+
+	const float ServerSeconds = static_cast<float>(GetWorld()->GetTimeSeconds() - ServerUseStartTime);
+	if (ServerSeconds >= Usable->GetUseHoldSeconds())
+	{
+		ServerFinishUse(true, true, FString::Printf(TEXT("complete: still held after %.2f s (server timer)"), ServerSeconds));
 	}
 }
 
-void AToTheMoonPlayerController::ServerFinishUse(bool bCompleted, bool bNotifyClient)
+void AToTheMoonPlayerController::ServerFinishUse(bool bCompleted, bool bNotifyClient, const FString& Why)
 {
 	if (UWorld* World = GetWorld())
 	{
@@ -355,6 +437,9 @@ void AToTheMoonPlayerController::ServerFinishUse(bool bCompleted, bool bNotifyCl
 
 	AActor* Target = ServerUseTarget.Get();
 	ServerUseTarget.Reset();
+
+	UE_LOG(LogCargo, Log, TEXT("Use %s #%d on %s by %s: %s"), bCompleted ? TEXT("complete") : TEXT("stop"),
+		ServerUseHoldId, *GetNameSafe(Target), *TTMUseInteractionHelpers::DescribeUser(this), *Why);
 
 	if (IUseInteractable* Usable = Cast<IUseInteractable>(Target))
 	{
@@ -367,8 +452,16 @@ void AToTheMoonPlayerController::ServerFinishUse(bool bCompleted, bool bNotifyCl
 
 	if (bNotifyClient)
 	{
-		ClientUseEnded(bCompleted);
+		ClientUseEnded(ServerUseHoldId, bCompleted);
 	}
+}
+
+float AToTheMoonPlayerController::GetUseHoldLagAllowance(float HoldSeconds) const
+{
+	// Ping is the server's measured round trip for this player (0 for the listen-server host)
+	const float PingSeconds = PlayerState ? PlayerState->GetPingInMilliseconds() * 0.001f : 0.0f;
+	const float Wanted = FMath::Max(0.0f, PingSeconds) + TTMUseInteractionHelpers::UseLagAllowanceBaseSeconds;
+	return FMath::Clamp(Wanted, 0.0f, FMath::Min(UseHoldLagAllowanceMaxSeconds, HoldSeconds * 0.5f));
 }
 
 bool AToTheMoonPlayerController::IsWithinUseReach(const AActor* Target) const

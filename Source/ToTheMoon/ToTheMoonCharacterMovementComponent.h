@@ -99,12 +99,124 @@ public:
 	/** Client's latest grab request id (lets the server tell "request still in flight" from "cheating"). */
 	uint8 CarryRequestId = 0;
 
+	// ---- Crates (edit on BP_FirstPersonCharacter > Character Movement) ----
+
+	/** Walking into a loose crate shoves it: it is set sliding away at (your speed into it) x
+	 *  min(CrateShoveStrengthKg / crate mass, CrateShoveMaxSpeedFactor). Light crates scoot ahead of you, the heavy one
+	 *  creeps and slows you right down. Replaces the engine's push force for crates. 0 = walking never moves crates. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates", meta=(ClampMin="0"))
+	float CrateShoveStrengthKg = 25.f;
+
+	/** Cap on the shove speed as a fraction of your speed into the crate (keeps you pushing, not punting). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates", meta=(ClampMin="0", ClampMax="1"))
+	float CrateShoveMaxSpeedFactor = 0.9f;
+
+	/** Owning client: while you push a crate, and for the round-trip time plus this long (s) after the last contact, its
+	 *  copy ignores the server's (older) position unless the two disagree by more than the allowance below. Then the next
+	 *  server update is taken as usual. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="0"))
+	float CrateShovePredictionSeconds = 0.25f;
+
+	/** Owning client: the shoved copy may be this far (cm) from the server's crate, on top of the lead expected from the
+	 *  ping (crate speed x round trip), before the server's position is taken anyway. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="0"))
+	float CrateShovePredictionMaxErrorCm = 100.f;
+
+	/** Server: around simulating physics bodies (touching or standing on one within PhysicsContactTrustSeconds, or one
+	 *  within PhysicsContactProbeMarginCm) a client's position is accepted up to this far from the server's (cm) and the
+	 *  server adopts it, instead of correcting the client, if the straight path there is clear of walls. The client and
+	 *  server copies of a moving crate never match exactly, so without this every crate contact snaps the client.
+	 *  0 = always correct. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="0"))
+	float PhysicsContactClientTrustCm = 100.f;
+
+	/** Server: the total distance adopted this way refills at this rate (cm/s), up to PhysicsContactClientTrustCm. Caps
+	 *  how much faster than allowed a client could move by leaning on crates. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="0"))
+	float PhysicsContactTrustCmPerSecond = 300.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="0"))
+	float PhysicsContactTrustSeconds = 0.75f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="0"))
+	float PhysicsContactProbeMarginCm = 25.f;
+
+	/** Server: the trust above only covers height differences up to this (cm). A client up on a crate (or down beside
+	 *  one) where the server's character is not is corrected, never adopted. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates|Network", meta=(ClampMin="0"))
+	float PhysicsContactTrustMaxVerticalCm = 30.f;
+
+	/** A crate surface is a floor only when it is this flat (gravity-space normal Z; 0.9 is about 25 degrees). A crate
+	 *  tipped or jammed at an angle is never a ramp to walk up. You can still jump onto a crate's flat top. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crates", meta=(ClampMin="0", ClampMax="1"))
+	float CrateWalkableFloorZ = 0.9f;
+
+	/** Walkable as usual, except crate surfaces steeper than CrateWalkableFloorZ (crates also refuse step-up). */
+	virtual bool IsWalkable(const FHitResult& Hit) const override;
+
+	virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 protected:
+	/** Owning client: no standing weight on crate copies (the server's character presses the real crate; see
+	 *  UpdateClientCrateStandIgnores). Everyone else: engine default. */
+	virtual void ApplyDownwardForce(float DeltaSeconds) override;
+
 	virtual void ControlledCharacterMove(const FVector& InputVector, float DeltaSeconds) override;
 	virtual void MoveAutonomous(float ClientTimeStamp, float DeltaTime, uint8 CompressedFlags, const FVector& NewAccel) override;
 
+	/** Notes contact with simulating bodies (server trust window), then the engine's impact handling. */
+	virtual void HandleImpact(const FHitResult& Hit, float TimeSlice = 0.f, const FVector& MoveDelta = FVector::ZeroVector) override;
+
+	/** Crates (anything with a UGrabbableComponent): the shove above. Other physics bodies: engine default. */
+	virtual void ApplyImpactPhysicsForces(const FHitResult& Impact, const FVector& ImpactAcceleration, const FVector& ImpactVelocity) override;
+
+	/** Server: a position error near physics bodies within PhysicsContactClientTrustCm is not an error (see above). */
+	virtual bool ServerExceedsAllowablePositionError(float ClientTimeStamp, float DeltaTime, const FVector& Accel, const FVector& ClientWorldLocation, const FVector& RelativeClientLocation, FMovementBaseInterfaceData* ClientMovementBaseInterfaceData, FName ClientBaseBoneName, uint8 ClientMovementMode) override;
+
+	/** Server: adopt the client's position (teleporting the capsule, so its physics body does not ram crates) when the
+	 *  error check above trusted it. */
+	virtual bool ServerShouldUseAuthoritativePosition(float ClientTimeStamp, float DeltaTime, const FVector& Accel, const FVector& ClientWorldLocation, const FVector& RelativeClientLocation, FMovementBaseInterfaceData* ClientMovementBaseInterfaceData, FName ClientBaseBoneName, uint8 ClientMovementMode) override;
+
 private:
 	UGrabberComponent* GetGrabber() const;
+
+	/** Server: was this character in contact with a simulating physics body recently, or is one near either position? */
+	bool IsNearPhysicsBodies(const FVector& ClientWorldLocation) const;
+
+	/** Server: can the capsule slide in a straight line from where the server has it to ClientWorldLocation without
+	 *  passing through a wall? (An adopted position is a teleport, so it must not cross one.) */
+	bool IsTrustedMoveClear(const FVector& ClientWorldLocation) const;
+
+	/** Owning client: crate copies under our feet (stood on, or about to be landed on) are not pushed by our capsule's
+	 *  physics body, only by the server's crate through replication. Our capsule landing on the edge of a Small crate
+	 *  tipped the copy while the server's stayed flat (58-133 cm corrections). Movement sweeps still stand on them. */
+	void UpdateClientCrateStandIgnores();
+
+	/** Owning client: physics collision between our capsule and one crate copy off (true) or back on (false). */
+	void SetCrateCopyCollisionIgnored(UPrimitiveComponent* CrateBody, bool bIgnore);
+
+	UFUNCTION()
+	void OnStandIgnoredCrateEndPlay(AActor* Actor, EEndPlayReason::Type EndPlayReason);
+
+	/** Owning client: crate copies currently ignored by UpdateClientCrateStandIgnores. */
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> StandIgnoredCrates;
+
+	/** Owning client: round trip to the server (s, from the player state's ping; 0 if unknown). */
+	float GetClientRoundTripSeconds() const;
+
+	/** Server: adoption budget left (cm) and when it was last refilled (see PhysicsContactTrustCmPerSecond). */
+	float TrustBudgetCm = -1.f;
+	double TrustBudgetTime = 0.0;
+
+	/** World time of the last blocking hit on, or floor of, a simulating physics body (any machine). */
+	double LastPhysicsContactTime = -1000.0;
+
+	/** Server: set by ServerExceedsAllowablePositionError when it trusted the client; read by ServerShouldUseAuthoritativePosition. */
+	bool bTrustClientPositionThisMove = false;
+
+	/** Server: throttle for the "trusted client position" log line. */
+	double LastTrustLogTime = -1000.0;
 
 	/** Locally controlled: copy the grabber's effective carry state into the move values. */
 	void PullLocalCarryState();

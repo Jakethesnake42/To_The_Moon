@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/TimerHandle.h"
 #include "GrabbableComponent.generated.h"
 
 class UGrabberComponent;
@@ -87,8 +88,21 @@ public:
 	 *  within MaxErrorCm, the owner skips replicated physics targets (see ACargoCrate::PostNetReceivePhysicState). */
 	void SetLocalHoldPredictor(UGrabberComponent* Grabber, float MaxErrorCm);
 
-	/** True when the local player predicts the hold, and the server's position ServerLocation is close enough to ignore. */
-	bool ShouldSkipReplicatedTarget(const FVector& ServerLocation) const;
+	/** Client: the local player is pushing this body by walking into it (UToTheMoonCharacterMovementComponent calls this
+	 *  on every contact, so the window lasts while the push does). For Seconds, replicated physics targets within
+	 *  MaxErrorCm + speed x LeadSeconds (the round trip) are skipped, so the local shove is not dragged back to the
+	 *  server's older position. Afterwards the next server update is taken as usual. No effect on the server. */
+	void NoteLocalShove(float Seconds, float MaxErrorCm, float LeadSeconds);
+
+	/** Client: the local player is predicting this body right now (holding it alone, or a shove window). */
+	bool IsLocallyPredicting() const;
+
+	/** True when the local player predicts the hold (or a shove), and the server's state (ServerLocation moving at
+	 *  ServerVelocity) is close enough to ignore. */
+	bool ShouldSkipReplicatedTarget(const FVector& ServerLocation, const FVector& ServerVelocity) const;
+
+	/** Client: stop chasing any replicated target already queued for the body. */
+	void ClearReplicatedTarget();
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -109,4 +123,13 @@ protected:
 	/** Local only (not replicated): the owning client's grabber predicting a hold on this body. */
 	TWeakObjectPtr<UGrabberComponent> LocalHoldPredictor;
 	float LocalHoldMaxErrorCm = 0.f;
+
+	/** Local only: shove prediction window (see NoteLocalShove). */
+	double LocalShoveUntil = -1.0;
+	float LocalShoveMaxErrorCm = 0.f;
+	float LocalShoveLeadSeconds = 0.f;
+	FTimerHandle LocalShoveTimer;
+
+	/** Shove window over (see the comment in the .cpp: it deliberately does not apply the stale latest state). */
+	void OnLocalShoveExpired();
 };

@@ -67,8 +67,8 @@ minute for the heavy crate should always end up better off than a crew that laun
 
 **Straps are out of stage 2.** Straps only matter once the ship shakes (Launch, events), and the stage 2 test
 (count what is in the hold) does not need them. They are a cable/constraint system with their own replication,
-which would double this stage. They should land as their own stage before launch shake needs them (see Build
-stages: 2f), owned by physics-netcode.
+which would double this stage. They should land as their own stage before launch shake needs them, owned by
+physics-netcode. Update (Dec 2026): straps moved to stage 3, `Docs/PreflightChecks_Plan.md` (3b); this replaces 2f.
 
 ### 2. The manifest
 
@@ -242,8 +242,7 @@ Each stage tests on its own; editor-operator wires and tests each, reviewer-qa r
 - **2d. Freeze, forfeits, left-behind removal, Ready button and Use.** [gameplay-coder] Test: the full 2-player test
   above (needs 2a-2c).
 - **2e. Test level, Blueprints, input assets.** [editor-operator] Alongside 2a-2d as each piece lands.
-- **2f. Straps (later, before stage 3 launch shake needs them).** [physics-netcode; gameplay-coder for a "strapped"
-  flag the checklist can read] Not part of stage 2's test.
+- **2f. Straps** moved to stage 3b, see `Docs/PreflightChecks_Plan.md`. Not part of stage 2.
 - **Later art:** dock clock live digits, manifest chalkboard, ready-button lamp. [art-director brief,
   pipeline-artist, gameplay-coder for the digit driver]
 
@@ -274,17 +273,25 @@ reputation exists?
 | 2c Crate data, hold volume, manifest, HUD, reset | Built, needs playtest. Passed. |
 | 2d Freeze, forfeits, removal, Ready button, Use | Built, needs playtest. Passed; two lossy-network misses (issue D). |
 | 2e Test level, Blueprints, input assets | Built. `/Game/Maps/Test/Lvl_CargoBoarding`, `/Game/Cargo/`, `/Game/Input/Actions/IA_Grab/IA_Throw/IA_Use`, driver `Tools/Tests/cargo_driver.py`. |
-| 2f Straps | Not started (own stage, before launch shake). |
+| 2f Straps | Moved to stage 3b (`Docs/PreflightChecks_Plan.md`). |
+| Lag-fix pass (Dec 2026) | Built, tested at 100 and 200 ms by editor-operator; fixes A-H below. Needs a human playtest. Four client-snap cases open. |
+
+Fixed in the lag-fix pass (Dec 2026):
+- A. Solo heavy drag client corrections: fixed (drag is now a force tow with no physics handle).
+- B. `MissionStart` while co-lifting and walking: fixed (server trust near crates, `ResetCount` snap, 0.5 s pass-through after a server release).
+- C. Walking into loose crates: clean at 100 ms; at 200 ms a 3 s push gives Z 133 and corrections up to 15.5 cm (mass-aware shove plus server trust).
+- D. Ready under 2% loss: 30/30 holds completed (press ids and client hold time credit).
+- E. Crate speed clamps: none seen (hold target and relative speed limits).
+- F. Server grab cooldown: verified with `cargo.Grab.DebugSkipClientCooldown 1`.
+- G. Heavy crate standing on end: drag stays flat, and a snag slips the crate in 0.4-0.5 s.
+- H. Ready prompt after Boarding: hidden outside Boarding.
 
 Known issues (open):
-- A. Solo heavy drag gives 2-12 cm client corrections at walk start and stop (maybe the crate/holder collision ignore is not applied in drag mode).
-- B. `MissionStart` while co-lifting and walking snaps the client 18-27 cm at 100 ms, 50-97 cm at 200 ms.
-- C. Walking into a loose crate gives 30-60 cm corrections at 100 and 200 ms.
-- D. Under 2% loss, 2 of about 27 Ready holds of 1.1-1.2 s did not complete (likely the reliable `ServerBeginUse` delayed by loss); not reproducible after.
-- E. Crate speeds of 2553-3854 cm/s get clamped to 2500 when grabbing a small crate while walking, or when a held crate is pinned in the doorway.
-- F. The server grab cooldown never triggers because the client gate filters first (server path untested).
-- G. The heavy crate dragged through the door can end up standing on end.
-- H. The "[E] Ready to Launch (hold)" prompt still shows after Boarding.
+- K. Taps into a light crate give 28-39 cm backward hard snaps at 200 ms.
+- L. A held crate pressing a stack gives 47-51 cm snaps.
+- M. Jumping onto the Small crate tips it and the pawn slides off with corrections (up to about 133 cm at 200 ms).
+- N. Grab-while-walking has many small corrections (max 8.9 cm).
+- Reviewer notes, all addressed in the final lag-fix code: trusted moves are swept against WorldStatic with a 300 cm/s budget; the shove window scales with ping; drag pull is split across holders; the Grab cvar is out of Shipping. Hold speed limits use world velocity, which is fine because the ship never moves (the sky does).
 - I. Stage 2 fee numbers make some forfeits cheaper than the late fee (Small 150, Standard 300, Fragile 500 vs 500). Not a balance: relies on lost pay at Payout (stage 6). economy-designer to set.
 - J. Visual: button cap blooms near-white, the docking collar crosses the doorway, a held 0.9 m crate blocks most of the view.
 
@@ -292,4 +299,6 @@ Playtest checklist (what the next human playtest should do):
 - Solo: `MissionStart Cargo`, `Manifest 0/4`. Grab, drop and throw Small and Standard through the door. Drag Heavy (about 1/3 speed, no jump, cannot throw). Hold E on the button 1 s; release at 0.5 s does nothing. Press Ready outside Boarding: `[Mission]` refusal. `MissionStart` again: crates back, no fees.
 - 2 players: run the 2-player test above (steps 1-10). Co-lift Heavy (stays upright, both slower, no jumping); one lets go and it becomes a drag. Both press Ready in the same second: one phase change, one set of forfeits, same fee lines on both screens.
 - With lag: `Net PktLag=100`, then 200 with 2% loss. Watch for corrections on grab, drop, second holder, slip and refused grab; the held crate must not pass through walls; Ready still completes when released just after 1 s.
+- Lag-fix checks (solo, then 2 players, then `Net PktLag=100` and `200` with `Net PktLoss=2`): walk into Small, Standard and Heavy crates (Small scoots, Heavy creeps; none climbs you); tap a light crate and push it 5 m (no rubber-banding); jump onto a flat crate top and walk off; drag Heavy through the door (flat, slips if snagged, 2 players do not double the pull); take a crate from a holder with `MissionStart` (no snap, 0.5 s pass-through); hold Ready 1.1-1.2 s 20 times (all complete) and out of Boarding (no prompt, `[Mission]` refusal); stand beside a resting crate (no corrections) and check a client copy ends where the server's is; `p.NetShowCorrections 1` and look for `[Move] ... trusted client position`.
+- Break it (lag fix): crate wedged between you and a wall or door frame at 200 ms (you must not end up inside the wall); hold a crate and walk into the bay wall repeatedly; spam grab with `cargo.Grab.DebugSkipClientCooldown 1` (server refuses with the request cooldown line); press and release Ready rapidly, and alternate with a second player; late-join after a crate reset.
 - Break it: throw crates off the dock, at a player and at the far wall; half a crate through the door (not counted); spam grab and drop; client quits holding or co-lifting; `MissionStart`, `MissionNext`, `MissionJump Boarding/Launch` while carrying (especially co-lifting, issue B); `CargoToHold` and `CargoToDock` before and after the freeze (count stays frozen); Ready then immediate `MissionStart`; disconnect mid-hold on the button (cap pops back up); press Use through the bulkhead (refused); drag Heavy through the door (issue G); late joiner mid-Boarding and after Launch.

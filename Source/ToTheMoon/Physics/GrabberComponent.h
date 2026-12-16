@@ -65,8 +65,12 @@ struct FGrabberNetState
  *
  *  Hold modes:
  *  - Camera hold (lifted, single holder): the grab point is sprung to a point in front of the camera; yaw follows the view.
- *  - Tether (dragging, or two people lifting): the grab point keeps a set distance from the holder in whatever
- *    direction it already is, so you can drag it behind you or carry one end of a stretcher.
+ *  - Tether (two people lifting) and Drag (too heavy to lift): the grab point keeps a set distance from the holder in
+ *    whatever direction it already is, so you can drag it behind you or carry one end of a stretcher. A drag pulls low
+ *    and with a capped force, so a snagged crate slips out of your hands rather than flipping onto its end.
+ *
+ *  Stability: the hold target is speed limited (server move bursts), a held crate's speed relative to its holder is
+ *  capped (pinned crates popping free), and co-lifts / drags get a soft upright drive.
  */
 UCLASS(ClassGroup=(Physics), meta=(BlueprintSpawnableComponent))
 class TOTHEMOON_API UGrabberComponent : public UActorComponent
@@ -203,6 +207,62 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0.05", ClampMax="3"))
 	float CoLiftUprightDampingRatio = 0.7f;
 
+	/** Solo drag: same upright drive, softer, so a dragged crate rocks over bumps but settles flat instead of ending up
+	 *  on its end. 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0"))
+	float DragUprightStiffness = 20.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0.05", ClampMax="3"))
+	float DragUprightDampingRatio = 0.7f;
+
+	/** Drag: the pull is capped at floor friction (the crate's physical material, mu x g) plus this much, in g (mass
+	 *  independent). Pulled low, the total stays under what flips the crate onto its end when it snags, so a snagged crate
+	 *  slips out of your hands instead. Higher = drags over sills and bumps more readily, tips more. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0", ClampMax="5"))
+	float DragMaxPullG = 0.8f;
+
+	/** Drag: how hard the crate closes the gap to the tether point, as speed per cm of gap (1/s). Higher = tighter tow. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0"))
+	float DragPositionGain = 4.f;
+
+	/** Drag: how quickly the crate matches the speed it should have (s). Lower = stiffer, higher = more lag and sway. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0.02"))
+	float DragResponseSeconds = 0.15f;
+
+	/** Drag: top speed of the dragged end (cm/s), so a gap is closed calmly rather than yanked. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="50"))
+	float DragMaxSpeedCmS = 400.f;
+
+	/** Drag: the crate slips out of your hands when its pull point lags the tether point by more than this (cm) for
+	 *  DragSlipGraceSeconds. A free drag stays within a few cm, so this only fires on a real snag. At drag speed (198)
+	 *  60 cm + 0.2 s = a slip about 0.5 s after the crate stalls. Higher = more forgiving. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="20"))
+	float DragSlipDistanceCm = 60.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0"))
+	float DragSlipGraceSeconds = 0.2f;
+
+	/** Solo drag: the crate is pulled at its grab point lowered to this fraction of its centre-of-mass height (pivot at
+	 *  the bottom). Low pulls slide the crate; high pulls tip it. 1 = pull at the centre of mass height. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0", ClampMax="1"))
+	float DragPullHeightRatio = 0.5f;
+
+	/** The hold target moves at most this fast (cm/s). Smooths the jumps the server sees when a client's moves arrive in
+	 *  bursts (lag, packet loss), which would otherwise kick the crate through the hold spring's damping. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="100"))
+	float HoldTargetMaxSpeedCmS = 2500.f;
+
+	/** A held crate moves at most this fast relative to its holder (cm/s). Stops the hold spring slinging a crate that
+	 *  was pinned (door frame) and then pops free. Lower = calmer, laggier swings. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="100"))
+	float HeldMaxRelativeSpeedCmS = 1000.f;
+
+	/** When the server takes a crate out of your hands (mission reset, slip, holder left), you keep passing through it
+	 *  for at least this long (s, then until you no longer overlap it). Covers the time the client still sees the crate
+	 *  where it was. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Network", meta=(ClampMin="0"))
+	float ServerReleaseIgnoreSeconds = 0.5f;
+
 	// ---- Input entry points (owning client or listen-server host) ----
 
 	/** Grab what the camera looks at, or drop what is held. */
@@ -225,6 +285,10 @@ public:
 	/** Jumping is blocked while holding something heavier than this player's own lift capacity. */
 	UFUNCTION(BlueprintPure, Category="Grab")
 	bool IsJumpBlocked() const { return GetEffectiveState().bBlockJump; }
+
+	/** World time this machine last saw us holding something (now while holding, -1000 if never). The movement
+	 *  component's server trust window near physics bodies reads it. */
+	double GetLastHoldTime() const { return LastHoldTime; }
 
 	// ---- Server ----
 
@@ -270,7 +334,8 @@ protected:
 	void ServerThrow(uint8 RequestId);
 
 private:
-	enum class EHoldMode : uint8 { None, Camera, Tether };
+	/** Camera: lifted alone. Tether: co-lift (two or more holders). Drag: too heavy to lift (pulled low, force capped). */
+	enum class EHoldMode : uint8 { None, Camera, Tether, Drag };
 
 	ACharacter* GetCharacter() const;
 	bool IsOwnerLocallyControlled() const;
@@ -295,8 +360,24 @@ private:
 	/** Server: record a request id from the owning client (ends "request in flight" trust). */
 	void NoteServerRequestReceived(uint8 RequestId);
 
-	/** Server, two-person lift: roll / pitch drive that keeps the crate upright (the lead holder applies it). */
-	void ApplyCoLiftUpright(UGrabbableComponent* Grabbable, float DeltaTime);
+	/** Roll / pitch drive that keeps the crate upright, yaw free (the lead holder applies it). Co-lift and drag. */
+	void ApplyUprightDrive(UGrabbableComponent* Grabbable, float Stiffness, float DampingRatio);
+
+	/** Drag (no physics handle): horizontal force at the held point that tows the crate behind the holder at their speed,
+	 *  with floor friction fed forward and the total capped (DragMaxPullG). Server, and the owning client's solo hold. */
+	void ApplyDragForce(UGrabbableComponent* Grabbable, const FVector& DesiredPoint, const FVector& HeldPoint);
+
+	/** Friction coefficient of the body's physical material (0.7 if none). */
+	static float GetDragFrictionCoefficient(const UPrimitiveComponent* Body);
+
+	/** Held crate may not move faster than HeldMaxRelativeSpeedCmS relative to the holder (whoever runs the handle). */
+	void LimitHeldRelativeSpeed(UGrabbableComponent* Grabbable);
+
+	/** Where the handle pulls the crate, in its body's local space (the grab point, lowered for a drag). */
+	FVector ComputeHandleLocalPoint(const UGrabbableComponent* Grabbable, int32 GrabPointIndex, EHoldMode Mode) const;
+
+	/** World position of the point the handle holds. */
+	FVector GetHandlePointWorld(const UGrabbableComponent* Grabbable) const;
 
 	/** Owning client: tell the grabbable whether we run a predicted hold on it (it then skips replicated targets). */
 	void SetLocalHoldPrediction(UGrabbableComponent* Grabbable);
@@ -338,6 +419,17 @@ private:
 	int32 HandleGrabPointIndex = INDEX_NONE;
 	EHoldMode HandleMode = EHoldMode::None;
 	float HandleYawOffsetDeg = 0.f;
+	/** Point the handle holds, in the body's local space. */
+	FVector HandleLocalPoint = FVector::ZeroVector;
+	/** Last target given to the handle (speed-limited, see HoldTargetMaxSpeedCmS). */
+	FVector LastHandleTarget = FVector::ZeroVector;
+	bool bHasLastHandleTarget = false;
+
+	/** See GetLastHoldTime. */
+	double LastHoldTime = -1000.0;
+
+	/** Server: the next release was not asked for by the player (reset, slip, left): un-ignore the crate late. */
+	bool bServerInitiatedRelease = false;
 
 	/** Seconds the grab point has been past AutoDropDistanceCm (server). */
 	float OverDistanceSeconds = 0.f;
@@ -347,6 +439,8 @@ private:
 	struct FPendingUnignore
 	{
 		TWeakObjectPtr<AActor> Actor;
+		/** Keep ignoring at least until this time, even when no longer overlapping (server-initiated releases). */
+		double MinTime = 0.0;
 		double Deadline = 0.0;
 	};
 	TArray<FPendingUnignore> PendingUnignore;
