@@ -17,6 +17,7 @@
 #include "Physics/GrabbableComponent.h"
 #include "EngineUtils.h"
 #include "ToTheMoonCharacterMovementComponent.h"
+#include "ToTheMoonPlayerController.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -89,15 +90,20 @@ namespace ToTheMoonCharacterLocal
 	/** ShipDock: the clunk comes this long after the brake ends (s), like the plan's T+7 brake end and T+8 clamp. */
 	constexpr float ShipDebugDockClunkDelaySeconds = 1.f;
 
-	/** The clamp clunk, sideways (random side) plus the hop. */
-	void ShipDebugClunk(AShipInteriorVolume* Volume, float SidewaysCmS)
+	/** The clamp clunk, sideways plus the hop. SignedSidewaysCmS > 0: toward GetSideDirection(), < 0: the other way,
+	 *  0: the default speed toward a random side. Returns the kick's horizontal part. */
+	FVector ShipDebugClunk(AShipInteriorVolume* Volume, float SignedSidewaysCmS)
 	{
 		if (!Volume)
 		{
-			return;
+			return FVector::ZeroVector;
 		}
-		const float Side = FMath::RandBool() ? 1.f : -1.f;
-		Volume->KickAllLoose(Volume->GetSideDirection() * (SidewaysCmS * Side) + FVector::UpVector * ShipDebugClunkHopCmS, ShipDebugClunkSpreadCmS);
+		const float Sideways = FMath::IsNearlyZero(SignedSidewaysCmS)
+			? ShipDebugClunkSidewaysCmS * (FMath::RandBool() ? 1.f : -1.f)
+			: SignedSidewaysCmS;
+		const FVector Horizontal = Volume->GetSideDirection() * Sideways;
+		Volume->KickAllLoose(Horizontal + FVector::UpVector * ShipDebugClunkHopCmS, ShipDebugClunkSpreadCmS);
+		return Horizontal;
 	}
 }
 
@@ -227,6 +233,13 @@ void AToTheMoonCharacter::DoJumpEnd()
 
 void AToTheMoonCharacter::DoGrab()
 {
+	// Passengers first (take a hand, let go, put down): the controller sends it to the server and the grabber sits out
+	AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetController());
+	if (PC && PC->HandlePassengerGrabInput(false))
+	{
+		return;
+	}
+
 	if (Grabber)
 	{
 		Grabber->RequestGrabOrDrop();
@@ -235,6 +248,13 @@ void AToTheMoonCharacter::DoGrab()
 
 void AToTheMoonCharacter::DoThrow()
 {
+	// Passengers first (pick up, put down)
+	AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetController());
+	if (PC && PC->HandlePassengerGrabInput(true))
+	{
+		return;
+	}
+
 	if (Grabber)
 	{
 		Grabber->RequestThrow();
@@ -326,9 +346,9 @@ void AToTheMoonCharacter::ShipBrake(const FString& Intensity)
 void AToTheMoonCharacter::ShipClunk(const FString& SidewaysCmS)
 {
 #if !UE_BUILD_SHIPPING
-	const float Value = FCString::Atof(*SidewaysCmS);
-	ServerShipMotionDebug(static_cast<uint8>(ToTheMoonCharacterLocal::EShipDebugCmd::Clunk),
-		Value > 0.f ? Value : ToTheMoonCharacterLocal::ShipDebugClunkSidewaysCmS);
+	// Signed: + toward the volume's side direction, - the other way, none (0) a random side at the default speed
+	const float Value = FCString::Atof(*SidewaysCmS.TrimStartAndEnd());
+	ServerShipMotionDebug(static_cast<uint8>(ToTheMoonCharacterLocal::EShipDebugCmd::Clunk), FMath::IsFinite(Value) ? Value : 0.f);
 #endif
 }
 
@@ -430,9 +450,9 @@ void AToTheMoonCharacter::ServerShipMotionDebug_Implementation(uint8 Command, fl
 	{
 		TArray<UPrimitiveComponent*> Bodies;
 		Volume->GatherLooseBodies(Bodies);
-		ToTheMoonCharacterLocal::ShipDebugClunk(Volume, FMath::Clamp(Value, 0.f, 2000.f));
-		Reply(FString::Printf(TEXT("ShipClunk: %d loose bod%s kicked %.0f cm/s sideways + %.0f hop"), Bodies.Num(), Bodies.Num() == 1 ? TEXT("y") : TEXT("ies"),
-			Value, ToTheMoonCharacterLocal::ShipDebugClunkHopCmS));
+		const FVector Sideways = ToTheMoonCharacterLocal::ShipDebugClunk(Volume, FMath::Clamp(Value, -2000.f, 2000.f));
+		Reply(FString::Printf(TEXT("ShipClunk: %d loose bod%s kicked %s cm/s sideways + %.0f hop"), Bodies.Num(), Bodies.Num() == 1 ? TEXT("y") : TEXT("ies"),
+			*Sideways.ToCompactString(), ToTheMoonCharacterLocal::ShipDebugClunkHopCmS));
 		break;
 	}
 	case EShipDebugCmd::Dock:
@@ -446,7 +466,7 @@ void AToTheMoonCharacter::ServerShipMotionDebug_Implementation(uint8 Command, fl
 			const TWeakObjectPtr<AShipInteriorVolume> WeakVolume(Volume);
 			World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(Volume, [WeakVolume]()
 			{
-				ToTheMoonCharacterLocal::ShipDebugClunk(WeakVolume.Get(), ToTheMoonCharacterLocal::ShipDebugClunkSidewaysCmS);
+				ToTheMoonCharacterLocal::ShipDebugClunk(WeakVolume.Get(), 0.f);
 			}), ClunkDelay, false);
 		}
 		Reply(FString::Printf(TEXT("ShipDock: docking brake %.1f s, clunk at T+%.1f s (ShipStop does not cancel the clunk)"), Params.DurationSeconds, ClunkDelay));

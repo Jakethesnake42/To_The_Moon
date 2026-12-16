@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Engine/NetSerialization.h"
+#include "Physics/PassengerPhysicsTypes.h"
 #include "ShipInteriorVolume.generated.h"
 
 class UBoxComponent;
@@ -12,6 +13,21 @@ class UArrowComponent;
 class UPrimitiveComponent;
 class UCameraShakeBase;
 class APlayerController;
+
+/**
+ *  Server only: the ship moved (AShipInteriorVolume::OnShipMotionImpulse). For things that are not physics bodies
+ *  (passengers) to react to the fake motion. Direction is a horizontal unit vector; Strength is about 0..1:
+ *  - LaunchJolt: at each launch jolt. Direction = aft (the way loose things slide at launch; the jolt's own sideways
+ *    rattle is not included). Strength = jolt speed / MotionImpulseJoltReferenceCmS (105 = the biggest jolt at
+ *    Intensity 1, so 0.33-1 at full burn, less in the ramps; up to 2 with the gyro off).
+ *  - DockingBrake: once when the brake starts (Strength = its push vs the launch push, 0.86 by default; x Intensity),
+ *    then at each brake jolt (Strength as for LaunchJolt: 0.2-0.57). Direction = toward the nose.
+ *  - DockingClunk: KickAllLoose while the brake runs or within ClunkAfterBrakeWindowSeconds of its end. Direction = the
+ *    kick's horizontal direction (sideways), Strength = its horizontal speed / MotionImpulseKickReferenceCmS (80 = the
+ *    stage 4 clamp clunk = 1.0).
+ *  - Kick: any other KickAllLoose (debug ShipClunk), same Direction and Strength as DockingClunk.
+ */
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnShipMotionImpulse, EShipMotionImpulseKind /*Kind*/, FVector /*Direction*/, float /*Strength*/);
 
 /** Which way a ship shake pushes loose bodies along the ship's long axis. */
 UENUM(BlueprintType)
@@ -313,6 +329,12 @@ public:
 	UFUNCTION(BlueprintPure, Category="Ship")
 	bool IsDrafting() const { return NetState.bDrafting; }
 
+	// ---- Passengers (Docs/PassengerRuns_Plan.md, Decision 6) ----
+
+	/** Server only: fires at each launch jolt, at the docking brake's start and jolts, and on KickAllLoose (clunk). See
+	 *  FOnShipMotionImpulse for Direction and Strength. Characters are never pushed by the volume: listeners move them. */
+	FOnShipMotionImpulse OnShipMotionImpulse;
+
 	/** Centre of the volume's aft face (debug draft doorway). */
 	FVector GetAftFaceCentre() const;
 
@@ -369,6 +391,19 @@ protected:
 	/** Held bodies get this share of the shake, jolts and draft (the holder's spring fights it anyway). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning", meta=(ClampMin="0", ClampMax="1"))
 	float HeldBodyScale = 0.3f;
+
+	/** OnShipMotionImpulse: a jolt of this speed (cm/s) has Strength 1. Default 105 = the biggest launch jolt at Intensity 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Passengers", meta=(ClampMin="1"))
+	float MotionImpulseJoltReferenceCmS = 105.f;
+
+	/** OnShipMotionImpulse: a KickAllLoose of this horizontal speed (cm/s) has Strength 1. Default 80 = the clamp clunk. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Passengers", meta=(ClampMin="1"))
+	float MotionImpulseKickReferenceCmS = 80.f;
+
+	/** A KickAllLoose up to this long (s) after the docking brake ends is a DockingClunk (else a Kick). The stage 4
+	 *  timeline brakes T+0.5..T+7 and clunks at T+8. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Passengers", meta=(ClampMin="0"))
+	float ClunkAfterBrakeWindowSeconds = 3.f;
 
 	/** Stability: one jolt is clamped (and logged) to this (cm/s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Safety", meta=(ClampMin="0"))
@@ -430,6 +465,12 @@ private:
 
 	/** Server: start any shake (launch or brake) from Params as given; Label is for the log. */
 	void StartShakeInternal(const FShipShakeParams& Params, const TCHAR* Label);
+
+	/** Server: motion-clock time the docking brake last ran (DockingClunk vs Kick). */
+	double LastDockingBrakeTime = -1000.0;
+
+	/** Server: broadcast OnShipMotionImpulse (logged at Verbose). */
+	void BroadcastMotionImpulse(EShipMotionImpulseKind Kind, const FVector& Direction, float Strength);
 
 	/** Server: the KickAllLoose harder-knock window (motion clock) and its scale. */
 	double KickImpactUntilTime = -1.0;

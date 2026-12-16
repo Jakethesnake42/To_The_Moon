@@ -1159,7 +1159,15 @@ void ULaunchSequenceComponent::GroundCrewSweep()
 		++Swept;
 
 		UE_LOG(LogPreflight, Log, TEXT("Ground crew took %s off the dock at lift-off%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
-		ChargeFee(FText::Format(LOCTEXT("FeeLeftOnDock", "Left on the dock at launch: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
+		if (Entry && UCargoManifestComponent::IsLuggageEntry(*Entry))
+		{
+			// A passenger's bag (stage 7): a Passengers line
+			ChargeFee(FText::Format(LOCTEXT("FeeLuggageLeftOnDock", "Lost luggage: {0} (left on the dock at launch)"), FText::FromString(Label)), Fee, EMissionFeeCategory::Passengers);
+		}
+		else
+		{
+			ChargeFee(FText::Format(LOCTEXT("FeeLeftOnDock", "Left on the dock at launch: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
+		}
 	}
 
 	if (Swept > 0)
@@ -1433,6 +1441,7 @@ void ULaunchSequenceComponent::LoseOverboard(AActor* Actor, UCargoItemComponent*
 	const FCargoManifestEntry* Entry = Manifest ? Manifest->FindEntryForCrate(Actor) : nullptr;
 	const FString Label = TTMLaunchSeqHelpers::LaunchSeqCargoLabel(Actor, Item);
 	const FPreflightConsequenceFees Fees = GetFees();
+	const bool bLuggage = Entry && UCargoManifestComponent::IsLuggageEntry(*Entry);
 
 	int32 Fee = 0;
 	if (Entry)
@@ -1453,7 +1462,15 @@ void ULaunchSequenceComponent::LoseOverboard(AActor* Actor, UCargoItemComponent*
 	}
 
 	UE_LOG(LogPreflight, Warning, TEXT("Lost overboard: %s%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
-	ChargeFee(FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
+	if (bLuggage)
+	{
+		// A passenger's bag (stage 7): its declared value, under Passengers
+		ChargeFee(FText::Format(LOCTEXT("FeeLuggageOverboard", "Lost luggage: {0} (overboard)"), FText::FromString(Label)), Fee, EMissionFeeCategory::Passengers);
+	}
+	else
+	{
+		ChargeFee(FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
+	}
 
 	// The loose cart rolling out of the door is the runaway cart's consequence
 	const ACartBay* Bay = TTMLaunchSeqHelpers::LaunchSeqFindFirst<ACartBay>(this);

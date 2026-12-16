@@ -9,6 +9,7 @@
 #include "Arrival/ArrivalTypes.h"
 #include "Refuel/RefuelTypes.h"
 #include "Payout/PayoutTypes.h"
+#include "Passengers/PassengerTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -77,6 +78,11 @@ public:
 	/** Gibby's stamp thresholds and the bonuses (Docs/RefuelPayout_Plan.md, stage 6). Numbers: Docs/Economy.md. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Payout")
 	FPayoutTuning PayoutTuning;
+
+	/** Passenger runs (Docs/PassengerRuns_Plan.md, stage 7): the roster, boarding release, walk speeds, reactions, fare
+	 *  and fees. Read on Passenger and Mixed runs only. PLACEHOLDERS: money for economy-designer. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers")
+	FPassengerRunTuning PassengerTuning;
 
 	/** Built-in fallback phase list for a run type, used when no template asset is assigned. Numbers: Docs/Economy.md
 	 *  (Data/Milestone3_Economy.csv). */

@@ -29,9 +29,15 @@ struct FCargoManifestEntry
 	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
 	TObjectPtr<AActor> Crate = nullptr;
 
-	/** Centre of the crate is inside the hold (live during Boarding, final once the manifest is closed). */
+	/** Aboard (live during Boarding, final once the manifest is closed): a crate's centre is inside a hold volume; a bag's
+	 *  is inside a hold volume (the LUGGAGE rack) or anywhere else inside the ship interior (aboard but loose). */
 	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
 	bool bAboard = false;
+
+	/** Centre inside a hold volume right now (for a bag: stowed in the LUGGAGE rack; the HUD's "Bags 3/4 in rack").
+	 *  Live while the manifest is open, frozen with bAboard at its close. */
+	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
+	bool bInHold = false;
 
 	/** Not in the hold when Boarding ended: its forfeit fee has been charged (once per mission). */
 	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
@@ -49,6 +55,10 @@ struct FCargoManifestEntry
 	 *  next MissionStart). */
 	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
 	bool bDelivered = false;
+
+	/** Bags only (passenger runs): the owner's short name from the roster ("Fitch"), for "L-04 Fitch's trunk". */
+	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
+	FString LuggageOwnerName;
 };
 
 /** The whole manifest, replicated as one struct so clients get the count and the closed flag together. */

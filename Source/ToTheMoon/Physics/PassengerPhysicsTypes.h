@@ -1,0 +1,36 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PassengerPhysicsTypes.generated.h"
+
+/**
+ *  What a crew member is doing with a passenger (Docs/PassengerRuns_Plan.md, Decision 3). Set on the server through
+ *  UToTheMoonCharacterMovementComponent::SetPassengerCarryMode; part of the predicted move like the crate carry speed.
+ *  None = full speed, Leading = x0.85 (holding a hand), Carrying = x0.5 and no jump (over the shoulder).
+ */
+UENUM()
+enum class ETTMPassengerCarryMode : uint8
+{
+	None,
+	Leading,
+	Carrying
+};
+
+/**
+ *  Server-only ship motion events (AShipInteriorVolume::OnShipMotionImpulse), for things that are not physics bodies
+ *  (passengers) to react to the fake ship motion. See the delegate's comment for Direction and Strength per kind.
+ */
+UENUM()
+enum class EShipMotionImpulseKind : uint8
+{
+	/** One random jolt of the launch shake (aft push). */
+	LaunchJolt,
+	/** The docking brake: once when it starts, then at each of its (smaller) jolts. Push toward the nose. */
+	DockingBrake,
+	/** KickAllLoose during or right after a docking brake: the clamps closing. Sideways. */
+	DockingClunk,
+	/** Any other KickAllLoose (debug clunk, later events). */
+	Kick
+};

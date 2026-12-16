@@ -1,0 +1,1753 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Passengers/PassengerManifestComponent.h"
+#include "Passengers/PassengerCharacter.h"
+#include "Passengers/PassengerMotionBridge.h"
+#include "Passengers/PassengerPoints.h"
+#include "Passengers/PassengerSeat.h"
+#include "Arrival/ArrivalSequenceComponent.h"
+#include "Cargo/CargoCrateType.h"
+#include "Cargo/CargoManifestComponent.h"
+#include "Mission/MissionDirectorComponent.h"
+#include "Mission/MissionTemplate.h"
+#include "Physics/GrabberComponent.h"
+#include "Physics/ShipInteriorVolume.h"
+#include "Preflight/LaunchSequenceComponent.h"
+#include "Preflight/PreflightChecklistComponent.h"
+#include "Preflight/ShipExteriorVolume.h"
+#include "Preflight/ShipMotionBridge.h"
+#include "ToTheMoonGameMode.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+
+#define LOCTEXT_NAMESPACE "PassengerManifest"
+
+namespace TTMPaxManifestLocal
+{
+	using TTMPassengerMotionBridge::EPaxCarryMode;
+	using TTMPassengerMotionBridge::EPaxImpulseKind;
+
+	bool PaxEntriesDiffer(const FPassengerManifestEntry& A, const FPassengerManifestEntry& B)
+	{
+		return A.Passenger != B.Passenger || A.Status != B.Status || A.SeatId != B.SeatId || A.bBelted != B.bBelted
+			|| A.LedByName != B.LedByName || A.CarriedByName != B.CarriedByName || A.Tumbles != B.Tumbles
+			|| A.bReleased != B.bReleased || A.bAboard != B.bAboard || A.bLeftBehind != B.bLeftBehind
+			|| A.bAboardAtLiftoff != B.bAboardAtLiftoff || A.bThrownFeeCharged != B.bThrownFeeCharged;
+	}
+
+	FString PaxCrewName(const APawn* Crew)
+	{
+		if (!Crew)
+		{
+			return FString();
+		}
+		const APlayerState* PlayerState = Crew->GetPlayerState();
+		return PlayerState ? PlayerState->GetPlayerName() : Crew->GetName();
+	}
+
+	FString PaxShortLabel(const FPassengerManifestEntry& Entry)
+	{
+		return FString::Printf(TEXT("%s %s"), *Entry.PassengerId.ToString(), *Entry.ShortName);
+	}
+
+	/** Luggage on the cargo manifest: counts (in the rack = stowed; aboard elsewhere in the ship = loose) and the lost
+	 *  labels ("L-04 Trunk"). */
+	void PaxCountBags(const UObject* WorldContextObject, int32& OutTotal, int32& OutInRack, int32& OutLoose, TArray<FString>& OutLost)
+	{
+		OutTotal = 0;
+		OutInRack = 0;
+		OutLoose = 0;
+		const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(WorldContextObject);
+		if (!Cargo)
+		{
+			return;
+		}
+		for (const FCargoManifestEntry& Entry : Cargo->GetManifest().Entries)
+		{
+			if (!UCargoManifestComponent::IsLuggageEntry(Entry))
+			{
+				continue;
+			}
+			++OutTotal;
+			OutInRack += (Entry.bInHold && !Entry.bLost) ? 1 : 0;
+			OutLoose += (Entry.bAboard && !Entry.bInHold && !Entry.bLost) ? 1 : 0;
+			if (Entry.bForfeited || Entry.bLost)
+			{
+				const FString TypeName = Entry.CrateType ? Entry.CrateType->GetDisplayNameOrAssetName().ToString() : FString(TEXT("bag"));
+				OutLost.Add(FString::Printf(TEXT("%s %s"), *Entry.ManifestId.ToString(), *TypeName));
+			}
+		}
+	}
+
+	/** Server: closest distance from a point to the passenger's capsule surface. */
+	float PaxDistanceToCapsule(const APassengerCharacter* Passenger, const FVector& Point)
+	{
+		const UCapsuleComponent* Capsule = Passenger->GetCapsuleComponent();
+		const float Radius = Capsule ? Capsule->GetScaledCapsuleRadius() : 34.0f;
+		const float HalfHeight = Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 88.0f;
+		const FVector Centre = Passenger->GetActorLocation();
+		const FVector Axis(0.0f, 0.0f, FMath::Max(0.0f, HalfHeight - Radius));
+		return FMath::Max(0.0f, FMath::PointDistToSegment(Point, Centre - Axis, Centre + Axis) - Radius);
+	}
+}
+
+UPassengerManifestComponent::UPassengerManifestComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+}
+
+UPassengerManifestComponent* UPassengerManifestComponent::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? GameState->FindComponentByClass<UPassengerManifestComponent>() : nullptr;
+}
+
+void UPassengerManifestComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UPassengerManifestComponent, Manifest);
+}
+
+bool UPassengerManifestComponent::HasServerAuthority() const
+{
+	return GetOwner() && GetOwner()->HasAuthority();
+}
+
+void UPassengerManifestComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	UMissionDirectorComponent* Director = GetOwner()->FindComponentByClass<UMissionDirectorComponent>();
+	if (!Director)
+	{
+		UE_LOG(LogPassengers, Error, TEXT("Passenger manifest: no mission director on %s; passengers will never board."), *GetNameSafe(GetOwner()));
+		return;
+	}
+
+	Director->OnMissionStarted.AddDynamic(this, &UPassengerManifestComponent::HandleMissionStarted);
+	Director->OnPhaseChanged.AddDynamic(this, &UPassengerManifestComponent::HandlePhaseChanged);
+
+	TryBindShipMotion();
+	UE_LOG(LogPassengers, Log, TEXT("Passenger manifest ready (physics-netcode APIs: carry mode %s, ship motion event %s, passenger launch %s)."),
+		TTMPassengerMotionBridge::HasCarryMode() ? TEXT("yes") : TEXT("FALLBACK"),
+		TTMPassengerMotionBridge::HasShipMotionImpulse() ? TEXT("yes") : TEXT("FALLBACK"),
+		TTMPassengerMotionBridge::HasPassengerLaunch() ? TEXT("yes") : TEXT("FALLBACK"));
+}
+
+void UPassengerManifestComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(TickTimerHandle);
+		World->GetTimerManager().ClearTimer(FallbackTimerHandle);
+	}
+
+	if (UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr)
+	{
+		Director->OnMissionStarted.RemoveDynamic(this, &UPassengerManifestComponent::HandleMissionStarted);
+		Director->OnPhaseChanged.RemoveDynamic(this, &UPassengerManifestComponent::HandlePhaseChanged);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void UPassengerManifestComponent::TryBindShipMotion()
+{
+	if (bShipMotionBound)
+	{
+		return;
+	}
+
+	TWeakObjectPtr<UPassengerManifestComponent> WeakThis(this);
+	bShipMotionBound = TTMPassengerMotionBridge::BindShipMotionImpulse(this, this,
+		[WeakThis](TTMPassengerMotionBridge::EPaxImpulseKind Kind, const FVector& Direction, float Strength)
+		{
+			if (UPassengerManifestComponent* Self = WeakThis.Get())
+			{
+				Self->HandleShipMotion(static_cast<uint8>(Kind), Direction, Strength);
+			}
+		});
+}
+
+const UMissionTemplate* UPassengerManifestComponent::GetTemplate() const
+{
+	const UWorld* World = GetWorld();
+	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
+	return UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(CurrentRunType) : nullptr);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Mission flow (server)
+
+void UPassengerManifestComponent::HandleMissionStarted(EMissionRunType RunType)
+{
+	ResetForNewMission(RunType);
+}
+
+void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	World->GetTimerManager().ClearTimer(TickTimerHandle);
+	DestroyPassengers();
+
+	// Nobody leads or carries anyone any more
+	if (const AGameStateBase* GameState = World->GetGameState())
+	{
+		for (const APlayerState* PlayerState : GameState->PlayerArray)
+		{
+			if (APawn* Crew = PlayerState ? PlayerState->GetPawn() : nullptr)
+			{
+				SetCrewMode(Crew, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+			}
+		}
+	}
+
+	Manifest = FPassengerManifestState();
+	CurrentRunType = RunType;
+	NextReleaseIndex = 0;
+	NextReleaseTime = 0.0;
+	LiftoffTime = -1.0;
+	bLaunchSeenRunning = false;
+	FallbackNextJoltTime = 0.0;
+	bFallbackBrakeDone = false;
+	bFallbackClunkDone = false;
+
+	if (RunType == EMissionRunType::Cargo)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("New passenger manifest: none (cargo run)."));
+		MarkManifestChanged();
+		return;
+	}
+
+	Tuning = GetTemplate()->PassengerTuning;
+	TryBindShipMotion();
+	SpawnRoster();
+
+	World->GetTimerManager().SetTimer(TickTimerHandle, this, &UPassengerManifestComponent::ServerTick,
+		FMath::Max(0.05f, Tuning.AboardCheckIntervalSeconds), true);
+	RebuildEntries();
+	MarkManifestChanged();
+}
+
+void UPassengerManifestComponent::DestroyPassengers()
+{
+	for (APassengerCharacter* Passenger : Passengers)
+	{
+		if (!IsValid(Passenger))
+		{
+			continue;
+		}
+		if (APassengerSeat* Seat = Passenger->GetNetState().Seat)
+		{
+			if (Seat->GetOccupant() == Passenger)
+			{
+				Seat->SetOccupant(nullptr);
+			}
+		}
+		if (AController* AI = Passenger->GetController())
+		{
+			AI->UnPossess();
+			AI->Destroy();
+		}
+		Passenger->Destroy();
+	}
+	Passengers.Reset();
+}
+
+void UPassengerManifestComponent::SpawnRoster()
+{
+	UWorld* World = GetWorld();
+	TArray<APassengerSpawnPoint*> Points;
+	for (TActorIterator<APassengerSpawnPoint> It(World); It; ++It)
+	{
+		Points.Add(*It);
+	}
+	Points.Sort([](const APassengerSpawnPoint& A, const APassengerSpawnPoint& B) { return A.QueueIndex < B.QueueIndex; });
+
+	// Entries first (in roster order), then the bodies: a passenger's first CommitNetState finds its entry
+	for (const FPassengerRosterEntry& Roster : Tuning.Roster)
+	{
+		FPassengerManifestEntry& Entry = Manifest.Entries.AddDefaulted_GetRef();
+		Entry.PassengerId = Roster.PassengerId;
+		Entry.DisplayName = Roster.DisplayName;
+		Entry.ShortName = Roster.ShortName;
+		Entry.AssignedSeat = Roster.AssignedSeat;
+		Entry.BagId = Roster.BagId;
+	}
+	Passengers.SetNum(Tuning.Roster.Num());
+
+	if (Points.Num() == 0)
+	{
+		UE_LOG(LogPassengers, Error, TEXT("Passenger run: no APassengerSpawnPoint in the level; %d passenger(s) not spawned (place one per passenger at the gate)."), Tuning.Roster.Num());
+		return;
+	}
+
+	TArray<FString> Labels;
+	for (int32 Index = 0; Index < Tuning.Roster.Num(); ++Index)
+	{
+		const FPassengerRosterEntry& Roster = Tuning.Roster[Index];
+		const APassengerSpawnPoint* Point = Points[FMath::Min(Index, Points.Num() - 1)];
+		const int32 Extra = FMath::Max(0, Index - (Points.Num() - 1));
+		const FVector Location = Point->GetActorLocation() - Point->GetActorForwardVector() * (Point->QueueSpacingCm * Extra) + FVector(0.0f, 0.0f, 92.0f);
+		const FRotator Rotation(0.0f, Point->GetActorRotation().Yaw, 0.0f);
+
+		TSubclassOf<APassengerCharacter> Class = Point->PassengerClass;
+		if (!Class)
+		{
+			Class = Tuning.PassengerClass;
+		}
+		if (!Class)
+		{
+			Class = DefaultPassengerClass;
+		}
+		if (!Class)
+		{
+			Class = APassengerCharacter::StaticClass();
+		}
+
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+		Params.Name = MakeUniqueObjectName(World, Class, *FString::Printf(TEXT("Passenger_%s"), *Roster.PassengerId.ToString()));
+		APassengerCharacter* Passenger = World->SpawnActor<APassengerCharacter>(Class, Location, Rotation, Params);
+		if (!Passenger)
+		{
+			UE_LOG(LogPassengers, Error, TEXT("Could not spawn passenger %s (%s)."), *Roster.PassengerId.ToString(), *Roster.DisplayName);
+			continue;
+		}
+		if (!Passenger->GetController())
+		{
+			Passenger->SpawnDefaultController();
+		}
+
+		Passengers[Index] = Passenger;
+		Manifest.Entries[Index].Passenger = Passenger;
+		Passenger->InitPassenger(Roster, Tuning);
+		Labels.Add(FString::Printf(TEXT("%s %s (seat %s)"), *Roster.PassengerId.ToString(), *Roster.DisplayName, *Roster.AssignedSeat.ToString()));
+	}
+
+	UE_LOG(LogPassengers, Log, TEXT("New passenger manifest: %d passenger(s) at the gate: %s."), Labels.Num(), *FString::Join(Labels, TEXT(", ")));
+}
+
+void UPassengerManifestComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
+{
+	if (Manifest.Entries.Num() == 0)
+	{
+		return;
+	}
+
+	if (NewPhase == EMissionPhase::Boarding && !Manifest.bOpen && !Manifest.bClosed)
+	{
+		OpenBoarding();
+	}
+	else if (Manifest.bOpen && NewPhase != EMissionPhase::Boarding)
+	{
+		// Any route out of Boarding (Ready button, timer, MissionJump): our own open flag, never OldPhase
+		CloseBoarding(TEXT("left Boarding"));
+	}
+
+	// Lift-off is the launch sequence's (first entry into a flight phase, maybe a tick later): check next tick
+	if (!Manifest.bLiftedOff && ULaunchSequenceComponent::IsAwayPhase(NewPhase))
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimerForNextTick(this, &UPassengerManifestComponent::ServerTick);
+		}
+	}
+
+	// Past the docking: an unbelted cabin that was never thrown got away with it
+	if (static_cast<uint8>(NewPhase) > static_cast<uint8>(EMissionPhase::Arrival))
+	{
+		SettleSeatBelts(TEXT("docked"));
+	}
+}
+
+void UPassengerManifestComponent::OpenBoarding()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	Manifest.bOpen = true;
+	BoardingOpenedTime = Now;
+	NextReleaseTime = Now + Tuning.FirstReleaseSeconds;
+	UE_LOG(LogPassengers, Log, TEXT("Boarding open: first passenger in %.0f s, then one every %.0f s."), Tuning.FirstReleaseSeconds, Tuning.ReleaseIntervalSeconds);
+	RebuildEntries();
+	MarkManifestChanged();
+}
+
+void UPassengerManifestComponent::CloseBoarding(const TCHAR* Why)
+{
+	// One last count, then freeze
+	RebuildEntries();
+	Manifest.bOpen = false;
+	Manifest.bClosed = true;
+	Manifest.bFinalCall = false;
+
+	for (FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		if (!Entry.bAboard)
+		{
+			LeaveBehind(Entry, Why);
+		}
+	}
+
+	UE_LOG(LogPassengers, Log, TEXT("Passenger manifest closed (%s): %d/%d aboard."), Why, Manifest.CountAboard(), Manifest.Entries.Num());
+	RebuildEntries();
+	MarkManifestChanged();
+}
+
+void UPassengerManifestComponent::LeaveBehind(FPassengerManifestEntry& Entry, const TCHAR* Why)
+{
+	if (Entry.bLeftBehind)
+	{
+		return;
+	}
+
+	// At most once per passenger per mission: bLeftBehind is only cleared by MissionStart
+	Entry.bLeftBehind = true;
+	Entry.bAboard = false;
+	Entry.Status = EPassengerStatus::LeftBehind;
+
+	if (APassengerCharacter* Passenger = Entry.Passenger)
+	{
+		const FPassengerNetState& State = Passenger->GetNetState();
+		if (APawn* Leader = State.LedBy)
+		{
+			SetCrewMode(Leader, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+			Passenger->StopFollow();
+		}
+		if (APawn* Carrier = State.CarriedBy)
+		{
+			PlaceDown(Passenger, Carrier);
+		}
+		Passenger->SetLeftBehind();
+	}
+
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const EMissionPhase FeePhase = Manifest.bLiftedOff || LiftoffTime >= 0.0 ? EMissionPhase::Launch : EMissionPhase::Boarding;
+	if (Director)
+	{
+		Director->RecordFee(FeePhase,
+			FText::Format(LOCTEXT("LeftAtGate", "Left at the gate: {0} {1} (rebooked)"), FText::FromName(Entry.PassengerId), FText::FromString(Entry.DisplayName)),
+			Tuning.LeftAtGateFee, EMissionFeeCategory::Passengers);
+	}
+	UE_LOG(LogPassengers, Log, TEXT("Left behind (%s): %s %s, fee %d."), Why, *Entry.PassengerId.ToString(), *Entry.DisplayName, Tuning.LeftAtGateFee);
+}
+
+void UPassengerManifestComponent::DoLiftoff()
+{
+	if (Manifest.bLiftedOff)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	LiftoffTime = World->GetTimeSeconds();
+
+	TArray<const AShipExteriorVolume*> Exteriors;
+	for (TActorIterator<AShipExteriorVolume> It(World); It; ++It)
+	{
+		Exteriors.Add(*It);
+	}
+
+	for (FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		APassengerCharacter* Passenger = Entry.Passenger;
+		if (!Passenger || Entry.bLeftBehind)
+		{
+			continue;
+		}
+
+		// In the doorway with the centre inside: one step in, so the pawn wall never pushes them into space
+		const FPassengerNetState& State = Passenger->GetNetState();
+		if (!State.Seat && !State.CarriedBy)
+		{
+			float Radius = 0.0f;
+			float HalfHeight = 0.0f;
+			Passenger->GetSimpleCollisionCylinder(Radius, HalfHeight);
+			for (const AShipExteriorVolume* Exterior : Exteriors)
+			{
+				FVector Safe = FVector::ZeroVector;
+				if (Exterior->GetPawnClearance(Passenger->GetActorLocation(), Radius, HalfHeight, Safe) == AShipExteriorVolume::EPawnDoorwayClearance::InDoorway)
+				{
+					Passenger->SetActorLocation(Safe, false, nullptr, ETeleportType::TeleportPhysics);
+					UE_LOG(LogPassengers, Log, TEXT("%s was in the doorway at lift-off: stepped inward."), *Entry.DisplayName);
+					break;
+				}
+			}
+		}
+
+		bool bKnown = false;
+		const bool bInside = IsPassengerInsideShip(Passenger, bKnown);
+		if (bKnown && !bInside)
+		{
+			LeaveBehind(Entry, TEXT("outside the ship at lift-off"));
+		}
+	}
+
+	Manifest.bLiftedOff = true;
+	TArray<FString> Removed;
+	int32 Fares = 0;
+	for (FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		Entry.bAboardAtLiftoff = !Entry.bLeftBehind && Entry.Passenger != nullptr;
+		Fares += Entry.bAboardAtLiftoff ? 1 : 0;
+		if (Entry.bLeftBehind && Entry.Passenger)
+		{
+			Entry.Passenger->RemoveFromPlay();
+			Removed.Add(TTMPaxManifestLocal::PaxShortLabel(Entry));
+		}
+	}
+
+	UE_LOG(LogPassengers, Log, TEXT("Lift-off: %d passenger(s) aboard (fares)%s%s."), Fares,
+		Removed.Num() > 0 ? TEXT(", walked off by the ground crew: ") : TEXT(""), *FString::Join(Removed, TEXT(", ")));
+	RebuildEntries();
+	MarkManifestChanged();
+}
+
+void UPassengerManifestComponent::SettleSeatBelts(const TCHAR* Why)
+{
+	UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+	const FPreflightItemState* Item = Checklist ? Checklist->GetChecklist().Find(EPreflightItem::SeatBelts) : nullptr;
+	if (Item && Item->Consequence == EPreflightConsequenceState::Armed)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("SEAT BELTS: nobody thrown from a seat (%s)."), Why);
+		Checklist->SetConsequenceState(EPreflightItem::SeatBelts, EPreflightConsequenceState::GotAwayWithIt);
+	}
+}
+
+void UPassengerManifestComponent::ServerTick()
+{
+	UWorld* World = GetWorld();
+	if (!World || Manifest.Entries.Num() == 0)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+
+	CheckHandlers();
+
+	if (Manifest.bOpen)
+	{
+		// Release one at a time
+		if (Now >= NextReleaseTime)
+		{
+			ReleaseNext();
+			NextReleaseTime = Now + FMath::Max(0.1f, Tuning.ReleaseIntervalSeconds);
+		}
+
+		// FINAL CALL for the last stretch of the Boarding timer
+		const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+		if (!Manifest.bFinalCall && Director && Director->GetCurrentPhase() == EMissionPhase::Boarding && Director->IsCurrentPhaseTimed()
+			&& Director->GetTimeLeftSeconds() <= Tuning.FinalCallSeconds)
+		{
+			StartFinalCall();
+		}
+	}
+
+	// Lift-off is the launch sequence's call
+	if (!Manifest.bLiftedOff)
+	{
+		const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
+		const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+		// Any flight phase counts too: a jump past Launch (MissionJump) never runs the launch sequence's lift-off
+		const bool bAway = Director && ULaunchSequenceComponent::IsAwayPhase(Director->GetCurrentPhase());
+		if ((Launch && Launch->HasLiftedOff()) || bAway)
+		{
+			DoLiftoff();
+		}
+	}
+
+	if (!bShipMotionBound)
+	{
+		FallbackMotionTick();
+	}
+
+	RebuildEntries();
+}
+
+void UPassengerManifestComponent::ReleaseNext()
+{
+	for (APassengerCharacter* Passenger : Passengers)
+	{
+		if (Passenger && !Passenger->IsReleased())
+		{
+			ReleasePassenger(Passenger);
+			return;
+		}
+	}
+}
+
+void UPassengerManifestComponent::ReleasePassenger(APassengerCharacter* Passenger, bool bForceNoRolls)
+{
+	if (!Passenger || Passenger->IsReleased())
+	{
+		return;
+	}
+
+	const int32 Index = Passengers.IndexOfByKey(Passenger);
+	const FPassengerRosterEntry* Roster = Tuning.Roster.IsValidIndex(Index) ? &Tuning.Roster[Index] : nullptr;
+	const bool bDawdle = !bForceNoRolls && !Manifest.bFinalCall && Roster && FMath::FRand() < Roster->DawdleChance;
+	const bool bWrongSeat = !bForceNoRolls && Roster && FMath::FRand() < Roster->WrongSeatChance;
+
+	Passenger->Release(bDawdle, bWrongSeat);
+	if (Manifest.bFinalCall)
+	{
+		bool bKnown = false;
+		Passenger->FinalCall(!IsPassengerInsideShip(Passenger, bKnown));
+	}
+	UE_LOG(LogPassengers, Log, TEXT("Released %s%s%s."), *Passenger->GetNetState().DisplayName,
+		bDawdle ? TEXT(" (will dawdle)") : TEXT(""), bWrongSeat ? TEXT(" (will take a wrong seat)") : TEXT(""));
+}
+
+void UPassengerManifestComponent::StartFinalCall()
+{
+	Manifest.bFinalCall = true;
+	UE_LOG(LogPassengers, Log, TEXT("FINAL CALL: passengers outside hurry, dawdlers come back."));
+
+	for (APassengerCharacter* Passenger : Passengers)
+	{
+		if (!Passenger)
+		{
+			continue;
+		}
+		if (!Passenger->IsReleased())
+		{
+			ReleasePassenger(Passenger, /*bForceNoRolls*/ true);
+		}
+		bool bKnown = false;
+		Passenger->FinalCall(!IsPassengerInsideShip(Passenger, bKnown));
+	}
+	MarkManifestChanged();
+}
+
+bool UPassengerManifestComponent::IsPassengerInsideShip(const APassengerCharacter* Passenger, bool& bOutKnown) const
+{
+	bOutKnown = false;
+	if (!Passenger)
+	{
+		return false;
+	}
+	return TTMShipMotionBridge::IsPointInShip(this, Passenger->GetActorLocation(), bOutKnown);
+}
+
+void UPassengerManifestComponent::RebuildEntries()
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	bool bChanged = false;
+	for (int32 Index = 0; Index < Manifest.Entries.Num(); ++Index)
+	{
+		FPassengerManifestEntry& Entry = Manifest.Entries[Index];
+		APassengerCharacter* Passenger = Passengers.IsValidIndex(Index) ? Passengers[Index].Get() : nullptr;
+		if (!Passenger)
+		{
+			continue;
+		}
+
+		const FPassengerManifestEntry Old = Entry;
+		const FPassengerNetState& State = Passenger->GetNetState();
+
+		bool bKnown = false;
+		const bool bInsideNow = IsPassengerInsideShip(Passenger, bKnown) && bKnown;
+
+		// Aboard is live until Boarding closes, then frozen (lift-off can only take people off)
+		if (!Manifest.bClosed)
+		{
+			Entry.bAboard = bInsideNow;
+		}
+
+		const bool bSeated = State.Seat != nullptr;
+		EPassengerStatus Status = EPassengerStatus::AtGate;
+		if (Entry.bLeftBehind)
+		{
+			Status = EPassengerStatus::LeftBehind;
+		}
+		else if (!Passenger->IsReleased() && !bInsideNow && !bSeated)
+		{
+			Status = EPassengerStatus::AtGate;
+		}
+		else if (bSeated)
+		{
+			Status = Passenger->IsBelted() ? EPassengerStatus::Belted : EPassengerStatus::Seated;
+		}
+		else
+		{
+			Status = bInsideNow ? EPassengerStatus::AboardStanding : EPassengerStatus::Walking;
+		}
+
+		Entry.Status = Status;
+		Entry.bReleased = Passenger->IsReleased();
+		Entry.SeatId = bSeated ? State.Seat->GetSeatId() : NAME_None;
+		Entry.bBelted = Passenger->IsBelted();
+		Entry.LedByName = TTMPaxManifestLocal::PaxCrewName(State.LedBy);
+		Entry.CarriedByName = TTMPaxManifestLocal::PaxCrewName(State.CarriedBy);
+		Entry.Tumbles = State.Tumbles;
+		Passenger->SetStatus(Status);
+
+		bChanged |= TTMPaxManifestLocal::PaxEntriesDiffer(Old, Entry);
+	}
+
+	if (bChanged)
+	{
+		MarkManifestChanged();
+	}
+}
+
+void UPassengerManifestComponent::NotifyPassengerChanged()
+{
+	RebuildEntries();
+}
+
+void UPassengerManifestComponent::MarkManifestChanged()
+{
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+	OnManifestChanged.Broadcast();
+}
+
+void UPassengerManifestComponent::OnRep_Manifest()
+{
+	OnManifestChanged.Broadcast();
+}
+
+bool UPassengerManifestComponent::AreAllAboardBelted() const
+{
+	for (const FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		if (Entry.bAboard && !Entry.bLeftBehind && !Entry.bBelted)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+APassengerCharacter* UPassengerManifestComponent::FindLedBy(const APawn* Crew) const
+{
+	for (const FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		if (Crew && Entry.Passenger && Entry.Passenger->GetNetState().LedBy == Crew && !Entry.Passenger->GetNetState().bRemoved)
+		{
+			return Entry.Passenger;
+		}
+	}
+	return nullptr;
+}
+
+APassengerCharacter* UPassengerManifestComponent::FindCarriedBy(const APawn* Crew) const
+{
+	for (const FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		if (Crew && Entry.Passenger && Entry.Passenger->GetNetState().CarriedBy == Crew && !Entry.Passenger->GetNetState().bRemoved)
+		{
+			return Entry.Passenger;
+		}
+	}
+	return nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Hands (server)
+
+void UPassengerManifestComponent::SetCrewMode(APawn* Crew, uint8 Mode)
+{
+	if (!IsValid(Crew) || Crew->IsActorBeingDestroyed())
+	{
+		return;
+	}
+	if (ACharacter* CrewCharacter = Cast<ACharacter>(Crew))
+	{
+		TTMPassengerMotionBridge::SetCrewCarryMode(CrewCharacter, static_cast<TTMPaxManifestLocal::EPaxCarryMode>(Mode));
+	}
+
+	// Leading or carrying: if this crew member leaves the game (their pawn is destroyed), put down / let go right then
+	if (Mode != static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None))
+	{
+		Crew->OnDestroyed.AddUniqueDynamic(this, &UPassengerManifestComponent::HandleCrewDestroyed);
+	}
+}
+
+void UPassengerManifestComponent::HandleCrewDestroyed(AActor* DestroyedActor)
+{
+	APawn* Crew = Cast<APawn>(DestroyedActor);
+	if (!Crew || !HasServerAuthority())
+	{
+		return;
+	}
+
+	for (APassengerCharacter* Passenger : Passengers)
+	{
+		if (!IsValid(Passenger) || Passenger->GetNetState().bRemoved)
+		{
+			continue;
+		}
+		const FPassengerNetState& State = Passenger->GetNetState();
+		if (State.CarriedBy == Crew)
+		{
+			UE_LOG(LogPassengers, Log, TEXT("%s's carrier %s left: put down."), *State.DisplayName, *TTMPaxManifestLocal::PaxCrewName(Crew));
+			DropFromLostCarrier(Passenger, Crew);
+		}
+		else if (State.LedBy == Crew)
+		{
+			UE_LOG(LogPassengers, Log, TEXT("%s's leader %s left: let go."), *State.DisplayName, *TTMPaxManifestLocal::PaxCrewName(Crew));
+			Passenger->StopFollow();
+			Passenger->ResumeOwnGoal(false);
+		}
+	}
+	RebuildEntries();
+}
+
+void UPassengerManifestComponent::ReplyToUser(APlayerController* User, const FString& Message) const
+{
+	UE_LOG(LogPassengers, Log, TEXT("%s (to %s)"), *Message, *GetNameSafe(User ? User->PlayerState : nullptr));
+	if (User)
+	{
+		User->ClientMessage(Message.StartsWith(TEXT("[")) ? Message : FString::Printf(TEXT("[Cabin] %s"), *Message));
+	}
+}
+
+void UPassengerManifestComponent::HandlePassengerAction(APlayerController* User, APassengerCharacter* Passenger, EPassengerHandAction Action)
+{
+	using namespace TTMPaxManifestLocal;
+
+	APawn* Crew = User ? User->GetPawn() : nullptr;
+	if (!Crew || !IsValid(Passenger) || Passenger->GetNetState().bRemoved || !Passengers.Contains(Passenger))
+	{
+		return;
+	}
+
+	const FPassengerNetState& State = Passenger->GetNetState();
+	const FString Name = State.DisplayName;
+
+	switch (Action)
+	{
+	case EPassengerHandAction::LetGo:
+		if (State.LedBy == Crew)
+		{
+			ReleaseLead(Passenger, false);
+		}
+		return;
+
+	case EPassengerHandAction::PutDown:
+		if (State.CarriedBy == Crew)
+		{
+			PutDown(Passenger, Crew);
+		}
+		return;
+
+	case EPassengerHandAction::PickUp:
+		if (State.LedBy == Crew)
+		{
+			// From the hand onto the shoulder
+			Passenger->StartCarry(Crew);
+			SetCrewMode(Crew, static_cast<uint8>(EPaxCarryMode::Carrying));
+			return;
+		}
+		break;
+
+	default:
+		break;
+	}
+
+	// TakeHand or PickUp on a passenger nobody has: the checks
+	if (State.Status == EPassengerStatus::LeftBehind)
+	{
+		ReplyToUser(User, FString::Printf(TEXT("%s has been rebooked onto a later flight."), *Name));
+		return;
+	}
+	if (State.LedBy || State.CarriedBy)
+	{
+		ReplyToUser(User, FString::Printf(TEXT("Someone else has %s."), *Name));
+		return;
+	}
+	if (FindLedBy(Crew) || FindCarriedBy(Crew))
+	{
+		ReplyToUser(User, TEXT("You already have a passenger in hand."));
+		return;
+	}
+	const UGrabberComponent* Grabber = Crew->FindComponentByClass<UGrabberComponent>();
+	if (Grabber && Grabber->IsHolding())
+	{
+		ReplyToUser(User, TEXT("Your hands are full."));
+		return;
+	}
+	if (Passenger->IsBelted())
+	{
+		ReplyToUser(User, FString::Printf(TEXT("Unbuckle first: %s is belted in."), *Name));
+		return;
+	}
+	if (State.Reaction == EPassengerReaction::Thrown || (Action == EPassengerHandAction::TakeHand && Passenger->IsOnTheFloor()))
+	{
+		ReplyToUser(User, FString::Printf(TEXT("%s is still on the floor (Throw to pick them up)."), *Name));
+		return;
+	}
+
+	// Reach and sight, like the grabber's own checks
+	const FVector Eye = Crew->GetPawnViewLocation();
+	const float Reach = (Grabber ? Grabber->ReachCm + Grabber->ServerReachToleranceCm : 260.0f);
+	if (PaxDistanceToCapsule(Passenger, Eye) > Reach)
+	{
+		ReplyToUser(User, FString::Printf(TEXT("%s is out of reach."), *Name));
+		return;
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMPaxHandSight), false, Crew);
+	TArray<AActor*> CrewAttached;
+	Crew->GetAttachedActors(CrewAttached, true, true);
+	Params.AddIgnoredActors(CrewAttached);
+	if (const AGameStateBase* GameState = GetWorld()->GetGameState())
+	{
+		for (const APlayerState* CrewState : GameState->PlayerArray)
+		{
+			if (CrewState && CrewState->GetPawn())
+			{
+				Params.AddIgnoredActor(CrewState->GetPawn());
+			}
+		}
+	}
+	FHitResult Hit;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Eye, Passenger->GetActorLocation(), ECC_Visibility, Params)
+		&& Hit.GetActor() != Passenger && Hit.GetActor() != State.Seat)
+	{
+		ReplyToUser(User, FString::Printf(TEXT("Can't reach %s from here."), *Name));
+		return;
+	}
+
+	if (Action == EPassengerHandAction::TakeHand)
+	{
+		Passenger->StartFollow(Crew);
+		SetCrewMode(Crew, static_cast<uint8>(EPaxCarryMode::Leading));
+		UE_LOG(LogPassengers, Log, TEXT("%s takes %s's hand."), *PaxCrewName(Crew), *Name);
+	}
+	else
+	{
+		Passenger->StartCarry(Crew);
+		SetCrewMode(Crew, static_cast<uint8>(EPaxCarryMode::Carrying));
+		UE_LOG(LogPassengers, Log, TEXT("%s picks %s up."), *PaxCrewName(Crew), *Name);
+	}
+}
+
+void UPassengerManifestComponent::ReleaseLead(APassengerCharacter* Passenger, bool bLostGrip)
+{
+	if (!Passenger)
+	{
+		return;
+	}
+
+	APawn* Leader = Passenger->GetNetState().LedBy;
+	Passenger->StopFollow();
+	SetCrewMode(Leader, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+
+	if (bLostGrip)
+	{
+		if (APlayerController* LeaderPC = Leader ? Cast<APlayerController>(Leader->GetController()) : nullptr)
+		{
+			ReplyToUser(LeaderPC, FString::Printf(TEXT("%s: \"Oh! Where did you go?\""), *Passenger->GetNetState().DisplayName));
+		}
+		Passenger->ResumeOwnGoal(false);
+		return;
+	}
+	SitNearbyOrResume(Passenger);
+}
+
+void UPassengerManifestComponent::PutDown(APassengerCharacter* Passenger, APawn* Carrier)
+{
+	if (!Passenger)
+	{
+		return;
+	}
+	PlaceDown(Passenger, Carrier);
+	SitNearbyOrResume(Passenger);
+}
+
+void UPassengerManifestComponent::PlaceDown(APassengerCharacter* Passenger, APawn* Carrier)
+{
+	if (!Passenger)
+	{
+		return;
+	}
+
+	APawn* ValidCarrier = IsValid(Carrier) ? Carrier : nullptr;
+	const FVector Origin = ValidCarrier ? ValidCarrier->GetActorLocation() : Passenger->GetActorLocation();
+	const FVector Forward = ValidCarrier ? ValidCarrier->GetActorForwardVector() : Passenger->GetActorForwardVector();
+	const FVector Spot = FindPutDownSpot(Passenger, Origin, Forward, ValidCarrier);
+
+	// Facing the carrier (they were set down in front of them)
+	const FVector ToCarrier = (Origin - Spot).GetSafeNormal2D();
+	TOptional<float> FacingYaw;
+	if (ValidCarrier && !ToCarrier.IsNearlyZero())
+	{
+		FacingYaw = ToCarrier.Rotation().Yaw;
+	}
+
+	Passenger->PutDownAt(Spot, FacingYaw);
+	SetCrewMode(ValidCarrier, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+}
+
+FVector UPassengerManifestComponent::FindPutDownSpot(const APassengerCharacter* Passenger, const FVector& Origin, const FVector& Forward, const APawn* Carrier) const
+{
+	const UWorld* World = GetWorld();
+	const UCapsuleComponent* Capsule = Passenger ? Passenger->GetCapsuleComponent() : nullptr;
+	if (!World || !Capsule)
+	{
+		return Origin;
+	}
+
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	float CarrierRadius = 0.0f;
+	float CarrierHalfHeight = 0.0f;
+	if (Carrier)
+	{
+		Carrier->GetSimpleCollisionCylinder(CarrierRadius, CarrierHalfHeight);
+	}
+	// Never inside the carrier's capsule: the movement code would push one out of the other
+	const float MinSeparation = Carrier ? Radius + CarrierRadius + 4.0f : 0.0f;
+	const float Distance = FMath::Max(PutDownDistanceCm, MinSeparation + 1.0f);
+
+	FVector Ahead = Forward.GetSafeNormal2D();
+	if (Ahead.IsNearlyZero())
+	{
+		Ahead = FVector::ForwardVector;
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMPaxPutDown), false, Passenger);
+	if (Carrier)
+	{
+		Params.AddIgnoredActor(Carrier);
+		TArray<AActor*> CarrierAttached;
+		Carrier->GetAttachedActors(CarrierAttached, true, true);
+		Params.AddIgnoredActors(CarrierAttached);
+	}
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(Radius, HalfHeight);
+
+	// Swept from the carrier's centre (never through a wall or the doorway pawn wall): in front, the front corners, the
+	// sides, the back corners, behind; again from 40 cm higher if the start itself is blocked (a low ceiling, a crate)
+	static const float PaxPutDownAngles[] = { 0.0f, 45.0f, -45.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f };
+	static const float PaxPutDownLifts[] = { 0.0f, 40.0f };
+	for (const float Lift : PaxPutDownLifts)
+	{
+		const FVector Start = Origin + FVector(0.0f, 0.0f, Lift);
+		for (const float Angle : PaxPutDownAngles)
+		{
+			const FVector Dir = Ahead.RotateAngleAxis(Angle, FVector::UpVector);
+			const FVector End = Start + Dir * Distance;
+			FHitResult Hit;
+			FVector Spot = End;
+			if (World->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_Pawn, Shape, Params))
+			{
+				if (Hit.bStartPenetrating)
+				{
+					// Every direction starts in the same place: try the lifted start
+					break;
+				}
+				Spot = Hit.Location;
+			}
+			if (FVector::Dist2D(Spot, Origin) < MinSeparation)
+			{
+				continue;
+			}
+			if (Passenger->IsCapsuleClearAt(Spot, Carrier))
+			{
+				return Spot;
+			}
+		}
+	}
+
+	// Last resort: just clear of the carrier's capsule, in the first direction no wall cuts off (they may overlap a crate
+	// or another passenger, which the movement code sorts out, but never end up through a wall)
+	const float LastResortDistance = FMath::Max(MinSeparation, Radius + 10.0f);
+	for (const float Angle : PaxPutDownAngles)
+	{
+		const FVector Dir = Ahead.RotateAngleAxis(Angle, FVector::UpVector);
+		FHitResult Hit;
+		if (!World->LineTraceSingleByChannel(Hit, Origin, Origin + Dir * (LastResortDistance + Radius), ECC_WorldStatic, Params))
+		{
+			UE_LOG(LogPassengers, Warning, TEXT("%s: no clear spot to put down; last resort %.0f cm from the carrier."),
+				*Passenger->GetNetState().DisplayName, LastResortDistance);
+			return Origin + Dir * LastResortDistance;
+		}
+	}
+	UE_LOG(LogPassengers, Warning, TEXT("%s: boxed in on every side; put down just in front."), *Passenger->GetNetState().DisplayName);
+	return Origin + Ahead * LastResortDistance;
+}
+
+void UPassengerManifestComponent::DropFromLostCarrier(APassengerCharacter* Passenger, APawn* Carrier)
+{
+	// The same put-down as a normal drop (clear spot, collision and movement back on, falling, a free seat nearby), from
+	// the carrier's last spot while it is still there, else from where the passenger hangs now
+	PutDown(Passenger, IsValid(Carrier) ? Carrier : nullptr);
+}
+
+void UPassengerManifestComponent::SitNearbyOrResume(APassengerCharacter* Passenger)
+{
+	if (Passenger->GetNetState().Status != EPassengerStatus::LeftBehind)
+	{
+		if (APassengerSeat* Seat = APassengerSeat::FindFreeSeatNear(this, Passenger->GetActorLocation(), Tuning.FreeSeatSitRadiusCm))
+		{
+			Passenger->SitIn(Seat);
+			return;
+		}
+	}
+	Passenger->ResumeOwnGoal(false);
+}
+
+void UPassengerManifestComponent::CheckHandlers()
+{
+	for (APassengerCharacter* Passenger : Passengers)
+	{
+		if (!Passenger || Passenger->GetNetState().bRemoved)
+		{
+			continue;
+		}
+
+		// A leader or carrier who left, died or was unpossessed lets go. The pointer may already be null (garbage
+		// collection clears a destroyed pawn's reference), so the passenger's own goal counts too
+		const FPassengerNetState& State = Passenger->GetNetState();
+		APawn* Leader = State.LedBy;
+		const bool bLedGoal = Passenger->GetGoal() == EPassengerGoal::Follow;
+		if ((State.LedBy || bLedGoal) && (!IsValid(Leader) || Leader->IsActorBeingDestroyed() || !Leader->GetController()))
+		{
+			SetCrewMode(Leader, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+			Passenger->StopFollow();
+			Passenger->ResumeOwnGoal(false);
+		}
+		APawn* Carrier = State.CarriedBy;
+		const bool bCarriedGoal = Passenger->GetGoal() == EPassengerGoal::Carried;
+		if ((State.CarriedBy || bCarriedGoal) && (!IsValid(Carrier) || Carrier->IsActorBeingDestroyed() || !Carrier->GetController()))
+		{
+			UE_LOG(LogPassengers, Log, TEXT("%s's carrier %s is gone: put down."), *State.DisplayName, *GetNameSafe(Carrier));
+			DropFromLostCarrier(Passenger, Carrier);
+		}
+	}
+}
+
+void UPassengerManifestComponent::SetPassengerBelted(APassengerCharacter* Passenger, bool bBelted, APlayerController* By)
+{
+	APassengerSeat* Seat = Passenger ? Passenger->GetNetState().Seat.Get() : nullptr;
+	if (!Seat)
+	{
+		return;
+	}
+
+	Seat->SetBelted(bBelted);
+	UE_LOG(LogPassengers, Log, TEXT("%s %s %s (seat %s)."), *GetNameSafe(By ? By->PlayerState : nullptr), bBelted ? TEXT("buckled") : TEXT("unbuckled"),
+		*Passenger->GetNetState().DisplayName, *Seat->GetSeatId().ToString());
+	RebuildEntries();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ship motion (server)
+
+void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVector& Direction, float Strength)
+{
+	using namespace TTMPaxManifestLocal;
+
+	if (!HasServerAuthority() || Passengers.Num() == 0)
+	{
+		return;
+	}
+
+	const EPaxImpulseKind Kind = static_cast<EPaxImpulseKind>(KindValue);
+	const double Now = GetWorld()->GetTimeSeconds();
+	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
+	const float LaunchElapsed = (Launch && Launch->IsLaunchRunning()) ? Launch->GetLaunchElapsedSeconds() : 1000.0f;
+	const FVector Push = Direction.GetSafeNormal2D();
+
+	for (APassengerCharacter* Passenger : Passengers)
+	{
+		if (!Passenger)
+		{
+			continue;
+		}
+		const FPassengerNetState& State = Passenger->GetNetState();
+		if (State.bRemoved || State.CarriedBy || State.Status == EPassengerStatus::LeftBehind)
+		{
+			continue;
+		}
+
+		// Belted: a rattle, nothing more
+		if (Passenger->IsBelted())
+		{
+			continue;
+		}
+
+		if (State.Seat)
+		{
+			bool bThrow = false;
+			if (Kind == EPaxImpulseKind::LaunchJolt)
+			{
+				bThrow = LaunchElapsed >= Tuning.ThrowFromSeatAfterLaunchSeconds && Strength >= Tuning.ThrowMinJoltStrength;
+			}
+			else if (Kind == EPaxImpulseKind::DockingClunk || Kind == EPaxImpulseKind::Kick)
+			{
+				bThrow = true;
+			}
+			// DockingBrake: stays seated
+
+			if (bThrow)
+			{
+				const FVector Fallback = Push * Tuning.ThrownSpeedCmS + FVector(0.0f, 0.0f, Tuning.ThrownUpSpeedCmS);
+				Passenger->React(EPassengerReaction::Thrown, TTMPassengerMotionBridge::SuggestReactionVelocity(Kind, Push, Strength, true, Fallback));
+				if (Kind == EPaxImpulseKind::LaunchJolt)
+				{
+					ChargeThrownFee(Passenger);
+				}
+			}
+			continue;
+		}
+
+		// Standing (walking, led, complaining)
+		if (Passenger->IsOnTheFloor() || State.Reaction == EPassengerReaction::Stumble)
+		{
+			continue;
+		}
+
+		bool bKnockDown = false;
+		bool bStumble = false;
+		switch (Kind)
+		{
+		case EPaxImpulseKind::DockingBrake:
+			bStumble = true;
+			break;
+		case EPaxImpulseKind::DockingClunk:
+			bKnockDown = true;
+			break;
+		default:
+			bKnockDown = Now - Passenger->GetLastFallTime() >= Tuning.StandingFallCooldownSeconds && FMath::FRand() < Tuning.StandingFallChance;
+			break;
+		}
+
+		if (bKnockDown)
+		{
+			if (APawn* Leader = State.LedBy)
+			{
+				// They slip out of the leader's hand
+				SetCrewMode(Leader, static_cast<uint8>(EPaxCarryMode::None));
+				Passenger->StopFollow();
+			}
+			const FVector Fallback = Push * Tuning.KnockdownSlideSpeedCmS + FVector(0.0f, 0.0f, 100.0f);
+			Passenger->React(EPassengerReaction::KnockedDown, TTMPassengerMotionBridge::SuggestReactionVelocity(Kind, Push, Strength, false, Fallback));
+		}
+		else if (bStumble)
+		{
+			const FVector Fallback = Push * Tuning.StumbleSpeedCmS;
+			Passenger->React(EPassengerReaction::Stumble, TTMPassengerMotionBridge::SuggestReactionVelocity(Kind, Push, Strength, false, Fallback));
+		}
+	}
+
+	RebuildEntries();
+}
+
+void UPassengerManifestComponent::ChargeThrownFee(APassengerCharacter* Passenger)
+{
+	FPassengerManifestEntry* Entry = Manifest.Entries.FindByPredicate([Passenger](const FPassengerManifestEntry& E) { return E.Passenger == Passenger; });
+	if (!Entry || Entry->bThrownFeeCharged)
+	{
+		return;
+	}
+
+	// Only when SEAT BELTS was false at the snapshot (its consequence is armed, or already fired for someone else)
+	UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+	const FPreflightItemState* Item = Checklist ? Checklist->GetChecklist().Find(EPreflightItem::SeatBelts) : nullptr;
+	if (!Item || Item->Outcome == EPreflightOutcome::Pending || Item->bTrueAtSnapshot
+		|| (Item->Consequence != EPreflightConsequenceState::Armed && Item->Consequence != EPreflightConsequenceState::Fired))
+	{
+		return;
+	}
+
+	Entry->bThrownFeeCharged = true;
+	const int32 Fee = GetTemplate()->ConsequenceFees.PassengerThrownFee;
+	if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
+	{
+		Director->RecordFee(EMissionPhase::Launch,
+			FText::Format(LOCTEXT("ThrownFromSeat", "Passenger thrown from seat: {0}"), FText::FromString(Entry->DisplayName)),
+			Fee, EMissionFeeCategory::Consequences);
+	}
+	Checklist->SetConsequenceState(EPreflightItem::SeatBelts, EPreflightConsequenceState::Fired, Fee);
+}
+
+void UPassengerManifestComponent::FallbackMotionTick()
+{
+	// Without physics-netcode's motion event: jolts, brake and clunk from the launch and docking timelines
+	const UWorld* World = GetWorld();
+	const double Now = World->GetTimeSeconds();
+	FVector Aft = TTMShipMotionBridge::GetShipAftDirection(this).GetSafeNormal2D();
+	if (Aft.IsNearlyZero())
+	{
+		Aft = FVector(-1.0f, 0.0f, 0.0f);
+	}
+
+	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
+	if (Launch && Launch->IsLaunchRunning())
+	{
+		if (!bLaunchSeenRunning)
+		{
+			bLaunchSeenRunning = true;
+			FallbackNextJoltTime = Now + Tuning.FallbackJoltIntervalSeconds;
+		}
+		else if (Now >= FallbackNextJoltTime)
+		{
+			FallbackNextJoltTime = Now + Tuning.FallbackJoltIntervalSeconds;
+			HandleShipMotion(static_cast<uint8>(TTMPaxManifestLocal::EPaxImpulseKind::LaunchJolt), Aft, 1.0f);
+		}
+	}
+
+	const UArrivalSequenceComponent* Arrival = UArrivalSequenceComponent::Get(this);
+	if (Arrival && Arrival->GetNetState().bDocking)
+	{
+		const FDockingTuning& Docking = GetTemplate()->DockingTuning;
+		const float Elapsed = Arrival->GetDockingElapsedSeconds();
+		if (!bFallbackBrakeDone && Elapsed >= Docking.BrakeStartSeconds)
+		{
+			bFallbackBrakeDone = true;
+			HandleShipMotion(static_cast<uint8>(TTMPaxManifestLocal::EPaxImpulseKind::DockingBrake), -Aft, 0.86f);
+		}
+		if (!bFallbackClunkDone && Elapsed >= Docking.ClampSeconds)
+		{
+			bFallbackClunkDone = true;
+			HandleShipMotion(static_cast<uint8>(TTMPaxManifestLocal::EPaxImpulseKind::DockingClunk), FVector(-Aft.Y, Aft.X, 0.0f), 1.0f);
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Names and lines (any side)
+
+FString UPassengerManifestComponent::GetStatusName(EPassengerStatus Status)
+{
+	switch (Status)
+	{
+	case EPassengerStatus::AtGate:			return TEXT("at the gate");
+	case EPassengerStatus::Walking:			return TEXT("walking");
+	case EPassengerStatus::AboardStanding:	return TEXT("aboard, standing");
+	case EPassengerStatus::Seated:			return TEXT("seated");
+	case EPassengerStatus::Belted:			return TEXT("belted");
+	case EPassengerStatus::LeftBehind:		return TEXT("left behind");
+	case EPassengerStatus::Ashore:			return TEXT("ashore");
+	case EPassengerStatus::Outside:			return TEXT("outside");
+	default:								return TEXT("?");
+	}
+}
+
+FString UPassengerManifestComponent::GetReactionName(EPassengerReaction Reaction)
+{
+	switch (Reaction)
+	{
+	case EPassengerReaction::None:			return TEXT("none");
+	case EPassengerReaction::Stumble:		return TEXT("stumbling");
+	case EPassengerReaction::KnockedDown:	return TEXT("knocked down");
+	case EPassengerReaction::Thrown:		return TEXT("thrown");
+	case EPassengerReaction::GettingUp:		return TEXT("getting up");
+	default:								return TEXT("?");
+	}
+}
+
+FString UPassengerManifestComponent::FindRosterShortName(const UObject* WorldContextObject, EMissionRunType RunType, FName PassengerId)
+{
+	if (PassengerId.IsNone())
+	{
+		return FString();
+	}
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
+	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(RunType) : nullptr);
+	for (const FPassengerRosterEntry& Roster : Template->PassengerTuning.Roster)
+	{
+		if (Roster.PassengerId == PassengerId)
+		{
+			return Roster.ShortName;
+		}
+	}
+	return FString();
+}
+
+FString UPassengerManifestComponent::BuildPassengerLine(const UObject* WorldContextObject, bool& bOutAmber)
+{
+	using namespace TTMPaxManifestLocal;
+
+	bOutAmber = false;
+	const UPassengerManifestComponent* Component = Get(WorldContextObject);
+	if (!Component || Component->Manifest.Entries.Num() == 0)
+	{
+		return FString();
+	}
+	const FPassengerManifestState& State = Component->Manifest;
+
+	int32 BagTotal = 0;
+	int32 BagsInRack = 0;
+	int32 BagsLoose = 0;
+	TArray<FString> LostBags;
+	PaxCountBags(WorldContextObject, BagTotal, BagsInRack, BagsLoose, LostBags);
+
+	TArray<FString> LeftBehind;
+	for (const FPassengerManifestEntry& Entry : State.Entries)
+	{
+		if (Entry.bLeftBehind)
+		{
+			LeftBehind.Add(PaxShortLabel(Entry));
+		}
+	}
+	bOutAmber = (State.bClosed || State.bLiftedOff) && (LeftBehind.Num() > 0 || LostBags.Num() > 0);
+
+	FString Line;
+	if (State.bLiftedOff)
+	{
+		// "Cabin: seated 3/3 | belted 2 | standing: P-02 Vandersnoot | tumbles 1"
+		int32 Aboard = 0;
+		int32 Seated = 0;
+		int32 Belted = 0;
+		int32 Tumbles = 0;
+		TArray<FString> Standing;
+		for (const FPassengerManifestEntry& Entry : State.Entries)
+		{
+			if (!Entry.bAboardAtLiftoff)
+			{
+				continue;
+			}
+			++Aboard;
+			Tumbles += Entry.Tumbles;
+			if (Entry.SeatId.IsNone())
+			{
+				Standing.Add(PaxShortLabel(Entry));
+			}
+			else
+			{
+				++Seated;
+				Belted += Entry.bBelted ? 1 : 0;
+			}
+		}
+		Line = FString::Printf(TEXT("Cabin: seated %d/%d | belted %d"), Seated, Aboard, Belted);
+		if (Standing.Num() > 0)
+		{
+			Line += FString::Printf(TEXT(" | standing: %s"), *FString::Join(Standing, TEXT(", ")));
+		}
+		Line += FString::Printf(TEXT(" | tumbles %d"), Tumbles);
+	}
+	else if (State.bClosed)
+	{
+		// "Passengers (closed) 3/4 aboard | Left behind: P-04 Fitch | Lost luggage: L-04 Trunk"
+		Line = FString::Printf(TEXT("Passengers (closed) %d/%d aboard"), State.CountAboard(), State.Entries.Num());
+		if (LeftBehind.Num() > 0)
+		{
+			Line += FString::Printf(TEXT(" | Left behind: %s"), *FString::Join(LeftBehind, TEXT(", ")));
+		}
+	}
+	else
+	{
+		// "Passengers 2/4 aboard | seated 2 (own seat 1) | belted 1 | At gate: P-04 Fitch | Bags 3/4 in rack"
+		int32 Seated = 0;
+		int32 OwnSeat = 0;
+		int32 Belted = 0;
+		TArray<FString> NotAboard;
+		for (const FPassengerManifestEntry& Entry : State.Entries)
+		{
+			Seated += Entry.SeatId.IsNone() ? 0 : 1;
+			OwnSeat += (!Entry.SeatId.IsNone() && Entry.SeatId == Entry.AssignedSeat) ? 1 : 0;
+			Belted += Entry.bBelted ? 1 : 0;
+			if (!Entry.bAboard)
+			{
+				NotAboard.Add(PaxShortLabel(Entry));
+			}
+		}
+		Line = FString::Printf(TEXT("Passengers %s%d/%d aboard | seated %d (own seat %d) | belted %d"),
+			State.bFinalCall ? TEXT("FINAL CALL ") : TEXT(""), State.CountAboard(), State.Entries.Num(), Seated, OwnSeat, Belted);
+		if (NotAboard.Num() > 0)
+		{
+			Line += FString::Printf(TEXT(" | At gate: %s"), *FString::Join(NotAboard, TEXT(", ")));
+		}
+		if (BagTotal > 0)
+		{
+			Line += FString::Printf(TEXT(" | Bags %d/%d in rack"), BagsInRack, BagTotal);
+			if (BagsLoose > 0)
+			{
+				Line += FString::Printf(TEXT(" (%d loose aboard)"), BagsLoose);
+			}
+		}
+		return Line;
+	}
+
+	if (LostBags.Num() > 0)
+	{
+		Line += FString::Printf(TEXT(" | Lost luggage: %s"), *FString::Join(LostBags, TEXT(", ")));
+	}
+	return Line;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Debug (server)
+
+void UPassengerManifestComponent::DebugMakeBeltsTrue(TArray<FString>& OutLines)
+{
+	if (!HasServerAuthority() || LastDebugBeltFrame == GFrameCounter)
+	{
+		return;
+	}
+	LastDebugBeltFrame = GFrameCounter;
+
+	for (int32 Index = 0; Index < Manifest.Entries.Num(); ++Index)
+	{
+		const FPassengerManifestEntry& Entry = Manifest.Entries[Index];
+		APassengerCharacter* Passenger = Passengers.IsValidIndex(Index) ? Passengers[Index].Get() : nullptr;
+		if (!Passenger || !Entry.bAboard || Entry.bLeftBehind)
+		{
+			continue;
+		}
+
+		if (!Passenger->GetNetState().Seat)
+		{
+			if (Passenger->GetNetState().CarriedBy || Passenger->GetNetState().LedBy)
+			{
+				continue;
+			}
+			APassengerSeat* Seat = APassengerSeat::FindById(this, Entry.AssignedSeat);
+			if (!Seat || !Seat->IsFree())
+			{
+				Seat = APassengerSeat::FindFreeSeatNear(this, Passenger->GetActorLocation(), 100000.0f);
+			}
+			if (!Seat || !Passenger->SitIn(Seat))
+			{
+				OutLines.Add(FString::Printf(TEXT("%s: no free seat."), *Entry.DisplayName));
+				continue;
+			}
+		}
+		SetPassengerBelted(Passenger, true, nullptr);
+		OutLines.Add(FString::Printf(TEXT("%s belted in %s."), *Entry.DisplayName, *Passenger->GetNetState().Seat->GetSeatId().ToString()));
+	}
+}
+
+APassengerCharacter* UPassengerManifestComponent::FindPassenger(const FString& IdOrName) const
+{
+	const FString Wanted = IdOrName.TrimStartAndEnd();
+	for (int32 Index = 0; Index < Manifest.Entries.Num(); ++Index)
+	{
+		const FPassengerManifestEntry& Entry = Manifest.Entries[Index];
+		if (Entry.PassengerId.ToString().Equals(Wanted, ESearchCase::IgnoreCase) || Entry.ShortName.Equals(Wanted, ESearchCase::IgnoreCase))
+		{
+			return Passengers.IsValidIndex(Index) ? Passengers[Index].Get() : nullptr;
+		}
+	}
+	return nullptr;
+}
+
+void UPassengerManifestComponent::RunDebugCommand(const FString& Command, const FString& Args, TArray<FString>& OutLines)
+{
+	if (!HasServerAuthority())
+	{
+		OutLines.Add(TEXT("server only."));
+		return;
+	}
+
+	if (Command.Equals(TEXT("Status"), ESearchCase::IgnoreCase))
+	{
+		bool bAmber = false;
+		const FString Line = BuildPassengerLine(this, bAmber);
+		OutLines.Add(Line.IsEmpty() ? FString(TEXT("No passengers (start one with MissionStart Passenger).")) : Line);
+		for (int32 Index = 0; Index < Manifest.Entries.Num(); ++Index)
+		{
+			const FPassengerManifestEntry& Entry = Manifest.Entries[Index];
+			const APassengerCharacter* Passenger = Passengers.IsValidIndex(Index) ? Passengers[Index].Get() : nullptr;
+			OutLines.Add(FString::Printf(TEXT("  %s %s | ticket %s | %s%s%s | %s | %s | tumbles %d%s%s"),
+				*Entry.PassengerId.ToString(), *Entry.DisplayName, *Entry.AssignedSeat.ToString(), *GetStatusName(Entry.Status),
+				Entry.SeatId.IsNone() ? TEXT("") : *FString::Printf(TEXT(" in %s"), *Entry.SeatId.ToString()),
+				Entry.bBelted ? TEXT(" (belt)") : TEXT(""),
+				Passenger ? *Passenger->DescribeGoal() : TEXT("no body"),
+				Passenger ? *GetReactionName(Passenger->GetNetState().Reaction) : TEXT("-"),
+				Entry.Tumbles,
+				Entry.bLeftBehind ? TEXT(" | LEFT BEHIND") : TEXT(""),
+				Entry.bAboardAtLiftoff ? TEXT(" | fare") : TEXT("")));
+		}
+		return;
+	}
+
+	// Commands that take "<Id|All>" (or "<Id> <SeatId>")
+	FString IdArg = Args;
+	FString SecondArg;
+	Args.TrimStartAndEnd().Split(TEXT(" "), &IdArg, &SecondArg);
+	if (SecondArg.IsEmpty())
+	{
+		IdArg = Args.TrimStartAndEnd();
+	}
+
+	TArray<APassengerCharacter*> Targets;
+	if (IdArg.Equals(TEXT("All"), ESearchCase::IgnoreCase) || IdArg.IsEmpty())
+	{
+		for (APassengerCharacter* Passenger : Passengers)
+		{
+			if (Passenger && !Passenger->GetNetState().bRemoved)
+			{
+				Targets.Add(Passenger);
+			}
+		}
+	}
+	else if (APassengerCharacter* Passenger = FindPassenger(IdArg))
+	{
+		Targets.Add(Passenger);
+	}
+	if (Targets.Num() == 0)
+	{
+		OutLines.Add(FString::Printf(TEXT("no passenger '%s' (use P-01.. or All; PaxStatus lists them)."), *IdArg));
+		return;
+	}
+
+	for (APassengerCharacter* Passenger : Targets)
+	{
+		const FPassengerNetState& State = Passenger->GetNetState();
+		const FString Name = FString::Printf(TEXT("%s %s"), *State.PassengerId.ToString(), *State.ShortName);
+
+		// Hands off first, so every command starts clean
+		auto FreeFromHands = [this, Passenger]()
+		{
+			const FPassengerNetState& Now = Passenger->GetNetState();
+			if (APawn* Leader = Now.LedBy)
+			{
+				SetCrewMode(Leader, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+				Passenger->StopFollow();
+			}
+			if (APawn* Carrier = Now.CarriedBy)
+			{
+				PlaceDown(Passenger, Carrier);
+			}
+		};
+
+		if (Command.Equals(TEXT("Release"), ESearchCase::IgnoreCase))
+		{
+			const bool bWas = Passenger->IsReleased();
+			ReleasePassenger(Passenger);
+			OutLines.Add(FString::Printf(TEXT("%s %s."), *Name, bWas ? TEXT("was already released") : *FString::Printf(TEXT("released: %s"), *Passenger->DescribeGoal())));
+		}
+		else if (Command.Equals(TEXT("Aboard"), ESearchCase::IgnoreCase))
+		{
+			FreeFromHands();
+			APassengerSeat* Own = APassengerSeat::FindById(this, State.AssignedSeat);
+			const AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this);
+			if (!Own && !Volume)
+			{
+				OutLines.Add(FString::Printf(TEXT("%s: no seat %s and no ship interior volume to put them in."), *Name, *State.AssignedSeat.ToString()));
+				continue;
+			}
+			if (!Passenger->IsReleased())
+			{
+				Passenger->Release(false, false);
+			}
+			Passenger->DebugPlaceAt(Own ? Own->GetStandLocation() + FVector(0.0f, 0.0f, 0.0f) : Volume->GetActorLocation());
+			Passenger->ResumeOwnGoal(false);
+			OutLines.Add(FString::Printf(TEXT("%s put aboard (%s)."), *Name, *Passenger->DescribeGoal()));
+		}
+		else if (Command.Equals(TEXT("Seat"), ESearchCase::IgnoreCase))
+		{
+			APassengerSeat* Seat = APassengerSeat::FindById(this, SecondArg.IsEmpty() ? State.AssignedSeat : FName(*SecondArg.TrimStartAndEnd()));
+			if (!Seat)
+			{
+				OutLines.Add(FString::Printf(TEXT("%s: no seat '%s' in the level."), *Name, *SecondArg));
+				continue;
+			}
+			if (!Seat->IsFree() && Seat->GetOccupant() != Passenger)
+			{
+				OutLines.Add(FString::Printf(TEXT("%s: seat %s is taken."), *Name, *Seat->GetSeatId().ToString()));
+				continue;
+			}
+			FreeFromHands();
+			if (!Passenger->IsReleased())
+			{
+				Passenger->Release(false, false);
+			}
+			Passenger->SitIn(Seat);
+			OutLines.Add(FString::Printf(TEXT("%s seated in %s."), *Name, *Seat->GetSeatId().ToString()));
+		}
+		else if (Command.Equals(TEXT("Belt"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Unbelt"), ESearchCase::IgnoreCase))
+		{
+			const bool bBelt = Command.Equals(TEXT("Belt"), ESearchCase::IgnoreCase);
+			if (!State.Seat)
+			{
+				OutLines.Add(FString::Printf(TEXT("%s is not seated."), *Name));
+				continue;
+			}
+			SetPassengerBelted(Passenger, bBelt, nullptr);
+			OutLines.Add(FString::Printf(TEXT("%s %s."), *Name, bBelt ? TEXT("belted") : TEXT("unbelted")));
+		}
+		else if (Command.Equals(TEXT("Stand"), ESearchCase::IgnoreCase))
+		{
+			FreeFromHands();
+			if (Passenger->GetNetState().Seat)
+			{
+				Passenger->StandUp(false);
+			}
+			else
+			{
+				// Not seated: a recovery reset where they are (movement and collision back on, falling, standing still)
+				Passenger->DebugPlaceAt(Passenger->GetActorLocation());
+			}
+			OutLines.Add(FString::Printf(TEXT("%s is standing (%s)."), *Name, *Passenger->DescribeGoal()));
+		}
+		else if (Command.Equals(TEXT("ToGate"), ESearchCase::IgnoreCase))
+		{
+			FreeFromHands();
+			APassengerSpawnPoint* Point = nullptr;
+			for (TActorIterator<APassengerSpawnPoint> It(GetWorld()); It; ++It)
+			{
+				if (!Point || It->QueueIndex < Point->QueueIndex)
+				{
+					Point = *It;
+				}
+			}
+			if (!Point)
+			{
+				OutLines.Add(TEXT("no passenger spawn point in the level."));
+				return;
+			}
+			Passenger->DebugPlaceAt(Point->GetActorLocation() + FVector(0.0f, 0.0f, 92.0f));
+			OutLines.Add(FString::Printf(TEXT("%s is back at the gate (standing still)."), *Name));
+		}
+		else if (Command.Equals(TEXT("Tumble"), ESearchCase::IgnoreCase))
+		{
+			FreeFromHands();
+			const FVector Side = Passenger->GetActorRightVector();
+			if (Passenger->GetNetState().Seat)
+			{
+				Passenger->React(EPassengerReaction::Thrown, Side * Tuning.ThrownSpeedCmS + FVector(0.0f, 0.0f, Tuning.ThrownUpSpeedCmS));
+			}
+			else
+			{
+				Passenger->React(EPassengerReaction::KnockedDown, Side * Tuning.KnockdownSlideSpeedCmS + FVector(0.0f, 0.0f, 100.0f));
+			}
+			OutLines.Add(FString::Printf(TEXT("%s tumbles (no fee)."), *Name));
+		}
+		else if (Command.Equals(TEXT("Dawdle"), ESearchCase::IgnoreCase))
+		{
+			Passenger->ForceDawdle();
+			OutLines.Add(FString::Printf(TEXT("%s: %s."), *Name, *Passenger->DescribeGoal()));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("unknown command Pax%s."), *Command));
+			return;
+		}
+	}
+	RebuildEntries();
+}
+
+#undef LOCTEXT_NAMESPACE

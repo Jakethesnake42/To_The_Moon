@@ -1,0 +1,208 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Mission/MissionTypes.h"
+#include "Passengers/PassengerTypes.h"
+#include "PassengerManifestComponent.generated.h"
+
+class APassengerCharacter;
+class APassengerSeat;
+class APawn;
+class APlayerController;
+class UMissionDirectorComponent;
+class UMissionTemplate;
+
+DECLARE_MULTICAST_DELEGATE(FOnPassengerManifestChanged);
+
+/** What a crew member asked to do with a passenger (Grab / Throw on a passenger; ServerPassengerAction). */
+enum class EPassengerHandAction : uint8
+{
+	/** Grab on a passenger: hold their hand (a seated, unbelted one stands up). */
+	TakeHand,
+	/** Throw on a passenger (or while leading them): over the shoulder. */
+	PickUp,
+	/** Grab while leading: let go (they sit in a free seat within 150 cm). */
+	LetGo,
+	/** Grab or Throw while carrying: put down in front (they sit in a free seat within 150 cm). */
+	PutDown
+};
+
+/**
+ *  The passenger manifest (Docs/PassengerRuns_Plan.md, stage 7), on the game state next to the cargo manifest.
+ *
+ *  Server:
+ *   - MissionStart (Passenger or Mixed): destroys last mission's passengers, spawns the template's roster at the
+ *     APassengerSpawnPoint queue, rolls dawdle and wrong seat at release. Cargo runs: no passengers.
+ *   - Boarding: releases one passenger every ReleaseIntervalSeconds from FirstReleaseSeconds, checks who is aboard at
+ *     4 Hz, FINAL CALL for the last FinalCallSeconds (hurry, dawdlers come back, everyone left at the gate released).
+ *   - Leaving Boarding by any route (Ready button, timer, MissionJump): freezes the manifest; anyone outside the ship
+ *     is left behind ("Left at the gate: P-04 Dr. Ambrose Fitch (rebooked)", Passengers). Bags are the cargo
+ *     manifest's (luggage crate types).
+ *   - Lift-off (the launch sequence's): doorway passengers stepped in, anyone outside left behind, left-behind
+ *     passengers removed for everyone; the fare is fixed for everyone aboard.
+ *   - Ship motion (physics-netcode's AShipInteriorVolume::OnShipMotionImpulse, or a synthesized fallback): belted
+ *     passengers stay put, seated unbelted ones are thrown at the first strong launch jolt after T+1 s and at the
+ *     clunk, standing ones fall (50 % per jolt, once per 3 s), stumble at the brake and fall at the clunk. SEAT BELTS
+ *     false at the snapshot: "Passenger thrown from seat: Mrs. Ploom" (Consequences, once per passenger, launch only).
+ *   - Hands: take hand, let go, pick up, put down (ServerPassengerAction), with the crew's carry speed.
+ *  Every machine: the replicated FPassengerManifestState (HUD line, departure board, PaxStatus).
+ */
+UCLASS(ClassGroup = (Passengers), meta = (BlueprintSpawnableComponent))
+class UPassengerManifestComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+
+	UPassengerManifestComponent();
+
+	/** The game state's passenger manifest, or null. Any side. */
+	static UPassengerManifestComponent* Get(const UObject* WorldContextObject);
+
+	const FPassengerManifestState& GetManifest() const { return Manifest; }
+
+	/** Any side: fires when the replicated manifest changes. */
+	FOnPassengerManifestChanged OnManifestChanged;
+
+	/** Any side: every passenger aboard is seated and belted (true with nobody aboard). SEAT BELTS truth. */
+	bool AreAllAboardBelted() const;
+
+	/** Any side: the passenger this crew member leads / carries (replicated state), or null. */
+	APassengerCharacter* FindLedBy(const APawn* Crew) const;
+	APassengerCharacter* FindCarriedBy(const APawn* Crew) const;
+
+	// ---- Names and lines (any side) ----
+
+	static FString GetStatusName(EPassengerStatus Status);
+	static FString GetReactionName(EPassengerReaction Reaction);
+
+	/** Server: a roster passenger's short name ("Fitch") for the run type's template, or empty. */
+	static FString FindRosterShortName(const UObject* WorldContextObject, EMissionRunType RunType, FName PassengerId);
+
+	/**
+	 *  The HUD's passenger line (empty on runs without passengers). bOutAmber: closed with someone left behind or
+	 *  luggage lost.
+	 *  Boarding: "Passengers 2/4 aboard | seated 2 (own seat 1) | belted 1 | At gate: P-04 Fitch | Bags 3/4 in rack"
+	 *  Closed: "Passengers (closed) 3/4 aboard | Left behind: P-04 Fitch | Lost luggage: L-04 Trunk"
+	 *  In flight: "Cabin: seated 3/3 | belted 2 | standing: P-02 Vandersnoot | tumbles 1"
+	 */
+	static FString BuildPassengerLine(const UObject* WorldContextObject, bool& bOutAmber);
+
+	// ---- Server ----
+
+	/** A passenger's state changed: rebuild the replicated entries. */
+	void NotifyPassengerChanged();
+
+	/** Grab / Throw on a passenger, validated (reach, sight, one-to-one, belted). Replies go to User as [Cabin]. */
+	void HandlePassengerAction(APlayerController* User, APassengerCharacter* Passenger, EPassengerHandAction Action);
+
+	/** Lets go of a led passenger (they sit in a free seat within FreeSeatSitRadiusCm if they can). bLostGrip: the
+	 *  leader walked off ("Oh! Where did you go?"). */
+	void ReleaseLead(APassengerCharacter* Passenger, bool bLostGrip);
+
+	/** Buckles or unbuckles a seated passenger (the seat's Use). */
+	void SetPassengerBelted(APassengerCharacter* Passenger, bool bBelted, APlayerController* By);
+
+	/** Checklist DebugMakeTrue (CheckMakeTrue): every passenger aboard into a seat and belted. Once per frame. */
+	void DebugMakeBeltsTrue(TArray<FString>& OutLines);
+
+	/** Pax* debug commands (server). Returns the reply lines. */
+	void RunDebugCommand(const FString& Command, const FString& Args, TArray<FString>& OutLines);
+
+protected:
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** Native fallback passenger class (no spawn point or template class set). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers")
+	TSubclassOf<APassengerCharacter> DefaultPassengerClass;
+
+	/** Put down: the passenger lands this far in front of the carrier (cm), swept so it never goes through a wall. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers", meta = (ClampMin = "0", Units = "Centimeters"))
+	float PutDownDistanceCm = 80.0f;
+
+private:
+
+	UFUNCTION()
+	void HandleMissionStarted(EMissionRunType RunType);
+
+	UFUNCTION()
+	void HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase);
+
+	UFUNCTION()
+	void OnRep_Manifest();
+
+	/** Server: a crew member who leads or carries a passenger is being destroyed (left the game, died): put down or let
+	 *  go from their last spot while they are still valid. */
+	UFUNCTION()
+	void HandleCrewDestroyed(AActor* DestroyedActor);
+
+	bool HasServerAuthority() const;
+	void MarkManifestChanged();
+	void ResetForNewMission(EMissionRunType RunType);
+	void DestroyPassengers();
+	void SpawnRoster();
+	void OpenBoarding();
+	void CloseBoarding(const TCHAR* Why);
+	void DoLiftoff();
+	void ServerTick();
+	void ReleaseNext();
+	void ReleasePassenger(APassengerCharacter* Passenger, bool bForceNoRolls = false);
+	void StartFinalCall();
+	void RebuildEntries();
+	void CheckHandlers();
+	void SettleSeatBelts(const TCHAR* Why);
+	void TryBindShipMotion();
+	void HandleShipMotion(uint8 Kind, const FVector& Direction, float Strength);
+	void FallbackMotionTick();
+	void ChargeThrownFee(APassengerCharacter* Passenger);
+	void LeaveBehind(FPassengerManifestEntry& Entry, const TCHAR* Why);
+	/** Off the shoulder at a clear spot near the carrier (PlaceDown), then into a free seat nearby or back to their goal. */
+	void PutDown(APassengerCharacter* Passenger, APawn* Carrier);
+
+	/** Off the shoulder at a clear spot near the carrier (or near where they hang, if the carrier is gone), facing the
+	 *  carrier; the carrier's carry mode back to None. */
+	void PlaceDown(APassengerCharacter* Passenger, APawn* Carrier);
+
+	/** A capsule-sized spot clear of walls, people and the carrier: in front, then the sides, behind, from a lifted start;
+	 *  last resort just clear of the carrier's capsule. Origin: the carrier's centre (or the passenger's). */
+	FVector FindPutDownSpot(const APassengerCharacter* Passenger, const FVector& Origin, const FVector& Forward, const APawn* Carrier) const;
+
+	/** The carrier left or lost its controller (or is gone): the same put-down as a normal drop. */
+	void DropFromLostCarrier(APassengerCharacter* Passenger, APawn* Carrier);
+	void SitNearbyOrResume(APassengerCharacter* Passenger);
+	void SetCrewMode(APawn* Crew, uint8 Mode);
+	void ReplyToUser(APlayerController* User, const FString& Message) const;
+	bool IsCarryingPassengers() const;
+	bool IsPassengerInsideShip(const APassengerCharacter* Passenger, bool& bOutKnown) const;
+	const UMissionTemplate* GetTemplate() const;
+	APassengerCharacter* FindPassenger(const FString& IdOrName) const;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Manifest)
+	FPassengerManifestState Manifest;
+
+	// ---- Server only ----
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<APassengerCharacter>> Passengers;
+
+	FPassengerRunTuning Tuning;
+	EMissionRunType CurrentRunType = EMissionRunType::Cargo;
+	int32 NextReleaseIndex = 0;
+	double NextReleaseTime = 0.0;
+	double BoardingOpenedTime = 0.0;
+	double LiftoffTime = -1.0;
+	bool bShipMotionBound = false;
+	bool bLaunchSeenRunning = false;
+	double FallbackNextJoltTime = 0.0;
+	bool bFallbackBrakeDone = false;
+	bool bFallbackClunkDone = false;
+	uint64 LastDebugBeltFrame = 0;
+	FTimerHandle TickTimerHandle;
+	FTimerHandle FallbackTimerHandle;
+};

@@ -41,6 +41,11 @@ struct FHoldDoorState
 	/** Bumped on every change, so a client sees a re-sent equal-looking state as new. */
 	UPROPERTY()
 	uint8 ChangeCount = 0;
+
+	/** The sound of this change (AHoldDoor::EDoorSoundCue: 0 none, 1 slide, 2 bang, 3 latch), played once per ChangeCount
+	 *  on every machine. */
+	UPROPERTY()
+	uint8 SoundCue = 0;
 };
 
 /**
@@ -140,6 +145,18 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door")
 	bool bStartsOpen = true;
 
+	/** Door button: the leaf starts sliding (every machine). Suggested: /Game/Audio/SFX/SFX_HoldDoorSlide. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door|Sound")
+	TObjectPtr<class USoundBase> SlideSound;
+
+	/** The door pops open in flight (every machine). Suggested: /Game/Audio/SFX/SFX_HoldDoorBang. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door|Sound")
+	TObjectPtr<class USoundBase> BangSound;
+
+	/** Latch thrown or freed (every machine). Suggested: /Game/Audio/SFX/SFX_HoldDoorLatch. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door|Sound")
+	TObjectPtr<class USoundBase> LatchSound;
+
 private:
 
 	UFUNCTION()
@@ -148,8 +165,14 @@ private:
 	/** Server: starts a move toward bClose over FullTravelSeconds from where the leaf is now. */
 	void StartMove(bool bClose, float FullTravelSeconds);
 
-	/** Server: replicate and tell listeners. */
-	void CommitState();
+	/** Server: replicate and tell listeners. SoundCue: 0 none, 1 slide, 2 bang, 3 latch (played on every machine). */
+	void CommitState(uint8 SoundCue = 0);
+
+	/** Any side: plays the cue's sound at the door. */
+	void PlayDoorSound(uint8 SoundCue) const;
+
+	/** ChangeCount this machine last played a sound for (seeded at BeginPlay). */
+	int32 ShownSoundChange = 0;
 
 	/** Any side: puts the leaf where the state says and keeps ticking while it moves. */
 	void ApplyLeaf();

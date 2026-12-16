@@ -9,6 +9,7 @@
 #include "Arrival/CargoDeliveryComponent.h"
 #include "Refuel/RefuelComponent.h"
 #include "Payout/PayoutComponent.h"
+#include "Passengers/PassengerManifestComponent.h"
 
 AToTheMoonGameState::AToTheMoonGameState()
 {
@@ -20,4 +21,5 @@ AToTheMoonGameState::AToTheMoonGameState()
 	CargoDelivery = CreateDefaultSubobject<UCargoDeliveryComponent>(TEXT("CargoDelivery"));
 	Refuel = CreateDefaultSubobject<URefuelComponent>(TEXT("Refuel"));
 	Payout = CreateDefaultSubobject<UPayoutComponent>(TEXT("Payout"));
+	PassengerManifest = CreateDefaultSubobject<UPassengerManifestComponent>(TEXT("PassengerManifest"));
 }

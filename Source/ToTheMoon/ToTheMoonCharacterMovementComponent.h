@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/CharacterMovementReplication.h"
+#include "Physics/PassengerPhysicsTypes.h"
 #include "ToTheMoonCharacterMovementComponent.generated.h"
 
 class UGrabberComponent;
@@ -18,6 +19,8 @@ public:
 	uint8 CarrySpeedQ = 255;
 	bool bCarryNoJump = false;
 	uint8 CarryRequestId = 0;
+	/** ETTMPassengerCarryMode the move was simulated with. */
+	uint8 PassengerMode = 0;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
@@ -36,7 +39,7 @@ public:
 	virtual FSavedMovePtr AllocateNewMove() override;
 };
 
-/** Client-to-server move data plus the carry state (17 bits per move). */
+/** Client-to-server move data plus the carry state (19 bits per move). */
 struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 {
 	typedef FCharacterNetworkMoveData Super;
@@ -44,6 +47,8 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	uint8 CarrySpeedQ = 255;
 	bool bCarryNoJump = false;
 	uint8 CarryRequestId = 0;
+	/** ETTMPassengerCarryMode (2 bits on the wire). */
+	uint8 PassengerMode = 0;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType) override;
@@ -71,6 +76,13 @@ struct FToTheMoonCharacterNetworkMoveDataContainer : public FCharacterNetworkMov
  *  - Server, remote client's moves: from the move data, after validation (MoveAutonomous).
  *
  *  Gameplay code: do not write MaxWalkSpeed for carry effects; use the grabber (or add another multiplier here the same way).
+ *
+ *  Passengers (leading by the hand, carrying) are a second, independent source with the same rules: the server sets the
+ *  mode (SetPassengerCarryMode), it replicates to the owning client, rides in every move as PassengerMode and is
+ *  validated on the server with its own grace window. The speed is (crate carry multiplier) x (passenger multiplier).
+ *
+ *  This class is also fine for server-driven NPCs (passengers): it then only adds the mass-aware crate shove (instead
+ *  of the engine push, which launches a 6 kg bag at 2000+ cm/s) and the crate floor rule.
  */
 UCLASS()
 class TOTHEMOON_API UToTheMoonCharacterMovementComponent : public UCharacterMovementComponent
@@ -87,17 +99,67 @@ public:
 	/** Carry multiplier in use for the move being simulated. */
 	float GetCarrySpeedMultiplier() const { return DequantizeCarrySpeed(CarrySpeedQ); }
 
-	/** True when the move being simulated may not jump (CanJumpInternal reads this). */
-	bool IsCarryJumpBlocked() const { return bCarryNoJump; }
+	/** True when the move being simulated may not jump (CanJumpInternal reads this): a heavy crate or a carried passenger. */
+	bool IsCarryJumpBlocked() const { return bCarryNoJump || bPassengerMoveNoJump; }
 
 	virtual float GetMaxSpeed() const override;
 	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	// Read and written by the saved move and the network move data
 	uint8 CarrySpeedQ = 255;
 	bool bCarryNoJump = false;
 	/** Client's latest grab request id (lets the server tell "request still in flight" from "cheating"). */
 	uint8 CarryRequestId = 0;
+	/** ETTMPassengerCarryMode of the move being simulated, and its (validated) jump block. */
+	uint8 PassengerMoveMode = 0;
+	bool bPassengerMoveNoJump = false;
+
+	// ---- Passengers (Docs/PassengerRuns_Plan.md, Decision 3; physics-netcode API for Passengers/) ----
+
+	/** Server (any crew character, listen host included): this crew member now leads (Leading, x0.85 speed) or carries
+	 *  (Carrying, x0.5 speed and no jump) a passenger, or neither (None). Prediction-safe: the mode goes into every
+	 *  saved move and the move data, never into MaxWalkSpeed. Replicated to the owning client; for PassengerCarryGraceSeconds
+	 *  the server still accepts the client's moves made with the previous mode (no correction on a server-side change).
+	 *  Owning client: may also be called to predict a change; only a slower mode takes effect before the server
+	 *  confirms (a faster one waits for the server, so it never causes a correction). Ignored on simulated proxies. */
+	void SetPassengerCarryMode(ETTMPassengerCarryMode Mode);
+
+	/** The server's mode for this crew member (on the owning client: the replicated value). */
+	ETTMPassengerCarryMode GetPassengerCarryMode() const { return ReplicatedPassengerCarryMode; }
+
+	/** Speed multiplier for a passenger carry mode (PassengerLeadingSpeedMultiplier / PassengerCarryingSpeedMultiplier). */
+	float GetPassengerSpeedMultiplier(ETTMPassengerCarryMode Mode) const;
+
+	/** Walk speed while leading a passenger by the hand (x base speed). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Passengers", meta=(ClampMin="0.05", ClampMax="1"))
+	float PassengerLeadingSpeedMultiplier = 0.85f;
+
+	/** Walk speed while carrying a passenger over the shoulder (x base speed). Jumping is blocked too. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Passengers", meta=(ClampMin="0.05", ClampMax="1"))
+	float PassengerCarryingSpeedMultiplier = 0.5f;
+
+	/** Server: after SetPassengerCarryMode, a client's moves may still use the previous mode for this long (s) without a
+	 *  correction (they were made before the client heard of the change). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Passengers|Network", meta=(ClampMin="0.1"))
+	float PassengerCarryGraceSeconds = 1.0f;
+
+	/** Owning client: a predicted mode (SetPassengerCarryMode called on the client) is dropped after this long (s) if the
+	 *  server has not replicated a change. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Passengers|Network", meta=(ClampMin="0.2"))
+	float PassengerPredictionTimeoutSeconds = 1.5f;
+
+	/** Server: touching (or within PhysicsContactProbeMarginCm of) a non-player character, such as a passenger, a
+	 *  client's position is accepted up to this far (cm) from the server's, like the crate trust above (same budget, same
+	 *  wall sweep). A passenger is a server-moved simulated proxy on the client, shown a ping or more late, so bumping a
+	 *  walking or side-stepping passenger otherwise corrects the crew member by (passenger speed x lag), 20-45 cm at
+	 *  100 ms. Never adopts a spot that sinks more than NpcTrustMaxOverlapCm into a passenger's real capsule. 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Passengers|Network", meta=(ClampMin="0"))
+	float NpcContactClientTrustCm = 60.f;
+
+	/** Server: the NPC trust above refuses a client spot that overlaps a non-player character's capsule by more than this (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Passengers|Network", meta=(ClampMin="0"))
+	float NpcTrustMaxOverlapCm = 10.f;
 
 	// ---- Crates (edit on BP_FirstPersonCharacter > Character Movement) ----
 
@@ -197,6 +259,49 @@ protected:
 
 private:
 	UGrabberComponent* GetGrabber() const;
+
+	/** Server's passenger carry mode for this crew member (owning client: replicated). */
+	UPROPERTY(ReplicatedUsing=OnRep_PassengerCarryMode)
+	ETTMPassengerCarryMode ReplicatedPassengerCarryMode = ETTMPassengerCarryMode::None;
+
+	UFUNCTION()
+	void OnRep_PassengerCarryMode();
+
+	/** Owning client: mode predicted by a client-side SetPassengerCarryMode (see there). */
+	ETTMPassengerCarryMode PredictedPassengerCarryMode = ETTMPassengerCarryMode::None;
+	bool bHasPassengerPrediction = false;
+	double PassengerPredictionDeadline = 0.0;
+
+	/** Mode a new local move uses: the replicated one, or a slower predicted one. */
+	ETTMPassengerCarryMode GetLocalPassengerCarryMode() const;
+
+	/** Server: the move values (PassengerMoveMode, bPassengerMoveNoJump) for a remote client's move made with ClientMode. */
+	void ServerResolveClientPassengerMode(uint8 ClientMode);
+
+	/** Server: passenger modes that were current recently (a client's moves may still use them until they expire). */
+	struct FRecentPassengerMode
+	{
+		ETTMPassengerCarryMode Mode = ETTMPassengerCarryMode::None;
+		double ExpireTime = 0.0;
+	};
+	TArray<FRecentPassengerMode> RecentPassengerModes;
+
+	/** World time of the last blocking hit on a non-player character (passenger), any machine. */
+	double LastNpcContactTime = -1000.0;
+
+	/** Server: is a non-player character (passenger) touching us recently or near either position? */
+	bool IsNearNonPlayerPawns(const FVector& ClientWorldLocation) const;
+
+	/** Server: does a capsule at ClientWorldLocation sink more than NpcTrustMaxOverlapCm into a non-player character? */
+	bool OverlapsNonPlayerPawnDeeply(const FVector& ClientWorldLocation) const;
+
+	/** Is Actor a pawn not controlled by a player (and not carried by / attached to us)? */
+	bool IsNonPlayerPawn(const AActor* Actor) const;
+
+	/** Every machine: pawns attached to our character (a carried passenger) are ignored by our movement sweeps, whatever
+	 *  their collision settings, so a carried passenger never blocks or shoves its carrier. */
+	void UpdateAttachedPawnIgnores();
+	TArray<TWeakObjectPtr<AActor>> AttachedPawnIgnores;
 
 	/** Server: was this character in contact with a simulating physics body recently, or is one near either position? */
 	bool IsNearPhysicsBodies(const FVector& ClientWorldLocation) const;

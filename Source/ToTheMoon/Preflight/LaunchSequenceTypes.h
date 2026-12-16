@@ -51,6 +51,11 @@ struct FPreflightConsequenceFees
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
 	int32 GroundCrewShuttleFee = 200;
 
+	/** SEAT BELTS false at the snapshot (passenger runs): "Passenger thrown from seat: Mrs. Ploom", once per passenger per
+	 *  mission, launch throws only. Charged by UPassengerManifestComponent (Docs/PassengerRuns_Plan.md, stage 7). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
+	int32 PassengerThrownFee = 200;
+
 	/** Ship props (cargo items not on the manifest) lost overboard or left on the dock, by cargo item id. Missing = no fee. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees")
 	TMap<FName, int32> LostPropFees;

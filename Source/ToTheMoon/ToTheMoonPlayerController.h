@@ -11,6 +11,7 @@
 class UInputAction;
 class UInputMappingContext;
 class UUserWidget;
+class APassengerCharacter;
 
 /**
  *  Simple first person Player Controller
@@ -314,6 +315,54 @@ public:
 	UFUNCTION(Exec)
 	void NextRun();
 
+	// ---- Passengers (Docs/PassengerRuns_Plan.md, stage 7). All run on the server; replies come back as [Cabin]. ----
+
+	/** PaxStatus: the passenger line and every passenger's status, seat, belt, goal and tumbles. */
+	UFUNCTION(Exec)
+	void PaxStatus();
+
+	/** PaxRelease <Id|All>: lets passengers leave the gate queue now (with the dawdle and wrong-seat rolls). */
+	UFUNCTION(Exec)
+	void PaxRelease(const FString& IdOrAll);
+
+	/** PaxAboard <Id|All>: teleports passengers into the cabin by their seat (they walk the last steps). */
+	UFUNCTION(Exec)
+	void PaxAboard(const FString& IdOrAll);
+
+	/** PaxSeat <Id> [SeatId]: sits a passenger in a seat (default: their ticket's). */
+	UFUNCTION(Exec)
+	void PaxSeat(const FString& IdAndSeat);
+
+	/** PaxBelt <Id|All> / PaxUnbelt <Id|All>: buckles or unbuckles seated passengers. */
+	UFUNCTION(Exec)
+	void PaxBelt(const FString& IdOrAll);
+
+	UFUNCTION(Exec)
+	void PaxUnbelt(const FString& IdOrAll);
+
+	/** PaxStand <Id|All>: seated passengers stand up. */
+	UFUNCTION(Exec)
+	void PaxStand(const FString& IdOrAll);
+
+	/** PaxToGate <Id|All>: teleports passengers back to the gate, standing still (tests "left at the gate"). */
+	UFUNCTION(Exec)
+	void PaxToGate(const FString& IdOrAll);
+
+	/** PaxTumble <Id|All>: knocks a passenger down (thrown, if seated). No fee. */
+	UFUNCTION(Exec)
+	void PaxTumble(const FString& IdOrAll);
+
+	/** PaxDawdle <Id>: sends a passenger off to a dawdle point. */
+	UFUNCTION(Exec)
+	void PaxDawdle(const FString& IdOrAll);
+
+	/**
+	 *  Local (the owning client): Grab or Throw pressed. If the player leads or carries a passenger, or looks at one with
+	 *  empty hands, sends the passenger action to the server and returns true (the grabber does nothing this press).
+	 *  Grab: take a hand / let go / put down. Throw: pick up / put down.
+	 */
+	bool HandlePassengerGrabInput(bool bThrowButton);
+
 	// ---- Run results screen (stage 6b; ships in Shipping) ----
 
 	/** Local: the results screen's CONTINUE. Only the host's counts (the server checks). */
@@ -376,6 +425,14 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerRefuelFill(float Percent);
+
+	/** Server: a Pax* debug command ("Status", "Release", ...). */
+	UFUNCTION(Server, Reliable)
+	void ServerPaxCommand(const FString& Command, const FString& Args);
+
+	/** Server: Grab / Throw on a passenger (EPassengerHandAction as uint8). Validated by the passenger manifest. */
+	UFUNCTION(Server, Reliable)
+	void ServerPassengerAction(APassengerCharacter* Passenger, uint8 Action);
 
 	UFUNCTION(Server, Reliable)
 	void ServerFuelSurge();

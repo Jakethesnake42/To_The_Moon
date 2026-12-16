@@ -85,7 +85,9 @@ enum class EMissionFeeCategory : uint8
 	Crew			UMETA(DisplayName = "Crew"),
 	Fuel,
 	Bonuses,
-	Other
+	Other,
+	/** Passenger runs: left at the gate, lost luggage (Docs/PassengerRuns_Plan.md). Added last so stored values keep. */
+	Passengers
 };
 
 /** One line of the mission's fee ledger (late fees, cargo losses, consequences, crew, fuel). Bonuses are not ledger lines. */

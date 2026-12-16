@@ -14,6 +14,7 @@ class UArrivalSequenceComponent;
 class UCargoDeliveryComponent;
 class URefuelComponent;
 class UPayoutComponent;
+class UPassengerManifestComponent;
 
 /**
  *  Replicated game state shared by the whole crew.
@@ -67,6 +68,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Payout")
 	UPayoutComponent* GetPayout() const { return Payout; }
 
+	/** The passenger manifest (roster, boarding, seats, belts). Valid on server and clients. */
+	UFUNCTION(BlueprintPure, Category = "Passengers")
+	UPassengerManifestComponent* GetPassengerManifest() const { return PassengerManifest; }
+
 private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission", meta = (AllowPrivateAccess = "true"))
@@ -92,4 +97,7 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Payout", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPayoutComponent> Payout;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passengers", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPassengerManifestComponent> PassengerManifest;
 };

@@ -3,6 +3,7 @@
 #include "ToTheMoonHUD.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Cargo/CargoManifestComponent.h"
+#include "Passengers/PassengerManifestComponent.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Arrival/CargoDeliveryComponent.h"
@@ -191,6 +192,16 @@ void AToTheMoonHUD::DrawHUD()
 
 	// Checklist line during Pre-flight Checks and Launch (signatures only, never truth); results line after Launch
 	float NextY = Y + (ManifestLine.IsEmpty() ? 24.0f : 48.0f);
+
+	// Passenger line (stage 7): boarding, closed (amber when someone was left behind or luggage lost), then the cabin
+	bool bPassengersAmber = false;
+	const FString PassengerLine = UPassengerManifestComponent::BuildPassengerLine(this, bPassengersAmber);
+	if (!PassengerLine.IsEmpty())
+	{
+		DrawText(PassengerLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(PassengerLine, bPassengersAmber ? FLinearColor(1.0f, 0.55f, 0.1f) : FLinearColor::White, X, NextY, Font);
+		NextY += 24.0f;
+	}
 	const EMissionPhase Phase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
 	if (Phase == EMissionPhase::PreflightChecks || Phase == EMissionPhase::Launch)
 	{

@@ -291,6 +291,15 @@ void AShipInteriorVolume::StartShakeInternal(const FShipShakeParams& Params, con
 	SpinClampCount = 0;
 	RefreshBodies();
 	ForceNetUpdate();
+
+	// Passengers: the brake starts (its jolts follow in ServerTickMotion)
+	if (Params.PushDirection == EShipPushDirection::Nose && NetState.bShaking)
+	{
+		LastDockingBrakeTime = NetState.ShakeStartServerTime;
+		const float LaunchAccel = FMath::Max(LaunchShakeTuning.AftAccelG, 0.01f);
+		BroadcastMotionImpulse(EShipMotionImpulseKind::DockingBrake, GetNoseDirection(), Params.Intensity * Params.AftAccelG / LaunchAccel);
+	}
+
 	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] %s started: %.1f s, %s %.2f g (+%.2f friction relief at the floor) up to %.0f cm/s, jolts %.0f cm/s (hop %.2f) every %.1f-%.1f s, intensity %.1f, spin damping %.1f / cap %.0f deg/s, knocks x%.1f, %d body candidate(s) in the volume"),
 		Label, Params.DurationSeconds, Params.PushDirection == EShipPushDirection::Nose ? TEXT("nose") : TEXT("aft"), Params.AftAccelG,
 		Params.FloorGripRelief, Params.AftMaxSpeedCmS, Params.JoltSpeedCmS, Params.JoltHopRatio, Params.JoltIntervalMinSeconds,
@@ -392,6 +401,7 @@ void AShipInteriorVolume::ResetMotion()
 	NetState.bDraftBurst = false;
 	KickImpactUntilTime = -1.0;
 	ActiveKickImpactScale = 1.f;
+	LastDockingBrakeTime = -1000.0;
 	CachedBodies.Reset();
 	ForceNetUpdate();
 	if (bWasActive)
@@ -409,6 +419,25 @@ void AShipInteriorVolume::PlayCameraJolt(float Strength)
 	++NetState.JoltCount;
 	NetState.LastJoltCameraScale = Strength;
 	ForceNetUpdate();
+}
+
+void AShipInteriorVolume::BroadcastMotionImpulse(EShipMotionImpulseKind Kind, const FVector& Direction, float Strength)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	FVector Horizontal = Direction;
+	Horizontal.Z = 0.f;
+	Horizontal = Horizontal.GetSafeNormal();
+	if (Horizontal.IsNearlyZero())
+	{
+		Horizontal = GetAftDirection();
+	}
+	const float SafeStrength = FMath::Clamp(Strength, 0.f, 4.f);
+	UE_LOG(LogCargoPhysics, Verbose, TEXT("[Ship] Motion impulse %d dir %s strength %.2f (bound %d)"),
+		static_cast<int32>(Kind), *Horizontal.ToCompactString(), SafeStrength, OnShipMotionImpulse.IsBound() ? 1 : 0);
+	OnShipMotionImpulse.Broadcast(Kind, Horizontal, SafeStrength);
 }
 
 void AShipInteriorVolume::KickAllLoose(const FVector& DeltaVelocityCmS, float RandomSpreadCmS)
@@ -479,6 +508,16 @@ void AShipInteriorVolume::KickAllLoose(const FVector& DeltaVelocityCmS, float Ra
 	if (KickAllCameraJolt > 0.f)
 	{
 		PlayCameraJolt(KickAllCameraJolt);
+	}
+
+	// Passengers: a clunk right after (or during) the docking brake, else a generic kick
+	{
+		FVector KickHorizontal = DeltaVelocityCmS;
+		KickHorizontal.Z = 0.f;
+		const bool bClunk = IsDockingBraking() || GetMotionTime() - LastDockingBrakeTime <= ClunkAfterBrakeWindowSeconds;
+		BroadcastMotionImpulse(bClunk ? EShipMotionImpulseKind::DockingClunk : EShipMotionImpulseKind::Kick,
+			KickHorizontal.IsNearlyZero() ? GetSideDirection() : KickHorizontal.GetSafeNormal(),
+			KickHorizontal.Size() / FMath::Max(MotionImpulseKickReferenceCmS, 1.f));
 	}
 
 	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] KickAllLoose %s cm/s (+ up to %.0f random): %d bod%s kicked (%d held, at x%.2f), largest %.0f cm/s; knocks x%.1f for %.1f s"),
@@ -647,7 +686,15 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 			++NetState.JoltCount;
 			NetState.LastJoltCameraScale = Shake.JoltSpeedCmS > KINDA_SMALL_NUMBER ? Speed / Shake.JoltSpeedCmS : 1.f;
 			ForceNetUpdate();
+
+			// Passengers react along the ship's push (aft at launch, nose in the brake)
+			BroadcastMotionImpulse(Shake.PushDirection == EShipPushDirection::Nose ? EShipMotionImpulseKind::DockingBrake : EShipMotionImpulseKind::LaunchJolt,
+				PushDir, FMath::Min(Speed, MaxJoltSpeedCmS > 0.f ? MaxJoltSpeedCmS : Speed) / FMath::Max(MotionImpulseJoltReferenceCmS, 1.f));
 		}
+	}
+	if (NetState.bShaking && Shake.PushDirection == EShipPushDirection::Nose)
+	{
+		LastDockingBrakeTime = Now;
 	}
 
 	// ---- Draft: strength this frame ----

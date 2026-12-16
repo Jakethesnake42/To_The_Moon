@@ -5,7 +5,9 @@
 #include "Preflight/PreflightTypes.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "Sound/SoundBase.h"
 
 #define LOCTEXT_NAMESPACE "HoldDoor"
 
@@ -37,6 +39,9 @@ void AHoldDoor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetim
 void AHoldDoor::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Sounds play for changes after this (initial values never fire OnRep)
+	ShownSoundChange = DoorState.ChangeCount;
 
 	if (LeafMesh)
 	{
@@ -117,8 +122,32 @@ void AHoldDoor::ApplyLeaf()
 
 void AHoldDoor::OnRep_DoorState()
 {
+	// One sound per change (ShownSoundChange is seeded in BeginPlay, so a late joiner's first copy is silent; the count
+	// only ever goes up, so a new mission never replays an old cue)
+	if (ShownSoundChange != DoorState.ChangeCount)
+	{
+		PlayDoorSound(DoorState.SoundCue);
+	}
+	ShownSoundChange = DoorState.ChangeCount;
+
 	ApplyLeaf();
 	OnDoorStateChanged.Broadcast(this);
+}
+
+void AHoldDoor::PlayDoorSound(uint8 SoundCue) const
+{
+	USoundBase* Sound = nullptr;
+	switch (SoundCue)
+	{
+	case 1:	Sound = SlideSound; break;
+	case 2:	Sound = BangSound; break;
+	case 3:	Sound = LatchSound; break;
+	default: break;
+	}
+	if (Sound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, LeafMesh ? LeafMesh->GetComponentLocation() : GetActorLocation());
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -133,9 +162,12 @@ void AHoldDoor::StartMove(bool bClose, float FullTravelSeconds)
 	DoorState.MoveStartServerTime = UPreflightChecklistComponent::GetServerWorldSeconds(this);
 }
 
-void AHoldDoor::CommitState()
+void AHoldDoor::CommitState(uint8 SoundCue)
 {
 	++DoorState.ChangeCount;
+	DoorState.SoundCue = SoundCue;
+	ShownSoundChange = DoorState.ChangeCount;
+	PlayDoorSound(SoundCue);
 	ApplyLeaf();
 	ForceNetUpdate();
 	OnDoorStateChanged.Broadcast(this);
@@ -157,7 +189,7 @@ bool AHoldDoor::ToggleDoor(FText& OutRefusal)
 	const bool bClose = !DoorState.bWantClosed;
 	const float CloseTime = bAgainstDraft ? DraftCloseSeconds : CloseSeconds;
 	StartMove(bClose, bClose ? CloseTime : OpenSeconds);
-	CommitState();
+	CommitState(1);
 	UE_LOG(LogPreflight, Log, TEXT("Cargo door %s%s."), bClose ? TEXT("shutting") : TEXT("opening"), (bClose && bAgainstDraft) ? TEXT(" against the draft") : TEXT(""));
 	return true;
 }
@@ -176,7 +208,7 @@ bool AHoldDoor::StartClosing(float CloseSecondsOverride, FText& OutRefusal)
 	}
 
 	StartMove(true, CloseSecondsOverride >= 0.0f ? CloseSecondsOverride : CloseSeconds);
-	CommitState();
+	CommitState(1);
 	return true;
 }
 
@@ -199,7 +231,7 @@ bool AHoldDoor::SetLatched(bool bNewLatched, FText& OutRefusal)
 	}
 
 	DoorState.bLatched = bNewLatched;
-	CommitState();
+	CommitState(3);
 	UE_LOG(LogPreflight, Log, TEXT("Cargo door %s."), bNewLatched ? TEXT("latched") : TEXT("unlatched"));
 	return true;
 }
@@ -213,7 +245,7 @@ void AHoldDoor::PopOpen(float Seconds)
 
 	DoorState.bLatched = false;
 	StartMove(false, Seconds > 0.0f ? Seconds : PopOpenSeconds);
-	CommitState();
+	CommitState(2);
 	UE_LOG(LogPreflight, Warning, TEXT("Cargo door popped open!"));
 }
 

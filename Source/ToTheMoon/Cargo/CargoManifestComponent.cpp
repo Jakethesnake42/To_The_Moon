@@ -6,6 +6,7 @@
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/HoldVolume.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Passengers/PassengerManifestComponent.h"
 #include "Preflight/ShipMotionBridge.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
@@ -141,8 +142,10 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	CratesLockedAtReset.Reset();
 	bWarnedNoHold = false;
 
-	// Passenger runs carry no cargo: crates still go back to the dock, but the manifest stays empty
+	// Passenger runs carry only bags, cargo runs only crates, mixed runs both (Docs/PassengerRuns_Plan.md). Everything
+	// still goes back to its placed spot.
 	const bool bCarriesCargo = RunType != EMissionRunType::Passenger;
+	const bool bCarriesLuggage = RunType != EMissionRunType::Cargo;
 
 	FCargoManifestState NewManifest;
 	for (TActorIterator<AActor> It(World); It; ++It)
@@ -168,7 +171,8 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		Item->ResetCondition();
 
 		// Ship props (the cart, the fuel nozzle) reset with the crates but are never on the manifest
-		if (!bCarriesCargo || !Item->bCountsOnManifest)
+		const bool bLuggage = Item->CrateType && Item->CrateType->bIsLuggage;
+		if (!Item->bCountsOnManifest || (bLuggage ? !bCarriesLuggage : !bCarriesCargo))
 		{
 			continue;
 		}
@@ -183,6 +187,10 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		Entry.ManifestId = Item->ManifestId;
 		Entry.CrateType = Item->CrateType;
 		Entry.Crate = Crate;
+		if (bLuggage)
+		{
+			Entry.LuggageOwnerName = UPassengerManifestComponent::FindRosterShortName(this, RunType, Item->OwnerPassengerId);
+		}
 	}
 
 	NewManifest.Entries.Sort([](const FCargoManifestEntry& A, const FCargoManifestEntry& B)
@@ -282,7 +290,14 @@ void UCargoManifestComponent::CloseManifest(UMissionDirectorComponent* Director)
 			UE_LOG(LogCargo, Warning, TEXT("Forfeited crate %s has no crate type: fee 0."), *Entry.ManifestId.ToString());
 		}
 
-		if (Director)
+		if (Director && IsLuggageEntry(Entry))
+		{
+			// A bag not in the rack: "Lost luggage: L-04 Fitch's trunk (left at the gate)"
+			Director->RecordFee(EMissionPhase::Boarding,
+				FText::Format(LOCTEXT("LostLuggageReason", "Lost luggage: {0} (left at the gate)"), FText::FromString(GetEntryLabel(Entry))),
+				Fee, EMissionFeeCategory::Passengers);
+		}
+		else if (Director)
 		{
 			Director->RecordFee(EMissionPhase::Boarding,
 				FText::Format(LOCTEXT("ForfeitReason", "Forfeited cargo: {0} (left on dock)"), FText::FromString(GetEntryLabel(Entry))),
@@ -357,7 +372,24 @@ bool UCargoManifestComponent::UpdateAboardFlags()
 		const UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
 
 		// Centre of the crate's bounds inside the hold; it may be moving or held
-		const bool bNowAboard = Item && !Item->IsRemovedByGroundCrew() && IsPointInAnyHold(Item->GetCargoCentre());
+		const bool bAvailable = Item && !Item->IsRemovedByGroundCrew();
+		const bool bNowInHold = bAvailable && IsPointInAnyHold(Item->GetCargoCentre());
+
+		// Bags (Docs/PassengerRuns_Plan.md, stage 7): in the LUGGAGE rack (a hold volume) = aboard and stowed; anywhere
+		// else inside the ship interior = aboard but loose (it slides at launch, but is never forfeited). Passenger levels
+		// have no cargo-hold volume, so the cabin floor must count. Crates still need the hold.
+		bool bNowAboard = bNowInHold;
+		if (!bNowAboard && bAvailable && IsLuggageEntry(Entry))
+		{
+			bool bKnown = false;
+			bNowAboard = TTMShipMotionBridge::IsPointInShip(this, Item->GetCargoCentre(), bKnown) && bKnown;
+		}
+
+		if (bNowInHold != Entry.bInHold)
+		{
+			Entry.bInHold = bNowInHold;
+			bChanged = true;
+		}
 		if (bNowAboard != Entry.bAboard)
 		{
 			Entry.bAboard = bNowAboard;
@@ -630,7 +662,18 @@ bool UCargoManifestComponent::RemoveDeliveredCrate(const AActor* Crate)
 FString UCargoManifestComponent::GetEntryLabel(const FCargoManifestEntry& Entry)
 {
 	const FString TypeName = Entry.CrateType ? Entry.CrateType->GetDisplayNameOrAssetName().ToString() : FString(TEXT("(no type)"));
+
+	// Bags read as the owner's: "L-04 Fitch's trunk"
+	if (IsLuggageEntry(Entry) && !Entry.LuggageOwnerName.IsEmpty())
+	{
+		return FString::Printf(TEXT("%s %s's %s"), *Entry.ManifestId.ToString(), *Entry.LuggageOwnerName, *TypeName.ToLower());
+	}
 	return FString::Printf(TEXT("%s %s"), *Entry.ManifestId.ToString(), *TypeName);
+}
+
+bool UCargoManifestComponent::IsLuggageEntry(const FCargoManifestEntry& Entry)
+{
+	return Entry.CrateType && Entry.CrateType->bIsLuggage;
 }
 
 void UCargoManifestComponent::OnRep_Manifest()

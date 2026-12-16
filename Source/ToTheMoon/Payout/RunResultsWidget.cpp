@@ -355,8 +355,12 @@ void URunResultsWidget::RefreshContent()
 	BodyBox->ClearChildren();
 
 	// Delivery receipt
-	AddSectionHeading(LOCTEXT("ReceiptHeading", "DELIVERY RECEIPT"));
-	if (Summary.Crates.Num() == 0)
+	// A passenger run has no cargo receipt: its passenger section stands alone
+	if (Summary.Crates.Num() > 0 || Summary.Passengers.Num() == 0)
+	{
+		AddSectionHeading(LOCTEXT("ReceiptHeading", "DELIVERY RECEIPT"));
+	}
+	if (Summary.Crates.Num() == 0 && Summary.Passengers.Num() == 0)
 	{
 		AddRow({ { MakeText(LOCTEXT("NoCargo", "No cargo on this run."), TEXT("Regular"), 15, ResultsSlate()), 1.0f } }, FMargin(0.0f, 1.0f));
 	}
@@ -392,6 +396,34 @@ void URunResultsWidget::RefreshContent()
 			{ PayText, 0.12f }
 		}, FMargin(0.0f, 1.0f));
 	}
+	// Passengers (stage 7): one row each, the fare paid for everyone aboard at lift-off
+	if (Summary.Passengers.Num() > 0)
+	{
+		AddSectionHeading(LOCTEXT("PassengersHeading", "PASSENGER MANIFEST"));
+		for (const FRunPassengerLine& Line : Summary.Passengers)
+		{
+			const FLinearColor RowColor = Line.bFlew ? ResultsInk() : ResultsRed();
+			const FText Outcome = Line.bFlew ? LOCTEXT("PaxFlew", "Flew")
+				: (Line.bLeftBehind ? LOCTEXT("PaxLeftBehind", "Left at the gate (rebooked)") : LOCTEXT("PaxNoShow", "Did not fly"));
+			const FText Tumbles = Line.Tumbles > 0
+				? FText::Format(LOCTEXT("PaxTumbles", "Tumbles: {0}"), FText::AsNumber(Line.Tumbles)) : FText::GetEmpty();
+
+			UTextBlock* FareText = MakeText(UPayoutComponent::FormatMoney(Line.Fare), TEXT("Bold"), 15, RowColor);
+			FareText->SetJustification(ETextJustify::Right);
+			AddRow({
+				{ MakeText(FText::FromString(Line.Label), TEXT("Bold"), 15, ResultsInk()), 0.40f },
+				{ MakeText(Outcome, TEXT("Regular"), 15, RowColor), 0.32f },
+				{ MakeText(Tumbles, TEXT("Regular"), 15, Line.Tumbles > 0 ? ResultsRed() : ResultsInk()), 0.16f },
+				{ FareText, 0.12f }
+			}, FMargin(0.0f, 1.0f));
+		}
+		if (Summary.LuggageLost > 0)
+		{
+			AddRow({ { MakeText(FText::Format(LOCTEXT("PaxLuggageLost", "Lost luggage: {0} bag(s) (see fees)"), FText::AsNumber(Summary.LuggageLost)),
+				TEXT("Italic"), 15, ResultsRed()), 1.0f } }, FMargin(0.0f, 1.0f));
+		}
+	}
+
 	AddMoneyRow(LOCTEXT("ContractPay", "Contract pay"), Summary.GrossPay, TEXT("Bold"), 16, ResultsInk(), 520.0f);
 
 	// Bonuses

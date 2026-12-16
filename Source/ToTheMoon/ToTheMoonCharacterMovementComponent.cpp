@@ -4,6 +4,7 @@
 #include "Physics/GrabberComponent.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/CargoPhysicsLog.h"
+#include "Physics/PassengerPhysics.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -18,6 +19,7 @@
 #include "PBDRigidsSolver.h"
 #include "PhysicsProxy/SingleParticlePhysicsProxy.h"
 #include "HAL/IConsoleManager.h"
+#include "Net/UnrealNetwork.h"
 
 namespace ToTheMoonMovementLocal
 {
@@ -65,6 +67,22 @@ namespace ToTheMoonMovementLocal
 		const UGrabbableComponent* Grabbable = Owner ? Owner->FindComponentByClass<UGrabbableComponent>() : nullptr;
 		return Grabbable && !Grabbable->IsHeld();
 	}
+
+	/** Passenger carry mode from the wire (anything out of range reads as None; the server then validates it). */
+	ETTMPassengerCarryMode TTMMovePassengerModeFromByte(uint8 Value)
+	{
+		return Value <= static_cast<uint8>(ETTMPassengerCarryMode::Carrying) ? static_cast<ETTMPassengerCarryMode>(Value) : ETTMPassengerCarryMode::None;
+	}
+
+	const TCHAR* TTMMovePassengerModeName(ETTMPassengerCarryMode Mode)
+	{
+		switch (Mode)
+		{
+		case ETTMPassengerCarryMode::Leading: return TEXT("Leading");
+		case ETTMPassengerCarryMode::Carrying: return TEXT("Carrying");
+		default: return TEXT("None");
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -74,6 +92,14 @@ UToTheMoonCharacterMovementComponent::UToTheMoonCharacterMovementComponent(const
 	: Super(ObjectInitializer)
 {
 	SetNetworkMoveDataContainer(CarryMoveDataContainer);
+	// Only for the passenger carry mode (owner only, a byte that rarely changes)
+	SetIsReplicatedByDefault(true);
+}
+
+void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedPassengerCarryMode, COND_OwnerOnly);
 }
 
 uint8 UToTheMoonCharacterMovementComponent::QuantizeCarrySpeed(float Multiplier)
@@ -98,7 +124,7 @@ float UToTheMoonCharacterMovementComponent::GetMaxSpeed() const
 	case MOVE_Walking:
 	case MOVE_NavWalking:
 	case MOVE_Falling:
-		return Base * GetCarrySpeedMultiplier();
+		return Base * GetCarrySpeedMultiplier() * GetPassengerSpeedMultiplier(ToTheMoonMovementLocal::TTMMovePassengerModeFromByte(PassengerMoveMode));
 	default:
 		return Base;
 	}
@@ -121,6 +147,10 @@ void UToTheMoonCharacterMovementComponent::PullLocalCarryState()
 		CarrySpeedQ = 255;
 		bCarryNoJump = false;
 	}
+
+	const ETTMPassengerCarryMode PassengerMode = GetLocalPassengerCarryMode();
+	PassengerMoveMode = static_cast<uint8>(PassengerMode);
+	bPassengerMoveNoJump = PassengerMode == ETTMPassengerCarryMode::Carrying;
 }
 
 void UToTheMoonCharacterMovementComponent::ControlledCharacterMove(const FVector& InputVector, float DeltaSeconds)
@@ -140,11 +170,15 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 	// (Client replays also come through here; PrepMoveFor has already set the values for those.)
 	if (CharacterOwner && CharacterOwner->GetLocalRole() == ROLE_Authority)
 	{
+		const FCharacterNetworkMoveData* MoveData = GetCurrentNetworkMoveData();
+		// Only our container is ever installed, so the cast is safe; null = legacy (unpacked) move RPCs
+		const FToTheMoonCharacterNetworkMoveData* CarryData = static_cast<const FToTheMoonCharacterNetworkMoveData*>(MoveData);
+
+		// Passenger carry mode: the client's, if allowed (else the server's)
+		ServerResolveClientPassengerMode(CarryData ? CarryData->PassengerMode : static_cast<uint8>(ReplicatedPassengerCarryMode));
+
 		if (UGrabberComponent* Grabber = GetGrabber())
 		{
-			const FCharacterNetworkMoveData* MoveData = GetCurrentNetworkMoveData();
-			// Only our container is ever installed, so the cast is safe; null = legacy (unpacked) move RPCs
-			const FToTheMoonCharacterNetworkMoveData* CarryData = static_cast<const FToTheMoonCharacterNetworkMoveData*>(MoveData);
 			if (CarryData)
 			{
 				Grabber->ServerResolveClientCarry(CarryData->CarrySpeedQ, CarryData->bCarryNoJump, CarryData->CarryRequestId, CarrySpeedQ, bCarryNoJump);
@@ -170,6 +204,10 @@ void UToTheMoonCharacterMovementComponent::HandleImpact(const FHitResult& Hit, f
 	if (HitComponent && HitComponent->IsSimulatingPhysics(Hit.BoneName) && GetWorld())
 	{
 		LastPhysicsContactTime = GetWorld()->GetTimeSeconds();
+	}
+	else if (GetWorld() && IsNonPlayerPawn(Hit.GetActor()))
+	{
+		LastNpcContactTime = GetWorld()->GetTimeSeconds();
 	}
 	Super::HandleImpact(Hit, TimeSlice, MoveDelta);
 }
@@ -265,6 +303,11 @@ bool UToTheMoonCharacterMovementComponent::IsWalkable(const FHitResult& Hit) con
 	{
 		return false;
 	}
+	// Passengers never stand on a seat, rack, bag, crate or pawn: they slide off (UPassengerPhysics floor rules)
+	if (UPassengerPhysics::UsesPassengerFloorRules(CharacterOwner) && UPassengerPhysics::IsNotPassengerFloor(Hit.GetComponent()))
+	{
+		return false;
+	}
 	// Cheap filter first: only simulating bodies can be crates
 	const UPrimitiveComponent* HitComponent = Hit.GetComponent();
 	if (!HitComponent || !HitComponent->IsSimulatingPhysics(Hit.BoneName))
@@ -280,6 +323,237 @@ bool UToTheMoonCharacterMovementComponent::IsWalkable(const FHitResult& Hit) con
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Passengers: carry mode (predicted move), NPC contact, carried passengers
+
+float UToTheMoonCharacterMovementComponent::GetPassengerSpeedMultiplier(ETTMPassengerCarryMode Mode) const
+{
+	switch (Mode)
+	{
+	case ETTMPassengerCarryMode::Leading: return PassengerLeadingSpeedMultiplier;
+	case ETTMPassengerCarryMode::Carrying: return PassengerCarryingSpeedMultiplier;
+	default: return 1.f;
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::SetPassengerCarryMode(ETTMPassengerCarryMode Mode)
+{
+	using namespace ToTheMoonMovementLocal;
+
+	const UWorld* World = GetWorld();
+	if (!CharacterOwner || !World)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+
+	if (CharacterOwner->GetLocalRole() == ROLE_Authority)
+	{
+		if (Mode == ReplicatedPassengerCarryMode)
+		{
+			return;
+		}
+		// The client keeps simulating with the old mode until our update reaches it: accept that for a while
+		RecentPassengerModes.RemoveAll([Now](const FRecentPassengerMode& Entry) { return Entry.ExpireTime < Now; });
+		if (RecentPassengerModes.Num() >= 8)
+		{
+			RecentPassengerModes.RemoveAt(0);
+		}
+		FRecentPassengerMode& Entry = RecentPassengerModes.AddDefaulted_GetRef();
+		Entry.Mode = ReplicatedPassengerCarryMode;
+		Entry.ExpireTime = Now + PassengerCarryGraceSeconds;
+
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: passenger carry mode %s -> %s (speed x%.2f%s)"), *GetNameSafe(CharacterOwner),
+			TTMMovePassengerModeName(ReplicatedPassengerCarryMode), TTMMovePassengerModeName(Mode), GetPassengerSpeedMultiplier(Mode),
+			Mode == ETTMPassengerCarryMode::Carrying ? TEXT(", no jump") : TEXT(""));
+		ReplicatedPassengerCarryMode = Mode;
+		CharacterOwner->ForceNetUpdate();
+		return;
+	}
+
+	if (CharacterOwner->GetLocalRole() == ROLE_AutonomousProxy)
+	{
+		// Owning client prediction: GetLocalPassengerCarryMode only lets a slower mode take effect early
+		PredictedPassengerCarryMode = Mode;
+		bHasPassengerPrediction = true;
+		PassengerPredictionDeadline = Now + PassengerPredictionTimeoutSeconds;
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::OnRep_PassengerCarryMode()
+{
+	// The server has decided (whatever it decided): stop predicting
+	bHasPassengerPrediction = false;
+}
+
+ETTMPassengerCarryMode UToTheMoonCharacterMovementComponent::GetLocalPassengerCarryMode() const
+{
+	const ETTMPassengerCarryMode Replicated = ReplicatedPassengerCarryMode;
+	if (!bHasPassengerPrediction || PredictedPassengerCarryMode == Replicated)
+	{
+		return Replicated;
+	}
+	const UWorld* World = GetWorld();
+	if (!World || World->GetTimeSeconds() > PassengerPredictionDeadline)
+	{
+		return Replicated;
+	}
+	// The slower of the two (the server accepts slower and no-jump at any time; faster only once it agrees)
+	const float PredictedMultiplier = GetPassengerSpeedMultiplier(PredictedPassengerCarryMode);
+	const float ReplicatedMultiplier = GetPassengerSpeedMultiplier(Replicated);
+	if (PredictedMultiplier < ReplicatedMultiplier
+		|| (PredictedMultiplier == ReplicatedMultiplier && PredictedPassengerCarryMode == ETTMPassengerCarryMode::Carrying))
+	{
+		return PredictedPassengerCarryMode;
+	}
+	return Replicated;
+}
+
+void UToTheMoonCharacterMovementComponent::ServerResolveClientPassengerMode(uint8 ClientModeByte)
+{
+	using namespace ToTheMoonMovementLocal;
+
+	const ETTMPassengerCarryMode ServerMode = ReplicatedPassengerCarryMode;
+	const bool bValidByte = ClientModeByte <= static_cast<uint8>(ETTMPassengerCarryMode::Carrying);
+	const ETTMPassengerCarryMode ClientMode = bValidByte ? static_cast<ETTMPassengerCarryMode>(ClientModeByte) : ServerMode;
+
+	// What the server allows: the current mode, plus anything that was current within the grace window
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	float MaxAllowed = GetPassengerSpeedMultiplier(ServerMode);
+	bool bJumpAllowed = ServerMode != ETTMPassengerCarryMode::Carrying;
+	for (const FRecentPassengerMode& Entry : RecentPassengerModes)
+	{
+		if (Entry.ExpireTime >= Now)
+		{
+			MaxAllowed = FMath::Max(MaxAllowed, GetPassengerSpeedMultiplier(Entry.Mode));
+			bJumpAllowed |= Entry.Mode != ETTMPassengerCarryMode::Carrying;
+		}
+	}
+
+	// Slower is always fine; faster only within the grace window
+	const bool bAccepted = GetPassengerSpeedMultiplier(ClientMode) <= MaxAllowed + KINDA_SMALL_NUMBER;
+	const ETTMPassengerCarryMode Used = bAccepted ? ClientMode : ServerMode;
+	PassengerMoveMode = static_cast<uint8>(Used);
+	bPassengerMoveNoJump = Used == ETTMPassengerCarryMode::Carrying || !bJumpAllowed;
+
+	if (!bAccepted || !bValidByte)
+	{
+		UE_LOG(LogCargoPhysics, Verbose, TEXT("[Move] %s move used passenger mode %d; server has %s (allows up to x%.2f): clamped"),
+			*GetNameSafe(CharacterOwner), ClientModeByte, TTMMovePassengerModeName(ServerMode), MaxAllowed);
+	}
+}
+
+bool UToTheMoonCharacterMovementComponent::IsNonPlayerPawn(const AActor* Actor) const
+{
+	const APawn* Pawn = Cast<APawn>(Actor);
+	if (!Pawn || Pawn == CharacterOwner || Pawn->IsPlayerControlled() || Pawn->GetPlayerState())
+	{
+		return false;
+	}
+	// A passenger we carry rides on us: it is not something we bump into
+	return Pawn->GetAttachParentActor() != CharacterOwner;
+}
+
+bool UToTheMoonCharacterMovementComponent::IsNearNonPlayerPawns(const FVector& ClientWorldLocation) const
+{
+	const UWorld* World = GetWorld();
+	if (!World || !CharacterOwner || !UpdatedComponent)
+	{
+		return false;
+	}
+	if (World->GetTimeSeconds() - LastNpcContactTime <= PhysicsContactTrustSeconds)
+	{
+		return true;
+	}
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	if (!Capsule)
+	{
+		return false;
+	}
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius() + PhysicsContactProbeMarginCm,
+		Capsule->GetScaledCapsuleHalfHeight() + PhysicsContactProbeMarginCm);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ToTheMoonNpcContactProbe), false, CharacterOwner);
+	const FCollisionObjectQueryParams ObjectParams(ECC_Pawn);
+	const FQuat Rotation = UpdatedComponent->GetComponentQuat();
+	const FVector Locations[2] = { ClientWorldLocation, UpdatedComponent->GetComponentLocation() };
+
+	TArray<FOverlapResult> Overlaps;
+	for (const FVector& Location : Locations)
+	{
+		Overlaps.Reset();
+		World->OverlapMultiByObjectType(Overlaps, Location, Rotation, ObjectParams, Shape, Params);
+		for (const FOverlapResult& Overlap : Overlaps)
+		{
+			if (IsNonPlayerPawn(Overlap.GetActor()))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool UToTheMoonCharacterMovementComponent::OverlapsNonPlayerPawnDeeply(const FVector& ClientWorldLocation) const
+{
+	const UWorld* World = GetWorld();
+	const UCapsuleComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	if (!World || !Capsule || !UpdatedComponent)
+	{
+		return false;
+	}
+	// Our capsule shrunk by the allowed overlap: anything it still touches is overlapped deeper than that
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(
+		FMath::Max(Capsule->GetScaledCapsuleRadius() - NpcTrustMaxOverlapCm, 1.f),
+		FMath::Max(Capsule->GetScaledCapsuleHalfHeight() - NpcTrustMaxOverlapCm, 1.f));
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ToTheMoonNpcOverlapCheck), false, CharacterOwner);
+	TArray<FOverlapResult> Overlaps;
+	World->OverlapMultiByObjectType(Overlaps, ClientWorldLocation, UpdatedComponent->GetComponentQuat(), FCollisionObjectQueryParams(ECC_Pawn), Shape, Params);
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		const UPrimitiveComponent* Component = Overlap.GetComponent();
+		if (Component && Component->IsCollisionEnabled() && IsNonPlayerPawn(Overlap.GetActor()))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void UToTheMoonCharacterMovementComponent::UpdateAttachedPawnIgnores()
+{
+	UPrimitiveComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr;
+	if (!Capsule)
+	{
+		return;
+	}
+
+	TArray<AActor*> Attached;
+	CharacterOwner->GetAttachedActors(Attached);
+	for (AActor* Actor : Attached)
+	{
+		if (Actor && Actor->IsA<APawn>()
+			&& !AttachedPawnIgnores.ContainsByPredicate([Actor](const TWeakObjectPtr<AActor>& Entry) { return Entry.Get() == Actor; }))
+		{
+			Capsule->IgnoreActorWhenMoving(Actor, true);
+			AttachedPawnIgnores.Add(Actor);
+		}
+	}
+	for (int32 Index = AttachedPawnIgnores.Num() - 1; Index >= 0; --Index)
+	{
+		AActor* Actor = AttachedPawnIgnores[Index].Get();
+		if (!Actor)
+		{
+			AttachedPawnIgnores.RemoveAtSwap(Index);
+		}
+		else if (!Attached.Contains(Actor))
+		{
+			// Put down: it is beside us now (the passenger code places it clear of us), collide again
+			Capsule->IgnoreActorWhenMoving(Actor, false);
+			AttachedPawnIgnores.RemoveAtSwap(Index);
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Owning client: crate copies under our feet
 
 void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -289,6 +563,7 @@ void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevel
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	TrackServerLocation();	// based movement (standing on a moving crate) moves it inside the tick
 	UpdateClientCrateStandIgnores();
+	UpdateAttachedPawnIgnores();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -365,6 +640,17 @@ void UToTheMoonCharacterMovementComponent::EndPlay(const EEndPlayReason::Type En
 		SetCrateCopyCollisionIgnored(Entry.Get(), false);
 	}
 	StandIgnoredCrates.Reset();
+	if (UPrimitiveComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr)
+	{
+		for (const TWeakObjectPtr<AActor>& Entry : AttachedPawnIgnores)
+		{
+			if (AActor* Actor = Entry.Get())
+			{
+				Capsule->IgnoreActorWhenMoving(Actor, false);
+			}
+		}
+	}
+	AttachedPawnIgnores.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -610,7 +896,7 @@ bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(f
 		}
 		return false;
 	}
-	if (PhysicsContactClientTrustCm <= 0.f || !UpdatedComponent)
+	if ((PhysicsContactClientTrustCm <= 0.f && NpcContactClientTrustCm <= 0.f) || !UpdatedComponent)
 	{
 		return true;
 	}
@@ -648,9 +934,19 @@ bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(f
 	const FVector Difference = ClientWorldLocation - UpdatedComponent->GetComponentLocation();
 	const float Error = Difference.Size();
 	const float VerticalError = FMath::Abs(GetGravitySpaceZ(Difference));
-	if (Error > PhysicsContactClientTrustCm || VerticalError > PhysicsContactTrustMaxVerticalCm || !IsNearPhysicsBodies(ClientWorldLocation))
+	if (VerticalError > PhysicsContactTrustMaxVerticalCm || Error > FMath::Max(PhysicsContactClientTrustCm, NpcContactClientTrustCm))
 	{
 		return true;
+	}
+	// Crates first (the bigger allowance), then passengers (server-moved NPCs the client sees a ping late)
+	const TCHAR* TrustReason = TEXT("physics bodies");
+	if (Error > PhysicsContactClientTrustCm || !IsNearPhysicsBodies(ClientWorldLocation))
+	{
+		if (Error > NpcContactClientTrustCm || !IsNearNonPlayerPawns(ClientWorldLocation) || OverlapsNonPlayerPawnDeeply(ClientWorldLocation))
+		{
+			return true;
+		}
+		TrustReason = TEXT("passengers");
 	}
 
 	// Budget: the distance adopted refills at PhysicsContactTrustCmPerSecond, so leaning on crates cannot be used to
@@ -671,8 +967,8 @@ bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(f
 		if (Error >= TTMMoveTrustLogMinErrorCm && Now - LastTrustLogTime >= TTMMoveTrustLogIntervalSeconds)
 		{
 			LastTrustLogTime = Now;
-			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: did not trust client position near physics bodies (error %.1f cm, %s); corrected"),
-				*GetNameSafe(CharacterOwner), Error, bOverBudget ? TEXT("over the per-second budget") : TEXT("a wall is in the way"));
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: did not trust client position near %s (error %.1f cm, %s); corrected"),
+				*GetNameSafe(CharacterOwner), TrustReason, Error, bOverBudget ? TEXT("over the per-second budget") : TEXT("a wall is in the way"));
 		}
 		return true;
 	}
@@ -685,8 +981,8 @@ bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(f
 	if (Error >= TTMMoveTrustLogMinErrorCm && Now - LastTrustLogTime >= TTMMoveTrustLogIntervalSeconds)
 	{
 		LastTrustLogTime = Now;
-		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: trusted client position near physics bodies (error %.1f cm, client %s, server %s)"),
-			*GetNameSafe(CharacterOwner), Error, ClientMode == MOVE_Walking ? TEXT("walking") : TEXT("falling"),
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: trusted client position near %s (error %.1f cm, client %s, server %s)"),
+			*GetNameSafe(CharacterOwner), TrustReason, Error, ClientMode == MOVE_Walking ? TEXT("walking") : TEXT("falling"),
 			MovementMode == MOVE_Walking ? TEXT("walking") : TEXT("falling"));
 	}
 	return false;
@@ -800,6 +1096,7 @@ void FSavedMove_ToTheMoon::Clear()
 	CarrySpeedQ = 255;
 	bCarryNoJump = false;
 	CarryRequestId = 0;
+	PassengerMode = 0;
 }
 
 void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData)
@@ -810,6 +1107,7 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		CarrySpeedQ = Movement->CarrySpeedQ;
 		bCarryNoJump = Movement->bCarryNoJump;
 		CarryRequestId = Movement->CarryRequestId;
+		PassengerMode = Movement->PassengerMoveMode;
 	}
 }
 
@@ -821,13 +1119,16 @@ void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
 		Movement->CarrySpeedQ = CarrySpeedQ;
 		Movement->bCarryNoJump = bCarryNoJump;
 		Movement->CarryRequestId = CarryRequestId;
+		Movement->PassengerMoveMode = PassengerMode;
+		Movement->bPassengerMoveNoJump = PassengerMode == static_cast<uint8>(ETTMPassengerCarryMode::Carrying);
 	}
 }
 
 bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* InCharacter, float MaxDelta) const
 {
 	const FSavedMove_ToTheMoon* Other = static_cast<const FSavedMove_ToTheMoon*>(NewMove.Get());
-	if (CarrySpeedQ != Other->CarrySpeedQ || bCarryNoJump != Other->bCarryNoJump || CarryRequestId != Other->CarryRequestId)
+	if (CarrySpeedQ != Other->CarrySpeedQ || bCarryNoJump != Other->bCarryNoJump || CarryRequestId != Other->CarryRequestId
+		|| PassengerMode != Other->PassengerMode)
 	{
 		return false;
 	}
@@ -839,7 +1140,7 @@ bool FSavedMove_ToTheMoon::IsImportantMove(const FSavedMovePtr& LastAckedMove) c
 	// Resend the first move after a carry change until acked, so the server sees the change even with packet loss
 	if (const FSavedMove_ToTheMoon* Acked = static_cast<const FSavedMove_ToTheMoon*>(LastAckedMove.Get()))
 	{
-		if (CarrySpeedQ != Acked->CarrySpeedQ || bCarryNoJump != Acked->bCarryNoJump)
+		if (CarrySpeedQ != Acked->CarrySpeedQ || bCarryNoJump != Acked->bCarryNoJump || PassengerMode != Acked->PassengerMode)
 		{
 			return true;
 		}
@@ -862,6 +1163,7 @@ void FToTheMoonCharacterNetworkMoveData::ClientFillNetworkMoveData(const FSavedM
 	CarrySpeedQ = Move.CarrySpeedQ;
 	bCarryNoJump = Move.bCarryNoJump;
 	CarryRequestId = Move.CarryRequestId;
+	PassengerMode = Move.PassengerMode;
 }
 
 bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType)
@@ -873,6 +1175,9 @@ bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& 
 	Ar.SerializeBits(&NoJumpBit, 1);
 	bCarryNoJump = (NoJumpBit & 1) != 0;
 	Ar << CarryRequestId;
+	uint8 PassengerBits = PassengerMode & 3;
+	Ar.SerializeBits(&PassengerBits, 2);
+	PassengerMode = PassengerBits & 3;
 
 	return bSuperOk && !Ar.IsError();
 }
