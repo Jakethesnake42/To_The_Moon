@@ -10,7 +10,7 @@ Rebuild everything (FBX, textures, .blend, renders) in about a minute:
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable
 ```
 
-Add `--only PassengerBoarding` after the folder to export FBX and render previews for that section only (the
+Add `--only PassengerBoarding` (or `--only PassengerMoods`) after the folder to export FBX and render previews for that section only (the
 whole kit is still built and the `.blend` saved; the other sections' FBX, renders and palette files are left alone).
 
 ## How the colour works (the "palette texture" rule)
@@ -145,7 +145,75 @@ of 2, and Gibby badges under radius 0.1 m use 12 segments instead of 16.
 seated passenger's thighs); retune `BELT_Z` in the script against the real seated pose. Keep the rack frame's wall-side
 posts at least 0.15 m off the hold wall. Bags are placed resting on their studs (z = 0 is the bottom of the UCX).
 
+## Passenger moods (milestone 4, stage 12; built 16 Dec 2026)
+
+Section 7 of `build_first_playable.py` (`--only PassengerMoods`) and `build_mood_icons.py`, from
+`Docs/Art/PassengerMoods_Brief.md`. Previews: `Renders/08_PassengerMoods_Icons.png` (+ `_Gray`: all eight icons at
+256 px, at 32 px shown 4x and at true 32 px, on a Hull Cream strip and a Deep Space strip) and
+`Renders/09_PassengerMoods.png` (+ `_Gray`: the dispenser front and 3/4 with cups, seats with the call lamp off and on
+under the tallest hat and the widest brim, the belt switch plate OFF with the lens off and ON with it lit).
+
+Rebuild the icons (plain system Python with Pillow, about 5 s; colours are read from `Textures/Palette.csv`):
+
+```
+python Art/FirstPlayable/build_mood_icons.py
+```
+
+Rebuild the meshes: the Blender command at the top with `--only PassengerMoods`.
+
+**Icons** (`Textures/Icons/`, RGBA 256, straight alpha, drawn at 1024 and resized with LANCZOS; no text on any icon):
+
+| Texture | Fill | Read in grayscale |
+| --- | --- | --- |
+| T_Mood_Happy | Go Green | U smile and two Starlight cheek dots |
+| T_Mood_Fine | Hull Cream | flat mouth, nothing else |
+| T_Mood_Uneasy | Hi-Vis Yellow | sideways eyes, wavy mouth, Starlight sweat drop over the rim (upper right) |
+| T_Mood_Upset | Shuttle Orange | lidded eyes, frown, Panel Slate storm cloud over the rim (upper left) |
+| T_Mood_Furious | Hazard Red | V brows, tight frown, Hi-Vis bolt over the rim (upper right) |
+| T_Want_Drink / _Calm / _Stretch | Hull Cream thought bubble, Signal Blue diamond top right | cup with orange fizz / heart with two tremble strokes each side / arms-up stick figure (head r 70, ~350 tall). Calm and Stretch keep at least 64 px (at 1024) clear of the outline; the script prints the clearance. The two top bumps are uneven on purpose (even ones read as ears) |
+
+Placement (editor-operator, gameplay-coder): face icon 0.35 m wide, centred 0.45 m above the head top; want bubble
+0.40 m, beside the face on the reader's right; both always face the camera.
+
+**Meshes:**
+
+| Asset | What it is | Pivot / facing | Tris | Collision |
+| --- | --- | --- | --- | --- |
+| SM_Galley_FizzDispenser | Gibby Fizz: walnut cabinet with a taped FREE REFRESHMENT* card, cream counter, fountain body with an orange dome, GIBBY FIZZ header, Gibby badge, fizz porthole, Hi-Vis push paddle under a chrome nozzle, drip tray, chrome cup tube on +X with the bottom cup showing, taped-over coin slot on the -X side. 0.74 x 0.54 x 1.35 m | Floor centre; front -Y, back at +Y (keep 0.05 m off the wall) | 1,964 | 3 UCX: cabinet + counter 0.74 x 0.54 x 0.98, fountain body + dome 0.44 x 0.30 x 0.41, cup tube 0.11 x 0.11 x 0.36 |
+| SM_Galley_Cup | Paper cup, 0.08 m: Starlight body, Hi-Vis grab band, orange fizz (stays put when it tumbles), rolled rim | Bottom centre, +Z up | 199 | 1 UCX convex hull: 8-sided frustum r 0.030 to 0.040, so it rolls |
+| SM_Cabin_Seat_CallLampOff / _On | Chrome stalk from a plate on the rear of the seat back, elbow back to x -0.49, collar, diamond lens (0.08 deep x 0.12 x 0.12) centred at z 1.50. Off: Panel Slate lens. On: Signal Blue glow | Same as `SM_Cabin_Seat` (add at zero offset) | 144 each | none |
+| SM_Ctrl_SeatBeltPlate | 0.24 x 0.16 m Hull Cream plate, 4 mm Ink border: SEAT BELTS with a belt icon, ON (+X) / OFF (-X) on the reader's right (y -0.056) beside the arm's throw line, Ink bezel for the repeater lens | Plate back centre, +Z out of the panel, +X = up the slope = ON | 355 | none (the console UCX covers it) |
+| SM_Ctrl_IndicatorLens_Off / _On | Repeater dome r 0.014. Off: Panel Slate. On: Starlight glow (the lit belt sign's face colour) | Base centre, +Z out | 36 each | none |
+
+**Two-state pairs** (same pivot, show one, hide the other): call lamp `SM_Cabin_Seat_CallLampOff` / `_On` on every
+seat; repeater `SM_Ctrl_IndicatorLens_Off` / `_On` at the plate's `RepeaterLens` socket. The SEAT BELTS switch is the
+existing `SM_Ctrl_Toggle_Base` (at the plate's `Toggle` socket) + `SM_Ctrl_Toggle_Arm` (0.025 above the base, flips
++/-25 deg on local Y; +25 = ON).
+
+**Sockets** (all unique names; the export now gives every empty its exact name, so nothing arrives as `.001`):
+
+| Mesh | Socket | Location (m, Blender) | Frame |
+| --- | --- | --- | --- |
+| SM_Galley_FizzDispenser | Use | (0.10, -0.112, 1.059), on the paddle front | +X out of the front (-Y), pitched 10 deg with the paddle |
+| SM_Galley_FizzDispenser | CupSpawn | (0.10, -0.15, 0.96), drip tray top | +Z up (a cup's bottom goes here) |
+| SM_Ctrl_SeatBeltPlate | Toggle | (0, 0, 0.006) | +Z out of the panel |
+| SM_Ctrl_SeatBeltPlate | RepeaterLens | (0.058, 0.055, 0.006) | +Z out of the panel |
+
+**Notes:** the lit call lens uses `MI_Palette_Sign` (1.5x glow; at 6x its Signal Blue clipped to the same pale cyan as the Go Green belt lamp); the lit repeater uses plain `MI_Palette`. The call-lamp stalk passes under
+1 cm behind the brim of the sun hat on the grey-box seated stand-in; check it against the real seated mannequin and
+raise `CALL_Z` or move `CALL_X` back in the script if a hat hides the lens. The dispenser is static (no physics); the
+cup simulates (0.3 kg on the Blueprint).
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
+
+Import just the passenger moods set (7 meshes and the 8 icon textures into `Textures/Icons/`: sRGB on,
+UserInterface2D (RGBA), mips SimpleAverage, never stream, filter default). It only loads the stage 7 materials and
+`MI_Palette`, so it changes nothing that already exists; it writes `import_report_PassengerMoods.txt`:
+
+```
+py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerMoods
+```
+
 
 Import just the passenger boarding set (19 meshes, plus `M_Pax_Placeholder`, the five `MI_Pax_*` and
 `MI_Palette_Sign`; the palette textures, `M_Toon_Master` and every other mesh are left as they are):

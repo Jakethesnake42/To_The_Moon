@@ -472,6 +472,73 @@ void UGrabberComponent::ReleaseInternal(EGrabReleaseReason Reason, const FVector
 		*GetNameSafe(Grabbable->GetOwner()), ThrowVelocity.Size());
 }
 
+bool UGrabberComponent::ServerGiveToHands(UGrabbableComponent* Target)
+{
+	using namespace GrabberComponentLocal;
+
+	ACharacter* Character = GetCharacter();
+	AActor* TargetActor = Target ? Target->GetOwner() : nullptr;
+	if (!HasOwnerAuthority() || !Character || !TargetActor || !GetWorld())
+	{
+		return false;
+	}
+
+	const UPrimitiveComponent* Body = Target->GetPhysicsBody();
+	const TCHAR* Refusal = nullptr;
+	if (NetState.Grabbable)
+	{
+		Refusal = TEXT("hands full");
+	}
+	else if (Target->IsHeld())
+	{
+		Refusal = TEXT("already held");
+	}
+	else if (Target->IsGrabBlocked())
+	{
+		Refusal = TEXT("secured");
+	}
+	else if (!Body || !Body->IsSimulatingPhysics())
+	{
+		Refusal = TEXT("not simulating");
+	}
+	else if (!UGrabbableComponent::CanLift(LiftCapacityKg, Target->GetMassKg()))
+	{
+		Refusal = TEXT("too heavy to lift alone");
+	}
+	else
+	{
+		const FBox Bounds = TargetActor->GetComponentsBoundingBox(true);
+		const FVector ViewLocation = GetViewLocation();
+		if (!Bounds.IsValid || FVector::Dist(Bounds.GetClosestPointTo(ViewLocation), ViewLocation) > GiveToHandsReachCm)
+		{
+			Refusal = TEXT("out of reach");
+		}
+	}
+
+	if (Refusal)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s: could not be handed %s (%s)"), *GetNameSafe(Character), *GetNameSafe(TargetActor), Refusal);
+		return false;
+	}
+
+	// Same server state as an accepted ServerGrab. AckRequestId is left alone: no client request is answered, so a
+	// prediction the owning client has in flight still ends on its own ack (or timeout) and then shows this hold.
+	const int32 Index = Target->AddHolder(this, GetViewLocation());
+	if (Index == INDEX_NONE)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s: could not be handed %s (no free grab point)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
+		return false;
+	}
+	NetState.Grabbable = Target;
+	NetState.GrabPointIndex = static_cast<int8>(Index);
+	OverDistanceSeconds = -GrabberAutoDropStartGraceSeconds;
+	RefreshServerCarryState();
+
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s was handed %s (point %d, %.1f kg, %s)"), *GetNameSafe(Character), *GetNameSafe(TargetActor),
+		Index, Target->GetMassKg(), Target->IsLifted() ? TEXT("lifted") : TEXT("drag"));
+	return true;
+}
+
 void UGrabberComponent::OnGrabbableHoldersChanged()
 {
 	if (HasOwnerAuthority())

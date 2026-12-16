@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Mission/MissionTypes.h"
 #include "Arrival/ArrivalTypes.h"
+#include "Passengers/PassengerTypes.h"
 #include "PayoutTypes.generated.h"
 
 class UCargoCrateType;
@@ -147,11 +148,21 @@ struct FRunPassengerLine
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 Tumbles = 0;
 
-	/** Fare x the template's ContractPayMultiplier (what flying would pay). */
+	/** Fare x the template's ContractPayMultiplier (what flying would pay at Fine). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 BaseFare = 0;
 
-	/** Paid: BaseFare if they flew, else 0. */
+	/** Stage 12: mood (0-100) and band at the end of the run, and the band's fare multiplier. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 Mood = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EPassengerMoodBand MoodBand = EPassengerMoodBand::Fine;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	float MoodMultiplier = 1.0f;
+
+	/** Paid: BaseFare x MoodMultiplier if they flew, else 0. */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 Fare = 0;
 };

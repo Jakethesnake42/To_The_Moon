@@ -55,6 +55,60 @@ enum class EPassengerReaction : uint8
 	GettingUp
 };
 
+/** Mood band (Docs/PassengerRuns_Plan.md, stage 12; ArtStyle's five). Player-facing names and colours come from
+ *  UPassengerManifestComponent::GetMoodBandName / GetMoodBandColor (UMETA names are editor-only). */
+UENUM(BlueprintType)
+enum class EPassengerMoodBand : uint8
+{
+	Happy,
+	Fine,
+	Uneasy,
+	Upset,
+	Furious
+};
+
+/** What a passenger wants from the crew (one at a time, a bubble over the head). */
+UENUM(BlueprintType)
+enum class EPassengerWant : uint8
+{
+	None,
+	/** A Gibby Fizz: bring a cup from the dispenser and hold Use on them ("Serve"). */
+	Drink,
+	/** Hold Use on them ("There, there"). After a tumble in flight. */
+	Calm,
+	/** Belted and restless with the sign off: unbuckle them ("Unbuckle to stretch"). */
+	Stretch
+};
+
+/** How a speech line sounds (every machine plays the matching sound with the line). */
+UENUM()
+enum class EPassengerSpeechTone : uint8
+{
+	Neutral,
+	Grumble,
+	Happy,
+	/** A cup was served: the serve sound and the "ahh". */
+	Served
+};
+
+/** A short line over a passenger's head ("That's my seat!"), replicated: every machine shows it for a few seconds
+ *  when Count changes (a late joiner's first copy is silent and not shown). */
+USTRUCT(BlueprintType)
+struct FPassengerSpeech
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	FString Text;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerSpeechTone Tone = EPassengerSpeechTone::Neutral;
+
+	/** Bumped for every line (so the same line twice still shows). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	uint8 Count = 0;
+};
+
 /** One passenger of a contract (the template's roster). Text is easy to change; names are 60s and silly, never real. */
 USTRUCT(BlueprintType)
 struct FPassengerRosterEntry
@@ -130,6 +184,12 @@ struct FPassengerRunTuning
 	GENERATED_BODY()
 
 	FPassengerRunTuning();
+
+	/** The band for a mood (0-100) from the thresholds below. */
+	EPassengerMoodBand GetMoodBand(float Mood) const;
+
+	/** The fare multiplier for a band. */
+	float GetFareMultiplier(EPassengerMoodBand Band) const;
 
 	/** Who flies (in release order). Contracts set the count, up to the seats in the level. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers", meta = (TitleProperty = "DisplayName"))
@@ -292,6 +352,156 @@ struct FPassengerRunTuning
 	/** "Left at the gate: P-04 Dr. Ambrose Fitch (rebooked)", per passenger, category Passengers. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Economy", meta = (ClampMin = "0"))
 	int32 LeftAtGateFee = 500;
+
+	// ---- Moods (stage 12; Docs/Economy.md "Passenger runs", Data/Milestone4_Passengers.csv rows Mood.*). Band
+	// thresholds and fare multipliers are economy-designer's; the deltas are game-designer's. ----
+
+	/** Every passenger starts the run at this mood (0-100). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0", ClampMax = "100"))
+	float MoodStart = 70.0f;
+
+	/** Lowest mood of each band (Furious is below BandMinUpset). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0", ClampMax = "100"))
+	float BandMinHappy = 80.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0", ClampMax = "100"))
+	float BandMinFine = 60.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0", ClampMax = "100"))
+	float BandMinUneasy = 40.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0", ClampMax = "100"))
+	float BandMinUpset = 20.0f;
+
+	/** Fare x this at Payout, by the band at the end of the run. The best possible net uses Fine. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0"))
+	float FareMultiplierHappy = 1.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0"))
+	float FareMultiplierFine = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0"))
+	float FareMultiplierUneasy = 0.85f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0"))
+	float FareMultiplierUpset = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood", meta = (ClampMin = "0"))
+	float FareMultiplierFurious = 0.3f;
+
+	/** Mood deltas (PLACEHOLDERS, game-designer). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodThrownFromSeat = -20.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodKnockedDown = -10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodStumble = -3.0f;
+
+	/** Everyone aboard, once, when the launch runs with the gyro off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodRoughRide = -10.0f;
+
+	/** Once per pick-up. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodCarried = -10.0f;
+
+	/** Found their seat taken ("That's my seat!"), once per run. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodSatIn = -8.0f;
+
+	/** Led (or carried) out of a seat that is not theirs. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodLedOutOfWrongSeat = -3.0f;
+
+	/** Their bag forfeited at the gate or lost overboard (once per bag). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodOwnBagLost = -25.0f;
+
+	/** Per dent on their bag. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodOwnBagDented = -8.0f;
+
+	/** Aboard, unbelted and waiting (seated, or standing idle) under the lit sign, per MoodTickSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodUnbeltedUnderSign = -3.0f;
+
+	/** Belted with the sign off in Cruise, per MoodTickSeconds, up to MoodSmoothFlightCap per flight. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodSmoothFlight = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas", meta = (ClampMin = "0"))
+	float MoodSmoothFlightCap = 10.0f;
+
+	/** The two "per 30 s" ticks above (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas", meta = (ClampMin = "1", Units = "Seconds"))
+	float MoodTickSeconds = 30.0f;
+
+	/** A want served before it times out (a Calm want included). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodWantServed = 15.0f;
+
+	/** A want left for WantIgnoredSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodWantIgnored = -10.0f;
+
+	/** Calming a Furious passenger who had no Calm want. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodCalmed = 10.0f;
+
+	/** A drink served with no Drink want; at most MoodDrinkNoWantCap per passenger per run (no drink farming). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodDrinkNoWant = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas", meta = (ClampMin = "0"))
+	float MoodDrinkNoWantCap = 3.0f;
+
+	/** The call button: every neighbour seated within CallButtonNeighbourRadiusCm, every CallButtonNeighbourSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodCallButtonNeighbour = -2.0f;
+
+	// ---- Wants (stage 12, PLACEHOLDERS, game-designer) ----
+
+	/** In Cruise with the sign off, each passenger rolls for a want every this many seconds (random in the range). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "1", Units = "Seconds"))
+	float WantRollMinSeconds = 30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "1", Units = "Seconds"))
+	float WantRollMaxSeconds = 50.0f;
+
+	/** Chance a roll gives a want at all. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "0", ClampMax = "1"))
+	float WantChance = 0.75f;
+
+	/** Of the wants a belted passenger rolls, this share is Stretch (the rest Drink). Unbelted: always Drink. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "0", ClampMax = "1"))
+	float StretchShare = 0.4f;
+
+	/** A want not served in this long is ignored (MoodWantIgnored) and goes away (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "1", Units = "Seconds"))
+	float WantIgnoredSeconds = 60.0f;
+
+	/** A Stretch want nobody answered: they press the call button after this long (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "0", Units = "Seconds"))
+	float CallButtonAfterSeconds = 30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "1", Units = "Seconds"))
+	float CallButtonNeighbourSeconds = 20.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "0", Units = "Centimeters"))
+	float CallButtonNeighbourRadiusCm = 250.0f;
+
+	/** Unbuckled to stretch: they stand in the aisle this long, then walk back and sit (and need buckling). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "0", Units = "Seconds"))
+	float StretchMinSeconds = 20.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "0", Units = "Seconds"))
+	float StretchMaxSeconds = 40.0f;
+
+	/** A Furious passenger who was calmed, led or carried waits this long before marching to the cockpit again (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "0", Units = "Seconds"))
+	float FuriousCooldownSeconds = 45.0f;
 };
 
 /** One passenger's replicated state (on the passenger pawn). Every machine shows the body from it. */
@@ -358,6 +568,30 @@ struct FPassengerNetState
 	/** Falls this mission (thrown from the seat, knocked down). */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	int32 Tumbles = 0;
+
+	/** Mood 0-100, rounded (the server keeps the exact value). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	uint8 Mood = 70;
+
+	/** The band the server computed from Mood (clients have no thresholds). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerMoodBand MoodBand = EPassengerMoodBand::Fine;
+
+	/** The want bubble (None = no bubble). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerWant Want = EPassengerWant::None;
+
+	/** Furious and on the way to, or standing in, the cockpit doorway. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bAtCockpit = false;
+
+	/** Standing in the aisle stretching (unbuckled for a Stretch want). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bStretching = false;
+
+	/** The latest line over their head. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	FPassengerSpeech Speech;
 };
 
 /** One passenger on the mission's passenger manifest (replicated on the game state as one struct). */
@@ -423,6 +657,16 @@ struct FPassengerManifestEntry
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bThrownFeeCharged = false;
 
+	/** Mood 0-100 (rounded) and its band, and the open want (stage 12). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	int32 Mood = 70;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerMoodBand MoodBand = EPassengerMoodBand::Fine;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerWant Want = EPassengerWant::None;
+
 	bool IsSeated() const { return Status == EPassengerStatus::Seated || Status == EPassengerStatus::Belted; }
 	bool IsOwnSeat() const { return IsSeated() && SeatId == AssignedSeat; }
 };
@@ -452,6 +696,11 @@ struct FPassengerManifestState
 	/** The last FinalCallSeconds of an open Boarding: the departure board reads FINAL CALL. */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bFinalCall = false;
+
+	/** The cockpit's seat belt sign switch (stage 12). The sign follows it between Launch and Arrival (Ticket Check,
+	 *  Cruise, In-flight Events); Boarding to Launch and Arrival light it whatever the switch says. On at MissionStart. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bSignSwitchOn = true;
 
 	int32 CountAboard() const
 	{

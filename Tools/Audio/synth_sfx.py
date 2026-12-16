@@ -623,6 +623,66 @@ def s_key_turn(rng, n):
     return out
 
 
+def fizz_sparkle(rng, n, start, end, rate, gain):
+    """Carbonation: a crackle of tiny bright ticks, denser at the start, between start and end (s)."""
+    out = zeros(n)
+    t = start
+    while t < end:
+        g = 1.0 - 0.6 * (t - start) / max(1e-6, end - start)
+        add_into(out, burst(rng, ns(0.004), 0.0006), t, rng.uniform(0.3, 1.0) * g)
+        t += rng.expovariate(rate)
+    return scale(hp(out, 5500), gain)
+
+
+def s_fizz_pour(rng, n):
+    out = zeros(n)
+    # the dispenser lever: a chunky click-clack
+    add_into(out, click(rng, ns(0.05), 1700, 0.9, 0.012), 0, 1.0)
+    add_into(out, modes(ns(0.1), [420, 980], [0.03, 0.02], [0.4, 0.2]), 0.004, 0.8)
+    # the stream: filtered noise whose resonance climbs as the cup fills (the classic rising pour)
+    t0, t1 = 0.035, 0.62
+    m = ns(t1 - t0 + 0.06)
+    stream = filt(noise(rng, m), "bp", lambda t: 450 + 1300 * min(1.0, t / (t1 - t0)) ** 0.8, 3.0)
+    gurgle = [0.75 + 0.25 * math.sin(TAU * 17.0 * i / SR + 1.5 * math.sin(TAU * 5.0 * i / SR)) for i in range(m)]
+    add_into(out, mul(mul(stream, gurgle), env_gate(m, 0.02, t1 - t0 - 0.02, 0.06)), t0, 1.4)
+    add_into(out, mul(lp(noise(rng, m), 300), env_gate(m, 0.02, t1 - t0 - 0.02, 0.06)), t0, 0.35)
+    # glugs: little rising sine blips, rising in pitch with the stream
+    t = t0 + 0.02
+    while t < t1 - 0.04:
+        k = (t - t0) / (t1 - t0)
+        b = ns(0.035)
+        f0 = rng.uniform(380, 520) * (1.0 + 1.2 * k)
+        add_into(out, mul(osc(sweep(f0, f0 * 1.9, b), b), env_gate(b, 0.003, 0.018, 0.014)), t, 0.16)
+        t += rng.uniform(0.03, 0.07)
+    # the tap shuts off with a small clack
+    add_into(out, click(rng, ns(0.04), 2300, 0.6, 0.008), t1, 0.5)
+    # and the fizz keeps sparkling in the cup
+    add_into(out, fizz_sparkle(rng, n, 0.08, 0.78, 260.0, 0.6), 0, 1.0)
+    m = n - ns(0.1)
+    add_into(out, mul(hp(noise(rng, m), 7000), env_gate(m, 0.1, 0.45, 0.2)), 0.1, 0.05)
+    return sat(out, 1.2)
+
+
+def s_fizz_serve(rng, n):
+    out = zeros(n)
+    # the slurp: a short gurgly suck, filter sweeping up
+    m = ns(0.17)
+    slurp = filt(noise(rng, m), "bp", lambda t: 700 + 2200 * min(1.0, t / 0.15), 2.5)
+    wob = [0.6 + 0.4 * math.sin(TAU * 32.0 * i / SR) ** 2 for i in range(m)]
+    add_into(out, mul(mul(slurp, wob), env_gate(m, 0.03, 0.09, 0.05)), 0, 1.3)
+    # the satisfied "ahh", abstract: a warm triangle tone gliding down with a happy wobble
+    t0 = 0.15
+    m = n - ns(t0)
+    f = sweep(620, 470, m, 0.09)
+    f = [x * (1.0 + 0.025 * math.sin(TAU * 7.0 * i / SR)) for i, x in enumerate(f)]
+    tone = lp(osc(f, m, "tri"), 2500)
+    add_into(out, mul(tone, env_gate(m, 0.025, 0.08, 0.14)), t0, 0.55)
+    add_into(out, mul(osc([2 * x for x in f], m), env_gate(m, 0.02, 0.05, 0.1)), t0, 0.08)
+    # a last little sparkle of bubbles
+    add_into(out, fizz_sparkle(rng, n, 0.02, 0.32, 140.0, 0.35), 0, 1.0)
+    return out
+
+
 # --------------------------------------------------------------------------------------------------
 # The table: name, generator, length (s), loop?, fade-out (s), what it is, where it goes.
 # --------------------------------------------------------------------------------------------------
@@ -704,6 +764,13 @@ SOUNDS = [
     ("KeyTurn", s_key_turn, 0.35, False, 0.05,
      "Launch key turned: two ratchet clicks and a detent clack",
      "NO SLOT: `ALaunchKey` press/turn (only BuzzerSound exists)"),
+    # --- passenger runs (Docs/PassengerRuns_Plan.md, stage 12) ---------------------------------------
+    ("FizzPour", s_fizz_pour, 0.8, False, 0.12,
+     "Gibby Fizz pour: lever clack, rising soda stream with glugs, tap clack, fizz sparkle",
+     "`AGibbyFizzDispenser::PourSound` (Passengers/GibbyFizzDispenser.h); default path is `FizzPourSoundPath` in GibbyFizzDispenser.cpp (now SFX_PumpClipClick): repoint it or set it on the placed dispenser"),
+    ("FizzServe", s_fizz_serve, 0.4, False, 0.08,
+     "Passenger sips: short gurgly slurp, then a warm gliding 'ahh' tone and bubbles (no voice)",
+     "`APassengerCharacter::ServeSound` (Passengers/PassengerCharacter.h, set on BP_PassengerCharacter); plays when a cup is served"),
 ]
 
 
@@ -797,7 +864,7 @@ def write_readme():
         "",
         "- **Attenuation.** A Sound Wave with no attenuation plays at full volume everywhere, even through",
         "  `PlaySoundAtLocation`. Make three Sound Attenuation assets and set them on the waves (or cues):",
-        "  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump).",
+        "  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe).",
         "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door).",
         "    PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.",
         "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip).",

@@ -6,13 +6,18 @@
 #include "Passengers/PassengerMotionBridge.h"
 #include "Passengers/PassengerPoints.h"
 #include "Passengers/PassengerSeat.h"
+#include "Passengers/PaperCup.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Physics/ShipInteriorVolume.h"
+#include "Physics/GrabberComponent.h"
+#include "Physics/GrabbableComponent.h"
+#include "Physics/PassengerPhysics.h"
 #include "Preflight/ShipMotionBridge.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/MaterialBillboardComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -24,6 +29,8 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/Texture2D.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
@@ -68,6 +75,44 @@ namespace TTMPassengerCharLocal
 
 	/** A stuck walker looks this far ahead for a bag or crate in the way (cm). */
 	constexpr float PaxLuggageProbeCm = 80.0f;
+
+	/** Over-head rows, capsule space (cm; the capsule is 88 half-height, the hat tops out ~105). Seated: lowered by the
+	 *  seated mesh drop. Mood face centre (art brief: 45 cm over the head top), speech line bottom, debug label bottom. */
+	constexpr float PaxMoodRowZ = 145.0f;
+	constexpr float PaxSpeechRowZ = 172.0f;
+	constexpr float PaxDebugRowZ = 196.0f;
+
+	/** Within this (2D) of the cockpit point counts as standing in the doorway (cm). */
+	constexpr float PaxCockpitArriveCm = 60.0f;
+
+	/** A Furious march that makes no progress for this long (path blocked) is given up: they stand and shout, and the
+	 *  march cooldown (FuriousCooldownSeconds) restarts (s). */
+	constexpr double PaxCockpitMarchGiveUpSeconds = 8.0;
+
+	/** Player-facing band names and the ArtStyle mood colours. */
+	const TCHAR* PaxMoodBandLabel(EPassengerMoodBand Band)
+	{
+		switch (Band)
+		{
+		case EPassengerMoodBand::Happy:		return TEXT("Happy");
+		case EPassengerMoodBand::Fine:		return TEXT("Fine");
+		case EPassengerMoodBand::Uneasy:	return TEXT("Uneasy");
+		case EPassengerMoodBand::Upset:		return TEXT("Upset");
+		default:							return TEXT("Furious");
+		}
+	}
+
+	bool PaxIsInFlightPhase(EMissionPhase Phase)
+	{
+		const uint8 Value = static_cast<uint8>(Phase);
+		return Value >= static_cast<uint8>(EMissionPhase::Launch) && Value <= static_cast<uint8>(EMissionPhase::Arrival);
+	}
+
+	EMissionPhase PaxCurrentPhase(const UObject* WorldContextObject)
+	{
+		const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+		return Director ? Director->GetCurrentPhase() : EMissionPhase::None;
+	}
 
 	bool PaxIsPhaseAtOrAfterLaunch(const UObject* WorldContextObject)
 	{
@@ -115,7 +160,7 @@ APassengerCharacter::APassengerCharacter(const FObjectInitializer& ObjectInitial
 	// Debug only: never built in Shipping (every use null-checks it)
 	DebugLabel = CreateDefaultSubobject<UTextRenderComponent>(TEXT("DebugLabel"));
 	DebugLabel->SetupAttachment(GetCapsuleComponent());
-	DebugLabel->SetRelativeLocation(FVector(0.0f, 0.0f, 118.0f));
+	DebugLabel->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxDebugRowZ));
 	DebugLabel->SetHorizontalAlignment(EHTA_Center);
 	DebugLabel->SetVerticalAlignment(EVRTA_TextBottom);
 	DebugLabel->SetWorldSize(11.0f);
@@ -127,6 +172,53 @@ APassengerCharacter::APassengerCharacter(const FObjectInitializer& ObjectInitial
 	HatMesh->SetupAttachment(GetMesh(), TEXT("head"));
 	HatMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HatMesh->SetCanEverAffectNavigation(false);
+
+	// Stage 12: gameplay over-head display (every machine, Shipping too). Icons are sprites (always face the camera); the
+	// text rows turn to this machine's camera in Tick.
+	MoodIcon = CreateDefaultSubobject<UMaterialBillboardComponent>(TEXT("MoodIcon"));
+	MoodIcon->SetupAttachment(GetCapsuleComponent());
+	MoodIcon->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxMoodRowZ));
+	MoodIcon->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	MoodIcon->SetVisibility(false);
+
+	WantIcon = CreateDefaultSubobject<UMaterialBillboardComponent>(TEXT("WantIcon"));
+	WantIcon->SetupAttachment(GetCapsuleComponent());
+	WantIcon->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxMoodRowZ));
+	WantIcon->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	WantIcon->SetVisibility(false);
+
+	MoodText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("MoodText"));
+	MoodText->SetupAttachment(GetCapsuleComponent());
+	MoodText->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxMoodRowZ - 8.0f));
+	MoodText->SetHorizontalAlignment(EHTA_Center);
+	MoodText->SetVerticalAlignment(EVRTA_TextBottom);
+	MoodText->SetWorldSize(14.0f);
+	MoodText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	MoodText->SetCanEverAffectNavigation(false);
+
+	SpeechText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("SpeechText"));
+	SpeechText->SetupAttachment(GetCapsuleComponent());
+	SpeechText->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxSpeechRowZ));
+	SpeechText->SetHorizontalAlignment(EHTA_Center);
+	SpeechText->SetVerticalAlignment(EVRTA_TextBottom);
+	SpeechText->SetWorldSize(12.0f);
+	SpeechText->SetTextRenderColor(FColor(244, 234, 213));
+	SpeechText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SpeechText->SetCanEverAffectNavigation(false);
+	SpeechText->SetVisibility(false);
+}
+
+void APassengerCharacter::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+
+	// The mesh's placed offset (Blueprint values included), before any OnRep can pose it
+	if (GetMesh() && !bMeshBaseCaptured)
+	{
+		MeshBaseLocation = GetMesh()->GetRelativeLocation();
+		MeshBaseRotation = GetMesh()->GetRelativeRotation();
+		bMeshBaseCaptured = true;
+	}
 }
 
 void APassengerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -140,14 +232,17 @@ void APassengerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (GetMesh())
+	if (GetMesh() && !bMeshBaseCaptured)
 	{
 		MeshBaseLocation = GetMesh()->GetRelativeLocation();
 		MeshBaseRotation = GetMesh()->GetRelativeRotation();
+		bMeshBaseCaptured = true;
 	}
 	ShownReactionTime = NetState.ReactionServerTime;
 	ShownReaction = NetState.Reaction;
 	bShownComplaining = NetState.bComplaining;
+	// A late joiner's first copy of the speech line is old news: not shown, no sound
+	ShownSpeechCount = NetState.Speech.Count;
 	RefreshBody();
 }
 
@@ -193,6 +288,46 @@ void APassengerCharacter::PlayStateSounds()
 		UGameplayStatics::PlaySoundAtLocation(this, ComplainSound, GetActorLocation());
 	}
 	bShownComplaining = NetState.bComplaining;
+
+	// A new speech line: over the head for SpeechSeconds on this machine, with its tone's sound
+	if (NetState.Speech.Count != ShownSpeechCount)
+	{
+		ShownSpeechCount = NetState.Speech.Count;
+		if (!NetState.bRemoved && SpeechText && !NetState.Speech.Text.IsEmpty())
+		{
+			SpeechShownUntil = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) + SpeechSeconds;
+			SpeechText->SetText(FText::FromString(NetState.Speech.Text));
+			SpeechText->SetTextRenderColor(NetState.Speech.Tone == EPassengerSpeechTone::Grumble ? FColor(255, 122, 47)
+				: ((NetState.Speech.Tone == EPassengerSpeechTone::Happy || NetState.Speech.Tone == EPassengerSpeechTone::Served) ? FColor(46, 196, 182) : FColor(244, 234, 213)));
+			SpeechText->SetVisibility(true);
+			PlaySpeechSound(NetState.Speech.Tone);
+		}
+	}
+}
+
+void APassengerCharacter::PlaySpeechSound(EPassengerSpeechTone Tone)
+{
+	USoundBase* Sound = nullptr;
+	if (Tone == EPassengerSpeechTone::Grumble)
+	{
+		Sound = GrumbleSound ? GrumbleSound.Get() : ComplainSound.Get();
+	}
+	else if (Tone == EPassengerSpeechTone::Happy)
+	{
+		Sound = AhhSound;
+	}
+	else if (Tone == EPassengerSpeechTone::Served)
+	{
+		if (ServeSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, ServeSound, GetActorLocation());
+		}
+		Sound = AhhSound;
+	}
+	if (Sound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation());
+	}
 }
 
 bool APassengerCharacter::IsBelted() const
@@ -213,16 +348,40 @@ void APassengerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	// The label turns to this machine's camera (cosmetic, local)
+	// The labels turn to this machine's camera (cosmetic, local)
+	const APlayerController* LocalPC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const bool bHaveCamera = LocalPC && LocalPC->PlayerCameraManager;
+	const FVector CameraLocation = bHaveCamera ? LocalPC->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
+	auto FaceCamera = [bHaveCamera, &CameraLocation](USceneComponent* Component)
+	{
+		if (bHaveCamera && Component && Component->IsVisible())
+		{
+			const FVector ToCamera = CameraLocation - Component->GetComponentLocation();
+			Component->SetWorldRotation(FRotator(0.0f, ToCamera.Rotation().Yaw, 0.0f));
+		}
+	};
+
 	if (bShowDebugLabel && DebugLabel && !NetState.bRemoved)
 	{
-		const APlayerController* LocalPC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
-		if (LocalPC && LocalPC->PlayerCameraManager)
-		{
-			const FVector ToCamera = LocalPC->PlayerCameraManager->GetCameraLocation() - DebugLabel->GetComponentLocation();
-			DebugLabel->SetWorldRotation(FRotator(0.0f, ToCamera.Rotation().Yaw, 0.0f));
-		}
+		FaceCamera(DebugLabel);
 		UpdateLabel();
+	}
+	FaceCamera(MoodText);
+	FaceCamera(SpeechText);
+
+	// The want bubble sits beside the face, on the reader's right
+	if (bHaveCamera && WantIcon && WantIcon->IsVisible() && MoodIcon)
+	{
+		const FVector ToCamera = (CameraLocation - MoodIcon->GetComponentLocation()).GetSafeNormal2D();
+		const FVector ReaderRight(ToCamera.Y, -ToCamera.X, 0.0f);
+		const float Side = (MoodIcon->IsVisible() ? 0.5f * (MoodIconSizeCm + WantIconSizeCm) + 2.0f : 0.0f);
+		WantIcon->SetWorldLocation(MoodIcon->GetComponentLocation() + ReaderRight * Side);
+	}
+
+	if (SpeechText && SpeechShownUntil >= 0.0 && GetWorld() && GetWorld()->GetTimeSeconds() >= SpeechShownUntil)
+	{
+		SpeechShownUntil = -1.0;
+		SpeechText->SetVisibility(false);
 	}
 
 	if (!HasAuthority() || NetState.bRemoved)
@@ -260,6 +419,7 @@ void APassengerCharacter::RefreshBody()
 		{
 			DebugLabel->SetVisibility(false);
 		}
+		UpdateMoodDisplay();
 		UpdateLeaderCollisionIgnore();
 		return;
 	}
@@ -280,7 +440,7 @@ void APassengerCharacter::RefreshBody()
 		}
 	}
 
-	if (bPoseMeshForReactions && GetMesh())
+	if (bPoseMeshForReactions && GetMesh() && bMeshBaseCaptured)
 	{
 		FQuat Pose = MeshBaseRotation.Quaternion();
 		FVector Offset = MeshBaseLocation;
@@ -303,10 +463,163 @@ void APassengerCharacter::RefreshBody()
 			}
 			break;
 		}
+		// Simulated proxies (every client) re-place the mesh each frame from the cached base offset (network smoothing):
+		// cache the pose there too, or clients see a seated passenger standing on the seat (Docs/Gotchas.md)
+		CacheInitialMeshOffset(Offset, Pose.Rotator());
 		GetMesh()->SetRelativeLocationAndRotation(Offset, Pose.Rotator());
 	}
 
+	// The over-head rows drop with the seated pose
+	const float RowDrop = (NetState.Seat && NetState.Reaction == EPassengerReaction::None) ? SeatedMeshDropCm : 0.0f;
+	if (MoodIcon)
+	{
+		MoodIcon->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxMoodRowZ - RowDrop));
+	}
+	if (MoodText)
+	{
+		MoodText->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxMoodRowZ - 8.0f - RowDrop));
+	}
+	if (SpeechText)
+	{
+		SpeechText->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxSpeechRowZ - RowDrop));
+	}
+	if (DebugLabel)
+	{
+		DebugLabel->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxDebugRowZ - RowDrop));
+	}
+
+	UpdateMoodDisplay();
 	UpdateLabel();
+}
+
+UMaterialInterface* APassengerCharacter::ResolveIconMaterial(bool bWant, uint8 Key)
+{
+	// A ready material for this band / want wins; else the base sprite material with this band's / want's texture
+	if (bWant)
+	{
+		if (const TObjectPtr<UMaterialInterface>* Ready = WantIconMaterials.Find(static_cast<EPassengerWant>(Key)); Ready && *Ready)
+		{
+			return *Ready;
+		}
+	}
+	else if (const TObjectPtr<UMaterialInterface>* Ready = MoodIconMaterials.Find(static_cast<EPassengerMoodBand>(Key)); Ready && *Ready)
+	{
+		return *Ready;
+	}
+
+	const TObjectPtr<UTexture2D>* Texture = bWant ? WantIconTextures.Find(static_cast<EPassengerWant>(Key))
+		: MoodIconTextures.Find(static_cast<EPassengerMoodBand>(Key));
+	if (!IconBaseMaterial || !Texture || !*Texture)
+	{
+		return nullptr;
+	}
+	TObjectPtr<UMaterialInstanceDynamic>& Instance = bWant ? WantIconInstance : MoodIconInstance;
+	if (!Instance)
+	{
+		Instance = UMaterialInstanceDynamic::Create(IconBaseMaterial, this);
+	}
+	Instance->SetTextureParameterValue(IconTextureParameter, *Texture);
+	return Instance;
+}
+
+void APassengerCharacter::UpdateMoodDisplay()
+{
+	// Every machine, from the replicated state: the face (band), the want bubble, or their text fallback
+	const bool bShow = !NetState.bRemoved && !NetState.PassengerId.IsNone() && NetState.Status != EPassengerStatus::LeftBehind;
+	const EPassengerMoodBand Band = NetState.MoodBand;
+	const EPassengerWant Want = NetState.Want;
+
+	UMaterialInterface* FaceMaterial = nullptr;
+	UMaterialInterface* WantMaterial = nullptr;
+	if (bShow)
+	{
+		FaceMaterial = ResolveIconMaterial(false, static_cast<uint8>(Band));
+		WantMaterial = Want != EPassengerWant::None ? ResolveIconMaterial(true, static_cast<uint8>(Want)) : nullptr;
+	}
+
+	// Also rebuild when the billboards hold a different material than the one resolved now: the first call can come
+	// before PassengerId replicates or is set (bShow false, no elements), and band/want stay the same once it is shown
+	const auto PaxBillboardMaterial = [](const UMaterialBillboardComponent* Billboard) -> const UMaterialInterface*
+	{
+		return (Billboard && Billboard->Elements.Num() > 0) ? Billboard->Elements[0].Material.Get() : nullptr;
+	};
+	const bool bMaterialsStale = (MoodIcon && PaxBillboardMaterial(MoodIcon) != FaceMaterial)
+		|| (WantIcon && PaxBillboardMaterial(WantIcon) != WantMaterial);
+
+	if (!bIconsApplied || bMaterialsStale || Band != ShownIconBand || Want != ShownIconWant)
+	{
+		bIconsApplied = true;
+		ShownIconBand = Band;
+		ShownIconWant = Want;
+		if (MoodIcon)
+		{
+			TArray<FMaterialSpriteElement> Elements;
+			if (FaceMaterial)
+			{
+				FMaterialSpriteElement& Element = Elements.AddDefaulted_GetRef();
+				Element.Material = FaceMaterial;
+				Element.bSizeIsInScreenSpace = false;
+				// The billboard quad spans +-BaseSize, so half the size gives an icon MoodIconSizeCm across
+				Element.BaseSizeX = 0.5f * MoodIconSizeCm;
+				Element.BaseSizeY = 0.5f * MoodIconSizeCm;
+			}
+			MoodIcon->SetElements(Elements);
+		}
+		if (WantIcon)
+		{
+			TArray<FMaterialSpriteElement> Elements;
+			if (WantMaterial)
+			{
+				FMaterialSpriteElement& Element = Elements.AddDefaulted_GetRef();
+				Element.Material = WantMaterial;
+				Element.bSizeIsInScreenSpace = false;
+				Element.BaseSizeX = 0.5f * WantIconSizeCm;
+				Element.BaseSizeY = 0.5f * WantIconSizeCm;
+			}
+			WantIcon->SetElements(Elements);
+		}
+	}
+	if (MoodIcon)
+	{
+		MoodIcon->SetVisibility(bShow && FaceMaterial != nullptr);
+	}
+	if (WantIcon)
+	{
+		WantIcon->SetVisibility(bShow && WantMaterial != nullptr);
+	}
+
+	if (MoodText)
+	{
+		FString Text;
+		if (bShow && !FaceMaterial)
+		{
+			Text = FString(TTMPassengerCharLocal::PaxMoodBandLabel(Band)).ToUpper();
+		}
+		if (bShow && Want != EPassengerWant::None && !WantMaterial)
+		{
+			const TCHAR* WantLabel = Want == EPassengerWant::Drink ? TEXT("WANTS A DRINK")
+				: (Want == EPassengerWant::Calm ? TEXT("NEEDS CALMING") : TEXT("WANTS TO STRETCH"));
+			Text = Text.IsEmpty() ? FString(WantLabel) : FString::Printf(TEXT("%s<br>%s"), WantLabel, *Text);
+		}
+		if (Text != ShownMoodText)
+		{
+			ShownMoodText = Text;
+			MoodText->SetText(FText::FromString(Text));
+		}
+		// Recoloured on its own: the band can change while the text stays the same (a want label over a face icon)
+		const FColor TextColor = UPassengerManifestComponent::GetMoodBandColor(Band).ToFColor(true);
+		if (MoodText->TextRenderColor != TextColor)
+		{
+			MoodText->SetTextRenderColor(TextColor);
+		}
+		MoodText->SetVisibility(bShow && !Text.IsEmpty());
+	}
+
+	if (SpeechText && !bShow)
+	{
+		SpeechText->SetVisibility(false);
+		SpeechShownUntil = -1.0;
+	}
 }
 
 void APassengerCharacter::ApplyLook()
@@ -451,6 +764,11 @@ void APassengerCharacter::InitPassenger(const FPassengerRosterEntry& InRoster, c
 	NetState.Status = EPassengerStatus::AtGate;
 	Goal = EPassengerGoal::Wait;
 	SetWalkSpeed(Tuning.WalkSpeedCmS);
+
+	// Stage 12: everyone starts the run at MoodStart
+	Mood = FMath::Clamp(Tuning.MoodStart, 0.0f, 100.0f);
+	NetState.Mood = static_cast<uint8>(FMath::Clamp(FMath::FloorToInt(Mood), 0, 100));
+	NetState.MoodBand = Tuning.GetMoodBand(Mood);
 	CommitNetState();
 }
 
@@ -680,8 +998,11 @@ void APassengerCharacter::StandUp(bool bInPlace)
 	if (UCharacterMovementComponent* Move = GetCharacterMovement())
 	{
 		Move->SetMovementMode(MOVE_Walking);
+		// physics-netcode: off the cushion (or a bag) onto real floor if they stood up onto something that is not floor
+		UPassengerPhysics::EnsureOnPassengerFloor(this);
 	}
 	Goal = EPassengerGoal::StandStill;
+	NetState.bStretching = false;
 	CommitNetState();
 }
 
@@ -689,8 +1010,14 @@ void APassengerCharacter::StartFollow(APawn* Leader)
 {
 	if (NetState.Seat)
 	{
+		// Led out of a seat that is not theirs (stage 12)
+		if (NetState.Seat->GetSeatId() != NetState.AssignedSeat)
+		{
+			AddMood(Tuning.MoodLedOutOfWrongSeat, TEXT("led out of a wrong seat"));
+		}
 		StandUp(false);
 	}
+	LeaveCockpit();
 
 	NetState.LedBy = Leader;
 	NetState.bComplaining = false;
@@ -731,6 +1058,13 @@ void APassengerCharacter::StartCarry(APawn* Carrier)
 	{
 		AI->StopWalking();
 	}
+	// Stage 12: nobody likes being slung over a shoulder (once per pick-up); out of a wrong seat counts too
+	if (NetState.Seat && NetState.Seat->GetSeatId() != NetState.AssignedSeat)
+	{
+		AddMood(Tuning.MoodLedOutOfWrongSeat, TEXT("carried out of a wrong seat"));
+	}
+	AddMood(Tuning.MoodCarried, TEXT("picked up and carried"));
+	LeaveCockpit();
 	DetachFromSeatOrCarrier();
 
 	NetState.LedBy = nullptr;
@@ -776,6 +1110,7 @@ void APassengerCharacter::PutDownAt(const FVector& Location, TOptional<float> Fa
 	{
 		Move->StopMovementImmediately();
 		Move->SetMovementMode(MOVE_Falling);
+		UPassengerPhysics::EnsureOnPassengerFloor(this);
 	}
 	Goal = EPassengerGoal::StandStill;
 	ProgressAnchorTime = -1.0;
@@ -808,6 +1143,7 @@ void APassengerCharacter::EnsureCanMove()
 	if (Move && Move->MovementMode == MOVE_None && !NetState.Seat && !NetState.CarriedBy && !NetState.bRemoved)
 	{
 		Move->SetMovementMode(MOVE_Falling);
+		UPassengerPhysics::EnsureOnPassengerFloor(this);
 	}
 }
 
@@ -825,8 +1161,11 @@ void APassengerCharacter::DebugPlaceAt(const FVector& Location)
 	{
 		Move->StopMovementImmediately();
 		Move->SetMovementMode(MOVE_Falling);
+		UPassengerPhysics::EnsureOnPassengerFloor(this);
 	}
 	Goal = EPassengerGoal::StandStill;
+	NetState.bStretching = false;
+	LeaveCockpit();
 	ProgressAnchorTime = -1.0;
 	CommitNetState();
 }
@@ -861,6 +1200,21 @@ void APassengerCharacter::React(EPassengerReaction Reaction, const FVector& Velo
 		LastFallTime = Now;
 		bComplainAfterReaction = true;
 		Goal = EPassengerGoal::StandStill;
+		NetState.bStretching = false;
+		LeaveCockpit();
+	}
+
+	// Stage 12: how much it hurt their mood; a fall in flight leaves them wanting comfort (a Calm want)
+	switch (Reaction)
+	{
+	case EPassengerReaction::Thrown:		AddMood(Tuning.MoodThrownFromSeat, TEXT("thrown from the seat")); break;
+	case EPassengerReaction::KnockedDown:	AddMood(Tuning.MoodKnockedDown, TEXT("knocked down")); break;
+	case EPassengerReaction::Stumble:		AddMood(Tuning.MoodStumble, TEXT("stumbled")); break;
+	default: break;
+	}
+	if (bFall && TTMPassengerCharLocal::PaxIsInFlightPhase(TTMPassengerCharLocal::PaxCurrentPhase(this)))
+	{
+		SetWant(EPassengerWant::Calm, TEXT("a tumble"));
 	}
 
 	SetReaction(Reaction);
@@ -1007,6 +1361,22 @@ void APassengerCharacter::Think()
 		ThinkFollow(Now);
 		break;
 
+	case EPassengerGoal::ToCockpit:
+	case EPassengerGoal::BlockCockpit:
+		ThinkCockpit(Now);
+		break;
+
+	case EPassengerGoal::Stretching:
+		if (Now >= GoalUntil)
+		{
+			// Stretched enough: back to their seat (the crew buckles them again)
+			NetState.bStretching = false;
+			Goal = EPassengerGoal::ToSeat;
+			NextRepathTime = 0.0;
+			CommitNetState();
+		}
+		break;
+
 	default:
 		break;
 	}
@@ -1029,6 +1399,7 @@ bool APassengerCharacter::IsIdleStanding() const
 	case EPassengerGoal::Wait:
 	case EPassengerGoal::Dawdling:
 	case EPassengerGoal::StandStill:
+	case EPassengerGoal::Stretching:
 		return true;
 	case EPassengerGoal::ToSeat:
 		// Waiting by their taken seat ("That's my seat!")
@@ -1249,13 +1620,14 @@ void APassengerCharacter::ThinkStuck(double Now)
 {
 	// Only walkers that want to move: to a seat (not waiting by a taken one), to a dawdle point, after a leader
 	const bool bWantsToMove = NetState.Reaction == EPassengerReaction::None && !NetState.Seat && !NetState.CarriedBy
-		&& (Goal == EPassengerGoal::ToDawdle || (Goal == EPassengerGoal::ToSeat && !NetState.bComplaining)
+		&& (Goal == EPassengerGoal::ToDawdle || Goal == EPassengerGoal::ToCockpit || (Goal == EPassengerGoal::ToSeat && !NetState.bComplaining)
 			|| (Goal == EPassengerGoal::Follow && NetState.LedBy
 				&& FVector::Dist2D(GetActorLocation(), NetState.LedBy->GetActorLocation()) > Tuning.LeadFollowDistanceCm + 40.0f));
 	if (!bWantsToMove)
 	{
 		ProgressAnchorTime = -1.0;
 		StuckRepaths = 0;
+		MarchStuckSince = -1.0;
 		return;
 	}
 
@@ -1264,11 +1636,44 @@ void APassengerCharacter::ThinkStuck(double Now)
 	{
 		ProgressAnchor = Location;
 		ProgressAnchorTime = Now;
+		MarchStuckSince = -1.0;
 		return;
 	}
 
 	const double StuckFor = Now - ProgressAnchorTime;
 	APassengerAIController* AI = GetPassengerController();
+
+	// Furious march with the way blocked (re-paths reset the anchor, so this counts the whole stuck spell): give up,
+	// stand and shout; the march cooldown restarts (LeaveCockpit)
+	if (Goal == EPassengerGoal::ToCockpit)
+	{
+		if (MarchStuckSince < 0.0)
+		{
+			MarchStuckSince = ProgressAnchorTime;
+		}
+		if (Now - MarchStuckSince >= TTMPassengerCharLocal::PaxCockpitMarchGiveUpSeconds)
+		{
+			MarchStuckSince = -1.0;
+			ProgressAnchorTime = -1.0;
+			StuckRepaths = 0;
+			LeaveCockpit();
+			NextFuriousMarchTime = Now + Tuning.FuriousCooldownSeconds;
+			if (AI)
+			{
+				AI->StopWalking();
+			}
+			Goal = EPassengerGoal::StandStill;
+			UE_LOG(LogPassengers, Log, TEXT("%s gives up marching to the cockpit (way blocked %.0f s); next march in %.0f s."),
+				*NetState.DisplayName, TTMPassengerCharLocal::PaxCockpitMarchGiveUpSeconds, Tuning.FuriousCooldownSeconds);
+			Say(TEXT("Fine! I'll write to Gopher Spacelines about this!"), EPassengerSpeechTone::Grumble);
+			CommitNetState();
+			return;
+		}
+	}
+	else
+	{
+		MarchStuckSince = -1.0;
+	}
 
 	FVector WantDir = FVector::ZeroVector;
 	if (Goal == EPassengerGoal::Follow && NetState.LedBy)
@@ -1323,6 +1728,7 @@ void APassengerCharacter::ThinkStuck(double Now)
 		{
 			bComplainedAboutLuggage = true;
 			UE_LOG(LogPassengers, Log, TEXT("%s: Someone's luggage is in the aisle!"), *NetState.DisplayName);
+			Say(TEXT("Someone's luggage is in the aisle!"), EPassengerSpeechTone::Grumble);
 		}
 
 		APassengerSeat* OwnSeat = Goal == EPassengerGoal::ToSeat ? APassengerSeat::FindById(this, NetState.AssignedSeat) : nullptr;
@@ -1417,6 +1823,12 @@ void APassengerCharacter::ThinkToSeat(double Now)
 			}
 			NetState.bComplaining = true;
 			UE_LOG(LogPassengers, Log, TEXT("%s: someone is in my seat (%s)!"), *NetState.DisplayName, *OwnSeat->GetSeatId().ToString());
+			Say(TEXT("That's my seat!"), EPassengerSpeechTone::Grumble);
+			if (!bSatInPenaltyDone)
+			{
+				bSatInPenaltyDone = true;
+				AddMood(Tuning.MoodSatIn, TEXT("someone is in their seat"));
+			}
 			CommitNetState();
 		}
 		return;
@@ -1594,6 +2006,626 @@ void APassengerCharacter::ThinkReaction(double Now)
 	}
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Stage 12: mood, wants, the Furious march (server) and Use on a passenger (any side reads, server acts)
+
+void APassengerCharacter::AddMood(float Delta, const TCHAR* Why)
+{
+	if (!HasAuthority() || NetState.bRemoved || FMath::IsNearlyZero(Delta))
+	{
+		return;
+	}
+
+	const EPassengerMoodBand OldBand = NetState.MoodBand;
+	const float Old = Mood;
+	Mood = FMath::Clamp(Mood + Delta, 0.0f, 100.0f);
+	// Floored, so the shown number never reads a band above the real one (79.6 is "Fine 79", not "Fine 80")
+	NetState.Mood = static_cast<uint8>(FMath::Clamp(FMath::FloorToInt(Mood), 0, 100));
+	NetState.MoodBand = Tuning.GetMoodBand(Mood);
+	UE_LOG(LogPassengers, Log, TEXT("%s: mood %+.0f (%s): %.0f -> %.0f %s."), *NetState.DisplayName, Delta, Why, Old, Mood,
+		TTMPassengerCharLocal::PaxMoodBandLabel(NetState.MoodBand));
+
+	// Worse band: a grumble, unless they just said something about it
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (static_cast<uint8>(NetState.MoodBand) > static_cast<uint8>(OldBand) && Now - LastSayTime >= 1.0)
+	{
+		if (NetState.MoodBand == EPassengerMoodBand::Upset)
+		{
+			Say(TEXT("Hmph! This is no way to run an airline."), EPassengerSpeechTone::Grumble);
+		}
+		else if (NetState.MoodBand == EPassengerMoodBand::Furious)
+		{
+			Say(TEXT("That's it! I'm writing to Gopher Spacelines!"), EPassengerSpeechTone::Grumble);
+		}
+	}
+	CommitNetState();
+}
+
+void APassengerCharacter::SetMood(float NewMood)
+{
+	AddMood(FMath::Clamp(NewMood, 0.0f, 100.0f) - Mood, TEXT("debug"));
+}
+
+void APassengerCharacter::Say(const FString& Text, EPassengerSpeechTone Tone)
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	NetState.Speech.Text = Text.Left(80);
+	NetState.Speech.Tone = Tone;
+	++NetState.Speech.Count;
+	LastSayTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	UE_LOG(LogPassengers, Log, TEXT("%s: \"%s\""), *NetState.DisplayName, *NetState.Speech.Text);
+	CommitNetState();
+}
+
+void APassengerCharacter::SetWant(EPassengerWant NewWant, const TCHAR* Why)
+{
+	if (!HasAuthority() || NetState.Want == NewWant)
+	{
+		return;
+	}
+
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	SetCallLamp(false);
+	NetState.Want = NewWant;
+	WantSince = Now;
+	if (NewWant == EPassengerWant::None)
+	{
+		// The next roll comes WantRollMin-Max seconds after this one closed
+		NextWantRollTime = -1.0;
+		CommitNetState();
+		return;
+	}
+
+	UE_LOG(LogPassengers, Log, TEXT("%s wants %s (%s)."), *NetState.DisplayName,
+		NewWant == EPassengerWant::Drink ? TEXT("a drink") : (NewWant == EPassengerWant::Calm ? TEXT("calming") : TEXT("to stretch")), Why);
+	switch (NewWant)
+	{
+	case EPassengerWant::Drink:		Say(TEXT("Could I trouble you for a Gibby Fizz?")); break;
+	case EPassengerWant::Calm:		Say(TEXT("Ohh, my nerves...")); break;
+	case EPassengerWant::Stretch:	Say(TEXT("My legs have gone to sleep!")); break;
+	default: break;
+	}
+	CommitNetState();
+}
+
+void APassengerCharacter::ClearWant(bool bIgnored)
+{
+	if (NetState.Want == EPassengerWant::None)
+	{
+		return;
+	}
+	if (bIgnored)
+	{
+		AddMood(Tuning.MoodWantIgnored, TEXT("want ignored"));
+		Say(TEXT("Forget it, then!"), EPassengerSpeechTone::Grumble);
+	}
+	SetWant(EPassengerWant::None, bIgnored ? TEXT("ignored") : TEXT("closed"));
+}
+
+void APassengerCharacter::SetCallLamp(bool bOn)
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (!bOn)
+	{
+		if (APassengerSeat* LampSeat = CallLampSeat.Get())
+		{
+			LampSeat->SetCallLamp(false);
+		}
+		CallLampSeat.Reset();
+		CallLampSince = -1.0;
+		return;
+	}
+	if (APassengerSeat* Seat = NetState.Seat)
+	{
+		Seat->SetCallLamp(true);
+		CallLampSeat = Seat;
+		CallLampSince = Now;
+		NextNeighbourPenaltyTime = Now + Tuning.CallButtonNeighbourSeconds;
+		UE_LOG(LogPassengers, Log, TEXT("%s presses the call button (seat %s)."), *NetState.DisplayName, *Seat->GetSeatId().ToString());
+	}
+}
+
+void APassengerCharacter::OnUnbuckled()
+{
+	if (!HasAuthority() || NetState.Want != EPassengerWant::Stretch || !NetState.Seat)
+	{
+		return;
+	}
+	AddMood(Tuning.MoodWantServed, TEXT("unbuckled to stretch (want served)"));
+	SetWant(EPassengerWant::None, TEXT("served"));
+	Say(TEXT("Ahh, that's better!"), EPassengerSpeechTone::Happy);
+	StartStretching();
+}
+
+void APassengerCharacter::StartStretching()
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	StandUp(false);
+	Goal = EPassengerGoal::Stretching;
+	GoalUntil = Now + FMath::FRandRange(Tuning.StretchMinSeconds, FMath::Max(Tuning.StretchMinSeconds, Tuning.StretchMaxSeconds));
+	NetState.bStretching = true;
+	UE_LOG(LogPassengers, Log, TEXT("%s stretches in the aisle for %.0f s."), *NetState.DisplayName, GoalUntil - Now);
+	CommitNetState();
+}
+
+void APassengerCharacter::LeaveCockpit()
+{
+	if (NetState.bAtCockpit)
+	{
+		NetState.bAtCockpit = false;
+		NextFuriousMarchTime = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) + Tuning.FuriousCooldownSeconds;
+	}
+}
+
+void APassengerCharacter::TickMood(double Now, float DeltaSeconds, bool bSignLit, bool bInFlight, bool bCruise)
+{
+	if (!HasAuthority() || NetState.bRemoved || NetState.Status == EPassengerStatus::LeftBehind)
+	{
+		return;
+	}
+
+	const bool bBelted = IsBelted();
+	const float TickSeconds = FMath::Max(1.0f, Tuning.MoodTickSeconds);
+
+	// Waiting unbelted (in a seat, or standing about) under the lit sign
+	if (bBelted)
+	{
+		// Belted: the next unbelted spell starts counting from zero
+		UnbeltedUnderSignSeconds = 0.0f;
+	}
+	else if (bSignLit && (NetState.Seat || IsIdleStanding()))
+	{
+		UnbeltedUnderSignSeconds += DeltaSeconds;
+		if (UnbeltedUnderSignSeconds >= TickSeconds)
+		{
+			UnbeltedUnderSignSeconds -= TickSeconds;
+			AddMood(Tuning.MoodUnbeltedUnderSign, TEXT("unbelted under the lit sign"));
+		}
+	}
+
+	// Smooth flight: belted with the sign off in Cruise, up to the cap per flight. Not while a want is open
+	// (Drink, Calm or Stretch): an ignored want also forfeits the smooth-flight gain
+	if (bCruise && !bSignLit && bBelted && NetState.Want == EPassengerWant::None && SmoothFlightGained < Tuning.MoodSmoothFlightCap)
+	{
+		SmoothFlightSeconds += DeltaSeconds;
+		if (SmoothFlightSeconds >= TickSeconds)
+		{
+			SmoothFlightSeconds -= TickSeconds;
+			const float Gain = FMath::Min(Tuning.MoodSmoothFlight, Tuning.MoodSmoothFlightCap - SmoothFlightGained);
+			SmoothFlightGained += Gain;
+			AddMood(Gain, TEXT("smooth flight"));
+		}
+	}
+
+	// The sign on in flight (Ticket Check to Arrival): anyone standing about heads back to their seat and waits there
+	const EMissionPhase Phase = TTMPassengerCharLocal::PaxCurrentPhase(this);
+	const bool bSignPhase = static_cast<uint8>(Phase) >= static_cast<uint8>(EMissionPhase::TicketCheck)
+		&& static_cast<uint8>(Phase) <= static_cast<uint8>(EMissionPhase::Arrival);
+	if (bSignLit && bInFlight && bSignPhase && !NetState.Seat && !NetState.LedBy && !NetState.CarriedBy
+		&& NetState.Reaction == EPassengerReaction::None && (Goal == EPassengerGoal::StandStill || Goal == EPassengerGoal::Stretching))
+	{
+		UE_LOG(LogPassengers, Log, TEXT("%s: the seat belt sign is on; back to seat %s."), *NetState.DisplayName, *NetState.AssignedSeat.ToString());
+		NetState.bStretching = false;
+		NetState.bComplaining = false;
+		Goal = EPassengerGoal::ToSeat;
+		NextRepathTime = 0.0;
+		ProgressAnchorTime = -1.0;
+		StuckRepaths = 0;
+		CommitNetState();
+	}
+
+	TickWants(Now, bSignLit, bInFlight, bCruise);
+	TickFurious(Now, bSignLit, bInFlight);
+}
+
+void APassengerCharacter::TickWants(double Now, bool bSignLit, bool bInFlight, bool bCruise)
+{
+	const EMissionPhase Phase = TTMPassengerCharLocal::PaxCurrentPhase(this);
+	if (Phase == EMissionPhase::None || static_cast<uint8>(Phase) > static_cast<uint8>(EMissionPhase::Arrival))
+	{
+		// Docked: wants are forgotten, no penalty
+		if (NetState.Want != EPassengerWant::None)
+		{
+			SetWant(EPassengerWant::None, TEXT("docked"));
+		}
+		NextWantRollTime = -1.0;
+		return;
+	}
+
+	if (NetState.Want != EPassengerWant::None)
+	{
+		if (NetState.Want == EPassengerWant::Stretch && (bSignLit || !IsBelted()))
+		{
+			// The sign came on (they stay put), or they are out of the seat anyway: withdrawn, no penalty
+			SetWant(EPassengerWant::None, TEXT("withdrawn"));
+		}
+		else if (Now - WantSince >= Tuning.WantIgnoredSeconds)
+		{
+			ClearWant(/*bIgnored*/ true);
+		}
+		else if (NetState.Want == EPassengerWant::Stretch && CallLampSince < 0.0 && Now - WantSince >= Tuning.CallButtonAfterSeconds)
+		{
+			SetCallLamp(true);
+		}
+		else if (CallLampSince >= 0.0 && Now >= NextNeighbourPenaltyTime)
+		{
+			// The ding-ding-ding: everyone seated near the lamp is annoyed
+			NextNeighbourPenaltyTime = Now + FMath::Max(1.0f, Tuning.CallButtonNeighbourSeconds);
+			const APassengerSeat* LampSeat = CallLampSeat.Get();
+			const FVector LampLocation = LampSeat ? LampSeat->GetSitTransform().GetLocation() : GetActorLocation();
+			for (TActorIterator<APassengerCharacter> It(GetWorld()); It; ++It)
+			{
+				APassengerCharacter* Other = *It;
+				if (Other != this && Other->GetNetState().Seat && !Other->GetNetState().bRemoved
+					&& FVector::Dist2D(Other->GetActorLocation(), LampLocation) <= Tuning.CallButtonNeighbourRadiusCm)
+				{
+					Other->AddMood(Tuning.MoodCallButtonNeighbour, TEXT("the call button next to them"));
+				}
+			}
+		}
+		return;
+	}
+
+	// A new want: rolled in Cruise with the sign off, for someone free to ask (not Furious: they want the captain)
+	const bool bCanRoll = bCruise && !bSignLit && !NetState.CarriedBy && !NetState.LedBy && NetState.Reaction == EPassengerReaction::None
+		&& NetState.MoodBand != EPassengerMoodBand::Furious && Goal != EPassengerGoal::Stretching
+		&& Goal != EPassengerGoal::ToCockpit && Goal != EPassengerGoal::BlockCockpit;
+	if (!bCanRoll)
+	{
+		NextWantRollTime = -1.0;
+		return;
+	}
+	const float RollMin = FMath::Max(1.0f, Tuning.WantRollMinSeconds);
+	const float RollMax = FMath::Max(RollMin, Tuning.WantRollMaxSeconds);
+	if (NextWantRollTime < 0.0)
+	{
+		NextWantRollTime = Now + FMath::FRandRange(RollMin, RollMax);
+		return;
+	}
+	if (Now < NextWantRollTime)
+	{
+		return;
+	}
+	NextWantRollTime = Now + FMath::FRandRange(RollMin, RollMax);
+	if (FMath::FRand() >= Tuning.WantChance)
+	{
+		return;
+	}
+	const bool bStretch = IsBelted() && FMath::FRand() < Tuning.StretchShare;
+	SetWant(bStretch ? EPassengerWant::Stretch : EPassengerWant::Drink, TEXT("rolled in Cruise"));
+}
+
+void APassengerCharacter::TickFurious(double Now, bool bSignLit, bool bInFlight)
+{
+	const bool bMarching = Goal == EPassengerGoal::ToCockpit || Goal == EPassengerGoal::BlockCockpit;
+	if (NetState.MoodBand != EPassengerMoodBand::Furious)
+	{
+		if (bMarching)
+		{
+			// Cooled off (calmed, debug): back to their seat
+			LeaveCockpit();
+			Goal = EPassengerGoal::ToSeat;
+			NextRepathTime = 0.0;
+			CommitNetState();
+		}
+		return;
+	}
+
+	if (bMarching || !bInFlight || Now < NextFuriousMarchTime || IsBelted() || NetState.LedBy || NetState.CarriedBy
+		|| NetState.Reaction != EPassengerReaction::None || Goal == EPassengerGoal::StepAside)
+	{
+		return;
+	}
+
+	const APassengerCockpitPoint* Point = APassengerCockpitPoint::Find(this);
+	if (!Point)
+	{
+		if (!bWarnedNoCockpitPoint)
+		{
+			bWarnedNoCockpitPoint = true;
+			UE_LOG(LogPassengers, Warning, TEXT("%s is Furious but the level has no APassengerCockpitPoint: no cockpit march."), *NetState.DisplayName);
+		}
+		return;
+	}
+
+	if (NetState.Seat)
+	{
+		StandUp(false);
+	}
+	if (APassengerAIController* AI = GetPassengerController())
+	{
+		AI->StopWalking();
+	}
+	NetState.bStretching = false;
+	NetState.bComplaining = false;
+	NetState.bAtCockpit = true;
+	Goal = EPassengerGoal::ToCockpit;
+	NextRepathTime = 0.0;
+	ProgressAnchorTime = -1.0;
+	StuckRepaths = 0;
+	UE_LOG(LogPassengers, Log, TEXT("%s is Furious: marching to the cockpit."), *NetState.DisplayName);
+	Say(TEXT("I want to speak to the captain!"), EPassengerSpeechTone::Grumble);
+	CommitNetState();
+}
+
+void APassengerCharacter::ThinkCockpit(double Now)
+{
+	APassengerAIController* AI = GetPassengerController();
+	const APassengerCockpitPoint* Point = APassengerCockpitPoint::Find(this);
+	if (!Point)
+	{
+		LeaveCockpit();
+		Goal = EPassengerGoal::StandStill;
+		CommitNetState();
+		return;
+	}
+
+	const FVector Spot = Point->GetActorLocation();
+	const float Dist = FVector::Dist2D(GetActorLocation(), Spot);
+	if (Goal == EPassengerGoal::ToCockpit)
+	{
+		const bool bWalkEnded = AI && !AI->IsWalking() && NextRepathTime > 0.0 && Now >= NextRepathTime;
+		if (Dist <= TTMPassengerCharLocal::PaxCockpitArriveCm || (bWalkEnded && Dist <= Point->RadiusCm))
+		{
+			if (AI)
+			{
+				AI->StopWalking();
+			}
+			Goal = EPassengerGoal::BlockCockpit;
+			SetActorRotation(FRotator(0.0f, Point->GetActorRotation().Yaw, 0.0f));
+			UE_LOG(LogPassengers, Log, TEXT("%s is blocking the cockpit doorway."), *NetState.DisplayName);
+			CommitNetState();
+		}
+		else if (AI && !AI->IsWalking() && Now >= NextRepathTime)
+		{
+			AI->WalkTo(Spot, TTMPassengerCharLocal::PaxCockpitArriveCm * 0.5f);
+			NextRepathTime = Now + TTMPassengerCharLocal::PaxRepathSeconds;
+		}
+		return;
+	}
+
+	// Blocking: pushed out of the doorway, they march straight back in
+	if (Dist > Point->RadiusCm)
+	{
+		Goal = EPassengerGoal::ToCockpit;
+		NextRepathTime = 0.0;
+	}
+}
+
+void APassengerCharacter::DebugMakeFurious()
+{
+	NextFuriousMarchTime = 0.0;
+	SetMood(FMath::Max(0.0f, FMath::Min(Mood, Tuning.BandMinUpset - 5.0f)));
+}
+
+void APassengerCharacter::ServeDrink(APlayerController* By)
+{
+	if (NetState.Want == EPassengerWant::Drink)
+	{
+		AddMood(Tuning.MoodWantServed, TEXT("served a drink (want served)"));
+		SetWant(EPassengerWant::None, TEXT("served"));
+	}
+	else
+	{
+		// A drink they did not ask for: a little nicer, capped per run (no drink farming)
+		const float Gain = FMath::Max(0.0f, FMath::Min(Tuning.MoodDrinkNoWant, Tuning.MoodDrinkNoWantCap - DrinkNoWantGained));
+		DrinkNoWantGained += Gain;
+		AddMood(Gain, TEXT("served a drink (no want)"));
+	}
+	Say(TEXT("Ahh, Gibby Fizz!"), EPassengerSpeechTone::Served);
+
+	// The cup is gone (drunk)
+	const APawn* Pawn = By ? By->GetPawn() : nullptr;
+	const UGrabberComponent* Grabber = Pawn ? Pawn->FindComponentByClass<UGrabberComponent>() : nullptr;
+	const UGrabbableComponent* Held = Grabber ? Grabber->GetHeldGrabbable() : nullptr;
+	if (APaperCup* Cup = Held ? Cast<APaperCup>(Held->GetOwner()) : nullptr)
+	{
+		Cup->TakeOutOfHands();
+		Cup->Destroy();
+	}
+	UE_LOG(LogPassengers, Log, TEXT("%s served %s a Gibby Fizz."), *GetNameSafe(By ? By->PlayerState : nullptr), *NetState.DisplayName);
+}
+
+void APassengerCharacter::Calm(APlayerController* By)
+{
+	const bool bWasMarching = Goal == EPassengerGoal::ToCockpit || Goal == EPassengerGoal::BlockCockpit;
+	if (NetState.Want == EPassengerWant::Calm)
+	{
+		AddMood(Tuning.MoodWantServed, TEXT("calmed (want served)"));
+		SetWant(EPassengerWant::None, TEXT("served"));
+	}
+	else
+	{
+		AddMood(Tuning.MoodCalmed, TEXT("calmed"));
+	}
+	Say(TEXT("Thank you, dear. I feel better."), EPassengerSpeechTone::Happy);
+
+	// Calmed while Furious: they leave the captain alone for a while (and walk back to their seat)
+	NextFuriousMarchTime = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) + Tuning.FuriousCooldownSeconds;
+	if (bWasMarching)
+	{
+		LeaveCockpit();
+		if (APassengerAIController* AI = GetPassengerController())
+		{
+			AI->StopWalking();
+		}
+		Goal = EPassengerGoal::ToSeat;
+		NextRepathTime = 0.0;
+		CommitNetState();
+	}
+	UE_LOG(LogPassengers, Log, TEXT("%s calmed %s."), *GetNameSafe(By ? By->PlayerState : nullptr), *NetState.DisplayName);
+}
+
+bool APassengerCharacter::IsHoldingCup(const APlayerController* User)
+{
+	const APawn* Pawn = User ? User->GetPawn() : nullptr;
+	const UGrabberComponent* Grabber = Pawn ? Pawn->FindComponentByClass<UGrabberComponent>() : nullptr;
+	const UGrabbableComponent* Held = Grabber ? Grabber->GetHeldGrabbable() : nullptr;
+	return Held && Held->GetOwner() && Held->GetOwner()->IsA<APaperCup>();
+}
+
+EPassengerUseAction APassengerCharacter::GetUseActionFor(const APlayerController* User) const
+{
+	if (!User || NetState.bRemoved || NetState.PassengerId.IsNone() || NetState.CarriedBy || NetState.LedBy
+		|| NetState.Status == EPassengerStatus::LeftBehind || NetState.Reaction == EPassengerReaction::Thrown)
+	{
+		return EPassengerUseAction::None;
+	}
+	// A cup in hand makes Serve the action only for someone who asked for a drink, or a seated passenger (the unasked
+	// drink; seated ones are in the Use trace anyway). A standing passenger with no want stays out of the trace, and a
+	// Furious one with no Drink want gets Calm, cup or not.
+	const bool bHoldingCup = IsHoldingCup(User);
+	if (bHoldingCup && NetState.Want == EPassengerWant::Drink)
+	{
+		return EPassengerUseAction::Serve;
+	}
+	if (NetState.Want == EPassengerWant::Calm || NetState.MoodBand == EPassengerMoodBand::Furious)
+	{
+		return EPassengerUseAction::Calm;
+	}
+	if (bHoldingCup && NetState.Seat)
+	{
+		return EPassengerUseAction::Serve;
+	}
+	return EPassengerUseAction::None;
+}
+
+FText APassengerCharacter::GetUsePrompt() const
+{
+	return FText::FromString(NetState.DisplayName);
+}
+
+FText APassengerCharacter::GetUsePromptFor(const APlayerController* User) const
+{
+	const TWeakObjectPtr<const APlayerController> Key(User);
+	const EPassengerUseAction* Locked = LockedUseActions.Find(Key);
+	switch (Locked ? *Locked : GetUseActionFor(User))
+	{
+	case EPassengerUseAction::Serve:
+		return FText::FromString(FString::Printf(TEXT("Serve %s"), *NetState.ShortName));
+	case EPassengerUseAction::Calm:
+		return FText::FromString(NetState.MoodBand == EPassengerMoodBand::Furious
+			? FString::Printf(TEXT("Calm %s down"), *NetState.ShortName) : FString::Printf(TEXT("There, there (%s)"), *NetState.ShortName));
+	default:
+		return GetUsePrompt();
+	}
+}
+
+float APassengerCharacter::GetUseHoldSecondsFor(const APlayerController* User) const
+{
+	const TWeakObjectPtr<const APlayerController> Key(User);
+	const EPassengerUseAction* Locked = LockedUseActions.Find(Key);
+	const EPassengerUseAction Action = Locked ? *Locked : GetUseActionFor(User);
+	if (Action == EPassengerUseAction::Serve)
+	{
+		return ServeHoldSeconds;
+	}
+	if (Action == EPassengerUseAction::Calm)
+	{
+		// The hold length is locked at the start (LockedCalmSeconds), so a mood change mid-hold cannot end it early
+		if (const float* Seconds = LockedCalmSeconds.Find(Key))
+		{
+			return *Seconds;
+		}
+		return NetState.MoodBand == EPassengerMoodBand::Furious ? CalmFuriousHoldSeconds : CalmHoldSeconds;
+	}
+	return 0.0f;
+}
+
+bool APassengerCharacter::CanUse(const APlayerController* User) const
+{
+	return GetUseActionFor(User) != EPassengerUseAction::None;
+}
+
+bool APassengerCharacter::CanStartUse(APlayerController* User, FText& OutRefusal) const
+{
+	if (GetUseActionFor(User) == EPassengerUseAction::None)
+	{
+		OutRefusal = FText::FromString(FString::Printf(TEXT("[Cabin] %s doesn't need anything right now."), *NetState.DisplayName));
+		return false;
+	}
+	return true;
+}
+
+bool APassengerCharacter::CanContinueUse(const APlayerController* User) const
+{
+	const EPassengerUseAction* Locked = LockedUseActions.Find(TWeakObjectPtr<const APlayerController>(User));
+	if (!Locked)
+	{
+		return GetUseActionFor(User) != EPassengerUseAction::None;
+	}
+	// Serving needs the cup still in hand and someone to take it (the Drink want, or seated); calming, that they still
+	// need it. Either stops if they are taken away (carried, led, thrown, removed, left behind).
+	const bool bAvailable = User && !NetState.bRemoved && !NetState.CarriedBy && !NetState.LedBy
+		&& NetState.Reaction != EPassengerReaction::Thrown && NetState.Status != EPassengerStatus::LeftBehind;
+	if (*Locked == EPassengerUseAction::Serve)
+	{
+		return bAvailable && IsHoldingCup(User) && (NetState.Want == EPassengerWant::Drink || NetState.Seat);
+	}
+	if (*Locked == EPassengerUseAction::Calm)
+	{
+		return bAvailable && (NetState.Want == EPassengerWant::Calm || NetState.MoodBand == EPassengerMoodBand::Furious);
+	}
+	return false;
+}
+
+void APassengerCharacter::OnUseStarted(APlayerController* User)
+{
+	const TWeakObjectPtr<const APlayerController> Key(User);
+	const EPassengerUseAction Action = GetUseActionFor(User);
+	LockedUseActions.Add(Key, Action);
+	if (Action == EPassengerUseAction::Calm)
+	{
+		LockedCalmSeconds.Add(Key, NetState.MoodBand == EPassengerMoodBand::Furious ? CalmFuriousHoldSeconds : CalmHoldSeconds);
+	}
+}
+
+void APassengerCharacter::OnUseStopped(APlayerController* User, bool bCompleted)
+{
+	// ServerFinishUse calls OnUseStopped(true) BEFORE OnUseCompleted: a completed hold keeps its lock until
+	// OnUseCompleted has read it (it erases it there), or Completed would re-read the live action
+	if (!bCompleted)
+	{
+		const TWeakObjectPtr<const APlayerController> Key(User);
+		LockedUseActions.Remove(Key);
+		LockedCalmSeconds.Remove(Key);
+	}
+}
+
+void APassengerCharacter::OnUseCompleted(APlayerController* User)
+{
+	const TWeakObjectPtr<const APlayerController> Key(User);
+	const EPassengerUseAction* Locked = LockedUseActions.Find(Key);
+	const EPassengerUseAction Action = Locked ? *Locked : GetUseActionFor(User);
+
+	// The passenger must still be able to take the action the hold started with (not carried, thrown or led off, the
+	// want not gone, the cup still in hand)
+	const bool bStillValid = Locked ? CanContinueUse(User) : Action != EPassengerUseAction::None;
+	LockedUseActions.Remove(Key);
+	LockedCalmSeconds.Remove(Key);
+
+	if (!HasAuthority() || !bStillValid)
+	{
+		if (HasAuthority())
+		{
+			UE_LOG(LogPassengers, Log, TEXT("%s: use by %s completed but refused (no longer possible)."), *NetState.DisplayName,
+				*GetNameSafe(User ? User->PlayerState : nullptr));
+		}
+		return;
+	}
+	if (Action == EPassengerUseAction::Serve)
+	{
+		ServeDrink(User);
+	}
+	else if (Action == EPassengerUseAction::Calm)
+	{
+		Calm(User);
+	}
+}
+
 FString APassengerCharacter::DescribeGoal() const
 {
 	switch (Goal)
@@ -1608,6 +2640,10 @@ FString APassengerCharacter::DescribeGoal() const
 	case EPassengerGoal::Seated:		return TEXT("seated");
 	case EPassengerGoal::StandStill:	return NetState.bComplaining ? TEXT("standing, complaining") : TEXT("standing");
 	case EPassengerGoal::StepAside:		return TEXT("stepping aside");
+	case EPassengerGoal::ToCockpit:		return TEXT("marching to the cockpit (Furious)");
+	case EPassengerGoal::BlockCockpit:	return TEXT("blocking the cockpit doorway (Furious)");
+	case EPassengerGoal::Stretching:	return FString::Printf(TEXT("stretching in the aisle (%.0f s left)"),
+											FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
 	default:							return TEXT("?");
 	}
 }

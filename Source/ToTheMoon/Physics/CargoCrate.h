@@ -218,7 +218,7 @@ protected:
 	TObjectPtr<UGrabbableComponent> Grabbable;
 
 	/** Crate mass (kg). Over one player's lift capacity (60 kg) it can only be dragged alone. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Physics", meta=(ClampMin="1", UIMax="300"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Physics", meta=(ClampMin="0.1", UIMax="300"))
 	float MassKg = 35.f;
 
 	/** Linear damping (air drag). Higher = floatier swings that settle sooner. */

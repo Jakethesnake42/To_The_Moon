@@ -328,6 +328,7 @@ class Asset:
         self.name, self.note = name, note
         self.bm = bmesh.new()
         self.cols = []          # (size, matrix)
+        self.hulls = []         # point lists: one convex-hull UCX each (cup frustum)
         self.sockets = []       # (name, matrix)
         self.nocol = nocol      # True: export no UCX at all (hats, belts, sign faces)
         self.section = SECTION
@@ -340,6 +341,11 @@ class Asset:
 
     def col(self, size, loc=(0, 0, 0), rot=(0, 0, 0), mat=None):
         self.cols.append((size, mat if mat is not None else M(loc, rot)))
+        return self
+
+    def col_hull(self, pts):
+        """Convex-hull UCX from a point list (asset space), for round props that must roll."""
+        self.hulls.append(pts)
         return self
 
     def socket(self, name, loc=(0, 0, 0), rot=(0, 0, 0), mat=None):
@@ -368,7 +374,7 @@ class Asset:
             e.parent = ob
             e.matrix_world = smat
             self.socket_objs.append(e)
-        if not self.cols and not self.nocol:   # default collision: the bounding box
+        if not self.cols and not self.hulls and not self.nocol:   # default collision: the bounding box
             xs = [v.co.x for v in me.vertices]; ys = [v.co.y for v in me.vertices]; zs = [v.co.z for v in me.vertices]
             self.cols.append(((max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)),
                               T((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2, (max(zs) + min(zs)) / 2)))
@@ -377,6 +383,17 @@ class Asset:
             b = bm_box(*size)
             bmesh.ops.transform(b, matrix=mat, verts=b.verts)
             cm = bpy.data.meshes.new(f'UCX_{self.name}_{i:02d}')
+            b.to_mesh(cm); b.free()
+            co = bpy.data.objects.new(cm.name, cm)
+            EXPORT.objects.link(co)
+            co.display_type = 'WIRE'
+            co.hide_render = True
+            co.hide_set(True)
+            self.ucx.append(co)
+        for j, pts in enumerate(self.hulls):
+            b = bmesh.new()
+            bmesh.ops.convex_hull(b, input=[b.verts.new(p) for p in pts])
+            cm = bpy.data.meshes.new(f'UCX_{self.name}_{len(self.cols) + j:02d}')
             b.to_mesh(cm); b.free()
             co = bpy.data.objects.new(cm.name, cm)
             EXPORT.objects.link(co)
@@ -794,12 +811,12 @@ SOCK = {'-Y': R(0, 0, -90), '+Y': R(0, 0, 90), '-X': R(0, 0, 180), '+X': Matrix.
 TEXT_FIT = []           # notes when a baked line had to shrink to fit its panel
 
 
-def bm_text(s, cap_h, max_w=None):
+def bm_text(s, cap_h, max_w=None, res=None):
     """Baked sign text: built-in font, ALL CAPS, letter spacing 1.1, flat in XY (+Z out), centred on the cap line."""
     cu = bpy.data.curves.new('tmp_text', 'FONT')
     cu.body = s.upper()
     cu.align_x = 'CENTER'
-    cu.resolution_u = 1 if cap_h < 0.08 else 2      # small lines: half the curve steps (review fix 4)
+    cu.resolution_u = res or (1 if cap_h < 0.08 else 2)     # small lines: half the curve steps (review fix 4)
     cu.size = cap_h / 0.72
     cu.space_character = 1.1
     cu.extrude = 0
@@ -941,8 +958,8 @@ def flat(asset, polys, sw, frame, z0=0.0, z1=0.003):
         asset.add(bm_prism(pts, z0, z1), sw, mat=frame)
 
 
-def text(asset, s, cap, sw, frame, x=0.0, y=0.0, z=0.003, max_w=None):
-    asset.add(bm_text(s, cap, max_w), sw, mat=frame @ T(x, y, z))
+def text(asset, s, cap, sw, frame, x=0.0, y=0.0, z=0.003, max_w=None, res=None):
+    asset.add(bm_text(s, cap, max_w, res), sw, mat=frame @ T(x, y, z))
 
 
 def badge(asset, r, frame):
@@ -1268,6 +1285,174 @@ def belt_sign_face(name, on):
 belt_sign_face('SM_Cabin_SeatBeltSign_FaceOn', True)
 belt_sign_face('SM_Cabin_SeatBeltSign_FaceOff', False)
 
+# ================================================================ 7. PASSENGER MOODS
+# Brief: Docs/Art/PassengerMoods_Brief.md (milestone 4, stage 12). The mood faces and want bubbles are textures from
+# build_mood_icons.py (Pillow); this section is the meshes only.
+SECTION = 'PassengerMoods'
+
+
+def bm_lathe_open(prof, n=12):
+    """Revolve an open (r, z) polyline around Z (no closing segment, so no hidden caps). r == 0 points are poles."""
+    bm = bmesh.new()
+    rings = []
+    for r, z in prof:
+        rings.append([bm.verts.new((0, 0, z))] if r < 1e-6 else
+                     [bm.verts.new((r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n), z)) for k in range(n)])
+    for A, B in zip(rings, rings[1:]):
+        for k in range(n):
+            k2 = (k + 1) % n
+            if len(A) == 1:
+                bm.faces.new((A[0], B[k], B[k2]))
+            elif len(B) == 1:
+                bm.faces.new((A[k], A[k2], B[0]))
+            else:
+                bm.faces.new((A[k], A[k2], B[k2], B[k]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def bm_disc(r, n=12):
+    """One flat n-gon facing +Z."""
+    bm = bmesh.new()
+    bm.faces.new([bm.verts.new((r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n), 0)) for k in range(n)])
+    return bm
+
+
+def bm_octa(hx, hy, hz):
+    """Squashed octahedron (a diamond from every side), half extents hx, hy, hz, centred on the origin."""
+    bm = bmesh.new()
+    px, nx = bm.verts.new((hx, 0, 0)), bm.verts.new((-hx, 0, 0))
+    py, ny = bm.verts.new((0, hy, 0)), bm.verts.new((0, -hy, 0))
+    pz, nz = bm.verts.new((0, 0, hz)), bm.verts.new((0, 0, -hz))
+    for a_, b_ in ((px, py), (py, nx), (nx, ny), (ny, px)):
+        bm.faces.new((a_, b_, pz))
+        bm.faces.new((b_, a_, nz))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+# YZ profile (local x -> world Y, local y -> world Z) extruded along world X
+YZ_X = Matrix(((0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+
+# ---------------------------------------------------------------- Gibby Fizz dispenser (pivot floor centre, front -Y)
+fz = Asset('SM_Galley_FizzDispenser', 'Gibby Fizz soda fountain on a walnut cabinet, 0.74 x 0.54 x 1.35 m. Front -Y, back against the wall at +Y. Pivot at floor centre. The whole actor is the Use target; the Hi-Vis paddle is the cue. SOCKET_Use on the paddle, SOCKET_CupSpawn on the drip tray.')
+fz.add(bm_box(0.66, 0.46, 0.08, 0.01, 1), 'PanelSlate', (0, 0, 0.04))                  # plinth
+fz.add(bm_box(0.70, 0.50, 0.82, 0.02, 1), 'WalnutVeneer', (0, 0, 0.49))                # cabinet 0.08..0.90
+for sx in (-1, 1):                                                                      # doors, 1 cm proud, 1 cm gap
+    fz.add(bm_box(0.32, 0.01, 0.70, 0.004, 1), 'WalnutVeneer', (sx * 0.165, -0.255, 0.49))
+    fz.add(bm_cyl(0.02, 0.016, 8), 'ChromeTrim', (sx * 0.035, -0.266, 0.62), (90, 0, 0))
+fz.add(bm_box(0.74, 0.54, 0.04, 0.015, 1), 'HullCream', (0, 0, 0.92))                  # counter, top at 0.94
+fz.add(bm_box(0.746, 0.008, 0.02), 'ChromeTrim', (0, -0.272, 0.92))                     # chrome edge strip
+for sx in (-1, 1):
+    fz.add(bm_box(0.008, 0.546, 0.02), 'ChromeTrim', (sx * 0.372, 0, 0.92))
+BODY_Y, BODY_F = 0.10, -0.05                                                            # body centre y, front face y
+fz.add(bm_box(0.44, 0.30, 0.31, 0.04, 2), 'HullCream', (0, BODY_Y, 1.095))             # fountain body 0.94..1.25
+fz.add(bm_prism([(0.15 * math.cos(math.pi * k / 16), 0.10 * math.sin(math.pi * k / 16)) for k in range(17)], -0.22, 0.22),
+       'ShuttleOrange', mat=T(0, BODY_Y, 1.25) @ YZ_X)                                 # dome cap, top at 1.35
+fz.add(bm_box(0.40, 0.005, 0.09), 'ShuttleOrange', (0, BODY_F - 0.0025, 1.19))          # header plate, top at 1.235
+HDR = T(0, BODY_F - 0.005, 1.19) @ FACE['-Y']
+text(fz, 'GIBBY FIZZ', 0.05, 'HullCream', HDR, 0, 0, 0.0005, max_w=0.36)
+th_ = math.radians(55)                                                                  # badge on the dome front, left
+bdg = T(-0.12, BODY_Y - 0.15 * math.sin(th_), 1.25 + 0.10 * math.cos(th_))
+badge(fz, 0.06, bdg @ R(-math.degrees(math.atan2(math.cos(th_) / 0.10, math.sin(th_) / 0.15)), 0, 0) @ FACE['-Y'] @ T(0, 0, 0.002))
+PH = T(-0.10, BODY_F, 1.06) @ FACE['-Y']                                                # porthole: the promised fizz
+fz.add(bm_lathe([(0.066, 0), (0.08, 0), (0.08, 0.012), (0.066, 0.012)], 16), 'ChromeTrim', mat=PH)
+fz.add(bm_disc(0.067, 12), 'ShuttleOrange', mat=PH @ T(0, 0, 0.006))
+for bx, by, br in ((-0.025, -0.03, 0.015), (0.02, -0.015, 0.011), (-0.005, 0.015, 0.009), (0.03, 0.03, 0.008), (-0.035, 0.025, 0.010)):
+    fz.add(bm_disc(br, 6), 'Starlight', mat=PH @ T(bx, by, 0.0068))
+fz.add(bm_box(0.19, 0.004, 0.18), 'PanelSlate', (0.10, BODY_F - 0.002, 1.05))          # recess plate 0.96..1.14
+fz.add(bm_cyl(0.012, 0.10, 8), 'ChromeTrim', (0.10, BODY_F - 0.05, 1.12), (90, 0, 0))  # nozzle arm
+fz.add(bm_cyl(0.015, 0.05, 8), 'ChromeTrim', (0.10, -0.15, 1.095))                      # nozzle, pointing down, tip 1.07
+PAD = T(0.10, -0.085, 1.125) @ R(-10, 0, 0)                                             # paddle hinge, bottom swings out
+fz.add(bm_box(0.12, 0.03, 0.14, 0.012, 1), 'HiVisYellow', mat=PAD @ T(0, 0, -0.07))
+fz.socket('Use', mat=PAD @ T(0, -0.015, -0.07) @ SOCK['-Y'])
+fz.add(bm_box(0.24, 0.14, 0.02, 0.004, 1), 'ChromeTrim', (0.10, -0.15, 0.95))           # drip tray
+for sy in (-0.045, -0.015, 0.015, 0.045):
+    fz.add(bm_box(0.20, 0.01, 0.002), 'Ink', (0.10, -0.15 + sy, 0.9605))
+fz.socket('CupSpawn', (0.10, -0.15, 0.96))
+TUBE = (0.30, 0.0)                                                                      # cup stack on the +X side
+fz.add(bm_lathe([(0.049, 0), (0.055, 0), (0.055, 0.32), (0, 0.32), (0, 0.31), (0.049, 0.31)], 10), 'ChromeTrim',
+       (TUBE[0], TUBE[1], 1.00))
+fz.add(bm_box(0.03, 0.03, 0.02), 'ChromeTrim', (0.2325, TUBE[1], 1.20))                 # bracket to the body
+fz.add(bm_lathe_open([(0.0405, 0.962), (0.0385, 0.975)], 10), 'Starlight', (TUBE[0], TUBE[1], 0))   # bottom cup, upside down
+fz.add(bm_lathe_open([(0.0390, 0.975), (0.0375, 0.995)], 10), 'HiVisYellow', (TUBE[0], TUBE[1], 0))
+fz.add(bm_lathe_open([(0.0375, 0.995), (0.0360, 1.02)], 10), 'Starlight', (TUBE[0], TUBE[1], 0))
+fz.add(bm_torus(0.039, 0.003, 10, 3), 'Starlight', (TUBE[0], TUBE[1], 0.962))
+# the cut corners: a taped card on the left door, a taped-over coin slot on the body's left side
+CRD = T(-0.165, -0.26, 0.72) @ FACE['-Y']
+flat(fz, [rrect(0.24, 0.11, 0.008, 2)], 'HullCream', CRD, 0, 0.002)
+text(fz, 'FREE REFRESHMENT*', 0.016, 'Ink', CRD, 0, 0.022, 0.0025, max_w=0.21)
+text(fz, '*ONE PER PASSENGER PER LIFETIME', 0.016, 'Ink', CRD, 0, -0.022, 0.0025, max_w=0.21)
+for cx_, rot_ in ((-0.11, 35), (0.11, -35)):
+    flat(fz, [rot2(rect(-0.035, -0.009, 0.035, 0.009), rot_, cx_, 0.05)], 'Regolith', CRD, 0.002, 0.003)
+CS = T(-0.22, BODY_Y, 1.08) @ FACE['-X']
+fz.add(bm_disc(0.03, 10), 'ChromeTrim', mat=CS @ T(0, 0, 0.003))
+flat(fz, [rect(-0.02, -0.004, 0.02, 0.004)], 'Ink', CS, 0.004, 0.005)
+for rot_ in (40, -40):
+    flat(fz, [rot2(rect(-0.045, -0.008, 0.045, 0.008), rot_)], 'Regolith', CS, 0.005, 0.0065)
+fz.col((0.74, 0.54, 0.98), (0, 0, 0.49))                                                 # cabinet + counter
+fz.col((0.44, 0.30, 0.41), (0, BODY_Y, 1.145))                                           # fountain body + dome
+fz.col((0.11, 0.11, 0.36), (TUBE[0], TUBE[1], 1.14))                                     # cup tube
+
+# ---------------------------------------------------------------- paper cup (physics prop, pivot bottom centre)
+cup = Asset('SM_Galley_Cup', 'Gibby Fizz paper cup, 0.08 m tall: Starlight body, Hi-Vis grab band, orange fizz that stays put when it tumbles. Pivot bottom centre, +Z up. 0.3 kg (set on the Blueprint). UCX: 8-sided frustum hull, so it rolls.')
+cup.add(bm_lathe_open([(0, 0), (0.030, 0), (0.040, 0.078), (0.037, 0.078), (0.0362, 0.069)], 12), 'Starlight')
+cup.add(bm_lathe_open([(0.0348, 0.03), (0.0374, 0.05)], 12), 'HiVisYellow')              # grab band, 1 mm proud
+cup.add(bm_torus(0.0385, 0.003, 12, 3), 'Starlight', (0, 0, 0.079))                      # rolled rim
+cup.add(bm_disc(0.0362, 12), 'ShuttleOrange', (0, 0, 0.0695))                            # fizz, 1 cm below the rim
+for k in range(3):                                                                      # three bubble bumps
+    a_ = math.radians(40 + 120 * k)
+    b_ = bmesh.new()
+    base = [b_.verts.new((0.004 * math.cos(math.radians(120 * j)), 0.004 * math.sin(math.radians(120 * j)), 0)) for j in range(3)]
+    tip = b_.verts.new((0, 0, 0.003))
+    for j in range(3):
+        b_.faces.new((base[j], base[(j + 1) % 3], tip))
+    cup.add(b_, 'Starlight', (0.018 * math.cos(a_), 0.018 * math.sin(a_), 0.0697))
+cup.col_hull([(r_ * math.cos(math.pi * k / 4), r_ * math.sin(math.pi * k / 4), z_)
+              for r_, z_ in ((0.030, 0.0), (0.040, 0.08)) for k in range(8)])
+
+# ---------------------------------------------------------------- call-button lamp (same pivot as SM_Cabin_Seat)
+CALL_X, CALL_Z = -0.49, 1.50        # stalk line (4 cm gap behind the belt lamp's chrome ring) and lens centre
+CALL_MOUNT = BACK @ Vector((-0.005, 0, 0.64))                                          # on the rear face of the back
+
+
+def call_lamp(name, sw, state):
+    a = Asset(name, f'Call-button lamp, {state}: chrome reading-lamp stalk from the rear of the seat back, diamond lens at z {CALL_Z} m. Same pivot as SM_Cabin_Seat (add at zero offset). No collision.', nocol=True)
+    a.add(bm_box(0.012, 0.06, 0.05, 0.004, 1), 'ChromeTrim', mat=BACK @ T(-0.006, 0, 0.64))   # mounting plate
+    m, L = along(tuple(CALL_MOUNT), (CALL_X - 0.012, 0, CALL_MOUNT.z))
+    a.add(bm_cyl(0.012, L, 8), 'ChromeTrim', mat=m)                                       # arm back to the stalk
+    m, L = along((CALL_X, 0, CALL_MOUNT.z - 0.012), (CALL_X, 0, CALL_Z - 0.09))
+    a.add(bm_cyl(0.012, L, 8), 'ChromeTrim', mat=m)                                       # stalk
+    a.add(bm_cyl(0.03, 0.03, 10), 'PanelSlate', (CALL_X, 0, CALL_Z - 0.075))              # collar
+    a.add(bm_octa(0.04, 0.06, 0.06), sw, (CALL_X, 0, CALL_Z))                            # lens: 0.08 deep x 0.12 x 0.12
+    return a
+
+
+call_lamp('SM_Cabin_Seat_CallLampOff', 'PanelSlate', 'off (Panel Slate lens)')
+call_lamp('SM_Cabin_Seat_CallLampOn', 'SignalBlue_Glow', 'on (Signal Blue glow lens)')
+
+# ---------------------------------------------------------------- cockpit SEAT BELTS switch plate and repeater lens
+# Frame as the toggle: pivot = plate back centre, +Z out of the panel, +X = up the slope = ON. Text reads with +X up.
+bp = Asset('SM_Ctrl_SeatBeltPlate', 'SEAT BELTS label plate for the existing toggle (SM_Ctrl_Toggle_Base at SOCKET_Toggle, arm +X = ON) with the repeater-lens bezel (SOCKET_RepeaterLens). Pivot at the plate back centre, +Z out of the panel. No collision (the console UCX covers it).', nocol=True)
+bp.add(bm_prism(rrect(0.24, 0.16, 0.006, 2), 0, 0.004), 'Ink')                          # 4 mm Ink border
+bp.add(bm_prism(rrect(0.232, 0.152, 0.004, 2), 0.004, 0.006), 'HullCream')
+PLT = T(0, 0, 0.006) @ R(0, 0, -90)                                                     # text frame: x = -Y, up = +X
+text(bp, 'SEAT BELTS', 0.018, 'Ink', PLT, 0.023, 0.095, 0.0005, max_w=0.096)
+flat(bp, [rect(-0.072, 0.092, -0.0615, 0.098), rect(-0.0495, 0.092, -0.039, 0.098)], 'Ink', PLT, 0, 0.0008)   # belt icon
+flat(bp, [ngon(0.0085, 10, -0.0555, 0.095)], 'Ink', PLT, 0, 0.0008)                       # round buckle
+# ON / OFF beside the arm's throw line on the reader's right (world y -0.056), so the thrown arm never covers them
+text(bp, 'ON', 0.016, 'Ink', PLT, 0.056, 0.058, 0.0005, res=3)          # res 1 turns a small O into a diamond
+text(bp, 'OFF', 0.016, 'Ink', PLT, 0.056, -0.058, 0.0005, max_w=0.036, res=3)
+LENS_AT = (0.058, 0.055, 0.006)
+bp.add(bm_lathe_open([(0.018, 0), (0.018, 0.002), (0.014, 0.002)], 12), 'Ink', LENS_AT)   # repeater bezel
+bp.socket('Toggle', (0, 0, 0.006))
+bp.socket('RepeaterLens', LENS_AT)
+
+for nm, sw, st in (('SM_Ctrl_IndicatorLens_Off', 'PanelSlate', 'off (Panel Slate)'),
+                   ('SM_Ctrl_IndicatorLens_On', 'Starlight_Glow', 'lit (Starlight glow, as the lit seat belt sign)')):
+    ln = Asset(nm, f'Generic cockpit repeater lens, {st}: dome r 0.014 m. Pivot at its base centre, +Z out of the panel. No collision.', nocol=True)
+    ln.add(bm_lathe_open([(0, 0.014), (0.014 * math.sin(math.radians(45)), 0.014 * math.cos(math.radians(45))), (0.014, 0)], 12), sw)
+
 SECTION = 'Kit'
 
 for a in ASSETS.values():
@@ -1368,7 +1553,7 @@ next(n for n in MAT_SIGN.node_tree.nodes if n.type == 'MATH').inputs[1].default_
 
 def inst_sign_face(name, mat):
     o = inst(name, mat)
-    if name.endswith('_FaceOn'):
+    if name.endswith('_FaceOn') or name == 'SM_Cabin_Seat_CallLampOn':     # 1.5x glow keeps the hue (review fix 1)
         o.material_slots[0].link = 'OBJECT'
         o.material_slots[0].material = MAT_SIGN
     return o
@@ -1458,6 +1643,36 @@ for i, face in enumerate(('SM_Cabin_SeatBeltSign_FaceOn',)):
     m = T(KX + 7.85, -0.95, 2.45) @ R(0, 0, -90)
     inst('SM_Cabin_SeatBeltSign', m); inst_sign_face(face, m)
 
+# passenger moods preview at x = 240 (four tiles; stand-ins are preview-only, as in section 6)
+MX = 240
+pv_floor('pv_moods_floor', 30, 40, (MX + 2, 10))
+# tile 1: the dispenser from the front, a cup on the tray, against a wall
+inst('SM_Galley_FizzDispenser', T(MX, 0, 0)); inst('SM_Galley_Cup', T(MX + 0.10, -0.15, 0.96))
+pv_mesh('pv_galley_wall', [(bm_box(3.0, 0.1, 2.0), 'StationPanel', T(MX, 0.35, 1.0))])
+# tile 2: the dispenser 3/4, three cups standing and one on its side on the floor, a carry-on for scale
+inst('SM_Galley_FizzDispenser', T(MX + 4, 0, 0))
+pv_mesh('pv_galley_wall2', [(bm_box(3.0, 0.1, 2.0), 'StationPanel', T(MX + 4, 0.35, 1.0))])
+for cx_, cy_, rz_ in ((-0.30, -0.55, 0), (-0.20, -0.62, 30), (-0.25, -0.75, 60)):
+    inst('SM_Galley_Cup', T(MX + 4 + cx_, cy_, 0) @ R(0, 0, rz_))
+inst('SM_Galley_Cup', T(MX + 4 - 0.02, -0.70, 0.035) @ R(0, 0, 35) @ R(90, 0, 0))
+inst('SM_Bag_CarryOn', T(MX + 4 + 0.35, -0.75, 0) @ R(0, 0, -15))
+# tile 3: seats with the call lamp off (fedora, the tallest hat) and on (sun hat, the widest brim), and on over an empty seat
+for i, (lamp, belt) in enumerate((('SM_Cabin_Seat_CallLampOff', 'SM_Cabin_Seat_BeltBuckled'),
+                                  ('SM_Cabin_Seat_CallLampOn', 'SM_Cabin_Seat_BeltBuckled'),
+                                  ('SM_Cabin_Seat_CallLampOn', 'SM_Cabin_Seat_BeltOpen'))):
+    m = T(MX, 10 + 0.66 * i, 0)
+    inst('SM_Cabin_Seat', m); inst(belt, m); inst_sign_face(lamp, m)
+standin('pv_moods_seated0', T(MX, 10, 0), 'SunsetHaze', 'SM_Pax_Hat_Fedora', seated=True)
+standin('pv_moods_seated1', T(MX, 10.66, 0), 'PanelSlate', 'SM_Pax_Hat_SunHat', seated=True)
+# tile 4: the SEAT BELTS plate on a sloped walnut panel, arm OFF + lens off and arm ON + lens lit
+SLP = T(MX, 20, 1.0) @ R(0, -35, 0)                     # +X up the slope, +Z toward the pilot at -X
+pv_mesh('pv_belt_panel', [(bm_box(0.45, 0.75, 0.04), 'WalnutVeneer', SLP @ T(0, 0.15, -0.02))])
+for i, (arm, lens) in enumerate(((-25, 'SM_Ctrl_IndicatorLens_Off'), (25, 'SM_Ctrl_IndicatorLens_On'))):
+    m = SLP @ T(0, 0.30 * i, 0)
+    inst('SM_Ctrl_SeatBeltPlate', m)
+    inst('SM_Ctrl_Toggle_Base', m @ T(0, 0, 0.006)); inst('SM_Ctrl_Toggle_Arm', m @ T(0, 0, 0.006 + 0.025) @ R(0, arm, 0))
+    inst(lens, m @ T(*LENS_AT))
+
 # ================================================================ export FBX
 
 for a in ASSETS.values():
@@ -1468,7 +1683,15 @@ for a in ASSETS.values():
     a.obj.select_set(True)
     for u in a.ucx:
         u.hide_set(False); u.select_set(True)
-    for s_ in a.socket_objs:
+    for (sname, _), s_ in zip(a.sockets, a.socket_objs):
+        # Blender keeps object names unique, so a second SOCKET_Tag would export as 'Tag.001' (stage 7's bags).
+        # Give this asset's empties their exact names for its export by moving any holder of the name aside.
+        want = 'SOCKET_' + sname
+        if s_.name != want:
+            holder = bpy.data.objects.get(want)
+            if holder is not None:
+                holder.name = want + '_parked'
+            s_.name = want
         s_.select_set(True)
     bpy.context.view_layer.objects.active = a.obj
     bpy.ops.export_scene.fbx(filepath=os.path.join(OUT, 'FBX', a.name + '.fbx'), use_selection=True,
@@ -1585,4 +1808,12 @@ if not ONLY or ONLY == 'PassengerBoarding':
     contact_sheet(['_t1.png', '_t2.png', '_t3.png', '_t4.png'], 2, '06_PassengerBoarding.png', '06_PassengerBoarding_Gray.png')
     scene.render.resolution_x, scene.render.resolution_y = 1600, 900
     shot('07_CabinMockup.png', (KX + 0.5, 0.45, 1.75), (KX + 7.0, -0.55, 1.0), 18)
+if not ONLY or ONLY == 'PassengerMoods':
+    scene.render.resolution_x, scene.render.resolution_y = 960, 600
+    shot('_m1.png', (MX, -3.3, 0.95), (MX, 0, 0.72), 50)
+    shot('_m2.png', (MX + 4 - 1.7, -2.5, 1.45), (MX + 4 - 0.05, -0.3, 0.62), 35)
+    shot('_m3.png', (MX - 2.4, 9.0, 1.75), (MX - 0.25, 10.66, 1.15), 32)
+    shot('_m4.png', (MX - 0.62, 20.15, 1.42), (MX, 20.15, 1.0), 55)
+    contact_sheet(['_m1.png', '_m2.png', '_m3.png', '_m4.png'], 2, '09_PassengerMoods.png', '09_PassengerMoods_Gray.png')
+    scene.render.resolution_x, scene.render.resolution_y = 1600, 900
 print('ASSETS', len(ASSETS))

@@ -254,6 +254,34 @@ Mood shows on a small icon over each passenger (and later their face), not by ti
 | Upset | `#FF7A2F` | Storm cloud |
 | Furious / sick | `#E63946` | Lightning or a green swirl for space-sick |
 
+The mood faces are the one sanctioned reuse of reserved colours, and only inside the round face sticker (a UI texture),
+never on a mesh. Each face carries one big extra symbol (cheek dots, sweat drop, storm cloud, bolt) because Happy and
+Upset share a grayscale value. Sticker style for all floating icons: Starlight outer rim, Ink outline, flat fill, Ink
+features, one stroke width (16 px at 256). Full spec: `Docs/Art/PassengerMoods_Brief.md`.
+**[art-director, 16 Dec 2026]**
+
+**Floating icon size:** 0.35 m in the world (about 30-35 px at 10 m on a 1080p screen), but never taller than 90 px
+at 1080p: the icon shrinks when it is closer than about 3.5 m, so the passenger beside you doesn't fill the view. It
+never fades out up close. **[art-director, 16 Dec 2026, from the stage 12 in-game review]**
+
+**Uneasy stays Hi-Vis Yellow (decided, art-director, 16 Dec 2026; was open question 5).** Green, cream, yellow,
+orange, red is the warning ramp everyone already reads, and each face also carries its own symbol. The only other
+candidate, Sunset Haze, has the same grey value as Hi-Vis Yellow (luma 0.78 vs 0.79), so it gains nothing in
+greyscale. It already means "Fragile" on cargo bands and sits close to Shuttle Orange (Upset) for colour-blind
+players. The yellow face is only allowed with these limits: it appears only inside the round face sticker, floating
+above a head; it is never on a mesh, never next to a chevron or handle strip, and the interact prompt never uses a
+round yellow shape. An uneasy passenger does want crew attention, so the "go deal with this" overtone is harmless.
+
+### Want bubbles and the call lamp
+
+| Thing | Look | Why |
+| --- | --- | --- |
+| Want bubble (Drink, Calm, Stretch) | Hull Cream round thought bubble, Ink symbol, a small Signal Blue diamond at the top right | A want is a job for the crew: Signal Blue + diamond = objective |
+| Call-button lamp | Diamond lens on a stalk over the seat back: Panel Slate off, `SignalBlue_Glow` on, lit lens on `MI_Palette_Sign` (1.5x, see "Two emissive strengths") | Same meaning ("go here"), same shape. At 6x it washes out to the same pale cyan as the Go Green belt lamp on the same seat |
+| Cockpit repeater lamps | Small dome: Panel Slate off, `Starlight_Glow` on | Same as the lit seat belt sign face |
+
+**[art-director, 16 Dec 2026]**
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
@@ -274,6 +302,9 @@ Mood shows on a small icon over each passenger (and later their face), not by ti
 - **Two emissive strengths.** Lamps, lenses and neon with no text on them use `MI_Palette` (`_Glow` swatches,
   EmissiveStrength 6). A lit face that carries Ink text or an icon (seat belt sign, future lit signage) uses
   `MI_Palette_Sign` (same master, EmissiveStrength 1.5) so the glow doesn't bloom over the lettering. No other strengths.
+  **Hue rule:** at 6x the tonemapper clips Signal Blue and Go Green to the same pale cyan. So a coloured lamp that
+  must be told apart by hue from another lit lamp near it also uses `MI_Palette_Sign`. The first case is the seat
+  call lamp (Signal Blue) beside the belt lamp (Go Green). **[art-director, 16 Dec 2026]**
 - **Facets:** flat shading for natural surfaces, smoothing groups on manufactured ones (see Low-poly rules).
 - **Lighting rig per destination:** one sun, one sky color, one fog color, one post-process color grade (LUT). Saved
   as a preset so every level of that world matches.
@@ -310,3 +341,7 @@ Mood shows on a small icon over each passenger (and later their face), not by ti
 4. **Fixed or random passenger looks.** The passenger spec rolls a random tint and hat; the art brief gives each
    roster entry a fixed look so players learn faces and the hat always contrasts with the body. (Owner:
    game-designer with art-director.)
+5. ~~Uneasy mood in Hi-Vis Yellow.~~ Decided 16 Dec 2026 (art-director): Uneasy stays Hi-Vis Yellow, inside the face
+   sticker only. See "Passenger mood colors". Jake can still overrule it.
+6. **Space-sick colour.** The mood table asks for "a green swirl", but the only green is Go Green (reserved: safe,
+   buckled). Add a sickly non-reserved green swatch when space-sickness is built, or draw the swirl in Ink on Hazard Red?

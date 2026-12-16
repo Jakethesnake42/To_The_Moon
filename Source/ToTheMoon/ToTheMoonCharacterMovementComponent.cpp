@@ -297,6 +297,19 @@ float UToTheMoonCharacterMovementComponent::GetClientRoundTripSeconds() const
 	return FMath::Clamp(PlayerState->GetPingInMilliseconds() * 0.001f, 0.f, ToTheMoonMovementLocal::TTMMoveMaxRoundTripSeconds);
 }
 
+void UToTheMoonCharacterMovementComponent::OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
+{
+	Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
+
+	// Passengers never stand on a seat, bag or rack (IsWalkable): one that ends up on one goes Walking -> Falling and
+	// would rest there at zero speed. The landing watch hops it to free floor (it ignores this while a watch runs).
+	if (MovementMode == MOVE_Falling && (PreviousMovementMode == MOVE_Walking || PreviousMovementMode == MOVE_NavWalking)
+		&& CharacterOwner && CharacterOwner->HasAuthority() && UPassengerPhysics::UsesPassengerFloorRules(CharacterOwner))
+	{
+		UPassengerPhysics::EnsureOnPassengerFloor(CharacterOwner);
+	}
+}
+
 bool UToTheMoonCharacterMovementComponent::IsWalkable(const FHitResult& Hit) const
 {
 	if (!Super::IsWalkable(Hit))

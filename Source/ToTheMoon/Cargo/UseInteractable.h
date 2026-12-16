@@ -41,10 +41,18 @@ public:
 	/** Seconds the Use input must be held. 0 = instant. Ignored for a continuous hold. */
 	virtual float GetUseHoldSeconds() const { return 0.0f; }
 
+	/**
+	 *  Per player (stage 12: a passenger is "Serve" for a crew member holding a cup, "There, there" for the others).
+	 *  The HUD and the Use hold always call these; the defaults return GetUsePrompt / GetUseHoldSeconds. Any side.
+	 *  While User holds Use on it, the hold time for that User must not change (lock it in OnUseStarted).
+	 */
+	virtual FText GetUsePromptFor(const APlayerController* User) const { return GetUsePrompt(); }
+	virtual float GetUseHoldSecondsFor(const APlayerController* User) const { return GetUseHoldSeconds(); }
+
 	/** Any side: true = held for as long as the player keeps it up (never completes). Must not change while held. */
 	virtual bool IsContinuousHold() const { return false; }
 
-	/** Server, continuous holds only: polled 20 times a second while held; false ends the hold (OnUseStopped(false)). */
+	/** Server: polled 20 times a second while held (continuous and timed holds); false ends the hold (OnUseStopped(false)). */
 	virtual bool CanContinueUse(const APlayerController* User) const { return true; }
 
 	/**

@@ -79,6 +79,9 @@ namespace PassengerPhysicsLocal
 	/** Landing watch: nothing is judged in the first this long after a launch (s), so the launch is under way. */
 	constexpr double PaxMinWatchSeconds = 0.15;
 
+	/** Free-floor spots: the centre pull (AisleCentrePullCm) is tried at these fractions, full first. */
+	constexpr float PaxCentrePullFractions[] = { 1.f, 0.66f, 0.33f };
+
 	/** What counts as the ship floor for the floor rules. */
 	struct FPaxFloorRef
 	{
@@ -323,7 +326,32 @@ namespace PassengerPhysicsLocal
 
 		// From the standing centre height down: above seat pans, so a pan, a seat back or a rack top under the spot is hit
 		const float TopZ = Floor.bHas ? Floor.Z + HalfHeight : Origin.Z;
+		// Free: ship floor under it, inside the ship, the slack capsule clear, and (bNeedPath) a straight line from Origin
+		auto TestFreeSpot = [&](const FVector2D& Point, FVector& OutSpot, float& OutFloorZ) -> bool
+		{
+			if (!PaxFloorAt(World, Capsule, Point.X, Point.Y, TopZ, Floor, OutFloorZ))
+			{
+				return false;
+			}
+			const FVector Stand(Point.X, Point.Y, OutFloorZ + HalfHeight + PaxStandLiftCm);
+			if (Ship && !Ship->ContainsPoint(Stand))
+			{
+				return false;
+			}
+			if (PaxSpotBlocked(World, Capsule, SlackShape, Stand, nullptr))
+			{
+				return false;
+			}
+			if (bNeedPath && PaxSpotWallBetween(World, Capsule, Origin, FVector(Point.X, Point.Y, Origin.Z), nullptr))
+			{
+				return false;
+			}
+			OutSpot = Stand;
+			return true;
+		};
+
 		float BestTotal = TNumericLimits<float>::Max();
+		bool bBestLevel = false;
 		int32 Scored = 0;
 		for (const FPaxCandidate& Candidate : Candidates)
 		{
@@ -333,20 +361,8 @@ namespace PassengerPhysicsLocal
 				break;
 			}
 			float FloorZ = 0.f;
-			if (!PaxFloorAt(World, Capsule, Candidate.Point.X, Candidate.Point.Y, TopZ, Floor, FloorZ))
-			{
-				continue;
-			}
-			const FVector Stand(Candidate.Point.X, Candidate.Point.Y, FloorZ + HalfHeight + PaxStandLiftCm);
-			if (Ship && !Ship->ContainsPoint(Stand))
-			{
-				continue;
-			}
-			if (PaxSpotBlocked(World, Capsule, SlackShape, Stand, nullptr))
-			{
-				continue;
-			}
-			if (bNeedPath && PaxSpotWallBetween(World, Capsule, Origin, FVector(Candidate.Point.X, Candidate.Point.Y, Origin.Z), nullptr))
+			FVector Stand = FVector::ZeroVector;
+			if (!TestFreeSpot(Candidate.Point, Stand, FloorZ))
 			{
 				continue;
 			}
@@ -367,13 +383,85 @@ namespace PassengerPhysicsLocal
 			{
 				BestTotal = Candidate.Cost + Penalty;
 				OutStand = Stand;
-				if (bOutLevel)
+				bBestLevel = bLevel;
+			}
+		}
+		if (BestTotal == TNumericLimits<float>::Max())
+		{
+			return false;
+		}
+
+		// Pull the spot toward the ship's centre line: the nearest free spot in the narrow aisle is its edge, where a
+		// landing capsule clips the seat edge. Full pull first, then shorter; never past the centre line; the pulled spot
+		// must pass the same free test (and stay level if the original was).
+		const float CentrePull = Ship ? Tuning->AisleCentrePullCm : 0.f;
+		if (CentrePull > 0.f)
+		{
+			const FVector2D Best2D(OutStand.X, OutStand.Y);
+			const float SignedOffAxis = FVector2D::DotProduct(Best2D - AxisPoint, AxisSide);
+			const float Pull = FMath::Min(CentrePull, FMath::Abs(SignedOffAxis));
+			if (Pull > 1.f)
+			{
+				for (const float Fraction : PaxCentrePullFractions)
 				{
-					*bOutLevel = bLevel;
+					const FVector2D Pulled = Best2D - AxisSide * (FMath::Sign(SignedOffAxis) * Pull * Fraction);
+					float PulledFloorZ = 0.f;
+					FVector PulledStand = FVector::ZeroVector;
+					if (!TestFreeSpot(Pulled, PulledStand, PulledFloorZ))
+					{
+						continue;
+					}
+					if (bBestLevel && !PaxFootprintLevel(World, Capsule, Pulled, AxisForward, AxisSide, Shape.GetCapsuleRadius(), HalfHeight,
+						PulledFloorZ, Floor.MinNormalZ, Tuning->FootprintMaxRiseCm))
+					{
+						continue;
+					}
+					OutStand = PulledStand;
+					break;
 				}
 			}
 		}
-		return BestTotal < TNumericLimits<float>::Max();
+		if (bOutLevel)
+		{
+			*bOutLevel = bBestLevel;
+		}
+		return true;
+	}
+
+	/** What a standing or resting passenger is on: a sphere probe under the capsule plus the capsule's own height above
+	 *  the known floor (the probe is narrower than the capsule: on the curved lower hull the capsule rests on its rim
+	 *  about 20 cm up while the probe under its centre touches the floor). */
+	struct FPaxSupport
+	{
+		bool bHit = false;
+		bool bOnFloor = false;
+		bool bCapsuleTooHigh = false;
+		float BottomRise = 0.f;
+		const UPrimitiveComponent* Component = nullptr;
+	};
+
+	FPaxSupport PaxCheckSupport(const UWorld* World, const ACharacter* Passenger, const UCapsuleComponent* Capsule, bool bHasFloorZ, float FloorZ)
+	{
+		const UPassengerPhysics* Tuning = GetDefault<UPassengerPhysics>();
+		const FVector Location = Capsule->GetComponentLocation();
+		const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+		const float ProbeRadius = Capsule->GetScaledCapsuleRadius() * PaxProbeRadiusFraction;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PassengerLandingProbe), false, Passenger);
+		FCollisionResponseParams ResponseParams;
+		Capsule->InitSweepCollisionParams(Params, ResponseParams);
+		FHitResult Hit;
+		FPaxSupport Result;
+		Result.bHit = World->SweepSingleByChannel(Hit, Location, Location - FVector(0.f, 0.f, HalfHeight - ProbeRadius + PaxProbeBelowCm),
+			FQuat::Identity, Capsule->GetCollisionObjectType(), FCollisionShape::MakeSphere(ProbeRadius), Params, ResponseParams);
+		Result.Component = Result.bHit ? Hit.GetComponent() : nullptr;
+		Result.BottomRise = bHasFloorZ ? Location.Z - HalfHeight - FloorZ : 0.f;
+		Result.bCapsuleTooHigh = bHasFloorZ && Result.BottomRise > Tuning->LandedMaxRiseCm;
+		if (Result.bHit && !Hit.bStartPenetrating)
+		{
+			const bool bTooHigh = bHasFloorZ && Hit.ImpactPoint.Z > FloorZ + Tuning->FloorToleranceCm;
+			Result.bOnFloor = !UPassengerPhysics::IsNotPassengerFloor(Result.Component) && !bTooHigh && !Result.bCapsuleTooHigh;
+		}
+		return Result;
 	}
 
 	/** Time (s) for a ballistic arc starting up at Up (cm/s) from FromZ to come down to ToZ, clamped. */
@@ -702,6 +790,54 @@ FVector UPassengerPhysics::GetSuggestedReactionVelocity(EShipMotionImpulseKind K
 		+ FVector::UpVector * Tuning->StandingKnockUpSpeedCmS;
 }
 
+bool UPassengerPhysics::EnsureOnPassengerFloor(ACharacter* Passenger)
+{
+	using namespace PassengerPhysicsLocal;
+
+	if (!Passenger || !Passenger->HasAuthority() || Passenger->GetAttachParentActor())
+	{
+		return false;
+	}
+	UWorld* World = Passenger->GetWorld();
+	UCharacterMovementComponent* Movement = Passenger->GetCharacterMovement();
+	UCapsuleComponent* Capsule = Passenger->GetCapsuleComponent();
+	if (!World || !Movement || !Capsule || Movement->MovementMode == MOVE_None || !Capsule->IsQueryCollisionEnabled())
+	{
+		return false;
+	}
+	// A running watch (a launch's, or one started a moment ago) already owns this passenger: restarting it would reset
+	// its hop count, and a hop's own Walking -> Falling change would call us again
+	UPassengerLandingWatchComponent* Watch = Passenger->FindComponentByClass<UPassengerLandingWatchComponent>();
+	if (Watch && Watch->IsWatching())
+	{
+		return false;
+	}
+
+	// The ship floor under it, seats, racks and bags skipped (what "on the floor" means here)
+	FPaxFloorRef Floor;
+	Floor.MinNormalZ = Movement->GetWalkableFloorZ();
+	Floor.bHas = PaxFindShipFloorZ(World, Capsule, Capsule->GetComponentLocation(), Capsule->GetScaledCapsuleHalfHeight() + PaxFloorRefDepthCm,
+		Floor.MinNormalZ, Floor.Z);
+
+	const FPaxSupport Support = PaxCheckSupport(World, Passenger, Capsule, Floor.bHas, Floor.Z);
+	if (Support.bOnFloor)
+	{
+		return false;
+	}
+
+	if (!Watch)
+	{
+		Watch = NewObject<UPassengerLandingWatchComponent>(Passenger);
+		Watch->RegisterComponent();
+	}
+	Watch->StartWatch(Floor.bHas, Floor.Z);
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Pax] %s: free but on %s at %s (%s); landing watch started (slide-off to free floor)"),
+		*GetNameSafe(Passenger), Support.bHit ? *PaxDescribeComponent(Support.Component) : TEXT("nothing"),
+		*Capsule->GetComponentLocation().ToCompactString(),
+		Floor.bHas ? *FString::Printf(TEXT("%.0f cm above the floor"), Support.BottomRise) : TEXT("no ship floor found under it"));
+	return true;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Landing watch
 
@@ -787,25 +923,13 @@ void UPassengerLandingWatchComponent::TickComponent(float DeltaTime, ELevelTick 
 	// ---- On the ground, or stuck falling on top of something: what is under it? ----
 	const float Radius = Capsule->GetScaledCapsuleRadius();
 	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
-	const float ProbeRadius = Radius * PaxProbeRadiusFraction;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(PassengerLandingProbe), false, Passenger);
-	FCollisionResponseParams ResponseParams;
-	Capsule->InitSweepCollisionParams(Params, ResponseParams);
-	FHitResult Hit;
-	const bool bHit = World->SweepSingleByChannel(Hit, Location, Location - FVector(0.f, 0.f, HalfHeight - ProbeRadius + PaxProbeBelowCm),
-		FQuat::Identity, Capsule->GetCollisionObjectType(), FCollisionShape::MakeSphere(ProbeRadius), Params, ResponseParams);
-	const UPrimitiveComponent* Support = bHit ? Hit.GetComponent() : nullptr;
-	// Judged by the capsule's own height too, not only the probe's contact: the probe is narrower than the capsule, so a
-	// capsule resting on the curved lower hull by its rim (20 cm up) still has the probe touching the floor below it
-	const float BottomRise = bHasFloorZ ? Location.Z - HalfHeight - FloorZ : 0.f;
-	const bool bCapsuleTooHigh = bHasFloorZ && BottomRise > Tuning->LandedMaxRiseCm;
-	bool bOnFloor = false;
-	if (bHit && !Hit.bStartPenetrating)
-	{
-		const bool bTooHigh = bHasFloorZ && Hit.ImpactPoint.Z > FloorZ + Tuning->FloorToleranceCm;
-		bOnFloor = !UPassengerPhysics::IsNotPassengerFloor(Support) && !bTooHigh && !bCapsuleTooHigh;
-	}
-	if (bOnFloor)
+	// Judged by the capsule's own height too, not only the probe's contact (see PaxCheckSupport)
+	const FPaxSupport SupportCheck = PaxCheckSupport(World, Passenger, Capsule, bHasFloorZ, FloorZ);
+	const bool bHit = SupportCheck.bHit;
+	const UPrimitiveComponent* Support = SupportCheck.Component;
+	const float BottomRise = SupportCheck.BottomRise;
+	const bool bCapsuleTooHigh = SupportCheck.bCapsuleTooHigh;
+	if (SupportCheck.bOnFloor)
 	{
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Pax] %s landed on the floor at %s (%s, %.0f cm above the floor)"), *GetNameSafe(Passenger),
 			*Location.ToCompactString(), *PaxDescribeComponent(Support), BottomRise);

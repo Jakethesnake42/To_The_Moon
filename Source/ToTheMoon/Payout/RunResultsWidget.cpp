@@ -2,6 +2,7 @@
 
 #include "Payout/RunResultsWidget.h"
 #include "Payout/PayoutComponent.h"
+#include "Passengers/PassengerManifestComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "ToTheMoonPlayerController.h"
 #include "Blueprint/WidgetTree.h"
@@ -408,12 +409,27 @@ void URunResultsWidget::RefreshContent()
 			const FText Tumbles = Line.Tumbles > 0
 				? FText::Format(LOCTEXT("PaxTumbles", "Tumbles: {0}"), FText::AsNumber(Line.Tumbles)) : FText::GetEmpty();
 
+			// Stage 12: the band (ArtStyle mood colour where it reads on the cream card; Fine and Uneasy in ink) and its
+			// fare multiplier. No face icon yet (UMG face textures are a later pass).
+			FText MoodText = FText::GetEmpty();
+			FLinearColor MoodColor = ResultsInk();
+			if (Line.bFlew)
+			{
+				MoodText = FText::FromString(FString::Printf(TEXT("%s %d  x%.2f"), *UPassengerManifestComponent::GetMoodBandName(Line.MoodBand),
+					Line.Mood, Line.MoodMultiplier));
+				if (Line.MoodBand == EPassengerMoodBand::Happy || Line.MoodBand == EPassengerMoodBand::Upset || Line.MoodBand == EPassengerMoodBand::Furious)
+				{
+					MoodColor = UPassengerManifestComponent::GetMoodBandColor(Line.MoodBand);
+				}
+			}
+
 			UTextBlock* FareText = MakeText(UPayoutComponent::FormatMoney(Line.Fare), TEXT("Bold"), 15, RowColor);
 			FareText->SetJustification(ETextJustify::Right);
 			AddRow({
-				{ MakeText(FText::FromString(Line.Label), TEXT("Bold"), 15, ResultsInk()), 0.40f },
-				{ MakeText(Outcome, TEXT("Regular"), 15, RowColor), 0.32f },
-				{ MakeText(Tumbles, TEXT("Regular"), 15, Line.Tumbles > 0 ? ResultsRed() : ResultsInk()), 0.16f },
+				{ MakeText(FText::FromString(Line.Label), TEXT("Bold"), 15, ResultsInk()), 0.30f },
+				{ MakeText(Outcome, TEXT("Regular"), 15, RowColor), 0.22f },
+				{ MakeText(Tumbles, TEXT("Regular"), 15, Line.Tumbles > 0 ? ResultsRed() : ResultsInk()), 0.14f },
+				{ MakeText(MoodText, TEXT("Bold"), 15, MoodColor), 0.22f },
 				{ FareText, 0.12f }
 			}, FMargin(0.0f, 1.0f));
 		}

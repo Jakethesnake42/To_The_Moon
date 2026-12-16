@@ -33,12 +33,14 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_CrateBump.wav` | Light crate knock for ordinary (non-denting) collisions | NO SLOT: `ACargoCrate` keeps hit events on 'for sounds' (Physics/CargoCrate.cpp); a Blueprint OnComponentHit could play it scaled by impact speed | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_CrateBump` |
 | `SFX/SFX_ButtonPress.wav` | Generic chunky cockpit push-button click-thunk | NO SLOT: spare for cockpit buttons/toggles (Docs/ArtStyle.md: pair every control with a click), e.g. `ALaunchReadyButton`, hold door button | one-shot (0.25 s) | `/Game/Audio/SFX/SFX_ButtonPress` |
 | `SFX/SFX_KeyTurn.wav` | Launch key turned: two ratchet clicks and a detent clack | NO SLOT: `ALaunchKey` press/turn (only BuzzerSound exists) | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_KeyTurn` |
+| `SFX/SFX_FizzPour.wav` | Gibby Fizz pour: lever clack, rising soda stream with glugs, tap clack, fizz sparkle | `AGibbyFizzDispenser::PourSound` (Passengers/GibbyFizzDispenser.h); default path is `FizzPourSoundPath` in GibbyFizzDispenser.cpp (now SFX_PumpClipClick): repoint it or set it on the placed dispenser | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_FizzPour` |
+| `SFX/SFX_FizzServe.wav` | Passenger sips: short gurgly slurp, then a warm gliding 'ahh' tone and bubbles (no voice) | `APassengerCharacter::ServeSound` (Passengers/PassengerCharacter.h, set on BP_PassengerCharacter); plays when a cup is served | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_FizzServe` |
 
 ## Setup suggestions
 
 - **Attenuation.** A Sound Wave with no attenuation plays at full volume everywhere, even through
   `PlaySoundAtLocation`. Make three Sound Attenuation assets and set them on the waves (or cues):
-  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump).
+  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe).
   - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door).
     PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.
   - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip).

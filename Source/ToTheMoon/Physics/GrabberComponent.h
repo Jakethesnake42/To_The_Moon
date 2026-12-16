@@ -295,6 +295,16 @@ public:
 	/** Server: let go of whatever is held. */
 	void ForceRelease(EGrabReleaseReason Reason);
 
+	/** Server: put Target into this player's hands as if they had grabbed it (a dispenser handing over what it made).
+	 *  Single holder, lifted, normal camera hold; the owning client sets up its predicted hold from the replicated
+	 *  NetState exactly as after a normal grab (no request id, nothing predicted). Refused (false) when the hands are
+	 *  full, Target is held or secured, too heavy to lift alone, not simulating, or farther than GiveToHandsReachCm. */
+	bool ServerGiveToHands(UGrabbableComponent* Target);
+
+	/** ServerGiveToHands: how far from the eyes (cm, to the nearest point of the prop's bounds) a prop can be handed over. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Reach", meta=(ClampMin="50"))
+	float GiveToHandsReachCm = 300.f;
+
 	/** Server: called by the grabbable when its holders change (lift state, carry speed, hold mode). */
 	void OnGrabbableHoldersChanged();
 

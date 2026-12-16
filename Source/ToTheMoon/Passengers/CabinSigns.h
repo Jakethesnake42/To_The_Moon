@@ -66,8 +66,9 @@ private:
 
 /**
  *  The cabin's FASTEN SEAT BELTS sign (Decision 4): lit from Boarding to the end of Launch and during Arrival, on runs
- *  that carry passengers.
- *  Every machine reads the replicated mission phase (polled); optional ding when it lights. Not replicated itself.
+ *  that carry passengers; in Ticket Check, Cruise and In-flight Events it follows the cockpit switch (stage 12,
+ *  ASeatBeltSignSwitch; UPassengerManifestComponent::IsSeatBeltSignLit).
+ *  Every machine reads the replicated phase and switch (polled); optional ding when it lights. Not replicated itself.
  */
 UCLASS()
 class ASeatBeltSign : public AActor

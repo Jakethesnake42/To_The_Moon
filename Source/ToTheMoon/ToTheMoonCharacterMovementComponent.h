@@ -241,6 +241,12 @@ protected:
 	 *  UpdateClientCrateStandIgnores). Everyone else: engine default. */
 	virtual void ApplyDownwardForce(float DeltaSeconds) override;
 
+	/** Server, passengers only: walking -> falling (stood up on a seat cushion, walked onto a bag) starts the passenger
+	 *  landing watch if it is not on passenger floor (UPassengerPhysics::EnsureOnPassengerFloor). A safety net for every
+	 *  way a passenger can end up on a seat or other not-floor; IsWalkable refuses those, so it would otherwise stay
+	 *  falling there at zero speed forever. */
+	virtual void OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode) override;
+
 	virtual void ControlledCharacterMove(const FVector& InputVector, float DeltaSeconds) override;
 	virtual void MoveAutonomous(float ClientTimeStamp, float DeltaTime, uint8 CompressedFlags, const FVector& NewAccel) override;
 
