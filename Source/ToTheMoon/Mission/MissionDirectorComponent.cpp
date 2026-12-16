@@ -138,6 +138,9 @@ bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMis
 	UE_LOG(LogMission, Log, TEXT("Mission started: %s run, %d phases (%s)."),
 		*GetRunTypeDisplayName(RunType).ToString(), ActivePhases.Num(), *SourceName);
 
+	// Per-mission systems reset before the first phase change goes out
+	OnMissionStarted.Broadcast(RunType);
+
 	EnterPhaseAtIndex(0);
 	return true;
 }

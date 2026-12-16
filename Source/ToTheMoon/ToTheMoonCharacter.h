@@ -11,6 +11,7 @@ class UInputComponent;
 class USkeletalMeshComponent;
 class UCameraComponent;
 class UInputAction;
+class UGrabberComponent;
 struct FInputActionValue;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
@@ -48,9 +49,21 @@ protected:
 	/** Mouse Look Input Action */
 	UPROPERTY(EditAnywhere, Category ="Input")
 	class UInputAction* MouseLookAction;
-	
+
+	/** Grab / drop toggle (IA_Grab, Digital). Grabs what the camera looks at, or drops what is held. */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	UInputAction* GrabAction;
+
+	/** Throw the held object (IA_Throw, Digital). Too-heavy objects are just dropped. */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	UInputAction* ThrowAction;
+
+	/** Grab, carry, drop and throw physics objects (crates). Tuning lives here. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UGrabberComponent> Grabber;
+
 public:
-	AToTheMoonCharacter();
+	AToTheMoonCharacter(const FObjectInitializer& ObjectInitializer);
 
 protected:
 
@@ -76,6 +89,20 @@ protected:
 	UFUNCTION(BlueprintCallable, Category="Input")
 	virtual void DoJumpEnd();
 
+	/** Handles grab / drop inputs from either controls or UI interfaces */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	virtual void DoGrab();
+
+	/** Handles throw inputs from either controls or UI interfaces */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	virtual void DoThrow();
+
+	/** No jumping while holding something heavier than one player can lift (prediction-safe: read from the move being simulated) */
+	virtual bool CanJumpInternal_Implementation() const override;
+
+	/** Server: drop whatever we hold when the controller leaves (disconnect, death) */
+	virtual void UnPossessed() override;
+
 protected:
 
 	/** Set up input action bindings */
@@ -89,6 +116,9 @@ public:
 
 	/** Returns first person camera component **/
 	UCameraComponent* GetFirstPersonCameraComponent() const { return FirstPersonCameraComponent; }
+
+	/** Returns the grabber (grab, carry, throw) **/
+	UGrabberComponent* GetGrabber() const { return Grabber; }
 
 };
 

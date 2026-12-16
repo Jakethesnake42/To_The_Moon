@@ -1,0 +1,112 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "GrabbableComponent.generated.h"
+
+class UGrabberComponent;
+class UPrimitiveComponent;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnGrabHoldersChanged, UGrabbableComponent*, Grabbable);
+
+/**
+ *  Makes the owning actor's root physics body grabbable by players (UGrabberComponent).
+ *
+ *  Grab points: one (empty GrabPoints = the body's centre of mass) or several (the heavy crate's two handles).
+ *  Each grab point takes one holder. The body is "lifted" when the holders' summed lift capacity reaches its mass;
+ *  otherwise the holders can only drag it along the floor.
+ *
+ *  Server authoritative: holders are only added or removed on the server and replicate to everyone.
+ */
+UCLASS(ClassGroup=(Physics), meta=(BlueprintSpawnableComponent))
+class TOTHEMOON_API UGrabbableComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UGrabbableComponent();
+
+	/** Grab points in the owner's local space (cm, pivot is bottom centre for crates). Empty = one point at the centre of mass. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab")
+	TArray<FVector> GrabPoints;
+
+	/** Fires on server and clients whenever a holder grabs or lets go. */
+	UPROPERTY(BlueprintAssignable, Category="Grab")
+	FOnGrabHoldersChanged OnHoldersChanged;
+
+	/** The simulating body that gets grabbed (the owner's root primitive). */
+	UPrimitiveComponent* GetPhysicsBody() const;
+
+	/** Mass of the body in kg (0 if there is no body). */
+	UFUNCTION(BlueprintPure, Category="Grab")
+	float GetMassKg() const;
+
+	UFUNCTION(BlueprintPure, Category="Grab")
+	int32 GetNumGrabPoints() const { return FMath::Max(1, GrabPoints.Num()); }
+
+	/** World position of a grab point. */
+	FVector GetGrabPointWorld(int32 Index) const;
+
+	UFUNCTION(BlueprintPure, Category="Grab")
+	bool IsHeld() const { return GetNumHolders() > 0; }
+
+	UFUNCTION(BlueprintPure, Category="Grab")
+	int32 GetNumHolders() const;
+
+	/** Sum of the current holders' lift capacity (kg). */
+	UFUNCTION(BlueprintPure, Category="Grab")
+	float GetTotalLiftCapacityKg() const;
+
+	/** True when held and the holders can lift it together; false = drag only (or not held). */
+	UFUNCTION(BlueprintPure, Category="Grab")
+	bool IsLifted() const;
+
+	/** Lift rule: capacity reaches mass (with 0.5 kg slack, so 2 x 60 kg lifts a 120 kg crate despite float rounding). */
+	static bool CanLift(float TotalCapacityKg, float MassKg) { return TotalCapacityKg + 0.5f >= MassKg; }
+
+	/** Free grab point closest to NearWorld, or INDEX_NONE if every point is taken. */
+	int32 FindFreeGrabPoint(const FVector& NearWorld) const;
+
+	/** The grab point Grabber holds, or INDEX_NONE. */
+	int32 GetHolderIndex(const UGrabberComponent* Grabber) const;
+
+	const TArray<TObjectPtr<UGrabberComponent>>& GetHolders() const { return Holders; }
+
+	/** Server: claim a free grab point near NearWorld. Returns the index, or INDEX_NONE if none is free. */
+	int32 AddHolder(UGrabberComponent* Grabber, const FVector& NearWorld);
+
+	/** Server: Grabber lets go. */
+	void RemoveHolder(UGrabberComponent* Grabber);
+
+	/** Server: everyone lets go (mission reset, crate removed). */
+	void ReleaseAllHolders();
+
+	/** Owning client: Grabber runs a predicted hold on this body (null = none). While set and the replicated state is
+	 *  within MaxErrorCm, the owner skips replicated physics targets (see ACargoCrate::PostNetReceivePhysicState). */
+	void SetLocalHoldPredictor(UGrabberComponent* Grabber, float MaxErrorCm);
+
+	/** True when the local player predicts the hold, and the server's position ServerLocation is close enough to ignore. */
+	bool ShouldSkipReplicatedTarget(const FVector& ServerLocation) const;
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** One slot per grab point; null = free. */
+	UPROPERTY(ReplicatedUsing=OnRep_Holders)
+	TArray<TObjectPtr<UGrabberComponent>> Holders;
+
+	UFUNCTION()
+	void OnRep_Holders();
+
+	/** Server: tell every holder the lift state may have changed, broadcast, push replication. */
+	void NotifyHoldersChanged();
+
+	/** Local only (not replicated): the owning client's grabber predicting a hold on this body. */
+	TWeakObjectPtr<UGrabberComponent> LocalHoldPredictor;
+	float LocalHoldMaxErrorCm = 0.f;
+};

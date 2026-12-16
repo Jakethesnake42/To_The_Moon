@@ -1,0 +1,528 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Cargo/CargoManifestComponent.h"
+#include "Cargo/CargoCrateBridge.h"
+#include "Cargo/CargoCrateType.h"
+#include "Cargo/CargoItemComponent.h"
+#include "Cargo/HoldVolume.h"
+#include "Mission/MissionDirectorComponent.h"
+#include "EngineUtils.h"
+#include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+
+#define LOCTEXT_NAMESPACE "CargoManifest"
+
+DEFINE_LOG_CATEGORY(LogCargo);
+
+UCargoManifestComponent::UCargoManifestComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+}
+
+UCargoManifestComponent* UCargoManifestComponent::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? GameState->FindComponentByClass<UCargoManifestComponent>() : nullptr;
+}
+
+void UCargoManifestComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UCargoManifestComponent, Manifest);
+}
+
+void UCargoManifestComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr;
+	if (!Director)
+	{
+		UE_LOG(LogCargo, Error, TEXT("Cargo manifest: no mission director on %s; the manifest will never open."), *GetNameSafe(GetOwner()));
+		return;
+	}
+
+	Director->OnMissionStarted.AddDynamic(this, &UCargoManifestComponent::HandleMissionStarted);
+	Director->OnPhaseChanged.AddDynamic(this, &UCargoManifestComponent::HandlePhaseChanged);
+
+	UE_LOG(LogCargo, Log, TEXT("Cargo manifest ready (crate reset path: %s)."),
+		TTMCargoCrateBridge::UsesCargoCrateClass() ? TEXT("ACargoCrate::ResetToTransform") : TEXT("generic teleport fallback, ACargoCrate header not found"));
+}
+
+void UCargoManifestComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(HoldCheckTimerHandle);
+	}
+
+	if (UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr)
+	{
+		Director->OnMissionStarted.RemoveDynamic(this, &UCargoManifestComponent::HandleMissionStarted);
+		Director->OnPhaseChanged.RemoveDynamic(this, &UCargoManifestComponent::HandlePhaseChanged);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+bool UCargoManifestComponent::HasServerAuthority() const
+{
+	const AActor* Owner = GetOwner();
+	return Owner && Owner->HasAuthority();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: mission hooks
+
+void UCargoManifestComponent::HandleMissionStarted(EMissionRunType RunType)
+{
+	ResetForNewMission(RunType);
+}
+
+void UCargoManifestComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	// Leaving Boarding by any route (button, MissionNext, MissionJump, Complete) closes the manifest
+	if (Manifest.bOpen && NewPhase != EMissionPhase::Boarding)
+	{
+		CloseManifest(UMissionDirectorComponent::Get(this));
+	}
+
+	if (NewPhase == EMissionPhase::Boarding)
+	{
+		if (Manifest.bClosed)
+		{
+			UE_LOG(LogCargo, Log, TEXT("Back in Boarding: the manifest stays closed until the next MissionStart (no second forfeits)."));
+		}
+		else if (!Manifest.bOpen)
+		{
+			OpenManifest();
+		}
+	}
+
+	if (NewPhase == EMissionPhase::Launch)
+	{
+		RemoveLeftBehindCrates();
+	}
+}
+
+void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	World->GetTimerManager().ClearTimer(HoldCheckTimerHandle);
+	CachedHoldVolumes.Reset();
+	bWarnedNoHold = false;
+
+	// Passenger runs carry no cargo: crates still go back to the dock, but the manifest stays empty
+	const bool bCarriesCargo = RunType != EMissionRunType::Passenger;
+
+	FCargoManifestState NewManifest;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		AActor* Crate = *It;
+		UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (!Item)
+		{
+			continue;
+		}
+
+		// Back from the ground crew first (restores collision and physics), then onto the placed spot (releases holders)
+		Item->SetRemovedByGroundCrew(false);
+		TTMCargoCrateBridge::ResetCrate(Crate, Item->GetPlacedTransform());
+
+		if (!bCarriesCargo)
+		{
+			continue;
+		}
+
+		if (NewManifest.Entries.ContainsByPredicate([Item](const FCargoManifestEntry& Existing) { return Existing.ManifestId == Item->ManifestId; }))
+		{
+			UE_LOG(LogCargo, Warning, TEXT("Two crates share manifest id %s (%s); give each placed crate its own id."),
+				*Item->ManifestId.ToString(), *Crate->GetName());
+		}
+
+		FCargoManifestEntry& Entry = NewManifest.Entries.AddDefaulted_GetRef();
+		Entry.ManifestId = Item->ManifestId;
+		Entry.CrateType = Item->CrateType;
+		Entry.Crate = Crate;
+	}
+
+	NewManifest.Entries.Sort([](const FCargoManifestEntry& A, const FCargoManifestEntry& B)
+	{
+		return A.ManifestId.ToString() < B.ManifestId.ToString();
+	});
+
+	Manifest = MoveTemp(NewManifest);
+	UpdateAboardFlags();
+
+	TArray<FString> Labels;
+	for (const FCargoManifestEntry& Entry : Manifest.Entries)
+	{
+		Labels.Add(GetEntryLabel(Entry));
+	}
+	UE_LOG(LogCargo, Log, TEXT("New manifest: %d crate(s)%s%s"), Manifest.Entries.Num(),
+		Labels.Num() > 0 ? TEXT(": ") : TEXT(""), *FString::Join(Labels, TEXT(", ")));
+
+	MarkManifestChanged();
+}
+
+void UCargoManifestComponent::OpenManifest()
+{
+	Manifest.bOpen = true;
+	UpdateAboardFlags();
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(HoldCheckTimerHandle, this, &UCargoManifestComponent::TickHoldCheck,
+			FMath::Max(0.05f, HoldCheckInterval), true);
+	}
+
+	UE_LOG(LogCargo, Log, TEXT("Manifest open: loading, %d/%d aboard."), Manifest.CountAboard(), Manifest.Entries.Num());
+	MarkManifestChanged();
+}
+
+void UCargoManifestComponent::CloseManifest(UMissionDirectorComponent* Director)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(HoldCheckTimerHandle);
+	}
+
+	// One last count, then freeze
+	UpdateAboardFlags();
+	Manifest.bOpen = false;
+	Manifest.bClosed = true;
+
+	for (FCargoManifestEntry& Entry : Manifest.Entries)
+	{
+		if (Entry.bAboard || Entry.bForfeited)
+		{
+			continue;
+		}
+
+		// At most once per crate per mission: bForfeited is only cleared by MissionStart
+		Entry.bForfeited = true;
+
+		const int32 Fee = Entry.CrateType ? Entry.CrateType->ForfeitFee : 0;
+		if (!Entry.CrateType)
+		{
+			UE_LOG(LogCargo, Warning, TEXT("Forfeited crate %s has no crate type: fee 0."), *Entry.ManifestId.ToString());
+		}
+
+		if (Director)
+		{
+			Director->RecordFee(EMissionPhase::Boarding,
+				FText::Format(LOCTEXT("ForfeitReason", "Forfeited cargo: {0} (left on dock)"), FText::FromString(GetEntryLabel(Entry))),
+				Fee);
+		}
+		else
+		{
+			UE_LOG(LogCargo, Error, TEXT("Forfeited crate %s but there is no mission director to charge the fee."), *Entry.ManifestId.ToString());
+		}
+	}
+
+	UE_LOG(LogCargo, Log, TEXT("Manifest closed: %d/%d aboard."), Manifest.CountAboard(), Manifest.Entries.Num());
+	MarkManifestChanged();
+}
+
+void UCargoManifestComponent::RemoveLeftBehindCrates()
+{
+	bool bChanged = false;
+	for (FCargoManifestEntry& Entry : Manifest.Entries)
+	{
+		if (!Entry.bForfeited || Entry.bRemoved)
+		{
+			continue;
+		}
+
+		AActor* Crate = Entry.Crate;
+		UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (Item)
+		{
+			// Release any holder where it stands, then the ground crew takes it away
+			TTMCargoCrateBridge::ResetCrate(Crate, Crate->GetActorTransform());
+			Item->SetRemovedByGroundCrew(true);
+		}
+
+		Entry.bRemoved = true;
+		bChanged = true;
+		UE_LOG(LogCargo, Log, TEXT("Ground crew took %s back (left behind at Launch)."), *GetEntryLabel(Entry));
+	}
+
+	if (bChanged)
+	{
+		MarkManifestChanged();
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: hold check
+
+void UCargoManifestComponent::TickHoldCheck()
+{
+	if (!Manifest.bOpen)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(HoldCheckTimerHandle);
+		}
+		return;
+	}
+
+	if (UpdateAboardFlags())
+	{
+		MarkManifestChanged();
+	}
+}
+
+bool UCargoManifestComponent::UpdateAboardFlags()
+{
+	bool bChanged = false;
+	for (FCargoManifestEntry& Entry : Manifest.Entries)
+	{
+		const AActor* Crate = Entry.Crate;
+		const UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+
+		// Centre of the crate's bounds inside the hold; it may be moving or held
+		const bool bNowAboard = Item && !Item->IsRemovedByGroundCrew() && IsPointInAnyHold(Item->GetCargoCentre());
+		if (bNowAboard != Entry.bAboard)
+		{
+			Entry.bAboard = bNowAboard;
+			bChanged = true;
+			UE_LOG(LogCargo, Verbose, TEXT("%s %s the hold."), *GetEntryLabel(Entry), bNowAboard ? TEXT("entered") : TEXT("left"));
+		}
+	}
+	return bChanged;
+}
+
+const TArray<TWeakObjectPtr<AHoldVolume>>& UCargoManifestComponent::GetHoldVolumes()
+{
+	CachedHoldVolumes.RemoveAll([](const TWeakObjectPtr<AHoldVolume>& Hold) { return !Hold.IsValid(); });
+
+	if (CachedHoldVolumes.Num() == 0)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			for (TActorIterator<AHoldVolume> It(World); It; ++It)
+			{
+				CachedHoldVolumes.Add(*It);
+			}
+		}
+
+		if (CachedHoldVolumes.Num() == 0 && !bWarnedNoHold && Manifest.Entries.Num() > 0)
+		{
+			bWarnedNoHold = true;
+			UE_LOG(LogCargo, Warning, TEXT("The level has no AHoldVolume: no crate can count as aboard."));
+		}
+	}
+
+	return CachedHoldVolumes;
+}
+
+bool UCargoManifestComponent::IsPointInAnyHold(const FVector& WorldPoint)
+{
+	for (const TWeakObjectPtr<AHoldVolume>& Hold : GetHoldVolumes())
+	{
+		if (Hold.IsValid() && Hold->ContainsPoint(WorldPoint))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void UCargoManifestComponent::MarkManifestChanged()
+{
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+	OnManifestChanged.Broadcast();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: debug commands
+
+bool UCargoManifestComponent::ResolveDebugTargets(const FString& IdOrAll, TArray<int32>& OutIndices, FString& OutMessage) const
+{
+	const FString Trimmed = IdOrAll.TrimStartAndEnd();
+	if (Manifest.Entries.Num() == 0)
+	{
+		OutMessage = TEXT("the manifest is empty (start a Cargo mission with MissionStart Cargo, and check the crates have a Cargo Item component).");
+		return false;
+	}
+
+	TArray<FString> Ids;
+	for (const FCargoManifestEntry& Entry : Manifest.Entries)
+	{
+		Ids.Add(Entry.ManifestId.ToString());
+	}
+
+	if (Trimmed.IsEmpty())
+	{
+		OutMessage = FString::Printf(TEXT("give a crate id or All. Manifest: %s"), *FString::Join(Ids, TEXT(", ")));
+		return false;
+	}
+
+	if (Trimmed.Equals(TEXT("All"), ESearchCase::IgnoreCase))
+	{
+		for (int32 Index = 0; Index < Manifest.Entries.Num(); ++Index)
+		{
+			OutIndices.Add(Index);
+		}
+		return true;
+	}
+
+	const int32 Found = Manifest.Entries.IndexOfByPredicate([&Trimmed](const FCargoManifestEntry& Entry)
+	{
+		return Entry.ManifestId.ToString().Equals(Trimmed, ESearchCase::IgnoreCase);
+	});
+
+	if (Found == INDEX_NONE)
+	{
+		OutMessage = FString::Printf(TEXT("no crate '%s' on the manifest. Manifest: %s"), *Trimmed, *FString::Join(Ids, TEXT(", ")));
+		return false;
+	}
+
+	OutIndices.Add(Found);
+	return true;
+}
+
+bool UCargoManifestComponent::DebugMoveCrateToHold(const FString& IdOrAll, FString& OutMessage)
+{
+	if (!HasServerAuthority())
+	{
+		OutMessage = TEXT("server only.");
+		return false;
+	}
+
+	TArray<int32> Indices;
+	if (!ResolveDebugTargets(IdOrAll, Indices, OutMessage))
+	{
+		return false;
+	}
+
+	const TArray<TWeakObjectPtr<AHoldVolume>>& Holds = GetHoldVolumes();
+	const AHoldVolume* Hold = Holds.Num() > 0 ? Holds[0].Get() : nullptr;
+	if (!Hold)
+	{
+		OutMessage = TEXT("the level has no Hold Volume.");
+		return false;
+	}
+
+	TArray<FString> Moved;
+	TArray<FString> Skipped;
+	for (const int32 Index : Indices)
+	{
+		const FCargoManifestEntry& Entry = Manifest.Entries[Index];
+		const UCargoItemComponent* Item = Entry.Crate ? Entry.Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (!Item || Item->IsRemovedByGroundCrew())
+		{
+			Skipped.Add(FString::Printf(TEXT("%s (removed)"), *Entry.ManifestId.ToString()));
+			continue;
+		}
+
+		// One slot per manifest entry so crates don't land on each other
+		TTMCargoCrateBridge::ResetCrate(Entry.Crate, Hold->GetDebugDropTransform(Index, Manifest.Entries.Num()));
+		Moved.Add(Entry.ManifestId.ToString());
+	}
+
+	// Count right away instead of waiting for the next check
+	if (Manifest.bOpen && UpdateAboardFlags())
+	{
+		MarkManifestChanged();
+	}
+
+	OutMessage = FString::Printf(TEXT("moved into the hold: %s%s%s"),
+		Moved.Num() > 0 ? *FString::Join(Moved, TEXT(", ")) : TEXT("none"),
+		Skipped.Num() > 0 ? *FString::Printf(TEXT("; skipped %s"), *FString::Join(Skipped, TEXT(", "))) : TEXT(""),
+		Manifest.bClosed ? TEXT(" (manifest closed: counts unchanged)") : TEXT(""));
+	return Moved.Num() > 0;
+}
+
+bool UCargoManifestComponent::DebugMoveCrateToDock(const FString& IdOrAll, FString& OutMessage)
+{
+	if (!HasServerAuthority())
+	{
+		OutMessage = TEXT("server only.");
+		return false;
+	}
+
+	TArray<int32> Indices;
+	if (!ResolveDebugTargets(IdOrAll, Indices, OutMessage))
+	{
+		return false;
+	}
+
+	TArray<FString> Moved;
+	TArray<FString> Skipped;
+	for (const int32 Index : Indices)
+	{
+		const FCargoManifestEntry& Entry = Manifest.Entries[Index];
+		const UCargoItemComponent* Item = Entry.Crate ? Entry.Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (!Item || Item->IsRemovedByGroundCrew())
+		{
+			Skipped.Add(FString::Printf(TEXT("%s (removed)"), *Entry.ManifestId.ToString()));
+			continue;
+		}
+
+		TTMCargoCrateBridge::ResetCrate(Entry.Crate, Item->GetPlacedTransform());
+		Moved.Add(Entry.ManifestId.ToString());
+	}
+
+	if (Manifest.bOpen && UpdateAboardFlags())
+	{
+		MarkManifestChanged();
+	}
+
+	OutMessage = FString::Printf(TEXT("moved back to the dock: %s%s%s"),
+		Moved.Num() > 0 ? *FString::Join(Moved, TEXT(", ")) : TEXT("none"),
+		Skipped.Num() > 0 ? *FString::Printf(TEXT("; skipped %s"), *FString::Join(Skipped, TEXT(", "))) : TEXT(""),
+		Manifest.bClosed ? TEXT(" (manifest closed: counts unchanged)") : TEXT(""));
+	return Moved.Num() > 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Queries and clients
+
+const FCargoManifestEntry* UCargoManifestComponent::FindEntry(FName ManifestId) const
+{
+	return Manifest.Entries.FindByPredicate([ManifestId](const FCargoManifestEntry& Entry) { return Entry.ManifestId == ManifestId; });
+}
+
+FString UCargoManifestComponent::GetEntryLabel(const FCargoManifestEntry& Entry)
+{
+	const FString TypeName = Entry.CrateType ? Entry.CrateType->GetDisplayNameOrAssetName().ToString() : FString(TEXT("(no type)"));
+	return FString::Printf(TEXT("%s %s"), *Entry.ManifestId.ToString(), *TypeName);
+}
+
+void UCargoManifestComponent::OnRep_Manifest()
+{
+	OnManifestChanged.Broadcast();
+}
+
+#undef LOCTEXT_NAMESPACE

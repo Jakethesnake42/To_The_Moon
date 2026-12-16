@@ -16,6 +16,17 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/GameStateBase.h"
+#include "Cargo/CargoCrateBridge.h"
+#include "Cargo/CargoCrateType.h"
+#include "Cargo/CargoManifestComponent.h"
+#include "Cargo/LaunchReadyButton.h"
+#include "Cargo/UseInteractable.h"
+#include "EnhancedInputComponent.h"
+#include "InputAction.h"
+#include "CollisionQueryParams.h"
+#include "GameFramework/Pawn.h"
+#include "TimerManager.h"
 
 AToTheMoonPlayerController::AToTheMoonPlayerController()
 {
@@ -73,6 +84,21 @@ void AToTheMoonPlayerController::SetupInputComponent()
 			}
 		}
 	}
+
+	// Use (hold on the Ready to Launch button and other IUseInteractable actors)
+	if (UEnhancedInputComponent* EnhancedInput = Cast<UEnhancedInputComponent>(InputComponent))
+	{
+		if (UseAction)
+		{
+			EnhancedInput->BindAction(UseAction, ETriggerEvent::Started, this, &AToTheMoonPlayerController::OnUsePressed);
+			EnhancedInput->BindAction(UseAction, ETriggerEvent::Completed, this, &AToTheMoonPlayerController::OnUseReleased);
+			EnhancedInput->BindAction(UseAction, ETriggerEvent::Canceled, this, &AToTheMoonPlayerController::OnUseReleased);
+		}
+		else if (IsLocalPlayerController())
+		{
+			UE_LOG(LogCargo, Warning, TEXT("%s has no UseAction set: the Use input (Ready to Launch button) will not work."), *GetClass()->GetName());
+		}
+	}
 	
 }
 
@@ -80,6 +106,326 @@ bool AToTheMoonPlayerController::ShouldUseTouchControls() const
 {
 	// are we on a mobile platform? Should we force touch?
 	return SVirtualJoystick::ShouldDisplayTouchInterface() || bForceTouchControls;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Use interaction. Local: trace, input, progress. Server: range, line of sight, hold time, the target's rules.
+
+namespace TTMUseInteractionHelpers
+{
+	// The local hold bar fills over HoldSeconds + this, so a player who waits for 100% has really held long enough
+	// on the server too (absorbs RPC jitter and the server's 0.05 s check tick).
+	constexpr float UseHudProgressMarginSeconds = 0.1f;
+}
+
+void AToTheMoonPlayerController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime);
+
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	UseFocusActor = TraceForUsable();
+
+	// Looking away (or the target going away) lets go
+	if (LocalUseTarget.IsValid() && UseFocusActor.Get() != LocalUseTarget.Get())
+	{
+		StopLocalUse();
+	}
+}
+
+void AToTheMoonPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// Drop-out mid-hold: release the button so its pressed count stays right
+	if (HasAuthority() && ServerUseTarget.IsValid())
+	{
+		ServerFinishUse(false);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(ServerUseTimerHandle);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+AActor* AToTheMoonPlayerController::TraceForUsable() const
+{
+	UWorld* World = GetWorld();
+	if (!World || !GetPawn())
+	{
+		return nullptr;
+	}
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	GetPlayerViewPoint(ViewLocation, ViewRotation);
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseTrace), false, GetPawn());
+	FHitResult Hit;
+	if (World->LineTraceSingleByChannel(Hit, ViewLocation, ViewLocation + ViewRotation.Vector() * UseReach, ECC_Visibility, Params))
+	{
+		AActor* HitActor = Hit.GetActor();
+		if (HitActor && HitActor->Implements<UUseInteractable>())
+		{
+			return HitActor;
+		}
+	}
+	return nullptr;
+}
+
+float AToTheMoonPlayerController::GetLocalUseProgress() const
+{
+	const IUseInteractable* Usable = Cast<IUseInteractable>(LocalUseTarget.Get());
+	const UWorld* World = GetWorld();
+	if (!Usable || !World)
+	{
+		return -1.0f;
+	}
+
+	const float HoldSeconds = Usable->GetUseHoldSeconds();
+	if (HoldSeconds <= 0.0f)
+	{
+		return 1.0f;
+	}
+	const float DisplaySeconds = HoldSeconds + TTMUseInteractionHelpers::UseHudProgressMarginSeconds;
+	return FMath::Clamp(static_cast<float>(World->GetTimeSeconds() - LocalUseStartTime) / DisplaySeconds, 0.0f, 1.0f);
+}
+
+FText AToTheMoonPlayerController::GetUseKeyLabel() const
+{
+	// TODO: show the gamepad key when the player last used a gamepad (no input-device tracking yet)
+	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	const UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (UseAction && Subsystem)
+	{
+		const TArray<FKey> Keys = Subsystem->QueryKeysMappedToAction(UseAction);
+		const FKey* Picked = Keys.FindByPredicate([](const FKey& Key) { return !Key.IsGamepadKey() && !Key.IsTouch(); });
+		if (!Picked && Keys.Num() > 0)
+		{
+			Picked = &Keys[0];
+		}
+		if (Picked)
+		{
+			return Picked->GetDisplayName(false);
+		}
+	}
+	return NSLOCTEXT("ToTheMoon", "UseKeyUnbound", "Use");
+}
+
+void AToTheMoonPlayerController::OnUsePressed()
+{
+	AActor* Target = UseFocusActor.IsValid() ? UseFocusActor.Get() : TraceForUsable();
+	if (!Target)
+	{
+		return;
+	}
+
+	// Local state first: on a listen server the RPC runs (and may answer) immediately
+	LocalUseTarget = Target;
+	LocalUseStartTime = GetWorld()->GetTimeSeconds();
+	ServerBeginUse(Target);
+}
+
+void AToTheMoonPlayerController::OnUseReleased()
+{
+	StopLocalUse();
+}
+
+void AToTheMoonPlayerController::StopLocalUse()
+{
+	if (LocalUseTarget.IsValid())
+	{
+		LocalUseTarget.Reset();
+		ServerEndUse();
+	}
+}
+
+void AToTheMoonPlayerController::ServerBeginUse_Implementation(AActor* Target)
+{
+	// A new press replaces an old hold (the client already moved on, so no reply for the old one)
+	if (ServerUseTarget.IsValid())
+	{
+		AActor* OldTarget = ServerUseTarget.Get();
+		ServerUseTarget.Reset();
+		GetWorld()->GetTimerManager().ClearTimer(ServerUseTimerHandle);
+		if (IUseInteractable* OldUsable = Cast<IUseInteractable>(OldTarget))
+		{
+			OldUsable->OnUseStopped(this, false);
+		}
+	}
+
+	IUseInteractable* Usable = Cast<IUseInteractable>(Target);
+	if (!Usable || !IsWithinUseReach(Target))
+	{
+		UE_LOG(LogCargo, Verbose, TEXT("Use on %s by %s refused: not usable or out of reach."), *GetNameSafe(Target), *GetNameSafe(PlayerState));
+		ClientUseEnded(false);
+		return;
+	}
+
+	if (!HasUseLineOfSight(Target))
+	{
+		UE_LOG(LogCargo, Log, TEXT("Use on %s by %s refused: no line of sight."), *GetNameSafe(Target), *GetNameSafe(PlayerState));
+		ClientUseEnded(false);
+		return;
+	}
+
+	FText Refusal;
+	if (!Usable->CanStartUse(this, Refusal))
+	{
+		UE_LOG(LogCargo, Log, TEXT("Use on %s by %s refused: %s"), *GetNameSafe(Target), *GetNameSafe(PlayerState), *Refusal.ToString());
+		if (!Refusal.IsEmpty())
+		{
+			ClientMessage(Refusal.ToString());
+		}
+		ClientUseEnded(false);
+		return;
+	}
+
+	ServerUseTarget = Target;
+	ServerUseStartTime = GetWorld()->GetTimeSeconds();
+	Usable->OnUseStarted(this);
+
+	if (Usable->GetUseHoldSeconds() <= 0.0f)
+	{
+		ServerFinishUse(true);
+		return;
+	}
+
+	// Checks range and hold time 20 times a second
+	GetWorld()->GetTimerManager().SetTimer(ServerUseTimerHandle, this, &AToTheMoonPlayerController::ServerTickUse, 0.05f, true);
+}
+
+void AToTheMoonPlayerController::ServerEndUse_Implementation()
+{
+	if (!ServerUseTarget.IsValid())
+	{
+		return;
+	}
+
+	// Let go after the server's own clock says the hold was long enough (the 0.05 s check just hadn't fired yet):
+	// that counts. The client already let go, so no reply either way.
+	AActor* Target = ServerUseTarget.Get();
+	const IUseInteractable* HeldUsable = Cast<IUseInteractable>(Target);
+	if (HeldUsable && IsWithinUseReach(Target)
+		&& GetWorld()->GetTimeSeconds() - ServerUseStartTime >= HeldUsable->GetUseHoldSeconds())
+	{
+		ServerFinishUse(true, false);
+		return;
+	}
+
+	ServerUseTarget.Reset();
+	GetWorld()->GetTimerManager().ClearTimer(ServerUseTimerHandle);
+	if (IUseInteractable* Usable = Cast<IUseInteractable>(Target))
+	{
+		Usable->OnUseStopped(this, false);
+	}
+}
+
+void AToTheMoonPlayerController::ClientUseEnded_Implementation(bool bCompleted)
+{
+	LocalUseTarget.Reset();
+}
+
+void AToTheMoonPlayerController::ServerTickUse()
+{
+	AActor* Target = ServerUseTarget.Get();
+	const IUseInteractable* Usable = Cast<IUseInteractable>(Target);
+	if (!Usable || !IsWithinUseReach(Target))
+	{
+		ServerFinishUse(false);
+		return;
+	}
+
+	if (GetWorld()->GetTimeSeconds() - ServerUseStartTime >= Usable->GetUseHoldSeconds())
+	{
+		ServerFinishUse(true);
+	}
+}
+
+void AToTheMoonPlayerController::ServerFinishUse(bool bCompleted, bool bNotifyClient)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(ServerUseTimerHandle);
+	}
+
+	AActor* Target = ServerUseTarget.Get();
+	ServerUseTarget.Reset();
+
+	if (IUseInteractable* Usable = Cast<IUseInteractable>(Target))
+	{
+		Usable->OnUseStopped(this, bCompleted);
+		if (bCompleted)
+		{
+			Usable->OnUseCompleted(this);
+		}
+	}
+
+	if (bNotifyClient)
+	{
+		ClientUseEnded(bCompleted);
+	}
+}
+
+bool AToTheMoonPlayerController::IsWithinUseReach(const AActor* Target) const
+{
+	const APawn* ControlledPawn = GetPawn();
+	if (!ControlledPawn || !Target)
+	{
+		return false;
+	}
+
+	// Distance from the eyes to the nearest point of the target's colliding bounds, with 1 m of slack for lag
+	const FVector ViewLocation = ControlledPawn->GetPawnViewLocation();
+	const FBox Bounds = Target->GetComponentsBoundingBox();
+	const double DistanceSquared = Bounds.IsValid
+		? Bounds.ComputeSquaredDistanceToPoint(ViewLocation)
+		: FVector::DistSquared(ViewLocation, Target->GetActorLocation());
+	return DistanceSquared <= FMath::Square(static_cast<double>(UseReach) + 100.0);
+}
+
+bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
+{
+	const APawn* ControlledPawn = GetPawn();
+	const UWorld* World = GetWorld();
+	if (!ControlledPawn || !Target || !World)
+	{
+		return false;
+	}
+
+	// Same channel as the client's focus trace. Crew standing in the way are not walls.
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseSightTrace), false, ControlledPawn);
+	if (const AGameStateBase* GameState = World->GetGameState())
+	{
+		for (const APlayerState* CrewState : GameState->PlayerArray)
+		{
+			if (CrewState && CrewState->GetPawn())
+			{
+				Params.AddIgnoredActor(CrewState->GetPawn());
+			}
+		}
+	}
+
+	// Clear if either the centre or the nearest point of the target's colliding bounds (its use zone) can be seen
+	const FVector EyeLocation = ControlledPawn->GetPawnViewLocation();
+	const FBox Bounds = Target->GetComponentsBoundingBox();
+	const FVector AimPoints[2] = {
+		Bounds.IsValid ? Bounds.GetCenter() : Target->GetActorLocation(),
+		Bounds.IsValid ? Bounds.GetClosestPointTo(EyeLocation) : Target->GetActorLocation()
+	};
+	for (const FVector& AimPoint : AimPoints)
+	{
+		FHitResult Hit;
+		if (!World->LineTraceSingleByChannel(Hit, EyeLocation, AimPoint, ECC_Visibility, Params) || Hit.GetActor() == Target)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -357,6 +703,137 @@ void AToTheMoonPlayerController::ServerMissionExpire_Implementation()
 	{
 		TTMMissionCmdHelpers::ReplyMissionRejected(this, TEXT("MissionExpire rejected (see the server log)."));
 	}
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Cargo debug commands. ManifestStatus reads this machine's replicated copy; the rest run on the server.
+
+namespace TTMCargoCmdHelpers
+{
+	/** Server: answers the player who typed a cargo command (their console via ClientMessage) and logs it. */
+	void ReplyCargoCommand(APlayerController* Requester, const FString& Message, bool bSucceeded)
+	{
+		if (bSucceeded)
+		{
+			UE_LOG(LogCargo, Log, TEXT("%s (requested by %s)"), *Message, *GetNameSafe(Requester ? Requester->PlayerState : nullptr));
+		}
+		else
+		{
+			UE_LOG(LogCargo, Warning, TEXT("%s (requested by %s)"), *Message, *GetNameSafe(Requester ? Requester->PlayerState : nullptr));
+		}
+
+		if (Requester)
+		{
+			Requester->ClientMessage(FString::Printf(TEXT("[Cargo] %s"), *Message));
+		}
+	}
+}
+
+void AToTheMoonPlayerController::ManifestStatus()
+{
+#if !UE_BUILD_SHIPPING
+	const UCargoManifestComponent* ManifestComponent = UCargoManifestComponent::Get(this);
+	if (!ManifestComponent)
+	{
+		PrintMissionDebug(TEXT("Manifest: no cargo manifest (game state is not AToTheMoonGameState)."));
+		return;
+	}
+
+	const FCargoManifestState& Manifest = ManifestComponent->GetManifest();
+	if (Manifest.Entries.Num() == 0)
+	{
+		PrintMissionDebug(TEXT("Manifest: empty (start a Cargo mission with MissionStart Cargo; crates need a Cargo Item component)."));
+		return;
+	}
+
+	PrintMissionDebug(FString::Printf(TEXT("%s  [%s]"), *AToTheMoonHUD::BuildManifestLine(this),
+		Manifest.bClosed ? TEXT("closed") : (Manifest.bOpen ? TEXT("loading") : TEXT("not open yet"))));
+
+	for (const FCargoManifestEntry& Entry : Manifest.Entries)
+	{
+		FString Line = FString::Printf(TEXT("  %s: %s"), *UCargoManifestComponent::GetEntryLabel(Entry), Entry.bAboard ? TEXT("aboard") : TEXT("not aboard"));
+		if (Entry.bForfeited)
+		{
+			Line += FString::Printf(TEXT(", forfeited (fee %d)"), Entry.CrateType ? Entry.CrateType->ForfeitFee : 0);
+		}
+		if (Entry.bRemoved)
+		{
+			Line += TEXT(", removed by the ground crew");
+		}
+		if (TTMCargoCrateBridge::IsCrateHeld(Entry.Crate))
+		{
+			Line += TEXT(", held");
+		}
+		if (!Entry.Crate)
+		{
+			Line += TEXT(", crate actor missing");
+		}
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::CargoToHold(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCargoToHold(IdOrAll);
+#endif
+}
+
+void AToTheMoonPlayerController::CargoToDock(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCargoToDock(IdOrAll);
+#endif
+}
+
+void AToTheMoonPlayerController::ReadyToLaunch()
+{
+#if !UE_BUILD_SHIPPING
+	ServerReadyToLaunch();
+#endif
+}
+
+void AToTheMoonPlayerController::ServerCargoToHold_Implementation(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	UCargoManifestComponent* ManifestComponent = UCargoManifestComponent::Get(this);
+	if (!ManifestComponent)
+	{
+		TTMCargoCmdHelpers::ReplyCargoCommand(this, TEXT("CargoToHold rejected: no cargo manifest."), false);
+		return;
+	}
+
+	FString Message;
+	const bool bMoved = ManifestComponent->DebugMoveCrateToHold(IdOrAll.Left(64), Message);
+	TTMCargoCmdHelpers::ReplyCargoCommand(this, FString::Printf(TEXT("CargoToHold %s: %s"), bMoved ? TEXT("done") : TEXT("rejected"), *Message), bMoved);
+#endif
+}
+
+void AToTheMoonPlayerController::ServerCargoToDock_Implementation(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	UCargoManifestComponent* ManifestComponent = UCargoManifestComponent::Get(this);
+	if (!ManifestComponent)
+	{
+		TTMCargoCmdHelpers::ReplyCargoCommand(this, TEXT("CargoToDock rejected: no cargo manifest."), false);
+		return;
+	}
+
+	FString Message;
+	const bool bMoved = ManifestComponent->DebugMoveCrateToDock(IdOrAll.Left(64), Message);
+	TTMCargoCmdHelpers::ReplyCargoCommand(this, FString::Printf(TEXT("CargoToDock %s: %s"), bMoved ? TEXT("done") : TEXT("rejected"), *Message), bMoved);
+#endif
+}
+
+void AToTheMoonPlayerController::ServerReadyToLaunch_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	UE_LOG(LogCargo, Log, TEXT("ReadyToLaunch requested by %s."), *GetNameSafe(PlayerState));
+
+	// Same server path as finishing the hold on the button (refusals arrive as [Mission] messages)
+	ALaunchReadyButton::TryEndBoarding(this, this);
 #endif
 }
 
