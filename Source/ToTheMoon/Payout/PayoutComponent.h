@@ -1,0 +1,197 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Mission/MissionTypes.h"
+#include "Payout/PayoutTypes.h"
+#include "PayoutComponent.generated.h"
+
+class APlayerController;
+class UUserWidget;
+class UMissionTemplate;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FRunSummaryChangedSignature);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FRunCompletedSignature, const FRunSummary&, Summary);
+
+/**
+ *  The payout and the run summary (Docs/RefuelPayout_Plan.md, stage 6, Decisions 8-13). Lives on AToTheMoonGameState.
+ *
+ *  Server:
+ *   - Entering Payout builds the summary once the receipt has frozen and the refuel has closed (each only if the run
+ *     has that phase). Listener order is not guaranteed, so it retries every tick for up to SourceWaitSeconds and then
+ *     builds with what it has (log warning). While in Payout any change to the ledger, receipt, refuel or checklist
+ *     rebuilds it (next tick, coalesced), so a stray fee still lands on the bill.
+ *   - Complete: the summary is rebuilt one last time, marked final and OnRunCompleted fires (once per mission).
+ *   - TryRequestNextRun (host's CONTINUE, or the NextRun command): Payout -> Complete, then StartMission with the same
+ *     run type (and so the same template) on the next tick. A second request while one is queued is refused.
+ *   - MissionStart: the summary is cleared (the results screen closes on every machine).
+ *  Clients: read the replicated FRunSummary (results screen, HUD fallback line, PayoutStatus).
+ *
+ *  Pay per delivered crate = UCargoCrateType::DeliveryPay x template ContractPayMultiplier x the FDeliveryFees damaged
+ *  and late cuts, rounded per crate. Net = pay + bonuses - every ledger fee. Gibby's stamp compares the net with the
+ *  best possible net (full contract pay - a full fill from the arrival level at the depot price).
+ */
+UCLASS(ClassGroup = (Payout), meta = (BlueprintSpawnableComponent))
+class UPayoutComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+
+	UPayoutComponent();
+
+	/** Finds the payout on the world's game state. Works on server and clients. */
+	static UPayoutComponent* Get(const UObject* WorldContextObject);
+
+	// ---- Any side ----
+
+	UFUNCTION(BlueprintPure, Category = "Payout")
+	const FRunSummary& GetRunSummary() const { return RunSummary; }
+
+	/**
+	 *  Should this machine show the results screen now: the phase is Payout or Complete and the summary is built (late
+	 *  joiners too). The controller polls this every frame and calls its ShowRunResults hook on a change.
+	 */
+	static bool ShouldShowRunResults(const UObject* WorldContextObject);
+
+	/** The results widget class used when the controller Blueprint sets none: URunResultsWidget, built in code. */
+	static TSubclassOf<UUserWidget> GetDefaultRunResultsWidgetClass();
+
+	/** True on the machine whose player is the listen-server host (shows CONTINUE; others see "Waiting for <host>"). */
+	static bool IsLocalPlayerTheHost(const APlayerController* LocalPlayerController);
+
+	/**
+	 *  The HUD fallback line during Payout and Complete, else "": e.g. "Payout: pay 3,100 | fees 600 | NET 2,500 |
+	 *  EXEMPLARY". OutColor: red for a net loss, else white.
+	 */
+	static FString BuildPayoutLine(const UObject* WorldContextObject, FLinearColor& OutColor);
+
+	/** Lines for PayoutStatus (the summary as this machine sees it: crates, fee groups, net, rating). */
+	void GetDebugLines(TArray<FString>& OutLines) const;
+
+	/** "EXEMPLARY", "ADEQUATE", "SEE ME" ("" for None). Player-facing (UMETA names are editor-only). */
+	static FText GetRatingText(ECrewRating Rating);
+
+	/** The stamp's colour: Cabin Teal, Shuttle Orange, Hazard Red (Docs/ArtStyle.md). */
+	static FLinearColor GetRatingColor(ECrewRating Rating);
+
+	/** "Delivered", "Undelivered (returned to sender)", "Lost", "Forfeited (left at the gate)", "Not unloaded". */
+	static FText GetCrateOutcomeText(EDeliveryOutcome Outcome);
+
+	/** "3,100" / "-3,150" (culture grouping). */
+	static FText FormatMoney(int32 Amount);
+
+	/** "9:41". */
+	static FString FormatRunTime(float Seconds);
+
+	/** Fires when the summary changes (server on build, clients on replication). */
+	UPROPERTY(BlueprintAssignable, Category = "Payout")
+	FRunSummaryChangedSignature OnRunSummaryChanged;
+
+	/** Server only: fires once when the mission reaches Complete, with the final summary (milestone 4's bank listens). */
+	UPROPERTY(BlueprintAssignable, Category = "Payout")
+	FRunCompletedSignature OnRunCompleted;
+
+	// ---- Server only ----
+
+	/** Server: is this the listen-server host's own controller (the only one whose CONTINUE counts)? */
+	static bool IsHostController(const APlayerController* PlayerController);
+
+	/**
+	 *  Next run: only in Payout or Complete. bRequireHost = the results screen's CONTINUE (host only); false for the
+	 *  NextRun debug command (any player, not in Shipping). Completes the mission, then starts a new one with the same
+	 *  run type next tick. OutMessage carries its own [Mission] prefix.
+	 */
+	static bool TryRequestNextRun(APlayerController* User, const UObject* WorldContextObject, bool bRequireHost, const TCHAR* Source, FString& OutMessage);
+
+protected:
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	bool HasServerAuthority() const;
+
+	UFUNCTION()
+	void OnRep_RunSummary();
+
+	UPROPERTY(ReplicatedUsing = OnRep_RunSummary)
+	FRunSummary RunSummary;
+
+	/**
+	 *  Server: how long entering Payout (or Complete) waits for the receipt to freeze and the refuel to close before it
+	 *  builds the summary anyway (s). Any later change still rebuilds it while in Payout.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Payout", meta = (ClampMin = "0", Units = "Seconds"))
+	float SourceWaitSeconds = 1.0f;
+
+private:
+
+	// Server: event handlers
+	UFUNCTION()
+	void HandleMissionStarted(EMissionRunType RunType);
+
+	UFUNCTION()
+	void HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase);
+
+	UFUNCTION()
+	void HandleTimerExpired(EMissionPhase Phase);
+
+	/** Ledger, receipt, refuel or checklist changed: rebuild next tick while in Payout. */
+	UFUNCTION()
+	void HandleSourceChanged();
+
+	/** Server: builds (Payout) or builds and finalises (Complete) for the current phase, waiting for the sources. */
+	void ProcessCurrentPhase();
+
+	/** Server: true when the receipt is frozen and the refuel closed (each only if the run has that phase). */
+	bool AreSourcesReady(FString& OutWhyNot) const;
+
+	/** Server: computes the summary from the receipt, checklist, refuel and ledger. */
+	void BuildSummary();
+
+	/** Server: marks the summary final and fires OnRunCompleted once per mission. */
+	void FinaliseRun();
+
+	/** Server: queues ProcessCurrentPhase for the next tick (coalesced; dropped if a mission starts meanwhile). */
+	void QueueProcessNextTick();
+
+	/** Server: the queued next run (CONTINUE): StartMission with RunType, unless another mission started first. */
+	void StartQueuedNextRun(EMissionRunType RunType, int32 ForMissionSerial);
+
+	/** Server: the template for the current run, or null (read fields through UMissionTemplate::OrDefaults). */
+	const UMissionTemplate* FindCurrentTemplate() const;
+
+	void MarkSummaryChanged();
+
+	double GetServerNow() const;
+
+	/** Server: goes up on every MissionStart, so a queued tick for an old mission does nothing. */
+	int32 MissionSerial = 0;
+
+	/** Server: mission start (server world time), for the run time. */
+	double RunStartServerTime = -1.0;
+
+	/** Server: the Pre-flight Checks soft timer (the launch slot) ran out before the snapshot: no "By the book". */
+	bool bLaunchSlotExpired = false;
+
+	/** Server: the wait for the sources began at (server world time); < 0 = not waiting. */
+	double SourceWaitStartTime = -1.0;
+
+	/** Server: gave up waiting this mission (built without a frozen receipt or a closed refuel). */
+	bool bGaveUpWaiting = false;
+
+	/** Server: a ProcessCurrentPhase is queued for the next tick. */
+	bool bProcessQueued = false;
+
+	/** Server: OnRunCompleted fired this mission. */
+	bool bRunCompletedFired = false;
+
+	/** Server: CONTINUE accepted, the new mission starts next tick. */
+	bool bNextRunQueued = false;
+
+	/** Server: picks Gibby's line; chosen once per mission so a rebuild keeps the same line. */
+	int32 GibbyLineSeed = 0;
+};

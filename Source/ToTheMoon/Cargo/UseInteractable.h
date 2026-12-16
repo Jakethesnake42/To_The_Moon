@@ -20,7 +20,14 @@ class UUseInteractable : public UInterface
  *  on the server: CanStartUse -> OnUseStarted -> (hold time) -> OnUseStopped(true) + OnUseCompleted,
  *  or OnUseStopped(false) if the player lets go, looks away or walks off.
  *
- *  Any side: GetUsePrompt / GetUseHoldSeconds / CanUse (the HUD hint reads them). Server: everything else.
+ *  Continuous hold (IsContinuousHold true; the pump handle, bracing the nozzle): the hold never completes. The server
+ *  keeps it while the button is down, the player stays in reach and sight and CanContinueUse says yes, and calls
+ *  OnUseStopped(false) when any of that ends (release, walked off, looked away, unpossessed, dropped out).
+ *  GetUseHoldSeconds is ignored. The HUD shows "[E] Pump (hold)", then "Pump (holding)" while held.
+ *  The target can end every hold on it with AToTheMoonPlayerController::ServerEndAllUsesOn.
+ *
+ *  Any side: GetUsePrompt / GetUseHoldSeconds / CanUse / IsContinuousHold (the HUD hint reads them). Server:
+ *  everything else.
  */
 class IUseInteractable
 {
@@ -31,8 +38,14 @@ public:
 	/** Short prompt for the HUD, e.g. "Ready to Launch". */
 	virtual FText GetUsePrompt() const = 0;
 
-	/** Seconds the Use input must be held. 0 = instant. */
+	/** Seconds the Use input must be held. 0 = instant. Ignored for a continuous hold. */
 	virtual float GetUseHoldSeconds() const { return 0.0f; }
+
+	/** Any side: true = held for as long as the player keeps it up (never completes). Must not change while held. */
+	virtual bool IsContinuousHold() const { return false; }
+
+	/** Server, continuous holds only: polled 20 times a second while held; false ends the hold (OnUseStopped(false)). */
+	virtual bool CanContinueUse(const APlayerController* User) const { return true; }
 
 	/**
 	 *  Any side: can this be used right now? Read replicated state only, so the local HUD and the server agree.
@@ -46,9 +59,9 @@ public:
 	/** Server: a player started holding Use on this. */
 	virtual void OnUseStarted(APlayerController* User) {}
 
-	/** Server: that player stopped (bCompleted = held long enough; OnUseCompleted follows). */
+	/** Server: that player stopped (bCompleted = held long enough; OnUseCompleted follows). Always false for a continuous hold. */
 	virtual void OnUseStopped(APlayerController* User, bool bCompleted) {}
 
-	/** Server: the hold finished. */
+	/** Server: the hold finished. Never called for a continuous hold. */
 	virtual void OnUseCompleted(APlayerController* User) = 0;
 };

@@ -18,6 +18,10 @@ namespace TTMMissionTemplateDefaults
 	constexpr float CargoUnloadSeconds = 240.0f;
 	constexpr int32 CargoUnloadLateFee = 250;
 
+	// The pump slot (Docs/RefuelPayout_Plan.md, Decision 5): the gentlest late fee, it is the last job
+	constexpr float RefuelSeconds = 120.0f;
+	constexpr int32 RefuelLateFee = 100;
+
 	constexpr float ShoreLeaveSeconds = 300.0f;
 	constexpr int32 ShoreLeaveLateFee = 500;
 
@@ -63,7 +67,7 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 	}
 
 	// No played return flight: refuel, then straight to payout
-	Result.Emplace(EMissionPhase::Refuel, 0.0f, 0);
+	Result.Emplace(EMissionPhase::Refuel, RefuelSeconds, RefuelLateFee);
 	Result.Emplace(EMissionPhase::Payout, 0.0f, 0);
 
 	return Result;
@@ -72,4 +76,9 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 FText UMissionTemplate::GetDefaultDestinationName()
 {
 	return NSLOCTEXT("MissionTemplate", "DefaultDestination", "Gibby's Orbital Depot");
+}
+
+const UMissionTemplate* UMissionTemplate::OrDefaults(const UMissionTemplate* Template)
+{
+	return Template ? Template : GetDefault<UMissionTemplate>();
 }

@@ -71,7 +71,24 @@ struct FMissionPhaseEntry
 		: Phase(InPhase), TimerSeconds(InTimerSeconds), LateFee(InLateFee), AutoAdvanceSeconds(InAutoAdvanceSeconds) {}
 };
 
-/** One line of the mission's fee ledger (late fees now; payout lines later). */
+/**
+ *  Which group of the payout statement a ledger line belongs to (Docs/RefuelPayout_Plan.md, stage 5a). The payout
+ *  totals the ledger by category, so every RecordFee caller names one. Other is the "someone forgot" bucket and logs a
+ *  warning when used. Bonuses labels the run summary's bonus lines (FRunMoneyLine); RecordFee is not used for them.
+ */
+UENUM(BlueprintType)
+enum class EMissionFeeCategory : uint8
+{
+	LateFees		UMETA(DisplayName = "Late Fees"),
+	CargoLosses		UMETA(DisplayName = "Cargo Losses"),
+	Consequences,
+	Crew			UMETA(DisplayName = "Crew"),
+	Fuel,
+	Bonuses,
+	Other
+};
+
+/** One line of the mission's fee ledger (late fees, cargo losses, consequences, crew, fuel). Bonuses are not ledger lines. */
 USTRUCT(BlueprintType)
 struct FMissionFeeEntry
 {
@@ -80,6 +97,10 @@ struct FMissionFeeEntry
 	/** Phase the fee was charged in. */
 	UPROPERTY(BlueprintReadOnly, Category = "Mission")
 	EMissionPhase Phase = EMissionPhase::None;
+
+	/** Statement group this line is totalled under. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	EMissionFeeCategory Category = EMissionFeeCategory::Other;
 
 	/** Why the crew was charged, for the results screen. */
 	UPROPERTY(BlueprintReadOnly, Category = "Mission")

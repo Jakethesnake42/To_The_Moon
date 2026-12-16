@@ -1,0 +1,950 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Payout/PayoutComponent.h"
+#include "Payout/RunResultsWidget.h"
+#include "Arrival/CargoDeliveryComponent.h"
+#include "Cargo/CargoCrateType.h"
+#include "Cargo/CargoManifestComponent.h"
+#include "Mission/MissionDirectorComponent.h"
+#include "Mission/MissionTemplate.h"
+#include "Preflight/PreflightChecklistComponent.h"
+#include "Refuel/RefuelComponent.h"
+#include "ToTheMoonGameMode.h"
+#include "Blueprint/UserWidget.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Engine/World.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+
+DEFINE_LOG_CATEGORY(LogPayout);
+
+#define LOCTEXT_NAMESPACE "Payout"
+
+namespace TTMPayoutHelpers
+{
+	/** Fee groups in statement order (Docs/RefuelPayout_Plan.md, Decision 9). */
+	const EMissionFeeCategory PayoutCategoryOrder[] =
+	{
+		EMissionFeeCategory::LateFees,
+		EMissionFeeCategory::CargoLosses,
+		EMissionFeeCategory::Consequences,
+		EMissionFeeCategory::Crew,
+		EMissionFeeCategory::Fuel,
+		EMissionFeeCategory::Bonuses,
+		EMissionFeeCategory::Other
+	};
+
+	/** Gibby's stamp lines (Decision 11 plus a few more). One is picked per mission, the same on every machine. */
+	TArray<FText> PayoutGibbyLines(ECrewRating Rating)
+	{
+		switch (Rating)
+		{
+		case ECrewRating::Exemplary:
+			return {
+				LOCTEXT("GibbyExemplary1", "A credit to the company. Please do not ask for a raise."),
+				LOCTEXT("GibbyExemplary2", "Gibby is framing this one."),
+				LOCTEXT("GibbyExemplary3", "Swell work, crew! Gibby will tell the board it was his idea."),
+				LOCTEXT("GibbyExemplary4", "Not a dent in sight. Gibby checked twice, out of suspicion.")
+			};
+		case ECrewRating::Adequate:
+			return {
+				LOCTEXT("GibbyAdequate1", "Gibby has seen worse. Recently."),
+				LOCTEXT("GibbyAdequate2", "Satisfactory, in the loosest sense of the word."),
+				LOCTEXT("GibbyAdequate3", "The customer is mostly happy. Gibby is mostly calm."),
+				LOCTEXT("GibbyAdequate4", "Fine work for a Tuesday. It is not Tuesday.")
+			};
+		case ECrewRating::SeeMe:
+			return {
+				LOCTEXT("GibbySeeMe1", "Gibby would like a word. Several, actually."),
+				LOCTEXT("GibbySeeMe2", "Please report to Gibby's office. Bring a mop."),
+				LOCTEXT("GibbySeeMe3", "Gibby has taken this one personally."),
+				LOCTEXT("GibbySeeMe4", "Gopher Spacelines thanks you for flying. Please stop.")
+			};
+		default:
+			return {};
+		}
+	}
+
+	FString PayoutCrateLabel(FName ManifestId, const UCargoCrateType* CrateType)
+	{
+		const FString TypeName = CrateType ? CrateType->GetDisplayNameOrAssetName().ToString() : FString(TEXT("(no type)"));
+		return FString::Printf(TEXT("%s %s"), *ManifestId.ToString(), *TypeName);
+	}
+
+	FString PayoutMoney(int32 Amount)
+	{
+		return UPayoutComponent::FormatMoney(Amount).ToString();
+	}
+
+	bool PayoutRunHasPhase(const UMissionDirectorComponent* Director, EMissionPhase Phase)
+	{
+		return Director && Director->GetActivePhases().ContainsByPredicate([Phase](const FMissionPhaseEntry& Entry) { return Entry.Phase == Phase; });
+	}
+}
+
+UPayoutComponent::UPayoutComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+}
+
+UPayoutComponent* UPayoutComponent::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? GameState->FindComponentByClass<UPayoutComponent>() : nullptr;
+}
+
+void UPayoutComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UPayoutComponent, RunSummary);
+}
+
+void UPayoutComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	AActor* Owner = GetOwner();
+	UMissionDirectorComponent* Director = Owner ? Owner->FindComponentByClass<UMissionDirectorComponent>() : nullptr;
+	if (!Director)
+	{
+		UE_LOG(LogPayout, Error, TEXT("Payout: no mission director on %s; no run summary will be built."), *GetNameSafe(Owner));
+		return;
+	}
+
+	Director->OnMissionStarted.AddDynamic(this, &UPayoutComponent::HandleMissionStarted);
+	Director->OnPhaseChanged.AddDynamic(this, &UPayoutComponent::HandlePhaseChanged);
+	Director->OnTimerExpired.AddDynamic(this, &UPayoutComponent::HandleTimerExpired);
+	Director->OnFeeLedgerChanged.AddDynamic(this, &UPayoutComponent::HandleSourceChanged);
+
+	if (UCargoDeliveryComponent* Delivery = Owner->FindComponentByClass<UCargoDeliveryComponent>())
+	{
+		Delivery->OnReceiptChanged.AddDynamic(this, &UPayoutComponent::HandleSourceChanged);
+	}
+	if (URefuelComponent* Refuel = Owner->FindComponentByClass<URefuelComponent>())
+	{
+		Refuel->OnRefuelStateChanged.AddDynamic(this, &UPayoutComponent::HandleSourceChanged);
+	}
+	if (UPreflightChecklistComponent* Checklist = Owner->FindComponentByClass<UPreflightChecklistComponent>())
+	{
+		Checklist->OnChecklistChanged.AddDynamic(this, &UPayoutComponent::HandleSourceChanged);
+	}
+}
+
+void UPayoutComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (AActor* Owner = GetOwner())
+	{
+		if (UMissionDirectorComponent* Director = Owner->FindComponentByClass<UMissionDirectorComponent>())
+		{
+			Director->OnMissionStarted.RemoveDynamic(this, &UPayoutComponent::HandleMissionStarted);
+			Director->OnPhaseChanged.RemoveDynamic(this, &UPayoutComponent::HandlePhaseChanged);
+			Director->OnTimerExpired.RemoveDynamic(this, &UPayoutComponent::HandleTimerExpired);
+			Director->OnFeeLedgerChanged.RemoveDynamic(this, &UPayoutComponent::HandleSourceChanged);
+		}
+		if (UCargoDeliveryComponent* Delivery = Owner->FindComponentByClass<UCargoDeliveryComponent>())
+		{
+			Delivery->OnReceiptChanged.RemoveDynamic(this, &UPayoutComponent::HandleSourceChanged);
+		}
+		if (URefuelComponent* Refuel = Owner->FindComponentByClass<URefuelComponent>())
+		{
+			Refuel->OnRefuelStateChanged.RemoveDynamic(this, &UPayoutComponent::HandleSourceChanged);
+		}
+		if (UPreflightChecklistComponent* Checklist = Owner->FindComponentByClass<UPreflightChecklistComponent>())
+		{
+			Checklist->OnChecklistChanged.RemoveDynamic(this, &UPayoutComponent::HandleSourceChanged);
+		}
+	}
+
+	// Queued next-tick calls are weak lambdas on this component and check MissionSerial; nothing else to clear
+	++MissionSerial;
+
+	Super::EndPlay(EndPlayReason);
+}
+
+bool UPayoutComponent::HasServerAuthority() const
+{
+	const AActor* Owner = GetOwner();
+	return Owner && Owner->HasAuthority();
+}
+
+double UPayoutComponent::GetServerNow() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0.0;
+	}
+	const AGameStateBase* GameState = World->GetGameState();
+	return GameState ? GameState->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+}
+
+const UMissionTemplate* UPayoutComponent::FindCurrentTemplate() const
+{
+	const UWorld* World = GetWorld();
+	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	return (GameMode && Director) ? GameMode->FindMissionTemplate(Director->GetPhaseState().RunType) : nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: events
+
+void UPayoutComponent::HandleMissionStarted(EMissionRunType RunType)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	// Per-mission reset (Docs/Gotchas.md: reset here, never on "entered Boarding")
+	++MissionSerial;
+	RunStartServerTime = GetServerNow();
+	bLaunchSlotExpired = false;
+	SourceWaitStartTime = -1.0;
+	bGaveUpWaiting = false;
+	bProcessQueued = false;
+	bRunCompletedFired = false;
+	bNextRunQueued = false;
+	GibbyLineSeed = FMath::Rand();
+
+	const bool bHadSummary = RunSummary.bBuilt;
+	RunSummary = FRunSummary();
+	if (bHadSummary)
+	{
+		UE_LOG(LogPayout, Log, TEXT("Run summary cleared (new mission)."));
+	}
+	MarkSummaryChanged();
+}
+
+void UPayoutComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	if (NewPhase == EMissionPhase::Payout || NewPhase == EMissionPhase::Complete)
+	{
+		// Queued, not now: the other listeners of this phase change (the refuel close, the receipt freeze) change the
+		// sources in this same frame and queue a rebuild too; one queued process builds the summary once
+		QueueProcessNextTick();
+	}
+}
+
+void UPayoutComponent::HandleTimerExpired(EMissionPhase Phase)
+{
+	if (!HasServerAuthority() || Phase != EMissionPhase::PreflightChecks)
+	{
+		return;
+	}
+
+	// The launch slot ran out before the key turned: no "By the book" this mission. A jump back into Pre-flight Checks
+	// after the snapshot does not count (the launch already happened).
+	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+	if (!Checklist || !Checklist->GetChecklist().bSnapshotTaken)
+	{
+		bLaunchSlotExpired = true;
+		UE_LOG(LogPayout, Log, TEXT("Launch slot ran out: no \"By the book\" bonus this run."));
+	}
+}
+
+void UPayoutComponent::HandleSourceChanged()
+{
+	if (!HasServerAuthority() || RunSummary.bFinal)
+	{
+		return;
+	}
+
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (Director && Director->GetCurrentPhase() == EMissionPhase::Payout)
+	{
+		// Several sources can change in one frame (the refuel close adds fuel lines): one rebuild next tick
+		QueueProcessNextTick();
+	}
+}
+
+void UPayoutComponent::QueueProcessNextTick()
+{
+	UWorld* World = GetWorld();
+	if (!World || bProcessQueued)
+	{
+		return;
+	}
+
+	bProcessQueued = true;
+	const int32 ForMissionSerial = MissionSerial;
+	World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this, ForMissionSerial]()
+	{
+		if (ForMissionSerial != MissionSerial)
+		{
+			return;
+		}
+		bProcessQueued = false;
+		ProcessCurrentPhase();
+	}));
+}
+
+bool UPayoutComponent::AreSourcesReady(FString& OutWhyNot) const
+{
+	OutWhyNot.Reset();
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+
+	if (TTMPayoutHelpers::PayoutRunHasPhase(Director, EMissionPhase::CargoUnload))
+	{
+		const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(this);
+		if (Delivery && !Delivery->GetReceipt().bFrozen)
+		{
+			OutWhyNot = TEXT("the delivery receipt is not frozen");
+		}
+	}
+
+	if (TTMPayoutHelpers::PayoutRunHasPhase(Director, EMissionPhase::Refuel))
+	{
+		const URefuelComponent* Refuel = URefuelComponent::Get(this);
+		if (Refuel && !Refuel->IsRefuelClosed())
+		{
+			OutWhyNot += OutWhyNot.IsEmpty() ? TEXT("") : TEXT(" and ");
+			OutWhyNot += TEXT("the refuel has not closed");
+		}
+	}
+
+	return OutWhyNot.IsEmpty();
+}
+
+void UPayoutComponent::ProcessCurrentPhase()
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const EMissionPhase Phase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
+	if (Phase != EMissionPhase::Payout && Phase != EMissionPhase::Complete)
+	{
+		SourceWaitStartTime = -1.0;
+		return;
+	}
+
+	if (RunSummary.bFinal)
+	{
+		return;
+	}
+
+	// Build after the receipt froze and the refuel closed (listener order is not guaranteed: Docs/Gotchas.md)
+	FString WhyNot;
+	if (!AreSourcesReady(WhyNot) && !bGaveUpWaiting)
+	{
+		const double Now = GetServerNow();
+		if (SourceWaitStartTime < 0.0)
+		{
+			SourceWaitStartTime = Now;
+			UE_LOG(LogPayout, Log, TEXT("Payout: waiting for %s before closing the books."), *WhyNot);
+		}
+
+		if (Now - SourceWaitStartTime < SourceWaitSeconds)
+		{
+			QueueProcessNextTick();
+			return;
+		}
+
+		bGaveUpWaiting = true;
+		UE_LOG(LogPayout, Warning, TEXT("Payout: %s after %.1f s; building the summary with what there is (it is rebuilt if it changes during Payout)."),
+			*WhyNot, SourceWaitSeconds);
+	}
+	SourceWaitStartTime = -1.0;
+
+	BuildSummary();
+
+	if (Phase == EMissionPhase::Complete)
+	{
+		FinaliseRun();
+	}
+}
+
+void UPayoutComponent::FinaliseRun()
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	if (!RunSummary.bBuilt)
+	{
+		BuildSummary();
+	}
+
+	if (!RunSummary.bFinal)
+	{
+		RunSummary.bFinal = true;
+		MarkSummaryChanged();
+	}
+
+	if (!bRunCompletedFired)
+	{
+		bRunCompletedFired = true;
+		UE_LOG(LogPayout, Log, TEXT("Run complete: net %s, %s (OnRunCompleted)."),
+			*TTMPayoutHelpers::PayoutMoney(RunSummary.NetProfit), *GetRatingText(RunSummary.Rating).ToString());
+		OnRunCompleted.Broadcast(RunSummary);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: the summary
+
+void UPayoutComponent::BuildSummary()
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (!HasServerAuthority() || !Director)
+	{
+		return;
+	}
+
+	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(FindCurrentTemplate());
+	const FDeliveryFees& DeliveryFees = Template->DeliveryFees;
+	const FPayoutTuning& Tuning = Template->PayoutTuning;
+	const FRefuelTuning& RefuelTuning = Template->RefuelTuning;
+	const FFuelPrices& FuelPrices = Template->FuelPrices;
+	const float ContractPayMultiplier = FMath::Max(0.0f, Template->ContractPayMultiplier);
+
+	FRunSummary Summary;
+	Summary.bBuilt = true;
+	Summary.bFinal = false;
+	Summary.BuildSerial = RunSummary.BuildSerial + 1;
+
+	// ---- Header (run time and crew are taken at the first build and kept: a player who drops stays on the bill) ----
+	Summary.RunType = Director->GetPhaseState().RunType;
+	Summary.ContractName = Template->ContractName;
+	Summary.DestinationName = Template->DestinationName.IsEmpty() ? UMissionTemplate::GetDefaultDestinationName() : Template->DestinationName;
+	if (RunSummary.bBuilt)
+	{
+		Summary.RunTimeSeconds = RunSummary.RunTimeSeconds;
+		Summary.CrewNames = RunSummary.CrewNames;
+		Summary.HostName = RunSummary.HostName;
+	}
+	else
+	{
+		Summary.RunTimeSeconds = RunStartServerTime >= 0.0 ? static_cast<float>(FMath::Max(0.0, GetServerNow() - RunStartServerTime)) : 0.0f;
+		if (const UWorld* World = GetWorld())
+		{
+			if (const AGameStateBase* GameState = World->GetGameState())
+			{
+				for (const APlayerState* PlayerState : GameState->PlayerArray)
+				{
+					if (PlayerState)
+					{
+						Summary.CrewNames.Add(PlayerState->GetPlayerName());
+					}
+				}
+			}
+			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+			{
+				const APlayerController* PC = It->Get();
+				if (PC && PC->IsLocalController() && PC->PlayerState)
+				{
+					Summary.HostName = PC->PlayerState->GetPlayerName();
+					break;
+				}
+			}
+		}
+	}
+
+	// ---- Crates: the frozen receipt (or the manifest when there is no receipt: a jump that skipped the freeze) ----
+	int32 BestPay = 0;
+	auto AddCrateLine = [&](FName ManifestId, UCargoCrateType* CrateType, EDeliveryOutcome Outcome, ECargoCondition Condition, int32 DentCount, bool bLate)
+	{
+		FRunCrateLine& Line = Summary.Crates.AddDefaulted_GetRef();
+		Line.ManifestId = ManifestId;
+		Line.CrateType = CrateType;
+		Line.Label = TTMPayoutHelpers::PayoutCrateLabel(ManifestId, CrateType);
+		Line.Outcome = Outcome;
+		Line.Condition = Condition;
+		Line.DentCount = DentCount;
+		Line.bLate = bLate;
+
+		const float RawBasePay = (CrateType ? CrateType->DeliveryPay : 0) * ContractPayMultiplier;
+		Line.BasePay = FMath::RoundToInt(RawBasePay);
+		BestPay += Line.BasePay;
+
+		if (Outcome == EDeliveryOutcome::Delivered && Condition != ECargoCondition::Smashed)
+		{
+			Line.PayMultiplier = (Condition == ECargoCondition::Damaged ? DeliveryFees.DamagedPayMultiplier : 1.0f)
+				* (bLate ? DeliveryFees.LatePayMultiplier : 1.0f);
+			Line.Pay = FMath::RoundToInt(RawBasePay * Line.PayMultiplier);
+			++Summary.CratesDelivered;
+		}
+		else
+		{
+			// Undelivered, lost, forfeited, smashed or never unloaded: no pay (the fees are already on the ledger)
+			Line.PayMultiplier = 0.0f;
+			Line.Pay = 0;
+			++Summary.CratesLost;
+		}
+		Summary.GrossPay += Line.Pay;
+	};
+
+	const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(this);
+	const FDeliveryReceiptState* Receipt = Delivery ? &Delivery->GetReceipt() : nullptr;
+	if (Receipt && Receipt->bFrozen && Receipt->Entries.Num() > 0)
+	{
+		for (const FDeliveryReceiptEntry& Entry : Receipt->Entries)
+		{
+			AddCrateLine(Entry.ManifestId, Entry.CrateType, Entry.Outcome, Entry.Condition, Entry.DentCount, Entry.bLate);
+		}
+	}
+	else if (const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this))
+	{
+		for (const FCargoManifestEntry& Entry : Manifest->GetManifest().Entries)
+		{
+			const EDeliveryOutcome Outcome = Entry.bForfeited ? EDeliveryOutcome::Forfeited
+				: (Entry.bLost ? EDeliveryOutcome::Lost : EDeliveryOutcome::Pending);
+			AddCrateLine(Entry.ManifestId, Entry.CrateType, Outcome, ECargoCondition::Intact, 0, false);
+		}
+	}
+
+	// ---- Pre-flight ----
+	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+	bool bAllChecksDone = false;
+	if (Checklist)
+	{
+		const FPreflightChecklistState& State = Checklist->GetChecklist();
+		bAllChecksDone = State.bSnapshotTaken && State.Items.Num() > 0;
+		for (const FPreflightItemState& Item : State.Items)
+		{
+			Summary.ChecksSkipped += Item.CountsAsSkipped() ? 1 : 0;
+			Summary.ChecksFaked += Item.Outcome == EPreflightOutcome::Faked ? 1 : 0;
+			Summary.ConsequencesFired += Item.Consequence == EPreflightConsequenceState::Fired ? 1 : 0;
+			Summary.FixedInFlight += Item.Consequence == EPreflightConsequenceState::Fizzled ? 1 : 0;
+			// Done = signed and true at the snapshot; "done, not signed" does not count (Docs/Economy.md)
+			bAllChecksDone &= Item.Outcome == EPreflightOutcome::Done;
+		}
+		Summary.ChecklistLine = UPreflightChecklistComponent::BuildResultsLine(this);
+	}
+
+	// ---- Bonuses (stage 6d Should items, numbers in Docs/Economy.md) ----
+	if (Tuning.ByTheBookBonus > 0 && bAllChecksDone && !bLaunchSlotExpired)
+	{
+		FRunMoneyLine& Line = Summary.Bonuses.AddDefaulted_GetRef();
+		Line.Category = EMissionFeeCategory::Bonuses;
+		Line.Phase = EMissionPhase::PreflightChecks;
+		Line.Reason = LOCTEXT("BonusByTheBook", "By the book: all checks signed, launched on time");
+		Line.Amount = Tuning.ByTheBookBonus;
+	}
+
+	if (DeliveryFees.QuickTurnaroundBonus > 0 && Receipt && Receipt->bFrozen && Receipt->Entries.Num() > 0
+		&& !Receipt->SignedBy.IsEmpty() && Receipt->bSlotTimed && Receipt->SlotSecondsLeftAtFreeze >= DeliveryFees.QuickTurnaroundMinSecondsLeft)
+	{
+		const bool bAllIntactOnTime = !Receipt->Entries.ContainsByPredicate([](const FDeliveryReceiptEntry& Entry)
+		{
+			return Entry.Outcome != EDeliveryOutcome::Delivered || Entry.Condition != ECargoCondition::Intact || Entry.bLate;
+		});
+		if (bAllIntactOnTime)
+		{
+			FRunMoneyLine& Line = Summary.Bonuses.AddDefaulted_GetRef();
+			Line.Category = EMissionFeeCategory::Bonuses;
+			Line.Phase = EMissionPhase::CargoUnload;
+			Line.Reason = FText::Format(LOCTEXT("BonusQuickTurnaround", "Quick turnaround: every crate intact, signed with {0} to spare"),
+				FText::FromString(FormatRunTime(Receipt->SlotSecondsLeftAtFreeze)));
+			Line.Amount = DeliveryFees.QuickTurnaroundBonus;
+		}
+	}
+
+	for (const FRunMoneyLine& Bonus : Summary.Bonuses)
+	{
+		Summary.BonusTotal += Bonus.Amount;
+	}
+
+	// ---- Fees: every ledger line, whatever recorded it, grouped by category ----
+	for (const FMissionFeeEntry& Entry : Director->GetFeeLedger())
+	{
+		FRunMoneyLine& Line = Summary.Fees.AddDefaulted_GetRef();
+		Line.Category = Entry.Category;
+		Line.Phase = Entry.Phase;
+		Line.Reason = Entry.Reason;
+		Line.Amount = Entry.Amount;
+		Summary.FeeTotal += Entry.Amount;
+	}
+	for (const EMissionFeeCategory Category : TTMPayoutHelpers::PayoutCategoryOrder)
+	{
+		FRunCategoryTotal Total;
+		Total.Category = Category;
+		for (const FRunMoneyLine& Fee : Summary.Fees)
+		{
+			if (Fee.Category == Category)
+			{
+				Total.Total += Fee.Amount;
+				++Total.LineCount;
+			}
+		}
+		if (Total.LineCount > 0)
+		{
+			Summary.CategoryTotals.Add(Total);
+		}
+	}
+
+	// ---- Fuel ----
+	const URefuelComponent* Refuel = URefuelComponent::Get(this);
+	const FRefuelState* RefuelState = Refuel ? &Refuel->GetRefuelState() : nullptr;
+	Summary.ArrivalFuelPercent = RefuelTuning.ArrivalFuelPercent;
+	Summary.DepartureFuelPercent = RefuelTuning.ArrivalFuelPercent;
+	if (RefuelState)
+	{
+		Summary.bRefuelClosed = RefuelState->bClosed;
+		if (RefuelState->TankCapacityLitres > 0.0f)
+		{
+			Summary.ArrivalFuelPercent = RefuelState->GetArrivalPercent();
+			Summary.DepartureFuelPercent = RefuelState->GetTankPercent();
+		}
+		Summary.LitresPumped = RefuelState->PumpedLitres;
+		Summary.LitresSpilled = RefuelState->SpilledLitres;
+		Summary.Surges = RefuelState->Surges;
+		Summary.SurgesBraced = RefuelState->SurgesBraced;
+		Summary.PopOuts = RefuelState->PopOuts;
+	}
+
+	// ---- Money and the stamp ----
+	Summary.NetProfit = Summary.GrossPay + Summary.BonusTotal - Summary.FeeTotal;
+
+	// Best possible net: every manifest crate delivered intact and on time, minus a full fill from the arrival level at
+	// the depot price (the template's tank and arrival level, the same every run in milestone 3). Bonuses not counted.
+	const float FullFillLitres = RefuelTuning.TankLitres * FMath::Clamp(100.0f - RefuelTuning.ArrivalFuelPercent, 0.0f, 100.0f) / 100.0f;
+	Summary.BestPossiblePay = BestPay;
+	Summary.BestPossibleFuelBill = TTMPayoutHelpers::PayoutRunHasPhase(Director, EMissionPhase::Refuel)
+		? FMath::RoundToInt(FullFillLitres * FuelPrices.DepotFuelPricePerLitre) : 0;
+	Summary.BestPossibleNet = Summary.BestPossiblePay - Summary.BestPossibleFuelBill;
+	Summary.RatingRatio = Summary.BestPossibleNet > 0 ? static_cast<float>(Summary.NetProfit) / static_cast<float>(Summary.BestPossibleNet) : 0.0f;
+
+	if (Summary.NetProfit < 0)
+	{
+		Summary.Rating = ECrewRating::SeeMe;
+	}
+	else if (Summary.BestPossibleNet <= 0)
+	{
+		// Nothing to measure against (no contract pay on this run): not negative, so no complaint
+		Summary.Rating = ECrewRating::Adequate;
+	}
+	else if (Summary.RatingRatio >= Tuning.RatingExemplaryRatio && Summary.CratesLost == 0)
+	{
+		Summary.Rating = ECrewRating::Exemplary;
+	}
+	else if (Summary.RatingRatio >= Tuning.RatingAdequateRatio)
+	{
+		Summary.Rating = ECrewRating::Adequate;
+	}
+	else
+	{
+		Summary.Rating = ECrewRating::SeeMe;
+	}
+
+	const TArray<FText> Lines = TTMPayoutHelpers::PayoutGibbyLines(Summary.Rating);
+	Summary.GibbyLine = Lines.Num() > 0 ? Lines[FMath::Abs(GibbyLineSeed) % Lines.Num()] : FText::GetEmpty();
+
+	RunSummary = MoveTemp(Summary);
+
+	UE_LOG(LogPayout, Log, TEXT("Run summary built (#%d): pay %s + bonuses %s - fees %s = NET %s | best %s (pay %s - fuel %s) | ratio %.2f | %s."),
+		RunSummary.BuildSerial, *TTMPayoutHelpers::PayoutMoney(RunSummary.GrossPay), *TTMPayoutHelpers::PayoutMoney(RunSummary.BonusTotal),
+		*TTMPayoutHelpers::PayoutMoney(RunSummary.FeeTotal), *TTMPayoutHelpers::PayoutMoney(RunSummary.NetProfit),
+		*TTMPayoutHelpers::PayoutMoney(RunSummary.BestPossibleNet), *TTMPayoutHelpers::PayoutMoney(RunSummary.BestPossiblePay),
+		*TTMPayoutHelpers::PayoutMoney(RunSummary.BestPossibleFuelBill), RunSummary.RatingRatio, *GetRatingText(RunSummary.Rating).ToString());
+
+	MarkSummaryChanged();
+}
+
+void UPayoutComponent::MarkSummaryChanged()
+{
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+	OnRunSummaryChanged.Broadcast();
+}
+
+void UPayoutComponent::OnRep_RunSummary()
+{
+	OnRunSummaryChanged.Broadcast();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Any side
+
+bool UPayoutComponent::ShouldShowRunResults(const UObject* WorldContextObject)
+{
+	const UPayoutComponent* Payout = Get(WorldContextObject);
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+	if (!Payout || !Director || !Payout->RunSummary.bBuilt)
+	{
+		return false;
+	}
+	const EMissionPhase Phase = Director->GetCurrentPhase();
+	return Phase == EMissionPhase::Payout || Phase == EMissionPhase::Complete;
+}
+
+TSubclassOf<UUserWidget> UPayoutComponent::GetDefaultRunResultsWidgetClass()
+{
+	return URunResultsWidget::StaticClass();
+}
+
+bool UPayoutComponent::IsLocalPlayerTheHost(const APlayerController* LocalPlayerController)
+{
+	// The listen-server host's (or a standalone player's) machine is the server
+	return LocalPlayerController && LocalPlayerController->IsLocalController() && LocalPlayerController->GetNetMode() != NM_Client;
+}
+
+FText UPayoutComponent::GetRatingText(ECrewRating Rating)
+{
+	switch (Rating)
+	{
+	case ECrewRating::Exemplary:	return LOCTEXT("RatingExemplary", "EXEMPLARY");
+	case ECrewRating::Adequate:		return LOCTEXT("RatingAdequate", "ADEQUATE");
+	case ECrewRating::SeeMe:		return LOCTEXT("RatingSeeMe", "SEE ME");
+	default:						return FText::GetEmpty();
+	}
+}
+
+FLinearColor UPayoutComponent::GetRatingColor(ECrewRating Rating)
+{
+	switch (Rating)
+	{
+	case ECrewRating::Exemplary:	return FLinearColor(FColor::FromHex(TEXT("1F7A8C")));	// Cabin Teal
+	case ECrewRating::Adequate:		return FLinearColor(FColor::FromHex(TEXT("FF7A2F")));	// Shuttle Orange
+	case ECrewRating::SeeMe:		return FLinearColor(FColor::FromHex(TEXT("E63946")));	// Hazard Red
+	default:						return FLinearColor(FColor::FromHex(TEXT("4A5266")));	// Panel Slate
+	}
+}
+
+FText UPayoutComponent::GetCrateOutcomeText(EDeliveryOutcome Outcome)
+{
+	switch (Outcome)
+	{
+	case EDeliveryOutcome::Delivered:	return LOCTEXT("OutcomeDelivered", "Delivered");
+	case EDeliveryOutcome::Undelivered:	return LOCTEXT("OutcomeUndelivered", "Undelivered (returned to sender)");
+	case EDeliveryOutcome::Lost:		return LOCTEXT("OutcomeLost", "Lost");
+	case EDeliveryOutcome::Forfeited:	return LOCTEXT("OutcomeForfeited", "Forfeited (left at the gate)");
+	default:							return LOCTEXT("OutcomePending", "Not unloaded");
+	}
+}
+
+FText UPayoutComponent::FormatMoney(int32 Amount)
+{
+	return FText::AsNumber(Amount);
+}
+
+FString UPayoutComponent::FormatRunTime(float Seconds)
+{
+	const int32 Whole = FMath::Max(0, FMath::RoundToInt(Seconds));
+	return FString::Printf(TEXT("%d:%02d"), Whole / 60, Whole % 60);
+}
+
+FString UPayoutComponent::BuildPayoutLine(const UObject* WorldContextObject, FLinearColor& OutColor)
+{
+	OutColor = FLinearColor::White;
+
+	const UPayoutComponent* Payout = Get(WorldContextObject);
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+	if (!Payout || !Director)
+	{
+		return FString();
+	}
+
+	const EMissionPhase Phase = Director->GetCurrentPhase();
+	if (Phase != EMissionPhase::Payout && Phase != EMissionPhase::Complete)
+	{
+		return FString();
+	}
+
+	const FRunSummary& Summary = Payout->RunSummary;
+	if (!Summary.bBuilt)
+	{
+		return TEXT("Payout: closing the books...");
+	}
+
+	if (Summary.NetProfit < 0)
+	{
+		OutColor = FLinearColor(1.0f, 0.25f, 0.25f);
+	}
+
+	const FString BonusText = Summary.BonusTotal > 0 ? FString::Printf(TEXT(" | bonus %s"), *TTMPayoutHelpers::PayoutMoney(Summary.BonusTotal)) : FString();
+	return FString::Printf(TEXT("Payout: pay %s%s | fees %s | %s %s | %s%s"),
+		*TTMPayoutHelpers::PayoutMoney(Summary.GrossPay), *BonusText, *TTMPayoutHelpers::PayoutMoney(Summary.FeeTotal),
+		Summary.NetProfit < 0 ? TEXT("NET LOSS") : TEXT("NET"), *TTMPayoutHelpers::PayoutMoney(Summary.NetProfit),
+		*GetRatingText(Summary.Rating).ToString(), Summary.bFinal ? TEXT(" | final") : TEXT(""));
+}
+
+void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
+{
+	const FRunSummary& Summary = RunSummary;
+	if (!Summary.bBuilt)
+	{
+		OutLines.Add(TEXT("Payout: no run summary yet (built on entering Payout)."));
+		if (HasServerAuthority())
+		{
+			FString WhyNot;
+			const bool bReady = AreSourcesReady(WhyNot);
+			OutLines.Add(FString::Printf(TEXT("  Server: sources %s%s%s."), bReady ? TEXT("ready") : TEXT("not ready: "), *WhyNot,
+				SourceWaitStartTime >= 0.0 ? TEXT(" (waiting)") : TEXT("")));
+		}
+		return;
+	}
+
+	OutLines.Add(FString::Printf(TEXT("Statement #%d%s: %s | %s run to %s | run time %s | crew: %s | host: %s"),
+		Summary.BuildSerial, Summary.bFinal ? TEXT(" (FINAL)") : TEXT(""), *Summary.ContractName.ToString(),
+		*UMissionDirectorComponent::GetRunTypeDisplayName(Summary.RunType).ToString(), *Summary.DestinationName.ToString(),
+		*FormatRunTime(Summary.RunTimeSeconds), *FString::Join(Summary.CrewNames, TEXT(", ")),
+		Summary.HostName.IsEmpty() ? TEXT("-") : *Summary.HostName));
+
+	OutLines.Add(FString::Printf(TEXT("Crates (%d delivered, %d lost/forfeited/undelivered):"), Summary.CratesDelivered, Summary.CratesLost));
+	for (const FRunCrateLine& Line : Summary.Crates)
+	{
+		OutLines.Add(FString::Printf(TEXT("  %s: %s | %s (%d dents) | %s | base %s x%.2f = %s"),
+			*Line.Label, *GetCrateOutcomeText(Line.Outcome).ToString(),
+			Line.Condition == ECargoCondition::Intact ? TEXT("Intact") : (Line.Condition == ECargoCondition::Damaged ? TEXT("Damaged") : TEXT("Smashed")),
+			Line.DentCount, Line.bLate ? TEXT("late") : TEXT("on time"),
+			*TTMPayoutHelpers::PayoutMoney(Line.BasePay), Line.PayMultiplier, *TTMPayoutHelpers::PayoutMoney(Line.Pay)));
+	}
+	OutLines.Add(FString::Printf(TEXT("  Contract pay: %s"), *TTMPayoutHelpers::PayoutMoney(Summary.GrossPay)));
+
+	for (const FRunMoneyLine& Bonus : Summary.Bonuses)
+	{
+		OutLines.Add(FString::Printf(TEXT("Bonus: %s +%s"), *Bonus.Reason.ToString(), *TTMPayoutHelpers::PayoutMoney(Bonus.Amount)));
+	}
+
+	OutLines.Add(FString::Printf(TEXT("Pre-flight: %s"), Summary.ChecklistLine.IsEmpty() ? TEXT("(no snapshot)") : *Summary.ChecklistLine));
+	OutLines.Add(FString::Printf(TEXT("Fuel%s: arrived %.0f%% | left %.0f%% | %.0f L pumped | %.0f L spilled | surges braced %d of %d | pop-outs %d"),
+		Summary.bRefuelClosed ? TEXT("") : TEXT(" (refuel not closed)"), Summary.ArrivalFuelPercent, Summary.DepartureFuelPercent,
+		Summary.LitresPumped, Summary.LitresSpilled, Summary.SurgesBraced, Summary.Surges, Summary.PopOuts));
+
+	OutLines.Add(FString::Printf(TEXT("Fees (%d line(s)):"), Summary.Fees.Num()));
+	for (const FRunCategoryTotal& Total : Summary.CategoryTotals)
+	{
+		OutLines.Add(FString::Printf(TEXT("  %s: %s"), *UMissionDirectorComponent::GetFeeCategoryDisplayName(Total.Category).ToString(),
+			*TTMPayoutHelpers::PayoutMoney(Total.Total)));
+		for (const FRunMoneyLine& Fee : Summary.Fees)
+		{
+			if (Fee.Category == Total.Category)
+			{
+				OutLines.Add(FString::Printf(TEXT("    %s (%s) %s"), *Fee.Reason.ToString(),
+					*UMissionDirectorComponent::GetPhaseDisplayName(Fee.Phase).ToString(), *TTMPayoutHelpers::PayoutMoney(Fee.Amount)));
+			}
+		}
+	}
+
+	OutLines.Add(FString::Printf(TEXT("Pay %s + bonuses %s - fees %s = %s %s"),
+		*TTMPayoutHelpers::PayoutMoney(Summary.GrossPay), *TTMPayoutHelpers::PayoutMoney(Summary.BonusTotal),
+		*TTMPayoutHelpers::PayoutMoney(Summary.FeeTotal), Summary.NetProfit < 0 ? TEXT("NET LOSS") : TEXT("NET PROFIT"),
+		*TTMPayoutHelpers::PayoutMoney(Summary.NetProfit)));
+	OutLines.Add(FString::Printf(TEXT("Best possible net %s (pay %s - full fill %s) | ratio %.2f | stamp %s: \"%s\""),
+		*TTMPayoutHelpers::PayoutMoney(Summary.BestPossibleNet), *TTMPayoutHelpers::PayoutMoney(Summary.BestPossiblePay),
+		*TTMPayoutHelpers::PayoutMoney(Summary.BestPossibleFuelBill), Summary.RatingRatio,
+		*GetRatingText(Summary.Rating).ToString(), *Summary.GibbyLine.ToString()));
+
+	if (HasServerAuthority())
+	{
+		OutLines.Add(FString::Printf(TEXT("Server: launch slot ran out %s | gave up waiting %s | OnRunCompleted fired %s | next run queued %s"),
+			bLaunchSlotExpired ? TEXT("yes") : TEXT("no"), bGaveUpWaiting ? TEXT("yes") : TEXT("no"),
+			bRunCompletedFired ? TEXT("yes") : TEXT("no"), bNextRunQueued ? TEXT("yes") : TEXT("no")));
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: next run
+
+bool UPayoutComponent::IsHostController(const APlayerController* PlayerController)
+{
+	// On the listen server the host's controller is the local one; a remote client's controller is not
+	return PlayerController && PlayerController->HasAuthority() && PlayerController->IsLocalController();
+}
+
+bool UPayoutComponent::TryRequestNextRun(APlayerController* User, const UObject* WorldContextObject, bool bRequireHost, const TCHAR* Source, FString& OutMessage)
+{
+	UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	UPayoutComponent* Payout = Get(WorldContextObject);
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+	AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
+	if (!World || !Payout || !Director || !Payout->HasServerAuthority())
+	{
+		OutMessage = TEXT("[Mission] Next run rejected: no payout or mission director (see the server log).");
+		return false;
+	}
+	if (!GameMode)
+	{
+		OutMessage = TEXT("[Mission] Next run rejected: the game mode is not AToTheMoonGameMode.");
+		return false;
+	}
+
+	const EMissionPhase Phase = Director->GetCurrentPhase();
+	if (Phase != EMissionPhase::Payout && Phase != EMissionPhase::Complete)
+	{
+		OutMessage = FString::Printf(TEXT("[Mission] Next run rejected: only from the results screen (now in %s)."),
+			*UMissionDirectorComponent::GetPhaseDisplayName(Phase).ToString());
+		return false;
+	}
+
+	const FString UserName = GetNameSafe(User ? User->PlayerState.Get() : nullptr);
+	if (bRequireHost && !IsHostController(User))
+	{
+		UE_LOG(LogPayout, Warning, TEXT("%s from %s refused: only the host starts the next run."), Source, *UserName);
+		OutMessage = TEXT("[Mission] Only the host can start the next run.");
+		return false;
+	}
+
+	if (Payout->bNextRunQueued)
+	{
+		OutMessage = TEXT("[Mission] The next run is already on its way.");
+		return false;
+	}
+
+	// Payout -> Complete (the director finishes the mission; our Complete handler finalises the summary)
+	if (Phase == EMissionPhase::Payout)
+	{
+		Director->AdvancePhase();
+	}
+
+	// Never start the next run on an unfinished bill: if the Complete handler is still waiting, close it now
+	if (!Payout->RunSummary.bFinal || !Payout->bRunCompletedFired)
+	{
+		Payout->FinaliseRun();
+	}
+
+	const EMissionRunType RunType = Director->GetPhaseState().RunType;
+	Payout->bNextRunQueued = true;
+	const int32 ForMissionSerial = Payout->MissionSerial;
+	World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Payout, [Payout, RunType, ForMissionSerial]()
+	{
+		Payout->StartQueuedNextRun(RunType, ForMissionSerial);
+	}));
+
+	UE_LOG(LogPayout, Log, TEXT("%s by %s: run complete, a new %s run starts next tick."), Source, *UserName,
+		*UMissionDirectorComponent::GetRunTypeDisplayName(RunType).ToString());
+	OutMessage = FString::Printf(TEXT("[Mission] %s: next run. A new %s run starts at the boarding gate."), Source,
+		*UMissionDirectorComponent::GetRunTypeDisplayName(RunType).ToString());
+	return true;
+}
+
+void UPayoutComponent::StartQueuedNextRun(EMissionRunType RunType, int32 ForMissionSerial)
+{
+	if (ForMissionSerial != MissionSerial)
+	{
+		UE_LOG(LogPayout, Log, TEXT("Next run: another mission started first; nothing to do."));
+		return;
+	}
+	bNextRunQueued = false;
+
+	UWorld* World = GetWorld();
+	AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
+	if (!GameMode || !GameMode->StartMission(RunType))
+	{
+		UE_LOG(LogPayout, Error, TEXT("Next run: StartMission failed (see the mission log)."));
+	}
+}
+
+#undef LOCTEXT_NAMESPACE

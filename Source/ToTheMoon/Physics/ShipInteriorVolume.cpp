@@ -105,9 +105,13 @@ AShipInteriorVolume::AShipInteriorVolume()
 
 	CameraShakeClass = UShipRumbleCameraShake::StaticClass();
 
-	// Launch: knocks count 6x while the ship climbs (a 70 cm/s slide into the door counts as 420: Fragile and Heavy dent,
-	// Standard with a jolt on top; Small only with the gyro off). Placed volumes pick this up unless they override it.
-	LaunchShakeTuning.ImpactSpeedScale = 6.f;
+	// Launch: knocks count 10x while the ship climbs, on up to ImpactScaleMaxClosingCmS (100) of linear closing speed.
+	// Round 2 test at 6x: a run's hardest knock closed at 35-60 cm/s (counted 200-330), so Fragile dented 1 run in 6 and
+	// Standard never. At 10x the same knocks count 350-600: Fragile (300) dents nearly every launch, Standard (500) when its
+	// knock closes at 50+ (some launches), Small (700) needs 70+ (a jolt at gyro-off intensity: rare). Heavy dented 5 runs
+	// in 6 at its old 350; its threshold is now 450 (DA_CrateType_Heavy, needs 45+: some launches). Placed volumes pick
+	// this up unless they override it.
+	LaunchShakeTuning.ImpactSpeedScale = 10.f;
 
 	// Docking brake (Docs/ArrivalUnload_Plan.md section 2): about 0.3 g toward the nose with small jolts, ramped in and
 	// out, over the plan's T+0.5..T+7 s. Friction is not scaled by the envelope, so a crate (mu 0.8) only gains speed

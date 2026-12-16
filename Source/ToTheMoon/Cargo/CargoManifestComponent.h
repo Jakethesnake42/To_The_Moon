@@ -102,6 +102,13 @@ private:
 	/** Puts every crate in the level back on its placed spot and builds a fresh manifest. */
 	void ResetForNewMission(EMissionRunType RunType);
 
+	/**
+	 *  Server, the tick after ResetForNewMission: a crate that was aboard or locked (strapped) when MissionStart ran was
+	 *  unlocked and teleported in one frame; it is put on its placed spot once more now that it simulates (logged with
+	 *  how far off it was), and the hold count is redone. A strapped crate otherwise went missing from the next count.
+	 */
+	void CheckCratesSettledAfterReset();
+
 	/** Starts the hold check (entering Boarding). */
 	void OpenManifest();
 
@@ -139,6 +146,12 @@ private:
 
 	/** Server: the hold check timer (runs only while the manifest is open). */
 	FTimerHandle HoldCheckTimerHandle;
+
+	/** Server: the settle check one tick after a reset. */
+	FTimerHandle ResetSettleTimerHandle;
+
+	/** Server: the crates that were aboard or locked when the reset ran (the settle check puts these back again). */
+	TArray<TWeakObjectPtr<AActor>> CratesLockedAtReset;
 
 	/** Server: cached hold volumes. */
 	TArray<TWeakObjectPtr<AHoldVolume>> CachedHoldVolumes;

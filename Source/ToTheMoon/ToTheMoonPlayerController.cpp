@@ -27,6 +27,8 @@
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Arrival/CargoDeliveryComponent.h"
+#include "Refuel/RefuelComponent.h"
+#include "Payout/PayoutComponent.h"
 #include "Cargo/CargoItemComponent.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
@@ -133,6 +135,10 @@ namespace TTMUseInteractionHelpers
 	// Server: a client-reported hold time above this is nonsense and gets clamped (seconds).
 	constexpr float UseMaxReportedHoldSeconds = 60.0f;
 
+	// Server, continuous holds: something may pass between the eyes and the target this long (a crate swinging by)
+	// before the hold ends for lost sight.
+	constexpr float UseContinuousSightGraceSeconds = 0.3f;
+
 	FString DescribeUser(const APlayerController* PC)
 	{
 		return GetNameSafe(PC ? PC->PlayerState.Get() : nullptr);
@@ -147,6 +153,9 @@ void AToTheMoonPlayerController::PlayerTick(float DeltaTime)
 	{
 		return;
 	}
+
+	// The results screen (Payout / Complete) comes and goes with the replicated phase and summary
+	RefreshRunResultsVisibility();
 
 	UseFocusActor = TraceForUsable();
 
@@ -182,7 +191,42 @@ void AToTheMoonPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReaso
 		World->GetTimerManager().ClearTimer(ServerUseTimerHandle);
 	}
 
+	if (RunResultsWidget)
+	{
+		RunResultsWidget->RemoveFromParent();
+		RunResultsWidget = nullptr;
+	}
+
 	Super::EndPlay(EndPlayReason);
+}
+
+void AToTheMoonPlayerController::OnUnPossess()
+{
+	// No pawn, no hands: end the hold (a dead man's handle stops the pump)
+	if (HasAuthority() && ServerUseTarget.IsValid())
+	{
+		ServerFinishUse(false, true, TEXT("cancelled: unpossessed"));
+	}
+
+	Super::OnUnPossess();
+}
+
+void AToTheMoonPlayerController::ServerEndAllUsesOn(AActor* Target, const FString& Why)
+{
+	UWorld* World = Target ? Target->GetWorld() : nullptr;
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return;
+	}
+
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(It->Get());
+		if (PC && PC->ServerUseTarget.Get() == Target)
+		{
+			PC->ServerFinishUse(false, true, FString::Printf(TEXT("cancelled by the target: %s"), *Why));
+		}
+	}
 }
 
 AActor* AToTheMoonPlayerController::TraceForUsable() const
@@ -206,6 +250,13 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 		{
 			return HitActor;
 		}
+
+		// A prop that stands for a usable actor (the seated depot nozzle stands for the fuel port: Use on it braces)
+		AActor* Redirect = URefuelComponent::GetUseRedirect(HitActor);
+		if (Redirect && Redirect->Implements<UUseInteractable>())
+		{
+			return Redirect;
+		}
 	}
 	return nullptr;
 }
@@ -217,6 +268,12 @@ float AToTheMoonPlayerController::GetLocalUseProgress() const
 	if (!Usable || !World)
 	{
 		return -1.0f;
+	}
+
+	// A continuous hold has no progress: 0 just means "holding"
+	if (Usable->IsContinuousHold())
+	{
+		return 0.0f;
 	}
 
 	const float HoldSeconds = Usable->GetUseHoldSeconds();
@@ -329,7 +386,16 @@ void AToTheMoonPlayerController::ServerBeginUse_Implementation(AActor* Target, u
 	ServerUseTarget = Target;
 	ServerUseHoldId = HoldId;
 	ServerUseStartTime = GetWorld()->GetTimeSeconds();
+	ServerUseSightLostTime = -1.0;
 	Usable->OnUseStarted(this);
+
+	// A continuous hold never completes: the tick only checks reach, sight and the target's own rule
+	if (Usable->IsContinuousHold())
+	{
+		UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s: accepted, continuous hold."), HoldId, *GetNameSafe(Target), *User);
+		GetWorld()->GetTimerManager().SetTimer(ServerUseTimerHandle, this, &AToTheMoonPlayerController::ServerTickUse, 0.05f, true);
+		return;
+	}
 
 	const float HoldSeconds = Usable->GetUseHoldSeconds();
 	UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s: accepted, hold %.2f s."), HoldId, *GetNameSafe(Target), *User, HoldSeconds);
@@ -363,6 +429,13 @@ void AToTheMoonPlayerController::ServerEndUse_Implementation(uint8 HoldId, float
 	}
 
 	const IUseInteractable* HeldUsable = Cast<IUseInteractable>(Target);
+	if (HeldUsable && HeldUsable->IsContinuousHold())
+	{
+		ServerFinishUse(false, false, FString::Printf(TEXT("released: continuous hold ended after %.2f s (client held %.2f s)"),
+			static_cast<float>(GetWorld()->GetTimeSeconds() - ServerUseStartTime), ReportedSeconds));
+		return;
+	}
+
 	const float HoldSeconds = HeldUsable ? HeldUsable->GetUseHoldSeconds() : 0.0f;
 	const float ServerSeconds = static_cast<float>(GetWorld()->GetTimeSeconds() - ServerUseStartTime);
 	const float Allowance = GetUseHoldLagAllowance(HoldSeconds);
@@ -427,6 +500,31 @@ void AToTheMoonPlayerController::ServerTickUse()
 		return;
 	}
 
+	if (Usable->IsContinuousHold())
+	{
+		// Held for as long as the player stays in reach and sight and the target still allows it
+		const double Now = GetWorld()->GetTimeSeconds();
+		if (HasUseLineOfSight(Target))
+		{
+			ServerUseSightLostTime = -1.0;
+		}
+		else if (ServerUseSightLostTime < 0.0)
+		{
+			ServerUseSightLostTime = Now;
+		}
+		else if (Now - ServerUseSightLostTime >= TTMUseInteractionHelpers::UseContinuousSightGraceSeconds)
+		{
+			ServerFinishUse(false, true, TEXT("cancelled: lost sight of it"));
+			return;
+		}
+
+		if (!Usable->CanContinueUse(this))
+		{
+			ServerFinishUse(false, true, TEXT("cancelled: the target ended the hold"));
+		}
+		return;
+	}
+
 	const float ServerSeconds = static_cast<float>(GetWorld()->GetTimeSeconds() - ServerUseStartTime);
 	if (ServerSeconds >= Usable->GetUseHoldSeconds())
 	{
@@ -443,6 +541,14 @@ void AToTheMoonPlayerController::ServerFinishUse(bool bCompleted, bool bNotifyCl
 
 	AActor* Target = ServerUseTarget.Get();
 	ServerUseTarget.Reset();
+	ServerUseSightLostTime = -1.0;
+
+	// A continuous hold never completes, whatever the caller says
+	const IUseInteractable* EndedUsable = Cast<IUseInteractable>(Target);
+	if (bCompleted && EndedUsable && EndedUsable->IsContinuousHold())
+	{
+		bCompleted = false;
+	}
 
 	UE_LOG(LogCargo, Log, TEXT("Use %s #%d on %s by %s: %s"), bCompleted ? TEXT("complete") : TEXT("stop"),
 		ServerUseHoldId, *GetNameSafe(Target), *TTMUseInteractionHelpers::DescribeUser(this), *Why);
@@ -519,7 +625,8 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 	for (const FVector& AimPoint : AimPoints)
 	{
 		FHitResult Hit;
-		if (!World->LineTraceSingleByChannel(Hit, EyeLocation, AimPoint, ECC_Visibility, Params) || Hit.GetActor() == Target)
+		if (!World->LineTraceSingleByChannel(Hit, EyeLocation, AimPoint, ECC_Visibility, Params) || Hit.GetActor() == Target
+			|| URefuelComponent::GetUseRedirect(Hit.GetActor()) == Target)
 		{
 			return true;
 		}
@@ -648,7 +755,8 @@ void AToTheMoonPlayerController::MissionStatus()
 
 		for (const FMissionFeeEntry& Fee : Director->GetFeeLedger())
 		{
-			PrintMissionDebug(FString::Printf(TEXT("  Fee: %d  %s"), Fee.Amount, *Fee.Reason.ToString()));
+			PrintMissionDebug(FString::Printf(TEXT("  Fee: %d  [%s]  %s"), Fee.Amount,
+				*UMissionDirectorComponent::GetFeeCategoryDisplayName(Fee.Category).ToString(), *Fee.Reason.ToString()));
 		}
 	}
 #endif
@@ -1415,12 +1523,246 @@ void AToTheMoonPlayerController::ServerCrateDamage_Implementation(const FString&
 #endif
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Refuel and payout debug commands (stages 5 and 6). Thin forwarders: the work is in URefuelComponent and
+// UPayoutComponent. Status commands print this machine's replicated view; the rest run on the server.
+
+namespace TTMRefuelPayoutCmdHelpers
+{
+	/** Server: answers the player who typed a refuel / payout command and logs it. Message carries its own prefix. */
+	void ReplyDepotCommand(APlayerController* Requester, const FString& Message)
+	{
+		UE_LOG(LogMission, Log, TEXT("%s (requested by %s)"), *Message, *GetNameSafe(Requester ? Requester->PlayerState : nullptr));
+		if (Requester)
+		{
+			Requester->ClientMessage(Message);
+		}
+	}
+}
+
+void AToTheMoonPlayerController::RefuelStatus()
+{
+#if !UE_BUILD_SHIPPING
+	const URefuelComponent* Refuel = URefuelComponent::Get(this);
+	if (!Refuel)
+	{
+		PrintMissionDebug(TEXT("Refuel: none (game state is not AToTheMoonGameState)."));
+		return;
+	}
+
+	FLinearColor LineColor;
+	const FString RefuelLine = URefuelComponent::BuildRefuelLine(this, LineColor);
+	if (!RefuelLine.IsEmpty())
+	{
+		PrintMissionDebug(RefuelLine);
+	}
+
+	TArray<FString> Lines;
+	Refuel->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::NozzleToPort()
+{
+#if !UE_BUILD_SHIPPING
+	ServerNozzleToPort();
+#endif
+}
+
+void AToTheMoonPlayerController::RefuelFill(float Percent)
+{
+#if !UE_BUILD_SHIPPING
+	ServerRefuelFill(Percent);
+#endif
+}
+
+void AToTheMoonPlayerController::FuelSurge()
+{
+#if !UE_BUILD_SHIPPING
+	ServerFuelSurge();
+#endif
+}
+
+void AToTheMoonPlayerController::Depart()
+{
+#if !UE_BUILD_SHIPPING
+	ServerDepart();
+#endif
+}
+
+void AToTheMoonPlayerController::PayoutStatus()
+{
+#if !UE_BUILD_SHIPPING
+	const UPayoutComponent* Payout = UPayoutComponent::Get(this);
+	if (!Payout)
+	{
+		PrintMissionDebug(TEXT("Payout: none (game state is not AToTheMoonGameState)."));
+		return;
+	}
+
+	FLinearColor LineColor;
+	const FString PayoutLine = UPayoutComponent::BuildPayoutLine(this, LineColor);
+	if (!PayoutLine.IsEmpty())
+	{
+		PrintMissionDebug(PayoutLine);
+	}
+
+	TArray<FString> Lines;
+	Payout->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::NextRun()
+{
+#if !UE_BUILD_SHIPPING
+	ServerRequestNextRun(true);
+#endif
+}
+
+void AToTheMoonPlayerController::RequestNextRun()
+{
+	ServerRequestNextRun(false);
+}
+
+void AToTheMoonPlayerController::ServerNozzleToPort_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	FString Message;
+	URefuelComponent::DebugNozzleToPort(this, Message);
+	TTMRefuelPayoutCmdHelpers::ReplyDepotCommand(this, Message);
+#endif
+}
+
+void AToTheMoonPlayerController::ServerRefuelFill_Implementation(float Percent)
+{
+#if !UE_BUILD_SHIPPING
+	// Never trust the number as sent
+	const float SafePercent = FMath::IsFinite(Percent) ? FMath::Clamp(Percent, 0.0f, 100.0f) : 0.0f;
+	FString Message;
+	URefuelComponent::DebugSetTankPercent(this, SafePercent, Message);
+	TTMRefuelPayoutCmdHelpers::ReplyDepotCommand(this, Message);
+#endif
+}
+
+void AToTheMoonPlayerController::ServerFuelSurge_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	FString Message;
+	URefuelComponent::DebugForceSurge(this, Message);
+	TTMRefuelPayoutCmdHelpers::ReplyDepotCommand(this, Message);
+#endif
+}
+
+void AToTheMoonPlayerController::ServerDepart_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	// Same server path as finishing the hold on the launch key during Refuel (no reach, no hold time)
+	FString Message;
+	URefuelComponent::TryDepart(this, this, TEXT("Depart command"), Message);
+	TTMRefuelPayoutCmdHelpers::ReplyDepotCommand(this, Message);
+#endif
+}
+
+void AToTheMoonPlayerController::ServerRequestNextRun_Implementation(bool bDebugAnyPlayer)
+{
+	// CONTINUE ships; the any-player debug path does not
+#if UE_BUILD_SHIPPING
+	bDebugAnyPlayer = false;
+#endif
+	FString Message;
+	UPayoutComponent::TryRequestNextRun(this, this, !bDebugAnyPlayer, bDebugAnyPlayer ? TEXT("NextRun command") : TEXT("CONTINUE"), Message);
+	TTMRefuelPayoutCmdHelpers::ReplyDepotCommand(this, Message);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Run results screen hook (local). Stage 6b supplies the widget (UPayoutComponent::GetDefaultRunResultsWidgetClass).
+
+void AToTheMoonPlayerController::RefreshRunResultsVisibility()
+{
+	const bool bWanted = UPayoutComponent::ShouldShowRunResults(this);
+	if (bWanted != bRunResultsShown)
+	{
+		ShowRunResults(bWanted);
+	}
+}
+
+void AToTheMoonPlayerController::ShowRunResults(bool bShow)
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	bRunResultsShown = bShow;
+
+	if (bShow)
+	{
+		if (!RunResultsWidget)
+		{
+			const TSubclassOf<UUserWidget> WidgetClass = RunResultsWidgetClass ? RunResultsWidgetClass : UPayoutComponent::GetDefaultRunResultsWidgetClass();
+			if (!WidgetClass)
+			{
+				if (!bWarnedNoRunResultsWidget)
+				{
+					bWarnedNoRunResultsWidget = true;
+					UE_LOG(LogMission, Log, TEXT("Results screen: no widget class yet; the HUD payout line stands in."));
+				}
+				return;
+			}
+			RunResultsWidget = CreateWidget<UUserWidget>(this, WidgetClass);
+		}
+
+		if (!RunResultsWidget)
+		{
+			return;
+		}
+
+		if (!RunResultsWidget->IsInViewport())
+		{
+			RunResultsWidget->AddToPlayerScreen(10);
+		}
+
+		// The pawn stands still behind the screen: UI input only, mouse on. Esc does not close it.
+		StopLocalUse(TEXT("results screen"));
+		FInputModeUIOnly InputMode;
+		InputMode.SetWidgetToFocus(RunResultsWidget->TakeWidget());
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		SetInputMode(InputMode);
+		SetShowMouseCursor(true);
+		bRunResultsOwnsInput = true;
+		UE_LOG(LogMission, Log, TEXT("Results screen shown."));
+		return;
+	}
+
+	if (RunResultsWidget)
+	{
+		RunResultsWidget->RemoveFromParent();
+		RunResultsWidget = nullptr;
+	}
+
+	if (bRunResultsOwnsInput)
+	{
+		bRunResultsOwnsInput = false;
+		SetInputMode(FInputModeGameOnly());
+		SetShowMouseCursor(false);
+		UE_LOG(LogMission, Log, TEXT("Results screen closed."));
+	}
+}
+
 void AToTheMoonPlayerController::ClientMessage_Implementation(const FString& S, FName Type, float MsgLifeTime)
 {
 	Super::ClientMessage_Implementation(S, Type, MsgLifeTime);
 
 	// Player notices (refusals, "you were shuttled aboard", command replies) also show on screen for a few seconds
-	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]") };
+	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]"), TEXT("[Depot]") };
 	for (const TCHAR* Prefix : NoticePrefixes)
 	{
 		if (S.StartsWith(Prefix))

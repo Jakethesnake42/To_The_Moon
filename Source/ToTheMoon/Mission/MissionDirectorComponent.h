@@ -56,9 +56,16 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool ForceExpireTimer();
 
-	/** Adds a line to the fee ledger. Future stages use this for their own fees (e.g. per-crate late fees). */
+	/**
+	 *  Adds a line to the fee ledger. Every caller names the statement group (Docs/RefuelPayout_Plan.md, Decision 9);
+	 *  Other is the fallback and logs a warning so the line gets a real category. Amount is a positive charge; bonuses
+	 *  are not ledger lines (the payout puts them on the run summary, stage 6d).
+	 */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
-	void RecordFee(EMissionPhase Phase, const FText& Reason, int32 Amount);
+	void RecordFee(EMissionPhase Phase, const FText& Reason, int32 Amount, EMissionFeeCategory FeeCategory = EMissionFeeCategory::Other);
+
+	/** Display name of a fee category ("Late fees", "Cargo losses", ...), for the HUD, logs and the results screen. */
+	static FText GetFeeCategoryDisplayName(EMissionFeeCategory FeeCategory);
 
 	// ---- Any side ----
 
@@ -132,6 +139,10 @@ private:
 	double GetServerWorldTime() const;
 
 	void EnterPhaseAtIndex(int32 Index);
+
+	/** Server: the scale for a timed phase starting now: SoloTimerMultiplier with exactly one player, else 1. */
+	float GetTimerScaleForPhaseStart() const;
+
 	void CompleteMission();
 	void HandlePhaseTimerElapsed();
 	void HandleAutoAdvanceElapsed(int32 PhaseSerial);
@@ -158,6 +169,13 @@ private:
 
 	/** Server: the current phase's auto-advance (AutoAdvanceSeconds). */
 	FTimerHandle AutoAdvanceTimerHandle;
+
+	/**
+	 *  Server: this mission's solo timer multiplier (template, or the template defaults), set in StartMission. Applied
+	 *  to a timed phase's TimerSeconds when it starts with exactly one player (Docs/Economy.md, "Co-op scaling"). The
+	 *  replicated PhaseDuration carries the scaled length, so clients need nothing else.
+	 */
+	float SoloTimerMultiplier = 1.0f;
 
 	/** Client: what we last broadcast, so OnRep only fires events for real changes. */
 	EMissionPhase LastSeenPhase = EMissionPhase::None;

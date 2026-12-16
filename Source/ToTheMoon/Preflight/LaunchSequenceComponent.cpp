@@ -682,7 +682,7 @@ void ULaunchSequenceComponent::FinishLaunch(const FString& Why)
 				++ShiftedCount;
 				TotalFees += FMath::Max(0, Fees.LoadShiftedFeePerCrate);
 				ChargeFee(FText::Format(LOCTEXT("FeeLoadShifted", "Load shifted in launch: {0}"), FText::FromString(Record.Label)),
-					Fees.LoadShiftedFeePerCrate, EMissionPhase::Launch);
+					Fees.LoadShiftedFeePerCrate, EMissionFeeCategory::Consequences, EMissionPhase::Launch);
 				UE_LOG(LogPreflight, Log, TEXT("  %s shifted %.0f cm in the launch."), *Record.Label, Moved);
 			}
 		}
@@ -1116,6 +1116,12 @@ void ULaunchSequenceComponent::GroundCrewSweep()
 			continue;
 		}
 
+		// The depot's own props (the depot nozzle) are hidden and locked at home: never the ground crew's to take
+		if (Actor->ActorHasTag(ExteriorDepotTag))
+		{
+			continue;
+		}
+
 		const FCargoManifestEntry* Entry = Manifest ? Manifest->FindEntryForCrate(Actor) : nullptr;
 
 		// Forfeited crates: the manifest charged them and takes them back on entering Launch; this covers a debug
@@ -1153,7 +1159,7 @@ void ULaunchSequenceComponent::GroundCrewSweep()
 		++Swept;
 
 		UE_LOG(LogPreflight, Log, TEXT("Ground crew took %s off the dock at lift-off%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
-		ChargeFee(FText::Format(LOCTEXT("FeeLeftOnDock", "Left on the dock at launch: {0}"), FText::FromString(Label)), Fee);
+		ChargeFee(FText::Format(LOCTEXT("FeeLeftOnDock", "Left on the dock at launch: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
 	}
 
 	if (Swept > 0)
@@ -1164,11 +1170,30 @@ void ULaunchSequenceComponent::GroundCrewSweep()
 
 void ULaunchSequenceComponent::ShuttlePlayersAboard()
 {
+	ShuttleOutsidePlayers(false, EMissionPhase::None);
+}
+
+TArray<FString> ULaunchSequenceComponent::ShuttleCrewAboardAtDepot(EMissionPhase FeePhase)
+{
+	return HasServerAuthority() ? ShuttleOutsidePlayers(true, FeePhase) : TArray<FString>();
+}
+
+bool ULaunchSequenceComponent::IsCrewPointInsideShip(const UObject* WorldContextObject, const FVector& WorldPoint, bool& bOutKnown)
+{
+	// Players need the whole-ship volume: the hold alone would count the pilot in the cockpit as outside
+	bOutKnown = false;
+	return TTMShipMotionBridge::IsPointInShip(WorldContextObject, WorldPoint, bOutKnown);
+}
+
+TArray<FString> ULaunchSequenceComponent::ShuttleOutsidePlayers(bool bAtDepot, EMissionPhase FeePhase)
+{
+	TArray<FString> Shuttled;
+	const TCHAR* CrewName = bAtDepot ? TEXT("Depot crew") : TEXT("Ground crew");
 	const UWorld* World = GetWorld();
 	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
 	if (!GameState)
 	{
-		return;
+		return Shuttled;
 	}
 
 	// Players need the whole-ship volume: the hold alone would shuttle the pilot out of the cockpit
@@ -1176,15 +1201,15 @@ void ULaunchSequenceComponent::ShuttlePlayersAboard()
 	TTMShipMotionBridge::IsPointInShip(this, FVector::ZeroVector, bShipVolumeKnown);
 	if (!bShipVolumeKnown)
 	{
-		UE_LOG(LogPreflight, Warning, TEXT("Ground crew shuttle skipped: no AShipInteriorVolume to tell inside the ship from outside."));
-		return;
+		UE_LOG(LogPreflight, Warning, TEXT("%s shuttle skipped: no AShipInteriorVolume to tell inside the ship from outside."), CrewName);
+		return Shuttled;
 	}
 
 	FVector Base = FVector::ZeroVector;
 	FRotator Facing = FRotator::ZeroRotator;
 	if (!FindShuttleDestination(Base, Facing))
 	{
-		return;
+		return Shuttled;
 	}
 
 	const FPreflightConsequenceFees Fees = GetFees();
@@ -1199,16 +1224,23 @@ void ULaunchSequenceComponent::ShuttlePlayersAboard()
 
 		const FString PlayerName = PlayerState->GetPlayerName();
 		const bool bMoved = ShuttlePawn(Pawn, Index++, Base, Facing);
-		UE_LOG(LogPreflight, Log, TEXT("Ground crew shuttle: %s was outside at lift-off, %s."), *PlayerName,
+		Shuttled.Add(PlayerName);
+		UE_LOG(LogPreflight, Log, TEXT("%s shuttle: %s was outside at %s, %s."), CrewName, *PlayerName, bAtDepot ? TEXT("departure") : TEXT("lift-off"),
 			bMoved ? TEXT("moved to crew quarters") : TEXT("NO ROOM at crew quarters (left where they are)"));
 
 		if (APlayerController* PlayerController = Cast<APlayerController>(Pawn->GetController()))
 		{
-			PlayerController->ClientMessage(FString::Printf(TEXT("[Ship] You were left outside at lift-off: the ground crew shuttled you aboard (fee %d)."), Fees.GroundCrewShuttleFee));
+			PlayerController->ClientMessage(bAtDepot
+				? FString::Printf(TEXT("[Depot] You were left on the berth at departure: the depot crew shuttled you aboard (fee %d)."), Fees.GroundCrewShuttleFee)
+				: FString::Printf(TEXT("[Ship] You were left outside at lift-off: the ground crew shuttled you aboard (fee %d)."), Fees.GroundCrewShuttleFee));
 		}
 
-		ChargeFee(FText::Format(LOCTEXT("FeeShuttle", "Ground crew shuttle: {0}"), FText::FromString(PlayerName)), Fees.GroundCrewShuttleFee);
+		const FText Reason = bAtDepot
+			? FText::Format(LOCTEXT("FeeDepotShuttle", "Depot crew shuttle: {0}"), FText::FromString(PlayerName))
+			: FText::Format(LOCTEXT("FeeShuttle", "Ground crew shuttle: {0}"), FText::FromString(PlayerName));
+		ChargeFee(Reason, Fees.GroundCrewShuttleFee, EMissionFeeCategory::Crew, FeePhase);
 	}
+	return Shuttled;
 }
 
 bool ULaunchSequenceComponent::FindShuttleDestination(FVector& OutBase, FRotator& OutFacing) const
@@ -1421,7 +1453,7 @@ void ULaunchSequenceComponent::LoseOverboard(AActor* Actor, UCargoItemComponent*
 	}
 
 	UE_LOG(LogPreflight, Warning, TEXT("Lost overboard: %s%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
-	ChargeFee(FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee);
+	ChargeFee(FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
 
 	// The loose cart rolling out of the door is the runaway cart's consequence
 	const ACartBay* Bay = TTMLaunchSeqHelpers::LaunchSeqFindFirst<ACartBay>(this);
@@ -1536,7 +1568,7 @@ void ULaunchSequenceComponent::FireConsequence(EPreflightItem Item, const FText&
 	const int32 Charged = (!FeeReason.IsEmpty() && Fee > 0) ? Fee : 0;
 	if (Charged > 0)
 	{
-		ChargeFee(FeeReason, Charged, FeePhase);
+		ChargeFee(FeeReason, Charged, EMissionFeeCategory::Consequences, FeePhase);
 	}
 
 	if (UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this))
@@ -1571,7 +1603,7 @@ void ULaunchSequenceComponent::SettleQuietly(EPreflightItem Item, const TCHAR* W
 	Checklist->SetConsequenceState(Item, bFixed ? EPreflightConsequenceState::Fizzled : EPreflightConsequenceState::GotAwayWithIt, 0);
 }
 
-void ULaunchSequenceComponent::ChargeFee(const FText& Reason, int32 Amount, EMissionPhase Phase)
+void ULaunchSequenceComponent::ChargeFee(const FText& Reason, int32 Amount, EMissionFeeCategory FeeCategory, EMissionPhase Phase)
 {
 	if (Amount <= 0)
 	{
@@ -1585,7 +1617,7 @@ void ULaunchSequenceComponent::ChargeFee(const FText& Reason, int32 Amount, EMis
 		return;
 	}
 
-	Director->RecordFee(Phase == EMissionPhase::None ? Director->GetCurrentPhase() : Phase, Reason, Amount);
+	Director->RecordFee(Phase == EMissionPhase::None ? Director->GetCurrentPhase() : Phase, Reason, Amount, FeeCategory);
 }
 
 FPreflightConsequenceFees ULaunchSequenceComponent::GetFees() const

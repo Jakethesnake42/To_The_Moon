@@ -419,6 +419,8 @@ private:
 	int32 HandleGrabPointIndex = INDEX_NONE;
 	EHoldMode HandleMode = EHoldMode::None;
 	float HandleYawOffsetDeg = 0.f;
+	/** The handle drives the grabbable's aim frame to the view (UGrabbableComponent::IsAimAlongView, camera hold). */
+	bool bHandleAims = false;
 	/** Point the handle holds, in the body's local space. */
 	FVector HandleLocalPoint = FVector::ZeroVector;
 	/** Last target given to the handle (speed-limited, see HoldTargetMaxSpeedCmS). */

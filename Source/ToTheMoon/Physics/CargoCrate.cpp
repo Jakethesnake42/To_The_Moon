@@ -469,6 +469,8 @@ void ACargoCrate::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ACargoCrate, ResetCount);
 	DOREPLIFETIME(ACargoCrate, SecuredState);
+	DOREPLIFETIME(ACargoCrate, SecuredGrabRefusal);
+	DOREPLIFETIME(ACargoCrate, bGrabReleasesLock);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -509,6 +511,65 @@ void ACargoCrate::SetSecured(bool bInSecured)
 void ACargoCrate::OnRep_SecuredState()
 {
 	ApplySecuredState();
+}
+
+void ACargoCrate::SetGrabReleasesLock(bool bInGrabReleasesLock)
+{
+	if (!HasAuthority() || bGrabReleasesLock == bInGrabReleasesLock)
+	{
+		return;
+	}
+	bGrabReleasesLock = bInGrabReleasesLock;
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s: a grab %s its lock"), *GetName(), bGrabReleasesLock ? TEXT("releases") : TEXT("no longer releases"));
+	ForceNetUpdate();
+}
+
+void ACargoCrate::SetSecuredGrabRefusal(const FString& Reason)
+{
+	if (!HasAuthority() || SecuredGrabRefusal == Reason)
+	{
+		return;
+	}
+	SecuredGrabRefusal = Reason;
+	OnRep_GrabLockRules();
+	ForceNetUpdate();
+}
+
+void ACargoCrate::OnRep_GrabLockRules()
+{
+	if (Grabbable)
+	{
+		Grabbable->SetGrabBlocked(SecuredState.bSecured, SecuredGrabRefusal);
+	}
+}
+
+bool ACargoCrate::ReleaseLockForGrab()
+{
+	if (!HasAuthority() || !SecuredState.bSecured || !bGrabReleasesLock)
+	{
+		return false;
+	}
+	SetSecured(false);
+	return !SecuredState.bSecured && CrateMesh && CrateMesh->IsSimulatingPhysics();
+}
+
+void ACargoCrate::SecureAt(const FTransform& Transform)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	// Out of the hands, zero speed, teleport (clients snap through ResetCount), then the lock replicates its exact transform
+	ResetToTransform(Transform);
+	SetSecured(true);
+}
+
+void ACargoCrate::TakeOutOfHands()
+{
+	if (HasAuthority() && Grabbable)
+	{
+		Grabbable->ReleaseAllHolders();
+	}
 }
 
 void ACargoCrate::ApplySecuredState()

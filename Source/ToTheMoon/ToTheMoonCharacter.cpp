@@ -13,6 +13,9 @@
 #include "Physics/CargoCrate.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/ShipInteriorVolume.h"
+#include "Physics/HoseTetherComponent.h"
+#include "Physics/GrabbableComponent.h"
+#include "EngineUtils.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
@@ -39,6 +42,44 @@ namespace ToTheMoonCharacterLocal
 
 	/** PropSecure reach from the eyes (cm). */
 	constexpr float ShipDebugSecureReachCm = 300.f;
+
+	/** HoseTether attach: default hose length (cm) and reel height above the feet (cm). */
+	constexpr float HoseDebugDefaultLengthCm = 400.f;
+	constexpr float HoseDebugReelHeightCm = 100.f;
+
+	/** Tag on the reels HoseTether attach spawns (detach removes them). */
+	const FName HoseDebugTag(TEXT("HoseTetherDebug"));
+
+	/** The crate or prop the pawn looks at within ShipDebugSecureReachCm (server). */
+	ACargoCrate* ShipDebugLookedAtCrate(APawn* Pawn)
+	{
+		UWorld* World = Pawn ? Pawn->GetWorld() : nullptr;
+		if (!World)
+		{
+			return nullptr;
+		}
+		FVector EyeLocation;
+		FRotator EyeRotation;
+		Pawn->GetActorEyesViewPoint(EyeLocation, EyeRotation);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipDebugLookTrace), false, Pawn);
+		FHitResult Hit;
+		const FVector End = EyeLocation + EyeRotation.Vector() * ShipDebugSecureReachCm;
+		return World->LineTraceSingleByChannel(Hit, EyeLocation, End, ECC_Visibility, Params) ? Cast<ACargoCrate>(Hit.GetActor()) : nullptr;
+	}
+
+	/** "1"/"on" = true, "0"/"off" = false, anything else = Toggle. */
+	bool ShipDebugParseOnOff(const FString& Word, bool bToggleFrom)
+	{
+		if (Word == TEXT("1") || Word.Equals(TEXT("on"), ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+		if (Word == TEXT("0") || Word.Equals(TEXT("off"), ESearchCase::IgnoreCase))
+		{
+			return false;
+		}
+		return !bToggleFrom;
+	}
 
 	/** ShipClunk / ShipDock: the plan's clunk (Docs/ArrivalUnload_Plan.md section 2): sideways, hop, random spread (cm/s). */
 	constexpr float ShipDebugClunkSidewaysCmS = 80.f;
@@ -415,5 +456,151 @@ void AToTheMoonCharacter::ServerShipMotionDebug_Implementation(uint8 Command, fl
 		Reply(FString::Printf(TEXT("Unknown ship debug command %d"), Command));
 		break;
 	}
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Debug: hose tether and nozzle grab rules (not in Shipping)
+
+void AToTheMoonCharacter::HoseTether(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	// One string (a missing argument must not stop the command, see Docs/Gotchas.md)
+	ServerHoseTetherDebug(Args.TrimStartAndEnd().Left(64));
+#endif
+}
+
+void AToTheMoonCharacter::ServerHoseTetherDebug_Implementation(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	using namespace ToTheMoonCharacterLocal;
+
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	auto Reply = [this, PC](const FString& Text)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[HoseDebug] %s: %s"), *GetNameSafe(this), *Text);
+		if (PC)
+		{
+			PC->ClientMessage(Text);
+		}
+	};
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	TArray<FString> Words;
+	Args.ParseIntoArrayWS(Words);
+	const FString Sub = Words.Num() > 0 ? Words[0].ToLower() : FString(TEXT("status"));
+	const FString Value = Words.Num() > 1 ? Words[1] : FString();
+
+	if (Sub == TEXT("status"))
+	{
+		int32 Count = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			TInlineComponentArray<UHoseTetherComponent*> Tethers(*It);
+			for (const UHoseTetherComponent* Tether : Tethers)
+			{
+				Reply(FString::Printf(TEXT("HoseTether %s: %s"), *It->GetName(), *Tether->DescribeState()));
+				++Count;
+			}
+		}
+		if (Count == 0)
+		{
+			Reply(TEXT("HoseTether: no hoses in this level (HoseTether attach tethers the prop you look at)"));
+		}
+		return;
+	}
+
+	if (Sub == TEXT("attach"))
+	{
+		ACargoCrate* Crate = ShipDebugLookedAtCrate(this);
+		if (!Crate)
+		{
+			Reply(TEXT("HoseTether attach: look at a crate or prop within 3 m"));
+			return;
+		}
+		const float Length = Value.IsEmpty() ? HoseDebugDefaultLengthCm : FMath::Clamp(FCString::Atof(*Value), 50.f, 3000.f);
+		const UCapsuleComponent* Capsule = GetCapsuleComponent();
+		const float FeetZ = GetActorLocation().Z - (Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 90.f);
+		const FVector ReelLocation(GetActorLocation().X, GetActorLocation().Y, FeetZ + HoseDebugReelHeightCm);
+		FActorSpawnParameters Spawn;
+		Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AHoseTetherAnchor* Reel = World->SpawnActor<AHoseTetherAnchor>(ReelLocation, FRotator::ZeroRotator, Spawn);
+		if (!Reel || !Reel->GetTether())
+		{
+			Reply(TEXT("HoseTether attach: could not spawn a hose reel"));
+			return;
+		}
+		Reel->Tags.Add(HoseDebugTag);
+		Reel->GetTether()->SetMaxLengthCm(Length);
+		Reel->GetTether()->SetTetheredActor(Crate);
+		Reply(FString::Printf(TEXT("HoseTether attach: %s on a %.0f cm hose from %s (walk away with it: it slips out at the end and swings back)"),
+			*Crate->GetName(), Length, *ReelLocation.ToCompactString()));
+		return;
+	}
+
+	if (Sub == TEXT("detach"))
+	{
+		int32 Removed = 0;
+		for (TActorIterator<AHoseTetherAnchor> It(World); It; ++It)
+		{
+			if (It->ActorHasTag(HoseDebugTag))
+			{
+				It->Destroy();
+				++Removed;
+			}
+		}
+		Reply(FString::Printf(TEXT("HoseTether detach: %d debug hose reel%s removed"), Removed, Removed == 1 ? TEXT("") : TEXT("s")));
+		return;
+	}
+
+	if (Sub == TEXT("length"))
+	{
+		const float Length = FMath::Clamp(FCString::Atof(*Value), 50.f, 3000.f);
+		int32 Count = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			TInlineComponentArray<UHoseTetherComponent*> Tethers(*It);
+			for (UHoseTetherComponent* Tether : Tethers)
+			{
+				Tether->SetMaxLengthCm(Length);
+				++Count;
+			}
+		}
+		Reply(FString::Printf(TEXT("HoseTether length: %d hose%s set to %.0f cm (a non-replicated pump station's hose only changes on the server)"),
+			Count, Count == 1 ? TEXT("") : TEXT("s"), Length));
+		return;
+	}
+
+	if (Sub == TEXT("aim") || Sub == TEXT("lockgrab"))
+	{
+		ACargoCrate* Crate = ShipDebugLookedAtCrate(this);
+		UGrabbableComponent* Grabbable = Crate ? Crate->GetGrabbable() : nullptr;
+		if (!Grabbable)
+		{
+			Reply(FString::Printf(TEXT("HoseTether %s: look at a crate or prop within 3 m"), *Sub));
+			return;
+		}
+		if (Sub == TEXT("aim"))
+		{
+			const bool bOn = ShipDebugParseOnOff(Value, Grabbable->IsAimAlongView());
+			Grabbable->SetAimAlongView(bOn);
+			Reply(FString::Printf(TEXT("HoseTether aim: %s held aim %s (spout +X along the view; takes effect at the next grab)"),
+				*Crate->GetName(), bOn ? TEXT("on") : TEXT("off")));
+		}
+		else
+		{
+			const bool bOn = ShipDebugParseOnOff(Value, Crate->GetGrabReleasesLock());
+			Crate->SetGrabReleasesLock(bOn);
+			Reply(FString::Printf(TEXT("HoseTether lockgrab: a grab %s %s's lock (secured: %s)"),
+				bOn ? TEXT("releases") : TEXT("no longer releases"), *Crate->GetName(), Crate->IsSecured() ? TEXT("yes") : TEXT("no")));
+		}
+		return;
+	}
+
+	Reply(TEXT("HoseTether [status|attach [LengthCm]|detach|length <Cm>|aim [1|0]|lockgrab [1|0]]"));
 #endif
 }

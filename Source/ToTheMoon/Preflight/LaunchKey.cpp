@@ -4,6 +4,7 @@
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/PreflightTypes.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Refuel/RefuelComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -37,6 +38,22 @@ namespace TTMLaunchKeyHelpers
 
 		return FText::GetEmpty();
 	}
+
+	/** Why the key can't be used right now (empty = it can): it launches in Pre-flight Checks and departs in Refuel. */
+	FText GetKeyRefusal(const UMissionDirectorComponent* Director)
+	{
+		if (Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Refuel)
+		{
+			return FText::GetEmpty();
+		}
+		const FText LaunchRefusal = GetLaunchRefusal(Director);
+		if (!LaunchRefusal.IsEmpty() && Director && Director->IsMissionActive())
+		{
+			return FText::Format(LOCTEXT("RefuseNotKeyPhase", "The key only turns during Pre-flight Checks (launch) and Refuel (depart) (phase: {0})."),
+				UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()));
+		}
+		return LaunchRefusal;
+	}
 }
 
 ALaunchKey::ALaunchKey()
@@ -54,10 +71,33 @@ void ALaunchKey::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(ALaunchKey, bTurned);
+	DOREPLIFETIME(ALaunchKey, LatchedDepartHoldSeconds);
+	DOREPLIFETIME(ALaunchKey, LatchedDepartReason);
+}
+
+bool ALaunchKey::IsDepartMode() const
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	return Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Refuel;
 }
 
 FText ALaunchKey::GetUsePrompt() const
 {
+	if (IsDepartMode())
+	{
+		FText Reason;
+		const float Hold = LatchedDepartHoldSeconds > 0.0f ? LatchedDepartHoldSeconds : URefuelComponent::GetDepartHoldSeconds(this, Reason);
+		if (LatchedDepartHoldSeconds > 0.0f)
+		{
+			Reason = LatchedDepartReason;
+		}
+		if (Reason.IsEmpty())
+		{
+			return LOCTEXT("PromptDepart", "Depart");
+		}
+		return FText::Format(LOCTEXT("PromptDepartNotReady", "{0} ({1} s)"), Reason, FText::AsNumber(FMath::RoundToInt(Hold)));
+	}
+
 	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
 	const int32 Unsigned = Checklist ? Checklist->CountUnsigned() : 0;
 	if (Unsigned <= 0)
@@ -71,6 +111,17 @@ FText ALaunchKey::GetUsePrompt() const
 
 float ALaunchKey::GetUseHoldSeconds() const
 {
+	if (IsDepartMode())
+	{
+		// The server's latched value while held (replicated), else live from the replicated refuel state
+		if (LatchedDepartHoldSeconds > 0.0f)
+		{
+			return LatchedDepartHoldSeconds;
+		}
+		FText Reason;
+		return URefuelComponent::GetDepartHoldSeconds(this, Reason);
+	}
+
 	// Read on both sides from the replicated lamps, so the local bar and the server's timer agree
 	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
 	return (!Checklist || Checklist->AreAllSigned()) ? AllSignedHoldSeconds : UnsignedHoldSeconds;
@@ -78,16 +129,20 @@ float ALaunchKey::GetUseHoldSeconds() const
 
 bool ALaunchKey::CanUse(const APlayerController* User) const
 {
-	return TTMLaunchKeyHelpers::GetLaunchRefusal(UMissionDirectorComponent::Get(this)).IsEmpty();
+	return TTMLaunchKeyHelpers::GetKeyRefusal(UMissionDirectorComponent::Get(this)).IsEmpty();
 }
 
 bool ALaunchKey::CanStartUse(APlayerController* User, FText& OutRefusal) const
 {
-	const FText Refusal = TTMLaunchKeyHelpers::GetLaunchRefusal(UMissionDirectorComponent::Get(this));
+	const FText Refusal = TTMLaunchKeyHelpers::GetKeyRefusal(UMissionDirectorComponent::Get(this));
 	if (!Refusal.IsEmpty())
 	{
 		OutRefusal = FText::Format(LOCTEXT("RefusalWithPrefix", "[Mission] {0}"), Refusal);
 		return false;
+	}
+	if (IsDepartMode())
+	{
+		return true;
 	}
 
 	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
@@ -99,8 +154,35 @@ bool ALaunchKey::CanStartUse(APlayerController* User, FText& OutRefusal) const
 	return true;
 }
 
+void ALaunchKey::OnUseStarted(APlayerController* User)
+{
+	// Server: the first depart hold reads the rule now and latches it until nobody holds the key. The PC's hold timer
+	// reads GetUseHoldSeconds after OnUseStarted, so it gets the latched value.
+	if (IsServer() && IsDepartMode() && !IsPressed())
+	{
+		FText Reason;
+		LatchedDepartHoldSeconds = FMath::Max(0.1f, URefuelComponent::GetDepartHoldSeconds(this, Reason));
+		LatchedDepartReason = Reason;
+		UE_LOG(LogPreflight, Log, TEXT("Launch key held to depart by %s: %s (%.1f s%s)."), *GetNameSafe(User ? User->PlayerState.Get() : nullptr),
+			Reason.IsEmpty() ? TEXT("ready") : *Reason.ToString(), LatchedDepartHoldSeconds, Reason.IsEmpty() ? TEXT("") : TEXT(", buzzer"));
+		ForceNetUpdate();
+	}
+
+	Super::OnUseStarted(User);
+}
+
 void ALaunchKey::OnUseCompleted(APlayerController* User)
 {
+	if (IsDepartMode())
+	{
+		FString Message;
+		if (!URefuelComponent::TryDepart(User, this, TEXT("launch key"), Message) && User && !Message.IsEmpty())
+		{
+			User->ClientMessage(Message);
+		}
+		return;
+	}
+
 	if (TryLaunch(User, this, TEXT("launch key")))
 	{
 		bTurned = true;
@@ -112,6 +194,8 @@ void ALaunchKey::OnUseCompleted(APlayerController* User)
 void ALaunchKey::ResetForNewMission()
 {
 	bTurned = false;
+	LatchedDepartHoldSeconds = 0.0f;
+	LatchedDepartReason = FText::GetEmpty();
 	RefreshMovingPart();
 	RefreshBuzzer();
 	ForceNetUpdate();
@@ -153,12 +237,24 @@ bool ALaunchKey::IsMovingPartActive() const
 
 void ALaunchKey::OnPressedChanged()
 {
+	// Server: the depart latch lasts while anyone holds the key
+	if (IsServer() && !IsPressed() && LatchedDepartHoldSeconds > 0.0f)
+	{
+		LatchedDepartHoldSeconds = 0.0f;
+		LatchedDepartReason = FText::GetEmpty();
+		ForceNetUpdate();
+	}
 	RefreshBuzzer();
 }
 
 void ALaunchKey::OnRep_Turned()
 {
 	RefreshMovingPart();
+}
+
+void ALaunchKey::OnRep_DepartLatch()
+{
+	RefreshBuzzer();
 }
 
 void ALaunchKey::RefreshBuzzer()
@@ -169,7 +265,9 @@ void ALaunchKey::RefreshBuzzer()
 	}
 
 	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
-	const bool bShouldBuzz = IsPressed() && !bTurned && Checklist && !Checklist->AreAllSigned() && BuzzerSound;
+	const bool bDepartNotReady = IsDepartMode() && LatchedDepartHoldSeconds > 0.0f && !LatchedDepartReason.IsEmpty();
+	const bool bLaunchUnsigned = !IsDepartMode() && !bTurned && Checklist && !Checklist->AreAllSigned();
+	const bool bShouldBuzz = IsPressed() && (bLaunchUnsigned || bDepartNotReady) && BuzzerSound;
 	if (bShouldBuzz && !BuzzerAudio->IsPlaying())
 	{
 		BuzzerAudio->SetSound(BuzzerSound);

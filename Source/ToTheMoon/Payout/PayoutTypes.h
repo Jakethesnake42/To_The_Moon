@@ -1,0 +1,282 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Mission/MissionTypes.h"
+#include "Arrival/ArrivalTypes.h"
+#include "PayoutTypes.generated.h"
+
+class UCargoCrateType;
+
+/** Log category for the payout, the run summary and the results screen. */
+DECLARE_LOG_CATEGORY_EXTERN(LogPayout, Log, All);
+
+/** Gibby's stamp (Docs/RefuelPayout_Plan.md, Decision 11). None = no summary built yet. */
+UENUM(BlueprintType)
+enum class ECrewRating : uint8
+{
+	None,
+	/** Teal. Ratio at least RatingExemplaryRatio and no crate lost, forfeited or undelivered. */
+	Exemplary,
+	/** Orange. Ratio at least RatingAdequateRatio. */
+	Adequate,
+	/** Red. Anything below, and always when the net is negative. */
+	SeeMe		UMETA(DisplayName = "See Me")
+};
+
+/**
+ *  Payout tuning (Docs/RefuelPayout_Plan.md, Decisions 8 and 11). Numbers: Docs/Economy.md
+ *  (Data/Milestone3_Economy.csv). On UMissionTemplate (PayoutTuning); without a template asset these defaults are used.
+ *  Contract pay per crate = UCargoCrateType::DeliveryPay x the template's ContractPayMultiplier x the FDeliveryFees
+ *  damaged / late cuts.
+ */
+USTRUCT(BlueprintType)
+struct FPayoutTuning
+{
+	GENERATED_BODY()
+
+	/** EXEMPLARY at net / best possible net >= this (and nothing lost, forfeited or undelivered). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout", meta = (ClampMin = "0"))
+	float RatingExemplaryRatio = 0.85f;
+
+	/** ADEQUATE at net / best possible net >= this; SEE ME below it or whenever the net is negative. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout", meta = (ClampMin = "0"))
+	float RatingAdequateRatio = 0.25f;
+
+	/** Should (stage 6d): "By the book: all checks signed, launched on time" (Docs/Economy.md, the decision). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout", meta = (ClampMin = "0"))
+	int32 ByTheBookBonus = 150;
+};
+
+/** One crate on the statement: outcome, condition, timing and what it paid. */
+USTRUCT(BlueprintType)
+struct FRunCrateLine
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FName ManifestId;
+
+	/** "C-01 Small". */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FString Label;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TObjectPtr<UCargoCrateType> CrateType = nullptr;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EDeliveryOutcome Outcome = EDeliveryOutcome::Pending;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	ECargoCondition Condition = ECargoCondition::Intact;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 DentCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bLate = false;
+
+	/** DeliveryPay x ContractPayMultiplier, before the cuts. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 BasePay = 0;
+
+	/** Damaged and late cuts multiplied (1 = full pay, 0 = not delivered). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	float PayMultiplier = 0.0f;
+
+	/** What this crate paid (rounded per crate). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 Pay = 0;
+};
+
+/** One money line on the statement: a fee copied from the ledger, or a bonus. Amount is always positive. */
+USTRUCT(BlueprintType)
+struct FRunMoneyLine
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EMissionFeeCategory Category = EMissionFeeCategory::Other;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EMissionPhase Phase = EMissionPhase::None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FText Reason;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 Amount = 0;
+};
+
+/** A subtotal per statement group, in screen order. */
+USTRUCT(BlueprintType)
+struct FRunCategoryTotal
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EMissionFeeCategory Category = EMissionFeeCategory::Other;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 Total = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 LineCount = 0;
+};
+
+/**
+ *  Everything the results screen shows, replicated as one struct on the game state (UPayoutComponent), and the
+ *  milestone 4 hook (OnRunCompleted). Computed from the frozen receipt, the checklist results, the closed refuel and
+ *  the fee ledger (Docs/RefuelPayout_Plan.md, Decision 10).
+ */
+USTRUCT(BlueprintType)
+struct FRunSummary
+{
+	GENERATED_BODY()
+
+	/** Built on entering Payout (after the refuel closed and the receipt froze); cleared by MissionStart. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bBuilt = false;
+
+	/** Final at Complete: nothing changes it any more. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bFinal = false;
+
+	/** Goes up by one every time the server builds the summary (UI refreshes on a change). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 BuildSerial = 0;
+
+	// ---- Header ----
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EMissionRunType RunType = EMissionRunType::Cargo;
+
+	/** "Depot Run 001" (template ContractName). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FText ContractName;
+
+	/** "Gibby's Orbital Depot". */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FText DestinationName;
+
+	/** Mission start to the summary build (s). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	float RunTimeSeconds = 0.0f;
+
+	/** Crew names when the summary was built (a player who drops later stays on it). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TArray<FString> CrewNames;
+
+	/** The listen-server host's name, for "Waiting for Pat to start the next run". */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FString HostName;
+
+	// ---- Lines ----
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TArray<FRunCrateLine> Crates;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TArray<FRunMoneyLine> Bonuses;
+
+	/** Every fee ledger line with its category, in ledger order. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TArray<FRunMoneyLine> Fees;
+
+	/** Fee subtotals in screen order (Late fees, Cargo losses, Checklist consequences, Crew, Fuel, Other). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TArray<FRunCategoryTotal> CategoryTotals;
+
+	// ---- Money ----
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 GrossPay = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 BonusTotal = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 FeeTotal = 0;
+
+	/** GrossPay + BonusTotal - FeeTotal. Negative = NET LOSS. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 NetProfit = 0;
+
+	/** Every manifest crate delivered intact and on time, minus a full fill from the arrival level at the depot price. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 BestPossibleNet = 0;
+
+	/** The two halves of BestPossibleNet: full contract pay, and the full-fill fuel bill (for PayoutStatus). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 BestPossiblePay = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 BestPossibleFuelBill = 0;
+
+	/** Crates delivered, and crates lost, forfeited or undelivered (any of those rules out EXEMPLARY). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 CratesDelivered = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 CratesLost = 0;
+
+	/** NetProfit / BestPossibleNet (0 when the best is not positive). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	float RatingRatio = 0.0f;
+
+	// ---- Pre-flight ----
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 ChecksSkipped = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 ChecksFaked = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 ConsequencesFired = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 FixedInFlight = 0;
+
+	/** The checklist's own results line, as the HUD shows it after Launch. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FString ChecklistLine;
+
+	// ---- Fuel ----
+
+	/** The refuel closed this mission (the fuel lines are on the ledger). False = no refuel figures (a run without
+	 *  Refuel, or the refuel never closed); arrival and departure then read the template's arrival level. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bRefuelClosed = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	float ArrivalFuelPercent = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	float DepartureFuelPercent = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	float LitresPumped = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	float LitresSpilled = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 Surges = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 SurgesBraced = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 PopOuts = 0;
+
+	// ---- Stamp ----
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	ECrewRating Rating = ECrewRating::None;
+
+	/** Gibby's line for the stamp, picked on the server so every machine shows the same one. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FText GibbyLine;
+};

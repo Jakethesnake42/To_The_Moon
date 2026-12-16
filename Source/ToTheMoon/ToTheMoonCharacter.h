@@ -157,9 +157,21 @@ public:
 	UFUNCTION(Exec)
 	void ShipDock();
 
+	// ---- Debug: hose tether and nozzle grab rules (stage 5b). Same rules as above. ----
+
+	/** HoseTether [status|attach [LengthCm]|detach|length <Cm>|aim [1|0]|lockgrab [1|0]]:
+	 *  status (default) lists every hose; attach tethers the prop you look at to a hose reel at your feet (default 400 cm);
+	 *  detach removes the reels attach made; length sets every hose's length; aim turns held aim (spout +X along the view)
+	 *  on or off for the prop you look at; lockgrab sets "a grab releases the lock" on it (use with PropSecure). */
+	UFUNCTION(Exec)
+	void HoseTether(const FString& Args);
+
 protected:
 	UFUNCTION(Server, Reliable)
 	void ServerShipMotionDebug(uint8 Command, float Value);
+
+	UFUNCTION(Server, Reliable)
+	void ServerHoseTetherDebug(const FString& Args);
 
 };
 

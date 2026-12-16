@@ -36,6 +36,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo|Economy", meta = (ClampMin = "0"))
 	int32 ForfeitFee = 0;
 
+	/**
+	 *  Contract pay for delivering one crate of this type (Docs/RefuelPayout_Plan.md, Decision 8): x the template's
+	 *  ContractPayMultiplier, x0.5 if damaged, x0.8 if late. 0 until set per asset (Docs/Economy.md: Small 350,
+	 *  Standard 600, Fragile 950, Heavy 1200).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo|Economy", meta = (ClampMin = "0"))
+	int32 DeliveryPay = 0;
+
 	/** True for crates that need two people to lift (the heavy crate). Informational for gameplay/UI; lift rules live in physics-netcode's grab code. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
 	bool bTwoPersonLift = false;

@@ -174,3 +174,57 @@ Known issues (from code review, not yet tested):
 - Launch scale x6 means a Small crate dents only with a hard hit and the Fragile one dents on almost any slide: retune with `cargo.Crate.ImpactDebug 1` after the first test.
 
 Playtest checklist: `Docs/ArrivalUnload_Plan.md`, "Review and playtest checklist".
+
+## Refuel (milestone 3, stage 5)
+
+Status: Built, needs playtest (code reviewed 16 Dec 2026, editor-operator testing in parallel). Plan: `Docs/RefuelPayout_Plan.md`. Numbers: `Docs/Economy.md` ("Refuel").
+
+- What the players do: after signing for delivery the pump station at the depot opens. Take the depot nozzle out of its holster (grab it; it is locked until the refuel opens), carry it to the ship's fuel port and push the spout in (tip within 25 cm of the socket, within 35 degrees of straight, held 0.15 s, only while someone holds it: a thrown nozzle does not seat). Then hold Use on the pump handle to pump. The nozzle points where you look while you hold it.
+- Pump: the handle is a continuous hold (full flow 40 L/s while E is down). The clip is an instant toggle that gives half flow (20 L/s) hands-free. Tank 2000 L, arrives at 25 percent, shuts off by itself at full. Readouts on the pump (tank percent, pump on or off, pressure lamp) and a ring lamp plus dial on the ship's port, all on every machine.
+- Surges: the first one after 6 s of flow, then every 10 to 16 s of flow. The pressure lamp and ring lamp blink amber for 1.2 s (warning). If anyone is holding Use on the port or the seated nozzle ("Hold the nozzle in", any number of players) the surge is braced and the nozzle stays. If nobody is, the nozzle pops out about 1.5 m and sprays for 2 s (spill = current flow x 2 s). A warning cancels if the nozzle is pulled out first. Once warned, the surge comes even if the handle is let go.
+- Hose: the depot nozzle is on a 12 m hose (`UHoseTetherComponent`, server pull plus a cosmetic cable on every machine). A held nozzle is kept inside the hose length on the holder's own machine too; walk on and it is pulled out of your hands and tugs back toward the pump. Players are never pulled.
+- Use on the seated nozzle counts as Use on the fuel port (the "Use redirect"): same brace.
+- Depart: during Refuel the launch key reads "Depart". Hold it 1 s when the tank is full, the hose is in the holster and everyone is aboard; 3 s with the buzzer if not. The prompt gives the reason (tank, hose, crew outside). The hold time is latched when the first player starts holding and replicated, like the launch key. Finishing the hold advances Refuel to Payout.
+- Close (once, by any route: depart, `MissionNext`, `MissionJump`, jumping past it): all pump holds end, then the ledger gets, category Fuel (Economy.md prices): "Fuel: N L at <depot>" = litres x 0.4; one spill line per pop-out = litres x 0.4 + 60; "Emergency top-up" if the tank is short = litres short x 1.0 + 250 call-out; "Drove off with the depot's fuel hose" 400 if the nozzle is still seated (the nozzle is reeled back to the holster, camera jolt, message to everyone); "Hose left out" 150 if the nozzle is loose and not holstered. A depot crew shuttle (category Crew, 200 per player) moves anyone still outside the ship into crew quarters. A skipped Refuel closes as "arrived with 25 percent, nothing pumped": the whole shortfall is billed.
+- Refuel slot: 120 s soft timer, late fee 100 (once). The pump stays usable after it runs out.
+- Solo timer: with exactly one player connected when a timed phase starts, that phase's timer is x1.25 (`SoloTimerMultiplier` on the template). Read once at phase start; a player joining or leaving mid-phase does not change a running timer. Boarding starts at mission start, so a host who starts alone and is joined later has a solo Boarding timer.
+- Fee categories: every `RecordFee` now names a statement group (Late fees, Cargo losses, Checklist consequences, Crew, Fuel, Bonuses, Other). `Other` logs a warning. `MissionStatus` prints the category.
+- Held aim and grab-releases-lock (physics-netcode): a grab on the depot nozzle while it is secured in the holster or the port unlocks it into the grabber's hands, only while the refuel is open (the rule is set by the pump station and replicates). Launch shake scale is now x10 (was x6).
+- Co-op split: everything runs on the server (flow, surges, seat, fees, depart). Replicated: the refuel state on the game state (open, closed, tank, pumped, flow, clip, handle held, seated nozzle, bracer list, surge state, spill counts), the latched depart hold, the nozzle's lock and grab rule, the hose and aim properties.
+- Debug (not in Shipping; Server RPCs exist but are empty): `RefuelStatus` (any machine), `NozzleToPort`, `RefuelFill <pct>`, `FuelSurge`, `Depart` (like finishing the key hold, no reach), `HoseTether [status|attach|detach|length|aim|lockgrab]`.
+- Code: `Source/ToTheMoon/Refuel/` (`RefuelTypes.h`, `RefuelComponent`, `FuelPumpStation`, `FuelPumpControls`, `RefuelBridge`), `Physics/HoseTetherComponent`, `Preflight/FuelPortSocket` (brace mode, seat), `Preflight/LaunchKey` (depart), `Preflight/LaunchSequenceComponent::ShuttleCrewAboardAtDepot`, `ToTheMoonPlayerController` (continuous hold, redirect, `ServerEndAllUsesOn`, `OnUnPossess`), `Cargo/UseInteractable.h` (`IsContinuousHold`, `CanContinueUse`).
+
+Known issues (from code review, not yet tested):
+- The four crate type assets (`Content/Cargo/Types/DA_CrateType_*`) have no `DeliveryPay` saved yet (code default 0): every crate pays 0 until they are set to 350 / 600 / 950 / 1200.
+- A player who disconnects while bracing may leave a dead bracer entry for up to about a minute (the player state is cleaned up before the hold ends, so the bracer is not removed; the tick only drops entries once garbage collection has nulled them). Surges count as braced meanwhile.
+- A pop-out with the handle already let go (flow 0) costs only the 60 cleaning fee and no litres.
+- A nozzle that falls out of the world is reset unlocked to its placed transform, not re-holstered (it re-holsters if put back in the cone, or at close with the 150 hose fee).
+- Hose slack is measured from the station reel; past 5 m beyond the hose end the pull gives up and logs a warning (a teleport is not "pulled back").
+- Solo scale uses the player count at phase start (see above).
+- Fees and tuning are code defaults on the template (`RefuelTuning`, `FuelPrices`), not in `Data/`.
+
+Playtest checklist: `Docs/RefuelPayout_Plan.md`, "Review and playtest checklist".
+
+## Payout and the results screen (milestone 3, stage 6)
+
+Status: Built, needs playtest. Plan: `Docs/RefuelPayout_Plan.md`. Numbers: `Docs/Economy.md` ("Payout", "Crates").
+
+- The run summary (`FRunSummary`, replicated on the game state's `UPayoutComponent`) is built on the server on entering Payout, after the delivery receipt is frozen and the refuel is closed (it waits up to a few seconds, then builds with what there is). It is rebuilt whenever the ledger, receipt, refuel or checklist changes while in Payout, and marked final when the mission completes (`OnRunCompleted`, fired once).
+- Pay per crate = the crate type's `DeliveryPay` x the template's `ContractPayMultiplier` x 0.5 if Damaged x 0.8 if Late, rounded per crate. Type values: Small 350, Standard 600, Fragile 950, Heavy 1200 (total 3100). Undelivered, lost, forfeited and smashed crates pay 0 (their fees are already on the ledger).
+- Bonuses (not ledger lines): By the book +150 (all five checks Done, launched before the launch slot ran out); Quick turnaround (every crate delivered intact and on time, signed with enough time left, amount from `FDeliveryFees`).
+- Net = pay + bonuses - all fees. It can be negative ("NET LOSS", red).
+- Rating by net / best possible net, where best possible net = full delivery pay minus a full-fill fuel bill (3100 - 600 = 2500). EXEMPLARY at 0.85 or more with no crate lost, forfeited, undelivered or smashed. ADEQUATE at 0.25 or more. SEE ME below that or when net is negative. If the best possible net is 0 or less the rating is ADEQUATE unless net is negative. Gibby's line is chosen once per mission (same on every machine).
+- The results screen (`URunResultsWidget`, built in code, no asset): shown on every machine while the phase is Payout or Complete and a summary exists (late joiners too). Header (contract, destination, run time, crew), crate table, bonuses, fees grouped by category, fuel line, checklist line, net, best possible net, the stamp with a slam sound. UI-only input with the mouse on; Esc does not close it. Only the host sees an enabled CONTINUE.
+- Next run: the host's CONTINUE (`ServerRequestNextRun`) must come from the host's own controller. It finishes Payout, finalises the summary and starts a new mission of the same run type next tick. `NextRun` (console, not in Shipping) works from any player. A second press while it is queued is refused.
+- HUD fallback line: `Payout: pay 3,100 | bonus 150 | fees 750 | NET 2,500 | EXEMPLARY | final`.
+- Debug: `PayoutStatus` prints the whole statement from this machine's replicated copy, plus server flags on the host.
+- Code: `Source/ToTheMoon/Payout/` (`PayoutTypes.h`, `PayoutComponent`, `RunResultsWidget`), `Mission/MissionTemplate` (`ContractName`, `ContractPayMultiplier`, `PayoutTuning`, `OrDefaults`), `Cargo/CargoCrateType.h` (`DeliveryPay`), `ToTheMoon.Build.cs` (SlateCore).
+
+Known issues (from code review, not yet tested):
+- `DeliveryPay` is not saved in the four crate type assets yet: all pay is 0, best possible net is -600, so every run reads as a loss until they are set.
+- With launch shake x10 the Fragile crate dents on nearly every launch: its pay halves (-475), net 2025 of 2500 = 0.81, under the EXEMPLARY line (0.85) unless By the book (+150) or a clean launch. Economy-designer to look at this.
+- No persistent money yet: net profit is only shown, nothing is banked (milestone 4).
+- The whole summary (strings, FText, arrays) is replicated again on every rebuild; fine for 3 to 6 crates, watch if runs get bigger.
+- Debug RPC `ServerRequestNextRun(true)` is reachable from any client in non-Shipping builds (any player can start the next run); Shipping forces host-only.
+
+Playtest checklist: `Docs/RefuelPayout_Plan.md`, "Review and playtest checklist".
