@@ -65,6 +65,132 @@ struct TStructOpsTypeTraits<FShipPilotInput> : public TStructOpsTypeTraitsBase2<
 };
 
 /**
+ *  Felt motion inside the cabin (Docs/ShipFlightDamage_Plan.md, stage F2). Nested in FShipNavTuning::FeltMotion, so it is
+ *  per contract on the mission template; the whole FShipNavTuning replicates to clients (camera roll, shake and the
+ *  players' drift are worked out on every machine from the replicated nav state and these numbers).
+ *
+ *  Design call (F2): the felt sideways push follows the bank, "downhill" to the low wing (roll + = right wing down = loose
+ *  things slide right), and the camera tilts the same way, so what you see and what slides agree. A real coordinated turn
+ *  would cancel it with the outward push of the turn; that outward push is a separate knob (TurnOutwardScale, off).
+ *  All PLACEHOLDERS until the first playtest. The headline knobs: MaxBankTiltDeg (how far the cabin tilts), CalmG and
+ *  FullSlideG (how forgiving: when crates start to walk), MaxSlideSpeedCmS (how far they go), PlayerDriftCmSPerG (how much
+ *  the crew feels it), CameraRollPerTiltDeg and CameraShakeAtFullManoeuvre (how it looks).
+ */
+USTRUCT(BlueprintType)
+struct FShipFeltMotionTuning
+{
+	GENERATED_BODY()
+
+	// ---- Gravity tilt ("how far the cabin leans") ----
+
+	/** Cabin gravity tilt at full bank (MaxRollDeg), degrees: tilt = roll / MaxRollDeg x this. sin(25) = 0.42 g sideways. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Tilt", meta = (ClampMin = "0", ClampMax = "45", Units = "Degrees"))
+	float MaxBankTiltDeg = 25.0f;
+
+	/** Fore/aft tilt per degree of pitch (nose up = things slide aft), capped at MaxBankTiltDeg. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Tilt", meta = (ClampMin = "0", ClampMax = "1"))
+	float PitchTiltShare = 0.3f;
+
+	/** Outward push of a turn (speed x yaw rate x FeltAccelScale) as a share. 0 = only the bank's downhill (default). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Tilt", meta = (ClampMin = "0", ClampMax = "2"))
+	float TurnOutwardScale = 0.0f;
+
+	/** While AUTO flies, the felt push is scaled by this (AUTO flies smoothly; pressing AUTO after flying fast does not
+	 *  throw the hold forward). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Tilt", meta = (ClampMin = "0", ClampMax = "1"))
+	float AutoFeltScale = 0.5f;
+
+	// ---- Loose bodies: crates, the cart, cups, bags (server) ----
+
+	/** Below this felt push (g, horizontal) nothing in the hold is touched (bodies sleep). AUTO flight stays under it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Loose Bodies", meta = (ClampMin = "0", ClampMax = "1"))
+	float CalmG = 0.1f;
+
+	/** At this felt push (g) the deck "lets things walk" fully: SlideGripRelief x the body's own friction is added at floor
+	 *  level (like the launch rumble). With the defaults a crate (friction 0.8) starts to slide at about 0.31 g, about a
+	 *  30 degree bank; the cart (friction 0.1) at CalmG. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Loose Bodies", meta = (ClampMin = "0.01", ClampMax = "2"))
+	float FullSlideG = 0.35f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Loose Bodies", meta = (ClampMin = "0", ClampMax = "1.5"))
+	float SlideGripRelief = 0.75f;
+
+	/** Top slide speed (cm/s) along the push; the push fades out over the top 30 % of it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Loose Bodies", meta = (ClampMin = "10"))
+	float MaxSlideSpeedCmS = 110.0f;
+
+	/** Share of the push applied at the centre of mass (tall things lean and can tip); the rest goes in at floor level. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Loose Bodies", meta = (ClampMin = "0", ClampMax = "1"))
+	float TipShare = 0.3f;
+
+	/** Knocks on sliding loose bodies count this much harder at full slide (scaled by how hard it slides). 1 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Loose Bodies", meta = (ClampMin = "1", UIMax = "10"))
+	float ImpactSpeedScaleAtFullSlide = 3.0f;
+
+	// ---- Players (predicted: a drift added to the player's own input on their machine) ----
+
+	/** Players drift downhill at (felt g - PlayerCalmG) x this (cm/s), up to PlayerMaxDriftCmS. Walking uphill is slower. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Players", meta = (ClampMin = "0"))
+	float PlayerDriftCmSPerG = 250.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Players", meta = (ClampMin = "0", ClampMax = "1"))
+	float PlayerCalmG = 0.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Players", meta = (ClampMin = "0"))
+	float PlayerMaxDriftCmS = 100.0f;
+
+	// ---- Passengers (server) ----
+
+	/** Standing passengers stumble downhill when the felt push passes this (g); belted and seated ones hold on. Falls still
+	 *  only come from the hard-manoeuvre kick (HardManoeuvreThresholdCmS2). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Passengers", meta = (ClampMin = "0"))
+	float PassengerSwayG = 0.22f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Passengers", meta = (ClampMin = "0.5", Units = "Seconds"))
+	float PassengerSwayCooldownSeconds = 3.0f;
+
+	// ---- Camera (every machine, cosmetic) ----
+
+	/** Camera roll per degree of cabin tilt, opposite to the tilt (your head stays nearer upright, so the cabin seems to
+	 *  lean to the low side). 0.25 = 6 degrees at full bank. Negative flips it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Camera", meta = (UIMin = "-1", UIMax = "1"))
+	float CameraRollPerTiltDeg = 0.25f;
+
+	/** The camera roll eases toward its target over about this long (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Camera", meta = (ClampMin = "0.01", Units = "Seconds"))
+	float CameraRollSmoothingSeconds = 0.3f;
+
+	/** Rumble strength at a full manoeuvre (1 = a launch at full burn). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Camera", meta = (ClampMin = "0", UIMax = "2"))
+	float CameraShakeAtFullManoeuvre = 0.5f;
+
+	/** Manoeuvre level (0..1, the largest of the rates below) under which there is no shake. AUTO corrections stay under. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Camera", meta = (ClampMin = "0", ClampMax = "0.95"))
+	float ShakeDeadZone = 0.3f;
+
+	/** A full manoeuvre: roll rate (deg/s), pitch or yaw rate (deg/s), or felt fore/aft push (cm/s^2). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Camera", meta = (ClampMin = "1"))
+	float ShakeFullRollRateDegS = 20.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Camera", meta = (ClampMin = "1"))
+	float ShakeFullTurnRateDegS = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Camera", meta = (ClampMin = "1"))
+	float ShakeFullLongitudinalCmS2 = 300.0f;
+
+	// ---- Scripted full roll (debug prototype NavRoll; see Docs/ShipFlightDamage_Plan.md, F2) ----
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Full Roll", meta = (ClampMin = "2", Units = "Seconds"))
+	float ScriptedRollSeconds = 8.0f;
+
+	/** Loose bodies falling around the cabin during a roll are capped at this speed (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Full Roll", meta = (ClampMin = "50"))
+	float ScriptedRollMaxBodySpeedCmS = 600.0f;
+
+	void Sanitize();
+};
+
+/**
  *  Designer knobs for the nav sim (Docs/ShipFlightDamage_Plan.md, section 2, F1). Arcade, heavy 1960s shuttle: slow
  *  response hides the ping. Lives on UMissionTemplate::FlightTuning (per contract); without a template asset the
  *  defaults below are used. Distances in nav metres (the exterior draws them at AShipExteriorRoot::NavToWorldScale).
@@ -217,6 +343,17 @@ struct FShipNavTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fuel", meta = (ClampMin = "0"))
 	float ManoeuvreFuelPercentPerSecond = 0.05f;
 
+	/** Out of fuel (design call, 16 Dec 2026): the thrust stops and the ship coasts, slowing toward MinSpeedMs (so a flight
+	 *  still ends) at most this fast (m/s^2). Kept gentle so the felt fore/aft push stays under FeltMotion.CalmG: it is
+	 *  also capped at 0.8 x CalmG in the cabin (GetOutOfFuelCoastDecelMs2). With the defaults 3 m/s^2 is 0.05 g felt
+	 *  (0.02 g on AUTO): the hold stays asleep, nobody drifts; 120 m/s to 40 m/s takes about 30 s. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fuel", meta = (ClampMin = "0.1", Units = "MetersPerSecondSquared"))
+	float OutOfFuelCoastDecelMs2 = 3.0f;
+
+	/** The dry-tank coast deceleration in use (m/s^2): OutOfFuelCoastDecelMs2, never so fast that the cabin feels more
+	 *  than 0.8 x CalmG. Any side. */
+	float GetOutOfFuelCoastDecelMs2() const;
+
 	// ---- Felt motion (F1 minimum; F2 does the full job) ----
 
 	/** Felt acceleration inside the cabin (cm/s^2) per m/s^2 of nav acceleration. Full-yoke turn at 120 m/s is about
@@ -224,10 +361,19 @@ struct FShipNavTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion", meta = (ClampMin = "0"))
 	float FeltAccelScale = 15.0f;
 
-	/** A felt acceleration above this (cm/s^2, horizontal) kicks every loose body the other way (a hard turn or throttle
-	 *  slam). AUTO stays under it. Kicks are AShipInteriorVolume::KickAllLoose (passengers react to them). */
+	/** A sideways felt push (ship frame, cm/s^2: the bank tilt, plus any turn push) above this kicks every loose body along
+	 *  the felt push once (a near-full bank). AUTO never kicks. Kicks are AShipInteriorVolume::KickAllLoose (unbelted
+	 *  seated passengers are thrown, standing ones may fall). F1 had 170 on the turn push alone; F2's bank tilt reaches 410
+	 *  at full bank, so 300 = about a 30 degree bank. 0 = banking never kicks. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion", meta = (ClampMin = "0"))
-	float HardManoeuvreThresholdCmS2 = 170.0f;
+	float HardManoeuvreThresholdCmS2 = 300.0f;
+
+	/** Design call (16 Dec 2026): the fore/aft felt push (throttle and pitch) has its own, much higher kick threshold
+	 *  (cm/s^2), so a throttle chop alone does not throw the cabin; only an extreme slam does. Full throttle to idle in one
+	 *  go peaks at about 490 with the default speed model (cruise to idle about 270). Either axis past its own threshold
+	 *  kicks (re-armed when both are back under 70 %). 0 = throttle never kicks. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion", meta = (ClampMin = "0"))
+	float HardManoeuvreForeAftThresholdCmS2 = 450.0f;
 
 	/** Kick size per felt acceleration (s): kick cm/s = felt cm/s^2 x this, capped at FeltKickMaxCmS. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion", meta = (ClampMin = "0"))
@@ -257,8 +403,73 @@ struct FShipNavTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion", meta = (ClampMin = "0.1", Units = "Seconds"))
 	float KickCooldownSeconds = 1.5f;
 
+	/** F2: continuous felt motion (gravity tilt, sliding, players, passengers, camera, the full-roll prototype). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion")
+	FShipFeltMotionTuning FeltMotion;
+
 	/** Clamps every axis to a sane range (bad asset values). */
 	void Sanitize();
+};
+
+struct FShipNavNetState;
+
+/** What the cabin feels from one nav state (any side; see ComputeShipFeltSample). Not replicated: worked out locally. */
+struct FShipFeltSample
+{
+	/** Push on loose things, ship frame (X nose, Y right, Z up), cm/s^2. Z is always 0 (no vertical felt push). */
+	FVector PushShipCmS2 = FVector::ZeroVector;
+
+	/** Cabin gravity tilt (deg): + toward the right wing (roll), + toward the tail (pitch, nose up). */
+	float BankTiltDeg = 0.0f;
+	float PitchTiltDeg = 0.0f;
+
+	/** 0..1+: how hard the ship is manoeuvring (rates and throttle), for the camera shake. */
+	float ManoeuvreLevel = 0.0f;
+};
+
+/**
+ *  Any side: the felt motion of a nav state. Only in Flight (the launch and docking have their own shakes). The fore/aft
+ *  part comes from the speed model (target speed of the current throttle vs speed), so the server's sim and a client's
+ *  interpolated state give the same answer; on schedule it is 0.
+ */
+TOTHEMOON_API FShipFeltSample ComputeShipFeltSample(const FShipNavNetState& State, const FShipNavTuning& Tuning);
+
+/** Any side: the tank is dry (fuel under 0.01 %, so an interpolated client state agrees with the server's). */
+TOTHEMOON_API bool IsShipFuelDry(const FShipNavNetState& State);
+
+/**
+ *  Any side: the speed model's fore/aft acceleration (m/s^2) of a state flying free (not on the AUTO rail). With fuel:
+ *  (the throttle's target speed - speed) / SpeedResponseSeconds. Dry: the coast toward MinSpeedMs, the same law capped at
+ *  GetOutOfFuelCoastDecelMs2 (thrust off, gentle). The server sim steps the speed with it and ComputeShipFeltSample turns
+ *  it into the felt fore/aft push, so both always agree.
+ */
+TOTHEMOON_API float ComputeShipSpeedChangeMs2(const FShipNavNetState& State, const FShipNavTuning& Tuning);
+
+/** The scripted full roll (debug prototype NavRoll, F2). Replicated; every machine works out the angle from server time. */
+USTRUCT()
+struct FShipScriptedRollState
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	bool bActive = false;
+
+	UPROPERTY()
+	double StartServerTime = 0.0;
+
+	UPROPERTY()
+	float DurationSeconds = 8.0f;
+
+	/** +1 = roll right (right wing goes down first), -1 = left. */
+	UPROPERTY()
+	int8 Direction = 1;
+
+	/** Bumped per roll (logs, one-shot reactions). */
+	UPROPERTY()
+	uint8 Serial = 0;
+
+	/** Roll angle (deg, 0..360 x Direction) at server time Now, eased in and out; false when not rolling at Now. */
+	bool GetAngleDeg(double Now, float& OutDeg) const;
 };
 
 /**

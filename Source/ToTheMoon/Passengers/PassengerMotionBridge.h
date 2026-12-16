@@ -43,7 +43,9 @@ namespace TTMPassengerMotionBridge
 		LaunchJolt,
 		DockingBrake,
 		DockingClunk,
-		Kick
+		Kick,
+		/** F2 felt motion (hard bank or throttle): standing passengers stumble downhill, seated ones hold on. */
+		Sway
 	};
 
 	/** Server: the crew member's movement mode while leading or carrying a passenger. False = fallback (no effect). */

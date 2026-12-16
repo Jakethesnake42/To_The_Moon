@@ -2147,6 +2147,20 @@ void AToTheMoonPlayerController::NavInput(const FString& Values)
 #endif
 }
 
+void AToTheMoonPlayerController::NavRoll(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Roll"), Args.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::NavFuel(const FString& Percent)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Fuel"), Percent.TrimStartAndEnd().Left(16));
+#endif
+}
+
 void AToTheMoonPlayerController::ServerShipNavCommand_Implementation(const FString& Command, const FString& Args)
 {
 #if !UE_BUILD_SHIPPING

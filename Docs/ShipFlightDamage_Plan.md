@@ -187,7 +187,8 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
   pilots; both screens show the same stars and planet within a ping; AUTO on and off. [physics-netcode nav state
   and exterior; gameplay-coder seat and controls; pipeline-artist yoke, throttle, windshield; editor-operator a
   transparent windshield in `Lvl_CargoRun`]
-- **F2. Felt motion.** Nav accelerations and bank through `ShipMotionBridge` into crates, cart, passengers and
+- **F2. Felt motion.** *Status: code built and reviewed by reading, not yet compiled or PIE tested (see "F2 status,
+  API notes and playtest checklist").* Nav accelerations and bank through `ShipMotionBridge` into crates, cart, passengers and
   players; gravity tilt; scripted full roll prototype. Test: a hard left turn slides an unstrapped crate and not a
   strapped one on both screens. [physics-netcode]
 - **F3. Damage zones and the Hull Status Board.** Zone states, mesh and decal swaps inside and out, the board, the
@@ -351,6 +352,100 @@ sky actors to no collision.
 - [ ] `MissionNext` during Docking and at Arrival: no snap of the stars, or one clean snap, never a stuck Docking.
 - [ ] Two seats in the level or two exterior roots: warnings, nothing worse (only one is supported).
 
+## F2 status, API notes and playtest checklist (reviewer-qa, 16 Dec 2026)
+
+Status: **F2 code is written (felt sample, push into the interior volume, passenger sway, player drift, camera roll and
+rumble, scripted full roll prototype), reviewed by reading only. Not compiled, not PIE tested.** Mechanics are in
+`Docs/Mechanics.md` ("Felt motion (milestone 4F, stage F2)"). Header changes (new structs, `ShipInteriorVolume.h` now
+includes `ShipNavTypes.h`, new enum value `Sway`, new saved-move fields): close the editor and do a full Editor build.
+
+**API notes (for F3 and later):**
+- `ComputeShipFeltSample(State, Tuning)` (ShipNavTypes) gives push (ship frame, cm/s^2), bank and pitch tilt and the
+  manoeuvre level; same answer on the server (from `Sim`) and on clients (from `RenderState`). Zero outside Flight.
+- `UShipNavComponent`: `GetFeltPushWorldCmS2()`, `GetRenderFeltSample()`, `GetFeltTuning()` (client: replicated copy),
+  `GetCameraFeltRollDeg()`, `GetCameraFeltShake()`, `StartScriptedRoll / StopScriptedRoll / GetScriptedRollAngleDeg /
+  GetScriptedRollState / GetCabinGravityDirection`, `GetDrawAttitude()` (the exterior uses it).
+- `AShipInteriorVolume`: `SetNavFeltMotion(WorldPush, Tuning)` (server, fed every sim step, stale after 0.25 s),
+  `NotifyPassengerSway`, `GetActiveNavFeltPush`, `GetNavFeltSlideFactor`. Damage zones (F3) that change flying
+  (F7) should add to the felt push through the same call, not a new path.
+- Enum `Sway` exists in both `EShipMotionImpulseKind` and `EPaxImpulseKind` (values match: LaunchJolt, DockingBrake,
+  DockingClunk, Kick, Sway). Add new kinds at the end of both.
+- Movement: `ScaleInputAcceleration` override (drift), roll gravity in `FSavedMove_ToTheMoon` and the move data.
+
+**Review findings (by reading; most severe first):**
+1. Roll validation versus latency (`ToTheMoonCharacterMovementComponent.cpp`, `ServerResolveClientRoll`): the client's
+   angle is compared with the expected angle at the server's `Now`, not at the move's own time. The error is about the
+   one-way delay times the roll rate (peak 67 deg/s on the 8 s roll, 270 deg/s on a 2 s `NavRoll 2`). The 30 degree
+   tolerance is passed at about 450 ms one-way (8 s roll) or 110 ms (2 s roll). A refused move uses the server's angle,
+   so the client is corrected and the player jerks. Repro: Network Emulation Bad, `NavRoll 2` as client. Fix: compare
+   at the move's server time, or scale the tolerance with the rate.
+2. Hard-manoeuvre kick now fires on banking alone (`ShipNavComponent.cpp` `UpdateFeltMotion`, threshold 300 cm/s^2 is
+   about 72 % bank): every unbelted seated passenger is thrown, standing ones may fall. Intended by the tuning
+   comment, but it makes manual flying with a normal bank costly; check in play.
+3. `FShipScriptedRollState::Serial` is a uint8: roll 256 fails validation (`Serial != 0`). Debug only.
+4. Sitting down during a roll and standing up during it can leave `bUseControllerRotationYaw` true with custom gravity
+   (`ApplyRollMoveGravity` only restores it when the roll ends in a non-seated mode). Edge case, resolves at roll end.
+5. Pressing AUTO after fast flight: the speed is still above the AUTO target, so a forward push of up to about 0.15 g
+   (after the 0.5 scale) shows for a few seconds; only the cart and loose cups move. Not a bug, but "AUTO stays calm"
+   is only true once the speed settles.
+   Fixes (physics-netcode, 16 Dec 2026, DebugGame build only, .cpp only so no header change): 1. the server accepts
+   any angle the roll swept from (now - round trip - 0.15 s) to (now + 0.05 s), plus the 30 degree tolerance, round trip
+   capped at 0.6 s; the start/end grace widens by the same window. 2. kept by design call (hard banking costs passengers),
+   documented in Mechanics.md. 3. `Serial` skips 0 on the wrap. 4. the roll re-takes its rotation rules every move while
+   not seated, and `APilotSeat::ReleasePawnLocally` leaves controller yaw off while the character has custom gravity (the
+   roll restores it at its end). 5. AUTO aims the throttle at most (0.8 x CalmG) / (FeltAccelScale x AutoFeltScale) x
+   SpeedResponseSeconds away from the current speed (about 10 m/s^2 of change, 0.08 g felt).
+6. Prediction checks that came out clean: the drift is only added in `ControlledCharacterMove` (new local moves), the
+   server simulates the client's saved acceleration, replays use the saved move; AI passengers are excluded
+   (`IsPlayerControlled`), simulated proxies never run it, seated pilots (MOVE_None) are excluded. Move data
+   serialization is symmetric; `CanCombineWith` and `IsImportantMove` include the roll fields. Enum values mirror.
+   Gravity on bodies is restored on roll end, mission reset (`StopScriptedRoll`), leaving Flight, the volume's
+   `EndPlay`, and per body when it leaves the cabin, is held or gets strapped. Shipping guards: `NavRoll` and the
+   server command are `#if !UE_BUILD_SHIPPING`. No unity-build name clashes found (new names are prefixed or in
+   named namespaces). Could not compile.
+
+**Solo (host only):**
+- [ ] Fly a whole cargo run on AUTO: no crate, cup or cart moves, no drift, no camera roll beyond a hair, no rumble.
+- [ ] Off AUTO, bank gently (under 10 degrees): nothing moves, you feel nothing. Bank to about 20 degrees: the cart
+  creeps, you drift a little downhill, the view leans. Bank to about 30 degrees: an unstrapped crate starts to walk.
+  Level out: everything stops within a second or two and sleeps (watch the log line `Felt motion (nav) stopped`).
+- [ ] Strap a crate (or clamp the cart) and bank hard: it does not move; the unstrapped one beside it does.
+- [ ] Pitch up and down, throttle slam up and down: loose things slide aft and forward; the rumble rises with the slam.
+- [ ] Press AUTO right after full-throttle flight: only a short, small push; AUTO then stays quiet.
+- [ ] Walk against the drift, with it, and stand still: the drift is slow and steady, never a shove; no jitter.
+- [ ] Sit in the pilot seat and bank: you stay put, the camera leans a little, nothing else.
+- [ ] `NavRoll`: 8 s roll, crates and the cart fall round the cabin, you fall to the wall then the ceiling and back to
+  the floor, the camera follows, the stars roll. After it ends: gravity is normal, you stand upright, nothing floats.
+  Try `NavRoll 4 left`, `NavRoll stop` mid-roll, `NavRoll` while on the pad (refused).
+
+**Two players (client moves around, host flies, then swap):**
+- [ ] The host banks: both screens show the same crate sliding, the client drifts without rubber-banding (watch for
+  `LogNetPlayerMovement` corrections).
+- [ ] Client flies, host walks: same.
+- [ ] Both walk during a long bank, one with a crate in hand: the held crate moves less; nobody gets stuck.
+- [ ] Passengers on a passenger run: standing ones stumble downhill about every 3 s on a hard bank; seated and belted
+  ones stay; unbelted seated ones are thrown only by the hard kick.
+- [ ] `NavRoll` with both in the cabin: both fall the same way, crates agree on both screens at the end.
+- [ ] Late join during a roll: the joiner sees the roll in progress and lands on the floor at the end.
+
+**With lag (Network Emulation Average, then Bad, plus 2 % loss):**
+- [ ] Drift and bank walking at 200 ms: no stutter beyond normal.
+- [ ] `NavRoll 8` and `NavRoll 2` as the client at 200 ms: look for `[Move] ... scripted roll state refused` in the log
+  and for jerking (finding 1).
+- [ ] Crates at the end of a roll rest in the same place on both screens.
+
+**Try to break it:**
+- [ ] Disconnect the client mid-roll; restart the mission mid-roll; `MissionNext` mid-roll: gravity back to normal,
+  nothing floats, host stands upright.
+- [ ] Throw a crate out of the airlock-side door or off the ship mid-roll (and during a bank): it falls normally outside.
+- [ ] Pick up a crate and drop it during a roll; strap a crate during a roll; carry a passenger during a roll.
+- [ ] Jump during a roll and during a hard bank; crouch; walk onto a crate during a bank.
+- [ ] Sit in the seat mid-roll and get up mid-roll (finding 4); stand up after the roll ends.
+- [ ] Spam `NavRoll` and `NavRoll stop`; run it in the launch and on the pad (must refuse).
+- [ ] Hold the yoke over to the limit for 30 s with a cart and ten loose cups in the hold: no body flies out,
+  nothing spins up, frame time is steady (the body cap is `MaxPushedBodies`).
+- [ ] Press AUTO on and off quickly while banked: no kick spam (cooldown 1.5 s), no log flood.
+
 ## Content needed (art-director brief first)
 
 - Flight deck: yoke, throttle quadrant, AUTO button, course ball, Hull Status Board (light-up ship outline),
@@ -382,6 +477,19 @@ Calls made while building (main session, 16 Dec 2026): F1 builds one pilot seat 
 course ball and reticle need the pilot in the middle); a fold-down jump seat for a spotter or gunner can come
 later with the rock-blaster. The flight deck gets a new low console and a nose wall with the windshield (the old
 1.69 m console hood would hide the windshield). See `Docs/Art/FlightDeck_Brief.md`.
+- F3 art calls (answers ArtStyle open questions 8-12): the engine bay stays as wall dressing on the aft bulkhead
+  (a real engine room can come later); a windshield hole can be patched from inside and the plate blinds that pane
+  until the EVA fix; space junk is a separate flag on the nose zone, not a state; no second aft board for now
+  (Could later); a Holed hold pops the tie-down rail, and in F5 the crew bolts it back with the wrench.
+- F3 economy calls (numbers in `Data/Milestone4F_Damage.csv`, `Docs/Economy.md` "Ship damage"), all accepted:
+  the repair bill reads zone states when the docking clamps lock, not at Payout; a leg with an asteroid field
+  gets a ~90 s Cruise (set in F4; 45 s leaves no time for an outside repair); dents can also be banged out from
+  outside (~15 s, an F6 job); fire: a holed engine bay catches fire 50% of the time, a cabin hole 20%, and a fire
+  spreads to a neighbouring zone every 20 s; F7 adds a 150 late-arrival fee after 20 s behind the AUTO schedule;
+  the sim thresholds economy-designer loosened are accepted.
+- F2 test calls: bags slide off the luggage rack in a hard bank (0.42 g); that is intended chaos. A rack lip or
+  cargo net can be a later ship upgrade (milestone 5). A throttle chop alone no longer kicks (fore/aft threshold
+  450); running out of fuel coasts the ship gently down to 40 m/s.
 - F1 test calls: the course ball reads like a real attitude ball (nose up shows more sky), kept as built. AUTO can
   only be switched off in Flight. The pilot stays seated into the next run after CONTINUE. Follow-ups for F2: reset
   the throttle lever to idle on a new mission (it stayed at 50%), and the placeholder station and planet blow out

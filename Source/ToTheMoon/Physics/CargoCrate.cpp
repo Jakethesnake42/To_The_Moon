@@ -98,6 +98,10 @@ void ACargoCrate::ApplyPhysicsSettings()
 	}
 	CrateMesh->BodyInstance.SetMaxDepenetrationVelocity(MaxDepenetrationSpeedCmS);
 	CrateMesh->BodyInstance.SetMaxAngularVelocityInRadians(FMath::DegreesToRadians(MaxAngularSpeedDegS), false, true);
+	if (WantsContinuousCollision())
+	{
+		CrateMesh->SetUseCCD(true);
+	}
 
 	// Design call (stage 2): walking never climbs a crate. A client's copy of a pushed crate is not where the server's
 	// is, so a step-up on one side only put the client 40+ cm up on a jammed crate and gave 108-176 cm corrections.
@@ -160,9 +164,18 @@ void ACargoCrate::Tick(float DeltaSeconds)
 		if (Velocity.SizeSquared() > FMath::Square(MaxLinearSpeedCmS))
 		{
 			CrateMesh->SetPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(MaxLinearSpeedCmS));
-			// Say what state it was in, so a spike can be traced (the grab and shove code should keep crates well under this)
-			UE_LOG(LogCargoPhysics, Warning, TEXT("[Crate] %s speed %.0f cm/s clamped to %.0f (%d holders)"), *GetName(), Velocity.Size(),
-				MaxLinearSpeedCmS, Grabbable ? Grabbable->GetNumHolders() : 0);
+			// Say what state it was in, so a spike can be traced (the grab and shove code should keep crates well under this).
+			// Rate limited: a body in free fall is clamped every frame, one line every few seconds is enough
+			++SpeedClampsSinceLog;
+			const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+			if (Now - LastSpeedClampLogTime >= 3.0)
+			{
+				UE_LOG(LogCargoPhysics, Warning, TEXT("[Crate] %s speed %.0f cm/s clamped to %.0f (%d holders, %d clamp(s) since the last line) at %s"),
+					*GetName(), Velocity.Size(), MaxLinearSpeedCmS, Grabbable ? Grabbable->GetNumHolders() : 0, SpeedClampsSinceLog,
+					*GetActorLocation().ToCompactString());
+				LastSpeedClampLogTime = Now;
+				SpeedClampsSinceLog = 0;
+			}
 		}
 	}
 
@@ -172,6 +185,17 @@ void ACargoCrate::Tick(float DeltaSeconds)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Hard impacts (server only, Docs/ArrivalUnload_Plan.md section 4)
+
+bool ACargoCrate::WantsContinuousCollision() const
+{
+	if (bContinuousCollision)
+	{
+		return true;
+	}
+	const UCargoItemComponent* Item = FindComponentByClass<UCargoItemComponent>();
+	const UCargoCrateType* Type = Item ? Item->CrateType.Get() : nullptr;
+	return Type && Type->bIsLuggage;
+}
 
 void ACargoCrate::ResolveHardImpactThreshold()
 {

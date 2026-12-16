@@ -342,7 +342,16 @@ void APilotSeat::ReleasePawnLocally(APawn* Pawn)
 		return;
 	}
 
-	if (const APawn* Defaults = Pawn->GetClass()->GetDefaultObject<APawn>())
+	// Give the body its yaw rule back, unless a scripted roll has the cabin gravity turned (F2): the roll owns the rotation
+	// rules then (controller yaw off) and restores the yaw rule itself when it ends. Only the roll turns a crew member's
+	// gravity (UToTheMoonCharacterMovementComponent::ApplyRollMoveGravity). Same on the server and the owning client.
+	const ACharacter* SeatedCharacter = Cast<ACharacter>(Pawn);
+	const UCharacterMovementComponent* SeatedMovement = SeatedCharacter ? SeatedCharacter->GetCharacterMovement() : nullptr;
+	if (SeatedMovement && SeatedMovement->HasCustomGravity())
+	{
+		Pawn->bUseControllerRotationYaw = false;
+	}
+	else if (const APawn* Defaults = Pawn->GetClass()->GetDefaultObject<APawn>())
 	{
 		Pawn->bUseControllerRotationYaw = Defaults->bUseControllerRotationYaw;
 	}
@@ -1134,7 +1143,14 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 		break;
 	case EShipNavMode::Flight:
 	default:
-		if (bOffCourse)
+		if (Nav->IsOutOfFuel())
+		{
+			// Design call (16 Dec 2026): a dry tank coasts gently; the yoke still steers, the throttle does nothing
+			OutLines.Add(bOffCourse ? TEXT("OUT OF FUEL: no thrust, she coasts. OFF COURSE: steer back onto the orange line.")
+				: TEXT("OUT OF FUEL: no thrust, she coasts and slows. Steer to stay in the lane."));
+			bOutHintAmber = true;
+		}
+		else if (bOffCourse)
 		{
 			OutLines.Add(TEXT("OFF COURSE: steer the gopher back onto the orange line."));
 			bOutHintAmber = true;

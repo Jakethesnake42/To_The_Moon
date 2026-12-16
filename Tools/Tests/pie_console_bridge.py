@@ -9,6 +9,9 @@ Then drop lines into Saved/TestBridge/inbox.txt (the file is consumed and delete
   client|MissionNext            -> on the first client's local player controller (UEDPIE_1)
   client2|...                   -> UEDPIE_2, etc.
   all|MissionStatus             -> every local PIE player controller
+  editor|Net PktLag=0           -> console command in the EDITOR world (no PIE needed). Never pass None as the world
+                                   to SystemLibrary.execute_console_command: "Net ..." then asserts (UnrealEngine.cpp,
+                                   editor crash 16 Dec 2026). @py lines doing that are refused.
   @py|<python statement>        -> runs Python in the editor (for PIE settings etc.)
 Commands are not run from Python directly: Python calls into UFunctions under FEditorScriptExecutionGuard
 (GAllowActorScriptExecutionInEditor), which makes Server RPCs run locally on the client. Instead the bridge loads
@@ -17,6 +20,11 @@ PIE world and sets the runner's PendingCommand; the
 Blueprint's Tick runs ExecuteConsoleCommand for TargetPC on the next world tick, outside the Python guard.
 Prefix the target with "direct:" (e.g. direct:client|MissionNext) to run it straight from Python instead.
 Each executed line is echoed to the log as "LogPython: [Bridge] ..." and to Saved/TestBridge/outbox.txt.
+
+PIE end: _local_pie_pcs() returns {} whenever PIE is not running, so every harness tick that looks players up through
+it (cargo_driver.pc, pf_driver, px, f2, ...) finds nobody and stops touching dead worlds. When the bridge sees PIE end
+it drops queued commands (they hold dead player controllers), unregisters the test drivers' known tick callbacks (each
+driver re-registers on its next install/sample) and runs flight/f2_cleanticks.py.
 """
 import os
 import time
@@ -38,9 +46,18 @@ def _out(msg):
         f.write(time.strftime("%H:%M:%S ") + msg + "\n")
 
 
+def pie_running():
+    try:
+        return bool(unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor())
+    except Exception:
+        return False
+
+
 def _local_pie_pcs():
-    """Map 'server'/'client'/'client2'... to the local player controller of each PIE world."""
+    """Map 'server'/'client'/'client2'... to the local player controller of each PIE world ({} when PIE is not running)."""
     found = {}
+    if not pie_running():
+        return found
     for pc in unreal.ObjectIterator(unreal.PlayerController):
         path = pc.get_path_name()
         if "UEDPIE_" not in path or not pc.is_local_player_controller():
@@ -104,11 +121,63 @@ def _flush_pending():
             blocked.add(name)
 
 
+_CLEANTICKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flight", "f2_cleanticks.py").replace("\\", "/")
+_was_pie = [False]
+
+
+def _unreg(h):
+    try:
+        unreal.unregister_slate_post_tick_callback(h)
+    except Exception:
+        pass
+
+
+def _on_pie_end():
+    """Drop everything that holds PIE objects and stop the test drivers' per-frame callbacks."""
+    import sys
+    dropped = len(_pending)
+    del _pending[:]
+    stopped = []
+    for mod, attr in (("cargo_driver", "_handle"), ("pf_driver", "_h"), ("px", "_h"), ("pf3", "_h")):
+        m = sys.modules.get(mod)
+        h = getattr(m, attr, None) if m else None
+        if isinstance(h, list) and h and h[0] is not None:
+            _unreg(h[0])
+            h[0] = None
+            stopped.append(mod)
+    m = sys.modules.get("rp")
+    if m is not None and getattr(m, "_handle", None) is not None:
+        _unreg(m._handle)
+        m._handle = None
+        stopped.append("rp")
+    for attr in ("_f2_handle", "_s12_jtick_handle", "_s12r_aw_handle"):
+        if getattr(sys, attr, None) is not None:
+            _unreg(getattr(sys, attr))
+            setattr(sys, attr, None)
+            stopped.append(attr)
+    m = sys.modules.get("f2")
+    for attr in ("S", "LOOK"):
+        if m is not None and isinstance(getattr(m, attr, None), dict):
+            getattr(m, attr).clear()
+    _out("PIE ended: dropped %d queued command(s), stopped ticks %s" % (dropped, stopped))
+    if os.path.exists(_CLEANTICKS):
+        try:
+            exec(compile(open(_CLEANTICKS).read(), _CLEANTICKS, "exec"), {"unreal": unreal, "out": _out})
+        except Exception:
+            _out("ERROR in f2_cleanticks on PIE end: " + traceback.format_exc())
+
+
 def _tick(_dt):
     now = time.time()
     if now - _last[0] < 0.2:
         return
     _last[0] = now
+    pie = pie_running()
+    if _was_pie[0] and not pie:
+        _on_pie_end()
+    _was_pie[0] = pie
+    if _pending and not pie:
+        del _pending[:]
     if _pending:
         _flush_pending()
     if not os.path.exists(_INBOX):
@@ -122,7 +191,15 @@ def _tick(_dt):
     for line in lines:
         try:
             target, cmd = line.split("|", 1)
+            if target == "editor":
+                w = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+                unreal.SystemLibrary.execute_console_command(w, cmd)
+                _out("editor <- " + cmd)
+                continue
             if target == "@py":
+                if "execute_console_command(None" in cmd.replace(" ", ""):
+                    _out("REFUSED (asserts outside PIE; use editor|<cmd>): " + cmd)
+                    continue
                 exec(cmd, {"unreal": unreal, "out": _out})
                 _out("py ok: " + cmd)
                 continue

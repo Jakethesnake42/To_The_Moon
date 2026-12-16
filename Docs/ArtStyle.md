@@ -151,6 +151,10 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   Go Green, and an instrument row under the glare shield (hull, speed, the course ball, radar, fuel). The course ball is
   a 60s attitude ball: Earth Sky over Walnut, an orange "line", and a fixed "G" badge (the gopher) to keep on it. Full
   spec, sizes and the console layout: `Docs/Art/FlightDeck_Brief.md`. **[art-director, 16 Dec 2026]**
+- **Hull Status Board and hull dial (F3):** above the windshield, a 60s light-up mimic board: chrome bezel, Ink face, the
+  ship drawn nose-up in a thin Regolith line, one jewel lamp per damage zone on the drawing. The hull dial is the third
+  face of the speed and fuel family, red at the empty end marked TOW. Spec: `Docs/Art/DamageZones_Brief.md`.
+  **[art-director, 16 Dec 2026]**
 
 ## Planets and destinations
 
@@ -290,6 +294,48 @@ round yellow shape. An uneasy passenger does want crew attention, so the "go dea
 
 **[art-director, 16 Dec 2026]**
 
+### Damage lamps (Hull Status Board)
+
+| State | Lens | Shape | Lit | Blink |
+| --- | --- | --- | --- | --- |
+| Intact / Fixed | `GoGreen_Glow` | Circle | yes | steady |
+| Dented | `ShuttleOrange_Glow` | Circle with a bite | yes | steady |
+| Patched | `ShuttleOrange_Glow` | Circle with an Ink tape cross | yes | steady |
+| Holed / Broken | `HazardRed_Glow` | Triangle with an Ink "!" | yes | 1 Hz pulse |
+| On fire | `HazardRed_Glow` | Triangle with an Ink flame | yes | 2.5 Hz flash |
+| Off | `Ink` | Circle | no | - |
+
+**Red lamps that blink go dark to Ink, not Panel Slate.** Lit Hazard Red is a dark hue: in grey it sits within about
+30 levels of Panel Slate, so a red blink between them is invisible without colour. A blinking red lamp's off state is
+Ink (a dead bulb in its chrome ring). Steady lamps keep the Panel Slate off. Existing red lamps (the OFF COURSE lamp)
+get the same grey check in the lamp pass test. **[art-director, 16 Dec 2026, DamageZones review]**
+
+**`ShuttleOrange_Glow` (palette cell 21) role:** "damaged but holding" on the damage lamps, and the middle colour of
+flames. Shuttle Orange already sits between yellow and red in the mood ramp (Upset), so the warning order is the same
+everywhere: green, orange, red. Never on a lamp that means anything else. **[art-director, 16 Dec 2026]**
+
+## Damage and repair (milestone 4F)
+
+The ship gets hit, holed, set on fire and patched. Damage must read instantly, stay on style and cost the same on every
+machine. Full spec: `Docs/Art/DamageZones_Brief.md`. **[art-director, 16 Dec 2026]**
+- **Mesh swaps plus mesh decals, never deformation.** Each damage state is a sibling mesh with the same pivot. "Decals"
+  are thin palette meshes 2 mm proud of a surface (no projected decals, no decal material), so they stay in the palette
+  and never land on crates or people.
+- **Damage is the spiky shape.** Intact manufactured parts keep smooth bevels; dents, torn metal, cracks and flames are
+  hard-edged, flat-shaded and spiky (triangle = danger). A dent from outside bulges into the cabin; torn petals point at
+  the crew.
+- **Wear stays in the palette:** bare metal is Panel Slate, a burn is a two-tone Ink and Panel Slate shape with hard edges,
+  a crack is a Starlight stroke with Ink edges, tape is Regolith, rivets and weld beads are Chrome Trim. No soot gradients,
+  grime or noise.
+- **Repairs show their history (the joke):** patch plates and outside replacement plates are Panel Slate on the cream
+  hull, riveted in chrome, and a replacement plate interrupts the orange livery stripe.
+- **Effects are low-poly mesh particles** on `MI_Palette` / `MI_Palette_Lamp` (faceted puffs, spike flames, four-ray
+  starburst sparks, "whoosh" lines), never soft sprites or translucent smoke. Fire: Starlight core, Shuttle Orange middle,
+  Hazard Red edges, all glow; smoke Panel Slate, never emissive. Sparks Starlight and Shuttle Orange, never Hi-Vis Yellow.
+  `M_Toon_Master` has "Used with Niagara Mesh Particles" on. Whoosh lines come in two tones, half Starlight and half
+  Ink, so they read on the cream walls and on space (Starlight alone vanishes on Hull Cream).
+- **Blinking:** only red lamps blink. Slow (1 Hz) = act now, fast (2.5 Hz) = fire. Never above 3 Hz.
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
@@ -318,7 +364,8 @@ round yellow shape. An uneasy passenger does want crew attention, so the "go dea
   (default off) that multiplies emissive by `EyeAdaptationInverse`, and the instance `MI_Palette_Lamp` turns it on
   (EmissiveStrength about 1, one value tuned in PIE). Every lamp whose colour carries meaning uses it: the flight deck
   lamps first, then the seat call lamp, the belt lamp and the cockpit repeater. A lamp also flips value (dark off,
-  bright on: the off state is Panel Slate, never Hull Cream, which is brighter in grey than a lit Go Green) and pairs
+  bright on: the off state is Panel Slate, never Hull Cream, which is brighter in grey than a lit Go Green; a blinking red lamp
+  goes off to Ink, see "Damage lamps") and pairs
   its hue with a shape; Ink legends on a lit face are never emissive. Pass test: the lit lens's
   centre pixel keeps its swatch's strongest channel and is not white. **[art-director, 16 Dec 2026]**
 - **Glass is the second material exception** (after the CRT screen): `M_Windshield_Glass`, translucent, Starlight at
@@ -368,3 +415,18 @@ round yellow shape. An uneasy passenger does want crew attention, so the "go dea
    (`Docs/Art/FlightDeck_Brief.md`) has one pilot seat on the centre line, because the yoke, the course ball and the
    painted docking reticle all need the pilot in the middle. Add a second seat (co-pilot, spotter or gunner) behind or
    beside it later, or keep one?
+8. **Where is the engine bay?** The levels have no engine room. `Docs/Art/DamageZones_Brief.md` puts the engine bay's
+   inside face (junction box, hot vent, fire) on the aft bulkhead, starboard of the cargo door, as wall dressing. Keep
+   that, or should game-designer add an engine room (a door off the hold) later?
+9. **Can a windshield hole be patched inside?** The brief builds a patched windshield (a slate plate taped over the
+   holed right pane, which blinds the pilot on that side) and treats the outside job as replacing the pane. If a holed
+   windshield should only be fixable outside (or not holeable at all), the patched mesh is dropped. (Owner:
+   game-designer.)
+10. **Is space junk a nose state or an overlay?** The brief makes junk an overlay that can sit on top of any nose state
+    (cracked glass and junk at once), removed piece by piece in F6. The plan lists one state per zone; gameplay-coder
+    needs a separate junk flag for this.
+11. **A second board for the cabin?** The Hull Status Board faces aft above the windshield; from the cargo door end
+    (12 m) only its blinking red reads. A small aft-facing repeater over the cabin or hold (Could), or rely on the board,
+    the alarm and shouting?
+12. **Which hold states pop the tie-down, and can the crew fix it?** The popped tie-down is shown while "crates come
+    loose" is on. If F5 adds a "bolt it back" job, its D-ring turns Hi-Vis (usable). (Owner: game-designer, gameplay-coder.)

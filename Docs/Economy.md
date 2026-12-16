@@ -3,7 +3,8 @@
 The business side of To the Moon: what Gopher Spacelines pays the crew, what it bills them, and why. Owned by
 economy-designer.
 
-**Status: milestone 3 numbers set; milestone 4 passenger numbers set (16 Dec 2026).** Covers one cargo run ("Depot
+**Status: milestone 3 numbers set; milestone 4 passenger numbers set; milestone 4F ship damage numbers set (16 Dec
+2026, see "Ship damage").** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -22,12 +23,14 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Tools/EconomySim/run_sim.py` | Monte Carlo of the cargo run. Reads the CSV, prints net profit, Gibby's stamps, strategy comparisons and the design-rule checks. Exit code 1 if a rule fails. |
 | `Data/Milestone4_Passengers.csv` | Every milestone 4 passenger-run money number, mood value and timer, one row each, same columns as the milestone 3 file. Passenger runs also use the shared rows of `Milestone3_Economy.csv` (late fees, fuel, consequences, "By the book", stamps). |
 | `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search. Reads both CSVs. Exit code 1 if a rule fails. |
+| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival. Same columns as the milestone 3 file. |
+| `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one asteroid field, fires, inside and outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. |
 
 **`Milestone3_Economy.csv` columns (keep stable; add columns at the end only):**
 
 | Column | Meaning |
 | --- | --- |
-| `system` | Mission, Boarding, Preflight, Cargo, Arrival, Refuel, Payout; milestone 4 adds PassengerRun, Bags, Mood, Shore, Rescue, Stowaway, Airlock |
+| `system` | Mission, Boarding, Preflight, Cargo, Arrival, Refuel, Payout; milestone 4 adds PassengerRun, Bags, Mood, Shore, Rescue, Stowaway, Airlock; milestone 4F adds Repair, Hull, Tow, Docking, Flight |
 | `name` | The tunable. Per-crate rows are `Field.Type` (e.g. `DeliveryPay.Fragile`). The sim reads values by this name. |
 | `value` | The number to use |
 | `unit` | credits, s, L, L/s, credits/L, x (multiplier), % |
@@ -197,6 +200,9 @@ Physics failure is the game, so a bad launch must hurt without ending anything:
 - **Passenger runs: nobody is lost for good.** Left at the gate, towed or fetched by the Gopher Recovery Tug, every
   person costs a fee line and their fare, never the run. A clean crew's worst 10% of passenger runs still nets 2,120 or
   more; even a towed passenger leaves a clean run ADEQUATE (1,758).
+- **Ship damage never ends a run (milestone 4F).** Every damaged zone is a bill line; at hull 0 the Gopher Recovery
+  Tug tows the ship in for one flat 4,500 line and the deliveries and fares are still paid. A clean crew's mean damage
+  is about 100 a run and its 90th percentile under 300.
 - **Bad luck is bounded.** With the straps done and the door latched, no physics accident can lose a crate: the worst
   a careful crew can suffer is dents (half pay) and late stamps. Only skipped checks open the door to the big losses.
   In the sim a clean crew's worst 10% still nets 1,866 or more; a clean crew lost money in 5 of 20,000 runs, every
@@ -237,6 +243,9 @@ python Tools/EconomySim/run_sim.py --players 1     # or 4
 python Tools/EconomySim/run_sim.py --must-only     # without the Should bonuses and fees
 python Tools/EconomySim/passenger_sim.py           # passenger run, 2 players (also --players, --must-only, --blowout-chance)
 python Tools/EconomySim/passenger_sim.py --stage7  # only what stage 7 builds: no moods, blowout, shore leave, stowaway
+python Tools/EconomySim/damage_sim.py              # ship damage on both runs, 2 players, 10,000 runs per row (~4 min)
+python Tools/EconomySim/damage_sim.py --cargo-cruise 45   # today's 45 s cargo Cruise (fails D6, D12, D12b; see "Ship damage")
+python Tools/EconomySim/damage_sim.py --players 1 --runs 4000   # or 4; --field-chance 0.5 for a field on half the runs
 ```
 
 **What it models.** Each run plays Boarding, Pre-flight Checks, Launch and flight, Cargo Unload and Refuel for one crew,
@@ -668,6 +677,258 @@ only crew who must throw the ring and hold the reel alone. In the sim, solo clea
 2,229), and 4 players are no better than 2 (2,627 vs 2,641). As on cargo, later contracts should scale by work (more
 passengers, up to the 6 seats) and not by a player-count multiplier.
 
+## Ship damage (milestone 4F: F3 damage zones, F4 asteroids, F5/F6 repairs, F7 docking)
+
+Numbers for `Docs/ShipFlightDamage_Plan.md` section 3 (damage zones, hull, tow, repair bill) and the F7 docking fees, set
+16 Dec 2026. Data: `Data/Milestone4F_Damage.csv`. Sim: `Tools/EconomySim/damage_sim.py`. Every number and rule here is
+**Decided by Claude while Jake was away (16 Dec 2026)** unless it says otherwise; the plan's own rules it keeps: damage
+never fails a mission, the tow at hull zero with a TOWED stamp, Patched billed less than Holed, Fixed free, the ship
+starts every mission fixed.
+
+**CSV names:** `RepairPrice.<Zone>.<State>` and `HullLoss.<Zone>.<State>`. Zones: `Nose`, `CabinPort`,
+`CabinStarboard`, `CargoHold`, `EngineBay`, `ThrusterLeft`, `ThrusterRight`, `Antenna`. States: `Dented`, `Holed`
+(`Broken` for the three parts), `Patched` (hull zones only), `Fixed`, `OnFire` (engine bay and both cabins). Intact and
+Fixed are always 0.
+
+### The business model of damage
+
+- **Damage only costs money.** It never stops a run: every zone state is a line on the bill, the tow is a line, and the
+  crew always reaches Payout.
+- **The bill reads the Hull Status Board when the docking clamps lock** (after any docking bump), and shows at Payout
+  under "Ship repairs", one line per damaged zone ("Cabin, port: patched hole 175"). Repairs after the clamps lock do not
+  change it: "the yard has it now". See the decision below.
+- **What a crew pays for:** zones left Dented, Patched or Holed/Broken; a fire still burning at the clamps (depot fire
+  crew 300); the docking (AUTO docking 100, or a bump 150 plus the nose hit); the tow if the hull reached 0.
+- **What it never pays for:** a zone fixed from outside (Fixed = 0), a fire put out, a planned EVA (no spacewalk report,
+  no airlock recharge fee; see below), the time spent repairing.
+- **Best possible net is unchanged (2,500 on both runs):** a run with no damage is the best run.
+
+**Example bills** (net shown on a clean Must-only run that would net 2,500):
+
+| Run | Ship lines | Bill | Net |
+| --- | --- | --- | --- |
+| Clean: one rock dents the nose, banged out on the EVA, docked by hand | none | 0 | 2,500 |
+| Clean but short of time: that nose dent left | Nose dented 100 | 100 | 2,400 |
+| Sloppy: cabin holed and patched, a bent thruster, a dented dish, AUTO docking | 175 + 75 + 50 + 100 | 400 | 2,100 |
+| AUTO through the field, nobody repairs: nose holed, cabin dented, dish dented, AUTO docking | 500 + 75 + 50 + 100 | 725 | 1,775 |
+| Disaster: engine fire left burning (spreads into the hold and a thruster), nose holed, a bump | 550 + 300 + 400 + 75 + 500 + 150 | 1,975 | 525 |
+| Hull reached 0: TOWED | Recovery tug: tow and yard repairs | 4,500 | -2,000 |
+
+### Every number
+
+**Repair prices** (credits; Patched exists only for hull zones; Fixed is 0 everywhere):
+
+| Zone | Dented | Patched | Holed / Broken | On fire (still burning at the clamps) |
+| --- | --- | --- | --- | --- |
+| Nose and windshield | 100 | 200 | 500 | - |
+| Cabin, port | 75 | 175 | 450 | 300 |
+| Cabin, starboard | 75 | 175 | 450 | 300 |
+| Cargo hold | 75 | 150 | 400 | - |
+| Engine bay | 100 | 225 | 550 | 300 |
+| Thruster, left | 75 | - | 350 (Broken) | - |
+| Thruster, right | 75 | - | 350 (Broken) | - |
+| Antenna and sensor mast | 50 | - | 300 (Broken) | - |
+
+Why these:
+- **Dents are the cheap nuisance (50-100).** Even a good pilot takes about one hit a run, so a dent must not cost a
+  stamp on its own. First pass was 75-125; 25 less on every dent keeps a clean cargo crew's EXEMPLARY drop under 10
+  points with some margin (9.6 → 8.1).
+- **A hole is a real bill (400-550)**, the size of a forfeited crate or a lost bag: "you didn't even patch it".
+- **Patching inside saves 250-325 per hole** (the 10 s two-person job, D2). **Riveting it outside saves another
+  150-225** and every dent banged out saves 50-100, so one EVA trip that fixes two or three zones is worth 300-500 (D2b).
+- **Order everywhere: Dented < Patched < Holed** (D1). A patch is worse than a dent (it can pop again), so holing a
+  dented zone never helps.
+- **Nose and engine bay cost the most:** they are the zones whose damage changes flying (blind pilot, throttle cap). The
+  antenna is cheapest: its cost is the lost radar during the field, not the bill.
+- **Fire 300** is the depot fire crew's call-out, on top of the zone. The real cost of a fire is that it spreads.
+
+**Hull integrity** (the hull dial = 100 minus the sum of every zone's loss, floored at 0):
+
+| Zone | Dented | Patched | Holed / Broken | On fire (extra, while burning) |
+| --- | --- | --- | --- | --- |
+| Nose | 6 | 8 | 15 | - |
+| Cabin, port / starboard | 6 | 8 | 15 | 6 |
+| Cargo hold | 5 | 7 | 12 | - |
+| Engine bay | 6 | 9 | 16 | 8 |
+| Thruster, left / right | 4 | - | 9 | - |
+| Antenna | 3 | - | 9 | - |
+
+Every zone at its worst = exactly 100 (D3), so without fires the hull only reaches 0 when the whole ship is holed or
+broken; burning fires (up to 20 more) let it reach 0 a little sooner. A typical run ends the field at 97-99 (clean),
+88-91 (sloppy) or about 80 (chaotic).
+
+**Fire (proposals for game-designer to confirm; physics and timing are theirs):** a hit that leaves the engine bay
+Holed starts a fire half the time (`FireChance.EngineBay` 0.5), a cabin 20% of the time (`FireChance.Cabin` 0.2).
+Every 20 s a fire burns (`FireSpreadSeconds`), it hits one neighbouring zone once (engine bay: cargo hold or a thruster;
+a cabin: nose, cargo hold or the other cabin). That is the only way the hull can run away, so it is the one job that
+cannot wait.
+
+**Tow, docking, late arrival:**
+
+| Number | Value | Why |
+| --- | --- | --- |
+| Tow fee (hull reached 0 before the clamps) | **4,500**, one flat line that **replaces** every zone and fire line | Above the largest possible repair bill (every zone at its worst plus three fires = 4,250, D4), so letting the hull hit 0 is always worse than any state you could dock in. One line ("Recovery tug: tow and yard repairs") reads better than 8 lines plus a tow. Deliveries and fares are still paid (the run never fails); TOWED blocks EXEMPLARY. |
+| Assisted docking fee (AUTO docks the ship) | **100** | Small, like a late fee: worth learning to dock by hand (a clean crew bumps 10% of the time, expected cost about 25), not worth panicking over. |
+| Docking bump fee (manual, too fast) | **150** per bump, plus a hit on the nose and the kick to everything loose | Above the AUTO fee whatever state the nose is in (D5), so ramming the dock never beats paying for AUTO, even with a nose already holed (where the hit itself adds nothing). |
+| Late arrival fee (Should, F7 proposal) | **150** once, when Cruise ends more than **20 s** behind the AUTO schedule | Without it a crew can crawl at 40 m/s and buy minutes of free repair time. As a nudge (like the launch slot fee), crawling to finish a repair is allowed ("doing the job late beats skipping it") but not free. game-designer to confirm; nothing reads `IsOnSchedule()` for money yet. |
+
+### Decisions behind the numbers
+
+1. **The bill reads the board when the docking clamps lock, not at Payout.** If repairs counted until Payout, a crew
+   could AUTO through every field and fix everything at leisure during Shore Leave (300 s docked) or the unload, and the
+   pilot's dodging would be worth nothing. With the snapshot at the clamps, repairs are an in-flight job, as F5/F6
+   intend, and a docking bump can't be undone. gameplay-coder: freeze the bill when the nav mode goes Docked.
+2. **Dents can be fixed from outside** ("bang it out", about 15 s on the EVA, then Fixed). Without it the cheapest way to
+   clear a dent (75) would be to get it holed, patch it and rivet it (0). game-designer: add the job to F6 (the plan
+   lists rivet, thruster, antenna and windshield only).
+3. **A planned EVA costs nothing.** The stage 11 spacewalk report (150) is for people who end up adrift outside (blown
+   out, jettisoned, a cut or unclipped tether), not for a suited crew member who cycles the airlock with the tether
+   clipped. The airlock recharge ladder (100-1,000) is for the Express Disembarkation lever only; a normal cycle is free.
+   Otherwise one EVA would cost more than it saves.
+4. **The cargo leg needs about 90 s of Cruise when it has an asteroid field** (today 45 s; game-designer's call). With
+   45 s there are about 30 s between the field and the clamps: enough to patch, never enough for an EVA (suit and
+   airlock alone are 45 s), so outside repair is worthless on cargo, a clean crew's EXEMPLARY share falls 14 points
+   (77% to 63%), and crawling to buy time beats doing it right in 21% of runs. With 90 s every rule passes. The
+   passenger run's 120 s is enough as it is. The sim's default is 90; `--cargo-cruise 45` shows today's build.
+5. **Damage prices do not scale with crew size** (like every other fee). Crew size changes how many rocks hit (a
+   spotter) and how fast the crew repairs.
+
+### Hits per run (F4 guesses, replace with playtest numbers)
+
+The sim's asteroid field: one per run, 10 s into Cruise, 20 s long, **8 rocks whose path crosses the lane centre**
+(others drift past whatever you do). Per crossing rock: **AUTO hits 50% of the time** (it never dodges; half pass a few
+metres off); **a decent pilot 15%**, 10.5% with a spotter at a porthole (3+ players); a sloppy pilot 25%, a chaotic one
+40%. Flying a damaged ship is harder: x1.3 with the nose holed (blind), x1.4 with the antenna broken (no radar), x1.15
+per broken thruster. Zones hit: nose 24%, antenna 16%, each cabin 12%, each thruster 10%, cargo hold 10%, engine bay 6%
+(rocks come from ahead).
+
+| Who | Field hits | All hits (with fire spread and bumps) |
+| --- | --- | --- |
+| AUTO through the field | 3.98 | 4.07 |
+| Decent pilot (clean crew, 2 players) | 1.35 | 1.44 |
+| Decent pilot + spotter (4 players) | 0.99 | 1.08 |
+| Sloppy crew (flies the field 70% of the time) | 2.62 | 2.84 |
+| Chaotic crew (flies it 50% of the time) | 3.64 | 4.07 |
+
+Other guesses: patch 20 person-seconds (two people 10 s; solo magnetic mode 25% slower), extinguisher 8, EVA 25 s out
+and 20 s back in plus 20 s per rivet, 15 per dent, 25 per thruster or dish; nobody goes outside during the field. Crew
+profiles: clean repairs 97% of holes, fights every fire, goes outside 90% of the time; sloppy 65%, 85%, 45%; chaotic
+35%, 60%, 15%; each with a reaction delay (5 / 15 / 30 s). Manual docking bump chance 10% / 30% / 55% (x1.5 blind, x1.3
+with a broken thruster). **Money value of in-flight effects** (guesses): an unpatched cabin hole on a passenger run costs
+about 12 per 10 s in fares (the air leak: about -1 mood per passenger per 10 s), a burning cabin 30 per 10 s; on a
+passenger run every person-second spent repairing in Cruise is a want not served (1 credit each); an unpatched cargo
+hold pops the tie-downs, so at the docking brake each intact crate has a 25% x 30% chance to be damaged (half pay);
+a bump's kick costs 40 (cargo) or 30 (passenger). The stage 11 blowout is the cargo door, not a damage zone: it costs
+the crew 20 s of repair time on the passenger runs that roll it.
+
+### Rules the numbers keep (`damage_sim.py`, `D` numbers)
+
+All pass with 1, 2 and 4 players (cargo Cruise 90 s):
+- **D1-D3** price and hull order (Dented < Patched < Holed, Fixed 0, the worst ship = hull 0); **D2/D2b** a patch saves
+  250+, a rivet 150+.
+- **D4/D14** the tow fee (4,500) is above the largest possible bill (4,250); the largest untowed bill the sim saw was
+  2,550.
+- **D5/D13** a bump costs more than AUTO docking; ramming the dock every run averages about 190-205 less than paying
+  for AUTO.
+- **D6** clean crews pay little: mean damage 90 (cargo) and 107 (passenger), EXEMPLARY down 8.1 and 2.8 points (limit
+  10). Solo the limit is 12: a solo clean cargo crew already sits close to the EXEMPLARY line (base 2,227 against
+  2,125), so its mean bill of 117 takes it from 64% to 54% EXEMPLARY.
+- **D7/D15** sloppy crews feel it (321 / 317 a run) but still profit on average and in at least two runs out of three.
+- **D8** chaotic crews pay the most (577 / 595) and are almost never towed.
+- **D9-D12** no ship strategy beats doing it right; damage on purpose never pays; flying the field beats AUTO; repairing
+  pays (a crew that took four hits on AUTO gains 330 / 449 by repairing with 2 players; solo 195 / 312, limit 150 solo
+  and 300 otherwise: one pair of hands cannot fix four hits before the clamps).
+
+### Sim results (2 players, 10,000 runs, seed 1, field on every run, cargo Cruise 90 s)
+
+"Base" is the net from the milestone 3 / 4 sims (same seeds); "damage" is the repair bill plus docking plus effects.
+
+| Run | Crew | Base | Damage | Net | Loss (before → after) | EXEMPLARY (before → after) | SEE ME |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Cargo | Clean | 2,436 | 90 | 2,346 | 0% → 0% | 77% → 68% | 0.1% |
+| Cargo | Sloppy | 1,310 | 321 | 989 | 7% → 13% | 14% → 7% | 28% |
+| Cargo | Chaotic | -424 | 577 | -1,001 | 57% → 75% | 0% | 91% |
+| Passenger | Clean | 2,641 | 107 | 2,535 | 0% → 0% | 86% → 84% | 0.3% |
+| Passenger | Sloppy | 934 | 317 | 616 | 18% → 26% | 10% → 4% | 46% |
+| Passenger | Chaotic | -1,631 | 595 | -2,225 | 88% → 94% | 0% | 99% |
+
+Mean damage split: clean cargo = repairs 58, docking 28, effects 4; clean passenger = repairs 23, docking 28, effects 56
+(mostly the service time spent repairing); sloppy = repairs about 200-250, docking 66, effects 10-50; chaotic = repairs
+about 450, docking 95. 90th percentile damage: clean 290, sloppy 700, chaotic 1,000. Nobody was towed in these rows.
+
+**The tow** needs a wreck. Stress test (chaotic crew, AUTO through the field, nobody repairs or fights fires): with this
+field 0.02% of passenger runs and no cargo runs are towed (lowest hull 6); with a field twice as thick (16 crossing
+rocks, about 9 hits) 0.1-0.3%; three times (24 rocks, about 14 hits) 1.7-2.3%. Towed runs net about -5,300 to -7,200 on a
+chaotic base. That is the intent: a safety net and a spectacle for later, rougher destinations, never something a crew
+meets on the starter run by bad luck.
+
+**Crew size** (mean damage, net; prices identical for every crew size):
+
+| Crew | Cargo 1 / 2 / 4 players | Passenger 1 / 2 / 4 players |
+| --- | --- | --- |
+| Clean | 115, 2,112 / 91, 2,343 / 72, 2,357 | 126, 2,394 / 108, 2,536 / 92, 2,537 |
+| Sloppy | 359, 773 / 322, 987 / 276, 1,021 | 360, 385 / 318, 618 / 277, 600 |
+| Chaotic | 600, -1,335 / 576, -968 / 506, -927 | 625, -2,395 / 593, -2,200 / 519, -2,266 |
+
+Solo pays a little more (no spotter, the pilot is also the repair crew, solo patching is slower); 4 players pay a little
+less (a spotter cuts hits by a quarter, more hands repair). The tightest row is **solo sloppy on a passenger run: 33% of
+runs lose money (23% before damage), 46% ADEQUATE or better.** It passes (loss under a third, ADEQUATE+ over 40%, the
+same floor as P12), but only just.
+
+**Strategies** (a clean 2-player crew that always does one thing with the ship; gap = mean net against thorough):
+
+| Strategy | Cargo gap | Beats thorough | Passenger gap | Beats thorough |
+| --- | --- | --- | --- | --- |
+| Thorough: fly the field, fix everything, dock by hand (2,346 / 2,535) | - | - | - | - |
+| Let fires burn, repair the rest | -6 | 0% | -11 | 0% |
+| Always let AUTO dock (pay the fee) | -58 | 8.8% | -60 | 8.8% |
+| Fly, patch and fight fires, never go outside | -71 | 0.2% | -55 | 5.6% |
+| Crawl to buy repair time when damaged (late arrival 150) | -76 | 5.5% | -113 | 0% |
+| Fly the field, never repair anything | -98 | 0% | -88 | 5.5% |
+| AUTO through the field, fix everything | -171 | 0.8% | -84 | 0.6% |
+| Ram the dock every time | -263 | 0% | -249 | 0% |
+| Fly into rocks on purpose, then fix everything | -414 | 0.1% | -221 | 0.1% |
+| AUTO through the field, never repair | -501 | 0% | -533 | 0.2% |
+
+Reading it: dodging is worth about 170 a run on cargo and 85 on passenger runs (where there is time to fix more);
+repairing is worth about 330-450 a run to a crew that took four hits; going outside is worth 55-70 a run to a crew that
+only took one or two; "let fires burn" is close only because fires are rare (engine bay hits are 6%), and when one
+starts it is the most expensive single mistake on the ship (a 60 s engine fire is about 1,300 with its spread).
+
+**What does not hold as written:**
+- **Today's 45 s cargo Cruise** (decision 4): fails D6 (clean EXEMPLARY -14 points), D12 (repairing worth only 155 to an
+  AUTO crew) and D12b (going outside is worth 0: there is never time).
+- **The tow never happens on the starter field.** The rule is right (it is the safety net), but nobody will see the
+  TOWED stamp in normal play until a destination has a much thicker field or more hazards.
+- **Sloppy passenger runs fall further behind cargo** (616 vs 989 after damage; 934 vs 1,310 before). The gap is the
+  same size as before; damage hits both runs about equally.
+
+### What has to change in the game
+
+**gameplay-coder (F3, new, nothing to change in built code):**
+- A `FShipDamageTuning` (on the template or the damage component, your call) with every `Repair`, `Hull` and `Tow` row of
+  `Data/Milestone4F_Damage.csv`: `RepairPrices[Zone][State]`, `HullLoss[Zone][State]` (incl. `OnFire`), `HullMax` 100,
+  `TowFee` 4,500. Intact and Fixed are 0 and need no field. Parts have no Patched state.
+- Payout: a new category **"Ship repairs"**, one line per zone not Intact or Fixed (state name and price), one
+  "Depot fire crew" line (300) per zone still burning, the docking line (F7), and the late arrival line (F7, Should).
+  **Freeze the zone states for the bill when the nav mode goes Docked** (after the docking bump is applied).
+- Tow: when the hull reaches 0 before Docked (server), the run continues to Payout as towed: one line "Recovery tug: tow
+  and yard repairs" 4,500 **instead of** every zone and fire line; the TOWED stamp; never EXEMPLARY. Deliveries and fares
+  are paid as normal.
+- Spacewalk report (stage 11, `SpacewalkReportFee`): bill it for the adrift/outside state only (blown out, jettisoned,
+  tether cut or unclipped), never for a suited crew member who went out through a normal airlock cycle with the tether
+  clipped. Airlock recharge fees: Express Disembarkation lever cycles only.
+- Fire (F4/F5): `FireChance.EngineBay` 0.5, `FireChance.Cabin` 0.2, `FireSpreadSeconds` 20 (proposals; game-designer
+  may change them, the sim reads the CSV).
+- F7: `AssistedDockingFee` 100 when AUTO docks (nobody flew the approach), `DockingBumpFee` 150 per bump plus a hit on
+  `Nose`. Should: `LateArrivalFee` 150 when Cruise ends more than `LateArrivalGraceSeconds` 20 behind the AUTO schedule.
+- No column or shape change in the milestone 3 or 4 CSVs. The new CSV uses the same seven columns.
+
+**game-designer:** confirm the fire proposals, add "bang out a dent" (about 15 s) to the F6 outside jobs, decide the
+cargo Cruise length for a leg with a field (recommended 90 s), and confirm the late arrival fee.
+
+**editor-operator:** nothing yet (no assets carry these numbers). If a `UMissionTemplate` asset is made, copy the CSV.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -704,6 +965,21 @@ Passenger runs (milestone 4), also decided by Claude while Jake was away (16 Dec
 14. **Shore leave late fee 200** (was 500), a nudge like the others.
 15. **Jettisoning a stowaway without offering a ticket pays a 50 bounty** (was 100), so it is a small loss, not a tie.
 16. **No bank, upgrades or reputation in milestone 4:** the Roadmap puts the reward loop in milestone 5.
+
+Ship damage (milestone 4F), also decided by Claude while Jake was away (16 Dec 2026):
+17. **Repair prices:** dents 50-100, patched holes 150-225, holes or broken parts 300-550, fixed 0; a fire still burning
+    at the clamps 300. A patch saves 250+, a rivet 150+.
+18. **The bill reads the Hull Status Board when the docking clamps lock,** so repairs are an in-flight job and a
+    docking bump can't be fixed for free at the dock.
+19. **Tow 4,500, one flat line replacing the repair bill,** above the worst possible bill (4,250). In the sim it never
+    happens on the starter field; it is a safety net for rougher destinations.
+20. **AUTO docking 100, a docking bump 150** plus a nose hit, so learning to dock pays and ramming never does.
+21. **A planned EVA is free** (no spacewalk report, no airlock recharge); dents can be banged out from outside.
+
+Still open for Jake (ship damage):
+- **Cargo Cruise 45 s → about 90 s on a leg with an asteroid field?** At 45 s nobody has time to go outside on a cargo
+  run (game-designer's call; the numbers above assume 90).
+- **A late arrival fee (150, 20 s grace)** so crawling to buy repair time is not free (Should, F7).
 
 Still open for Jake (passenger runs):
 - **Sloppy crews still earn less on passenger runs than on cargo** (934 vs 1,310, with the blowout now on about half of

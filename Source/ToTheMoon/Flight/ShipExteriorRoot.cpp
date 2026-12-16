@@ -171,7 +171,7 @@ void AShipExteriorRoot::Tick(float DeltaSeconds)
 	}
 
 	const FShipNavNetState& State = Nav->GetRenderState();
-	const FQuat Attitude = State.Attitude.Quaternion();
+	const FQuat Attitude = Nav->GetDrawAttitude();	// the nav attitude, plus the F2 scripted roll while one runs
 	const FQuat Inverse = Attitude.Inverse();
 
 	// Far: rotation only. Turning right turns the universe left.

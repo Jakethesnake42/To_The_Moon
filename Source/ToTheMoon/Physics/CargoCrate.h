@@ -245,6 +245,15 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Safety", meta=(ClampMin="30"))
 	float MaxAngularSpeedDegS = 720.f;
 
+	/** Stability: continuous collision (CCD), so a small, fast or shoved body cannot tunnel into a floor or a thin shelf
+	 *  (it costs a little per body). Luggage (crate type bIsLuggage) always has it: small light bags sit on thin racks and
+	 *  rode the felt push into the floor in the F2 bank test. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Safety")
+	bool bContinuousCollision = false;
+
+	/** Is CCD on for this crate (bContinuousCollision, or luggage)? */
+	bool WantsContinuousCollision() const;
+
 	/** Client: when the server's crate is at rest and this client's copy is further than this from it (cm), the copy
 	 *  is sent back to the server's spot. A resting server crate sends no updates, so without this a copy nudged only on
 	 *  this client (by a locally predicted held crate) kept its own resting spot until the next reset. */
@@ -335,4 +344,8 @@ private:
 
 	/** Where the crate started; it returns here if it falls out of the world. */
 	FTransform SpawnTransform;
+
+	/** Server: the speed clamp log is rate limited (the first, then one line with a count every few seconds). */
+	double LastSpeedClampLogTime = -1000.0;
+	int32 SpeedClampsSinceLog = 0;
 };

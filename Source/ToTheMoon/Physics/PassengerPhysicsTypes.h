@@ -31,6 +31,9 @@ enum class EShipMotionImpulseKind : uint8
 	DockingBrake,
 	/** KickAllLoose during or right after a docking brake: the clamps closing. Sideways. */
 	DockingClunk,
-	/** Any other KickAllLoose (debug clunk, later events). */
-	Kick
+	/** Any other KickAllLoose (debug clunk, hard manoeuvres, lane wall bumps, later events). */
+	Kick,
+	/** F2 felt motion: a hard bank or throttle push (AShipInteriorVolume::NotifyPassengerSway). Standing passengers
+	 *  stumble along Direction (downhill); seated and belted ones hold on. Never a fall. Strength = felt g / PassengerSwayG. */
+	Sway
 };

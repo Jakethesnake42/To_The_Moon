@@ -60,7 +60,8 @@ public:
 	 *    x Strength) + up SeatThrowUpSpeedCmS (bKnockDown true). Lands about 1-1.5 m away.
 	 *  - Same kinds, standing: Direction x StandingKnockSlideSpeedCmS x clamp(Strength, 0.5, 1.5) + up
 	 *    StandingKnockUpSpeedCmS (bKnockDown true): a short slide at the crates' launch slide speed.
-	 *  - DockingBrake: Direction x StumbleSpeedCmS x clamp(Strength, 0.5, 1.5), no hop (bKnockDown false).
+	 *  - DockingBrake and Sway (F2 felt motion): Direction x StumbleSpeedCmS x clamp(Strength, 0.5, 1.5), no hop
+	 *    (bKnockDown false).
 	 */
 	static FVector GetSuggestedReactionVelocity(EShipMotionImpulseKind Kind, const FVector& Direction, float Strength, bool bFromSeat);
 

@@ -8,6 +8,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerBoarding
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerMoods
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set FlightDeck
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DamageZones
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -17,6 +18,9 @@ FlightDeck (and a full run) also: re-imports the two palette textures (cell 22 E
 changed), adds the ExposureCompensate static switch to M_Toon_Master without touching the rest of its graph (default
 off, so every existing instance renders as before; skipped if already there), and (re)builds MI_Palette_Lamp and
 M_Windshield_Glass.
+DamageZones (and a full run) also turns on "Used with Niagara Mesh Particles" on M_Toon_Master (the FX shapes are
+Niagara mesh particles in MI_Palette / MI_Palette_Lamp); skipped if already on. Run FlightDeck before it once
+(MI_Palette_Lamp: the lenses, sparks and flames fall back to MI_Palette without it).
 """
 import csv
 import os
@@ -56,6 +60,18 @@ SETS = {
         'SM_FlightDeck_BlankPlate', 'SM_FlightDeck_NoseBulkhead', 'SM_FlightDeck_WindshieldGlass',
         'SM_FlightDeck_DockReticle',
     ],
+    'DamageZones': [
+        'SM_HullBoard', 'SM_HullBoard_Lens_Off', 'SM_HullBoard_Lens_Ok', 'SM_HullBoard_Lens_Dent',
+        'SM_HullBoard_Lens_Patch', 'SM_HullBoard_Lens_Hole', 'SM_HullBoard_Lens_Fire', 'SM_FlightDeck_DialFace_Hull',
+        'SM_Zone_WallPanel_Intact', 'SM_Zone_WallPanel_Dented', 'SM_Zone_WallPanel_Holed', 'SM_Zone_WallPanel_Patched',
+        'SM_Zone_WallPanel_Riveted', 'SM_Zone_WallPanel_Taped', 'SM_Zone_DadoVent', 'SM_Zone_TieDown_Popped',
+        'SM_Zone_EngineBayPanel', 'SM_Zone_JunctionBox_Body', 'SM_Zone_JunctionBox_Door', 'SM_Zone_JunctionBox_Fuse',
+        'SM_Zone_Windshield_Cracked', 'SM_Zone_Windshield_Shattered', 'SM_Zone_Windshield_Patched',
+        'SM_Zone_Junk_Tray', 'SM_Zone_Junk_Tape', 'SM_Zone_Junk_Foil',
+        'SM_Decal_Scorch_Wall', 'SM_Decal_Scorch_Floor',
+        'SM_FX_Spark', 'SM_FX_Spark_Orange', 'SM_FX_Flame_Red', 'SM_FX_Flame_Orange', 'SM_FX_Flame_Core',
+        'SM_FX_Puff', 'SM_FX_Puff_Light', 'SM_FX_Streak', 'SM_FX_Streak_Ink', 'SM_FX_Shard',
+    ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -72,7 +88,12 @@ SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn'}
 # keep their hue"). The lit call lens moved here from SIGN_FACES (its Signal Blue must stay blue, not clip to cyan).
 # A --set PassengerMoods run only loads MI_Palette_Lamp (falls back to MI_Palette if a FlightDeck run never built it).
 # Follow-up: add SM_Cabin_Seat_BeltBuckled, SM_Ctrl_IndicatorLens_On.
-LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin_Seat_CallLampOn'}
+LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin_Seat_CallLampOn',
+         # F3 damage zones: the lit board lenses (their Ink marks sit on non-glow cells, so they stay dark) and the
+         # glowing particle shapes. SM_HullBoard_Lens_Off, the puffs, the streaks and the shard stay on MI_Palette.
+         'SM_HullBoard_Lens_Ok', 'SM_HullBoard_Lens_Dent', 'SM_HullBoard_Lens_Patch', 'SM_HullBoard_Lens_Hole',
+         'SM_HullBoard_Lens_Fire', 'SM_FX_Spark', 'SM_FX_Spark_Orange', 'SM_FX_Flame_Red', 'SM_FX_Flame_Orange',
+         'SM_FX_Flame_Core'}
 # The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.06 -> 0.30 by vertex alpha for the glints).
 GLASS = {'SM_FlightDeck_WindshieldGlass'}
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
@@ -319,6 +340,25 @@ if FD_MATS:
 else:
     mi_lamp = unreal.load_asset(MAT_DIR + '/MI_Palette_Lamp') if eal.does_asset_exist(MAT_DIR + '/MI_Palette_Lamp') else mi_pal
     m_glass = unreal.load_asset(MAT_DIR + '/M_Windshield_Glass') if eal.does_asset_exist(MAT_DIR + '/M_Windshield_Glass') else mi_pal
+if not eal.does_asset_exist(MAT_DIR + '/MI_Palette_Lamp'):
+    log.append('NOTE MI_Palette_Lamp missing: lamps use MI_Palette (run --set FlightDeck first)')
+
+if ONLY_SET in (None, 'DamageZones'):
+    # F3: the particle shapes (SM_FX_*) are Niagara mesh particles. The usage flag must be saved on the parent material
+    # or a cooked build draws them with the default material (the editor only sets it on the fly).
+    _m = unreal.load_asset(MAT_DIR + '/M_Toon_Master')
+    try:
+        if _m.get_editor_property('used_with_niagara_mesh_particles'):
+            log.append('M_Toon_Master: Used with Niagara Mesh Particles already on')
+        else:
+            _m.set_editor_property('used_with_niagara_mesh_particles', True)
+            mel.recompile_material(_m)
+            _m.modify()
+            eal.save_loaded_asset(_m)
+            log.append('M_Toon_Master: Used with Niagara Mesh Particles turned on')
+    except Exception as e:  # property name differs in this engine build: editor-operator ticks it by hand
+        log.append(f'M_Toon_Master: ERROR could not set Used with Niagara Mesh Particles ({e}); tick it by hand '
+                   '(Details > Usage) and save')
 
 # ---------------------------------------------------------------- UI icons (stage 12 mood faces and want bubbles)
 # sRGB, UserInterface2D (RGBA), mips on (SimpleAverage) so an icon drawn in world space far away doesn't shimmer,

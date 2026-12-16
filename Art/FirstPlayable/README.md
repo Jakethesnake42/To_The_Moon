@@ -10,7 +10,7 @@ Rebuild everything (FBX, textures, .blend, renders) in about a minute:
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable
 ```
 
-Add `--only PassengerBoarding` (or `--only PassengerMoods`, `--only FlightDeck`) after the folder to export FBX and render previews for that section only (the
+Add `--only PassengerBoarding` (or `--only PassengerMoods`, `--only FlightDeck`, `--only DamageZones`) after the folder to export FBX and render previews for that section only (the
 whole kit is still built and the `.blend` saved; the other sections' FBX and renders are left alone, and the palette
 files are rewritten only if the swatch list changed).
 
@@ -81,7 +81,7 @@ in the rack). The grey-box people in the previews are preview-only stand-ins, no
 | SM_Gate_BagDropMat | 2.8 x 1.0 m teal mat, cream border, BAG DROP + "YOUR LUGGAGE IS IN SAFE HANDS. OURS.", two boomerangs | Floor centre, text reads from -Y | 541 | 1 UCX = slab |
 | SM_Gate_Sign | Googie GATE 1 / GOPHER SPACELINES sign on two legs, both faces, boomerang fin, glowing 8-ray starburst (short blunt paddle rays); sub-line "NOW DEPARTING EARTH. EVENTUALLY." on the -Y face | Floor centre, main face -Y | 2,284 | board, 2 legs |
 | SM_Gate_GibbyPoster | Sandwich-board poster on a walnut A-frame, card tilted back 10 deg | Floor centre, face -Y | 1,313 | card box, leg footprint box |
-| SM_Cabin_LuggageRack_Floor | 2.0 x 1.5 m cream plate, Signal Blue border and diamond, LUGGAGE text | Floor centre, aisle side -Y | 205 | 1 flat UCX |
+| SM_Cabin_LuggageRack_Floor | 2.0 x 1.5 m cream plate, Signal Blue border and diamond, LUGGAGE text | Floor centre, aisle side -Y | 205 | 1 UCX block 2.0 x 1.5 x 0.20 m sunk into the floor (top flush with the plate at 0.015, bottom at -0.185) |
 | SM_Cabin_LuggageRack_Frame | 2.0 m chrome frame, open on -Y, mid rails at 0.9 m, hanging LUGGAGE sign | Floor centre, aisle side -Y | 1,146 | 4 posts + 3 mid rails (none on the top rails) |
 | SM_Cabin_SeatBeltSign | 1.0 x 0.10 x 0.30 m slate housing, chrome bezel | Centre of the back (mounting) face, face -Y | 284 | 1 UCX = housing |
 | SM_Cabin_SeatBeltSign_FaceOn | Lit face: Starlight glow, Ink icon and FASTEN / SEAT BELTS | Same as the housing | 604 | none |
@@ -146,6 +146,13 @@ of 2, and Gibby badges under radius 0.1 m use 12 segments instead of 16.
 **Placement notes:** the belt strap on `_BeltBuckled` floats at 0.62 m over an empty seat on purpose (it rides on the
 seated passenger's thighs); retune `BELT_Z` in the script against the real seated pose. Keep the rack frame's wall-side
 posts at least 0.15 m off the hold wall. Bags are placed resting on their studs (z = 0 is the bottom of the UCX).
+
+**Rack floor collision (fix, 16 Dec 2026):** `SM_Cabin_LuggageRack_Floor`'s UCX was a 1.5 cm plate floating just over
+the hold floor, and a bag got squeezed through both (Docs/Gotchas.md, "Thin floating collision"). It is now a 20 cm
+block from z 0.015 (flush with the plate top) down to -0.185, into the floor; the visual mesh and pivot did not change.
+Only `FBX/SM_Cabin_LuggageRack_Floor.fbx` was re-exported (`--only PassengerBoarding`, the section's other FBX and
+renders restored to their previous bytes). Once it is re-imported, the level's stopgap `PX_LuggageRack_Collision` box
+can be removed and the rack floor's collision turned back on.
 
 ## Passenger moods (milestone 4, stage 12; built 16 Dec 2026)
 
@@ -299,6 +306,202 @@ else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow an
 6. From `PilotEye` at -8 deg, the throttle grip (cruise) covers the lower right of the radar slot. Fine for the blank
    plate; check again when F4's scope goes in.
 
+## Damage zones (milestone 4F, stage F3; built 16 Dec 2026, not yet imported)
+
+Section 9 of `build_first_playable.py` (`--only DamageZones`), from `Docs/Art/DamageZones_Brief.md` with the design
+answers in `Docs/ShipFlightDamage_Plan.md` "F3 art calls" (windshield patch plate exists; junk is an overlay of three
+meshes; no aft board; the hold tie-down pops and gets bolted back in F5, so its D-ring stays Hi-Vis). 38 FBX, about
+11,470 tris for the whole set (brief: under 25,000). Every state is a sibling mesh at its zone's pivot (mesh swaps and
+mesh decals, never deformation). Damage geometry is flat-shaded; intact parts keep the kit's smoothing.
+
+Previews (all preview stand-ins are never exported):
+- `Renders/12_DamageZones.png` (+ `_Gray`), 4 x 3: the six wall-panel states in two rows of three hold bays seen from
+  across the hold (4 m) over seat backs and a two-crate stack (labels CABIN PORT / HOLD / CABIN STBD as TextRender
+  stand-ins); the holed panel at 45 deg with a frozen `NS_Hiss`; the dented panel at 45 deg from below; patched;
+  riveted; the popped tie-down; the engine bay trio (shut / ajar, slow sparks, small scorch / open, fuse out, fast
+  sparks, wisp, full scorch); the open junction box close up; the engine bay on fire beside the same panel after the
+  fire; the cabin vent fire beside the same bay after it; the particle meshes.
+- `Renders/13_HullBoard.png` (+ `_Gray`), 4 x 2: all OK; the busy board blink-on and blink-off frames (Nose Ok,
+  CabinPort Hole, CabinStarboard Dent, Hold Patch, EngineBay Fire, ThrusterPort Ok, ThrusterStarboard Dent, Antenna Ok;
+  the off frame shows Hole and Fire as `_Off`); the lens bench (Off, Ok, Dent, Patch, Hole, Fire); `PilotEye` 90 deg
+  looking up 20 deg; from the cabin about 5 m away, eye 1.6 m, blink on and off; the hull dial empty / half / full.
+- `Renders/14_Windshield_Damage.png` (+ `_Gray`), 4 x 2 from `PilotEye`, 90 deg horizontal FOV, 16:9, 8 deg down:
+  cracked, shattered, patched, junk; top row on the starfield, bottom row on the pale depot card.
+- Frozen effect stills are hand-placed particle meshes (sparks, flames, puffs, streaks) in the brief's numbers, not a
+  Niagara capture. Lit lenses, sparks and flames render at 1.0x glow (`MI_Palette_Lamp` stand-in); in Blender the
+  Go Green lamp clips to cyan (G and B at 255), so the lamp pass test must be done in Unreal.
+
+### Assets
+
+Wall frame (wall panels and the dado vent): pivot at floor level on the wall's inner face at the bay centre (the
+porthole's X), +X along the ship, +Y into the cabin, +Z up. Panel frame (board, dial, junction box): +Z out, +X up.
+Deck axes (windshield overlays and junk): the bulkhead `Glass` socket, +X toward the nose, +Y = the pilot's left.
+
+| Asset | What it is | Pivot | Tris (budget) | Collision |
+| --- | --- | --- | --- | --- |
+| SM_HullBoard | 1.20 x 0.35 x 0.07 slate housing (back open: it sits on the mount), chrome bezel, Ink face, the shuttle in a thin Regolith line (nose up, port on the pilot's left), a slate seat in a chrome ring per zone, G badge, HULL / STATUS, legend OK / DENT / PATCH / HOLE / FIRE with the "blinks" ticks, the taped PASSENGERS CAN / SEE THIS / KEEP SMILING card | Back centre; at bulkhead `HullBoard`, panel frame | 1,962 (2,000) | 1 UCX box |
+| SM_HullBoard_Lens_Off / _Ok / _Dent / _Patch / _Hole / _Fire | Lenses 1.0 thick with a 0.3 chamfer, back open (sits on the seat): Off Ink circle r 2.2 (a dead bulb at the face's value; review fix 1, was Panel Slate); Ok Go Green glow circle; Dent orange glow bitten circle (bite r 1.0 at 45 deg up-right); Patch orange glow circle + Ink tape cross; Hole red glow triangle (side 5.4) + Ink "!"; Fire red glow triangle + Ink flame. Ink marks 2 mm proud, never glow | Seat centre = `Zone_<Id>` socket | 78 / 78 / 88 / 102 / 67 / 91 (120) | none |
+| SM_FlightDeck_DialFace_Hull | Third face of the speed / fuel family: Hazard Red 0-25% (Ink triangle), Go Green 85-100% (Ink dot), HULL, TOW at the empty end, the board's ship as a solid Ink icon | Face back centre; console `Slot_HullDial`; `Needle` socket for the shared needle | 531 (700) | none |
+| SM_Zone_WallPanel_Intact | Hull Cream access plate 1.80 x 1.035, 2.5 cm, 1 cm chamfer, flat on the chord of the hold wall's first two arc facets (z 1.40-2.40, 15 deg back), slate lip, 10 chrome screws, slate end cheeks to the wall | Wall frame | 346 (400) | none |
+| SM_Zone_WallPanel_Dented | + crumpled bulge 56 x 38 round `Hole`: steep flanks to a shoulder ring 3.6 proud, low cone to the 5 cm peak, two bare-slate peak facets, two Ink creases, the two nearest screws popped | Wall frame | 382 (800) | none |
+| SM_Zone_WallPanel_Holed | Plate torn open (boolean, 26-point jagged 50 x 30, slate torn edges), seven petals bent 6-12 into the cabin (cream front, slate back), Deep Space void with five stars, Ink creases, screws popped | Wall frame | 645 (1,000) | none |
+| SM_Zone_WallPanel_Patched | Intact plate (the hole is hidden) under a 0.60 square slate patch plate 1.2 thick, 1.5 cm off, turned 4 deg, chrome weld lumps every 4 cm, TEMPORARY PATCH / WARRANTY VOID IF HIT, two Regolith tape strips over the top right corner | Wall frame | 947 (1,100) | none |
+| SM_Zone_WallPanel_Riveted | _Patched without the tape + 12 chrome rivet tails on a 0.54 square + crooked Ink INSPECTED stamp | Wall frame | 1,277 (1,300) | none |
+| SM_Zone_WallPanel_Taped (Should) | _Holed with the petals pressed flat (1.2 cm) under five 6 cm Regolith tape strips in a hash (three at +28 deg, two at -32 deg), one peeling up in an 8 cm flap | Wall frame | 697 (-) | none |
+| SM_Zone_DadoVent | Chrome frame 0.40 x 0.18, five slate louvres over Ink, centred 0.30 up | Wall frame (same pivot as the bay's panel) | 162 (250) | none |
+| SM_Zone_TieDown_Popped | Buckled slate floor plate (convex hull 0.40 x 0.30, peak 0.18), two Ink tears, torn chrome rail stubs curling up 25 deg, Hi-Vis D-ring hanging off the peak, two loose chrome bolts | Floor D-ring position, +X along the rail | 386 (400) | 1 UCX hull over the bulge |
+| SM_Zone_EngineBayPanel | Slate plate 0.70 x 2.00 (2.1 off the wall, 3 thick), ENGINE BAY, ribbon cables (from a chrome grommet under the stencil to the box, box to vent), louvred hot vent 0.50 x 0.25 in a hazard-striped frame, 8 chrome bolts | On the aft bulkhead's inner face at floor level, panel on -X, +Y along the wall | 566 (1,200) | none (bulkhead UCX) |
+| SM_Zone_JunctionBox_Body | Slate box 0.46 x 0.56 x 0.16 open at the front, Ink inside, walnut fuse block (two dummy fuses, empty middle seat), ribbon cables, chrome hinge knuckles on the left, DO NOT SMACK / (WORKS HALF THE TIME) plate, Hazard Red lightning sticker on the right side | Back centre; panel `JunctionBox` | 828 (900) | 1 UCX box |
+| SM_Zone_JunctionBox_Door | Slate door 0.44 x 0.54 x 0.02, 1.5x Hi-Vis latch on the free edge | Hinge line; body `Door` | 88 (250) | none |
+| SM_Zone_JunctionBox_Fuse | 1.5x cartridge fuse: cream body r 2.2, chrome caps r 2.4, 9 long, Hi-Vis pull ring | Seat; body `Fuse` | 144 (150) | none |
+| SM_Zone_Windshield_Cracked | Left side pane: chip ring at (y +0.92, z 1.62), 8 zigzag Starlight cracks 10-28 cm with Ink edges, two forks | Deck axes, bulkhead `Glass` | 144 (300) | none |
+| SM_Zone_Windshield_Shattered | Right side pane: 9 shard triangles round a 6 cm opening at (y -0.90, z 1.50), 10 radial cracks, 3 jagged rings, the web stops at y -0.32 in the centre pane; `Hole` socket | Deck axes | 366 (800) | none |
+| SM_Zone_Windshield_Patched | _Shattered (cracks under the plate removed) + slate plate 0.40 x 0.46 4 mm off the glass, TEMPORARY / PATCH, four Regolith tapes folded over the reveal onto the frame and mullion, two across the centre pane cracks; `Hole` socket | Deck axes | 542 (700) | none |
+| SM_Zone_Junk_Tray / _Tape / _Foil | Outside the glass: teal meal tray 0.40 x 0.30 with cream compartments and a G badge, open side to the cabin, 20 deg tilt; walnut magnetic tape in three loops with a chrome reel; crumpled Regolith foil over the left mullion | Deck axes | 396 / 280 / 36 (400 / 300 / 300) | none |
+| SM_Decal_Scorch_Wall | Flame plume 0.50 x 0.60, Ink core in a slate band, 2 mm proud | Bottom centre, +X out of the wall, +Z up | 26 (100) | none |
+| SM_Decal_Scorch_Floor | Jagged 12-point blob 0.70 x 0.45, same two tones | Centre, +Z up | 44 (100) | none |
+| SM_FX_Spark / _Spark_Orange | Four-ray starburst 3 cm, two-sided, facing +X (Starlight / Shuttle Orange glow) | Centre | 8 each | none |
+| SM_FX_Flame_Red / _Orange / _Core | Three-sided spike, base 8, 30 tall, slight curl (glow) | Base centre, +Z up | 10 each | none |
+| SM_FX_Puff / _Puff_Light | Icosahedron r 0.10, flat (Panel Slate / Station Panel, lit) | Centre | 20 each | none |
+| SM_FX_Streak / _Streak_Ink | Tapered blade 25 x 1.5 pointing +X, two crossed planes, two-sided. Starlight (reads on space and the shattered windshield) / Ink (reads on the cream walls; review fix 2) | Centre | 8 each | none |
+| SM_FX_Shard | Triangle 4 a side, 0.5 thick (Hull Cream) | Centre | 8 | none |
+
+### Sockets (cm, Blender axes; in Unreal flip Y; `import_to_unreal.py` resets the scale and roll)
+
+| Mesh | Socket | Location | Frame | What goes there |
+| --- | --- | --- | --- | --- |
+| HullBoard | Zone_Nose, Zone_CabinPort, Zone_CabinStarboard, Zone_Hold, Zone_EngineBay, Zone_ThrusterPort, Zone_ThrusterStarboard, Zone_Antenna | (11.4, 0), (3.8, +6.5), (3.8, -6.5), (-3.6, 0), (-11.4, 0), (-7.5, +34), (-7.5, -34), (10.5, -17); all z 8.1 (the seat face) | board axes (+Z out, +X up, +Y = the pilot's left) | that zone's lens mesh (one of six) |
+| DialFace_Hull | Needle | (0, 0, 5) | +Z out | `SM_FlightDeck_DialNeedle`, yaw -135 + 270 x integrity in Unreal |
+| WallPanel_* | Hole | (0, 13.1, 179.4) | +X out of the plate (into the cabin, 15 deg down), +Z up the slope | `NS_Hiss` (holed), `NS_HitBurst` |
+| WallPanel_* | Label | (72, 5.4, 150) | as Hole; text runs along +Y | TextRender, Ink, cap 4 cm, left-aligned: CABIN PORT / CABIN STBD / HOLD |
+| DadoVent | Fire | (0, 3, 30) | +X out of the wall, +Z up | `NS_Fire_Small`, component offset +20 along X (see Niagara) |
+| DadoVent | Scorch / ScorchFloor | (0, 0, 22) / (0, 30, 0) | +X out of the wall / +Z up | `SM_Decal_Scorch_Wall` / `_Floor` |
+| EngineBayPanel | JunctionBox | (-5.1, 0, 130) | panel frame (+Z out of the panel = -X, +X up) | `SM_Zone_JunctionBox_Body` |
+| EngineBayPanel | Fire | (-30, 0, 4) | +X up | `NS_Fire_Small` (floor in front of the vent) |
+| EngineBayPanel | Scorch / ScorchBox / ScorchFloor | (-5.1, 0, 10) / (-5.1, 0, 140) / (-30, 0, 0) | +X out of the panel, +Z up / same / +Z up | wall scorch at the vent / above the box (scale 0.5 when Dented, 1.0 from Broken) / floor scorch |
+| JunctionBox_Body | Door | (0, 23, 16) | +X out of the box, +Z up the hinge, +Y across the door | `SM_Zone_JunctionBox_Door`; open = Unreal yaw +angle (0-110: ajar 20, broken 70) |
+| JunctionBox_Body | Fuse | (0, 0, 3.8) | +Z out | `SM_Zone_JunctionBox_Fuse`; popped = +4 along Z, then tilt 20 |
+| JunctionBox_Body | Sparks / Smoke | (0, 0, 5) / (28, 0, 16) | +X out of the box / +X up | `NS_Sparks` / `NS_SmokeWisp` |
+| Windshield_Shattered / _Patched | Hole | deck (-0.3, -90, 150) | +X toward the cabin, +Z up | `NS_Hiss` at scale 0.5 (shattered only) |
+
+### State map (one zone actor per zone, all siblings at one pivot, show one)
+
+| Zone | Intact | Dented | Holed / Broken | Patched | Fixed | On fire |
+| --- | --- | --- | --- | --- | --- | --- |
+| CabinPort / CabinStarboard | `_Intact` | `_Dented` | `_Holed` + `NS_Hiss` | `_Patched` (or `_Taped`, F5 Should) | `_Riveted` | + `NS_Fire_Small` at the vent; wall + floor scorch after |
+| Hold | `_Intact` | `_Dented` + popped tie-down | `_Holed` + `NS_Hiss` + popped tie-down | `_Patched` | `_Riveted` | - |
+| EngineBay | shut | door 20, sparks slow, scorch 0.5 | door 70, fuse popped, sparks fast, wisp, scorch 1.0 | - | shut, fuse seated, scorches stay | + fire at panel `Fire`, vent scorch, floor scorch after |
+| Nose | glass | + `Windshield_Cracked` | + `_Shattered` + `NS_Hiss` x 0.5 | + `_Patched` | glass | - |
+| Nose junk | the three junk meshes while junk is on, removed one by one (F6) | | | | | |
+Board lens per zone: Intact / Fixed `_Ok`; Dented `_Dent`; Holed / Broken `_Hole` (1 Hz: 0.7 s on, 0.3 s `_Off`);
+Patched `_Patch`; On fire `_Fire` (2.5 Hz: 0.2 s on, 0.2 s `_Off`); board unpowered all `_Off`.
+
+**Materials:** the five lit lenses, `SM_FX_Spark`, `_Spark_Orange` and the three flames get `MI_Palette_Lamp` (import
+`LAMPS`); everything else `MI_Palette`. Ink marks on a lit lens sit on non-glow cells, so they stay dark.
+
+### Departures from the brief
+1. Reality card 18 x 6.5 in three lines (PASSENGERS CAN / SEE THIS / KEEP SMILING) at cap 1.4: the 23-character line
+   does not fit 16 cm. Tape tabs moved to the card's top corners so they cover no letters.
+2. Board housing and lens backs are open (no back cap) and the housing has no chamfer (the full-size bezel hides its
+   edge): budget.
+3. Wall `Label` socket at wall x +72 (the reader's left) and 1 mm in front of the plate, not x -72: at -72 a
+   left-aligned label runs off the plate's right end.
+4. `_Patched` and `_Riveted` leave the hole, petals and void out (the patch plate hides them): saves 300+ tris; the
+   brief's "petals hammered to 3 proud" applies to `_Taped`, where they are 1.2 proud under the tape. Weld lumps every
+   4 cm (brief 3) and three-sided; rivet tails 6-sided: budget.
+5. Dent: a two-ring bulge (shoulder 3.6 proud at 55% radius, peak 5) instead of one cone: a single cone up to 5 cm was
+   invisible from across the hold in grey. Still within "up to 5 proud", 24 facets.
+6. Hull dial: TOW moved into the dial's bottom gap (it does not fit beside E).
+7. Engine bay ribbons start at a chrome grommet at 1.76 m (not the panel top) so they do not cross the ENGINE BAY
+   stencil. Extra sockets `ScorchBox`, `ScorchFloor` on the panel and `Scorch`, `ScorchFloor` on the dado vent, so every
+   decal has a named place.
+8. `SM_FX_Streak` is two crossed blades (8 tris, brief 4) so a velocity-aligned streak never goes edge-on.
+9. Popped tie-down D-ring is Hi-Vis (the plan's F5 bolt-back job), and the bulge is a convex hull of 14 points (more
+   facets than the brief's 6-8; it doubles as the UCX).
+10. Windshield patch stencil in two lines, TEMPORARY / PATCH.
+
+### Niagara systems (editor-operator builds them; there is no headless Niagara authoring)
+
+Folder `/Game/Art/FirstPlayable/FX/`. Every system: CPU sim, fixed bounds (stated), Determinism off, no collision, no
+lights unless stated, Scalability Low = half the spawn rates (Effect Type `EFT_FirstPlayable_Low`: Low spawn count scale
+0.5; one shared effect type). Each emitter: Empty template, Mesh Renderer with the named mesh(es), "Override Materials"
+off (the meshes carry `MI_Palette` / `MI_Palette_Lamp`), Local Space off unless stated, Emitter State Life Cycle =
+Self, Loop Behavior Infinite. Several meshes in one emitter: Mesh Renderer mesh array + `MeshIndex` set by "Random
+Range Int" weighted with a curve or simply use two emitters (the numbers below say which). Socket +X = out of the
+surface, so mesh orientation "Default" with the component attached at the socket gives local +X.
+
+1. **NS_Sparks** (bounds box +-150). User param `User.Rate` (float, 0 = slow, 1 = fast).
+   - Emitter `Sparks_White` (`SM_FX_Spark`) and `Sparks_Orange` (`SM_FX_Spark_Orange`): Spawn Burst Instantaneous,
+     count 7-11 (white) / 3-5 (orange); the burst repeats on a loop whose duration is random each loop:
+     Emitter State Loop Duration Mode "Infinite" off, Loop Duration = lerp(1.5-3.0, 0.6-1.2, User.Rate)
+     ("Recalculate Duration Each Loop" on). Initialize Particle: lifetime 0.35-0.6, mesh scale 1, random roll
+     (Mesh Orientation: random rotation about X). Add Velocity in Cone: axis (1,0,0) in local space, angle 60, speed
+     150-400. Gravity Force -980. Scale Mesh Size by curve 1 -> 0 over normalized age. Mesh renderer Facing Mode:
+     Camera Position (the starburst faces you). Max particles 32 (white 22, orange 10).
+   - Emitter `Flash` (`SM_FX_Spark`): one particle per loop (same loop setting), lifetime 0.08, scale 4 (12 cm), no
+     velocity, camera-facing.
+2. **NS_Fire_Small** (bounds box +-60 x +-60, z -10..+200). Attach with relative location (20, 0, 0) at the dado vent
+   (the socket is in the vent face; the 22 cm disc must stand in front of the wall), (0, 0, 0) at the engine panel.
+   - Emitters `Flame_Orange` (6 per s), `Flame_Red` (3.6 per s), `Flame_Core` (2.4 per s): Spawn Rate as given
+     (12 per s in total). Shape Location: Disc (Cylinder with height 0) r 22 for orange; Ring r 13-22 for red; Disc r 8
+     for core; world-space orientation: set the shape's rotation so the disc lies flat in world XY whatever the
+     socket's facing (Shape Location "Rotation Mode" world, or put the emitter in world space and use Local Space off).
+     Lifetime 0.5-0.8. Velocity (world) Z +40..+80. Mesh orientation: world up (Mesh renderer Facing Mode Default,
+     with Initialize Mesh Orientation yaw random 0-360 about world Z and no pitch/roll). Scale by curve over age
+     0.6 -> 1.2 at 30% -> 0 at 100%, times a flicker: Scale Mesh Size x (1 + 0.15 x sin(8 Hz x 2 pi x Age)) (Dynamic
+     Input "Sine" on Engine.Time). Max 24 (12 / 7 / 5).
+   - Emitter `Smoke` (`SM_FX_Puff`): 5 per s, spawn at local (0, 0, 50) in world up, velocity world Z +60, lifetime
+     1.5-2.0, scale 1 -> 3 (r 10 -> 30) over age, then to 0 over the last 0.3 s (curve: 0 -> 1, 0.8 -> 3, 1.0 -> 0),
+     random rotation. Max 12.
+   - Optional `Glow` light renderer on Flame_Core: off by default (User.LightOn bool), colour ShuttleOrange
+     (1.0, 0.48, 0.18), radius 300, no shadows, intensity flicker +-20%.
+3. **NS_SmokeWisp** (bounds box +-80, z 0..+120): emitters `Wisp` (`SM_FX_Puff`, 2.8 per s) and `Wisp_Light`
+   (`SM_FX_Puff_Light`, 1.2 per s). Spawn at the socket. The socket's +X is up: velocity along local +X 30, plus Curl
+   Noise Force strength 15, frequency 0.5 (the slow sideways drift). Lifetime 1.5. Scale 0.4 -> 1.5 (r 4 -> 15) over
+   age, -> 0 in the last 0.3 s. Random rotation. Max 8 (6 / 2).
+4. **NS_Hiss** (bounds box +-100; scale the component 0.5 for the windshield). Local Space on.
+   - Emitters `Streaks` (`SM_FX_Streak`, Starlight: reads on space) and `Streaks_Ink` (`SM_FX_Streak_Ink`: reads on the
+     cream walls), identical but for the mesh: 15 per s each, max 6 each. Shape Location: Torus / Ring r 50-70 in the
+     socket's YZ plane, offset +40 along X. Velocity: "Add Velocity from Point" with the point at the socket origin,
+     speed -300..-500 (negative = toward it). Lifetime 0.15-0.25 (they arrive as they die). Mesh renderer Facing Mode:
+     Velocity (the blade points along its flight). Scale 1 -> 0 over age.
+   - Emitter `Swirl` (`SM_FX_Puff_Light`): 2 per s, same ring r 40, Add Velocity from Point -150, Vortex Velocity 200
+     about +X, lifetime 0.5, scale 0.3 -> 0. Max 2 (system total 14: 6 + 6 + 2).
+5. **NS_HitBurst** (Should; one shot, bounds +-150): Emitter State Life Cycle Self, Loop Behavior Once, duration 0.6.
+   Flash (`SM_FX_Spark`, 1 particle, scale 6.7 = 20 cm, life 0.1, camera-facing); Sparks (12 x `SM_FX_Spark` burst,
+   as NS_Sparks); Chips (6 x `SM_FX_Shard`, cone 45 deg round +X, speed 200-350, gravity -980, life 0.8, random spin
+   180-540 deg/s); Puffs (3 x `SM_FX_Puff`, speed 40, scale 0.3 -> 1 -> 0, life 0.6). Max 25.
+
+Worst case on screen (two fires, two leaks, the junction box): about 130 particles, under 3,000 tris, all opaque.
+
+### Placement and test (editor-operator)
+
+1. Import: `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DamageZones` (run
+   `--set FlightDeck` first if `MI_Palette_Lamp` does not exist yet). It imports the 38 meshes, puts the lamps on
+   `MI_Palette_Lamp`, resets every socket's scale to 1 and its roll, turns on "Used with Niagara Mesh Particles" on
+   `M_Toon_Master` and writes `import_report_DamageZones.txt`. If the report says it could not set the usage flag,
+   tick it by hand on `M_Toon_Master` (Details > Usage) and save.
+2. Check in the report that every socket says `scale 100->1`; if a mesh lists none, open it and reset the socket scale.
+3. Place (world cm, floor z 35, per the brief's table; check the result with a top-down and a cabin-eye screenshot and
+   move a pivot only to the next bay centre if something is in the way):
+   - CabinPort (-200, -1100, 35) yaw +90; CabinStarboard (+200, -1100, 35) yaw -90; Hold (-200, -700, 35) yaw +90:
+     all six wall-panel meshes + (cabin bays) the dado vent at that one transform. Check the plate's face points into
+     the ship and leans over the cabin; if it faces the wall, add 180 to the yaw.
+   - Popped tie-down at tie-down L1 (-80, -650, 35) yaw 90 (rail along Y): it must hide the segment's own ring and rail.
+   - Engine bay panel at (+150, -415, 35) with the panel on the ship side of the aft bulkhead (local -X toward the
+     nose: yaw +90, or match the placed bulkhead's rotation); the junction box at the panel's `JunctionBox` socket,
+     door at the body's `Door`, fuse at `Fuse`.
+   - Hull board at `FD_NoseBulkhead` socket `HullBoard`, one lens component per `Zone_<Id>` socket (relative
+     transform zero).
+   - Hull dial at console `Slot_HullDial` in place of the blank plate (hide or delete the blank plate there), the
+     shared needle at its `Needle` socket.
+   - Windshield overlays and junk at `FD_NoseBulkhead` socket `Glass` (relative zero, hidden by default).
+4. Lamp pass test in PIE with `MI_Palette_Lamp` at the deck's real exposure, also while looking at a bright planet:
+   `_Ok` centre pixel G highest, R under 120; `_Dent` R highest, G 90-180, B under 100; `_Hole` and `_Fire` R highest,
+   G and B under 110; no lit lens with two channels at 250 or more.
+5. Screenshots for art-director: the busy board from `PilotEye` looking up 20 deg and from the cabin at 5 m (both
+   blink frames), the six wall states from across the hold, the engine bay states, the windshield states.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
@@ -313,6 +516,13 @@ needs a full re-export and re-import check first, so the export is left as it is
 `SM_Cabin_Seat_CallLampOn` gets `MI_Palette_Lamp`; `SM_Cabin_SeatBeltSign_FaceOn` gets `MI_Palette_Sign`. Only a
 full or `--set FlightDeck` run (re)builds `MI_Palette_Lamp`; a `--set PassengerMoods` run loads it and falls back to
 `MI_Palette` if it does not exist yet.
+
+Import just the damage zones set (38 meshes; lamps on `MI_Palette_Lamp`; turns on "Used with Niagara Mesh
+Particles" on `M_Toon_Master` if it is off). It writes `import_report_DamageZones.txt`:
+
+```
+py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DamageZones
+```
 
 Import just the flight deck set (21 meshes; also re-imports the two palette textures for cell 22, adds the
 `ExposureCompensate` switch to `M_Toon_Master` if it is missing without touching the rest of its graph, and builds
