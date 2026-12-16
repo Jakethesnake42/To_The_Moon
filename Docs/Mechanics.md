@@ -195,7 +195,6 @@ Status: Built, needs playtest (code reviewed 16 Dec 2026, editor-operator testin
 - Code: `Source/ToTheMoon/Refuel/` (`RefuelTypes.h`, `RefuelComponent`, `FuelPumpStation`, `FuelPumpControls`, `RefuelBridge`), `Physics/HoseTetherComponent`, `Preflight/FuelPortSocket` (brace mode, seat), `Preflight/LaunchKey` (depart), `Preflight/LaunchSequenceComponent::ShuttleCrewAboardAtDepot`, `ToTheMoonPlayerController` (continuous hold, redirect, `ServerEndAllUsesOn`, `OnUnPossess`), `Cargo/UseInteractable.h` (`IsContinuousHold`, `CanContinueUse`).
 
 Known issues (from code review, not yet tested):
-- The four crate type assets (`Content/Cargo/Types/DA_CrateType_*`) have no `DeliveryPay` saved yet (code default 0): every crate pays 0 until they are set to 350 / 600 / 950 / 1200.
 - A player who disconnects while bracing may leave a dead bracer entry for up to about a minute (the player state is cleaned up before the hold ends, so the bracer is not removed; the tick only drops entries once garbage collection has nulled them). Surges count as braced meanwhile.
 - A pop-out with the handle already let go (flow 0) costs only the 60 cleaning fee and no litres.
 - A nozzle that falls out of the world is reset unlocked to its placed transform, not re-holstered (it re-holsters if put back in the cone, or at close with the 150 hose fee).
@@ -221,10 +220,13 @@ Status: Built, needs playtest. Plan: `Docs/RefuelPayout_Plan.md`. Numbers: `Docs
 - Code: `Source/ToTheMoon/Payout/` (`PayoutTypes.h`, `PayoutComponent`, `RunResultsWidget`), `Mission/MissionTemplate` (`ContractName`, `ContractPayMultiplier`, `PayoutTuning`, `OrDefaults`), `Cargo/CargoCrateType.h` (`DeliveryPay`), `ToTheMoon.Build.cs` (SlateCore).
 
 Known issues (from code review, not yet tested):
-- `DeliveryPay` is not saved in the four crate type assets yet: all pay is 0, best possible net is -600, so every run reads as a loss until they are set.
 - With launch shake x10 the Fragile crate dents on nearly every launch: its pay halves (-475), net 2025 of 2500 = 0.81, under the EXEMPLARY line (0.85) unless By the book (+150) or a clean launch. Economy-designer to look at this.
 - No persistent money yet: net profit is only shown, nothing is banked (milestone 4).
 - The whole summary (strings, FText, arrays) is replicated again on every rebuild; fine for 3 to 6 crates, watch if runs get bigger.
 - Debug RPC `ServerRequestNextRun(true)` is reachable from any client in non-Shipping builds (any player can start the next run); Shipping forces host-only.
 
 Playtest checklist: `Docs/RefuelPayout_Plan.md`, "Review and playtest checklist".
+
+## Sounds (placeholder)
+
+Status: **Built** (16 Dec 2026). 25 synthesized placeholder effects (`Tools/Audio/synth_sfx.py`, sources in `Art/Audio/SFX/`, list in `Art/Audio/README.md`) imported to `/Game/Audio/SFX/`. Assigned: crate dents (Fragile has its own), pump thrum (loops), surge warning, brace thunk, pop spray, seat clunk, full ding, hose rip, pump handle clank, clip click, check-button sign, launch key and delivery buzzers (loop while held), results stamp (`/Game/Payout/WBP_RunResults`, set as `RunResultsWidgetClass` on `BP_FirstPersonPlayerController`). 3D sounds use `ATT_SFX_Small/Medium/Large`. Imported but not wired (no code slot yet): ClampClunk, LaunchRumble, PAChime, HoldDoorSlide/Bang/Latch, DraftWind, CrateBump, ButtonPress, KeyTurn. Verified in 2-player PIE with `au.Debug.ListWaves` (thrum loops and dents play on both machines). No pitch variation yet (needs a Modulator Sound Cue built by hand).
