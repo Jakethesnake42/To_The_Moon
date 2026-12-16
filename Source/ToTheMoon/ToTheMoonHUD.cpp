@@ -201,6 +201,15 @@ void AToTheMoonHUD::DrawHUD()
 		DrawText(PassengerLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
 		DrawText(PassengerLine, bPassengersAmber ? FLinearColor(1.0f, 0.55f, 0.1f) : FLinearColor::White, X, NextY, Font);
 		NextY += 24.0f;
+
+		// Moods (stage 12): "Moods: Ploom Happy 84 | Vandersnoot Upset 31 (wants: Drink)"
+		const FString MoodLine = UPassengerManifestComponent::BuildMoodLine(this);
+		if (!MoodLine.IsEmpty())
+		{
+			DrawText(MoodLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+			DrawText(MoodLine, FLinearColor::White, X, NextY, Font);
+			NextY += 24.0f;
+		}
 	}
 	const EMissionPhase Phase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
 	if (Phase == EMissionPhase::PreflightChecks || Phase == EMissionPhase::Launch)
@@ -302,15 +311,15 @@ void AToTheMoonHUD::DrawUsePrompt()
 	if (Progress >= 0.0f && Usable->IsContinuousHold())
 	{
 		// Continuous hold (pump handle, bracing): no bar, it lasts as long as the button is down
-		Prompt = FString::Printf(TEXT("%s  (holding)"), *Usable->GetUsePrompt().ToString());
+		Prompt = FString::Printf(TEXT("%s  (holding)"), *Usable->GetUsePromptFor(PC).ToString());
 	}
 	else if (Progress >= 0.0f)
 	{
-		Prompt = FString::Printf(TEXT("%s  %d%%"), *Usable->GetUsePrompt().ToString(), FMath::FloorToInt(FMath::Clamp(Progress, 0.0f, 1.0f) * 100.0f));
+		Prompt = FString::Printf(TEXT("%s  %d%%"), *Usable->GetUsePromptFor(PC).ToString(), FMath::FloorToInt(FMath::Clamp(Progress, 0.0f, 1.0f) * 100.0f));
 	}
 	else
 	{
-		Prompt = FString::Printf(TEXT("[%s] %s%s"), *PC->GetUseKeyLabel().ToString(), *Usable->GetUsePrompt().ToString(), (Usable->IsContinuousHold() || Usable->GetUseHoldSeconds() > 0.0f) ? TEXT(" (hold)") : TEXT(""));
+		Prompt = FString::Printf(TEXT("[%s] %s%s"), *PC->GetUseKeyLabel().ToString(), *Usable->GetUsePromptFor(PC).ToString(), (Usable->IsContinuousHold() || Usable->GetUseHoldSecondsFor(PC) > 0.0f) ? TEXT(" (hold)") : TEXT(""));
 	}
 
 	UFont* Font = GEngine->GetMediumFont();

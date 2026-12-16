@@ -65,6 +65,21 @@ public:
 	static FVector GetSuggestedReactionVelocity(EShipMotionImpulseKind Kind, const FVector& Direction, float Strength, bool bFromSeat);
 
 	/**
+	 *  Server: make sure a passenger that has just stood up (or otherwise ended up free and not attached) is on passenger
+	 *  floor. If it stands or rests on something that is not floor (a seat cushion after "stood up in place", a bag, a
+	 *  rack), the landing watch (UPassengerLandingWatchComponent) is started: it hops the passenger to the best free floor
+	 *  spot (the aisle first), up to MaxSlideOffHops times, then teleports it there. Cheap when it is already on the floor
+	 *  (one sphere sweep and a few floor line traces; nothing is started or logged). Never restarts a watch that is already
+	 *  running (a launch's), so a hop's own Walking -> Falling change cannot reset the hop count.
+	 *  Ignored (false) on clients, for attached passengers (seated, carried), with movement off (MOVE_None) or capsule
+	 *  query collision off. Returns true if a watch was started.
+	 *  Called by UToTheMoonCharacterMovementComponent when a passenger goes from Walking to Falling (the safety net), and
+	 *  meant to be called by the passenger code right after any stand-up (APassengerCharacter::StandUp).
+	 */
+	UFUNCTION(BlueprintCallable, Category="Passengers")
+	static bool EnsureOnPassengerFloor(ACharacter* Passenger);
+
+	/**
 	 *  Is this surface never a floor for a passenger? Same answer on every machine (no state). True for: a component
 	 *  with CanCharacterStepUpOn = No (crates, bags), a simulating body, anything owned by a pawn or an APassengerSeat,
 	 *  an actor with a UGrabbableComponent, or a component or actor tagged NotFloorTag ("PaxNotFloor": racks, frames,
@@ -143,6 +158,14 @@ public:
 
 	UPROPERTY(Config, EditDefaultsOnly, Category="Passengers|Landing", meta=(ClampMin="0"))
 	float AisleHalfWidthCm = 40.f;
+
+	/** Free-floor spots (throw aim, slide-off hops): the best spot found is then pulled up to this far (cm) toward the
+	 *  ship's centre line (never past it), if the pulled spot is still free (floor, clear, straight path, level if the
+	 *  original was). The plain search takes the spot nearest the landing point, which in the narrow aisle is its edge, so
+	 *  a capsule landing there clips the seat edge (seat collision reaches x ±67, a passenger is 34 wide: an aim at ±30
+	 *  landed on seat edges at Z 142-154). 12 aims a sideways throw at about ±18 (15 cm clear of the seat). 0 = off. */
+	UPROPERTY(Config, EditDefaultsOnly, Category="Passengers|Landing", meta=(ClampMin="0"))
+	float AisleCentrePullCm = 12.f;
 
 	/** Free-floor spots: the floor under the capsule's footprint (4 points at 0.8 x its radius, along and across the ship)
 	 *  must be within FootprintMaxRiseCm of the floor height, seats and bags skipped; else the spot costs
@@ -226,6 +249,9 @@ public:
 
 	/** Start (or restart) watching. FloorZ: the ship floor height found under the passenger at launch, if any. */
 	void StartWatch(bool bInHasFloorZ, float InFloorZ);
+
+	/** Is a watch running (a launch's or a stand-up's)? */
+	bool IsWatching() const { return IsComponentTickEnabled(); }
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 

@@ -552,7 +552,7 @@ The scripted 2-player test above stays the main test. This list is what to try b
   captain" and stands in the cockpit doorway (blocks it). Calm them (hold 3 s) or lead them back.
 - **The seat belt sign switch** goes into the cockpit (a toggle): the pilot turns the sign off in Cruise (wants start,
   +2 smooth-flight ticks) and on for events and arrival (standing passengers head back to a seat and wait for a buckle).
-- **Mood to pay:** fare x the band multiplier at the end of the run (PLACEHOLDER: Happy x1.2, Fine x1.0, Uneasy x0.85,
+- **Mood to pay:** fare x the band multiplier at the end of the run (Happy x1.1, Fine x1.0, Uneasy x0.85,
   Upset x0.6, Furious x0.3). Results: one line per passenger with face, band and pay; Should: a one-line review
   ("Lovely crew. The aisle was very comfortable. 2 stars.").
 - **Hooks:** `FRunSummary` passenger lines get mood; best possible net uses the Fine multiplier so EXEMPLARY is reachable
@@ -566,6 +566,64 @@ The scripted 2-player test above stays the main test. This list is what to try b
 - **Owners:** gameplay-coder (mood, wants, behaviours, pay); physics-netcode (cup prop settings only);
   pipeline-artist (icons, dispenser, cup); economy-designer (band multipliers and the pay check).
 - **Should:** one passenger type (the Nervous First-Timer: double mood loss from shakes, needs Calm more); reviews.
+
+**Status (16 Dec 2026, reviewer-qa):** code written and compiled, reviewed, **not yet placed in the level or played**
+(dispenser, seat belt sign switch and cockpit point are not in `Lvl_PassengerRun`). The Happy multiplier is **1.1**
+(economy-designer, `Docs/Economy.md`; the first draft of this plan said 1.2). Review findings and fixes wanted are in `Docs/Mechanics.md`,
+"Passenger moods", Known issues.
+
+### Playtest checklist (stage 12, reviewer-qa, 16 Dec 2026)
+
+Set up first: place one `AGibbyFizzDispenser`, one `ASeatBeltSignSwitch` (cockpit) and one `APassengerCockpitPoint`
+(cockpit doorway) in the level; set the icon material and textures on `BP_PassengerCharacter` (without them the mood shows
+as coloured text, which is fine for a first pass). Use `PaxStatus` and the `Moods:` HUD line to read the numbers.
+
+Solo (host):
+- Start a passenger run, board everyone, belt them, launch. Mood faces (or band text) show over every head; the HUD
+  `Moods:` line matches. The sign is lit; flip the switch off in Cruise (click, repeater lamp goes dark, sign goes dark).
+- Wait in Cruise (120 s on a passenger run): a want bubble should open on someone (Drink, or Stretch for a belted one). `PaxWant <Id> Drink`
+  to force it. Pour a Gibby Fizz, hold Use on that passenger 0.5 s: the cup is gone, "Ahh, Gibby Fizz!", +15 (watch the
+  log line `mood +15`). Pour a second cup and serve someone with no want: +3. Serve the same person again: no more (cap).
+- `PaxWant <Id> Calm`: hold Use 2 s with empty hands: +15. `PaxMood <Id> 10`: Furious; hold Use 3 s: +10, "Thank you,
+  dear"; from 10 they reach Upset (20), from 5 they stay Furious and can be calmed again.
+- `PaxWant <Id> Stretch` on a belted passenger: seat prompt reads "Unbuckle X to stretch". Do nothing for 30 s: the lamp
+  lights over the seat and dings, neighbours lose 2 every 20 s. Unbuckle them instead: +15, they stand 20-40 s, walk back,
+  sit unbelted; buckle them again.
+- `PaxMood <Id> 5` with the passenger unbelted in flight: they march to the cockpit point and block the doorway. Calm
+  them (3 s): they walk back; 45 s later they march again if still unbelted and Furious.
+- Fly the launch with the gyro off: everyone aboard loses 10 at lift-off, once. Fly to payout: each passenger row shows band,
+  mood, multiplier and fare; the fare equals base fare x multiplier.
+
+Two players (host and client):
+- The client must see the same face, want bubble, speech line, lamp and sign as the host, and hear the ding, the pour and
+  the switch click. The client pours a cup (it should land in their hands once `ServerGiveToHands` is built; otherwise on the
+  tray), serves a passenger, calms one. Both players hold Use on the same passenger at once: only one want is served.
+- The client joins late (after a few speech lines and a lit lamp): no old speech line pops up, no ding, the lamp and faces
+  are right at once.
+- The client flips the sign switch while the host flies: both see the sign and the repeater change.
+- Host holds a cup, client holds nothing: the same passenger reads "Serve" for the host and "There, there" (or the seat's
+  "Buckle") for the client.
+
+With lag (100-200 ms and some packet loss in PIE network settings): serve and calm holds still complete (the server counts
+the hold); a hold released a little early is refused; the face, bubble and speech update within a second and the speech
+sound plays once, not twice.
+
+Try to break it:
+- Hold Use on a passenger to serve, drop the cup (or throw it) before 0.5 s: nothing should be served. (Known gap: with a
+  Calm want or Furious the hold completes as a calm after 0.5 s instead of 2-3 s.)
+- Start calming, then have the other player pick the passenger up: the calm should not land on a carried passenger.
+- Pour 8 cups and throw them out of the open door, then walk to the dispenser: it should still pour (known gap: it says
+  "Out of cups" until the next MissionStart if they stay out in space). Quit to the next mission: cups are gone.
+- Serve cups to one passenger over and over: only the first +3 counts. Serve while he wants a drink: +15 once.
+- Tumble a passenger on purpose with the gyro off and calm him each time: mood should not climb (a knock-down is -10, the
+  calm want +15, so a standing passenger nets +5 a time; watch that it does not run away).
+- Make everyone Furious and unbelted at once: all march to the one doorway; the pilot must still be able to calm them and
+  reach the cockpit controls. Hold a cup while trying: the Furious passenger is "Serve", not "Calm", and blocks Use behind them.
+- Disconnect the client mid-hold on a passenger, or mid-pour: no errors, no stuck passenger, the next hold works.
+- Flip the sign switch every second, buckle and unbuckle a Stretch passenger in a loop, leave a want open to Arrival,
+  dock with a want and a lit lamp: the lamp goes off and no penalty lands after docking.
+- Left at the gate with a bag: owner (if aboard) -25 once; dent a bag three times: -8 each, no double counting.
+- Finish the run with a Furious passenger standing in the doorway: Payout still builds, pay x0.3 for them.
 
 ## Stage 13: shore leave and the round-up (third PR)
 
@@ -830,7 +888,7 @@ needs a number; placeholders are only a starting point.
 | 4 | Lost luggage at the gate, per bag type | 7 | 100 / 150 / 200 | Passengers | Small, frequent, plus the owner's mood |
 | 5 | Lost luggage overboard (declared value), per bag type | 11 | 150 / 250 / 350 | Passengers | A bit worse than left at the gate |
 | 6 | Passenger thrown from seat (SEAT BELTS consequence) | 7 | 150 | Consequences | Same weight as other consequences; the 1 s buckle is always worth it |
-| 7 | Mood band multipliers on the fare | 12 | Happy 1.2, Fine 1.0, Uneasy 0.85, Upset 0.6, Furious 0.3 | Pay | The biggest swing on a passenger run (Vision) |
+| 7 | Mood band multipliers on the fare | 12 | Happy 1.1, Fine 1.0, Uneasy 0.85, Upset 0.6, Furious 0.3 | Pay | The biggest swing on a passenger run (Vision) |
 | 8 | Mood start, band thresholds, event deltas | 12 | 70; 80/60/40/20; table in stage 12 | - | economy-designer checks the pay effect; game-designer owns the deltas |
 | 9 | Best possible net for passengers (which band counts as "best") | 12 | Fine | - | EXEMPLARY reachable without perfect service |
 | 10 | Shore leave soft timer and fee | 13 | existing 300 s / Economy.md fee | Late fees | A nudge |
@@ -996,6 +1054,13 @@ All decided by Claude while Jake was away (16 Dec 2026). One line of reason each
 - Passenger looks are fixed per roster entry (art brief), not random. Reason: players learn who is who, and no dark-on-dark rolls.
 - The LUGGAGE rack zone is Signal Blue (an objective), not Hi-Vis (which means grab or use).
 - Bank, upgrades and reputation stay in milestone 5.
+- Stage 12: Cruise on passenger runs lasts 120 s (set on `DA_Mission_Passenger`), not 45 s. Reason: wants roll every 30-50 s, so 45 s gave about one want per passenger and let open wants time out at Arrival. Cargo runs keep 45 s.
+- Stage 12 coder calls accepted: want chance 75% per roll, Stretch 40% of rolls for belted passengers, unasked-drink bonus capped at +3 per run, Furious passengers roll no wants, passengers walk back to their seat under the lit sign only from Ticket Check on.
+- Stage 12 economy recheck (16 Dec 2026): with 120 s Cruise, Cruise service is worth only about 40-170 per run to a clean crew (sign on all Cruise wins 10% of runs vs the 25% limit). Call: smooth-flight mood ticks don't count for a passenger with an open want, so ignoring wants costs more. This goes in with the stage 13 code batch; the sim gets the same rule then.
+- Stage 12 art review follow-ups go in the stage 13 code batch: cap the mood/want icons at 90 px tall at 1080p (shrink together when closer than ~3.5 m, no fade); solid brushes on the results CONTINUE button; and the cockpit repeater lens shows the switch position (lit when the switch is ON, even while docked), so the pilot always gets feedback. The cabin sign itself still lights only in flight. Also: the lit call lamp clips to white under the cabin's auto exposure (shape still tells it apart from the belt lamp, so play isn't blocked); pipeline-artist adds EyeAdaptationInverse to the sign-glow emissive, as M_PaxIcon does, then re-shoot. physics-netcode checks why racked bags dent on a normal gyro-on launch.
+- Sloppy crews earn less on passenger runs than on cargo runs (about 924 vs 1,310 for 2 players): accepted. Passenger runs pay more for careful crews and punish sloppy ones; cargo stays the forgiving contract. Revisit if playtests say otherwise.
+- Bags dented at launch on a gyro-off run cost their owner -8 even when racked: intended, the rough ride is the crew's fault.
+- The blowout rolls on about half of passenger runs (the earlier call stands); the stage 11 "every passenger run" schedule and the sim follow this when stage 11 is built, with a blowout chance setting in the sim.
 
 ## Open questions for Jake
 

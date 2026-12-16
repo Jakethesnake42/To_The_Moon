@@ -1,0 +1,15 @@
+T_Mood_Happy: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+T_Mood_Fine: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+T_Mood_Uneasy: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+T_Mood_Upset: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+T_Mood_Furious: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+T_Want_Drink: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+T_Want_Calm: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+T_Want_Stretch: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+SM_Cabin_Seat_CallLampOff: size 12 x 12 x 50 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cabin_Seat_CallLampOn: size 12 x 12 x 50 cm, slots 1 (MI_Palette_Sign), collision prims 0
+SM_Ctrl_IndicatorLens_Off: size 3 x 3 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_Ctrl_IndicatorLens_On: size 3 x 3 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_Ctrl_SeatBeltPlate: size 24 x 16 x 1 cm, slots 1 (MI_Palette), collision prims 0, sockets ['RepeaterLens @(5.8, -5.5, 0.6) rot(P 0, Y 0, R -0)', 'Toggle @(0.0, -0.0, 0.6) rot(P 0, Y 0, R -0)']
+SM_Galley_Cup: size 8 x 8 x 8 cm, slots 1 (MI_Palette), collision prims 1
+SM_Galley_FizzDispenser: size 75 x 55 x 136 cm, slots 1 (MI_Palette), collision prims 3, sockets ['CupSpawn @(10.0, 15.0, 96.0) rot(P 0, Y 0, R -0)', 'Use @(10.0, 11.2, 105.9) rot(P 10, Y 90, R 0)']

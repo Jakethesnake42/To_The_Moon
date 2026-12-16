@@ -12,6 +12,7 @@
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "Net/UnrealNetwork.h"
 #include "Engine/StaticMesh.h"
 #include "UObject/ConstructorHelpers.h"
@@ -23,6 +24,12 @@ namespace TTMPassengerSeatLocal
 	/** Default belt meshes from the art kit (/Game/Art/FirstPlayable/Meshes is in DirectoriesToAlwaysCook). */
 	const TCHAR* const SeatBeltOpenMeshPath = TEXT("/Game/Art/FirstPlayable/Meshes/SM_Cabin_Seat_BeltOpen.SM_Cabin_Seat_BeltOpen");
 	const TCHAR* const SeatBeltBuckledMeshPath = TEXT("/Game/Art/FirstPlayable/Meshes/SM_Cabin_Seat_BeltBuckled.SM_Cabin_Seat_BeltBuckled");
+
+	/** Stage 12 (/Game/Audio and /Game/Art/FirstPlayable/Meshes are in DirectoriesToAlwaysCook). The lamp meshes share
+	 *  the seat's pivot, like the belt meshes. */
+	const TCHAR* const SeatCallLampOffMeshPath = TEXT("/Game/Art/FirstPlayable/Meshes/SM_Cabin_Seat_CallLampOff.SM_Cabin_Seat_CallLampOff");
+	const TCHAR* const SeatCallLampOnMeshPath = TEXT("/Game/Art/FirstPlayable/Meshes/SM_Cabin_Seat_CallLampOn.SM_Cabin_Seat_CallLampOn");
+	const TCHAR* const SeatCallDingSoundPath = TEXT("/Game/Audio/SFX/SFX_FullDing.SFX_FullDing");
 
 	UStaticMeshComponent* MakeSeatBeltMesh(AActor* Owner, USceneComponent* Parent, const TCHAR* Name, const TCHAR* MeshPath)
 	{
@@ -72,6 +79,22 @@ APassengerSeat::APassengerSeat()
 	UseZone->SetGenerateOverlapEvents(false);
 	UseZone->SetCanEverAffectNavigation(false);
 
+	// Stage 12: the call lamp on its stalk over the seat back (same pivot as the seat model, like the belt meshes)
+	CallLamp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CallLamp"));
+	CallLamp->SetupAttachment(SeatMesh);
+	CallLamp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CallLamp->SetCanEverAffectNavigation(false);
+	CallLamp->SetGenerateOverlapEvents(false);
+	{
+		ConstructorHelpers::FObjectFinderOptional<UStaticMesh> LampOffFinder(TTMPassengerSeatLocal::SeatCallLampOffMeshPath);
+		CallLampOffMesh = LampOffFinder.Get();
+		ConstructorHelpers::FObjectFinderOptional<UStaticMesh> LampOnFinder(TTMPassengerSeatLocal::SeatCallLampOnMeshPath);
+		CallLampOnMesh = LampOnFinder.Get();
+		CallLamp->SetStaticMesh(CallLampOffMesh);
+		ConstructorHelpers::FObjectFinderOptional<USoundBase> DingFinder(TTMPassengerSeatLocal::SeatCallDingSoundPath);
+		CallDingSound = DingFinder.Get();
+	}
+
 	SeatLabel = CreateDefaultSubobject<UTextRenderComponent>(TEXT("SeatLabel"));
 	SeatLabel->SetupAttachment(Root);
 	SeatLabel->SetRelativeLocation(FVector(-20.0f, 0.0f, 125.0f));
@@ -96,7 +119,53 @@ void APassengerSeat::BeginPlay()
 {
 	Super::BeginPlay();
 	ShownBeltChange = BeltState.ChangeCount;
+	ShownCallPress = CallState.PressCount;
 	RefreshBeltMeshes();
+	RefreshCallLamp();
+}
+
+void APassengerSeat::RefreshCallLamp()
+{
+	if (!CallLamp)
+	{
+		return;
+	}
+	UStaticMesh* Wanted = CallState.bLampOn ? CallLampOnMesh.Get() : CallLampOffMesh.Get();
+	if (CallLamp->GetStaticMesh() != Wanted)
+	{
+		CallLamp->SetStaticMesh(Wanted);
+	}
+	CallLamp->SetVisibility(Wanted != nullptr);
+}
+
+void APassengerSeat::SetCallLamp(bool bOn)
+{
+	if (!HasAuthority() || CallState.bLampOn == bOn)
+	{
+		return;
+	}
+	CallState.bLampOn = bOn;
+	if (bOn)
+	{
+		++CallState.PressCount;
+		ShownCallPress = CallState.PressCount;
+		if (CallDingSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, CallDingSound, CallLamp ? CallLamp->GetComponentLocation() : GetActorLocation());
+		}
+	}
+	RefreshCallLamp();
+	ForceNetUpdate();
+}
+
+void APassengerSeat::OnRep_CallState()
+{
+	if (ShownCallPress != CallState.PressCount && CallState.bLampOn && CallDingSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, CallDingSound, CallLamp ? CallLamp->GetComponentLocation() : GetActorLocation());
+	}
+	ShownCallPress = CallState.PressCount;
+	RefreshCallLamp();
 }
 
 void APassengerSeat::RefreshBeltMeshes()
@@ -118,6 +187,7 @@ void APassengerSeat::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 
 	DOREPLIFETIME(APassengerSeat, Occupant);
 	DOREPLIFETIME(APassengerSeat, BeltState);
+	DOREPLIFETIME(APassengerSeat, CallState);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -131,6 +201,11 @@ FText APassengerSeat::GetUsePrompt() const
 	}
 	if (BeltState.bBelted)
 	{
+		// Stage 12: a Stretch want is answered by unbuckling them
+		if (Occupant->GetNetState().Want == EPassengerWant::Stretch)
+		{
+			return FText::Format(LOCTEXT("PromptUnbuckleStretch", "Unbuckle {0} to stretch"), FText::FromString(Occupant->GetNetState().ShortName));
+		}
 		return LOCTEXT("PromptUnbuckle", "Unbuckle");
 	}
 	return FText::Format(LOCTEXT("PromptBuckle", "Buckle {0}"), FText::FromString(Occupant->GetNetState().DisplayName));
@@ -178,7 +253,9 @@ void APassengerSeat::ResetForNewMission()
 	// No ChangeCount bump: a reset is silent on every machine
 	Occupant = nullptr;
 	BeltState.bBelted = false;
+	CallState.bLampOn = false;
 	RefreshBeltMeshes();
+	RefreshCallLamp();
 	ForceNetUpdate();
 }
 

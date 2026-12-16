@@ -235,7 +235,7 @@ Run it from the repo root:
 python Tools/EconomySim/run_sim.py                 # 2 players, 20,000 runs per row
 python Tools/EconomySim/run_sim.py --players 1     # or 4
 python Tools/EconomySim/run_sim.py --must-only     # without the Should bonuses and fees
-python Tools/EconomySim/passenger_sim.py           # passenger run, 2 players (also --players, --must-only)
+python Tools/EconomySim/passenger_sim.py           # passenger run, 2 players (also --players, --must-only, --blowout-chance)
 python Tools/EconomySim/passenger_sim.py --stage7  # only what stage 7 builds: no moods, blowout, shore leave, stowaway
 ```
 
@@ -424,6 +424,63 @@ Before = the placeholder in `Docs/PassengerRuns_Plan.md` (Economy hooks); After 
 | 8 | Start, thresholds, deltas | 70; 80/60/40/20; stage 12 table | unchanged | game-designer owns the deltas; the sim uses the plan's table as is. Gentler lower bands (0.9 / 0.7 / 0.4) were tested and barely move results (+75 for a sloppy crew), so the plan's stay. |
 | 9 | Band the best possible net uses | Fine | Fine | EXEMPLARY is reachable with no service at all (0.85 x 2,500). |
 
+**Stage 12: Cruise and wants** (CSV rows added 16 Dec 2026 to match the `FPassengerRunTuning` defaults the code
+shipped with; no number changed)
+
+| Number | Value | CSV row |
+| --- | --- | --- |
+| Cruise on a passenger run (cargo runs keep 45 s) | **120 s** (was 45) | `Flight,CruiseSeconds.Passenger` |
+| Stumble | -3 | `Mood,Delta.Stumble` |
+| Drink with no Drink want / cap per passenger per run | +3 / +3 (one unasked drink counts) | `Delta.DrinkNoWant`, `Delta.DrinkNoWantCap` |
+| Call button: each seated neighbour within 250 cm, every 20 s | -2 | `Delta.CallButtonNeighbour`, `Wants,CallButtonNeighbourSeconds`, `CallButtonNeighbourRadiusCm` |
+| Mood tick (unbelted under the sign, smooth flight) | 30 s | `Mood,MoodTickSeconds` |
+| Want roll interval (timed from when the last want closed) | 30-50 s | `WantRollMinSeconds`, `WantRollMaxSeconds` |
+| Chance a roll gives a want / Stretch share for a belted passenger | 0.75 / 0.4 | `WantChance`, `StretchShare` |
+| Want ignored after / Stretch presses the call button after | 60 s / 30 s | `WantIgnoredSeconds`, `CallButtonAfterSeconds` |
+| Stretch time in the aisle | 20-40 s | `StretchMinSeconds`, `StretchMaxSeconds` |
+| Furious march cooldown after being calmed, led or carried | 45 s | `FuriousCooldownSeconds` |
+
+**What 120 s of Cruise does to the money.** The sim now plays Cruise want by want (`cruise()` in `passenger_sim.py`):
+sign off 5 s in, then for a clean 2-player crew 1.6 rolls and 1.2 wants per passenger (was a flat 1-2 wants), and 0.32
+served Stretches per passenger. Smooth flight gives up to +6 (three 30 s ticks) instead of +2. A Stretch served in the
+last 20-40 s of Cruise leaves the passenger unbelted when In-flight Events starts (7.6% of passengers); the crew then has
+10 s to buckle them before the blowout's burst (sim guess: half the crew's usual re-buckle chance).
+
+**Smooth flight pauses while a want is open (code rule, 16 Dec 2026).** The 30 s smooth-flight count stops while a
+passenger has an open Drink, Stretch or Calm want and resumes when it closes (it does not reset); the sim does the same.
+This makes an ignored want cost its -10 plus up to a minute of smooth flight, so serving wants quickly matters more.
+Effect, clean 2-player crew, mean net against thorough (both columns with the blowout on every run, as the sim had it
+then):
+
+| | Before the pause | With the pause |
+| --- | --- | --- |
+| Thorough (do every job) | 2,593 | 2,582 |
+| Keep the seat belt sign on all Cruise | 2,511 (-82; beats thorough in 10% of runs) | 2,511 (-71; 13.5%) |
+| Never serve a want | 2,423 (-170) | 2,362 (-220) |
+| Never unbuckle a stretcher | 2,553 (-40) | 2,522 (-60) |
+
+Never serving a want and ignoring stretchers cost more with the pause. Keeping the sign on all Cruise is a little closer:
+a thorough crew loses some smooth flight to every open want, while a sign-on crew gets none either way. With the pause
+and the blowout on every run, P12 failed for solo crews (sloppy 39% ADEQUATE against the 40% floor). No mood or want
+number fixed that (`WantIgnoredSeconds` 50: 39%; `SmoothFlightPer30s` 3: 40%, still a fail; `WantChance` 0.65: 39%):
+the cause was the blowout on every run, now fixed (below).
+
+**The blowout rolls on about half of passenger runs (confirmed 16 Dec 2026, `Docs/PassengerRuns_Plan.md`).** The sim's
+`--blowout-chance` now defaults to **0.5**; the tables below use it. On a run without the blowout, a passenger still out
+stretching at the end of Cruise only needs a buckle before the dock. The current numbers (clean 2-player crew):
+
+| | Mean net | Gap to thorough | Beats thorough |
+| --- | --- | --- | --- |
+| Thorough (do every job) | **2,639** | - | - |
+| Keep the seat belt sign on all Cruise | 2,565 | **-74** | 11.5% |
+| Never unbuckle a stretcher | 2,572 | -67 | 3.4% |
+| Never serve a want | 2,419 | **-220** | 1.5% |
+| Solo: thorough / sign on all Cruise / never serve | 2,521 / 2,471 / 2,330 | -50 / -191 | 18.9% / 2.1% |
+
+Moods saturate at Happy, so Cruise service mostly protects the Happy band rather than earning more; the closest shortcut
+(sign on all Cruise) loses 74 on average and wins at most 19% of runs (solo), under the 25% limit. The +3 unasked-drink
+cap does its job: five unasked drinks each add only 11 a run.
+
 **Stage 13: shore leave and round-up**
 
 | # | Number | Before | After | Why |
@@ -481,17 +538,17 @@ Stowaways get no report, no tow fee and no rescue bonus: they were never on the 
    person (the most lenient reading). The only chain above zero is the sanctioned one: a stowaway who refused the
    ticket, jettisoned once, +100, less than the 500 walk-up fare. The best other chain is -50 (a stowaway jettisoned
    without an offer). Offering a ticket is worth 420 on average and never less than +100, so it always beats
-   jettisoning without one. Jettison, reel in and jettison three times averages 2,838 against 3,020 for seating the
+   jettisoning without one. Jettison, reel in and jettison three times averages 2,854 against 3,041 for seating the
    refuser.
 2. **Rescue farming loses** (P2, P2b): 125 - 150 = -25 per passenger before mood. In the sim, unbelting everyone before
-   the blowout averages 2,396 against 2,619 and wins only 2.7% of runs (by luck elsewhere in the run).
+   the blowout averages 2,539 against 2,639 and wins only 2.2% of runs (by luck elsewhere in the run).
 3. **Crew bonus < passenger bonus, once per person, not farmable** (P3-P3c): 50 < 125; a crew member out on purpose is
-   -100. Crew who wait by the door at the blowout average 2,540 against 2,619 for crew on the handles.
+   -100. Crew who wait by the door at the blowout average 2,609 against 2,639 for crew on the handles.
 4. **Outcome order** (P4, P4b), money one passenger brings to the run: belted and Happy **853** > unbelted but Fine
    **775** > thrown from the seat **459** (typical, Uneasy; 653 even if the mood fully recovers, 32 if Furious) > towed
    **-350** / fetched **-400** > left at the gate **-500**.
 5. **Parity with cargo** (P5-P5c): best possible net 2,500 on both; perfect run 2,960 vs 2,850 (+4%); clean crews
-   average 2,619 vs 2,436 (+7%) with 2 players.
+   average 2,641 vs 2,436 (+8%) with 2 players.
 6. **Cargo-style fee rules** (P6-P10): thrown 200 > launch slot fee 150; every lost-luggage fee > boarding late fee 250;
    left at the gate > boarding late fee; overboard > gate per bag type; the tug fetch (400) > the shore leave fee (200),
    so waiting for a straggler always beats leaving them.
@@ -500,8 +557,8 @@ Stowaways get no report, no tow fee and no rescue bonus: they were never on the 
 ### Sim results (2 players, 20,000 runs, seed 1, Must and Should)
 
 What it models, on top of the cargo sim's method (named dice, paired strategies): passengers released one every 10 s,
-dawdlers, wrong seats and bags (boarding time); buckles forgotten, the launch and docking throws, re-buckling; one or
-two wants each in flight; the stage 11 blowout on every run (standing or unbelted passengers pulled out, crew without a
+dawdlers, wrong seats and bags (boarding time); buckles forgotten, the launch and docking throws, re-buckling; the
+120 s Cruise want by want (see "Stage 12: Cruise and wants" below); the stage 11 blowout on half the runs (`--blowout-chance`, default 0.5; standing or unbelted passengers pulled out, crew without a
 handle pulled out, ring rescue or tug); loose bags out of the door; shore leave gain, early recall, late back, departing
 without someone; the refuel; and on "Depot Shuttle 002" one stowaway (found or not, offer, buy, jettison). **Guesses**
 (replace with playtest numbers): every time and odd at the top of the file, and the crew profiles (clean: 3% of buckles
@@ -511,19 +568,19 @@ from shore leave 25% more often (one pair of hands).
 
 | Crew | Mean | p10 | p50 | p90 | Loss | EXEMPLARY | ADEQUATE | SEE ME |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Clean | 2,619 | 2,120 | 2,768 | 2,962 | 0% | 83% | 17% | 0.2% |
-| Sloppy | 579 | -824 | 660 | 1,862 | 28% | 4% | 47% | 49% |
-| Chaotic | -2,418 | -3,902 | -2,456 | -896 | 98% | 0% | 0.5% | 99.5% |
+| Clean | 2,639 | 2,173 | 2,792 | 2,962 | 0% | 86% | 14% | 0.2% |
+| Sloppy | 924 | -465 | 1,054 | 2,106 | 18% | 9% | 56% | 35% |
+| Chaotic | -1,638 | -3,462 | -1,610 | 142 | 88% | 0% | 4% | 96% |
 
-Passenger moods for a clean crew: Happy 85%, Fine 12%, Uneasy 2%, towed 1%.
+Passenger moods for a clean crew: Happy 83%, Fine 14%, Uneasy 2%, towed under 0.5%.
 
 **Crew size and parity with cargo** (mean net, same crew profiles):
 
 | Crew | Passenger 1 / 2 / 4 players | Cargo 1 / 2 / 4 players |
 | --- | --- | --- |
-| Clean | 2,485 / 2,619 / 2,598 | 2,227 / 2,436 / 2,429 |
-| Sloppy | 343 / 579 / 490 | 1,132 / 1,310 / 1,297 |
-| Chaotic | -2,576 / -2,418 / -2,608 | -764 / -424 / -420 |
+| Clean | 2,521 / 2,641 / 2,627 | 2,229 / 2,436 / 2,430 |
+| Sloppy | 739 / 934 / 877 | 1,134 / 1,310 / 1,298 |
+| Chaotic | -1,793 / -1,631 / -1,769 | -764 / -424 / -452 |
 | Clean, stage 7 only (no moods, blowout or shore leave) | 2,456 / 2,469 / 2,461 | same as above |
 | Sloppy, stage 7 only | 1,555 / 1,605 / 1,582 | |
 
@@ -531,44 +588,46 @@ Passenger moods for a clean crew: Happy 85%, Fine 12%, Uneasy 2%, towed 1%.
 
 | Strategy | Mean net | Beats thorough | Stamp mostly |
 | --- | --- | --- | --- |
-| Thorough (do every job) | **2,619** | - | EXEMPLARY 83% |
-| Throw every bag | 2,604 | 0% | EXEMPLARY |
-| Buckle, but never re-buckle after a tumble | 2,587 | 0% | EXEMPLARY |
-| Crew wait by the door at the blowout (crew farm) | 2,540 | 4.1% | EXEMPLARY |
-| Sound the recall horn at once | 2,467 | 0% | EXEMPLARY |
-| Unbelt everyone for the blowout (rescue farm) | 2,396 | 2.7% | EXEMPLARY / ADEQUATE |
-| Slow and thorough (late on every clock) | 2,254 | 0% | EXEMPLARY 70% |
-| Never serve a want | 2,233 | 0% | split |
-| Leave the Trunk at the gate | 2,170 | 1.6% | ADEQUATE |
-| Never throw the life ring (let the tug collect) | 1,720 | 0.1% | split |
-| Depart with one passenger still ashore | 1,385 | 0% | ADEQUATE |
-| Leave the last passenger at the gate | 1,318 | 0.1% | ADEQUATE |
-| Slow, and leave the last passenger at the gate | 973 | 0% | ADEQUATE |
-| Never buckle anyone | 775 | 0% | ADEQUATE / SEE ME |
-| Skip every pre-flight check | 486 | 0% | SEE ME |
-| Slow, and never buckle anyone | 371 | 0% | SEE ME |
+| Thorough, plus five unasked drinks each (drink farm; the +3 cap holds it to +11) | 2,650 | 11.7% | EXEMPLARY |
+| Thorough (do every job) | **2,639** | - | EXEMPLARY 86% |
+| Throw every bag | 2,624 | 0% | EXEMPLARY |
+| Crew wait by the door at the blowout (crew farm) | 2,609 | 2.8% | EXEMPLARY |
+| Never unbuckle a stretcher (let the call button ring) | 2,572 | 3.4% | EXEMPLARY |
+| Keep the seat belt sign on all Cruise (no wants) | 2,565 | 11.5% | EXEMPLARY |
+| Unbelt everyone for the blowout (rescue farm) | 2,539 | 2.2% | EXEMPLARY |
+| Buckle, but never re-buckle after a tumble | 2,497 | 0% | EXEMPLARY |
+| Sound the recall horn at once | 2,494 | 0% | EXEMPLARY |
+| Never serve a want | 2,419 | 1.5% | EXEMPLARY |
+| Never throw the life ring (let the tug collect) | 2,182 | 0% | EXEMPLARY / ADEQUATE |
+| Leave the Trunk at the gate | 2,177 | 0.8% | ADEQUATE |
+| Slow and thorough (late on every clock) | 2,176 | 0.7% | EXEMPLARY 65% |
+| Depart with one passenger still ashore | 1,407 | 0% | ADEQUATE |
+| Leave the last passenger at the gate | 1,335 | 0.1% | ADEQUATE |
+| Never buckle anyone | 983 | 0% | ADEQUATE |
+| Slow, and leave the last passenger at the gate | 921 | 0% | ADEQUATE |
+| Skip every pre-flight check | 457 | 0% | SEE ME |
+| Slow, and never buckle anyone | 145 | 0% | SEE ME |
 
-**Stowaway policies** ("Depot Shuttle 002", clean 2-player crew): offer and seat a refuser 3,020; offer and jettison a
-refuser 3,028 (the sanctioned +100, minus some witness mood); seat without an offer 2,619; jettison without an offer
-2,510; jettison, reel in, jettison x3 2,838; never look (fine) 2,219.
+**Stowaway policies** ("Depot Shuttle 002", clean 2-player crew): offer and seat a refuser 3,041; offer and jettison a
+refuser 3,048 (the sanctioned +100, minus some witness mood); seat without an offer 2,639; jettison without an offer
+2,524; jettison, reel in, jettison x3 2,854; never look (fine) 2,239.
 
-**Rule checks:** all pass with 1, 2 and 4 players, with `--stage7`, and with `--must-only`. P5b (perfect run within
+**Rule checks:** all pass with 1, 2 and 4 players, with `--stage7`, and with `--must-only` (blowout on half the runs).
+Solo sloppy crews: 52% ADEQUATE, mean 739. P5b (perfect run within
 10% of cargo) is skipped with `--must-only`. Without the Should bonuses, cargo loses its 350 of bonuses but Happy is a
-Must, so the perfect passenger run (2,810) is 12% above a perfect cargo run (2,500). Clean means there: 2,488 vs 2,196.
+Must, so the perfect passenger run (2,810) is 12% above a perfect cargo run (2,500). Clean means there: 2,517 vs 2,196 (+14.6%, just inside P5c's 15%).
 
 ### What does not hold with the spec as written
 
 - **Rule 2 through mood alone** (see "The rescue decision"): fixed with the spacewalk report.
 - **Rule 4 with the placeholders:** left at the gate (300) was cheaper than a tow or a tug fetch. Fixed by raising it to
   500.
-- **Parity for sloppy crews is not there in the full milestone 4 run** (2 players: 579 vs 1,310 on cargo; 28% of
-  sloppy passenger runs lose money against 7% on cargo). The losses spread across every channel: the blowout (about
-  +440 if a sloppy crew handled it cleanly), bags, buckling, service, checks and fetches, each 200-300. A passenger run
-  simply has more jobs to get wrong, and the blowout hits **every** passenger run while cargo runs have no scheduled
-  event. Gentler mood bands barely help (+75). In stage 7 alone the picture is reversed (sloppy 1,605 vs 1,310). For
-  game-designer: if playtests confirm it, **roll the blowout instead of scheduling it on every run** (about half of
-  runs brings a sloppy crew to about 830). Or give cargo runs their own events, as the Roadmap's "survive two events"
-  intends. Clean crews are at parity either way.
+- **Parity for sloppy crews is closer, not there** (2 players: 934 vs 1,310 on cargo; 18% of sloppy passenger runs lose
+  money against 7% on cargo). With the blowout on every run it was 530 vs 1,310 and solo sloppy crews failed P12; rolling
+  it on about half of the runs (confirmed) fixed that. The rest is spread across every channel (bags, buckling,
+  service, checks, fetches): a passenger run simply has more jobs to get wrong. In stage 7 alone the picture is reversed
+  (sloppy 1,605 vs 1,310). Giving cargo runs their own events, as the Roadmap's "survive two events" intends, would
+  close the rest. Clean crews are at parity either way.
 
 ### What has to change in the game
 
@@ -605,8 +664,8 @@ milestone 5.
 
 The same as cargo: pay and fees do not change with crew size, solo gets x1.25 on every soft timer, and the per-person
 fees (shuttle, spacewalk report, crew tow) scale by themselves. Crew size changes how hard the job is: solo is the
-only crew who must throw the ring and hold the reel alone. In the sim, solo clean crews average 2,485 (cargo solo
-2,227), and 4 players are no better than 2 (2,598 vs 2,619). As on cargo, later contracts should scale by work (more
+only crew who must throw the ring and hold the reel alone. In the sim, solo clean crews average 2,521 (cargo solo
+2,229), and 4 players are no better than 2 (2,627 vs 2,641). As on cargo, later contracts should scale by work (more
 passengers, up to the 6 seats) and not by a player-count multiplier.
 
 ## Progression feel (direction for milestone 5)
@@ -647,9 +706,8 @@ Passenger runs (milestone 4), also decided by Claude while Jake was away (16 Dec
 16. **No bank, upgrades or reputation in milestone 4:** the Roadmap puts the reward loop in milestone 5.
 
 Still open for Jake (passenger runs):
-- **Sloppy crews earn much less on passenger runs than on cargo** (about 580 vs 1,310) once the blowout and moods are
-  in, mostly because the blowout hits every passenger run. Accept it (passenger runs are for careful crews), or have
-  game-designer roll the blowout on about half of the runs?
+- **Sloppy crews still earn less on passenger runs than on cargo** (934 vs 1,310, with the blowout now on about half of
+  the runs, confirmed 16 Dec 2026). Accept it (passenger runs are for careful crews), or give cargo runs events too?
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits").

@@ -91,6 +91,30 @@ public:
 	 */
 	static FString BuildPassengerLine(const UObject* WorldContextObject, bool& bOutAmber);
 
+	// ---- Stage 12: moods and the seat belt sign (any side) ----
+
+	/** "Happy" .. "Furious". */
+	static FString GetMoodBandName(EPassengerMoodBand Band);
+
+	/** The ArtStyle mood colour of a band (Happy #2EC4B6, Fine #F4EAD5, Uneasy #FFC93C, Upset #FF7A2F, Furious #E63946). */
+	static FLinearColor GetMoodBandColor(EPassengerMoodBand Band);
+
+	/** "Drink" / "Calm" / "Stretch" (empty for None). */
+	static FString GetWantName(EPassengerWant Want);
+
+	/** The HUD's mood line (empty with no passengers): "Moods: Ploom Happy 84 | Vandersnoot Upset 31 (wants: Drink)". */
+	static FString BuildMoodLine(const UObject* WorldContextObject);
+
+	/** The cabin seat belt sign is lit: a passenger run and Boarding to Launch, or Arrival, or Ticket Check / Cruise /
+	 *  In-flight Events with the cockpit switch on. */
+	static bool IsSeatBeltSignLit(const UObject* WorldContextObject);
+
+	/** The cockpit switch position (replicated; on at MissionStart). */
+	bool IsSignSwitchOn() const { return Manifest.bSignSwitchOn; }
+
+	/** Server: the cockpit seat belt sign switch (ASeatBeltSignSwitch, SeatBeltSign debug). */
+	void SetSignSwitch(bool bOn, APlayerController* By);
+
 	// ---- Server ----
 
 	/** A passenger's state changed: rebuild the replicated entries. */
@@ -162,6 +186,11 @@ private:
 	void FallbackMotionTick();
 	void ChargeThrownFee(APassengerCharacter* Passenger);
 	void LeaveBehind(FPassengerManifestEntry& Entry, const TCHAR* Why);
+
+	/** Server, stage 12: mood ticks, wants and the Furious march for everyone aboard; rough ride; bag losses and dents. */
+	void TickMoods();
+	void CheckOwnBags();
+	void DestroyLooseCups();
 	/** Off the shoulder at a clear spot near the carrier (PlaceDown), then into a free seat nearby or back to their goal. */
 	void PutDown(APassengerCharacter* Passenger, APawn* Carrier);
 
@@ -203,6 +232,13 @@ private:
 	bool bFallbackBrakeDone = false;
 	bool bFallbackClunkDone = false;
 	uint64 LastDebugBeltFrame = 0;
+
+	// ---- Server, stage 12 ----
+	double LastMoodTickTime = -1.0;
+	bool bRoughRideApplied = false;
+	/** Per bag (cargo ManifestId): dents already charged to the owner's mood, and bags whose loss was charged. */
+	TMap<FName, int32> BagDentsSeen;
+	TSet<FName> BagLossSeen;
 	FTimerHandle TickTimerHandle;
 	FTimerHandle FallbackTimerHandle;
 };

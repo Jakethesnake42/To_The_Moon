@@ -173,13 +173,9 @@ void ASeatBeltSign::Refresh()
 		return;
 	}
 
-	const EMissionPhase Phase = Director->GetCurrentPhase();
-	const bool bPassengerRun = Director->GetPhaseState().RunType != EMissionRunType::Cargo;
-	// Docs/PassengerRuns_Plan.md, Decision 4: from Boarding to the end of Launch, and during Arrival (event warnings:
-	// stage 11). Off in Cruise and the phases between.
-	const uint8 PhaseValue = static_cast<uint8>(Phase);
-	const bool bBoardingToLaunch = PhaseValue >= static_cast<uint8>(EMissionPhase::Boarding) && PhaseValue <= static_cast<uint8>(EMissionPhase::Launch);
-	const bool bWantLit = bPassengerRun && (bBoardingToLaunch || Phase == EMissionPhase::Arrival);
+	// Docs/PassengerRuns_Plan.md, Decision 4 and stage 12: Boarding to the end of Launch and Arrival always; Ticket
+	// Check, Cruise and In-flight Events follow the cockpit switch (the replicated manifest)
+	const bool bWantLit = UPassengerManifestComponent::IsSeatBeltSignLit(this);
 
 	if (bWantLit != bLit)
 	{

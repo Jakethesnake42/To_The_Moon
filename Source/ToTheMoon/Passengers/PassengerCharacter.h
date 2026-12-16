@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Passengers/PassengerTypes.h"
+#include "Cargo/UseInteractable.h"
 #include "PassengerCharacter.generated.h"
 
 class APassengerAIController;
@@ -13,6 +14,20 @@ class APassengerSeat;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UTextRenderComponent;
+class UMaterialBillboardComponent;
+class UMaterialInterface;
+class UTexture2D;
+class UMaterialInstanceDynamic;
+
+/** What a crew member's Use on a passenger does (stage 12). Seated passengers with no action stand for their seat. */
+enum class EPassengerUseAction : uint8
+{
+	None,
+	/** Holding a Gibby Fizz cup: hold Use ServeHoldSeconds. */
+	Serve,
+	/** A Calm want, or Furious: hold Use CalmHoldSeconds (CalmFuriousHoldSeconds when Furious). */
+	Calm
+};
 
 /** What the passenger is doing (server only, never replicated: clients see FPassengerNetState). */
 enum class EPassengerGoal : uint8
@@ -25,6 +40,12 @@ enum class EPassengerGoal : uint8
 	Dawdling,
 	/** Walking to their own seat (or a free one, if they picked the wrong seat). */
 	ToSeat,
+	/** Stage 12: Furious, marching to the cockpit doorway ("I want to speak to the captain!"). */
+	ToCockpit,
+	/** Stage 12: Furious, standing in the cockpit doorway (blocks it; never steps aside). */
+	BlockCockpit,
+	/** Stage 12: unbuckled for a Stretch want, stretching in the aisle until GoalUntil. */
+	Stretching,
 	/** Holding a crew member's hand. */
 	Follow,
 	/** Over a crew member's shoulder. */
@@ -49,7 +70,7 @@ enum class EPassengerGoal : uint8
  *  Then turn bPoseMeshForReactions off.
  */
 UCLASS()
-class APassengerCharacter : public ACharacter
+class APassengerCharacter : public ACharacter, public IUseInteractable
 {
 	GENERATED_BODY()
 
@@ -62,6 +83,26 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void Landed(const FHitResult& Hit) override;
+	virtual void PostInitializeComponents() override;
+
+	// ---- IUseInteractable (stage 12: Serve and Calm; a seated passenger with neither stands for its seat) ----
+
+	virtual FText GetUsePrompt() const override;
+	virtual FText GetUsePromptFor(const APlayerController* User) const override;
+	virtual float GetUseHoldSecondsFor(const APlayerController* User) const override;
+	virtual bool CanUse(const APlayerController* User) const override;
+	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
+	virtual bool CanContinueUse(const APlayerController* User) const override;
+	virtual void OnUseStarted(APlayerController* User) override;
+	virtual void OnUseStopped(APlayerController* User, bool bCompleted) override;
+	virtual void OnUseCompleted(APlayerController* User) override;
+
+	/** Any side, replicated state only: what User's Use on this passenger would do now (None = not a Use target; a seated
+	 *  one then stands for its seat). */
+	EPassengerUseAction GetUseActionFor(const APlayerController* User) const;
+
+	/** Any side: User's pawn holds a Gibby Fizz cup (APaperCup). */
+	static bool IsHoldingCup(const APlayerController* User);
 
 	const FPassengerNetState& GetNetState() const { return NetState; }
 	FName GetPassengerId() const { return NetState.PassengerId; }
@@ -137,6 +178,35 @@ public:
 
 	void ForceDawdle();
 
+	// ---- Stage 12: mood, wants, speech (server unless marked) ----
+
+	/** Mood change with a reason for the log; clamps 0-100, updates the band (a band change says a line). */
+	void AddMood(float Delta, const TCHAR* Why);
+
+	/** Debug: set the mood outright. */
+	void SetMood(float NewMood);
+
+	float GetMood() const { return Mood; }
+
+	/** Opens a want bubble (replaces any open one without a penalty). None closes it silently. */
+	void SetWant(EPassengerWant NewWant, const TCHAR* Why);
+
+	/** A line over the head on every machine (and the tone's sound). */
+	void Say(const FString& Text, EPassengerSpeechTone Tone = EPassengerSpeechTone::Neutral);
+
+	/** Unbuckled while wanting to stretch (or by the crew's "Unbuckle to stretch"): served, stands and stretches. */
+	void OnUnbuckled();
+
+	/** Once per manifest tick (4 Hz): mood ticks, want rolls and timeouts, the call button, the seat belt sign rule, the
+	 *  Furious march. bSignLit / bInFlight / bCruise: this machine's view of the cabin, from the manifest. */
+	void TickMood(double Now, float DeltaSeconds, bool bSignLit, bool bInFlight, bool bCruise);
+
+	/** Debug: make them Furious now (and march if unbelted). */
+	void DebugMakeFurious();
+
+	/** Any side: the cockpit point exists and they are heading for or standing in it. */
+	bool IsAtCockpit() const { return NetState.bAtCockpit; }
+
 protected:
 
 	/** Fallback hats by roster HatIndex, for roster entries with no Hat and no default look (P-01..P-06 have one). */
@@ -190,6 +260,81 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
 	TObjectPtr<UStaticMeshComponent> HatMesh;
 
+	// ---- Stage 12: over-head mood, want and speech (every machine, also in Shipping: gameplay, not debug) ----
+
+	/** Hold Use this long on a passenger to serve a held cup (s). PLACEHOLDER (game-designer). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Service", meta = (ClampMin = "0", Units = "Seconds"))
+	float ServeHoldSeconds = 0.5f;
+
+	/** Hold Use this long to calm a passenger with a Calm want (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Service", meta = (ClampMin = "0", Units = "Seconds"))
+	float CalmHoldSeconds = 2.0f;
+
+	/** Hold Use this long to calm a Furious passenger (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Service", meta = (ClampMin = "0", Units = "Seconds"))
+	float CalmFuriousHoldSeconds = 3.0f;
+
+	/** A speech line stays over the head this long (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Speech", meta = (ClampMin = "0.5", Units = "Seconds"))
+	float SpeechSeconds = 3.5f;
+
+	/** Played with a grumbling line (every machine). Empty = ComplainSound. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
+	TObjectPtr<class USoundBase> GrumbleSound;
+
+	/** Played with a happy line ("Ahh, Gibby Fizz!"; every machine). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
+	TObjectPtr<class USoundBase> AhhSound;
+
+	/** Played when a cup is served (every machine). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
+	TObjectPtr<class USoundBase> ServeSound;
+
+	/**
+	 *  Face icons: a sprite material (unlit, translucent or masked) with a texture parameter IconTextureParameter, plus one
+	 *  texture per band (T_Mood_*) and per want (T_Want_*). Or set a ready material per band / want in the *Materials
+	 *  maps (wins over the texture). Without either, the band name and want show as coloured text.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	TObjectPtr<UMaterialInterface> IconBaseMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	FName IconTextureParameter = TEXT("Icon");
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	TMap<EPassengerMoodBand, TObjectPtr<UTexture2D>> MoodIconTextures;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	TMap<EPassengerWant, TObjectPtr<UTexture2D>> WantIconTextures;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	TMap<EPassengerMoodBand, TObjectPtr<UMaterialInterface>> MoodIconMaterials;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	TMap<EPassengerWant, TObjectPtr<UMaterialInterface>> WantIconMaterials;
+
+	/** World size of the face icon and the want bubble (cm; the art brief: 35 and 40). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons", meta = (ClampMin = "1"))
+	float MoodIconSizeCm = 35.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons", meta = (ClampMin = "1"))
+	float WantIconSizeCm = 40.0f;
+
+	/** Face icon (centred ~45 cm over the head top; the want bubble beside it). Shown only when an icon is set. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UMaterialBillboardComponent> MoodIcon;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UMaterialBillboardComponent> WantIcon;
+
+	/** Fallback text over the head: band name in the band colour, and "WANTS A DRINK" (when no icons are set). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UTextRenderComponent> MoodText;
+
+	/** The speech line over the head. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UTextRenderComponent> SpeechText;
+
 private:
 
 	UFUNCTION()
@@ -209,6 +354,24 @@ private:
 	bool IsInsideShip() const;
 	void UpdateLabel();
 	void ApplyLook();
+
+	/** Every machine: icons / text over the head from the replicated mood, want and speech. */
+	void UpdateMoodDisplay();
+	void PlaySpeechSound(EPassengerSpeechTone Tone);
+	UMaterialInterface* ResolveIconMaterial(bool bWant, uint8 Key);
+
+	/** Server: helpers of TickMood. */
+	void TickWants(double Now, bool bSignLit, bool bInFlight, bool bCruise);
+	void TickFurious(double Now, bool bSignLit, bool bInFlight);
+	void ClearWant(bool bIgnored);
+	void SetCallLamp(bool bOn);
+	void ServeDrink(APlayerController* By);
+	void Calm(APlayerController* By);
+	void StartStretching();
+	void ThinkCockpit(double Now);
+
+	/** Server: no longer marching on / blocking the cockpit (starts the Furious cooldown). The goal is the caller's. */
+	void LeaveCockpit();
 
 	/** Server: movement back on (falling, so they settle) if something left it off (MOVE_None). */
 	void EnsureCanMove();
@@ -279,6 +442,44 @@ private:
 
 	/** "Someone's luggage is in the aisle!" said once. */
 	bool bComplainedAboutLuggage = false;
+
+	// ---- Stage 12, server ----
+	float Mood = 70.0f;
+	double WantSince = 0.0;
+	double NextWantRollTime = -1.0;
+	double CallLampSince = -1.0;
+	double NextNeighbourPenaltyTime = 0.0;
+	float UnbeltedUnderSignSeconds = 0.0f;
+	float SmoothFlightSeconds = 0.0f;
+	float SmoothFlightGained = 0.0f;
+	float DrinkNoWantGained = 0.0f;
+	bool bSatInPenaltyDone = false;
+	bool bWarnedNoCockpitPoint = false;
+	double LastSayTime = -1000.0;
+	double NextFuriousMarchTime = 0.0;
+	/** Furious march: when it last stopped making progress (-1 = moving); stuck too long, they give up (ThinkStuck). */
+	double MarchStuckSince = -1.0;
+	TWeakObjectPtr<APassengerSeat> CallLampSeat;
+
+	/** Locked Use action per crew member while they hold Use on this passenger. */
+	TMap<TWeakObjectPtr<const APlayerController>, EPassengerUseAction> LockedUseActions;
+	TMap<TWeakObjectPtr<const APlayerController>, float> LockedCalmSeconds;
+
+	/** Icon sprites built from IconBaseMaterial + a texture (one each, the texture swapped on change). */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> MoodIconInstance;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> WantIconInstance;
+
+	// ---- Stage 12, every machine ----
+	uint8 ShownSpeechCount = 0;
+	double SpeechShownUntil = -1.0;
+	EPassengerMoodBand ShownIconBand = EPassengerMoodBand::Fine;
+	EPassengerWant ShownIconWant = EPassengerWant::None;
+	bool bIconsApplied = false;
+	FString ShownMoodText;
+	bool bMeshBaseCaptured = false;
 
 	// ---- Every machine ----
 

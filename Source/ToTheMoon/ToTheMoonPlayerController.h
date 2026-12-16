@@ -356,6 +356,22 @@ public:
 	UFUNCTION(Exec)
 	void PaxDawdle(const FString& IdOrAll);
 
+	/** PaxMood <Id|All> <0-100>: sets a passenger's mood (stage 12). */
+	UFUNCTION(Exec)
+	void PaxMood(const FString& IdAndValue);
+
+	/** PaxWant <Id|All> <Drink|Calm|Stretch|None>: opens a want bubble now. */
+	UFUNCTION(Exec)
+	void PaxWant(const FString& IdAndWant);
+
+	/** PaxFurious <Id|All>: makes a passenger Furious (an unbelted one marches to the cockpit in flight). */
+	UFUNCTION(Exec)
+	void PaxFurious(const FString& IdOrAll);
+
+	/** SeatBeltSign <on|off>: flips the cockpit seat belt sign switch (no argument: shows it). */
+	UFUNCTION(Exec)
+	void SeatBeltSign(const FString& OnOff);
+
 	/**
 	 *  Local (the owning client): Grab or Throw pressed. If the player leads or carries a passenger, or looks at one with
 	 *  empty hands, sends the passenger action to the server and returns true (the grabber does nothing this press).

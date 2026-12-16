@@ -5,8 +5,10 @@
 #include "Passengers/PassengerMotionBridge.h"
 #include "Passengers/PassengerPoints.h"
 #include "Passengers/PassengerSeat.h"
+#include "Passengers/PaperCup.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Cargo/CargoCrateType.h"
+#include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoManifestComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
@@ -39,7 +41,8 @@ namespace TTMPaxManifestLocal
 		return A.Passenger != B.Passenger || A.Status != B.Status || A.SeatId != B.SeatId || A.bBelted != B.bBelted
 			|| A.LedByName != B.LedByName || A.CarriedByName != B.CarriedByName || A.Tumbles != B.Tumbles
 			|| A.bReleased != B.bReleased || A.bAboard != B.bAboard || A.bLeftBehind != B.bLeftBehind
-			|| A.bAboardAtLiftoff != B.bAboardAtLiftoff || A.bThrownFeeCharged != B.bThrownFeeCharged;
+			|| A.bAboardAtLiftoff != B.bAboardAtLiftoff || A.bThrownFeeCharged != B.bThrownFeeCharged
+			|| A.Mood != B.Mood || A.MoodBand != B.MoodBand || A.Want != B.Want;
 	}
 
 	FString PaxCrewName(const APawn* Crew)
@@ -209,6 +212,7 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 
 	World->GetTimerManager().ClearTimer(TickTimerHandle);
 	DestroyPassengers();
+	DestroyLooseCups();
 
 	// Nobody leads or carries anyone any more
 	if (const AGameStateBase* GameState = World->GetGameState())
@@ -231,6 +235,10 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	FallbackNextJoltTime = 0.0;
 	bFallbackBrakeDone = false;
 	bFallbackClunkDone = false;
+	LastMoodTickTime = -1.0;
+	bRoughRideApplied = false;
+	BagDentsSeen.Reset();
+	BagLossSeen.Reset();
 
 	if (RunType == EMissionRunType::Cargo)
 	{
@@ -580,7 +588,150 @@ void UPassengerManifestComponent::ServerTick()
 		FallbackMotionTick();
 	}
 
+	TickMoods();
 	RebuildEntries();
+}
+
+void UPassengerManifestComponent::DestroyLooseCups()
+{
+	// Gibby Fizz cups (stage 12) are not on any manifest: whatever is left on the floor, in hands or out in space goes
+	TArray<APaperCup*> Cups;
+	for (TActorIterator<APaperCup> It(GetWorld()); It; ++It)
+	{
+		Cups.Add(*It);
+	}
+	for (APaperCup* Cup : Cups)
+	{
+		Cup->TakeOutOfHands();
+		Cup->Destroy();
+	}
+	if (Cups.Num() > 0)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("MissionStart: %d Gibby Fizz cup(s) cleared away."), Cups.Num());
+	}
+}
+
+void UPassengerManifestComponent::TickMoods()
+{
+	const UWorld* World = GetWorld();
+	const double Now = World->GetTimeSeconds();
+	const float DeltaSeconds = LastMoodTickTime < 0.0 ? 0.0f : static_cast<float>(Now - LastMoodTickTime);
+	LastMoodTickTime = Now;
+
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const EMissionPhase Phase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
+	const bool bSignLit = IsSeatBeltSignLit(this);
+	const bool bInFlight = Manifest.bLiftedOff && static_cast<uint8>(Phase) >= static_cast<uint8>(EMissionPhase::Launch)
+		&& static_cast<uint8>(Phase) <= static_cast<uint8>(EMissionPhase::Arrival);
+	const bool bCruise = Phase == EMissionPhase::Cruise;
+
+	// Rough ride: the launch ran with the gyro off, everyone aboard once
+	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
+	if (!bRoughRideApplied && Manifest.bLiftedOff && Launch && Launch->GetNetState().bRoughRide)
+	{
+		bRoughRideApplied = true;
+		for (const FPassengerManifestEntry& Entry : Manifest.Entries)
+		{
+			if (Entry.bAboardAtLiftoff && Entry.Passenger && !Entry.Passenger->GetNetState().bRemoved)
+			{
+				Entry.Passenger->AddMood(Tuning.MoodRoughRide, TEXT("rough ride (gyro off)"));
+			}
+		}
+	}
+
+	CheckOwnBags();
+
+	for (const FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		// Aboard (live during Boarding, frozen after), never the ones left at the gate
+		if (Entry.Passenger && Entry.bAboard && !Entry.bLeftBehind)
+		{
+			Entry.Passenger->TickMood(Now, DeltaSeconds, bSignLit, bInFlight, bCruise);
+		}
+	}
+}
+
+void UPassengerManifestComponent::CheckOwnBags()
+{
+	const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(this);
+	if (!Cargo)
+	{
+		return;
+	}
+	for (const FCargoManifestEntry& Bag : Cargo->GetManifest().Entries)
+	{
+		if (!UCargoManifestComponent::IsLuggageEntry(Bag))
+		{
+			continue;
+		}
+		// The owner: the roster passenger whose ticket names this bag (BagId), if they are still with us
+		const FPassengerManifestEntry* Owner = Manifest.Entries.FindByPredicate([&Bag](const FPassengerManifestEntry& E) { return E.BagId == Bag.ManifestId; });
+		APassengerCharacter* Passenger = Owner ? Owner->Passenger.Get() : nullptr;
+		if (!Passenger || Owner->bLeftBehind || Passenger->GetNetState().bRemoved)
+		{
+			continue;
+		}
+
+		if (Bag.bForfeited || Bag.bLost)
+		{
+			// Counted once; a bag already counted lost never adds dent penalties on top (it is gone)
+			if (!BagLossSeen.Contains(Bag.ManifestId))
+			{
+				BagLossSeen.Add(Bag.ManifestId);
+				Passenger->AddMood(Tuning.MoodOwnBagLost, Bag.bLost ? TEXT("own bag lost overboard") : TEXT("own bag left at the gate"));
+				Passenger->Say(TEXT("My luggage! Where is my luggage?!"), EPassengerSpeechTone::Grumble);
+			}
+			continue;
+		}
+
+		const UCargoItemComponent* Item = Bag.Crate ? Bag.Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		const int32 Dents = Item ? Item->GetDentCount() : 0;
+		int32& Seen = BagDentsSeen.FindOrAdd(Bag.ManifestId);
+		if (Dents > Seen)
+		{
+			Passenger->AddMood(Tuning.MoodOwnBagDented * static_cast<float>(Dents - Seen), TEXT("own bag dented"));
+			Passenger->Say(TEXT("Careful with that, it's mine!"), EPassengerSpeechTone::Grumble);
+			Seen = Dents;
+		}
+	}
+}
+
+void UPassengerManifestComponent::SetSignSwitch(bool bOn, APlayerController* By)
+{
+	if (!HasServerAuthority() || Manifest.bSignSwitchOn == bOn)
+	{
+		return;
+	}
+	Manifest.bSignSwitchOn = bOn;
+	UE_LOG(LogPassengers, Log, TEXT("Seat belt sign switch %s (%s)."), bOn ? TEXT("ON") : TEXT("OFF"), *GetNameSafe(By ? By->PlayerState : nullptr));
+	MarkManifestChanged();
+}
+
+bool UPassengerManifestComponent::IsSeatBeltSignLit(const UObject* WorldContextObject)
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+	if (!Director || Director->GetPhaseState().RunType == EMissionRunType::Cargo)
+	{
+		return false;
+	}
+	// Docs/PassengerRuns_Plan.md, Decision 4 and stage 12: always lit from Boarding to the end of Launch and in Arrival;
+	// between them (Ticket Check, Cruise, In-flight Events) it follows the cockpit switch
+	const EMissionPhase Phase = Director->GetCurrentPhase();
+	const uint8 Value = static_cast<uint8>(Phase);
+	if (Value >= static_cast<uint8>(EMissionPhase::Boarding) && Value <= static_cast<uint8>(EMissionPhase::Launch))
+	{
+		return true;
+	}
+	if (Phase == EMissionPhase::Arrival)
+	{
+		return true;
+	}
+	if (Phase == EMissionPhase::TicketCheck || Phase == EMissionPhase::Cruise || Phase == EMissionPhase::InFlightEvents)
+	{
+		const UPassengerManifestComponent* Component = Get(WorldContextObject);
+		return !Component || Component->Manifest.bSignSwitchOn;
+	}
+	return false;
 }
 
 void UPassengerManifestComponent::ReleaseNext()
@@ -703,6 +854,9 @@ void UPassengerManifestComponent::RebuildEntries()
 		Entry.LedByName = TTMPaxManifestLocal::PaxCrewName(State.LedBy);
 		Entry.CarriedByName = TTMPaxManifestLocal::PaxCrewName(State.CarriedBy);
 		Entry.Tumbles = State.Tumbles;
+		Entry.Mood = State.Mood;
+		Entry.MoodBand = State.MoodBand;
+		Entry.Want = State.Want;
 		Passenger->SetStatus(Status);
 
 		bChanged |= TTMPaxManifestLocal::PaxEntriesDiffer(Old, Entry);
@@ -967,6 +1121,7 @@ void UPassengerManifestComponent::ReleaseLead(APassengerCharacter* Passenger, bo
 		{
 			ReplyToUser(LeaderPC, FString::Printf(TEXT("%s: \"Oh! Where did you go?\""), *Passenger->GetNetState().DisplayName));
 		}
+		Passenger->Say(TEXT("Oh! Where did you go?"));
 		Passenger->ResumeOwnGoal(false);
 		return;
 	}
@@ -1156,6 +1311,11 @@ void UPassengerManifestComponent::SetPassengerBelted(APassengerCharacter* Passen
 	Seat->SetBelted(bBelted);
 	UE_LOG(LogPassengers, Log, TEXT("%s %s %s (seat %s)."), *GetNameSafe(By ? By->PlayerState : nullptr), bBelted ? TEXT("buckled") : TEXT("unbuckled"),
 		*Passenger->GetNetState().DisplayName, *Seat->GetSeatId().ToString());
+	if (!bBelted)
+	{
+		// Stage 12: unbuckled for a Stretch want: they get up and stretch
+		Passenger->OnUnbuckled();
+	}
 	RebuildEntries();
 }
 
@@ -1366,6 +1526,75 @@ FString UPassengerManifestComponent::GetReactionName(EPassengerReaction Reaction
 	}
 }
 
+FString UPassengerManifestComponent::GetMoodBandName(EPassengerMoodBand Band)
+{
+	switch (Band)
+	{
+	case EPassengerMoodBand::Happy:		return TEXT("Happy");
+	case EPassengerMoodBand::Fine:		return TEXT("Fine");
+	case EPassengerMoodBand::Uneasy:	return TEXT("Uneasy");
+	case EPassengerMoodBand::Upset:		return TEXT("Upset");
+	case EPassengerMoodBand::Furious:	return TEXT("Furious");
+	default:							return TEXT("?");
+	}
+}
+
+FLinearColor UPassengerManifestComponent::GetMoodBandColor(EPassengerMoodBand Band)
+{
+	// Docs/ArtStyle.md, "Passenger mood colors"
+	switch (Band)
+	{
+	case EPassengerMoodBand::Happy:		return FLinearColor(FColor::FromHex(TEXT("2EC4B6")));
+	case EPassengerMoodBand::Fine:		return FLinearColor(FColor::FromHex(TEXT("F4EAD5")));
+	case EPassengerMoodBand::Uneasy:	return FLinearColor(FColor::FromHex(TEXT("FFC93C")));
+	case EPassengerMoodBand::Upset:		return FLinearColor(FColor::FromHex(TEXT("FF7A2F")));
+	default:							return FLinearColor(FColor::FromHex(TEXT("E63946")));
+	}
+}
+
+FString UPassengerManifestComponent::GetWantName(EPassengerWant Want)
+{
+	switch (Want)
+	{
+	case EPassengerWant::Drink:		return TEXT("Drink");
+	case EPassengerWant::Calm:		return TEXT("Calm");
+	case EPassengerWant::Stretch:	return TEXT("Stretch");
+	default:						return FString();
+	}
+}
+
+FString UPassengerManifestComponent::BuildMoodLine(const UObject* WorldContextObject)
+{
+	const UPassengerManifestComponent* Component = Get(WorldContextObject);
+	if (!Component || Component->Manifest.Entries.Num() == 0)
+	{
+		return FString();
+	}
+
+	// "Moods: Ploom Happy 84 | Vandersnoot Upset 31 (wants: Drink)"; nobody left at the gate
+	TArray<FString> Parts;
+	for (const FPassengerManifestEntry& Entry : Component->Manifest.Entries)
+	{
+		if (Entry.bLeftBehind)
+		{
+			continue;
+		}
+		FString Part = FString::Printf(TEXT("%s %s %d"), *Entry.ShortName, *GetMoodBandName(Entry.MoodBand), Entry.Mood);
+		if (Entry.Want != EPassengerWant::None)
+		{
+			Part += FString::Printf(TEXT(" (wants: %s)"), *GetWantName(Entry.Want));
+		}
+		Parts.Add(Part);
+	}
+	if (Parts.Num() == 0)
+	{
+		return FString();
+	}
+	const bool bShowSign = Component->Manifest.bLiftedOff;
+	return FString::Printf(TEXT("Moods: %s%s"), *FString::Join(Parts, TEXT(" | ")),
+		bShowSign ? (IsSeatBeltSignLit(WorldContextObject) ? TEXT("  [SEAT BELT SIGN ON]") : TEXT("  [sign off]")) : TEXT(""));
+}
+
 FString UPassengerManifestComponent::FindRosterShortName(const UObject* WorldContextObject, EMissionRunType RunType, FName PassengerId)
 {
 	if (PassengerId.IsNone())
@@ -1570,16 +1799,37 @@ void UPassengerManifestComponent::RunDebugCommand(const FString& Command, const 
 		{
 			const FPassengerManifestEntry& Entry = Manifest.Entries[Index];
 			const APassengerCharacter* Passenger = Passengers.IsValidIndex(Index) ? Passengers[Index].Get() : nullptr;
-			OutLines.Add(FString::Printf(TEXT("  %s %s | ticket %s | %s%s%s | %s | %s | tumbles %d%s%s"),
+			OutLines.Add(FString::Printf(TEXT("  %s %s | ticket %s | %s%s%s | %s | %s | tumbles %d | mood %d %s%s%s%s"),
 				*Entry.PassengerId.ToString(), *Entry.DisplayName, *Entry.AssignedSeat.ToString(), *GetStatusName(Entry.Status),
 				Entry.SeatId.IsNone() ? TEXT("") : *FString::Printf(TEXT(" in %s"), *Entry.SeatId.ToString()),
 				Entry.bBelted ? TEXT(" (belt)") : TEXT(""),
 				Passenger ? *Passenger->DescribeGoal() : TEXT("no body"),
 				Passenger ? *GetReactionName(Passenger->GetNetState().Reaction) : TEXT("-"),
-				Entry.Tumbles,
+				Entry.Tumbles, Entry.Mood, *GetMoodBandName(Entry.MoodBand),
+				Entry.Want != EPassengerWant::None ? *FString::Printf(TEXT(" (wants %s)"), *GetWantName(Entry.Want)) : TEXT(""),
 				Entry.bLeftBehind ? TEXT(" | LEFT BEHIND") : TEXT(""),
 				Entry.bAboardAtLiftoff ? TEXT(" | fare") : TEXT("")));
 		}
+		OutLines.Add(FString::Printf(TEXT("Seat belt sign: %s (switch %s)."), IsSeatBeltSignLit(this) ? TEXT("lit") : TEXT("off"),
+			Manifest.bSignSwitchOn ? TEXT("on") : TEXT("off")));
+		return;
+	}
+
+	// SeatBeltSign <on|off> (the cockpit switch)
+	if (Command.Equals(TEXT("Sign"), ESearchCase::IgnoreCase))
+	{
+		const FString Value = Args.TrimStartAndEnd();
+		if (Value.Equals(TEXT("on"), ESearchCase::IgnoreCase) || Value.Equals(TEXT("off"), ESearchCase::IgnoreCase))
+		{
+			SetSignSwitch(Value.Equals(TEXT("on"), ESearchCase::IgnoreCase), nullptr);
+		}
+		else if (!Value.IsEmpty())
+		{
+			OutLines.Add(TEXT("SeatBeltSign <on|off>"));
+			return;
+		}
+		OutLines.Add(FString::Printf(TEXT("Seat belt sign switch %s; the sign is %s (it follows the switch in Ticket Check, Cruise and In-flight Events)."),
+			Manifest.bSignSwitchOn ? TEXT("ON") : TEXT("OFF"), IsSeatBeltSignLit(this) ? TEXT("lit") : TEXT("off")));
 		return;
 	}
 
@@ -1740,6 +1990,44 @@ void UPassengerManifestComponent::RunDebugCommand(const FString& Command, const 
 		{
 			Passenger->ForceDawdle();
 			OutLines.Add(FString::Printf(TEXT("%s: %s."), *Name, *Passenger->DescribeGoal()));
+		}
+		else if (Command.Equals(TEXT("Mood"), ESearchCase::IgnoreCase))
+		{
+			if (SecondArg.IsEmpty() || !SecondArg.TrimStartAndEnd().IsNumeric())
+			{
+				OutLines.Add(TEXT("PaxMood <Id|All> <0-100>"));
+				return;
+			}
+			Passenger->SetMood(FCString::Atof(*SecondArg.TrimStartAndEnd()));
+			OutLines.Add(FString::Printf(TEXT("%s: mood %d %s."), *Name, Passenger->GetNetState().Mood, *GetMoodBandName(Passenger->GetNetState().MoodBand)));
+		}
+		else if (Command.Equals(TEXT("Want"), ESearchCase::IgnoreCase))
+		{
+			const FString Kind = SecondArg.TrimStartAndEnd();
+			EPassengerWant Want = EPassengerWant::None;
+			if (Kind.Equals(TEXT("Drink"), ESearchCase::IgnoreCase)) { Want = EPassengerWant::Drink; }
+			else if (Kind.Equals(TEXT("Calm"), ESearchCase::IgnoreCase)) { Want = EPassengerWant::Calm; }
+			else if (Kind.Equals(TEXT("Stretch"), ESearchCase::IgnoreCase)) { Want = EPassengerWant::Stretch; }
+			else if (!Kind.Equals(TEXT("None"), ESearchCase::IgnoreCase))
+			{
+				OutLines.Add(TEXT("PaxWant <Id|All> <Drink|Calm|Stretch|None>"));
+				return;
+			}
+			if (Want == EPassengerWant::Stretch && !Passenger->IsBelted())
+			{
+				OutLines.Add(FString::Printf(TEXT("%s: Stretch needs them belted in a seat (PaxSeat, PaxBelt first)."), *Name));
+				continue;
+			}
+			Passenger->SetWant(EPassengerWant::None, TEXT("debug"));
+			Passenger->SetWant(Want, TEXT("debug"));
+			OutLines.Add(FString::Printf(TEXT("%s wants: %s (ignored after %.0f s)."), *Name, Want == EPassengerWant::None ? TEXT("nothing") : *GetWantName(Want),
+				Tuning.WantIgnoredSeconds));
+		}
+		else if (Command.Equals(TEXT("Furious"), ESearchCase::IgnoreCase))
+		{
+			Passenger->DebugMakeFurious();
+			OutLines.Add(FString::Printf(TEXT("%s is Furious (mood %d)%s."), *Name, Passenger->GetNetState().Mood,
+				Passenger->IsBelted() ? TEXT("; belted, so they stay put (PaxUnbelt to let them march)") : TEXT("")));
 		}
 		else
 		{

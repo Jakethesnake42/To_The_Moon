@@ -21,6 +21,39 @@ FPassengerRunTuning::FPassengerRunTuning()
 	// these fields existed
 }
 
+EPassengerMoodBand FPassengerRunTuning::GetMoodBand(float Mood) const
+{
+	if (Mood >= BandMinHappy)
+	{
+		return EPassengerMoodBand::Happy;
+	}
+	if (Mood >= BandMinFine)
+	{
+		return EPassengerMoodBand::Fine;
+	}
+	if (Mood >= BandMinUneasy)
+	{
+		return EPassengerMoodBand::Uneasy;
+	}
+	if (Mood >= BandMinUpset)
+	{
+		return EPassengerMoodBand::Upset;
+	}
+	return EPassengerMoodBand::Furious;
+}
+
+float FPassengerRunTuning::GetFareMultiplier(EPassengerMoodBand Band) const
+{
+	switch (Band)
+	{
+	case EPassengerMoodBand::Happy:		return FareMultiplierHappy;
+	case EPassengerMoodBand::Fine:		return FareMultiplierFine;
+	case EPassengerMoodBand::Uneasy:	return FareMultiplierUneasy;
+	case EPassengerMoodBand::Upset:		return FareMultiplierUpset;
+	default:							return FareMultiplierFurious;
+	}
+}
+
 bool FPassengerRosterEntry::GetDefaultLook(FName InPassengerId, TSoftObjectPtr<UMaterialInterface>& OutMaterial, TSoftObjectPtr<UStaticMesh>& OutHat)
 {
 	// Docs/Art/PassengerBoarding_Brief.md, "Default looks" (as changed in its review): every hat silhouette + body value

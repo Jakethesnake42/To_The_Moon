@@ -74,3 +74,35 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Passengers")
 	TObjectPtr<USceneComponent> Root;
 };
+
+/**
+ *  The cockpit doorway (stage 12): an unbelted Furious passenger in flight walks here "to speak to the captain" and
+ *  stands in the way until calmed (hold Use 3 s) or led back. Place one on the cabin floor in the cockpit doorway, arrow
+ *  facing into the cockpit. Level-only marker; the server reads it. None placed: no march (logged once per passenger).
+ */
+UCLASS()
+class APassengerCockpitPoint : public AActor
+{
+	GENERATED_BODY()
+
+public:
+
+	APassengerCockpitPoint();
+
+	/** The first cockpit point in the level, or null. Any side. */
+	static APassengerCockpitPoint* Find(const UObject* WorldContextObject);
+
+	/** Within this (2D, cm) of the point a passenger counts as in the doorway; pushed further out, they walk back in. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers", meta = (ClampMin = "30", Units = "Centimeters"))
+	float RadiusCm = 120.0f;
+
+private:
+
+	UPROPERTY(VisibleAnywhere, Category = "Passengers")
+	TObjectPtr<USceneComponent> Root;
+
+#if WITH_EDITORONLY_DATA
+	UPROPERTY()
+	TObjectPtr<UArrowComponent> FacingArrow;
+#endif
+};

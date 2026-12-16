@@ -12,6 +12,7 @@ class APassengerCharacter;
 class UBoxComponent;
 class USceneComponent;
 class USoundBase;
+class UStaticMesh;
 class UStaticMeshComponent;
 class UTextRenderComponent;
 
@@ -27,6 +28,20 @@ struct FPassengerSeatBeltState
 	/** Bumped at every buckle or unbuckle (the sound plays when it changes, never on a late joiner's first copy). */
 	UPROPERTY()
 	uint8 ChangeCount = 0;
+};
+
+/** The call button lamp over the seat (stage 12), replicated as one struct so the ding plays once per press. */
+USTRUCT()
+struct FPassengerSeatCallState
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	bool bLampOn = false;
+
+	/** Bumped when the lamp comes on (the ding plays when it changes, never on a late joiner's first copy). */
+	UPROPERTY()
+	uint8 PressCount = 0;
 };
 
 /**
@@ -94,6 +109,11 @@ public:
 	/** Buckles or unbuckles the occupant (no occupant: always unbelted). Plays the click. */
 	void SetBelted(bool bNewBelted);
 
+	/** Stage 12: the call button lamp (a Stretch want nobody answered). On = lamp lit and a ding on every machine. */
+	void SetCallLamp(bool bOn);
+
+	bool IsCallLampOn() const { return CallState.bLampOn; }
+
 protected:
 
 	/** Seat id printed on the ticket (1A..3B). Unique per level. */
@@ -115,6 +135,18 @@ protected:
 	/** Unbuckle click (every machine). Optional; falls back to BuckleSound. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Seat|Sound")
 	TObjectPtr<USoundBase> UnbuckleSound;
+
+	/** The call button ding (every machine). Default /Game/Audio/SFX/SFX_FullDing (placeholder). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Seat|Sound")
+	TObjectPtr<USoundBase> CallDingSound;
+
+	/** Call lamp meshes (default SM_Cabin_Seat_CallLampOff / _On: a diamond lens on a stalk over the seat back, same
+	 *  pivot as the seat). Off empty = nothing shown while off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Seat|Call Lamp")
+	TObjectPtr<UStaticMesh> CallLampOffMesh;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Seat|Call Lamp")
+	TObjectPtr<UStaticMesh> CallLampOnMesh;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Seat")
 	TObjectPtr<USceneComponent> Root;
@@ -140,6 +172,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Seat")
 	TObjectPtr<UBoxComponent> UseZone;
 
+	/** The call lamp (attached to SeatMesh at zero offset). Shows CallLampOnMesh / CallLampOffMesh. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Seat")
+	TObjectPtr<UStaticMeshComponent> CallLamp;
+
 	/** "1A" on the seat back. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Seat")
 	TObjectPtr<UTextRenderComponent> SeatLabel;
@@ -151,6 +187,12 @@ private:
 
 	UFUNCTION()
 	void OnRep_BeltState();
+
+	UFUNCTION()
+	void OnRep_CallState();
+
+	/** Any side: the call lamp mesh from the replicated state. */
+	void RefreshCallLamp();
 
 	void PlayBeltSound(bool bBelted) const;
 
@@ -165,4 +207,9 @@ private:
 
 	/** Last ChangeCount this machine played a click for (seeded at BeginPlay: initial values never fire OnRep). */
 	int32 ShownBeltChange = -1;
+
+	UPROPERTY(ReplicatedUsing = OnRep_CallState)
+	FPassengerSeatCallState CallState;
+
+	int32 ShownCallPress = -1;
 };

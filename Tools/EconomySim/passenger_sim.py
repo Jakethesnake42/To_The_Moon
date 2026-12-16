@@ -13,9 +13,10 @@ Money comes from Data/Milestone4_Passengers.csv plus the shared numbers (late fe
 book", stamps) from Data/Milestone3_Economy.csv. Times, odds and crew behaviour below are GUESSES from the plan's test
 level: replace them with playtest numbers.
 
-Usage:  python passenger_sim.py [--runs 20000] [--seed 1] [--players 2] [--stage7] [--must-only]
+Usage:  python passenger_sim.py [--runs 20000] [--seed 1] [--players 2] [--stage7] [--must-only] [--blowout-chance 0.5]
   --stage7     only what stage 7 builds: no moods (every fare x1.0), no blowout, no shore leave, no stowaway
   --must-only  leave out the Should bonuses and fees ("By the book", rescue bonuses, hose left out)
+  --blowout-chance  share of runs with the stage 11 blowout (default 0.5, the plan's "about half"; 1.0 = every run)
 """
 
 import argparse
@@ -57,6 +58,18 @@ BAG_DENT_P_CAREFUL, BAG_DENT_P_THROWN = 0.03, 0.35
 SOLO_RESCUE_MULT = 0.8                    # solo: throw and reel alone
 SOLO_SERVE_MULT = 0.85                    # solo: one pair of hands for every want
 SOLO_SHORE_LATE_ADD = 0.25                # solo: refuel first, then round up
+BLOWOUT_CHANCE = 0.5                      # share of passenger runs with the stage 11 blowout (--blowout-chance;
+                                          # the plan: it rolls on about half of passenger runs)
+
+# Cruise and wants (stage 12). The want rules and timers come from the CSV (Wants.*, CruiseSeconds.Passenger); these
+# are guesses about the crew and the level.
+SIGN_OFF_AFTER_S = 5                      # the pilot flips the seat belt sign off this long into Cruise
+POST_CRUISE_S = 40                        # In-flight Events (30 s, stage 11) + Arrival before the dock: open wants can still
+                                          # be served or time out; at the dock they are forgotten
+STRETCH_BUCKLE_BEFORE_BURST = 0.5         # x the crew's rebuckle chance: a stretcher out at the end of Cruise is buckled
+                                          # before the blowout's burst (10 s in)
+SERVE_DELAY_S = (8, 40)                   # bubble to service for a want the crew answers (x crew speed)
+CALL_NEIGHBOURS = 2                       # passengers seated within 250 cm of a call lamp (seatmate + the row behind)
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Crew profiles (per passenger / per bag / per event probabilities)
@@ -67,19 +80,19 @@ PROFILES = {
                   crew_no_handle=0.10, rescue=0.85, door_open_share=0.35, fix_in_flight=0.5, loose_bag=0.03,
                   recall_early=0.2, shore_late=0.05, fetch=0.005, stow_found=0.8, jettison_refuser=0.5,
                   offer=1.0, wrongful=0.0, leave_short=0.02, drive_off=0.01, hose_left_out=0.05, brace=0.9,
-                  shuttle=0.01, pump_late=0.03),
+                  shuttle=0.01, pump_late=0.03, unasked_drink=0.3),
     "sloppy": dict(speed=1.05, chaos_s=25, skip_check=0.20, forget_buckle=0.20, rebuckle=0.6, throw_bags=0.40,
                    bag_left=0.06, pax_left=0.03, carry=0.25, unbelted_wait_s=40, serve=0.55, stand_at_blowout=0.25,
                    crew_no_handle=0.35, rescue=0.6, door_open_share=0.35, fix_in_flight=0.3, loose_bag=0.20,
                    recall_early=0.4, shore_late=0.25, fetch=0.03, stow_found=0.5, jettison_refuser=0.5,
                    offer=0.8, wrongful=0.0, leave_short=0.10, drive_off=0.04, hose_left_out=0.30, brace=0.6,
-                   shuttle=0.04, pump_late=0.15),
+                   shuttle=0.04, pump_late=0.15, unasked_drink=0.1),
     "chaotic": dict(speed=1.2, chaos_s=45, skip_check=0.45, forget_buckle=0.45, rebuckle=0.3, throw_bags=0.60,
                     bag_left=0.15, pax_left=0.08, carry=0.45, unbelted_wait_s=70, serve=0.3, stand_at_blowout=0.5,
                     crew_no_handle=0.6, rescue=0.35, door_open_share=0.35, fix_in_flight=0.1, loose_bag=0.40,
                     recall_early=0.5, shore_late=0.45, fetch=0.08, stow_found=0.3, jettison_refuser=0.7,
                     offer=0.5, wrongful=0.03, leave_short=0.25, drive_off=0.12, hose_left_out=0.60, brace=0.3,
-                    shuttle=0.10, pump_late=0.3),
+                    shuttle=0.10, pump_late=0.3, unasked_drink=0.0),
 }
 
 # A competent (clean) crew that always takes one shortcut or tries one trick.
@@ -102,6 +115,9 @@ STRATEGIES = {
                                                        "pump_late": 1.0},
     "slow, and never buckle anyone": {"speed": 2.0, "forget_buckle": 1.0, "rebuckle": 0.0, "shore_late": 1.0,
                                       "pump_late": 1.0},
+    "thorough, plus five unasked drinks each (drink farm)": {"unasked_drinks_n": 5},
+    "never unbuckle a stretcher (let the call button ring)": {"serve_stretch": 0.0},
+    "keep the seat belt sign on all Cruise (no wants)": {"sign_on": True},
 }
 
 # Stowaway policies on "Depot Shuttle 002" (one stowaway), same clean crew.
@@ -165,6 +181,7 @@ class Pax:
     tumbles: int = 0
     rescued_event: bool = False
     outside: bool = False
+    stretching_at_events: bool = False   # unbuckled for a Stretch that ran past the end of Cruise
 
 
 @dataclass
@@ -310,20 +327,23 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
 
     # --- Cruise: wants, smooth flight ---------------------------------------------------------------------------------
     if moods:
-        for i, x in enumerate(aboard):
-            if x.belted:
-                x.mood += D("SmoothFlightPer30s")       # 45 s of Cruise = one tick
-            nwants = 1 + (rng.random(f"want2.{i}") < 0.5) + (1 if x.tumbles else 0)
-            for k in range(nwants):
-                x.mood += D("WantServed") if rng.random(f"serve.{i}.{k}") < p["serve"] else D("WantIgnored")
+        cruise(cfg, p, pax, rng, D)
 
     # --- In-flight Events: the blowout (stage 11) -----------------------------------------------------------------
-    if not stage7:
+    if not stage7 and rng.random("blowout") < BLOWOUT_CHANCE:
         standing = []
         for i, x in enumerate(aboard):
             if x.status != "aboard":
                 continue
-            if rng.random(f"stand.{i}") < p["stand_at_blowout"]:
+            if x.stretching_at_events:
+                # still in the aisle from a Stretch when Cruise ended: the lit sign walks them back to their seat, and
+                # a crew member has until the burst (In-flight Events T+10 s) to buckle them
+                if rng.random(f"buckle_before_burst.{i}") < p["rebuckle"] * STRETCH_BUCKLE_BEFORE_BURST:
+                    x.belted = True
+                    x.stretching_at_events = False
+                else:
+                    standing.append((x, EJECT_P_SEATED_UNBELTED))
+            elif rng.random(f"stand.{i}") < p["stand_at_blowout"]:
                 standing.append((x, EJECT_P_STANDING))
                 x.belted = False                       # unbuckled to stretch
             elif not x.belted:
@@ -344,6 +364,9 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
                 x.status = "towed"
                 r.fee("Airlock and recovery", cfg["TowFee.Passenger"])
                 r.stamp_blockers += 1
+        for x in aboard:                      # stretchers who stayed in: back to the seat, buckled again (or not)
+            if x.stretching_at_events and x.status == "aboard" and x not in ejected:
+                x.belted = rng.random(f"rebuckle_stretch.{id_of(pax, x)}") < p["rebuckle"]
         for c in range(players):
             if rng.random(f"crew_nohandle.{c}") < p["crew_no_handle"] and rng.random(f"crew_eject.{c}") < EJECT_P_CREW_NO_HANDLE:
                 r.fee("Airlock and recovery", cfg["SpacewalkReportFee"])
@@ -356,6 +379,11 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
             if BAG_LOOSE.get(j) and pax[j % n].status in ("aboard", "towed") \
                     and rng.random(f"bag_blow.{j}") < BAG_OVERBOARD_P["blowout"]:
                 lose_bag(cfg, r, pax[j % n], bt, D)
+
+    elif not stage7:
+        for x in aboard:                      # no blowout: late stretchers just need a buckle before the dock
+            if x.stretching_at_events and x.status == "aboard":
+                x.belted = rng.random(f"rebuckle_stretch.{id_of(pax, x)}") < p["rebuckle"]
 
     # --- Stowaway (stages 8-9, "Depot Shuttle 002") -----------------------------------------------------------------
     if stowaway and not stage7:
@@ -452,6 +480,119 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
     if not must_only and r.checks_true and not r.preflight_late:
         r.bonus("By the book", cfg["ByTheBookBonus"])
     return r
+
+
+def cruise(cfg, p, pax, rng, D):
+    """Stage 12 Cruise for each passenger aboard, on a timeline (s from the start of Cruise), the way
+    PassengerCharacter.cpp TickMood / TickWants do it:
+      - a launch tumble leaves a Calm want first;
+      - with the sign off, a roll every WantRollMin-Max s, timed from when the last want closed (none while Furious);
+      - a roll gives a want with WantChance; belted: Stretch with StretchShare, else Drink; unbelted: always Drink;
+      - served (+15) or ignored after WantIgnoredSeconds (-10); open wants at the dock are forgotten;
+      - an unanswered Stretch presses the call button after CallButtonAfterSeconds: the seated neighbours lose 2 every
+        CallButtonNeighbourSeconds; a Stretch still open when the sign comes on at the end of Cruise is withdrawn;
+      - a served Stretch unbuckles them for StretchMin-Max s, then they need buckling (crew: rebuckle chance); still
+        in the aisle when Cruise ends = on their feet for the blowout;
+      - smooth flight: +2 per MoodTickSeconds belted with the sign off and no want open (the count pauses while a
+        Drink, Stretch or Calm want is open; it does not reset), capped per flight;
+      - unasked drinks: +3 each, capped at +3 per passenger per run."""
+    T = cfg["CruiseSeconds.Passenger"]
+    dock = T + POST_CRUISE_S
+    off = T if p.get("sign_on") else SIGN_OFF_AFTER_S
+    ign = cfg["WantIgnoredSeconds"]
+    call_after, call_every = cfg["CallButtonAfterSeconds"], cfg["CallButtonNeighbourSeconds"]
+    n = len(pax)
+
+    def roll_gap(key):
+        return rng.uniform(key, cfg["WantRollMinSeconds"], cfg["WantRollMaxSeconds"])
+
+    def serve_delay(key, chance):
+        if rng.random("serve." + key) < chance:
+            return rng.uniform("serve_delay." + key, *SERVE_DELAY_S) * p["speed"]
+        return None
+
+    for i, x in enumerate(pax):
+        if x.status != "aboard":
+            continue
+        belted = x.belted
+        paused = [] if belted else [(0.0, T)]                 # no smooth flight: unbelted, or a want open
+
+        def drink_or_calm(t0, d):
+            """Close time of a Drink or Calm want opened at t0, served after d (None = nobody comes)."""
+            if d is not None and d < ign and t0 + d < dock:
+                x.mood += D("WantServed")
+                close = t0 + d
+            elif t0 + ign < dock:
+                x.mood += D("WantIgnored")
+                close = t0 + ign
+            else:
+                close = dock                                  # forgotten at the dock, no penalty
+            paused.append((t0, close))
+            return close
+
+        free = drink_or_calm(0.0, serve_delay(f"{i}.calm", p["serve"])) if x.tumbles else 0.0
+        t = max(off, free) + roll_gap(f"gap.{i}.0")
+        k = 0
+        while t < T:
+            k += 1
+            if clamp(x.mood) < cfg["BandMin.Upset"] or rng.random(f"want.{i}.{k}") >= cfg["WantChance"]:
+                t += roll_gap(f"gap.{i}.{k}")                 # Furious (they want the captain) or no want this time
+                continue
+            stretch = belted and rng.random(f"stretch.{i}.{k}") < cfg["StretchShare"]
+            if not stretch:
+                t = drink_or_calm(t, serve_delay(f"{i}.{k}", p["serve"])) + roll_gap(f"gap.{i}.{k}")
+                continue
+            d = serve_delay(f"{i}.{k}", p.get("serve_stretch", p["serve"]))
+            if d is not None and d < ign and t + d < T:
+                lamp_s = d                                    # the lamp (if lit) goes off when someone comes
+                ts = t + d
+                paused.append((t, ts))                        # open until served
+                x.mood += D("WantServed")
+                back = ts + rng.uniform(f"stretch_len.{i}.{k}", cfg["StretchMinSeconds"], cfg["StretchMaxSeconds"])
+                if back >= T:
+                    x.stretching_at_events = True
+                    belted = False
+                    paused.append((ts, T))
+                elif rng.random(f"rebuckle_stretch_cruise.{i}.{k}") < p["rebuckle"]:
+                    paused.append((ts, back))
+                else:
+                    belted = False                            # sat down unbelted: drinks only, no smooth flight
+                    paused.append((ts, T))
+                    x.mood += D("UnbeltedUnderSignPer30s")    # waits unbelted once the sign comes on
+                close = back
+            else:
+                close = min(t + ign, T)
+                lamp_s = close - t
+                paused.append((t, close))
+                if t + ign <= T:
+                    x.mood += D("WantIgnored")
+            rings = int(max(0.0, lamp_s - call_after) // call_every)
+            for j in (i ^ 1, i ^ 2):                          # seatmate and the passenger in the next row
+                if j < n and pax[j].status == "aboard":
+                    pax[j].mood += D("CallButtonNeighbour") * rings
+            t = close + roll_gap(f"gap.{i}.{k}")
+        x.belted = belted
+        ticks = int(smooth_seconds(off, T, paused) // cfg["MoodTickSeconds"])
+        x.mood += min(D("SmoothFlightCap"), D("SmoothFlightPer30s") * ticks)
+        drinks = p.get("unasked_drinks_n", 1 if rng.random(f"unasked.{i}") < p.get("unasked_drink", 0.0) else 0)
+        x.mood += min(D("DrinkNoWantCap"), D("DrinkNoWant") * drinks)
+
+
+def smooth_seconds(a, b, paused):
+    """Seconds in [a, b] outside every paused interval (their union)."""
+    covered, cur_lo, cur_hi = 0.0, None, None
+    for lo, hi in sorted((max(a, lo), min(b, hi)) for lo, hi in paused):
+        if hi <= lo:
+            continue
+        if cur_hi is None or lo > cur_hi:
+            if cur_hi is not None:
+                covered += cur_hi - cur_lo
+            cur_lo, cur_hi = lo, hi
+        else:
+            cur_hi = max(cur_hi, hi)
+    if cur_hi is not None:
+        covered += cur_hi - cur_lo
+    return max(0.0, b - a - covered)
 
 
 BAG_LOOSE = {}
@@ -620,8 +761,12 @@ def main():
     ap.add_argument("--csv", default=os.path.join(here, "..", "..", "Data", "Milestone4_Passengers.csv"))
     ap.add_argument("--stage7", action="store_true", help="stage 7 only: no moods, blowout, shore leave or stowaway")
     ap.add_argument("--must-only", action="store_true")
+    ap.add_argument("--blowout-chance", type=float, default=0.5,
+                    help="share of runs with the stage 11 blowout (the plan's decision log says about half)")
     args = ap.parse_args()
     cfg = load_all(args.m3, args.csv)
+    global BLOWOUT_CHANCE
+    BLOWOUT_CHANCE = args.blowout_chance
     s7, mo, P = args.stage7, args.must_only, args.players
     ck = cargo.Checker()
     W = 52
@@ -673,7 +818,8 @@ def main():
     base = run_many(cfg, PROFILES["clean"], P, args.runs, args.seed, s7, must_only=mo)
     strat, paired = {}, {}
     for name, over in STRATEGIES.items():
-        if s7 and any(w in name for w in ("blowout", "ring", "recall", "ashore", "serve")):
+        if s7 and any(w in name for w in ("blowout", "ring", "recall", "ashore", "serve", "drink", "stretcher",
+                                                "sign")):
             continue
         p = dict(PROFILES["clean"])
         p.update(over)

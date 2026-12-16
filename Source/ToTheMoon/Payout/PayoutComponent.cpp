@@ -523,10 +523,12 @@ void UPayoutComponent::BuildSummary()
 		}
 	}
 
-	// ---- Passengers and their bags (stage 7): fare x ContractPayMultiplier for everyone aboard at lift-off ----
+	// ---- Passengers and their bags (stage 7): fare x ContractPayMultiplier for everyone aboard at lift-off, x their
+	// mood band's multiplier (stage 12). The best possible counts everyone at Fine (EXEMPLARY without perfect service).
 	if (const UPassengerManifestComponent* PassengerManifest = UPassengerManifestComponent::Get(this))
 	{
-		const int32 BaseFare = FMath::RoundToInt(Template->PassengerTuning.Fare * ContractPayMultiplier);
+		const FPassengerRunTuning& PaxTuning = Template->PassengerTuning;
+		const int32 BaseFare = FMath::RoundToInt(PaxTuning.Fare * ContractPayMultiplier);
 		for (const FPassengerManifestEntry& Entry : PassengerManifest->GetManifest().Entries)
 		{
 			FRunPassengerLine& Line = Summary.Passengers.AddDefaulted_GetRef();
@@ -535,10 +537,13 @@ void UPayoutComponent::BuildSummary()
 			Line.bLeftBehind = Entry.bLeftBehind;
 			Line.Tumbles = Entry.Tumbles;
 			Line.BaseFare = BaseFare;
-			Line.Fare = Entry.bAboardAtLiftoff ? BaseFare : 0;
+			Line.Mood = Entry.Mood;
+			Line.MoodBand = Entry.MoodBand;
+			Line.MoodMultiplier = PaxTuning.GetFareMultiplier(Line.MoodBand);
+			Line.Fare = Entry.bAboardAtLiftoff ? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
 			Summary.PassengerFares += Line.Fare;
 			Summary.PassengersLeftBehind += Entry.bLeftBehind ? 1 : 0;
-			BestPay += BaseFare;
+			BestPay += FMath::RoundToInt(BaseFare * PaxTuning.FareMultiplierFine);
 		}
 		Summary.GrossPay += Summary.PassengerFares;
 	}
@@ -857,9 +862,10 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 			*TTMPayoutHelpers::PayoutMoney(Summary.PassengerFares), Summary.PassengersLeftBehind, Summary.LuggageLost));
 		for (const FRunPassengerLine& Line : Summary.Passengers)
 		{
-			OutLines.Add(FString::Printf(TEXT("  %s: %s | tumbles %d | fare %s"), *Line.Label,
+			OutLines.Add(FString::Printf(TEXT("  %s: %s | tumbles %d | mood %d %s x%.2f | fare %s"), *Line.Label,
 				Line.bFlew ? TEXT("flew") : (Line.bLeftBehind ? TEXT("left at the gate") : TEXT("did not fly")),
-				Line.Tumbles, *TTMPayoutHelpers::PayoutMoney(Line.Fare)));
+				Line.Tumbles, Line.Mood, *UPassengerManifestComponent::GetMoodBandName(Line.MoodBand), Line.MoodMultiplier,
+				*TTMPayoutHelpers::PayoutMoney(Line.Fare)));
 		}
 	}
 	OutLines.Add(FString::Printf(TEXT("  Contract pay: %s"), *TTMPayoutHelpers::PayoutMoney(Summary.GrossPay)));

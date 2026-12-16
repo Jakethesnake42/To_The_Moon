@@ -6,9 +6,12 @@ Safe to re-run: assets are replaced in place.
 
 Import one set only (leaves every other mesh, the palette textures and M_Toon_Master as they are):
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerBoarding
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerMoods
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
-Every run (re)builds the passenger materials (M_Pax_Placeholder, MI_Pax_*) and MI_Palette_Sign.
+A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
+MI_Palette_Sign; other set runs only load them, so they touch nothing but their own new assets.
+PassengerMoods also imports the mood / want icons (Textures/Icons/T_*.png) to /Game/Art/FirstPlayable/Textures/Icons.
 """
 import csv
 import os
@@ -34,11 +37,22 @@ SETS = {
         'SM_Cabin_LuggageRack_Floor', 'SM_Cabin_LuggageRack_Frame',
         'SM_Cabin_SeatBeltSign', 'SM_Cabin_SeatBeltSign_FaceOn', 'SM_Cabin_SeatBeltSign_FaceOff',
     ],
+    'PassengerMoods': [
+        'SM_Galley_FizzDispenser', 'SM_Galley_Cup', 'SM_Cabin_Seat_CallLampOff', 'SM_Cabin_Seat_CallLampOn',
+        'SM_Ctrl_SeatBeltPlate', 'SM_Ctrl_IndicatorLens_Off', 'SM_Ctrl_IndicatorLens_On',
+    ],
+}
+# UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
+SET_ICONS = {
+    'PassengerMoods': ['T_Mood_Happy', 'T_Mood_Fine', 'T_Mood_Uneasy', 'T_Mood_Upset', 'T_Mood_Furious',
+                       'T_Want_Drink', 'T_Want_Calm', 'T_Want_Stretch'],
 }
 ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
 ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
-# Meshes whose slot 0 gets MI_Palette_Sign (lit sign faces: 6x emission washes thin Ink text out) instead of MI_Palette.
-SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn'}
+PAX_MATS = ONLY_SET in (None, 'PassengerBoarding')     # only these runs rebuild the stage 7 materials
+# Meshes whose slot 0 gets MI_Palette_Sign (1.5x glow) instead of MI_Palette (6x): lit sign faces (6x washes thin Ink
+# text out) and the lit call lens (at 6x its Signal Blue clips to the same pale cyan as the Go Green belt lamp).
+SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn', 'SM_Cabin_Seat_CallLampOn'}
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).
 PAX_TINTS = {'MI_Pax_Regolith': 'Regolith', 'MI_Pax_SunsetHaze': 'SunsetHaze', 'MI_Pax_PanelSlate': 'PanelSlate',
              'MI_Pax_WalnutVeneer': 'WalnutVeneer', 'MI_Pax_StationPanel': 'StationPanel'}
@@ -144,49 +158,89 @@ else:
     mi_pal = unreal.load_asset(MAT_DIR + '/MI_Palette')
     mi_scr = unreal.load_asset(MAT_DIR + '/MI_CRT_Screen')
 
-# lit sign faces: same master, softer glow so the Ink text survives bloom
-mi_sign = get_or_create('MI_Palette_Sign', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
-mel.set_material_instance_parent(mi_sign, master)
-mel.set_material_instance_scalar_parameter_value(mi_sign, 'EmissiveStrength', 1.5)
 
-# ---------------------------------------------------------------- passenger placeholder tint (stage 7)
-# Samples the palette at a constant UV (SwatchUV), so the template mannequin's own UVs don't matter and the
-# palette-texture rule holds. UE's texture V runs top-down: SwatchUV = (U, 1 - V) from Palette.csv.
-pax = get_or_create('M_Pax_Placeholder', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
-pax.set_editor_property('used_with_skeletal_mesh', True)
-mel.delete_all_material_expressions(pax)
-p_uv = mel.create_material_expression(pax, unreal.MaterialExpressionVectorParameter, -1000, 100)
-p_uv.set_editor_property('parameter_name', 'SwatchUV')
-p_uv.set_editor_property('default_value', unreal.LinearColor(0.9375, 0.625, 0, 0))     # Regolith
-p_mask = mel.create_material_expression(pax, unreal.MaterialExpressionComponentMask, -800, 100)
-p_mask.set_editor_property('r', True)
-p_mask.set_editor_property('g', True)
-p_mask.set_editor_property('b', False)
-p_mask.set_editor_property('a', False)
-p_col = mel.create_material_expression(pax, unreal.MaterialExpressionTextureSampleParameter2D, -550, -100)
-p_col.set_editor_property('parameter_name', 'PaletteColor')
-p_col.set_editor_property('texture', tex_col)
-p_col.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
-p_rma = mel.create_material_expression(pax, unreal.MaterialExpressionTextureSampleParameter2D, -550, 250)
-p_rma.set_editor_property('parameter_name', 'PaletteRMA')
-p_rma.set_editor_property('texture', tex_rma)
-p_rma.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
-mel.connect_material_expressions(p_uv, '', p_mask, '')
-mel.connect_material_expressions(p_mask, '', p_col, 'UVs')
-mel.connect_material_expressions(p_mask, '', p_rma, 'UVs')
-mel.connect_material_property(p_col, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
-mel.connect_material_property(p_rma, 'R', unreal.MaterialProperty.MP_ROUGHNESS)
-mel.connect_material_property(p_rma, 'G', unreal.MaterialProperty.MP_METALLIC)
-mel.recompile_material(pax)
+def build_pax_materials():
+    """MI_Palette_Sign, M_Pax_Placeholder and the MI_Pax_* tints (stage 7)."""
+    # lit sign faces: same master, softer glow so the Ink text survives bloom
+    mi_sign = get_or_create('MI_Palette_Sign', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mel.set_material_instance_parent(mi_sign, master)
+    mel.set_material_instance_scalar_parameter_value(mi_sign, 'EmissiveStrength', 1.5)
 
-with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
-    SWATCH_UV = {r['Name']: (float(r['U']), float(r['V'])) for r in csv.DictReader(f)}
-for mi_name, sw in PAX_TINTS.items():
-    mi = get_or_create(mi_name, MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
-    mel.set_material_instance_parent(mi, pax)
-    u, v = SWATCH_UV[sw]
-    mel.set_material_instance_vector_parameter_value(mi, 'SwatchUV', unreal.LinearColor(u, 1.0 - v, 0, 0))
-    log.append(f'{mi_name}: SwatchUV ({u:.4f}, {1.0 - v:.4f}) = {sw}')
+    # ---------------------------------------------------------------- passenger placeholder tint (stage 7)
+    # Samples the palette at a constant UV (SwatchUV), so the template mannequin's own UVs don't matter and the
+    # palette-texture rule holds. UE's texture V runs top-down: SwatchUV = (U, 1 - V) from Palette.csv.
+    pax = get_or_create('M_Pax_Placeholder', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
+    pax.set_editor_property('used_with_skeletal_mesh', True)
+    mel.delete_all_material_expressions(pax)
+    p_uv = mel.create_material_expression(pax, unreal.MaterialExpressionVectorParameter, -1000, 100)
+    p_uv.set_editor_property('parameter_name', 'SwatchUV')
+    p_uv.set_editor_property('default_value', unreal.LinearColor(0.9375, 0.625, 0, 0))     # Regolith
+    p_mask = mel.create_material_expression(pax, unreal.MaterialExpressionComponentMask, -800, 100)
+    p_mask.set_editor_property('r', True)
+    p_mask.set_editor_property('g', True)
+    p_mask.set_editor_property('b', False)
+    p_mask.set_editor_property('a', False)
+    p_col = mel.create_material_expression(pax, unreal.MaterialExpressionTextureSampleParameter2D, -550, -100)
+    p_col.set_editor_property('parameter_name', 'PaletteColor')
+    p_col.set_editor_property('texture', tex_col)
+    p_col.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    p_rma = mel.create_material_expression(pax, unreal.MaterialExpressionTextureSampleParameter2D, -550, 250)
+    p_rma.set_editor_property('parameter_name', 'PaletteRMA')
+    p_rma.set_editor_property('texture', tex_rma)
+    p_rma.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    mel.connect_material_expressions(p_uv, '', p_mask, '')
+    mel.connect_material_expressions(p_mask, '', p_col, 'UVs')
+    mel.connect_material_expressions(p_mask, '', p_rma, 'UVs')
+    mel.connect_material_property(p_col, 'RGB', unreal.MaterialProperty.MP_BASE_COLOR)
+    mel.connect_material_property(p_rma, 'R', unreal.MaterialProperty.MP_ROUGHNESS)
+    mel.connect_material_property(p_rma, 'G', unreal.MaterialProperty.MP_METALLIC)
+    mel.recompile_material(pax)
+
+    with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
+        SWATCH_UV = {r['Name']: (float(r['U']), float(r['V'])) for r in csv.DictReader(f)}
+    for mi_name, sw in PAX_TINTS.items():
+        mi = get_or_create(mi_name, MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        mel.set_material_instance_parent(mi, pax)
+        u, v = SWATCH_UV[sw]
+        mel.set_material_instance_vector_parameter_value(mi, 'SwatchUV', unreal.LinearColor(u, 1.0 - v, 0, 0))
+        log.append(f'{mi_name}: SwatchUV ({u:.4f}, {1.0 - v:.4f}) = {sw}')
+    return mi_sign
+
+
+if PAX_MATS:
+    mi_sign = build_pax_materials()
+else:
+    mi_sign = unreal.load_asset(MAT_DIR + '/MI_Palette_Sign') if eal.does_asset_exist(MAT_DIR + '/MI_Palette_Sign') else mi_pal
+
+# ---------------------------------------------------------------- UI icons (stage 12 mood faces and want bubbles)
+# sRGB, UserInterface2D (RGBA), mips on (SimpleAverage) so an icon drawn in world space far away doesn't shimmer,
+# never streamed, filter left at the default.
+ICON_SRC, ICON_DIR = f'{SRC}/Textures/Icons', TEX_DIR + '/Icons'
+if ONLY_SET:
+    ICON_NAMES = SET_ICONS.get(ONLY_SET, [])
+else:
+    ICON_NAMES = sorted(fn[:-4] for fn in os.listdir(ICON_SRC) if fn.lower().endswith('.png')) if os.path.isdir(ICON_SRC) else []
+icon_tasks = []
+for n in ICON_NAMES:
+    if os.path.isfile(f'{ICON_SRC}/{n}.png'):
+        icon_tasks.append(task(f'{ICON_SRC}/{n}.png', ICON_DIR))
+    else:
+        log.append(f'MISSING PNG {n}.png (run build_mood_icons.py first)')
+if icon_tasks:
+    at.import_asset_tasks(icon_tasks)
+for n in ICON_NAMES:
+    tex = unreal.load_asset(f'{ICON_DIR}/{n}')
+    if not isinstance(tex, unreal.Texture2D):
+        log.append(f'MISSING texture {ICON_DIR}/{n}')
+        continue
+    tex.set_editor_property('srgb', True)
+    tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_EDITOR_ICON)
+    tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE)
+    tex.set_editor_property('never_stream', True)
+    tex.modify()
+    log.append(f'{n}: {tex.blueprint_get_size_x()} x {tex.blueprint_get_size_y()}, sRGB {tex.get_editor_property("srgb")}, '
+               f'{tex.get_editor_property("compression_settings")}, mips {tex.get_editor_property("mip_gen_settings")}, '
+               f'never stream {tex.get_editor_property("never_stream")}')
 
 # ---------------------------------------------------------------- meshes (legacy FBX path: honours UCX and our options)
 unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 0')
@@ -266,7 +320,7 @@ for name in FBX_NAMES:
         agg = body.get_editor_property('agg_geom')
         n_col = len(agg.get_editor_property('box_elems')) + len(agg.get_editor_property('convex_elems'))
     sockets = fix_sockets(sm)
-    log.append(f'{name}: size {2*ext.x:.0f} x {2*ext.y:.0f} x {2*ext.z:.0f} cm, slots {n_slots}, collision prims {n_col}'
+    log.append(f'{name}: size {2*ext.x:.0f} x {2*ext.y:.0f} x {2*ext.z:.0f} cm, slots {n_slots} ({sm.get_material(0).get_name()}), collision prims {n_col}'
                + (f', sockets {sockets}' if sockets else ''))
 
 # stray materials an importer may have created next to the meshes

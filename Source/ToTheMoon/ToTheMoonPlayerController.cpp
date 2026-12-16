@@ -55,9 +55,10 @@ namespace TTMPaxTraceHelpers
 		Params.AddIgnoredActors(Attached);
 	}
 
-	/** Standing passengers are never in the way of Use (they are not usable; a seated one stands for its seat), so the
-	 *  check buttons, the launch key and the seats behind them still work with a passenger in the aisle. */
-	void IgnoreStandingPassengers(const UWorld* World, FCollisionQueryParams& Params, const AActor* Except)
+	/** Standing passengers this player can't Use (stage 12: Serve and Calm make some usable) are never in the way of
+	 *  Use (a seated one stands for its seat), so the check buttons, the launch key and the seats behind them still work
+	 *  with a passenger in the aisle. */
+	void IgnoreStandingPassengers(const UWorld* World, FCollisionQueryParams& Params, const AActor* Except, const APlayerController* User)
 	{
 		if (!World)
 		{
@@ -65,7 +66,7 @@ namespace TTMPaxTraceHelpers
 		}
 		for (TActorIterator<APassengerCharacter> It(World); It; ++It)
 		{
-			if (*It != Except && !It->GetNetState().Seat)
+			if (*It != Except && !It->GetNetState().Seat && It->GetUseActionFor(User) == EPassengerUseAction::None)
 			{
 				Params.AddIgnoredActor(*It);
 			}
@@ -280,21 +281,25 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseTrace), false, GetPawn());
 	TTMPaxTraceHelpers::IgnoreAttachedActors(GetPawn(), Params);
-	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, nullptr);
+	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, nullptr, this);
 	FHitResult Hit;
 	if (World->LineTraceSingleByChannel(Hit, ViewLocation, ViewLocation + ViewRotation.Vector() * UseReach, ECC_Visibility, Params))
 	{
 		AActor* HitActor = Hit.GetActor();
+
+		// A passenger: Serve or Calm for this player (stage 12), else a seated one stands for their seat (Use buckles)
+		if (APassengerCharacter* HitPassenger = Cast<APassengerCharacter>(HitActor))
+		{
+			if (HitPassenger->GetUseActionFor(this) != EPassengerUseAction::None)
+			{
+				return HitPassenger;
+			}
+			return HitPassenger->GetNetState().Seat.Get();
+		}
+
 		if (HitActor && HitActor->Implements<UUseInteractable>())
 		{
 			return HitActor;
-		}
-
-		// A seated passenger stands for their seat (Use buckles them)
-		const APassengerCharacter* HitPassenger = Cast<APassengerCharacter>(HitActor);
-		if (HitPassenger && HitPassenger->GetNetState().Seat)
-		{
-			return HitPassenger->GetNetState().Seat;
 		}
 
 		// A prop that stands for a usable actor (the seated depot nozzle stands for the fuel port: Use on it braces)
@@ -322,7 +327,7 @@ float AToTheMoonPlayerController::GetLocalUseProgress() const
 		return 0.0f;
 	}
 
-	const float HoldSeconds = Usable->GetUseHoldSeconds();
+	const float HoldSeconds = Usable->GetUseHoldSecondsFor(this);
 	if (HoldSeconds <= 0.0f)
 	{
 		return 1.0f;
@@ -443,7 +448,7 @@ void AToTheMoonPlayerController::ServerBeginUse_Implementation(AActor* Target, u
 		return;
 	}
 
-	const float HoldSeconds = Usable->GetUseHoldSeconds();
+	const float HoldSeconds = Usable->GetUseHoldSecondsFor(this);
 	UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s: accepted, hold %.2f s."), HoldId, *GetNameSafe(Target), *User, HoldSeconds);
 
 	if (HoldSeconds <= 0.0f)
@@ -482,7 +487,7 @@ void AToTheMoonPlayerController::ServerEndUse_Implementation(uint8 HoldId, float
 		return;
 	}
 
-	const float HoldSeconds = HeldUsable ? HeldUsable->GetUseHoldSeconds() : 0.0f;
+	const float HoldSeconds = HeldUsable ? HeldUsable->GetUseHoldSecondsFor(this) : 0.0f;
 	const float ServerSeconds = static_cast<float>(GetWorld()->GetTimeSeconds() - ServerUseStartTime);
 	const float Allowance = GetUseHoldLagAllowance(HoldSeconds);
 
@@ -571,8 +576,15 @@ void AToTheMoonPlayerController::ServerTickUse()
 		return;
 	}
 
+	// Timed holds too: the target can end it early (a passenger carried off or thrown mid-Serve / mid-Calm)
+	if (!Usable->CanContinueUse(this))
+	{
+		ServerFinishUse(false, true, TEXT("cancelled: the target ended the hold"));
+		return;
+	}
+
 	const float ServerSeconds = static_cast<float>(GetWorld()->GetTimeSeconds() - ServerUseStartTime);
-	if (ServerSeconds >= Usable->GetUseHoldSeconds())
+	if (ServerSeconds >= Usable->GetUseHoldSecondsFor(this))
 	{
 		ServerFinishUse(true, true, FString::Printf(TEXT("complete: still held after %.2f s (server timer)"), ServerSeconds));
 	}
@@ -651,7 +663,7 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 	// Same channel as the client's focus trace. Crew standing in the way are not walls.
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseSightTrace), false, ControlledPawn);
 	TTMPaxTraceHelpers::IgnoreAttachedActors(ControlledPawn, Params);
-	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, Target);
+	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, Target, this);
 	if (const AGameStateBase* GameState = World->GetGameState())
 	{
 		for (const APlayerState* CrewState : GameState->PlayerArray)
@@ -1804,6 +1816,34 @@ void AToTheMoonPlayerController::PaxDawdle(const FString& IdOrAll)
 {
 #if !UE_BUILD_SHIPPING
 	ServerPaxCommand(TEXT("Dawdle"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxMood(const FString& IdAndValue)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Mood"), IdAndValue.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxWant(const FString& IdAndWant)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Want"), IdAndWant.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxFurious(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Furious"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::SeatBeltSign(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Sign"), OnOff.Left(64));
 #endif
 }
 
