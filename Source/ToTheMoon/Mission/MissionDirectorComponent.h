@@ -86,6 +86,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Mission")
 	bool IsCurrentPhaseTimed() const;
 
+	/** Seconds until the director moves on by itself (the current entry's AutoAdvanceSeconds), from the server world
+	 *  time. Negative = never (no auto-advance). Any side. */
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	float GetAutoAdvanceSecondsLeft() const;
+
 	/** Seconds left on the current phase's timer, from the server world time. Negative = overtime. 0 if untimed. */
 	UFUNCTION(BlueprintPure, Category = "Mission")
 	float GetTimeLeftSeconds() const;
@@ -129,6 +134,7 @@ private:
 	void EnterPhaseAtIndex(int32 Index);
 	void CompleteMission();
 	void HandlePhaseTimerElapsed();
+	void HandleAutoAdvanceElapsed(int32 PhaseSerial);
 	bool ExpireCurrentTimer(bool bForced);
 	void BroadcastPhaseChange(EMissionPhase OldPhase);
 
@@ -149,6 +155,9 @@ private:
 
 	/** Server: soft timer for the current phase. */
 	FTimerHandle PhaseTimerHandle;
+
+	/** Server: the current phase's auto-advance (AutoAdvanceSeconds). */
+	FTimerHandle AutoAdvanceTimerHandle;
 
 	/** Client: what we last broadcast, so OnRep only fires events for real changes. */
 	EMissionPhase LastSeenPhase = EMissionPhase::None;

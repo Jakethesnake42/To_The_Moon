@@ -31,7 +31,7 @@ def smesh(label, path, loc, rot=R(0, 0), scale=None, mat=None, collide=True):
     c.set_static_mesh(unreal.load_asset(path))
     if scale: a.set_actor_scale3d(scale)
     if mat: c.set_material(0, mat)
-    if not collide: c.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+    if not collide: c.set_collision_profile_name('NoCollision')   # a profile: set_collision_enabled does not survive the BlockAll preset on load
     return a
 
 # --- ship interior volume: hold + cockpit, +X (aft) toward the cargo door (+Y)

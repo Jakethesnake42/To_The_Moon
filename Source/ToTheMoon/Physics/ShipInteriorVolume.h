@@ -13,9 +13,20 @@ class UPrimitiveComponent;
 class UCameraShakeBase;
 class APlayerController;
 
+/** Which way a ship shake pushes loose bodies along the ship's long axis. */
+UENUM(BlueprintType)
+enum class EShipPushDirection : uint8
+{
+	/** Toward the cargo door end (launch). */
+	Aft,
+	/** Toward the cockpit end (docking brake). */
+	Nose
+};
+
 /**
- *  One launch shake. All placeholders; tune on the placed volume (LaunchShakeTuning) and pass that, changing only
- *  Intensity / DurationSeconds for the gyro-off case (see AShipInteriorVolume::GetLaunchShakeTuning).
+ *  One ship shake: the launch, or (PushDirection Nose) the docking brake. All placeholders; tune on the placed volume
+ *  (LaunchShakeTuning, DockingBrakeTuning) and pass that, changing only Intensity / DurationSeconds (gyro off, the
+ *  docking timeline's brake length). See AShipInteriorVolume::GetLaunchShakeTuning / GetDockingBrakeTuning.
  */
 USTRUCT(BlueprintType)
 struct FShipShakeParams
@@ -86,6 +97,20 @@ struct FShipShakeParams
 	/** Camera shake strength at full burn and Intensity 1. Cosmetic only. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake|Camera", meta=(ClampMin="0"))
 	float CameraShakeScale = 1.f;
+
+	// ---- Added in stage 4 (Docs/ArrivalUnload_Plan.md) ----
+
+	/** Which way the steady push goes. AftAccelG and AftMaxSpeedCmS are the push and top creep speed in this direction
+	 *  (the names date from the launch). StartDockingBrake always uses Nose. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake")
+	EShipPushDirection PushDirection = EShipPushDirection::Aft;
+
+	/** Knocks count harder while the ship moves (its g-load): a loose crate's hard-impact speed inside the ship is
+	 *  multiplied by up to this, following the shake envelope. The slide is capped slow for stability (AftMaxSpeedCmS),
+	 *  so without it a launch slide into the door would never dent anything. Held bodies are not scaled (holding a crate
+	 *  is a brace). 1 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake|Damage", meta=(ClampMin="1", UIMax="10"))
+	float ImpactSpeedScale = 1.f;
 };
 
 /** Draft through an open cargo door. Set on the placed volume; StartDraft only says where the door is. */
@@ -172,10 +197,11 @@ struct FShipMotionNetState
  *  The ship's interior and its motion (stage 3c). Place one per ship covering the hold and cockpit, rotated so the
  *  arrow (actor +X) points aft, at the cargo door. Owns ship motion so nobody edits the game state for it.
  *
- *  Server: applies the launch shake (aft push + random jolts) and the door draft to every loose simulating body whose
- *  centre of mass is inside, as accelerations / velocity changes (mass independent). Secured crates (ACargoCrate::
- *  IsSecured) are skipped; held bodies get HeldBodyScale. Players are never pushed (predicted lean is a 3f Should).
- *  Bodies replicate as usual (default physics replication).
+ *  Server: applies the launch shake (aft push + random jolts), the docking brake (the same toward the nose), the clamp
+ *  clunk (KickAllLoose) and the door draft to every loose simulating body whose centre of mass is inside, as
+ *  accelerations / velocity changes (mass independent). Secured crates (ACargoCrate::IsSecured) are skipped; held
+ *  bodies get HeldBodyScale. Players are never pushed (predicted lean is a 3f Should). Bodies replicate as usual
+ *  (default physics replication). While the ship moves, crates' hard impacts count harder (GetImpactSpeedScale).
  *
  *  Every machine: a camera shake on each local player, driven by the replicated shake / draft state and the server
  *  clock, so all screens shake together within a ping. Cosmetic only (view offset, never the control rotation).
@@ -230,6 +256,47 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
 	void ResetMotion();
 
+	// ---- Plan API, stage 4 (Docs/ArrivalUnload_Plan.md, Work split) ----
+
+	/** Server: start (or restart) the docking brake: the launch shake's machinery pushing toward the nose (same floor-level
+	 *  grip relief, smooth speed cap, jolts, spin guard and camera rumble on every screen). Params.PushDirection is forced
+	 *  to Nose. Pass GetDockingBrakeTuning(), changing DurationSeconds / Intensity if needed. Ends by itself; StopShake
+	 *  or ResetMotion end it early. Replaces a running launch shake. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void StartDockingBrake(const FShipShakeParams& Params);
+
+	/** Server: one velocity change on every loose body in the ship (the docking clamp's clunk): DeltaVelocityCmS plus a
+	 *  random extra of up to RandomSpreadCmS per body (mostly horizontal). Secured bodies are skipped, held ones get
+	 *  HeldBodyScale; each kick is clamped to MaxKickSpeedCmS (logged). Also a camera jolt on every screen
+	 *  (KickAllCameraJolt; a PlayCameraJolt right after overrides its size) and, for KickImpactWindowSeconds, harder
+	 *  counted knocks (KickImpactSpeedScale). Use GetSideDirection / GetNoseDirection to aim it. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
+	void KickAllLoose(const FVector& DeltaVelocityCmS, float RandomSpreadCmS);
+
+	/** The docking brake tuned on this volume (PushDirection Nose). Copy it, change DurationSeconds if the timeline
+	 *  needs, pass to StartDockingBrake. */
+	UFUNCTION(BlueprintPure, Category="Ship")
+	FShipShakeParams GetDockingBrakeTuning() const { return DockingBrakeTuning; }
+
+	/** Unit vector toward the nose (cockpit) end, horizontal: -GetAftDirection(). Any side. */
+	UFUNCTION(BlueprintPure, Category="Ship")
+	FVector GetNoseDirection() const { return -GetAftDirection(); }
+
+	/** Unit vector across the ship (horizontal, right of the aft direction when looking aft from above). Any side. */
+	UFUNCTION(BlueprintPure, Category="Ship")
+	FVector GetSideDirection() const;
+
+	/** True while the docking brake runs (a shake with PushDirection Nose). Any side (replicated). */
+	UFUNCTION(BlueprintPure, Category="Ship")
+	bool IsDockingBraking() const { return NetState.bShaking && NetState.Shake.PushDirection == EShipPushDirection::Nose; }
+
+	/** Server: how much harder a knock on Body counts right now (>= 1): the running shake's ImpactSpeedScale (with its
+	 *  envelope) or the KickAllLoose window, for loose, unheld bodies whose centre of mass is inside. Read by ACargoCrate. */
+	float GetImpactSpeedScale(const UPrimitiveComponent* Body) const;
+
+	/** How much of a knock's linear closing speed the scale above applies to (cm/s); the rest counts once. Any side. */
+	float GetImpactScaleMaxClosingCmS() const { return ImpactScaleMaxClosingCmS; }
+
 	// ---- Extras (optional for gameplay code) ----
 
 	/** The shake tuned on this volume. Copy it, change Intensity / DurationSeconds for gyro off, pass to StartLaunchShake. */
@@ -275,6 +342,29 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning")
 	FShipDraftParams DraftTuning;
+
+	/** The docking brake for this ship (see GetDockingBrakeTuning). PushDirection is always treated as Nose. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning")
+	FShipShakeParams DockingBrakeTuning;
+
+	/** KickAllLoose (the clamp clunk): camera jolt on every screen, 1 = a full-size launch jolt. 0 = none. Cosmetic. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning", meta=(ClampMin="0", UIMax="5"))
+	float KickAllCameraJolt = 2.5f;
+
+	/** KickAllLoose: knocks on loose bodies in the ship count this much harder for KickImpactWindowSeconds after (the
+	 *  clamp's shock through the hull). 1 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning", meta=(ClampMin="1", UIMax="10"))
+	float KickImpactSpeedScale = 3.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning", meta=(ClampMin="0", UIMax="5"))
+	float KickImpactWindowSeconds = 1.f;
+
+	/** The ship-motion multiplier (ImpactSpeedScale, KickImpactSpeedScale) only applies to this much of a knock's linear
+	 *  closing speed (cm/s): about the creep plus a jolt, what the ship's motion itself causes. A faster hit (the runaway
+	 *  cart, a throw) and a rocking crate's spin count once, unscaled. Without the cap a Standard crate rocking at the
+	 *  spin cap logged 1182 cm/s in a launch. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning", meta=(ClampMin="0"))
+	float ImpactScaleMaxClosingCmS = 100.f;
 
 	/** Held bodies get this share of the shake, jolts and draft (the holder's spring fights it anyway). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ship|Tuning", meta=(ClampMin="0", ClampMax="1"))
@@ -337,6 +427,13 @@ private:
 
 	/** Server: how often the spin cap fired during the current shake (for the stop log). */
 	int32 SpinClampCount = 0;
+
+	/** Server: start any shake (launch or brake) from Params as given; Label is for the log. */
+	void StartShakeInternal(const FShipShakeParams& Params, const TCHAR* Label);
+
+	/** Server: the KickAllLoose harder-knock window (motion clock) and its scale. */
+	double KickImpactUntilTime = -1.0;
+	float ActiveKickImpactScale = 1.f;
 
 	/** Every machine: camera shake instance per local player. */
 	struct FLocalShake

@@ -153,6 +153,7 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		// Back from the ground crew first (restores collision and physics), then onto the placed spot (releases holders)
 		Item->SetRemovedByGroundCrew(false);
 		TTMCargoCrateBridge::ResetCrate(Crate, Item->GetPlacedTransform());
+		Item->ResetCondition();
 
 		// Ship props (the cart, the fuel nozzle) reset with the crates but are never on the manifest
 		if (!bCarriesCargo || !Item->bCountsOnManifest)
@@ -539,6 +540,33 @@ bool UCargoManifestComponent::MarkCrateLost(const AActor* Crate)
 
 	Entry->bLost = true;
 	UE_LOG(LogCargo, Log, TEXT("%s marked lost (%d lost, %d/%d aboard)."), *GetEntryLabel(*Entry), Manifest.CountLost(), Manifest.CountAboard(), Manifest.Entries.Num());
+	MarkManifestChanged();
+	return true;
+}
+
+bool UCargoManifestComponent::RemoveDeliveredCrate(const AActor* Crate)
+{
+	if (!HasServerAuthority() || !Crate)
+	{
+		return false;
+	}
+
+	FCargoManifestEntry* Entry = Manifest.Entries.FindByPredicate([Crate](const FCargoManifestEntry& Candidate) { return Candidate.Crate == Crate; });
+	if (!Entry || Entry->bDelivered)
+	{
+		return false;
+	}
+
+	AActor* MutableCrate = Entry->Crate;
+	if (UCargoItemComponent* Item = MutableCrate ? MutableCrate->FindComponentByClass<UCargoItemComponent>() : nullptr)
+	{
+		// Release any holder where it stands, then the depot crew takes it away
+		TTMCargoCrateBridge::ResetCrate(MutableCrate, MutableCrate->GetActorTransform());
+		Item->SetRemovedByGroundCrew(true);
+	}
+
+	Entry->bDelivered = true;
+	UE_LOG(LogCargo, Log, TEXT("Depot crew took %s away (delivered)."), *GetEntryLabel(*Entry));
 	MarkManifestChanged();
 	return true;
 }

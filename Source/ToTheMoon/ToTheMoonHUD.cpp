@@ -3,6 +3,9 @@
 #include "ToTheMoonHUD.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Cargo/CargoManifestComponent.h"
+#include "Cargo/CargoItemComponent.h"
+#include "Arrival/ArrivalSequenceComponent.h"
+#include "Arrival/CargoDeliveryComponent.h"
 #include "Cargo/UseInteractable.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
@@ -80,8 +83,16 @@ FString AToTheMoonHUD::BuildManifestLine(const UObject* WorldContextObject)
 
 	TArray<FString> NotAboard;
 	TArray<FString> Lost;
+	TArray<FString> Damaged;
 	for (const FCargoManifestEntry& Entry : Manifest.Entries)
 	{
+		// Condition replicates on each crate's cargo item (stage 4b)
+		const UCargoItemComponent* Item = Entry.Crate ? Entry.Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		if (Item && Item->IsDamaged() && !Entry.bLost && !Entry.bForfeited)
+		{
+			Damaged.Add(Entry.ManifestId.ToString());
+		}
+
 		if (!Entry.bAboard)
 		{
 			NotAboard.Add(UCargoManifestComponent::GetEntryLabel(Entry));
@@ -108,6 +119,12 @@ FString AToTheMoonHUD::BuildManifestLine(const UObject* WorldContextObject)
 	if (Lost.Num() > 0)
 	{
 		Line += FString::Printf(TEXT(" | Lost: %s"), *FString::Join(Lost, TEXT(", ")));
+	}
+
+	// Dented on the way (stage 4b)
+	if (Damaged.Num() > 0)
+	{
+		Line += FString::Printf(TEXT(" | Damaged: %s"), *FString::Join(Damaged, TEXT(", ")));
 	}
 
 	return Line;
@@ -203,6 +220,35 @@ void AToTheMoonHUD::DrawHUD()
 			DrawText(ResultsLine, FLinearColor::White, X, NextY, Font);
 			NextY += 24.0f;
 		}
+	}
+
+	// "Arriving at Gibby's Orbital Depot in 0:31" / "Docking T+3 s of 12 s" (amber) / "Docked at ..." (stage 4a)
+	const FString ArrivalLine = UArrivalSequenceComponent::BuildArrivalLine(this);
+	if (!ArrivalLine.IsEmpty())
+	{
+		const UArrivalSequenceComponent* Arrival = UArrivalSequenceComponent::Get(this);
+		const bool bDocking = Arrival && Arrival->GetNetState().bDocking;
+		DrawText(ArrivalLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(ArrivalLine, bDocking ? FLinearColor(1.0f, 0.55f, 0.1f) : FLinearColor::White, X, NextY, Font);
+		NextY += 24.0f;
+	}
+
+	// "Delivery 2/3 on the pad | Aboard: C-02 | Damaged: C-03" during Cargo Unload (green when all on the pad), then
+	// "Receipt: delivered 3/3 (...)" until MissionStart (stage 4c)
+	bool bDeliveryComplete = false;
+	const FString DeliveryLine = UCargoDeliveryComponent::BuildDeliveryLine(this, bDeliveryComplete);
+	if (!DeliveryLine.IsEmpty())
+	{
+		DrawText(DeliveryLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(DeliveryLine, bDeliveryComplete ? FLinearColor(0.3f, 1.0f, 0.4f) : FLinearColor::White, X, NextY, Font);
+		NextY += 24.0f;
+	}
+	const FString ReceiptLine = UCargoDeliveryComponent::BuildReceiptLine(this);
+	if (!ReceiptLine.IsEmpty())
+	{
+		DrawText(ReceiptLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(ReceiptLine, FLinearColor::White, X, NextY, Font);
+		NextY += 24.0f;
 	}
 #endif
 }

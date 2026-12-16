@@ -7,6 +7,7 @@
 #include "Mission/MissionTypes.h"
 #include "Preflight/PreflightTypes.h"
 #include "Preflight/LaunchSequenceTypes.h"
+#include "Arrival/ArrivalTypes.h"
 #include "LaunchSequenceComponent.generated.h"
 
 class AActor;
@@ -24,9 +25,13 @@ struct FLaunchSequenceNetState
 	UPROPERTY()
 	bool bLiftedOff = false;
 
-	/** Dock hidden, starfield shown, pawn wall in the doorway on (lifted off and in a flight phase). */
+	/**
+	 *  What is outside the cargo door (stage 4: three states). HomeDock until lift-off; Space from lift-off until the
+	 *  ship docks (starfield, pawn wall on, lost overboard checked); Depot once docked (depot berth, no pawn wall).
+	 *  The home dock stays hidden from lift-off until the next MissionStart.
+	 */
 	UPROPERTY()
-	bool bExteriorSpace = false;
+	EShipExterior Exterior = EShipExterior::HomeDock;
 
 	/** The Launch shake and timer are running. */
 	UPROPERTY()
@@ -59,10 +64,14 @@ struct FLaunchSequenceNetState
  *   - Flight check (4 Hz while in flight): timed consequences (cart kick at T+2, cart sways in Cruise, the unlatched
  *     door pops at Cruise + 8 s or when the crew leaves Cruise), the draft (on while the door is not shut), and lost
  *     overboard (cargo items entering an AShipExteriorVolume).
- *   - Leaving flight (Arrival onward): motion stops, still-armed consequences are settled, the exterior goes back.
- *   - MissionStart: everything back to docked (OnMissionStarted).
- *  Every machine: the exterior switch (actors tagged ShipExterior_Dock hidden without collision, ShipExterior_Space
- *  shown, pawn wall on) from the replicated state; late joiners get it on their first update.
+ *   - Leaving flight (Arrival onward): motion stops, still-armed consequences are settled. The exterior stays Space
+ *     (pawn wall, lost overboard) until the arrival sequence docks the ship (DockAtDepot), then Depot until MissionStart.
+ *   - A debug jump into Arrival or later without lift-off: lift-off bookkeeping with no flight (snapshot, ground crew
+ *     sweep, no shake, no hose/door/gyro/straps/cart events: they settle quietly), and the ship arrives docked.
+ *   - MissionStart: everything back to the home dock (OnMissionStarted).
+ *  Every machine: the exterior switch from the replicated state (ShipExterior_Dock shown only at the home dock,
+ *  ShipExterior_Space only in space, ShipExterior_Depot only at the depot, pawn wall only in space); late joiners get
+ *  it on their first update.
  */
 UCLASS(ClassGroup = (Preflight), meta = (BlueprintSpawnableComponent))
 class ULaunchSequenceComponent : public UActorComponent
@@ -79,6 +88,7 @@ public:
 	/** Actor tags of the exterior switch and the crew quarters spawn point. */
 	static const FName ExteriorDockTag;
 	static const FName ExteriorSpaceTag;
+	static const FName ExteriorDepotTag;
 	static const FName CrewQuartersTag;
 
 	// ---- Any side ----
@@ -86,13 +96,18 @@ public:
 	const FLaunchSequenceNetState& GetNetState() const { return NetState; }
 
 	bool HasLiftedOff() const { return NetState.bLiftedOff; }
-	bool IsExteriorSpace() const { return NetState.bExteriorSpace; }
+	EShipExterior GetExterior() const { return NetState.Exterior; }
+
+	/** The exterior is space: pawn wall on, lost overboard checked. */
+	bool IsExteriorSpace() const { return NetState.Exterior == EShipExterior::Space; }
+	bool IsExteriorDepot() const { return NetState.Exterior == EShipExterior::Depot; }
 	bool IsLaunchRunning() const { return NetState.bLaunchRunning; }
 
 	/** Seconds since the Launch started (server clock), 0 when no Launch is running. */
 	float GetLaunchElapsedSeconds() const;
 
-	/** True while the ship is away from the dock (lifted off and in a flight phase): late joiners spawn in crew quarters. */
+	/** True once the ship has lifted off this mission (until MissionStart): late joiners and respawns start in crew
+	 *  quarters, also at the depot. Tie-down points use their in-flight strap range from then on too. */
 	static bool IsShipInFlight(const UObject* WorldContextObject);
 
 	/** The first actor tagged CrewQuarters, or null. */
@@ -100,6 +115,27 @@ public:
 
 	/** Launch, Boarding-pass Check, Cruise, In-flight Events: the ship is away from the dock. */
 	static bool IsFlightPhase(EMissionPhase Phase);
+
+	/** Launch through Payout: the ship has left the home dock (a debug jump into one of these lifts off first). */
+	static bool IsAwayPhase(EMissionPhase Phase);
+
+	/** "HomeDock" / "Space" / "Depot". */
+	static FString GetExteriorName(EShipExterior InExterior);
+
+	// ---- Server only ----
+
+	/** Server: lifted off into a flight phase this mission (a real flight, not a debug jump past the flight). */
+	bool HasFlown() const { return NetState.bLiftedOff && bFlewThisMission; }
+
+	/** Server: the ship is (or will arrive) docked at the depot this mission. */
+	bool IsDockedAtDepot() const { return bDockedAtDepot; }
+
+	/**
+	 *  Server (arrival sequence): the ship is docked at the destination. Exterior goes to Depot (once lifted off), the
+	 *  pawn wall goes off and lost overboard stops. May come before a deferred lift-off (debug jump): the ship then
+	 *  arrives docked. Stays docked until MissionStart. Why is for the log.
+	 */
+	void DockAtDepot(const FString& Why);
 
 	/** "Launch T+4 s of 12 s" while the Launch runs, else empty (debug HUD). */
 	static FString BuildLaunchLine(const UObject* WorldContextObject);
@@ -155,6 +191,13 @@ private:
 	void DoDeferredLiftoff();
 	void Liftoff();
 
+	/** Lift-off by a debug jump straight into Arrival or later: snapshot, ground crew sweep, no flight events (they
+	 *  settle quietly), docked at once. */
+	void LiftoffWithoutFlight(EMissionPhase Phase);
+
+	/** Server: the exterior the state asks for (HomeDock until lift-off, then Space until docked, then Depot). */
+	EShipExterior ComputeExterior() const;
+
 	/** First entry into Cruise / In-flight Events: schedules the door pop and the cart sways. */
 	void EnterCruisingIfNeeded(EMissionPhase Phase);
 
@@ -208,8 +251,8 @@ private:
 	/** Server: replicate the state now and apply the exterior the state asks for. */
 	void UpdateExteriorAndReplicate();
 
-	/** Any side: shows the dock or space (bForce applies even if this machine thinks it already did). */
-	void ApplyExteriorSwitch(bool bSpace, bool bForce);
+	/** Any side: shows the home dock, space or the depot (bForce applies even if this machine thinks it already did). */
+	void ApplyExteriorSwitch(EShipExterior InExterior, bool bForce);
 
 	UFUNCTION()
 	void OnRep_NetState();
@@ -243,6 +286,12 @@ private:
 	bool bLiftoffQueued = false;
 	bool bWarnedNoExteriorVolume = false;
 
+	/** Lift-off went into a flight phase (Launch, Cruise...), not straight into Arrival or later by a debug jump. */
+	bool bFlewThisMission = false;
+
+	/** Docked at the depot this mission (DockAtDepot; cleared by MissionStart). */
+	bool bDockedAtDepot = false;
+
 	FTimerHandle LaunchTimerHandle;
 	FTimerHandle FlightTickHandle;
 	FTimerHandle LiftoffTimerHandle;
@@ -250,5 +299,5 @@ private:
 	// ---- Any side ----
 
 	bool bExteriorApplied = false;
-	bool bAppliedExteriorSpace = false;
+	EShipExterior AppliedExterior = EShipExterior::HomeDock;
 };

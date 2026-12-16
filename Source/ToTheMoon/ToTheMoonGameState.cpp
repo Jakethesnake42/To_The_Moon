@@ -5,6 +5,8 @@
 #include "Cargo/CargoManifestComponent.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
+#include "Arrival/ArrivalSequenceComponent.h"
+#include "Arrival/CargoDeliveryComponent.h"
 
 AToTheMoonGameState::AToTheMoonGameState()
 {
@@ -12,4 +14,6 @@ AToTheMoonGameState::AToTheMoonGameState()
 	CargoManifest = CreateDefaultSubobject<UCargoManifestComponent>(TEXT("CargoManifest"));
 	PreflightChecklist = CreateDefaultSubobject<UPreflightChecklistComponent>(TEXT("PreflightChecklist"));
 	LaunchSequence = CreateDefaultSubobject<ULaunchSequenceComponent>(TEXT("LaunchSequence"));
+	ArrivalSequence = CreateDefaultSubobject<UArrivalSequenceComponent>(TEXT("ArrivalSequence"));
+	CargoDelivery = CreateDefaultSubobject<UCargoDeliveryComponent>(TEXT("CargoDelivery"));
 }

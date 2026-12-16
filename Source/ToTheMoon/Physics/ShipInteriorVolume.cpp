@@ -105,6 +105,29 @@ AShipInteriorVolume::AShipInteriorVolume()
 
 	CameraShakeClass = UShipRumbleCameraShake::StaticClass();
 
+	// Launch: knocks count 6x while the ship climbs (a 70 cm/s slide into the door counts as 420: Fragile and Heavy dent,
+	// Standard with a jolt on top; Small only with the gyro off). Placed volumes pick this up unless they override it.
+	LaunchShakeTuning.ImpactSpeedScale = 6.f;
+
+	// Docking brake (Docs/ArrivalUnload_Plan.md section 2): about 0.3 g toward the nose with small jolts, ramped in and
+	// out, over the plan's T+0.5..T+7 s. Friction is not scaled by the envelope, so a crate (mu 0.8) only gains speed
+	// while envelope x (0.30 + 0.75 x 0.8) > 0.8, i.e. above 89 % envelope: short ramps, so most of the 6.5 s pushes.
+	// At full strength the net push is 0.1 g and the crate settles where the speed taper balances friction, about
+	// 55 cm/s; 4.5 s at that is about 2.3-2.8 m up the hold (2-player test of 0.25 g / 60 cm/s / 1.5 s ramps: 1.3-1.8 m).
+	// The cart (friction 0.1) runs at about 70 cm/s, about 3.4 m.
+	DockingBrakeTuning.PushDirection = EShipPushDirection::Nose;
+	DockingBrakeTuning.DurationSeconds = 6.5f;
+	DockingBrakeTuning.RampUpSeconds = 1.f;
+	DockingBrakeTuning.RampDownSeconds = 1.f;
+	DockingBrakeTuning.AftAccelG = 0.3f;
+	DockingBrakeTuning.AftMaxSpeedCmS = 75.f;
+	DockingBrakeTuning.JoltSpeedCmS = 40.f;
+	DockingBrakeTuning.JoltIntervalMinSeconds = 0.4f;
+	DockingBrakeTuning.JoltIntervalMaxSeconds = 0.9f;
+	DockingBrakeTuning.JoltHopRatio = 0.1f;
+	DockingBrakeTuning.CameraShakeScale = 0.6f;
+	DockingBrakeTuning.ImpactSpeedScale = 4.f;
+
 	bReplicates = true;
 	bAlwaysRelevant = true;	// every player needs the shake state, wherever they stand
 	SetReplicatingMovement(false);
@@ -179,6 +202,11 @@ FVector AShipInteriorVolume::GetAftDirection() const
 	return Aft.IsNearlyZero() ? FVector::ForwardVector : Aft;
 }
 
+FVector AShipInteriorVolume::GetSideDirection() const
+{
+	return FVector::CrossProduct(FVector::UpVector, GetAftDirection()).GetSafeNormal();
+}
+
 FVector AShipInteriorVolume::GetAftFaceCentre() const
 {
 	if (!Box)
@@ -233,6 +261,19 @@ float AShipInteriorVolume::ComputeShakeEnvelope(const FShipShakeParams& Params, 
 
 void AShipInteriorVolume::StartLaunchShake(const FShipShakeParams& Params)
 {
+	// As given: a caller may also pass PushDirection Nose here (the plan's "direction option" route to the brake)
+	StartShakeInternal(Params, Params.PushDirection == EShipPushDirection::Nose ? TEXT("Docking brake") : TEXT("Launch shake"));
+}
+
+void AShipInteriorVolume::StartDockingBrake(const FShipShakeParams& Params)
+{
+	FShipShakeParams Brake = Params;
+	Brake.PushDirection = EShipPushDirection::Nose;
+	StartShakeInternal(Brake, TEXT("Docking brake"));
+}
+
+void AShipInteriorVolume::StartShakeInternal(const FShipShakeParams& Params, const TCHAR* Label)
+{
 	if (!HasAuthority())
 	{
 		return;
@@ -246,9 +287,10 @@ void AShipInteriorVolume::StartLaunchShake(const FShipShakeParams& Params)
 	SpinClampCount = 0;
 	RefreshBodies();
 	ForceNetUpdate();
-	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Launch shake started: %.1f s, aft %.2f g (+%.2f friction relief at the floor) up to %.0f cm/s, jolts %.0f cm/s (hop %.2f) every %.1f-%.1f s, intensity %.1f, spin damping %.1f / cap %.0f deg/s, %d body candidate(s) in the volume"),
-		Params.DurationSeconds, Params.AftAccelG, Params.FloorGripRelief, Params.AftMaxSpeedCmS, Params.JoltSpeedCmS, Params.JoltHopRatio,
-		Params.JoltIntervalMinSeconds, Params.JoltIntervalMaxSeconds, Params.Intensity, Params.AngularDamping, Params.MaxAngularSpeedDegS,
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] %s started: %.1f s, %s %.2f g (+%.2f friction relief at the floor) up to %.0f cm/s, jolts %.0f cm/s (hop %.2f) every %.1f-%.1f s, intensity %.1f, spin damping %.1f / cap %.0f deg/s, knocks x%.1f, %d body candidate(s) in the volume"),
+		Label, Params.DurationSeconds, Params.PushDirection == EShipPushDirection::Nose ? TEXT("nose") : TEXT("aft"), Params.AftAccelG,
+		Params.FloorGripRelief, Params.AftMaxSpeedCmS, Params.JoltSpeedCmS, Params.JoltHopRatio, Params.JoltIntervalMinSeconds,
+		Params.JoltIntervalMaxSeconds, Params.Intensity, Params.AngularDamping, Params.MaxAngularSpeedDegS, Params.ImpactSpeedScale,
 		CachedBodies.Num());
 }
 
@@ -260,7 +302,8 @@ void AShipInteriorVolume::StopShake()
 	}
 	NetState.bShaking = false;
 	ForceNetUpdate();
-	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Launch shake stopped (peak %d bodies pushed in one frame, %d spin clamps)"), PeakPushedBodies, SpinClampCount);
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] %s stopped (peak %d bodies pushed in one frame, %d spin clamps)"),
+		NetState.Shake.PushDirection == EShipPushDirection::Nose ? TEXT("Docking brake") : TEXT("Launch shake"), PeakPushedBodies, SpinClampCount);
 }
 
 void AShipInteriorVolume::StartDraft(const FVector& DoorwayCentre, const FVector& OutwardDir, bool bBurst)
@@ -343,6 +386,8 @@ void AShipInteriorVolume::ResetMotion()
 	NetState.bShaking = false;
 	NetState.bDrafting = false;
 	NetState.bDraftBurst = false;
+	KickImpactUntilTime = -1.0;
+	ActiveKickImpactScale = 1.f;
 	CachedBodies.Reset();
 	ForceNetUpdate();
 	if (bWasActive)
@@ -360,6 +405,103 @@ void AShipInteriorVolume::PlayCameraJolt(float Strength)
 	++NetState.JoltCount;
 	NetState.LastJoltCameraScale = Strength;
 	ForceNetUpdate();
+}
+
+void AShipInteriorVolume::KickAllLoose(const FVector& DeltaVelocityCmS, float RandomSpreadCmS)
+{
+	using namespace ShipInteriorVolumeLocal;
+
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	TArray<UPrimitiveComponent*> Bodies;
+	GatherLooseBodies(Bodies);	// fresh query: secured bodies are already left out
+	if (Bodies.Num() > MaxPushedBodies)
+	{
+		UE_LOG(LogCargoPhysics, Warning, TEXT("[Ship] KickAllLoose: %d loose bodies in the ship; only %d are kicked (MaxPushedBodies)"), Bodies.Num(), MaxPushedBodies);
+		Bodies.SetNum(MaxPushedBodies);
+	}
+
+	const float Spread = FMath::Max(RandomSpreadCmS, 0.f);
+	int32 Kicked = 0;
+	int32 Held = 0;
+	int32 Clamped = 0;
+	float Largest = 0.f;
+	for (UPrimitiveComponent* Body : Bodies)
+	{
+		if (!Body || !Body->IsSimulatingPhysics() || ShipVolumeIsSecured(Body))
+		{
+			continue;
+		}
+		// Random extra per body, mostly horizontal (a big vertical part would send crates tumbling)
+		FVector Extra = FVector::ZeroVector;
+		if (Spread > 0.f)
+		{
+			Extra = FMath::VRand() * FMath::FRandRange(0.f, Spread);
+			Extra.Z *= 0.3f;
+		}
+		const bool bHeld = ShipVolumeIsHeld(Body);
+		FVector DeltaV = (DeltaVelocityCmS + Extra) * (bHeld ? HeldBodyScale : 1.f);
+		if (MaxKickSpeedCmS > 0.f && DeltaV.SizeSquared() > FMath::Square(MaxKickSpeedCmS))
+		{
+			DeltaV = DeltaV.GetClampedToMaxSize(MaxKickSpeedCmS);
+			++Clamped;
+		}
+		if (DeltaV.IsNearlyZero())
+		{
+			continue;
+		}
+		Body->WakeAllRigidBodies();
+		Body->AddImpulse(DeltaV, NAME_None, true);
+		Largest = FMath::Max(Largest, DeltaV.Size());
+		++Kicked;
+		Held += bHeld ? 1 : 0;
+	}
+	if (Clamped > 0)
+	{
+		UE_LOG(LogCargoPhysics, Warning, TEXT("[Ship] KickAllLoose: %d kick(s) clamped to %.0f cm/s"), Clamped, MaxKickSpeedCmS);
+	}
+
+	// Knocks right after the clunk count harder (the shock through the hull)
+	if (KickImpactWindowSeconds > 0.f && KickImpactSpeedScale > 1.f)
+	{
+		KickImpactUntilTime = GetMotionTime() + KickImpactWindowSeconds;
+		ActiveKickImpactScale = KickImpactSpeedScale;
+	}
+
+	// Every screen jolts with it (cosmetic)
+	if (KickAllCameraJolt > 0.f)
+	{
+		PlayCameraJolt(KickAllCameraJolt);
+	}
+
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] KickAllLoose %s cm/s (+ up to %.0f random): %d bod%s kicked (%d held, at x%.2f), largest %.0f cm/s; knocks x%.1f for %.1f s"),
+		*DeltaVelocityCmS.ToCompactString(), Spread, Kicked, Kicked == 1 ? TEXT("y") : TEXT("ies"), Held, HeldBodyScale, Largest,
+		KickImpactSpeedScale, KickImpactWindowSeconds);
+}
+
+float AShipInteriorVolume::GetImpactSpeedScale(const UPrimitiveComponent* Body) const
+{
+	using namespace ShipInteriorVolumeLocal;
+
+	if (!HasAuthority() || !Body || !Body->IsSimulatingPhysics() || ShipVolumeIsHeld(Body) || !ContainsPoint(Body->GetCenterOfMass()))
+	{
+		return 1.f;
+	}
+	const double Now = GetMotionTime();
+	float Scale = 1.f;
+	if (NetState.bShaking)
+	{
+		const float Envelope = ComputeShakeEnvelope(NetState.Shake, Now - NetState.ShakeStartServerTime);
+		Scale = FMath::Max(Scale, 1.f + (FMath::Max(NetState.Shake.ImpactSpeedScale, 1.f) - 1.f) * Envelope);
+	}
+	if (Now < KickImpactUntilTime)
+	{
+		Scale = FMath::Max(Scale, ActiveKickImpactScale);
+	}
+	return Scale;
 }
 
 void AShipInteriorVolume::GatherLooseBodies(TArray<UPrimitiveComponent*>& OutBodies) const
@@ -448,7 +590,8 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 	{
 		NetState.bShaking = false;
 		ForceNetUpdate();
-		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Launch shake finished (peak %d bodies pushed in one frame, %d spin clamps)"), PeakPushedBodies, SpinClampCount);
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] %s finished (peak %d bodies pushed in one frame, %d spin clamps)"),
+			NetState.Shake.PushDirection == EShipPushDirection::Nose ? TEXT("Docking brake") : TEXT("Launch shake"), PeakPushedBodies, SpinClampCount);
 	}
 
 	if (!NetState.bShaking && !NetState.bDrafting)
@@ -471,6 +614,8 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 	// ---- Shake: envelope and this frame's jolt ----
 	const FShipShakeParams& Shake = NetState.Shake;
 	const float ShakeEnvelope = NetState.bShaking ? ComputeShakeEnvelope(Shake, Now - NetState.ShakeStartServerTime) : 0.f;
+	// Launch pushes aft (toward the door), the docking brake toward the nose; everything else is the same
+	const FVector PushDir = Shake.PushDirection == EShipPushDirection::Nose ? -Aft : Aft;
 
 	bool bJolt = false;
 	FVector JoltDeltaV = FVector::ZeroVector;
@@ -540,10 +685,10 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 		// Both fade out smoothly over the top of the speed band instead of switching off at the cap (on/off pulses).
 		if (ShakeEnvelope > 0.f)
 		{
-			const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, Aft), Shake.AftMaxSpeedCmS);
+			const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, PushDir), Shake.AftMaxSpeedCmS);
 			const float Strength = Gravity * ShakeEnvelope * SpeedScale;
-			Accel += Aft * (Shake.AftAccelG * Strength);
-			BaseAccel += Aft * (Shake.FloorGripRelief * ShipVolumeBodyFriction(Body) * Strength);
+			Accel += PushDir * (Shake.AftAccelG * Strength);
+			BaseAccel += PushDir * (Shake.FloorGripRelief * ShipVolumeBodyFriction(Body) * Strength);
 		}
 
 		// Draft: toward the doorway, leaning out through it, fading with distance

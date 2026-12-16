@@ -7,8 +7,9 @@
 
 /**
  *  The fees the launch sequence charges for skipped checks (Docs/PreflightChecks_Plan.md, Decision 6 and "Economy
- *  hooks"). PLACEHOLDERS until economy-designer sets them. Lives on UMissionTemplate (ConsequenceFees), so a designer
- *  changes them on the run type's template asset; without a template the defaults below are used.
+ *  hooks"). Numbers from economy-designer: Docs/Economy.md, Data/Milestone3_Economy.csv. Lives on UMissionTemplate
+ *  (ConsequenceFees), so a designer changes them on the run type's template asset; without a template the defaults
+ *  below are used.
  *  Manifest crates use their own crate type instead: lost overboard = DeclaredValue, left on the dock at launch = ForfeitFee.
  *  Server only (read when a fee is charged).
  */
@@ -28,7 +29,7 @@ struct FPreflightConsequenceFees
 
 	/** GYRO off for the launch: "Rough ride: hull stress inspection". */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
-	int32 RoughRideFee = 250;
+	int32 RoughRideFee = 200;
 
 	/** CART CLAMP not on: "Runaway cart: dents and scuffs", once per mission. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
@@ -36,19 +37,19 @@ struct FPreflightConsequenceFees
 
 	/** CARGO STRAPS: per loose crate that ended Launch further than the shift distance from where it started. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
-	int32 LoadShiftedFeePerCrate = 100;
+	int32 LoadShiftedFeePerCrate = 200;
 
 	/** CARGO DOOR open at lift-off (or open when the unlatched door's moment comes): "Cargo door open in flight". */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
-	int32 DoorOpenInFlightFee = 150;
+	int32 DoorOpenInFlightFee = 300;
 
 	/** CARGO DOOR shut but not latched: "Cargo door popped in flight". */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
-	int32 DoorPoppedFee = 150;
+	int32 DoorPoppedFee = 300;
 
 	/** Per player left outside the ship at lift-off: "Ground crew shuttle: <name>". */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
-	int32 GroundCrewShuttleFee = 100;
+	int32 GroundCrewShuttleFee = 200;
 
 	/** Ship props (cargo items not on the manifest) lost overboard or left on the dock, by cargo item id. Missing = no fee. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees")
