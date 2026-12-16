@@ -33,6 +33,8 @@
 #include "Passengers/PassengerCharacter.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Passengers/PassengerSeat.h"
+#include "Flight/ShipNavComponent.h"
+#include "Flight/PilotSeat.h"
 #include "Physics/GrabberComponent.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
@@ -308,6 +310,12 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 		{
 			return Redirect;
 		}
+	}
+
+	// Seated pilot: Use on nothing usable gets up (the AUTO button and other controls in reach still win)
+	if (APilotSeat* PilotSeat = APilotSeat::FindSeatOccupiedBy(GetPawn()))
+	{
+		return PilotSeat;
 	}
 	return nullptr;
 }
@@ -2030,6 +2038,134 @@ bool AToTheMoonPlayerController::GetRecentNotice(FString& OutNotice) const
 	}
 	OutNotice = LastNotice;
 	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ship flight (physics-netcode, Docs/ShipFlightDamage_Plan.md "F1 API")
+
+void AToTheMoonPlayerController::SendShipPilotInput(const FShipPilotInput& Input)
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	FShipPilotInput Clean = Input;
+	Clean.Sanitize();
+
+	if (HasAuthority())
+	{
+		// Listen-server host: no RPC
+		if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+		{
+			Nav->ReceivePilotInput(this, Clean);
+		}
+		return;
+	}
+
+	// About 30 packets a second; a big jump of the yoke or lever goes out at once
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetRealTimeSeconds() : 0.0;
+	const float Jump = FMath::Max(FMath::Max(FMath::Abs(Clean.Pitch - LastShipPilotInputSent.Pitch), FMath::Abs(Clean.Yaw - LastShipPilotInputSent.Yaw)),
+		FMath::Max(FMath::Abs(Clean.Roll - LastShipPilotInputSent.Roll), FMath::Abs(Clean.Throttle - LastShipPilotInputSent.Throttle)));
+	if (LastShipPilotInputSendTime >= 0.0 && Now - LastShipPilotInputSendTime < 1.0 / 30.0 && Jump < 0.25f)
+	{
+		return;
+	}
+
+	LastShipPilotInputSendTime = Now;
+	LastShipPilotInputSent = Clean;
+	ServerShipPilotInput(Clean);
+}
+
+void AToTheMoonPlayerController::ServerShipPilotInput_Implementation(FShipPilotInput Input)
+{
+	if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+	{
+		Nav->ReceivePilotInput(this, Input);
+	}
+}
+
+void AToTheMoonPlayerController::RequestLeavePilotSeat()
+{
+	if (IsLocalController())
+	{
+		ServerLeavePilotSeat();
+	}
+}
+
+void AToTheMoonPlayerController::ServerLeavePilotSeat_Implementation()
+{
+	if (APilotSeat* PilotSeat = APilotSeat::FindSeatOccupiedBy(GetPawn()))
+	{
+		PilotSeat->ServerLeave(TEXT("jumped up"));
+	}
+}
+
+void AToTheMoonPlayerController::NavStatus(const FString& Where)
+{
+#if !UE_BUILD_SHIPPING
+	if (Where.TrimStartAndEnd().Equals(TEXT("server"), ESearchCase::IgnoreCase))
+	{
+		ServerShipNavCommand(TEXT("Status"), FString());
+		return;
+	}
+
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (!Nav)
+	{
+		PrintMissionDebug(TEXT("Nav: no nav state (game state is not AToTheMoonGameState)."));
+		return;
+	}
+	TArray<FString> Lines;
+	Nav->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::NavAuto(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Auto"), OnOff.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::NavPilot(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Pilot"), OnOff.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::NavInput(const FString& Values)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Input"), Values.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::ServerShipNavCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+	{
+		Nav->RunDebugCommand(this, Command.Left(16), Args.Left(64), Lines);
+	}
+	else
+	{
+		Lines.Add(TEXT("no nav state (game state is not AToTheMoonGameState)."));
+	}
+
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogShipNav, Log, TEXT("Nav%s: %s (requested by %s)"), *Command, *Lines[Index], *GetNameSafe(PlayerState));
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] Nav%s: %s"), *Command, *Lines[Index]) : Lines[Index]);
+	}
+#endif
 }
 
 void AToTheMoonPlayerController::PrintMissionDebug(const FString& Line)

@@ -146,4 +146,9 @@ struct FMissionPhaseState
 	/** Goes up by one every time a phase is entered, so clients notice a re-entry of the same phase. */
 	UPROPERTY()
 	int32 PhaseSerial = 0;
+
+	/** Another system ends this phase instead of its AutoAdvanceSeconds (the nav state ends Cruise on arrival distance,
+	 *  Docs/ShipFlightDamage_Plan.md F1). Cleared on every phase entry. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	bool bAutoAdvanceSuspended = false;
 };

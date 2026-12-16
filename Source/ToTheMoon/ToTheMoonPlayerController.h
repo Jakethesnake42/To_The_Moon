@@ -6,6 +6,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Mission/MissionTypes.h"
 #include "Preflight/PreflightTypes.h"
+#include "Flight/ShipNavTypes.h"
 #include "ToTheMoonPlayerController.generated.h"
 
 class UInputAction;
@@ -387,6 +388,53 @@ public:
 
 	/** Local: the results screen is up on this machine. */
 	bool IsRunResultsShown() const { return bRunResultsShown; }
+
+	// ---- Ship flight (physics-netcode, Docs/ShipFlightDamage_Plan.md "F1 API"; ships in Shipping) ----
+
+	/**
+	 *  Local (the seated pilot's machine): the cockpit controls' current yoke and throttle. Call every frame while seated.
+	 *  Sent unreliable at about 30 Hz (sooner when it jumps) to UShipNavComponent::ReceivePilotInput; the host applies it
+	 *  directly. UShipNavComponent::SendPilotInput forwards here.
+	 */
+	void SendShipPilotInput(const FShipPilotInput& Input);
+
+	/** Local (the seated pilot's machine): get up from the pilot seat (Jump while seated; APilotSeat calls it). */
+	void RequestLeavePilotSeat();
+
+	/** NavStatus: the nav state as this machine sees it (and the server's view with "server"). */
+	UFUNCTION(Exec)
+	void NavStatus(const FString& Where);
+
+	/** NavAuto <on|off>: the AUTO button (no argument toggles). */
+	UFUNCTION(Exec)
+	void NavAuto(const FString& OnOff);
+
+	/** NavPilot <on|off>: take or leave the pilot role without a seat (no argument toggles). */
+	UFUNCTION(Exec)
+	void NavPilot(const FString& OnOff);
+
+	/** NavInput <pitch> <yaw> <roll> [throttle] | off: hold the yoke (and lever) there on the server until "off"; makes
+	 *  you the pilot. A yoke past 0.35 switches AUTO off. */
+	UFUNCTION(Exec)
+	void NavInput(const FString& Values);
+
+protected:
+
+	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */
+	UFUNCTION(Server, Unreliable)
+	void ServerShipPilotInput(FShipPilotInput Input);
+
+	/** Server: this player's pawn gets up from the pilot seat it sits in (ignored if it isn't seated). */
+	UFUNCTION(Server, Reliable)
+	void ServerLeavePilotSeat();
+
+	/** Server: the Nav* debug commands (empty in Shipping). */
+	UFUNCTION(Server, Reliable)
+	void ServerShipNavCommand(const FString& Command, const FString& Args);
+
+	/** Local: when the last pilot packet went out and what it said (rate limit). */
+	double LastShipPilotInputSendTime = -1.0;
+	FShipPilotInput LastShipPilotInputSent;
 
 protected:
 

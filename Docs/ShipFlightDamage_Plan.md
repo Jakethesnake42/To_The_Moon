@@ -181,7 +181,8 @@ As MissionFlow 6c, now a regular job instead of a rare event:
 Each stage is one PR, tested in 2-player PIE (client as pilot at least once). reviewer-qa reviews each and updates
 `Docs/Mechanics.md`.
 
-- **F1. Flight deck and nav state.** Pilot seat, yoke, throttle, AUTO, course ball; server nav state; the exterior
+- **F1. Flight deck and nav state.** *Status: code built and reviewed by reading, not yet compiled or PIE tested
+  (see "F1 status and playtest checklist").* Pilot seat, yoke, throttle, AUTO, course ball; server nav state; the exterior
   root moves around the still ship; Cruise ends on arrival distance (AUTO reproduces today's 45 s). Test: the client
   pilots; both screens show the same stars and planet within a ping; AUTO on and off. [physics-netcode nav state
   and exterior; gameplay-coder seat and controls; pipeline-artist yoke, throttle, windshield; editor-operator a
@@ -207,6 +208,148 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
 **Smallest version worth playtesting:** F1 + F3 + F4 + F5 on the cargo run: one player flies through a short
 asteroid field, the other patches the holes, and the Payout shows the repair bill. If dodging and patching at the
 same time is funny, the rest follows.
+
+## F1 API (physics-netcode, 16 Dec 2026)
+
+The nav state is built (code in `Source/ToTheMoon/Flight/`). Gameplay code (seat, yoke, throttle, AUTO button,
+dials) talks to it only through this API.
+
+**Where it lives:** `UShipNavComponent` on `AToTheMoonGameState` (`UShipNavComponent::Get(WorldContext)` or
+`GameState->GetShipNav()`), so it exists on every machine with nothing to place. The game state now replicates at
+30 Hz for it.
+
+**Server (the seat and the AUTO button call these from their Use handlers):**
+- `bool SetPilot(APawn* Pawn)`: someone sat in the pilot seat. Replaces any previous pilot.
+- `void ClearPilot(APawn* Pawn = nullptr)`: they got up (the pawn being destroyed also clears it). The yoke centres,
+  the lever stays, AUTO stays as it was: leaving without AUTO lets the ship drift.
+- `bool SetAutopilot(bool bOn, AActor* PressedBy)`, `bool ToggleAutopilot(AActor* PressedBy, bool& bOutAutopilotOn)`:
+  the AUTO button, anyone may press it. Turning it off is refused (returns false) outside Flight (Parked, Ascent,
+  Docking, Docked), where AUTO is forced; it is switched back on when Ascent and Docking start. `ToggleAutopilot` flips
+  the server's own wanted state; `GetAutopilotLockedMessage()` gives the [Ship] refusal line for the current mode.
+- `void ReceivePilotInput(APlayerController* From, const FShipPilotInput&)`: called by the RPC below; ignored unless
+  From's pawn is the seated pilot.
+
+**The pilot's machine (the seat's input code, every frame while seated):**
+- `UShipNavComponent::SendPilotInput(PC, FShipPilotInput{Pitch, Yaw, Roll, Throttle})` (or
+  `AToTheMoonPlayerController::SendShipPilotInput`). Pitch +1 = pull back, Yaw +1 = nose right, Roll +1 = bank right,
+  each -1..1; Throttle 0..1. Rate-limited to ~30 packets/s and sent as `ServerShipPilotInput` (unreliable, 4 bytes);
+  the host applies it directly. Input older than 0.5 s on the server counts as hands off.
+- Moving the yoke past 0.35 in flight switches AUTO off (the pilot takes over). While AUTO is on, the throttle lever
+  follows AUTO, not the pilot: animate the lever from `GetThrottleLever()`, not from the local input. When the pilot
+  sits or AUTO goes off, start the local lever at `GetThrottleLever()`, or the first packet slams the throttle.
+
+**Any side (dials, lamps, animation; smoothed for this frame):** `GetNavMode()` (Parked, Ascent, Flight, Docking,
+Docked), `GetSpeedMs()`, `GetThrottle()`, `GetThrottleLever()`, `GetYoke()` (X pitch, Y yaw, Z roll),
+`GetAttitude()` (pitch + nose up, yaw + nose right of the route, roll + right wing down), `GetTurnRatesDegS()`,
+`GetLaneOffsetM()` and `GetLaneOffsetNormalized()` (+-1 = at the lane wall; for the course ball), `IsInLaneWall()`,
+`GetFuelPercent()`, `IsAutopilotOn()` (AUTO lamp), `CanToggleAutopilot()`, `IsOnSchedule()`, `GetPilotPawn()`,
+`IsPiloted()`, `GetDistanceToArrivalM()`, `GetSecondsToArrival()`, `GetLegInfo()`.
+Events on every machine: `OnAutopilotChanged(bool)`, `OnPilotChanged(APawn*)`, `OnLaneWallBump(float)`.
+
+**How it flies (server, fixed 30 Hz, not Chaos):** throttle sets a target speed between `MinSpeedMs` (40, coasting)
+and `MaxSpeedMs` (200); the yoke sets turn rates that follow with a 0.9 s lag (heavy, hides the ping); banking adds a
+turn; hands off levels bank and pitch slowly. Off AUTO the rates wobble and a small per-mission yaw bias pulls the ship
+off course, so an unattended ship drifts into the lane wall. The lane (120 m half width, 80 m half height) has soft
+walls that push back, turn the nose in and shake the screens; hitting one faster than 3 m/s sideways is a bump that
+kicks everything loose toward that wall.
+
+**AUTO and mission timing:** entering Cruise, the nav state takes over the director's Cruise auto-advance
+(`UMissionDirectorComponent::SuspendAutoAdvance`) and lays a leg of `AutoCruiseSpeedMs` x the Cruise entry's
+`AutoAdvanceSeconds` (120 m/s x 45 s cargo, x 120 s passenger). Cruise ends when the ship reaches the end of the leg.
+With AUTO on for the whole leg the distance runs on rails, so Cruise lasts exactly as long as before F1. Turning AUTO
+off drops the schedule for that leg; AUTO back on steers back to the lane centre at cruise speed. A backstop ends
+Cruise at 4x the AUTO time. Launch is a straight climb to cruise speed (AUTO forced), Arrival is the automatic
+docking approach timed to the docking brake (AUTO forced), and the ship rests while docked. The HUD's "Arriving at
+... in 0:31" comes from the nav state in Cruise.
+
+**Felt motion (F1 minimum):** off AUTO, a felt push over `HardManoeuvreThresholdCmS2` (a full-yoke turn, a throttle
+slam) gives one `AShipInteriorVolume::KickAllLoose` the other way; lane wall bumps kick toward the wall, and scraping
+along it jolts the cameras. Kicks reach passengers as `Kick` impulses (unbelted seated passengers are thrown, standing
+ones may fall). AUTO never kicks. `GetFeltPushShipCmS2()` (server) gives F2 the continuous push.
+
+**The exterior:** `AShipExteriorRoot`, one per level at the ship's pivot with its arrow toward the nose. Every frame
+on every machine it re-places tagged actors from the replicated nav state: `ShipExterior_Far` (stars, planets: rotate
+only), `ShipExterior_Near` (later hazards: full inverse pose), `ShipExterior_Destination` (the station model: drawn at
+the dock stop ahead, shrunk past 35 m so it stays inside the starfield sphere). Layer actors keep their
+`ShipExterior_Space` tag, so the launch sequence still hides them on the pad and at the depot.
+
+**Tuning:** `FShipNavTuning` on `UMissionTemplate::FlightTuning` (per contract; class defaults without an asset).
+Designer knobs: `AttitudeResponseSeconds` (heaviness), `SpeedResponseSeconds`, `WobbleDegS` and `DriftBiasDegS` (how
+much it fights you), `LaneHalfWidthM` and `LaneWallStiffness` (how forgiving the lane is), `AutoCruiseSpeedMs`,
+`FeltAccelScale` and `HardManoeuvreThresholdCmS2` (how much the cabin feels it). Fuel is a dial only in F1 (100% at
+the pad, 40% for the launch, 35% for a leg on AUTO: arrives at 25%, the refuel's fixed arrival level); the refuel bill
+does not read it yet.
+
+**Debug (not in Shipping):** `NavStatus [server]`, `NavAuto [on|off]`, `NavPilot [on|off]` (pilot without a seat),
+`NavInput <pitch> <yaw> <roll> [throttle] | off` (holds the yoke on the server). HUD line `Nav Flight AUTO on schedule
+| pilot: ... | 120 m/s thr 50% | lane R 0 U 0 m | P 0 Y 0 R 0 | fuel 64% | arrive 0:31 (3.7 km)`, amber when
+drifting or in the lane wall. Log category `LogShipNav` (`[Nav]`, `[Exterior]`).
+
+## F1 status and playtest checklist (reviewer-qa, 16 Dec 2026)
+
+Status: **F1 code is written (nav state, exterior root, seat, AUTO button, console, controller, HUD), reviewed by
+reading only. Not compiled, not placed in a level, not PIE tested.** The flight deck art is not imported yet, so the
+first test is with the placeholder boxes or invisible parts. Mechanics are recorded in `Docs/Mechanics.md`
+("Ship flying (milestone 4F, stage F1)"). Before testing: close the editor and do a full Editor build (new classes,
+header changes in `MissionTemplate.h` and `MissionTypes.h`), then place `AShipExteriorRoot`, `AFlightDeckConsole`
+(with `LinkedPilotSeat` and `LinkedAutoButton`), tag the sky, planet and station actors, and set the station and
+sky actors to no collision.
+
+**Solo (host only):**
+- [ ] Cargo run with nobody in the seat and AUTO untouched: Cruise lasts 45 s (watch the log: `[Nav] Arrival
+  distance reached after 45.0x s`), the HUD "Arriving ... in" counts down to 0:00 as it did before, docking and
+  unload play as before. Same on a passenger run: 120 s.
+- [ ] Sit in the seat (Use). Camera moves to the seat, arms hidden, you can look about. W, A, S, D, Shift, Ctrl,
+  the wheel and the mouse buttons do nothing to your body. Space gets you up at a free spot; Use on the AUTO button
+  presses it, Use on the wall gets you up.
+- [ ] Sit through the whole cargo run with AUTO on: same 45 s, no kicks, stars still, nothing moves in the cabin.
+- [ ] In Cruise tap W or A: past a certain deflection AUTO goes off ("takes the yoke"), the ship turns slowly,
+  needles and yoke move, the course ball tilts. Press AUTO: it steers back to the lane centre.
+- [ ] Fly off course on purpose: the OFF COURSE lamp flashes, the wall pushes back, a hard hit kicks loose crates
+  toward the wall and jolts the screen. Throttle to full: speed goes to 200 m/s, Cruise ends early.
+- [ ] Fly slowly and crookedly: Cruise ends at the 4x backstop (180 s cargo) with a warning in the log, docking
+  still works and does not look broken (speed spike at docking is known).
+- [ ] Get up with AUTO off in flight: message "the ship will drift"; the ship slides into the wall without you.
+- [ ] Switch AUTO off on the pad (Boarding), then launch. Expect: see review finding 1 (drifts, fast Cruise).
+- [ ] `MissionJump Cruise` and `MissionJump Boarding` (or `MissionNext` through every phase): no stuck Cruise, the
+  ship snaps back to the pad on Boarding, the station is where it should be at Cargo Unload.
+- [ ] Start a second mission straight after Payout while still sitting in the seat: still seated or put out
+  cleanly, AUTO is on again, fuel dial full, stars back at the pad view.
+- [ ] Results screen at Payout while seated: can you dismiss it and press Ready for the next run (mouse and keys)?
+
+**Two players (client as pilot at least once):**
+- [ ] Client sits, flies: yoke and lever on the host's screen move with the client's input, the stars on both
+  screens agree within the ping, the host sees the course ball and needles.
+- [ ] Both press Use on the seat in the same second: one sits, the other gets the "is in the pilot seat" message
+  and keeps walking.
+- [ ] The host presses AUTO while the client pilots: the click is heard on both, the client's panel changes, and the
+  client's yoke input flips it back off once past 0.35.
+- [ ] Client leaves with AUTO off, host presses AUTO: ship recovers. Client sits again: the lever starts where it
+  is (no throttle slam).
+- [ ] Wall bump while both stand in the cabin: both screens jolt, crates slide the same way, passengers react.
+- [ ] Late join: a third player joining mid-Cruise sees the stars moving, the correct pilot in the seat (body at
+  the seat, no sit sound) and the same needles.
+
+**With lag (Network Emulation, Average then Bad, plus 2% loss):**
+- [ ] Pilot's yoke input still flies (unreliable packets), the ship does not twitch, hands-off fallback after about
+  0.5 s of no packets (drops the input, does not freeze the throttle at an odd value).
+- [ ] The Cruise end and "Arriving ... in" on the client stay within a second or so of the host; no stars jump when
+  the sim snaps (mission start, docking end).
+- [ ] The pilot can still get up (Space and Use) at 200 ms; no ghost seat afterwards on either machine.
+
+**Try to break it:**
+- [ ] Disconnect the client while seated (alt-F4, or `disconnect`): the seat frees, the ship drifts or flies on AUTO,
+  the host can sit; no log errors; no stuck input context on the host.
+- [ ] Kill the pilot's pawn or restart the mission while seated; teleport the pilot away (`Teleport`); use `NavPilot`
+  from a second player; all end with an empty seat, a restored camera and view limits.
+- [ ] Carry a crate or lead a passenger, then try to sit: refused with a message. Sit, then have a passenger
+  walk into you or throw a crate at the seat: you stay seated, nothing flies off.
+- [ ] Spam Space and Use while sitting down and getting up (client): never two pilots, never a pilot with no seat.
+- [ ] Hold W, A and Shift while AUTO is on in Cruise, then release and press AUTO quickly several times.
+- [ ] Throw cargo at the yoke and throttle during a turn: nothing gets stuck in the console.
+- [ ] Launch and Docking: press the AUTO button (must refuse), hold the yoke over (ignored).
+- [ ] `MissionNext` during Docking and at Arrival: no snap of the stars, or one clean snap, never a stuck Docking.
+- [ ] Two seats in the level or two exterior roots: warnings, nothing worse (only one is supported).
 
 ## Content needed (art-director brief first)
 
@@ -234,3 +377,12 @@ same time is funny, the rest follows.
 None blocking. Design choices made here on 16 Dec 2026 (change any of them): the mission never fails from damage
 (tow instead); the ship starts each mission repaired; banking tilts gravity only a little, full rolls are scripted
 events; no ship-to-ship combat.
+
+Calls made while building (main session, 16 Dec 2026): F1 builds one pilot seat on the centre line (the yoke,
+course ball and reticle need the pilot in the middle); a fold-down jump seat for a spotter or gunner can come
+later with the rock-blaster. The flight deck gets a new low console and a nose wall with the windshield (the old
+1.69 m console hood would hide the windshield). See `Docs/Art/FlightDeck_Brief.md`.
+- F1 test calls: the course ball reads like a real attitude ball (nose up shows more sky), kept as built. AUTO can
+  only be switched off in Flight. The pilot stays seated into the next run after CONTINUE. Follow-ups for F2: reset
+  the throttle lever to idle on a new mission (it stayed at 50%), and the placeholder station and planet blow out
+  white when close (an art-director call on an exposure-compensated exterior material when real exterior art comes).

@@ -1,0 +1,1156 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Flight/PilotSeat.h"
+#include "Flight/FlightDeckAssets.h"
+#include "Flight/ShipNavComponent.h"
+#include "Flight/ShipNavTypes.h"
+#include "Passengers/PassengerManifestComponent.h"
+#include "Physics/GrabberComponent.h"
+#include "ToTheMoonCharacter.h"
+#include "ToTheMoonPlayerController.h"
+#include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SceneComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "InputAction.h"
+#include "InputActionValue.h"
+#include "InputCoreTypes.h"
+#include "InputMappingContext.h"
+#include "InputModifiers.h"
+#include "Kismet/GameplayStatics.h"
+#include "Net/UnrealNetwork.h"
+#include "Sound/SoundBase.h"
+
+#define LOCTEXT_NAMESPACE "PilotSeat"
+
+namespace TTMPilotSeatLocal
+{
+	/** The brief's seat sockets (UE axes: the kit's +Y, the pilot's left, is UE -Y), used when the mesh has none. */
+	const FName PilotSeatSitSocket(TEXT("SitPoint"));
+	const FName PilotSeatEyeSocket(TEXT("PilotEye"));
+	const FName PilotSeatExitSocket(TEXT("ExitPoint"));
+	const FVector PilotSeatSitFallback(5.0f, 0.0f, 47.0f);
+	const FVector PilotSeatEyeFallback(18.0f, 0.0f, 122.0f);
+	const FVector PilotSeatExitFallback(0.0f, -80.0f, 0.0f);
+
+	/** Above the pilot input contexts of the template (priority 0), so the pilot keys win while seated. */
+	constexpr int32 PilotSeatInputPriority = 100;
+
+	/** Server watchdog rate (s) and how far the pawn may be from its seated spot before it counts as moved off (cm). */
+	constexpr double PilotSeatWatchdogSeconds = 0.25;
+	constexpr float PilotSeatMovedOffCm = 60.0f;
+
+	/** Stand-up spot: this far above the floor point the capsule's bottom goes (cm). */
+	constexpr float PilotSeatExitLiftCm = 2.0f;
+
+	/** Lane offset share (of the half width) that counts as "off course" on the panel hint (the console lamp has its own). */
+	constexpr float PilotSeatOffCourseFraction = 0.9f;
+
+	/** Every seat that has begun play, in any world (PIE runs several): registered in BeginPlay, removed in EndPlay. The
+	 *  per-frame lookups (Use trace, prompts, HUD panel, console) walk this instead of a TActorIterator. Game thread only. */
+	TArray<TWeakObjectPtr<APilotSeat>>& PilotSeatRegistry()
+	{
+		static TArray<TWeakObjectPtr<APilotSeat>> Seats;
+		return Seats;
+	}
+
+	FString DescribePilot(const APawn* Pawn)
+	{
+		return GetNameSafe(Pawn ? Pawn->GetPlayerState() : nullptr);
+	}
+
+	void TellPilot(APlayerController* User, const FText& Message)
+	{
+		if (Message.IsEmpty())
+		{
+			return;
+		}
+		UE_LOG(LogShipNav, Log, TEXT("[Deck] %s (to %s)"), *Message.ToString(), *GetNameSafe(User ? User->PlayerState.Get() : nullptr));
+		if (User)
+		{
+			User->ClientMessage(Message.ToString());
+		}
+	}
+
+	UCameraComponent* FindPawnCamera(APawn* Pawn)
+	{
+		if (AToTheMoonCharacter* Character = Cast<AToTheMoonCharacter>(Pawn))
+		{
+			if (UCameraComponent* Camera = Character->GetFirstPersonCameraComponent())
+			{
+				return Camera;
+			}
+		}
+		return Pawn ? Pawn->FindComponentByClass<UCameraComponent>() : nullptr;
+	}
+
+	const TCHAR* NavModeWord(EShipNavMode Mode)
+	{
+		switch (Mode)
+		{
+		case EShipNavMode::Parked:  return TEXT("parked");
+		case EShipNavMode::Ascent:  return TEXT("launch");
+		case EShipNavMode::Flight:  return TEXT("flight");
+		case EShipNavMode::Docking: return TEXT("docking");
+		case EShipNavMode::Docked:  return TEXT("docked");
+		default:                    return TEXT("?");
+		}
+	}
+}
+
+APilotSeat::APilotSeat()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickGroup = TG_PrePhysics;
+	bReplicates = true;
+	SetReplicatingMovement(false);
+
+	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	SetRootComponent(Root);
+
+	SeatMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SeatMesh"));
+	SeatMesh->SetupAttachment(Root);
+	SeatMesh->SetCanEverAffectNavigation(false);
+
+	SitPoint = CreateDefaultSubobject<USceneComponent>(TEXT("SitPoint"));
+	SitPoint->SetupAttachment(SeatMesh);
+	SitPoint->SetRelativeLocation(TTMPilotSeatLocal::PilotSeatSitFallback);
+
+	PilotEye = CreateDefaultSubobject<USceneComponent>(TEXT("PilotEye"));
+	PilotEye->SetupAttachment(SeatMesh);
+	PilotEye->SetRelativeLocation(TTMPilotSeatLocal::PilotSeatEyeFallback);
+
+	ExitPoint = CreateDefaultSubobject<USceneComponent>(TEXT("ExitPoint"));
+	ExitPoint->SetupAttachment(SeatMesh);
+	ExitPoint->SetRelativeLocation(TTMPilotSeatLocal::PilotSeatExitFallback);
+
+	// Over the pan and the back, under the eye point (the pilot's own look-down at the console never hits it)
+	UseZone = CreateDefaultSubobject<UBoxComponent>(TEXT("UseZone"));
+	UseZone->SetupAttachment(Root);
+	UseZone->SetBoxExtent(FVector(36.0f, 36.0f, 42.0f));
+	UseZone->SetRelativeLocation(FVector(0.0f, 0.0f, 56.0f));
+	UseZone->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	UseZone->SetCollisionResponseToAllChannels(ECR_Ignore);
+	UseZone->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	UseZone->SetGenerateOverlapEvents(false);
+	UseZone->SetCanEverAffectNavigation(false);
+
+	SeatMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_FlightDeck_PilotSeat")));
+}
+
+void APilotSeat::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(APilotSeat, SeatState);
+}
+
+void APilotSeat::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+
+	TTMFlightDeckAssets::ApplyMesh(SeatMesh, SeatMeshAsset);
+	SnapPointsToSockets();
+}
+
+void APilotSeat::BeginPlay()
+{
+	Super::BeginPlay();
+
+	TTMPilotSeatLocal::PilotSeatRegistry().AddUnique(this);
+
+	// The mesh may have been imported after the seat was placed
+	TTMFlightDeckAssets::ApplyMesh(SeatMesh, SeatMeshAsset);
+	SnapPointsToSockets();
+
+	// Initial replicated values arrive before BeginPlay and never fire OnRep: seed the sound counter, then pose
+	ShownChangeCount = SeatState.ChangeCount;
+	ApplySeatState();
+}
+
+void APilotSeat::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	EndLocalPilot();
+
+	if (HasAuthority() && SeatState.Pawn && EndPlayReason == EEndPlayReason::Destroyed)
+	{
+		ServerLeave(TEXT("the seat was removed"), false);
+	}
+	if (APawn* Bound = BoundPawn.Get())
+	{
+		Bound->OnDestroyed.RemoveDynamic(this, &APilotSeat::HandleSeatedPawnDestroyed);
+	}
+	BoundPawn.Reset();
+
+	TTMPilotSeatLocal::PilotSeatRegistry().RemoveAll([this](const TWeakObjectPtr<APilotSeat>& Seat)
+	{
+		return !Seat.IsValid() || Seat.Get() == this;
+	});
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void APilotSeat::SnapPointsToSockets()
+{
+	if (!bSnapPointsToMeshSockets || !SeatMesh)
+	{
+		return;
+	}
+
+	auto Snap = [this](USceneComponent* Point, const FName Socket, const FVector& Fallback)
+	{
+		if (!Point)
+		{
+			return;
+		}
+		if (SeatMesh->DoesSocketExist(Socket))
+		{
+			Point->AttachToComponent(SeatMesh, FAttachmentTransformRules::KeepRelativeTransform, Socket);
+			Point->SetRelativeTransform(FTransform::Identity);
+		}
+		else
+		{
+			Point->AttachToComponent(SeatMesh, FAttachmentTransformRules::KeepRelativeTransform, NAME_None);
+			Point->SetRelativeLocationAndRotation(Fallback, FRotator::ZeroRotator);
+		}
+	};
+	Snap(SitPoint, TTMPilotSeatLocal::PilotSeatSitSocket, TTMPilotSeatLocal::PilotSeatSitFallback);
+	Snap(PilotEye, TTMPilotSeatLocal::PilotSeatEyeSocket, TTMPilotSeatLocal::PilotSeatEyeFallback);
+	Snap(ExitPoint, TTMPilotSeatLocal::PilotSeatExitSocket, TTMPilotSeatLocal::PilotSeatExitFallback);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Any side
+
+APilotSeat* APilotSeat::FindSeatOccupiedBy(const APawn* Pawn)
+{
+	if (!Pawn)
+	{
+		return nullptr;
+	}
+	// A pawn lives in one world, so matching it is enough (no world filter needed)
+	for (const TWeakObjectPtr<APilotSeat>& Weak : TTMPilotSeatLocal::PilotSeatRegistry())
+	{
+		APilotSeat* Seat = Weak.Get();
+		if (Seat && Seat->SeatState.Pawn == Pawn)
+		{
+			return Seat;
+		}
+	}
+	return nullptr;
+}
+
+FVector APilotSeat::GetSeatedPawnLocation(const APawn* Pawn) const
+{
+	// The capsule goes where the pawn's eyes (location + BaseEyeHeight, what the server's Use checks use) are at PilotEye.
+	// The standing body sinks into the seat and the floor until there is a seated pose (placeholder).
+	const FVector Eye = PilotEye ? PilotEye->GetComponentLocation() : GetActorLocation();
+	return Eye - FVector(0.0f, 0.0f, Pawn ? Pawn->BaseEyeHeight : 64.0f);
+}
+
+FRotator APilotSeat::GetSeatFacing() const
+{
+	return FRotator(0.0f, GetActorRotation().Yaw, 0.0f);
+}
+
+void APilotSeat::OnRep_SeatState()
+{
+	ApplySeatState();
+}
+
+void APilotSeat::ApplySeatState()
+{
+	// One sound per change (never for the state a late joiner finds)
+	if (static_cast<uint8>(ShownChangeCount) != SeatState.ChangeCount || ShownChangeCount < 0)
+	{
+		if (ShownChangeCount >= 0)
+		{
+			PlaySeatSound(SeatState.Pawn != nullptr);
+		}
+		ShownChangeCount = SeatState.ChangeCount;
+	}
+
+	APawn* Wanted = SeatState.Pawn;
+	APawn* Had = AppliedPawn.Get();
+	if (Had != Wanted)
+	{
+		if (Had)
+		{
+			ReleasePawnLocally(Had);
+		}
+		AppliedPawn = Wanted;
+		if (Wanted)
+		{
+			SeatPawnLocally(Wanted);
+		}
+	}
+
+	// The local pilot's pawn was destroyed (no release ran for it): give the input and look limits back
+	if (bLocalPilotActive && (!LocalPilotPawn.IsValid() || LocalPilotPawn.Get() != Wanted))
+	{
+		EndLocalPilot();
+	}
+}
+
+void APilotSeat::SeatPawnLocally(APawn* Pawn)
+{
+	if (!Pawn)
+	{
+		return;
+	}
+
+	// The body faces the seat's forward; looking around turns only the camera (server and owning client must agree)
+	Pawn->bUseControllerRotationYaw = false;
+
+	// The owning client puts itself in the seat too, so the server's next correction finds it already there
+	if (!HasAuthority() && Pawn->IsLocallyControlled())
+	{
+		Pawn->TeleportTo(GetSeatedPawnLocation(Pawn), GetSeatFacing(), false, true);
+		if (ACharacter* Character = Cast<ACharacter>(Pawn))
+		{
+			if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+			{
+				Movement->StopMovementImmediately();
+				Movement->SetMovementMode(MOVE_None);
+			}
+		}
+	}
+
+	if (Pawn->IsLocallyControlled())
+	{
+		BeginLocalPilot(Pawn);
+	}
+}
+
+void APilotSeat::ReleasePawnLocally(APawn* Pawn)
+{
+	if (!IsValid(Pawn))
+	{
+		return;
+	}
+
+	if (const APawn* Defaults = Pawn->GetClass()->GetDefaultObject<APawn>())
+	{
+		Pawn->bUseControllerRotationYaw = Defaults->bUseControllerRotationYaw;
+	}
+
+	if (!HasAuthority() && Pawn->IsLocallyControlled())
+	{
+		if (ACharacter* Character = Cast<ACharacter>(Pawn))
+		{
+			if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+			{
+				Movement->SetMovementMode(MOVE_Walking);
+			}
+		}
+		const FVector Exit = SeatState.ExitLocation;
+		if (!Exit.IsNearlyZero())
+		{
+			Pawn->TeleportTo(Exit, Pawn->GetActorRotation(), false, true);
+		}
+	}
+
+	if (bLocalPilotActive && LocalPilotPawn.Get() == Pawn)
+	{
+		EndLocalPilot();
+	}
+}
+
+void APilotSeat::PlaySeatSound(bool bSat) const
+{
+	USoundBase* Sound = bSat ? SitSound.Get() : (StandSound ? StandSound.Get() : SitSound.Get());
+	if (Sound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation());
+	}
+}
+
+void APilotSeat::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (HasAuthority() && SeatState.Pawn)
+	{
+		const double Now = GetWorld()->GetTimeSeconds();
+		if (Now >= NextWatchdogTime)
+		{
+			NextWatchdogTime = Now + TTMPilotSeatLocal::PilotSeatWatchdogSeconds;
+			ServerCheckSeated();
+		}
+	}
+
+	// A client whose own pawn was seated before its controller arrived (rare): start flying once it is ours
+	APawn* Seated = SeatState.Pawn;
+	if (!bLocalPilotActive && Seated && AppliedPawn.Get() == Seated && Seated->IsLocallyControlled())
+	{
+		Seated->bUseControllerRotationYaw = false;
+		if (!HasAuthority())
+		{
+			// The server's corrections bring the pawn to the seat; just stop the client walking away from it
+			ACharacter* Character = Cast<ACharacter>(Seated);
+			UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+			if (Movement && Movement->MovementMode != MOVE_None)
+			{
+				Movement->StopMovementImmediately();
+				Movement->SetMovementMode(MOVE_None);
+			}
+		}
+		BeginLocalPilot(Seated);
+	}
+
+	if (bLocalPilotActive)
+	{
+		UpdateLocalPilot(DeltaSeconds);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// IUseInteractable
+
+FText APilotSeat::GetUsePrompt() const
+{
+	return LOCTEXT("PromptSit", "Sit in the pilot seat");
+}
+
+FText APilotSeat::GetUsePromptFor(const APlayerController* User) const
+{
+	if (User && SeatState.Pawn && SeatState.Pawn == User->GetPawn())
+	{
+		return LOCTEXT("PromptLeave", "Leave the pilot seat");
+	}
+	return GetUsePrompt();
+}
+
+bool APilotSeat::CanUse(const APlayerController* User) const
+{
+	const APawn* Pawn = User ? User->GetPawn() : nullptr;
+	if (!Pawn)
+	{
+		return false;
+	}
+	if (SeatState.Pawn)
+	{
+		return SeatState.Pawn == Pawn;
+	}
+	return FindSeatOccupiedBy(Pawn) == nullptr;
+}
+
+bool APilotSeat::CanStartUse(APlayerController* User, FText& OutRefusal) const
+{
+	APawn* Pawn = User ? User->GetPawn() : nullptr;
+	if (!Pawn)
+	{
+		return false;
+	}
+
+	// The pilot getting up
+	if (SeatState.Pawn == Pawn)
+	{
+		return true;
+	}
+
+	if (SeatState.Pawn)
+	{
+		OutRefusal = FText::Format(LOCTEXT("RefuseTaken", "[Ship] {0} is in the pilot seat."), FText::FromString(TTMPilotSeatLocal::DescribePilot(SeatState.Pawn)));
+		return false;
+	}
+	if (FindSeatOccupiedBy(Pawn))
+	{
+		return false;
+	}
+
+	// Both hands go on the yoke
+	if (const AToTheMoonCharacter* Character = Cast<AToTheMoonCharacter>(Pawn))
+	{
+		if (Character->GetGrabber() && Character->GetGrabber()->IsHolding())
+		{
+			OutRefusal = LOCTEXT("RefuseHolding", "[Ship] Put down what you're holding before you take the controls.");
+			return false;
+		}
+	}
+	if (const UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this))
+	{
+		if (Manifest->FindLedBy(Pawn) || Manifest->FindCarriedBy(Pawn))
+		{
+			OutRefusal = LOCTEXT("RefusePassenger", "[Ship] Let go of the passenger before you take the controls.");
+			return false;
+		}
+	}
+	return true;
+}
+
+void APilotSeat::OnUseCompleted(APlayerController* User)
+{
+	if (!HasAuthority() || !User)
+	{
+		return;
+	}
+
+	if (SeatState.Pawn && SeatState.Pawn == User->GetPawn())
+	{
+		ServerLeave(TEXT("used the seat"));
+		return;
+	}
+
+	FText Refusal;
+	if (!ServerSit(User, Refusal))
+	{
+		TTMPilotSeatLocal::TellPilot(User, Refusal);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Server
+
+bool APilotSeat::ServerSit(APlayerController* User, FText& OutRefusal)
+{
+	APawn* Pawn = User ? User->GetPawn() : nullptr;
+	if (!HasAuthority() || !Pawn)
+	{
+		return false;
+	}
+	if (SeatState.Pawn == Pawn)
+	{
+		return true;
+	}
+	if (!CanStartUse(User, OutRefusal))
+	{
+		return false;
+	}
+
+	ServerSitFromLocation = Pawn->GetActorLocation();
+
+	// Teleport first, then movement None: the teleport's floor check would switch a None character to Falling
+	Pawn->TeleportTo(GetSeatedPawnLocation(Pawn), GetSeatFacing(), false, true);
+	if (ACharacter* Character = Cast<ACharacter>(Pawn))
+	{
+		if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+		{
+			Movement->StopMovementImmediately();
+			Movement->SetMovementMode(MOVE_None);
+		}
+	}
+
+	SeatState.Pawn = Pawn;
+	SeatState.ExitLocation = FVector::ZeroVector;
+	++SeatState.ChangeCount;
+
+	BoundPawn = Pawn;
+	Pawn->OnDestroyed.AddUniqueDynamic(this, &APilotSeat::HandleSeatedPawnDestroyed);
+
+	UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (Nav)
+	{
+		Nav->SetPilot(Pawn);
+	}
+	else
+	{
+		UE_LOG(LogShipNav, Warning, TEXT("[Deck] %s sat in %s, but there is no nav state (game state is not AToTheMoonGameState): the controls do nothing."),
+			*TTMPilotSeatLocal::DescribePilot(Pawn), *GetName());
+	}
+
+	NextWatchdogTime = GetWorld()->GetTimeSeconds() + 2.0 * TTMPilotSeatLocal::PilotSeatWatchdogSeconds;
+	UE_LOG(LogShipNav, Log, TEXT("[Deck] %s sits in %s (nav %s, AUTO %s)."), *TTMPilotSeatLocal::DescribePilot(Pawn), *GetName(),
+		Nav ? TTMPilotSeatLocal::NavModeWord(Nav->GetNavMode()) : TEXT("none"), (Nav && Nav->IsAutopilotOn()) ? TEXT("on") : TEXT("off"));
+
+	ForceNetUpdate();
+	ApplySeatState();
+	return true;
+}
+
+void APilotSeat::ServerLeave(const TCHAR* Why, bool bMoveToExit)
+{
+	if (!HasAuthority() || !SeatState.Pawn)
+	{
+		return;
+	}
+
+	APawn* Pawn = SeatState.Pawn;
+	const bool bPawnAlive = IsValid(Pawn) && !Pawn->IsActorBeingDestroyed();
+
+	if (APawn* Bound = BoundPawn.Get())
+	{
+		Bound->OnDestroyed.RemoveDynamic(this, &APilotSeat::HandleSeatedPawnDestroyed);
+	}
+	BoundPawn.Reset();
+
+	UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (Nav)
+	{
+		// Only clears the nav pilot if it is still this pawn (NavPilot debug may have handed it to someone else)
+		Nav->ClearPilot(Pawn);
+	}
+
+	FVector Exit = FVector::ZeroVector;
+	if (bPawnAlive)
+	{
+		if (ACharacter* Character = Cast<ACharacter>(Pawn))
+		{
+			if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+			{
+				// Walking before the teleport, so the teleport's floor check keeps them on their feet
+				Movement->SetMovementMode(MOVE_Walking);
+			}
+		}
+		if (bMoveToExit)
+		{
+			ServerMoveToExit(Pawn);
+		}
+		Exit = Pawn->GetActorLocation();
+	}
+
+	const bool bDrifting = Nav && !Nav->IsAutopilotOn() && Nav->GetNavMode() == EShipNavMode::Flight;
+	APlayerController* PC = bPawnAlive ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+
+	UE_LOG(LogShipNav, Log, TEXT("[Deck] %s leaves %s: %s%s."), *TTMPilotSeatLocal::DescribePilot(bPawnAlive ? Pawn : nullptr), *GetName(), Why,
+		bDrifting ? TEXT(" (AUTO off: the ship drifts)") : TEXT(""));
+
+	SeatState.Pawn = nullptr;
+	SeatState.ExitLocation = Exit;
+	++SeatState.ChangeCount;
+	ForceNetUpdate();
+	ApplySeatState();
+
+	if (bDrifting && PC)
+	{
+		TTMPilotSeatLocal::TellPilot(PC, LOCTEXT("LeftDrifting", "[Ship] You left the controls with AUTO off: the ship will drift."));
+	}
+}
+
+void APilotSeat::HandleSeatedPawnDestroyed(AActor* DestroyedActor)
+{
+	if (DestroyedActor && DestroyedActor == SeatState.Pawn)
+	{
+		ServerLeave(TEXT("pilot gone (disconnected or destroyed)"), false);
+	}
+}
+
+void APilotSeat::ServerCheckSeated()
+{
+	APawn* Pawn = SeatState.Pawn;
+	if (!Pawn)
+	{
+		return;
+	}
+	if (!IsValid(Pawn) || Pawn->IsActorBeingDestroyed())
+	{
+		ServerLeave(TEXT("pilot gone"), false);
+		return;
+	}
+	if (!Pawn->GetController())
+	{
+		ServerLeave(TEXT("pilot lost their controller"), false);
+		return;
+	}
+	if (FVector::DistSquared(Pawn->GetActorLocation(), GetSeatedPawnLocation(Pawn)) > FMath::Square(TTMPilotSeatLocal::PilotSeatMovedOffCm))
+	{
+		ServerLeave(TEXT("moved out of the seat"), false);
+		return;
+	}
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (Nav && Nav->GetPilotPawn() != Pawn)
+	{
+		ServerLeave(TEXT("someone else has the nav controls"));
+		return;
+	}
+
+	// Something switched the seated character out of None (a teleport's floor check): put it back
+	if (ACharacter* Character = Cast<ACharacter>(Pawn))
+	{
+		UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+		if (Movement && Movement->MovementMode != MOVE_None)
+		{
+			Movement->StopMovementImmediately();
+			Movement->SetMovementMode(MOVE_None);
+		}
+	}
+}
+
+bool APilotSeat::ServerMoveToExit(APawn* Pawn)
+{
+	if (!Pawn)
+	{
+		return false;
+	}
+
+	const UCapsuleComponent* Capsule = Cast<UCapsuleComponent>(Pawn->GetRootComponent());
+	const float HalfHeight = Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 96.0f;
+	const FVector Lift(0.0f, 0.0f, HalfHeight + TTMPilotSeatLocal::PilotSeatExitLiftCm);
+	const FRotator Facing = GetSeatFacing();
+
+	// The brief's stand point (the pilot's left), the same spot on the right, then where they sat down from
+	const FVector ExitWorld = ExitPoint ? ExitPoint->GetComponentLocation() : GetActorLocation();
+	const FVector ExitLocal = GetActorTransform().InverseTransformPosition(ExitWorld);
+	const FVector MirrorWorld = GetActorTransform().TransformPosition(FVector(ExitLocal.X, -ExitLocal.Y, ExitLocal.Z));
+	const FVector Candidates[] = { ExitWorld + Lift, MirrorWorld + Lift, ServerSitFromLocation };
+
+	for (const FVector& Candidate : Candidates)
+	{
+		// With the check: the engine nudges the spot or refuses it if someone or something is in the way
+		if (!Candidate.IsNearlyZero() && Pawn->TeleportTo(Candidate, Facing, false, false))
+		{
+			return true;
+		}
+	}
+
+	UE_LOG(LogShipNav, Warning, TEXT("[Deck] No free stand-up spot by %s: %s goes back where they sat down from."), *GetName(), *TTMPilotSeatLocal::DescribePilot(Pawn));
+	Pawn->TeleportTo(ServerSitFromLocation, Facing, false, true);
+	return false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Local pilot
+
+void APilotSeat::BuildPilotInput()
+{
+	if (PilotMappingContext)
+	{
+		return;
+	}
+
+	auto MakeAction = [this](const TCHAR* Name, EInputActionValueType Type, bool bCumulative)
+	{
+		UInputAction* Action = NewObject<UInputAction>(this, FName(Name), RF_Transient);
+		Action->ValueType = Type;
+		Action->bConsumeInput = true;
+		if (bCumulative)
+		{
+			// W and S together cancel out
+			Action->AccumulationBehavior = EInputActionAccumulationBehavior::Cumulative;
+		}
+		return Action;
+	};
+
+	PitchAction = MakeAction(TEXT("IA_PilotPitch"), EInputActionValueType::Axis1D, true);
+	RollAction = MakeAction(TEXT("IA_PilotRoll"), EInputActionValueType::Axis1D, true);
+	ThrottleRateAction = MakeAction(TEXT("IA_PilotThrottleRate"), EInputActionValueType::Axis1D, true);
+	ThrottleStepAction = MakeAction(TEXT("IA_PilotThrottleStep"), EInputActionValueType::Axis1D, false);
+	LeaveAction = MakeAction(TEXT("IA_PilotLeave"), EInputActionValueType::Boolean, false);
+	HandsBusyAction = MakeAction(TEXT("IA_PilotHandsBusy"), EInputActionValueType::Boolean, false);
+
+	PilotMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_Pilot"), RF_Transient);
+	UInputMappingContext* Context = PilotMappingContext;
+	auto Map = [Context](UInputAction* Action, const FKey& Key, bool bNegate, bool bDeadZone)
+	{
+		FEnhancedActionKeyMapping& Mapping = Context->MapKey(Action, Key);
+		if (bDeadZone)
+		{
+			Mapping.Modifiers.Add(NewObject<UInputModifierDeadZone>(Context));
+		}
+		if (bNegate)
+		{
+			Mapping.Modifiers.Add(NewObject<UInputModifierNegate>(Context));
+		}
+	};
+
+	// Pitch: + = pull back (nose up). W pushes the nose down, S pulls it up; stick forward pushes.
+	Map(PitchAction, EKeys::W, true, false);
+	Map(PitchAction, EKeys::S, false, false);
+	Map(PitchAction, EKeys::Gamepad_LeftY, true, true);
+
+	// Bank: + = right wing down
+	Map(RollAction, EKeys::A, true, false);
+	Map(RollAction, EKeys::D, false, false);
+	Map(RollAction, EKeys::Gamepad_LeftX, false, true);
+
+	// Throttle: held keys move the lever; the wheel steps it
+	Map(ThrottleRateAction, EKeys::LeftShift, false, false);
+	Map(ThrottleRateAction, EKeys::LeftControl, true, false);
+	Map(ThrottleRateAction, EKeys::Gamepad_RightTriggerAxis, false, true);
+	Map(ThrottleRateAction, EKeys::Gamepad_LeftTriggerAxis, true, true);
+	Map(ThrottleStepAction, EKeys::MouseWheelAxis, false, false);
+
+	// Jump gets you up
+	Map(LeaveAction, EKeys::SpaceBar, false, false);
+	Map(LeaveAction, EKeys::Gamepad_FaceButton_Bottom, false, false);
+
+	// Hands on the yoke: grab and throw (mouse buttons, digital triggers) do nothing while seated
+	Map(HandsBusyAction, EKeys::LeftMouseButton, false, false);
+	Map(HandsBusyAction, EKeys::RightMouseButton, false, false);
+	Map(HandsBusyAction, EKeys::Gamepad_LeftTrigger, false, false);
+	Map(HandsBusyAction, EKeys::Gamepad_RightTrigger, false, false);
+}
+
+void APilotSeat::BeginLocalPilot(APawn* Pawn)
+{
+	if (bLocalPilotActive || !Pawn)
+	{
+		return;
+	}
+	APlayerController* PC = Cast<APlayerController>(Pawn->GetController());
+	if (!PC || !PC->IsLocalController())
+	{
+		return;
+	}
+
+	bLocalPilotActive = true;
+	LocalPilotPC = PC;
+	LocalPilotPawn = Pawn;
+
+	// Camera at PilotEye: no head bob, and the brief's reticle lines up. The control rotation still aims it.
+	if (UCameraComponent* Camera = TTMPilotSeatLocal::FindPawnCamera(Pawn))
+	{
+		MovedCamera = Camera;
+		SavedCameraParent = Camera->GetAttachParent();
+		SavedCameraSocket = Camera->GetAttachSocketName();
+		SavedCameraRelative = Camera->GetRelativeTransform();
+		Camera->AttachToComponent(PilotEye, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+	}
+
+	if (bHideFirstPersonArmsWhileSeated)
+	{
+		if (AToTheMoonCharacter* Character = Cast<AToTheMoonCharacter>(Pawn))
+		{
+			if (USkeletalMeshComponent* Arms = Character->GetFirstPersonMesh())
+			{
+				bSavedArmsVisible = Arms->IsVisible();
+				Arms->SetVisibility(false);
+				bArmsHidden = true;
+			}
+		}
+	}
+
+	// Look ahead and a little down at the instrument row; head turns limited around the seat's forward
+	const FRotator Facing = GetSeatFacing();
+	PC->SetControlRotation(FRotator(DefaultSeatedPitchDeg, Facing.Yaw, 0.0f));
+	if (APlayerCameraManager* CameraManager = PC->PlayerCameraManager)
+	{
+		SavedViewPitchMin = CameraManager->ViewPitchMin;
+		SavedViewPitchMax = CameraManager->ViewPitchMax;
+		SavedViewYawMin = CameraManager->ViewYawMin;
+		SavedViewYawMax = CameraManager->ViewYawMax;
+		bCameraLimitsSaved = true;
+		CameraManager->ViewPitchMin = SeatedLookPitchMinDeg;
+		CameraManager->ViewPitchMax = SeatedLookPitchMaxDeg;
+		CameraManager->ViewYawMin = Facing.Yaw - SeatedLookYawLimitDeg;
+		CameraManager->ViewYawMax = Facing.Yaw + SeatedLookYawLimitDeg;
+	}
+
+	// The pilot's keys (consumes W/A/S/D, Shift, Ctrl, the wheel, Space and the mouse buttons while seated)
+	BuildPilotInput();
+	if (ULocalPlayer* LocalPlayer = PC->GetLocalPlayer())
+	{
+		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+		{
+			Subsystem->AddMappingContext(PilotMappingContext, TTMPilotSeatLocal::PilotSeatInputPriority);
+		}
+	}
+	const bool bFreshComponent = InputComponent == nullptr;
+	EnableInput(PC);
+	if (bFreshComponent)
+	{
+		if (UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(InputComponent))
+		{
+			Input->BindAction(PitchAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotPitch);
+			Input->BindAction(PitchAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotPitchReleased);
+			Input->BindAction(RollAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotRoll);
+			Input->BindAction(RollAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotRollReleased);
+			Input->BindAction(ThrottleRateAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotThrottleRate);
+			Input->BindAction(ThrottleRateAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotThrottleRateReleased);
+			Input->BindAction(ThrottleStepAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotThrottleStep);
+			Input->BindAction(LeaveAction, ETriggerEvent::Started, this, &APilotSeat::OnPilotLeave);
+		}
+		else
+		{
+			UE_LOG(LogShipNav, Warning, TEXT("[Deck] %s: the input component is not an Enhanced Input component; the pilot keys will not work."), *GetName());
+		}
+	}
+	bInputPushed = true;
+
+	// Hands on: the yoke centred, the lever where it is now (the first packet must not slam the throttle)
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	PitchKeys = RollKeys = ThrottleRateKeys = PendingThrottleSteps = 0.0f;
+	LocalYoke = FVector::ZeroVector;
+	LocalThrottleLever = Nav ? Nav->GetThrottleLever() : 0.0f;
+	bLeaveRequested = false;
+
+	UE_LOG(LogShipNav, Log, TEXT("[Deck] Local pilot controls on (%s)."), *TTMPilotSeatLocal::DescribePilot(Pawn));
+}
+
+void APilotSeat::EndLocalPilot()
+{
+	if (!bLocalPilotActive)
+	{
+		return;
+	}
+	bLocalPilotActive = false;
+
+	APlayerController* PC = LocalPilotPC.Get();
+	if (PC)
+	{
+		if (bInputPushed)
+		{
+			if (ULocalPlayer* LocalPlayer = PC->GetLocalPlayer())
+			{
+				if (UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+				{
+					Subsystem->RemoveMappingContext(PilotMappingContext);
+				}
+			}
+			DisableInput(PC);
+		}
+		if (bCameraLimitsSaved && PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->ViewPitchMin = SavedViewPitchMin;
+			PC->PlayerCameraManager->ViewPitchMax = SavedViewPitchMax;
+			PC->PlayerCameraManager->ViewYawMin = SavedViewYawMin;
+			PC->PlayerCameraManager->ViewYawMax = SavedViewYawMax;
+		}
+	}
+	bInputPushed = false;
+	bCameraLimitsSaved = false;
+
+	// Camera back on the head (skipped if the pawn and its camera are gone)
+	if (UCameraComponent* Camera = MovedCamera.Get())
+	{
+		if (USceneComponent* Parent = SavedCameraParent.Get())
+		{
+			Camera->AttachToComponent(Parent, FAttachmentTransformRules::KeepRelativeTransform, SavedCameraSocket);
+			Camera->SetRelativeTransform(SavedCameraRelative);
+		}
+	}
+	MovedCamera.Reset();
+	SavedCameraParent.Reset();
+
+	if (bArmsHidden)
+	{
+		if (AToTheMoonCharacter* Character = Cast<AToTheMoonCharacter>(LocalPilotPawn.Get()))
+		{
+			if (USkeletalMeshComponent* Arms = Character->GetFirstPersonMesh())
+			{
+				Arms->SetVisibility(bSavedArmsVisible);
+			}
+		}
+	}
+	bArmsHidden = false;
+
+	PitchKeys = RollKeys = ThrottleRateKeys = PendingThrottleSteps = 0.0f;
+	LocalYoke = FVector::ZeroVector;
+	bLeaveRequested = false;
+	LocalPilotPC.Reset();
+	LocalPilotPawn.Reset();
+
+	UE_LOG(LogShipNav, Log, TEXT("[Deck] Local pilot controls off."));
+}
+
+void APilotSeat::UpdateLocalPilot(float DeltaSeconds)
+{
+	APlayerController* PC = LocalPilotPC.Get();
+	APawn* Pawn = LocalPilotPawn.Get();
+	if (!PC || !Pawn || Pawn->GetController() != PC)
+	{
+		EndLocalPilot();
+		return;
+	}
+
+	// The results screen (Payout / Complete) owns the input (UI only): its CONTINUE click is Slate's and never reaches the
+	// pilot keys. Keys it leaves unhandled can still bubble to the game, so the pilot's keys do nothing under it (no
+	// stand-up on Space, no throttle from the wheel, yoke centred).
+	AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC);
+	if (TTMPC && TTMPC->IsRunResultsShown())
+	{
+		PitchKeys = RollKeys = ThrottleRateKeys = PendingThrottleSteps = 0.0f;
+		bLeaveRequested = false;
+	}
+
+	if (bLeaveRequested)
+	{
+		bLeaveRequested = false;
+		if (TTMPC)
+		{
+			TTMPC->RequestLeavePilotSeat();
+		}
+	}
+
+	// The yoke follows the keys (or sticks) quickly and springs back to centre when they are let go
+	const float Dt = FMath::Max(DeltaSeconds, 0.0f);
+	LocalYoke.X = FMath::FInterpConstantTo(LocalYoke.X, PitchKeys, Dt, FMath::IsNearlyZero(PitchKeys) ? YokeReturnPerSecond : YokeRampPerSecond);
+	LocalYoke.Z = FMath::FInterpConstantTo(LocalYoke.Z, RollKeys, Dt, FMath::IsNearlyZero(RollKeys) ? YokeReturnPerSecond : YokeRampPerSecond);
+	LocalYoke.Y = FMath::Clamp(LocalYoke.Z * BankToYawMix, -1.0f, 1.0f);
+
+	// While AUTO flies, the lever is AUTO's (the server ignores the pilot's throttle then); taking over starts from it
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (!Nav || Nav->IsAutopilotOn())
+	{
+		if (Nav)
+		{
+			LocalThrottleLever = Nav->GetThrottleLever();
+		}
+	}
+	else
+	{
+		LocalThrottleLever += ThrottleRateKeys * ThrottleLeverPerSecond * Dt + PendingThrottleSteps * ThrottleWheelStep;
+	}
+	LocalThrottleLever = FMath::Clamp(LocalThrottleLever, 0.0f, 1.0f);
+	PendingThrottleSteps = 0.0f;
+
+	FShipPilotInput Input;
+	Input.Pitch = LocalYoke.X;
+	Input.Yaw = LocalYoke.Y;
+	Input.Roll = LocalYoke.Z;
+	Input.Throttle = LocalThrottleLever;
+	UShipNavComponent::SendPilotInput(PC, Input);
+}
+
+void APilotSeat::OnPilotPitch(const FInputActionValue& Value)
+{
+	PitchKeys = FMath::Clamp(Value.Get<float>(), -1.0f, 1.0f);
+}
+
+void APilotSeat::OnPilotPitchReleased(const FInputActionValue& Value)
+{
+	PitchKeys = 0.0f;
+}
+
+void APilotSeat::OnPilotRoll(const FInputActionValue& Value)
+{
+	RollKeys = FMath::Clamp(Value.Get<float>(), -1.0f, 1.0f);
+}
+
+void APilotSeat::OnPilotRollReleased(const FInputActionValue& Value)
+{
+	RollKeys = 0.0f;
+}
+
+void APilotSeat::OnPilotThrottleRate(const FInputActionValue& Value)
+{
+	ThrottleRateKeys = FMath::Clamp(Value.Get<float>(), -1.0f, 1.0f);
+}
+
+void APilotSeat::OnPilotThrottleRateReleased(const FInputActionValue& Value)
+{
+	ThrottleRateKeys = 0.0f;
+}
+
+void APilotSeat::OnPilotThrottleStep(const FInputActionValue& Value)
+{
+	const float Notches = Value.Get<float>();
+	if (FMath::IsFinite(Notches))
+	{
+		PendingThrottleSteps += FMath::Clamp(Notches, -5.0f, 5.0f);
+	}
+}
+
+void APilotSeat::OnPilotLeave(const FInputActionValue& Value)
+{
+	bLeaveRequested = true;
+}
+
+bool APilotSeat::GetLocalPilotControls(const UObject* WorldContextObject, FVector& OutYoke, float& OutThrottleLever)
+{
+	UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	if (!World)
+	{
+		return false;
+	}
+	// Several PIE worlds share the registry: only this world's seats count
+	for (const TWeakObjectPtr<APilotSeat>& Weak : TTMPilotSeatLocal::PilotSeatRegistry())
+	{
+		const APilotSeat* Seat = Weak.Get();
+		if (Seat && Seat->bLocalPilotActive && Seat->GetWorld() == World)
+		{
+			OutYoke = Seat->LocalYoke;
+			OutThrottleLever = Seat->LocalThrottleLever;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FString>& OutLines, bool& bOutHintAmber)
+{
+	bOutHintAmber = false;
+	const APilotSeat* Seat = PC ? FindSeatOccupiedBy(PC->GetPawn()) : nullptr;
+	if (!Seat)
+	{
+		return false;
+	}
+
+	const UShipNavComponent* Nav = UShipNavComponent::Get(PC);
+	const AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC);
+	const FString UseKey = TTMPC ? TTMPC->GetUseKeyLabel().ToString() : FString(TEXT("E"));
+
+	if (!Nav)
+	{
+		OutLines.Add(TEXT("PILOT  |  no nav state: the controls do nothing"));
+		OutLines.Add(FString::Printf(TEXT("[%s] or [Space]: leave the seat"), *UseKey));
+		return true;
+	}
+
+	const bool bAuto = Nav->IsAutopilotOn();
+	const EShipNavMode Mode = Nav->GetNavMode();
+	FString AutoText;
+	if (bAuto && !Nav->CanToggleAutopilot())
+	{
+		AutoText = FString::Printf(TEXT("AUTO ON (locked: %s)"), TTMPilotSeatLocal::NavModeWord(Mode));
+	}
+	else
+	{
+		AutoText = bAuto ? TEXT("AUTO ON") : TEXT("AUTO OFF: you are flying");
+	}
+
+	float Lever = Nav->GetThrottleLever();
+	FVector LocalYokeUnused;
+	float LocalLever = 0.0f;
+	if (!bAuto && Seat->IsLocalPilot() && GetLocalPilotControls(PC, LocalYokeUnused, LocalLever))
+	{
+		Lever = LocalLever;
+	}
+
+	OutLines.Add(FString::Printf(TEXT("PILOT  |  %s  |  throttle %d%%  |  %.0f m/s  |  fuel %.0f%%"),
+		*AutoText, FMath::RoundToInt(Lever * 100.0f), Nav->GetSpeedMs(), Nav->GetFuelPercent()));
+	OutLines.Add(TEXT("W/S pitch   A/D bank   Shift/Ctrl or wheel: throttle   mouse: look"));
+	OutLines.Add(FString::Printf(TEXT("[%s] on the AUTO button: autopilot on/off   [%s] elsewhere or [Space]: leave the seat"), *UseKey, *UseKey));
+
+	const FVector2D Lane = Nav->GetLaneOffsetNormalized();
+	const bool bOffCourse = Mode == EShipNavMode::Flight
+		&& (Nav->IsInLaneWall() || FMath::Max(FMath::Abs(Lane.X), FMath::Abs(Lane.Y)) >= TTMPilotSeatLocal::PilotSeatOffCourseFraction);
+	switch (Mode)
+	{
+	case EShipNavMode::Parked:
+		OutLines.Add(TEXT("On the pad: she flies after the launch."));
+		break;
+	case EShipNavMode::Ascent:
+		OutLines.Add(TEXT("Launching: AUTO has the controls."));
+		break;
+	case EShipNavMode::Docking:
+		OutLines.Add(TEXT("Docking: AUTO brings her in."));
+		break;
+	case EShipNavMode::Docked:
+		OutLines.Add(TEXT("Docked."));
+		break;
+	case EShipNavMode::Flight:
+	default:
+		if (bOffCourse)
+		{
+			OutLines.Add(TEXT("OFF COURSE: steer the gopher back onto the orange line."));
+			bOutHintAmber = true;
+		}
+		else if (bAuto)
+		{
+			OutLines.Add(TEXT("AUTO is flying. Move the yoke to take over."));
+		}
+		else
+		{
+			OutLines.Add(TEXT("Press AUTO before you get up, or the ship drifts."));
+			bOutHintAmber = true;
+		}
+		break;
+	}
+	return true;
+}
+
+#undef LOCTEXT_NAMESPACE

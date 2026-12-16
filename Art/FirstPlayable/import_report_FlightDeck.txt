@@ -1,0 +1,26 @@
+T_Palette_BaseColor: 128 x 64, sRGB True, nearest, no mips
+T_Palette_RMA: 128 x 64, sRGB False, nearest, no mips
+M_Toon_Master: ExposureCompensate switch added (links ok: [True, True, True, True, True])
+MI_Palette_Lamp: EmissiveStrength 1.0, ExposureCompensate True
+M_Windshield_Glass: translucent, Surface ForwardShading, Starlight, opacity lerp(0.06, 0.30, vertex alpha), roughness 0.2, specular 0.5
+SM_FlightDeck_AutoBase: size 18 x 16 x 4 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_AutoCap_Off: size 9 x 9 x 4 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_AutoCap_On: size 9 x 9 x 4 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_BlankPlate: size 27 x 27 x 3 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_Console: size 82 x 200 x 106 cm, slots 1 (MI_Palette), collision prims 3, sockets ['Auto @(-24.4, -34.0, 67.9) rot(P 24, Y -0, R -0)', 'CourseBall @(6.0, -0.0, 89.0) rot(P 0, Y 0, R -0)', 'Dial_Fuel @(-3.5, 82.0, 88.7) rot(P 79, Y -0, R -0)', 'Dial_Speed @(-3.5, -42.0, 88.7) rot(P 79, Y -0, R -0)', 'GyroToggle @(-17.1, -72.0, 71.1) rot(P 24, Y -0, R -0)', 'LaunchKey @(-24.4, -88.0, 67.9) rot(P 24, Y -0, R -0)', 'PilotSeat @(-108.0, -0.0, 0.0) rot(P 0, Y 0, R -0)', 'SeatBeltPlate @(-29.0, -58.0, 65.9) rot(P 24, Y -0, R -0)', 'Slot_HullDial @(-3.5, -82.0, 88.7) rot(P 79, Y -0, R -0)', 'Slot_Radar @(-3.5, 44.0, 88.7) rot(P 79, Y -0, R -0)', 'Spare_1 @(-24.4, 66.0, 67.9) rot(P 24, Y -0, R -0)', 'Spare_2 @(-24.4, 88.0, 67.9) rot(P 24, Y -0, R -0)', 'Throttle @(-24.4, 36.0, 67.9) rot(P 24, Y -0, R -0)', 'YokePivot @(-55.0, -0.0, 0.0) rot(P 0, Y 0, R -0)']
+SM_FlightDeck_CourseBall: size 26 x 26 x 26 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_CourseBallHousing: size 32 x 32 x 31 cm, slots 1 (MI_Palette), collision prims 0, sockets ['OffCourseLamp @(-11.3, -14.3, 8.5) rot(P 79, Y -0, R -0)']
+SM_FlightDeck_CourseBallMarker: size 1 x 18 x 17 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_DialFace_Fuel: size 23 x 23 x 4 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Needle @(0.0, -0.0, 5.0) rot(P 0, Y 0, R -0)']
+SM_FlightDeck_DialFace_Speed: size 23 x 23 x 4 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Needle @(0.0, -0.0, 5.0) rot(P 0, Y 0, R -0)']
+SM_FlightDeck_DialNeedle: size 10 x 3 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_DockReticle: size 0 x 75 x 56 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_NoseBulkhead: size 26 x 400 x 340 cm, slots 1 (MI_Palette), collision prims 5, sockets ['Glass @(10.0, -0.0, 0.0) rot(P 0, Y 0, R -0)', 'HullBoard @(-6.5, -0.0, 223.9) rot(P 75, Y -180, R -180)', 'Reticle @(9.7, -0.0, 122.0) rot(P 0, Y 0, R -0)']
+SM_FlightDeck_OffCourseLamp_Off: size 3 x 3 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_OffCourseLamp_On: size 3 x 3 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_PilotSeat: size 71 x 81 x 131 cm, slots 1 (MI_Palette), collision prims 2, sockets ['ExitPoint @(0.0, -80.0, -0.0) rot(P 0, Y 0, R -0)', 'PilotEye @(18.0, -0.0, 122.0) rot(P 0, Y 0, R -0)', 'SitPoint @(5.0, -0.0, 47.0) rot(P 0, Y 0, R -0)']
+SM_FlightDeck_ThrottleLever: size 5 x 16 x 26 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_ThrottleQuadrant: size 34 x 14 x 9 cm, slots 1 (MI_Palette), collision prims 1, sockets ['LeverPivot @(0.0, -0.0, 5.0) rot(P 0, Y 0, R -0)']
+SM_FlightDeck_WindshieldGlass: size 0 x 240 x 100 cm, slots 1 (M_Windshield_Glass), collision prims 0
+SM_FlightDeck_YokeColumn: size 28 x 28 x 88 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Wheel @(0.0, -0.0, 88.0) rot(P 0, Y 0, R -0)']
+SM_FlightDeck_YokeWheel: size 7 x 40 x 20 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Grip_L @(0.0, -17.0, 6.0) rot(P 0, Y 0, R -0)', 'Grip_R @(0.0, 17.0, 6.0) rot(P 0, Y 0, R -0)']

@@ -7,11 +7,16 @@ Safe to re-run: assets are replaced in place.
 Import one set only (leaves every other mesh, the palette textures and M_Toon_Master as they are):
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerBoarding
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerMoods
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set FlightDeck
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
 MI_Palette_Sign; other set runs only load them, so they touch nothing but their own new assets.
 PassengerMoods also imports the mood / want icons (Textures/Icons/T_*.png) to /Game/Art/FirstPlayable/Textures/Icons.
+FlightDeck (and a full run) also: re-imports the two palette textures (cell 22 Earth Sky was added; no other cell
+changed), adds the ExposureCompensate static switch to M_Toon_Master without touching the rest of its graph (default
+off, so every existing instance renders as before; skipped if already there), and (re)builds MI_Palette_Lamp and
+M_Windshield_Glass.
 """
 import csv
 import os
@@ -41,6 +46,16 @@ SETS = {
         'SM_Galley_FizzDispenser', 'SM_Galley_Cup', 'SM_Cabin_Seat_CallLampOff', 'SM_Cabin_Seat_CallLampOn',
         'SM_Ctrl_SeatBeltPlate', 'SM_Ctrl_IndicatorLens_Off', 'SM_Ctrl_IndicatorLens_On',
     ],
+    'FlightDeck': [
+        'SM_FlightDeck_PilotSeat', 'SM_FlightDeck_Console', 'SM_FlightDeck_YokeColumn', 'SM_FlightDeck_YokeWheel',
+        'SM_FlightDeck_ThrottleQuadrant', 'SM_FlightDeck_ThrottleLever',
+        'SM_FlightDeck_AutoBase', 'SM_FlightDeck_AutoCap_Off', 'SM_FlightDeck_AutoCap_On',
+        'SM_FlightDeck_CourseBallHousing', 'SM_FlightDeck_CourseBall', 'SM_FlightDeck_CourseBallMarker',
+        'SM_FlightDeck_OffCourseLamp_Off', 'SM_FlightDeck_OffCourseLamp_On',
+        'SM_FlightDeck_DialFace_Speed', 'SM_FlightDeck_DialFace_Fuel', 'SM_FlightDeck_DialNeedle',
+        'SM_FlightDeck_BlankPlate', 'SM_FlightDeck_NoseBulkhead', 'SM_FlightDeck_WindshieldGlass',
+        'SM_FlightDeck_DockReticle',
+    ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -51,8 +66,16 @@ ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else Non
 ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
 PAX_MATS = ONLY_SET in (None, 'PassengerBoarding')     # only these runs rebuild the stage 7 materials
 # Meshes whose slot 0 gets MI_Palette_Sign (1.5x glow) instead of MI_Palette (6x): lit sign faces (6x washes thin Ink
-# text out) and the lit call lens (at 6x its Signal Blue clips to the same pale cyan as the Go Green belt lamp).
-SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn', 'SM_Cabin_Seat_CallLampOn'}
+# text out).
+SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn'}
+# Lamps whose hue carries meaning: slot 0 gets MI_Palette_Lamp (exposure-compensated emissive, ArtStyle "Emissive lamps
+# keep their hue"). The lit call lens moved here from SIGN_FACES (its Signal Blue must stay blue, not clip to cyan).
+# A --set PassengerMoods run only loads MI_Palette_Lamp (falls back to MI_Palette if a FlightDeck run never built it).
+# Follow-up: add SM_Cabin_Seat_BeltBuckled, SM_Ctrl_IndicatorLens_On.
+LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin_Seat_CallLampOn'}
+# The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.06 -> 0.30 by vertex alpha for the glints).
+GLASS = {'SM_FlightDeck_WindshieldGlass'}
+FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).
 PAX_TINTS = {'MI_Pax_Regolith': 'Regolith', 'MI_Pax_SunsetHaze': 'SunsetHaze', 'MI_Pax_PanelSlate': 'PanelSlate',
              'MI_Pax_WalnutVeneer': 'WalnutVeneer', 'MI_Pax_StationPanel': 'StationPanel'}
@@ -75,17 +98,20 @@ def task(filename, dest, options=None):
 KIT_BASE = ONLY is None or not all(eal.does_asset_exist(p) for p in (
     TEX_DIR + '/T_Palette_BaseColor', TEX_DIR + '/T_Palette_RMA', MAT_DIR + '/M_Toon_Master', MAT_DIR + '/MI_Palette',
     MAT_DIR + '/MI_CRT_Screen'))
-if KIT_BASE:
+PALETTE = KIT_BASE or ONLY_SET == 'FlightDeck'   # the flight deck added palette cell 22 (Earth Sky)
+if PALETTE:
     at.import_asset_tasks([task(f'{SRC}/Textures/T_Palette_BaseColor.png', TEX_DIR),
                            task(f'{SRC}/Textures/T_Palette_RMA.png', TEX_DIR)])
 tex_col = unreal.load_asset(TEX_DIR + '/T_Palette_BaseColor')
 tex_rma = unreal.load_asset(TEX_DIR + '/T_Palette_RMA')
-for tex, srgb in ((tex_col, True), (tex_rma, False)) if KIT_BASE else ():
+for tex, srgb in ((tex_col, True), (tex_rma, False)) if PALETTE else ():
     tex.set_editor_property('srgb', srgb)
     tex.set_editor_property('filter', unreal.TextureFilter.TF_NEAREST)
     tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
     tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_EDITOR_ICON)
     tex.set_editor_property('lod_group', unreal.TextureGroup.TEXTUREGROUP_PIXELS2D)
+    tex.modify()
+    log.append(f'{tex.get_name()}: {tex.blueprint_get_size_x()} x {tex.blueprint_get_size_y()}, sRGB {srgb}, nearest, no mips')
 
 
 # ---------------------------------------------------------------- materials
@@ -212,6 +238,88 @@ if PAX_MATS:
 else:
     mi_sign = unreal.load_asset(MAT_DIR + '/MI_Palette_Sign') if eal.does_asset_exist(MAT_DIR + '/MI_Palette_Sign') else mi_pal
 
+def ensure_exposure_switch(mat):
+    """Adds the static switch ExposureCompensate (default False) in front of M_Toon_Master's Emissive input: True
+    multiplies the existing emissive term by EyeAdaptationInverse (as M_PaxIcon does), False passes it through
+    unchanged. Leaves the rest of the graph alone; does nothing if the switch is already there."""
+    emi = unreal.MaterialProperty.MP_EMISSIVE_COLOR
+    cur = mel.get_material_property_input_node(mat, emi)
+    if isinstance(cur, unreal.MaterialExpressionStaticSwitchParameter) and \
+            str(cur.get_editor_property('parameter_name')) == 'ExposureCompensate':
+        log.append('M_Toon_Master: ExposureCompensate switch already in place')
+        return False
+    if cur is None:
+        log.append('M_Toon_Master: ERROR nothing is wired to Emissive, switch not added')
+        return False
+    try:
+        out_name = mel.get_material_property_input_node_output_name(mat, emi)
+    except AttributeError:
+        out_name = ''
+    eai = mel.create_material_expression(mat, unreal.MaterialExpressionEyeAdaptationInverse, -200, 650)
+    mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -50, 520)
+    sw = mel.create_material_expression(mat, unreal.MaterialExpressionStaticSwitchParameter, 100, 420)
+    sw.set_editor_property('parameter_name', 'ExposureCompensate')
+    sw.set_editor_property('default_value', False)
+    ok = [mel.connect_material_expressions(cur, out_name, mul, 'A'),
+          mel.connect_material_expressions(eai, '', mul, 'B'),
+          mel.connect_material_expressions(mul, '', sw, 'True'),
+          mel.connect_material_expressions(cur, out_name, sw, 'False'),
+          mel.connect_material_property(sw, '', emi)]
+    mel.recompile_material(mat)
+    eal.save_loaded_asset(mat)
+    log.append(f'M_Toon_Master: ExposureCompensate switch added (links ok: {ok})')
+    return True
+
+
+def build_flightdeck_materials():
+    """ExposureCompensate on M_Toon_Master, MI_Palette_Lamp and M_Windshield_Glass (flight deck brief, F1)."""
+    ensure_exposure_switch(master)
+    lamp = get_or_create('MI_Palette_Lamp', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mel.set_material_instance_parent(lamp, master)
+    mel.set_material_instance_scalar_parameter_value(lamp, 'EmissiveStrength', 1.0)   # tune 0.6-2.0 in PIE, one value
+    mel.set_material_instance_static_switch_parameter_value(lamp, 'ExposureCompensate', True)
+    mel.update_material_instance(lamp)
+    log.append(f'MI_Palette_Lamp: EmissiveStrength {mel.get_material_instance_scalar_parameter_value(lamp, "EmissiveStrength")}, '
+               f'ExposureCompensate {mel.get_material_instance_static_switch_parameter_value(lamp, "ExposureCompensate")}')
+
+    glass = get_or_create('M_Windshield_Glass', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
+    glass.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
+    glass.set_editor_property('translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    glass.set_editor_property('two_sided', False)
+    mel.delete_all_material_expressions(glass)
+    g_col = mel.create_material_expression(glass, unreal.MaterialExpressionVectorParameter, -600, -100)
+    g_col.set_editor_property('parameter_name', 'GlassColor')
+    g_col.set_editor_property('default_value', unreal.LinearColor(1.0, 0.922, 0.686, 1))     # Starlight #FFF6D8, linear
+    g_rgh = mel.create_material_expression(glass, unreal.MaterialExpressionConstant, -600, 100)
+    g_rgh.set_editor_property('r', 0.2)
+    g_spc = mel.create_material_expression(glass, unreal.MaterialExpressionConstant, -600, 200)
+    g_spc.set_editor_property('r', 0.5)
+    g_vc = mel.create_material_expression(glass, unreal.MaterialExpressionVertexColor, -800, 400)
+    g_o0 = mel.create_material_expression(glass, unreal.MaterialExpressionScalarParameter, -800, 300)
+    g_o0.set_editor_property('parameter_name', 'OpacityBase')
+    g_o0.set_editor_property('default_value', 0.06)
+    g_o1 = mel.create_material_expression(glass, unreal.MaterialExpressionScalarParameter, -800, 350)
+    g_o1.set_editor_property('parameter_name', 'OpacityGlint')
+    g_o1.set_editor_property('default_value', 0.30)
+    g_lp = mel.create_material_expression(glass, unreal.MaterialExpressionLinearInterpolate, -400, 350)
+    mel.connect_material_expressions(g_o0, '', g_lp, 'A')
+    mel.connect_material_expressions(g_o1, '', g_lp, 'B')
+    mel.connect_material_expressions(g_vc, 'A', g_lp, 'Alpha')
+    mel.connect_material_property(g_col, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    mel.connect_material_property(g_rgh, '', unreal.MaterialProperty.MP_ROUGHNESS)
+    mel.connect_material_property(g_spc, '', unreal.MaterialProperty.MP_SPECULAR)
+    mel.connect_material_property(g_lp, '', unreal.MaterialProperty.MP_OPACITY)
+    mel.recompile_material(glass)
+    log.append('M_Windshield_Glass: translucent, Surface ForwardShading, Starlight, opacity lerp(0.06, 0.30, vertex alpha), roughness 0.2, specular 0.5')
+    return lamp, glass
+
+
+if FD_MATS:
+    mi_lamp, m_glass = build_flightdeck_materials()
+else:
+    mi_lamp = unreal.load_asset(MAT_DIR + '/MI_Palette_Lamp') if eal.does_asset_exist(MAT_DIR + '/MI_Palette_Lamp') else mi_pal
+    m_glass = unreal.load_asset(MAT_DIR + '/M_Windshield_Glass') if eal.does_asset_exist(MAT_DIR + '/M_Windshield_Glass') else mi_pal
+
 # ---------------------------------------------------------------- UI icons (stage 12 mood faces and want bubbles)
 # sRGB, UserInterface2D (RGBA), mips on (SimpleAverage) so an icon drawn in world space far away doesn't shimmer,
 # never streamed, filter left at the default.
@@ -282,7 +390,10 @@ def fix_sockets(sm):
        older socket of that name, which a re-import leaves behind as a stale copy).
     2. Every empty arrives with an extra local roll of -90 (SitPoint, identity in Blender, came in as roll -90), so
        undo it: true = (roll +90 first, then the imported rotation). Runs after every import, which rewrites the
-       socket transforms from the FBX, so it never applies twice. Socket +X out of the face, +Z up (README)."""
+       socket transforms from the FBX, so it never applies twice. Socket +X out of the face, +Z up (README).
+    3. Every empty arrives with relative scale 100: the FBX is in metres (UnitScaleFactor 100, every node scale 1),
+       convert_scene_unit scales the mesh root x100 to reach cm and the socket keeps that inherited 100. Anything
+       attached with KeepRelativeTransform would come out 100x too big (Gotchas), so reset it to 1."""
     import re
     res = []
     for sk in list(sm.get_sockets_by_tag('')):
@@ -298,8 +409,11 @@ def fix_sockets(sm):
         rot = unreal.MathLibrary.compose_rotators(unreal.Rotator(roll=90.0, pitch=0.0, yaw=0.0),
                                                   sk.get_editor_property('relative_rotation'))
         sk.set_editor_property('relative_rotation', rot)
+        s = sk.get_editor_property('relative_scale')
+        sk.set_editor_property('relative_scale', unreal.Vector(1.0, 1.0, 1.0))
         l = sk.get_editor_property('relative_location')
-        res.append(f'{sname} @({l.x:.1f}, {l.y:.1f}, {l.z:.1f}) rot(P {rot.pitch:.0f}, Y {rot.yaw:.0f}, R {rot.roll:.0f})')
+        res.append(f'{sname} @({l.x:.1f}, {l.y:.1f}, {l.z:.1f}) rot(P {rot.pitch:.0f}, Y {rot.yaw:.0f}, R {rot.roll:.0f})'
+                   f' scale {s.x:g}->1')
     if res:
         sm.modify()
     return res
@@ -312,7 +426,17 @@ for name in FBX_NAMES:
         continue
     n_slots = len(sm.static_materials)
     for i in range(max(1, n_slots)):
-        sm.set_material(i, mi_scr if (name == 'SM_Ctrl_CRT' and i == 1) else (mi_sign if name in SIGN_FACES else mi_pal))
+        if name in GLASS:
+            m_ = m_glass
+        elif name == 'SM_Ctrl_CRT' and i == 1:
+            m_ = mi_scr
+        elif name in SIGN_FACES:
+            m_ = mi_sign
+        elif name in LAMPS:
+            m_ = mi_lamp
+        else:
+            m_ = mi_pal
+        sm.set_material(i, m_)
     ext = sm.get_bounds().box_extent
     body = sm.get_editor_property('body_setup')
     n_col = 0

@@ -229,6 +229,32 @@ bool UMissionDirectorComponent::JumpToPhase(EMissionPhase Phase)
 	return true;
 }
 
+bool UMissionDirectorComponent::SuspendAutoAdvance(int32 PhaseSerial)
+{
+	if (!HasServerAuthority() || !IsMissionActive() || PhaseSerial != PhaseState.PhaseSerial
+		|| !ActivePhases.IsValidIndex(PhaseState.PhaseIndex) || ActivePhases[PhaseState.PhaseIndex].AutoAdvanceSeconds <= 0.0f)
+	{
+		return false;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(AutoAdvanceTimerHandle);
+	}
+
+	if (!PhaseState.bAutoAdvanceSuspended)
+	{
+		PhaseState.bAutoAdvanceSuspended = true;
+		UE_LOG(LogMission, Log, TEXT("%s: the auto-advance is taken over by another system (it ends the phase itself)."),
+			*GetPhaseDisplayName(PhaseState.Phase).ToString());
+		if (AActor* Owner = GetOwner())
+		{
+			Owner->ForceNetUpdate();
+		}
+	}
+	return true;
+}
+
 bool UMissionDirectorComponent::ForceExpireTimer()
 {
 	if (!HasServerAuthority())
@@ -297,6 +323,7 @@ void UMissionDirectorComponent::EnterPhaseAtIndex(int32 Index)
 	// Solo gets longer soft timers; read once here, so a player joining mid-phase does not change the running timer
 	PhaseState.PhaseDuration = Entry.TimerSeconds > 0.0f ? Entry.TimerSeconds * GetTimerScaleForPhaseStart() : 0.0f;
 	PhaseState.bTimerExpired = false;
+	PhaseState.bAutoAdvanceSuspended = false;
 	++PhaseState.PhaseSerial;
 
 	if (World && PhaseState.PhaseDuration > 0.0f)
@@ -344,6 +371,7 @@ void UMissionDirectorComponent::CompleteMission()
 	PhaseState.PhaseStartServerTime = GetServerWorldTime();
 	PhaseState.PhaseDuration = 0.0f;
 	PhaseState.bTimerExpired = false;
+	PhaseState.bAutoAdvanceSuspended = false;
 	++PhaseState.PhaseSerial;
 
 	UE_LOG(LogMission, Log, TEXT("Mission complete (%s run). Fees: %d across %d line(s)."),
@@ -522,7 +550,7 @@ float UMissionDirectorComponent::GetTimeLeftSeconds() const
 
 float UMissionDirectorComponent::GetAutoAdvanceSecondsLeft() const
 {
-	if (!IsMissionActive() || !ActivePhases.IsValidIndex(PhaseState.PhaseIndex))
+	if (!IsMissionActive() || !ActivePhases.IsValidIndex(PhaseState.PhaseIndex) || PhaseState.bAutoAdvanceSuspended)
 	{
 		return -1.0f;
 	}
