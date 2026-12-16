@@ -13,6 +13,8 @@ public class ToTheMoon : ModuleRules
 			"CoreUObject",
 			"Engine",
 			"InputCore",
+			"PhysicsCore",
+			"Chaos",
 			"EnhancedInput",
 			"AIModule",
 			"StateTreeModule",

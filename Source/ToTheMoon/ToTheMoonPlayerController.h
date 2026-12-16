@@ -7,6 +7,7 @@
 #include "Mission/MissionTypes.h"
 #include "ToTheMoonPlayerController.generated.h"
 
+class UInputAction;
 class UInputMappingContext;
 class UUserWidget;
 
@@ -47,6 +48,14 @@ protected:
 	UPROPERTY(EditAnywhere, Config, Category = "Input|Touch Controls")
 	bool bForceTouchControls = false;
 
+	/** Use: hold on things like the Ready to Launch button (E / gamepad face button left). Set on the controller Blueprint. */
+	UPROPERTY(EditAnywhere, Category = "Input|Use")
+	TObjectPtr<UInputAction> UseAction;
+
+	/** How far the Use trace reaches from the camera (cm). The server allows a little extra for lag. */
+	UPROPERTY(EditAnywhere, Category = "Input|Use", meta = (ClampMin = "50", Units = "Centimeters"))
+	float UseReach = 250.0f;
+
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 
@@ -55,6 +64,70 @@ protected:
 
 	/** Returns true if the player should use UMG touch controls */
 	bool ShouldUseTouchControls() const;
+
+	virtual void PlayerTick(float DeltaTime) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+public:
+
+	// ---- Use interaction (see IUseInteractable) ----
+
+	/** Local: the usable actor under the crosshair, or null. */
+	AActor* GetUseFocusActor() const { return UseFocusActor.Get(); }
+
+	/** Local: 0..1 while the Use input is held on the focused actor, -1 when not holding. */
+	float GetLocalUseProgress() const;
+
+	/** Local: display name of the keyboard/mouse key bound to UseAction in the active mapping contexts (e.g. "E"). */
+	FText GetUseKeyLabel() const;
+
+protected:
+
+	/** Local: Use pressed / released. */
+	void OnUsePressed();
+	void OnUseReleased();
+
+	/** Local: stops a local hold and tells the server. */
+	void StopLocalUse();
+
+	/** Local: line trace from the camera for a usable actor. */
+	AActor* TraceForUsable() const;
+
+	/** Server: start holding Use on Target (validates range and the target's own rules). */
+	UFUNCTION(Server, Reliable)
+	void ServerBeginUse(AActor* Target);
+
+	/** Server: the player let go. */
+	UFUNCTION(Server, Reliable)
+	void ServerEndUse();
+
+	/** Owning client: the server ended the hold (completed, refused or cancelled); clears the local progress. */
+	UFUNCTION(Client, Reliable)
+	void ClientUseEnded(bool bCompleted);
+
+	/** Server: checks range and hold time while Use is held. */
+	void ServerTickUse();
+
+	/** Server: ends the current hold (bCompleted runs the target's OnUseCompleted). bNotifyClient = false when the client already let go. */
+	void ServerFinishUse(bool bCompleted, bool bNotifyClient = true);
+
+	/** Server: is Target within reach of this player's pawn? */
+	bool IsWithinUseReach(const AActor* Target) const;
+
+	/** Server: can this player's eyes see Target (no wall in between)? Crew pawns don't block. */
+	bool HasUseLineOfSight(const AActor* Target) const;
+
+	/** Local: what the crosshair is on. */
+	TWeakObjectPtr<AActor> UseFocusActor;
+
+	/** Local: the actor Use is being held on, and since when (world time). */
+	TWeakObjectPtr<AActor> LocalUseTarget;
+	double LocalUseStartTime = 0.0;
+
+	/** Server: the actor this player is holding Use on, and since when (world time). */
+	TWeakObjectPtr<AActor> ServerUseTarget;
+	double ServerUseStartTime = 0.0;
+	FTimerHandle ServerUseTimerHandle;
 
 public:
 
@@ -84,6 +157,24 @@ public:
 	UFUNCTION(Exec)
 	void MissionHUD();
 
+	// ---- Cargo debug console commands (any player; forwarded to the server; disabled in Shipping) ----
+
+	/** ManifestStatus: prints this client's view of the cargo manifest (id, type, aboard, forfeited, removed). */
+	UFUNCTION(Exec)
+	void ManifestStatus();
+
+	/** CargoToHold <Id|All>: teleports a crate into the hold (tests the manifest without grabbing). */
+	UFUNCTION(Exec)
+	void CargoToHold(const FString& IdOrAll);
+
+	/** CargoToDock <Id|All>: teleports a crate back to its placed spot on the dock. */
+	UFUNCTION(Exec)
+	void CargoToDock(const FString& IdOrAll);
+
+	/** ReadyToLaunch: same as finishing the hold on the Ready to Launch button (no range or hold time). */
+	UFUNCTION(Exec)
+	void ReadyToLaunch();
+
 protected:
 
 	UFUNCTION(Server, Reliable)
@@ -97,6 +188,15 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerMissionExpire();
+
+	UFUNCTION(Server, Reliable)
+	void ServerCargoToHold(const FString& IdOrAll);
+
+	UFUNCTION(Server, Reliable)
+	void ServerCargoToDock(const FString& IdOrAll);
+
+	UFUNCTION(Server, Reliable)
+	void ServerReadyToLaunch();
 
 	/** Prints a line to this player's console and to the log. */
 	void PrintMissionDebug(const FString& Line);

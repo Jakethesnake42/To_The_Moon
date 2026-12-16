@@ -755,6 +755,9 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
 2. **Timed cargo boarding.** Dock countdown; late-departure fee if it runs out; crates in the hold counted at
    launch; left-behind crates forfeited. Test: load 3 of 4 crates, let the timer run out, check the fee and the
    manifest. [gameplay-coder; crates and straps from physics-netcode]
+   **Build spec: `Docs/CargoBoarding_Plan.md`** (grab/carry/throw, two-person heavy lift, hold volume, manifest
+   freeze and per-crate forfeits when Boarding ends, Ready button, test level). Straps are moved out of stage 2
+   into their own later stage (2f), before launch shake needs them.
 3. **Pre-flight checklist.** 4-6 items with station check buttons; skipped items seed one matching event each
    (cargo door pops, loose cart). Test: skip one check, launch, confirm the matching event fires. [gameplay-coder]
 4. **Timed cargo unload.** Client pallets, foreman sign-off, dock clock (soft: late fee per crate), condition per

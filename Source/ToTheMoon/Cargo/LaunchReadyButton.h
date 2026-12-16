@@ -1,0 +1,85 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Cargo/UseInteractable.h"
+#include "LaunchReadyButton.generated.h"
+
+class UBoxComponent;
+class USceneComponent;
+class UStaticMeshComponent;
+
+/**
+ *  The green Ready to Launch button inside the hold door. Any crew member holds Use on it for HoldSeconds
+ *  (1 s) to end Boarding: the director advances to Pre-flight Checks, which closes the cargo manifest.
+ *
+ *  Server: validates the phase (refused outside Boarding with a [Mission] message), counts who is pressing,
+ *          calls AdvancePhase once. Two players finishing in the same frame give one phase change.
+ *  Clients: the pressed state replicates; the cap sinks while anyone holds it (cosmetic).
+ *  Meshes: set Base Mesh = SM_Ctrl_Button_Base and Cap Mesh = SM_Ctrl_Button_Cap_Green on the Blueprint or instance.
+ */
+UCLASS()
+class ALaunchReadyButton : public AActor, public IUseInteractable
+{
+	GENERATED_BODY()
+
+public:
+
+	ALaunchReadyButton();
+
+	// IUseInteractable
+	virtual FText GetUsePrompt() const override;
+	virtual float GetUseHoldSeconds() const override { return HoldSeconds; }
+	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
+	virtual void OnUseStarted(APlayerController* User) override;
+	virtual void OnUseStopped(APlayerController* User, bool bCompleted) override;
+	virtual void OnUseCompleted(APlayerController* User) override;
+
+	/**
+	 *  Server: ends Boarding if the mission is in Boarding, otherwise tells User why not ([Mission] message).
+	 *  Shared by the button and the ReadyToLaunch debug command. Returns true if the phase advanced.
+	 */
+	static bool TryEndBoarding(APlayerController* User, const UObject* WorldContextObject);
+
+protected:
+
+	virtual void BeginPlay() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Button")
+	TObjectPtr<USceneComponent> Root;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Button")
+	TObjectPtr<UStaticMeshComponent> BaseMesh;
+
+	/** The part that sinks while pressed. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Button")
+	TObjectPtr<UStaticMeshComponent> CapMesh;
+
+	/** Trace target for Use (blocks only the Visibility channel), so the button is usable whatever the meshes' collision. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Button")
+	TObjectPtr<UBoxComponent> UseZone;
+
+	/** Seconds Use must be held. Tuning (spec: 1 s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Button", meta = (ClampMin = "0", Units = "Seconds"))
+	float HoldSeconds = 1.0f;
+
+	/** How the cap moves while held, in the button's local space (cm). The meshes are modelled facing +Z, so rotate the actor so +Z points out of the wall. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Button")
+	FVector CapPressOffset = FVector(0.0f, 0.0f, -1.5f);
+
+private:
+
+	UFUNCTION()
+	void OnRep_PressedCount();
+
+	void UpdateCapVisual();
+
+	/** Server: how many players are holding Use on the button right now. */
+	UPROPERTY(ReplicatedUsing = OnRep_PressedCount)
+	int32 PressedCount = 0;
+
+	FVector CapRestLocation = FVector::ZeroVector;
+};

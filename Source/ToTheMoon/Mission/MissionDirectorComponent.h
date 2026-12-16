@@ -12,6 +12,7 @@ class UMissionTemplate;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FMissionPhaseChangedSignature, EMissionPhase, NewPhase, EMissionPhase, OldPhase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FMissionTimerExpiredSignature, EMissionPhase, Phase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FMissionFeeLedgerChangedSignature);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FMissionStartedSignature, EMissionRunType, RunType);
 
 /**
  *  The mission director: the server-owned phase state machine for one mission.
@@ -106,6 +107,14 @@ public:
 	/** Fires when a fee is added or the ledger is cleared. */
 	UPROPERTY(BlueprintAssignable, Category = "Mission")
 	FMissionFeeLedgerChangedSignature OnFeeLedgerChanged;
+
+	/**
+	 *  Server only: fires in StartMission after the old mission is dropped and the ledger is cleared, just before
+	 *  the first phase is entered (so OnPhaseChanged follows). Systems that hold per-mission state reset here
+	 *  (e.g. the cargo manifest puts crates back on the dock).
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "Mission")
+	FMissionStartedSignature OnMissionStarted;
 
 protected:
 

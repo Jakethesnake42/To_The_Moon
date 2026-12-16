@@ -9,8 +9,12 @@
 #include "InputActionValue.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "ToTheMoon.h"
+#include "Physics/GrabberComponent.h"
+#include "ToTheMoonCharacterMovementComponent.h"
 
-AToTheMoonCharacter::AToTheMoonCharacter()
+AToTheMoonCharacter::AToTheMoonCharacter(const FObjectInitializer& ObjectInitializer)
+	// Carry speed and jump block are part of the predicted move (see ToTheMoonCharacterMovementComponent.h)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UToTheMoonCharacterMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(55.f, 96.0f);
@@ -42,6 +46,9 @@ AToTheMoonCharacter::AToTheMoonCharacter()
 	// Configure character movement
 	GetCharacterMovement()->BrakingDecelerationFalling = 1500.0f;
 	GetCharacterMovement()->AirControl = 0.5f;
+
+	// Grab, carry, throw (server authoritative, see Physics/GrabberComponent.h)
+	Grabber = CreateDefaultSubobject<UGrabberComponent>(TEXT("Grabber"));
 }
 
 void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -59,6 +66,16 @@ void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		// Looking/Aiming
 		EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &AToTheMoonCharacter::LookInput);
 		EnhancedInputComponent->BindAction(MouseLookAction, ETriggerEvent::Triggered, this, &AToTheMoonCharacter::LookInput);
+
+		// Grab / drop toggle and throw (slots may be empty until the input assets exist)
+		if (GrabAction)
+		{
+			EnhancedInputComponent->BindAction(GrabAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoGrab);
+		}
+		if (ThrowAction)
+		{
+			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoThrow);
+		}
 	}
 	else
 	{
@@ -117,4 +134,39 @@ void AToTheMoonCharacter::DoJumpEnd()
 {
 	// pass StopJumping to the character
 	StopJumping();
+}
+
+void AToTheMoonCharacter::DoGrab()
+{
+	if (Grabber)
+	{
+		Grabber->RequestGrabOrDrop();
+	}
+}
+
+void AToTheMoonCharacter::DoThrow()
+{
+	if (Grabber)
+	{
+		Grabber->RequestThrow();
+	}
+}
+
+bool AToTheMoonCharacter::CanJumpInternal_Implementation() const
+{
+	const UToTheMoonCharacterMovementComponent* Movement = Cast<UToTheMoonCharacterMovementComponent>(GetCharacterMovement());
+	if (Movement && Movement->IsCarryJumpBlocked())
+	{
+		return false;
+	}
+	return Super::CanJumpInternal_Implementation();
+}
+
+void AToTheMoonCharacter::UnPossessed()
+{
+	if (HasAuthority() && Grabber)
+	{
+		Grabber->ForceRelease(EGrabReleaseReason::HolderLeft);
+	}
+	Super::UnPossessed();
 }

@@ -1,0 +1,128 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Cargo/CargoTypes.h"
+#include "Mission/MissionTypes.h"
+#include "CargoManifestComponent.generated.h"
+
+class AHoldVolume;
+class UCargoItemComponent;
+class UMissionDirectorComponent;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCargoManifestChangedSignature);
+
+/**
+ *  The mission's cargo manifest. Lives on AToTheMoonGameState next to the mission director.
+ *
+ *  Server:
+ *   - MissionStart (director OnMissionStarted): every crate (actor with a UCargoItemComponent) goes back to its
+ *     placed transform, removed crates come back, and a fresh manifest is gathered (Cargo and Mixed runs).
+ *   - Entering Boarding opens the manifest; a 4 Hz check marks a crate aboard while the centre of its bounds is
+ *     inside any AHoldVolume (held crates count).
+ *   - Leaving Boarding by any route (Ready button, MissionNext, MissionJump, Complete): one last count, then every
+ *     crate not aboard is forfeited with one RecordFee(Boarding) line each, and the manifest closes until the next
+ *     MissionStart (so a debug jump back to Boarding never charges twice).
+ *   - Entering Launch: forfeited crates are taken away (hidden, no collision) by the ground crew.
+ *  Clients: read the replicated manifest (HUD line, ManifestStatus). OnManifestChanged fires on both sides.
+ */
+UCLASS(ClassGroup = (Cargo), meta = (BlueprintSpawnableComponent))
+class UCargoManifestComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+
+	UCargoManifestComponent();
+
+	/** Finds the manifest on the world's game state. Works on server and clients. */
+	static UCargoManifestComponent* Get(const UObject* WorldContextObject);
+
+	// ---- Any side ----
+
+	UFUNCTION(BlueprintPure, Category = "Cargo")
+	const FCargoManifestState& GetManifest() const { return Manifest; }
+
+	/** Looks up an entry by id (case-insensitive). Null if not on the manifest. */
+	const FCargoManifestEntry* FindEntry(FName ManifestId) const;
+
+	/** "C-04 Heavy" for an entry. */
+	static FString GetEntryLabel(const FCargoManifestEntry& Entry);
+
+	/** Fires when the manifest changes (server on change, clients on replication). */
+	UPROPERTY(BlueprintAssignable, Category = "Cargo")
+	FCargoManifestChangedSignature OnManifestChanged;
+
+	// ---- Server only (debug commands) ----
+
+	/** Teleports a crate into the hold (all crates for "All"). Returns false with a reason if it can't. */
+	bool DebugMoveCrateToHold(const FString& IdOrAll, FString& OutMessage);
+
+	/** Teleports a crate back to its placed spot on the dock (all crates for "All"). */
+	bool DebugMoveCrateToDock(const FString& IdOrAll, FString& OutMessage);
+
+protected:
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+private:
+
+	bool HasServerAuthority() const;
+
+	UFUNCTION()
+	void HandleMissionStarted(EMissionRunType RunType);
+
+	UFUNCTION()
+	void HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase);
+
+	/** Puts every crate in the level back on its placed spot and builds a fresh manifest. */
+	void ResetForNewMission(EMissionRunType RunType);
+
+	/** Starts the hold check (entering Boarding). */
+	void OpenManifest();
+
+	/** Last count, forfeit fees, close (leaving Boarding). */
+	void CloseManifest(UMissionDirectorComponent* Director);
+
+	/** Hides the forfeited crates (entering Launch). */
+	void RemoveLeftBehindCrates();
+
+	/** One pass of the hold check. Returns true if anything changed. */
+	bool UpdateAboardFlags();
+
+	/** Timer callback for the 4 Hz hold check. */
+	void TickHoldCheck();
+
+	/** Every AHoldVolume in the world (cached at mission start, refreshed if empty). */
+	const TArray<TWeakObjectPtr<AHoldVolume>>& GetHoldVolumes();
+
+	bool IsPointInAnyHold(const FVector& WorldPoint);
+
+	/** Collects the entries an "Id or All" debug argument names. */
+	bool ResolveDebugTargets(const FString& IdOrAll, TArray<int32>& OutIndices, FString& OutMessage) const;
+
+	void MarkManifestChanged();
+
+	UFUNCTION()
+	void OnRep_Manifest();
+
+	UPROPERTY(ReplicatedUsing = OnRep_Manifest)
+	FCargoManifestState Manifest;
+
+	/** Seconds between hold checks (4 Hz per the spec). */
+	UPROPERTY(EditDefaultsOnly, Category = "Cargo", meta = (ClampMin = "0.05", Units = "Seconds"))
+	float HoldCheckInterval = 0.25f;
+
+	/** Server: the hold check timer (runs only while the manifest is open). */
+	FTimerHandle HoldCheckTimerHandle;
+
+	/** Server: cached hold volumes. */
+	TArray<TWeakObjectPtr<AHoldVolume>> CachedHoldVolumes;
+
+	/** Server: warn only once per mission when the level has no hold. */
+	bool bWarnedNoHold = false;
+};
