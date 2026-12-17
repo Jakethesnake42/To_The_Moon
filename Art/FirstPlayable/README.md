@@ -1006,6 +1006,22 @@ python Tools/Audio/synth_sfx.py DoorWheel ... AdriftBuzzer   # the 30 F6a rows (
 (`<scratch>` needs `Textures/Palette.csv` and, for render 21, `Textures/Icons/T_UI_HelmetFrame.png`.) `--only EVA`
 writes the 73 FBX below and renders 20-22; `--only FlightDeck` is only for `SM_FlightDeck_Console.fbx` (new `CrewBar`
 socket; copy back that one file). `EVA_NORENDER=1` in the environment skips the EVA renders (a fast check run).
+
+`T_UI_HelmetFrame` (Jake, Dec 2026: an elliptical visor with a soft vignette, not the square-cut frame of the brief's
+section 8). 1920 x 1080 RGBA, straight alpha, stretched over the whole view, so it is set in screen fractions and the
+ellipse stays an ellipse on 16:9, 16:10 and 21:9 (only wider or narrower). Visor ellipse r = sqrt((u/1.04)^2 +
+(v/1.10)^2) with u, v from -1 to 1: clear inside r 0.80 (holds the middle 60 % x 60 %, asserted), an Ink vignette
+(eased smoothstep) from there to the solid Ink rim at r 1.12. The corners are solid rim; the top-edge middle is about
+15 % Ink and the side middles about 35 %. The neck ring (Hull Cream, 3 % of the height in the middle to 9 % at the
+corners, eight Chrome Trim rivets between 16 % and 84 % of the width) and the ear discs keep their brief shapes and sit
+under the vignette, so the ring sinks into the rim at the corners; the two Starlight glint arcs (25 %) follow the visor
+edge in the upper left. Palette swatches only. The script prints `HUD READ` lines, the frame's alpha under each HUD
+element at ToTheMoonHUD.cpp's positions: the crosshair, the use prompt and notice, the wrist strip as the HUD draws it
+(centre, 0.80 x height) and the held-tool strip all sit at 0.00-0.02; the Next-step panel at its typical width averages
+0.06 (max 0.41 at its ends), and only a panel wrapped to its full 0.8 x width runs its ends into the solid top corners
+(mean 0.27). The dev-only mission lines (top left, 24 px in) start in the solid corner (mean 0.35-0.46): their white text
+stays legible on Ink, it just loses the frame's see-through. The brief's bottom-left wrist strip position (not what the
+HUD draws) would sit in the rim (mean 0.77): its own Ink panel keeps it legible, but it would read as part of the rim.
 The build prints `EVA PILOTEYE` (nose samples visible through the windshield from `PilotEye`: must be 0),
 `EVA CREWBAR` (the bar's sightline), `EVA RADIUS` (the grabbable props), `EVA RAIL` (run lengths) and `EVA RAIL frames`
 (each rail segment's surface normal against the rail: 137 of 145 square within 1 deg; the rest are where the surface
@@ -1018,7 +1034,8 @@ shut and open, inside and outside; the CYCLE panel off / SEALED / CYCLING / OPEN
 locker full, suit 1 out, empty; reel 1 at home FREE, reel 2 at the end of the line LOCK), `Renders/21_EVA_Suit.png` (a
 crude stand-in body suited, front / side / back with the beacon lit / back with it off, at about 4 m and at 15 m on Deep
 Space and Hull Cream cards; the silhouette sheet, suited vs a bubble-helmet passenger stand-in; T_UI_HelmetFrame over a
-16:9 90 deg view of the hold with the crosshair and a wrist-strip mock-up), `Renders/22_EVA_Exterior.png` (top, port side,
+16:9 90 deg view of the hold with the crosshair and a wrist-strip mock-up where the HUD draws it, centred with its top
+at 0.80 x height), `Renders/22_EVA_Exterior.png` (top, port side,
 3/4 front with the rail network; from the hatch forward along the port flank; from a cabin porthole down at the wing and
 pod; 20 m out; the PilotEye 90 deg view with the F4 deck as built (scope, threat bar, range knob, hull dial) and a
 close look at the crew bar; an intact outer plate and the port flank rail, pod and the spur's end hoop, the dish 3/4 front

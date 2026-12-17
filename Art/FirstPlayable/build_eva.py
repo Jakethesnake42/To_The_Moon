@@ -2098,9 +2098,9 @@ def overlay_helmet(tile, xhair=True, wrist=True):
         cx, cy = w / 2, h / 2
         box(cx - 9, cy - 2, cx + 9, cy + 2, 'Ink'); box(cx - 2, cy - 9, cx + 2, cy + 9, 'Ink')
         box(cx - 7, cy - 1, cx + 7, cy + 1, 'Starlight'); box(cx - 1, cy - 7, cx + 1, cy + 7, 'Starlight')
-    if wrist:
-        x0, y1 = 0.015 * w, 0.97 * h
-        x1, y0 = x0 + 0.24 * w, y1 - 0.075 * h
+    if wrist:                                # where the HUD draws it (ToTheMoonHUD.cpp: centred, top at 0.80 x height)
+        x0, y0 = 0.5 * w - 0.12 * w, 0.80 * h
+        x1, y1 = x0 + 0.24 * w, y0 + 0.075 * h
         box(x0 - 2, y0 - 2, x1 + 2, y1 + 2, 'ChromeTrim')
         box(x0, y0, x1, y1, 'Ink')
         bx0, bx1, by0, by1 = x0 + 0.30 * (x1 - x0), x1 - 0.06 * (x1 - x0), y0 + 0.22 * (y1 - y0), y0 + 0.42 * (y1 - y0)
