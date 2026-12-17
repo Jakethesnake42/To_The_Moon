@@ -20,7 +20,7 @@ Also writes <project>/Saved/Logs/test_ucx_shell_recook.txt."""
 import os
 import unreal
 
-HERE = os.path.dirname(os.path.abspath(__file__)).replace('\\', '/')
+HERE = 'C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable'
 NAME = 'SM_ShipExt_NoseCone'
 FBX = f'{HERE}/FBX/{NAME}.fbx'
 SCRATCH = '/Game/_PipelineTest'
@@ -81,7 +81,7 @@ def do_import():
 world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
 eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 eal = unreal.EditorAssetLibrary
-st = {'sm': None, 'i': 0, 'act': None, 'wait': 0, 'res': {}, 'handle': None}
+st = {'sm': None, 'i': 0, 'act': None, 'wait': 0, 'res': {}, 'handle': None, 'busy': False}
 
 
 def s_a():
@@ -134,7 +134,8 @@ def probe(key, tag, want_hit):
     def trace(cx):
         h = unreal.SystemLibrary.line_trace_single(world, top, bot, unreal.TraceTypeQuery.ECC_VISIBILITY, cx, [],
                                                    unreal.DrawDebugTrace.NONE, True)
-        return h is not None and h.get_editor_property('blocking_hit') and h.get_editor_property('component') == comp
+        t = h.to_tuple() if h is not None else None
+        return bool(t and t[0] and t[10] == comp)
     simple, cplx = trace(False), trace(True)
     flag = st['sm'].get_editor_property('body_setup').get_editor_property('collision_trace_flag')
     st['res'][key] = simple
@@ -166,6 +167,9 @@ def finish():
 
 
 def tick(dt):
+    if st['busy']:
+        return   # an FBX import pumps Slate and re-enters this callback
+    st['busy'] = True
     try:
         if st['act'] is not None:
             st['wait'] -= 1
@@ -191,6 +195,8 @@ def tick(dt):
         if st['act'] is not None:
             eas.destroy_actor(st['act'])
         finish()
+    finally:
+        st['busy'] = False
 
 
 pkg = world.get_path_name() if world else ''

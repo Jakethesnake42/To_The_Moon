@@ -22,8 +22,8 @@ echo "WN nose $(mark)"; py "import usetrace as u; s = u.nose_spot2(); u.put_stil
 py "lt.cable('server','client','WN'); lt.cable('client','client','WN')"; $B "client|EvaStatus"; sleep 1; capl t6b_wn_nose
 echo "PULL past the limit $(mark)"; py "import usetrace as u; u.put_still('client',-300,-3350,250)"; sleep 0.5; py "import usetrace as u; u.walker_track('client', 5.0, 0.25, 'PULL')"; sleep 2.5; py "lt.cable('server','client','PULL')"; capl t6b_pull; sleep 3; $B "client|EvaStatus"; sleep 1
 echo "REEL from the flank $(mark)"; py "import usetrace as u; u.put_still('client',-280,-900,300)"; sleep 2.5; py "lt.cable('server','client','R0')"
-py "import usetrace as u; u.walker_track('client', 9.0, 0.25, 'R'); d.key('client','R',6.0)"; sleep 4; py "lt.cable('server','client','R-mid')"; capl t6b_reel_mid; sleep 6
+py "import usetrace as u; u.walker_track('client', ${REEL_TRACK:-22.0}, 0.5, 'R'); d.key('client','R',${REEL_HOLD:-18.0})"; sleep 8; py "lt.cable('server','client','R-mid')"; capl t6b_reel_mid; sleep 15
 py "lt.cable('server','client','R-end')"; $B "client|EvaStatus"; sleep 1
 fi
-since $M "CABLE\|tether [0-9]\|put at\|put still\|NOSESPOT\|WALK\|Pull\|pull" | grep -v Bridge | cut -c40-900
+since $M "did not trust\|corrected\|CABLE\|tether [0-9]\|put at\|put still\|NOSESPOT\|WALK\|Pull\|pull" | grep -v Bridge | cut -c40-900
 echo "CORR $(corr $M)"
