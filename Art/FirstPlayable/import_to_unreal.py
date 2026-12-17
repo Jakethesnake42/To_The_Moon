@@ -243,6 +243,7 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
 GLASS = {'SM_FlightDeck_WindshieldGlass'}
 # F6a: two-slot meshes whose glass slot (the one imported from the Blender material M_Windshield_Glass) gets it; the
 # other slot stays on MI_Palette. Matched by slot name, not index, so an importer's slot order can't swap them.
+UCX_SHELL = {'SM_ShipExt_NoseCone'}   # in-level fix: a shell of skin slabs round the cockpit (not Complex-as-Simple)
 GLASS_SLOTS = {'SM_Suit_Helmet', 'SM_Airlock_InnerDoor_Leaf', 'SM_SuitLocker_Suit',
                # ship layout: the porthole glass, bulkhead A's window, the cockpit door's porthole
                'SM_Ship_HoldSegment', 'SM_Ship_CabinSegment', 'SM_Ship_CabinSegment_Twin', 'SM_Ship_BulkheadA',
@@ -765,6 +766,13 @@ for name in FBX_NAMES:
     if body:
         agg = body.get_editor_property('agg_geom')
         n_col = len(agg.get_editor_property('box_elems')) + len(agg.get_editor_property('convex_elems'))
+    if body and name in UCX_SHELL:     # its UCX slab shell is the collision: undo a Complex-as-Simple stopgap
+        try:
+            body.set_editor_property('collision_trace_flag', unreal.CollisionTraceFlag.CTF_USE_DEFAULT)
+            sm.modify()
+            log.append(f'{name}: collision complexity set to Default (the UCX shell, {n_col} pieces)')
+        except Exception as e_:
+            log.append(f'{name}: could not set the collision complexity to Default ({e_}); set it by hand')
     sockets = fix_sockets(sm)
     if name in RAIL_LOD1:              # EVA Review 1: auto LOD1 at 50 % on the rail tube, switching at screen size 0.03
         try:

@@ -1335,7 +1335,7 @@ def cone_y_limit(X, z, margin=0.06):
 
 
 def _sl_cone():
-    a = Asset('SM_ShipExt_NoseCone', 'Nose cone (ship layout; SM_ShipExt_Nose retires): HF X 1850 (joins SM_ShipExt_Hull seamlessly) to the rounded point at X 2545 (sphere r 25 round (2520, 0, 30): the tip droops near floor level so it stays under the pilot\'s 10 deg sightline). Stations: rounded superellipses through the brief\'s top / bottom / half-width (widest at 45 % of the height, exponent 2.5 to 2.0); below the widest line the hull\'s own section (straight side, r 30 chine, belly) carries on to X 2120 and blends into the superellipse by X 2275 (Review 1: the cockpit\'s lower walls stay inside), 32 segments round, 33 stations; the windshield planes (front 40 deg, sides turned 45 deg about the hinge lines) are flats 10 cm outside the glass (the inside skin + reveal close the gap), blended back into the round over X 2275-2350. Four pane openings with chrome frames 4 wide / 2 proud. A chrome trim ring 3 wide at the hull join. Livery: the orange stripe swoops from the flanks (Z 185-215) down each cheek under the side panes and narrows to a point at about (2500, +-40, 35); GS-112 (Ink, cap 26) on each cheek aft of the side pane, clear of the stripe and the rails. Pivot = HF origin. Sockets Dent (starboard shoulder by the windshield spur, +Z out), PlateSeat_Out, Hole_Out, JobPoint (over the copilot pane\'s hole point on the glass\'s outer face, +Z out along the pane\'s outer normal). UCX: three convex hulls (shoulder 1850-2191, windshield 2191-2350, tip 2350-2545).')
+    a = Asset('SM_ShipExt_NoseCone', 'Nose cone (ship layout; SM_ShipExt_Nose retires): HF X 1850 (joins SM_ShipExt_Hull seamlessly) to the rounded point at X 2545 (sphere r 25 round (2520, 0, 30): the tip droops near floor level so it stays under the pilot\'s 10 deg sightline). Stations: rounded superellipses through the brief\'s top / bottom / half-width (widest at 45 % of the height, exponent 2.5 to 2.0); below the widest line the hull\'s own section (straight side, r 30 chine, belly) carries on to X 2120 and blends into the superellipse by X 2275 (Review 1: the cockpit\'s lower walls stay inside), 32 segments round, 33 stations; the windshield planes (front 40 deg, sides turned 45 deg about the hinge lines) are flats 10 cm outside the glass (the inside skin + reveal close the gap), blended back into the round over X 2275-2350. Four pane openings with chrome frames 4 wide / 2 proud. A chrome trim ring 3 wide at the hull join. Livery: the orange stripe swoops from the flanks (Z 185-215) down each cheek under the side panes and narrows to a point at about (2500, +-40, 35); GS-112 (Ink, cap 26) on each cheek aft of the side pane, clear of the stripe and the rails. Pivot = HF origin. Sockets Dent (starboard shoulder by the windshield spur, +Z out), PlateSeat_Out, Hole_Out, JobPoint (over the copilot pane\'s hole point on the glass\'s outer face, +Z out along the pane\'s outer normal). UCX: a shell of thin convex slabs on the skin from X 1850 to 2350 (2 cm in from the skin, at most about 5 cm with the chord sag; nothing inside the cockpit), one hull for the tip 2350-2545.')
     phis = [-90 + 360 * k / CONE_NSEG for k in range(CONE_NSEG)]
     rows = [[cone_pt(X, ph) for ph in phis] for X in CONE_XS]
     out_fn = lambda c: Vector((0, c.y, c.z - 0.6)) if c.x < 24.0 else (c - Vector((25.20, 0, 0.30)))
@@ -1378,10 +1378,38 @@ def _sl_cone():
     hole = PF_S @ Vector((OV_HOLE[0], OV_HOLE[1], -0.002))
     for nm in ('PlateSeat_Out', 'Hole_Out', 'JobPoint'):
         a.socket(nm, mat=m_on(tuple(hole), tuple(WS_V), tuple(-WS_N)))
-    # collision: three convex hulls of the stations
-    for x0, x1 in ((1850, 2191), (2191, 2350), (2350, 2545)):
-        pts = [tuple(cone_pt(X, ph)) for X in CONE_XS if x0 <= X <= x1 for ph in phis[::2]]
-        a.col_hull(pts)
+    # collision (in-level fix: the three solid hulls filled the cockpit): a shell of thin convex slabs on the skin round
+    # the cockpit (X 1850-2350): each slab is the skin and the skin 2 cm in along its normal over a run of stations and
+    # of the 32 segments, merged while the inner chord sags 1.5 cm or less (so no slab reaches more than about 5 cm in;
+    # the cockpit shell is 6+ cm inside the skin); the pane openings are covered (the shell has a box per pane too).
+    # The tip forward of the glass (X 2350-2545) stays one hull. LAYOUT NOSECOL checks the cockpit's inside is clear.
+    COL_T, SAG = 0.02, 0.015
+    n_ = CONE_NSEG
+    XS_ = [X for X in CONE_XS if X <= 2350]
+    P_ = {X: [cone_pt(X, ph) for ph in phis] for X in XS_}
+    I_ = {X: [P_[X][k] - cone_norm(X, phis[k]) * COL_T for k in range(n_)] for X in XS_}
+    bands, i0 = [], 0
+    while i0 < len(XS_) - 1:
+        i1 = i0 + 1
+        while i1 + 1 < len(XS_) and all(seg_dist(I_[XS_[m]][k], I_[XS_[i0]][k], I_[XS_[i1 + 1]][k]) <= SAG
+                                        for m in range(i0 + 1, i1 + 1) for k in range(n_)):
+            i1 += 1
+        bands.append(XS_[i0:i1 + 1])
+        i0 = i1
+    nslab = 0
+    for Xb in bands:
+        k0 = 0
+        while k0 < n_:
+            k1 = k0 + 1
+            while k1 < n_ and all(seg_dist(I_[X][m % n_], I_[X][k0 % n_], I_[X][(k1 + 1) % n_]) <= SAG
+                                  for X in Xb for m in range(k0 + 1, k1 + 1)):
+                k1 += 1
+            ks = [k % n_ for k in range(k0, k1 + 1)]
+            a.col_hull([tuple(v) for X in Xb for k in ks for v in (P_[X][k], I_[X][k])])
+            nslab += 1
+            k0 = k1
+    a.col_hull([tuple(cone_pt(X, ph)) for X in CONE_XS if X >= 2350 for ph in phis[::2]])
+    SHIPL['cone_slabs'] = (len(bands), nslab)
     SHIPL['cone_rows'] = rows
 
 
@@ -1422,22 +1450,22 @@ def _sl_wings():
 
 
 POD_Y, POD_Z, POD_R = 3.10, 0.04, 0.34
-POD_DX = 0.78                                     # placement fix (plan section 18): the pods moved 78 forward so the nozzle
-#                                                   mouth (X -2) is ahead of the aft face (X 0) and clear of the dock
-POD_PIV = (1.00 + POD_DX, 0.665)                  # pylon root inside the wing's underside (HF X 178, Z 66.5)
+POD_DX = 0.83                                     # placement fix (plan section 18 and the in-level test): the pods moved 83
+#                                                   forward so the nozzle mouth (X +3) is ahead of the aft face (X 0), clear of the dock
+POD_PIV = (1.00 + POD_DX, 0.665)                  # pylon root inside the wing's underside (HF X 183, Z 66.5)
 POD_KINK = 0.45
 POD_X0, POD_X1 = -0.80 + POD_DX, 1.60 + POD_DX    # pod extents along HF X (nozzle mouth, nose tip)
 
 
 def _sl_pods():
-    rt = rebuild('SM_ThrusterPod_Root', 'Engine pod pylon, upper half (ship layout rebuild; placement fix: 78 forward, root raised into the wing): a slate streamlined strut 80 chord x 8 thick from the wing\'s underside down to the Kink (Z 45), its top in a slate fairing pad 90 x 14 x 4.5 sunk 3 into the wing\'s underside (the wing\'s underside there is Z 64-68). Port pod pivot at HF (178, -310, 66.5) [Blender y +3.10]; the starboard pod is the same pair placed with scale Y -1 (as built). +X forward, +Z up. Socket Kink (SM_ThrusterPod_Tip). UCX: one box.')
+    rt = rebuild('SM_ThrusterPod_Root', 'Engine pod pylon, upper half (ship layout rebuild; placement fix: 83 forward, root raised into the wing): a slate streamlined strut 80 chord x 8 thick from the wing\'s underside down to the Kink (Z 45), its top in a slate fairing pad 90 x 14 x 4.5 sunk 3 into the wing\'s underside (the wing\'s underside there is Z 64-68). Port pod pivot at HF (183, -310, 66.5) [Blender y +3.10]; the starboard pod is the same pair placed with scale Y -1 (as built). +X forward, +Z up. Socket Kink (SM_ThrusterPod_Tip). UCX: one box.')
     strut = [(0.40, 0.0), (0.27, 0.03), (0.0, 0.04), (-0.27, 0.032), (-0.40, 0.0), (-0.27, -0.032), (0.0, -0.04), (0.27, -0.03)]
     kz = POD_KINK - POD_PIV[1]
     rt.add(bm_extrude(strut, kz, 0.0), 'PanelSlate', smooth_angle=50)
     rt.add(bm_extrude(rrect(0.90, 0.14, 0.05, 3), -0.015, 0.03, cham=0.006), 'PanelSlate')     # top sunk in the wing
     rt.socket('Kink', (0, 0, kz))
     rt.col((0.80, 0.08, -kz), (0, 0, kz / 2))
-    tp = rebuild('SM_ThrusterPod_Tip', 'Engine pod (ship layout rebuild: the main engines, under each wing): the lower pylon (slate strut 80 chord, Z 45 down to the pod) and a bullet pod 240 long, r 34, axis at HF Y +-310, Z 4, from the nozzle mouth at X -2 to the nose at X 238 (placement fix: 78 forward of the first build; the mesh is unchanged about its Kink pivot): Hull Cream body with a boat-tail, a chrome intake ring r 28 round a Shuttle Orange nose cone, an orange band r 34.5 x 6 at mid-length, a flared chrome nozzle bell (r 26 at X -40 to the mouth r 32 at X -80, 16 segments) with an Ink throat. Pod bottom at Z -30. One mesh for both pods (SM_ThrusterPod_Letter_P / _S at socket Letter). Pivot = the Kink socket (it turns there: Broken = 25 deg). Sockets Dent (pod top, +Z out), Smoke and Exhaust (the nozzle mouth, +X aft), JobPoint (inboard side at X 40, facing inboard), Splint (the kink, +X along the pylon), Letter (outboard side, mid-length). UCX: one capsule hull.')
+    tp = rebuild('SM_ThrusterPod_Tip', 'Engine pod (ship layout rebuild: the main engines, under each wing): the lower pylon (slate strut 80 chord, Z 45 down to the pod) and a bullet pod 240 long, r 34, axis at HF Y +-310, Z 4, from the nozzle mouth at X +3 to the nose at X 243 (placement fix: 83 forward of the first build; the mesh is unchanged about its Kink pivot): Hull Cream body with a boat-tail, a chrome intake ring r 28 round a Shuttle Orange nose cone, an orange band r 34.5 x 6 at mid-length, a flared chrome nozzle bell (r 26 at X -40 to the mouth r 32 at X -80, 16 segments) with an Ink throat. Pod bottom at Z -30. One mesh for both pods (SM_ThrusterPod_Letter_P / _S at socket Letter). Pivot = the Kink socket (it turns there: Broken = 25 deg). Sockets Dent (pod top, +Z out), Smoke and Exhaust (the nozzle mouth, +X aft), JobPoint (inboard side at X 40, facing inboard), Splint (the kink, +X along the pylon), Letter (outboard side, mid-length). UCX: one capsule hull.')
     K = Vector((POD_PIV[0] - POD_DX, 0, POD_KINK))  # the mesh is built at the first build's HF X; POD_DX moves the placement
     L = lambda x, z: (x - K.x, z - K.z)
     tp.add(bm_extrude(strut, POD_Z + POD_R - 0.02 - K.z, 0.0), 'PanelSlate', smooth_angle=50, mat=T(-0.0, 0, 0))
@@ -1772,6 +1800,43 @@ def ship_post_build():
         if d < worst:
             worst, wp = d, p
     print(f'LAYOUT CONSOLE clearance to the cockpit skin: {worst * 100:.1f} cm (>= 5) at deck ({(wp.x - 22.10) * 100:.0f}, {wp.y * 100:.0f}, {wp.z * 100:.0f})')
+    # LAYOUT NOSECOL: no nose cone collision hull may hold a point of the cockpit's inside (samples from each shell row's
+    # centre out to 97 % of the way to the panelling, every row of the shell)
+    planes = []
+    ctrl = [tuple(cone_pt(X, -90 + 360 * k / CONE_NSEG)) for X in CONE_XS if 1850 <= X <= 2191 for k in range(0, CONE_NSEG, 2)]
+    for pts in ASSETS['SM_ShipExt_NoseCone'].hulls + [ctrl]:
+        hb = bmesh.new()
+        for q in pts:
+            hb.verts.new(q)
+        bmesh.ops.convex_hull(hb, input=hb.verts)
+        hb.normal_update()                            # convex_hull leaves the face normals unset
+        cen = sum((v.co for v in hb.verts), Vector()) / len(hb.verts)
+        pl = []
+        for f in hb.faces:
+            nn = f.normal.copy()
+            if nn.length < 0.5:
+                continue
+            if nn.dot(f.calc_center_median() - cen) < 0:
+                nn = -nn
+            pl.append((f.calc_center_median(), nn))
+        planes.append(pl)
+        hb.free()
+    ctrl_pl = planes.pop()                          # control: the first build's solid shoulder hull must catch samples
+    chits = 0
+    hits, ns, worst = 0, 0, None
+    for X, row in zip(CK_XS, ck_rows()):
+        c = Vector((X / 100.0, 0, CK_ZC))
+        for q in row + [Vector((X / 100.0, 0, 0.0))]:
+            for t in (0.0, 0.25, 0.5, 0.75, 0.9, 0.97):
+                v = c.lerp(q, t)
+                ns += 1
+                chits += all((v - P).dot(nn) < -0.001 for P, nn in ctrl_pl)
+                if any(all((v - P).dot(nn) < -0.001 for P, nn in pl) for pl in planes):
+                    hits += 1
+                    worst = worst or v
+    nb, nsl = SHIPL['cone_slabs']
+    print(f'LAYOUT NOSECOL {len(planes)} nose cone hulls ({nsl} skin slabs in {nb} bands + the tip): {hits} of {ns} cockpit-inside samples '
+          f'inside a hull (must be 0; control: the first build\'s solid shoulder hull holds {chits})' + (f'; first at HF ({worst.x * 100:.0f}, {-worst.y * 100:.0f}, {worst.z * 100:.0f})' if worst else ''))
     gp = ws_planes(0.0)
     for nm, off in (('SM_Ship_CockpitShell', CK_X0), ('SM_FlightDeck_Console', 22.10)):
         w_, wp_, n_, offs = 9.0, None, 0, set()

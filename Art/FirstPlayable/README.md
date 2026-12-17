@@ -1548,9 +1548,9 @@ before the redesign (10-15, 20-24) are not re-rendered: they show the old layout
 | `SM_Zone_Junk_Tray` / `_Tape` / `_Foil` (re-posed on the slanted pane) | 396, 280, 36 | as before | as before |
 | `SM_Airlock_InnerDoor_Frame` (rebuilt: no arc cheeks, flat AIRLOCK sign, bold Ink letters) | 1064 | as before | as before |
 | `SM_ShipExt_Hull` (rebuilt) | 5090 / 6000 | skin slabs, aft face round the door | Zone_Hold_Out, Zone_CabinPort_Out, Zone_CabinStarboard_Out |
-| `SM_ShipExt_NoseCone` | 2741 / 3000 | 3 convex hulls | Dent, PlateSeat_Out, Hole_Out, JobPoint (the outside nose job, over the inside hole on the copilot pane) |
+| `SM_ShipExt_NoseCone` | 2741 / 3000 | a shell of 238 thin skin slabs round the cockpit (X 1850-2350) + 1 tip hull (in-level fix: the 3 solid hulls filled the cockpit) | Dent, PlateSeat_Out, Hole_Out, JobPoint (the outside nose job, over the inside hole on the copilot pane) |
 | `SM_ShipExt_Wing` (rebuilt) | 168 / 1200 | 1 hull per wing | - |
-| `SM_ThrusterPod_Root` / `_Tip` (rebuilt: under-wing engine pods; placed 78 forward, the root's pad sunk in the wing) | 120 / 300, 680 / 1400 | 1 box, 1 capsule hull | Kink; Dent, Smoke, Exhaust, JobPoint, Splint, Letter |
+| `SM_ThrusterPod_Root` / `_Tip` (rebuilt: under-wing engine pods; placed 83 forward, the root's pad sunk in the wing) | 120 / 300, 680 / 1400 | 1 box, 1 capsule hull | Kink; Dent, Smoke, Exhaust, JobPoint, Splint, Letter |
 | `SM_ShipExt_AntennaMast` (pivot moved to the flange) | 324 | 1 box | DishSeat, JobPoint, CablePoint |
 | `SM_ShipExt_RearDoorRing` | 812 / 1200 | none (the hull's aft face has it) | HomeLamp, DoorPlane |
 | `SM_ShipExt_PillboxCap` | **619 / 600** | 1 hull | - |
@@ -1609,7 +1609,7 @@ name is kept; most moved (the console is wider and the throttle and AUTO moved t
 | `SM_ShipExt_Hull`, `_NoseCone`, `_Wing`, `_RearDoorRing` | origin | (0, -400, 35) | yaw -90; `SM_ShipExt_Fin` 10 up |
 | `SM_ShipExt_AntennaMast` | (450, 0, 370) | (0, -850, 405) | dish at DishSeat |
 | `SM_ShipExt_PillboxCap` | (1500, 0, 370) | (0, -1900, 405) | |
-| Pods: `SM_ThrusterPod_Root` | port (178, -310, 66.5); starboard mirrored (scale Y -1) | (-310, -578, 101.5) / (310, -578, 101.5) | Tip at Root's Kink, letter at Tip's Letter (placement fix: was (100, -310, 52); the pod now runs X -2 to 238, ahead of the aft face) |
+| Pods: `SM_ThrusterPod_Root` | port (183, -310, 66.5); starboard mirrored (scale Y -1) | (-310, -583, 101.5) / (310, -583, 101.5) | Tip at Root's Kink, letter at Tip's Letter (placement fix: was (100, -310, 52); the pod now runs X +3 to 243, ahead of the aft face) |
 | Outer zone plates | hull Zone_*_Out; engine bay flat plate at (-10, 158, 120) facing aft | (158, -390, 155) | |
 | D-rings | (30, -88 / +88, 110) inside the door jambs | (-88 / 88, -430, 145) | |
 
@@ -1629,6 +1629,11 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
 - `LAYOUT SKIN`: 0 shell and 0 console vertices within 5 cm of the nose cone's skin or outside it (closest 6.0 cm,
   the shell's floor corner at HF (1980, -196, 0); the console 19 cm); the pane reveals and frames reach the skin by design
   and are skipped (outside the glass planes).
+- `LAYOUT NOSECOL`: 0 of 7,104 samples of the cockpit's inside (from each shell row's centre out to 97 % of the way to
+  the panelling) sit inside a nose cone collision hull (control: the first build's solid shoulder hull held 5,184).
+  The slabs are the skin and the skin 2 cm in, merged over stations and segments while the inner chord sags 1.5 cm or
+  less; `import_to_unreal.py` sets the cone's collision complexity back to Default (undoing the Complex-as-Simple
+  stopgap).
 - `LAYOUT HOOD`: 0 of 25 rays from each eye to the upper bezels of the five hood dials hit the console.
 - Side pane from PilotEye: 19-49 deg left, -16 to +12 deg (brief about 40-75 / -10 to +15): a consequence of the
   brief's hinge-line geometry, not a build error.
@@ -1649,7 +1654,8 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
 - DOORS & AIR plate 26 tall; `SM_ZoneOut_Reglazed` not rebuilt; helmet bands keep the neck-ring pivot; master's
   intact mast, dish and nozzle kept as the base states of the torn / bent / scorched swaps.
 - Cone: 32 segments and 33 stations (brief 24 / 20) so the windshield flats blend cleanly; GS-112 aft of the side pane.
-- Placement fixes (plan section 18): the pods sit 78 further forward (nothing aft of the aft face); the nose job stays
+- Placement fixes (plan section 18 and the in-level test): the pods sit 83 further forward (the nozzle mouth at X +3,
+  ahead of the aft face and the berth's deck and hull rails); the nose job stays
   over the copilot pane's hole point (brief section 10) and its path comes under the 27 m rule from the rail changes: the
   spurs meet the windshield top rail over the panes' middles, not at its ends, and take the chord over the shoulder, and
   the arch legs lean out (brief: vertical).
