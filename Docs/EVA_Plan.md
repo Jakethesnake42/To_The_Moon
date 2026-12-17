@@ -170,7 +170,7 @@ The plan's point 4: bodies outside the hull get the same felt push as loose thin
   throws an unbraced spacewalker off the rail with that push as velocity. They float to the end of the tether and
   bounce. A braced one only sways. AUTO never kicks inside, so AUTO never shakes anyone off. **[Claude, 17 Dec 2026]**
 - Lane wall bumps shake everyone outside off their rail (unless braced), same as they kick inside.
-- **The CREW OUTSIDE lamp:** an amber lamp with a spacewalker icon on the flight console, lit while anyone is outside
+- **The CREW OUTSIDE lamp:** a Signal Blue diamond lamp on the flight console (status info, not damage: orange glow means "damaged but holding" on the hull board), lit while anyone is outside
   the hatch, and the pilot panel line "2 crew outside". Clipped and on the hull = steady; anyone adrift = flashing with a
   buzzer. The pilot always knows.
 
@@ -369,10 +369,10 @@ art-director brief, pipeline-artist builds (the art thread of 17 Dec 2026 is alr
   chest box with lamp, belt with clips), the tether cable look.
 - **Outside tools:** hull mallet (2 kg), rivet gun (3 kg, battery), scraper (1 kg, long handle), pry bar (3 kg), the
   existing wrench; lanyard cord; hull plate (1 m, 6 kg) and a riveted-plate decal set for Fixed zones.
-- **Hull exterior:** grab rail kit (straight, 90° corner, T-junction; orange and teal stripes), rail spurs to the
+- **Hull exterior:** grab rail kit (straight, 90° corner, T-junction; Hi-Vis yellow with Cabin Teal bands, since Hi-Vis is the one "grab this" colour), rail spurs to the
   thrusters, antenna mast and nozzle; antenna dish (10 kg) with its cable and a mast socket; bent and straight thruster
   pod variants (F3 has the states).
-- **Flight console:** CREW OUTSIDE lamp (amber, spacewalker icon).
+- **Flight console:** CREW OUTSIDE lamp (Signal Blue diamond; see `Docs/Art/HazardsEVA_Brief.md`).
 - **VFX:** puff jets, rivet sparks, mallet clang dust, junk peeling off and tumbling, frost on the airlock porthole, the
   airlock cycle hiss.
 - **Sounds:** muffled outside sound (only your own breathing, clangs through the suit, radio crackle), airlock cycle,
