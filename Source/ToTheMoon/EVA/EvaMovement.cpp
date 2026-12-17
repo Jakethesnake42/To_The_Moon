@@ -27,6 +27,20 @@ namespace TTMEvaMoveLocal
 	/** A rail end counts as an end within this distance (cm): no branching off past it. */
 	constexpr float TTMEvaMoveRailEndCm = 1.0f;
 
+	/** Which way Rail leads from Distance going Sign (+1 or -1): toward its point FEvaPhysicsTuning::RailHeadingLookAheadCm
+	 *  further on (clamped at its end), so a short hook round a corner does not count as "backwards". Zero at the end. */
+	FVector TTMEvaMoveRailHeading(const AGrabRail& Rail, float Distance, float Sign, float LookAheadCm)
+	{
+		const float Here = Rail.NormalizeDistance(Distance);
+		if (!Rail.IsClosedLoop() && ((Sign > 0.0f && Here >= Rail.GetLengthCm() - TTMEvaMoveRailEndCm)
+			|| (Sign < 0.0f && Here <= TTMEvaMoveRailEndCm)))
+		{
+			return FVector::ZeroVector;
+		}
+		const FVector Ahead = Rail.GetPointAt(Here + Sign * LookAheadCm) - Rail.GetPointAt(Here);
+		return Ahead.SizeSquared() > 1.0 ? Ahead.GetSafeNormal() : Rail.GetTangentAt(Here) * Sign;
+	}
+
 	/** A pull back inside the tether's limit through the hatch plane goes at most this far per move (cm). */
 	constexpr float TTMEvaMoveHatchPullStepCm = 50.0f;
 
@@ -495,7 +509,19 @@ void FEvaMovementSim::PhysRail(UToTheMoonCharacterMovementComponent& Move, float
 	const FVector ViewRight = FRotationMatrix(Move.EvaMoveView).GetUnitAxis(EAxis::Y);
 
 	const bool bBraced = (Move.EvaMoveFlags & TTMEvaMoveFlag::Brace) != 0;
-	float Steer = FMath::Clamp(T.RailAlongInputGain * static_cast<float>(FVector::DotProduct(ViewDir, Tangent)), -1.0f, 1.0f);
+	// Which way W takes you: where the rail leads each way over the look-ahead, against the view
+	FVector LeadsPlus = TTMEvaMoveRailHeading(*Rail, Distance, 1.0f, T.RailHeadingLookAheadCm);
+	FVector LeadsMinus = TTMEvaMoveRailHeading(*Rail, Distance, -1.0f, T.RailHeadingLookAheadCm);
+	if (LeadsPlus.IsNearlyZero())
+	{
+		LeadsPlus = LeadsMinus.IsNearlyZero() ? Tangent : -LeadsMinus;
+	}
+	if (LeadsMinus.IsNearlyZero())
+	{
+		LeadsMinus = -LeadsPlus;
+	}
+	float Steer = FMath::Clamp(T.RailAlongInputGain * 0.5f * static_cast<float>(FVector::DotProduct(ViewDir, LeadsPlus) - FVector::DotProduct(ViewDir, LeadsMinus)),
+		-1.0f, 1.0f);
 	// Round a bend: the rail turns across the view, but a climb already under way carries on the same way
 	const float WasAlong = static_cast<float>(FVector::DotProduct(Move.Velocity, Tangent));
 	if (InputForward != 0.0f && FMath::Abs(Steer) < T.RailBendCarry && FMath::Abs(WasAlong) > TTMEvaMoveBendCarryMinSpeedCmS)
@@ -519,7 +545,7 @@ void FEvaMovementSim::PhysRail(UToTheMoonCharacterMovementComponent& Move, float
 		const bool bAtRailEnd = !Rail->IsClosedLoop() && ((AlongSpeed > 0.0f && NewDistance >= Rail->GetLengthCm() - TTMEvaMoveRailEndCm)
 			|| (AlongSpeed < 0.0f && NewDistance <= TTMEvaMoveRailEndCm));
 		float BestScore = bAtRailEnd ? -1.0f - T.RailJunctionSwitchMargin - 1.0f
-			: static_cast<float>(FVector::DotProduct(ViewDir, Rail->GetTangentAt(NewDistance) * FMath::Sign(AlongSpeed)));
+			: static_cast<float>(FVector::DotProduct(ViewDir, TTMEvaMoveRailHeading(*Rail, NewDistance, FMath::Sign(AlongSpeed), T.RailHeadingLookAheadCm)));
 		const TArray<TWeakObjectPtr<AGrabRail>>& Rails = Eva->GetRails();
 		for (int32 Index = 0; Index < Rails.Num() && Index < 255; ++Index)
 		{
@@ -533,15 +559,15 @@ void FEvaMovementSim::PhysRail(UToTheMoonCharacterMovementComponent& Move, float
 			{
 				continue;
 			}
-			const FVector OtherTangent = Other->GetTangentAt(OtherDistance);
 			for (const float Sign : { 1.0f, -1.0f })
 			{
-				if (!Other->IsClosedLoop() && ((Sign > 0.0f && OtherDistance >= Other->GetLengthCm() - TTMEvaMoveRailEndCm)
-					|| (Sign < 0.0f && OtherDistance <= TTMEvaMoveRailEndCm)))
+				// Where that branch leads (a flank rail's start hooks aft round the corner first, then runs to the nose)
+				const FVector Leads = TTMEvaMoveRailHeading(*Other, OtherDistance, Sign, T.RailHeadingLookAheadCm);
+				if (Leads.IsNearlyZero())
 				{
-					continue;
+					continue;	// its end: nowhere to go that way
 				}
-				const float Score = static_cast<float>(FVector::DotProduct(ViewDir, OtherTangent * Sign));
+				const float Score = static_cast<float>(FVector::DotProduct(ViewDir, Leads));
 				if (Score > BestScore + T.RailJunctionSwitchMargin)
 				{
 					BestScore = Score;

@@ -896,7 +896,11 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
 		DraftAccelG = bInBurst ? DraftTuning.BurstAccelG : DraftTuning.SteadyAccelG;
 	}
-	if (NetState.bDrafting && bDraftVented != bLoggedDraftVented)
+	if (!NetState.bDrafting)
+	{
+		bLoggedDraftVented = false;	// every draft (each door opening) logs its own "quiet" line
+	}
+	else if (bDraftVented != bLoggedDraftVented)
 	{
 		bLoggedDraftVented = bDraftVented;
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft %s"), bDraftVented ? TEXT("quiet: the hold is vented by the airlock cycle (no air)")
@@ -1062,8 +1066,22 @@ bool AShipInteriorVolume::ProbeBodyEmbedded(const UPrimitiveComponent* Body) con
 	const FTransform& Transform = Body->GetComponentTransform();
 	const FVector Centre = Transform.GetLocation() + Transform.GetRotation().RotateVector(LocalBox.GetCenter());
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeEmbedProbe), false, Body->GetOwner());
-	return World->OverlapAnyTestByObjectType(Centre, Transform.GetRotation(), FCollisionObjectQueryParams(ECC_WorldStatic),
+	TArray<FOverlapResult> Overlaps;
+	World->OverlapMultiByObjectType(Overlaps, Centre, Transform.GetRotation(), FCollisionObjectQueryParams(ECC_WorldStatic),
 		FCollisionShape::MakeBox(ProbeHalf), Params);
+	// Only hull that blocks this body counts: pawn-only walls (the rear door's PawnBlocker in space) and other static
+	// shapes the body passes through are not "the hull"
+	const ECollisionChannel BodyChannel = Body->GetCollisionObjectType();
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		const UPrimitiveComponent* Other = Overlap.GetComponent();
+		if (Other && Other->GetCollisionResponseToChannel(BodyChannel) == ECR_Block
+			&& Body->GetCollisionResponseToChannel(Other->GetCollisionObjectType()) == ECR_Block)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 FTransform AShipInteriorVolume::FindRescueTransform(const UPrimitiveComponent* Body, const FLooseBodyGuard& Guard, bool bUseSafe) const

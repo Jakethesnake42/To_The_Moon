@@ -752,7 +752,7 @@ void UAsteroidFieldComponent::ResolveContact(int32 RockIndex, const FAsteroidRoc
 		const FVector Offset = Spec.bCompoundHull ? HullPoint.SurfaceM - Spec.HullShape.HullFrameOriginM
 			: HullPoint.SurfaceM - FVector(Spec.HullCentreOffsetM, 0.0f, 0.0f);
 		const TCHAR* PartName = HullPoint.Part == EAsteroidHullPart::Pod ? TEXT("pod")
-			: (HullPoint.Part == EAsteroidHullPart::Wing ? TEXT("wing") : TEXT("body"));
+			: (HullPoint.Part == EAsteroidHullPart::Wing ? TEXT("wing") : (HullPoint.Part == EAsteroidHullPart::Cone ? TEXT("cone") : TEXT("body")));
 		UE_LOG(LogAsteroidField, Log, TEXT("[Field] HIT: %s %s #%d on %s, %s at %.0f m/s (%s at %s X %+.1f, R %+.1f, U %+.1f m; normal %.2f %.2f %.2f)%s%s."),
 			AsteroidField::SizeName(Rock.Size), AsteroidField::KindName(Rock.Kind), RockIndex, ZoneId,
 			bHeavy ? TEXT("HEAVY") : TEXT("light"), Closing, PartName, Spec.bCompoundHull ? TEXT("HF") : TEXT("capsule"),

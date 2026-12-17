@@ -33,10 +33,12 @@ enum class ETTMEvaMoveSound : uint8
 /**
  *  The tether's path (Docs/EVA_Plan.md "The tether"): from the reel's D-ring (in the airlock room) to the pawn, through
  *  the outer hatch's centre while the pawn is in front of the hatch plane, so a line never cuts through the hull at the
- *  hatch. A pawn outside the ship (an EVA mode, bOutside) but behind the hatch plane (beside the blister, on the hull
- *  aft of it) has the line wrapped over the hatch rim (HatchWrapRadiusCm), never straight through the hull to the
- *  D-ring; only a pawn in the doorway itself (within the rim) runs straight to the D-ring.
- *  Not a rope: a maximum length along this path. Any side; the movement passes its own mode, so owner and server agree.
+ *  hatch. A pawn outside the ship (an EVA mode, bOutside) but behind the hatch plane (forward of the aft face: on the
+ *  flanks, the crown, under the belly) has the line wrapped round the hull: across the aft face to its edge, then along
+ *  the outside of the hull's section prism (FEvaPhysicsTuning "Hull wrap"), bending at each edge of the section it
+ *  crosses, the shortest such way. A pawn inside the section (the doorway itself) runs straight to the D-ring.
+ *  Not a rope: a maximum length along this path. Any side, deterministic (level data and config only); the movement passes
+ *  its own mode, so owner and server agree.
  */
 struct FTTMEvaTetherPath
 {
@@ -44,7 +46,7 @@ struct FTTMEvaTetherPath
 	FVector Hatch = FVector::ZeroVector;
 	FVector HatchNormal = FVector::ZeroVector;
 	bool bHasHatch = false;
-	/** The pawn is outside the ship (EVA rail or float): behind the hatch plane, the line wraps over the rim. */
+	/** The pawn is outside the ship (EVA rail or float): behind the hatch plane, the line wraps round the hull. */
 	bool bOutside = false;
 	/** D-ring to hatch centre (cm). */
 	float InsideLegCm = 0.0f;
@@ -52,20 +54,36 @@ struct FTTMEvaTetherPath
 	float WrapRadiusCm = 100.0f;
 	float ReelClearCm = 60.0f;
 
-	/** Does the line run out through the hatch to P (in front of the hatch plane, or wrapped over its rim)? */
+	/** The hull's outside section in the hatch frame (X along HullRight, Y along HullUp, cm from the hatch centre),
+	 *  convex, counter-clockwise, skin standoff included; built in Make. Its perimeter at each corner (Perimeter[0] = 0). */
+	TArray<FVector2D, TInlineAllocator<16>> Section;
+	TArray<float, TInlineAllocator<17>> Perimeter;
+	FVector HullRight = FVector::RightVector;
+	FVector HullUp = FVector::UpVector;
+	/** How far forward of the hatch plane the section is the real hull (cm; the cone starts there). */
+	float PrismLengthCm = 1850.0f;
+
+	/** The bends after the hatch centre (the aft face's edge, then the hull's corners on the way) for a wrapped line to P. */
+	using FBends = TArray<FVector, TInlineAllocator<16>>;
+
+	/** Does the line run out through the hatch to P (in front of the hatch plane, or wrapped round the hull)? */
 	bool IsViaHatch(const FVector& P) const;
 
-	/** Outside and behind the hatch plane, off the doorway: the rim point the line wraps over (the extra bend). */
+	/** Outside, behind the hatch plane and outside the hull's section: the bends of the wrap (OutBends, after the hatch
+	 *  centre). False: no wrap. */
+	bool GetWrapBends(const FVector& P, FBends& OutBends) const;
+
+	/** The last bend of the wrap (compatibility). */
 	bool GetWrapPoint(const FVector& P, FVector& OutRim) const;
 
 	/** The line out to P (cm). */
 	float LengthTo(const FVector& P) const;
 
-	/** The last bend of the line before P (the rim point when wrapped, the hatch centre outside, else the D-ring). */
+	/** The last bend of the line before P (the last wrap bend, the hatch centre outside, else the D-ring). */
 	FVector AnchorFor(const FVector& P) const;
 
-	/** Where self-reel pulls a pawn at P: the hatch centre, except from behind the plane or close beside it, where it
-	 *  first goes out to ReelClearCm in front of the plane (never into the blister or the hull). */
+	/** Where self-reel pulls a pawn at P: the hatch centre from in front of it; round the hull, the last bend pushed out
+	 *  ReelClearCm off the skin (never into the hull); in the doorway, the D-ring. */
 	FVector ReelAimFor(const FVector& P) const;
 
 	/** If P is past the line's end, the nearest allowed spot (OutTarget) and the unit direction the line pulls against

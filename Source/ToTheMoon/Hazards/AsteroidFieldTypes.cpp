@@ -190,7 +190,8 @@ namespace TTMAsteroidTypesLocal
 
 	EAsteroidHullPart AsteroidHullPartKind(int32 Index)
 	{
-		return Index <= 2 ? EAsteroidHullPart::Body : (Index <= 4 ? EAsteroidHullPart::Pod : EAsteroidHullPart::Wing);
+		return Index == 0 ? EAsteroidHullPart::Body
+			: (Index <= 2 ? EAsteroidHullPart::Cone : (Index <= 4 ? EAsteroidHullPart::Pod : EAsteroidHullPart::Wing));
 	}
 
 	/** The nearest part at PointHf (hull frame) and its signed distance. */
@@ -304,6 +305,7 @@ void FAsteroidFieldSpec::Sanitize()
 
 	HullShape.Sanitize();
 	Fix(NoseFacingDeg, 0.0f, 90.0f);
+	Fix(NoseDeadOnRho, 0.0f, 1.0f);
 	Fix(BodyTopBottomHalfAngleDeg, 0.0f, 90.0f);
 	Fix(WingThrusterShare, 0.0f, 1.0f);
 	Fix(ScrapeCabinShare, 0.0f, 1.0f);
@@ -977,6 +979,19 @@ namespace AsteroidField
 			if (Hull.Part == EAsteroidHullPart::Wing)
 			{
 				return SideRoll < Spec.WingThrusterShare ? Thruster : EShipDamageZone::CargoHold;
+			}
+
+			// Dead on: a cone contact (forward of the fuselage) from a rock that came in close to the nose axis
+			if (Hull.Part == EAsteroidHullPart::Cone)
+			{
+				const FAsteroidHullShape& S = Spec.HullShape;
+				const FVector CentreHf = ContactShip - S.HullFrameOriginM;
+				const float SurfaceX = static_cast<float>((Hull.SurfaceM - S.HullFrameOriginM).X);
+				const float Off = static_cast<float>(FVector2D(CentreHf.Y, CentreHf.Z - S.FuselageCentreZM).Size());
+				if (SurfaceX > S.FuselageForeXM && Off < Spec.NoseDeadOnRho * (S.FuselageRadiusM + RockRadiusM))
+				{
+					return EShipDamageZone::Nose;
+				}
 			}
 
 			const float FacingCos = FMath::Cos(FMath::DegreesToRadians(Spec.NoseFacingDeg));

@@ -120,6 +120,12 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", ClampMax = "1"))
 	float RailBendCarry = 0.5f;
 
+	/** Which way a rail leads is judged over the next this-many cm of it, not by its direction at the hands: the flank
+	 *  rails start with a short hook round the aft corner (pointing aft), and judged at the hands they would never win a
+	 *  junction for a walker looking at the nose, or would steer him back. Used for the W/S steer and junction choices. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "1", Units = "Centimeters"))
+	float RailHeadingLookAheadCm = 100.0f;
+
 	// ---- Floating ----
 
 	/** Floating never goes faster than this relative to the ship (cm/s). Plan: 300. */
@@ -259,12 +265,43 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "30", Units = "Centimeters"))
 	float HatchCrossRadiusCm = 150.0f;
 
-	/** Outside and behind the hatch plane (forward of the aft face: on the flanks, the crown, under the belly): the line
-	 *  wraps over the door frame this far from the door's centre (cm), so it is never measured or pulled through the hull.
-	 *  The rear door is 180 x 230 (90 to the jambs, 115 to the top), so 100; anything outside the hull and forward of the
-	 *  aft face is at least 135 from the door centre. A pawn behind the plane within this is in the doorway itself. */
+	/** Self-reel from just aft of the door: the pull aims ReelClearCm out in front of the door, fading in from this far
+	 *  off the door's centre (cm). (The wrap round the hull itself is the Hull wrap section below.) */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "20", Units = "Centimeters"))
 	float HatchWrapRadiusCm = 100.0f;
+
+	/** The hull's outside section for the tether wrap (ship layout, Docs/Art/ShipLayout_Brief.md "The tube profile"), in
+	 *  hull-frame cm: walls at +-HullHalfWidthCm from HullFlankBottomZCm up to the arc centre, an arc round
+	 *  (0, HullArcCentreZCm) to the crown, a chine HullChineInsetCm in to the flat belly at HullBellyZCm. HatchCentreZCm is
+	 *  the hatch centre's height in the same frame (the rear door leaf's middle). The line from the hatch to a spacewalker
+	 *  forward of the aft face goes across the aft face to its edge and then along this prism's outside, never through it.
+	 *  HullSkinStandoffCm keeps the drawn line just off the skin. Ship-wide prism: the cone, wings and pods are not in it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "10", Units = "Centimeters"))
+	float HullHalfWidthCm = 220.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullArcCentreZCm = 150.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullFlankBottomZCm = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullBellyZCm = -20.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullChineInsetCm = 30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HatchCentreZCm = 115.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullSkinStandoffCm = 10.0f;
+
+	/** The section is the real hull this far forward of the aft face (cm; the cone starts at HF X 1850). A spacewalker
+	 *  inside the section nearer than this is in the doorway or the ship (straight to the D-ring); further forward, by the
+	 *  narrower cone, the line still wraps. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullPrismLengthCm = 1850.0f;
 
 	/** Self-reel (R) from behind the hatch plane or well off to the side of the door: first out to this far behind the
 	 *  aft face (cm), then in to the door, so the reel never pins you against the hull or the aft face's edge. */

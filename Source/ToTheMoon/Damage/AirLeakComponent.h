@@ -447,6 +447,9 @@ private:
 	int32 PeakPulledBodies = 0;
 	bool bWasLeaking = false;
 
+	/** Server: the pull census was logged for this leak (reset when no hole leaks). */
+	bool bLoggedPullCensus = false;
+
 	/** Server: counts for the log and the debug line. */
 	int32 LostCount = 0;
 	int32 PlugCount = 0;

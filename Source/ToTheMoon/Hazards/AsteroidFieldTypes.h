@@ -123,13 +123,13 @@ struct FAsteroidHullShape
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose", meta = (ClampMin = "0.05"))
 	float NoseTipRadiusM = 0.25f;
 
-	/** Engine pods (one each side at +-PodYM), tip to tip along X: moved 78 cm forward to clear the dock (ShipLayout_Plan
+	/** Engine pods (one each side at +-PodYM), tip to tip along X: moved 83 cm forward to clear the dock and the berth (ShipLayout_Plan
 	 *  section 18). The pylon up into the wing (X 1.38-2.18) is left out: the wing plate covers it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
-	float PodAftXM = -0.02f;
+	float PodAftXM = 0.03f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
-	float PodForeXM = 2.38f;
+	float PodForeXM = 2.43f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
 	float PodYM = 3.1f;
@@ -169,7 +169,8 @@ struct FAsteroidHullShape
 /** Which part of the hull a point is nearest to (not replicated; the zone rule and the logs). */
 enum class EAsteroidHullPart : uint8
 {
-	Body,	// fuselage and cone (and the whole capsule when bCompoundHull is off)
+	Body,	// the fuselage (and the whole capsule when bCompoundHull is off)
+	Cone,	// the nose cone (two tapered capsules)
 	Pod,
 	Wing
 };
@@ -392,12 +393,18 @@ struct FAsteroidFieldSpec
 	float SideThrusterShare = 0.4f;
 
 	// ---- Zones on the compound hull (bCompoundHull). Tuned with a Monte Carlo of the crossers at AUTO 120 m/s to about
-	// Nose 23, Antenna 16, Hold 16, each cabin 11, each thruster 9, EngineBay 5 percent (target 25/15/15/11/9/5). ----
+	// Nose 25, Antenna 15, Hold 16, each cabin 11-12, each thruster 8, EngineBay 5 percent (target 25/15/15/11/9/5). ----
 
-	/** A body contact whose normal is within this angle of straight ahead (the cone's face) is the Nose; of straight aft,
-	 *  the EngineBay. */
+	/** A body or cone contact whose normal is within this angle of straight ahead (the cone's face) is the Nose; of straight
+	 *  aft, the EngineBay. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits|Compound", meta = (ClampMin = "0", ClampMax = "90", Units = "Degrees"))
 	float NoseFacingDeg = 40.0f;
+
+	/** A rock that comes in dead on: a cone contact (forward of the fuselage) with the rock's centre within this share of
+	 *  (fuselage radius + rock radius) of the nose axis is the Nose, whatever way that bit of cone faces (the cone's top
+	 *  slope faces mostly up). Every cone contact as Nose would make it about 85 % of all hits. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits|Compound", meta = (ClampMin = "0", ClampMax = "1"))
+	float NoseDeadOnRho = 0.15f;
 
 	/** A body contact whose normal is within this angle of straight up is the Antenna (the roof), of straight down the
 	 *  CargoHold (the belly). */
