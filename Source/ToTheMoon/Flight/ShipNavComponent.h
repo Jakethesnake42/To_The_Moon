@@ -171,6 +171,13 @@ public:
 	/** The full smoothed state of this frame (what the exterior is drawn from). */
 	const FShipNavNetState& GetRenderState() const { return RenderState; }
 
+	/** Server: the sim state of the last fixed step (the asteroid field's NavRock / NavFieldNow read it). */
+	const FShipNavNetState& GetServerSimState() const { return Sim; }
+
+	/** Server (F4 asteroid hits): jolt the ship in Flight: adds yaw and roll rates (deg/s, they decay like any other rate)
+	 *  and takes SpeedLossMs off the speed. A jolt takes AUTO off its exact schedule (it steers back by itself). */
+	void ApplyHazardJolt(float YawDegS, float RollDegS, float SpeedLossMs, const TCHAR* Why);
+
 	/** Server: what a loose body in the cabin "feels" from the nav motion, ship frame (X nose, Y right, Z up), cm/s^2,
 	 *  pointing the way it is pushed (ComputeShipFeltSample on the sim: bank tilt downhill, throttle fore/aft). Zero on
 	 *  clients (use GetFeltPushWorldCmS2 there). */
@@ -237,7 +244,8 @@ public:
 
 	void GetDebugLines(TArray<FString>& OutLines) const;
 
-	/** Server (debug, not in Shipping): Auto <on|off>, Pilot <on|off>, Input <pitch yaw roll throttle | off>, Status. */
+	/** Server (debug, not in Shipping): Auto <on|off>, Pilot <on|off>, Input <pitch yaw roll throttle | off>, Status.
+	 *  Field, FieldStatus, FieldNow, FieldGod and Rock go to UAsteroidFieldComponent. */
 	void RunDebugCommand(APlayerController* From, const FString& Command, const FString& Args, TArray<FString>& OutLines);
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;

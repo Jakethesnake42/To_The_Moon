@@ -1080,7 +1080,17 @@ bool APilotSeat::GetLocalPilotControls(const UObject* WorldContextObject, FVecto
 	return false;
 }
 
-bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FString>& OutLines, bool& bOutHintAmber)
+FString APilotSeat::GetTakeOverText()
+{
+	return TEXT("AUTO is flying. Move the yoke (W/S or A/D) to take over.");
+}
+
+FString APilotSeat::GetFlightKeysText()
+{
+	return TEXT("W/S pitch   A/D bank   Shift/Ctrl or wheel: throttle   mouse: look");
+}
+
+bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FString>& OutLines, bool& bOutHintAmber, bool bShowKeys)
 {
 	bOutHintAmber = false;
 	const APilotSeat* Seat = PC ? FindSeatOccupiedBy(PC->GetPawn()) : nullptr;
@@ -1126,8 +1136,15 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 	OutLines.Add(FString::Printf(TEXT("PILOT  |  %s  |  throttle %d%%  |  %.0f m/s  |  fuel %.0f%%  |  hull %d%%%s"),
 		*AutoText, FMath::RoundToInt(Lever * 100.0f), Nav->GetSpeedMs(), Nav->GetFuelPercent(), HullPercent,
 		Damage && Damage->IsTowed() ? TEXT(" (TOWED)") : TEXT("")));
-	OutLines.Add(TEXT("W/S pitch   A/D bank   Shift/Ctrl or wheel: throttle   mouse: look"));
-	OutLines.Add(FString::Printf(TEXT("[%s] on the AUTO button: autopilot on/off   [%s] elsewhere or [Space]: leave the seat"), *UseKey, *UseKey));
+	if (bShowKeys)
+	{
+		OutLines.Add(GetFlightKeysText());
+		OutLines.Add(FString::Printf(TEXT("[%s] on the AUTO button: autopilot on/off   [%s] elsewhere or [Space]: leave the seat"), *UseKey, *UseKey));
+	}
+	else
+	{
+		OutLines.Add(TEXT("[Space]: leave the seat"));
+	}
 
 	const FVector2D Lane = Nav->GetLaneOffsetNormalized();
 	const bool bOffCourse = Mode == EShipNavMode::Flight
@@ -1162,7 +1179,7 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 		}
 		else if (bAuto)
 		{
-			OutLines.Add(TEXT("AUTO is flying. Move the yoke to take over."));
+			OutLines.Add(GetTakeOverText());
 		}
 		else
 		{

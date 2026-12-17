@@ -110,6 +110,19 @@ FText ALaunchKey::GetUsePrompt() const
 		FText::AsNumber(Unsigned), FText::AsNumber(FMath::RoundToInt(UnsignedHoldSeconds)));
 }
 
+bool ALaunchKey::GetUseWarningFor(const APlayerController* User, FText& OutWarning) const
+{
+	OutWarning = FText::GetEmpty();
+	if (IsDepartMode())
+	{
+		FText Reason;
+		URefuelComponent::GetDepartHoldSeconds(this, Reason);
+		return LatchedDepartHoldSeconds > 0.0f ? !LatchedDepartReason.IsEmpty() : !Reason.IsEmpty();
+	}
+	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this);
+	return Checklist && Checklist->CountUnsigned() > 0;
+}
+
 float ALaunchKey::GetUseHoldSeconds() const
 {
 	if (IsDepartMode())

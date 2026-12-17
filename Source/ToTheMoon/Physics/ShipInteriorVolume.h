@@ -300,6 +300,10 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Ship")
 	void KickAllLoose(const FVector& DeltaVelocityCmS, float RandomSpreadCmS);
 
+	/** Server: KickAllLoose with the passengers' impulse kind given (F4 asteroids: RockHit, NearMiss) and its own camera
+	 *  jolt (0 = none) instead of KickAllCameraJolt. A NearMiss does not open the harder-knock window. */
+	void KickAllLooseAs(EShipMotionImpulseKind Kind, const FVector& DeltaVelocityCmS, float RandomSpreadCmS, float CameraJolt);
+
 	/** The docking brake tuned on this volume (PushDirection Nose). Copy it, change DurationSeconds if the timeline
 	 *  needs, pass to StartDockingBrake. */
 	UFUNCTION(BlueprintPure, Category="Ship")
@@ -490,6 +494,9 @@ protected:
 private:
 	/** Server clock on any side (the game state's replicated server time; world time if there is none). */
 	double GetMotionTime() const;
+
+	/** KickAllLoose / KickAllLooseAs: ForcedKind null = DockingClunk or Kick by timing. */
+	void KickAllLooseInternal(const FVector& DeltaVelocityCmS, float RandomSpreadCmS, const EShipMotionImpulseKind* ForcedKind, float CameraJolt);
 
 	/** 0..1 shake strength at Elapsed seconds into Params (ramps up, holds, tapers). */
 	static float ComputeShakeEnvelope(const FShipShakeParams& Params, double Elapsed);

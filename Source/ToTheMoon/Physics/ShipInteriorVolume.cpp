@@ -531,6 +531,16 @@ void AShipInteriorVolume::BroadcastMotionImpulse(EShipMotionImpulseKind Kind, co
 
 void AShipInteriorVolume::KickAllLoose(const FVector& DeltaVelocityCmS, float RandomSpreadCmS)
 {
+	KickAllLooseInternal(DeltaVelocityCmS, RandomSpreadCmS, nullptr, KickAllCameraJolt);
+}
+
+void AShipInteriorVolume::KickAllLooseAs(EShipMotionImpulseKind Kind, const FVector& DeltaVelocityCmS, float RandomSpreadCmS, float CameraJolt)
+{
+	KickAllLooseInternal(DeltaVelocityCmS, RandomSpreadCmS, &Kind, CameraJolt);
+}
+
+void AShipInteriorVolume::KickAllLooseInternal(const FVector& DeltaVelocityCmS, float RandomSpreadCmS, const EShipMotionImpulseKind* ForcedKind, float CameraJolt)
+{
 	using namespace ShipInteriorVolumeLocal;
 
 	if (!HasAuthority())
@@ -596,25 +606,28 @@ void AShipInteriorVolume::KickAllLoose(const FVector& DeltaVelocityCmS, float Ra
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] KickAllLoose: %d bod%s stuck in the hull not kicked"), Stuck, Stuck == 1 ? TEXT("y") : TEXT("ies"));
 	}
 
-	// Knocks right after the clunk count harder (the shock through the hull)
-	if (KickImpactWindowSeconds > 0.f && KickImpactSpeedScale > 1.f)
+	// Knocks right after the clunk count harder (the shock through the hull); not for an F4 near miss (nothing touched)
+	const bool bNearMissKick = ForcedKind && *ForcedKind == EShipMotionImpulseKind::NearMiss;
+	if (KickImpactWindowSeconds > 0.f && KickImpactSpeedScale > 1.f && !bNearMissKick)
 	{
 		KickImpactUntilTime = GetMotionTime() + KickImpactWindowSeconds;
 		ActiveKickImpactScale = KickImpactSpeedScale;
 	}
 
 	// Every screen jolts with it (cosmetic)
-	if (KickAllCameraJolt > 0.f)
+	if (CameraJolt > 0.f)
 	{
-		PlayCameraJolt(KickAllCameraJolt);
+		PlayCameraJolt(CameraJolt);
 	}
 
-	// Passengers: a clunk right after (or during) the docking brake, else a generic kick
+	// Passengers: a clunk right after (or during) the docking brake, else a generic kick (or the caller's kind: F4 RockHit,
+	// NearMiss)
 	{
 		FVector KickHorizontal = DeltaVelocityCmS;
 		KickHorizontal.Z = 0.f;
 		const bool bClunk = IsDockingBraking() || GetMotionTime() - LastDockingBrakeTime <= ClunkAfterBrakeWindowSeconds;
-		BroadcastMotionImpulse(bClunk ? EShipMotionImpulseKind::DockingClunk : EShipMotionImpulseKind::Kick,
+		const EShipMotionImpulseKind Kind = ForcedKind ? *ForcedKind : (bClunk ? EShipMotionImpulseKind::DockingClunk : EShipMotionImpulseKind::Kick);
+		BroadcastMotionImpulse(Kind,
 			KickHorizontal.IsNearlyZero() ? GetSideDirection() : KickHorizontal.GetSafeNormal(),
 			KickHorizontal.Size() / FMath::Max(MotionImpulseKickReferenceCmS, 1.f));
 	}

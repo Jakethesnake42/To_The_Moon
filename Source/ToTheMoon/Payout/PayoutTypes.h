@@ -48,6 +48,25 @@ struct FPayoutTuning
 	/** Should (stage 6d): "By the book: all checks signed, launched on time" (Docs/Economy.md, the decision). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout", meta = (ClampMin = "0"))
 	int32 ByTheBookBonus = 150;
+
+	/** F4c (Data/Milestone4F_Damage.csv Field.HazardPay): "Asteroid zone hazard pay" on every run whose Cruise leg had an
+	 *  asteroid field. Pay, not a bonus: it counts in the best possible net. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Asteroid field", meta = (ClampMin = "0"))
+	int32 AsteroidHazardPay = 100;
+
+	/** F4c (Flight.LateArrivalFee, brought forward from F7): once a mission, when the Cruise leg runs more than the grace
+	 *  below past the AUTO schedule (whose leg time already includes the field's 90 s). Only on legs with a field. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Asteroid field", meta = (ClampMin = "0"))
+	int32 LateArrivalFee = 150;
+
+	/** Flight.LateArrivalGraceSeconds: slack behind the AUTO schedule before the fee. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Asteroid field", meta = (ClampMin = "0", Units = "Seconds"))
+	float LateArrivalGraceSeconds = 20.0f;
+
+	/** Extra slack per damaging rock hit this leg (a hit knocks AUTO off its rail and costs it a little time): AUTO through
+	 *  a field is never late. PLACEHOLDER (gameplay-coder; check against physics-netcode's knock-back). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Asteroid field", meta = (ClampMin = "0", Units = "Seconds"))
+	float LateArrivalGracePerHitSeconds = 5.0f;
 };
 
 /** One crate on the statement: outcome, condition, timing and what it paid. */
@@ -248,6 +267,10 @@ struct FRunSummary
 	/** Every manifest crate delivered intact and on time, minus a full fill from the arrival level at the depot price. */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 BestPossibleNet = 0;
+
+	/** F4c: "Asteroid zone hazard pay" (part of GrossPay and of the best possible pay); 0 on a run without a field. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 HazardPay = 0;
 
 	/** The two halves of BestPossibleNet: full contract pay, and the full-fill fuel bill (for PayoutStatus). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")

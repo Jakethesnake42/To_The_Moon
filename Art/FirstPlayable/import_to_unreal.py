@@ -9,6 +9,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set PassengerMoods
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set FlightDeck
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DamageZones
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -21,6 +22,13 @@ M_Windshield_Glass.
 DamageZones (and a full run) also turns on "Used with Niagara Mesh Particles" on M_Toon_Master (the FX shapes are
 Niagara mesh particles in MI_Palette / MI_Palette_Lamp); skipped if already on. Run FlightDeck before it once
 (MI_Palette_Lamp: the lenses, sparks and flames fall back to MI_Palette without it).
+AsteroidField (and a full run) re-imports the palette textures (cells 24-26 added; no other cell changed), adds the
+RimLight static switch to M_Toon_Master without touching the rest of its graph (default off; skipped if already
+there), (re)builds MI_Palette_Rock (RimLight on: every SM_Asteroid_* slot 0), imports the five radar scope textures
+(Textures/Radar/T_RadarScope_*.png, from build_radar_textures.py) to /Game/Art/FirstPlayable/Textures/Radar, and puts
+M_RadarScope on the scope's slot 1 if editor-operator has built it (README "Asteroid field and radar": the material is
+made in the editor). It also re-imports SM_FlightDeck_Console (new sockets ThreatBar, RadarKnob) and
+SM_FlightDeck_ThrottleLever (shafts 24 -> 16 cm). Run FlightDeck before it once (ExposureCompensate, MI_Palette_Lamp).
 """
 import csv
 import os
@@ -72,6 +80,18 @@ SETS = {
         'SM_FX_Spark', 'SM_FX_Spark_Orange', 'SM_FX_Flame_Red', 'SM_FX_Flame_Orange', 'SM_FX_Flame_Core',
         'SM_FX_Puff', 'SM_FX_Puff_Light', 'SM_FX_Streak', 'SM_FX_Streak_Ink', 'SM_FX_Shard',
     ],
+    'AsteroidField': [
+        'SM_Asteroid_Small_01', 'SM_Asteroid_Small_02', 'SM_Asteroid_Small_03',
+        'SM_Asteroid_Medium_01', 'SM_Asteroid_Medium_02', 'SM_Asteroid_Medium_03',
+        'SM_Asteroid_Large_01', 'SM_Asteroid_Large_02', 'SM_Asteroid_Large_03',
+        'SM_FX_RockChunk', 'SM_FX_RockChunk_Dark',
+        'SM_FlightDeck_RadarScope', 'SM_FlightDeck_ThreatBar',
+        'SM_FlightDeck_RockLamp_Off', 'SM_FlightDeck_RockLamp_On',
+        'SM_FlightDeck_CollisionLamp_Off', 'SM_FlightDeck_CollisionLamp_On',
+        'SM_FlightDeck_ThreatArrow_Off', 'SM_FlightDeck_ThreatArrow_On',
+        'SM_FlightDeck_RadarKnobPlate', 'SM_FlightDeck_RadarKnob', 'SM_FlightDeck_Klaxon',
+        'SM_FlightDeck_Console', 'SM_FlightDeck_ThrottleLever',       # re-import: new sockets, shorter shafts
+    ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -95,8 +115,10 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          'SM_HullBoard_Lens_Fire', 'SM_FX_Spark', 'SM_FX_Spark_Orange', 'SM_FX_Flame_Red', 'SM_FX_Flame_Orange',
          'SM_FX_Flame_Core',
          # F3 round 3 fix R3-1: the green push-button cap (GoGreen_Lamp cell; launch-ready, preflight, arrival buttons)
-         'SM_Ctrl_Button_Cap_Green'}
-# The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.06 -> 0.30 by vertex alpha for the glints).
+         'SM_Ctrl_Button_Cap_Green',
+         # F4 asteroid field: the lit threat-bar lenses (their legends sit on non-glow cells, so they stay dark)
+         'SM_FlightDeck_RockLamp_On', 'SM_FlightDeck_CollisionLamp_On', 'SM_FlightDeck_ThreatArrow_On'}
+# The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.0 body -> 0.30 by vertex alpha for the glints).
 GLASS = {'SM_FlightDeck_WindshieldGlass'}
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).
@@ -121,7 +143,7 @@ def task(filename, dest, options=None):
 KIT_BASE = ONLY is None or not all(eal.does_asset_exist(p) for p in (
     TEX_DIR + '/T_Palette_BaseColor', TEX_DIR + '/T_Palette_RMA', MAT_DIR + '/M_Toon_Master', MAT_DIR + '/MI_Palette',
     MAT_DIR + '/MI_CRT_Screen'))
-PALETTE = KIT_BASE or ONLY_SET == 'FlightDeck'   # the flight deck added palette cell 22 (Earth Sky)
+PALETTE = KIT_BASE or ONLY_SET in ('FlightDeck', 'AsteroidField')   # cell 22 (Earth Sky); cells 24-26 (F4 rocks, scope)
 if PALETTE:
     at.import_asset_tasks([task(f'{SRC}/Textures/T_Palette_BaseColor.png', TEX_DIR),
                            task(f'{SRC}/Textures/T_Palette_RMA.png', TEX_DIR)])
@@ -320,7 +342,7 @@ def build_flightdeck_materials():
     g_vc = mel.create_material_expression(glass, unreal.MaterialExpressionVertexColor, -800, 400)
     g_o0 = mel.create_material_expression(glass, unreal.MaterialExpressionScalarParameter, -800, 300)
     g_o0.set_editor_property('parameter_name', 'OpacityBase')
-    g_o0.set_editor_property('default_value', 0.06)
+    g_o0.set_editor_property('default_value', 0.0)     # body: no veil (F4 Review 1; was 0.06, tinted space brown)
     g_o1 = mel.create_material_expression(glass, unreal.MaterialExpressionScalarParameter, -800, 350)
     g_o1.set_editor_property('parameter_name', 'OpacityGlint')
     g_o1.set_editor_property('default_value', 0.30)
@@ -333,7 +355,7 @@ def build_flightdeck_materials():
     mel.connect_material_property(g_spc, '', unreal.MaterialProperty.MP_SPECULAR)
     mel.connect_material_property(g_lp, '', unreal.MaterialProperty.MP_OPACITY)
     mel.recompile_material(glass)
-    log.append('M_Windshield_Glass: translucent, Surface ForwardShading, Starlight, opacity lerp(0.06, 0.30, vertex alpha), roughness 0.2, specular 0.5')
+    log.append('M_Windshield_Glass: translucent, Surface ForwardShading, Starlight, opacity lerp(0.0, 0.30, vertex alpha), roughness 0.2, specular 0.5')
     return lamp, glass
 
 
@@ -361,6 +383,116 @@ if ONLY_SET in (None, 'DamageZones'):
     except Exception as e:  # property name differs in this engine build: editor-operator ticks it by hand
         log.append(f'M_Toon_Master: ERROR could not set Used with Niagara Mesh Particles ({e}); tick it by hand '
                    '(Details > Usage) and save')
+
+AF_MATS = ONLY_SET in (None, 'AsteroidField')   # only these runs touch RimLight, MI_Palette_Rock and the radar textures
+ROCKS_ = {n for n in SETS['AsteroidField'] if n.startswith('SM_Asteroid_')}
+
+
+def ensure_rim_switch(mat):
+    """Adds the static switch RimLight (default False) in front of M_Toon_Master's Emissive input: True adds
+    RimColour x RimStrength x Fresnel(exponent 3, base reflect 0) x EyeAdaptationInverse to the existing emissive term
+    (the rim holds at any exposure, like the lamps), False passes it through unchanged. Leaves the rest of the graph
+    alone; does nothing if the switch is already there (F4 asteroid field brief, section 1)."""
+    emi = unreal.MaterialProperty.MP_EMISSIVE_COLOR
+    cur = mel.get_material_property_input_node(mat, emi)
+    if isinstance(cur, unreal.MaterialExpressionStaticSwitchParameter) and \
+            str(cur.get_editor_property('parameter_name')) == 'RimLight':
+        log.append('M_Toon_Master: RimLight switch already in place')
+        return False
+    if cur is None:
+        log.append('M_Toon_Master: ERROR nothing is wired to Emissive, RimLight not added')
+        return False
+    try:
+        out_name = mel.get_material_property_input_node_output_name(mat, emi)
+    except AttributeError:
+        out_name = ''
+    fr = mel.create_material_expression(mat, unreal.MaterialExpressionFresnel, -350, 820)
+    fr.set_editor_property('exponent', 3.0)
+    fr.set_editor_property('base_reflect_fraction', 0.0)
+    rs = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -350, 950)
+    rs.set_editor_property('parameter_name', 'RimStrength')
+    rs.set_editor_property('default_value', 0.6)
+    rc = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -350, 1050)
+    rc.set_editor_property('parameter_name', 'RimColour')
+    rc.set_editor_property('default_value', unreal.LinearColor(1.0, 0.922, 0.686, 1))     # Starlight #FFF6D8, linear
+    eai = mel.create_material_expression(mat, unreal.MaterialExpressionEyeAdaptationInverse, -350, 1180)
+    m1 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -180, 880)
+    m2 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -60, 960)
+    m3 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, 60, 1040)
+    add = mel.create_material_expression(mat, unreal.MaterialExpressionAdd, 200, 820)
+    sw = mel.create_material_expression(mat, unreal.MaterialExpressionStaticSwitchParameter, 350, 720)
+    sw.set_editor_property('parameter_name', 'RimLight')
+    sw.set_editor_property('default_value', False)
+    ok = [mel.connect_material_expressions(fr, '', m1, 'A'),
+          mel.connect_material_expressions(rs, '', m1, 'B'),
+          mel.connect_material_expressions(m1, '', m2, 'A'),
+          mel.connect_material_expressions(rc, '', m2, 'B'),
+          mel.connect_material_expressions(m2, '', m3, 'A'),
+          mel.connect_material_expressions(eai, '', m3, 'B'),
+          mel.connect_material_expressions(cur, out_name, add, 'A'),
+          mel.connect_material_expressions(m3, '', add, 'B'),
+          mel.connect_material_expressions(add, '', sw, 'True'),
+          mel.connect_material_expressions(cur, out_name, sw, 'False'),
+          mel.connect_material_property(sw, '', emi)]
+    mel.recompile_material(mat)
+    eal.save_loaded_asset(mat)
+    log.append(f'M_Toon_Master: RimLight switch added (links ok: {ok})')
+    return True
+
+
+def build_asteroid_materials():
+    """RimLight on M_Toon_Master and MI_Palette_Rock (F4 asteroid field brief, section 1)."""
+    ensure_rim_switch(master)
+    rock = get_or_create('MI_Palette_Rock', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    mel.set_material_instance_parent(rock, master)
+    mel.set_material_instance_static_switch_parameter_value(rock, 'RimLight', True)
+    mel.set_material_instance_scalar_parameter_value(rock, 'RimStrength', 0.6)          # tune once in PIE, one value
+    mel.set_material_instance_vector_parameter_value(rock, 'RimColour', unreal.LinearColor(1.0, 0.922, 0.686, 1))
+    mel.update_material_instance(rock)
+    log.append(f'MI_Palette_Rock: RimLight {mel.get_material_instance_static_switch_parameter_value(rock, "RimLight")}, '
+               f'RimStrength {mel.get_material_instance_scalar_parameter_value(rock, "RimStrength")}')
+    return rock
+
+
+if AF_MATS:
+    mi_rock = build_asteroid_materials()
+else:
+    mi_rock = unreal.load_asset(MAT_DIR + '/MI_Palette_Rock') if eal.does_asset_exist(MAT_DIR + '/MI_Palette_Rock') else mi_pal
+m_scope = unreal.load_asset(MAT_DIR + '/M_RadarScope') if eal.does_asset_exist(MAT_DIR + '/M_RadarScope') else None
+if AF_MATS and m_scope is None:
+    log.append('NOTE M_RadarScope missing: the scope screen keeps MI_Palette until editor-operator builds it (README), '
+               'then re-run --set AsteroidField or set slot 1 by hand')
+
+# ---------------------------------------------------------------- radar scope textures (F4)
+# Linear (sRGB off), no mips, never streamed; UserInterface2D for the graticule and the marks, Masks for the noise,
+# Nearest filter on the noise only (chunky snow).
+RADAR_SRC, RADAR_DIR = f'{SRC}/Textures/Radar', TEX_DIR + '/Radar'
+RADAR_TEX = ['T_RadarScope_Graticule', 'T_RadarScope_Noise', 'T_RadarScope_Blip', 'T_RadarScope_Ring', 'T_RadarScope_Bracket']
+if AF_MATS:
+    rt_tasks = []
+    for n in RADAR_TEX:
+        if os.path.isfile(f'{RADAR_SRC}/{n}.png'):
+            rt_tasks.append(task(f'{RADAR_SRC}/{n}.png', RADAR_DIR))
+        else:
+            log.append(f'MISSING PNG {n}.png (run build_radar_textures.py first)')
+    if rt_tasks:
+        at.import_asset_tasks(rt_tasks)
+    for n in RADAR_TEX:
+        tex = unreal.load_asset(f'{RADAR_DIR}/{n}')
+        if not isinstance(tex, unreal.Texture2D):
+            log.append(f'MISSING texture {RADAR_DIR}/{n}')
+            continue
+        noise = n == 'T_RadarScope_Noise'
+        tex.set_editor_property('srgb', False)
+        tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+        tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_MASKS if noise
+                                else unreal.TextureCompressionSettings.TC_EDITOR_ICON)
+        if noise:
+            tex.set_editor_property('filter', unreal.TextureFilter.TF_NEAREST)
+        tex.set_editor_property('never_stream', True)
+        tex.modify()
+        log.append(f'{n}: {tex.blueprint_get_size_x()} x {tex.blueprint_get_size_y()}, sRGB {tex.get_editor_property("srgb")}, '
+                   f'{tex.get_editor_property("compression_settings")}, filter {tex.get_editor_property("filter")}, no mips')
 
 # ---------------------------------------------------------------- UI icons (stage 12 mood faces and want bubbles)
 # sRGB, UserInterface2D (RGBA), mips on (SimpleAverage) so an icon drawn in world space far away doesn't shimmer,
@@ -472,6 +604,10 @@ for name in FBX_NAMES:
             m_ = m_glass
         elif name == 'SM_Ctrl_CRT' and i == 1:
             m_ = mi_scr
+        elif name == 'SM_FlightDeck_RadarScope' and i == 1:
+            m_ = m_scope if m_scope is not None else mi_pal      # the screen: M_RadarScope once it exists
+        elif name in ROCKS_:
+            m_ = mi_rock
         elif name in SIGN_FACES:
             m_ = mi_sign
         elif name in LAMPS:

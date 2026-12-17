@@ -35,5 +35,10 @@ enum class EShipMotionImpulseKind : uint8
 	Kick,
 	/** F2 felt motion: a hard bank or throttle push (AShipInteriorVolume::NotifyPassengerSway). Standing passengers
 	 *  stumble along Direction (downhill); seated and belted ones hold on. Never a fall. Strength = felt g / PassengerSwayG. */
-	Sway
+	Sway,
+	/** F4 asteroid hit (AShipInteriorVolume::KickAllLooseAs from UAsteroidFieldComponent). Direction = away from the impact
+	 *  side, Strength as for Kick. Unbelted seated passengers are thrown; standing ones may fall, like a Kick. */
+	RockHit,
+	/** F4 near miss: a small sideways shove away from the rock. Standing passengers stumble, seated ones hold on. */
+	NearMiss
 };

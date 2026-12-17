@@ -182,6 +182,7 @@ class Pax:
     rescued_event: bool = False
     outside: bool = False
     stretching_at_events: bool = False   # unbuckled for a Stretch that ran past the end of Cruise
+    pre_shore: float = None              # mood just before Shore Leave's clamp (damage_sim prices Cruise mood deltas)
 
 
 @dataclass
@@ -442,6 +443,7 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
             g = gain_full
             if early:
                 g = p["recall_gain"] if "recall_gain" in p else rng.uniform(f"recall.{i}", 0.3, 0.8) * gain_full
+            x.pre_shore = x.mood
             x.mood = clamp(x.mood) + g                 # mood is clamped as it moves; clamp before the gain
             if rng.random(f"asleep.{i}") < 0.10:
                 x.mood += D("Carried")
@@ -621,15 +623,18 @@ class Bill:
     ratio: float
     stamp: str
     bands: dict
+    moods: list = field(default_factory=list)   # (mood before Shore Leave's clamp or None, final mood) per aboard
 
 
 def bill(cfg, r, stage7=False):
     pay = 0.0
     bands = {}
+    moods = []
     for x in r.pax:
         if x.status != "aboard":
             bands[x.status] = bands.get(x.status, 0) + 1
             continue
+        moods.append((x.pre_shore, x.mood))
         m = clamp(x.mood)
         b = band_of(cfg, m) if not stage7 else "Fine"
         bands[b] = bands.get(b, 0) + 1
@@ -645,7 +650,7 @@ def bill(cfg, r, stage7=False):
         stamp = "ADEQUATE"
     else:
         stamp = "SEE ME"
-    return Bill(pay, bon, dict(r.fees), net, ratio, stamp, bands)
+    return Bill(pay, bon, dict(r.fees), net, ratio, stamp, bands, moods)
 
 
 def run_many(cfg, p, players, runs, seed, stage7, stowaway=False, must_only=False):

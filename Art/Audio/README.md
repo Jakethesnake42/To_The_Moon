@@ -35,15 +35,25 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_KeyTurn.wav` | Launch key turned: two ratchet clicks and a detent clack | NO SLOT: `ALaunchKey` press/turn (only BuzzerSound exists) | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_KeyTurn` |
 | `SFX/SFX_FizzPour.wav` | Gibby Fizz pour: lever clack, rising soda stream with glugs, tap clack, fizz sparkle | `AGibbyFizzDispenser::PourSound` (Passengers/GibbyFizzDispenser.h); default path is `FizzPourSoundPath` in GibbyFizzDispenser.cpp (now SFX_PumpClipClick): repoint it or set it on the placed dispenser | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_FizzPour` |
 | `SFX/SFX_FizzServe.wav` | Passenger sips: short gurgly slurp, then a warm gliding 'ahh' tone and bubbles (no voice) | `APassengerCharacter::ServeSound` (Passengers/PassengerCharacter.h, set on BP_PassengerCharacter); plays when a cup is served | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_FizzServe` |
+| `SFX/SFX_RockKlaxon.wav` | Cheery two-tone car-horn 'ah-OOO-gah' (detuned saws, 600 Hz reed band-pass), 1 s cycle with a 0.15 s gap | `URadarScopeComponent::KlaxonSound` (Flight/RadarScopeComponent.h); loops while COLLISION is on, from the klaxon horn (or the ThreatBar socket): set the wave to Looping. ATT_SFX_Large | **loop** (1 s) | `/Game/Audio/SFX/SFX_RockKlaxon` |
+| `SFX/SFX_RockHitLight.wav` | 'CLANG': a hull plate struck from outside, struck-metal modes, then small rattles | `UAsteroidFieldComponent::HitLightSound` (Hazards/AsteroidFieldComponent.h), at the zone's hole point. ATT_SFX_Large | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_RockHitLight` |
+| `SFX/SFX_RockHitHeavy.wav` | 'KA-RUNCH': boom and three crumples, then a cheery ship's-bell ding (E6) and a debris rattle | `UAsteroidFieldComponent::HitHeavySound`, at the hole point. ATT_SFX_Large | one-shot (2 s) | `/Game/Audio/SFX/SFX_RockHitHeavy` |
+| `SFX/SFX_RockGlance.wav` | Glancing blow: a grinding scrape sliding down (1,800 to 700 Hz) and gravel ticks, no boom | `UAsteroidFieldComponent::GlancingSound`, at the hole point. ATT_SFX_Large | one-shot (0.7 s) | `/Game/Audio/SFX/SFX_RockGlance` |
+| `SFX/SFX_RockShatter.wav` | A stony crack and a gravel burst (layered on RockHitLight when a small rock breaks) | `UAsteroidFieldComponent::ShatterSound`, at the hole point. ATT_SFX_Large | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_RockShatter` |
+| `SFX/SFX_RockWhoosh.wav` | Near miss: noise swelling 300 to 1,500 Hz with a doppler dip to 400 Hz, a 40 Hz rumble under it | `UAsteroidFieldComponent::NearMissSound`, 6 m outside the hull on the rock's side (gain by size: 0.6 / 0.8 / 1.0). ATT_SFX_Large | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_RockWhoosh` |
+| `SFX/SFX_JunkSplat.wav` | A soft wet splat (noise slap, 150 Hz thump) and two hollow plastic tray clicks | `UAsteroidFieldComponent::JunkSplatSound`, at the windshield centre. ATT_SFX_Medium | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_JunkSplat` |
+| `SFX/SFX_ScopePing.wav` | Soft sonar pip: 1,100 Hz sine, 2 ms attack, 0.3 s decay | `URadarScopeComponent::PingSound`, once a turn as the sweep passes ahead, at the scope. ATT_SFX_Small | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_ScopePing` |
+| `SFX/SFX_ScopeStatic.wav` | Crackling static: noise band-passed 1-5 kHz with about 15 random pops a second | `URadarScopeComponent::StaticSound`, at the scope, volume = Static (0.25 dented, 1.0 broken): set the wave to Looping. ATT_SFX_Small | **loop** (2 s) | `/Game/Audio/SFX/SFX_ScopeStatic` |
+| `SFX/SFX_RockCaution.wav` | Soft two-note 'bing-bong' a fourth apart (A5, E5) on the vibraphone, quieter than PAChime | `URadarScopeComponent::CautionSound`, when ROCK first lights (not again within 4 s), at the ThreatBar. ATT_SFX_Medium | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_RockCaution` |
 
 ## Setup suggestions
 
 - **Attenuation.** A Sound Wave with no attenuation plays at full volume everywhere, even through
   `PlaySoundAtLocation`. Make three Sound Attenuation assets and set them on the waves (or cues):
-  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe).
-  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door).
+  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe, ScopePing, ScopeStatic).
+  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution).
     PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.
-  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip).
+  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh).
   - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds).
 - **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in
   Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue
@@ -53,5 +63,6 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
   a zero crossing so `Play()` doesn't click. For softer starts/stops the code could use `FadeIn`/`FadeOut`.
 - **Volume.** Every file peaks at -3 dBFS, so the sustained ones are much louder than the clicks. Start the
   Sound Wave Volume at: DeliveryBuzzer and LaunchKeyBuzzer 0.35 (dense saturated buzz), PumpThrum 0.5,
-  LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7; everything else 1.0. Then mix by ear in PIE.
+  LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7, ScopePing 0.4, ScopeStatic 0.5, RockCaution 0.5; everything else 1.0.
+  Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest.
 - **Sound Class.** Put all of them in an `SFX` Sound Class (and later a Sound Mix) so a volume slider can reach them.

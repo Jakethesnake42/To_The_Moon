@@ -427,6 +427,47 @@ public:
 	UFUNCTION(Exec)
 	void NavFuel(const FString& Percent);
 
+	/** NavField on|off|template [seed <n>|seed random]: asteroid field on the next Cruise leg regardless of the contract
+	 *  (sticky until changed; F4). No argument: show the setting. */
+	UFUNCTION(Exec)
+	void NavField(const FString& Args);
+
+	/** NavFieldStatus [server]: the asteroid field as this machine sees it (seed, rocks, hits, nearest threat); "server"
+	 *  adds the server's god mode, invulnerability and per-zone hit counts. */
+	UFUNCTION(Exec)
+	void NavFieldStatus(const FString& Where);
+
+	/** NavFieldShow [on|off]: local debug draw of the hull capsule, rock spheres and closest-approach lines. */
+	UFUNCTION(Exec)
+	void NavFieldShow(const FString& OnOff);
+
+	/** NavRock <small|medium|large> [right up] [seconds]: a still rock on the ship's path, its centre right / up (m) of the
+	 *  nose axis, arriving in N s (default 0 0 5). Hits within hull radius + rock radius (3.2 + 1.5 / 4 / 10 m). */
+	UFUNCTION(Exec)
+	void NavRock(const FString& Args);
+
+	/** NavFieldGod [on|off]: asteroid hits are logged and kick but do no damage. */
+	UFUNCTION(Exec)
+	void NavFieldGod(const FString& OnOff);
+
+	/** NavFieldNow: wake an asteroid field 1000 m ahead now (Flight only); again = a new field. */
+	UFUNCTION(Exec)
+	void NavFieldNow();
+
+	/** NavJunk [tray|tape|foil]: the server acts as if that galley junk hit the nose (OnJunkContact: the windshield gets
+	 *  it, no damage). F4c; the flying debug piece is physics-netcode's. */
+	UFUNCTION(Exec)
+	void NavJunk(const FString& Which);
+
+	/** NavScopeTest [on|off]: local: the radar scope's axis test pattern (arrow at the top = ahead, dot upper left), and
+	 *  the scope's status line. */
+	UFUNCTION(Exec)
+	void NavScopeTest(const FString& OnOff);
+
+	/** NextStep [on|off]: local: shows or hides the "Next step" objective line at the top of the screen. */
+	UFUNCTION(Exec)
+	void NextStep(const FString& OnOff);
+
 	/** ShipDamage <Zone> <Intact|Dented|Patched|Holed|Broken|Fixed|Fire|NoFire|Junk [tray|tape|foil]|NoJunk>: set a damage
 	 *  zone on the server (F3). Zones: Nose, CabinPort, CabinStarboard, CargoHold (Hold), EngineBay, ThrusterLeft,
 	 *  ThrusterRight, Antenna. */

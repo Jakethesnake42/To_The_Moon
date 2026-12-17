@@ -6,6 +6,7 @@
 #include "Components/ActorComponent.h"
 #include "Mission/MissionTypes.h"
 #include "Passengers/PassengerTypes.h"
+#include "Hazards/AsteroidFieldTypes.h"
 #include "PassengerManifestComponent.generated.h"
 
 class APassengerCharacter;
@@ -161,6 +162,15 @@ private:
 	UFUNCTION()
 	void OnRep_Manifest();
 
+	/** Server (F4c): the asteroid field's mood hooks (UAsteroidFieldComponent::OnFieldMoodEvent): near miss, rock hit,
+	 *  "What a ride!". */
+	UFUNCTION()
+	void HandleFieldMoodEvent(EAsteroidFieldMoodEvent Event, int32 CountThisField);
+
+	/** Server (F4c): a new field woke: the per-field near-miss mood count starts again. */
+	UFUNCTION()
+	void HandleFieldStateChanged(EAsteroidFieldState NewState);
+
 	/** Server: a crew member who leads or carries a passenger is being destroyed (left the game, died): put down or let
 	 *  go from their last spot while they are still valid. */
 	UFUNCTION()
@@ -191,6 +201,16 @@ private:
 	void TickMoods();
 	void CheckOwnBags();
 	void DestroyLooseCups();
+
+	/** Server (F4c): binds the asteroid field's server events (once). */
+	void TryBindAsteroidField();
+
+	/** Server (F4c): Delta to every passenger aboard; one of them says Bark (if any). Returns how many were aboard. */
+	int32 ApplyFieldMood(float Delta, const TCHAR* Why, const TCHAR* Bark, EPassengerSpeechTone BarkTone);
+
+	/** Server (F4c): a near miss, capped per field. */
+	void ApplyFieldNearMissMood(const TCHAR* Why);
+
 	/** Off the shoulder at a clear spot near the carrier (PlaceDown), then into a free seat nearby or back to their goal. */
 	void PutDown(APassengerCharacter* Passenger, APawn* Carrier);
 
@@ -239,6 +259,12 @@ private:
 	/** Per bag (cargo ManifestId): dents already charged to the owner's mood, and bags whose loss was charged. */
 	TMap<FName, int32> BagDentsSeen;
 	TSet<FName> BagLossSeen;
+
+	// ---- Server, F4c (asteroid field moods) ----
+	bool bAsteroidFieldBound = false;
+	/** Near-miss moods applied in the current field. */
+	int32 FieldNearMissMoods = 0;
+	FRandomStream FieldBarkStream;
 	FTimerHandle TickTimerHandle;
 	FTimerHandle FallbackTimerHandle;
 };

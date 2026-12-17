@@ -2,6 +2,7 @@
 
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipExteriorRoot.h"
+#include "Hazards/AsteroidFieldComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "Preflight/LaunchSequenceComponent.h"
@@ -359,6 +360,16 @@ void UShipNavComponent::StartCruiseLeg()
 	const double Now = GetServerNow();
 
 	LegInfo.LegSeconds = AutoSeconds > 0.0f ? AutoSeconds : TTMShipNavLocal::NavFallbackLegSeconds;
+
+	// F4: a leg with an asteroid field lasts at least the field's Cruise time (cargo 45 -> 90 s); only when the nav ends
+	// Cruise itself (otherwise the director's timer would end it first)
+	UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
+	const float FieldFloorSeconds = (Field && bTakeOver) ? Field->GetCruiseSecondsFloor() : 0.0f;
+	if (FieldFloorSeconds > LegInfo.LegSeconds)
+	{
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Cruise with an asteroid field: AUTO leg %.0f s -> %.0f s."), LegInfo.LegSeconds, FieldFloorSeconds);
+		LegInfo.LegSeconds = FieldFloorSeconds;
+	}
 	LegInfo.LegLength = ActiveTuning.AutoCruiseSpeedMs * LegInfo.LegSeconds;
 	LegInfo.LegStartDistance = Sim.Distance;
 	LegInfo.LegStartServerTime = Now;
@@ -400,6 +411,11 @@ void UShipNavComponent::StartCruiseLeg()
 		bTakeOver ? TEXT("arrival distance ends Cruise") : TEXT("the director's timer ends Cruise (no AutoAdvanceSeconds)"),
 		Sim.bOnSchedule ? TEXT("AUTO on schedule") : (Sim.bAutopilot ? TEXT("AUTO, off schedule") : TEXT("manual")),
 		LegInfo.DockDistance);
+
+	if (Field)
+	{
+		Field->OnCruiseLegStarted(LegInfo, Sim);
+	}
 }
 
 void UShipNavComponent::StartDockingApproach()
@@ -727,6 +743,7 @@ float UShipNavComponent::GetAutoFuelBurnPerSecond() const
 
 void UShipNavComponent::StepSim(float Dt, double Now)
 {
+	const FShipNavNetState Before = Sim;	// the asteroid field sweeps rocks from the last step's pose to this one's
 	Sim.ServerTime = Now;
 	Sim.bAutopilot = bAutoWanted || Sim.Mode != EShipNavMode::Flight;
 
@@ -763,9 +780,47 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 	}
 
 	UpdateScriptedRoll(Now);
+
+	// F4: hits and near misses on this step (they may jolt Sim before the felt motion reads it)
+	if (UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this))
+	{
+		Field->ServerNavStep(Before, Sim);
+	}
+
 	UpdateFeltMotion(Now);
 	BroadcastAutopilotIfChanged();
 	CheckLegEnd(Now);
+}
+
+void UShipNavComponent::ApplyHazardJolt(float YawDegS, float RollDegS, float SpeedLossMs, const TCHAR* Why)
+{
+	if (!HasServerAuthority() || Sim.Mode != EShipNavMode::Flight)
+	{
+		return;
+	}
+
+	if (Sim.bOnSchedule)
+	{
+		Sim.bOnSchedule = false;
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] %s: off the AUTO schedule (AUTO flies the rest of the leg; Cruise may end a little late)."), Why);
+	}
+
+	// Rates decay toward the yoke / AUTO target over AttitudeResponseSeconds, so this is a jolt, not a turn
+	const FShipNavTuning& T = ActiveTuning;
+	Sim.YawRate = FMath::Clamp(Sim.YawRate + YawDegS, -2.0f * T.MaxYawRateDegS - 10.0f, 2.0f * T.MaxYawRateDegS + 10.0f);
+	Sim.RollRate = FMath::Clamp(Sim.RollRate + RollDegS, -2.0f * T.MaxRollRateDegS - 10.0f, 2.0f * T.MaxRollRateDegS + 10.0f);
+	if (SpeedLossMs > 0.0f)
+	{
+		Sim.Speed = FMath::Max(T.MinSpeedMs, Sim.Speed - SpeedLossMs);
+	}
+
+	UE_LOG(LogShipNav, Log, TEXT("[Nav] %s: jolt yaw %+.1f roll %+.1f deg/s, speed -%.1f m/s (now %.0f m/s)."),
+		Why, YawDegS, RollDegS, SpeedLossMs, Sim.Speed);
+
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
 }
 
 void UShipNavComponent::StepAscent(float Dt)
@@ -1678,6 +1733,20 @@ void UShipNavComponent::RunDebugCommand(APlayerController* From, const FString& 
 		}
 		return !bCurrent;
 	};
+
+	// F4 asteroid field commands (NavField, NavFieldStatus, NavFieldNow, NavFieldGod, NavRock)
+	if (Command.StartsWith(TEXT("Field"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Rock"), ESearchCase::IgnoreCase))
+	{
+		if (UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this))
+		{
+			Field->RunDebugCommand(From, Command, Args, OutLines);
+		}
+		else
+		{
+			OutLines.Add(TEXT("no asteroid field component on the game state."));
+		}
+		return;
+	}
 
 	if (Command.Equals(TEXT("Auto"), ESearchCase::IgnoreCase))
 	{

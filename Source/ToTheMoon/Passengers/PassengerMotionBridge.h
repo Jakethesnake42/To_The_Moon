@@ -45,7 +45,11 @@ namespace TTMPassengerMotionBridge
 		DockingClunk,
 		Kick,
 		/** F2 felt motion (hard bank or throttle): standing passengers stumble downhill, seated ones hold on. */
-		Sway
+		Sway,
+		/** F4 asteroid hit: like Kick (seated thrown, standing may fall). */
+		RockHit,
+		/** F4 near miss: standing passengers stumble, seated ones hold on. */
+		NearMiss
 	};
 
 	/** Server: the crew member's movement mode while leading or carrying a passenger. False = fallback (no effect). */

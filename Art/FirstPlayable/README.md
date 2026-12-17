@@ -10,7 +10,7 @@ Rebuild everything (FBX, textures, .blend, renders) in about a minute:
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable
 ```
 
-Add `--only PassengerBoarding` (or `--only PassengerMoods`, `--only FlightDeck`, `--only DamageZones`) after the folder to export FBX and render previews for that section only (the
+Add `--only PassengerBoarding` (or `--only PassengerMoods`, `--only FlightDeck`, `--only DamageZones`, `--only AsteroidField`) after the folder to export FBX and render previews for that section only (the
 whole kit is still built and the `.blend` saved; the other sections' FBX and renders are left alone, and the palette
 files are rewritten only if the swatch list changed).
 
@@ -288,8 +288,16 @@ when engaged), OFF COURSE lamp `_Off` / `_On`.
 **Materials:** `SM_FlightDeck_AutoCap_On` and `SM_FlightDeck_OffCourseLamp_On` use `MI_Palette_Lamp` (child of
 `M_Toon_Master` with `ExposureCompensate` on, EmissiveStrength 1.0: emissive x EyeAdaptationInverse, so the lamp keeps
 its swatch's hue at any exposure). `SM_FlightDeck_WindshieldGlass` uses `M_Windshield_Glass` (translucent, Surface
-ForwardShading, Starlight, opacity lerp(0.06, 0.30, vertex alpha), roughness 0.2, specular 0.5, no refraction). Everything
-else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow and the glass with the same opacity rule.
+ForwardShading, Starlight, opacity lerp(`OpacityBase` 0.0, `OpacityGlint` 0.30, vertex alpha), roughness 0.2, specular
+0.5, no refraction). Everything else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow and the glass
+with the same opacity rule (the previews were rendered with the old 0.06 body).
+
+**`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026).** The PIE check settled it:
+with the glass shown, empty space read (55,43,22)-(60,48,26); with `SM_FlightDeck_WindshieldGlass` hidden it read
+(0,0,0). The lit translucent body (GlassColor (1.0, 0.92, 0.69) at 0.06, lit by the cabin) was the brown veil, so the
+body is 0.0 for good: the import script's default (`g_o0` in `import_to_unreal.py`) stays 0.0 and the editor asset is set
+to match (round 3 step 2 below). `OpacityGlint` stays 0.30: the frame and the glint strips say "glass". The black seen
+with the glass hidden was the second fault, M_Starfield's background (round 3 step 3).
 
 **Departures from the brief** (geometry that did not fit as written; all accepted in the brief's Review 1, yoke pitch now -12..+6):
 1. Ball well and radar recess are r 0.14, not 0.16: the hood face is 0.30 m tall round z 0.89, so r 0.16 would cut
@@ -525,6 +533,285 @@ Worst case on screen (two fires, two leaks, the junction box): about 130 particl
 5. Screenshots for art-director: the busy board from `PilotEye` looking up 20 deg and from the cabin at 5 m (both
    blink frames), the six wall states from across the hold, the engine bay states, the windshield states.
 
+## Asteroid field and radar (milestone 4F, stage F4; built 16 Dec 2026, not yet imported)
+
+Section 10 of `build_first_playable.py` (`--only AsteroidField`), from `Docs/Art/AsteroidField_Brief.md`. 22 new FBX
+plus a re-export of `SM_FlightDeck_Console` (two new sockets, no geometry change) and `SM_FlightDeck_ThrottleLever`
+(shafts 0.20 -> 0.16 m). Every other FBX and the renders 01-14 in the repo are the previous files (a full build was
+checked against the pre-F4 build: the other 115 FBX are identical in geometry, UVs, slots and sockets). Palette cells
+24-26 appended (`RockDust`, `RockShadow`, `ScopeAmber_Glow` FFA530 glow); cells 0-23 unchanged.
+
+**Review 1 palette fix (17 Dec 2026, must-fix 2):** `RockDust` 9C8E7E -> **7B7063**, `RockShadow` 54493F -> **413830**
+(the old colours at 0.6 x their linear value, so sunlit facets land 150-215 grey at the cabin's exposure). Roughness,
+metal and emissive unchanged; no mesh changed (the rocks' UVs point at the cells). Only the palette was rebuilt, with the
+new `--palette-only` flag (writes the two PNGs and `Palette.csv`, then stops: no FBX, render or .blend):
+`"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python
+Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable --palette-only`. Pixel diff against the pre-fix PNG: exactly cells 24 and 25 changed (256 px each, 9C8E7E -> 7B7063 and
+54493F -> 413830); against git HEAD (pre-F4) cells 24, 25, 26 (all three new in F4); `T_Palette_RMA.png` byte-identical
+to the pre-fix file. The renders 15-17 still show the old rock colours. editor-operator re-imports the two palette
+textures (`--set AsteroidField`); a fallback pair is in the brief if the sunlit facets miss 150-215.
+
+**Review 1 round 2 (17 Dec 2026): the 0.5 x fallback.** In flight the 0.6 x rocks still read too bright (per rock, lit
+side p90 223-245 with 15-44 % of lit pixels above 230; shade side p10 37-131), so per the brief's rule cell 24 `RockDust`
+7B7063 -> **71675B** and cell 25 `RockShadow` 413830 -> **3B332C** (0.5 x the first colours' linear value; the brief's
+floor, nothing lower without art-director). Same `--palette-only` run. Pixel diff against the round 1 PNG: only cells 24
+and 25 changed (256 px each, 7B7063 -> 71675B and 413830 -> 3B332C; in the PNG they are the top row's first two 16 px
+cells, the palette's V runs up), `T_Palette_RMA.png` byte-identical, `Palette.csv` only rows 24 and 25. No mesh changed.
+
+Rebuild: `"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python
+Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable --only AsteroidField` (exports only section 10's FBX and
+renders 15-17; the console and lever FBX need a full run or `--only FlightDeck`, which also rewrites renders 10/11).
+Radar textures: `python Art/FirstPlayable/build_radar_textures.py`. Sounds: `python Tools/Audio/synth_sfx.py`.
+
+Previews (stand-ins never exported):
+- `Renders/15_AsteroidField.png` (+ `_Gray`): true-size row (common scale), the 3 x 3 at own scale, the same with the
+  Starlight rim stand-in, the six-view silhouette sheet, the distance sheet on Deep Space / Earth Sky / Mars cards at
+  90 deg HFOV, chunks and a frozen `NS_RockShatter`, the three junk meshes tumbling, a spin strip, hazard vs decor.
+- `Renders/16_RadarScope.png` (+ `_Gray`): scope face-on with the sketch's intact and broken discs as the screen, scope
+  3/4, the bar off / ROCK / ROCK + COLLISION + LEFT + LOW, the busy bar close, the knob at NEAR and FAR, the klaxon, the
+  console 3/4 with everything placed.
+- `Renders/17_RadarScope_PilotEye.png` (+ `_Gray`): `PilotEye`, 90 deg HFOV, level and -8 deg, throttle idle / cruise /
+  full; the standing crew eye; the busy bar close-up. Throttle check (printed as `THROTTLE_CHECK`): with 16 cm shafts the
+  lever covers nothing of the scope at idle or cruise; at full it covers the bottom of the disc below the dart line
+  (294 of 1,741 sample points) and none of the dart or anything ahead of it.
+
+### Assets
+
+| Asset | Pivot | Tris (budget) | Collision / sockets |
+| --- | --- | --- | --- |
+| `SM_Asteroid_Small_01..03` | hit sphere centre, r 1.5 m | 28 / 32 / 36 (24-36) | none |
+| `SM_Asteroid_Medium_01..03` | centre, r 4 m | 56 / 64 / 72 (48-72) | none |
+| `SM_Asteroid_Large_01..03` | centre, r 10 m | 112 / 128 / 144 (96-144) | none |
+| `SM_FX_RockChunk`, `_Dark` (mirrored) | centre, 30 cm | 8 each (8-12) | none |
+| `SM_FlightDeck_RadarScope` | recess floor centre, +Z out, +X up the face | 779 (600) | none; slot 0 `MI_Palette`, slot 1 `M_RadarScope` |
+| `SM_FlightDeck_ThreatBar` | front bottom edge centre, deck axes | 142 (500) | 1 UCX; 6 sockets below |
+| `SM_FlightDeck_RockLamp_Off/_On` | lens seat centre, +Z out, +X up | 100 each (120) | none |
+| `SM_FlightDeck_CollisionLamp_Off/_On` | seat centre | 67 each (100) | none |
+| `SM_FlightDeck_ThreatArrow_Off/_On` | seat centre, points local +X | 18 each (40) | none |
+| `SM_FlightDeck_RadarKnobPlate` | plate back centre, +Z out, +X up | 190 (300) | socket `Knob` (1.5 cm left of centre, on the face) |
+| `SM_FlightDeck_RadarKnob` | skirt base centre | 90 (200) | none; FAR = +35 deg about local Z, NEAR = -35 |
+| `SM_FlightDeck_Klaxon` | bracket wall face, +X out of the wall, +Z up | 420 (500) | none |
+
+Rocks: **scale 1 = the hit radius**; every vertex sits at 0.85-1.10 r (printed per rock as `ROCK ...`: min 0.850-0.904,
+mean 0.929-1.002, max 1.07-1.10). Flat-shaded, `RockDust` body with 24.5-26.6 % `RockShadow`; `StationPanel` fracture
+faces on Small_02 (6.3 %), Medium_02 (9.7 %), Large_02 (6.9 %). Seeded per mesh name, so a rebuild is byte-stable.
+
+Threat bar sockets (cm on the face, u = to the pilot's right, v = up the face; +Z out of the face): `Arrow_Left`
+(-14.5, 0, points right), `Lamp_Rock` (-7.5, 0), `Lamp_Collision` (+1.5, 0), `Arrow_High` (+9.5, +1.9, points down),
+`Arrow_Low` (+9.5, -1.9, points up), `Arrow_Right` (+14.5, 0, points left). Each lens is a sibling pair at one pivot:
+show one (`_Off` on `MI_Palette`, `_On` on `MI_Palette_Lamp`).
+
+New console sockets: `ThreatBar` at deck (-0.08, -0.27, 1.06); `RadarKnob` on the hood face at y -0.22, z 0.91, panel
+frame. Every existing console socket is unchanged (checked).
+
+### Materials
+
+- `MI_Palette_Rock` (built by the import script): child of `M_Toon_Master` with the new `RimLight` static switch on,
+  `RimStrength` 0.6, `RimColour` Starlight (1.0, 0.922, 0.686): Fresnel (exponent 3) x strength x colour x
+  EyeAdaptationInverse, added to the emissive. The switch defaults off, so every other instance compiles as before. The
+  hazard rocks use it; decor copies override to `MI_Palette`.
+- `M_RadarScope`: built by hand in the editor (below). The import script assigns it to the scope's slot 1 when
+  `/Game/Art/FirstPlayable/Materials/M_RadarScope` exists, else `MI_Palette` and a NOTE in the report.
+- Radar textures in `Textures/Radar/` (`build_radar_textures.py`): `T_RadarScope_Graticule` 512 (R = rings at 0.2308 and
+  0.4615 UV round (0.5, 0.6923), 2 px, plus 12 edge ticks; G = the own-ship dart, 24 px), `T_RadarScope_Noise` 64 (4 px
+  blocks), `T_RadarScope_Blip` 32, `T_RadarScope_Ring` 32 (4 px stroke), `T_RadarScope_Bracket` 64 (6 px stroke). All
+  sRGB off, no mips, never stream; Nearest on Noise only.
+
+**RT contract (brief 4.3):** 256 x 256 canvas RT, R = phosphor intensity, G = hot marks; the dart at RT pixel (128, 177)
+= UV (0.5, 0.6923); 5.08 m per pixel on FAR, a third on NEAR; `SweepAngle` in turns, clockwise from ahead. The screen
+dome's UVs are planar 0-1: u = the pilot's right, v = up the face (UE texture V 0 = ahead).
+
+### Departures from the brief
+
+- Scope 779 tris against 600: the card text (two lines of baked letters) is most of the overage. The bezel and dome are
+  already at 24 segments.
+- The ROCKS MAY BE CLOSER card is 17 x 4.8 cm at 2 o'clock (cantilevered off the bezel, never over the screen): at
+  1:30 the glare-shield lip hid it from `PilotEye`. Text cap 1.0-1.1 cm.
+- ROCK legend cap 1.7 (2.0 does not fit the 6.6 cm inside the lens) and flat on the lens; FAR / NEAR cap 1.3-1.4.
+- Silhouette test vs the radius rule: with every vertex inside 0.85-1.10 r a silhouette corner sharper than about
+  100 deg is impossible (the outline holds a disc of 0.85 r, a tip reaches 1.10 r at most). Small rocks show 1-3 corners
+  at 115 deg or less per view; Medium_01/_03 up to 2; Medium_02 and the large rocks read as rounded polygons. For
+  art-director: loosen the band (for example 0.75-1.25 r) or drop "two corners under 90 deg".
+- Junk back-face check (brief 3): nothing needed. Ray test (20,000 rays each, every side): Tray and Foil have no
+  see-through faces; on the Tape 2 % of rays reach the inner side through the 1 mm open edge between its two sheets,
+  never through a sheet (sub-pixel; closing it would cost about 180 tris).
+
+### M_RadarScope (editor-operator builds it; there is no headless material-graph authoring here)
+
+`/Game/Art/FirstPlayable/Materials/M_RadarScope`: Material Domain Surface, Blend Mode Opaque, Shading Model **Unlit**,
+two-sided off. Parameters (names must match, the code sets them on a MID):
+
+| Parameter | Node | Default |
+| --- | --- | --- |
+| `ScopeRT` | TextureSampleParameter2D, **Sampler Type Linear Color** | black (`/Engine/EngineResources/Black`) |
+| `Graticule` | TextureSampleParameter2D, Linear Color | `T_RadarScope_Graticule` |
+| `Noise` | TextureSampleParameter2D, Linear Grayscale (Masks) | `T_RadarScope_Noise` |
+| `SweepAngle` | Scalar | 0 (turns, clockwise from ahead) |
+| `SweepCentre` | Vector | (0.5, 0.6923, 0, 0) |
+| `Static` | Scalar | 0 |
+| `Power` | Scalar | 1 |
+| `PhosphorColour` | Vector | (1.0, 0.376, 0.030) = FFA530 linear |
+| `HotColour` | Vector | (1.0, 0.922, 0.686) = Starlight linear |
+| `FaceColour` | Vector | (0.011, 0.011, 0.014) = Ink linear |
+| `Brightness` | Scalar | 1.0 |
+
+Graph (simplest as one Custom node, Output Type CMOT Float 3, inputs `UV` (TexCoord 0), `RT` (ScopeRT RGB), `Grat`
+(Graticule RGB), `Snow` (Noise R, sampled at `UV * 4 + frac(floor(Time * 15) * float2(0.37, 0.71))`), `T` (Time), and
+the scalar/vector parameters; then multiply the output by `Brightness` and by `EyeAdaptationInverse` and plug into
+Emissive Color; Base Color black):
+
+```hlsl
+float2 d = UV - SweepCentre.xy;                       // sweep turns about the dart
+float ang = frac(atan2(d.x, -d.y) / 6.2831853);       // 0 = ahead (up the screen), clockwise
+float behind = frac(SweepAngle - ang) * 360.0;        // degrees behind the sweep line
+float sweep = (behind < 1.5 ? 0.9 : 0.0) + 0.25 * saturate(1.0 - behind / 35.0);
+float rr = length(UV - 0.5) / 0.5;                    // disc centre, for the edge darkening
+float roll = (Static > 0.5 && abs(frac(UV.y - T * 0.5) - 0.5) < 0.025) ? 0.18 : 0.0;
+float I = RT.r + Grat.r * 0.35 + sweep + Static * Snow * step(1.0 - 0.6 * Static, Snow) + roll;   // sparse snow: ~15 % of blocks at Static 0.25, ~60 % at 1.0
+I = saturate(I * (1.0 - 0.35 * rr * rr)) * Power;
+float3 c = I < 0.85 ? lerp(FaceColour, PhosphorColour, I / 0.85)
+                    : lerp(PhosphorColour, HotColour, (I - 0.85) / 0.15 * 0.2);   // amber core: 20 % toward Hot at I = 1
+if (RT.g > 0.5 || Grat.g > 0.5) c = HotColour * Power;
+float ga = atan2(UV.y - 0.5, UV.x - 0.5) * 57.29578;   // glint: thin crescent, upper left (V down: 180-270)
+if (ga < 0.0) ga += 360.0;
+if (ga > 200.0 && ga < 245.0 && abs(rr - 0.93) < 0.03) c += HotColour * 0.12;
+return c;
+```
+
+(Check the glint lands upper left on the placed scope; if it lands elsewhere, change the 200-245 window, not the UVs.)
+
+Review 1 (17 Dec 2026, must-fixes 5 and 6) changed two lines above: the snow term is gated by
+`step(1.0 - 0.6 * Static, Snow)` (Dented is sparse specks with every blip findable, Broken stays busy), and the core lerps
+`* 0.3` toward `HotColour` (was `* 0.6`; fresh blips read amber, white stays the threat colour). Round 2 took the
+brief's fallback: the editor's node now uses **`* 0.2`**, and the block above matches it. Paste the whole block into the
+existing Custom node; nothing else changes.
+Sweep direction, the dart and the `NavScopeTest` pattern are checked in PIE per brief 8.2.
+
+### Import, build and placement (editor-operator, in order)
+
+1. If `MI_Palette_Lamp` does not exist yet, run `--set FlightDeck` first.
+2. Build `M_RadarScope` as above and save it (so the import finds it for slot 1).
+3. Run `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField`.
+   It imports the 22 meshes and re-imports `SM_FlightDeck_Console` and `SM_FlightDeck_ThrottleLever`, the palette
+   textures (cells 24-26), the five radar textures, adds the `RimLight` switch to `M_Toon_Master` if missing, builds
+   `MI_Palette_Rock`, assigns slot 0 of the rocks, slot 1 of the scope and the lamp `_On` meshes, and writes
+   `import_report_AsteroidField.txt`. Check every socket says `scale 100->1` and the ThreatBar has 6 sockets, the
+   console its new `ThreatBar` and `RadarKnob`.
+4. The console code (`AFlightDeckConsole`) mounts the scope at `Slot_Radar` (hiding the blank plate), the bar at
+   `ThreatBar` and the lenses at its sockets by itself once the meshes exist: re-run the construction script (move the
+   console actor 0 and back, or reopen the level) in both levels and check from `PilotEye`.
+5. Place an `ARadarRangeKnob` and set it as the console's `LinkedRangeKnob` (it snaps to `RadarKnob`). Place
+   `SM_FlightDeck_Klaxon` on the nose bulkhead's cabin face at about deck (+0.50, -1.50, 1.75) m, bell toward the cabin,
+   turned 20 deg inward (yaw 160 in deck axes), and set it as `LinkedKlaxonHorn`.
+6. Import the ten `Art/Audio/SFX/SFX_Rock*`, `SFX_Scope*`, `SFX_JunkSplat` waves to `/Game/Audio/SFX` (tick Looping on
+   `SFX_RockKlaxon` and `SFX_ScopeStatic`; attenuation and volumes per `Art/Audio/README.md`).
+7. Build `NS_RockShatter` (brief section 2, user param `User.Chunks` int, `SM_FX_RockChunk` / `_Dark`) and, if time,
+   `NS_FieldDust`. Then aim its chunks with the code's two new user parameters: "NS_RockShatter: aim the chunks" below.
+8. Tests and shots for art-director: brief 8.1 (rock exposure and rim; tune `RimStrength` once), 8.2 (scope readability,
+   `NavScopeTest`, tune `Brightness` once), 8.3 (lamp test on the bar lenses).
+
+### Review 1 round 3: editor steps (editor-operator, 17 Dec 2026)
+
+Round 2 measured the rocks still hot and space brown through the glass, black without it. Three changes, then re-shoot.
+
+1. **Rock cells.** Pull the round 2 palette into the editor: run
+   `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField` (re-imports both
+   palette PNGs, as in round 1), or reimport just `/Game/Art/FirstPlayable/Textures/T_Palette_BaseColor` from
+   `Art/FirstPlayable/Textures/T_Palette_BaseColor.png` (RMA is unchanged) and check sRGB on, Nearest, no mips. Save the
+   texture. Spot check: the texture's cell 24 reads 71675B. Do not save any stale copy of it over the reimport.
+2. **Windshield glass.** Open `/Game/Art/FirstPlayable/Materials/M_Windshield_Glass`, select the Scalar Parameter
+   **`OpacityBase`**, set Default Value **0.0** (from 0.06). `OpacityGlint` stays **0.30**, `GlassColor` unchanged. Apply,
+   save. (If an instance of it is on the mesh instead, set the override there.)
+3. **Deep Space behind the stars.** Run `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/build_starfield_space.py"`.
+   It edits `/Game/Preflight/M_Starfield` (unlit, two-sided; emissive `T_Sky_Stars` x 4, built by
+   `Tools/Tests/preflight/pf_make_assets.py`) without touching the star nodes: a Vector Parameter **`SpaceColour`**
+   (linear **0.0070, 0.0086, 0.0273**, alpha 1 = `#14172E`) x a Scalar Parameter **`SpaceStrength` 1.0** x an
+   **`EyeAdaptationInverse`** node, added to the star term (an Add with the description `DeepSpaceBackground`) and wired to
+   Emissive Color. It saves the material and lists every `*Starfield*` actor in the open level with its slot 0 material:
+   each must be `M_Starfield` (or an instance of it). By hand, the same: in `M_Starfield` add those three nodes, two
+   Multiplies and an Add (A = the existing star Multiply, B = `SpaceColour` x `SpaceStrength` x `EyeAdaptationInverse`),
+   Add -> Emissive Color, apply, save.
+   **Exposure:** the background is exposure-compensated like the lamps and the scope face, so it lands near its swatch
+   whatever auto exposure does. For the record: `FD_CockpitExposure` (`Tools/Tests/flight/f1_ppv.py`) clamps the deck to
+   EV100 -2 .. -1 where it is placed; the docs' in-flight reading is near EV100 -4. Expected on screen through the centre
+   pane (glass on): about (8-12, 10-16, 30-40), grey 13-22, blue highest (from the scope's Ink face: linear 0.011 lands
+   16-25 grey; Deep Space is 0.87 x Ink's luminance).
+   **One tuning value**, `SpaceStrength`: grey under 10 -> 1.5; over 35 -> 0.7. Never change `SpaceColour`.
+   **Never re-run `pf_make_assets.py` on its own afterwards:** it deletes all of `M_Starfield`'s nodes and rebuilds the
+   black version. If it is re-run, run `build_starfield_space.py` after it.
+4. **Re-shoot** (client at `PilotEye`, field core, colour and grey; the glass shown): F2_collision, L1_core, C1_bar_b,
+   C2_dented, C2_broken, F2_pa_subtitle, plus
+   - empty space through the centre pane (`Tools/Tests/flight/f4r2_space.py` with glass shown and hidden): pass = blue
+     highest, grey 10-35, and the two readings within about 5 grey of each other (the glass adds no veil);
+   - rocks (`f4r2_rocks.py`): sunlit `RockDust` 150-215 with none above 230, shade facets 60-120. This is the brief's
+     floor (0.5 x): if the lit side is still above 215, report, do not go darker; art-director then calls a flight-phase
+     sun or exposure instead;
+   - then the rim (brief must-fix 3, `RimStrength` 0.6 first) and the blip core (`* 0.2`: R at least 200, G 140-185,
+     B at most 110).
+   If a veil is still there with `OpacityBase` 0.0 (space with glass more than 5 grey above space without), the lit
+   body's specular is leaking: report it, don't change other glass values.
+
+### NS_RockShatter: aim the chunks (Review 1; editor-operator)
+
+What the code does (`AAsteroidFieldActor::PlayShatter`): spawns `NS_RockShatter` at the touch point with rotation
+`HitNormal.Rotation()` (so the component's +X is the hit normal) and scale = the rock's DrawScale clamped 0.05-1, then
+sets `User.Chunks` (12 shatter, 4 chip), **`User.HitNormal`** (world unit vector, hull -> rock, i.e. out of the hull) and
+**`User.RockVelocity`** (world cm/s, the rock's velocity relative to the ship before the hit). The built system (from
+`Tools/Tests/fx/f4_rockshatter.py`) ignores the last two: its `Chunks` emitter flies out in a 3-12 m/s sphere. Brief
+section 2 wants: 3-12 m/s in a **70 degree cone** (35 degrees either side of the normal) away from the hull, **plus 30 %
+of the rock's relative velocity**. Only the `Chunks` emitter changes; `Dust` and `Flash` stay as built.
+
+Stock modules only. In 5.8 the old "Add Velocity in Cone" module is hidden from the library (deprecated); use **Add
+Velocity** (`/Niagara/Modules/Spawn/Velocity/AddVelocity`, the combined Linear / In Cone / From Point module) twice.
+
+1. **User parameters** (system User Parameters panel): add `HitNormal`, type **Vector** (Vector3f, not Position),
+   default **(1, 0, 0)**; add `RockVelocity`, type **Vector**, default **(0, 0, 0)**. Names exact: the code sets
+   `User.HitNormal` / `User.RockVelocity` with `SetVariableVec3`. `User.Chunks` stays.
+2. **`Chunks` > Particle Spawn > the Set Parameters module:** delete the `Particles.Velocity` entry (the random sphere).
+   Keep `Particles.MeshIndex`, `ChunkS`, `ChipAxis`, `ChipRate`. Nothing else in the stack sets velocity.
+3. **Add Velocity #1, the cone** (Particle Spawn, below Set Parameters):
+   - `Velocity Mode` = **In Cone**
+   - `Coordinate Space` = **World** (the axis is a world vector; the module turns it into the emitter's local space)
+   - `Cone Axis` = link **`User.HitNormal`**
+   - `Cone Angle Mode` (if shown) = **Degrees**; `Cone Angle` = **70**; `Inner Cone Angle` = **0**
+   - `Distribution Along Cone Axis` = **0** (even spread over the cone)
+   - `Velocity Speed` = dynamic input **Random Range Float**, Minimum **300**, Maximum **1200** (cm/s)
+   - `Use Cone Falloff` (speed falloff from the axis) = **off**; `Velocity Speed Scale` = **1.0**
+4. **Add Velocity #2, the rock's carry** (Particle Spawn, below #1):
+   - `Velocity Mode` = **Linear**; `Coordinate Space` = **World**
+   - `Velocity` = dynamic input **Multiply Vector By Float**: Vector = link **`User.RockVelocity`**, Float = **0.3**
+   - `Velocity Speed Scale` = **1.0**
+5. **`Chunks` emitter properties:** keep **Local Space on** (the component scale shrinks the burst with DrawScale, as
+   built) and CPU. Fixed Bounds **-15000..15000** on all axes (was +-1500): 30 % of a 120 m/s pass is 36 m/s, so a chunk
+   travels up to about 120 m in its 2.5 s and a 15 m box would cull the burst while chunks are still on screen. Cap stays
+   12, `Dust` / `Flash` bounds stay +-1500. `SolveForcesAndVelocity` in Particle Update stays (it integrates the velocity).
+6. Compile, poll `GetSystemCompileState` until not compiling and not stale, then save (Gotchas: never save mid-compile).
+
+Scripted (NiagaraToolsets, `f3_fx_lib.py` helpers): `module(em, PS, '/Niagara/Modules/Spawn/Velocity/AddVelocity')`
+twice; set `Velocity Mode` with `enum_in` (enum `/Niagara/Enums/Utility/ENiagara_VelocityMode`, Linear / In Cone / From
+Point); `Coordinate Space` with `enum_in` on `/Niagara/Enums/ENiagaraCoordinateSpace` (Simulation / Local / World); the
+links and the random speed as HLSL inputs with `hl`: `User.HitNormal`, `lerp(300.0, 1200.0, rand(1.0))`,
+`User.RockVelocity * 0.3`. Read the real input and enumerator names from the stack first (`stacks()` /
+`GetEmitterTopology`): the names above are the module's display names.
+
+**Checks**
+- a. **Cone width** (Niagara editor preview: identity transform, so the default `HitNormal` (1, 0, 0) = preview +X).
+  Fire the system five times and view it from the side (down -Y): every chunk path within about 35-40 degrees of +X,
+  none behind the spawn point. If the outermost paths are near 70 degrees off the axis, this version reads `Cone Angle`
+  as the half angle: set it to **35**. Report which.
+- b. **Carry:** set the `RockVelocity` default to (0, 3000, 0) for a moment: the whole burst drifts +Y at about 9 m/s on
+  top of the cone. Put it back to (0, 0, 0) before saving.
+- c. **In PIE through the game's code** (Python-spawned systems never activate in PIE, see Gotchas), 2 players: a small
+  rock shattering and a medium one chipping. Chunks leave the hull outward round the contact normal and drift with the
+  rock's motion, on host and client alike (cosmetic: each machine rolls its own chunks, only the direction must agree).
+- d. **Head-on hits (watch for this):** `RockVelocity` mostly points **into** the hull (rock -> ship), so on a head-on hit
+  30 % of it (for example 36 m/s inward) beats the 3-12 m/s cone and the chunks fly into the ship; particles have no
+  collision, so they can show inside the cabin. If any chunk is seen inside the cabin or through a porthole from inside,
+  set #4's `Velocity` to this expression instead of the multiply (a stock "New Expression" input) and tell art-director,
+  since it departs from the brief's wording: it keeps the sliding part of the rock's velocity and drops the part that
+  points into the hull.
+  `0.3 * (User.RockVelocity - min(dot(User.RockVelocity, User.HitNormal), 0.0) * User.HitNormal)`
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
@@ -539,6 +826,14 @@ needs a full re-export and re-import check first, so the export is left as it is
 `SM_Cabin_Seat_CallLampOn` and `SM_Ctrl_Button_Cap_Green` (F3 round 3) gets `MI_Palette_Lamp`; `SM_Cabin_SeatBeltSign_FaceOn` gets `MI_Palette_Sign`. Only a
 full or `--set FlightDeck` run (re)builds `MI_Palette_Lamp`; a `--set PassengerMoods` run loads it and falls back to
 `MI_Palette` if it does not exist yet.
+
+Import just the asteroid field set (22 meshes plus the console and throttle lever, the palette and radar
+textures, `RimLight`, `MI_Palette_Rock`; `M_RadarScope` must be built by hand first). It writes
+`import_report_AsteroidField.txt`:
+
+```
+py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField
+```
 
 Import just the damage zones set (38 meshes; lamps on `MI_Palette_Lamp`; turns on "Used with Niagara Mesh
 Particles" on `M_Toon_Master` if it is off). It writes `import_report_DamageZones.txt`:

@@ -3,6 +3,7 @@
 Run:
   "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup \
       --python Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable
+  (add --palette-only to rewrite just the palette PNGs and Palette.csv after a swatch change)
 
 Writes into the output folder:
   Textures/T_Palette_BaseColor.png   palette swatches (sRGB), one 16 px cell per swatch
@@ -16,7 +17,7 @@ Style rules come from Docs/ArtStyle.md: palette only (UVs point at swatch cells)
 0.8/0.5/0.2, smooth-shaded bevels on manufactured things, reserved colours only for their meaning
 (Hi-Vis = grab/press, Hazard Red = danger, Go Green = ready, Signal Blue = objective).
 """
-import bpy, bmesh, math, os, sys, csv
+import bpy, bmesh, math, os, sys, csv, random, zlib
 from mathutils import Vector, Matrix, Euler
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -24,6 +25,10 @@ argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 # exports FBX and renders previews for that section only, so the other sections' tracked files are not rewritten.
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None
 argv = [a for i, a in enumerate(argv) if a != '--only' and (i == 0 or argv[i - 1] != '--only')]
+# Optional "--palette-only": rebuild Textures/T_Palette_BaseColor.png, T_Palette_RMA.png and Palette.csv from SW, then stop
+# (no mesh, FBX, render or .blend is touched). For swatch value changes such as the F4 Review 1 rock cells.
+PALETTE_ONLY = '--palette-only' in argv
+argv = [a for a in argv if a != '--palette-only']
 OUT = os.path.abspath(argv[0] if argv else os.path.dirname(__file__))
 for d in ('FBX', 'Textures', 'Renders', 'Source'):
     os.makedirs(os.path.join(OUT, d), exist_ok=True)
@@ -54,6 +59,11 @@ SW = [
     ('EarthSky', '8ECAE6', 0.5, 0, 0),     # 22: flight deck brief, the course ball's "up" half
     ('GoGreen_Lamp', '1DB07A', 0.5, 0, 1),  # 23: F3 round 2 fix 1, the lit green lamps on MI_Palette_Lamp (hull board
                                             # _Ok, AUTO cap On): the tonemapper lifts GoGreen_Glow's low channel to cyan
+    ('RockDust', '71675B', 0.8, 0, 0),      # 24: F4 asteroid field brief, the hazard rocks' body (Review 1 round 2
+                                            # fallback, 0.5 x the first 9C8E7E's linear; round 1 7B7063 at 0.6 x still
+                                            # read p90 223-245 lit in flight; target sunlit 150-215 grey)
+    ('RockShadow', '3B332C', 0.8, 0, 0),    # 25: the rocks' craters, clefts and pocks (round 2: was 413830, first 54493F)
+    ('ScopeAmber_Glow', 'FFA530', 0.5, 0, 1),  # 26: radar scope phosphor (M_RadarScope reads its hex; never a mesh lamp)
 ]
 # APPEND ONLY: every mesh's UVs point at a cell index, so never reorder or remove a swatch.
 IDX = {s[0]: i for i, s in enumerate(SW)}
@@ -113,6 +123,9 @@ def make_palette():
 
 
 IMG_COL, IMG_RMA = make_palette()
+if PALETTE_ONLY:
+    print('PALETTE-ONLY: palette files written, nothing else built')
+    sys.exit(0)
 
 
 def make_materials():
@@ -1719,6 +1732,10 @@ for sk, s_, y_ in (('Auto', FD_SMID, 0.34), ('Throttle', FD_SMID, -0.36), ('Laun
                    ('GyroToggle', FD_SMID + 0.08, 0.72), ('SeatBeltPlate', FD_SMID - 0.05, 0.58),
                    ('Spare_1', FD_SMID, -0.66), ('Spare_2', FD_SMID, -0.88)):
     cn.socket(sk, mat=fd_slope(s_, y_, 0.01))                                       # on the walnut panel
+# F4 (Docs/Art/AsteroidField_Brief.md): the threat bar on the glare shield (deck axes) and the radar range knob plate on
+# the hood face (panel frame, on the face surface). Sockets only; no geometry change.
+cn.socket('ThreatBar', (-0.08, -0.27, 1.06))
+cn.socket('RadarKnob', mat=fd_hood(-0.22, 0.91))
 # collision: 3 UCX kept 2 cm under every panel surface so the controls stick out of them (Gotchas: old console)
 cn.col((0.78, 1.96, 0.58), (0.01, 0, 0.29))
 _ns = Vector((-(FD_S1 - FD_S0).normalized().y, (FD_S1 - FD_S0).normalized().x))
@@ -1793,11 +1810,13 @@ text(tq, 'FULL', 0.018, 'Ink', LBF, -0.11, 0, 0.0005, res=2)
 tq.socket('LeverPivot', (0, 0, 0.05))
 tq.col((0.34, 0.14, 0.09), (0, 0, 0.045))
 
-tl = Asset('SM_FlightDeck_ThrottleLever', 'Twin throttle levers, ganged: two chrome shafts 0.04 apart up 0.24 m to a Hi-Vis crossbar grip with chrome end rings. Pivot at the quadrant SOCKET_LeverPivot; throttle = rotation about local Y: idle -30 (toward the pilot), full +30. No collision.', nocol=True)
+# F4: shafts 0.24 -> 0.16 m (AsteroidField brief 4.1), so the cruise grip stops covering the radar slot from PilotEye
+TL_LEN = 0.16
+tl = Asset('SM_FlightDeck_ThrottleLever', 'Twin throttle levers, ganged: two chrome shafts 0.04 apart up 0.16 m to a Hi-Vis crossbar grip with chrome end rings. Pivot at the quadrant SOCKET_LeverPivot; throttle = rotation about local Y: idle -30 (toward the pilot), full +30. No collision.', nocol=True)
 for sy in (-1, 1):
-    tl.add(bm_cyl(0.009, 0.24, 12), 'ChromeTrim', (0, sy * 0.02, 0.12))
-    tl.add(bm_cyl(0.024, 0.006, 12), 'ChromeTrim', (0, sy * 0.0575, 0.24), (90, 0, 0))
-tl.add(bm_capsule(0.0225, 0.16, 12), 'HiVisYellow', (0, 0, 0.24), (90, 0, 0))
+    tl.add(bm_cyl(0.009, TL_LEN, 12), 'ChromeTrim', (0, sy * 0.02, TL_LEN / 2))
+    tl.add(bm_cyl(0.024, 0.006, 12), 'ChromeTrim', (0, sy * 0.0575, TL_LEN), (90, 0, 0))
+tl.add(bm_capsule(0.0225, 0.16, 12), 'HiVisYellow', (0, 0, TL_LEN), (90, 0, 0))
 
 # ---------------------------------------------------------------- 5. AUTO button (panel frame at console SOCKET_Auto)
 AUTO_CX = 0.025                                 # collar and cap centre, up the slope from the base centre
@@ -2762,6 +2781,611 @@ for nm, sw in (('SM_FX_Streak', 'Starlight'), ('SM_FX_Streak_Ink', 'Ink')):     
 a_ = Asset('SM_FX_Shard', 'Paint chip: thin triangle 4 cm a side, 0.5 cm thick (Hull Cream, MI_Palette).' + FX_NOTE, nocol=True)
 a_.add(bm_prism(ngon(0.023, 3), -0.0025, 0.0025), 'HullCream', **FLAT)
 
+# ================================================================ 10. ASTEROID FIELD
+# Brief: Docs/Art/AsteroidField_Brief.md (milestone 4F, stage F4): the hazard rocks, the rock-chip particles, the radar
+# scope, the threat bar and its lenses, the range knob and the klaxon. The console's ThreatBar / RadarKnob sockets and
+# the shorter throttle shafts are in section 8.
+SECTION = 'AsteroidField'
+
+# ---------------------------------------------------------------- 1. hazard rocks (pivot = hit-sphere centre, scale 1 = r)
+# A seeded builder (seed = crc32 of the mesh name, its own Random, so a rebuild is byte-stable). The body is a convex
+# polyhedron: a few deep "main" planes round a squashed ellipsoid (the big flat breaks) and two loose chips, then the
+# farthest corner chipped off by one more plane at a time until the corner count fits the tri budget, the corners'
+# spread fits the band and no empty cap is wider than about 46 deg (no slab or spindle from any side). Its corners are
+# the rock's points, scaled so the farthest sits at 1.07 r, clamped to 0.86-1.07 r. Features then add points:
+#   fracture  (_02) one face kept flat, StationPanel: the first face-area target whose finished share is 5-10 %
+#   crater    a centre at 0.85-0.86 r and a ring, optional raised lip ring: a RockShadow bowl
+#   cleft     floor points at 0.85 r along an arc across the long axis, a flank row either side: RockShadow inside
+#   horn      the farthest corners, 50+ deg apart, raised to 1.05-1.10 r; their plain neighbours drop to 0.87-0.90 r
+#   fill      the leftover budget, best candidate in the widest gaps, on the polyhedron surface
+# Topology = the convex hull of the unit directions (star-shaped round the pivot whatever the radii: no face can flip).
+# A fat body (mean over 1.0 r) drops every non-horn point by one factor. Pocks (dents pushed to 0.86-0.89 r, then
+# single facets) take the RockShadow share to 24 % (brief: 20-30 %).
+
+ROCK_MIN, ROCK_MAX = 0.85, 1.10
+
+
+def _ang(a, b):
+    return math.degrees(math.acos(max(-1.0, min(1.0, a.dot(b)))))
+
+
+def _rdir(rng):
+    return Vector((rng.gauss(0, 1), rng.gauss(0, 1), rng.gauss(0, 1))).normalized()
+
+
+def _around(d, alpha, phi, u, w):
+    """Direction alpha degrees from d at azimuth phi (degrees) round it (u, w: a frame across d)."""
+    a, p = math.radians(alpha), math.radians(phi)
+    return (d * math.cos(a) + (u * math.cos(p) + w * math.sin(p)) * math.sin(a)).normalized()
+
+
+def _poly_corners(planes):
+    """Corners of the convex polyhedron {x: n.x <= h for every plane}."""
+    out = []
+    n = len(planes)
+    for i in range(n):
+        for j in range(i + 1, n):
+            for k in range(j + 1, n):
+                A = Matrix((planes[i][0], planes[j][0], planes[k][0]))
+                if abs(A.determinant()) < 1e-6:
+                    continue
+                x = A.inverted() @ Vector((planes[i][1], planes[j][1], planes[k][1]))
+                if all(nn.dot(x) <= hh + 1e-7 for nn, hh in planes) and not any((x - y).length < 1e-5 for y in out):
+                    out.append(x)
+    return out
+
+
+def _surface_r(planes, d, rb=9.0):
+    return min([rb] + [hh / nn.dot(d) for nn, hh in planes if nn.dot(d) > 1e-6])
+
+
+def _face_polys(planes, corners):
+    """Per plane: (corner indices round the face, area, centroid); None for planes with < 3 corners."""
+    out = []
+    for nn, hh in planes:
+        ids = [i for i, c in enumerate(corners) if abs(nn.dot(c) - hh) < 1e-6]
+        if len(ids) < 3:
+            out.append(None)
+            continue
+        c0 = sum((corners[i] for i in ids), Vector()) / len(ids)
+        u = (corners[ids[0]] - c0).normalized()
+        w = nn.cross(u)
+        ids.sort(key=lambda i: math.atan2((corners[i] - c0).dot(w), (corners[i] - c0).dot(u)))
+        area, cen = 0.0, Vector()
+        for a_, b_ in zip(ids, ids[1:] + ids[:1]):
+            t = 0.5 * (corners[a_] - c0).cross(corners[b_] - c0).dot(nn)
+            area += t
+            cen += t * (c0 + corners[a_] + corners[b_]) / 3
+        out.append((ids, area, cen / max(area, 1e-9)))
+    return out
+
+
+def _inradius(poly_pts, c, nn):
+    """Distance from c to the nearest edge of a convex face polygon."""
+    best = 1e9
+    for a_, b_ in zip(poly_pts, poly_pts[1:] + poly_pts[:1]):
+        e = (b_ - a_).normalized()
+        best = min(best, abs((c - a_).cross(e).dot(nn)))
+    return best
+
+
+_pr = random.Random(7)
+PROBE = [Vector((_pr.gauss(0, 1), _pr.gauss(0, 1), _pr.gauss(0, 1))).normalized() for _ in range(160)]
+
+
+def rock_parts(name, r, tris, spec):
+    """Returns ({swatch: [triangles as 3 Vectors, metres]}, stats). spec: see ROCKS."""
+    rng = random.Random(zlib.crc32(name.encode()))
+    nv = tris // 2 + 2
+    ax = spec.get('axes', (1.0, 0.9, 0.8))
+    feats = spec.get('feats', [])
+    need = 0
+    for f in feats:
+        need += (1 + f[1] * (2 if f[4] else 1)) if f[0] == 'crater' else 3 * f[1]
+    q = _rdir(rng).to_track_quat('Z', 'Y').to_matrix() @ Euler((0, 0, rng.uniform(0, 6.28))).to_matrix()
+
+    def support(nn):
+        l_ = q.transposed() @ nn
+        return math.sqrt(sum((ax[i] * l_[i]) ** 2 for i in range(3)))
+    # ---- body: a few deep main planes (the big flat breaks), their far corners chipped by more planes until the
+    # corner count fits the budget and the corners' radii fit the band (spread = farthest / nearest corner)
+    target = nv - need
+    lo_, hi_ = target - spec.get('max_fill', 4), target - spec.get('min_fill', 0)
+    cut = spec.get('cut', (0.82, 0.92))
+    best_try = None
+    for attempt in range(spec.get("attempts", 30)):
+        normals = []
+        for _ in range(spec['main']):
+            best, bd = None, -1
+            for _ in range(60):
+                d = _rdir(rng)
+                m = min([_ang(d, x) for x in normals] or [180]) * rng.uniform(0.85, 1.0)
+                if m > bd:
+                    best, bd = d, m
+            normals.append(best)
+        planes = [(nn, support(nn) * rng.uniform(0.9, 1.1)) for nn in normals]
+        for nn in [_rdir(rng) for _ in range(spec.get('seed_chips', 2))]:
+            planes.append((nn, support(nn) * rng.uniform(1.1, 1.3)))
+        corners = _poly_corners(planes)
+        for _ in range(80):
+            if not corners or max(c.length for c in corners) > 50 or len(corners) > hi_:
+                break
+            spread = max(c.length for c in corners) / min(c.length for c in corners)
+            if lo_ <= len(corners):
+                miss = max(0.0, spread - spec.get('spread', 1.24))
+                if miss == 0:                                              # widest empty cap (degrees)
+                    dirs = [c.normalized() for c in corners]
+                    gap = math.degrees(math.acos(min(max(g.dot(d_) for d_ in dirs) for g in PROBE)))
+                    miss = max(0.0, gap - spec.get('gap', 46)) * 0.05
+                else:
+                    miss += 1.0
+                if best_try is None or miss < best_try[0]:
+                    best_try = (miss, list(planes), list(corners))
+                if miss == 0:
+                    break
+            far = max(corners, key=lambda c: c.length * rng.uniform(0.85, 1.0))
+            d = (far.normalized() + _rdir(rng) * 0.25).normalized()
+            planes.append((d, d.dot(far) * rng.uniform(*cut)))
+            corners = _poly_corners(planes)
+        if best_try and best_try[0] == 0:
+            break
+    if best_try is None:
+        raise RuntimeError(f'{name}: no polyhedron fits {tris} tris')
+    _, planes, corners = best_try
+    s_ = 1.07 / max(c.length for c in corners)
+    if min(c.length for c in corners) * s_ < 0.865:
+        s_ = 0.865 / min(c.length for c in corners)
+    on_main = {i for i, c in enumerate(corners) for nn, hh in planes[:spec['main']] if abs(nn.dot(c) - hh) < 1e-6}
+    D, RB, kind = [], [], []                       # unit direction, radius, role
+
+    def add(p, k, rad=None):
+        D.append(p.normalized())
+        RB.append(rad if rad is not None else p.length)
+        kind.append(k)
+        return len(D) - 1
+    for c in corners:
+        add(c, 'corner', min(1.07, max(0.86, c.length * s_)))
+    top = max(range(len(corners)), key=lambda i: corners[i].length)
+    sets, keep = [], []                              # sets: (swatch, members, needs-one-of or None)
+
+    def surf(d):
+        return min(1.04, max(0.87, s_ * min(hh / nn.dot(d) for nn, hh in planes if nn.dot(d) > 1e-6)))
+
+    def nearest_plane(d):
+        return min(range(len(planes)), key=lambda i: planes[i][1] / planes[i][0].dot(d) if planes[i][0].dot(d) > 1e-6 else 1e9)
+
+    def clear_region(fn, ko):
+        for i, k_ in enumerate(kind):
+            if k_ == 'corner' and fn(D[i]) < ko:
+                kind[i] = 'dropped'
+    frac_dir = None
+    if spec.get('fracture'):                          # the face (4+ corners) nearest frac_target of the area
+        fp = _face_polys(planes, corners)
+        tot = sum(f_[1] for f_ in fp if f_)
+        cands = [(abs(f_[1] / tot - spec.get('frac_target', 0.075)), k) for k, f_ in enumerate(fp) if f_ and len(f_[0]) >= 4]
+        if cands:
+            k = min(cands)[1]
+            sets.append(('StationPanel', set(fp[k][0]), None))
+            for i in fp[k][0]:                        # back on its plane where the band allows
+                RB[i] = min(1.09, max(0.86, corners[i].length * s_))
+                on_main.add(i)
+            frac_dir = fp[k][2].normalized()
+            keep.append((frac_dir, 5.0))
+    for f in feats:
+        if f[0] == 'crater':                         # ('crater', n, ring degrees, floor r, lip)
+            _, n, al, floor_r, lip = f
+            d = None
+            bd = -1
+            for _ in range(400):
+                c = _rdir(rng)
+                m = min([_ang(c, kd) - ko for kd, ko in keep] + [180])
+                m2 = min(_ang(c, D[i]) for i in (sets[0][1] if sets and sets[0][0] == 'StationPanel' else [top]))
+                if min(m, m2 - al * 1.5) > bd:
+                    d, bd = c, min(m, m2 - al * 1.5)
+            ext = al * (1.5 if lip else 1.2)
+            clear_region(lambda x, d=d: _ang(x, d), ext)
+            u, w = d.orthogonal().normalized(), None
+            w = d.cross(u)
+            ph = rng.uniform(0, 6.28)
+            ci = add(d, 'crater_c', floor_r)
+            ring = []
+            for k in range(n):
+                a = ph + 2 * math.pi * k / n + rng.uniform(-0.12, 0.12)
+                p = _around(d, al * rng.uniform(0.9, 1.08), math.degrees(a), u, w)
+                ring.append(add(p, 'crater_r', min(0.98, surf(p))))
+            mem = {ci, *ring}
+            if lip:
+                for k in range(n):
+                    a = ph + math.pi / n + 2 * math.pi * k / n + rng.uniform(-0.08, 0.08)
+                    p = _around(d, al * 1.45, math.degrees(a), u, w)
+                    mem.add(add(p, 'lip', rng.uniform(1.01, 1.04)))
+            sets.append(('RockShadow', mem, {ci, *ring}))
+            keep.append((d, ext))
+        elif f[0] == 'cleft':                        # ('cleft', floor points, arc degrees, flank degrees, floor r)
+            _, n, L, fo, floor_r = f
+            l_ = q @ Vector((1, 0, 0))               # it runs along the long axis
+            opts = [(q @ Vector((0, sy * 0.6, sz * 0.8))).normalized() for sy in (-1, 1) for sz in (-1, 1)]
+            cdir = max(opts, key=lambda o: _ang(o, frac_dir) if frac_dir else rng.random())
+            t = (l_ - cdir * l_.dot(cdir)).normalized()
+            nrm = cdir.cross(t)
+            arc = [(cdir * math.cos(math.radians(-L / 2 + L * k / max(1, n - 1)))
+                    + t * math.sin(math.radians(-L / 2 + L * k / max(1, n - 1)))).normalized() for k in range(n)]
+            clear_region(lambda x: min(_ang(x, p) for p in arc), fo * 1.3)
+            floor, flank = set(), set()
+            for p in arc:
+                floor.add(add(p, 'floor', floor_r))
+                for sg in (-1, 1):
+                    qd = (p * math.cos(math.radians(fo)) + nrm * sg * math.sin(math.radians(fo))).normalized()
+                    flank.add(add(qd, 'flank', max(0.97, surf(qd))))
+            sets.append(('RockShadow', floor | flank, floor))
+            keep += [(p, fo * 1.5) for p in arc]
+    # horns: the farthest corners, at least 50 deg apart, clear of the features
+    horns = []
+    for h_r in spec.get('horns', []):
+        cand = sorted([i for i, k_ in enumerate(kind) if k_ == 'corner' and all(_ang(D[i], D[j]) > 50 for j in horns)
+                       and all(_ang(D[i], kd) > ko for kd, ko in keep)
+                       and not any(i in s3[1] for s3 in sets)], key=lambda i: -RB[i])
+        if cand:
+            horns.append(cand[0])
+            RB[cand[0]] = h_r
+    for i, k_ in enumerate(kind):                    # only the horns past 1.05 r
+        if k_ == 'corner' and i not in horns and i not in on_main:
+            RB[i] = min(RB[i], 1.03 + 0.02 * rng.random())
+    # fill: best candidate in the widest gaps, on the (clamped) polyhedron surface
+    fill_ids = []
+    while sum(1 for k_ in kind if k_ != 'dropped') < nv:
+        best, bd = None, -1.0
+        for _ in range(300):
+            d = _rdir(rng)
+            if any(_ang(d, kd) < ko for kd, ko in keep) or nearest_plane(d) < spec['main']:
+                continue
+            m = min(_ang(d, D[i]) for i, k_ in enumerate(kind) if k_ != 'dropped')
+            if m > bd:
+                best, bd = d, m
+        if best is None:
+            keep = [(kd, ko * 0.9) for kd, ko in keep]
+            continue
+        fill_ids.append(add(best, 'fill', surf(best)))
+    # topology: convex hull of the unit directions (star-shaped round the pivot whatever the radii)
+    ids = [i for i, k_ in enumerate(kind) if k_ != 'dropped']
+    bm = bmesh.new()
+    vs = [bm.verts.new(D[i]) for i in ids]
+    bmesh.ops.convex_hull(bm, input=vs)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    vid = {v: ids[k] for k, v in enumerate(vs)}
+    lost = sum(1 for v in vs if not v.link_faces)
+    tri_ids = [[vid[v] for v in fc.verts] for fc in bm.faces]
+    bm.free()
+    R_ = [max(ROCK_MIN + 0.0005, min(ROCK_MAX, x)) for x in RB]
+    X = [D[i] * R_[i] * r for i in range(len(D))]
+    for t in tri_ids:                               # outward winding
+        a, b, c = (X[i] for i in t)
+        if (b - a).cross(c - a).dot(a + b + c) < 0:
+            t[1], t[2] = t[2], t[1]
+
+    def area(t):
+        return 0.5 * (X[t[1]] - X[t[0]]).cross(X[t[2]] - X[t[0]]).length
+    sw_of = ['RockDust'] * len(tri_ids)
+    for sw, mem, need1 in sets:
+        for k, t in enumerate(tri_ids):
+            if all(i in mem for i in t) and (need1 is None or any(i in need1 for i in t)):
+                sw_of[k] = sw
+
+    def share(sw):
+        return sum(area(t) for k, t in enumerate(tri_ids) if sw_of[k] == sw) / sum(area(t) for t in tri_ids)
+    # horns stand out: their non-feature neighbours drop to 0.87-0.90 r
+    in_sets = set().union(*[m_ for _, m_, _ in sets]) if sets else set()
+    nbr = {i: set() for i in ids}
+    for t in tri_ids:
+        for i in t:
+            nbr[i] |= set(t) - {i}
+    for h in horns:
+        for i in nbr[h]:
+            if i not in in_sets and i not in horns and i not in on_main:
+                R_[i] = min(R_[i], rng.uniform(0.87, 0.90))
+                X[i] = D[i] * R_[i] * r
+    # the brief's mean radius is 0.92-1.02 r: a body that came out fat drops every non-horn point by one factor
+    mean_r = sum(R_[i] for i in ids) / len(ids)
+    if mean_r > 1.0:
+        others = [i for i in ids if i not in horns]
+        f_ = (1.0 * len(ids) - sum(R_[i] for i in horns)) / sum(R_[i] for i in others)
+        for i in others:
+            R_[i] = max(ROCK_MIN + 0.005, R_[i] * f_)
+            X[i] = D[i] * R_[i] * r
+    # pocks: dents. A vertex (off the main faces, the features and the horns) pushed in to 0.86-0.89 r, its fan of
+    # facets RockShadow; biggest fans first, never next to another dark facet, until the dark share is reached
+    fan = {i: [k for k, t in enumerate(tri_ids) if i in t] for i in ids}
+    cand = [i for i in ids if i not in in_sets and i not in horns and i not in on_main
+            and not any(i in nbr[h] for h in horns)] if spec.get('dents', True) else []
+    cand.sort(key=lambda i: -sum(area(tri_ids[k]) for k in fan[i]) * rng.uniform(0.6, 1.4))
+    pocks = 0
+    for i in cand:
+        if share('RockShadow') >= spec.get('dark', 0.24):
+            break
+        ring = {j for k in fan[i] for j in tri_ids[k]}
+        if any(sw_of[k] != 'RockDust' for j in ring for k in fan[j]):
+            continue
+        old = R_[i]
+        R_[i] = max(ROCK_MIN + 0.005, min(old * 0.93, rng.uniform(0.86, 0.89)))
+        X[i] = D[i] * R_[i] * r
+        for k in fan[i]:
+            sw_of[k] = 'RockShadow'
+        if share('RockShadow') > 0.30:
+            for k in fan[i]:
+                sw_of[k] = 'RockDust'
+            R_[i] = old
+            X[i] = D[i] * old * r
+            continue
+        pocks += 1
+    # then (small rocks: only) whole facets, big ones first, none sharing an edge with another dark facet
+    cand = sorted([k for k in range(len(tri_ids)) if sw_of[k] == 'RockDust'],
+                  key=lambda k: -area(tri_ids[k]) * rng.uniform(0.5, 1.5))
+    edges_dark = set()
+    for k, t in enumerate(tri_ids):
+        if sw_of[k] != 'RockDust':
+            edges_dark |= {frozenset((t[j], t[(j + 1) % 3])) for j in range(3)}
+    tot_a = sum(area(t) for t in tri_ids)
+    for k in cand:
+        if share('RockShadow') >= spec.get('dark', 0.24):
+            break
+        t = tri_ids[k]
+        es = {frozenset((t[j], t[(j + 1) % 3])) for j in range(3)}
+        if es & edges_dark or share('RockShadow') + area(t) / tot_a > 0.30:
+            continue
+        sw_of[k] = 'RockShadow'
+        edges_dark |= es
+        pocks += 1
+    out = {}
+    for k, t in enumerate(tri_ids):
+        out.setdefault(sw_of[k], []).append([X[i] for i in t])
+    rad = [R_[i] for i in ids]
+    cen = [((X[t[0]] + X[t[1]] + X[t[2]]) / 3).length / r for t in tri_ids]
+    stats = {'gap': round(math.degrees(math.acos(min(max(g.dot(D[i]) for i in ids) for g in PROBE))), 1), 'tris': len(tri_ids), 'min': min(rad), 'mean': sum(rad) / len(rad), 'max': max(rad), 'lost': lost,
+             'n_pts': sum(1 for x in rad if x >= 1.0), 'face_min': min(cen), 'planes': len(planes),
+             'corners': sum(1 for k_ in kind if k_ == 'corner'), 'fill': len(fill_ids), 'pocks': pocks,
+             'dust': share('RockDust'), 'shadow': share('RockShadow'), 'station': share('StationPanel'),
+             'horns': [round(R_[i], 3) for i in horns]}
+    return out, stats
+
+
+
+def rock_build(name, r, tris, spec):
+    """rock_parts; for the fracture variants, the first face-area target whose finished StationPanel share lands in
+    the brief's 5-10 % (the hull triangulation and the features can eat part of the chosen face)."""
+    if not spec.get('fracture'):
+        return rock_parts(name, r, tris, spec)
+    best = None
+    for ft in (0.075, 0.09, 0.06, 0.11, 0.13, 0.05):
+        res = rock_parts(name, r, tris, dict(spec, frac_target=ft))
+        st = res[1]['station']
+        if 0.05 <= st <= 0.10:
+            return res
+        if best is None or abs(st - 0.075) < abs(best[1]['station'] - 0.075):
+            best = res
+    return best
+
+
+# radius r (m), tris, spec. Names and radii are the ones AAsteroidFieldActor loads (physics-netcode).
+# crater: ('crater', ring points, ring size as a fraction of the face inradius, floor radius, lip ring)
+# cleft: ('cleft', floor points, arc degrees, flank offset degrees, floor radius)
+ROCKS = [
+    ('SM_Asteroid_Small_01', 1.5, 28, 'Tri-horn: a chunky tetrahedral lump with three short points',
+     {'main': 4, 'axes': (1.0, 0.95, 0.9), 'horns': [1.09, 1.07, 1.10], 'max_fill': 3, 'spread': 1.45, 'dents': False}),
+    ('SM_Asteroid_Small_02', 1.5, 32, 'Chip: one big flat fracture face (StationPanel), two points on the far side',
+     {'main': 4, 'axes': (1.0, 0.9, 0.75), 'fracture': True, 'horns': [1.08, 1.07], 'max_fill': 3, 'spread': 1.45, 'dents': False}),
+    ('SM_Asteroid_Small_03', 1.5, 36, 'Nugget: blocky, one deep V notch across it',
+     {'main': 6, 'axes': (1.0, 0.95, 0.9), 'feats': [('cleft', 3, 50, 17, 0.85)], 'horns': [1.06], 'max_fill': 3, 'spread': 1.8, 'dents': False}),
+    ('SM_Asteroid_Medium_01', 4.0, 56, 'Lump: two shallow RockShadow crater bowls, two points',
+     {'main': 5, 'axes': (1.0, 0.92, 0.85), 'feats': [('crater', 5, 22, 0.855, False), ('crater', 5, 20, 0.86, False)],
+      'horns': [1.08, 1.06]}),
+    ('SM_Asteroid_Medium_02', 4.0, 64, 'Wedge: a long flat fracture face (StationPanel), a blunt back, one point',
+     {'main': 5, 'axes': (1.0, 0.8, 0.7), 'fracture': True, 'horns': [1.09]}),
+    ('SM_Asteroid_Medium_03', 4.0, 72, 'Horned: three horns spread round it, a crater between two',
+     {'main': 5, 'axes': (1.0, 0.92, 0.88), 'feats': [('crater', 5, 22, 0.855, False)], 'horns': [1.09, 1.08, 1.08]}),
+    ('SM_Asteroid_Large_01', 10.0, 112, 'Crater: one big crater bowl a quarter of a side, ringed by a raised lip of facets',
+     {'main': 6, 'axes': (1.0, 0.95, 0.8), 'feats': [('crater', 7, 26, 0.85, True)], 'horns': [1.08, 1.06]}),
+    ('SM_Asteroid_Large_02', 10.0, 128, 'Split: a deep cleft right across it (RockShadow inside), a fracture face at one end',
+     {'main': 6, 'axes': (1.0, 0.85, 0.8), 'fracture': True, 'feats': [('cleft', 7, 110, 11, 0.85)], 'horns': [1.08, 1.06]}),
+    ('SM_Asteroid_Large_03', 10.0, 144, 'Spire: one big horn to 1.10 r, two small ones, three small craters',
+     {'main': 6, 'axes': (1.0, 0.92, 0.88), 'feats': [('crater', 4, 14, 0.855, False), ('crater', 4, 14, 0.86, False),
+                                                     ('crater', 4, 13, 0.86, False)], 'horns': [1.10, 1.05, 1.05]}),
+]
+
+ROCK_STATS = {}
+for _nm, _r, _tris, _shape, _spec in ROCKS:
+    _parts, _st = rock_build(_nm, _r, _tris, _spec)
+    _fr = ', one flat StationPanel fracture face' if _spec.get('fracture') else ''
+    a_ = Asset(_nm, f'Hazard rock, "{_shape}". Hit radius r {_r:g} m, authored at true size: scale 1 = the hit radius (scale by hit radius / {_r:g} m, never by the bounds). Every vertex 0.85-1.10 r; pivot = the hit sphere centre. Flat-shaded RockDust body, RockShadow craters, clefts and pocks{_fr}. Slot 0 -> MI_Palette_Rock (RimLight); decor copies override to MI_Palette. No collision, sockets or LODs.', nocol=True)
+    for _sw in ('RockDust', 'RockShadow', 'StationPanel'):
+        if _sw in _parts:
+            a_.add(bm_tris(_parts[_sw]), _sw, **FLAT)
+    ROCK_STATS[_nm] = _st
+    print(f"ROCK {_nm}: r {_r:g} m, {_st['tris']} tris, vertex radius / r min {_st['min']:.3f} mean {_st['mean']:.3f} "
+          f"max {_st['max']:.3f}, {_st['n_pts']} at >= 1.00 r; RockDust {_st['dust']:.1%}, RockShadow {_st['shadow']:.1%}, "
+          f"StationPanel {_st['station']:.1%}")
+
+# ---------------------------------------------------------------- 2. rock chips (NS_RockShatter mesh particles)
+_cr = random.Random(zlib.crc32(b'SM_FX_RockChunk'))
+_cA = [Vector(p) for p in ((0.16, 0.02, -0.07), (-0.12, 0.14, -0.08), (-0.10, -0.13, -0.05), (0.02, -0.01, 0.17))]
+_cA = [p + Vector((_cr.uniform(-0.02, 0.02), _cr.uniform(-0.02, 0.02), _cr.uniform(-0.02, 0.02))) for p in _cA]
+_cpts = _cA[:3] + [_cA[3] + (p - _cA[3]) * t for p, t in zip(_cA[:3], (0.30, 0.42, 0.36))]   # the top corner clipped
+_cc = sum(_cpts, Vector()) / len(_cpts)
+CHUNK_PTS = [p - _cc for p in _cpts]
+
+
+def bm_chunk():
+    b = bmesh.new()
+    bmesh.ops.convex_hull(b, input=[b.verts.new(p) for p in CHUNK_PTS])
+    bmesh.ops.triangulate(b, faces=b.faces[:])
+    bmesh.ops.recalc_face_normals(b, faces=b.faces)
+    return b
+
+
+for _nm, _sw, _m in (('SM_FX_RockChunk', 'RockDust', Matrix.Identity(4)),
+                     ('SM_FX_RockChunk_Dark', 'RockShadow', Matrix.Diagonal((-1.0, 1.0, 1.0, 1.0)))):
+    a_ = Asset(_nm, f'Rock chip: an irregular tetrahedron with one corner clipped, about 30 cm across, flat-shaded ({_sw}, MI_Palette{", mirrored" if _sw == "RockShadow" else ""}). NS_RockShatter: half of each.' + FX_NOTE, nocol=True)
+    a_.add(bm_chunk(), _sw, mat=_m, **FLAT)
+
+# ---------------------------------------------------------------- 3. radar scope (pivot recess floor centre, +Z out, +X up)
+MAT_SCOPE = bpy.data.materials.new('M_RadarScope')      # export stand-in for slot 1 (import assigns the real one)
+MAT_SCOPE.use_nodes = True
+_b = next(n for n in MAT_SCOPE.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+_b.inputs['Base Color'].default_value = [srgb_to_lin(c) for c in hex_srgb('1B1B1F')] + [1]
+_b.inputs['Roughness'].default_value = 0.2
+
+
+def lathe_wind(prof, n=24):
+    """Revolve an open (r, z) polyline round Z with a set facing: a face's front is phi x (its direction along the
+    profile), so a run up the outside faces out, a run inward across a top faces up, a run down an inside faces the
+    axis. r == 0 points are poles."""
+    bm = bmesh.new()
+    rings = []
+    for r, z in prof:
+        rings.append([bm.verts.new((0, 0, z))] if r < 1e-6 else
+                     [bm.verts.new((r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n), z)) for k in range(n)])
+    for A, B in zip(rings, rings[1:]):
+        for k in range(n):
+            k2 = (k + 1) % n
+            if len(A) == 1:
+                bm.faces.new((A[0], B[k2], B[k]))
+            elif len(B) == 1:
+                bm.faces.new((A[k], A[k2], B[0]))
+            else:
+                bm.faces.new((A[k], A[k2], B[k2], B[k]))
+    bm.normal_update()
+    return bm
+
+
+def bm_dome(a, z_rim, rise, nr=24, nring=4):
+    """Spherical-cap screen, rim radius a at z_rim, apex rise above it, facing +Z. Planar UVs across the disc:
+    u = 0.5 - Y / 2a (pilot's right = +u), v = 0.5 + X / 2a (up the face = +v)."""
+    R_ = (a * a + rise * rise) / (2 * rise)
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.verify()
+    rings = []
+    for j in range(nring):
+        rho = a * (nring - j) / nring
+        z = z_rim + rise - (R_ - math.sqrt(R_ * R_ - rho * rho))
+        rings.append([bm.verts.new((rho * math.cos(2 * math.pi * k / nr), rho * math.sin(2 * math.pi * k / nr), z)) for k in range(nr)])
+    rings.append([bm.verts.new((0, 0, z_rim + rise))])
+    for A, B in zip(rings, rings[1:]):
+        for k in range(nr):
+            k2 = (k + 1) % nr
+            bm.faces.new((A[k], A[k2], B[0]) if len(B) == 1 else (A[k], A[k2], B[k2], B[k]))
+    for f in bm.faces:
+        for l in f.loops:
+            l[uv].uv = (0.5 - l.vert.co.y / (2 * a), 0.5 + l.vert.co.x / (2 * a))
+    bm.normal_update()
+    return bm
+
+
+def poly_min_r(pts):
+    """Distance from the origin to a convex polygon that does not hold it."""
+    best = 1e9
+    for a_, b_ in zip(pts, pts[1:] + pts[:1]):
+        A, B = Vector(a_), Vector(b_)
+        t = max(0.0, min(1.0, -A.dot(B - A) / max((B - A).length_squared, 1e-12)))
+        best = min(best, (A + (B - A) * t).length)
+    return best
+
+
+SC_SCREEN_R = 0.124
+sc = Asset('SM_FlightDeck_RadarScope', 'Radar scope: a 60s round scope in the course-ball family. Slate plug r 13.8 filling the 1.5 cm recess, chrome ring bezel r 15 / 12.5 (z 1.5-4.0, rounded front edge, 24 segments) with four chrome screw domes, Ink screen well, and a domed glass screen r 12.4 (rim z 2.0, apex z 3.2) on MATERIAL SLOT 1 (M_RadarScope) with planar 0-1 UVs (u = pilot\'s right, v = up the face; in UE texture space V 0 = ahead). Taped Hull Cream card at 2 o\'clock, on the bezel and outside it only: ROCKS MAY BE CLOSER / THAN THEY APPEAR. Pivot at the recess floor centre, +Z out, +X up the face (= ahead on the scope). Mount at console SOCKET_Slot_Radar (replaces the blank plate, scale 1). No collision.', nocol=True)
+sc.mats = [MAT, MAT_SCOPE]
+sc.add(lathe_wind([(0.138, 0.0), (0.138, 0.015)], 12), 'PanelSlate')
+sc.add(lathe_wind([(0.15, 0.015), (0.15, 0.0345), (0.1445, 0.040), (0.125, 0.040), (0.125, 0.032)], 24),
+       'ChromeTrim', smooth_angle=50)
+sc.add(lathe_wind([(0.125, 0.032), (0.125, 0.015)], 24), 'Ink')
+for k in range(4):
+    g = math.radians(45 + 90 * k)
+    sc.add(lathe_wind([(0.006, 0.0), (0.0042, 0.0025), (0.0, 0.004)], 6), 'ChromeTrim',
+           (0.1375 * math.cos(g), 0.1375 * math.sin(g), 0.040))
+sc.add(bm_dome(SC_SCREEN_R, 0.020, 0.012, 24, 3), None, mat_index=1, keep_uv=True)
+# Reality card: the brief's 11 x 4 (cap 1.2) cannot hold "ROCKS MAY BE CLOSER" (about 17 cm at cap 1.2), so 17 x 4.8
+# with the lines fitted to 15.8 (TEXT_FIT reports the cap). Drawing frame (x = pilot's right, y = up), turned -12 deg,
+# pushed out along 2 o'clock (30 deg up from the pilot's right: at 1:30 the glare-shield lip hides its top line from
+# PilotEye) until no part of it is inside r 12.7 (the screen is r 12.4, the bezel's inner edge 12.5).
+SC_CARD = rrect(0.17, 0.048, 0.005, 2)
+SC_C, SC_S = math.cos(math.radians(30)), math.sin(math.radians(30))
+for _i in range(200):
+    _d = 0.10 + 0.001 * _i
+    if poly_min_r(rot2(SC_CARD, -12, _d * SC_C, _d * SC_S)) > 0.127:
+        break
+SC_CF = HB_F @ T(_d * SC_C, _d * SC_S, 0.0405) @ R(0, 0, -12)
+sc.add(bm_flat_polys([SC_CARD]), 'HullCream', mat=SC_CF)
+text(sc, 'ROCKS MAY BE CLOSER', 0.012, 'Ink', SC_CF, 0, 0.0105, 0.0005, max_w=0.158, res=1)
+text(sc, 'THAN THEY APPEAR', 0.012, 'Ink', SC_CF, 0, -0.0105, 0.0005, max_w=0.158, res=1)
+_tape = rot2(rect(-0.007, -0.018, 0.007, 0.018), 18, 0.078, -0.007)         # the outer end, over the card's edge
+assert poly_min_r(rot2(_tape, -12, _d * SC_C, _d * SC_S)) > 0.127
+sc.add(bm_flat_polys([_tape], 0.001), 'Regolith', mat=SC_CF)
+SC_CARD_AT = _d
+
+# ---------------------------------------------------------------- 4. threat bar (pivot front bottom edge centre, deck axes)
+# Profile in XZ: bottom (0, 0)-(6, 0), the face leaning back 40 deg from (0, 0) up to (5.4, 6.4), a flat top back to
+# (6, 6.4), back face down; extruded 36 cm along Y. Face frame TB_F: +Z out of the face, +X up it, +Y = the pilot's
+# left; origin at the face centre. Drawing frame TB_F @ HB_F: x = the pilot's right (u), y = up the face (v).
+TB_A = math.degrees(math.atan2(0.064, 0.054))
+TB_F = T(0.027, 0, 0.032) @ R(0, -TB_A, 0)
+TB_D = TB_F @ HB_F
+tb = Asset('SM_FlightDeck_ThreatBar', 'Threat bar (60s annunciator): Panel Slate housing 36 long, 6 deep, 6.4 tall, its face leaning back 40 deg, chrome bezel round an Ink face 34 x 7. Sockets on the face plane (+Z out of the face, +X = up for the lamps, = the pointing direction for the arrows): Lamp_Rock (u -7.5), Lamp_Collision (u +1.5), Arrow_Left (u -14.5, points to the pilot\'s right), Arrow_Right (u +14.5, points left), Arrow_High (u +9.5, v +1.9, points down), Arrow_Low (u +9.5, v -1.9, points up); u = cm to the pilot\'s right. Pivot at the front bottom edge centre, deck axes; mount at console SOCKET_ThreatBar. One UCX box.')
+_tbp = bm_prism([(0.0, 0.0), (0.06, 0.0), (0.06, 0.064), (0.054, 0.064)], -0.18, 0.18)
+bevel_sharp(_tbp, 0.005, 1)
+tb.add(_tbp, 'PanelSlate', mat=R(90, 0, 0))
+_tbo = rrect(0.352, 0.082, 0.004, 2)
+_tbi = rrect(0.34, 0.07, 0.0015, 2)
+tb.add(bm_band(_tbo + _tbo[:1], _tbi + _tbi[:1], 0.0, 0.003), 'ChromeTrim', mat=TB_D)
+tb.add(bm_flat_polys([rect(-0.17, -0.035, 0.17, 0.035)], 0.0005), 'Ink', mat=TB_D)
+TB_SOCK = {'Arrow_Left': (-0.145, 0.0, -90), 'Lamp_Rock': (-0.075, 0.0, 0), 'Lamp_Collision': (0.015, 0.0, 0),
+           'Arrow_High': (0.095, 0.019, 180), 'Arrow_Low': (0.095, -0.019, 0), 'Arrow_Right': (0.145, 0.0, 90)}
+for _sn, (_u, _v, _rz) in TB_SOCK.items():
+    tb.socket(_sn, mat=TB_F @ T(_v, -_u, 0.0005) @ R(0, 0, _rz))
+tb.col((0.06, 0.36, 0.064), (0.03, 0, 0.032))
+
+# ---------------------------------------------------------------- 5. the lenses (pivot = seat centre on the face, +Z out, +X up)
+# Seats are flush; a lens body runs from 0.9 below the face to 0.3 proud, chamfer 0.3. Legends are separate Ink /
+# Hull Cream / Panel Slate faces (never glow): ROCK flat 0.5 mm over the lens (an extruded word would double its tris),
+# the "!" a 2 mm proud block.
+ROCK_LENS = rrect(0.08, 0.045, 0.008, 2)
+COLL_LENS = rtri(0.06, 0.004, 3)                       # points +X = up the face
+ARROW_LENS = [(0.013, 0.0), (-0.013, 0.015), (-0.0073, 0.0), (-0.013, -0.015)]   # 3.0 W x 2.6 L, notched, points +X
+for _st in ('Off', 'On'):
+    on_ = _st == 'On'
+    a_ = Asset('SM_FlightDeck_RockLamp_' + _st, f'ROCK annunciator lens, {"lit: Shuttle Orange glow with an Ink legend (MI_Palette_Lamp)" if on_ else "off: Panel Slate with a Hull Cream legend"}. Rounded rectangle 8 W x 4.5 H, 1.2 thick (0.9 sunk in the seat, 0.3 proud), chamfer 0.3, ROCK cap 2.0. Steady while a threat is 8 s or less away. Pivot = the seat centre at the bar\'s SOCKET_Lamp_Rock, +Z out, +X up. No collision.', nocol=True)
+    a_.add(bm_extrude(ROCK_LENS, -0.009, 0.003, cham=0.003, back=False), 'ShuttleOrange_Glow' if on_ else 'PanelSlate', mat=HB_F)
+    text(a_, 'ROCK', 0.02, 'Ink' if on_ else 'HullCream', HB_F, 0, 0, 0.0035, max_w=0.066, res=1)
+    a_ = Asset('SM_FlightDeck_CollisionLamp_' + _st, f'COLLISION lens, {"lit: Hazard Red glow with an Ink \"!\" (MI_Palette_Lamp)" if on_ else "off: Ink (a dead bulb) with a Panel Slate \"!\""}. Rounded triangle side 6, corners r 0.4, pointing up the face, 1.2 thick, chamfer 0.3, "!" cap 2.6, 2 mm proud. Blinks 1 Hz (0.7 s on / 0.3 s off) with the klaxon while a threat is 3 s or less away. Pivot = the seat centre at SOCKET_Lamp_Collision, +Z out, +X up. No collision.', nocol=True)
+    a_.add(bm_extrude(COLL_LENS, -0.009, 0.003, cham=0.003, back=False), 'HazardRed_Glow' if on_ else 'Ink')
+    for _p in EXCL_CM:
+        a_.add(bm_extrude([(x * 0.0105, y * 0.0105) for x, y in _p], 0.0025, 0.005), 'Ink' if on_ else 'PanelSlate', mat=HB_F)
+    a_ = Asset('SM_FlightDeck_ThreatArrow_' + _st, f'Threat direction arrow lens, {"lit: Shuttle Orange glow (MI_Palette_Lamp)" if on_ else "off: Panel Slate"}. A notched arrowhead 3.0 W x 2.6 L pointing local +X, 1.0 thick (0.7 sunk, 0.3 proud), chamfer 0.3. One pair for all four arrow sockets (their +X points inward). Steady. No collision.', nocol=True)
+    a_.add(bm_extrude(ARROW_LENS, -0.007, 0.003, cham=0.003, back=False), 'ShuttleOrange_Glow' if on_ else 'PanelSlate')
+
+# ---------------------------------------------------------------- 6. range knob (plate pivot back centre, +Z out, +X up)
+KN_AT = -0.015                                         # knob centre: 1.5 below the plate centre (along -X)
+kp = Asset('SM_FlightDeck_RadarKnobPlate', 'Radar range plate: Hull Cream 11 x 11, corner r 1.5, 0.4 thick, baked Ink RANGE along the top, FAR upper left and NEAR upper right of the knob with a tick at +35 / -35 deg. SOCKET_Knob 1.5 below the plate centre on its face (+Z out, +X up) for SM_FlightDeck_RadarKnob. Pivot at the plate back centre, +Z out, +X up; mount at console SOCKET_RadarKnob. No collision.', nocol=True)
+kp.add(bm_extrude(rrect(0.11, 0.11, 0.015, 3), 0.0, 0.004, back=False), 'HullCream', mat=HB_F)
+text(kp, 'RANGE', 0.014, 'Ink', HB_F, 0, 0.044, 0.0045, max_w=0.08, res=1)
+for _lbl, _sg in (('FAR', -1), ('NEAR', 1)):      # drawing frame: the knob centre is at (0, KN_AT)
+    text(kp, _lbl, 0.014, 'Ink', HB_F, _sg * 0.029, 0.028, 0.0045, max_w=0.048, res=1)   # cap 1.4: NEAR fits
+    _tk = (_sg * math.sin(math.radians(35)), math.cos(math.radians(35)))     # FAR: 35 deg to the pilot's left of up
+    kp.add(bm_flat_polys([poly_beam((_tk[0] * 0.033, KN_AT + _tk[1] * 0.033), (_tk[0] * 0.039, KN_AT + _tk[1] * 0.039),
+                                    0.0025)], 0.0045), 'Ink', mat=HB_F)
+kp.socket('Knob', (KN_AT, 0, 0.004))
+kb = Asset('SM_FlightDeck_RadarKnob', 'Radar range knob: a 60s chicken-head pointer at 1.5x, chrome skirt r 2.6 x 0.8 and a Hi-Vis pointer body 6 long x 2.2 wide x 2.6 tall tapering to a blunt point at local +X, with an Ink line along its top to the point. Pivot = the skirt base centre (plate SOCKET_Knob). Rotation about local Z: FAR = +35 deg (the pilot\'s upper left), NEAR = -35 deg. No collision.', nocol=True)
+kb.add(bm_cyl(0.026, 0.008, 16), 'ChromeTrim', (0, 0, 0.004))
+KN_PTR = [(-0.024, -0.011), (0.020, -0.008), (0.036, -0.003), (0.036, 0.003), (0.020, 0.008), (-0.024, 0.011)]
+kb.add(bm_extrude(KN_PTR, 0.008, 0.034, cham=0.002, back=False), 'HiVisYellow')
+kb.add(bm_flat_polys([rect(0.0, -0.002, 0.033, 0.002)], 0.0342), 'Ink')
+
+# ---------------------------------------------------------------- 7. klaxon horn (pivot = bracket wall face, +X out)
+kx = Asset('SM_FlightDeck_Klaxon', 'Klaxon horn (60s "ah-oo-gah"): Panel Slate wall plate and L-bracket shelf, Panel Slate motor can r 4 x 8, chrome flared bell 20 long to a mouth r 7 with an Ink throat. Pivot at the bracket\'s wall face, +X out of the wall, +Z up. Place on the nose bulkhead\'s cabin face at about deck (+0.50, -1.50, 1.75), bell toward the cabin, turned 20 deg inward. SFX_RockKlaxon plays from it. No collision.', nocol=True)
+kx.add(bm_box(0.006, 0.12, 0.14, 0.002, 1), 'PanelSlate', (0.003, 0, 0))
+kx.add(bm_box(0.094, 0.05, 0.006, 0.002, 1), 'PanelSlate', (0.053, 0, -0.043))
+kx.add(bm_cyl(0.04, 0.08, 12, bev=0.004, segs=1), 'PanelSlate', (0.06, 0, 0), (0, 90, 0))
+kx.add(lathe_wind([(0.02, 0.10), (0.022, 0.16), (0.03, 0.22), (0.045, 0.265), (0.07, 0.30), (0.064, 0.30)], 16),
+       'ChromeTrim', mat=R(0, 90, 0), smooth_angle=50)
+kx.add(lathe_wind([(0.064, 0.30), (0.04, 0.265), (0.018, 0.22), (0.0, 0.20)], 16), 'Ink', mat=R(0, 90, 0), smooth_angle=50)
+
 SECTION = 'Kit'
 
 for a in ASSETS.values():
@@ -3326,6 +3950,212 @@ for key_, objs in DZ_FD.items():
     for o in objs:
         o.hide_render = key_ != 'blank'                 # the F1 renders stay as they were
 
+# asteroid field previews (section 10). Everything sits in its own collection, render-hidden except in section 10's
+# shots, so no other render changes: rock sheets along y = 0 from x = AX (one group every 100-200 m, each camera
+# looking +Y or -Y so no group sees another), distance cards at x = AX + 3000, benches on the
+# flight deck preview's bench row (y 55-66), and the scope, bar, knob and klaxon placed on the main deck.
+AFC = bpy.data.collections.new('PreviewAsteroidField')
+scene.collection.children.link(AFC)
+AFC.hide_render = True
+AX = 420
+AFR = __import__('random').Random(23)          # own generator: the preview layouts are the same on every rebuild
+
+
+def af_inst(name, mat, over=None):
+    """A preview instance in the section 10 collection; over: {slot: material} (or one material for slot 0)."""
+    o = bpy.data.objects.new(name + '_af', ASSETS[name].obj.data)
+    AFC.objects.link(o)
+    o.matrix_world = mat
+    for k, m_ in ((over or {}).items() if isinstance(over, dict) or over is None else [(0, over)]):
+        o.material_slots[k].link = 'OBJECT'
+        o.material_slots[k].material = m_
+    return o
+
+
+def af_mesh(name, parts, over=None):
+    o = pv_mesh(name, parts)
+    PREVIEW.objects.unlink(o)
+    AFC.objects.link(o)
+    if over is not None:
+        o.material_slots[0].link = 'OBJECT'
+        o.material_slots[0].material = over
+    return o
+
+
+def emit_mat(name, hx=None, img=None, strength=1.0):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    o = nt.nodes.new('ShaderNodeOutputMaterial')
+    e = nt.nodes.new('ShaderNodeEmission')
+    e.inputs['Strength'].default_value = strength
+    if img is not None:
+        t = nt.nodes.new('ShaderNodeTexImage')
+        t.image = img
+        nt.links.new(t.outputs['Color'], e.inputs['Color'])
+    else:
+        e.inputs['Color'].default_value = [srgb_to_lin(c) for c in hex_srgb(hx)] + [1.0]
+    nt.links.new(e.outputs[0], o.inputs['Surface'])
+    return m
+
+
+# MI_Palette_Rock stand-in: the palette material plus a Starlight rim, Fresnel (1 - N.V)^3 x RimStrength 0.6
+MAT_ROCKPV = MAT.copy()
+MAT_ROCKPV.name = 'M_Palette_Rock'
+_nt = MAT_ROCKPV.node_tree
+_bs = next(n for n in _nt.nodes if n.type == 'BSDF_PRINCIPLED')
+_lw = _nt.nodes.new('ShaderNodeLayerWeight'); _lw.inputs['Blend'].default_value = 0.5
+_pw = _nt.nodes.new('ShaderNodeMath'); _pw.operation = 'POWER'; _pw.inputs[1].default_value = 3.0
+_mu = _nt.nodes.new('ShaderNodeMath'); _mu.operation = 'MULTIPLY'; _mu.inputs[1].default_value = 0.6
+_rgb = _nt.nodes.new('ShaderNodeRGB'); _rgb.outputs[0].default_value = [srgb_to_lin(c) for c in hex_srgb('FFF6D8')] + [1.0]
+_nt.links.new(_lw.outputs['Facing'], _pw.inputs[0])
+_nt.links.new(_pw.outputs[0], _mu.inputs[0])
+_nt.links.new(_mu.outputs[0], _bs.inputs['Emission Strength'])
+_nt.links.new(_rgb.outputs[0], _bs.inputs['Emission Color'])
+MAT_SIL = emit_mat('M_pv_Silhouette', '1B1B1F')
+MAT_CARDS = {k: emit_mat('M_pv_Card_' + k, hx) for k, hx in
+             (('DeepSpace', '14172E'), ('EarthSky', '8ECAE6'), ('Mars', 'C1502E'), ('HullCream', 'F4EAD5'))}
+
+
+def sketch_disc(x0, y0, name):
+    """One 512 px scope picture from the art-director's sketch sheet (Docs/Art/AsteroidField_Sketch.png)."""
+    import numpy as np
+    src = bpy.data.images.load(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..',
+                                                             'Docs', 'Art', 'AsteroidField_Sketch.png')))
+    W, H = src.size
+    a = np.empty(W * H * 4, dtype=np.float32)
+    src.pixels.foreach_get(a)
+    a = a.reshape(H, W, 4)[H - (y0 + 512):H - y0, x0:x0 + 512]       # Blender rows start at the bottom
+    im = bpy.data.images.new(name, 512, 512, alpha=False)
+    im.pixels.foreach_set(np.ascontiguousarray(a).ravel())
+    bpy.data.images.remove(src)
+    return im
+
+
+MAT_SCOPE_INTACT = emit_mat('M_pv_Scope_Intact', img=sketch_disc(40, 90, 'pv_scope_intact'))
+MAT_SCOPE_BROKEN = emit_mat('M_pv_Scope_Broken', img=sketch_disc(600, 90, 'pv_scope_broken'))
+ROCK_R = {n_: r_ for n_, r_, *_ in ROCKS}
+ROCK_N = list(ROCK_R)
+TQ = R(20, -25, 30)                             # the sheets' 3/4 turn
+
+
+def rock(name, m, rim=True):
+    return af_inst(name, m, MAT_ROCKPV if rim else None)
+
+
+# 15a: all nine at true size, one row (y 0)
+_x, AF_ROW = AX, []
+for n_ in ROCK_N:
+    r_ = ROCK_R[n_]
+    _x += r_
+    AF_ROW.append(rock(n_, T(_x, 0, 0) @ TQ))
+    _x += r_ + 0.6 * r_ + 1.0
+AF_ROW_SPAN = (AX, _x)
+# 15b/c: the nine scaled to one size, a 3 x 3 grid (rows small / medium / large), x AX + 200
+for i_, n_ in enumerate(ROCK_N):
+    rock(n_, T(AX + 200 + 2.8 * (i_ % 3 - 1), 0, 2.8 * (1 - i_ // 3)) @ TQ @ scl(1 / ROCK_R[n_]))
+# 15d: six-view silhouettes (Ink on Hull Cream), columns = rocks, rows = +X -X +Y -Y +Z -Z facing the camera, x AX + 400
+for i_, n_ in enumerate(ROCK_N):
+    for j_, ax_ in enumerate(((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))):
+        q_ = Vector(ax_).rotation_difference(Vector((0, -1, 0))).to_matrix().to_4x4()
+        af_inst(n_, T(AX + 400 + 2.55 * (i_ - 4), 0, 2.4 * (2.5 - j_)) @ q_ @ scl(1 / ROCK_R[n_]), MAT_SIL)
+af_mesh('pv_af_silcard', [(bm_box(40, 0.1, 30), 'HullCream', T(AX + 400, 4, 0))], MAT_CARDS['HullCream'])
+# 15e-g: distance sheet. Camera at AF_DC looking +X; at 800 px wide and 45.2 deg the tile has the pixel scale of a
+# 1920 px, 90 deg screen. Small at 60 / 120 m, medium 150 / 300, large 300 / 900; three cards 1,200 m out.
+AF_DC = Vector((AX + 3000, 0, 0))
+AF_DIST = [('SM_Asteroid_Small_01', 60), ('SM_Asteroid_Small_02', 120), ('SM_Asteroid_Medium_01', 150),
+           ('SM_Asteroid_Medium_03', 300), ('SM_Asteroid_Large_01', 300), ('SM_Asteroid_Large_03', 900)]
+for k_, (n_, d_) in enumerate(AF_DIST):
+    a_ = math.radians(-17 + 6.8 * k_)
+    rock(n_, T(*(AF_DC + Vector((math.cos(a_), math.sin(a_), 0.0)) * d_)) @ TQ @ R(0, 35 * k_, 0))
+AF_CARDS = {k: af_mesh('pv_af_card_' + k, [(bm_box(1, 1400, 900), 'HullCream', T(AF_DC.x + 1200, 0, 0))], MAT_CARDS[k])
+            for k in ('DeepSpace', 'EarthSky', 'Mars')}
+# 15h: the chips and one frozen NS_RockShatter (12 chips, 4 dust puffs, the flash), x AX + 600
+P_ = Vector((AX + 600, 0, 0))
+AF_CHIP_CAM = P_ + Vector((-0.1, -5.0, 0.6))
+af_inst('SM_FX_RockChunk', T(*(P_ + Vector((-1.1, 0, 0.35)))) @ R(30, 20, 10) @ scl(2.5))
+af_inst('SM_FX_RockChunk_Dark', T(*(P_ + Vector((-1.1, 0, -0.45)))) @ R(30, 20, 10) @ scl(2.5))
+_ax = Vector((0.2, -0.45, 0.85)).normalized()
+for k_ in range(12):
+    th, ph = math.radians(AFR.uniform(0, 35)), AFR.uniform(0, 2 * math.pi)
+    u_ = _ax.orthogonal().normalized()
+    w_ = _ax.cross(u_)
+    d_ = _ax * math.cos(th) + (u_ * math.cos(ph) + w_ * math.sin(ph)) * math.sin(th)
+    af_inst('SM_FX_RockChunk' if k_ % 2 else 'SM_FX_RockChunk_Dark',
+            T(*(P_ + Vector((0.5, 0, -0.5)) + d_ * AFR.uniform(0.25, 1.2)))
+            @ Euler((AFR.uniform(0, 6.3), AFR.uniform(0, 6.3), AFR.uniform(0, 6.3))).to_matrix().to_4x4() @ scl(AFR.uniform(0.5, 2.0)))
+for k_ in range(4):
+    af_inst('SM_FX_Puff_Light', T(*(P_ + Vector((0.5, 0, -0.5)) + _ax * AFR.uniform(0.1, 0.5)
+                                    + Vector((AFR.uniform(-0.2, 0.2), 0, AFR.uniform(-0.2, 0.2))))) @ scl(AFR.uniform(0.5, 2.5)))
+af_inst('SM_FX_Spark', toward(P_ + Vector((0.5, -0.1, -0.5)), AF_CHIP_CAM) @ scl(20), MAT_LAMP)
+# 15i: the three junk meshes tumbling (offset by minus their bounds centre, as physics-netcode places them), x AX + 700
+for i_, n_ in enumerate(('SM_Zone_Junk_Tray', 'SM_Zone_Junk_Tape', 'SM_Zone_Junk_Foil')):
+    vs_ = [v.co for v in ASSETS[n_].obj.data.vertices]
+    c_ = Vector([(max(v[k] for v in vs_) + min(v[k] for v in vs_)) / 2 for k in range(3)])
+    for j_ in range(3):
+        rot_ = Euler((AFR.uniform(0, 6.3), AFR.uniform(0, 6.3), AFR.uniform(0, 6.3))).to_matrix().to_4x4()
+        af_inst(n_, T(AX + 700 + 0.75 * (j_ - 1), 0, 0.6 * (1 - i_)) @ rot_ @ T(*(-c_)), MAT_ROCKPV)
+# 15j: a medium rock turning (0-120 deg about one axis): the dark facets come and go, x AX + 800
+for k_ in range(5):
+    rock('SM_Asteroid_Medium_03', T(AX + 800 + 2.7 * (k_ - 2), 0, 0)
+         @ Matrix.Rotation(math.radians(30 * k_), 4, Vector((0.35, 0.25, 0.9)).normalized()) @ TQ @ scl(0.25))
+# 15k: hazard (rim) and decor (no rim, MI_Palette) at 150 m, the same pixel scale as the distance sheet, camera at x AX + 1000
+AF_HD_CAM = Vector((AX + 1000, 0, 0))
+rock('SM_Asteroid_Large_02', T(AX + 1000 - 15, 150, 0) @ TQ)
+rock('SM_Asteroid_Large_02', T(AX + 1000 + 15, 150, 0) @ TQ, rim=False)
+
+# benches on the flight deck bench row (x = FDX, y 55-66)
+af_mesh('pv_af_bench', [(bm_box(16, 14, 0.1), 'StationPanel', T(FDX, 61, -0.05))])
+af_mesh('pv_af_backdrop', [(bm_box(0.1, 14, 4.0), 'HullCream', T(FDX + 1.2, 61, 2.0))])
+AF_SCOPE_Y = (56.0, 57.0)                       # intact, broken
+for y_, mat_ in zip(AF_SCOPE_Y, (MAT_SCOPE_INTACT, MAT_SCOPE_BROKEN)):
+    af_mesh(f'pv_af_scope_plank{y_}', [(bm_box(0.40, 0.70, 0.02), 'PanelSlate', T(FDX, y_, 0.89) @ HOODR @ T(0, 0, -0.01))])
+    af_inst('SM_FlightDeck_RadarScope', T(FDX, y_, 0.89) @ HOODR @ T(0, 0, -FD_RECESS), {1: mat_})
+TBS = dict(ASSETS['SM_FlightDeck_ThreatBar'].sockets)
+TB_LENS = (('Lamp_Rock', 'RockLamp'), ('Lamp_Collision', 'CollisionLamp'), ('Arrow_Left', 'ThreatArrow'),
+           ('Arrow_Right', 'ThreatArrow'), ('Arrow_High', 'ThreatArrow'), ('Arrow_Low', 'ThreatArrow'))
+TB_BUSY = {'Lamp_Rock', 'Lamp_Collision', 'Arrow_Left', 'Arrow_Low'}
+
+
+def bar_lenses(m, lit):
+    out = []
+    for sn, kind in TB_LENS:
+        on = sn in lit
+        out.append(af_inst(f'SM_FlightDeck_{kind}_{"On" if on else "Off"}', m @ TBS[sn], MAT_LAMP if on else None))
+    return out
+
+
+AF_BAR_Y = (59.0, 59.5, 60.0)                   # all off, ROCK only, ROCK + COLLISION + LEFT + LOW
+af_mesh('pv_af_bar_plank', [(bm_box(0.30, 1.6, 0.02), 'PanelSlate', T(FDX + 0.1, 59.5, 1.05))])
+for y_, lit in zip(AF_BAR_Y, (set(), {'Lamp_Rock'}, TB_BUSY)):
+    af_inst('SM_FlightDeck_ThreatBar', T(FDX, y_, 1.06))
+    bar_lenses(T(FDX, y_, 1.06), lit)
+AF_KNOB_Y = (62.0, 62.2)                        # FAR, NEAR
+KNS = dict(ASSETS['SM_FlightDeck_RadarKnobPlate'].sockets)
+af_mesh('pv_af_knob_plank', [(bm_box(0.36, 0.6, 0.02), 'PanelSlate', T(FDX, 62.1, 0.89) @ HOODR @ T(0, 0, -0.01))])
+for y_, a_ in zip(AF_KNOB_Y, (35, -35)):
+    af_inst('SM_FlightDeck_RadarKnobPlate', T(FDX, y_, 0.89) @ HOODR)
+    af_inst('SM_FlightDeck_RadarKnob', T(FDX, y_, 0.89) @ HOODR @ KNS['Knob'] @ R(0, 0, a_))
+af_mesh('pv_af_klaxon_wall', [(bm_box(0.04, 1.2, 1.2), 'HullCream', T(FDX + 0.12, 64.5, 1.5))])
+af_inst('SM_FlightDeck_Klaxon', T(FDX + 0.10, 64.5, 1.5) @ R(0, 0, 160))
+
+# on the main deck (shown only in section 10's shots): scope, bar (off and busy lens sets), knob at FAR, klaxon
+_S = lambda n: FDB @ fd_sock('SM_FlightDeck_Console', n)
+AF_FD = {'scope': [af_inst('SM_FlightDeck_RadarScope', _S('Slot_Radar'), {1: MAT_SCOPE_INTACT})],
+         'bar': [af_inst('SM_FlightDeck_ThreatBar', _S('ThreatBar'))],
+         'bar_off': bar_lenses(_S('ThreatBar'), set()), 'bar_busy': bar_lenses(_S('ThreatBar'), TB_BUSY),
+         'knob': [af_inst('SM_FlightDeck_RadarKnobPlate', _S('RadarKnob')),
+                  af_inst('SM_FlightDeck_RadarKnob', _S('RadarKnob') @ KNS['Knob'] @ R(0, 0, 35))],
+         'klaxon': [af_inst('SM_FlightDeck_Klaxon', T(FDX + 0.5, -1.5, 1.75) @ R(0, 0, 160))]}
+for o in AF_FD['bar_busy']:
+    o.hide_render = True
+AF_RADAR_BLANK = [o for o in PREVIEW.objects if o.name.startswith('SM_FlightDeck_BlankPlate_pv')
+                  and (o.matrix_world.translation - _S('Slot_Radar').translation).length < 1e-4]
+_LP = _S('Throttle') @ fd_sock('SM_FlightDeck_ThrottleQuadrant', 'LeverPivot')
+AF_LEVER = [o for o in PREVIEW.objects if o.name.startswith('SM_FlightDeck_ThrottleLever_pv')
+            and (o.matrix_world.translation - _LP.translation).length < 1e-4]
+
 # ================================================================ export FBX
 
 for a in ASSETS.values():
@@ -3610,4 +4440,155 @@ if not ONLY or ONLY == 'DamageZones':
     show(('board', 'dial'), False); show(('blank',))
     contact_sheet(tiles, 4, '14_Windshield_Damage.png', '14_Windshield_Damage_Gray.png')
     scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+if not ONLY or ONLY == 'AsteroidField':
+    import numpy as np
+    from bpy_extras.object_utils import world_to_camera_view
+    AFC.hide_render = False
+    af_keep = [(o, o.hide_render) for o in (FD_RETICLE, FD_DEPOT)]
+    FD_RETICLE.hide_render = FD_DEPOT.hide_render = True   # an earlier branch may leave them shown (full run)
+
+    def af_lamp(name, loc, e=260):
+        pl = bpy.data.lights.new(name, 'POINT'); pl.energy = e; pl.color = lin('FFF6D8')[:3]; pl.shadow_soft_size = 0.3
+        po = bpy.data.objects.new(pl.name, pl); scene.collection.objects.link(po); po.location = loc
+
+    if ONLY:                                            # the deck lamps the FlightDeck branch makes
+        for x_, z_, e_ in ((FDX - 1.5, 3.0, 260), (FDX - 5.5, 3.0, 260), (FDX - 0.7, 2.6, 90)):
+            af_lamp(f'DeckLamp{x_}', (x_, 0, z_), e_)
+    for y_ in (56.5, 59.5, 62.1, 64.5):
+        af_lamp(f'AFBenchLamp{y_}', (FDX - 0.9, y_, 2.0), 60)
+
+    def af_vis(keys, on=True):
+        for k_ in keys:
+            for o in AF_FD[k_]:
+                o.hide_render = not on
+
+    def hfov_shot(fname, loc, target, hfov):
+        cam_d.sensor_fit = 'HORIZONTAL'
+        cam.location = loc
+        cam.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
+        cam_d.angle = math.radians(hfov)
+        scene.render.filepath = os.path.join(OUT, 'Renders', fname)
+        bpy.ops.render.render(write_still=True)
+        cam_d.sensor_fit = 'AUTO'
+
+    # ---- 15: rocks, chips, junk
+    scene.render.resolution_x, scene.render.resolution_y = 800, 500
+    clip0 = cam_d.clip_end
+    cam_d.clip_end = 3000
+    tiles = []
+
+    def ashot(loc, target, lens):
+        tiles.append(f'_af{len(tiles):02d}.png')
+        shot(tiles[-1], loc, target, lens)
+
+    x0_, x1_ = AF_ROW_SPAN
+    mid_ = (x0_ + x1_) / 2
+    ashot((mid_, -(x1_ - x0_) * 0.95, 14), (mid_, 0, 0), 35)                   # true size, one row
+    ashot((AX + 200, -14.5, 1.5), (AX + 200, 0, 0), 35)                         # one size, 3 x 3, front
+    ashot((AX + 202, 14.5, -2.5), (AX + 200, 0, 0), 35)                         # the backs
+    cam_d.type = 'ORTHO'                                                        # six-view silhouettes
+    cam_d.ortho_scale = 24.0
+    ashot((AX + 400, -20, 0), (AX + 400, 0, 0), 35)
+    cam_d.type = 'PERSP'
+    for k in ('DeepSpace', 'EarthSky', 'Mars'):                                # the distance sheet, one card each
+        for k2, o in AF_CARDS.items():
+            o.hide_render = k2 != k
+        tiles.append(f'_af{len(tiles):02d}.png')
+        hfov_shot(tiles[-1], AF_DC, AF_DC + Vector((1, 0, 0)), math.degrees(2 * math.atan(400 / 960)))
+    for o in AF_CARDS.values():
+        o.hide_render = True
+    ashot(tuple(AF_CHIP_CAM), (AX + 599.8, 0, 0.0), 35)                         # chips and a frozen shatter
+    ashot((AX + 700, -3.4, 0.5), (AX + 700, 0, 0.0), 35)                        # junk tumbling
+    ashot((AX + 800, -13.5, 2.0), (AX + 800, 0, 0), 35)                         # a medium rock turning
+    tiles.append(f'_af{len(tiles):02d}.png')                                   # hazard (rim) vs decor, 150 m
+    hfov_shot(tiles[-1], AF_HD_CAM, AF_HD_CAM + Vector((0, 1, 0)), math.degrees(2 * math.atan(400 / 960)))
+    cam_d.clip_end = clip0
+    contact_sheet(tiles, 4, '15_AsteroidField.png', '15_AsteroidField_Gray.png')
+
+    # ---- 16: scope, bar, knob, klaxon
+    tiles = []
+    for y_ in AF_SCOPE_Y:                                                       # scope face-on: intact, broken
+        ashot((FDX - 0.9, y_, 0.89 + 0.18), (FDX, y_, 0.89), 50)
+    ashot((FDX - 0.55, AF_SCOPE_Y[0] + 0.5, 1.15), (FDX, AF_SCOPE_Y[0], 0.9), 40)   # scope 3/4
+    ashot((FDX - 1.1, 59.5, 1.45), (FDX + 0.03, 59.5, 1.07), 30)                  # bars: off / ROCK / busy
+    ashot((FDX - 0.42, 60.06, 1.2), (FDX + 0.027, 60.0, 1.092), 40)              # busy bar close
+    ashot((FDX - 0.55, 62.1, 0.99), (FDX, 62.1, 0.89), 50)                      # knob FAR / NEAR
+    ashot((FDX - 0.8, 64.05, 1.62), (FDX + 0.05, 64.5, 1.5), 35)                # klaxon
+    for o in AF_RADAR_BLANK:
+        o.hide_render = True
+    af_vis(('bar_off',), False); af_vis(('bar_busy',))
+    for o in DZ_FD['dial']:
+        o.hide_render = False
+    for o in DZ_FD['blank']:
+        o.hide_render = True
+    ashot((FDX - 1.75, -1.25, 1.62), (FDX - 0.05, -0.28, 0.98), 24)            # the console 3/4, all placed
+    contact_sheet(tiles, 4, '16_RadarScope.png', '16_RadarScope_Gray.png')
+
+    # ---- 17: pilot's eye (90 deg HFOV, 16:9), level and -8 deg, throttle idle / cruise / full; standing crew eye
+    E = FDB @ fd_sock('SM_FlightDeck_Console', 'PilotSeat') @ fd_sock('SM_FlightDeck_PilotSeat', 'PilotEye')
+    EYE = Vector(E.translation)
+    SCM = _S('Slot_Radar')                                                      # the scope's pivot on the deck
+    _Rd = (SC_SCREEN_R ** 2 + 0.012 ** 2) / 0.024
+    _g = np.linspace(-SC_SCREEN_R, SC_SCREEN_R, 49)
+    SCR = [(x, y) for x in _g for y in _g if x * x + y * y < (SC_SCREEN_R * 0.98) ** 2]
+    SCR_W = [SCM @ Vector((x, y, 0.032 - (_Rd - math.sqrt(_Rd * _Rd - x * x - y * y)))) for x, y in SCR]
+    DART_X = (0.3077 - 0.5) * 2 * SC_SCREEN_R                                   # Blender v 0.3077 = UE V 0.6923
+    ABOVE = np.array([x > DART_X for x, y in SCR])
+    DART = np.array([abs(x - DART_X) < 0.006 and abs(y) < 0.0067 for x, y in SCR])
+
+    def lever_cover():
+        """Screen sample points hidden behind the throttle lever, from the camera: (above the dart line, the dart)."""
+        bpy.context.view_layer.update()
+        P = np.array([tuple(world_to_camera_view(scene, cam, p))[:2] for p in SCR_W])
+        hit = np.zeros(len(P), dtype=bool)
+        for o in AF_LEVER:
+            me = o.data
+            me.calc_loop_triangles()
+            V = [tuple(world_to_camera_view(scene, cam, o.matrix_world @ v.co))[:2] for v in me.vertices]
+            for t in me.loop_triangles:
+                a, b, c = (np.array(V[i]) for i in t.vertices)
+                v0, v1, v2 = c - a, b - a, P - a
+                d00, d01, d11 = v0 @ v0, v0 @ v1, v1 @ v1
+                den = d00 * d11 - d01 * d01
+                if abs(den) < 1e-14:
+                    continue
+                d02, d12 = v2 @ v0, v2 @ v1
+                u_ = (d11 * d02 - d01 * d12) / den
+                w_ = (d00 * d12 - d01 * d02) / den
+                hit |= (u_ >= 0) & (w_ >= 0) & (u_ + w_ <= 1)
+        return int((hit & ABOVE).sum()), int(ABOVE.sum()), int((hit & DART).sum()), int(DART.sum()), int(hit.sum()), len(P)
+
+    scene.render.resolution_x, scene.render.resolution_y = 960, 540
+    tiles = []
+    lev0 = [o.matrix_world.copy() for o in AF_LEVER]
+    for pitch_ in (0, -8):
+        for name_, a_ in (('idle', -30), ('cruise', 0), ('full', 30)):
+            for o in AF_LEVER:
+                o.matrix_world = _LP @ R(0, a_, 0)
+            tiles.append(f'_af{len(tiles):02d}.png')
+            cam_d.sensor_fit = 'HORIZONTAL'
+            cam.location = EYE
+            tgt = EYE + Vector((math.cos(math.radians(pitch_)), 0, math.sin(math.radians(pitch_))))
+            cam.rotation_euler = (tgt - EYE).to_track_quat('-Z', 'Y').to_euler()
+            cam_d.angle = math.radians(90)
+            print(f'THROTTLE_CHECK pitch {pitch_} {name_}: screen above the dart line covered %d / %d points, '
+                  'dart covered %d / %d, whole screen covered %d / %d' % lever_cover())
+            scene.render.filepath = os.path.join(OUT, 'Renders', tiles[-1])
+            bpy.ops.render.render(write_still=True)
+            cam_d.sensor_fit = 'AUTO'
+    for o, m_ in zip(AF_LEVER, lev0):
+        o.matrix_world = m_
+    ashot(tuple(FDB @ Vector((-1.60, -0.40, 1.60))), tuple(_S('Slot_Radar').translation), 24)   # standing behind the seat
+    tiles.append(f'_af{len(tiles):02d}.png')                                   # the bar against the starfield, close
+    hfov_shot(tiles[-1], EYE, tuple(_S('ThreatBar') @ Vector((0.03, 0, 0.03))), 40)
+    contact_sheet(tiles, 2, '17_RadarScope_PilotEye.png', '17_RadarScope_PilotEye_Gray.png')
+    scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+    for o in DZ_FD['dial']:
+        o.hide_render = True
+    for o in DZ_FD['blank'] + AF_RADAR_BLANK:
+        o.hide_render = False
+    af_vis(('bar_off',)); af_vis(('bar_busy',), False)
+    for o, h_ in af_keep:
+        o.hide_render = h_
+    AFC.hide_render = True
 print('ASSETS', len(ASSETS))

@@ -274,6 +274,37 @@ float UMissionDirectorComponent::GetTimerScaleForPhaseStart() const
 	return PlayerCount == 1 ? SoloTimerMultiplier : 1.0f;
 }
 
+bool UMissionDirectorComponent::RescaleTimerForCrewSize()
+{
+	if (!HasServerAuthority() || !IsMissionActive() || PhaseState.bTimerExpired || PhaseState.PhaseDuration <= 0.0f
+		|| !ActivePhases.IsValidIndex(PhaseState.PhaseIndex))
+	{
+		return false;
+	}
+	const FMissionPhaseEntry& Entry = ActivePhases[PhaseState.PhaseIndex];
+	const float NewDuration = Entry.TimerSeconds * GetTimerScaleForPhaseStart();
+	if (Entry.TimerSeconds <= 0.0f || FMath::IsNearlyEqual(NewDuration, PhaseState.PhaseDuration))
+	{
+		return false;
+	}
+
+	// Keep the start time (the clock already run stays run); a remaining time at or below zero runs it out next tick
+	const double Elapsed = GetServerWorldTime() - PhaseState.PhaseStartServerTime;
+	const float Remaining = FMath::Max(0.05f, static_cast<float>(NewDuration - Elapsed));
+	UE_LOG(LogMission, Log, TEXT("Crew size changed: %s timer %.0f s -> %.0f s (%.0f s elapsed, %.0f s left)."),
+		*GetPhaseDisplayName(PhaseState.Phase).ToString(), PhaseState.PhaseDuration, NewDuration, Elapsed, Remaining);
+	PhaseState.PhaseDuration = NewDuration;
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(PhaseTimerHandle, this, &UMissionDirectorComponent::HandlePhaseTimerElapsed, Remaining, false);
+	}
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+	return true;
+}
+
 void UMissionDirectorComponent::RecordFee(EMissionPhase Phase, const FText& Reason, int32 Amount, EMissionFeeCategory FeeCategory)
 {
 	if (!HasServerAuthority())
