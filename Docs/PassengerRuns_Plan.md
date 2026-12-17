@@ -685,6 +685,10 @@ Reason: it reuses docking, the depot exterior and the refuel; a second destinati
 
 ## Stage 11 (MissionFlow 10 and 11): the cabin door blowout and the rescue (fourth PR)
 
+(17 Dec 2026, ship layout pass: the door that blows is the rear door at the back of the hold, and the hold is the airlock.
+With the inner door open the burst reaches the cabin as below; sealing the inner door during the 3 s warning saves the
+cabin. `Docs/ShipLayout_Plan.md` section 8.)
+
 **Goal:** the first in-flight event, and the whole "someone is outside" system that the airlock reuses later.
 
 **The event** **[Claude, 16 Dec 2026]**: **Cabin door blowout.** The cargo door's seal fails on its own ("the latch was
@@ -786,6 +790,9 @@ holds a handle. **Could:** a second event type (asteroid hit) using the same out
   (security fine). **Should:** fake tickets (crayon, cereal-box coupon), crate stowaways on cargo runs.
 
 ## Stage 9: the ticket offer, the airlock and Express Disembarkation (sixth PR)
+
+(17 Dec 2026, ship layout pass: the airlock is the hold, not a small room. The lever sits on the cabin face of the
+cabin-hold bulkhead and a lever cycle vents the whole hold with a burst. `Docs/ShipLayout_Plan.md` sections 5 and 8.)
 
 - **The offer:** hold the walk-up fare ticket book and hold Use on a caught stowaway: a 3 s "thinking" beat (pats
   pockets), then the server's hidden roll (start 80% buy). Buys: the walk-up fare goes on the statement as a pay line

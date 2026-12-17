@@ -11,7 +11,10 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DamageZones
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set InsideRepairs
-  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set HullExterior   (also EVA)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVA
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVAJobs
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set HullExterior   (also HazardsEVA)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ShipLayout
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -37,10 +40,27 @@ gained a Flap socket, _Riveted lost its pucks; the windshield _Shattered gained 
 imports T_UI_FoamSplat (Textures/Icons, from build_repair_textures.py), and turns on "Used with Niagara Mesh Particles"
 on M_Toon_Master like DamageZones (skipped if already on). The Niagara systems are made in the editor (README "Inside
 repairs"). Run FlightDeck and DamageZones before it once (MI_Palette_Lamp, the F3 meshes).
-HullExterior and EVA (section 12, Docs/Art/HazardsEVA_Brief.md) import the outside hull damage states, the CREW
+EVA (F6a, build_eva.py) imports the airlock room, door, hatch, panels, lenses, rack, hull plate, suit parts, locker,
+reels, D-ring, tether, grab rails, the ship's exterior hull pieces, the outer zone plates, the crew bar and its lamps,
+and SM_Hold_Segment_Airlock; re-imports SM_FlightDeck_Console (new CrewBar socket); imports T_UI_HelmetFrame
+(Textures/Icons, from build_eva_textures.py). The helmet, the inner door leaf and the locker's suit get
+M_Windshield_Glass on their glass slot (the slot whose material is named M_Windshield_Glass). Run FlightDeck before it
+once (MI_Palette_Lamp, M_Windshield_Glass). README "EVA (F6a)".
+HullExterior and HazardsEVA (section 12, master's PR 25 set, Docs/Art/HazardsEVA_Brief.md) import the outside hull damage states, the CREW
 OUTSIDE lamp, grab rails, the airlock, the EVA suit kit and the outside tools. The lit lenses use MI_Palette_Lamp, the
-helmet bubble M_Windshield_Glass (run FlightDeck before them once). EVA (and a full run) also makes MI_Crew_Suit
+helmet bubble M_Windshield_Glass (run FlightDeck before them once). HazardsEVA (and a full run) also makes MI_Crew_Suit
 (child of M_Pax_Placeholder, SwatchUV = Shuttle Orange) for the suited crew, if a PassengerBoarding run built the parent.
+The PR 25 builders of SM_Tool_Mallet, _PryBar, _Scraper, _RivetGun, _HullPlate, SM_Airlock_CyclePanel and
+_PlateRack were cut in the merge: those names are the F6a / F6b meshes (sets EVA and EVAJobs). The ship layout cleanup
+also cut master's duplicates and superseded meshes: the SM_EVA_* suit / tether / grab rail duplicates, the side airlock
+set (SM_Airlock_HatchWheel, _OuterHatchFrame / _Leaf, _InnerDoorFrame / _Leaf, _Lamp_*, _TetherAnchor, _TetherReel*,
+_SuitLocker), the wingtip pods (SM_HullExt_ThrusterPod_*) and the CREW OUTSIDE plate and lamps.
+ShipLayout (build_ship.py, Docs/Art/ShipLayout_Brief.md) imports the new ship: the hold / cabin tube segments, the
+bulkheads, the cockpit shell, the nose cone, the rear door ring, the pillbox cap and ceiling hatch, the reel wall mount,
+the copilot seat, the cockpit door leaf and the DOORS & AIR panel, and re-imports every mesh it rebuilt in place under
+the same name (console, glass, reticle, Hull Status Board, hull dial face, the windshield overlays and junk, the outside
+hull, wings, pods, mast, the inner door frame, the flat outer zone plate). The portholes, the bulkhead A window and the
+door leaf's porthole get M_Windshield_Glass on their glass slot. Run FlightDeck before it once. README "Ship layout".
 """
 import csv
 import os
@@ -117,25 +137,71 @@ SETS = {
         'SM_Zone_WallPanel_Riveted', 'SM_Zone_WallPanel_Taped', 'SM_Zone_Windshield_Shattered',
         'SM_Zone_Windshield_Patched',
     ],
+    'EVA': [
+        # the airlock (AF frame)
+        'SM_Airlock_Room', 'SM_Airlock_InnerDoor_Frame', 'SM_Airlock_InnerDoor_Leaf', 'SM_Airlock_InnerDoor_Wheel',
+        'SM_Airlock_Porthole_Frost_1', 'SM_Airlock_Porthole_Frost_2', 'SM_Airlock_Porthole_Frost_3',
+        'SM_Airlock_OuterHatch_Frame', 'SM_Airlock_OuterHatch_Leaf', 'SM_Airlock_HomeLamp_Off', 'SM_Airlock_HomeLamp_On',
+        'SM_Airlock_CyclePanel', 'SM_Airlock_CycleButton',
+        'SM_Airlock_Lens_Green_Off', 'SM_Airlock_Lens_Green_On', 'SM_Airlock_Lens_Orange_Off', 'SM_Airlock_Lens_Orange_On',
+        'SM_Airlock_Lens_Red_Off', 'SM_Airlock_Lens_Red_On', 'SM_Airlock_PlateRack', 'SM_Tool_HullPlate',
+        'SM_Airlock_DRing', 'SM_Hold_Segment_Airlock',
+        # the suit, the locker, the reels, the tether
+        'SM_Suit_Helmet', 'SM_Suit_Backpack', 'SM_Suit_Beacon_Off', 'SM_Suit_Beacon_On', 'SM_Suit_ChestBox',
+        'SM_Suit_ChestLamp_Off', 'SM_Suit_ChestLamp_On', 'SM_Suit_Belt', 'SM_Suit_Number_1', 'SM_Suit_Number_2',
+        'SM_Suit_EarNumber_1', 'SM_Suit_EarNumber_2', 'SM_SuitLocker', 'SM_SuitLocker_Suit',
+        'SM_TetherReel_Body', 'SM_TetherReel_Body_Aft', 'SM_TetherReel_Drum', 'SM_TetherReel_Crank',
+        'SM_TetherReel_Lever', 'SM_TetherReel_Needle', 'SM_TetherReel_Number_1', 'SM_TetherReel_Number_2',
+        'SM_Tether_Segment', 'SM_Tether_Hook',
+        # grab rails
+        'SM_GrabRail_Straight', 'SM_GrabRail_Tube', 'SM_GrabRail_Standoff', 'SM_GrabRail_Corner90',
+        'SM_GrabRail_TJunction', 'SM_GrabRail_EndHoop',
+        # the exterior (HF frame) and the outer zone plates
+        'SM_ShipExt_Hull', 'SM_ShipExt_Nose', 'SM_ShipExt_AirlockBlister', 'SM_ShipExt_Wing', 'SM_ShipExt_Fin',
+        'SM_ShipExt_Nozzle', 'SM_ShipExt_AntennaMast', 'SM_Antenna_Dish', 'SM_Antenna_CableSegment',
+        'SM_ThrusterPod_Root', 'SM_ThrusterPod_Tip', 'SM_ThrusterPod_Letter_P', 'SM_ThrusterPod_Letter_S',
+        'SM_ZoneOut_Plate_Intact', 'SM_ZoneOut_Plate_Intact_Flat',
+        # the flight deck: the crew bar and its lamps; re-import the console (new CrewBar socket)
+        'SM_FlightDeck_CrewBar', 'SM_FlightDeck_CrewLamp_Off', 'SM_FlightDeck_CrewLamp_On',
+        'SM_FlightDeck_AdriftLamp_Off', 'SM_FlightDeck_AdriftLamp_On', 'SM_FlightDeck_Console',
+    ],
+    'EVAJobs': [
+        # F6b: the outside tools and their board (stand-alone: not placed yet, the ship layout is being redesigned)
+        'SM_Tool_Mallet', 'SM_Tool_RivetGun', 'SM_Tool_Scraper', 'SM_Tool_PryBar', 'SM_Tool_LanyardCoil',
+        'SM_Airlock_ToolBoard',
+        # the Fixed-zone decals and the rivet
+        'SM_ZoneOut_Rivet', 'SM_ZoneOut_RivetedPlate', 'SM_ZoneOut_BangedOut', 'SM_ZoneOut_BangedOut_Flat',
+        # effect shards (Niagara mesh particles)
+        'SM_FX_Shard_Slate', 'SM_FX_Shard_Teal', 'SM_FX_Shard_Walnut', 'SM_FX_Shard_Regolith',
+        # re-import the F3 nose junk (new PeelEdge and ScrapePoint sockets; mesh unchanged)
+        'SM_Zone_Junk_Tray', 'SM_Zone_Junk_Tape', 'SM_Zone_Junk_Foil',
+    ],
     # Section 12 (Docs/Art/HazardsEVA_Brief.md): the outside hull, the CREW OUTSIDE lamp, EVA suit, airlock, EVA tools
     'HullExterior': [
         'SM_HullExt_Panel_Intact', 'SM_HullExt_Panel_Dented', 'SM_HullExt_Panel_Holed', 'SM_HullExt_Panel_Patched',
-        'SM_HullExt_Panel_Fixed', 'SM_HullExt_Decal_Scorch', 'SM_HullExt_Decal_Dent', 'SM_HullExt_ThrusterPod_Intact',
-        'SM_HullExt_ThrusterPod_Bent', 'SM_HullExt_AntennaMast', 'SM_HullExt_AntennaMast_Torn',
+        'SM_HullExt_Panel_Fixed', 'SM_HullExt_Decal_Scorch', 'SM_HullExt_Decal_Dent',
+        'SM_HullExt_AntennaMast', 'SM_HullExt_AntennaMast_Torn',
         'SM_HullExt_AntennaDish', 'SM_HullExt_AntennaDish_Bent', 'SM_HullExt_EngineNozzle_Intact',
-        'SM_HullExt_EngineNozzle_Scorched', 'SM_EVA_GrabRail_Straight', 'SM_EVA_GrabRail_Corner90',
-        'SM_EVA_GrabRail_Tee', 'SM_Airlock_HatchWheel', 'SM_Airlock_OuterHatchFrame', 'SM_Airlock_OuterHatchLeaf',
+        'SM_HullExt_EngineNozzle_Scorched',
     ],
-    'EVA': [
-        'SM_FlightDeck_CrewOutsidePlate', 'SM_FlightDeck_CrewOutsideLamp_Off', 'SM_FlightDeck_CrewOutsideLamp_On',
-        'SM_EVA_Helmet', 'SM_EVA_HelmetBubble', 'SM_EVA_HelmetBand_1', 'SM_EVA_HelmetBand_2', 'SM_EVA_HelmetBand_3',
-        'SM_EVA_HelmetBand_4', 'SM_EVA_Backpack', 'SM_EVA_ChestBox', 'SM_EVA_Belt', 'SM_EVA_ToolLanyard',
-        'SM_EVA_TetherSegment', 'SM_EVA_TetherClip', 'SM_Airlock_TetherAnchor', 'SM_Airlock_InnerDoorFrame',
-        'SM_Airlock_InnerDoorLeaf', 'SM_Airlock_CyclePanel', 'SM_Airlock_Lamp_Sealed_Off',
-        'SM_Airlock_Lamp_Sealed_On', 'SM_Airlock_Lamp_Cycling_Off', 'SM_Airlock_Lamp_Cycling_On',
-        'SM_Airlock_Lamp_Open_Off', 'SM_Airlock_Lamp_Open_On', 'SM_Airlock_TetherReel', 'SM_Airlock_TetherReelDrum',
-        'SM_Airlock_PlateRack', 'SM_Airlock_SuitLocker', 'SM_Tool_Mallet', 'SM_Tool_PryBar', 'SM_Tool_Scraper',
-        'SM_Tool_RivetGun', 'SM_Tool_Rivet', 'SM_Tool_HullPlate',
+    'HazardsEVA': [          # master's 'EVA' set; the clashing names are left to the F6a / F6b sets
+        # the ship layout cleanup kept only the 4-player helmet bands (on SM_Suit_Helmet's neck ring pivot)
+        'SM_EVA_HelmetBand_1', 'SM_EVA_HelmetBand_2', 'SM_EVA_HelmetBand_3', 'SM_EVA_HelmetBand_4',
+    ],
+    # Docs/Art/ShipLayout_Brief.md (build_ship.py): new meshes, then the ones rebuilt in place under the same name
+    'ShipLayout': [
+        'SM_Ship_HoldSegment', 'SM_Ship_AftBulkhead', 'SM_Ship_BulkheadA', 'SM_Ship_CabinSegment',
+        'SM_Ship_CabinSegment_Twin', 'SM_Ship_BulkheadB', 'SM_Ship_CockpitShell', 'SM_HullBoard_RoofMount',
+        'SM_ShipExt_NoseCone', 'SM_ShipExt_RearDoorRing', 'SM_ShipExt_PillboxCap', 'SM_Cabin_CeilingHatch',
+        'SM_TetherReel_WallMount', 'SM_FlightDeck_CopilotSeat', 'SM_CockpitDoor_Leaf', 'SM_FlightDeck_DoorAirPanel',
+        # rebuilt in place
+        'SM_FlightDeck_Console', 'SM_FlightDeck_WindshieldGlass', 'SM_FlightDeck_DockReticle', 'SM_HullBoard',
+        'SM_FlightDeck_DialFace_Hull', 'SM_Zone_Windshield_Cracked', 'SM_Zone_Windshield_Shattered',
+        'SM_Zone_Windshield_Patched', 'SM_Zone_Windshield_Taped', 'SM_Zone_Junk_Tray', 'SM_Zone_Junk_Tape',
+        'SM_Zone_Junk_Foil', 'SM_Airlock_InnerDoor_Frame', 'SM_ShipExt_Hull', 'SM_ShipExt_Wing', 'SM_ThrusterPod_Root',
+        'SM_ThrusterPod_Tip', 'SM_ShipExt_AntennaMast', 'SM_ZoneOut_Plate_Intact_Flat',
+        # Review 1: the pilot seat (cushion colour on the back) and the CYCLE panel (Lamp_Loose)
+        'SM_FlightDeck_PilotSeat', 'SM_Airlock_CyclePanel',
     ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
@@ -143,6 +209,7 @@ SET_ICONS = {
     'PassengerMoods': ['T_Mood_Happy', 'T_Mood_Fine', 'T_Mood_Uneasy', 'T_Mood_Upset', 'T_Mood_Furious',
                        'T_Want_Drink', 'T_Want_Calm', 'T_Want_Stretch'],
     'InsideRepairs': ['T_UI_FoamSplat'],      # from build_repair_textures.py
+    'EVA': ['T_UI_HelmetFrame'],              # from build_eva_textures.py
 }
 ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
 ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
@@ -166,11 +233,22 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          'SM_FlightDeck_RockLamp_On', 'SM_FlightDeck_CollisionLamp_On', 'SM_FlightDeck_ThreatArrow_On',
          # F5 inside repairs: the zap bolt (Starlight glow) and the amber HOLE-held board lens
          'SM_FX_Bolt', 'SM_HullBoard_Lens_HoleHeld',
-         # Section 12 EVA: the CREW OUTSIDE lens, the lit airlock lenses, the chest box (its AIR OK lamp cell)
-         'SM_FlightDeck_CrewOutsideLamp_On', 'SM_Airlock_Lamp_Sealed_On', 'SM_Airlock_Lamp_Cycling_On',
-         'SM_Airlock_Lamp_Open_On', 'SM_EVA_ChestBox'}
+         # F6a EVA: the lit lenses (their Ink marks sit on non-glow cells, so they stay dark)
+         'SM_Airlock_Lens_Green_On', 'SM_Airlock_Lens_Orange_On', 'SM_Airlock_Lens_Red_On', 'SM_Airlock_HomeLamp_On',
+         'SM_Suit_ChestLamp_On', 'SM_Suit_Beacon_On', 'SM_FlightDeck_CrewLamp_On', 'SM_FlightDeck_AdriftLamp_On',
+         # (the PR 25 CREW OUTSIDE lens, airlock lamps and chest box were cut in the ship layout cleanup; the DOORS & AIR
+         # panel uses the F6a airlock lenses above)
+         }
 # The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.0 body -> 0.30 by vertex alpha for the glints).
-GLASS = {'SM_FlightDeck_WindshieldGlass', 'SM_EVA_HelmetBubble'}   # + the EVA helmet bubble (section 12)
+GLASS = {'SM_FlightDeck_WindshieldGlass'}
+# F6a: two-slot meshes whose glass slot (the one imported from the Blender material M_Windshield_Glass) gets it; the
+# other slot stays on MI_Palette. Matched by slot name, not index, so an importer's slot order can't swap them.
+UCX_SHELL = {'SM_ShipExt_NoseCone'}   # in-level fix: a shell of skin slabs round the cockpit (not Complex-as-Simple)
+GLASS_SLOTS = {'SM_Suit_Helmet', 'SM_Airlock_InnerDoor_Leaf', 'SM_SuitLocker_Suit',
+               # ship layout: the porthole glass, bulkhead A's window, the cockpit door's porthole
+               'SM_Ship_HoldSegment', 'SM_Ship_CabinSegment', 'SM_Ship_CabinSegment_Twin', 'SM_Ship_BulkheadA',
+               'SM_CockpitDoor_Leaf'}
+RAIL_LOD1 = {'SM_GrabRail_Tube', 'SM_GrabRail_Straight'}      # EVA Review 1; _Standoff: no LOD, a 2,500 cm cull distance in AGrabRail
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).
 PAX_TINTS = {'MI_Pax_Regolith': 'Regolith', 'MI_Pax_SunsetHaze': 'SunsetHaze', 'MI_Pax_PanelSlate': 'PanelSlate',
@@ -187,6 +265,30 @@ def task(filename, dest, options=None):
     if options is not None:
         t.set_editor_property('options', options)
     return t
+
+
+def ucx_default_flag(sm):
+    """Sets a UCX_SHELL mesh's collision complexity to Default (simple = its UCX hulls). Returns the old flag or None.
+    The body setup only cooks its convex hulls when the flag is not Complex-as-Simple, and a reimport copies the
+    old flag onto the new body setup (CopyBodySetupProperty), so this must run BEFORE the import: flipping it after
+    leaves a body cooked without hulls (in-level retest: no simple collision until a second import)."""
+    body = sm.get_editor_property('body_setup')
+    if not body:
+        return None
+    old = body.get_editor_property('collision_trace_flag')
+    if old != unreal.CollisionTraceFlag.CTF_USE_DEFAULT:
+        sm.modify()
+        body.set_editor_property('collision_trace_flag', unreal.CollisionTraceFlag.CTF_USE_DEFAULT)
+    return old
+
+
+def recook_collision(sm):
+    """Forces the body setup to drop its cooked physics and cook again from the current flag and hulls.
+    UStaticMesh::PostEditChangeProperty on bSupportPhysicalMaterialMasks runs BodySetup InvalidatePhysicsData +
+    CreatePhysicsMeshes (then a silent Build); ALWAYS makes it fire although the value is unchanged."""
+    sm.modify()
+    sm.set_editor_property('support_physical_material_masks', sm.get_editor_property('support_physical_material_masks'),
+                           unreal.PropertyAccessChangeNotifyMode.ALWAYS)
 
 
 # ---------------------------------------------------------------- textures
@@ -418,7 +520,7 @@ else:
 if not eal.does_asset_exist(MAT_DIR + '/MI_Palette_Lamp'):
     log.append('NOTE MI_Palette_Lamp missing: lamps use MI_Palette (run --set FlightDeck first)')
 
-if ONLY_SET in (None, 'EVA'):
+if ONLY_SET in (None, 'HazardsEVA'):
     # Section 12: the suited crew mannequin's tint (child of M_Pax_Placeholder, SwatchUV = Shuttle Orange)
     _pax = MAT_DIR + '/M_Pax_Placeholder'
     if eal.does_asset_exist(_pax):
@@ -432,7 +534,7 @@ if ONLY_SET in (None, 'EVA'):
     else:
         log.append('NOTE M_Pax_Placeholder missing: MI_Crew_Suit not made (run --set PassengerBoarding first)')
 
-if ONLY_SET in (None, 'DamageZones', 'InsideRepairs'):
+if ONLY_SET in (None, 'DamageZones', 'InsideRepairs', 'EVAJobs'):
     # F3 / F5: the particle shapes (SM_FX_*) are Niagara mesh particles. The usage flag must be saved on the parent material
     # or a cooked build draws them with the default material (the editor only sets it on the fly).
     _m = unreal.load_asset(MAT_DIR + '/M_Toon_Master')
@@ -620,6 +722,12 @@ for fn in [n + '.fbx' for n in FBX_NAMES]:
         aid = unreal.load_asset(old).get_editor_property('asset_import_data')
         if isinstance(aid, unreal.FbxStaticMeshImportData):
             aid.set_editor_property('convert_scene_unit', True)
+        if fn[:-4] in UCX_SHELL:       # before the import, so the import cooks the UCX shell (see ucx_default_flag)
+            try:
+                was = ucx_default_flag(unreal.load_asset(old))
+                log.append(f'{fn[:-4]}: collision complexity before import {was} -> Default')
+            except Exception as e_:
+                log.append(f'{fn[:-4]}: could not set the collision complexity before import ({e_})')
 at.import_asset_tasks(tasks)
 unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 1')
 
@@ -667,6 +775,8 @@ for name in FBX_NAMES:
     for i in range(max(1, n_slots)):
         if name in GLASS:
             m_ = m_glass
+        elif name in GLASS_SLOTS and 'glass' in str(sm.static_materials[i].material_slot_name).lower():
+            m_ = m_glass
         elif name == 'SM_Ctrl_CRT' and i == 1:
             m_ = mi_scr
         elif name == 'SM_FlightDeck_RadarScope' and i == 1:
@@ -686,7 +796,29 @@ for name in FBX_NAMES:
     if body:
         agg = body.get_editor_property('agg_geom')
         n_col = len(agg.get_editor_property('box_elems')) + len(agg.get_editor_property('convex_elems'))
+    if body and name in UCX_SHELL:     # its UCX slab shell is the collision: undo a Complex-as-Simple stopgap
+        try:                           # (set again in case the import changed it, then always recook the hulls)
+            ucx_default_flag(sm)
+            recook_collision(sm)
+            body = sm.get_editor_property('body_setup')
+            log.append(f'{name}: collision complexity {body.get_editor_property("collision_trace_flag")}, '
+                       f'recooked ({n_col} UCX pieces)')
+        except Exception as e_:
+            log.append(f'{name}: could not set Default + recook the collision ({e_}); set Project Default by hand, '
+                       f'then save, close and reopen the mesh')
     sockets = fix_sockets(sm)
+    if name in RAIL_LOD1:              # EVA Review 1: auto LOD1 at 50 % on the rail tube, switching at screen size 0.03
+        try:
+            opts = unreal.EditorScriptingMeshReductionOptions()
+            opts.set_editor_property('auto_compute_lod_screen_size', False)
+            r0, r1 = unreal.EditorScriptingMeshReductionSettings(), unreal.EditorScriptingMeshReductionSettings()
+            r0.set_editor_property('percent_triangles', 1.0); r0.set_editor_property('screen_size', 1.0)
+            r1.set_editor_property('percent_triangles', 0.5); r1.set_editor_property('screen_size', 0.03)
+            opts.set_editor_property('reduction_settings', [r0, r1])
+            n_lods = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).set_lods(sm, opts)
+            log.append(f'{name}: LODs {n_lods} (LOD1 50 % at screen size 0.03)')
+        except Exception as e_:
+            log.append(f'{name}: LOD1 NOT SET ({e_}): set it by hand (LOD1 50 %, screen size 0.03)')
     log.append(f'{name}: size {2*ext.x:.0f} x {2*ext.y:.0f} x {2*ext.z:.0f} cm, slots {n_slots} ({sm.get_material(0).get_name()}), collision prims {n_col}'
                + (f', sockets {sockets}' if sockets else ''))
 

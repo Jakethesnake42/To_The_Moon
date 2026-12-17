@@ -44,6 +44,23 @@ BAG_CARRY_S = {"CarryOn": 10, "Suitcase": 16, "Trunk": 26}   # mat to rack, pers
 BUCKLE_S = 6                              # walk to the seat + 1 s hold
 FIX_WRONG_SEAT_S = 12
 FETCH_DAWDLER_S = 12
+# The 26 m ship (Docs/ShipLayout_Plan.md, 17 Dec 2026): the cabin is forward of the full 11.85 m hold and bulkhead A,
+# so a passenger walks about 8.5 m further from the rear door to the seat (+4 s at 220 cm/s), and a crew member carries
+# each bag about 8.5 m further to the cabin's luggage rack and walks back (GUESS: about 3.5 m/s carrying, 2 m/s with
+# the Trunk, 6 m/s back) and leads a dawdler the extra 8.5 m. set_layout(old=True) (--old-layout) restores the 15 m ship.
+LAYOUT_EXTRA = dict(walk=4, bag={"CarryOn": 4, "Suitcase": 4, "Trunk": 6}, fetch=3)
+
+
+def set_layout(old=False):
+    global PAX_WALK_S, BAG_CARRY_S, FETCH_DAWDLER_S
+    x = LAYOUT_EXTRA
+    sign = 0 if old else 1
+    PAX_WALK_S = 30 + sign * x["walk"]
+    BAG_CARRY_S = {k: v + sign * x["bag"][k] for k, v in {"CarryOn": 10, "Suitcase": 16, "Trunk": 26}.items()}
+    FETCH_DAWDLER_S = 12 + sign * x["fetch"]
+
+
+set_layout(old=False)
 BOARDING_OVERHEAD = 5
 PREFLIGHT_TASK_S = {"hose": 12, "gyro": 5, "cart": 8, "door": 10, "belts": 6}
 PREFLIGHT_WALK_S = 20
@@ -193,6 +210,7 @@ class Run:
     walkup: float = 0.0
     checks_true: bool = True
     preflight_late: bool = False
+    boarding_late: bool = False
     lost_bags: int = 0
     stamp_blockers: int = 0      # left behind, lost luggage, towed, fetched, jettisoned
     # Kept for the mixed-run sim (mixed_sim.py), which shares Boarding, Pre-flight, the checks and the refuel with the hold
@@ -278,7 +296,8 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
         BAG_LOOSE[j] = owner_bag_loose
     r.board_work, r.last_seated = work * p["speed"], last_seated
     t = max(last_seated, work * p["speed"] / neff) + BOARDING_OVERHEAD + chaos("board")
-    if t > cfg["BoardingSeconds"] * tm:
+    r.boarding_late = t > cfg["BoardingSeconds"] * tm
+    if r.boarding_late:
         r.fee("Late fees", cfg["BoardingLateFee"])
     aboard = [x for x in pax if x.status == "aboard"]
 
@@ -776,7 +795,9 @@ def main():
     ap.add_argument("--must-only", action="store_true")
     ap.add_argument("--blowout-chance", type=float, default=0.5,
                     help="share of runs with the stage 11 blowout (the plan's decision log says about half)")
+    ap.add_argument("--old-layout", action="store_true", help="the 15 m ship's walks (before the 26 m layout)")
     args = ap.parse_args()
+    set_layout(old=args.old_layout)
     cfg = load_all(args.m3, args.csv)
     global BLOWOUT_CHANCE
     BLOWOUT_CHANCE = args.blowout_chance

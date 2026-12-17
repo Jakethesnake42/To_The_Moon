@@ -1,10 +1,20 @@
 # EVA Plan (milestone 4F, stage F6: the airlock and outside repairs)
 
-**Status (17 Dec 2026): spec only, nothing built.** Owner: game-designer. Build spec for stage F6 of
+**Status (17 Dec 2026): F6a (airlock, suit, tether, rails, floating) is written in C++ and reviewed by reading, not yet placed or
+PIE tested (see "Review and playtest checklist F6a" at the end). F6b and F6c: spec only, nothing built.** Owner: game-designer. Build spec for stage F6 of
 `Docs/ShipFlightDamage_Plan.md` (section 6, "Outside repairs (EVA)"), which stays the summary; this doc is the detail
 the coders build from. Numbers marked PLACEHOLDER are starting values for playtest; money numbers belong to
 economy-designer (`Docs/Economy.md`, "Ship damage"). Every design call here was made by Claude while Jake was away and is
 marked **[Claude, 17 Dec 2026]**; change any of them.
+
+> **Layout change (Jake, 17 Dec 2026): the hold is the airlock.** There is no airlock room on the port side any more.
+> The rear cargo door is the outer hatch, the wheel door in the new bulkhead between cabin and hold is the inner door,
+> and CYCLE vents the whole hold. The suit locker and reels move to the cabin side of that bulkhead, the D-rings to the
+> rear door's jambs, and the rail network is rebuilt for a symmetrical hull with the engines under the wings at the back.
+> The rules in this doc (refusals, suits, tether, rails, floating, jobs, adrift) stand; where this doc says "airlock
+> room", read "the hold", and where it says "outer hatch", read "the rear door". Locations, the loose-cargo rule and the
+> rear door's controls in Flight: `Docs/ShipLayout_Plan.md` sections 1, 5 and 8. **The F6a PR is held until that layout
+> is in.**
 
 Read with: `Docs/ShipFlightDamage_Plan.md` (the key decision, sections 3-6, the F1 and F3 APIs),
 `Docs/PassengerRuns_Plan.md` (stage 11 outside state and life ring, stage 9 airlock), `Docs/MissionFlow_Plan.md` 6c and
@@ -42,6 +52,9 @@ start in parallel (different files: F6 lives in `Source/ToTheMoon/EVA/`).
 
 ## The airlock room
 
+**Superseded location (17 Dec 2026):** the room is now the hold; see the note at the top and `Docs/ShipLayout_Plan.md`
+section 5. The location bullets below (port side of the hold, the room's walls, "Where the room goes") no longer apply.
+
 One small room, about 2.5 x 2 x 2.4 m, off the **port side of the hold, aft of the cabin door** (editor-operator picks
 the exact spot so every outside job point is within 22 m of the outer hatch; see "Reach"). It is the airlock stage 9
 of `Docs/PassengerRuns_Plan.md` uses later, so it is built once, here.
@@ -64,7 +77,9 @@ of `Docs/PassengerRuns_Plan.md` uses later, so it is built once, here.
   person."). **[Claude, 17 Dec 2026]**
 - **Air:** with the outer hatch open the airlock room is vacuum. An unsuited person who **walks in** while the hatch is
   open is pulled out (the stage 11 outside system, cause `Self`; F6c builds the minimum, see "Adrift"). Loose props in
-  the room go out too (lost overboard, existing).
+  the room go out too (lost overboard, existing). (17 Dec 2026: changed for the hold-as-airlock. The safe cycle pumps
+  the hold down first, so nothing is blown out; loose things are warned about (LOOSE CARGO) and are lost only if the
+  flying slides them out of the open door. `Docs/ShipLayout_Plan.md` section 5.)
 - **The stage 9 lever and an EVA:** the Express Disembarkation lever (stage 9) is refused while the EVA hatch is open
   or any tether is clipped on ("SPACEWALK IN PROGRESS"). The lever's cycle uses the same outer hatch, which shuts by
   itself after a lever cycle.
@@ -128,7 +143,7 @@ tether** **[Claude, 17 Dec 2026]**:
   within 1.5 m of where you hang. That is enough for every job; you never need to let go of the rail to work.
 - **Let go:** release Grab: you stay where you are with whatever velocity you had (almost none). Jump while holding a
   rail = **push off** toward where you look at 250 cm/s PLACEHOLDER, the fast way across a gap.
-- **Brace:** hold Crouch while on a rail: you stop moving and grip with both hands (the tool hangs from its lanyard).
+- **Brace:** hold Brace (Left Ctrl) while on a rail: you stop moving and grip with both hands (the tool hangs from its lanyard).
   A braced crew member is never shaken off. This is the "Rocks! Brace!" callout. **[Claude, 17 Dec 2026]**
 
 ### Floating (the scary way)
@@ -142,7 +157,8 @@ tether** **[Claude, 17 Dec 2026]**:
 
 ### The tether
 
-- **25 m PLACEHOLDER** of line from the reel to your suit. It behaves like the fuel hose (a maximum-length tether, not a
+- **25 m PLACEHOLDER** (30 m from the layout pass, `Docs/ShipLayout_Plan.md` section 1; the 25 m figures in the tests
+  below become 30 m and the 22 m reach checks become 27 m) of line from the reel to your suit. It behaves like the fuel hose (a maximum-length tether, not a
   physics rope), but it is a **new constraint on a character**, modelled on `UHoseTetherComponent` rather than reusing
   it (that component pulls a physics prop, its `TetheredActor`). Inside the length nothing happens; at the end you stop and bounce back a
   little (a yo-yo, 30% of your outward speed). A cosmetic cable is drawn from the D-ring to your back, sagging with the
@@ -151,9 +167,11 @@ tether** **[Claude, 17 Dec 2026]**:
   length shrinks, pulling the spacewalker in (off their rail if they aren't braced). Flip the **LOCK** lever: the
   maximum length is held at the current length, so a shaken-off spacewalker only floats as far as the line already
   out. Unlocked, the line pays out freely as they move. **[Claude, 17 Dec 2026]**
-- **Self-reel:** the spacewalker can hold Reload (R) to reel themselves in at 60 cm/s PLACEHOLDER, so solo works. A
+- **Self-reel:** the spacewalker can hold Reel (R) to reel themselves in at 60 cm/s PLACEHOLDER, so solo works. A
   friend on the crank is 2.5x faster.
-- **Reach [Claude, 17 Dec 2026]:** one tether reaches every job on the current ship. editor-operator places the
+- **Reach [Claude, 17 Dec 2026]:** (the new ship is about 26 m long, so the layout pass raises the tether to 30 m and the
+  reach rule to 27 m of rail path from the rear door's D-rings: `Docs/ShipLayout_Plan.md` section 1.)
+  One tether reaches every job on the current ship. editor-operator places the
   airlock and the rails so the furthest job point (the nose ring, the far thruster) is no more than 22 m of rail path
   from the D-ring. A longer ship later gets a second clip ring part-way along (re-clip to move on), not a longer line.
 
@@ -305,9 +323,9 @@ a replicated "shaken" serial; the owner applies the same change on receipt and t
 | A / D | Strafe | Lean to the side of the rail |
 | Grab (hold) | Grab | Hold a rail; release to let go |
 | Jump | Jump | On a rail: push off. Floating: suit puff |
-| Crouch (hold) | Crouch | Brace on the rail |
+| Brace, Left Ctrl (hold) | - | Brace on the rail |
 | Use | Use | Use the tool in hand on the job point |
-| Reload (hold) | - | Self-reel the tether |
+| Reel, R (hold) | - | Self-reel the tether |
 | Mouse | Look | Look; while prying, pull back |
 
 ## Debug (not in Shipping)
@@ -372,7 +390,7 @@ art-director brief, pipeline-artist builds (the art thread of 17 Dec 2026 is alr
 - **Hull exterior:** grab rail kit (straight, 90° corner, T-junction; Hi-Vis yellow with Cabin Teal bands, since Hi-Vis is the one "grab this" colour), rail spurs to the
   thrusters, antenna mast and nozzle; antenna dish (10 kg) with its cable and a mast socket; bent and straight thruster
   pod variants (F3 has the states).
-- **Flight console:** CREW OUTSIDE lamp (Signal Blue diamond; see `Docs/Art/HazardsEVA_Brief.md`).
+- **Flight console:** CREW OUTSIDE lamp (Signal Blue diamond, steady, beside a red ADRIFT lamp that blinks with the buzzer; see `Docs/Art/EVA_Brief.md` section 11).
 - **VFX:** puff jets, rivet sparks, mallet clang dust, junk peeling off and tumbling, frost on the airlock porthole, the
   airlock cycle hiss.
 - **Sounds:** muffled outside sound (only your own breathing, clangs through the suit, radio crackle), airlock cycle,
@@ -404,7 +422,7 @@ art-director brief, pipeline-artist builds (the art thread of 17 Dec 2026 is alr
 5. Moving outside is rails first (hand over hand), floating second (6 puffs per 10 s), with a 25 m maximum-length
    tether (the hose mechanism, no physics rope), a reel with a crank and a LOCK lever, and a self-reel for solo.
 6. A hard manoeuvre that kicks loose things inside (the same 300 cm/s² threshold) shakes an unbraced spacewalker off
-   the rail; Crouch braces; AUTO never shakes anyone off; a CREW OUTSIDE lamp tells the pilot.
+   the rail; Brace (Left Ctrl) braces; AUTO never shakes anyone off; a CREW OUTSIDE lamp tells the pilot.
 7. The CYCLE button won't open the hatch on an unclipped suited player, and unclipping outside is a 1.5 s deliberate
    hold. Hazards never cut a tether in F6.
 8. A Holed zone can't be riveted (patch inside first). Dents can be banged out from outside (accepted 16 Dec 2026).
@@ -414,10 +432,183 @@ art-director brief, pipeline-artist builds (the art thread of 17 Dec 2026 is alr
 11. Adrift suited crew get a 60 s beacon before the tug; F6c builds the shared outside-state minimum that stage 11
     extends. Unclipping outside always counts as adrift (spacewalk report), so it can't be farmed.
 12. The free CYCLE refuses with an unsuited person in the room; the stage 9 lever refuses during an EVA; the airlock
-    sits on the port side of the hold, replacing stage 9's location.
+    sits on the port side of the hold, replacing stage 9's location. (Superseded 17 Dec 2026 by Jake's call: the hold is
+    the airlock, `Docs/ShipLayout_Plan.md`.)
+
+## Art brief calls (main session, 17 Dec 2026)
+
+The art brief is `Docs/Art/EVA_Brief.md`. All six departures from this plan listed in its "Clashes" section are
+accepted:
+1. A round-ended 100 x 200 inner door.
+2. Only red lamps blink:
+   - the suit has a steady white chest lamp and a red backpack beacon while adrift
+   - the console has a steady blue CREW OUT diamond and a red blinking ADRIFT lamp
+3. The suit locker and the reels sit together as one unit in the next bay.
+4. A 1 m hull plate with 4 rivets.
+5. A pod that pivots about a kink in its strut.
+6. The F4 asteroid hit shape grows to cover the pods and the airlock module. physics-netcode does this when the
+   exterior hull lands. (17 Dec 2026: there is no airlock module now; the hit shape follows the new exterior with the
+   pods at the tail, `Docs/ShipLayout_Plan.md` section 8.)
+
+Further calls:
+- **The exterior hull** (fuselage, wings, pods, fin, nozzle, mast and outer zone plates) is built in F6a, because the
+  rails and jobs need it. (17 Dec 2026: rebuilt in the layout pass: no blister, no centre nozzle, pods under the wings at
+  the tail, mast aft, pointed nose; `Docs/ShipLayout_Plan.md`.)
+- **A second wrench** hangs on the outside tool board. The repair locker keeps its own.
+- **Fixed by mallet** looks different from riveted (plain inside, chalk "OK" outside). Zones get a `FixedBy` value in F6b.
+- **The nose after riveting** keeps a riveted gasket round the clean glass (Should).
+- **The Recovery Tug model** waits for passenger stage 11. F6c uses the honk, a notice and the 10 s wait.
+- **Suits are numbered 1 and 2** with a teal stripe until player colours are decided (ArtStyle open question 17).
+- **Things out of the open hatch** (from the F6a review): anything not held that ends past the open outer hatch,
+  outside the ship, is lost overboard by the existing rules (crates, tools, props). A held item is never lost; it is
+  checked again when it is let go, so a spacewalker can carry a crate out, but letting go of it outside loses it. F6b's
+  lanyard tools are exempt.
+- **MissionStart with someone outside** sets them down in the airlock room before the hatch resets.
+- **Gentle drop while floating** (from the F6a test): floating with an item in hand, Grab catches a rail only if one is
+  in reach; otherwise it lets the item go at your own speed with no spin. Throw still throws.
+- **Rail bends and ends** (from the F6a test): moving along a rail, you keep at least half speed through a bend that turns
+  across your view (`RailBendCarry`); look back more than about 70° to turn round. At the end of an open rail you carry on
+  onto any rail that continues from there.
+- **Behind the hatch plane** the tether wraps over the hatch rim, and self-reel aims out in front of the hatch first, so
+  nobody is pulled into the hull beside the airlock.
+
+## F6a build split and interface (main session, 17 Dec 2026)
+
+physics-netcode and gameplay-coder build F6a at the same time, so this section fixes the seam between them. All new
+code goes in `Source/ToTheMoon/EVA/`, log category `LogEVA`. A coder who needs to change the interface says so in the
+report and also updates this section.
+
+**Brace and self-reel inputs.** The character has no crouch (CanCrouch is false) and no Reload input. F6a adds two
+digital hold inputs on the character:
+- `IA_Brace` on Left Ctrl, which replaces "Crouch (hold)" everywhere in this doc.
+- `IA_Reel` on R.
+
+gameplay-coder adds the `UInputAction*` properties and the bindings, with a code fallback if the asset is missing.
+editor-operator makes the assets and maps them in IMC_Default.
+
+**physics-netcode owns:**
+- `AGrabRail`: the spline rail actor, with junctions, and an id that replicates cheaply.
+- The `EVA_Rail` and `EVA_Float` custom movement modes on `UToTheMoonCharacterMovementComponent`, plus:
+  - puffs, as saved-move flags with a budget the server checks
+  - push-off
+  - brace, as a saved-move flag from `IA_Brace`
+  - the outside felt push
+  - grip break, through a replicated shaken serial
+- `UEvaTetherComponent` (on the character, server-authoritative, a maximum-length constraint inside the movement
+  update):
+  - `ServerClipOn(AEvaTetherReel*)`, `ServerUnclip()`, `IsClipped()`
+  - `GetLineOutCm()`, `GetMaxLengthCm()`
+  - self-reel from `IA_Reel`
+  - the cosmetic cable from the D-ring to the back
+- `AEvaTetherReel`: the crank (hold Use to reel in at 150 cm/s), the LOCK lever and the D-ring point. It is a
+  Use-interactable, like the existing pumps.
+- `ArrivalReelIn()`, called by gameplay-coder when nav mode turns Docking. It reels in at 300 cm/s with the rails
+  ignored, then sets the player down in the airlock room at the docking brake.
+- Entering and leaving the EVA modes:
+  - Crossing the open outer hatch puts a suited pawn into `EVA_Float`.
+  - Re-entering the airlock room's interior volume returns it to walking.
+  - An `IsOutside(ACharacter*)` helper.
+- **As built (physics-netcode, 17 Dec 2026):** the D-ring is its own actor, `AEvaTetherClipPoint` (hold Use 1 s to
+  clip on or unclip; needs a suit and a free line), linked to its `AEvaTetherReel` (set either link, the other fills in).
+  `UEvaTetherComponent` is a default subobject on `AToTheMoonCharacter` ("EvaTether"); `ArrivalReelIn` is static
+  (`UEvaTetherComponent::ArrivalReelIn(UWorld*)`), and `UEvaTetherComponent::OnArrivalSetDown` (server, native) fires for
+  each spacewalker set down at the docking brake, for the results line. On the movement component: `ShakeOff(FVector)`
+  is the forced debug throw (ignores a brace); hazards (F6c) call `TryGripBreak(FVector, Why)`, which a brace resists.
+  Grab outside is a hold: the character's Grab press goes to `HandleEvaGrabPressed` first (rails win outside and at the
+  open hatch), release to `HandleEvaGrabReleased`. Every number is in `FEvaPhysicsTuning` (EVA/EvaPhysicsTypes.h); the
+  defaults live in the struct, and Config/DefaultGame.ini can override them in `[/Script/ToTheMoon.EvaPhysicsSettings]`
+  (no such section yet).
+
+**gameplay-coder owns:**
+- `AEvaAirlock`: the inner wheel door seal, the CYCLE panel and its hold-side twin, the outer hatch, and the
+  interior volume. It also holds the replicated cycle state and every refusal rule in "The airlock room".
+  - It asks the tether component whether anyone suited in the room is unclipped, and whether a clipped line is out
+    past the hatch.
+- `AEvaSuitLocker` and `UEvaSuitComponent` on the character:
+  - `IsSuited()`, replicated
+  - the 5 s suit up and 3 s suit off
+  - walk ×0.8 with no sprint (exposed for physics-netcode to read)
+  - the helmet vignette
+  - the chest lamp
+  - returning the suit to the locker on drop or leave
+- The CREW OUTSIDE lamp and the pilot panel line.
+- The wrist strip HUD (tether, puffs).
+- The PA lines.
+- The debug commands and the HUD debug line, calling into physics-netcode's API.
+- The hull plate rack (F6b uses it; it is built now because it lives in the room).
+- The Docking hook that calls `ArrivalReelIn()`.
+
+**Outside world:** the ship is still. The existing `AShipExteriorVolume` marks the outside, so a pawn outside every
+exterior volume is inside the ship.
 
 ## Open questions for Jake
 
 None blocking. One to react to when you play it: should the pilot also see the spacewalker on a small "hull camera"
 monitor (easier, less shouting), or only through the windshield and portholes (more shouting)? Spec says no monitor
 for now: the shouting is the game.
+
+## Review and playtest checklist F6a (reviewer-qa, 17 Dec 2026, reading only)
+
+Nothing was compiled or run by the reviewer. Code: `Source/ToTheMoon/EVA/*` plus the hooks listed in `Docs/Mechanics.md`
+("EVA: airlock, suit, tether, rails, floating"). Findings are ranked in the review report; the open ones are also in
+Mechanics under "F6a open issues". No crash, no money path and no free-jettison path was found. Spec and code differ in
+three small places: the controls table above still says Crouch and Reload (built: Left Ctrl and R), "Every number is in
+`Config/DefaultGame.ini`" is not true (defaults are in the structs, no ini section yet), and the room's "loose props go
+out too" is not built.
+
+**Before the first PIE (editor-operator)**
+- Full editor build with the editor closed (new UPROPERTY and USTRUCT: no Live Coding). Place one `AEvaAirlock`, two
+  `AEvaSuitLocker` and `AEvaTetherReel` with their `AEvaTetherClipPoint`s, the rails (level-placed, unique names: the
+  wire index is the sorted actor name), and check `EvaStatus` shows the reels, lockers and no "no airlock".
+- Set `IA_Brace` and `IA_Reel` or accept the runtime stand-ins (Left Ctrl, R). Check R and Left Ctrl do nothing else.
+- Check at most 255 rails and that every job point is within 22 m of rail path from the D-ring.
+
+**Solo (host only)**
+- [ ] `EvaSuit`: wrist strip, vignette, walk slower, chest lamp. Hold Use on the locker: 5 s on, 3 s off; suit off unclips.
+- [ ] Seal the wheel, clip on (1 s), CYCLE: hatch opens in 5 s. Flight only: try on the pad, Ascent, Docking, Docked.
+- [ ] Out of the hatch: float, puff (6 per 10 s, the 7th does nothing), grab a rail from the hatch, walk the rail, lean,
+  push off, let go, brace (hold Left Ctrl).
+- [ ] Float to the end of the line: stop and bounce back a little. Hold R: reeled in at 60 cm/s. Back through the hatch:
+  walking again, gravity.
+- [ ] Hard bank on manual: thrown off an unbraced rail; braced: only sways; on AUTO: nothing. Lane wall bump throws too.
+- [ ] Arrival with the player outside: PA line, reel-in, set down in the room at the brake, "Hauled in by the tether".
+- [ ] `EvaCycle close` with nobody outside, then dock: hatch shut, inner door sealed, wheel opens it.
+
+**Two players (host and client, the client goes outside)**
+- [ ] The client does every solo step above. Both screens agree on door, hatch, lamps, CREW OUTSIDE line (pilot) and the
+  console lamp. The client sees no rubber banding on the rail or while floating, and no correction at the hatch plane
+  when walking out and back in.
+- [ ] The host looks at the client on a rail and floating from inside the ship and from the windshield: no jitter, no
+  falling off the rail on the observer (the rail index is not replicated, see open issues).
+- [ ] Host cranks the reel: the client is pulled in from the end of the line. Client braced: "LINE JAMMED". LOCK at 5 m,
+  hard turn: the client stops at 5 m.
+- [ ] Two suits, two reels: both go out. A third player: "No suits left". Two players hold Use on the last suit at the
+  same time: one gets "Too slow".
+- [ ] CYCLE refusals: inner door open, an unsuited person in the room, a suited person not clipped, closing with a line
+  out, closing with someone in the hatchway. Each refuses with the buzz and the [Ship] line, and the same on both screens.
+- [ ] Pilot flies with a client outside: the CREW OUTSIDE line shows for the pilot only while seated; ADRIFT turns it red.
+
+**With lag (200 ms, 2 percent loss, for the client)**
+- [ ] Client on a rail while the host banks hard: thrown off, bounces at the line end, no snap-back at the end. Watch the
+  log for `[EVA] ... past the end of the tether` (a false correction) and for client corrections near the hatch plane.
+- [ ] Client puffs six times quickly: no correction on the first six, the seventh is refused without a snap.
+- [ ] Client suits up and walks out as fast as possible after the suit clunk (suit flag lag).
+- [ ] Client in the middle of a crank (host cranking, the limit shrinking): no rubber banding.
+
+**Try to break it**
+- [ ] Press CYCLE with an unsuited player standing in the room: refused. Walk an unsuited player into the room just as it
+  seals; shove or carry a player into the room; stand in the doorway while the wheel turns.
+- [ ] Press CYCLE out, then take the suit off at the locker while the hatch is opening (only possible if you are out of
+  the room: confirm you cannot).
+- [ ] Throw a crate and a tool out of the open hatch, and drop one while carrying it outside. Does it fall forever, stay
+  on the hull, get billed, or break the manifest or the results?
+- [ ] Disconnect the client while outside and clipped (the suit goes back to the locker, the reel frees, the lamp goes
+  out, the hatch can close), while suited inside, while holding the crank, while holding the locker. Rejoin and look at
+  the airlock state, the lockers and the lamp.
+- [ ] Start a new mission (debug) with someone outside: they are set down in the airlock room (fixed after review; passed in the 2-player test).
+- [ ] Two clients clip on to the same reel at the same moment. A client spams Grab at the hatch with a crate in hand.
+- [ ] `EvaShake` on a braced and an unbraced person; `EvaTether 5` while someone is 20 m out (pulled back, not through
+  the hull); `EvaOut` and `EvaIn` on the client.
+- [ ] PIE: stop and start PIE twice, then dock with someone outside: the static `OnArrivalSetDown` delegate must not fire
+  in a stale world (it is guarded by a world check; confirm the "Hauled in" line shows once).
+- [ ] Packaged Development build: confirm none of the `Eva*` commands exist in Shipping.

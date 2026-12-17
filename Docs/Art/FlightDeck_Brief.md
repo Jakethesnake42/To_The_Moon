@@ -1,5 +1,7 @@
 # Art brief: flight deck (milestone 4F, stage F1)
 
+> **Ship layout redesign (17 Dec 2026):** parts of this brief are superseded by `Docs/Art/ShipLayout_Brief.md` (stages L1-L3: the 26 m symmetrical ship, one rear door, the hold as the airlock, the two-seat cockpit). Each affected section starts with a **Superseded** note; where the two disagree, ShipLayout_Brief wins. Built meshes not named in a note are unchanged.
+
 **For:** pipeline-artist. **From:** art-director, 16 Dec 2026. **Status:** built; Review 1 (end of file): pass with one
 fix before import.
 **Spec:** `Docs/ShipFlightDamage_Plan.md` section 1 (flight deck), section 2 (flying), stage F1 and "Content needed".
@@ -42,6 +44,8 @@ left wing. Editor-operator moves them; their Blueprints don't change.
   seated, or the painted reticle (F7) stops lining up.
 
 ## Layout sketch (console from the pilot's seat)
+
+> **Superseded (ship layout, 17 Dec 2026):** the console layout is replaced by ShipLayout_Brief section 8 and its sketch (two seats, the centre pedestal, the new hood row). The seat-eye sightline checks are replaced by ShipLayout_Brief section 7 and render 32.
 
 ```
  nose wall (x +50 .. +65)          [ HULL STATUS BOARD, F3: 120 x 35, z 206-241, tilted 15 deg down ]
@@ -131,6 +135,8 @@ Roughness comes with the swatch: Ink, Starlight, Regolith matte 0.8; ChromeTrim 
 
 ## 1. `SM_FlightDeck_PilotSeat`
 
+> **Superseded (ship layout, 17 Dec 2026):** mesh kept. The seat moves to deck (-108, +58, 0) (the pilot is on the left); `PilotEye` is deck (-90, +58, 122). L3 adds its teal sibling `SM_FlightDeck_CopilotSeat` at deck (-108, -58, 0).
+
 **Purpose:** the captain's chair. Sit (Use), fly, get up. It's the promise: the best seat on the ship, in the airline's
 orange, with its badge.
 **Shape:** round (people, friendly). A 60s molded bucket seat with egg-chair wings at the head (refs 15, 16), on a
@@ -157,6 +163,8 @@ collision on armrests and wings.
 have four legs and no wings).
 
 ## 2. `SM_FlightDeck_Console`
+
+> **Superseded (ship layout, 17 Dec 2026):** rebuilt in place, 260 wide with a centre pedestal, the glare shield sloping 10 deg down toward the glass, and new socket positions (ShipLayout_Brief section 8). The look, profile and finish stand.
 
 **Purpose:** holds every flight control at the right place. Square (structure), with the warm 60s living-room finish:
 walnut panels, chrome trim, cream glare shield edge.
@@ -206,6 +214,8 @@ move them along the wing if the plate is too wide.
 
 ## 3. Yoke: `SM_FlightDeck_YokeColumn` and `SM_FlightDeck_YokeWheel`
 
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; `YokePivot` moves to deck (-55, +58, 0). No copilot yoke (Jake, 17 Dec 2026).
+
 **Purpose:** the pilot's two-handed control. It must look like the thing you hold to fly, read from the cabin door
 ("someone is flying"), and move a lot so other crew can see the pilot's input.
 **Style:** a 60s airliner ram's-horn yoke on a floor column. Round grips (friendly), chunky.
@@ -242,6 +252,8 @@ has none (it would snag props as it rolls). Use target: the seat, not the yoke (
 
 ## 4. Throttle: `SM_FlightDeck_ThrottleQuadrant` and `SM_FlightDeck_ThrottleLever`
 
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; the quadrant moves onto the centre pedestal's top at deck (-62, +4, 71), travel along deck X.
+
 **Purpose:** speed vs fuel, a team call (plan section 2). It must show its position from across the deck: idle, cruise
 or full.
 **Mount:** socket `Throttle`, panel frame (+X up the slope toward the nose, +Z out of the panel).
@@ -271,6 +283,8 @@ slides into the throttle"). The lever has none.
 
 ## 5. AUTO button: `SM_FlightDeck_AutoBase`, `SM_FlightDeck_AutoCap_Off` / `_On`
 
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; it moves to the pedestal's aft end, deck (-88, 0, 67), reachable from both seats.
+
 **Purpose:** "the ship flies itself, you can get up." The most important lamp on the deck: anyone walking past must see
 at a glance whether AUTO is on. Pressed by the pilot and by crew standing beside the seat.
 **Mount:** socket `Auto`, panel frame.
@@ -296,6 +310,8 @@ is shown three ways: green, bright (value), and sunk (shape). Colour is never th
 box in the Blueprint if the trace misses (gameplay-coder / editor-operator).
 
 ## 6. Course ball
+
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; `CourseBall` moves to deck (+6, +58, 89), on the pilot's axis.
 
 **Purpose:** a 60s attitude ball (the classic "8-ball" instrument): it shows pitch, roll and where the lane is. The game
 calls it "keep the gopher on the line": a fixed gopher badge in front of a turning ball; fly so the badge sits on the
@@ -340,6 +356,8 @@ floats 1 cm in front of the ball surface, at the centre:
 
 ## 7. Speed and fuel dials
 
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; SPEED at hood y +89, FUEL at y +117 (the pilot's outboard end).
+
 **Purpose:** read by needle angle and colour band, never by numbers (ArtStyle).
 **Faces** (`SM_FlightDeck_DialFace_Speed`, `_Fuel`): same build as `SM_Ctrl_Dial_Face` (`ChromeTrim` bezel r 11.5 x 4,
 `HullCream` face r 9.8), but with **12 o'clock = local +X** (up the panel) and the new bands below. Pivot = face back
@@ -369,6 +387,8 @@ thick, four `ChromeTrim` screw heads r 0.6. A `HullCream` card 14 x 7 taped acro
 
 ## 9. `SM_FlightDeck_NoseBulkhead` (windshield frame)
 
+> **Superseded (ship layout, 17 Dec 2026):** retired. The windshield frame is part of `SM_Ship_CockpitShell` (ShipLayout_Brief section 6); the mesh stays on disk, unplaced.
+
 **Purpose:** the nose end wall of the hold, with the windshield. The first time the crew see space from inside, so the
 frame should feel like the "big picture window" of a 60s ad.
 **Pivot:** floor centre, the wall spans **X 0 to +15**, the cabin side is the X 0 face (pointing -X). **Placed at deck
@@ -394,6 +414,8 @@ opening at the glass plane** (blocks crew and props; the glass mesh itself has n
 
 ## 10. `SM_FlightDeck_WindshieldGlass`
 
+> **Superseded (ship layout, 17 Dec 2026):** rebuilt in place for the slanted windshield: two front panes 90 x 100 either side of a 10 cm post, two side panes 60 x 50 (ShipLayout_Brief sections 6-7).
+
 **The one transparent material in the kit** (like the CRT, an exception to the one-master rule). Make
 **`M_Windshield_Glass`** (translucent, Surface Forward Shading) and assign it to slot 0 of this mesh only.
 
@@ -409,6 +431,8 @@ opening at the glass plane** (blocks crew and props; the glass mesh itself has n
   "Content needed": two portholes must show the exterior); not in this brief.
 
 ## 11. `SM_FlightDeck_DockReticle` (for F7)
+
+> **Superseded (ship layout, 17 Dec 2026):** rebuilt in place: painted on the pilot's front pane as an ellipse 40 x 62 that looks round from `PilotEye`, centred at HF (2,235.7, -58, 122), no 6 o'clock tick (ShipLayout_Brief section 7).
 
 **Purpose:** manual docking: line the depot's docking ring up inside the reticle and come in slow. Build it now, so F7
 only places it. **Editor-operator places it hidden in F1** (or doesn't place it) so F1 testers don't read it as a
@@ -513,6 +537,8 @@ README section "Flight deck" (assets, pivots, sockets, two-state pairs, material
 art-director reviews the renders before editor-operator places anything.
 
 ## Clashes with `Docs/ArtStyle.md` (and how this brief settles them)
+
+> **Superseded (ship layout, 17 Dec 2026):** clash 1 is settled by Jake (17 Dec 2026): two seats, the pilot on the left, a centre pedestal; the reticle and the course ball move onto the pilot's axis.
 
 1. **"Two seats, one central console stack"** (ArtStyle cockpit). F1 builds one centred pilot seat: one person flies,
    and the reticle and the course ball need the pilot on the centre line. A second seat (co-pilot, spotter or gunner) can

@@ -503,6 +503,35 @@ public:
 	UFUNCTION(Exec)
 	void RepairReset();
 
+	/** EVA debug (F6a, EVA/EvaDebug.h): EvaSuit [on|off], EvaCycle [open|close] [force], EvaOut, EvaIn, EvaTether <m>,
+	 *  EvaLock [on|off], EvaShake [cm/s], EvaUnclip, EvaStatus [server]. Run on the server except EvaStatus. */
+	UFUNCTION(Exec)
+	void EvaSuit(const FString& OnOff);
+
+	UFUNCTION(Exec)
+	void EvaCycle(const FString& OpenCloseForce);
+
+	UFUNCTION(Exec)
+	void EvaOut();
+
+	UFUNCTION(Exec)
+	void EvaIn();
+
+	UFUNCTION(Exec)
+	void EvaTether(const FString& Metres);
+
+	UFUNCTION(Exec)
+	void EvaLock(const FString& OnOff);
+
+	UFUNCTION(Exec)
+	void EvaShake(const FString& PushCmS);
+
+	UFUNCTION(Exec)
+	void EvaUnclip();
+
+	UFUNCTION(Exec)
+	void EvaStatus(const FString& Where);
+
 protected:
 
 	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */
@@ -524,6 +553,10 @@ protected:
 	/** Server: the Repair* debug commands (empty in Shipping). */
 	UFUNCTION(Server, Reliable)
 	void ServerRepairCommand(const FString& Command, const FString& Args);
+
+	/** Server: the Eva* debug commands (empty in Shipping). */
+	UFUNCTION(Server, Reliable)
+	void ServerEvaCommand(const FString& Command, const FString& Args);
 
 	/** Local: when the last pilot packet went out and what it said (rate limit). */
 	double LastShipPilotInputSendTime = -1.0;

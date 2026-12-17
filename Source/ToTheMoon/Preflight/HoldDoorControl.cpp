@@ -3,10 +3,32 @@
 #include "Preflight/HoldDoorControl.h"
 #include "Preflight/HoldDoor.h"
 #include "Preflight/PreflightTypes.h"
+#include "EVA/EvaAirlock.h"
+#include "Flight/ShipNavComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 
 #define LOCTEXT_NAMESPACE "HoldDoorControl"
+
+namespace TTMHoldDoorControlLocal
+{
+	/** Ship layout L2 (Docs/ShipLayout_Plan.md section 5, "The door's own controls in Flight"): the ship is in space (Ascent,
+	 *  Flight or Docking) and the level's airlock uses this door as its outer hatch. Then the CYCLE panels own the door:
+	 *  the button only shuts it and the lever only latches. On the pad and at the depot both work as before. Any side
+	 *  (replicated nav mode), so the prompt matches the server. */
+	AEvaAirlock* HoldDoorCtrlFlightAirlock(const UObject* WorldContext, const AHoldDoor* Door)
+	{
+		AEvaAirlock* Airlock = Door ? AEvaAirlock::Get(WorldContext) : nullptr;
+		if (!Airlock || Airlock->GetOuterDoor() != Door)
+		{
+			return nullptr;
+		}
+		const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContext);
+		const EShipNavMode Mode = Nav ? Nav->GetNavMode() : EShipNavMode::Parked;
+		const bool bInSpace = Mode == EShipNavMode::Ascent || Mode == EShipNavMode::Flight || Mode == EShipNavMode::Docking;
+		return bInSpace ? Airlock : nullptr;
+	}
+}
 
 AHoldDoorControl::AHoldDoorControl()
 {
@@ -71,11 +93,20 @@ FText AHoldDoorControl::GetUsePrompt() const
 		return LOCTEXT("PromptNoDoor", "Cargo door (not connected)");
 	}
 
+	const bool bFlightRules = TTMHoldDoorControlLocal::HoldDoorCtrlFlightAirlock(this, Door) != nullptr;
 	if (ControlRole == EHoldDoorControlRole::LatchLever)
 	{
+		if (bFlightRules && Door->IsLatched())
+		{
+			return LOCTEXT("PromptLatchedFlight", "Cargo door latch (stays on in flight)");
+		}
 		return Door->IsLatched() ? LOCTEXT("PromptUnlatch", "Unlatch cargo door") : LOCTEXT("PromptLatch", "Latch cargo door");
 	}
 
+	if (bFlightRules && Door->IsClosingOrClosed())
+	{
+		return LOCTEXT("PromptCycleOpens", "Cargo door (in flight, CYCLE opens it)");
+	}
 	if (Door->IsLatched())
 	{
 		return LOCTEXT("PromptLatched", "Cargo door (latched)");
@@ -99,6 +130,21 @@ bool AHoldDoorControl::CanStartUse(APlayerController* User, FText& OutRefusal) c
 	{
 		OutRefusal = LOCTEXT("RefuseNoDoor", "[Ship] This control is not connected to a door.");
 		return false;
+	}
+
+	// In flight the CYCLE panels own the door: the button only shuts it, the lever only latches (checked again at the end)
+	if (TTMHoldDoorControlLocal::HoldDoorCtrlFlightAirlock(this, Door))
+	{
+		if (ControlRole == EHoldDoorControlRole::DoorButton && Door->IsClosingOrClosed())
+		{
+			OutRefusal = LOCTEXT("RefuseOpenInFlight", "[Ship] Use CYCLE to open the door in flight.");
+			return false;
+		}
+		if (ControlRole == EHoldDoorControlRole::LatchLever && Door->IsLatched())
+		{
+			OutRefusal = LOCTEXT("RefuseUnlatchInFlight", "[Ship] The latch stays on in flight. Use CYCLE to open the door.");
+			return false;
+		}
 	}
 
 	if (ControlRole == EHoldDoorControlRole::DoorButton && Door->IsLatched())
@@ -126,9 +172,21 @@ void AHoldDoorControl::OnUseCompleted(APlayerController* User)
 
 	FText Refusal;
 	bool bDone = false;
-	if (ControlRole == EHoldDoorControlRole::LatchLever)
+	AEvaAirlock* FlightAirlock = TTMHoldDoorControlLocal::HoldDoorCtrlFlightAirlock(this, Door);
+	if (FlightAirlock && !CanStartUse(User, Refusal))
+	{
+		// The door or the nav mode changed during the press: the flight rules again
+		bDone = false;
+	}
+	else if (ControlRole == EHoldDoorControlRole::LatchLever)
 	{
 		bDone = Door->SetLatched(!Door->IsLatched(), Refusal);
+	}
+	else if (FlightAirlock && FlightAirlock->IsHatchOpen())
+	{
+		// The airlock opened it: shutting it is the CYCLE in (shut, latch, repressurise), with the CYCLE's own rules
+		// (nobody in the doorway, no clipped line out past it)
+		bDone = FlightAirlock->ServerPressCycle(User, Refusal);
 	}
 	else
 	{

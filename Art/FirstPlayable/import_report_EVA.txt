@@ -1,0 +1,77 @@
+T_UI_HelmetFrame: 1920 x 1080, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+SM_Airlock_CycleButton: size 5 x 12 x 12 cm, slots 1 (MI_Palette), collision prims 0
+SM_Airlock_CyclePanel: size 5 x 24 x 39 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Button @(3.0, 0.0, -5.5) rot(P 0, Y 0, R -0) scale 1->1', 'Lamp_Cycling @(3.1, 6.0, 10.0) rot(P 90, Y 180, R 0) scale 1->1', 'Lamp_Open @(3.1, 6.0, 5.0) rot(P 90, Y 180, R 0) scale 1->1', 'Lamp_Sealed @(3.1, 6.0, 15.0) rot(P 90, Y 180, R 0) scale 1->1']
+SM_Airlock_DRing: size 4 x 16 x 23 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Number @(1.5, -11.5, -4.0) rot(P 0, Y 0, R -0) scale 1->1', 'Ring @(2.5, 0.0, -13.0) rot(P -90, Y -0, R 0) scale 1->1', 'UsePoint @(4.0, 0.0, -7.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Airlock_HomeLamp_Off: size 2 x 18 x 18 cm, slots 1 (MI_Palette), collision prims 0
+SM_Airlock_HomeLamp_On: size 2 x 18 x 18 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Airlock_InnerDoor_Frame: size 130 x 66 x 257 cm, slots 1 (MI_Palette), collision prims 4, sockets ['Hinge @(-58.0, 8.5, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lamp_Safe_Hold @(-4.5, 23.8, 213.0) rot(P 90, Y -90, R 0) scale 1->1', 'Lamp_Safe_Room @(4.5, -34.0, 213.0) rot(P 90, Y 90, R 0) scale 1->1', 'Lamp_Vacuum_Hold @(4.5, 23.8, 213.0) rot(P 90, Y -90, R 0) scale 1->1', 'Lamp_Vacuum_Room @(-4.5, -34.0, 213.0) rot(P 90, Y 90, R 0) scale 1->1', 'UsePoint_Hold @(0.0, 14.0, 105.0) rot(P 0, Y 90, R -0) scale 1->1', 'UsePoint_Room @(0.0, -6.0, 105.0) rot(P -0, Y -90, R -0) scale 1->1', 'Wheel_Hold @(0.0, 8.0, 105.0) rot(P 0, Y 90, R -0) scale 1->1', 'Wheel_Room @(0.0, -0.0, 105.0) rot(P -0, Y -90, R -0) scale 1->1']
+SM_Airlock_InnerDoor_Leaf: size 98 x 11 x 198 cm, slots 2 (MI_Palette), collision prims 1, sockets ['Frost @(58.0, -4.7, 160.0) rot(P -0, Y -90, R -0) scale 1->1', 'Wheel_Hold @(58.0, -0.5, 105.0) rot(P 0, Y 90, R -0) scale 1->1', 'Wheel_Room @(58.0, -8.5, 105.0) rot(P -0, Y -90, R -0) scale 1->1']
+SM_Airlock_InnerDoor_Wheel: size 8 x 48 x 48 cm, slots 1 (MI_Palette), collision prims 0
+SM_Airlock_Lens_Green_Off: size 4 x 4 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_Airlock_Lens_Green_On: size 4 x 4 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Airlock_Lens_Orange_Off: size 3 x 4 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_Airlock_Lens_Orange_On: size 3 x 4 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Airlock_Lens_Red_Off: size 4 x 4 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_Airlock_Lens_Red_On: size 4 x 4 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Airlock_OuterHatch_Frame: size 34 x 234 x 228 cm, slots 1 (MI_Palette), collision prims 0, sockets ['HatchPlane @(15.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Hinge @(24.0, 116.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'HomeLamp @(15.2, -89.0, 89.0) rot(P 0, Y 0, R -0) scale 1->1', 'RailStart @(15.2, 60.0, 103.0) rot(P 0, Y 0, R -0) scale 1->1', 'Sill @(7.5, 0.0, -100.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Airlock_OuterHatch_Leaf: size 29 x 219 x 198 cm, slots 1 (MI_Palette), collision prims 1
+SM_Airlock_PlateRack: size 47 x 110 x 110 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Home_Plate_1 @(36.5, -0.0, 59.0) rot(P 0, Y 0, R -0) scale 1->1', 'Home_Plate_2 @(25.5, -0.0, 59.0) rot(P 0, Y 0, R -0) scale 1->1', 'Home_Plate_3 @(14.5, -0.0, 59.0) rot(P 0, Y 0, R -0) scale 1->1', 'Home_Plate_4 @(3.5, -0.0, 59.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Airlock_Porthole_Frost_1: size 0 x 25 x 26 cm, slots 1 (MI_Palette), collision prims 0
+SM_Airlock_Porthole_Frost_2: size 0 x 26 x 26 cm, slots 1 (MI_Palette), collision prims 0
+SM_Airlock_Porthole_Frost_3: size 0 x 26 x 26 cm, slots 1 (MI_Palette), collision prims 0
+SM_Airlock_Room: size 240 x 280 x 280 cm, slots 1 (MI_Palette), collision prims 15, sockets ['Interior @(20.0, -150.0, 125.0) rot(P 0, Y 0, R -0) scale 1->1', 'Stage9 @(-85.0, -130.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Vent_1 @(-40.0, -100.0, 248.8) rot(P -90, Y -0, R 0) scale 1->1', 'Vent_2 @(80.0, -200.0, 248.8) rot(P -90, Y -0, R 0) scale 1->1']
+SM_Antenna_CableSegment: size 100 x 3 x 3 cm, slots 1 (MI_Palette), collision prims 0
+SM_Antenna_Dish: size 44 x 84 x 79 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Bolt_1 @(0.0, -5.2, 3.0) rot(P -0, Y -90, R -0) scale 1->1', 'Bolt_2 @(0.0, 5.2, 3.0) rot(P 0, Y 90, R -0) scale 1->1', 'CablePoint @(0.0, -5.2, 7.0) rot(P -0, Y -90, R -0) scale 1->1', 'Dent @(11.5, -0.0, 10.1) rot(P 59, Y -180, R -180) scale 1->1', 'Grab @(-3.8, -0.0, 37.3) rot(P 0, Y 0, R -0) scale 1->1']
+SM_FlightDeck_AdriftLamp_Off: size 5 x 5 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_AdriftLamp_On: size 5 x 5 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_Console: size 82 x 200 x 106 cm, slots 1 (MI_Palette), collision prims 3, sockets ['Auto @(-24.4, -34.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'CourseBall @(6.0, -0.0, 89.0) rot(P 0, Y 0, R -0) scale 1->1', 'CrewBar @(-8.0, -27.0, 106.0) rot(P 0, Y 0, R -0) scale 1->1', 'Dial_Fuel @(-3.5, 82.0, 88.7) rot(P 79, Y -0, R -0) scale 1->1', 'Dial_Speed @(-3.5, -42.0, 88.7) rot(P 79, Y -0, R -0) scale 1->1', 'GyroToggle @(-17.1, -72.0, 71.1) rot(P 24, Y -0, R -0) scale 1->1', 'LaunchKey @(-24.4, -88.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'PilotSeat @(-108.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'RadarKnob @(-4.6, 22.0, 91.0) rot(P 79, Y -0, R -0) scale 1->1', 'SeatBeltPlate @(-29.0, -58.0, 65.9) rot(P 24, Y -0, R -0) scale 1->1', 'Slot_HullDial @(-3.5, -82.0, 88.7) rot(P 79, Y -0, R -0) scale 1->1', 'Slot_Radar @(-3.5, 44.0, 88.7) rot(P 79, Y -0, R -0) scale 1->1', 'Spare_1 @(-24.4, 66.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'Spare_2 @(-24.4, 88.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'ThreatBar @(-8.0, 27.0, 106.0) rot(P 0, Y 0, R -0) scale 1->1', 'Throttle @(-24.4, 36.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'YokePivot @(-55.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_FlightDeck_CrewBar: size 6 x 18 x 7 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Lamp_Adrift @(2.7, 4.5, 3.2) rot(P 50, Y -0, R -0) scale 1->1', 'Lamp_CrewOutside @(3.0, -3.5, 3.6) rot(P 50, Y -0, R -0) scale 1->1']
+SM_FlightDeck_CrewLamp_Off: size 5 x 5 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_CrewLamp_On: size 5 x 5 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_GrabRail_Corner90: size 35 x 35 x 15 cm, slots 1 (MI_Palette), collision prims 0
+SM_GrabRail_EndHoop: size 29 x 16 x 39 cm, slots 1 (MI_Palette), collision prims 0
+SM_GrabRail_Standoff: size 7 x 8 x 12 cm, slots 1 (MI_Palette), collision prims 0
+SM_GrabRail_Straight: LODs 2 (LOD1 50 % at screen size 0.03)
+SM_GrabRail_Straight: size 103 x 16 x 15 cm, slots 1 (MI_Palette), collision prims 0
+SM_GrabRail_TJunction: size 60 x 38 x 17 cm, slots 1 (MI_Palette), collision prims 0
+SM_GrabRail_Tube: LODs 2 (LOD1 50 % at screen size 0.03)
+SM_GrabRail_Tube: size 100 x 16 x 15 cm, slots 1 (MI_Palette), collision prims 0
+SM_Hold_Segment_Airlock: size 400 x 416 x 363 cm, slots 1 (MI_Palette), collision prims 10
+SM_ShipExt_AirlockBlister: size 241 x 341 x 322 cm, slots 1 (MI_Palette), collision prims 6
+SM_ShipExt_AntennaMast: size 36 x 36 x 116 cm, slots 1 (MI_Palette), collision prims 1, sockets ['CablePoint @(1050.0, -9.2, 468.0) rot(P -0, Y -90, R -0) scale 1->1', 'DishSeat @(1050.0, -0.0, 466.0) rot(P 0, Y 0, R -0) scale 1->1', 'JobPoint @(1050.0, -0.0, 466.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_ShipExt_Fin: size 397 x 16 x 232 cm, slots 1 (MI_Palette), collision prims 1
+SM_ShipExt_Hull: size 1203 x 445 x 380 cm, slots 1 (MI_Palette), collision prims 12
+SM_ShipExt_Nose: size 187 x 441 x 381 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Dent @(1292.0, -80.0, 64.5) rot(P -7, Y 0, R -5) scale 1->1', 'PlateSeat_Out @(1250.3, 90.0, 150.0) rot(P 90, Y -180, R 0) scale 1->1']
+SM_ShipExt_Nozzle: size 60 x 100 x 100 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Dent @(-45.0, -0.0, 336.5) rot(P 0, Y 0, R -0) scale 1->1', 'JobPoint @(-45.0, -0.0, 336.5) rot(P 0, Y 0, R -0) scale 1->1', 'Smoke @(-70.0, -0.0, 305.0) rot(P 0, Y 180, R 0) scale 1->1']
+SM_ShipExt_Wing: size 600 x 860 x 20 cm, slots 1 (MI_Palette), collision prims 2
+SM_SuitLocker: size 152 x 50 x 161 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Home_Suit_1 @(-26.8, 1.5, 64.0) rot(P 0, Y 0, R -0) scale 1->1', 'Home_Suit_2 @(26.8, 1.5, 64.0) rot(P 0, Y 0, R -0) scale 1->1', 'Reel_Aft @(-57.0, 22.5, 90.0) rot(P 0, Y 180, R 0) scale 1->1', 'Reel_Fore @(57.0, 22.5, 90.0) rot(P 0, Y 0, R -0) scale 1->1', 'UsePoint_1 @(-26.8, 47.0, 70.0) rot(P 0, Y 90, R -0) scale 1->1', 'UsePoint_2 @(26.8, 47.0, 70.0) rot(P 0, Y 90, R -0) scale 1->1']
+SM_SuitLocker_Suit: size 45 x 44 x 115 cm, slots 2 (MI_Palette), collision prims 0
+SM_Suit_Backpack: size 27 x 39 x 71 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Beacon @(-17.0, -0.0, 25.0) rot(P 0, Y 0, R -0) scale 1->1', 'Grab @(-4.0, -0.0, 31.0) rot(P 0, Y 0, R -0) scale 1->1', 'Number @(-27.5, -0.0, 8.0) rot(P 0, Y 180, R 0) scale 1->1', 'Puff @(-17.0, 0.0, -30.0) rot(P 0, Y 180, R 0) scale 1->1', 'TetherPoint @(-17.0, -0.0, 17.0) rot(P 0, Y 180, R 0) scale 1->1']
+SM_Suit_Beacon_Off: size 6 x 8 x 7 cm, slots 1 (MI_Palette), collision prims 0
+SM_Suit_Beacon_On: size 6 x 8 x 7 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Suit_Belt: size 37 x 42 x 9 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Clip_Back @(-18.5, 0.0, -5.5) rot(P -90, Y 180, R 0) scale 1->1', 'Clip_L @(0.0, -20.5, -5.5) rot(P -90, Y -90, R 0) scale 1->1', 'Clip_R @(0.0, 20.5, -5.5) rot(P -90, Y 90, R 0) scale 1->1']
+SM_Suit_ChestBox: size 14 x 24 x 17 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Lamp @(1.5, -0.0, 9.1) rot(P 70, Y -180, R -180) scale 1->1']
+SM_Suit_ChestLamp_Off: size 1 x 9 x 9 cm, slots 1 (MI_Palette), collision prims 0
+SM_Suit_ChestLamp_On: size 1 x 9 x 9 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Suit_EarNumber_1: size 0 x 1 x 5 cm, slots 1 (MI_Palette), collision prims 0
+SM_Suit_EarNumber_2: size 0 x 3 x 5 cm, slots 1 (MI_Palette), collision prims 0
+SM_Suit_Helmet: size 42 x 45 x 51 cm, slots 2 (MI_Palette), collision prims 0, sockets ['Number_L @(0.0, -22.6, -0.0) rot(P -0, Y -90, R -0) scale 1->1', 'Number_R @(0.0, 22.6, 0.0) rot(P 0, Y 90, R -0) scale 1->1']
+SM_Suit_Number_1: size 0 x 2 x 13 cm, slots 1 (MI_Palette), collision prims 0
+SM_Suit_Number_2: size 0 x 8 x 13 cm, slots 1 (MI_Palette), collision prims 0
+SM_TetherReel_Body: size 24 x 44 x 56 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Crank @(24.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lever @(15.3, 9.6, 20.5) rot(P 0, Y 90, R -0) scale 1->1', 'LineExit @(12.0, -12.0, 24.5) rot(P 90, Y 90, R 0) scale 1->1', 'Needle @(16.5, 0.8, 30.8) rot(P 30, Y -90, R 0) scale 1->1', 'Number @(5.0, 2.3, 29.1) rot(P 60, Y 90, R 0) scale 1->1', 'UsePoint_Crank @(30.5, 0.0, -22.0) rot(P 0, Y 0, R -0) scale 1->1', 'UsePoint_Lever @(15.3, 25.6, 20.5) rot(P 0, Y 90, R -0) scale 1->1']
+SM_TetherReel_Body_Aft: size 24 x 44 x 56 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Crank @(24.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lever @(8.7, -9.6, 20.5) rot(P -0, Y -90, R -0) scale 1->1', 'LineExit @(12.0, 12.0, 24.5) rot(P 90, Y -90, R 0) scale 1->1', 'Needle @(7.5, -0.8, 30.8) rot(P 30, Y 90, R 0) scale 1->1', 'Number @(19.0, -2.3, 29.1) rot(P 60, Y -90, R -0) scale 1->1', 'UsePoint_Crank @(30.5, 0.0, -22.0) rot(P 0, Y 0, R -0) scale 1->1', 'UsePoint_Lever @(8.7, -25.6, 20.5) rot(P -0, Y -90, R -0) scale 1->1']
+SM_TetherReel_Crank: size 11 x 5 x 27 cm, slots 1 (MI_Palette), collision prims 0
+SM_TetherReel_Drum: size 19 x 34 x 34 cm, slots 1 (MI_Palette), collision prims 0
+SM_TetherReel_Lever: size 20 x 6 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_TetherReel_Needle: size 5 x 1 x 0 cm, slots 1 (MI_Palette), collision prims 0
+SM_TetherReel_Number_1: size 0 x 5 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_TetherReel_Number_2: size 0 x 5 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tether_Hook: size 16 x 2 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tether_Segment: size 100 x 4 x 4 cm, slots 1 (MI_Palette), collision prims 0
+SM_ThrusterPod_Letter_P: size 0 x 14 x 18 cm, slots 1 (MI_Palette), collision prims 0
+SM_ThrusterPod_Letter_S: size 0 x 14 x 18 cm, slots 1 (MI_Palette), collision prims 0
+SM_ThrusterPod_Root: size 40 x 12 x 16 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Kink @(0.0, -0.0, 16.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_ThrusterPod_Tip: size 108 x 44 x 60 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Dent @(25.0, -0.0, 60.0) rot(P 0, Y 0, R -0) scale 1->1', 'JobPoint @(25.0, 22.5, 38.0) rot(P 0, Y 90, R -0) scale 1->1', 'Letter @(25.0, -23.2, 38.0) rot(P -0, Y -90, R -0) scale 1->1', 'Smoke @(-30.0, -0.0, 38.0) rot(P 0, Y 180, R 0) scale 1->1', 'Splint @(0.0, -0.0, 0.0) rot(P 90, Y -180, R 0) scale 1->1']
+SM_Tool_HullPlate: size 11 x 100 x 100 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Grip_L @(8.5, 30.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Grip_R @(8.5, -30.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Rivet_1 @(2.5, 42.0, 42.0) rot(P 0, Y 0, R -0) scale 1->1', 'Rivet_2 @(2.5, -42.0, 42.0) rot(P 0, Y 0, R -0) scale 1->1', 'Rivet_3 @(2.5, -42.0, -42.0) rot(P 0, Y 0, R -0) scale 1->1', 'Rivet_4 @(2.5, 42.0, -42.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_ZoneOut_Plate_Intact: size 122 x 101 x 8 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Hole_Out @(0.0, -0.0, 1.5) rot(P 0, Y 0, R -0) scale 1->1', 'JobPoint @(0.0, -0.0, 1.5) rot(P 0, Y 0, R -0) scale 1->1', 'PlateSeat_Out @(0.0, -0.0, 1.5) rot(P 0, Y 0, R -0) scale 1->1']
+SM_ZoneOut_Plate_Intact_Flat: size 122 x 102 x 2 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Hole_Out @(0.0, -0.0, 1.5) rot(P 0, Y 0, R -0) scale 1->1', 'JobPoint @(0.0, -0.0, 1.5) rot(P 0, Y 0, R -0) scale 1->1', 'PlateSeat_Out @(0.0, -0.0, 1.5) rot(P 0, Y 0, R -0) scale 1->1']

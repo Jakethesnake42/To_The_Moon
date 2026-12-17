@@ -85,7 +85,8 @@ FVector AHoldDoor::GetDoorwayCentre() const
 	const USceneComponent* Parent = LeafMesh ? LeafMesh->GetAttachParent() : nullptr;
 	if (!Parent || !bLeafShutRecorded)
 	{
-		return GetActorLocation();
+		// Before BeginPlay (placing in the editor) the leaf still stands where it was placed: shut, in the opening
+		return LeafMesh && LeafMesh->GetStaticMesh() ? LeafMesh->Bounds.Origin : GetActorLocation();
 	}
 
 	// The leaf's shut spot in world space, then the centre of its bounds there
@@ -118,6 +119,18 @@ void AHoldDoor::ApplyLeaf()
 	// Tick only while moving
 	const float Target = DoorState.bWantClosed ? 1.0f : 0.0f;
 	SetActorTickEnabled(!FMath::IsNearlyEqual(Alpha, Target));
+
+	// Server: the airlock's CYCLE in latches the leaf as soon as it is fully shut
+	if (bLatchWhenShut && HasAuthority() && IsFullyClosed())
+	{
+		bLatchWhenShut = false;
+		if (!DoorState.bLatched)
+		{
+			DoorState.bLatched = true;
+			CommitState(3);
+			UE_LOG(LogPreflight, Log, TEXT("Cargo door shut and latched by the airlock cycle."));
+		}
+	}
 }
 
 void AHoldDoor::OnRep_DoorState()
@@ -236,6 +249,59 @@ bool AHoldDoor::SetLatched(bool bNewLatched, FText& OutRefusal)
 	return true;
 }
 
+FVector AHoldDoor::GetDoorPlaneNormal() const
+{
+	// The leaf slides in the door's plane: the plane's normal is level and across the slide
+	const FVector SlideWorld = GetActorTransform().TransformVectorNoScale(OpenOffset).GetSafeNormal();
+	const FVector Normal = FVector::CrossProduct(SlideWorld, FVector::UpVector).GetSafeNormal();
+	return Normal.IsNearlyZero() ? GetActorForwardVector() : Normal;
+}
+
+void AHoldDoor::AirlockOpen()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	bLatchWhenShut = false;
+	DoorState.bLatched = false;
+	DoorState.bAirlockVented = true;
+	StartMove(false, OpenSeconds);
+	CommitState(1);
+	UE_LOG(LogPreflight, Log, TEXT("Cargo door unlatched and opening for the airlock cycle (the hold is vented)."));
+}
+
+void AHoldDoor::AirlockShut(bool bInstant)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	if (IsFullyClosed() && DoorState.bLatched)
+	{
+		bLatchWhenShut = false;
+		return;
+	}
+	if (!DoorState.bWantClosed || bInstant)
+	{
+		StartMove(true, bInstant ? 0.0f : CloseSeconds);
+	}
+	// The latch goes on in ApplyLeaf once the leaf is fully shut (at once for an instant shut)
+	bLatchWhenShut = true;
+	CommitState(1);
+	UE_LOG(LogPreflight, Log, TEXT("Cargo door shutting for the airlock cycle%s; it latches when shut."), bInstant ? TEXT(" (at once)") : TEXT(""));
+}
+
+void AHoldDoor::SetAirlockVented(bool bVented)
+{
+	if (!HasAuthority() || DoorState.bAirlockVented == bVented)
+	{
+		return;
+	}
+	DoorState.bAirlockVented = bVented;
+	CommitState();
+}
+
 void AHoldDoor::PopOpen(float Seconds)
 {
 	if (!HasAuthority())
@@ -243,6 +309,7 @@ void AHoldDoor::PopOpen(float Seconds)
 		return;
 	}
 
+	bLatchWhenShut = false;
 	DoorState.bLatched = false;
 	StartMove(false, Seconds > 0.0f ? Seconds : PopOpenSeconds);
 	CommitState(2);
@@ -257,6 +324,8 @@ void AHoldDoor::ResetForNewMission()
 	}
 
 	bAgainstDraft = false;
+	bLatchWhenShut = false;
+	DoorState.bAirlockVented = false;
 	DoorState.bLatched = false;
 	DoorState.bWantClosed = !bStartsOpen;
 	DoorState.StartAlpha = bStartsOpen ? 0.0f : 1.0f;

@@ -1,11 +1,13 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Damage/AirLeakComponent.h"
+#include "EVA/EvaGameplayAccess.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Damage/ShipDamageZoneActor.h"
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoManifestComponent.h"
+#include "Cargo/HoldVolume.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
 #include "Mission/MissionDirectorComponent.h"
@@ -114,7 +116,11 @@ namespace TTMAirLeakLocal
 
 	/** Is there a clear line (no world static geometry: hull, bulkheads, seats) from the hole to Target? A hole never pulls
 	 *  through a wall into the next room. */
-	bool AirLeakHasLine(const UWorld* World, const FVector& HolePoint, const FVector& HoleNormal, const FVector& Target, const AActor* Ignore)
+	/** Is there a clear line from the hole to Target? Only static shapes that would stop the target (TargetChannel: a
+	 *  pawn or a physics body) count, never the zone's own art at the hole, trigger boxes or pawn-only walls (object-type
+	 *  traces otherwise hit every WorldStatic shape with queries on). OutBlocker names the first real blocker. */
+	bool AirLeakHasLine(const UWorld* World, const FVector& HolePoint, const FVector& HoleNormal, const FVector& Target, const AActor* Ignore,
+		ECollisionChannel TargetChannel = ECC_PhysicsBody, FString* OutBlocker = nullptr)
 	{
 		if (!World)
 		{
@@ -122,7 +128,24 @@ namespace TTMAirLeakLocal
 		}
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(AirLeakSight), false, Ignore);
 		const FCollisionObjectQueryParams Objects(ECC_WorldStatic);
-		return !World->LineTraceTestByObjectType(HolePoint + HoleNormal * AirLeakSightStartCm, Target, Objects, Params);
+		TArray<FHitResult> Hits;
+		World->LineTraceMultiByObjectType(Hits, HolePoint + HoleNormal * AirLeakSightStartCm, Target, Objects, Params);
+		for (const FHitResult& Hit : Hits)
+		{
+			const UPrimitiveComponent* Component = Hit.GetComponent();
+			if (!Component || Hit.bStartPenetrating || Cast<AShipDamageZoneActor>(Component->GetOwner())
+				|| Component->GetCollisionResponseToChannel(TargetChannel) != ECR_Block)
+			{
+				continue;
+			}
+			if (OutBlocker)
+			{
+				*OutBlocker = FString::Printf(TEXT("%s.%s at (%.0f, %.0f, %.0f)"), *GetNameSafe(Component->GetOwner()), *Component->GetName(),
+					Hit.ImpactPoint.X, Hit.ImpactPoint.Y, Hit.ImpactPoint.Z);
+			}
+			return false;
+		}
+		return true;
 	}
 
 	bool AirLeakIsHeld(const AActor* Actor)
@@ -440,7 +463,7 @@ FVector UAirLeakComponent::ComputePlayerLeakDrift(const UObject* WorldContextObj
 		const ACharacter* Character = Cast<ACharacter>(Pawn);
 		const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
 		const FVector Head = PawnLocation + FVector::UpVector * (Capsule ? Capsule->GetScaledCapsuleHalfHeight() - AirLeakPlayerSightBelowTopCm : 60.f);
-		if (!AirLeakHasLine(Leak->GetWorld(), Leak->HolePoints[Index], Leak->HoleNormals[Index], Head, Pawn))
+		if (!AirLeakHasLine(Leak->GetWorld(), Leak->HolePoints[Index], Leak->HoleNormals[Index], Head, Pawn, ECC_Pawn))
 		{
 			continue;
 		}
@@ -582,6 +605,8 @@ void UAirLeakComponent::ServerUpdateZones(double Now)
 		return;
 	}
 	const bool bDocked = IsShipDocked();
+	// Ship layout pass: the hold is the airlock. While its cycle has it vented there is no air in it to leak.
+	const bool bHoldVented = TTMEvaAccess::IsHoldVented(this);
 
 	for (int32 Index = 0; Index < ShipDamage::ZoneCount; ++Index)
 	{
@@ -621,18 +646,19 @@ void UAirLeakComponent::ServerUpdateZones(double Now)
 		// repair component seats under our plug (it releases the plug first) never makes us unlock its plate.
 		FAirLeakZoneNetState State = Zones[Index];
 		bool bOpen = false;
+		const bool bNoAir = bDocked || (bHoldVented && Zone == EShipDamageZone::CargoHold);
 		if (State.PlugKind != EAirLeakPlugKind::None)
 		{
-			bOpen = bHoled && !bDocked;
+			bOpen = bHoled && !bNoAir;
 			if (!bOpen)
 			{
-				ServerReleasePlug(Zone, false, bDocked ? TEXT("the ship docked") : TEXT("the hole was closed"));
+				ServerReleasePlug(Zone, false, bDocked ? TEXT("the ship docked") : (bNoAir ? TEXT("the hold is vented") : TEXT("the hole was closed")));
 				State = Zones[Index];
 			}
 		}
 		else
 		{
-			bOpen = bHoled && !bDocked && Damage->IsZoneLeakingAir(Zone);
+			bOpen = bHoled && !bNoAir && Damage->IsZoneLeakingAir(Zone);
 		}
 		State.bHoleOpen = bOpen;
 		State.bLeaking = bOpen && State.PlugKind == EAirLeakPlugKind::None;
@@ -845,6 +871,7 @@ void UAirLeakComponent::ServerPullBodies(float DeltaSeconds, double Now)
 		if (bWasLeaking)
 		{
 			bWasLeaking = false;
+			bLoggedPullCensus = false;
 			UE_LOG(LogShipAirLeak, Log, TEXT("[Leak] No hole leaks now (peak %d bodies pulled in one frame, cap %d)."), PeakPulledBodies, Tuning.MaxPulledBodies);
 		}
 		CachedBodies.Reset();
@@ -874,6 +901,9 @@ void UAirLeakComponent::ServerPullBodies(float DeltaSeconds, double Now)
 		};
 		TArray<FInRange> InRange;
 		const UWorld* SightWorld = GetWorld();
+		int32 InReach = 0;
+		int32 Blocked = 0;
+		FString FirstBlock;
 		for (UPrimitiveComponent* Body : Bodies)
 		{
 			// The holes it can see (no pull through walls into the next room), and the nearest of them
@@ -883,16 +913,38 @@ void UAirLeakComponent::ServerPullBodies(float DeltaSeconds, double Now)
 			for (const FLeakHole& Hole : Holes)
 			{
 				const float Distance = static_cast<float>(FVector::Dist(Hole.Point, Centre));
-				if (Distance <= Reach + Body->Bounds.SphereRadius && AirLeakHasLine(SightWorld, Hole.Point, Hole.Normal, Centre, Body->GetOwner()))
+				if (Distance > Reach + Body->Bounds.SphereRadius)
+				{
+					continue;
+				}
+				++InReach;
+				FString Blocker;
+				if (AirLeakHasLine(SightWorld, Hole.Point, Hole.Normal, Centre, Body->GetOwner(), Body->GetCollisionObjectType(), &Blocker))
 				{
 					Mask |= static_cast<uint8>(1u << static_cast<uint32>(Hole.Zone));
 					Nearest = FMath::Min(Nearest, Distance);
+				}
+				else
+				{
+					++Blocked;
+					if (FirstBlock.IsEmpty())
+					{
+						FirstBlock = FString::Printf(TEXT("%s blocked by %s"), *GetNameSafe(Body->GetOwner()), *Blocker);
+					}
 				}
 			}
 			if (Mask != 0)
 			{
 				InRange.Add({ Nearest, Body, Mask });
 			}
+		}
+		if (!bLoggedPullCensus)
+		{
+			// Once per leak: what the pull sees (a leak that pulls nothing says why)
+			bLoggedPullCensus = true;
+			UE_LOG(LogShipAirLeak, Log, TEXT("[Leak] Pull census: %d loose bod%s in the interior volume, %d hole sighting(s) in reach, %d in sight, %d blocked%s%s."),
+				Bodies.Num(), Bodies.Num() == 1 ? TEXT("y") : TEXT("ies"), InReach, InRange.Num(), Blocked,
+				FirstBlock.IsEmpty() ? TEXT("") : TEXT(": "), *FirstBlock);
 		}
 		InRange.Sort([](const FInRange& A, const FInRange& B) { return A.Nearest < B.Nearest; });
 		if (InRange.Num() > Tuning.MaxPulledBodies)
@@ -936,7 +988,8 @@ void UAirLeakComponent::ServerPullBodies(float DeltaSeconds, double Now)
 			continue;
 		}
 		const ACargoCrate* Crate = Cast<ACargoCrate>(Owner);
-		if (Crate && Crate->IsSecured())
+		// Ship layout section 18: a bag on the LUGGAGE rack (in the hold) is secured like a strapped crate
+		if (Crate && (Crate->IsSecured() || AHoldVolume::IsRackedBag(Crate)))
 		{
 			continue;
 		}

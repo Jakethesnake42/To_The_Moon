@@ -1,0 +1,430 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/Object.h"
+#include "EvaPhysicsTypes.generated.h"
+
+/**
+ *  The custom movement modes of the EVA (UToTheMoonCharacterMovementComponent, MOVE_Custom). Values are on the wire
+ *  (packed movement mode): add new ones at the end.
+ */
+UENUM(BlueprintType)
+enum class ETTMEvaMoveMode : uint8
+{
+	None = 0,
+	/** Hands on a grab rail (AGrabRail): W/S along it, A/D lean, Brace, Jump pushes off. */
+	Rail = 1,
+	/** Floating outside: no gravity, felt push as acceleration, suit puffs, the tether's length limit. */
+	Float = 2
+};
+
+/** Bits of UToTheMoonCharacterMovementComponent::EvaMoveFlags (the EVA inputs and state of one predicted move). */
+namespace TTMEvaMoveFlag
+{
+	/** Grab held (hold a rail). */
+	constexpr uint8 Grip = 1 << 0;
+	/** IA_Brace held. */
+	constexpr uint8 Brace = 1 << 1;
+	/** IA_Reel held (self-reel). */
+	constexpr uint8 Reel = 1 << 2;
+	/** Wearing a suit (walk x0.8, 6 puffs instead of 3). */
+	constexpr uint8 Suited = 1 << 3;
+	/** The tether is clipped on (the move also carries the line's limit). */
+	constexpr uint8 Clipped = 1 << 4;
+	/** The arrival reel-in is running (rails ignored, brace ignored). */
+	constexpr uint8 Arrival = 1 << 5;
+	/** The owner's move puffed (set after the move, FSavedMove_ToTheMoon::PostUpdate). The server puffs a remote
+	 *  client's move only with this bit, so it never grants a puff the owner refused. */
+	constexpr uint8 Puff = 1 << 6;
+	/** All bits that go on the wire. */
+	constexpr uint8 WireMask = 0x7F;
+	constexpr int32 WireBits = 7;
+}
+
+/** One station of the nose cone for the tether wrap (hull-frame cm): its outside at HfXCm runs from BottomZCm to TopZCm and
+ *  +-HalfWidthCm. Between stations the wrap section is the prism's section scaled to fit, linearly. */
+USTRUCT(BlueprintType)
+struct FEvaHullStation
+{
+	GENERATED_BODY()
+
+	FEvaHullStation() = default;
+	FEvaHullStation(float InHfXCm, float InTopZCm, float InBottomZCm, float InHalfWidthCm)
+		: HfXCm(InHfXCm), TopZCm(InTopZCm), BottomZCm(InBottomZCm), HalfWidthCm(InHalfWidthCm)
+	{
+	}
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (Units = "Centimeters"))
+	float HfXCm = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (Units = "Centimeters"))
+	float TopZCm = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (Units = "Centimeters"))
+	float BottomZCm = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HalfWidthCm = 0.0f;
+};
+
+/**
+ *  Every physics number of moving outside (Docs/EVA_Plan.md "Moving outside", "The tether", "Felt motion", "When the ship
+ *  arrives"). All PLACEHOLDER starting values for playtest. One struct, one place: the defaults below, which
+ *  Config/DefaultGame.ini may override in [/Script/ToTheMoon.EvaPhysicsSettings] Tuning=(GrabRangeCm=80,...) (no section yet). Config, not replicated: client prediction needs the
+ *  very same numbers on every machine from the first frame, and every machine runs the same build and config.
+ *  Read with UEvaPhysicsSettings::GetTuning().
+ */
+USTRUCT(BlueprintType)
+struct FEvaPhysicsTuning
+{
+	GENERATED_BODY()
+
+	// ---- Rails ----
+
+	/** Grab reaches a rail this close to your body (cm from the capsule's surface). Plan: 80 cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "10", Units = "Centimeters"))
+	float GrabRangeCm = 80.0f;
+
+	/** Hand over hand along the rail at full W/S (cm/s). Plan: 150. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "10", Units = "CentimetersPerSecond"))
+	float RailSpeedCmS = 150.0f;
+
+	/** W/S speed = RailSpeed x clamp(gain x cos(angle between where you look and the rail), -1, 1). 1.5 = full speed up to
+	 *  about 48 degrees off the rail; looking straight across it, W does nothing (A/D lean). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "1", ClampMax = "5"))
+	float RailAlongInputGain = 1.5f;
+
+	/** A/D lean to the side of the rail up to this far (cm), at this speed (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", Units = "Centimeters"))
+	float RailMaxLeanCm = 40.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "1", Units = "CentimetersPerSecond"))
+	float RailLeanSpeedCmS = 120.0f;
+
+	/** You hang with your capsule this far off the rail, on the rail's "out" side (the spline's up vector) (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", Units = "Centimeters"))
+	float RailHangClearanceCm = 12.0f;
+
+	/** Catching a rail pulls you to the hang spot at most this fast (cm/s): the "clunk and lurch". */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "50", Units = "CentimetersPerSecond"))
+	float RailSnapSpeedCmS = 500.0f;
+
+	/** On a rail the felt push sways your view (cosmetic, your own camera only; the capsule stays on the rail so nothing
+	 *  has to be predicted): cm of sway per cm/s^2 of push, capped. 0.05 = 15 cm at a 300 cm/s^2 hard turn. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", ClampMax = "1"))
+	float RailSwayCmPerCmS2 = 0.05f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", Units = "Centimeters"))
+	float RailMaxSwayCm = 25.0f;
+
+	/** Jump on a rail: push off toward where you look at this speed (cm/s). Plan: 250. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float PushOffSpeedCmS = 250.0f;
+
+	/** Let go of a rail: you keep this share of your hand-over-hand speed ("almost none"). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", ClampMax = "1"))
+	float RailReleaseSpeedScale = 0.3f;
+
+	/** After leaving a rail (push off, thrown off, pulled off) you can't catch a rail again for this long (s), even with
+	 *  Grab still held. Without it a shaken-off spacewalker would re-grab the same rail at once. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", ClampMax = "3", Units = "Seconds"))
+	float RegrabCooldownSeconds = 0.6f;
+
+	/** At a junction (another rail within this distance of your hands, cm) you switch to the branch closest to where you
+	 *  look, if it beats the way you are going by this margin (cosine). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "5", Units = "Centimeters"))
+	float RailJunctionRadiusCm = 30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", ClampMax = "1"))
+	float RailJunctionSwitchMargin = 0.2f;
+
+	/** Climbing round a bend: while you are already moving along the rail and hold W/S, you keep going the same way at
+	 *  least this share of the rail speed, even where the rail turns across your view (a 90 degree corner would stop
+	 *  you dead otherwise). Look back along the rail to turn round. 0 = the old behaviour. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "0", ClampMax = "1"))
+	float RailBendCarry = 0.5f;
+
+	/** Which way a rail leads is judged over the next this-many cm of it, not by its direction at the hands: the flank
+	 *  rails start with a short hook round the aft corner (pointing aft), and judged at the hands they would never win a
+	 *  junction for a walker looking at the nose, or would steer him back. Used for the W/S steer and junction choices. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rail", meta = (ClampMin = "1", Units = "Centimeters"))
+	float RailHeadingLookAheadCm = 100.0f;
+
+	// ---- Floating ----
+
+	/** Floating never goes faster than this relative to the ship (cm/s). Plan: 300. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Float", meta = (ClampMin = "50", Units = "CentimetersPerSecond"))
+	float FloatMaxSpeedCmS = 300.0f;
+
+	/** The nav's felt push moves a floating crew member: acceleration = felt push x this. 1 = like a loose crate. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Float", meta = (ClampMin = "0", ClampMax = "3"))
+	float FloatFeltScale = 1.0f;
+
+	/** Floating speed lost per second (0 = space, nothing slows you). A "forgiving" knob: 0.2 lets a drift die out. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Float", meta = (ClampMin = "0", ClampMax = "2"))
+	float FloatDampingPerSecond = 0.0f;
+
+	/** Bumping the hull: the speed into it bounces back by this share (soft bounce, no damage). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Float", meta = (ClampMin = "0", ClampMax = "1"))
+	float HullBounce = 0.3f;
+
+	/** One suit puff (Jump while floating) adds this toward where you look (cm/s). Plan: 80. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Float", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float PuffSpeedCmS = 80.0f;
+
+	/** Puffs per PuffWindowSeconds with a suit (plan: 6 per 10 s) and without one (stage 11: 3). The budget refills
+	 *  steadily (one puff every window / count seconds), up to the count. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Float", meta = (ClampMin = "0", ClampMax = "20"))
+	int32 SuitPuffs = 6;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Float", meta = (ClampMin = "0", ClampMax = "20"))
+	int32 UnsuitedPuffs = 3;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Float", meta = (ClampMin = "1", Units = "Seconds"))
+	float PuffWindowSeconds = 10.0f;
+
+	// ---- Felt motion and grip break (server decides) ----
+
+	/** An unbraced spacewalker on a rail is thrown off when the sideways felt push passes this (cm/s^2). Plan: 300, the
+	 *  same as the inside HardManoeuvreThresholdCmS2, so a turn that kicks crates inside shakes you off outside. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grip", meta = (ClampMin = "0"))
+	float GripBreakCmS2 = 300.0f;
+
+	/** The same for the fore/aft push (throttle slam); matches the inside HardManoeuvreForeAftThresholdCmS2. 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grip", meta = (ClampMin = "0"))
+	float GripBreakForeAftCmS2 = 450.0f;
+
+	/** Re-armed once the push is back under this share of the threshold (one throw per hard turn). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grip", meta = (ClampMin = "0.1", ClampMax = "1"))
+	float GripBreakRearmFraction = 0.7f;
+
+	/** Thrown off: speed = the felt push x this (s), at least GripBreakMinThrowCmS, at most FloatMaxSpeedCmS. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grip", meta = (ClampMin = "0", Units = "Seconds"))
+	float GripBreakThrowSeconds = 0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grip", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float GripBreakMinThrowCmS = 150.0f;
+
+	/** A thrown-off spacewalker also gets this share of the throw speed straight out from the hull (the rail's "out"),
+	 *  so a throw along the hull never pins them against it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grip", meta = (ClampMin = "0", ClampMax = "1"))
+	float GripBreakOutwardShare = 0.25f;
+
+	/** A lane wall bump throws unbraced spacewalkers off the hull at this speed (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grip", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float LaneBumpThrowCmS = 200.0f;
+
+	/** No second throw within this long of the last (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grip", meta = (ClampMin = "0", Units = "Seconds"))
+	float ShakeCooldownSeconds = 1.0f;
+
+	// ---- Tether ----
+
+	/** The line on each reel (cm). Ship layout pass (Docs/ShipLayout_Plan.md "Grab rails and reach"): 30 m, so every outside
+	 *  job point is within 27 m of rail path from its D-ring on the 26 m ship. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "200", ClampMax = "6000", Units = "Centimeters"))
+	float TetherLengthCm = 3000.0f;
+
+	/** Reeling in (crank, arrival) stops this close to the D-ring (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "30", Units = "Centimeters"))
+	float TetherMinLengthCm = 120.0f;
+
+	/** At the end of the line you bounce back with this share of your outward speed (the yo-yo). Plan: 30%. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", ClampMax = "1"))
+	float TetherBounce = 0.3f;
+
+	/** A friend on the crank reels in at this speed (cm/s). Plan: 150. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float CrankSpeedCmS = 150.0f;
+
+	/** Hold Reel (R) while floating to reel yourself in at this speed (cm/s). Plan: 60. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float SelfReelSpeedCmS = 60.0f;
+
+	/** While R is held the reel owns your drift: your velocity turns toward the reel's (along the line, at the reel speed)
+	 *  at this rate (1/s). Higher = less swing round the hull's edges and no overshoot past the door; 0 = the old "at least
+	 *  the reel speed inward" with no steering. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", ClampMax = "20"))
+	float SelfReelSteerPerSecond = 4.0f;
+
+	/** Self-reel slows down over the last this much of the line to the door (and, inside, to the D-ring) (cm)... */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "Centimeters"))
+	float SelfReelBrakeCm = 200.0f;
+
+	/** ... down to this share of SelfReelSpeedCmS at the door itself (it never stops short). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float SelfReelArriveFraction = 0.35f;
+
+	/** The arrival auto reel-in (nav Docking): rails ignored, at this speed (cm/s). Plan: 300. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float ArrivalReelSpeedCmS = 300.0f;
+
+	/** On a rail, the crank pulls an unbraced spacewalker off once the line is this much shorter than their distance (cm).
+	 *  A braced one holds on and the crank stalls ("LINE JAMMED"). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "Centimeters"))
+	float RailPullOffSlackCm = 10.0f;
+
+	/** Hold Use on the D-ring this long (s) to clip on or unclip. Plan: 1 s. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "Seconds"))
+	float ClipHoldSeconds = 1.0f;
+
+	/** Further past the line's end than this (cm) is a teleport or a bug, not the line: logged as a warning. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "50", Units = "Centimeters"))
+	float TetherMaxOvershootCm = 500.0f;
+
+	// ---- Cosmetic cable ----
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cable", meta = (ClampMin = "0.5", Units = "Centimeters"))
+	float CableThicknessCm = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cable", meta = (ClampMin = "2", ClampMax = "48"))
+	int32 CableSegments = 16;
+
+	/** The cable sags by its slack (line limit minus distance), at most this much (cm). A wrapped line's sag rests on the hull
+	 *  (it never dips into the skin or the fin). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cable", meta = (ClampMin = "0", Units = "Centimeters"))
+	float CableMaxSagCm = 80.0f;
+
+	/** The spacewalker never sees the last this much of their own line (cm from the backpack): it would cross the bottom
+	 *  of their view as a wide band. Everyone else sees the whole line. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cable", meta = (ClampMin = "0", ClampMax = "500", Units = "Centimeters"))
+	float CableOwnerHideCm = 150.0f;
+
+	// ---- Hatch and suit ----
+
+	/** Crossing the open outer hatch: the capsule centre this far past the hatch plane (cm) ... */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HatchExitDepthCm = 10.0f;
+
+	/** ... and within this distance of the hatch centre across the plane (cm) puts you into EVA_Float; also the airlock's
+	 *  crate-overboard crossing test. Ship layout pass: the hatch is the rear cargo door, a 180 x 230 opening, so this
+	 *  covers its corners (half diagonal 146) plus a little; the door frame itself keeps pawns inside the opening. (F6a's
+	 *  side hatch was r 100 with 120.) The exit depth and the room box ending short of the plane leave a band that stops a
+	 *  pawn in the doorway from flipping between floating and walking. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "30", Units = "Centimeters"))
+	float HatchCrossRadiusCm = 150.0f;
+
+	/** Self-reel from just aft of the door: the pull aims ReelClearCm out in front of the door, fading in from this far
+	 *  off the door's centre (cm). (The wrap round the hull itself is the Hull wrap section below.) */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "20", Units = "Centimeters"))
+	float HatchWrapRadiusCm = 100.0f;
+
+	/** The hull's outside section for the tether wrap (ship layout, Docs/Art/ShipLayout_Brief.md "The tube profile"), in
+	 *  hull-frame cm: walls at +-HullHalfWidthCm from HullFlankBottomZCm up to the arc centre, an arc round
+	 *  (0, HullArcCentreZCm) to the crown, a chine HullChineInsetCm in to the flat belly at HullBellyZCm. HatchCentreZCm is
+	 *  the hatch centre's height in the same frame (the rear door leaf's middle). The line from the hatch to a spacewalker
+	 *  forward of the aft face goes across the aft face to its edge and then along this prism's outside, never through it.
+	 *  HullSkinStandoffCm keeps the drawn line just off the skin. The prism runs to HullPrismLengthCm, then narrows along
+	 *  HullConeStations; the fin (HullFinOutlineHf) is an obstacle on top. The wings, pods, mast and engine bell are not in it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "10", Units = "Centimeters"))
+	float HullHalfWidthCm = 220.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullArcCentreZCm = 150.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullFlankBottomZCm = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullBellyZCm = -20.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullChineInsetCm = 30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HatchCentreZCm = 115.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullSkinStandoffCm = 10.0f;
+
+	/** The section is the real hull up to this HF X (cm; the cone starts at HF X 1850). A spacewalker inside the section
+	 *  short of it is in the doorway or the ship (straight to the D-ring); further forward, along the cone (HullConeStations),
+	 *  the line still wraps. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullPrismLengthCm = 1850.0f;
+
+	/** The hatch plane's HF X (cm; the rear door leaf's middle, world Y -403 with the ship at the origin). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HatchHfXCm = 3.0f;
+
+	/** The aft skin's outer face, HF X (cm; world Y -390). The line leaves the door straight aft and runs across the aft
+	 *  face HullSkinStandoffCm behind this, never in the hatch plane (which is inside the skin). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullAftSkinHfXCm = -10.0f;
+
+	/** The nose cone's outside, aft to fore, from the prism's end (HullPrismLengthCm) to the tip (the last station). The
+	 *  wrap section shrinks to fit between them, so a line along the cone (the nose JobPoint) stays outside it. Empty: the
+	 *  prism runs on unchanged. Defaults from Docs/Art/ShipLayout_Brief.md (cone stations; tip sphere r 25 at HF X 2520). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap")
+	TArray<FEvaHullStation> HullConeStations = {
+		FEvaHullStation(1950.0f, 362.0f, -20.0f, 220.0f),
+		FEvaHullStation(2050.0f, 300.0f, -20.0f, 218.0f),
+		FEvaHullStation(2120.0f, 241.0f, -19.0f, 214.0f),
+		FEvaHullStation(2191.0f, 172.0f, -16.0f, 206.0f),
+		FEvaHullStation(2275.0f, 100.0f, -10.0f, 190.0f),
+		FEvaHullStation(2350.0f, 82.0f, -4.0f, 160.0f),
+		FEvaHullStation(2400.0f, 74.0f, 0.0f, 125.0f),
+		FEvaHullStation(2450.0f, 66.0f, 5.0f, 85.0f),
+		FEvaHullStation(2500.0f, 57.0f, 10.0f, 45.0f),
+		FEvaHullStation(2545.0f, 31.0f, 29.0f, 1.0f) };
+
+	/** The tail fin on the crown's centre line, its outline in HF (X, Z) cm (SM_ShipExt_Fin: root X 0-400, tip chord X 20-140
+	 *  at Z 590), and its half thickness. A wrapped line that would cut through it goes over its rim instead. Fewer than 3
+	 *  points: no fin. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap")
+	TArray<FVector2D> HullFinOutlineHf = { FVector2D(0.0, 365.0), FVector2D(400.0, 365.0), FVector2D(140.0, 590.0), FVector2D(20.0, 590.0) };
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullFinHalfThicknessCm = 7.0f;
+
+	/** Self-reel (R) from behind the hatch plane or well off to the side of the door: first out to this far behind the
+	 *  aft face (cm), then in to the door, so the reel never pins you against the hull or the aft face's edge. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HatchReelClearCm = 100.0f;
+
+	/** Walk speed while suited when the suit component does not say (gameplay's UEvaSuitComponent wins). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "0.1", ClampMax = "1"))
+	float FallbackSuitWalkMultiplier = 0.8f;
+
+	// ---- Network (server validation of the predicted move) ----
+
+	/** Server: a client's felt push (sent with each move) is accepted within the range the server's own had over the
+	 *  last round trip + NetValidationExtraSeconds, widened by this much (cm/s^2) plus this share of its size. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Network", meta = (ClampMin = "0"))
+	float FeltToleranceCmS2 = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Network", meta = (ClampMin = "0", ClampMax = "1"))
+	float FeltToleranceFraction = 0.15f;
+
+	/** Server: a client's tether limit is accepted within this (cm) of the server's over the same window. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Network", meta = (ClampMin = "0", Units = "Centimeters"))
+	float TetherLimitToleranceCm = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Network", meta = (ClampMin = "0", Units = "Seconds"))
+	float NetValidationExtraSeconds = 0.35f;
+
+	/** Server: a client may puff with this little budget left (a puff) when the two clocks drift. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Network", meta = (ClampMin = "0", ClampMax = "1"))
+	float PuffServerSlack = 0.35f;
+
+	/** Server: after the suit goes on or off, the client's moves may still use the old walk speed this long (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Network", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float SuitGraceSeconds = 1.0f;
+};
+
+/** The one FEvaPhysicsTuning: its defaults, overridable from Config/DefaultGame.ini (a plain config object: no extra module). */
+UCLASS(Config = Game, DefaultConfig)
+class TOTHEMOON_API UEvaPhysicsSettings : public UObject
+{
+	GENERATED_BODY()
+
+public:
+
+	/** The tuning in use (the class default object's, from config). Any side. */
+	static const FEvaPhysicsTuning& GetTuning();
+
+	UPROPERTY(Config, EditAnywhere, Category = "EVA")
+	FEvaPhysicsTuning Tuning;
+};

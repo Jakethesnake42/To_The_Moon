@@ -12,6 +12,9 @@ class USkeletalMeshComponent;
 class UCameraComponent;
 class UInputAction;
 class UGrabberComponent;
+class UEvaSuitComponent;
+class UInputMappingContext;
+class ULocalPlayer;
 struct FInputActionValue;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
@@ -62,6 +65,18 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UGrabberComponent> Grabber;
 
+	/** EVA (F6a): Brace while on a rail outside (IA_Brace, Digital, Left Ctrl). Empty = a runtime action on Left Ctrl. */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	UInputAction* BraceAction;
+
+	/** EVA (F6a): reel yourself in while floating (IA_Reel, Digital, R). Empty = a runtime action on R. */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	UInputAction* ReelAction;
+
+	/** The space suit (F6a, EVA/EvaSuitComponent.h): put on at the suit locker. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UEvaSuitComponent> EvaSuit;
+
 public:
 	AToTheMoonCharacter(const FObjectInitializer& ObjectInitializer);
 
@@ -103,6 +118,25 @@ protected:
 	/** Server: drop whatever we hold when the controller leaves (disconnect, death) */
 	virtual void UnPossessed() override;
 
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** EVA input (F6a), local: the held flags, passed on to physics-netcode through EVA/EvaPhysicsBridge.h. */
+	void DoBraceStart();
+	void DoBraceEnd();
+	void DoReelStart();
+	void DoReelEnd();
+
+	/** Local: makes the runtime Brace / Reel actions and their mapping (Left Ctrl, R) when the input assets are not set. */
+	void SetupEvaFallbackInput();
+	void RemoveEvaFallbackInput();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> EvaFallbackInputContext;
+
+	TWeakObjectPtr<ULocalPlayer> EvaFallbackInputPlayer;
+	bool bBraceInputHeld = false;
+	bool bReelInputHeld = false;
+
 protected:
 
 	/** Set up input action bindings */
@@ -119,6 +153,13 @@ public:
 
 	/** Returns the grabber (grab, carry, throw) **/
 	UGrabberComponent* GetGrabber() const { return Grabber; }
+
+	/** Returns the space suit (F6a) **/
+	UEvaSuitComponent* GetEvaSuit() const { return EvaSuit; }
+
+	/** Local (the owning client): Brace (Left Ctrl) / Reel (R) held now. For physics-netcode's predicted move. */
+	bool IsBraceInputHeld() const { return bBraceInputHeld; }
+	bool IsReelInputHeld() const { return bReelInputHeld; }
 
 	// ---- Debug: ship motion (stage 3c). Exec on the pawn, forwarded to the server. No effect in Shipping. ----
 

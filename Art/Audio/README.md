@@ -81,18 +81,69 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_SteamHiss.wav` | A fire going out: a sizzle into a long 'tssss' | Slot to add: at the zone's `Fire` socket when it is put out. ATT_SFX_Medium | one-shot (1.2 s) | `/Game/Audio/SFX/SFX_SteamHiss` |
 | `SFX/SFX_FoamSplat.wav` | Foam hitting someone: a wet 'splut' and bubble blips (Should) | Slot to add: on the person hit (with T_UI_FoamSplat on their screen). ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_FoamSplat` |
 | `SFX/SFX_LostOverboard.wav` | A rising slide-whistle 'fwooop' and a tiny distant 'plink' (Should) | Slot to add: at the hole when a body or prop goes out. ATT_SFX_Medium | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_LostOverboard` |
+| `SFX/SFX_DoorWheel.wav` | The inner door's wheel: three ratchety turns, a squeal, a clack at the end | Slot to add: at the door's `Wheel_Hold` / `Wheel_Room` during the 2 s seal or unseal. ATT_SFX_Medium | one-shot (2 s) | `/Game/Audio/SFX/SFX_DoorWheel` |
+| `SFX/SFX_DoorSeal.wav` | The door sealing: a heavy clunk and a rubber 'squeak-thup' | Slot to add: at the door when sealed. ATT_SFX_Medium | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_DoorSeal` |
+| `SFX/SFX_DoorSwing.wav` | A heavy door swinging on its hinges: a low creak and a soft stop | Slot to add: at the door's `Hinge` when the leaf opens or shuts. ATT_SFX_Medium | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_DoorSwing` |
+| `SFX/SFX_AirlockBuzz.wav` | A refused CYCLE: a low two-pulse 'bzz-bzz', grumpier than the launch key | Slot to add: at the pressed CYCLE panel on every refusal. ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_AirlockBuzz` |
+| `SFX/SFX_CycleOut.wav` | Depressurising: pump chugs under a hiss that rises then thins to silence, a last frost 'tink' | Slot to add: at the room's `Interior` socket for the 5 s cycle out. ATT_SFX_Large (the hold hears it) | one-shot (5 s) | `/Game/Audio/SFX/SFX_CycleOut` |
+| `SFX/SFX_CycleIn.wav` | Repressurising: air rushing in, rising in pitch, a cheery 'ding' (E6) | Slot to add: at `Interior` for the 5 s cycle in. ATT_SFX_Large | one-shot (5 s) | `/Game/Audio/SFX/SFX_CycleIn` |
+| `SFX/SFX_HatchOpen.wav` | Eight locking dogs clacking in a row, a seal 'thwuck', a long hinge groan | Slot to add: at the hatch frame's `Hinge` when it opens. ATT_SFX_Large | one-shot (1.5 s) | `/Game/Audio/SFX/SFX_HatchOpen` |
+| `SFX/SFX_HatchClose.wav` | The hatch swinging shut: a groan, a deep BOOM, the dogs clacking home | Slot to add: at `Hinge` when it shuts. ATT_SFX_Large | one-shot (1.5 s) | `/Game/Audio/SFX/SFX_HatchClose` |
+| `SFX/SFX_SuitUp.wav` | A 5 s wiggle into the suit: rustles, a zip, two buckle clicks, the helmet clunk, a seal 'pssht' at 4.6 s | Slot to add: at the locker while suiting up. ATT_SFX_Medium | one-shot (5 s) | `/Game/Audio/SFX/SFX_SuitUp` |
+| `SFX/SFX_SuitOff.wav` | The reverse in 3 s: a seal pop, the helmet lifting, a zip, rustles | Slot to add: at the locker while taking the suit off. ATT_SFX_Medium | one-shot (3 s) | `/Game/Audio/SFX/SFX_SuitOff` |
+| `SFX/SFX_ClipOn.wav` | A carabiner 'click-clack' and a little spring ring | Slot to add: at the D-ring's `Ring` socket when someone clips on. ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_ClipOn` |
+| `SFX/SFX_ReelRatchet.wav` | The reel cranked: chunky ratchet clicks, 6 a second, lower than the wrench | Slot to add: looping at the reel's `Crank` while cranked and during the auto reel-in; set Looping. ATT_SFX_Small | **loop** (0.5 s) | `/Game/Audio/SFX/SFX_ReelRatchet` |
+| `SFX/SFX_ReelPayout.wav` | A free-spooling reel: fast light ticking (Should) | Slot to add: looping at the reel while line pays out, volume with speed; set Looping. ATT_SFX_Small | **loop** (0.5 s) | `/Game/Audio/SFX/SFX_ReelPayout` |
+| `SFX/SFX_ReelLever.wav` | The LOCK lever thrown: a detent scrape and a heavy clack | Slot to add: at the reel's `Lever` socket. ATT_SFX_Small | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_ReelLever` |
+| `SFX/SFX_SelfReel.wav` | A small winch motor whirring inside the backpack | Slot to add: looping at the backpack while the wearer self-reels; set Looping. ATT_SFX_Small (contact) | **loop** (1 s) | `/Game/Audio/SFX/SFX_SelfReel` |
+| `SFX/SFX_RailGrab.wav` | A glove landing on a rail: a padded 'thunk' with a faint ring | Slot to add: on the grabbing character when they catch a rail. ATT_SFX_Small (contact) | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_RailGrab` |
+| `SFX/SFX_RailHands.wav` | Hand over hand along a rail: soft pats and a rubbery squeak (Should) | Slot to add: looping on the character while moving on a rail; set Looping. ATT_SFX_Small (contact) | **loop** (0.6 s) | `/Game/Audio/SFX/SFX_RailHands` |
+| `SFX/SFX_PuffJet_01.wav` | A suit puff: a short 'pfft' of gas, variant 1 of 3 | Slot to add: at the backpack's `Puff` socket on every puff and push-off (random variant). ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_PuffJet_01` |
+| `SFX/SFX_PuffJet_02.wav` | A suit puff, variant 2 of 3 | as above | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_PuffJet_02` |
+| `SFX/SFX_PuffJet_03.wav` | A suit puff, variant 3 of 3 | as above | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_PuffJet_03` |
+| `SFX/SFX_PushOff.wav` | A springy 'thwup' as you shove off a rail | Slot to add: on the character at push-off, with a puff variant. ATT_SFX_Small (contact) | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_PushOff` |
+| `SFX/SFX_GripBreak.wav` | Shaken off the rail: a rubbery BWANG, a rattle of suit gear, a comic slide whistle down | Slot to add: on the character at a grip break. ATT_SFX_Medium | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_GripBreak` |
+| `SFX/SFX_TetherTwang.wav` | The end of the line: a big elastic 'twoing' with a yo-yo wobble | Slot to add: on the character when the tether stops them. ATT_SFX_Medium | one-shot (0.7 s) | `/Game/Audio/SFX/SFX_TetherTwang` |
+| `SFX/SFX_HullBump.wav` | A soft rubbery 'bonk' of a suit against the hull | Slot to add: on the character when they bump the hull. ATT_SFX_Small (contact) | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_HullBump` |
+| `SFX/SFX_SuitBreath.wav` | Calm breathing in a helmet: a slow in and out with a little valve tick, filtered, no voice | Slot to add: 2D on the wearer only while outside; set Looping. No attenuation | **loop** (4 s) | `/Game/Audio/SFX/SFX_SuitBreath` |
+| `SFX/SFX_RadioCrackle_01.wav` | A radio squelch 'kssht', variant 1 of 3 (Could) | Slot to add: on voice chat start and end while suited. 2D | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_RadioCrackle_01` |
+| `SFX/SFX_RadioCrackle_02.wav` | A radio squelch, variant 2 of 3 (Could) | as above | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_RadioCrackle_02` |
+| `SFX/SFX_RadioCrackle_03.wav` | A radio squelch, variant 3 of 3 (Could) | as above | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_RadioCrackle_03` |
+| `SFX/SFX_CrewOutBlip.wav` | One soft vibraphone note (C6) as CREW OUT lights (Should) | Slot to add: at the console's `CrewBar` socket when the lamp turns on. ATT_SFX_Small | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_CrewOutBlip` |
+| `SFX/SFX_AdriftBuzzer.wav` | A rasping, cheery two-tone buzzer, 1 s cycle, in step with the ADRIFT lamp | `SFX_AdriftBuzzer` (EVA C++, Source/ToTheMoon/EVA): looping at the console's `CrewBar` while anyone is adrift; set Looping. ATT_SFX_Medium | **loop** (1 s) | `/Game/Audio/SFX/SFX_AdriftBuzzer` |
+| `SFX/SFX_MalletClang_01.wav` | The mallet on the hull: a wooden knock into a big ringing 'CLANG', variant 1 of 3 | Slot to add: at the mallet's `Face` on each hit (random variant). ATT_SFX_Medium (contact for the swinger) | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_MalletClang_01` |
+| `SFX/SFX_MalletClang_02.wav` | The mallet, variant 2 of 3 | as above | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_MalletClang_02` |
+| `SFX/SFX_MalletClang_03.wav` | The mallet, variant 3 of 3 | as above | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_MalletClang_03` |
+| `SFX/SFX_PlateSnap.wav` | The hull plate snapping flush: a deep magnetic 'THUNK' | Slot to add: at `PlateSeat_Out` when the plate snaps. ATT_SFX_Medium | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_PlateSnap` |
+| `SFX/SFX_MagClamps.wav` | Four magnet clamps biting one after another, 'clack-clack-clack-clack' | Slot to add: at the plate when solo mode holds it (2 s). ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_MagClamps` |
+| `SFX/SFX_PlateBlownOff.wav` | A hiss burst and a 'ploink' as the draft throws the plate off a holed zone | Slot to add: at the plate when it fails to seat. ATT_SFX_Medium | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_PlateBlownOff` |
+| `SFX/SFX_RivetGun.wav` | A rivet: a battery motor whine 'nnnng', a rattling 'brrrt', a final 'POP' at 1.22 s | Slot to add: at the gun's `Muzzle` for each 1.5 s rivet. ATT_SFX_Medium (contact for the holder) | one-shot (1.5 s) | `/Game/Audio/SFX/SFX_RivetGun` |
+| `SFX/SFX_RivetDone.wav` | The last rivet: a satisfying clank and a cheery 'ding' | Slot to add: at the plate at Fixed. ATT_SFX_Medium | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_RivetDone` |
+| `SFX/SFX_Scrape.wav` | A rubber blade dragged over glass: a squeaky 'squeeeak' | Slot to add: at the junk piece's `ScrapePoint` on each stroke. ATT_SFX_Small (contact) | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_Scrape` |
+| `SFX/SFX_JunkPeel.wav` | A sticky 'thwip' and a fading tumble 'whup-whup-whup' | Slot to add: at `ScrapePoint` on the third stroke. ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_JunkPeel` |
+| `SFX/SFX_PryCreak.wav` | Metal groaning while bent back: a slow creak with pitch bends (two per loop) | Slot to add: looping at the pried part while pried; set Looping. ATT_SFX_Medium | **loop** (1 s) | `/Game/Audio/SFX/SFX_PryCreak` |
+| `SFX/SFX_LanyardBonk_01.wav` | A dangling tool bonking the hull: a hollow 'tonk', variant 1 of 2 | Slot to add: at the tool when its dangle hits the hull (at most every 0.4 s). ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_LanyardBonk_01` |
+| `SFX/SFX_LanyardBonk_02.wav` | A dangling tool, variant 2 of 2 | as above | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_LanyardBonk_02` |
+| `SFX/SFX_CockpitDoorSlide.wav` | The cockpit door sliding open or shut in 0.6 s: a latch 'pssh', a roller rumble, a soft rubber stop | Slot to add: at the door leaf (SM_CockpitDoor_Leaf) each time it slides. ATT_SFX_Medium | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_CockpitDoorSlide` |
+| `SFX/SFX_CockpitDoorKnock.wav` | Three hollow knuckle raps on the cockpit door, 'tok-tok-tok' | Slot to add: at the leaf's `Knock` socket when a passenger knocks on the shut door. ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_CockpitDoorKnock` |
 
 ## Setup suggestions
 
 - **Attenuation.** A Sound Wave with no attenuation plays at full volume everywhere, even through
   `PlaySoundAtLocation`. Make three Sound Attenuation assets and set them on the waves (or cues):
   - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe, ScopePing, ScopeStatic;
-    F5: BoxSparks, PlugWhistle, CorkWhistle, MagnetClack, WeldCrackle_01-04, TapeRip_01-03, TapeFlutter, WrenchRatchet, FuseClick, BoltClunk, ExtinguisherEmpty, FoamSplat).
+    F5: BoxSparks, PlugWhistle, CorkWhistle, MagnetClack, WeldCrackle_01-04, TapeRip_01-03, TapeFlutter, WrenchRatchet, FuseClick, BoltClunk, ExtinguisherEmpty, FoamSplat;
+    F6: AirlockBuzz, ClipOn, ReelRatchet, ReelPayout, ReelLever, SelfReel, RailGrab, RailHands, PuffJet_01-03, PushOff, HullBump, CrewOutBlip;
+    F6b: MagClamps, Scrape, JunkPeel, LanyardBonk_01-02; ship layout: CockpitDoorKnock).
   - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;
-    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard).
+    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard;
+    F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer;
+    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide).
     PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.
-  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap).
-  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds).
+  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;
+    F6: CycleOut, CycleIn, HatchOpen, HatchClose).
+  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds);
+    F6: SuitBreath (the wearer only), RadioCrackle_01-03.
 - **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in
   Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue
   to DamageSound instead of the wave. Add a Sound Concurrency of max 4 (stop quietest) so a toppled stack
@@ -103,11 +154,19 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
   Sound Wave Volume at: DeliveryBuzzer and LaunchKeyBuzzer 0.35 (dense saturated buzz), PumpThrum 0.5,
   LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7, ScopePing 0.4, ScopeStatic 0.5, RockCaution 0.5;
   F5: LeakHiss 0.5, FireCrackle 0.6 (times the fire's size), BoxSparks 0.5, PlugWhistle 0.3, CorkWhistle 0.3, WeldBuzz 0.45,
-  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7; everything else 1.0.
+  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7;
+  F6: CycleOut and CycleIn 0.7, ReelRatchet 0.4, ReelPayout 0.3, SelfReel 0.4, RailHands 0.3, SuitBreath 0.25, AdriftBuzzer 0.4;
+  F6b: RivetGun 0.6, Scrape 0.5, PryCreak 0.5, LanyardBonk 0.6;
+  everything else 1.0.
   Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the
   zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.
 - **Variants.** WeldCrackle_01-04 and TapeRip_01-03: pick one at random each time, or wrap them in a Sound Cue
   (`SC_WeldCrackle`, `SC_TapeRip`) with a Random node and a Modulator (pitch 0.92-1.08).
+- **Outside (F6, Docs/Art/EVA_Brief.md "Sounds").** While the local player is past the hatch, world sounds go through
+  a low-pass (about 800 Hz) at -12 dB, except contact sounds (marked contact above: their tool, rail, suit, the hull under
+  their hands), which play at full level through a softer low-pass (about 3 kHz). Two Sound Classes (`SFX_World`,
+  `SFX_Contact`) and a Sound Mix pushed while outside do it. PuffJet_01-03 and RadioCrackle_01-03 are random variants.
+  F6b: MalletClang_01-03 and LanyardBonk_01-02 are random variants too (`SC_MalletClang`, `SC_LanyardBonk`).
 - **Sound Class.** Put all of them in an `SFX` Sound Class (and later a Sound Mix) so a volume slider can reach them.
 - **PA lines (F5, Docs/ShipFlightDamage_Plan.md F5.11).** Until Gibby's voice is decided (ArtStyle open question 14),
   each plays SFX_PAChime, then shows the line as a subtitle:

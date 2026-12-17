@@ -154,10 +154,33 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Radar")
 	TObjectPtr<UStaticMeshComponent> ArrowLow;
 
+	/** Ship layout L3 (Should): the DOORS & AIR panel on the console's DoorAirPanel socket, on the copilot's side, and its
+	 *  four lenses: REAR DOOR (red: the rear door is not shut), INNER DOOR (green: the inner door is sealed), HOLD (orange:
+	 *  the hold is cycling or vented), LOOSE CARGO (orange: something loose in the hold). Read-only, every machine, from
+	 *  the airlock's replicated state. Shown only once SM_FlightDeck_DoorAirPanel is imported. All NoCollision. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Doors and Air")
+	TObjectPtr<UStaticMeshComponent> DoorAirPanel;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Doors and Air")
+	TObjectPtr<UStaticMeshComponent> DoorLampRear;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Doors and Air")
+	TObjectPtr<UStaticMeshComponent> DoorLampInner;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Doors and Air")
+	TObjectPtr<UStaticMeshComponent> DoorLampHold;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Doors and Air")
+	TObjectPtr<UStaticMeshComponent> DoorLampLoose;
+
 	// ---- Linked actors (editor placement helper) ----
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
 	TObjectPtr<APilotSeat> LinkedPilotSeat;
+
+	/** Ship layout L3: the copilot seat (an ACopilotSeat), snapped to the widened console's CopilotSeat socket. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
+	TObjectPtr<APilotSeat> LinkedCopilotSeat;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
 	TObjectPtr<AAutopilotButton> LinkedAutoButton;
@@ -244,6 +267,10 @@ protected:
 
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
 	TSoftObjectPtr<UStaticMesh> ThreatArrowOnMeshAsset;
+
+	/** Ship layout L3: the DOORS & AIR panel (its lenses are the airlock set, SM_Airlock_Lens_Red / _Green / _Orange). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> DoorAirPanelMeshAsset;
 
 	/** The radar slot is a little bigger: the blank plate is scaled this much there (README: 1.1, 1.1, 1.0). */
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
@@ -334,6 +361,19 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> LoadedLampOn;
+
+	/** Ship layout L3: the DOORS & AIR lenses from the airlock (every machine, cosmetic). */
+	void RefreshDoorAirPanel();
+
+	/** Lens meshes, Off / On per row (REAR red, INNER green, HOLD orange, LOOSE orange). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> DoorAirLensMeshes;
+
+	/** SM_FlightDeck_DoorAirPanel is imported (the panel and its lenses show). */
+	bool bDoorAirPanelMesh = false;
+
+	/** Lit rows as bits (-1 = not shown yet). */
+	int32 ShownDoorAirLamps = -1;
 
 	FRotator YokeColumnRest = FRotator::ZeroRotator;
 	FRotator YokeWheelRest = FRotator::ZeroRotator;

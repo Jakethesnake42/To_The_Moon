@@ -4,6 +4,13 @@
 felt motion, tethers and EVA movement: physics-netcode. Damage state, repairs, cockpit controls: gameplay-coder.
 Art: an art-director brief first (see Content).
 
+> **Ship layout pass (Jake, 17 Dec 2026), before F6a ships:** the cockpit becomes its own room with a pilot seat (port)
+> and a copilot seat (starboard) and a widened console; the nose is a pointed cone with a slanted windshield; the two
+> thrusters move to the tail, under the wings; the hold is the airlock (the rear cargo door is the outer hatch); every
+> porthole is bigger and see-through. The eight damage zones, their states and the bill do not change; their places,
+> the F4 hit shape, the F5 tool homes and the F6 airlock do. Details: `Docs/ShipLayout_Plan.md` (section 8 lists every
+> system). Where this doc gives a place, a pod position or the hit capsule, that doc wins.
+
 Why this exists: Jake shared a gameplay reference video of a co-op airline game (16 Dec 2026) and said it is the
 general game we are making. He asked for two things on top of the current docs: **the ship is pilotable**, and
 **the ship takes visible damage that the crew repairs both inside and outside**. This plan turns those into
@@ -66,6 +73,9 @@ The first cargo run's flight and docking become what AUTO does, so nothing built
 
 ## 1. The flight deck
 
+(17 Dec 2026: now a cockpit room with two seats, the throttle, AUTO and the radar on a centre pedestal, and a slanted
+windshield. `Docs/ShipLayout_Plan.md` sections 2 and 3.)
+
 - **Hands:** sit in the pilot seat (Use), grab the yoke with both hands, push the throttle lever, punch AUTO,
   flip the lamp test, read the dials. The yoke and throttle move, click and thunk; a jolt can bump the throttle.
 - **Objects:** pilot seat, yoke, throttle lever, AUTO button with a lamp, course ball (a 60s attitude ball with a
@@ -108,6 +118,9 @@ inside wall, on the outer hull (seen during EVA and through portholes), and on t
 | Engine bay | Sparking junction box, small fire | Scorched nozzle | Throttle capped, sputters |
 | Thrusters, left and right | Warning lamp only | Bent or smoking thruster pod | Ship pulls to one side |
 | Antenna and sensor mast | Radar scope full of static | Snapped or bent dish | No radar, no hazard warnings |
+
+(17 Dec 2026: the thruster pods are now under the wings at the tail, not on the wingtips; same zones and states.
+`Docs/ShipLayout_Plan.md`.)
 
 States per zone: **Intact, Dented, Holed** (or **Broken** for parts), plus **On fire** for the engine bay and
 cabin. A second hit on a dented zone holes it. Damage is shown by swapping low-poly panel meshes and adding decals,
@@ -207,10 +220,12 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
 - **F6. Airlock and EVA.** Suit, tether, airlock cycle, grab rails, outside jobs (rivet plate, thruster, antenna,
   windshield). [physics-netcode tether and suit movement; gameplay-coder jobs; pipeline-artist exterior hull with
   rails and panel variants] **Build spec: `Docs/EVA_Plan.md`** (17 Dec 2026: F6a airlock, suit, tether and moving
-  outside; F6b the five outside jobs; F6c adrift and the tug).
+  outside; F6b the five outside jobs; F6c adrift and the tug). **The F6a PR waits for the ship layout pass
+  (`Docs/ShipLayout_Plan.md`, Jake 17 Dec 2026): the hold becomes the airlock and the rear door its outer hatch.**
 - **F7. Damage changes flying, and manual docking.** Thruster pull, throttle cap, blind windshield; docking reticle
   and bump damage, AUTO docking fee. [physics-netcode; gameplay-coder]
-- **Later (Could):** dorsal rock-blaster, mag-boots, scripted full-roll event, pilot-side exterior prediction.
+- **Later (Could):** dorsal rock-blaster, mag-boots, scripted full-roll event, pilot-side exterior prediction. (17 Dec
+  2026: the rock-blaster is now Jake's roof pillbox upgrade, milestone 5, `Docs/ShipLayout_Plan.md` section 11.)
 
 **Smallest version worth playtesting:** F1 + F3 + F4 + F5 on the cargo run: one player flies through a short
 asteroid field, the other patches the holes, and the Payout shows the repair bill. If dodging and patching at the
@@ -638,6 +653,9 @@ tests are done in nav space.
 
 - **Hull shape (nav space, ship frame, placeholder until the F6 exterior hull exists):** one capsule along the nose
   axis, **radius 3.2 m** (covers the pods and the mast), **length 15 m**, centre at the cabin middle.
+  **(17 Dec 2026, layout pass L4: replaced by a compound shape from the new 26 m exterior, the fuselage, the cone, two
+  pods at the tail and the wings, with the zone picked from the contact point and tuned to the shares below.
+  `Docs/ShipLayout_Plan.md` section 8.)**
 - **Test (server, every 30 Hz sim step):** a swept test of the rock sphere's motion relative to the ship over the step
   against the capsule (at 200 m/s the ship moves 6.7 m a step, so a plain overlap would tunnel). Spent rocks are skipped.
 - **Zone from where the rock comes from** (the side it came from takes it; easy to read for the crew):
@@ -868,7 +886,9 @@ events; no ship-to-ship combat.
 Calls made while building (main session, 16 Dec 2026): F1 builds one pilot seat on the centre line (the yoke,
 course ball and reticle need the pilot in the middle); a fold-down jump seat for a spotter or gunner can come
 later with the rock-blaster. The flight deck gets a new low console and a nose wall with the windshield (the old
-1.69 m console hood would hide the windshield). See `Docs/Art/FlightDeck_Brief.md`.
+1.69 m console hood would hide the windshield). See `Docs/Art/FlightDeck_Brief.md`. **(Superseded 17 Dec 2026 by
+Jake's layout: pilot seat to port, a copilot seat to starboard, a slanted windshield in a pointed nose, no flat nose
+wall; the rock-blaster is the roof pillbox. `Docs/ShipLayout_Plan.md`.)**
 - F3 art calls (answers ArtStyle open questions 8-12): the engine bay stays as wall dressing on the aft bulkhead
   (a real engine room can come later); a windshield hole can be patched from inside and the plate blinds that pane
   until the EVA fix; space junk is a separate flag on the nose zone, not a state; no second aft board for now
@@ -1313,6 +1333,10 @@ Rules:
    off (held or not), any tape on it peels.
 
 ### F5.2 The tools, and where they live
+
+(17 Dec 2026, layout pass: the locker moves to the cabin's starboard wall, mid-cabin, with the same 8 m rule; the AFT
+extinguisher goes by the rear door in the hold, the FORE one on the cockpit bulkhead by the cockpit door.
+`Docs/ShipLayout_Plan.md` sections 1 and 8. The world positions below are the old 12 m tube's.)
 
 **Repair locker** (one): an open wall rack with a 60s painted shadow board (an empty outline shows what is out), mid-ship
 on the starboard wall (editor-operator: bay y -900 if it is free, else the nearest free bay; rule: every hole point within

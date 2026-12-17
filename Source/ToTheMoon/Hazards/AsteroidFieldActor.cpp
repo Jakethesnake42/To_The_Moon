@@ -337,8 +337,8 @@ void AAsteroidFieldActor::Rebuild()
 	}
 	bBuilt = true;
 
-	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Drawing %d rocks, %d decor, %d debug in %d instanced mesh(es) (hull capsule r %.1f m)."),
-		RockRefs.Num(), DecorRefs.Num(), DebugRefs.Num(), Isms.Num(), Spec.HullRadiusM);
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Drawing %d rocks, %d decor, %d debug in %d instanced mesh(es) (hit shape: %s)."),
+		RockRefs.Num(), DecorRefs.Num(), DebugRefs.Num(), Isms.Num(), Spec.bCompoundHull ? TEXT("compound 26 m hull") : TEXT("capsule"));
 }
 
 bool AAsteroidFieldActor::ComputeDrawPlacement(const FAsteroidShipPose& Pose, const FQuat& DrawInverse, const FVector& NavPosition,
@@ -508,11 +508,51 @@ void AAsteroidFieldActor::DrawDebug(const FAsteroidShipPose& Pose) const
 	const FAsteroidFieldSpec& Spec = FieldComponent->GetSpec();
 	const FTransform Pivot = GetActorTransform();
 
-	// The hull capsule (true size)
-	const FVector Centre = Pivot.TransformPosition(FVector(Spec.HullCentreOffsetM * NavToWorldScale, 0.0f, 0.0f));
 	const FQuat CapsuleRotation = FRotationMatrix::MakeFromZ(Pivot.GetUnitAxis(EAxis::X)).ToQuat();
-	DrawDebugCapsule(World, Centre, Spec.HullLengthM * 0.5f * NavToWorldScale, Spec.HullRadiusM * NavToWorldScale, CapsuleRotation,
-		FColor::Cyan, false, -1.0f, SDPG_Foreground, 2.0f);
+	if (Spec.bCompoundHull)
+	{
+		// The compound hit shape (true size): it must sit on the hull mesh, or HullShape.HullFrameOriginM is wrong
+		const FAsteroidHullShape& S = Spec.HullShape;
+		const float Scale = NavToWorldScale;
+		auto ToWorld = [&Pivot, &S, Scale](const FVector& Hf)
+		{
+			return Pivot.TransformPosition((Hf + S.HullFrameOriginM) * Scale);
+		};
+		const FVector AftCentre(S.FuselageAftXM, 0.0f, S.FuselageCentreZM);
+		const FVector ForeCentre(S.FuselageForeXM, 0.0f, S.FuselageCentreZM);
+		DrawDebugCylinder(World, ToWorld(AftCentre), ToWorld(ForeCentre), S.FuselageRadiusM * Scale, 24, FColor::Cyan, false, -1.0f, SDPG_Foreground, 2.0f);
+		DrawDebugSphere(World, ToWorld(S.NoseMidM), S.NoseMidRadiusM * Scale, 16, FColor::Cyan, false, -1.0f, SDPG_Foreground, 1.0f);
+		DrawDebugSphere(World, ToWorld(S.NoseTipM), S.NoseTipRadiusM * Scale, 8, FColor::Cyan, false, -1.0f, SDPG_Foreground, 1.0f);
+		for (const float Angle : {0.0f, 90.0f, 180.0f, 270.0f})
+		{
+			const FVector Out(0.0f, FMath::Cos(FMath::DegreesToRadians(Angle)), FMath::Sin(FMath::DegreesToRadians(Angle)));
+			DrawDebugLine(World, ToWorld(ForeCentre + Out * S.FuselageRadiusM), ToWorld(S.NoseMidM + Out * S.NoseMidRadiusM), FColor::Cyan, false, -1.0f, SDPG_Foreground, 1.0f);
+			DrawDebugLine(World, ToWorld(S.NoseMidM + Out * S.NoseMidRadiusM), ToWorld(S.NoseTipM + Out * S.NoseTipRadiusM), FColor::Cyan, false, -1.0f, SDPG_Foreground, 1.0f);
+		}
+		for (const float Side : {1.0f, -1.0f})
+		{
+			const FVector PodCentre(0.5f * (S.PodAftXM + S.PodForeXM), Side * S.PodYM, S.PodZM);
+			DrawDebugCapsule(World, ToWorld(PodCentre), 0.5f * (S.PodForeXM - S.PodAftXM) * Scale, S.PodRadiusM * Scale, CapsuleRotation,
+				FColor::Orange, false, -1.0f, SDPG_Foreground, 1.0f);
+			const FVector Wing[4] = {
+				FVector(S.WingRootAftXM, Side * S.WingRootYM, S.WingZM),
+				FVector(S.WingRootForeXM, Side * S.WingRootYM, S.WingZM),
+				FVector(S.WingTipForeXM, Side * S.WingTipYM, S.WingZM),
+				FVector(S.WingRootAftXM, Side * S.WingTipYM, S.WingZM)
+			};
+			for (int32 Index = 0; Index < 4; ++Index)
+			{
+				DrawDebugLine(World, ToWorld(Wing[Index]), ToWorld(Wing[(Index + 1) % 4]), FColor::Orange, false, -1.0f, SDPG_Foreground, 2.0f);
+			}
+		}
+	}
+	else
+	{
+		// The hull capsule (true size)
+		const FVector Centre = Pivot.TransformPosition(FVector(Spec.HullCentreOffsetM * NavToWorldScale, 0.0f, 0.0f));
+		DrawDebugCapsule(World, Centre, Spec.HullLengthM * 0.5f * NavToWorldScale, Spec.HullRadiusM * NavToWorldScale, CapsuleRotation,
+			FColor::Cyan, false, -1.0f, SDPG_Foreground, 2.0f);
+	}
 
 	// Rocks in range: drawn spot and size, and a line to the hull (red = on a collision course)
 	TArray<FAsteroidRadarContact> Contacts;
@@ -524,7 +564,7 @@ void AAsteroidFieldActor::DrawDebug(const FAsteroidShipPose& Pose) const
 		NavToWorld(Pose, Contact.NavPositionM, Contact.RadiusM, World0, DrawScale);
 		const FColor Color = Contact.bThreat ? FColor::Red : (Contact.bJunk ? FColor::Yellow : FColor::Green);
 		DrawDebugSphere(World, World0, Contact.RadiusM * NavToWorldScale * DrawScale, 10, Color, false, -1.0f, SDPG_Foreground, 1.0f);
-		const FVector HullPoint = Pivot.TransformPosition(AsteroidField::ClosestPointOnHullSegment(Spec, Contact.ShipFrameM) * NavToWorldScale);
+		const FVector HullPoint = Pivot.TransformPosition(AsteroidField::QueryHull(Spec, Contact.ShipFrameM).SurfaceM * NavToWorldScale);
 		DrawDebugLine(World, HullPoint, World0, Color, false, -1.0f, SDPG_Foreground, 1.0f);
 		if (Contact.bThreat)
 		{

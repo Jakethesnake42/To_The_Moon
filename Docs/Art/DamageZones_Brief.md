@@ -1,5 +1,7 @@
 # Art brief: damage zones and the Hull Status Board (milestone 4F, stage F3)
 
+> **Ship layout redesign (17 Dec 2026):** parts of this brief are superseded by `Docs/Art/ShipLayout_Brief.md` (stages L1-L3: the 26 m symmetrical ship, one rear door, the hold as the airlock, the two-seat cockpit). Each affected section starts with a **Superseded** note; where the two disagree, ShipLayout_Brief wins. Built meshes not named in a note are unchanged.
+
 **For:** pipeline-artist. **From:** art-director, 16 Dec 2026. **Status:** built and imported; in-engine review round 2
 on 16 Dec 2026: seven fixes before the F3 PR (see "Review", "F3 round 2" at the end).
 **Spec:** `Docs/ShipFlightDamage_Plan.md` section 3 (visible damage), sections 5-6 (what the repairs will touch), stage
@@ -37,6 +39,8 @@ The zone ids are a proposal for gameplay-coder's enum. If the code names them di
 the board sockets to match. Port is the pilot's left.
 
 ## The level layout these sit in
+
+> **Superseded (ship layout, 17 Dec 2026):** the zone positions are replaced by ShipLayout_Brief section 10 (Hold port bay 1,100, CabinPort port bay 1,500, CabinStarboard starboard bay 1,700, wall panels 10 cm higher) and the placement map in its section 13.
 
 Both `Lvl_CargoRun` and `Lvl_PassengerRun` (measured from `Tools/Tests/preflight/pf_build_level.py`,
 `Tools/Tests/passengers/px_build_level.py` and `Tools/Tests/flight/f1_place.py`):
@@ -111,6 +115,8 @@ Roughness comes with the swatch. Every lit part (`_Glow`) uses **`MI_Palette_Lam
 Gotchas on emissive: at the cabin's EV100 -4 plain `MI_Palette` glows clip to white).
 
 ## 1. The Hull Status Board: `SM_HullBoard`
+
+> **Superseded (ship layout, 17 Dec 2026):** the housing, bezel, face, legend, lenses and card stand. The ship drawing and the lamp sockets are redrawn for the new ship (pointed nose, aft delta wings, pods under them), and the board hangs on `SM_HullBoard_RoofMount` behind the windshield's top (ShipLayout_Brief section 9). The nose wall socket goes with the retired nose bulkhead.
 
 **Purpose:** the plan's "monitor above the windshield": where is the damage, how bad, what to do first. Read at a glance
 by the pilot (1.75 m away, a 20 deg look up) and from the cabin (5-6 m), mid-chaos, in colour and in grey.
@@ -191,6 +197,8 @@ Patched `_Patch`; On fire `_Fire` (flash) on top of anything; board off `_Off`.
 
 ## 2. Hull dial: `SM_FlightDeck_DialFace_Hull`
 
+> **Superseded (ship layout, 17 Dec 2026):** the icon is redrawn from the new board outline (ShipLayout_Brief section 9). Nothing else changes.
+
 The third face of the speed and fuel family (`Docs/Art/FlightDeck_Brief.md` section 7): same chrome bezel r 11.5 x 4, cream
 face r 9.8, 12 o'clock = local +X, socket `Needle` at (0, 0, 5) for the shared `SM_FlightDeck_DialNeedle`, needle
 `angle = 135 - 270 x value` (value = hull integrity 0-1; 1 = intact). Mounts on console socket `Slot_HullDial`
@@ -205,6 +213,8 @@ Nine Ink ticks, no numbers, no Hi-Vis band. "TOW" is information (zero hull = th
 funny; it is not a new gag.
 
 ## 3. Wall zone panel: `SM_Zone_WallPanel_*` (cabin port, cabin starboard, hold)
+
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; their pivots move to the new bays at Z 10 (the straight wall rises to 150); the dado vent stays at Z 0.
 
 **Purpose:** where a hit shows, where air leaks, where the crew patches. The same five meshes serve all three wall zones.
 **Style:** a 60s riveted "hull access panel": a flat rounded-rectangle plate bolted across the curve of the hold wall,
@@ -276,6 +286,8 @@ It must completely hide the segment's own ring and rail under it (ring top z 16.
 
 ## 4. Engine bay: `SM_Zone_EngineBayPanel` and the junction box
 
+> **Superseded (ship layout, 17 Dec 2026):** inside unchanged. Outside, Scorched is `SM_Decal_Scorch_Wall` on the flat engine bay plate's new `Scorch` socket; the nozzle is gone.
+
 There is no engine room in the levels. The engine bay's inside face is the **aft bulkhead** (the wall nearest the engines),
 on the starboard side of the cargo door: a slate service panel carrying the junction box, a cable run and a hot vent.
 This is an art placement, not a new room (see open questions).
@@ -329,6 +341,8 @@ and a `HiVisYellow` pull tab ring (r 1.8) on the outer cap: F5's "reseat the fus
 | Fixed | shut | seated | scorches stay for the mission (the ship starts the next run repaired) | - |
 
 ## 5. Windshield: cracked, shattered, patched, junk
+
+> **Superseded (ship layout, 17 Dec 2026):** the overlays and junk are rebuilt in place for the slanted panes: the hole is on the copilot's front pane, the tray over the reticle on the pilot's, cracks never cross the centre post (ShipLayout_Brief section 10).
 
 All of these attach at `FD_NoseBulkhead` socket `Glass` with zero offset, in **deck axes** (+X toward the nose, +Y = the
 pilot's left, +Z up), like `SM_FlightDeck_WindshieldGlass`. The glass plane is local X 0. Panes: centre y +-59, side panes
@@ -423,6 +437,8 @@ review.
 All siblings of a zone sit on one actor at one pivot; one replicated struct per zone; every machine swaps locally.
 
 ## 9. Outer hull (F6): what the outside must match
+
+> **Superseded (ship layout, 17 Dec 2026):** rule 4 is now: thrusters under the wings at the back, the antenna on the crown aft (HF X 450), the engine bay at the tail, the pointed nose ahead, as the redrawn board shows. Rule 5 is now: the wing roots sit low on the flank (top at Z 64, under the porthole rings), so the hold's aft portholes look down on the wings and pods; the nozzle states in rule 3 retire with the centre engine. Rules 1-2, 6-7 stand.
 
 F6 builds the exterior shuttle around this interior. So the inside and the outside always tell the same story:
 1. **Same zones, same places.** The exterior hull mesh carries a socket `Zone_<Id>_Out` per wall zone on the **outer face

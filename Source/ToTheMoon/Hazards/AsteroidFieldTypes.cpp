@@ -57,6 +57,176 @@ namespace TTMAsteroidTypesLocal
 		OutAlongA = LengthA > UE_KINDA_SMALL_NUMBER ? static_cast<float>(FMath::Clamp((PA - A0).Size() / LengthA, 0.0, 1.0)) : 0.0f;
 		return static_cast<float>((PA - PB).Size());
 	}
+
+	// ---- Compound hull: signed distances of convex parts in the hull frame (m). Each part is convex, so its distance
+	// along a straight rock path is convex in time (golden-section minimum, bisection for the first contact). ----
+
+	/** Parts: fuselage, nose (aft taper), nose (fore taper), pods (right, left), wings (right, left). */
+	constexpr int32 AsteroidHullPartCount = 7;
+
+	/** Golden-section steps for a part's closest approach over a step (0.618^28: under 1e-5 of the step). */
+	constexpr int32 AsteroidGoldenSteps = 28;
+
+	/** Rock paths farther than this from the hull's bounding sphere skip the per-part search (m; the gap is then a lower
+	 *  bound, far beyond any near-miss or threat distance). */
+	constexpr float AsteroidBroadPhaseMarginM = 60.0f;
+
+	/** Central-difference step for the surface normal (m). */
+	constexpr double AsteroidNormalStepM = 0.01;
+
+	/** FrontContactX's march step along the rock's line (m); then bisection. */
+	constexpr float AsteroidFrontMarchStepM = 0.2f;
+
+	/** Finite cylinder along X (axis at Y 0, Z CentreZ). */
+	float AsteroidCylinderDistance(const FVector& P, float X0, float X1, float CentreZ, float Radius)
+	{
+		const float Radial = static_cast<float>(FVector2D(P.Y, P.Z - CentreZ).Size()) - Radius;
+		const float Axial = FMath::Max(X0 - static_cast<float>(P.X), static_cast<float>(P.X) - X1);
+		if (Axial > 0.0f && Radial > 0.0f)
+		{
+			return FMath::Sqrt(Axial * Axial + Radial * Radial);
+		}
+		return FMath::Max(Axial, Radial);
+	}
+
+	/** Tapered capsule: the convex hull of sphere (A, RA) and sphere (B, RB) (exact signed distance). */
+	float AsteroidRoundConeDistance(const FVector& P, const FVector& A, float RA, const FVector& B, float RB)
+	{
+		const FVector BA = B - A;
+		const double L2 = BA.SizeSquared();
+		const double RR = static_cast<double>(RA) - static_cast<double>(RB);
+		const double A2 = L2 - RR * RR;
+		if (A2 <= UE_KINDA_SMALL_NUMBER)
+		{
+			// One sphere holds the other: the bigger one
+			return static_cast<float>(FMath::Min((P - A).Size() - RA, (P - B).Size() - RB));
+		}
+		const double IL2 = 1.0 / L2;
+		const FVector PA = P - A;
+		const double Y = FVector::DotProduct(PA, BA);
+		const double Z = Y - L2;
+		const double X2 = (PA * L2 - BA * Y).SizeSquared();
+		const double Y2 = Y * Y * L2;
+		const double Z2 = Z * Z * L2;
+		const double K = FMath::Sign(RR) * RR * RR * X2;
+		if (FMath::Sign(Z) * A2 * Z2 > K)
+		{
+			return static_cast<float>(FMath::Sqrt(X2 + Z2) * IL2 - RB);
+		}
+		if (FMath::Sign(Y) * A2 * Y2 < K)
+		{
+			return static_cast<float>(FMath::Sqrt(X2 + Y2) * IL2 - RA);
+		}
+		return static_cast<float>((FMath::Sqrt(X2 * A2 * IL2) + Y * RR) * IL2 - RA);
+	}
+
+	/** Capsule along X at (Y, Z). */
+	float AsteroidPodDistance(const FVector& P, float X0, float X1, float Y, float Z, float Radius)
+	{
+		const float A = FMath::Min(X0 + Radius, X1 - Radius);
+		const float B = FMath::Max(X0 + Radius, X1 - Radius);
+		const FVector Closest(FMath::Clamp(static_cast<float>(P.X), A, B), Y, Z);
+		return static_cast<float>((P - Closest).Size()) - Radius;
+	}
+
+	/** A flat wing plate (quad in the XY plane at height Z, corners in order) thickened by HalfThickness. */
+	float AsteroidWingDistance(const FVector& P, const FVector2D (&Quad)[4], float Z, float HalfThickness)
+	{
+		const FVector2D Q(P.X, P.Y);
+		bool bAllLeft = true;
+		bool bAllRight = true;
+		double EdgeDistance = UE_BIG_NUMBER;
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			const FVector2D& A = Quad[Index];
+			const FVector2D& B = Quad[(Index + 1) % 4];
+			const FVector2D Edge = B - A;
+			const double Cross = FVector2D::CrossProduct(Edge, Q - A);
+			bAllLeft &= Cross >= 0.0;
+			bAllRight &= Cross <= 0.0;
+			const double LengthSq = FMath::Max(Edge.SizeSquared(), UE_SMALL_NUMBER);
+			const double T = FMath::Clamp(FVector2D::DotProduct(Q - A, Edge) / LengthSq, 0.0, 1.0);
+			EdgeDistance = FMath::Min(EdgeDistance, (Q - (A + Edge * T)).Size());
+		}
+		const double Height = FMath::Abs(P.Z - Z);
+		if (bAllLeft || bAllRight)
+		{
+			return static_cast<float>(Height) - HalfThickness;
+		}
+		return static_cast<float>(FMath::Sqrt(EdgeDistance * EdgeDistance + Height * Height)) - HalfThickness;
+	}
+
+	/** Part Index's signed distance at PointHf (hull frame, m). */
+	float AsteroidHullPartDistance(const FAsteroidHullShape& S, int32 Index, const FVector& P)
+	{
+		const FVector ConeBase(S.FuselageForeXM, 0.0f, S.FuselageCentreZM);
+		switch (Index)
+		{
+		case 0:
+			return AsteroidCylinderDistance(P, S.FuselageAftXM, S.FuselageForeXM, S.FuselageCentreZM, S.FuselageRadiusM);
+		case 1:
+			return AsteroidRoundConeDistance(P, ConeBase, S.FuselageRadiusM, S.NoseMidM, S.NoseMidRadiusM);
+		case 2:
+			return AsteroidRoundConeDistance(P, S.NoseMidM, S.NoseMidRadiusM, S.NoseTipM, S.NoseTipRadiusM);
+		case 3:
+		case 4:
+		{
+			const float Side = Index == 3 ? 1.0f : -1.0f;
+			return AsteroidPodDistance(P, S.PodAftXM, S.PodForeXM, Side * S.PodYM, S.PodZM, S.PodRadiusM);
+		}
+		default:
+		{
+			const float Side = Index == 5 ? 1.0f : -1.0f;
+			const FVector2D Quad[4] = {
+				FVector2D(S.WingRootAftXM, Side * S.WingRootYM),
+				FVector2D(S.WingRootForeXM, Side * S.WingRootYM),
+				FVector2D(S.WingTipForeXM, Side * S.WingTipYM),
+				FVector2D(S.WingRootAftXM, Side * S.WingTipYM)
+			};
+			return AsteroidWingDistance(P, Quad, S.WingZM, S.WingHalfThicknessM);
+		}
+		}
+	}
+
+	EAsteroidHullPart AsteroidHullPartKind(int32 Index)
+	{
+		return Index == 0 ? EAsteroidHullPart::Body
+			: (Index <= 2 ? EAsteroidHullPart::Cone : (Index <= 4 ? EAsteroidHullPart::Pod : EAsteroidHullPart::Wing));
+	}
+
+	/** The nearest part at PointHf (hull frame) and its signed distance. */
+	float AsteroidHullDistanceHf(const FAsteroidHullShape& S, const FVector& PointHf, int32& OutPart)
+	{
+		float Best = UE_BIG_NUMBER;
+		OutPart = 0;
+		for (int32 Index = 0; Index < AsteroidHullPartCount; ++Index)
+		{
+			const float Distance = AsteroidHullPartDistance(S, Index, PointHf);
+			if (Distance < Best)
+			{
+				Best = Distance;
+				OutPart = Index;
+			}
+		}
+		return Best;
+	}
+
+	/** Bounding sphere of the compound hull (hull frame). */
+	void AsteroidHullBounds(const FAsteroidHullShape& S, FVector& OutCentre, float& OutRadius)
+	{
+		const float MinX = FMath::Min3(S.FuselageAftXM - S.FuselageRadiusM, S.PodAftXM, S.WingRootAftXM);
+		const float MaxX = FMath::Max3(S.FuselageForeXM + S.FuselageRadiusM, static_cast<float>(S.NoseMidM.X) + S.NoseMidRadiusM,
+			static_cast<float>(S.NoseTipM.X) + S.NoseTipRadiusM);
+		OutCentre = FVector(0.5f * (MinX + MaxX), 0.0f, S.FuselageCentreZM);
+		const float HalfLength = 0.5f * (MaxX - MinX);
+		const float Body = FMath::Max3(S.FuselageRadiusM,
+			FMath::Abs(static_cast<float>(S.NoseMidM.Z) - S.FuselageCentreZM) + FMath::Abs(static_cast<float>(S.NoseMidM.Y)) + S.NoseMidRadiusM,
+			FMath::Abs(static_cast<float>(S.NoseTipM.Z) - S.FuselageCentreZM) + FMath::Abs(static_cast<float>(S.NoseTipM.Y)) + S.NoseTipRadiusM);
+		const float Across = FMath::Max3(Body,
+			S.WingTipYM + FMath::Abs(S.WingZM - S.FuselageCentreZM) + S.WingHalfThicknessM,
+			S.PodYM + S.PodRadiusM + FMath::Abs(S.PodZM - S.FuselageCentreZM));
+		OutRadius = FMath::Sqrt(HalfLength * HalfLength + Across * Across) + 1.0f;
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -133,6 +303,16 @@ void FAsteroidFieldSpec::Sanitize()
 	Fix(SideCabinShare, 0.0f, 1.0f);
 	Fix(SideThrusterShare, 0.0f, 1.0f - SideCabinShare);
 
+	HullShape.Sanitize();
+	Fix(NoseFacingDeg, 0.0f, 90.0f);
+	Fix(NoseDeadOnRho, 0.0f, 1.0f);
+	Fix(BodyTopBottomHalfAngleDeg, 0.0f, 90.0f);
+	Fix(WingThrusterShare, 0.0f, 1.0f);
+	Fix(ScrapeCabinShare, 0.0f, 1.0f);
+	Fix(ScrapeHoldShare, 0.0f, 1.0f - ScrapeCabinShare);
+	Fix(ScrapeThrusterShare, 0.0f, 1.0f - ScrapeCabinShare - ScrapeHoldShare);
+	Fix(ScrapeEngineBayShare, 0.0f, 1.0f - ScrapeCabinShare - ScrapeHoldShare - ScrapeThrusterShare);
+
 	Fix(LightKickCmS, 0.0f, 800.0f);
 	Fix(LightKickSpreadCmS, 0.0f, 400.0f);
 	Fix(HeavyKickCmS, 0.0f, 800.0f);
@@ -157,6 +337,40 @@ void FAsteroidFieldSpec::Sanitize()
 	Fix(ReaimLeadM, 100.0f, 5000.0f);
 	Fix(ReaimEveryM, 100.0f, 100000.0f);
 	Fix(ReaimMaxDriftMs, 0.0f, 200.0f);
+}
+
+void FAsteroidHullShape::Sanitize()
+{
+	auto Fix = [](float& Value, float Min, float Max)
+	{
+		Value = FMath::IsFinite(Value) ? FMath::Clamp(Value, Min, Max) : Min;
+	};
+	auto FixVector = [](FVector& Value, double Limit)
+	{
+		Value = Value.ContainsNaN() ? FVector::ZeroVector : Value.BoundToCube(Limit);
+	};
+
+	FixVector(HullFrameOriginM, 200.0);
+	Fix(FuselageAftXM, -50.0f, 100.0f);
+	Fix(FuselageForeXM, FuselageAftXM + 0.1f, 150.0f);
+	Fix(FuselageCentreZM, -20.0f, 20.0f);
+	Fix(FuselageRadiusM, 0.1f, 20.0f);
+	FixVector(NoseMidM, 200.0);
+	Fix(NoseMidRadiusM, 0.05f, FuselageRadiusM);
+	FixVector(NoseTipM, 200.0);
+	Fix(NoseTipRadiusM, 0.05f, NoseMidRadiusM);
+	Fix(PodAftXM, -50.0f, 100.0f);
+	Fix(PodForeXM, PodAftXM, 150.0f);
+	Fix(PodYM, 0.0f, 50.0f);
+	Fix(PodZM, -20.0f, 20.0f);
+	Fix(PodRadiusM, 0.05f, 10.0f);
+	Fix(WingRootAftXM, -50.0f, 100.0f);
+	Fix(WingRootForeXM, WingRootAftXM + 0.1f, 150.0f);
+	Fix(WingRootYM, 0.0f, 50.0f);
+	Fix(WingTipYM, WingRootYM + 0.1f, 60.0f);
+	Fix(WingTipForeXM, WingRootAftXM + 0.05f, WingRootForeXM);
+	Fix(WingZM, -20.0f, 20.0f);
+	Fix(WingHalfThicknessM, 0.01f, 2.0f);
 }
 
 float FAsteroidFieldSpec::GetRockRadiusM(EAsteroidRockSize Size) const
@@ -490,44 +704,257 @@ namespace AsteroidField
 		return static_cast<float>((PointShip - ClosestPointOnHullSegment(Spec, PointShip)).Size());
 	}
 
-	void SweepAgainstHull(const FAsteroidFieldSpec& Spec, const FVector& R0, const FVector& R1, float ContactRadius,
-		float& OutMinDistance, float& OutMinAlpha, float& OutContactAlpha)
+	FAsteroidHullPoint QueryHull(const FAsteroidFieldSpec& Spec, const FVector& PointShip)
 	{
 		using namespace TTMAsteroidTypesLocal;
 
-		const float Half = Spec.GetHullHalfSegmentM();
-		const FVector HullA(Spec.HullCentreOffsetM - Half, 0.0f, 0.0f);
-		const FVector HullB(Spec.HullCentreOffsetM + Half, 0.0f, 0.0f);
+		FAsteroidHullPoint Out;
+		if (!Spec.bCompoundHull)
+		{
+			const FVector Axis = ClosestPointOnHullSegment(Spec, PointShip);
+			FVector Normal = (PointShip - Axis).GetSafeNormal();
+			if (Normal.IsNearlyZero())
+			{
+				Normal = FVector::UpVector;
+			}
+			Out.DistanceM = static_cast<float>((PointShip - Axis).Size()) - Spec.HullRadiusM;
+			Out.Normal = Normal;
+			Out.SurfaceM = Axis + Normal * Spec.HullRadiusM;
+			Out.Part = EAsteroidHullPart::Body;
+			return Out;
+		}
 
-		OutMinDistance = AsteroidSegmentDistance(R0, R1, HullA, HullB, OutMinAlpha);
+		const FAsteroidHullShape& S = Spec.HullShape;
+		const FVector Hf = PointShip - S.HullFrameOriginM;
+		int32 Part = 0;
+		Out.DistanceM = AsteroidHullDistanceHf(S, Hf, Part);
+
+		// The normal: central differences of the nearest part's distance (smooth outside the part)
+		const FVector Gradient(
+			AsteroidHullPartDistance(S, Part, Hf + FVector(AsteroidNormalStepM, 0.0, 0.0)) - AsteroidHullPartDistance(S, Part, Hf - FVector(AsteroidNormalStepM, 0.0, 0.0)),
+			AsteroidHullPartDistance(S, Part, Hf + FVector(0.0, AsteroidNormalStepM, 0.0)) - AsteroidHullPartDistance(S, Part, Hf - FVector(0.0, AsteroidNormalStepM, 0.0)),
+			AsteroidHullPartDistance(S, Part, Hf + FVector(0.0, 0.0, AsteroidNormalStepM)) - AsteroidHullPartDistance(S, Part, Hf - FVector(0.0, 0.0, AsteroidNormalStepM)));
+		FVector Normal = Gradient.GetSafeNormal();
+		if (Normal.IsNearlyZero())
+		{
+			Normal = FVector::UpVector;
+		}
+		Out.Normal = Normal;
+		Out.SurfaceM = PointShip - Normal * Out.DistanceM;
+		Out.Part = AsteroidHullPartKind(Part);
+		return Out;
+	}
+
+	float DistanceToHull(const FAsteroidFieldSpec& Spec, const FVector& PointShip)
+	{
+		using namespace TTMAsteroidTypesLocal;
+
+		if (!Spec.bCompoundHull)
+		{
+			return DistanceToHullSegment(Spec, PointShip) - Spec.HullRadiusM;
+		}
+		int32 Part = 0;
+		return AsteroidHullDistanceHf(Spec.HullShape, PointShip - Spec.HullShape.HullFrameOriginM, Part);
+	}
+
+	bool FrontContactX(const FAsteroidFieldSpec& Spec, float Y, float Z, float RockRadiusM, float& OutX)
+	{
+		using namespace TTMAsteroidTypesLocal;
+
+		float FrontX = 0.0f;
+		float BackX = 0.0f;
+		if (Spec.bCompoundHull)
+		{
+			FVector Centre;
+			float Radius = 0.0f;
+			AsteroidHullBounds(Spec.HullShape, Centre, Radius);
+			Centre += Spec.HullShape.HullFrameOriginM;
+			FrontX = static_cast<float>(Centre.X) + Radius + RockRadiusM;
+			BackX = static_cast<float>(Centre.X) - Radius - RockRadiusM;
+		}
+		else
+		{
+			FrontX = Spec.HullCentreOffsetM + Spec.HullLengthM * 0.5f + RockRadiusM;
+			BackX = Spec.HullCentreOffsetM - Spec.HullLengthM * 0.5f - RockRadiusM;
+		}
+
+		// March aft from ahead of the hull, then refine (debug use only: a few hundred distance checks)
+		float Previous = FrontX;
+		for (float X = FrontX; X >= BackX; X -= AsteroidFrontMarchStepM)
+		{
+			if (DistanceToHull(Spec, FVector(X, Y, Z)) <= RockRadiusM)
+			{
+				float Touching = X;
+				float Clear = Previous;
+				for (int32 Step = 0; Step < AsteroidContactBisections && Clear > Touching; ++Step)
+				{
+					const float Mid = 0.5f * (Touching + Clear);
+					if (DistanceToHull(Spec, FVector(Mid, Y, Z)) <= RockRadiusM)
+					{
+						Touching = Mid;
+					}
+					else
+					{
+						Clear = Mid;
+					}
+				}
+				OutX = Touching;
+				return true;
+			}
+			Previous = X;
+		}
+		return false;
+	}
+
+	void SweepAgainstHull(const FAsteroidFieldSpec& Spec, const FVector& R0, const FVector& R1, float RockRadiusM,
+		float& OutMinGapM, float& OutMinAlpha, float& OutContactAlpha)
+	{
+		using namespace TTMAsteroidTypesLocal;
+
 		OutContactAlpha = -1.0f;
-		if (OutMinDistance > ContactRadius)
+		OutMinAlpha = 0.0f;
+
+		if (!Spec.bCompoundHull)
 		{
+			const float ContactRadius = Spec.HullRadiusM + RockRadiusM;
+			const float Half = Spec.GetHullHalfSegmentM();
+			const FVector HullA(Spec.HullCentreOffsetM - Half, 0.0f, 0.0f);
+			const FVector HullB(Spec.HullCentreOffsetM + Half, 0.0f, 0.0f);
+
+			const float MinDistance = AsteroidSegmentDistance(R0, R1, HullA, HullB, OutMinAlpha);
+			OutMinGapM = MinDistance - ContactRadius;
+			if (MinDistance > ContactRadius)
+			{
+				return;
+			}
+
+			// The distance from a point moving on a line to a segment is convex in time: it falls until OutMinAlpha. The
+			// first contact is the earliest time on [0, OutMinAlpha] at the contact radius.
+			if (DistanceToHullSegment(Spec, R0) <= ContactRadius)
+			{
+				OutContactAlpha = 0.0f;
+				return;
+			}
+			float Lo = 0.0f;
+			float Hi = OutMinAlpha;
+			for (int32 Step = 0; Step < AsteroidContactBisections; ++Step)
+			{
+				const float Mid = 0.5f * (Lo + Hi);
+				if (DistanceToHullSegment(Spec, FMath::Lerp(R0, R1, Mid)) <= ContactRadius)
+				{
+					Hi = Mid;
+				}
+				else
+				{
+					Lo = Mid;
+				}
+			}
+			OutContactAlpha = Hi;
 			return;
 		}
 
-		// The distance from a point moving on a line to a segment is convex in time: it falls until OutMinAlpha. The first
-		// contact is the earliest time on [0, OutMinAlpha] at the contact radius.
-		if (DistanceToHullSegment(Spec, R0) <= ContactRadius)
+		// Compound hull, in the hull frame
+		const FAsteroidHullShape& S = Spec.HullShape;
+		const FVector A = R0 - S.HullFrameOriginM;
+		const FVector B = R1 - S.HullFrameOriginM;
+
+		// Broad phase: a path far from the bounding sphere (most rocks, most steps) skips the parts
+		FVector BoundsCentre;
+		float BoundsRadius = 0.0f;
+		AsteroidHullBounds(S, BoundsCentre, BoundsRadius);
+		const FVector OnPath = FMath::ClosestPointOnSegment(BoundsCentre, A, B);
+		const float BoundsGap = static_cast<float>((OnPath - BoundsCentre).Size()) - BoundsRadius - RockRadiusM;
+		if (BoundsGap > AsteroidBroadPhaseMarginM)
 		{
-			OutContactAlpha = 0.0f;
+			const double Length = (B - A).Size();
+			OutMinAlpha = Length > UE_KINDA_SMALL_NUMBER ? static_cast<float>(FMath::Clamp((OnPath - A).Size() / Length, 0.0, 1.0)) : 0.0f;
+			OutMinGapM = BoundsGap;	// a lower bound, far beyond any near-miss or threat distance
 			return;
 		}
-		float Lo = 0.0f;
-		float Hi = OutMinAlpha;
-		for (int32 Step = 0; Step < AsteroidContactBisections; ++Step)
+
+		// Each part is convex, so its distance along the path is convex in time: golden-section for the closest approach,
+		// bisection on [0, closest] for the first touch. The hull's closest approach and first touch are the parts' minima.
+		OutMinGapM = UE_BIG_NUMBER;
+		for (int32 Part = 0; Part < AsteroidHullPartCount; ++Part)
 		{
-			const float Mid = 0.5f * (Lo + Hi);
-			if (DistanceToHullSegment(Spec, FMath::Lerp(R0, R1, Mid)) <= ContactRadius)
+			auto At = [&S, Part, &A, &B](float Alpha)
 			{
-				Hi = Mid;
-			}
-			else
+				return AsteroidHullPartDistance(S, Part, FMath::Lerp(A, B, static_cast<double>(Alpha)));
+			};
+
+			constexpr float Golden = 0.618034f;
+			float Lo = 0.0f;
+			float Hi = 1.0f;
+			float X1 = Hi - Golden * (Hi - Lo);
+			float X2 = Lo + Golden * (Hi - Lo);
+			float F1 = At(X1);
+			float F2 = At(X2);
+			for (int32 Step = 0; Step < AsteroidGoldenSteps; ++Step)
 			{
-				Lo = Mid;
+				if (F1 < F2)
+				{
+					Hi = X2;
+					X2 = X1;
+					F2 = F1;
+					X1 = Hi - Golden * (Hi - Lo);
+					F1 = At(X1);
+				}
+				else
+				{
+					Lo = X1;
+					X1 = X2;
+					F1 = F2;
+					X2 = Lo + Golden * (Hi - Lo);
+					F2 = At(X2);
+				}
 			}
+			float BestAlpha = 0.5f * (Lo + Hi);
+			float Best = At(BestAlpha);
+			const float AtStart = At(0.0f);
+			const float AtEnd = At(1.0f);
+			if (AtStart <= Best)
+			{
+				BestAlpha = 0.0f;
+				Best = AtStart;
+			}
+			if (AtEnd < Best)
+			{
+				BestAlpha = 1.0f;
+				Best = AtEnd;
+			}
+
+			const float Gap = Best - RockRadiusM;
+			if (Gap < OutMinGapM)
+			{
+				OutMinGapM = Gap;
+				OutMinAlpha = BestAlpha;
+			}
+			if (Gap > 0.0f)
+			{
+				continue;
+			}
+
+			float Contact = 0.0f;
+			if (AtStart > RockRadiusM)
+			{
+				float Clear = 0.0f;
+				float Touching = BestAlpha;
+				for (int32 Step = 0; Step < AsteroidContactBisections; ++Step)
+				{
+					const float Mid = 0.5f * (Clear + Touching);
+					if (At(Mid) <= RockRadiusM)
+					{
+						Touching = Mid;
+					}
+					else
+					{
+						Clear = Mid;
+					}
+				}
+				Contact = Touching;
+			}
+			OutContactAlpha = OutContactAlpha < 0.0f ? Contact : FMath::Min(OutContactAlpha, Contact);
 		}
-		OutContactAlpha = Hi;
 	}
 
 	EShipDamageZone ZoneForContact(const FAsteroidFieldSpec& Spec, const FVector& ContactShip, const FVector& RelVelShip,
@@ -537,6 +964,77 @@ namespace AsteroidField
 		if (RelVelShip.X > 0.0)
 		{
 			return EShipDamageZone::EngineBay;
+		}
+
+		if (Spec.bCompoundHull)
+		{
+			// 2. The part the rock touched, and which way that bit of hull faces
+			const FAsteroidHullPoint Hull = QueryHull(Spec, ContactShip);
+			const bool bPort = (ContactShip.Y - Spec.HullShape.HullFrameOriginM.Y) < 0.0;
+			const EShipDamageZone Thruster = bPort ? EShipDamageZone::ThrusterLeft : EShipDamageZone::ThrusterRight;
+			if (Hull.Part == EAsteroidHullPart::Pod)
+			{
+				return Thruster;
+			}
+			if (Hull.Part == EAsteroidHullPart::Wing)
+			{
+				return SideRoll < Spec.WingThrusterShare ? Thruster : EShipDamageZone::CargoHold;
+			}
+
+			// Dead on: a cone contact (forward of the fuselage) from a rock that came in close to the nose axis
+			if (Hull.Part == EAsteroidHullPart::Cone)
+			{
+				const FAsteroidHullShape& S = Spec.HullShape;
+				const FVector CentreHf = ContactShip - S.HullFrameOriginM;
+				const float SurfaceX = static_cast<float>((Hull.SurfaceM - S.HullFrameOriginM).X);
+				const float Off = static_cast<float>(FVector2D(CentreHf.Y, CentreHf.Z - S.FuselageCentreZM).Size());
+				if (SurfaceX > S.FuselageForeXM && Off < Spec.NoseDeadOnRho * (S.FuselageRadiusM + RockRadiusM))
+				{
+					return EShipDamageZone::Nose;
+				}
+			}
+
+			const float FacingCos = FMath::Cos(FMath::DegreesToRadians(Spec.NoseFacingDeg));
+			if (Hull.Normal.X >= FacingCos)
+			{
+				return EShipDamageZone::Nose;
+			}
+			if (Hull.Normal.X <= -FacingCos)
+			{
+				return EShipDamageZone::EngineBay;
+			}
+			const float AroundDeg = FMath::RadiansToDegrees(FMath::Atan2(static_cast<float>(Hull.Normal.Z), static_cast<float>(Hull.Normal.Y)));
+			if (FMath::Abs(AroundDeg - 90.0f) <= Spec.BodyTopBottomHalfAngleDeg)
+			{
+				return EShipDamageZone::Antenna;
+			}
+			if (FMath::Abs(AroundDeg + 90.0f) <= Spec.BodyTopBottomHalfAngleDeg)
+			{
+				return EShipDamageZone::CargoHold;
+			}
+
+			// 3. A flank hit: the rock grazes the shoulder and scrapes down the side (seeded per rock)
+			float Edge = Spec.ScrapeCabinShare;
+			if (SideRoll < Edge)
+			{
+				return bPort ? EShipDamageZone::CabinPort : EShipDamageZone::CabinStarboard;
+			}
+			Edge += Spec.ScrapeHoldShare;
+			if (SideRoll < Edge)
+			{
+				return EShipDamageZone::CargoHold;
+			}
+			Edge += Spec.ScrapeThrusterShare;
+			if (SideRoll < Edge)
+			{
+				return Thruster;
+			}
+			Edge += Spec.ScrapeEngineBayShare;
+			if (SideRoll < Edge)
+			{
+				return EShipDamageZone::EngineBay;
+			}
+			return EShipDamageZone::Nose;
 		}
 
 		// 2. Dead on: the nose
@@ -594,17 +1092,16 @@ namespace AsteroidField
 		const FVector R0 = Inverse.RotateVector(RockPos - Ship.Position);
 		const FVector W = Inverse.RotateVector(RockVel - Ship.Velocity);
 		const FVector R1 = R0 + W * AsteroidPredictHorizonS;
-		const float ContactRadius = Spec.HullRadiusM + Rock.RadiusM;
 
-		float MinDistance = 0.0f;
+		float MinGap = 0.0f;
 		float MinAlpha = 0.0f;
 		float ContactAlpha = -1.0f;
-		SweepAgainstHull(Spec, R0, R1, ContactRadius, MinDistance, MinAlpha, ContactAlpha);
+		SweepAgainstHull(Spec, R0, R1, Rock.RadiusM, MinGap, MinAlpha, ContactAlpha);
 
 		Contact.TimeToClosestS = MinAlpha * AsteroidPredictHorizonS;
-		Contact.ClosestGapM = MinDistance - ContactRadius;
+		Contact.ClosestGapM = MinGap;
 		Contact.TimeToContactS = ContactAlpha >= 0.0f ? ContactAlpha * AsteroidPredictHorizonS : -1.0f;
-		Contact.bThreat = MinDistance < ContactRadius + Spec.ThreatMarginM;
+		Contact.bThreat = MinGap < Spec.ThreatMarginM;
 	}
 
 	const TCHAR* StateName(EAsteroidFieldState State)

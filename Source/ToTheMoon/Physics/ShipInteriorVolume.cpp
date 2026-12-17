@@ -2,10 +2,12 @@
 
 #include "Physics/ShipInteriorVolume.h"
 #include "Physics/CargoCrate.h"
+#include "Cargo/HoldVolume.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/ShipRumbleCameraShake.h"
 #include "Flight/ShipNavComponent.h"
+#include "EVA/EvaGameplayAccess.h"
 #include "Components/BoxComponent.h"
 #include "Components/ArrowComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -66,10 +68,12 @@ namespace ShipInteriorVolumeLocal
 	}
 
 	/** True if Body's actor is a crate (or prop) that is secured: strapped, clamped, plugged in. */
+	/** Strapped crates and passenger bags on the hold's luggage rack: felt motion, kicks and the draft leave them alone. */
 	bool ShipVolumeIsSecured(const UPrimitiveComponent* Body)
 	{
-		const ACargoCrate* Crate = Body ? Cast<ACargoCrate>(Body->GetOwner()) : nullptr;
-		return Crate && Crate->IsSecured();
+		const AActor* Owner = Body ? Body->GetOwner() : nullptr;
+		const ACargoCrate* Crate = Cast<ACargoCrate>(Owner);
+		return (Crate && Crate->IsSecured()) || AHoldVolume::IsRackedBag(Owner);
 	}
 
 	bool ShipVolumeIsHeld(const UPrimitiveComponent* Body)
@@ -457,7 +461,7 @@ void AShipInteriorVolume::KickActor(AActor* Prop, const FVector& DeltaVelocityCm
 	// Crates and props: their own kick (ignores secured, applies their own clamp)
 	if (ACargoCrate* Crate = Cast<ACargoCrate>(Prop))
 	{
-		if (Crate->IsSecured())
+		if (Crate->IsSecured() || AHoldVolume::IsRackedBag(Crate))
 		{
 			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Kick on %s ignored (secured)"), *GetNameSafe(Prop));
 			return;
@@ -882,11 +886,25 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 	}
 
 	// ---- Draft: strength this frame ----
+	// Ship layout pass (the hold is the airlock): the CYCLE pumps the hold down before the rear door opens, so while it is
+	// vented there is no air to blow anything out; with the inner door sealed a pop drafts only the hold.
 	float DraftAccelG = 0.f;
-	if (NetState.bDrafting)
+	const bool bDraftVented = NetState.bDrafting && TTMEvaAccess::IsHoldVented(this);
+	const bool bDraftHoldOnly = NetState.bDrafting && !bDraftVented && TTMEvaAccess::IsHoldSealedOff(this);
+	if (NetState.bDrafting && !bDraftVented)
 	{
 		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
 		DraftAccelG = bInBurst ? DraftTuning.BurstAccelG : DraftTuning.SteadyAccelG;
+	}
+	if (!NetState.bDrafting)
+	{
+		bLoggedDraftVented = false;	// every draft (each door opening) logs its own "quiet" line
+	}
+	else if (bDraftVented != bLoggedDraftVented)
+	{
+		bLoggedDraftVented = bDraftVented;
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft %s"), bDraftVented ? TEXT("quiet: the hold is vented by the airlock cycle (no air)")
+			: TEXT("blowing again: the hold has air"));
 	}
 	const FVector Doorway = NetState.DraftDoorwayCentre;
 	const FVector Outward = FVector(NetState.DraftOutwardDir).GetSafeNormal();
@@ -939,8 +957,8 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 			BaseAccel += PushDir * (Shake.FloorGripRelief * ShipVolumeBodyFriction(Body) * Strength);
 		}
 
-		// Draft: toward the doorway, leaning out through it, fading with distance
-		if (DraftAccelG > 0.f)
+		// Draft: toward the doorway, leaning out through it, fading with distance (only the hold's air while bulkhead A is sealed)
+		if (DraftAccelG > 0.f && (!bDraftHoldOnly || TTMEvaAccess::IsInAirlockRoom(this, Centre)))
 		{
 			const FVector ToDoor = Doorway - Centre;
 			const float Distance = ToDoor.Size();
@@ -1048,8 +1066,22 @@ bool AShipInteriorVolume::ProbeBodyEmbedded(const UPrimitiveComponent* Body) con
 	const FTransform& Transform = Body->GetComponentTransform();
 	const FVector Centre = Transform.GetLocation() + Transform.GetRotation().RotateVector(LocalBox.GetCenter());
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeEmbedProbe), false, Body->GetOwner());
-	return World->OverlapAnyTestByObjectType(Centre, Transform.GetRotation(), FCollisionObjectQueryParams(ECC_WorldStatic),
+	TArray<FOverlapResult> Overlaps;
+	World->OverlapMultiByObjectType(Overlaps, Centre, Transform.GetRotation(), FCollisionObjectQueryParams(ECC_WorldStatic),
 		FCollisionShape::MakeBox(ProbeHalf), Params);
+	// Only hull that blocks this body counts: pawn-only walls (the rear door's PawnBlocker in space) and other static
+	// shapes the body passes through are not "the hull"
+	const ECollisionChannel BodyChannel = Body->GetCollisionObjectType();
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		const UPrimitiveComponent* Other = Overlap.GetComponent();
+		if (Other && Other->GetCollisionResponseToChannel(BodyChannel) == ECR_Block
+			&& Body->GetCollisionResponseToChannel(Other->GetCollisionObjectType()) == ECR_Block)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 FTransform AShipInteriorVolume::FindRescueTransform(const UPrimitiveComponent* Body, const FLooseBodyGuard& Guard, bool bUseSafe) const
@@ -1426,7 +1458,7 @@ float AShipInteriorVolume::ComputeCameraScale(double Now) const
 		const FShipShakeParams& Shake = NetState.Shake;
 		Scale += ComputeShakeEnvelope(Shake, Now - NetState.ShakeStartServerTime) * Shake.Intensity * Shake.CameraShakeScale;
 	}
-	if (NetState.bDrafting)
+	if (NetState.bDrafting && !TTMEvaAccess::IsHoldVented(this))
 	{
 		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
 		Scale += bInBurst ? DraftTuning.CameraBurstScale : DraftTuning.CameraSteadyScale;

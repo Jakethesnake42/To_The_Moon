@@ -9,6 +9,7 @@
 #include "Damage/AirLeakComponent.h"
 #include "Physics/RepairPhysicsComponent.h"
 #include "Flight/ShipNavComponent.h"
+#include "EVA/EvaMovement.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
@@ -127,6 +128,8 @@ void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLi
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedPassengerCarryMode, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedShove, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaRailIndex, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaFlags, COND_SkipOwner);
 }
 
 uint8 UToTheMoonCharacterMovementComponent::QuantizeCarrySpeed(float Multiplier)
@@ -151,7 +154,9 @@ float UToTheMoonCharacterMovementComponent::GetMaxSpeed() const
 	case MOVE_Walking:
 	case MOVE_NavWalking:
 	case MOVE_Falling:
-		return Base * GetCarrySpeedMultiplier() * GetPassengerSpeedMultiplier(ToTheMoonMovementLocal::TTMMovePassengerModeFromByte(PassengerMoveMode));
+		// F6a: x0.8 in a suit (the move's suited flag, so it is predicted)
+		return Base * GetCarrySpeedMultiplier() * GetPassengerSpeedMultiplier(ToTheMoonMovementLocal::TTMMovePassengerModeFromByte(PassengerMoveMode))
+			* FEvaMovementSim::GetWalkSpeedMultiplier(*this);
 	default:
 		return Base;
 	}
@@ -188,6 +193,7 @@ void UToTheMoonCharacterMovementComponent::ControlledCharacterMove(const FVector
 	{
 		PullLocalCarryState();
 		PullLocalRollState();
+		PullLocalEvaState();
 
 		// F5d: a server shove waiting for us starts this move (the saved move and the move data carry it, so replays
 		// redo it and the server applies the same shove when it simulates this move)
@@ -422,6 +428,9 @@ void UToTheMoonCharacterMovementComponent::UpdateCharacterStateBeforeMovement(fl
 			Leak->ServerNotifyCorkJump(CharacterOwner);
 		}
 	}
+
+	// F6a: EVA transitions (through the open hatch, into the airlock room, grab / let go of a rail, push off, puffs)
+	FEvaMovementSim::UpdateState(*this, DeltaSeconds);
 }
 
 FVector UToTheMoonCharacterMovementComponent::GetNavFeltDriftVelocity() const
@@ -469,6 +478,12 @@ FVector UToTheMoonCharacterMovementComponent::ScaleInputAcceleration(const FVect
 		return FVector::ZeroVector;
 	}
 	const FVector Scaled = Super::ScaleInputAcceleration(InputAcceleration);
+
+	// F6a: outside, the input is only the rail controls (no drift, no recoil: the EVA modes have their own felt push)
+	if (IsOutside())
+	{
+		return Scaled;
+	}
 
 	// Only new local moves come through here (the server and replays use the acceleration saved in the move), so the
 	// drift is part of the predicted move like the player's own stick. Its size asks for DriftSpeed through the analog
@@ -662,6 +677,9 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 
 		// F2 scripted roll: the client's gravity angle, if close to the server's
 		ServerResolveClientRoll(CarryData ? CarryData->bRollActive : false, CarryData ? CarryData->RollQ : 0);
+
+		// F6a EVA: the client's inputs, felt push and tether limit, validated
+		ServerResolveClientEva(CarryData);
 		ApplyRollMoveGravity();
 
 		// F5d: the move the client applied our shove on gets the same shove here (our velocity, not the client's)
@@ -1071,6 +1089,7 @@ void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevel
 	// Server, remote player: a teleport between its moves (a debug command RPC, a timer) shows up here at the latest
 	CheckServerDisplacement(TEXT("tick"));
 	ServerCheckShoveTimeout();
+	ServerTrackSuit();
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	TrackServerLocation();	// based movement (standing on a moving crate) moves it inside the tick
 	UpdateClientCrateStandIgnores();
@@ -1613,6 +1632,14 @@ void FSavedMove_ToTheMoon::Clear()
 	ShoveId = 0;
 	ShoveVelocity = FVector::ZeroVector;
 	ShoveSlideLeft = 0.f;
+	bEvaStart = false;
+	EvaFlags = 0;
+	EvaFeltX = 0;
+	EvaFeltY = 0;
+	EvaLimitCm = 0;
+	EvaRailIndex = 255;
+	EvaPuffTokens = -1.f;
+	EvaRegrabLeft = 0.f;
 }
 
 void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData)
@@ -1629,6 +1656,14 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		ShoveId = Movement->ShoveMoveId;
 		ShoveVelocity = Movement->ShoveMoveVelocity;
 		ShoveSlideLeft = Movement->ShoveSlideRemaining;
+		bEvaStart = Movement->IsOutside();
+		EvaFlags = Movement->EvaMoveFlags;
+		EvaFeltX = Movement->EvaMoveFeltX;
+		EvaFeltY = Movement->EvaMoveFeltY;
+		EvaLimitCm = Movement->EvaMoveLimitCm;
+		EvaRailIndex = Movement->EvaRailIndex;
+		EvaPuffTokens = Movement->EvaPuffTokens;
+		EvaRegrabLeft = Movement->EvaRegrabLeft;
 	}
 }
 
@@ -1653,6 +1688,26 @@ void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
 		{
 			Movement->Launch(ShoveVelocity);
 		}
+		// F6a EVA: the move's inputs and the EVA state it started from
+		Movement->EvaMoveFlags = EvaFlags;
+		Movement->EvaMoveFeltX = EvaFeltX;
+		Movement->EvaMoveFeltY = EvaFeltY;
+		Movement->EvaMoveLimitCm = EvaLimitCm;
+		Movement->EvaMoveView = UToTheMoonCharacterMovementComponent::QuantizeEvaView(SavedControlRotation);
+		Movement->EvaRailIndex = EvaRailIndex;
+		Movement->EvaPuffTokens = EvaPuffTokens;
+		Movement->EvaRegrabLeft = EvaRegrabLeft;
+	}
+}
+
+void FSavedMove_ToTheMoon::PostUpdate(ACharacter* C, EPostUpdateMode PostUpdateMode)
+{
+	Super::PostUpdate(C, PostUpdateMode);
+	// F6a B2: tell the server this move puffed (it never puffs a move the owner refused)
+	const UToTheMoonCharacterMovementComponent* Movement = C ? Cast<UToTheMoonCharacterMovementComponent>(C->GetCharacterMovement()) : nullptr;
+	if (PostUpdateMode == PostUpdate_Record && Movement && Movement->bEvaMovePuffed)
+	{
+		EvaFlags |= TTMEvaMoveFlag::Puff;
 	}
 }
 
@@ -1661,7 +1716,10 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 	const FSavedMove_ToTheMoon* Other = static_cast<const FSavedMove_ToTheMoon*>(NewMove.Get());
 	if (CarrySpeedQ != Other->CarrySpeedQ || bCarryNoJump != Other->bCarryNoJump || CarryRequestId != Other->CarryRequestId
 		|| PassengerMode != Other->PassengerMode || bRollActive != Other->bRollActive || RollQ != Other->RollQ
-		|| ShoveId != 0 || Other->ShoveId != 0 || ShoveSlideLeft > 0.f || Other->ShoveSlideLeft > 0.f)
+		|| ShoveId != 0 || Other->ShoveId != 0 || ShoveSlideLeft > 0.f || Other->ShoveSlideLeft > 0.f
+		// F6a: never outside (the EVA start state of the older move would be lost), nor across an EVA input change
+		|| bEvaStart || Other->bEvaStart || EvaFlags != Other->EvaFlags || EvaFeltX != Other->EvaFeltX || EvaFeltY != Other->EvaFeltY
+		|| EvaLimitCm != Other->EvaLimitCm)
 	{
 		return false;
 	}
@@ -1679,7 +1737,7 @@ bool FSavedMove_ToTheMoon::IsImportantMove(const FSavedMovePtr& LastAckedMove) c
 	if (const FSavedMove_ToTheMoon* Acked = static_cast<const FSavedMove_ToTheMoon*>(LastAckedMove.Get()))
 	{
 		if (CarrySpeedQ != Acked->CarrySpeedQ || bCarryNoJump != Acked->bCarryNoJump || PassengerMode != Acked->PassengerMode
-			|| bRollActive != Acked->bRollActive)
+			|| bRollActive != Acked->bRollActive || EvaFlags != Acked->EvaFlags)
 		{
 			return true;
 		}
@@ -1706,6 +1764,11 @@ void FToTheMoonCharacterNetworkMoveData::ClientFillNetworkMoveData(const FSavedM
 	bRollActive = Move.bRollActive;
 	RollQ = Move.RollQ;
 	ShoveId = Move.ShoveId;
+	EvaFlags = Move.EvaFlags;
+	EvaFeltX = Move.EvaFeltX;
+	EvaFeltY = Move.EvaFeltY;
+	EvaLimitCm = Move.EvaLimitCm;
+	EvaRailIndex = Move.bEvaStart ? Move.EvaRailIndex : 255;
 }
 
 bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType)
@@ -1741,6 +1804,9 @@ bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& 
 	{
 		ShoveId = 0;
 	}
+
+	// F6a EVA: one bit when there is nothing (inside, no suit, no tether), else the flags and what they need
+	FEvaMovementSim::SerializeMoveData(Ar, EvaFlags, EvaFeltX, EvaFeltY, EvaLimitCm, EvaRailIndex);
 
 	return bSuperOk && !Ar.IsError();
 }

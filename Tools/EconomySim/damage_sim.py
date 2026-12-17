@@ -88,8 +88,19 @@ SPOTTER_MULT = 0.7            # 3+ players: a spotter on the scope calls what th
 # Flying a damaged ship is harder: multipliers on the pilot's hit chance for the rest of the field
 BLIND_MULT, NO_RADAR_MULT, DENTED_RADAR_MULT, THRUSTER_MULT, JUNK_MULT = 1.3, 1.4, 1.1, 1.15, 1.1
 CHASE_MULT, CHASE_NEAR_P, CHASE_DRIFTER_NEAR = 1.5, 0.95, 1.0   # a pilot who flies close for "What a ride!"
-ZONE_WEIGHTS = {"Nose": 0.25, "Antenna": 0.15, "CargoHold": 0.15, "CabinPort": 0.11, "CabinStarboard": 0.11,
-                "ThrusterLeft": 0.09, "ThrusterRight": 0.09, "EngineBay": 0.05}   # F4.3, until the soak histogram
+# The 26 m ship (Docs/ShipLayout_Plan.md, 17 Dec 2026): physics-netcode's compound hit shape (nose cone, cabin, hold,
+# wings, pods) against the old 15 m capsule, same Monte Carlo: hit chance per crosser 0.508 / 0.530 at 120 m/s,
+# 0.509 / 0.520 at 200 m/s, 0.559 / 0.569 at 40 m/s. The measured AUTO rates above came from the old ship, so every hit
+# chance (AUTO and pilot) is x SHIP_HIT_SCALE for its speed. --old-ship restores the 15 m capsule.
+SHIP_HIT_SCALE = {"cruise": 0.508 / 0.530, "full": 0.509 / 0.520, "crawl": 0.559 / 0.569}
+# Zone shares of AUTO hits at 120 m/s on the 26 m ship (the same Monte Carlo with physics-netcode's dead-on nose rule,
+# tune2.py, 17 Dec 2026; normalised). F4.3 shares on the old ship:
+# Nose 25, Antenna 15, CargoHold 15, each cabin 11, each thruster 9, EngineBay 5 (--old-ship).
+ZONE_WEIGHTS_OLD = {"Nose": 0.25, "Antenna": 0.15, "CargoHold": 0.15, "CabinPort": 0.11, "CabinStarboard": 0.11,
+                    "ThrusterLeft": 0.09, "ThrusterRight": 0.09, "EngineBay": 0.05}
+_ZW = {"Nose": 0.246, "Antenna": 0.146, "CargoHold": 0.159, "CabinPort": 0.118, "CabinStarboard": 0.115,
+       "ThrusterLeft": 0.083, "ThrusterRight": 0.084, "EngineBay": 0.049}
+ZONE_WEIGHTS = {z: v / sum(_ZW.values()) for z, v in _ZW.items()}
 # Near misses: a rock passing within 12 m of the hull surface. On AUTO every crosser that misses passes inside that
 # (miss distance < 2 x (3.2 + r) from the axis); only the large one can pass wider (91% inside). A pilot's dodge clears
 # the threat zone by a margin: about half of the dodged rocks still pass within 12 m. Drifters sit at least 8 m off the
@@ -460,7 +471,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                     junk_on += 1                              # SetNoseJunk: a splat, no damage, no kick
                 continue
             if flying:
-                ph = skill * SPEED_MULT[mode]
+                ph = skill * SPEED_MULT[mode] * SHIP_HIT_SCALE[mode]
                 if chase:
                     ph *= CHASE_MULT
                 if spotter:
@@ -478,7 +489,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                         ph *= THRUSTER_MULT
                 ph = min(ph, 0.95)
             else:
-                ph = HIT_P_AUTO[size] if isinstance(HIT_P_AUTO, dict) else HIT_P_AUTO
+                ph = (HIT_P_AUTO[size] if isinstance(HIT_P_AUTO, dict) else HIT_P_AUTO) * SHIP_HIT_SCALE["cruise"]
             if rng.random(f"dmg.rock{k}.hit") < ph:
                 contacts += 1
                 if tr - last_damage_t < cfg["Field.InvulnerableSeconds"]:
@@ -1017,6 +1028,8 @@ def main():
     ap.add_argument("--near-scale", type=float, default=None,
                     help=f"x every near-miss chance (default {NEAR_SCALE}; 1.0 = the F4.13 geometry)")
     ap.add_argument("--rail-pops", type=int, default=None, help="tie-down points a run can pop (1 Must, 3 Should)")
+    ap.add_argument("--old-ship", action="store_true",
+                    help="the 15 m capsule (hit chances x1, the F4.3 zone shares) instead of the 26 m ship")
     ap.add_argument("--zone-shares", default="", help="e.g. Nose=0.25,Antenna=0.15,... (the F4.9 soak histogram)")
     ap.add_argument("--m3", default=os.path.join(HERE, "..", "..", "Data", "Milestone3_Economy.csv"))
     ap.add_argument("--m4", default=os.path.join(HERE, "..", "..", "Data", "Milestone4_Passengers.csv"))
@@ -1037,6 +1050,10 @@ def main():
     CROSSER_SIZES["solo"] = CROSSER_SIZES["solo"][:int(cfg["Field.CrosserCountSolo"])]
     OPT.update(late_fee=not args.no_late_fee, ride=not args.no_ride, windshield_fee=args.windshield_fee,
                loose_mult=args.loose_mult)
+    if args.old_ship:
+        SHIP_HIT_SCALE.update(cruise=1.0, full=1.0, crawl=1.0)
+        ZONE_WEIGHTS.clear()
+        ZONE_WEIGHTS.update(ZONE_WEIGHTS_OLD)
     if args.zone_shares:
         sh = {k.strip(): float(v) for k, v in (kv.split("=") for kv in args.zone_shares.split(","))}
         tot = sum(sh.values())
@@ -1053,7 +1070,9 @@ def main():
           f"{cfg['LateArrivalFee'] if OPT['late_fee'] else 0:.0f} | What a ride {'on' if OPT['ride'] else 'off'} | "
           f"windshield fee {OPT['windshield_fee']:.0f} | hazard pay {cfg.get('Field.HazardPay', 0):.0f} a field leg | "
           f"best possible net {cargo.best_possible_net(cfg):.0f} + hazard pay")
-    print("Zone shares: " + ", ".join(f"{z} {ZONE_WEIGHTS[z]*100:.0f}%" for z in ZONES))
+    print(f"Ship: {'15 m capsule (--old-ship)' if args.old_ship else '26 m layout'}, hit chances x"
+          + ", ".join(f"{k} {v:.3f}" for k, v in SHIP_HIT_SCALE.items()) + " | Zone shares: "
+          + ", ".join(f"{z} {ZONE_WEIGHTS[z]*100:.1f}%" for z in ZONES))
     ap_txt = (", ".join(f"{k} {v:.2f}" for k, v in HIT_P_AUTO.items()) if isinstance(HIT_P_AUTO, dict)
               else f"{HIT_P_AUTO:.2f} every size")
     print(f"AUTO contact chance per crosser: {ap_txt} | pilot hit chances x{PILOT_THREAT_SCALE:.2f} ("

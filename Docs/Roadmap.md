@@ -12,10 +12,17 @@ Milestones and what's next. The main session keeps this current with Jake.
    the inside walls and the outer hull, a Hull Status Board, asteroid hazards, inside repairs and EVA outside
    repairs. Stages F1-F7 in `Docs/ShipFlightDamage_Plan.md` — in progress: F1 started 16 Dec 2026. Build spec for
    F6 (airlock and EVA, three PRs): `Docs/EVA_Plan.md` (17 Dec 2026)
+   - **Ship layout pass (before F6a ships; Jake, 17 Dec 2026):** one rear door that is both the cargo door and the
+     airlock's outer hatch (the hold is the airlock), a symmetrical hull with two engines under the wings at the back,
+     bigger see-through windows, a cockpit room with a copilot seat, a pointed nose with a slanted windshield. The F6a
+     PR is held until the new layout is in both test levels and retested; F6b and F6c follow on the new ship. Spec and
+     work order: `Docs/ShipLayout_Plan.md` (stages L1-L4).
 5. Mixed runs and the reward loop (cosmetics, ship upgrades) — not started. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
    `Docs/SideGigs_Plan.md`. The reward loop itself (bank, shop, upgrades) still needs a spec. Asteroid avoidance (old stage 15) and
-   EVA (old stage 16) moved into milestone 4F.
+   EVA (old stage 16) moved into milestone 4F. **First ship upgrade planned: the roof pillbox asteroid blaster** (Jake,
+   17 Dec 2026; a glass dome on the roof, E to snap in, shoot rocks in the field), stages P1-P3 in
+   `Docs/ShipLayout_Plan.md` section 11. Its roof mount is built (capped) in the 4F layout pass.
 
 Mission phases for milestones 3-5 (boarding, checks, stowaways, services, unload, refuel hose, side gigs) are staged in `Docs/MissionFlow_Plan.md` (Build stages).
 

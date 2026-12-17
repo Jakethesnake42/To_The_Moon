@@ -1,3 +1,5 @@
+> **Superseded as the source (merge note, claude/f6-eva):** the current sources are `Docs/Art/EVA_Brief.md` and `Docs/ShipLayout_Plan.md`; this brief's set now builds and imports as `HullExterior` / `HazardsEVA` (see Art/FirstPlayable/README.md, "PR 25 set").
+
 # Art brief: outside hull damage, EVA, airlock and outside repair tools (milestone 4F, stage F6)
 
 **For:** pipeline-artist (built), editor-operator (import and placement), gameplay-coder / physics-netcode (sockets and

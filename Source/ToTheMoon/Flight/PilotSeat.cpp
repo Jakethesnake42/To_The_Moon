@@ -34,6 +34,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
+#include "EVA/EvaAirlock.h"
 
 #define LOCTEXT_NAMESPACE "PilotSeat"
 
@@ -68,9 +69,12 @@ namespace TTMPilotSeatLocal
 		return Seats;
 	}
 
+	/** The player's display name (what the scoreboard shows), else the pawn's object name. */
 	FString DescribePilot(const APawn* Pawn)
 	{
-		return GetNameSafe(Pawn ? Pawn->GetPlayerState() : nullptr);
+		const APlayerState* State = Pawn ? Pawn->GetPlayerState() : nullptr;
+		const FString Name = State ? State->GetPlayerName() : FString();
+		return !Name.IsEmpty() ? Name : (Pawn ? Pawn->GetName() : FString(TEXT("someone")));
 	}
 
 	void TellPilot(APlayerController* User, const FText& Message)
@@ -163,7 +167,7 @@ void APilotSeat::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
 
-	TTMFlightDeckAssets::ApplyMesh(SeatMesh, SeatMeshAsset);
+	ApplySeatMesh();
 	SnapPointsToSockets();
 }
 
@@ -174,7 +178,7 @@ void APilotSeat::BeginPlay()
 	TTMPilotSeatLocal::PilotSeatRegistry().AddUnique(this);
 
 	// The mesh may have been imported after the seat was placed
-	TTMFlightDeckAssets::ApplyMesh(SeatMesh, SeatMeshAsset);
+	ApplySeatMesh();
 	SnapPointsToSockets();
 
 	// Initial replicated values arrive before BeginPlay and never fire OnRep: seed the sound counter, then pose
@@ -204,6 +208,31 @@ void APilotSeat::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+void APilotSeat::ApplySeatMesh()
+{
+	bUsingFallbackMesh = false;
+	if (!SeatMesh)
+	{
+		return;
+	}
+	if (UStaticMesh* Own = TTMFlightDeckAssets::LoadMeshIfPresent(SeatMeshAsset))
+	{
+		if (SeatMesh->GetStaticMesh() != Own)
+		{
+			SeatMesh->SetStaticMesh(Own);
+		}
+		return;
+	}
+	if (UStaticMesh* Fallback = TTMFlightDeckAssets::LoadMeshIfPresent(FallbackSeatMeshAsset))
+	{
+		if (SeatMesh->GetStaticMesh() != Fallback)
+		{
+			SeatMesh->SetStaticMesh(Fallback);
+		}
+		bUsingFallbackMesh = true;
+	}
+}
+
 void APilotSeat::SnapPointsToSockets()
 {
 	if (!bSnapPointsToMeshSockets || !SeatMesh)
@@ -217,7 +246,7 @@ void APilotSeat::SnapPointsToSockets()
 		{
 			return;
 		}
-		if (SeatMesh->DoesSocketExist(Socket))
+		if (!bUsingFallbackMesh && SeatMesh->DoesSocketExist(Socket))
 		{
 			Point->AttachToComponent(SeatMesh, FAttachmentTransformRules::KeepRelativeTransform, Socket);
 			Point->SetRelativeTransform(FTransform::Identity);
@@ -229,8 +258,8 @@ void APilotSeat::SnapPointsToSockets()
 		}
 	};
 	Snap(SitPoint, TTMPilotSeatLocal::PilotSeatSitSocket, TTMPilotSeatLocal::PilotSeatSitFallback);
-	Snap(PilotEye, TTMPilotSeatLocal::PilotSeatEyeSocket, TTMPilotSeatLocal::PilotSeatEyeFallback);
-	Snap(ExitPoint, TTMPilotSeatLocal::PilotSeatExitSocket, TTMPilotSeatLocal::PilotSeatExitFallback);
+	Snap(PilotEye, EyeSocketName, TTMPilotSeatLocal::PilotSeatEyeFallback);
+	Snap(ExitPoint, TTMPilotSeatLocal::PilotSeatExitSocket, ExitPointFallback);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -432,14 +461,14 @@ void APilotSeat::Tick(float DeltaSeconds)
 
 FText APilotSeat::GetUsePrompt() const
 {
-	return LOCTEXT("PromptSit", "Sit in the pilot seat");
+	return bCopilotSeat ? LOCTEXT("PromptSitCopilot", "Sit in the copilot seat") : LOCTEXT("PromptSit", "Sit in the pilot seat");
 }
 
 FText APilotSeat::GetUsePromptFor(const APlayerController* User) const
 {
 	if (User && SeatState.Pawn && SeatState.Pawn == User->GetPawn())
 	{
-		return LOCTEXT("PromptLeave", "Leave the pilot seat");
+		return bCopilotSeat ? LOCTEXT("PromptLeaveCopilot", "Leave the copilot seat") : LOCTEXT("PromptLeave", "Leave the pilot seat");
 	}
 	return GetUsePrompt();
 }
@@ -474,11 +503,15 @@ bool APilotSeat::CanStartUse(APlayerController* User, FText& OutRefusal) const
 
 	if (SeatState.Pawn)
 	{
-		OutRefusal = FText::Format(LOCTEXT("RefuseTaken", "[Ship] {0} is in the pilot seat."), FText::FromString(TTMPilotSeatLocal::DescribePilot(SeatState.Pawn)));
+		OutRefusal = FText::Format(bCopilotSeat ? LOCTEXT("RefuseTakenCopilot", "[Ship] {0} is in the copilot seat.") : LOCTEXT("RefuseTaken", "[Ship] {0} is in the pilot seat."),
+			FText::FromString(TTMPilotSeatLocal::DescribePilot(SeatState.Pawn)));
 		return false;
 	}
 	if (FindSeatOccupiedBy(Pawn))
 	{
+		// Seated in the other seat: no swapping across the pedestal
+		OutRefusal = bCopilotSeat ? LOCTEXT("RefuseSeatedCopilot", "[Ship] Get up first ([Space]), then take the copilot seat.")
+			: LOCTEXT("RefuseSeatedPilot", "[Ship] Get up first ([Space]), then take the pilot seat.");
 		return false;
 	}
 
@@ -562,7 +595,11 @@ bool APilotSeat::ServerSit(APlayerController* User, FText& OutRefusal)
 	Pawn->OnDestroyed.AddUniqueDynamic(this, &APilotSeat::HandleSeatedPawnDestroyed);
 
 	UShipNavComponent* Nav = UShipNavComponent::Get(this);
-	if (Nav)
+	if (bCopilotSeat)
+	{
+		// The copilot never takes the nav controls (eyes and hands for the pilot)
+	}
+	else if (Nav)
 	{
 		Nav->SetPilot(Pawn);
 	}
@@ -598,7 +635,7 @@ void APilotSeat::ServerLeave(const TCHAR* Why, bool bMoveToExit)
 	BoundPawn.Reset();
 
 	UShipNavComponent* Nav = UShipNavComponent::Get(this);
-	if (Nav)
+	if (Nav && !bCopilotSeat)
 	{
 		// Only clears the nav pilot if it is still this pawn (NavPilot debug may have handed it to someone else)
 		Nav->ClearPilot(Pawn);
@@ -622,7 +659,7 @@ void APilotSeat::ServerLeave(const TCHAR* Why, bool bMoveToExit)
 		Exit = Pawn->GetActorLocation();
 	}
 
-	const bool bDrifting = Nav && !Nav->IsAutopilotOn() && Nav->GetNavMode() == EShipNavMode::Flight;
+	const bool bDrifting = !bCopilotSeat && Nav && !Nav->IsAutopilotOn() && Nav->GetNavMode() == EShipNavMode::Flight;
 	APlayerController* PC = bPawnAlive ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
 
 	UE_LOG(LogShipNav, Log, TEXT("[Deck] %s leaves %s: %s%s."), *TTMPilotSeatLocal::DescribePilot(bPawnAlive ? Pawn : nullptr), *GetName(), Why,
@@ -671,7 +708,7 @@ void APilotSeat::ServerCheckSeated()
 		return;
 	}
 	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
-	if (Nav && Nav->GetPilotPawn() != Pawn)
+	if (!bCopilotSeat && Nav && Nav->GetPilotPawn() != Pawn)
 	{
 		ServerLeave(TEXT("someone else has the nav controls"));
 		return;
@@ -744,10 +781,14 @@ void APilotSeat::BuildPilotInput()
 		return Action;
 	};
 
-	PitchAction = MakeAction(TEXT("IA_PilotPitch"), EInputActionValueType::Axis1D, true);
-	RollAction = MakeAction(TEXT("IA_PilotRoll"), EInputActionValueType::Axis1D, true);
-	ThrottleRateAction = MakeAction(TEXT("IA_PilotThrottleRate"), EInputActionValueType::Axis1D, true);
-	ThrottleStepAction = MakeAction(TEXT("IA_PilotThrottleStep"), EInputActionValueType::Axis1D, false);
+	// The copilot has no flying keys (it never takes the nav controls): only Space to get up and busy hands
+	if (!bCopilotSeat)
+	{
+		PitchAction = MakeAction(TEXT("IA_PilotPitch"), EInputActionValueType::Axis1D, true);
+		RollAction = MakeAction(TEXT("IA_PilotRoll"), EInputActionValueType::Axis1D, true);
+		ThrottleRateAction = MakeAction(TEXT("IA_PilotThrottleRate"), EInputActionValueType::Axis1D, true);
+		ThrottleStepAction = MakeAction(TEXT("IA_PilotThrottleStep"), EInputActionValueType::Axis1D, false);
+	}
 	LeaveAction = MakeAction(TEXT("IA_PilotLeave"), EInputActionValueType::Boolean, false);
 	HandsBusyAction = MakeAction(TEXT("IA_PilotHandsBusy"), EInputActionValueType::Boolean, false);
 
@@ -755,6 +796,10 @@ void APilotSeat::BuildPilotInput()
 	UInputMappingContext* Context = PilotMappingContext;
 	auto Map = [Context](UInputAction* Action, const FKey& Key, bool bNegate, bool bDeadZone)
 	{
+		if (!Action)
+		{
+			return;
+		}
 		FEnhancedActionKeyMapping& Mapping = Context->MapKey(Action, Key);
 		if (bDeadZone)
 		{
@@ -864,13 +909,16 @@ void APilotSeat::BeginLocalPilot(APawn* Pawn)
 	{
 		if (UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(InputComponent))
 		{
-			Input->BindAction(PitchAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotPitch);
-			Input->BindAction(PitchAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotPitchReleased);
-			Input->BindAction(RollAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotRoll);
-			Input->BindAction(RollAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotRollReleased);
-			Input->BindAction(ThrottleRateAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotThrottleRate);
-			Input->BindAction(ThrottleRateAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotThrottleRateReleased);
-			Input->BindAction(ThrottleStepAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotThrottleStep);
+			if (!bCopilotSeat)
+			{
+				Input->BindAction(PitchAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotPitch);
+				Input->BindAction(PitchAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotPitchReleased);
+				Input->BindAction(RollAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotRoll);
+				Input->BindAction(RollAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotRollReleased);
+				Input->BindAction(ThrottleRateAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotThrottleRate);
+				Input->BindAction(ThrottleRateAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotThrottleRateReleased);
+				Input->BindAction(ThrottleStepAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotThrottleStep);
+			}
 			Input->BindAction(LeaveAction, ETriggerEvent::Started, this, &APilotSeat::OnPilotLeave);
 		}
 		else
@@ -985,6 +1033,12 @@ void APilotSeat::UpdateLocalPilot(float DeltaSeconds)
 		}
 	}
 
+	// The copilot sends no pilot input (the nav controls are the pilot's)
+	if (bCopilotSeat)
+	{
+		return;
+	}
+
 	// The yoke follows the keys (or sticks) quickly and springs back to centre when they are let go
 	const float Dt = FMath::Max(DeltaSeconds, 0.0f);
 	LocalYoke.X = FMath::FInterpConstantTo(LocalYoke.X, PitchKeys, Dt, FMath::IsNearlyZero(PitchKeys) ? YokeReturnPerSecond : YokeRampPerSecond);
@@ -1070,7 +1124,7 @@ bool APilotSeat::GetLocalPilotControls(const UObject* WorldContextObject, FVecto
 	for (const TWeakObjectPtr<APilotSeat>& Weak : TTMPilotSeatLocal::PilotSeatRegistry())
 	{
 		const APilotSeat* Seat = Weak.Get();
-		if (Seat && Seat->bLocalPilotActive && Seat->GetWorld() == World)
+		if (Seat && Seat->bLocalPilotActive && !Seat->bCopilotSeat && Seat->GetWorld() == World)
 		{
 			OutYoke = Seat->LocalYoke;
 			OutThrottleLever = Seat->LocalThrottleLever;
@@ -1112,6 +1166,33 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 
 	const bool bAuto = Nav->IsAutopilotOn();
 	const EShipNavMode Mode = Nav->GetNavMode();
+
+	// Ship layout L3: the copilot reads what the pilot reads (read-only), and works AUTO and the radar RANGE by hand
+	if (Seat->IsCopilotSeat())
+	{
+		const UShipDamageComponent* CopilotDamage = UShipDamageComponent::Get(PC);
+		const int32 CopilotHull = CopilotDamage ? FMath::RoundToInt(CopilotDamage->GetHullIntegrity01() * 100.0f) : 100;
+		OutLines.Add(FString::Printf(TEXT("COPILOT  |  %s  |  %.0f m/s  |  fuel %.0f%%  |  hull %d%%%s"),
+			bAuto ? TEXT("AUTO ON") : TEXT("AUTO OFF"), Nav->GetSpeedMs(), Nav->GetFuelPercent(), CopilotHull,
+			CopilotDamage && CopilotDamage->IsTowed() ? TEXT(" (TOWED)") : TEXT("")));
+		FString CopilotCrewLine;
+		if (AEvaAirlock::BuildPilotPanelLine(PC, CopilotCrewLine))
+		{
+			OutLines.Add(CopilotCrewLine);
+		}
+		if (bShowKeys)
+		{
+			OutLines.Add(FString::Printf(TEXT("[%s] on AUTO or the radar RANGE knob: use them   [%s] elsewhere or [Space]: leave the seat"), *UseKey, *UseKey));
+		}
+		else
+		{
+			OutLines.Add(TEXT("[Space]: leave the seat"));
+		}
+		OutLines.Add(Mode == EShipNavMode::Flight ? TEXT("Eyes on the radar and the board: call the rocks and the damage.")
+			: TEXT("The pilot flies; you call what you see."));
+		return true;
+	}
+
 	FString AutoText;
 	if (bAuto && !Nav->CanToggleAutopilot())
 	{
@@ -1136,6 +1217,12 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 	OutLines.Add(FString::Printf(TEXT("PILOT  |  %s  |  throttle %d%%  |  %.0f m/s  |  fuel %.0f%%  |  hull %d%%%s"),
 		*AutoText, FMath::RoundToInt(Lever * 100.0f), Nav->GetSpeedMs(), Nav->GetFuelPercent(), HullPercent,
 		Damage && Damage->IsTowed() ? TEXT(" (TOWED)") : TEXT("")));
+	// F6a: "CREW OUTSIDE: 2  |  fly gently, call "Brace!" for rocks" while anyone is out on a tether or adrift
+	FString CrewOutsideLine;
+	if (AEvaAirlock::BuildPilotPanelLine(PC, CrewOutsideLine))
+	{
+		OutLines.Add(CrewOutsideLine);
+	}
 	if (bShowKeys)
 	{
 		OutLines.Add(GetFlightKeysText());

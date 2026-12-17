@@ -72,6 +72,9 @@ becomes the main level for all three run types from then on (cargo and passenger
 empty). The two test levels stay as regression levels until it settles. editor-operator builds it with the `save_map`
 route in `Docs/Gotchas.md`, copying the outliner folders ("Cabin", "Gate", "Lounge", "Airlock", the hold).
 
+(17 Dec 2026, ship layout pass: both test levels get the same shell, cockpit, cabin and hold, with a pressure bulkhead
+and the airlock's inner door between cabin and hold. That bulkhead replaces the cargo net below. `Docs/ShipLayout_Plan.md`.)
+
 **Layout (4 m wide hold, front to back):**
 1. Flight deck (existing).
 2. **Cabin:** six seats in three rows of two, the aisle, the FASTEN SEAT BELTS sign, the LUGGAGE rack (existing in the

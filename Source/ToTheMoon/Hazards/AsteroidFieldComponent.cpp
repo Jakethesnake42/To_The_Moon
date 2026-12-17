@@ -520,13 +520,13 @@ void UAsteroidFieldComponent::SteerDebugRocks(const FAsteroidShipPose& Pose1, do
 			continue;
 		}
 
-		// The ship-frame aim point: on the nose cap for an offset inside the touching distance, else abeam (near miss)
-		const double Rho = FVector2D(Rock.AimMissM).Size();
-		const double Reach = static_cast<double>(Spec.HullRadiusM + Rock.RadiusM);
+		// The ship-frame aim point: where the rock first touches the hull on its line (a little inside), else abeam (near
+		// miss)
 		double AimX = Spec.HullCentreOffsetM;
-		if (Rho < Reach)
+		float FrontX = 0.0f;
+		if (AsteroidField::FrontContactX(Spec, Rock.AimMissM.X, Rock.AimMissM.Y, Rock.RadiusM, FrontX))
 		{
-			AimX += Spec.GetHullHalfSegmentM() + FMath::Sqrt(Reach * Reach - Rho * Rho) - FieldNavRockAimInsideM;
+			AimX = FrontX - FieldNavRockAimInsideM;
 		}
 		const FVector AimShip(AimX, Rock.AimMissM.X, Rock.AimMissM.Y);
 
@@ -595,12 +595,11 @@ void UAsteroidFieldComponent::TestRock(int32 RockIndex, const FAsteroidRock& Roc
 	// overlap test would tunnel)
 	const FVector R0 = Pose0.Rotation.Inverse().RotateVector(Rock.GetPositionAt(T0) - Pose0.Position);
 	const FVector R1 = Pose1.Rotation.Inverse().RotateVector(Rock.GetPositionAt(T1) - Pose1.Position);
-	const float ContactRadius = Spec.HullRadiusM + Rock.RadiusM;
 
-	float MinDistance = 0.0f;
+	float MinGap = 0.0f;
 	float MinAlpha = 0.0f;
 	float ContactAlpha = -1.0f;
-	AsteroidField::SweepAgainstHull(Spec, R0, R1, ContactRadius, MinDistance, MinAlpha, ContactAlpha);
+	AsteroidField::SweepAgainstHull(Spec, R0, R1, Rock.RadiusM, MinGap, MinAlpha, ContactAlpha);
 
 	const FVector RelVel = (R1 - R0) / FMath::Max(Dt, KINDA_SMALL_NUMBER);
 	if (ContactAlpha >= 0.0f)
@@ -616,8 +615,8 @@ void UAsteroidFieldComponent::TestRock(int32 RockIndex, const FAsteroidRock& Roc
 	}
 
 	// Near miss: at the step where the closest approach happens (inside it, or at its start right after approaching)
-	const float GapStart = AsteroidField::DistanceToHullSegment(Spec, R0) - ContactRadius;
-	const float GapEnd = AsteroidField::DistanceToHullSegment(Spec, R1) - ContactRadius;
+	const float GapStart = AsteroidField::DistanceToHull(Spec, R0) - Rock.RadiusM;
+	const float GapEnd = AsteroidField::DistanceToHull(Spec, R1) - Rock.RadiusM;
 	const bool bApproachingNow = GapEnd < GapStart;
 	if (!Flags.bNearMissDone && Rock.Kind != EAsteroidRockKind::Junk)
 	{
@@ -625,7 +624,7 @@ void UAsteroidFieldComponent::TestRock(int32 RockIndex, const FAsteroidRock& Roc
 		if (bClosestInStep)
 		{
 			Flags.bNearMissDone = true;	// straight lines: it never comes closer again
-			const float Gap = MinDistance - ContactRadius;
+			const float Gap = MinGap;
 			const float Closing = static_cast<float>(RelVel.Size());
 			if (Gap < Spec.NearMissDistanceM && Closing > Spec.NearMissMinClosingMs)
 			{
@@ -643,8 +642,9 @@ void UAsteroidFieldComponent::ResolveContact(int32 RockIndex, const FAsteroidRoc
 
 	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
 
-	// The contact normal (ship frame): from the hull's axis toward the rock's centre
-	FVector Normal = (ContactShip - AsteroidField::ClosestPointOnHullSegment(Spec, ContactShip)).GetSafeNormal();
+	// The contact normal (ship frame): the hit shape's outward normal at the surface point nearest the rock's centre
+	const FAsteroidHullPoint HullPoint = AsteroidField::QueryHull(Spec, ContactShip);
+	FVector Normal = HullPoint.Normal;
 	if (Normal.IsNearlyZero())
 	{
 		Normal = (-RelVelShip).GetSafeNormal();
@@ -654,8 +654,8 @@ void UAsteroidFieldComponent::ResolveContact(int32 RockIndex, const FAsteroidRoc
 		}
 	}
 
-	// The touching point on the hull capsule (ship frame, cm): every machine pins the shatter there, whatever its timing
-	const FVector SurfaceShipCm = (AsteroidField::ClosestPointOnHullSegment(Spec, ContactShip) + Normal * Spec.HullRadiusM) * 100.0;
+	// The touching point on the hull (ship frame, cm): every machine pins the shatter there, whatever its timing
+	const FVector SurfaceShipCm = HullPoint.SurfaceM * 100.0;
 
 	FAsteroidFieldHit Hit;
 	Hit.RockIndex = static_cast<uint8>(RockIndex);
@@ -748,10 +748,15 @@ void UAsteroidFieldComponent::ResolveContact(int32 RockIndex, const FAsteroidRoc
 		{
 			After = Damage->ApplyHit(Hit.Zone, Hit.Severity, FName(TEXT("Asteroid")));
 		}
-		const FVector Offset = ContactShip - FVector(Spec.HullCentreOffsetM, 0.0f, 0.0f);
-		UE_LOG(LogAsteroidField, Log, TEXT("[Field] HIT: %s %s #%d on %s, %s at %.0f m/s (contact at X %+.1f, R %+.1f, U %+.1f m)%s%s."),
+		// The touching point: hull frame metres on the compound hull (X from the aft face), else from the capsule's centre
+		const FVector Offset = Spec.bCompoundHull ? HullPoint.SurfaceM - Spec.HullShape.HullFrameOriginM
+			: HullPoint.SurfaceM - FVector(Spec.HullCentreOffsetM, 0.0f, 0.0f);
+		const TCHAR* PartName = HullPoint.Part == EAsteroidHullPart::Pod ? TEXT("pod")
+			: (HullPoint.Part == EAsteroidHullPart::Wing ? TEXT("wing") : (HullPoint.Part == EAsteroidHullPart::Cone ? TEXT("cone") : TEXT("body")));
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] HIT: %s %s #%d on %s, %s at %.0f m/s (%s at %s X %+.1f, R %+.1f, U %+.1f m; normal %.2f %.2f %.2f)%s%s."),
 			AsteroidField::SizeName(Rock.Size), AsteroidField::KindName(Rock.Kind), RockIndex, ZoneId,
-			bHeavy ? TEXT("HEAVY") : TEXT("light"), Closing, Offset.X, Offset.Y, Offset.Z,
+			bHeavy ? TEXT("HEAVY") : TEXT("light"), Closing, PartName, Spec.bCompoundHull ? TEXT("HF") : TEXT("capsule"),
+			Offset.X, Offset.Y, Offset.Z, Normal.X, Normal.Y, Normal.Z,
 			bGodMode ? TEXT(" [NavFieldGod: no damage]") : TEXT(""),
 			(!bGodMode && Damage) ? *FString::Printf(TEXT(" -> %s"), ::ShipDamage::GetStateId(Hit.Zone, After)) : TEXT(""));
 
@@ -801,7 +806,7 @@ void UAsteroidFieldComponent::ResolveNearMiss(int32 RockIndex, const FAsteroidRo
 		AsteroidField::SizeName(Rock.Size), AsteroidField::KindName(Rock.Kind), RockIndex, GapM, ClosingMs,
 		ClosestShip.Y >= 0.0 ? TEXT("right") : TEXT("left"));
 
-	FVector Direction = (ClosestShip - AsteroidField::ClosestPointOnHullSegment(Spec, ClosestShip)).GetSafeNormal();
+	FVector Direction = AsteroidField::QueryHull(Spec, ClosestShip).Normal;
 	MulticastNearMiss(static_cast<uint8>(RockIndex), Direction.IsNearlyZero() ? FVector::RightVector : Direction, Now);
 	MarkNetDirty();
 }
@@ -1524,8 +1529,9 @@ void UAsteroidFieldComponent::GetDebugLines(TArray<FString>& OutLines) const
 	{
 		++Counts[static_cast<int32>(Rock.Kind)];
 	}
-	OutLines.Add(FString::Printf(TEXT("  Generated: %d crossers, %d drifters, %d junk, %d decor, %d debug | hull capsule r %.1f m, %.1f m long | counts L%d H%d glancing %d near %d | hit list %d/%d"),
-		Counts[0], Counts[1], Counts[2], Decor.Num(), S.DebugRocks.Num(), Spec.HullRadiusM, Spec.HullLengthM,
+	OutLines.Add(FString::Printf(TEXT("  Generated: %d crossers, %d drifters, %d junk, %d decor, %d debug | hit shape %s (aim capsule r %.1f m, %.1f m long) | counts L%d H%d glancing %d near %d | hit list %d/%d"),
+		Counts[0], Counts[1], Counts[2], Decor.Num(), S.DebugRocks.Num(), Spec.bCompoundHull ? TEXT("compound 26 m hull") : TEXT("capsule"),
+		Spec.HullRadiusM, Spec.HullLengthM,
 		S.HitsLight, S.HitsHeavy, S.Glancing, S.NearMisses, S.Hits.Num(), MaxReplicatedHits));
 
 	for (const FAsteroidFieldHit& Hit : S.Hits)
@@ -1743,12 +1749,14 @@ void UAsteroidFieldComponent::RunDebugCommand(APlayerController* From, const FSt
 		// What should happen (straight flight)
 		FAsteroidRadarContact Prediction;
 		AsteroidField::PredictCollision(Spec, Pose, Rock, Rock.P0, Rock.V, Prediction);
-		const float ContactRadius = Spec.HullRadiusM + Rock.RadiusM;
 		const float Offset = FVector2D(Right, Up).Size();
 		FString Expect;
 		if (Prediction.TimeToContactS >= 0.0f)
 		{
-			const FVector Contact(0.0f, Right, Up);
+			// The rock's centre where it first touches (straight aft along its line), as the server will see it
+			float FrontX = 0.0f;
+			AsteroidField::FrontContactX(Spec, Right, Up, Rock.RadiusM, FrontX);
+			const FVector Contact(FrontX, Right, Up);
 			const EShipDamageZone Zone = AsteroidField::ZoneForContact(Spec, Contact, -FVector::ForwardVector * Sim.Speed, Rock.RadiusM, Rock.SideRoll);
 			const EShipHitSeverity Severity = AsteroidField::SeverityForContact(Spec, Size, Sim.Speed);
 			Expect = FString::Printf(TEXT("expect a %s hit on %s"), Severity == EShipHitSeverity::Heavy ? TEXT("HEAVY") : TEXT("light"), ::ShipDamage::GetZoneId(Zone));
@@ -1761,10 +1769,10 @@ void UAsteroidFieldComponent::RunDebugCommand(APlayerController* From, const FSt
 		{
 			Expect = FString::Printf(TEXT("expect a clean miss (%.1f m gap)"), Prediction.ClosestGapM);
 		}
-		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug: NavRock %s by %s: #%d %s, %.1f s ahead, %.1f m right %.1f m up of the nose axis (contact within %.1f m): %s."),
-			*Args, *Who, RockIndex, AsteroidField::SizeName(Size), Seconds, Right, Up, ContactRadius, *Expect);
-		OutLines.Add(FString::Printf(TEXT("%s rock #%d %.1f s ahead, centre %.1f m right %.1f m up of the nose axis (%.1f m off; hits within %.1f m), closing %.0f m/s: %s."),
-			AsteroidField::SizeName(Size), RockIndex, Seconds, Right, Up, Offset, ContactRadius, Sim.Speed, *Expect));
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug: NavRock %s by %s: #%d %s, %.1f s ahead, %.1f m right %.1f m up of the nose axis (rock r %.1f m): %s."),
+			*Args, *Who, RockIndex, AsteroidField::SizeName(Size), Seconds, Right, Up, Rock.RadiusM, *Expect);
+		OutLines.Add(FString::Printf(TEXT("%s rock #%d %.1f s ahead, centre %.1f m right %.1f m up of the nose axis (%.1f m off; rock r %.1f m), closing %.0f m/s: %s."),
+			AsteroidField::SizeName(Size), RockIndex, Seconds, Right, Up, Offset, Rock.RadiusM, Sim.Speed, *Expect));
 	}
 	else
 	{
