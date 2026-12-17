@@ -47,8 +47,12 @@ spec from the design thread (`Docs/EVA_Plan.md`, F6).
    history), with the same plate as the carried `SM_Tool_HullPlate`. The rivet job shows one `SM_Tool_Rivet` per corner
    socket as it progresses.
 5. **Player colours on the helmet band:** 1 Cabin Teal, 2 Sunset Haze, 3 Earth Sky, 4 Walnut Veneer, each with 1-4 Ink
-   pips at the front so players stay distinct in grey and for colour-blind players. The suit itself is one
-   Shuttle Orange for everyone (`MI_Crew_Suit`).
+   pips at the front so players stay distinct in grey and for colour-blind players. ~~The suit itself is one
+   Shuttle Orange for everyone (`MI_Crew_Suit`).~~ **Superseded by Jake (17 Dec 2026, `Docs/EVA_Plan.md` "Suit
+   colour"):** each player has their own suit colour from eight (red, yellow, green, blue, purple, white, black,
+   orange), never shared in one crew; black gets a light trim. The bands and pips stay as the colour-blind marker.
+   `MI_Crew_Suit` is now only the default; the per-player suit material and the hull camera monitor belong to
+   `Docs/Art/EVA_Brief.md`.
 6. **The helmet glass reuses `M_Windshield_Glass`** (translucent, glints by vertex alpha). No new material.
 7. **Tool scale is about 1.3-1.5x real** (hands and tools are always on screen). Every outside tool has a chrome
    lanyard ring; the coiled teal `SM_EVA_ToolLanyard` hangs it from a belt clip.
