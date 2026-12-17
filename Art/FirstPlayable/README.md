@@ -1403,6 +1403,15 @@ from `Docs/Art/EVA_Brief.md`, wired into the EVA C++ by name). Where the names c
     `SM_HullExt_AntennaMast` / `_AntennaDish` / `SM_HullExt_EngineNozzle_Intact` (F6: `SM_ShipExt_AntennaMast`,
     `SM_Antenna_Dish`, `SM_ShipExt_Nozzle`).
 
+**Ship layout cleanup (claude/f6-eva, the producer's calls).** The duplicates and the superseded meshes above are cut
+from the build, their FBX deleted and their names dropped from `--set HullExterior` / `--set HazardsEVA`: the
+`SM_EVA_*` suit, tether and grab rail duplicates, `SM_Tool_Rivet`, the side airlock set (`SM_Airlock_HatchWheel`,
+`_OuterHatchFrame` / `_Leaf`, `_InnerDoorFrame` / `_Leaf`, `_Lamp_*`, `_TetherAnchor`, `_TetherReel` / `_Drum`,
+`_SuitLocker`), the wingtip pods (`SM_HullExt_ThrusterPod_*`) and the CREW OUTSIDE plate and lamps. Kept: the decals,
+the outer panel damage states, the torn mast and bent dish, the scorched nozzle (and the intact mast, dish and nozzle
+they swap from), `SM_EVA_HelmetBand_1`..`_4` and `MI_Crew_Suit`. The struck rows in the table say so; the placement notes
+below for cut pieces are history.
+
 **Placement (editor-operator):**
 - **CREW OUTSIDE:** plate at console `Spare_1`, the `_Off` / `_On` lens pair at the plate's `Lens` socket. On while any
   crew member is outside the airlock.
@@ -1431,55 +1440,209 @@ Asset list (tris and collision from the export log; full notes on each `Asset(..
 | `SM_HullExt_Panel_Fixed` | 2087 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
 | `SM_HullExt_Decal_Scorch` | 264 | 0 | - |
 | `SM_HullExt_Decal_Dent` | 100 | 0 | - |
-| `SM_HullExt_ThrusterPod_Intact` | 982 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
-| `SM_HullExt_ThrusterPod_Bent` | 1028 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
+| ~~`SM_HullExt_ThrusterPod_Intact`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_HullExt_ThrusterPod_Bent`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
 | `SM_HullExt_AntennaMast` | 684 | 1 | Dish, Cable |
 | `SM_HullExt_AntennaMast_Torn` | 80 | 0 | - |
 | `SM_HullExt_AntennaDish` | 1784 | 1 | Grip_L, Grip_R, Plug, Cable |
 | `SM_HullExt_AntennaDish_Bent` | 1704 | 1 | Grip_L, Grip_R, Plug, Cable |
 | `SM_HullExt_EngineNozzle_Intact` | 1798 | 1 | Exhaust |
 | `SM_HullExt_EngineNozzle_Scorched` | 2176 | 1 | Exhaust |
-| `SM_EVA_GrabRail_Straight` | 848 | 1 | Snap_A, Snap_B |
-| `SM_EVA_GrabRail_Corner90` | 860 | 2 | Snap_A, Snap_B |
-| `SM_EVA_GrabRail_Tee` | 1296 | 2 | Snap_A, Snap_B, Snap_C |
-| `SM_Airlock_HatchWheel` | 1156 | 0 | - |
-| `SM_Airlock_OuterHatchFrame` | 1552 | 4 | Hinge, TetherAnchor |
-| `SM_Airlock_OuterHatchLeaf` | 968 | 1 | Wheel_Out, Wheel_In |
-| `SM_FlightDeck_CrewOutsidePlate` | 446 | 0 | Lens |
-| `SM_FlightDeck_CrewOutsideLamp_Off` | 230 | 0 | - |
-| `SM_FlightDeck_CrewOutsideLamp_On` | 230 | 0 | - |
-| `SM_EVA_Helmet` | 1284 | 0 | - |
-| `SM_EVA_HelmetBubble` | 276 | 0 | - |
+| ~~`SM_EVA_GrabRail_Straight`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_EVA_GrabRail_Corner90`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_EVA_GrabRail_Tee`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_HatchWheel`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_OuterHatchFrame`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_OuterHatchLeaf`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_FlightDeck_CrewOutsidePlate`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_FlightDeck_CrewOutsideLamp_Off`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_FlightDeck_CrewOutsideLamp_On`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_EVA_Helmet`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_EVA_HelmetBubble`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
 | `SM_EVA_HelmetBand_1` | 200 | 0 | - |
 | `SM_EVA_HelmetBand_2` | 208 | 0 | - |
 | `SM_EVA_HelmetBand_3` | 216 | 0 | - |
 | `SM_EVA_HelmetBand_4` | 224 | 0 | - |
-| `SM_EVA_Backpack` | 1975 | 0 | Puff_1, Puff_2, Puff_3, Puff_4, Tether |
-| `SM_EVA_ChestBox` | 882 | 0 | - |
-| `SM_EVA_Belt` | 1000 | 0 | ToolClip_L, ToolClip_R, ToolClip_Back |
-| `SM_EVA_ToolLanyard` | 726 | 0 | Belt, Tool |
-| `SM_EVA_TetherSegment` | 112 | 0 | - |
-| `SM_EVA_TetherClip` | 236 | 0 | Hook |
-| `SM_Airlock_TetherAnchor` | 604 | 1 | Clip |
-| `SM_Airlock_InnerDoorFrame` | 882 | 3 | Leaf |
-| `SM_Airlock_InnerDoorLeaf` | 708 | 1 | Wheel_Cabin, Wheel_Lock |
+| ~~`SM_EVA_Backpack`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_EVA_ChestBox`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_EVA_Belt`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_EVA_ToolLanyard`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_EVA_TetherSegment`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_EVA_TetherClip`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_TetherAnchor`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_InnerDoorFrame`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_InnerDoorLeaf`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
 | ~~`SM_Airlock_CyclePanel`~~ | cut in the merge: the F6 mesh of this name wins | | |
-| `SM_Airlock_Lamp_Sealed_Off` | 102 | 0 | - |
-| `SM_Airlock_Lamp_Sealed_On` | 102 | 0 | - |
-| `SM_Airlock_Lamp_Cycling_Off` | 42 | 0 | - |
-| `SM_Airlock_Lamp_Cycling_On` | 42 | 0 | - |
-| `SM_Airlock_Lamp_Open_Off` | 67 | 0 | - |
-| `SM_Airlock_Lamp_Open_On` | 67 | 0 | - |
-| `SM_Airlock_TetherReel` | 330 | 1 | Drum, LineOut |
-| `SM_Airlock_TetherReelDrum` | 1048 | 0 | Handle |
+| ~~`SM_Airlock_Lamp_Sealed_Off`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_Lamp_Sealed_On`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_Lamp_Cycling_Off`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_Lamp_Cycling_On`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_Lamp_Open_Off`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_Lamp_Open_On`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_TetherReel`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
+| ~~`SM_Airlock_TetherReelDrum`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
 | ~~`SM_Airlock_PlateRack`~~ | cut in the merge: the F6 mesh of this name wins | | |
-| `SM_Airlock_SuitLocker` | 2101 | 8 | Suit_1, Helmet_1, Suit_2, Helmet_2 |
+| ~~`SM_Airlock_SuitLocker`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
 | ~~`SM_Tool_Mallet`~~ | cut in the merge: the F6 mesh of this name wins | | |
 | ~~`SM_Tool_PryBar`~~ | cut in the merge: the F6 mesh of this name wins | | |
 | ~~`SM_Tool_Scraper`~~ | cut in the merge: the F6 mesh of this name wins | | |
 | ~~`SM_Tool_RivetGun`~~ | cut in the merge: the F6 mesh of this name wins | | |
-| `SM_Tool_Rivet` | 64 | 0 | - |
+| ~~`SM_Tool_Rivet`~~ | cut in the ship layout cleanup (duplicate or superseded) | | |
 | ~~`SM_Tool_HullPlate`~~ | cut in the merge: the F6 mesh of this name wins | | |
+
+## Ship layout (the redesign: hold as airlock, cone nose, two-seat cockpit; built 17 Dec 2026; not yet imported)
+
+`build_ship.py`, from `Docs/Art/ShipLayout_Brief.md` and `Docs/ShipLayout_Plan.md` (section 17 holds the producer's
+calls: the luggage rack on the cabin port wall forward of the EVA corner, seat rows at the bay centre +-50). The script is
+exec'd by `build_first_playable.py` after `build_eva.py` (it uses the EVA helpers). New meshes are export section
+`ShipLayout`; the pieces the brief keeps are **rebuilt in place under the same name** (same export section, plus
+`ShipLayout`), so every mesh and socket name the code uses still resolves.
+
+Rebuild alone (about 9 minutes with renders; `SHIP_NORENDER=1` and `EVA_NORENDER=1` skip the ship and EVA renders):
+
+    "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <out folder> --only ShipLayout
+
+The build prints `LAYOUT ...` lines: tris against the brief's budgets and the brief's automatic checks (results below).
+It also writes `ShipLayout_Rails.csv` (the rail spline points, see "Rails").
+
+Previews, each with a `_Gray` copy: `Renders/30_ShipExterior.png` (three-quarter front and back, side, plan, the cockpit
+from above the nose, the rear door and the port pod), `Renders/31_ShipInterior.png` (the hold to the rear door, bulkhead
+A's cabin face with the reels and CYCLE pad, the cabin to the cockpit door, the cockpit from the door, the ceiling hatch,
+the copilot's console side), `Renders/32_SeatEyes.png` (PilotEye and CopilotEye forward, each seat's side pane, the
+reticle, the Hull Status Board from the pilot), `Renders/33_ShipZones.png` (the windshield Cracked / Shattered / Patched /
+Taped from the copilot, the outside copy, the board's lamps, a cabin wall panel Dented and Patched). The renders made
+before the redesign (10-15, 20-24) are not re-rendered: they show the old layout.
+
+### Assets (tris against the brief's budget; FBX in metres, +Z up; full notes on each `Asset(...)`)
+
+| Asset | Tris / budget | Collision | Sockets |
+| --- | --- | --- | --- |
+| `SM_Ship_HoldSegment` (x3) | 6756 / 7000 | floor, walls, arc in 4 slabs | - |
+| `SM_Ship_AftBulkhead` | 1232 / 1500 | boxes round the door | as `SM_Hold_Bulkhead` |
+| `SM_Ship_BulkheadA` | 1436 / 2000 | boxes round the door, window box | InnerDoor, Reel_1, Reel_2, CyclePanel, Stage9, ViewWindow |
+| `SM_Ship_CabinSegment` | 2448 / 3800 | floor, walls, arc in 4 slabs | - |
+| `SM_Ship_CabinSegment_Twin` (x2) | 3600 / 4600 | as above | - |
+| `SM_Ship_BulkheadB` | 987 / 1500 | boxes round the opening | DoorLeaf, Fore_Extinguisher, CrewQuarters |
+| `SM_Ship_CockpitShell` | 3654 / 6000 | floor, wall and roof slabs, a box per pane, kick panel | Glass, Console, BoardMount, Pane_Pilot, Pane_Copilot |
+| `SM_FlightDeck_Console` (rebuilt) | 1218 / 3500 | knee, slope, hood, pedestal | brief section 8 (below) |
+| `SM_FlightDeck_WindshieldGlass` (rebuilt) | 72 / 300 | none (shell UCX) | - |
+| `SM_FlightDeck_DockReticle` (rebuilt) | 369 / 400 | none | - |
+| `SM_HullBoard` (rebuilt drawing) | 1982 | 1 box | Zone_<Id> at the new lamp seats |
+| `SM_HullBoard_RoofMount` | 36 / 200 | none | HullBoard |
+| `SM_FlightDeck_DialFace_Hull` (rebuilt icon) | 533 | none | as before |
+| `SM_Zone_Windshield_Cracked` / `_Shattered` / `_Patched` / `_Taped` (rebuilt) | 288 / 300, 678 / 800, 1137 / 1300, **688 / 600** | none | Hole, PatchSeat; Flap on _Taped |
+| `SM_Zone_Junk_Tray` / `_Tape` / `_Foil` (re-posed on the slanted pane) | 396, 280, 36 | as before | as before |
+| `SM_Airlock_InnerDoor_Frame` (rebuilt: no arc cheeks, flat AIRLOCK sign) | 975 | as before | as before |
+| `SM_ShipExt_Hull` (rebuilt) | 5090 / 6000 | skin slabs, aft face round the door | Zone_Hold_Out, Zone_CabinPort_Out, Zone_CabinStarboard_Out |
+| `SM_ShipExt_NoseCone` | 2549 / 3000 | 3 convex hulls | Dent, PlateSeat_Out, Hole_Out, JobPoint |
+| `SM_ShipExt_Wing` (rebuilt) | 168 / 1200 | 1 hull per wing | - |
+| `SM_ThrusterPod_Root` / `_Tip` (rebuilt: under-wing engine pods) | 120 / 300, 680 / 1400 | 1 box, 1 capsule hull | Kink; Dent, Smoke, Exhaust, JobPoint, Splint, Letter |
+| `SM_ShipExt_AntennaMast` (pivot moved to the flange) | 324 | 1 box | DishSeat, JobPoint, CablePoint |
+| `SM_ShipExt_RearDoorRing` | 812 / 1200 | none (the hull's aft face has it) | HomeLamp, DoorPlane |
+| `SM_ShipExt_PillboxCap` | **619 / 600** | 1 hull | - |
+| `SM_Cabin_CeilingHatch` | 499 / 500 | none (above head height) | - |
+| `SM_TetherReel_WallMount` | **88 / 80** | none | Reel |
+| `SM_ZoneOut_Plate_Intact_Flat` (socket added) | 174 | as before | + Scorch |
+| `SM_FlightDeck_CopilotSeat` | 2197 / 2500 | as the pilot seat | SitPoint, CopilotEye, ExitPoint |
+| `SM_CockpitDoor_Leaf` | 649 / 700 | 1 box 104 x 5 x 204 | UsePoint_Cabin, UsePoint_Cockpit, Knock |
+| `SM_FlightDeck_DoorAirPanel` | 827 / 900 | none | Lamp_Rear, Lamp_Inner, Lamp_Hold, Lamp_Loose |
+
+Sets: interior shell 47,194 / 52,000 (controls not counted), exterior 13,526 / 17,000 (rails separate). Glass: the
+portholes (hold, cabin), bulkhead A's window and the door leaf's porthole are on material slot 1 (`M_Windshield_Glass`,
+glints by vertex alpha); the import sets it by slot name.
+
+**Console sockets (brief section 8; deck frame = HF - (2210, 0, 0), cm, Blender Y = port):** PilotSeat (-108, 58, 0),
+CopilotSeat (-108, -58, 0), YokePivot (-55, 58, 0), CourseBall (6, 58, 89), Dial_Speed / Dial_Fuel / Slot_Radar /
+Slot_HullDial / Slot_CopilotDial on the hood (y 89 / 117 / 0 / -36 / -72), RadarKnob, LaunchKey (y 122), GyroToggle
+(106), SeatBeltPlate (92), DoorAirPanel (-72), Spare_1 (-40), Spare_2 (-104), Throttle (-62, 4, pedestal top), Auto
+(-88, 0, pedestal top), ThreatBar (-8, 12, 105.4), CrewBar (-8, -20, 105.4), CopilotCard (knee face). Every old socket
+name is kept; most moved (the console is wider and the throttle and AUTO moved to the pedestal).
+
+### Renamed, retired and removed (for the coders)
+
+- **No socket was renamed or removed on a rebuilt mesh** (checked FBX against the last commit). Added sockets:
+  console CopilotSeat, Slot_CopilotDial, DoorAirPanel, CopilotCard; hull Zone_*_Out; pod Exhaust;
+  SM_ZoneOut_Plate_Intact_Flat Scorch.
+- **Replaced by new meshes (still built so the EVA previews and current code keep working; retire them in the level):**
+  `SM_ShipExt_Nose` -> `SM_ShipExt_NoseCone` (Dent, PlateSeat_Out kept; adds Hole_Out, JobPoint);
+  `SM_ShipExt_Nozzle` -> the pods' `SM_ThrusterPod_Tip` (Dent, JobPoint, Smoke kept; adds Exhaust);
+  `SM_ShipExt_AirlockBlister`, `SM_Airlock_Room`, `SM_Airlock_OuterHatch_Frame` / `_Leaf`, `SM_Hold_Segment_Airlock`
+  -> the hold is the airlock: `SM_ShipExt_RearDoorRing` (HomeLamp kept; the frame's Hinge, RailStart, Sill and
+  HatchPlane have no successor: the rear door is `SM_Hold_DoorLeaf`); `SM_Hold_Segment` -> `SM_Ship_HoldSegment`;
+  `SM_Hold_Bulkhead` -> `SM_Ship_AftBulkhead`; `SM_FlightDeck_NoseBulkhead` -> `SM_Ship_CockpitShell` (Glass kept;
+  its HullBoard socket -> shell BoardMount + `SM_HullBoard_RoofMount` HullBoard; Reticle -> the reticle sits at Glass).
+  Code that still loads `SM_Airlock_Room` and `SM_Airlock_OuterHatch_*` (EVA/EvaAirlock) needs the new layout.
+- **Removed from the build** (master PR 25 duplicates and superseded pieces, FBX deleted): see "Ship layout cleanup" in
+  the PR 25 section.
+
+### Placement map (editor-operator; HF cm -> world: (HF Y, -400 - HF X, HF Z + 35), yaw -90; HF +Y = starboard)
+
+| Piece | HF | World | Notes |
+| --- | --- | --- | --- |
+| `SM_Ship_HoldSegment` x3 | X 0, 400, 800 | (0, -400 / -800 / -1200, 35) | yaw -90 |
+| `SM_Ship_AftBulkhead` | X 15, turned 180 | (0, -415, 35) | yaw +90 |
+| `SM_Hold_DoorLeaf` (the rear door, unchanged) | X 7.5 | (0, -407.5, 35) | yaw -90 |
+| `SM_Ship_BulkheadA` | X 1200 | (0, -1600, 35) | inner door frame at InnerDoor; `SM_TetherReel_WallMount` at Reel_1 / Reel_2, the reel body (Reel_1 `_Aft`, Reel_2 fore) at the mount's Reel; CYCLE panel at CyclePanel |
+| `SM_Ship_CabinSegment` | X 1200 | (0, -1600, 35) | |
+| `SM_Ship_CabinSegment_Twin` x2 | X 1400, 1600 | (0, -1800 / -2000, 35) | seat rows at bay centre +-50 |
+| `SM_Ship_BulkheadB` | X 1800 | (0, -2200, 35) | `SM_CockpitDoor_Leaf` at DoorLeaf; it slides 105 toward HF +Y (world +X) in 0.6 s |
+| `SM_Cabin_CeilingHatch` | (1500, 0, 342), upside down | (0, -1900, 377), roll 180 | +Z down into the cabin |
+| `SM_Ship_CockpitShell` | X 1815 | (0, -2215, 35) | console at Console (HF 2210 = world Y -2610); glass, reticle (hidden), overlays and junk at Glass (HF (2268, 0, 94) = world (0, -2668, 129)); roof mount at BoardMount, board at the mount's HullBoard |
+| Pilot / copilot seat | console PilotSeat / CopilotSeat | | DOORS & AIR panel at DoorAirPanel, its lenses at Lamp_* |
+| Wall zones (10 cm higher) | Hold (1100, -200, 10), CabinPort (1500, -200, 10), CabinStarboard (1700, 200, 10) | (-200, -1500, 45), (-200, -1900, 45), (200, -2100, 45) | port panels turned 180; dado vents under the cabin ones |
+| `SM_ShipExt_Hull`, `_NoseCone`, `_Wing`, `_RearDoorRing` | origin | (0, -400, 35) | yaw -90; `SM_ShipExt_Fin` 10 up |
+| `SM_ShipExt_AntennaMast` | (450, 0, 370) | (0, -850, 405) | dish at DishSeat |
+| `SM_ShipExt_PillboxCap` | (1500, 0, 370) | (0, -1900, 405) | |
+| Pods: `SM_ThrusterPod_Root` | port (100, -310, 52); starboard mirrored (scale Y -1) | (-310, -500, 87) / (310, -500, 87) | Tip at Root's Kink, letter at Tip's Letter |
+| Outer zone plates | hull Zone_*_Out; engine bay flat plate at (-10, 158, 120) facing aft | (158, -390, 155) | |
+| D-rings | (30, -88 / +88, 110) inside the door jambs | (-88 / 88, -430, 145) | |
+
+**Rails.** 11 runs, 78.0 m (brief about 78): the door arch with its edge drops and two arch legs from the rear door,
+both flanks at a 30 / 150 deg on the hull's r 213 axis arc (wrapping from the aft face) to the cone ring at X 1840, the
+cross-over hoop at X 420, the spine at a 100 to X 1390, the two cone spurs to (2185, +-110) and the windshield top rail
+at X 2180. `ShipLayout_Rails.csv` lists every spline point (HF cm, +Y starboard) with the hull normal as its up vector
+(`axis` 1: the point is already on the tube axis, a corner wrap); give each `AGrabRail` spline those points.
+
+### Checks (from the build log)
+
+- Board centre HF (2150, 0, 171): bottom 13.9 cm over the eye-to-glass-top sightline, top 1.4 cm under the roof;
+  closest lamps 8.0 cm. Console 8.5 cm inside the cockpit skin. Reticle round within 1.6 %, lowest point -8.2 deg.
+- PilotEye / CopilotEye: 0 cone, rail or board samples in the front panes' middle zone above -10 deg.
+- Side pane from PilotEye: 19-49 deg left, -16 to +12 deg (brief about 40-75 / -10 to +15): a consequence of the
+  brief's hinge-line geometry, not a build error.
+- Rail reach (60 cm) and path from the nearest D-ring: engine bay 56 cm / 3.4 m, pods 52 cm / 5.1 m, mast base 31 cm,
+  nose Dent 21 cm / 23.5 m: ok. Hold and cabin plates 67 cm (the brief's Z 260 flank sits 67 cm from the plate centres),
+  windshield pane middles 76 cm and the copilot hole 71 cm from the top rail (the brief's 52 cm is not reachable with
+  100 cm panes): reported to design; every path is under 27 m.
+
+### Departures from the brief
+
+- Cockpit: the Should portholes skipped; the pane reveal 12 deep (brief 4: it has to reach the cone's skin); the board
+  sits at HF 2150 / 171 (brief 2158 / 173: the roof there is lower than the brief assumed).
+- Console: fuel recess r 12; the plaque on the pedestal's aft face; the pedestal starts at deck X -40.
+- DOORS & AIR plate 26 tall; `SM_ZoneOut_Reglazed` not rebuilt; helmet bands keep the neck-ring pivot; master's
+  intact mast, dish and nozzle kept as the base states of the torn / bent / scorched swaps.
+- Cone: 32 segments and 33 stations (brief 24 / 20) so the windshield flats blend cleanly; GS-112 aft of the side pane.
+- Hull stripe does not sweep into the fin. Rail cross-over at X 420 (brief 430: clears the mast flange).
+- Slightly over budget: `_Taped` 688 / 600 (it carries the outside copy of the cracks), pillbox cap 619 / 600 (the two
+  lettered bands), wall mount 88 / 80.
+
+### Import and placement (editor-operator, in order)
+
+1. In the open editor (Python console):
+   `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ShipLayout`
+   It imports the 16 new meshes and re-imports the 19 rebuilt ones in place, and puts `M_Windshield_Glass` on the glass
+   slot of the hold and cabin segments, bulkhead A and the cockpit door leaf. Read `import_report_ShipLayout.txt`: 35
+   meshes, the glass meshes with one `M_Windshield_Glass` slot. Run `--set FlightDeck` first if `M_Windshield_Glass` is
+   missing. Then re-run `--set HullExterior` and `--set HazardsEVA` once and delete the cut assets listed in the PR 25
+   section from `/Game/Art/FirstPlayable/Meshes` if nothing references them.
+2. Import `Art/Audio/SFX/SFX_CockpitDoorSlide.wav` and `SFX_CockpitDoorKnock.wav` to `/Game/Audio/SFX` (the cockpit
+   door code already loads these names).
+3. Place with the map above in `Lvl_CargoRun`, replacing the old hold, airlock room, cabin, flight deck bulkhead, nose,
+   nozzle and blister. Check from inside that no exterior piece pokes into the hold, cabin or cockpit, and from the pilot
+   seat that the reticle lines up and no rail shows through the front panes.
+4. Colour and grey shots for art-director: the four views of render 32 in game, the hold from the rear door, the cabin
+   from bulkhead A.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 

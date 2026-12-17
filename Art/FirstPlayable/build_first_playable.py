@@ -4035,35 +4035,6 @@ def diamond(r, cx=0.0, cy=0.0):
     return [(cx + r, cy), (cx, cy + r), (cx - r, cy), (cx, cy - r)]
 
 
-SECTION = 'HazardsEVA'
-
-# ---------------------------------------------------------------- 3. CREW OUTSIDE lamp (F6), console SOCKET_Spare_1
-# Panel frame as the console's slope sockets: +Z out of the panel, +X up the slope, +Y = the pilot's left.
-CO_F = R(0, 0, -90)                     # drawing frame: x = pilot's right, y = up the slope
-CO_LENS = (0.0, 0.022)
-eva_co = Asset('SM_FlightDeck_CrewOutsidePlate', 'CREW OUTSIDE plate: Hull Cream 0.15 x 0.12 plate, 4 mm Ink border, chrome lens bezel (diamond, 6.6 cm across) in the upper half, CREW OUTSIDE / FLY NICE in Ink below. Tells the pilot someone is on the hull: steady Signal Blue (information, diamond), never blinks. Pivot at the plate back centre, +Z out of the panel, +X up the slope; SOCKET_Lens for the _Off / _On lens pair. Mount at console SOCKET_Spare_1. No collision (the console UCX covers it).', nocol=True)
-eva_co.add(bm_extrude(rrect(0.15, 0.12, 0.012, 3), 0.0, 0.006, cham=0.0015, back=False), 'HullCream', mat=CO_F)
-_ob, _ib = rrect(0.142, 0.112, 0.009, 3), rrect(0.134, 0.104, 0.006, 3)
-eva_co.add(bm_band(_ob + _ob[:1], _ib + _ib[:1], 0.006, 0.0068), 'Ink', mat=CO_F)
-eva_co.add(bm_band(diamond(0.033, *CO_LENS) + [diamond(0.033, *CO_LENS)[0]], diamond(0.027, *CO_LENS) + [diamond(0.027, *CO_LENS)[0]], 0.006, 0.010), 'ChromeTrim', mat=CO_F)
-text(eva_co, 'CREW OUTSIDE', 0.0125, 'Ink', CO_F, 0, -0.025, 0.0062, max_w=0.13, res=2)
-text(eva_co, 'FLY NICE', 0.009, 'Ink', CO_F, 0, -0.043, 0.0062, max_w=0.13, res=2)
-eva_co.socket('Lens', mat=CO_F @ T(CO_LENS[0], CO_LENS[1], 0.006) @ R(0, 0, 90))
-
-# the spacewalker icon (Ink, on the lens): bubble head ring, body, arms out, a tether curl to the lower left. cm units.
-_SW_HEAD = [ngon(0.0062, 10, 0.0, 0.0095), ngon(0.0040, 10, 0.0, 0.0095)]
-_SW_BODY = [rrect(0.009, 0.011, 0.002, 2, 0, -0.002), poly_beam((-0.004, 0.001), (-0.011, 0.006), 0.003),
-            poly_beam((0.004, 0.001), (0.011, -0.002), 0.003), poly_beam((-0.002, -0.007), (-0.005, -0.015), 0.0032),
-            poly_beam((0.002, -0.007), (0.006, -0.014), 0.0032)]
-_SW_TETHER = stroke([(-0.0035, -0.004), (-0.010, -0.010), (-0.016, -0.006), (-0.020, -0.013)], 0.0016)
-for st_, sw_ in (('Off', 'PanelSlate'), ('On', 'SignalBlue_Glow')):
-    ln_ = Asset('SM_FlightDeck_CrewOutsideLamp_' + st_, f'CREW OUTSIDE lens, {st_.lower()}: a diamond 5.4 cm across, 1.0 thick, 0.3 chamfer ({sw_}' + (', MI_Palette_Lamp' if st_ == 'On' else '') + '), with an Ink spacewalker (bubble head, arms out, tether curl) proud of its face. Pivot = the lens seat centre at the plate SOCKET_Lens, +Z out. No collision.', nocol=True)
-    ln_.add(bm_extrude(diamond(0.027), 0.0, 0.010, cham=0.003, back=False), sw_, mat=CO_F)
-    ln_.add(bm_band(_SW_HEAD[0] + _SW_HEAD[0][:1], _SW_HEAD[1] + _SW_HEAD[1][:1], 0.0095, 0.0115), 'Ink', mat=CO_F)
-    for p_ in _SW_BODY + _SW_TETHER:
-        ln_.add(bm_extrude(p_, 0.0095, 0.0115), 'Ink', mat=CO_F)
-
-
 SECTION = 'HullExterior'
 
 # ---------------------------------------------------------------- 4. outer hull zone panels (five states)
@@ -4200,7 +4171,7 @@ _HXN = (' Pivot = the inside zone panel\'s pivot (floor level on the wall\'s inn
         ' thick, on the plane touching the hull at the 15 deg facet line (wall z 1.94, 15 deg back from vertical), with a'
         ' 7.5 cm Panel Slate skirt down to the faceted hull. Orange livery stripe, 24 chrome rivets, PLEASE DO NOT DENT'
         ' stencil. Sockets: Hole (+X out of the hull), PlateSnap (where SM_Tool_HullPlate goes, +Z out), Rivet_1..4'
-        ' (SM_Tool_Rivet, one per rivet as the job progresses). No collision (the exterior hull mesh has it).')
+        ' (SM_ZoneOut_Rivet, one per rivet as the job progresses). No collision (the exterior hull mesh has it).')
 hxi = Asset('SM_HullExt_Panel_Intact', 'Outer hull zone panel, intact.' + _HXN, nocol=True)
 hx_base(hxi)
 hxd = Asset('SM_HullExt_Panel_Dented', 'Outer hull zone panel, dented: an 8-facet bowl 60 x 42 pushed 4.5 cm in round the hole point (cream flanks, bare slate inner cone, two Ink creases, four stress cracks), three rivets popped (Ink holes). EVA fix: bang it out with SM_Tool_Mallet.' + _HXN, nocol=True)
@@ -4240,66 +4211,6 @@ for i, j in ((0, 4), (2, 6)):
     ddt.add(bm_extrude(poly_beam(_dd[i], _dd[j], 0.009), 0.0015, 0.0022), 'Ink')
 for k in (1, 3, 5, 7):
     p0 = Vector(_dd[k]); ddt.add(bm_extrude(poly_beam(tuple(p0 * 0.95), tuple(p0 * 1.35), 0.006), 0.0, 0.0022), 'Ink')
-
-# ---------------------------------------------------------------- 6. thruster pod (intact / bent): pivot at the pylon
-# base on the hull, +Z out of the hull, +X toward the nose. The pod is symmetric about its XZ plane, so one mesh
-# serves both sides: place it with +Z out of that side's hull and +X toward the nose.
-PD_KINK = 0.16
-PD_BENT = T(0, 0, PD_KINK) @ R(28, 0, 12) @ T(0, 0, -PD_KINK)     # the bent pod: rolled 28 deg, yawed 12, at the kink
-
-
-def thruster_pod(name, bent, note):
-    a = Asset(name, note)
-    PF = PD_BENT if bent else Matrix.Identity(4)
-    a.add(bm_extrude(rrect(0.56, 0.40, 0.05, 3), 0.0, 0.035, cham=0.008), 'PanelSlate')
-    for i_, (sx, sy) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
-        if bent and sx > 0:                         # the two front bolts sheared: Ink holes, slate stubs
-            a.add(bm_disc(0.022, 8), 'Ink', (sx * 0.21, sy * 0.13, 0.0355))
-            a.add(bm_prism(ngon(0.014, 6), 0.035, 0.045), 'PanelSlate', (sx * 0.21, sy * 0.13, 0), **FLAT)
-        else:
-            a.add(bm_prism(ngon(0.026, 6), 0.035, 0.065), 'ChromeTrim', (sx * 0.21, sy * 0.13, 0), **FLAT)
-        a.socket(f'Bolt_{i_ + 1}', loc=(sx * 0.21, sy * 0.13, 0.065))
-    a.add(bm_hexa([(-0.22, -0.07, 0.035), (0.22, -0.07, 0.035), (0.22, 0.07, 0.035), (-0.22, 0.07, 0.035),
-                   (-0.21, -0.06, PD_KINK), (0.21, -0.06, PD_KINK), (0.21, 0.06, PD_KINK), (-0.21, 0.06, PD_KINK)]), 'HullCream')
-    a.add(bm_hexa([(-0.21, -0.06, PD_KINK), (0.21, -0.06, PD_KINK), (0.21, 0.06, PD_KINK), (-0.21, 0.06, PD_KINK),
-                   (-0.27, -0.06, 0.38), (0.12, -0.06, 0.38), (0.12, 0.06, 0.38), (-0.27, 0.06, 0.38)]), 'HullCream', mat=PF)
-    a.add(bm_capsule(0.17, 0.95, 14), 'HullCream', mat=PF @ T(0, 0, 0.50) @ R(0, 90, 0))
-    a.add(bm_cyl(0.177, 0.07, 14), 'ShuttleOrange', mat=PF @ T(0.14, 0, 0.50) @ R(0, 90, 0))
-    a.add(bm_lathe([(0.085, 0.0), (0.105, -0.08), (0.15, -0.20), (0.142, -0.20), (0.097, -0.08), (0.077, 0.0)], 14), 'ChromeTrim',
-          mat=PF @ T(-0.43, 0, 0.50) @ R(0, 90, 0))
-    a.add(bm_disc(0.08, 10), 'Ink', mat=PF @ T(-0.45, 0, 0.50) @ R(0, -90, 0))
-    for d_ in ((0, 1, 0), (0, -1, 0), (0, 0, 1)):     # three RCS cones near the nose
-        m_ = PF @ T(0.30, 0.165 * d_[1], 0.50 + 0.165 * d_[2]) @ Vector(d_).to_track_quat('Z', 'X').to_matrix().to_4x4()
-        a.add(bm_cyl(0.024, 0.05, 8, r2=0.034), 'ChromeTrim', mat=m_ @ T(0, 0, 0.02))
-    for side in (1, -1):                             # PRY HERE tag on both pylon faces (Hi-Vis = use this)
-        fr = PF @ T(-0.06, side * 0.0605, 0.27) @ FACE['+Y' if side > 0 else '-Y']
-        a.add(bm_extrude(rrect(0.17, 0.05, 0.008, 2), 0.0, 0.0015), 'HiVisYellow', mat=fr)
-        a.add(bm_extrude([(-0.02, -0.03), (0.02, -0.03), (0.0, -0.065)], 0.0, 0.0015), 'HiVisYellow', mat=fr)
-        text(a, 'PRY HERE', 0.022, 'Ink', fr, 0, 0, 0.0016, max_w=0.15, res=2)
-    if bent:                                         # torn collar at the kink: spiky slate shards and two Ink creases
-        for k in range(10):
-            g = 36 * k + 9
-            c_, s_ = math.cos(math.radians(g)), math.sin(math.radians(g))
-            base = [(0.215 * c_ - 0.03 * s_, 0.065 * s_ + 0.03 * c_ * 0.3), (0.215 * c_ + 0.03 * s_, 0.065 * s_ - 0.03 * c_ * 0.3)]
-            tip = (0.26 * c_, 0.10 * s_, PD_KINK + HZR.uniform(0.03, 0.07))
-            a.add(bm_tris([tri_up([(base[0][0], base[0][1], PD_KINK - 0.02), (base[1][0], base[1][1], PD_KINK - 0.02), tip], (c_, s_, 0.3))]),
-                  'PanelSlate', **FLAT)
-        for y_ in (-1, 1):
-            a.add(bm_extrude(poly_beam((-0.2, PD_KINK + 0.01), (0.2, PD_KINK - 0.01), 0.012), 0, 0.003), 'Ink',
-                  mat=T(0, y_ * 0.0615, 0) @ FACE['+Y' if y_ > 0 else '-Y'] @ T(0, 0, 0))
-    a.socket('Nozzle', mat=PF @ sock_xz((-0.64, 0, 0.50), (-1, 0, 0), (0, 0, 1)))
-    a.socket('PryPoint', mat=sock_xz((0.0, 0.07, PD_KINK), (0, 1, 0), (0, 0, 1)))
-    a.col((0.44, 0.14, 0.38), (0, 0, 0.19))
-    a.col((1.10, 0.36, 0.36), mat=PF @ T(-0.08, 0, 0.50))
-    return a
-
-
-_PDN = (' Pivot at the pylon base on the hull, +Z out of the hull, +X toward the nose (the same mesh serves both sides).'
-        ' Slate flange, four chrome bolts (sockets Bolt_1..4, +Z up), cream pylon and pod capsule (r 0.17, 0.95 long),'
-        ' orange band, chrome nozzle bell aft (SOCKET_Nozzle, +X along the exhaust: NS_SmokeWisp when Broken), three'
-        ' RCS cones, Hi-Vis PRY HERE tags on both pylon faces. SOCKET_PryPoint at the kink (pry bar tip). 2 UCX boxes.')
-thruster_pod('SM_HullExt_ThrusterPod_Intact', False, 'Thruster pod, intact.' + _PDN)
-thruster_pod('SM_HullExt_ThrusterPod_Bent', True, 'Thruster pod, bent (Broken): the upper pylon and pod rolled 28 deg and yawed 12 at the kink (16 cm up), a torn collar of slate shards and Ink creases there, the two front bolts sheared (Ink holes, slate stubs). EVA fix: pry it back with SM_Tool_PryBar at PryPoint, then the wrench on the bolts; swap to _Intact.' + _PDN)
 
 # ---------------------------------------------------------------- 7. antenna mast and dish
 AM_TOP = 1.18
@@ -4444,109 +4355,6 @@ _ENN = (' Pivot at the mount ring centre on the aft hull, +Z along the exhaust (
 engine_nozzle('SM_HullExt_EngineNozzle_Intact', False, 'Engine nozzle, intact.' + _ENN)
 engine_nozzle('SM_HullExt_EngineNozzle_Scorched', True, 'Engine nozzle, scorched (engine bay on fire or holed): nine Ink burn tongues licking back from the rim with Panel Slate ones between, the rim burnt Ink. Outside only, like the plan says.' + _ENN)
 
-# ---------------------------------------------------------------- 9. grab rails (EVA): Hi-Vis with Cabin Teal bands
-# Hi-Vis = you can grab this (ArtStyle); the EVA spec's orange-and-teal becomes Hi-Vis-and-teal (design note in the
-# brief). Bar r 0.02 (4 cm thick) centred 9 cm off the hull on chrome posts. Pivot at the start of the run on the hull,
-# +Z out of the hull, the run along +X.
-GR_Z, GR_R = 0.09, 0.02
-
-
-def gr_run(a, p0, p1):
-    p0, p1 = Vector(p0), Vector(p1)
-    L = (p1 - p0).length
-    d = (p1 - p0) / L
-    t, k = 0.0, 0
-    while t < L - 1e-6:
-        seg = min(0.16 if k % 2 == 0 else 0.04, L - t)
-        m, l_ = along(tuple(p0 + d * t), tuple(p0 + d * (t + seg)))
-        a.add(bm_cyl(GR_R, l_, 10), 'HiVisYellow' if k % 2 == 0 else 'CabinTeal', mat=m)
-        t += seg
-        k += 1
-
-
-def gr_post(a, x, y):
-    a.add(bm_extrude(rrect(0.07, 0.05, 0.012, 2, x, y), 0.0, 0.012, cham=0.003), 'PanelSlate')
-    a.add(bm_cyl(0.011, GR_Z - 0.012, 8), 'ChromeTrim', (x, y, 0.012 + (GR_Z - 0.012) / 2))
-
-
-def gr_cap(a, p):
-    a.add(bm_sphere(GR_R + 0.004, 10, 6), 'ChromeTrim', p)
-
-
-def gr_bend(a, c, R_, a0, a1, n=5):
-    pts = [(c[0] + R_ * math.cos(math.radians(a0 + (a1 - a0) * k / n)), c[1] + R_ * math.sin(math.radians(a0 + (a1 - a0) * k / n)), GR_Z) for k in range(n + 1)]
-    cord(a, pts, GR_R, 'HiVisYellow', 10)
-
-
-_GRN = ' Bar r 0.02 (4 cm), 9 cm off the hull on chrome posts with slate feet, Hi-Vis with a Cabin Teal band every 20 cm (grab = Hi-Vis), chrome end caps. Pivot at the start of the run on the hull, +Z out of the hull, the run along +X. Snap sockets at each open end: +X points out of the end along the rail, +Z out of the hull, so the next piece snaps on with its own start at zero offset. UCX boxes round the bars (the hand trace hits them).'
-grs = Asset('SM_EVA_GrabRail_Straight', 'Grab rail, straight 1.0 m, three posts.' + _GRN)
-gr_run(grs, (0, 0, GR_Z), (1.0, 0, GR_Z))
-for x_ in (0.1, 0.5, 0.9):
-    gr_post(grs, x_, 0)
-gr_cap(grs, (0, 0, GR_Z)); gr_cap(grs, (1.0, 0, GR_Z))
-grs.socket('Snap_A', mat=sock_xz((0, 0, 0), (-1, 0, 0), (0, 0, 1)))
-grs.socket('Snap_B', mat=sock_xz((1.0, 0, 0), (1, 0, 0), (0, 0, 1)))
-grs.col((1.04, 0.06, 0.06), (0.5, 0, GR_Z))
-
-grc = Asset('SM_EVA_GrabRail_Corner90', 'Grab rail, 90 deg corner: 0.5 m along +X, a bend of radius 0.10, 0.5 m along +Y (turns left seen from above).' + _GRN)
-gr_run(grc, (0, 0, GR_Z), (0.40, 0, GR_Z))
-gr_bend(grc, (0.40, 0.10), 0.10, -90, 0)
-gr_run(grc, (0.50, 0.10, GR_Z), (0.50, 0.50, GR_Z))
-for x_, y_ in ((0.1, 0), (0.5, 0.4)):
-    gr_post(grc, x_, y_)
-gr_cap(grc, (0, 0, GR_Z)); gr_cap(grc, (0.5, 0.5, GR_Z))
-grc.socket('Snap_A', mat=sock_xz((0, 0, 0), (-1, 0, 0), (0, 0, 1)))
-grc.socket('Snap_B', mat=sock_xz((0.5, 0.5, 0), (0, 1, 0), (0, 0, 1)))
-grc.col((0.50, 0.06, 0.06), (0.23, 0, GR_Z)); grc.col((0.06, 0.48, 0.06), (0.5, 0.27, GR_Z))
-
-grt = Asset('SM_EVA_GrabRail_Tee', 'Grab rail, T junction: 1.0 m along +X with a 0.5 m branch to +Y from its middle, a chrome ball at the joint.' + _GRN)
-gr_run(grt, (0, 0, GR_Z), (1.0, 0, GR_Z))
-gr_run(grt, (0.5, 0.0, GR_Z), (0.5, 0.5, GR_Z))
-grt.add(bm_sphere(0.03, 12, 8), 'ChromeTrim', (0.5, 0, GR_Z))
-for x_, y_ in ((0.1, 0), (0.9, 0), (0.5, 0.4)):
-    gr_post(grt, x_, y_)
-for p_ in ((0, 0, GR_Z), (1.0, 0, GR_Z), (0.5, 0.5, GR_Z)):
-    gr_cap(grt, p_)
-grt.socket('Snap_A', mat=sock_xz((0, 0, 0), (-1, 0, 0), (0, 0, 1)))
-grt.socket('Snap_B', mat=sock_xz((1.0, 0, 0), (1, 0, 0), (0, 0, 1)))
-grt.socket('Snap_C', mat=sock_xz((0.5, 0.5, 0), (0, 1, 0), (0, 0, 1)))
-grt.col((1.04, 0.06, 0.06), (0.5, 0, GR_Z)); grt.col((0.06, 0.48, 0.06), (0.5, 0.26, GR_Z))
-
-# ---------------------------------------------------------------- 10. hatch wheel and the outer hatch
-hw = Asset('SM_Airlock_HatchWheel', 'Hatch wheel (both airlock doors): Hi-Vis rim r 0.17 (2 cm tube), three slate spokes, chrome hub. Spins on local Z while the door unlocks (about 2 turns). Pivot at the hub back centre, +Z out of the door. No collision (the door has it).', nocol=True)
-hw.add(bm_torus(0.17, 0.02, 24, 8), 'HiVisYellow', (0, 0, 0.06))
-for k in range(3):
-    hw.add(bm_box(0.15, 0.022, 0.018, 0.005), 'PanelSlate', mat=R(0, 0, 90 + 120 * k) @ T(0.085, 0, 0.06))
-hw.add(bm_cyl(0.045, 0.06, 14, bev=0.008), 'ChromeTrim', (0, 0, 0.03))
-hw.add(bm_cyl(0.022, 0.012, 12), 'ShuttleOrange', (0, 0, 0.065))
-
-ohf = Asset('SM_Airlock_OuterHatchFrame', 'Outer airlock hatch frame, set in the hull: slate ring r 0.55-0.80 (15 cm into the hull, 5 cm proud), chrome lip, a hazard-stripe ring of 20 Hi-Vis and Ink blocks on its face (moving machinery), slate hinge block on +X, a cream AIRLOCK / KNOCK FIRST placard below. Pivot at the opening centre in the hull plane, +Z out of the hull, +X toward the hinge. SOCKET_Hinge (leaf pivot), SOCKET_TetherAnchor (beside the hatch, for SM_Airlock_TetherAnchor mounted outside). 4 UCX boxes round the opening.')
-ohf.add(bm_lathe([(0.55, -0.15), (0.80, -0.15), (0.80, 0.03), (0.77, 0.05), (0.58, 0.05), (0.55, 0.03)], 28), 'PanelSlate')
-ohf.add(bm_torus(0.565, 0.022, 28, 6), 'ChromeTrim', (0, 0, 0.05))
-for k in range(20):
-    ohf.add(bm_sector(0.61, 0.75, 18 * k, 18 * (k + 1), 2, 0.05, 0.053), 'HiVisYellow' if k % 2 == 0 else 'Ink')
-ohf.add(bm_box(0.12, 0.30, 0.10, 0.015), 'PanelSlate', (0.84, 0, 0.05))
-_plq = T(0, -0.98, 0.004)
-ohf.add(bm_extrude(rrect(0.46, 0.15, 0.02, 3), 0.0, 0.006, cham=0.002), 'HullCream', mat=_plq)
-text(ohf, 'AIRLOCK', 0.045, 'Ink', _plq, 0, 0.025, 0.0062, max_w=0.42, res=2)
-text(ohf, 'KNOCK FIRST', 0.024, 'Ink', _plq, 0, -0.035, 0.0062, max_w=0.42, res=2)
-ohf.socket('Hinge', loc=(0.68, 0, 0.08))
-ohf.socket('TetherAnchor', mat=sock_xz((-0.98, 0.0, 0.0), (0, 0, 1), (0, 1, 0)))
-for k in range(4):
-    ohf.col((0.26, 1.6, 0.2), mat=R(0, 0, 90 * k) @ T(0.675, 0, -0.05))
-
-ohl = Asset('SM_Airlock_OuterHatchLeaf', 'Outer airlock hatch leaf: domed cream disc r 0.56 with an orange ring, a small chrome porthole, a slate hinge arm. Pivot ON the hinge axis (frame SOCKET_Hinge), the disc centre at local (-0.68, 0, 0); swings open about local Y (0 = shut, +110 = open, outward). SOCKET_Wheel_Out (+Z out) and SOCKET_Wheel_In (+Z into the ship) for SM_Airlock_HatchWheel on both faces. 1 UCX box.')
-LF = T(-0.68, 0, -0.08)
-ohl.add(bm_lathe([(0, 0.11), (0.30, 0.10), (0.48, 0.075), (0.56, 0.045), (0.56, -0.02), (0, -0.02)], 28), 'HullCream', mat=LF)
-ohl.add(bm_torus(0.44, 0.014, 28, 6), 'ShuttleOrange', mat=LF @ T(0, 0, 0.068))
-ohl.add(bm_torus(0.075, 0.016, 14, 6), 'ChromeTrim', mat=LF @ T(0.0, 0.29, 0.10) @ R(-12, 0, 0))
-ohl.add(bm_cyl(0.068, 0.012, 14), 'DeepSpaceGlass', mat=LF @ T(0.0, 0.29, 0.096) @ R(-12, 0, 0))
-ohl.add(bm_box(0.24, 0.20, 0.05, 0.012), 'PanelSlate', (-0.06, 0, 0.0))
-ohl.socket('Wheel_Out', mat=LF @ T(0, 0, 0.11))
-ohl.socket('Wheel_In', mat=LF @ T(0, 0, -0.02) @ R(180, 0, 0))
-ohl.col((1.12, 1.12, 0.13), mat=LF @ T(0, 0, 0.045))
-
-
 SECTION = 'HazardsEVA'
 
 
@@ -4586,223 +4394,30 @@ def along_x(x0, x1, y=0.0, z=0.0):
 FY = FACE['-Y']             # wall props: face toward -Y, x = reader's right (+X), y = up (+Z), z = out (-Y)
 PANEL_UP = R(0, 0, 90)      # face frame -> panel-frame socket (+Z out of the face, +X up), as the console sockets
 
-# ---------------------------------------------------------------- 11. EVA suit pieces (attach to the crew mannequin)
-# The suit body is the mannequin with a Shuttle Orange MI (see the brief); these are the hard parts. Helmet: pivot at
-# the neck-ring centre, +X = where the face looks, +Z up. Tune the socket offset on the head bone once by eye.
-hm = Asset('SM_EVA_Helmet', 'EVA helmet hard parts: cream collar ring (r 0.17), slate neck seal, two chrome ear discs with Cabin Teal caps (the 60s radio discs), a chrome whip antenna with a Starlight ball on the left disc. The glass is SM_EVA_HelmetBubble (same pivot). Pivot at the neck-ring centre, +X = face forward, +Z up; attach to the head bone (or neck_02) with NoCollision. No collision.', nocol=True)
-hm.add(bm_torus(0.17, 0.035, 24, 8), 'HullCream')
-hm.add(bm_cyl(0.15, 0.04, 20), 'PanelSlate', (0, 0, -0.03))
-for s_ in (-1, 1):
-    hm.add(bm_cyl(0.065, 0.035, 16, bev=0.006), 'ChromeTrim', mat=T(0, s_ * 0.195, 0.20) @ R(90, 0, 0))
-    hm.add(bm_cyl(0.045, 0.040, 14, bev=0.004), 'CabinTeal', mat=T(0, s_ * 0.198, 0.20) @ R(90, 0, 0))
-cord(hm, [(-0.01, 0.205, 0.255), (-0.035, 0.215, 0.43)], 0.005, 'ChromeTrim')
-hm.add(bm_sphere(0.016, 10, 6), 'Starlight', (-0.035, 0.215, 0.435))
-
-HB_PROF = [(0.165, 0.03), (0.19, 0.09), (0.20, 0.17), (0.20, 0.26), (0.18, 0.35), (0.14, 0.42), (0.08, 0.46), (0, 0.475)]
-hbub = Asset('SM_EVA_HelmetBubble', 'EVA helmet glass: the tall egg bubble (r 0.20, 0.47 tall above the collar), single-sided outward, plus two cartoon glint strips on the upper left (vertex alpha 1; 0 on the bubble). Slot 0 = M_Windshield_Glass (the windshield\'s translucent material: Starlight, opacity 0.06 -> 0.30 by vertex alpha). Same pivot as SM_EVA_Helmet. No collision.', nocol=True)
-hbub.mats = [MAT_GLASS]
-hbub.add(bm_outward(bm_lathe_open(HB_PROF, 20), (0, 0, 0.22)), 'Starlight')
-EVA_GLINT0 = len(hbub.bm.faces)
-
-
-def bub_r(z):
-    for (r0, z0), (r1, z1) in zip(HB_PROF, HB_PROF[1:]):
-        if z0 <= z <= z1:
-            return r0 + (r1 - r0) * (z - z0) / (z1 - z0)
-    return 0.0
-
-
-for az, z0, z1, w in ((52, 0.24, 0.40, 4.5), (64, 0.30, 0.37, 2.5)):
-    zs_ = [z0 + (z1 - z0) * k / 4 for k in range(5)]
-    P_ = lambda z, a_: Vector(((bub_r(z) + 0.003) * math.cos(math.radians(a_)), (bub_r(z) + 0.003) * math.sin(math.radians(a_)), z))
-    quads = [tri_up([P_(zs_[k], az - w), P_(zs_[k], az + w), P_(zs_[k + 1], az + w), P_(zs_[k + 1], az - w)],
-                    (math.cos(math.radians(az)), math.sin(math.radians(az)), 0)) for k in range(4)]
-    hbub.add(bm_tris(quads), 'Starlight')
-
+# ---------------------------------------------------------------- 11. EVA suit pieces: only the player bands are kept
+# Ship layout cleanup (ShipLayout_Brief, Dec 2026): master's suit hard parts (SM_EVA_Helmet, _HelmetBubble, _Backpack,
+# _ChestBox, _Belt, _ToolLanyard), tether (SM_EVA_TetherSegment, _TetherClip, SM_Airlock_TetherAnchor), side airlock set
+# (SM_Airlock_InnerDoorFrame/_Leaf, _Lamp_*, _TetherReel/_Drum, _SuitLocker, _HatchWheel, _OuterHatchFrame/_Leaf),
+# wingtip pods (SM_HullExt_ThrusterPod_*), the CREW OUTSIDE plate and lamps, the SM_EVA_GrabRail_* kit and SM_Tool_Rivet
+# are cut: the F6a / F6b assets (build_eva.py) and the ship layout (build_ship.py) replace them. The bands stay (player
+# slot colours); they were drawn for master's neck-ring pivot, so on SM_Suit_Helmet (pivot at the egg centre) they need
+# a relative offset (README "Ship layout", cleanup).
 PLAYER_BANDS = [(1, 'CabinTeal'), (2, 'SunsetHaze'), (3, 'EarthSky'), (4, 'WalnutVeneer')]
 for n_, sw_ in PLAYER_BANDS:
-    bd = Asset(f'SM_EVA_HelmetBand_{n_}', f'Player {n_} helmet band: a {sw_} ring on top of the collar with {n_} Ink pip{"s" if n_ > 1 else ""} at the front (never colour alone: the pips tell players apart in grey). Same pivot as SM_EVA_Helmet; show the one for the wearer\'s player slot. No collision.', nocol=True)
+    bd = Asset(f'SM_EVA_HelmetBand_{n_}', f'Player {n_} helmet band: a {sw_} ring on top of the collar with {n_} Ink pip{"s" if n_ > 1 else ""} at the front (never colour alone: the pips tell players apart in grey). Pivot at the neck-ring centre (drawn for the retired SM_EVA_Helmet: on SM_Suit_Helmet attach it 23 cm under the egg centre and check the fit by eye); show the one for the wearer\'s player slot. No collision.', nocol=True)
     bd.add(ring_band(0.148, 0.192, 0.030, 0.038, 24), sw_)
     for k in range(n_):
         g = (k - (n_ - 1) / 2) * 11
         bd.add(bm_disc(0.009, 10), 'Ink', (0.17 * math.cos(math.radians(g)), 0.17 * math.sin(math.radians(g)), 0.0385))
 
-eva_bp = Asset('SM_EVA_Backpack', 'EVA backpack: slate frame, twin cream air tanks with chrome bands, an orange core housing with a Gibby badge and O2 (MOSTLY), four chrome puff nozzles at the corners, a Hi-Vis tether ring on top. Pivot at the back-contact centre, the pack extends to -X (behind the wearer), +Z up; attach to spine_05. Sockets Puff_1..4 (+X along each nozzle\'s thrust, for the puff FX) and Tether (where the tether line clips on). No collision.', nocol=True)
-eva_bp.add(bm_box(0.06, 0.38, 0.52, 0.015), 'PanelSlate', (-0.03, 0, 0))
-for s_ in (-1, 1):
-    eva_bp.add(bm_capsule(0.085, 0.50, 14), 'HullCream', (-0.14, s_ * 0.11, 0))
-    for z_ in (-0.12, 0.12):
-        eva_bp.add(bm_torus(0.087, 0.008, 14, 6), 'ChromeTrim', (-0.14, s_ * 0.11, z_))
-eva_bp.add(bm_box(0.10, 0.10, 0.40, 0.02), 'ShuttleOrange', (-0.17, 0, 0))
-badge(eva_bp, 0.045, T(-0.221, 0, 0.09) @ FACE['-X'])
-text(eva_bp, 'O2', 0.03, 'Ink', T(-0.221, 0, 0) @ FACE['-X'], 0, -0.02, 0.0005, max_w=0.09, res=2)
-text(eva_bp, '(MOSTLY)', 0.012, 'Ink', T(-0.221, 0, 0) @ FACE['-X'], 0, -0.055, 0.0005, max_w=0.09, res=2)
-for i_, (sy, sz) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
-    d_ = Vector((0, sy, sz)).normalized()
-    p_ = Vector((-0.12, sy * 0.19, sz * 0.25))
-    m_ = T(*p_) @ d_.to_track_quat('Z', 'X').to_matrix().to_4x4()
-    eva_bp.add(bm_cyl(0.016, 0.045, 8, r2=0.028), 'ChromeTrim', mat=m_ @ T(0, 0, 0.0225))
-    eva_bp.socket(f'Puff_{i_ + 1}', mat=sock_xz(tuple(p_ + d_ * 0.045), tuple(d_), (1, 0, 0)))
-eva_bp.add(bm_torus(0.03, 0.008, 12, 6), 'HiVisYellow', (-0.14, 0, 0.29), (90, 0, 0))
-eva_bp.socket('Tether', loc=(-0.14, 0, 0.32))
-
-eva_cb = Asset('SM_EVA_ChestBox', 'EVA chest box: cream box 24 x 15 cm with an O2 dial (cream face, Hazard Red empty band with an Ink triangle, Ink needle), a Go Green AIR OK lamp (circle) and a big Hi-Vis PUFF button. Pivot at the back-contact centre, extends to +X (in front of the chest), +Z up; attach to spine_05. MI_Palette_Lamp (only the lamp cell glows). No collision.', nocol=True)
-eva_cb.add(bm_box(0.08, 0.24, 0.15, 0.015), 'HullCream', (0.04, 0, 0))
-CBF = T(0.0805, 0, 0) @ FACE['+X']
-eva_cb.add(bm_cyl(0.042, 0.01, 16), 'ChromeTrim', mat=CBF @ T(-0.055, 0.005, 0.004))
-eva_cb.add(bm_cyl(0.034, 0.012, 16), 'HullCream', mat=CBF @ T(-0.055, 0.005, 0.005))
-eva_cb.add(bm_sector(0.022, 0.032, 180, 225, 4, 0.011, 0.0118), 'HazardRed', mat=CBF @ T(-0.055, 0.005, 0))
-eva_cb.add(bm_extrude(rot2(rtri(0.010, 0.0015), 90), 0.011, 0.0118), 'Ink', mat=CBF @ T(-0.083, -0.022, 0))
-eva_cb.add(bm_extrude(poly_beam((0, 0), (0.024, 0.014), 0.003), 0.0115, 0.0125), 'Ink', mat=CBF @ T(-0.055, 0.005, 0))
-eva_cb.add(bm_cyl(0.017, 0.012, 14), 'ChromeTrim', mat=CBF @ T(0.03, 0.035, 0.004))
-eva_cb.add(bm_lathe([(0, 0.0), (0.012, 0.0), (0.012, 0.004), (0.008, 0.008), (0, 0.009)], 14), 'GoGreen_Lamp', mat=CBF @ T(0.03, 0.035, 0.008))
-eva_cb.add(bm_cyl(0.03, 0.012, 16), 'PanelSlate', mat=CBF @ T(0.06, -0.02, 0.004))
-eva_cb.add(bm_cyl(0.025, 0.02, 16, bev=0.005), 'HiVisYellow', mat=CBF @ T(0.06, -0.02, 0.016))
-text(eva_cb, 'AIR OK', 0.009, 'Ink', CBF, 0.03, 0.06, 0.0002, max_w=0.06, res=2)
-text(eva_cb, 'PUFF', 0.011, 'Ink', CBF, 0.06, -0.06, 0.0002, max_w=0.06, res=2)
-
-bl = Asset('SM_EVA_Belt', 'EVA utility belt: slate oval band (0.34 x 0.29 m) with a chrome buckle and an orange centre, three Hi-Vis D-ring clips (left, right, back) where tool lanyards hang. Pivot at the waist centre, +X forward, +Z up; attach to pelvis. Sockets ToolClip_L / _R / _Back at the clips (+Z down the clip). No collision.', nocol=True)
-bl.add(ring_band(0.155, 0.17, -0.03, 0.03, 24), 'PanelSlate', mat=M(scale=(0.85, 1, 1)))
-bl.add(bm_box(0.02, 0.09, 0.065, 0.006), 'ChromeTrim', (0.145, 0, 0))
-bl.add(bm_box(0.012, 0.05, 0.035, 0.004), 'ShuttleOrange', (0.155, 0, 0))
-for nm_, p_, rz in (('L', (0.0, 0.172, -0.05), 0), ('R', (0.0, -0.172, -0.05), 0), ('Back', (-0.147, 0.0, -0.05), 90)):
-    bl.add(bm_torus(0.022, 0.006, 12, 6), 'HiVisYellow', mat=T(*p_) @ R(0, 0, rz) @ R(0, 90, 0) @ R(0, 0, 0))
-    bl.socket('ToolClip_' + nm_, mat=T(p_[0], p_[1], p_[2] - 0.022) @ R(180, 0, 0))
-
-_hel = [(0.02 + 0.30 * k / 48, 0.012 * math.cos(2 * math.pi * k / 8), 0.012 * math.sin(2 * math.pi * k / 8)) for k in range(49)]
-ly = Asset('SM_EVA_ToolLanyard', 'Tool lanyard: a Cabin Teal coiled cord (six turns, 0.30 m) with chrome snap hooks at both ends. Pivot at the belt end, the cord along +X; stretch it by scaling X (the coil reads fine to about 3x). Sockets Belt (x 0) and Tool (x 0.34) for the two ends. No collision.', nocol=True)
-ly.add(tube_rmf(_hel, 0.004, 5), 'CabinTeal')
-for x_ in (0.0, 0.34):
-    ly.add(bm_torus(0.012, 0.004, 10, 5), 'ChromeTrim', (x_ + (0.0 if x_ == 0 else 0.0), 0, 0), (90, 0, 0))
-cord(ly, [(0.012, 0, 0), (0.02, 0, 0)], 0.004, 'ChromeTrim')
-cord(ly, [(0.32, 0, 0), (0.328, 0, 0)], 0.004, 'ChromeTrim')
-ly.socket('Belt', loc=(0, 0, 0)); ly.socket('Tool', loc=(0.34, 0, 0))
-
-# ---------------------------------------------------------------- 12. tether line, clip and anchor
-ts = Asset('SM_EVA_TetherSegment', 'Tether line, 1 m: Starlight rope r 0.012 with Ink bands every 0.5 m (reads on space and on the cream hull). Pivot at the start, along +X: for a spline mesh or a cable component\'s mesh. No collision.', nocol=True)
-for x0, x1, sw_ in ((0.0, 0.03, 'Ink'), (0.03, 0.50, 'Starlight'), (0.50, 0.53, 'Ink'), (0.53, 1.0, 'Starlight')):
-    ts.add(bm_cyl(0.012, x1 - x0, 8), sw_, mat=along_x(x0, x1))
-
-_cl = [(0.0, 0, 0.0)] + [(0.02 + 0.035 * math.sin(math.radians(a_)), 0, 0.032 * math.cos(math.radians(a_))) for a_ in range(0, 181, 30)]
-tc = Asset('SM_EVA_TetherClip', 'Tether clip: a 1.5x chrome carabiner 0.13 m long with a Hi-Vis gate (you clip this on: Hi-Vis = use it). Pivot at the rope eye, the clip along +X. SOCKET_Hook at the far end (what it clips to). No collision.', nocol=True)
-_D = [(0.0, 0, 0.022), (0.08, 0, 0.032), (0.115, 0, 0.018), (0.125, 0, 0.0), (0.115, 0, -0.018), (0.08, 0, -0.032), (0.0, 0, -0.022), (-0.012, 0, 0.0)]
-tc.add(tube_rmf(_D[2:] + _D[:1], 0.0075, 8), 'ChromeTrim')
-tc.add(tube_rmf([(0.0, 0, 0.022), (0.09, 0, 0.03)], 0.0068, 8), 'HiVisYellow')
-tc.add(bm_torus(0.012, 0.004, 10, 5), 'ChromeTrim', (-0.014, 0, 0), (90, 0, 0))
-tc.socket('Hook', loc=(0.125, 0, 0))
-
-eva_ta = Asset('SM_Airlock_TetherAnchor', 'Tether anchor (outside, beside the outer hatch, or inside the airlock): slate plate 0.20 x 0.26 with four chrome screws, a cream CLIP IN label, a Hi-Vis D-ring hanging from a slate eye. Pivot at the plate back centre, face -Y (x = reader\'s right, z up). SOCKET_Clip at the ring bottom. 1 UCX box.')
-eva_ta.add(bm_extrude(rrect(0.20, 0.26, 0.02, 3), 0.0, 0.02, cham=0.004), 'PanelSlate', mat=FY)
-for x_, y_ in ((-0.075, 0.105), (0.075, 0.105), (-0.075, -0.105), (0.075, -0.105)):
-    eva_ta.add(bm_lathe_open([(0, 0.004), (0.011, 0)], 10), 'ChromeTrim', mat=FY @ T(x_, y_, 0.02))
-eva_ta.add(bm_extrude(rrect(0.15, 0.05, 0.006, 2, 0, 0.065), 0.02, 0.023), 'HullCream', mat=FY)
-text(eva_ta, 'CLIP IN', 0.026, 'Ink', FY, 0, 0.065, 0.0232, max_w=0.13, res=2)
-eva_ta.add(bm_box(0.05, 0.03, 0.04, 0.008), 'PanelSlate', mat=FY @ T(0, 0.0, 0.035))
-eva_ta.add(bm_torus(0.045, 0.010, 16, 6), 'HiVisYellow', mat=FY @ T(0, -0.045, 0.05) @ R(90, 0, 0) @ R(0, 0, 0))
-eva_ta.socket('Clip', mat=FY @ T(0, -0.09, 0.05) @ R(-90, 0, 0))
-eva_ta.col((0.20, 0.06, 0.28), (0, -0.03, 0))
-
-# ---------------------------------------------------------------- 13. airlock room set (inside the ship)
-# Wall props face -Y: pivot at floor centre (doors, racks, lockers) or back centre (panels, reels) on the wall plane.
-AIF_OPEN = rrect(0.92, 1.96, 0.30, 4, 0, 1.13)
-aif = Asset('SM_Airlock_InnerDoorFrame', 'Inner airlock door frame (in a bulkhead): slate frame 1.40 x 2.30, 26 cm deep, round-cornered opening 0.92 x 1.96, chrome trim, hazard-striped sill (Hi-Vis and Ink at 45 deg: moving machinery), teal AIRLOCK / MIND THE VACUUM header with an orange stripe. Pivot at the floor centre in the wall plane, face -Y (the cabin side; the airlock is +Y). SOCKET_Leaf (bottom centre of the leaf, +X = slide direction). 3 UCX boxes round the opening.')
-_slab = bm_uv(bm_extrude(rrect(1.40, 2.30, 0.10, 3, 0, 1.15), -0.20, 0.06, cham=0.015), 'PanelSlate')
-aif.add(bool_cut(_slab, [bm_uv(bm_extrude(AIF_OPEN, -0.3, 0.2), 'PanelSlate')]), None, mat=FY, keep_uv=True)
-_to, _ti = offset_poly(ccw(AIF_OPEN), 0.035), offset_poly(ccw(AIF_OPEN), 0.005)
-aif.add(bm_band(_to + _to[:1], _ti + _ti[:1], 0.06, 0.07), 'ChromeTrim', mat=FY)
-_sill = rect(-0.62, 0.02, 0.62, 0.13)
-aif.add(bm_extrude(_sill, 0.06, 0.0615), 'HiVisYellow', mat=FY)
-for k in range(-8, 9):
-    st_ = clip_to(strip2d((k * 0.10, 0.075), 0.40, 0.05), ccw(_sill))
-    if len(st_) >= 3:
-        aif.add(bm_extrude(st_, 0.0615, 0.0625), 'Ink', mat=FY)
-_hd = rrect(1.10, 0.26, 0.04, 3, 0, 2.47)
-aif.add(bm_extrude(_hd, 0.0, 0.05, cham=0.008), 'CabinTeal', mat=FY)
-aif.add(bm_extrude(rect(-0.53, 2.355, 0.53, 2.375), 0.05, 0.052), 'ShuttleOrange', mat=FY)
-text(aif, 'AIRLOCK', 0.10, 'HullCream', FY, 0, 2.50, 0.0505, max_w=1.0, res=2)
-text(aif, 'MIND THE VACUUM', 0.032, 'HullCream', FY, 0, 2.40, 0.0505, max_w=1.0, res=2)
-aif.socket('Leaf', loc=(0, -0.02, 0.15))
-aif.col((0.24, 0.26, 2.30), (-0.58, 0.07, 1.15)); aif.col((0.24, 0.26, 2.30), (0.58, 0.07, 1.15))
-aif.col((0.92, 0.26, 0.19), (0, 0.07, 2.205))
-
-ail = Asset('SM_Airlock_InnerDoorLeaf', 'Inner airlock door leaf: cream round-cornered slab 0.96 x 2.00 x 8 cm with an orange band, a chrome porthole (Deep Space glass both sides) and hatch-wheel sockets on both faces. Pivot at the bottom centre (frame SOCKET_Leaf); slides 1.0 m along +X into the wall when open. SOCKET_Wheel_Cabin (+Z out of the -Y face) and SOCKET_Wheel_Lock (+Z out of the +Y face). 1 UCX box.')
-ail.add(bm_extrude(rrect(0.96, 2.00, 0.30, 4, 0, 1.0), -0.04, 0.04, cham=0.012), 'HullCream', mat=FY)
-for s_ in (-1, 1):
-    fr_ = FY if s_ > 0 else FY @ R(0, 180, 0)
-    ail.add(bm_extrude(rect(-0.47, 0.92, 0.47, 0.99), 0.0395, 0.042), 'ShuttleOrange', mat=fr_)
-    ail.add(bm_torus(0.14, 0.022, 18, 6), 'ChromeTrim', mat=fr_ @ T(0, 1.55, 0.04))
-    ail.add(bm_cyl(0.125, 0.01, 18), 'DeepSpaceGlass', mat=fr_ @ T(0, 1.55, 0.037))
-ail.socket('Wheel_Cabin', mat=FY @ T(0, 1.05, 0.04))
-ail.socket('Wheel_Lock', mat=FY @ R(0, 180, 0) @ T(0, 1.05, 0.04))
-ail.col((0.96, 0.08, 2.0), (0, 0, 1.0))
-
-_CHECK = [poly_beam((-0.012, 0.0), (-0.003, -0.009), 0.006), poly_beam((-0.003, -0.009), (0.013, 0.010), 0.006)]
-_EXCL = [[(x * 0.012, y * 0.012 - 0.004) for x, y in p] for p in EXCL_CM]
-AL_LENS = {
-    'Sealed': (ngon(0.027, 16), [_CHECK], 'GoGreen_Lamp', 'PanelSlate', 'a Go Green lamp circle (both doors shut, safe) with an Ink check mark, steady'),
-    'Cycling': (diamond(0.032), [[rect(-0.013, -0.0025, 0.013, 0.0025)], [rect(-0.0025, -0.013, 0.0025, 0.013)]], 'SignalBlue_Glow', 'PanelSlate', 'a Signal Blue diamond (information: pumping, wait) with an Ink plus, steady (the pump sound does the rest)'),
-    'Open': (rot2(rtri(0.062, 0.006), 90), [_EXCL], 'HazardRed_Glow', 'Ink', 'a Hazard Red triangle (danger: the outer hatch is open) with an Ink "!", pulses 1 Hz; its off state is Ink (the blinking-red rule)'),
-}
-for key, (outline, marks, on_sw, off_sw, what) in AL_LENS.items():
-    for st_, sw_ in (('Off', off_sw), ('On', on_sw)):
-        ln_ = Asset(f'SM_Airlock_Lamp_{key}_{st_}', f'Airlock {key.upper()} lens, {st_.lower()}: {what}. {sw_}' + (' on MI_Palette_Lamp' if st_ == 'On' else '') + '. 1.0 thick, 0.3 chamfer, Ink marks proud (never glow). Pivot = the lens seat centre at the panel socket, +Z out, +X up. No collision.', nocol=True)
-        ln_.add(bm_extrude(outline, 0.0, 0.010, cham=0.003, back=False), sw_, mat=CO_F)
-        for grp in marks:
-            for p_ in grp:
-                ln_.add(bm_extrude(p_, 0.0095, 0.012), 'Ink', mat=CO_F)
-
-tr = Asset('SM_Airlock_TetherReel', 'Tether reel housing (inside the airlock, by the outer hatch): slate box 0.44 x 0.44 x 0.22 with a chrome guide roller on top and a cream TETHER / WIND ME label under the drum. Pivot at the back centre, face -Y. SOCKET_Drum (+Z out of the face) for SM_Airlock_TetherReelDrum; SOCKET_LineOut on the roller (+X up, where the line leaves). 1 UCX box.')
-tr.add(bm_extrude(rrect(0.44, 0.44, 0.05, 3), 0.0, 0.22, cham=0.012), 'PanelSlate', mat=FY)
-tr.add(bm_cyl(0.025, 0.12, 12), 'ChromeTrim', mat=FY @ T(0, 0.245, 0.15) @ R(0, 90, 0))
-tr.add(bm_box(0.03, 0.04, 0.1), 'PanelSlate', mat=FY @ T(-0.07, 0.235, 0.15))
-tr.add(bm_box(0.03, 0.04, 0.1), 'PanelSlate', mat=FY @ T(0.07, 0.235, 0.15))
-tr.add(bm_extrude(rrect(0.24, 0.042, 0.006, 2, 0, -0.193), 0.22, 0.223), 'HullCream', mat=FY)
-text(tr, 'TETHER - WIND ME', 0.017, 'Ink', FY, 0, -0.193, 0.2232, max_w=0.22, res=2)
-tr.socket('Drum', mat=FY @ T(0, 0.01, 0.22))
-tr.socket('LineOut', mat=FY @ T(0, 0.27, 0.15) @ PANEL_UP)
-tr.col((0.44, 0.22, 0.44), (0, -0.11, 0))
-
-trd = Asset('SM_Airlock_TetherReelDrum', 'Tether reel drum: orange flanges r 0.17, Starlight rope wound on a cream core, a chrome crank arm with a Hi-Vis handle (crank it to reel a drifting friend in). Spins on local Z (+Z out of the housing face). Pivot at the hub on the housing face (SOCKET_Drum). SOCKET_Handle at the crank grip. No collision (the housing has it).', nocol=True)
-trd.add(bm_cyl(0.05, 0.12, 14), 'HullCream', (0, 0, 0.06))
-trd.add(bm_cyl(0.115, 0.08, 20), 'Starlight', (0, 0, 0.06))
-for z_ in (0.012, 0.108):
-    trd.add(bm_cyl(0.17, 0.016, 24, bev=0.004), 'ShuttleOrange', (0, 0, z_))
-trd.add(bm_cyl(0.035, 0.03, 12), 'ChromeTrim', (0, 0, 0.13))
-trd.add(bm_box(0.14, 0.03, 0.015, 0.006), 'ChromeTrim', (0.065, 0, 0.14))
-trd.add(bm_capsule(0.016, 0.10, 10), 'HiVisYellow', (0.125, 0, 0.19))
-trd.socket('Handle', loc=(0.125, 0, 0.19))
-
-slk = Asset('SM_Airlock_SuitLocker', 'EVA suit locker (holds 2 suits): slate cabinet 1.30 x 0.62 x 2.10, open front, cream back panels, a slate divider, a helmet shelf at 1.72 m, chrome hooks, teal EVA SUITS / ONE SIZE FITS MOST header. Pivot at the floor centre against the wall, face -Y. Sockets: Suit_1 / Suit_2 (hook: hang the suited stand-in or the backpack), Helmet_1 / Helmet_2 (on the shelf: helmet pivot, +X facing out). 8 UCX boxes.')
-for size, loc in (((1.30, 0.03, 2.10), (0, -0.015, 1.05)), ((0.04, 0.62, 2.10), (-0.63, -0.31, 1.05)), ((0.04, 0.62, 2.10), (0.63, -0.31, 1.05)),
-                  ((1.30, 0.62, 0.06), (0, -0.31, 2.07)), ((1.30, 0.62, 0.10), (0, -0.31, 0.05)), ((0.03, 0.58, 1.94), (0, -0.30, 1.07)),
-                  ((0.60, 0.50, 0.03), (-0.315, -0.28, 1.72)), ((0.60, 0.50, 0.03), (0.315, -0.28, 1.72))):
-    slk.add(bm_box(*size, 0.008), 'PanelSlate', loc)
-    slk.col(size, loc)
-for sx in (-1, 1):
-    slk.add(bm_box(0.58, 0.01, 1.94), 'HullCream', (sx * 0.31, -0.036, 1.07))
-    slk.add(bm_cyl(0.012, 0.16, 8), 'ChromeTrim', mat=T(sx * 0.315, -0.12, 1.60) @ R(90, 0, 0))
-    slk.add(bm_sphere(0.018, 8, 6), 'ChromeTrim', (sx * 0.315, -0.20, 1.61))
-    slk.socket(f'Suit_{1 if sx < 0 else 2}', mat=sock_xz((sx * 0.315, -0.20, 1.60), (0, -1, 0), (0, 0, 1)))
-    slk.socket(f'Helmet_{1 if sx < 0 else 2}', mat=sock_xz((sx * 0.315, -0.30, 1.775), (0, -1, 0), (0, 0, 1)))
-_lh = FY @ T(0, 2.22, 0.62)
-slk.add(bm_extrude(rrect(1.30, 0.22, 0.03, 3), -0.02, 0.03, cham=0.006), 'CabinTeal', mat=_lh)
-slk.add(bm_extrude(rect(-0.62, -0.085, 0.62, -0.07), 0.03, 0.032), 'ShuttleOrange', mat=_lh)
-text(slk, 'EVA SUITS', 0.08, 'HullCream', _lh, 0, 0.03, 0.0302, max_w=1.1, res=2)
-text(slk, 'ONE SIZE FITS MOST', 0.028, 'HullCream', _lh, 0, -0.04, 0.0302, max_w=1.1, res=2)
-
-# ---------------------------------------------------------------- 14. outside repair tools (the inside ones are section 11).
-# Pivot at the grip (hand socket),
-# +X toward the working end, +Z up. Shown about 1.3-1.5x real size (ArtStyle: hands and tools are always on screen).
-# Every outside tool has a chrome lanyard ring (SOCKET_Lanyard) for SM_EVA_ToolLanyard.
-_TN = ' Pivot at the grip centre (attach to the hand socket), +X toward the working end, +Z up.'
-rv = Asset('SM_Tool_Rivet', 'Hull rivet: chrome dome head r 0.03 and a 4 cm shank. Shown at a hull panel\'s or plate\'s Rivet_1..4 socket as the rivet job progresses. Pivot under the head (the plate surface), +Z out. No collision.', nocol=True)
-rv.add(bm_lathe_open([(0, 0.018), (0.021, 0.0135), (0.03, 0)], 12), 'ChromeTrim')
-rv.add(bm_cyl(0.01, 0.04, 8), 'ChromeTrim', (0, 0, -0.02))
-
 # ================================================================ 12. EVA (F6a): Art/FirstPlayable/build_eva.py
 EVA_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_eva.py')
 exec(compile(open(EVA_PY, encoding='utf-8').read(), EVA_PY, 'exec'))
 eva_meshes()
+# ================================================================ 13. SHIP LAYOUT (L1, L3): Art/FirstPlayable/build_ship.py
+SHIP_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_ship.py')
+exec(compile(open(SHIP_PY, encoding='utf-8').read(), SHIP_PY, 'exec'))
+ship_meshes()
 
 SECTION = 'Kit'
 
@@ -4817,14 +4432,7 @@ for p in _gme.polygons:
         _ca.data[li].color = (1.0, 1.0, 1.0, 1.0 if p.index >= FD_GLINT0 else 0.0)
 _gme.color_attributes.active_color = _ca
 eva_post_build()                                # EVA glass glints, the PilotEye check on the nose, bounding radii
-
-# helmet bubble glints (section 12): the same vertex-alpha trick as the windshield
-_hme = ASSETS['SM_EVA_HelmetBubble'].obj.data
-_hca = _hme.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
-for p in _hme.polygons:
-    for li in p.loop_indices:
-        _hca.data[li].color = (1.0, 1.0, 1.0, 1.0 if p.index >= EVA_GLINT0 else 0.0)
-_hme.color_attributes.active_color = _hca
+ship_post_build()                               # ship layout: tris against the brief, board, console, side pane, reticle
 
 # ================================================================ preview layouts
 
@@ -5977,17 +5585,11 @@ for o, m_ in zip(IR_XHAIR, (MAT_CARDS['HullCream'], MAT_SIL)):
     o.hide_render = True
 
 eva_previews()                                  # EVA previews in their own collection (render-hidden)
-# outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported
-COX, HXX, VX = 800, 840, 880   # section 12 preview areas (clear of AX 420 and IRX 600)
-# --- the CREW OUTSIDE lamp on two consoles (off / on)
-for i_, lamp_on in enumerate((False, True)):
-    cb_ = T(COX + 40 + 4 * i_, 0, 0)
-    inst('SM_FlightDeck_Console', cb_)
-    co_m = cb_ @ fd_sock('SM_FlightDeck_Console', 'Spare_1')
-    inst('SM_FlightDeck_CrewOutsidePlate', co_m)
-    inst_state('SM_FlightDeck_CrewOutsideLamp_Off', 'SM_FlightDeck_CrewOutsideLamp_On', co_m @ sk('SM_FlightDeck_CrewOutsidePlate', 'Lens'), lamp_on)
-pv_floor('pv_co_console_floor', 12, 6, (COX + 42, 0), 'CabinTeal')
-
+ship_previews()                                 # ship layout previews (render-hidden) and the LAYOUT rail / eye checks
+# outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
+# Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
+# the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
+HXX, VX = 840, 880             # section 12 preview areas (clear of AX 420 and IRX 600)
 # --- outside hull: three hold segments seen from outside (port side), five zone panel states in a row
 for k in range(3):
     inst('SM_Hold_Segment', T(HXX + 4 * k, 0, 0))
@@ -6001,17 +5603,9 @@ _hpo = _snap @ sock_xz(Vector(), (0, 0, 1), (0, 1, 0))   # the F6a plate is +X o
 inst('SM_Tool_HullPlate', _hpo)
 for r_ in ('Rivet_1', 'Rivet_2'):
     inst('SM_ZoneOut_Rivet', _hpo @ sk('SM_Tool_HullPlate', r_))
-# a rail run along the hull under the panels (on the flat wall, z 0.6, +Z out of the hull = -Y)
-_rail_frame = lambda x: T(x, -2.08, 0.62) @ R(90, 0, 0)
-for k in range(5):
-    inst('SM_EVA_GrabRail_Straight', _rail_frame(HXX + 0.5 + k))
-inst('SM_EVA_GrabRail_Tee', _rail_frame(HXX + 5.5))
-inst('SM_EVA_GrabRail_Straight', _rail_frame(HXX + 6.5)); inst('SM_EVA_GrabRail_Straight', _rail_frame(HXX + 7.5))
 # props on a cream "hull" slab
 HS = HXX + 20
 pv_mesh('pv_hull_slab', [(bm_box(16, 6, 0.1), 'HullCream', T(HS + 6, 0, -0.05))])
-inst('SM_HullExt_ThrusterPod_Intact', T(HS, 0, 0) @ R(0, 0, 0))
-inst('SM_HullExt_ThrusterPod_Bent', T(HS + 1.6, 0, 0))
 inst('SM_HullExt_Decal_Scorch', T(HS + 1.6, -0.9, 0.002))
 inst('SM_HullExt_AntennaMast', T(HS + 4.0, 0, 0))
 inst('SM_HullExt_AntennaDish', T(HS + 4.0, 0, 0) @ sk('SM_HullExt_AntennaMast', 'Dish'))
@@ -6023,87 +5617,16 @@ _cm, _cl = along(tuple(_c0.translation), tuple(_c1.translation))
 pv_mesh('pv_dish_cable', [(bm_cyl(0.006, _cl, 6), 'Ink', _cm)])
 inst('SM_HullExt_EngineNozzle_Intact', T(HS + 8.0, 0, 0))
 inst('SM_HullExt_EngineNozzle_Scorched', T(HS + 10.2, 0, 0))
-inst('SM_Airlock_OuterHatchFrame', T(HS + 12.8, 0.6, 0))
-inst('SM_Airlock_OuterHatchLeaf', T(HS + 12.8, 0.6, 0) @ sk('SM_Airlock_OuterHatchFrame', 'Hinge'))
-inst('SM_Airlock_HatchWheel', T(HS + 12.8, 0.6, 0) @ sk('SM_Airlock_OuterHatchFrame', 'Hinge') @ sk('SM_Airlock_OuterHatchLeaf', 'Wheel_Out'))
-_oh2 = T(HS + 14.8, 0.6, 0)
-inst('SM_Airlock_OuterHatchFrame', _oh2)
-_lf2 = _oh2 @ sk('SM_Airlock_OuterHatchFrame', 'Hinge') @ R(0, 110, 0)
-inst('SM_Airlock_OuterHatchLeaf', _lf2); inst('SM_Airlock_HatchWheel', _lf2 @ sk('SM_Airlock_OuterHatchLeaf', 'Wheel_Out'))
-inst('SM_Airlock_HatchWheel', _lf2 @ sk('SM_Airlock_OuterHatchLeaf', 'Wheel_In'))
-inst('SM_Airlock_TetherAnchor', _oh2 @ sk('SM_Airlock_OuterHatchFrame', 'TetherAnchor'))
-inst('SM_EVA_TetherClip', _oh2 @ sk('SM_Airlock_OuterHatchFrame', 'TetherAnchor') @ sk('SM_Airlock_TetherAnchor', 'Clip') @ R(0, 0, 0))
-# rail kit and decals bench
-inst('SM_EVA_GrabRail_Straight', T(HS - 0.5, -2.2, 0)); inst('SM_EVA_GrabRail_Corner90', T(HS + 0.8, -2.2, 0))
-inst('SM_EVA_GrabRail_Tee', T(HS + 1.6, -2.2, 0)); inst('SM_HullExt_Decal_Dent', T(HS + 3.2, -2.0, 0.002))
+inst('SM_HullExt_Decal_Dent', T(HS + 3.2, -2.0, 0.002))
 inst('SM_HullExt_Decal_Scorch', T(HS + 4.3, -2.0, 0.002))
 
-
-# --- EVA: suited stand-ins, the helmets, the airlock room, the tools
-def crew_standin(name, base, band, tool=None):
-    """Grey-box crew in the suit (preview only, NOT the mannequin): Shuttle Orange body, Sunset Haze head in the bubble."""
-    pv_mesh(name, [(bm_cyl(0.19, 1.0, 14, r2=0.16), 'ShuttleOrange', base @ T(0, 0, 0.50)),
-                   (bm_cyl(0.17, 0.42, 14, r2=0.15), 'ShuttleOrange', base @ T(0, 0, 1.21)),
-                   (bm_box(0.10, 0.36, 0.06, 0.02), 'CabinTeal', base @ T(0, 0, 1.40)),
-                   (bm_sphere(0.12, 14, 8), 'SunsetHaze', base @ T(0.0, 0, 1.62)),
-                   (bm_sphere(0.022, 8, 6), 'Ink', base @ T(0.105, 0.045, 1.65)), (bm_sphere(0.022, 8, 6), 'Ink', base @ T(0.105, -0.045, 1.65))])
-    hm_ = base @ T(0, 0, 1.43)
-    inst('SM_EVA_Helmet', hm_); inst('SM_EVA_HelmetBubble', hm_); inst(f'SM_EVA_HelmetBand_{band}', hm_)
-    inst('SM_EVA_Backpack', base @ T(-0.17, 0, 1.20)); inst_lamp('SM_EVA_ChestBox', base @ T(0.165, 0, 1.22))
-    bt_ = base @ T(0, 0, 0.92)
-    inst('SM_EVA_Belt', bt_)
-    if tool:
-        cl_ = bt_ @ sk('SM_EVA_Belt', 'ToolClip_R')
-        inst('SM_EVA_ToolLanyard', cl_ @ R(0, 90, 0) @ M(scale=(0.9, 1, 1)))
-        inst(tool, cl_ @ T(0, 0, 0.32) @ sk(tool, 'Lanyard').inverted() @ R(0, 0, 0))
-    return base
-
-
-pv_floor('pv_eva_floor', 40, 30, (VX + 10, 8), 'StationPanel')
-crew_standin('pv_crew1', T(VX, 0, 0) @ R(0, 0, -150), 1, 'SM_Tool_Mallet')
-crew_standin('pv_crew2', T(VX + 1.4, 0.4, 0) @ R(0, 0, 90), 2)
+# --- the player bands on the F6a helmet (23 cm under its egg centre: the bands' neck-ring pivot), on stands
+pv_floor('pv_eva_floor', 12, 6, (VX + 2, 0), 'StationPanel')
 for k in range(4):
-    hm_ = T(VX + 3.0 + 0.55 * k, 0, 1.0)
-    inst('SM_EVA_Helmet', hm_); inst('SM_EVA_HelmetBubble', hm_); inst(f'SM_EVA_HelmetBand_{k + 1}', hm_)
-    pv_mesh(f'pv_helmet_stand{k}', [(bm_cyl(0.05, 1.0, 10), 'PanelSlate', T(VX + 3.0 + 0.55 * k, 0, 0.5))])
-# airlock room: a slate back wall at y +0.0 facing -Y with the inner door, cycle panel, reel; plate rack and locker
-AW = VX + 10
-pv_mesh('pv_airlock_wall', [(bm_box(9, 0.2, 3.2), 'HullCream', T(AW + 2.5, 0.1, 1.6))])
-inst('SM_Airlock_InnerDoorFrame', T(AW, 0, 0))
-_lf = T(AW, 0, 0) @ sk('SM_Airlock_InnerDoorFrame', 'Leaf')
-inst('SM_Airlock_InnerDoorLeaf', _lf); inst('SM_Airlock_HatchWheel', _lf @ sk('SM_Airlock_InnerDoorLeaf', 'Wheel_Cabin'))
-for i_, lit in enumerate(('Sealed', 'Cycling', 'Open')):
-    cp_m = T(AW + 1.05 + 0.5 * i_, 0, 1.35) @ R(0, 0, -90)   # the F6a panel faces +X; turn it to face -Y
-    inst('SM_Airlock_CyclePanel', cp_m)
-    for key in ('Sealed', 'Cycling', 'Open'):
-        inst_state(f'SM_Airlock_Lamp_{key}_Off', f'SM_Airlock_Lamp_{key}_On', cp_m @ sk('SM_Airlock_CyclePanel', 'Lamp_' + key), key == lit)
-    bt_m = cp_m @ sk('SM_Airlock_CyclePanel', 'Button') @ sock_xz(Vector(), (0, 0, 1), (1, 0, 0))   # F6a: Button is +X out
-    inst('SM_Ctrl_Button_Base', bt_m); inst('SM_Ctrl_Button_Cap_HiVis', bt_m @ T(0, 0, 0.012))
-_rl = T(AW + 2.8, 0, 1.2)
-inst('SM_Airlock_TetherReel', _rl); inst('SM_Airlock_TetherReelDrum', _rl @ sk('SM_Airlock_TetherReel', 'Drum') @ R(0, 0, 30))
-inst('SM_Airlock_TetherAnchor', T(AW + 2.8, 0, 0.7))
-inst('SM_Airlock_PlateRack', T(AW + 4.3, 0, 0) @ R(0, 0, -90))         # F6a rack: +X out of the wall
-for k in range(4):
-    inst('SM_Tool_HullPlate', T(AW + 4.3, 0, 0) @ R(0, 0, -90) @ sk('SM_Airlock_PlateRack', f'Home_Plate_{k + 1}'))
-inst('SM_Airlock_SuitLocker', T(AW + 6.3, 0, 0))
-for k in (1, 2):
-    sl_ = T(AW + 6.3, 0, 0)
-    inst('SM_EVA_Helmet', sl_ @ sk('SM_Airlock_SuitLocker', f'Helmet_{k}')); inst('SM_EVA_HelmetBubble', sl_ @ sk('SM_Airlock_SuitLocker', f'Helmet_{k}'))
-    inst(f'SM_EVA_HelmetBand_{k}', sl_ @ sk('SM_Airlock_SuitLocker', f'Helmet_{k}'))
-    inst('SM_EVA_Backpack', sl_ @ sk('SM_Airlock_SuitLocker', f'Suit_{k}') @ T(0.20, 0, -0.30) @ R(0, 0, 180))
-# tools bench: a walnut table, the tools laid out, and the repair kit locker full
-TB = VX + 24
-pv_mesh('pv_tool_table', [(bm_box(2.2, 1.1, 0.06, 0.01), 'WalnutVeneer', T(TB + 0.9, 0, 0.75)),
-                          (bm_box(2.1, 1.0, 0.72), 'PanelSlate', T(TB + 0.9, 0, 0.36))])
-TT = 0.78
-for nm, x_, y_, rot_, z_ in (('SM_Tool_Mallet', 0.0, -0.05, (90, 0, -10), 0.0),
-                             ('SM_Tool_PryBar', 0.3, 0.28, (90, 0, 5), 0.0), ('SM_Tool_Scraper', 0.95, -0.32, (90, 0, 0), 0.0),
-                             ('SM_Tool_RivetGun', 0.75, 0.0, (0, 0, -30), 0.155), ('SM_Tool_Rivet', 1.65, -0.3, (0, 0, 0), 0.0),
-                             ('SM_EVA_ToolLanyard', 1.45, 0.12, (0, 0, 10), 0.01),
-                             ('SM_EVA_TetherClip', 1.75, 0.15, (90, 0, 0), 0.01)):
-    inst(nm, T(TB + x_, y_, TT + z_) @ R(*rot_))
-inst('SM_EVA_TetherSegment', T(TB - 0.05, 0.42, TT + 0.012))
-inst('SM_EVA_TetherSegment', T(TB + 0.95, 0.42, TT + 0.012))
+    hm_ = T(VX + 0.55 * k, 0, 1.23)
+    inst('SM_Suit_Helmet', hm_); inst(f'SM_EVA_HelmetBand_{k + 1}', hm_ @ T(0, 0, -0.23))
+    pv_mesh(f'pv_helmet_stand{k}', [(bm_cyl(0.05, 1.0, 10), 'PanelSlate', T(VX + 0.55 * k, 0, 0.5))])
+
 
 # ================================================================ export FBX
 
@@ -6640,6 +6163,8 @@ if not ONLY or ONLY == 'EVA':
     eva_renders()
 if not ONLY or ONLY == 'EVAJobs':
     evj_renders()                           # F6b: 23_EVA_Tools, 24_EVA_JobDecals
+if not ONLY or ONLY == 'ShipLayout':
+    ship_renders()                          # ship layout: 30_ShipExterior, 31_ShipInterior, 32_SeatEyes, 33_ShipZones
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue
@@ -6671,25 +6196,13 @@ for _sec in ('HullExterior', 'HazardsEVA'):
         tshot((HXX + 6, -8.0, 2.2), (HXX + 6, -2, 1.3), 20)                    # five states from outside
         for k in (1, 2, 3, 4):
             tshot(tuple(hole_(k) + Vector((0.9, -1.7, 0.1))), tuple(hole_(k)), 30)
-        tshot((HS + 0.8, -2.7, 1.3), (HS + 0.8, 0, 0.35), 35)                   # thruster pods
         tshot((HS + 4.8, -3.6, 1.5), (HS + 4.8, 0, 0.75), 35)                   # antenna: intact / torn + bent dish
         tshot((HS + 9.1, -5.8, 2.7), (HS + 9.1, 0, 0.8), 35)                    # engine nozzle: intact / scorched
-        tshot((HS + 13.8, -3.3, 3.0), (HS + 13.8, 0.3, 0.1), 30)                # outer hatch shut / open + anchor
-        tshot((HS + 1.9, -4.7, 1.7), (HS + 1.9, -2.1, 0.05), 35)                # rail kit and decals
-        contact_sheet(tiles, 5, '16_HullExterior.png', '16_HullExterior_Gray.png')
+        tshot((HS + 3.8, -4.0, 1.6), (HS + 3.8, -2.0, 0.05), 35)                # decals
+        contact_sheet(tiles, 4, '16_HullExterior.png', '16_HullExterior_Gray.png')
     else:
-        for x_, y_ in ((VX, -2.5), (VX + 3.8, -2.5), (AW + 1.5, -2.5), (AW + 5.5, -2.5), (TB + 0.9, -1.2)):
-            plamp10(f'EVALamp{x_}', (x_, y_, 2.8), 300)
-        tshot((VX - 1.6, -1.5, 1.65), (VX + 0.5, 0.15, 1.2), 32)               # suited crew, front 3/4
-        tshot((VX + 1.4, -0.95, 1.5), (VX + 1.4, 0.4, 1.25), 40)               # the backpack
-        tshot((VX + 3.8, -2.3, 1.45), (VX + 3.8, 0, 1.2), 40)                  # player bands 1-4
-        tshot((AW + 1.6, -4.6, 1.7), (AW + 1.6, 0, 1.2), 28)                   # airlock: door, panels, reel
-        tshot((AW + 1.55, -1.35, 1.4), (AW + 1.55, 0, 1.33), 35)               # cycle panel: sealed / cycling / open
-        tshot((AW + 5.3, -4.9, 1.7), (AW + 5.3, 0, 1.1), 28)                   # plate rack, suit locker
-        tshot((TB + 0.85, -1.7, 2.0), (TB + 0.85, 0.05, 0.78), 24)             # the outside tools
-        for i_ in range(2):
-            plamp10(f'COLamp{i_}', (COX + 39 + 4 * i_, 0, 2.2), 120)
-            tshot(*face_cam(T(COX + 40 + 4 * i_, 0, 0) @ fd_sock('SM_FlightDeck_Console', 'Spare_1'), 0.40), 35)   # CREW OUTSIDE off / on
-        contact_sheet(tiles, 3, '17_EVA_Airlock_Tools.png', '17_EVA_Airlock_Tools_Gray.png')
+        plamp10('EVALamp0', (VX + 0.8, -2.5, 2.8), 300)
+        tshot((VX + 0.8, -2.6, 1.45), (VX + 0.8, 0, 1.15), 32)                 # player bands 1-4 on the F6a helmet
+        contact_sheet(tiles, 1, '17_EVA_Airlock_Tools.png', '17_EVA_Airlock_Tools_Gray.png')
     scene.render.resolution_x, scene.render.resolution_y = 1600, 900
 print('ASSETS', len(ASSETS))

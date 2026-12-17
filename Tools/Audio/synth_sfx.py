@@ -1631,6 +1631,31 @@ def s_lanyard_bonk(rng, n):
     return out
 
 
+def s_cockpit_door_slide(rng, n):
+    # the cockpit door: a pneumatic "pssh" as the latch lets go, a rumbling roller slide, a soft rubber "thup" at the stop
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.03), 1700, 0.6, 0.008), 0, 0.5)
+    m = ns(0.16)
+    add_into(out, hiss_shape(rng, m, 2600, env_gate(m, 0.005, 0.05, 0.1)), 0.0, 0.45)
+    r = ns(0.42)
+    roll = mul(bp(noise(rng, r), lambda t: 260 + 120 * t, 1.2), env_gate(r, 0.04, 0.3, 0.08))
+    add_into(out, roll, 0.06, 0.9)
+    add_into(out, mul(bp(noise(rng, r), 1900, 2.0), mul(gate_pulses(r, 1 / 22.0, 0.01, 0.002), env_gate(r, 0.04, 0.3, 0.08))), 0.06, 0.25)
+    add_into(out, thump(ns(0.12), 150, 95, 0.01, 0.03), 0.47, 0.8)
+    return out
+
+
+def s_cockpit_door_knock(rng, n):
+    # a passenger knocking on the cockpit door: three hollow knuckle raps on a thin metal leaf ("tok-tok-tok")
+    out = zeros(n)
+    for j, t in enumerate((0.0, 0.17, 0.34)):
+        k = rng.uniform(0.95, 1.05) * (1.0 - 0.02 * j)
+        add_into(out, thump(ns(0.12), 340 * k, 260 * k, 0.006, 0.025), t, 0.9)
+        add_into(out, modes(ns(0.18), [880 * k, 1630 * k, 2410 * k], [0.06, 0.035, 0.02], [0.35, 0.2, 0.1]), t, 0.5)
+        add_into(out, click(rng, ns(0.02), 2400, 0.4, 0.004), t, 0.4)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -1975,6 +2000,13 @@ SOUNDS = [
      'Slot to add: at the tool when its dangle hits the hull (at most every 0.4 s). ATT_SFX_Small'),
     ("LanyardBonk_02", s_lanyard_bonk, 0.3, False, 0.06,
      'A dangling tool, variant 2 of 2', 'as above'),
+    # Ship layout (Docs/Art/ShipLayout_Brief.md, L3): the cockpit door
+    ("CockpitDoorSlide", s_cockpit_door_slide, 0.6, False, 0.06,
+     "The cockpit door sliding open or shut in 0.6 s: a latch 'pssh', a roller rumble, a soft rubber stop",
+     "Slot to add: at the door leaf (SM_CockpitDoor_Leaf) each time it slides. ATT_SFX_Medium"),
+    ("CockpitDoorKnock", s_cockpit_door_knock, 0.6, False, 0.08,
+     "Three hollow knuckle raps on the cockpit door, 'tok-tok-tok'",
+     "Slot to add: at the leaf's `Knock` socket when a passenger knocks on the shut door. ATT_SFX_Small"),
 ]
 
 
@@ -2071,11 +2103,11 @@ def write_readme():
         "  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe, ScopePing, ScopeStatic;",
         "    F5: BoxSparks, PlugWhistle, CorkWhistle, MagnetClack, WeldCrackle_01-04, TapeRip_01-03, TapeFlutter, WrenchRatchet, FuseClick, BoltClunk, ExtinguisherEmpty, FoamSplat;",
         "    F6: AirlockBuzz, ClipOn, ReelRatchet, ReelPayout, ReelLever, SelfReel, RailGrab, RailHands, PuffJet_01-03, PushOff, HullBump, CrewOutBlip;",
-        "    F6b: MagClamps, Scrape, JunkPeel, LanyardBonk_01-02).",
+        "    F6b: MagClamps, Scrape, JunkPeel, LanyardBonk_01-02; ship layout: CockpitDoorKnock).",
         "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;",
         "    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard;",
         "    F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer;",
-        "    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak).",
+        "    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide).",
         "    PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.",
         "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;",
         "    F6: CycleOut, CycleIn, HatchOpen, HatchClose).",

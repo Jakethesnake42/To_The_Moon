@@ -231,12 +231,21 @@ def arc_y(z):
     return -2.0 + math.sqrt(max(0.0, 4.0 - (z - ARC_C) ** 2))
 
 
+DOOR_CHEEKS = True       # False (ship layout): the frame stands on a flat bulkhead, no arc cheeks, flat sign
+
+
 def door_front(z):
+    if not DOOR_CHEEKS:
+        return -0.08
     return min(-0.08, arc_y(z) - 0.04)
 
 
-def _eva_inner_door():
+def _eva_inner_door(cheeks=True):
+    global DOOR_CHEEKS
+    DOOR_CHEEKS = cheeks
     fr = Asset('SM_Airlock_InnerDoor_Frame', 'Inner wheel door frame (AF frame): slate stadium surround 15 wide round the 100 x 200 opening, 8 proud on the hold side (its face follows the hold wall\'s arc above Z 140, 4 cm proud of it: the cheeks), 3 on the room side, slate jamb lining the opening, chrome 1.5 cm lip both faces, hazard-striped sill Z 0-5, two chrome barrel hinges on the aft side, slate seal-lamp housings on the surround\'s top (both faces), the AIRLOCK / WIPE YOUR FEET sign on the hold wall\'s arc facet. Pivot = AF origin. Sockets: Lamp_Safe_Hold, Lamp_Vacuum_Hold, Lamp_Safe_Room, Lamp_Vacuum_Room (+Z out of the face, +X up); Hinge (the leaf pivot); Wheel_Hold, Wheel_Room, UsePoint_Hold, UsePoint_Room (the wheel centres, leaf shut, +X out of the leaf). UCX: two jambs, the head, the sill.')
+    if not cheeks:
+        fr.note = fr.note.replace("(its face follows the hold wall\'s arc above Z 140, 4 cm proud of it: the cheeks)", "(flat: ship layout rebuild, no arc cheeks)").replace("on the hold wall\'s arc facet", "flat on the wall above the door (Z 236, 1.2 cm proud)").replace("(AF frame)", "(AF frame; ship layout: at bulkhead A SOCKET_InnerDoor, its old hold face now looks into the cabin)")
     Op, Sp = [Vector((x, 0, z)) for x, z in DOOR_O], [Vector((x, 0, z)) for x, z in DOOR_S]
     yf = lambda p: door_front(p.z)
     front_O = [Vector((p.x, yf(p), p.z)) for p in Op]
@@ -279,7 +288,10 @@ def _eva_inner_door():
     # the AIRLOCK sign on the hold wall's arc facet (Z 225..247), tangent at Z 236
     zs = 2.36
     ca, sa = math.sqrt(4.0 - (zs - ARC_C) ** 2) / 2.0, (zs - ARC_C) / 2.0
-    SN = Matrix(((1, 0, 0, 0), (0, -sa, -ca, arc_y(zs) - 0.012 * ca), (0, ca, -sa, zs - 0.012 * sa), (0, 0, 0, 1)))
+    ay = arc_y(zs)
+    if not cheeks:                               # ship layout: flat on bulkhead A, 1.2 cm proud
+        ca, sa, ay = 1.0, 0.0, 0.0
+    SN = Matrix(((1, 0, 0, 0), (0, -sa, -ca, ay - 0.012 * ca), (0, ca, -sa, zs - 0.012 * sa), (0, 0, 0, 1)))
     fr.add(bm_extrude(rrect(0.60, 0.22, 0.02, 2), 0.0, 0.008, back=False), 'HullCream', mat=SN)
     fr.add(bm_rim(rrect(0.63, 0.25, 0.03, 2), rrect(0.60, 0.22, 0.02, 2), -0.004, 0.009), 'PanelSlate', mat=SN)
     text(fr, 'AIRLOCK', 0.075, 'Ink', SN, 0, 0.03, 0.0085, max_w=0.54, res=1)

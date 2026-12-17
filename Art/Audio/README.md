@@ -124,6 +124,8 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_PryCreak.wav` | Metal groaning while bent back: a slow creak with pitch bends (two per loop) | Slot to add: looping at the pried part while pried; set Looping. ATT_SFX_Medium | **loop** (1 s) | `/Game/Audio/SFX/SFX_PryCreak` |
 | `SFX/SFX_LanyardBonk_01.wav` | A dangling tool bonking the hull: a hollow 'tonk', variant 1 of 2 | Slot to add: at the tool when its dangle hits the hull (at most every 0.4 s). ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_LanyardBonk_01` |
 | `SFX/SFX_LanyardBonk_02.wav` | A dangling tool, variant 2 of 2 | as above | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_LanyardBonk_02` |
+| `SFX/SFX_CockpitDoorSlide.wav` | The cockpit door sliding open or shut in 0.6 s: a latch 'pssh', a roller rumble, a soft rubber stop | Slot to add: at the door leaf (SM_CockpitDoor_Leaf) each time it slides. ATT_SFX_Medium | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_CockpitDoorSlide` |
+| `SFX/SFX_CockpitDoorKnock.wav` | Three hollow knuckle raps on the cockpit door, 'tok-tok-tok' | Slot to add: at the leaf's `Knock` socket when a passenger knocks on the shut door. ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_CockpitDoorKnock` |
 
 ## Setup suggestions
 
@@ -132,11 +134,11 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
   - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe, ScopePing, ScopeStatic;
     F5: BoxSparks, PlugWhistle, CorkWhistle, MagnetClack, WeldCrackle_01-04, TapeRip_01-03, TapeFlutter, WrenchRatchet, FuseClick, BoltClunk, ExtinguisherEmpty, FoamSplat;
     F6: AirlockBuzz, ClipOn, ReelRatchet, ReelPayout, ReelLever, SelfReel, RailGrab, RailHands, PuffJet_01-03, PushOff, HullBump, CrewOutBlip;
-    F6b: MagClamps, Scrape, JunkPeel, LanyardBonk_01-02).
+    F6b: MagClamps, Scrape, JunkPeel, LanyardBonk_01-02; ship layout: CockpitDoorKnock).
   - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;
     F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard;
     F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer;
-    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak).
+    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide).
     PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.
   - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;
     F6: CycleOut, CycleIn, HatchOpen, HatchClose).

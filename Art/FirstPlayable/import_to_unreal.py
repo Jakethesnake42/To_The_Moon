@@ -14,6 +14,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVA
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVAJobs
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set HullExterior   (also HazardsEVA)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ShipLayout
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -50,7 +51,16 @@ OUTSIDE lamp, grab rails, the airlock, the EVA suit kit and the outside tools. T
 helmet bubble M_Windshield_Glass (run FlightDeck before them once). HazardsEVA (and a full run) also makes MI_Crew_Suit
 (child of M_Pax_Placeholder, SwatchUV = Shuttle Orange) for the suited crew, if a PassengerBoarding run built the parent.
 The PR 25 builders of SM_Tool_Mallet, _PryBar, _Scraper, _RivetGun, _HullPlate, SM_Airlock_CyclePanel and
-_PlateRack were cut in the merge: those names are the F6a / F6b meshes (sets EVA and EVAJobs).
+_PlateRack were cut in the merge: those names are the F6a / F6b meshes (sets EVA and EVAJobs). The ship layout cleanup
+also cut master's duplicates and superseded meshes: the SM_EVA_* suit / tether / grab rail duplicates, the side airlock
+set (SM_Airlock_HatchWheel, _OuterHatchFrame / _Leaf, _InnerDoorFrame / _Leaf, _Lamp_*, _TetherAnchor, _TetherReel*,
+_SuitLocker), the wingtip pods (SM_HullExt_ThrusterPod_*) and the CREW OUTSIDE plate and lamps.
+ShipLayout (build_ship.py, Docs/Art/ShipLayout_Brief.md) imports the new ship: the hold / cabin tube segments, the
+bulkheads, the cockpit shell, the nose cone, the rear door ring, the pillbox cap and ceiling hatch, the reel wall mount,
+the copilot seat, the cockpit door leaf and the DOORS & AIR panel, and re-imports every mesh it rebuilt in place under
+the same name (console, glass, reticle, Hull Status Board, hull dial face, the windshield overlays and junk, the outside
+hull, wings, pods, mast, the inner door frame, the flat outer zone plate). The portholes, the bulkhead A window and the
+door leaf's porthole get M_Windshield_Glass on their glass slot. Run FlightDeck before it once. README "Ship layout".
 """
 import csv
 import os
@@ -169,22 +179,27 @@ SETS = {
     # Section 12 (Docs/Art/HazardsEVA_Brief.md): the outside hull, the CREW OUTSIDE lamp, EVA suit, airlock, EVA tools
     'HullExterior': [
         'SM_HullExt_Panel_Intact', 'SM_HullExt_Panel_Dented', 'SM_HullExt_Panel_Holed', 'SM_HullExt_Panel_Patched',
-        'SM_HullExt_Panel_Fixed', 'SM_HullExt_Decal_Scorch', 'SM_HullExt_Decal_Dent', 'SM_HullExt_ThrusterPod_Intact',
-        'SM_HullExt_ThrusterPod_Bent', 'SM_HullExt_AntennaMast', 'SM_HullExt_AntennaMast_Torn',
+        'SM_HullExt_Panel_Fixed', 'SM_HullExt_Decal_Scorch', 'SM_HullExt_Decal_Dent',
+        'SM_HullExt_AntennaMast', 'SM_HullExt_AntennaMast_Torn',
         'SM_HullExt_AntennaDish', 'SM_HullExt_AntennaDish_Bent', 'SM_HullExt_EngineNozzle_Intact',
-        'SM_HullExt_EngineNozzle_Scorched', 'SM_EVA_GrabRail_Straight', 'SM_EVA_GrabRail_Corner90',
-        'SM_EVA_GrabRail_Tee', 'SM_Airlock_HatchWheel', 'SM_Airlock_OuterHatchFrame', 'SM_Airlock_OuterHatchLeaf',
+        'SM_HullExt_EngineNozzle_Scorched',
     ],
     'HazardsEVA': [          # master's 'EVA' set; the clashing names are left to the F6a / F6b sets
-        'SM_FlightDeck_CrewOutsidePlate', 'SM_FlightDeck_CrewOutsideLamp_Off', 'SM_FlightDeck_CrewOutsideLamp_On',
-        'SM_EVA_Helmet', 'SM_EVA_HelmetBubble', 'SM_EVA_HelmetBand_1', 'SM_EVA_HelmetBand_2', 'SM_EVA_HelmetBand_3',
-        'SM_EVA_HelmetBand_4', 'SM_EVA_Backpack', 'SM_EVA_ChestBox', 'SM_EVA_Belt', 'SM_EVA_ToolLanyard',
-        'SM_EVA_TetherSegment', 'SM_EVA_TetherClip', 'SM_Airlock_TetherAnchor', 'SM_Airlock_InnerDoorFrame',
-        'SM_Airlock_InnerDoorLeaf', 'SM_Airlock_Lamp_Sealed_Off',
-        'SM_Airlock_Lamp_Sealed_On', 'SM_Airlock_Lamp_Cycling_Off', 'SM_Airlock_Lamp_Cycling_On',
-        'SM_Airlock_Lamp_Open_Off', 'SM_Airlock_Lamp_Open_On', 'SM_Airlock_TetherReel', 'SM_Airlock_TetherReelDrum',
-        'SM_Airlock_SuitLocker',
-        'SM_Tool_Rivet',
+        # the ship layout cleanup kept only the 4-player helmet bands (on SM_Suit_Helmet's neck ring pivot)
+        'SM_EVA_HelmetBand_1', 'SM_EVA_HelmetBand_2', 'SM_EVA_HelmetBand_3', 'SM_EVA_HelmetBand_4',
+    ],
+    # Docs/Art/ShipLayout_Brief.md (build_ship.py): new meshes, then the ones rebuilt in place under the same name
+    'ShipLayout': [
+        'SM_Ship_HoldSegment', 'SM_Ship_AftBulkhead', 'SM_Ship_BulkheadA', 'SM_Ship_CabinSegment',
+        'SM_Ship_CabinSegment_Twin', 'SM_Ship_BulkheadB', 'SM_Ship_CockpitShell', 'SM_HullBoard_RoofMount',
+        'SM_ShipExt_NoseCone', 'SM_ShipExt_RearDoorRing', 'SM_ShipExt_PillboxCap', 'SM_Cabin_CeilingHatch',
+        'SM_TetherReel_WallMount', 'SM_FlightDeck_CopilotSeat', 'SM_CockpitDoor_Leaf', 'SM_FlightDeck_DoorAirPanel',
+        # rebuilt in place
+        'SM_FlightDeck_Console', 'SM_FlightDeck_WindshieldGlass', 'SM_FlightDeck_DockReticle', 'SM_HullBoard',
+        'SM_FlightDeck_DialFace_Hull', 'SM_Zone_Windshield_Cracked', 'SM_Zone_Windshield_Shattered',
+        'SM_Zone_Windshield_Patched', 'SM_Zone_Windshield_Taped', 'SM_Zone_Junk_Tray', 'SM_Zone_Junk_Tape',
+        'SM_Zone_Junk_Foil', 'SM_Airlock_InnerDoor_Frame', 'SM_ShipExt_Hull', 'SM_ShipExt_Wing', 'SM_ThrusterPod_Root',
+        'SM_ThrusterPod_Tip', 'SM_ShipExt_AntennaMast', 'SM_ZoneOut_Plate_Intact_Flat',
     ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
@@ -219,14 +234,17 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # F6a EVA: the lit lenses (their Ink marks sit on non-glow cells, so they stay dark)
          'SM_Airlock_Lens_Green_On', 'SM_Airlock_Lens_Orange_On', 'SM_Airlock_Lens_Red_On', 'SM_Airlock_HomeLamp_On',
          'SM_Suit_ChestLamp_On', 'SM_Suit_Beacon_On', 'SM_FlightDeck_CrewLamp_On', 'SM_FlightDeck_AdriftLamp_On',
-         # Section 12 (PR 25): the CREW OUTSIDE lens, the lit airlock lenses, the chest box (its AIR OK lamp cell)
-         'SM_FlightDeck_CrewOutsideLamp_On', 'SM_Airlock_Lamp_Sealed_On', 'SM_Airlock_Lamp_Cycling_On',
-         'SM_Airlock_Lamp_Open_On', 'SM_EVA_ChestBox'}
+         # (the PR 25 CREW OUTSIDE lens, airlock lamps and chest box were cut in the ship layout cleanup; the DOORS & AIR
+         # panel uses the F6a airlock lenses above)
+         }
 # The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.0 body -> 0.30 by vertex alpha for the glints).
-GLASS = {'SM_FlightDeck_WindshieldGlass', 'SM_EVA_HelmetBubble'}   # + the PR 25 helmet bubble (section 12)
+GLASS = {'SM_FlightDeck_WindshieldGlass'}
 # F6a: two-slot meshes whose glass slot (the one imported from the Blender material M_Windshield_Glass) gets it; the
 # other slot stays on MI_Palette. Matched by slot name, not index, so an importer's slot order can't swap them.
-GLASS_SLOTS = {'SM_Suit_Helmet', 'SM_Airlock_InnerDoor_Leaf', 'SM_SuitLocker_Suit'}
+GLASS_SLOTS = {'SM_Suit_Helmet', 'SM_Airlock_InnerDoor_Leaf', 'SM_SuitLocker_Suit',
+               # ship layout: the porthole glass, bulkhead A's window, the cockpit door's porthole
+               'SM_Ship_HoldSegment', 'SM_Ship_CabinSegment', 'SM_Ship_CabinSegment_Twin', 'SM_Ship_BulkheadA',
+               'SM_CockpitDoor_Leaf'}
 RAIL_LOD1 = {'SM_GrabRail_Tube', 'SM_GrabRail_Straight'}      # EVA Review 1; _Standoff: no LOD, a 2,500 cm cull distance in AGrabRail
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).
