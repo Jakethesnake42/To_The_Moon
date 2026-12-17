@@ -161,6 +161,12 @@ class Outcome:
     hose_left_out: bool = False
     quick_turnaround: bool = False
     unload_seconds: float = 0.0
+    # Phase parts kept for the mixed-run sim (mixed_sim.py), which shares Boarding and Pre-flight with the cabin
+    board_work: float = 0.0      # crew person-seconds x speed
+    board_fixed: float = 0.0     # overhead + chaos
+    preflight_work: float = 0.0
+    preflight_fixed: float = 0.0
+    refuel_seconds: float = 0.0
 
 
 @dataclass
@@ -276,8 +282,9 @@ def heavy_person_seconds(players, rushed=False):
     return base * 2 if players >= 2 else base * SOLO_HEAVY_DRAG
 
 
-def simulate(cfg, p, players, rng):
-    crates = [Crate(t) for t in CRATES]
+def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, crate_types=None):
+    """Mixed runs (mixed_sim.py) pass the hands on the unload and the pump and their own crate list; default all."""
+    crates = [Crate(t) for t in (crate_types or CRATES)]
     o = Outcome(crates=crates)
     tm = timer_mult(cfg, players)
     handling_rushed = {}
@@ -298,7 +305,9 @@ def simulate(cfg, p, players, rng):
         dmg = (RUSHED_DAMAGE_P if rushed else CAREFUL_DAMAGE_P)[c.type]
         if rng.random("dmg.board." + c.type) < min(0.95, dmg * (1 if rushed else p["damage_mult"])):
             c.damaged = True
-    t = (person_s * p["speed"]) / n_eff(players) + BOARDING_OVERHEAD + chaos(rng, p, "board")
+    o.board_work = person_s * p["speed"]
+    o.board_fixed = BOARDING_OVERHEAD + chaos(rng, p, "board")
+    t = o.board_work / n_eff(players) + o.board_fixed
     o.boarding_late = t > cfg["BoardingSeconds"] * tm
     aboard = [c for c in crates if c.outcome != "forfeited"]
 
@@ -317,7 +326,9 @@ def simulate(cfg, p, players, rng):
     strapped = [c for c in aboard if c not in loose]
     person_s += STRAP_S_PER_CRATE * len(strapped)
     key_s = 1 if not skipped else 3
-    t = (person_s * p["speed"]) / n_eff(players) + key_s + chaos(rng, p, "preflight")
+    o.preflight_work = person_s * p["speed"]
+    o.preflight_fixed = key_s + chaos(rng, p, "preflight")
+    t = o.preflight_work / n_eff(players) + o.preflight_fixed
     o.preflight_late = t > cfg["PreflightChecksSeconds"] * tm
     o.all_checks_true = not skipped
     o.shuttles_launch = sum(rng.random(f"shuttle.launch.{i}") < p["shuttle"] for i in range(players))
@@ -354,6 +365,7 @@ def simulate(cfg, p, players, rng):
         o.cart_lost = True
 
     # --- Cargo unload ------------------------------------------------------------------------------------------------
+    up = unload_players or players
     to_unload = [c for c in crates if c.outcome == "delivered"]
     for c in to_unload:
         if rng.random("undelivered." + c.type) < p["undelivered"]:
@@ -364,7 +376,7 @@ def simulate(cfg, p, players, rng):
     for c in to_unload:
         rushed = c.type != "Heavy" and rng.random("rush.unload." + c.type) < p["rush"]
         if c.type == "Heavy":
-            ps = heavy_person_seconds(players)
+            ps = heavy_person_seconds(up)
         else:
             ps = (RUSH_S if rushed else CARRY_S)[c.type]
         work.append(ps * UNLOAD_WALK)
@@ -373,8 +385,8 @@ def simulate(cfg, p, players, rng):
             c.damaged = True
     # Unstrapping and opening the door come first, so they are part of the head start before the first crate lands.
     unstrap_s = UNSTRAP_S_PER_CRATE * len([c for c in to_unload if c in strapped])
-    overhead = UNLOAD_OVERHEAD + (unstrap_s * p["speed"]) / n_eff(players) + chaos(rng, p, "unload")
-    total = (sum(work) * p["speed"]) / n_eff(players) + overhead
+    overhead = UNLOAD_OVERHEAD + (unstrap_s * p["speed"]) / n_eff(up) + chaos(rng, p, "unload")
+    total = (sum(work) * p["speed"]) / n_eff(up) + overhead
     o.unload_seconds = total
     slot = cfg["CargoUnloadSeconds"] * tm
     if total > slot:
@@ -382,14 +394,14 @@ def simulate(cfg, p, players, rng):
             # sign the moment the clock runs out: whatever is not on the pad stays aboard
             cum = overhead
             for c, w in zip(to_unload, work):
-                cum += (w * p["speed"]) / n_eff(players)
+                cum += (w * p["speed"]) / n_eff(up)
                 if cum > slot:
                     c.outcome = "undelivered"
         else:
             o.unload_late = True
             cum = overhead
             for c, w in zip(to_unload, work):
-                cum += (w * p["speed"]) / n_eff(players)
+                cum += (w * p["speed"]) / n_eff(up)
                 if cum > slot:
                     c.late = True
     all_ok = all(c.outcome == "delivered" and not c.damaged for c in crates)
@@ -404,7 +416,7 @@ def simulate(cfg, p, players, rng):
         else:
             short = min(need, cfg["TankLitres"] * rng.uniform("short_pct", 0.10, 0.50))
         target = need - short
-    flow = cfg["FullFlowLitresPerSecond"] if players >= 2 else cfg["ClippedFlowLitresPerSecond"]
+    flow = cfg["FullFlowLitresPerSecond"] if (refuel_players or players) >= 2 else cfg["ClippedFlowLitresPerSecond"]
     flow_s = target / flow
     pops = 0
     s = SURGE_FIRST_S
@@ -422,6 +434,7 @@ def simulate(cfg, p, players, rng):
     t = REFUEL_WALK_PLUG + flow_s + REPLUG_S * pops + REFUEL_DEPART_WALK + chaos(rng, p, "refuel") * 0.6
     if not o.drove_off and not o.hose_left_out:
         t += REFUEL_UNPLUG_HANG
+    o.refuel_seconds = t
     o.pump_late = t > cfg["PumpSlotSeconds"] * tm
     o.shuttles_depot = sum(rng.random(f"shuttle.depot.{i}") < p["shuttle"] for i in range(players))
     return o

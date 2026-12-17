@@ -1,0 +1,10 @@
+system,name,value,unit,lives_in,placeholder_before,status
+Mixed,Mixed.ContractPayMultiplier,0.85,x,"Template ContractPayMultiplier on the mixed run's template asset (delivery pay and fares)",none,Must (stage 14)
+Mixed,Mixed.BoardingSeconds,210,s,"Mixed template Phases[Boarding].TimerSeconds (MixedRuns_Plan placeholder 240)",240,Must (stage 14)
+Mixed,Mixed.BoardingLateFee,250,credits,"Mixed template Phases[Boarding].LateFee",250,Must (stage 14)
+Mixed,Mixed.PreflightChecksSeconds,90,s,"Mixed template Phases[PreflightChecks].TimerSeconds",90,Must (stage 14)
+Mixed,Mixed.PreflightChecksLateFee,150,credits,"Mixed template Phases[PreflightChecks].LateFee",150,Must (stage 14)
+Mixed,Mixed.SoloContractPayMultiplier,1.1,x,"Mixed template: the pay multiplier for the solo contract (2 passengers, 2 crates): best net 2,535, like a single run",none,Must (stage 14)
+Oversize,OversizeBagFee,150,credits,"New: DeliveryPay on DA_CrateType_Oversize* (Tuba, Clock, Canoe; stage 14d): a pay line 'Oversize luggage: tuba case', paid when it reaches the pick-up pallet, x0.5 Damaged and x0.8 Late like any crate",none,Should (stage 14d)
+Oversize,ForfeitFee.Oversize,400,credits,"New: ForfeitFee on DA_CrateType_Oversize* (left at the bag drop or not unloaded); like the Trunk",none,Should (stage 14d)
+Oversize,DeclaredValue.Oversize,500,credits,"New: DeclaredValue on DA_CrateType_Oversize* (lost overboard); above the Trunk's 450, the biggest bag",none,Should (stage 14d)
