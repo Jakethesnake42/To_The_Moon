@@ -77,18 +77,32 @@ def cable(machine, walker='client', tag=''):
             me = p
     if not me:
         log('CABLE %s: walker not found' % machine); return
-    pts = []
+    pts, chains = [], []
     for c in me.get_components_by_class(unreal.InstancedStaticMeshComponent):
         n = c.get_instance_count()
+        ch = []
         for i in range(n):
             t = c.get_instance_transform(i, True)
-            pts.append((c.get_name(), t.translation))
-    log('CABLE %s %s: walker at (%.0f,%.0f,%.0f), %d segment(s): %s' % (machine, tag, me.get_actor_location().x, me.get_actor_location().y, me.get_actor_location().z, len(pts),
-        ' '.join('%s(%.0f,%.0f,%.0f)' % ('N' if 'Near' in n else '', p.x, p.y, p.z) for n, p in pts)))
+            pts.append((c.get_name(), t.translation)); ch.append(t.translation)
+        chains.append((c.get_name(), c.is_visible(), ch))
+    log('CABLE %s %s: walker at (%.0f,%.0f,%.0f), %d segment(s) in %s: %s' % (machine, tag, me.get_actor_location().x, me.get_actor_location().y, me.get_actor_location().z, len(pts),
+        ['%s%s:%d' % (n, '' if v else '(hidden)', len(ch)) for n, v, ch in chains],
+        ' | '.join(' '.join('(%.0f,%.0f,%.0f)' % (p.x, p.y, p.z) for p in ch) for n, v, ch in chains)))
+    # crossings inside each visible chain, plus the join from one visible chain's end to the next one's start; the
+    # exterior volume's PawnBlocker (a pawn-only box over the door) is not hull
+    vis = [ch for n, v, ch in chains if v and ch and 'Hook' not in n]
+    seq = []
+    for k, ch in enumerate(vis):
+        seq += list(zip(ch, ch[1:]))
+        if k + 1 < len(vis):
+            seq.append((ch[-1], vis[k + 1][0]))
     hits = []
-    for (n0, a), (n1, b) in zip(pts, pts[1:]):
+    for a, b in seq:
         hs = unreal.SystemLibrary.line_trace_multi_for_objects(w, a, b, [unreal.ObjectTypeQuery.OBJECT_TYPE_QUERY1], False, [me], unreal.DrawDebugTrace.NONE, True)
         for h in hs or []:
             t = h.to_tuple()
+            if t[10].get_name() == 'PawnBlocker':
+                continue
             hits.append('%s.%s@(%.0f,%.0f,%.0f)%s' % (t[9].get_actor_label() or t[9].get_name(), t[10].get_name(), t[4].x, t[4].y, t[4].z, ' START-IN' if t[1] else ''))
-    log('CABLE %s %s: hull crossings %d %s' % (machine, tag, len(hits), hits[:12]))
+    length = sum((b - a).length() for a, b in seq) / 100.0
+    log('CABLE %s %s: hull crossings %d %s; drawn length %.1f m' % (machine, tag, len(hits), hits[:12], length))

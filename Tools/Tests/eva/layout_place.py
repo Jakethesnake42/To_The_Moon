@@ -139,7 +139,7 @@ mast = place_mesh('SM_ShipExt_AntennaMast', at_hf(450, 0, 370), 'EVA_ShipExt_Ant
 place_mesh('SM_Antenna_Dish', on('SM_ShipExt_AntennaMast', 'DishSeat', mast), 'EVA_Antenna_Dish', 'Exterior')
 place_mesh('SM_ShipExt_PillboxCap', at_hf(1500, 0, 370), 'EVA_ShipExt_PillboxCap', 'Exterior')
 for side, letter, y, sy in (('Port', 'P', -310, 1), ('Starboard', 'S', 310, -1)):
-    root = at_hf(178, y, 66.5, None, (1, sy, 1))   # README placement fix: world (-+310, -578, 101.5), pod X -2..238
+    root = at_hf(183, y, 66.5, None, (1, sy, 1))   # README placement fix: world (-+310, -583, 101.5), pod X -2..238
     place_mesh('SM_ThrusterPod_Root', root, 'EVA_Pod_Root_' + side, 'Exterior')
     tip = compose(sock('SM_ThrusterPod_Root', 'Kink'), root)
     place_mesh('SM_ThrusterPod_Tip', tip, 'EVA_Pod_Tip_' + side, 'Exterior')
