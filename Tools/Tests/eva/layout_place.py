@@ -281,8 +281,10 @@ for label, (a, role) in ctl.items():
     a.set_actor_transform(a.get_actor_transform(), False, False)
 get_or_spawn(unreal.EvaHullPlateRack, 'EVA_HullPlateRack', 'Airlock', TF((-200, -600, 35), R(yaw=0)))
 # F6b: the outside tool board, port wall between the bay-300 and bay-500 portholes (the flat wall there is Y -742..-863, the
-# rings Z 110-180), on the segment joint rib (X -188): pivot = bottom centre, +X into the hold, bottom 70 cm off the floor
-get_or_spawn(unreal.EvaToolBoard, 'EVA_ToolBoard', 'Airlock', TF((-187, -802.5, 105), R(yaw=0)))
+# rings Z 110-180), on the segment joint rib (X -188): pivot = bottom centre, +X into the hold, bottom 70 cm off the floor.
+# Y -801: a straight-on shot showed the 120.4 cm board 2.2 cm clear of the bay-300 ring and 0.6 cm into the bay-500 ring
+# at -802.5; -801 leaves about 0.8 cm each side (all the room there is; a visible gap needs a narrower board)
+get_or_spawn(unreal.EvaToolBoard, 'EVA_ToolBoard', 'Airlock', TF((-187, -801.0, 105), R(yaw=0)))
 locker = get_or_spawn(unreal.EvaSuitLocker, 'EVA_SuitLocker', 'Airlock', at_hf(1325, -200, 0, R(yaw=90)))   # world yaw 0, +X out of the port wall
 for n, x, yaw in ((1, -88, 0), (2, 88, 180)):
     clip = get_or_spawn(unreal.EvaTetherClipPoint, 'EVA_DRing_%d' % n, 'Airlock', TF((x, -430, 170), R(yaw=yaw)))

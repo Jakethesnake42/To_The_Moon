@@ -19,7 +19,7 @@ for piece in Tray Tape; do
     echo "$piece S$s $(mark)"; py "f6b.look_junk('client','$piece')"; sleep 0.3
     SG=$(( s % 2 == 1 ? 14 : -14 ))
     py "d.key('client','E',1.0); y=d.pc('client').get_control_rotation(); d.turn('client', y.yaw + ($SG), 0.85)"; sleep 1.5
-    [ $s = 3 ] && py "f6b.track(f6b.tumblers, 2.0, 0.25, 'TUMBLE')"
+    [ $s = 3 ] && py "f6b.track(f6b.tumblers, ${TUMBLE:-2}.0, 0.25, 'TUMBLE')"
     [ $s = 2 ] && [ $piece = Tray ] && capl f6b_junk_scrape
   done
   sleep 0.4; [ $piece = Tray ] && capl f6b_junk_tumble; sleep 1.0

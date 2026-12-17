@@ -1,5 +1,6 @@
 # F6b outside-job test helpers (Docs/EVA_Plan.md "The outside jobs (F6b)"). Loaded by Tools/Tests/eva/f6b_lib.sh into the
 # PIE bridge's Python. Zone labels are the level's zone actors (DZ_*); job points come from their OuterJob.
+import math
 import sys
 import unreal
 sys.path.insert(0, 'C:/Users/Mulli/Projects/To_the_Moon/Tools/Tests/layout')
@@ -247,9 +248,19 @@ def dish():
 
 
 def dish_line():
-    """Dish: distance from the mast seat (server), speed, and the server/client gap."""
+    """Dish: distance from the mast seat and from the mount's CablePoint (server), the sideways offset off the mast line
+    (the swing), speed, and the server/client gap."""
     s = job('Antenna').translation
-    return 'seat-dist %.0f | %s' % (dist(dish().get_actor_location(), s), actpair('EvaAntennaDish'))
+    a = dish().get_actor_location()
+    cp = s
+    try:
+        m = p.actor(d.pc('server'), 'EVA_AntennaMount')
+        h = m.get_components_by_class(unreal.HoseTetherComponent)[0]
+        cp = h.get_world_location()
+    except Exception:
+        pass
+    return 'seat-dist %.0f cable-pt-dist %.0f side (%+.0f,%+.0f) | %s' % (dist(a, s), dist(a, cp), a.x - s.x, a.y - s.y,
+                                                                    actpair('EvaAntennaDish'))
 
 
 def float_near(who, target, dist_cm=100.0, up=40.0):
@@ -306,3 +317,136 @@ def _ptick(dt):
     log('%s frame dt avg %.1f ms p95 %.1f max %.1f (%d frames), simulating bodies %d' % (
         _perf['tag'], 1000 * sum(a) / max(len(a), 1), 1000 * a[int(len(a) * 0.95)], 1000 * a[-1], len(a), n))
     _perf.clear()
+
+
+def aim_report(who='client', reach=200.0):
+    """Log what who's camera ray hits (Visibility, multi) within reach: actor/component, distance."""
+    pc = d.pc(who)
+    cm = pc.player_camera_manager
+    eye = cm.get_camera_location()
+    f = cm.get_camera_rotation().get_forward_vector()
+    hits = unreal.SystemLibrary.line_trace_multi(pc, eye, eye + f * reach, unreal.TraceTypeQuery.TRACE_TYPE_QUERY1, True,
+                                                 [pc.get_controlled_pawn()], unreal.DrawDebugTrace.NONE, True) or []
+    parts = []
+    for h in hits:
+        t = h.to_tuple()
+        parts.append('%s/%s %.0f%s' % (t[9].get_name() if t[9] else None, t[10].get_name() if t[10] else None,
+                                       (t[4] - eye).length(), ' BLOCK' if t[0] else ''))
+    log('AIM %s eye %s: %s' % (who, _v(eye), '; '.join(parts) or 'nothing'))
+
+
+def dish_centre():
+    """The dish bowl's bounds centre (its pivot is at the mast stem, about 35 cm off the bowl)."""
+    return dish().get_actor_bounds(False)[0]
+
+
+def dish_seat_line():
+    """The held dish against its seat cone: distance (actor origin to seat), up angle off the seat +Z, held, secured."""
+    s = job('Antenna')
+    a = dish()
+    dd = dist(a.get_actor_location(), s.translation)
+    up = a.get_actor_up_vector()
+    sz = s.rotation.rotator().get_forward_vector()  # the job +X: out of the hull, the seat +Z
+    ang = math.degrees(math.acos(max(-1.0, min(1.0, up.x * sz.x + up.y * sz.y + up.z * sz.z))))
+    return 'seat-dist %.0f up-off %.0f deg | %s' % (dd, ang, actpair('EvaAntennaDish'))
+
+
+def dish_nudge(who='client', gain=1.0):
+    """One step of lining the held dish up: move the holder by the dish-to-seat offset (gain of it); log the result."""
+    s = job('Antenna').translation
+    a = dish().get_actor_location()
+    pw = d.server_pawn(who)
+    l = pw.get_actor_location()
+    u.put_still(who, l.x + (s.x - a.x) * gain, l.y + (s.y - a.y) * gain, l.z + (s.z - a.z) * gain)
+    log('DISHNUDGE ' + dish_seat_line())
+
+
+def _t(v):
+    """A Vector as an (x, y, z) tuple (d.look_at)."""
+    return (v.x, v.y, v.z)
+
+
+def near_tool_centre(cls_part, who='client'):
+    """Bounds centre of who's own copy of the nearest tool of a class (what who's grab ray sees)."""
+    pc = d.pc(who)
+    pl = pc.get_controlled_pawn().get_actor_location()
+    t = min(tools(cls_part, who), key=lambda a: dist(a.get_actor_location(), pl))
+    return t.get_actor_bounds(False)[0]
+
+
+def look_tool(cls_part, who='client', lead=0.3):
+    """Point who's view at who's own copy of the nearest tool, led by its velocity for lead seconds."""
+    pc = d.pc(who)
+    pl = pc.get_controlled_pawn().get_actor_location()
+    t = min(tools(cls_part, who), key=lambda a: dist(a.get_actor_location(), pl))
+    c = t.get_actor_bounds(False)[0]
+    v = t.get_velocity()
+    d.look_at(who, (c.x + v.x * lead, c.y + v.y * lead, c.z + v.z * lead), keep=True)
+
+
+class _LivePoint(list):
+    """A point d.look_at(keep=True) re-reads every frame (cargo_driver unpacks list targets)."""
+    def __init__(self, fn):
+        super().__init__([0.0, 0.0, 0.0])
+        self.fn = fn
+
+    def __iter__(self):
+        c = self.fn()
+        return iter((c.x, c.y, c.z))
+
+
+def follow_tool(cls_part, who='client'):
+    """Keep who's view on who's own copy of the nearest tool of a class, every frame (a dangling lanyard tool)."""
+    pc = d.pc(who)
+
+    def centre():
+        pl = pc.get_controlled_pawn().get_actor_location()
+        return min(tools(cls_part, who), key=lambda a: dist(a.get_actor_location(), pl)).get_actor_bounds(False)[0]
+    d.look_at(who, _LivePoint(centre), keep=True)
+
+
+def plate_gap(zone='CabinStarboard', who='server'):
+    """The held or seated hull plate nearest the zone's job point (who's world): its gap to the hull straight behind it
+    (traced along the job's -X), its offset off the job point, the angle of its +X to the job +X, and whether it is held."""
+    j = job(zone, who)
+    jf = j.rotation.rotator().get_forward_vector()
+    pc = d.pc(who)
+    t = min(tools('HullPlate', who), key=lambda a: dist(a.get_actor_location(), j.translation))
+    c = t.get_actor_bounds(False)[0]
+    ign = [t] + [p.get_controlled_pawn() for p in (d.pc('server'), d.pc('client')) if p.get_world() == pc.get_world()]
+    h = unreal.SystemLibrary.line_trace_single(pc, c, c - jf * 150.0, unreal.TraceTypeQuery.TRACE_TYPE_QUERY1, True, ign,
+                                               unreal.DrawDebugTrace.NONE, True)
+    tt = h.to_tuple() if h else None
+    gap = '%.0f to %s' % (dist(tt[4], c), tt[9].get_name() if tt[9] else '?') if tt and tt[0] else 'none in 150'
+    f = t.get_actor_forward_vector()
+    ang = math.degrees(math.acos(max(-1.0, min(1.0, f.x * jf.x + f.y * jf.y + f.z * jf.z))))
+    off = c - j.translation
+    held = False
+    try:
+        held = t.get_holder_pawn() is not None
+    except Exception:
+        pass
+    return '%s gap %s | off-job %.0f (out %.0f) | ang %.0f | held %s' % (t.get_name(), gap, off.length(),
+                                                                       off.x * jf.x + off.y * jf.y + off.z * jf.z, ang, held)
+
+
+def flip_plate(zone='CabinPort'):
+    """Server: turn the plate nearest the zone's job point back to front (180 deg about world Z), as a jammed hand-over."""
+    j = job(zone)
+    t = min(tools('HullPlate', 'server'), key=lambda a: dist(a.get_actor_location(), j.translation))
+    r = t.get_actor_rotation()
+    t.set_actor_rotation(unreal.Rotator(roll=r.roll, pitch=r.pitch, yaw=r.yaw + 180.0), True)
+    log('FLIP %s yaw %.0f -> %.0f' % (t.get_name(), r.yaw, r.yaw + 180.0))
+
+
+def pod_tip_world(side='Port'):
+    """The pod tip's bounds centre on both machines, and its relative rotation (server): for the droop (Z) and the turn
+    away from the hull (|X| grows: the pods hang at X -245 / +245)."""
+    r = []
+    for who in ('server', 'client'):
+        pod = p.actor(d.pc(who), 'EVA_Pod_' + side)
+        tip = [c for c in pod.get_components_by_class(unreal.StaticMeshComponent) if c.get_name() == 'Tip'][0]
+        o, e, rad = unreal.SystemLibrary.get_component_bounds(tip)
+        rr = tip.get_editor_property('relative_rotation')
+        r.append('%s tip %s rel P %.1f Y %.1f R %.1f' % (who, _v(o), rr.pitch, rr.yaw, rr.roll))
+    return ' | '.join(r)
