@@ -41,6 +41,9 @@ public:
 	/** The ship's frame at rest (X nose, Y right, Z up) in world space. Any side. */
 	FTransform GetShipPivotTransform() const;
 
+	/** World cm per nav metre for the Near layer (the asteroid field draws with the same scale). Any side. */
+	float GetNavToWorldScale() const { return NavToWorldScale; }
+
 	static const FName FarTag;
 	static const FName NearTag;
 	static const FName DestinationTag;

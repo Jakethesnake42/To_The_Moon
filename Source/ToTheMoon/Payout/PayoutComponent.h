@@ -6,6 +6,7 @@
 #include "Components/ActorComponent.h"
 #include "Mission/MissionTypes.h"
 #include "Payout/PayoutTypes.h"
+#include "Hazards/AsteroidFieldTypes.h"
 #include "PayoutComponent.generated.h"
 
 class APlayerController;
@@ -143,6 +144,13 @@ private:
 	UFUNCTION()
 	void HandleSourceChanged();
 
+	/** F4c: the asteroid field planned for this leg (hazard pay) and the late arrival watch. */
+	UFUNCTION()
+	void HandleFieldStateChanged(EAsteroidFieldState NewState);
+
+	/** Server, 1 Hz while a field leg runs: the late arrival fee, once a mission. */
+	void CheckLateArrival();
+
 	/** Server: builds (Payout) or builds and finalises (Complete) for the current phase, waiting for the sources. */
 	void ProcessCurrentPhase();
 
@@ -194,4 +202,18 @@ private:
 
 	/** Server: picks Gibby's line; chosen once per mission so a rebuild keeps the same line. */
 	int32 GibbyLineSeed = 0;
+
+	// ---- Server, F4c ----
+
+	bool bFieldBound = false;
+
+	/** Legs this mission whose asteroid field actually woke (hazard pay is per leg), and the leg last counted (its start
+	 *  server time), so a second wake in the same leg (NavFieldNow) is not paid twice. */
+	int32 FieldLegsThisRun = 0;
+	double LastFieldLegStart = -1.0;
+
+	/** The late arrival fee was charged this mission. */
+	bool bLateArrivalCharged = false;
+
+	FTimerHandle LateArrivalTimer;
 };

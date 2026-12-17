@@ -23,3 +23,6 @@ Index,Name,Hex,U,V,Roughness,Metallic,Emissive
 21,ShuttleOrange_Glow,#FF7A2F,0.6875,0.625,0.5,0,1
 22,EarthSky,#8ECAE6,0.8125,0.625,0.5,0,0
 23,GoGreen_Lamp,#1DB07A,0.9375,0.625,0.5,0,1
+24,RockDust,#71675B,0.0625,0.875,0.8,0,0
+25,RockShadow,#3B332C,0.1875,0.875,0.8,0,0
+26,ScopeAmber_Glow,#FFA530,0.3125,0.875,0.5,0,1

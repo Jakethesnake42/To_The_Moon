@@ -35,6 +35,8 @@
 #include "Passengers/PassengerSeat.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/PilotSeat.h"
+#include "Hazards/AsteroidFieldComponent.h"
+#include "Flight/RadarScopeComponent.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Physics/GrabberComponent.h"
 #include "EnhancedInputComponent.h"
@@ -2162,11 +2164,139 @@ void AToTheMoonPlayerController::NavFuel(const FString& Percent)
 #endif
 }
 
+void AToTheMoonPlayerController::NavField(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Field"), Args.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::NavFieldStatus(const FString& Where)
+{
+#if !UE_BUILD_SHIPPING
+	if (Where.TrimStartAndEnd().Equals(TEXT("server"), ESearchCase::IgnoreCase))
+	{
+		ServerShipNavCommand(TEXT("FieldStatus"), FString());
+		return;
+	}
+
+	const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
+	if (!Field)
+	{
+		PrintMissionDebug(TEXT("Field: no asteroid field component (game state is not AToTheMoonGameState)."));
+		return;
+	}
+	TArray<FString> Lines;
+	Field->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::NavFieldShow(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
+	if (!Field)
+	{
+		PrintMissionDebug(TEXT("Field: no asteroid field component."));
+		return;
+	}
+	const FString Arg = OnOff.TrimStartAndEnd();
+	bool bShow = !Field->IsDebugShow();
+	if (Arg.Equals(TEXT("on"), ESearchCase::IgnoreCase) || Arg == TEXT("1"))
+	{
+		bShow = true;
+	}
+	else if (Arg.Equals(TEXT("off"), ESearchCase::IgnoreCase) || Arg == TEXT("0"))
+	{
+		bShow = false;
+	}
+	Field->SetDebugShow(bShow);
+	PrintMissionDebug(FString::Printf(TEXT("Field debug draw %s (this machine only)."), bShow ? TEXT("on") : TEXT("off")));
+#endif
+}
+
+void AToTheMoonPlayerController::NavRock(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Rock"), Args.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::NavFieldGod(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("FieldGod"), OnOff.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::NavFieldNow()
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("FieldNow"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::NavJunk(const FString& Which)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Junk"), Which.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::NavScopeTest(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	int32 Count = 0;
+	URadarScopeComponent::ForEachScope(this, [this, &OnOff, &Count](URadarScopeComponent& Scope)
+	{
+		const bool bOn = OnOff.IsEmpty() ? !Scope.IsTestPattern() : (OnOff.Equals(TEXT("on"), ESearchCase::IgnoreCase) || OnOff == TEXT("1"));
+		Scope.SetTestPattern(bOn);
+		PrintMissionDebug(FString::Printf(TEXT("[Scope] test pattern %s | %s"), bOn ? TEXT("ON") : TEXT("off"), *Scope.GetStatusLine()));
+		++Count;
+	});
+	if (Count == 0)
+	{
+		PrintMissionDebug(TEXT("[Scope] no radar scope in this world (place an AFlightDeckConsole)."));
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::NextStep(const FString& OnOff)
+{
+	if (AToTheMoonHUD* TTMHUD = Cast<AToTheMoonHUD>(GetHUD()))
+	{
+		const bool bShow = OnOff.IsEmpty() ? !TTMHUD->IsNextStepShown() : (OnOff.Equals(TEXT("on"), ESearchCase::IgnoreCase) || OnOff == TEXT("1"));
+		TTMHUD->SetNextStepShown(bShow);
+		ClientMessage(FString::Printf(TEXT("Next step line %s."), bShow ? TEXT("shown") : TEXT("hidden")));
+	}
+}
+
 void AToTheMoonPlayerController::ServerShipNavCommand_Implementation(const FString& Command, const FString& Args)
 {
 #if !UE_BUILD_SHIPPING
 	TArray<FString> Lines;
-	if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+	if (Command.Equals(TEXT("Junk"), ESearchCase::IgnoreCase))
+	{
+		// F4c: the same event the field fires when junk touches the nose (UShipDamageComponent adds it to the windshield)
+		uint8 Bit = ::ShipDamage::JunkTray;
+		if (Args.Equals(TEXT("tape"), ESearchCase::IgnoreCase)) { Bit = ::ShipDamage::JunkTape; }
+		else if (Args.Equals(TEXT("foil"), ESearchCase::IgnoreCase)) { Bit = ::ShipDamage::JunkFoil; }
+		if (UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this))
+		{
+			Field->OnJunkContact.Broadcast(INDEX_NONE, Bit);
+			Lines.Add(FString::Printf(TEXT("junk %s on the windshield (OnJunkContact bit %d)."), Bit == ::ShipDamage::JunkTape ? TEXT("tape")
+				: (Bit == ::ShipDamage::JunkFoil ? TEXT("foil") : TEXT("tray")), Bit));
+		}
+		else
+		{
+			Lines.Add(TEXT("no asteroid field component on the game state."));
+		}
+	}
+	else if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
 	{
 		Nav->RunDebugCommand(this, Command.Left(16), Args.Left(64), Lines);
 	}

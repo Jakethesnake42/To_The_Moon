@@ -455,6 +455,10 @@ void URunResultsWidget::RefreshContent()
 		}
 	}
 
+	if (Summary.HazardPay > 0)
+	{
+		AddMoneyRow(LOCTEXT("HazardPay", "Asteroid zone hazard pay"), Summary.HazardPay, TEXT("Regular"), 15, ResultsInk(), 0.0f);
+	}
 	AddMoneyRow(LOCTEXT("ContractPay", "Contract pay"), Summary.GrossPay, TEXT("Bold"), 16, ResultsInk(), 520.0f);
 
 	// Bonuses

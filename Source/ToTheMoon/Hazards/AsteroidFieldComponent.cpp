@@ -1,0 +1,1774 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Hazards/AsteroidFieldComponent.h"
+#include "Hazards/AsteroidFieldActor.h"
+#include "Flight/ShipNavComponent.h"
+#include "Flight/ShipExteriorRoot.h"
+#include "Damage/ShipDamageComponent.h"
+#include "Damage/ShipDamageZoneActor.h"
+#include "Mission/MissionDirectorComponent.h"
+#include "Mission/MissionTemplate.h"
+#include "Physics/ShipInteriorVolume.h"
+#include "Physics/PassengerPhysicsTypes.h"
+#include "ToTheMoonGameMode.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
+#include "Misc/PackageName.h"
+#include "Net/UnrealNetwork.h"
+
+namespace TTMAsteroidFieldLocal
+{
+	/** Server hit tests only for rocks within this many metres of the ship along the route (plus one step of travel). */
+	constexpr float FieldHitWindowM = 80.0f;
+
+	/** Bounced rocks never leave faster than this (m/s, nav frame). */
+	constexpr float FieldMaxBounceSpeedMs = 400.0f;
+
+	/** A queued hit or near-miss cosmetic plays when the render clock reaches it, or at the latest this long after it
+	 *  arrived (s). */
+	constexpr double FieldCosmeticMaxDelaySeconds = 0.35;
+	constexpr int32 FieldMaxPendingCosmetics = 32;
+
+	/** Debug rocks are cleared once all of them are this far behind the ship (m). */
+	constexpr float FieldDebugRockExpireBehindM = 300.0f;
+	// NavRock final approach: steered every server step in the last this-many seconds before contact
+	constexpr double FieldNavRockSteerSeconds = 1.5;
+	// NavRock: the most one step may change its velocity (m/s; a debug rock, so far above the field's 30 m/s drift cap)
+	constexpr double FieldNavRockMaxSteerMs = 400.0;
+	// NavRock: aim this far inside the touching distance, so the sweep always finds the contact
+	constexpr double FieldNavRockAimInsideM = 0.3;
+	// NavRock: stop chasing this long after the ship was due
+	constexpr double FieldNavRockGiveUpSeconds = 3.0;
+
+	FSoftObjectPath FieldSfxPath(const TCHAR* Name)
+	{
+		return FSoftObjectPath(FString::Printf(TEXT("/Game/Audio/SFX/%s.%s"), Name, Name));
+	}
+
+	const TCHAR* FieldContactKindName(EAsteroidContactKind Kind)
+	{
+		switch (Kind)
+		{
+		case EAsteroidContactKind::Hit:			return TEXT("hit");
+		case EAsteroidContactKind::Glancing:	return TEXT("glancing blow");
+		case EAsteroidContactKind::Junk:		return TEXT("junk");
+		default:								return TEXT("?");
+		}
+	}
+
+	bool FieldParseOnOff(const FString& Text, bool bCurrent)
+	{
+		if (Text.Equals(TEXT("on"), ESearchCase::IgnoreCase) || Text == TEXT("1"))
+		{
+			return true;
+		}
+		if (Text.Equals(TEXT("off"), ESearchCase::IgnoreCase) || Text == TEXT("0"))
+		{
+			return false;
+		}
+		return !bCurrent;
+	}
+}
+
+UAsteroidFieldComponent::UAsteroidFieldComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = true;
+	PrimaryComponentTick.TickGroup = TG_PrePhysics;
+	SetIsReplicatedByDefault(true);
+
+	using namespace TTMAsteroidFieldLocal;
+	// The brief's names (Docs/Art/AsteroidField_Brief.md section 6), F4c
+	HitLightSound = TSoftObjectPtr<USoundBase>(FieldSfxPath(TEXT("SFX_RockHitLight")));
+	HitHeavySound = TSoftObjectPtr<USoundBase>(FieldSfxPath(TEXT("SFX_RockHitHeavy")));
+	GlancingSound = TSoftObjectPtr<USoundBase>(FieldSfxPath(TEXT("SFX_RockGlance")));
+	ShatterSound = TSoftObjectPtr<USoundBase>(FieldSfxPath(TEXT("SFX_RockShatter")));
+	NearMissSound = TSoftObjectPtr<USoundBase>(FieldSfxPath(TEXT("SFX_RockWhoosh")));
+	JunkSplatSound = TSoftObjectPtr<USoundBase>(FieldSfxPath(TEXT("SFX_JunkSplat")));
+}
+
+UAsteroidFieldComponent* UAsteroidFieldComponent::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? GameState->FindComponentByClass<UAsteroidFieldComponent>() : nullptr;
+}
+
+void UAsteroidFieldComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UAsteroidFieldComponent, NetState);
+	DOREPLIFETIME(UAsteroidFieldComponent, ReplicatedSpec);
+	DOREPLIFETIME(UAsteroidFieldComponent, ReplicatedSpecSerial);
+}
+
+void UAsteroidFieldComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// Late joiners: no state-change event for what already happened (Docs/Gotchas.md, one-shot events)
+	ShownState = NetState.State;
+	HitLookup.Init(INDEX_NONE, 256);
+
+	if (HasServerAuthority())
+	{
+		DebugStream.Initialize(FMath::Rand());
+		MissionSeed = FMath::Rand();
+		LoadSpec(EMissionRunType::Cargo);
+
+		if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
+		{
+			Director->OnMissionStarted.AddDynamic(this, &UAsteroidFieldComponent::HandleMissionStarted);
+		}
+	}
+
+	RefreshGenerated();
+	PreloadCosmeticSounds();
+}
+
+void UAsteroidFieldComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (DrawActor)
+	{
+		DrawActor->Destroy();
+		DrawActor = nullptr;
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+bool UAsteroidFieldComponent::HasServerAuthority() const
+{
+	const AActor* Owner = GetOwner();
+	return Owner && Owner->HasAuthority();
+}
+
+double UAsteroidFieldComponent::GetServerNow() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0.0;
+	}
+	const AGameStateBase* GameState = World->GetGameState();
+	return GameState ? GameState->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+}
+
+void UAsteroidFieldComponent::MarkNetDirty()
+{
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: mission and leg
+
+void UAsteroidFieldComponent::LoadSpec(EMissionRunType RunType)
+{
+	const UWorld* World = GetWorld();
+	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
+	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(RunType) : nullptr);
+
+	TemplateSpec = Template->AsteroidField;
+	TemplateSpec.Sanitize();
+
+	// Clients generate the rocks from the same numbers (sent once per mission)
+	ReplicatedSpec = TemplateSpec;
+	++ReplicatedSpecSerial;
+	MarkNetDirty();
+}
+
+void UAsteroidFieldComponent::HandleMissionStarted(EMissionRunType RunType)
+{
+	LoadSpec(RunType);
+	MissionSeed = FMath::Rand();
+	LegIndex = 0;
+
+	const bool bHadField = NetState.State != EAsteroidFieldState::None;
+	NetState.Hits.Reset();
+	NetState.DebugRocks.Reset();
+	ResetFieldCounters();
+	RockFlags.Reset();
+	for (FRockServerFlags& Flags : DebugFlags)
+	{
+		Flags = FRockServerFlags();
+	}
+	NextDebugSlot = 0;
+	LastDamageTime = -100.0;
+	LastDamageSeverity = EShipHitSeverity::Light;
+	LastNearMissTime = -100.0;
+	bTrackingRecovery = false;
+	NetState.Aims.Reset();
+	SetState(EAsteroidFieldState::None, TEXT("mission start"));
+	RefreshGenerated();
+	MarkNetDirty();
+
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Mission start: field %s for this run (%s)%s."),
+		IsFieldWantedThisLeg() ? TEXT("on") : TEXT("off"),
+		DebugFieldOverride == 1 ? TEXT("NavField on") : (DebugFieldOverride == 2 ? TEXT("NavField off") : TEXT("template")),
+		bHadField ? TEXT(", previous field cleared") : TEXT(""));
+}
+
+bool UAsteroidFieldComponent::IsFieldWantedThisLeg() const
+{
+	if (DebugFieldOverride == 1)
+	{
+		return true;
+	}
+	if (DebugFieldOverride == 2)
+	{
+		return false;
+	}
+	return TemplateSpec.bEnabled;
+}
+
+float UAsteroidFieldComponent::GetCruiseSecondsFloor() const
+{
+	return IsFieldWantedThisLeg() ? TemplateSpec.CruiseSecondsWithField : 0.0f;
+}
+
+void UAsteroidFieldComponent::ResetFieldCounters()
+{
+	NetState.HitsLight = 0;
+	NetState.HitsHeavy = 0;
+	NetState.Glancing = 0;
+	NetState.NearMisses = 0;
+	MoodNearMissesThisField = 0;
+	for (int32& Count : FieldZoneHits)
+	{
+		Count = 0;
+	}
+}
+
+void UAsteroidFieldComponent::OnCruiseLegStarted(const FShipNavLegInfo& Leg, const FShipNavNetState& Sim)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	if (NetState.State == EAsteroidFieldState::Active)
+	{
+		SetState(EAsteroidFieldState::Passed, TEXT("a new Cruise leg started"));
+	}
+	if (!IsFieldWantedThisLeg())
+	{
+		if (NetState.State == EAsteroidFieldState::Planned)
+		{
+			SetState(EAsteroidFieldState::None, TEXT("no field this leg"));
+		}
+		return;
+	}
+
+	++LegIndex;
+	const FAsteroidFieldSpec& Spec = TemplateSpec;
+	NetState.Seed = DebugFixedSeed >= 0 ? DebugFixedSeed : AsteroidField::MakeFieldSeed(MissionSeed, LegIndex);
+	NetState.LegStartX = Leg.LegStartDistance;
+	NetState.FieldStartX = Leg.LegStartDistance + Spec.FieldStartM;
+	NetState.FieldEndX = NetState.FieldStartX + Spec.FieldLengthM;
+	SetState(EAsteroidFieldState::Planned, TEXT("Cruise leg with a field"));
+	MarkNetDirty();
+
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Planned: seed %d, field %.0f-%.0f m into a %.0f m leg (wakes %.0f m ahead of it), leg %.0f s on AUTO."),
+		NetState.Seed, Spec.FieldStartM, Spec.FieldStartM + Spec.FieldLengthM, Leg.LegLength, Spec.FieldSpawnLeadM, Leg.LegSeconds);
+}
+
+void UAsteroidFieldComponent::SetState(EAsteroidFieldState NewState, const TCHAR* Why)
+{
+	if (NetState.State == NewState)
+	{
+		return;
+	}
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s -> %s (%s)."), AsteroidField::StateName(NetState.State), AsteroidField::StateName(NewState), Why);
+	NetState.State = NewState;
+	MarkNetDirty();
+	RefreshGenerated();
+
+	if (ShownState != NewState)
+	{
+		ShownState = NewState;
+		OnFieldStateChanged.Broadcast(NewState);
+	}
+}
+
+void UAsteroidFieldComponent::Wake(const FShipNavNetState& Sim, const TCHAR* Why)
+{
+	const FAsteroidFieldSpec& Spec = TemplateSpec;
+
+	// The snapshot every machine generates the same rocks from
+	NetState.WakeServerTime = Sim.ServerTime;
+	NetState.WakeShipPos = FVector(Sim.Distance, Sim.Lateral, Sim.Vertical);
+	NetState.WakeSpeedMs = Sim.Speed;
+
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	const int32 Players = GameState ? GameState->PlayerArray.Num() : 1;
+	NetState.CrosserCount = static_cast<uint8>(FMath::Clamp(Players <= 1 ? Spec.SoloCrosserCount : Spec.CrosserCount, 0, 32));
+
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	NetState.LaneHalfWidthM = Nav ? Nav->GetLegInfo().LaneHalfWidthM : 120.0f;
+	NetState.LaneHalfHeightM = Nav ? Nav->GetLegInfo().LaneHalfHeightM : 80.0f;
+	NetState.SpecSerial = ReplicatedSpecSerial;
+	++NetState.WakeSerial;
+
+	// A new field: its rocks' old hits go (debug rocks keep theirs)
+	NetState.Hits.RemoveAll([](const FAsteroidFieldHit& Hit) { return Hit.RockIndex < DebugRockIndexBase; });
+	ResetFieldCounters();
+	++SessionFields;
+
+	NetState.State = EAsteroidFieldState::Active;
+	NetState.Aims.Reset();
+	bGenerated = false;
+	RefreshGenerated();
+	RockFlags.Reset();
+	RockFlags.SetNum(Rocks.Num());
+	MarkNetDirty();
+
+	int32 Counts[4] = {};
+	for (const FAsteroidRock& Rock : Rocks)
+	{
+		++Counts[static_cast<int32>(Rock.Kind)];
+	}
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Wake (%s): seed %d, ship at %.0f m (R %.0f U %.0f) %.0f m/s, %d player(s): %d crossers, %d drifters, %d junk, %d decor; field %.0f-%.0f m."),
+		Why, NetState.Seed, Sim.Distance, Sim.Lateral, Sim.Vertical, Sim.Speed, Players,
+		Counts[static_cast<int32>(EAsteroidRockKind::Crosser)], Counts[static_cast<int32>(EAsteroidRockKind::Drifter)],
+		Counts[static_cast<int32>(EAsteroidRockKind::Junk)], Decor.Num(), NetState.FieldStartX, NetState.FieldEndX);
+
+	if (ShownState != EAsteroidFieldState::Active)
+	{
+		ShownState = EAsteroidFieldState::Active;
+		OnFieldStateChanged.Broadcast(EAsteroidFieldState::Active);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server: the step
+
+FAsteroidShipPose UAsteroidFieldComponent::MakeServerPose(const FShipNavNetState& State) const
+{
+	FAsteroidShipPose Pose;
+	Pose.Position = FVector(State.Distance, State.Lateral, State.Vertical);
+	Pose.Rotation = State.Attitude.Quaternion();
+	if (const UShipNavComponent* Nav = UShipNavComponent::Get(this))
+	{
+		float RollDeg = 0.0f;
+		if (Nav->GetScriptedRollState().GetAngleDeg(State.ServerTime, RollDeg))
+		{
+			Pose.Rotation = Pose.Rotation * FRotator(0.0f, 0.0f, RollDeg).Quaternion();
+		}
+	}
+	Pose.Velocity = State.GetRouteVelocity();
+	return Pose;
+}
+
+void UAsteroidFieldComponent::ServerNavStep(const FShipNavNetState& Before, const FShipNavNetState& After)
+{
+	using namespace TTMAsteroidFieldLocal;
+
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
+	const bool bFlight = After.Mode == EShipNavMode::Flight;
+	if (!bFlight)
+	{
+		if (NetState.State == EAsteroidFieldState::Active)
+		{
+			SetState(EAsteroidFieldState::Passed, TEXT("left Flight"));
+		}
+		else if (NetState.State == EAsteroidFieldState::Planned)
+		{
+			SetState(EAsteroidFieldState::None, TEXT("left Flight before the field"));
+		}
+		if (NetState.DebugRocks.Num() > 0)
+		{
+			ClearDebugRocks(TEXT("left Flight"));
+		}
+		return;
+	}
+
+	// Wake and pass
+	if (NetState.State == EAsteroidFieldState::Planned && After.Distance >= NetState.FieldStartX - TemplateSpec.FieldSpawnLeadM)
+	{
+		Wake(After, TEXT("reached the spawn point"));
+	}
+	if (NetState.State == EAsteroidFieldState::Active && After.Distance > NetState.FieldEndX + Spec.FieldPassedAfterM)
+	{
+		const int32 Hits = NetState.HitsLight + NetState.HitsHeavy;
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Field behind: %d hit(s) (L%d H%d), %d glancing, %d near miss(es)."),
+			Hits, NetState.HitsLight, NetState.HitsHeavy, NetState.Glancing, NetState.NearMisses);
+		if (Hits == 0 && Spec.ThrillMinNearMisses > 0 && NetState.NearMisses >= Spec.ThrillMinNearMisses)
+		{
+			UE_LOG(LogAsteroidField, Log, TEXT("[Field] What a ride! 0 hits, %d near misses (mood hook ThrillRide)."), NetState.NearMisses);
+			OnFieldMoodEvent.Broadcast(EAsteroidFieldMoodEvent::ThrillRide, NetState.NearMisses);
+		}
+		SetState(EAsteroidFieldState::Passed, TEXT("ship past the field end"));
+	}
+	ExpireDebugRocks(After);
+	UpdateRecoveryLog(After);
+
+	// Re-aim snapshots (review finding 2): crossers ahead keep coming at a ship that sidestepped
+	if (NetState.State == EAsteroidFieldState::Active && bGenerated)
+	{
+		float SnapX = 0.0f;
+		bool bNewAim = false;
+		while (AsteroidField::GetReaimSnapshotX(Spec, NetState, NetState.Aims.Num(), SnapX) && After.Distance >= SnapX)
+		{
+			FAsteroidAimSnapshot& Aim = NetState.Aims.AddDefaulted_GetRef();
+			Aim.Index = static_cast<uint8>(NetState.Aims.Num() - 1);
+			Aim.ServerTime = After.ServerTime;
+			Aim.ShipPos = FVector(After.Distance, After.Lateral, After.Vertical);
+			Aim.ShipVel = After.GetRouteVelocity();
+			bNewAim = true;
+		}
+		if (bNewAim)
+		{
+			ApplyNewAims();
+			MarkNetDirty();
+		}
+	}
+
+	// The sweep needs a flight step before this one (no sweep across a mode change or a snap)
+	if (Before.Mode != EShipNavMode::Flight || Before.SnapCount != After.SnapCount)
+	{
+		return;
+	}
+
+	// The real step times, also after a host hitch (the steps then jump in time): ship poses and rock lines are both
+	// linear between the two snapshots clients interpolate, so the contact time matches the drawn rock
+	const double T1 = After.ServerTime;
+	const double T0 = Before.ServerTime;
+	const float Dt = static_cast<float>(T1 - T0);
+	if (Dt <= KINDA_SMALL_NUMBER)
+	{
+		return;
+	}
+	if (Dt > 0.1f)
+	{
+		UE_LOG(LogAsteroidField, Verbose, TEXT("[Field] Long nav step %.2f s (host hitch): swept as one step."), Dt);
+	}
+
+	const FAsteroidShipPose Pose0 = MakeServerPose(Before);
+	const FAsteroidShipPose Pose1 = MakeServerPose(After);
+	const float Window = FieldHitWindowM + FMath::Abs(After.Speed) * Dt;
+
+	if (NetState.State == EAsteroidFieldState::Active && bGenerated)
+	{
+		if (RockFlags.Num() != Rocks.Num())
+		{
+			RockFlags.SetNum(Rocks.Num());
+		}
+		for (int32 Index = 0; Index < Rocks.Num(); ++Index)
+		{
+			if (RockFlags[Index].bSpent)
+			{
+				continue;
+			}
+			const FAsteroidRock& Rock = Rocks[Index];
+			const double AheadX = Rock.GetPositionAt(T1).X - Pose1.Position.X;
+			if (FMath::Abs(AheadX) > Window + Rock.RadiusM)
+			{
+				continue;
+			}
+			TestRock(Index, Rock, Pose0, Pose1, T0, T1, Dt);
+		}
+	}
+
+	for (int32 Slot = 0; Slot < NetState.DebugRocks.Num() && Slot < MaxDebugRocks; ++Slot)
+	{
+		if (DebugFlags[Slot].bSpent)
+		{
+			continue;
+		}
+		const FAsteroidRock Rock = NetState.DebugRocks[Slot];
+		const double AheadX = Rock.GetPositionAt(T1).X - Pose1.Position.X;
+		if (FMath::Abs(AheadX) > Window + Rock.RadiusM)
+		{
+			continue;
+		}
+		TestRock(DebugRockIndexBase + Slot, Rock, Pose0, Pose1, T0, T1, Dt);
+	}
+
+	// NavRock final approach, in the ship frame: every server step of the last FieldNavRockSteerSeconds, re-aim the rock at
+	// where its touching point on the ship will be at contact (ship position + velocity * time left + the ship's rotation
+	// applied to the ship-frame aim point). Turning, drifting, jolts and speed changes are all absorbed: the error left
+	// for the last step is one step of the ship's change. Placed once from the command-time pose, a rock missed by
+	// 1-2 m or hit a side zone (F4 tests round 1-2). Debug rocks only; field rocks keep their deterministic paths.
+	SteerDebugRocks(Pose1, T1);
+}
+
+void UAsteroidFieldComponent::SteerDebugRocks(const FAsteroidShipPose& Pose1, double T1)
+{
+	using namespace TTMAsteroidFieldLocal;
+
+	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
+	const FQuat ShipInverse = Pose1.Rotation.Inverse();
+	for (int32 Slot = 0; Slot < NetState.DebugRocks.Num() && Slot < MaxDebugRocks; ++Slot)
+	{
+		FAsteroidRock& Rock = NetState.DebugRocks[Slot];
+		FRockServerFlags& Flags = DebugFlags[Slot];
+		if (Flags.bSpent || Flags.ArriveServerTime <= 0.0 || T1 > Flags.ArriveServerTime + FieldNavRockGiveUpSeconds)
+		{
+			continue;
+		}
+
+		// The ship-frame aim point: on the nose cap for an offset inside the touching distance, else abeam (near miss)
+		const double Rho = FVector2D(Rock.AimMissM).Size();
+		const double Reach = static_cast<double>(Spec.HullRadiusM + Rock.RadiusM);
+		double AimX = Spec.HullCentreOffsetM;
+		if (Rho < Reach)
+		{
+			AimX += Spec.GetHullHalfSegmentM() + FMath::Sqrt(Reach * Reach - Rho * Rho) - FieldNavRockAimInsideM;
+		}
+		const FVector AimShip(AimX, Rock.AimMissM.X, Rock.AimMissM.Y);
+
+		const FVector Here = Rock.GetPositionAt(T1);
+		const FVector RockVel = Rock.GetVelocityAt(T1);
+		const FVector RelShip = ShipInverse.RotateVector(Here - Pose1.Position);
+		const double Closing = ShipInverse.RotateVector(Pose1.Velocity - RockVel).X;
+
+		// Time to contact from the ship-frame geometry; if a big turn left the rock off the nose (or the ship stopped),
+		// fall back to the schedule set by the command, so the rock is steered back in front of the ship
+		double TimeLeft;
+		bool bFromSchedule = false;
+		if (Closing > 1.0 && RelShip.X > AimX)
+		{
+			TimeLeft = (RelShip.X - AimX) / Closing;
+		}
+		else
+		{
+			TimeLeft = FMath::Max(Flags.ArriveServerTime - T1, 1.0);
+			bFromSchedule = true;
+		}
+		if (TimeLeft > FieldNavRockSteerSeconds || TimeLeft < 0.02)
+		{
+			continue;
+		}
+
+		const FVector Target = Pose1.Position + Pose1.Velocity * TimeLeft + Pose1.Rotation.RotateVector(AimShip);
+		const FVector Wanted = (Target - Here) / TimeLeft;
+		const FVector Change = Wanted - RockVel;
+		const bool bClamped = Change.Size() > FieldNavRockMaxSteerMs;
+		const FVector NewV = RockVel + Change.GetClampedToMaxSize(FieldNavRockMaxSteerMs);
+
+		// Fold the path so far into a straight leg ending here (BaseServerTime unchanged: spin and hit records stay valid),
+		// then turn now. Continuous on every machine; only the history before the previous step is redrawn, which clients
+		// at ~0.1 s interpolation delay hardly see.
+		Rock.P0 = Here - RockVel * (T1 - Rock.BaseServerTime);
+		Rock.V = RockVel;
+		Rock.TurnServerTime = T1;
+		Rock.V2 = NewV;
+		Rock.bTurned = true;
+		MarkNetDirty();
+
+		if (!Flags.bSteered)
+		{
+			Flags.bSteered = true;
+			UE_LOG(LogAsteroidField, Log, TEXT("[Field] NavRock #%d re-aimed, now steered every step for its final approach: %.2f s left (%s), ship %.0f m/s, %.1f m off course, aim ship-frame (%.1f, %.1f, %.1f) m."),
+				DebugRockIndexBase + Slot, TimeLeft, bFromSchedule ? TEXT("schedule, rock was off the nose") : TEXT("ship frame"),
+				Pose1.Velocity.Size(), (Target - (Here + RockVel * TimeLeft)).Size(), AimShip.X, AimShip.Y, AimShip.Z);
+		}
+		if (bClamped && !Flags.bSteerClamped)
+		{
+			Flags.bSteerClamped = true;
+			UE_LOG(LogAsteroidField, Warning, TEXT("[Field] NavRock #%d steer clamped to %.0f m/s change (wanted %.0f): it may miss its aim point."),
+				DebugRockIndexBase + Slot, FieldNavRockMaxSteerMs, Change.Size());
+		}
+	}
+}
+
+void UAsteroidFieldComponent::TestRock(int32 RockIndex, const FAsteroidRock& Rock, const FAsteroidShipPose& Pose0,
+	const FAsteroidShipPose& Pose1, double T0, double T1, float Dt)
+{
+	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
+	FRockServerFlags& Flags = RockIndex >= DebugRockIndexBase ? DebugFlags[RockIndex - DebugRockIndexBase] : RockFlags[RockIndex];
+
+	// The rock's motion relative to the ship over the step, in the ship frame (a 200 m/s ship moves 6.7 m a step: a plain
+	// overlap test would tunnel)
+	const FVector R0 = Pose0.Rotation.Inverse().RotateVector(Rock.GetPositionAt(T0) - Pose0.Position);
+	const FVector R1 = Pose1.Rotation.Inverse().RotateVector(Rock.GetPositionAt(T1) - Pose1.Position);
+	const float ContactRadius = Spec.HullRadiusM + Rock.RadiusM;
+
+	float MinDistance = 0.0f;
+	float MinAlpha = 0.0f;
+	float ContactAlpha = -1.0f;
+	AsteroidField::SweepAgainstHull(Spec, R0, R1, ContactRadius, MinDistance, MinAlpha, ContactAlpha);
+
+	const FVector RelVel = (R1 - R0) / FMath::Max(Dt, KINDA_SMALL_NUMBER);
+	if (ContactAlpha >= 0.0f)
+	{
+		Flags.bSpent = true;
+		FAsteroidShipPose PoseAtContact;
+		PoseAtContact.Position = FMath::Lerp(Pose0.Position, Pose1.Position, static_cast<double>(ContactAlpha));
+		PoseAtContact.Rotation = FQuat::Slerp(Pose0.Rotation, Pose1.Rotation, ContactAlpha);
+		PoseAtContact.Velocity = FMath::Lerp(Pose0.Velocity, Pose1.Velocity, static_cast<double>(ContactAlpha));
+		ResolveContact(RockIndex, Rock, FMath::Lerp(R0, R1, static_cast<double>(ContactAlpha)), RelVel, PoseAtContact,
+			T0 + static_cast<double>(ContactAlpha) * Dt);
+		return;
+	}
+
+	// Near miss: at the step where the closest approach happens (inside it, or at its start right after approaching)
+	const float GapStart = AsteroidField::DistanceToHullSegment(Spec, R0) - ContactRadius;
+	const float GapEnd = AsteroidField::DistanceToHullSegment(Spec, R1) - ContactRadius;
+	const bool bApproachingNow = GapEnd < GapStart;
+	if (!Flags.bNearMissDone && Rock.Kind != EAsteroidRockKind::Junk)
+	{
+		const bool bClosestInStep = MinAlpha < 0.999f && (MinAlpha > 0.001f || Flags.bApproaching);
+		if (bClosestInStep)
+		{
+			Flags.bNearMissDone = true;	// straight lines: it never comes closer again
+			const float Gap = MinDistance - ContactRadius;
+			const float Closing = static_cast<float>(RelVel.Size());
+			if (Gap < Spec.NearMissDistanceM && Closing > Spec.NearMissMinClosingMs)
+			{
+				ResolveNearMiss(RockIndex, Rock, FMath::Lerp(R0, R1, static_cast<double>(MinAlpha)), Gap, Closing, T0 + static_cast<double>(MinAlpha) * Dt);
+			}
+		}
+	}
+	Flags.bApproaching = bApproachingNow;
+}
+
+void UAsteroidFieldComponent::ResolveContact(int32 RockIndex, const FAsteroidRock& Rock, const FVector& ContactShip,
+	const FVector& RelVelShip, const FAsteroidShipPose& PoseAtContact, double ContactTime)
+{
+	using namespace TTMAsteroidFieldLocal;
+
+	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
+
+	// The contact normal (ship frame): from the hull's axis toward the rock's centre
+	FVector Normal = (ContactShip - AsteroidField::ClosestPointOnHullSegment(Spec, ContactShip)).GetSafeNormal();
+	if (Normal.IsNearlyZero())
+	{
+		Normal = (-RelVelShip).GetSafeNormal();
+		if (Normal.IsNearlyZero())
+		{
+			Normal = FVector::ForwardVector;
+		}
+	}
+
+	// The touching point on the hull capsule (ship frame, cm): every machine pins the shatter there, whatever its timing
+	const FVector SurfaceShipCm = (AsteroidField::ClosestPointOnHullSegment(Spec, ContactShip) + Normal * Spec.HullRadiusM) * 100.0;
+
+	FAsteroidFieldHit Hit;
+	Hit.RockIndex = static_cast<uint8>(RockIndex);
+	Hit.TimeAfterBase = static_cast<float>(ContactTime - Rock.BaseServerTime);
+
+	// Junk: never damages, no kick; gameplay-coder puts it on the windshield (F4c)
+	if (Rock.Kind == EAsteroidRockKind::Junk)
+	{
+		Hit.Kind = EAsteroidContactKind::Junk;
+		Hit.Zone = EShipDamageZone::Nose;
+		AddHitRecord(Hit);
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Junk #%d (bit %d) splats on the nose at %.0f m/s."), RockIndex, Rock.JunkBit, RelVelShip.Size());
+		OnJunkContact.Broadcast(RockIndex, Rock.JunkBit);
+		MulticastRockHit(Hit.RockIndex, Hit.Kind, Hit.Zone, Hit.Severity, Normal, SurfaceShipCm, ContactTime);
+		MarkNetDirty();
+		return;
+	}
+
+	const float Closing = static_cast<float>(RelVelShip.Size());
+	Hit.Zone = AsteroidField::ZoneForContact(Spec, ContactShip, RelVelShip, Rock.RadiusM, Rock.SideRoll);
+	Hit.Severity = AsteroidField::SeverityForContact(Spec, Rock.Size, Closing);
+	// Invulnerable after a hit, per severity: a contact that would be Heavy still damages after a Light hit
+	const bool bInWindow = ContactTime - LastDamageTime < Spec.InvulnerabilitySeconds;
+	const bool bGlancing = bInWindow && !(Hit.Severity == EShipHitSeverity::Heavy && LastDamageSeverity == EShipHitSeverity::Light);
+	Hit.Kind = bGlancing ? EAsteroidContactKind::Glancing : EAsteroidContactKind::Hit;
+
+	// Medium and large rocks bounce off the (infinitely heavy) hull; small ones shatter
+	if (Rock.Size != EAsteroidRockSize::Small)
+	{
+		const FVector NormalNav = PoseAtContact.Rotation.RotateVector(Normal);
+		const FVector RelVelNav = PoseAtContact.Rotation.RotateVector(RelVelShip);
+		const double Into = FVector::DotProduct(RelVelNav, NormalNav);
+		FVector RelOut = RelVelNav;
+		if (Into < 0.0)
+		{
+			RelOut -= (1.0 + Spec.BounceRestitution) * Into * NormalNav;
+		}
+		RelOut += NormalNav * 2.0;	// always leaves the hull
+		Hit.BounceVelocity = (PoseAtContact.Velocity + RelOut).GetClampedToMaxSize(FieldMaxBounceSpeedMs);
+	}
+	AddHitRecord(Hit);
+
+	// Away from the impact side: minus the contact normal (ship frame, horizontal part) plus a smaller aft push. A nose hit
+	// kicks aft, a starboard hit to port and a little aft, a roof or belly hit (no sideways part) aft.
+	FVector KickDirection = FVector(-Normal.X, -Normal.Y, 0.0) + FVector::BackwardVector * Spec.KickAftBlend;
+	if (KickDirection.SizeSquared() < UE_KINDA_SMALL_NUMBER)
+	{
+		KickDirection = FVector::BackwardVector;
+	}
+	KickDirection.Normalize();
+
+	const TCHAR* ZoneId = ::ShipDamage::GetZoneId(Hit.Zone);
+	if (bGlancing)
+	{
+		NetState.Glancing = static_cast<uint8>(FMath::Min(NetState.Glancing + 1, 255));
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Glancing blow: %s %s #%d on %s at %.0f m/s (%.2f s after the last hit): no damage."),
+			AsteroidField::SizeName(Rock.Size), AsteroidField::KindName(Rock.Kind), RockIndex, ZoneId, Closing, ContactTime - LastDamageTime);
+		KickLooseShipFrame(false, KickDirection, Spec.NearMissKickCmS, 10.0f, Spec.NearMissCameraJolt);
+		CountNearMiss(ContactTime);	// F4.4: a glancing blow counts as a near miss (counter and mood)
+	}
+	else
+	{
+		LastDamageTime = ContactTime;
+		LastDamageSeverity = Hit.Severity;
+		if (!bTrackingRecovery)
+		{
+			RecoveryHitTime = ContactTime;
+			RecoveryStartOffsetM = static_cast<float>(FVector2D(PoseAtContact.Position.Y, PoseAtContact.Position.Z).Size());
+			RecoveryPeakOffsetM = RecoveryStartOffsetM;
+			bRecoveryMidLogged = false;
+		}
+		bTrackingRecovery = true;
+		const bool bHeavy = Hit.Severity == EShipHitSeverity::Heavy;
+		if (bHeavy)
+		{
+			NetState.HitsHeavy = static_cast<uint8>(FMath::Min(NetState.HitsHeavy + 1, 255));
+			++SessionHeavy;
+		}
+		else
+		{
+			NetState.HitsLight = static_cast<uint8>(FMath::Min(NetState.HitsLight + 1, 255));
+		}
+		++SessionHits;
+		++FieldZoneHits[static_cast<int32>(Hit.Zone)];
+		++SessionZoneHits[static_cast<int32>(Hit.Zone)];
+
+		EShipZoneState After = EShipZoneState::Intact;
+		UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
+		if (!bGodMode && Damage)
+		{
+			After = Damage->ApplyHit(Hit.Zone, Hit.Severity, FName(TEXT("Asteroid")));
+		}
+		const FVector Offset = ContactShip - FVector(Spec.HullCentreOffsetM, 0.0f, 0.0f);
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] HIT: %s %s #%d on %s, %s at %.0f m/s (contact at X %+.1f, R %+.1f, U %+.1f m)%s%s."),
+			AsteroidField::SizeName(Rock.Size), AsteroidField::KindName(Rock.Kind), RockIndex, ZoneId,
+			bHeavy ? TEXT("HEAVY") : TEXT("light"), Closing, Offset.X, Offset.Y, Offset.Z,
+			bGodMode ? TEXT(" [NavFieldGod: no damage]") : TEXT(""),
+			(!bGodMode && Damage) ? *FString::Printf(TEXT(" -> %s"), ::ShipDamage::GetStateId(Hit.Zone, After)) : TEXT(""));
+
+		// Felt: loose bodies kicked, camera jolt on every screen (the volume replicates it), the nav jolted away from the
+		// impact (AUTO recovers by itself)
+		KickLooseShipFrame(true, KickDirection, bHeavy ? Spec.HeavyKickCmS : Spec.LightKickCmS,
+			bHeavy ? Spec.HeavyKickSpreadCmS : Spec.LightKickSpreadCmS, bHeavy ? Spec.HeavyCameraJolt : Spec.LightCameraJolt);
+
+		float Side = ContactShip.Y >= 0.0 ? -1.0f : 1.0f;
+		if (FMath::Abs(ContactShip.Y) < 0.1)
+		{
+			Side = Rock.SideRoll < 0.5f ? -1.0f : 1.0f;
+		}
+		const float Jolt = bHeavy ? Spec.HeavyJoltDegS : Spec.LightJoltDegS;
+		if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+		{
+			Nav->ApplyHazardJolt(Side * Jolt, Side * Jolt, bHeavy ? Spec.HeavySpeedLossMs : 0.0f, TEXT("rock hit"));
+		}
+
+		OnFieldMoodEvent.Broadcast(EAsteroidFieldMoodEvent::RockHit, NetState.HitsLight + NetState.HitsHeavy);
+	}
+
+	MulticastRockHit(Hit.RockIndex, Hit.Kind, Hit.Zone, Hit.Severity, Normal, SurfaceShipCm, ContactTime);
+	MarkNetDirty();
+}
+
+void UAsteroidFieldComponent::ResolveNearMiss(int32 RockIndex, const FAsteroidRock& Rock, const FVector& ClosestShip, float GapM,
+	float ClosingMs, double Now)
+{
+	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
+	if (Now - LastNearMissTime < Spec.NearMissCooldownSeconds)
+	{
+		UE_LOG(LogAsteroidField, Verbose, TEXT("[Field] Near miss #%d at %.1f m skipped (cooldown)."), RockIndex, GapM);
+		return;
+	}
+	CountNearMiss(Now);
+
+	// Sideways away from the rock (one that passed over or under: a seeded side)
+	float Side = ClosestShip.Y >= 0.0 ? -1.0f : 1.0f;
+	if (FMath::Abs(ClosestShip.Y) < 0.5)
+	{
+		Side = Rock.SideRoll < 0.5f ? -1.0f : 1.0f;
+	}
+	KickLooseShipFrame(false, FVector(0.0f, Side, 0.0f), Spec.NearMissKickCmS, 10.0f, Spec.NearMissCameraJolt);
+
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Near miss: %s %s #%d passed %.1f m off the hull at %.0f m/s (%s side)."),
+		AsteroidField::SizeName(Rock.Size), AsteroidField::KindName(Rock.Kind), RockIndex, GapM, ClosingMs,
+		ClosestShip.Y >= 0.0 ? TEXT("right") : TEXT("left"));
+
+	FVector Direction = (ClosestShip - AsteroidField::ClosestPointOnHullSegment(Spec, ClosestShip)).GetSafeNormal();
+	MulticastNearMiss(static_cast<uint8>(RockIndex), Direction.IsNearlyZero() ? FVector::RightVector : Direction, Now);
+	MarkNetDirty();
+}
+
+void UAsteroidFieldComponent::CountNearMiss(double Now)
+{
+	LastNearMissTime = Now;
+	NetState.NearMisses = static_cast<uint8>(FMath::Min(NetState.NearMisses + 1, 255));
+	++SessionNearMisses;
+	++MoodNearMissesThisField;
+	if (MoodNearMissesThisField <= ReplicatedSpec.MaxMoodNearMissesPerField)
+	{
+		OnFieldMoodEvent.Broadcast(EAsteroidFieldMoodEvent::NearMiss, MoodNearMissesThisField);
+	}
+}
+
+void UAsteroidFieldComponent::UpdateRecoveryLog(const FShipNavNetState& Sim)
+{
+	if (!bTrackingRecovery)
+	{
+		return;
+	}
+	const float Offset = FVector2D(Sim.Lateral, Sim.Vertical).Size();
+	RecoveryPeakOffsetM = FMath::Max(RecoveryPeakOffsetM, Offset);
+	const double Since = Sim.ServerTime - RecoveryHitTime;
+	if (!bRecoveryMidLogged && Since >= 2.0)
+	{
+		bRecoveryMidLogged = true;
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] 2 s after the hit: lane offset R %+.1f U %+.1f m, heading %+.1f deg, %.0f m/s (%s)."),
+			Sim.Lateral, Sim.Vertical, Sim.Attitude.Yaw, Sim.Speed, Sim.bAutopilot ? TEXT("AUTO") : TEXT("manual"));
+	}
+	const bool bSettled = Offset < 0.5f && FMath::Abs(Sim.YawRate) < 0.2f && FMath::Abs(Sim.Attitude.Yaw) < 0.5;
+	if ((Since > 0.5 && bSettled) || Since > 30.0 || Sim.Mode != EShipNavMode::Flight)
+	{
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] AUTO recovery after the hit: lane offset %.1f m at the hit, peak %.1f m, %s %.1f s after it (now R %+.1f U %+.1f m, %s)."),
+			RecoveryStartOffsetM, RecoveryPeakOffsetM, bSettled ? TEXT("back on the axis") : TEXT("not settled"), Since,
+			Sim.Lateral, Sim.Vertical, Sim.bAutopilot ? TEXT("AUTO") : TEXT("manual"));
+		bTrackingRecovery = false;
+	}
+}
+
+bool UAsteroidFieldComponent::GetShipBasis(FVector& OutForward, FVector& OutRight, FVector& OutUp) const
+{
+	if (const AShipExteriorRoot* Exterior = AShipExteriorRoot::Get(this))
+	{
+		const FTransform Pivot = Exterior->GetShipPivotTransform();
+		OutForward = Pivot.GetUnitAxis(EAxis::X);
+		OutRight = Pivot.GetUnitAxis(EAxis::Y);
+		OutUp = Pivot.GetUnitAxis(EAxis::Z);
+		return true;
+	}
+	if (const AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
+	{
+		OutForward = Volume->GetNoseDirection();
+		OutUp = FVector::UpVector;
+		OutRight = FVector::CrossProduct(OutUp, OutForward).GetSafeNormal();
+		return !OutForward.IsNearlyZero();
+	}
+	return false;
+}
+
+void UAsteroidFieldComponent::KickLooseShipFrame(bool bRockHit, const FVector& ShipFrameDirection, float SpeedCmS, float SpreadCmS, float CameraJolt)
+{
+	AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this);
+	FVector Forward, Right, Up;
+	if (!Volume || !GetShipBasis(Forward, Right, Up))
+	{
+		return;
+	}
+	const FVector World = (Forward * ShipFrameDirection.X + Right * ShipFrameDirection.Y).GetSafeNormal() * SpeedCmS;
+	Volume->KickAllLooseAs(bRockHit ? EShipMotionImpulseKind::RockHit : EShipMotionImpulseKind::NearMiss, World, SpreadCmS, CameraJolt);
+}
+
+void UAsteroidFieldComponent::AddHitRecord(const FAsteroidFieldHit& Hit)
+{
+	NetState.Hits.RemoveAll([&Hit](const FAsteroidFieldHit& Old) { return Old.RockIndex == Hit.RockIndex; });
+	if (NetState.Hits.Num() >= MaxReplicatedHits)
+	{
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Hit list full (%d): rock #%d still counts, but clients may still draw it."), MaxReplicatedHits, Hit.RockIndex);
+		return;
+	}
+	NetState.Hits.Add(Hit);
+	RebuildHitLookup();
+}
+
+void UAsteroidFieldComponent::ExpireDebugRocks(const FShipNavNetState& Sim)
+{
+	if (NetState.DebugRocks.Num() == 0)
+	{
+		return;
+	}
+	for (const FAsteroidRock& Rock : NetState.DebugRocks)
+	{
+		if (Rock.GetPositionAt(Sim.ServerTime).X > Sim.Distance - TTMAsteroidFieldLocal::FieldDebugRockExpireBehindM)
+		{
+			return;
+		}
+	}
+	ClearDebugRocks(TEXT("all behind the ship"));
+}
+
+void UAsteroidFieldComponent::ClearDebugRocks(const TCHAR* Why)
+{
+	if (NetState.DebugRocks.Num() == 0)
+	{
+		return;
+	}
+	NetState.DebugRocks.Reset();
+	NetState.Hits.RemoveAll([](const FAsteroidFieldHit& Hit) { return Hit.RockIndex >= DebugRockIndexBase; });
+	for (FRockServerFlags& Flags : DebugFlags)
+	{
+		Flags = FRockServerFlags();
+	}
+	NextDebugSlot = 0;
+	RebuildHitLookup();
+	MarkNetDirty();
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug rocks cleared (%s)."), Why);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Any side: generation, lookup, queries
+
+void UAsteroidFieldComponent::OnRep_NetState()
+{
+	RefreshGenerated();
+	if (NetState.State == ShownState)
+	{
+		bHaveNetState = true;
+		return;
+	}
+
+	// A late joiner (values before BeginPlay, or an Active field woken seconds ago) takes the state silently: the F4c
+	// field-entry PA line must not replay mid-field
+	const bool bBeforeBeginPlay = !HasBegunPlay();
+	const bool bStaleWake = NetState.State == EAsteroidFieldState::Active && GetServerNow() - NetState.WakeServerTime > 3.0;
+	const bool bSilent = bBeforeBeginPlay || (!bHaveNetState && bStaleWake) || (bStaleWake && ShownState != EAsteroidFieldState::Active);
+	bHaveNetState = true;
+	ShownState = NetState.State;
+	if (bSilent)
+	{
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Client joined with the field %s (woken %.1f s ago): no state event."),
+			AsteroidField::StateName(ShownState), GetServerNow() - NetState.WakeServerTime);
+		return;
+	}
+	OnFieldStateChanged.Broadcast(ShownState);
+}
+
+void UAsteroidFieldComponent::ApplyNewAims()
+{
+	if (!bGenerated || NetState.State != EAsteroidFieldState::Active)
+	{
+		return;
+	}
+	while (AppliedAimCount < NetState.Aims.Num())
+	{
+		const FAsteroidAimSnapshot& Aim = NetState.Aims[AppliedAimCount++];
+		const int32 Turned = AsteroidField::ApplyReaim(ReplicatedSpec, NetState, Aim, Rocks);
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s re-aim #%d at %.2f s: ship %.0f m (R %+.1f U %+.1f), %d crosser(s) turned toward it."),
+			HasServerAuthority() ? TEXT("Server") : TEXT("Client"), Aim.Index, Aim.ServerTime, Aim.ShipPos.X, Aim.ShipPos.Y, Aim.ShipPos.Z, Turned);
+	}
+}
+
+void UAsteroidFieldComponent::OnRep_Spec()
+{
+	RefreshGenerated();
+}
+
+void UAsteroidFieldComponent::RefreshGenerated()
+{
+	if (NetState.State != EAsteroidFieldState::Active)
+	{
+		if (bGenerated)
+		{
+			Rocks.Reset();
+			Decor.Reset();
+			bGenerated = false;
+		}
+		RebuildHitLookup();
+		return;
+	}
+
+	// Clients wait for the spec the field was woken with
+	if (!HasServerAuthority() && ReplicatedSpecSerial != NetState.SpecSerial)
+	{
+		RebuildHitLookup();
+		return;
+	}
+
+	if (bGenerated && GeneratedSeed == NetState.Seed && GeneratedWakeSerial == NetState.WakeSerial && GeneratedSpecSerial == NetState.SpecSerial)
+	{
+		ApplyNewAims();
+		RebuildHitLookup();
+		return;
+	}
+
+	const int32 Dropped = AsteroidField::GenerateAsteroidField(ReplicatedSpec, NetState, Rocks, Decor);
+	GeneratedSeed = NetState.Seed;
+	GeneratedWakeSerial = NetState.WakeSerial;
+	GeneratedSpecSerial = NetState.SpecSerial;
+	bGenerated = true;
+	AppliedAimCount = 0;
+	ApplyNewAims();	// a late joiner re-aims from every snapshot so far
+	RebuildHitLookup();
+
+	UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s generated seed %d: %d rocks, %d decor%s."),
+		HasServerAuthority() ? TEXT("Server") : TEXT("Client"), NetState.Seed, Rocks.Num(), Decor.Num(),
+		Dropped > 0 ? *FString::Printf(TEXT(", %d drifter(s) dropped (no clear spot)"), Dropped) : TEXT(""));
+}
+
+void UAsteroidFieldComponent::RebuildHitLookup()
+{
+	if (HitLookup.Num() != 256)
+	{
+		HitLookup.Init(INDEX_NONE, 256);
+	}
+	else
+	{
+		for (int16& Entry : HitLookup)
+		{
+			Entry = INDEX_NONE;
+		}
+	}
+	for (int32 Index = 0; Index < NetState.Hits.Num(); ++Index)
+	{
+		HitLookup[NetState.Hits[Index].RockIndex] = static_cast<int16>(Index);
+	}
+}
+
+const FAsteroidRock* UAsteroidFieldComponent::FindRock(int32 RockIndex) const
+{
+	if (RockIndex >= DebugRockIndexBase)
+	{
+		const int32 Slot = RockIndex - DebugRockIndexBase;
+		return NetState.DebugRocks.IsValidIndex(Slot) ? &NetState.DebugRocks[Slot] : nullptr;
+	}
+	if (!bGenerated || NetState.State != EAsteroidFieldState::Active)
+	{
+		return nullptr;
+	}
+	return Rocks.IsValidIndex(RockIndex) ? &Rocks[RockIndex] : nullptr;
+}
+
+bool UAsteroidFieldComponent::EvaluateRock(int32 RockIndex, double ServerTime, FVector& OutPosition, FQuat& OutRotation, bool& bOutVisible) const
+{
+	const FAsteroidRock* Rock = FindRock(RockIndex);
+	if (!Rock)
+	{
+		return false;
+	}
+
+	OutPosition = Rock->GetPositionAt(ServerTime);
+	OutRotation = Rock->GetRotationAt(ServerTime);
+	bOutVisible = true;
+
+	const int32 HitIndex = HitLookup.IsValidIndex(RockIndex) ? HitLookup[RockIndex] : INDEX_NONE;
+	if (HitIndex != INDEX_NONE && NetState.Hits.IsValidIndex(HitIndex))
+	{
+		const FAsteroidFieldHit& Hit = NetState.Hits[HitIndex];
+		const double HitTime = Rock->BaseServerTime + Hit.TimeAfterBase;
+		if (ServerTime >= HitTime)
+		{
+			const FVector AtHit = Rock->GetPositionAt(HitTime);
+			if (Rock->Size == EAsteroidRockSize::Small || Hit.Kind == EAsteroidContactKind::Junk)
+			{
+				OutPosition = AtHit;
+				bOutVisible = false;	// shattered, or stuck on the windshield
+			}
+			else
+			{
+				OutPosition = AtHit + FVector(Hit.BounceVelocity) * (ServerTime - HitTime);
+			}
+		}
+	}
+	return true;
+}
+
+bool UAsteroidFieldComponent::HasLiveRocks() const
+{
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (!Nav || Nav->GetRenderState().Mode != EShipNavMode::Flight)
+	{
+		return false;
+	}
+	return (NetState.State == EAsteroidFieldState::Active && bGenerated) || NetState.DebugRocks.Num() > 0;
+}
+
+double UAsteroidFieldComponent::GetRenderServerTime() const
+{
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	return Nav ? Nav->GetRenderState().ServerTime : GetServerNow();
+}
+
+bool UAsteroidFieldComponent::GetRenderShipPose(FAsteroidShipPose& OutPose) const
+{
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (!Nav)
+	{
+		return false;
+	}
+	const FShipNavNetState& State = Nav->GetRenderState();
+	OutPose.Position = FVector(State.Distance, State.Lateral, State.Vertical);
+	OutPose.Rotation = Nav->GetDrawAttitude();	// what the exterior root draws the sky with (scripted roll included)
+	OutPose.Velocity = State.GetRouteVelocity();
+	return true;
+}
+
+FString UAsteroidFieldComponent::GetFieldSectionName() const
+{
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (!Nav)
+	{
+		return FString();
+	}
+	switch (NetState.State)
+	{
+	case EAsteroidFieldState::Planned:
+		return TEXT("planned");
+	case EAsteroidFieldState::Passed:
+		return TEXT("passed");
+	case EAsteroidFieldState::Active:
+		break;
+	default:
+		return FString();
+	}
+
+	const float X = Nav->GetRenderState().Distance;
+	const float Length = FMath::Max(NetState.FieldEndX - NetState.FieldStartX, 1.0f);
+	const float Ramp = ReplicatedSpec.RampShare * Length;
+	if (X < NetState.FieldStartX)
+	{
+		return TEXT("approach");
+	}
+	if (X < NetState.FieldStartX + Ramp)
+	{
+		return TEXT("entry");
+	}
+	if (X < NetState.FieldEndX - Ramp)
+	{
+		return TEXT("core");
+	}
+	if (X < NetState.FieldEndX)
+	{
+		return TEXT("exit");
+	}
+	return TEXT("behind");
+}
+
+int32 UAsteroidFieldComponent::GetRadarContacts(TArray<FAsteroidRadarContact>& OutContacts, float AheadM, float BehindM, float SideM) const
+{
+	OutContacts.Reset();
+	FAsteroidShipPose Ship;
+	if (!HasLiveRocks() || !GetRenderShipPose(Ship))
+	{
+		return 0;
+	}
+
+	const double Now = GetRenderServerTime();
+	const FQuat Inverse = Ship.Rotation.Inverse();
+	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
+
+	auto Consider = [&](int32 RockIndex, const FAsteroidRock& Rock)
+	{
+		// Spent rocks (hit, glancing, junk on the glass) are not on the radar from their contact on
+		const int32 HitIndex = HitLookup.IsValidIndex(RockIndex) ? HitLookup[RockIndex] : INDEX_NONE;
+		if (HitIndex != INDEX_NONE && NetState.Hits.IsValidIndex(HitIndex)
+			&& Now >= Rock.BaseServerTime + NetState.Hits[HitIndex].TimeAfterBase)
+		{
+			return;
+		}
+		const FVector Position = Rock.GetPositionAt(Now);
+		const FVector Relative = Position - Ship.Position;
+		if (Relative.X > AheadM || Relative.X < -BehindM || FMath::Abs(Relative.Y) > SideM || FMath::Abs(Relative.Z) > SideM)
+		{
+			return;
+		}
+
+		FAsteroidRadarContact& Contact = OutContacts.AddDefaulted_GetRef();
+		Contact.RockIndex = RockIndex;
+		Contact.Size = Rock.Size;
+		Contact.Kind = Rock.Kind;
+		Contact.bJunk = Rock.Kind == EAsteroidRockKind::Junk;
+		Contact.RadiusM = Rock.RadiusM;
+		Contact.NavPositionM = Position;
+		Contact.RouteRelativeM = Relative;
+		Contact.ShipFrameM = Inverse.RotateVector(Relative);
+		const FVector RockVelocity = Rock.GetVelocityAt(Now);
+		Contact.VelocityMs = RockVelocity;
+		Contact.RelativeVelocityMs = RockVelocity - Ship.Velocity;
+		AsteroidField::PredictCollision(Spec, Ship, Rock, Position, RockVelocity, Contact);
+	};
+
+	if (NetState.State == EAsteroidFieldState::Active && bGenerated)
+	{
+		for (int32 Index = 0; Index < Rocks.Num(); ++Index)
+		{
+			Consider(Index, Rocks[Index]);
+		}
+	}
+	for (int32 Slot = 0; Slot < NetState.DebugRocks.Num(); ++Slot)
+	{
+		Consider(DebugRockIndexBase + Slot, NetState.DebugRocks[Slot]);
+	}
+	return OutContacts.Num();
+}
+
+bool UAsteroidFieldComponent::GetNearestThreat(FAsteroidRadarContact& OutThreat, float MaxSeconds) const
+{
+	TArray<FAsteroidRadarContact> Contacts;
+	GetRadarContacts(Contacts, 2000.0f, 400.0f, 2000.0f);
+
+	bool bFound = false;
+	float Best = TNumericLimits<float>::Max();
+	for (const FAsteroidRadarContact& Contact : Contacts)
+	{
+		if (!Contact.bThreat || Contact.bJunk)
+		{
+			continue;
+		}
+		const float When = Contact.TimeToContactS >= 0.0f ? Contact.TimeToContactS : Contact.TimeToClosestS;
+		if (When <= MaxSeconds && When < Best)
+		{
+			Best = When;
+			OutThreat = Contact;
+			bFound = true;
+		}
+	}
+	return bFound;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Any side: tick, drawing, cosmetics
+
+void UAsteroidFieldComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	// Cheap: only regenerates when the seed, wake or spec changed (covers values that arrived before BeginPlay)
+	if (!HasServerAuthority())
+	{
+		const bool bWant = NetState.State == EAsteroidFieldState::Active;
+		const bool bStale = bGenerated != bWant || (bWant && (GeneratedSeed != NetState.Seed || GeneratedWakeSerial != NetState.WakeSerial
+			|| GeneratedSpecSerial != NetState.SpecSerial || AppliedAimCount < NetState.Aims.Num()));
+		if (bStale)
+		{
+			RefreshGenerated();
+		}
+	}
+
+	UpdateDrawActor();
+	FlushPendingCosmetics();
+}
+
+void UAsteroidFieldComponent::UpdateDrawActor()
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	if (!DrawActor && HasLiveRocks())
+	{
+		FActorSpawnParameters Params;
+		Params.Name = MakeUniqueObjectName(World, AAsteroidFieldActor::StaticClass(), TEXT("AsteroidField"));
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Params.ObjectFlags |= RF_Transient;
+		DrawActor = World->SpawnActor<AAsteroidFieldActor>(AAsteroidFieldActor::StaticClass(), FTransform::Identity, Params);
+		if (DrawActor)
+		{
+			DrawActor->SetField(this);
+			UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s: drawing actor spawned."), HasServerAuthority() ? TEXT("Server") : TEXT("Client"));
+		}
+	}
+}
+
+void UAsteroidFieldComponent::MulticastRockHit_Implementation(uint8 RockIndex, EAsteroidContactKind Kind, EShipDamageZone Zone,
+	EShipHitSeverity Severity, FVector_NetQuantizeNormal ImpactDirectionShip, FVector_NetQuantize ContactShipCm, double ContactServerTime)
+{
+	using namespace TTMAsteroidFieldLocal;
+
+	if (PendingCosmetics.Num() >= FieldMaxPendingCosmetics)
+	{
+		PendingCosmetics.RemoveAt(0);
+	}
+	FPendingCosmetic& Pending = PendingCosmetics.AddDefaulted_GetRef();
+	Pending.ServerTime = ContactServerTime;
+	Pending.QueuedRealTime = FPlatformTime::Seconds();
+	Pending.bNearMiss = false;
+	Pending.Contact.RockIndex = RockIndex;
+	Pending.Contact.Kind = Kind;
+	Pending.Contact.Zone = Zone;
+	Pending.Contact.Severity = Severity;
+	Pending.Contact.ImpactDirectionShip = ImpactDirectionShip;
+	Pending.ContactShipCm = ContactShipCm;
+	if (const FAsteroidRock* Rock = FindRock(RockIndex))
+	{
+		Pending.Contact.Size = Rock->Size;
+		Pending.Contact.JunkBit = Rock->JunkBit;
+	}
+}
+
+void UAsteroidFieldComponent::MulticastNearMiss_Implementation(uint8 RockIndex, FVector_NetQuantizeNormal RockDirectionShip, double ServerTime)
+{
+	using namespace TTMAsteroidFieldLocal;
+
+	if (PendingCosmetics.Num() >= FieldMaxPendingCosmetics)
+	{
+		PendingCosmetics.RemoveAt(0);
+	}
+	FPendingCosmetic& Pending = PendingCosmetics.AddDefaulted_GetRef();
+	Pending.ServerTime = ServerTime;
+	Pending.QueuedRealTime = FPlatformTime::Seconds();
+	Pending.bNearMiss = true;
+	Pending.Contact.RockIndex = RockIndex;
+	Pending.NearMissDirection = RockDirectionShip;
+}
+
+void UAsteroidFieldComponent::FlushPendingCosmetics()
+{
+	using namespace TTMAsteroidFieldLocal;
+
+	if (PendingCosmetics.Num() == 0)
+	{
+		return;
+	}
+
+	const double RenderTime = GetRenderServerTime();
+	const double RealNow = FPlatformTime::Seconds();
+	FAsteroidShipPose Ship;
+	const bool bPose = GetRenderShipPose(Ship);
+
+	for (int32 Index = 0; Index < PendingCosmetics.Num();)
+	{
+		const FPendingCosmetic Pending = PendingCosmetics[Index];
+		if (RenderTime < Pending.ServerTime && RealNow - Pending.QueuedRealTime < FieldCosmeticMaxDelaySeconds)
+		{
+			++Index;
+			continue;
+		}
+		PendingCosmetics.RemoveAt(Index);
+
+		// Where the rock is drawn on this machine at the contact
+		FVector RockWorld = FVector::ZeroVector;
+		float DrawScale = 1.0f;
+		bool bRockWorld = false;
+		FVector RockNav;
+		FQuat RockRot;
+		bool bVisible = false;
+		const FAsteroidRock* Rock = FindRock(Pending.Contact.RockIndex);
+		if (Rock && bPose && DrawActor && EvaluateRock(Pending.Contact.RockIndex, Pending.ServerTime, RockNav, RockRot, bVisible))
+		{
+			bRockWorld = DrawActor->NavToWorld(Ship, RockNav, Rock->RadiusM, RockWorld, DrawScale);
+		}
+
+		if (Pending.bNearMiss)
+		{
+			if (bRockWorld)
+			{
+				const int32 SizeIndex = Rock ? FMath::Clamp(static_cast<int32>(Rock->Size), 0, 2) : 1;
+				PlayCosmeticSound(NearMissSound, RockWorld, static_cast<float>(NearMissVolumeBySize[SizeIndex]));
+			}
+			OnNearMiss.Broadcast(Pending.Contact.RockIndex, Pending.NearMissDirection);
+			continue;
+		}
+
+		FAsteroidContactEvent Contact = Pending.Contact;
+		const AShipDamageZoneActor* ZoneActor = AShipDamageZoneActor::FindZoneActor(this, Contact.Zone);
+		// The contact pinned to the hull: the server's ship-frame touching point through this machine's still ship frame, pushed
+		// out along the normal (the render pose and the contact time differ by up to a frame: ~2 m at 120 m/s)
+		FVector TouchPoint = bRockWorld ? RockWorld : FVector::ZeroVector;
+		FVector NormalWorld = FVector::ZeroVector;
+		if (DrawActor)
+		{
+			const FTransform Pivot = DrawActor->GetActorTransform();
+			NormalWorld = Pivot.TransformVectorNoScale(Contact.ImpactDirectionShip).GetSafeNormal();
+			const FVector LocalCm = Pending.ContactShipCm * (DrawActor->GetNavToWorldScale() / 100.0f);
+			TouchPoint = Pivot.TransformPosition(LocalCm) + NormalWorld * DrawActor->ShatterOutsideMarginCm;
+		}
+		const FVector HolePoint = ZoneActor ? ZoneActor->GetHoleWorldTransform().GetLocation() : TouchPoint;
+		Contact.WorldLocation = DrawActor ? TouchPoint : HolePoint;
+
+		switch (Contact.Kind)
+		{
+		case EAsteroidContactKind::Junk:
+			PlayCosmeticSound(JunkSplatSound, HolePoint);
+			break;
+		case EAsteroidContactKind::Glancing:
+			PlayCosmeticSound(GlancingSound, HolePoint);
+			break;
+		case EAsteroidContactKind::Hit:
+		default:
+			PlayCosmeticSound(Contact.Severity == EShipHitSeverity::Heavy ? HitHeavySound : HitLightSound, HolePoint);
+			break;
+		}
+		// A small rock breaks on the hull: gravel layered on the clang or scrape (F4c, brief section 6)
+		if (Contact.Kind != EAsteroidContactKind::Junk && Contact.Size == EAsteroidRockSize::Small)
+		{
+			PlayCosmeticSound(ShatterSound, HolePoint);
+		}
+		// Chunks outside the ship at the rock's touching side: a small rock shatters, a medium or large one chips as it bounces
+		if (Contact.Kind != EAsteroidContactKind::Junk && Rock && DrawActor)
+		{
+			// The rock's incoming velocity relative to the ship: route frame -> ship frame -> world (cm/s)
+			const FVector RelRoute = Rock->GetVelocityAt(Pending.ServerTime - 0.01) - Ship.Velocity;
+			const FVector RelWorldCmS = DrawActor->GetActorTransform().TransformVectorNoScale(Ship.Rotation.Inverse().RotateVector(RelRoute)) * 100.0f;
+			DrawActor->PlayShatter(TouchPoint, bRockWorld ? DrawScale : 1.0f, Contact.Size != EAsteroidRockSize::Small, NormalWorld, RelWorldCmS);
+		}
+		OnRockContact.Broadcast(Contact);
+	}
+}
+
+void UAsteroidFieldComponent::PreloadCosmeticSounds()
+{
+	const UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	NextSoundPreloadTime = World->GetTimeSeconds() + 10.0;
+	for (const TSoftObjectPtr<USoundBase>* Slot : { &HitLightSound, &HitHeavySound, &GlancingSound, &ShatterSound, &NearMissSound, &JunkSplatSound })
+	{
+		if (Slot->IsNull() || Slot->Get())
+		{
+			continue;
+		}
+		const FString PackageName = Slot->ToSoftObjectPath().GetLongPackageName();
+		if (PackageName.IsEmpty() || !FPackageName::DoesPackageExist(PackageName))
+		{
+			continue;	// not imported yet: silent, retried in 10 s at the earliest
+		}
+		if (USoundBase* Loaded = Slot->LoadSynchronous())
+		{
+			PreloadedSounds.AddUnique(Loaded);
+		}
+	}
+}
+
+void UAsteroidFieldComponent::PlayCosmeticSound(const TSoftObjectPtr<USoundBase>& Sound, const FVector& Location, float VolumeMultiplier)
+{
+	if (Sound.IsNull())
+	{
+		return;
+	}
+	USoundBase* Loaded = Sound.Get();
+	if (!Loaded)
+	{
+		// Missing (not imported): look again now and then, never on every contact
+		const UWorld* World = GetWorld();
+		if (World && World->GetTimeSeconds() >= NextSoundPreloadTime)
+		{
+			PreloadCosmeticSounds();
+			Loaded = Sound.Get();
+		}
+	}
+	if (Loaded)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Loaded, Location, FMath::Max(VolumeMultiplier, 0.0f));
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// HUD and debug
+
+FString UAsteroidFieldComponent::BuildFieldLine(const UObject* WorldContextObject, FLinearColor& OutColor)
+{
+	OutColor = FLinearColor::White;
+	const UAsteroidFieldComponent* Field = Get(WorldContextObject);
+	const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject);
+	if (!Field || !Nav || Nav->GetRenderState().Mode != EShipNavMode::Flight)
+	{
+		return FString();
+	}
+	const FAsteroidFieldNetState& S = Field->NetState;
+	if (S.State == EAsteroidFieldState::None && S.DebugRocks.Num() == 0)
+	{
+		return FString();
+	}
+
+	TArray<FAsteroidRadarContact> Contacts;
+	const int32 InRange = Field->GetRadarContacts(Contacts);
+	const int32 Total = Field->Rocks.Num() + S.DebugRocks.Num();
+
+	const FString Section = Field->GetFieldSectionName();
+	FString Line = FString::Printf(TEXT("Field %s | rocks %d (%d in range) | hits %d (L%d H%d) | near %d"),
+		Section.IsEmpty() ? TEXT("debug") : *Section, Total, InRange, S.HitsLight + S.HitsHeavy, S.HitsLight, S.HitsHeavy, S.NearMisses);
+	if (S.Glancing > 0)
+	{
+		Line += FString::Printf(TEXT(" | glancing %d"), S.Glancing);
+	}
+	if (S.DebugRocks.Num() > 0)
+	{
+		Line += FString::Printf(TEXT(" | debug rocks %d"), S.DebugRocks.Num());
+	}
+
+	FAsteroidRadarContact Threat;
+	if (Field->GetNearestThreat(Threat, 8.0f))
+	{
+		const float When = Threat.TimeToContactS >= 0.0f ? Threat.TimeToContactS : Threat.TimeToClosestS;
+		Line += FString::Printf(TEXT(" | threat %.1f s (%s %s)"), When, AsteroidField::SizeName(Threat.Size),
+			Threat.ShipFrameM.Y >= 0.0 ? TEXT("right") : TEXT("left"));
+		OutColor = When <= 3.0f ? FLinearColor(1.0f, 0.2f, 0.15f) : FLinearColor(1.0f, 0.55f, 0.1f);
+	}
+	return Line;
+}
+
+void UAsteroidFieldComponent::GetDebugLines(TArray<FString>& OutLines) const
+{
+	const FAsteroidFieldNetState& S = NetState;
+	const FAsteroidFieldSpec& Spec = ReplicatedSpec;
+	FLinearColor Unused;
+	const FString Line = BuildFieldLine(this, Unused);
+	OutLines.Add(Line.IsEmpty() ? FString::Printf(TEXT("Field %s (no field line outside Flight)"), AsteroidField::StateName(S.State)) : Line);
+
+	OutLines.Add(FString::Printf(TEXT("  State %s, seed %d, wake #%d at %.2f s: ship %.0f m (R %.0f U %.0f) %.0f m/s, %d crossers; field %.0f-%.0f m (leg start %.0f m); spec #%d (mine #%d)%s"),
+		AsteroidField::StateName(S.State), S.Seed, S.WakeSerial, S.WakeServerTime, S.WakeShipPos.X, S.WakeShipPos.Y, S.WakeShipPos.Z,
+		S.WakeSpeedMs, S.CrosserCount, S.FieldStartX, S.FieldEndX, S.LegStartX, S.SpecSerial, ReplicatedSpecSerial,
+		bGenerated ? TEXT("") : TEXT(", not generated here")));
+
+	int32 Counts[4] = {};
+	for (const FAsteroidRock& Rock : Rocks)
+	{
+		++Counts[static_cast<int32>(Rock.Kind)];
+	}
+	OutLines.Add(FString::Printf(TEXT("  Generated: %d crossers, %d drifters, %d junk, %d decor, %d debug | hull capsule r %.1f m, %.1f m long | counts L%d H%d glancing %d near %d | hit list %d/%d"),
+		Counts[0], Counts[1], Counts[2], Decor.Num(), S.DebugRocks.Num(), Spec.HullRadiusM, Spec.HullLengthM,
+		S.HitsLight, S.HitsHeavy, S.Glancing, S.NearMisses, S.Hits.Num(), MaxReplicatedHits));
+
+	for (const FAsteroidFieldHit& Hit : S.Hits)
+	{
+		const FAsteroidRock* Rock = FindRock(Hit.RockIndex);
+		OutLines.Add(FString::Printf(TEXT("    #%d %s %s: %s on %s at +%.2f s"), Hit.RockIndex,
+			Rock ? AsteroidField::SizeName(Rock->Size) : TEXT("?"), Rock ? AsteroidField::KindName(Rock->Kind) : TEXT("?"),
+			TTMAsteroidFieldLocal::FieldContactKindName(Hit.Kind),
+			::ShipDamage::GetZoneId(Hit.Zone), Hit.TimeAfterBase));
+	}
+
+	FAsteroidRadarContact Threat;
+	if (GetNearestThreat(Threat, 30.0f))
+	{
+		OutLines.Add(FString::Printf(TEXT("  Nearest threat: #%d %s %s, closest in %.1f s at a %.1f m gap, contact %s, ship frame X %.0f Y %.0f Z %.0f m"),
+			Threat.RockIndex, AsteroidField::SizeName(Threat.Size), AsteroidField::KindName(Threat.Kind), Threat.TimeToClosestS,
+			Threat.ClosestGapM, Threat.TimeToContactS >= 0.0f ? *FString::Printf(TEXT("in %.1f s"), Threat.TimeToContactS) : TEXT("none"),
+			Threat.ShipFrameM.X, Threat.ShipFrameM.Y, Threat.ShipFrameM.Z));
+	}
+	else
+	{
+		OutLines.Add(TEXT("  Nearest threat: none within 30 s"));
+	}
+
+	if (HasServerAuthority())
+	{
+		const double Now = GetServerNow();
+		const float Invulnerable = FMath::Max(0.0f, static_cast<float>(LastDamageTime + Spec.InvulnerabilitySeconds - Now));
+		OutLines.Add(FString::Printf(TEXT("  Server: override %s, fixed seed %s, god %s, invulnerable %.1f s, mood near misses %d, mission seed %d, leg %d"),
+			DebugFieldOverride == 1 ? TEXT("on") : (DebugFieldOverride == 2 ? TEXT("off") : TEXT("template")),
+			DebugFixedSeed >= 0 ? *FString::FromInt(DebugFixedSeed) : TEXT("none"), bGodMode ? TEXT("ON") : TEXT("off"),
+			Invulnerable, MoodNearMissesThisField, MissionSeed, LegIndex));
+
+		FString FieldZones;
+		FString SessionZones;
+		for (int32 Zone = 0; Zone < ::ShipDamage::ZoneCount; ++Zone)
+		{
+			const TCHAR* Id = ::ShipDamage::GetZoneId(::ShipDamage::ZoneFromIndex(Zone));
+			FieldZones += FString::Printf(TEXT(" %s %d"), Id, FieldZoneHits[Zone]);
+			SessionZones += FString::Printf(TEXT(" %s %d"), Id, SessionZoneHits[Zone]);
+		}
+		OutLines.Add(FString::Printf(TEXT("  This field by zone:%s"), *FieldZones));
+		OutLines.Add(FString::Printf(TEXT("  Session: %d field(s), %d hit(s) (%d heavy), %d near miss(es); per field %.2f hits, %.2f heavy; by zone:%s"),
+			SessionFields, SessionHits, SessionHeavy, SessionNearMisses,
+			SessionFields > 0 ? static_cast<float>(SessionHits) / SessionFields : 0.0f,
+			SessionFields > 0 ? static_cast<float>(SessionHeavy) / SessionFields : 0.0f, *SessionZones));
+	}
+}
+
+void UAsteroidFieldComponent::RunDebugCommand(APlayerController* From, const FString& Command, const FString& Args, TArray<FString>& OutLines)
+{
+#if !UE_BUILD_SHIPPING
+	using namespace TTMAsteroidFieldLocal;
+
+	if (!HasServerAuthority())
+	{
+		OutLines.Add(TEXT("not the server."));
+		return;
+	}
+
+	TArray<FString> Parts;
+	Args.TrimStartAndEnd().ParseIntoArrayWS(Parts);
+	UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	const FString Who = GetNameSafe(From ? From->PlayerState : nullptr);
+
+	if (Command.Equals(TEXT("Field"), ESearchCase::IgnoreCase))
+	{
+		// NavField on|off|template [seed <n>|seed random]
+		bool bChanged = false;
+		for (int32 Index = 0; Index < Parts.Num(); ++Index)
+		{
+			const FString& Part = Parts[Index];
+			if (Part.Equals(TEXT("on"), ESearchCase::IgnoreCase))
+			{
+				DebugFieldOverride = 1;
+				bChanged = true;
+			}
+			else if (Part.Equals(TEXT("off"), ESearchCase::IgnoreCase))
+			{
+				DebugFieldOverride = 2;
+				bChanged = true;
+			}
+			else if (Part.Equals(TEXT("template"), ESearchCase::IgnoreCase))
+			{
+				DebugFieldOverride = 0;
+				bChanged = true;
+			}
+			else if (Part.Equals(TEXT("seed"), ESearchCase::IgnoreCase) && Parts.IsValidIndex(Index + 1))
+			{
+				const FString& Value = Parts[++Index];
+				DebugFixedSeed = Value.IsNumeric() ? FMath::Max(0, FCString::Atoi(*Value)) : -1;
+				bChanged = true;
+			}
+		}
+		if (bChanged)
+		{
+			UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug: NavField %s by %s."), *Args, *Who);
+		}
+		OutLines.Add(FString::Printf(TEXT("field %s from the next Cruise start (%s), seed %s; Cruise with a field: at least %.0f s. Now: %s."),
+			IsFieldWantedThisLeg() ? TEXT("ON") : TEXT("off"),
+			DebugFieldOverride == 1 ? TEXT("forced on") : (DebugFieldOverride == 2 ? TEXT("forced off") : TEXT("template")),
+			DebugFixedSeed >= 0 ? *FString::FromInt(DebugFixedSeed) : TEXT("random per mission"),
+			TemplateSpec.CruiseSecondsWithField, AsteroidField::StateName(NetState.State)));
+		if (!bChanged)
+		{
+			OutLines.Add(TEXT("usage: NavField on|off|template [seed <n>|seed random]"));
+		}
+	}
+	else if (Command.Equals(TEXT("FieldStatus"), ESearchCase::IgnoreCase))
+	{
+		GetDebugLines(OutLines);
+	}
+	else if (Command.Equals(TEXT("FieldGod"), ESearchCase::IgnoreCase))
+	{
+		bGodMode = FieldParseOnOff(Parts.Num() > 0 ? Parts[0] : FString(), bGodMode);
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug: NavFieldGod %s by %s."), bGodMode ? TEXT("on") : TEXT("off"), *Who);
+		OutLines.Add(bGodMode ? TEXT("god mode ON: hits are logged and kick, but do no damage.") : TEXT("god mode off: hits damage again."));
+	}
+	else if (Command.Equals(TEXT("FieldNow"), ESearchCase::IgnoreCase))
+	{
+		if (!Nav || Nav->GetServerSimState().Mode != EShipNavMode::Flight)
+		{
+			OutLines.Add(TEXT("only in Flight."));
+			return;
+		}
+		const FShipNavNetState& Sim = Nav->GetServerSimState();
+		++LegIndex;
+		NetState.Seed = DebugFixedSeed >= 0 ? DebugFixedSeed : AsteroidField::MakeFieldSeed(MissionSeed, 1000 + LegIndex);
+		NetState.LegStartX = Sim.Distance;
+		NetState.FieldStartX = Sim.Distance + TemplateSpec.FieldSpawnLeadM;
+		NetState.FieldEndX = NetState.FieldStartX + TemplateSpec.FieldLengthM;
+		Wake(Sim, TEXT("NavFieldNow"));
+		const float Speed = FMath::Max(Sim.Speed, 1.0f);
+		OutLines.Add(FString::Printf(TEXT("field woken now (seed %d): starts %.0f m ahead (%.0f s at %.0f m/s), %.0f m long, %d rocks."),
+			NetState.Seed, TemplateSpec.FieldSpawnLeadM, TemplateSpec.FieldSpawnLeadM / Speed, Sim.Speed, TemplateSpec.FieldLengthM, Rocks.Num()));
+		const float LegLeft = Nav->GetLegInfo().bLegActive ? Nav->GetLegInfo().LegStartDistance + Nav->GetLegInfo().LegLength - Sim.Distance : -1.0f;
+		if (LegLeft >= 0.0f && LegLeft < TemplateSpec.FieldSpawnLeadM + TemplateSpec.FieldLengthM)
+		{
+			OutLines.Add(FString::Printf(TEXT("note: Cruise ends in %.0f m, before the field does (it passes when the ship leaves Flight)."), LegLeft));
+		}
+	}
+	else if (Command.Equals(TEXT("Rock"), ESearchCase::IgnoreCase))
+	{
+		// NavRock <small|medium|large> [right up] [seconds]: one rock sitting still on the ship's path, arriving in N s
+		EAsteroidRockSize Size = EAsteroidRockSize::Medium;
+		if (Parts.Num() == 0 || !AsteroidField::ParseSize(Parts[0], Size))
+		{
+			OutLines.Add(TEXT("usage: NavRock <small|medium|large> [right up] [seconds]: offsets (m) of the rock's centre from the nose axis; default 0 0 5."));
+			return;
+		}
+		if (!Nav || Nav->GetServerSimState().Mode != EShipNavMode::Flight)
+		{
+			OutLines.Add(TEXT("only in Flight."));
+			return;
+		}
+		float Right = 0.0f;
+		float Up = 0.0f;
+		float Seconds = 5.0f;
+		if (Parts.Num() == 2)
+		{
+			Seconds = FCString::Atof(*Parts[1]);
+		}
+		else if (Parts.Num() >= 3)
+		{
+			Right = FCString::Atof(*Parts[1]);
+			Up = FCString::Atof(*Parts[2]);
+			if (Parts.Num() >= 4)
+			{
+				Seconds = FCString::Atof(*Parts[3]);
+			}
+		}
+		Seconds = FMath::Clamp(Seconds, 0.5f, 30.0f);
+
+		const FShipNavNetState& Sim = Nav->GetServerSimState();
+		const FAsteroidShipPose Pose = MakeServerPose(Sim);
+		const FAsteroidFieldSpec& Spec = ReplicatedSpec;
+
+		FAsteroidRock Rock;
+		Rock.Kind = EAsteroidRockKind::Debug;
+		Rock.Size = Size;
+		Rock.RadiusM = Spec.GetRockRadiusM(Size);
+		Rock.BaseServerTime = Sim.ServerTime;
+		Rock.P0 = Pose.Position + Pose.Velocity * Seconds + Pose.Rotation.RotateVector(FVector(0.0f, Right, Up));
+		Rock.V = FVector::ZeroVector;
+		Rock.Rotation0 = FQuat(DebugStream.VRand().GetSafeNormal(), DebugStream.FRandRange(0.0f, 2.0f * PI));
+		Rock.SpinAxis = DebugStream.VRand().GetSafeNormal();
+		if (Rock.SpinAxis.IsNearlyZero())
+		{
+			Rock.SpinAxis = FVector::UpVector;
+		}
+		Rock.SpinDegS = DebugStream.FRandRange(Spec.MinSpinDegS, Spec.MaxSpinDegS);
+		Rock.SideRoll = DebugStream.FRand();
+		Rock.Variant = static_cast<uint8>(DebugStream.RandRange(0, 2));
+		Rock.AimMissM = FVector2D(Right, Up);	// kept for the late re-aim (ServerNavStep)
+
+		// A ring of MaxDebugRocks slots
+		int32 Slot = NetState.DebugRocks.Num();
+		if (Slot >= MaxDebugRocks)
+		{
+			Slot = NextDebugSlot % MaxDebugRocks;
+			NetState.DebugRocks[Slot] = Rock;
+		}
+		else
+		{
+			NetState.DebugRocks.Add(Rock);
+		}
+		NextDebugSlot = (Slot + 1) % MaxDebugRocks;
+		DebugFlags[Slot] = FRockServerFlags();
+		DebugFlags[Slot].ArriveServerTime = Sim.ServerTime + Seconds;
+		const int32 RockIndex = DebugRockIndexBase + Slot;
+		NetState.Hits.RemoveAll([RockIndex](const FAsteroidFieldHit& Hit) { return Hit.RockIndex == RockIndex; });
+		RebuildHitLookup();
+		MarkNetDirty();
+
+		// What should happen (straight flight)
+		FAsteroidRadarContact Prediction;
+		AsteroidField::PredictCollision(Spec, Pose, Rock, Rock.P0, Rock.V, Prediction);
+		const float ContactRadius = Spec.HullRadiusM + Rock.RadiusM;
+		const float Offset = FVector2D(Right, Up).Size();
+		FString Expect;
+		if (Prediction.TimeToContactS >= 0.0f)
+		{
+			const FVector Contact(0.0f, Right, Up);
+			const EShipDamageZone Zone = AsteroidField::ZoneForContact(Spec, Contact, -FVector::ForwardVector * Sim.Speed, Rock.RadiusM, Rock.SideRoll);
+			const EShipHitSeverity Severity = AsteroidField::SeverityForContact(Spec, Size, Sim.Speed);
+			Expect = FString::Printf(TEXT("expect a %s hit on %s"), Severity == EShipHitSeverity::Heavy ? TEXT("HEAVY") : TEXT("light"), ::ShipDamage::GetZoneId(Zone));
+		}
+		else if (Prediction.ClosestGapM < Spec.NearMissDistanceM && Sim.Speed > Spec.NearMissMinClosingMs)
+		{
+			Expect = FString::Printf(TEXT("expect a near miss (%.1f m gap)"), Prediction.ClosestGapM);
+		}
+		else
+		{
+			Expect = FString::Printf(TEXT("expect a clean miss (%.1f m gap)"), Prediction.ClosestGapM);
+		}
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] Debug: NavRock %s by %s: #%d %s, %.1f s ahead, %.1f m right %.1f m up of the nose axis (contact within %.1f m): %s."),
+			*Args, *Who, RockIndex, AsteroidField::SizeName(Size), Seconds, Right, Up, ContactRadius, *Expect);
+		OutLines.Add(FString::Printf(TEXT("%s rock #%d %.1f s ahead, centre %.1f m right %.1f m up of the nose axis (%.1f m off; hits within %.1f m), closing %.0f m/s: %s."),
+			AsteroidField::SizeName(Size), RockIndex, Seconds, Right, Up, Offset, ContactRadius, Sim.Speed, *Expect));
+	}
+	else
+	{
+		OutLines.Add(FString::Printf(TEXT("unknown field command %s."), *Command));
+	}
+#endif
+}

@@ -23,6 +23,8 @@ public:
 	AToTheMoonGameMode();
 
 	virtual void StartPlay() override;
+	virtual void PostLogin(APlayerController* NewPlayer) override;
+	virtual void Logout(AController* Exiting) override;
 
 	/** Server: starts a mission of this run type with its template (or the built-in fallback). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
@@ -43,15 +45,37 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
 	TArray<TObjectPtr<UMissionTemplate>> MissionTemplates;
 
-	/** Start a mission automatically when the match starts. Off by default so tests start it by command. */
+	/** Start a mission automatically once the first player has a pawn, so pressing Play starts a run (only in a level
+	 *  with a Ready button). The MissionStart command still restarts it (test scripts); a mission already started by
+	 *  command is left alone. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
-	bool bAutoStartMission = false;
+	bool bAutoStartMission = true;
 
-	/** Run type for the automatic start. */
+	/** Pick the run type from the level: a passenger spawn point or departure board placed means Passenger, otherwise
+	 *  Cargo. Off: AutoStartRunType. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (EditCondition = "bAutoStartMission"))
+	bool bAutoStartRunTypeFromLevel = true;
+
+	/** Run type for the automatic start when it is not picked from the level. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission", meta = (EditCondition = "bAutoStartMission && !bAutoStartRunTypeFromLevel"))
 	EMissionRunType AutoStartRunType = EMissionRunType::Cargo;
 
+	/** Server: the run type the level asks for (see bAutoStartRunTypeFromLevel). */
+	EMissionRunType PickAutoStartRunType() const;
+
 private:
+
+	/** Server: polls (4 Hz, from 1 s after StartPlay, up to AutoStartTimeoutSeconds) until a player has a pawn, then
+	 *  starts the mission. The 1 s lets PIE clients log in first, so the crew size is right. */
+	void TryAutoStartMission();
+
+	/** Server, the tick after a join or leave (the player array is up to date by then): while Boarding and before any
+	 *  crate, bag or passenger is aboard, the boarding timer follows the new crew size (solo x1.25), keeping the time
+	 *  already elapsed. Once loading has started the timer stays as it is. */
+	void RescaleBoardingTimerForCrew();
+	FTimerHandle AutoStartTimer;
+	double AutoStartBeganTime = 0.0;
+	static constexpr double AutoStartTimeoutSeconds = 10.0;
 
 	/** ChoosePlayerStart runs twice per join in one frame: the in-flight spawn line is logged once. */
 	TWeakObjectPtr<AController> LastFlightSpawnLogController;

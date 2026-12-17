@@ -17,6 +17,7 @@ class UPayoutComponent;
 class UPassengerManifestComponent;
 class UShipNavComponent;
 class UShipDamageComponent;
+class UAsteroidFieldComponent;
 
 /**
  *  Replicated game state shared by the whole crew.
@@ -83,6 +84,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Damage")
 	UShipDamageComponent* GetShipDamage() const { return ShipDamage; }
 
+	/** The asteroid field on the Cruise leg (Docs/ShipFlightDamage_Plan.md F4). Valid on server and clients. */
+	UFUNCTION(BlueprintPure, Category = "Hazards")
+	UAsteroidFieldComponent* GetAsteroidField() const { return AsteroidField; }
+
 private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission", meta = (AllowPrivateAccess = "true"))
@@ -117,4 +122,7 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Damage", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UShipDamageComponent> ShipDamage;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hazards", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UAsteroidFieldComponent> AsteroidField;
 };

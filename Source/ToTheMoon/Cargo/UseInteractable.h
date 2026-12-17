@@ -49,6 +49,11 @@ public:
 	virtual FText GetUsePromptFor(const APlayerController* User) const { return GetUsePrompt(); }
 	virtual float GetUseHoldSecondsFor(const APlayerController* User) const { return GetUseHoldSeconds(); }
 
+	/** Any side: a warning the HUD shows after the prompt, in amber ("0/4 crates aboard, the rest stay behind!").
+	 *  True with empty text = the prompt itself is the warning (drawn amber, nothing added). Read replicated state only.
+	 *  False = no warning. */
+	virtual bool GetUseWarningFor(const APlayerController* User, FText& OutWarning) const { return false; }
+
 	/** Any side: true = held for as long as the player keeps it up (never completes). Must not change while held. */
 	virtual bool IsContinuousHold() const { return false; }
 

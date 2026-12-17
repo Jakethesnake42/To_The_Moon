@@ -155,6 +155,11 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   ship drawn nose-up in a thin Regolith line, one jewel lamp per damage zone on the drawing. The hull dial is the third
   face of the speed and fuel family, red at the empty end marked TOW. Spec: `Docs/Art/DamageZones_Brief.md`.
   **[art-director, 16 Dec 2026]**
+- **Radar scope and threat bar (F4):** the radar is a round 60s scope in the hood row (`Slot_Radar`), chrome bezel round a
+  domed **amber** CRT (see "Asteroids and the radar scope"). The ROCK and COLLISION lamps and the four direction lamps sit
+  in a small annunciator bar on the glare shield, right of centre, where the pilot's eye already is while flying by the
+  window. Direction lamps point inward (where the rock comes from), never the way to steer. The throttle shafts are 16 cm
+  so the grip clears the scope. Spec: `Docs/Art/AsteroidField_Brief.md`. **[art-director, 16 Dec 2026]**
 
 ## Planets and destinations
 
@@ -173,6 +178,15 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   Gauges read by colour zone and needle position, not by small numbers.
 - **Other crew are seen in third person.** Crew suits need strong, distinct silhouettes and a colour per player
   (helmet or suit stripe) so you can tell friends apart across a messy cabin.
+- **HUD placement for the seated pilot (decided, art-director, 17 Dec 2026, F4 review).** From the pilot seat the
+  windshield fills the top ~55 % of the screen and the instrument row (hull, speed, course ball, range knob, scope, fuel)
+  the bottom ~40 %; the threat bar sits on the glare shield just below and right of the crosshair. No HUD panel may cover
+  the scope, the course ball or the threat bar at the default seated view. So: the pilot panel sits **bottom-left** over
+  the speed and hull dials (their numbers are in the panel), left edge 0.015 x screen width, bottom 0.97 x screen height,
+  at most 0.36 x screen width wide (it wraps, never shrinks below the small-window floor), lines left-aligned; the PA
+  subtitle sits in the **top stack** under the Next step panel for everyone; while seated, notices also go to the top
+  stack, and the "Leave the pilot seat" fallback prompt is not drawn (the pilot panel already lists the keys).
+  Everything else keeps its place: Next step top-centre, use prompts and notices under the crosshair.
 - **Motion comfort.** Camera shake and cabin tilt are gameplay; keep the horizon readable through windows and offer
   a reduced-shake option.
 
@@ -310,9 +324,52 @@ round yellow shape. An uneasy passenger does want crew attention, so the "go dea
 Ink (a dead bulb in its chrome ring). Steady lamps keep the Panel Slate off. Existing red lamps (the OFF COURSE lamp)
 get the same grey check in the lamp pass test. **[art-director, 16 Dec 2026, DamageZones review]**
 
-**`ShuttleOrange_Glow` (palette cell 21) role:** "damaged but holding" on the damage lamps, and the middle colour of
-flames. Shuttle Orange already sits between yellow and red in the mood ramp (Upset), so the warning order is the same
-everywhere: green, orange, red. Never on a lamp that means anything else. **[art-director, 16 Dec 2026]**
+**`ShuttleOrange_Glow` (palette cell 21) role: caution**, something is wrong but it is not yet danger: "damaged but
+holding" on the damage lamps, the F4 ROCK lamp and direction lamps (a rock is coming, not yet a collision), and the
+middle colour of flames. Shuttle Orange already sits between yellow and red in the mood ramp (Upset), so the warning
+order is the same everywhere: green, orange, red. Never on a lamp that means anything else; never blinking.
+**[art-director, 16 Dec 2026; widened to "caution" with the F4 brief]**
+
+### Asteroids and the radar scope (F4)
+
+| Cell | Name | Hex | Band | Role |
+| --- | --- | --- | --- | --- |
+| 24 | `RockDust` | `#71675B` | matte 0.8 | Asteroid body. On screen in flight its sunlit facets read 150-215 grey (a warm mid grey: darker than a pale planet, lighter than Mars dust and space). Was `#9C8E7E`, then `#7B7063` (Review 1 round 2: 0.5 x the original linear value) |
+| 25 | `RockShadow` | `#3B332C` | matte 0.8 | Asteroid craters, clefts and pocks (20-30 % of facets): shows the tumble. Was `#54493F`, then `#413830` |
+| 26 | `ScopeAmber_Glow` | `#FFA530` | satin, emissive | The radar scope's phosphor. **Screen materials only** (`M_RadarScope`, and every CRT from now on), never a mesh lamp |
+
+- **Hazard rocks carry a rim; scenery rocks do not.** Rocks that can hit the ship use `MI_Palette_Rock` (a Starlight
+  Fresnel rim, see "Material and shader rules"); decor rocks are the same meshes on plain `MI_Palette`. The rim is the
+  hazard's signal, so it is allowed to glow. Junk flying at the ship gets the rim too.
+- **Rocks are flat-faceted and angular** (2-4 points sharper than 90 degrees, no symmetry, no front): natural surface plus
+  danger shape. The same warm greys on every route for now; a destination-tinted set can come later.
+- **The scope is amber, not green** (decided, art-director, 16 Dec 2026; Jake can overrule): green on the deck means
+  "safe" (AUTO, the board's OK lamps, the dials' green bands), and the scope is all about danger. Picture marks are read by
+  size and shape (filled disc = rock, ring = junk, corner brackets = threat), never by hue; threat brackets are drawn
+  Starlight-hot, not red.
+- **Threat bar lamps:** ROCK = `ShuttleOrange_Glow` rounded box with an Ink ROCK legend, steady, Panel Slate off;
+  COLLISION = `HazardRed_Glow` triangle with an Ink "!", 1 Hz (0.7 / 0.3 s) in step with the klaxon, Ink off; direction
+  lamps = `ShuttleOrange_Glow` inward-pointing arrowheads, steady, Panel Slate off. All on `MI_Palette_Lamp`.
+**[art-director, 16 Dec 2026, `Docs/Art/AsteroidField_Brief.md`]**
+
+**F4 in-game review calls (art-director, 17 Dec 2026; detail in the brief's "Review 1"):**
+- **Exterior art is judged at the in-flight exposure.** The camera is always in the dim cabin when the field is seen
+  (auto exposure near EV100 -4), so everything outside reads about 0.7 EV hotter than its swatch. The first build's rocks
+  read near-white ("popcorn"): sunlit 200-250 grey, shade 120-160, so facets, the rim and the hazard/decor split were lost.
+  Like `GoGreen_Lamp`, the rock cells are tuned to land on their target on screen: `RockDust` and `RockShadow` are the old
+  colours at 0.6 x their linear value. Target on screen: sunlit `RockDust` 150-215 grey, shade side under 120. The
+  placeholder depot and planet have the same problem; they get the same treatment (or a flight-phase sun) when their real
+  art comes.
+- **The windshield glass adds no veil.** Its 0.06 body, lit by the cabin, laid a flat warm-brown film (about 55, 43, 22)
+  over all of space, so Deep Space read brown since F1. The body goes to opacity 0.0 (`OpacityBase`); the frame and the
+  glint strips (`OpacityGlint` 0.30) say "glass". Space must read as Deep Space through it: blue the highest channel.
+- **Scope picture:** a fresh blip has an amber core, not a pale one: the core lerps only 30 % toward `HotColour` at full
+  intensity (was 60 %), so white stays the threat colour (brackets, steady threats, the dart). Snow covers only part of
+  the face: Dented (`Static` 0.25) is sparse specks over a dark face with every blip findable; Broken (1.0) is busy
+  enough to hide them. `Brightness` stays 1.0 (fresh blips about 195 grey on a face of 16-25).
+- **Scope budget 800 tris** (was 600; built 779, mostly the card's baked letters). The deck stays about 14,000 of 18,000.
+- **Threat bar passes** (lamp test: ROCK 170/75, COLLISION 135/22-50, arrow 185/54 grey on/off). It must not be covered
+  by any HUD panel (see "HUD placement for the seated pilot").
 
 ## Damage and repair (milestone 4F)
 
@@ -336,7 +393,9 @@ machine. Full spec: `Docs/Art/DamageZones_Brief.md`. **[art-director, 16 Dec 202
   Ink, so they read on the cream walls and on space (Starlight alone vanishes on Hull Cream). For the same reason a
   glowing spark carries an Ink backing (the same starburst at 1.4x behind it), like a cartoon outline. A particle
   must be readable on Hull Cream and on Panel Slate. **[art-director, 16 Dec 2026, F3 round 2]**
-- **Blinking:** only red lamps blink. Slow (1 Hz) = act now, fast (2.5 Hz) = fire. Never above 3 Hz.
+- **Blinking:** only red lamps blink. Slow (1 Hz) = act now, fast (2.5 Hz) = fire. Never above 3 Hz. The F4 COLLISION
+  lamp is "act now" (1 Hz, in step with the klaxon). Marks on a screen (the scope's threat brackets, 2 Hz) are not lamps
+  and may blink, also under 3 Hz.
 
 ## Shape language
 
@@ -380,8 +439,20 @@ machine. Full spec: `Docs/Art/DamageZones_Brief.md`. **[art-director, 16 Dec 202
   stays `#2EC4B6` on every unlit surface, and `GoGreen_Glow` stays the cell for `MI_Palette` / `MI_Palette_Sign` lamps.
   Pass: lit centre pixel G highest, R under 120, B at least 25 under G. Cells are appended to the palette, never
   reordered. **[art-director, 16 Dec 2026, F3 round 2]**
-- **Glass is the second material exception** (after the CRT screen): `M_Windshield_Glass`, translucent, Starlight at
-  opacity 0.06, cartoon glint strips by vertex alpha. Used on the windshield, later on portholes that show the
+- **Hazard rim (`RimLight`, `MI_Palette_Rock`).** `M_Toon_Master` gets a static switch `RimLight` (default off). On, it
+  adds `RimColour (Starlight) x RimStrength (about 0.6, tuned once in PIE) x Fresnel(exponent 3) x EyeAdaptationInverse`
+  to emissive; on flat facets this lights whole facets round the outline, a faceted rim, not a soft glow. Only
+  `MI_Palette_Rock` turns it on, and only things that can hit the ship use it (hazard rocks, junk in flight).
+  **[art-director, 16 Dec 2026, F4]** `RimStrength` stays 0.6 until it is measured on the darker rock cells (F4 review):
+  the rim band on a rock's shade side must read at least 60 grey above space and 40 above the rock's own shade facets.
+  **[art-director, 17 Dec 2026]**
+- **Screens.** CRT screens are the first material exception and they are **amber** (`ScopeAmber_Glow`): `M_RadarScope`
+  (F4: Unlit, a canvas render target coloured Ink to amber to a Starlight-hot core, emissive x `EyeAdaptationInverse`)
+  and, in the next kit pass, `M_CRT_Screen`'s default glow (it is Go Green from the first kit, which breaks the reserved
+  rule). Every colour on a screen comes from palette cells set as material parameters. **[art-director, 16 Dec 2026, F4]**
+- **Glass is the second material exception** (after the CRT screen): `M_Windshield_Glass`, translucent, Starlight,
+  body opacity **0.0** (was 0.06: lit by the cabin it veiled space brown, F4 review 17 Dec 2026), cartoon glint strips
+  at 0.30 by vertex alpha. Used on the windshield, later on portholes that show the
   exterior. Opaque portholes keep the `DeepSpaceGlass` swatch. **[art-director, 16 Dec 2026]**
 - **Facets:** flat shading for natural surfaces, smoothing groups on manufactured ones (see Low-poly rules).
 - **Lighting rig per destination:** one sun, one sky color, one fog color, one post-process color grade (LUT). Saved
@@ -442,3 +513,10 @@ machine. Full spec: `Docs/Art/DamageZones_Brief.md`. **[art-director, 16 Dec 202
     the alarm and shouting?
 12. **Which hold states pop the tie-down, and can the crew fix it?** The popped tie-down is shown while "crates come
     loose" is on. If F5 adds a "bolt it back" job, its D-ring turns Hi-Vis (usable). (Owner: game-designer, gameplay-coder.)
+13. **F4 art calls made while Jake was away (overrule any):** the radar scope is amber, not phosphor green (green means
+    "safe" on this deck); the ROCK / COLLISION / direction lamps sit in a bar on the glare shield instead of the hood (the
+    pilot is looking out; it hides the bottom 3 degrees of the windshield, right of centre); hazard rocks carry a pale
+    rim that scenery rocks don't; the throttle shafts shrink to 16 cm so the grip clears the scope. All in
+    `Docs/Art/AsteroidField_Brief.md`.
+14. **Gibby's PA voice.** F4 adds the first scripted PA line ("a scenic asteroid area"). Until decided it is the
+    `PAChime` and a subtitle. Recorded voice, a synthesized placeholder voice, or chime-and-subtitle for good?

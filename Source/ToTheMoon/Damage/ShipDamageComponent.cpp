@@ -3,6 +3,7 @@
 #include "Damage/ShipDamageComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
+#include "Hazards/AsteroidFieldComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "ToTheMoonGameMode.h"
@@ -135,6 +136,12 @@ void UShipDamageComponent::BeginPlay()
 	{
 		UE_LOG(LogShipDamage, Error, TEXT("[Damage] No mission director on %s: the ship is never reset or billed."), *GetNameSafe(Owner));
 	}
+
+	// F4c: galley trash from an asteroid field lands on the windshield (the field fires this on the server only)
+	if (UAsteroidFieldComponent* Field = Owner ? Owner->FindComponentByClass<UAsteroidFieldComponent>() : nullptr)
+	{
+		Field->OnJunkContact.AddDynamic(this, &UShipDamageComponent::HandleAsteroidJunk);
+	}
 }
 
 void UShipDamageComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -145,8 +152,23 @@ void UShipDamageComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		{
 			Director->OnMissionStarted.RemoveDynamic(this, &UShipDamageComponent::HandleMissionStarted);
 		}
+		if (UAsteroidFieldComponent* Field = Owner->FindComponentByClass<UAsteroidFieldComponent>())
+		{
+			Field->OnJunkContact.RemoveDynamic(this, &UShipDamageComponent::HandleAsteroidJunk);
+		}
 	}
 	Super::EndPlay(EndPlayReason);
+}
+
+void UShipDamageComponent::HandleAsteroidJunk(int32 RockIndex, uint8 JunkBit)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	// Adds this piece to whatever is already stuck there (no price, no hull loss: F4.7)
+	const uint8 Current = Zones.IsValidIndex(static_cast<int32>(EShipDamageZone::Nose)) ? Zones[static_cast<int32>(EShipDamageZone::Nose)].JunkMask : 0;
+	SetNoseJunk(Current | (JunkBit & ShipDamage::JunkAll), FName(TEXT("AsteroidJunk")));
 }
 
 void UShipDamageComponent::LoadTuning(EMissionRunType RunType)

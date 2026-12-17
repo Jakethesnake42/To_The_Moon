@@ -157,6 +157,10 @@ private:
 	UFUNCTION()
 	void HandleMissionStarted(EMissionRunType RunType);
 
+	/** Server (F4c): UAsteroidFieldComponent::OnJunkContact: adds the piece to the windshield (SetNoseJunk). */
+	UFUNCTION()
+	void HandleAsteroidJunk(int32 RockIndex, uint8 JunkBit);
+
 	/** Server: the template's tuning for RunType (or the CSV defaults). */
 	void LoadTuning(EMissionRunType RunType);
 

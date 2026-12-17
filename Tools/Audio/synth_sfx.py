@@ -687,6 +687,135 @@ def s_fizz_serve(rng, n):
 # The table: name, generator, length (s), loop?, fade-out (s), what it is, where it goes.
 # --------------------------------------------------------------------------------------------------
 
+# --- F4 asteroid field (Docs/Art/AsteroidField_Brief.md, section 6) -------------------------------------
+
+def _klaxon_f(t):
+    """One 1.0 s 'ah-OOO-gah' cycle: ah glides 220 -> 330 Hz (0.25 s), OOO holds 330 (0.35 s), gah drops to 260 (0.25 s),
+    then a 0.15 s gap. Returns (frequency, amplitude, growl)."""
+    c = t % 1.0
+    if c < 0.25:
+        f = 220.0 * (330.0 / 220.0) ** (c / 0.25)
+        a = min(1.0, c / 0.03) * (0.75 + 0.25 * c / 0.25)
+        return f, a, 0.0
+    if c < 0.60:
+        return 330.0, 1.0 - 0.25 * max(0.0, 1.0 - (c - 0.25) / 0.03), 0.0
+    if c < 0.85:
+        k = (c - 0.60) / 0.25
+        f = 330.0 * (260.0 / 330.0) ** min(1.0, k / 0.4)
+        a = (1.0 - 0.25 * max(0.0, 1.0 - (c - 0.60) / 0.03)) * min(1.0, (0.85 - c) / 0.04)
+        return f, a, 1.0
+    return 260.0, 0.0, 0.0
+
+
+def s_rock_klaxon(rng, n):
+    # the cheery car-horn "ah-OOO-gah": two slightly detuned saws through a reed-like 600 Hz band-pass, periodic at 1 s
+    fa = [_klaxon_f(i / SR) for i in range(n)]
+    f = [x[0] for x in fa]
+    saw = [a + b for a, b in zip(osc([v * 0.993 for v in f], n, "saw", max_harm=24), osc([v * 1.007 for v in f], n, "saw", max_harm=24))]
+    reed = [0.75 * a + 0.35 * b for a, b in zip(bp(saw, 600, 1.4), lp(saw, 1400))]
+    out = [0.0] * n
+    for i in range(n):
+        _f, a, g = fa[i]
+        growl = 1.0 - g * 0.45 * (0.5 + 0.5 * math.sin(TAU * 34.0 * i / SR))
+        out[i] = reed[i] * a * growl
+    return sat(out, 1.8)
+
+
+def s_rock_hit_light(rng, n):
+    # "CLANG": a hull plate struck from outside, then small rattles
+    out = zeros(n)
+    add_into(out, thump(ns(0.3), 90, 60, 0.04, 0.09), 0, 1.0)
+    add_into(out, modes(n, [310, 523, 811, 1240], [0.6, 0.45, 0.35, 0.3], [0.7, 0.5, 0.35, 0.25], bend=0.02), 0, 0.8)
+    add_into(out, hp(burst(rng, ns(0.02), 0.003), 2500), 0, 0.5)
+    for k in range(5):
+        add_into(out, click(rng, ns(0.05), rng.uniform(1500, 3200), 0.35, 0.01), 0.18 + 0.3 * k / 5 + rng.uniform(0, 0.04))
+    return sat(out, 1.3)
+
+
+def s_rock_hit_heavy(rng, n):
+    # "KA-RUNCH" plus a bell: boom, three crumples, then a cheery ship's-bell ding and a debris rattle
+    out = zeros(n)
+    add_into(out, thump(ns(0.9), 75, 55, 0.05, 0.25), 0, 1.2)
+    for t0 in (0.0, 0.11, 0.22):
+        cr = sat(bp(burst(rng, ns(0.2), 0.06), rng.uniform(800, 2500), 0.7), 2.5)
+        add_into(out, cr, t0, 0.8)
+    f = 1318.5                                    # E6
+    add_into(out, modes(ns(1.5), [f, 2.0 * f, 2.76 * f, 5.4 * f], [1.2, 0.7, 0.4, 0.2], [1.0, 0.3, 0.4, 0.1]), 0.45, 0.5)
+    for k in range(8):
+        add_into(out, click(rng, ns(0.05), rng.uniform(1200, 3500), 0.25, 0.012), 0.5 + rng.uniform(0, 0.6))
+    return out
+
+
+def s_rock_glance(rng, n):
+    # glancing blow: a grinding scrape (resonant band sliding 1,800 -> 700 Hz) and gravel ticks, no boom
+    m = ns(0.6)
+    scrape = bp(noise(rng, m), lambda t: 1800.0 * (700.0 / 1800.0) ** min(1.0, t / 0.55), 4.0)
+    rough = [0.7 + 0.3 * math.sin(TAU * 47.0 * i / SR + 2.0 * math.sin(TAU * 7.0 * i / SR)) for i in range(m)]
+    out = zeros(n)
+    add_into(out, mul(mul(scrape, rough), env_gate(m, 0.01, 0.35, 0.24)), 0, 1.0)
+    for k in range(9):
+        add_into(out, click(rng, ns(0.03), rng.uniform(2500, 5000), 0.3, 0.006), rng.uniform(0.02, 0.55))
+    return sat(out, 1.4)
+
+
+def s_rock_shatter(rng, n):
+    # a stony crack, then a gravel burst (layered on RockHitLight)
+    out = zeros(n)
+    add_into(out, hp(burst(rng, ns(0.05), 0.006), 1800), 0, 1.0)
+    add_into(out, thump(ns(0.15), 140, 90, 0.02, 0.04), 0, 0.6)
+    for k in range(26):
+        t0 = 0.01 + 0.35 * (rng.random() ** 1.6)
+        add_into(out, click(rng, ns(0.03), rng.uniform(1800, 6000), rng.uniform(0.15, 0.45), 0.005), t0)
+    add_into(out, mul(bp(noise(rng, ns(0.4)), 3000, 0.8), env_perc(ns(0.4), 0.005, 0.09)), 0.01, 0.35)
+    return out
+
+
+def s_rock_whoosh(rng, n):
+    # near miss: band-passed noise swelling 300 -> 1,500 Hz, then a doppler dip to 400 Hz, a 40 Hz rumble under it
+    def fc(t):
+        return 300.0 * 5.0 ** min(1.0, t / 0.45) if t < 0.45 else 1500.0 * (400.0 / 1500.0) ** min(1.0, (t - 0.45) / 0.4)
+    swell = [math.sin(math.pi * min(1.0, i / n)) ** 2.2 for i in range(n)]
+    air = bp(noise(rng, n), fc, 1.6)
+    rum = osc(40.0, n)
+    return [2.5 * a * s + 0.12 * r * s for a, r, s in zip(air, rum, swell)]
+
+
+def s_junk_splat(rng, n):
+    # a soft wet splat (low-passed noise slap, 150 Hz thump) and two hollow plastic tray clicks
+    out = zeros(n)
+    add_into(out, lp(burst(rng, ns(0.15), 0.035, 0.002), 900), 0, 1.0)
+    add_into(out, thump(ns(0.2), 150, 110, 0.03, 0.05), 0, 0.8)
+    add_into(out, click(rng, ns(0.06), 900, 0.5, 0.03, nf=1400), 0.12)
+    add_into(out, click(rng, ns(0.06), 1150, 0.4, 0.025, nf=1700), 0.21)
+    return out
+
+
+def s_scope_ping(rng, n):
+    # a soft sonar pip: 1,100 Hz sine, 2 ms attack, about 0.3 s decay
+    return mul(osc(1100.0, n), env_perc(n, 0.002, 0.07))
+
+
+def s_scope_static(rng, n):
+    # crackling static: noise band-passed 1-5 kHz with about 15 random pops a second
+    hiss = lp(hp(noise(rng, n), 1000), 5000)
+    out = [0.35 * v * (0.8 + 0.2 * math.sin(TAU * 0.5 * i / SR)) for i, v in enumerate(hiss)]
+    t = 0.0
+    while True:
+        t += rng.expovariate(15.0)
+        if t > n / SR - 0.02:
+            break
+        add_into(out, hp(burst(rng, ns(0.015), rng.uniform(0.0008, 0.003)), 1200), t, rng.uniform(0.4, 1.0))
+    return out
+
+
+def s_rock_caution(rng, n):
+    # a soft two-note "bing-bong" a fourth apart (A5, E5) on the vibraphone, quieter than PAChime
+    out = zeros(n)
+    add_into(out, vibe_note(n, 880.0), 0.0, 1.0)
+    add_into(out, vibe_note(n, 659.26), 0.2, 0.95)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -771,6 +900,37 @@ SOUNDS = [
     ("FizzServe", s_fizz_serve, 0.4, False, 0.08,
      "Passenger sips: short gurgly slurp, then a warm gliding 'ahh' tone and bubbles (no voice)",
      "`APassengerCharacter::ServeSound` (Passengers/PassengerCharacter.h, set on BP_PassengerCharacter); plays when a cup is served"),
+    # --- F4 asteroid field (Docs/Art/AsteroidField_Brief.md, section 6) -------------------------------
+    ("RockKlaxon", s_rock_klaxon, 1.0, True, 0.0,
+     "Cheery two-tone car-horn 'ah-OOO-gah' (detuned saws, 600 Hz reed band-pass), 1 s cycle with a 0.15 s gap",
+     "`URadarScopeComponent::KlaxonSound` (Flight/RadarScopeComponent.h); loops while COLLISION is on, from the klaxon horn (or the ThreatBar socket): set the wave to Looping. ATT_SFX_Large"),
+    ("RockHitLight", s_rock_hit_light, 0.9, False, 0.15,
+     "'CLANG': a hull plate struck from outside, struck-metal modes, then small rattles",
+     "`UAsteroidFieldComponent::HitLightSound` (Hazards/AsteroidFieldComponent.h), at the zone's hole point. ATT_SFX_Large"),
+    ("RockHitHeavy", s_rock_hit_heavy, 2.0, False, 0.3,
+     "'KA-RUNCH': boom and three crumples, then a cheery ship's-bell ding (E6) and a debris rattle",
+     "`UAsteroidFieldComponent::HitHeavySound`, at the hole point. ATT_SFX_Large"),
+    ("RockGlance", s_rock_glance, 0.7, False, 0.12,
+     "Glancing blow: a grinding scrape sliding down (1,800 to 700 Hz) and gravel ticks, no boom",
+     "`UAsteroidFieldComponent::GlancingSound`, at the hole point. ATT_SFX_Large"),
+    ("RockShatter", s_rock_shatter, 0.6, False, 0.12,
+     "A stony crack and a gravel burst (layered on RockHitLight when a small rock breaks)",
+     "`UAsteroidFieldComponent::ShatterSound`, at the hole point. ATT_SFX_Large"),
+    ("RockWhoosh", s_rock_whoosh, 0.9, False, 0.1,
+     "Near miss: noise swelling 300 to 1,500 Hz with a doppler dip to 400 Hz, a 40 Hz rumble under it",
+     "`UAsteroidFieldComponent::NearMissSound`, 6 m outside the hull on the rock's side (gain by size: 0.6 / 0.8 / 1.0). ATT_SFX_Large"),
+    ("JunkSplat", s_junk_splat, 0.5, False, 0.08,
+     "A soft wet splat (noise slap, 150 Hz thump) and two hollow plastic tray clicks",
+     "`UAsteroidFieldComponent::JunkSplatSound`, at the windshield centre. ATT_SFX_Medium"),
+    ("ScopePing", s_scope_ping, 0.35, False, 0.05,
+     "Soft sonar pip: 1,100 Hz sine, 2 ms attack, 0.3 s decay",
+     "`URadarScopeComponent::PingSound`, once a turn as the sweep passes ahead, at the scope. ATT_SFX_Small"),
+    ("ScopeStatic", s_scope_static, 2.0, True, 0.0,
+     "Crackling static: noise band-passed 1-5 kHz with about 15 random pops a second",
+     "`URadarScopeComponent::StaticSound`, at the scope, volume = Static (0.25 dented, 1.0 broken): set the wave to Looping. ATT_SFX_Small"),
+    ("RockCaution", s_rock_caution, 0.6, False, 0.15,
+     "Soft two-note 'bing-bong' a fourth apart (A5, E5) on the vibraphone, quieter than PAChime",
+     "`URadarScopeComponent::CautionSound`, when ROCK first lights (not again within 4 s), at the ThreatBar. ATT_SFX_Medium"),
 ]
 
 
@@ -864,10 +1024,10 @@ def write_readme():
         "",
         "- **Attenuation.** A Sound Wave with no attenuation plays at full volume everywhere, even through",
         "  `PlaySoundAtLocation`. Make three Sound Attenuation assets and set them on the waves (or cues):",
-        "  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe).",
-        "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door).",
+        "  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe, ScopePing, ScopeStatic).",
+        "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution).",
         "    PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.",
-        "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip).",
+        "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh).",
         "  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds).",
         "- **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in",
         "  Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue",
@@ -877,7 +1037,8 @@ def write_readme():
         "  a zero crossing so `Play()` doesn't click. For softer starts/stops the code could use `FadeIn`/`FadeOut`.",
         "- **Volume.** Every file peaks at -3 dBFS, so the sustained ones are much louder than the clicks. Start the",
         "  Sound Wave Volume at: DeliveryBuzzer and LaunchKeyBuzzer 0.35 (dense saturated buzz), PumpThrum 0.5,",
-        "  LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7; everything else 1.0. Then mix by ear in PIE.",
+        "  LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7, ScopePing 0.4, ScopeStatic 0.5, RockCaution 0.5; everything else 1.0.",
+        "  Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest.",
         "- **Sound Class.** Put all of them in an `SFX` Sound Class (and later a Sound Mix) so a volume slider can reach them.",
     ]
     with open(README, "w", encoding="utf-8", newline="\n") as f:
