@@ -977,6 +977,17 @@ def static_rules(cfg, ck):
     rivet = {z: cfg[f"RepairPrice.{z}.Patched"] for z in hull_zones}
     ck.check("D2b an outside rivet saves >= 150 on every patched hull zone", min(rivet.values()) >= 150,
              f"smallest {min(rivet.values()):.0f}")
+    if "LostToolValue.HullPlate" in cfg:
+        # F6b: a plate let go outside drifts off. Fumbling one and fetching a second from the rack must still pay, and the
+        # rivet gun is the outside welder: losing it costs less than the welder (the zones it leaves cost less).
+        lt = {k: cfg[f"LostToolValue.{k}"] for k in ("Mallet", "RivetGun", "Scraper", "PryBar", "HullPlate")}
+        ck.check("D2c F6b tools: a lost hull plate < the smallest rivet saving; rivet gun < welder; mallet, pry bar and "
+                 "scraper no more than the wrench", lt["HullPlate"] < min(rivet.values())
+                 and lt["RivetGun"] < cfg["LostToolValue.Welder"]
+                 and max(lt["Mallet"], lt["PryBar"], lt["Scraper"]) <= cfg["LostToolValue.Wrench"],
+                 f"plate {lt['HullPlate']:.0f} vs {min(rivet.values()):.0f}; rivet gun {lt['RivetGun']:.0f} vs welder "
+                 f"{cfg['LostToolValue.Welder']:.0f}; mallet {lt['Mallet']:.0f}, pry bar {lt['PryBar']:.0f}, scraper "
+                 f"{lt['Scraper']:.0f} vs wrench {cfg['LostToolValue.Wrench']:.0f}")
     worst = sum(loss(cfg, z, "Holed") for z in ZONES)
     ok = worst == cfg["HullMax"] and all(
         loss(cfg, z, "Dented") < cfg[f"HullLoss.{z}.Patched"] < loss(cfg, z, "Holed") for z in hull_zones)

@@ -307,14 +307,14 @@ struct FShipRepairTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
 	int32 LostValueExtinguisher = 250;
 
-	// F6b outside tools: PLACEHOLDER values (economy-designer to set; not in Data/ yet). The lanyard tools are only lost
+	// F6b outside tools: values from Data/Milestone4F_Damage.csv LostToolValue.* rows (economy-designer, 17 Dec 2026). The lanyard tools are only lost
 	// if their lanyard was never clipped (taken out by someone unsuited) or overboard through a hole inside.
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
 	int32 LostValueMallet = 50;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
-	int32 LostValueRivetGun = 400;
+	int32 LostValueRivetGun = 300;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
 	int32 LostValueScraper = 25;

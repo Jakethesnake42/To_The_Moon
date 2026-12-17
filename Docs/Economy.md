@@ -26,7 +26,7 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Tools/EconomySim/run_sim.py` | Monte Carlo of the cargo run. Reads the CSV, prints net profit, Gibby's stamps, strategy comparisons and the design-rule checks. Exit code 1 if a rule fails. |
 | `Data/Milestone4_Passengers.csv` | Every milestone 4 passenger-run money number, mood value and timer, one row each, same columns as the milestone 3 file. Passenger runs also use the shared rows of `Milestone3_Economy.csv` (late fees, fuel, consequences, "By the book", stamps). |
 | `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search. Reads both CSVs. Exit code 1 if a rule fails. |
-| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls). Same columns as the milestone 3 file. |
+| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls), and F6b (the outside tools lost overboard). Same columns as the milestone 3 file. |
 | `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one F4 asteroid field (AUTO's hits, Heavy share and near misses calibrated to the 2-player editor test; `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the old F4.13 model; crossers, pilot skill levels, speed through the field, Light/Heavy, invulnerability, near misses, junk, passenger moods priced in fares), fires, the F5 inside repairs on the spec's job times (plate and welder, tape, extinguisher, junction box, popped rail, the air leak and its moods), outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. `passenger_sim.py` hands it each passenger's mood before Shore Leave so a Cruise mood change can be priced in fare bands. |
 | `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
 | `Tools/EconomySim/mixed_sim.py` | Plays the cargo and passenger sims with the same seeds and merges them into one mixed run (one boarding clock, one checklist, the turnaround, one refuel, one bill), with the damage layer on top. Reads all four CSVs. Exit code 1 if a mixed-run rule (`M` numbers) fails. |
@@ -1085,6 +1085,26 @@ manifest cargo): the fee is the sting.
 Only the tape and the wrench fit through a hole (radius under 20 cm, F5.9), so the expensive tools can only go out of an
 open cargo door. Nothing is gained by losing a tool, so there is nothing to exploit.
 
+**F6b outside tools (17 Dec 2026)**, same rows, same bill line ("Lost overboard: rivet gun", Cargo losses), not an
+EXEMPLARY blocker. The four tools on the outside tool board hang from **lanyards**: clipped to a suited pawn they are
+never lost (a dropped one dangles), so they only go if the lanyard was never clipped (someone unsuited took it out) or
+through a hole inside. **Hull plates have no lanyard:** a plate let go outside, or blown off a Holed zone and not caught,
+drifts off and is lost. Each is priced like its F5 twin.
+
+| Tool | Value (placeholder before) | Lanyard? | Feel |
+| --- | --- | --- | --- |
+| Hull mallet | **50** (50) | yes | a shrug, as the wrench; dents left on the bill cost 50-100 each |
+| Rivet gun | **300** (400) | yes | a real cost, below the welder: no more riveting that run, and a zone left Patched costs 150-225 (the welder's Holed ones cost 250-325 more), so about 0.6 x the welder's 500 |
+| Scraper | **25** (25) | yes | a shrug, as the tape; junk on the windshield has no fee |
+| Pry bar | **50** (50) | yes | a shrug, as the wrench; a Broken thruster left on the bill costs 350 |
+| Hull plate | **100** (100) | no | as the F5 patch plate: one of the rack's 4. The one F6b tool that will really get lost, so it stays under the smallest rivet saving (150): fumbling a plate and fetching a second still pays (rule D2c) |
+
+**F6b adds no other money line.** An outside job takes the zone to Fixed, and a Fixed zone is 0 on the repair bill, so
+it drops off the bill whatever fixed it (`FixedBy` Riveted, BangedOut, Bolted or Reseated is looks only). Banging out a
+dent saves its Dented price (50-100), riveting a Patched zone its Patched price (150-225), bolting a Broken thruster
+350, re-seating the antenna 300. Scraping junk saves nothing on the bill (it is only the view). The safe cycle is free
+and the spacewalk report is the existing EVA line (decision 43). Repairs after the clamps lock don't change the bill.
+
 **5. The rail: "the first hold hit pops one tie-down and frees the crate strapped there"** (replaces `HOLD_LOOSE_P`: an
 unpatched hold hole loosened each crate 25 % of the time at the docking brake). Now the first hold hit, Light or Heavy,
 frees one strapped crate until someone bolts the point back (14.5 s). A freed crate is damaged by a Heavy hit 15 % of the
@@ -1180,7 +1200,8 @@ All pass with 1, 2 and 4 players (10,000 runs, seed 1, the **measured** F4 field
 pay 100; recalibrated 16 Dec 2026). They also all pass with the old pilot guesses (`--pilot-scale 1.0`, 1, 2 and 4
 players). Values are 1 / 2 / 4 players where three are given, otherwise 2 players; cargo / passenger.
 - **D1-D3** price and hull order (Dented < Patched < Holed, Fixed 0, the worst ship = hull 0); **D2/D2b** a patch saves
-  250+, a rivet 150+.
+  250+, a rivet 150+; **D2c** (F6b) a lost hull plate (100) costs less than the smallest rivet saving, the rivet gun less
+  than the welder, the mallet, pry bar and scraper no more than the wrench.
 - **D4/D14** the tow fee (4,500) is above the largest possible bill (4,250); the largest untowed bill the sim saw was
   2,550.
 - **D5/D13** a bump costs more than AUTO docking; ramming the dock every run averages 185-200 less than paying for AUTO.
@@ -1738,6 +1759,10 @@ Ship layout pass (17 Dec 2026, `Docs/ShipLayout_Plan.md`), also decided by Claud
     overboard line, and "vent the hold to kill an engine bay fire" (a Could) is fine with no price.
 54. **Mixed-run crate cap: keep 3 for now (recommendation).** 4 crates would need the Combo rate 0.85 → 0.77 and boarding
     240 s to stay where the mixed numbers are now.
+
+F6b outside jobs (17 Dec 2026), also decided by Claude while Jake was away:
+55. **Outside tools lost overboard:** mallet 50, rivet gun 300 (placeholder 400), scraper 25, pry bar 50, hull plate
+    100; lanyard tools only go if never clipped. No other F6b money line: Fixed zones drop off the repair bill.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).
