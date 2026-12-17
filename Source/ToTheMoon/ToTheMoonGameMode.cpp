@@ -37,14 +37,20 @@ void AToTheMoonGameMode::StartPlay()
 void AToTheMoonGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	Super::PostLogin(NewPlayer);
-	GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::RescaleBoardingTimerForCrew);
+	if (GetWorld())
+	{
+		GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::RescaleBoardingTimerForCrew);
+	}
 }
 
 void AToTheMoonGameMode::Logout(AController* Exiting)
 {
 	Super::Logout(Exiting);
-	// The leaving player's state leaves the player array after Logout: count next tick
-	GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::RescaleBoardingTimerForCrew);
+	// The leaving player's state leaves the player array after Logout: count next tick (no world during teardown)
+	if (GetWorld())
+	{
+		GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::RescaleBoardingTimerForCrew);
+	}
 }
 
 void AToTheMoonGameMode::RescaleBoardingTimerForCrew()

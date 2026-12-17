@@ -1236,3 +1236,34 @@ without them.
     - The starfield background goes to Deep Space #14172E, not black.
     - The fresh-blip core stays at 0.2, with a few cores at G 186-201 accepted.
     - AsteroidHazardPay is now 100 in C++.
+
+## F4 fix round playtest checklist (reviewer-qa, 17 Dec 2026)
+
+**Solo:**
+- [ ] Press Play in the cargo and passenger levels: a run starts about 1 s after the pawn spawns, with the solo timer (Boarding shows 3:45 on the cargo default). A level with no Ready button starts nothing and the Next step line says so.
+- [ ] Hold E on READY with all crates aboard (1 s bar), then with one crate outside (amber prompt "N/M crates aboard...", 3 s bar, buzzer). Roll a crate in mid-hold: the bar does not jump. After the Ready, the [Cargo] notice names the forfeited crate and the fee.
+- [ ] Sit in the pilot seat: the key lines show for 12 s, then only "[Space]: leave the seat". Toggle AUTO: keys come back for 6 s. The "Leave the pilot seat" prompt never covers the ROCK lamp.
+- [ ] `NavRock small 4 0 5`, `NavRock medium 0 0 5`: the shatter chunks start outside the hull on the side the rock touched, not inside the cabin; both sizes at 120 m/s and at 60 m/s.
+- [ ] Scope: a bright blip is never dimmed by a dim one drawn over it; brackets stay visible on top of a blip.
+
+**2 players:**
+- [ ] Host and client both see the same Boarding timer. Client joins at once after Play: the timer is 3:00 on both. Join late (more than 3:00 into Boarding): see the finding about the instant late fee.
+- [ ] Client leaves during Boarding before anything is loaded: the host's timer grows to x1.25 with the elapsed time kept. After the first crate is in the hold, leave and rejoin: the timer does not change.
+- [ ] Both see the READY buzzer, the amber prompt and the same hold length; the second player pressing while the first holds uses the first press's hold.
+- [ ] Hits: both see the shatter at the same spot of the hull. Hazard pay shows once (100) on both statements.
+
+**With lag (200 ms, 5 % loss):**
+- [ ] Contact effects: the shatter still starts outside the hull and within about 0.4 s of the sound; no chunk in the cabin. The READY hold still completes once; the bar does not run past the server's hold by more than the margin.
+- [ ] `NavRock` steering at lag: the debug rock path is the same on the client within 2 m (it is steered every step for 1.5 s, so the client sees many small direction changes).
+
+**Late join:**
+- [ ] Join during Boarding with crates already loaded: the timer is not touched. Join in the middle of a field: the replicated debug rocks and the scope match the host.
+
+**Try to break it:**
+- [ ] Join and leave the client six times in the first 30 s of Boarding: no stuck timer, the log shows one "Crew size changed" line per change, only one late fee at most.
+- [ ] Disconnect the client in the same second the Boarding timer would run out, and the host's last crate goes in at the same moment: one late fee at most, no crash, Next step line right.
+- [ ] Disconnect the host's partner during the pre-flight signing, the launch, the cruise: no timer changes in those phases (only Boarding rescales).
+- [ ] Type `MissionStart` while the auto-start poll is waiting (first second): one mission, not two.
+- [ ] Throw crates at the READY button during the hold; hold READY then leave the game from the other player: the buzzer stops, the latched hold clears.
+- [ ] Wake the field with 2 players, disconnect one before the wake: 6 crossers instead of 8 (expected).
+- [ ] Shipping or packaged build: the Next step line never tells the player to type a command (finding 3 in the review).

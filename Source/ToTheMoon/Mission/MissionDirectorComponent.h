@@ -193,6 +193,9 @@ private:
 	 */
 	float SoloTimerMultiplier = 1.0f;
 
+	/** Server: a crew-size rescale that shortens a running timer always leaves at least this many seconds. */
+	static constexpr float RescaleMinRemainingSeconds = 30.0f;
+
 	/** Client: what we last broadcast, so OnRep only fires events for real changes. */
 	EMissionPhase LastSeenPhase = EMissionPhase::None;
 	int32 LastSeenPhaseSerial = 0;

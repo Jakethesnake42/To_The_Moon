@@ -940,7 +940,12 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 	{
 		// Never blank: say there is no run (a level without a Ready button, or a run that finished)
 		const bool bDone = Director && Director->GetPhaseState().Phase == EMissionPhase::Complete;
+#if UE_BUILD_SHIPPING
+		// MissionStart is compiled out of Shipping: never point a player at it
+		OutLines.Add(bDone ? TEXT("Run complete: waiting for the next run") : TEXT("Waiting for the next run"));
+#else
 		OutLines.Add(bDone ? TEXT("Run complete: type MissionStart for the next run") : TEXT("No mission running: type MissionStart"));
+#endif
 		return;
 	}
 	const AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC);
