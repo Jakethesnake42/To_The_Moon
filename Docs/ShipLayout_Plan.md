@@ -560,16 +560,18 @@ the new ship, with a crate the crew forgot to strap).
 17. The pillbox: E on a cabin ladder snaps you in; heat, not ammo; mediums split into smalls; no cash per rock; not a
     damage zone in its first version.
 
-## 16. Open questions for Jake
+## 16. Jake's answers (17 Dec 2026)
 
-1. **A centre engine too?** The plan has only the two engines under the wings, with the door between them. Do you want a
-   third, smaller main engine above the door?
-2. **Which seat flies?** Pilot on the left and copilot on the right (the airliner habit), or the other way round?
-3. **Should the copilot be able to fly** (a second yoke and an "I have control" handover), or only spot and press buttons?
-   The plan says spot only for now.
-4. **The cockpit door:** a plain door that passengers can't open (plan), or a lockable door with a LOCK button for the
-   pilot?
-5. **How pointed is the nose?** A shuttle-style rounded point (plan), or a sharper 60s rocket cone?
-6. **Venting a loose crate out of the back:** is "warned, and it only goes if the flying slides it out" the right amount of
-   danger, or should the CYCLE refuse until the hold is strapped?
-7. **The pillbox:** bought from the shop once unlocked (plan), or a reward for a mission?
+Jake confirmed every default:
+1. **Engines:** only the two under the wings. No centre engine.
+2. **Seats:** pilot on the left, copilot on the right.
+3. **Copilot controls:** spot plus AUTO, the radar range and the status lights. No yoke for now.
+4. **Cockpit door:** a plain sliding door that passengers can't open.
+5. **Nose:** a rounded, shuttle-style point.
+6. **Loose crates when cycling:** a warning only. A crate only goes out if the flying slides it out.
+7. **Pillbox:** bought from the shop once it is unlocked.
+
+## 17. Calls after the art brief (17 Dec 2026, Claude)
+- The art-director's ten layout calls in `Docs/ArtStyle.md` question 18 are accepted.
+- **Luggage rack:** it moves to the cabin's port wall, forward of the EVA corner (suit locker bay 1,300), and the seat rows shift forward to make room. Seat rows sit 50 cm either side of each bay centre, so the twin-porthole cabin segments line up. The aft starboard corner stays clear for the L2 CYCLE panel twin and the stage 9 spot on bulkhead A.
+- **Seated look limits:** at least ±80° yaw and -45° to +50° pitch, so both seats can read the roof-hung Hull Status Board.

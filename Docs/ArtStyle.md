@@ -71,8 +71,10 @@ upholstery (orange, teal, red); wood veneer and chrome trim; warm practical ligh
 The cabin is the promise (comfy lounge, bar, stripes); the cargo hold and the cockpit's tape-patched corners are
 the reality.
 
-**The shuttle, from the board:** a winged shuttle silhouette (07) dressed as 60s retro-future (05, 06): bulbous
-nose, rows of lit portholes, a big tail fin, cream hull, an orange livery stripe (01) and stencilled fleet numbers.
+**The shuttle, from the board:** a winged shuttle silhouette (07) dressed as 60s retro-future (05, 06): a pointed
+shuttle nose with a rounded point and a slanted windshield on top, rows of lit portholes, delta wings aft with the two
+engine pods under them, a big tail fin, one rear door, cream hull, an orange livery stripe (01) and stencilled fleet
+numbers. Symmetrical, about 26 m. (Ship layout redesign, Jake 17 Dec 2026; see "Ship layout (L1-L3)".)
 
 **The crew suit, from the board:** one-piece jumpsuit, egg-shaped bubble helmet with ear discs (08), chest plate,
 utility belt, contrasting gloves, boots and knee pads, optional twin-tank pack (09). Company colors: Shuttle
@@ -151,7 +153,7 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   Go Green, and an instrument row under the glare shield (hull, speed, the course ball, radar, fuel). The course ball is
   a 60s attitude ball: Earth Sky over Walnut, an orange "line", and a fixed "G" badge (the gopher) to keep on it. Full
   spec, sizes and the console layout: `Docs/Art/FlightDeck_Brief.md`. **[art-director, 16 Dec 2026]**
-- **Hull Status Board and hull dial (F3):** above the windshield, a 60s light-up mimic board: chrome bezel, Ink face, the
+- **Hull Status Board and hull dial (F3):** above the windshield (since L1: hung from the roof behind its top), a 60s light-up mimic board: chrome bezel, Ink face, the
   ship drawn nose-up in a thin Regolith line, one jewel lamp per damage zone on the drawing. The hull dial is the third
   face of the speed and fuel family, red at the empty end marked TOW. Spec: `Docs/Art/DamageZones_Brief.md`.
   **[art-director, 16 Dec 2026]**
@@ -160,6 +162,12 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   in a small annunciator bar on the glare shield, right of centre, where the pilot's eye already is while flying by the
   window. Direction lamps point inward (where the rock comes from), never the way to steer. The throttle shafts are 16 cm
   so the grip clears the scope. Spec: `Docs/Art/AsteroidField_Brief.md`. **[art-director, 16 Dec 2026]**
+- **Two seats (ship layout, decided by Jake 17 Dec 2026):** the cockpit is its own room behind a plain sliding door. The
+  pilot sits on the left (port) with the yoke, the course ball and the reticle on their own axis; the copilot sits on the
+  right, with no yoke (a taped DUAL CONTROLS / OPTIONAL EXTRA card instead). The console is the F1 console widened for two,
+  with the throttle and AUTO on a centre pedestal between the seats, the radar in the middle of the hood row, and the threat
+  and crew bars side by side in the middle of the glare shield. The pilot's cushions are Shuttle Orange, the copilot's Cabin
+  Teal. The Hull Status Board hangs from the roof just behind the windshield's top. Spec: `Docs/Art/ShipLayout_Brief.md`.
 
 ## Planets and destinations
 
@@ -443,9 +451,9 @@ Spec: `Docs/Art/EVA_Brief.md`. **[art-director, 17 Dec 2026]** Jake can overrule
   (202 grey) on Hull Cream (235) is too close, and a lit tube's shaded side falls to the hull's value, so anything yellow that
   must be found on the cream hull sits on a Panel Slate underline or disc (rails: a 16 cm track; the door wheel: a slate
   disc). The dense teal bands make the rail a yellow-teal dash that reads on cream and on space wherever the tube is seen.
-- **The ship's nose is rounded, never a flat box face.** Where a flat face is needed (the windshield's cab face), its edge
-  meets the hull in a big fillet (r 60 on the shuttle) and the chin blends into it, so the front still reads as the 60s
-  bullet nose. **[art-director, 17 Dec 2026, render review]**
+- **The ship's nose is rounded, never a flat box face.** Since the ship layout redesign this means the shuttle nose cone:
+  smooth, a slanted windshield on top, the rounded point drooping low (see "Ship layout (L1-L3)"). The flat cab face with an
+  r 60 fillet retires. **[art-director, 17 Dec 2026]**
 - **Frost and ice are separate crystals** (Starlight six-point flakes on an Earth Sky film with a jagged edge), never a solid
   ring; a clear area is round, never star-shaped.
 - **Outside tools have their own body colours, never Hull Cream** (the shadow-board halo colour): mallet Walnut Veneer, rivet
@@ -460,10 +468,37 @@ Spec: `Docs/Art/EVA_Brief.md`. **[art-director, 17 Dec 2026]** Jake can overrule
   shade side at least 110, space still Deep Space; the same plate seen from a porthole and from a rail within 20 grey.
 - **The glass exception widens** (`M_Windshield_Glass`, body opacity 0, glint strips): the suit's bubble helmet, the airlock
   inner door's porthole, see-through hull portholes and the tug's bubble.
-- **The airlock is a bolted-on module** (a cream blister with a rivet seam, a hazard-striped round hatch and AIRLOCK (NEW!)):
-  the landmark for "home" outside. The outer hatch's striped ring is the busiest pattern on the exterior on purpose.
+- **The rear door is "home" outside** (was: the bolted-on airlock blister, retired by the ship layout redesign): a
+  Hi-Vis / Ink hazard band and a crooked chrome rivet row round the cargo door, AIRLOCK / CARGO above it, the blue home lamp,
+  and a taped NOW WITH AIRLOCK! sticker. The band is the busiest pattern on the exterior on purpose.
 - **Suits are numbered 1 and 2** and carry a Cabin Teal stripe where the player colour will go (open question 17).
 - **No new palette cells** (one conditional: `SignalBlue_Lamp`, cell 27, only if the CREW OUT lens fails its lamp test).
+
+### Ship layout (L1-L3)
+
+Spec: `Docs/Art/ShipLayout_Brief.md`; plan: `Docs/ShipLayout_Plan.md`. **Decided by Jake (17 Dec 2026):** symmetrical ship,
+one rear door, the hold is the airlock, two engines only (pods under the wings at the back), bigger windows you can see out
+of, the cockpit its own room with a copilot seat (pilot on the left, no copilot yoke, a plain door), a pointed shuttle nose
+with a rounded point and a slanted windshield, a capped roof mount for the pillbox (bought from the shop), loose crates warned
+not refused. **Art calls [art-director, 17 Dec 2026]**, Jake can overrule any (open question 18):
+- **The straight wall is 150 cm** (was 140), crown 350 inside, 370 outside, so the bigger portholes fit under the zone panels.
+- **Portholes are real windows:** 64 cm of clear glass (the glass exception) in a 76 cm chrome ring with a Panel Slate reveal,
+  centre 108 cm. The slate reveal, not the chrome ring, is what makes a porthole read on cream (208 on 235 is too close).
+- **The nose droops** to a rounded point near floor level, so from a seated eye it stays under the line 10 degrees below
+  level: the nose is a cream "bonnet" at the bottom of the view and never covers the reticle.
+- **The windshield is clear and slanted** (50 degrees from vertical; front panes 90 x 100, side panes 60 x 50), framed in
+  chrome with a slate reveal. Nothing (rails, junk except the tray, glints, bars, the board) sits in the middle 60 cm of
+  either front pane.
+- **The cabin is the promise, the hold the reality:** cabin ribs cream with chrome caps, a walnut dado and an orange aisle
+  runner with teal edges; the hold keeps slate ribs and tie-downs. The cockpit carries the cabin's finish.
+- **The copilot's chair is the pilot's with Cabin Teal cushions** (orange = captain), so the captain's seat is found at once.
+- **The rear door is home** (see EVA above); the pillbox roof cap reads FUTURE OPTION / SOLD SEPARATELY until bought.
+- **Eight gags on the whole ship, no more:** DUAL CONTROLS / OPTIONAL EXTRA, CO-PILOT / ALSO WHOEVER, NOW WITH AIRLOCK!, the
+  crooked rivets, FUTURE OPTION / SOLD SEPARATELY, the NOT YET. SEE SALES. hatch, the CREW ONLY knock sign, and the suit
+  locker parked in front of a window.
+- **Rails reach 27 m:** every outside job within 27 m of rail path from a rear-door D-ring (tether 30 m) and within 60 cm of
+  a rail.
+- **No new palette cells.**
 
 ## Shape language
 
@@ -562,10 +597,9 @@ Spec: `Docs/Art/EVA_Brief.md`. **[art-director, 17 Dec 2026]** Jake can overrule
    sticker only. See "Passenger mood colors". Jake can still overrule it.
 6. **Space-sick colour.** The mood table asks for "a green swirl", but the only green is Go Green (reserved: safe,
    buckled). Add a sickly non-reserved green swatch when space-sickness is built, or draw the swirl in Ink on Hazard Red?
-7. **One pilot seat or two.** "Cockpit" above says two seats around a central console. The F1 flight deck
-   (`Docs/Art/FlightDeck_Brief.md`) has one pilot seat on the centre line, because the yoke, the course ball and the
-   painted docking reticle all need the pilot in the middle. Add a second seat (co-pilot, spotter or gunner) behind or
-   beside it later, or keep one?
+7. ~~One pilot seat or two.~~ Decided by Jake, 17 Dec 2026: two seats side by side, the pilot on the left with the yoke,
+   the course ball and the reticle on their axis; the copilot on the right with no yoke. See "Cockpit" and
+   `Docs/Art/ShipLayout_Brief.md`.
 8. **Where is the engine bay?** The levels have no engine room. `Docs/Art/DamageZones_Brief.md` puts the engine bay's
    inside face (junction box, hot vent, fire) on the aft bulkhead, starboard of the cargo door, as wall dressing. Keep
    that, or should game-designer add an engine room (a door off the hold) later?
@@ -603,7 +637,19 @@ Spec: `Docs/Art/EVA_Brief.md`. **[art-director, 17 Dec 2026]** Jake can overrule
     thruster keeps a crumple and a splint; the Recovery Tug comes with a butterfly net. The exterior hull did not exist, so
     the brief also specs it (cream fuselage, delta wings with pods at the tips, swept fin, one nozzle above the cargo door,
     the mast on the spine over the flight deck, fleet number GS-112 as a placeholder). All in `Docs/Art/EVA_Brief.md`.
+   (Since 17 Dec 2026 the ship layout redesign replaces the blister, the 2 m hatch, the EVA station by the door, the wingtip
+   pods, the centre nozzle and the mast's place; the rest stands. See question 18.)
 17. **Player colours.** "A colour stripe or helmet tint per player" has no swatches yet, and F6 adds two suits. Until
     decided, suits are numbered 1 and 2 and carry a Cabin Teal stripe where the player colour goes. Pick four player colours
     (they must avoid the reserved colours and read on Shuttle Orange, Hull Cream and Deep Space), or tie the colour to the
     suit number?
+18. **Ship layout art calls (17 Dec 2026, overrule any):** the straight wall rises to 150 cm; portholes 64 cm clear glass in
+    a 76 cm ring; the nose droops to a rounded point near floor level (the plan said "a little below the centre line") so it
+    never hides the reticle; front windshield panes 100 along the slope (the plan said 70, which only reaches 19 degrees up);
+    the glare shield slopes 10 degrees down to the glass; the HULL dial moves right of the centre radar; the threat and crew
+    bars sit side by side in the middle of the glare shield; the Hull Status Board hangs from the roof behind the glass top,
+    face 30 degrees down (each seat looks about 36 up and 57 toward the middle to read it; the fallback is a narrower board
+    on the glare shield, which would hide the inner edge of both panes); seats 116 cm apart; copilot cushions Cabin Teal;
+    the cabin zones on different bays (port 1,500, starboard 1,700); the EVA corner in the cabin (locker on the port wall,
+    reels on bulkhead A); the built 100 cm inner door reused, opening into the cabin; pods r 34 (the plan said 40, which
+    hangs them under the belly). All in `Docs/Art/ShipLayout_Brief.md`.

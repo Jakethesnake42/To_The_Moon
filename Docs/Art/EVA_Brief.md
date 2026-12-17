@@ -1,5 +1,7 @@
 # Art brief: the airlock and outside repairs (milestone 4F, stage F6)
 
+> **Ship layout redesign (17 Dec 2026):** parts of this brief are superseded by `Docs/Art/ShipLayout_Brief.md` (stages L1-L3: the 26 m symmetrical ship, one rear door, the hold as the airlock, the two-seat cockpit). Each affected section starts with a **Superseded** note; where the two disagree, ShipLayout_Brief wins. Built meshes not named in a note are unchanged.
+
 **For:** pipeline-artist (meshes, textures, placeholder sounds). Also read by gameplay-coder (states, sockets, lamp
 logic, FX parameters, the HUD looks), physics-netcode (collision, masses, the hatch opening, rails, the hull shape) and
 editor-operator (placement, the rail network, Niagara, exposure outside, the in-game checks).
@@ -47,6 +49,8 @@ everything the five jobs touch; **F6c** the tug. Each block can be imported and 
 
 ## Calls made in this brief (Jake away; each is recorded in `Docs/ArtStyle.md` "EVA (F6)" and can be overruled)
 
+> **Superseded (ship layout, 17 Dec 2026):** call 1 (the blister) and call 3 (the EVA station by the door) are replaced: no blister, the rear door is the outer hatch, and the EVA corner is in the cabin (ShipLayout_Brief call 12). Call 2 stands (the door is reused, moved to bulkhead A). Call 16 is replaced: the crew bar sits in the middle of the glare shield, right of the threat bar from the pilot's seat (ShipLayout_Brief section 8).
+
 1. **The airlock is a bolted-on module.** From outside it is a cream blister on the port flank with a seam of chrome
    rivets, a hazard-striped round hatch and an **AIRLOCK (NEW!)** stencil: an aftermarket extra the airline bolted on.
    The joke, and a landmark: "home" is the lump with the striped ring.
@@ -88,6 +92,8 @@ everything the five jobs touch; **F6c** the tug. Each block can be imported and 
 16. **The CREW OUTSIDE bar mirrors the threat bar** on the glare shield, left of centre, and no HUD panel may cover it.
 
 ## Where it all goes
+
+> **Superseded (ship layout, 17 Dec 2026):** replaced by ShipLayout_Brief section 13 (inside placement map) and "L2 art". There is no airlock room or AF frame any more; the hold is the airlock.
 
 Two frames, both Blender cm, +Z up, the **same orientation**: **+X toward the nose (world -Y), +Y to starboard (world
 +X)**. Port is -Y. (A proper rotation; Unreal flips Y on import as usual: check every placement with the render in 20.4
@@ -159,6 +165,8 @@ a 200 cm round hatch fits.
 
 ### 1. The airlock room: `SM_Airlock_Room`
 
+> **Superseded (ship layout, 17 Dec 2026):** dropped. `SM_Airlock_Room` is kept on disk but not placed; its vent grilles return as `SM_Ship_VentGrille` on the hold crown (ShipLayout_Brief "L2 art").
+
 **Purpose:** the small room between the hold and space. It must read as "the dangerous door" from the hold, and as "home"
 from outside.
 **Style:** the hold's cream ribbed look, tighter and more mechanical: a slate floor grating, chrome trim, a big round
@@ -188,6 +196,8 @@ sill (202 / 27) reads from the inner door.
 a straight walk from the inner door to the hatch sill.
 
 ### 2. The inner wheel door: frame, leaf, wheel, porthole and frost
+
+> **Superseded (ship layout, 17 Dec 2026):** kept as built, moved to bulkhead A (`SM_Ship_BulkheadA` socket `InnerDoor`) and turned round so the leaf opens into the cabin (the pressurised side); the AIRLOCK sign is on the cabin face, the frost on the hold side. Rebuild the frame without the arc cheeks (ShipLayout_Brief section 3).
 
 **Purpose:** the seal between the hold and the room. Hold Use 2 s on the wheel to seal or unseal; seen from both sides.
 **Style:** a chunky stadium door in a deep chrome-lipped frame, a big Hi-Vis wheel, a porthole at eye height.
@@ -239,6 +249,8 @@ twin CYCLE panel.
 
 ### 3. The outer hatch: `SM_Airlock_OuterHatch_Frame`, `_Leaf`
 
+> **Superseded (ship layout, 17 Dec 2026):** dropped: the rear cargo door is the outer hatch. The frame and leaf are kept on disk, unused. The home lamp moves to the rear door ring (`SM_ShipExt_RearDoorRing` socket `HomeLamp`).
+
 **Purpose:** the door to space. The biggest round shape in the room, and from outside the striped ring that means "home".
 **Pivot (frame):** the hatch centre on the outboard wall's room face, AF (20, -275, 125), +X out of the hatch (toward space,
 AF -Y), +Z up.
@@ -276,6 +288,8 @@ open, which is the "open" read from outside.
 
 ### 4. The CYCLE panel: `SM_Airlock_CyclePanel`, `SM_Airlock_CycleButton`, the lenses
 
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept. The panel goes on the hold's port wall in bay 100 by the rear door, its twin on bulkhead A's cabin face; it gains a fourth lens seat, LOOSE CARGO, orange, steady (ShipLayout_Brief "L2 art").
+
 **Purpose:** one big button and a three-lamp ladder. Placed twice: in the room by the hatch (aft wall), and on the hold
 side by the inner door.
 **Pivot:** the back plate's centre on the wall, +X out of the wall, +Z up. The same mesh both places.
@@ -312,6 +326,8 @@ at the hold's; SEALED / CYCLING / OPEN are told apart in grey by shape.
 
 ### 5. The hull plate rack and the hull plate: `SM_Airlock_PlateRack`, `SM_Tool_HullPlate`
 
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; the rack and the tool board go on the hold's port wall in bay 100.
+
 **`SM_Airlock_PlateRack`** (fore wall, floor level): pivot at its floor centre against the wall, +X out of the wall, +Z up.
 A `PanelSlate` floor tray 110 W x 22 D x 8 H with four slots (chrome divider rods r 0.8, 10 tall, every 5 cm across the
 depth), a `HullCream` back panel 110 x 100 (1 off the wall) so slate plates read on it, and a stencil on the tray front:
@@ -342,6 +358,8 @@ to face the hull (0.2 s), and in snap range (40 cm, 30 deg) it snaps flush.
 **Grey:** slate (82) on the cream hull (235): 153 apart; the cream stencil and Hi-Vis handles (202) read on the slate.
 
 ### 6. The EVA station: suit locker and tether reels
+
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; the layout changes. The suit locker stands on the cabin's port hull wall in bay 1,300; both reels move off the locker ends onto `SM_TetherReel_WallMount` plates on bulkhead A's cabin face, port of the door, under the viewing window (ShipLayout_Brief call 12 and section 13).
 
 **`SM_SuitLocker`** (bay -700, port, floor-standing):
 **Purpose:** two suits, found at a glance, and "a suit is missing" read from across the hold.
@@ -395,6 +413,8 @@ going out".
 the drum is seen turning when the line pays out.
 
 ### 7. D-ring, tether and hook: `SM_Airlock_DRing`, `SM_Tether_Segment`, `SM_Tether_Hook`
+
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; the two D-rings go on the rear door's jambs inside, port and starboard, at Z 135 (ShipLayout_Brief "L2 art").
 
 **`SM_Airlock_DRing`** (two on the fore wall by the hatch, AF (125, -250, 135) and (125, -250, 100), each facing into the
 room): pivot at the base plate's centre on the wall, +X out of the wall, +Z up. A `ChromeTrim` base plate r 8 x 1.5 with
@@ -478,6 +498,8 @@ round an `Ink` strip 0.24 x width wide, 0.075 x height tall, corner r 10 px:
 
 ### 9. Grab rails: `SM_GrabRail_*`
 
+> **Superseded (ship layout, 17 Dec 2026):** the pieces and the Review 1 frame and grey rules stand. The network table and the 22 m reach rule are replaced by ShipLayout_Brief section 12: the network starts at the rear door, and every job is within 27 m of rail path from a D-ring (tether 30 m). The arc helper's centre moves to Z 150.
+
 **Purpose:** the safe way round the outside. Found against the stars and the hull mid-chaos, in grey.
 **Style:** chunky playground-yellow rails standing off the hull on slate posts, each on a dark slate track, with teal bands
 (call 4).
@@ -527,6 +549,8 @@ rail alone reads (202 against 24).
 the flank rails lead the eye home; at a junction the chrome ball is seen.
 
 ### 10. The exterior hull (built here: the rails, the jobs and the porthole views need it)
+
+> **Superseded (ship layout, 17 Dec 2026):** replaced by ShipLayout_Brief section 11, except `SM_ShipExt_Fin` (placed 10 cm higher), `SM_Antenna_Dish`, the cable and the outer zone plates (re-placed at the new bays, Z 200). `SM_ShipExt_AntennaMast` keeps its geometry, pivot rebuilt at its base, at HF (450, 0, 370). `_Nose`, `_AirlockBlister` and `_Nozzle` retire; `_Hull`, `_Wing` and the thruster pods are rebuilt.
 
 **Purpose:** the shuttle the crew climbs on. It must match the inside (same bays, same zones; DamageZones section 9) and the
 Hull Status Board's drawing (thrusters on the wingtips, the antenna on the spine forward of the cabin, the engine at the
@@ -580,6 +604,8 @@ m out (adrift): the blister's striped ring, the fin and the rails read in grey. 
 (engine at the tail, pods on the tips, mast forward on the spine): no board change needed.
 
 ### 11. The CREW OUTSIDE bar: `SM_FlightDeck_CrewBar` and its lenses
+
+> **Superseded (ship layout, 17 Dec 2026):** mesh kept; the console socket `CrewBar` moves to deck (-8, -20, 105.4) on the widened console (ShipLayout_Brief section 8).
 
 **Purpose:** the pilot always knows someone is outside (steady blue), and knows at once when someone is adrift (red, 1 Hz,
 buzzer).
@@ -743,6 +769,8 @@ shows `_Riveted` for a riveted zone (as F3, unchanged) and `_Intact` for a bange
 
 ### 16. The outer zone plate states: `SM_ZoneOut_Plate_*`
 
+> **Superseded (ship layout, 17 Dec 2026):** meshes kept; the plates sit at the new bays (Hold port 1,100, CabinPort port 1,500, CabinStarboard starboard 1,700) at Z 200 (ShipLayout_Brief section 10).
+
 All at the outer plate's pivot (section 10), siblings, show one. Hard-edged, flat-shaded damage; the shapes mirror the
 inside panels (DamageZones section 9 rule 2).
 
@@ -768,6 +796,8 @@ out: a faint chalk loop. Each told apart from 4 m on the rail.
 
 ### 17. Thruster pods: bend back and bolt
 
+> **Superseded (ship layout, 17 Dec 2026):** the pods are rebuilt as the main engines under the wings (240 long, r 34, Y +-310, nozzle mouth at X -80; ShipLayout_Brief section 11). The bend-and-bolt states, collar, splint and bolts stand, on the new `Kink` socket.
+
 | State | What shows | Build |
 | --- | --- | --- |
 | Intact | `_Root`, `_Tip` at 0 deg | section 10 |
@@ -788,6 +818,8 @@ the slate splint on the cream pylon.
 screens; no jump when the angle reaches 0.
 
 ### 18. The antenna mast and the dish
+
+> **Superseded (ship layout, 17 Dec 2026):** states stand; the mast moves aft to HF (450, 0, 370).
 
 **`SM_Antenna_Dish`** (10 kg, a grabbable prop when Broken; seated otherwise): a 60s radar dish.
 **Pivot: the seat point:** the bottom of its spigot, which sits on the mast's `DishSeat`; +Z up the spigot (toward the dish),
@@ -825,6 +857,8 @@ crosshair, so you aim the spigot into the cup.
 orange key and notch (145) are the "line it up" read at arm's length.
 
 ### 19. The nose and the nozzle
+
+> **Superseded (ship layout, 17 Dec 2026):** the nose states move onto `SM_ShipExt_NoseCone` (the `Dent` on the starboard shoulder, `PlateSeat_Out` / `Hole_Out` / `JobPoint` over the copilot's front pane). The nozzle states retire with the centre engine: EngineBay Scorched outside is `SM_Decal_Scorch_Wall` on the flat engine bay plate (ShipLayout_Brief section 10).
 
 - **Junk (F3 meshes `SM_Zone_Junk_Tray`, `_Tape`, `_Foil`):** add two sockets to each, geometry unchanged: `PeelEdge` (the
   edge the piece hinges on while it is scraped: the tray's bottom edge, the tape's lowest loop, the foil's left edge; +Y
@@ -1049,6 +1083,8 @@ porthole and the tug's bubble (ArtStyle "EVA (F6)": the glass exception widens t
 
 ## Build plan for pipeline-artist
 
+> **Superseded (ship layout, 17 Dec 2026):** item 3's `CrewBar` socket position is replaced (see section 11's note).
+
 1. **New section "12. EVA"** in `build_first_playable.py` (`SECTION = 'EVA'`, `--only EVA`), in three blocks you can export
    apart (`--only EVA --part a|b|c` if that helps): **a** the room set, lenses, panel, rack, hull plate, D-ring, locker and
    suit-on-hook, reels, tether, suit parts, rail kit, the exterior hull set, pods' root and tip, mast, dish and cable, the crew
@@ -1153,6 +1189,8 @@ For game-designer / gameplay-coder, not blocking the build: a second wrench on t
 Should) waits for stage 11.
 
 ## Review 1: F6a renders (art-director, 17 Dec 2026)
+
+> **Superseded (ship layout, 17 Dec 2026):** fix 1's frame rule stands for every rail on the new network. Fix 4 (round the cab face) is superseded by the new nose cone (ShipLayout_Brief section 11). Fixes 2, 3 (rebuilt for the r 32 hold portholes in L2), 5-10 stand.
 
 Renders `Art/FirstPlayable/Renders/20_EVA_Airlock`, `21_EVA_Suit`, `22_EVA_Exterior` (+ `_Gray`), against this brief and
 `Docs/ArtStyle.md`. The values above are already updated to these rulings.
