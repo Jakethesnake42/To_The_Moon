@@ -580,3 +580,28 @@ Jake confirmed every default:
 - **Luggage rack moves to the hold** (supersedes the section 17 rack spot). The 2.0 x 1.56 m rack blocked the cabin aisle on the port wall (NavMesh failed for every seat). Checked bags ride in the hold, like a real airline. It goes along the starboard hold wall at the forward end, clear of the cargo tie-down rails, the portholes, and the walking line to the inner door. Bags racked on it count as secured: they don't light LOOSE CARGO and don't slide out when the hold is vented. A bag left on the floor is loose like any crate. Economy note: the bag walk is shorter than the cabin-rack timing in the layout pass, so the 220 s mixed boarding has slack. No number changes.
 - **Pods clear the dock.** In the first placement the underwing pods hung 80 cm aft of the hull's aft face and sank into the dock deck and berth. The pods move forward so no part is aft of the aft face, and they must clear the dock deck, depot berth deck and berth hull rails.
 - **Nose job reach.** The nose cone's JobPoint / PlateSeat_Out measured 27.3 m along the rails from the nearest D-ring, over the 27 m rule. It moves aft on the cone (or a rail stub extends) so the path is within the 27 m rule (final: 26.83 m, still over the inside hole on the copilot pane).
+
+## Review and playtest checklist for Jake (reviewer-qa, 17 Dec 2026, reading only)
+
+Reviewed `git diff 92472d8..HEAD -- Source`. No must-fix found. Known limits (accepted): the drawn tether line clips the fin root, mast and wing in rare spots; the engine bell is not a wrap obstacle; `NavRock` pod aim to check; the reel actors tick about 0.7 ms.
+
+**Solo (a few minutes)**
+- [ ] Walk nose to tail: cockpit (two seats, console, pedestal), cockpit door, cabin, inner door, hold with the luggage rack on the starboard wall, rear door. Nothing blocks the aisle; every seat is reachable.
+- [ ] Shut and open the cockpit door; stand in the doorway and try to shut it (refused). Sit in the pilot seat, get up, sit in the copilot seat: press AUTO and turn RANGE, read the panel and the board overhead, get up with Space.
+- [ ] Suit up at the cabin locker, seal the inner door, clip on at a rear-door D-ring, CYCLE out in Flight: the hold depressurises (5 s), the rear door opens, no draft. Climb out, walk the rails to the nose and both wings, hold R to come back (you slow down at the door), CYCLE in.
+- [ ] CYCLE on the pad and while docked: refused with a line. Door button in Flight: opens refused, closes allowed; latch lever: unlatch refused.
+
+**Two players, with lag (200 ms), client outside**
+- [ ] Both seated at once (pilot and copilot) on a run with rocks: the copilot calls them, presses AUTO; both screens agree on lamps and the board.
+- [ ] Client goes out, climbs the flank and the crown, the host banks hard: thrown off, bounces at the end of the 30 m line, no snapping. The line goes round the hull, not through it (apart from the known clips).
+- [ ] Host cranks the reel, client braced: LINE JAMMED. LOCK holds the length.
+- [ ] A passenger run: a passenger knocks on the shut cockpit door; a passenger wandering into the hold blocks the CYCLE ("unsuited person in the hold").
+- [ ] DOORS & AIR lamps and the CYCLE panel lamps match on both screens (REAR DOOR, INNER DOOR, HOLD, LOOSE CARGO).
+
+**Try to break it**
+- [ ] Leave one crate loose in the hold and CYCLE out: warning on every screen, LOOSE CARGO lit, the crate stays; bank hard with the door open: it can slide out and is billed "Lost overboard". A bag on the luggage rack stays put; a bag on the hold floor is loose.
+- [ ] Skip the latch, launch, open-door pop: the draft reaches the cabin; with the inner door sealed only the hold drafts. A hole in the Hold while vented: no pull; after CYCLE in the leak pulls again.
+- [ ] Rocks: hit each pod, a wing, the fin and the cone (`NavRock`); the zone is the one you aimed at (pod aim is the one to check).
+- [ ] Dock with someone outside: reeled in, set down in the hold clear of the cart. Start a new mission (debug) with someone outside and suited: they are set down, the suit goes back in the locker, no one is stuck or on top of the cart.
+- [ ] Drop the client while outside, while seated in the copilot seat, and while holding the locker: the suit returns, the seat frees, the line frees, the hatch can shut. Late-join into a cycled-out hold: the door and lamps show the right state.
+- [ ] Two players suit up for the last suit at once; two players press CYCLE together; one presses the door button while the other presses CYCLE.

@@ -13,7 +13,7 @@
  *  line (AUTO, speed, fuel, hull, CREW OUTSIDE); Space or Use on nothing gets up; the server gets you up if you are pushed
  *  60 cm out of it or drop. One person per seat; the pilot seat stays the only one that flies.
  *
- *  Server: who is seated (APilotSeat's replicated state and watchdog). Owning client: camera, look limits (+-80 yaw,
+ *  Server: who is seated (APilotSeat's replicated state and watchdog). Owning client: camera, look limits (+-110 yaw,
  *  -45 to +50 pitch, default -8), the Space key. Every machine: the seated pose.
  *  Mesh: /Game/Art/FirstPlayable/Meshes/SM_FlightDeck_CopilotSeat (soft; until it is imported the pilot seat's mesh stands
  *  in, with the brief's eye and stand-up points). Place it at the console's CopilotSeat socket (AFlightDeckConsole's
