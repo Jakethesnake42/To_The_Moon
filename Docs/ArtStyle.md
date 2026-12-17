@@ -129,8 +129,10 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   `#6FA8DC`, Alien Purple `#A07CC5`, Alien Yellow `#F3E37C`, Alien Orange `#F4A261`. They are softer than the
   reserved gameplay colors on purpose; skin is never used as a signal.
 - Low poly, smooth-shaded, around 3 heads tall so hands and expressions read from across the cabin.
-- Wearing the company uniform: Shuttle Orange jumpsuit, teal trim, 60s bubble helmet for EVA. Each player gets a
-  colour stripe or helmet tint so friends are easy to tell apart.
+- Wearing the company uniform: Shuttle Orange jumpsuit, teal trim, 60s bubble helmet for EVA. **Each player's EVA suit
+  has its own colour (decided by Jake, 17 Dec 2026):** the suit body in one of eight player colours (see "Player suit
+  colours") with contrasting trim on the gloves, boots and knee pads. The uniform inside the ship stays orange (open
+  question 19).
 - Customisation (a mission reward): head shape, skin tone, antenna, hats, badges, uniform variants.
 - **Passengers are humans only (decided).** Same low-poly style and proportions, dressed as 60s travellers (suits,
   hats, dresses, tour-group shirts) in muted versions of the palette, so the alien crew in their bright uniforms
@@ -168,6 +170,11 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   with the throttle and AUTO on a centre pedestal between the seats, the radar in the middle of the hood row, and the threat
   and crew bars side by side in the middle of the glare shield. The pilot's cushions are Shuttle Orange, the copilot's Cabin
   Teal. The Hull Status Board hangs from the roof just behind the windshield's top. Spec: `Docs/Art/ShipLayout_Brief.md`.
+- **Hull-camera monitor (decided by Jake, 17 Dec 2026):** a 60s portable TV (cream cabinet, chrome bezel, a 4:3 rounded
+  screen, HULL-O-VISION) on a cheek block at the pilot's left end of the console, with a channel knob (AUTO and four fixed
+  hull cameras: DOOR, TAIL, PORT, STBD). The feed follows the CRT rule: amber, posterized, scanlined, 160 x 120 at 10 fps.
+  The cameras are little 60s studio cameras with a lens turret. Spec: `Docs/Art/EVA_Brief.md` section 23.
+  **[art-director, 17 Dec 2026]**
 
 ## Planets and destinations
 
@@ -236,6 +243,27 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
 | Ink | `#1B1B1F` | Text, decals, darkest shadows (never pure black) |
 | Chrome Trim | `#C9D1D9` | Trim strips, fins' edges, dial bezels (shiny roughness band) |
 | Walnut Veneer | `#8B5A3C` | Console and cabinet panels, the 60s living-room touch |
+
+### Player suit colours (Jake's eight, 17 Dec 2026)
+
+Identity only: never a signal, never lit, never blinking, never a gameplay shape. Each is shifted off the reserved colour of
+the same name. They live in their own strip `T_Palette_Player` (cells 0-7, satin 0.5), not in the main palette. Every suit
+pairs its body with a **trim** far from it in grey (gloves, boots, knee pads, crest edges), so black reads on space and white
+reads on the cream hull. A name on the HUD gets a colour chip before it; the text itself is never in the player colour.
+Spec: `Docs/Art/EVA_Brief.md` section 22. **[art-director, 17 Dec 2026]**
+
+| Cell | Name | Hex | Grey | Trim | Note |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Jet Black | `#26262E` | 39 | Starlight | Blue-black, satin; not Ink, not Deep Space |
+| 1 | Cherry Red | `#9C2335` | 62 | Starlight | Darker than Hazard Red |
+| 2 | Cobalt Blue | `#2E5AAE` | 87 | Starlight | Darker than Signal Blue |
+| 3 | Grape | `#A24D9C` | 101 | Starlight | Plum-leaning, apart from Cobalt for colour-blind players |
+| 4 | Avocado | `#6E8B2F` | 126 | Ink | Olive, far from Go Green's teal |
+| 5 | Shuttle Orange | `#FF7A2F` | 145 | Cabin Teal | The company suit and the default |
+| 6 | Harvest Gold | `#B89A3E` | 154 | Ink | Muted gold, never Hi-Vis |
+| 7 | Moon White | `#EEF1F5` | 241 | Ink | Cool white against the warm Hull Cream; its tether pair is Ink |
+
+Default order when nobody has picked: Shuttle Orange, Cobalt Blue, Moon White, Jet Black.
 
 ### Space and sky
 
@@ -471,7 +499,8 @@ Spec: `Docs/Art/EVA_Brief.md`. **[art-director, 17 Dec 2026]** Jake can overrule
 - **The rear door is "home" outside** (was: the bolted-on airlock blister, retired by the ship layout redesign): a
   Hi-Vis / Ink hazard band and a crooked chrome rivet row round the cargo door, AIRLOCK / CARGO above it, the blue home lamp,
   and a taped NOW WITH AIRLOCK! sticker. The band is the busiest pattern on the exterior on purpose.
-- **Suits are numbered 1 and 2** and carry a Cabin Teal stripe where the player colour will go (open question 17).
+- **Suits are numbered 1 and 2** (the locker bays) and take the wearer's player colour (see "Player suit colours"; was a
+  Cabin Teal stripe until Jake decided, 17 Dec 2026).
 - **No new palette cells** (one conditional: `SignalBlue_Lamp`, cell 27, only if the CREW OUT lens fails its lamp test).
 
 ### Ship layout (L1-L3)
@@ -639,10 +668,8 @@ not refused. **Art calls [art-director, 17 Dec 2026]**, Jake can overrule any (o
     the mast on the spine over the flight deck, fleet number GS-112 as a placeholder). All in `Docs/Art/EVA_Brief.md`.
    (Since 17 Dec 2026 the ship layout redesign replaces the blister, the 2 m hatch, the EVA station by the door, the wingtip
    pods, the centre nozzle and the mast's place; the rest stands. See question 18.)
-17. **Player colours.** "A colour stripe or helmet tint per player" has no swatches yet, and F6 adds two suits. Until
-    decided, suits are numbered 1 and 2 and carry a Cabin Teal stripe where the player colour goes. Pick four player colours
-    (they must avoid the reserved colours and read on Shuttle Orange, Hull Cream and Deep Space), or tie the colour to the
-    suit number?
+17. ~~Player colours.~~ Decided by Jake, 17 Dec 2026: each player's suit has its own colour, from red, yellow, green, blue,
+    purple, white, black and orange. Swatches in "Player suit colours"; spec in `Docs/Art/EVA_Brief.md` section 22.
 18. **Ship layout art calls (17 Dec 2026, overrule any):** the straight wall rises to 150 cm; portholes 64 cm clear glass in
     a 76 cm ring; the nose droops to a rounded point near floor level (the plan said "a little below the centre line") so it
     never hides the reticle; front windshield panes 100 along the slope (the plan said 70, which only reaches 19 degrees up);
@@ -653,3 +680,10 @@ not refused. **Art calls [art-director, 17 Dec 2026]**, Jake can overrule any (o
     the cabin zones on different bays (port 1,500, starboard 1,700); the EVA corner in the cabin (locker on the port wall,
     reels on bulkhead A); the built 100 cm inner door reused, opening into the cabin; pods r 34 (the plan said 40, which
     hangs them under the belly). All in `Docs/Art/ShipLayout_Brief.md`.
+19. **Player colours and the hull camera: art calls (17 Dec 2026, overrule any).** The eight swatches (each shifted off the
+    reserved colour of the same name); a light or dark trim on new rigid gloves, boots and knee pads; the colour only while
+    suited, with the uniform inside staying orange for everyone (**for Jake:** should the uniform also carry the player
+    colour, for example on the collar and cuffs, so friends are told apart inside the ship too?); the default order Shuttle
+    Orange, Cobalt Blue, Moon White, Jet Black; the hull-camera monitor on a cheek block at the pilot's left; four fixed
+    cameras with a selector and AUTO, not a following camera; the amber 160 x 120, 10 fps feed. All in
+    `Docs/Art/EVA_Brief.md` sections 22-23.
