@@ -11,6 +11,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DamageZones
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set InsideRepairs
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set HullExterior   (also EVA)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -36,6 +37,10 @@ gained a Flap socket, _Riveted lost its pucks; the windshield _Shattered gained 
 imports T_UI_FoamSplat (Textures/Icons, from build_repair_textures.py), and turns on "Used with Niagara Mesh Particles"
 on M_Toon_Master like DamageZones (skipped if already on). The Niagara systems are made in the editor (README "Inside
 repairs"). Run FlightDeck and DamageZones before it once (MI_Palette_Lamp, the F3 meshes).
+HullExterior and EVA (section 12, Docs/Art/HazardsEVA_Brief.md) import the outside hull damage states, the CREW
+OUTSIDE lamp, grab rails, the airlock, the EVA suit kit and the outside tools. The lit lenses use MI_Palette_Lamp, the
+helmet bubble M_Windshield_Glass (run FlightDeck before them once). EVA (and a full run) also makes MI_Crew_Suit
+(child of M_Pax_Placeholder, SwatchUV = Shuttle Orange) for the suited crew, if a PassengerBoarding run built the parent.
 """
 import csv
 import os
@@ -112,6 +117,26 @@ SETS = {
         'SM_Zone_WallPanel_Riveted', 'SM_Zone_WallPanel_Taped', 'SM_Zone_Windshield_Shattered',
         'SM_Zone_Windshield_Patched',
     ],
+    # Section 12 (Docs/Art/HazardsEVA_Brief.md): the outside hull, the CREW OUTSIDE lamp, EVA suit, airlock, EVA tools
+    'HullExterior': [
+        'SM_HullExt_Panel_Intact', 'SM_HullExt_Panel_Dented', 'SM_HullExt_Panel_Holed', 'SM_HullExt_Panel_Patched',
+        'SM_HullExt_Panel_Fixed', 'SM_HullExt_Decal_Scorch', 'SM_HullExt_Decal_Dent', 'SM_HullExt_ThrusterPod_Intact',
+        'SM_HullExt_ThrusterPod_Bent', 'SM_HullExt_AntennaMast', 'SM_HullExt_AntennaMast_Torn',
+        'SM_HullExt_AntennaDish', 'SM_HullExt_AntennaDish_Bent', 'SM_HullExt_EngineNozzle_Intact',
+        'SM_HullExt_EngineNozzle_Scorched', 'SM_EVA_GrabRail_Straight', 'SM_EVA_GrabRail_Corner90',
+        'SM_EVA_GrabRail_Tee', 'SM_Airlock_HatchWheel', 'SM_Airlock_OuterHatchFrame', 'SM_Airlock_OuterHatchLeaf',
+    ],
+    'EVA': [
+        'SM_FlightDeck_CrewOutsidePlate', 'SM_FlightDeck_CrewOutsideLamp_Off', 'SM_FlightDeck_CrewOutsideLamp_On',
+        'SM_EVA_Helmet', 'SM_EVA_HelmetBubble', 'SM_EVA_HelmetBand_1', 'SM_EVA_HelmetBand_2', 'SM_EVA_HelmetBand_3',
+        'SM_EVA_HelmetBand_4', 'SM_EVA_Backpack', 'SM_EVA_ChestBox', 'SM_EVA_Belt', 'SM_EVA_ToolLanyard',
+        'SM_EVA_TetherSegment', 'SM_EVA_TetherClip', 'SM_Airlock_TetherAnchor', 'SM_Airlock_InnerDoorFrame',
+        'SM_Airlock_InnerDoorLeaf', 'SM_Airlock_CyclePanel', 'SM_Airlock_Lamp_Sealed_Off',
+        'SM_Airlock_Lamp_Sealed_On', 'SM_Airlock_Lamp_Cycling_Off', 'SM_Airlock_Lamp_Cycling_On',
+        'SM_Airlock_Lamp_Open_Off', 'SM_Airlock_Lamp_Open_On', 'SM_Airlock_TetherReel', 'SM_Airlock_TetherReelDrum',
+        'SM_Airlock_PlateRack', 'SM_Airlock_SuitLocker', 'SM_Tool_Mallet', 'SM_Tool_PryBar', 'SM_Tool_Scraper',
+        'SM_Tool_RivetGun', 'SM_Tool_Rivet', 'SM_Tool_HullPlate',
+    ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -140,9 +165,12 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # F4 asteroid field: the lit threat-bar lenses (their legends sit on non-glow cells, so they stay dark)
          'SM_FlightDeck_RockLamp_On', 'SM_FlightDeck_CollisionLamp_On', 'SM_FlightDeck_ThreatArrow_On',
          # F5 inside repairs: the zap bolt (Starlight glow) and the amber HOLE-held board lens
-         'SM_FX_Bolt', 'SM_HullBoard_Lens_HoleHeld'}
+         'SM_FX_Bolt', 'SM_HullBoard_Lens_HoleHeld',
+         # Section 12 EVA: the CREW OUTSIDE lens, the lit airlock lenses, the chest box (its AIR OK lamp cell)
+         'SM_FlightDeck_CrewOutsideLamp_On', 'SM_Airlock_Lamp_Sealed_On', 'SM_Airlock_Lamp_Cycling_On',
+         'SM_Airlock_Lamp_Open_On', 'SM_EVA_ChestBox'}
 # The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.0 body -> 0.30 by vertex alpha for the glints).
-GLASS = {'SM_FlightDeck_WindshieldGlass'}
+GLASS = {'SM_FlightDeck_WindshieldGlass', 'SM_EVA_HelmetBubble'}   # + the EVA helmet bubble (section 12)
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).
 PAX_TINTS = {'MI_Pax_Regolith': 'Regolith', 'MI_Pax_SunsetHaze': 'SunsetHaze', 'MI_Pax_PanelSlate': 'PanelSlate',
@@ -389,6 +417,20 @@ else:
     m_glass = unreal.load_asset(MAT_DIR + '/M_Windshield_Glass') if eal.does_asset_exist(MAT_DIR + '/M_Windshield_Glass') else mi_pal
 if not eal.does_asset_exist(MAT_DIR + '/MI_Palette_Lamp'):
     log.append('NOTE MI_Palette_Lamp missing: lamps use MI_Palette (run --set FlightDeck first)')
+
+if ONLY_SET in (None, 'EVA'):
+    # Section 12: the suited crew mannequin's tint (child of M_Pax_Placeholder, SwatchUV = Shuttle Orange)
+    _pax = MAT_DIR + '/M_Pax_Placeholder'
+    if eal.does_asset_exist(_pax):
+        with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
+            _uv = {r['Name']: (float(r['U']), float(r['V'])) for r in csv.DictReader(f)}['ShuttleOrange']
+        _mi = get_or_create('MI_Crew_Suit', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        mel.set_material_instance_parent(_mi, unreal.load_asset(_pax))
+        mel.set_material_instance_vector_parameter_value(_mi, 'SwatchUV', unreal.LinearColor(_uv[0], 1.0 - _uv[1], 0, 0))
+        eal.save_loaded_asset(_mi)
+        log.append(f'MI_Crew_Suit: SwatchUV ({_uv[0]:.4f}, {1.0 - _uv[1]:.4f}) = ShuttleOrange')
+    else:
+        log.append('NOTE M_Pax_Placeholder missing: MI_Crew_Suit not made (run --set PassengerBoarding first)')
 
 if ONLY_SET in (None, 'DamageZones', 'InsideRepairs'):
     # F3 / F5: the particle shapes (SM_FX_*) are Niagara mesh particles. The usage flag must be saved on the parent material

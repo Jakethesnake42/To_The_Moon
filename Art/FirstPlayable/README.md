@@ -986,6 +986,100 @@ Budget check (brief 14.2): worst case on screen under 250 particles and 4,000 pa
    rings, ribs and buttons; the poster on the starboard wall at about y -765, bottom at z 70.
 5. Run the in-game checks in the brief's 14.2 with colour and grey shots for art-director.
 
+## Outside hull damage, EVA and the airlock (milestone 4F, stage F6; built 17 Dec 2026, not yet imported)
+
+Section 12 of `build_first_playable.py`, from `Docs/Art/HazardsEVA_Brief.md` (design calls and colour choices are
+there). Two export sections, each rebuilt alone with the Blender command at the top and `--only HullExterior` or
+`--only EVA`; import with `import_to_unreal.py --set HullExterior` / `--set EVA`. The asteroids, radar scope and inside
+repair tools (wrench, welder, patch plate, extinguisher, tape, locker) are sections 10 and 11; this set reuses them. No
+new palette cell, no new material: lamps on `MI_Palette_Lamp`, the helmet bubble on `M_Windshield_Glass`, everything
+else on `MI_Palette`; the EVA set also makes `MI_Crew_Suit` (Shuttle Orange body for the mannequin). Previews (each with
+a `_Gray` copy): `Renders/16_HullExterior.png` (five hull panel states from outside, close-ups of dented / holed /
+patched / fixed, thruster pods intact and bent, mast with dish and torn with the bent dish on its cable, the engine
+nozzle intact and scorched, the outer hatch shut and open with the tether anchor, the rail kit and both decals),
+`Renders/17_EVA_Airlock_Tools.png` (suited grey-box crew front and back, the four player bands, the airlock room, the
+CYCLE panel in its three states, the plate rack and suit locker, the outside tools, the CREW OUTSIDE lamp off and on).
+Grey-box crew, slabs and tables are preview-only, never exported.
+
+**Placement (editor-operator):**
+- **CREW OUTSIDE:** plate at console `Spare_1`, the `_Off` / `_On` lens pair at the plate's `Lens` socket. On while any
+  crew member is outside the airlock.
+- **Outer hull panels:** at the same pivot as the zone's inside panel (`DamageZones` placement table), one sibling per
+  state: Intact, Dented, Holed, Patched, Fixed. During the rivet job put `SM_Tool_HullPlate` at `PlateSnap` and one
+  `SM_Tool_Rivet` per finished rivet at `Rivet_1..4`; swap to `_Fixed` when all four are in. They float on the current
+  hold mesh's outer face until the F6 exterior hull exists.
+- **Thruster pods, mast, nozzle, hatch, rails:** pivots on the hull surface with +Z out of the hull (pods and mast +X
+  toward the nose). Antenna: dish at the mast's `Dish` socket; Broken = show `SM_HullExt_AntennaMast_Torn`, swap to
+  `SM_HullExt_AntennaDish_Bent` and hang it from a cable between the two `Cable` sockets. Outer hatch leaf at the
+  frame's `Hinge`, opens +110 about local Y; `SM_Airlock_HatchWheel` at `Wheel_Out` / `Wheel_In` (and on the inner
+  door leaf at `Wheel_Cabin` / `Wheel_Lock`).
+- **Suit pieces on the mannequin (NoCollision):** helmet + bubble + the player's band on the head (pivot = neck-ring
+  centre, tune once by eye), backpack and chest box on `spine_05`, belt on `pelvis`, a lanyard from a belt
+  `ToolClip_*` socket to the tool's `Lanyard` socket.
+- **Outside tools:** pivot at the grip (hand socket), +X toward the working end. Masses from the plan: mallet 2 kg, pry
+  bar 3 kg, scraper 1 kg, hull plate 6 kg, dish 10 kg. The wrench, welder and patch plate are section 11's.
+
+Asset list (tris and collision from the export log; full notes on each `Asset(...)` in the script):
+
+| Asset | Tris | UCX | Sockets |
+| --- | --- | --- | --- |
+| `SM_HullExt_Panel_Intact` | 1255 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Dented` | 1333 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Holed` | 1460 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Patched` | 1613 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Fixed` | 2087 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Decal_Scorch` | 264 | 0 | - |
+| `SM_HullExt_Decal_Dent` | 100 | 0 | - |
+| `SM_HullExt_ThrusterPod_Intact` | 982 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
+| `SM_HullExt_ThrusterPod_Bent` | 1028 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
+| `SM_HullExt_AntennaMast` | 684 | 1 | Dish, Cable |
+| `SM_HullExt_AntennaMast_Torn` | 80 | 0 | - |
+| `SM_HullExt_AntennaDish` | 1784 | 1 | Grip_L, Grip_R, Plug, Cable |
+| `SM_HullExt_AntennaDish_Bent` | 1704 | 1 | Grip_L, Grip_R, Plug, Cable |
+| `SM_HullExt_EngineNozzle_Intact` | 1798 | 1 | Exhaust |
+| `SM_HullExt_EngineNozzle_Scorched` | 2176 | 1 | Exhaust |
+| `SM_EVA_GrabRail_Straight` | 848 | 1 | Snap_A, Snap_B |
+| `SM_EVA_GrabRail_Corner90` | 860 | 2 | Snap_A, Snap_B |
+| `SM_EVA_GrabRail_Tee` | 1296 | 2 | Snap_A, Snap_B, Snap_C |
+| `SM_Airlock_HatchWheel` | 1156 | 0 | - |
+| `SM_Airlock_OuterHatchFrame` | 1552 | 4 | Hinge, TetherAnchor |
+| `SM_Airlock_OuterHatchLeaf` | 968 | 1 | Wheel_Out, Wheel_In |
+| `SM_FlightDeck_CrewOutsidePlate` | 446 | 0 | Lens |
+| `SM_FlightDeck_CrewOutsideLamp_Off` | 230 | 0 | - |
+| `SM_FlightDeck_CrewOutsideLamp_On` | 230 | 0 | - |
+| `SM_EVA_Helmet` | 1284 | 0 | - |
+| `SM_EVA_HelmetBubble` | 276 | 0 | - |
+| `SM_EVA_HelmetBand_1` | 200 | 0 | - |
+| `SM_EVA_HelmetBand_2` | 208 | 0 | - |
+| `SM_EVA_HelmetBand_3` | 216 | 0 | - |
+| `SM_EVA_HelmetBand_4` | 224 | 0 | - |
+| `SM_EVA_Backpack` | 1975 | 0 | Puff_1, Puff_2, Puff_3, Puff_4, Tether |
+| `SM_EVA_ChestBox` | 882 | 0 | - |
+| `SM_EVA_Belt` | 1000 | 0 | ToolClip_L, ToolClip_R, ToolClip_Back |
+| `SM_EVA_ToolLanyard` | 726 | 0 | Belt, Tool |
+| `SM_EVA_TetherSegment` | 112 | 0 | - |
+| `SM_EVA_TetherClip` | 236 | 0 | Hook |
+| `SM_Airlock_TetherAnchor` | 604 | 1 | Clip |
+| `SM_Airlock_InnerDoorFrame` | 882 | 3 | Leaf |
+| `SM_Airlock_InnerDoorLeaf` | 708 | 1 | Wheel_Cabin, Wheel_Lock |
+| `SM_Airlock_CyclePanel` | 1390 | 0 | Lamp_Sealed, Lamp_Cycling, Lamp_Open, CycleButton |
+| `SM_Airlock_Lamp_Sealed_Off` | 102 | 0 | - |
+| `SM_Airlock_Lamp_Sealed_On` | 102 | 0 | - |
+| `SM_Airlock_Lamp_Cycling_Off` | 42 | 0 | - |
+| `SM_Airlock_Lamp_Cycling_On` | 42 | 0 | - |
+| `SM_Airlock_Lamp_Open_Off` | 67 | 0 | - |
+| `SM_Airlock_Lamp_Open_On` | 67 | 0 | - |
+| `SM_Airlock_TetherReel` | 330 | 1 | Drum, LineOut |
+| `SM_Airlock_TetherReelDrum` | 1048 | 0 | Handle |
+| `SM_Airlock_PlateRack` | 1061 | 12 | Plate_1, Plate_2, Plate_3, Plate_4 |
+| `SM_Airlock_SuitLocker` | 2101 | 8 | Suit_1, Helmet_1, Suit_2, Helmet_2 |
+| `SM_Tool_Mallet` | 816 | 2 | Tip, Lanyard |
+| `SM_Tool_PryBar` | 280 | 2 | Tip, Lanyard |
+| `SM_Tool_Scraper` | 793 | 2 | Tip, Lanyard |
+| `SM_Tool_RivetGun` | 924 | 1 | Tip, Lanyard |
+| `SM_Tool_Rivet` | 64 | 0 | - |
+| `SM_Tool_HullPlate` | 1072 | 1 | Rivet_1, Rivet_2, Rivet_3, Rivet_4, Grip_L, Grip_R |
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
