@@ -922,6 +922,12 @@ FTransform UGrabberComponent::ComputeHoldTarget(const UGrabbableComponent* Grabb
 		{
 			Target += Forward * (MinHorizontalHoldCm - Ahead);
 		}
+		// A prop with a hold clearance (the hull plate) stops short of the wall or hull in front instead of being pressed
+		// into it (and jammed or flipped) when the holder stands closer than the hold distance
+		if (Grabbable->GetHoldClearanceCm() > 0.f)
+		{
+			Target = ClampHoldTargetToClearance(Grabbable, Target);
+		}
 		if (bHandleAims && HandleGrabbable.Get() == Grabbable)
 		{
 			// Held aim: the aim frame (spout along X) follows the view, pitch included
@@ -941,6 +947,40 @@ FTransform UGrabberComponent::ComputeHoldTarget(const UGrabbableComponent* Grabb
 	const float FeetZ = PawnLocation.Z - Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	Target.Z = (Mode == EHoldMode::Tether) ? FeetZ + TetherCarryHeightCm : GrabPoint.Z;
 	return FTransform(FRotator::ZeroRotator, Target);
+}
+
+FVector UGrabberComponent::ClampHoldTargetToClearance(const UGrabbableComponent* Grabbable, const FVector& Target) const
+{
+	const UWorld* World = GetWorld();
+	const FVector Eye = GetViewLocation();
+	const FVector ToTarget = Target - Eye;
+	const float Reach = ToTarget.Size();
+	const float Clearance = Grabbable ? Grabbable->GetHoldClearanceCm() : 0.f;
+	if (!World || Reach < 1.f || Clearance <= 0.f)
+	{
+		return Target;
+	}
+	const FVector Direction = ToTarget / Reach;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GrabHoldClearance), false, GetOwner());
+	Params.AddIgnoredActor(Grabbable->GetOwner());
+	// Only fixed geometry counts (hull, walls): loose props in the way (a tool dangling on its lanyard) are skipped
+	for (int32 Try = 0; Try < 4; ++Try)
+	{
+		FHitResult Hit;
+		if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Direction * (Reach + Clearance), ECC_Visibility, Params))
+		{
+			return Target;
+		}
+		UPrimitiveComponent* HitComponent = Hit.GetComponent();
+		if (HitComponent && HitComponent->IsSimulatingPhysics())
+		{
+			Params.AddIgnoredComponent(HitComponent);
+			continue;
+		}
+		const float Allowed = FMath::Max(Hit.Distance - Clearance, MinClearHoldCm);
+		return Allowed < Reach ? Eye + Direction * Allowed : Target;
+	}
+	return Target;
 }
 
 void UGrabberComponent::UpdateHandleTarget(float DeltaTime)

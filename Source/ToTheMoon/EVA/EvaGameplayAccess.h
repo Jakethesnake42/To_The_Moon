@@ -88,4 +88,8 @@ namespace TTMEvaAccess
 
 	/** The nose zone actor's junk piece for one JunkMask bit (its pose and mesh), or null. */
 	UStaticMeshComponent* GetJunkComponent(const UObject* WorldContextObject, uint8 JunkBit);
+
+	/** How far the scrape strokes have lifted that junk piece off the glass (degrees about its PeelEdge +Y), from the
+	 *  replicated job state: what AShipNoseZoneActor shows. False without the job component. Any side. */
+	bool GetJunkPeelLiftDeg(const UObject* WorldContextObject, uint8 JunkBit, float& OutLiftDeg);
 }

@@ -7,6 +7,7 @@
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
 #include "Net/UnrealNetwork.h"
@@ -136,11 +137,33 @@ void AEvaOuterJobPoint::Tick(float DeltaSeconds)
 	// Every machine: the Use box is on while the step is a Use on the surface (never while it is a grab)
 	const UEvaJobComponent* Jobs = UEvaJobComponent::Get(this);
 	const EEvaJobStep Step = Jobs ? Jobs->GetStep(Zone) : EEvaJobStep::None;
-	const bool bOn = Step == EEvaJobStep::Hit || Step == EEvaJobStep::Scrape || Step == EEvaJobStep::Pry || Step == EEvaJobStep::Bolt;
+	bool bOn = Step == EEvaJobStep::Hit || Step == EEvaJobStep::Scrape || Step == EEvaJobStep::Pry || Step == EEvaJobStep::Bolt;
+	// The antenna's bolts: Use on the dish (its registered prop) reaches this point, and the box would sit over the seated
+	// dish and catch the grab that pulls an unbolted dish back out
+	if (bOn && Step == EEvaJobStep::Bolt && Jobs->HasJobProp(Zone))
+	{
+		bOn = false;
+	}
 	if (bOn != bUseBoxOn && UseBox)
 	{
 		bUseBoxOn = bOn;
 		UseBox->SetCollisionEnabled(bOn ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+	}
+}
+
+void AEvaOuterJobPoint::SuppressUseBoxesForGrab(const UObject* WorldContextObject, bool bSuppressed)
+{
+	UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	if (!World)
+	{
+		return;
+	}
+	for (TActorIterator<AEvaOuterJobPoint> It(World); It; ++It)
+	{
+		if (It->UseBox && It->bUseBoxOn)
+		{
+			It->UseBox->SetCollisionEnabled(bSuppressed ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryOnly);
+		}
 	}
 }
 

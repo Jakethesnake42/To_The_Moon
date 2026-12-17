@@ -64,6 +64,11 @@ public:
 	 *  true if it moved it, and then lowers InOutSlipDistanceCm to the tether's slip distance. */
 	bool ConstrainHoldTarget(FVector& InOutTarget, const FVector& HandleLocalPoint, float& InOutSlipDistanceCm) const;
 
+	/** Every machine (each sets its own): above 0, a camera hold stops this far (cm) short of the wall or hull the holder
+	 *  looks at instead of pressing the prop into it from closer than the hold distance (the F6b hull plate). */
+	void SetHoldClearanceCm(float InClearanceCm) { HoldClearanceCm = FMath::Max(0.f, InClearanceCm); }
+	float GetHoldClearanceCm() const { return HoldClearanceCm; }
+
 	/** The simulating body that gets grabbed (the owner's root primitive). */
 	UPrimitiveComponent* GetPhysicsBody() const;
 
@@ -179,6 +184,9 @@ protected:
 
 	/** Local only (each machine sets its own): see SetHoldTether. */
 	TWeakObjectPtr<UHoseTetherComponent> HoldTether;
+
+	/** Local only (each machine sets its own): see SetHoldClearanceCm. */
+	float HoldClearanceCm = 0.f;
 
 	/** Local mirror of the owner's secured state (see SetGrabBlocked). */
 	bool bGrabBlocked = false;

@@ -106,6 +106,10 @@ private:
 	/** Every machine: the drawn cords. */
 	void UpdateCords();
 
+	/** Server: the wearer jumped (set down, a reset) or is aboard while a tool still trails outside (hauled in by the
+	 *  reel): the tools come with them. True if Tool was moved. */
+	bool ServerBringAlong(ARepairTool* Tool, const FVector& Anchor, const FVector& AnchorJump, bool bWearerAboard, double Now);
+
 	/** Every machine: hit events on the clipped tools (bonks), and the subsystem's lanyard list. */
 	void RefreshBindings();
 	void UnbindAll();
@@ -128,4 +132,10 @@ private:
 	TMap<TWeakObjectPtr<const AActor>, double> LastBonkTime;
 
 	TArray<FTransform> CordTransforms;
+
+	/** Server: the belt point last tick (the wearer's jumps), and since when each tool has been outside the ship while
+	 *  its wearer is aboard. */
+	FVector LastAnchor = FVector::ZeroVector;
+	bool bHasLastAnchor = false;
+	TMap<TWeakObjectPtr<const AActor>, double> TrailingSince;
 };

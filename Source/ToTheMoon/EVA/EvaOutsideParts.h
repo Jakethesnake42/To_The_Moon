@@ -31,6 +31,10 @@ public:
 
 	AEvaAntennaDish();
 
+	/** Every machine: loose and weightless on its cable, the dish keeps drifting (LooseLinearDamping); otherwise the
+	 *  crate's own damping. */
+	void SetLooseInSpace(bool bLoose, float LooseLinearDamping);
+
 	virtual void OnConstruction(const FTransform& Transform) override;
 
 protected:
@@ -132,6 +136,9 @@ private:
 	void ApplyCableFeel();
 	void TryRegisterJobProp();
 
+	/** Every machine: the torn-off dish drifts out to its cable and hangs and swings there (DishHangAccelCmS2). */
+	void UpdateDishHang();
+
 	void ServerTickDish();
 	void ServerRelease();
 	void ServerReturnToSeat(const TCHAR* Why);
@@ -193,6 +200,11 @@ protected:
 	/** The bend: about this axis of the Kink socket's frame (the tip droops down and out), signed. */
 	UPROPERTY(EditAnywhere, Category = "Pod")
 	FVector BendAxis = FVector(0.0f, 1.0f, 0.0f);
+
+	/** The outward part of the bend (FEvaJobPhysicsTuning::PodBendOutFraction of it): about this axis of the Kink frame,
+	 *  signed. The starboard pod's mirror (scale Y -1) flips it to its own outside. Flip the sign if it turns inward. */
+	UPROPERTY(EditAnywhere, Category = "Pod")
+	FVector BendOutAxis = FVector(0.0f, 0.0f, 1.0f);
 
 	/** Starboard: undo the actor's mirror on the letter (relative scale Y -1). */
 	UPROPERTY(EditAnywhere, Category = "Pod")

@@ -500,6 +500,16 @@ struct FEvaJobPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Network", meta = (ClampMin = "0", Units = "Centimeters"))
 	float LanyardOwnerPredictErrorCm = 30.0f;
 
+	/** Server: the wearer moved further than this in one tick (set down at the brake, a reset): the clipped tools come
+	 *  along by the same move instead of trailing behind on their cords. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Network", meta = (ClampMin = "10", Units = "Centimeters"))
+	float LanyardWearerJumpCm = 100.0f;
+
+	/** Hull plate hold: a held plate stops this far (cm) short of the hull or wall the holder looks at, instead of being
+	 *  pressed into it from closer than the hold distance (UGrabbableComponent::SetHoldClearanceCm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "0", Units = "Centimeters"))
+	float PlateHoldClearanceCm = 10.0f;
+
 	// ---- Hull plate (the snap distance and angle are FEvaJobTuning's PlateSnapDistanceCm / PlateSnapAngleDeg) ----
 
 	/** Held inside the snap cone this long before it snaps (the nozzle's 0.15 s: a pass-by does not catch). */
@@ -570,6 +580,17 @@ struct FEvaJobPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0", Units = "Seconds"))
 	float DishSnapSettleSeconds = 0.12f;
 
+	/** Loose and weightless: a steady pull straight off the mast (cm/s^2, along DishSeat +Z). It drifts the torn-off dish
+	 *  out to the end of its cable and makes it hang and swing there like a slow pendulum (period about 2 pi
+	 *  sqrt(cable / pull): 20 s at 300 cm and 30). 0 = it just drifts. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0", UIMax = "200"))
+	float DishHangAccelCmS2 = 30.0f;
+
+	/** Loose and weightless: the dish's linear damping (the crate's 0.4 stops it within about a metre). Low keeps the
+	 *  swing going; its angular damping stays high (heavy to turn). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0", ClampMax = "2"))
+	float DishLooseLinearDamping = 0.02f;
+
 	// ---- Thruster pod creak (AEvaThrusterPod) ----
 
 	/** A Broken pod's tip is bent this far at its Kink (degrees), straight at 0 pry, back to 0 as the pry finishes. */
@@ -589,6 +610,10 @@ struct FEvaJobPhysicsTuning
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pod", meta = (ClampMin = "0", ClampMax = "20"))
 	float PodPryWobbleHz = 5.0f;
+
+	/** The bent tip also turns outward by this fraction of the bend (about AEvaThrusterPod::BendOutAxis). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pod", meta = (ClampMin = "0", ClampMax = "2"))
+	float PodBendOutFraction = 0.35f;
 
 	// ---- Junk tumble (every machine, cosmetic) ----
 

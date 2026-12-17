@@ -154,6 +154,19 @@ void AEvaAntennaDish::BeginPlay()
 	Super::BeginPlay();
 }
 
+void AEvaAntennaDish::SetLooseInSpace(bool bLoose, float LooseLinearDamping)
+{
+	if (!CrateMesh)
+	{
+		return;
+	}
+	const float Wanted = bLoose ? LooseLinearDamping : LinearDamping;
+	if (!FMath::IsNearlyEqual(CrateMesh->GetLinearDamping(), Wanted))
+	{
+		CrateMesh->SetLinearDamping(Wanted);
+	}
+}
+
 void AEvaAntennaDish::ApplyPhysicsSettings()
 {
 	Super::ApplyPhysicsSettings();
@@ -300,6 +313,30 @@ void AEvaAntennaMount::Tick(float DeltaSeconds)
 	{
 		ServerTickDish();
 	}
+	UpdateDishHang();
+}
+
+void AEvaAntennaMount::UpdateDishHang()
+{
+	UPrimitiveComponent* Body = Dish ? Dish->GetCrateMesh() : nullptr;
+	if (!Body)
+	{
+		return;
+	}
+	const FEvaJobPhysicsTuning& Tuning = UEvaPhysicsSettings::GetJobTuning();
+	// Weightless (UEvaJobPhysicsSubsystem turns gravity off for the loose dish in space), loose and simulating. On the
+	// pad, gravity hangs it off the mast by itself.
+	const bool bLoose = Body->IsSimulatingPhysics() && !Body->IsGravityEnabled() && !Dish->IsSecured();
+	Dish->SetLooseInSpace(bLoose, Tuning.DishLooseLinearDamping);
+	if (!bLoose || Dish->IsHeld() || Tuning.DishHangAccelCmS2 <= 0.0f)
+	{
+		return;	// in someone's hands it goes where they take it (the cable still holds the hold inside its length)
+	}
+	// A steady pull straight off the mast: it drifts out until the cable (server, the hose rule) catches it, then hangs
+	// there and swings slowly about that line. Every machine applies the same pull, so a client's copy does not sag back
+	// between server updates.
+	const FVector HangDirection = GetSeatWorldTransform().GetUnitAxis(EAxis::Z);
+	Body->AddForce(HangDirection * Tuning.DishHangAccelCmS2, NAME_None, /*bAccelChange*/ true);
 }
 
 void AEvaAntennaMount::ServerTickDish()
@@ -513,8 +550,13 @@ void AEvaThrusterPod::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AEvaThrusterPod::ApplyBend()
 {
+	// The droop (BendAxis) plus a smaller outward turn (BendOutAxis), both growing with the bend
 	const FVector Axis = BendAxis.GetSafeNormal(UE_KINDA_SMALL_NUMBER, FVector::RightVector);
-	Tip->SetRelativeRotation(FQuat(Axis, FMath::DegreesToRadians(ShownDeg)));
+	const FVector OutAxis = BendOutAxis.GetSafeNormal(UE_KINDA_SMALL_NUMBER, FVector::UpVector);
+	const float OutFraction = UEvaPhysicsSettings::GetJobTuning().PodBendOutFraction;
+	const FQuat Droop(Axis, FMath::DegreesToRadians(ShownDeg));
+	const FQuat Outward(OutAxis, FMath::DegreesToRadians(ShownDeg * OutFraction));
+	Tip->SetRelativeRotation(Outward * Droop);
 }
 
 void AEvaThrusterPod::Tick(float DeltaSeconds)

@@ -71,6 +71,9 @@ public:
 	/** The antenna dish is on the mast: the antenna is not Broken, or the job reseated it. */
 	bool IsDishOnMast() const;
 
+	/** A prop (the antenna dish) stands for this zone's job point (RegisterJobProp) and still exists. */
+	bool HasJobProp(EShipDamageZone Zone) const;
+
 	/** Plate is the plate seated on some zone's job. */
 	bool IsPlateSeatedOnAJob(const ARepairTool* Plate) const;
 

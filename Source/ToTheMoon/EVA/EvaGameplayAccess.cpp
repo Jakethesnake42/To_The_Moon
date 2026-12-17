@@ -163,6 +163,17 @@ bool TTMEvaAccess::IsPrying(const UObject* WorldContextObject, EShipDamageZone Z
 	return Jobs && Jobs->IsPrying(Zone);
 }
 
+bool TTMEvaAccess::GetJunkPeelLiftDeg(const UObject* WorldContextObject, uint8 JunkBit, float& OutLiftDeg)
+{
+	const UEvaJobComponent* Jobs = UEvaJobComponent::Get(WorldContextObject);
+	if (!Jobs)
+	{
+		return false;
+	}
+	OutLiftDeg = Jobs->GetTuning().PeelLiftPerStrokeDeg * static_cast<float>(Jobs->GetJob(EShipDamageZone::Nose).GetStrokes(JunkBit));
+	return true;
+}
+
 UStaticMeshComponent* TTMEvaAccess::GetJunkComponent(const UObject* WorldContextObject, uint8 JunkBit)
 {
 	const AShipNoseZoneActor* Nose = Cast<AShipNoseZoneActor>(AShipDamageZoneActor::FindZoneActor(WorldContextObject, EShipDamageZone::Nose));

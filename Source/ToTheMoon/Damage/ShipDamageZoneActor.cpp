@@ -51,6 +51,12 @@ namespace TTMZoneActorUseLocal
 	const double ZoneTapeRipSeconds = 0.6;
 	const int32 ZoneTapeRipVariants = 3;
 
+	/** F6b: the job point's Use box half size per zone, when the actor leaves OuterUseExtent at zero (cm). */
+	const FVector ZoneOuterUseHull(30.0f, 60.0f, 60.0f);
+	const FVector ZoneOuterUseNose(30.0f, 125.0f, 60.0f);
+	const FVector ZoneOuterUseThruster(60.0f, 110.0f, 110.0f);
+	const FVector ZoneOuterUseAntenna(40.0f, 60.0f, 60.0f);
+
 	/** "[Ship] Too hot! ..." without the notice tag (for the amber warning line). */
 	FText ZoneWarningFromRefusal(const FText& Refusal)
 	{
@@ -134,6 +140,24 @@ void AShipDamageZoneActor::SnapOuterJobToMount()
 	UE_LOG(LogShipDamage, Warning, TEXT("[Damage] %s: %s has no socket %s for the outer job."), *GetName(), *GetNameSafe(OuterJobMountActor), *OuterJobMountSocket.ToString());
 }
 
+FVector AShipDamageZoneActor::GetOuterUseExtent() const
+{
+	using namespace TTMZoneActorUseLocal;
+
+	if (!OuterUseExtent.IsNearlyZero())
+	{
+		return OuterUseExtent;
+	}
+	switch (Zone)
+	{
+	case EShipDamageZone::Nose:				return ZoneOuterUseNose;
+	case EShipDamageZone::ThrusterLeft:
+	case EShipDamageZone::ThrusterRight:	return ZoneOuterUseThruster;
+	case EShipDamageZone::Antenna:			return ZoneOuterUseAntenna;
+	default:								return ZoneOuterUseHull;
+	}
+}
+
 void AShipDamageZoneActor::SpawnOuterJobPoint()
 {
 	UWorld* World = GetWorld();
@@ -154,7 +178,7 @@ void AShipDamageZoneActor::SpawnOuterJobPoint()
 		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (Point)
 	{
-		Point->InitJobPoint(Zone, this, OuterUseExtent);
+		Point->InitJobPoint(Zone, this, GetOuterUseExtent());
 		Point->FinishSpawning(At);
 		OuterJobPoint = Point;
 		UE_LOG(LogEVA, Log, TEXT("[EVA] %s: outer job point for %s at %s."), *GetName(), ShipDamage::GetZoneId(Zone), *At.GetLocation().ToCompactString());

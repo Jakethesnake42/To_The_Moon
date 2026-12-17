@@ -13,6 +13,7 @@
 #include "Physics/ShipInteriorVolume.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Repair/RepairTool.h"
+#include "Physics/GrabbableComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -149,11 +150,18 @@ void UEvaJobPhysicsSubsystem::RefreshKnownProps(double Now)
 	UWorld* World = GetWorld();
 	KnownPlates.Reset();
 	KnownDishes.Reset();
+	const float PlateClearanceCm = UEvaPhysicsSettings::GetJobTuning().PlateHoldClearanceCm;
 	for (TActorIterator<ARepairTool> It(World); It; ++It)
 	{
 		if (TTMEvaAccess::IsHullPlate(*It))
 		{
 			KnownPlates.Add(*It);
+			// Every machine runs the hold (server and the holder's prediction): held from closer than the hold distance,
+			// the plate stops short of the hull instead of being pressed in and jammed backwards
+			if (UGrabbableComponent* Grabbable = It->GetGrabbable())
+			{
+				Grabbable->SetHoldClearanceCm(PlateClearanceCm);
+			}
 		}
 	}
 	for (TActorIterator<AEvaAntennaDish> It(World); It; ++It)
@@ -387,8 +395,9 @@ void UEvaJobPhysicsSubsystem::ServerUpdatePlate(ARepairTool* Plate, FEvaPlateTra
 			{
 				bTaken |= Other.Key.Get() != Plate && Other.Value.SeatedZone == ZoneIndex;
 			}
+			// Facing either way: a plate pressed on back to front still snaps (the glide turns it the right way out)
 			const float Distance = FVector::Dist(Location, Seat.GetLocation());
-			if (bTaken || Distance > BestDistance || FVector::DotProduct(Facing, Seat.GetUnitAxis(EAxis::X)) < MinCos)
+			if (bTaken || Distance > BestDistance || FMath::Abs(FVector::DotProduct(Facing, Seat.GetUnitAxis(EAxis::X))) < MinCos)
 			{
 				continue;
 			}
@@ -609,6 +618,25 @@ bool UEvaJobPhysicsSubsystem::GetPlateSeat(const ARepairTool* Plate, EShipDamage
 // ---------------------------------------------------------------------------------------------------------------------
 // Junk tumble (every machine)
 
+FTransform UEvaJobPhysicsSubsystem::GetJunkRestWorld(const UStaticMeshComponent* Piece, uint8 Bit) const
+{
+	const USceneComponent* Parent = Piece->GetAttachParent();
+	const FTransform ParentWorld = Parent ? Parent->GetSocketTransform(Piece->GetAttachSocketName()) : FTransform::Identity;
+	if (const FTransform* Rest = JunkRestRelative.Find(Bit))
+	{
+		return *Rest * ParentWorld;
+	}
+	// Never seen flat (joined mid-scrape): take the shown lift back out of the live pose. AShipNoseZoneActor shows
+	// Relative = Edge^-1 * Lift * Edge * Rest, so Rest = Edge^-1 * Lift^-1 * Edge * Relative.
+	float LiftDeg = 0.0f;
+	TTMEvaAccess::GetJunkPeelLiftDeg(this, Bit, LiftDeg);
+	const FTransform Edge = Piece->GetStaticMesh() && Piece->DoesSocketExist(TTMEvaJobPhysicsLocal::EvaJobPeelEdgeSocket)
+		? Piece->GetSocketTransform(TTMEvaJobPhysicsLocal::EvaJobPeelEdgeSocket, RTS_Component) : FTransform::Identity;
+	const FTransform EdgeNoScale(Edge.GetRotation(), Edge.GetLocation());
+	const FTransform Unlift(FRotator(-LiftDeg, 0.0f, 0.0f));
+	return EdgeNoScale.Inverse() * Unlift * EdgeNoScale * Piece->GetRelativeTransform() * ParentWorld;
+}
+
 void UEvaJobPhysicsSubsystem::UpdateJunkTumble()
 {
 	UWorld* World = GetWorld();
@@ -617,52 +645,62 @@ void UEvaJobPhysicsSubsystem::UpdateJunkTumble()
 	{
 		return;
 	}
-	const uint8 Mask = Damage->GetZoneState(EShipDamageZone::Nose).JunkMask;
-	if (!bJunkSeen)
-	{
-		LastJunkMask = Mask;
-		bJunkSeen = true;
-		return;
-	}
-	const uint8 Cleared = LastJunkMask & ~Mask;
-	LastJunkMask = Mask;
-	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
-	if (Cleared == 0 || World->GetNetMode() == NM_DedicatedServer || !Launch || !Launch->IsExteriorSpace())
-	{
-		return;	// a reset on the pad or at the depot clears the glass without a show
-	}
-	const FEvaJobPhysicsTuning& Tuning = UEvaPhysicsSettings::GetJobTuning();
 	int32 BitCount = 0;
 	const uint8* Bits = TTMEvaJobs::GetJunkBits(BitCount);
+	const uint8 Mask = Damage->GetZoneState(EShipDamageZone::Nose).JunkMask;
+	const uint8 Cleared = bJunkSeen ? (LastJunkMask & ~Mask) : 0;
+	LastJunkMask = Mask;
+	bJunkSeen = true;
+
+	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
+	const bool bShow = Cleared != 0 && World->GetNetMode() != NM_DedicatedServer && Launch && Launch->IsExteriorSpace();
+	const FEvaJobPhysicsTuning& Tuning = UEvaPhysicsSettings::GetJobTuning();
 	for (int32 Index = 0; Index < BitCount; ++Index)
 	{
 		const uint8 Bit = Bits[Index];
-		if ((Cleared & Bit) == 0)
+		const UStaticMeshComponent* Piece = TTMEvaAccess::GetJunkComponent(this, Bit);
+		if (!Piece)
 		{
 			continue;
 		}
-		const UStaticMeshComponent* Piece = TTMEvaAccess::GetJunkComponent(this, Bit);
-		if (!Piece || !Piece->GetStaticMesh())
+
+		// Still on the glass and not lifted (no strokes): remember the rest pose. Actors tick before this subsystem, so
+		// the nose actor already shows this frame's strokes.
+		if ((Mask & Bit) != 0)
 		{
+			float LiftDeg = 0.0f;
+			if (TTMEvaAccess::GetJunkPeelLiftDeg(this, Bit, LiftDeg) && FMath::IsNearlyZero(LiftDeg))
+			{
+				JunkRestRelative.Add(Bit, Piece->GetRelativeTransform());
+			}
 			continue;
+		}
+		if (!bShow || (Cleared & Bit) == 0 || !Piece->GetStaticMesh())
+		{
+			continue;	// a reset on the pad or at the depot clears the glass without a show
+		}
+
+		// Aimed from the piece's REST frame, the same on every machine whatever each one shows of the peel right now.
+		// PeelEdge: +Z out of the glass, +Y along the edge the scraper lifts (Art/FirstPlayable/README.md, junk sockets).
+		const FTransform RestWorld = GetJunkRestWorld(Piece, Bit);
+		FVector Out = RestWorld.GetUnitAxis(EAxis::Z);
+		FVector Along = RestWorld.GetUnitAxis(EAxis::Y);
+		if (Piece->DoesSocketExist(TTMEvaJobPhysicsLocal::EvaJobPeelEdgeSocket))
+		{
+			const FQuat EdgeRotation = Piece->GetSocketTransform(TTMEvaJobPhysicsLocal::EvaJobPeelEdgeSocket, RTS_Component).GetRotation();
+			const FQuat EdgeWorld = RestWorld.GetRotation() * EdgeRotation;
+			Out = EdgeWorld.GetAxisZ();
+			Along = EdgeWorld.GetAxisY();
 		}
 		// The same throw on every machine: the seed is the piece
 		FRandomStream Random(7919 * Bit + 17);
-		FVector Out = Piece->GetUpVector();
-		FVector Along = Piece->GetRightVector();
-		if (Piece->DoesSocketExist(TTMEvaJobPhysicsLocal::EvaJobPeelEdgeSocket))
-		{
-			// PeelEdge: +Z out of the glass, +Y along the edge the scraper lifts (Art/FirstPlayable/README.md, junk sockets)
-			const FTransform Edge = Piece->GetSocketTransform(TTMEvaJobPhysicsLocal::EvaJobPeelEdgeSocket);
-			Out = Edge.GetUnitAxis(EAxis::Z);
-			Along = Edge.GetUnitAxis(EAxis::Y);
-		}
 		const float Speed = Random.FRandRange(Tuning.JunkTumbleMinSpeedCmS, FMath::Max(Tuning.JunkTumbleMinSpeedCmS, Tuning.JunkTumbleMaxSpeedCmS));
 		const float Sideways = (Random.FRand() < 0.5f ? -1.0f : 1.0f) * Tuning.JunkTumbleSideFraction * Speed;
 		const FVector Velocity = Out * Speed + Along * Sideways;
 		const FVector SpinAxis = (Along + Random.GetUnitVector() * 0.35f).GetSafeNormal(UE_KINDA_SMALL_NUMBER, Along);
 		const float SpinDegS = Random.FRandRange(Tuning.JunkTumbleMinSpinDegS, FMath::Max(Tuning.JunkTumbleMinSpinDegS, Tuning.JunkTumbleMaxSpinDegS));
 
+		// It starts where this machine shows it (no pop): a few cm apart at most between machines, then the same path
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		Params.ObjectFlags |= RF_Transient;
@@ -671,7 +709,9 @@ void UEvaJobPhysicsSubsystem::UpdateJunkTumble()
 		{
 			Tumbler->Launch(Piece, Velocity, SpinAxis, SpinDegS, Tuning.JunkTumbleLifeSeconds, Tuning.JunkTumbleShrinkSeconds);
 			++JunkTumbled;
-			UE_LOG(LogEVA, Log, TEXT("[EVA] Junk: the %s peels off the glass and tumbles away (%.0f cm/s)."), TTMEvaJobs::GetJunkId(Bit), Velocity.Size());
+			UE_LOG(LogEVA, Log, TEXT("[EVA] Junk: the %s peels off the glass and tumbles away (%.0f cm/s along %s, rest pose %s)."),
+				TTMEvaJobs::GetJunkId(Bit), Velocity.Size(), *Velocity.GetSafeNormal().ToCompactString(),
+				JunkRestRelative.Contains(Bit) ? TEXT("seen") : TEXT("rebuilt"));
 		}
 	}
 }

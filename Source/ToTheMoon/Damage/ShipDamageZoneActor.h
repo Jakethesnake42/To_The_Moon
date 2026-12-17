@@ -111,6 +111,9 @@ public:
 	/** F6b: this zone has an outside job point (false: no job point is spawned). */
 	bool HasOuterJob() const { return bHasOuterJob; }
 
+	/** The job point's Use box half size: OuterUseExtent, or the zone's default when that is zero. */
+	FVector GetOuterUseExtent() const;
+
 	/** F6b: the job point the server spawned here (clients: once replicated, through UEvaJobComponent::FindJobPoint). */
 	AEvaOuterJobPoint* GetOuterJobPoint() const { return OuterJobPoint.Get(); }
 
@@ -274,9 +277,11 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")
 	bool bOuterJobSocketZOut = true;
 
-	/** Half size of the job point's Use box (cm, in OuterJob's frame; +X out of the hull). */
+	/** Half size of the job point's Use box (cm, in OuterJob's frame; +X out of the hull). Zero: the zone's default
+	 *  (GetOuterUseExtent: hull 30x60x60, nose 30x125x60 for the junk tray, thrusters 60x110x110 so the pry starts
+	 *  from the edge-drop rail, antenna 40x60x60). The 1.5 m job reach is checked on top of this box. */
 	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")
-	FVector OuterUseExtent = FVector(30.0f, 60.0f, 60.0f);
+	FVector OuterUseExtent = FVector::ZeroVector;
 
 	/** False: no outside job point here (a zone actor that is only an inside look). */
 	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")

@@ -8,6 +8,7 @@
 #include "Repair/RepairTool.h"
 #include "Repair/RepairSfxSubsystem.h"
 #include "Physics/GrabbableComponent.h"
+#include "Physics/ShipInteriorVolume.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -19,6 +20,17 @@
 
 namespace TTMEvaToolBeltLocal
 {
+	/** A tool outside the ship this long (s) while its wearer is aboard is brought in (a tool following through the hatch
+	 *  takes less). */
+	constexpr double EvaBeltTrailingBringInSeconds = 0.5;
+
+	/** Inside the ship's interior or the airlock room (any flight phase, docked included). */
+	bool EvaBeltIsAboard(const UObject* WorldContextObject, const FVector& WorldPoint)
+	{
+		const AShipInteriorVolume* Interior = AShipInteriorVolume::Get(WorldContextObject);
+		return (Interior && Interior->ContainsPoint(WorldPoint)) || TTMEvaAccess::IsInAirlockRoom(WorldContextObject, WorldPoint);
+	}
+
 	/** The tool's physics body (its root mesh). */
 	UPrimitiveComponent* EvaBeltToolBody(const ARepairTool* Tool)
 	{
@@ -391,11 +403,30 @@ void UEvaToolBeltComponent::UpdateDangles(float DeltaTime)
 	const FVector AnchorVelocity = Pawn->GetVelocity();
 	const float RoundTrip = bOwningClient ? GetRoundTripSeconds() : 0.0f;
 
+	// Server: did the wearer jump this tick (set down at the brake, a reset), and are they aboard?
+	FVector AnchorJump = FVector::ZeroVector;
+	bool bWearerAboard = false;
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (bServer)
+	{
+		if (bHasLastAnchor && FVector::Dist(Anchor, LastAnchor) > Tuning.LanyardWearerJumpCm)
+		{
+			AnchorJump = Anchor - LastAnchor;
+		}
+		LastAnchor = Anchor;
+		bHasLastAnchor = true;
+		bWearerAboard = EvaBeltIsAboard(this, Anchor);
+	}
+
 	for (const TObjectPtr<ARepairTool>& Entry : Clipped)
 	{
 		ARepairTool* Tool = Entry.Get();
 		UPrimitiveComponent* Body = EvaBeltToolBody(Tool);
 		if (!IsValid(Tool) || !Body || Tool->IsHidden() || Tool->IsSecured() || Tool->IsHeld() || !Body->IsSimulatingPhysics())
+		{
+			continue;
+		}
+		if (bServer && ServerBringAlong(Tool, Anchor, AnchorJump, bWearerAboard, Now))
 		{
 			continue;
 		}
@@ -428,6 +459,47 @@ void UEvaToolBeltComponent::UpdateDangles(float DeltaTime)
 			}
 		}
 	}
+}
+
+bool UEvaToolBeltComponent::ServerBringAlong(ARepairTool* Tool, const FVector& Anchor, const FVector& AnchorJump, bool bWearerAboard, double Now)
+{
+	using namespace TTMEvaToolBeltLocal;
+
+	const FEvaJobPhysicsTuning& Tuning = UEvaPhysicsSettings::GetJobTuning();
+	APawn* Pawn = GetPawn();
+	UPrimitiveComponent* Body = EvaBeltToolBody(Tool);
+	if (!Pawn || !Body)
+	{
+		return false;
+	}
+
+	// The wearer jumped: the tool keeps its place relative to them
+	if (!AnchorJump.IsZero())
+	{
+		TrailingSince.Remove(Tool);
+		UE_LOG(LogEVA, Log, TEXT("[EVA] Lanyard: %s moved %.0f cm: %s comes along on the belt."), *GetNameSafe(Pawn), AnchorJump.Size(), *Tool->GetName());
+		Tool->ResetToTransform(FTransform(Tool->GetActorQuat(), Tool->GetActorLocation() + AnchorJump));
+		return true;
+	}
+
+	// Aboard while the tool trails outside (hauled in by the reel, through the hatch before the tool): after a moment it
+	// is brought in, hanging under the belt, instead of being dragged along the hull (or rescued by the loose body guard)
+	if (!bWearerAboard || EvaBeltIsAboard(this, Body->GetCenterOfMass()))
+	{
+		TrailingSince.Remove(Tool);
+		return false;
+	}
+	double& Since = TrailingSince.FindOrAdd(Tool, Now);
+	if (Now - Since < EvaBeltTrailingBringInSeconds)
+	{
+		return false;
+	}
+	TrailingSince.Remove(Tool);
+	const FVector CordEnd = GetLanyardPointWorld(Tool);
+	const FVector NewCordEnd = Anchor - Pawn->GetActorUpVector() * (Tuning.LanyardLengthCm * 0.5f);
+	UE_LOG(LogEVA, Log, TEXT("[EVA] Lanyard: %s is aboard but %s trailed outside: brought in on the belt."), *GetNameSafe(Pawn), *Tool->GetName());
+	Tool->ResetToTransform(FTransform(Tool->GetActorQuat(), Tool->GetActorLocation() + (NewCordEnd - CordEnd)));
+	return true;
 }
 
 void UEvaToolBeltComponent::UpdateCords()

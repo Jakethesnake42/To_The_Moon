@@ -113,6 +113,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Hold", meta=(ClampMin="0"))
 	float MinHorizontalHoldCm = 80.f;
 
+	/** Camera hold with a hold clearance (UGrabbableComponent::SetHoldClearanceCm): never pulled closer to the eyes than
+	 *  this (cm), whatever is in front. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Hold", meta=(ClampMin="10"))
+	float MinClearHoldCm = 35.f;
+
 	/** Tether: distance from the holder's centre to their grab point when dragging or co-lifting (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Hold", meta=(ClampMin="50"))
 	float TetherDistanceCm = 100.f;
@@ -400,6 +405,9 @@ private:
 
 	/** Where the grab point should be this frame (and the crate's yaw, camera mode only). */
 	FTransform ComputeHoldTarget(const UGrabbableComponent* Grabbable, int32 GrabPointIndex, EHoldMode Mode) const;
+
+	/** Pull a camera-hold target back along the view so it stays the prop's hold clearance short of fixed geometry. */
+	FVector ClampHoldTargetToClearance(const UGrabbableComponent* Grabbable, const FVector& Target) const;
 
 	EHoldMode GetDesiredHoldMode(const FGrabberNetState& State) const;
 

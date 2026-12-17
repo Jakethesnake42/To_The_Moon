@@ -404,6 +404,12 @@ bool UEvaJobComponent::IsDishOnMast() const
 		|| GetJob(EShipDamageZone::Antenna).bDishSeated;
 }
 
+bool UEvaJobComponent::HasJobProp(EShipDamageZone Zone) const
+{
+	const TWeakObjectPtr<AActor>* Prop = JobProps.Find(Zone);
+	return Prop && Prop->IsValid();
+}
+
 bool UEvaJobComponent::IsPlateSeatedOnAJob(const ARepairTool* Plate) const
 {
 	if (!Plate)

@@ -16,6 +16,7 @@
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaToolBelt.h"
+#include "EVA/EvaOuterJobPoint.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "ToTheMoon.h"
 #include "Physics/GrabberComponent.h"
@@ -31,6 +32,43 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "CollisionQueryParams.h"
+
+namespace TTMCharacterEvaGrabLocal
+{
+	/** F6b: outside with empty hands, Grab goes to the grabber when its trace (same ray, channel and reach) finds a prop it
+	 *  can take: the antenna dish, a dangling lanyard tool, a seated plate a crewmate is holding, a crate. Else the rail. */
+	bool CharEvaGrabFindsProp(const ACharacter* Character, const UGrabberComponent* Grabber)
+	{
+		const APlayerController* PC = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+		UWorld* World = Character ? Character->GetWorld() : nullptr;
+		if (!PC || !World || !Grabber || Grabber->IsHolding())
+		{
+			return false;
+		}
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(EvaGrabPropTrace), false, Character);
+		FHitResult Hit;
+		if (!World->LineTraceSingleByChannel(Hit, ViewLocation, ViewLocation + ViewRotation.Vector() * Grabber->ReachCm, ECC_Visibility, Params))
+		{
+			return false;
+		}
+		const AActor* HitActor = Hit.GetActor();
+		const UGrabbableComponent* Target = HitActor ? HitActor->FindComponentByClass<UGrabbableComponent>() : nullptr;
+		if (!Target)
+		{
+			return false;
+		}
+		// The grabber's own rules: a secured prop is taken only when its grab unlocks or braces it; a full prop is not
+		const ACargoCrate* Crate = Cast<ACargoCrate>(HitActor);
+		if (Target->IsGrabBlocked() && !(Crate && (Crate->GetGrabReleasesLock() || Crate->GetGrabKeepsLock())))
+		{
+			return false;
+		}
+		return Target->FindFreeGrabPoint(Hit.ImpactPoint) != INDEX_NONE;
+	}
+}
 
 namespace ToTheMoonCharacterLocal
 {
@@ -272,6 +310,23 @@ void AToTheMoonCharacter::DoGrab()
 	// F6a: outside (or reaching out of the open hatch for a rail) Grab holds a rail, not a crate
 	if (UToTheMoonCharacterMovementComponent* TTMMove = Cast<UToTheMoonCharacterMovementComponent>(GetCharacterMovement()))
 	{
+		// F6b: outside with empty hands, a prop in the grab ray within reach wins over the rail grip (the dish, a dropped
+		// lanyard tool, a crewmate's seated plate). The job points' Use boxes let this one trace through, so a tool hanging
+		// in front of a dent is still taken. No prop: the rail grip below, predicted as before
+		if (Grabber && TTMMove->IsOutside() && !Grabber->IsHolding())
+		{
+			AEvaOuterJobPoint::SuppressUseBoxesForGrab(this, true);
+			const bool bProp = TTMCharacterEvaGrabLocal::CharEvaGrabFindsProp(this, Grabber);
+			if (bProp)
+			{
+				Grabber->RequestGrabOrDrop();
+			}
+			AEvaOuterJobPoint::SuppressUseBoxesForGrab(this, false);
+			if (bProp)
+			{
+				return;
+			}
+		}
 		if (TTMMove->HandleEvaGrabPressed())
 		{
 			return;

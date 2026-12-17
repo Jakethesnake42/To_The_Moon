@@ -129,6 +129,13 @@ private:
 	uint8 LastJunkMask = 0;
 	bool bJunkSeen = false;
 
+	/** Each junk piece's rest pose relative to its parent (glass flat, not lifted), captured while its job shows no
+	 *  strokes: the throw is aimed from this on every machine, never from the live (maybe half-peeled) pose. */
+	TMap<uint8, FTransform> JunkRestRelative;
+
+	/** The world frame a junk piece is thrown from: its rest pose, else the live pose with the shown lift taken out. */
+	FTransform GetJunkRestWorld(const UStaticMeshComponent* Piece, uint8 Bit) const;
+
 	int32 PlatesSeated = 0;
 	int32 PlatesBlownOff = 0;
 	int32 PlatesDriftedAway = 0;

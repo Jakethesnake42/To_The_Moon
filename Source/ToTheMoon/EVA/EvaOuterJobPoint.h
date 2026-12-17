@@ -41,6 +41,11 @@ public:
 	/** Every machine: the one-shot sound and effect of a step (At: where; the job point if zero). */
 	void PlayStepEffects(EEvaJobStepKind Kind, EShipZoneFixedBy FixedBy, const FVector& At) const;
 
+	/** Local: every job point's Use box lets traces through while bSuppressed, and is put back as its step wants when
+	 *  false. The character's Grab outside wraps its grab trace in it, so a prop inside a job box (a lanyard tool hanging
+	 *  by the dent) is still grabbed. Always pair a true with a false in the same frame. */
+	static void SuppressUseBoxesForGrab(const UObject* WorldContextObject, bool bSuppressed);
+
 	// IUseInteractable (all through UEvaJobComponent)
 	virtual FText GetUsePrompt() const override;
 	virtual FText GetUsePromptFor(const APlayerController* User) const override;

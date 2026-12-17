@@ -674,7 +674,7 @@ AShipPartZoneActor::AShipPartZoneActor()
 {
 	Zone = EShipDamageZone::ThrusterLeft;
 	Root->SetMobility(EComponentMobility::Movable);
-	OuterUseExtent = FVector(40.0f, 60.0f, 60.0f);
+	// OuterUseExtent stays zero: the zone's default (thrusters 60x110x110, antenna 40x60x60; GetOuterUseExtent)
 }
 
 FTransform AShipNoseZoneActor::GetHoleWorldTransform() const

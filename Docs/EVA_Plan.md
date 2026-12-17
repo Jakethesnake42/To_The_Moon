@@ -677,6 +677,15 @@ The rule is the same as F6a, with one twist:
   `GetLanyardWearer(Tool)`, `GetJobPhysicsDebugLines`.
 - Knobs: `FEvaJobPhysicsTuning` (Project Settings, EVA Physics, JobTuning).
 
+**After the 2P test (gameplay-coder, 17 Dec 2026).**
+- Grab outside with empty hands: a grabbable prop in the grab ray within the grabber's reach (the dish, a dangling
+  lanyard tool, a crewmate's seated plate, a crate) is grabbed; with none, Grab is the rail grip as before. The job
+  points' Use boxes let that one grab trace through.
+- The antenna's job-point box stays off during its bolts while the dish is registered (Use on the dish reaches it), so
+  the grab that pulls an unbolted dish out is never caught by it.
+- `OuterUseExtent` zero (the new default) means the zone's default half size: hull 30x60x60, nose 30x125x60 (the junk
+  tray), thrusters 60x110x110 (start the pry from the edge-drop rail), antenna 40x60x60. The 1.5 m job reach still applies.
+
 ## Open questions for Jake
 
 None blocking. One to react to when you play it: should the pilot also see the spacewalker on a small "hull camera"
