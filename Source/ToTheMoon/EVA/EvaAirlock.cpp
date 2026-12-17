@@ -9,6 +9,7 @@
 #include "EVA/EvaTetherReel.h"
 #include "EVA/EvaPhysicsTypes.h"
 #include "Cargo/CargoItemComponent.h"
+#include "Cargo/HoldVolume.h"
 #include "Passengers/PaperCup.h"
 #include "Physics/CargoCrate.h"
 #include "Physics/HoldCart.h"
@@ -1613,10 +1614,17 @@ void AEvaAirlock::ServerUpdateLooseCargo()
 		{
 			continue;
 		}
-		if (ContainsPoint(Item ? Item->GetCargoCentre() : Crate->GetActorLocation()))
+		const FVector Centre = Item ? Item->GetCargoCentre() : Crate->GetActorLocation();
+		if (!ContainsPoint(Centre))
 		{
-			++Count;
+			continue;
 		}
+		// Ship layout section 18: a bag on the LUGGAGE rack in the hold is secured (a bag on the hold floor is loose)
+		if (Item && AHoldVolume::IsRackedBag(Crate))
+		{
+			continue;
+		}
+		++Count;
 	}
 	const uint8 NewCount = static_cast<uint8>(FMath::Clamp(Count, 0, 255));
 	if (NewCount != LooseCargoCount)

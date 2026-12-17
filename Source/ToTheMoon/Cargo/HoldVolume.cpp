@@ -1,7 +1,12 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Cargo/HoldVolume.h"
+#include "Cargo/CargoCrateType.h"
+#include "Cargo/CargoItemComponent.h"
 #include "Components/BoxComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 
 AHoldVolume::AHoldVolume()
 {
@@ -31,6 +36,33 @@ bool AHoldVolume::ContainsPoint(const FVector& WorldPoint) const
 	const FVector Local = HoldBox->GetComponentTransform().InverseTransformPosition(WorldPoint);
 	const FVector Extent = HoldBox->GetUnscaledBoxExtent();
 	return FMath::Abs(Local.X) <= Extent.X && FMath::Abs(Local.Y) <= Extent.Y && FMath::Abs(Local.Z) <= Extent.Z;
+}
+
+bool AHoldVolume::IsInLuggageRack(const UObject* WorldContextObject, const FVector& WorldPoint)
+{
+	const UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	if (!World)
+	{
+		return false;
+	}
+	for (TActorIterator<AHoldVolume> It(const_cast<UWorld*>(World)); It; ++It)
+	{
+		if (It->IsLuggageRack() && It->ContainsPoint(WorldPoint))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool AHoldVolume::IsRackedBag(const AActor* Actor)
+{
+	const UCargoItemComponent* Item = Actor ? Actor->FindComponentByClass<UCargoItemComponent>() : nullptr;
+	if (!Item || !Item->CrateType || !Item->CrateType->bIsLuggage)
+	{
+		return false;
+	}
+	return IsInLuggageRack(Actor, Item->GetCargoCentre());
 }
 
 FTransform AHoldVolume::GetDebugDropTransform(int32 Slot, int32 NumSlots) const

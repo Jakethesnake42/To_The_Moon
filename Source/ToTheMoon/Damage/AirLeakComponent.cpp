@@ -7,6 +7,7 @@
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoManifestComponent.h"
+#include "Cargo/HoldVolume.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
 #include "Mission/MissionDirectorComponent.h"
@@ -940,7 +941,8 @@ void UAirLeakComponent::ServerPullBodies(float DeltaSeconds, double Now)
 			continue;
 		}
 		const ACargoCrate* Crate = Cast<ACargoCrate>(Owner);
-		if (Crate && Crate->IsSecured())
+		// Ship layout section 18: a bag on the LUGGAGE rack (in the hold) is secured like a strapped crate
+		if (Crate && (Crate->IsSecured() || AHoldVolume::IsRackedBag(Crate)))
 		{
 			continue;
 		}
