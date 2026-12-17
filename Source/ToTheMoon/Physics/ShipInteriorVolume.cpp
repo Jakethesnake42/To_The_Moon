@@ -2,6 +2,7 @@
 
 #include "Physics/ShipInteriorVolume.h"
 #include "Physics/CargoCrate.h"
+#include "Cargo/HoldVolume.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/ShipRumbleCameraShake.h"
@@ -67,10 +68,12 @@ namespace ShipInteriorVolumeLocal
 	}
 
 	/** True if Body's actor is a crate (or prop) that is secured: strapped, clamped, plugged in. */
+	/** Strapped crates and passenger bags on the hold's luggage rack: felt motion, kicks and the draft leave them alone. */
 	bool ShipVolumeIsSecured(const UPrimitiveComponent* Body)
 	{
-		const ACargoCrate* Crate = Body ? Cast<ACargoCrate>(Body->GetOwner()) : nullptr;
-		return Crate && Crate->IsSecured();
+		const AActor* Owner = Body ? Body->GetOwner() : nullptr;
+		const ACargoCrate* Crate = Cast<ACargoCrate>(Owner);
+		return (Crate && Crate->IsSecured()) || AHoldVolume::IsRackedBag(Owner);
 	}
 
 	bool ShipVolumeIsHeld(const UPrimitiveComponent* Body)
@@ -458,7 +461,7 @@ void AShipInteriorVolume::KickActor(AActor* Prop, const FVector& DeltaVelocityCm
 	// Crates and props: their own kick (ignores secured, applies their own clamp)
 	if (ACargoCrate* Crate = Cast<ACargoCrate>(Prop))
 	{
-		if (Crate->IsSecured())
+		if (Crate->IsSecured() || AHoldVolume::IsRackedBag(Crate))
 		{
 			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Kick on %s ignored (secured)"), *GetNameSafe(Prop));
 			return;

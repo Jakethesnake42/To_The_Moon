@@ -123,12 +123,13 @@ struct FAsteroidHullShape
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose", meta = (ClampMin = "0.05"))
 	float NoseTipRadiusM = 0.25f;
 
-	/** Engine pods (one each side at +-PodYM), tip to tip along X. */
+	/** Engine pods (one each side at +-PodYM), tip to tip along X: moved 78 cm forward to clear the dock (ShipLayout_Plan
+	 *  section 18). The pylon up into the wing (X 1.38-2.18) is left out: the wing plate covers it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
-	float PodAftXM = -0.8f;
+	float PodAftXM = -0.02f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
-	float PodForeXM = 1.6f;
+	float PodForeXM = 2.38f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
 	float PodYM = 3.1f;
@@ -137,7 +138,7 @@ struct FAsteroidHullShape
 	float PodZM = 0.04f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods", meta = (ClampMin = "0.05"))
-	float PodRadiusM = 0.4f;
+	float PodRadiusM = 0.34f;
 
 	/** Wings (mirrored): root chord WingRootAftXM..WingRootForeXM at Y +-WingRootYM, tip chord WingRootAftXM..WingTipForeXM
 	 *  at Y +-WingTipYM (straight trailing edge, swept leading edge), a plate at WingZM. */
