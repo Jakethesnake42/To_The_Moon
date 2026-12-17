@@ -69,9 +69,12 @@ namespace TTMPilotSeatLocal
 		return Seats;
 	}
 
+	/** The player's display name (what the scoreboard shows), else the pawn's object name. */
 	FString DescribePilot(const APawn* Pawn)
 	{
-		return GetNameSafe(Pawn ? Pawn->GetPlayerState() : nullptr);
+		const APlayerState* State = Pawn ? Pawn->GetPlayerState() : nullptr;
+		const FString Name = State ? State->GetPlayerName() : FString();
+		return !Name.IsEmpty() ? Name : (Pawn ? Pawn->GetName() : FString(TEXT("someone")));
 	}
 
 	void TellPilot(APlayerController* User, const FText& Message)

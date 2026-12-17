@@ -365,6 +365,17 @@ void UCargoManifestComponent::TickHoldCheck()
 
 bool UCargoManifestComponent::UpdateAboardFlags()
 {
+	// Ship layout section 18: the LUGGAGE rack stands in the hold. When a volume is ticked as the rack, a bag is "in the
+	// rack" only inside it (a bag on the hold floor is aboard but loose); without one, any hold volume is the rack.
+	TArray<const AHoldVolume*, TInlineAllocator<4>> RackVolumes;
+	for (const TWeakObjectPtr<AHoldVolume>& Hold : GetHoldVolumes())
+	{
+		if (Hold.IsValid() && Hold->IsLuggageRack())
+		{
+			RackVolumes.Add(Hold.Get());
+		}
+	}
+
 	bool bChanged = false;
 	for (FCargoManifestEntry& Entry : Manifest.Entries)
 	{
@@ -373,13 +384,20 @@ bool UCargoManifestComponent::UpdateAboardFlags()
 
 		// Centre of the crate's bounds inside the hold; it may be moving or held
 		const bool bAvailable = Item && !Item->IsRemovedByGroundCrew();
-		const bool bNowInHold = bAvailable && IsPointInAnyHold(Item->GetCargoCentre());
+		const bool bLuggage = IsLuggageEntry(Entry);
+		const bool bInAnyHold = bAvailable && IsPointInAnyHold(Item->GetCargoCentre());
+		bool bNowInHold = bInAnyHold;
+		if (bLuggage && bInAnyHold && RackVolumes.Num() > 0)
+		{
+			const FVector Centre = Item->GetCargoCentre();
+			bNowInHold = RackVolumes.ContainsByPredicate([&Centre](const AHoldVolume* Rack) { return Rack->ContainsPoint(Centre); });
+		}
 
 		// Bags (Docs/PassengerRuns_Plan.md, stage 7): in the LUGGAGE rack (a hold volume) = aboard and stowed; anywhere
 		// else inside the ship interior = aboard but loose (it slides at launch, but is never forfeited). Passenger levels
 		// have no cargo-hold volume, so the cabin floor must count. Crates still need the hold.
-		bool bNowAboard = bNowInHold;
-		if (!bNowAboard && bAvailable && IsLuggageEntry(Entry))
+		bool bNowAboard = bInAnyHold;
+		if (!bNowAboard && bAvailable && bLuggage)
 		{
 			bool bKnown = false;
 			bNowAboard = TTMShipMotionBridge::IsPointInShip(this, Item->GetCargoCentre(), bKnown) && bKnown;

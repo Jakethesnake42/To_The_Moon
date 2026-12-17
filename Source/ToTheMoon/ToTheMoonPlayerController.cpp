@@ -303,6 +303,13 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseTrace), false, GetPawn());
 	TTMPaxTraceHelpers::IgnoreAttachedActors(GetPawn(), Params);
+	// Seated: your own seat's use zone is round your head, so it is never what you look at (the controls in reach are;
+	// Use on nothing still gets up, below, and so does Space)
+	APilotSeat* const OwnSeat = APilotSeat::FindSeatOccupiedBy(GetPawn());
+	if (OwnSeat)
+	{
+		Params.AddIgnoredActor(OwnSeat);
+	}
 	// A tool carried along the view (the welder's torch) is never in the way of what it is pointed at
 	if (HeldTool)
 	{
@@ -338,9 +345,9 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 	}
 
 	// Seated pilot: Use on nothing usable gets up (the AUTO button and other controls in reach still win)
-	if (APilotSeat* PilotSeat = APilotSeat::FindSeatOccupiedBy(GetPawn()))
+	if (OwnSeat)
 	{
-		return PilotSeat;
+		return OwnSeat;
 	}
 
 	// F5.3: a welder with nothing to weld in front of it makes a harmless shower of sparks (it is its own target)
@@ -711,6 +718,11 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseSightTrace), false, ControlledPawn);
 	TTMPaxTraceHelpers::IgnoreAttachedActors(ControlledPawn, Params);
+	// Seated: your own seat never blocks the controls in reach (its use zone is round your head)
+	if (APilotSeat* OwnSeat = APilotSeat::FindSeatOccupiedBy(ControlledPawn); OwnSeat && OwnSeat != Target)
+	{
+		Params.AddIgnoredActor(OwnSeat);
+	}
 	if (HeldTool)
 	{
 		Params.AddIgnoredActor(HeldTool);

@@ -106,7 +106,12 @@ namespace TTMEvaAirlockLocal
 	/** Set-down slots across the room (cm along Y from the centre), how many, and how close (cm, flat) another
 	 *  character may stand before a spot counts as taken. */
 	constexpr float EvaAirlockSetDownSpreadCm = 60.0f;
-	constexpr int32 EvaAirlockSetDownSpots = 9;
+	/** Hold mode: set-down rows back from the rear door (60 cm apart) before the hold runs out. */
+	constexpr int32 EvaAirlockSetDownHoldRows = 12;
+	/** The set-down probe: a standing capsule this wide when the character's own is unknown, lifted this far off the
+	 *  floor (so the floor itself never counts as in the way). */
+	constexpr float EvaAirlockSetDownProbeRadiusCm = 42.0f;
+	constexpr float EvaAirlockSetDownProbeLiftCm = 4.0f;
 	constexpr float EvaAirlockSetDownClearCm = 50.0f;
 
 	/** Hatch overboard check period (s), and the fastest a loose item honestly moves (cm/s): more between two checks
@@ -697,31 +702,74 @@ FVector AEvaAirlock::GetInsideSetDownLocation(int32 Slot, const AActor* Ignore) 
 {
 	using namespace TTMEvaAirlockLocal;
 	const FVector Base = InsideSpot ? InsideSpot->GetComponentLocation() : GetActorLocation();
-	// Spot N: 0 centre, 1 left, 2 right, then the next row back toward the inner door (3 rows of 3)
-	auto SpotAt = [this, &Base](int32 Index)
+	// Spot N: 0 centre, 1 left, 2 right (in the hold also 3 far left, 4 far right), then the next row back toward the
+	// inner door (3 rows in the small room; in the hold, rows until the hold ends)
+	const int32 Lanes = OuterDoor ? 5 : 3;
+	const int32 Rows = OuterDoor ? EvaAirlockSetDownHoldRows : 3;
+	const int32 SpotCount = Lanes * Rows;
+	auto SpotAt = [this, &Base, Lanes](int32 Index)
 	{
-		const int32 Lane = Index % 3;
-		const float Offset = Lane == 0 ? 0.0f : (Lane == 1 ? -EvaAirlockSetDownSpreadCm : EvaAirlockSetDownSpreadCm);
-		return Base + GetActorRightVector() * Offset - GetActorForwardVector() * ((Index / 3) % 3) * EvaAirlockSetDownSpreadCm;
+		const int32 Lane = Index % Lanes;
+		const float Offset = EvaAirlockSetDownSpreadCm * ((Lane + 1) / 2) * (Lane % 2 == 1 ? -1.0f : 1.0f);
+		return Base + GetActorRightVector() * Offset - GetActorForwardVector() * (Index / Lanes) * EvaAirlockSetDownSpreadCm;
 	};
+
+	// A character's standing capsule (the one being set down, else the template's size)
+	float Radius = EvaAirlockSetDownProbeRadiusCm;
+	float HalfHeight = EvaAirlockSetDownHeightCm - 2.0f;
+	if (const ACharacter* IgnoreCharacter = Cast<ACharacter>(Ignore); IgnoreCharacter && IgnoreCharacter->GetCapsuleComponent())
+	{
+		Radius = IgnoreCharacter->GetCapsuleComponent()->GetScaledCapsuleRadius();
+		HalfHeight = IgnoreCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	}
+	FCollisionQueryParams ProbeParams(SCENE_QUERY_STAT(TTMEvaSetDownProbe), false, this);
+	if (Ignore)
+	{
+		ProbeParams.AddIgnoredActor(Ignore);
+	}
+
 	const UWorld* World = GetWorld();
 	const int32 Start = FMath::Max(Slot, 0);
-	for (int32 Step = 0; World && Step < EvaAirlockSetDownSpots; ++Step)
+	int32 FirstFreeOfCrew = INDEX_NONE;
+	for (int32 Step = 0; World && Step < SpotCount; ++Step)
 	{
-		const FVector Spot = SpotAt((Start + Step) % EvaAirlockSetDownSpots);
+		const int32 Index = (Start + Step) % SpotCount;
+		const FVector Spot = SpotAt(Index);
+		if (!ContainsPoint(Spot))
+		{
+			continue;
+		}
 		bool bTaken = false;
 		for (TActorIterator<ACharacter> It(const_cast<UWorld*>(World)); It && !bTaken; ++It)
 		{
 			bTaken = *It != Ignore && FVector::DistSquared2D(It->GetActorLocation(), Spot) < FMath::Square(EvaAirlockSetDownClearCm)
 				&& FMath::Abs(It->GetActorLocation().Z - Spot.Z) < 150.0f;
 		}
-		if (!bTaken)
+		if (bTaken)
 		{
-			return Spot;
+			continue;
 		}
+		if (FirstFreeOfCrew == INDEX_NONE)
+		{
+			FirstFreeOfCrew = Index;
+		}
+		// Clear of props (the hold cart, crates) and walls: a standing capsule a little over the floor touches nothing
+		// that blocks pawns, and there is floor under it
+		const FVector ProbeCentre(Spot.X, Spot.Y, Spot.Z - EvaAirlockSetDownHeightCm + HalfHeight + EvaAirlockSetDownProbeLiftCm);
+		if (World->OverlapBlockingTestByChannel(ProbeCentre, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(Radius, HalfHeight), ProbeParams))
+		{
+			continue;
+		}
+		FHitResult Floor;
+		const FVector FloorTop(Spot.X, Spot.Y, Spot.Z - EvaAirlockSetDownHeightCm + EvaAirlockSetDownProbeLiftCm);
+		if (!World->LineTraceSingleByChannel(Floor, FloorTop, FloorTop - FVector(0.0f, 0.0f, 60.0f), ECC_Pawn, ProbeParams))
+		{
+			continue;
+		}
+		return Spot;
 	}
-	// A full room: the plain slot (the teleport's own encroachment check nudges it)
-	return SpotAt(Start % EvaAirlockSetDownSpots);
+	// Nothing clear: the first spot no one stands on (the teleport's own encroachment check nudges it)
+	return SpotAt(FirstFreeOfCrew != INDEX_NONE ? FirstFreeOfCrew : Start % SpotCount);
 }
 
 FVector AEvaAirlock::GetOutsideLocation() const
@@ -1268,7 +1316,20 @@ void AEvaAirlock::HandleMissionStarted(EMissionRunType RunType)
 	// Nobody is left in space when the hatch shuts for the new mission: everyone outside is put in the room first
 	ServerSetDownEveryoneOutside(true);
 
-	// Per-mission reset (Docs/Gotchas.md): hatch shut with air, inner door open, Gibby's line owed again. Suits stay on.
+	// Then every suit goes back in its locker (a fresh mission starts in uniform; the lockers are full again)
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<ACharacter> It(World); It; ++It)
+		{
+			UEvaSuitComponent* Suit = UEvaSuitComponent::Get(*It);
+			if (Suit && Suit->IsSuited())
+			{
+				Suit->ServerSetSuited(false, nullptr, TEXT("MissionStart: back in the locker"));
+			}
+		}
+	}
+
+	// Per-mission reset (Docs/Gotchas.md): hatch shut with air, inner door open, Gibby's line owed again.
 	LoadTuning(RunType);
 	NetState.Cycle = EEvaAirlockCycle::Pressurised;
 	NetState.bInnerSealed = false;
