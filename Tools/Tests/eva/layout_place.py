@@ -5,6 +5,8 @@
 # placed again; the gameplay actors (airlock, controls, reels, D-rings, lockers, zones, console, seats, door) are found by
 # label and moved, or spawned when missing. Retired pieces (old hold segments and bulkheads, side airlock room, blister,
 # nose, nozzle, nose bulkhead) are deleted. Does not save.
+# F6b: thruster pods are AEvaThrusterPod actors, the dish an AEvaAntennaMount, the tool board an AEvaToolBoard; every zone
+# actor's OuterJob is snapped onto its exterior socket (DZ_ThrusterLeft / _Right / DZ_Antenna are AShipPartZoneActor).
 # HF (hull frame, cm, +X nose, +Y starboard, floor = 0) -> world: (HF Y, -400 - HF X, HF Z + 35), yaw -90.
 import csv, math
 import unreal
@@ -135,16 +137,33 @@ for n in ('SM_ShipExt_Hull', 'SM_ShipExt_NoseCone', 'SM_ShipExt_Wing', 'SM_ShipE
     place_mesh(n, HF, 'EVA_' + n[3:], 'Exterior')
 ring = acts()['EVA_ShipExt_RearDoorRing']
 place_mesh('SM_ShipExt_Fin', at_hf(0, 0, 10), 'EVA_ShipExt_Fin', 'Exterior')
-mast = place_mesh('SM_ShipExt_AntennaMast', at_hf(450, 0, 370), 'EVA_ShipExt_AntennaMast', 'Exterior').get_actor_transform()
-place_mesh('SM_Antenna_Dish', on('SM_ShipExt_AntennaMast', 'DishSeat', mast), 'EVA_Antenna_Dish', 'Exterior')
+mast_a = place_mesh('SM_ShipExt_AntennaMast', at_hf(450, 0, 370), 'EVA_ShipExt_AntennaMast', 'Exterior')
+mast = mast_a.get_actor_transform()
+# F6b: the dish is AEvaAntennaMount's (it spawns the replicated dish on the mast's DishSeat, torn off on a 3 m cable when the
+# Antenna zone is Broken); no static dish any more
+mount = get_or_spawn(unreal.EvaAntennaMount, 'EVA_AntennaMount', 'Exterior', mast)
+mount.set_editor_property('mast_actor', mast_a)
+for c in mount.get_components_by_class(unreal.HoseTetherComponent):
+    c.set_editor_property('hose_mesh', mesh('SM_Antenna_CableSegment'))   # 1 m along +X, pivot at the start, 2.6 cm thick
+    c.set_editor_property('hose_mesh_length_cm', 100.0)
+    c.set_editor_property('hose_mesh_thickness_cm', 2.6)
+    c.set_editor_property('hose_thickness_cm', 2.6)
+mount.set_actor_transform(mast, False, False)
 place_mesh('SM_ShipExt_PillboxCap', at_hf(1500, 0, 370), 'EVA_ShipExt_PillboxCap', 'Exterior')
-for side, letter, y, sy in (('Port', 'P', -310, 1), ('Starboard', 'S', 310, -1)):
+# F6b: one AEvaThrusterPod a side (root, bendable tip and letter) instead of the three static meshes
+pods = {}
+for side, letter, y, sy, zone in (('Port', 'P', -310, 1, unreal.ShipDamageZone.THRUSTER_LEFT),
+                                  ('Starboard', 'S', 310, -1, unreal.ShipDamageZone.THRUSTER_RIGHT)):
     root = at_hf(183, y, 66.5, None, (1, sy, 1))   # README placement fix: world (-+310, -583, 101.5), pod X -2..238
-    place_mesh('SM_ThrusterPod_Root', root, 'EVA_Pod_Root_' + side, 'Exterior')
-    tip = compose(sock('SM_ThrusterPod_Root', 'Kink'), root)
-    place_mesh('SM_ThrusterPod_Tip', tip, 'EVA_Pod_Tip_' + side, 'Exterior')
-    let = compose(compose(TF((0, 0, 0), None, (1, sy, 1)), sock('SM_ThrusterPod_Tip', 'Letter')), tip)
-    place_mesh('SM_ThrusterPod_Letter_' + letter, let, 'EVA_Pod_Letter_' + letter, 'Exterior')
+    pod = get_or_spawn(unreal.EvaThrusterPod, 'EVA_Pod_' + side, 'Exterior', root)
+    pod.set_editor_property('zone', zone)
+    pod.set_editor_property('mirror_letter', sy < 0)
+    pod.set_editor_property('letter_mesh', mesh('SM_ThrusterPod_Letter_' + letter))
+    # The class default (0,1,0) bends the tip UP (tip bounds centre +28 cm in PIE, 17 Dec); (0,-1,0) droops it down
+    # (-23 cm), as the header says. Both pods: the starboard pod's scale Y -1 mirrors it the same way.
+    pod.set_editor_property('bend_axis', unreal.Vector(0, -1, 0))
+    pod.set_actor_transform(root, False, False)
+    pods[side] = pod
 for k in ('CabinPort', 'CabinStarboard', 'Hold'):
     w = on('SM_ShipExt_Hull', 'Zone_%s_Out' % k, HF)
     a = place_mesh('SM_ZoneOut_Plate_Intact', w, 'EVA_ZonePlate_' + k, 'Exterior')
@@ -193,6 +212,38 @@ move('PF_CrewQuarters', TF((cq.translation.x, cq.translation.y, 135), R(yaw=90))
 move('F5_RepairLocker', at_hf(1500, 200, 0), 'Ship/Cabin')              # world (200, -1900, 35) yaw -90: the shadow board is built round the porthole
 for label, x, y, yaw in (('DZ_Hold', 1100, -200, 180), ('DZ_CabinPort', 1500, -200, 180), ('DZ_CabinStarboard', 1700, 200, 0)):
     move(label, at_hf(x, y, 10, R(yaw=yaw)), 'Ship/Zones')
+# F6b: the zone actors with no inside art (thrusters, antenna), then every zone's outside job point on its exterior socket
+for label, zone, at in (('DZ_ThrusterLeft', unreal.ShipDamageZone.THRUSTER_LEFT, pods['Port'].get_actor_location()),
+                        ('DZ_ThrusterRight', unreal.ShipDamageZone.THRUSTER_RIGHT, pods['Starboard'].get_actor_location()),
+                        ('DZ_Antenna', unreal.ShipDamageZone.ANTENNA, mast.translation)):
+    pz = get_or_spawn(unreal.ShipPartZoneActor, label, 'Ship/Zones', TF((at.x, at.y, at.z)))
+    pz.set_editor_property('zone', zone)
+ex = acts()
+JOBS = (   # zone actor, mount actor, socket, socket +Z out of the hull (else +X)
+    ('DZ_CabinPort', 'EVA_ShipExt_Hull', 'Zone_CabinPort_Out', True),
+    ('DZ_CabinStarboard', 'EVA_ShipExt_Hull', 'Zone_CabinStarboard_Out', True),
+    ('DZ_Hold', 'EVA_ShipExt_Hull', 'Zone_Hold_Out', True),
+    ('DZ_EngineBay', 'EVA_ZonePlate_EngineBay', 'JobPoint', True),   # the hull has no Zone_EngineBay_Out: the aft plate's JobPoint
+    ('DZ_Nose', 'EVA_ShipExt_NoseCone', 'JobPoint', True),
+    ('DZ_ThrusterLeft', 'EVA_Pod_Port', 'JobPoint', False),          # on the tip's inboard side, +X out of the pod
+    ('DZ_ThrusterRight', 'EVA_Pod_Starboard', 'JobPoint', False),
+    ('DZ_Antenna', 'EVA_ShipExt_AntennaMast', 'DishSeat', True),
+)
+for zl, ml, so, zout in JOBS:
+    z, m = ex.get(zl), ex.get(ml)
+    if z is None or m is None:
+        LOG.append('MISSING outer job %s on %s' % (zl, ml))
+        continue
+    z.set_editor_property('outer_job_mount_actor', m)
+    z.set_editor_property('outer_job_mount_socket', so)
+    z.set_editor_property('outer_job_socket_z_out', zout)
+    if zl == 'DZ_Nose':
+        # The windshield junk sits 108 cm either side of the cone's JobPoint (tray X -58, tape 6, foil 50): with the
+        # default 60 cm half-width the Use trace never reaches the tray. The box's Y runs along the glass (world X).
+        z.set_editor_property('outer_use_extent', unreal.Vector(30, 125, 60))
+    z.call_method('SnapOuterJobToMount')
+    oj = z.get_editor_property('outer_job')
+    LOG.append('   %s outer job on %s.%s at %s +X %s' % (zl, ml, so, oj.get_world_location(), oj.get_forward_vector()))
 hz = acts().get('DZ_Hold')
 if hz:   # the popped tie-down on the port tie-down at world (-80, -1250, 35)
     hz.set_editor_property('tie_down_relative', ML.make_relative_transform(TF((-80, -1250, 35), R(yaw=90)), hz.get_actor_transform()))
@@ -229,6 +280,9 @@ for label, (a, role) in ctl.items():
     a.set_editor_property('airlock', airlock)
     a.set_actor_transform(a.get_actor_transform(), False, False)
 get_or_spawn(unreal.EvaHullPlateRack, 'EVA_HullPlateRack', 'Airlock', TF((-200, -600, 35), R(yaw=0)))
+# F6b: the outside tool board, port wall between the bay-300 and bay-500 portholes (the flat wall there is Y -742..-863, the
+# rings Z 110-180), on the segment joint rib (X -188): pivot = bottom centre, +X into the hold, bottom 70 cm off the floor
+get_or_spawn(unreal.EvaToolBoard, 'EVA_ToolBoard', 'Airlock', TF((-187, -802.5, 105), R(yaw=0)))
 locker = get_or_spawn(unreal.EvaSuitLocker, 'EVA_SuitLocker', 'Airlock', at_hf(1325, -200, 0, R(yaw=90)))   # world yaw 0, +X out of the port wall
 for n, x, yaw in ((1, -88, 0), (2, 88, 180)):
     clip = get_or_spawn(unreal.EvaTetherClipPoint, 'EVA_DRing_%d' % n, 'Airlock', TF((x, -430, 170), R(yaw=yaw)))
