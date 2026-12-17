@@ -1357,6 +1357,130 @@ attenuation and volume to `Art/Audio/README.md`. `PryCreak` is the one loop (1 s
    must lift off the glass (render 24, bottom right).
 5. Colour and grey screenshots of the board, the four tools in hand and a riveted plate for art-director.
 
+## PR 25 set: outside hull damage, EVA suit kit and airlock (from master; merged into claude/f6-eva; not yet imported)
+
+Section 12 of `build_first_playable.py`, from `Docs/Art/HazardsEVA_Brief.md` (design calls and colour choices are
+there). Two export sections, each rebuilt alone with the Blender command at the top and `--only HullExterior` or
+`--only HazardsEVA`; import with `import_to_unreal.py --set HullExterior` / `--set HazardsEVA`. The asteroids, radar scope and inside
+repair tools (wrench, welder, patch plate, extinguisher, tape, locker) are sections 10 and 11; this set reuses them. No
+new palette cell, no new material: lamps on `MI_Palette_Lamp`, the helmet bubble on `M_Windshield_Glass`, everything
+else on `MI_Palette`; the EVA set also makes `MI_Crew_Suit` (Shuttle Orange body for the mannequin). Previews (each with
+a `_Gray` copy): `Renders/16_HullExterior.png` (five hull panel states from outside, close-ups of dented / holed /
+patched / fixed, thruster pods intact and bent, mast with dish and torn with the bent dish on its cable, the engine
+nozzle intact and scorched, the outer hatch shut and open with the tether anchor, the rail kit and both decals),
+`Renders/17_EVA_Airlock_Tools.png` (suited grey-box crew front and back, the four player bands, the airlock room, the
+CYCLE panel in its three states, the plate rack and suit locker, the outside tools, the CREW OUTSIDE lamp off and on).
+Grey-box crew, slabs and tables are preview-only, never exported.
+
+**Merge with the F6 set (claude/f6-eva).** This set was built in parallel with the F6a / F6b set above (`build_eva.py`,
+from `Docs/Art/EVA_Brief.md`, wired into the EVA C++ by name). Where the names clash, the F6 set wins:
+- **Cut from this set** (their builders are gone; the FBX of the name is the F6 one): `SM_Tool_Mallet`, `SM_Tool_PryBar`,
+  `SM_Tool_Scraper`, `SM_Tool_RivetGun`, `SM_Tool_HullPlate` (F6b / F6a), `SM_Airlock_CyclePanel`, `SM_Airlock_PlateRack`
+  (F6a). Their rows are struck from the table below. `--set HazardsEVA` no longer lists them.
+- **Renamed:** this set's `'EVA'` section and import set are `'HazardsEVA'` (so `--only EVA` / `--set EVA` stay the F6a
+  set), and its `hull_plate()` helper is `hx_hull_plate()` (it clashed with `build_eva.py`'s).
+- **Previews** (`17_EVA_Airlock_Tools`) now show the F6 cycle panel, plate rack, tools and hull plate in this set's
+  layout; the hull plate on `SM_HullExt_Panel_Patched` is turned so the F6 plate (+X out) sits on `PlateSnap` (+Z out),
+  with `SM_ZoneOut_Rivet` at its rivet sockets.
+- Everything else here has its own name and is **available** (imported by a full run or `--set HullExterior` /
+  `--set HazardsEVA`). Against the ship redesign (`Docs/ShipLayout_Plan.md`: the hold is the airlock with one rear door,
+  two thrusters under the wings at the back, a pointed cone nose):
+  - **Worth keeping:** `SM_HullExt_Decal_Scorch` and `SM_HullExt_Decal_Dent` (hull-agnostic decals; the dent was made for
+    the nose cone); `SM_HullExt_Panel_Dented` / `_Holed` / `_Patched` / `_Fixed` (the outer damage states F6 has not
+    built; usable as stand-ins on flat hull, to be rebuilt on the new hull's curvature); `SM_HullExt_AntennaMast_Torn` and
+    `SM_HullExt_AntennaDish_Bent` (antenna damage states F6 lacks; the antenna survives the redesign);
+    `SM_HullExt_EngineNozzle_Scorched` (the scorch look for the main nozzle); `SM_EVA_HelmetBand_1`..`_4` (player bands
+    for four players; the F6 suit numbers cover two); `MI_Crew_Suit`.
+  - **Superseded by the redesign:** `SM_HullExt_ThrusterPod_Intact` / `_Bent` (wingtip pods; the thrusters move under the
+    wings), `SM_Airlock_OuterHatchFrame` / `_OuterHatchLeaf` / `_InnerDoorFrame` / `_InnerDoorLeaf` / `_HatchWheel`,
+    `SM_Airlock_Lamp_*`, `SM_Airlock_TetherReel` / `_TetherReelDrum`, `SM_Airlock_SuitLocker`, `SM_Airlock_TetherAnchor`
+    (the side airlock room; the hold becomes the airlock).
+  - **Duplicates of wired F6 meshes (don't use):** `SM_EVA_GrabRail_*` (F6: `SM_GrabRail_*` with `AGrabRail`),
+    `SM_EVA_Helmet` / `_HelmetBubble` / `_Backpack` / `_ChestBox` / `_Belt` (F6: `SM_Suit_*`), `SM_EVA_ToolLanyard`
+    (F6b: `SM_Tool_LanyardCoil`), `SM_EVA_TetherSegment` / `_TetherClip` (F6: `SM_Tether_Segment` / `_Hook`),
+    `SM_FlightDeck_CrewOutsidePlate` / `_CrewOutsideLamp_*` (F6: the crew bar's `SM_FlightDeck_CrewLamp_*`),
+    `SM_Tool_Rivet` (F6b: `SM_ZoneOut_Rivet`; this one is +Z out, matching this set's panel `Rivet_n` sockets),
+    `SM_HullExt_AntennaMast` / `_AntennaDish` / `SM_HullExt_EngineNozzle_Intact` (F6: `SM_ShipExt_AntennaMast`,
+    `SM_Antenna_Dish`, `SM_ShipExt_Nozzle`).
+
+**Placement (editor-operator):**
+- **CREW OUTSIDE:** plate at console `Spare_1`, the `_Off` / `_On` lens pair at the plate's `Lens` socket. On while any
+  crew member is outside the airlock.
+- **Outer hull panels:** at the same pivot as the zone's inside panel (`DamageZones` placement table), one sibling per
+  state: Intact, Dented, Holed, Patched, Fixed. During the rivet job put `SM_Tool_HullPlate` (the F6 plate, +X out: turn it so its +X is
+  the socket's +Z) at `PlateSnap` and one rivet per finished rivet at the plate's `Rivet_1..4`; swap to `_Fixed` when all four are in. They float on the current
+  hold mesh's outer face until the F6 exterior hull exists.
+- **Thruster pods, mast, nozzle, hatch, rails:** pivots on the hull surface with +Z out of the hull (pods and mast +X
+  toward the nose). Antenna: dish at the mast's `Dish` socket; Broken = show `SM_HullExt_AntennaMast_Torn`, swap to
+  `SM_HullExt_AntennaDish_Bent` and hang it from a cable between the two `Cable` sockets. Outer hatch leaf at the
+  frame's `Hinge`, opens +110 about local Y; `SM_Airlock_HatchWheel` at `Wheel_Out` / `Wheel_In` (and on the inner
+  door leaf at `Wheel_Cabin` / `Wheel_Lock`).
+- **Suit pieces on the mannequin (NoCollision):** helmet + bubble + the player's band on the head (pivot = neck-ring
+  centre, tune once by eye), backpack and chest box on `spine_05`, belt on `pelvis`, a lanyard from a belt
+  `ToolClip_*` socket to the tool's `Lanyard` socket.
+- **Outside tools:** the F6b tools ("EVA jobs (F6b)" above). Dish 10 kg. The wrench, welder and patch plate are section 11's.
+
+Asset list (tris and collision from the export log; full notes on each `Asset(...)` in the script):
+
+| Asset | Tris | UCX | Sockets |
+| --- | --- | --- | --- |
+| `SM_HullExt_Panel_Intact` | 1255 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Dented` | 1333 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Holed` | 1460 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Patched` | 1613 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Fixed` | 2087 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Decal_Scorch` | 264 | 0 | - |
+| `SM_HullExt_Decal_Dent` | 100 | 0 | - |
+| `SM_HullExt_ThrusterPod_Intact` | 982 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
+| `SM_HullExt_ThrusterPod_Bent` | 1028 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
+| `SM_HullExt_AntennaMast` | 684 | 1 | Dish, Cable |
+| `SM_HullExt_AntennaMast_Torn` | 80 | 0 | - |
+| `SM_HullExt_AntennaDish` | 1784 | 1 | Grip_L, Grip_R, Plug, Cable |
+| `SM_HullExt_AntennaDish_Bent` | 1704 | 1 | Grip_L, Grip_R, Plug, Cable |
+| `SM_HullExt_EngineNozzle_Intact` | 1798 | 1 | Exhaust |
+| `SM_HullExt_EngineNozzle_Scorched` | 2176 | 1 | Exhaust |
+| `SM_EVA_GrabRail_Straight` | 848 | 1 | Snap_A, Snap_B |
+| `SM_EVA_GrabRail_Corner90` | 860 | 2 | Snap_A, Snap_B |
+| `SM_EVA_GrabRail_Tee` | 1296 | 2 | Snap_A, Snap_B, Snap_C |
+| `SM_Airlock_HatchWheel` | 1156 | 0 | - |
+| `SM_Airlock_OuterHatchFrame` | 1552 | 4 | Hinge, TetherAnchor |
+| `SM_Airlock_OuterHatchLeaf` | 968 | 1 | Wheel_Out, Wheel_In |
+| `SM_FlightDeck_CrewOutsidePlate` | 446 | 0 | Lens |
+| `SM_FlightDeck_CrewOutsideLamp_Off` | 230 | 0 | - |
+| `SM_FlightDeck_CrewOutsideLamp_On` | 230 | 0 | - |
+| `SM_EVA_Helmet` | 1284 | 0 | - |
+| `SM_EVA_HelmetBubble` | 276 | 0 | - |
+| `SM_EVA_HelmetBand_1` | 200 | 0 | - |
+| `SM_EVA_HelmetBand_2` | 208 | 0 | - |
+| `SM_EVA_HelmetBand_3` | 216 | 0 | - |
+| `SM_EVA_HelmetBand_4` | 224 | 0 | - |
+| `SM_EVA_Backpack` | 1975 | 0 | Puff_1, Puff_2, Puff_3, Puff_4, Tether |
+| `SM_EVA_ChestBox` | 882 | 0 | - |
+| `SM_EVA_Belt` | 1000 | 0 | ToolClip_L, ToolClip_R, ToolClip_Back |
+| `SM_EVA_ToolLanyard` | 726 | 0 | Belt, Tool |
+| `SM_EVA_TetherSegment` | 112 | 0 | - |
+| `SM_EVA_TetherClip` | 236 | 0 | Hook |
+| `SM_Airlock_TetherAnchor` | 604 | 1 | Clip |
+| `SM_Airlock_InnerDoorFrame` | 882 | 3 | Leaf |
+| `SM_Airlock_InnerDoorLeaf` | 708 | 1 | Wheel_Cabin, Wheel_Lock |
+| ~~`SM_Airlock_CyclePanel`~~ | cut in the merge: the F6 mesh of this name wins | | |
+| `SM_Airlock_Lamp_Sealed_Off` | 102 | 0 | - |
+| `SM_Airlock_Lamp_Sealed_On` | 102 | 0 | - |
+| `SM_Airlock_Lamp_Cycling_Off` | 42 | 0 | - |
+| `SM_Airlock_Lamp_Cycling_On` | 42 | 0 | - |
+| `SM_Airlock_Lamp_Open_Off` | 67 | 0 | - |
+| `SM_Airlock_Lamp_Open_On` | 67 | 0 | - |
+| `SM_Airlock_TetherReel` | 330 | 1 | Drum, LineOut |
+| `SM_Airlock_TetherReelDrum` | 1048 | 0 | Handle |
+| ~~`SM_Airlock_PlateRack`~~ | cut in the merge: the F6 mesh of this name wins | | |
+| `SM_Airlock_SuitLocker` | 2101 | 8 | Suit_1, Helmet_1, Suit_2, Helmet_2 |
+| ~~`SM_Tool_Mallet`~~ | cut in the merge: the F6 mesh of this name wins | | |
+| ~~`SM_Tool_PryBar`~~ | cut in the merge: the F6 mesh of this name wins | | |
+| ~~`SM_Tool_Scraper`~~ | cut in the merge: the F6 mesh of this name wins | | |
+| ~~`SM_Tool_RivetGun`~~ | cut in the merge: the F6 mesh of this name wins | | |
+| `SM_Tool_Rivet` | 64 | 0 | - |
+| ~~`SM_Tool_HullPlate`~~ | cut in the merge: the F6 mesh of this name wins | | |
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
