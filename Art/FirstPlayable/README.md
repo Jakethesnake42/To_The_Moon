@@ -1505,6 +1505,20 @@ Rebuild alone (about 9 minutes with renders; `SHIP_NORENDER=1` and `EVA_NORENDER
 The build prints `LAYOUT ...` lines: tris against the brief's budgets and the brief's automatic checks (results below).
 It also writes `ShipLayout_Rails.csv` (the rail spline points, see "Rails").
 
+**Review 1 fixes (art-director, end of the brief; rebuilt 17 Dec 2026):** (1) the round cream rod on the glare lip is
+gone: a flush chrome strip 3 deep, 1 proud, lies on the shield's 10 deg slope at its aft edge and the 2 cm lip face is
+slate; every hood bezel is whole from both eyes (`LAYOUT HOOD`). (2) The nose cone's lower half keeps the hull's own
+section (straight side, chine, belly, scaled to the station) back to X 2120 and blends into the superellipse by X 2275;
+the cockpit shell's lower walls and floor taper to stay 6 cm inside it, the floor is 2 thick, any shell vertex still
+within 6 cm of the skin (pane reveals and frames excepted) slides toward the section centre, and the console's outer
+corners keep 2 cm inside the tapered walls (`LAYOUT SKIN`). The cone stripe is sampled every 20 cm on the skin (no
+sawtooth at X 1850). (3) The cabin-face AIRLOCK sign: Ink, cap 8, strokes grown 4 mm a side (`text(..., bold=)`), 3 mm
+proud of the plate. (4) Both seats share one builder (`sl_seat`); the pilot seat is rebuilt in place (same sockets): the
+cushion colour (Shuttle Orange / Cabin Teal) runs in a band 6 tall over the top of the shell back and on a rear headrest
+pad 46 x 17 under the G badge; the CAPTAIN / OR WHOEVER and CO-PILOT / ALSO WHOEVER cards are 20 x 9 on the shell
+backs. Also: `SM_Airlock_CyclePanel` gets `Lamp_Loose` (see departures) and the exterior previews hide the seat views'
+depot card (the grey square ahead of the nose in render 30's side tile: a preview card, never exported).
+
 Previews, each with a `_Gray` copy: `Renders/30_ShipExterior.png` (three-quarter front and back, side, plan, the cockpit
 from above the nose, the rear door and the port pod), `Renders/31_ShipInterior.png` (the hold to the rear door, bulkhead
 A's cabin face with the reels and CYCLE pad, the cabin to the cockpit door, the cockpit from the door, the ceiling hatch,
@@ -1519,12 +1533,12 @@ before the redesign (10-15, 20-24) are not re-rendered: they show the old layout
 | --- | --- | --- | --- |
 | `SM_Ship_HoldSegment` (x3) | 6756 / 7000 | floor, walls, arc in 4 slabs | - |
 | `SM_Ship_AftBulkhead` | 1232 / 1500 | boxes round the door | as `SM_Hold_Bulkhead` |
-| `SM_Ship_BulkheadA` | 1436 / 2000 | boxes round the door, window box | InnerDoor, Reel_1, Reel_2, CyclePanel, Stage9, ViewWindow |
+| `SM_Ship_BulkheadA` (CYCLE pad 39 wide) | 1436 / 2000 | boxes round the door, window box | InnerDoor, Reel_1, Reel_2, CyclePanel, Stage9, ViewWindow |
 | `SM_Ship_CabinSegment` | 2448 / 3800 | floor, walls, arc in 4 slabs | - |
 | `SM_Ship_CabinSegment_Twin` (x2) | 3600 / 4600 | as above | - |
 | `SM_Ship_BulkheadB` | 987 / 1500 | boxes round the opening | DoorLeaf, Fore_Extinguisher, CrewQuarters |
-| `SM_Ship_CockpitShell` | 3654 / 6000 | floor, wall and roof slabs, a box per pane, kick panel | Glass, Console, BoardMount, Pane_Pilot, Pane_Copilot |
-| `SM_FlightDeck_Console` (rebuilt) | 1218 / 3500 | knee, slope, hood, pedestal | brief section 8 (below) |
+| `SM_Ship_CockpitShell` | 3653 / 6000 | floor, wall and roof slabs, a box per pane, kick panel | Glass, Console, BoardMount, Pane_Pilot, Pane_Copilot |
+| `SM_FlightDeck_Console` (rebuilt) | 1186 / 3500 | knee, slope, hood, pedestal | brief section 8 (below) |
 | `SM_FlightDeck_WindshieldGlass` (rebuilt) | 72 / 300 | none (shell UCX) | - |
 | `SM_FlightDeck_DockReticle` (rebuilt) | 369 / 400 | none | - |
 | `SM_HullBoard` (rebuilt drawing) | 1982 | 1 box | Zone_<Id> at the new lamp seats |
@@ -1532,9 +1546,9 @@ before the redesign (10-15, 20-24) are not re-rendered: they show the old layout
 | `SM_FlightDeck_DialFace_Hull` (rebuilt icon) | 533 | none | as before |
 | `SM_Zone_Windshield_Cracked` / `_Shattered` / `_Patched` / `_Taped` (rebuilt) | 288 / 300, 678 / 800, 1137 / 1300, **688 / 600** | none | Hole, PatchSeat; Flap on _Taped |
 | `SM_Zone_Junk_Tray` / `_Tape` / `_Foil` (re-posed on the slanted pane) | 396, 280, 36 | as before | as before |
-| `SM_Airlock_InnerDoor_Frame` (rebuilt: no arc cheeks, flat AIRLOCK sign) | 975 | as before | as before |
+| `SM_Airlock_InnerDoor_Frame` (rebuilt: no arc cheeks, flat AIRLOCK sign, bold Ink letters) | 1064 | as before | as before |
 | `SM_ShipExt_Hull` (rebuilt) | 5090 / 6000 | skin slabs, aft face round the door | Zone_Hold_Out, Zone_CabinPort_Out, Zone_CabinStarboard_Out |
-| `SM_ShipExt_NoseCone` | 2549 / 3000 | 3 convex hulls | Dent, PlateSeat_Out, Hole_Out, JobPoint |
+| `SM_ShipExt_NoseCone` | 2741 / 3000 | 3 convex hulls | Dent, PlateSeat_Out, Hole_Out, JobPoint |
 | `SM_ShipExt_Wing` (rebuilt) | 168 / 1200 | 1 hull per wing | - |
 | `SM_ThrusterPod_Root` / `_Tip` (rebuilt: under-wing engine pods) | 120 / 300, 680 / 1400 | 1 box, 1 capsule hull | Kink; Dent, Smoke, Exhaust, JobPoint, Splint, Letter |
 | `SM_ShipExt_AntennaMast` (pivot moved to the flange) | 324 | 1 box | DishSeat, JobPoint, CablePoint |
@@ -1543,11 +1557,13 @@ before the redesign (10-15, 20-24) are not re-rendered: they show the old layout
 | `SM_Cabin_CeilingHatch` | 499 / 500 | none (above head height) | - |
 | `SM_TetherReel_WallMount` | **88 / 80** | none | Reel |
 | `SM_ZoneOut_Plate_Intact_Flat` (socket added) | 174 | as before | + Scorch |
-| `SM_FlightDeck_CopilotSeat` | 2197 / 2500 | as the pilot seat | SitPoint, CopilotEye, ExitPoint |
+| `SM_FlightDeck_PilotSeat` (rebuilt: orange band and headrest pad on the back) | 2336 / 2500 | 2 boxes | SitPoint, PilotEye, ExitPoint |
+| `SM_FlightDeck_CopilotSeat` | 2349 / 2500 | as the pilot seat | SitPoint, CopilotEye, ExitPoint |
+| `SM_Airlock_CyclePanel` (rebuilt: 33 wide, LOOSE CARGO lamp) | 744 | 1 box 3.5 x 33 x 36 | Lamp_Sealed, Lamp_Cycling, Lamp_Open, Lamp_Loose, Button |
 | `SM_CockpitDoor_Leaf` | 649 / 700 | 1 box 104 x 5 x 204 | UsePoint_Cabin, UsePoint_Cockpit, Knock |
 | `SM_FlightDeck_DoorAirPanel` | 827 / 900 | none | Lamp_Rear, Lamp_Inner, Lamp_Hold, Lamp_Loose |
 
-Sets: interior shell 47,194 / 52,000 (controls not counted), exterior 13,526 / 17,000 (rails separate). Glass: the
+Sets: interior shell 47,554 / 52,000 (controls not counted), exterior 13,718 / 17,000 (rails separate). Glass: the
 portholes (hold, cabin), bulkhead A's window and the door leaf's porthole are on material slot 1 (`M_Windshield_Glass`,
 glints by vertex alpha); the import sets it by slot name.
 
@@ -1606,14 +1622,19 @@ at X 2180. `ShipLayout_Rails.csv` lists every spline point (HF cm, +Y starboard)
 ### Checks (from the build log)
 
 - Board centre HF (2150, 0, 171): bottom 13.9 cm over the eye-to-glass-top sightline, top 1.4 cm under the roof;
-  closest lamps 8.0 cm. Console 8.5 cm inside the cockpit skin. Reticle round within 1.6 %, lowest point -8.2 deg.
+  closest lamps 8.0 cm. Console 7.1 cm inside the cockpit's (tapered) walls. Reticle round within 1.6 %, lowest point -8.2 deg.
 - PilotEye / CopilotEye: 0 cone, rail or board samples in the front panes' middle zone above -10 deg.
+- `LAYOUT SKIN`: 0 shell and 0 console vertices within 5 cm of the nose cone's skin or outside it (closest 6.0 cm,
+  the shell's floor corner at HF (1980, -196, 0); the console 19 cm); the pane reveals and frames reach the skin by design
+  and are skipped (outside the glass planes).
+- `LAYOUT HOOD`: 0 of 25 rays from each eye to the upper bezels of the five hood dials hit the console.
 - Side pane from PilotEye: 19-49 deg left, -16 to +12 deg (brief about 40-75 / -10 to +15): a consequence of the
   brief's hinge-line geometry, not a build error.
-- Rail reach (60 cm) and path from the nearest D-ring: engine bay 56 cm / 3.4 m, pods 52 cm / 5.1 m, mast base 31 cm,
+- Rail reach (80 cm since Review 1; the build was 60) and path from the nearest D-ring: engine bay 56 cm / 3.4 m, pods 52 cm / 5.1 m, mast base 31 cm,
   nose Dent 21 cm / 23.5 m: ok. Hold and cabin plates 67 cm (the brief's Z 260 flank sits 67 cm from the plate centres),
   windshield pane middles 76 cm and the copilot hole 71 cm from the top rail (the brief's 52 cm is not reachable with
-  100 cm panes): reported to design; every path is under 27 m.
+  100 cm panes): accepted in Review 1 under the 80 cm rule; every path is under 27 m. The mast's DishSeat (98 cm)
+  is reached from the mast base (31 cm).
 
 ### Departures from the brief
 
@@ -1624,6 +1645,10 @@ at X 2180. `ShipLayout_Rails.csv` lists every spline point (HF cm, +Y starboard)
   intact mast, dish and nozzle kept as the base states of the torn / bent / scorched swaps.
 - Cone: 32 segments and 33 stations (brief 24 / 20) so the windshield flats blend cleanly; GS-112 aft of the side pane.
 - Hull stripe does not sweep into the fin. Rail cross-over at X 420 (brief 430: clears the mast flange).
+- `SM_Airlock_CyclePanel`: the LOOSE CARGO lamp (`Lamp_Loose`, amber lens) sits in the OPEN row, right of the OPEN
+  legend at the lens spacing (face X +7, Y +5 from the pivot), with a two-line LOOSE / CARGO legend to its right; below
+  OPEN there is no room (the button collar), so the back plate is widened 24 -> 33 (pivot, other sockets and the button
+  unchanged), the Ink face 20 -> 24.5, the UCX box to 33, and bulkhead A's CYCLE pad 30 -> 39.
 - Slightly over budget: `_Taped` 688 / 600 (it carries the outside copy of the cracks), pillbox cap 619 / 600 (the two
   lettered bands), wall mount 88 / 80.
 
@@ -1631,8 +1656,9 @@ at X 2180. `ShipLayout_Rails.csv` lists every spline point (HF cm, +Y starboard)
 
 1. In the open editor (Python console):
    `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ShipLayout`
-   It imports the 16 new meshes and re-imports the 19 rebuilt ones in place, and puts `M_Windshield_Glass` on the glass
-   slot of the hold and cabin segments, bulkhead A and the cockpit door leaf. Read `import_report_ShipLayout.txt`: 35
+   It imports the 16 new meshes and re-imports the 21 rebuilt ones in place (Review 1 added the pilot seat and the
+   CYCLE panel), and puts `M_Windshield_Glass` on the glass
+   slot of the hold and cabin segments, bulkhead A and the cockpit door leaf. Read `import_report_ShipLayout.txt`: 37
    meshes, the glass meshes with one `M_Windshield_Glass` slot. Run `--set FlightDeck` first if `M_Windshield_Glass` is
    missing. Then re-run `--set HullExterior` and `--set HazardsEVA` once and delete the cut assets listed in the PR 25
    section from `/Game/Art/FirstPlayable/Meshes` if nothing references them.

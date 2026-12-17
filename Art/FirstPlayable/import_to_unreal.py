@@ -200,6 +200,8 @@ SETS = {
         'SM_Zone_Windshield_Patched', 'SM_Zone_Windshield_Taped', 'SM_Zone_Junk_Tray', 'SM_Zone_Junk_Tape',
         'SM_Zone_Junk_Foil', 'SM_Airlock_InnerDoor_Frame', 'SM_ShipExt_Hull', 'SM_ShipExt_Wing', 'SM_ThrusterPod_Root',
         'SM_ThrusterPod_Tip', 'SM_ShipExt_AntennaMast', 'SM_ZoneOut_Plate_Intact_Flat',
+        # Review 1: the pilot seat (cushion colour on the back) and the CYCLE panel (Lamp_Loose)
+        'SM_FlightDeck_PilotSeat', 'SM_Airlock_CyclePanel',
     ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.

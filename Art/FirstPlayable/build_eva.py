@@ -294,8 +294,13 @@ def _eva_inner_door(cheeks=True):
     SN = Matrix(((1, 0, 0, 0), (0, -sa, -ca, ay - 0.012 * ca), (0, ca, -sa, zs - 0.012 * sa), (0, 0, 0, 1)))
     fr.add(bm_extrude(rrect(0.60, 0.22, 0.02, 2), 0.0, 0.008, back=False), 'HullCream', mat=SN)
     fr.add(bm_rim(rrect(0.63, 0.25, 0.03, 2), rrect(0.60, 0.22, 0.02, 2), -0.004, 0.009), 'PanelSlate', mat=SN)
-    text(fr, 'AIRLOCK', 0.075, 'Ink', SN, 0, 0.03, 0.0085, max_w=0.54, res=1)
-    text(fr, 'WIPE YOUR FEET (ON THE WAY BACK IN)', 0.016, 'Ink', SN, 0, -0.06, 0.0085, max_w=0.54, res=1)
+    if cheeks:
+        text(fr, 'AIRLOCK', 0.075, 'Ink', SN, 0, 0.03, 0.0085, max_w=0.54, res=1)
+        text(fr, 'WIPE YOUR FEET (ON THE WAY BACK IN)', 0.016, 'Ink', SN, 0, -0.06, 0.0085, max_w=0.54, res=1)
+    else:                    # ship layout Review 1 fix 3: Ink cap 8, 3 mm proud, strokes grown 4 mm a side (about 1.6 cm: the
+        #                      built-in font's 8 mm strokes blurred into the lit plate from the cabin)
+        text(fr, 'AIRLOCK', 0.08, 'Ink', SN, 0, 0.03, 0.011, max_w=0.54, res=2, bold=0.004)
+        text(fr, 'WIPE YOUR FEET (ON THE WAY BACK IN)', 0.016, 'Ink', SN, 0, -0.065, 0.011, max_w=0.54, res=2, bold=0.0008)
     fr.socket('Hinge', tuple(DOOR_HINGE))
     for nm, y_, sy in (('Hold', -0.08, -1), ('Room', 0.0, 1)):
         fr.socket('Wheel_' + nm, mat=m_on((0, y_, 1.05), (0, sy, 0), (0, 0, 1)))
@@ -465,10 +470,14 @@ def _eva_hatch():
 # ================================================================ 4. CYCLE panel, button, lenses
 def _eva_panel_and_lenses():
     P = FACE['+X']                       # drawing (u right, v up, out) -> panel (+Y, +Z, +X)
-    cp = Asset('SM_Airlock_CyclePanel', 'CYCLE panel (placed twice: room aft wall by the hatch, hold side by the inner door): slate back plate 24 x 36 x 3 with a chrome lip, Ink face 20 x 16 with the SEALED / CYCLING / OPEN lamp ladder and Hull Cream legends, chrome button collar r 7, Hull Cream CYCLE strip, taped PRESS ONCE. PATIENCE IS FREE. card on the top edge. Pivot = the back plate centre on the wall, +X out of the wall, +Z up (+Y = the reader\'s right). Sockets Lamp_Sealed, Lamp_Cycling, Lamp_Open (+Z out of the face, +X up), Button (the collar centre, +X out). One UCX box.')
-    cp.add(bm_extrude(rrect(0.24, 0.36, 0.03, 3), 0.0, 0.03, cham=0.008, back=False), 'PanelSlate', mat=P)
-    cp.add(bm_rim(rrect(0.24, 0.36, 0.03, 3), rrect(0.22, 0.34, 0.02, 3), 0.024, 0.0315), 'ChromeTrim', mat=P)
-    cp.add(bm_flat_polys([rect(-0.10, 0.02, 0.10, 0.18)], 0.031), 'Ink', mat=P)
+    cp = Asset('SM_Airlock_CyclePanel', 'CYCLE panel (placed twice: room aft wall by the hatch, hold side by the inner door): slate back plate 33 x 36 x 3 with a chrome lip (ship layout: widened from 24 for the fourth lamp), Ink face 24.5 x 16 with the SEALED / CYCLING / OPEN lamp ladder and Hull Cream legends, and the LOOSE CARGO lamp seat in the OPEN row right of its legend (legend LOOSE / CARGO, cap 1.0, right of the seat; no room under OPEN: the button collar), chrome button collar r 7, Hull Cream CYCLE strip, taped PRESS ONCE. PATIENCE IS FREE. card on the top edge. Pivot = the back plate centre on the wall, +X out of the wall, +Z up (+Y = the reader\'s right). Sockets Lamp_Sealed, Lamp_Cycling, Lamp_Open, Lamp_Loose (+Z out of the face, +X up), Button (the collar centre, +X out). One UCX box.')
+    cp.add(bm_extrude(rrect(0.33, 0.36, 0.03, 3), 0.0, 0.03, cham=0.008, back=False), 'PanelSlate', mat=P)
+    cp.add(bm_rim(rrect(0.33, 0.36, 0.03, 3), rrect(0.31, 0.34, 0.02, 3), 0.024, 0.0315), 'ChromeTrim', mat=P)
+    cp.add(bm_flat_polys([rect(-0.10, 0.02, 0.145, 0.18)], 0.031), 'Ink', mat=P)
+    # ship layout: the LOOSE CARGO lamp (amber box lens, steady) in the OPEN row, right of the OPEN legend
+    cp.socket('Lamp_Loose', mat=P @ T(0.07, 0.05, 0.031) @ R(0, 0, 90))
+    text_left(cp, 'LOOSE', 0.010, 'HullCream', P, 0.098, 0.057, 0.0313, max_w=0.045, res=1)
+    text_left(cp, 'CARGO', 0.010, 'HullCream', P, 0.098, 0.043, 0.0313, max_w=0.045, res=1)
     for nm, lbl, v in (('Lamp_Sealed', 'SEALED', 0.15), ('Lamp_Cycling', 'CYCLING', 0.10), ('Lamp_Open', 'OPEN', 0.05)):
         cp.socket(nm, mat=P @ T(-0.06, v, 0.031) @ R(0, 0, 90))
         text_left(cp, lbl, 0.016, 'HullCream', P, -0.01, v, 0.0313, max_w=0.095, res=1)
@@ -482,7 +491,7 @@ def _eva_panel_and_lenses():
     for cx_, g in ((-0.07, 25), (0.07, -25)):
         cp.add(bm_flat_polys([rot2(rect(-0.007, -0.018, 0.007, 0.018), g, cx_, 0.0)], 0.001), 'Regolith', mat=CC)
     cp.socket('Button', (0.03, 0, -0.055))
-    cp.col((0.035, 0.24, 0.36), (0.0175, 0, 0))
+    cp.col((0.035, 0.33, 0.36), (0.0175, 0, 0))
 
     bt = Asset('SM_Airlock_CycleButton', 'CYCLE button: Hi-Vis mushroom cap r 6, 4 tall, on a short stem, Ink ring at its base. Pivot at the collar centre (panel socket Button), +X out; sinks 1.5 cm along -X on press for 0.15 s. No collision.', nocol=True)
     bt.add(lathe_wind([(0.06, 0.012), (0.06, 0.028), (0.05, 0.038), (0.03, 0.044), (0.0, 0.046)], 16), 'HiVisYellow',

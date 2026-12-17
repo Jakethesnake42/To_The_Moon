@@ -328,7 +328,7 @@ BA_WIN = (1.21, 1.65)          # viewing window centre (Blender y = port +, z): 
 
 
 def _sl_bulkhead_a():
-    a = Asset('SM_Ship_BulkheadA', 'Bulkhead A (ship layout, the pressure wall between hold and cabin): the tube outline 25 thick (X 0 hold face .. X 25 cabin face) in Hull Cream with the 100 x 200 stadium door cut (Z 5-205) on the centre line and a round viewing window (glass r 35 on MATERIAL SLOT 1, 4 cm from the cabin face, chrome rings r 35-42 both faces with 10 screws, slate reveal) at HF Y -121, Z 165; cabin face: walnut dado 0-60 and orange stripe 60-75, two slate reel mount plates 30 x 30 (HF Y -94 / -150, Z 95), the slate CYCLE twin pad 30 x 42 (HF Y +88, Z 133); hold face: slate dado and orange stripe. Pivot: floor centre of the hold face, HF (1200, 0, 0), +X toward the cabin. Sockets InnerDoor (the rebuilt SM_Airlock_InnerDoor_Frame, turned so its old hold face looks at the cabin), Reel_1, Reel_2, CyclePanel, Stage9 (+X out of the cabin face), ViewWindow. UCX: boxes round the door, a thin box in the window.')
+    a = Asset('SM_Ship_BulkheadA', 'Bulkhead A (ship layout, the pressure wall between hold and cabin): the tube outline 25 thick (X 0 hold face .. X 25 cabin face) in Hull Cream with the 100 x 200 stadium door cut (Z 5-205) on the centre line and a round viewing window (glass r 35 on MATERIAL SLOT 1, 4 cm from the cabin face, chrome rings r 35-42 both faces with 10 screws, slate reveal) at HF Y -121, Z 165; cabin face: walnut dado 0-60 and orange stripe 60-75, two slate reel mount plates 30 x 30 (HF Y -94 / -150, Z 95), the slate CYCLE twin pad 39 x 42 (HF Y +88, Z 133; widened for the 33 cm CYCLE panel); hold face: slate dado and orange stripe. Pivot: floor centre of the hold face, HF (1200, 0, 0), +X toward the cabin. Sockets InnerDoor (the rebuilt SM_Airlock_InnerDoor_Frame, turned so its old hold face looks at the cabin), Reel_1, Reel_2, CyclePanel, Stage9 (+X out of the cabin face), ViewWindow. UCX: boxes round the door, a thin box in the window.')
     a.mats = [MAT, MAT_GLASS]
     D = 0.25
     door = bm_xf(bm_prism([(-x, z) for x, z in DOOR_O], -0.1, D + 0.1), YZ_TO_XYZ)
@@ -353,7 +353,7 @@ def _sl_bulkhead_a():
     glint_mark(a, f0)
     for y_ in (1.50, 0.94):                                          # reel mounts (HF Y -150 / -94)
         a.add(bm_box(0.02, 0.30, 0.30, 0.004, 1), 'PanelSlate', (D + 0.01, y_, 0.95))
-    a.add(bm_box(0.01, 0.30, 0.42, 0.003, 1), 'PanelSlate', (D + 0.005, -0.88, 1.33))     # CYCLE twin pad (HF Y +88)
+    a.add(bm_box(0.01, 0.39, 0.42, 0.003, 1), 'PanelSlate', (D + 0.005, -0.88, 1.33))     # CYCLE twin pad (HF Y +88), 39 wide for the 33 panel
     a.socket('InnerDoor', mat=T(D, 0, 0) @ R(0, 0, 90))
     a.socket('Reel_1', (D + 0.02, 1.50, 0.95))
     a.socket('Reel_2', (D + 0.02, 0.94, 0.95))
@@ -503,8 +503,20 @@ def ck_rows():
     for X in CK_XS:
         x = X / 100.0
         c = Vector((x, 0, CK_ZC))
-        rows.append([clamp_pt(Vector((x, y, z)), c, planes) for y, z in ck_section(X)])
+        row = [clamp_pt(Vector((x, y, z)), c, planes) for y, z in ck_section(X)]
+        if X >= 1850:                               # Review 1 fix 2: the lower walls taper to stay 5+ cm inside the cone
+            for p in row:
+                lim = cone_y_limit(X, p.z)
+                if abs(p.y) > lim:
+                    p.y = math.copysign(max(lim, 0.0), p.y)
+        rows.append(row)
     return rows
+
+
+def ck_wall_y(X, z):
+    """The shell's inner wall half-width at HF X (cm) and height z (the cone clamp included)."""
+    w = lerp_tab(CK_HW, X)
+    return min(w, cone_y_limit(X, z)) if X >= 1850 else w
 
 
 def _sl_cockpit_shell():
@@ -542,9 +554,9 @@ def _sl_cockpit_shell():
     kick = [face([cen, p, q], (-1, 0, 0)) for p, q in zip(last, last[1:])]
     polys_add(a, kick, 'PanelSlate', mat=L0)
     # floor: slate prism following the half-width, orange runner 100 wide from the door to the seats (X 2030)
-    fl = [(X / 100.0, lerp_tab(CK_HW, X)) for X in CK_XS]
+    fl = [(X / 100.0, min(r_[0].y, ck_wall_y(X, -0.02))) for X, r_ in zip(CK_XS, rows)]
     fpoly = [(x, y) for x, y in fl] + [(x, -y) for x, y in reversed(fl)]
-    a.add(bm_extrude(fpoly, -0.15, 0.0), 'PanelSlate', mat=L0)
+    a.add(bm_extrude(fpoly, -0.02, 0.0), 'PanelSlate', mat=L0)      # 2 thick: the belly rises under the kick panel
     a.add(bm_box(2.15, 0.92, 0.005), 'ShuttleOrange', mat=L0 @ T(18.15 + 1.075, 0, 0.0025))
     for sy in (-1, 1):
         a.add(bm_box(2.15, 0.04, 0.005), 'CabinTeal', mat=L0 @ T(18.15 + 1.075, sy * 0.48, 0.0025))
@@ -552,6 +564,23 @@ def _sl_cockpit_shell():
     rib_only(a, 19.00 - CK_X0)
     a.add(bm_cyl(0.23, 0.04, 16, bev=0.01), 'ChromeTrim', (18.80 - CK_X0, 0, SH_TOP - 0.02))
     a.add(bm_sphere(0.18, 16, 8), 'Starlight_Glow', mat=M((18.80 - CK_X0, 0, SH_TOP - 0.03), scale=(1, 1, 0.55)))
+    # Review 1 fix 2: whatever is still within 6 cm of the cone's skin (the rib's foot at X 1900, the skin where the cone's
+    # 32 facets chord across the windshield flats' creases) slides toward the section centre until it is 6 cm clear;
+    # the pane reveals and frames (outside the glass planes) reach the cone by design and stay
+    gp = ws_planes(0.0)
+    for v in a.bm.verts:
+        p = Vector(v.co) + Vector((CK_X0, 0, 0))
+        if p.x < 18.50 or min((P - p).dot(nn) for P, nn in gp) < 0 or cone_clearance(p) >= 0.06:
+            continue
+        c = Vector((p.x, 0, CK_ZC))
+        lo, hi = 0.0, 1.0
+        for _ in range(20):
+            mid = (lo + hi) / 2
+            if cone_clearance(c.lerp(p, mid)) >= 0.06:
+                lo = mid
+            else:
+                hi = mid
+        v.co = c.lerp(p, lo) - Vector((CK_X0, 0, 0))
     # sockets
     a.socket('Glass', tuple(WS_G0 - Vector((CK_X0, 0, 0))))
     a.socket('Console', (22.10 - CK_X0, 0, 0))
@@ -663,7 +692,7 @@ def cn_hw(x):
 
 
 def _sl_console():
-    cn = rebuild('SM_FlightDeck_Console', 'Flight-deck console widened for two (ship layout rebuild): 260 wide at the knee face (deck X -40), the full width to X 0, the outer ends angling in to 190 wide at the front (X +40); the F1 profile (walnut knee face with an orange stripe, walnut 22 deg main slope, slate hood face leaning back 11 deg with the instrument recesses and the course-ball well on the pilot\'s axis, cream round lip) with the glare shield sloping down 10 deg from the lip (Z 106) to the front edge (Z 96) and two slate wedges under the threat and crew bars; the centre pedestal between the seats (deck X -40 to -100, y +-12, top 72 front / 66 aft, walnut top inset, chrome edge strips) carrying the throttle and AUTO; the GOPHER SPACELINES plaque on the pedestal\'s aft face; the copilot\'s taped DUAL CONTROLS / OPTIONAL EXTRA. ASK AT THE DESK. card on the knee face. Pilot at -X, port (+Y). Pivot at floor centre (deck origin = HF (2210, 0, 0)) at the cockpit shell\'s SOCKET_Console; every control mounts on its sockets (sockets as ShipLayout_Brief section 8). UCX: knee block, slope wedge, hood block (2 cm under every panel), the pedestal.')
+    cn = rebuild('SM_FlightDeck_Console', 'Flight-deck console widened for two (ship layout rebuild): 260 wide at the knee face (deck X -40), the full width to X 0, the outer ends angling in to 190 wide at the front (X +40); the F1 profile (walnut knee face with an orange stripe, walnut 22 deg main slope, slate hood face leaning back 11 deg with the instrument recesses and the course-ball well on the pilot\'s axis, slate lip with a flush chrome strip 3 deep on the shield\'s aft edge (Review 1: the round lip rod is gone)) with the glare shield sloping down 10 deg from the lip (Z 106) to the front edge (Z 96) and two slate wedges under the threat and crew bars; the centre pedestal between the seats (deck X -40 to -100, y +-12, top 72 front / 66 aft, walnut top inset, chrome edge strips) carrying the throttle and AUTO; the GOPHER SPACELINES plaque on the pedestal\'s aft face; the copilot\'s taped DUAL CONTROLS / OPTIONAL EXTRA. ASK AT THE DESK. card on the knee face. Pilot at -X, port (+Y). Pivot at floor centre (deck origin = HF (2210, 0, 0)) at the cockpit shell\'s SOCKET_Console; every control mounts on its sockets (sockets as ShipLayout_Brief section 8). UCX: knee block, slope wedge, hood block (2 cm under every panel), the pedestal.')
     body = bm_profile_y([(-0.40, 0.0), (0.40, 0.0), (0.40, 0.96), (-0.095, 1.06), (-0.095, 1.04), (-0.02, 1.04),
                          (-0.08, 0.74), (-0.40, 0.60)], -1.30, 1.30, tri=True)
     body = bm_uv(body, 'PanelSlate')
@@ -680,7 +709,10 @@ def _sl_console():
     cn.add(bm_box(0.004, 2.40, 0.05), 'ShuttleOrange', (-0.412, 0, 0.525))
     cn.add(bm_box(0.32, 2.52, 0.01, 0.003, 1), 'WalnutVeneer', mat=fd_slope(FD_SMID, 0, 0.005))
     cn.add(bm_box(0.01, 2.56, 0.01), 'ChromeTrim', mat=fd_hood(0, 0.752, 0.005))
-    cn.add(bm_cyl(0.015, 2.40, 12), 'HullCream', (-0.095, 0, 1.045), (90, 0, 0))   # stops 10 short of the ends: the side panes' planes
+    # the glare lip trim (Review 1 fix 1; the old round rod floated over the hood row): a chrome strip 3 deep, 1 proud,
+    # lying on the shield's slope at its aft edge; the 2 cm lip face stays slate (a cream face read as a bar over the dials)
+    sa_ = math.degrees(math.atan2(0.10, 0.495))
+    cn.add(bm_box(0.03, 2.40, 0.01), 'ChromeTrim', mat=T(-0.095, 0, 1.06) @ R(0, sa_, 0) @ T(0.015, 0, 0.005))
     gs = lambda x: 1.06 - (x + 0.095) * 0.10 / 0.495          # the glare shield's top
     for y_ in (0.12, -0.20):                                   # slate wedges: the bars sit level on the 10 deg shield
         w_ = 0.38 if y_ > 0 else 0.20
@@ -706,6 +738,12 @@ def _sl_console():
     text(cn, 'OPTIONAL EXTRA. ASK AT THE DESK.', 0.012, 'Ink', CC, 0, -0.022, 0.0005, max_w=0.20, res=2)
     for cx_, g in ((-0.11, 25), (0.11, -25)):
         cn.add(bm_flat_polys([rot2(rect(-0.008, -0.02, 0.008, 0.02), g, cx_, 0.03)], 0.001), 'Regolith', mat=CC)
+    # Review 1 fix 2: the lower outer corners stay 2 cm inside the shell's tapered walls (so 5+ cm inside the cone)
+    for v in cn.bm.verts:
+        X = (v.co.x + 22.10) * 100.0
+        lim = ck_wall_y(X, v.co.z) - 0.02
+        if abs(v.co.y) > lim:
+            v.co.y = math.copysign(lim, v.co.y)
     # sockets (deck frame)
     cn.socket('PilotSeat', (-1.08, 0.58, 0))
     cn.socket('CopilotSeat', (-1.08, -0.58, 0))
@@ -1162,7 +1200,12 @@ def cone_free(X, phi):
         r_ = 1.0 / (((abs(c_) / hw) ** e + (abs(s_) / max(h, 1e-6)) ** e) ** (1.0 / e))
     x = X / 100.0
     p = Vector((x, r_ * c_, zc + r_ * s_))
-    if X < 1950:                                   # blend from the hull's own section at the join
+    if s_ < 0 and X < 2275:                        # Review 1 fix 2: the lower half keeps the hull's section (straight side,
+        hp = ray_poly(SHIPL['hull_sec'], Vector((0, zc)), Vector((c_, s_)))     # chine, belly; scaled to the station's
+        ph = Vector((x, hp * c_ * hw / 2.20, zc + hp * s_))                       # half-width) back to X 2120, then
+        w = max(0.0, (X - 2120) / 155.0)                                          # blends into the superellipse by 2275
+        p = ph.lerp(p, w * w * (3 - 2 * w))
+    elif X < 1950:                                 # blend from the hull's own section at the join
         f = (X - 1850) / 100.0
         hp = ray_poly(SHIPL['hull_sec'], Vector((0, zc)), Vector((c_, s_)))
         ph = Vector((x, hp * c_, zc + hp * s_))
@@ -1216,8 +1259,83 @@ def cone_at_y(X, y):
     return (lo + hi) / 2
 
 
+_CONE_SEC, _CONE_LIM = {}, {}
+
+
+def cone_section(X):
+    """The cone's closed section at HF X (cm) as (y, z) points at the skin's own 32 angles (its facets: a chord cuts the
+    lower chine well inside the round), windshield flats included."""
+    k = round(X, 1)
+    if k not in _CONE_SEC:
+        st_ = lambda Xs: [cone_pt(Xs, -90 + 360 * j / CONE_NSEG) for j in range(CONE_NSEG)]
+        Xa = max([x_ for x_ in CONE_XS if x_ <= X] or [CONE_XS[0]])
+        Xb = min([x_ for x_ in CONE_XS if x_ >= X] or [CONE_XS[-1]])
+        if Xa == Xb:
+            _CONE_SEC[k] = [tuple(p_.yz) for p_ in st_(Xa)]
+        else:                                     # the skin is linear between its stations, vertex to vertex
+            t = (X - Xa) / (Xb - Xa)
+            _CONE_SEC[k] = [tuple(pa.yz.lerp(pb.yz, t)) for pa, pb in zip(st_(Xa), st_(Xb))]
+    return _CONE_SEC[k]
+
+
+def sec_inside(poly, q):
+    """Signed 2D distance from q to the closed polygon (positive inside)."""
+    y, z = q
+    d, inside = 9.0, False
+    n = len(poly)
+    for i in range(n):
+        (ay, az), (by, bz) = poly[i], poly[(i + 1) % n]
+        ey, ez = by - ay, bz - az
+        t = max(0.0, min(1.0, ((y - ay) * ey + (z - az) * ez) / max(ey * ey + ez * ez, 1e-12)))
+        d = min(d, math.hypot(ay + ey * t - y, az + ez * t - z))
+        if (az > z) != (bz > z) and y < ay + (z - az) * ey / (bz - az):
+            inside = not inside
+    return d if inside else -d
+
+
+_CONE_TREE = []
+
+
+def cone_tree():
+    """BVH of the cone's skin grid (its stations x 32, as _sl_cone builds it, before the pane cuts)."""
+    if not _CONE_TREE:
+        from mathutils.bvhtree import BVHTree
+        phis = [-90 + 360 * k / CONE_NSEG for k in range(CONE_NSEG)]
+        cvs = [cone_pt(X, ph) for X in CONE_XS for ph in phis]
+        n = CONE_NSEG
+        cfs = [(i * n + k, i * n + (k + 1) % n, (i + 1) * n + (k + 1) % n, (i + 1) * n + k)
+               for i in range(len(CONE_XS) - 1) for k in range(n)]
+        _CONE_TREE.append(BVHTree.FromPolygons(cvs, cfs))
+    return _CONE_TREE[0]
+
+
+def cone_clearance(v):
+    """3D distance from v (Blender metres, HF origin) to the cone skin, signed by the section test (negative: outside)."""
+    dist = cone_tree().find_nearest(v)[3]
+    return dist if sec_inside(cone_section(v.x * 100.0), (v.y, v.z)) > 0 else -dist
+
+
+def cone_y_limit(X, z, margin=0.06):
+    """Largest |Blender y| at (X, z) that keeps a point `margin` inside the cone skin (3D), 0 if none."""
+    key = (round(X, 1), round(z, 3))
+    if key not in _CONE_LIM:
+        x = X / 100.0
+        if cone_clearance(Vector((x, 0.0, z))) < margin:
+            _CONE_LIM[key] = 0.0
+        else:
+            lo, hi = 0.0, 2.6
+            for _ in range(26):
+                mid = (lo + hi) / 2
+                if cone_clearance(Vector((x, mid, z))) >= margin:
+                    lo = mid
+                else:
+                    hi = mid
+            _CONE_LIM[key] = lo
+    return _CONE_LIM[key]
+
+
 def _sl_cone():
-    a = Asset('SM_ShipExt_NoseCone', 'Nose cone (ship layout; SM_ShipExt_Nose retires): HF X 1850 (joins SM_ShipExt_Hull seamlessly) to the rounded point at X 2545 (sphere r 25 round (2520, 0, 30): the tip droops near floor level so it stays under the pilot\'s 10 deg sightline). Stations: rounded superellipses through the brief\'s top / bottom / half-width (widest at 45 % of the height, exponent 2.5 to 2.0), 32 segments round, 33 stations; the windshield planes (front 40 deg, sides turned 45 deg about the hinge lines) are flats 10 cm outside the glass (the inside skin + reveal close the gap), blended back into the round over X 2275-2350. Four pane openings with chrome frames 4 wide / 2 proud. A chrome trim ring 3 wide at the hull join. Livery: the orange stripe swoops from the flanks (Z 185-215) down each cheek under the side panes and narrows to a point at about (2500, +-40, 35); GS-112 (Ink, cap 26) on each cheek aft of the side pane, clear of the stripe and the rails. Pivot = HF origin. Sockets Dent (starboard shoulder by the windshield spur, +Z out), PlateSeat_Out, Hole_Out, JobPoint (over the copilot pane\'s hole point on the glass\'s outer face, +Z out along the pane\'s outer normal). UCX: three convex hulls (shoulder 1850-2191, windshield 2191-2350, tip 2350-2545).')
+    a = Asset('SM_ShipExt_NoseCone', 'Nose cone (ship layout; SM_ShipExt_Nose retires): HF X 1850 (joins SM_ShipExt_Hull seamlessly) to the rounded point at X 2545 (sphere r 25 round (2520, 0, 30): the tip droops near floor level so it stays under the pilot\'s 10 deg sightline). Stations: rounded superellipses through the brief\'s top / bottom / half-width (widest at 45 % of the height, exponent 2.5 to 2.0); below the widest line the hull\'s own section (straight side, r 30 chine, belly) carries on to X 2120 and blends into the superellipse by X 2275 (Review 1: the cockpit\'s lower walls stay inside), 32 segments round, 33 stations; the windshield planes (front 40 deg, sides turned 45 deg about the hinge lines) are flats 10 cm outside the glass (the inside skin + reveal close the gap), blended back into the round over X 2275-2350. Four pane openings with chrome frames 4 wide / 2 proud. A chrome trim ring 3 wide at the hull join. Livery: the orange stripe swoops from the flanks (Z 185-215) down each cheek under the side panes and narrows to a point at about (2500, +-40, 35); GS-112 (Ink, cap 26) on each cheek aft of the side pane, clear of the stripe and the rails. Pivot = HF origin. Sockets Dent (starboard shoulder by the windshield spur, +Z out), PlateSeat_Out, Hole_Out, JobPoint (over the copilot pane\'s hole point on the glass\'s outer face, +Z out along the pane\'s outer normal). UCX: three convex hulls (shoulder 1850-2191, windshield 2191-2350, tip 2350-2545).')
     phis = [-90 + 360 * k / CONE_NSEG for k in range(CONE_NSEG)]
     rows = [[cone_pt(X, ph) for ph in phis] for X in CONE_XS]
     out_fn = lambda c: Vector((0, c.y, c.z - 0.6)) if c.x < 24.0 else (c - Vector((25.20, 0, 0.30)))
@@ -1236,11 +1354,12 @@ def _sl_cone():
           (2260, 0.48, 0.085), (2330, 0.42, 0.070), (2400, 0.385, 0.055), (2460, 0.36, 0.035), (2500, 0.35, 0.0)]
     for side in (1, -1):
         rws = []
-        for X, zc_, hw_ in st:
+        for X in list(range(1850, 2500, 20)) + [2500]:
+            zc_, hw_ = lerp_tab(st, X)
             row = []
             for z_ in (zc_ - hw_, zc_, zc_ + hw_):
                 ph = cone_at_z(X, z_, side)
-                row.append(cone_pt(X, ph) + cone_norm(X, ph) * 0.003)
+                row.append(cone_pt(X, ph) + cone_norm(X, ph) * 0.005)
             rws.append(row)
         a.add(orient(bm_tris(qstrip(rws)), lambda c: Vector((0, c.y, c.z - 0.6))), 'ShuttleOrange', mat=Matrix.Identity(4))
         b = bm_text('GS-112', 0.26, 0.95, 1)
@@ -1455,40 +1574,62 @@ def _sl_inner_door():
 
 
 # ================================================================ L3 copilot seat, door leaf, door and air panel
-def _sl_copilot_seat():
-    ps = Asset('SM_FlightDeck_CopilotSeat', "Copilot's chair (ship layout L3): SM_FlightDeck_PilotSeat's geometry mirrored (the short armrest on the left, toward the pedestal) with Cabin Teal cushions and tuck seams, the G badges as the pilot's, a taped Hull Cream card 12 x 6 on the shell back: CO-PILOT / ALSO WHOEVER (Ink, cap 1.4), two Regolith tabs; no tape on the cushion. Copilot faces +X. Pivot at floor centre; place at the console's SOCKET_CopilotSeat. Sockets SitPoint (5, 0, 47), CopilotEye (18, 0, 122), ExitPoint (the copilot's right, outboard). UCX: 2 as the pilot seat.")
+def sl_seat(ps, cushion, arms, card):
+    """The F1 chair (pilot geometry) with the cushion colour carried round the back (Review 1 fix 4): a band 6 tall across
+    the top of the shell back and the headrest's rear pad in the cushion swatch, the G badge on the pad, the taped card
+    20 x 9 on the shell back below it. arms = ((side, x centre), ...); card = (line 1, line 2)."""
     PB = PS_BACK
     ps.add(bm_cyl(0.30, 0.03, 16, bev=0.008, segs=1), 'PanelSlate', (0.03, 0, 0.015))
     ps.add(bm_cyl(0.09, 0.34, 12), 'ChromeTrim', (0.03, 0, 0.20))
     ps.add(bm_box(0.62, 0.66, 0.08, 0.035, 2), 'HullCream', (0.04, 0, 0.40))
     for sy in (-1, 1):
         ps.add(bm_box(0.50, 0.05, 0.12, 0.02, 2), 'HullCream', (0.07, sy * 0.305, 0.48))
-    ps.add(bm_box(0.37, 0.54, 0.03, 0.012, 2), 'CabinTeal', (0.125, 0, 0.455))
+    ps.add(bm_box(0.37, 0.54, 0.03, 0.012, 2), cushion, (0.125, 0, 0.455))
     ps.add(bm_box(0.08, 0.66, 0.62, 0.035, 2), 'HullCream', mat=PB @ T(0.04, 0, 0.31))
     ps.add(bm_box(0.08, 0.72, 0.30, 0.035, 2), 'HullCream', mat=PB @ T(0.04, 0, 0.75))
     for sy in (-1, 1):
         ps.add(bm_box(0.15, 0.04, 0.30, 0.018, 2), 'HullCream', mat=PB @ T(0.105, sy * 0.34, 0.75) @ R(0, 0, -sy * 15))
-    ps.add(bm_box(0.03, 0.58, 0.74, 0.012, 2), 'CabinTeal', mat=PB @ T(0.095, 0, 0.45))
+    ps.add(bm_box(0.03, 0.58, 0.74, 0.012, 2), cushion, mat=PB @ T(0.095, 0, 0.45))
     for z_ in (0.36, 0.58):
         ps.add(bm_box(0.004, 0.56, 0.006), 'Ink', mat=PB @ T(0.111, 0, z_))
-    for sy, xc in ((1, 0.12), (-1, 0.22)):          # mirrored: the short armrest on the left (+Y, the pedestal side)
+    for sy, xc in arms:
         ps.add(bm_box(0.26, 0.07, 0.05, 0.015, 2), 'PanelSlate', (xc, sy * 0.37, 0.65))
         ps.add(bm_cyl(0.012, 0.19, 8), 'ChromeTrim', (xc, sy * 0.37, 0.53))
         ps.add(bm_box(0.04, 0.05, 0.02, 0.005, 1), 'ChromeTrim', (xc, sy * 0.345, 0.45))
     ps.add(bm_box(0.015, 0.66, 0.02), 'ChromeTrim', (0.355, 0, 0.43))
-    badge(ps, 0.06, PB @ T(0, 0, 0.75) @ FACE['-X'])
+    # the back: cushion band over the top edge, the rear pad, the badge on it, the card below
+    ps.add(bm_box(0.10, 0.74, 0.06, 0.02, 2), cushion, mat=PB @ T(0.04, 0, 0.87))
+    ps.add(bm_box(0.008, 0.46, 0.17, 0.003, 1), cushion, mat=PB @ T(-0.004, 0, 0.735))
+    badge(ps, 0.06, PB @ T(-0.008, 0, 0.735) @ FACE['-X'])
     badge(ps, 0.04, PB @ T(0.08, 0, 0.86) @ FACE['+X'])
-    CC = PB @ T(0, 0, 0.56) @ FACE['-X']
-    ps.add(bm_flat_polys([rect(-0.06, -0.03, 0.06, 0.03)], 0.001), 'HullCream', mat=CC)
-    text(ps, 'CO-PILOT', 0.014, 'Ink', CC, 0, 0.011, 0.0015, max_w=0.105, res=2)
-    text(ps, 'ALSO WHOEVER', 0.014, 'Ink', CC, 0, -0.012, 0.0015, max_w=0.105, res=2)
-    for cx_, g in ((-0.06, 20), (0.06, -20)):
-        ps.add(bm_flat_polys([rot2(rect(-0.008, -0.02, 0.008, 0.02), g, cx_, 0.0)], 0.002), 'Regolith', mat=CC)
+    CC = PB @ T(0, 0, 0.53) @ FACE['-X']
+    ps.add(bm_flat_polys([rect(-0.10, -0.045, 0.10, 0.045)], 0.001), 'HullCream', mat=CC)
+    text(ps, card[0], 0.022, 'Ink', CC, 0, 0.016, 0.0015, max_w=0.18, res=2)
+    text(ps, card[1], 0.015, 'Ink', CC, 0, -0.020, 0.0015, max_w=0.18, res=2)
+    for cx_, g in ((-0.10, 20), (0.10, -20)):
+        ps.add(bm_flat_polys([rot2(rect(-0.009, -0.025, 0.009, 0.025), g, cx_, 0.0)], 0.002), 'Regolith', mat=CC)
+    ps.col((0.72, 0.74, 0.47), (0, 0, 0.235))
+    ps.col((0.10, 0.66, 0.90), mat=PB @ T(0.05, 0, 0.45))
+
+
+def _sl_pilot_seat():
+    ps = rebuild('SM_FlightDeck_PilotSeat', "Captain's chair (ship layout rebuild, Review 1 fix 4; geometry and sockets unchanged): orange-cushioned cream bucket seat with egg-chair head wings on a chrome pedestal, 0.72 x 0.74 x 1.28 m, pan top 0.47; the Shuttle Orange carried round the back so the captain's chair is found from the door: a band 6 tall across the top of the shell back and the headrest's rear pad (46 x 17) under the G badge; the taped CAPTAIN / OR WHOEVER card 20 x 9 below it; the split taped across the cushion's front edge. Pilot faces +X. Pivot at floor centre; place at the console's SOCKET_PilotSeat. Sockets SitPoint, PilotEye (18, 0, 122), ExitPoint (the pilot's left, outboard). UCX: 2.")
+    sl_seat(ps, 'ShuttleOrange', ((1, 0.22), (-1, 0.12)), ('CAPTAIN', 'OR WHOEVER'))
+    TP = T(0.27, 0.12, 0.47)
+    ps.add(bm_flat_polys([rect(-0.004, -0.04, 0.004, 0.04)], 0.0005), 'Ink', mat=TP)
+    for g in (35, -35):
+        ps.add(bm_flat_polys([rot2(rect(-0.06, -0.015, 0.06, 0.015), g)], 0.001 if g > 0 else 0.0015), 'Regolith', mat=TP)
+    ps.socket('SitPoint', (0.05, 0, 0.47))
+    ps.socket('PilotEye', (0.18, 0, 1.22))
+    ps.socket('ExitPoint', (0, 0.80, 0))
+
+
+def _sl_copilot_seat():
+    ps = Asset('SM_FlightDeck_CopilotSeat', "Copilot's chair (ship layout L3, Review 1 fix 4): SM_FlightDeck_PilotSeat's geometry mirrored (the short armrest on the left, toward the pedestal) with Cabin Teal cushions and tuck seams; the Cabin Teal carried round the back: a band 6 tall across the top of the shell back and the headrest's rear pad under the G badge; the taped Hull Cream card 20 x 9 on the shell back below it, centre: CO-PILOT (Ink, cap 2.2) / ALSO WHOEVER (cap 1.5), two Regolith tabs; no tape on the cushion. Copilot faces +X. Pivot at floor centre; place at the console's SOCKET_CopilotSeat. Sockets SitPoint (5, 0, 47), CopilotEye (18, 0, 122), ExitPoint (the copilot's right, outboard). UCX: 2 as the pilot seat.")
+    sl_seat(ps, 'CabinTeal', ((1, 0.12), (-1, 0.22)), ('CO-PILOT', 'ALSO WHOEVER'))
     ps.socket('SitPoint', (0.05, 0, 0.47))
     ps.socket('CopilotEye', (0.18, 0, 1.22))
     ps.socket('ExitPoint', (0, -0.80, 0))
-    ps.col((0.72, 0.74, 0.47), (0, 0, 0.235))
-    ps.col((0.10, 0.66, 0.90), mat=PB @ T(0.05, 0, 0.45))
 
 
 DL_W, DL_H, DL_T = 1.04, 2.04, 0.05
@@ -1551,13 +1692,13 @@ def ship_meshes():
     _sl_cabin_segment(True)
     _sl_bulkhead_b()
     _sl_inner_door()
+    _sl_hull()                     # first: the cone surface (the shell and console clamp to it) blends from its section
     _sl_cockpit_shell()
     _sl_glass()
     _sl_reticle()
     _sl_console()
     _sl_board()
     _sl_overlays()
-    _sl_hull()
     _sl_cone()
     _sl_wings()
     _sl_pods()
@@ -1565,6 +1706,7 @@ def ship_meshes():
     _sl_door_ring()
     _sl_cap_hatch()
     _sl_reel_mount()
+    _sl_pilot_seat()
     _sl_copilot_seat()
     _sl_door_leaf()
     _sl_door_air_panel()
@@ -1585,7 +1727,7 @@ SL_BUDGET = {'SM_Ship_HoldSegment': 7000, 'SM_Ship_AftBulkhead': 1500, 'SM_Ship_
              'SM_ShipExt_NoseCone': 3000, 'SM_ShipExt_Wing': 1200, 'SM_ThrusterPod_Root': 300, 'SM_ThrusterPod_Tip': 1400,
              'SM_ShipExt_RearDoorRing': 1200, 'SM_ShipExt_PillboxCap': 600, 'SM_Cabin_CeilingHatch': 500,
              'SM_TetherReel_WallMount': 80, 'SM_FlightDeck_CopilotSeat': 2500, 'SM_CockpitDoor_Leaf': 700,
-             'SM_FlightDeck_DoorAirPanel': 900}
+             'SM_FlightDeck_DoorAirPanel': 900, 'SM_FlightDeck_PilotSeat': 2500}
 
 
 def ship_post_build():
@@ -1621,10 +1763,27 @@ def ship_post_build():
         p = Vector(v.co) + Vector((22.10, 0, 0))
         d = min((P - p).dot(n_) for P, n_ in planes)
         if p.z > 0.05:
-            d = min(d, lerp_tab(CK_HW, p.x * 100) - abs(p.y))
+            d = min(d, ck_wall_y(p.x * 100, p.z) - abs(p.y))
         if d < worst:
             worst, wp = d, p
     print(f'LAYOUT CONSOLE clearance to the cockpit skin: {worst * 100:.1f} cm (>= 5) at deck ({(wp.x - 22.10) * 100:.0f}, {wp.y * 100:.0f}, {wp.z * 100:.0f})')
+    gp = ws_planes(0.0)
+    for nm, off in (('SM_Ship_CockpitShell', CK_X0), ('SM_FlightDeck_Console', 22.10)):
+        w_, wp_, n_, offs = 9.0, None, 0, set()
+        for v in ASSETS[nm].obj.data.vertices:
+            p = Vector(v.co) + Vector((off, 0, 0))
+            if p.x < 18.50:
+                continue
+            if min((P - p).dot(nn) for P, nn in gp) < 0:      # the pane reveals and frames reach the cone by design
+                continue
+            d = cone_clearance(p)
+            n_ += d < 0.05
+            if d < 0.05:
+                offs.add((round(p.x * 100, -1), round(p.z * 100)))
+            if d < w_:
+                w_, wp_ = d, p
+        print(f'LAYOUT SKIN {nm}: {n_} vertices within 5 cm of the nose cone skin or outside it (must be 0); closest '
+              f'{w_ * 100:.1f} cm at HF ({wp_.x * 100:.0f}, {-wp_.y * 100:.0f}, {wp_.z * 100:.0f})' + (f'; at (X, Z) {sorted(offs)[:12]}' if offs else ''))
     # side pane coverage from PilotEye
     m, H, w, zd = SF_S[-1]
     az, el = [], []
@@ -1727,6 +1886,9 @@ def place_interior(B):
         WM = BA @ sk('SM_Ship_BulkheadA', f'Reel_{k}')
         inst('SM_TetherReel_WallMount', WM)
         place_reel_at(WM @ sk('SM_TetherReel_WallMount', 'Reel'), side)
+    CP = BA @ sk('SM_Ship_BulkheadA', 'CyclePanel')
+    place_panel(CP, 'Lamp_Sealed')
+    ev_lens('SM_Airlock_Lens_Orange', CP @ esk('SM_Airlock_CyclePanel', 'Lamp_Loose'), True)
     inst('SM_Ship_CabinSegment', B @ T(12.0, 0, 0))
     inst('SM_Ship_CabinSegment_Twin', B @ T(14.0, 0, 0))
     inst('SM_Ship_CabinSegment_Twin', B @ T(16.0, 0, 0))
@@ -1887,7 +2049,7 @@ def seg_dist(p, a, b):
 
 
 def sl_rail_checks():
-    """LAYOUT RAIL (Dijkstra over the rail axes from each D-ring, via the arch legs) and LAYOUT REACH (60 cm)."""
+    """LAYOUT RAIL (Dijkstra over the rail axes from each D-ring, via the arch legs) and LAYOUT REACH (80 cm: ShipLayout Review 1; was 60)."""
     import heapq
     nodes, adj = [], {}
 
@@ -1936,7 +2098,7 @@ def sl_rail_checks():
         best = min((seg_dist(p, Q[k], Q[k + 1]), nm) for nm, Q in SL_AX.items() for k in range(len(Q) - 1))
         ni = min(range(len(nodes)), key=lambda i: (nodes[i][1] - p).length)
         pl = sorted((dd.get(ni, 999.0), dn) for dn, dd in dists.items())
-        print(f'LAYOUT REACH {jn}: {best[0] * 100:.0f} cm from the rail ({best[1]}) {"ok" if best[0] <= 0.60 else "FAR"}; '
+        print(f'LAYOUT REACH {jn}: {best[0] * 100:.0f} cm from the rail ({best[1]}) {"ok" if best[0] <= 0.80 else "FAR"}; '
               f'LAYOUT RAIL path {pl[0][0]:.1f} m from the {pl[0][1]} ({pl[1][0]:.1f} m from the other) {"ok" if pl[0][0] <= 27.0 else "OVER"}')
     tot = 0.0
     for nm, Q in SL_AX.items():
@@ -1981,6 +2143,27 @@ def sl_eye_checks():
               + (f'; the cone samples are at HF X {sorted(set(bad_x))} (forward of the outer sill frame, X 2280+)' if bad_x else ''))
 
 
+def sl_hood_check():
+    """LAYOUT HOOD: rays from each eye to the top half of every hood dial's bezel; none may hit the console."""
+    from mathutils.bvhtree import BVHTree
+    CN = SL_EYES['console']
+    me = ASSETS['SM_FlightDeck_Console'].obj.data
+    tree = BVHTree.FromPolygons([CN @ v.co for v in me.vertices], [tuple(p_.vertices) for p_ in me.polygons])
+    for en in ('pilot', 'copilot'):
+        e = SL_EYES[en].translation
+        bad, tot = [], 0
+        for sk_, (y_, r_) in CN_HOOD.items():
+            S = CN @ sk('SM_FlightDeck_Console', sk_)
+            for a_ in (-60, -30, 0, 30, 60):
+                P = S @ Vector(((r_ - 0.005) * math.cos(math.radians(a_)), (r_ - 0.005) * math.sin(math.radians(a_)), FD_RECESS + 0.005))
+                d = P - e
+                tot += 1
+                if tree.ray_cast(e, d.normalized(), d.length - 0.004)[0] is not None:
+                    bad.append(sk_)
+        print(f'LAYOUT HOOD {en} eye: {len(bad)} of {tot} bezel-top rays hit the console (must be 0)'
+              + (f': {sorted(set(bad))}' if bad else ''))
+
+
 def ship_previews():
     global SLC, SHIP
     SLC = bpy.data.collections.new('PreviewShipLayout')
@@ -1988,7 +2171,8 @@ def ship_previews():
     SLC.hide_render = True
     start = {o.name for o in PREVIEW.objects}
     E, C, G, HBm = place_interior(SLM)
-    SL_EYES.update({'pilot': E, 'copilot': C, 'glass': G, 'board': HBm})
+    SL_EYES.update({'pilot': E, 'copilot': C, 'glass': G, 'board': HBm,
+                    'console': SLM @ T(CK_X0, 0, 0) @ sk('SM_Ship_CockpitShell', 'Console')})
     place_exterior(SLM)
     keep = SHIP
     SHIP = SLM
@@ -2014,6 +2198,7 @@ def ship_previews():
         SLC.objects.link(o)
     sl_rail_checks()
     sl_eye_checks()
+    sl_hood_check()
 
 
 # ================================================================ renders 30-33
@@ -2062,6 +2247,9 @@ def ship_renders():
                 o.hide_render = not on
 
     scene.render.resolution_x, scene.render.resolution_y = 800, 450
+    depot = bpy.data.objects.get('pv_sl_depot')
+    if depot:
+        depot.hide_render = True                           # the seat-eye views' depot card: kept out of the exterior tiles
     # ---- 30: exterior
     ts((32.0, 14.0, 7.0), (12.0, 0, 1.2), 30)              # front three-quarter, port
     ts((9.0, 30.0, 2.0), (9.0, 0, 1.4), 24)                 # port side
@@ -2071,6 +2259,8 @@ def ship_renders():
     ts((-2.2, 6.0, 0.6), (0.6, 3.1, 0.1), 28)               # the port pod and the edge drop's hoop
     contact_sheet(tiles, 3, '30_ShipExterior.png', '30_ShipExterior_Gray.png')
     tiles.clear()
+    if depot:
+        depot.hide_render = False
     # ---- 31: interior
     ts((0.6, -0.4, 1.65), (11.0, 0.3, 1.2), 18)             # the hold from the rear door
     ts((15.2, -0.9, 1.65), (12.2, 0.9, 1.3), 18)            # bulkhead A from the cabin: the EVA corner

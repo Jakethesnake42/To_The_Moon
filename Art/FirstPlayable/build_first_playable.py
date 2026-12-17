@@ -837,8 +837,9 @@ SOCK = {'-Y': R(0, 0, -90), '+Y': R(0, 0, 90), '-X': R(0, 0, 180), '+X': Matrix.
 TEXT_FIT = []           # notes when a baked line had to shrink to fit its panel
 
 
-def bm_text(s, cap_h, max_w=None, res=None):
-    """Baked sign text: built-in font, ALL CAPS, letter spacing 1.1, flat in XY (+Z out), centred on the cap line."""
+def bm_text(s, cap_h, max_w=None, res=None, bold=0.0):
+    """Baked sign text: built-in font, ALL CAPS, letter spacing 1.1, flat in XY (+Z out), centred on the cap line.
+    bold: the glyph outline grown by this many metres each side (the font's offset), for signs read from across a room."""
     cu = bpy.data.curves.new('tmp_text', 'FONT')
     cu.body = s.upper()
     cu.align_x = 'CENTER'
@@ -846,6 +847,7 @@ def bm_text(s, cap_h, max_w=None, res=None):
     cu.size = cap_h / 0.72
     cu.space_character = 1.1
     cu.extrude = 0
+    cu.offset = bold
     ob = bpy.data.objects.new('tmp_text', cu)
     scene.collection.objects.link(ob)
     me = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
@@ -984,8 +986,8 @@ def flat(asset, polys, sw, frame, z0=0.0, z1=0.003):
         asset.add(bm_prism(pts, z0, z1), sw, mat=frame)
 
 
-def text(asset, s, cap, sw, frame, x=0.0, y=0.0, z=0.003, max_w=None, res=None):
-    asset.add(bm_text(s, cap, max_w, res), sw, mat=frame @ T(x, y, z))
+def text(asset, s, cap, sw, frame, x=0.0, y=0.0, z=0.003, max_w=None, res=None, bold=0.0):
+    asset.add(bm_text(s, cap, max_w, res, bold), sw, mat=frame @ T(x, y, z))
 
 
 def badge(asset, r, frame):

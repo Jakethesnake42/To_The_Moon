@@ -496,7 +496,7 @@ not refused. **Art calls [art-director, 17 Dec 2026]**, Jake can overrule any (o
 - **Eight gags on the whole ship, no more:** DUAL CONTROLS / OPTIONAL EXTRA, CO-PILOT / ALSO WHOEVER, NOW WITH AIRLOCK!, the
   crooked rivets, FUTURE OPTION / SOLD SEPARATELY, the NOT YET. SEE SALES. hatch, the CREW ONLY knock sign, and the suit
   locker parked in front of a window.
-- **Rails reach 27 m:** every outside job within 27 m of rail path from a rear-door D-ring (tether 30 m) and within 60 cm of
+- **Rails reach 27 m:** every outside job within 27 m of rail path from a rear-door D-ring (tether 30 m) and within 80 cm of
   a rail.
 - **No new palette cells.**
 

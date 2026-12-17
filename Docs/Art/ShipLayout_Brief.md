@@ -269,7 +269,7 @@ roof read as one surface, then rounds into the flat crown by X 1,950.
 - **Centre post:** 10 wide (Y -5 to +5), `ChromeTrim` inside, the full slope length.
 - **Side panes:** two, **60 along the slope x 50**, on the cheeks outboard of the front panes, sharing a 6 wide chrome
   mullion with them (inner edge at Y +-101). Each is flat, facing out, up and forward (normal about (0.40, -+0.70, 0.59)),
-  corners r 10. From `PilotEye` the port side pane covers about 40 to 75 degrees left, 10 below to 15 above level: the
+  corners r 10. From `PilotEye` the port side pane covers about 19 to 49 degrees left, 16 below to 12 above level (as built; Review 1): the
   pilot looks out and down at the nose and the port shoulder. Pipeline-artist fits them to the cone and reports the angles.
 - **Frame:** a `ChromeTrim` ring 6 wide round each pane on the inside, 2.5 proud, bevel 1; a `PanelSlate` reveal 4 deep;
   16 chrome rivet domes r 1 along the front panes' top frame (60s hardware, no greebles).
@@ -556,7 +556,7 @@ Pieces unchanged (`SM_GrabRail_*` as built in Review 1: 8-sided tube, teal bands
 standoffs every 100 cm, `_TJunction`, `_Corner90`, `_EndHoop`). The frame rule from EVA Review 1 fix 1 stands for every run:
 the track flat on the surface under it, +Z = the surface normal, every bare end an `_EndHoop`.
 
-**Reach:** every outside job point within **60 cm** of a rail, and within **27 m of rail path from the D-ring** used (the
+**Reach:** every outside job point within **80 cm** of a rail (Review 1; was 60), and within **27 m of rail path from the D-ring** used (the
 tether is 30 m). Both D-rings are inside the rear door's jambs (L2), so every path starts at the door.
 
 | Run | Where (HF) | Serves | Path from the nearer D-ring (from the other) |
@@ -719,7 +719,7 @@ share one seat (show one).
   new board drawing with each lens state on each socket.
 - Build prints: `LAYOUT PILOTEYE` (samples of the cone, the rails, the board or a frame inside the pilot's middle zone: must
   be 0; same for `LAYOUT COPILOTEYE` on the copilot's pane), `LAYOUT RAIL` (path length to each job point from each D-ring;
-  all at or under 2,700), `LAYOUT REACH` (each job point's distance to the nearest rail: all at or under 60).
+  all at or under 2,700), `LAYOUT REACH` (each job point's distance to the nearest rail: all at or under 80).
 
 ### In game (editor-operator, with the L1 tests: colour and grey shots for art-director)
 
@@ -795,3 +795,69 @@ KNOCK, WE'LL PRETEND WE DIDN'T HEAR.** door, and the suit locker still parked in
 Added to `Docs/ArtStyle.md` as open question 18 (the layout art calls, any can be overruled); none blocks the build. For
 game-designer and editor-operator, not Jake: the luggage rack's place (clash 4); the seat rows' X positions in the cabin (the
 Should twin portholes line up with rows at 1 m pitch only if the rows sit at bay centre +-50).
+
+## Review 1: renders 30-33 (art-director, 17 Dec 2026, build 8987b46)
+
+Reviewed `Art/FirstPlayable/Renders/30_ShipExterior`, `31_ShipInterior`, `32_SeatEyes`, `33_ShipZones` (colour and `_Gray`)
+against this brief and ArtStyle. **Verdict: fix four things before the editor import; the rest passes or waits for the
+in-game review.**
+
+### What passes
+- The plan view reads as a shuttle: pointed nose, aft delta wings, pods under them, the fin. The rear door is home: the
+  hazard band is the busiest pattern on the exterior in grey, AIRLOCK / CARGO, the blue lamp and the NOW WITH AIRLOCK!
+  sticker all read.
+- The hold to bulkhead A, the cabin to the cockpit door (walnut dado, orange runner, chrome-capped ribs: the promise against
+  the hold's slate), the ceiling hatch and its NOT YET card, the DOORS & AIR panel.
+- From the cockpit door: the board straight ahead and readable, the drawing (nose up, wings, pods) and its lamps clear.
+- The reticle: round from `PilotEye` and fully on visible glass. The windshield states on the copilot's pane, the outside
+  copy, the junk split (tray on the pilot's pane, foil on the copilot's), the wall zone panels above the new portholes.
+- Rails read as a yellow-teal dash in grey on the hull and against space.
+
+### Must fix before the editor import (pipeline-artist, ranked)
+1. **The chrome rod across the cockpit.** In every seat view of render 32 and in 31's copilot tile, a thick chrome cylinder
+   runs across the whole console at glare-lip height, floating over the hood row: it covers the tops of FUEL and SPEED from
+   `PilotEye` and reads as a handrail across the windshield. If it is the glare-lip trim, make it a flush strip 1 cm proud on
+   the lip's front edge, following the 10 degree slope, with the cream lip under it; if it is anything else, remove it. Pass:
+   from both eyes every hood bezel is whole, and only the two bars stand between the hood row and the glass.
+2. **The cockpit shell pokes through the cone.** Outside, a walnut-brown wedge shows under GS-112 on both lower cheeks
+   (render 30, side and three-quarter tiles); inside, the cockpit's dado has a ragged, torn top edge (31, cockpit from the
+   door). The shell's straight walls at Y +-200 reach the floor, but the cone's superellipse is narrower than that near the
+   belly. Fix one side, your choice: keep the hull's lower section (straight side down to Z 10, the r 30 chine, the belly at
+   -20) in the cone back to X 2,120 and blend forward of it, or taper the shell's lower walls to stay inside the cone. Add a
+   build check `LAYOUT SKIN`: no cockpit shell or console vertex within 5 cm of the cone's skin or outside it. While in the
+   cone, smooth the orange stripe where it turns down at X 1,850: it steps in a sawtooth now.
+3. **The AIRLOCK sign on the inner door's cabin face is nearly blank:** thin pale letters on cream (in grey the word
+   vanishes). `Ink` letters at the weight of the other signs (the FLIGHT DECK sign is right), cap 8.
+4. **The two seats look the same from the door.** From behind, both are cream shells with the G badge, so the captain's chair
+   is not found at once (call 9). Carry the cushion colour round the back: a band 6 cm tall across the top of each shell back
+   and the headrest's rear pad in the cushion's swatch (`ShuttleOrange` pilot, `CabinTeal` copilot), and put the
+   CO-PILOT / ALSO WHOEVER card where it shows from the door (the shell back, centre, below the badge). Same change on the
+   pilot seat (rebuild in place; sockets unchanged).
+
+### Rulings on the three reported misses (no rework)
+- **Rail reach 67 cm (plates) and 71-76 cm (windshield):** accepted. Not a look problem: the rails stay clear of the plates,
+  glass and wordmark, and the job spec allows work within 1.5 m of where you hang. My 52 cm for the panes was wrong for 100 cm
+  panes. The rule in section 12 is now **within 80 cm of a rail**, 27 m of path unchanged.
+- **Side pane 19-49 degrees left of `PilotEye`:** accepted, and better than the brief: it continues the front pane's view past
+  one mullion instead of leaving a gap. Section 6's "about 40 to 75 degrees" is replaced by this.
+- **Budgets** (`_Taped` 688 / 600, `SM_ShipExt_PillboxCap` 619 / 600, `SM_TetherReel_WallMount` 88 / 80): accepted.
+
+### The other departures (README "Ship layout")
+All accepted: no cockpit portholes (Should), the 12 cm pane reveal, the board at HF (2,150, 171), the console tweaks, the
+DOORS & AIR plate at 26, `SM_ZoneOut_Reglazed` not rebuilt (Should, later), the cone's 32 x 33 segments, GS-112 aft of the
+side pane, no stripe sweep into the fin, the cross-over at X 420.
+
+### Waits for the in-game review (editor-operator shots; art-director judges)
+5. The nose from the rails, the dock and the pad: in the three-quarter render the long drooped point reads a little like a
+   beak. If it does in game too, a fuller tip (radius 25 to 35, tip centre Z 30 to 40) is the first change; the -10 degree
+   sightline rule still holds.
+6. The side silhouette: the low, thin wings vanish side-on (expected). Judge the ship from the dock and the depot; the fin and
+   pods must still say "shuttle".
+7. Porthole views: the glass reads grey-white from inside in the renders; in game the outside must be seen through every
+   porthole at its swatch values (brief "Shared rules"), and the pods and their smoke from the hold's aft portholes.
+8. The suit locker in front of the cabin's port porthole at bay 1,300 (not placed in render 31) and the luggage rack's new
+   place (plan section 17).
+9. The board from each seat at the game's FOV and exposure; the lamp test for the bars and every lamp, looking at the panel
+   and out at a planet.
+10. The grey square floating ahead of the nose in render 30's side tile: confirm it is a render card (the seat-eye "depot"
+    card), not part of any exported mesh.
