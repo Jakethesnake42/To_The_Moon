@@ -1180,6 +1180,344 @@ def s_lost_overboard(rng, n):
     return out
 
 
+# --------------------------------------------------------------------------------------------------
+# F6a: EVA (Docs/Art/EVA_Brief.md "Sounds")
+# --------------------------------------------------------------------------------------------------
+
+def gate_pulses(n, period, on, ramp=0.008):
+    g = []
+    for i in range(n):
+        t = (i / SR) % period
+        if t < ramp:
+            v = 0.5 - 0.5 * math.cos(math.pi * t / ramp)
+        elif t < on - ramp:
+            v = 1.0
+        elif t < on:
+            v = 0.5 + 0.5 * math.cos(math.pi * (t - on + ramp) / ramp)
+        else:
+            v = 0.0
+        g.append(v)
+    return g
+
+
+def creak(rng, n, f0, f1, rough=0.35):
+    # a hinge groan: a rough saw gliding f0 -> f1 with a stick-slip wobble, band-limited
+    f = [a * (1.0 + 0.04 * math.sin(TAU * 11.0 * i / SR) + rough * 0.06 * math.sin(TAU * 37.0 * i / SR))
+         for i, a in enumerate(sweep(f0, f1, n))]
+    return bp(osc(f, n, "saw"), (f0 + f1) * 1.2, 0.9)
+
+
+def rustle(rng, n, amt=1.0):
+    # fabric: band noise with a slow random swell
+    x = bp(noise(rng, n), 2400, 0.6)
+    sw, v, tgt = [], 0.0, 0.0
+    for i in range(n):
+        if i % ns(0.06) == 0:
+            tgt = rng.uniform(0.0, 1.0) ** 2
+        v += (tgt - v) * 0.0015
+        sw.append(v * amt)
+    return mul(x, sw)
+
+
+def zip_run(rng, n, rate=60.0):
+    out = zeros(n)
+    t = 0.0
+    while t < n / SR - 0.01:
+        add_into(out, bp(burst(rng, ns(0.006), 0.0012), rng.uniform(3500, 4500), 2.0), t, rng.uniform(0.5, 0.9))
+        t += 1.0 / rate * rng.uniform(0.8, 1.2)
+    return out
+
+
+def hiss_shape(rng, n, f, env):
+    return mul(lp(hp(noise(rng, n), f), 12000), env)
+
+
+def s_door_wheel(rng, n):
+    # three ratchety turns (clicks, 7 a second), a squeal in the middle, a clack at the end
+    out = zeros(n)
+    t = 0.0
+    while t < 1.7:
+        add_into(out, click(rng, ns(0.05), rng.uniform(1700, 1900), 1.0, 0.012), t, 0.8)
+        t += 1.0 / 7.0
+    m = ns(0.5)
+    add_into(out, mul(creak(rng, m, 900, 1300), env_gate(m, 0.08, 0.25, 0.17)), 0.7, 0.35)
+    add_into(out, modes(ns(0.25), [520, 1210, 2600], [0.12, 0.06, 0.03], [1.0, 0.5, 0.25]), 1.78, 1.0)
+    add_into(out, bp(burst(rng, ns(0.03), 0.004), 2200, 1.0), 1.78, 0.6)
+    return out
+
+
+def s_door_seal(rng, n):
+    # a heavy clunk and a rubber "squeak-thup"
+    out = zeros(n)
+    add_into(out, thump(ns(0.3), 120, 70, 0.03, 0.08), 0, 1.0)
+    add_into(out, modes(ns(0.3), [310, 740], [0.08, 0.04], [0.5, 0.25]), 0, 0.6)
+    m = ns(0.12)
+    add_into(out, mul(osc(sweep(1400, 900, m), m, "tri"), env_gate(m, 0.01, 0.06, 0.05)), 0.16, 0.25)
+    add_into(out, thump(ns(0.12), 180, 110, 0.02, 0.03), 0.30, 0.6)
+    return out
+
+
+def s_door_swing(rng, n):
+    # a low creak and a soft stop
+    out = zeros(n)
+    m = ns(0.6)
+    add_into(out, mul(creak(rng, m, 180, 140, 0.6), env_gate(m, 0.1, 0.35, 0.15)), 0, 0.7)
+    add_into(out, thump(ns(0.2), 110, 80, 0.02, 0.05), 0.62, 0.7)
+    return out
+
+
+def s_airlock_buzz(rng, n):
+    # a refused CYCLE: low two-pulse "bzz-bzz", grumpier than the launch key (square 150 Hz)
+    sq = [x + 0.5 * y for x, y in zip(osc(150.0, n, "square"), osc(151.5, n, "square"))]
+    sq = lp(sq, 2600)
+    return sat(mul(sq, gate_pulses(n, 0.27, 0.19)), 1.4)
+
+
+def s_cycle_out(rng, n):
+    # depressurising: pump chugs under a hiss that rises then thins to silence, a last frost "tink"
+    out = zeros(n)
+    for k in range(13):
+        add_into(out, thump(ns(0.25), 95, 60, 0.04, 0.07), 0.15 + 0.32 * k, 0.8 * (1.0 - 0.05 * k))
+        add_into(out, bp(burst(rng, ns(0.08), 0.02), 500, 1.2), 0.15 + 0.32 * k, 0.25)
+    env = []
+    for i in range(n):
+        t = i / SR
+        a = min(1.0, t / 0.8)
+        env.append(a * (max(0.0, 1.0 - max(0.0, t - 1.2) / 3.2)) ** 2)
+    f = 2000
+    add_into(out, hiss_shape(rng, n, f, env), 0, 0.7)
+    add_into(out, ping(ns(0.3), 3950, 0.08, 1.0), 4.55, 0.25)
+    return out
+
+
+def s_cycle_in(rng, n):
+    # repressurising: rushing air rising in pitch, then a cheery "ding" (E6)
+    out = zeros(n)
+    rush = noise(rng, n)
+    y, lo = [], 0.0
+    for i, v in enumerate(rush):                      # a one-pole low-pass whose corner rises 300 -> 6,000 Hz
+        t = i / SR
+        fc = 300.0 * (20.0 ** min(1.0, t / 4.2))
+        a = 1.0 - math.exp(-TAU * fc / SR)
+        lo += a * (v - lo)
+        y.append(lo)
+    env = [min(1.0, (i / SR) / 0.5) * (1.0 if i / SR < 4.0 else max(0.0, 1.0 - (i / SR - 4.0) / 0.3)) for i in range(n)]
+    add_into(out, mul(y, env), 0, 1.0)
+    add_into(out, vibe_note(ns(0.9), 1318.5), 4.1, 0.5)
+    return out
+
+
+def dogs(rng, out, t0, k=8, gap=0.06):
+    for i in range(k):
+        add_into(out, click(rng, ns(0.06), rng.uniform(1100, 1300), 1.0, 0.02), t0 + gap * i, 0.7)
+
+
+def s_hatch_open(rng, n):
+    # eight locking dogs clacking in a row, a seal "thwuck", a long hinge groan
+    out = zeros(n)
+    dogs(rng, out, 0.02)
+    add_into(out, lp(burst(rng, ns(0.12), 0.03), 900), 0.55, 0.9)
+    add_into(out, thump(ns(0.15), 140, 90, 0.02, 0.04), 0.55, 0.6)
+    m = ns(0.8)
+    add_into(out, mul(creak(rng, m, 150, 105, 0.8), env_gate(m, 0.1, 0.5, 0.2)), 0.65, 0.6)
+    return out
+
+
+def s_hatch_close(rng, n):
+    # a groan, a deep BOOM, the dogs clacking home
+    out = zeros(n)
+    m = ns(0.5)
+    add_into(out, mul(creak(rng, m, 110, 150, 0.8), env_gate(m, 0.05, 0.3, 0.15)), 0, 0.5)
+    add_into(out, thump(ns(0.6), 75, 42, 0.05, 0.22), 0.5, 1.0)
+    add_into(out, modes(ns(0.6), [180, 410, 930], [0.25, 0.12, 0.05], [0.5, 0.3, 0.15]), 0.5, 0.6)
+    dogs(rng, out, 0.95)
+    return out
+
+
+def s_suit_up(rng, n):
+    # a 5 s wiggle: rustles, a zip, two buckle clicks, the helmet clunk and a seal "pssht" at 4.6 s
+    out = zeros(n)
+    add_into(out, rustle(rng, ns(2.0)), 0.0, 0.7)
+    add_into(out, zip_run(rng, ns(0.6)), 1.9, 0.6)
+    for t in (2.8, 3.2):
+        add_into(out, click(rng, ns(0.06), 2600, 1.0, 0.015), t, 0.7)
+    add_into(out, rustle(rng, ns(0.8), 0.6), 3.3, 0.5)
+    add_into(out, thump(ns(0.2), 160, 100, 0.02, 0.05), 4.25, 0.8)
+    add_into(out, modes(ns(0.3), [700, 1550], [0.08, 0.04], [0.4, 0.2]), 4.25, 0.6)
+    m = ns(0.3)
+    add_into(out, hiss_shape(rng, m, 3000, env_gate(m, 0.01, 0.1, 0.19)), 4.6, 0.5)
+    return out
+
+
+def s_suit_off(rng, n):
+    # the reverse in 3 s: a seal pop, the helmet lifting, a zip, rustles
+    out = zeros(n)
+    add_into(out, thump(ns(0.08), 400, 200, 0.01, 0.02), 0.05, 0.7)
+    m = ns(0.2)
+    add_into(out, hiss_shape(rng, m, 2500, env_gate(m, 0.005, 0.05, 0.14)), 0.06, 0.4)
+    add_into(out, modes(ns(0.25), [650, 1450], [0.06, 0.03], [0.4, 0.2]), 0.5, 0.5)
+    add_into(out, zip_run(rng, ns(0.5), 70), 1.0, 0.6)
+    add_into(out, rustle(rng, ns(1.3)), 1.6, 0.7)
+    return out
+
+
+def s_clip_on(rng, n):
+    # a carabiner "click-clack" and a little spring ring
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.08), 3200, 1.0, 0.01), 0.0, 0.9)
+    add_into(out, click(rng, ns(0.12), 2500, 1.0, 0.02), 0.07, 1.0)
+    add_into(out, ping(ns(0.2), 4100, 0.06, 1.0), 0.08, 0.2)
+    return out
+
+
+def s_reel_ratchet(rng, n):
+    # chunky ratchet clicks, 6 a second (3 per 0.5 s loop), lower than the wrench
+    out = zeros(n)
+    k = 0
+    while k / 6.0 < n / SR:
+        add_into(out, click(rng, ns(0.07), rng.uniform(1500, 1650), 1.0, 0.012), k / 6.0 + 0.01)
+        add_into(out, modes(ns(0.08), [620, 1400], [0.03, 0.015], [0.4, 0.2]), k / 6.0 + 0.01, 0.6)
+        k += 1
+    return out
+
+
+def s_reel_payout(rng, n):
+    # a free-spooling reel: fast light ticking (20 a second)
+    out = zeros(n)
+    k = 0
+    while k / 20.0 < n / SR:
+        add_into(out, click(rng, ns(0.03), rng.uniform(3600, 4000), 1.0, 0.004), k / 20.0 + 0.003, rng.uniform(0.5, 0.8))
+        k += 1
+    add_into(out, bp(noise(rng, n), 900, 0.7), 0, 0.05)
+    return out
+
+
+def s_reel_lever(rng, n):
+    # a detent scrape and a heavy clack
+    out = zeros(n)
+    m = ns(0.12)
+    add_into(out, mul(bp(noise(rng, m), 2800, 1.5), env_gate(m, 0.01, 0.06, 0.05)), 0, 0.4)
+    add_into(out, modes(ns(0.2), [480, 1150, 2400], [0.06, 0.03, 0.015], [1.0, 0.5, 0.2]), 0.13, 1.0)
+    add_into(out, bp(burst(rng, ns(0.02), 0.003), 2000, 1.0), 0.13, 0.5)
+    return out
+
+
+def s_self_reel(rng, n):
+    # a small winch motor whirring: a 180 Hz buzz with a 2 Hz load wobble (two cycles per 1 s loop), gear whine
+    f = [180.0 * (1.0 + 0.03 * math.sin(TAU * 2.0 * i / SR)) for i in range(n)]
+    m = lp(osc(f, n, "saw"), 1800)
+    w = osc([x * 7.0 for x in f], n)
+    return [a + 0.12 * b + 0.04 * c for a, b, c in zip(m, w, bp(noise(rng, n), 1200, 0.8))]
+
+
+def s_rail_grab(rng, n):
+    # a glove landing on a rail: a padded "thunk", a faint ring
+    out = zeros(n)
+    add_into(out, thump(ns(0.12), 210, 140, 0.01, 0.03), 0, 1.0)
+    add_into(out, lp(burst(rng, ns(0.05), 0.01), 1200), 0, 0.5)
+    add_into(out, ping(ns(0.25), 1850, 0.09, 1.0), 0.005, 0.12)
+    return out
+
+
+def s_rail_hands(rng, n):
+    # hand over hand: soft pats (two per 0.6 s loop) and a rubbery squeak
+    out = zeros(n)
+    for t in (0.02, 0.32):
+        add_into(out, thump(ns(0.08), 230, 160, 0.01, 0.02), t, 0.8)
+        add_into(out, lp(burst(rng, ns(0.04), 0.008), 1500), t, 0.4)
+    m = ns(0.07)
+    add_into(out, mul(osc(sweep(1700, 2300, m), m, "tri"), env_gate(m, 0.01, 0.03, 0.03)), 0.18, 0.15)
+    return out
+
+
+def s_puff_jet(rng, n):
+    # a short "pfft" of gas
+    m = ns(rng.uniform(0.14, 0.2))
+    out = zeros(n)
+    env = env_gate(m, 0.004, m / SR * 0.3, m / SR * 0.6)
+    add_into(out, mul(bp(noise(rng, m), rng.uniform(2200, 3200), 0.8), env), 0, 1.0)
+    add_into(out, mul(lp(noise(rng, m), 500), env), 0, 0.3)
+    return out
+
+
+def s_push_off(rng, n):
+    # a springy "thwup"
+    out = zeros(n)
+    add_into(out, thump(ns(0.2), 140, 320, 0.05, 0.06), 0, 1.0)
+    add_into(out, lp(burst(rng, ns(0.06), 0.012), 1000), 0, 0.4)
+    return out
+
+
+def s_grip_break(rng, n):
+    # a rubbery BWANG, a rattle of suit gear, a comic slide whistle down
+    out = zeros(n)
+    m = ns(0.3)
+    f = [110.0 * (1.0 + 0.25 * math.exp(-i / SR / 0.08) * math.sin(TAU * 18.0 * i / SR)) for i in range(m)]
+    add_into(out, mul(lp(osc(f, m, "saw"), 1500), env_perc(m, 0.002, 0.12)), 0, 1.0)
+    for k in range(6):
+        add_into(out, click(rng, ns(0.04), rng.uniform(1800, 3200), 1.0, 0.01), 0.08 + 0.04 * k + rng.uniform(0, 0.02), 0.4)
+    m = ns(0.5)
+    f = [1800.0 * (500.0 / 1800.0) ** ((i / m) ** 0.9) for i in range(m)]
+    add_into(out, mul(osc(f, m, "tri"), env_gate(m, 0.03, 0.35, 0.12)), 0.35, 0.45)
+    return out
+
+
+def s_tether_twang(rng, n):
+    # the end of the line: a big elastic "twoing" with a yo-yo wobble
+    m = ns(0.65)
+    f = [95.0 * (1.0 + 0.5 * math.exp(-i / SR / 0.05)) * (1.0 + 0.08 * math.sin(TAU * 6.0 * i / SR)) for i in range(m)]
+    out = zeros(n)
+    add_into(out, mul(lp(osc(f, m, "saw"), 1300), env_perc(m, 0.003, 0.25)), 0, 1.0)
+    add_into(out, thump(ns(0.15), 120, 70, 0.02, 0.04), 0, 0.5)
+    return out
+
+
+def s_hull_bump(rng, n):
+    # a soft rubbery "bonk" against the hull
+    out = zeros(n)
+    add_into(out, thump(ns(0.3), 180, 120, 0.02, 0.06), 0, 1.0)
+    add_into(out, modes(ns(0.3), [260, 590], [0.08, 0.04], [0.35, 0.15]), 0, 0.6)
+    return out
+
+
+def s_suit_breath(rng, n):
+    # calm helmet breathing, one in and one out per 4 s loop, a valve "tick" between, filtered, no voice
+    out = zeros(n)
+    for t0, d, f, g in ((0.1, 1.4, 1100, 0.8), (2.1, 1.6, 750, 0.6)):
+        m = ns(d)
+        env = [math.sin(math.pi * i / m) ** 1.5 for i in range(m)]
+        add_into(out, mul(lp(bp(noise(rng, m), f, 0.7), 2500), env), t0, g)
+    for t in (1.6, 3.8):
+        add_into(out, click(rng, ns(0.03), 2400, 1.0, 0.005), t, 0.12)
+    return out
+
+
+def s_radio_crackle(rng, n):
+    # a radio squelch "kssht"
+    out = zeros(n)
+    m = ns(rng.uniform(0.15, 0.22))
+    env = env_gate(m, 0.003, m / SR * 0.5, m / SR * 0.45)
+    x = bp(noise(rng, m), rng.uniform(1800, 2600), 0.6)
+    x = [v if rng.random() > 0.1 else v * 3.0 for v in x]
+    add_into(out, sat(mul(x, env), 2.0), 0, 1.0)
+    return out
+
+
+def s_crew_out_blip(rng, n):
+    # one soft vibraphone note: C6
+    out = zeros(n)
+    add_into(out, vibe_note(n, 1046.5), 0, 1.0)
+    return out
+
+
+def s_adrift_buzzer(rng, n):
+    # a rasping, cheery two-tone buzzer: 440 / 554 Hz squares, 0.5 s each tone in a 1 s cycle
+    f = [440.0 if (i / SR) % 1.0 < 0.5 else 554.37 for i in range(n)]
+    sq = lp(osc(f, n, "square"), 3000)
+    g = gate_pulses(n, 0.5, 0.42, 0.01)
+    return sat(mul(sq, g), 1.5)
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -1397,6 +1735,96 @@ SOUNDS = [
     ("LostOverboard", s_lost_overboard, 0.8, False, 0.1,
      "A rising slide-whistle 'fwooop' and a tiny distant 'plink' (Should)",
      "Slot to add: at the hole when a body or prop goes out. ATT_SFX_Medium"),
+    ("DoorWheel", s_door_wheel, 2.0, False, 0.1,
+     "The inner door's wheel: three ratchety turns, a squeal, a clack at the end",
+     "Slot to add: at the door's `Wheel_Hold` / `Wheel_Room` during the 2 s seal or unseal. ATT_SFX_Medium"),
+    ("DoorSeal", s_door_seal, 0.5, False, 0.08,
+     "The door sealing: a heavy clunk and a rubber 'squeak-thup'",
+     'Slot to add: at the door when sealed. ATT_SFX_Medium'),
+    ("DoorSwing", s_door_swing, 0.8, False, 0.1,
+     'A heavy door swinging on its hinges: a low creak and a soft stop',
+     "Slot to add: at the door's `Hinge` when the leaf opens or shuts. ATT_SFX_Medium"),
+    ("AirlockBuzz", s_airlock_buzz, 0.6, False, 0.05,
+     "A refused CYCLE: a low two-pulse 'bzz-bzz', grumpier than the launch key",
+     'Slot to add: at the pressed CYCLE panel on every refusal. ATT_SFX_Small'),
+    ("CycleOut", s_cycle_out, 5.0, False, 0.3,
+     "Depressurising: pump chugs under a hiss that rises then thins to silence, a last frost 'tink'",
+     "Slot to add: at the room's `Interior` socket for the 5 s cycle out. ATT_SFX_Large (the hold hears it)"),
+    ("CycleIn", s_cycle_in, 5.0, False, 0.3,
+     "Repressurising: air rushing in, rising in pitch, a cheery 'ding' (E6)",
+     'Slot to add: at `Interior` for the 5 s cycle in. ATT_SFX_Large'),
+    ("HatchOpen", s_hatch_open, 1.5, False, 0.15,
+     "Eight locking dogs clacking in a row, a seal 'thwuck', a long hinge groan",
+     "Slot to add: at the hatch frame's `Hinge` when it opens. ATT_SFX_Large"),
+    ("HatchClose", s_hatch_close, 1.5, False, 0.15,
+     'The hatch swinging shut: a groan, a deep BOOM, the dogs clacking home',
+     'Slot to add: at `Hinge` when it shuts. ATT_SFX_Large'),
+    ("SuitUp", s_suit_up, 5.0, False, 0.2,
+     "A 5 s wiggle into the suit: rustles, a zip, two buckle clicks, the helmet clunk, a seal 'pssht' at 4.6 s",
+     'Slot to add: at the locker while suiting up. ATT_SFX_Medium'),
+    ("SuitOff", s_suit_off, 3.0, False, 0.2,
+     'The reverse in 3 s: a seal pop, the helmet lifting, a zip, rustles',
+     'Slot to add: at the locker while taking the suit off. ATT_SFX_Medium'),
+    ("ClipOn", s_clip_on, 0.3, False, 0.05,
+     "A carabiner 'click-clack' and a little spring ring",
+     "Slot to add: at the D-ring's `Ring` socket when someone clips on. ATT_SFX_Small"),
+    ("ReelRatchet", s_reel_ratchet, 0.5, True, 0.0,
+     'The reel cranked: chunky ratchet clicks, 6 a second, lower than the wrench',
+     "Slot to add: looping at the reel's `Crank` while cranked and during the auto reel-in; set Looping. ATT_SFX_Small"),
+    ("ReelPayout", s_reel_payout, 0.5, True, 0.0,
+     'A free-spooling reel: fast light ticking (Should)',
+     'Slot to add: looping at the reel while line pays out, volume with speed; set Looping. ATT_SFX_Small'),
+    ("ReelLever", s_reel_lever, 0.35, False, 0.05,
+     'The LOCK lever thrown: a detent scrape and a heavy clack',
+     "Slot to add: at the reel's `Lever` socket. ATT_SFX_Small"),
+    ("SelfReel", s_self_reel, 1.0, True, 0.0,
+     'A small winch motor whirring inside the backpack',
+     'Slot to add: looping at the backpack while the wearer self-reels; set Looping. ATT_SFX_Small (contact)'),
+    ("RailGrab", s_rail_grab, 0.3, False, 0.05,
+     "A glove landing on a rail: a padded 'thunk' with a faint ring",
+     'Slot to add: on the grabbing character when they catch a rail. ATT_SFX_Small (contact)'),
+    ("RailHands", s_rail_hands, 0.6, True, 0.0,
+     'Hand over hand along a rail: soft pats and a rubbery squeak (Should)',
+     'Slot to add: looping on the character while moving on a rail; set Looping. ATT_SFX_Small (contact)'),
+    ("PuffJet_01", s_puff_jet, 0.3, False, 0.05,
+     "A suit puff: a short 'pfft' of gas, variant 1 of 3",
+     "Slot to add: at the backpack's `Puff` socket on every puff and push-off (random variant). ATT_SFX_Small"),
+    ("PuffJet_02", s_puff_jet, 0.3, False, 0.05,
+     'A suit puff, variant 2 of 3',
+     'as above'),
+    ("PuffJet_03", s_puff_jet, 0.3, False, 0.05,
+     'A suit puff, variant 3 of 3',
+     'as above'),
+    ("PushOff", s_push_off, 0.4, False, 0.05,
+     "A springy 'thwup' as you shove off a rail",
+     'Slot to add: on the character at push-off, with a puff variant. ATT_SFX_Small (contact)'),
+    ("GripBreak", s_grip_break, 0.9, False, 0.1,
+     'Shaken off the rail: a rubbery BWANG, a rattle of suit gear, a comic slide whistle down',
+     'Slot to add: on the character at a grip break. ATT_SFX_Medium'),
+    ("TetherTwang", s_tether_twang, 0.7, False, 0.1,
+     "The end of the line: a big elastic 'twoing' with a yo-yo wobble",
+     'Slot to add: on the character when the tether stops them. ATT_SFX_Medium'),
+    ("HullBump", s_hull_bump, 0.4, False, 0.08,
+     "A soft rubbery 'bonk' of a suit against the hull",
+     'Slot to add: on the character when they bump the hull. ATT_SFX_Small (contact)'),
+    ("SuitBreath", s_suit_breath, 4.0, True, 0.0,
+     'Calm breathing in a helmet: a slow in and out with a little valve tick, filtered, no voice',
+     'Slot to add: 2D on the wearer only while outside; set Looping. No attenuation'),
+    ("RadioCrackle_01", s_radio_crackle, 0.3, False, 0.05,
+     "A radio squelch 'kssht', variant 1 of 3 (Could)",
+     'Slot to add: on voice chat start and end while suited. 2D'),
+    ("RadioCrackle_02", s_radio_crackle, 0.3, False, 0.05,
+     'A radio squelch, variant 2 of 3 (Could)',
+     'as above'),
+    ("RadioCrackle_03", s_radio_crackle, 0.3, False, 0.05,
+     'A radio squelch, variant 3 of 3 (Could)',
+     'as above'),
+    ("CrewOutBlip", s_crew_out_blip, 0.5, False, 0.1,
+     'One soft vibraphone note (C6) as CREW OUT lights (Should)',
+     "Slot to add: at the console's `CrewBar` socket when the lamp turns on. ATT_SFX_Small"),
+    ("AdriftBuzzer", s_adrift_buzzer, 1.0, True, 0.0,
+     'A rasping, cheery two-tone buzzer, 1 s cycle, in step with the ADRIFT lamp',
+     "`SFX_AdriftBuzzer` (EVA C++, Source/ToTheMoon/EVA): looping at the console's `CrewBar` while anyone is adrift; set Looping. ATT_SFX_Medium"),
 ]
 
 
@@ -1491,12 +1919,16 @@ def write_readme():
         "- **Attenuation.** A Sound Wave with no attenuation plays at full volume everywhere, even through",
         "  `PlaySoundAtLocation`. Make three Sound Attenuation assets and set them on the waves (or cues):",
         "  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe, ScopePing, ScopeStatic;",
-        "    F5: BoxSparks, PlugWhistle, CorkWhistle, MagnetClack, WeldCrackle_01-04, TapeRip_01-03, TapeFlutter, WrenchRatchet, FuseClick, BoltClunk, ExtinguisherEmpty, FoamSplat).",
+        "    F5: BoxSparks, PlugWhistle, CorkWhistle, MagnetClack, WeldCrackle_01-04, TapeRip_01-03, TapeFlutter, WrenchRatchet, FuseClick, BoltClunk, ExtinguisherEmpty, FoamSplat;",
+        "    F6: AirlockBuzz, ClipOn, ReelRatchet, ReelPayout, ReelLever, SelfReel, RailGrab, RailHands, PuffJet_01-03, PushOff, HullBump, CrewOutBlip).",
         "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;",
-        "    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard).",
+        "    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard;",
+        "    F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer).",
         "    PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.",
-        "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap).",
-        "  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds).",
+        "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;",
+        "    F6: CycleOut, CycleIn, HatchOpen, HatchClose).",
+        "  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds);",
+        "    F6: SuitBreath (the wearer only), RadioCrackle_01-03.",
         "- **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in",
         "  Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue",
         "  to DamageSound instead of the wave. Add a Sound Concurrency of max 4 (stop quietest) so a toppled stack",
@@ -1507,11 +1939,17 @@ def write_readme():
         "  Sound Wave Volume at: DeliveryBuzzer and LaunchKeyBuzzer 0.35 (dense saturated buzz), PumpThrum 0.5,",
         "  LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7, ScopePing 0.4, ScopeStatic 0.5, RockCaution 0.5;",
         "  F5: LeakHiss 0.5, FireCrackle 0.6 (times the fire's size), BoxSparks 0.5, PlugWhistle 0.3, CorkWhistle 0.3, WeldBuzz 0.45,",
-        "  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7; everything else 1.0.",
+        "  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7;",
+        "  F6: CycleOut and CycleIn 0.7, ReelRatchet 0.4, ReelPayout 0.3, SelfReel 0.4, RailHands 0.3, SuitBreath 0.25, AdriftBuzzer 0.4;",
+        "  everything else 1.0.",
         "  Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the",
         "  zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.",
         "- **Variants.** WeldCrackle_01-04 and TapeRip_01-03: pick one at random each time, or wrap them in a Sound Cue",
         "  (`SC_WeldCrackle`, `SC_TapeRip`) with a Random node and a Modulator (pitch 0.92-1.08).",
+        "- **Outside (F6, Docs/Art/EVA_Brief.md \"Sounds\").** While the local player is past the hatch, world sounds go through",
+        "  a low-pass (about 800 Hz) at -12 dB, except contact sounds (marked contact above: their tool, rail, suit, the hull under",
+        "  their hands), which play at full level through a softer low-pass (about 3 kHz). Two Sound Classes (`SFX_World`,",
+        "  `SFX_Contact`) and a Sound Mix pushed while outside do it. PuffJet_01-03 and RadioCrackle_01-03 are random variants.",
         "- **Sound Class.** Put all of them in an `SFX` Sound Class (and later a Sound Mix) so a volume slider can reach them.",
         "- **PA lines (F5, Docs/ShipFlightDamage_Plan.md F5.11).** Until Gibby's voice is decided (ArtStyle open question 14),",
         "  each plays SFX_PAChime, then shows the line as a subtitle:",

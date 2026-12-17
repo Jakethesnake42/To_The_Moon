@@ -1735,6 +1735,7 @@ for sk, s_, y_ in (('Auto', FD_SMID, 0.34), ('Throttle', FD_SMID, -0.36), ('Laun
 # F4 (Docs/Art/AsteroidField_Brief.md): the threat bar on the glare shield (deck axes) and the radar range knob plate on
 # the hood face (panel frame, on the face surface). Sockets only; no geometry change.
 cn.socket('ThreatBar', (-0.08, -0.27, 1.06))
+cn.socket('CrewBar', (-0.08, 0.27, 1.06))          # F6 EVA: the CREW OUTSIDE bar, the threat bar's mirror
 cn.socket('RadarKnob', mat=fd_hood(-0.22, 0.91))
 # collision: 3 UCX kept 2 cm under every panel surface so the controls stick out of them (Gotchas: old console)
 cn.col((0.78, 1.96, 0.58), (0.01, 0, 0.29))
@@ -3989,6 +3990,11 @@ for k_, line_ in enumerate(('1. HOLD THE PLATE', '2. WELD', '3. SMILE')):
     text(po, line_, 0.026, 'Ink', WF, -0.06, 0.20 - 0.034 * k_, PZ, max_w=0.26, res=1)
 text(po, 'TEMPORARY REPAIRS. PERMANENT SMILES. GOPHER SPACELINES.', 0.012, 'Ink', WF, 0, 0.068, PZ, max_w=0.42, res=1)
 
+# ================================================================ 12. EVA (F6a): Art/FirstPlayable/build_eva.py
+EVA_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_eva.py')
+exec(compile(open(EVA_PY, encoding='utf-8').read(), EVA_PY, 'exec'))
+eva_meshes()
+
 SECTION = 'Kit'
 
 for a in ASSETS.values():
@@ -4001,6 +4007,7 @@ for p in _gme.polygons:
     for li in p.loop_indices:
         _ca.data[li].color = (1.0, 1.0, 1.0, 1.0 if p.index >= FD_GLINT0 else 0.0)
 _gme.color_attributes.active_color = _ca
+eva_post_build()                                # EVA glass glints, the PilotEye check on the nose, bounding radii
 
 # ================================================================ preview layouts
 
@@ -5152,10 +5159,12 @@ for o, m_ in zip(IR_XHAIR, (MAT_CARDS['HullCream'], MAT_SIL)):
     o.material_slots[0].material = m_
     o.hide_render = True
 
+eva_previews()                                  # EVA previews in their own collection (render-hidden)
+
 # ================================================================ export FBX
 
 for a in ASSETS.values():
-    if ONLY and a.section != ONLY:
+    if ONLY and a.section != ONLY and ONLY not in getattr(a, 'also', ()):     # also: F6b sockets on F3 junk
         continue
     for o in scene.objects:
         o.select_set(False)
@@ -5683,4 +5692,8 @@ if not ONLY or ONLY == 'InsideRepairs':
     for o, h_ in ir_keep:
         o.hide_render = h_
     IRC.hide_render = True
+if not ONLY or ONLY == 'EVA':
+    eva_renders()
+if not ONLY or ONLY == 'EVAJobs':
+    evj_renders()                           # F6b: 23_EVA_Tools, 24_EVA_JobDecals
 print('ASSETS', len(ASSETS))

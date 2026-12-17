@@ -29,6 +29,8 @@
 #include "Cargo/HoldVolume.h"
 #include "EngineUtils.h"
 #include "Repair/ShipRepairComponent.h"
+#include "EVA/EvaAirlock.h"
+#include "EVA/EvaSuitComponent.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -50,6 +52,8 @@ namespace TTMHudDrawLocal
 	FLinearColor HudShuttleOrange()				{ return FLinearColor(FColor(0xFF, 0x7A, 0x2F)); }
 	FLinearColor HudSlate()						{ return FLinearColor(FColor(0x4A, 0x52, 0x66)); }
 	FLinearColor HudStarlight()					{ return FLinearColor(FColor(0xFF, 0xF6, 0xD8)); }
+	/** Hazard Red: danger (F6a: a spacewalker adrift, the tether's last 12 %). */
+	FLinearColor HudHazardRed()					{ return FLinearColor(FColor(0xE6, 0x39, 0x46)); }
 
 	/** A piece of a line: text, or a key drawn as a cap ("[E]" in the line). */
 	struct FHudSegment
@@ -507,6 +511,9 @@ void AToTheMoonHUD::DrawHUD()
 	DebugLinesTop = 24.0f;
 	if (Canvas && GEngine)
 	{
+		// F6a helmet frame while suited: under everything else on the HUD
+		UEvaSuitComponent::DrawHelmetFrame(Canvas, GetOwningPawn());
+
 		// Player-facing, in every build (ArtStyle "HUD placement for the seated pilot"): the top stack (Next step, Gibby's
 		// PA subtitle, and the notice while seated as pilot), the prompt and notice under the crosshair, and the seated
 		// pilot's panel at the bottom left, clear of the scope, the course ball and the threat bar
@@ -543,6 +550,17 @@ void AToTheMoonHUD::DrawHUD()
 		{
 			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { ToolLine },
 				{ bToolAmber ? TTMHudDrawLocal::HudShuttleOrange() : TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.86f,
+				-1.0f, false, false);
+		}
+
+		// F6a wrist strip while suited, above the tool strip: "TETHER 12/25 m  |  PUFFS 4/6  |  LOCKED" in Starlight, Hazard
+		// Red in the line's last 12 % or adrift
+		FString WristLine;
+		bool bWristDanger = false;
+		if (!bSeatedPilot && UEvaSuitComponent::BuildWristStrip(GetOwningPawn(), WristLine, bWristDanger))
+		{
+			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { WristLine },
+				{ bWristDanger ? TTMHudDrawLocal::HudHazardRed() : TTMHudDrawLocal::HudStarlight() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.80f,
 				-1.0f, false, false);
 		}
 		DebugLinesTop = FMath::Max(DebugLinesTop, StackBottom + 8.0f);
@@ -724,6 +742,17 @@ void AToTheMoonHUD::DrawHUD()
 		DrawText(PayoutLine, PayoutColor, X, NextY, Font);
 		NextY += 24.0f;
 	}
+
+	// "EVA suits 1/2 | inner SEALED | HATCH OPEN | Bob: Rail, tether 12/25 m LOCK off | puffs 4/6" while anyone is suited
+	// or the airlock is not idle (F6a)
+	FLinearColor EvaColor = FLinearColor::White;
+	const FString EvaLine = AEvaAirlock::BuildDebugLine(this, EvaColor);
+	if (!EvaLine.IsEmpty())
+	{
+		DrawText(EvaLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(EvaLine, EvaColor, X, NextY, Font);
+		NextY += 24.0f;
+	}
 #endif
 }
 
@@ -902,7 +931,10 @@ float AToTheMoonHUD::DrawPilotPanel()
 	for (const int32 Index : Source)
 	{
 		const bool bHint = bPilotHintAmber && Index == PilotLines.Num() - 1;
-		Colors.Add(bHint ? HudShuttleOrange() : HudCream());
+		// F6a: the CREW OUTSIDE line in the CREW OUT lamp's Signal Blue, Hazard Red while anyone is adrift (the ADRIFT lamp)
+		const bool bCrewOutside = PilotLines.IsValidIndex(Index) && PilotLines[Index].StartsWith(TEXT("CREW OUTSIDE"));
+		Colors.Add(bHint ? HudShuttleOrange()
+			: (bCrewOutside ? (PilotLines[Index].Contains(TEXT("ADRIFT")) ? HudHazardRed() : HudSignalBlue()) : HudCream()));
 	}
 
 	// Measure first: the panel's height from the same layout as HudDrawPanel, bottom at 0.97 x ClipY

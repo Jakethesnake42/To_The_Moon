@@ -11,6 +11,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DamageZones
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set InsideRepairs
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVA
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -36,6 +37,12 @@ gained a Flap socket, _Riveted lost its pucks; the windshield _Shattered gained 
 imports T_UI_FoamSplat (Textures/Icons, from build_repair_textures.py), and turns on "Used with Niagara Mesh Particles"
 on M_Toon_Master like DamageZones (skipped if already on). The Niagara systems are made in the editor (README "Inside
 repairs"). Run FlightDeck and DamageZones before it once (MI_Palette_Lamp, the F3 meshes).
+EVA (F6a, build_eva.py) imports the airlock room, door, hatch, panels, lenses, rack, hull plate, suit parts, locker,
+reels, D-ring, tether, grab rails, the ship's exterior hull pieces, the outer zone plates, the crew bar and its lamps,
+and SM_Hold_Segment_Airlock; re-imports SM_FlightDeck_Console (new CrewBar socket); imports T_UI_HelmetFrame
+(Textures/Icons, from build_eva_textures.py). The helmet, the inner door leaf and the locker's suit get
+M_Windshield_Glass on their glass slot (the slot whose material is named M_Windshield_Glass). Run FlightDeck before it
+once (MI_Palette_Lamp, M_Windshield_Glass). README "EVA (F6a)".
 """
 import csv
 import os
@@ -112,12 +119,41 @@ SETS = {
         'SM_Zone_WallPanel_Riveted', 'SM_Zone_WallPanel_Taped', 'SM_Zone_Windshield_Shattered',
         'SM_Zone_Windshield_Patched',
     ],
+    'EVA': [
+        # the airlock (AF frame)
+        'SM_Airlock_Room', 'SM_Airlock_InnerDoor_Frame', 'SM_Airlock_InnerDoor_Leaf', 'SM_Airlock_InnerDoor_Wheel',
+        'SM_Airlock_Porthole_Frost_1', 'SM_Airlock_Porthole_Frost_2', 'SM_Airlock_Porthole_Frost_3',
+        'SM_Airlock_OuterHatch_Frame', 'SM_Airlock_OuterHatch_Leaf', 'SM_Airlock_HomeLamp_Off', 'SM_Airlock_HomeLamp_On',
+        'SM_Airlock_CyclePanel', 'SM_Airlock_CycleButton',
+        'SM_Airlock_Lens_Green_Off', 'SM_Airlock_Lens_Green_On', 'SM_Airlock_Lens_Orange_Off', 'SM_Airlock_Lens_Orange_On',
+        'SM_Airlock_Lens_Red_Off', 'SM_Airlock_Lens_Red_On', 'SM_Airlock_PlateRack', 'SM_Tool_HullPlate',
+        'SM_Airlock_DRing', 'SM_Hold_Segment_Airlock',
+        # the suit, the locker, the reels, the tether
+        'SM_Suit_Helmet', 'SM_Suit_Backpack', 'SM_Suit_Beacon_Off', 'SM_Suit_Beacon_On', 'SM_Suit_ChestBox',
+        'SM_Suit_ChestLamp_Off', 'SM_Suit_ChestLamp_On', 'SM_Suit_Belt', 'SM_Suit_Number_1', 'SM_Suit_Number_2',
+        'SM_Suit_EarNumber_1', 'SM_Suit_EarNumber_2', 'SM_SuitLocker', 'SM_SuitLocker_Suit',
+        'SM_TetherReel_Body', 'SM_TetherReel_Body_Aft', 'SM_TetherReel_Drum', 'SM_TetherReel_Crank',
+        'SM_TetherReel_Lever', 'SM_TetherReel_Needle', 'SM_TetherReel_Number_1', 'SM_TetherReel_Number_2',
+        'SM_Tether_Segment', 'SM_Tether_Hook',
+        # grab rails
+        'SM_GrabRail_Straight', 'SM_GrabRail_Tube', 'SM_GrabRail_Standoff', 'SM_GrabRail_Corner90',
+        'SM_GrabRail_TJunction', 'SM_GrabRail_EndHoop',
+        # the exterior (HF frame) and the outer zone plates
+        'SM_ShipExt_Hull', 'SM_ShipExt_Nose', 'SM_ShipExt_AirlockBlister', 'SM_ShipExt_Wing', 'SM_ShipExt_Fin',
+        'SM_ShipExt_Nozzle', 'SM_ShipExt_AntennaMast', 'SM_Antenna_Dish', 'SM_Antenna_CableSegment',
+        'SM_ThrusterPod_Root', 'SM_ThrusterPod_Tip', 'SM_ThrusterPod_Letter_P', 'SM_ThrusterPod_Letter_S',
+        'SM_ZoneOut_Plate_Intact', 'SM_ZoneOut_Plate_Intact_Flat',
+        # the flight deck: the crew bar and its lamps; re-import the console (new CrewBar socket)
+        'SM_FlightDeck_CrewBar', 'SM_FlightDeck_CrewLamp_Off', 'SM_FlightDeck_CrewLamp_On',
+        'SM_FlightDeck_AdriftLamp_Off', 'SM_FlightDeck_AdriftLamp_On', 'SM_FlightDeck_Console',
+    ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
     'PassengerMoods': ['T_Mood_Happy', 'T_Mood_Fine', 'T_Mood_Uneasy', 'T_Mood_Upset', 'T_Mood_Furious',
                        'T_Want_Drink', 'T_Want_Calm', 'T_Want_Stretch'],
     'InsideRepairs': ['T_UI_FoamSplat'],      # from build_repair_textures.py
+    'EVA': ['T_UI_HelmetFrame'],              # from build_eva_textures.py
 }
 ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
 ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
@@ -140,9 +176,16 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # F4 asteroid field: the lit threat-bar lenses (their legends sit on non-glow cells, so they stay dark)
          'SM_FlightDeck_RockLamp_On', 'SM_FlightDeck_CollisionLamp_On', 'SM_FlightDeck_ThreatArrow_On',
          # F5 inside repairs: the zap bolt (Starlight glow) and the amber HOLE-held board lens
-         'SM_FX_Bolt', 'SM_HullBoard_Lens_HoleHeld'}
+         'SM_FX_Bolt', 'SM_HullBoard_Lens_HoleHeld',
+         # F6a EVA: the lit lenses (their Ink marks sit on non-glow cells, so they stay dark)
+         'SM_Airlock_Lens_Green_On', 'SM_Airlock_Lens_Orange_On', 'SM_Airlock_Lens_Red_On', 'SM_Airlock_HomeLamp_On',
+         'SM_Suit_ChestLamp_On', 'SM_Suit_Beacon_On', 'SM_FlightDeck_CrewLamp_On', 'SM_FlightDeck_AdriftLamp_On'}
 # The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.0 body -> 0.30 by vertex alpha for the glints).
 GLASS = {'SM_FlightDeck_WindshieldGlass'}
+# F6a: two-slot meshes whose glass slot (the one imported from the Blender material M_Windshield_Glass) gets it; the
+# other slot stays on MI_Palette. Matched by slot name, not index, so an importer's slot order can't swap them.
+GLASS_SLOTS = {'SM_Suit_Helmet', 'SM_Airlock_InnerDoor_Leaf', 'SM_SuitLocker_Suit'}
+RAIL_LOD1 = {'SM_GrabRail_Tube', 'SM_GrabRail_Straight'}      # EVA Review 1; _Standoff: no LOD, a 2,500 cm cull distance in AGrabRail
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).
 PAX_TINTS = {'MI_Pax_Regolith': 'Regolith', 'MI_Pax_SunsetHaze': 'SunsetHaze', 'MI_Pax_PanelSlate': 'PanelSlate',
@@ -625,6 +668,8 @@ for name in FBX_NAMES:
     for i in range(max(1, n_slots)):
         if name in GLASS:
             m_ = m_glass
+        elif name in GLASS_SLOTS and 'glass' in str(sm.static_materials[i].material_slot_name).lower():
+            m_ = m_glass
         elif name == 'SM_Ctrl_CRT' and i == 1:
             m_ = mi_scr
         elif name == 'SM_FlightDeck_RadarScope' and i == 1:
@@ -645,6 +690,18 @@ for name in FBX_NAMES:
         agg = body.get_editor_property('agg_geom')
         n_col = len(agg.get_editor_property('box_elems')) + len(agg.get_editor_property('convex_elems'))
     sockets = fix_sockets(sm)
+    if name in RAIL_LOD1:              # EVA Review 1: auto LOD1 at 50 % on the rail tube, switching at screen size 0.03
+        try:
+            opts = unreal.EditorScriptingMeshReductionOptions()
+            opts.set_editor_property('auto_compute_lod_screen_size', False)
+            r0, r1 = unreal.EditorScriptingMeshReductionSettings(), unreal.EditorScriptingMeshReductionSettings()
+            r0.set_editor_property('percent_triangles', 1.0); r0.set_editor_property('screen_size', 1.0)
+            r1.set_editor_property('percent_triangles', 0.5); r1.set_editor_property('screen_size', 0.03)
+            opts.set_editor_property('reduction_settings', [r0, r1])
+            n_lods = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).set_lods(sm, opts)
+            log.append(f'{name}: LODs {n_lods} (LOD1 50 % at screen size 0.03)')
+        except Exception as e_:
+            log.append(f'{name}: LOD1 NOT SET ({e_}): set it by hand (LOD1 50 %, screen size 0.03)')
     log.append(f'{name}: size {2*ext.x:.0f} x {2*ext.y:.0f} x {2*ext.z:.0f} cm, slots {n_slots} ({sm.get_material(0).get_name()}), collision prims {n_col}'
                + (f', sockets {sockets}' if sockets else ''))
 

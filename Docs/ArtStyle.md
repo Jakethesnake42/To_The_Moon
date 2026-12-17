@@ -187,6 +187,9 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   subtitle sits in the **top stack** under the Next step panel for everyone; while seated, notices also go to the top
   stack, and the "Leave the pilot seat" fallback prompt is not drawn (the pilot panel already lists the keys).
   Everything else keeps its place: Next step top-centre, use prompts and notices under the crosshair.
+  **F6:** the CREW OUT / ADRIFT bar mirrors the threat bar on the glare shield, left of centre; no HUD panel may cover it
+  either. A suited player's wrist strip takes the bottom-left spot (never shown with the pilot panel; hidden while seated).
+  **[art-director, 17 Dec 2026]**
 - **Motion comfort.** Camera shake and cabin tilt are gameplay; keep the horizon readable through windows and offer
   a reduced-shake option.
 
@@ -430,6 +433,38 @@ Spec: `Docs/Art/InsideRepairs_Brief.md`. **[art-director, 17 Dec 2026]** Jake ca
   sucked out through the hole it covered.
 - **No new palette cells for F5** (cells 0-25 cover it).
 
+### EVA (F6)
+
+Spec: `Docs/Art/EVA_Brief.md`. **[art-director, 17 Dec 2026]** Jake can overrule any of these (open question 16).
+- **Only red blinks, outside too.** The suit's chest lamp is a steady Starlight light (so others see you); an adrift crew
+  member's backpack carries a Hazard Red triangle beacon at 1 Hz (off = Ink). On the console, CREW OUT is a steady Signal Blue
+  diamond (information) beside a red ADRIFT triangle at 1 Hz with the buzzer. No amber or blue lamp ever blinks.
+- **Grab rails are Hi-Vis on a slate track** with Cabin Teal bands every **25 cm** (was 50; render review 17 Dec 2026). Hi-Vis
+  (202 grey) on Hull Cream (235) is too close, and a lit tube's shaded side falls to the hull's value, so anything yellow that
+  must be found on the cream hull sits on a Panel Slate underline or disc (rails: a 16 cm track; the door wheel: a slate
+  disc). The dense teal bands make the rail a yellow-teal dash that reads on cream and on space wherever the tube is seen.
+- **The ship's nose is rounded, never a flat box face.** Where a flat face is needed (the windshield's cab face), its edge
+  meets the hull in a big fillet (r 60 on the shuttle) and the chin blends into it, so the front still reads as the 60s
+  bullet nose. **[art-director, 17 Dec 2026, render review]**
+- **Frost and ice are separate crystals** (Starlight six-point flakes on an Earth Sky film with a jagged edge), never a solid
+  ring; a clear area is round, never star-shaped.
+- **Outside tools have their own body colours, never Hull Cream** (the shadow-board halo colour): mallet Walnut Veneer, rivet
+  gun Shuttle Orange, scraper Cabin Teal, pry bar Ink, wrench Chrome. Hi-Vis only on grips (the F5 rule).
+- **One look per line:** the tether is an orange-and-cream barber-pole twist (reads on space and on the hull); tool lanyards
+  are Cabin Teal coiled phone cord; the dish cable is slate with Regolith bands; the welder cable stays orange with Ink bands.
+- **Effects in space have no gravity:** sparks fly straight, dust and puffs spread and drift, nothing rises or falls. The
+  two-tone rule (half Starlight, half Ink) holds outside; escaping air is visible from outside as streaks out of a hole.
+- **Dents flatten by scale, not deformation:** a separate crater or crumple mesh scaled along its normal (1.0 to 0.2), then
+  the Fixed swap. **Fixed shows how it was fixed:** a riveted slate plate (riveted) or a chalk "OK" ring (banged out).
+- **Exterior art is judged at the EVA exposure too.** From a rail, Hull Cream sunlit reads 215-235 (never clipped), the
+  shade side at least 110, space still Deep Space; the same plate seen from a porthole and from a rail within 20 grey.
+- **The glass exception widens** (`M_Windshield_Glass`, body opacity 0, glint strips): the suit's bubble helmet, the airlock
+  inner door's porthole, see-through hull portholes and the tug's bubble.
+- **The airlock is a bolted-on module** (a cream blister with a rivet seam, a hazard-striped round hatch and AIRLOCK (NEW!)):
+  the landmark for "home" outside. The outer hatch's striped ring is the busiest pattern on the exterior on purpose.
+- **Suits are numbered 1 and 2** and carry a Cabin Teal stripe where the player colour will go (open question 17).
+- **No new palette cells** (one conditional: `SignalBlue_Lamp`, cell 27, only if the CREW OUT lens fails its lamp test).
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
@@ -560,3 +595,15 @@ Spec: `Docs/Art/InsideRepairs_Brief.md`. **[art-director, 17 Dec 2026]** Jake ca
     porthole with a SPARE WELDER / ON ORDER card; a Should poster ("HOLE? NO PROBLEM! 1. HOLD THE PLATE 2. WELD 3.
     SMILE") teaches the two-person patch. All in `Docs/Art/InsideRepairs_Brief.md`. (The zapped crew's "antennae stand on
     end" waits for the crew character's head rig.)
+16. **F6 art calls made while Jake was away (overrule any):** the airlock is a bolted-on blister marked AIRLOCK (NEW!); the
+    inner door is a round-ended 100 x 200 door (a walkable circle doesn't fit a bay), the outer hatch a 2 m circle; the suit
+    locker and both reels are one "EVA station" in the bay next to the door; rails sit on a slate track; only red blinks (a red
+    beacon and a red ADRIFT lamp instead of the plan's amber chest blink and flashing blue lamp); the rivet gun is a 60s ray
+    gun, the mallet "The Persuader", the dish "Gibby-Vision"; the hull plate is carried edge-on like a surfboard; a fixed
+    thruster keeps a crumple and a splint; the Recovery Tug comes with a butterfly net. The exterior hull did not exist, so
+    the brief also specs it (cream fuselage, delta wings with pods at the tips, swept fin, one nozzle above the cargo door,
+    the mast on the spine over the flight deck, fleet number GS-112 as a placeholder). All in `Docs/Art/EVA_Brief.md`.
+17. **Player colours.** "A colour stripe or helmet tint per player" has no swatches yet, and F6 adds two suits. Until
+    decided, suits are numbered 1 and 2 and carry a Cabin Teal stripe where the player colour goes. Pick four player colours
+    (they must avoid the reserved colours and read on Shuttle Orange, Hull Cream and Deep Space), or tie the colour to the
+    suit number?

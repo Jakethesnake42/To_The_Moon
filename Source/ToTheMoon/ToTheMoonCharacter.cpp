@@ -6,7 +6,15 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputAction.h"
 #include "InputActionValue.h"
+#include "InputCoreTypes.h"
+#include "InputMappingContext.h"
+#include "Engine/LocalPlayer.h"
+#include "EVA/EvaSuitComponent.h"
+#include "EVA/EvaPhysicsBridge.h"
+#include "EVA/EvaTetherComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "ToTheMoon.h"
 #include "Physics/GrabberComponent.h"
@@ -144,6 +152,12 @@ AToTheMoonCharacter::AToTheMoonCharacter(const FObjectInitializer& ObjectInitial
 
 	// Grab, carry, throw (server authoritative, see Physics/GrabberComponent.h)
 	Grabber = CreateDefaultSubobject<UGrabberComponent>(TEXT("Grabber"));
+
+	// The space suit (F6a): server-owned flag, replicated
+	EvaSuit = CreateDefaultSubobject<UEvaSuitComponent>(TEXT("EvaSuit"));
+
+	// The EVA tether (F6a, physics-netcode): server-owned line state, replicated; found with UEvaTetherComponent::Get
+	CreateDefaultSubobject<UEvaTetherComponent>(TEXT("EvaTether"));
 }
 
 void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -166,10 +180,28 @@ void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		if (GrabAction)
 		{
 			EnhancedInputComponent->BindAction(GrabAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoGrab);
+			// F6a: Grab is held on a rail outside; letting go releases it
+			if (UToTheMoonCharacterMovementComponent* TTMMove = Cast<UToTheMoonCharacterMovementComponent>(GetCharacterMovement()))
+			{
+				EnhancedInputComponent->BindAction(GrabAction, ETriggerEvent::Completed, TTMMove, &UToTheMoonCharacterMovementComponent::HandleEvaGrabReleased);
+			}
 		}
 		if (ThrowAction)
 		{
 			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoThrow);
+		}
+
+		// EVA Brace (Left Ctrl) and Reel (R): runtime actions until IA_Brace / IA_Reel are set on the Blueprint
+		SetupEvaFallbackInput();
+		if (BraceAction)
+		{
+			EnhancedInputComponent->BindAction(BraceAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoBraceStart);
+			EnhancedInputComponent->BindAction(BraceAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoBraceEnd);
+		}
+		if (ReelAction)
+		{
+			EnhancedInputComponent->BindAction(ReelAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoReelStart);
+			EnhancedInputComponent->BindAction(ReelAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoReelEnd);
 		}
 	}
 	else
@@ -233,6 +265,15 @@ void AToTheMoonCharacter::DoJumpEnd()
 
 void AToTheMoonCharacter::DoGrab()
 {
+	// F6a: outside (or reaching out of the open hatch for a rail) Grab holds a rail, not a crate
+	if (UToTheMoonCharacterMovementComponent* TTMMove = Cast<UToTheMoonCharacterMovementComponent>(GetCharacterMovement()))
+	{
+		if (TTMMove->HandleEvaGrabPressed())
+		{
+			return;
+		}
+	}
+
 	// Passengers first (take a hand, let go, put down): the controller sends it to the server and the grabber sits out
 	AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetController());
 	if (PC && PC->HandlePassengerGrabInput(false))
@@ -277,7 +318,98 @@ void AToTheMoonCharacter::UnPossessed()
 	{
 		Grabber->ForceRelease(EGrabReleaseReason::HolderLeft);
 	}
+	// EVA input: nothing stays held, and the runtime mapping leaves with the player
+	if (bBraceInputHeld) { DoBraceEnd(); }
+	if (bReelInputHeld) { DoReelEnd(); }
+	RemoveEvaFallbackInput();
 	Super::UnPossessed();
+}
+
+void AToTheMoonCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	RemoveEvaFallbackInput();
+	Super::EndPlay(EndPlayReason);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// EVA input (F6a): Brace and Reel, local. The held flags go to physics-netcode's movement and tether through the bridge.
+
+void AToTheMoonCharacter::DoBraceStart()
+{
+	bBraceInputHeld = true;
+	TTMEvaPhysicsBridge::SetBraceInput(this, true);
+}
+
+void AToTheMoonCharacter::DoBraceEnd()
+{
+	bBraceInputHeld = false;
+	TTMEvaPhysicsBridge::SetBraceInput(this, false);
+}
+
+void AToTheMoonCharacter::DoReelStart()
+{
+	bReelInputHeld = true;
+	TTMEvaPhysicsBridge::SetReelInput(this, true);
+}
+
+void AToTheMoonCharacter::DoReelEnd()
+{
+	bReelInputHeld = false;
+	TTMEvaPhysicsBridge::SetReelInput(this, false);
+}
+
+void AToTheMoonCharacter::SetupEvaFallbackInput()
+{
+	// Both assets set: nothing to do. (Once made, the runtime context is added again on every possession.)
+	if (!EvaFallbackInputContext && BraceAction && ReelAction)
+	{
+		return;
+	}
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (!Subsystem)
+	{
+		return;
+	}
+	// Runtime stand-ins (Digital), like the pilot seat's: work in PIE before IA_Brace / IA_Reel exist
+	auto MakeEvaAction = [this](const TCHAR* Name)
+	{
+		UInputAction* Action = NewObject<UInputAction>(this, FName(Name), RF_Transient);
+		Action->ValueType = EInputActionValueType::Boolean;
+		return Action;
+	};
+	if (!EvaFallbackInputContext)
+	{
+		EvaFallbackInputContext = NewObject<UInputMappingContext>(this, TEXT("IMC_EvaFallback"), RF_Transient);
+		if (!BraceAction)
+		{
+			BraceAction = MakeEvaAction(TEXT("IA_Brace_Runtime"));
+			EvaFallbackInputContext->MapKey(BraceAction, EKeys::LeftControl);
+		}
+		if (!ReelAction)
+		{
+			ReelAction = MakeEvaAction(TEXT("IA_Reel_Runtime"));
+			EvaFallbackInputContext->MapKey(ReelAction, EKeys::R);
+		}
+	}
+	// Priority 1: above IMC_Default (0), under the pilot seat's (it takes Left Ctrl while seated)
+	Subsystem->AddMappingContext(EvaFallbackInputContext, 1);
+	EvaFallbackInputPlayer = LocalPlayer;
+	UE_LOG(LogToTheMoon, Log, TEXT("%s: EVA input from runtime actions (set IA_Brace / IA_Reel on the character Blueprint)."), *GetNameSafe(this));
+}
+
+void AToTheMoonCharacter::RemoveEvaFallbackInput()
+{
+	ULocalPlayer* LocalPlayer = EvaFallbackInputPlayer.Get();
+	if (EvaFallbackInputContext && LocalPlayer)
+	{
+		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
+		{
+			Subsystem->RemoveMappingContext(EvaFallbackInputContext);
+		}
+	}
+	EvaFallbackInputPlayer.Reset();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -986,6 +986,235 @@ Budget check (brief 14.2): worst case on screen under 250 particles and 4,000 pa
    rings, ribs and buttons; the poster on the starboard wall at about y -765, bottom at z 70.
 5. Run the in-game checks in the brief's 14.2 with colour and grey shots for art-director.
 
+## EVA (milestone 4F, stage F6a; built 17 Dec 2026, Review 1 fixes the same day; not yet imported)
+
+Brief: `Docs/Art/EVA_Brief.md` (sketch `Docs/Art/EVA_Sketch.png`), `Docs/ArtStyle.md` "EVA (F6)", spec
+`Docs/EVA_Plan.md` ("Art brief calls" settles the brief's clashes). Section 12 of the build lives in its own file,
+`build_eva.py`, exec'd by `build_first_playable.py` (`SECTION = 'EVA'`; hooks: `eva_meshes()` before the build loop,
+`eva_post_build()` after it, `eva_previews()` before the FBX export, `eva_renders()` with the other render branches).
+Only F6a is built: the airlock, the suit, the locker and reels, the tether, the grab rails, the exterior hull and the
+crew bar. The F6b tools / junk / damaged zone states and the F6c tug are not.
+
+Rebuild (headless Blender, the scratch-folder method in `Docs/Gotchas.md`: copy back only the files below):
+```
+blender -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <scratch> --only EVA
+blender -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <scratch> --only FlightDeck
+python Art/FirstPlayable/build_eva_textures.py               # Textures/Icons/T_UI_HelmetFrame.png
+python Tools/Audio/synth_sfx.py DoorWheel ... AdriftBuzzer   # the 30 F6a rows (Art/Audio/README.md)
+```
+(`<scratch>` needs `Textures/Palette.csv` and, for render 21, `Textures/Icons/T_UI_HelmetFrame.png`.) `--only EVA`
+writes the 73 FBX below and renders 20-22; `--only FlightDeck` is only for `SM_FlightDeck_Console.fbx` (new `CrewBar`
+socket; copy back that one file). `EVA_NORENDER=1` in the environment skips the EVA renders (a fast check run).
+The build prints `EVA PILOTEYE` (nose samples visible through the windshield from `PilotEye`: must be 0),
+`EVA CREWBAR` (the bar's sightline), `EVA RADIUS` (the grabbable props), `EVA RAIL` (run lengths) and `EVA RAIL frames`
+(each rail segment's surface normal against the rail: 137 of 145 square within 1 deg; the rest are where the surface
+bends under a segment, worst 16 deg where the nose drops meet the chin's flank).
+
+Renders: `Renders/20_EVA_Airlock.png` (17 tiles: the room from the inner door and from the hatch; the hold side with the
+door, the twin panel and the EVA station; the door shut and open; frost 1-3 through the porthole from the hold, a lit Hull
+Cream card in the room behind the glass as the hold sees it in game; the hatch
+shut and open, inside and outside; the CYCLE panel off / SEALED / CYCLING / OPEN; the seal lamps safe / vacuum; the
+locker full, suit 1 out, empty; reel 1 at home FREE, reel 2 at the end of the line LOCK), `Renders/21_EVA_Suit.png` (a
+crude stand-in body suited, front / side / back with the beacon lit / back with it off, at about 4 m and at 15 m on Deep
+Space and Hull Cream cards; the silhouette sheet, suited vs a bubble-helmet passenger stand-in; T_UI_HelmetFrame over a
+16:9 90 deg view of the hold with the crosshair and a wrist-strip mock-up), `Renders/22_EVA_Exterior.png` (top, port side,
+3/4 front with the rail network; from the hatch forward along the port flank; from a cabin porthole down at the wing and
+pod; 20 m out; the PilotEye 90 deg view with the F4 deck as built (scope, threat bar, range knob, hull dial) and a
+close look at the crew bar; an intact outer plate and the port flank rail, pod and the spur's end hoop, the dish 3/4 front
+at bowl height, nozzle and the aft spurs; Review 1 additions: a close-up of `RailStart` with its end hoop, the nose 3/4,
+the dish from the spine rail). `_Gray` copies of all three.
+
+### Assets (tris against the brief's budget; all FBX in metres, +Z up)
+
+| Mesh | Tris (budget) | Notes |
+| --- | --- | --- |
+| `SM_Airlock_Room` | 1,504 (3,500) | 15 UCX: floor, ceiling, aft and fore walls, inner wall in 3 boxes round the door, outboard wall as 8 wedges round the hatch circle |
+| `SM_Airlock_InnerDoor_Frame` / `_Leaf` / `_Wheel` | 975 (1,500) / 656 (900) / 372 (400) | leaf: 2 slots, slot "M_Windshield_Glass" = the porthole glass |
+| `SM_Airlock_Porthole_Frost_1` / `_2` / `_3` | 132 / 216 / 360 (Review 1: up to 400 for `_3`) | separate crystals round a round clear middle (Review 1 fix 3): film one-sided copies at +0.2 / 0 mm, flakes at +0.7 / -0.5 mm (over the film from both sides); small flakes are two crossed triangles |
+| `SM_Airlock_OuterHatch_Frame` / `_Leaf` | 1,328 (1,400) / 1,138 (1,200) | frame: no collision (the room's wedges) |
+| `SM_Airlock_HomeLamp_Off` / `_On` | 30 (60) | |
+| `SM_Airlock_CyclePanel` / `_CycleButton` | 648 (900) / 136 (150) | placed twice |
+| `SM_Airlock_Lens_Green` / `_Orange` / `_Red` `_Off` / `_On` | 78 / 58 / 67 (80-100) | |
+| `SM_Airlock_PlateRack` | 374 (600) | 2 UCX |
+| `SM_Tool_HullPlate` | 703 (700) | 1 UCX 100 x 100 x 2.5, 6 kg, CCD on, bounding radius 68 cm |
+| `SM_Airlock_DRing` | 230 (250) | |
+| `SM_Suit_Helmet` | 1,076 (1,800) | 2 slots, slot "M_Windshield_Glass" = the bubble (glints by vertex alpha) |
+| `SM_Suit_Backpack` / `_ChestBox` / `_Belt` | 794 (1,500) / 252 (600) / 392 (700) | |
+| `SM_Suit_Beacon_Off` / `_On`, `SM_Suit_ChestLamp_Off` / `_On` | 20 (60), 60 (60) | |
+| `SM_Suit_Number_1` / `_2`, `SM_Suit_EarNumber_1` / `_2` | 2-10 (40) | |
+| `SM_SuitLocker` / `SM_SuitLocker_Suit` | 1,228 (2,500) / 1,926 (3,000) | suit: 2 slots (glass). Review 1 item 7: the slate back now sits inside the walnut sides and top (it shared their outer faces: the z-fight noise); a probe finds no other coplanar overlaps in the locker, reel bodies, drum or crank (the drum's noise is preview shading) |
+| `SM_TetherReel_Body` (fore) / `_Body_Aft` | 746 (900) | mirror pair, 1 UCX each |
+| `SM_TetherReel_Drum` / `_Crank` / `_Lever` / `_Needle` / `_Number_1` / `_2` | 106 (300) / 200 (200) / 136 (150) / 30 (30) / 4-12 (30) | |
+| `SM_Tether_Segment` / `SM_Tether_Hook` | 80 (80) / 128 (150) | segment: 25 cm along +X |
+| `SM_GrabRail_Straight` / `_Tube` / `_Standoff` / `_Corner90` / `_TJunction` / `_EndHoop` | 158 / 130 / 28 / 220 / 276 / 298 (320 / 140 / 90 / 420 / 450 / 300) | Review 1: 8-sided tube, Cabin Teal band 6 wide every 25 cm (X 0-6, 25-31, 50-56, 75-81 on the 1 m pieces; every 25 cm of length on the bent ones), slate track 16 wide 2 mm proud, standoffs every 100 cm (one at X 0 on `_Straight`). No UCX: the rails are traced by code. LOD (producer's call): auto LOD1 at 50 % on `_Tube` and `_Straight` at screen size 0.03; no LOD on `_Standoff` (28 tris), max draw distance 2,500 cm instead |
+| `SM_ShipExt_Hull` | 2,370 (6,000) | 12 UCX shell slabs (walkable inside) |
+| `SM_ShipExt_Nose` | 1,481 (1,500) | 1 UCX. Review 1 fix 4: r 60 fillet all round from the chrome ring (X 1,190) to the flat cab face (X 1,250); the chin blends out of the face below Z 80 and rounds to its tip at X 1,372, Z 40 |
+| `SM_ShipExt_AirlockBlister` | 1,253 (1,500) | 6 UCX shell slabs |
+| `SM_ShipExt_Wing` (both wings) / `_Fin` / `_Nozzle` / `_AntennaMast` | 168 (1,200) / 672 (800) / 368 (1,200) / 324 (400) | |
+| `SM_ThrusterPod_Root` / `_Tip` / `_Letter_P` / `_S` | 106 (400) / 546 (1,200) / 22 / 20 (40) | |
+| `SM_Antenna_Dish` / `SM_Antenna_CableSegment` | 996 (1,000) / 48 (48 a m) | dish (Review 1 fix 5): smooth bowl r 40 x 20 deep tilted 20 deg up, chrome rolled rim, chrome struts and feed, horn r 5 x 8 with an Ink mouth, GIBBY-VISION on a plate on the back; 2 UCX (convex hull of the bowl, a box round the spigot), 10 kg, bounding radius 45 cm |
+| `SM_ZoneOut_Plate_Intact` / `_Flat` | 174 (300) | curved r 220 (flanks) / flat (aft face, engine bay) |
+| `SM_FlightDeck_CrewBar` + `_CrewLamp_Off` / `_On` + `_AdriftLamp_Off` / `_On` | 266 (300) + 74 + 67 (100 each) | |
+| `SM_Hold_Segment_Airlock` | 6,868 | the aft hold segment with the door cut in the port wall |
+
+Drawn at once (Review 1 build): the exterior with the hatch, plates, mast and dish about 12,200; the 64 m rail network as
+`AGrabRail` draws it (about 71 `_Tube` pieces of up to 1 m, 70 standoffs, 7 junctions, 6 end hoops) about 16,000:
+28,200 at LOD0, over the brief's 22,000. The producer's LOD call takes it under in play: the `_Tube` LOD1 halves the far
+runs (most of the network is far from any one camera), and the standoffs drop out past 25 m. Suited crew
+2,700 (5,000). The airlock room with door, wheels, hatch, both panels and lenses, rack with 4 plates and the D-rings about
+12,300 (14,000); the locker with 2 suits and both reels (hold side) another 7,500.
+
+### Frames, placement and sockets (cm; Unreal axes: +X nose, +Y starboard, +Z up)
+
+- **HF (the ship frame):** the hold's aft floor centre, the pivot of every `SM_ShipExt_*`, `SM_Hold_Segment_Airlock` and
+  the plates' poses below. In `Lvl_CargoRun` HF = world (0, -400, 35), yaw -90 (the nose points world -Y).
+- **AF (the airlock frame):** HF (90, -200, 0): the inner door's axis on the hold wall's inner face, floor level, port
+  side. World (-200, -490, 35), yaw -90. Every airlock piece below is in AF unless it says HF.
+- **The hold:** replace the aft `SM_Hold_Segment` (the one at HF 0, world (0, -400, 35)) with `SM_Hold_Segment_Airlock`
+  at the same transform. Nothing else in the hold moves.
+
+| Actor | Where (HF unless noted) | Rotation |
+| --- | --- | --- |
+| `SM_ShipExt_Hull`, `_Nose`, `_AirlockBlister`, `_Wing`, `_Fin`, `_Nozzle`, `_AntennaMast` | (0, 0, 0) | 0 |
+| `SM_Antenna_Dish` | mast socket `DishSeat` (1050, 0, 466) | 0 |
+| `SM_ThrusterPod_Root` port / starboard | (725, -430, 40) / (725, 430, 40) with scale (1, -1, 1) | 0 |
+| `SM_ThrusterPod_Tip` | the root's `Kink` socket (16 up) | 0 (starboard inherits the mirror) |
+| `SM_ThrusterPod_Letter_P` / `_S` | the tip's `Letter` socket | starboard: relative scale (1, -1, 1) to undo the mirror |
+| `SM_ZoneOut_Plate_Intact` CabinPort / CabinStarboard / Hold | (700, -214.2, 190) / (700, 214.2, 190) / (300, -214.2, 190) | +X stays nose-ward, +Z out of the hull (port: (0, -0.974, 0.227)) |
+| `SM_ZoneOut_Plate_Intact_Flat` EngineBay | (-10, 158, 120) on the aft face | +X up, +Z aft (-X) |
+| `SM_Airlock_Room`, `_InnerDoor_Frame` | AF (0, 0, 0) | 0 |
+| `SM_Airlock_InnerDoor_Leaf` | frame socket `Hinge`; yaw 0 shut, +100 open (into the hold) | |
+| `SM_Airlock_InnerDoor_Wheel` | leaf sockets `Wheel_Hold`, `Wheel_Room`; roll = the spin | |
+| `SM_Airlock_Porthole_Frost_1..3` | leaf socket `Frost` (show one at 30 / 60 / 90 % of the cycle out) | |
+| Seal lenses | frame sockets `Lamp_Safe_Hold` / `_Room` (Green), `Lamp_Vacuum_Hold` / `_Room` (Red) | |
+| `SM_Airlock_OuterHatch_Frame` | AF (20, -275, 125) = HF (110, -475, 125) | +X out (world-port, HF -Y) |
+| `SM_Airlock_OuterHatch_Leaf` | frame socket `Hinge`; yaw 0 shut, +110 open (outward) | |
+| `SM_Airlock_HomeLamp_*` | frame socket `HomeLamp` (outside) | |
+| `SM_Airlock_CyclePanel` room / hold | AF (-85, -245, 138) facing +X / AF (85, 0, 138) facing the hold (HF (175, -200, 138), +X = HF +Y) | button and three lenses on its sockets `Button`, `Lamp_Sealed` (Green), `Lamp_Cycling` (Orange), `Lamp_Open` (Red) |
+| `SM_Airlock_PlateRack` | AF (125, -95, 0) facing -X (into the room) | plates on `Home_Plate_1..4` |
+| `SM_Airlock_DRing` 1 / 2 | AF (125, -250, 135) / (125, -250, 100), facing -X | `SM_TetherReel_Number_1` / `_2` on each ring's `Number` |
+| `SM_SuitLocker` | AF (210, 0, 0) (hold side of the door, fore) | suits on `Home_Suit_1` / `_2`; `SM_TetherReel_Body_Aft` on `Reel_Aft` (reel 1), `SM_TetherReel_Body` on `Reel_Fore` (reel 2) |
+| Reel parts | body sockets: drum at the body pivot (roll = line paid out: 107 cm a turn), `Crank` (roll), `Lever` (pitch +40 = FREE, -40 = LOCK), `Needle` (yaw = 135 - 270 x line left / 25 m), `Number` | |
+| `SM_FlightDeck_CrewBar` | console socket `CrewBar` (the threat bar's mirror, the pilot's left) | lamps on `Lamp_CrewOutside`, `Lamp_Adrift` |
+
+Grabbable props (bounding radius, mass): `SM_Tool_HullPlate` 68 cm, 6 kg, CCD on; `SM_Antenna_Dish` 45 cm (was 40), 10 kg.
+Sockets that code uses: room `Vent_1` / `Vent_2` (+X down), `Interior`, `Stage9`; hatch frame `Sill`, `HatchPlane`,
+`RailStart`; panel `Button`; plate `Grip_L` / `_R`, `Rivet_1..4`; backpack `TetherPoint`, `Beacon`, `Puff` (+X backward),
+`Grab`, `Number`; chest box `Lamp`; belt `Clip_L` / `_R` / `_Back`; helmet `Number_L` / `_R`; D-ring `Ring`, `UsePoint`;
+locker `UsePoint_1` / `_2`; reel `LineExit`, `UsePoint_Lever`, `UsePoint_Crank`; nose `Dent`, `PlateSeat_Out`; plates
+`PlateSeat_Out`, `Hole_Out`, `JobPoint`; pod tip `Dent`, `Smoke`, `JobPoint`, `Splint`; nozzle `Dent`, `JobPoint`, `Smoke`;
+mast `DishSeat`, `JobPoint`, `CablePoint`; dish `Grab`, `CablePoint`, `Dent`, `Bolt_1` / `_2`.
+Review 1 kept every mesh and socket name; three sockets moved with their surfaces (HF cm, Blender axes; flip Y for UE):
+nose `PlateSeat_Out` to X 1,250.3 (the face moved from 1,240 to 1,250), nose `Dent` to (1292, 80, 64.5) on the chin's
+top (+Z up and out), dish `Grab` to (-3.8, 0, 37.3) (the handle on the tilted bowl's back) and dish `Dent` to
+(11.5, 0, 10.1) below the bowl's back centre (+Z out of the back). `CablePoint`, `Bolt_1` / `_2` and `DishSeat` are
+unchanged.
+The suit stand-in parts (render 21) sit on the mannequin at: helmet on the head bone (Z 162 in the stand-in), backpack 16
+behind the spine at Z 130, chest box 15 in front at Z 128, belt at Z 98. Fit them to the real mannequin's sockets.
+
+**The rail network** (Review 1). `AGrabRail` bends `SM_GrabRail_Tube` along each spline (pieces of up to 1 m), with
+`_Standoff` every 100 cm, `_TJunction` at the crossings and branches, `_EndHoop` at every bare end. The preview draws each
+run the same way (`pv_ev_rail_*`: the tube bent along the run, banded by length, the track square to the surface normal at
+every point). Spline points should carry the hull normal as their up vector, never an average across a corner: on the
+blister's fore edge and the hull's aft edge the axis wraps the edge (12.5 cm off), at the concave corners (blister fore
+face to hull, side wall to wing top) it rounds the corner at r 15, and on the hull's arc the points sit on its own 7.5 deg
+facets (so the track never dips under). `arc(x, a)` = HF (x, -220 cos a, 140 + 220 sin a), a from world-port over the top:
+- Hatch rail 3.76 m: `RailStart` (HF (170, -490, 228)) with an end hoop pointing aft and up (clear of the ring), forward
+  along the outboard face round its r 6 fore edge, inboard and up the fore face (X 230), round the corner onto the hull at
+  arc(257, 30), where the port flank starts.
+- Port flank arc(257..1180, 30) 9.23 m; starboard flank arc(10..1180, 150) 11.70 m; cross-over hoop X 430, a 30-150,
+  4.87 m; spine arc(10..1020, 100) 10.20 m with an end hoop at its fore end (short of the mast); nose ring X 1180,
+  a 30-150, 4.87 m.
+- Nose drops 3.17 m each: down the side from the ring to Z 62, a r 10 bend forward, round the nose's r 60 fillet (5 deg
+  steps) onto the cab face; windshield sill 3.52 m across the chin's top at Z 62 (21 points on the surface; its tube top
+  is under the PilotEye sightline over the glass's bottom edge).
+- Pod spurs 3.61 m each: from a junction on the flank at X 775 down the side, round the concave corner onto the wing's
+  top, out to an end hoop at Y +-390. Nozzle spur 1.01 m (spine's aft end, over the aft edge, down the aft face to an end
+  hoop) and engine bay spur 1.61 m (starboard flank's aft end, over the edge, down the aft face at Y +200).
+- Junctions: hoop meets the flanks (a 30 / 150) and crosses the spine (a 100); the flanks meet the nose ring (a 30 / 150);
+  the pod spurs leave the flanks (X 775). End hoops: `RailStart`, spine fore end, both pod spurs, nozzle, engine bay.
+Total about 64 m. The exact polylines are `eva_rails()` in `build_eva.py`.
+
+### State maps (gameplay-coder)
+
+Door: leaf yaw 0 / 100, wheel roll 3 turns over 2 s, frost 0-3, seal lenses Green (safe) / Red (vacuum) on both faces.
+Hatch: leaf yaw 0 / 110, home lamp on while the hatch is open. CYCLE panel: one of SEALED / CYCLING / OPEN lit (the
+`_On` lens swapped in). Locker: each suit present or not. Reel: drum and crank roll, needle yaw, lever pitch. Suit:
+beacon `_On` while adrift (1 Hz), chest lamp `_On` while suited. Crew bar: CREW OUT steady, ADRIFT 1 Hz (0.7 / 0.3 s).
+
+### Departures from the brief
+
+- The blister is raised to Z 300 (the stencil fits); hull and blister collision are shell slabs, not convex fills, so the
+  hold and the room stay walkable inside them. Outside hatch ring r 100-114; the home lamp at the ring's upper aft.
+- The nose is a flat cab face with the windshield, rounded per Review 1 (r 60 fillet all round, the chin blended out of the
+  face), instead of a pointed nose to X 1,500 Z 120: a point there would cover the windshield from `PilotEye` (the check
+  prints 0 samples visible). The window tunnel cuts into the fillet at its top corners (the face inside the fillet is
+  narrower than the view cone there); the chrome window frame follows the surface onto it.
+- Both wings are one mesh (NO STEP reads both sides), two hulls. The engine bay plate is a separate flat variant on the
+  aft face at Y 158 (brief 150: clears the door frame).
+- The plate rack is 46 deep (brief 22: a plate with handles is 10.5 deep) and the plates stand upright (a 5 deg lean hit
+  the back panel). The two reel bodies are a mirror pair of meshes. The D-ring CLIP ON card is baked into the room.
+- The tether segment twists in steps (80 tris). The suit numbers are separate meshes; the backpack number sits on a strap
+  disc. The CREW OUT diamond is 3.8 a side (brief 5: fits the bar). The frost is two-sided. The door glass has no glints.
+  Frost `_3`: the film's inner edge is round (r 4) and its twelve teeth are Starlight triangles on the film (tips at r 4),
+  so the clear middle stays round as fix 3 asks.
+- Rails: the cross-over hoop is at X 430 and the spine at a 100 deg (the fin root covers the crown from X 0 to 400); the
+  pod spurs are at X 775 (clear of the CabinPort plate); the engine bay spur goes down the aft face at Y +200. The sill
+  rail now rides the chin's top at Z 62 (was the cab face at Z 68): at 68 the blended chin is concave under it and a
+  flat 16 cm track sinks into it. The nose ring stays on the hull at X 1,180 (the hull there did not change).
+- Rail bands sit at X 0-6, 25-31, 50-56, 75-81 on the 1 m pieces, not centred on 12.5 ... 87.5: the same 25 cm rhythm
+  across joins, and 130 tris for `_Tube` (centred bands cut it into 9 sections, 146 tris, over the 140 cap).
+- The end hoop at `RailStart` points aft and up at 45 deg (straight aft it sat on the hatch ring, straight up on the
+  AIRLOCK stencil); the start of the hatch rail's track tucks under the ring's 5 cm lip for its first few cm.
+- Dish: the GIBBY-VISION plate is 40 x 8 (brief 30 x 8) so the word fits at cap 5.
+- The crew bar hides the bottom 2.8 deg of the windshield from `PilotEye` (glass bottom 9.1 deg below eye level, bar top
+  6.3 deg).
+- `DamageZones` junk sockets (`PeelEdge`, `ScrapePoint`) wait for F6b.
+
+### Niagara systems (editor-operator builds them; there is no headless Niagara authoring)
+
+Folder `/Game/Art/FirstPlayable/FX/`, the F3 conventions (CPU, fixed bounds, no lights, mesh renderers with the meshes'
+own materials, Scalability Low halves the rates, socket +X = out of the surface). Full numbers in the brief's section 12.
+
+1. **NS_SuitPuff** (one shot at the backpack's `Puff`; bounds +-300; user vector `User.Direction` = the gas direction,
+   the opposite of the puff; no gravity). `Gas`: 5 `SM_FX_Puff_Light` and 3 `SM_FX_Puff`, 180-260 cm/s along
+   `User.Direction` in a 25 deg cone, drag 3, scale 0.2 to 0.9 over 0.35 s then to 0 over 0.15 s, spin 120 deg/s, max 8.
+   `Lines`: 2 `SM_FX_Streak` and 2 `SM_FX_Streak_Ink`, 400 cm/s, life 0.15 s, velocity-aligned, max 4. User float
+   `User.Burst` = 1 for a push-off: counts x1.5, cap 12. Owner-no-see (it is behind the wearer).
+2. **NS_CycleHiss** (at the room's `Vent_1` and `Vent_2` while cycling; bounds +-200; user int `User.Mode`). Mode 1 (air
+   out): `Streaks` and `Streaks_Ink`, 8 per s each, born on a shell r 60-140 round the vent, Point Attraction / velocity
+   from point (negative) 200 cm/s into it, velocity-aligned, killed within 10 cm (the F3 `NS_Hiss` look). Mode 2 (air in):
+   6 `SM_FX_Puff_Light` per s out along +X at 120 cm/s, scale 0.3 to 1.2 to 0 over 0.8 s, plus the streaks flying outward.
+   Max 12 a vent.
+3. **NS_HatchBurst** (one shot at the hatch frame's `HatchPlane` when it opens; bounds +-400): 10 `SM_FX_Puff_Light` and
+   12 `SM_FX_Spark` at scale 0.4 (the last of the air freezing), thrown along +X at 150-300 cm/s in a 40 deg cone, no
+   gravity, life 1.2 s, cap 22.
+Frost is the porthole meshes, not particles.
+
+### Import, build and placement (editor-operator, in order)
+
+1. In the open editor (Python console):
+   `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVA`
+   It imports the 72 new meshes, re-imports `SM_FlightDeck_Console` in place (new socket `CrewBar`), imports
+   `T_UI_HelmetFrame`, sets `MI_Palette_Lamp` on the eight `_On` lenses and `M_Windshield_Glass` on the glass slot of
+   `SM_Suit_Helmet`, `SM_Airlock_InnerDoor_Leaf` and `SM_SuitLocker_Suit`, and gives `SM_GrabRail_Tube` and
+   `_Straight` an auto LOD1 at 50 % switching at screen size 0.03 (Review 1). Read `import_report_EVA.txt`: 73 meshes,
+   every socket scale 1, the glass meshes with `M_Windshield_Glass` on one slot and `MI_Palette` on the other, and the two
+   "LODs 2" lines (if it says "LOD1 NOT SET", set it by hand in the mesh editor). `SM_GrabRail_Standoff` gets no LOD:
+   its instances need a max draw distance of 2,500 cm (the ISM component in `AGrabRail`, code side).
+2. Import the 30 new WAVs from `Art/Audio/SFX` to `/Game/Audio/SFX` (Looping on ReelRatchet, ReelPayout, SelfReel,
+   RailHands, SuitBreath, AdriftBuzzer; attenuation and volume in `Art/Audio/README.md`).
+3. Build the three Niagara systems above.
+4. Place in `Lvl_CargoRun` with the table above: swap the aft hold segment for `SM_Hold_Segment_Airlock`, add the
+   exterior at HF, the airlock pieces at AF, the crew bar on the console. Check from inside the hold that the old port
+   wall and its porthole are gone where the door is, and that nothing of the exterior pokes into the hold, the cabin or the
+   flight deck (the hull's shell is outside the existing walls). Rails: give each `AGrabRail` spline the points in "The
+   rail network" with the hull normal as each point's up vector (at the edge wraps and corner roundings, the blended
+   normal), so the track lies flat; look at the hatch rail from the hatch and the sill rail from the seat.
+5. Run the in-game checks in the brief's 20.2 with colour and grey shots for art-director: the frost through the porthole
+   at 3 m, the seal lamps and the twin panel at 2 m, the crew bar from the seat, `SignalBlue_Glow` on the lit CREW OUT lens
+   (B highest, R under 120; if it reads pale cyan, report it: the brief's fallback is a new `SignalBlue_Lamp` cell).
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

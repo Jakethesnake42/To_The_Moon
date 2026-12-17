@@ -454,6 +454,14 @@ void UGrabberComponent::ReleaseInternal(EGrabReleaseReason Reason, const FVector
 		{
 			Body->AddImpulse(ThrowVelocity, NAME_None, true);
 		}
+		// F6a: let go while outside (floating, no rail in reach): the item leaves gently with the holder's own velocity
+		const ACharacter* Holder = GetCharacter();
+		const UToTheMoonCharacterMovementComponent* HolderMove = Holder ? Cast<UToTheMoonCharacterMovementComponent>(Holder->GetCharacterMovement()) : nullptr;
+		if (Reason == EGrabReleaseReason::Dropped && HolderMove && HolderMove->IsOutside())
+		{
+			Body->SetPhysicsLinearVelocity(HolderMove->Velocity);
+			Body->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+		}
 		// Stability: never let a release fling a crate (spring energy + throw)
 		const FVector Velocity = Body->GetPhysicsLinearVelocity();
 		if (MaxReleaseSpeedCmS > 0.f && Velocity.SizeSquared() > FMath::Square(MaxReleaseSpeedCmS))

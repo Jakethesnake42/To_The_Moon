@@ -34,6 +34,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
+#include "EVA/EvaAirlock.h"
 
 #define LOCTEXT_NAMESPACE "PilotSeat"
 
@@ -1136,6 +1137,12 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 	OutLines.Add(FString::Printf(TEXT("PILOT  |  %s  |  throttle %d%%  |  %.0f m/s  |  fuel %.0f%%  |  hull %d%%%s"),
 		*AutoText, FMath::RoundToInt(Lever * 100.0f), Nav->GetSpeedMs(), Nav->GetFuelPercent(), HullPercent,
 		Damage && Damage->IsTowed() ? TEXT(" (TOWED)") : TEXT("")));
+	// F6a: "CREW OUTSIDE: 2  |  fly gently, call "Brace!" for rocks" while anyone is out on a tether or adrift
+	FString CrewOutsideLine;
+	if (AEvaAirlock::BuildPilotPanelLine(PC, CrewOutsideLine))
+	{
+		OutLines.Add(CrewOutsideLine);
+	}
 	if (bShowKeys)
 	{
 		OutLines.Add(GetFlightKeysText());

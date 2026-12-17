@@ -14,6 +14,7 @@
 #include "Damage/ShipDamageTypes.h"
 #include "Hazards/AsteroidFieldTypes.h"
 #include "Repair/RepairTypes.h"
+#include "EVA/EvaTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -79,6 +80,11 @@ public:
 	 *  values. PLACEHOLDERS for playtest. Copied to clients by UShipRepairComponent at MissionStart. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Repair")
 	FShipRepairTuning RepairTuning;
+
+	/** EVA airlock and suit (Docs/EVA_Plan.md F6a): suit holds, seal and cycle times, the rack, the lamp. PLACEHOLDERS for
+	 *  playtest. Copied to clients by AEvaAirlock at MissionStart. The tether and movement numbers are physics-netcode's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|EVA")
+	FEvaAirlockTuning EvaAirlockTuning;
 
 	/** The docking timeline at Arrival (brake, clunk, exterior switch, length). PLACEHOLDERS. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")

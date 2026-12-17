@@ -1,0 +1,391 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "EVA/EvaWorldSubsystem.h"
+#include "EVA/EvaTypes.h"
+#include "EVA/EvaPhysicsTypes.h"
+#include "EVA/EvaAirlock.h"
+#include "EVA/EvaTetherComponent.h"
+#include "EVA/GrabRail.h"
+#include "ToTheMoonCharacterMovementComponent.h"
+#include "Flight/ShipNavComponent.h"
+#include "Mission/MissionDirectorComponent.h"
+#include "Physics/ShipInteriorVolume.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Character.h"
+
+namespace TTMEvaWorldLocal
+{
+	/** No airlock found: look again at most this often (s). */
+	constexpr double TTMEvaWorldAirlockRetrySeconds = 1.0;
+
+	/** Server: felt push history kept this long (s); the validation window is at most about 1 s. */
+	constexpr double TTMEvaWorldFeltHistorySeconds = 2.0;
+
+	/** Server: try to hook the nav and the director this often until both are found (s). */
+	constexpr double TTMEvaWorldBindRetrySeconds = 1.0;
+
+	int16 TTMEvaWorldQuantizeFelt(double Value)
+	{
+		return static_cast<int16>(FMath::Clamp(FMath::RoundToInt(static_cast<float>(Value) / UEvaWorldSubsystem::FeltStepCmS2), -32767, 32767));
+	}
+}
+
+UEvaWorldSubsystem* UEvaWorldSubsystem::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	return World ? World->GetSubsystem<UEvaWorldSubsystem>() : nullptr;
+}
+
+AEvaAirlock* UEvaWorldSubsystem::GetAirlock(const UObject* WorldContextObject)
+{
+	UEvaWorldSubsystem* Eva = Get(WorldContextObject);
+	if (!Eva)
+	{
+		return nullptr;
+	}
+	if (AEvaAirlock* Cached = Eva->CachedAirlock.Get())
+	{
+		return Cached;
+	}
+	const UWorld* World = Eva->GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	if (Now - Eva->LastAirlockLookupTime < TTMEvaWorldLocal::TTMEvaWorldAirlockRetrySeconds && Eva->LastAirlockLookupTime >= 0.0)
+	{
+		return nullptr;
+	}
+	Eva->LastAirlockLookupTime = Now;
+	Eva->CachedAirlock = AEvaAirlock::Get(WorldContextObject);
+	return Eva->CachedAirlock.Get();
+}
+
+void UEvaWorldSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	LastAirlockLookupTime = -1000.0;
+}
+
+void UEvaWorldSubsystem::Deinitialize()
+{
+	if (UShipNavComponent* Nav = BoundNav.Get())
+	{
+		Nav->OnLaneWallBump.RemoveDynamic(this, &UEvaWorldSubsystem::HandleLaneWallBump);
+	}
+	if (UMissionDirectorComponent* Director = BoundDirector.Get())
+	{
+		Director->OnMissionStarted.RemoveDynamic(this, &UEvaWorldSubsystem::HandleMissionStarted);
+	}
+	Rails.Reset();
+	Super::Deinitialize();
+}
+
+bool UEvaWorldSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
+{
+	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+TStatId UEvaWorldSubsystem::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(UEvaWorldSubsystem, STATGROUP_Tickables);
+}
+
+// ---- Rails ----
+
+void UEvaWorldSubsystem::RegisterRail(AGrabRail* Rail)
+{
+	if (Rail && !Rails.Contains(Rail))
+	{
+		Rails.Add(Rail);
+		bRailsDirty = true;
+		if (Rails.Num() > 255)
+		{
+			UE_LOG(LogEVA, Error, TEXT("[EVA] More than 255 grab rails: the extra ones can't be held (one byte on the wire)."));
+		}
+	}
+}
+
+void UEvaWorldSubsystem::UnregisterRail(AGrabRail* Rail)
+{
+	// Indices of the others must not move during play (they are on the wire): leave a null in its place
+	for (TWeakObjectPtr<AGrabRail>& Entry : Rails)
+	{
+		if (Entry.Get() == Rail)
+		{
+			Entry.Reset();
+		}
+	}
+}
+
+void UEvaWorldSubsystem::SortRailsIfNeeded() const
+{
+	if (!bRailsDirty)
+	{
+		return;
+	}
+	bRailsDirty = false;
+	// Level-placed rails have the same actor names on every machine: that order is the wire index
+	Rails.Sort([](const TWeakObjectPtr<AGrabRail>& A, const TWeakObjectPtr<AGrabRail>& B)
+	{
+		const AGrabRail* RailA = A.Get();
+		const AGrabRail* RailB = B.Get();
+		if (!RailA || !RailB)
+		{
+			return RailA != nullptr;
+		}
+		return RailA->GetName() < RailB->GetName();
+	});
+}
+
+const TArray<TWeakObjectPtr<AGrabRail>>& UEvaWorldSubsystem::GetRails() const
+{
+	SortRailsIfNeeded();
+	return Rails;
+}
+
+AGrabRail* UEvaWorldSubsystem::GetRail(int32 Index) const
+{
+	SortRailsIfNeeded();
+	return Index >= 0 && Index < 255 && Rails.IsValidIndex(Index) ? Rails[Index].Get() : nullptr;
+}
+
+uint8 UEvaWorldSubsystem::GetRailIndex(const AGrabRail* Rail) const
+{
+	SortRailsIfNeeded();
+	for (int32 Index = 0; Index < Rails.Num() && Index < 255; ++Index)
+	{
+		if (Rails[Index].Get() == Rail)
+		{
+			return static_cast<uint8>(Index);
+		}
+	}
+	return 255;
+}
+
+// ---- Felt push ----
+
+void UEvaWorldSubsystem::GetLocalFeltQ(const UObject* WorldContextObject, int16& OutX, int16& OutY)
+{
+	OutX = 0;
+	OutY = 0;
+	if (const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject))
+	{
+		const FVector Felt = Nav->GetFeltPushWorldCmS2();
+		OutX = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.X);
+		OutY = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.Y);
+	}
+}
+
+void UEvaWorldSubsystem::ServerResolveClientFelt(int16& InOutX, int16& InOutY, float WindowSeconds) const
+{
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	int32 MinX = TNumericLimits<int32>::Max();
+	int32 MaxX = TNumericLimits<int32>::Lowest();
+	int32 MinY = MinX;
+	int32 MaxY = MaxX;
+	for (const FFeltSample& Sample : FeltHistory)
+	{
+		if (Sample.Time >= Now - WindowSeconds)
+		{
+			MinX = FMath::Min<int32>(MinX, Sample.X);
+			MaxX = FMath::Max<int32>(MaxX, Sample.X);
+			MinY = FMath::Min<int32>(MinY, Sample.Y);
+			MaxY = FMath::Max<int32>(MaxY, Sample.Y);
+		}
+	}
+	if (MinX > MaxX)
+	{
+		// No nav (no felt push anywhere): none
+		InOutX = 0;
+		InOutY = 0;
+		return;
+	}
+	if (MinX == 0 && MaxX == 0 && MinY == 0 && MaxY == 0)
+	{
+		// Flying straight (no push anywhere in the window, which is longer than the client's view lags): no slack, so a
+		// modified client gets no free thrust. A client a little behind the server still saw zero over this window.
+		InOutX = 0;
+		InOutY = 0;
+		return;
+	}
+	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
+	auto Widen = [&T](int32 Low, int32 High)
+	{
+		const float Size = FMath::Max(FMath::Abs(Low), FMath::Abs(High)) * FeltStepCmS2;
+		return FMath::CeilToInt((T.FeltToleranceCmS2 + T.FeltToleranceFraction * Size) / FeltStepCmS2);
+	};
+	const int32 PadX = Widen(MinX, MaxX);
+	const int32 PadY = Widen(MinY, MaxY);
+	InOutX = static_cast<int16>(FMath::Clamp<int32>(InOutX, MinX - PadX, MaxX + PadX));
+	InOutY = static_cast<int16>(FMath::Clamp<int32>(InOutY, MinY - PadY, MaxY + PadY));
+}
+
+// ---- Tick ----
+
+void UEvaWorldSubsystem::Tick(float DeltaTime)
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+
+	// Felt history (the value every machine's moves carry)
+	FFeltSample Sample;
+	Sample.Time = Now;
+	GetLocalFeltQ(this, Sample.X, Sample.Y);
+	if (UShipNavComponent::Get(this))
+	{
+		FeltHistory.Add(Sample);
+	}
+	int32 Expired = 0;
+	while (Expired < FeltHistory.Num() && FeltHistory[Expired].Time < Now - TTMEvaWorldLocal::TTMEvaWorldFeltHistorySeconds)
+	{
+		++Expired;
+	}
+	if (Expired > 0)
+	{
+		FeltHistory.RemoveAt(0, Expired, EAllowShrinking::No);
+	}
+
+	ServerBindHooks();
+	ServerUpdateGripBreak(Now);
+	ServerUpdateArrivalSetDown();
+}
+
+void UEvaWorldSubsystem::ServerBindHooks()
+{
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	if ((BoundNav.IsValid() && BoundDirector.IsValid()) || Now - LastBindAttemptTime < TTMEvaWorldLocal::TTMEvaWorldBindRetrySeconds)
+	{
+		return;
+	}
+	LastBindAttemptTime = Now;
+	if (!BoundNav.IsValid())
+	{
+		if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+		{
+			Nav->OnLaneWallBump.AddUniqueDynamic(this, &UEvaWorldSubsystem::HandleLaneWallBump);
+			BoundNav = Nav;
+		}
+	}
+	if (!BoundDirector.IsValid())
+	{
+		if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
+		{
+			Director->OnMissionStarted.AddUniqueDynamic(this, &UEvaWorldSubsystem::HandleMissionStarted);
+			BoundDirector = Director;
+		}
+	}
+}
+
+void UEvaWorldSubsystem::ServerUpdateGripBreak(double Now)
+{
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (!Nav)
+	{
+		return;
+	}
+	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
+	// The nav's own hard-manoeuvre rule (side and fore/aft levels, re-armed under 70 %, never on AUTO) with the EVA numbers
+	const FVector Ship = Nav->GetFeltPushShipCmS2();
+	const float SideLevel = T.GripBreakCmS2 > KINDA_SMALL_NUMBER ? FMath::Abs(static_cast<float>(Ship.Y)) / T.GripBreakCmS2 : 0.0f;
+	const float ForeAftLevel = T.GripBreakForeAftCmS2 > KINDA_SMALL_NUMBER ? FMath::Abs(static_cast<float>(Ship.X)) / T.GripBreakForeAftCmS2 : 0.0f;
+	const float Level = FMath::Max(SideLevel, ForeAftLevel);
+	if (Level < T.GripBreakRearmFraction)
+	{
+		bGripBreakArmed = true;
+	}
+	if (!bGripBreakArmed || Level <= 1.0f || Nav->IsAutopilotOn() || Now - LastGripBreakTime < T.ShakeCooldownSeconds)
+	{
+		return;
+	}
+	bGripBreakArmed = false;
+	LastGripBreakTime = Now;
+	const FVector World = Nav->GetFeltPushWorldCmS2();
+	const float Speed = FMath::Clamp(static_cast<float>(World.Size()) * T.GripBreakThrowSeconds, T.GripBreakMinThrowCmS, T.FloatMaxSpeedCmS);
+	ServerThrowOffRails(World.GetSafeNormal() * Speed, 0.0f,
+		SideLevel >= ForeAftLevel ? TEXT("hard manoeuvre (bank)") : TEXT("hard manoeuvre (throttle slam)"));
+}
+
+void UEvaWorldSubsystem::HandleLaneWallBump(float SidewaysSpeedMs)
+{
+	const UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client || SidewaysSpeedMs <= 0.0f)
+	{
+		return;
+	}
+	// Straight off the hull (TryGripBreak adds the rail's out on top of the push; here the push is all "out")
+	ServerThrowOffRails(FVector::ZeroVector, UEvaPhysicsSettings::GetTuning().LaneBumpThrowCmS, TEXT("lane wall bump"));
+}
+
+void UEvaWorldSubsystem::ServerThrowOffRails(const FVector& PushCmS, float OutwardCmS, const TCHAR* Why)
+{
+	int32 Thrown = 0;
+	int32 Held = 0;
+	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
+	{
+		UToTheMoonCharacterMovementComponent* Move = Cast<UToTheMoonCharacterMovementComponent>(It->GetCharacterMovement());
+		if (!Move || !Move->IsOnRail())
+		{
+			continue;
+		}
+		FVector Push = PushCmS;
+		if (OutwardCmS > 0.0f)
+		{
+			if (const AGrabRail* Rail = Move->GetEvaRail())
+			{
+				Push += Rail->GetOutAt(Move->GetEvaRailDistanceCm()) * OutwardCmS;
+			}
+		}
+		if (Move->TryGripBreak(Push, Why))
+		{
+			++Thrown;
+		}
+		else
+		{
+			++Held;
+		}
+	}
+	if (Thrown + Held > 0)
+	{
+		UE_LOG(LogEVA, Log, TEXT("[EVA] %s: %d spacewalker(s) thrown off, %d held on (braced)."), Why, Thrown, Held);
+	}
+}
+
+void UEvaWorldSubsystem::ServerUpdateArrivalSetDown()
+{
+	const AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this);
+	const bool bBraking = Volume && Volume->IsDockingBraking();
+	const bool bStarted = bBraking && !bLastDockingBraking;
+	bLastDockingBraking = bBraking;
+	if (!bStarted)
+	{
+		return;
+	}
+	int32 Slot = 0;
+	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
+	{
+		UEvaTetherComponent* Tether = UEvaTetherComponent::Get(*It);
+		if (Tether && Tether->IsArrivalReeling() && UEvaTetherComponent::IsOutside(*It))
+		{
+			Tether->ServerSetDownInAirlock(Slot++);
+		}
+	}
+}
+
+void UEvaWorldSubsystem::HandleMissionStarted(EMissionRunType RunType)
+{
+	// A new run: every line back on its reel (the airlock resets the room and the hatch itself)
+	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
+	{
+		if (UEvaTetherComponent* Tether = UEvaTetherComponent::Get(*It))
+		{
+			Tether->ServerUnclip(TEXT("MissionStart"));
+		}
+	}
+	bGripBreakArmed = true;
+	FeltHistory.Reset();
+}

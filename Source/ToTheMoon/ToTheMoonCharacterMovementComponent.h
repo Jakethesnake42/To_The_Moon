@@ -9,6 +9,8 @@
 #include "ToTheMoonCharacterMovementComponent.generated.h"
 
 class UGrabberComponent;
+class AGrabRail;
+struct FEvaMovementSim;
 
 /** Saved move with the carry state the client simulated it with. */
 class FSavedMove_ToTheMoon : public FSavedMove_Character
@@ -29,10 +31,21 @@ public:
 	FVector ShoveVelocity = FVector::ZeroVector;
 	/** F5 B2: the shove slide window left (s) when this move started (0 = none). */
 	float ShoveSlideLeft = 0.f;
+	/** F6a EVA (EVA/EvaMovement.cpp): the move's EVA inputs (TTMEvaMoveFlag), felt push (quantized), tether limit, and
+	 *  the EVA state at the start of the move (rail, puff budget, regrab block) for replays. */
+	bool bEvaStart = false;
+	uint8 EvaFlags = 0;
+	int16 EvaFeltX = 0;
+	int16 EvaFeltY = 0;
+	uint16 EvaLimitCm = 0;
+	uint8 EvaRailIndex = 255;
+	float EvaPuffTokens = -1.f;
+	float EvaRegrabLeft = 0.f;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
 	virtual void PrepMoveFor(ACharacter* C) override;
+	virtual void PostUpdate(ACharacter* C, EPostUpdateMode PostUpdateMode) override;
 	virtual bool CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* InCharacter, float MaxDelta) const override;
 	virtual bool IsImportantMove(const FSavedMovePtr& LastAckedMove) const override;
 };
@@ -62,6 +75,13 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	uint8 RollQ = 0;
 	/** F5d: the server shove this move applied (1 bit, + 8 bits of id when set). The server uses its own velocity. */
 	uint8 ShoveId = 0;
+	/** F6a EVA (1 bit when nothing is going on; else 7 flag bits, + 32 bits of felt push outside, + 16 bits of tether limit
+	 *  when clipped, + 8 bits of rail on a rail). The server validates each (UToTheMoonCharacterMovementComponent). */
+	uint8 EvaFlags = 0;
+	int16 EvaFeltX = 0;
+	int16 EvaFeltY = 0;
+	uint16 EvaLimitCm = 0;
+	uint8 EvaRailIndex = 255;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType) override;
@@ -230,6 +250,70 @@ public:
 	float ScriptedRollYawRateDegS = 1440.f;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	// ---- F6a EVA: moving outside (Docs/EVA_Plan.md "Moving outside"; the simulation is FEvaMovementSim in
+	//      EVA/EvaMovement.cpp). Two custom modes (ETTMEvaMoveMode): Rail (hand over hand on an AGrabRail) and Float (no
+	//      gravity, the felt push, puffs, the tether's length limit). Predicted by the owner like walking: the inputs,
+	//      the felt push and the tether limit ride in every move; the server validates them. Grip break = a server shove
+	//      (ShoveCharacter), so it is predicted too. ----
+
+	/** Any side: outside the ship (EVA_Rail or EVA_Float). */
+	bool IsOutside() const;
+	bool IsOnRail() const;
+	bool IsFloating() const;
+
+	/** Any side: on a rail and bracing (the latest move's Brace input). */
+	bool IsBraced() const;
+
+	/** Any side: floating, clipped and holding self-reel (the latest move's Reel input; replicated to other players). */
+	bool IsSelfReeling() const;
+
+	/** Local (predicted) on the owner, server's on the server: the puffs left now and the budget. */
+	int32 GetPuffsLeft() const;
+	int32 GetMaxPuffs() const;
+
+	/** The rail held now (null off a rail) and the distance along it (cm). */
+	AGrabRail* GetEvaRail() const;
+	float GetEvaRailDistanceCm() const;
+
+	/** "rail 3 4.2 m braced" / "float 1.2 m/s" for the debug line; empty when inside. */
+	FString GetEvaDebugString() const;
+
+	/** Local input. Grab held outside (or at the open hatch with a rail in reach) holds a rail instead of grabbing a
+	 *  crate: HandleEvaGrabPressed says whether it took the press (bound to the Grab action's Started; the character
+	 *  falls through to the crate grab when false); HandleEvaGrabReleased is bound to Completed. */
+	bool HandleEvaGrabPressed();
+	void HandleEvaGrabReleased();
+	void SetBraceInput(bool bHeld);
+	void SetSelfReelInput(bool bHeld);
+
+	/** Server: a forced grip break (debug EvaShake): thrown with this push (world, cm/s), braced or not. */
+	void ShakeOff(const FVector& PushCmS);
+
+	/** Server: a grip break that a brace resists (hard manoeuvres, lane wall bumps, F6c hazards). True if thrown. */
+	bool TryGripBreak(const FVector& PushCmS, const TCHAR* Why);
+
+	/** Server: into EVA_Float where the pawn is (debug EvaOut, after a teleport), and back to falling (EvaIn, set-downs).
+	 *  A remote player gets one correction (a server-side mode change). */
+	void EnterEvaFloat();
+	void ExitEva();
+
+	// Read and written by the saved move and the network move data (F6a EVA): the move's flags (TTMEvaMoveFlag), felt
+	// push (FeltStepCmS2 steps), tether limit (cm), view (quantized like the engine's wire format); the EVA state
+	// (rail index, puff budget, regrab block) is the state at the start of the move in the saved move.
+	uint8 EvaMoveFlags = 0;
+	int16 EvaMoveFeltX = 0;
+	int16 EvaMoveFeltY = 0;
+	uint16 EvaMoveLimitCm = 0;
+	FRotator EvaMoveView = FRotator::ZeroRotator;
+	uint8 EvaRailIndex = 255;
+	float EvaPuffTokens = -1.f;
+	float EvaRegrabLeft = 0.f;
+	/** This move puffed (reset at the start of each EVA update; the saved move records it as TTMEvaMoveFlag::Puff). */
+	bool bEvaMovePuffed = false;
+
+	/** The view as the server gets it (pitch and yaw through 16-bit shorts, no roll). */
+	static FRotator QuantizeEvaView(const FRotator& View);
+
 	// Read and written by the saved move and the network move data
 	uint8 CarrySpeedQ = 255;
 	bool bCarryNoJump = false;
@@ -351,6 +435,12 @@ public:
 	/** Walkable as usual, except crate surfaces steeper than CrateWalkableFloorZ (crates also refuse step-up). */
 	virtual bool IsWalkable(const FHitResult& Hit) const override;
 
+	/** F6a: the EVA modes (FEvaMovementSim). */
+	virtual void PhysCustom(float DeltaTime, int32 Iterations) override;
+
+	/** F6a: a launch (a shove, a grip break) in an EVA mode throws the spacewalker off into EVA_Float (not falling). */
+	virtual bool HandlePendingLaunch() override;
+
 	virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -361,6 +451,8 @@ public:
 	virtual void ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData) override;
 
 protected:
+	friend struct FEvaMovementSim;
+
 	/** Owning client: no standing weight on crate copies (the server's character presses the real crate; see
 	 *  UpdateClientCrateStandIgnores). Everyone else: engine default. */
 	virtual void ApplyDownwardForce(float DeltaSeconds) override;
@@ -559,6 +651,46 @@ private:
 	uint8 ShoveLogId = 0;
 	const TCHAR* ShoveLogSide = TEXT("");
 	float ShoveLogSeconds = 0.f;
+
+	// ---- F6a EVA (private state) ----
+
+	/** Locally controlled: the EVA values for a new move (inputs, suit, tether, felt push, view). */
+	void PullLocalEvaState();
+
+	/** Server, remote client's move: the client's EVA values, validated (see the class comment above IsOutside). */
+	void ServerResolveClientEva(const FToTheMoonCharacterNetworkMoveData* MoveData);
+
+	/** Server: notes suit changes (a client may use the old suit state for SuitGraceSeconds + a round trip), and copies
+	 *  the rail and the EVA flags into the replicated fields below. */
+	void ServerTrackSuit();
+
+	/** A simulated proxy (another player's pawn on this machine): it never changes EVA mode by itself, it follows the
+	 *  replicated movement mode and position, and reads the replicated rail and flags. */
+	bool IsEvaSimulatedProxy() const;
+
+	/** The rail index and move flags for queries: the replicated ones on a simulated proxy, the move's otherwise. */
+	uint8 GetEvaQueryRailIndex() const;
+	uint8 GetEvaQueryFlags() const;
+
+	/** Server -> everyone but the owner: the rail held (255 = none) and the latest move's EVA flags (brace, suited), so
+	 *  other players' machines show the same rail and brace state. */
+	UPROPERTY(Replicated)
+	uint8 ReplicatedEvaRailIndex = 255;
+
+	UPROPERTY(Replicated)
+	uint8 ReplicatedEvaFlags = 0;
+
+	/** Local input (the owner's machine). */
+	bool bEvaGripInput = false;
+	bool bEvaBraceInput = false;
+	bool bEvaReelInput = false;
+
+	/** Server: the suit state last seen and when it changed. */
+	bool bServerSuitSeen = false;
+	double ServerSuitChangeTime = -1000.0;
+
+	/** Server: the last grip break (ShakeCooldownSeconds). */
+	double LastGripBreakTime = -1000.0;
 
 	FToTheMoonCharacterNetworkMoveDataContainer CarryMoveDataContainer;
 };

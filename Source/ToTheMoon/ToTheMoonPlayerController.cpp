@@ -48,6 +48,8 @@
 #include "Repair/RepairTool.h"
 #include "Repair/ExtinguisherTool.h"
 #include "Repair/ShipRepairComponent.h"
+#include "EVA/EvaAirlock.h"
+#include "EVA/EvaDebug.h"
 #include "GameFramework/PawnMovementComponent.h"
 
 namespace TTMPaxTraceHelpers
@@ -2457,6 +2459,96 @@ void AToTheMoonPlayerController::ServerRepairCommand_Implementation(const FStrin
 	for (int32 Index = 0; Index < Lines.Num(); ++Index)
 	{
 		UE_LOG(LogShipRepair, Log, TEXT("%s: %s (requested by %s)"), *Name, *Lines[Index], *GetNameSafe(PlayerState));
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] %s: %s"), *Name, *Lines[Index]) : Lines[Index]);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::EvaSuit(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Suit"), OnOff);
+#endif
+}
+
+void AToTheMoonPlayerController::EvaCycle(const FString& OpenCloseForce)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Cycle"), OpenCloseForce);
+#endif
+}
+
+void AToTheMoonPlayerController::EvaOut()
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Out"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::EvaIn()
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("In"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::EvaTether(const FString& Metres)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Tether"), Metres);
+#endif
+}
+
+void AToTheMoonPlayerController::EvaLock(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Lock"), OnOff);
+#endif
+}
+
+void AToTheMoonPlayerController::EvaShake(const FString& PushCmS)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Shake"), PushCmS);
+#endif
+}
+
+void AToTheMoonPlayerController::EvaUnclip()
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Unclip"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::EvaStatus(const FString& Where)
+{
+#if !UE_BUILD_SHIPPING
+	if (Where.TrimStartAndEnd().Equals(TEXT("server"), ESearchCase::IgnoreCase))
+	{
+		ServerEvaCommand(TEXT("Status"), FString());
+		return;
+	}
+	TArray<FString> Lines;
+	AEvaAirlock::GetDebugLines(this, Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::ServerEvaCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	if (!TTMEvaDebug::RunServerCommand(this, Command.Left(16), Args.Left(64), Lines))
+	{
+		Lines.Add(TEXT("unknown EVA command."));
+	}
+	const FString Name = FString(TEXT("Eva")) + Command.Left(16);
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogEVA, Log, TEXT("%s: %s (requested by %s)"), *Name, *Lines[Index], *GetNameSafe(PlayerState));
 		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] %s: %s"), *Name, *Lines[Index]) : Lines[Index]);
 	}
 #endif
