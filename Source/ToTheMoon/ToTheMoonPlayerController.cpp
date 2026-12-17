@@ -50,6 +50,8 @@
 #include "Repair/ShipRepairComponent.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaDebug.h"
+#include "EVA/EvaJobComponent.h"
+#include "EVA/EvaOuterJobPoint.h"
 #include "GameFramework/PawnMovementComponent.h"
 
 namespace TTMPaxTraceHelpers
@@ -342,6 +344,12 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 		{
 			return Redirect;
 		}
+		// F6b: a seated hull plate or the antenna dish stands for its zone's outside job point
+		AActor* JobRedirect = UEvaJobComponent::GetUseRedirect(HitActor);
+		if (JobRedirect && JobRedirect->Implements<UUseInteractable>())
+		{
+			return JobRedirect;
+		}
 	}
 
 	// Seated pilot: Use on nothing usable gets up (the AUTO button and other controls in reach still win)
@@ -412,6 +420,15 @@ void AToTheMoonPlayerController::OnUsePressed()
 	if (!Target)
 	{
 		return;
+	}
+
+	// F6b: an outside job plays its swing's clang (the rivet gun, the scrape) here at once; the server's step follows
+	if (const AEvaOuterJobPoint* JobPoint = Cast<AEvaOuterJobPoint>(Target))
+	{
+		if (UEvaJobComponent* Jobs = UEvaJobComponent::Get(this))
+		{
+			Jobs->PredictLocalUse(JobPoint->GetZone(), this);
+		}
 	}
 
 	// Local state first: on a listen server the RPC runs (and may answer) immediately
@@ -753,6 +770,7 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 		const APassengerCharacter* HitPassenger = bBlocked ? Cast<APassengerCharacter>(Hit.GetActor()) : nullptr;
 		if (!bBlocked || Hit.GetActor() == Target
 			|| URefuelComponent::GetUseRedirect(Hit.GetActor()) == Target
+			|| UEvaJobComponent::GetUseRedirect(Hit.GetActor()) == Target
 			|| (HitPassenger && HitPassenger->GetNetState().Seat == Target))
 		{
 			return true;
@@ -2542,10 +2560,21 @@ void AToTheMoonPlayerController::EvaStatus(const FString& Where)
 	}
 	TArray<FString> Lines;
 	AEvaAirlock::GetDebugLines(this, Lines);
+	if (const UEvaJobComponent* Jobs = UEvaJobComponent::Get(this))
+	{
+		Jobs->GetDebugLines(Lines);
+	}
 	for (const FString& Line : Lines)
 	{
 		PrintMissionDebug(Line);
 	}
+#endif
+}
+
+void AToTheMoonPlayerController::EvaJob(const FString& ZoneAndWhat)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Job"), ZoneAndWhat);
 #endif
 }
 

@@ -2,6 +2,7 @@
 
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaAirlock.h"
+#include "EVA/EvaJobComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaTetherReel.h"
@@ -546,6 +547,12 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		else if (TTMEvaPhysicsBridge::IsLineJammed(Character))
 		{
 			OutLine += TEXT("  |  LINE JAMMED");
+		}
+		// F6b: the job in reach ("DENT 2/5", "RIVET 1/4", "PRY 40%")
+		const FString JobText = bOutside ? UEvaJobComponent::BuildWristJobText(Pawn) : FString();
+		if (!JobText.IsEmpty())
+		{
+			OutLine += TEXT("  |  ") + JobText;
 		}
 		return true;
 	}

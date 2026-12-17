@@ -19,6 +19,8 @@ class APlayerController;
  *   EvaShake [cm/s]            throw everyone outside off their rails (default 400 cm/s sideways)
  *   EvaUnclip                  unclip your tether
  *   EvaStatus [server]         the airlock, suits, reels and crew outside; "server" asks the server's view
+ *   EvaJob <Zone|Junk> [seat]  F6b: finish that zone's outside job now (Junk: scrape the windshield clean; "seat": the
+ *                              nearest hull plate onto a Patched zone's seat)
  */
 namespace TTMEvaDebug
 {

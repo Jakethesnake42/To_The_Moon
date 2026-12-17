@@ -4,6 +4,8 @@
 #include "Repair/ShipRepairComponent.h"
 #include "Repair/RepairSfxSubsystem.h"
 #include "Repair/RepairToolHome.h"
+#include "EVA/EvaJobTypes.h"
+#include "EVA/EvaPhysicsBridge.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Components/AudioComponent.h"
 #include "Physics/GrabbableComponent.h"
@@ -260,6 +262,11 @@ void ARepairTool::ReturnHome(const TCHAR* Why)
 	else
 	{
 		TakeOutOfHands();
+	}
+	// F6b: a lanyard tool hung back on its hook comes off the belt (physics-netcode's lanyard)
+	if (TTMEvaJobs::HasLanyard(this))
+	{
+		TTMEvaPhysicsBridge::UnclipToolLanyard(this, Why);
 	}
 	UE_LOG(LogShipRepair, Log, TEXT("[Repair] %s back on its hook (%s)."), *GetName(), Why);
 	ForceNetUpdate();

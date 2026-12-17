@@ -69,7 +69,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hull Plate Rack|Art")
 	TSoftObjectPtr<UStaticMesh> PlateMesh;
 
-	/** The F6b hull plate class (an ARepairTool). Empty = no plates yet. */
+	/** The F6b hull plate class (AEvaHullPlateTool by default). Empty = no plates (the art shows display plates). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate Rack")
 	TSubclassOf<ARepairTool> PlateClass;
 

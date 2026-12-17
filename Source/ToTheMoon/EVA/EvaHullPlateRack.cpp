@@ -3,6 +3,7 @@
 #include "EVA/EvaHullPlateRack.h"
 #include "EVA/EvaAirlock.h"
 #include "Repair/RepairTool.h"
+#include "EVA/EvaOutsideTools.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -43,6 +44,8 @@ AEvaHullPlateRack::AEvaHullPlateRack()
 
 	ArtBodyMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Airlock_PlateRack")));
 	PlateMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Tool_HullPlate")));
+	// F6b: the hull plate (no lanyard; the rivet job's plate)
+	PlateClass = AEvaHullPlateTool::StaticClass();
 
 	DisplayPlates = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("DisplayPlates"));
 	DisplayPlates->SetupAttachment(Root);

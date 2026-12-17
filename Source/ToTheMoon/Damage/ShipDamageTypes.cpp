@@ -231,4 +231,27 @@ bool ShipDamage::ParseZone(const FString& Text, EShipDamageZone& OutZone)
 	return false;
 }
 
+EShipZoneFixedBy ShipDamage::GetDefaultFixedBy(EShipDamageZone Zone)
+{
+	switch (Zone)
+	{
+	case EShipDamageZone::ThrusterLeft:
+	case EShipDamageZone::ThrusterRight:	return EShipZoneFixedBy::Bolted;
+	case EShipDamageZone::Antenna:			return EShipZoneFixedBy::Reseated;
+	default:								return EShipZoneFixedBy::Riveted;
+	}
+}
+
+const TCHAR* ShipDamage::GetFixedById(EShipZoneFixedBy FixedBy)
+{
+	switch (FixedBy)
+	{
+	case EShipZoneFixedBy::Riveted:		return TEXT("riveted");
+	case EShipZoneFixedBy::BangedOut:	return TEXT("banged out");
+	case EShipZoneFixedBy::Bolted:		return TEXT("bolted");
+	case EShipZoneFixedBy::Reseated:	return TEXT("reseated");
+	default:							return TEXT("none");
+	}
+}
+
 #undef LOCTEXT_NAMESPACE

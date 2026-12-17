@@ -46,6 +46,22 @@ enum class EShipZoneState : uint8
 	Fixed
 };
 
+/** F6b: how a Fixed zone was fixed (its look: Docs/Art/EVA_Brief.md sections 15-18). Stored on FShipZoneNetState; None
+ *  for every state but Fixed. Add new values at the end. */
+UENUM(BlueprintType)
+enum class EShipZoneFixedBy : uint8
+{
+	None,
+	/** A hull plate riveted on outside (inside: the _Riveted panel; outside: SM_ZoneOut_RivetedPlate). */
+	Riveted,
+	/** A dent hammered out with the mallet (inside: the _Intact panel; outside: SM_ZoneOut_BangedOut, the chalk OK). */
+	BangedOut,
+	/** A thruster pod pried straight and bolted (splint and bolts). */
+	Bolted,
+	/** The antenna dish plugged back into the mast and bolted (taped collar). */
+	Reseated
+};
+
 /** How hard a hit is. Light moves a zone one step (Intact/Fixed -> Dented, Dented/Patched -> Holed); Heavy holes it. */
 UENUM(BlueprintType)
 enum class EShipHitSeverity : uint8
@@ -86,10 +102,15 @@ struct FShipZoneNetState
 	UPROPERTY(BlueprintReadOnly, Category = "Damage")
 	uint8 HitSerial = 0;
 
+	/** F6b: how the zone was fixed while State is Fixed (None otherwise). */
+	UPROPERTY(BlueprintReadOnly, Category = "Damage")
+	EShipZoneFixedBy FixedBy = EShipZoneFixedBy::None;
+
 	bool operator==(const FShipZoneNetState& Other) const
 	{
 		return State == Other.State && bOnFire == Other.bOnFire && bScorched == Other.bScorched
-			&& WorstState == Other.WorstState && JunkMask == Other.JunkMask && HitSerial == Other.HitSerial;
+			&& WorstState == Other.WorstState && JunkMask == Other.JunkMask && HitSerial == Other.HitSerial
+			&& FixedBy == Other.FixedBy;
 	}
 	bool operator!=(const FShipZoneNetState& Other) const { return !(*this == Other); }
 };
@@ -282,4 +303,10 @@ namespace ShipDamage
 
 	/** Debug parsing: zone ids plus the art names (Hold, ThrusterPort, ThrusterStarboard) and a few short forms. */
 	TOTHEMOON_API bool ParseZone(const FString& Text, EShipDamageZone& OutZone);
+
+	/** F6b: the FixedBy a plain SetZoneState(Fixed) gives a zone (hull: Riveted; thrusters: Bolted; antenna: Reseated). */
+	TOTHEMOON_API EShipZoneFixedBy GetDefaultFixedBy(EShipDamageZone Zone);
+
+	/** "riveted", "banged out", ... for logs and debug. */
+	TOTHEMOON_API const TCHAR* GetFixedById(EShipZoneFixedBy FixedBy);
 }

@@ -6,6 +6,8 @@
 #include "Repair/RepairTool.h"
 #include "Repair/ShipRepairComponent.h"
 #include "Repair/RepairSfxSubsystem.h"
+#include "EVA/EvaOuterJobPoint.h"
+#include "EVA/EvaTypes.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
@@ -86,6 +88,111 @@ AShipDamageZoneActor::AShipDamageZoneActor()
 
 	static ConstructorHelpers::FObjectFinderOptional<UStaticMesh> ZoneCubeShape(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	PlaceholderCube = ZoneCubeShape.Get();
+
+	// F6b: the outside job point (editor-placed on the exterior socket; +X out of the hull) and its Fixed look
+	OuterJob = CreateDefaultSubobject<USceneComponent>(TEXT("OuterJob"));
+	OuterJob->SetupAttachment(Root);
+	OuterFixMark = MakeVisualPart(TEXT("OuterFixMark"), OuterJob);
+	OuterFixMark->SetVisibility(false);
+	OuterRivetedMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_ZoneOut_RivetedPlate")));
+	OuterBangedOutMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_ZoneOut_BangedOut")));
+}
+
+FTransform AShipDamageZoneActor::GetOuterJobWorldTransform() const
+{
+	const FTransform At = OuterJob ? OuterJob->GetComponentTransform() : GetActorTransform();
+	return FTransform(At.GetRotation(), At.GetLocation());
+}
+
+void AShipDamageZoneActor::SnapOuterJobToMount()
+{
+	if (!OuterJob || !OuterJobMountActor || OuterJobMountSocket.IsNone())
+	{
+		return;
+	}
+	TInlineComponentArray<UStaticMeshComponent*> Meshes(OuterJobMountActor.Get());
+	for (const UStaticMeshComponent* Mesh : Meshes)
+	{
+		if (Mesh && Mesh->DoesSocketExist(OuterJobMountSocket))
+		{
+			const FTransform Socket = Mesh->GetSocketTransform(OuterJobMountSocket, RTS_World);
+			// The kit's job sockets are +Z out of the surface: OuterJob's +X goes on it (its +Z along the socket's +X)
+			const FQuat Facing = bOuterJobSocketZOut
+				? FRotationMatrix::MakeFromXZ(Socket.GetUnitAxis(EAxis::Z), Socket.GetUnitAxis(EAxis::X)).ToQuat()
+				: Socket.GetRotation();
+#if WITH_EDITOR
+			if (!GetWorld() || !GetWorld()->IsGameWorld())
+			{
+				Modify();
+				OuterJob->Modify();
+			}
+#endif
+			OuterJob->SetWorldLocationAndRotation(Socket.GetLocation(), Facing);
+			return;
+		}
+	}
+	UE_LOG(LogShipDamage, Warning, TEXT("[Damage] %s: %s has no socket %s for the outer job."), *GetName(), *GetNameSafe(OuterJobMountActor), *OuterJobMountSocket.ToString());
+}
+
+void AShipDamageZoneActor::SpawnOuterJobPoint()
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority() || !bHasOuterJob || OuterJobPoint.IsValid() || !IsGameWorldActor())
+	{
+		return;
+	}
+	// One per zone: a second zone actor of the same zone (an overlay) shares the first one's point
+	for (TActorIterator<AEvaOuterJobPoint> It(World); It; ++It)
+	{
+		if (It->GetZone() == Zone)
+		{
+			return;
+		}
+	}
+	const FTransform At = GetOuterJobWorldTransform();
+	AEvaOuterJobPoint* Point = World->SpawnActorDeferred<AEvaOuterJobPoint>(AEvaOuterJobPoint::StaticClass(), At, this, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Point)
+	{
+		Point->InitJobPoint(Zone, this, OuterUseExtent);
+		Point->FinishSpawning(At);
+		OuterJobPoint = Point;
+		UE_LOG(LogEVA, Log, TEXT("[EVA] %s: outer job point for %s at %s."), *GetName(), ShipDamage::GetZoneId(Zone), *At.GetLocation().ToCompactString());
+	}
+}
+
+void AShipDamageZoneActor::ApplyOuterVisual(const FShipZoneNetState& State)
+{
+	if (!OuterFixMark || !bHasOuterJob)
+	{
+		return;
+	}
+	// The nose keeps its clean glass outside too (the riveted gasket, SM_ZoneOut_Reglazed, is a Should not built yet)
+	const bool bRiveted = State.State == EShipZoneState::Fixed && State.FixedBy == EShipZoneFixedBy::Riveted
+		&& !ShipDamage::IsPartZone(Zone) && Zone != EShipDamageZone::Nose;
+	const bool bBanged = State.State == EShipZoneState::Fixed && State.FixedBy == EShipZoneFixedBy::BangedOut;
+	UStaticMesh* Mesh = bRiveted ? TTMFlightDeckAssets::LoadMeshIfPresent(OuterRivetedMesh)
+		: bBanged ? TTMFlightDeckAssets::LoadMeshIfPresent(OuterBangedOutMesh) : nullptr;
+	if (!Mesh)
+	{
+		OuterFixMark->SetVisibility(false);
+		return;
+	}
+	if (OuterFixMark->GetStaticMesh() != Mesh)
+	{
+		OuterFixMark->SetStaticMesh(Mesh);
+	}
+	// The riveted plate: the hull plate's frame (+X out, +Z up the face). Banged out: the Hole_Out frame (+Z out).
+	const FTransform Job = GetOuterJobWorldTransform();
+	const FVector Out = Job.GetUnitAxis(EAxis::X);
+	FVector Up = FVector::VectorPlaneProject(FVector::UpVector, Out);
+	if (!Up.Normalize())
+	{
+		Up = Job.GetUnitAxis(EAxis::Z);
+	}
+	const FQuat Facing = bRiveted ? FRotationMatrix::MakeFromXZ(Out, Up).ToQuat() : FRotationMatrix::MakeFromZX(Out, Up).ToQuat();
+	OuterFixMark->SetWorldLocationAndRotation(Job.GetLocation(), Facing);
+	OuterFixMark->SetVisibility(true);
 }
 
 UStaticMesh* AShipDamageZoneActor::LoadKitMeshIfPresent(const TCHAR* Name)
@@ -255,6 +362,10 @@ void AShipDamageZoneActor::BeginPlay()
 	LoadArt();
 	bApplied = false;
 	bSeenHitSerial = false;
+
+	// F6b: the job point follows its exterior socket (if mounted), then the server spawns the replicated Use target
+	SnapOuterJobToMount();
+	SpawnOuterJobPoint();
 }
 
 void AShipDamageZoneActor::Tick(float DeltaSeconds)
@@ -298,6 +409,7 @@ void AShipDamageZoneActor::Tick(float DeltaSeconds)
 	{
 		const bool bFirstLook = !bApplied;
 		ApplyZoneVisual(State, bFirstLook);
+		ApplyOuterVisual(State);
 		Applied = State;
 		bApplied = true;
 		if (bRepairChanged && !bFirstLook)

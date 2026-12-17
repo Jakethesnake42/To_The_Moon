@@ -541,6 +541,142 @@ editor-operator makes the assets and maps them in IMC_Default.
 **Outside world:** the ship is still. The existing `AShipExteriorVolume` marks the outside, so a pawn outside every
 exterior volume is inside the ship.
 
+## F6b build split and interface (gameplay-coder, 17 Dec 2026)
+
+gameplay-coder and physics-netcode build F6b at the same time. This section fixes the seam. New code goes in
+`Source/ToTheMoon/EVA/`, log `LogEVA`. Whoever changes a name here updates this section and says so in the report.
+The rule is the same as F6a, with one twist:
+- gameplay calls physics through `TTMEvaPhysicsBridge`.
+- Physics calls gameplay's server functions on `UEvaJobComponent` directly. Those already exist, so both sides
+  compile on their own.
+
+**gameplay-coder owns:**
+- **`UEvaJobComponent`** (`EVA/EvaJobComponent.h`), on `AToTheMoonGameState`. Server-side progress per zone:
+  - hits, rivets, junk strokes per piece, bolts, pry progress
+  - the plate seated, clamped and held flags, and the dish seated flag
+  - who did the last step, and a step serial for the one-shot sounds
+
+  All of it replicates as `FEvaZoneJobNetState` (one per zone) plus the `FEvaJobTuning` numbers
+  (`UMissionTemplate::EvaJobTuning`). Progress resets when the zone's state or its junk changes under it.
+
+  It also does:
+  - every rule (tool, state, 1.5 m, cooldowns, Holed refusal, Docked freeze, two-person speed-up, solo clamp)
+  - the HUD next-step line, the floating tool marker, the PA lines and `EvaJob <Zone|Junk>`
+- **`AEvaOuterJobPoint`**: one replicated Use target per zone. The server spawns it at
+  `AShipDamageZoneActor::GetOuterJobWorldTransform()`. Its Use box is on only while the zone's next step is a Use on
+  the surface:
+  - dent
+  - scrape
+  - pry
+  - bolts
+
+  It is off while the step is placing a plate or catching the dish, so it never blocks a grab.
+- **The `OuterJob` scene component** on every `AShipDamageZoneActor`. Optional `OuterJobMountActor` /
+  `OuterJobMountSocket` snap it onto an exterior mesh socket (in the editor with `SnapOuterJobToMount`, again at
+  BeginPlay). `AShipPartZoneActor` is a zone actor with no inside art, for `ThrusterLeft`, `ThrusterRight` and
+  `Antenna`.
+- **`FixedBy`**:
+  - `EShipZoneFixedBy` has the values None, Riveted, BangedOut, Bolted and Reseated. It is stored on
+    `FShipZoneNetState` and set with `UShipDamageComponent::SetZoneFixed(Zone, FixedBy, Source)`.
+  - A plain `SetZoneState(Fixed)` keeps the old look: Riveted for the hull, Bolted or Reseated for the parts.
+  - BangedOut shows `_Intact` inside and `SM_ZoneOut_BangedOut` outside. Riveted shows `_Riveted` inside and
+    `SM_ZoneOut_RivetedPlate` outside.
+- **The tools**:
+  - New `ERepairToolKind` values (at the end): Mallet, RivetGun, Scraper, PryBar, HullPlate.
+  - `AEvaMalletTool`, `AEvaRivetGunTool` (battery = its charge, one per rivet) and `AEvaScraperTool`.
+  - `AEvaPryBarTool`.
+  - `AEvaHullPlateTool` (6 kg, no lanyard). While seated, the Use trace on it is redirected to its zone's job point
+    (`UEvaJobComponent::GetUseRedirect`, read by the controller like the refuel nozzle's), and it shows its rivet heads.
+  - `AEvaToolBoard` (an `ARepairToolHome`: mallet, rivet gun, scraper, pry bar, wrench). When a tool goes back on
+    its hook, the board calls `UnclipToolLanyard`.
+  - The hull plate rack's `PlateClass` defaults to `AEvaHullPlateTool`.
+- **Overboard**: the airlock-hatch rule skips a tool for which `TTMEvaJobs::IsKeptOutside(Tool)` is true (its lanyard
+  is clipped, or it is a plate seated on a job). A plate let go and drifting is lost by the normal rule.
+- **The junk lift**: each stroke tips the piece 10° about `PeelEdge` on the nose zone actor, every machine, from the
+  replicated strokes. The piece is hidden when its bit clears.
+- **Client prediction**: on the local Use press the mallet clang plays at once, and so do the rivet sparks and the
+  scrape. The step serial skips the sound on the machine that predicted it.
+
+**physics-netcode owns** (gameplay reads their state through the bridge):
+- **Lanyards**: clip to the belt when a suited pawn takes a lanyard tool, a 60 cm dangle when let go outside, grab it
+  back, the bonk.
+  - The lanyard kinds are `TTMEvaJobs::HasLanyard(Tool)`: mallet, rivet gun, scraper, pry bar and wrench.
+  - Put the same `IsKeptOutside` exemption in `URepairPhysicsComponent`'s cargo-door rule. In hold mode the rear door
+    is the hatch.
+- **The plate's aim-and-push snap and drift-away**. When a held plate comes within 40 cm and 30° of
+  `UEvaJobComponent::GetPlateSeatWorldTransform(Zone)`, call `ServerTrySeatPlate(Zone, Plate, By)` and do what it
+  answers:
+  - `Seat`: snap it flush and keep it there while someone holds it.
+  - `BlowOff`: the zone is Holed. Push it off and let it drift. Gameplay has already sent "the plate won't seat
+    against the draft" and the leak burst serial.
+  - `NoJob`: nothing.
+
+  When a seated plate leaves the seat, call `ServerPlateUnseated(Zone, Plate, Why)`. That covers a plate let go before
+  the clamps, pulled off, or knocked loose.
+- **The dish**: the dangling dish on its 3 m cable and the mast-socket snap. Call `ServerDishSeated(true, By)` on the
+  snap, and `false` if it is pulled out before the bolts are done. Call `RegisterJobProp(EShipDamageZone::Antenna,
+  DishActor)` once on every machine (BeginPlay; it is a local lookup for the Use trace) so that Use on the dish counts
+  as Use on the antenna's job point. Show the dish on the mast while
+  `UEvaJobComponent::IsDishOnMast()` is true (Antenna not Broken, or reseated by the job); otherwise it hangs.
+- **The junk tumble**: when a JunkMask bit clears, throw that piece's mesh off the glass. Read it from
+  `UShipDamageComponent::GetZoneState(Nose).JunkMask`, every machine. The piece's start pose is the nose zone actor's
+  junk component (`AShipNoseZoneActor::GetJunkComponent(Bit)`).
+- **The pod creak**: the pod tip's angle eases from 25° to 0° as `GetPryProgress01(Zone)` goes from 0 to 1, with a
+  wobble while `IsPrying(Zone)`, and stays at 0 at Fixed. Also the `SFX_PryCreak` loop and `NS_PryCreak`.
+
+**Bridge calls gameplay makes** (new F6b block in `EVA/EvaPhysicsBridge.h`):
+- The bodies are in `EVA/EvaPhysicsBridgeJobs.cpp`. gameplay-coder wrote them as safe stubs (they log once and return
+  false). physics-netcode replaces those bodies and owns that file from then on.
+- `IsOnRail` goes in `EvaPhysicsBridge.cpp`, because the movement component already has it.
+
+| Call | Side | What gameplay expects |
+| --- | --- | --- |
+| `bool IsOnRail(const ACharacter*)` | any | The pry counts while braced or on a rail. |
+| `bool IsToolLanyardClipped(const ARepairTool*)` | any | Clipped to someone's belt (overboard exemption, HUD). |
+| `bool UnclipToolLanyard(ARepairTool*, const TCHAR* Why)` | server | The tool went back on the board. |
+| `bool ClampPlate(ARepairTool* Plate, EShipDamageZone, bool bClamped)` | server | The solo clamps hold the seated plate with nobody holding it. Called with `true` after 2 s seated, and with `false` when the job ends (Fixed: the plate is used up and hidden) or the plate is knocked off. |
+| `bool KnockPlateOff(ARepairTool* Plate, const FVector& PushCmS, const TCHAR* Why)` | server | A new hit on the zone (its state changed) throws a seated plate off. Physics sets it loose with that push. |
+
+**Gameplay API physics may call or read** (`UEvaJobComponent::Get(WorldContext)`):
+- Server: `EEvaPlateSeatAnswer ServerTrySeatPlate(EShipDamageZone, ARepairTool*, APawn* By)`,
+  `ServerPlateUnseated(EShipDamageZone, ARepairTool*, FName Why)`, `ServerDishSeated(bool, APawn* By)`.
+- Every machine: `RegisterJobProp(EShipDamageZone, AActor*)` (pass nullptr to clear it).
+- Any side:
+  - `GetJob(Zone)` returns `const FEvaZoneJobNetState&`
+  - `GetPlateSeatWorldTransform(Zone, FTransform&)`: the plate's pose at the seat, plate +X out of the hull and +Z up
+    the face (the Gotchas seating rule)
+  - `GetJobPointWorldTransform(Zone, FTransform&)`
+  - `GetPryProgress01(Zone)`, `IsPrying(Zone)`, `IsDishOnMast()`
+  - `TTMEvaJobs::HasLanyard`, `TTMEvaJobs::IsKeptOutside`
+
+**Timing** (PLACEHOLDER, all in `FEvaJobTuning`):
+- Dent: mallet, 5 hits, 0.6 s apart.
+- Rivet: 4 rivets, 1.5 s held each, one battery charge each (12 to a battery). The solo clamps take 2 s.
+- Scrape: 3 strokes a piece, each a 0.8 s hold with at least 6° of drag.
+- Pry: 3 s while the view is held 10° or more below where the hold started, braced or on a rail. Twice as fast with a
+  second suited crew member within 1.5 m.
+- Bolts: the wrench, 1 s each (3 on a pod, 2 on the dish).
+- Reach: 1.5 m from the job point.
+- Repairs stop when the bill freezes (Docked).
+
+**As built, physics half (physics-netcode, 17 Dec 2026).** No delegates: physics calls the API above directly.
+- Lanyards: `UEvaToolBeltComponent` (EVA/EvaToolBelt.h) on every character. The server clips a lanyard tool when a
+  suited pawn holds it and replicates only the list of clipped tools. Every machine runs the 60 cm cord pull on the
+  tool's own body, and the owner predicts it (`NoteLocalShove`). The cord is drawn from SM_Tool_LanyardCoil segments,
+  and bonks play `SFX_LanyardBonk_01/02`. A tool is unclipped when it goes on a hook or board, gets lost or used up,
+  or an unsuited player takes it.
+- Plates, dish weight and junk: `UEvaJobPhysicsSubsystem` (EVA/EvaJobPhysics.h).
+  - The server runs the plate snap cone (gameplay's 40 cm / 30°, held for 0.12 s), the seat glide, the clamps, the
+    knock-off and blow-off, and the drift. A let-go plate outside drifts for 3 s, then is lost.
+  - Every machine makes lanyard tools (wearer outside), plates outside and the loose dish weightless in exterior space.
+  - Every machine throws a cleared junk piece off PeelEdge as a cosmetic tumbler (no collision, 4 s, the same throw
+    on each machine).
+- Dish and pods: `AEvaAntennaMount` (spawns the replicated 10 kg `AEvaAntennaDish` on a 3 m hose-rule cable) and
+  `AEvaThrusterPod` (the bend, wobble and creak, local), in EVA/EvaOutsideParts.h.
+- Extra bridge calls: `IsToolDriftingAway(Tool)` (OR it into the airlock's hatch-overboard skip so the drift is seen),
+  `GetLanyardWearer(Tool)`, `GetJobPhysicsDebugLines`.
+- Knobs: `FEvaJobPhysicsTuning` (Project Settings, EVA Physics, JobTuning).
+
 ## Open questions for Jake
 
 None blocking. One to react to when you play it: should the pilot also see the spacewalker on a small "hull camera"

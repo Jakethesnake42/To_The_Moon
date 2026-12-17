@@ -15,6 +15,7 @@
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaTetherComponent.h"
+#include "EVA/EvaToolBelt.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "ToTheMoon.h"
 #include "Physics/GrabberComponent.h"
@@ -158,6 +159,9 @@ AToTheMoonCharacter::AToTheMoonCharacter(const FObjectInitializer& ObjectInitial
 
 	// The EVA tether (F6a, physics-netcode): server-owned line state, replicated; found with UEvaTetherComponent::Get
 	CreateDefaultSubobject<UEvaTetherComponent>(TEXT("EvaTether"));
+
+	// The suit belt's tool lanyards (F6b, physics-netcode): the clipped tools, replicated; found with UEvaToolBeltComponent::Get
+	CreateDefaultSubobject<UEvaToolBeltComponent>(TEXT("EvaToolBelt"));
 }
 
 void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)

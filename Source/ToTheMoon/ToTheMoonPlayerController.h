@@ -532,6 +532,11 @@ public:
 	UFUNCTION(Exec)
 	void EvaStatus(const FString& Where);
 
+	/** F6b: EvaJob <Zone|Junk> [seat]: finish that zone's outside job now (Junk: scrape the windshield clean; "seat": put
+	 *  the nearest hull plate on a Patched zone's seat). Server. */
+	UFUNCTION(Exec)
+	void EvaJob(const FString& ZoneAndWhat);
+
 protected:
 
 	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */

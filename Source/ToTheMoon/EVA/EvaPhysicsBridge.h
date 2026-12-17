@@ -6,7 +6,10 @@
 
 class ACharacter;
 class AEvaTetherReel;
+class APawn;
+class ARepairTool;
 class UObject;
+enum class EShipDamageZone : uint8;
 
 /**
  *  The F6a gameplay code's (airlock, suit, lamp, wrist strip, debug) calls into physics-netcode's half of F6a
@@ -92,4 +95,37 @@ namespace TTMEvaPhysicsBridge
 
 	/** What is in the level: "EVA: 6 rails, 2 reels (2 with a D-ring)". */
 	FString DescribeBindings(const UObject* WorldContextObject);
+
+	// ---- F6b (Docs/EVA_Plan.md "F6b build split and interface") ----
+	// IsOnRail is in EvaPhysicsBridge.cpp. The rest live in EvaPhysicsBridgeJobs.cpp: gameplay-coder's safe stubs (log
+	// once, return false) until physics-netcode fills them in; physics-netcode owns that file.
+
+	/** On a rail (EVA_Rail). The pry counts while braced or on a rail. */
+	bool IsOnRail(const ACharacter* Character);
+
+	/** A lanyard tool clipped to someone's belt (outside: it dangles when let go instead of drifting off). */
+	bool IsToolLanyardClipped(const ARepairTool* Tool);
+
+	/** Server: the tool went back on the outside tool board: unclip its lanyard. */
+	bool UnclipToolLanyard(ARepairTool* Tool, const TCHAR* Why);
+
+	/** Server: the solo magnetic clamps hold a seated hull plate on Zone's seat with nobody holding it (true, 2 s after it
+	 *  seated), or let it go (false: the job is done and the plate is used up, or it is being knocked off). */
+	bool ClampPlate(ARepairTool* Plate, EShipDamageZone Zone, bool bClamped);
+
+	/** Server: a new hit on the plate's zone throws the seated plate off with PushCmS (world): it drifts away. */
+	bool KnockPlateOff(ARepairTool* Plate, const FVector& PushCmS, const TCHAR* Why);
+
+	// ---- F6b, added by physics-netcode ----
+
+	/** A loose hull plate outside, drifting away for a moment before physics marks it lost (FEvaJobPhysicsTuning::
+	 *  PlateDriftLoseSeconds, 3 s): the overboard rules should leave it alone meanwhile, so it can be seen drifting off
+	 *  and caught. Server state (clients read false). */
+	bool IsToolDriftingAway(const ARepairTool* Tool);
+
+	/** The pawn whose belt this lanyard tool is clipped to, or null. Any side. */
+	APawn* GetLanyardWearer(const ARepairTool* Tool);
+
+	/** Debug lines for EvaStatus: plates seated / drifting, belts and their tools, the dish. */
+	void GetJobPhysicsDebugLines(const UObject* WorldContextObject, TArray<FString>& OutLines);
 }

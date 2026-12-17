@@ -4,6 +4,7 @@
 #include "Damage/ShipDamageComponent.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Repair/RepairSfxSubsystem.h"
+#include "EVA/EvaJobComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -182,7 +183,9 @@ void AShipWallZoneActor::ApplyZoneVisual(const FShipZoneNetState& State, bool bI
 {
 	using namespace TTMShipZoneActorsLocal;
 
-	const int32 StateIndex = static_cast<int32>(State.State);
+	// F6b: a dent banged out with the mallet looks intact inside (only a riveted plate shows its rivets)
+	const bool bBangedOut = State.State == EShipZoneState::Fixed && State.FixedBy == EShipZoneFixedBy::BangedOut;
+	const int32 StateIndex = bBangedOut ? static_cast<int32>(EShipZoneState::Intact) : static_cast<int32>(State.State);
 	UStaticMesh* PanelMesh = PanelMeshes.IsValidIndex(StateIndex) ? PanelMeshes[StateIndex] : nullptr;
 	if (!PanelMesh && PanelMeshes.Num() > 0)
 	{
@@ -591,6 +594,87 @@ UNiagaraComponent* AShipEngineBayZoneActor::GetFireEffect() const
 void AShipNoseZoneActor::AnimateVisual(float DeltaSeconds)
 {
 	AnimateTapeFlap(TapeFlap, DeltaSeconds);
+	AnimateJunkPeel();
+}
+
+void AShipNoseZoneActor::BeginPlay()
+{
+	Super::BeginPlay();
+	// F6b: the junk's rest poses (the strokes tip them from here)
+	int32 BitCount = 0;
+	const uint8* Bits = TTMEvaJobs::GetJunkBits(BitCount);
+	for (int32 Index = 0; Index < BitCount && Index < 3; ++Index)
+	{
+		const UStaticMeshComponent* Piece = GetJunkComponent(Bits[Index]);
+		JunkRest[Index] = Piece ? Piece->GetRelativeTransform() : FTransform::Identity;
+		JunkLiftShown[Index] = 0.0f;
+	}
+	bJunkRestCaptured = true;
+}
+
+UStaticMeshComponent* AShipNoseZoneActor::GetJunkComponent(uint8 JunkBit) const
+{
+	switch (JunkBit)
+	{
+	case ShipDamage::JunkTray:	return JunkTray;
+	case ShipDamage::JunkTape:	return JunkTape;
+	case ShipDamage::JunkFoil:	return JunkFoil;
+	default:					return nullptr;
+	}
+}
+
+FVector AShipNoseZoneActor::GetJunkScrapeWorldLocation(uint8 JunkBit) const
+{
+	static const FName ScrapePointSocket(TEXT("ScrapePoint"));
+	const UStaticMeshComponent* Piece = GetJunkComponent(JunkBit);
+	if (!Piece)
+	{
+		return GetHoleWorldTransform().GetLocation();
+	}
+	if (Piece->GetStaticMesh() && Piece->DoesSocketExist(ScrapePointSocket))
+	{
+		return Piece->GetSocketLocation(ScrapePointSocket);
+	}
+	return Piece->GetStaticMesh() ? Piece->Bounds.Origin : Piece->GetComponentLocation();
+}
+
+void AShipNoseZoneActor::AnimateJunkPeel()
+{
+	static const FName PeelEdgeSocket(TEXT("PeelEdge"));
+	const UEvaJobComponent* Jobs = bJunkRestCaptured ? UEvaJobComponent::Get(this) : nullptr;
+	if (!Jobs)
+	{
+		return;
+	}
+	const FEvaZoneJobNetState& Job = Jobs->GetJob(EShipDamageZone::Nose);
+	const float PerStroke = Jobs->GetTuning().PeelLiftPerStrokeDeg;
+	int32 BitCount = 0;
+	const uint8* Bits = TTMEvaJobs::GetJunkBits(BitCount);
+	for (int32 Index = 0; Index < BitCount && Index < 3; ++Index)
+	{
+		UStaticMeshComponent* Piece = GetJunkComponent(Bits[Index]);
+		const float Lift = PerStroke * static_cast<float>(Job.GetStrokes(Bits[Index]));
+		if (!Piece || FMath::IsNearlyEqual(Lift, JunkLiftShown[Index]))
+		{
+			continue;
+		}
+		JunkLiftShown[Index] = Lift;
+		// NewRelative = PeelEdge^-1, the lift about the edge's +Y (+X tips toward +Z, off the glass), PeelEdge, then rest
+		const FTransform Edge = Piece->GetStaticMesh() && Piece->DoesSocketExist(PeelEdgeSocket)
+			? Piece->GetSocketTransform(PeelEdgeSocket, RTS_Component) : FTransform::Identity;
+		const FTransform EdgeNoScale(Edge.GetRotation(), Edge.GetLocation());
+		const FTransform LiftRot(FRotator(Lift, 0.0f, 0.0f));
+		Piece->SetRelativeTransform(EdgeNoScale.Inverse() * LiftRot * EdgeNoScale * JunkRest[Index]);
+	}
+}
+
+// Part zones (F6b)
+
+AShipPartZoneActor::AShipPartZoneActor()
+{
+	Zone = EShipDamageZone::ThrusterLeft;
+	Root->SetMobility(EComponentMobility::Movable);
+	OuterUseExtent = FVector(40.0f, 60.0f, 60.0f);
 }
 
 FTransform AShipNoseZoneActor::GetHoleWorldTransform() const
