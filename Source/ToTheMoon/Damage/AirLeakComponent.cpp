@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Damage/AirLeakComponent.h"
+#include "EVA/EvaGameplayAccess.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Damage/ShipDamageZoneActor.h"
 #include "Cargo/CargoCrateBridge.h"
@@ -582,6 +583,8 @@ void UAirLeakComponent::ServerUpdateZones(double Now)
 		return;
 	}
 	const bool bDocked = IsShipDocked();
+	// Ship layout pass: the hold is the airlock. While its cycle has it vented there is no air in it to leak.
+	const bool bHoldVented = TTMEvaAccess::IsHoldVented(this);
 
 	for (int32 Index = 0; Index < ShipDamage::ZoneCount; ++Index)
 	{
@@ -621,18 +624,19 @@ void UAirLeakComponent::ServerUpdateZones(double Now)
 		// repair component seats under our plug (it releases the plug first) never makes us unlock its plate.
 		FAirLeakZoneNetState State = Zones[Index];
 		bool bOpen = false;
+		const bool bNoAir = bDocked || (bHoldVented && Zone == EShipDamageZone::CargoHold);
 		if (State.PlugKind != EAirLeakPlugKind::None)
 		{
-			bOpen = bHoled && !bDocked;
+			bOpen = bHoled && !bNoAir;
 			if (!bOpen)
 			{
-				ServerReleasePlug(Zone, false, bDocked ? TEXT("the ship docked") : TEXT("the hole was closed"));
+				ServerReleasePlug(Zone, false, bDocked ? TEXT("the ship docked") : (bNoAir ? TEXT("the hold is vented") : TEXT("the hole was closed")));
 				State = Zones[Index];
 			}
 		}
 		else
 		{
-			bOpen = bHoled && !bDocked && Damage->IsZoneLeakingAir(Zone);
+			bOpen = bHoled && !bNoAir && Damage->IsZoneLeakingAir(Zone);
 		}
 		State.bHoleOpen = bOpen;
 		State.bLeaking = bOpen && State.PlugKind == EAirLeakPlugKind::None;

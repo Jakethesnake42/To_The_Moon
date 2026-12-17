@@ -19,6 +19,17 @@ namespace TTMEvaAccess
 	 *  without an airlock. */
 	bool GetHatch(const UObject* WorldContextObject, FVector& OutCentre, FVector& OutOutwardNormal, bool& bOutOpen);
 
+	/** Ship layout pass (the hold is the airlock): the airlock's outer hatch is the rear cargo door
+	 *  (AEvaAirlock::GetOuterDoor). GetHatch always gives AEvaAirlock::GetHatchPlane, which is then the rear door's plane. */
+	bool IsHatchOnRearDoor(const UObject* WorldContextObject);
+
+	/** The hold has no air (AEvaAirlock::IsHoldVented, i.e. AHoldDoor::IsAirlockVented). No draft and no hold leak then:
+	 *  there is no air to move. */
+	bool IsHoldVented(const UObject* WorldContextObject);
+
+	/** The hold is the airlock and its inner door (bulkhead A) is sealed: a draft through the rear door moves only the hold. */
+	bool IsHoldSealedOff(const UObject* WorldContextObject);
+
 	/** Is WorldPoint inside the airlock room's volume? False without an airlock. */
 	bool IsInAirlockRoom(const UObject* WorldContextObject, const FVector& WorldPoint);
 

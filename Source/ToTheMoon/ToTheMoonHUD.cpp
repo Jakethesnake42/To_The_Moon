@@ -1174,6 +1174,13 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 			OutLines.Add(RepairHint);
 		}
 
+		// Ship layout L2: the hold is the airlock; while it is cycled out, the people inside should know why it is cold
+		const AEvaAirlock* HoldAirlock = AEvaAirlock::Get(PC);
+		if (HoldAirlock && HoldAirlock->GetOuterDoor() && HoldAirlock->GetNetState().Cycle != EEvaAirlockCycle::Pressurised)
+		{
+			OutLines.Add(TEXT("The hold is vented for a spacewalk: suits only back there. CYCLE (by the hold door) brings the air back"));
+		}
+
 		const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(PC);
 		const EAsteroidFieldState FieldState = Field ? Field->GetFieldState() : EAsteroidFieldState::None;
 		if (FieldState == EAsteroidFieldState::Active)

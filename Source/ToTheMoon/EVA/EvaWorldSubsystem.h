@@ -8,6 +8,8 @@
 #include "EvaWorldSubsystem.generated.h"
 
 class AEvaAirlock;
+class AShipExteriorVolume;
+class UPrimitiveComponent;
 class AGrabRail;
 class UShipNavComponent;
 class UMissionDirectorComponent;
@@ -32,6 +34,14 @@ public:
 
 	/** The level's airlock (cached; looked up again at most once a second while there is none). Any side. */
 	static AEvaAirlock* GetAirlock(const UObject* WorldContextObject);
+
+	/** Ship layout pass (Docs/ShipLayout_Plan.md section 5, the hold is the airlock): the rear cargo door's exterior volume
+	 *  (where its pawn wall lives) when the airlock uses the rear door as its outer hatch (AEvaAirlock::GetOuterDoor), else
+	 *  null (F6a's side airlock). The hatch plane itself always comes from AEvaAirlock::GetHatchPlane. Cached. Any side. */
+	static AShipExteriorVolume* GetRearDoorHatch(const UObject* WorldContextObject);
+
+	/** The rear door's in-space pawn wall (AShipExteriorVolume's PawnBlocker), when the rear door is the hatch. Any side. */
+	static UPrimitiveComponent* GetRearDoorPawnWall(const UObject* WorldContextObject);
 
 	// ---- Rails (any side) ----
 
@@ -95,6 +105,10 @@ private:
 
 	TWeakObjectPtr<AEvaAirlock> CachedAirlock;
 	double LastAirlockLookupTime = -1000.0;
+
+	TWeakObjectPtr<AShipExteriorVolume> CachedRearDoor;
+	TWeakObjectPtr<UPrimitiveComponent> CachedRearDoorPawnWall;
+	double LastRearDoorLookupTime = -1000.0;
 
 	/** Server: felt push samples (server world time, quantized X/Y). */
 	struct FFeltSample

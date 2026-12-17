@@ -294,7 +294,9 @@ def main():
     ap.add_argument("--m4", default=os.path.join(HERE, "..", "..", "Data", "Milestone4_Passengers.csv"))
     ap.add_argument("--m4f", default=os.path.join(HERE, "..", "..", "Data", "Milestone4F_Damage.csv"))
     ap.add_argument("--csv", default=os.path.join(HERE, "..", "..", "Data", "Milestone5_Mixed.csv"))
+    ap.add_argument("--old-layout", action="store_true", help="the 15 m ship's walks (before the 26 m layout)")
     a = ap.parse_args()
+    pax.set_layout(old=a.old_layout)
     cfg = load(a.m3, a.m4, a.m4f, a.csv)
     N, S, P = a.runs, a.seed, a.players
     damage = not a.no_damage

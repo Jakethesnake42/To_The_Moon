@@ -34,8 +34,9 @@ namespace TTMEvaControlLocal
 
 	/** The panel art's sockets, and where they are without them (panel frame: +X out of the wall, +Z up). */
 	const FName EvaControlSocketButton(TEXT("Button"));
-	const FName EvaControlLampSockets[3] = { FName(TEXT("Lamp_Sealed")), FName(TEXT("Lamp_Cycling")), FName(TEXT("Lamp_Open")) };
-	const float EvaControlLampFallbackZ[3] = { 15.0f, 10.0f, 5.0f };
+	constexpr int32 EvaControlLampCount = 4;
+	const FName EvaControlLampSockets[EvaControlLampCount] = { FName(TEXT("Lamp_Sealed")), FName(TEXT("Lamp_Cycling")), FName(TEXT("Lamp_Open")), FName(TEXT("Lamp_Loose")) };
+	const float EvaControlLampFallbackZ[EvaControlLampCount] = { 15.0f, 10.0f, 5.0f, 0.0f };
 
 	/** The panel is modelled facing +X with +Z up; the control actor faces +Z with +X down: a pitch of +90. */
 	const FRotator EvaControlPanelArtTurn(90.0f, 0.0f, 0.0f);
@@ -105,9 +106,11 @@ AEvaAirlockControl::AEvaAirlockControl()
 	LampA = MakeLamp(TEXT("LampA"), TEXT("LampMeshA"), -14.0f);
 	LampB = MakeLamp(TEXT("LampB"), TEXT("LampMeshB"), -19.0f);
 	LampC = MakeLamp(TEXT("LampC"), TEXT("LampMeshC"), -24.0f);
+	LampD = MakeLamp(TEXT("LampD"), TEXT("LampMeshD"), -29.0f);
 	LampMeshA = MakeLampMesh(TEXT("LampMeshA"), -14.0f);
 	LampMeshB = MakeLampMesh(TEXT("LampMeshB"), -19.0f);
 	LampMeshC = MakeLampMesh(TEXT("LampMeshC"), -24.0f);
+	LampMeshD = MakeLampMesh(TEXT("LampMeshD"), -29.0f);
 }
 
 void AEvaAirlockControl::OnConstruction(const FTransform& Transform)
@@ -128,7 +131,8 @@ void AEvaAirlockControl::ApplyArt()
 		{
 			for (USceneComponent* Part : { static_cast<USceneComponent*>(BaseMesh.Get()), static_cast<USceneComponent*>(MovingMesh.Get()),
 				static_cast<USceneComponent*>(LampA.Get()), static_cast<USceneComponent*>(LampB.Get()), static_cast<USceneComponent*>(LampC.Get()),
-				static_cast<USceneComponent*>(LampMeshA.Get()), static_cast<USceneComponent*>(LampMeshB.Get()), static_cast<USceneComponent*>(LampMeshC.Get()) })
+				static_cast<USceneComponent*>(LampD.Get()), static_cast<USceneComponent*>(LampMeshA.Get()), static_cast<USceneComponent*>(LampMeshB.Get()),
+				static_cast<USceneComponent*>(LampMeshC.Get()), static_cast<USceneComponent*>(LampMeshD.Get()) })
 			{
 				if (Part)
 				{
@@ -161,9 +165,9 @@ void AEvaAirlockControl::ApplyArt()
 
 	LensOffMeshes.Reset();
 	LensOnMeshes.Reset();
-	const TCHAR* const LensNames[3] = { TEXT("SM_Airlock_Lens_Green"), TEXT("SM_Airlock_Lens_Orange"), TEXT("SM_Airlock_Lens_Red") };
-	UStaticMeshComponent* const LensParts[3] = { LampMeshA.Get(), LampMeshB.Get(), LampMeshC.Get() };
-	for (int32 Index = 0; Index < 3; ++Index)
+	const TCHAR* const LensNames[EvaControlLampCount] = { TEXT("SM_Airlock_Lens_Green"), TEXT("SM_Airlock_Lens_Orange"), TEXT("SM_Airlock_Lens_Red"), TEXT("SM_Airlock_Lens_Orange") };
+	UStaticMeshComponent* const LensParts[EvaControlLampCount] = { LampMeshA.Get(), LampMeshB.Get(), LampMeshC.Get(), LampMeshD.Get() };
+	for (int32 Index = 0; Index < EvaControlLampCount; ++Index)
 	{
 		LensOffMeshes.Add(TTMEva::LoadEvaArt(*FString::Printf(TEXT("%s_Off"), LensNames[Index])));
 		LensOnMeshes.Add(TTMEva::LoadEvaArt(*FString::Printf(TEXT("%s_On"), LensNames[Index])));
@@ -176,7 +180,7 @@ void AEvaAirlockControl::ApplyArt()
 		}
 	}
 	// The legends are printed on the panel
-	for (UTextRenderComponent* Lamp : { LampA.Get(), LampB.Get(), LampC.Get() })
+	for (UTextRenderComponent* Lamp : { LampA.Get(), LampB.Get(), LampC.Get(), LampD.Get() })
 	{
 		if (Lamp)
 		{
@@ -227,6 +231,7 @@ void AEvaAirlockControl::BeginPlay()
 		}
 		// Two seal lamps: SAFE (green) and VACUUM (red)
 		if (LampC) { LampC->SetVisibility(false); }
+		if (LampD) { LampD->SetVisibility(false); }
 	}
 	else if (ControlRole == EEvaAirlockControlRole::InnerWheel)
 	{
@@ -296,9 +301,9 @@ void AEvaAirlockControl::RefreshLamps()
 	if (bPanelArt)
 	{
 		// The panel's lenses: the _On mesh swapped in for the lit one (SEALED / CYCLING / OPEN, steady)
-		const bool bLit[3] = { bPressurised && State.bInnerSealed, Lock->IsCycling(), Lock->IsHatchOpen() };
-		UStaticMeshComponent* const LensParts[3] = { LampMeshA.Get(), LampMeshB.Get(), LampMeshC.Get() };
-		for (int32 Index = 0; Index < 3; ++Index)
+		const bool bLit[EvaControlLampCount] = { bPressurised && State.bInnerSealed, Lock->IsCycling(), Lock->IsHatchOpen(), Lock->GetLooseCargoCount() > 0 };
+		UStaticMeshComponent* const LensParts[EvaControlLampCount] = { LampMeshA.Get(), LampMeshB.Get(), LampMeshC.Get(), LampMeshD.Get() };
+		for (int32 Index = 0; Index < EvaControlLampCount; ++Index)
 		{
 			UStaticMesh* Off = LensOffMeshes.IsValidIndex(Index) ? LensOffMeshes[Index].Get() : nullptr;
 			UStaticMesh* On = LensOnMeshes.IsValidIndex(Index) ? LensOnMeshes[Index].Get() : nullptr;
@@ -324,6 +329,7 @@ void AEvaAirlockControl::RefreshLamps()
 		EvaControlSetLamp(LampA, LampMeshA, LOCTEXT("LampSealed", "SEALED"), bPressurised && State.bInnerSealed, LampGreenColor, LampOffColor);
 		EvaControlSetLamp(LampB, LampMeshB, LOCTEXT("LampCycling", "CYCLING"), Lock->IsCycling(), LampAmberColor, LampOffColor);
 		EvaControlSetLamp(LampC, LampMeshC, LOCTEXT("LampOpen", "OPEN"), Lock->IsHatchOpen(), LampRedColor, LampOffColor);
+		EvaControlSetLamp(LampD, LampMeshD, LOCTEXT("LampLoose", "LOOSE CARGO"), Lock->GetLooseCargoCount() > 0, LampAmberColor, LampOffColor);
 	}
 	// The wheel's quarter turn follows the seal on every machine
 	RefreshMovingPart();
@@ -346,9 +352,11 @@ FText AEvaAirlockControl::GetUsePrompt() const
 	switch (Lock->GetNetState().Cycle)
 	{
 	case EEvaAirlockCycle::Pressurised:
-		return LOCTEXT("PromptCycleOut", "CYCLE: open the outer hatch");
+		return Lock->GetOuterDoor() ? LOCTEXT("PromptCycleOutHold", "CYCLE: vent the hold and open the rear door")
+			: LOCTEXT("PromptCycleOut", "CYCLE: open the outer hatch");
 	case EEvaAirlockCycle::HatchOpen:
-		return LOCTEXT("PromptCycleIn", "CYCLE: shut the hatch and fill the airlock");
+		return Lock->GetOuterDoor() ? LOCTEXT("PromptCycleInHold", "CYCLE: shut the rear door and fill the hold")
+			: LOCTEXT("PromptCycleIn", "CYCLE: shut the hatch and fill the airlock");
 	default:
 		return LOCTEXT("PromptCycling", "Airlock cycling");
 	}
@@ -390,6 +398,13 @@ bool AEvaAirlockControl::GetUseWarningFor(const APlayerController* User, FText& 
 	const bool bRefused = ControlRole == EEvaAirlockControlRole::InnerWheel ? Lock->GetWheelRefusal(Refusal) : Lock->GetCycleRefusal(Refusal);
 	if (!bRefused)
 	{
+		// Ship layout L2: loose things in the hold never refuse the cycle out, but the prompt says so first
+		const int32 Loose = Lock->GetLooseCargoCount();
+		if (ControlRole == EEvaAirlockControlRole::CyclePanel && Loose > 0 && Lock->GetNetState().Cycle == EEvaAirlockCycle::Pressurised)
+		{
+			OutWarning = FText::Format(LOCTEXT("WarnLoose", "LOOSE CARGO: {0} loose in there. Strap it or wave goodbye"), FText::AsNumber(Loose));
+			return true;
+		}
 		return false;
 	}
 	// While cycling the prompt says so already (with the step's %)

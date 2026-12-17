@@ -119,7 +119,7 @@ public:
 	 *  the crank turns. The full line when unclipped. */
 	float GetMaxLengthCm() const { return IsClipped() ? LimitCm : LineLengthCm; }
 
-	/** The full line on the reel (cm, 2500). */
+	/** The full line on the reel (cm, FEvaPhysicsTuning::TetherLengthCm, 3000). */
 	float GetLineLengthCm() const { return LineLengthCm; }
 
 	/** The arrival reel-in is pulling this spacewalker home. */
@@ -259,11 +259,11 @@ protected:
 
 	/** The current limit (cm, whole). */
 	UPROPERTY(Replicated)
-	float LimitCm = 2500.0f;
+	float LimitCm = 3000.0f;
 
 	/** The full line (cm). */
 	UPROPERTY(Replicated)
-	float LineLengthCm = 2500.0f;
+	float LineLengthCm = 3000.0f;
 
 	UPROPERTY(Replicated)
 	bool bArrivalReel = false;

@@ -10,6 +10,7 @@
 #include "EvaAirlock.generated.h"
 
 class ACharacter;
+class AHoldDoor;
 class APlayerController;
 class UAudioComponent;
 class UBoxComponent;
@@ -41,6 +42,15 @@ class UTextRenderComponent;
  *  ArrivalReelIn through the physics bridge; nav Docked: anyone still outside is set down in the room and the hatch
  *  shuts). Every machine: the door leaves swing and the blockers switch from the replicated state; the PA lines; sounds.
  *  The safe cycle is free (Economy decision 3).
+ *
+ *  Ship layout L2 (Docs/ShipLayout_Plan.md section 5, "the hold is the airlock"): set OuterDoor to the level's AHoldDoor
+ *  (the rear cargo door). Then the room box is fitted over the whole hold (from the inner door to the rear door's plane,
+ *  HoldRoomHalfWidthCm x HoldRoomHeightCm), the airlock's own hatch leaf, blocker and art are off, and the CYCLE drives the
+ *  rear door: the cycle out ends with the door unlatched and sliding open (the hold vented, AHoldDoor::IsAirlockVented),
+ *  the cycle in shuts it, latches it and repressurises. The hatch plane is the rear door's; set-downs land in the hold
+ *  by the rear door. Place the actor so its inner door sits on bulkhead A's InnerDoor socket with +X pointing aft, out
+ *  of the rear door. The LOOSE CARGO count (anything loose in the hold) lights the CYCLE panels' fourth lamp and warns
+ *  everyone when a cycle out starts with loose things in there (it never refuses).
  */
 UCLASS()
 class TOTHEMOON_API AEvaAirlock : public AActor
@@ -85,6 +95,16 @@ public:
 
 	/** Any side: the inner door art (frame and leaf, which carry the wheels and the seal lamps) is on. */
 	bool HasDoorArt() const { return bDoorArt; }
+
+	/** Any side: the rear cargo door this airlock uses as its outer hatch (ship layout L2), or null (F6a's own hatch). */
+	AHoldDoor* GetOuterDoor() const { return OuterDoor; }
+
+	/** Any side: the hold has no air (the rear door is the hatch and the cycle has it vented). */
+	bool IsHoldVented() const;
+
+	/** Any side (replicated, 2 Hz): loose things in the room (unstrapped manifest crates, bags, the cart, tools off their
+	 *  hooks; not cups, not anything in a player's hands). The LOOSE CARGO lamp is lit while it is above 0. */
+	int32 GetLooseCargoCount() const { return LooseCargoCount; }
 
 	virtual void OnConstruction(const FTransform& Transform) override;
 
@@ -195,6 +215,16 @@ protected:
 	/** Any side: the server clock. */
 	double GetServerNow() const;
 
+	/** Every machine (OnConstruction, BeginPlay): with OuterDoor set, fits the room box over the hold, moves the hatch
+	 *  blocker (the doorway box), the set-down spots and the hatch plane to the rear door, and turns the own hatch off. */
+	void FitToOuterDoor();
+
+	/** Server, 2 Hz: LooseCargoCount from what is loose in the room. */
+	void ServerUpdateLooseCargo();
+
+	/** Server: a "[Ship] ..." line on every player's screen. */
+	void ServerTellEveryone(const FString& Line) const;
+
 	/** Server: physics-netcode set a spacewalker down in the room at the docking brake (UEvaTetherComponent). */
 	void HandleArrivalSetDown(ACharacter* Character);
 
@@ -280,6 +310,33 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Airlock|Art")
 	TObjectPtr<UStaticMeshComponent> HatchHomeLampArt;
 
+	// ---- Ship layout L2: the hold is the airlock ----
+
+	/** The rear cargo door (the placed AHoldDoor): set = it is this airlock's outer hatch and the room is the hold. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Airlock|Hold")
+	TObjectPtr<AHoldDoor> OuterDoor;
+
+	/** The hold's half width and full height for the room box (cm; the 4 m tube is 340 tall at the crown). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Airlock|Hold", meta = (ClampMin = "50", Units = "Centimeters"))
+	float HoldRoomHalfWidthCm = 200.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Airlock|Hold", meta = (ClampMin = "100", Units = "Centimeters"))
+	float HoldRoomHeightCm = 340.0f;
+
+	/** The room box ends this far inside the rear door's plane (cm): the doorway band where a pawn neither floats nor
+	 *  walks (physics-netcode's hatch exit depth is measured from the plane). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Airlock|Hold", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HoldRoomEndsShortOfDoorCm = 10.0f;
+
+	/** The rear doorway's half size (cm: through the wall, across, up): "someone's in the doorway" for the CYCLE in. The
+	 *  opening is 180 x 230. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Airlock|Hold")
+	FVector RearDoorwayExtent = FVector(20.0f, 90.0f, 115.0f);
+
+	/** Set-downs (arrival, MissionStart, EvaIn) land this far inside the rear door (cm), spread across the hold. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Airlock|Hold", meta = (ClampMin = "60", Units = "Centimeters"))
+	float SetDownInsideDoorCm = 150.0f;
+
 	// ---- Look ----
 
 	/** Placeholder: hinge yaw when the inner door is open (degrees; the leaf swings into the hold). */
@@ -346,6 +403,10 @@ protected:
 	UPROPERTY(Replicated)
 	TArray<FString> HauledInNames;
 
+	/** Server-counted, replicated: loose things in the room (the LOOSE CARGO lamp). */
+	UPROPERTY(Replicated)
+	uint8 LooseCargoCount = 0;
+
 private:
 
 	/** Every machine: what the sounds and PA last showed (seeded in BeginPlay, Docs/Gotchas.md one-shot rule). */
@@ -354,6 +415,13 @@ private:
 	EEvaAirlockCycle ShownCycle = EEvaAirlockCycle::Pressurised;
 	bool bShownInnerSealed = false;
 	bool bShownSeeded = false;
+
+	/** Every machine: the unit vector out of the ship through the hatch (the rear door's outward normal in hold mode). */
+	FVector HatchOutward = FVector::ForwardVector;
+	bool bHatchOutwardSet = false;
+
+	/** Server: the LOOSE CARGO count's timer. */
+	FTimerHandle LooseCargoTimerHandle;
 
 	/** Server: the UEvaTetherComponent::OnArrivalSetDown binding. */
 	FDelegateHandle ArrivalSetDownHandle;

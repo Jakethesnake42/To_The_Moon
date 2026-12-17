@@ -10,6 +10,8 @@
 #include "Flight/ShipNavComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Physics/ShipInteriorVolume.h"
+#include "Preflight/ShipExteriorVolume.h"
+#include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
@@ -59,10 +61,58 @@ AEvaAirlock* UEvaWorldSubsystem::GetAirlock(const UObject* WorldContextObject)
 	return Eva->CachedAirlock.Get();
 }
 
+AShipExteriorVolume* UEvaWorldSubsystem::GetRearDoorHatch(const UObject* WorldContextObject)
+{
+	UEvaWorldSubsystem* Eva = Get(WorldContextObject);
+	if (!Eva)
+	{
+		return nullptr;
+	}
+	if (AShipExteriorVolume* Cached = Eva->CachedRearDoor.Get())
+	{
+		return Cached;
+	}
+	const UWorld* World = Eva->GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	if (Now - Eva->LastRearDoorLookupTime < TTMEvaWorldLocal::TTMEvaWorldAirlockRetrySeconds && Eva->LastRearDoorLookupTime >= 0.0)
+	{
+		return nullptr;
+	}
+	Eva->LastRearDoorLookupTime = Now;
+	// Hold mode is the airlock's call (gameplay-coder): it has the rear cargo door as its outer hatch. The exterior volume
+	// is only where the door's pawn wall lives.
+	const AEvaAirlock* Airlock = GetAirlock(WorldContextObject);
+	AShipExteriorVolume* Volume = AShipExteriorVolume::FindFirst(WorldContextObject);
+	if (!Airlock || !Airlock->GetOuterDoor() || !Volume)
+	{
+		return nullptr;
+	}
+	Eva->CachedRearDoor = Volume;
+	// The pawn wall: the volume's PawnBlocker box (by name; the volume keeps it protected)
+	for (UActorComponent* Component : Volume->GetComponents())
+	{
+		if (Component && Component->GetFName() == TEXT("PawnBlocker"))
+		{
+			Eva->CachedRearDoorPawnWall = Cast<UPrimitiveComponent>(Component);
+			break;
+		}
+	}
+	UE_LOG(LogEVA, Log, TEXT("[EVA] The hold is the airlock: the hatch is the rear cargo door (%s), pawn wall %s."), *GetNameSafe(Volume),
+		Eva->CachedRearDoorPawnWall.IsValid() ? TEXT("found") : TEXT("missing"));
+	return Volume;
+}
+
+UPrimitiveComponent* UEvaWorldSubsystem::GetRearDoorPawnWall(const UObject* WorldContextObject)
+{
+	const UEvaWorldSubsystem* Eva = Get(WorldContextObject);
+	return Eva && GetRearDoorHatch(WorldContextObject) ? Eva->CachedRearDoorPawnWall.Get() : nullptr;
+}
+
 void UEvaWorldSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 	LastAirlockLookupTime = -1000.0;
+	LastRearDoorLookupTime = -1000.0;
 }
 
 void UEvaWorldSubsystem::Deinitialize()

@@ -16,9 +16,10 @@ class UTextRenderComponent;
  *  the first in the level). The look and the Use zone come from APreflightControlBase (BaseMesh, MovingMesh, UseZone).
  *   - InnerWheel: hold Use 2 s to seal the inner door, 2 s to unseal and open it. Two seal lamps: SAFE (green: the room
  *     is at pressure, the door may open) and VACUUM (red: cycling or the hatch is open). Place one on each side.
- *   - CyclePanel: one big button (instant press) and three lamps, SEALED (green) / CYCLING (orange) / OPEN (red), all
- *     steady (only red blinks, and these never do). Opens the hatch (5 s cycle) or closes it and repressurises (5 s).
- *     Place one inside by the hatch and the twin on the hold side.
+ *   - CyclePanel: one big button (instant press) and four lamps, SEALED (green) / CYCLING (orange) / OPEN (red) /
+ *     LOOSE CARGO (orange: anything loose in the room, the hold in the new layout), all steady (only red blinks, and
+ *     these never do). Opens the hatch (5 s cycle) or closes it and repressurises (5 s). Ship layout L2: one in the hold
+ *     by the rear door, the twin on the cabin face of bulkhead A (the hatch is the rear door).
  *  Refusals go to the presser's screen ("[Ship] INNER DOOR OPEN ...") with a buzz everyone nearby hears; the prompt
  *  turns amber with the reason before you press (the rules are checked from replicated state on your machine too).
  *  Not ticking on the server; the lamps follow the airlock's replicated state on every machine (10 Hz timer).
@@ -26,8 +27,9 @@ class UTextRenderComponent;
  *
  *  Art (F6a, soft paths, placeholders until imported): the CYCLE panel is SM_Airlock_CyclePanel (turned inside the actor
  *  so the actor keeps +Z out of the wall: the panel's pivot, its back plate centre on the wall, is the actor's), the
- *  button SM_Airlock_CycleButton on its Button socket (sinks 1.5 cm while pressed) and the three lenses
- *  SM_Airlock_Lens_Green / _Orange / _Red (_Off / _On swapped) on Lamp_Sealed / _Cycling / _Open. The wheel role shows
+ *  button SM_Airlock_CycleButton on its Button socket (sinks 1.5 cm while pressed) and the four lenses
+ *  SM_Airlock_Lens_Green / _Orange / _Red / _Orange (_Off / _On swapped) on Lamp_Sealed / _Cycling / _Open / _Loose
+ *  (Lamp_Loose: Docs/Art/ShipLayout_Brief.md "L2 art"; placed under OPEN until the panel has the socket). The wheel role shows
  *  nothing of its own once the airlock's door art is imported (the wheels and the seal lenses are on the door, and the
  *  door's wheels spin while this is held): put its Use zone on the door frame's UsePoint_Hold / UsePoint_Room.
  */
@@ -78,7 +80,7 @@ protected:
 	EEvaAirlockControlRole ControlRole = EEvaAirlockControlRole::CyclePanel;
 
 	/** Lamp labels (placeholder lamps: the word lights up in its colour, dim slate when off). The wheel uses the first
-	 *  two (SAFE, VACUUM); the CYCLE panel uses all three (SEALED, CYCLING, OPEN). */
+	 *  two (SAFE, VACUUM); the CYCLE panel uses all four (SEALED, CYCLING, OPEN, LOOSE CARGO). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Airlock Control")
 	TObjectPtr<UTextRenderComponent> LampA;
 
@@ -87,6 +89,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Airlock Control")
 	TObjectPtr<UTextRenderComponent> LampC;
+
+	/** Ship layout L2: LOOSE CARGO (CYCLE panel only). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Airlock Control")
+	TObjectPtr<UTextRenderComponent> LampD;
 
 	/** Optional lit lamp meshes (shown only while their lamp is lit; give them an emissive material). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Airlock Control")
@@ -97,6 +103,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Airlock Control")
 	TObjectPtr<UStaticMeshComponent> LampMeshC;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Airlock Control")
+	TObjectPtr<UStaticMeshComponent> LampMeshD;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Airlock Control|Look")
 	FColor LampOffColor = FColor(0x4A, 0x52, 0x66);
@@ -122,7 +131,7 @@ private:
 	bool bPanelArt = false;
 	bool bWheelOnDoorArt = false;
 
-	/** Every machine: the panel's lens meshes, off and on, for the three lamps (SEALED, CYCLING, OPEN). */
+	/** Every machine: the panel's lens meshes, off and on, for the four lamps (SEALED, CYCLING, OPEN, LOOSE CARGO). */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMesh>> LensOffMeshes;
 	UPROPERTY(Transient)

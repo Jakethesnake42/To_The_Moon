@@ -6,6 +6,7 @@
 #include "EVA/EvaPhysicsTypes.h"
 
 class UToTheMoonCharacterMovementComponent;
+class ACharacter;
 struct FTTMEvaTetherPath;
 
 /**
@@ -41,6 +42,11 @@ struct FEvaMovementSim
 	 *  bOnlyOutsideHatch, only rail points past the airlock's hatch plane count (reaching out of the open hatch). */
 	static bool FindRailInReach(const UToTheMoonCharacterMovementComponent& Move, const FVector& Centre, bool bOnlyOutsideHatch,
 		uint8& OutRailIndex);
+
+	/** Ship layout pass: the rear door's in-space pawn wall lets this character through while it is suited and the airlock
+	 *  has the door open (the EVA exit), or while it is outside (the way back in). Everyone else stays blocked. Run by the
+	 *  move (owner and server, the move's suit flag) and by the tether component for simulated proxies. Any side. */
+	static void SyncDoorPawnWall(ACharacter* Character, bool bSuited, bool bOutside);
 
 	static void EnterFloat(UToTheMoonCharacterMovementComponent& Move, const FVector& NewVelocity, bool bBlockRegrab, const TCHAR* Why);
 	static void EnterRail(UToTheMoonCharacterMovementComponent& Move, uint8 RailIndex, const TCHAR* Why);

@@ -38,6 +38,11 @@ struct FHoldDoorState
 	UPROPERTY()
 	double MoveStartServerTime = 0.0;
 
+	/** Ship layout L2: the EVA airlock pumped the hold down and owns the door (from its CYCLE out until the CYCLE in has
+	 *  shut, latched and repressurised). No air in the hold: no draft, no leak (physics-netcode reads it). */
+	UPROPERTY()
+	bool bAirlockVented = false;
+
 	/** Bumped on every change, so a client sees a re-sent equal-looking state as new. */
 	UPROPERTY()
 	uint8 ChangeCount = 0;
@@ -108,6 +113,24 @@ public:
 
 	/** Server (launch sequence): the draft is blowing through the doorway, so the door button shuts it in DraftCloseSeconds. */
 	void SetAgainstDraft(bool bInAgainstDraft) { bAgainstDraft = bInAgainstDraft; }
+
+	// ---- Ship layout L2: the hold is the airlock, this door is its outer hatch (AEvaAirlock drives it) ----
+
+	/** Any side: the airlock vented the hold and owns the door (replicated). */
+	bool IsAirlockVented() const { return DoorState.bAirlockVented; }
+
+	/** Any side: the unit normal of the door's plane (across the slide direction, level); its sign is not "outward". */
+	FVector GetDoorPlaneNormal() const;
+
+	/** Server (airlock, end of the CYCLE out): frees the latch and slides the leaf open (OpenSeconds); the hold is vented. */
+	void AirlockOpen();
+
+	/** Server (airlock, CYCLE in or a forced shut): slides the leaf shut (CloseSeconds; bInstant = at once, never against
+	 *  the draft: there is no air) and throws the latch as soon as it is fully shut ("fixed in flight"). */
+	void AirlockShut(bool bInstant);
+
+	/** Server (airlock): the hold has air again (or the mission reset). */
+	void SetAirlockVented(bool bVented);
 
 protected:
 
@@ -185,4 +208,7 @@ private:
 
 	/** Server: the draft blows through the doorway (set by the launch sequence). */
 	bool bAgainstDraft = false;
+
+	/** Server: AirlockShut asked for the latch once the leaf is fully shut. */
+	bool bLatchWhenShut = false;
 };

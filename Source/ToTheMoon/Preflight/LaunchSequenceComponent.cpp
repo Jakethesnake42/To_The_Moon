@@ -838,10 +838,19 @@ void ULaunchSequenceComponent::FlightTick()
 		}
 	}
 
-	// Door: the unlatched door pops
+	// Door: the unlatched door pops. Not while the EVA airlock has it open for a spacewalk (ship layout L2: the hold is the
+	// airlock): the moment waits, and the CYCLE in latches the door, which settles it quietly ("fixed in flight")
 	if (DoorPopAtTime >= 0.0 && Now >= DoorPopAtTime)
 	{
-		FireDoorConsequence(TEXT("Cruise + delay"));
+		const AHoldDoor* PopDoor = FindDoor();
+		if (PopDoor && PopDoor->IsAirlockVented())
+		{
+			DoorPopAtTime = Now + 1.0;
+		}
+		else
+		{
+			FireDoorConsequence(TEXT("Cruise + delay"));
+		}
 	}
 
 	// Cart: sways while it is loose in flight after the Launch

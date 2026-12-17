@@ -559,7 +559,9 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		bOutDanger = true;
 		return true;
 	}
-	OutLine = TEXT("SUIT ON  |  clip on at the D-ring by the hatch");
+	// Ship layout L2: the D-rings are on the rear door's jambs
+	const AEvaAirlock* Airlock = AEvaAirlock::Get(Pawn);
+	OutLine = Airlock && Airlock->GetOuterDoor() ? TEXT("SUIT ON  |  clip on at a D-ring by the rear door") : TEXT("SUIT ON  |  clip on at the D-ring by the hatch");
 	return true;
 }
 

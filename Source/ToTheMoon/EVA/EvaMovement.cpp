@@ -160,6 +160,24 @@ bool FEvaMovementSim::GetTetherPathForMove(const UToTheMoonCharacterMovementComp
 	return true;
 }
 
+void FEvaMovementSim::SyncDoorPawnWall(ACharacter* Character, bool bSuited, bool bOutside)
+{
+	UPrimitiveComponent* Wall = UEvaWorldSubsystem::GetRearDoorPawnWall(Character);
+	UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
+	if (!Wall || !Capsule)
+	{
+		return;
+	}
+	FVector HatchCentre, HatchNormal;
+	bool bHatchOpen = false;
+	const bool bLetThrough = bSuited && (bOutside || (TTMEvaAccess::GetHatch(Character, HatchCentre, HatchNormal, bHatchOpen) && bHatchOpen));
+	const bool bIgnoring = Capsule->GetMoveIgnoreComponents().Contains(Wall);
+	if (bLetThrough != bIgnoring)
+	{
+		Capsule->IgnoreComponentWhenMoving(Wall, bLetThrough);
+	}
+}
+
 bool FEvaMovementSim::FindRailInReach(const UToTheMoonCharacterMovementComponent& Move, const FVector& Centre, bool bOnlyOutsideHatch,
 	uint8& OutRailIndex)
 {
@@ -241,6 +259,9 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 		return;
 	}
 	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
+
+	// The rear door's pawn wall: open to this suited spacewalker while the airlock has the door open (the move's suit flag)
+	SyncDoorPawnWall(Owner, (Move.EvaMoveFlags & TTMEvaMoveFlag::Suited) != 0, Move.IsOutside());
 
 	// Clocks, by move time (the same on both machines)
 	const float MaxPuffs = static_cast<float>(Move.GetMaxPuffs());

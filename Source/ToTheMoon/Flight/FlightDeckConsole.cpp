@@ -20,6 +20,7 @@ namespace TTMFlightConsoleLocal
 {
 	// Socket names (Art/FirstPlayable/README.md "Flight deck")
 	const FName ConsoleSocketPilotSeat(TEXT("PilotSeat"));
+	const FName ConsoleSocketCopilotSeat(TEXT("CopilotSeat"));
 	const FName ConsoleSocketYokePivot(TEXT("YokePivot"));
 	const FName ConsoleSocketCourseBall(TEXT("CourseBall"));
 	const FName ConsoleSocketDialSpeed(TEXT("Dial_Speed"));
@@ -214,6 +215,8 @@ bool AFlightDeckConsole::GetFallbackSocketTransform(FName Socket, FTransform& Ou
 	const FRotator Hood = ConsolePanelRotation(ConsoleHoodTiltDeg);
 	const FRotator Slope = ConsolePanelRotation(ConsoleSlopeTiltDeg);
 	if (Socket == ConsoleSocketPilotSeat)      { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-108.0f, 0.0f, 0.0f)); return true; }
+	// Ship layout L3 (Docs/Art/ShipLayout_Brief.md section 8: kit (-108, -58, 0), starboard = UE +58)
+	if (Socket == ConsoleSocketCopilotSeat)    { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-108.0f, 58.0f, 0.0f)); return true; }
 	if (Socket == ConsoleSocketYokePivot)      { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-55.0f, 0.0f, 0.0f)); return true; }
 	if (Socket == ConsoleSocketCourseBall)     { OutLocal = FTransform(FRotator::ZeroRotator, FVector(6.0f, 0.0f, 89.0f)); return true; }
 	if (Socket == ConsoleSocketDialSpeed)      { OutLocal = FTransform(Hood, FVector(-5.0f, -42.0f, 89.0f)); return true; }
@@ -508,6 +511,7 @@ void AFlightDeckConsole::SnapLinkedActors()
 		Actor->SetActorLocationAndRotation(Target.GetLocation(), Target.GetRotation());
 	};
 	Snap(LinkedPilotSeat, TTMFlightConsoleLocal::ConsoleSocketPilotSeat);
+	Snap(LinkedCopilotSeat, TTMFlightConsoleLocal::ConsoleSocketCopilotSeat);
 	Snap(LinkedAutoButton, TTMFlightConsoleLocal::ConsoleSocketAuto);
 	Snap(LinkedRangeKnob, TTMFlightConsoleLocal::ConsoleSocketRadarKnob);
 }

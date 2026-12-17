@@ -6,6 +6,7 @@
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/ShipRumbleCameraShake.h"
 #include "Flight/ShipNavComponent.h"
+#include "EVA/EvaGameplayAccess.h"
 #include "Components/BoxComponent.h"
 #include "Components/ArrowComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -882,11 +883,21 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 	}
 
 	// ---- Draft: strength this frame ----
+	// Ship layout pass (the hold is the airlock): the CYCLE pumps the hold down before the rear door opens, so while it is
+	// vented there is no air to blow anything out; with the inner door sealed a pop drafts only the hold.
 	float DraftAccelG = 0.f;
-	if (NetState.bDrafting)
+	const bool bDraftVented = NetState.bDrafting && TTMEvaAccess::IsHoldVented(this);
+	const bool bDraftHoldOnly = NetState.bDrafting && !bDraftVented && TTMEvaAccess::IsHoldSealedOff(this);
+	if (NetState.bDrafting && !bDraftVented)
 	{
 		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
 		DraftAccelG = bInBurst ? DraftTuning.BurstAccelG : DraftTuning.SteadyAccelG;
+	}
+	if (NetState.bDrafting && bDraftVented != bLoggedDraftVented)
+	{
+		bLoggedDraftVented = bDraftVented;
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft %s"), bDraftVented ? TEXT("quiet: the hold is vented by the airlock cycle (no air)")
+			: TEXT("blowing again: the hold has air"));
 	}
 	const FVector Doorway = NetState.DraftDoorwayCentre;
 	const FVector Outward = FVector(NetState.DraftOutwardDir).GetSafeNormal();
@@ -939,8 +950,8 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 			BaseAccel += PushDir * (Shake.FloorGripRelief * ShipVolumeBodyFriction(Body) * Strength);
 		}
 
-		// Draft: toward the doorway, leaning out through it, fading with distance
-		if (DraftAccelG > 0.f)
+		// Draft: toward the doorway, leaning out through it, fading with distance (only the hold's air while bulkhead A is sealed)
+		if (DraftAccelG > 0.f && (!bDraftHoldOnly || TTMEvaAccess::IsInAirlockRoom(this, Centre)))
 		{
 			const FVector ToDoor = Doorway - Centre;
 			const float Distance = ToDoor.Size();
@@ -1426,7 +1437,7 @@ float AShipInteriorVolume::ComputeCameraScale(double Now) const
 		const FShipShakeParams& Shake = NetState.Shake;
 		Scale += ComputeShakeEnvelope(Shake, Now - NetState.ShakeStartServerTime) * Shake.Intensity * Shake.CameraShakeScale;
 	}
-	if (NetState.bDrafting)
+	if (NetState.bDrafting && !TTMEvaAccess::IsHoldVented(this))
 	{
 		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
 		Scale += bInBurst ? DraftTuning.CameraBurstScale : DraftTuning.CameraSteadyScale;

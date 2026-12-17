@@ -159,6 +159,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
 	TObjectPtr<APilotSeat> LinkedPilotSeat;
 
+	/** Ship layout L3: the copilot seat (an ACopilotSeat), snapped to the widened console's CopilotSeat socket. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
+	TObjectPtr<APilotSeat> LinkedCopilotSeat;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
 	TObjectPtr<AAutopilotButton> LinkedAutoButton;
 

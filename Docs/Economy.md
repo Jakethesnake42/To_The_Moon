@@ -6,7 +6,8 @@ economy-designer.
 **Status: milestone 3 numbers set; milestone 4 passenger numbers set; milestone 4F ship damage numbers set, with the
 F4 asteroid field checked and recalibrated to the measured field (16 Dec 2026, see "Ship damage"); milestone 5 mixed-run
 numbers set and a balance pass over every run type (17 Dec 2026, see "Balance pass and mixed runs"); F5 inside
-repairs priced and the damage sim re-run on the spec's repair times (17 Dec 2026, see "F5: inside repairs").** Covers one cargo run ("Depot
+repairs priced and the damage sim re-run on the spec's repair times (17 Dec 2026, see "F5: inside repairs"); the 26 m
+ship layout checked (17 Dec 2026, see "Ship layout pass"): no money changes, mixed boarding 210 → 220 s.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -1402,7 +1403,7 @@ the Fragile as the fretting passenger's crate, one co-lift), as the plan says. I
   together, save 15%!"). A clean Fine run grosses 5,600 x 0.85 = 4,760.
 - **Best possible net** = 4,760 - one full fill 600 = **4,160**, 1.66x a single run's 2,500 (the plan's target: about
   1.6x).
-- **One boarding window (210 s), one checklist (six checks), one launch slot (90 s), one refuel, one fuel bill.** Each
+- **One boarding window (220 s; 210 s before the 26 m ship), one checklist (six checks), one launch slot (90 s), one refuel, one fuel bill.** Each
   shared clock is one late fee. Each check keeps its own consequence (once, not once per half).
 - **The turnaround:** the dock clock (240 s, unload late fee 250) and the shore leave timer (300 s, late fee 200) run
   side by side; the pump is open. The pump slot (120 s, 100) starts with the Refuel phase, so fuel pumped during the
@@ -1420,7 +1421,7 @@ the Fragile as the fretting passenger's crate, one co-lift), as the plan says. I
 | Number | Value | Why |
 | --- | --- | --- |
 | Combo Saver rate (`ContractPayMultiplier` on the mixed template) | **0.85** | At full pay (x1.0) a clean mixed run netted 5,480, 56% more per minute than cargo and more than a cargo run plus a passenger run; it would make both single runs pointless once mixed unlocks. 0.85 puts the best net at 1.66x a single run and the clean pay per minute 17% above cargo and 47% above passenger runs: the best pay, not the only pay. 0.8 also works (4,360 best, 4 points less per minute). |
-| Mixed boarding window | **210 s** (plan placeholder 240) | Three crates and four bags with a pair: 240 s was never late for a clean crew and only 9% for a chaotic one, which is not "tight on purpose". At 210 s: clean 0%, sloppy 5%, chaotic 18%. 200 s also works (clean 1%, chaotic 24%). Solo x1.25 (262 s) is never the problem: on the 2 + 2 contract solo boarding is late 0-2%. |
+| Mixed boarding window | **210 s** (plan placeholder 240); **220 s on the 26 m ship**, see "Ship layout pass" | Three crates and four bags with a pair: 240 s was never late for a clean crew and only 9% for a chaotic one, which is not "tight on purpose". At 210 s: clean 0%, sloppy 5%, chaotic 18%. 200 s also works (clean 1%, chaotic 24%). Solo x1.25 (262 s) is never the problem: on the 2 + 2 contract solo boarding is late 0-2%. |
 | Mixed boarding late fee | **250** | The boarding fee, unchanged: one fee for the one window. |
 | Mixed launch slot | **90 s / 150** | Unchanged: SEAT BELTS adds about 6 s of work; a clean pair is late 1% of the time. |
 | Solo contract rate | **x1.1** | At x0.85 a solo 2 + 2 contract (best 1,822) left a sloppy solo crew losing money in 46% of runs; at x1.0, 34%. At x1.1 (best 2,535): sloppy solo 24%, clean solo 2,421, still well under a pair's 4,127 ("possible, never optimal"). |
@@ -1499,7 +1500,7 @@ cannot make that true, and should not try:**
 ### What has to change in the game
 
 **gameplay-coder (stage 14b, the mixed template):** `ContractPayMultiplier` 0.85 on the mixed template (x1.1 when the
-contract is the solo one), Boarding 210 s / 250, Pre-flight Checks 90 s / 150, CargoUnload 240 s / 250 as the
+contract is the solo one), Boarding 220 s / 250 (210 s before the ship layout pass), Pre-flight Checks 90 s / 150, CargoUnload 240 s / 250 as the
 turnaround with shore leave 300 s / 200 in parallel, Refuel 120 s / 100 after it. Payout: one statement, best possible
 net = (full delivery pay + full Fine fares) x the multiplier - the full fill; EXEMPLARY blocked by anything lost, left,
 towed or fetched on either side. **Stage 14d:** `DA_CrateType_Oversize*` with DeliveryPay 150, ForfeitFee 400,
@@ -1508,8 +1509,106 @@ DeclaredValue 500, `bIsLuggage` off (it is unloaded and paid like a crate).
 **Already planned elsewhere:** stage 13 `ShoreLeaveLateFee` 500 → 200; `AsteroidHazardPay` 150 → 100 (F4
 recalibration, "Ship damage"). Cruise 90 s on a field leg and the late arrival fee are built (F4).
 
-**game-designer:** `Docs/MixedRuns_Plan.md` placeholders now have numbers (boarding 210 s, Combo Saver 0.85, solo x1.1,
+**game-designer:** `Docs/MixedRuns_Plan.md` placeholders now have numbers (boarding 220 s after the ship layout pass, Combo Saver 0.85, solo x1.1,
 oversize 150 / 400 / 500); money target 3 (the split) is answered above with a design lever.
+
+## Ship layout pass (17 Dec 2026)
+
+The 26 m ship (`Docs/ShipLayout_Plan.md`, sections 10 and 17): a cone nose, a cockpit with a copilot seat, the cabin
+forward of bulkhead A, and the full 11.85 m hold as the airlock. **Decided by Claude while Jake was away (17 Dec 2026).**
+All four sims pass every rule with 1, 2 and 4 players on the new ship (cargo 25/25, passenger 28/28, damage 55/55,
+mixed 14/14 with a crew and 7/7 + 6 crew-only skipped solo; 10,000 runs, 20,000 for passenger, seed 1).
+
+### The F4 field on the bigger ship
+
+physics-netcode's Monte Carlo of the compound hit shape (nose cone, cabin, hold, wings, pods) against the old 15 m
+capsule, same rock paths: hit chance per crosser **0.508 against 0.530 at 120 m/s** (AUTO cruise), 0.509 / 0.520 at
+200 m/s (full throttle), 0.559 / 0.569 at 40 m/s (crawl). The longer ship is thinner where the rocks come from, so it
+takes about 4% fewer hits, and more of them land on the antenna (the cone and the dome stick up) and the hold.
+
+`damage_sim.py` now flies the 26 m ship by default: every hit chance (AUTO and pilot) x the ratio for its speed
+(`SHIP_HIT_SCALE`: cruise 0.958, full 0.979, crawl 0.982) and the new zone shares. `--old-ship` restores the capsule.
+The measured editor rates stay the base: they were measured on the capsule, and the scale is the hit shape's ratio.
+
+| AUTO zone share | Nose | Antenna | CargoHold | CabinPort | CabinStarboard | ThrusterLeft | ThrusterRight | EngineBay |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 15 m capsule (F4.3) | 25% | 15% | 15% | 11% | 11% | 9% | 9% | 5% |
+| 26 m ship (Monte Carlo, 120 m/s) | 22.7% | 16.5% | 16.2% | 11.0% | 10.5% | 8.0% | 9.8% | 5.1% |
+
+| 2 players (solo in brackets) | 15 m capsule | 26 m ship |
+| --- | --- | --- |
+| AUTO damaging hits a field (D16 wants 1.8-2.2) | 2.02 (1.65) | 1.93 (1.59) |
+| of them Heavy | 0.61 (0.63) | 0.59 (0.60) |
+| Glancing / near misses | 0.37 / 3.4 | 0.35 / 3.5 |
+| AUTO-fix damage, cargo / passenger (D19: at least hazard pay + 50 = 150) | 187 / 231 | 179 / 224 |
+| Clean crew keeps of the 100 hazard pay, cargo / passenger (D19: at most 100) | +25 / -15 | +28 / -12 |
+| Clean cargo field run: damage / net | 75 / 2,461 | 72 / 2,463 |
+| Clean passenger field run: damage / net | 115 / 2,626 | 112 / 2,629 |
+| Sloppy cargo / passenger net | 1,142 / 569 | 1,151 / 584 |
+| Chaotic cargo / passenger net | -811 / -2,303 | -795 / -2,279 |
+| AUTO behind schedule at most (D20: never late) | 4.5 s | 4.5 s |
+
+D19 with 1 and 4 players: AUTO-fix damage 268 / 303 → 254 / 290 solo and 179 / 231 → 172 / 224 with 4; the clean crew
+keeps +7 / -26 → +9 / -23 solo and +37 / +2 → +38 / +4 with 4. **No number changes:** hazard pay 100, the repair
+prices, the late fee and its grace all still land where this doc wants them, and every D rule passes. A clean cargo
+run with no field still nets 2,850 with both bonuses (row 73; the layout changes no pay or fee).
+
+### Boarding with the longer walk
+
+Passengers board by the rear door and walk the whole hold and bulkhead A to the cabin: about 8.5 m more, +4 s at
+220 cm/s. Bags go to the cabin's luggage rack now (not the hold), so each bag is carried the extra 8.5 m too.
+`passenger_sim.py` (and `mixed_sim.py` through it) now uses: walk to the seat 30 → 34 s, bag carry CarryOn 10 → 14,
+Suitcase 16 → 20, Trunk 26 → 32 person-seconds, fetching a dawdler 12 → 15 s (GUESSES: carrying about 3.5 m/s, 2 m/s
+with the Trunk, 6 m/s back). `--old-layout` restores the 15 m walks.
+
+| Boarding late (sim, 4,000 runs) | Clean x1 / x2 / x4 | Sloppy x1 / x2 / x4 | Chaotic x1 / x2 / x4 |
+| --- | --- | --- | --- |
+| Passenger 180 s, 15 m ship | 0 / 0 / 0% | 1.7 / 1.7 / 1.7% | 7.8 / 9.5 / 9.2% |
+| Passenger 180 s, 26 m ship | 0.2 / 0 / 0% | 3.6 / 2.2 / 1.8% | 12.9 / 11.4 / 10.3% |
+| Mixed 210 s, 15 m ship | 0 / 0.2 / 0% | 0.1 / 4.3 / 0.5% | 2.0 / 17.7 / 5.1% |
+| Mixed 210 s, 26 m ship | 0 / 1.1 / 0% | 0.1 / 7.1 / 0.7% | 2.4 / 22.2 / 6.5% |
+| **Mixed 220 s, 26 m ship** | 0 / 0.4 / 0% | 0.1 / 4.5 / 0.3% | 2.1 / 18.3 / 4.3% |
+
+- **Passenger boarding stays 180 s / 250.** A clean crew is still never late; sloppy and chaotic crews are late a little
+  more often, and the passenger run's mean net moves by -1 to -12 (clean unchanged). The "timers for 2 players may be
+  loose" note under "Still open for Jake" still stands.
+- **Mixed boarding 210 → 220 s** (`Data/Milestone5_Mixed.csv`). The balance pass set 210 s for "clean 0%, sloppy 5%,
+  chaotic 18%" with a pair; the longer walk pushed that to 1 / 7 / 22%. 220 s puts it back at 0.4 / 4.5 / 18%. The
+  mixed template is not built yet, so this is only the number stage 14b authors. Mixed run, 2 players, 26 m ship and
+  220 s: clean 4,207, sloppy 1,744, chaotic -1,817 (F5 numbers on the capsule: 4,203 / 1,727 / -1,793).
+
+### The mixed-run crate cap (recommendation only)
+
+The cap of 3 crates was set because the cabin took the front of the hold; the hold is full length again, so 4 fit.
+The sim, with the full cargo set (Small, Standard, Fragile, Heavy) and 4 passengers, 2 players, 26 m ship:
+
+| 4 crates | Best net | Clean (per minute) | Sloppy | Chaotic | Boarding late clean / sloppy / chaotic |
+| --- | --- | --- | --- | --- | --- |
+| Today: 3 crates, x0.85, 220 s | 4,160 | 4,207 (255) | 1,744 | -1,817 | 0 / 5 / 19% |
+| x0.85, 220 s | 4,670 | 4,670 (283) | 2,097 | -1,600 | 1 / 8 / 24% |
+| x0.77, 220 s | 4,174 | 4,176 (253) | 1,705 | -1,850 | 1 / 8 / 24% |
+| x0.77, 240 s | 4,174 | 4,179 (253) | 1,714 | -1,828 | 0 / 4 / 15% |
+
+Every M rule passes in all three. At x0.85 the fourth crate lifts a clean mixed run to 283 a minute (26% above cargo),
+which starts to make the single runs pointless. **Recommendation: keep 3 crates for the first playable** (no change).
+If game-designer wants the fourth crate back, take it as one package: 4 crates, Combo rate 0.85 → 0.77, boarding 240 s.
+That keeps the mixed run's money where it is and gives the crew one more job in the same window.
+
+### Hold-as-airlock: no new money lines
+
+- **The safe cycle stays free** (Economy decision 3, `Docs/EVA_Plan.md`): venting and repressurising the hold costs nothing.
+- **Loose crates lost through the open door** bill the existing lost-overboard line (declared value 500 / 900 /
+  1,500 / 1,300, the cart 500), and an unloaded crate also loses its delivery pay. A bag left loose in the hold
+  goes the same way (its existing declared value, lost luggage overboard). The LOOSE CARGO lamp is the warning; "our fault, fair".
+- **The stage 9 lever** vents the whole hold with a burst: anything loose goes out and is billed by those same lines.
+  That is the "big, expensive hammer" the plan wants; no new fee.
+- **The Could "a vented hold puts out an engine bay fire"**: fine with no price. The depot fire crew (300) is billed only
+  for a zone still burning at the clamps, and a crew that puts a fire out with the extinguisher skips it the same way;
+  venting costs a cycle, a sealed inner door and the risk to anything loose in the hold. It is another way to fight a
+  fire, and fighting fires is never punished (decision 48).
+
+**gameplay-coder / editor-operator: nothing to change for this pass** except authoring the mixed template's Boarding
+phase with 220 s when stage 14b is built (`Data/Milestone5_Mixed.csv`, row `Mixed.BoardingSeconds`). No column changed.
 
 ## Progression feel (direction for milestone 5)
 
@@ -1595,7 +1694,8 @@ Balance pass and mixed runs (17 Dec 2026), also decided by Claude while Jake was
     change, hazard pay 150 → 100, is the F4 recalibration, item 30.)
 35. **Mixed runs pay the Combo Saver rate, x0.85:** best net 4,160 (1.66x a single run), the best pay per minute for a
     clean crew (250 against 224 on cargo) without making the single runs pointless.
-36. **Mixed boarding window 210 s** (the plan's placeholder was 240 s, which was never late for anyone careful).
+36. **Mixed boarding window 210 s** (the plan's placeholder was 240 s, which was never late for anyone careful);
+    220 s on the 26 m ship (item 52).
 37. **A solo mixed contract (2 + 2) pays x1.1** (best 2,535, like a single run), so a sloppy solo crew loses money in
     24% of runs instead of 46%.
 38. **Oversize luggage:** a 150 pay line; left behind 400, lost overboard 500.
@@ -1622,6 +1722,16 @@ F5 inside repairs (17 Dec 2026), also decided by Claude while Jake was away:
 49. **The smack stays 50 % with a 3 s lockout:** faster than fetching the wrench, no faster than a wrench in hand, no
     money difference.
 50. **Mixed runs now get the hazard pay and their moods priced in the sim**; every mixed rule still passes.
+
+Ship layout pass (17 Dec 2026, `Docs/ShipLayout_Plan.md`), also decided by Claude while Jake was away:
+51. **The 26 m ship changes no F4 money number:** AUTO takes about 4% fewer hits (1.93 a field, was 2.02), hazard pay
+    stays 100, the clean field-run net moves by +2 to +3.
+52. **Mixed boarding window 210 → 220 s:** the longer walk to the cabin (about 8.5 m) would make a sloppy pair late 7%
+    of the time instead of 4%; 220 s puts it back. Passenger boarding stays 180 s (a clean crew is still never late).
+53. **Hold-as-airlock adds no money line:** the safe cycle is free, a crate out of the door is the existing lost
+    overboard line, and "vent the hold to kill an engine bay fire" (a Could) is fine with no price.
+54. **Mixed-run crate cap: keep 3 for now (recommendation).** 4 crates would need the Combo rate 0.85 → 0.77 and boarding
+    240 s to stay where the mixed numbers are now.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

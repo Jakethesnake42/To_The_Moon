@@ -190,9 +190,10 @@ struct FEvaPhysicsTuning
 
 	// ---- Tether ----
 
-	/** The line on each reel (cm). Plan: 25 m. */
+	/** The line on each reel (cm). Ship layout pass (Docs/ShipLayout_Plan.md "Grab rails and reach"): 30 m, so every outside
+	 *  job point is within 27 m of rail path from its D-ring on the 26 m ship. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "200", ClampMax = "6000", Units = "Centimeters"))
-	float TetherLengthCm = 2500.0f;
+	float TetherLengthCm = 3000.0f;
 
 	/** Reeling in (crank, arrival) stops this close to the D-ring (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "30", Units = "Centimeters"))
@@ -250,23 +251,25 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "0", Units = "Centimeters"))
 	float HatchExitDepthCm = 10.0f;
 
-	/** ... and within this distance of the hatch centre across the plane (cm) puts you into EVA_Float. The art's opening
-	 *  is r 100 (AEvaAirlock's hatch plane is mid-wall, the wall 15 thick); this is that plus 20 of slack, also used by
-	 *  the airlock's crate-overboard crossing test. The exit depth (centre 10 past the mid-wall plane, so just clear of the
-	 *  outer face) and the room box (ending 7.5 inside the plane) leave a 17.5 cm band that stops a pawn in the hatch from
-	 *  flipping between floating and walking. */
+	/** ... and within this distance of the hatch centre across the plane (cm) puts you into EVA_Float; also the airlock's
+	 *  crate-overboard crossing test. Ship layout pass: the hatch is the rear cargo door, a 180 x 230 opening, so this
+	 *  covers its corners (half diagonal 146) plus a little; the door frame itself keeps pawns inside the opening. (F6a's
+	 *  side hatch was r 100 with 120.) The exit depth and the room box ending short of the plane leave a band that stops a
+	 *  pawn in the doorway from flipping between floating and walking. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "30", Units = "Centimeters"))
-	float HatchCrossRadiusCm = 120.0f;
+	float HatchCrossRadiusCm = 150.0f;
 
-	/** Outside and behind the hatch plane (beside the blister, on the hull aft of it): the line wraps over the hatch rim
-	 *  this far from the hatch centre (cm), so it is never measured or pulled through the hull. Art opening: r 100. */
+	/** Outside and behind the hatch plane (forward of the aft face: on the flanks, the crown, under the belly): the line
+	 *  wraps over the door frame this far from the door's centre (cm), so it is never measured or pulled through the hull.
+	 *  The rear door is 180 x 230 (90 to the jambs, 115 to the top), so 100; anything outside the hull and forward of the
+	 *  aft face is at least 135 from the door centre. A pawn behind the plane within this is in the doorway itself. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "20", Units = "Centimeters"))
 	float HatchWrapRadiusCm = 100.0f;
 
-	/** Self-reel (R) from behind the hatch plane or close beside it: first out to this far in front of the hatch plane
-	 *  (cm), then in to the hatch, so the reel never pins you against the blister or the hull. */
+	/** Self-reel (R) from behind the hatch plane or well off to the side of the door: first out to this far behind the
+	 *  aft face (cm), then in to the door, so the reel never pins you against the hull or the aft face's edge. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "0", Units = "Centimeters"))
-	float HatchReelClearCm = 60.0f;
+	float HatchReelClearCm = 100.0f;
 
 	/** Walk speed while suited when the suit component does not say (gameplay's UEvaSuitComponent wins). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "0.1", ClampMax = "1"))

@@ -517,6 +517,8 @@ private:
 	TArray<TWeakObjectPtr<UPrimitiveComponent>> CachedBodies;
 	double NextBodyRefreshTime = 0.0;
 	double NextJoltTime = 0.0;
+	/** Last draft state logged: quiet because the hold is vented by the airlock cycle (ship layout pass). */
+	bool bLoggedDraftVented = false;
 	bool bLoggedBodyCap = false;
 
 	/** Server: most bodies pushed in one frame during the current shake/draft (for the stop log). */

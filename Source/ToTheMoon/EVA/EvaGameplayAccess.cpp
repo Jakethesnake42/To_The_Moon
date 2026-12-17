@@ -4,6 +4,7 @@
 #include "EVA/EvaWorldSubsystem.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaSuitComponent.h"
+#include "EVA/EvaTypes.h"
 #include "GameFramework/Actor.h"
 
 bool TTMEvaAccess::GetHatch(const UObject* WorldContextObject, FVector& OutCentre, FVector& OutOutwardNormal, bool& bOutOpen)
@@ -13,10 +14,29 @@ bool TTMEvaAccess::GetHatch(const UObject* WorldContextObject, FVector& OutCentr
 	{
 		return false;
 	}
+	// One source of truth for the plane: the airlock's (in hold mode the rear cargo door's plane, AHoldDoor)
 	Airlock->GetHatchPlane(OutCentre, OutOutwardNormal);
 	OutOutwardNormal = OutOutwardNormal.GetSafeNormal();
 	bOutOpen = Airlock->IsHatchOpen();
 	return !OutOutwardNormal.IsNearlyZero();
+}
+
+bool TTMEvaAccess::IsHatchOnRearDoor(const UObject* WorldContextObject)
+{
+	const AEvaAirlock* Airlock = UEvaWorldSubsystem::GetAirlock(WorldContextObject);
+	return Airlock && Airlock->GetOuterDoor() != nullptr;
+}
+
+bool TTMEvaAccess::IsHoldVented(const UObject* WorldContextObject)
+{
+	const AEvaAirlock* Airlock = UEvaWorldSubsystem::GetAirlock(WorldContextObject);
+	return Airlock && Airlock->IsHoldVented();
+}
+
+bool TTMEvaAccess::IsHoldSealedOff(const UObject* WorldContextObject)
+{
+	const AEvaAirlock* Airlock = UEvaWorldSubsystem::GetAirlock(WorldContextObject);
+	return Airlock && Airlock->GetOuterDoor() != nullptr && Airlock->IsInnerSealed();
 }
 
 bool TTMEvaAccess::IsInAirlockRoom(const UObject* WorldContextObject, const FVector& WorldPoint)

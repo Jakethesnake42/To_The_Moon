@@ -4,6 +4,7 @@
 #include "EVA/EvaTypes.h"
 #include "EVA/EvaPhysicsTypes.h"
 #include "EVA/EvaGameplayAccess.h"
+#include "EVA/EvaMovement.h"
 #include "EVA/EvaTetherReel.h"
 #include "EVA/EvaSuitComponent.h"
 #include "ToTheMoonCharacterMovementComponent.h"
@@ -782,6 +783,12 @@ void UEvaTetherComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	UpdateCable();
 	UpdateCameraSway(DeltaTime);
 	UpdateLoopSounds();
+	// The rear door's pawn wall for other players' spacewalkers (the owner and the server do it in the move)
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (Character && Character->GetLocalRole() == ROLE_SimulatedProxy)
+	{
+		FEvaMovementSim::SyncDoorPawnWall(Character, TTMEvaAccess::IsSuited(Character), IsOutside(Character));
+	}
 }
 
 void UEvaTetherComponent::ServerUpdateLimit(float DeltaTime)

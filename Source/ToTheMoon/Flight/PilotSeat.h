@@ -57,6 +57,11 @@ struct FPilotSeatNetState
  *    wheel the throttle, Space leaves the seat, mouse buttons do nothing (hands on the yoke). E is never mapped here: it
  *    stays Use (AUTO button, leave the seat). Gamepad: left stick pitch and bank, right / left trigger throttle, face
  *    button bottom leaves.
+ *
+ *  Copilot (ACopilotSeat, ship layout L3, Docs/ShipLayout_Plan.md section 2): the same seat rules (held in place, the
+ *  camera at the seat's eye point, look limits, Space or Use on a non-control to get up, the watchdog), but it never
+ *  takes the nav controls: no flying keys, only Use on the controls in reach (AUTO, the radar RANGE knob) and a
+ *  read-only panel line (AUTO, speed, fuel, hull, CREW OUTSIDE). One person per seat.
  */
 UCLASS()
 class TOTHEMOON_API APilotSeat : public AActor, public IUseInteractable
@@ -85,6 +90,9 @@ public:
 	static APilotSeat* FindSeatOccupiedBy(const APawn* Pawn);
 
 	APawn* GetSeatedPawn() const { return SeatState.Pawn; }
+
+	/** The copilot's seat (ACopilotSeat): never flies. */
+	bool IsCopilotSeat() const { return bCopilotSeat; }
 	bool IsOccupied() const { return SeatState.Pawn != nullptr; }
 
 	/** Local: this machine's player is seated here and flying (camera and input set up). */
@@ -167,8 +175,9 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Seat|Camera", meta = (ClampMin = "-89", ClampMax = "0"))
 	float SeatedLookPitchMinDeg = -60.0f;
 
+	/** Ship layout L3: at least +50 for both seats, so the roof-hung Hull Status Board can be read seated. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Seat|Camera", meta = (ClampMin = "0", ClampMax = "89"))
-	float SeatedLookPitchMaxDeg = 45.0f;
+	float SeatedLookPitchMaxDeg = 50.0f;
 
 	/** Hide the pilot's own first-person arms while seated (no seated arm pose or hand IK to the yoke grips yet). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Seat|Camera")
@@ -200,6 +209,18 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Seat|Sound")
 	TObjectPtr<USoundBase> StandSound;
+
+	// ---- Set by subclasses (ACopilotSeat) ----
+
+	/** The copilot's seat: no nav controls, the read-only panel line. */
+	bool bCopilotSeat = false;
+
+	/** The eye socket on the seat mesh (PilotEye; the copilot seat's is CopilotEye) and the stand-up spot without a socket. */
+	FName EyeSocketName = FName(TEXT("PilotEye"));
+	FVector ExitPointFallback = FVector(0.0f, -80.0f, 0.0f);
+
+	/** Shown while SeatMeshAsset is not imported (the copilot seat borrows the pilot seat); its sockets are not used. */
+	TSoftObjectPtr<UStaticMesh> FallbackSeatMeshAsset;
 
 private:
 
@@ -247,6 +268,12 @@ private:
 
 	/** Any side: SitPoint / PilotEye / ExitPoint on the mesh sockets (or the brief's numbers without a mesh). */
 	void SnapPointsToSockets();
+
+	/** Any side: SeatMeshAsset on SeatMesh, else FallbackSeatMeshAsset (then bUsingFallbackMesh). */
+	void ApplySeatMesh();
+
+	/** The seat shows FallbackSeatMeshAsset: its sockets belong to another seat, so the points use the fallbacks. */
+	bool bUsingFallbackMesh = false;
 
 	UPROPERTY(ReplicatedUsing = OnRep_SeatState)
 	FPilotSeatNetState SeatState;

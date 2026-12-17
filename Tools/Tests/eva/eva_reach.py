@@ -1,6 +1,8 @@
-# F6a check: every outside job point within 22 m of tether path from the D-ring (Docs/EVA_Plan.md, 25 m line).
-# Path = D-ring -> hatch plane centre -> along the placed AGrabRail splines (hops between rails closer than 35 cm) ->
-# straight to the job point. Run in the editor: Tools/Tests/bridge_runpy.sh Tools/Tests/eva/eva_reach.py 120
+# F6a / ship layout check: every outside job point within 27 m of tether path from a D-ring (Docs/ShipLayout_Plan.md
+# "Grab rails and reach", 30 m line; F6a was 22 m of a 25 m line).
+# Path = D-ring -> hatch plane centre (the rear door ring's DoorPlane socket; F6a's outer hatch frame as a fallback) ->
+# along the placed AGrabRail splines (hops between rails closer than 35 cm) -> straight to the job point. The nearer
+# D-ring wins. Run in the editor: Tools/Tests/bridge_runpy.sh Tools/Tests/eva/eva_reach.py 120
 import heapq, math
 import unreal
 
@@ -42,15 +44,20 @@ for i, (la, ia) in enumerate(per):
                 if w < 35.0:
                     edges.setdefault(a, []).append((b, w)); edges.setdefault(b, []).append((a, w))
 
-dring = acts['EVA_DRing_1'].get_actor_location()
-hatch = acts['EVA_Airlock']
+drings = [acts[l].get_actor_location() for l in sorted(acts) if l.startswith('EVA_DRing_')]
 hl = None
-for c in hatch.get_components_by_class(unreal.StaticMeshComponent):
-    if c.static_mesh and c.static_mesh.get_name() == 'SM_Airlock_OuterHatch_Frame':
-        hl = c.get_socket_location('HatchPlane')
+for l, a in acts.items():
+    for c in a.get_components_by_class(unreal.StaticMeshComponent):
+        m = c.static_mesh.get_name() if c.static_mesh else ''
+        if m == 'SM_ShipExt_RearDoorRing' and c.does_socket_exist('DoorPlane'):
+            hl = c.get_socket_location('DoorPlane')
+        elif m == 'SM_Airlock_OuterHatch_Frame' and hl is None and c.does_socket_exist('HatchPlane'):
+            hl = c.get_socket_location('HatchPlane')
+if hl is None or not drings:
+    raise RuntimeError('no hatch plane socket (SM_ShipExt_RearDoorRing.DoorPlane) or no EVA_DRing_* actor')
 start = len(nodes)
 nodes.append(hl)
-base = d(dring, hl)
+base = min(d(r, hl) for r in drings)
 for i in range(start):
     w = d(hl, nodes[i])
     if w < 200:
@@ -82,5 +89,5 @@ for name, p in sorted(jobs):
     # along the rails to the rail point nearest the job, then the reach from there (the walker's real route)
     best = min(((dist[i] + d(nodes[i], p), d(nodes[i], p)) for i in dist if i != start), key=lambda t: t[1])
     worst = max(worst, best[0])
-    out('%-34s path %6.0f cm (last reach %4.0f cm) %s' % (name, best[0], best[1], 'OK' if best[0] <= 2200 else 'OVER 22 m'))
+    out('%-34s path %6.0f cm (last reach %4.0f cm) %s' % (name, best[0], best[1], 'OK' if best[0] <= 2700 else 'OVER 27 m'))
 out('worst %.0f cm' % worst)

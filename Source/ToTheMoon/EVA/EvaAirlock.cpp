@@ -11,6 +11,8 @@
 #include "Cargo/CargoItemComponent.h"
 #include "Passengers/PaperCup.h"
 #include "Physics/CargoCrate.h"
+#include "Physics/HoldCart.h"
+#include "Preflight/HoldDoor.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Repair/RepairTool.h"
@@ -116,6 +118,12 @@ namespace TTMEvaAirlockLocal
 	constexpr double EvaAirlockOverboardFallBelowCm = 500.0;
 	constexpr double EvaAirlockOverboardStrayCm = 6000.0;
 
+	/** The LOOSE CARGO count's period (s), and where a spot "just outside" the rear door is (cm past its plane). */
+	constexpr float EvaAirlockLooseCargoPeriod = 0.5f;
+	constexpr float EvaAirlockOutsideDoorCm = 130.0f;
+	/** Capsule centre height of a set-down above the hold floor (cm). */
+	constexpr float EvaAirlockSetDownHeightCm = 98.0f;
+
 	/** AEvaAirlock::Get's per-world cache (the HUD and the lamps ask every frame): the airlock, and when a world with
 	 *  none was last searched (searched again at most once a second). */
 	struct FEvaAirlockCacheEntry
@@ -161,14 +169,14 @@ namespace TTMEvaAirlockLocal
 		switch (Mode)
 		{
 		case EShipNavMode::Docked:
-			return LOCTEXT("RefuseDocked", "[Ship] Outer hatch locked: we're docked. Use the door like a normal person.");
+			return LOCTEXT("RefuseDocked", "[Ship] No cycling at the dock: there's air out there. Use the door button like a normal person.");
 		case EShipNavMode::Docking:
-			return LOCTEXT("RefuseDocking", "[Ship] Outer hatch locked: we're docking. Everybody in, please.");
+			return LOCTEXT("RefuseDocking", "[Ship] No cycling while we dock. Everybody in, please.");
 		case EShipNavMode::Ascent:
-			return LOCTEXT("RefuseAscent", "[Ship] Outer hatch locked: we're still climbing. Wait for cruise.");
+			return LOCTEXT("RefuseAscent", "[Ship] No cycling while we climb. Wait for cruise.");
 		case EShipNavMode::Parked:
 		default:
-			return LOCTEXT("RefuseParked", "[Ship] Outer hatch locked: we're on the pad. Use the door like a normal person.");
+			return LOCTEXT("RefuseParked", "[Ship] No cycling on the pad: there's air out there. Use the door button like a normal person.");
 		}
 	}
 }
@@ -296,7 +304,8 @@ AEvaAirlock::AEvaAirlock()
 void AEvaAirlock::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
-	// The art shows while placing in the editor too
+	// The art shows while placing in the editor too; so does the room fitted over the hold
+	FitToOuterDoor();
 	ApplyArt();
 	RefreshArtPose(0.0f);
 }
@@ -339,7 +348,8 @@ void AEvaAirlock::ApplyArt()
 	// The outer hatch: frame and leaf together; the HOME lamp on the frame
 	UStaticMesh* HatchFrame = TTMEva::LoadEvaArt(TEXT("SM_Airlock_OuterHatch_Frame"));
 	UStaticMesh* HatchLeaf = TTMEva::LoadEvaArt(TEXT("SM_Airlock_OuterHatch_Leaf"));
-	bHatchArt = HatchFrame && HatchLeaf && OuterHatchFrameArt && OuterHatchLeafArt;
+	// Ship layout L2: with the rear door as the hatch, the airlock's own hatch is never shown
+	bHatchArt = !OuterDoor && HatchFrame && HatchLeaf && OuterHatchFrameArt && OuterHatchLeafArt;
 	if (bHatchArt)
 	{
 		EvaAirlockSetArtMesh(OuterHatchFrameArt, HatchFrame);
@@ -354,7 +364,7 @@ void AEvaAirlock::ApplyArt()
 	// Placeholders off where the art stands in (the "AIRLOCK" sign is on the art's door frame)
 	if (InnerDoorLeaf) { InnerDoorLeaf->SetVisibility(!bDoorArt); }
 	if (Label) { Label->SetVisibility(!bDoorArt); }
-	if (OuterHatchLeaf) { OuterHatchLeaf->SetVisibility(!bHatchArt); }
+	if (OuterHatchLeaf) { OuterHatchLeaf->SetVisibility(!bHatchArt && !OuterDoor); }
 	for (UStaticMeshComponent* Art : { InnerDoorFrameArt.Get(), InnerDoorLeafArt.Get(), InnerWheelHoldArt.Get(), InnerWheelRoomArt.Get(),
 		FrostArt.Get(), SealLensSafeHold.Get(), SealLensSafeRoom.Get(), SealLensVacuumHold.Get(), SealLensVacuumRoom.Get() })
 	{
@@ -461,6 +471,7 @@ void AEvaAirlock::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(AEvaAirlock, NetState);
 	DOREPLIFETIME(AEvaAirlock, Tuning);
 	DOREPLIFETIME(AEvaAirlock, HauledInNames);
+	DOREPLIFETIME(AEvaAirlock, LooseCargoCount);
 }
 
 AEvaAirlock* AEvaAirlock::Get(const UObject* WorldContextObject)
@@ -554,8 +565,68 @@ float AEvaAirlock::GetStepProgress01() const
 
 void AEvaAirlock::GetHatchPlane(FVector& OutCentre, FVector& OutOutwardNormal) const
 {
-	OutOutwardNormal = GetActorForwardVector();
+	// Hold mode: the rear door's plane (the blocker is the doorway box, centred on the shut leaf)
+	OutOutwardNormal = bHatchOutwardSet ? HatchOutward : GetActorForwardVector();
 	OutCentre = OuterHatchBlocker ? OuterHatchBlocker->GetComponentLocation() : GetActorLocation();
+}
+
+bool AEvaAirlock::IsHoldVented() const
+{
+	return OuterDoor ? OuterDoor->IsAirlockVented() : false;
+}
+
+void AEvaAirlock::FitToOuterDoor()
+{
+	using namespace TTMEvaAirlockLocal;
+
+	if (!OuterDoor || !RoomBox || !OuterHatchBlocker)
+	{
+		bHatchOutwardSet = false;
+		return;
+	}
+	const FTransform ActorTransform = GetActorTransform();
+	const FVector DoorCentre = OuterDoor->GetDoorwayCentre();
+	const FVector DoorLocal = ActorTransform.InverseTransformPositionNoScale(DoorCentre);
+
+	// Out of the ship: the door plane's normal, turned away from the inner door
+	FVector Out = OuterDoor->GetDoorPlaneNormal();
+	const FVector InnerWorld = ActorTransform.TransformPositionNoScale(FVector(EvaAirlockInnerBlockerAt.X, EvaAirlockInnerBlockerAt.Y, 0.0f));
+	if (FVector::DotProduct(DoorCentre - InnerWorld, Out) < 0.0)
+	{
+		Out = -Out;
+	}
+	HatchOutward = Out;
+	bHatchOutwardSet = true;
+
+	// The room: the whole hold, from the inner wall's hold face to just short of the rear door's plane (actor +X is aft)
+	const float StartX = EvaAirlockInnerBlockerAt.X + EvaAirlockInnerBlockerExtent.X;
+	const float EndX = FMath::Max(StartX + 50.0f, static_cast<float>(DoorLocal.X) - HoldRoomEndsShortOfDoorCm);
+	RoomBox->SetBoxExtent(FVector((EndX - StartX) * 0.5f, HoldRoomHalfWidthCm, HoldRoomHeightCm * 0.5f), false);
+	RoomBox->SetRelativeLocationAndRotation(FVector((StartX + EndX) * 0.5f, DoorLocal.Y, HoldRoomHeightCm * 0.5f), FRotator::ZeroRotator);
+
+	// The doorway box (never collides: the door leaf does): "someone's in the doorway" and the hatch plane's centre
+	OuterHatchBlocker->SetWorldLocationAndRotation(DoorCentre, Out.Rotation());
+	OuterHatchBlocker->SetBoxExtent(RearDoorwayExtent, false);
+	EvaAirlockSetBlocker(OuterHatchBlocker, false);
+
+	// Set-downs land inside by the door, on the floor; "just outside" is past the door's plane
+	const float FloorZ = static_cast<float>(GetActorLocation().Z);
+	if (InsideSpot)
+	{
+		FVector Inside = DoorCentre - Out * SetDownInsideDoorCm;
+		Inside.Z = FloorZ + EvaAirlockSetDownHeightCm;
+		InsideSpot->SetWorldLocation(Inside);
+	}
+	if (OutsideSpot)
+	{
+		OutsideSpot->SetWorldLocation(DoorCentre + Out * EvaAirlockOutsideDoorCm);
+	}
+
+	// The airlock's own hatch is not used
+	if (OuterHatchLeaf)
+	{
+		OuterHatchLeaf->SetVisibility(false);
+	}
 }
 
 FVector AEvaAirlock::GetInsideSetDownLocation(int32 Slot, const AActor* Ignore) const
@@ -645,6 +716,12 @@ bool AEvaAirlock::GetCycleRefusal(FText& OutRefusal) const
 			OutRefusal = EvaAirlockNavRefusal(Mode);
 			return true;
 		}
+		// The rear door already open (a popped door): it is no airlock until it is shut
+		if (OuterDoor && !OuterDoor->IsFullyClosed())
+		{
+			OutRefusal = LOCTEXT("RefuseDoorOpen", "[Ship] The rear door is already open: shut it with the door button first.");
+			return true;
+		}
 		if (!NetState.bInnerSealed)
 		{
 			OutRefusal = LOCTEXT("RefuseInnerOpen", "[Ship] INNER DOOR OPEN: seal the wheel door first.");
@@ -658,7 +735,9 @@ bool AEvaAirlock::GetCycleRefusal(FText& OutRefusal) const
 			const UEvaSuitComponent* Suit = UEvaSuitComponent::Get(Character);
 			if (!Suit || !Suit->IsSuited())
 			{
-				OutRefusal = LOCTEXT("RefuseUnsuited", "[Ship] UNSUITED PERSON IN AIRLOCK: everyone in there needs a suit.");
+				OutRefusal = OuterDoor
+					? LOCTEXT("RefuseUnsuitedHold", "[Ship] UNSUITED PERSON IN THE HOLD: suit up at the EVA station (cabin, by the hold door) or step out.")
+					: LOCTEXT("RefuseUnsuited", "[Ship] UNSUITED PERSON IN AIRLOCK: everyone in there needs a suit.");
 				return true;
 			}
 		}
@@ -667,7 +746,9 @@ bool AEvaAirlock::GetCycleRefusal(FText& OutRefusal) const
 		{
 			if (!TTMEvaPhysicsBridge::IsClipped(Character))
 			{
-				OutRefusal = LOCTEXT("RefuseClipOn", "[Ship] CLIP ON FIRST: hold Use on the D-ring by the hatch.");
+				OutRefusal = OuterDoor
+					? LOCTEXT("RefuseClipOnHold", "[Ship] CLIP ON FIRST: hold Use on a D-ring by the rear door.")
+					: LOCTEXT("RefuseClipOn", "[Ship] CLIP ON FIRST: hold Use on the D-ring by the hatch.");
 				return true;
 			}
 		}
@@ -684,7 +765,9 @@ bool AEvaAirlock::GetCycleRefusal(FText& OutRefusal) const
 			{
 				if (TTMEvaPhysicsBridge::IsLineOutPastHatch(*It))
 				{
-					OutRefusal = LOCTEXT("RefuseCrewOutside", "[Ship] CREW OUTSIDE: reel them in before you shut the hatch.");
+					OutRefusal = OuterDoor
+						? LOCTEXT("RefuseCrewOutsideHold", "[Ship] CREW OUTSIDE: reel them in before you shut the rear door.")
+						: LOCTEXT("RefuseCrewOutside", "[Ship] CREW OUTSIDE: reel them in before you shut the hatch.");
 					return true;
 				}
 			}
@@ -692,7 +775,9 @@ bool AEvaAirlock::GetCycleRefusal(FText& OutRefusal) const
 			{
 				if (EvaAirlockCapsuleTouchesBox(OuterHatchBlocker, *It))
 				{
-					OutRefusal = LOCTEXT("RefuseHatchway", "[Ship] Someone's in the hatchway: in or out, please.");
+					OutRefusal = OuterDoor
+						? LOCTEXT("RefuseDoorway", "[Ship] Someone's in the doorway: in or out, please.")
+						: LOCTEXT("RefuseHatchway", "[Ship] Someone's in the hatchway: in or out, please.");
 					return true;
 				}
 			}
@@ -719,7 +804,9 @@ bool AEvaAirlock::GetWheelRefusal(FText& OutRefusal) const
 		// Unseal: only with air on both sides
 		if (NetState.Cycle != EEvaAirlockCycle::Pressurised)
 		{
-			OutRefusal = LOCTEXT("RefuseNoAir", "[Ship] No air in the airlock: CYCLE to shut the hatch and fill it first.");
+			OutRefusal = OuterDoor
+				? LOCTEXT("RefuseNoAirHold", "[Ship] No air in the hold: CYCLE to shut the rear door and fill it first.")
+				: LOCTEXT("RefuseNoAir", "[Ship] No air in the airlock: CYCLE to shut the hatch and fill it first.");
 			return true;
 		}
 		return false;
@@ -732,7 +819,7 @@ bool AEvaAirlock::GetWheelRefusal(FText& OutRefusal) const
 		{
 			if (EvaAirlockCapsuleTouchesBox(InnerDoorBlocker, *It))
 			{
-				OutRefusal = LOCTEXT("RefuseDoorway", "[Ship] Mind the door: someone is standing in the doorway.");
+				OutRefusal = LOCTEXT("RefuseInnerDoorway", "[Ship] Mind the door: someone is standing in the doorway.");
 				return true;
 			}
 		}
@@ -764,12 +851,28 @@ bool AEvaAirlock::ServerPressCycle(APlayerController* By, FText& OutRefusal, boo
 		NetState.StepStartServerTime = GetServerNow();
 		NetState.StepSeconds = FMath::Max(Tuning.DepressuriseSeconds, 0.1f);
 		UE_LOG(LogEVA, Log, TEXT("[EVA] CYCLE out by %s: depressurising %.1f s%s."), *Who, NetState.StepSeconds, bSkipTimer ? TEXT(" (skipped)") : TEXT(""));
+		// Loose things in the hold: warned, never refused (Docs/ShipLayout_Plan.md section 5): the air goes out first, so
+		// nothing is blown out, but a bank or a rock hit can slide them out of the open door
+		ServerUpdateLooseCargo();
+		if (LooseCargoCount > 0)
+		{
+			const FString What = OuterDoor ? FString(TEXT("hold")) : FString(TEXT("airlock"));
+			ServerTellEveryone(LooseCargoCount == 1
+				? FString::Printf(TEXT("[Ship] 1 loose crate in the %s. Strap it or wave goodbye."), *What)
+				: FString::Printf(TEXT("[Ship] %d loose crates in the %s. Strap them or wave goodbye."), static_cast<int32>(LooseCargoCount), *What));
+			UE_LOG(LogEVA, Log, TEXT("[EVA] CYCLE out with %d loose item(s) in the room: warned."), static_cast<int32>(LooseCargoCount));
+		}
 		break;
 	case EEvaAirlockCycle::HatchOpen:
 		NetState.Cycle = EEvaAirlockCycle::Repressurising;
 		NetState.StepStartServerTime = GetServerNow();
 		NetState.StepSeconds = FMath::Max(Tuning.RepressuriseSeconds, 0.1f);
 		UE_LOG(LogEVA, Log, TEXT("[EVA] CYCLE in by %s: hatch shut, repressurising %.1f s%s."), *Who, NetState.StepSeconds, bSkipTimer ? TEXT(" (skipped)") : TEXT(""));
+		if (OuterDoor)
+		{
+			// The rear door slides shut and latches itself once it is shut (a cycle in fixes a skipped latch check)
+			OuterDoor->AirlockShut(false);
+		}
 		break;
 	default:
 		// Cycling (only reached with bForce): skip to the end of the step
@@ -829,6 +932,26 @@ void AEvaAirlock::ServerForceState(EEvaAirlockCycle Cycle, bool bInnerSealed, co
 	{
 		NetState.HatchOpenCount = static_cast<uint8>(FMath::Min<int32>(NetState.HatchOpenCount + 1, 255));
 	}
+	if (OuterDoor)
+	{
+		// The rear door follows: open for HatchOpen, shut and latched with air, sliding shut while repressurising
+		if (Cycle == EEvaAirlockCycle::HatchOpen)
+		{
+			if (OuterDoor->IsClosingOrClosed() || !OuterDoor->IsAirlockVented())
+			{
+				OuterDoor->AirlockOpen();
+			}
+		}
+		else if (Cycle == EEvaAirlockCycle::Repressurising)
+		{
+			OuterDoor->AirlockShut(false);
+		}
+		else if (Cycle == EEvaAirlockCycle::Pressurised && OuterDoor->IsAirlockVented())
+		{
+			OuterDoor->AirlockShut(false);
+			OuterDoor->SetAirlockVented(false);
+		}
+	}
 	UE_LOG(LogEVA, Log, TEXT("[EVA] Airlock set to %s, inner door %s (%s)."), TTMEva::CycleWord(NetState.Cycle),
 		NetState.bInnerSealed ? TEXT("sealed") : TEXT("open"), Why);
 	CommitState(Why);
@@ -845,11 +968,22 @@ void AEvaAirlock::ServerFinishStep()
 		NetState.Cycle = EEvaAirlockCycle::HatchOpen;
 		NetState.HatchOpenCount = static_cast<uint8>(FMath::Min<int32>(NetState.HatchOpenCount + 1, 255));
 		UE_LOG(LogEVA, Log, TEXT("[EVA] Outer hatch OPEN (opening %d this mission)."), NetState.HatchOpenCount);
+		if (OuterDoor)
+		{
+			// The hold is pumped down: the rear door unlatches and slides open by itself
+			OuterDoor->AirlockOpen();
+		}
 	}
 	else
 	{
 		NetState.Cycle = EEvaAirlockCycle::Pressurised;
 		UE_LOG(LogEVA, Log, TEXT("[EVA] Airlock repressurised: the inner door may open."));
+		if (OuterDoor)
+		{
+			// The door shut and latched during the 5 s (at once if the step was skipped); the hold has air again
+			OuterDoor->AirlockShut(!OuterDoor->IsFullyClosed());
+			OuterDoor->SetAirlockVented(false);
+		}
 	}
 	NetState.StepStartServerTime = 0.0;
 	NetState.StepSeconds = 0.0f;
@@ -891,7 +1025,8 @@ void AEvaAirlock::ApplyState()
 
 	// Collision from the replicated, server-decided state on every machine (Docs/Gotchas.md)
 	EvaAirlockSetBlocker(InnerDoorBlocker, NetState.bInnerSealed);
-	EvaAirlockSetBlocker(OuterHatchBlocker, NetState.Cycle != EEvaAirlockCycle::HatchOpen);
+	// Hold mode: the rear door's own leaf collides; the box is only the doorway test
+	EvaAirlockSetBlocker(OuterHatchBlocker, !OuterDoor && NetState.Cycle != EEvaAirlockCycle::HatchOpen);
 
 	if (!bShownSeeded)
 	{
@@ -911,11 +1046,12 @@ void AEvaAirlock::ApplyState()
 			// The hatch's dogs and hinge when it opens or shuts (a forced jump too); the air going out or coming in
 			const bool bWasOpen = ShownCycle == EEvaAirlockCycle::HatchOpen;
 			const bool bOpen = NetState.Cycle == EEvaAirlockCycle::HatchOpen;
-			if (bOpen && !bWasOpen)
+			// (Hold mode: the rear door plays its own slide and latch)
+			if (bOpen && !bWasOpen && !OuterDoor)
 			{
 				EvaAirlockPlay(this, HatchOpenSound, HatchAt);
 			}
-			else if (!bOpen && bWasOpen)
+			else if (!bOpen && bWasOpen && !OuterDoor)
 			{
 				EvaAirlockPlay(this, HatchCloseSound, HatchAt);
 			}
@@ -975,6 +1111,7 @@ void AEvaAirlock::BeginPlay()
 	if (!DoorWheelSound) { DoorWheelSound = TTMEva::LoadEvaSfx(TEXT("SFX_DoorWheel")); }
 	if (!BuzzSound) { BuzzSound = TTMEva::LoadEvaSfx(TEXT("SFX_AirlockBuzz"), TEXT("SFX_LaunchKeyBuzzer")); }
 
+	FitToOuterDoor();
 	ApplyArt();
 
 	Super::BeginPlay();
@@ -996,6 +1133,19 @@ void AEvaAirlock::BeginPlay()
 		{
 			World->GetTimerManager().SetTimer(HatchOverboardTimerHandle, this, &AEvaAirlock::ServerCheckHatchOverboard,
 				TTMEvaAirlockLocal::EvaAirlockOverboardPeriod, true);
+			World->GetTimerManager().SetTimer(LooseCargoTimerHandle, this, &AEvaAirlock::ServerUpdateLooseCargo,
+				TTMEvaAirlockLocal::EvaAirlockLooseCargoPeriod, true);
+		}
+		// The crew's spawn point is never in the hold (it can be vacuum): Docs/ShipLayout_Plan.md section 6
+		if (const AActor* Quarters = ULaunchSequenceComponent::FindCrewQuarters(this); Quarters && ContainsPoint(Quarters->GetActorLocation()))
+		{
+			UE_LOG(LogEVA, Warning, TEXT("[EVA] The CrewQuarters point %s is inside the airlock room (the hold): move it to the cabin by the cockpit door."),
+				*Quarters->GetName());
+		}
+		if (OuterDoor)
+		{
+			UE_LOG(LogEVA, Log, TEXT("[EVA] Airlock %s uses the rear door %s as its outer hatch; the room is the hold (%s cm)."), *GetName(),
+				*OuterDoor->GetName(), RoomBox ? *(RoomBox->GetScaledBoxExtent() * 2.0f).ToCompactString() : TEXT("?"));
 		}
 		if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
 		{
@@ -1036,6 +1186,7 @@ void AEvaAirlock::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(HatchOverboardTimerHandle);
+		World->GetTimerManager().ClearTimer(LooseCargoTimerHandle);
 		if (TTMEvaAirlockLocal::FEvaAirlockCacheEntry* Entry = TTMEvaAirlockLocal::EvaAirlockCache.Find(World); Entry && Entry->Airlock == this)
 		{
 			Entry->Airlock.Reset();
@@ -1062,6 +1213,11 @@ void AEvaAirlock::HandleMissionStarted(EMissionRunType RunType)
 	NetState.HatchOpenCount = 0;
 	HauledInNames.Reset();
 	HatchOverboardTracks.Reset();
+	if (OuterDoor)
+	{
+		// The door resets itself to open for loading (AHoldDoor::ResetForNewMission); the hold has air
+		OuterDoor->SetAirlockVented(false);
+	}
 	UE_LOG(LogEVA, Log, TEXT("[EVA] Mission start: airlock reset (hatch shut, inner door open)."));
 	CommitState(TEXT("mission start"));
 }
@@ -1364,6 +1520,62 @@ void AEvaAirlock::ServerCheckHatchOverboard()
 			How = TEXT("parked outside, hidden");
 		}
 		UE_LOG(LogEVA, Warning, TEXT("[EVA] Lost out of the airlock hatch: %s (%s)."), *LostName, How);
+	}
+}
+
+void AEvaAirlock::ServerUpdateLooseCargo()
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority())
+	{
+		return;
+	}
+	int32 Count = 0;
+	for (TActorIterator<ACargoCrate> It(World); It; ++It)
+	{
+		const ACargoCrate* Crate = *It;
+		// Strapped, clamped, on a hook, in someone's hands, gone, or a cup: not loose cargo
+		if (!IsValid(Crate) || Crate->IsHidden() || Crate->IsSecured() || Crate->IsHeld() || Cast<APaperCup>(Crate))
+		{
+			continue;
+		}
+		const ARepairTool* Tool = Cast<ARepairTool>(Crate);
+		const UCargoItemComponent* Item = Crate->FindComponentByClass<UCargoItemComponent>();
+		if ((Tool && Tool->IsLost()) || (Item && Item->IsRemovedByGroundCrew()))
+		{
+			continue;
+		}
+		// Manifest crates and bags (a cargo item), the cart and the tools count; other loose props do not
+		if (!Item && !Tool && !Cast<AHoldCart>(Crate))
+		{
+			continue;
+		}
+		if (ContainsPoint(Item ? Item->GetCargoCentre() : Crate->GetActorLocation()))
+		{
+			++Count;
+		}
+	}
+	const uint8 NewCount = static_cast<uint8>(FMath::Clamp(Count, 0, 255));
+	if (NewCount != LooseCargoCount)
+	{
+		LooseCargoCount = NewCount;
+		ForceNetUpdate();
+	}
+}
+
+void AEvaAirlock::ServerTellEveryone(const FString& Line) const
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority())
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (APlayerController* PC = It->Get())
+		{
+			PC->ClientMessage(Line);
+		}
 	}
 }
 

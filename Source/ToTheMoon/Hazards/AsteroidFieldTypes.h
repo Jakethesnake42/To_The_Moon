@@ -81,6 +81,110 @@ enum class EAsteroidFieldMoodEvent : uint8
 };
 
 /**
+ *  The rock hit shape of the 26 m ship (Docs/ShipLayout_Plan.md section 8, Docs/Art/ShipLayout_Brief.md "The ship, nose
+ *  to tail"). Hull frame (HF) metres: origin at the aft bulkhead's outer face on the centre line at floor level, +X to the
+ *  nose, +Y starboard, +Z up. Parts: the fuselage (a cylinder from the aft face to the cone), the nose (two tapered
+ *  capsules through a mid station to the rounded tip), two engine pods (capsules under the wings at the tail) and two wings
+ *  (thin plates, swept leading edge). Slightly generous on purpose: a rock that visibly touches the hull must count.
+ */
+USTRUCT(BlueprintType)
+struct FAsteroidHullShape
+{
+	GENERATED_BODY()
+
+	/** Where the HF origin is in the ship frame (m from the AShipExteriorRoot pivot, X to the nose, Y right, Z up). The
+	 *  default puts the pivot at HF (15.0, 0, 1.85): mid-cabin, mid-height. Set it to minus the pivot's HF position. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull")
+	FVector HullFrameOriginM = FVector(-15.0, 0.0, -1.85);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Fuselage")
+	float FuselageAftXM = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Fuselage")
+	float FuselageForeXM = 18.5f;
+
+	/** The tube's centre height (belly -0.2, crown 3.7) and radius (half-width 2.2). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Fuselage")
+	float FuselageCentreZM = 1.75f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Fuselage", meta = (ClampMin = "0.1"))
+	float FuselageRadiusM = 2.2f;
+
+	/** The cone narrows from the fuselage's fore end through this station (the windshield) to the tip. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose")
+	FVector NoseMidM = FVector(21.5, 0.0, 0.85);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose", meta = (ClampMin = "0.05"))
+	float NoseMidRadiusM = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose")
+	FVector NoseTipM = FVector(25.2, 0.0, 0.3);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose", meta = (ClampMin = "0.05"))
+	float NoseTipRadiusM = 0.25f;
+
+	/** Engine pods (one each side at +-PodYM), tip to tip along X. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
+	float PodAftXM = -0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
+	float PodForeXM = 1.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
+	float PodYM = 3.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods")
+	float PodZM = 0.04f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Pods", meta = (ClampMin = "0.05"))
+	float PodRadiusM = 0.4f;
+
+	/** Wings (mirrored): root chord WingRootAftXM..WingRootForeXM at Y +-WingRootYM, tip chord WingRootAftXM..WingTipForeXM
+	 *  at Y +-WingTipYM (straight trailing edge, swept leading edge), a plate at WingZM. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Wings")
+	float WingRootAftXM = 0.4f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Wings")
+	float WingRootForeXM = 7.9f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Wings")
+	float WingRootYM = 2.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Wings")
+	float WingTipYM = 4.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Wings")
+	float WingTipForeXM = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Wings")
+	float WingZM = 0.53f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Wings", meta = (ClampMin = "0.01"))
+	float WingHalfThicknessM = 0.15f;
+
+	void Sanitize();
+};
+
+/** Which part of the hull a point is nearest to (not replicated; the zone rule and the logs). */
+enum class EAsteroidHullPart : uint8
+{
+	Body,	// fuselage and cone (and the whole capsule when bCompoundHull is off)
+	Pod,
+	Wing
+};
+
+/** The hull surface nearest a point (ship frame, m). */
+struct FAsteroidHullPoint
+{
+	/** Signed distance from the surface (negative inside). */
+	float DistanceM = 0.0f;
+	FVector SurfaceM = FVector::ZeroVector;
+	/** Outward surface normal (toward the point). */
+	FVector Normal = FVector::ForwardVector;
+	EAsteroidHullPart Part = EAsteroidHullPart::Body;
+};
+
+/**
  *  One asteroid field on a contract (UMissionTemplate::AsteroidField, category "Mission|Hazards"). Off by default, so the
  *  45 s cargo and 120 s passenger Cruise do not change. All numbers are PLACEHOLDERS for playtest (Docs/ShipFlightDamage_Plan.md
  *  F4.1-F4.5). The server copies it to every client once per mission: everyone generates the same rocks from it.
@@ -232,10 +336,19 @@ struct FAsteroidFieldSpec
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Decor", meta = (ClampMin = "0"))
 	float DecorMaxOffsetM = 600.0f;
 
-	// ---- Hull (placeholder capsule until the F6 exterior hull exists) ----
+	// ---- Hull ----
+
+	/** Hit the compound 26 m hull (HullShape; zone from the contact point and its normal, the Compound knobs under Hits).
+	 *  Off: the old capsule below and its angle-round-the-axis zone rule. The capsule numbers stay the crossers' aim scale
+	 *  (miss distance), the drifters' clearance and the debug rocks' fallback either way. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull")
+	bool bCompoundHull = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (EditCondition = "bCompoundHull"))
+	FAsteroidHullShape HullShape;
 
 	/** Capsule along the nose axis, centred HullCentreOffsetM ahead of the exterior root's pivot (the cabin middle). Length
-	 *  is tip to tip. */
+	 *  is tip to tip. The hit shape only with bCompoundHull off. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (ClampMin = "0.5"))
 	float HullRadiusM = 3.2f;
 
@@ -276,6 +389,38 @@ struct FAsteroidFieldSpec
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits", meta = (ClampMin = "0", ClampMax = "1"))
 	float SideThrusterShare = 0.4f;
+
+	// ---- Zones on the compound hull (bCompoundHull). Tuned with a Monte Carlo of the crossers at AUTO 120 m/s to about
+	// Nose 23, Antenna 16, Hold 16, each cabin 11, each thruster 9, EngineBay 5 percent (target 25/15/15/11/9/5). ----
+
+	/** A body contact whose normal is within this angle of straight ahead (the cone's face) is the Nose; of straight aft,
+	 *  the EngineBay. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits|Compound", meta = (ClampMin = "0", ClampMax = "90", Units = "Degrees"))
+	float NoseFacingDeg = 40.0f;
+
+	/** A body contact whose normal is within this angle of straight up is the Antenna (the roof), of straight down the
+	 *  CargoHold (the belly). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits|Compound", meta = (ClampMin = "0", ClampMax = "90", Units = "Degrees"))
+	float BodyTopBottomHalfAngleDeg = 25.0f;
+
+	/** A wing hit: the Thruster on that side this share (seeded per rock), else the CargoHold. A pod hit is always its
+	 *  Thruster. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits|Compound", meta = (ClampMin = "0", ClampMax = "1"))
+	float WingThrusterShare = 0.5f;
+
+	/** A flank hit (the rock grazes the shoulder and scrapes down the side): which part it bites, seeded per rock. Cabin on
+	 *  that side, CargoHold, Thruster on that side, EngineBay, the rest the Nose. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits|Compound", meta = (ClampMin = "0", ClampMax = "1"))
+	float ScrapeCabinShare = 0.48f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits|Compound", meta = (ClampMin = "0", ClampMax = "1"))
+	float ScrapeHoldShare = 0.16f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits|Compound", meta = (ClampMin = "0", ClampMax = "1"))
+	float ScrapeThrusterShare = 0.25f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hits|Compound", meta = (ClampMin = "0", ClampMax = "1"))
+	float ScrapeEngineBayShare = 0.11f;
 
 	/** Felt kick on every loose body (cm/s, AShipInteriorVolume::KickAllLooseAs, kind RockHit) away from the impact side,
 	 *  plus a random spread. */
@@ -713,20 +858,32 @@ namespace AsteroidField
 	TOTHEMOON_API int32 ApplyReaim(const FAsteroidFieldSpec& Spec, const FAsteroidFieldNetState& Net, const FAsteroidAimSnapshot& Aim,
 		TArray<FAsteroidRock>& Rocks);
 
-	/** Distance from Point to the hull capsule's inner segment (ship frame, m). */
+	/** The hit shape's surface nearest PointShip (compound hull or capsule, by the spec; ship frame, m). */
+	TOTHEMOON_API FAsteroidHullPoint QueryHull(const FAsteroidFieldSpec& Spec, const FVector& PointShip);
+
+	/** Signed distance from PointShip to the hit shape's surface (ship frame, m; negative inside). */
+	TOTHEMOON_API float DistanceToHull(const FAsteroidFieldSpec& Spec, const FVector& PointShip);
+
+	/** The first X (ship frame, m) at which a rock of RockRadiusM moving straight aft along the line (Y, Z) touches the
+	 *  hull; false if that line misses. For the debug rocks' aim and the NavRock forecast. */
+	TOTHEMOON_API bool FrontContactX(const FAsteroidFieldSpec& Spec, float Y, float Z, float RockRadiusM, float& OutX);
+
+	/** Distance from Point to the hull capsule's inner segment (ship frame, m). The capsule only (generator, aim scale). */
 	TOTHEMOON_API float DistanceToHullSegment(const FAsteroidFieldSpec& Spec, const FVector& PointShip);
 
 	/** The capsule segment point closest to PointShip (ship frame, m). */
 	TOTHEMOON_API FVector ClosestPointOnHullSegment(const FAsteroidFieldSpec& Spec, const FVector& PointShip);
 
 	/**
-	 *  The rock (ship frame) moving straight from R0 to R1 over one step: smallest distance to the hull segment and where on
-	 *  the step it is (0..1); the first contact (0..1, < 0 if none) at ContactRadius.
+	 *  The rock (ship frame) moving straight from R0 to R1 over one step: the smallest gap between the rock's surface and
+	 *  the hull (m; distance to the hit shape minus RockRadiusM) and where on the step it is (0..1); the first contact (0..1,
+	 *  < 0 if none).
 	 */
-	TOTHEMOON_API void SweepAgainstHull(const FAsteroidFieldSpec& Spec, const FVector& R0, const FVector& R1, float ContactRadius,
-		float& OutMinDistance, float& OutMinAlpha, float& OutContactAlpha);
+	TOTHEMOON_API void SweepAgainstHull(const FAsteroidFieldSpec& Spec, const FVector& R0, const FVector& R1, float RockRadiusM,
+		float& OutMinGapM, float& OutMinAlpha, float& OutContactAlpha);
 
-	/** F4.3 zone from where the rock came from: contact centre and relative velocity in the ship frame. */
+	/** F4.3 zone: the rock's centre at contact and the relative velocity in the ship frame. Compound hull: from the part
+	 *  touched and its normal (Hits|Compound); capsule: from the angle round the axis. */
 	TOTHEMOON_API EShipDamageZone ZoneForContact(const FAsteroidFieldSpec& Spec, const FVector& ContactShip, const FVector& RelVelShip,
 		float RockRadiusM, float SideRoll);
 
