@@ -813,6 +813,8 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
 **Milestone 5: mixed runs and the reward loop**
 14. **Mixed run template.** Mission director runs both 8a and 8b in parallel; boarding has both passengers and
     cargo. Test: 4-player PIE, crew splits at arrival. [gameplay-coder; economy-designer for mixed pay]
+    **Build spec: `Docs/MixedRuns_Plan.md`** (unload and shore leave at the same time in one Turnaround phase, the
+    merged `Lvl_Shuttle`, the cargo net, the passenger with freight, oversize luggage).
 15. **Asteroid avoidance.** (Moved to milestone 4F, stage F4 in `Docs/ShipFlightDamage_Plan.md`.) Spawned asteroid paths, radar scope, hits cause damage and leaks. [physics-netcode for
     ship hits; gameplay-coder for scope and damage]
 16. **EVA.** (Moved to milestone 4F, stage F6 in `Docs/ShipFlightDamage_Plan.md`.) Suit up, tether, grab rails, windshield scraping. [physics-netcode for tether and zero-g movement;
@@ -820,6 +822,8 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
 17. **Side gigs.** Owner-only gig assignment at mission start, 3 gigs (one cosmetic, one cash, one upgrade reward),
     progress tracking, rewards, capped team cost, lobby toggle (default On). Test: 3 players, each sees only their
     own slip. [gameplay-coder; economy-designer for reward sizes and cost cap]
+    **Build spec for stages 17-20: `Docs/SideGigs_Plan.md`** (gig data table, three starter gigs, the Crew Notice
+    Board switch, team cost cap, profile save, two starter pranks, hotline witnesses and catch windows, reveal and awards).
 18. **Pranks.** Mischief kit with 2 pranks (whoopee cushion, label swap), server validation of the anti-grief rules.
     Test: try a prank during launch (blocked) and in cruise (works). [gameplay-coder]
 19. **Gibby Hotline (catch mid-mission).** Wrist-card button and wall phone, server catchable window with

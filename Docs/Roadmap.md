@@ -10,8 +10,11 @@ Milestones and what's next. The main session keeps this current with Jake.
    stages 13, 11, 8, 9 (see `Docs/PassengerRuns_Plan.md`).
 4F. **Fly it, break it, fix it:** a pilotable ship (yoke, throttle, AUTO, manual docking), visible damage zones on
    the inside walls and the outer hull, a Hull Status Board, asteroid hazards, inside repairs and EVA outside
-   repairs. Stages F1-F7 in `Docs/ShipFlightDamage_Plan.md` — in progress: F1 started 16 Dec 2026
-5. Mixed runs and the reward loop (cosmetics, ship upgrades) — not started. Asteroid avoidance (old stage 15) and
+   repairs. Stages F1-F7 in `Docs/ShipFlightDamage_Plan.md` — in progress: F1 started 16 Dec 2026. Build spec for
+   F6 (airlock and EVA, three PRs): `Docs/EVA_Plan.md` (17 Dec 2026)
+5. Mixed runs and the reward loop (cosmetics, ship upgrades) — not started. Build specs written 17 Dec 2026: mixed runs
+   (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
+   `Docs/SideGigs_Plan.md`. The reward loop itself (bank, shop, upgrades) still needs a spec. Asteroid avoidance (old stage 15) and
    EVA (old stage 16) moved into milestone 4F.
 
 Mission phases for milestones 3-5 (boarding, checks, stowaways, services, unload, refuel hose, side gigs) are staged in `Docs/MissionFlow_Plan.md` (Build stages).

@@ -204,7 +204,8 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
   coder; physics-netcode for the draft and extinguisher recoil]
 - **F6. Airlock and EVA.** Suit, tether, airlock cycle, grab rails, outside jobs (rivet plate, thruster, antenna,
   windshield). [physics-netcode tether and suit movement; gameplay-coder jobs; pipeline-artist exterior hull with
-  rails and panel variants]
+  rails and panel variants] **Build spec: `Docs/EVA_Plan.md`** (17 Dec 2026: F6a airlock, suit, tether and moving
+  outside; F6b the five outside jobs; F6c adrift and the tug).
 - **F7. Damage changes flying, and manual docking.** Thruster pull, throttle cap, blind windshield; docking reticle
   and bump damage, AUTO docking fee. [physics-netcode; gameplay-coder]
 - **Later (Could):** dorsal rock-blaster, mag-boots, scripted full-roll event, pilot-side exterior prediction.

@@ -104,8 +104,10 @@ SCRAPE_S = 10                 # F6 windshield scrape, one piece (only done when 
 
 # Timeline (seconds from Cruise start). Cargo: Cruise 90 with a field, In-flight Events 1, Arrival to the clamps 14.
 # Passenger: Cruise 120, In-flight Events 30 (the blowout on half the runs keeps the crew busy ~20 s), Arrival 14.
-CRUISE_S = {"cargo": 90, "passenger": 120}   # cargo: 45 with no field (template default); 90 with a field (F4.1)
-EVENTS_S = {"cargo": 1, "passenger": 30}
+# Mixed runs (mixed_sim.py) fly the passenger timeline and have both a cabin and a hold.
+CRUISE_S = {"cargo": 90, "passenger": 120, "mixed": 120}   # cargo: 45 with no field (template default); 90 with a field (F4.1)
+EVENTS_S = {"cargo": 1, "passenger": 30, "mixed": 30}
+PAX_KINDS, CARGO_KINDS = ("passenger", "mixed"), ("cargo", "mixed")
 ARRIVAL_S = 14
 BLOWOUT_BUSY = (5, 25)        # seconds into In-flight Events with no repair work on a blowout run
 CRAWL_EXTRA_S = 60            # "crawl to buy repair time": a slow leg after the field adds this much
@@ -121,9 +123,10 @@ OUT_JOB_S = {"rivet": 20, "dent": 15, "part": 25}   # rivet a plate over a patch
 AIR_LEAK_PER_S = 1.2          # passenger: per unpatched cabin hole per second (about -1 mood per passenger per 10 s)
 CABIN_FIRE_PER_S = 3.0        # passenger: per burning cabin zone per second (smoke, panic)
 HOLD_LOOSE_P, LOOSE_DAMAGE_P = 0.25, 0.30   # cargo: an unpatched hold hole pops tie-downs: per crate at the docking brake
-KICK_COST = {"cargo": 40, "passenger": 30}  # a docking bump's kick: dents, spills, throws (on top of the fees)
+KICK_COST = {"cargo": 40, "passenger": 30, "mixed": 60}  # a docking bump's kick: dents, spills, throws (on top of the fees)
 ROCK_KICK_COST = {"Light": 0, "Heavy": 25}   # cargo: a Heavy hit's 160 cm/s kick shifts tied crates (Light: they hold)
-SERVICE_COST_PER_PS = 1.0     # passenger: each person-second spent repairing in Cruise is a want not served
+SERVICE_COST_PER_PS = 1.0     # passenger: each person-second spent repairing in Cruise is a want not served (thorough
+                              # vs "never serve a want" is worth ~220 a run in passenger_sim; this is the marginal value)
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Crew profiles (GUESSES). pilot = skill level when flying the field; loose = share of passengers unbelted or
@@ -280,12 +283,12 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     flying = rng.random("dmg.fly") < p["fly_field"]
     r.flying = flying
     mode = p.get("mode", "cruise") if flying else "cruise"      # AUTO always flies the centre at cruise speed
-    skill = p.get("pilot_skill", PILOTS[p["pilot"]])
+    skill = p["pilot_skill"] if "pilot_skill" in p else PILOTS[p["pilot"]] * PILOT_THREAT_SCALE
     chase = flying and p.get("chase", False)
     pilot_helps = rng.random("dmg.pilothelps") < p["pilot_helps"]
     eva_will = rng.random("dmg.eva") < p["eva"]
     eva_misjudge = rng.random("dmg.evamisjudge") >= p["eva_judgement"]
-    blowout = kind == "passenger" and rng.random("dmg.blowout") < 0.5
+    blowout = kind in PAX_KINDS and rng.random("dmg.blowout") < 0.5
     spotter = flying and players >= 3
     scrape_junk = OPT["windshield_fee"] > 0
 
@@ -382,9 +385,9 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                     near_times.append(tr + 0.5)
                     if not flying:
                         behind += AUTO_LOST_S["glance"]
-                if kind == "cargo":
+                if kind in CARGO_KINDS:
                     r.effects += ROCK_KICK_COST[sev]
-                else:
+                if kind in PAX_KINDS:
                     r.mood_all += cfg.get("Delta.RockHit" + ("Heavy" if sev == "Heavy" else ""), cfg["Delta.RockHit"])
                     lp = min(1.0, p["loose"] * OPT["loose_mult"] * (2 if sev == "Heavy" else 1))
                     for i in range(n_pax):
@@ -430,7 +433,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
         if outside is not None:
             workers -= 1
         workers = max(workers, 0.0)
-        if kind == "passenger" and t < cruise_end:
+        if kind in PAX_KINDS and t < cruise_end:
             workers *= (1.0 - p["service"])
         if blowout and cruise_end + BLOWOUT_BUSY[0] <= t < cruise_end + BLOWOUT_BUSY[1]:
             workers = 0.0
@@ -446,7 +449,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
             fire_decision[z][2] = prog + use
             if fire_decision[z][2] >= FIRE_PS - 1e-9:
                 del fire[z]
-        order = (["CabinPort", "CabinStarboard", "EngineBay", "Nose", "CargoHold"] if kind == "passenger"
+        order = (["CabinPort", "CabinStarboard", "EngineBay", "Nose", "CargoHold"] if kind in PAX_KINDS
                  else ["CargoHold", "EngineBay", "CabinPort", "CabinStarboard", "Nose"])
         slow = SOLO_PATCH_SLOW if workers < 2 else 1.0
         for z in order:
@@ -518,7 +521,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 if outside[1] <= 0:
                     outside = None
         # 7. in-flight effects
-        if kind == "passenger":
+        if kind in PAX_KINDS:
             for z in ("CabinPort", "CabinStarboard"):
                 if st[z] == "Holed":
                     r.effects += AIR_LEAK_PER_S
@@ -552,7 +555,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     r.near_mood = min(counted, int(cfg["Field.NearMissMoodCap"]))
     r.ride = (field_on and OPT["ride"] and contacts == 0 and counted >= cfg["Field.ThrillRideMinNearMisses"]
               and not r.towed)
-    if kind == "passenger":
+    if kind in PAX_KINDS:
         r.mood_all += cfg["Delta.NearMiss"] * r.near_mood + (cfg["Delta.ThrillRide"] if r.ride else 0.0)
 
     # Docking (F7)
@@ -571,7 +574,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 r.effects += KICK_COST[kind]
         else:
             r.dock_fee += cfg["AssistedDockingFee"]
-        if kind == "cargo" and st["CargoHold"] == "Holed" and crates:
+        if kind in CARGO_KINDS and st["CargoHold"] == "Holed" and crates:
             for i, c in enumerate(crates):
                 if c.outcome != "delivered" or c.damaged:
                     continue
@@ -588,7 +591,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     r.hull = max(0.0, hull())
     r.states = dict(st)
     r.fires = len(fire)
-    if kind == "passenger":
+    if kind in PAX_KINDS:
         r.effects += used["ps"] * SERVICE_COST_PER_PS
     r.total = r.repair + r.dock_fee + r.late_arrival + r.effects
     return r
@@ -778,8 +781,6 @@ def main():
         PILOT_THREAT_SCALE = args.pilot_scale
     if args.near_scale is not None:
         NEAR_SCALE = args.near_scale
-    for k in PILOTS:
-        PILOTS[k] *= PILOT_THREAT_SCALE
     CRUISE_S["cargo"] = int(args.cargo_cruise if args.cargo_cruise is not None else cfg["Field.CruiseSecondsWithField"])
     CRUISE_S["passenger"] = int(max(cfg["CruiseSeconds.Passenger"], cfg["Field.CruiseSecondsWithField"]))
     CROSSER_SIZES["crew"] = CROSSER_SIZES["crew"][:int(cfg["Field.CrosserCount"])]
@@ -806,7 +807,7 @@ def main():
     ap_txt = (", ".join(f"{k} {v:.2f}" for k, v in HIT_P_AUTO.items()) if isinstance(HIT_P_AUTO, dict)
               else f"{HIT_P_AUTO:.2f} every size")
     print(f"AUTO contact chance per crosser: {ap_txt} | pilot hit chances x{PILOT_THREAT_SCALE:.2f} ("
-          + ", ".join(f"{k} {v:.3f}" for k, v in PILOTS.items()) + f") | near-miss chances x{NEAR_SCALE:.2f} | "
+          + ", ".join(f"{k} {v * PILOT_THREAT_SCALE:.3f}" for k, v in PILOTS.items()) + f") | near-miss chances x{NEAR_SCALE:.2f} | "
           f"late grace {cfg['LateArrivalGraceSeconds']:.0f} s + {cfg.get('LateArrivalGracePerHitSeconds', 0):.0f} s a hit")
     print("=" * 120)
 
@@ -814,7 +815,7 @@ def main():
     print("   glance = contacts inside the 1.5 s invulnerability (no damage); near = near misses after the 1 s cooldown;")
     print("   ride = share of fields with 'What a ride!' (0 contacts, 3+ near misses)")
     fstat = {}
-    pilots = [("AUTO", None)] + [(k, v) for k, v in PILOTS.items()]
+    pilots = [("AUTO", None)] + [(k, v * PILOT_THREAT_SCALE) for k, v in PILOTS.items()]
     for mode in ("cruise", "full", "crawl"):
         for name, sk in pilots:
             if name == "AUTO" and mode != "cruise":
@@ -916,7 +917,7 @@ def main():
     OPT["ride"] = not args.no_ride
     fired = [i for i, r in enumerate(rows_on) if r.dmg.ride]
     ride_val = (statistics.mean(rows_on[i].net - rows_off[i].net for i in fired) if fired else 0.0)
-    worse = dict(PROFILES["clean"]); worse["pilot_skill"] = PILOTS["decent"] * 1.5
+    worse = dict(PROFILES["clean"]); worse["pilot_skill"] = PILOTS["decent"] * PILOT_THREAT_SCALE * 1.5
     rows_w = run_layer(cfg, "passenger", "clean", worse, P, N, S, FC)
     s_on, s_w = summ(rows_on), summ(rows_w)
     per_hit = (s_w["dmg"] - s_on["dmg"]) / max(1e-9, s_w["fhits"] - s_on["fhits"])

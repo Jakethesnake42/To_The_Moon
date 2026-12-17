@@ -195,6 +195,11 @@ class Run:
     preflight_late: bool = False
     lost_bags: int = 0
     stamp_blockers: int = 0      # left behind, lost luggage, towed, fetched, jettisoned
+    # Kept for the mixed-run sim (mixed_sim.py), which shares Boarding, Pre-flight, the checks and the refuel with the hold
+    board_work: float = 0.0      # crew person-seconds x speed
+    last_seated: float = 0.0
+    thrown_fees: float = 0.0     # the cabin's own consequence (SEAT BELTS); the rest are the shared checks
+    shore_late: bool = False
 
     def fee(self, cat, v):
         self.fees[cat] = self.fees.get(cat, 0) + v
@@ -207,7 +212,7 @@ def clamp(m):
     return max(0.0, min(100.0, m))
 
 
-def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False):
+def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False, force_shore_late=False):
     n = int(cfg["PassengerCount"])
     moods = not stage7
     if players == 1:
@@ -271,6 +276,7 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
         else:
             owner_bag_loose = False
         BAG_LOOSE[j] = owner_bag_loose
+    r.board_work, r.last_seated = work * p["speed"], last_seated
     t = max(last_seated, work * p["speed"] / neff) + BOARDING_OVERHEAD + chaos("board")
     if t > cfg["BoardingSeconds"] * tm:
         r.fee("Late fees", cfg["BoardingLateFee"])
@@ -307,6 +313,7 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
             x.tumbles += 1
             if not belts_true and not x.thrown_charged:
                 cons += cfg["ThrownFromSeatFee"]
+                r.thrown_fees += cfg["ThrownFromSeatFee"]
                 x.thrown_charged = True
             if rng.random(f"rebuckle.{id_of(pax, x)}") < p["rebuckle"]:
                 x.belted = True               # led back and buckled in Cruise
@@ -434,7 +441,8 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
         gain_full = min(cfg["Delta.ShoreLeaveCap"],
                         cfg["Delta.ShoreLeavePer10s"] * cfg["FreeTimeSeconds"] / 10)
         early = rng.random("recall_early") < p["recall_early"]
-        late = rng.random("shore_late") < p["shore_late"]
+        late = rng.random("shore_late") < p["shore_late"] or force_shore_late
+        r.shore_late = late
         if late:
             r.fee("Late fees", cfg["ShoreLeaveLateFee"])
         live = [x for x in aboard if x.status == "aboard"]
