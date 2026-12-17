@@ -49,8 +49,9 @@ ZONE_WEIGHTS = {"Nose": 0.24, "CabinPort": 0.12, "CabinStarboard": 0.12, "CargoH
 
 # Timeline (seconds from Cruise start). Cargo: Cruise 45, In-flight Events 1, Arrival to the clamps 14.
 # Passenger: Cruise 120, In-flight Events 30 (the blowout on half the runs keeps the crew busy ~20 s), Arrival 14.
-CRUISE_S = {"cargo": 90, "passenger": 120}   # cargo: 45 in the build today; 90 recommended for a leg with a field
-EVENTS_S = {"cargo": 1, "passenger": 30}
+CRUISE_S = {"cargo": 90, "passenger": 120, "mixed": 120}   # cargo: 45 in the build today; 90 for a leg with a field
+EVENTS_S = {"cargo": 1, "passenger": 30, "mixed": 30}         # mixed runs fly the passenger timeline (mixed_sim.py)
+PAX_KINDS, CARGO_KINDS = ("passenger", "mixed"), ("cargo", "mixed")
 ARRIVAL_S = 14
 BLOWOUT_BUSY = (5, 25)        # seconds into In-flight Events with no repair work on a blowout run
 CRAWL_EXTRA_S = 60            # "crawl to buy repair time": a slow leg adds this much
@@ -66,7 +67,7 @@ OUT_JOB_S = {"rivet": 20, "dent": 15, "part": 25}   # rivet a plate over a patch
 AIR_LEAK_PER_S = 1.2          # passenger: per unpatched cabin hole per second (about -1 mood per passenger per 10 s)
 CABIN_FIRE_PER_S = 3.0        # passenger: per burning cabin zone per second (smoke, panic)
 HOLD_LOOSE_P, LOOSE_DAMAGE_P = 0.25, 0.30   # cargo: an unpatched hold hole pops tie-downs: per crate at the docking brake
-KICK_COST = {"cargo": 40, "passenger": 30}  # a docking bump's kick: dents, spills, throws (on top of the fees)
+KICK_COST = {"cargo": 40, "passenger": 30, "mixed": 60}  # a docking bump's kick: dents, spills, throws (on top of the fees)
 SERVICE_COST_PER_PS = 1.0     # passenger: each person-second spent repairing in Cruise is a want not served (thorough
                               # vs "never serve a want" is worth ~220 a run in passenger_sim; this is the marginal value)
 
@@ -169,7 +170,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True):
     pilot_helps = rng.random("dmg.pilothelps") < p["pilot_helps"]
     eva_will = rng.random("dmg.eva") < p["eva"]
     eva_misjudge = rng.random("dmg.evamisjudge") >= p["eva_judgement"]
-    blowout = kind == "passenger" and rng.random("dmg.blowout") < 0.5
+    blowout = kind in PAX_KINDS and rng.random("dmg.blowout") < 0.5
     spotter = flying and players >= 3
 
     rocks = []
@@ -238,7 +239,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True):
         if outside is not None:
             workers -= 1
         workers = max(workers, 0.0)
-        if kind == "passenger" and t < cruise_end:
+        if kind in PAX_KINDS and t < cruise_end:
             workers *= (1.0 - p["service"])
         if blowout and cruise_end + BLOWOUT_BUSY[0] <= t < cruise_end + BLOWOUT_BUSY[1]:
             workers = 0.0
@@ -254,7 +255,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True):
             fire_decision[z][2] = prog + use
             if fire_decision[z][2] >= FIRE_PS - 1e-9:
                 del fire[z]
-        order = (["CabinPort", "CabinStarboard", "EngineBay", "Nose", "CargoHold"] if kind == "passenger"
+        order = (["CabinPort", "CabinStarboard", "EngineBay", "Nose", "CargoHold"] if kind in PAX_KINDS
                  else ["CargoHold", "EngineBay", "CabinPort", "CabinStarboard", "Nose"])
         slow = SOLO_PATCH_SLOW if workers < 2 else 1.0
         for z in order:
@@ -319,7 +320,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True):
                 if outside[1] <= 0:
                     outside = None
         # 7. in-flight effects
-        if kind == "passenger":
+        if kind in PAX_KINDS:
             for z in ("CabinPort", "CabinStarboard"):
                 if st[z] == "Holed":
                     r.effects += AIR_LEAK_PER_S
@@ -350,7 +351,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True):
                 r.effects += KICK_COST[kind]
         else:
             r.dock_fee += cfg["AssistedDockingFee"]
-        if kind == "cargo" and st["CargoHold"] == "Holed" and crates:
+        if kind in CARGO_KINDS and st["CargoHold"] == "Holed" and crates:
             for i, c in enumerate(crates):
                 if c.outcome != "delivered" or c.damaged:
                     continue
@@ -365,7 +366,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True):
     r.hull = max(0.0, hull())
     r.states = dict(st)
     r.fires = len(fire)
-    if kind == "passenger":
+    if kind in PAX_KINDS:
         r.effects += used["ps"] * SERVICE_COST_PER_PS
     r.total = r.repair + r.dock_fee + r.late_arrival + r.effects
     return r

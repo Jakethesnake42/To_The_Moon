@@ -4,7 +4,8 @@ The business side of To the Moon: what Gopher Spacelines pays the crew, what it 
 economy-designer.
 
 **Status: milestone 3 numbers set; milestone 4 passenger numbers set; milestone 4F ship damage numbers set (16 Dec
-2026, see "Ship damage").** Covers one cargo run ("Depot
+2026, see "Ship damage"); milestone 5 mixed-run numbers set and a balance pass over every run type (17 Dec 2026, see
+"Balance pass and mixed runs").** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -25,6 +26,8 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search. Reads both CSVs. Exit code 1 if a rule fails. |
 | `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival. Same columns as the milestone 3 file. |
 | `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one asteroid field, fires, inside and outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. |
+| `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
+| `Tools/EconomySim/mixed_sim.py` | Plays the cargo and passenger sims with the same seeds and merges them into one mixed run (one boarding clock, one checklist, the turnaround, one refuel, one bill), with the damage layer on top. Reads all four CSVs. Exit code 1 if a mixed-run rule (`M` numbers) fails. |
 
 **`Milestone3_Economy.csv` columns (keep stable; add columns at the end only):**
 
@@ -207,9 +210,8 @@ Physics failure is the game, so a bad launch must hurt without ending anything:
   a careful crew can suffer is dents (half pay) and late stamps. Only skipped checks open the door to the big losses.
   In the sim a clean crew's worst 10% still nets 1,866 or more; a clean crew lost money in 5 of 20,000 runs, every
   one a run where it skipped both the straps and the door and lost crates out the door.
-- **Milestone 5 recommendation:** when money persists, never let a run take the bank below zero by more than one
-  contract's best net, and offer a "Gibby's Easy Credit" advance at a silly interest line on the next bill, rather than
-  a game over. That is Jake's open question (debt or floor); this is a recommendation, not a decision.
+- **Milestone 5 (decided 17 Dec 2026, see "Other decisions in this pass", 4):** no game over. The bank can go below
+  zero, floored at -2,500, with a silly "Easy Credit interest" line on each statement while in debt.
 
 ## Co-op scaling (1-4 players)
 
@@ -246,6 +248,7 @@ python Tools/EconomySim/passenger_sim.py --stage7  # only what stage 7 builds: n
 python Tools/EconomySim/damage_sim.py              # ship damage on both runs, 2 players, 10,000 runs per row (~4 min)
 python Tools/EconomySim/damage_sim.py --cargo-cruise 45   # today's 45 s cargo Cruise (fails D6, D12, D12b; see "Ship damage")
 python Tools/EconomySim/damage_sim.py --players 1 --runs 4000   # or 4; --field-chance 0.5 for a field on half the runs
+python Tools/EconomySim/mixed_sim.py               # mixed run, 2 players, damage on, 10,000 runs (~4 min); --players 1/4, --no-damage
 ```
 
 **What it models.** Each run plays Boarding, Pre-flight Checks, Launch and flight, Cargo Unload and Refuel for one crew,
@@ -929,6 +932,151 @@ cargo Cruise length for a leg with a field (recommended 90 s), and confirm the l
 
 **editor-operator:** nothing yet (no assets carry these numbers). If a `UMissionTemplate` asset is made, copy the CSV.
 
+## Balance pass and mixed runs (17 Dec 2026)
+
+A pass over every money number on every run type, and the numbers for mixed runs (`Docs/MixedRuns_Plan.md`, stage 14).
+Every decision here is **Decided by Claude while Jake was away (17 Dec 2026)** unless it says otherwise.
+
+### What was checked, and the result
+
+- **All four sims pass every rule** (cargo `R`, passenger `P`, damage `D`, mixed `M`) with 1, 2 and 4 players. The
+  cargo, passenger and damage sims print exactly what they printed on 16 Dec: the changes to them only add hooks for
+  the mixed sim.
+- **The built code matches the data files**, with two known gaps that are planned, not drift:
+  `TTMMissionTemplateDefaults::ShoreLeaveLateFee` is still 500 (the CSV's 200 lands with stage 13), and
+  `CruiseAutoAdvanceSeconds` is still 45 s (see decision 2 below).
+- **No single-run number changes.** The numbers in testing (a clean cargo run nets 2,850 with both bonuses; the
+  pre-flight late fee is 150; crate forfeits 300-500; repairs 50-550 a zone; the tow 4,500; Quick turnaround +200) do
+  what the design rules ask. A chaotic crew losing money is intended (rule 10): see decision 4 for what that means once
+  money persists.
+
+**Every run type, 2 players, with the ship damage layer** (mean net; loss = share of runs that lose money):
+
+| Crew | Cargo | Passenger | Mixed | Mixed per minute (cargo / passenger) |
+| --- | --- | --- | --- | --- |
+| Clean | 2,343 (0% loss, 68% EXEMPLARY) | 2,536 (0%, 84%) | 4,114 (0%, 82%) | 249 (213 / 169) |
+| Sloppy | 987 (13%) | 618 (26%) | 1,765 (8%) | 107 (90 / 41) |
+| Chaotic | -968 (75%) | -2,200 (94%) | -1,776 (85%) | -108 (-88 / -147) |
+
+Per minute uses guessed run lengths (cargo 11 min, passenger 15, mixed 16.5); replace with playtest times.
+
+### Mixed runs: the business model
+
+A mixed contract carries **4 passengers and 3 crates** (the sim uses Small, Fragile and Heavy: one quick, one careful and
+the Fragile as the fretting passenger's crate, one co-lift), as the plan says. It is one run with one bill:
+
+- **Pay** = (delivery pay + fares) x the **Combo Saver rate 0.85** ("Gibby's Combo Saver: book freight and seats
+  together, save 15%!"). A clean Fine run grosses 5,600 x 0.85 = 4,760.
+- **Best possible net** = 4,760 - one full fill 600 = **4,160**, 1.66x a single run's 2,500 (the plan's target: about
+  1.6x).
+- **One boarding window (210 s), one checklist (six checks), one launch slot (90 s), one refuel, one fuel bill.** Each
+  shared clock is one late fee. Each check keeps its own consequence (once, not once per half).
+- **The turnaround:** the dock clock (240 s, unload late fee 250) and the shore leave timer (300 s, late fee 200) run
+  side by side; the pump is open. The pump slot (120 s, 100) starts with the Refuel phase, so fuel pumped during the
+  turnaround is free time.
+- **Bonuses:** "By the book" 150 (all six checks signed, launched on time), Quick turnaround 200 (every crate intact
+  with 60 s left on the dock clock), rescue and bounty as on passenger runs. Happy passengers pay x1.1, as always.
+- **Stamp:** EXEMPLARY at 0.85 of 4,160 with nothing lost, left, towed or fetched on either side; ADEQUATE at 0.25.
+- **The crate owner** (the plan's twist 1): no new money. Their Furious when their crate arrives Damaged is the normal
+  Furious fare (x0.3), as the plan asks.
+- **Solo:** the 2 + 2 contract (Carry-on and Suitcase passengers, Small and Fragile crates) at **x1.1 instead of
+  x0.85**: best net 2,535, like a single run. The board marks it "CREW OF 2+ RECOMMENDED" (plan).
+
+**Numbers** (`Data/Milestone5_Mixed.csv`):
+
+| Number | Value | Why |
+| --- | --- | --- |
+| Combo Saver rate (`ContractPayMultiplier` on the mixed template) | **0.85** | At full pay (x1.0) a clean mixed run netted 5,480, 56% more per minute than cargo and more than a cargo run plus a passenger run; it would make both single runs pointless once mixed unlocks. 0.85 puts the best net at 1.66x a single run and the clean pay per minute 17% above cargo and 47% above passenger runs: the best pay, not the only pay. 0.8 also works (4,360 best, 4 points less per minute). |
+| Mixed boarding window | **210 s** (plan placeholder 240) | Three crates and four bags with a pair: 240 s was never late for a clean crew and only 9% for a chaotic one, which is not "tight on purpose". At 210 s: clean 0%, sloppy 5%, chaotic 18%. 200 s also works (clean 1%, chaotic 24%). Solo x1.25 (262 s) is never the problem: on the 2 + 2 contract solo boarding is late 0-2%. |
+| Mixed boarding late fee | **250** | The boarding fee, unchanged: one fee for the one window. |
+| Mixed launch slot | **90 s / 150** | Unchanged: SEAT BELTS adds about 6 s of work; a clean pair is late 1% of the time. |
+| Solo contract rate | **x1.1** | At x0.85 a solo 2 + 2 contract (best 1,822) left a sloppy solo crew losing money in 46% of runs; at x1.0, 34%. At x1.1 (best 2,535): sloppy solo 27%, clean solo 2,391, still well under a pair's 4,114 ("possible, never optimal"). |
+| Oversize luggage fee (Should, 14d) | **150**, a pay line | The passenger pays it at the bag drop; paid when the item reaches the pick-up pallet, x0.5 Damaged, x0.8 Late (it is a crate in every rule). |
+| Oversize forfeit / declared value | **400 / 500** | Left behind costs like the Trunk (400, above the boarding late fee); lost overboard 500, above the Trunk's 450 (it is the biggest bag). |
+
+### Mixed runs: sim results (2 players, 10,000 runs, damage on)
+
+| Crew | Mean | p10 | p90 | Loss | EXEMPLARY | ADEQUATE | SEE ME |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Clean | 4,114 | 3,435 | 4,675 | 0% | 82% | 18% | 0% |
+| Sloppy | 1,765 | 209 | 3,162 | 8% | 4% | 71% | 25% |
+| Chaotic | -1,776 | -4,025 | 370 | 85% | 0% | 4% | 96% |
+
+Crew size (mean net): clean 2,391 / 4,112 / 4,116 (1 / 2 / 4 players); sloppy 550 / 1,765 / 1,763; chaotic -1,890 /
+-1,725 / -1,739. Late on the shared clocks, clean pair: boarding 0%, checks 1%, shore leave 5%.
+
+Strategies (a clean pair that always takes one shortcut): every one loses to doing every job. The closest is "throw
+every crate and bag" (3,675 against 4,112; beats it in 0.1% of runs); leaving the Heavy (2,506) or the last passenger
+(2,930) to beat the clocks never pays, and doing both (1,324) is the worst of the plain shortcuts. Skipping every check
+(490, 32% loss) is the mixed run's big mistake, as on the single runs.
+
+**Rules (`M` numbers):** M1 best net at least 1.5x a single run; M2 the best pay per minute of the three for a clean
+crew; M3 clean crews mostly EXEMPLARY; M4 sloppy crews profit, loss in under a third of runs (solo included); M5-M6
+chaotic crews lose more on a mixed run than on cargo; M7 the shared clocks are tight but fair; M8-M10 no shortcut pays;
+M11 pay does not scale with crew size; M12 solo is possible, never optimal; M13 splitting gives 3-4 players the
+shortest turnaround at no money cost. All pass with 1, 2 and 4 players.
+
+### The split at the turnaround (the plan's money target 3)
+
+The plan asks that a 2-player crew that splits at the turnaround nets more than one that sticks together. **Money
+cannot make that true, and should not try:**
+- The plan's own 2-player split is "both unload first, then one rounds up while the other refuels". Together is "both
+  unload, both round up, both refuel". They end within a few seconds of each other (226 s against 220 s in the sim) and
+  net the same (4,112 against 4,129): one refueller alone is on the clip at half flow, which eats the time the split
+  saves, and no clock runs out either way.
+- Tightening a clock does not help: whatever forces the pair to hurry hurts both plans alike.
+- **With 3-4 players splitting does win, in time:** 150 s against 186 s with 4 players (two unload, one rounds up, one
+  refuels), at the same money. In milestone 5 time is money (more runs per session).
+- **For game-designer** (a design lever, not a number): if the split should matter for pairs too, give the lounge a
+  reason to be watched after the horn, for example a passenger left unwatched for 30 s wanders to the far attraction
+  (a fetch risk). The 3-player split in the plan ("one minds the lounge and later the pump") is slower than letting the
+  two unloaders refuel together at full flow (266 s against 192 s): suggest the pair takes the pump.
+
+### Other decisions in this pass
+
+1. **EVA (`Docs/EVA_Plan.md`) needs no new money lines: confirmed.** A planned EVA stays free; any unclip outside
+   counts as adrift and bills the spacewalk report (150) every time. That is the 16 Dec rule ("adrift: blown out,
+   jettisoned, a cut or unclipped tether"), and it keeps the Human Cannonball dare honest.
+2. **Cargo Cruise 90 s on a leg with an asteroid field, and the late arrival fee (150, 20 s grace): both decided yes**
+   (the two "still open" ship damage items of 16 Dec; the MixedRuns plan already treats the 90 s rule as accepted).
+   gameplay-coder: `CruiseAutoAdvanceSeconds` 45 → 90 when the template has a field; F7: bill `LateArrivalFee`.
+3. **Sloppy crews earning less on passenger runs than on cargo: accepted.** Passenger runs are the careful crew's
+   contract, cargo the forgiving one, and mixed the one that pays best for crews who can do both. A sloppy pair earns
+   618 on a passenger run, 987 on cargo and 1,765 on a mixed run, and loses money in about a quarter of passenger runs
+   (a third solo). Giving cargo runs their own events (Roadmap: "survive two events") would narrow it; nothing to change in
+   the numbers.
+4. **When money persists (milestone 5), no game over: Gibby's Easy Credit.** A chaotic crew loses 900-2,200 a run on
+   average, which is fine for one results screen and a dead end for a bank. The bank can go below zero and the crew
+   can always take a contract. While in debt each statement adds an "Easy Credit interest" line (10% of the debt, at
+   least 50) and the shop is closed. The debt is floored at -2,500 (one contract's best net): Gibby writes off the rest
+   ("Gibby forgives. Gibby never forgets."), so a bad streak never digs a hole one clean run can't climb out of. This
+   answers Jake's open question (debt or floor): both.
+5. **Pay per minute is the milestone 5 yardstick.** With the guessed run lengths a clean pair earns 213 a minute on
+   cargo, 169 on passenger runs and 249 on mixed runs. When playtests time the runs, price the passenger contracts on
+   the board so a clean crew earns about what cargo pays per minute (today that would be `ContractPayMultiplier` about
+   1.2 on passenger contracts), so all three contracts are worth taking.
+6. **Side gigs (`Docs/SideGigs_Plan.md`): checked against the run economy only.** Gibby Bucks are a separate personal
+   currency, so the gig rewards (100-200 GB), fines (50 / 25) and the owned-cosmetic refund (100 GB) cannot move team
+   money. The team-side costs are what matter: the two fixed lines ("Fuel: unexplained burn" 100, "Depot: missing
+   property" 100) sit at the size of the pump slot fee, a nuisance, and the team cost cap (10% of the contract's best
+   net: 250 on a single run, 416 on a mixed run) keeps a gig from costing more than one or two late fees. Keep both.
+   Gibby Bucks prices for cosmetics come with the reward loop.
+
+### What has to change in the game
+
+**gameplay-coder (stage 14b, the mixed template):** `ContractPayMultiplier` 0.85 on the mixed template (x1.1 when the
+contract is the solo one), Boarding 210 s / 250, Pre-flight Checks 90 s / 150, CargoUnload 240 s / 250 as the
+turnaround with shore leave 300 s / 200 in parallel, Refuel 120 s / 100 after it. Payout: one statement, best possible
+net = (full delivery pay + full Fine fares) x the multiplier - the full fill; EXEMPLARY blocked by anything lost, left,
+towed or fetched on either side. **Stage 14d:** `DA_CrateType_Oversize*` with DeliveryPay 150, ForfeitFee 400,
+DeclaredValue 500, `bIsLuggage` off (it is unloaded and paid like a crate).
+
+**Already planned elsewhere:** stage 13 `ShoreLeaveLateFee` 500 → 200; Cruise 90 s on a leg with a field; F7 late
+arrival fee.
+
+**game-designer:** `Docs/MixedRuns_Plan.md` placeholders now have numbers (boarding 210 s, Combo Saver 0.85, solo x1.1,
+oversize 150 / 400 / 500); money target 3 (the split) is answered above with a design lever.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -976,17 +1124,26 @@ Ship damage (milestone 4F), also decided by Claude while Jake was away (16 Dec 2
 20. **AUTO docking 100, a docking bump 150** plus a nose hit, so learning to dock pays and ramming never does.
 21. **A planned EVA is free** (no spacewalk report, no airlock recharge); dents can be banged out from outside.
 
-Still open for Jake (ship damage):
-- **Cargo Cruise 45 s → about 90 s on a leg with an asteroid field?** At 45 s nobody has time to go outside on a cargo
-  run (game-designer's call; the numbers above assume 90).
-- **A late arrival fee (150, 20 s grace)** so crawling to buy repair time is not free (Should, F7).
-
-Still open for Jake (passenger runs):
-- **Sloppy crews still earn less on passenger runs than on cargo** (934 vs 1,310, with the blowout now on about half of
-  the runs, confirmed 16 Dec 2026). Accept it (passenger runs are for careful crews), or give cargo runs events too?
+Balance pass and mixed runs (17 Dec 2026), also decided by Claude while Jake was away:
+22. **No single-run number changes:** every cargo, passenger and damage rule still passes; the fees and payouts in
+    testing (clean cargo 2,850, launch slot fee 150, tow 4,500, Quick turnaround 200) stay.
+23. **Mixed runs pay the Combo Saver rate, x0.85:** best net 4,160 (1.66x a single run), the best pay per minute for a
+    clean crew (249 against 213 on cargo) without making the single runs pointless.
+24. **Mixed boarding window 210 s** (the plan's placeholder was 240 s, which was never late for anyone careful).
+25. **A solo mixed contract (2 + 2) pays x1.1** (best 2,535, like a single run), so a sloppy solo crew loses money in
+    27% of runs instead of 46%.
+26. **Oversize luggage:** a 150 pay line; left behind 400, lost overboard 500.
+27. **Splitting at the turnaround is a time win for 3-4 players, not a money rule:** for a pair, split and together end
+    within seconds and net the same. If it should matter for pairs, the lounge needs a design reason to be watched.
+28. **Cargo Cruise 90 s on a leg with a field, and the late arrival fee 150 (20 s grace): yes.**
+29. **Sloppy crews earn less on passenger runs than on cargo: accepted** (passenger runs are for careful crews; mixed
+    runs pay sloppy pairs best).
+30. **Money persists in milestone 5 with no game over:** debt allowed, floored at -2,500, with an Easy Credit interest
+    line while in debt.
+31. **EVA needs no new money lines** (any unclip outside bills the spacewalk report); **side gig team costs are fine**
+    (two 100 lines, capped at 10% of the best net).
 
 Still open for Jake:
-- **Money name** on the bill (the code says "credits").
-- **Debt or a floor** when money persists in milestone 5 (recommendation above: a capped advance, never a game over).
+- **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).
 - **Timers for 2 players** may be loose: the sim (with guessed carry times) finds a clean pair almost never late. If
   playtests agree, game-designer could shorten boarding to about 150 s; the fees above stay valid either way.
