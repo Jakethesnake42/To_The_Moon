@@ -3,10 +3,15 @@
 #include "Damage/ShipZoneActors.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Flight/FlightDeckAssets.h"
+#include "Repair/RepairSfxSubsystem.h"
+#include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/CollisionProfile.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
 
@@ -45,6 +50,15 @@ namespace TTMShipZoneActorsLocal
 
 	/** NS_Sparks' rate parameter (the brief's user param "Rate"). */
 	const FName ZoneSparksRateParam(TEXT("User.Rate"));
+
+	/** NS_Zap's target (the smacker's chest, world space). */
+	const FName ZoneZapTargetParam(TEXT("User.Target"));
+
+	/** F5.7 placeholder splice plate (a flat cube 44 x 12 x 1 cm on the rail) while SM_Zone_TieDown_Bolted is missing. */
+	const FTransform ZoneBoltedPlaceholder(FQuat::Identity, FVector(0.0f, 0.0f, 3.5f), FVector(0.44f, 0.12f, 0.01f));
+
+	/** F5.5 placeholder tape over the windshield hole (a flat cube 40 x 40 cm, 1 cm in front of it). */
+	const FTransform ZoneTapeCoverPlaceholder(FQuat::Identity, FVector(1.0f, 0.0f, 0.0f), FVector(0.005f, 0.4f, 0.4f));
 
 	/** The label stencil's ink (Docs/ArtStyle.md Ink) and size (cap 4 cm). */
 	const FColor ZoneLabelInk(0x1E, 0x22, 0x2B);
@@ -85,10 +99,15 @@ AShipWallZoneActor::AShipWallZoneActor()
 	WallScorch = MakeVisualPart(TEXT("WallScorch"), DadoVent);
 	FloorScorch = MakeVisualPart(TEXT("FloorScorch"), DadoVent);
 	PoppedTieDown = MakeVisualPart(TEXT("PoppedTieDown"), Root);
-	for (UStaticMeshComponent* Part : { Panel.Get(), DadoVent.Get(), WallScorch.Get(), FloorScorch.Get(), PoppedTieDown.Get() })
+	TapeFlap = MakeVisualPart(TEXT("TapeFlap"), Panel);
+	BoltedTieDown = MakeVisualPart(TEXT("BoltedTieDown"), Root);
+	for (UStaticMeshComponent* Part : { Panel.Get(), DadoVent.Get(), WallScorch.Get(), FloorScorch.Get(), PoppedTieDown.Get(), TapeFlap.Get(), BoltedTieDown.Get() })
 	{
 		ZoneSetMovable(Part);
 	}
+	TapeFlap->SetCastShadow(false);
+	TapeFlap->SetVisibility(false);
+	BoltedTieDown->SetVisibility(false);
 
 	Label = CreateDefaultSubobject<UTextRenderComponent>(TEXT("Label"));
 	Label->SetupAttachment(Panel);
@@ -112,6 +131,9 @@ AShipWallZoneActor::AShipWallZoneActor()
 	WallScorchMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Decal_Scorch_Wall")));
 	FloorScorchMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Decal_Scorch_Floor")));
 	PoppedTieDownMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_TieDown_Popped")));
+	PanelTapedMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_WallPanel_Taped")));
+	TapeFlapMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_TapeFlap")));
+	BoltedTieDownMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_TieDown_Bolted")));
 	HissSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_Hiss")));
 	FireSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_Fire_Small")));
 }
@@ -145,6 +167,14 @@ void AShipWallZoneActor::LoadArt()
 	AttachToSocketOr(Label, Panel, ZoneSocketLabel, ZoneWallLabelFallback);
 	PoppedTieDown->SetRelativeTransform(TieDownRelative);
 
+	// F5d: the taped panel, the flap and the bolted rail (BasicShapes cubes while the flap and the splice plate are missing)
+	TapedPanel = TTMFlightDeckAssets::LoadMeshIfPresent(PanelTapedMesh);
+	UStaticMesh* FlapMesh = TTMFlightDeckAssets::LoadMeshIfPresent(TapeFlapMesh);
+	TapeFlap->SetStaticMesh(FlapMesh ? FlapMesh : PlaceholderCube.Get());
+	UStaticMesh* BoltedMesh = TTMFlightDeckAssets::LoadMeshIfPresent(BoltedTieDownMesh);
+	BoltedTieDown->SetStaticMesh(BoltedMesh ? BoltedMesh : PlaceholderCube.Get());
+	BoltedTieDown->SetRelativeTransform(BoltedMesh ? TieDownRelative : ZoneBoltedPlaceholder * TieDownRelative);
+
 	Label->SetText(LabelText.IsEmpty() ? ZoneDefaultLabel(Zone) : LabelText);
 }
 
@@ -158,7 +188,14 @@ void AShipWallZoneActor::ApplyZoneVisual(const FShipZoneNetState& State, bool bI
 	{
 		PanelMesh = PanelMeshes[0];	// a state mesh not imported yet: keep the intact panel
 	}
+	// F5.5: a taped hole (still Holed) shows the taped panel and its loose flap
+	const bool bTapedHole = State.State == EShipZoneState::Holed && GetRepairShown().bTaped;
+	if (bTapedHole && TapedPanel)
+	{
+		PanelMesh = TapedPanel;
+	}
 	ShowMesh(Panel, PanelMesh);
+	PlaceTapeFlap(TapeFlap, Panel, bTapedHole && TapedPanel != nullptr, false, ZoneWallHoleFallback);
 
 	// The cabins' fire source; the hold has no vent and never burns
 	const bool bCabin = ShipDamage::CanZoneBurn(Zone);
@@ -166,19 +203,110 @@ void AShipWallZoneActor::ApplyZoneVisual(const FShipZoneNetState& State, bool bI
 	WallScorch->SetVisibility(bCabin && State.bScorched && WallScorch->GetStaticMesh() != nullptr);
 	FloorScorch->SetVisibility(bCabin && State.bScorched && !State.bOnFire && FloorScorch->GetStaticMesh() != nullptr);
 
-	// The popped tie-down (cargo level hold): shown with collision once the hold is Holed, so crates catch on it
-	const bool bShowTieDown = bUsePoppedTieDown && PoppedTieDown->GetStaticMesh() != nullptr
-		&& State.State == EShipZoneState::Holed;
+	// F5.7: the popped tie-down (cargo level hold) follows the repair component's rail flags, not the zone state. Its
+	// collision follows bRailSolid: the server turns it on once nothing overlaps it (so it never appears inside a crate),
+	// and every machine obeys the same flag, so no player is corrected by a wall only one machine has.
+	const bool bRail = UsesPoppedTieDown();
+	const bool bShowTieDown = bRail && GetRepairShown().bRailPopped && PoppedTieDown->GetStaticMesh() != nullptr;
 	PoppedTieDown->SetVisibility(bShowTieDown);
-	PoppedTieDown->SetCollisionProfileName(bShowTieDown ? UCollisionProfile::BlockAll_ProfileName : UCollisionProfile::NoCollision_ProfileName);
+	SetTieDownCollision(bShowTieDown && GetRepairShown().bRailSolid);
+	BoltedTieDown->SetVisibility(bRail && GetRepairShown().bRailBolted && BoltedTieDown->GetStaticMesh() != nullptr);
 
-	SetEffect(HissFx, HissSystem, Panel, ZoneSocketHole, ZoneWallHoleFallback, FTransform::Identity, State.State == EShipZoneState::Holed);
+	// F5c: the hiss only while air goes out (not over a plate, tape or a plug); F5.5: it creeps back as the tape lets go
+	// F5 art pass: NS_Hiss "User.Mode" 1 = the leak, 2 = only the edge whistle (a plug, a seated plate, the tape's last
+	// seconds)
+	const int32 HissMode = GetRepairShown().HissMode;
+	ApplyHissMode(SetEffect(HissFx, HissSystem, Panel, ZoneSocketHole, ZoneWallHoleFallback, FTransform::Identity,
+		State.State == EShipZoneState::Holed && HissMode != 0), HissMode);
 	SetEffect(FireFx, FireSystem, DadoVent, ZoneSocketFire, ZoneVentFireFallback, FTransform(FVector(26.0f, 0.0f, 0.0f)), bCabin && State.bOnFire);	// 26 cm out from the vent so the back flames clear the wall (art round 2)
 }
 
 FTransform AShipWallZoneActor::GetHoleWorldTransform() const
 {
 	return GetSocketOr(Panel, TTMShipZoneActorsLocal::ZoneSocketHole, TTMShipZoneActorsLocal::ZoneWallHoleFallback);
+}
+
+FTransform AShipWallZoneActor::GetPatchSeatWorldTransform() const
+{
+	static const FName PatchSeatSocket(TEXT("PatchSeat"));
+	return Panel && Panel->DoesSocketExist(PatchSeatSocket) ? Panel->GetSocketTransform(PatchSeatSocket, RTS_World) : GetHoleWorldTransform();
+}
+
+void AShipWallZoneActor::SetTieDownCollision(bool bOn)
+{
+	if (!PoppedTieDown || bTieDownCollisionOn == bOn)
+	{
+		return;
+	}
+	bTieDownCollisionOn = bOn;
+	if (bOn)
+	{
+		// A bump crates and boots catch on; the Use trace and the camera go through to the tie-down point's ring
+		PoppedTieDown->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+		PoppedTieDown->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+		PoppedTieDown->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	}
+	else
+	{
+		PoppedTieDown->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+	}
+}
+
+void AShipWallZoneActor::AnimateVisual(float DeltaSeconds)
+{
+	AnimateTapeFlap(TapeFlap, DeltaSeconds);
+}
+
+bool AShipWallZoneActor::IsPoppedTieDownClear() const
+{
+	const UWorld* World = GetWorld();
+	if (!UsesPoppedTieDown() || !PoppedTieDown || !PoppedTieDown->GetStaticMesh() || !World)
+	{
+		return false;
+	}
+	const FBox Bounds = PoppedTieDown->Bounds.GetBox();
+	FCollisionObjectQueryParams Objects;
+	Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
+	Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+	Objects.AddObjectTypesToQuery(ECC_Pawn);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ZoneTieDownClear), false, this);
+	// Only things that physically collide hold it off (crates, players, passengers). Query-only boxes do not: the
+	// tie-down point's own Use box (a WorldDynamic box on the D-ring) would otherwise keep it off forever. (physics-netcode)
+	TArray<FOverlapResult> Overlaps;
+	World->OverlapMultiByObjectType(Overlaps, Bounds.GetCenter(), FQuat::Identity, Objects, FCollisionShape::MakeBox(Bounds.GetExtent()), Params);
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		const UPrimitiveComponent* Other = Overlap.GetComponent();
+		if (Other && CollisionEnabledHasPhysics(Other->GetCollisionEnabled()))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void AShipWallZoneActor::OnRepairShownChanged(const FTTMZoneRepairShown& Old, const FShipZoneNetState& State)
+{
+	Super::OnRepairShownChanged(Old, State);
+	if (!UsesPoppedTieDown())
+	{
+		return;
+	}
+	const FVector RailAt = GetTieDownWorldTransform().GetLocation();
+	if (!Old.bRailPopped && GetRepairShown().bRailPopped)
+	{
+		PlayKitSound(TEXT("StrapTwang"), RailAt);
+	}
+	else if (!Old.bRailBolted && GetRepairShown().bRailBolted)
+	{
+		PlayKitSound(TEXT("BoltClunk"), RailAt);
+	}
+}
+
+FTransform AShipWallZoneActor::GetFireWorldTransform() const
+{
+	// Same place as the fire effect (ApplyZoneVisual): the vent's Fire socket, 26 cm out
+	return FTransform(FVector(26.0f, 0.0f, 0.0f)) * GetSocketOr(DadoVent, TTMShipZoneActorsLocal::ZoneSocketFire, TTMShipZoneActorsLocal::ZoneVentFireFallback);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -212,6 +340,7 @@ AShipEngineBayZoneActor::AShipEngineBayZoneActor()
 	SparksSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_Sparks")));
 	SmokeSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_SmokeWisp")));
 	FireSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_Fire_Small")));
+	ZapSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_Zap")));
 }
 
 void AShipEngineBayZoneActor::LoadArt()
@@ -241,6 +370,16 @@ void AShipEngineBayZoneActor::ApplyZoneVisual(const FShipZoneNetState& State, bo
 	const bool bDented = State.State == EShipZoneState::Dented;
 	const bool bBroken = State.State == EShipZoneState::Holed;
 	const bool bPatched = State.State == EShipZoneState::Patched;
+	// F5.6: the wrench put the fuse back (sparks and smoke stop); the door stays open until "Shut the box"
+	const bool bFuseOut = bBroken && !GetRepairShown().bFuseIn;
+
+	// The door slams when the box is reset (Holed -> Patched), not on the first look
+	if (!bInstant && bLastBoxStateKnown && LastBoxState == EShipZoneState::Holed && bPatched)
+	{
+		PlayKitSound(TEXT("BoxDoorSlam"), GetHoleWorldTransform().GetLocation());
+	}
+	LastBoxState = State.State;
+	bLastBoxStateKnown = true;
 
 	// Door: shut, ajar (dented, patched), open (broken)
 	DoorTargetYaw = bBroken ? DoorOpenYawDeg : (bDented || bPatched) ? DoorAjarYawDeg : 0.0f;
@@ -250,8 +389,8 @@ void AShipEngineBayZoneActor::ApplyZoneVisual(const FShipZoneNetState& State, bo
 		AttachToSocketOr(JunctionDoor, JunctionBody, ZoneSocketDoor, ZoneBoxDoorFallback, FTransform(FRotator(0.0f, DoorYaw, 0.0f)));
 	}
 
-	// Fuse: popped out of its seat while broken
-	const FTransform FuseOffset = bBroken ? FTransform(FRotator(FusePopTiltDeg, 0.0f, 0.0f), FVector(0.0f, 0.0f, FusePopOutCm)) : FTransform::Identity;
+	// Fuse: popped out of its seat while broken (until the wrench reseats it)
+	const FTransform FuseOffset = bFuseOut ? FTransform(FRotator(FusePopTiltDeg, 0.0f, 0.0f), FVector(0.0f, 0.0f, FusePopOutCm)) : FTransform::Identity;
 	AttachToSocketOr(Fuse, JunctionBody, ZoneSocketFuse, ZoneBoxFuseFallback, FuseOffset);
 
 	// Scorch above the box: small once it has sparked, full once it has broken; stays for the mission (WorstState)
@@ -265,16 +404,31 @@ void AShipEngineBayZoneActor::ApplyZoneVisual(const FShipZoneNetState& State, bo
 	VentScorch->SetVisibility(State.bScorched && VentScorch->GetStaticMesh() != nullptr);
 	FloorScorch->SetVisibility(State.bScorched && !State.bOnFire && FloorScorch->GetStaticMesh() != nullptr);
 
-	if (UNiagaraComponent* Sparks = SetEffect(SparksFx, SparksSystem, JunctionBody, ZoneSocketSparks, ZoneBoxSparksFallback, FTransform::Identity, bDented || bBroken))
+	if (UNiagaraComponent* Sparks = SetEffect(SparksFx, SparksSystem, JunctionBody, ZoneSocketSparks, ZoneBoxSparksFallback, FTransform::Identity, bDented || bFuseOut))
 	{
-		Sparks->SetVariableFloat(ZoneSparksRateParam, bBroken ? SparksRateFast : SparksRateSlow);
+		Sparks->SetVariableFloat(ZoneSparksRateParam, bFuseOut ? SparksRateFast : SparksRateSlow);
 	}
-	SetEffect(SmokeFx, SmokeSystem, JunctionBody, ZoneSocketSmoke, ZoneBoxSmokeFallback, FTransform::Identity, bBroken);
+	if (IsGameWorldActor())
+	{
+		URepairSfxSubsystem::SetLoop(BoxSparksLoop, JunctionBody, ZoneSocketSparks, ZoneBoxSparksFallback.GetLocation(), TEXT("BoxSparks"),
+			bDented || bFuseOut, bFuseOut ? 1.0f : 0.6f);
+	}
+	SetEffect(SmokeFx, SmokeSystem, JunctionBody, ZoneSocketSmoke, ZoneBoxSmokeFallback, FTransform::Identity, bFuseOut);
 	SetEffect(FireFx, FireSystem, Panel, ZoneSocketFire, ZoneBayFireFallback, FTransform::Identity, State.bOnFire);
 }
 
 void AShipEngineBayZoneActor::AnimateVisual(float DeltaSeconds)
 {
+	using namespace TTMShipZoneActorsLocal;
+
+	// F5.6: every smack shakes the box a few millimetres
+	if (ShakeLeft > 0.0f)
+	{
+		ShakeLeft = FMath::Max(0.0f, ShakeLeft - DeltaSeconds);
+		const FVector Jiggle = ShakeLeft > 0.0f ? FMath::VRand() * SmackShakeCm : FVector::ZeroVector;
+		AttachToSocketOr(JunctionBody, Panel, ZoneSocketJunctionBox, ZoneBayBoxFallback, FTransform(Jiggle));
+	}
+
 	if (FMath::IsNearlyEqual(DoorYaw, DoorTargetYaw, 0.01f))
 	{
 		return;
@@ -285,9 +439,56 @@ void AShipEngineBayZoneActor::AnimateVisual(float DeltaSeconds)
 		FTransform(FRotator(0.0f, DoorYaw, 0.0f)));
 }
 
+void AShipEngineBayZoneActor::PlayBoxSmack(bool bWorked, bool bDented, const APawn* Smacker)
+{
+	using namespace TTMShipZoneActorsLocal;
+
+	const FTransform SparksAt = GetHoleWorldTransform();
+	ShakeLeft = SmackShakeSeconds;
+	PlayKitSound(TEXT("SmackThud"), SparksAt.GetLocation());
+	if (bWorked || bDented)
+	{
+		return;	// it worked: the state change snaps the fuse and door home; dented: "It's fine. Probably."
+	}
+	// ZAP: one flash and bolts toward the smacker (Starlight, never blue: Docs/Art/InsideRepairs_Brief.md call 4)
+	PlayKitSound(TEXT("Zap"), SparksAt.GetLocation());
+	if (UNiagaraComponent* Zap = SpawnKitFxOnce(ZapSystem, SparksAt))
+	{
+		const FVector Chest = Smacker ? Smacker->GetActorLocation() + FVector(0.0f, 0.0f, 30.0f) : SparksAt.GetLocation() + SparksAt.GetUnitAxis(EAxis::X) * 100.0f;
+		Zap->SetVariableVec3(ZoneZapTargetParam, Chest);
+	}
+}
+
+void AShipEngineBayZoneActor::OnRepairShownChanged(const FTTMZoneRepairShown& Old, const FShipZoneNetState& State)
+{
+	Super::OnRepairShownChanged(Old, State);
+	if (!Old.bFuseIn && GetRepairShown().bFuseIn)
+	{
+		PlayKitSound(TEXT("FuseClick"), GetHoleWorldTransform().GetLocation());
+	}
+}
+
+FTransform AShipEngineBayZoneActor::GetUseBoxWorldTransform(FVector& OutExtent) const
+{
+	// The whole junction box (its bounds, 5 cm bigger), so "Smack it" works wherever you hit it
+	if (JunctionBody && JunctionBody->GetStaticMesh())
+	{
+		const FBox Box = JunctionBody->Bounds.GetBox();
+		OutExtent = Box.GetExtent() + FVector(5.0f);
+		return FTransform(Box.GetCenter());
+	}
+	OutExtent = FVector(15.0f, 20.0f, 25.0f);
+	return FTransform(GetHoleWorldTransform().GetLocation());
+}
+
 FTransform AShipEngineBayZoneActor::GetHoleWorldTransform() const
 {
 	return GetSocketOr(JunctionBody, TTMShipZoneActorsLocal::ZoneSocketSparks, TTMShipZoneActorsLocal::ZoneBoxSparksFallback);
+}
+
+FTransform AShipEngineBayZoneActor::GetFireWorldTransform() const
+{
+	return GetSocketOr(Panel, TTMShipZoneActorsLocal::ZoneSocketFire, TTMShipZoneActorsLocal::ZoneBayFireFallback);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -305,9 +506,17 @@ AShipNoseZoneActor::AShipNoseZoneActor()
 	JunkTray = MakeVisualPart(TEXT("JunkTray"), Root);
 	JunkTape = MakeVisualPart(TEXT("JunkTape"), Root);
 	JunkFoil = MakeVisualPart(TEXT("JunkFoil"), Root);
-	for (UStaticMeshComponent* Part : { Cracked.Get(), Shattered.Get(), Patched.Get(), JunkTray.Get(), JunkTape.Get(), JunkFoil.Get() })
+	Taped = MakeVisualPart(TEXT("Taped"), Root);
+	TapeCover = MakeVisualPart(TEXT("TapeCover"), Root);
+	TapeFlap = MakeVisualPart(TEXT("TapeFlap"), Root);
+	for (UStaticMeshComponent* Part : { Cracked.Get(), Shattered.Get(), Patched.Get(), JunkTray.Get(), JunkTape.Get(), JunkFoil.Get(), Taped.Get(), TapeCover.Get(), TapeFlap.Get() })
 	{
 		TTMShipZoneActorsLocal::ZoneSetMovable(Part);
+	}
+	for (UStaticMeshComponent* Part : { Taped.Get(), TapeCover.Get(), TapeFlap.Get() })
+	{
+		Part->SetVisibility(false);
+		Part->SetCastShadow(false);
 	}
 
 	CrackedMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_Windshield_Cracked")));
@@ -316,6 +525,8 @@ AShipNoseZoneActor::AShipNoseZoneActor()
 	JunkTrayMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_Junk_Tray")));
 	JunkTapeMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_Junk_Tape")));
 	JunkFoilMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_Junk_Foil")));
+	TapedMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_Windshield_Taped")));
+	TapeFlapMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Zone_TapeFlap")));
 	HissSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_Hiss")));
 }
 
@@ -327,6 +538,10 @@ void AShipNoseZoneActor::LoadArt()
 	TTMFlightDeckAssets::ApplyMesh(JunkTray, JunkTrayMesh);
 	TTMFlightDeckAssets::ApplyMesh(JunkTape, JunkTapeMesh);
 	TTMFlightDeckAssets::ApplyMesh(JunkFoil, JunkFoilMesh);
+	TTMFlightDeckAssets::ApplyMesh(Taped, TapedMesh);
+	UStaticMesh* FlapMesh = TTMFlightDeckAssets::LoadMeshIfPresent(TapeFlapMesh);
+	TapeFlap->SetStaticMesh(FlapMesh ? FlapMesh : PlaceholderCube.Get());
+	TapeCover->SetStaticMesh(PlaceholderCube);
 }
 
 void AShipNoseZoneActor::ApplyZoneVisual(const FShipZoneNetState& State, bool bInstant)
@@ -334,20 +549,59 @@ void AShipNoseZoneActor::ApplyZoneVisual(const FShipZoneNetState& State, bool bI
 	using namespace TTMShipZoneActorsLocal;
 
 	const bool bHoled = State.State == EShipZoneState::Holed;
+	// F5.5: taped, the taped windshield replaces the shattered one; while it is missing, a flat cube of tape on the hole
+	const bool bTapedHole = bHoled && GetRepairShown().bTaped;
+	const bool bTapedMesh = bTapedHole && Taped->GetStaticMesh() != nullptr;
 	Cracked->SetVisibility(State.State == EShipZoneState::Dented && Cracked->GetStaticMesh() != nullptr);
-	Shattered->SetVisibility(bHoled && Shattered->GetStaticMesh() != nullptr);
+	Shattered->SetVisibility(bHoled && !bTapedMesh && Shattered->GetStaticMesh() != nullptr);
 	Patched->SetVisibility(State.State == EShipZoneState::Patched && Patched->GetStaticMesh() != nullptr);
+	Taped->SetVisibility(bTapedMesh);
+	const bool bTapeCover = bTapedHole && !bTapedMesh && TapeCover->GetStaticMesh() != nullptr;
+	TapeCover->SetVisibility(bTapeCover);
+	if (bTapeCover)
+	{
+		AttachToSocketOr(TapeCover, Shattered, ZoneSocketHole, ZoneGlassHoleFallback, ZoneTapeCoverPlaceholder);
+	}
+	PlaceTapeFlap(TapeFlap, bTapedMesh ? Taped.Get() : Shattered.Get(), bTapedHole, bTapeCover, ZoneGlassHoleFallback);
 
 	JunkTray->SetVisibility((State.JunkMask & ShipDamage::JunkTray) != 0 && JunkTray->GetStaticMesh() != nullptr);
 	JunkTape->SetVisibility((State.JunkMask & ShipDamage::JunkTape) != 0 && JunkTape->GetStaticMesh() != nullptr);
 	JunkFoil->SetVisibility((State.JunkMask & ShipDamage::JunkFoil) != 0 && JunkFoil->GetStaticMesh() != nullptr);
 
-	SetEffect(HissFx, HissSystem, Shattered, ZoneSocketHole, ZoneGlassHoleFallback, FTransform(FQuat::Identity, FVector::ZeroVector, FVector(HissScale)), bHoled);
+	const int32 HissMode = GetRepairShown().HissMode;
+	ApplyHissMode(SetEffect(HissFx, HissSystem, Shattered, ZoneSocketHole, ZoneGlassHoleFallback, FTransform(FQuat::Identity, FVector::ZeroVector, FVector(HissScale)),
+		bHoled && HissMode != 0), HissMode);
+}
+
+UNiagaraComponent* AShipWallZoneActor::GetFireEffect() const
+{
+	return FireFx;
+}
+
+FTransform AShipWallZoneActor::GetWrenchJobWorldTransform() const
+{
+	return UsesPoppedTieDown() ? GetTieDownWorldTransform() : Super::GetWrenchJobWorldTransform();
+}
+
+UNiagaraComponent* AShipEngineBayZoneActor::GetFireEffect() const
+{
+	return FireFx;
+}
+
+void AShipNoseZoneActor::AnimateVisual(float DeltaSeconds)
+{
+	AnimateTapeFlap(TapeFlap, DeltaSeconds);
 }
 
 FTransform AShipNoseZoneActor::GetHoleWorldTransform() const
 {
 	return GetSocketOr(Shattered, TTMShipZoneActorsLocal::ZoneSocketHole, TTMShipZoneActorsLocal::ZoneGlassHoleFallback);
+}
+
+FTransform AShipNoseZoneActor::GetPatchSeatWorldTransform() const
+{
+	static const FName PatchSeatSocket(TEXT("PatchSeat"));
+	return Shattered && Shattered->DoesSocketExist(PatchSeatSocket) ? Shattered->GetSocketTransform(PatchSeatSocket, RTS_World) : GetHoleWorldTransform();
 }
 
 #undef LOCTEXT_NAMESPACE

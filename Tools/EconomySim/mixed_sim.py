@@ -15,7 +15,11 @@ come out the same in both), then merges them under the mixed-run rules:
 - Pay = (delivery pay + fares) x Mixed.ContractPayMultiplier (the "Combo Saver" rate). Best possible net = full delivery pay + full Fine fares
   - one full fill. EXEMPLARY needs nothing lost, left, towed or fetched on either side.
 - The damage layer (damage_sim.py, kind "mixed") flies the passenger timeline (Cruise 120 s, the blowout on half the
-  runs) and hurts both the cabin (air leak, service time) and the hold (an unpatched hold loosens the crates).
+  runs) through the asteroid field and hurts both the cabin and the hold: the field's moods (near misses, hits, thrown
+  passengers, "What a ride!") and the F5 moods (air leak, smoke, bag plugs, foam) are priced in fares at the Combo Saver
+  rate, repair time costs service, and the first hold hit pops a tie-down and frees a crate (F5.7). A mixed leg with a
+  field pays the hazard pay (Field.HazardPay, flat, not x the Combo Saver rate) and it counts in the best possible net,
+  as on the single runs (fixed 17 Dec 2026; before, mixed runs had neither).
 
 Solo mixed contracts carry 2 passengers (Carry-on, Suitcase) and 2 crates (Small, Fragile); "CREW OF 2+ RECOMMENDED".
 
@@ -213,12 +217,21 @@ def mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
     b.dmg = None
     total_dmg = 0.0
     towed = False
+    hazard = 0.0
     if damage_p is not None:
-        d = dmg.damage_run(cfg, damage_p, players, cargo.Dice(seed_i), "mixed", o.crates, True)
+        d = dmg.damage_run(cfg, damage_p, players, cargo.Dice(seed_i), "mixed", o.crates, True, len(pb.moods))
+        # the field's and the F5 repairs' moods, priced in fares at the mixed rate (as damage_sim does for passengers)
+        d.mood_cost = dmg.mood_money(cfg, pb, d) * pay_mult(cfg, players)
+        d.mood_f5 = d.mood_cost - dmg.mood_money(cfg, pb, d, without_f5=True) * pay_mult(cfg, players)
+        d.effects += d.mood_cost
+        d.total += d.mood_cost
         b.dmg = d
         total_dmg, towed = d.total, d.towed
+        hazard = cfg.get("Field.HazardPay", 0.0)          # every damage-layer run flies a field leg
+    b.pay += hazard
+    b.base_net += hazard
     b.net = b.base_net - total_dmg
-    best = best_possible_net(cfg, players)
+    best = best_possible_net(cfg, players) + hazard
     b.ratio = b.net / best
     b.stamp = stamp_of(cfg, b.net, best, b.blocked or towed)
     return b
@@ -235,7 +248,9 @@ def summ(bills):
                p90=cargo.pct(nets, 0.9), loss=sum(x < 0 for x in nets) / n,
                stamps={s: sum(b.stamp == s for b in bills) / n for s in ("EXEMPLARY", "ADEQUATE", "SEE ME")},
                late={k: sum(b.late[k] for b in bills) / n for k in bills[0].late},
-               dmg=statistics.mean(b.dmg.total for b in bills) if bills[0].dmg is not None else 0.0)
+               dmg=statistics.mean(b.dmg.total for b in bills) if bills[0].dmg is not None else 0.0,
+               mood=statistics.mean(b.dmg.mood_cost for b in bills) if bills[0].dmg is not None else 0.0,
+               mood_f5=statistics.mean(b.dmg.mood_f5 for b in bills) if bills[0].dmg is not None else 0.0)
     cats = {}
     for b in bills:
         for k, v in b.fees.items():
@@ -296,11 +311,12 @@ def main():
         if not ok:
             fails.append(code)
 
+    hp_txt = f" + hazard pay {cfg.get('Field.HazardPay', 0):.0f} (field leg)" if damage else ""
     print("=" * 118)
     print(f"To the Moon - mixed run sim (milestone 5) | {N} runs | seed {S} | {P} players | damage layer "
           f"{'on' if damage else 'off'}")
     k = contract(P)
-    print(f"Contract: {len(CRATES[k])} crates + {PAX_N[k]} passengers x {pay_mult(cfg, P)} | best possible net {best:.0f} | "
+    print(f"Contract: {len(CRATES[k])} crates + {PAX_N[k]} passengers x {pay_mult(cfg, P)} | best possible net {best:.0f}{hp_txt} | "
           f"boarding {cfg['Mixed.BoardingSeconds']:.0f} s / {cfg['Mixed.BoardingLateFee']:.0f}, checks "
           f"{cfg['Mixed.PreflightChecksSeconds']:.0f} s / {cfg['Mixed.PreflightChecksLateFee']:.0f}")
     print("=" * 118)
@@ -314,8 +330,8 @@ def main():
         print(fmt(name, s))
         late = ", ".join(f"{k} {v:.0%}" for k, v in s["late"].items())
         fees = ", ".join(f"{k} {v:.0f}" for k, v in s["fees"].items() if v >= 1)
-        print(f"    late: {late}\n    mean bill: {fees}, damage {s['dmg']:.0f} | pay {s['pay']:.0f} | "
-              f"bonus {s['bonus']:.0f}")
+        print(f"    late: {late}\n    mean bill: {fees}, damage {s['dmg']:.0f} (moods in fares {s['mood']:.0f}, of "
+              f"them F5 leak/smoke {s['mood_f5']:.0f}) | pay {s['pay']:.0f} (incl. hazard pay) | bonus {s['bonus']:.0f}")
 
     print(f"\n2. Crew size\n  {'profile / players':<58} {HDR}")
     size = {}

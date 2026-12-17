@@ -10,6 +10,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set FlightDeck
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DamageZones
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set InsideRepairs
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -29,6 +30,12 @@ there), (re)builds MI_Palette_Rock (RimLight on: every SM_Asteroid_* slot 0), im
 M_RadarScope on the scope's slot 1 if editor-operator has built it (README "Asteroid field and radar": the material is
 made in the editor). It also re-imports SM_FlightDeck_Console (new sockets ThreatBar, RadarKnob) and
 SM_FlightDeck_ThrottleLever (shafts 24 -> 16 cm). Run FlightDeck before it once (ExposureCompensate, MI_Palette_Lamp).
+InsideRepairs (F5) imports the repair tools, the locker, the brackets, the poster and the F5 FX shapes, re-imports the
+eight F3 zone meshes the F5 rebuild changed (every wall panel gained a PatchSeat socket; _Patched lost its tape, _Taped
+gained a Flap socket, _Riveted lost its pucks; the windshield _Shattered gained PatchSeat and _Patched was rebuilt),
+imports T_UI_FoamSplat (Textures/Icons, from build_repair_textures.py), and turns on "Used with Niagara Mesh Particles"
+on M_Toon_Master like DamageZones (skipped if already on). The Niagara systems are made in the editor (README "Inside
+repairs"). Run FlightDeck and DamageZones before it once (MI_Palette_Lamp, the F3 meshes).
 """
 import csv
 import os
@@ -92,11 +99,25 @@ SETS = {
         'SM_FlightDeck_RadarKnobPlate', 'SM_FlightDeck_RadarKnob', 'SM_FlightDeck_Klaxon',
         'SM_FlightDeck_Console', 'SM_FlightDeck_ThrottleLever',       # re-import: new sockets, shorter shafts
     ],
+    'InsideRepairs': [
+        'SM_Tool_PatchPlate', *[f'SM_Tool_PatchPlate_Bead_{k:02d}' for k in range(1, 13)],
+        'SM_Tool_Welder', 'SM_Tool_Welder_Needle', 'SM_Tool_WelderCable',
+        'SM_Tool_TapeRoll', 'SM_Tool_TapeRoll_Low', 'SM_Tool_TapeRoll_Empty', 'SM_Tool_Wrench',
+        'SM_Tool_Extinguisher', 'SM_Tool_Extinguisher_Needle', 'SM_Tool_ExtinguisherBracket',
+        'SM_RepairLocker', 'SM_RepairLocker_Reel', 'SM_Poster_PatchItUp',
+        'SM_Zone_TapeFlap', 'SM_Zone_Windshield_Taped', 'SM_Zone_TieDown_Bolted', 'SM_HullBoard_Lens_HoleHeld',
+        'SM_FX_TapeStrip', 'SM_FX_Puff_Foam', 'SM_FX_Puff_FoamBlue', 'SM_FX_Bolt', 'SM_Decal_FoamSplat_Floor',
+        # re-import: the F5 rebuild of the F3 zone meshes (PatchSeat / Flap sockets, the new patch plate)
+        'SM_Zone_WallPanel_Intact', 'SM_Zone_WallPanel_Dented', 'SM_Zone_WallPanel_Holed', 'SM_Zone_WallPanel_Patched',
+        'SM_Zone_WallPanel_Riveted', 'SM_Zone_WallPanel_Taped', 'SM_Zone_Windshield_Shattered',
+        'SM_Zone_Windshield_Patched',
+    ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
     'PassengerMoods': ['T_Mood_Happy', 'T_Mood_Fine', 'T_Mood_Uneasy', 'T_Mood_Upset', 'T_Mood_Furious',
                        'T_Want_Drink', 'T_Want_Calm', 'T_Want_Stretch'],
+    'InsideRepairs': ['T_UI_FoamSplat'],      # from build_repair_textures.py
 }
 ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
 ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
@@ -117,7 +138,9 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # F3 round 3 fix R3-1: the green push-button cap (GoGreen_Lamp cell; launch-ready, preflight, arrival buttons)
          'SM_Ctrl_Button_Cap_Green',
          # F4 asteroid field: the lit threat-bar lenses (their legends sit on non-glow cells, so they stay dark)
-         'SM_FlightDeck_RockLamp_On', 'SM_FlightDeck_CollisionLamp_On', 'SM_FlightDeck_ThreatArrow_On'}
+         'SM_FlightDeck_RockLamp_On', 'SM_FlightDeck_CollisionLamp_On', 'SM_FlightDeck_ThreatArrow_On',
+         # F5 inside repairs: the zap bolt (Starlight glow) and the amber HOLE-held board lens
+         'SM_FX_Bolt', 'SM_HullBoard_Lens_HoleHeld'}
 # The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.0 body -> 0.30 by vertex alpha for the glints).
 GLASS = {'SM_FlightDeck_WindshieldGlass'}
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
@@ -367,8 +390,8 @@ else:
 if not eal.does_asset_exist(MAT_DIR + '/MI_Palette_Lamp'):
     log.append('NOTE MI_Palette_Lamp missing: lamps use MI_Palette (run --set FlightDeck first)')
 
-if ONLY_SET in (None, 'DamageZones'):
-    # F3: the particle shapes (SM_FX_*) are Niagara mesh particles. The usage flag must be saved on the parent material
+if ONLY_SET in (None, 'DamageZones', 'InsideRepairs'):
+    # F3 / F5: the particle shapes (SM_FX_*) are Niagara mesh particles. The usage flag must be saved on the parent material
     # or a cooked build draws them with the default material (the editor only sets it on the fly).
     _m = unreal.load_asset(MAT_DIR + '/M_Toon_Master')
     try:
@@ -507,7 +530,7 @@ for n in ICON_NAMES:
     if os.path.isfile(f'{ICON_SRC}/{n}.png'):
         icon_tasks.append(task(f'{ICON_SRC}/{n}.png', ICON_DIR))
     else:
-        log.append(f'MISSING PNG {n}.png (run build_mood_icons.py first)')
+        log.append(f'MISSING PNG {n}.png (run build_mood_icons.py / build_repair_textures.py first)')
 if icon_tasks:
     at.import_asset_tasks(icon_tasks)
 for n in ICON_NAMES:

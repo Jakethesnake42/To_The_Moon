@@ -1417,6 +1417,22 @@ void ULaunchSequenceComponent::CheckOverboard()
 			continue;
 		}
 
+		// A prop in a player's hands is never lost (held out past the door line; 2-player test B4). Its track only follows
+		// it inside the ship, so the first check after it is let go runs from the last in-ship point: dropped outside, lost
+		if (TTMCargoCrateBridge::IsCrateHeld(Actor))
+		{
+			bool bHeldOutside = false;
+			for (const AShipExteriorVolume* Volume : Volumes)
+			{
+				bHeldOutside = bHeldOutside || Volume->ContainsPoint(Centre);
+			}
+			if (!bHeldOutside)
+			{
+				Track.LastCentre = Centre;
+			}
+			continue;
+		}
+
 		bool bOut = false;
 		for (const AShipExteriorVolume* Volume : Volumes)
 		{

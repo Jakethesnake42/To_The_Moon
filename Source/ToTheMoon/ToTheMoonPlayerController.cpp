@@ -45,6 +45,10 @@
 #include "GameFramework/Pawn.h"
 #include "TimerManager.h"
 #include "EngineUtils.h"
+#include "Repair/RepairTool.h"
+#include "Repair/ExtinguisherTool.h"
+#include "Repair/ShipRepairComponent.h"
+#include "GameFramework/PawnMovementComponent.h"
 
 namespace TTMPaxTraceHelpers
 {
@@ -201,6 +205,7 @@ void AToTheMoonPlayerController::PlayerTick(float DeltaTime)
 	RefreshRunResultsVisibility();
 
 	UseFocusActor = TraceForUsable();
+	// Extinguisher recoil lives in the movement component (predicted), not here
 
 	// Looking away lets go, after a short grace so a one-frame slip doesn't cancel the hold
 	if (LocalUseTarget.IsValid())
@@ -284,8 +289,23 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 	FRotator ViewRotation;
 	GetPlayerViewPoint(ViewLocation, ViewRotation);
 
+	// F5.8: an extinguisher in hand is always the Use target (Spray where you look)
+	ARepairTool* HeldTool = ARepairTool::GetHeldTool(GetPawn());
+	if (AExtinguisherTool* HeldCan = Cast<AExtinguisherTool>(HeldTool))
+	{
+		if (HeldCan->CanUse(this))
+		{
+			return HeldCan;
+		}
+	}
+
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseTrace), false, GetPawn());
 	TTMPaxTraceHelpers::IgnoreAttachedActors(GetPawn(), Params);
+	// A tool carried along the view (the welder's torch) is never in the way of what it is pointed at
+	if (HeldTool)
+	{
+		Params.AddIgnoredActor(HeldTool);
+	}
 	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, nullptr, this);
 	FHitResult Hit;
 	if (World->LineTraceSingleByChannel(Hit, ViewLocation, ViewLocation + ViewRotation.Vector() * UseReach, ECC_Visibility, Params))
@@ -319,6 +339,15 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 	if (APilotSeat* PilotSeat = APilotSeat::FindSeatOccupiedBy(GetPawn()))
 	{
 		return PilotSeat;
+	}
+
+	// F5.3: a welder with nothing to weld in front of it makes a harmless shower of sparks (it is its own target)
+	if (AWelderTool* HeldWelder = Cast<AWelderTool>(HeldTool))
+	{
+		if (HeldWelder->CanUse(this))
+		{
+			return HeldWelder;
+		}
 	}
 	return nullptr;
 }
@@ -672,8 +701,18 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 	}
 
 	// Same channel as the client's focus trace. Crew standing in the way are not walls.
+	// The tool in your own hands (the extinguisher sprays itself) is always in sight; it is never in the way either
+	ARepairTool* HeldTool = ARepairTool::GetHeldTool(ControlledPawn);
+	if (HeldTool && HeldTool == Target)
+	{
+		return true;
+	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseSightTrace), false, ControlledPawn);
 	TTMPaxTraceHelpers::IgnoreAttachedActors(ControlledPawn, Params);
+	if (HeldTool)
+	{
+		Params.AddIgnoredActor(HeldTool);
+	}
 	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, Target, this);
 	if (const AGameStateBase* GameState = World->GetGameState())
 	{
@@ -2354,6 +2393,71 @@ void AToTheMoonPlayerController::ShipDamageStatus(const FString& Where)
 	for (const FString& Line : Lines)
 	{
 		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::RepairStatus(const FString& Where)
+{
+#if !UE_BUILD_SHIPPING
+	if (Where.TrimStartAndEnd().Equals(TEXT("server"), ESearchCase::IgnoreCase))
+	{
+		ServerRepairCommand(TEXT("Status"), FString());
+		return;
+	}
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	if (!Repair)
+	{
+		PrintMissionDebug(TEXT("Repair: no repair state (game state is not AToTheMoonGameState)."));
+		return;
+	}
+	TArray<FString> Lines;
+	Repair->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::RepairGive(const FString& Tool)
+{
+#if !UE_BUILD_SHIPPING
+	ServerRepairCommand(TEXT("Give"), Tool);
+#endif
+}
+
+void AToTheMoonPlayerController::RepairJob(const FString& ZoneAndJob)
+{
+#if !UE_BUILD_SHIPPING
+	ServerRepairCommand(TEXT("Job"), ZoneAndJob);
+#endif
+}
+
+void AToTheMoonPlayerController::RepairReset()
+{
+#if !UE_BUILD_SHIPPING
+	ServerRepairCommand(TEXT("Reset"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::ServerRepairCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	if (UShipRepairComponent* Repair = UShipRepairComponent::Get(this))
+	{
+		Repair->RunDebugCommand(this, Command.Left(16), Args.Left(64), Lines);
+	}
+	else
+	{
+		Lines.Add(TEXT("no repair state (game state is not AToTheMoonGameState)."));
+	}
+	const FString Name = FString(TEXT("Repair")) + Command;
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogShipRepair, Log, TEXT("%s: %s (requested by %s)"), *Name, *Lines[Index], *GetNameSafe(PlayerState));
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] %s: %s"), *Name, *Lines[Index]) : Lines[Index]);
 	}
 #endif
 }

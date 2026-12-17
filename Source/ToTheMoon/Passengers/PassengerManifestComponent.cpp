@@ -231,6 +231,22 @@ int32 UPassengerManifestComponent::ApplyFieldMood(float Delta, const TCHAR* Why,
 	return Aboard.Num();
 }
 
+int32 UPassengerManifestComponent::ApplyCabinMood(float Delta, const TCHAR* Why, const TCHAR* Bark, EPassengerSpeechTone BarkTone)
+{
+	return GetOwner() && GetOwner()->HasAuthority() ? ApplyFieldMood(Delta, Why, Bark, BarkTone) : 0;
+}
+
+bool UPassengerManifestComponent::IsPassengerAboard(const APassengerCharacter* Passenger) const
+{
+	if (!Passenger)
+	{
+		return false;
+	}
+	// ApplyFieldMood's test
+	const FPassengerManifestEntry* Entry = Manifest.Entries.FindByPredicate([Passenger](const FPassengerManifestEntry& E) { return E.Passenger == Passenger; });
+	return Entry && Entry->bAboard && !Entry->bLeftBehind && !Passenger->GetNetState().bRemoved;
+}
+
 void UPassengerManifestComponent::ApplyFieldNearMissMood(const TCHAR* Why)
 {
 	const UAsteroidFieldComponent* Field = GetOwner() ? GetOwner()->FindComponentByClass<UAsteroidFieldComponent>() : nullptr;

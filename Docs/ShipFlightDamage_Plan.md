@@ -201,7 +201,9 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
   spec in "F4 spec: asteroid field and radar".*
   Seeded hazards, hits to zones, near-miss shoves, radar scope. [physics-netcode hazards; gameplay-coder scope]
 - **F5. Inside repairs.** Patch plate plus welder, junction box, extinguisher, duct tape; air leak draft. [gameplay-
-  coder; physics-netcode for the draft and extinguisher recoil]
+  coder; physics-netcode for the draft and extinguisher recoil] *Status: F5a-F5d code built in DebugGame (17 Dec 2026), reviewed by reading, not placed and not PIE tested
+  (see "F5 review and playtest checklist" at the end of this file). Build
+  spec: "F5 spec: inside repairs" (F5a tools and the patch, F5b fire, F5c air leak, F5d tape, junction box and rail).*
 - **F6. Airlock and EVA.** Suit, tether, airlock cycle, grab rails, outside jobs (rivet plate, thruster, antenna,
   windshield). [physics-netcode tether and suit movement; gameplay-coder jobs; pipeline-artist exterior hull with
   rails and panel variants] **Build spec: `Docs/EVA_Plan.md`** (17 Dec 2026: F6a airlock, suit, tether and moving
@@ -843,6 +845,8 @@ rows in `Data/Milestone4F_Damage.csv`).** Every D rule passes for 1, 2 and 4 pla
 - Inside wall panel variants matching the outside ones, junction box, repair kit locker, suit locker, helmet.
 - Effects: sparks, smoke, small fire, hiss particles at a hole.
 - F4: rocks, junk in flight, radar scope, warning lamps, rock VFX and sounds (list in F4.12).
+- F5: repair locker, patch plate, welder, tape, wrench, extinguishers, taped panel, bolted rail, repair VFX and sounds
+  (list in F5.19).
 
 ## Server / client split
 
@@ -903,6 +907,8 @@ later with the rock-blaster. The flight deck gets a new low console and a nose w
   - **Solo fields have 6 crossers instead of 8;** bigger crews get the same field (the spotter is their edge).
   - **Junk is our own dumped galley trash** and never damages; the micrometeor squall is deferred past F7.
   - **F3 fire proposals confirmed:** engine bay 50 %, cabin 20 %, spread every 20 s.
+- F5 design calls (game-designer, 17 Dec 2026, Jake away; change any of them): listed in "F5 spec", F5.21. The two things
+  to react to in play (slapstick with no health, the human cork) are in F5.22.
 
 ## F4a/F4b API (physics-netcode, 16 Dec 2026)
 
@@ -1267,3 +1273,567 @@ without them.
 - [ ] Throw crates at the READY button during the hold; hold READY then leave the game from the other player: the buzzer stops, the latched hold clears.
 - [ ] Wake the field with 2 players, disconnect one before the wake: 6 crossers instead of 8 (expected).
 - [ ] Shipping or packaged build: the Next step line never tells the player to type a command (finding 3 in the review).
+
+## F5 spec: inside repairs (game-designer, 17 Dec 2026)
+
+**Fantasy:** "Somebody hold this!" A rock clangs off the hull, a board lamp blinks red, the cabin starts to whistle and the
+cups slide toward the hole. One crew member slaps a patch plate over it, the other drags the welder across on its
+too-short cable, sparks fly in both their faces, and the whistle stops. Meanwhile the engine bay is on fire and the
+extinguisher is pushing its owner backwards down the aisle.
+
+**Status (17 Dec 2026): F5a, F5b, F5c and F5d are built in C++ (DebugGame), reviewed by reading only; F5e art and F5f
+placing and the 2-player test are not done. Stage table: F5a built, F5b built, F5c built, F5d built (rail collision
+desync open), F5e not started, F5f not started.** The text below is the original spec. Numbers are PLACEHOLDERS for playtest; money is economy-designer's (F5.20). Owners:
+gameplay-coder (tools, Use routing, the jobs, repair state, moods, HUD, PA, debug), physics-netcode (the tool props'
+seat-and-pin and cable, the air leak pull on props and players, plugging and loss through a hole, extinguisher recoil and
+foam push, the popped rail letting a crate go). Every design call here was made by Claude while Jake was away
+**[Claude, 17 Dec 2026]**; change any of them. Read with: "F3 API", the F3 test calls ("Fire and repair are separate
+jobs"), `Docs/EVA_Plan.md` (F6 rivets what F5 patches), `Docs/Economy.md` "Ship damage".
+
+### F5.1 What F5 fixes, and the two-step rule
+
+| Damage | Inside job (F5) | Zone after | Outside job (F6) | Zone after |
+| --- | --- | --- | --- | --- |
+| Cabin port or starboard, hold, nose: Holed | Weld a patch plate (F5.4) | Patched | Rivet a hull plate | Fixed |
+| Same | Duct tape (F5.5) | still Holed, **taped** (no leak, 60 s) | Refused (still Holed) | - |
+| Engine bay: Holed | Junction box: wrench or smack (F5.6) | Patched | Rivet a hull plate | Fixed |
+| Cabin or engine bay on fire | Extinguisher (F5.8) | fire out, state unchanged | - | - |
+| Hold: popped tie-down rail (new flag) | Wrench, three bolts (F5.7) | rail back, state unchanged | - | - |
+| Any zone Dented; thrusters or antenna Broken; nose junk | Nothing inside | - | Mallet, pry bar, dish, scraper | Fixed / clear |
+
+Rules:
+1. **Inside repairs only ever take Holed to Patched.** They never make a zone Fixed and never touch dents (dents are F6's
+   mallet job, Economy decision 2). This keeps the inside-outside two-step of section 3 and gives the spacewalker work.
+2. **Fire first** (F3 call): every patch job (plate, tape, fuse, smack) refuses a zone that is burning: "Too hot! Put the
+   fire out first."
+3. **The yard has it after the clamps.** Once the bill is frozen (Docked in Arrival or later), every F5 job refuses: "The
+   yard has it now (the bill's already sent)". Leaks and drafts stop too (the depot berth is pressurised). The
+   extinguisher still sprays (harmless fun); the depot crew has already put the fires out (F3).
+4. **A new hit on a zone resets that zone's job:** weld progress and the fuse step go to zero, any plate on it is knocked
+   off (held or not), any tape on it peels.
+
+### F5.2 The tools, and where they live
+
+**Repair locker** (one): an open wall rack with a 60s painted shadow board (an empty outline shows what is out), mid-ship
+on the starboard wall (editor-operator: bay y -900 if it is free, else the nearest free bay; rule: every hole point within
+8 m in a straight line of the welder's outlet, and every hole point within 1.5 m of a floor spot a player can stand on).
+Header "REPAIR KIT", stencil "PROPERTY OF GOPHER SPACELINES. TOOLS ARE COUNTED. (BY GIBBY.)". It holds a rack of 3 patch
+plates, the welder on a hook beside its SHIP POWER outlet and cable reel, the duct tape on a peg, the wrench on a peg.
+
+**Extinguishers** (two, on wall brackets): AFT on the starboard wall near the engine bay (about y -480) and FORE on the
+port wall at the flight deck door (about y -1350). Fires start at both ends of the ship, so each end has one, and a crew
+of four can fight two fires.
+
+| Tool | Mass and size | In the hand | Uses | Home |
+| --- | --- | --- | --- | --- |
+| Patch plate | 4 kg, 60 x 60 x 1.2 cm (matches the plate baked into `_Patched`) | Lifted, face out where you look | Used up by a weld | Locker rack, 3 |
+| Welder ("Spark-O-Matic Jr.") | 3 kg, 45 cm torch, **9 m cable** | Lifted, tip along your view | Unlimited | Locker hook |
+| Duct tape ("Gibby-Grip") | 0.5 kg, roll r 7 cm | Lifted | **4 tapings** a roll | Locker peg |
+| Wrench | 1 kg, 35 cm, chunky | Lifted | Unlimited | Locker peg (F6's tool board has a second one) |
+| Extinguisher | 6 kg, 50 cm tall | Lifted, nozzle along your view | **12 s** of foam | Two brackets |
+
+**Carrying:** tools are ordinary grabbable physics props (`UGrabbableComponent`, the existing grab, drop and throw). A tool
+on its hook or bracket is locked until someone grabs it, and the grab unlocks it into their hands (the nozzle's holster
+rule). One thing in your hands at a time. A loose tool is a loose body: it slides in a bank, is kicked by rocks and is
+pulled by a leak. A player who drops out or is unpossessed lets go of what they hold (existing). **Should:** a tool let go
+within 30 cm of its own hook snaps back onto it.
+
+**Reset:** MissionStart puts every tool back on its hook, refills the plates (3), the tape (4) and the extinguishers
+(12 s), and replaces lost tools.
+
+**Handoff to F6:** one base class `ARepairTool` (tool kind, home hook, lost-overboard value, reset). F6's outside tools
+and lanyards extend it; the wrench is the same class inside and out, so "who has the wrench?" is a real shout.
+
+### F5.3 Use with a tool in your hands
+
+- **Use (E) with a tool in hand works on the thing under the crosshair if it takes that tool**, and the prompt names the
+  job ("[E] Weld (hold)"). Each damage zone actor gets a Use box round its hole point (the F3 art brief already asks for
+  it); the engine bay's box covers the junction box; the hold's popped rail is its own target.
+- **The extinguisher needs no target:** with it in hand, Use always sprays where you look.
+- **Wrong tool:** the target still shows, with what it needs ("Needs the wrench", "Hold a patch plate over the hole
+  first", "Needs the welder").
+- **The welder with no seated plate in front of it** makes a harmless shower of sparks (fun, nothing happens).
+- For gameplay-coder: `IUseInteractable::GetUsePromptFor` already reads what the user holds (the cup); the held
+  extinguisher can be its own Use target, like the Use redirect on the seated nozzle. Your call how.
+
+### F5.4 Patch a hole: plate plus welder (the two-person job, Must)
+
+1. **Fetch a plate** from the rack and carry it to the hole. It is held face out, where you look.
+2. **Seat it:** bring the held plate's centre within **40 cm** of the hole point, facing the wall within **30 degrees**: it
+   clunks flat onto the hole (the fuel nozzle's snap). The leak stops at once; the hiss turns into a thin whistle round the
+   edge.
+3. **Weld it:** a crew member with the welder looks at the seated plate within **1.5 m** and holds Use (continuous). A
+   bead creeps round the plate's edge (12 lumps, one every 8 %). At 100 % the plate prop goes, the wall swaps to
+   `_Patched` (the same plate, baked in, so the swap is invisible), and the server calls
+   `SetZoneState(Zone, Patched, "Weld")`. A big clank.
+
+**Held square or stuck:**
+- **Held square:** someone keeps their grab on the seated plate. Weld time **10 s**. The server pins the plate to the hole;
+  the holder's hold spring is off while it is seated, so nothing fights. The holder must stay within reach (the existing
+  150 cm slip rule); slipping off makes it stuck.
+- **Stuck:** nobody holds it, and its "Magna-Corner" magnets keep it on the wall, crooked (4-12 degrees). Weld time
+  **20 s** (a crooked edge needs a longer bead). A stuck plate **pops off** on any felt kick (a rock hit or glancing blow,
+  a hard-manoeuvre kick, a lane wall bump; not a near miss) unless the weld is at **50 % or more** ("tacked"). It clangs to
+  the floor, the leak restarts, and the draft may suck it straight back on (F5.9).
+- **So:** two players 10 s; solo: seat it, let go, grab the welder, weld 20 s. A third player cannot speed it up: **one
+  welder per ship** (a second welder is a milestone 5 upgrade).
+- **Progress stays on the zone** when welding stops (let go, cable yank, plate popped off) and carries on when anyone
+  welds again. A hit on that zone resets it (F5.1 rule 4).
+- **The cable:** 9 m (`UHoseTetherComponent` from the outlet, the hose rule). Walk past the end and the welder is yanked
+  out of your hands and swings back toward the locker. Every hole is within 8 m, so it reaches, just.
+- **Arc glare (Should):** anyone looking at the arc from within 3 m gets a white bloom that fades over 1 s (local,
+  cosmetic). The holder always does. Stencil on the welder: "EYE PROTECTION RECOMMENDED. NOT INCLUDED."
+- **Plates:** 3 on the rack. **Should:** when a welded patch pops (F3: a Light hit on Patched goes to Holed), the plate
+  clangs off the wall onto the floor and can be used again ("WARRANTY VOID IF HIT").
+- **Refusals:** zone burning (the plate will not seat: "Too hot!"); zone not Holed; the hole plugged by luggage or a person
+  ("Something's in the way"). A plate seats over tape (the tape goes when the weld completes). The engine bay has no plate
+  job: its "hole" is the junction box.
+
+### F5.5 Duct tape (the quick, weak patch, Must)
+
+- **Hold Use 3 s** on a Holed hole (cabins, hold, nose) with the roll in hand: five strips criss-cross it
+  (`SM_Zone_WallPanel_Taped`). One use of the roll's 4.
+- **Result:** the zone stays **Holed** with a new **taped** flag: no leak, no draft, no mood drain. The bill and the hull
+  dial still count a hole: **the yard does not count tape as a repair.** It cannot be riveted from outside (still Holed,
+  F6's rule).
+- **It does not last:** at 50 s a loose flap starts to flutter and the hiss creeps back; at **60 s** it peels off with a
+  raspberry. Any hit anywhere on the ship, or any felt kick (as F5.4), peels it at once. Re-tape or weld.
+- **Why it exists:** it is the crisis tool. Solo with a fire and a hole: tape the hole (3 s), fight the fire, then weld.
+  Four players, two holes, one welder: tape one while the other is welded. Taping during an asteroid field is mostly
+  wasted (the next rock peels it), which is a nice lesson.
+- **Board:** the zone's lamp goes **steady red** (blinking red now means "leaking", F5.10). Bill line: "Cabin, port: hole
+  (taped over) 450".
+
+### F5.6 The junction box (engine bay, Must)
+
+A Holed engine bay shows the box door open, the fuse popped, sparks and smoke (F3). Two ways to reset it:
+- **Wrench (sure):** with the wrench, hold Use 3 s on the fuse ("Reseat the fuse"): it clicks home and the sparks stop.
+  Then Use on the door (instant, any hands, "Shut the box"): it slams. **Patched.**
+- **Smack it (quick, "works half the time"):** Use with empty hands or any tool except the wrench on the box body ("Smack
+  it", the box's label says DO NOT SMACK). Instant. **50 %:** the fuse jumps home and the door bangs shut: **Patched.**
+  **50 %: ZAP:** you are shoved back about 2 m (a 300 cm/s push), drop what you hold, a blue flash, your antennae stand on
+  end for 3 s; you cannot smack again for 3 s (anyone else can: "you try!"). The server rolls it from the mission's random
+  stream; nothing is predicted.
+- **Burning:** both refused. **Dented** box: smacking does nothing ("It's fine. Probably.").
+- **Should, the sparks relight it:** a fire put out while the box is still Holed comes back after **30 s** unless the box is
+  reset first. One sprays, one resets.
+- Money: engine bay Holed 550 becomes Patched 225 (F3 prices); F6 rivets it to Fixed.
+
+### F5.7 The tie-down rail (hold, cargo level, Must)
+
+F3 shows a popped tie-down (`bUsePoppedTieDown`, off by default). F5 makes it real.
+- **It pops** on the first hit that leaves the hold Dented or Holed: a new flag `bRailPopped`, separate from the zone
+  state. One tie-down point pops (L1 in the cargo level, set on the hold zone actor). **Should:** each further hold hit
+  pops one more (L1, then R1, then L2; at most 3).
+- **What it does:** a crate strapped to that point comes loose with a twang and a small hop (60 cm/s up; never thrown out
+  of the ship) and is a loose crate for the rest of the flight; the point cannot be strapped until it is fixed. The popped
+  plate is a bump crates catch on (F3's UCX), **but its collision only turns on for a body once that body no longer
+  overlaps it** (fixes the F3 review finding of the plate appearing inside a crate).
+- **Fix it:** with the wrench, hold Use 3 s on the popped rail (three bolt clunks, one a second). The floor goes flat, the
+  ring turns Hi-Vis again (the F3 brief's "bolt it back" state) and the point can be strapped again (existing 1.5 s strap).
+  Refused while a crate sits on it: "Move the crate off the rail".
+- **Independent of the hull:** patching or riveting the hold does not fix the rail; bolting the rail does not patch the
+  hole. No bill line: the cost is a loose crate denting itself in the next bank and at the docking brake.
+- The passenger level has no tie-downs, so no rail.
+
+### F5.8 Fire and the extinguisher (Must)
+
+F3 already has: cabins and the engine bay burn; a burning zone hits a neighbour (Light) every 20 s; extra hull loss while
+burning; the depot fire crew (300) at the clamps. F5 adds the extinguisher and makes fire readable.
+- **Spray:** with the extinguisher in hand, hold Use (continuous). A foam jet 3 m long, 20 degree cone, from the nozzle
+  along your view. **Charge 12 s**, shown by a needle on the can and the held-tool strip. Empty: "pfft" and a sad puff.
+- **Putting it out:** the server counts foam seconds while the fire's base (the zone's `Fire` socket) is inside the jet
+  with a clear line: **4 s for a cabin, 6 s for the engine bay**. Not sprayed, the count falls back 0.5 s every second (so
+  dabbing does not work). At the target: `SetZoneOnFire(Zone, false, "Extinguisher")`, a steam puff, the F3 floor scorch.
+  The flames shrink with the count, so the sprayer sees it working.
+- **Recoil** (physics-netcode, predicted like F2's drift): while spraying, a push opposite the flat part of your aim,
+  **150 cm/s**. Walking toward the fire still gets you there, slower; standing still slides you back down the aisle.
+  **Should:** crouching halves it; a crew member standing within 80 cm behind you halves it too (a brace, and a conga
+  line).
+- **Spread you can see (Should):** the flames grow through three sizes over each 20 s spread clock and the board lamp
+  blinks faster in the last 5 s (from the replicated fire start time), so "it's about to spread" is readable.
+- **Foam push (Should):** loose bodies in the jet are pushed 60 cm/s away; a passenger in the jet loses 2 mood ("Hey!"), at
+  most once every 10 s each; a crew member in it gets a white splat on their screen for 2 s (local).
+- **Touching flames (Should):** a player walking into a fire is pushed out about 1 m ("Ow!") and drops what they hold.
+  There is no health; nobody is hurt.
+- **Fire and moods:** every passenger aboard loses 1 every **4 s** per burning cabin and 1 every **10 s** while the engine bay
+  burns (smoke).
+- **Could:** foam sprayed on the inside of the windshield leaves a smear that blocks the pilot's view for 15 s;
+  unbelted passengers within 3 m of a fire step away from it.
+
+### F5.9 The air leak (physics-netcode for the pushes, gameplay-coder for the state and moods)
+
+**A zone leaks** while it is Holed, not taped, has no plate seated, is not plugged, and the ship is not Docked. Only the
+nose, both cabins and the hold can leak (F3's list; the engine bay never does). The server decides; every machine reads it
+from replicated state. F3's stubs `IsZoneLeakingAir` / `GetLeakingZones` are wired to this rule.
+
+1. **Burst:** when a zone goes Holed (any cause), 1 s at 3x the steady pull: cups and bags whoosh toward the hole, and a
+   small camera jolt (0.3) on every screen.
+2. **Steady pull on loose bodies** (server, the door draft's code with one source per hole): toward the hole point, **0.15 g
+   at 1 m falling to 0 at 6 m**, speed toward the hole capped at 250 cm/s. A crate (friction 0.8) does not start sliding
+   from it alone; cups, bags, tools, plates and the cart do. Held bodies get the existing held share; strapped and secured
+   bodies nothing. Several holes add up, capped like the door draft.
+3. **At the hole** (server, when a body's centre comes within 30 cm of the hole point):
+   - **Small enough to fit** (bounding radius under 20 cm: cups, the tape roll, the wrench): it goes out through the hole
+     (the existing lost-overboard path: removed, its value billed, "Lost overboard: wrench").
+   - **Too big** (bags, plates, the welder, the extinguisher, crates, the cart): it **plugs** the hole and is pinned
+     there (the crates' replicated secured lock). The leak stops while it is there. Grab it to pull it off; it is pulled
+     again as soon as you let go. A patch plate that plugs a hole is a seated, stuck plate (F5.4): weld it where it is.
+     A passenger's bag plugging a hole costs its owner 5 mood once: "My suitcase is NOT a hull plate!"
+4. **Players** (every machine, predicted exactly like F2's drift, in the move's quantized input acceleration): within 6 m,
+   a drift toward the hole, **90 cm/s at 1 m falling to 0 at 6 m**, added to F2's drift and capped together at 120 cm/s.
+   Walking beats it; standing still slides you to the hole; crouching halves it. The seated pilot is never pulled.
+5. **Human cork (Should):** a player who ends up against a leaking hole (capsule within 40 cm of the hole point and not
+   walking away) is **corked**: a "thwump", pinned with their back to the hole, the whistle stops. **The leak stops while
+   they are there.** They can look, talk and Use, but not walk. Hold Jump 1 s to pop free (a cork "pop"). The ship docking
+   or a hit on that zone pops them free too. A real tactic ("sit on it while I get the plate"), paid for with a crew
+   member. A plate cannot seat on a corked hole. Passengers are never corked in F5 (Could).
+6. **Passengers:** when a hole opens, standing unbelted passengers stumble toward it once (the existing Sway impulse);
+   belted ones hold on. **Mood: every passenger aboard loses 1 every 10 s per leaking zone** (the sim's guess). Plugged,
+   taped, corked or plated: no drain.
+7. **Look and sound:** `NS_Hiss` at the hole (exists), a thin whistle when plugged or plated, a squeaky one when corked.
+   **Could:** paper bits streaming toward the hole (local cosmetic); with two or more leaks, Gibby-branded paper-bag oxygen
+   masks drop over the seats.
+8. **Deterministic enough for co-op:** the pull field has no randomness; plugging and losing a body are server decisions
+   replicated by the existing lock and removal; the player drift is predicted from the replicated leak state and the
+   fixed hole points. A client learns of a new hole about a ping late, so expect one small correction at the burst.
+
+### F5.10 Zone results: the board, the hull dial and the bill
+
+| What the crew did | Zone after | Board lamp | Hull loss | Bill line when the clamps lock |
+| --- | --- | --- | --- | --- |
+| Nothing (open hole) | Holed | **Red, blinking** (leaking) | Holed | "Cabin, port: hole 450" |
+| Plugged by a bag, a person or a stuck plate | Holed | Red, steady (not leaking) | Holed | Same as Holed |
+| Taped | Holed, taped | Red, steady | Holed | "Cabin, port: hole (taped over) 450" |
+| Welded plate | Patched | Blue | Patched | "Cabin, port: patched hole 175" |
+| Junction box reset | Patched | Blue | Patched | "Engine bay: patched 225" |
+| Fire put out | unchanged | The state's colour (orange blinking stops) | Fire loss gone | No fire line |
+| Rail bolted back | unchanged | - | - | - |
+| Later, F6 rivet | Fixed | Green | 0 | Nothing |
+
+The bill still freezes at the clamps (F3); F5 only adds the "(taped over)" wording. **Results card, funny stats (Should):**
+"Holes welded 2 | taped 1 | plugged with luggage 1 | fires out 1 | smacks 3 (1 worked) | tools lost overboard 1".
+
+### F5.11 Failure modes and comedy
+
+| What goes wrong | Why it happens | What it costs |
+| --- | --- | --- |
+| The plate gets sucked onto the hole on its own, crooked, then rattles off at the next jolt | The draft pulls loose plates; stuck plates pop on kicks under 50 % | Time; a 20 s weld instead of 10 |
+| The welder is yanked out of your hand and clonks back into the locker | 9 m cable, straight line | Time |
+| The extinguisher sends you backwards down the aisle into a passenger | Recoil | A "Hey!" and time |
+| "DO NOT SMACK." Smack. ZAP. | 50 % | 3 s and whatever you were holding |
+| The wrench goes out the hole, followed by a cup | Small things fit through | "Lost overboard: wrench" |
+| A suitcase plugs the hole and its owner is outraged | Big things plug | 5 mood, and you have to pull it off to weld |
+| A crew member becomes the hull | Human cork | One crew member, standing very still |
+| The tape gives up with a raspberry just as everyone walks away | 60 s, or the next jolt | The leak is back |
+| The fire spreads while two people argue over one extinguisher | 20 s spread clock | Another zone hit, a bigger bill |
+| A welded patch pops off at the next rock and clangs across the floor | F3: a Light hit on Patched holes it | Weld it again |
+
+**Gibby's PA** (`UShipPASubsystem`, local on every machine from replicated changes, at most one F5 line every 30 s, none in
+the first 3 s after a late join):
+- First leak of the run: "Folks, that whistling is just the ship saying hello to space. Please keep your hats, and
+  yourselves, away from it."
+- First fire of the run: "Gopher Spacelines reminds you that smoking is not permitted in the cabin. That includes the
+  cabin."
+- First weld of the run: "And that's a genuine Gopher Spacelines Temporary Repair. Warranty void if hit."
+- A bag plugs a hole: "Our thanks to the passenger who has kindly volunteered their luggage."
+- Tape peels: no PA, just the raspberry and the hiss.
+
+**Labels and stencils:** the locker's "TOOLS ARE COUNTED. (BY GIBBY.)", the plate's "TEMPORARY PATCH / WARRANTY VOID IF
+HIT" (exists in the F3 art), the welder's "EYE PROTECTION RECOMMENDED. NOT INCLUDED.", the tape's "GIBBY-GRIP: HOLDS FOR UP
+TO A MINUTE OR YOUR TAPE BACK", the extinguisher's "FOR FIRES ONLY. NOT FOR FUN. (MOSTLY.)", the box's "DO NOT SMACK
+(WORKS HALF THE TIME)" (exists).
+
+### F5.12 Co-op: 1, 2, 3 and 4 players
+
+| Crew | How it plays |
+| --- | --- |
+| **1** | AUTO on, then run. Fire first (it spreads), tape a leak if the fire is far, weld solo (seat, let go, weld 20 s). Smack the box if you feel lucky. Slower, never blocked. |
+| **2** | One flies, one fixes; between rocks the pilot puts AUTO on and comes back to hold the plate (10 s weld). One sprays while the other resets the junction box before the sparks relight the fire. |
+| **3** | Pilot plus a repair pair (holder and welder); or the third fights the fire while the pair welds. |
+| **4** | Pilot, spotter, two on repairs. Two holes and one welder: one is welded, the other taped or corked. Two extinguishers, two fires. |
+
+**Join late:** the joiner spawns in crew quarters (existing) and sees every zone, every seated plate, weld bead, tape,
+corked player, popped rail and fire size from replicated state; tools are where they lie (replicated physics).
+**Drop:** what the leaver held falls (existing); a plate they held on a hole becomes stuck; a weld they were doing stops,
+its progress stays; a corked player who leaves unplugs the hole.
+
+### F5.13 Controls (inside, with tools)
+
+| Input | What it does |
+| --- | --- |
+| Grab (LMB / right trigger) | Take a tool off its hook or bracket, pick up a loose one, let go; pull a bag off a hole |
+| Throw (RMB / left trigger) | Throw the tool in hand (existing throw) |
+| Use (E), held | With a tool: its job on the target (weld, tape, fuse, bolts) or spray; empty hands: smack the junction box, shut its door |
+| Crouch | Halves the leak pull and (Should) the recoil |
+| Jump, held 1 s | Pop free when corked (Should) |
+
+### F5.14 UI
+
+- **Use prompts:** "[E] Weld (hold)", "[E] Tape over the hole (3 s)", "[E] Reseat the fuse (3 s)", "[E] Smack it (works
+  half the time)", "[E] Shut the box", "[E] Bolt the rail (3 s)", "[E] Spray". Refusals and wrong-tool hints in amber
+  (`GetUseWarningFor`). The weld's continuous hold shows the zone's weld percentage as the bar.
+- **Held-tool strip** under the crosshair: "Extinguisher 9.5 s", "Tape 3/4", "Welder: cable 6/9 m" (amber past 8 m).
+- **Next step line** in Cruise, first match wins: "Fire in the <zone>! Extinguishers: aft wall and flight deck door";
+  "Hull breach, <zone>: patch plate and welder in the repair locker (starboard, mid-ship)"; "Engine bay: reset the
+  junction box (wrench, or smack it)"; "Tie-down popped in the hold: bolt it back with the wrench".
+- **Hull Status Board:** blinking red only while leaking, steady red for a taped or plugged hole (F5.10); (Should) faster
+  orange blink in the last 5 s before a spread.
+- **Results:** the "(taped over)" bill wording and (Should) the funny stats line.
+
+### F5.15 Server / client split
+
+| Piece | Server | Every machine |
+| --- | --- | --- |
+| Tools: who holds what, hooks, charge, tape uses, plate count, lost tools | Owns (grab rules as today) | Replicated props and small replicated values; gauge needle, strip |
+| Plate seat, held or stuck, pops, weld progress, tape and its timer, fuse step, smack roll and zap, rail flag, foam count | Decides and replicates (new `UShipRepairComponent` on the game state, one `FShipZoneRepairNetState` per zone: plate state and actor, weld %, taped and end time, foam %, plug kind, box step, rail popped) | Bead, tape strips, flame size, rail mesh, prompts, HUD |
+| Zone results | `SetZoneState(Patched)`, `SetZoneOnFire(false)` (F3 API) | F3's visuals and board read the zone state |
+| Leak state | Decides (rule in F5.9) | Reads the replicated state; hiss and whistle |
+| Pull on loose bodies, plugging, lost through a hole, foam push | Server physics (physics-netcode) | Replicated bodies and locks |
+| Player drift to a hole, recoil | Server authoritative | Owning client predicts from replicated state (F2 drift path) |
+| Corking (Should) | Decides and pins | Replicated; the owner's movement locked |
+| Moods (leak, fire, foam, bag plug) | `UPassengerManifestComponent` reasons | Faces and barks, as today |
+| PA lines, arc glare, foam splat, zap flash | - | Local, from replicated changes |
+
+F3's `FShipZoneNetState` stays as it is; the bill freeze asks the repair component whether a Holed zone was taped, for the
+wording. Tool use goes through the existing Use RPCs (server checks reach, sight, tool, zone state, the bill being open).
+
+### F5.16 Debug (not in Shipping, server-run, like the Ship* commands)
+
+- `RepairStatus [server]`: each tool (where, who holds, charge, uses), each zone's job (plate held or stuck and weld %,
+  taped and seconds left, foam %, plug, box step, rail).
+- `RepairGive <Plate|Welder|Tape|Wrench|Extinguisher>`: put that tool in the local player's hands.
+- `RepairJob <Zone> [weld|tape|box|fire|rail]`: finish that job now, through the same server path as the real job.
+- `RepairReset`: every tool home and refilled. `LeakShow [on|off]`: local debug draw of each leak's pull.
+- F3's `ShipDamage` gains `Taped`, `NoTape`, `Rail`, `NoRail`.
+- HUD line: `Repair | CabinPort Holed: plate held, weld 40% | Nose taped 38 s | EngineBay box: fuse out | Hold rail
+  popped | Ext AFT 9.5 s FWD 12 s | tape 3/4 | plates 2/3`. Log category `LogShipRepair` (`[Repair]`).
+
+### F5.17 Test plan (2-player PIE, listen server + 1 client; the client does every job at least once; `Net PktLag=100`)
+
+- [ ] `ShipDamage CabinPort Holed`: both screens show the hole, the blinking red lamp, the hiss; a cup and a bag slide to
+  it; the cup goes out ("Lost overboard"), the bag plugs it (lamp goes steady, whistle).
+- [ ] Client holds the plate, host welds: seats on both screens, 10 s, Patched, blue lamp, the plate prop gone and the
+  `_Patched` panel in its place. Swap roles: the same.
+- [ ] Client solo: seat, let go (crooked), weld 20 s. At 30 %, `ShipHit Nose` (a kick): the stuck plate falls and is
+  sucked back on; at 60 % another kick: it stays.
+- [ ] Walk the welder past 9 m: it leaves the client's hands and swings back on both screens.
+- [ ] `ShipDamage CabinPort Fire` with the hole: plate and tape refused ("Too hot!"). Client sprays 4 s: fire out, steam,
+  scorch. The client slides back while spraying; walking forward still gets there; the host sees the same slide within a
+  ping. Spray in bursts of 1 s on, 2 s off: the fire never goes out.
+- [ ] `ShipDamage EngineBay Holed`: wrench 3 s, shut the box: Patched. Again: smack until it works; a zap drops the held
+  tool and shoves the smacker on both screens; the 3 s lockout applies only to that player.
+- [ ] `ShipDamage Nose Holed`, tape it: steady red, no hiss; wait 60 s: it peels; tape again and `ShipHit CabinStarboard`:
+  it peels at once. Weld a plate over tape: Patched.
+- [ ] Cargo level: strap a crate on L1, `ShipHit CargoHold`: the crate hops loose, the point refuses a strap; bolt it (3 s);
+  strap again. Rail bolting is refused with the crate on it.
+- [ ] Standing near a hole without input: the client drifts to it, no rubber-banding at 100 ms; crouched: slower; walking
+  away: free. (Should) corked: the whistle stops, Jump 1 s pops free.
+- [ ] Passenger run: leak and fire mood ticks in `PaxStatus`; a bag plug gives its owner -5 once; foam on a passenger -2.
+- [ ] Clamps lock with one welded, one taped and one open hole and the engine bay on fire: bill lines Patched, "hole
+  (taped over)", hole, plus the depot fire crew line; after the clamps every job refuses and leaks stop.
+- [ ] Late join mid-weld and mid-fire: the joiner sees the bead, the tape, the flame size and the plugged bag.
+- [ ] **Try to break it:** both players grab the last plate; weld from 1.6 m; throw a plate at a hole (it plugs it, which
+  is allowed); spray an empty extinguisher; smack a burning box; disconnect while holding a seated plate, while welding
+  and while corked; `MissionStart` mid-weld (tools home, progress gone); 16 cups at one hole; a crate dragged onto a hole
+  (it plugs; nothing passes through the wall); hit the same zone during a weld (plate off, progress 0).
+- [ ] With lag (200 ms, 5 % loss): the weld completes once; a seated plate never shows on the client where the server has
+  none after 2 s; the drift and recoil give no corrections over 15 cm.
+- [ ] Shipping build: no `Repair*` commands; missing tool meshes and sounds are skipped quietly.
+
+### F5.18 Build stages
+
+1. **F5a Tools and the patch** [gameplay-coder; physics-netcode for the seat-and-pin, stuck pop and cable]: `ARepairTool`,
+   the locker and hooks, reset, Use with a held tool, the plate and welder, weld progress, `UShipRepairComponent`,
+   prompts, `RepairStatus` / `RepairGive` / `RepairJob`, `LogShipRepair`. Test: the first four F5.17 items with no
+   draft (stuck plates hold by magnets alone).
+2. **F5b Fire and the extinguisher** [gameplay-coder: foam count, charge, refusals, fire moods; physics-netcode: recoil,
+   foam push]. In parallel with F5c. Test: the fire items.
+3. **F5c The air leak** [physics-netcode: pull on bodies and players, burst, plugging, loss through a hole, (Should) the
+   cork; gameplay-coder: the leak rule wired into `IsZoneLeakingAir`, leak and bag moods, board blink rule, PA]. Test: the
+   leak, drift and passenger items.
+4. **F5d Tape, junction box and the rail** [gameplay-coder; physics-netcode: the crate's hop off the popped point and the
+   rail's no-overlap collision]. After F5a (uses the tool base and Use routing). Test: the tape, box and rail items.
+5. **F5e Art and sound** [art-director brief, then pipeline-artist], in parallel from the start (F5.19).
+6. **F5f Place and test** [editor-operator]: locker, brackets, Use boxes, `bUsePoppedTieDown` on in `Lvl_CargoRun`, the 8 m
+   reach check, both levels, the 2-player test.
+7. **Numbers** [economy-designer], in parallel (F5.20). Then reviewer-qa reviews each PR and updates `Docs/Mechanics.md`.
+
+**Smallest version worth playtesting:** F5a + F5b with grey placeholders (a slab plate, a cylinder welder and can), no
+draft, on the cargo run with the F4 field on: one flies, one patches and puts out fires, and the Payout shows what they
+saved. With F1-F4 that is the plan's "smallest version" of the whole milestone.
+
+### F5.19 Art for the art-director brief
+
+Low poly, palette swatches, sibling meshes for states, Hi-Vis for "grab this" (`Docs/ArtStyle.md`, the F3 brief's
+conventions).
+- **Repair locker:** open rack with a painted shadow board (tool outlines), 3-plate rack, welder hook, SHIP POWER outlet
+  plate and cable reel, two pegs, header and stencil. Collision: one box.
+- **Patch plate prop:** must match the plate baked into `SM_Zone_WallPanel_Patched` (60 x 60, PanelSlate, stencil), plus
+  four chrome Magna-Corner pucks on the back and a 12-step weld bead (sibling meshes or 12 toggled lumps).
+- **Welder "Spark-O-Matic Jr.":** a 60s torch with a chunky grip and a dial, cable look (the fuel hose segment, thinner),
+  stencil.
+- **Duct tape "Gibby-Grip":** roll with a Gibby badge; `SM_Zone_WallPanel_Taped` (already a Should in the F3 brief) with a
+  peeling-flap variant; a taped overlay for the windshield hole.
+- **Wrench:** chunky 1.5x, Hi-Vis grip.
+- **Extinguisher and bracket:** 60s can with a gauge needle, the "FOR FIRES ONLY" stencil; colour is the art-director's
+  call against the colour bible (Hazard Red means danger).
+- **Junction box:** the fuse reseat and door slam use the F3 meshes; a zap flash.
+- **Popped tie-down:** the bolted-back state (flat, Hi-Vis ring) and three bolts.
+- **FX:** weld arc and sparks (`NS_WeldArc`), foam jet (`NS_FoamJet`), foam splat on the floor (mesh decal), steam puff
+  (`NS_Steam`), zap (`NS_Zap`), tape peel, (Could) paper bits to a hole, (Could) dropped oxygen masks.
+- **Sounds (placeholders OK):** weld buzz loop, arc crackle, plate clunk on seat, magnet clack, plate pop clang, cable yank
+  twang, tape rip, tape raspberry peel, wrench ratchet, fuse click, box door slam, smack thud, zap, extinguisher spray
+  loop, empty "pfft", fire grow whoomph, steam hiss, plugged-hole whistle, cork thwump and pop, bolt clunks, crate strap
+  twang, the four Gibby PA lines.
+
+### F5.20 For economy-designer: numbers to check
+
+1. **Repair times for `damage_sim.py`:** weld 10 s for two (20 person-seconds) or 20 s solo on a stuck plate (about 22 with
+   seating and the tool swap), plus the walk to the locker (about 4 s each way); tape 3 s; fuse 3 s plus the door, or
+   smack (expected about 3 s); extinguisher 4 s cabin, 6 s engine bay of foam, plus about 4 s to a bracket. Replace
+   `PATCH_PS`, `SOLO_PATCH_SLOW` and `FIRE_PS` and re-run D2, D6-D12, D21 for 1, 2 and 4 players.
+2. **Tape bills as Holed.** Confirm no new price is needed, and that tape can never beat welding on money (it cannot, by
+   design: it only stops the leak, the mood drain and buys time).
+3. **Moods:** leak -1 every 10 s per leaking zone to every passenger (the sim's 1.2 a second); burning cabin -1 every 4 s,
+   engine bay -1 every 10 s (the sim's 3.0 a second); bag plug -5 to its owner once; foam -2 (at most once every 10 s).
+   Price them in fares and check the passenger D rules.
+4. **Tools lost overboard** (through a hole or the door) are billed at a declared value. Feel: the tape and the wrench a
+   shrug, a plate a small sting, the extinguisher a real cost, the welder painful (and no more welding that run). Set them.
+5. **The rail model:** the sim's `HOLD_LOOSE_P` (an unpatched hold hole pops tie-downs at the docking brake) becomes: the
+   first hold hit pops one tie-down and frees the crate strapped there until someone bolts it (3 s). Re-model the crate
+   damage.
+6. **No air fee on cargo runs** (proposal): a leak costs nothing but the bill on a cargo run, so a crew could leave a hole
+   until the approach. Say whether the sim shows that beating early patching; if it does, propose a small "cabin air
+   top-up" line.
+7. **No extinguisher recharge fee** (proposal: never punish fighting a fire). Confirm.
+8. **The smack:** 50 % with a 3 s lockout; check it is not faster than the wrench on average for a solo crew.
+9. **Plates:** 3 a run. Check no sim run needs more (more than 3 holes welded before the clamps).
+10. **Milestone 5 upgrades** to price later: a second welder, better tape (90 s), a third extinguisher.
+
+### F5.21 Design calls (17 Dec 2026, Claude while Jake was away; change any)
+
+1. Inside repairs only take Holed to Patched; dents and parts are outside jobs (F6).
+2. Every F5 job refuses a burning zone, and refuses after the bill freezes at the clamps; leaks stop when docked.
+3. The patch is the two-person job: held square 10 s, stuck solo 20 s; magnets keep a released plate on the hole; stuck
+   plates pop on kicks until 50 % welded; progress stays on the zone; one welder per ship on a 9 m cable from one
+   mid-ship locker.
+4. Tape keeps the zone Holed (billed and counted as a hole), stops the leak for 60 s or until the next jolt; 4 uses a roll.
+5. The junction box: wrench (sure, 3 s) or smack (instant, 50 %, a zap that shoves you and drops your tool). Should: an
+   engine bay fire relights 30 s after being put out unless the box is reset.
+6. The popped rail is its own flag, frees one strapped crate, and is bolted back with the wrench; its collision waits until
+   nothing overlaps it.
+7. Two extinguishers, 12 s each, 4 s or 6 s of foam per fire, recoil 150 cm/s; no health anywhere: fire and zaps push and
+   make you drop things.
+8. The leak pulls loose bodies and players toward the hole; small things go out, big things plug it; a bag plug is
+   allowed and offends its owner; (Should) a player can cork a hole.
+9. Leak and fire lower passenger moods every few seconds (numbers to economy-designer).
+10. New `UShipRepairComponent` on the game state holds all repair state; F3's zone struct is unchanged.
+
+### F5.22 Open questions for Jake
+
+None blocking. To react to when you play it:
+- **Slapstick without health:** the junction box zaps you across the floor, fire shoves you out and the extinguisher pushes
+  you down the aisle, but nobody is ever hurt or knocked out. Is that the right line, or should a zap stun for a few
+  seconds?
+- **The human cork** (a crew member pinned to a hole as its plug) is a Should. Keep it, or is it too silly?
+
+## F5 review and playtest checklist (reviewer-qa, 17 Dec 2026, reading only)
+
+Code reviewed by reading: `Repair/`, `Damage/AirLeakComponent`, `Physics/RepairPhysicsComponent`, and the edits listed in
+`Docs/Mechanics.md` ("Inside repairs"). Nothing was built or run by the reviewer. This adds to the F5.17 test plan above
+(do that first); every box here is new or sharper. Use `Net PktLag=100` for "with lag" unless it says otherwise.
+
+**Before the first PIE (editor-operator)**
+- [ ] Full Editor build with the editor closed (header changes with new UPROPERTY and USTRUCT: movement component, crate,
+  damage component, mission template, game state). No Live Coding.
+- [ ] Place the locker and both brackets, set `bUsePoppedTieDown` on the hold zone actor, check every hole point is within
+  8 m of the welder outlet. Log `[Repair] ... hook N: <tool>` six times for the locker and once per bracket.
+
+**Solo**
+- [ ] Plate, weld alone: seat (crooked), weld 20 s, Patched, plate gone. Drop the plate near the hook: it snaps back.
+- [ ] Hold E on the seated plate with empty hands: it straightens (0.1 s glide); let go: it slips crooked again.
+- [ ] Carry the plate to a hole: the carrier keeps their grab and the plate is square (the brace); walk 3 m away: "You let
+  go of the plate" and it goes crooked.
+- [ ] Extinguisher in hand: E always sprays; you cannot use anything else while it is in your hands (door, seat, strap).
+  Note whether that annoys you.
+- [ ] Tape a hole, wait out 60 s (it peels, raspberry); tape in the last 10 s (a fresh 60 s). Count 4 uses, the fifth is
+  refused ("The roll's empty").
+- [ ] Junction box: wrench path, then smack path until a zap. The zap shoves you about 2 m with no rubber-band, drops your
+  tool, and you cannot smack for 3 s. Smack a Dented box 20 times quickly (reliable multicast flood: watch the log and ping).
+- [ ] Welder past 9 m: slips out of your hands and swings back. With the real mesh (when it lands): the cable end sits at
+  the torch's back, not 50 cm behind it.
+- [ ] Standing near a leaking hole with no input: you drift toward it, crouched less, free walking away. Jump while corked:
+  free in about 1 s, you cannot cork again for 2 s.
+- [ ] `RepairJob <Zone> weld|tape|box|fire|rail` each once; `RepairReset` mid-job leaves no hidden tool, no plate on a hole.
+
+**Two players (host and client; the client does every job once, then swap)**
+- [ ] Client holds the plate, host welds: both screens show seat, bead and Patched within a ping; swap roles.
+- [ ] Client zaps at the box: the client slides back with no snap-back (log `shove N applied on the client's move`, no
+  `not applied ... launched by the server` warning). The host sees the same slide.
+- [ ] Client sprays: slides back, host sees it within a ping. Host stands right behind the client: the push halves.
+- [ ] Rail (the open issue): strap a crate on L1, `ShipHit CargoHold`. Stand one player on and beside the popped plate while
+  it turns solid: neither player may be corrected. (Fails today: the solid collision is decided per machine.)
+- [ ] Late join during a weld, a fire, a taped hole and a plugged bag: the joiner sees the bead, flames, tape and plug, and
+  hears no PA line for 3 s.
+- [ ] Both players press Use on the same plate, the same box and the same hole in the same frame: one job runs, nobody is
+  stuck in a Use state afterwards.
+- [ ] Disconnect the client while welding, while holding a seated plate, while spraying and while corked: the plate goes
+  crooked, the can stops draining (check `RepairStatus server`), the hole opens again, nothing crashes.
+
+**With lag (200 ms, 5 % loss, then 300 ms)**
+- [ ] The weld finishes once and the zone is Patched once (no second "first weld" PA line, `WeldsThisRun` is 1).
+- [ ] A seated plate never shows on the client where the server has none after 2 s.
+- [ ] Drift, recoil and a zap give no correction larger than 15 cm. At 300 ms with 10 % loss a zap may fall back to the
+  server launch after 1 s (one visible correction, a warning in the log): note how often.
+- [ ] Tape peel and the 60 s clock agree on both screens within a ping.
+
+**Try to break it**
+- [ ] Throw a plate at a hole, a welder, a wrench, a bag, 16 cups: tools and cups go out or plug, nothing passes through the
+  wall, the bill has one "Lost overboard" line per item (no duplicates).
+- [ ] Let go of the welder in the leak's pull: it goes out or plugs; if lost, one 500 fee line, replaced next mission.
+- [ ] Throw the extinguisher out of the cargo door in space, then land: one fee, the next MissionStart shows it back on its
+  bracket, full.
+- [ ] Hit the same zone during a weld: plate off, progress 0. Hit a Patched zone: the used plate drops on the floor and is
+  usable again.
+- [ ] Weld to 99 %, then `ShipDamage <Zone> Fixed` or MissionStart: no plate lost for good, no frozen "welding" bead.
+- [ ] Spray a burning zone you cannot reach (wall between): no progress. Spray for 1 s, stop for 2 s, repeat: the fire never
+  goes out.
+- [ ] Put out an engine bay fire with the fuse still out: it relights after 30 s unless the box is reset first.
+- [ ] Hold E on the bolt job with the wrench, then drop it or slide a crate onto the rail: the hold ends, no bolt.
+- [ ] Tape, then plate, then a plug at the same hole: each refusal text is the right one, the leak mood clock does not reset
+  by taping and re-taping (only a weld resets it).
+- [ ] `MissionStart` in the middle of a weld, a fire, a taped hole, a corked player and a held plate: every tool home and
+  full, rail normal, moods clock 0, nobody still corked.
+- [ ] Clamps lock with one welded, one taped and one open hole and the engine bay burning: bill lines Patched, "hole (taped
+  over)", hole, fire crew; afterwards every job refuses and leaks stop. Throw a tool out of the door after the clamps: no
+  extra fee.
+- [ ] Shipping build: no `Repair*` commands; missing meshes and sounds are skipped quietly.
+
+**Review findings that still need a fix or a decision (ranked in the review report)**
+1. Rail collision per machine (blocks the 2-player sign-off): replicate a server-decided flag.
+2. Welder cable end offset only fits the placeholder: art must add a `CablePoint` socket.
+3. `FinishWeld` uses the plate up before `SetZoneState(Patched)` is known to succeed.
+4. Dead recoil code (`ApplyExtinguisherRecoil`, `AExtinguisherTool::GetRecoilVelocity`).
+5. Dented-box smack has no cooldown and sends a reliable multicast each press.
+6. The held extinguisher takes every Use press (design check in play).
+
+## F5 build calls (main session, 17 Dec 2026)
+- **SM_Poster_PatchItUp is accepted at 1,149 tris** (budget 800), with all of the brief's text kept. A busy cabin stays about 13,100 against the 15,000 limit. If the cabin ever runs short, drop the poster footer line first (about 670 tris without it).
+- **The rail hop is 120 cm/s** (was 60, which gave a 2 cm hop).
+- **The rail collision is decided by the server** (the replicated `bRailSolid`), per the review.
+
+## F5 test calls (main session, 17 Dec 2026, after the 2-player editor test)
+- **The docking brake is not a felt kick.** It no longer peels tape or pops a stuck plate. It is a gentle, scripted manoeuvre, and counting it made the "(taped over)" bill line almost unreachable. Rock hits and hard thrust jolts still count.
+- **The bill wording stays "open hole (taped over)"** as built. It is clearer than the "hole (taped over)" shown in the tables above.
+- **A held tool or prop is never lost overboard.** It is checked again when it is let go. The test lost an extinguisher still in the host's hand at the open cargo door.
+- **The zap shove carries the player about 2 m** with a 1.5 s skid window: retested at 195 cm on both machines with 0 corrections, even at 100 ms and 2 % loss. The first build gave about 30 cm because falling braking ate the hop.
+  - In the cramped aft hold, a zap usually ends against the doorframe, the cart or a tie-down after about 1 m. **Accepted as slapstick**; the hold layout stays.
+- **The Nose seat cone is 55°** (SeatAngleDegNose). A plate seats from a level view down to about 30°. Looking further down, the plate rests on the console, too far from the hole, and no hint shows. The hole is at eye height, so a natural look works; revisit only if playtesters get stuck.
+- **Half recoil and half drift when crouched are moot.** The character has no crouch, so bracing is the only way to halve them.
+- **Lvl_PassengerRun layout:** PX_GibbyFizz moved to (165,-745,35). There, the AFT extinguisher bracket and the poster sit on the port wall. Seat 3B still partly blocks the locker's welder and plate end; leave it for the cabin layout pass.
+- **Deferred to the next playtest:**
+  - holding E through a knock-off doesn't resume the weld (press E again)
+  - the foam's first-person read
+  - steady vs blinking hull lenses
+  - white debug boxes seen on the client in the leak shots (source unknown)

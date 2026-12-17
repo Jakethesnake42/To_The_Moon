@@ -103,6 +103,48 @@ void UHoseTetherComponent::SetMaxLengthCm(float InLengthCm)
 	}
 }
 
+void UHoseTetherComponent::SetHoseAttachPoint(FName SocketName, FVector LocalOffset)
+{
+	HoseSocketName = SocketName;
+	HoseLocalOffset = LocalOffset;
+}
+
+void UHoseTetherComponent::ApplyFeel(const FHoseTetherFeel& Feel)
+{
+	SetHoseAttachPoint(Feel.SocketName, Feel.LocalOffset);
+	PullBackGain = FMath::Max(Feel.PullBackGain, 0.f);
+	MaxPullBackSpeedCmS = FMath::Max(Feel.MaxPullBackSpeedCmS, 0.f);
+	CatchBounce = FMath::Clamp(Feel.CatchBounce, 0.f, 1.f);
+	SnapBackSpeedCmS = FMath::Max(Feel.SnapBackSpeedCmS, 0.f);
+	SnapBackUpSpeedCmS = FMath::Max(Feel.SnapBackUpSpeedCmS, 0.f);
+	TautSlackCm = FMath::Max(Feel.TautSlackCm, 0.f);
+	HeldSlackCm = FMath::Max(Feel.HeldSlackCm, 0.f);
+	TautSlipDistanceCm = FMath::Max(Feel.TautSlipDistanceCm, 10.f);
+	HoseThicknessCm = FMath::Max(Feel.ThicknessCm, 0.1f);
+	NumHoseSegments = FMath::Clamp(Feel.NumSegments, 2, 64);
+	HoseFloorClearanceCm = FMath::Max(Feel.FloorClearanceCm, 0.f);
+}
+
+FHoseTetherFeel FHoseTetherFeel::WelderCable()
+{
+	FHoseTetherFeel Feel;
+	Feel.SocketName = TEXT("CablePoint");
+	// Placeholder welder: the engine cylinder (100 cm along +Z, pivot centred) scaled to 45 cm, tip +Z: its back end
+	Feel.LocalOffset = FVector(0.f, 0.f, -50.f);
+	Feel.PullBackGain = 12.f;
+	Feel.MaxPullBackSpeedCmS = 350.f;
+	Feel.CatchBounce = 0.35f;		// a cord rebounds more than a fuel hose
+	Feel.SnapBackSpeedCmS = 320.f;	// yanked out of your hands, it swings back toward the locker
+	Feel.SnapBackUpSpeedCmS = 140.f;
+	Feel.TautSlackCm = 25.f;
+	Feel.HeldSlackCm = 5.f;
+	Feel.TautSlipDistanceCm = 45.f;	// out of your hands sooner than the nozzle (60): "always a little too short"
+	Feel.ThicknessCm = 3.f;			// r 1.4 in the brief, a hair thicker so it reads on the carpet
+	Feel.NumSegments = 24;
+	Feel.FloorClearanceCm = 1.5f;
+	return Feel;
+}
+
 void UHoseTetherComponent::OnRep_TetheredActor()
 {
 	UnbindTetheredActor();
@@ -163,6 +205,10 @@ FVector UHoseTetherComponent::GetHoseEndWorld() const
 		if (!HoseSocketName.IsNone() && Body->DoesSocketExist(HoseSocketName))
 		{
 			return Body->GetSocketLocation(HoseSocketName);
+		}
+		if (!HoseSocketFallbackName.IsNone() && Body->DoesSocketExist(HoseSocketFallbackName))
+		{
+			return Body->GetSocketLocation(HoseSocketFallbackName);
 		}
 		return Body->GetComponentTransform().TransformPosition(HoseLocalOffset);
 	}

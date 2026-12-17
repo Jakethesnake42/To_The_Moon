@@ -194,13 +194,13 @@ int32 UGrabbableComponent::GetHolderIndex(const UGrabberComponent* Grabber) cons
 	return INDEX_NONE;
 }
 
-int32 UGrabbableComponent::AddHolder(UGrabberComponent* Grabber, const FVector& NearWorld)
+int32 UGrabbableComponent::AddHolder(UGrabberComponent* Grabber, const FVector& NearWorld, bool bBraceLock)
 {
-	if (!Grabber || !GetOwner() || !GetOwner()->HasAuthority() || !GetPhysicsBody() || !GetPhysicsBody()->IsSimulatingPhysics())
+	if (!Grabber || !GetOwner() || !GetOwner()->HasAuthority() || !GetPhysicsBody() || (!bBraceLock && !GetPhysicsBody()->IsSimulatingPhysics()))
 	{
 		return INDEX_NONE;
 	}
-	if (bGrabBlocked)
+	if (bGrabBlocked && !bBraceLock)
 	{
 		return INDEX_NONE;
 	}

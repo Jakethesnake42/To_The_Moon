@@ -28,6 +28,7 @@
 #include "Preflight/ShipMotionBridge.h"
 #include "Cargo/HoldVolume.h"
 #include "EngineUtils.h"
+#include "Repair/ShipRepairComponent.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -534,6 +535,16 @@ void AToTheMoonHUD::DrawHUD()
 			DrawNotice(PromptBottom + Gap, 0.7f);
 		}
 		DrawPilotPanel();
+
+		// F5 held-tool strip, bottom centre: "Extinguisher 9.5 s", "Welder: cable 6/9 m" (amber near the end), "Tape 3/4"
+		FString ToolLine;
+		bool bToolAmber = false;
+		if (!bSeatedPilot && UShipRepairComponent::BuildHeldToolLine(GetOwningPawn(), ToolLine, bToolAmber))
+		{
+			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { ToolLine },
+				{ bToolAmber ? TTMHudDrawLocal::HudShuttleOrange() : TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.86f,
+				-1.0f, false, false);
+		}
 		DebugLinesTop = FMath::Max(DebugLinesTop, StackBottom + 8.0f);
 	}
 
@@ -667,6 +678,15 @@ void AToTheMoonHUD::DrawHUD()
 		NextY += 24.0f;
 	}
 
+	// "Repair | CabinPort plate stuck weld 40% WELDING | EngineBay foam 55% | welds 1" while a job is under way (F5)
+	const FString RepairLine = UShipRepairComponent::BuildRepairLine(this);
+	if (!RepairLine.IsEmpty())
+	{
+		DrawText(RepairLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(RepairLine, FLinearColor(0.55f, 0.85f, 1.0f), X, NextY, Font);
+		NextY += 24.0f;
+	}
+
 	// "Delivery 2/3 on the pad | Aboard: C-02 | Damaged: C-03" during Cargo Unload (green when all on the pad), then
 	// "Receipt: delivered 3/3 (...)" until MissionStart (stage 4c)
 	bool bDeliveryComplete = false;
@@ -736,6 +756,7 @@ float AToTheMoonHUD::DrawUsePrompt()
 	const FString Label = Usable->GetUsePromptFor(PC).ToString();
 	const FString Key = PC->GetUseKeyLabel().ToString();
 	const float Progress = PC->GetLocalUseProgress();
+	const float JobProgress = Usable->GetUseProgressFor(PC);
 	const bool bHoldUse = Usable->IsContinuousHold() || Usable->GetUseHoldSecondsFor(PC) > 0.0f;
 	FText WarningText;
 	const bool bWarning = Usable->GetUseWarningFor(PC, WarningText);
@@ -743,7 +764,14 @@ float AToTheMoonHUD::DrawUsePrompt()
 	FString Line;
 	float Bar = -1.0f;
 	FLinearColor Color = HudCream();
-	if (Progress >= 0.0f && Usable->IsContinuousHold())
+	if (Progress >= 0.0f && Usable->IsContinuousHold() && JobProgress >= 0.0f)
+	{
+		// Continuous hold on a job with progress (the weld): the job's bar
+		Line = FString::Printf(TEXT("[%s] %s  %d%%"), *Key, *Label, FMath::FloorToInt(FMath::Clamp(JobProgress, 0.0f, 1.0f) * 100.0f));
+		Bar = FMath::Clamp(JobProgress, 0.0f, 1.0f);
+		Color = HudGoGreen();
+	}
+	else if (Progress >= 0.0f && Usable->IsContinuousHold())
 	{
 		// Continuous hold (pump handle, bracing): no bar, it lasts as long as the button is down
 		Line = FString::Printf(TEXT("[%s] %s  (holding)"), *Key, *Label);
@@ -758,6 +786,10 @@ float AToTheMoonHUD::DrawUsePrompt()
 	else
 	{
 		Line = FString::Printf(TEXT("[%s] %s%s"), *Key, *Label, bHoldUse ? TEXT("  (hold)") : TEXT(""));
+		if (JobProgress > 0.0f)
+		{
+			Line += FString::Printf(TEXT("  %d%%"), FMath::FloorToInt(FMath::Clamp(JobProgress, 0.0f, 1.0f) * 100.0f));
+		}
 	}
 	if (bWarning)
 	{
@@ -1101,6 +1133,13 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 		else
 		{
 			OutLines.Add(FString::Printf(TEXT("Nobody is flying: get in the pilot seat (%s on the seat)"), *Key));
+		}
+
+		// F5: a fire, else a hull breach: where the extinguishers or the plate and welder are
+		const FString RepairHint = UShipRepairComponent::BuildNextStepHint(PC);
+		if (!RepairHint.IsEmpty())
+		{
+			OutLines.Add(RepairHint);
 		}
 
 		const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(PC);

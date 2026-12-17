@@ -2332,6 +2332,10 @@ WP_OUT = rrect(WP_W, WP_H, 0.08, 3, 0, WP_H / 2)
 WP_SCREWS = [(x_, y_) for y_ in (0.02, WP_H - 0.02) for x_ in (-0.675, -0.225, 0.225, 0.675)] + [(-0.88, WP_H / 2), (0.88, WP_H / 2)]
 WP_GONE = [(-0.225, 0.02), (0.225, 0.02)]               # the two screws nearest the dent: popped
 WP_CHEEK = [(0.0, WALL_H), (ARC_R * (1 - _c15), WALL_H + ARC_R * _s15), (ARC_R * (1 - math.cos(math.radians(30))), WALL_H + ARC_R * 0.5)]
+# F5 (Docs/Art/InsideRepairs_Brief.md section 2): the patch seat frame. The hole point on the panel face, turned 4 deg;
+# x = reader's right, y = up the slope, z = out; z 0 is the plane where the plate's magnet pucks touch the panel.
+# SOCKET_PatchSeat on all six panels is this frame with +X out (OUTX): the F5 prop's pivot goes there, no offset.
+WP_SEAT = WP_F @ T(WP_HOLE[0], WP_HOLE[1], WP_T) @ R(0, 0, 4)
 
 
 def wp_base(a, gone=False, plate=None):
@@ -2350,6 +2354,7 @@ def wp_base(a, gone=False, plate=None):
     for sx in (-1, 1):                                  # end cheeks: close the gap to the faceted wall behind
         a.add(bm_prism(WP_CHEEK, sx * 0.875 - 0.005, sx * 0.875 + 0.005), 'PanelSlate', mat=YZ_X)
     a.socket('Hole', mat=WP_F @ T(WP_HOLE[0], WP_HOLE[1], WP_T) @ OUTX)
+    a.socket('PatchSeat', mat=WP_SEAT @ OUTX)                       # F5: the welded plate's back centre
     # Label on the reader's LEFT end (wall x +0.72; the brief's -72 is the right end, where a left-aligned label runs off)
     a.socket('Label', mat=WP_F @ T(-0.72, 0.11, WP_T + 0.001) @ OUTX)
 
@@ -2435,20 +2440,36 @@ def wp_hole(a, lift=None):
         a.add(bm_tris([[b + n_ * 0.0003 for b in (b1, b2, tip)]]), 'HullCream', mat=WP_F, **FLAT)   # painted front
 
 
-WP_PATCH = WP_F @ T(WP_HOLE[0], WP_HOLE[1], WP_T + 0.015) @ R(0, 0, 4)   # patch plate frame: 1.5 off the face, 4 deg
+# ---- F5: ONE patch-plate function for _Patched, _Riveted, the windshield patch, the F5 prop and its bead runs
+# (Docs/Art/InsideRepairs_Brief.md section 2). Drawn in a seat frame F (x = reader's right, y = up, z = out, z 0 = the
+# plane where the four magnet pucks touch the wall): pucks z 0-1.5, plate z 1.5-2.7, stencil 0.5 mm proud, bead lumps
+# standing on the seat plane round the plate edge. The bead keeps F3's lump positions and spins (index i_ below).
+PP_LUMPS = resample(rrect(0.612, 0.612, 0.046, 3), 0.04)        # F3 bead lump centres, F3 order (60 lumps)
+PP_ORDER = sorted(range(len(PP_LUMPS)),                         # from the bottom-left corner, CCW seen from the front
+                  key=lambda i: (math.degrees(math.atan2(PP_LUMPS[i][1], PP_LUMPS[i][0])) - 225.0) % 360.0)
+PP_RUNS = [PP_ORDER[round(k * len(PP_ORDER) / 12):round((k + 1) * len(PP_ORDER) / 12)] for k in range(12)]
 
 
-def wp_patch(a, tape=True):
-    a.add(bm_extrude(rrect(0.60, 0.60, 0.04, 3), 0.0, 0.012), 'PanelSlate', mat=WP_PATCH)
-    for i_, p_ in enumerate(resample(rrect(0.612, 0.612, 0.046, 3), 0.04)):        # weld bead: faceted chrome lumps
-        a.add(bm_lathe_open([(0, 0.018), (0.01, 0)], 3), 'ChromeTrim', mat=WP_PATCH @ T(p_[0], p_[1], -0.015) @ R(0, 0, 37 * i_), **FLAT)
-    text(a, 'TEMPORARY PATCH', 0.035, 'HullCream', WP_PATCH, 0, 0.03, 0.0125, max_w=0.54, res=2)
-    text(a, 'WARRANTY VOID IF HIT', 0.016, 'HullCream', WP_PATCH, 0, -0.025, 0.0125, max_w=0.54, res=2)
-    if tape:                                            # the welder ran out: two strips of tape over one corner
-        tape3d(a, [(0.19, 0.25, 0.012), (0.30, 0.25, 0.012), (0.325, 0.25, -0.0148), (0.40, 0.25, -0.0148)],
-               (0, 1, 0), 0.05, 'Regolith', WP_PATCH)
-        tape3d(a, [(0.25, 0.17, 0.012), (0.25, 0.30, 0.012), (0.25, 0.325, -0.0148), (0.25, 0.39, -0.0148)],
-               (-1, 0, 0), 0.05, 'Regolith', WP_PATCH)
+def patch_plate(a, F, handles=False, bead=True, pucks=True, plate=True):
+    """bead: True (all lumps), False, or a list of lump indices (one F5 bead run). handles: the prop's Hi-Vis bars."""
+    if plate:
+        a.add(bm_extrude(rrect(0.60, 0.60, 0.04, 3), 0.015, 0.027, cham=0.003), 'PanelSlate', mat=F)
+        text(a, 'TEMPORARY PATCH', 0.035, 'HullCream', F, 0, 0.03, 0.0275, max_w=0.54, res=1)
+        text(a, 'WARRANTY VOID IF HIT', 0.016, 'HullCream', F, 0, -0.025, 0.0275, max_w=0.54, res=1)
+    if pucks:                                           # Magna-Corner pucks r 3 x 1.5 (back cap left out: on the wall)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                a.add(bm_outward(bm_lathe_open([(0.03, 0.0), (0.03, 0.015), (0, 0.015)], 8), (0, 0, 0.005)),
+                      'ChromeTrim', mat=F @ T(sx * 0.25, sy * 0.25, 0))
+    for i_ in (range(len(PP_LUMPS)) if bead is True else (bead or [])):    # weld bead: faceted chrome lumps
+        p_ = PP_LUMPS[i_]
+        a.add(bm_lathe_open([(0, 0.018), (0.01, 0)], 3), 'ChromeTrim', mat=F @ T(p_[0], p_[1], 0) @ R(0, 0, 37 * i_), **FLAT)
+    if handles:                                         # two upright Hi-Vis bars 14 long on posts, bar front 5.7 proud
+        for sx in (-1, 1):
+            a.add(bm_cyl(0.015, 0.14, 8), 'HiVisYellow', mat=F @ T(sx * 0.25, 0, 0.042) @ R(90, 0, 0))
+            for sy in (-1, 1):
+                a.add(bm_box(0.013, 0.013, 0.017), 'HiVisYellow', mat=F @ T(sx * 0.25, sy * 0.05, 0.035))
+
 
 
 wi = Asset('SM_Zone_WallPanel_Intact', 'Wall zone panel, intact: flat Hull Cream access plate 1.80 x 1.035 (corner r 0.08, 2.5 cm, 1 cm chamfer) on the chord of the hold wall\'s first two arc facets (z 1.40-2.40, 15 deg back), slate lip, 10 chrome screws, slate end cheeks to the wall. Nothing marks the hole point. Pivot at floor level on the wall\'s inner face at the bay centre; +X along the ship, +Y into the cabin, +Z up. SOCKET_Hole (1.80 m up, +X out of the face), SOCKET_Label (TextRender, Ink cap 4: CABIN PORT / CABIN STBD / HOLD). No collision.', nocol=True)
@@ -2459,20 +2480,21 @@ wp_bulge(wd)
 wh = Asset('SM_Zone_WallPanel_Holed', 'Wall zone panel, holed: the plate torn open (jagged 50 x 30, 13 zigzags, slate torn edges), seven long thin petals bent into the cabin 6-12 cm (cream front, slate back), Deep Space void with five Starlight stars at the plate\'s back, Ink creases, the two screws popped. NS_Hiss at SOCKET_Hole. Same pivot and sockets as _Intact. No collision.', nocol=True)
 wp_base(wh, gone=True, plate=wp_plate_holed())
 wp_hole(wh)
-wpp = Asset('SM_Zone_WallPanel_Patched', 'Wall zone panel, patched from inside: _Holed with the petals hammered back (1.2 cm), under a 0.60 x 0.60 Panel Slate patch plate (1.2 cm, r 0.04) 1.5 cm off the face, turned 4 deg, chrome weld bead (faceted chrome lumps, three-sided, every 4 cm) round it, Hull Cream stencil TEMPORARY PATCH / WARRANTY VOID IF HIT, two Regolith tape strips over its top right corner. Matches the F5 patch prop. The hole, petals and void are left out under the plate (hidden; saves 300 tris). Same pivot and sockets. No collision.', nocol=True)
+wpp = Asset('SM_Zone_WallPanel_Patched', 'Wall zone panel, patched from inside (F5 rebuild): _Holed with the petals hammered back (1.2 cm), under the standard F5 patch plate (patch_plate(): 0.60 x 0.60 Panel Slate, 1.2 thick, r 0.04, 0.3 chamfer, on four chrome magnet pucks r 3 x 1.5) turned 4 deg, its back at SOCKET_PatchSeat, the full chrome weld bead (60 faceted three-sided lumps, every 4 cm) round it, Hull Cream stencil TEMPORARY PATCH / WARRANTY VOID IF HIT. No tape (F5: the weld goes all the way round). Identical to SM_Tool_PatchPlate + all 12 bead runs at PatchSeat, minus the Hi-Vis handles. The hole, petals and void are left out under the plate (hidden; saves 300 tris). Same pivot and sockets. No collision.', nocol=True)
 wp_base(wpp, gone=True)
-wp_patch(wpp)
-wr = Asset('SM_Zone_WallPanel_Riveted', 'Wall zone panel, fixed (riveted outside): _Patched without the tape, plus 12 chrome rivet tails (r 1.2 x 0.8, 6 segments) through the patch plate on a 0.54 square (the outside plate\'s rivet heads), and a crooked Ink INSPECTED stamp, lower right. Same pivot and sockets. No collision.', nocol=True)
+patch_plate(wpp, WP_SEAT)
+wr = Asset('SM_Zone_WallPanel_Riveted', 'Wall zone panel, fixed (riveted outside): _Patched (the same patch_plate(), without the magnet pucks), plus 12 chrome rivet tails (r 1.2 x 0.8, 6 segments) through the patch plate on a 0.54 square (the outside plate\'s rivet heads), and a crooked Ink INSPECTED stamp, lower right. Same pivot and sockets. No collision.', nocol=True)
 wp_base(wr, gone=True)
-wp_patch(wr, tape=False)
+patch_plate(wr, WP_SEAT, pucks=False)          # riveted from outside: the magnet pucks are gone (1,300 budget)
 for x_ in (-0.27, -0.09, 0.09, 0.27):
     for y_ in (-0.27, -0.09, 0.09, 0.27):
         if abs(x_) > 0.2 or abs(y_) > 0.2:
-            wr.add(bm_lathe_open([(0.012, 0.0), (0.012, 0.008), (0, 0.008)], 6), 'ChromeTrim', mat=WP_PATCH @ T(x_, y_, 0.012))   # 6 segs (budget)
-ST = WP_PATCH @ T(0.15, -0.20, 0.0125) @ R(0, 0, -6)
+            wr.add(bm_lathe_open([(0.012, 0.0), (0.012, 0.008), (0, 0.008)], 6), 'ChromeTrim', mat=WP_SEAT @ T(x_, y_, 0.027))   # 6 segs (budget)
+ST = WP_SEAT @ T(0.15, -0.20, 0.0275) @ R(0, 0, -6)
 wr.add(bm_flat_polys(stroke(rrect(0.12, 0.04, 0.008, 2), 0.003, True), 0.0005), 'Ink', mat=ST)
 text(wr, 'INSPECTED', 0.018, 'Ink', ST, 0, 0, 0.0005, max_w=0.105, res=2)
-wt = Asset('SM_Zone_WallPanel_Taped', 'Wall zone panel, duct-taped (F5 Should): _Holed with the petals pressed flat (1.2 cm) under five Regolith tape strips 6 cm wide criss-crossed over the opening, one peeling up in a loose 8 cm flap. Same pivot and sockets. No collision.', nocol=True)
+WT_FLAP_S = 0.21                                        # F5: where the fifth strip's loose end leaves the panel
+wt = Asset('SM_Zone_WallPanel_Taped', 'Wall zone panel, duct-taped (F5 rebuild): _Holed with the petals pressed flat (1.2 cm) under five Regolith tape strips 6 cm wide criss-crossed over the opening. The fifth strip stops at its loose end: SOCKET_Flap (the root, +X along the strip toward its free end, +Z out of the panel) carries SM_Zone_TapeFlap (rest 20 deg lifted; flutters 15-55 deg after 50 s). Same pivot and sockets, plus Flap. No collision.', nocol=True)
 wp_base(wt, gone=True, plate=wp_plate_holed())
 wp_hole(wt, lift=0.012)
 for k_, (g, off) in enumerate(((28, -0.085), (28, 0.0), (28, 0.085), (-32, -0.06), (-32, 0.06))):
@@ -2480,9 +2502,11 @@ for k_, (g, off) in enumerate(((28, -0.085), (28, 0.0), (28, 0.085), (-32, -0.06
     P = lambda s, z: tuple(Vector((WP_HOLE[0], WP_HOLE[1])) + n_ * off + d_ * s) + (WP_T + z,)
     z_ = 0.014 + 0.002 * k_                             # later strips ride over the earlier ones
     pts = [P(-0.36, 0.0), P(-0.27, 0.0), P(-0.19, z_), P(0.19, z_), P(0.27, 0.0), P(0.36, 0.0)]
-    if k_ == 4:                                         # the peeling one: its last 8 cm curl off the panel
-        pts = pts[:-2] + [P(0.24, z_ + 0.01), P(0.28, z_ + 0.05), P(0.27, z_ + 0.09)]
-    tape3d(wt, pts, (n_.x, n_.y, 0), 0.06, 'Regolith', WP_F, lift=0.0008 + 0.0004 * k_)
+    lift_ = 0.0008 + 0.0004 * k_
+    if k_ == 4:                                         # the peeling one stops at its loose end: SM_Zone_TapeFlap from here
+        pts = pts[:3] + [P(WT_FLAP_S, z_)]
+        wt.socket('Flap', mat=WP_F @ sock_xz(Vector(P(WT_FLAP_S, z_)) + Vector((0, 0, lift_)), (d_.x, d_.y, 0), (0, 0, 1)))
+    tape3d(wt, pts, (n_.x, n_.y, 0), 0.06, 'Regolith', WP_F, lift=lift_)
 
 # ---------------------------------------------------------------- dado vent (cabin bays; same pivot as the bay's panel)
 DV = T(0, 0, 0.30) @ FACE['+Y']
@@ -2674,27 +2698,31 @@ for k_ in range(9):                                     # the opening: a ring of
                      + [(IC2[0] + 0.02 * math.cos(math.radians(g + DZR.uniform(-6, 6))), IC2[1] + 0.02 * math.sin(math.radians(g + DZR.uniform(-6, 6))))])
 
 
+WS_SEAT = GL_F @ T(IC2[0], IC2[1], 0.003) @ R(0, 0, 4)  # F5 patch seat: on the cabin side of the cracks, turned 4 deg
+
+
 def shattered(a, skip=None):
     add_cracks(a, _sh, SH_PANES, skip)
     if skip is None:
         a.add(bm_flat_polys([offset_poly(ccw(t_), 0.003) for t_ in SH_SHARDS], 0.002), 'Ink', mat=GL_F)
         a.add(bm_flat_polys(SH_SHARDS, 0.0025), 'Starlight', mat=GL_F)
     a.socket('Hole', mat=GL_F @ T(IC2[0], IC2[1], 0.003) @ OUTX)        # +X toward the cabin, +Z up
+    a.socket('PatchSeat', mat=WS_SEAT @ OUTX)                          # F5: the plate prop's pivot when held here
 
 
-wsh = Asset('SM_Zone_Windshield_Shattered', 'Windshield overlay, shattered (Nose Holed): on the right side pane (-Y), a jagged opening r 6 cm at (y -0.90, z 1.50) ringed by 9 Starlight shard triangles pointing in, 10 radial cracks to the pane frame and 3 jagged rings (r 12, 24, 38), the web spilling into the centre pane to y -0.32 and no further. SOCKET_Hole at the opening (+X toward the cabin; NS_Hiss at scale 0.5). Pivot = bulkhead SOCKET_Glass, deck axes. No collision.', nocol=True)
+wsh = Asset('SM_Zone_Windshield_Shattered', 'Windshield overlay, shattered (Nose Holed): on the right side pane (-Y), a jagged opening r 6 cm at (y -0.90, z 1.50) ringed by 9 Starlight shard triangles pointing in, 10 radial cracks to the pane frame and 3 jagged rings (r 12, 24, 38), the web spilling into the centre pane to y -0.32 and no further. SOCKET_Hole at the opening (+X toward the cabin; NS_Hiss at scale 0.5); SOCKET_PatchSeat (F5: the patch plate prop\'s pivot, on the cabin side of the cracks, turned 4 deg). Pivot = bulkhead SOCKET_Glass, deck axes. No collision.', nocol=True)
 shattered(wsh)
-PATCH_R = (IC2[0] - 0.20, IC2[1] - 0.23, IC2[0] + 0.20, IC2[1] + 0.23)
-wpw = Asset('SM_Zone_Windshield_Patched', 'Windshield overlay, patched from inside: _Shattered (minus the cracks the plate hides) under a Panel Slate plate 0.40 x 0.46 (r 0.04, 1 cm, 4 mm off the glass) with a Hull Cream TEMPORARY / PATCH stencil, held to the mullion and the frame by four Regolith tape strips that fold over the reveal; two more strips across the cracks at the centre pane\'s right edge. The right pane is blind until the EVA fix. Pivot = bulkhead SOCKET_Glass, deck axes. No collision.', nocol=True)
-shattered(wpw, skip=lambda p: PATCH_R[0] + 0.002 < p[0] < PATCH_R[2] - 0.002 and PATCH_R[1] + 0.002 < p[1] < PATCH_R[3] - 0.002)
-wpw.add(bm_extrude(rrect(0.40, 0.46, 0.04, 2, *IC2), 0.004, 0.014), 'PanelSlate', mat=GL_F)
-text(wpw, 'TEMPORARY', 0.024, 'HullCream', GL_F, IC2[0], IC2[1] + 0.02, 0.0145, max_w=0.34, res=2)
-text(wpw, 'PATCH', 0.024, 'HullCream', GL_F, IC2[0], IC2[1] - 0.02, 0.0145, max_w=0.34, res=2)
-for v_ in (IC2[1] - 0.13, IC2[1] + 0.13):               # to the frame: glass, over the reveal, onto the chrome
-    tape3d(wpw, [(1.05, v_, 0.014), (1.10, v_, 0.014), (1.115, v_, 0.0012), (1.1985, v_, 0.0012), (1.1985, v_, 0.10),
-                 (1.1985, v_, 0.1262), (1.25, v_, 0.1262)], (0, 1, 0), 0.05, 'Regolith', GL_F)
-    tape3d(wpw, [(0.60, v_, 0.1008), (0.6505, v_, 0.1008), (0.6505, v_, 0.10), (0.6505, v_, 0.0012), (0.685, v_, 0.0012),
-                 (0.70, v_, 0.014), (0.75, v_, 0.014)], (0, 1, 0), 0.05, 'Regolith', GL_F)
+
+
+def ws_under_plate(p):
+    """True for a point the welded 0.60 plate hides (its square at SOCKET_PatchSeat, 4 deg, less 3 mm)."""
+    q = rot2([(p[0] - IC2[0], p[1] - IC2[1])], -4)[0]
+    return abs(q[0]) < 0.297 and abs(q[1]) < 0.297
+
+
+wpw = Asset('SM_Zone_Windshield_Patched', 'Windshield overlay, patched from inside (F5 rebuild): _Shattered (minus the cracks the plate hides) under the standard F5 patch plate (patch_plate(): 0.60 x 0.60 Panel Slate on four chrome pucks, full chrome bead, TEMPORARY PATCH / WARRANTY VOID IF HIT; no handles) with its back at SOCKET_PatchSeat (deck y -0.90, z 1.50, 3 mm on the cabin side of the glass, turned 4 deg). The plate spans the right pane from the mullion to the outer frame; its edges tuck into the mullion and the reveal. Two Regolith tape strips across the cracks at the centre pane\'s right edge (they were there before the patch). The right pane is blind until the EVA fix. Pivot = bulkhead SOCKET_Glass, deck axes. No collision.', nocol=True)
+shattered(wpw, skip=ws_under_plate)
+patch_plate(wpw, WS_SEAT)
 for (cu_, cv_, g) in ((0.46, 1.36, 28), (0.50, 1.66, -18)):
     d_ = Vector((math.cos(math.radians(g)), math.sin(math.radians(g)), 0))
     tape3d(wpw, [tuple(Vector((cu_, cv_, 0.0032)) - d_ * 0.08), tuple(Vector((cu_, cv_, 0.0032)) + d_ * 0.08)],
@@ -3385,6 +3413,581 @@ kx.add(bm_cyl(0.04, 0.08, 12, bev=0.004, segs=1), 'PanelSlate', (0.06, 0, 0), (0
 kx.add(lathe_wind([(0.02, 0.10), (0.022, 0.16), (0.03, 0.22), (0.045, 0.265), (0.07, 0.30), (0.064, 0.30)], 16),
        'ChromeTrim', mat=R(0, 90, 0), smooth_angle=50)
 kx.add(lathe_wind([(0.064, 0.30), (0.04, 0.265), (0.018, 0.22), (0.0, 0.20)], 16), 'Ink', mat=R(0, 90, 0), smooth_angle=50)
+
+# ================================================================ 11. INSIDE REPAIRS
+# Brief: Docs/Art/InsideRepairs_Brief.md (milestone 4F, stage F5), with Docs/ArtStyle.md "Repairs (F5)" and the spec in
+# Docs/ShipFlightDamage_Plan.md "F5 spec: inside repairs". Here: the repair locker and its reel; the five tools and their
+# siblings (patch plate + 12 bead runs, welder + needle + cable segment, tape roll / _Low / _Empty, wrench, extinguisher
+# + needle + wall bracket); the taped windshield, the tape flap, the bolted tie-down, the held-hole lens; the F5 particle
+# meshes; the Should items (floor foam splat, the PATCH IT UP poster). The Coulds are not built. The section 9 meshes the
+# brief changes (_Patched without tape, _Taped with SOCKET_Flap, PatchSeat on every panel and on the windshield, the
+# rebuilt windshield patch) are built in section 9 with the shared patch_plate(), and exported with --only DamageZones.
+# Tools: pivot where the hand holds, +X the working direction, +Z up, simple UCX. Masses, centres of mass and CCD are
+# physics-netcode's (README "Inside repairs"). Brief in cm, this script in metres.
+SECTION = 'InsideRepairs'
+WF = FACE['+Y']                         # wall drawing frame: x = reader's right (-X), y = up (+Z), z = out (+Y)
+TOOLS = []                              # tools whose bounding radius the build prints (README)
+
+
+def wf(x, y, z):
+    """The wall drawing frame with its origin at wall point (x, y, z)."""
+    return T(x, y, z) @ WF
+
+
+class Tool(Asset):
+    """An Asset that keeps its solid parts' vertices by group (add(..., sil='group')), for halos and silhouettes."""
+
+    def __init__(self, name, note='', nocol=False):
+        super().__init__(name, note, nocol)
+        self.groups = {}
+
+    def add(self, part, sw, loc=(0, 0, 0), rot=(0, 0, 0), mat=None, sil=None, **kw):
+        m = mat if mat is not None else M(loc, rot)
+        if sil:
+            self.groups.setdefault(sil, []).extend(m @ v.co for v in part.verts)
+        return super().add(part, sw, mat=m, **kw)
+
+
+def hull2d(pts):
+    """Convex hull (CCW) of 2D points."""
+    P = sorted(set((round(p[0], 4), round(p[1], 4)) for p in pts))
+    if len(P) < 3:
+        return P
+
+    def half(seq):
+        h = []
+        for p in seq:
+            while len(h) >= 2 and ((h[-1][0] - h[-2][0]) * (p[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0])) <= 1e-12:
+                h.pop()
+            h.append(p)
+        return h
+    return half(P)[:-1] + half(P[::-1])[:-1]
+
+
+def wall_sil(tool, H, groups=None):
+    """Hulls of a tool's part groups seen from the cabin, in wall drawing coordinates (u = -X, v = Z), tool at pose H."""
+    out = []
+    for g, pts in tool.groups.items():
+        if groups is None or g in groups:
+            out.append(hull2d([(-(H @ p).x, (H @ p).z) for p in pts]))
+    return out
+
+
+def halo(a, polys, z, frame=WF, grow=0.012, clip_rect=None):
+    """The shadow-board halo: each outline grown by 1.2 cm, filled Hull Cream, flat at z (1 mm proud of the board)."""
+    ps = [offset_poly(ccw(p), grow) for p in polys]
+    if clip_rect:
+        ps = [q for q in (clip_to(p, clip_rect) for p in ps) if len(q) >= 3]
+    a.add(bm_flat_tri(ps, z), 'HullCream', mat=frame)
+
+
+def bm_wall(pts, z0, z1):
+    """Only the side walls of a closed 2D polygon extruded from z0 to z1 (a band round a body), facing out."""
+    pts = ccw(pts)
+    n = len(pts)
+    bm = bmesh.new()
+    lo = [bm.verts.new((x, y, z0)) for x, y in pts]
+    hi = [bm.verts.new((x, y, z1)) for x, y in pts]
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((lo[i], lo[j], hi[j], hi[i]))
+    bm.normal_update()
+    return bm
+
+
+def bm_rim(outer, inner, z0, z1):
+    """A trim ring between two matching closed 2D outlines: only its top face (z1) and its outer wall (z0..z1), for
+    edge strips and lips that sit on a face (half bm_band's tris; the inner wall and the bottom are never seen)."""
+    outer, inner = ccw(outer), ccw(inner)
+    n = len(outer)
+    bm = bmesh.new()
+    o0 = [bm.verts.new((x, y, z0)) for x, y in outer]
+    o1 = [bm.verts.new((x, y, z1)) for x, y in outer]
+    i1 = [bm.verts.new((x, y, z1)) for x, y in inner]
+    for k in range(n):
+        j = (k + 1) % n
+        bm.faces.new((o1[k], o1[j], i1[j], i1[k]))
+        bm.faces.new((o0[k], o0[j], o1[j], o1[k]))
+    bm.normal_update()
+    return bm
+
+
+def flat_sector(rin, rout, a0, a1, n):
+    """A flat annular sector (dial band) as one polygon, angles in degrees."""
+    return arc_pts(0, 0, rout, a0, a1, n) + arc_pts(0, 0, rin, a1, a0, n)
+
+
+def tube3d(pts, r, n=8):
+    """Tube along a 3D polyline (rings square to the mean tangent, parallel-transported), both ends capped."""
+    bm = bmesh.new()
+    P = [Vector(p) for p in pts]
+    rings, u = [], None
+    for i, p in enumerate(P):
+        t = (P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]).normalized()
+        u = t.orthogonal().normalized() if u is None else (u - t * u.dot(t)).normalized()
+        w = t.cross(u)
+        rings.append([bm.verts.new(p + (u * math.cos(2 * math.pi * k / n) + w * math.sin(2 * math.pi * k / n)) * r)
+                      for k in range(n)])
+    for A, B in zip(rings, rings[1:]):
+        for k in range(n):
+            bm.faces.new((A[k], A[(k + 1) % n], B[(k + 1) % n], B[k]))
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def badge_lite(asset, r, frame, n=12):
+    """The G placeholder badge as flat layers (orange disc, cream disc, Ink G, teal swoosh), for badges under r 3 cm
+    where badge()'s lathed ring alone is 96 tris. Same one-line swap when Gibby is final. frame z = out."""
+    asset.add(bm_disc(r, n), 'ShuttleOrange', mat=frame @ T(0, 0, 0.0003))
+    asset.add(bm_disc(0.8 * r, n), 'HullCream', mat=frame @ T(0, 0, 0.0006))
+    text(asset, 'G', 0.9 * r, 'Ink', frame, 0, 0.12 * r, 0.0009, res=1)
+    o_, i_ = [], []
+    for k in range(7):
+        t = k / 6
+        a_ = math.radians(212 + 116 * t)
+        th = 0.12 * r * (0.15 + 0.85 * math.sin(math.pi * t))
+        o_.append((0.7 * r * math.cos(a_), 0.25 * r + 0.7 * r * math.sin(a_)))
+        i_.append(((0.7 * r - th) * math.cos(a_), 0.25 * r + (0.7 * r - th) * math.sin(a_)))
+    asset.add(bm_flat_tri([o_ + i_[::-1]]), 'CabinTeal', mat=frame @ T(0, 0, 0.0009))
+
+
+def wrap_text(asset, s, cap, sw, r, a_deg, z, max_w=None, res=1):
+    """Baked text wrapped round a Z cylinder of radius r, centred on angle a_deg (0 = +X), its cap line centred on z.
+    Reads left to right from outside (angle grows to the reader's right)."""
+    b = bm_text(s, cap, max_w, res)
+    for v in b.verts:
+        a_ = math.radians(a_deg) + v.co.x / r
+        v.co = Vector((r * math.cos(a_), r * math.sin(a_), z + v.co.y))
+    b.normal_update()
+    asset.add(b, sw, mat=Matrix.Identity(4))
+
+
+def tool_dial(a, F, rb, rf, bands, legend, cap, depth=0.04, n=12):
+    """A tool's round dial on frame F (z out of the face, 12 o'clock = +X, as the console dials): a chrome housing r rb
+    from z -depth (sunk into the body), cream face r rf at z 0.008, bands (v0, v1, swatch, 'tri' | 'dot') with an Ink
+    mark, five Ink ticks, the legend under the hub. Needle angle = 135 - 270 x value. Returns the needle socket frame."""
+    a.add(lathe_wind([(rb, -depth), (rb, 0.010), (rf, 0.010), (rf, 0.008)], n), 'ChromeTrim', mat=F, sil='dial', smooth_angle=50)
+    a.add(bm_disc(rf, n), 'HullCream', mat=F @ T(0, 0, 0.008))
+    for v0, v1, sw, shape in bands:
+        a.add(bm_flat_tri([flat_sector(0.70 * rf, 0.94 * rf, dial_angle(v0), dial_angle(v1), max(1, int(round(10 * (v1 - v0)))))],
+                          0.0083), sw, mat=F)
+        am = math.radians(dial_angle((v0 + v1) / 2))
+        poly = ngon(0.075 * rf, 8) if shape == 'dot' else ngon(0.12 * rf, 3, rot=math.degrees(am))
+        a.add(bm_flat_polys([poly]), 'Ink', mat=F @ T(0.82 * rf * math.cos(am), 0.82 * rf * math.sin(am), 0.0088))
+    a.add(bm_flat_polys([rot2(rect(0.50 * rf, -0.03 * rf, 0.66 * rf, 0.03 * rf), dial_angle(k / 4)) for k in range(5)], 0.0084),
+          'Ink', mat=F)
+    if legend:
+        text(a, legend, cap, 'Ink', F @ T(0, 0, 0.0084) @ R(0, 0, -90), 0, -0.42 * rf, 0.0, max_w=0.9 * rf, res=1)
+    return F @ T(0, 0, 0.0095)
+
+
+def needle(name, L, what):
+    a = Asset(name, f'{what} needle: tapered Ink blade {L * 100:.1f} cm along local +X (12 o\'clock at rotation 0) with a chrome hub cap r 0.5. Pivot at the hub (the tool\'s needle socket); value = rotation about local +Z, angle = 135 - 270 x value (UE yaw -135 + 270 x value). No collision.', nocol=True)
+    a.add(bm_prism([(0.0, -0.0022), (L, -0.0006), (L, 0.0006), (0.0, 0.0022)], 0.0, 0.0015), 'Ink')
+    a.add(bm_outward(bm_lathe_open([(0.005, 0.0), (0.005, 0.003), (0.0, 0.003)], 6), (0, 0, 0.0005)), 'ChromeTrim')
+    return a
+
+
+# ---------------------------------------------------------------- 2. patch plate prop and its 12 bead runs
+# Prop frame (pivot = the seat point: the back centre, in the plane where the pucks touch the wall): +X out of the
+# front, +Y = the reader's right, +Z up. patch_plate() draws in the seat frame; PPF maps seat frame -> prop frame, so
+# the prop at a wall's SOCKET_PatchSeat (seat frame @ OUTX) lands exactly on the baked _Patched plate.
+PPF = OUTX.inverted()
+pp = Tool('SM_Tool_PatchPlate', 'F5 patch plate prop: the standard patch_plate() (the same function as _Patched, _Riveted and the windshield patch): Panel Slate 60 x 60 x 1.2 (X 1.5-2.7, r 4, 0.3 chamfer), Hull Cream stencil TEMPORARY PATCH / WARRANTY VOID IF HIT, four chrome Magna-Corner pucks r 3 x 1.5 on the back (X 0-1.5) at (y +-25, z +-25), two upright Hi-Vis bar handles (r 1.5, 14 long, front 5.7 proud) at y +-25. Pivot = the seat point (back centre, the pucks\' contact plane): +X out of the front, +Z up, +Y across. Seated: pivot = the wall\'s SOCKET_PatchSeat, no offset; crooked = +4..12 deg about +X. Sockets: Grip_L, Grip_R (handle bars, +X out), Bead_01..Bead_12 (the leading end of each bead run, +X out; NS_WeldArc). One UCX box 60 x 60 x 2.7 (X 0-2.7, handles left out). Mass 4 kg, CCD on.')
+patch_plate(pp, PPF, handles=True, bead=False)
+for nm_, sx in (('Grip_L', -1), ('Grip_R', 1)):         # the holder faces the front: their left is the reader's left
+    pp.socket(nm_, mat=PPF @ T(sx * 0.25, 0, 0.042) @ OUTX)
+for k_, run_ in enumerate(PP_RUNS):
+    bd = Asset(f'SM_Tool_PatchPlate_Bead_{k_ + 1:02d}', f'Patch plate weld bead, run {k_ + 1} of 12 ({len(run_)} faceted chrome lumps of the _Patched bead, the same positions and spins, by patch_plate()). Runs go from the bottom-left corner along the bottom edge, counter-clockwise seen from the front; runs 1-6 = the bottom and right edges (the 50 % tack). Shown when the zone\'s weld progress reaches {k_ + 1} / 12. Pivot = the plate prop\'s pivot (attach at the same transform). No collision.', nocol=True)
+    patch_plate(bd, PPF, bead=run_, pucks=False, plate=False)
+    lead_ = PP_LUMPS[run_[-1]]
+    pp.socket(f'Bead_{k_ + 1:02d}', mat=PPF @ T(lead_[0], lead_[1], 0.009) @ OUTX)
+pp.col((0.027, 0.60, 0.60), (0.0135, 0, 0))
+TOOLS.append(pp)
+
+# ---------------------------------------------------------------- 3. welder "Spark-O-Matic Jr." (pivot grip centre, +X along the torch)
+_d25 = Vector((math.cos(math.radians(25)), -math.sin(math.radians(25))))       # (x, z): the torch, 25 deg down
+WD_GN = ([(0.105, 0.115), (0.15, 0.115)]
+         + [(0.15 + 0.12 * math.sin(math.radians(a_)), -0.005 + 0.12 * math.cos(math.radians(a_))) for a_ in (8.33, 16.67, 25)])
+WD_GN.append(tuple(Vector(WD_GN[-1]) + _d25 * 0.035))
+WD_C0 = Vector(WD_GN[-1])                       # the insulator cone's base
+WD_TIP = WD_C0 + _d25 * 0.065                   # the chrome tip's end (the arc)
+WD_DIAL = T(0.045, 0, 0.168) @ R(0, -30, 0)     # dial frame: face tilted 30 deg back toward the holder's eye
+
+
+def xz(p, y=0.0):
+    return (p[0], y, p[1])
+
+
+wd = Tool('SM_Tool_Welder', 'Welder "Spark-O-Matic Jr." (a 60s kitchen appliance that welds), about 45 cm butt to tip: Hi-Vis grip r 4.2 x 18 tilted back 15 deg (z -11..+6), Ink trigger, Cabin Teal molded body 22 x 11 x 13 (z 4..17, 3 cm rounding) with a Shuttle Orange stripe, chrome SPARK-O-MATIC JR. name plates both sides, Hull Cream stencil plate on the top rear (EYE PROTECTION / RECOMMENDED. / NOT INCLUDED.), round CABLE dial on top front tilted 30 deg to the eye (Hazard Red 0-11 % + Ink triangle, Go Green 50-100 % + Ink dot, 5 ticks), chrome gooseneck r 1.4 curving 25 deg down, Ink insulator cone r 2.2-1.0 and chrome tip, Ink strain relief at the back. Pivot = the grip centre: +X along the torch, +Z up. Sockets: Grip; Tip (torch tip, +X along the torch: arc, spark shower, glare origin); CablePoint (strain relief, +X out of the back: the tether hose point); Needle (dial hub, +Z out of the face, +X = 12 o\'clock). Two UCX: body and grip box, gooseneck box. Mass 3 kg (centre of mass in the body).')
+wd.add(lathe_wind([(0.0, -0.09), (0.032, -0.09), (0.042, -0.08), (0.042, 0.08), (0.032, 0.09), (0.0, 0.09)], 10), 'HiVisYellow',
+       mat=T(0, 0, -0.025) @ R(0, 15, 0), sil='grip', smooth_angle=50)
+wd.add(bm_box(0.012, 0.014, 0.035), 'Ink', mat=T(0.072, 0, 0.022) @ R(0, 15, 0), sil='grip')     # trigger
+wd.add(bm_extrude(rrect(0.22, 0.11, 0.03, 2), 0.04, 0.17, cham=0.012), 'CabinTeal', sil='body', smooth_angle=50)
+wd.add(bm_wall(rrect(0.2225, 0.1125, 0.03125, 2), 0.09, 0.11), 'ShuttleOrange', sil='body', smooth_angle=50)
+wd.add(bm_cyl(0.02, 0.04, 8), 'Ink', (-0.14, 0, 0.11), (0, 90, 0), sil='body')                          # strain relief
+for sy, fr_ in ((-1, FACE['-Y']), (1, FACE['+Y'])):     # name plates, both sides
+    wd.add(bm_box(0.09, 0.002, 0.025), 'ChromeTrim', (-0.01, sy * 0.0555, 0.125))
+    text(wd, 'SPARK-O-MATIC JR.', 0.011, 'Ink', T(-0.01, sy * 0.0567, 0.125) @ fr_, 0, 0, 0, max_w=0.084, res=1)
+wd.add(bm_box(0.10, 0.09, 0.004), 'HullCream', (-0.05, 0, 0.170))                         # top stencil plate
+WD_TOP = T(-0.05, 0, 0.1722) @ R(0, 0, -90)            # read from behind: text up = +X (the torch), right = -Y
+for line_, y_, cap_ in (('EYE PROTECTION', 0.026, 0.010), ('RECOMMENDED.', 0.004, 0.010), ('NOT INCLUDED.', -0.024, 0.012)):
+    text(wd, line_, cap_, 'Ink', WD_TOP, 0, y_, 0, max_w=0.082, res=1)
+WD_NEEDLE = tool_dial(wd, WD_DIAL, 0.045, 0.036, [(0.0, 0.11, 'HazardRed', 'tri'), (0.5, 1.0, 'GoGreen', 'dot')], 'CABLE', 0.008)
+wd.add(tube3d([xz(p) for p in WD_GN], 0.014, 8), 'ChromeTrim', sil='neck', smooth_angle=50)
+WD_CONE = T(*xz(WD_C0)) @ R(0, 115, 0)                 # lathe Z -> the torch direction
+wd.add(lathe_wind([(0.014, 0.0), (0.022, 0.0), (0.010, 0.05), (0.008, 0.05)], 10), 'Ink', mat=WD_CONE, sil='torch', smooth_angle=50)
+wd.add(lathe_wind([(0.008, 0.05), (0.008, 0.061), (0.004, 0.065), (0.0, 0.065)], 8), 'ChromeTrim', mat=WD_CONE, sil='torch', smooth_angle=50)
+wd.socket('Grip')
+wd.socket('Tip', mat=sock_xz(Vector(xz(WD_TIP)), (_d25.x, 0, _d25.y), (-_d25.y, 0, _d25.x)))
+wd.socket('CablePoint', mat=sock_xz(Vector((-0.16, 0, 0.11)), (-1, 0, 0), (0, 0, 1)))
+wd.socket('Needle', mat=WD_NEEDLE)
+wd.col((0.25, 0.11, 0.28), (-0.015, 0, 0.03))
+_g0 = Vector((0.105, 0.115))
+_gd = WD_TIP - _g0
+wd.col((_gd.length + 0.01, 0.046, 0.06), xz((_g0 + WD_TIP) / 2), (0, math.degrees(math.atan2(-_gd.y, _gd.x)), 0))
+TOOLS.append(wd)
+needle('SM_Tool_Welder_Needle', 0.032, 'Welder CABLE dial: slack = (900 - cable length in cm) / 900 (1 = coiled at home, 0 = at the end).')
+wc = Asset('SM_Tool_WelderCable', 'Welder cable segment (the 60s orange extension cord): Shuttle Orange 8-sided tube r 1.4, one metre along +X, with one Ink band 3 cm wide (r 1.55) at x 50 so its sag and length read on the floor. Pivot at the start, +X along the cable (the SM_Fuel_HoseSegment convention: UHoseTetherComponent, EHoseMeshAxis::X, 900 cm from the locker\'s SOCKET_CableOutlet to the welder\'s SOCKET_CablePoint). Open ends. No collision.', nocol=True)
+for x0_, x1_ in ((0.0, 0.485), (0.515, 1.0)):
+    wc.add(lathe_wind([(0.014, x0_), (0.014, x1_)], 8), 'ShuttleOrange', mat=R(0, 90, 0))
+wc.add(lathe_wind([(0.0155, 0.485), (0.0155, 0.515)], 8), 'Ink', mat=R(0, 90, 0))
+
+# ---------------------------------------------------------------- 4. tape roll "Gibby-Grip" (pivot centre, +X = the roll's axis, badge side)
+TR_AX = R(0, 90, 0)                     # lathe Z -> the roll's axis (+X)
+TR_PRINT = T(0.0255, 0, 0) @ FACE['+X']  # print on the +X side: x = +Y (reader's right), y = up, z = out (+X)
+
+
+def tape_roll(name, r_out, note):
+    a = Tool(name, note)
+    if r_out:
+        a.add(lathe_wind([(0.038, -0.025), (r_out, -0.025), (r_out, 0.025), (0.038, 0.025)], 16), 'Regolith', mat=TR_AX, sil='roll',
+              smooth_angle=50)
+    else:                                               # empty: the Hi-Vis core's outside shows
+        a.add(lathe_wind([(0.038, -0.026), (0.038, 0.026)], 12), 'HiVisYellow', mat=TR_AX, sil='roll', smooth_angle=50)
+    a.add(lathe_wind([(0.033, -0.026), (0.038, -0.026)], 12), 'HiVisYellow', mat=TR_AX)      # core rims (the grab cue)
+    a.add(lathe_wind([(0.038, 0.026), (0.033, 0.026)], 12), 'HiVisYellow', mat=TR_AX)
+    a.add(lathe_wind([(0.033, 0.026), (0.033, -0.026)], 12), 'PanelSlate', mat=TR_AX, smooth_angle=50)        # bore
+    r_t = (r_out or 0.038) + 0.0006                     # the loose tail, two-sided, hanging off the front
+    p0 = Vector((0.0, r_t * math.cos(math.radians(-12)), r_t * math.sin(math.radians(-12))))
+    p1, p2 = p0 + Vector((0, 0.004, -0.03)), p0 + Vector((0, 0.012, -0.058))
+    quads = []
+    for A, B in ((p0, p1), (p1, p2)):
+        q = [A + Vector((-0.025, 0, 0)), A + Vector((0.025, 0, 0)), B + Vector((0.025, 0, 0)), B + Vector((-0.025, 0, 0))]
+        quads += [q, q[::-1]]
+    a.add(bm_tris(quads), 'Regolith', sil='roll', **FLAT)
+    if r_out:                                           # print on the +X side: G badge at the top, GIBBY-GRIP on the bottom chord
+        rm = (0.038 + r_out) / 2
+        badge_lite(a, min(0.014, (r_out - 0.038) / 2 - 0.0015), TR_PRINT @ T(0, rm, 0))
+        cap_ = min(0.011, r_out - 0.038 - 0.004)
+        yt = -(0.038 + cap_ / 2 + 0.0015)
+        text(a, 'GIBBY-GRIP', cap_, 'Ink', TR_PRINT, 0, yt, 0.0004,
+             max_w=2 * math.sqrt(r_out ** 2 - (abs(yt) + cap_ / 2) ** 2) - 0.006, res=1)
+    rc = r_out or 0.038
+    a.col_hull([(sx * 0.025, rc * math.cos(2 * math.pi * k / 12), rc * math.sin(2 * math.pi * k / 12)) for sx in (-1, 1) for k in range(12)])
+    TOOLS.append(a)
+    return a
+
+
+TR_NOTE = ' Pivot at the roll\'s centre: +X along its axis (the badge side), +Z up. Sockets: none. One UCX: a 12-sided convex cylinder of its own outer radius x 5. Mass 0.5 kg; it rolls on its edge on purpose. The sibling swaps while held (same pivot).'
+tape_roll('SM_Tool_TapeRoll', 0.070, 'Duct tape roll "Gibby-Grip", 4-2 tapings left: Regolith tape annulus r 3.8-7.0, 5 wide, 16 segments, small edge bevel; Hi-Vis core tube r 3.3-3.8 (its rims stand 1 mm proud: where the fingers go), Panel Slate bore; a 5 x 6 loose tail hanging off the front, two-sided; on the +X side a G badge r 1.4 at the top and GIBBY-GRIP (Ink) along the bottom chord.' + TR_NOTE)
+tape_roll('SM_Tool_TapeRoll_Low', 0.055, 'Duct tape roll, 1 taping left: as SM_Tool_TapeRoll with the tape annulus down to r 5.5 (badge r 0.7, the print shrinks to fit the band).' + TR_NOTE)
+tape_roll('SM_Tool_TapeRoll_Empty', 0.0, 'Duct tape roll, 0 left: the Hi-Vis core only (r 3.3-3.8, Panel Slate bore) with the tail still stuck to it.' + TR_NOTE)
+
+# ---------------------------------------------------------------- 5. wrench (pivot grip centre, +X toward the open jaw, lying in XY, +Z out of the face)
+WR_RING = -0.141                                # ring centre (its outer edge at x -17.5)
+WR_HEAD = (0.1375, 0.0)                         # open jaw head centre (its tip at x +17.5)
+_hw, _rh = 0.016, 0.0375
+_a1 = math.degrees(math.asin(_hw / _rh))
+WR_JAW = rot2(arc_pts(0, 0, _rh, _a1, 360 - _a1, 10) + arc_pts(0, 0, _hw, -90, -270, 4), 15, *WR_HEAD)   # the C, turned 15 deg
+WR_SIL = [WR_JAW, ngon(0.034, 12, WR_RING, 0), rect(-0.116, -0.018, 0.11, 0.018), rect(-0.115, -0.022, 0.06, 0.022)]
+wr2 = Tool('SM_Tool_Wrench', 'Wrench (a chunky 60s combination wrench at 1.5x), 35 cm overall: chrome shank 3.6 x 2.4 with rounded edges, Hi-Vis dipped grip sleeve x -12..+6 (4.4 x 3.0), chrome open jaw x +10..+17.5 (7.5 wide, opening 3.2, turned 15 deg), chrome ring end r 3.4 at x -14.1 with a 12-sided Panel Slate bore r 1.8, a chrome split ring and a Hull Cream tag 6 x 3.5 lying along the grip: IF FOUND / RETURN TO GIBBY (Ink). Pivot = the grip centre: +X toward the jaw, lying flat in XY, +Z out of the face (the tag side). Sockets: Grip; Jaw (the jaw mouth, +X out of it); Lanyard (the ring centre: F6 clips its lanyard there). Two UCX boxes: shank and grip 35 x 4.4 x 3.0, jaw head 7.5 x 7.5 x 2.4. Mass 1 kg, CCD on. Bounding radius under 18: it goes out a hole.')
+wr2.add(bm_extrude(WR_JAW, -0.012, 0.012), 'ChromeTrim', smooth_angle=30)
+wr2.add(bm_box(0.226, 0.036, 0.024, 0.006, 1), 'ChromeTrim', (-0.003, 0, 0))
+wr2.add(bm_box(0.175, 0.044, 0.030, 0.008, 1), 'HiVisYellow', (-0.0275, 0, 0))
+wr2.add(bool_cut(bm_uv(bm_prism(ngon(0.034, 12), -0.012, 0.012), 'ChromeTrim'),
+                 [bm_uv(bm_prism(ngon(0.018, 12), -0.02, 0.02), 'PanelSlate')]),
+        None, (WR_RING, 0, 0), keep_uv=True, smooth_angle=25)
+wr2.add(bm_torus(0.006, 0.0012, 6, 3), 'ChromeTrim', (-0.118, 0, 0.0155), (90, 0, 0))              # split ring
+wr2.add(bm_box(0.06, 0.035, 0.003), 'HullCream', (-0.085, 0, 0.0165))                               # the tag, on the grip
+WR_TAG = T(-0.085, 0, 0.0182)                   # text along the tag (reads upward on the locker, along the view in hand)
+text(wr2, 'IF FOUND', 0.009, 'Ink', WR_TAG, 0, 0.0075, 0, max_w=0.054, res=1)
+text(wr2, 'RETURN TO GIBBY', 0.009, 'Ink', WR_TAG, 0, -0.0075, 0, max_w=0.054, res=1)
+_mouth = Vector(rot2([(_rh, 0.0)], 15, *WR_HEAD)[0])
+wr2.socket('Grip')
+wr2.socket('Jaw', mat=sock_xz(Vector((_mouth.x, _mouth.y, 0)), (math.cos(math.radians(15)), math.sin(math.radians(15)), 0), (0, 0, 1)))
+wr2.socket('Lanyard', (WR_RING, 0, 0))
+wr2.col((0.35, 0.044, 0.030), (0, 0, 0))
+wr2.col((0.075, 0.075, 0.024), (WR_HEAD[0], WR_HEAD[1], 0), (0, 0, 15))
+for p_ in WR_SIL:                                       # silhouette groups (the in-plane outlines, both faces)
+    wr2.groups.setdefault('sil', []).extend(Vector((x, y, s * 0.015)) for x, y in p_ for s in (-1, 1))
+TOOLS.append(wr2)
+
+# ---------------------------------------------------------------- 6. extinguisher (pivot = the carry handle's grip centre, +X = the horn)
+# Layout (cm, from the grip): foot -46..-44, can -44..-15 (label band -33..-17), dome -15..-10, valve head -11.5..-4.5,
+# carry handle on two posts at z 0, squeeze lever above it; pipe out of the valve head, down 30 deg, into the horn along
+# +X (mouth r 5 at (+29, 0, -10.6)); gauge on the valve head's back, tilted 45 deg up. (The brief's can -46..-8 and
+# handle z 0..3 leave no room for fingers under the bar; the can is 7 cm shorter, the same overall height.)
+EX_CAN_R = 0.09
+EX_HORN0, EX_HORN_Z = 0.15, -0.106
+EX_GAUGE = T(-0.065, 0, -0.072) @ R(0, -45, 0)
+ex = Tool('SM_Tool_Extinguisher', 'Extinguisher (a 60s Gopher Spacelines branded can): Shuttle Orange can r 9 (16 segments) on a chrome foot ring, Hull Cream label band all round with FIRE (Ink, cap 6, wrapped) on the +X and -X faces, the G badge r 3 on +X, FOR FIRES ONLY. / NOT FOR FUN. (MOSTLY.) on -X (the holder\'s side); chrome dome and valve head; Hi-Vis carry handle r 1.6 x 12 on two chrome posts, Hi-Vis squeeze lever above it rising 15 deg to the front; chrome pipe r 1.2 bending 30 deg down into an Ink horn (14 long, mouth r 5) pointing +X; a round gauge on the valve head\'s back tilted 45 deg up (Hazard Red 0-20 % + Ink triangle, Go Green 85-100 % + Ink dot). Pivot = the carry handle\'s grip centre: +X = the jet, +Z up; the can hangs below. Sockets: Grip; Nozzle (horn mouth, +X along the jet: foam, pfft, recoil); Gauge (hub, +Z out of the face, +X = 12 o\'clock). Three UCX: 12-sided convex can cylinder, valve head and handle box, 8-point horn hull. Mass 6 kg, centre of mass about z -28 (low in the can).')
+ex.add(lathe_wind([(0.0, -0.46), (0.084, -0.46), (EX_CAN_R, -0.454), (EX_CAN_R, -0.44)], 16), 'ChromeTrim', sil='can', smooth_angle=50)
+for z0_, z1_, sw_ in ((-0.44, -0.33, 'ShuttleOrange'), (-0.33, -0.17, 'HullCream'), (-0.17, -0.15, 'ShuttleOrange')):
+    ex.add(lathe_wind([(EX_CAN_R, z0_), (EX_CAN_R, z1_)], 16), sw_, sil='can', smooth_angle=50)
+ex.add(lathe_wind([(EX_CAN_R, -0.15), (0.084, -0.125), (0.067, -0.107), (0.045, -0.098), (0.0, -0.098)], 16), 'ChromeTrim',
+       sil='can', smooth_angle=50)
+ex.add(bm_box(0.08, 0.08, 0.07, 0.008, 1), 'ChromeTrim', (0, 0, -0.08), sil='head')
+for x_ in (-0.035, 0.035):
+    ex.add(bm_cyl(0.008, 0.046, 6), 'ChromeTrim', (x_, 0, -0.023), sil='head')
+ex.add(bm_cyl(0.016, 0.12, 10, bev=0.005, segs=1), 'HiVisYellow', (0, 0, 0), (0, 90, 0), sil='head')        # carry handle
+ex.add(bm_box(0.012, 0.02, 0.03, 0.003, 1), 'ChromeTrim', (-0.05, 0, 0.015), sil='head')                    # lever hinge
+ex.add(bm_box(0.13, 0.024, 0.012, 0.004, 1), 'HiVisYellow', mat=T(-0.05, 0, 0.032) @ R(0, -15, 0) @ T(0.065, 0, 0), sil='head')
+ex.add(tube3d([(0.04, 0, -0.08), (0.075, 0, -0.08), (0.12, 0, EX_HORN_Z), (EX_HORN0 + 0.005, 0, EX_HORN_Z)], 0.012, 8),
+       'ChromeTrim', sil='pipe', smooth_angle=50)
+ex.add(lathe_wind([(0.015, 0.0), (0.05, 0.14), (0.046, 0.14), (0.010, 0.012), (0.0, 0.012)], 16), 'Ink',
+       mat=T(EX_HORN0, 0, EX_HORN_Z) @ R(0, 90, 0), sil='horn', smooth_angle=50)
+EX_NEEDLE = tool_dial(ex, EX_GAUGE, 0.035, 0.028, [(0.0, 0.20, 'HazardRed', 'tri'), (0.85, 1.0, 'GoGreen', 'dot')], None, 0.0,
+                      depth=0.03)
+wrap_text(ex, 'FIRE', 0.06, 'Ink', EX_CAN_R + 0.0008, 180, -0.21, max_w=0.17)                   # -X: the holder's side
+wrap_text(ex, 'FOR FIRES ONLY.', 0.014, 'Ink', EX_CAN_R + 0.0008, 180, -0.262, max_w=0.20)
+wrap_text(ex, 'NOT FOR FUN. (MOSTLY.)', 0.014, 'Ink', EX_CAN_R + 0.0008, 180, -0.29, max_w=0.20)
+wrap_text(ex, 'FIRE', 0.06, 'Ink', EX_CAN_R + 0.0008, 0, -0.285, max_w=0.17)                     # +X: the jet side
+badge(ex, 0.03, T(0.086, 0, -0.205) @ FACE['+X'])       # GIBBY: one-line swap
+ex.socket('Grip')
+ex.socket('Nozzle', (EX_HORN0 + 0.14, 0, EX_HORN_Z))
+ex.socket('Gauge', mat=EX_NEEDLE)
+ex.col_hull([(EX_CAN_R * math.cos(2 * math.pi * k / 12), EX_CAN_R * math.sin(2 * math.pi * k / 12), z_)
+             for z_ in (-0.46, -0.10) for k in range(12)])
+ex.col((0.17, 0.08, 0.185), (-0.005, 0, -0.0225))
+ex.col_hull([(0.08, sy * 0.015, -0.095 + sz * 0.02) for sy in (-1, 1) for sz in (-1, 1)]
+            + [(EX_HORN0 + 0.14, sy * 0.05, EX_HORN_Z + sz * 0.05) for sy in (-1, 1) for sz in (-1, 1)])
+TOOLS.append(ex)
+needle('SM_Tool_Extinguisher_Needle', 0.024, 'Extinguisher FOAM gauge: value = charge / 12 s.')
+
+# ---------------------------------------------------------------- 6b. extinguisher wall bracket (wall frame)
+EB_HOME = T(0, 0.13, 0.75)                      # the can's grip, its foot in the cup, +X along the wall
+EB_PLATE = rect(-0.12, 0.29, 0.12, 0.89)        # halo clip: the back plate less 1 cm
+eb = Asset('SM_Tool_ExtinguisherBracket', 'Extinguisher wall bracket (one mesh, placed twice: AFT starboard about y -565, FORE port about y -1365, both levels): Panel Slate back plate 26 x 62 x 1.5 (z 28-90, r 4) 1 cm off the wall, the can\'s Hull Cream side halo 1.2 larger on it (clipped to the plate: an empty bracket says "something goes here"), chrome foot cup r 10 x 4 (z 28-32), chrome C-band r 9.6 x 3 at z 60 open 120 deg toward the cabin on two slate arms; above it a Hull Cream sign 30 x 28 (z 96-124) with a slate lip: Ink extinguisher icon, Hazard Red flame triangle with an Ink flame, FIRE / EXTINGUISHER / PLEASE RETURN AFTER FIRE (Ink). Pivot on the wall\'s inner face at floor level, wall frame (+X along the ship, +Y into the cabin, +Z up). SOCKET_Home_Extinguisher: the can\'s grip pivot (z 0.75, y 0.13), its +X along the wall. One UCX box round the back plate (x +-13, y 0-3, z 28-90), clear of the racked can; the sign has none.')
+eb.add(bm_extrude(rrect(0.26, 0.62, 0.04, 2, 0, 0.59), 0.01, 0.025), 'PanelSlate', mat=WF)
+halo(eb, wall_sil(ex, EB_HOME), 0.026, clip_rect=EB_PLATE)
+eb.add(lathe_wind([(0.10, 0.28), (0.10, 0.32), (0.092, 0.32), (0.092, 0.29), (0.0, 0.29)], 10), 'ChromeTrim', (0, 0.13, 0), smooth_angle=50)
+eb.add(bm_box(0.06, 0.012, 0.02), 'PanelSlate', (0, 0.031, 0.30))                                        # cup tab
+eb.add(bm_sector(0.096, 0.102, 150, 390, 8, 0.585, 0.615), 'ChromeTrim', (0, 0.13, 0))                 # C-band, open to the cabin
+for sx in (-1, 1):
+    eb.add(bm_box(0.012, 0.058, 0.026), 'PanelSlate', (sx * 0.0857, 0.054, 0.60))
+EB_SIGN = 1.10
+_so, _si = rect(-0.15, 0.96, 0.15, 1.24), rect(-0.135, 0.975, 0.135, 1.225)
+eb.add(bm_extrude(_so, 0.0, 0.01, back=False), 'PanelSlate', mat=WF)     # slate card; its rim is the lip
+eb.add(bm_flat_polys([_si], 0.0102), 'HullCream', mat=WF)
+_ic = 0.01                                              # the icon in cm (10 tall), facing the reader's right
+EB_ICON = ([rrect(3.6, 6.4, 0.6, 2, 0, -1.6), [(-1.8, 1.6), (1.8, 1.6), (1.0, 2.6), (-1.0, 2.6)], rect(-0.8, 2.6, 0.8, 3.6),
+            rect(-1.6, 4.0, 1.6, 4.6), rect(-0.3, 3.6, 0.3, 4.0)]
+           + [poly_beam((0.8, 3.1), (2.6, 3.1), 0.5), poly_beam((2.6, 3.1), (3.4, 2.3), 0.5),
+              [(3.2, 2.6), (3.7, 2.1), (5.4, 0.9), (4.0, -0.5)]])
+eb.add(bm_flat_tri([[(-0.10 + x * _ic, EB_SIGN + y * _ic) for x, y in p_] for p_ in EB_ICON], 0.0105), 'Ink', mat=WF)
+eb.add(bm_flat_polys([rot2(rtri(0.06, 0.005), 90, 0.10, 1.19)], 0.0105), 'HazardRed', mat=WF)
+eb.add(bm_flat_tri([[(0.10 + x * 0.011, 1.183 + y * 0.011) for x, y in FLAME_CM]], 0.011), 'Ink', mat=WF)
+text(eb, 'FIRE', 0.045, 'Ink', WF, 0.005, 1.13, 0.0108, max_w=0.13, res=1)
+text(eb, 'EXTINGUISHER', 0.024, 'Ink', WF, 0.035, 1.07, 0.0108, max_w=0.17, res=1)
+text(eb, 'PLEASE RETURN AFTER FIRE', 0.012, 'Ink', WF, 0.0, 0.99, 0.0108, max_w=0.26, res=1)
+eb.socket('Home_Extinguisher', mat=EB_HOME)
+eb.col((0.26, 0.03, 0.62), (0, 0.015, 0.59))
+
+# ---------------------------------------------------------------- 1. the repair locker (wall frame) and its reel
+# Pivot at floor level on the wall face at the bay centre (the porthole axis), +X along the ship (the nose when placed
+# yaw -90 on the starboard wall: the viewer's LEFT), +Y into the cabin, +Z up. Drawn in WF: u = -X (reader's right).
+LK_Z0, LK_Z1 = 0.10, 1.43               # board bottom / top (the top is 3 cm over the brief's 140: the porthole cut needs a bridge)
+LK_FRONT = 0.04                         # the board's front face (y 1-4)
+LK_OUT = rrect(1.80, LK_Z1 - LK_Z0, 0.06, 3, 0, (LK_Z0 + LK_Z1) / 2)
+_c75, _s75 = math.cos(math.radians(7.5)), math.sin(math.radians(7.5))
+LK_HF = Matrix(((-1, 0, 0, 0), (0, _s75, _c75, 0), (0, _c75, -_s75, WALL_H), (0, 0, 0, 1)))   # first arc facet (7.5 deg back)
+_c6, _s6 = math.cos(math.radians(6)), math.sin(math.radians(6))
+LK_PLATES = [sock_xz(Vector((0, py_, 0.422)), (0, _c6, _s6), (0, -_s6, _c6)) for py_ in (0.176, 0.128, 0.080)]   # front to back
+WD_H = 1.04                             # the welder's grip height on its hooks
+LK_WELDER = sock_xz(Vector((0.70, 0.11, WD_H)), (-1, 0, 0), (0, 0, 1))      # tip toward the porthole, grip down
+LK_SPARE = sock_xz(Vector((-0.572, 0.11, 0.472)), (-1, 0, 0), (0, 0, 1))    # where a second welder would hang
+WR_PEG = 1.04                           # the wrench's lower peg (through its ring bore)
+LK_WRENCH = sock_xz(Vector((-0.52, 0.066, WR_PEG - 0.009 - WR_RING)), (0, 0, 1), (0, 1, 0))   # upright, jaw up, tag to the cabin
+LK_TAPE = T(-0.74, 0.077, 1.22) @ SOCK['+Y']             # on its peg, badge side (+X) out of the board
+LK_OUTLET = (0.79, 0.74)                # (x, z) of the SHIP POWER socket
+LK_REEL = (0.60, 0.38)
+lk = Asset('SM_RepairLocker', 'Repair locker (a 60s workshop shadow board), 1.80 x 1.33 Panel Slate board (z 0.10-1.43, 1-4 cm off the wall, r 6, 1 cm chamfer, 1.5 cm chrome edge strip) sawn round the hold\'s porthole (cut r 31 at z 1.10); Hull Cream REPAIR KIT header with the G badge on the first arc facet (z 1.45-1.67) and TOOLS ARE COUNTED. (BY GIBBY.); a Hull Cream plate rack (x +-35, z 14-74) over a slate tray (y 4-26) with a chrome lip, four chrome divider rods and PATCH PLATES; a Hull Cream SHIP POWER outlet at the nose end (x +79, z 62-80); two chrome J-hooks for the welder, two pegs for the wrench, a peg for the tape; Hull Cream halos 1.2 larger than each tool (welder, wrench, tape r 8.2) 1 mm proud; a spare welder halo with a taped SPARE WELDER / ON ORDER card; a GIBBY-GRIP card under the tape; PROPERTY OF / GOPHER SPACELINES stencil. Pivot at floor level on the wall face at the bay centre (the porthole axis): +X along the ship, +Y into the cabin, +Z up; place yaw -90 on the starboard wall at bay y -900 so +X points to the nose (the viewer\'s left). Sockets (+X out of the board unless stated): Home_Plate_1/2/3 (rack slots front to back, plates leaning back 6 deg), Home_Welder, Home_Wrench, Home_Tape, CableOutlet, Reel. Two UCX: the board slab and the tray floor; every tool at home is at least 1 cm clear of both.')
+_board = bool_cut(bm_uv(bm_extrude(LK_OUT, 0.01, LK_FRONT, cham=0.01), 'PanelSlate'),
+                  [bm_uv(bm_xf(bm_cyl(0.31, 0.2, 16), T(0, 1.10, 0.025)), 'PanelSlate')])
+lk.add(_board, None, mat=WF, keep_uv=True, smooth_angle=30)
+_li = rrect(1.77, LK_Z1 - LK_Z0 - 0.03, 0.045, 3, 0, (LK_Z0 + LK_Z1) / 2)
+lk.add(bm_rim(LK_OUT, _li, LK_FRONT - 0.002, LK_FRONT + 0.005), 'ChromeTrim', mat=WF)
+# header on the facet
+_ho, _hi = rrect(1.10, 0.22, 0.04, 3, 0, 0.1614), rrect(1.07, 0.19, 0.025, 3, 0, 0.1614)
+lk.add(bm_extrude(_ho, 0.0, 0.015, back=False), 'HullCream', mat=LK_HF)
+lk.add(bm_rim(_ho, _hi, 0.014, 0.0175), 'PanelSlate', mat=LK_HF)
+badge_lite(lk, 0.07, LK_HF @ T(-0.45, 0.1614, 0.015), n=16)     # GIBBY: one-line swap
+text(lk, 'REPAIR KIT', 0.09, 'Ink', LK_HF, 0.07, 0.19, 0.0155, max_w=0.84, res=1)
+text(lk, 'TOOLS ARE COUNTED. (BY GIBBY.)', 0.024, 'Ink', LK_HF, 0.07, 0.095, 0.0155, max_w=0.84, res=1)
+# plate rack
+lk.add(bm_extrude(rect(-0.35, 0.14, 0.35, 0.74), LK_FRONT, LK_FRONT + 0.005, back=False), 'HullCream', mat=WF)
+lk.add(bm_box(0.74, 0.22, 0.015), 'PanelSlate', (0, 0.15, 0.1075))                  # tray floor (UCX)
+lk.add(bm_box(0.74, 0.015, 0.06), 'PanelSlate', (0, 0.2525, 0.13))                 # front wall
+for sx in (-1, 1):
+    lk.add(bm_box(0.01, 0.205, 0.06), 'PanelSlate', (sx * 0.365, 0.1425, 0.13))
+lk.add(bm_box(0.744, 0.019, 0.005), 'ChromeTrim', (0, 0.2525, 0.1625))              # front lip
+for sx in (-1, 1):
+    for y_ in (0.1455, 0.1935):                         # divider rods between the slots, at both ends (in the leaning
+        lk.add(bm_cyl(0.0045, 0.05, 4), 'ChromeTrim', (sx * 0.335, y_, 0.14))     # plates' 13 mm gaps at the bottom)
+text(lk, 'PATCH PLATES', 0.03, 'HullCream', T(0, 0.2605, 0.13) @ WF, 0, 0, 0, max_w=0.66, res=1)
+# SHIP POWER outlet (nose end)
+_ou, _ov = -LK_OUTLET[0], LK_OUTLET[1]
+lk.add(bm_extrude(rrect(0.14, 0.18, 0.02, 2, _ou, 0.71), LK_FRONT, LK_FRONT + 0.005, back=False), 'HullCream', mat=WF)
+_r35, _r26 = ngon(0.035, 12, _ou, _ov), ngon(0.026, 12, _ou, _ov)
+lk.add(bm_rim(_r35, _r26, LK_FRONT + 0.005, LK_FRONT + 0.012), 'ChromeTrim', mat=WF)
+lk.add(bm_flat_polys([_r26], LK_FRONT + 0.006), 'Ink', mat=WF)
+text(lk, 'SHIP', 0.018, 'Ink', WF, _ou, 0.690, LK_FRONT + 0.0055, max_w=0.12, res=1)
+text(lk, 'POWER', 0.018, 'Ink', WF, _ou, 0.664, LK_FRONT + 0.0055, max_w=0.12, res=1)
+# welder hooks: J-hooks under the body's rear and under the gooseneck
+for x_loc, z_top, y_end in ((-0.085, 0.0404, 0.175), (0.13, 0.101, 0.135)):
+    x_w, z_c = 0.70 - x_loc, WD_H + z_top - 0.008
+    lk.add(tube3d([(x_w, LK_FRONT - 0.005, z_c), (x_w, y_end, z_c), (x_w, y_end + 0.004, z_c + 0.03)], 0.008, 6), 'ChromeTrim')
+    lk.add(bm_extrude(rect(-x_w - 0.012, z_c - 0.01, -x_w + 0.012, z_c + 0.07), LK_FRONT, LK_FRONT + 0.003, back=False), 'ChromeTrim', mat=WF)
+# wrench pegs (lower through the ring bore, upper in the jaw), tape peg (through the core)
+for z_ in (WR_PEG, LK_WRENCH.translation.z + WR_HEAD[0]):
+    lk.add(bm_cyl(0.009, 0.045, 8), 'ChromeTrim', (-0.52, LK_FRONT + 0.0175, z_), (90, 0, 0))
+lk.add(bm_cyl(0.03, 0.07, 12), 'ChromeTrim', (-0.74, LK_FRONT + 0.035, 1.223), (90, 0, 0))
+# halos (1 mm proud of the board)
+HZ = LK_FRONT + 0.001
+halo(lk, wall_sil(wd, LK_WELDER), HZ)
+halo(lk, wall_sil(wd, LK_SPARE), HZ)
+halo(lk, [[(0.52 - y, LK_WRENCH.translation.z + x) for x, y in p_] for p_ in WR_SIL], HZ)
+halo(lk, [ngon(0.07, 16, 0.74, 1.22)], HZ)
+# tape card, spare welder card, property stencil
+lk.add(bm_extrude(rect(0.66, 0.98, 0.84, 1.10), LK_FRONT, LK_FRONT + 0.002, back=False), 'HullCream', mat=WF)
+text(lk, 'GIBBY-GRIP', 0.020, 'Ink', WF, 0.75, 1.067, LK_FRONT + 0.0025, max_w=0.16, res=1)
+text(lk, 'HOLDS FOR UP TO A MINUTE', 0.010, 'Ink', WF, 0.75, 1.027, LK_FRONT + 0.0025, max_w=0.165, res=1)
+text(lk, 'OR YOUR TAPE BACK', 0.010, 'Ink', WF, 0.75, 1.007, LK_FRONT + 0.0025, max_w=0.165, res=1)
+SPC = wf(0, 0, 0) @ T(0.635, 0.53, HZ + 0.0015) @ R(0, 0, -4)
+lk.add(bm_flat_polys([rect(-0.14, -0.05, 0.14, 0.05)]), 'HullCream', mat=SPC)
+text(lk, 'SPARE WELDER', 0.020, 'Ink', SPC, 0, 0.02, 0.0005, max_w=0.25, res=1)
+text(lk, 'ON ORDER', 0.030, 'Ink', SPC, 0, -0.02, 0.0005, max_w=0.25, res=1)
+for cx_, g in ((-0.13, 35), (0.13, -35)):
+    lk.add(bm_flat_polys([rot2(rect(-0.012, -0.025, 0.012, 0.025), g, cx_, 0.05)], 0.001), 'Regolith', mat=SPC)
+text(lk, 'PROPERTY OF', 0.020, 'HullCream', WF, -0.63, 0.185, LK_FRONT + 0.0005, max_w=0.28, res=1)
+text(lk, 'GOPHER SPACELINES', 0.020, 'HullCream', WF, -0.63, 0.155, LK_FRONT + 0.0005, max_w=0.28, res=1)
+for k_, m_ in enumerate(LK_PLATES):
+    lk.socket(f'Home_Plate_{k_ + 1}', mat=m_)
+lk.socket('Home_Welder', mat=LK_WELDER)
+lk.socket('Home_Wrench', mat=LK_WRENCH)
+lk.socket('Home_Tape', mat=LK_TAPE)
+lk.socket('CableOutlet', mat=T(LK_OUTLET[0], LK_FRONT + 0.012, LK_OUTLET[1]) @ SOCK['+Y'])
+lk.socket('Reel', mat=T(LK_REEL[0], LK_FRONT, LK_REEL[1]) @ SOCK['+Y'])
+lk.col((1.80, LK_FRONT, LK_Z1 - LK_Z0), (0, LK_FRONT / 2, (LK_Z0 + LK_Z1) / 2))
+lk.col((0.74, 0.22, 0.015), (0, 0.15, 0.1075))
+rl = Asset('SM_RepairLocker_Reel', 'Repair locker cable reel: chrome flanges r 16 x 1, a Shuttle Orange drum of wound cable r 13 x 8 with six Ink groove rings, an Ink hub r 4 and a Panel Slate crank arm with an Ink knob (not Hi-Vis: nobody uses it). Pivot at the axle on the board face (locker SOCKET_Reel), +X along the axle out of the board; gameplay may turn it about +X by the cable paid out (one turn per 82 cm). No collision.', nocol=True)
+rl.add(bm_extrude(ngon(0.16, 12), 0.0, 0.01, back=False), 'ChromeTrim', mat=TR_AX)
+rl.add(bm_extrude(ngon(0.16, 12), 0.09, 0.10), 'ChromeTrim', mat=TR_AX)
+rl.add(lathe_wind([(0.13, 0.01), (0.13, 0.09)], 12), 'ShuttleOrange', mat=TR_AX, smooth_angle=50)
+for k_ in range(4):
+    x_ = 0.01 + 0.08 * (k_ + 0.5) / 4
+    rl.add(lathe_wind([(0.1308, x_ - 0.0015), (0.1308, x_ + 0.0015)], 12), 'Ink', mat=TR_AX, smooth_angle=50)
+rl.add(lathe_wind([(0.04, 0.10), (0.04, 0.112), (0.0, 0.112)], 8), 'Ink', mat=TR_AX, smooth_angle=50)
+rl.add(bm_box(0.006, 0.022, 0.09), 'PanelSlate', (0.115, 0, 0.055))
+rl.add(bm_box(0.04, 0.018, 0.018, 0.004, 1), 'Ink', (0.138, 0, 0.098))
+
+# ---------------------------------------------------------------- 4b. tape on a hole: the flap, the taped windshield, the peel strip
+tfl = Asset('SM_Zone_TapeFlap', 'Tape flap: the loose end of the fifth tape strip, Regolith 8 long x 6 wide x 0.2 (a thin box, so two-sided). Pivot on the hinge line where it leaves the panel (the zone mesh\'s SOCKET_Flap), +X along the flap toward its free end, +Z out of the panel. Rest: lifted 20 deg about local Y (free end off the panel, toward +Z); after 50 s it flutters between 15 and 55 deg on a random 4-6 Hz wobble. 12 tris. No collision.', nocol=True)
+tfl.add(bm_box(0.08, 0.06, 0.002), 'Regolith', (0.04, 0, 0.001))
+WT_STRIPS = [(28, -0.05, 0.28), (28, 0.05, 0.28), (-32, -0.045, 0.26), (-32, 0.045, 0.26), (85, 0.0, 0.20)]
+wtw = Asset('SM_Zone_Windshield_Taped', 'Windshield overlay, taped (Nose Holed, held with tape): _Shattered plus five Regolith tape strips 5 wide and 20-28 long criss-crossed over the opening at (y -0.90, z 1.50), all inside the right side pane (y -0.66..-1.19, none on the centre pane), 2 mm in front of the cracks (cabin side), single-sided toward the cabin. The fifth strip stops at its loose end: SOCKET_Flap (+X along the strip, +Z toward the cabin) carries SM_Zone_TapeFlap. Sockets Hole and PatchSeat as _Shattered, plus Flap. Pivot = bulkhead SOCKET_Glass, deck axes. No collision.', nocol=True)
+shattered(wtw)
+for k_, (g, off, L) in enumerate(WT_STRIPS):
+    d_ = Vector((math.cos(math.radians(g)), math.sin(math.radians(g))))
+    c_ = Vector(IC2) + Vector((-d_.y, d_.x)) * off
+    z_ = 0.0045 + 0.0004 * k_
+    if k_ == 4:                                         # stops at the flap root, 4 cm past the hole
+        c_ = c_ + d_ * (0.04 - L / 2)
+        wtw.socket('Flap', mat=GL_F @ sock_xz(Vector((c_.x + d_.x * L / 2, c_.y + d_.y * L / 2, z_)), (d_.x, d_.y, 0), (0, 0, 1)))
+    wtw.add(bm_flat_polys([strip2d(tuple(c_), L, 0.05, tuple(d_))], z_), 'Regolith', mat=GL_F)
+tsp = Asset('SM_FX_TapeStrip', 'Peeled tape strip: Regolith 25 x 6 bent into three flat segments (a curl), two-sided. NS_TapePeel (5 strips, pulled back into the hole). Pivot at the centre.' + FX_NOTE, nocol=True)
+_ts = [(-0.125, 0.0), (-0.04, 0.0), (0.03, 0.022), (0.085, 0.075)]
+_tq = []
+for (x0_, z0_), (x1_, z1_) in zip(_ts, _ts[1:]):
+    q_ = [Vector((x0_, -0.03, z0_ - 0.02)), Vector((x1_, -0.03, z1_ - 0.02)), Vector((x1_, 0.03, z1_ - 0.02)), Vector((x0_, 0.03, z0_ - 0.02))]
+    _tq += [q_, q_[::-1]]
+tsp.add(bm_tris(_tq), 'Regolith', **FLAT)
+
+# ---------------------------------------------------------------- 8. the bolted tie-down; 10. the held-hole lens
+tdb = Asset('SM_Zone_TieDown_Bolted', 'Bolted-back tie-down overlay (after the 3 s wrench job, for the rest of the mission): a Panel Slate splice plate 44 x 12 x 1 lying on the rail (z 3-4) with a 14 x 12 slot in its middle where the segment\'s own Hi-Vis D-ring stands free, three chrome hex bolt heads r 2.2 x 1.2 (6-sided) at x -16, +9 and +16 (two on one side: a stripped hole, hand-fitted). Pivot = the floor D-ring position (as _Popped), +X along the rail. No collision (flush on the rail).', nocol=True)
+for sx in (-1, 1):
+    tdb.add(bm_box(0.15, 0.12, 0.01, 0.002, 1), 'PanelSlate', (sx * 0.145, 0, 0.035))
+for x_ in (-0.16, 0.09, 0.16):
+    tdb.add(bm_cyl(0.022, 0.012, 6), 'ChromeTrim', (x_, 0, 0.046), (0, 0, 30))
+lhh = Asset('SM_HullBoard_Lens_HoleHeld', 'Hull Status Board lens, holed and held (taped, plugged, corked, or a seated plate before the weld ends): the _Hole triangle (side 5.4, 1.0 thick, 0.3 chamfer) in HazardRed_Glow with an Ink tape bar 3.6 x 0.8 across its middle, 2 mm proud (never glowing), instead of the "!". Steady (no blink). MI_Palette_Lamp. Pivot = the lens seat centre at SOCKET_Zone_<Id>, +Z out, +X up. No collision.', nocol=True)
+lhh.add(bm_extrude(lens_outline('Hole'), 0.0, 0.010, cham=0.003, back=False), 'HazardRed_Glow', mat=HB_F)
+lhh.add(bm_extrude(rect(-0.018, -0.004, 0.018, 0.004), 0.0095, 0.012), 'Ink', mat=HB_F)
+
+# ---------------------------------------------------------------- 6c / 7. particle meshes and the floor foam splat
+for nm, sw in (('SM_FX_Puff_Foam', 'Starlight'), ('SM_FX_Puff_FoamBlue', 'EarthSky')):
+    a_ = Asset(nm, f'Foam puff: the SM_FX_Puff icosahedron r 0.10, flat-shaded ({sw}, MI_Palette, lit: a light and a shaded side, never emissive). NS_FoamJet 60/40 white/blue, NS_Steam.' + FX_NOTE, nocol=True)
+    _ib = bmesh.new()
+    bmesh.ops.create_icosphere(_ib, subdivisions=1, radius=0.10)
+    a_.add(_ib, sw, **FLAT)
+_bc = [(-0.06, 0.0), (-0.022, 0.012), (-0.008, -0.004), (0.026, 0.008), (0.06, -0.006)]     # zigzag centre line, 3 kinks
+_bw = [0.0, 0.016, 0.014, 0.010, 0.0]
+_bt, _bb = [], []
+for i_ in range(1, 4):
+    e0 = (Vector(_bc[i_]) - Vector(_bc[i_ - 1])).normalized()
+    e1 = (Vector(_bc[i_ + 1]) - Vector(_bc[i_])).normalized()
+    nrm_ = Vector((-(e0 + e1).y, (e0 + e1).x)).normalized()
+    _bt.append(tuple(Vector(_bc[i_]) + nrm_ * _bw[i_] / 2))
+    _bb.append(tuple(Vector(_bc[i_]) - nrm_ * _bw[i_] / 2))
+BOLT = [_bc[0]] + _bt + [_bc[4]] + _bb[::-1]
+a_ = Asset('SM_FX_Bolt', 'Zap bolt: a flat 60s zigzag lightning bolt 12 cm long along +X (three kinks), Starlight_Glow (MI_Palette_Lamp) as two single-sided layers facing +Z and -Z 1 mm apart, with an Ink copy at 1.4x between them (two-sided), so the glow reads on cream from either side (the spark rule). NS_Zap (8 along the line to User.Target), NS_ZapFrizz (scale 0.4). Never blue. 24 tris.' + FX_NOTE, nocol=True)
+a_.add(bm_flat_tri([BOLT], 0.0005), 'Starlight_Glow', **FLAT)
+_bk = bm_flat_tri([BOLT], -0.0005)
+bmesh.ops.reverse_faces(_bk, faces=_bk.faces)           # the same shape facing -Z
+a_.add(_bk, 'Starlight_Glow', **FLAT)
+a_.add(flat2([[(x * 1.4, y * 1.4) for x, y in BOLT]]), 'Ink', **FLAT)
+_fs = []
+for k_ in range(33):
+    a__ = 2 * math.pi * k_ / 33
+    rr_ = 1.0 + 0.10 * math.cos(11 * a__) + 0.03 * math.sin(5 * a__)
+    _fs.append((0.27 * rr_ * math.cos(a__), 0.18 * rr_ * math.sin(a__)))
+fsp = Asset('SM_Decal_FoamSplat_Floor', 'Mesh decal, foam splat (Should): a lumpy blob 60 x 40 of 11 rounded lobes in Starlight with three EarthSky inner blobs, 2 mm proud. Pivot at its centre, +Z up. Local cosmetic: where the jet meets the floor (at most every 0.5 s, at most 6, oldest removed) and 1 mm over a put-out fire\'s floor scorch; lives 20 s, then shrinks to 0 over 2 s. No collision.', nocol=True)
+fsp.add(bm_flat_tri([_fs], 0.0015), 'Starlight')
+fsp.add(bm_flat_polys([ngon(0.055, 10, -0.08, 0.02, 1.3), ngon(0.045, 10, 0.08, -0.04, 1.2), ngon(0.035, 10, 0.03, 0.07, 1.4)], 0.002), 'EarthSky')
+
+# ---------------------------------------------------------------- 11. poster "HOLE? NO PROBLEM!" (Should; wall frame, pivot bottom centre of the back)
+po = Asset('SM_Poster_PatchItUp', 'Safety poster (Should): Hull Cream card in a 2 cm chrome frame, 50 x 70 overall: HOLE? NO PROBLEM! (Ink, cap 5); the picture: an Ink jagged hole with five Starlight stars on the cream wall, a slate patch plate tilted over it, two round crew figures in Shuttle Orange suits with Hull Cream bubble helmets (Ink rims), one holding the plate, one a teal welder with a Starlight starburst at its tip; the G badge r 5 bottom right with an Ink thumbs-up; 1. HOLD THE PLATE / 2. WELD / 3. SMILE (Ink, cap 2.6) and TEMPORARY REPAIRS. PERMANENT SMILES. / GOPHER SPACELINES. (cap 1.2). No reserved colours. Pivot at the bottom centre of the back, wall frame (+Y out of the wall); place on the starboard wall at about y -765, bottom z 0.70. No collision.', nocol=True)
+_pf, _pc = rect(-0.25, 0.0, 0.25, 0.70), rect(-0.23, 0.02, 0.23, 0.68)
+po.add(bm_extrude(_pc, 0.0, 0.004, back=False), 'HullCream', mat=WF)
+po.add(bm_band(_pf + _pf[:1], _pc + _pc[:1], 0.0, 0.008), 'ChromeTrim', mat=WF)
+PZ = 0.0045
+text(po, 'HOLE? NO PROBLEM!', 0.05, 'Ink', WF, 0, 0.625, PZ, max_w=0.42, res=1)
+po.add(bm_flat_polys(stroke(rect(-0.21, 0.25, 0.21, 0.565), 0.003, True), PZ), 'Ink', mat=WF)     # the wall panel's edge
+_star = [((0.055 if k % 2 == 0 else 0.028) * math.cos(math.radians(18 * k + 9)), (0.055 if k % 2 == 0 else 0.028) * math.sin(math.radians(18 * k + 9)))
+         for k in range(20)]
+po.add(bm_flat_tri([[(x - 0.02, y + 0.435) for x, y in _star]], PZ), 'Ink', mat=WF)
+po.add(bm_flat_polys([ngon(0.004, 6, x - 0.02, y + 0.435) for x, y in ((-0.02, 0.01), (0.012, 0.018), (0.02, -0.012), (-0.008, -0.02), (0.0, 0.003))],
+                     PZ + 0.0003), 'Starlight', mat=WF)
+po.add(bm_flat_polys([rot2(rect(-0.042, -0.042, 0.042, 0.042), 12, 0.012, 0.43)], PZ + 0.0006), 'PanelSlate', mat=WF)
+for cx_, arm_to in ((-0.15, (-0.03, 0.43)), (0.15, (0.07, 0.42))):     # crew: suit, legs, arm, Ink-rimmed bubble helmet
+    po.add(bm_flat_polys([rrect(0.075, 0.10, 0.03, 3, cx_, 0.335), rect(cx_ - 0.03, 0.27, cx_ - 0.008, 0.29),
+                          rect(cx_ + 0.008, 0.27, cx_ + 0.03, 0.29)] + stroke([(cx_ + (0.02 if cx_ < 0 else -0.02), 0.36), arm_to], 0.018),
+                         PZ + 0.0003), 'ShuttleOrange', mat=WF)
+    po.add(bm_flat_polys([ngon(0.040, 14, cx_, 0.425)], PZ + 0.0003), 'Ink', mat=WF)
+    po.add(bm_flat_polys([ngon(0.035, 14, cx_, 0.425)], PZ + 0.0006), 'HullCream', mat=WF)
+    po.add(bm_flat_polys([rrect(0.04, 0.016, 0.008, 2, cx_ + (0.006 if cx_ < 0 else -0.006), 0.428)], PZ + 0.0009), 'Ink', mat=WF)
+po.add(bm_flat_polys([rot2(rrect(0.055, 0.028, 0.008, 2), -20, 0.085, 0.415)], PZ + 0.0009), 'CabinTeal', mat=WF)   # the welder
+po.add(bm_flat_polys([[(x * 1.35 + 0.052, y * 1.35 + 0.44) for x, y in p_] for p_ in starburst(0.004, 0.022, 8, 0.004, 0.0025)],
+                     PZ + 0.0009), 'Ink', mat=WF)
+po.add(bm_flat_polys([[(x + 0.052, y + 0.44) for x, y in p_] for p_ in starburst(0.004, 0.02, 8, 0.003, 0.0018)], PZ + 0.0012),
+       'Starlight', mat=WF)
+badge_lite(po, 0.045, wf(-0.17, PZ, 0.165), n=14)                  # GIBBY: one-line swap (bottom right as read, beside the steps)
+po.add(bm_flat_polys([rrect(0.026, 0.022, 0.005, 2, 0.106, 0.118), rrect(0.009, 0.026, 0.004, 2, 0.099, 0.139)], PZ), 'Ink', mat=WF)
+for k_, line_ in enumerate(('1. HOLD THE PLATE', '2. WELD', '3. SMILE')):
+    text(po, line_, 0.026, 'Ink', WF, -0.06, 0.20 - 0.034 * k_, PZ, max_w=0.26, res=1)
+text(po, 'TEMPORARY REPAIRS. PERMANENT SMILES. GOPHER SPACELINES.', 0.012, 'Ink', WF, 0, 0.068, PZ, max_w=0.42, res=1)
 
 SECTION = 'Kit'
 
@@ -4156,6 +4759,399 @@ _LP = _S('Throttle') @ fd_sock('SM_FlightDeck_ThrottleQuadrant', 'LeverPivot')
 AF_LEVER = [o for o in PREVIEW.objects if o.name.startswith('SM_FlightDeck_ThrottleLever_pv')
             and (o.matrix_world.translation - _LP.translation).length < 1e-4]
 
+# inside repairs previews (section 11). Everything sits in its own collection, render-hidden except in section 11's
+# shots, so no other render changes. Hold segments from (IRX, IRY): the locker bay, the bay row (plate states, tape,
+# effects), the in-hand segments; benches on the floor at IRY + 20..40; the windshield overlays on the flight deck preview.
+# Objects are made with the shared preview helpers (inst, inst_lamp, pv_mesh, fx_*) and then moved into IRC by ir_take().
+IRC = bpy.data.collections.new('PreviewInsideRepairs')
+scene.collection.children.link(IRC)
+IRC.hide_render = True
+IRX, IRY = 600, 200
+IRR = __import__('random').Random(41)          # own generator: the preview layouts are the same on every rebuild
+_IR_START = {o.name for o in PREVIEW.objects}
+
+
+def ir_take():
+    """Move every preview object made since the last call into IRC; returns them."""
+    new = [o for o in PREVIEW.objects if o.name not in _IR_START]
+    for o in new:
+        PREVIEW.objects.unlink(o)
+        IRC.objects.link(o)
+    return new
+
+
+def frame(pos, X, Zh=(0, 0, 1)):
+    """Orthonormal matrix at pos with +X along X and +Z as near Zh as it can be."""
+    X = Vector(X).normalized()
+    Z = Vector(Zh) - X * Vector(Zh).dot(X)
+    return sock_xz(Vector(pos), X, Z)
+
+
+def bounds_c(name):
+    vs = [v.co for v in ASSETS[name].obj.data.vertices]
+    return Vector([(max(v[k] for v in vs) + min(v[k] for v in vs)) / 2 for k in range(3)])
+
+
+for a_ in TOOLS:                                # README: bounding radius from the bounds centre
+    c_ = bounds_c(a_.name)
+    print(f'RADIUS {a_.name}: {max((v.co - c_).length for v in a_.obj.data.vertices) * 100:.1f} cm')
+
+
+def ir_welder(m, slack=1.0):
+    inst('SM_Tool_Welder', m)
+    inst('SM_Tool_Welder_Needle', m @ sk('SM_Tool_Welder', 'Needle') @ R(0, 0, dial_angle(slack)))
+
+
+def ir_ext(m, charge=1.0):
+    inst('SM_Tool_Extinguisher', m)
+    inst('SM_Tool_Extinguisher_Needle', m @ sk('SM_Tool_Extinguisher', 'Gauge') @ R(0, 0, dial_angle(charge)))
+
+
+def ir_plate(m, runs=0):
+    inst('SM_Tool_PatchPlate', m)
+    for k_ in range(runs):
+        inst(f'SM_Tool_PatchPlate_Bead_{k_ + 1:02d}', m)
+
+
+def ir_cable(p0, p1, p2, n=10):
+    """The welder cable as stretched 1 m segments along a quadratic bezier (the fuel hose preview's way)."""
+    P0, P1, P2 = Vector(p0), Vector(p1), Vector(p2)
+    pts = [P0.lerp(P1, t).lerp(P1.lerp(P2, t), t) for t in [i / n for i in range(n + 1)]]
+    for a_, b_ in zip(pts, pts[1:]):
+        d_ = b_ - a_
+        inst('SM_Tool_WelderCable', T(*a_) @ d_.to_track_quat('X', 'Z').to_matrix().to_4x4() @ Matrix.Diagonal((d_.length, 1, 1, 1)))
+
+
+def fx_foam(S, L=2.6, n=24, rng=IRR):
+    """Frozen NS_FoamJet: puffs along S's +X slowing to about L, a 20 deg cone, a slight droop; 60/40 white / blue;
+    plus three core streaks at the nozzle."""
+    R3, o = S.to_3x3(), S.translation
+    X, Y, Z = R3.col[0], R3.col[1], R3.col[2]
+    for k_ in range(n):
+        t = (k_ + rng.uniform(0.1, 0.9)) / n
+        d = L * (1 - (1 - t) ** 2)
+        lat = d * math.tan(math.radians(10)) * rng.uniform(0, 1)
+        ph = rng.uniform(0, 2 * math.pi)
+        p = o + X * d + (Y * math.cos(ph) + Z * math.sin(ph)) * lat + Vector((0, 0, -0.35 * t * t))
+        s = 0.15 + 0.85 * min(1.0, t / 0.6)
+        if t > 0.85:
+            s *= (1 - t) / 0.15 + 0.2
+        inst('SM_FX_Puff_Foam' if rng.random() < 0.6 else 'SM_FX_Puff_FoamBlue',
+             T(*p) @ R(rng.uniform(0, 90), rng.uniform(0, 90), 0) @ scl(s))
+    for k_ in range(3):
+        inst('SM_FX_Streak', toward(o + X * (0.12 + 0.22 * k_), o + X * 2) @ scl(1.2))
+
+
+def fx_steam(c, rng=IRR, n=12):
+    """Frozen NS_Steam at a put-out fire: 70 % foam, 30 % light puffs rising and spreading, growing then shrinking."""
+    c = Vector(c)
+    for k_ in range(n):
+        age = (k_ + rng.uniform(0.1, 0.9)) / n
+        s = (0.3 + 1.7 * age / 0.6) if age < 0.6 else 2.0 * (1 - age) / 0.4 + 0.2
+        p = c + Vector((rng.uniform(-0.12, 0.12) * (0.5 + age), rng.uniform(-0.12, 0.12) * (0.5 + age), 0.05 + 1.3 * age))
+        inst('SM_FX_Puff_Foam' if rng.random() < 0.7 else 'SM_FX_Puff_Light', T(*p) @ R(rng.uniform(0, 90), rng.uniform(0, 90), 0) @ scl(s))
+
+
+def fx_zap(S, target, cam, rng=IRR):
+    """Frozen NS_Zap: the flash, 8 bolts along the first 60 % of the line to target, 16 sparks, 3 smoke puffs."""
+    o, tg = S.translation, Vector(target)
+    inst_lamp('SM_FX_Spark', toward(o, cam) @ R(15, 0, 0) @ scl(10))
+    for k_ in range(8):
+        f = rng.uniform(0.04, 0.6)
+        p = o.lerp(tg, f) + Vector((rng.uniform(-0.04, 0.04), rng.uniform(-0.04, 0.04), rng.uniform(-0.04, 0.04)))
+        inst_lamp('SM_FX_Bolt', toward(p, tg) @ R(rng.uniform(0, 360), 0, 0) @ scl(rng.uniform(1.0, 1.6)))
+    fx_sparks(S, 16, cam)
+    for k_ in range(3):
+        inst('SM_FX_Puff', T(*(o + Vector((rng.uniform(-0.05, 0.05), rng.uniform(-0.05, 0.05), 0.12 + 0.2 * k_)))) @ scl(0.6 + 0.4 * k_))
+
+
+def fx_streaks(o, X, n, r0, r1, cone=35, scale=(1, 2, 2), rng=IRR):
+    """Frozen two-tone streaks flying at o, born in a cone round X, r0-r1 out (NS_Draft; the EdgeWhistle ring)."""
+    X = Vector(X).normalized()
+    u = X.orthogonal().normalized()
+    w = X.cross(u)
+    for k_ in range(n):
+        th, ph = math.radians(rng.uniform(0, cone)), rng.uniform(0, 2 * math.pi)
+        d = X * math.cos(th) + (u * math.cos(ph) + w * math.sin(ph)) * math.sin(th)
+        p = o + d * rng.uniform(r0, r1)
+        inst('SM_FX_Streak' if k_ % 2 else 'SM_FX_Streak_Ink', toward(p, o) @ R(rng.uniform(0, 90), 0, 0) @ Matrix.Diagonal((*scale, 1)))
+
+
+# ---- A. the locker bay: one segment, the locker full (bay 1) and empty (bay 2) on the -Y wall; on the +Y wall the
+# extinguisher brackets (full, empty) in bay 1 and the poster in bay 2
+inst('SM_Hold_Segment', T(IRX, IRY, 0))
+LKA, LKB = T(IRX + 1, IRY - 2, 0), T(IRX + 3, IRY - 2, 0)
+LK_S = dict(ASSETS['SM_RepairLocker'].sockets)
+for m_ in (LKA, LKB):
+    inst('SM_RepairLocker', m_)
+    inst('SM_RepairLocker_Reel', m_ @ LK_S['Reel'] @ R(25, 0, 0))
+for k_ in range(3):
+    ir_plate(LKA @ LK_S[f'Home_Plate_{k_ + 1}'])
+ir_welder(LKA @ LK_S['Home_Welder'])
+inst('SM_Tool_Wrench', LKA @ LK_S['Home_Wrench'])
+inst('SM_Tool_TapeRoll', LKA @ LK_S['Home_Tape'])
+_co = LKA @ LK_S['CableOutlet']
+_cp = LKA @ LK_S['Home_Welder'] @ sk('SM_Tool_Welder', 'CablePoint')
+ir_cable(_co.translation, (_co.translation + _cp.translation) / 2 + Vector((0.05, 0.16, -0.55)), _cp.translation)
+EBM = T(IRX + 0.45, IRY + 2, 0) @ R(0, 0, 180), T(IRX + 1.55, IRY + 2, 0) @ R(0, 0, 180)
+for m_ in EBM:
+    inst('SM_Tool_ExtinguisherBracket', m_)
+ir_ext(EBM[0] @ sk('SM_Tool_ExtinguisherBracket', 'Home_Extinguisher'))
+inst('SM_Poster_PatchItUp', T(IRX + 3.55, IRY + 2, 0.70) @ R(0, 0, 180))
+ir_take()
+
+# ---- B. tools benches at IRY + 20 (3/4, perspective) and IRY + 24 (side-on, orthographic: a common scale); the tape
+# siblings and the needles on a third bench at IRY + 28. D_TOOL turns each tool's main face to -Y (the camera).
+D_TOOL = [('SM_Tool_PatchPlate', 0.0, 1.0, R(0, 0, -90)), ('SM_Tool_Welder', 0.70, 0.95, Matrix.Identity(4)),
+          ('SM_Tool_TapeRoll', 1.22, 1.0, R(0, 0, -90)), ('SM_Tool_Wrench', 1.62, 1.0, R(90, 0, 0)),
+          ('SM_Tool_Extinguisher', 2.05, 1.25, Matrix.Identity(4))]
+for y_, turn in ((IRY + 20, -35), (IRY + 24, 0)):
+    pv_floor(f'pv_ir_bench{y_}', 6, 3, (IRX + 1.0, y_))
+    pv_mesh(f'pv_ir_backdrop{y_}', [(bm_box(6, 0.1, 2.6), 'HullCream', T(IRX + 1.0, y_ + 1.0, 1.3))])
+    for n_, x_, z_, D in D_TOOL:
+        m_ = T(IRX + x_, y_, z_) @ R(0, 0, turn) @ D
+        if n_ == 'SM_Tool_Welder':
+            ir_welder(m_, 0.8)
+        elif n_ == 'SM_Tool_Extinguisher':
+            ir_ext(m_, 0.6)
+        else:
+            inst(n_, m_)
+TS_Y = IRY + 28
+pv_floor('pv_ir_tsbench', 3, 2, (IRX + 1.0, TS_Y))
+pv_mesh('pv_ir_tsbackdrop', [(bm_box(3, 0.1, 1.6), 'HullCream', T(IRX + 1.0, TS_Y + 0.6, 0.8))])
+for k_, n_ in enumerate(('SM_Tool_TapeRoll', 'SM_Tool_TapeRoll_Low', 'SM_Tool_TapeRoll_Empty')):
+    inst(n_, T(IRX + 0.7 + 0.2 * k_, TS_Y, 0.07) @ R(0, 0, -60))
+pv_mesh('pv_ir_dialplank', [(bm_box(0.5, 0.3, 0.02), 'PanelSlate', T(IRX + 1.45, TS_Y + 0.05, 0.25))])
+for k_, v_ in enumerate((1.0, 0.5, 0.05)):      # welder CABLE dial at home / half / 8.5 m (needles, top view)
+    m_ = T(IRX + 1.3 + 0.17 * k_, TS_Y + 0.05, 0.26) @ R(0, 0, 90)
+    inst('SM_Tool_Welder_Needle', m_ @ T(0, 0, 0.002) @ R(0, 0, dial_angle(v_)))
+pv_mesh('pv_ir_dialfaces', [(bm_disc(0.036, 16), 'HullCream', T(IRX + 1.3 + 0.17 * k_, TS_Y + 0.05, 0.2605)) for k_ in range(3)])
+ir_take()
+
+# ---- C. silhouette sheet at IRY + 40: each tool as solid Ink on Hull Cream, columns = tools, rows = front, side, top
+SIL_Y = IRY + 40
+SIL_ROWS = (('front', R(0, 0, -90)), ('side', Matrix.Identity(4)), ('top', R(90, 0, 0)))
+pv_mesh('pv_ir_silcard', [(bm_box(6, 0.1, 3.4), 'HullCream', T(IRX + 1.4, SIL_Y + 1.0, 1.3))])
+for i_, (n_, *_r) in enumerate(D_TOOL):
+    c_ = bounds_c(n_)
+    for j_, (_nm, Rv) in enumerate(SIL_ROWS):
+        inst(n_, T(IRX + 0.72 * i_, SIL_Y, 2.15 - 0.78 * j_) @ Rv @ T(*(-c_)))
+for o in ir_take():
+    o.material_slots[0].link = 'OBJECT'
+    o.material_slots[0].material = MAT_CARDS['HullCream'] if o.name.startswith('pv_ir_silcard') else MAT_SIL
+
+# ---- D. the bay row: seven segments, bays k = 0..13 at x IRX + 11 + 2k on the -Y wall (see IR_BAYS)
+for i_ in range(7):
+    inst('SM_Hold_Segment', T(IRX + 10 + 4 * i_, IRY, 0))
+
+
+def bay(k):
+    return T(IRX + 11 + 2 * k, IRY - 2, 0)
+
+
+IR_HOLE = sk('SM_Zone_WallPanel_Holed', 'Hole')
+IR_SEAT = sk('SM_Zone_WallPanel_Holed', 'PatchSeat')
+IR_BAYS = ['held square', 'crooked 4', 'crooked 12', 'bead 25 %', 'bead 50 %', 'bead 100 %', '_Patched', '_Taped rest',
+           '_Taped lifted', 'weld arc', 'weld done', 'tape peel', 'draft', 'edge whistle']
+for k_, st in enumerate(IR_BAYS):
+    inst('SM_Zone_WallPanel_' + {'_Patched': 'Patched', '_Taped rest': 'Taped', '_Taped lifted': 'Taped'}.get(st, 'Holed'), bay(k_))
+ir_plate(bay(0) @ IR_SEAT)
+ir_plate(bay(1) @ IR_SEAT @ R(4, 0, 0))
+ir_plate(bay(2) @ IR_SEAT @ R(12, 0, 0))
+for k_, runs in ((3, 3), (4, 6), (5, 12)):
+    ir_plate(bay(k_) @ IR_SEAT, runs)
+for k_, a_ in ((7, -20), (8, -55)):
+    inst('SM_Zone_TapeFlap', bay(k_) @ sk('SM_Zone_WallPanel_Taped', 'Flap') @ R(0, a_, 0))
+IR_SZ = (bay(0) @ IR_SEAT).translation.z          # the seat (hole) height on the wall
+IR_ROWCAM = lambda k0, k1: ((IRX + 11 + k0 + k1, IRY + 1.85, IR_SZ - 0.1), (IRX + 11 + k0 + k1, IRY - 2.0, IR_SZ - 0.3))
+# weld arc (bay 9): seven runs down, the welder's tip at Bead_07, the core, sparks and fume
+IR_ARC_CAM = tuple((bay(9) @ IR_SEAT).translation + Vector((0.9, 1.25, 0.25)))
+ir_plate(bay(9) @ IR_SEAT, 7)
+_b7 = bay(9) @ IR_SEAT @ sk('SM_Tool_PatchPlate', 'Bead_07')
+_tip = frame(_b7.translation + _b7.to_3x3().col[0] * 0.012, -_b7.to_3x3().col[0] * 0.8 + Vector((0, 0, -0.45)))
+ir_welder(_tip @ sk('SM_Tool_Welder', 'Tip').inverted(), 0.7)
+fx_sparks(_b7, 10, IR_ARC_CAM)
+for k_ in range(2):
+    inst('SM_FX_Puff', T(*(_b7.translation + Vector((0.04 * k_, 0.05, 0.10 + 0.12 * k_)))) @ scl(0.25 + 0.15 * k_))
+# weld done (bay 10): the plate at 100 %, the ring of 10 light puffs round its edge, the flash and 12 sparks
+IR_DONE_CAM = tuple((bay(10) @ IR_SEAT).translation + Vector((-0.6, 1.5, 0.2)))
+_sd = bay(10) @ IR_SEAT
+ir_plate(_sd, 12)
+for k_ in range(10):
+    a_ = 2 * math.pi * k_ / 10
+    inst('SM_FX_Puff_Light', _sd @ T(0.06, 0.38 * math.cos(a_), 0.38 * math.sin(a_)) @ R(30 * k_, 20, 0) @ scl(1.3))
+inst_lamp('SM_FX_Spark', toward((_sd @ T(0.05, 0, 0)).translation, IR_DONE_CAM) @ R(10, 0, 0) @ scl(8))
+fx_sparks(_sd @ T(0.03, 0, 0), 12, IR_DONE_CAM)
+# tape peel (bay 11): five strips flung out and pulled back into the hole, two light puffs
+_h11 = bay(11) @ IR_HOLE
+_X, _Y, _Z = (_h11.to_3x3().col[k] for k in range(3))
+for k_ in range(5):
+    ph, out_ = math.radians(72 * k_ + IRR.uniform(-15, 15)), IRR.uniform(0.04, 0.24)
+    p = _h11.translation + _X * out_ + (_Y * math.cos(ph) + _Z * math.sin(ph)) * IRR.uniform(0.05, 0.17)
+    inst('SM_FX_TapeStrip', T(*p) @ Euler((IRR.uniform(0, 6.3), IRR.uniform(0, 6.3), IRR.uniform(0, 6.3))).to_matrix().to_4x4()
+         @ scl(IRR.uniform(0.6, 1.0)))
+for k_ in range(2):
+    inst('SM_FX_Puff_Light', T(*(_h11.translation + _X * 0.08 + _Y * (0.1 - 0.2 * k_))) @ scl(0.35))
+# draft (bay 12): NS_Draft streaks converging on the hole from 0.6-3.2 m, plus F3's NS_Hiss at the hole
+_h12 = bay(12) @ IR_HOLE
+fx_streaks(_h12.translation, _h12.to_3x3().col[0], 16, 0.6, 3.2)
+fx_hiss(_h12)
+# edge whistle (bay 13): a seated plate, not welded: NS_Hiss User.Mode 2, thin streaks dying at the plate's edge
+_h13 = bay(13) @ IR_HOLE
+ir_plate(bay(13) @ IR_SEAT)
+_X13 = _h13.to_3x3().col[0]
+for k_ in range(8):
+    ph, f = 2 * math.pi * k_ / 8 + IRR.uniform(-0.2, 0.2), IRR.uniform(0.0, 0.3)
+    c_ = _h13.translation + _X13 * 0.08
+    p = c_ + (_h13.to_3x3().col[1] * math.cos(ph) + _h13.to_3x3().col[2] * math.sin(ph)) * (0.40 - 0.14 * f)
+    inst('SM_FX_Streak' if k_ % 2 else 'SM_FX_Streak_Ink', toward(p, c_) @ R(IRR.uniform(0, 90), 0, 0) @ scl(0.6))
+# tie-downs on segment 1's first two D-rings: popped, bolted
+inst('SM_Zone_TieDown_Popped', T(IRX + 10.5, IRY - 0.8, 0))
+inst('SM_Zone_TieDown_Bolted', T(IRX + 11.5, IRY - 0.8, 0))
+ir_take()
+
+# ---- I. effect benches at IRY + 30: the foam jet on a cream and a slate card, the zap at a junction box, the lens bench;
+# and a cabin bay (one segment at IRX + 44): the steam and the foam splat at a put-out vent fire
+FJ_Y = IRY + 30
+for k_, sw_ in enumerate(('HullCream', 'PanelSlate')):
+    x0 = IRX + 3.2 * k_
+    pv_mesh(f'pv_ir_foamcard{k_}', [(bm_box(3.0, 0.1, 1.8), sw_, T(x0 + 1.2, FJ_Y + 0.6, 0.9))])
+    em_ = frame((x0, FJ_Y, 1.1), (1, 0, 0.08))
+    ir_ext(em_ @ T(-0.29, 0, 0.106), 0.75)
+    fx_foam(em_)
+pv_floor('pv_ir_fjfloor', 8, 3, (IRX + 2.8, FJ_Y))
+ZX, ZY = IRX + 12, IRY + 30
+pv_mesh('pv_ir_zapwall', [(bm_box(0.15, 3.0, 2.6), 'HullCream', T(ZX + 0.075, ZY, 1.3)),
+                          (bm_box(0.02, 3.0, 0.6), 'PanelSlate', T(ZX - 0.01, ZY, 0.3))])
+pv_floor('pv_ir_zapfloor', 4, 3, (ZX - 1.5, ZY), 'PanelSlate')
+inst('SM_Zone_EngineBayPanel', T(ZX, ZY, 0))
+_zb = T(ZX, ZY, 0) @ sk('SM_Zone_EngineBayPanel', 'JunctionBox')
+inst('SM_Zone_JunctionBox_Body', _zb)
+inst('SM_Zone_JunctionBox_Door', _zb @ sk('SM_Zone_JunctionBox_Body', 'Door') @ R(0, 0, -70))
+inst('SM_Zone_JunctionBox_Fuse', _zb @ sk('SM_Zone_JunctionBox_Body', 'Fuse') @ T(0, 0, 0.04) @ R(20, 0, 0))
+_zs = _zb @ sk('SM_Zone_JunctionBox_Body', 'Sparks')
+ZAP_CAM = tuple(_zs.translation + Vector((-1.5, -0.35, 0.25)))
+fx_zap(_zs, _zs.translation + Vector((-1.0, 0.25, 0.15)), ZAP_CAM)
+LBX = IRX + 16
+IR_LB = T(LBX, ZY, 1.0) @ sock_xz((0, 0, 0), (0, 0, 1), (0, -1, 0))
+pv_mesh('pv_ir_lensbench', [(bm_box(0.14, 0.24, 0.075), 'PanelSlate', IR_LB @ T(0, 0, 0.0375))]
+        + [(bm_disc(0.0245, 16), 'PanelSlate', IR_LB @ T(0, 0.05 - 0.10 * k, 0.0753)) for k in range(2)]
+        + [(bm_lathe_open([(0.024, 0.0), (0.0265, 0.006), (0.029, 0.0)], 16), 'ChromeTrim', IR_LB @ T(0, 0.05 - 0.10 * k, 0.075)) for k in range(2)]
+        + [(bm_box(0.6, 0.1, 0.6), 'HullCream', T(LBX, ZY + 0.12, 1.0))])
+inst_lamp('SM_HullBoard_Lens_Hole', IR_LB @ T(0, 0.05, HB_SEAT))
+inst_lamp('SM_HullBoard_Lens_HoleHeld', IR_LB @ T(0, -0.05, HB_SEAT))
+SX_ = IRX + 44
+inst('SM_Hold_Segment', T(SX_, IRY, 0))
+for k_ in range(2):
+    m_ = T(SX_ + 1 + 2 * k_, IRY - 2, 0)
+    inst('SM_Zone_WallPanel_Intact', m_)
+    inst('SM_Zone_DadoVent', m_)
+_sv = T(SX_ + 1, IRY - 2, 0)
+inst('SM_Decal_Scorch_Wall', _sv @ sk('SM_Zone_DadoVent', 'Scorch'))
+inst('SM_Decal_Scorch_Floor', _sv @ sk('SM_Zone_DadoVent', 'ScorchFloor'))
+inst('SM_Decal_FoamSplat_Floor', _sv @ sk('SM_Zone_DadoVent', 'ScorchFloor') @ T(0, 0, 0.001))
+_vf = _sv @ sk('SM_Zone_DadoVent', 'Fire')
+fx_steam(_vf.translation + _vf.to_3x3().col[0] * 0.20)
+for k_, (dx, dy, a_) in enumerate(((0.9, 0.9, 20), (1.6, 0.5, -40), (0.4, 1.4, 75))):   # splats where the jet hit the floor
+    inst('SM_Decal_FoamSplat_Floor', T(SX_ + 1 + dx, IRY - 2 + dy, 0) @ R(0, 0, a_) @ scl(0.8 + 0.15 * k_))
+ir_take()
+
+# ---- E. the windshield overlays on the flight deck preview (shown one at a time in section 11's eye shots)
+IR_WS = {}
+for nm in ('Shattered', 'Taped', 'Patched'):
+    IR_WS[nm] = [inst('SM_Zone_Windshield_' + nm, _GLM)]
+IR_WS['Taped'].append(inst('SM_Zone_TapeFlap', _GLM @ sk('SM_Zone_Windshield_Taped', 'Flap') @ R(0, -20, 0)))
+ir_take()
+for objs in IR_WS.values():
+    for o in objs:
+        o.hide_render = True
+
+# ---- J. in hand: two segments at IRX + 60, eye 1.60 m, 90 deg HFOV; each tool at its target hold offset in the view
+# frame (X forward, Y left, Z up); bay 0 holed (plate, tape), bay 1 a seated plate at 50 % being welded, bay 2 a
+# burning vent (the extinguisher), the popped tie-down on the first D-ring (the wrench). One group per shot (IR_HAND).
+HX = IRX + 60
+for i_ in range(2):
+    inst('SM_Hold_Segment', T(HX + 4 * i_, IRY, 0))
+for k_, st in enumerate(('Holed', 'Holed', 'Intact', 'Intact')):
+    inst('SM_Zone_WallPanel_' + st, T(HX + 1 + 2 * k_, IRY - 2, 0))
+    inst('SM_Zone_DadoVent', T(HX + 1 + 2 * k_, IRY - 2, 0))
+_hw = T(HX + 3, IRY - 2, 0) @ IR_SEAT
+ir_plate(_hw, 6)
+inst('SM_Zone_TieDown_Popped', T(HX + 0.5, IRY - 0.8, 0))
+_hf = T(HX + 5, IRY - 2, 0) @ sk('SM_Zone_DadoVent', 'Fire')
+_hfc = _hf.translation + _hf.to_3x3().col[0] * 0.20
+fx_fire(_hfc, IRR, n=10, puffs=3)
+ir_take()
+
+
+def view_frame(E, target):
+    E, f = Vector(E), (Vector(target) - Vector(E)).normalized()
+    l_ = Vector((0, 0, 1)).cross(f).normalized()
+    m = Matrix((f, l_, f.cross(l_))).transposed().to_4x4()
+    m.translation = E
+    return m
+
+
+_h0 = (T(HX + 1, IRY - 2, 0) @ IR_HOLE).translation
+_b4 = (_hw @ sk('SM_Tool_PatchPlate', 'Bead_06')).translation
+IR_HAND = {}
+IR_VIEW = {'plate': view_frame((HX + 1.0, IRY - 2 + 2.0, 1.60), _h0),
+           'welder': view_frame((HX + 3.3, IRY - 2 + 1.05, 1.60), _b4),
+           'welder_far': view_frame((HX + 7.6, IRY + 0.6, 1.60), (HX + 1.0, IRY + 0.2, 1.1)),
+           'tape': view_frame((HX + 1.25, IRY - 2 + 1.3, 1.60), _h0),
+           'wrench': view_frame((HX + 1.7, IRY - 0.1, 1.60), (HX + 0.5, IRY - 0.8, 0.05)),
+           'extinguisher': view_frame((HX + 5.5, IRY + 0.45, 1.60), _hfc + Vector((0, 0, 0.15)))}
+_tl = sk('SM_Tool_Welder', 'Tip').translation
+
+
+def welder_pose(V, g, ang=10.0):
+    """Welder grip at g (view frame), its tip on the ray ang deg below and right of the crosshair, at the welder's
+    reach from g (the tip's offset length), turned the least way from the view direction."""
+    d = Vector((1, -math.tan(math.radians(ang)), -math.tan(math.radians(ang)))).normalized()
+    g = Vector(g)
+    b, c = d.dot(g), g.length_squared - _tl.length_squared
+    s = b + math.sqrt(max(b * b - c, 0.0))
+    q = _tl.rotation_difference(d * s - g)
+    return V @ T(*g) @ q.to_matrix().to_4x4()
+
+
+V = IR_VIEW['plate']
+ir_plate(V @ T(0.58, 0, -0.35) @ frame((0, 0, 0), (-1, 0, 0)))
+IR_HAND['plate'] = ir_take()
+V = IR_VIEW['welder']
+_wm = welder_pose(V, (0.35, -0.16, -0.25))
+ir_welder(_wm, 0.85)
+fx_sparks(T(*_b4) @ _hw.to_3x3().to_4x4(), 10, tuple(V.translation))
+IR_HAND['welder'] = ir_take()
+V = IR_VIEW['welder_far']
+_wm = welder_pose(V, (0.35, -0.16, -0.25))
+ir_welder(_wm, 0.05)
+fx_sparks(_wm @ sk('SM_Tool_Welder', 'Tip'), 14, tuple(V.translation))      # User.Shower: welding nothing
+IR_HAND['welder_far'] = ir_take()
+V = IR_VIEW['tape']
+inst('SM_Tool_TapeRoll', V @ frame((0.45, -0.20, -0.17), (-math.cos(math.radians(20)), math.sin(math.radians(20)), 0)))
+IR_HAND['tape'] = ir_take()
+V = IR_VIEW['wrench']
+inst('SM_Tool_Wrench', V @ frame((0.40, -0.17, -0.16), (1, 0.15, 0.12), (0, 0.4, 1)))
+IR_HAND['wrench'] = ir_take()
+V = IR_VIEW['extinguisher']
+_N = Vector((0.72, -0.13, -0.10))
+_em = V @ frame(_N, Vector((6, 0, 0)) - _N)
+ir_ext(_em @ T(*(-sk('SM_Tool_Extinguisher', 'Nozzle').translation)), 0.55)
+fx_foam(_em, L=(_hfc - _em.translation).length)
+IR_HAND['extinguisher'] = ir_take()
+for objs in IR_HAND.values():
+    for o in objs:
+        o.hide_render = True
+_xh = [(bm_box(0.0004, 0.010, 0.0016), 'HullCream', T(0.3, 0, 0)), (bm_box(0.0004, 0.0016, 0.010), 'HullCream', T(0.3, 0, 0))]
+IR_XHAIR = [pv_mesh('pv_ir_xhair', _xh),
+            pv_mesh('pv_ir_xhair_rim', [(bm_box(0.0004, 0.0124, 0.004), 'Ink', T(0.3004, 0, 0)), (bm_box(0.0004, 0.004, 0.0124), 'Ink', T(0.3004, 0, 0))])]
+ir_take()
+for o, m_ in zip(IR_XHAIR, (MAT_CARDS['HullCream'], MAT_SIL)):
+    o.material_slots[0].link = 'OBJECT'
+    o.material_slots[0].material = m_
+    o.hide_render = True
+
 # ================================================================ export FBX
 
 for a in ASSETS.values():
@@ -4591,4 +5587,100 @@ if not ONLY or ONLY == 'AsteroidField':
     for o, h_ in af_keep:
         o.hide_render = h_
     AFC.hide_render = True
+if not ONLY or ONLY == 'InsideRepairs':
+    IRC.hide_render = False
+    ir_keep = [(o, o.hide_render) for o in (FD_RETICLE, FD_DEPOT)]
+    FD_RETICLE.hide_render = FD_DEPOT.hide_render = True   # an earlier branch may leave them shown (full run)
+
+    def ir_lamp(name, loc, e=260):
+        pl = bpy.data.lights.new(name, 'POINT'); pl.energy = e; pl.color = lin('FFF6D8')[:3]; pl.shadow_soft_size = 0.3
+        po = bpy.data.objects.new(pl.name, pl); scene.collection.objects.link(po); po.location = loc
+
+    for x_ in [1, 3] + [11 + 2 * k for k in range(14)] + [61, 63, 65, 67, 45, 47]:
+        ir_lamp(f'IRLamp{x_}', (IRX + x_, IRY, HOLD_TOP - 0.4))
+    for y_, e_ in ((IRY + 20, 40), (IRY + 24, 40), (TS_Y, 15), (FJ_Y, 40)):
+        for x_ in (0.0, 2.0, 4.5):
+            ir_lamp(f'IRBenchLamp{y_}_{x_}', (IRX + x_, y_ - 1.6, 2.6), e_)
+    ir_lamp('IRZapLamp', (ZX - 1.4, ZY, 2.4), 160)
+    ir_lamp('IRLensLamp', (LBX, ZY - 1.2, 1.6), 30)
+    if ONLY:                                            # the deck lamps the FlightDeck branch makes
+        for x_, z_, e_ in ((FDX - 1.5, 3.0, 260), (FDX - 5.5, 3.0, 260), (FDX - 0.7, 2.6, 90)):
+            ir_lamp(f'DeckLamp{x_}', (x_, 0, z_), e_)
+    E = FDB @ fd_sock('SM_FlightDeck_Console', 'PilotSeat') @ fd_sock('SM_FlightDeck_PilotSeat', 'PilotEye')
+    EYE = Vector(E.translation)
+
+    def view_shot(fname, loc, fwd, hfov):
+        cam_d.sensor_fit = 'HORIZONTAL'
+        cam.location = loc
+        cam.rotation_euler = Vector(fwd).to_track_quat('-Z', 'Y').to_euler()
+        cam_d.angle = math.radians(hfov)
+        scene.render.filepath = os.path.join(OUT, 'Renders', fname)
+        bpy.ops.render.render(write_still=True)
+        cam_d.sensor_fit = 'AUTO'
+
+    # ---- 18: locker, tools, silhouettes, plate states, tape, tie-down, brackets, lens, effect stills, windshield
+    scene.render.resolution_x, scene.render.resolution_y = 800, 500
+    tiles = []
+
+    def ishot(loc, target, lens, ortho=None):
+        tiles.append(f'_ir{len(tiles):02d}.png')
+        if ortho:
+            cam_d.type = 'ORTHO'
+            cam_d.ortho_scale = ortho
+        shot(tiles[-1], tuple(loc), tuple(target), lens)
+        cam_d.type = 'PERSP'
+
+    W_ = IRY - 2.0
+    ishot((IRX + 1, W_ + 2.6, 0.95), (IRX + 1, W_, 0.88), 30)                  # locker full, face-on
+    ishot((IRX + 3, W_ + 2.6, 0.95), (IRX + 3, W_, 0.88), 30)                  # locker empty: the halos
+    ishot((IRX + 0.8, W_ + 1.3, 1.45), (IRX + 1.62, W_, 0.95), 28)             # the nose end: welder, outlet, cable, reel
+    ishot((IRX + 1.0, IRY + 2 - 2.4, 0.95), (IRX + 1.0, IRY + 2, 0.78), 24)    # brackets: racked, empty
+    ishot((IRX + 3.55, IRY + 2 - 1.4, 1.05), (IRX + 3.55, IRY + 2, 1.05), 35)  # poster
+    ishot((IRX + 1.0, IRY + 20 - 3.0, 1.9), (IRX + 1.0, IRY + 20, 1.0), 35)   # tools 3/4
+    ishot((IRX + 1.0, IRY + 22.6, 1.0), (IRX + 1.0, IRY + 24, 1.0), 35, ortho=2.9)     # tools side-on, one scale
+    ishot((IRX + 1.44, SIL_Y - 5.0, 1.37), (IRX + 1.44, SIL_Y, 1.37), 35, ortho=3.8)       # silhouettes: front / side / top
+    ishot((IRX + 1.05, TS_Y - 0.95, 0.6), (IRX + 1.08, TS_Y, 0.13), 35)        # tape full / low / empty; CABLE needles
+    ishot(*IR_ROWCAM(0, 2), 18)                                               # held square, crooked 4, crooked 12
+    ishot(*IR_ROWCAM(3, 5), 18)                                               # bead 25 / 50 / 100 %
+    _m56 = ((bay(5) @ IR_SEAT).translation + (bay(6) @ IR_SEAT).translation) / 2
+    ishot(_m56 + Vector((0, 2.2, -0.15)), _m56, 24)                            # the swap pair: 100 % prop, _Patched
+    _m78 = ((bay(7) @ IR_HOLE).translation + (bay(8) @ IR_HOLE).translation) / 2
+    ishot(_m78 + Vector((0.5, 1.6, -0.45)), _m78, 24)                          # _Taped: flap at rest, lifted
+    ishot(IR_ARC_CAM, _b7.translation, 30)                                     # weld arc
+    ishot(IR_DONE_CAM, _sd.translation, 30)                                    # weld done
+    ishot(_h11.translation + Vector((0.7, 1.3, 0.1)), _h11.translation, 30)   # tape peel
+    ishot((IRX + 37.6, IRY + 1.85, 1.9), (IRX + 34.7, IRY - 1.2, 1.1), 18)    # draft lines
+    ishot(_h13.translation + Vector((0.6, 1.2, 0.1)), _h13.translation, 30)   # edge whistle on a seated plate
+    ishot((IRX + 11, IRY + 0.6, 1.2), (IRX + 11, IRY - 0.8, 0.05), 30)        # tie-down popped, bolted
+    ishot((IRX + 2.8, FJ_Y - 4.6, 1.3), (IRX + 2.8, FJ_Y + 0.6, 1.0), 26)     # foam jet on cream, on slate
+    ishot(_zs.translation + Vector((-1.5, -0.35, 0.25)), _zs.translation + Vector((-0.35, 0.08, 0.04)), 30)   # zap
+    ishot((SX_ + 1.4, W_ + 2.6, 1.3), (SX_ + 1.6, W_ + 0.6, 0.5), 22)         # steam, foam splats
+    ishot((LBX, ZY - 0.6, 1.0), (LBX, ZY, 1.0), 50)                            # lens _Hole, _HoleHeld
+    for nm in ('Shattered', 'Taped', 'Patched'):                               # windshield from PilotEye, 8 deg down
+        for o in IR_WS[nm]:
+            o.hide_render = False
+        tiles.append(f'_ir{len(tiles):02d}.png')
+        view_shot(tiles[-1], EYE, (math.cos(math.radians(-8)), 0, math.sin(math.radians(-8))), 90)
+        for o in IR_WS[nm]:
+            o.hide_render = True
+    contact_sheet(tiles, 4, '18_InsideRepairs.png', '18_InsideRepairs_Gray.png')
+
+    # ---- 19: in hand, 90 deg HFOV at eye height, the crosshair drawn
+    scene.render.resolution_x, scene.render.resolution_y = 1280, 720
+    tiles = []
+    for key in ('plate', 'welder', 'welder_far', 'tape', 'wrench', 'extinguisher'):
+        V = IR_VIEW[key]
+        for o in IR_HAND[key] + IR_XHAIR:
+            o.hide_render = False
+        for o in IR_XHAIR:
+            o.matrix_world = V
+        tiles.append(f'_ir{len(tiles):02d}.png')
+        view_shot(tiles[-1], V.translation, V.to_3x3().col[0], 90)
+        for o in IR_HAND[key] + IR_XHAIR:
+            o.hide_render = True
+    contact_sheet(tiles, 2, '19_InsideRepairs_InHand.png', '19_InsideRepairs_InHand_Gray.png')
+    scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+    for o, h_ in ir_keep:
+        o.hide_render = h_
+    IRC.hide_render = True
 print('ASSETS', len(ASSETS))

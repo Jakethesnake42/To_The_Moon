@@ -6,6 +6,7 @@
 #include "Damage/ShipDamageZoneActor.h"
 #include "ShipZoneActors.generated.h"
 
+class UAudioComponent;
 class UNiagaraComponent;
 class UNiagaraSystem;
 class UStaticMesh;
@@ -19,8 +20,11 @@ class UTextRenderComponent;
  *
  *  Panel: Intact / Dented / Holed (+ NS_Hiss at Hole) / Patched / Fixed (riveted). Cabins add the dado vent with
  *  NS_Fire_Small while burning, a wall scorch once it has burned and a floor scorch after the fire goes out. The hold on
- *  the cargo level can show a popped tie-down (bUsePoppedTieDown) while Dented or Holed: it has collision, so crates catch
- *  on it.
+ *  the cargo level can show a popped tie-down (bUsePoppedTieDown).
+ *  F5d: taped (Holed): SM_Zone_WallPanel_Taped and the loose flap (SM_Zone_TapeFlap at its Flap socket) that flutters in
+ *  the tape's last seconds while the hiss creeps back. The tie-down (bUsePoppedTieDown, hold only) follows the repair
+ *  component's rail flags: popped shows SM_Zone_TieDown_Popped, whose collision turns on with the replicated bRailSolid
+ *  (the server's call, once nothing overlaps it; blocks bodies and players, never the Use trace); bolted back shows SM_Zone_TieDown_Bolted (a flat cube placeholder).
  */
 UCLASS(Blueprintable)
 class TOTHEMOON_API AShipWallZoneActor : public AShipDamageZoneActor
@@ -33,13 +37,41 @@ public:
 
 	virtual FTransform GetHoleWorldTransform() const override;
 
+	/** The vent's flames (the Fire socket, 26 cm out). */
+	virtual FTransform GetFireWorldTransform() const override;
+
+	/** The panel's PatchSeat socket, else the hole. */
+	virtual FTransform GetPatchSeatWorldTransform() const override;
+
+	/** F5.7: this is the hold with a tie-down that can pop (the cargo level). Any side. */
+	bool UsesPoppedTieDown() const { return bUsePoppedTieDown && Zone == EShipDamageZone::CargoHold; }
+
+	/** F5.7: where the popped tie-down sits (the D-ring), world. The repair component pops the tie-down point nearest it. */
+	FTransform GetTieDownWorldTransform() const { return TieDownRelative * GetActorTransform(); }
+
+	/** F5.7, server (UShipRepairComponent's rail check): the popped tie-down has a mesh and nothing that physically
+	 *  collides (crates, players, passengers) overlaps it, so its collision may turn on. Query-only boxes do not count. */
+	bool IsPoppedTieDownClear() const;
+
 protected:
 
 	virtual void LoadArt() override;
 	virtual void ApplyZoneVisual(const FShipZoneNetState& State, bool bInstant) override;
+	virtual void AnimateVisual(float DeltaSeconds) override;
+	virtual void OnRepairShownChanged(const FTTMZoneRepairShown& Old, const FShipZoneNetState& State) override;
+	virtual UNiagaraComponent* GetFireEffect() const override;
+	virtual FTransform GetWrenchJobWorldTransform() const override;
 
 	UPROPERTY(VisibleAnywhere, Category = "Wall Zone")
 	TObjectPtr<UStaticMeshComponent> Panel;
+
+	/** F5.5: the tape's loose end. */
+	UPROPERTY(VisibleAnywhere, Category = "Wall Zone")
+	TObjectPtr<UStaticMeshComponent> TapeFlap;
+
+	/** F5.7: the splice plate over a tie-down bolted back. */
+	UPROPERTY(VisibleAnywhere, Category = "Wall Zone")
+	TObjectPtr<UStaticMeshComponent> BoltedTieDown;
 
 	UPROPERTY(VisibleAnywhere, Category = "Wall Zone")
 	TObjectPtr<UStaticMeshComponent> DadoVent;
@@ -97,6 +129,17 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Wall Zone|Art")
 	TSoftObjectPtr<UStaticMesh> PoppedTieDownMesh;
 
+	/** F5.5: Holed and taped. */
+	UPROPERTY(EditAnywhere, Category = "Wall Zone|Art")
+	TSoftObjectPtr<UStaticMesh> PanelTapedMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Wall Zone|Art")
+	TSoftObjectPtr<UStaticMesh> TapeFlapMesh;
+
+	/** F5.7: bolted back (a flat cube while it is missing). */
+	UPROPERTY(EditAnywhere, Category = "Wall Zone|Art")
+	TSoftObjectPtr<UStaticMesh> BoltedTieDownMesh;
+
 	UPROPERTY(EditAnywhere, Category = "Wall Zone|Effects")
 	TSoftObjectPtr<UNiagaraSystem> HissSystem;
 
@@ -113,6 +156,15 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UNiagaraComponent> FireFx;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> TapedPanel;
+
+	/** Every machine: the popped tie-down's collision is on (it follows the replicated bRailSolid, decided by the server). */
+	bool bTieDownCollisionOn = false;
+
+	/** Every machine: the popped tie-down's collision on or off (on: blocks bodies and players, ignores the Use trace). */
+	void SetTieDownCollision(bool bOn);
 };
 
 /**
@@ -121,6 +173,8 @@ private:
  *  Intact: door shut. Dented: door ajar 30, sparks slow, small scorch above the box. Holed (Broken): door open 70, fuse
  *  popped, sparks fast, smoke wisp, full scorch. Patched (F3 call): door ajar, fuse seated, no sparks. Fixed: shut, the
  *  scorches stay for the mission. On fire: NS_Fire_Small at the panel's Fire socket, vent scorch, floor scorch after.
+ *  F5d: the Use box covers the junction box (F5.6); the fuse reseated (wrench) shows seated with the sparks and smoke off,
+ *  the door still open until "Shut the box". PlayBoxSmack: the thud and shake, the zap (NS_Zap toward the smacker).
  */
 UCLASS(Blueprintable)
 class TOTHEMOON_API AShipEngineBayZoneActor : public AShipDamageZoneActor
@@ -134,11 +188,23 @@ public:
 	/** The junction box's Sparks socket (where F5's wrench job and the hit burst happen). */
 	virtual FTransform GetHoleWorldTransform() const override;
 
+	/** The panel's Fire socket. */
+	virtual FTransform GetFireWorldTransform() const override;
+
+	/** Every machine (UShipRepairComponent's multicast): a smack on the box. bWorked: the fuse jumps home (the state
+	 *  change shows it); bDented: just the bonk; else a ZAP toward Smacker. */
+	void PlayBoxSmack(bool bWorked, bool bDented, const APawn* Smacker);
+
 protected:
 
+	virtual UNiagaraComponent* GetFireEffect() const override;
 	virtual void LoadArt() override;
 	virtual void ApplyZoneVisual(const FShipZoneNetState& State, bool bInstant) override;
 	virtual void AnimateVisual(float DeltaSeconds) override;
+	virtual void OnRepairShownChanged(const FTTMZoneRepairShown& Old, const FShipZoneNetState& State) override;
+
+	/** The Use box: the junction box's bounds (a few cm bigger), not a thin slab over a hole. */
+	virtual FTransform GetUseBoxWorldTransform(FVector& OutExtent) const override;
 
 	UPROPERTY(VisibleAnywhere, Category = "Engine Bay")
 	TObjectPtr<UStaticMeshComponent> Panel;
@@ -217,6 +283,17 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Engine Bay|Effects")
 	TSoftObjectPtr<UNiagaraSystem> FireSystem;
 
+	/** F5.6: the zap (one shot at the Sparks socket; "User.Target" = the smacker's chest). */
+	UPROPERTY(EditAnywhere, Category = "Engine Bay|Effects")
+	TSoftObjectPtr<UNiagaraSystem> ZapSystem;
+
+	/** Every smack shakes the box this much (cm) for this long (s). */
+	UPROPERTY(EditAnywhere, Category = "Engine Bay|Tuning")
+	float SmackShakeCm = 0.4f;
+
+	UPROPERTY(EditAnywhere, Category = "Engine Bay|Tuning")
+	float SmackShakeSeconds = 0.2f;
+
 private:
 
 	UPROPERTY(Transient)
@@ -228,8 +305,17 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UNiagaraComponent> FireFx;
 
+	/** The box's sparking buzz while it sparks (SFX_BoxSparks). */
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> BoxSparksLoop;
+
 	float DoorTargetYaw = 0.0f;
 	float DoorYaw = 0.0f;
+
+	/** The box shake left (s); the state last shown (the door slam on Holed -> Patched). */
+	float ShakeLeft = 0.0f;
+	EShipZoneState LastBoxState = EShipZoneState::Intact;
+	bool bLastBoxStateKnown = false;
 };
 
 /**
@@ -237,6 +323,8 @@ private:
  *  Glass socket (MountActor + MountSocket "Glass", then Snap To Mount). Cosmetic, every machine.
  *  Dented: cracked. Holed: shattered + a small NS_Hiss. Patched: patched. Fixed: clean glass. Junk (any state): the tray,
  *  the tape and the foil, one by one from the replicated junk mask.
+ *  F5.5 taped: SM_Zone_Windshield_Taped in place of the shattered overlay (while it is missing: the shattered overlay
+ *  and a flat cube of tape over the hole) and the loose flap at its Flap socket.
  */
 UCLASS(Blueprintable)
 class TOTHEMOON_API AShipNoseZoneActor : public AShipDamageZoneActor
@@ -249,13 +337,28 @@ public:
 
 	virtual FTransform GetHoleWorldTransform() const override;
 
+	/** The shattered overlay's PatchSeat socket, else the hole. */
+	virtual FTransform GetPatchSeatWorldTransform() const override;
+
 protected:
 
 	virtual void LoadArt() override;
 	virtual void ApplyZoneVisual(const FShipZoneNetState& State, bool bInstant) override;
+	virtual void AnimateVisual(float DeltaSeconds) override;
 
 	UPROPERTY(VisibleAnywhere, Category = "Nose Zone")
 	TObjectPtr<UStaticMeshComponent> Cracked;
+
+	/** F5.5: the shattered pane taped over. */
+	UPROPERTY(VisibleAnywhere, Category = "Nose Zone")
+	TObjectPtr<UStaticMeshComponent> Taped;
+
+	/** F5.5: the placeholder tape (a flat cube over the hole) while SM_Zone_Windshield_Taped is missing. */
+	UPROPERTY(VisibleAnywhere, Category = "Nose Zone")
+	TObjectPtr<UStaticMeshComponent> TapeCover;
+
+	UPROPERTY(VisibleAnywhere, Category = "Nose Zone")
+	TObjectPtr<UStaticMeshComponent> TapeFlap;
 
 	UPROPERTY(VisibleAnywhere, Category = "Nose Zone")
 	TObjectPtr<UStaticMeshComponent> Shattered;
@@ -284,6 +387,12 @@ protected:
 
 	UPROPERTY(EditAnywhere, Category = "Nose Zone|Art")
 	TSoftObjectPtr<UStaticMesh> PatchedMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Nose Zone|Art")
+	TSoftObjectPtr<UStaticMesh> TapedMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Nose Zone|Art")
+	TSoftObjectPtr<UStaticMesh> TapeFlapMesh;
 
 	UPROPERTY(EditAnywhere, Category = "Nose Zone|Art")
 	TSoftObjectPtr<UStaticMesh> JunkTrayMesh;

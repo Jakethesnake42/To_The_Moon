@@ -63,6 +63,14 @@ public:
 	/** The game state's passenger manifest, or null. Any side. */
 	static UPassengerManifestComponent* Get(const UObject* WorldContextObject);
 
+	/** Server (F5 repairs): Delta to every passenger aboard (a fire's smoke); one of them says Bark (if any). Returns how
+	 *  many were aboard. */
+	int32 ApplyCabinMood(float Delta, const TCHAR* Why, const TCHAR* Bark, EPassengerSpeechTone BarkTone);
+
+	/** Any side: Passenger is aboard this run (on the manifest, aboard, not left behind, not removed): the same test as
+	 *  ApplyCabinMood (F5 foam moods). */
+	bool IsPassengerAboard(const APassengerCharacter* Passenger) const;
+
 	const FPassengerManifestState& GetManifest() const { return Manifest; }
 
 	/** Any side: fires when the replicated manifest changes. */

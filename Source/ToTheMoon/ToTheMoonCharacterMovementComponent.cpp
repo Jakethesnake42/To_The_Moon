@@ -6,6 +6,8 @@
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/PassengerPhysics.h"
 #include "Physics/ShipInteriorVolume.h"
+#include "Damage/AirLeakComponent.h"
+#include "Physics/RepairPhysicsComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Character.h"
@@ -124,6 +126,7 @@ void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLi
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedPassengerCarryMode, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedShove, COND_OwnerOnly);
 }
 
 uint8 UToTheMoonCharacterMovementComponent::QuantizeCarrySpeed(float Multiplier)
@@ -185,9 +188,160 @@ void UToTheMoonCharacterMovementComponent::ControlledCharacterMove(const FVector
 	{
 		PullLocalCarryState();
 		PullLocalRollState();
+
+		// F5d: a server shove waiting for us starts this move (the saved move and the move data carry it, so replays
+		// redo it and the server applies the same shove when it simulates this move)
+		ShoveMoveId = 0;
+		ShoveMoveVelocity = FVector::ZeroVector;
+		if (LocalPendingShoveId != 0 && !CharacterOwner->HasAuthority())
+		{
+			ShoveMoveId = LocalPendingShoveId;
+			ShoveMoveVelocity = LocalPendingShoveVelocity;
+			LocalAppliedShoveId = LocalPendingShoveId;
+			LocalPendingShoveId = 0;
+			Launch(ShoveMoveVelocity);
+			// F5 B2: the skid window starts on this move (SetMoveFor saves it, so replays and the server match)
+			StartShoveSlide(ShoveMoveId, TEXT("client"));
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s applies shove %d (%.0f cm/s) on its own move."), *GetNameSafe(CharacterOwner),
+				ShoveMoveId, ShoveMoveVelocity.Size());
+		}
 	}
 	ApplyRollMoveGravity();
 	Super::ControlledCharacterMove(InputVector, DeltaSeconds);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// F5d: predicted server shove (the junction box zap)
+
+void UToTheMoonCharacterMovementComponent::ShoveCharacter(const FVector& VelocityCmS, const TCHAR* Why)
+{
+	if (!CharacterOwner || !CharacterOwner->HasAuthority())
+	{
+		return;
+	}
+	// The exact numbers the owning client will get (FVector_NetQuantize10: 0.1 cm/s), so both simulate the same move
+	const FVector ShoveVel(FMath::RoundToFloat(VelocityCmS.X * 10.f) / 10.f, FMath::RoundToFloat(VelocityCmS.Y * 10.f) / 10.f,
+		FMath::RoundToFloat(VelocityCmS.Z * 10.f) / 10.f);
+	if (!IsServerForRemoteClient())
+	{
+		// The host's own character, or an NPC: the server simulates it, so launch it now
+		CharacterOwner->LaunchCharacter(ShoveVel, true, true);
+		StartShoveSlide(0, TEXT("here"));
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s shoved %.0f cm/s (%s, launched here)."), *GetNameSafe(CharacterOwner), ShoveVel.Size(), Why);
+		return;
+	}
+	if (bServerShovePending)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: shove %d replaced before its move arrived."), *GetNameSafe(CharacterOwner), ReplicatedShove.Id);
+	}
+	ReplicatedShove.Id = static_cast<uint8>(ReplicatedShove.Id >= 255 ? 1 : ReplicatedShove.Id + 1);
+	ReplicatedShove.Velocity = ShoveVel;
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	ReplicatedShove.SentServerTime = GameState ? static_cast<float>(GameState->GetServerWorldTimeSeconds()) : 0.f;
+	bServerShovePending = true;
+	ServerPendingShoveVelocity = ShoveVel;
+	ServerShoveSentTime = World ? World->GetTimeSeconds() : 0.0;
+	CharacterOwner->ForceNetUpdate();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s shoved %.0f cm/s (%s): shove %d sent to its machine."), *GetNameSafe(CharacterOwner),
+		ShoveVel.Size(), Why, ReplicatedShove.Id);
+}
+
+void UToTheMoonCharacterMovementComponent::OnRep_Shove()
+{
+	if (!CharacterOwner || CharacterOwner->HasAuthority() || !CharacterOwner->IsLocallyControlled() || ReplicatedShove.Id == 0
+		|| ReplicatedShove.Id == LocalAppliedShoveId)
+	{
+		return;
+	}
+	// A late joiner (or a packet later than the server waits) gets no old shove: the server has launched it by then
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (GameState && GameState->GetServerWorldTimeSeconds() - ReplicatedShove.SentServerTime > ShoveAckTimeoutSeconds)
+	{
+		LocalAppliedShoveId = ReplicatedShove.Id;
+		return;
+	}
+	LocalPendingShoveId = ReplicatedShove.Id;
+	LocalPendingShoveVelocity = ReplicatedShove.Velocity;
+}
+
+void UToTheMoonCharacterMovementComponent::ServerCheckShoveTimeout()
+{
+	const UWorld* World = GetWorld();
+	if (!bServerShovePending || !World || !CharacterOwner || World->GetTimeSeconds() - ServerShoveSentTime < ShoveAckTimeoutSeconds)
+	{
+		return;
+	}
+	bServerShovePending = false;
+	CharacterOwner->LaunchCharacter(ServerPendingShoveVelocity, true, true);
+	UE_LOG(LogCargoPhysics, Warning, TEXT("[Move] %s: shove %d not applied by its machine within %.1f s; launched by the server (a correction follows)."),
+		*GetNameSafe(CharacterOwner), ReplicatedShove.Id, ShoveAckTimeoutSeconds);
+	// (No skid window here: the client never ran this shove, so a server-only skid would only add corrections.)
+}
+
+// F5 B2: the shove skid. Launch alone stopped in about 30 cm (BrakingDecelerationFalling 1500 in the short hop, then
+// ground friction). For ShoveSlideSeconds after a shove, braking is one steady deceleration. The window starts on the
+// shove's move on both machines and counts down by move time, so the predicted move and the server's match.
+
+bool UToTheMoonCharacterMovementComponent::IsShoveSliding() const
+{
+	return ShoveSlideRemaining > 0.f
+		&& (MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking || MovementMode == MOVE_Falling);
+}
+
+void UToTheMoonCharacterMovementComponent::StartShoveSlide(uint8 Id, const TCHAR* Side)
+{
+	ShoveSlideRemaining = ShoveSlideSeconds;
+	if (CharacterOwner && !CharacterOwner->bClientUpdating && UpdatedComponent)
+	{
+		bShoveLogActive = true;
+		ShoveLogStart = UpdatedComponent->GetComponentLocation();
+		ShoveLogId = Id;
+		ShoveLogSide = Side;
+		ShoveLogSeconds = 0.f;
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)
+{
+	if (IsShoveSliding())
+	{
+		Friction *= ShoveSlideFrictionScale;
+	}
+	Super::CalcVelocity(DeltaTime, Friction, bFluid, BrakingDeceleration);
+}
+
+void UToTheMoonCharacterMovementComponent::ApplyVelocityBraking(float DeltaTime, float Friction, float BrakingDeceleration)
+{
+	if (IsShoveSliding())
+	{
+		Super::ApplyVelocityBraking(DeltaTime, 0.f, ShoveSlideDecelerationCmS2);
+		return;
+	}
+	Super::ApplyVelocityBraking(DeltaTime, Friction, BrakingDeceleration);
+}
+
+void UToTheMoonCharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
+{
+	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+	if (ShoveSlideRemaining > 0.f)
+	{
+		ShoveSlideRemaining = FMath::Max(0.f, ShoveSlideRemaining - DeltaSeconds);
+	}
+	// The distance line, once per shove per machine (replays re-simulate moves already counted, so they are skipped)
+	if (bShoveLogActive && CharacterOwner && !CharacterOwner->bClientUpdating && UpdatedComponent)
+	{
+		ShoveLogSeconds += DeltaSeconds;
+		const float Speed2D = Velocity.Size2D();
+		if ((ShoveLogSeconds > 0.1f && Speed2D < 5.f) || ShoveSlideRemaining <= 0.f)
+		{
+			bShoveLogActive = false;
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s shove %d carried %.0f cm in %.2f s (%s)%s."), *GetNameSafe(CharacterOwner), ShoveLogId,
+				FVector::Dist2D(UpdatedComponent->GetComponentLocation(), ShoveLogStart), ShoveLogSeconds, ShoveLogSide,
+				Speed2D >= 5.f ? TEXT(", still moving when the skid window ended") : TEXT(""));
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -208,6 +362,69 @@ bool UToTheMoonCharacterMovementComponent::IsInShipForFeltMotion() const
 }
 
 FVector UToTheMoonCharacterMovementComponent::GetFeltDriftVelocity() const
+{
+	const FVector NavDrift = GetNavFeltDriftVelocity();
+
+	// F5c: leaking holes pull standing players toward them (already quantized, zero while corked), capped together with
+	// the felt drift. Normal gravity only (a scripted roll is a debug view).
+	if (!IsMovingOnGround() || !IsInShipForFeltMotion() || FMath::Abs(GetGravityDirection().Z) < 0.99f)
+	{
+		return NavDrift;
+	}
+	const FVector LeakDrift = UAirLeakComponent::ComputePlayerLeakDrift(this, CharacterOwner, UpdatedComponent->GetComponentLocation(), IsCrouching());
+	if (LeakDrift.IsNearlyZero())
+	{
+		return NavDrift;
+	}
+	return (NavDrift + LeakDrift).GetClampedToMaxSize(UAirLeakComponent::GetPlayerCombinedMaxCmS(this));
+}
+
+FVector UToTheMoonCharacterMovementComponent::GetExtinguisherRecoilVelocity() const
+{
+	if (!CharacterOwner || !CharacterOwner->IsPlayerControlled() || MovementMode == MOVE_None)
+	{
+		return FVector::ZeroVector;
+	}
+	const FVector Raw = URepairPhysicsComponent::ComputeExtinguisherRecoil(CharacterOwner, IsCrouching());
+	const float RawSpeed = Raw.Size2D();
+	using namespace ToTheMoonMovementLocal;
+	// Quantized like the drift (speed and yaw steps), so a steady spray gives the same acceleration move after move
+	const float Speed = FMath::RoundToFloat(RawSpeed / TTMMoveDriftSpeedStepCmS) * TTMMoveDriftSpeedStepCmS;
+	if (Speed <= 0.f)
+	{
+		return FVector::ZeroVector;
+	}
+	const float YawDeg = FMath::RadiansToDegrees(FMath::Atan2(Raw.Y, Raw.X));
+	const float QYawRad = FMath::DegreesToRadians(FMath::RoundToFloat(YawDeg / TTMMoveDriftYawStepDeg) * TTMMoveDriftYawStepDeg);
+	return FVector(FMath::Cos(QYawRad), FMath::Sin(QYawRad), 0.f) * Speed;
+}
+
+bool UToTheMoonCharacterMovementComponent::IsCorkedInHole() const
+{
+	return CharacterOwner && CharacterOwner->IsPlayerControlled() && UAirLeakComponent::IsPawnCorked(CharacterOwner);
+}
+
+bool UToTheMoonCharacterMovementComponent::CanAttemptJump() const
+{
+	return !IsCorkedInHole() && Super::CanAttemptJump();
+}
+
+void UToTheMoonCharacterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSeconds)
+{
+	Super::UpdateCharacterStateBeforeMovement(DeltaSeconds);
+
+	// F5c: the move that carries a Jump press (the client's move replayed here, or the host's own) starts the cork's
+	// wriggle on the server. The jump itself is refused (CanAttemptJump) on both sides from the replicated cork state.
+	if (CharacterOwner && CharacterOwner->bPressedJump && CharacterOwner->HasAuthority() && IsCorkedInHole())
+	{
+		if (UAirLeakComponent* Leak = UAirLeakComponent::Get(this))
+		{
+			Leak->ServerNotifyCorkJump(CharacterOwner);
+		}
+	}
+}
+
+FVector UToTheMoonCharacterMovementComponent::GetNavFeltDriftVelocity() const
 {
 	if (!IsMovingOnGround() || !IsInShipForFeltMotion())
 	{
@@ -246,12 +463,18 @@ FVector UToTheMoonCharacterMovementComponent::GetFeltDriftVelocity() const
 
 FVector UToTheMoonCharacterMovementComponent::ScaleInputAcceleration(const FVector& InputAcceleration) const
 {
+	// F5c: a human cork cannot walk (zero input in the saved move, so the server replays the same standstill)
+	if (IsCorkedInHole())
+	{
+		return FVector::ZeroVector;
+	}
 	const FVector Scaled = Super::ScaleInputAcceleration(InputAcceleration);
 
 	// Only new local moves come through here (the server and replays use the acceleration saved in the move), so the
 	// drift is part of the predicted move like the player's own stick. Its size asks for DriftSpeed through the analog
 	// input modifier (|accel| / max accel scales the max speed); with input the two add and are clamped to full input.
-	const FVector Drift = GetFeltDriftVelocity();
+	// F5b: the extinguisher's recoil rides the same way (walking at the fire still gets you there, slower).
+	const FVector Drift = GetFeltDriftVelocity() + GetExtinguisherRecoilVelocity();
 	if (Drift.IsNearlyZero())
 	{
 		return Scaled;
@@ -440,6 +663,16 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 		// F2 scripted roll: the client's gravity angle, if close to the server's
 		ServerResolveClientRoll(CarryData ? CarryData->bRollActive : false, CarryData ? CarryData->RollQ : 0);
 		ApplyRollMoveGravity();
+
+		// F5d: the move the client applied our shove on gets the same shove here (our velocity, not the client's)
+		ShoveMoveId = CarryData ? CarryData->ShoveId : 0;
+		if (ShoveMoveId != 0 && bServerShovePending && ShoveMoveId == ReplicatedShove.Id)
+		{
+			bServerShovePending = false;
+			Launch(ServerPendingShoveVelocity);
+			StartShoveSlide(ShoveMoveId, TEXT("server"));
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: shove %d applied on the client's move."), *GetNameSafe(CharacterOwner), ShoveMoveId);
+		}
 
 		if (UGrabberComponent* Grabber = GetGrabber())
 		{
@@ -837,6 +1070,7 @@ void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevel
 {
 	// Server, remote player: a teleport between its moves (a debug command RPC, a timer) shows up here at the latest
 	CheckServerDisplacement(TEXT("tick"));
+	ServerCheckShoveTimeout();
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	TrackServerLocation();	// based movement (standing on a moving crate) moves it inside the tick
 	UpdateClientCrateStandIgnores();
@@ -1376,6 +1610,9 @@ void FSavedMove_ToTheMoon::Clear()
 	PassengerMode = 0;
 	bRollActive = false;
 	RollQ = 0;
+	ShoveId = 0;
+	ShoveVelocity = FVector::ZeroVector;
+	ShoveSlideLeft = 0.f;
 }
 
 void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData)
@@ -1389,6 +1626,9 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		PassengerMode = Movement->PassengerMoveMode;
 		bRollActive = Movement->bRollMoveActive;
 		RollQ = Movement->RollMoveQ;
+		ShoveId = Movement->ShoveMoveId;
+		ShoveVelocity = Movement->ShoveMoveVelocity;
+		ShoveSlideLeft = Movement->ShoveSlideRemaining;
 	}
 }
 
@@ -1405,6 +1645,14 @@ void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
 		Movement->bRollMoveActive = bRollActive;
 		Movement->RollMoveQ = RollQ;
 		Movement->ApplyRollMoveGravity();
+		// F5d: a replay of the move that took a shove takes it again
+		Movement->ShoveMoveId = ShoveId;
+		Movement->ShoveMoveVelocity = ShoveVelocity;
+		Movement->ShoveSlideRemaining = ShoveSlideLeft;
+		if (ShoveId != 0)
+		{
+			Movement->Launch(ShoveVelocity);
+		}
 	}
 }
 
@@ -1412,7 +1660,8 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 {
 	const FSavedMove_ToTheMoon* Other = static_cast<const FSavedMove_ToTheMoon*>(NewMove.Get());
 	if (CarrySpeedQ != Other->CarrySpeedQ || bCarryNoJump != Other->bCarryNoJump || CarryRequestId != Other->CarryRequestId
-		|| PassengerMode != Other->PassengerMode || bRollActive != Other->bRollActive || RollQ != Other->RollQ)
+		|| PassengerMode != Other->PassengerMode || bRollActive != Other->bRollActive || RollQ != Other->RollQ
+		|| ShoveId != 0 || Other->ShoveId != 0 || ShoveSlideLeft > 0.f || Other->ShoveSlideLeft > 0.f)
 	{
 		return false;
 	}
@@ -1421,6 +1670,11 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 
 bool FSavedMove_ToTheMoon::IsImportantMove(const FSavedMovePtr& LastAckedMove) const
 {
+	// F5d: the move that took a server shove is resent until acked (the server applies the shove on it)
+	if (ShoveId != 0)
+	{
+		return true;
+	}
 	// Resend the first move after a carry change until acked, so the server sees the change even with packet loss
 	if (const FSavedMove_ToTheMoon* Acked = static_cast<const FSavedMove_ToTheMoon*>(LastAckedMove.Get()))
 	{
@@ -1451,6 +1705,7 @@ void FToTheMoonCharacterNetworkMoveData::ClientFillNetworkMoveData(const FSavedM
 	PassengerMode = Move.PassengerMode;
 	bRollActive = Move.bRollActive;
 	RollQ = Move.RollQ;
+	ShoveId = Move.ShoveId;
 }
 
 bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType)
@@ -1475,6 +1730,16 @@ bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& 
 	else
 	{
 		RollQ = 0;
+	}
+	uint8 ShoveBit = ShoveId != 0 ? 1 : 0;
+	Ar.SerializeBits(&ShoveBit, 1);
+	if ((ShoveBit & 1) != 0)
+	{
+		Ar << ShoveId;
+	}
+	else
+	{
+		ShoveId = 0;
 	}
 
 	return bSuperOk && !Ar.IsError();

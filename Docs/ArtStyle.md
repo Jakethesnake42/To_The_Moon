@@ -233,7 +233,7 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
 | Deep Space | `#14172E` | Space background (never pure black) |
 | Nebula Violet | `#4B2E83` | Gradients, distant nebula |
 | Starlight | `#FFF6D8` | Stars, specular highlights |
-| Earth Sky | `#8ECAE6` | Launch-day sky; the course ball's "up" half (palette cell 22, satin) |
+| Earth Sky | `#8ECAE6` | Launch-day sky; the course ball's "up" half (palette cell 22, satin); cold things: the blue share of extinguisher foam (F5, with Starlight) |
 | Sunset Haze | `#FFB4A2` | Horizon gradient at launch and re-entry |
 
 ### Destination palettes
@@ -316,6 +316,7 @@ round yellow shape. An uneasy passenger does want crew attention, so the "go dea
 | Dented | `ShuttleOrange_Glow` | Circle with a bite | yes | steady |
 | Patched | `ShuttleOrange_Glow` | Circle with an Ink tape cross | yes | steady |
 | Holed / Broken | `HazardRed_Glow` | Triangle with an Ink "!" | yes | 1 Hz pulse |
+| Holed, held (taped or plugged, F5) | `HazardRed_Glow` | Triangle with an Ink tape bar | yes | steady |
 | On fire | `HazardRed_Glow` | Triangle with an Ink flame | yes | 2.5 Hz flash |
 | Off | `Ink` | Circle | no | - |
 
@@ -395,7 +396,39 @@ machine. Full spec: `Docs/Art/DamageZones_Brief.md`. **[art-director, 16 Dec 202
   must be readable on Hull Cream and on Panel Slate. **[art-director, 16 Dec 2026, F3 round 2]**
 - **Blinking:** only red lamps blink. Slow (1 Hz) = act now, fast (2.5 Hz) = fire. Never above 3 Hz. The F4 COLLISION
   lamp is "act now" (1 Hz, in step with the klaxon). Marks on a screen (the scope's threat brackets, 2 Hz) are not lamps
-  and may blink, also under 3 Hz.
+  and may blink, also under 3 Hz. **The 3 Hz cap covers every effect and screen overlay too** (photosensitivity): an
+  effect may jitter in size and rotation (fire, the weld arc) but never switch its brightness on and off faster than
+  3 Hz; one-shot flashes (a zap, a hit) fire once; a full-screen glare (the weld arc) fires at most once every 4 s per
+  viewer and goes with the reduced-shake option. **[art-director, 17 Dec 2026, F5]**
+
+### Repairs (F5)
+
+Spec: `Docs/Art/InsideRepairs_Brief.md`. **[art-director, 17 Dec 2026]** Jake can overrule any of these (open question 15).
+- **Each tool has its own body colour, Hi-Vis only where the hand goes:** patch plate Panel Slate, welder Cabin Teal,
+  duct tape Regolith, wrench Chrome Trim, extinguisher Shuttle Orange. Grips, carry handles, the squeeze lever and the
+  tape's core are Hi-Vis Yellow; nothing else on a tool is. "Who has the welder?" reads across the cabin by colour and
+  silhouette.
+- **The extinguisher is Shuttle Orange, not red.** Hazard Red means danger and fire; the extinguisher is the fix. Orange
+  is the airline's own branded can, close enough to red for the instinct, and the can's silhouette does the rest. Its
+  wall sign carries a small Hazard Red flame triangle, because the sign is about fire.
+- **Shadow boards are Panel Slate with filled Hull Cream halos** 1.2 cm bigger than each tool: a cream outline round a
+  tool that is home, an empty cream shape where one is missing. Used on the repair locker and the extinguisher brackets
+  (and F6's outside tool board).
+- **Electricity is white, never blue:** weld arcs, zaps and sparks are Starlight glow (sparks also Shuttle Orange glow),
+  zap bolts are the 60s zigzag (the danger sticker's bolt) with an Ink backing. A blue flash would be Signal Blue
+  (reserved) or a new blue beside it.
+- **Foam is Starlight and Earth Sky lit puffs** (60 / 40, faceted, `MI_Palette`): white alone vanishes on Hull Cream (the
+  hiss-line trap); the pale blue reads on cream and says "cold" against fire. Steam is Starlight and Station Panel, so
+  "out" (light) reads apart from smoke (Panel Slate).
+- **A held hole has its own steady lens** (`SM_HullBoard_Lens_HoleHeld`: the red triangle with an Ink tape bar instead of
+  the "!"). Blinking `_Hole` = leaking, steady `_HoleHeld` = taped or plugged. The fire lamp never speeds up before a
+  spread (it is at 2.5 Hz under the 3 Hz cap); the spread warning is the flame's size and a "whoomph".
+- **A welded patch looks exactly like the plate that was carried:** the prop seats on the wall's `PatchSeat` socket (the
+  baked plate's own pose) and only its Hi-Vis handles go at the weld's end, under a puff (a welded plate is not something
+  you grab). The windshield's patch is the same welded plate.
+- **Repairs keep their history:** a bolted-back tie-down shows a slate splice plate with chrome bolts; tape that peels is
+  sucked out through the hole it covered.
+- **No new palette cells for F5** (cells 0-25 cover it).
 
 ## Shape language
 
@@ -520,3 +553,10 @@ machine. Full spec: `Docs/Art/DamageZones_Brief.md`. **[art-director, 16 Dec 202
     `Docs/Art/AsteroidField_Brief.md`.
 14. **Gibby's PA voice.** F4 adds the first scripted PA line ("a scenic asteroid area"). Until decided it is the
     `PAChime` and a subtitle. Recorded voice, a synthesized placeholder voice, or chime-and-subtitle for good?
+15. **F5 art calls made while Jake was away (overrule any):** the extinguisher is Shuttle Orange, not classic red; zaps
+    and the weld arc are white with zigzag bolts, not the plan's "blue flash"; foam is white and pale blue; a taped or
+    plugged hole gets a steady red lens with a tape bar; the windshield's patch is the standard welded plate (the F3
+    taped plate retires); tape that peels goes out through the hole; the repair locker is built round the hold's
+    porthole with a SPARE WELDER / ON ORDER card; a Should poster ("HOLE? NO PROBLEM! 1. HOLD THE PLATE 2. WELD 3.
+    SMILE") teaches the two-person patch. All in `Docs/Art/InsideRepairs_Brief.md`. (The zapped crew's "antennae stand on
+    end" waits for the crew character's head rig.)

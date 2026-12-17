@@ -5,7 +5,8 @@ economy-designer.
 
 **Status: milestone 3 numbers set; milestone 4 passenger numbers set; milestone 4F ship damage numbers set, with the
 F4 asteroid field checked and recalibrated to the measured field (16 Dec 2026, see "Ship damage"); milestone 5 mixed-run
-numbers set and a balance pass over every run type (17 Dec 2026, see "Balance pass and mixed runs").** Covers one cargo run ("Depot
+numbers set and a balance pass over every run type (17 Dec 2026, see "Balance pass and mixed runs"); F5 inside
+repairs priced and the damage sim re-run on the spec's repair times (17 Dec 2026, see "F5: inside repairs").** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -24,8 +25,8 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Tools/EconomySim/run_sim.py` | Monte Carlo of the cargo run. Reads the CSV, prints net profit, Gibby's stamps, strategy comparisons and the design-rule checks. Exit code 1 if a rule fails. |
 | `Data/Milestone4_Passengers.csv` | Every milestone 4 passenger-run money number, mood value and timer, one row each, same columns as the milestone 3 file. Passenger runs also use the shared rows of `Milestone3_Economy.csv` (late fees, fuel, consequences, "By the book", stamps). |
 | `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search. Reads both CSVs. Exit code 1 if a rule fails. |
-| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks). Same columns as the milestone 3 file. |
-| `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one F4 asteroid field (AUTO's hits, Heavy share and near misses calibrated to the 2-player editor test; `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the old F4.13 model; crossers, pilot skill levels, speed through the field, Light/Heavy, invulnerability, near misses, junk, passenger moods priced in fares), fires, inside and outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. `passenger_sim.py` hands it each passenger's mood before Shore Leave so a Cruise mood change can be priced in fare bands. |
+| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls). Same columns as the milestone 3 file. |
+| `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one F4 asteroid field (AUTO's hits, Heavy share and near misses calibrated to the 2-player editor test; `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the old F4.13 model; crossers, pilot skill levels, speed through the field, Light/Heavy, invulnerability, near misses, junk, passenger moods priced in fares), fires, the F5 inside repairs on the spec's job times (plate and welder, tape, extinguisher, junction box, popped rail, the air leak and its moods), outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. `passenger_sim.py` hands it each passenger's mood before Shore Leave so a Cruise mood change can be priced in fare bands. |
 | `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
 | `Tools/EconomySim/mixed_sim.py` | Plays the cargo and passenger sims with the same seeds and merges them into one mixed run (one boarding clock, one checklist, the turnaround, one refuel, one bill), with the damage layer on top. Reads all four CSVs. Exit code 1 if a mixed-run rule (`M` numbers) fails. |
 
@@ -33,10 +34,10 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 
 | Column | Meaning |
 | --- | --- |
-| `system` | Mission, Boarding, Preflight, Cargo, Arrival, Refuel, Payout; milestone 4 adds PassengerRun, Bags, Mood, Shore, Rescue, Stowaway, Airlock; milestone 4F adds Repair, Hull, Tow, Docking, Flight, Field (F4) |
+| `system` | Mission, Boarding, Preflight, Cargo, Arrival, Refuel, Payout; milestone 4 adds PassengerRun, Bags, Mood, Shore, Rescue, Stowaway, Airlock; milestone 4F adds Repair, Hull, Tow, Docking, Flight, Field (F4), Tools, Leak, RepairPhysics, WelderCable (F5) |
 | `name` | The tunable. Per-crate rows are `Field.Type` (e.g. `DeliveryPay.Fragile`). The sim reads values by this name. |
 | `value` | The number to use |
-| `unit` | credits, s, L, L/s, credits/L, x (multiplier), % |
+| `unit` | credits, s, L, L/s, credits/L, x (multiplier), %; F5 adds cm, cm/s, deg/s, degrees, g, kg, count, on/off (1/0) |
 | `lives_in` | Where the number lives: code default (file and field) or asset path. "New:" = a field that does not exist yet |
 | `placeholder_before` | The placeholder it replaces ("none" = new) |
 | `status` | Built (code exists), Must (stage 5a) or Should (a Should item in its plan); milestone 4 rows name their stage, e.g. Must (stage 7) |
@@ -704,10 +705,12 @@ Fixed are always 0.
 - **The bill reads the Hull Status Board when the docking clamps lock** (after any docking bump), and shows at Payout
   under "Ship repairs", one line per damaged zone ("Cabin, port: patched hole 175"). Repairs after the clamps lock do not
   change it: "the yard has it now". See the decision below.
-- **What a crew pays for:** zones left Dented, Patched or Holed/Broken; a fire still burning at the clamps (depot fire
-  crew 300); the docking (AUTO docking 100, or a bump 150 plus the nose hit); the tow if the hull reached 0.
-- **What it never pays for:** a zone fixed from outside (Fixed = 0), a fire put out, a planned EVA (no spacewalk report,
-  no airlock recharge fee; see below), the time spent repairing, junk left on the windshield (F4).
+- **What a crew pays for:** zones left Dented, Patched or Holed/Broken (a taped hole is still Holed); a fire still
+  burning at the clamps (depot fire crew 300); the docking (AUTO docking 100, or a bump 150 plus the nose hit); the tow
+  if the hull reached 0; a repair tool lost overboard (F5: 25-500).
+- **What it never pays for:** a zone fixed from outside (Fixed = 0), a fire put out, foam used (no extinguisher
+  recharge, F5), the air that leaks out (no air fee, F5), a planned EVA (no spacewalk report, no airlock recharge fee;
+  see below), the time spent repairing, junk left on the windshield (F4).
 - **A leg with an asteroid field pays hazard pay (100, F4; was 150 before the field was measured)** on both run types:
   about what a well-flown field costs a clean crew, so flying it well breaks even and taking it on AUTO loses.
 - **On a passenger run the field also costs fares:** near misses, hits and thrown passengers lower moods, a clean pass
@@ -1008,6 +1011,168 @@ loses (D19).
 passengers left unbelted being thrown by hits, the same rule as the launch throw, and one person cannot fly, patch and
 buckle in. Same precedent as D6 and D12 solo.
 
+### F5: inside repairs (17 Dec 2026)
+
+Numbers for `ShipFlightDamage_Plan.md` "F5 spec: inside repairs" (F5.20). **Decided by Claude while Jake was away (17 Dec
+2026)**, like everything else here. Data: the `Tools`, `Mood` and three `Repair` rows added to
+`Data/Milestone4F_Damage.csv` (no column change). Sim: `damage_sim.py` sections 7b and rules D22-D26; `mixed_sim.py`.
+
+**Repair times: the sim now uses the spec's jobs** (was `PATCH_PS` 20 person-seconds, `SOLO_PATCH_SLOW` 1.25, `FIRE_PS`
+8, all guesses):
+
+| Job | Sim model now | Was |
+| --- | --- | --- |
+| Plate and welder | 8 s to the locker and back, then 10 s held square by two (18 s, 36 person-seconds) or 22 s stuck and solo (30 s); in between, the rate scales with the hands free. **One welder: one hole at a time.** 3 plates a run. A stuck plate under 50 % pops on a felt kick (3 s to seat it again); a hit on the zone resets its weld | 20 person-seconds, any number of hands, 25 % slower solo |
+| Extinguisher | 4 s to a bracket + 4 s foam (cabin) or 6 s (engine bay); one person per can, two cans | 8 person-seconds, any hands |
+| Junction box (engine bay) | smack: 1 s, 50 %, a zap costs 4 s solo (3 s lockout) or 1.5 s with a crewmate ("you try!"); wrench: 12 s with the locker trip | the 20 s weld |
+| Engine fire relight (Should) | a fire put out with the box still Holed comes back after 30 s | none |
+| Tape | 3 s (+8 s to fetch the roll the first time); spare hands tape a leaking hole that is waiting for the welder; peels at 60 s or on any hit | none |
+| Popped rail | 14.5 s (wrench from the locker, slide the crate off, 3 bolts, re-strap) | the hold-hole model below |
+| Patches and fire | a burning zone refuses every patch job (F5.1 rule 2) | patched while burning |
+
+**1. Repair times: every D rule still passes with 1, 2 and 4 players** (10,000 runs, seed 1). The jobs barely move the
+money: holes are rare (0.05-0.14 welds a run), and the real welds take about the old time. What moved (1 / 2 / 4 players,
+cargo then passenger; before → after):
+- D6 clean damage: cargo 85 / 69 / 59 → **93 / 75 / 63**, passenger 122 / 115 / 97 → **126 / 115 / 98**. EXEMPLARY drop
+  cargo 7.3 / 6.0 / 5.1 → 8.0 / 6.4 / 5.5 points (limit 10, solo 12), passenger 5.5 / 3.1 / 2.7 → 5.9 / 3.2 / 2.7.
+- D7 sloppy damage: cargo 261 / 256 / 225 → 275 / 268 / 236; passenger 409 / 433 / 378 → 448 / 464 / 404; sloppy
+  passenger runs losing money 33 / 27.5 / 28 % → **34 / 29 / 29 %** (limits 40 % / 1/3 / 1/3).
+- D8 chaotic damage: cargo 436 / 461 / 415 → 461 / 487 / 438; passenger 665 / 739 / 660 → 696 / 772 / 690.
+- D11 flying the field beats AUTO by cargo 167 / 92 / 97 → 175 / 112 / 116, passenger 157 / 111 / 124 → 177 / 116 / 133.
+- D12 repairing pays an AUTO crew cargo 216 / 340 / 345 → 225 / 343 / 351, passenger 296 / 373 / 378 → **366 / 457 /
+  457** (the leak now costs moods on every leaking zone, not 1.2 a second on the cabins only).
+- D21 easing off inside the grace: cargo +18 / +15 / +8 → +19 / +19 / +12 (limit 50), passenger 0.
+- D24: no run of any crew welds more than 3 holes before the clamps, and no hole ever waited on an empty rack. **3 plates
+  are enough**; the Should (a popped patch's plate can be used again) costs nothing.
+
+**2. Tape: no new price (confirmed).** A taped zone is Holed and bills the Holed price, worded "hole (taped over)". Tape
+cannot beat welding on money by design (it never changes the bill), and the sim agrees (D22): a crew that tapes every
+hole and never welds loses 12-25 a run on cargo and 22-32 on passenger runs, and never beats welding in more than 0.4 %
+of runs. The sim's crews almost never tape (0.00 tapings a run): with one hole the pair is already welding it, and the
+plate stops the leak 8 s after the job starts. Tape is the crisis tool, as the spec says.
+
+**3. Moods, priced in fares (the spec's numbers kept):** every passenger aboard loses **1 every 10 s per leaking zone**,
+**1 every 4 s per burning cabin**, **1 every 10 s while the engine bay burns**; a bag plugging a hole costs its owner
+**5** once; foam on a passenger **2** (at most once every 10 s). One mood point to every passenger is worth about 20-30
+in fares, so a leak costs about 2-3 credits a second (the old guess was 1.2) and a cabin fire 5-7 (was 3.0). In a run:
+
+| Passenger crew (1 / 2 / 4 players) | Leak seconds | Leak and smoke ticks | F5 moods in fares |
+| --- | --- | --- | --- |
+| Clean | 4.7 / 1.6 / 0.9 | 0.5 / 0.15 / 0.1 | 7 / 1 / 1 |
+| Sloppy | 17.8 / 14.0 / 11.6 | 1.9 / 1.5 / 1.3 | 47 / 37 / 31 |
+| Chaotic | 34.9 / 35.3 / 30.0 | 3.9 / 3.9 / 3.4 | 51 / 50 / 44 |
+
+Rules for gameplay-coder: **one clock per zone** (nose, each cabin, hold; each burning zone), running only while that
+zone leaks or burns; the tick goes to every passenger aboard. **The leak clock must not reset while the zone stays
+Holed** (only when it is welded), so pulling a bag off a hole and letting it plug again cannot dodge a tick. The built
+fire clock resets when the fire goes out (`UShipRepairComponent::TickFireMoods`): fine, nobody can relight a fire on
+purpose. The passenger D rules pass with them (above); the sloppy passenger crew is the one
+that feels it (+31 a run with 2 players).
+
+**4. Tools lost overboard** (`LostToolValue.*`, billed through the existing lost-overboard path, "Lost overboard:
+wrench", Cargo losses; the same value if a tool is left on the dock at lift-off). **They do not block EXEMPLARY** (not
+manifest cargo): the fee is the sting.
+
+| Tool | Value | Through a hole? | Feel |
+| --- | --- | --- | --- |
+| Duct tape | **25** | yes | a shrug |
+| Wrench | **50** | yes | a shrug; you lose the sure box fix and the rail bolt (smacking still works), and F6's tool board has a second |
+| Patch plate | **100** | no (plugs it) | a small sting: one of three plates |
+| Extinguisher | **250** | no | a real cost: a checklist consequence (200-300), and that end of the ship has no can |
+| Welder | **500** | no, and it is on a 9 m cable | painful: the cart's 500, and no more welding that run (each hole left Holed costs 250-325 more) |
+
+Only the tape and the wrench fit through a hole (radius under 20 cm, F5.9), so the expensive tools can only go out of an
+open cargo door. Nothing is gained by losing a tool, so there is nothing to exploit.
+
+**5. The rail: "the first hold hit pops one tie-down and frees the crate strapped there"** (replaces `HOLD_LOOSE_P`: an
+unpatched hold hole loosened each crate 25 % of the time at the docking brake). Now the first hold hit, Light or Heavy,
+frees one strapped crate until someone bolts the point back (14.5 s). A freed crate is damaged by a Heavy hit 15 % of the
+time and at the docking brake 30 % (60 % with a docking bump). It pops on 8-26 % of cargo runs (more for worse pilots);
+the freed crate ends up damaged on 0.2-2.4 % of clean runs (solo is the high end: one person flies and fixes) and 2-8 %
+of sloppy and chaotic ones. Never bolting it back costs a clean cargo pair 12 a run (about 110 each time it pops). **The Should** (each further hold hit pops one more, up
+to 3) changes almost nothing (0.11 → 0.11 pops a run for a clean pair, 0.20 → 0.22 sloppy): keep it a Should.
+
+**6. No air fee on cargo runs (confirmed).** On a cargo run a leak costs nothing but the hole on the bill (and a wrench or
+roll of tape that drifts out of it). The sim says it is not worth leaving: **leaving every hole until the approach loses
+15-39 a run on cargo and 31-43 on passenger runs** and never wins more than 0.4 % of runs (D23), because a hole left late
+is often still open at the clamps, and an unpatched hole cannot be riveted outside. **Waiting for the rocks to pass
+before welding** is good play, not a shortcut: it gains nothing (-4 to 0) because a weld finished in the field can be
+hit again. No "cabin air top-up" line (`CabinAirTopUpFee` 0).
+
+**7. No extinguisher recharge fee (confirmed).** Fires are rare (0.01-0.04 a run), but a crew that lets one burn loses
+**1,050-1,210 on that cargo run and 2,320-2,560 on that passenger run** (spread, the depot fire crew and, on passenger runs,
+smoke moods). A fee would not change the choice (a 100 fee only narrows it by about 100), so it would only be a tax on the
+right thing (D26). `ExtinguisherRechargeFee` 0; both cans refill free at MissionStart.
+
+**8. The smack (F5.20 item 8): it stays 50 % with a 3 s lockout.** Solo, standing at the box, a smack takes 4.9 s on
+average (13 s at the 90th percentile; slower than walking to the locker for the wrench 12 % of the time) against 4 s with
+the wrench already in hand and 12 s with the locker trip. So it is faster than fetching the wrench, by design: that is
+what "the quick gamble" means. It is no faster than the wrench in hand (D25), and in money it makes no difference: a crew
+that always uses the wrench nets the same (0 a run; the engine bay is 5 % of hits). If playtests show everyone smacks,
+the lever is the lockout (5 s), not a fee.
+
+**9. Mixed runs: the known gap is fixed.** `mixed_sim.py` now pays the hazard pay (100, flat, not x the Combo Saver rate;
+it counts in the best possible net) on the field leg, and prices the field's moods and the F5 moods in fares at the mixed
+rate (x0.85, x1.1 solo). Every M rule passes with 1, 2 and 4 players:
+
+| Mixed, mean net (1 / 2 / 4 players) | Before | After | Moods in fares (2 players; of them F5) |
+| --- | --- | --- | --- |
+| Clean | 2,421 / 4,127 / 4,127 | **2,498 / 4,203 / 4,208** | 23 (1) |
+| Sloppy | 651 / 1,814 / 1,799 | **645 / 1,727 / 1,742** | 179 (32) |
+| Chaotic | -1,719 / -1,616 / -1,658 | **-1,764 / -1,793 / -1,803** | 269 (42) |
+
+Clean pairs: 81 % EXEMPLARY, 0 % loss; sloppy pairs lose money in 8.6 % of runs (was 7.4 %), sloppy solo 24.7 % (was
+24.0 %). Clean pay per minute 255 (was 250) against cargo 224 and passenger 175.
+
+**F5d as built (gameplay-coder, 17 Dec 2026): the sim matches.** New `FShipRepairTuning` fields, now `Repair` rows in
+the CSV (status "Built (F5d)"):
+
+| Field | Value | Sim |
+| --- | --- | --- |
+| `TapeHoldSeconds` | 3 s | `TAPE_S` 3 |
+| `TapeLastsSeconds` | 60 s | `TAPE_LASTS_S` 60 |
+| `TapeFlutterSeconds` | 10 s | not modelled (no money effect) |
+| `BoxReseatSeconds` | 3 s | `BOX_WRENCH_S` 12 = 8 s for the wrench + 3 s + 1 s to shut the door |
+| `SmackWorkChance` | 0.5 | `SMACK_P` 0.5 |
+| `SmackLockoutSeconds` | 3 s | `SMACK_LOCKOUT_S` 3 |
+| `ZapShoveCmS` | 300 cm/s | not modelled (no money effect) |
+| `FireRelightSeconds` | 30 s | `FIRE_RELIGHT_S` 30 |
+| `RailBoltSeconds` | 3 s | `RAIL_S` 14.5 = 8 s for the wrench + 2 s to slide the freed crate off + **3 s** + 1.5 s to strap it again |
+| `RailHopCmS` | 120 cm/s (raised from 60 so the hop shows) | not modelled (no money effect) |
+
+The rail is no mismatch: the code's 3 s is the bolting alone; the sim's 14.5 s is the whole job, with the wrench trip,
+the crate moved off (the code refuses to bolt with a crate on the point) and the existing 1.5 s strap. Their calls, all
+fine on money: **re-taping in the 10 s flutter window gives a fresh 60 s** (the sim re-tapes only after the peel; tape is
+almost never used, so it makes no difference); **any hit or felt kick peels every tape, except the docking clamp clunk**
+(the sim now peels tape on glancing blows too, not only on damaging hits; the clamp is not a kick in the sim either);
+**the rail pops once per mission and is never billed** (`RAIL_MAX_POPS` 1; no bill line). New rule **D27**: the sim's
+job times equal these CSV rows. **Re-run with 1, 2 and 4 players after the change: every rule passes and no number
+moves** (the output is identical apart from the new D27 line; tape is almost never used).
+
+**Every F5 tuning number is now a CSV row (17 Dec 2026, after reviewer-qa's review).** The numbers had lived only as
+C++ defaults. `Data/Milestone4F_Damage.csv` now also holds, read from the code:
+- **`Repair` (17 rows):** the rest of `FShipRepairTuning` (`Repair/RepairTypes.h`): weld times, seat distance and angle,
+  weld reach, stuck tilt, `WelderCableCm` 900, extinguisher charge, foam seconds, range and cone, recoil.
+- **`Leak.*` (31 rows):** `FAirLeakTuning` (`Damage/AirLeakComponent.h`): pull, burst, near lift, capture, plugs, player
+  drift, the cork and the burst's jolt and sway. Its three mood fields are the existing `Delta.AirLeak`,
+  `AirLeakMoodIntervalSeconds` and `Delta.BagPlug` rows, now pointing at the built fields (no duplicates).
+- **`RepairPhysics.*` (19 rows):** `FRepairPhysicsTuning` (`Physics/RepairPhysicsComponent.h`): plate seat and knock-off,
+  brace, recoil scales, foam push, the tool overboard check.
+- **`WelderCable.*` (11 rows):** the scalars of `FHoseTetherFeel::WelderCable()` (`Physics/HoseTetherComponent.cpp`). The
+  socket name and the mesh offset (0, 0, -50) are attachment details, not tunables, and have no row.
+
+Each row's `lives_in` names its field and says **"Money effect: none"** (most of them: feel, physics, performance),
+**"indirect"** with the reason (the pull, capture and small-radius numbers decide which tools go out of a hole and which
+bags plug it; the cork pauses the leak mood clock; the overboard check bills tools lost out of the door; weld and foam
+times are repair time), or points at the money row it feeds. Status "Built (F5)"; the values are the C++ defaults today.
+D27 now also checks `WeldSecondsHeld` 10, `WeldSecondsStuck` 20 (+2 s to seat and swap = the sim's 22), `TackedFraction`
+0.5 and `FoamSecondsCabin` / `FoamSecondsEngineBay` 4 / 6 against the sim (12 numbers, all match). No column change.
+
+**10. Milestone 5 upgrades (F5.20 item 10), for later:** a second welder, 90 s tape and a third extinguisher. The sim says
+all three are worth little in money on the starter field (one welder is rarely the bottleneck: at most 3 welds in a run
+and 0.05-0.14 on average; tape is almost never used; fires are 0.01-0.04 a run), so price them as comfort or
+cosmetic-tier upgrades (a few hundred), or let them matter on rougher destinations.
+
 ### Rules the numbers keep (`damage_sim.py`, `D` numbers)
 
 All pass with 1, 2 and 4 players (10,000 runs, seed 1, the **measured** F4 field on every run, cargo Cruise 90 s, hazard
@@ -1041,6 +1206,14 @@ players). Values are 1 / 2 / 4 players where three are given, otherwise 2 player
   ended behind its schedule was 4.5 s, against at least 20 s allowed (20 s + 5 s a damaging hit).
 - **D21** (new) easing off after the field to finish repairs, inside the grace and with no fee, gains at most 50 a run:
   +18 / +15 / +8 on cargo (wins 8-15% of runs), 0 on passenger runs. Allowed by design; not held to D9.
+- **Re-run 17 Dec 2026 on the F5 repair model: every rule above still passes with 1, 2 and 4 players**; what moved is in
+  "F5: inside repairs" above. New rules:
+- **D22** tape never beats welding on money (no taped price; tape-only loses 12-32 a run).
+- **D23** no air fee is needed: leaving holes until the approach loses (15-43 a run, wins under 0.5 %), and waiting out
+  the rocks before welding gains at most 50 (it gains nothing). "Weld after the field" is reported, not held to D9.
+- **D24** 3 plates a run are enough (no crew, 1-4 players, ever waits on an empty rack; at most 3 welds in a run).
+- **D25** the smack is a gamble: solo it is no faster than a wrench in hand (4.9 s against 4 s).
+- **D26** fighting fires pays with no recharge fee (letting a fire burn costs 1,050-2,560 on the run it happens).
 
 ### Sim results (2 players, 10,000 runs, seed 1, measured field on every run, cargo Cruise 90 s, hazard pay 100)
 
@@ -1168,6 +1341,24 @@ test's AUTO counts are in the sim; a longer soak, 20+ fields, would firm up the 
 **editor-operator:** when `DA_Mission_Passenger` and the new `DA_Mission_Cargo` get the field turned on, copy the
 `Field` rows of the CSV into their `AsteroidField`. The hazard pay is on `PayoutTuning` (see above: 100).
 
+**gameplay-coder (F5, new; C++ defaults, no asset needed):**
+- **Lost tool values** (`FShipRepairTuning`, `Source/ToTheMoon/Repair/RepairTypes.h`; the built placeholders in
+  brackets): `LostValueDuctTape` **25** (10), `LostValueWrench` **50** (25), `LostValuePlate` **100** (60),
+  `LostValueExtinguisher` **250** (150), `LostValueWelder` **500** (400). Bill them as a "Lost overboard: <tool>" line,
+  category Cargo losses (the existing lost-overboard path), also for a tool left on the dock at lift-off. A lost tool
+  does not block EXEMPLARY.
+- **Air leak mood (built in F5c, matches):** `FAirLeakTuning::LeakMoodEverySeconds` **10** and `LeakMoodTick` **-1**:
+  every passenger aboard (`ApplyCabinMood`) each time a leaking zone's own clock reaches 10 s. One clock per zone (nose,
+  each cabin, hold), paused while taped, plated, plugged or corked, **not reset while the zone stays Holed** (reset when
+  welded). Leaks stop at Docked (F5.1 rule 3).
+- **Already built and matching** (no change): `FShipRepairTuning::MoodFireTick` -1, `MoodFireCabinEverySeconds` 4,
+  `MoodFireEngineBayEverySeconds` 10, `MoodFoamed` -2, `MoodFoamCooldownSeconds` 10; `FAirLeakTuning::BagPlugMood` -5.
+  No mission asset overrides `RepairTuning` yet, so the C++ defaults are what the game uses.
+- **Bill:** a taped Holed zone bills the Holed price with the wording "<zone>: hole (taped over) <price>". No new price.
+- **Nothing to build** for the extinguisher (no recharge fee; MissionStart refills both cans free), the air (no fee), or
+  the popped rail (no bill line; its cost is the loose crate).
+- No column or shape change in any CSV: the new rows use the same seven columns.
+
 ## Balance pass and mixed runs (17 Dec 2026)
 
 A pass over every money number on every run type, and the numbers for mixed runs (`Docs/MixedRuns_Plan.md`, stage 14).
@@ -1183,10 +1374,10 @@ Every decision here is **Decided by Claude while Jake was away (17 Dec 2026)** u
   still 500 (the CSV's 200 lands with stage 13). `FPayoutTuning::AsteroidHazardPay` is 100 in C++ (F4 recalibration,
   tested: "Asteroid zone hazard pay: 100"). Cruise 90 s on a field leg is built (`AsteroidFieldComponent` lengthens the leg to
   `CruiseSecondsWithField`), and so is the late arrival fee (F4c).
-- **Known sim gap:** `mixed_sim.py` flies every mixed run through the field but pays no hazard pay and does not price
-  the field's moods in fares. The game pays the 100 on a mixed field leg too (and puts it in the best possible net), so
-  the mixed numbers below are about 100 low for a clean crew and the field's moods (about 25-270 a run by crew) are not
-  in them. Small against a 4,160 best net; fix with the next mixed_sim pass.
+- **Known sim gap (fixed 17 Dec 2026 with F5, see "F5: inside repairs"):** `mixed_sim.py` flew every mixed run through
+  the field but paid no hazard pay and did not price the field's moods in fares. It now does both (and the F5 moods),
+  and every M rule still passes; the mixed numbers below are from before the fix (clean 4,129 → 4,203, sloppy 1,816 →
+  1,727, chaotic -1,665 → -1,793 with 2 players).
 - **No single-run number changes.** The numbers in testing (a clean cargo run nets 2,850 with both bonuses; the
   pre-flight late fee is 150; crate forfeits 300-500; repairs 50-550 a zone; the tow 4,500; Quick turnaround +200) do
   what the design rules ask. A chaotic crew losing money is intended (rule 10): see decision 4 for what that means once
@@ -1418,6 +1609,19 @@ Balance pass and mixed runs (17 Dec 2026), also decided by Claude while Jake was
     line while in debt.
 43. **EVA needs no new money lines** (any unclip outside bills the spacewalk report); **side gig team costs are fine**
     (two 100 lines, capped at 10% of the best net).
+
+F5 inside repairs (17 Dec 2026), also decided by Claude while Jake was away:
+44. **Tape needs no price:** a taped hole bills as Holed ("hole (taped over)"); tape-only loses to welding.
+45. **Leak and fire moods kept as specced:** -1 to everyone per 10 s of each leaking zone, per 4 s of a burning cabin,
+    per 10 s of an engine fire; bag plug -5 to its owner, foam -2. One clock per zone that never resets.
+46. **Tools lost overboard:** tape 25, wrench 50, plate 100, extinguisher 250, welder 500; not an EXEMPLARY blocker.
+47. **The rail:** the first hold hit frees one strapped crate until it is bolted back; the "up to 3" Should changes
+    almost nothing.
+48. **No air fee** (leaving holes to the approach already loses) and **no extinguisher recharge fee** (never punish
+    fighting a fire).
+49. **The smack stays 50 % with a 3 s lockout:** faster than fetching the wrench, no faster than a wrench in hand, no
+    money difference.
+50. **Mixed runs now get the hazard pay and their moods priced in the sim**; every mixed rule still passes.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

@@ -210,8 +210,9 @@ void UGrabberComponent::RequestGrabOrDrop()
 	}
 	// Secured (strapped, clamped, plugged in): refused here, without a request, so nothing is predicted. A prop whose grab
 	// releases the lock (the holstered or seated depot nozzle) goes to the server, which unlocks it into our hands.
+	// A prop whose grab keeps its lock (the seated patch plate, F5a) goes too: the server lets us brace it where it is.
 	const ACargoCrate* TargetCrate = Cast<ACargoCrate>(HitActor);
-	if (Target->IsGrabBlocked() && !(TargetCrate && TargetCrate->GetGrabReleasesLock()))
+	if (Target->IsGrabBlocked() && !(TargetCrate && (TargetCrate->GetGrabReleasesLock() || TargetCrate->GetGrabKeepsLock())))
 	{
 		const FString& Reason = Target->GetGrabBlockedReason();
 		PC->ClientMessage(Reason.IsEmpty() ? FString(TEXT("Locked in place")) : Reason);
@@ -312,7 +313,10 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 	// a grab releases this prop's lock: then it is unlocked below, once the grab is known to be valid.
 	ACargoCrate* TargetCrate = Cast<ACargoCrate>(TargetActor);
 	const bool bUnlockOnGrab = Target && Target->IsGrabBlocked() && TargetCrate && TargetCrate->GetGrabReleasesLock();
-	const bool bSecured = Target && Target->IsGrabBlocked() && !bUnlockOnGrab;
+	// F5a: a grab on a prop whose grab keeps its lock braces it in place (the seated plate held square): no unlock, no
+	// hold spring (the body stays kinematic, so SyncHandle never attaches one)
+	const bool bBraceLock = Target && Target->IsGrabBlocked() && !bUnlockOnGrab && TargetCrate && TargetCrate->GetGrabKeepsLock();
+	const bool bSecured = Target && Target->IsGrabBlocked() && !bUnlockOnGrab && !bBraceLock;
 	if (bSecured)
 	{
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (secured)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
@@ -344,7 +348,7 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 
 		if (bInReach && bOnTarget && bLineOfSight)
 		{
-			const int32 Index = Target->AddHolder(this, HitLocation);
+			const int32 Index = Target->AddHolder(this, HitLocation, bBraceLock);
 			if (Index != INDEX_NONE)
 			{
 				NetState.Grabbable = Target;
@@ -353,7 +357,8 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 				bAccepted = true;
 				UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s grabbed %s (point %d, %d/%d holders, %.0f kg, %s%s)"),
 					*GetNameSafe(Character), *GetNameSafe(TargetActor), Index, Target->GetNumHolders(), Target->GetNumGrabPoints(),
-					Target->GetMassKg(), Target->IsLifted() ? TEXT("lifted") : TEXT("drag"), bUnlocked ? TEXT(", out of its lock") : TEXT(""));
+					Target->GetMassKg(), Target->IsLifted() ? TEXT("lifted") : TEXT("drag"),
+					bUnlocked ? TEXT(", out of its lock") : (bBraceLock ? TEXT(", bracing it in its lock") : TEXT("")));
 				if (bUnlocked)
 				{
 					TargetCrate->OnGrabbedFromSecured.Broadcast(TargetCrate, Character);

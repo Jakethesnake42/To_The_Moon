@@ -19,7 +19,9 @@ enum class EHullBoardLens : uint8
 	Dent,
 	Patch,
 	Hole,
-	Fire
+	Fire,
+	/** F5.10: a held hole (taped, plugged, a plate on it): steady red with a tape bar. The Hole lens while it is missing. */
+	HoleHeld
 };
 
 /**
@@ -108,6 +110,9 @@ protected:
 
 	UPROPERTY(EditAnywhere, Category = "Hull Board|Art")
 	TSoftObjectPtr<UStaticMesh> LensFireMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Hull Board|Art")
+	TSoftObjectPtr<UStaticMesh> LensHoleHeldMesh;
 
 private:
 

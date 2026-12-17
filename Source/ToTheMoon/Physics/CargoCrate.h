@@ -39,6 +39,42 @@ struct FCargoSecuredState
 	FQuat Rotation = FQuat::Identity;
 };
 
+/** Replicated "glide into the lock" (F5a: a patch plate pulled onto a hole by its magnets, then slipping crooked). The
+ *  lock itself (FCargoSecuredState) is set at once and is the gameplay contract; every machine plays this glide from
+ *  From through Via to the lock on its own clock, so the move is smooth at any ping. Serial 0 = never glided. */
+USTRUCT()
+struct FCargoLockGlide
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FVector FromLocation = FVector::ZeroVector;
+
+	UPROPERTY()
+	FQuat FromRotation = FQuat::Identity;
+
+	UPROPERTY()
+	FVector ViaLocation = FVector::ZeroVector;
+
+	UPROPERTY()
+	FQuat ViaRotation = FQuat::Identity;
+
+	/** From -> Via (s), accelerating (the magnets pulling it in). 0 = starts at Via. */
+	UPROPERTY()
+	float PullSeconds = 0.f;
+
+	/** Via -> the lock (s), easing out (the clunk and the slip crooked). */
+	UPROPERTY()
+	float SettleSeconds = 0.f;
+
+	/** Server world time it started (a late joiner skips a glide that is long over). */
+	UPROPERTY()
+	double StartServerTime = 0.0;
+
+	UPROPERTY()
+	uint8 Serial = 0;
+};
+
 /**
  *  A physics cargo crate that players grab, drag, carry and throw. Also the generic physics prop: the fuel nozzle is a
  *  Blueprint of this class, the hold cart a Blueprint of AHoldCart (a subclass with cart feel).
@@ -119,7 +155,9 @@ public:
 	FOnCrateGrabbedFromSecured OnGrabbedFromSecured;
 
 	/** Server: out of everyone's hands, teleported to Transform and locked there (seating a nozzle in a port or a holster).
-	 *  Clients snap to it (no slide). Same as ResetToTransform + SetSecured(true). */
+	 *  Clients snap to it (no slide). Same as ResetToTransform + SetSecured(true).
+	 *  Re-pose: already secured with GrabKeepsLock on and Transform within a few cm of the lock, the lock just turns there
+	 *  (gliding LockMoveGlideSeconds) and anyone bracing it keeps their grab (the seated plate going square or crooked). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Crate|Secured")
 	void SecureAt(const FTransform& Transform);
 
@@ -129,6 +167,30 @@ public:
 
 	/** Server, UGrabberComponent's grab request: unlock a secured prop that allows it (GetGrabReleasesLock). */
 	bool ReleaseLockForGrab();
+
+	/** Server (F5a, the seated patch plate): while secured, a grab is accepted and the lock STAYS on: the player braces
+	 *  the prop where it is (no hold spring, nothing moves; UGrabberComponent and UGrabbableComponent::AddHolder allow
+	 *  it). GrabReleasesLock wins if both are set. Any unlock clears it (the rule belongs to one lock). Replicated, so the
+	 *  client sends the grab instead of refusing it. Holders bracing the lock stay through SecureAt to the same spot
+	 *  (a re-pose: see SecureAt) and through SecureWithGlide. */
+	void SetGrabKeepsLock(bool bInGrabKeepsLock);
+
+	bool GetGrabKeepsLock() const { return bGrabKeepsLock; }
+
+	/** Server: lock at Lock, gliding there on every machine from where it is now through Via (PullSeconds, accelerating)
+	 *  and then to Lock (SettleSeconds, easing out). The lock is set at once (gameplay sees it secured now); the glide is
+	 *  only how it gets there. Holders are released unless GrabKeepsLock is on (then they brace it). No teleport count. */
+	void SecureWithGlide(const FTransform& Lock, const FTransform& Via, float PullSeconds, float SettleSeconds);
+
+	/** Every machine: a lock glide is playing (the transform is the glide's, not yet the lock's). */
+	bool IsLockGliding() const { return LockGlideLocalStart >= 0.0; }
+
+	/** Server: how long a re-pose glides (SecureAt to nearly the same spot while GrabKeepsLock: the plate going square or
+	 *  crooked). 0 = snap. */
+	void SetLockMoveGlideSeconds(float Seconds) { LockMoveGlideSeconds = FMath::Max(Seconds, 0.f); }
+
+	/** Bumped by every ResetToTransform (a teleport). Any side. Trackers (lost overboard) re-baseline when it changes. */
+	uint8 GetResetCount() const { return ResetCount; }
 
 	/** Server only: a hard impact (see the class comment). Bind with AddUObject / AddWeakLambda; never fires on clients. */
 	FOnCrateHardImpact OnHardImpact;
@@ -193,6 +255,21 @@ protected:
 	/** See SetGrabReleasesLock. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing=OnRep_GrabLockRules, Category="Crate|Secured")
 	bool bGrabReleasesLock = false;
+
+	/** See SetGrabKeepsLock (runtime only). */
+	UPROPERTY(Transient, ReplicatedUsing=OnRep_GrabLockRules)
+	bool bGrabKeepsLock = false;
+
+	/** See SetLockMoveGlideSeconds (server). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Secured", meta=(ClampMin="0", Units="Seconds"))
+	float LockMoveGlideSeconds = 0.12f;
+
+	/** See FCargoLockGlide. */
+	UPROPERTY(Transient, ReplicatedUsing=OnRep_LockGlide)
+	FCargoLockGlide LockGlide;
+
+	UFUNCTION()
+	void OnRep_LockGlide();
 
 	UFUNCTION()
 	void OnRep_GrabLockRules();
@@ -337,6 +414,19 @@ private:
 
 	/** Client tick: converge a copy that disagrees with a resting server crate (see RestMismatchToleranceCm). */
 	void UpdateClientRestCheck();
+
+	/** Every machine: start playing LockGlide now (local clock), or skip it if it is long over (late join). */
+	void BeginLocalLockGlide();
+
+	/** Every machine, every frame while gliding: move along the glide; at the end, onto the exact lock. */
+	void UpdateLockGlide();
+
+	/** Server: the lock moves to Transform (same spot, new turn) without letting go of the holders bracing it. */
+	void MoveLockKeepingHolders(const FTransform& Transform, float GlideSeconds);
+
+	/** Every machine: local world time the current glide started (-1 = none), and the tick interval to go back to. */
+	double LockGlideLocalStart = -1.0;
+	float LockGlideSavedTickInterval = 0.1f;
 
 	/** Client: last time a replicated physics state arrived, and when the current rest mismatch was first seen (-1 = none). */
 	double LastRepMovementTime = -1000.0;

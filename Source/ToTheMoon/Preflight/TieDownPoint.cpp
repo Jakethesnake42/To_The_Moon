@@ -7,6 +7,7 @@
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoManifestComponent.h"
+#include "Repair/ShipRepairComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -98,9 +99,55 @@ FText ATieDownPoint::GetUsePrompt() const
 	return LOCTEXT("PromptStrap", "Strap crate");
 }
 
+FText ATieDownPoint::GetUsePromptFor(const APlayerController* User) const
+{
+	// F5.7: the popped rail takes the wrench, not a strap
+	if (UShipRepairComponent::IsTieDownPopped(this))
+	{
+		const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+		const float Seconds = Repair ? Repair->GetTuning().RailBoltSeconds : 3.0f;
+		return FText::Format(LOCTEXT("PromptBoltRail", "Bolt the rail ({0} s)"), FText::AsNumber(FMath::RoundToInt(Seconds)));
+	}
+	return GetUsePrompt();
+}
+
 float ATieDownPoint::GetUseHoldSeconds() const
 {
+	if (UShipRepairComponent::IsTieDownPopped(this))
+	{
+		const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+		return Repair ? Repair->GetTuning().RailBoltSeconds : 3.0f;
+	}
 	return StrappedCrate ? UnstrapHoldSeconds : StrapHoldSeconds;
+}
+
+bool ATieDownPoint::GetUseWarningFor(const APlayerController* User, FText& OutWarning) const
+{
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	if (!Repair || !UShipRepairComponent::IsTieDownPopped(this))
+	{
+		return false;
+	}
+	// "Needs the wrench", "Move the crate off the rail" (amber, without the notice tag)
+	FString Text = Repair->GetRailBoltRefusal(this, User ? User->GetPawn() : nullptr).ToString();
+	if (Text.IsEmpty())
+	{
+		return false;
+	}
+	Text.RemoveFromStart(TEXT("[Ship] "));
+	OutWarning = FText::FromString(Text);
+	return true;
+}
+
+bool ATieDownPoint::CanContinueUse(const APlayerController* User) const
+{
+	// The bolt job ends if the wrench is dropped or a crate slides onto the rail
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	if (Repair && UShipRepairComponent::IsTieDownPopped(this))
+	{
+		return Repair->GetRailBoltRefusal(this, User ? User->GetPawn() : nullptr).IsEmpty();
+	}
+	return true;
 }
 
 bool ATieDownPoint::CanStartUse(APlayerController* User, FText& OutRefusal) const
@@ -112,6 +159,14 @@ bool ATieDownPoint::CanStartUse(APlayerController* User, FText& OutRefusal) cons
 		return false;
 	}
 
+	// F5.7: a popped tie-down cannot be strapped; the wrench bolts it back
+	if (UShipRepairComponent::IsTieDownPopped(this))
+	{
+		const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+		OutRefusal = Repair ? Repair->GetRailBoltRefusal(this, User ? User->GetPawn() : nullptr) : FText::GetEmpty();
+		return Repair && OutRefusal.IsEmpty();
+	}
+
 	if (StrappedCrate)
 	{
 		return true;
@@ -120,9 +175,57 @@ bool ATieDownPoint::CanStartUse(APlayerController* User, FText& OutRefusal) cons
 	return FindStrapCandidate(OutRefusal) != nullptr;
 }
 
+void ATieDownPoint::OnUseStarted(APlayerController* User)
+{
+	Super::OnUseStarted(User);
+	// F5 art pass: the wrench ratchet on every machine while the popped rail is being bolted
+	if (UShipRepairComponent::IsTieDownPopped(this))
+	{
+		RailBolters.Add(User);
+		if (UShipRepairComponent* Repair = UShipRepairComponent::Get(this))
+		{
+			Repair->SetJobSoundCue(EShipDamageZone::CargoHold, /*bWrench*/ true, true);
+		}
+	}
+}
+
+void ATieDownPoint::OnUseStopped(APlayerController* User, bool bCompleted)
+{
+	Super::OnUseStopped(User, bCompleted);
+	if (RailBolters.Remove(User) > 0)
+	{
+		for (auto It = RailBolters.CreateIterator(); It; ++It)
+		{
+			if (!It->IsValid())
+			{
+				It.RemoveCurrent();
+			}
+		}
+		UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+		if (Repair && RailBolters.Num() == 0)
+		{
+			Repair->SetJobSoundCue(EShipDamageZone::CargoHold, /*bWrench*/ true, false);
+		}
+	}
+}
+
 void ATieDownPoint::OnUseCompleted(APlayerController* User)
 {
 	const FString UserName = GetNameSafe(User ? User->PlayerState.Get() : nullptr);
+
+	// F5.7: bolting the popped rail back (checked again at the end of the hold)
+	if (UShipRepairComponent::IsTieDownPopped(this))
+	{
+		UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+		const FText Refusal = Repair ? Repair->GetRailBoltRefusal(this, User ? User->GetPawn() : nullptr) : FText::GetEmpty();
+		if (!Repair || !Refusal.IsEmpty())
+		{
+			TellUser(User, Refusal);
+			return;
+		}
+		Repair->BoltRail(*FString::Printf(TEXT("wrench, %s"), *UserName));
+		return;
+	}
 
 	if (StrappedCrate)
 	{

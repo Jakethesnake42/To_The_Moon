@@ -54,6 +54,10 @@ public:
 	 *  False = no warning. */
 	virtual bool GetUseWarningFor(const APlayerController* User, FText& OutWarning) const { return false; }
 
+	/** Any side: progress (0..1) of a job a continuous hold works on (the weld on a plate), shown as a bar with the
+	 *  prompt; < 0 = none (a continuous hold shows "(holding)"). */
+	virtual float GetUseProgressFor(const APlayerController* User) const { return -1.0f; }
+
 	/** Any side: true = held for as long as the player keeps it up (never completes). Must not change while held. */
 	virtual bool IsContinuousHold() const { return false; }
 

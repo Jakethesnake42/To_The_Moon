@@ -9,7 +9,8 @@ Then drop lines into Saved/TestBridge/inbox.txt (the file is consumed and delete
   client|MissionNext            -> on the first client's local player controller (UEDPIE_1)
   client2|...                   -> UEDPIE_2, etc.
   all|MissionStatus             -> every local PIE player controller
-  editor|Net PktLag=0           -> console command in the EDITOR world (no PIE needed). Never pass None as the world
+  editor|Net PktLag=0           -> console command in the EDITOR world, only when PIE is NOT running (refused during
+                                   PIE: it asserts, editor crash 17 Dec 2026). Never pass None as the world
                                    to SystemLibrary.execute_console_command: "Net ..." then asserts (UnrealEngine.cpp,
                                    editor crash 16 Dec 2026). @py lines doing that are refused.
   @py|<python statement>        -> runs Python in the editor (for PIE settings etc.)
@@ -192,6 +193,12 @@ def _tick(_dt):
         try:
             target, cmd = line.split("|", 1)
             if target == "editor":
+                if pie_running():
+                    # Editor crash 17 Dec 2026: "editor|Net PktLag=0" during PIE -> "The Editor is currently in a play
+                    # mode", "WorldContext requested with invalid context object", Assertion failed (UnrealEngine.cpp).
+                    # During PIE send Net commands to a PIE player instead: server|Net PktLag=0.
+                    _out("REFUSED (editor| asserts while PIE runs; use server|<cmd>): " + cmd)
+                    continue
                 w = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
                 unreal.SystemLibrary.execute_console_command(w, cmd)
                 _out("editor <- " + cmd)

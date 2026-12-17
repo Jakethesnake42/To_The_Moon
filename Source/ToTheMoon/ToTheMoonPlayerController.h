@@ -486,6 +486,23 @@ public:
 	UFUNCTION(Exec)
 	void ShipDamageStatus(const FString& Where);
 
+	/** RepairStatus [server]: every zone's repair job (plate, weld, foam) and, from the server, every tool (F5). */
+	UFUNCTION(Exec)
+	void RepairStatus(const FString& Where);
+
+	/** RepairGive <Plate|Welder|Tape|Wrench|Extinguisher>: a free tool of that kind into your hands (server). */
+	UFUNCTION(Exec)
+	void RepairGive(const FString& Tool);
+
+	/** RepairJob <Zone> [weld|tape|box|fire|rail]: finish that zone's job now (weld: Holed nose, cabin or hold to Patched;
+	 *  tape: tape the hole; box: EngineBay reseat + shut, Patched; fire: out; rail: bolt the hold's popped tie-down). */
+	UFUNCTION(Exec)
+	void RepairJob(const FString& ZoneAndJob);
+
+	/** RepairReset: every repair tool home and full (lost ones replaced), every job cleared. */
+	UFUNCTION(Exec)
+	void RepairReset();
+
 protected:
 
 	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */
@@ -503,6 +520,10 @@ protected:
 	/** Server: the ShipDamage / ShipHit / ShipRepairAll debug commands (empty in Shipping). */
 	UFUNCTION(Server, Reliable)
 	void ServerShipDamageCommand(const FString& Command, const FString& Args);
+
+	/** Server: the Repair* debug commands (empty in Shipping). */
+	UFUNCTION(Server, Reliable)
+	void ServerRepairCommand(const FString& Command, const FString& Args);
 
 	/** Local: when the last pilot packet went out and what it said (rate limit). */
 	double LastShipPilotInputSendTime = -1.0;

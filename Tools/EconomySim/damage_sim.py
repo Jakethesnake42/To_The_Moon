@@ -9,7 +9,19 @@ field, fires, repairs, docking and the repair bill on top of each run, with the 
   - net profit and Gibby's stamps before and after damage, for clean / sloppy / chaotic crews and 1, 2, 4 players,
   - a strategy table (AUTO through the field, full throttle, crawl, chase near misses, never repair, ram the dock, ...),
   - the windshield junk check and the "What a ride!" chase check,
+  - the F5 inside repairs (section 7b): welds, tape, leak seconds and the leak / smoke moods priced in fares, plates,
+    the popped rail, the air-fee and extinguisher-fee questions and the smack,
   - PASS/FAIL checks of the damage rules in Docs/Economy.md ("Ship damage"), exit code 1 if any fails.
+
+F5 inside repairs (Docs/ShipFlightDamage_Plan.md "F5 spec", 17 Dec 2026) use the spec's job times: a plate weld is
+8 s to the locker and back plus 10 s held square by two or 22 s stuck and solo, one welder (one hole at a time), 3
+plates a run; a stuck plate under 50 % pops on a felt kick; a hit resets its zone's job and peels every tape; the
+extinguisher is 4 s to a bracket plus 4 s (cabin) or 6 s (engine bay) of foam, one person per can, two cans; the
+junction box is smacked (50 %, 3 s lockout) or fixed with the wrench (12 s with the locker trip); an engine bay fire
+put out with the box still Holed relights after 30 s. A zone leaks while Holed and not taped, plated or plugged; on
+passenger and mixed runs every passenger loses 1 mood per 10 s of each zone's leak, 1 per 4 s of a burning cabin and
+1 per 10 s of an engine bay fire, priced in fares. The first hold hit pops a tie-down and frees one strapped crate
+until someone bolts it back (14.5 s); a loose crate can be damaged by a Heavy hit or the docking brake.
 
 The F4 field (spec F4.2-F4.5): 8 crossers (6 when one player is aboard at wake: 4/3/1 small/medium/large, solo 3/2/1),
 spread over the field by the trapezoid density curve; AUTO holds course and meets them at the rates measured in the
@@ -112,17 +124,37 @@ ARRIVAL_S = 14
 BLOWOUT_BUSY = (5, 25)        # seconds into In-flight Events with no repair work on a blowout run
 CRAWL_EXTRA_S = 60            # "crawl to buy repair time": a slow leg after the field adds this much
 
-# Repairs (person-seconds, GUESSES from the F5/F6 jobs)
-FIRE_PS = 8                   # extinguisher
-PATCH_PS = 20                 # plate + welder, two people ~10 s; solo magnetic mode is 25% slower
-SOLO_PATCH_SLOW = 1.25
+# Inside repairs: the F5 spec's job times (Docs/ShipFlightDamage_Plan.md F5.4-F5.8, F5.20; 17 Dec 2026). Seconds.
+LOCKER_WALK_S = 8             # to the mid-ship repair locker and back to the job (about 4 s each way)
+WELD_PAIR_S = 10              # F5.4 held square: one holds the plate, one welds, 10 s (20 person-seconds)
+WELD_SOLO_S = 22              # F5.4 stuck: seat it, let go (Magna-Corners), grab the welder, weld 20 s
+STUCK_POP_S = 3               # a stuck plate under 50 % welded pops off on a felt kick: pick it up, seat it again
+PLATES = 3                    # plates on the locker rack a run (F5.2); a welded plate is used up
+TAPE_S, TAPE_LASTS_S, TAPE_USES = 3, 60, 4      # F5.5: hold 3 s, peels at 60 s or on any hit, 4 tapings a roll
+FIRE_FETCH_S = 4              # F5.8: to the nearer of the two extinguisher brackets (one person, one can, per fire)
+FIRE_FOAM_S = {"Cabin": 4, "EngineBay": 6}
+EXTINGUISHERS = 2
+FIRE_RELIGHT_S = 30           # F5.6 (Should): an engine bay fire put out while the box is still Holed comes back
+BOX_WRENCH_S = LOCKER_WALK_S + 3 + 1            # F5.6: fetch the wrench, reseat the fuse 3 s, shut the door
+SMACK_P, SMACK_LOCKOUT_S = 0.5, 3               # F5.6: instant, works half the time; a zap shoves you ~2 m, 3 s lockout
+SMACK_RETRY_S = {"solo": SMACK_LOCKOUT_S + 1, "crew": 1.5}   # after a zap: wait out the lockout / "you try!"
+RAIL_S = LOCKER_WALK_S + 2 + 3 + 1.5            # F5.7: fetch the wrench, slide the freed crate off, 3 bolts, re-strap
+RAIL_MAX_POPS = 1             # F5.7 Must: the first hold hit pops one point (Should: up to 3, --rail-pops 3)
 EVA_OUT_S, EVA_IN_S = 25, 20  # suit, helmet, clip the tether, cycle out / climb back, cycle in
 OUT_JOB_S = {"rivet": 20, "dent": 15, "part": 25}   # rivet a plate over a patch / bang out a dent / bolt a part back
 
+# The air leak and fire moods (F5.8, F5.9), priced in fares through the passenger mood bands (replaces the old money
+# guesses AIR_LEAK_PER_S 1.2 a second and CABIN_FIRE_PER_S 3.0 a second). Every passenger aboard loses 1 mood each
+# time a zone's own clock reaches the interval; the clock only runs while that zone leaks / burns and never resets.
+LEAK_ZONES = ("Nose", "CabinPort", "CabinStarboard", "CargoHold")   # the engine bay never leaks (F5.9)
+MOOD_TICK_S = {"leak": 10, "fire.Cabin": 4, "fire.EngineBay": 10}
+BAG_PLUG_P, BAG_PLUG_AFTER_S = 0.10, 3          # passenger runs: a loose bag drifts onto a new hole (GUESS) -> owner -5
+FOAM_PAX_P = 0.25             # a cabin fire's foam catches one passenger (GUESS) -> -2
+
 # What in-flight damage costs besides the bill (GUESSES, money equivalents)
-AIR_LEAK_PER_S = 1.2          # passenger: per unpatched cabin hole per second (about -1 mood per passenger per 10 s)
-CABIN_FIRE_PER_S = 3.0        # passenger: per burning cabin zone per second (smoke, panic)
-HOLD_LOOSE_P, LOOSE_DAMAGE_P = 0.25, 0.30   # cargo: an unpatched hold hole pops tie-downs: per crate at the docking brake
+# F5.7 rail model: the first hold hit (Dented or Holed) pops one tie-down point and frees the crate strapped there
+# until someone bolts it back. A freed crate is loose: a Heavy hit or the docking brake can damage it.
+FREED_HEAVY_DMG_P, FREED_BRAKE_DMG_P, FREED_BUMP_DMG_P = 0.15, 0.30, 0.60
 KICK_COST = {"cargo": 40, "passenger": 30, "mixed": 60}  # a docking bump's kick: dents, spills, throws (on top of the fees)
 ROCK_KICK_COST = {"Light": 0, "Heavy": 25}   # cargo: a Heavy hit's 160 cm/s kick shifts tied crates (Light: they hold)
 SERVICE_COST_PER_PS = 1.0     # passenger: each person-second spent repairing in Cruise is a want not served (thorough
@@ -161,12 +193,19 @@ STRATEGIES = {
     "fly into rocks, then fix everything (damage farm)": {"pilot_skill": 0.8},
     "crawl after the field to buy repair time when damaged": {"crawl": True},
     GRACE_SLOW: {"grace_crawl": True},
+    "weld nothing until the field is behind you": {"patch_after": "field"},
+    "leave every hole until the approach (no air fee)": {"patch_after": "approach"},
+    "tape every hole, never weld": {"tape_only": True},
+    "fix the junction box with the wrench, never smack": {"box": "wrench"},
+    "never bolt the popped rail back": {"no_rail": True},
 }
-# Reported, not held to D9: crawling with no late fee (the rules assume the fee), and using the 20 s grace to finish a
-# repair (allowed by design, held to D21 instead: it may win a little, never much)
-INFO_ONLY = {CRAWL_FREE, GRACE_SLOW}
+WELD_LATE = "weld nothing until the field is behind you"
+# Reported, not held to D9: crawling with no late fee (the rules assume the fee), using the 20 s grace to finish a
+# repair (allowed by design, held to D21 instead: it may win a little, never much), and waiting out the rocks before
+# welding (good play, not a shortcut: held to D23 instead)
+INFO_ONLY = {CRAWL_FREE, GRACE_SLOW, WELD_LATE}
 
-OPT = {"late_fee": True, "ride": True, "windshield_fee": 0.0, "loose_mult": 1.0}
+OPT = {"late_fee": True, "ride": True, "windshield_fee": 0.0, "loose_mult": 1.0, "ext_fee": 0.0}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -242,43 +281,125 @@ def leg_delta_s(mode):
 class DamageResult:
     __slots__ = ("field_hits", "hits", "heavy", "glance", "near", "near_mood", "ride", "junk", "junk_left", "towed",
                  "repair", "dock_fee", "bump", "late_arrival", "effects", "mood_all", "mood_pax", "mood_cost", "hull",
-                 "states", "fires", "flying", "total", "behind_s", "allowed_s")
+                 "states", "fires", "flying", "total", "behind_s", "allowed_s",
+                 "welds", "plate_short", "tapes", "leak_s", "fires_out", "relights", "smack_s", "box_s", "pops",
+                 "rail_pops", "freed", "freed_dmg", "rails_fixed", "mood_leak", "mood_fire", "ext_fee", "f5_all", "f5_pax",
+                 "mood_f5")
+
+
+def mood_cfg(cfg):
+    """The F5 mood clocks and one-off deltas (CSV rows, falling back to the spec numbers)."""
+    return dict(leak=cfg.get("AirLeakMoodIntervalSeconds", MOOD_TICK_S["leak"]),
+                cabin=cfg.get("CabinFireMoodIntervalSeconds", MOOD_TICK_S["fire.Cabin"]),
+                engine=cfg.get("EngineFireMoodIntervalSeconds", MOOD_TICK_S["fire.EngineBay"]),
+                d_leak=cfg.get("Delta.AirLeak", -1.0), d_fire=cfg.get("Delta.Smoke", -1.0),
+                d_bag=cfg.get("Delta.BagPlug", -5.0), d_foam=cfg.get("Delta.Foam", -2.0))
 
 
 def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
-    """One run's ship: the asteroid field, fires, repairs until the clamps lock, docking, the bill."""
+    """One run's ship: the asteroid field, fires, the F5 inside repairs and F6 outside repairs until the clamps lock,
+    docking, the bill."""
     st = {z: "Intact" for z in ZONES}
     fire, spreads = {}, {}
     r = DamageResult()
     r.field_hits = r.hits = r.heavy = r.glance = r.near = r.near_mood = r.junk = r.junk_left = 0
-    r.towed = r.bump = r.ride = False
-    r.dock_fee = r.late_arrival = r.effects = r.mood_all = r.mood_cost = 0.0
+    r.welds = r.tapes = r.leak_s = r.fires_out = r.relights = r.pops = r.rail_pops = r.rails_fixed = 0
+    r.towed = r.bump = r.ride = r.plate_short = False
+    r.dock_fee = r.late_arrival = r.effects = r.mood_all = r.mood_cost = r.mood_leak = r.mood_fire = r.ext_fee = 0.0
+    r.smack_s = r.box_s = 0.0
     r.mood_pax = [0.0] * n_pax
-    counter = {"n": 0}
+    r.f5_all, r.f5_pax, r.mood_f5 = 0.0, [0.0] * n_pax, 0.0     # the F5 mood deltas alone (leak, smoke, bag, foam)
     used = {"ps": 0.0}
+    mc = mood_cfg(cfg)
+    pax_run = kind in PAX_KINDS and n_pax > 0
 
     def hull():
         return cfg["HullMax"] - sum(loss(cfg, z, st[z]) for z in ZONES) - sum(
             cfg[f"HullLoss.{z}.OnFire"] for z in fire)
 
-    patch_decision = {}           # zone -> (will, ready_at, progress)
-    fire_decision = {}
+    patch_job = {}                # hull zone (not the engine bay) -> plate + weld job (F5.4)
+    box_job = {}                  # "EngineBay" -> junction box job (F5.6)
+    fire_job = {}                 # burning zone -> extinguisher job (F5.8)
+    relight = {}                  # engine bay: when the fire comes back if the box is still Holed (F5.6, Should)
+    taped, tape_prog = {}, {}     # zone -> taped until; taping progress (F5.5)
+    plug = {}                     # zone -> [plugged from, owner, charged] (a bag on the hole, F5.9)
+    clocks = {}                   # mood clocks (F5.8, F5.9)
+    tools = {"plates": PLATES, "tape": TAPE_USES, "roll": False}
+    cargo_idx = ([i for i, c in enumerate(crates) if c.outcome == "delivered" and not c.damaged]
+                 if (kind in CARGO_KINDS and crates) else [])
+    freed, freed_dmg, rail_jobs = set(), set(), []
+
+    def delay_s(key, f=1.0):
+        return p["delay"] * f * (0.5 + rng.random(key))
 
     def hit(z, t, key, sev="Light"):
-        """ShipDamageComponent::ApplyHit: Light steps Intact/Fixed -> Dented -> Holed (a patch pops); Heavy -> Holed."""
+        """ShipDamageComponent::ApplyHit: Light steps Intact/Fixed -> Dented -> Holed (a patch pops); Heavy -> Holed.
+        F5.1 rule 4: a hit resets that zone's job (plate knocked off, weld and fuse progress 0); F5.5: any hit peels
+        every tape on the ship."""
         r.hits += 1
         s = st[z]
         st[z] = "Holed" if sev == "Heavy" else ("Dented" if s in ("Intact", "Fixed") else "Holed")
-        if st[z] == "Holed" and z not in PARTS:
-            if z not in patch_decision or s != "Holed":
-                counter["n"] += 1
-                will = rng.random(f"{key}.patch") < p["do_job"]
-                patch_decision[z] = [will, t + p["delay"] * (0.5 + rng.random(f"{key}.pdelay")), 0.0]
+        taped.clear()
+        if z in patch_job:
+            j = patch_job[z]
+            j["walk"] = min(j["walk"], LOCKER_WALK_S - STUCK_POP_S)   # the plate is on the floor next to the hole
+            j["weld"] = 0.0
+        if z in box_job:
+            box_job[z]["prog"] = 0.0
+        if st[z] == "Holed" and z not in PARTS and s != "Holed":
+            will = rng.random(f"{key}.patch") < p["do_job"]
+            if z == "EngineBay":
+                box_job[z] = dict(will=will, ready=t + delay_s(f"{key}.pdelay"), prog=0.0, need=None, key=key)
+            else:
+                patch_job[z] = dict(will=will, ready=t + delay_s(f"{key}.pdelay"), walk=0.0, weld=0.0, held=False,
+                                    plate=False)
+                if pax_run and z in LEAK_ZONES and rng.random(f"{key}.bag") < BAG_PLUG_P:
+                    plug[z] = [t + BAG_PLUG_AFTER_S, int(rng.random(f"{key}.bagowner") * n_pax) % n_pax, False]
         if z in FIRE_KEY and st[z] == "Holed" and z not in fire:
             if rng.random(f"{key}.fire") < cfg["FireChance." + FIRE_KEY[z]]:
                 fire[z], spreads[z] = t, 0
                 will = rng.random(f"{key}.dofire") < p["do_fire"]
-                fire_decision[z] = [will, t + p["delay"] * 0.5 * (0.5 + rng.random(f"{key}.fdelay")), 0.0]
+                fire_job[z] = dict(will=will, ready=t + delay_s(f"{key}.fdelay", 0.5), prog=0.0)
+        # F5.7: the first hold hit that leaves it Dented or Holed pops a tie-down point and frees the crate on it
+        if z == "CargoHold" and cargo_idx and r.rail_pops < RAIL_MAX_POPS:
+            r.rail_pops += 1
+            cand = [i for i in cargo_idx if i not in freed]
+            crate = cand[int(rng.random(f"{key}.rail") * len(cand)) % len(cand)] if cand else None
+            if crate is not None:
+                freed.add(crate)
+            rail_jobs.append(dict(will=(not p.get("no_rail")) and rng.random(f"{key}.railjob") < p["do_job"],
+                                  ready=t + delay_s(f"{key}.raildelay"), prog=0.0, crate=crate, done=False))
+
+    def kick():
+        """A felt kick (a rock hit or glancing blow): a stuck plate under 50 % welded pops off (F5.4), and every tape
+        peels (F5.5, as built in F5d; the docking clamp clunk is not a kick)."""
+        taped.clear()
+        for j in patch_job.values():
+            if j["walk"] >= LOCKER_WALK_S and not j["held"] and j["weld"] < 0.5:
+                j["walk"] = LOCKER_WALK_S - STUCK_POP_S
+                r.pops += 1
+
+    def freed_kick(key, pdmg):
+        for i in sorted(freed):
+            if i not in freed_dmg and rng.random(f"{key}.freed{i}") < pdmg:
+                freed_dmg.add(i)
+
+    def leaking(z, t):
+        """F5.9: Holed, not taped, no plate seated, not plugged (the ship is not docked inside this loop)."""
+        if z not in LEAK_ZONES or st[z] != "Holed" or taped.get(z, -1) > t:
+            return False
+        j = patch_job.get(z)
+        if j is not None and j["walk"] >= LOCKER_WALK_S:
+            return False
+        return not (z in plug and plug[z][0] <= t)
+
+    def clock(name, every, delta, t):
+        clocks[name] = clocks.get(name, 0) + 1
+        if clocks[name] % int(every) == 0:
+            r.mood_all += delta
+            r.f5_all += delta
+            return True
+        return False
 
     flying = rng.random("dmg.fly") < p["fly_field"]
     r.flying = flying
@@ -362,6 +483,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 contacts += 1
                 if tr - last_damage_t < cfg["Field.InvulnerableSeconds"]:
                     r.glance += 1                         # glancing blow: spent, a near-miss kick, no damage
+                    kick()
                     near_times.append(tr)
                     if not flying:
                         behind += AUTO_LOST_S["glance"]
@@ -379,6 +501,9 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 if not flying:
                     behind += AUTO_LOST_S[sev]
                 hit(zone, t, f"dmg.rock{k}", sev)
+                kick()
+                if sev == "Heavy":
+                    freed_kick(f"dmg.rock{k}", FREED_HEAVY_DMG_P)
                 if rng.random(f"dmg.rock{k}.rebound") < GLANCE_REBOUND:
                     contacts += 1
                     r.glance += 1
@@ -419,6 +544,15 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 nb = NEIGHBOURS[z]
                 tgt = nb[min(int(rng.random(f"dmg.spread.{z}.{spreads[z]}") * len(nb)), len(nb) - 1)]
                 hit(tgt, t, f"dmg.spread.{z}.{spreads[z]}")
+        # 2b. (Should) an engine bay fire put out while the junction box is still Holed relights after 30 s (F5.6)
+        for z in list(relight):
+            if st[z] != "Holed":
+                del relight[z]
+            elif t >= relight[z] and z not in fire:
+                del relight[z]
+                fire[z], spreads[z] = t, 0
+                r.relights += 1
+                fire_job[z] = dict(will=fire_job[z]["will"], ready=t + 1, prog=0.0)
         # 3. tow?
         if hull() <= 0:
             r.towed = True
@@ -437,35 +571,119 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
             workers *= (1.0 - p["service"])
         if blowout and cruise_end + BLOWOUT_BUSY[0] <= t < cruise_end + BLOWOUT_BUSY[1]:
             workers = 0.0
-        # 5. inside work: fires first, then holes (cabin first on a passenger run, the hold first on cargo)
+        # 5. inside work (F5): fires first (one person per extinguisher, two cans), then the junction box (quick), then
+        #    one hole at a time on the one welder (cabin first on a passenger run, the hold first on cargo), then the
+        #    popped rail, then spare hands tape whatever still leaks (only worth it where a leak costs moods)
         budget = workers
+
+        def spend(u):
+            used["ps"] += u if t < cruise_end else 0.0
+
+        cans = EXTINGUISHERS
         for z in sorted(fire, key=lambda q: fire[q]):
-            will, ready, prog = fire_decision[z]
-            if not will or t < ready or budget <= 0:
+            j = fire_job[z]
+            if not j["will"] or t < j["ready"] or budget <= 0 or cans <= 0:
                 continue
-            use = min(budget, FIRE_PS - prog)
+            cans -= 1
+            use = min(1.0, budget)
             budget -= use
-            used["ps"] += use if t < cruise_end else 0.0
-            fire_decision[z][2] = prog + use
-            if fire_decision[z][2] >= FIRE_PS - 1e-9:
+            spend(use)
+            j["prog"] += use
+            if j["prog"] >= FIRE_FETCH_S + FIRE_FOAM_S[FIRE_KEY[z]] - 1e-9:
                 del fire[z]
-        order = (["CabinPort", "CabinStarboard", "EngineBay", "Nose", "CargoHold"] if kind in PAX_KINDS
-                 else ["CargoHold", "EngineBay", "CabinPort", "CabinStarboard", "Nose"])
-        slow = SOLO_PATCH_SLOW if workers < 2 else 1.0
-        for z in order:
-            if st[z] != "Holed" or z not in patch_decision or budget <= 0:
-                continue
-            will, ready, prog = patch_decision[z]
-            if not will or t < ready:
-                continue
-            need = PATCH_PS * slow
-            use = min(budget, need - prog)
+                r.fires_out += 1
+                r.ext_fee += OPT["ext_fee"]
+                if pax_run and FIRE_KEY[z] == "Cabin" and rng.random(f"dmg.foam{r.fires_out}") < FOAM_PAX_P:
+                    who = int(rng.random(f"dmg.foamwho{r.fires_out}") * n_pax) % n_pax
+                    r.mood_pax[who] += mc["d_foam"]
+                    r.f5_pax[who] += mc["d_foam"]
+                if z == "EngineBay" and st[z] == "Holed":
+                    relight[z] = t + FIRE_RELIGHT_S
+        gate = {"field": field_end, "approach": cruise_end + EVENTS_S[kind]}.get(p.get("patch_after"), -1)
+        j = box_job.get("EngineBay")
+        if (j is not None and st["EngineBay"] == "Holed" and "EngineBay" not in fire and j["will"] and t >= j["ready"]
+                and t >= gate and budget > 0):
+            if j["need"] is None:
+                if p.get("box", "smack") == "wrench":
+                    j["need"] = BOX_WRENCH_S
+                else:
+                    fails = 0
+                    while rng.random(f"{j['key']}.smack{fails}") >= SMACK_P and fails < 30:
+                        fails += 1
+                    j["need"] = 1 + fails * SMACK_RETRY_S["solo" if workers < 2 else "crew"]
+                r.box_s += j["need"]
+            use = min(1.0, budget)
             budget -= use
-            used["ps"] += use if t < cruise_end else 0.0
-            patch_decision[z][2] = prog + use
-            if patch_decision[z][2] >= need - 1e-9:
-                st[z] = "Patched"
-                del patch_decision[z]
+            spend(use)
+            j["prog"] += use
+            if j["prog"] >= j["need"] - 1e-9:
+                st["EngineBay"] = "Patched"
+                del box_job["EngineBay"]
+        order = (["CabinPort", "CabinStarboard", "Nose", "CargoHold"] if kind in PAX_KINDS
+                 else ["CargoHold", "CabinPort", "CabinStarboard", "Nose"])
+        ready_holes = [z for z in order if st[z] == "Holed" and z in patch_job and patch_job[z]["will"]
+                       and t >= patch_job[z]["ready"] and z not in fire and t >= gate]
+        active = None
+        if not p.get("tape_only"):
+            started = [z for z in ready_holes if patch_job[z]["plate"]]
+            if started:
+                active = started[0]
+            elif ready_holes and tools["plates"] > 0:
+                active = ready_holes[0]
+            elif ready_holes:
+                r.plate_short = True                     # a hole waits and the rack is empty
+        if active is not None and budget > 0:
+            j = patch_job[active]
+            if not j["plate"]:
+                j["plate"] = True
+                tools["plates"] -= 1
+            b = min(budget, 2.0)
+            if j["walk"] < LOCKER_WALK_S:                # fetch the plate (and the welder) and carry it to the hole
+                j["walk"] = min(LOCKER_WALK_S, j["walk"] + min(1.0, b))
+            else:                                        # held square by two (10 s) or stuck and welded solo (22 s)
+                if b >= 2.0:
+                    rate = 1.0 / WELD_PAIR_S
+                elif b >= 1.0:
+                    rate = 1.0 / WELD_SOLO_S + (b - 1.0) * (1.0 / WELD_PAIR_S - 1.0 / WELD_SOLO_S)
+                else:
+                    rate = b / WELD_SOLO_S
+                j["held"] = b >= 2.0
+                j["weld"] += rate
+                if j["weld"] >= 1.0 - 1e-9:
+                    st[active] = "Patched"
+                    del patch_job[active]
+                    plug.pop(active, None)
+                    r.welds += 1
+            budget -= b
+            spend(b)
+        for rj in rail_jobs:
+            if rj["done"] or not rj["will"] or t < rj["ready"] or t < gate or budget <= 0:
+                continue
+            use = min(1.0, budget)
+            budget -= use
+            spend(use)
+            rj["prog"] += use
+            if rj["prog"] >= RAIL_S - 1e-9:
+                rj["done"] = True
+                r.rails_fixed += 1
+                freed.discard(rj["crate"])
+        if pax_run or p.get("tape_only"):
+            for z in ready_holes:
+                if budget <= 0 or tools["tape"] <= 0:
+                    break
+                if z == active or not leaking(z, t):
+                    continue
+                need = TAPE_S + (2 if tools["roll"] else LOCKER_WALK_S)
+                use = min(1.0, budget)
+                budget -= use
+                spend(use)
+                tape_prog[z] = tape_prog.get(z, 0.0) + use
+                if tape_prog[z] >= need - 1e-9:
+                    taped[z] = t + TAPE_LASTS_S
+                    tape_prog.pop(z)
+                    tools["tape"] -= 1
+                    tools["roll"] = True
+                    r.tapes += 1
 
         # 6. outside work (one person on a tether, only after the field)
         def next_out_job():
@@ -520,17 +738,26 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 outside[1] -= 1
                 if outside[1] <= 0:
                     outside = None
-        # 7. in-flight effects
-        if kind in PAX_KINDS:
-            for z in ("CabinPort", "CabinStarboard"):
-                if st[z] == "Holed":
-                    r.effects += AIR_LEAK_PER_S
-                if z in fire:
-                    r.effects += CABIN_FIRE_PER_S
+        # 7. in-flight effects: the leak and fire mood clocks (F5.8, F5.9), a bag on a hole (once, its owner)
+        for z in LEAK_ZONES:
+            if leaking(z, t):
+                r.leak_s += 1
+                if pax_run and clock("leak." + z, mc["leak"], mc["d_leak"], t):
+                    r.mood_leak -= mc["d_leak"]
+            if pax_run and z in plug and plug[z][0] <= t and not plug[z][2] and st[z] == "Holed":
+                plug[z][2] = True
+                r.mood_pax[plug[z][1]] += mc["d_bag"]
+                r.f5_pax[plug[z][1]] += mc["d_bag"]
+        if pax_run:
+            for z in fire:
+                every = mc["cabin"] if FIRE_KEY[z] == "Cabin" else mc["engine"]
+                if clock("fire." + z, every, mc["d_fire"], t):
+                    r.mood_fire -= mc["d_fire"]
         # skip quiet seconds
         t += 1
         quiet = (not fire and outside is None and all(st[z] in ("Intact", "Fixed") for z in ZONES)
-                 and not (scrape_junk and junk_on))
+                 and not (scrape_junk and junk_on)
+                 and not any(rj["will"] and not rj["done"] and rj["crate"] in freed for rj in rail_jobs))
         if quiet and ri < len(rocks):
             t = max(t, int(rocks[ri][0]))
         elif quiet and ri >= len(rocks) and not p.get("crawl"):
@@ -574,14 +801,8 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 r.effects += KICK_COST[kind]
         else:
             r.dock_fee += cfg["AssistedDockingFee"]
-        if kind in CARGO_KINDS and st["CargoHold"] == "Holed" and crates:
-            for i, c in enumerate(crates):
-                if c.outcome != "delivered" or c.damaged:
-                    continue
-                if (rng.random(f"dmg.hold{i}.loose") < HOLD_LOOSE_P and
-                        rng.random(f"dmg.hold{i}.dmg") < LOOSE_DAMAGE_P):
-                    pay = cargo.pay_of(cfg, c.type) * (cfg["LatePayMultiplier"] if c.late else 1.0)
-                    r.effects += round(pay * (1 - cfg["DamagedPayMultiplier"]))
+        # F5.7: a crate freed by a popped tie-down and not strapped again meets the docking brake loose
+        freed_kick("dmg.brake", FREED_BUMP_DMG_P if r.bump else FREED_BRAKE_DMG_P)
         r.repair = sum(price(cfg, z, st[z]) for z in ZONES) + sum(cfg[f"RepairPrice.{z}.OnFire"] for z in fire)
         r.junk_left = junk_on
         r.repair += OPT["windshield_fee"] * junk_on
@@ -591,20 +812,29 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     r.hull = max(0.0, hull())
     r.states = dict(st)
     r.fires = len(fire)
+    for i in freed_dmg:
+        c = crates[i]
+        pay = cargo.pay_of(cfg, c.type) * (cfg["LatePayMultiplier"] if c.late else 1.0)
+        r.effects += round(pay * (1 - cfg["DamagedPayMultiplier"]))
+    r.freed = len(freed) + sum(rj["done"] for rj in rail_jobs if rj["crate"] is not None)
+    r.freed_dmg = len(freed_dmg)
     if kind in PAX_KINDS:
         r.effects += used["ps"] * SERVICE_COST_PER_PS
-    r.total = r.repair + r.dock_fee + r.late_arrival + r.effects
+    r.total = r.repair + r.dock_fee + r.late_arrival + r.effects + r.ext_fee
     return r
 
 
-def mood_money(cfg, base, d):
-    """Fare change from the field's mood deltas (Cruise, before Shore Leave's clamp), per passenger, in bands."""
+def mood_money(cfg, base, d, without_f5=False):
+    """Fare change from the field's and the F5 repairs' mood deltas (Cruise, before Shore Leave's clamp), per passenger,
+    in bands. without_f5: leave out the leak, smoke, bag-plug and foam deltas (to price them on their own)."""
     if not base.moods:
         return 0.0
     F = pax.fare(cfg)
     delta = 0.0
     for i, (pre, fin) in enumerate(base.moods):
         dm = d.mood_all + d.mood_pax[i]
+        if without_f5:
+            dm -= d.f5_all + d.f5_pax[i]
         if dm == 0:
             continue
         new = fin + dm if pre is None else fin - pax.clamp(pre) + pax.clamp(pre + dm)
@@ -661,6 +891,7 @@ def run_layer(cfg, kind, base_prof, dmg_p, players, runs, seed, field_chance=1.0
         d = damage_run(cfg, dmg_p, players, rng, kind, cr, field_on, n_pax)
         if kind == "passenger":
             d.mood_cost = mood_money(cfg, b, d)
+            d.mood_f5 = d.mood_cost - mood_money(cfg, b, d, without_f5=True)
             d.effects += d.mood_cost
             d.total += d.mood_cost
         rows.append(restamp(cfg, b, d, best, cfg.get("Field.HazardPay", 0.0) if field_on else 0.0))
@@ -688,7 +919,13 @@ def summ(rows):
         behind_max=max(r.dmg.behind_s for r in rows),
         hull=m(lambda d: d.hull), hull_min=min(r.dmg.hull for r in rows),
         max_untowed_repair=max((r.dmg.repair for r in rows if not r.dmg.towed), default=0.0),
-        stamps={s: sum(r.stamp == s for r in rows) / n for s in ("EXEMPLARY", "ADEQUATE", "SEE ME")})
+        stamps={s: sum(r.stamp == s for r in rows) / n for s in ("EXEMPLARY", "ADEQUATE", "SEE ME")},
+        welds=m(lambda d: d.welds), welds_max=max(r.dmg.welds for r in rows),
+        plate_short=sum(r.dmg.plate_short for r in rows) / n, tapes=m(lambda d: d.tapes),
+        leak_s=m(lambda d: d.leak_s), mood_leak=m(lambda d: d.mood_leak), mood_fire=m(lambda d: d.mood_fire),
+        mood_f5=m(lambda d: d.mood_f5), fires_out=m(lambda d: d.fires_out), relights=m(lambda d: d.relights),
+        pops=m(lambda d: d.pops), rail_pops=m(lambda d: d.rail_pops), freed=m(lambda d: d.freed),
+        freed_dmg=m(lambda d: d.freed_dmg), rails_fixed=m(lambda d: d.rails_fixed), ext_fee=m(lambda d: d.ext_fee))
 
 
 def base_stamps(cfg, kind, prof, players, runs, seed):
@@ -743,6 +980,16 @@ def static_rules(cfg, ck):
     ck.check("D5b late arrival is a nudge (<= launch slot fee x1, < any patch saving)",
              cfg["LateArrivalFee"] <= cfg["PreflightChecksLateFee"] and cfg["LateArrivalFee"] < min(save.values()),
              f"{cfg['LateArrivalFee']:.0f}")
+    built = {"TapeHoldSeconds": TAPE_S, "TapeLastsSeconds": TAPE_LASTS_S, "BoxReseatSeconds": BOX_WRENCH_S - LOCKER_WALK_S - 1,
+             "SmackWorkChance": SMACK_P, "SmackLockoutSeconds": SMACK_LOCKOUT_S, "FireRelightSeconds": FIRE_RELIGHT_S,
+             "RailBoltSeconds": RAIL_S - LOCKER_WALK_S - 2 - 1.5, "WeldSecondsHeld": WELD_PAIR_S,
+             "WeldSecondsStuck": WELD_SOLO_S - 2, "TackedFraction": 0.5, "FoamSecondsCabin": FIRE_FOAM_S["Cabin"],
+             "FoamSecondsEngineBay": FIRE_FOAM_S["EngineBay"]}
+    off = {k: (cfg.get(k), v) for k, v in built.items() if cfg.get(k) is not None and abs(cfg[k] - v) > 1e-9}
+    missing = [k for k in built if k not in cfg]
+    ck.check("D27 the sim's F5 job times match the built FShipRepairTuning rows in the CSV", not off and not missing,
+             "; ".join([f"{k} CSV {a} vs sim {b}" for k, (a, b) in off.items()] + [f"{k} has no row" for k in missing])
+             or f"all {len(built)} match")
     after = cfg["Field.CruiseSecondsWithField"] - (FIELD_START_S + field_len_s("cruise")) + ARRIVAL_S
     trip = EVA_OUT_S + EVA_IN_S + OUT_JOB_S["rivet"]
     ck.check("D16a a 90 s cargo Cruise leaves room after the field (10-30 s) for one EVA trip before the clamps",
@@ -750,7 +997,7 @@ def static_rules(cfg, ck):
 
 
 def main():
-    global CROSSER_MULT, HIT_P_AUTO, PILOT_THREAT_SCALE, NEAR_SCALE
+    global CROSSER_MULT, HIT_P_AUTO, PILOT_THREAT_SCALE, NEAR_SCALE, RAIL_MAX_POPS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", type=int, default=10000)
     ap.add_argument("--seed", type=int, default=1)
@@ -769,6 +1016,7 @@ def main():
                     help=f"x the pilot hit chances (default {PILOT_THREAT_SCALE}; 1.0 = the F4.13 guesses)")
     ap.add_argument("--near-scale", type=float, default=None,
                     help=f"x every near-miss chance (default {NEAR_SCALE}; 1.0 = the F4.13 geometry)")
+    ap.add_argument("--rail-pops", type=int, default=None, help="tie-down points a run can pop (1 Must, 3 Should)")
     ap.add_argument("--zone-shares", default="", help="e.g. Nose=0.25,Antenna=0.15,... (the F4.9 soak histogram)")
     ap.add_argument("--m3", default=os.path.join(HERE, "..", "..", "Data", "Milestone3_Economy.csv"))
     ap.add_argument("--m4", default=os.path.join(HERE, "..", "..", "Data", "Milestone4_Passengers.csv"))
@@ -781,6 +1029,8 @@ def main():
         PILOT_THREAT_SCALE = args.pilot_scale
     if args.near_scale is not None:
         NEAR_SCALE = args.near_scale
+    if args.rail_pops is not None:
+        RAIL_MAX_POPS = args.rail_pops
     CRUISE_S["cargo"] = int(args.cargo_cruise if args.cargo_cruise is not None else cfg["Field.CruiseSecondsWithField"])
     CRUISE_S["passenger"] = int(max(cfg["CruiseSeconds.Passenger"], cfg["Field.CruiseSecondsWithField"]))
     CROSSER_SIZES["crew"] = CROSSER_SIZES["crew"][:int(cfg["Field.CrosserCount"])]
@@ -957,6 +1207,66 @@ def main():
                   f"runs {tnet:.0f}")
     CROSSER_MULT = 1
 
+    print("\n7b. F5 inside repairs (spec times: weld 10 s held / 22 s stuck + 8 s to the locker; foam 4 / 6 s + 4 s to a")
+    print("    bracket; box: smack 50 % (3 s lockout) or wrench 12 s; rail 14.5 s). Per run, from section 3b. leak = seconds")
+    print("    a zone leaked; ticks = mood points to every passenger (leak 1 / 10 s, cabin fire 1 / 4 s, engine fire 1 / 10 s);")
+    print("    F5 fares = what those moods (and bag plugs, foam) cost in fares; short = a hole waited with the plate rack empty")
+    for kind in ("cargo", "passenger"):
+        for name in PROFILES:
+            for pl in (1, 2, 4):
+                s = size[(kind, name, pl)]
+                print(f"  {kind:<9} {name:<7} x{pl}: welds {s['welds']:.2f} (max {s['welds_max']}, short "
+                      f"{s['plate_short']*100:.2f}%) | stuck pops {s['pops']:.2f} | tapes {s['tapes']:.2f} | leak "
+                      f"{s['leak_s']:5.1f} s | ticks leak {s['mood_leak']:.2f} fire {s['mood_fire']:.2f} | F5 fares "
+                      f"{s['mood_f5']:5.1f} | fires out {s['fires_out']:.2f}, relit {s['relights']:.3f} | rail "
+                      f"{s['rail_pops']:.2f}, crate damaged {s['freed_dmg']:.3f}")
+    print("\n  Air fee on cargo runs? (clean crew; gap and beats = against thorough, section 4)")
+    for kind in ("cargo", "passenger"):
+        for name in (WELD_LATE, "leave every hole until the approach (no air fee)", "tape every hole, never weld",
+                     "fix the junction box with the wrench, never smack", "never bolt the popped rail back"):
+            s = strat[(kind, name)]
+            print(f"  {kind:<9} {name:<52} gap {s['mean'] - strat[(kind, THOROUGH)]['mean']:+5.0f}, beats "
+                  f"{paired[(kind, name)]*100:5.1f}% | leak {s['leak_s']:5.1f} s | welds {s['welds']:.2f}")
+    print("\n  Extinguisher recharge fee per fire put out (clean crew): 'let fires burn' against thorough")
+    extfee = {}
+    for fee in (0.0, 50.0, 100.0):
+        OPT["ext_fee"] = fee
+        for kind in ("cargo", "passenger"):
+            a, b = paired_rows(cfg, kind, P, N // 2, S, FC, {}, {"do_fire": 0.0})
+            g = statistics.mean(y.net for y in b) - statistics.mean(x.net for x in a)
+            w = sum(y.net > x.net for x, y in zip(a, b)) / len(a)
+            lit = [(x, y) for x, y in zip(a, b) if x.dmg.fires_out > 0]       # runs where the crew fought a fire
+            gf = statistics.mean(y.net - x.net for x, y in lit) if lit else float("nan")
+            wf = sum(y.net > x.net for x, y in lit) / len(lit) if lit else float("nan")
+            extfee[(fee, kind)] = (g, w, gf, wf)
+            print(f"  fee {fee:>3.0f} {kind:<9}: let fires burn {g:+5.0f} a run (beats thorough {w*100:4.1f}%); on the "
+                  f"{len(lit)} runs with a fire: {gf:+5.0f} a run, beats {wf*100:4.1f}%")
+    OPT["ext_fee"] = 0.0
+    print("\n  The smack (F5.20 item 8), solo: seconds to reset the box from standing at it")
+    smk = []
+    dice = cargo.Dice(S)
+    for i in range(20000):
+        k = 0
+        while dice.random(f"smk{i}.{k}") >= SMACK_P and k < 30:
+            k += 1
+        smk.append(1 + k * SMACK_RETRY_S["solo"])
+    smack_mean = statistics.mean(smk)
+    wrench_hand, wrench_locker = 3 + 1, BOX_WRENCH_S
+    print(f"  smack mean {smack_mean:.1f} s (p90 {cargo.pct(smk, 0.9):.0f} s, slower than fetching the wrench in "
+          f"{sum(x > wrench_locker for x in smk) / len(smk) * 100:.1f}%) | wrench in hand {wrench_hand} s | wrench from the "
+          f"locker {wrench_locker} s")
+    print("\n  The rail Should (each further hold hit pops one more point, up to 3), clean and sloppy cargo crews")
+    rail3 = {}
+    for name in ("clean", "sloppy"):
+        one = summ(run_layer(cfg, "cargo", name, PROFILES[name], P, N // 2, S, FC))
+        old_pops, RAIL_MAX_POPS = RAIL_MAX_POPS, 3
+        three = summ(run_layer(cfg, "cargo", name, PROFILES[name], P, N // 2, S, FC))
+        RAIL_MAX_POPS = old_pops
+        rail3[name] = (one, three)
+        print(f"  {name:<7} one point: pops {one['rail_pops']:.3f}, crates damaged {one['freed_dmg']:.3f}, damage "
+              f"{one['dmg']:.0f} | up to 3: pops {three['rail_pops']:.3f}, crates damaged {three['freed_dmg']:.3f}, damage "
+              f"{three['dmg']:.0f}")
+
     print("\n8. Damage rules")
     static_rules(cfg, ck)
     for kind in ("cargo", "passenger"):
@@ -1058,6 +1368,33 @@ def main():
         ck.check(f"D19 {kind}: hazard pay never pays for AUTO (AUTO-fix damage >= pay + 50) and a clean crew keeps "
                  f"at most 100 of it", ad >= hp + 50 and hp - cd <= 100,
                  f"pay {hp:.0f}; AUTO-fix damage {ad:.0f}; clean damage {cd:.0f} (keeps {hp - cd:+.0f})")
+    for kind in ("cargo", "passenger"):
+        tp = "tape every hole, never weld"
+        ck.check(f"D22 {kind}: tape never beats welding on money (no taped price: a taped hole bills as Holed; "
+                 f"tape-only < thorough)",
+                 not any(k.endswith(".Taped") for k in cfg) and strat[(kind, tp)]["mean"] < strat[(kind, THOROUGH)]["mean"],
+                 f"tape-only {strat[(kind, tp)]['mean'] - strat[(kind, THOROUGH)]['mean']:+.0f} a run, beats thorough "
+                 f"{paired[(kind, tp)]*100:.1f}%")
+        ap_ = "leave every hole until the approach (no air fee)"
+        wl = strat[(kind, WELD_LATE)]["mean"] - strat[(kind, THOROUGH)]["mean"]
+        ck.check(f"D23 {kind}: no air fee needed: leaving holes to the approach loses (mean, beats thorough < 10%) and "
+                 f"waiting out the rocks before welding gains at most 50",
+                 strat[(kind, ap_)]["mean"] < strat[(kind, THOROUGH)]["mean"] and paired[(kind, ap_)] < 0.10 and wl <= 50,
+                 f"approach {strat[(kind, ap_)]['mean'] - strat[(kind, THOROUGH)]['mean']:+.0f} (beats "
+                 f"{paired[(kind, ap_)]*100:.1f}%); after the field {wl:+.0f} (beats {paired[(kind, WELD_LATE)]*100:.1f}%)")
+        worst_short = max(size[(kind, n, pl)]["plate_short"] for n in PROFILES for pl in (1, 2, 4))
+        ck.check(f"D24 {kind}: 3 plates a run are enough (a hole waits on an empty rack in <= 1% of runs, any crew)",
+                 worst_short <= 0.01, f"worst {worst_short*100:.2f}%; most welds in one run "
+                 f"{max(size[(kind, n, pl)]['welds_max'] for n in PROFILES for pl in (1, 2, 4))}")
+        g0 = extfee[(0.0, kind)][0]
+        gf0 = extfee[(0.0, kind)][2]
+        ck.check(f"D26 {kind}: fighting fires pays with no recharge fee (let fires burn < thorough, and by >= 200 on a "
+                 f"run with a fire)", g0 < 0 and gf0 <= -200,
+                 f"let fires burn {g0:+.0f} a run, {gf0:+.0f} on a run with a fire (a 100 fee: "
+                 f"{extfee[(100.0, kind)][2]:+.0f})")
+    ck.check("D25 the smack is a gamble, not a free win: solo it is no faster than a wrench in hand on average",
+             smack_mean >= wrench_hand, f"smack {smack_mean:.1f} s vs wrench in hand {wrench_hand} s (from the locker "
+             f"{wrench_locker} s)")
     ok = ck.report()
     print(f"\n{'ALL RULES PASS' if ok else 'SOME RULES FAIL'}")
     return 0 if ok else 1

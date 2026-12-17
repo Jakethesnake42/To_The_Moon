@@ -25,6 +25,68 @@ enum class EHoseMeshAxis : uint8
 };
 
 /**
+ *  How a hose or cable feels and looks, in one bundle (UHoseTetherComponent::ApplyFeel). The defaults are the depot fuel
+ *  hose; WelderCable() is the F5a welder's 9 m extension cord. The length stays SetMaxLengthCm (gameplay tuning).
+ */
+USTRUCT(BlueprintType)
+struct FHoseTetherFeel
+{
+	GENERATED_BODY()
+
+	/** Where it plugs into the prop: this socket on the prop's root mesh, else the tether's fallback socket ("Hose"),
+	 *  else LocalOffset (the prop's root space, scale included). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose")
+	FName SocketName = TEXT("Hose");
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose")
+	FVector LocalOffset = FVector(-25.f, 0.f, 0.f);
+
+	/** Past the end: pulled back at this many cm/s per cm of overshoot, capped (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Pull")
+	float PullBackGain = 10.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Pull")
+	float MaxPullBackSpeedCmS = 400.f;
+
+	/** Caught at the end of the hose, it bounces back with this fraction of its outward speed (0 dead, 1 full). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Pull")
+	float CatchBounce = 0.2f;
+
+	/** Let go (or yanked out of your hands) at the end: the tug back toward the anchor (cm/s) and up (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Pull")
+	float SnapBackSpeedCmS = 250.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Pull")
+	float SnapBackUpSpeedCmS = 100.f;
+
+	/** "Taut" under this much slack (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Pull")
+	float TautSlackCm = 30.f;
+
+	/** Held: the hose end is kept this far inside the length (cm); walk this far past it and it slips out of your hands. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Held")
+	float HeldSlackCm = 5.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Held")
+	float TautSlipDistanceCm = 60.f;
+
+	/** Drawn thickness (cm), segments, floor clearance (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Look")
+	float ThicknessCm = 9.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Look")
+	int32 NumSegments = 20;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hose|Look")
+	float FloorClearanceCm = 4.f;
+
+	/** The welder's cable (F5.4, Docs/Art/InsideRepairs_Brief.md section 3): plugs in at the welder's CablePoint socket
+	 *  (the strain relief; the placeholder cylinder's back end without it), a thin orange cord, a little springier than the
+	 *  fuel hose and quicker to yank out of your hands, so it always feels a touch too short. */
+	static FHoseTetherFeel WelderCable();
+};
+
+/**
  *  A hose as a maximum-length tether (Docs/RefuelPayout_Plan.md, Decision 1): from this component's location (the
  *  anchor: the pump's hose reel) to a hose point on a physics prop (the depot nozzle). No physics rope.
  *
@@ -61,6 +123,15 @@ public:
 	/** Any side (as above): change the hose length (cm). */
 	UFUNCTION(BlueprintCallable, Category="Hose")
 	void SetMaxLengthCm(float InLengthCm);
+
+	/** Every machine (constructor or BeginPlay of the owner; not replicated): where the hose plugs into the prop. The
+	 *  socket on the prop's root mesh wins (then the fallback socket "Hose"); without either, LocalOffset in the prop's
+	 *  root space (scale included). */
+	UFUNCTION(BlueprintCallable, Category="Hose")
+	void SetHoseAttachPoint(FName SocketName, FVector LocalOffset);
+
+	/** Every machine (as above): the whole feel and look at once (FHoseTetherFeel::WelderCable() for the welder). */
+	void ApplyFeel(const FHoseTetherFeel& Feel);
 
 	UFUNCTION(BlueprintPure, Category="Hose")
 	float GetMaxLengthCm() const { return MaxLengthCm; }
@@ -116,9 +187,14 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category="Hose", meta=(ClampMin="50", UIMax="3000"))
 	float MaxLengthCm = 1200.f;
 
-	/** Socket on the prop's root mesh where the hose attaches. Empty or missing = HoseLocalOffset. */
+	/** Socket on the prop's root mesh where the hose attaches. Empty or missing = HoseSocketFallbackName, then
+	 *  HoseLocalOffset. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hose")
 	FName HoseSocketName = TEXT("Hose");
+
+	/** Second socket tried (the generic name, so a prop modelled with a "Hose" socket works with any preset). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hose")
+	FName HoseSocketFallbackName = TEXT("Hose");
 
 	/** Hose attach point in the prop's local space (cm) when it has no HoseSocketName socket. SM_Fuel_Nozzle: the hose
 	 *  leaves the back of the grip (-X); its pivot is the grip. */

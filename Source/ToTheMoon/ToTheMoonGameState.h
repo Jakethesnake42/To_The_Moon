@@ -18,6 +18,7 @@ class UPassengerManifestComponent;
 class UShipNavComponent;
 class UShipDamageComponent;
 class UAsteroidFieldComponent;
+class UShipRepairComponent;
 
 /**
  *  Replicated game state shared by the whole crew.
@@ -88,6 +89,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Hazards")
 	UAsteroidFieldComponent* GetAsteroidField() const { return AsteroidField; }
 
+	/** Inside repairs: tools, the plate and weld, foam on fires (Docs/ShipFlightDamage_Plan.md F5). Valid on server and clients. */
+	UFUNCTION(BlueprintPure, Category = "Damage")
+	UShipRepairComponent* GetShipRepair() const { return ShipRepair; }
+
 private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission", meta = (AllowPrivateAccess = "true"))
@@ -125,4 +130,7 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hazards", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UAsteroidFieldComponent> AsteroidField;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Damage", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UShipRepairComponent> ShipRepair;
 };

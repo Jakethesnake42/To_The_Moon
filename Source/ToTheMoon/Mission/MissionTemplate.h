@@ -13,6 +13,7 @@
 #include "Flight/ShipNavTypes.h"
 #include "Damage/ShipDamageTypes.h"
 #include "Hazards/AsteroidFieldTypes.h"
+#include "Repair/RepairTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -73,6 +74,11 @@ public:
 	 *  120 s passenger. On: Cruise lasts at least CruiseSecondsWithField (90 s) on AUTO. Copied to clients once a mission. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Hazards")
 	FAsteroidFieldSpec AsteroidField;
+
+	/** Inside repairs (Docs/ShipFlightDamage_Plan.md F5): weld times, foam, extinguisher charge, fire moods, lost-tool
+	 *  values. PLACEHOLDERS for playtest. Copied to clients by UShipRepairComponent at MissionStart. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Repair")
+	FShipRepairTuning RepairTuning;
 
 	/** The docking timeline at Arrival (brake, clunk, exterior switch, length). PLACEHOLDERS. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")
