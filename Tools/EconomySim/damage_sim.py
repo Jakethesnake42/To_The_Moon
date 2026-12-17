@@ -93,12 +93,13 @@ CHASE_MULT, CHASE_NEAR_P, CHASE_DRIFTER_NEAR = 1.5, 0.95, 1.0   # a pilot who fl
 # 0.509 / 0.520 at 200 m/s, 0.559 / 0.569 at 40 m/s. The measured AUTO rates above came from the old ship, so every hit
 # chance (AUTO and pilot) is x SHIP_HIT_SCALE for its speed. --old-ship restores the 15 m capsule.
 SHIP_HIT_SCALE = {"cruise": 0.508 / 0.530, "full": 0.509 / 0.520, "crawl": 0.559 / 0.569}
-# Zone shares of AUTO hits at 120 m/s on the 26 m ship (the same Monte Carlo, normalised). F4.3 shares on the old ship:
+# Zone shares of AUTO hits at 120 m/s on the 26 m ship (the same Monte Carlo with physics-netcode's dead-on nose rule,
+# tune2.py, 17 Dec 2026; normalised). F4.3 shares on the old ship:
 # Nose 25, Antenna 15, CargoHold 15, each cabin 11, each thruster 9, EngineBay 5 (--old-ship).
 ZONE_WEIGHTS_OLD = {"Nose": 0.25, "Antenna": 0.15, "CargoHold": 0.15, "CabinPort": 0.11, "CabinStarboard": 0.11,
                     "ThrusterLeft": 0.09, "ThrusterRight": 0.09, "EngineBay": 0.05}
-_ZW = {"Nose": 0.227, "Antenna": 0.165, "CargoHold": 0.162, "CabinPort": 0.110, "CabinStarboard": 0.105,
-       "ThrusterLeft": 0.080, "ThrusterRight": 0.098, "EngineBay": 0.051}
+_ZW = {"Nose": 0.246, "Antenna": 0.146, "CargoHold": 0.159, "CabinPort": 0.118, "CabinStarboard": 0.115,
+       "ThrusterLeft": 0.083, "ThrusterRight": 0.084, "EngineBay": 0.049}
 ZONE_WEIGHTS = {z: v / sum(_ZW.values()) for z, v in _ZW.items()}
 # Near misses: a rock passing within 12 m of the hull surface. On AUTO every crosser that misses passes inside that
 # (miss distance < 2 x (3.2 + r) from the axis); only the large one can pass wider (91% inside). A pilot's dodge clears

@@ -1524,7 +1524,9 @@ mixed 14/14 with a crew and 7/7 + 6 crew-only skipped solo; 10,000 runs, 20,000 
 physics-netcode's Monte Carlo of the compound hit shape (nose cone, cabin, hold, wings, pods) against the old 15 m
 capsule, same rock paths: hit chance per crosser **0.508 against 0.530 at 120 m/s** (AUTO cruise), 0.509 / 0.520 at
 200 m/s (full throttle), 0.559 / 0.569 at 40 m/s (crawl). The longer ship is thinner where the rocks come from, so it
-takes about 4% fewer hits, and more of them land on the antenna (the cone and the dome stick up) and the hold.
+takes about 4% fewer hits. With physics-netcode's dead-on nose rule (a rock that meets the cone near its tip counts as
+Nose, `tune2.py`, 17 Dec 2026) the zone shares end up close to F4.3's: a little less Nose and Antenna, a little more
+cabin.
 
 `damage_sim.py` now flies the 26 m ship by default: every hit chance (AUTO and pilot) x the ratio for its speed
 (`SHIP_HIT_SCALE`: cruise 0.958, full 0.979, crawl 0.982) and the new zone shares. `--old-ship` restores the capsule.
@@ -1533,23 +1535,27 @@ The measured editor rates stay the base: they were measured on the capsule, and 
 | AUTO zone share | Nose | Antenna | CargoHold | CabinPort | CabinStarboard | ThrusterLeft | ThrusterRight | EngineBay |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 15 m capsule (F4.3) | 25% | 15% | 15% | 11% | 11% | 9% | 9% | 5% |
-| 26 m ship (Monte Carlo, 120 m/s) | 22.7% | 16.5% | 16.2% | 11.0% | 10.5% | 8.0% | 9.8% | 5.1% |
+| 26 m ship, first Monte Carlo (120 m/s) | 22.7% | 16.5% | 16.2% | 11.0% | 10.5% | 8.0% | 9.8% | 5.1% |
+| **26 m ship, dead-on nose rule (120 m/s): the default** | **24.6%** | **14.6%** | **15.9%** | **11.8%** | **11.5%** | **8.3%** | **8.4%** | **4.9%** |
+
+The table below is with the dead-on nose rule. The first Monte Carlo's shares gave the same results within 2 credits
+(AUTO-fix 179 / 224, clean 72 / 112).
 
 | 2 players (solo in brackets) | 15 m capsule | 26 m ship |
 | --- | --- | --- |
 | AUTO damaging hits a field (D16 wants 1.8-2.2) | 2.02 (1.65) | 1.93 (1.59) |
 | of them Heavy | 0.61 (0.63) | 0.59 (0.60) |
 | Glancing / near misses | 0.37 / 3.4 | 0.35 / 3.5 |
-| AUTO-fix damage, cargo / passenger (D19: at least hazard pay + 50 = 150) | 187 / 231 | 179 / 224 |
-| Clean crew keeps of the 100 hazard pay, cargo / passenger (D19: at most 100) | +25 / -15 | +28 / -12 |
-| Clean cargo field run: damage / net | 75 / 2,461 | 72 / 2,463 |
+| AUTO-fix damage, cargo / passenger (D19: at least hazard pay + 50 = 150) | 187 / 231 | 181 / 225 |
+| Clean crew keeps of the 100 hazard pay, cargo / passenger (D19: at most 100) | +25 / -15 | +27 / -12 |
+| Clean cargo field run: damage / net | 75 / 2,461 | 73 / 2,462 |
 | Clean passenger field run: damage / net | 115 / 2,626 | 112 / 2,629 |
-| Sloppy cargo / passenger net | 1,142 / 569 | 1,151 / 584 |
-| Chaotic cargo / passenger net | -811 / -2,303 | -795 / -2,279 |
+| Sloppy cargo / passenger net | 1,142 / 569 | 1,148 / 579 |
+| Chaotic cargo / passenger net | -811 / -2,303 | -799 / -2,287 |
 | AUTO behind schedule at most (D20: never late) | 4.5 s | 4.5 s |
 
-D19 with 1 and 4 players: AUTO-fix damage 268 / 303 → 254 / 290 solo and 179 / 231 → 172 / 224 with 4; the clean crew
-keeps +7 / -26 → +9 / -23 solo and +37 / +2 → +38 / +4 with 4. **No number changes:** hazard pay 100, the repair
+D19 with 1 and 4 players: AUTO-fix damage 268 / 303 → 259 / 294 solo and 179 / 231 → 173 / 225 with 4; the clean crew
+keeps +7 / -26 → +8 / -24 solo and +37 / +2 → +38 / +4 with 4. **No number changes:** hazard pay 100, the repair
 prices, the late fee and its grace all still land where this doc wants them, and every D rule passes. A clean cargo
 run with no field still nets 2,850 with both bonuses (row 73; the layout changes no pay or fee).
 
@@ -1575,7 +1581,7 @@ with the Trunk, 6 m/s back). `--old-layout` restores the 15 m walks.
 - **Mixed boarding 210 → 220 s** (`Data/Milestone5_Mixed.csv`). The balance pass set 210 s for "clean 0%, sloppy 5%,
   chaotic 18%" with a pair; the longer walk pushed that to 1 / 7 / 22%. 220 s puts it back at 0.4 / 4.5 / 18%. The
   mixed template is not built yet, so this is only the number stage 14b authors. Mixed run, 2 players, 26 m ship and
-  220 s: clean 4,207, sloppy 1,744, chaotic -1,817 (F5 numbers on the capsule: 4,203 / 1,727 / -1,793).
+  220 s: clean 4,207, sloppy 1,740, chaotic -1,823 (F5 numbers on the capsule: 4,203 / 1,727 / -1,793).
 
 ### The mixed-run crate cap (recommendation only)
 
@@ -1584,7 +1590,7 @@ The sim, with the full cargo set (Small, Standard, Fragile, Heavy) and 4 passeng
 
 | 4 crates | Best net | Clean (per minute) | Sloppy | Chaotic | Boarding late clean / sloppy / chaotic |
 | --- | --- | --- | --- | --- | --- |
-| Today: 3 crates, x0.85, 220 s | 4,160 | 4,207 (255) | 1,744 | -1,817 | 0 / 5 / 19% |
+| Today: 3 crates, x0.85, 220 s | 4,160 | 4,207 (255) | 1,740 | -1,823 | 0 / 5 / 19% |
 | x0.85, 220 s | 4,670 | 4,670 (283) | 2,097 | -1,600 | 1 / 8 / 24% |
 | x0.77, 220 s | 4,174 | 4,176 (253) | 1,705 | -1,850 | 1 / 8 / 24% |
 | x0.77, 240 s | 4,174 | 4,179 (253) | 1,714 | -1,828 | 0 / 4 / 15% |
@@ -1725,7 +1731,7 @@ F5 inside repairs (17 Dec 2026), also decided by Claude while Jake was away:
 
 Ship layout pass (17 Dec 2026, `Docs/ShipLayout_Plan.md`), also decided by Claude while Jake was away:
 51. **The 26 m ship changes no F4 money number:** AUTO takes about 4% fewer hits (1.93 a field, was 2.02), hazard pay
-    stays 100, the clean field-run net moves by +2 to +3.
+    stays 100, the clean field-run net moves by +1 to +3 (zone shares with the dead-on nose rule).
 52. **Mixed boarding window 210 → 220 s:** the longer walk to the cabin (about 8.5 m) would make a sloppy pair late 7%
     of the time instead of 4%; 220 s puts it back. Passenger boarding stays 180 s (a clean crew is still never late).
 53. **Hold-as-airlock adds no money line:** the safe cycle is free, a crate out of the door is the existing lost
