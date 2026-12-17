@@ -993,7 +993,8 @@ Brief: `Docs/Art/EVA_Brief.md` (sketch `Docs/Art/EVA_Sketch.png`), `Docs/ArtStyl
 `build_eva.py`, exec'd by `build_first_playable.py` (`SECTION = 'EVA'`; hooks: `eva_meshes()` before the build loop,
 `eva_post_build()` after it, `eva_previews()` before the FBX export, `eva_renders()` with the other render branches).
 Only F6a is built: the airlock, the suit, the locker and reels, the tether, the grab rails, the exterior hull and the
-crew bar. The F6b tools / junk / damaged zone states and the F6c tug are not.
+crew bar. The F6b tools, decals and junk sockets are in "EVA jobs (F6b)" below; the damaged zone states and the F6c tug
+are not built.
 
 Rebuild (headless Blender, the scratch-folder method in `Docs/Gotchas.md`: copy back only the files below):
 ```
@@ -1169,7 +1170,7 @@ beacon `_On` while adrift (1 Hz), chest lamp `_On` while suited. Crew bar: CREW 
 - Dish: the GIBBY-VISION plate is 40 x 8 (brief 30 x 8) so the word fits at cap 5.
 - The crew bar hides the bottom 2.8 deg of the windshield from `PilotEye` (glass bottom 9.1 deg below eye level, bar top
   6.3 deg).
-- `DamageZones` junk sockets (`PeelEdge`, `ScrapePoint`) wait for F6b.
+- `DamageZones` junk sockets (`PeelEdge`, `ScrapePoint`): added in F6b (see "EVA jobs (F6b)").
 
 ### Niagara systems (editor-operator builds them; there is no headless Niagara authoring)
 
@@ -1214,6 +1215,147 @@ Frost is the porthole meshes, not particles.
 5. Run the in-game checks in the brief's 20.2 with colour and grey shots for art-director: the frost through the porthole
    at 3 m, the seal lamps and the twin panel at 2 m, the crew bar from the seat, `SignalBlue_Glow` on the lit CREW OUT lens
    (B highest, R under 120; if it reads pale cyan, report it: the brief's fallback is a new `SignalBlue_Lamp` cell).
+
+## EVA jobs (milestone 4F, stage F6b; built 17 Dec 2026; not yet imported)
+
+Brief: `Docs/Art/EVA_Brief.md` sections 13-20 (F6b) and the tools, spec `Docs/EVA_Plan.md` "The outside jobs (F6b)".
+The code is the F6b half of `build_eva.py` (`evj_*`; hooks: `evj_meshes()` at the end of `eva_meshes()`, `evj_post_build()`
+at the end of `eva_post_build()`, `evj_previews()` at the end of `eva_previews()`, `evj_renders()` in its own
+`--only EVAJobs` branch). Assets use `SECTION = 'EVAJobs'`; the three F3 junk meshes keep `DamageZones` and are exported by
+an `EVAJobs` run too (`Asset.also`), because F6b adds their sockets.
+
+**Not built (ship layout redesign, `Docs/ShipLayout_Plan.md`):** the thruster pod states (kinked, splinted, bolted), the nose
+riveted gasket (`SM_ZoneOut_Reglazed`), the outer damage states (dented, holed, crumple), the antenna dish states and the
+broken nozzle. They change with the new nose cone and the under-wing thrusters. The tool board is a stand-alone mesh with
+no place in the level yet.
+
+Rebuild (headless Blender, the scratch-folder method in `Docs/Gotchas.md`; copy back only the files below):
+```
+blender -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <scratch> --only EVAJobs
+```
+(`EVA_NORENDER=1` skips the renders.) Copy back `FBX/` (the 17 files in the table), `Renders/23_EVA_Tools*.png`,
+`Renders/24_EVA_JobDecals*.png` and `Source/FirstPlayable.blend`. The log prints `EVJ TRIS` against the budgets,
+`EVJ BOARD gap` between neighbouring halos (all 3 cm or more) and each tool's back from the wall (all 1 cm or more in front
+of the board).
+
+### Assets (tris against the brief's budget; all FBX in metres, +Z up)
+
+| Mesh | What | Tris (budget) | Collision |
+| --- | --- | --- | --- |
+| SM_Tool_Mallet | "The Persuader": walnut handle, Hi-Vis sleeve, walnut barrel head r 7.7, chrome faces, THE PERSUADER | 415 (600) | 2 UCX: handle box, 12-sided head hull |
+| SM_Tool_RivetGun | "Pop-Pop Riveteer": Shuttle Orange teardrop, three chrome fins, stepped chrome barrel, Ink magazine with six rivets, Ink battery BATTERY NOT INCLUDED. / THIS ONE WAS. | 1231 (1400) | 2 UCX: body + battery + grip hull, barrel box |
+| SM_Tool_Scraper | "JUNK-B-GONE": chrome tube 1 m, Hi-Vis sleeve, Cabin Teal wedge head 36 wide, Ink blade | 223 (500) | 2 UCX: handle box, head box |
+| SM_Tool_PryBar | Ink hex crowbar, Hi-Vis sleeve, chrome split claw, chrome chisel, PRY HERE / (NOT HERE) tag | 400 (400) | 2 UCX: shank box, claw hull |
+| SM_Tool_LanyardCoil | 10 cm coiled cord segment (Cabin Teal, 4 turns) | 96 (96) | none |
+| SM_Airlock_ToolBoard | Outside tool board 120 x 80, header plate, halos, J-pegs, lanyard pegs | 1365 (2000) | 1 UCX box (the slab) |
+| SM_ZoneOut_Rivet | Chrome rivet head r 2.5 | 36 (40) | none |
+| SM_ZoneOut_RivetedPlate | The hull plate riveted on: no handles, four rivets, INSPECTED stamp, Go Green check sticker | 643 (650) | 1 UCX box 100 x 100 x 2.5 |
+| SM_ZoneOut_BangedOut / _Flat | Mallet fix: five flat Station Panel facets, chalk loop, chalk OK and tick (bent and flat plate) | 83 / 83 (200) | none |
+| SM_FX_Shard_Slate / _Teal / _Walnut / _Regolith | SM_FX_Shard's chip in four colours (Niagara) | 8 each | none |
+| SM_Zone_Junk_Tray / _Tape / _Foil (F3) | Unchanged meshes, new sockets `PeelEdge`, `ScrapePoint` | 396 / 280 / 36 | none |
+
+Masses (the plan's; set on the actors, not the meshes): mallet 2 kg, rivet gun 3 kg, scraper 1 kg, pry bar 3 kg, all with CCD.
+Grab radii from the pivot: mallet 31.5 cm, rivet gun 25.0, scraper 60.2, pry bar 37.0.
+
+### Pivots, sockets and holding (cm, Blender axes; in Unreal flip Y)
+
+Every tool's pivot is the centre of its Hi-Vis grip: the hand. +X runs along the tool toward its working end.
+- **Mallet:** +X up the handle to the head (head centre X 43), +Z = the striking direction. `Grip` (pivot), `Face`
+  (43, 0, 11): the +Z chrome face, +Z out (the clang, `NS_MalletClang`), `Lanyard` (-9.5, 0, 0) at the butt, +X out of it.
+- **Rivet gun:** +X along the barrel, +Z up; the grip rakes back 15 deg and the barrel axis is 11 above the pivot. `Grip`,
+  `Muzzle` (30.3, 0, 11): the bore mouth, +X out (`NS_RivetSparks`), `Lanyard` at the grip's butt, +X out of it.
+- **Scraper:** +X along the handle to the blade, +Z = the blade's working-face normal (JUNK-B-GONE is on -Z, the side you
+  see while scraping). `Grip`, `Blade` (106, 0, 0.6): the contact point, +Z out, `Lanyard` (-8, 0, 0).
+- **Pry bar:** +X toward the claw, +Z = the claw's curl (the claw hooks back over the shank). `Grip`, `Claw` at the claw
+  tip: +X along the tip (the pull direction), +Z out of the curl, `Lanyard` (-10, 0, 0) at the split ring, +X out of the
+  chisel end.
+- **In first person** (targets from the brief, gameplay-coder sets them; the poses in render 23, camera space in UE cm,
+  X forward, Y right, Z up, of the `Grip` socket): mallet (40, 24, -40), +X toward (0.3, -0.1, 1.0) so the head stands above
+  the bottom right; rivet gun (30, 17, -27), barrel aimed at the point 80 cm out along the ray 8 deg below and right of the
+  crosshair; scraper (18, 26, -42), +X toward (105, 0, -22) so the blade sits under the crosshair; pry bar (33, 25, -17),
+  +X toward (1.0, -0.30, 0.10), +Z down so the claw points forward and down.
+- **Lanyard:** a 60 cm tether from the tool's `Lanyard` socket to the belt clip, drawn like the hose: six
+  `SM_Tool_LanyardCoil` segments, each from one point to the next, scaled along X to the span (10 cm unscaled; the coil
+  opens up when stretched). Both ends are on the axis, so segments chain end to end. Pivot at the start.
+- **Tool board** (stand-alone, not placed): pivot = the board's bottom centre on the wall, +X out of the wall, +Z up, +Y =
+  the reader's right (Blender; flip Y in Unreal). `Home_Mallet`, `Home_RivetGun`, `Home_Scraper`, `Home_PryBar`,
+  `Home_Wrench`: attach the tool's pivot to the socket with a zero relative transform. `Home_Wrench` is the second
+  `SM_Tool_Wrench` (F5 mesh, reused). `LanyardPeg_<Tool>`: the peg tip, +X out, where a racked tool's lanyard hangs. The
+  scraper's head hangs over the board's top right corner (by design: keep 15 cm clear above the board there). The board
+  needs 1.2 x 1.0 m of flat wall; place it in the hold beside the rear door once the redesign settles.
+- **Rivets:** `SM_ZoneOut_Rivet` is +X out (the kit's socket convention, not the brief's +Z), so it attaches to
+  `SM_Tool_HullPlate`'s `Rivet_1`..`Rivet_4` with no rotation. One per rivet done; hide them at Fixed.
+- **Riveted plate:** same pivot and axes as `SM_Tool_HullPlate` (the seat point, +X out of the front, +Z up the plate). At
+  Fixed, hide the plate prop and its rivets and show `SM_ZoneOut_RivetedPlate` at the prop's last world transform.
+  Seating rule (see `Docs/Gotchas.md`): `PlateSeat_Out` is +Z out, +X along the ship, so the plate's frame is
+  plate +X = socket +Z, plate +Z = world up projected on the face; not a zero relative transform.
+- **Banged out:** pivot = the plate's `Hole_Out` (+Z out, +X along the ship). Attach `SM_ZoneOut_BangedOut` to bent
+  plates and `_Flat` to `SM_ZoneOut_Plate_Intact_Flat`. The chalk OK reads with +Y up: on the port flank (where `Hole_Out`'s
+  +Y points down) attach with a 180 deg yaw about +Z. The facets follow the plate's real top facets (the socket floats
+  5 mm above the stripe), so use the zero offset.
+- **Junk sockets** (in the junk's own pivot frame, the bulkhead `SOCKET_Glass`): `PeelEdge` lies on the edge the scraper
+  lifts: +X into the piece, +Z out of the glass, +Y along the edge. Per stroke, turn the piece 10 deg about `PeelEdge`'s
+  +Y so that +X tips toward +Z (the far side lifts off the glass): `NewRelative = PeelEdge * Rot(10 deg) * PeelEdge^-1 *
+  OldRelative` (in UE a +10 Pitch in the socket frame; check that the piece rises away from the glass, render 24 shows
+  30 deg). `ScrapePoint` is the middle of the piece's outer face, +X out of the glass: `SFX_Scrape`, and `NS_JunkPeel` on
+  the third stroke. Tray: `PeelEdge` on a long edge; tape: at its lowest ribbon point; foil: on its edge furthest along
+  deck +Y.
+
+### Niagara systems (editor-operator builds them; specs in the brief section 20, F3 conventions: CPU, fixed bounds, no lights, no gravity)
+
+| System | Where | Emitters (meshes) |
+| --- | --- | --- |
+| `NS_RivetSparks` | the gun's `Muzzle`, the 1.5 s of each rivet | `Sparks`: `SM_FX_Spark` + `SM_FX_Spark_Orange` 50/50, 20/s, 120-260 cm/s in a 90 deg cone round `User.Normal` (the plate's), life 0.4 s, scale 1.2 to 0, max 10. `Pop` at the end: one `SM_FX_Spark` scale 3 for 0.08 s, 2 `SM_FX_Puff` at 40 cm/s. Cap 13 |
+| `NS_RivetDone` | the plate centre at Fixed | 10 `SM_FX_Puff_Light` round the plate's edge, 80 cm/s outward, scale 0.5 to 1.5 to 0 over 0.5 s; 8 sparks. Cap 18 |
+| `NS_MalletClang` | the mallet's `Face`, each hit | `Chips`: 3 `SM_FX_Shard` (Hull Cream, F3) + 3 `SM_FX_Shard_Slate`, 60-140 cm/s in a 120 deg cone out of the surface, spin 360 deg/s, life 0.8 s, shrink over the last 30 %. `Ring`: 4 `SM_FX_Puff_Light` flat on the surface, 50 cm/s out, life 0.4 s. `Star`: one `SM_FX_Spark` scale 2.5 for 0.06 s. Cap 11 |
+| `NS_JunkPeel` | the junk's `ScrapePoint`, third stroke | `Piece`: one particle with the junk's own mesh (`User.Mesh`, or one emitter per junk mesh), 150-250 cm/s off the glass, 30 % sideways, spin 90-180 deg/s, life 4 s, scale to 0 over the last 0.5 s. `Flakes`: 6 shards in the piece's colour, 60 cm/s, life 1 s: tray `SM_FX_Shard_Teal`, tape `_Walnut`, foil `_Regolith`. Cap 7 |
+| `NS_PryCreak` (Should) | the pried part while prying | 2/s `SM_FX_Shard_Slate`, 1/s `SM_FX_Puff`. Max 4. Waits for the redesigned thrusters |
+
+All shards and puffs stay on `MI_Palette` (not lamps); the sparks are lamps already (F3). `--set EVAJobs` turns on Used with
+Niagara Mesh Particles on `M_Toon_Master` (already on after a DamageZones run). Render 23 shows these as stills
+(rivet sparks and pop, rivet done, mallet clang, junk peel) on cream and on space.
+
+### Sounds (F6b rows of `Tools/Audio/synth_sfx.py`)
+
+`python Tools/Audio/synth_sfx.py MalletClang_01 MalletClang_02 MalletClang_03 PlateSnap MagClamps PlateBlownOff RivetGun
+RivetDone Scrape JunkPeel PryCreak LanyardBonk_01 LanyardBonk_02` writes the 13 WAVs to `Art/Audio/SFX/` and the rows,
+attenuation and volume to `Art/Audio/README.md`. `PryCreak` is the one loop (1 s, two pitch bends). Bolting reuses
+`SFX_WrenchRatchet` and `SFX_BoltClunk`. `PodClunk` and `DishClunk` wait for the redesign.
+
+### Departures from the brief
+
+- Mallet and pry bar pivots are on the Hi-Vis sleeve's centre (the hand): the brief's X are shifted +13 (mallet) and +19
+  (pry bar), so the brief's "pivot at 0" lands where the brief draws the sleeve.
+- `SM_ZoneOut_Rivet` is +X out (brief: +Z) so it fits `SM_Tool_HullPlate`'s `Rivet_n` sockets with no turn.
+- `SM_ZoneOut_RivetedPlate` drops the hull plate's rivet holes and mag pucks (the rivets cover the holes, the pucks face the
+  hull) to fit 650; the rivet heads are 10-sided.
+- `SM_ZoneOut_BangedOut_Flat` is extra: the flat flank plates need their own facets. The chalk OK sits on the orange stripe
+  beside the patch (chalk on Hull Cream is too faint).
+- The board's header is its own cream plate above the board, left of centre, because the scraper's head hangs over the top
+  right corner; the scraper rides across the top.
+- The pry bar lost 12 tris on its split ring (6-sided) to hit 400 exactly; the lanyard coil is 14 helix steps over 4 turns,
+  open ends (96).
+- Four coloured shard meshes (`SM_FX_Shard_Slate`, `_Teal`, `_Walnut`, `_Regolith`) instead of tinting one shard: the
+  palette material takes its colour from the UVs, so a Niagara colour can't recolour it.
+- Not built (the redesign): see the note at the top of this section. `NS_LeakOut` needs no new mesh (F3 streaks and sparks).
+
+### Import, build and placement (editor-operator, in order)
+
+1. In the open editor (Python console):
+   `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVAJobs`
+   It imports the 14 new meshes and re-imports `SM_Zone_Junk_Tray`, `_Tape` and `_Foil` in place (new sockets
+   `PeelEdge`, `ScrapePoint`; the meshes are unchanged). Read `import_report_EVAJobs.txt`: 17 meshes, every socket scale 1,
+   the junk meshes listing both new sockets, the board listing its ten sockets. The junk meshes are in `Lvl_CargoRun`: after
+   the re-import, don't save any stale copy over them.
+2. Import the 13 new WAVs from `Art/Audio/SFX` to `/Game/Audio/SFX` (Looping on PryCreak; attenuation and volume in
+   `Art/Audio/README.md`).
+3. Build `NS_RivetSparks`, `NS_RivetDone`, `NS_MalletClang` and `NS_JunkPeel` from the table above.
+4. Check (no level placement yet): drop `SM_Airlock_ToolBoard` in an empty test map, attach each tool to its `Home_<Tool>`
+   socket (and a second `SM_Tool_Wrench` to `Home_Wrench`), and compare with render 23's board shots: every tool inside its
+   halo, none touching another or the board. Open each tool in the mesh editor with Show Simple Collision and check the
+   UCX matches the table. Put a junk piece on the windshield and rotate it 30 deg about `PeelEdge` by hand: its far side
+   must lift off the glass (render 24, bottom right).
+5. Colour and grey screenshots of the board, the four tools in hand and a riveted plate for art-director.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 

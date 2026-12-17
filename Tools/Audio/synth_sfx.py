@@ -1518,6 +1518,119 @@ def s_adrift_buzzer(rng, n):
     return sat(mul(sq, g), 1.5)
 
 
+# --- F6b: outside jobs (Docs/Art/EVA_Brief.md "Sounds", F6b rows) -------------------------------
+
+def s_mallet_clang(rng, n):
+    # the mallet on the hull: a hard wooden knock into a big ringing steel "CLANG", pitch per variant
+    out = zeros(n)
+    k = rng.uniform(0.92, 1.08)
+    add_into(out, lp(burst(rng, ns(0.03), 0.004), 2500), 0, 0.8)
+    add_into(out, thump(ns(0.25), 190 * k, 110 * k, 0.015, 0.05), 0, 0.9)
+    add_into(out, modes(n, [k * f for f in (470, 1130, 1790, 2610, 3480)], [0.32, 0.22, 0.14, 0.09, 0.05],
+                        [0.6, 0.45, 0.3, 0.18, 0.1], bend=0.015), 0.002, 1.0)
+    return sat(out, 1.4)
+
+
+def s_plate_snap(rng, n):
+    # the hull plate snapping flush: a deep magnetic "THUNK" with a short metal buzz
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.03), 2100, 0.6, 0.006), 0, 0.6)
+    add_into(out, thump(n - ns(0.005), 120, 55, 0.02, 0.07), 0.005, 1.2)
+    add_into(out, modes(ns(0.3), [260, 640, 1150], [0.09, 0.05, 0.03], [0.5, 0.3, 0.12]), 0.005, 0.7)
+    m = ns(0.12)
+    add_into(out, mul(lp(osc(100.0, m, "square", max_harm=20), 900), env_perc(m, 0.002, 0.04)), 0.01, 0.25)
+    return sat(out, 1.3)
+
+
+def s_mag_clamps(rng, n):
+    # four magnet clamps biting one after another
+    out = zeros(n)
+    for j in range(4):
+        t = 0.02 + 0.12 * j + rng.uniform(-0.01, 0.01)
+        add_into(out, click(rng, ns(0.06), rng.uniform(1800, 2200), 1.0, 0.012), t, 0.8)
+        add_into(out, thump(ns(0.08), 220, 140, 0.01, 0.02), t, 0.5)
+    return out
+
+
+def s_plate_blown_off(rng, n):
+    # a hiss burst as the draft gets under it, then a "ploink" as it springs off
+    out = zeros(n)
+    m = ns(0.45)
+    add_into(out, hiss_shape(rng, m, 1500, env_gate(m, 0.01, 0.2, 0.24)), 0, 0.8)
+    b = ns(0.4)
+    f = [420.0 * (1.0 + 0.6 * math.exp(-i / SR / 0.04)) for i in range(b)]
+    add_into(out, mul(osc(f, b, "tri"), env_perc(b, 0.003, 0.09)), 0.18, 0.9)
+    add_into(out, modes(ns(0.4), [520, 1310, 2250], [0.12, 0.07, 0.04], [0.4, 0.25, 0.1]), 0.18, 0.6)
+    return sat(out, 1.2)
+
+
+def s_rivet_gun(rng, n):
+    # a battery motor whine "nnnng" spinning up, a rattling "brrrt", then the rivet's "POP"
+    out = zeros(n)
+    m = ns(1.25)
+    f = [180.0 + 520.0 * (1.0 - math.exp(-i / SR / 0.3)) for i in range(m)]
+    whine = lp(osc(f, m, "saw", max_harm=20), 2400)
+    add_into(out, mul(whine, env_gate(m, 0.05, 1.1, 0.1)), 0, 0.45)
+    r = ns(0.7)
+    add_into(out, mul(bp(noise(rng, r), 1400, 0.8), mul(gate_pulses(r, 1 / 28.0, 0.018, 0.003), env_gate(r, 0.03, 0.6, 0.07))), 0.5, 0.8)
+    t = 1.22
+    add_into(out, thump(ns(0.2), 260, 90, 0.01, 0.03), t, 1.2)
+    add_into(out, hp(burst(rng, ns(0.03), 0.004), 1800), t, 0.8)
+    add_into(out, modes(ns(0.25), [880, 2050, 3300], [0.06, 0.035, 0.02], [0.4, 0.25, 0.12]), t, 0.7)
+    return sat(out, 1.3)
+
+
+def s_rivet_done(rng, n):
+    # the last rivet: a satisfying clank and a cheery "ding" (C6 vibraphone over a fifth)
+    out = zeros(n)
+    add_into(out, thump(ns(0.25), 170, 80, 0.015, 0.05), 0, 0.9)
+    add_into(out, modes(ns(0.35), [380, 930, 1620], [0.1, 0.06, 0.035], [0.5, 0.3, 0.15]), 0, 0.8)
+    add_into(out, vibe_note(n - ns(0.12), 1046.5), 0.12, 0.6)
+    add_into(out, vibe_note(n - ns(0.12), 1568.0), 0.12, 0.3)
+    return out
+
+
+def s_scrape(rng, n):
+    # a rubber blade dragged over glass: a squeaky stick-slip "squeeeak" with a rising pitch
+    out = zeros(n)
+    m = ns(0.5)
+    f = [(900.0 + 500.0 * i / m) * (1.0 + 0.03 * math.sin(TAU * 23.0 * i / SR)) for i in range(m)]
+    sq = mul(osc(f, m, "saw", max_harm=12), gate_pulses(m, 1 / 45.0, 0.016, 0.003))
+    add_into(out, mul(bp(sq, 1700, 0.9), env_gate(m, 0.03, 0.38, 0.09)), 0.02, 1.0)
+    add_into(out, mul(bp(noise(rng, m), 3200, 1.0), env_gate(m, 0.03, 0.38, 0.09)), 0.02, 0.2)
+    return out
+
+
+def s_junk_peel(rng, n):
+    # a sticky "thwip", then a fading tumble "whup-whup-whup"
+    out = zeros(n)
+    w = ns(0.12)
+    add_into(out, mul(bp(noise(rng, w), lambda t: 600 + 18000 * t, 2.0), env_gate(w, 0.005, 0.05, 0.06)), 0, 1.0)
+    add_into(out, click(rng, ns(0.03), 1500, 0.6, 0.008), 0.0, 0.5)
+    for j in range(4):
+        m = ns(0.08)
+        add_into(out, mul(bp(noise(rng, m), 500 + 80 * j, 1.5), env_gate(m, 0.02, 0.02, 0.04)), 0.14 + 0.1 * j, 0.7 * (0.65 ** j))
+    return out
+
+
+def s_pry_creak(rng, n):
+    # metal groaning while bent back: a slow creak whose pitch bends up and down twice a second
+    # (two whole wobble cycles per 1 s loop, so the loop crossfades clean)
+    f = [150.0 * (1.0 + 0.18 * math.sin(TAU * 2.0 * i / SR) + 0.02 * math.sin(TAU * 13.0 * i / SR)) for i in range(n)]
+    x = bp(osc(f, n, "saw"), 420, 0.8)
+    grit = mul(bp(noise(rng, n), 2600, 1.2), [0.5 + 0.5 * math.sin(TAU * 2.0 * i / SR + 1.0) for i in range(n)])
+    return sat([a + 0.25 * b for a, b in zip(x, grit)], 1.4)
+
+
+def s_lanyard_bonk(rng, n):
+    # a dangling tool bonking the hull: a small hollow "tonk"
+    out = zeros(n)
+    k = rng.uniform(0.9, 1.15)
+    add_into(out, thump(ns(0.2), 320 * k, 230 * k, 0.01, 0.035), 0, 0.9)
+    add_into(out, modes(ns(0.25), [610 * k, 1490 * k], [0.06, 0.03], [0.4, 0.15]), 0, 0.6)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -1825,6 +1938,43 @@ SOUNDS = [
     ("AdriftBuzzer", s_adrift_buzzer, 1.0, True, 0.0,
      'A rasping, cheery two-tone buzzer, 1 s cycle, in step with the ADRIFT lamp',
      "`SFX_AdriftBuzzer` (EVA C++, Source/ToTheMoon/EVA): looping at the console's `CrewBar` while anyone is adrift; set Looping. ATT_SFX_Medium"),
+    # F6b: outside jobs (PodClunk and DishClunk wait for the ship redesign: the pods and the dish change)
+    ("MalletClang_01", s_mallet_clang, 0.6, False, 0.1,
+     "The mallet on the hull: a wooden knock into a big ringing 'CLANG', variant 1 of 3",
+     "Slot to add: at the mallet's `Face` on each hit (random variant). ATT_SFX_Medium (contact for the swinger)"),
+    ("MalletClang_02", s_mallet_clang, 0.6, False, 0.1,
+     'The mallet, variant 2 of 3', 'as above'),
+    ("MalletClang_03", s_mallet_clang, 0.6, False, 0.1,
+     'The mallet, variant 3 of 3', 'as above'),
+    ("PlateSnap", s_plate_snap, 0.4, False, 0.08,
+     "The hull plate snapping flush: a deep magnetic 'THUNK'",
+     'Slot to add: at `PlateSeat_Out` when the plate snaps. ATT_SFX_Medium'),
+    ("MagClamps", s_mag_clamps, 0.6, False, 0.08,
+     "Four magnet clamps biting one after another, 'clack-clack-clack-clack'",
+     'Slot to add: at the plate when solo mode holds it (2 s). ATT_SFX_Small'),
+    ("PlateBlownOff", s_plate_blown_off, 0.8, False, 0.12,
+     "A hiss burst and a 'ploink' as the draft throws the plate off a holed zone",
+     'Slot to add: at the plate when it fails to seat. ATT_SFX_Medium'),
+    ("RivetGun", s_rivet_gun, 1.5, False, 0.1,
+     "A rivet: a battery motor whine 'nnnng', a rattling 'brrrt', a final 'POP' at 1.22 s",
+     "Slot to add: at the gun's `Muzzle` for each 1.5 s rivet. ATT_SFX_Medium (contact for the holder)"),
+    ("RivetDone", s_rivet_done, 0.8, False, 0.15,
+     "The last rivet: a satisfying clank and a cheery 'ding'",
+     'Slot to add: at the plate at Fixed. ATT_SFX_Medium'),
+    ("Scrape", s_scrape, 0.6, False, 0.08,
+     "A rubber blade dragged over glass: a squeaky 'squeeeak'",
+     "Slot to add: at the junk piece's `ScrapePoint` on each stroke. ATT_SFX_Small (contact)"),
+    ("JunkPeel", s_junk_peel, 0.6, False, 0.1,
+     "A sticky 'thwip' and a fading tumble 'whup-whup-whup'",
+     'Slot to add: at `ScrapePoint` on the third stroke. ATT_SFX_Small'),
+    ("PryCreak", s_pry_creak, 1.0, True, 0.0,
+     'Metal groaning while bent back: a slow creak with pitch bends (two per loop)',
+     'Slot to add: looping at the pried part while pried; set Looping. ATT_SFX_Medium'),
+    ("LanyardBonk_01", s_lanyard_bonk, 0.3, False, 0.06,
+     "A dangling tool bonking the hull: a hollow 'tonk', variant 1 of 2",
+     'Slot to add: at the tool when its dangle hits the hull (at most every 0.4 s). ATT_SFX_Small'),
+    ("LanyardBonk_02", s_lanyard_bonk, 0.3, False, 0.06,
+     'A dangling tool, variant 2 of 2', 'as above'),
 ]
 
 
@@ -1920,10 +2070,12 @@ def write_readme():
         "  `PlaySoundAtLocation`. Make three Sound Attenuation assets and set them on the waves (or cues):",
         "  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe, ScopePing, ScopeStatic;",
         "    F5: BoxSparks, PlugWhistle, CorkWhistle, MagnetClack, WeldCrackle_01-04, TapeRip_01-03, TapeFlutter, WrenchRatchet, FuseClick, BoltClunk, ExtinguisherEmpty, FoamSplat;",
-        "    F6: AirlockBuzz, ClipOn, ReelRatchet, ReelPayout, ReelLever, SelfReel, RailGrab, RailHands, PuffJet_01-03, PushOff, HullBump, CrewOutBlip).",
+        "    F6: AirlockBuzz, ClipOn, ReelRatchet, ReelPayout, ReelLever, SelfReel, RailGrab, RailHands, PuffJet_01-03, PushOff, HullBump, CrewOutBlip;",
+        "    F6b: MagClamps, Scrape, JunkPeel, LanyardBonk_01-02).",
         "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;",
         "    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard;",
-        "    F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer).",
+        "    F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer;",
+        "    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak).",
         "    PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.",
         "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;",
         "    F6: CycleOut, CycleIn, HatchOpen, HatchClose).",
@@ -1941,6 +2093,7 @@ def write_readme():
         "  F5: LeakHiss 0.5, FireCrackle 0.6 (times the fire's size), BoxSparks 0.5, PlugWhistle 0.3, CorkWhistle 0.3, WeldBuzz 0.45,",
         "  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7;",
         "  F6: CycleOut and CycleIn 0.7, ReelRatchet 0.4, ReelPayout 0.3, SelfReel 0.4, RailHands 0.3, SuitBreath 0.25, AdriftBuzzer 0.4;",
+        "  F6b: RivetGun 0.6, Scrape 0.5, PryCreak 0.5, LanyardBonk 0.6;",
         "  everything else 1.0.",
         "  Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the",
         "  zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.",
@@ -1950,6 +2103,7 @@ def write_readme():
         "  a low-pass (about 800 Hz) at -12 dB, except contact sounds (marked contact above: their tool, rail, suit, the hull under",
         "  their hands), which play at full level through a softer low-pass (about 3 kHz). Two Sound Classes (`SFX_World`,",
         "  `SFX_Contact`) and a Sound Mix pushed while outside do it. PuffJet_01-03 and RadioCrackle_01-03 are random variants.",
+        "  F6b: MalletClang_01-03 and LanyardBonk_01-02 are random variants too (`SC_MalletClang`, `SC_LanyardBonk`).",
         "- **Sound Class.** Put all of them in an `SFX` Sound Class (and later a Sound Mix) so a volume slider can reach them.",
         "- **PA lines (F5, Docs/ShipFlightDamage_Plan.md F5.11).** Until Gibby's voice is decided (ArtStyle open question 14),",
         "  each plays SFX_PAChime, then shows the line as a subtitle:",

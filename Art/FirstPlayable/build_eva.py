@@ -2405,7 +2405,7 @@ def _evj_pry_bar():
     bmesh.ops.convex_hull(cb, input=[cb.verts.new(p) for p in cp])
     bmesh.ops.recalc_face_normals(cb, faces=cb.faces)
     a.add(cb, 'ChromeTrim', sil='chisel', **FLAT)
-    a.add(bm_torus(0.021, 0.0015, 8, 3), 'ChromeTrim', mat=T(-0.10, 0, 0) @ LX)
+    a.add(bm_torus(0.021, 0.0015, 6, 3), 'ChromeTrim', mat=T(-0.10, 0, 0) @ LX)   # 6 x 3: the 400 budget
     a.add(bm_torus(0.005, 0.0012, 4, 3), 'ChromeTrim', mat=T(-0.10, 0, -0.026) @ R(90, 0, 0))
     a.add(bm_box(0.06, 0.003, 0.035), 'HullCream', (-0.10, 0, -0.049), sil='tag')
     TG = sock_xz(Vector((-0.10, -0.0016, -0.049)), (1, 0, 0), (0, -1, 0))
@@ -2567,7 +2567,7 @@ def _evj_rivet_decals():
     facets = [[cc, ol[2 * k], ol[2 * k + 1], ol[(2 * k + 2) % 10]] for k in range(5)]
     ring = [(0.25 * (0.96 + 0.10 * t) * math.cos(math.radians(30 + 345 * t)) + 0.006 * math.sin(9 * t),
              0.19 * (0.96 + 0.10 * t) * math.sin(math.radians(30 + 345 * t))) for t in [i / 26 for i in range(27)]]
-    tick = [(0.405, 0.170), (0.420, 0.150), (0.455, 0.205)]
+    tick = [(0.405, -0.005), (0.420, -0.025), (0.455, 0.030)]       # on the orange stripe (chalk on cream is too faint)
     for nm, bend, where in (('SM_ZoneOut_BangedOut', HR, 'the wall zones (bent to the r 220 hull)'),
                             ('SM_ZoneOut_BangedOut_Flat', None, 'the engine bay (flat)')):
         a = Asset(nm, f'Banged-out dent (zone Fixed by the mallet), for {where}: five flat, slightly irregular Station Panel facets 1 mm proud in a 40 x 28 patch round Hole_Out with 3 mm seams between them (the planished look, no depth), a Regolith chalk loop round them (25 x 19, 1.2 wide, drawn past its start so it does not close) and a chalk OK and a tick (cap 6) beside it. Follows the plate\'s top facets exactly. Pivot = the plate\'s Hole_Out: +Z out, +X along the ship; the chalk reads with +Y up (on port-side plates, whose Hole_Out +Y points down, attach with relative yaw 180 about +Z). Shown with the zone\'s _Intact plate. No collision.', nocol=True)
@@ -2576,7 +2576,7 @@ def _evj_rivet_decals():
         evj_on_plate(a, bm_flat_polys(stroke(ring, 0.012), 0.0016), 'Regolith', bend)
         tb = bm_text('OK', 0.06, None, 1)
         for v in tb.verts:
-            v.co = Vector((v.co.x + 0.345, v.co.y + 0.175, 0.0016))
+            v.co = Vector((v.co.x + 0.345, v.co.y, 0.0016))
         evj_on_plate(a, tb, 'Regolith', bend)
         evj_on_plate(a, bm_flat_polys(stroke(tick, 0.012), 0.0016), 'Regolith', bend)
 
@@ -2728,7 +2728,7 @@ def evj_fx_sets(B, cam, rng):
     P4 = B @ T(4.2, 0, 0)
     pv_mesh(f'pv_ej_glass{B.translation.y:.0f}', [(bm_box(0.8, 0.01, 0.6), 'DeepSpaceGlass', P4 @ T(0, 0.02, 0))])
     JC = JT @ T(0, 0, -0.011)
-    inst('SM_Zone_Junk_Tray', P4 @ T(0.05, -0.32, 0.08) @ R(40, 25, 70) @ R(0, 0, -90) @ JC.inverted())
+    inst('SM_Zone_Junk_Tray', P4 @ T(0.05, -0.32, 0.08) @ R(25, 15, 30) @ R(0, 0, -90) @ JC.inverted())
     for k in range(6):
         inst('SM_FX_Shard_Teal', P4 @ T(rng.uniform(-0.2, 0.25), rng.uniform(-0.25, -0.05), rng.uniform(-0.2, 0.2))
              @ R(rng.uniform(0, 360), rng.uniform(0, 360), 0) @ scl(1.2))
@@ -2768,12 +2768,12 @@ def evj_previews():
     PL = R(90, 0, 0)
     inst('SM_ZoneOut_Plate_Intact', T(EVX, EY + 24, 1.2) @ PL)
     inst('SM_ZoneOut_RivetedPlate', T(EVX, EY + 24, 1.2) @ PL @ T(0, 0, 0.015) @ sock_xz(Vector(), (0, 0, 1), (0, 1, 0)))
-    inst('SM_ZoneOut_Plate_Intact', T(EVX + 1.6, EY + 24, 1.2) @ PL)
-    inst('SM_ZoneOut_BangedOut', T(EVX + 1.6, EY + 24, 1.2) @ PL @ T(0, 0, 0.015))
-    inst('SM_ZoneOut_Plate_Intact_Flat', T(EVX + 3.2, EY + 24, 1.2) @ PL)
-    inst('SM_ZoneOut_BangedOut_Flat', T(EVX + 3.2, EY + 24, 1.2) @ PL @ T(0, 0, 0.015))
-    HPm = T(EVX + 4.8, EY + 24, 1.2) @ PL @ T(0, 0, 0.015) @ sock_xz(Vector(), (0, 0, 1), (0, 1, 0))
-    inst('SM_ZoneOut_Plate_Intact', T(EVX + 4.8, EY + 24, 1.2) @ PL)
+    inst('SM_ZoneOut_Plate_Intact', T(EVX + 2.0, EY + 24, 1.2) @ PL)
+    inst('SM_ZoneOut_BangedOut', T(EVX + 2.0, EY + 24, 1.2) @ PL @ T(0, 0, 0.015))
+    inst('SM_ZoneOut_Plate_Intact_Flat', T(EVX + 4.0, EY + 24, 1.2) @ PL)
+    inst('SM_ZoneOut_BangedOut_Flat', T(EVX + 4.0, EY + 24, 1.2) @ PL @ T(0, 0, 0.015))
+    HPm = T(EVX + 6.0, EY + 24, 1.2) @ PL @ T(0, 0, 0.015) @ sock_xz(Vector(), (0, 0, 1), (0, 1, 0))
+    inst('SM_ZoneOut_Plate_Intact', T(EVX + 6.0, EY + 24, 1.2) @ PL)
     inst('SM_Tool_HullPlate', HPm)
     for r_ in (1, 2):
         inst('SM_ZoneOut_Rivet', HPm @ esk('SM_Tool_HullPlate', f'Rivet_{r_}'))
@@ -2800,23 +2800,24 @@ def evj_previews():
     JTW = SHIP @ T(GLASS_X, 0, 0)
     for nm in ('SM_Zone_Junk_Tray', 'SM_Zone_Junk_Tape', 'SM_Zone_Junk_Foil', 'SM_FlightDeck_WindshieldGlass'):
         inst(nm, JTW)
+    evj_card('pv_ej_cabmask', (0.02, 2.8, 1.4), tuple(JTW @ Vector((-0.40, 0, 1.48))), 'DeepSpace')   # no flight deck at SHIP
     EVJ['scene'] = evj_take(start)
     E1 = seat + nrm * 0.85 + Vector((0, 0, 0.12))
     E3 = hole3 + nrm * 0.80 + Vector((0, 0, 0.10))
     tray = (JTW @ JT @ Vector((0, 0, -0.022)))
     E2 = SHIP @ Vector((13.45, -0.30, 1.95))
     EVJ['views'] = {'mallet': view_frame(E1, seat), 'gun': view_frame(E3, hole3), 'scraper': view_frame(E2, tray),
-                    'prybar': view_frame(E1, seat + Vector((0, 0, -0.25)))}
+                    'prybar': view_frame(E1, seat)}
     EVJ['hand'] = {}
     V = EVJ['views']['mallet']
     inst('SM_Tool_Mallet', V @ evj_fr((0.40, -0.24, -0.40), (0.3, 0.1, 1.0), (0.3, 1.0, 0.0)))
     EVJ['hand']['mallet'] = evj_take(start | {o.name for o in EJC.objects})
     V = EVJ['views']['gun']
     d = Vector((1, -math.tan(math.radians(8)), -math.tan(math.radians(8)))).normalized()
-    Mz = d * 0.62
-    Rg = evj_fr((0, 0, 0), d, (0, 0, 1))
-    G = Mz - Rg.to_3x3() @ Vector((RG_MUZZLE, 0, RG_Z))
-    inst('SM_Tool_RivetGun', V @ evj_fr(G, d, (0, 0, 1)))
+    G = Vector((0.30, -0.17, -0.27))                       # the grip, bottom right
+    aim = d * 0.80                                         # the muzzle's target on the 8 deg ray, at the plate
+    Xg = (aim - G - Vector((0, 0, RG_Z))).normalized()      # barrel axis through the target (the axis is RG_Z above the grip)
+    inst('SM_Tool_RivetGun', V @ evj_fr(G, Xg, (0, 0, 1)))
     rng = __import__('random').Random(78)
     cam = V.translation
     for k in range(10):
@@ -2830,7 +2831,7 @@ def evj_previews():
     inst('SM_Tool_Scraper', V @ evj_fr(Gs, Bs - Gs, (1, 0, 0.4)))
     EVJ['hand']['scraper'] = evj_take(start | {o.name for o in EJC.objects})
     V = EVJ['views']['prybar']
-    inst('SM_Tool_PryBar', V @ evj_fr((0.32, -0.22, -0.32), (1.0, 0.18, 0.12), (0, 0, -1)))
+    inst('SM_Tool_PryBar', V @ evj_fr((0.33, -0.25, -0.17), (1.0, 0.30, 0.10), (0, 0, -1)))
     EVJ['hand']['prybar'] = evj_take(start | {o.name for o in EJC.objects})
     for objs in list(EVJ['hand'].values()) + [EVJ['scene']]:
         for o in objs:
@@ -2852,6 +2853,7 @@ def evj_renders():
         for x_ in (0.0, 2.0):
             lamp(f'EJBench{y_}_{x_}', (EVX + x_, y_ - 1.6, 2.2), 90)
     lamp('EJFxCream', (EVX + 2.1, EY + 16 - 2.0, 2.4), 260)
+    lamp('EJFxSpace', (EVX + 2.1, EY + 19 - 1.2, 2.4), 200)
     lamp('EJDecals', (EVX + 2.4, EY + 24 - 2.5, 2.6), 300)
     lamp('EJJunk', (EVX + 1.4, EY + 28 - 2.0, 2.4), 200)
 
@@ -2879,10 +2881,12 @@ def evj_renders():
     for k in range(2):                                                          # board full, board empty
         es((EVX + 3.0 * k, EY - 2.6, 1.60), (EVX + 3.0 * k, EY, 1.52), 40)
     es((EVX + 0.45, EY - 1.1, 1.35), (EVX + 0.2, EY, 1.45), 28)                # board close: the halos round the tools
-    es((EVX + 1.0, EY + 6 - 4.2, 1.2), (EVX + 1.0, EY + 6, 0.55), 30)          # bench, 3/4
-    es((EVX + 1.0, EY + 9 - 8.0, 0.6), (EVX + 1.0, EY + 9, 0.6), 35, ortho=2.9)   # side-on, one scale
-    es((EVX + 1.75, EY + 12 - 8.0, 1.15), (EVX + 1.75, EY + 12, 1.15), 35, ortho=4.0)   # silhouettes: side / top / end
+    es((EVX + 1.0, EY + 6 - 2.9, 1.0), (EVX + 1.0, EY + 6, 0.48), 30)          # bench, 3/4
+    es((EVX + 1.0, EY + 9 - 1.4, 0.6), (EVX + 1.0, EY + 9, 0.6), 35, ortho=2.9)   # side-on, one scale
+    es((EVX + 1.75, EY + 12 - 1.4, 1.15), (EVX + 1.75, EY + 12, 1.15), 35, ortho=4.0)   # silhouettes: side / top / end
     EVC.hide_render = False
+    for k_, V in EVJ['views'].items():                                         # a helmet lamp per view (preview only)
+        lamp(f'EJHelmet_{k_}', tuple(V @ Vector((0.0, 0.25, 0.30))), 60)
     for k_, objs in list(EVJ['hand'].items()):
         for o in objs + EVJ['scene']:
             o.hide_render = False
@@ -2894,14 +2898,15 @@ def evj_renders():
             o.hide_render = True
     EVC.hide_render = True
     for y_ in (EY + 16, EY + 19):                                               # effects on cream, on space
-        es((EVX + 2.1, y_ - 6.0, 1.2), (EVX + 2.1, y_, 1.2), 35, ortho=5.4)
+        for xc in (0.7, 3.5):
+            es((EVX + xc, y_ - 1.4, 1.2), (EVX + xc, y_, 1.2), 35, ortho=2.9)
     contact_sheet(tiles, 3, '23_EVA_Tools.png', '23_EVA_Tools_Gray.png')
     # ---- 24: the decal set and the junk sockets
     tiles = []
-    es((EVX + 0.7, EY + 24 - 2.2, 1.6), (EVX, EY + 24, 1.2), 30)               # riveted plate on the intact plate
-    for x_ in (1.6, 3.2):                                                       # banged out (bent, flat)
-        es((EVX + x_ + 0.5, EY + 24 - 2.0, 1.7), (EVX + x_, EY + 24, 1.2), 30)
-    es((EVX + 5.3, EY + 24 - 1.5, 1.5), (EVX + 4.8, EY + 24, 1.2), 30)          # the hull plate seated, two rivets
+    es((EVX + 0.6, EY + 24 - 2.0, 1.55), (EVX, EY + 24, 1.2), 35)              # riveted plate on the intact plate
+    for x_ in (2.0, 4.0):                                                       # banged out (bent, flat)
+        es((EVX + x_ + 0.45, EY + 24 - 1.9, 1.6), (EVX + x_, EY + 24, 1.2), 35)
+    es((EVX + 6.5, EY + 24 - 1.6, 1.5), (EVX + 6.0, EY + 24, 1.2), 32)          # the hull plate seated, two rivets
     for k in range(2):                                                          # junk at rest / lifted 30 (3 strokes)
         es((EVX + 2.8 * k - 0.15, EY + 28 - 2.6, 1.55), (EVX + 2.8 * k - 0.15, EY + 28, 1.42), 32)
     contact_sheet(tiles, 3, '24_EVA_JobDecals.png', '24_EVA_JobDecals_Gray.png')

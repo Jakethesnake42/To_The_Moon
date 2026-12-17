@@ -12,6 +12,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set InsideRepairs
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVA
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVAJobs
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -146,6 +147,17 @@ SETS = {
         # the flight deck: the crew bar and its lamps; re-import the console (new CrewBar socket)
         'SM_FlightDeck_CrewBar', 'SM_FlightDeck_CrewLamp_Off', 'SM_FlightDeck_CrewLamp_On',
         'SM_FlightDeck_AdriftLamp_Off', 'SM_FlightDeck_AdriftLamp_On', 'SM_FlightDeck_Console',
+    ],
+    'EVAJobs': [
+        # F6b: the outside tools and their board (stand-alone: not placed yet, the ship layout is being redesigned)
+        'SM_Tool_Mallet', 'SM_Tool_RivetGun', 'SM_Tool_Scraper', 'SM_Tool_PryBar', 'SM_Tool_LanyardCoil',
+        'SM_Airlock_ToolBoard',
+        # the Fixed-zone decals and the rivet
+        'SM_ZoneOut_Rivet', 'SM_ZoneOut_RivetedPlate', 'SM_ZoneOut_BangedOut', 'SM_ZoneOut_BangedOut_Flat',
+        # effect shards (Niagara mesh particles)
+        'SM_FX_Shard_Slate', 'SM_FX_Shard_Teal', 'SM_FX_Shard_Walnut', 'SM_FX_Shard_Regolith',
+        # re-import the F3 nose junk (new PeelEdge and ScrapePoint sockets; mesh unchanged)
+        'SM_Zone_Junk_Tray', 'SM_Zone_Junk_Tape', 'SM_Zone_Junk_Foil',
     ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
@@ -433,7 +445,7 @@ else:
 if not eal.does_asset_exist(MAT_DIR + '/MI_Palette_Lamp'):
     log.append('NOTE MI_Palette_Lamp missing: lamps use MI_Palette (run --set FlightDeck first)')
 
-if ONLY_SET in (None, 'DamageZones', 'InsideRepairs'):
+if ONLY_SET in (None, 'DamageZones', 'InsideRepairs', 'EVAJobs'):
     # F3 / F5: the particle shapes (SM_FX_*) are Niagara mesh particles. The usage flag must be saved on the parent material
     # or a cooked build draws them with the default material (the editor only sets it on the fly).
     _m = unreal.load_asset(MAT_DIR + '/M_Toon_Master')
