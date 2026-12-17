@@ -1,0 +1,415 @@
+# Ship layout rebuild (Docs/ShipLayout_Plan.md, Art/FirstPlayable/README.md "Ship layout" placement map,
+# Docs/Art/ShipLayout_Brief.md section 13). Run in the editor on a ship level (Lvl_CargoRun, Lvl_PassengerRun):
+#   Tools/Tests/bridge_runpy.sh Tools/Tests/eva/layout_place.py 300
+# Idempotent: the shell (SL_*), the exterior meshes (EVA_* static mesh actors) and the rails (EVA_Rail_*) are deleted and
+# placed again; the gameplay actors (airlock, controls, reels, D-rings, lockers, zones, console, seats, door) are found by
+# label and moved, or spawned when missing. Retired pieces (old hold segments and bulkheads, side airlock room, blister,
+# nose, nozzle, nose bulkhead) are deleted. Does not save.
+# HF (hull frame, cm, +X nose, +Y starboard, floor = 0) -> world: (HF Y, -400 - HF X, HF Z + 35), yaw -90.
+import csv, math
+import unreal
+
+ROOT = 'C:/Users/Mulli/Projects/To_the_Moon'
+KIT = '/Game/Art/FirstPlayable/Meshes/'
+eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+V = unreal.Vector
+ML = unreal.MathLibrary
+LOG = []
+
+
+def R(pitch=0.0, yaw=0.0, roll=0.0):
+    return unreal.Rotator(roll=roll, pitch=pitch, yaw=yaw)
+
+
+def TF(loc=(0, 0, 0), rot=None, scale=(1, 1, 1)):
+    return unreal.Transform(V(*loc), rot or R(), V(*scale))
+
+
+def compose(child, parent):
+    return ML.compose_transforms(child, parent)
+
+
+def rzx(z, x):
+    return ML.make_rot_from_zx(V(*z), V(*x))
+
+
+HF = TF((0, -400, 35), R(yaw=-90))
+
+
+def at_hf(x, y, z, rot=None, scale=(1, 1, 1)):
+    return compose(TF((x, y, z), rot, scale), HF)
+
+
+def mesh(n):
+    m = unreal.load_asset(KIT + n)
+    if m is None:
+        raise RuntimeError('missing mesh ' + n)
+    return m
+
+
+def sock(meshname, s):
+    so = mesh(meshname).find_socket(s)
+    if so is None:
+        raise RuntimeError('no socket %s on %s' % (s, meshname))
+    return TF((so.relative_location.x, so.relative_location.y, so.relative_location.z), so.relative_rotation)
+
+
+def on(meshname, s, parent):
+    return compose(sock(meshname, s), parent)
+
+
+def acts():
+    return {a.get_actor_label(): a for a in eas.get_all_level_actors()}
+
+
+def finish(a, label, folder, world):
+    a.set_actor_label(label)
+    a.set_folder_path(folder)
+    a.set_actor_transform(world, False, False)
+    return a
+
+
+def place_mesh(name, world, label, folder):
+    a = eas.spawn_actor_from_object(mesh(name), world.translation, world.rotation.rotator())
+    a.static_mesh_component.set_mobility(unreal.ComponentMobility.STATIC)
+    LOG.append('mesh %-30s %s' % (label, name))
+    return finish(a, label, folder, world)
+
+
+def get_or_spawn(cls, label, folder, world):
+    a = acts().get(label)
+    if a is None or not isinstance(a, cls):
+        if a is not None:
+            eas.destroy_actor(a)
+        a = eas.spawn_actor_from_class(cls, world.translation, world.rotation.rotator())
+        LOG.append('spawned %s (%s)' % (label, cls.__name__))
+    else:
+        LOG.append('moved   %s' % label)
+    return finish(a, label, folder, world)
+
+
+def move(label, world, folder=None):
+    a = acts().get(label)
+    if a is None:
+        LOG.append('MISSING %s (not moved)' % label)
+        return None
+    a.set_actor_transform(world, False, False)
+    if folder:
+        a.set_folder_path(folder)
+    LOG.append('moved   %s' % label)
+    return a
+
+
+# ---- 1. clear: my previous run, and the retired pieces
+RETIRED = ('Hold_Segment_1', 'Hold_Segment_2', 'Hold_Segment_3', 'Hold_Bulkhead_Dock', 'FD_NoseBulkhead',
+           'EVA_Airlock_Room')
+gone = []
+for l, a in acts().items():
+    mine = l.startswith('SL_') or l.startswith('EVA_Rail_') or (l.startswith('EVA_') and isinstance(a, unreal.StaticMeshActor))
+    if mine or l in RETIRED:
+        gone.append(l)
+if len(gone) > 60:
+    raise RuntimeError('would delete %d actors: stop and report' % len(gone))
+for l in gone:
+    eas.destroy_actor(acts()[l])
+LOG.append('deleted %d: %s' % (len(gone), ', '.join(sorted(gone))))
+
+# ---- 2. the shell
+for i, x in enumerate((0, 400, 800)):
+    place_mesh('SM_Ship_HoldSegment', at_hf(x, 0, 0), 'SL_HoldSegment_%d' % (i + 1), 'Ship/Hold')
+place_mesh('SM_Ship_AftBulkhead', TF((0, -415, 35), R(yaw=90)), 'SL_AftBulkhead', 'Ship/Hold')
+bA = place_mesh('SM_Ship_BulkheadA', at_hf(1200, 0, 0), 'SL_BulkheadA', 'Ship/Cabin').get_actor_transform()
+place_mesh('SM_Ship_CabinSegment', at_hf(1200, 0, 0), 'SL_CabinSegment', 'Ship/Cabin')
+for i, x in enumerate((1400, 1600)):
+    place_mesh('SM_Ship_CabinSegment_Twin', at_hf(x, 0, 0), 'SL_CabinTwin_%d' % (i + 1), 'Ship/Cabin')
+bB = place_mesh('SM_Ship_BulkheadB', at_hf(1800, 0, 0), 'SL_BulkheadB', 'Ship/Cabin').get_actor_transform()
+place_mesh('SM_Cabin_CeilingHatch', at_hf(1500, 0, 342, R(roll=180)), 'SL_CeilingHatch', 'Ship/Cabin')
+shell_a = place_mesh('SM_Ship_CockpitShell', at_hf(1815, 0, 0), 'SL_CockpitShell', 'Ship/Cockpit')
+shell = shell_a.get_actor_transform()
+mount_a = place_mesh('SM_HullBoard_RoofMount', on('SM_Ship_CockpitShell', 'BoardMount', shell), 'SL_BoardRoofMount', 'Ship/Cockpit')
+glass = on('SM_Ship_CockpitShell', 'Glass', shell)
+console_w = on('SM_Ship_CockpitShell', 'Console', shell)
+
+# ---- 3. the exterior (EVA_ labels: eva_reach.py reads them)
+for n in ('SM_ShipExt_Hull', 'SM_ShipExt_NoseCone', 'SM_ShipExt_Wing', 'SM_ShipExt_RearDoorRing'):
+    place_mesh(n, HF, 'EVA_' + n[3:], 'Exterior')
+ring = acts()['EVA_ShipExt_RearDoorRing']
+place_mesh('SM_ShipExt_Fin', at_hf(0, 0, 10), 'EVA_ShipExt_Fin', 'Exterior')
+mast = place_mesh('SM_ShipExt_AntennaMast', at_hf(450, 0, 370), 'EVA_ShipExt_AntennaMast', 'Exterior').get_actor_transform()
+place_mesh('SM_Antenna_Dish', on('SM_ShipExt_AntennaMast', 'DishSeat', mast), 'EVA_Antenna_Dish', 'Exterior')
+place_mesh('SM_ShipExt_PillboxCap', at_hf(1500, 0, 370), 'EVA_ShipExt_PillboxCap', 'Exterior')
+for side, letter, y, sy in (('Port', 'P', -310, 1), ('Starboard', 'S', 310, -1)):
+    root = at_hf(178, y, 66.5, None, (1, sy, 1))   # README placement fix: world (-+310, -578, 101.5), pod X -2..238
+    place_mesh('SM_ThrusterPod_Root', root, 'EVA_Pod_Root_' + side, 'Exterior')
+    tip = compose(sock('SM_ThrusterPod_Root', 'Kink'), root)
+    place_mesh('SM_ThrusterPod_Tip', tip, 'EVA_Pod_Tip_' + side, 'Exterior')
+    let = compose(compose(TF((0, 0, 0), None, (1, sy, 1)), sock('SM_ThrusterPod_Tip', 'Letter')), tip)
+    place_mesh('SM_ThrusterPod_Letter_' + letter, let, 'EVA_Pod_Letter_' + letter, 'Exterior')
+for k in ('CabinPort', 'CabinStarboard', 'Hold'):
+    w = on('SM_ShipExt_Hull', 'Zone_%s_Out' % k, HF)
+    a = place_mesh('SM_ZoneOut_Plate_Intact', w, 'EVA_ZonePlate_' + k, 'Exterior')
+    LOG.append('   %s plate +Z %s' % (k, a.get_actor_up_vector()))
+place_mesh('SM_ZoneOut_Plate_Intact_Flat', at_hf(-10, 158, 120, rzx((-1, 0, 0), (0, 0, 1))), 'EVA_ZonePlate_EngineBay', 'Exterior')
+
+# ---- 4. the cockpit
+console = move('FD_Console', console_w, 'Ship/Cockpit')
+move('FD_WindshieldGlass', glass, 'Ship/Cockpit')
+ret = move('FD_DockReticle', glass, 'Ship/Cockpit')
+if ret:
+    ret.set_actor_hidden_in_game(True)
+    ret.set_is_temporarily_hidden_in_editor(False)
+copilot = get_or_spawn(unreal.CopilotSeat, 'FD_CopilotSeat', 'Ship/Cockpit', on('SM_FlightDeck_Console', 'CopilotSeat', console_w))
+console.set_editor_property('linked_copilot_seat', copilot)
+console.call_method('SnapLinkedActors')
+move('PF_LaunchKey', on('SM_FlightDeck_Console', 'LaunchKey', console_w), 'Preflight')
+move('PF_GyroToggle', on('SM_FlightDeck_Console', 'GyroToggle', console_w), 'Preflight')
+move('PF_Check_Gyro', compose(TF((-41.2, -106, 40), R(pitch=-90, yaw=180)), console_w), 'Preflight')
+lamp = get_or_spawn(unreal.EvaCrewOutsideLamp, 'EVA_CrewOutsideLamp', 'Airlock', TF((0, -2500, 150)))
+if lamp:
+    lamp.call_method('SnapToConsole')
+    LOG.append('moved   EVA_CrewOutsideLamp (SnapToConsole) -> %s' % lamp.get_actor_location())
+move('FD_Klaxon', TF((150, -2330, 230), R(yaw=110)), 'Ship/Cockpit')
+pp = move('FD_CockpitExposure', TF((0, -2445, 205), None, (2.0, 2.35, 1.7)), 'Ship/Cockpit')
+nose = acts().get('DZ_Nose')
+if nose:
+    nose.set_editor_property('mount_actor', shell_a)
+    nose.set_editor_property('mount_socket', 'Glass')
+    nose.call_method('SnapToMount')
+    LOG.append('moved   DZ_Nose (SnapToMount Glass) -> %s' % nose.get_actor_location())
+board = acts().get('DZ_HullBoard')
+if board:
+    board.set_editor_property('mount_actor', mount_a)
+    board.call_method('SnapToMount')
+    LOG.append('moved   DZ_HullBoard (SnapToMount) -> %s' % board.get_actor_location())
+
+# ---- 5. bulkhead B: cockpit door, FORE extinguisher, crew quarters
+get_or_spawn(unreal.CockpitDoor, 'FD_CockpitDoor', 'Ship/Cabin', on('SM_Ship_BulkheadB', 'DoorLeaf', bB))
+move('F5_Ext_AFT', TF((200, -565, 35), R(yaw=-90)), 'Ship/Hold')            # starboard bay 100 (the port side is the EVA wall)
+move('F5_Ext_FWD', compose(TF((0, -120, 0), R(yaw=-90)), bB), 'Ship/Cabin')     # floor below Fore_Extinguisher, -Y into the cabin
+cq = on('SM_Ship_BulkheadB', 'CrewQuarters', bB)
+move('PF_CrewQuarters', TF((cq.translation.x, cq.translation.y, 135), R(yaw=90)), 'Preflight')
+
+# ---- 6. cabin walls: repair locker, suit locker, damage zones
+move('F5_RepairLocker', at_hf(1500, 200, 0), 'Ship/Cabin')              # world (200, -1900, 35) yaw -90: the shadow board is built round the porthole
+for label, x, y, yaw in (('DZ_Hold', 1100, -200, 180), ('DZ_CabinPort', 1500, -200, 180), ('DZ_CabinStarboard', 1700, 200, 0)):
+    move(label, at_hf(x, y, 10, R(yaw=yaw)), 'Ship/Zones')
+hz = acts().get('DZ_Hold')
+if hz:   # the popped tie-down on the port tie-down at world (-80, -1250, 35)
+    hz.set_editor_property('tie_down_relative', ML.make_relative_transform(TF((-80, -1250, 35), R(yaw=90)), hz.get_actor_transform()))
+    LOG.append('   DZ_Hold tie-down relative %s' % hz.get_editor_property('tie_down_relative').translation)
+
+# ---- 7. the airlock (the hold is the airlock; bulkhead A's inner door)
+frame = on('SM_Ship_BulkheadA', 'InnerDoor', bA)
+art_rel = TF((-150, -20, 0), R(yaw=90))
+airlock = get_or_spawn(unreal.EvaAirlock, 'EVA_Airlock', 'Airlock', compose(ML.invert_transform(art_rel), frame))
+door = acts()['PF_HoldDoor']
+airlock.set_editor_property('outer_door', door)
+airlock.set_editor_property('rear_door_ring', ring)
+airlock.set_actor_transform(airlock.get_actor_transform(), False, False)
+LOG.append('   EVA_Airlock at %s yaw %.1f, +X %s' % (airlock.get_actor_location(), airlock.get_actor_rotation().yaw, airlock.get_actor_forward_vector()))
+down = (0, 0, -1)
+fz = frame.rotation.rotator()
+ctl = {}
+for label, role, sp in (('EVA_Wheel_Hold', unreal.EvaAirlockControlRole.INNER_WHEEL, 'UsePoint_Hold'),
+                        ('EVA_Wheel_Room', unreal.EvaAirlockControlRole.INNER_WHEEL, 'UsePoint_Room')):
+    s = sock('SM_Airlock_InnerDoor_Frame', sp)
+    zl = (0, 1, 0) if sp.endswith('Hold') else (0, -1, 0)
+    w = compose(TF((s.translation.x, s.translation.y, s.translation.z), rzx(zl, down)), frame)
+    ctl[label] = (get_or_spawn(unreal.EvaAirlockControl, label, 'Airlock', w), role)
+# CYCLE: the hold one on the port wall by the rear door (HF X 40, aft of the bay-100 porthole, 133 up), the twin on bulkhead A's CyclePanel socket
+ctl['EVA_CyclePanel_Hold'] = (get_or_spawn(unreal.EvaAirlockControl, 'EVA_CyclePanel_Hold', 'Airlock',
+                                           TF((-200, -440, 168), rzx((1, 0, 0), down))), unreal.EvaAirlockControlRole.CYCLE_PANEL)
+cp = on('SM_Ship_BulkheadA', 'CyclePanel', bA)
+cf = cp.rotation.rotator().get_forward_vector()
+ctl['EVA_CyclePanel_Room'] = (get_or_spawn(unreal.EvaAirlockControl, 'EVA_CyclePanel_Room', 'Airlock',
+                                           TF((cp.translation.x, cp.translation.y, cp.translation.z), rzx((cf.x, cf.y, cf.z), down))),
+                              unreal.EvaAirlockControlRole.CYCLE_PANEL)
+for label, (a, role) in ctl.items():
+    a.set_editor_property('control_role', role)
+    a.set_editor_property('airlock', airlock)
+    a.set_actor_transform(a.get_actor_transform(), False, False)
+get_or_spawn(unreal.EvaHullPlateRack, 'EVA_HullPlateRack', 'Airlock', TF((-200, -600, 35), R(yaw=0)))
+locker = get_or_spawn(unreal.EvaSuitLocker, 'EVA_SuitLocker', 'Airlock', at_hf(1325, -200, 0, R(yaw=90)))   # world yaw 0, +X out of the port wall
+for n, x, yaw in ((1, -88, 0), (2, 88, 180)):
+    clip = get_or_spawn(unreal.EvaTetherClipPoint, 'EVA_DRing_%d' % n, 'Airlock', TF((x, -430, 170), R(yaw=yaw)))
+    mw = on('SM_Ship_BulkheadA', 'Reel_%d' % n, bA)
+    place_mesh('SM_TetherReel_WallMount', mw, 'SL_ReelMount_%d' % n, 'Airlock')
+    reel = get_or_spawn(unreal.EvaTetherReel, 'EVA_Reel_%d' % n, 'Airlock', on('SM_TetherReel_WallMount', 'Reel', mw))
+    reel.set_editor_property('reel_number', n)
+    reel.set_editor_property('mount_locker', None)
+    reel.set_editor_property('clip_point', clip)
+    clip.set_editor_property('reel', reel)
+    reel.set_actor_transform(reel.get_actor_transform(), False, False)
+
+# ---- 8. volumes and roots
+iv = acts().get('PF_ShipInteriorVolume')
+if iv:
+    iv.set_actor_transform(TF((0, -1550, 200), R(yaw=90)), False, False)   # top Z 365, under the 372-385 ceiling: the
+    # loose body guard's 'cabin floor' rescue traces down from the top, and from above the ceiling it lands on the roof
+    for c in iv.get_components_by_class(unreal.BoxComponent):
+        c.set_box_extent(V(1150, 215, 165))
+    LOG.append('   PF_ShipInteriorVolume (0,-1550,200) extent (1150,215,165): world Y -400..-2700')
+move('NAV_ExteriorRoot', at_hf(1500, 0, 185), None)   # HF (1500, 0, 185), X arrow to the nose
+ev = acts().get('PF_ShipExteriorVolume')
+if ev:
+    ev.set_editor_property('door', door)
+    LOG.append('   PF_ShipExteriorVolume +X %s door %s' % (ev.get_actor_forward_vector(), door.get_actor_label()))
+
+# ---- 8b. passenger level only (Docs/ShipLayout_Plan.md section 1 "Cabin", section 17): the cabin props
+if 'PX_Seat_1A' in acts():
+    # seat rows at bay centre +-50 (HF 1550 / 1650 / 1750), x +-100. The 2.06 x 1.56 m luggage rack does not fit on the
+    # cabin's port wall forward of the EVA corner (section 17) beside the port seats: it closes the aisle (NavMesh check).
+    # Its home is the hold (ShipLayout_Plan section 18): starboard wall, centred on the HF 500 porthole so its posts sit on
+    # the HF 400/600 ribs (ribs reach x 181 at the frame top, so x 102 is as near the wall as it goes). The forward end
+    # (HF 950-1150) is the cart bay and the Cart check button. It cannot clear the x 80 tie-down rail (wall to rail is
+    # 120 cm, the rack is 156 deep), so it stands 3.5 cm up and its floor plate bridges the 3 cm rail.
+    for label, x, hx in (('PX_Seat_1A', -100, 1550), ('PX_Seat_1B', 100, 1550), ('PX_Seat_2A', -100, 1650),
+                         ('PX_Seat_2B', 100, 1650), ('PX_Seat_3A', -100, 1750), ('PX_Seat_3B', 100, 1750)):
+        move(label, TF((x, -400 - hx, 35), R(yaw=-90)), 'Ship/Cabin/Seats')
+    for label in ('PX_LuggageRack_Floor', 'PX_LuggageRack_Frame'):
+        move(label, TF((102, -900, 38.5), R(yaw=90)), 'Ship/Hold')
+    move('PX_LuggageRack_Hold', TF((102, -900, 139.5)), 'Ship/Hold')
+    rh = acts().get('PX_LuggageRack_Hold')
+    if rh:   # HoldVolume bLuggageRack (section 18): bags on the rack are secured; the main hold volume stays off
+        rh.modify()
+        rh.set_editor_property('luggage_rack', True)
+        o, e = rh.get_actor_bounds(False)
+        LOG.append('   PX_LuggageRack_Hold luggage_rack %s box (%.0f,%.0f,%.0f) +- (%.0f,%.0f,%.0f)' % (rh.get_editor_property('luggage_rack'), o.x, o.y, o.z, e.x, e.y, e.z))
+    move('PX_GibbyFizz', TF((165, -1680, 35), R(yaw=180)), 'Ship/Cabin')       # starboard bay 1300
+    move('PX_Dawdle_Porthole', TF((130, -1765, 125)), 'Ship/Cabin')             # starboard bay 1300 porthole
+    move('PX_Dawdle_CockpitDoor', TF((-50, -2165, 125)), 'Ship/Cabin')          # at the cockpit door, cabin side
+    move('PX_CockpitPoint', TF((0, -2154, 125), R(yaw=90)), 'Ship/Cabin')       # 45 cm aft of the cockpit door, as built
+    move('PX_SeatBeltSign', TF((0, -2170, 300)), 'Ship/Cabin')
+    move('PX_SeatBeltSwitch', on('SM_FlightDeck_Console', 'SeatBeltPlate', console_w), 'Ship/Cockpit')
+    move('PF_Check_SeatBelts', TF((-199, -2100, 150), R(pitch=-90)), 'Ship/Cabin')
+    nb = acts().get('PX_NavMeshBounds')
+    if nb:
+        sc = nb.get_actor_scale3d()
+        o, e = nb.get_actor_bounds(False)
+        nb.set_actor_location(V(0, -860, 150), False, False)
+        nb.set_actor_scale3d(V(sc.x, sc.y * 1390.0 / e.y, sc.z))
+        o, e = nb.get_actor_bounds(False)
+        LOG.append('   PX_NavMeshBounds Y %.0f..%.0f' % (o.y - e.y, o.y + e.y))
+
+# ---- 9. rails from ShipLayout_Rails.csv (11 runs), fittings from build_ship.py sl_rails()
+RUNS = {}
+for row in csv.DictReader(open(ROOT + '/Art/FirstPlayable/ShipLayout_Rails.csv')):
+    RUNS.setdefault(row['run'], []).append(row)
+
+
+def unit(v):
+    l = math.sqrt(sum(c * c for c in v)) or 1.0
+    return [c / l for c in v]
+
+
+def sub(a, b):
+    return [x - y for x, y in zip(a, b)]
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def dist(a, b):
+    return math.sqrt(dot(sub(a, b), sub(a, b)))
+
+
+runs = {}
+for name, rows in RUNS.items():
+    pts, ups = [], []
+    for r in sorted(rows, key=lambda r: int(r['index'])):
+        p = [float(r['hf_x']), float(r['hf_y']), float(r['hf_z'])]
+        u = unit([float(r['up_x']), float(r['up_y']), float(r['up_z'])])
+        q = p if r['axis'] == '1' else [p[k] + u[k] * 12.5 for k in range(3)]
+        if pts and dist(q, pts[-1]) < 0.01:
+            continue
+        pts.append(q)
+        ups.append(u)
+    runs[name] = {'pts': pts, 'up': ups, 'fit': [], 'trim': [0.0, 0.0]}
+HOOPS = {'door arch and edge drops': (True, True), 'arch leg port': (False, True), 'arch leg starboard': (False, True),
+         'spine': (False, True)}
+# (host run, branch run, branch end 0 = start / 1 = end)
+TJS = [('door arch and edge drops', 'arch leg port', 0), ('door arch and edge drops', 'arch leg starboard', 0),
+       ('door arch and edge drops', 'flank port', 0), ('door arch and edge drops', 'flank starboard', 0),
+       ('flank port', 'cross-over', 0), ('flank starboard', 'cross-over', 1), ('cross-over', 'spine', 0),
+       ('cone ring', 'flank port', 1), ('cone ring', 'flank starboard', 1),
+       ('windshield top', 'spur port', 1), ('windshield top', 'spur starboard', 1)]
+FP = unreal.GrabRailFittingPiece
+FA = unreal.GrabRailFittingAnchor
+
+
+def closest(pts, p):
+    best, acc = None, 0.0
+    for i in range(len(pts) - 1):
+        a, b = pts[i], pts[i + 1]
+        d = sub(b, a)
+        L = math.sqrt(dot(d, d))
+        t = max(0.0, min(1.0, dot(sub(p, a), d) / (L * L)))
+        q = [a[k] + d[k] * t for k in range(3)]
+        g = dist(p, q)
+        if best is None or g < best[1]:
+            best = (acc + L * t, g, unit(d), i)
+        acc += L
+    return best, acc
+
+
+for name, (hs, he) in HOOPS.items():
+    if hs:
+        runs[name]['fit'].append((FP.END_HOOP, FA.START, 0.0, False))
+    if he:
+        runs[name]['fit'].append((FP.END_HOOP, FA.END, 0.0, False))
+for host, br, end in TJS:
+    bp = runs[br]['pts']
+    p = bp[0] if end == 0 else bp[-1]
+    nxt = bp[1] if end == 0 else bp[-2]
+    (d, gap, tan, i), L = closest(runs[host]['pts'], p)
+    right = cross(runs[host]['up'][i], tan)
+    brd = unit(sub(nxt, p))
+    d = min(max(d, 0.0), L)
+    runs[host]['fit'].append((FP.T_JUNCTION, FA.DISTANCE, d, dot(right, brd) < 0))
+    for o, ro in runs.items():
+        if o == host:
+            continue
+        for k, q in ((0, ro['pts'][0]), (1, ro['pts'][-1])):
+            if dist(q, p) < 8.0:
+                ro['trim'][k] = 30.0
+    LOG.append('T %-26s on %-26s at %6.1f / %6.1f cm, gap %.1f cm' % (br, host, d, L, gap))
+
+for k, (name, r) in enumerate(runs.items()):
+    label = 'EVA_Rail_%02d_%s' % (k + 1, name.replace(' ', ''))
+    a = eas.spawn_actor_from_class(unreal.GrabRail, HF.translation, HF.rotation.rotator())
+    finish(a, label, 'Exterior/Rails', HF)
+    sp = a.get_editor_property('spline')
+    sp.clear_spline_points(False)
+    for p in r['pts']:
+        sp.add_spline_point(V(*p), unreal.SplineCoordinateSpace.LOCAL, False)
+    for i, u in enumerate(r['up']):
+        sp.set_spline_point_type(i, unreal.SplinePointType.LINEAR, False)
+        sp.set_up_vector_at_spline_point(i, V(*u), unreal.SplineCoordinateSpace.LOCAL, False)
+    sp.update_spline()
+    try:
+        sp.set_editor_property('spline_has_been_edited', True)
+    except Exception as e:
+        LOG.append('bSplineHasBeenEdited: %s' % e)
+    fits = []
+    for piece, anchor, d, other in r['fit']:
+        f = unreal.GrabRailFitting()
+        f.set_editor_property('piece', piece)
+        f.set_editor_property('anchor', anchor)
+        f.set_editor_property('distance_cm', d)
+        f.set_editor_property('other_side', other)
+        fits.append(f)
+    a.set_editor_property('tube_trim_start_cm', r['trim'][0])
+    a.set_editor_property('tube_trim_end_cm', r['trim'][1])
+    a.set_editor_property('fittings', fits)
+    a.set_actor_transform(HF, False, False)
+    LOG.append('%s: %d pts, %.1f cm, %d fittings, trim %s' % (label, sp.get_number_of_spline_points(), sp.get_spline_length(),
+                                                              len(fits), r['trim']))
+
+for l in LOG:
+    out(l)
+out('layout_place done: %d actors in the level' % len(acts()))
