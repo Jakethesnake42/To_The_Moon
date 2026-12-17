@@ -43,6 +43,32 @@ namespace TTMEvaMoveFlag
 	constexpr int32 WireBits = 7;
 }
 
+/** One station of the nose cone for the tether wrap (hull-frame cm): its outside at HfXCm runs from BottomZCm to TopZCm and
+ *  +-HalfWidthCm. Between stations the wrap section is the prism's section scaled to fit, linearly. */
+USTRUCT(BlueprintType)
+struct FEvaHullStation
+{
+	GENERATED_BODY()
+
+	FEvaHullStation() = default;
+	FEvaHullStation(float InHfXCm, float InTopZCm, float InBottomZCm, float InHalfWidthCm)
+		: HfXCm(InHfXCm), TopZCm(InTopZCm), BottomZCm(InBottomZCm), HalfWidthCm(InHalfWidthCm)
+	{
+	}
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (Units = "Centimeters"))
+	float HfXCm = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (Units = "Centimeters"))
+	float TopZCm = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (Units = "Centimeters"))
+	float BottomZCm = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HalfWidthCm = 0.0f;
+};
+
 /**
  *  Every physics number of moving outside (Docs/EVA_Plan.md "Moving outside", "The tether", "Felt motion", "When the ship
  *  arrives"). All PLACEHOLDER starting values for playtest. One struct, one place: the defaults below, which
@@ -217,6 +243,20 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
 	float SelfReelSpeedCmS = 60.0f;
 
+	/** While R is held the reel owns your drift: your velocity turns toward the reel's (along the line, at the reel speed)
+	 *  at this rate (1/s). Higher = less swing round the hull's edges and no overshoot past the door; 0 = the old "at least
+	 *  the reel speed inward" with no steering. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", ClampMax = "20"))
+	float SelfReelSteerPerSecond = 4.0f;
+
+	/** Self-reel slows down over the last this much of the line to the door (and, inside, to the D-ring) (cm)... */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "Centimeters"))
+	float SelfReelBrakeCm = 200.0f;
+
+	/** ... down to this share of SelfReelSpeedCmS at the door itself (it never stops short). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float SelfReelArriveFraction = 0.35f;
+
 	/** The arrival auto reel-in (nav Docking): rails ignored, at this speed (cm/s). Plan: 300. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
 	float ArrivalReelSpeedCmS = 300.0f;
@@ -242,7 +282,8 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cable", meta = (ClampMin = "2", ClampMax = "48"))
 	int32 CableSegments = 16;
 
-	/** The cable sags by its slack (line limit minus distance), at most this much (cm). */
+	/** The cable sags by its slack (line limit minus distance), at most this much (cm). A wrapped line's sag rests on the hull
+	 *  (it never dips into the skin or the fin). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cable", meta = (ClampMin = "0", Units = "Centimeters"))
 	float CableMaxSagCm = 80.0f;
 
@@ -275,7 +316,8 @@ struct FEvaPhysicsTuning
 	 *  (0, HullArcCentreZCm) to the crown, a chine HullChineInsetCm in to the flat belly at HullBellyZCm. HatchCentreZCm is
 	 *  the hatch centre's height in the same frame (the rear door leaf's middle). The line from the hatch to a spacewalker
 	 *  forward of the aft face goes across the aft face to its edge and then along this prism's outside, never through it.
-	 *  HullSkinStandoffCm keeps the drawn line just off the skin. Ship-wide prism: the cone, wings and pods are not in it. */
+	 *  HullSkinStandoffCm keeps the drawn line just off the skin. The prism runs to HullPrismLengthCm, then narrows along
+	 *  HullConeStations; the fin (HullFinOutlineHf) is an obstacle on top. The wings, pods, mast and engine bell are not in it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "10", Units = "Centimeters"))
 	float HullHalfWidthCm = 220.0f;
 
@@ -297,11 +339,45 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
 	float HullSkinStandoffCm = 10.0f;
 
-	/** The section is the real hull this far forward of the aft face (cm; the cone starts at HF X 1850). A spacewalker
-	 *  inside the section nearer than this is in the doorway or the ship (straight to the D-ring); further forward, by the
-	 *  narrower cone, the line still wraps. */
+	/** The section is the real hull up to this HF X (cm; the cone starts at HF X 1850). A spacewalker inside the section
+	 *  short of it is in the doorway or the ship (straight to the D-ring); further forward, along the cone (HullConeStations),
+	 *  the line still wraps. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
 	float HullPrismLengthCm = 1850.0f;
+
+	/** The hatch plane's HF X (cm; the rear door leaf's middle, world Y -403 with the ship at the origin). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HatchHfXCm = 3.0f;
+
+	/** The aft skin's outer face, HF X (cm; world Y -390). The line leaves the door straight aft and runs across the aft
+	 *  face HullSkinStandoffCm behind this, never in the hatch plane (which is inside the skin). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
+	float HullAftSkinHfXCm = -10.0f;
+
+	/** The nose cone's outside, aft to fore, from the prism's end (HullPrismLengthCm) to the tip (the last station). The
+	 *  wrap section shrinks to fit between them, so a line along the cone (the nose JobPoint) stays outside it. Empty: the
+	 *  prism runs on unchanged. Defaults from Docs/Art/ShipLayout_Brief.md (cone stations; tip sphere r 25 at HF X 2520). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap")
+	TArray<FEvaHullStation> HullConeStations = {
+		FEvaHullStation(1950.0f, 362.0f, -20.0f, 220.0f),
+		FEvaHullStation(2050.0f, 300.0f, -20.0f, 218.0f),
+		FEvaHullStation(2120.0f, 241.0f, -19.0f, 214.0f),
+		FEvaHullStation(2191.0f, 172.0f, -16.0f, 206.0f),
+		FEvaHullStation(2275.0f, 100.0f, -10.0f, 190.0f),
+		FEvaHullStation(2350.0f, 82.0f, -4.0f, 160.0f),
+		FEvaHullStation(2400.0f, 74.0f, 0.0f, 125.0f),
+		FEvaHullStation(2450.0f, 66.0f, 5.0f, 85.0f),
+		FEvaHullStation(2500.0f, 57.0f, 10.0f, 45.0f),
+		FEvaHullStation(2545.0f, 31.0f, 29.0f, 1.0f) };
+
+	/** The tail fin on the crown's centre line, its outline in HF (X, Z) cm (SM_ShipExt_Fin: root X 0-400, tip chord X 20-140
+	 *  at Z 590), and its half thickness. A wrapped line that would cut through it goes over its rim instead. Fewer than 3
+	 *  points: no fin. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap")
+	TArray<FVector2D> HullFinOutlineHf = { FVector2D(0.0, 365.0), FVector2D(400.0, 365.0), FVector2D(140.0, 590.0), FVector2D(20.0, 590.0) };
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
+	float HullFinHalfThicknessCm = 7.0f;
 
 	/** Self-reel (R) from behind the hatch plane or well off to the side of the door: first out to this far behind the
 	 *  aft face (cm), then in to the door, so the reel never pins you against the hull or the aft face's edge. */

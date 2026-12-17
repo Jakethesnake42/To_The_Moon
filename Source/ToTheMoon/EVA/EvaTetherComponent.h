@@ -33,20 +33,43 @@ enum class ETTMEvaMoveSound : uint8
 /**
  *  The tether's path (Docs/EVA_Plan.md "The tether"): from the reel's D-ring (in the airlock room) to the pawn, through
  *  the outer hatch's centre while the pawn is in front of the hatch plane, so a line never cuts through the hull at the
- *  hatch. A pawn outside the ship (an EVA mode, bOutside) but behind the hatch plane (forward of the aft face: on the
- *  flanks, the crown, under the belly) has the line wrapped round the hull: across the aft face to its edge, then along
- *  the outside of the hull's section prism (FEvaPhysicsTuning "Hull wrap"), bending at each edge of the section it
- *  crosses, the shortest such way. A pawn inside the section (the doorway itself) runs straight to the D-ring.
+ *  hatch. Out of the door it runs straight aft to the aft face's outside (the door's mouth) before it turns. A pawn
+ *  outside the ship (an EVA mode, bOutside) forward of the aft face (on the flanks, the crown, under the belly, along the
+ *  cone) has the line wrapped round the hull: across the aft face to its edge, then along the outside of the hull's
+ *  section (FEvaPhysicsTuning "Hull wrap": a prism that narrows along the nose cone), bending at each edge of the section
+ *  it crosses, over the tail fin's rim if it would cut it. A pawn inside the section (the doorway itself) runs straight
+ *  to the D-ring.
  *  Not a rope: a maximum length along this path. Any side, deterministic (level data and config only); the movement passes
  *  its own mode, so owner and server agree.
  */
 struct FTTMEvaTetherPath
 {
+	/** How the line runs to a pawn. */
+	enum class ERoute : uint8
+	{
+		/** Straight from the D-ring (inside the ship). */
+		Direct,
+		/** Out through the hatch centre and the door's mouth (aft of the hatch plane). */
+		Door,
+		/** Through the door, across the aft face and round the hull. */
+		Wrapped
+	};
+
+	/** One station of the section's taper along the cone (hatch frame): Fwd cm forward of the hatch plane; the section's X
+	 *  scale, its Y scale, and its bottom (Y, cm from the hatch centre). */
+	struct FTaper
+	{
+		float Fwd = 0.0f;
+		float Kx = 1.0f;
+		float Ky = 1.0f;
+		float Bottom = 0.0f;
+	};
+
 	FVector DRing = FVector::ZeroVector;
 	FVector Hatch = FVector::ZeroVector;
 	FVector HatchNormal = FVector::ZeroVector;
 	bool bHasHatch = false;
-	/** The pawn is outside the ship (EVA rail or float): behind the hatch plane, the line wraps round the hull. */
+	/** The pawn is outside the ship (EVA rail or float): forward of the aft face, the line wraps round the hull. */
 	bool bOutside = false;
 	/** D-ring to hatch centre (cm). */
 	float InsideLegCm = 0.0f;
@@ -62,15 +85,35 @@ struct FTTMEvaTetherPath
 	FVector HullUp = FVector::UpVector;
 	/** How far forward of the hatch plane the section is the real hull (cm; the cone starts there). */
 	float PrismLengthCm = 1850.0f;
+	/** The door's mouth and the aft-face leg: this far aft of the hatch plane (cm; the aft skin plus the standoff). */
+	float AftOffsetCm = 23.0f;
+	/** The section's taper along the cone (first entry: the prism's end, unscaled), and the tip (cm forward of the hatch). */
+	TArray<FTaper, TInlineAllocator<12>> Taper;
+	float TipFwdCm = 0.0f;
+	/** The section's bottom and top (Y) and the middle of its corners (the push-out centre). */
+	float BaseBottomY = 0.0f;
+	float CrownY = 0.0f;
+	FVector2D Middle = FVector2D::ZeroVector;
+	/** The fin in the hatch frame's (forward, up) plane on the centre line, counter-clockwise: grown by the standoff (the
+	 *  "cuts the fin" test) and by the standoff plus its half thickness (the rim the line goes over); its test half width. */
+	TArray<FVector2D, TInlineAllocator<4>> FinTest;
+	TArray<FVector2D, TInlineAllocator<4>> FinRim;
+	float FinSlabCm = 0.0f;
 
-	/** The bends after the hatch centre (the aft face's edge, then the hull's corners on the way) for a wrapped line to P. */
-	using FBends = TArray<FVector, TInlineAllocator<16>>;
+	/** The bends of a line, in order after the D-ring. */
+	using FBends = TArray<FVector, TInlineAllocator<32>>;
+
+	/** How the line runs to P (cheap: no wrap search). */
+	ERoute GetRoute(const FVector& P) const;
+
+	/** Every bend between the D-ring and P (Door: the hatch centre and the door's mouth; Wrapped: those, the aft face's
+	 *  edge, the hull's corners on the way, the fin's rim, the cone). Empty for Direct. */
+	ERoute GetBends(const FVector& P, FBends& OutBends) const;
 
 	/** Does the line run out through the hatch to P (in front of the hatch plane, or wrapped round the hull)? */
 	bool IsViaHatch(const FVector& P) const;
 
-	/** Outside, behind the hatch plane and outside the hull's section: the bends of the wrap (OutBends, after the hatch
-	 *  centre). False: no wrap. */
+	/** Wrapped: the bends after the hatch centre (the door's mouth, the aft face's edge, ...). False: no wrap. */
 	bool GetWrapBends(const FVector& P, FBends& OutBends) const;
 
 	/** The last bend of the wrap (compatibility). */
@@ -79,16 +122,21 @@ struct FTTMEvaTetherPath
 	/** The line out to P (cm). */
 	float LengthTo(const FVector& P) const;
 
-	/** The last bend of the line before P (the last wrap bend, the hatch centre outside, else the D-ring). */
+	/** The last bend of the line before P (else the D-ring). */
 	FVector AnchorFor(const FVector& P) const;
 
 	/** Where self-reel pulls a pawn at P: the hatch centre from in front of it; round the hull, the last bend pushed out
-	 *  ReelClearCm off the skin (never into the hull); in the doorway, the D-ring. */
-	FVector ReelAimFor(const FVector& P) const;
+	 *  ReelClearCm off the skin (never into the hull); in the doorway, the D-ring. OutToGoCm (optional): the line still to
+	 *  reel to the door (outside) or to the D-ring (inside), for the brake. */
+	FVector ReelAimFor(const FVector& P, float* OutToGoCm = nullptr) const;
 
 	/** If P is past the line's end, the nearest allowed spot (OutTarget) and the unit direction the line pulls against
 	 *  (outward). False when P is inside the limit. */
 	bool Constrain(const FVector& P, float LimitCm, FVector& OutTarget, FVector& OutOutward) const;
+
+	/** Cosmetic: moves a point of the drawn line that is inside the hull (the section, along the cone) or the fin out to
+	 *  their outside. True if it moved. */
+	bool PushOutOfHull(FVector& InOutPoint) const;
 
 	/** Builds the path for a D-ring (the hatch from the level's airlock, if there is one). bOutside: the pawn is in an
 	 *  EVA mode (the movement passes its move's mode; the cable look passes the character's current mode). */

@@ -15,6 +15,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Kismet/GameplayStatics.h"
+#include "Algo/Reverse.h"
 #include "Misc/PackageName.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
@@ -144,10 +145,23 @@ namespace TTMEvaTetherWrapLocal
 	/** Perimeter samples for the aft-edge point of the wrap, then golden-section refinement between the neighbours. */
 	constexpr int32 TTMEvaWrapSamples = 64;
 	constexpr int32 TTMEvaWrapRefineSteps = 14;
+	/** The line is pushed out of the hull (the prism, the narrowing cone) where it crosses depth planes this far apart (cm). */
+	constexpr float TTMEvaWrapPlaneStepCm = 40.0f;
+	/** A plane point pushed out less than this (cm) is already on the skin: no extra bend. */
+	constexpr float TTMEvaWrapPushMinCm = 0.5f;
+	/** Golden-section steps along each fin rim edge. */
+	constexpr int32 TTMEvaWrapFinSteps = 18;
+	/** The wrap's search refines this many of the best local minima round the aft edge and keeps the shortest whole line. */
+	constexpr int32 TTMEvaWrapMinimaTried = 3;
+	/** A line shorter than the way to its last bend (a crank) moves the pawn back along it at most this far a move (cm). */
+	constexpr float TTMEvaWrapStepBackCm = 50.0f;
 
+	using FTTMEvaWrapPoly16 = TArray<FVector2D, TInlineAllocator<16>>;
+	using FTTMEvaWrapPoly4 = TArray<FVector2D, TInlineAllocator<4>>;
 
 	/** Is Q inside the convex counter-clockwise polygon (on the edge counts as inside)? */
-	bool TTMEvaWrapInside(const TArray<FVector2D, TInlineAllocator<16>>& Poly, const FVector2D& Q)
+	template <typename PolyType>
+	bool TTMEvaWrapInside(const PolyType& Poly, const FVector2D& Q)
 	{
 		const int32 Count = Poly.Num();
 		for (int32 Index = 0; Index < Count; ++Index)
@@ -160,6 +174,90 @@ namespace TTMEvaTetherWrapLocal
 			}
 		}
 		return true;
+	}
+
+	/** Does the segment S0-S1 touch the convex counter-clockwise polygon (Cyrus-Beck)? */
+	template <typename PolyType>
+	bool TTMEvaWrapSegmentHits(const PolyType& Poly, const FVector2D& S0, const FVector2D& S1)
+	{
+		double TIn = 0.0;
+		double TOut = 1.0;
+		const FVector2D D = S1 - S0;
+		const int32 Count = Poly.Num();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FVector2D& A = Poly[Index];
+			const FVector2D Edge = Poly[(Index + 1) % Count] - A;
+			const FVector2D Out(Edge.Y, -Edge.X);
+			const double Num = FVector2D::DotProduct(Out, A - S0);
+			const double Den = FVector2D::DotProduct(Out, D);
+			if (FMath::Abs(Den) < UE_SMALL_NUMBER)
+			{
+				if (Num < 0.0)
+				{
+					return false;
+				}
+				continue;
+			}
+			const double T = Num / Den;
+			if (Den > 0.0)
+			{
+				TOut = FMath::Min(TOut, T);
+			}
+			else
+			{
+				TIn = FMath::Max(TIn, T);
+			}
+			if (TIn > TOut)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Where the ray from Origin (inside the convex polygon) along Dir leaves it. */
+	FVector2D TTMEvaWrapRayExit(const FTTMEvaWrapPoly16& Poly, const FVector2D& Origin, const FVector2D& Dir)
+	{
+		double Best = UE_BIG_NUMBER;
+		const int32 Count = Poly.Num();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FVector2D& A = Poly[Index];
+			const FVector2D Edge = Poly[(Index + 1) % Count] - A;
+			const double Den = FVector2D::CrossProduct(Dir, Edge);
+			if (FMath::Abs(Den) < UE_SMALL_NUMBER)
+			{
+				continue;
+			}
+			const FVector2D ToA = A - Origin;
+			const double T = FVector2D::CrossProduct(ToA, Edge) / Den;
+			const double U = FVector2D::CrossProduct(ToA, Dir) / Den;
+			if (T >= 0.0 && U >= -1.0e-6 && U <= 1.0 + 1.0e-6 && T < Best)
+			{
+				Best = T;
+			}
+		}
+		return Best < UE_BIG_NUMBER ? Origin + Dir * Best : Origin;
+	}
+
+	/** The convex counter-clockwise polygon grown outward by By (cm). */
+	void TTMEvaWrapGrow(const FTTMEvaWrapPoly4& In, float By, FTTMEvaWrapPoly4& Out)
+	{
+		const int32 Count = In.Num();
+		Out.Reset();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FVector2D& Prev = In[(Index + Count - 1) % Count];
+			const FVector2D& Here = In[Index];
+			const FVector2D& Next = In[(Index + 1) % Count];
+			const FVector2D E0 = (Here - Prev).GetSafeNormal();
+			const FVector2D E1 = (Next - Here).GetSafeNormal();
+			const FVector2D N0(E0.Y, -E0.X);
+			const FVector2D N1(E1.Y, -E1.X);
+			const double Den = FMath::Max(1.0 + FVector2D::DotProduct(N0, N1), 0.1);
+			Out.Add(Here + (N0 + N1) * (By / Den));
+		}
 	}
 
 	/** The point at perimeter parameter S (wraps round). */
@@ -207,140 +305,733 @@ namespace TTMEvaTetherWrapLocal
 		return BestS;
 	}
 
+	/** The section's taper at Fwd (cm forward of the hatch plane): none along the prism, linear between the cone stations. */
+	FTTMEvaTetherPath::FTaper TTMEvaWrapTaperAt(const FTTMEvaTetherPath& Path, float Fwd)
+	{
+		const int32 Count = Path.Taper.Num();
+		if (Count == 0 || Fwd <= Path.Taper[0].Fwd)
+		{
+			FTTMEvaTetherPath::FTaper None;
+			None.Fwd = Fwd;
+			None.Bottom = Path.BaseBottomY;
+			return None;
+		}
+		for (int32 Index = 1; Index < Count; ++Index)
+		{
+			const FTTMEvaTetherPath::FTaper& A = Path.Taper[Index - 1];
+			const FTTMEvaTetherPath::FTaper& B = Path.Taper[Index];
+			if (Fwd <= B.Fwd)
+			{
+				const float Alpha = B.Fwd > A.Fwd ? (Fwd - A.Fwd) / (B.Fwd - A.Fwd) : 1.0f;
+				FTTMEvaTetherPath::FTaper Out;
+				Out.Fwd = Fwd;
+				Out.Kx = FMath::Lerp(A.Kx, B.Kx, Alpha);
+				Out.Ky = FMath::Lerp(A.Ky, B.Ky, Alpha);
+				Out.Bottom = FMath::Lerp(A.Bottom, B.Bottom, Alpha);
+				return Out;
+			}
+		}
+		return Path.Taper.Last();
+	}
+
+	/** Prism section coordinates to the tapered section at a station, and back. */
+	FVector2D TTMEvaWrapToStation(const FTTMEvaTetherPath& Path, const FVector2D& QBase, const FTTMEvaTetherPath::FTaper& At)
+	{
+		return FVector2D(QBase.X * At.Kx, At.Bottom + (QBase.Y - Path.BaseBottomY) * At.Ky);
+	}
+
+	FVector2D TTMEvaWrapToBase(const FTTMEvaTetherPath& Path, const FVector2D& Q, const FTTMEvaTetherPath::FTaper& At)
+	{
+		return FVector2D(Q.X / FMath::Max(At.Kx, 0.01f), Path.BaseBottomY + (Q.Y - At.Bottom) / FMath::Max(At.Ky, 0.01f));
+	}
+
+	/** A world point in the hatch frame: section coordinates (right, up) and cm forward of the hatch plane. */
+	void TTMEvaWrapLocalOf(const FTTMEvaTetherPath& Path, const FVector& P, FVector2D& OutQ, float& OutFwd)
+	{
+		const FVector FromHatch = P - Path.Hatch;
+		OutQ = FVector2D(FVector::DotProduct(FromHatch, Path.HullRight), FVector::DotProduct(FromHatch, Path.HullUp));
+		OutFwd = static_cast<float>(-FVector::DotProduct(FromHatch, Path.HatchNormal));
+	}
+
+	FVector TTMEvaWrapWorldOf(const FTTMEvaTetherPath& Path, const FVector2D& Q, float Fwd)
+	{
+		return Path.Hatch + Path.HullRight * Q.X + Path.HullUp * Q.Y - Path.HatchNormal * Fwd;
+	}
+
+	/** A prism section point at Fwd, on the tapered hull there. */
+	FVector TTMEvaWrapTo3D(const FTTMEvaTetherPath& Path, const FVector2D& QBase, float Fwd)
+	{
+		return TTMEvaWrapWorldOf(Path, TTMEvaWrapToStation(Path, QBase, TTMEvaWrapTaperAt(Path, Fwd)), Fwd);
+	}
+
+	/** The prism-section point of a world point (the cone's taper at its depth undone), and its depth. */
+	FVector2D TTMEvaWrapBaseOf(const FTTMEvaTetherPath& Path, const FVector& P, float& OutFwd)
+	{
+		FVector2D Q;
+		TTMEvaWrapLocalOf(Path, P, Q, OutFwd);
+		return TTMEvaWrapToBase(Path, Q, TTMEvaWrapTaperAt(Path, OutFwd));
+	}
+
 	/**
-	 *  The wrapped line for an aft-edge point at parameter SEdge: hatch centre -> the edge point on the aft face -> the
-	 *  section corners passed on the shorter way round to the pawn's spot (each at its share of the forward distance, as on
-	 *  the unrolled skin) -> P. Returns its length from the hatch centre; fills OutBends when given.
+	 *  If the section point Q at Fwd is inside the (tapered) hull, out to its outside: along Dir (prism-section frame) from
+	 *  the point itself when given (a leg keeps its way round the hull), else along the ray from the section's middle.
 	 */
-	float TTMEvaWrapBuild(const FTTMEvaTetherPath& Path, float SEdge, float SPawn, float Forward, const FVector& P,
-		FTTMEvaTetherPath::FBends* OutBends)
+	bool TTMEvaWrapPushOutOfSection(const FTTMEvaTetherPath& Path, FVector2D& InOutQ, float Fwd, const FVector2D* Dir = nullptr)
+	{
+		if (Fwd < 0.0f || Fwd > Path.TipFwdCm)
+		{
+			return false;
+		}
+		const FTTMEvaTetherPath::FTaper At = TTMEvaWrapTaperAt(Path, Fwd);
+		const FVector2D QBase = TTMEvaWrapToBase(Path, InOutQ, At);
+		if (!TTMEvaWrapInside(Path.Section, QBase))
+		{
+			return false;
+		}
+		FVector2D Exit;
+		if (Dir && FVector2D::DotProduct(*Dir, QBase - Path.Middle) > 0.0)
+		{
+			Exit = TTMEvaWrapRayExit(Path.Section, QBase, *Dir);
+		}
+		else
+		{
+			FVector2D Out = (QBase - Path.Middle).GetSafeNormal();
+			if (Out.IsNearlyZero())
+			{
+				Out = FVector2D(0.0, 1.0);
+			}
+			Exit = TTMEvaWrapRayExit(Path.Section, Path.Middle, Out);
+		}
+		InOutQ = TTMEvaWrapToStation(Path, Exit, At);
+		return true;
+	}
+
+	/** The pawn as the wrap sees it: where it is, its depth, its spot in the prism's section (the cone's taper undone), and,
+	 *  only when that spot is inside the section (by the cone), the perimeter parameter of the section point nearest it. */
+	struct FTTMEvaWrapTarget
+	{
+		FVector P = FVector::ZeroVector;
+		FVector2D QBase = FVector2D::ZeroVector;
+		float Fwd = 0.0f;
+		float SPawn = 0.0f;
+		bool bInside = false;
+	};
+
+	/** Which section edge perimeter parameter S is on. */
+	int32 TTMEvaWrapEdgeAt(const FTTMEvaTetherPath& Path, float S)
 	{
 		const int32 Count = Path.Section.Num();
 		const float Total = Path.Perimeter[Count];
-		auto To3D = [&Path](const FVector2D& Q, float Fwd)
+		S = FMath::Fmod(S, Total);
+		if (S < 0.0f)
 		{
-			return Path.Hatch + Path.HullRight * Q.X + Path.HullUp * Q.Y - Path.HatchNormal * Fwd;
-		};
-
-		// The shorter way round from the edge point to the pawn's spot
-		float Ahead = FMath::Fmod(SPawn - SEdge, Total);
-		if (Ahead < 0.0f)
-		{
-			Ahead += Total;
+			S += Total;
 		}
-		const bool bForwardRound = Ahead <= Total - Ahead;
-		const float Arc = bForwardRound ? Ahead : Total - Ahead;
-
-		FVector Last = To3D(TTMEvaWrapPointAt(Path, SEdge), 0.0f);
-		float Length = static_cast<float>(FVector::Dist(Path.Hatch, Last));
-		if (OutBends)
+		for (int32 Index = 0; Index < Count; ++Index)
 		{
-			OutBends->Reset();
-			OutBends->Add(Last);
-		}
-		if (Arc > 1.0f)
-		{
-			// The corners strictly between, with their distance round from the edge point, in walking order
-			TArray<TPair<float, int32>, TInlineAllocator<16>> Passed;
-			for (int32 Corner = 0; Corner < Count; ++Corner)
+			if (S <= Path.Perimeter[Index + 1])
 			{
-				float Along = FMath::Fmod(bForwardRound ? Path.Perimeter[Corner] - SEdge : SEdge - Path.Perimeter[Corner], Total);
-				if (Along < 0.0f)
-				{
-					Along += Total;
-				}
-				if (Along > 0.5f && Along < Arc - 0.5f)
-				{
-					Passed.Add(TPair<float, int32>(Along, Corner));
-				}
+				return Index;
 			}
-			Passed.Sort([](const TPair<float, int32>& A, const TPair<float, int32>& B) { return A.Key < B.Key; });
-			for (const TPair<float, int32>& Entry : Passed)
+		}
+		return Count - 1;
+	}
+
+	/**
+	 *  The wrapped line for an aft-edge point at parameter SEdge: (hatch centre -> door's mouth ->) the edge point on the
+	 *  aft face, AftOffsetCm behind the hatch plane -> the section corners the line goes round -> the pawn. The corners: one
+	 *  way round from the edge point, each until the pawn is outside the next edge's line (seen from there, the line leaves
+	 *  the hull); both ways tried, the shorter kept. Each corner sits at its share of the forward distance, as on the
+	 *  unrolled skin, on the tapered section there. (A pawn whose spot is inside the section, by the cone: the corners up to
+	 *  the nearest section point.) Returns the length from the door's mouth; appends the bends (from the edge point on) to
+	 *  OutBends when given.
+	 */
+	float TTMEvaWrapBuild(const FTTMEvaTetherPath& Path, float SEdge, const FTTMEvaWrapTarget& Target, FTTMEvaTetherPath::FBends* OutBends)
+	{
+		const int32 Count = Path.Section.Num();
+		const float Total = Path.Perimeter[Count];
+		const float EdgeFwd = -Path.AftOffsetCm;
+		const FVector Mouth = Path.Hatch + Path.HatchNormal * Path.AftOffsetCm;
+		const FVector2D Edge2D = TTMEvaWrapPointAt(Path, SEdge);
+		const FVector EdgePoint = TTMEvaWrapTo3D(Path, Edge2D, EdgeFwd);
+
+		// The corners passed, with their distance round from the edge point, in walking order
+		TArray<TPair<float, int32>, TInlineAllocator<16>> Best;
+		float BestLength = UE_BIG_NUMBER;
+		TArray<TPair<float, int32>, TInlineAllocator<16>> Passed;
+		for (int32 Way = 0; Way < 2; ++Way)
+		{
+			Passed.Reset();
+			float Span = 0.0f;
+			if (!Target.bInside)
 			{
-				const FVector Bend = To3D(Path.Section[Entry.Value], Forward * (Entry.Key / Arc));
+				const int32 Dir = Way == 0 ? 1 : -1;
+				const int32 OnEdge = TTMEvaWrapEdgeAt(Path, SEdge);
+				int32 Next = Dir > 0 ? (OnEdge + 1) % Count : OnEdge;
+				FVector2D Here = Edge2D;
+				float Along = 0.0f;
+				for (int32 Step = 0; Step < Count; ++Step)
+				{
+					const FVector2D& Corner = Path.Section[Next];
+					const FVector2D ToCorner = Corner - Here;
+					const double EdgeLength = ToCorner.Size();
+					if (EdgeLength > UE_KINDA_SMALL_NUMBER)
+					{
+						const double Side = FVector2D::CrossProduct(ToCorner, Target.QBase - Here);
+						if (Dir > 0 ? Side < 0.0 : Side > 0.0)
+						{
+							break;	// the pawn is outside this edge's line: straight there
+						}
+						Along += static_cast<float>(EdgeLength);
+						Passed.Add(TPair<float, int32>(Along, Next));
+						Here = Corner;
+					}
+					Next = (Next + Dir + Count) % Count;
+				}
+				Span = Along + static_cast<float>(FVector2D::Distance(Here, Target.QBase));
+			}
+			else
+			{
+				// The shorter way round to the nearest section point (Way 0 only)
+				if (Way == 1)
+				{
+					break;
+				}
+				float Ahead = FMath::Fmod(Target.SPawn - SEdge, Total);
+				if (Ahead < 0.0f)
+				{
+					Ahead += Total;
+				}
+				const bool bForwardRound = Ahead <= Total - Ahead;
+				Span = bForwardRound ? Ahead : Total - Ahead;
+				for (int32 Corner = 0; Corner < Count && Span > 1.0f; ++Corner)
+				{
+					float Along = FMath::Fmod(bForwardRound ? Path.Perimeter[Corner] - SEdge : SEdge - Path.Perimeter[Corner], Total);
+					if (Along < 0.0f)
+					{
+						Along += Total;
+					}
+					if (Along > 0.5f && Along < Span - 0.5f)
+					{
+						Passed.Add(TPair<float, int32>(Along, Corner));
+					}
+				}
+				Passed.Sort([](const TPair<float, int32>& A, const TPair<float, int32>& B) { return A.Key < B.Key; });
+			}
+			// Its length, with the corners on the tapered hull
+			FVector Last = EdgePoint;
+			float Length = static_cast<float>(FVector::Dist(Mouth, Last));
+			for (TPair<float, int32>& Entry : Passed)
+			{
+				const float Share = Span > UE_KINDA_SMALL_NUMBER ? Entry.Key / Span : 1.0f;
+				const FVector Bend = TTMEvaWrapTo3D(Path, Path.Section[Entry.Value], FMath::Lerp(EdgeFwd, Target.Fwd, Share));
 				Length += static_cast<float>(FVector::Dist(Last, Bend));
 				Last = Bend;
-				if (OutBends)
+				Entry.Key = Share;
+			}
+			Length += static_cast<float>(FVector::Dist(Last, Target.P));
+			if (Length < BestLength - UE_KINDA_SMALL_NUMBER)
+			{
+				BestLength = Length;
+				Best = Passed;
+			}
+		}
+		if (OutBends)
+		{
+			OutBends->Add(EdgePoint);
+			for (const TPair<float, int32>& Entry : Best)
+			{
+				OutBends->Add(TTMEvaWrapTo3D(Path, Path.Section[Entry.Value], FMath::Lerp(EdgeFwd, Target.Fwd, Entry.Key)));
+			}
+		}
+		return BestLength;
+	}
+
+	/** Does the leg A-B cut the fin (its slab, standoff included, inside its outline grown by the standoff)? */
+	bool TTMEvaWrapCutsFin(const FTTMEvaTetherPath& Path, const FVector& A, const FVector& B)
+	{
+		FVector2D QA, QB;
+		float FA, FB;
+		TTMEvaWrapLocalOf(Path, A, QA, FA);
+		TTMEvaWrapLocalOf(Path, B, QB, FB);
+		double T0 = 0.0;
+		double T1 = 1.0;
+		const double DU = QB.X - QA.X;
+		if (FMath::Abs(DU) < UE_KINDA_SMALL_NUMBER)
+		{
+			if (FMath::Abs(QA.X) > Path.FinSlabCm)
+			{
+				return false;
+			}
+		}
+		else
+		{
+			double Ta = (-Path.FinSlabCm - QA.X) / DU;
+			double Tb = (Path.FinSlabCm - QA.X) / DU;
+			if (Ta > Tb)
+			{
+				Swap(Ta, Tb);
+			}
+			T0 = FMath::Max(0.0, Ta);
+			T1 = FMath::Min(1.0, Tb);
+			if (T0 > T1)
+			{
+				return false;
+			}
+		}
+		const FVector2D A2(FA, QA.Y);
+		const FVector2D B2(FB, QB.Y);
+		return TTMEvaWrapSegmentHits(Path.FinTest, FMath::Lerp(A2, B2, T0), FMath::Lerp(A2, B2, T1));
+	}
+
+	/** In the fin's plane: the bends over its rim from A to B (the hull of A, B and the rim's corners on the side away from
+	 *  the root, seen along the leg). Appends them to OutOver; false if there are none. */
+	bool TTMEvaWrapFinChain(const FTTMEvaTetherPath& Path, const FVector& A, const FVector& B, FTTMEvaTetherPath::FBends& OutOver)
+	{
+		FVector2D QA, QB;
+		float FA, FB;
+		TTMEvaWrapLocalOf(Path, A, QA, FA);
+		TTMEvaWrapLocalOf(Path, B, QB, FB);
+		const FVector2D A2(FA, QA.Y);
+		const FVector2D B2(FB, QB.Y);
+		const FVector2D Along = B2 - A2;
+		const double Span = Along.Size();
+		if (Span < 1.0)
+		{
+			return false;
+		}
+		const FVector2D Dir = Along / Span;
+		FVector2D RootLow = FVector2D::ZeroVector;
+		for (const FVector2D& Corner : Path.FinRim)
+		{
+			RootLow += Corner;
+		}
+		RootLow /= Path.FinRim.Num();
+		RootLow.Y = Path.CrownY - 1000.0;
+		const double Side = FVector2D::CrossProduct(Dir, RootLow - A2) > 0.0 ? -1.0 : 1.0;
+		TArray<TPair<double, FVector2D>, TInlineAllocator<4>> Seen;
+		for (const FVector2D& Corner : Path.FinRim)
+		{
+			const double Off = FVector2D::CrossProduct(Dir, Corner - A2) * Side;
+			const double Proj = FVector2D::DotProduct(Corner - A2, Dir);
+			if (Off > 0.0 && Proj > 0.0 && Proj < Span)
+			{
+				Seen.Add(TPair<double, FVector2D>(Proj, Corner));
+			}
+		}
+		if (Seen.Num() == 0)
+		{
+			return false;
+		}
+		Seen.Sort([](const TPair<double, FVector2D>& L, const TPair<double, FVector2D>& R) { return L.Key < R.Key; });
+		TArray<FVector2D, TInlineAllocator<6>> Chain;
+		Chain.Add(A2);
+		auto Push = [&Chain, Side](const FVector2D& Next)
+		{
+			while (Chain.Num() >= 2 && FVector2D::CrossProduct(Chain.Last() - Chain[Chain.Num() - 2], Next - Chain.Last()) * Side >= 0.0)
+			{
+				Chain.Pop(EAllowShrinking::No);
+			}
+			Chain.Add(Next);
+		};
+		for (const TPair<double, FVector2D>& Entry : Seen)
+		{
+			Push(Entry.Value);
+		}
+		Push(B2);
+		for (int32 Index = 1; Index < Chain.Num() - 1; ++Index)
+		{
+			OutOver.Add(TTMEvaWrapWorldOf(Path, FVector2D(0.0, Chain[Index].Y), static_cast<float>(Chain[Index].X)));
+		}
+		return Chain.Num() > 2;
+	}
+
+	/** The point of the fin's rim (above the crown; Right = Lateral) with the shortest A-rim-B line. */
+	bool TTMEvaWrapFinRimPoint(const FTTMEvaTetherPath& Path, const FVector& A, const FVector& B, double Lateral, FVector& OutAt, float& OutLength)
+	{
+		bool bAny = false;
+		OutLength = UE_BIG_NUMBER;
+		const int32 Count = Path.FinRim.Num();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			FVector2D E0 = Path.FinRim[Index];
+			FVector2D E1 = Path.FinRim[(Index + 1) % Count];
+			if (E0.Y < Path.CrownY && E1.Y < Path.CrownY)
+			{
+				continue;	// the root, in the hull
+			}
+			if (E0.Y < Path.CrownY)
+			{
+				E0 = FMath::Lerp(E0, E1, (Path.CrownY - E0.Y) / (E1.Y - E0.Y));
+			}
+			else if (E1.Y < Path.CrownY)
+			{
+				E1 = FMath::Lerp(E1, E0, (Path.CrownY - E1.Y) / (E0.Y - E1.Y));
+			}
+			auto At = [&Path, &E0, &E1, Lateral](double T)
+			{
+				const FVector2D Q = FMath::Lerp(E0, E1, T);
+				return TTMEvaWrapWorldOf(Path, FVector2D(Lateral, Q.Y), static_cast<float>(Q.X));
+			};
+			auto Cost = [&A, &B, &At](double T)
+			{
+				const FVector X = At(T);
+				return FVector::Dist(A, X) + FVector::Dist(X, B);
+			};
+			// The line's length along a straight rim edge is convex: golden section
+			constexpr double Golden = 0.618034;
+			double Lo = 0.0;
+			double Hi = 1.0;
+			double X1 = Hi - Golden * (Hi - Lo);
+			double X2 = Lo + Golden * (Hi - Lo);
+			double F1 = Cost(X1);
+			double F2 = Cost(X2);
+			for (int32 Iteration = 0; Iteration < TTMEvaWrapFinSteps; ++Iteration)
+			{
+				if (F1 < F2)
 				{
-					OutBends->Add(Bend);
+					Hi = X2;
+					X2 = X1;
+					F2 = F1;
+					X1 = Hi - Golden * (Hi - Lo);
+					F1 = Cost(X1);
+				}
+				else
+				{
+					Lo = X1;
+					X1 = X2;
+					F1 = F2;
+					X2 = Lo + Golden * (Hi - Lo);
+					F2 = Cost(X2);
+				}
+			}
+			for (const double T : { 0.0, 1.0, 0.5 * (Lo + Hi) })
+			{
+				const double Value = Cost(T);
+				if (Value < OutLength)
+				{
+					OutLength = static_cast<float>(Value);
+					OutAt = At(T);
+					bAny = true;
 				}
 			}
 		}
-		return Length + static_cast<float>(FVector::Dist(Last, P));
+		return bAny;
 	}
+
+	/**
+	 *  Round the fin: if the leg A-B cuts it, the shortest of: over its rim in its plane (the chain), or one bend on its rim
+	 *  in its plane or beside it on either side (kept only if neither new leg cuts it). Appends the bends; false if clear.
+	 */
+	bool TTMEvaWrapOverFin(const FTTMEvaTetherPath& Path, const FVector& A, const FVector& B, FTTMEvaTetherPath::FBends& OutOver)
+	{
+		if (Path.FinTest.Num() < 3 || Path.FinRim.Num() < 3 || !TTMEvaWrapCutsFin(Path, A, B))
+		{
+			return false;
+		}
+		FTTMEvaTetherPath::FBends Chain;
+		float BestLength = UE_BIG_NUMBER;
+		if (TTMEvaWrapFinChain(Path, A, B, Chain))
+		{
+			BestLength = static_cast<float>(FVector::Dist(A, Chain[0]) + FVector::Dist(Chain.Last(), B));
+			for (int32 Index = 1; Index < Chain.Num(); ++Index)
+			{
+				BestLength += static_cast<float>(FVector::Dist(Chain[Index - 1], Chain[Index]));
+			}
+		}
+		bool bSingle = false;
+		FVector Single = FVector::ZeroVector;
+		for (const double Lateral : { 0.0, static_cast<double>(Path.FinSlabCm), -static_cast<double>(Path.FinSlabCm) })
+		{
+			FVector At;
+			float Length;
+			if (TTMEvaWrapFinRimPoint(Path, A, B, Lateral, At, Length) && Length < BestLength
+				&& !TTMEvaWrapCutsFin(Path, A, At) && !TTMEvaWrapCutsFin(Path, At, B))
+			{
+				BestLength = Length;
+				Single = At;
+				bSingle = true;
+			}
+		}
+		if (bSingle)
+		{
+			OutOver.Add(Single);
+			return true;
+		}
+		if (Chain.Num() > 0)
+		{
+			OutOver.Append(Chain);
+			return true;
+		}
+		return false;
+	}
+
+	/** Each leg from the door's mouth on (Bends[1]; the last leg ends at P): round the fin where it would cut it. */
+	void TTMEvaWrapAvoidFin(const FTTMEvaTetherPath& Path, const FVector& P, FTTMEvaTetherPath::FBends& Bends)
+	{
+		if (Path.FinTest.Num() < 3 || Bends.Num() < 2)
+		{
+			return;
+		}
+		FTTMEvaTetherPath::FBends Out;
+		Out.Add(Bends[0]);
+		for (int32 Index = 1; Index <= Bends.Num(); ++Index)
+		{
+			const bool bToPawn = Index == Bends.Num();
+			if (Index >= 2)
+			{
+				TTMEvaWrapOverFin(Path, Bends[Index - 1], bToPawn ? P : Bends[Index], Out);
+			}
+			if (!bToPawn)
+			{
+				Out.Add(Bends[Index]);
+			}
+		}
+		Bends = MoveTemp(Out);
+	}
+
+	/** The distance from P to the segment A-B. */
+	double TTMEvaWrapToSegment(const FVector& P, const FVector& A, const FVector& B)
+	{
+		return FMath::Sqrt(FMath::PointDistToSegmentSquared(P, A, B));
+	}
+
+	/**
+	 *  Each leg from the door's mouth on: walking it from its start, where the line from the last point to the leg's end
+	 *  crosses a depth plane (every TTMEvaWrapPlaneStepCm from the hatch plane to the cone's tip) inside the hull, a bend on
+	 *  the skin's outside, pushed along the line's way round (its ends' directions from the section's middle, blended), and
+	 *  the walk goes on from there: the line rests on the crown down to the cone, or along the narrowing cone, like a pulled
+	 *  string. Fixed planes, so the line moves smoothly with the pawn; a bend in line with its neighbours is dropped.
+	 */
+	void TTMEvaWrapFollowHull(const FTTMEvaTetherPath& Path, const FVector& P, FTTMEvaTetherPath::FBends& Bends)
+	{
+		if (Bends.Num() < 2 || Path.TipFwdCm <= 0.0f)
+		{
+			return;
+		}
+		const int32 Planes = FMath::CeilToInt(Path.TipFwdCm / TTMEvaWrapPlaneStepCm);
+		FTTMEvaTetherPath::FBends Out;
+		Out.Add(Bends[0]);
+		for (int32 Index = 1; Index <= Bends.Num(); ++Index)
+		{
+			const bool bToPawn = Index == Bends.Num();
+			const FVector& A = Bends[Index - 1];
+			const FVector B = bToPawn ? P : Bends[Index];
+			float FA, FB;
+			TTMEvaWrapBaseOf(Path, A, FA);
+			const FVector2D BaseB = TTMEvaWrapBaseOf(Path, B, FB);
+			if (Index >= 2 && FMath::Abs(FB - FA) > UE_KINDA_SMALL_NUMBER && FMath::Max(FA, FB) > 0.0f
+				&& FMath::Min(FA, FB) < Path.TipFwdCm)
+			{
+				const FVector2D DirB = (BaseB - Path.Middle).GetSafeNormal();
+				FVector2D QB;
+				float Unused;
+				TTMEvaWrapLocalOf(Path, B, QB, Unused);
+				FVector From = A;
+				int32 Pushed = 0;
+				for (int32 Step = 1; Step <= Planes; ++Step)
+				{
+					const int32 Plane = FB > FA ? Step : Planes + 1 - Step;
+					const float At = Plane * TTMEvaWrapPlaneStepCm;
+					float FFrom;
+					const FVector2D BaseFrom = TTMEvaWrapBaseOf(Path, From, FFrom);
+					if (FMath::Abs(FB - FFrom) < UE_KINDA_SMALL_NUMBER)
+					{
+						break;
+					}
+					const float Alpha = (At - FFrom) / (FB - FFrom);
+					if (Alpha <= 0.0f || Alpha >= 1.0f || At >= Path.TipFwdCm)
+					{
+						continue;
+					}
+					FVector2D QFrom;
+					TTMEvaWrapLocalOf(Path, From, QFrom, Unused);
+					const FVector2D Line = FMath::Lerp(QFrom, QB, static_cast<double>(Alpha));
+					FVector2D Q = Line;
+					const FVector2D Dir = FMath::Lerp((BaseFrom - Path.Middle).GetSafeNormal(), DirB, static_cast<double>(Alpha)).GetSafeNormal();
+					if (TTMEvaWrapPushOutOfSection(Path, Q, At, &Dir) && FVector2D::DistSquared(Q, Line) > FMath::Square(TTMEvaWrapPushMinCm))
+					{
+						From = TTMEvaWrapWorldOf(Path, Q, At);
+						if (Pushed > 0 && TTMEvaWrapToSegment(Out.Last(), Out[Out.Num() - 2], From) < TTMEvaWrapPushMinCm)
+						{
+							Out.Pop(EAllowShrinking::No);
+							--Pushed;
+						}
+						Out.Add(From);
+						++Pushed;
+					}
+				}
+			}
+			if (!bToPawn)
+			{
+				Out.Add(B);
+			}
+		}
+		Bends = MoveTemp(Out);
+	}
+
+	/** The wrap's line from the hatch centre for an aft-edge parameter: its bends (round the fin; also along the skin when
+	 *  bFollowHull) and its length from the door's mouth to the pawn. */
+	float TTMEvaWrapRoute(const FTTMEvaTetherPath& Path, float SEdge, const FTTMEvaWrapTarget& Target, bool bFollowHull,
+		FTTMEvaTetherPath::FBends& OutBends)
+	{
+		OutBends.Reset();
+		OutBends.Add(Path.Hatch);
+		OutBends.Add(Path.Hatch + Path.HatchNormal * Path.AftOffsetCm);
+		TTMEvaWrapBuild(Path, SEdge, Target, &OutBends);
+		TTMEvaWrapAvoidFin(Path, Target.P, OutBends);
+		if (bFollowHull)
+		{
+			TTMEvaWrapFollowHull(Path, Target.P, OutBends);
+		}
+		float Length = 0.0f;
+		for (int32 Index = 2; Index < OutBends.Num(); ++Index)
+		{
+			Length += static_cast<float>(FVector::Dist(OutBends[Index - 1], OutBends[Index]));
+		}
+		return Length + static_cast<float>(FVector::Dist(OutBends.Last(), Target.P));
+	}
+
+	/** The search's measure of an aft-edge parameter: the wrap from the door's mouth to the pawn, round the fin. */
+	float TTMEvaWrapSearchLength(const FTTMEvaTetherPath& Path, float SEdge, const FTTMEvaWrapTarget& Target)
+	{
+		if (Path.FinTest.Num() < 3)
+		{
+			return TTMEvaWrapBuild(Path, SEdge, Target, nullptr);
+		}
+		FTTMEvaTetherPath::FBends Bends;
+		return TTMEvaWrapRoute(Path, SEdge, Target, false, Bends);
+	}
+}
+
+FTTMEvaTetherPath::ERoute FTTMEvaTetherPath::GetRoute(const FVector& P) const
+{
+	using namespace TTMEvaTetherWrapLocal;
+
+	if (!bHasHatch)
+	{
+		return ERoute::Direct;
+	}
+	FVector2D Q;
+	float Fwd;
+	TTMEvaWrapLocalOf(*this, P, Q, Fwd);
+	const float Depth = -Fwd;
+	if (bOutside && Section.Num() >= 3 && Perimeter.Num() == Section.Num() + 1 && Depth < AftOffsetCm
+		&& (Fwd > PrismLengthCm || !TTMEvaWrapInside(Section, Q)))
+	{
+		// Forward of the aft face's outside and off the section (or along the cone): round the hull
+		return ERoute::Wrapped;
+	}
+	// Aft of the hatch plane: out through the door; else in the doorway or the ship: straight to the D-ring
+	return Depth > 0.0f ? ERoute::Door : ERoute::Direct;
+}
+
+FTTMEvaTetherPath::ERoute FTTMEvaTetherPath::GetBends(const FVector& P, FBends& OutBends) const
+{
+	using namespace TTMEvaTetherWrapLocal;
+
+	OutBends.Reset();
+	const ERoute Route = GetRoute(P);
+	if (Route == ERoute::Direct)
+	{
+		return Route;
+	}
+	if (Route == ERoute::Door)
+	{
+		// Straight aft out of the door to its mouth (or to the pawn's depth, in the doorway itself), then to the pawn
+		OutBends.Add(Hatch);
+		const float Out = FMath::Min(static_cast<float>(FVector::DotProduct(P - Hatch, HatchNormal)), AftOffsetCm);
+		if (Out > 0.5f)
+		{
+			OutBends.Add(Hatch + HatchNormal * Out);
+		}
+		return Route;
+	}
+
+	// Round the hull. The aft-edge point: the shortest line (round the fin) over the samples round the edge; at each of
+	// the few best local minima, refined between its neighbours; of those, the shortest whole line (along the skin too)
+	FTTMEvaWrapTarget Target;
+	Target.P = P;
+	Target.QBase = TTMEvaWrapBaseOf(*this, P, Target.Fwd);
+	Target.bInside = TTMEvaWrapInside(Section, Target.QBase);
+	if (Target.bInside)
+	{
+		Target.SPawn = TTMEvaWrapClosestParam(*this, Target.QBase);
+	}
+	const float Total = Perimeter.Last();
+	const float Step = Total / TTMEvaWrapSamples;
+	float Values[TTMEvaWrapSamples];
+	for (int32 Sample = 0; Sample < TTMEvaWrapSamples; ++Sample)
+	{
+		Values[Sample] = TTMEvaWrapSearchLength(*this, Sample * Step, Target);
+	}
+	TArray<int32, TInlineAllocator<TTMEvaWrapSamples>> Minima;
+	for (int32 Sample = 0; Sample < TTMEvaWrapSamples; ++Sample)
+	{
+		const float Value = Values[Sample];
+		if (Value <= Values[(Sample + TTMEvaWrapSamples - 1) % TTMEvaWrapSamples] && Value <= Values[(Sample + 1) % TTMEvaWrapSamples])
+		{
+			Minima.Add(Sample);
+		}
+	}
+	Minima.Sort([&Values](int32 A, int32 B) { return Values[A] < Values[B]; });
+	float BestWhole = UE_BIG_NUMBER;
+	FBends Candidate;
+	for (int32 Pick = 0; Pick < FMath::Min(Minima.Num(), TTMEvaWrapMinimaTried); ++Pick)
+	{
+		const int32 Sample = Minima[Pick];
+		float BestS = Sample * Step;
+		constexpr float Golden = 0.618034f;
+		float Lo = BestS - Step;
+		float Hi = BestS + Step;
+		float X1 = Hi - Golden * (Hi - Lo);
+		float X2 = Lo + Golden * (Hi - Lo);
+		float F1 = TTMEvaWrapSearchLength(*this, X1, Target);
+		float F2 = TTMEvaWrapSearchLength(*this, X2, Target);
+		for (int32 Iteration = 0; Iteration < TTMEvaWrapRefineSteps; ++Iteration)
+		{
+			if (F1 < F2)
+			{
+				Hi = X2;
+				X2 = X1;
+				F2 = F1;
+				X1 = Hi - Golden * (Hi - Lo);
+				F1 = TTMEvaWrapSearchLength(*this, X1, Target);
+			}
+			else
+			{
+				Lo = X1;
+				X1 = X2;
+				F1 = F2;
+				X2 = Lo + Golden * (Hi - Lo);
+				F2 = TTMEvaWrapSearchLength(*this, X2, Target);
+			}
+		}
+		const float Refined = 0.5f * (Lo + Hi);
+		if (TTMEvaWrapSearchLength(*this, Refined, Target) < Values[Sample])
+		{
+			BestS = Refined;
+		}
+		const float Whole = TTMEvaWrapRoute(*this, BestS, Target, true, Candidate);
+		if (Whole < BestWhole)
+		{
+			BestWhole = Whole;
+			OutBends = Candidate;
+		}
+	}
+	return Route;
 }
 
 bool FTTMEvaTetherPath::GetWrapBends(const FVector& P, FBends& OutBends) const
 {
-	using namespace TTMEvaTetherWrapLocal;
-
-	if (!bHasHatch || !bOutside || Section.Num() < 3 || Perimeter.Num() != Section.Num() + 1)
+	FBends All;
+	if (GetBends(P, All) != ERoute::Wrapped)
 	{
+		OutBends.Reset();
 		return false;
 	}
-	const FVector FromHatch = P - Hatch;
-	const double Depth = FVector::DotProduct(FromHatch, HatchNormal);
-	if (Depth > 0.0)
-	{
-		return false;
-	}
-	const FVector2D Q(FVector::DotProduct(FromHatch, HullRight), FVector::DotProduct(FromHatch, HullUp));
-	const float Forward = static_cast<float>(-Depth);
-	if (Forward <= PrismLengthCm && TTMEvaWrapInside(Section, Q))
-	{
-		// In the doorway or the ship: straight to the D-ring. (Inside the section further forward is only possible by the
-		// cone, where the real hull is smaller than the prism: the line still wraps, from the nearest point of the section.)
-		return false;
-	}
-	const float SPawn = TTMEvaWrapClosestParam(*this, Q);
-	const float Total = Perimeter.Last();
-
-	// The aft-edge point: the shortest line over the samples round the edge, then refined between its neighbours
-	const float Step = Total / TTMEvaWrapSamples;
-	float BestS = 0.0f;
-	float Best = UE_BIG_NUMBER;
-	for (int32 Sample = 0; Sample < TTMEvaWrapSamples; ++Sample)
-	{
-		const float S = Sample * Step;
-		const float Length = TTMEvaWrapBuild(*this, S, SPawn, Forward, P, nullptr);
-		if (Length < Best)
-		{
-			Best = Length;
-			BestS = S;
-		}
-	}
-	constexpr float Golden = 0.618034f;
-	float Lo = BestS - Step;
-	float Hi = BestS + Step;
-	float X1 = Hi - Golden * (Hi - Lo);
-	float X2 = Lo + Golden * (Hi - Lo);
-	float F1 = TTMEvaWrapBuild(*this, X1, SPawn, Forward, P, nullptr);
-	float F2 = TTMEvaWrapBuild(*this, X2, SPawn, Forward, P, nullptr);
-	for (int32 Iteration = 0; Iteration < TTMEvaWrapRefineSteps; ++Iteration)
-	{
-		if (F1 < F2)
-		{
-			Hi = X2;
-			X2 = X1;
-			F2 = F1;
-			X1 = Hi - Golden * (Hi - Lo);
-			F1 = TTMEvaWrapBuild(*this, X1, SPawn, Forward, P, nullptr);
-		}
-		else
-		{
-			Lo = X1;
-			X1 = X2;
-			F1 = F2;
-			X2 = Lo + Golden * (Hi - Lo);
-			F2 = TTMEvaWrapBuild(*this, X2, SPawn, Forward, P, nullptr);
-		}
-	}
-	const float Refined = 0.5f * (Lo + Hi);
-	if (TTMEvaWrapBuild(*this, Refined, SPawn, Forward, P, nullptr) < Best)
-	{
-		BestS = Refined;
-	}
-	TTMEvaWrapBuild(*this, BestS, SPawn, Forward, P, &OutBends);
+	OutBends.Reset();
+	OutBends.Append(All.GetData() + 1, All.Num() - 1);
 	return OutBends.Num() > 0;
 }
 
@@ -357,146 +1048,173 @@ bool FTTMEvaTetherPath::GetWrapPoint(const FVector& P, FVector& OutRim) const
 
 bool FTTMEvaTetherPath::IsViaHatch(const FVector& P) const
 {
-	if (!bHasHatch)
-	{
-		return false;
-	}
-	const FVector FromHatch = P - Hatch;
-	if (FVector::DotProduct(FromHatch, HatchNormal) > 0.0)
-	{
-		return true;
-	}
-	if (!bOutside || Section.Num() < 3)
-	{
-		return false;
-	}
-	const FVector2D Q(FVector::DotProduct(FromHatch, HullRight), FVector::DotProduct(FromHatch, HullUp));
-	return -FVector::DotProduct(FromHatch, HatchNormal) > PrismLengthCm || !TTMEvaTetherWrapLocal::TTMEvaWrapInside(Section, Q);
+	return GetRoute(P) != ERoute::Direct;
 }
 
 float FTTMEvaTetherPath::LengthTo(const FVector& P) const
 {
 	FBends Bends;
-	if (GetWrapBends(P, Bends))
+	if (GetBends(P, Bends) == ERoute::Direct)
 	{
-		float Length = InsideLegCm + static_cast<float>(FVector::Dist(Hatch, Bends[0]));
-		for (int32 Index = 1; Index < Bends.Num(); ++Index)
-		{
-			Length += static_cast<float>(FVector::Dist(Bends[Index - 1], Bends[Index]));
-		}
-		return Length + static_cast<float>(FVector::Dist(Bends.Last(), P));
+		return static_cast<float>(FVector::Dist(P, DRing));
 	}
-	return IsViaHatch(P) ? InsideLegCm + static_cast<float>(FVector::Dist(P, Hatch)) : static_cast<float>(FVector::Dist(P, DRing));
+	float Length = InsideLegCm;
+	for (int32 Index = 1; Index < Bends.Num(); ++Index)
+	{
+		Length += static_cast<float>(FVector::Dist(Bends[Index - 1], Bends[Index]));
+	}
+	return Length + static_cast<float>(FVector::Dist(Bends.Last(), P));
 }
 
 FVector FTTMEvaTetherPath::AnchorFor(const FVector& P) const
 {
 	FBends Bends;
-	if (GetWrapBends(P, Bends))
-	{
-		return Bends.Last();
-	}
-	return IsViaHatch(P) ? Hatch : DRing;
+	return GetBends(P, Bends) == ERoute::Direct ? DRing : Bends.Last();
 }
 
-FVector FTTMEvaTetherPath::ReelAimFor(const FVector& P) const
+FVector FTTMEvaTetherPath::ReelAimFor(const FVector& P, float* OutToGoCm) const
 {
-	if (!bHasHatch)
+	using namespace TTMEvaTetherWrapLocal;
+
+	FBends Bends;
+	const ERoute Route = GetBends(P, Bends);
+	if (Route == ERoute::Direct)
 	{
+		// Inside, or in the doorway itself: straight in to the D-ring
+		if (OutToGoCm)
+		{
+			*OutToGoCm = static_cast<float>(FVector::Dist(P, DRing));
+		}
 		return DRing;
 	}
-	FBends Bends;
-	if (GetWrapBends(P, Bends))
+	if (OutToGoCm)
+	{
+		// The line from the hatch centre out to the pawn: what is left to reel before the door
+		float ToGo = 0.0f;
+		for (int32 Index = 1; Index < Bends.Num(); ++Index)
+		{
+			ToGo += static_cast<float>(FVector::Dist(Bends[Index - 1], Bends[Index]));
+		}
+		*OutToGoCm = ToGo + static_cast<float>(FVector::Dist(Bends.Last(), P));
+	}
+	if (Route == ERoute::Wrapped)
 	{
 		// Round the hull: toward the last bend, held ReelClearCm off the skin (out from the section's middle); at the aft
 		// edge also out behind the aft face, so the pull clears the corner
-		FVector2D Middle = FVector2D::ZeroVector;
-		for (const FVector2D& Corner : Section)
-		{
-			Middle += Corner;
-		}
-		Middle /= FMath::Max(Section.Num(), 1);
 		const FVector Bend = Bends.Last();
-		const FVector FromHatch = Bend - Hatch;
-		const FVector2D Off = FVector2D(FVector::DotProduct(FromHatch, HullRight), FVector::DotProduct(FromHatch, HullUp)) - Middle;
-		const FVector2D OffDir = Off.GetSafeNormal();
+		FVector2D Q;
+		float Fwd;
+		TTMEvaWrapLocalOf(*this, Bend, Q, Fwd);
+		const FVector2D OffDir = (TTMEvaWrapToBase(*this, Q, TTMEvaWrapTaperAt(*this, Fwd)) - Middle).GetSafeNormal();
 		FVector Out = HullRight * OffDir.X + HullUp * OffDir.Y;
-		if (Bends.Num() == 1)
+		if (Bends.Num() == 3)
 		{
 			Out = (Out + HatchNormal).GetSafeNormal();
 		}
 		return Bend + Out * ReelClearCm;
 	}
+	// Aft of the door, off to the side: aim at a point out in front of it (ReelClearCm, fading in over the first
+	// ReelClearCm past WrapRadiusCm), so the pull lines up on the door smoothly instead of dragging across the aft face
 	const FVector FromHatch = P - Hatch;
 	const double Depth = FVector::DotProduct(FromHatch, HatchNormal);
 	const double LateralCm = (FromHatch - HatchNormal * Depth).Size();
-	if (Depth <= 0.0)
-	{
-		// Inside, or in the doorway itself: straight in to the D-ring
-		return DRing;
-	}
-	// Aft of the door, off to the side: aim at a point out in front of it (ReelClearCm, fading in over the first
-	// ReelClearCm past WrapRadiusCm), so the pull lines up on the door smoothly instead of dragging across the aft face
 	const double Out = ReelClearCm * FMath::Clamp((LateralCm - WrapRadiusCm) / FMath::Max(static_cast<double>(ReelClearCm), 1.0), 0.0, 1.0);
 	return Hatch + HatchNormal * Out;
 }
 
 bool FTTMEvaTetherPath::Constrain(const FVector& P, float LimitCm, FVector& OutTarget, FVector& OutOutward) const
 {
+	using namespace TTMEvaTetherWrapLocal;
+
 	FBends Bends;
-	if (GetWrapBends(P, Bends))
+	if (GetBends(P, Bends) == ERoute::Direct)
 	{
-		// Wrapped round the hull: back toward the last bend (on the skin's outside, never deeper into the hull)
-		float ToLast = InsideLegCm + static_cast<float>(FVector::Dist(Hatch, Bends[0]));
-		for (int32 Index = 1; Index < Bends.Num(); ++Index)
+		const FVector FromRing = P - DRing;
+		const float Distance = FromRing.Size();
+		if (Distance <= LimitCm)
 		{
-			ToLast += static_cast<float>(FVector::Dist(Bends[Index - 1], Bends[Index]));
+			return false;
 		}
-		const FVector Last = Bends.Last();
+		OutOutward = Distance > KINDA_SMALL_NUMBER ? FromRing / Distance : FVector::UpVector;
+		OutTarget = DRing + OutOutward * LimitCm;
+		return true;
+	}
+	if (LimitCm < InsideLegCm)
+	{
+		// The line is shorter than the way to the hatch: in through the hatch, a step at a time
+		OutOutward = HatchNormal;
+		OutTarget = Hatch - HatchNormal * FMath::Min(InsideLegCm - LimitCm, TTMEvaWrapStepBackCm);
+		return true;
+	}
+	float ToLast = InsideLegCm;
+	for (int32 Index = 1; Index < Bends.Num(); ++Index)
+	{
+		ToLast += static_cast<float>(FVector::Dist(Bends[Index - 1], Bends[Index]));
+	}
+	const FVector Last = Bends.Last();
+	if (ToLast <= LimitCm)
+	{
+		// Back toward the last bend (out of the door's mouth, or round the hull on the skin's outside)
 		const FVector FromLast = P - Last;
 		const float Distance = FromLast.Size();
-		const float Leg = FMath::Max(0.0f, LimitCm - ToLast);
+		const float Leg = LimitCm - ToLast;
 		if (Distance <= Leg)
 		{
 			return false;
 		}
-		OutOutward = Distance > KINDA_SMALL_NUMBER ? FromLast / Distance : -HatchNormal;
+		OutOutward = Distance > KINDA_SMALL_NUMBER ? FromLast / Distance : HatchNormal;
 		OutTarget = Last + OutOutward * Leg;
 		return true;
 	}
-	if (IsViaHatch(P))
+	// The line ends before the last bend (cranked in fast): back along the route to where it ends, a step at a time
+	FVector End = Bends[0];
+	float Along = InsideLegCm;
+	for (int32 Index = 1; Index < Bends.Num(); ++Index)
 	{
-		const FVector FromHatch = P - Hatch;
-		const float Distance = FromHatch.Size();
-		const float OutsideLimit = LimitCm - InsideLegCm;
-		if (OutsideLimit >= 0.0f)
+		const float Piece = static_cast<float>(FVector::Dist(Bends[Index - 1], Bends[Index]));
+		if (Along + Piece >= LimitCm)
 		{
-			if (Distance <= OutsideLimit)
-			{
-				return false;
-			}
-			OutOutward = Distance > KINDA_SMALL_NUMBER ? FromHatch / Distance : HatchNormal;
-			OutTarget = Hatch + OutOutward * OutsideLimit;
-			return true;
+			End = FMath::Lerp(Bends[Index - 1], Bends[Index], (LimitCm - Along) / FMath::Max(Piece, KINDA_SMALL_NUMBER));
+			break;
 		}
-		// The line is shorter than the way to the hatch: in through the hatch, a step at a time
-		OutOutward = HatchNormal;
-		OutTarget = Hatch - HatchNormal * FMath::Min(-OutsideLimit, 50.0f);
-		return true;
+		Along += Piece;
+		End = Bends[Index];
 	}
-	const FVector FromRing = P - DRing;
-	const float Distance = FromRing.Size();
-	if (Distance <= LimitCm)
+	const FVector Step = (End - P).GetClampedToMaxSize(TTMEvaWrapStepBackCm);
+	OutOutward = Step.IsNearlyZero() ? HatchNormal : -Step.GetSafeNormal();
+	OutTarget = P + Step;
+	return true;
+}
+
+bool FTTMEvaTetherPath::PushOutOfHull(FVector& InOutPoint) const
+{
+	using namespace TTMEvaTetherWrapLocal;
+
+	if (!bHasHatch || Section.Num() < 3)
 	{
 		return false;
 	}
-	OutOutward = Distance > KINDA_SMALL_NUMBER ? FromRing / Distance : FVector::UpVector;
-	OutTarget = DRing + OutOutward * LimitCm;
-	return true;
+	FVector2D Q;
+	float Fwd;
+	TTMEvaWrapLocalOf(*this, InOutPoint, Q, Fwd);
+	bool bMoved = TTMEvaWrapPushOutOfSection(*this, Q, Fwd);
+	if (FinTest.Num() >= 3 && FMath::Abs(Q.X) < FinSlabCm && TTMEvaWrapInside(FinTest, FVector2D(Fwd, Q.Y)))
+	{
+		// Beside the fin: out to its side
+		Q.X = Q.X < 0.0 ? -FinSlabCm : FinSlabCm;
+		bMoved = true;
+	}
+	if (bMoved)
+	{
+		InOutPoint = TTMEvaWrapWorldOf(*this, Q, Fwd);
+	}
+	return bMoved;
 }
 
 FTTMEvaTetherPath FTTMEvaTetherPath::Make(const UObject* WorldContextObject, const FVector& DRing, bool bInOutside)
 {
+	using namespace TTMEvaTetherWrapLocal;
+
 	FTTMEvaTetherPath Path;
 	Path.DRing = DRing;
 	Path.bOutside = bInOutside;
@@ -519,12 +1237,14 @@ FTTMEvaTetherPath FTTMEvaTetherPath::Make(const UObject* WorldContextObject, con
 	{
 		Path.HullRight = FVector::RightVector;
 	}
-	Path.PrismLengthCm = T.HullPrismLengthCm;
 	const float Skin = T.HullSkinStandoffCm;
+	Path.PrismLengthCm = T.HullPrismLengthCm - T.HatchHfXCm;
+	Path.AftOffsetCm = FMath::Max(T.HatchHfXCm - T.HullAftSkinHfXCm, 0.0f) + Skin;
 	const float Half = T.HullHalfWidthCm + Skin;
 	const float ArcZ = T.HullArcCentreZCm - T.HatchCentreZCm;
 	const float FlankZ = FMath::Min(T.HullFlankBottomZCm, T.HullArcCentreZCm) - T.HatchCentreZCm;
-	const float BellyZ = FMath::Min(T.HullBellyZCm, T.HullFlankBottomZCm) - Skin - T.HatchCentreZCm;
+	const float BottomZ = FMath::Min(T.HullBellyZCm, T.HullFlankBottomZCm);
+	const float BellyZ = BottomZ - Skin - T.HatchCentreZCm;
 	const float BellyHalf = FMath::Max(Half - T.HullChineInsetCm, 1.0f);
 	// Counter-clockwise (right then up): starboard flank bottom, up the flank, over the crown arc, down the port flank,
 	// across the belly
@@ -544,6 +1264,58 @@ FTTMEvaTetherPath FTTMEvaTetherPath::Make(const UObject* WorldContextObject, con
 		const FVector2D& A = Path.Section[Index];
 		const FVector2D& B = Path.Section[(Index + 1) % Path.Section.Num()];
 		Path.Perimeter.Add(Path.Perimeter.Last() + static_cast<float>((B - A).Size()));
+		Path.Middle += A;
+	}
+	Path.Middle /= Path.Section.Num();
+	Path.BaseBottomY = BellyZ;
+	Path.CrownY = ArcZ + Half;
+
+	// The cone: the prism's section scaled at each station to its outside (standoff kept), from the prism's end
+	Path.TipFwdCm = Path.PrismLengthCm;
+	if (T.HullConeStations.Num() > 0)
+	{
+		const float TopZ = T.HullArcCentreZCm + T.HullHalfWidthCm;
+		const float BaseHeight = FMath::Max(TopZ - BottomZ + 2.0f * Skin, 1.0f);
+		FTaper Start;
+		Start.Fwd = Path.PrismLengthCm;
+		Start.Bottom = BellyZ;
+		Path.Taper.Add(Start);
+		for (const FEvaHullStation& Station : T.HullConeStations)
+		{
+			FTaper At;
+			At.Fwd = Station.HfXCm - T.HatchHfXCm;
+			if (At.Fwd <= Path.Taper.Last().Fwd)
+			{
+				continue;	// out of order: skipped
+			}
+			At.Kx = FMath::Max((Station.HalfWidthCm + Skin) / Half, 0.01f);
+			At.Ky = FMath::Max((FMath::Max(Station.TopZCm - Station.BottomZCm, 0.0f) + 2.0f * Skin) / BaseHeight, 0.01f);
+			At.Bottom = Station.BottomZCm - Skin - T.HatchCentreZCm;
+			Path.Taper.Add(At);
+		}
+		Path.TipFwdCm = Path.Taper.Last().Fwd;
+	}
+
+	// The fin, in the (forward, up) plane, counter-clockwise
+	if (T.HullFinOutlineHf.Num() >= 3)
+	{
+		FTTMEvaWrapPoly4 Outline;
+		double Area = 0.0;
+		for (const FVector2D& Corner : T.HullFinOutlineHf)
+		{
+			Outline.Add(FVector2D(Corner.X - T.HatchHfXCm, Corner.Y - T.HatchCentreZCm));
+		}
+		for (int32 Index = 0; Index < Outline.Num(); ++Index)
+		{
+			Area += FVector2D::CrossProduct(Outline[Index], Outline[(Index + 1) % Outline.Num()]);
+		}
+		if (Area < 0.0)
+		{
+			Algo::Reverse(Outline);
+		}
+		TTMEvaWrapGrow(Outline, Skin, Path.FinTest);
+		TTMEvaWrapGrow(Outline, Skin + T.HullFinHalfThicknessCm, Path.FinRim);
+		Path.FinSlabCm = T.HullFinHalfThicknessCm + Skin;
 	}
 	return Path;
 }
@@ -1185,17 +1957,13 @@ void UEvaTetherComponent::UpdateCable()
 	const FVector Back = EndAt.GetLocation();
 	const FVector PawnAt = Owner->GetActorLocation();
 	const FTTMEvaTetherPath Path = FTTMEvaTetherPath::Make(this, Reel->GetDRingLocation(), IsOutside(Cast<ACharacter>(Owner)));
-	TArray<FVector, TInlineAllocator<20>> Bends;
+	TArray<FVector, TInlineAllocator<40>> Bends;
 	Bends.Add(Start);
-	if (Path.IsViaHatch(PawnAt))
-	{
-		Bends.Add(Path.Hatch);
-		FTTMEvaTetherPath::FBends Wrap;
-		if (Path.GetWrapBends(PawnAt, Wrap))
-		{
-			Bends.Append(Wrap);	// across the aft face to its edge, then the hull's corners on the way
-		}
-	}
+	// Outside: the hatch centre, the door's mouth; wrapped, across the aft face to its edge, the hull's corners on the way,
+	// over the fin, along the cone
+	FTTMEvaTetherPath::FBends Route;
+	const bool bWrapped = Path.GetBends(PawnAt, Route) == FTTMEvaTetherPath::ERoute::Wrapped;
+	Bends.Append(Route);
 	Bends.Add(Back);
 	const int32 Legs = Bends.Num() - 1;
 	float Total = 0.0f;
@@ -1224,7 +1992,12 @@ void UEvaTetherComponent::UpdateCable()
 		{
 			const float Alpha = static_cast<float>(Index) / Pieces;
 			const float Drop = bLast ? 4.0f * Alpha * (1.0f - Alpha) * Sag : 0.0f;
-			Points.Add(FMath::Lerp(Bends[Leg], Bends[Leg + 1], Alpha) - FVector::UpVector * Drop);
+			FVector Point = FMath::Lerp(Bends[Leg], Bends[Leg + 1], Alpha) - FVector::UpVector * Drop;
+			if (bWrapped && Drop > 0.0f)
+			{
+				Path.PushOutOfHull(Point);	// the slack rests on the hull (the crown, the cone, the fin's side), never in it
+			}
+			Points.Add(Point);
 		}
 	}
 

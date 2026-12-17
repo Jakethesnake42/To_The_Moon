@@ -629,16 +629,32 @@ void FEvaMovementSim::PhysFloat(UToTheMoonCharacterMovementComponent& Move, floa
 	// The felt push: a turn left drifts you to the right of the ship
 	Velocity += TTMEvaMoveFeltFromQ(Move.EvaMoveFeltX, Move.EvaMoveFeltY) * (T.FloatFeltScale * DeltaSeconds);
 
-	// Self-reel (R): at least SelfReelSpeedCmS toward where the line comes from
+	// Self-reel (R): the reel owns the drift. Velocity turns toward SelfReelSpeedCmS along the line (toward where it comes
+	// from) at SelfReelSteerPerSecond, so a swing round the hull's edge dies out instead of building up, and it slows over
+	// the last SelfReelBrakeCm to the door (inside, to the D-ring), so the walker arrives instead of overshooting.
 	FTTMEvaTetherPath Path;
 	const bool bHasPath = GetTetherPathForMove(Move, Path);
 	if (bHasPath && (Move.EvaMoveFlags & TTMEvaMoveFlag::Reel) != 0)
 	{
-		const FVector Inward = (Path.ReelAimFor(Centre) - Centre).GetSafeNormal();
-		const float InwardSpeed = static_cast<float>(FVector::DotProduct(Velocity, Inward));
-		if (!Inward.IsNearlyZero() && InwardSpeed < T.SelfReelSpeedCmS)
+		float ToGoCm = 0.0f;
+		const FVector Inward = (Path.ReelAimFor(Centre, &ToGoCm) - Centre).GetSafeNormal();
+		if (!Inward.IsNearlyZero())
 		{
-			Velocity += Inward * (T.SelfReelSpeedCmS - InwardSpeed);
+			const float Brake = T.SelfReelBrakeCm > 0.0f ? FMath::Clamp(ToGoCm / T.SelfReelBrakeCm, 0.0f, 1.0f) : 1.0f;
+			const float ReelSpeed = T.SelfReelSpeedCmS * FMath::Lerp(T.SelfReelArriveFraction, 1.0f, Brake);
+			if (T.SelfReelSteerPerSecond > 0.0f)
+			{
+				const float Blend = 1.0f - FMath::Exp(-T.SelfReelSteerPerSecond * DeltaSeconds);
+				Velocity += (Inward * ReelSpeed - Velocity) * Blend;
+			}
+			else
+			{
+				const float InwardSpeed = static_cast<float>(FVector::DotProduct(Velocity, Inward));
+				if (InwardSpeed < ReelSpeed)
+				{
+					Velocity += Inward * (ReelSpeed - InwardSpeed);
+				}
+			}
 		}
 	}
 	if (T.FloatDampingPerSecond > 0.0f)
