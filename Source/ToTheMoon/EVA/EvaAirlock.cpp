@@ -361,6 +361,15 @@ void AEvaAirlock::ApplyArt()
 		TTMEva::AttachEvaArt(HatchHomeLampArt, OuterHatchFrameArt, EvaAirlockSocketHomeLamp);
 	}
 
+	// Ship layout L2: in hold mode the HOME lamp is on the rear door ring (the outer hatch frame is retired)
+	bRingHomeLamp = false;
+	if (OuterDoor && HatchHomeLampArt)
+	{
+		HomeLampOff = TTMEva::LoadEvaArt(TEXT("SM_Airlock_HomeLamp_Off"));
+		HomeLampOn = TTMEva::LoadEvaArt(TEXT("SM_Airlock_HomeLamp_On"));
+		bRingHomeLamp = HomeLampOff && PlaceHomeLampOnRing();
+	}
+
 	// Placeholders off where the art stands in (the "AIRLOCK" sign is on the art's door frame)
 	if (InnerDoorLeaf) { InnerDoorLeaf->SetVisibility(!bDoorArt); }
 	if (Label) { Label->SetVisibility(!bDoorArt); }
@@ -370,10 +379,13 @@ void AEvaAirlock::ApplyArt()
 	{
 		if (Art) { Art->SetVisibility(bDoorArt); }
 	}
-	for (UStaticMeshComponent* Art : { OuterHatchFrameArt.Get(), OuterHatchLeafArt.Get(), HatchHomeLampArt.Get() })
+	// Hold mode: no porthole frost (the inner door's porthole looks into the hold, which has its own windows)
+	if (FrostArt && OuterDoor) { FrostArt->SetVisibility(false); }
+	for (UStaticMeshComponent* Art : { OuterHatchFrameArt.Get(), OuterHatchLeafArt.Get() })
 	{
 		if (Art) { Art->SetVisibility(bHatchArt); }
 	}
+	if (HatchHomeLampArt) { HatchHomeLampArt->SetVisibility(bHatchArt || bRingHomeLamp); }
 	ShownFrost = -1;
 	ShownSealSafe = -1;
 	ShownHomeLamp = -1;
@@ -400,7 +412,7 @@ void AEvaAirlock::RefreshArtPose(float DeltaSeconds)
 		InnerWheelRoomArt->SetRelativeRotation(FRotator(0.0f, 0.0f, -WheelRollDeg));
 
 		const int32 Frost = EvaAirlockFrostLevel(NetState.Cycle, GetStepProgress01());
-		if (Frost != ShownFrost && FrostArt)
+		if (Frost != ShownFrost && FrostArt && !OuterDoor)
 		{
 			ShownFrost = Frost;
 			UStaticMesh* Mesh = FrostMeshes.IsValidIndex(Frost - 1) ? FrostMeshes[Frost - 1].Get() : nullptr;
@@ -420,6 +432,16 @@ void AEvaAirlock::RefreshArtPose(float DeltaSeconds)
 			EvaAirlockSetArtMesh(SealLensSafeRoom, Green);
 			EvaAirlockSetArtMesh(SealLensVacuumHold, Red);
 			EvaAirlockSetArtMesh(SealLensVacuumRoom, Red);
+		}
+	}
+
+	if (bRingHomeLamp)
+	{
+		const int32 Home = IsHatchOpen() ? 1 : 0;
+		if (Home != ShownHomeLamp)
+		{
+			ShownHomeLamp = Home;
+			EvaAirlockSetArtMesh(HatchHomeLampArt, Home && HomeLampOn ? HomeLampOn.Get() : HomeLampOff.Get());
 		}
 	}
 
@@ -573,6 +595,47 @@ void AEvaAirlock::GetHatchPlane(FVector& OutCentre, FVector& OutOutwardNormal) c
 bool AEvaAirlock::IsHoldVented() const
 {
 	return OuterDoor ? OuterDoor->IsAirlockVented() : false;
+}
+
+bool AEvaAirlock::PlaceHomeLampOnRing()
+{
+	using namespace TTMEvaAirlockLocal;
+
+	static const FName RingMeshName(TEXT("SM_ShipExt_RearDoorRing"));
+	auto FindRingMesh = [](const AActor* Actor) -> const UStaticMeshComponent*
+	{
+		if (!Actor)
+		{
+			return nullptr;
+		}
+		TInlineComponentArray<UStaticMeshComponent*> Meshes(Actor);
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (Mesh && Mesh->GetStaticMesh() && Mesh->GetStaticMesh()->GetFName() == RingMeshName
+				&& Mesh->DoesSocketExist(EvaAirlockSocketHomeLamp))
+			{
+				return Mesh;
+			}
+		}
+		return nullptr;
+	};
+
+	const UStaticMeshComponent* Ring = FindRingMesh(RearDoorRing);
+	UWorld* World = GetWorld();
+	if (!Ring && !RearDoorRing && World)
+	{
+		for (TActorIterator<AActor> It(World); It && !Ring; ++It)
+		{
+			Ring = FindRingMesh(*It);
+		}
+	}
+	if (!Ring || !HatchHomeLampArt)
+	{
+		return false;
+	}
+	// Placed once from the ring's socket (no cross-actor attachment): the ring and the airlock are both ship geometry
+	HatchHomeLampArt->SetWorldTransform(Ring->GetSocketTransform(EvaAirlockSocketHomeLamp, RTS_World));
+	return true;
 }
 
 void AEvaAirlock::FitToOuterDoor()

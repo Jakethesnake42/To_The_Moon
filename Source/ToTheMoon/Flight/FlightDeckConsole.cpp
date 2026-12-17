@@ -9,6 +9,9 @@
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
 #include "Damage/ShipDamageComponent.h"
+#include "EVA/EvaAirlock.h"
+#include "EVA/EvaTypes.h"
+#include "Preflight/HoldDoor.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -44,6 +47,13 @@ namespace TTMFlightConsoleLocal
 	const FName ThreatBarSocketArrowHigh(TEXT("Arrow_High"));
 	const FName ThreatBarSocketArrowLow(TEXT("Arrow_Low"));
 	const FName ThreatBarSocketArrowRight(TEXT("Arrow_Right"));
+	// Ship layout L3 (Art/FirstPlayable/README.md "Ship layout"): the DOORS & AIR panel and its lens sockets
+	const FName ConsoleSocketDoorAirPanel(TEXT("DoorAirPanel"));
+	const FName DoorAirSocketLampRear(TEXT("Lamp_Rear"));
+	const FName DoorAirSocketLampInner(TEXT("Lamp_Inner"));
+	const FName DoorAirSocketLampHold(TEXT("Lamp_Hold"));
+	const FName DoorAirSocketLampLoose(TEXT("Lamp_Loose"));
+	constexpr int32 ConsoleDoorAirRows = 4;
 
 	/** Panel frames without the mesh (+Z out of the panel toward the pilot, +X up it). Hood face leans back 11.3 deg, the
 	 *  slope rises 23.6 deg. */
@@ -135,6 +145,11 @@ AFlightDeckConsole::AFlightDeckConsole()
 	ArrowRight = MakePart(TEXT("ArrowRight"), ThreatBarHousing, ThreatBarSocketArrowRight, false);
 	ArrowHigh = MakePart(TEXT("ArrowHigh"), ThreatBarHousing, ThreatBarSocketArrowHigh, false);
 	ArrowLow = MakePart(TEXT("ArrowLow"), ThreatBarHousing, ThreatBarSocketArrowLow, false);
+	DoorAirPanel = MakePart(TEXT("DoorAirPanel"), ConsoleMesh, ConsoleSocketDoorAirPanel, false);
+	DoorLampRear = MakePart(TEXT("DoorLampRear"), DoorAirPanel, DoorAirSocketLampRear, false);
+	DoorLampInner = MakePart(TEXT("DoorLampInner"), DoorAirPanel, DoorAirSocketLampInner, false);
+	DoorLampHold = MakePart(TEXT("DoorLampHold"), DoorAirPanel, DoorAirSocketLampHold, false);
+	DoorLampLoose = MakePart(TEXT("DoorLampLoose"), DoorAirPanel, DoorAirSocketLampLoose, false);
 
 	RadarScope = CreateDefaultSubobject<URadarScopeComponent>(TEXT("RadarScope"));
 
@@ -162,6 +177,7 @@ AFlightDeckConsole::AFlightDeckConsole()
 	CollisionLampOnMeshAsset = Kit(TEXT("SM_FlightDeck_CollisionLamp_On"));
 	ThreatArrowOffMeshAsset = Kit(TEXT("SM_FlightDeck_ThreatArrow_Off"));
 	ThreatArrowOnMeshAsset = Kit(TEXT("SM_FlightDeck_ThreatArrow_On"));
+	DoorAirPanelMeshAsset = Kit(TEXT("SM_FlightDeck_DoorAirPanel"));
 }
 
 void AFlightDeckConsole::OnConstruction(const FTransform& Transform)
@@ -211,23 +227,27 @@ bool AFlightDeckConsole::GetFallbackSocketTransform(FName Socket, FTransform& Ou
 {
 	using namespace TTMFlightConsoleLocal;
 
-	// The brief's deck positions in cm with Y flipped (the kit's +Y, the pilot's left, is UE -Y)
+	// The ship layout console (Art/FirstPlayable/README.md "Ship layout", console sockets), in cm with Y flipped (the
+	// kit's +Y, port and the pilot's side, is UE -Y). Hood and slope X / Z are the F1 console's (the profile is the same).
 	const FRotator Hood = ConsolePanelRotation(ConsoleHoodTiltDeg);
 	const FRotator Slope = ConsolePanelRotation(ConsoleSlopeTiltDeg);
-	if (Socket == ConsoleSocketPilotSeat)      { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-108.0f, 0.0f, 0.0f)); return true; }
-	// Ship layout L3 (Docs/Art/ShipLayout_Brief.md section 8: kit (-108, -58, 0), starboard = UE +58)
+	// The centre pedestal's top rises 6 cm over its 60 cm toward the nose
+	const FRotator Pedestal(FMath::RadiansToDegrees(FMath::Atan2(6.0f, 60.0f)), 0.0f, 0.0f);
+	if (Socket == ConsoleSocketPilotSeat)      { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-108.0f, -58.0f, 0.0f)); return true; }
 	if (Socket == ConsoleSocketCopilotSeat)    { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-108.0f, 58.0f, 0.0f)); return true; }
-	if (Socket == ConsoleSocketYokePivot)      { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-55.0f, 0.0f, 0.0f)); return true; }
-	if (Socket == ConsoleSocketCourseBall)     { OutLocal = FTransform(FRotator::ZeroRotator, FVector(6.0f, 0.0f, 89.0f)); return true; }
-	if (Socket == ConsoleSocketDialSpeed)      { OutLocal = FTransform(Hood, FVector(-5.0f, -42.0f, 89.0f)); return true; }
-	if (Socket == ConsoleSocketDialFuel)       { OutLocal = FTransform(Hood, FVector(-5.0f, 82.0f, 89.0f)); return true; }
-	if (Socket == ConsoleSocketSlotHull)       { OutLocal = FTransform(Hood, FVector(-5.0f, -82.0f, 89.0f)); return true; }
-	if (Socket == ConsoleSocketSlotRadar)      { OutLocal = FTransform(Hood, FVector(-5.0f, 44.0f, 89.0f)); return true; }
-	if (Socket == ConsoleSocketAuto)           { OutLocal = FTransform(Slope, FVector(-24.0f, -34.0f, 67.0f)); return true; }
-	if (Socket == ConsoleSocketThrottle)       { OutLocal = FTransform(Slope, FVector(-24.0f, 36.0f, 67.0f)); return true; }
-	// F4c (Docs/Art/AsteroidField_Brief.md 4.6 and 5; kit y -22 and -27 = UE +22 and +27)
-	if (Socket == ConsoleSocketRadarKnob)      { OutLocal = FTransform(Hood, FVector(-4.6f, 22.0f, 91.0f)); return true; }
-	if (Socket == ConsoleSocketThreatBar)      { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-8.0f, 27.0f, 106.0f)); return true; }
+	if (Socket == ConsoleSocketYokePivot)      { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-55.0f, -58.0f, 0.0f)); return true; }
+	if (Socket == ConsoleSocketCourseBall)     { OutLocal = FTransform(FRotator::ZeroRotator, FVector(6.0f, -58.0f, 89.0f)); return true; }
+	if (Socket == ConsoleSocketDialSpeed)      { OutLocal = FTransform(Hood, FVector(-5.0f, -89.0f, 89.0f)); return true; }
+	if (Socket == ConsoleSocketDialFuel)       { OutLocal = FTransform(Hood, FVector(-5.0f, -117.0f, 89.0f)); return true; }
+	if (Socket == ConsoleSocketSlotHull)       { OutLocal = FTransform(Hood, FVector(-5.0f, 36.0f, 89.0f)); return true; }
+	if (Socket == ConsoleSocketSlotRadar)      { OutLocal = FTransform(Hood, FVector(-5.0f, 0.0f, 89.0f)); return true; }
+	// Throttle and AUTO on the centre pedestal between the seats
+	if (Socket == ConsoleSocketAuto)           { OutLocal = FTransform(Pedestal, FVector(-88.0f, 0.0f, 67.2f)); return true; }
+	if (Socket == ConsoleSocketThrottle)       { OutLocal = FTransform(Pedestal, FVector(-62.0f, -4.0f, 69.8f)); return true; }
+	if (Socket == ConsoleSocketRadarKnob)      { OutLocal = FTransform(Slope, FVector(-24.0f, 0.0f, 67.0f)); return true; }
+	if (Socket == ConsoleSocketThreatBar)      { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-8.0f, -12.0f, 105.4f)); return true; }
+	// Ship layout L3: on the copilot's half of the slope (kit y -72 = UE +72); only used once the panel mesh exists
+	if (Socket == ConsoleSocketDoorAirPanel)   { OutLocal = FTransform(Slope, FVector(-24.0f, 72.0f, 67.0f)); return true; }
 	return false;
 }
 
@@ -281,6 +301,13 @@ void AFlightDeckConsole::GatherParts(TArray<FDeckPart>& OutParts) const
 	Add(ArrowHigh, ThreatBarHousing, ThreatBarSocketArrowHigh, ThreatBarLensFallback(9.5f, 1.9f, 180.0f), One);
 	Add(ArrowLow, ThreatBarHousing, ThreatBarSocketArrowLow, ThreatBarLensFallback(9.5f, -1.9f, 0.0f), One);
 	Add(ArrowRight, ThreatBarHousing, ThreatBarSocketArrowRight, ThreatBarLensFallback(14.5f, 0.0f, -90.0f), One);
+
+	// Ship layout L3: the DOORS & AIR panel, its four lens rows top to bottom (panel frame: +X up, +Z out)
+	Add(DoorAirPanel, ConsoleMesh, ConsoleSocketDoorAirPanel, ConsoleFallback(ConsoleSocketDoorAirPanel), One);
+	Add(DoorLampRear, DoorAirPanel, DoorAirSocketLampRear, FTransform(FVector(4.5f, 11.0f, 1.0f)), One);
+	Add(DoorLampInner, DoorAirPanel, DoorAirSocketLampInner, FTransform(FVector(1.5f, 11.0f, 1.0f)), One);
+	Add(DoorLampHold, DoorAirPanel, DoorAirSocketLampHold, FTransform(FVector(-1.5f, 11.0f, 1.0f)), One);
+	Add(DoorLampLoose, DoorAirPanel, DoorAirSocketLampLoose, FTransform(FVector(-4.5f, 11.0f, 1.0f)), One);
 }
 
 void AFlightDeckConsole::PlaceParts()
@@ -320,6 +347,25 @@ void AFlightDeckConsole::PlaceParts()
 	LoadedLampOn = LoadMeshIfPresent(OffCourseLampOnMeshAsset);
 	bLampMeshSet = false;
 	SetLamp(bLampLit);
+
+	// Ship layout L3: the DOORS & AIR panel (all of it hidden until the panel is imported)
+	bDoorAirPanelMesh = LoadMeshIfPresent(DoorAirPanelMeshAsset) != nullptr;
+	ApplyMesh(DoorAirPanel, DoorAirPanelMeshAsset);
+	DoorAirLensMeshes.Reset();
+	for (const TCHAR* Lens : { TEXT("SM_Airlock_Lens_Red"), TEXT("SM_Airlock_Lens_Green"), TEXT("SM_Airlock_Lens_Orange"), TEXT("SM_Airlock_Lens_Orange") })
+	{
+		DoorAirLensMeshes.Add(TTMEva::LoadEvaArt(*FString::Printf(TEXT("%s_Off"), Lens)));
+		DoorAirLensMeshes.Add(TTMEva::LoadEvaArt(*FString::Printf(TEXT("%s_On"), Lens)));
+	}
+	for (UStaticMeshComponent* Part : { DoorAirPanel.Get(), DoorLampRear.Get(), DoorLampInner.Get(), DoorLampHold.Get(), DoorLampLoose.Get() })
+	{
+		if (Part)
+		{
+			Part->SetVisibility(bDoorAirPanelMesh);
+		}
+	}
+	ShownDoorAirLamps = -1;
+	RefreshDoorAirPanel();
 
 	TArray<FDeckPart> Parts;
 	GatherParts(Parts);
@@ -400,6 +446,47 @@ void AFlightDeckConsole::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	AnimateFromNav(DeltaSeconds);
+	RefreshDoorAirPanel();
+}
+
+void AFlightDeckConsole::RefreshDoorAirPanel()
+{
+	using namespace TTMFlightConsoleLocal;
+
+	if (!bDoorAirPanelMesh || DoorAirLensMeshes.Num() < ConsoleDoorAirRows * 2)
+	{
+		return;
+	}
+	// Read-only from the airlock's replicated state (dark without an airlock, e.g. in the editor)
+	int32 Lit = 0;
+	const AEvaAirlock* Airlock = GetWorld() && GetWorld()->IsGameWorld() ? AEvaAirlock::Get(this) : nullptr;
+	if (Airlock)
+	{
+		const AHoldDoor* RearDoor = Airlock->GetOuterDoor();
+		if (RearDoor && !RearDoor->IsFullyClosed()) { Lit |= 1 << 0; }
+		if (Airlock->IsInnerSealed()) { Lit |= 1 << 1; }
+		if (RearDoor && Airlock->GetNetState().Cycle != EEvaAirlockCycle::Pressurised) { Lit |= 1 << 2; }
+		if (Airlock->GetLooseCargoCount() > 0) { Lit |= 1 << 3; }
+	}
+	if (Lit == ShownDoorAirLamps)
+	{
+		return;
+	}
+	ShownDoorAirLamps = Lit;
+	UStaticMeshComponent* const Lamps[ConsoleDoorAirRows] = { DoorLampRear.Get(), DoorLampInner.Get(), DoorLampHold.Get(), DoorLampLoose.Get() };
+	for (int32 Row = 0; Row < ConsoleDoorAirRows; ++Row)
+	{
+		const bool bOn = (Lit & (1 << Row)) != 0;
+		UStaticMesh* Wanted = DoorAirLensMeshes[Row * 2 + (bOn ? 1 : 0)].Get();
+		if (!Wanted)
+		{
+			Wanted = DoorAirLensMeshes[Row * 2].Get();
+		}
+		if (Lamps[Row] && Wanted && Lamps[Row]->GetStaticMesh() != Wanted)
+		{
+			Lamps[Row]->SetStaticMesh(Wanted);
+		}
+	}
 }
 
 void AFlightDeckConsole::AnimateFromNav(float DeltaSeconds)

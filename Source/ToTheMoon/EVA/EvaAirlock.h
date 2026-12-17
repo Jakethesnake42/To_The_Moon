@@ -48,7 +48,10 @@ class UTextRenderComponent;
  *  HoldRoomHalfWidthCm x HoldRoomHeightCm), the airlock's own hatch leaf, blocker and art are off, and the CYCLE drives the
  *  rear door: the cycle out ends with the door unlatched and sliding open (the hold vented, AHoldDoor::IsAirlockVented),
  *  the cycle in shuts it, latches it and repressurises. The hatch plane is the rear door's; set-downs land in the hold
- *  by the rear door. Place the actor so its inner door sits on bulkhead A's InnerDoor socket with +X pointing aft, out
+ *  by the rear door. Art in hold mode: only the inner door (frame, leaf, wheels, seal lenses) on bulkhead A; the old room,
+ *  outer hatch frame and leaf and the porthole frost are never shown (SM_Airlock_Room / _OuterHatch_* are retired), and
+ *  the HOME lamp sits on SM_ShipExt_RearDoorRing's HomeLamp socket (RearDoorRing, or found by its mesh).
+ *  Place the actor so its inner door sits on bulkhead A's InnerDoor socket with +X pointing aft, out
  *  of the rear door. The LOOSE CARGO count (anything loose in the hold) lights the CYCLE panels' fourth lamp and warns
  *  everyone when a cycle out starts with loose things in there (it never refuses).
  */
@@ -219,6 +222,9 @@ protected:
 	 *  blocker (the doorway box), the set-down spots and the hatch plane to the rear door, and turns the own hatch off. */
 	void FitToOuterDoor();
 
+	/** Every machine (ApplyArt, hold mode): the HOME lamp on the rear door ring's HomeLamp socket; false = no ring. */
+	bool PlaceHomeLampOnRing();
+
 	/** Server, 2 Hz: LooseCargoCount from what is loose in the room. */
 	void ServerUpdateLooseCargo();
 
@@ -315,6 +321,11 @@ protected:
 	/** The rear cargo door (the placed AHoldDoor): set = it is this airlock's outer hatch and the room is the hold. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Airlock|Hold")
 	TObjectPtr<AHoldDoor> OuterDoor;
+
+	/** The placed rear door ring (the actor showing SM_ShipExt_RearDoorRing): the HOME lamp goes on its HomeLamp socket.
+	 *  Empty = found by its mesh. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Airlock|Hold")
+	TObjectPtr<AActor> RearDoorRing;
 
 	/** The hold's half width and full height for the room box (cm; the 4 m tube is 340 tall at the crown). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Airlock|Hold", meta = (ClampMin = "50", Units = "Centimeters"))
@@ -451,6 +462,8 @@ private:
 	/** Every machine: which art is on, and the swappable art meshes (frost 1-3, lens and lamp off / on). */
 	bool bDoorArt = false;
 	bool bHatchArt = false;
+	/** Hold mode: the HOME lamp stands on the rear door ring's HomeLamp socket. */
+	bool bRingHomeLamp = false;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMesh>> FrostMeshes;
 	UPROPERTY(Transient)
