@@ -46,3 +46,8 @@ Mission phases for milestones 3-5 (boarding, checks, stowaways, services, unload
 - Design choices made with it (change any): damage never fails a mission (the tug tows you in for a fee); the ship
   starts each mission repaired; banking tilts cabin gravity a little, full rolls are scripted events only; no
   ship-to-ship combat. Details in `Docs/ShipFlightDamage_Plan.md`.
+
+## Decisions (Jake, 17 Dec 2026)
+- **The pilot gets a hull camera monitor** that shows the spacewalker during an EVA (`Docs/EVA_Plan.md`, "Felt motion").
+- **Every player has their own suit colour:** red, yellow, green, blue, purple, white, black or orange, picked per
+  player and never shared in one crew (`Docs/EVA_Plan.md`, "The suit").

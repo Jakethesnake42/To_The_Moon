@@ -103,6 +103,13 @@ Clients animate doors and lamps from replicated state.
   not a hard mask), your voice gets a radio crackle filter (Could). You can still carry, grab and work.
 - **What it gives outside:** you don't need a bubble helmet and ring; you have suit puffs and a tether D-ring; your
   suit beacon counts down only if you come adrift (F6c).
+- **Suit colour (Jake, 17 Dec 2026):** each player has their own suit colour, picked from eight: **red, yellow, green,
+  blue, purple, white, black and orange**. The colour is the player's, not the suit's: whoever puts on a locker suit
+  wears their own colour (the suit body material takes a per-player colour parameter). Two players never share a
+  colour in one crew: each player picks a colour in their profile and keeps it (saved locally), and a joining player
+  whose colour is taken gets the next free one in the list order. The server assigns and replicates it on the player
+  state. The helmet band and pips from the art brief stay as a second marker for colour-blind players. The black suit
+  needs a light trim and its chest lamp to stay visible against space (art-director's call).
 - **Suit lamp:** a chest lamp so others can see you against the stars; it blinks amber while you are unclipped.
 - **Drop and join:** a player who drops while suited leaves the suit in the locker (server returns it). A suited
   player who drops while outside is removed with the pawn; nothing to rescue, and the suit and tether go back to the
@@ -191,6 +198,13 @@ The plan's point 4: bodies outside the hull get the same felt push as loose thin
 - **The CREW OUTSIDE lamp:** a Signal Blue diamond lamp on the flight console (status info, not damage: orange glow means "damaged but holding" on the hull board), lit while anyone is outside
   the hatch, and the pilot panel line "2 crew outside". Clipped and on the hull = steady; anyone adrift = flashing with a
   buzzer. The pilot always knows.
+- **The hull camera monitor (Jake, 17 Dec 2026):** a small round 60s monitor on the flight console beside the CREW
+  OUTSIDE lamp shows the spacewalker. It is a scene capture from one of three fixed hull cameras (nose, mid-ship
+  dorsal, aft by the engine nozzle) and switches by itself to the camera closest to whoever is outside (with two
+  outside, the one furthest from the hatch; the pilot can flip cameras with a toggle beside it). It is dark when nobody
+  is outside, shows static while the antenna zone is Broken (the same rule as the radar scope), and renders at low
+  resolution and low rate (about 10 fps) on the pilot's machine only, so it costs little. It shows where the spacewalker
+  is; the pilot still has to warn them about rocks, so the shouting stays.
 
 ### Hazards while outside (F6c, Should)
 
@@ -543,9 +557,8 @@ exterior volume is inside the ship.
 
 ## Open questions for Jake
 
-None blocking. One to react to when you play it: should the pilot also see the spacewalker on a small "hull camera"
-monitor (easier, less shouting), or only through the windshield and portholes (more shouting)? Spec says no monitor
-for now: the shouting is the game.
+None. Answered by Jake on 17 Dec 2026: the pilot gets a hull camera monitor, and every player has their own suit
+colour (red, yellow, green, blue, purple, white, black, orange). Both are folded in above.
 
 ## Review and playtest checklist F6a (reviewer-qa, 17 Dec 2026, reading only)
 
