@@ -46,7 +46,7 @@ The CRT screen is the one exception: material slot 1 (`M_CRT_Screen`) with 0-1 U
 | SM_Cockpit_Console | Central console stack: slate body, walnut sloped panel, instrument hood | Floor centre; pilot at -X |
 | SM_Ctrl_Lever_Base / _Handle | Throttle slot with red/yellow/green marks; lever | Handle rotates on local Y |
 | SM_Ctrl_Toggle_Base / _Arm | Toggle switch | Arm flips on local Y (+/-25 deg) |
-| SM_Ctrl_Button_Base / _Cap_Green / _Cap_HiVis | Push buttons | Cap sinks along local -Z |
+| SM_Ctrl_Button_Base / _Cap_Green / _Cap_HiVis | Push buttons. `_Cap_Green` is the Go Green lamp cell `GoGreen_Lamp` (cell 23) on `MI_Palette_Lamp` (F3 round 3 fix R3-1, was `GoGreen_Glow` on `MI_Palette`, which lit cyan-white with a halo); shared by the launch-ready, preflight-signed and arrival buttons | Cap sinks along local -Z |
 | SM_Ctrl_Abort_Base / _Cap | Big red abort mushroom with hazard collar | Cap sinks along local -Z |
 | SM_Ctrl_Dial_Face / _Needle | Dial with red/yellow/green zones | Needle rotates on local Z |
 | SM_Ctrl_LaunchKey_Base / _LaunchKey | Launch key | Key turns 90 deg on local Z |
@@ -241,7 +241,7 @@ face): +Z out of the panel toward the pilot, +X up the panel, +Y = the pilot's l
 | SM_FlightDeck_ThrottleQuadrant | Slate housing 0.14 x 0.34 x 0.09, arched top, chrome top plates either side of an Ink slot, Go Green idle band (Ink dot) and Hazard Red full band (Ink triangle) on the +Y edge, IDLE / FULL strip on the +Y side | Base centre on the panel | 525 (900) | 1 UCX box (the mug stops here) |
 | SM_FlightDeck_ThrottleLever | Twin chrome shafts 0.04 apart, 0.24 tall, Hi-Vis crossbar grip, chrome end rings | At quadrant `LeverPivot`; about local Y: idle -30 (toward the pilot), full +30 | 320 (400) | none |
 | SM_FlightDeck_AutoBase | Slate plinth 0.18 x 0.16, Hi-Vis square collar centred 2.5 cm up the slope, AUTOPILOT / (MOSTLY) placard toward the pilot | Base centre on the panel | 471 (500) | none (console UCX under it) |
-| SM_FlightDeck_AutoCap_Off / _On | Soft square cap 9 x 9 x 4 with an AUTO legend 2 mm proud. Off: Panel Slate cap, Hull Cream legend (dark off, Review 1). On: Go Green glow (`MI_Palette_Lamp`), Ink legend | Same pivot as the base; sinks along local -Z: press 1.5 cm, engaged latched at 1.0 cm | 157 each (300) | none |
+| SM_FlightDeck_AutoCap_Off / _On | Soft square cap 9 x 9 x 4 with an AUTO legend 2 mm proud. Off: Panel Slate cap, Hull Cream legend (dark off, Review 1). On: Go Green lamp cell `GoGreen_Lamp` (`MI_Palette_Lamp`; F3 round 2, was `GoGreen_Glow`), Ink legend | Same pivot as the base; sinks along local -Z: press 1.5 cm, engaged latched at 1.0 cm | 157 each (300) | none |
 | SM_FlightDeck_CourseBallHousing | Deep Ink cup r 0.155 behind the ball, chrome bezel r 0.15 / 0.13 on the hood face (leaning back with it), slate lamp tab | Ball centre, deck axes (console `CourseBall`) | 460 (700) | none |
 | SM_FlightDeck_CourseBall | r 0.13 UV sphere 24 x 16: Earth Sky top, walnut bottom, Ink horizon, orange line with Ink edges round the vertical XZ great circle, Ink pitch ladder front and back | Sphere centre, deck axes; code sets its relative rotation | 896 (1,000) | none |
 | SM_FlightDeck_CourseBallMarker | Placeholder Gibby G badge r 0.03 floating 1 cm in front of the ball, orange Ink-edged wings, chrome arm from the bezel bottom | Ball centre (same socket, zero offset) | 288 (300) | none |
@@ -340,10 +340,10 @@ Deck axes (windshield overlays and junk): the bulkhead `Glass` socket, +X toward
 | Asset | What it is | Pivot | Tris (budget) | Collision |
 | --- | --- | --- | --- | --- |
 | SM_HullBoard | 1.20 x 0.35 x 0.07 slate housing (back open: it sits on the mount), chrome bezel, Ink face, the shuttle in a thin Regolith line (nose up, port on the pilot's left), a slate seat in a chrome ring per zone, G badge, HULL / STATUS, legend OK / DENT / PATCH / HOLE / FIRE with the "blinks" ticks, the taped PASSENGERS CAN / SEE THIS / KEEP SMILING card | Back centre; at bulkhead `HullBoard`, panel frame | 1,962 (2,000) | 1 UCX box |
-| SM_HullBoard_Lens_Off / _Ok / _Dent / _Patch / _Hole / _Fire | Lenses 1.0 thick with a 0.3 chamfer, back open (sits on the seat): Off Ink circle r 2.2 (a dead bulb at the face's value; review fix 1, was Panel Slate); Ok Go Green glow circle; Dent orange glow bitten circle (bite r 1.0 at 45 deg up-right); Patch orange glow circle + Ink tape cross; Hole red glow triangle (side 5.4) + Ink "!"; Fire red glow triangle + Ink flame. Ink marks 2 mm proud, never glow | Seat centre = `Zone_<Id>` socket | 78 / 78 / 88 / 102 / 67 / 91 (120) | none |
-| SM_FlightDeck_DialFace_Hull | Third face of the speed / fuel family: Hazard Red 0-25% (Ink triangle), Go Green 85-100% (Ink dot), HULL, TOW at the empty end, the board's ship as a solid Ink icon | Face back centre; console `Slot_HullDial`; `Needle` socket for the shared needle | 531 (700) | none |
+| SM_HullBoard_Lens_Off / _Ok / _Dent / _Patch / _Hole / _Fire | Lenses 1.0 thick with a 0.3 chamfer, back open (sits on the seat): Off Ink circle r 2.2 (a dead bulb at the face's value; review fix 1, was Panel Slate); Ok Go Green lamp circle (cell 23 `GoGreen_Lamp`, F3 round 2 fix 1; the board's legend dot stays unlit `GoGreen`); Dent orange glow bitten circle (bite r 1.0 at 45 deg up-right); Patch orange glow circle + Ink tape cross; Hole red glow triangle (side 5.4) + Ink "!"; Fire red glow triangle + Ink flame. Ink marks 2 mm proud, never glow | Seat centre = `Zone_<Id>` socket | 78 / 78 / 88 / 102 / 67 / 91 (120) | none |
+| SM_FlightDeck_DialFace_Hull | Third face of the speed / fuel family: Hazard Red 0-25% (Ink triangle), Go Green 85-100% (Ink dot), HULL, TOW at the empty end, a solid Ink dart icon (the board's fuselage and delta wings as one polygon, nose up, no pods or fin, 3.0 tall x 3.4 wide, 3.6 above the hub; F3 round 2 fix 3) | Face back centre; console `Slot_HullDial`; `Needle` socket for the shared needle | 513 (700) | none |
 | SM_Zone_WallPanel_Intact | Hull Cream access plate 1.80 x 1.035, 2.5 cm, 1 cm chamfer, flat on the chord of the hold wall's first two arc facets (z 1.40-2.40, 15 deg back), slate lip, 10 chrome screws, slate end cheeks to the wall | Wall frame | 346 (400) | none |
-| SM_Zone_WallPanel_Dented | + crumpled bulge 56 x 38 round `Hole`: steep flanks to a shoulder ring 3.6 proud, low cone to the 5 cm peak, two bare-slate peak facets, two Ink creases, the two nearest screws popped | Wall frame | 382 (800) | none |
+| SM_Zone_WallPanel_Dented | + crumpled bulge 56 x 38 round `Hole`: steep flanks to a shoulder ring 3.6 proud, low cone to the 5 cm peak; the whole inner cone (8 facets inside the shoulder ring, about 31 x 21) bare `PanelSlate` and two 1.0 cm Ink creases from bulge edge to bulge edge (F3 round 2 fix 2), the two nearest screws popped | Wall frame | 382 (800) | none |
 | SM_Zone_WallPanel_Holed | Plate torn open (boolean, 26-point jagged 50 x 30, slate torn edges), seven petals bent 6-12 into the cabin (cream front, slate back), Deep Space void with five stars, Ink creases, screws popped | Wall frame | 645 (1,000) | none |
 | SM_Zone_WallPanel_Patched | Intact plate (the hole is hidden) under a 0.60 square slate patch plate 1.2 thick, 1.5 cm off, turned 4 deg, chrome weld lumps every 4 cm, TEMPORARY PATCH / WARRANTY VOID IF HIT, two Regolith tape strips over the top right corner | Wall frame | 947 (1,100) | none |
 | SM_Zone_WallPanel_Riveted | _Patched without the tape + 12 chrome rivet tails on a 0.54 square + crooked Ink INSPECTED stamp | Wall frame | 1,277 (1,300) | none |
@@ -360,7 +360,7 @@ Deck axes (windshield overlays and junk): the bulkhead `Glass` socket, +X toward
 | SM_Zone_Junk_Tray / _Tape / _Foil | Outside the glass: teal meal tray 0.40 x 0.30 with cream compartments and a G badge, open side to the cabin, 20 deg tilt; walnut magnetic tape in three loops with a chrome reel; crumpled Regolith foil over the left mullion | Deck axes | 396 / 280 / 36 (400 / 300 / 300) | none |
 | SM_Decal_Scorch_Wall | Flame plume 0.50 x 0.60, Ink core in a slate band, 2 mm proud | Bottom centre, +X out of the wall, +Z up | 26 (100) | none |
 | SM_Decal_Scorch_Floor | Jagged 12-point blob 0.70 x 0.45, same two tones | Centre, +Z up | 44 (100) | none |
-| SM_FX_Spark / _Spark_Orange | Four-ray starburst 3 cm, two-sided, facing +X (Starlight / Shuttle Orange glow) | Centre | 8 each | none |
+| SM_FX_Spark / _Spark_Orange | Four-ray starburst 3 cm, two-sided, facing +X (Starlight / Shuttle Orange glow), on an Ink copy at 1.4x 1 mm behind on -X (F3 round 2 fix 5: reads on Hull Cream; Ink has no emissive mask, so it stays dark on `MI_Palette_Lamp`). Camera-facing keeps the glow side toward the viewer | Centre | 16 each | none |
 | SM_FX_Flame_Red / _Orange / _Core | Three-sided spike, base 8, 30 tall, slight curl (glow) | Base centre, +Z up | 10 each | none |
 | SM_FX_Puff / _Puff_Light | Icosahedron r 0.10, flat (Panel Slate / Station Panel, lit) | Centre | 20 each | none |
 | SM_FX_Streak / _Streak_Ink | Tapered blade 25 x 1.5 pointing +X, two crossed planes, two-sided. Starlight (reads on space and the shattered windshield) / Ink (reads on the cream walls; review fix 2) | Centre | 8 each | none |
@@ -379,7 +379,7 @@ Deck axes (windshield overlays and junk): the bulkhead `Glass` socket, +X toward
 | EngineBayPanel | JunctionBox | (-5.1, 0, 130) | panel frame (+Z out of the panel = -X, +X up) | `SM_Zone_JunctionBox_Body` |
 | EngineBayPanel | Fire | (-30, 0, 4) | +X up | `NS_Fire_Small` (floor in front of the vent) |
 | EngineBayPanel | Scorch / ScorchBox / ScorchFloor | (-5.1, 0, 10) / (-5.1, 0, 140) / (-30, 0, 0) | +X out of the panel, +Z up / same / +Z up | wall scorch at the vent / above the box (scale 0.5 when Dented, 1.0 from Broken) / floor scorch |
-| JunctionBox_Body | Door | (0, 23, 16) | +X out of the box, +Z up the hinge, +Y across the door | `SM_Zone_JunctionBox_Door`; open = Unreal yaw +angle (0-110: ajar 20, broken 70) |
+| JunctionBox_Body | Door | (0, 23, 16) | +X out of the box, +Z up the hinge, +Y across the door | `SM_Zone_JunctionBox_Door`; open = Unreal yaw +angle (0-110: ajar 30, broken 70) |
 | JunctionBox_Body | Fuse | (0, 0, 3.8) | +Z out | `SM_Zone_JunctionBox_Fuse`; popped = +4 along Z, then tilt 20 |
 | JunctionBox_Body | Sparks / Smoke | (0, 0, 5) / (28, 0, 16) | +X out of the box / +X up | `NS_Sparks` / `NS_SmokeWisp` |
 | Windshield_Shattered / _Patched | Hole | deck (-0.3, -90, 150) | +X toward the cabin, +Z up | `NS_Hiss` at scale 0.5 (shattered only) |
@@ -390,7 +390,7 @@ Deck axes (windshield overlays and junk): the bulkhead `Glass` socket, +X toward
 | --- | --- | --- | --- | --- | --- | --- |
 | CabinPort / CabinStarboard | `_Intact` | `_Dented` | `_Holed` + `NS_Hiss` | `_Patched` (or `_Taped`, F5 Should) | `_Riveted` | + `NS_Fire_Small` at the vent; wall + floor scorch after |
 | Hold | `_Intact` | `_Dented` + popped tie-down | `_Holed` + `NS_Hiss` + popped tie-down | `_Patched` | `_Riveted` | - |
-| EngineBay | shut | door 20, sparks slow, scorch 0.5 | door 70, fuse popped, sparks fast, wisp, scorch 1.0 | - | shut, fuse seated, scorches stay | + fire at panel `Fire`, vent scorch, floor scorch after |
+| EngineBay | shut | door 30 (ajar), sparks slow, scorch 0.5 | door 70, fuse popped, sparks fast, wisp, scorch 1.0 | - | shut, fuse seated, scorches stay | + fire at panel `Fire`, vent scorch, floor scorch after |
 | Nose | glass | + `Windshield_Cracked` | + `_Shattered` + `NS_Hiss` x 0.5 | + `_Patched` | glass | - |
 | Nose junk | the three junk meshes while junk is on, removed one by one (F6) | | | | | |
 Board lens per zone: Intact / Fixed `_Ok`; Dented `_Dent`; Holed / Broken `_Hole` (1 Hz: 0.7 s on, 0.3 s `_Off`);
@@ -398,6 +398,24 @@ Patched `_Patch`; On fire `_Fire` (2.5 Hz: 0.2 s on, 0.2 s `_Off`); board unpowe
 
 **Materials:** the five lit lenses, `SM_FX_Spark`, `_Spark_Orange` and the three flames get `MI_Palette_Lamp` (import
 `LAMPS`); everything else `MI_Palette`. Ink marks on a lit lens sit on non-glow cells, so they stay dark.
+
+**F3 round 2 (in-engine review, 16 Dec 2026):** palette **cell 23 `GoGreen_Lamp` `#1DB07A`** (U 0.9375, V 0.625, satin
+0.5, not metal, emissive) appended for the lit green lamps on `MI_Palette_Lamp`: `SM_HullBoard_Lens_Ok` and
+`SM_FlightDeck_AutoCap_On`. `GoGreen_Glow` (cell 18) lit up pale cyan in UE (the tonemapper lifts its low channel);
+everything else on `MI_Palette` (fuel port ring, button caps, belt lamp) keeps `GoGreen_Glow`, and no other cell moved.
+Also: the dented panel's bare-slate inner cone and wider creases, the hull dial's solid dart icon, and the Ink backing
+on the two spark meshes (rows above). Rebuilt with `--only FlightDeck` and `--only DamageZones`; only
+`SM_FlightDeck_AutoCap_On`, `SM_HullBoard_Lens_Ok`, `SM_FlightDeck_DialFace_Hull`, `SM_Zone_WallPanel_Dented`,
+`SM_FX_Spark`, `SM_FX_Spark_Orange`, the palette files and renders 10, 12, 13 and 14 changed. Re-import
+`--set FlightDeck` first (palette textures + the AUTO cap), then `--set DamageZones`. In the Blender preview the lit
+`_Ok` lens now reads (81, 255, 192), G highest (it was G and B both at 255), but Blender's tonemapping is not UE's: the
+lamp pass test stays in Unreal.
+
+**F3 round 3 fix R3-1 (16 Dec 2026):** `SM_Ctrl_Button_Cap_Green` moves from `GoGreen_Glow` (cell 18) to
+`GoGreen_Lamp` (cell 23) and joins import `LAMPS` (slot 0 `MI_Palette_Lamp`), like the AUTO cap. Rebuilt with
+`--only Kit` into a scratch folder; only `SM_Ctrl_Button_Cap_Green.fbx` (UVs moved to U 0.9375, V 0.625, same 82 faces)
+and `Source/FirstPlayable.blend` were copied back. The other 31 Kit meshes and the palette files are unchanged; no
+renders (Kit renders only on a full run). The cap is in no import set: re-import it alone (full runs pick it up too).
 
 ### Departures from the brief
 1. Reality card 18 x 6.5 in three lines (PASSENGERS CAN / SEE THIS / KEEP SMILING) at cap 1.4: the 23-character line
@@ -432,13 +450,13 @@ surface, so mesh orientation "Default" with the component attached at the socket
 
 1. **NS_Sparks** (bounds box +-150). User param `User.Rate` (float, 0 = slow, 1 = fast).
    - Emitter `Sparks_White` (`SM_FX_Spark`) and `Sparks_Orange` (`SM_FX_Spark_Orange`): Spawn Burst Instantaneous,
-     count 7-11 (white) / 3-5 (orange); the burst repeats on a loop whose duration is random each loop:
+     count 5-8 (white) / 5-8 (orange) (F3 round 2 fix 5: 50/50, was 7-11 / 3-5); the burst repeats on a loop whose duration is random each loop:
      Emitter State Loop Duration Mode "Infinite" off, Loop Duration = lerp(1.5-3.0, 0.6-1.2, User.Rate)
-     ("Recalculate Duration Each Loop" on). Initialize Particle: lifetime 0.35-0.6, mesh scale 1, random roll
+     ("Recalculate Duration Each Loop" on). Initialize Particle: lifetime 0.35-0.6, mesh scale 2 (6 cm, 8.4 cm with the Ink rim; round 2, was 1), random roll
      (Mesh Orientation: random rotation about X). Add Velocity in Cone: axis (1,0,0) in local space, angle 60, speed
      150-400. Gravity Force -980. Scale Mesh Size by curve 1 -> 0 over normalized age. Mesh renderer Facing Mode:
-     Camera Position (the starburst faces you). Max particles 32 (white 22, orange 10).
-   - Emitter `Flash` (`SM_FX_Spark`): one particle per loop (same loop setting), lifetime 0.08, scale 4 (12 cm), no
+     Camera Position (the starburst faces you). Max particles 32 (white 16, orange 16).
+   - Emitter `Flash` (`SM_FX_Spark`): one particle per loop (same loop setting), lifetime 0.08, scale 5 (15 cm; round 2, was 4), no
      velocity, camera-facing.
 2. **NS_Fire_Small** (bounds box +-60 x +-60, z -10..+200). Attach with relative location (20, 0, 0) at the dado vent
    (the socket is in the vent face; the 22 cm disc must stand in front of the wall), (0, 0, 0) at the engine panel.
@@ -491,6 +509,11 @@ Worst case on screen (two fires, two leaks, the junction box): about 130 particl
    - Engine bay panel at (+150, -415, 35) with the panel on the ship side of the aft bulkhead (local -X toward the
      nose: yaw +90, or match the placed bulkhead's rotation); the junction box at the panel's `JunctionBox` socket,
      door at the body's `Door`, fuse at `Fuse`.
+     **As placed (editor-operator, 17 Dec 2026):** `DZ_EngineBay` at (+150, -415, 35) yaw +90 in both levels, as
+     specified. The `ReadyButton` (was (130, -415.5, 145) on the bulkhead, its lit green cap poking through the
+     junction box) moved to the starboard hull wall at (+200, -445, 145) yaw -90 in both levels; tests find it by
+     class. `PF_FuelPort` and `PF_Check_Hose` (y -400 and -405) sit in or behind the bulkhead and don't reach the
+     inner face. Placement script: `Tools/Tests/fx/f3_zones_place.py`.
    - Hull board at `FD_NoseBulkhead` socket `HullBoard`, one lens component per `Zone_<Id>` socket (relative
      transform zero).
    - Hull dial at console `Slot_HullDial` in place of the blank plate (hide or delete the blank plate there), the
@@ -512,8 +535,8 @@ data (`apply_scale_options='FBX_SCALE_NONE'` plus `bake_space_transform=True`, s
 importer has nothing to convert), but that rewrites every FBX through Blender's experimental "Apply Transform" path and
 needs a full re-export and re-import check first, so the export is left as it is.
 
-**Lamp materials:** slot 0 of `SM_FlightDeck_AutoCap_On`, `SM_FlightDeck_OffCourseLamp_On` and
-`SM_Cabin_Seat_CallLampOn` gets `MI_Palette_Lamp`; `SM_Cabin_SeatBeltSign_FaceOn` gets `MI_Palette_Sign`. Only a
+**Lamp materials:** slot 0 of `SM_FlightDeck_AutoCap_On`, `SM_FlightDeck_OffCourseLamp_On`,
+`SM_Cabin_Seat_CallLampOn` and `SM_Ctrl_Button_Cap_Green` (F3 round 3) gets `MI_Palette_Lamp`; `SM_Cabin_SeatBeltSign_FaceOn` gets `MI_Palette_Sign`. Only a
 full or `--set FlightDeck` run (re)builds `MI_Palette_Lamp`; a `--set PassengerMoods` run loads it and falls back to
 `MI_Palette` if it does not exist yet.
 

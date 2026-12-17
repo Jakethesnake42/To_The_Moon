@@ -1,0 +1,39 @@
+M_Toon_Master: Used with Niagara Mesh Particles turned on
+SM_Decal_Scorch_Floor: size 70 x 45 x 0 cm, slots 1 (MI_Palette), collision prims 0
+SM_Decal_Scorch_Wall: size 0 x 50 x 60 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Flame_Core: size 8 x 7 x 30 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FX_Flame_Orange: size 8 x 7 x 30 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FX_Flame_Red: size 8 x 7 x 30 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FX_Puff: size 18 x 17 x 20 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Puff_Light: size 18 x 17 x 20 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Shard: size 3 x 4 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Spark: size 0 x 3 x 3 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FX_Spark_Orange: size 0 x 3 x 3 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FX_Streak: size 25 x 2 x 2 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Streak_Ink: size 25 x 2 x 2 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_DialFace_Hull: size 23 x 23 x 4 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Needle @(0.0, -0.0, 5.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_HullBoard: size 38 x 120 x 8 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Zone_Antenna @(10.5, 17.0, 8.1) rot(P 0, Y 0, R -0) scale 1->1', 'Zone_CabinPort @(3.8, -6.5, 8.1) rot(P 0, Y 0, R -0) scale 1->1', 'Zone_CabinStarboard @(3.8, 6.5, 8.1) rot(P 0, Y 0, R -0) scale 1->1', 'Zone_EngineBay @(-11.4, -0.0, 8.1) rot(P 0, Y 0, R -0) scale 1->1', 'Zone_Hold @(-3.6, -0.0, 8.1) rot(P 0, Y 0, R -0) scale 1->1', 'Zone_Nose @(11.4, -0.0, 8.1) rot(P 0, Y 0, R -0) scale 1->1', 'Zone_ThrusterPort @(-7.5, -34.0, 8.1) rot(P 0, Y 0, R -0) scale 1->1', 'Zone_ThrusterStarboard @(-7.5, 34.0, 8.1) rot(P 0, Y 0, R -0) scale 1->1']
+SM_HullBoard_Lens_Dent: size 4 x 4 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_HullBoard_Lens_Fire: size 4 x 5 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_HullBoard_Lens_Hole: size 4 x 5 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_HullBoard_Lens_Off: size 4 x 4 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_HullBoard_Lens_Ok: size 4 x 4 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_HullBoard_Lens_Patch: size 4 x 4 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Zone_DadoVent: size 40 x 2 x 18 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Fire @(0.0, -3.0, 30.0) rot(P -0, Y -90, R -0) scale 1->1', 'Scorch @(0.0, -0.0, 22.0) rot(P -0, Y -90, R -0) scale 1->1', 'ScorchFloor @(0.0, -30.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Zone_EngineBayPanel: size 5 x 70 x 200 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Fire @(-30.0, -0.0, 4.0) rot(P 90, Y 0, R 0) scale 1->1', 'JunctionBox @(-5.1, -0.0, 130.0) rot(P 90, Y 0, R 0) scale 1->1', 'Scorch @(-5.1, -0.0, 10.0) rot(P 0, Y 180, R 0) scale 1->1', 'ScorchBox @(-5.1, -0.0, 140.0) rot(P 0, Y 180, R 0) scale 1->1', 'ScorchFloor @(-30.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Zone_JunctionBox_Body: size 61 x 48 x 17 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Door @(0.0, -23.0, 16.0) rot(P 90, Y -180, R 0) scale 1->1', 'Fuse @(0.0, -0.0, 3.8) rot(P 0, Y 0, R -0) scale 1->1', 'Smoke @(28.0, -0.0, 16.0) rot(P 0, Y 0, R -0) scale 1->1', 'Sparks @(0.0, -0.0, 5.0) rot(P 90, Y -180, R 0) scale 1->1']
+SM_Zone_JunctionBox_Door: size 5 x 44 x 54 cm, slots 1 (MI_Palette), collision prims 0
+SM_Zone_JunctionBox_Fuse: size 5 x 5 x 10 cm, slots 1 (MI_Palette), collision prims 0
+SM_Zone_Junk_Foil: size 6 x 53 x 41 cm, slots 1 (MI_Palette), collision prims 0
+SM_Zone_Junk_Tape: size 1 x 82 x 77 cm, slots 1 (MI_Palette), collision prims 0
+SM_Zone_Junk_Tray: size 2 x 46 x 40 cm, slots 1 (MI_Palette), collision prims 0
+SM_Zone_TieDown_Popped: size 60 x 50 x 19 cm, slots 1 (MI_Palette), collision prims 1
+SM_Zone_WallPanel_Dented: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1']
+SM_Zone_WallPanel_Holed: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1']
+SM_Zone_WallPanel_Intact: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1']
+SM_Zone_WallPanel_Patched: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1']
+SM_Zone_WallPanel_Riveted: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1']
+SM_Zone_WallPanel_Taped: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1']
+SM_Zone_Windshield_Cracked: size 0 x 47 x 44 cm, slots 1 (MI_Palette), collision prims 0
+SM_Zone_Windshield_Patched: size 13 x 93 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(-0.3, 90.0, 150.0) rot(P -0, Y -180, R 0) scale 1->1']
+SM_Zone_Windshield_Shattered: size 0 x 88 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(-0.3, 90.0, 150.0) rot(P -0, Y -180, R 0) scale 1->1']

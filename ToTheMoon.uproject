@@ -58,6 +58,10 @@
 		{
 			"Name": "LiveCodingToolset",
 			"Enabled": true
+		},
+		{
+			"Name": "NiagaraToolsets",
+			"Enabled": true
 		}
 	]
 }

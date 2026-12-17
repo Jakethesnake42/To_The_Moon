@@ -16,6 +16,7 @@ class URefuelComponent;
 class UPayoutComponent;
 class UPassengerManifestComponent;
 class UShipNavComponent;
+class UShipDamageComponent;
 
 /**
  *  Replicated game state shared by the whole crew.
@@ -78,6 +79,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Flight")
 	UShipNavComponent* GetShipNav() const { return ShipNav; }
 
+	/** Ship damage zones, the hull, fires and the repair bill (Docs/ShipFlightDamage_Plan.md F3). Valid on server and clients. */
+	UFUNCTION(BlueprintPure, Category = "Damage")
+	UShipDamageComponent* GetShipDamage() const { return ShipDamage; }
+
 private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mission", meta = (AllowPrivateAccess = "true"))
@@ -109,4 +114,7 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UShipNavComponent> ShipNav;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Damage", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UShipDamageComponent> ShipDamage;
 };

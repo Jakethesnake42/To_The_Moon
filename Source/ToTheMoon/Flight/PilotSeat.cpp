@@ -4,6 +4,7 @@
 #include "Flight/FlightDeckAssets.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
+#include "Damage/ShipDamageComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Physics/GrabberComponent.h"
 #include "ToTheMoonCharacter.h"
@@ -1119,8 +1120,12 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 		Lever = LocalLever;
 	}
 
-	OutLines.Add(FString::Printf(TEXT("PILOT  |  %s  |  throttle %d%%  |  %.0f m/s  |  fuel %.0f%%"),
-		*AutoText, FMath::RoundToInt(Lever * 100.0f), Nav->GetSpeedMs(), Nav->GetFuelPercent()));
+	// Hull (F3): the replicated hull integrity, as the console's hull dial shows it
+	const UShipDamageComponent* Damage = UShipDamageComponent::Get(PC);
+	const int32 HullPercent = Damage ? FMath::RoundToInt(Damage->GetHullIntegrity01() * 100.0f) : 100;
+	OutLines.Add(FString::Printf(TEXT("PILOT  |  %s  |  throttle %d%%  |  %.0f m/s  |  fuel %.0f%%  |  hull %d%%%s"),
+		*AutoText, FMath::RoundToInt(Lever * 100.0f), Nav->GetSpeedMs(), Nav->GetFuelPercent(), HullPercent,
+		Damage && Damage->IsTowed() ? TEXT(" (TOWED)") : TEXT("")));
 	OutLines.Add(TEXT("W/S pitch   A/D bank   Shift/Ctrl or wheel: throttle   mouse: look"));
 	OutLines.Add(FString::Printf(TEXT("[%s] on the AUTO button: autopilot on/off   [%s] elsewhere or [Space]: leave the seat"), *UseKey, *UseKey));
 

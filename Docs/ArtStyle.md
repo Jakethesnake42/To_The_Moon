@@ -298,7 +298,7 @@ round yellow shape. An uneasy passenger does want crew attention, so the "go dea
 
 | State | Lens | Shape | Lit | Blink |
 | --- | --- | --- | --- | --- |
-| Intact / Fixed | `GoGreen_Glow` | Circle | yes | steady |
+| Intact / Fixed | `GoGreen_Lamp` | Circle | yes | steady |
 | Dented | `ShuttleOrange_Glow` | Circle with a bite | yes | steady |
 | Patched | `ShuttleOrange_Glow` | Circle with an Ink tape cross | yes | steady |
 | Holed / Broken | `HazardRed_Glow` | Triangle with an Ink "!" | yes | 1 Hz pulse |
@@ -333,7 +333,9 @@ machine. Full spec: `Docs/Art/DamageZones_Brief.md`. **[art-director, 16 Dec 202
   starburst sparks, "whoosh" lines), never soft sprites or translucent smoke. Fire: Starlight core, Shuttle Orange middle,
   Hazard Red edges, all glow; smoke Panel Slate, never emissive. Sparks Starlight and Shuttle Orange, never Hi-Vis Yellow.
   `M_Toon_Master` has "Used with Niagara Mesh Particles" on. Whoosh lines come in two tones, half Starlight and half
-  Ink, so they read on the cream walls and on space (Starlight alone vanishes on Hull Cream).
+  Ink, so they read on the cream walls and on space (Starlight alone vanishes on Hull Cream). For the same reason a
+  glowing spark carries an Ink backing (the same starburst at 1.4x behind it), like a cartoon outline. A particle
+  must be readable on Hull Cream and on Panel Slate. **[art-director, 16 Dec 2026, F3 round 2]**
 - **Blinking:** only red lamps blink. Slow (1 Hz) = act now, fast (2.5 Hz) = fire. Never above 3 Hz.
 
 ## Shape language
@@ -368,6 +370,16 @@ machine. Full spec: `Docs/Art/DamageZones_Brief.md`. **[art-director, 16 Dec 202
   goes off to Ink, see "Damage lamps") and pairs
   its hue with a shape; Ink legends on a lit face are never emissive. Pass test: the lit lens's
   centre pixel keeps its swatch's strongest channel and is not white. **[art-director, 16 Dec 2026]**
+- **`GoGreen_Lamp` (palette cell 23, `#1DB07A`): the lit Go Green lens on `MI_Palette_Lamp`.** On that material
+  `GoGreen_Glow` reads pale cyan in PIE (122, 220, 209): the tonemapper lifts its red channel about 75 levels, far
+  more than it lifts orange or red, and the lens came out paler and bluer than the unlit Go Green legend dot beside it.
+  `GoGreen_Lamp` is the same meaning in a darker, greener mix that lands on Go Green's in-engine look once lit. Use it
+  on every Go Green lens on `MI_Palette_Lamp` (the Hull Status Board `_Ok`, the AUTO cap, and the lit green push-button
+  cap `SM_Ctrl_Button_Cap_Green`, which moves to `MI_Palette_Lamp` too: F3 round 3, it clipped cyan-white on
+  `MI_Palette` beside the engine bay) and nowhere else. Go Green
+  stays `#2EC4B6` on every unlit surface, and `GoGreen_Glow` stays the cell for `MI_Palette` / `MI_Palette_Sign` lamps.
+  Pass: lit centre pixel G highest, R under 120, B at least 25 under G. Cells are appended to the palette, never
+  reordered. **[art-director, 16 Dec 2026, F3 round 2]**
 - **Glass is the second material exception** (after the CRT screen): `M_Windshield_Glass`, translucent, Starlight at
   opacity 0.06, cartoon glint strips by vertex alpha. Used on the windshield, later on portholes that show the
   exterior. Opaque portholes keep the `DeepSpaceGlass` swatch. **[art-director, 16 Dec 2026]**

@@ -11,6 +11,7 @@
 #include "Payout/PayoutTypes.h"
 #include "Passengers/PassengerTypes.h"
 #include "Flight/ShipNavTypes.h"
+#include "Damage/ShipDamageTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -61,6 +62,11 @@ public:
 	 *  PLACEHOLDERS (physics-netcode). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Flight")
 	FShipNavTuning FlightTuning;
+
+	/** Ship damage (Docs/ShipFlightDamage_Plan.md F3): repair prices and hull loss per zone, fire chances and spread, the
+	 *  tow fee. Numbers: Docs/Economy.md "Ship damage" (Data/Milestone4F_Damage.csv); the defaults are the CSV's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Damage")
+	FShipDamageTuning DamageTuning;
 
 	/** The docking timeline at Arrival (brake, clunk, exterior switch, length). PLACEHOLDERS. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")

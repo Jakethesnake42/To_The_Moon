@@ -35,6 +35,7 @@
 #include "Passengers/PassengerSeat.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/PilotSeat.h"
+#include "Damage/ShipDamageComponent.h"
 #include "Physics/GrabberComponent.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
@@ -2178,6 +2179,74 @@ void AToTheMoonPlayerController::ServerShipNavCommand_Implementation(const FStri
 	{
 		UE_LOG(LogShipNav, Log, TEXT("Nav%s: %s (requested by %s)"), *Command, *Lines[Index], *GetNameSafe(PlayerState));
 		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] Nav%s: %s"), *Command, *Lines[Index]) : Lines[Index]);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::ShipDamage(const FString& ZoneAndState)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipDamageCommand(TEXT("Damage"), ZoneAndState.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::ShipHit(const FString& ZoneAndSeverity)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipDamageCommand(TEXT("Hit"), ZoneAndSeverity.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::ShipRepairAll()
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipDamageCommand(TEXT("RepairAll"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::ShipDamageStatus(const FString& Where)
+{
+#if !UE_BUILD_SHIPPING
+	if (Where.TrimStartAndEnd().Equals(TEXT("server"), ESearchCase::IgnoreCase))
+	{
+		ServerShipDamageCommand(TEXT("Status"), FString());
+		return;
+	}
+
+	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
+	if (!Damage)
+	{
+		PrintMissionDebug(TEXT("Damage: no damage state (game state is not AToTheMoonGameState)."));
+		return;
+	}
+	TArray<FString> Lines;
+	Damage->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::ServerShipDamageCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	if (UShipDamageComponent* Damage = UShipDamageComponent::Get(this))
+	{
+		Damage->RunDebugCommand(this, Command.Left(16), Args.Left(64), Lines);
+	}
+	else
+	{
+		Lines.Add(TEXT("no damage state (game state is not AToTheMoonGameState)."));
+	}
+
+	const FString Name = Command.Equals(TEXT("Damage"), ESearchCase::IgnoreCase) ? FString(TEXT("ShipDamage"))
+		: Command.Equals(TEXT("Status"), ESearchCase::IgnoreCase) ? FString(TEXT("ShipDamageStatus")) : FString(TEXT("Ship")) + Command;
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogShipDamage, Log, TEXT("%s: %s (requested by %s)"), *Name, *Lines[Index], *GetNameSafe(PlayerState));
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] %s: %s"), *Name, *Lines[Index]) : Lines[Index]);
 	}
 #endif
 }

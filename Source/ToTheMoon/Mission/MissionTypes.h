@@ -87,7 +87,9 @@ enum class EMissionFeeCategory : uint8
 	Bonuses,
 	Other,
 	/** Passenger runs: left at the gate, lost luggage (Docs/PassengerRuns_Plan.md). Added last so stored values keep. */
-	Passengers
+	Passengers,
+	/** Ship damage (Docs/ShipFlightDamage_Plan.md F3): one line per damaged zone, depot fire crew, or the recovery tug. */
+	ShipRepairs		UMETA(DisplayName = "Ship Repairs")
 };
 
 /** One line of the mission's fee ledger (late fees, cargo losses, consequences, crew, fuel). Bonuses are not ledger lines. */

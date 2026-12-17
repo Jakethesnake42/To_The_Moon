@@ -11,6 +11,7 @@
 #include "Payout/PayoutComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Flight/ShipNavComponent.h"
+#include "Damage/ShipDamageComponent.h"
 
 AToTheMoonGameState::AToTheMoonGameState()
 {
@@ -24,6 +25,7 @@ AToTheMoonGameState::AToTheMoonGameState()
 	Payout = CreateDefaultSubobject<UPayoutComponent>(TEXT("Payout"));
 	PassengerManifest = CreateDefaultSubobject<UPassengerManifestComponent>(TEXT("PassengerManifest"));
 	ShipNav = CreateDefaultSubobject<UShipNavComponent>(TEXT("ShipNav"));
+	ShipDamage = CreateDefaultSubobject<UShipDamageComponent>(TEXT("ShipDamage"));
 
 	// The nav state is one compact snapshot per 30 Hz sim step (Docs/ShipFlightDamage_Plan.md F1); AInfo's default is
 	// 10 Hz. Unchanged properties cost nothing on the wire, so the rest of the game state is not resent more often.

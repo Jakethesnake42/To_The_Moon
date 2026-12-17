@@ -52,7 +52,10 @@ SW = [
     ('GoGreen_Glow', '2EC4B6', 0.5, 0, 1), ('SignalBlue_Glow', '3A86FF', 0.5, 0, 1),
     ('Starlight_Glow', 'FFF6D8', 0.5, 0, 1), ('ShuttleOrange_Glow', 'FF7A2F', 0.5, 0, 1),
     ('EarthSky', '8ECAE6', 0.5, 0, 0),     # 22: flight deck brief, the course ball's "up" half
+    ('GoGreen_Lamp', '1DB07A', 0.5, 0, 1),  # 23: F3 round 2 fix 1, the lit green lamps on MI_Palette_Lamp (hull board
+                                            # _Ok, AUTO cap On): the tonemapper lifts GoGreen_Glow's low channel to cyan
 ]
+# APPEND ONLY: every mesh's UVs point at a cell index, so never reorder or remove a swatch.
 IDX = {s[0]: i for i, s in enumerate(SW)}
 COLS, ROWS, CELL = 8, 4, 16
 
@@ -757,7 +760,9 @@ ta.add(bm_sphere(0.02, 12, 6), 'HiVisYellow', (0, 0, 0.095))
 
 bb = Asset('SM_Ctrl_Button_Base', 'Push-button chrome ring.')
 bb.add(bm_cyl(0.055, 0.02, 16, bev=0.005), 'ChromeTrim', (0, 0, 0.01))
-for nm, c in (('SM_Ctrl_Button_Cap_Green', 'GoGreen_Glow'), ('SM_Ctrl_Button_Cap_HiVis', 'HiVisYellow')):
+# F3 round 3 fix R3-1: the green cap is the GoGreen_Lamp cell on MI_Palette_Lamp (GoGreen_Glow on MI_Palette 6x lit
+# cyan-white with a halo). Shared by the launch-ready, preflight-signed and arrival buttons.
+for nm, c in (('SM_Ctrl_Button_Cap_Green', 'GoGreen_Lamp'), ('SM_Ctrl_Button_Cap_HiVis', 'HiVisYellow')):
     bc = Asset(nm, 'Button cap. Pivot at the base; sinks along local -Z (about 1.5 cm).')
     bc.add(bm_cyl(0.042, 0.035, 16, bev=0.01), c, (0, 0, 0.0175))
 ab = Asset('SM_Ctrl_Abort_Base', 'Abort button collar with hazard stripes.')
@@ -1816,7 +1821,8 @@ def auto_cap(name, sw, ink, state):
 
 # Review 1, fix 1: off is the dark cap (lamp rule: dark off, bright on, also in grey)
 auto_cap('SM_FlightDeck_AutoCap_Off', 'PanelSlate', 'HullCream', 'off (Panel Slate, Hull Cream legend)')
-auto_cap('SM_FlightDeck_AutoCap_On', 'GoGreen_Glow', 'Ink', 'on (Go Green glow, Ink legend, MI_Palette_Lamp)')
+# F3 round 2 fix 1: the lit cap is the GoGreen_Lamp cell (matches the hull board's _Ok lens on the same deck)
+auto_cap('SM_FlightDeck_AutoCap_On', 'GoGreen_Lamp', 'Ink', 'on (Go Green lamp cell GoGreen_Lamp, Ink legend, MI_Palette_Lamp)')
 
 # ---------------------------------------------------------------- 6. course ball (pivot = ball centre, deck axes)
 BZ = T(*(fd_hood(0).translation - FD_BALL)) @ R(0, -FD_HA, 0)   # bezel frame in ball space (on the hood face)
@@ -1885,7 +1891,8 @@ def dial_face(name, note, bands, legend, icon, ends=False):
         a.add(bm_box(0.012, 0.003, 0.002), 'Ink', mat=T(0.058 * math.cos(am), 0.058 * math.sin(am), 0.041) @ R(0, 0, math.degrees(am)))
     TF = T(0, 0, 0.0405) @ R(0, 0, -90)           # x = reader's right, y = up (12 o'clock)
     text(a, legend, 0.016, 'Ink', TF, 0, -0.038, 0.0, max_w=0.075, res=2)
-    a.add(bm_flat_polys(icon), 'Ink', mat=TF @ T(0, 0.036, 0))
+    if icon:                                    # the hull dial adds its own (concave) icon after
+        a.add(bm_flat_polys(icon), 'Ink', mat=TF @ T(0, 0.036, 0))
     if ends:
         text(a, 'E', 0.018, 'Ink', TF, -0.035, -0.0606, 0.0, res=2)
         text(a, 'F', 0.018, 'Ink', TF, 0.035, -0.0606, 0.0, res=2)
@@ -2188,7 +2195,8 @@ EXCL_CM = [[(-0.3, -0.35), (0.3, -0.35), (0.42, 1.3), (-0.42, 1.3)], rect(-0.32,
 FLAME_CM = (arc_pts(0, -0.55, 0.85, 200, 340, 5)
             + [(0.78, 0.05), (0.62, 0.85), (0.30, 0.35), (0.05, 1.45), (-0.27, 0.40), (-0.62, 0.95), (-0.80, 0.05)])
 LENS_SW = {'Off': 'Ink',                # art-director review fix 1: a dead bulb at the face's value (was Panel Slate)
-            'Ok': 'GoGreen_Glow', 'Dent': 'ShuttleOrange_Glow', 'Patch': 'ShuttleOrange_Glow',
+            'Ok': 'GoGreen_Lamp',       # F3 round 2 fix 1 (was GoGreen_Glow, which lit up pale cyan in UE)
+            'Dent': 'ShuttleOrange_Glow', 'Patch': 'ShuttleOrange_Glow',
            'Hole': 'HazardRed_Glow', 'Fire': 'HazardRed_Glow'}
 
 
@@ -2243,7 +2251,8 @@ _lg = 0.013 / 0.022                                     # legend symbols 2.6 acr
 for k_, (kind, word) in enumerate((('Ok', 'OK'), ('Dent', 'DENT'), ('Patch', 'PATCH'), ('Hole', 'HOLE'), ('Fire', 'FIRE'))):
     v_ = 0.11 - 0.055 * k_
     LF = HB_F @ T(0.43, v_, 0)
-    hb.add(bm_flat_tri([lens_outline(kind, _lg)], HB_FACE + 0.0005), LENS_SW[kind].replace('_Glow', ''), mat=LF)
+    # legend dot: the lens's unlit base swatch (GoGreen, ShuttleOrange, HazardRed), never a glow or lamp cell
+    hb.add(bm_flat_tri([lens_outline(kind, _lg)], HB_FACE + 0.0005), LENS_SW[kind].split('_')[0], mat=LF)
     if lens_marks(kind, _lg):
         hb.add(bm_flat_tri(lens_marks(kind, _lg), HB_FACE + 0.001), 'Ink', mat=LF)
     w_ = text_left(hb, word, 0.018, 'Regolith', HB_F, 0.465, v_, HB_FACE + 0.0005, res=2)
@@ -2266,7 +2275,7 @@ hb.col((0.35, 1.20, 0.08), (0, 0, 0.04))
 
 for kind, sw in LENS_SW.items():
     what = {'Off': 'off: Ink circle, a dead bulb at the face value (board unpowered, or the dark half of a blink)',
-            'Ok': 'intact or fixed: Go Green glow circle, steady', 'Dent': 'dented: Shuttle Orange glow circle with a round bite at 45 deg up-right, steady',
+            'Ok': 'intact or fixed: Go Green lamp circle (GoGreen_Lamp cell), steady', 'Dent': 'dented: Shuttle Orange glow circle with a round bite at 45 deg up-right, steady',
             'Patch': 'patched: Shuttle Orange glow circle with an Ink tape cross 2 mm proud, steady',
             'Hole': 'holed or broken: Hazard Red glow triangle (side 5.4) with an Ink "!", pulses 1 Hz (0.7 s on / 0.3 s _Off)',
             'Fire': 'on fire: Hazard Red glow triangle with an Ink flame, flashes 2.5 Hz (0.2 s on / 0.2 s _Off)'}[kind]
@@ -2276,16 +2285,17 @@ for kind, sw in LENS_SW.items():
         ln.add(bm_extrude(p_, 0.0095, 0.012), 'Ink', mat=HB_F)
 
 # ---------------------------------------------------------------- 2. hull dial (third face of the speed / fuel family)
-_k = 0.025 / 0.282                                      # the board's ship, solid, 2.5 tall
-
-
-def _ic(p):
-    return [(x * _k, (y - 0.003) * _k) for x, y in p]
-
-
-hdf = dial_face('SM_FlightDeck_DialFace_Hull', "Hull dial: as the speed dial with Hazard Red 0-25% (Ink triangle) and Go Green 85-100% (Ink dot) bands, 9 ticks, HULL under the hub, TOW at the empty end, the board's ship outline as a solid Ink icon. Value = hull integrity (1 = intact); needle angle = 135 - 270 x value (UE yaw -135 + 270 x value). 12 o'clock = local +X. Pivot at the face back centre, +Z out; SOCKET_Needle at (0, 0, 0.05) for the shared SM_FlightDeck_DialNeedle. Mount at console SOCKET_Slot_HullDial (replaces the blank plate). No collision.",
-                [(0.0, 0.25, 'HazardRed', 'tri'), (0.85, 1.0, 'GoGreen', 'dot')], 'HULL',
-                [_ic(SHIP_FUSE)] + [_ic(w_) for w_ in SHIP_WINGS] + [_ic(p_) for p_ in SHIP_PODS])
+# F3 round 2 fix 3: at 90 cm the 2.5 cm outline ship (with pods and fin) read as a crossed wrench. The icon is now one
+# solid Ink dart: the board's bullet fuselage and delta wings as a single polygon, nose up, no pods or fin, 3.0 tall x
+# 3.4 wide, centred 3.6 above the hub (dial_face's icon frame). Points in cm, CCW, bounding box centred on (0, 0).
+_DART_FW = 0.55                                         # fuselage half width; nose arc of that radius, top at +1.5
+HULL_DART = [(x * 0.01, y * 0.01) for x, y in
+             [(_DART_FW, -1.5), (_DART_FW, -1.1), (1.7, -1.4), (1.7, -1.0), (_DART_FW, 0.35)]
+             + arc_pts(0, 1.5 - _DART_FW, _DART_FW, 0, 180, 6)
+             + [(-_DART_FW, 0.35), (-1.7, -1.0), (-1.7, -1.4), (-_DART_FW, -1.1), (-_DART_FW, -1.5)]]
+hdf = dial_face('SM_FlightDeck_DialFace_Hull', "Hull dial: as the speed dial with Hazard Red 0-25% (Ink triangle) and Go Green 85-100% (Ink dot) bands, 9 ticks, HULL under the hub, TOW at the empty end, a solid Ink dart icon (the board's fuselage and delta wings as one polygon, nose up, 3.0 tall x 3.4 wide, 3.6 above the hub). Value = hull integrity (1 = intact); needle angle = 135 - 270 x value (UE yaw -135 + 270 x value). 12 o'clock = local +X. Pivot at the face back centre, +Z out; SOCKET_Needle at (0, 0, 0.05) for the shared SM_FlightDeck_DialNeedle. Mount at console SOCKET_Slot_HullDial (replaces the blank plate). No collision.",
+                [(0.0, 0.25, 'HazardRed', 'tri'), (0.85, 1.0, 'GoGreen', 'dot')], 'HULL', [])
+hdf.add(bm_flat_tri([HULL_DART]), 'Ink', mat=T(0, 0, 0.0405) @ R(0, 0, -90) @ T(0, 0.036, 0))   # concave: ear-clipped
 text(hdf, 'TOW', 0.018, 'Ink', T(0, 0, 0.0405) @ R(0, 0, -90), -0.014, -0.071, 0.0, max_w=0.05, res=2)
 
 # ---------------------------------------------------------------- 3. wall zone panel (cabin port / starboard, hold)
@@ -2351,16 +2361,18 @@ _mj = [DZR.uniform(0.85, 1.15) for _ in range(8)]
 def wp_bulge(a):
     """Dent pushed into the cabin: a crumpled faceted bulge 56 x 38, 5 proud at the peak. Two rings: the outer flank rises
     steeply to a shoulder ring 3.6 proud at 55% (so the flanks catch and lose the light: it reads in grey), then a low
-    cone to the peak. Bare slate on the two peak facets, two Ink creases across it."""
+    cone to the peak. F3 round 2 fix 2 (the dent was a faint smudge at 4-6 m in UE): the whole inner cone inside the
+    shoulder ring is bare slate (all eight facets, about 31 x 21, a third of the bulge; was two), and the two Ink creases
+    are 1.0 wide (was 0.5), each running edge to edge across the bulge. Same tris."""
     b = [Vector((x, y, WP_T)) for x, y in WP_BULGE]
     m = [Vector((WP_PEAK.x + (bk.x - WP_PEAK.x) * 0.55, WP_PEAK.y + (bk.y - WP_PEAK.y) * 0.55, WP_T + 0.036 * _mj[k]))
          for k, bk in enumerate(b)]
     for k in range(8):
         j = (k + 1) % 8
         a.add(bm_tris([[b[k], b[j], m[j]], [b[k], m[j], m[k]]]), 'HullCream', mat=WP_F, **FLAT)
-        a.add(bm_tris([[m[k], m[j], WP_PEAK]]), 'PanelSlate' if k in (1, 2) else 'HullCream', mat=WP_F, **FLAT)
-    for i, j in ((0, 4), (2, 6)):
-        crease(a, [b[i], m[i], WP_PEAK, m[j], b[j]], 0.005, WP_F)
+        a.add(bm_tris([[m[k], m[j], WP_PEAK]]), 'PanelSlate', mat=WP_F, **FLAT)
+    for i, j in ((0, 4), (2, 6)):                       # bulge edge -> shoulder -> peak -> shoulder -> bulge edge
+        crease(a, [b[i], m[i], WP_PEAK, m[j], b[j]], 0.010, WP_F)
 
 
 _hj = [DZR.uniform(0.9, 1.0) for _ in range(26)]
@@ -2422,7 +2434,7 @@ def wp_patch(a, tape=True):
 
 wi = Asset('SM_Zone_WallPanel_Intact', 'Wall zone panel, intact: flat Hull Cream access plate 1.80 x 1.035 (corner r 0.08, 2.5 cm, 1 cm chamfer) on the chord of the hold wall\'s first two arc facets (z 1.40-2.40, 15 deg back), slate lip, 10 chrome screws, slate end cheeks to the wall. Nothing marks the hole point. Pivot at floor level on the wall\'s inner face at the bay centre; +X along the ship, +Y into the cabin, +Z up. SOCKET_Hole (1.80 m up, +X out of the face), SOCKET_Label (TextRender, Ink cap 4: CABIN PORT / CABIN STBD / HOLD). No collision.', nocol=True)
 wp_base(wi)
-wd = Asset('SM_Zone_WallPanel_Dented', 'Wall zone panel, dented: the intact panel with a flat-shaded 8-facet bulge 56 x 38, 5 cm proud, round SOCKET_Hole, two Ink creases over the peak, bare slate on two facets, the two nearest screws popped (Ink holes). Same pivot and sockets as _Intact. No collision.', nocol=True)
+wd = Asset('SM_Zone_WallPanel_Dented', 'Wall zone panel, dented: the intact panel with a flat-shaded 8-facet bulge 56 x 38, 5 cm proud, round SOCKET_Hole, two 1 cm Ink creases edge to edge over the peak, the whole inner cone (inside the 3.6-proud shoulder ring, 8 facets) bare Panel Slate, the two nearest screws popped (Ink holes). Same pivot and sockets as _Intact. No collision.', nocol=True)
 wp_base(wd, gone=True)
 wp_bulge(wd)
 wh = Asset('SM_Zone_WallPanel_Holed', 'Wall zone panel, holed: the plate torn open (jagged 50 x 30, 13 zigzags, slate torn edges), seven long thin petals bent into the cabin 6-12 cm (cream front, slate back), Deep Space void with five Starlight stars at the plate\'s back, Ink creases, the two screws popped. NS_Hiss at SOCKET_Hole. Same pivot and sockets as _Intact. No collision.', nocol=True)
@@ -2725,9 +2737,11 @@ sfl.add(bm_flat_tri([[(x * 0.68, y * 0.58) for x, y in _sf]], 0.002), 'Ink')
 
 # ---------------------------------------------------------------- 7. Niagara mesh-particle shapes (pivot centre unless noted)
 FX_NOTE = ' Niagara mesh particle, no collision.'
+_SPARK = [rot2([(0, -0.0028), (0.015, 0), (0, 0.0028)], 90 * k) for k in range(4)]
 for nm, sw in (('SM_FX_Spark', 'Starlight_Glow'), ('SM_FX_Spark_Orange', 'ShuttleOrange_Glow')):
-    a_ = Asset(nm, f'Spark: flat four-ray starburst 3 cm across, two-sided, facing +X ({sw}, MI_Palette_Lamp).' + FX_NOTE, nocol=True)
-    a_.add(flat2([rot2([(0, -0.0028), (0.015, 0), (0, 0.0028)], 90 * k) for k in range(4)]), sw, mat=FACE['+X'], **FLAT)
+    a_ = Asset(nm, f'Spark: flat four-ray starburst 3 cm across, two-sided, facing +X ({sw}, MI_Palette_Lamp), on an Ink copy of the starburst at 1.4x (4.2 cm), 1 mm behind on -X, so the glow reads on Hull Cream (F3 round 2 fix 5; Ink has no emissive mask, so it stays dark on MI_Palette_Lamp). 16 tris.' + FX_NOTE, nocol=True)
+    a_.add(flat2(_SPARK), sw, mat=FACE['+X'], **FLAT)
+    a_.add(flat2([[(x * 1.4, y * 1.4) for x, y in p] for p in _SPARK]), 'Ink', mat=T(-0.001, 0, 0) @ FACE['+X'], **FLAT)
 for nm, sw in (('SM_FX_Flame_Red', 'HazardRed_Glow'), ('SM_FX_Flame_Orange', 'ShuttleOrange_Glow'), ('SM_FX_Flame_Core', 'Starlight_Glow')):
     a_ = Asset(nm, f'Flame tongue: faceted three-sided spike 8 cm base x 30 cm tall with a slight curl ({sw}, MI_Palette_Lamp). Pivot at the base centre, +Z up.' + FX_NOTE, nocol=True)
     _b0 = [(0.046 * math.cos(math.radians(90 + 120 * k)), 0.046 * math.sin(math.radians(90 + 120 * k)), 0.0) for k in range(3)]
@@ -3268,6 +3282,8 @@ for k, nm in enumerate(('SM_FX_Spark', 'SM_FX_Spark_Orange', 'SM_FX_Flame_Red', 
         m = T(*(p_ + Vector((0, 0, 0.12)))) @ scl(1.0)
     elif 'Streak' in nm:
         m = T(*(p_ + Vector((0, 0, 0.12)))) @ R(0, 0, 90) @ R(0, -40, 0) @ scl(0.7)
+    elif 'Spark' in nm:                         # glow side (+X) toward the bench camera; the Ink backing shows as a rim
+        m = T(*(p_ + Vector((0, 0, 0.08)))) @ R(0, 0, 150) @ scl(3.0)
     else:
         m = T(*(p_ + Vector((0, 0, 0.08)))) @ R(0, 0, -90) @ scl(3.0)
     (inst_lamp if ('Spark' in nm or 'Flame' in nm) else inst)(nm, m)
