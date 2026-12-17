@@ -461,6 +461,21 @@ struct FPassengerRunTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
 	float MoodCallButtonNeighbour = -2.0f;
 
+	/** Asteroid field (F4.4, Data/Milestone4F_Damage.csv Delta.NearMiss): a near miss, everyone aboard, at most the
+	 *  field's MaxMoodNearMissesPerField (3) times per field, with a "Whoa!". A glancing blow counts as a near miss (the field
+	 *  sends it as a NearMiss event, under the same cap). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodNearMiss = -1.0f;
+
+	/** Asteroid field (Delta.RockHit): every damaging rock hit, Light or Heavy, everyone aboard (on top of any throw). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodRockHit = -2.0f;
+
+	/** Asteroid field (Delta.ThrillRide, Should): "What a ride!", everyone aboard at the end of a field with no hits and
+	 *  enough near misses (the field decides: ThrillMinNearMisses). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodThrillRide = 5.0f;
+
 	// ---- Wants (stage 12, PLACEHOLDERS, game-designer) ----
 
 	/** In Cruise with the sign off, each passenger rolls for a want every this many seconds (random in the range). */

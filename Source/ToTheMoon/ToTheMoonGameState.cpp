@@ -12,6 +12,10 @@
 #include "Passengers/PassengerManifestComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Damage/ShipDamageComponent.h"
+#include "Hazards/AsteroidFieldComponent.h"
+#include "Damage/AirLeakComponent.h"
+#include "Physics/RepairPhysicsComponent.h"
+#include "Repair/ShipRepairComponent.h"
 
 AToTheMoonGameState::AToTheMoonGameState()
 {
@@ -26,6 +30,12 @@ AToTheMoonGameState::AToTheMoonGameState()
 	PassengerManifest = CreateDefaultSubobject<UPassengerManifestComponent>(TEXT("PassengerManifest"));
 	ShipNav = CreateDefaultSubobject<UShipNavComponent>(TEXT("ShipNav"));
 	ShipDamage = CreateDefaultSubobject<UShipDamageComponent>(TEXT("ShipDamage"));
+	AsteroidField = CreateDefaultSubobject<UAsteroidFieldComponent>(TEXT("AsteroidField"));
+	// F5c air leak (physics-netcode): found through UAirLeakComponent::Get, so it needs no member here
+	CreateDefaultSubobject<UAirLeakComponent>(TEXT("AirLeak"));
+	// F5a/F5b repair physics (physics-netcode): the plate brace, foam push, tools out of the door; found through URepairPhysicsComponent::Get
+	CreateDefaultSubobject<URepairPhysicsComponent>(TEXT("RepairPhysics"));
+	ShipRepair = CreateDefaultSubobject<UShipRepairComponent>(TEXT("ShipRepair"));
 
 	// The nav state is one compact snapshot per 30 Hz sim step (Docs/ShipFlightDamage_Plan.md F1); AInfo's default is
 	// 10 Hz. Unchanged properties cost nothing on the wire, so the rest of the game state is not resent more often.

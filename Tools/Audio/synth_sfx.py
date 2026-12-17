@@ -687,6 +687,499 @@ def s_fizz_serve(rng, n):
 # The table: name, generator, length (s), loop?, fade-out (s), what it is, where it goes.
 # --------------------------------------------------------------------------------------------------
 
+# --- F4 asteroid field (Docs/Art/AsteroidField_Brief.md, section 6) -------------------------------------
+
+def _klaxon_f(t):
+    """One 1.0 s 'ah-OOO-gah' cycle: ah glides 220 -> 330 Hz (0.25 s), OOO holds 330 (0.35 s), gah drops to 260 (0.25 s),
+    then a 0.15 s gap. Returns (frequency, amplitude, growl)."""
+    c = t % 1.0
+    if c < 0.25:
+        f = 220.0 * (330.0 / 220.0) ** (c / 0.25)
+        a = min(1.0, c / 0.03) * (0.75 + 0.25 * c / 0.25)
+        return f, a, 0.0
+    if c < 0.60:
+        return 330.0, 1.0 - 0.25 * max(0.0, 1.0 - (c - 0.25) / 0.03), 0.0
+    if c < 0.85:
+        k = (c - 0.60) / 0.25
+        f = 330.0 * (260.0 / 330.0) ** min(1.0, k / 0.4)
+        a = (1.0 - 0.25 * max(0.0, 1.0 - (c - 0.60) / 0.03)) * min(1.0, (0.85 - c) / 0.04)
+        return f, a, 1.0
+    return 260.0, 0.0, 0.0
+
+
+def s_rock_klaxon(rng, n):
+    # the cheery car-horn "ah-OOO-gah": two slightly detuned saws through a reed-like 600 Hz band-pass, periodic at 1 s
+    fa = [_klaxon_f(i / SR) for i in range(n)]
+    f = [x[0] for x in fa]
+    saw = [a + b for a, b in zip(osc([v * 0.993 for v in f], n, "saw", max_harm=24), osc([v * 1.007 for v in f], n, "saw", max_harm=24))]
+    reed = [0.75 * a + 0.35 * b for a, b in zip(bp(saw, 600, 1.4), lp(saw, 1400))]
+    out = [0.0] * n
+    for i in range(n):
+        _f, a, g = fa[i]
+        growl = 1.0 - g * 0.45 * (0.5 + 0.5 * math.sin(TAU * 34.0 * i / SR))
+        out[i] = reed[i] * a * growl
+    return sat(out, 1.8)
+
+
+def s_rock_hit_light(rng, n):
+    # "CLANG": a hull plate struck from outside, then small rattles
+    out = zeros(n)
+    add_into(out, thump(ns(0.3), 90, 60, 0.04, 0.09), 0, 1.0)
+    add_into(out, modes(n, [310, 523, 811, 1240], [0.6, 0.45, 0.35, 0.3], [0.7, 0.5, 0.35, 0.25], bend=0.02), 0, 0.8)
+    add_into(out, hp(burst(rng, ns(0.02), 0.003), 2500), 0, 0.5)
+    for k in range(5):
+        add_into(out, click(rng, ns(0.05), rng.uniform(1500, 3200), 0.35, 0.01), 0.18 + 0.3 * k / 5 + rng.uniform(0, 0.04))
+    return sat(out, 1.3)
+
+
+def s_rock_hit_heavy(rng, n):
+    # "KA-RUNCH" plus a bell: boom, three crumples, then a cheery ship's-bell ding and a debris rattle
+    out = zeros(n)
+    add_into(out, thump(ns(0.9), 75, 55, 0.05, 0.25), 0, 1.2)
+    for t0 in (0.0, 0.11, 0.22):
+        cr = sat(bp(burst(rng, ns(0.2), 0.06), rng.uniform(800, 2500), 0.7), 2.5)
+        add_into(out, cr, t0, 0.8)
+    f = 1318.5                                    # E6
+    add_into(out, modes(ns(1.5), [f, 2.0 * f, 2.76 * f, 5.4 * f], [1.2, 0.7, 0.4, 0.2], [1.0, 0.3, 0.4, 0.1]), 0.45, 0.5)
+    for k in range(8):
+        add_into(out, click(rng, ns(0.05), rng.uniform(1200, 3500), 0.25, 0.012), 0.5 + rng.uniform(0, 0.6))
+    return out
+
+
+def s_rock_glance(rng, n):
+    # glancing blow: a grinding scrape (resonant band sliding 1,800 -> 700 Hz) and gravel ticks, no boom
+    m = ns(0.6)
+    scrape = bp(noise(rng, m), lambda t: 1800.0 * (700.0 / 1800.0) ** min(1.0, t / 0.55), 4.0)
+    rough = [0.7 + 0.3 * math.sin(TAU * 47.0 * i / SR + 2.0 * math.sin(TAU * 7.0 * i / SR)) for i in range(m)]
+    out = zeros(n)
+    add_into(out, mul(mul(scrape, rough), env_gate(m, 0.01, 0.35, 0.24)), 0, 1.0)
+    for k in range(9):
+        add_into(out, click(rng, ns(0.03), rng.uniform(2500, 5000), 0.3, 0.006), rng.uniform(0.02, 0.55))
+    return sat(out, 1.4)
+
+
+def s_rock_shatter(rng, n):
+    # a stony crack, then a gravel burst (layered on RockHitLight)
+    out = zeros(n)
+    add_into(out, hp(burst(rng, ns(0.05), 0.006), 1800), 0, 1.0)
+    add_into(out, thump(ns(0.15), 140, 90, 0.02, 0.04), 0, 0.6)
+    for k in range(26):
+        t0 = 0.01 + 0.35 * (rng.random() ** 1.6)
+        add_into(out, click(rng, ns(0.03), rng.uniform(1800, 6000), rng.uniform(0.15, 0.45), 0.005), t0)
+    add_into(out, mul(bp(noise(rng, ns(0.4)), 3000, 0.8), env_perc(ns(0.4), 0.005, 0.09)), 0.01, 0.35)
+    return out
+
+
+def s_rock_whoosh(rng, n):
+    # near miss: band-passed noise swelling 300 -> 1,500 Hz, then a doppler dip to 400 Hz, a 40 Hz rumble under it
+    def fc(t):
+        return 300.0 * 5.0 ** min(1.0, t / 0.45) if t < 0.45 else 1500.0 * (400.0 / 1500.0) ** min(1.0, (t - 0.45) / 0.4)
+    swell = [math.sin(math.pi * min(1.0, i / n)) ** 2.2 for i in range(n)]
+    air = bp(noise(rng, n), fc, 1.6)
+    rum = osc(40.0, n)
+    return [2.5 * a * s + 0.12 * r * s for a, r, s in zip(air, rum, swell)]
+
+
+def s_junk_splat(rng, n):
+    # a soft wet splat (low-passed noise slap, 150 Hz thump) and two hollow plastic tray clicks
+    out = zeros(n)
+    add_into(out, lp(burst(rng, ns(0.15), 0.035, 0.002), 900), 0, 1.0)
+    add_into(out, thump(ns(0.2), 150, 110, 0.03, 0.05), 0, 0.8)
+    add_into(out, click(rng, ns(0.06), 900, 0.5, 0.03, nf=1400), 0.12)
+    add_into(out, click(rng, ns(0.06), 1150, 0.4, 0.025, nf=1700), 0.21)
+    return out
+
+
+def s_scope_ping(rng, n):
+    # a soft sonar pip: 1,100 Hz sine, 2 ms attack, about 0.3 s decay
+    return mul(osc(1100.0, n), env_perc(n, 0.002, 0.07))
+
+
+def s_scope_static(rng, n):
+    # crackling static: noise band-passed 1-5 kHz with about 15 random pops a second
+    hiss = lp(hp(noise(rng, n), 1000), 5000)
+    out = [0.35 * v * (0.8 + 0.2 * math.sin(TAU * 0.5 * i / SR)) for i, v in enumerate(hiss)]
+    t = 0.0
+    while True:
+        t += rng.expovariate(15.0)
+        if t > n / SR - 0.02:
+            break
+        add_into(out, hp(burst(rng, ns(0.015), rng.uniform(0.0008, 0.003)), 1200), t, rng.uniform(0.4, 1.0))
+    return out
+
+
+def s_rock_caution(rng, n):
+    # a soft two-note "bing-bong" a fourth apart (A5, E5) on the vibraphone, quieter than PAChime
+    out = zeros(n)
+    add_into(out, vibe_note(n, 880.0), 0.0, 1.0)
+    add_into(out, vibe_note(n, 659.26), 0.2, 0.95)
+    return out
+
+
+# --- F5 inside repairs (Docs/Art/InsideRepairs_Brief.md, section 12) --------------------------------------
+
+def s_leak_hiss(rng, n):
+    # air rushing out: noise band-passed 2-6 kHz, a slow 0.5 Hz swell (one per 2 s loop), a low rumble under it
+    air = lp(hp(noise(rng, n), 2000), 6000)
+    out = [v * (0.75 + 0.25 * math.sin(TAU * 0.5 * i / SR)) for i, v in enumerate(air)]
+    add_into(out, lp(noise(rng, n), 120), 0, 4.0)
+    return out
+
+
+def s_fire_crackle(rng, n):
+    # campfire: a low roar with soft "fwoo" gusts (0.5 and 1.5 Hz, whole cycles in 2 s) and random crackle pops
+    roar = bp(noise(rng, n), 350, 0.8)
+    gust = [0.5 + 0.3 * math.sin(TAU * 0.5 * i / SR) + 0.2 * math.sin(TAU * 1.5 * i / SR + 1.0) for i in range(n)]
+    out = scale(mul(roar, gust), 1.2)
+    t = 0.0
+    while True:
+        t += rng.expovariate(22.0)
+        if t > n / SR - 0.03:
+            break
+        add_into(out, hp(burst(rng, ns(0.012), rng.uniform(0.0005, 0.002)), 1500), t, rng.uniform(0.2, 0.9))
+        if rng.random() < 0.15:
+            add_into(out, click(rng, ns(0.03), rng.uniform(600, 1200), 0.5, 0.01), t, 0.5)
+    return out
+
+
+def s_box_sparks(rng, n):
+    # electric crackle and spits: short gated bursts of a 120 Hz buzz (whole cycles in 1.5 s) with bright ticks
+    out = zeros(n)
+    hum = osc(120.0, n, "square", max_harm=15)
+    t = 0.0
+    while True:
+        t += rng.expovariate(9.0)
+        if t > n / SR - 0.12:
+            break
+        m = ns(rng.uniform(0.03, 0.09))
+        o = ns(t)
+        seg = [hum[(o + i) % n] * (0.6 + 0.4 * rng.random()) for i in range(m)]
+        add_into(out, mul(seg, env_gate(m, 0.002, m / SR - 0.017, 0.015)), t, 0.35)
+        for _k in range(rng.randint(2, 5)):
+            add_into(out, hp(burst(rng, ns(0.01), 0.0008), 2500), t + rng.uniform(0, m / SR), rng.uniform(0.4, 1.0))
+    add_into(out, hp(noise(rng, n), 4000), 0, 0.03)
+    return out
+
+
+def s_leak_burst(rng, n):
+    # the first second of a hole: a thump, a big "FWOOOSH" falling 2,500 -> 350 Hz, the 2-6 kHz hiss fading in under it
+    out = zeros(n)
+    add_into(out, thump(ns(0.4), 90, 45, 0.04, 0.12), 0, 1.0)
+    whoosh = bp(noise(rng, n), lambda t: 2500 * (350 / 2500) ** min(1.0, t / 0.6), 1.2)
+    add_into(out, mul(whoosh, env_perc(n, 0.01, 0.35)), 0, 3.0)
+    hiss = lp(hp(noise(rng, n), 2000), 6000)
+    add_into(out, mul(hiss, [min(1.0, max(0.0, (i / SR - 0.25) / 0.4)) for i in range(n)]), 0, 0.6)
+    return sat(out, 1.3)
+
+
+def s_plug_whistle(rng, n):
+    # a thin wavering 2.2 kHz whistle, a kettle almost boiling (every modulation has whole cycles in 1.5 s)
+    f = [2200.0 + 18.0 * math.sin(TAU * i / SR / 0.75) + 7.0 * math.sin(TAU * 4.0 * i / SR) for i in range(n)]
+    amp = [0.7 + 0.2 * math.sin(TAU * i / SR / 1.5) + 0.1 * math.sin(TAU * 6.0 * i / SR) for i in range(n)]
+    out = mul(osc(f, n), amp)
+    add_into(out, bp(noise(rng, n), 2200, 4.0), 0, 0.5)
+    return out
+
+
+def s_cork_whistle(rng, n):
+    # a squeaky rubbery whistle with a comic 3 Hz wobble
+    f = [1400.0 * (1.0 + 0.10 * math.sin(TAU * 3.0 * i / SR) + 0.03 * math.sin(TAU * 11.0 * i / SR)) for i in range(n)]
+    out = mul(lp(osc(f, n, "tri"), 4000), [0.75 + 0.25 * math.sin(TAU * 2.0 * i / SR) ** 2 for i in range(n)])
+    add_into(out, bp(noise(rng, n), 1400, 3.0), 0, 0.3)
+    return out
+
+
+def s_cork_thwump(rng, n):
+    # a suction-cup "thwump": a short suck sweeping down, then a soft low thump
+    out = zeros(n)
+    m = ns(0.08)
+    add_into(out, mul(bp(noise(rng, m), lambda t: 1800 - 15000 * t, 2.0), env_gate(m, 0.01, 0.04, 0.03)), 0, 0.5)
+    add_into(out, thump(n - ns(0.05), 220, 70, 0.03, 0.08), 0.05, 1.0)
+    b = ns(0.12)
+    add_into(out, mul(osc(sweep(300, 120, b), b), env_perc(b, 0.003, 0.03)), 0.05, 0.4)
+    return out
+
+
+def s_cork_pop(rng, n):
+    # a champagne-cork pop: a click, a quick rising tube "pop" and a little fizz
+    out = zeros(n)
+    add_into(out, hp(burst(rng, ns(0.01), 0.0015), 800), 0, 1.0)
+    m = ns(0.08)
+    add_into(out, mul(osc(sweep(380, 900, m, 0.02), m), env_perc(m, 0.001, 0.02)), 0, 0.9)
+    add_into(out, thump(ns(0.1), 160, 90, 0.01, 0.02), 0, 0.5)
+    add_into(out, mul(hp(noise(rng, ns(0.2)), 3000), env_perc(ns(0.2), 0.005, 0.05)), 0.01, 0.15)
+    return out
+
+
+def s_plate_clunk(rng, n):
+    # a metal plate slapped flat on a wall: thunk and a short ring
+    out = zeros(n)
+    add_into(out, thump(n, 130, 60, 0.02, 0.06), 0, 1.0)
+    add_into(out, modes(n, [240, 575, 1010, 1620], [0.16, 0.12, 0.08, 0.05], [0.5, 0.4, 0.25, 0.12], bend=0.02), 0, 0.8)
+    add_into(out, bp(burst(rng, ns(0.03), 0.006), 1500, 0.8), 0, 0.5)
+    return sat(out, 1.2)
+
+
+def s_magnet_clack(rng, n):
+    # two fast clacks, the magnets grabbing
+    out = zeros(n)
+    for k, t in enumerate((0.0, 0.045)):
+        add_into(out, click(rng, ns(0.06), 2600 - 300 * k, 1.0, 0.012, nf=3200), t, 0.9)
+        add_into(out, modes(ns(0.08), [820 + 60 * k, 1900], [0.025, 0.015], [0.4, 0.2]), t, 0.8)
+    return out
+
+
+def s_plate_pop_clang(rng, n):
+    # the plate pops off: a rising "ploink", then two clanging bounces on the floor
+    out = zeros(n)
+    m = ns(0.15)
+    add_into(out, mul(osc(sweep(420, 760, m, 0.03), m), env_perc(m, 0.002, 0.05)), 0, 0.9)
+    add_into(out, click(rng, ns(0.05), 1800, 0.6, 0.01), 0, 0.6)
+    for t, g in ((0.42, 1.0), (0.68, 0.6)):
+        add_into(out, thump(ns(0.25), 110, 60, 0.02, 0.05), t, 0.7 * g)
+        add_into(out, modes(ns(0.5), [260, 610, 1070, 1700, 2450], [0.22, 0.16, 0.1, 0.07, 0.05],
+                            [0.45, 0.4, 0.3, 0.18, 0.1], bend=0.03), t, g)
+    return sat(out, 1.3)
+
+
+def s_weld_buzz(rng, n):
+    # arc hum: a 120 Hz buzzy square (whole cycles in 1 s) under fizzing noise that flickers with it, steady
+    out = scale(lp(osc(120.0, n, "square", max_harm=30), 2500), 0.5)
+    fizz = hp(noise(rng, n), 3000)
+    add_into(out, [v * (0.8 + 0.2 * math.sin(TAU * 120.0 * i / SR)) for i, v in enumerate(fizz)], 0, 0.35)
+    t = 0.0
+    while True:
+        t += rng.expovariate(30.0)
+        if t > n / SR - 0.01:
+            break
+        add_into(out, hp(burst(rng, ns(0.006), 0.0006), 2000), t, rng.uniform(0.2, 0.6))
+    return sat(out, 1.4)
+
+
+def s_weld_crackle(rng, n):
+    # arc crackle pops: 5-9 bright pops 12-35 ms apart, each with a blip of the 120 Hz buzz (variants by seed)
+    out = zeros(n)
+    t = 0.0
+    for _k in range(rng.randint(5, 9)):
+        add_into(out, hp(burst(rng, ns(0.015), rng.uniform(0.0006, 0.002)), rng.uniform(1500, 3500)), t, rng.uniform(0.5, 1.0))
+        add_into(out, mul(osc(120.0, ns(0.02), "square", max_harm=20), env_perc(ns(0.02), 0.001, 0.006)), t, 0.25)
+        t += rng.uniform(0.012, 0.035)
+        if t > 0.24:
+            break
+    return sat(out, 1.5)
+
+
+def s_weld_done(rng, n):
+    # the big "KA-CLANK", then a short cooling tick-tick-tick
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.05), 2200, 0.8, 0.01), 0, 0.8)
+    t0 = 0.07
+    add_into(out, thump(ns(0.4), 110, 50, 0.03, 0.1), t0, 1.2)
+    add_into(out, modes(n - ns(t0), [190, 455, 800, 1250, 1870], [0.5, 0.38, 0.25, 0.16, 0.1],
+                        [0.6, 0.5, 0.35, 0.2, 0.12], bend=0.02), t0, 1.0)
+    add_into(out, bp(burst(rng, ns(0.08), 0.02), 1600, 0.8), t0, 0.7)
+    for k, t in enumerate((0.62, 0.78, 0.97)):
+        add_into(out, click(rng, ns(0.03), 3600 + 200 * k, 0.35, 0.006), t)
+    return sat(out, 1.4)
+
+
+def s_cable_yank(rng, n):
+    # a cable twanging taut (pitch rising), a whip, then a distant clonk
+    out = zeros(n)
+    m = ns(0.35)
+    add_into(out, mul(lp(osc(sweep(140, 210, m, 0.05), m, "saw", max_harm=20), 1800), env_perc(m, 0.002, 0.12)), 0, 0.8)
+    w = ns(0.18)
+    add_into(out, mul(bp(noise(rng, w), lambda t: 900 + 12000 * t, 1.5), env_gate(w, 0.03, 0.08, 0.07)), 0.12, 1.0)
+    add_into(out, thump(ns(0.25), 120, 70, 0.02, 0.05), 0.5, 0.35)
+    add_into(out, lp(modes(ns(0.3), [300, 720, 1150], [0.12, 0.08, 0.05], [0.4, 0.3, 0.2]), 1500), 0.5, 0.35)
+    return out
+
+
+def s_tape_rip(rng, n):
+    # duct tape off the roll, "zzzrip": noise chopped by the adhesive letting go (70-110 Hz, speeding up), the band
+    # rising, and a small tear-off snap (variants by seed: length and rate)
+    m = ns(rng.uniform(0.32, 0.42))
+    rate = rng.uniform(70, 110)
+    grit = [max(0.0, math.sin(TAU * rate * (i / SR) * (1 + 0.6 * i / m))) ** 3 for i in range(m)]
+    rip = bp(mul(noise(rng, m), grit), lambda t: 1500 + 3000 * t, 0.9)
+    out = zeros(n)
+    add_into(out, mul(rip, env_gate(m, 0.02, m / SR - 0.08, 0.06)), 0.01, 2.0)
+    add_into(out, hp(burst(rng, ns(0.02), 0.002), 2500), 0.01 + m / SR - 0.05, 0.4)
+    return sat(out, 1.3)
+
+
+def s_tape_flutter(rng, n):
+    # a loose flap fluttering "brrrt" in the draft: 26 Hz flaps of mid noise, gusting (whole cycles in 1 s)
+    flap = [max(0.0, math.sin(TAU * 26.0 * i / SR)) ** 4 for i in range(n)]
+    gust = [0.55 + 0.3 * math.sin(TAU * 1.0 * i / SR) + 0.15 * math.sin(TAU * 3.0 * i / SR + 0.7) for i in range(n)]
+    out = mul(mul(bp(noise(rng, n), 700, 1.0), flap), gust)
+    add_into(out, mul(lp(noise(rng, n), 300), gust), 0, 0.25)
+    return sat(scale(out, 2.0), 1.3)
+
+
+def s_tape_peel(rng, n):
+    # a rude raspberry "pbbbt", a rip, then a little "fwip" as the strips go out of the hole
+    out = zeros(n)
+    m = ns(0.42)
+    f = [95.0 + 25.0 * math.sin(TAU * 7.0 * i / SR) + rng.uniform(-6, 6) for i in range(m)]
+    flut = [0.55 + 0.45 * max(0.0, math.sin(TAU * 31.0 * i / SR)) for i in range(m)]
+    add_into(out, mul(bp(mul(osc(f, m, "saw", max_harm=30), flut), 650, 0.7), env_gate(m, 0.02, 0.32, 0.08)), 0, 1.4)
+    add_into(out, s_tape_rip(rng, ns(0.45)), 0.38, 0.7)
+    w = ns(0.14)
+    add_into(out, mul(bp(noise(rng, w), lambda t: 1200 + 20000 * t, 2.0), env_gate(w, 0.02, 0.05, 0.07)), 0.8, 0.8)
+    return sat(out, 1.2)
+
+
+def s_wrench_ratchet(rng, n):
+    # ratchet clicks, 8 a second (4 per 0.5 s loop)
+    out = zeros(n)
+    k = 0
+    while k * 0.125 < n / SR:
+        add_into(out, click(rng, ns(0.05), rng.uniform(3000, 3300), 1.0, 0.008), k * 0.125 + 0.01)
+        add_into(out, modes(ns(0.06), [1250, 2700], [0.02, 0.012], [0.3, 0.15]), k * 0.125 + 0.01, 0.6)
+        k += 1
+    return out
+
+
+def s_fuse_click(rng, n):
+    # a fuse snapping home: click-thunk, then the box's 120 Hz hum starting
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.04), 2400, 1.0, 0.01), 0, 0.8)
+    add_into(out, thump(ns(0.15), 170, 90, 0.01, 0.03), 0.01, 0.7)
+    m = n - ns(0.06)
+    add_into(out, mul(lp(osc(120.0, m, "square", max_harm=20), 1200), [min(1.0, i / ns(0.12)) for i in range(m)]), 0.06, 0.25)
+    return out
+
+
+def s_box_door_slam(rng, n):
+    # a small steel door slammed shut, then a rattle
+    out = zeros(n)
+    add_into(out, thump(ns(0.2), 160, 80, 0.015, 0.04), 0, 0.9)
+    add_into(out, modes(n, [420, 980, 1650, 2400], [0.1, 0.07, 0.05, 0.03], [0.5, 0.4, 0.25, 0.12], bend=0.02), 0, 0.9)
+    add_into(out, bp(burst(rng, ns(0.03), 0.005), 2200, 0.8), 0, 0.6)
+    t = 0.04
+    while t < 0.3:
+        add_into(out, click(rng, ns(0.03), rng.uniform(1600, 2800), 1.0, 0.008), t, 0.3 * (1 - (t - 0.04) / 0.28))
+        t += rng.uniform(0.02, 0.04)
+    return sat(out, 1.3)
+
+
+def s_smack_thud(rng, n):
+    # a palm on a metal box: a soft slap and a hollow "BONK"
+    out = zeros(n)
+    add_into(out, lp(burst(rng, ns(0.03), 0.006, 0.001), 1200), 0, 0.6)
+    add_into(out, thump(n, 210, 150, 0.02, 0.07), 0, 1.0)
+    add_into(out, modes(n, [205, 530, 870], [0.12, 0.06, 0.035], [0.6, 0.3, 0.12], bend=0.04), 0, 0.8)
+    return sat(out, 1.2)
+
+
+def s_zap(rng, n):
+    # "BZZT-POW" and a cartoon spring "boing" as you fly back
+    out = zeros(n)
+    m = ns(0.2)
+    bz = [0.8 * a + 0.5 * b for a, b in zip(osc(95.0, m, "saw", max_harm=60), hp(noise(rng, m), 2500))]
+    add_into(out, mul(bz, env_gate(m, 0.003, 0.17, 0.02)), 0, 1.0)
+    t0 = 0.2
+    add_into(out, thump(ns(0.4), 140, 45, 0.03, 0.1), t0, 1.3)
+    add_into(out, bp(burst(rng, ns(0.12), 0.03), 1200, 0.7), t0, 1.0)
+    t1 = 0.33
+    b = n - ns(t1)
+    f = [330.0 * (1.0 + 0.35 * math.exp(-i / SR / 0.18) * math.sin(TAU * 16.0 * i / SR)) for i in range(b)]
+    add_into(out, mul(osc(f, b, "tri"), env_perc(b, 0.005, 0.18)), t1, 0.55)
+    return sat(out, 1.5)
+
+
+def s_bolt_clunk(rng, n):
+    # a bolt run home: one heavy clunk
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.03), 2600, 0.5, 0.006), 0, 0.6)
+    add_into(out, thump(n - ns(0.012), 150, 70, 0.015, 0.05), 0.012, 1.0)
+    add_into(out, modes(n - ns(0.012), [340, 860, 1500], [0.07, 0.045, 0.03], [0.5, 0.3, 0.15]), 0.012, 0.8)
+    return sat(out, 1.3)
+
+
+def s_strap_twang(rng, n):
+    # a strap snapping loose: a snap, a low twang bending down, and the crate's hop thump
+    out = zeros(n)
+    add_into(out, hp(burst(rng, ns(0.015), 0.002), 1500), 0, 0.7)
+    m = ns(0.45)
+    f = [110.0 * (1.0 + 0.15 * math.exp(-i / SR / 0.05)) * (1.0 + 0.02 * math.sin(TAU * 9.0 * i / SR)) for i in range(m)]
+    add_into(out, mul(lp(osc(f, m, "saw", max_harm=25), 1500), env_perc(m, 0.002, 0.14)), 0, 0.9)
+    add_into(out, thump(ns(0.2), 120, 60, 0.02, 0.05), 0.28, 0.8)
+    add_into(out, modes(ns(0.2), [230, 560], [0.06, 0.04], [0.4, 0.2]), 0.28, 0.5)
+    return sat(out, 1.2)
+
+
+def s_extinguisher_spray(rng, n):
+    # pressurised foam "FSSHHH" (noise 0.9-9 kHz, a slight flow wobble) with wet sputters, about 14 a second
+    jet = lp(hp(noise(rng, n), 900), 9000)
+    out = [v * (0.85 + 0.1 * math.sin(TAU * 2.0 * i / SR) + 0.05 * math.sin(TAU * 7.0 * i / SR)) for i, v in enumerate(jet)]
+    t = 0.0
+    while True:
+        t += rng.expovariate(14.0)
+        if t > n / SR - 0.05:
+            break
+        m = ns(rng.uniform(0.015, 0.04))
+        add_into(out, mul(lp(noise(rng, m), 700), env_gate(m, 0.003, m / SR - 0.013, 0.01)), t, rng.uniform(0.6, 1.4))
+    return out
+
+
+def s_extinguisher_empty(rng, n):
+    # a weak "pfft" and a sad wheeze sliding down
+    out = zeros(n)
+    m = ns(0.12)
+    add_into(out, mul(hp(noise(rng, m), 1200), env_perc(m, 0.004, 0.03)), 0, 0.8)
+    w = ns(0.42)
+    wz = [0.5 * a + 0.5 * b for a, b in zip(bp(noise(rng, w), 900, 2.0), osc(sweep(700, 380, w), w, "tri"))]
+    add_into(out, mul(wz, env_gate(w, 0.05, 0.22, 0.15)), 0.13, 0.45)
+    return out
+
+
+def s_fire_whoomph(rng, n):
+    # a fire growing a size: a soft "WHOOMPH" (low noise swelling up and back, a slow-attack thump)
+    out = zeros(n)
+    m = ns(0.7)
+    roar = bp(noise(rng, m), lambda t: 180 + 700 * min(1.0, t / 0.15) * math.exp(-t / 0.4), 0.9)
+    add_into(out, mul(roar, env_gate(m, 0.06, 0.1, 0.5)), 0, 2.0)
+    add_into(out, thump(ns(0.5), 70, 40, 0.08, 0.15, attack=0.03), 0, 0.9)
+    return sat(out, 1.2)
+
+
+def s_steam_hiss(rng, n):
+    # a fire going out: a sizzle of tiny pops, into a long "tssss"
+    out = zeros(n)
+    t = 0.0
+    while t < 0.3:
+        add_into(out, hp(burst(rng, ns(0.01), 0.001), 3000), t, rng.uniform(0.3, 0.9))
+        t += rng.expovariate(90.0)
+    hiss = lp(hp(noise(rng, n), 3500), 10000)
+    add_into(out, mul(hiss, [min(1.0, i / ns(0.15)) * math.exp(-max(0.0, i / SR - 0.2) / 0.4) for i in range(n)]), 0, 0.9)
+    return out
+
+
+def s_foam_splat(rng, n):
+    # foam hitting someone: a wet "splut" and a few bubble blips
+    out = zeros(n)
+    add_into(out, lp(burst(rng, ns(0.12), 0.03, 0.002), 1400), 0, 1.0)
+    add_into(out, thump(ns(0.12), 190, 120, 0.02, 0.03), 0, 0.5)
+    for k in range(5):
+        b = ns(0.025)
+        f0 = rng.uniform(600, 1100)
+        add_into(out, mul(osc(sweep(f0, f0 * 1.8, b), b), env_gate(b, 0.002, 0.01, 0.012)), 0.06 + 0.03 * k + rng.uniform(0, 0.015), 0.12)
+    return out
+
+
+def s_lost_overboard(rng, n):
+    # a rising slide-whistle "fwooop" (600 -> 2,000 Hz) and a tiny distant "plink"
+    out = zeros(n)
+    m = ns(0.55)
+    f = [600.0 * (2000.0 / 600.0) ** ((i / m) ** 0.8) * (1.0 + 0.012 * math.sin(TAU * 6.0 * i / SR)) for i in range(m)]
+    tone = [a + 0.15 * b for a, b in zip(lp(osc(f, m, "tri"), 5000), bp(noise(rng, m), 1500, 0.8))]
+    add_into(out, mul(tone, env_gate(m, 0.04, 0.4, 0.11)), 0, 0.7)
+    add_into(out, lp(ping(ns(0.15), 2900, 0.05, 1.0), 4000), 0.62, 0.12)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -771,6 +1264,139 @@ SOUNDS = [
     ("FizzServe", s_fizz_serve, 0.4, False, 0.08,
      "Passenger sips: short gurgly slurp, then a warm gliding 'ahh' tone and bubbles (no voice)",
      "`APassengerCharacter::ServeSound` (Passengers/PassengerCharacter.h, set on BP_PassengerCharacter); plays when a cup is served"),
+    # --- F4 asteroid field (Docs/Art/AsteroidField_Brief.md, section 6) -------------------------------
+    ("RockKlaxon", s_rock_klaxon, 1.0, True, 0.0,
+     "Cheery two-tone car-horn 'ah-OOO-gah' (detuned saws, 600 Hz reed band-pass), 1 s cycle with a 0.15 s gap",
+     "`URadarScopeComponent::KlaxonSound` (Flight/RadarScopeComponent.h); loops while COLLISION is on, from the klaxon horn (or the ThreatBar socket): set the wave to Looping. ATT_SFX_Large"),
+    ("RockHitLight", s_rock_hit_light, 0.9, False, 0.15,
+     "'CLANG': a hull plate struck from outside, struck-metal modes, then small rattles",
+     "`UAsteroidFieldComponent::HitLightSound` (Hazards/AsteroidFieldComponent.h), at the zone's hole point. ATT_SFX_Large"),
+    ("RockHitHeavy", s_rock_hit_heavy, 2.0, False, 0.3,
+     "'KA-RUNCH': boom and three crumples, then a cheery ship's-bell ding (E6) and a debris rattle",
+     "`UAsteroidFieldComponent::HitHeavySound`, at the hole point. ATT_SFX_Large"),
+    ("RockGlance", s_rock_glance, 0.7, False, 0.12,
+     "Glancing blow: a grinding scrape sliding down (1,800 to 700 Hz) and gravel ticks, no boom",
+     "`UAsteroidFieldComponent::GlancingSound`, at the hole point. ATT_SFX_Large"),
+    ("RockShatter", s_rock_shatter, 0.6, False, 0.12,
+     "A stony crack and a gravel burst (layered on RockHitLight when a small rock breaks)",
+     "`UAsteroidFieldComponent::ShatterSound`, at the hole point. ATT_SFX_Large"),
+    ("RockWhoosh", s_rock_whoosh, 0.9, False, 0.1,
+     "Near miss: noise swelling 300 to 1,500 Hz with a doppler dip to 400 Hz, a 40 Hz rumble under it",
+     "`UAsteroidFieldComponent::NearMissSound`, 6 m outside the hull on the rock's side (gain by size: 0.6 / 0.8 / 1.0). ATT_SFX_Large"),
+    ("JunkSplat", s_junk_splat, 0.5, False, 0.08,
+     "A soft wet splat (noise slap, 150 Hz thump) and two hollow plastic tray clicks",
+     "`UAsteroidFieldComponent::JunkSplatSound`, at the windshield centre. ATT_SFX_Medium"),
+    ("ScopePing", s_scope_ping, 0.35, False, 0.05,
+     "Soft sonar pip: 1,100 Hz sine, 2 ms attack, 0.3 s decay",
+     "`URadarScopeComponent::PingSound`, once a turn as the sweep passes ahead, at the scope. ATT_SFX_Small"),
+    ("ScopeStatic", s_scope_static, 2.0, True, 0.0,
+     "Crackling static: noise band-passed 1-5 kHz with about 15 random pops a second",
+     "`URadarScopeComponent::StaticSound`, at the scope, volume = Static (0.25 dented, 1.0 broken): set the wave to Looping. ATT_SFX_Small"),
+    ("RockCaution", s_rock_caution, 0.6, False, 0.15,
+     "Soft two-note 'bing-bong' a fourth apart (A5, E5) on the vibraphone, quieter than PAChime",
+     "`URadarScopeComponent::CautionSound`, when ROCK first lights (not again within 4 s), at the ThreatBar. ATT_SFX_Medium"),
+    # --- F5 inside repairs (Docs/Art/InsideRepairs_Brief.md, section 12). The repair code plays these by name with
+    # `PlayKitSound(TEXT("<Name>"), At)` (Damage/ShipDamageZoneActor.cpp: loads /Game/Audio/SFX/SFX_<Name>); rows
+    # marked "slot to add" are not wired yet. ------------------------------------------------------------------------
+    ("LeakHiss", s_leak_hiss, 2.0, True, 0.0,
+     "Air rushing out: noise band-passed 2-6 kHz with a slow 0.5 Hz swell and a low rumble (F3 debt)",
+     "Slot to add (gameplay-coder): a looping audio component at the zone's `Hole` while it leaks; set the wave to Looping. ATT_SFX_Medium"),
+    ("FireCrackle", s_fire_crackle, 2.0, True, 0.0,
+     "Campfire crackle with soft 'fwoo' gusts (F3 debt)",
+     "Slot to add: looping at the zone's `Fire` socket while burning, volume with the fire's `User.Size` (0.6 / 0.8 / 1.0); set Looping. ATT_SFX_Medium"),
+    ("BoxSparks", s_box_sparks, 1.5, True, 0.0,
+     "Electric crackle and spits: gated bursts of a 120 Hz buzz with bright ticks (F3 debt)",
+     "Slot to add: looping at the junction box's `Sparks` socket while it sparks; set Looping. ATT_SFX_Small"),
+    ("LeakBurst", s_leak_burst, 1.0, False, 0.15,
+     "The first second of a hole: a thump and a big 'FWOOOSH' falling in pitch into the hiss (Should)",
+     "Slot to add: once at the zone's `Hole` when it breaks, then LeakHiss. ATT_SFX_Large"),
+    ("PlugWhistle", s_plug_whistle, 1.5, True, 0.0,
+     "A thin, slightly wavering 2.2 kHz whistle, a kettle almost boiling",
+     "Slot to add: looping at the `Hole` while plugged, a plate is seated, or the tape is older than 50 s; set Looping. ATT_SFX_Small"),
+    ("CorkWhistle", s_cork_whistle, 1.0, True, 0.0,
+     "A squeaky, rubbery whistle with a comic 3 Hz wobble (Should)",
+     "Slot to add: looping at the `Hole` while a crew member corks it; set Looping. ATT_SFX_Small"),
+    ("CorkThwump", s_cork_thwump, 0.4, False, 0.06,
+     "A suction-cup 'thwump' (Should)",
+     "Slot to add: on the corked player when the hole grabs them. ATT_SFX_Medium"),
+    ("CorkPop", s_cork_pop, 0.3, False, 0.05,
+     "A champagne-cork 'pop' (Should)",
+     "Slot to add: on the corked player when they come free. ATT_SFX_Medium"),
+    ("PlateClunk", s_plate_clunk, 0.5, False, 0.08,
+     "A metal plate slapped flat on a wall: thunk and a short ring",
+     "Slot to add: at the plate when it seats on `PatchSeat`. ATT_SFX_Medium"),
+    ("MagnetClack", s_magnet_clack, 0.25, False, 0.04,
+     "Two fast clacks, the magnet pucks grabbing",
+     "Slot to add: at the plate when it is let go and stays stuck. ATT_SFX_Small"),
+    ("PlatePopClang", s_plate_pop_clang, 1.0, False, 0.15,
+     "The plate pops off: a rising 'ploink', then two clanging bounces on the floor",
+     "Slot to add (gameplay-coder / physics-netcode): at the plate when an unwelded plate pops. ATT_SFX_Medium"),
+    ("WeldBuzz", s_weld_buzz, 1.0, True, 0.0,
+     "Arc hum: a 120 Hz buzzy square under flickering fizz, steady",
+     "Slot to add: looping at the welder's `Tip` while welding; set Looping. ATT_SFX_Medium"),
+] + [
+    ("WeldCrackle_{:02d}".format(k), s_weld_crackle, 0.3, False, 0.05,
+     "Arc crackle pops, variant {} of 4".format(k),
+     "Slot to add: at the welder's `Tip`, a random variant every 0.3-0.8 s over WeldBuzz; alone for the spark shower. ATT_SFX_Small")
+    for k in range(1, 5)
+] + [
+    ("WeldDone", s_weld_done, 1.2, False, 0.15,
+     "The big 'KA-CLANK' and a short cooling tick-tick-tick",
+     "Slot to add: at the plate when the bead reaches 100 %. ATT_SFX_Large"),
+    ("CableYank", s_cable_yank, 0.8, False, 0.1,
+     "A cable twanging taut, a whip, then a distant clonk",
+     "Slot to add: at the welder when the 9 m cable yanks it out of the hand. ATT_SFX_Medium"),
+] + [
+    ("TapeRip_{:02d}".format(k), s_tape_rip, 0.5, False, 0.06,
+     "Duct tape pulled off the roll, 'zzzrip', variant {} of 3".format(k),
+     "Slot to add: at the hole, a variant every 0.6 s while taping. ATT_SFX_Small")
+    for k in range(1, 4)
+] + [
+    ("TapeFlutter", s_tape_flutter, 1.0, True, 0.0,
+     "A loose flap fluttering 'brrrt' in the draft (Should)",
+     "Slot to add: looping at the `_Taped` panel's `Flap` socket from 50 to 60 s; set Looping. ATT_SFX_Small"),
+    ("TapePeel", s_tape_peel, 1.0, False, 0.12,
+     "A rude raspberry 'pbbbt' and a rip, then a little 'fwip' as the strips go out",
+     "`PlayKitSound(\"TapePeel\")` (Damage/ShipDamageZoneActor.cpp), at the hole when the tape fails. ATT_SFX_Medium"),
+    ("WrenchRatchet", s_wrench_ratchet, 0.5, True, 0.0,
+     "Ratchet clicks, 8 a second",
+     "Slot to add: looping at the target while a fuse or rail job is wrenched; set Looping. ATT_SFX_Small"),
+    ("FuseClick", s_fuse_click, 0.3, False, 0.05,
+     "A fuse snapping home: click-thunk and the hum starting",
+     "`PlayKitSound(\"FuseClick\")` (Damage/ShipZoneActors.cpp), at the junction box. ATT_SFX_Small"),
+    ("BoxDoorSlam", s_box_door_slam, 0.4, False, 0.06,
+     "A small steel door slammed, a rattle",
+     "`PlayKitSound(\"BoxDoorSlam\")` (Damage/ShipZoneActors.cpp), at the junction box. ATT_SFX_Medium"),
+    ("SmackThud", s_smack_thud, 0.3, False, 0.05,
+     "A palm on a metal box: hollow 'BONK'",
+     "`PlayKitSound(\"SmackThud\")` (Damage/ShipZoneActors.cpp), at the box's sparks point, every smack. ATT_SFX_Medium"),
+    ("Zap", s_zap, 0.9, False, 0.12,
+     "'BZZT-POW' and a cartoon spring 'boing' as you fly back",
+     "`PlayKitSound(\"Zap\")` (Damage/ShipZoneActors.cpp), at the box's sparks point. ATT_SFX_Large"),
+    ("BoltClunk", s_bolt_clunk, 0.3, False, 0.05,
+     "A bolt run home, one heavy clunk",
+     "`PlayKitSound(\"BoltClunk\")` (Damage/ShipZoneActors.cpp), at the rail, three in 3 s. ATT_SFX_Small"),
+    ("StrapTwang", s_strap_twang, 0.6, False, 0.08,
+     "A strap snapping loose with a twang and a crate hop thump",
+     "`PlayKitSound(\"StrapTwang\")` (Damage/ShipZoneActors.cpp), at the tie-down when a rail pops. ATT_SFX_Medium"),
+    ("ExtinguisherSpray", s_extinguisher_spray, 1.0, True, 0.0,
+     "Pressurised foam 'FSSHHH' with a wet sputter",
+     "Slot to add: looping at the extinguisher's `Nozzle` while spraying; set Looping. ATT_SFX_Medium"),
+    ("ExtinguisherEmpty", s_extinguisher_empty, 0.6, False, 0.1,
+     "A weak 'pfft' and a sad wheeze",
+     "Slot to add: at the `Nozzle` when an empty extinguisher is triggered. ATT_SFX_Small"),
+    ("FireWhoomph", s_fire_whoomph, 0.8, False, 0.12,
+     "A fire growing a size: a soft 'WHOOMPH'",
+     "Slot to add: at the zone's `Fire` socket at each size step. ATT_SFX_Medium"),
+    ("SteamHiss", s_steam_hiss, 1.2, False, 0.2,
+     "A fire going out: a sizzle into a long 'tssss'",
+     "Slot to add: at the zone's `Fire` socket when it is put out. ATT_SFX_Medium"),
+    ("FoamSplat", s_foam_splat, 0.3, False, 0.05,
+     "Foam hitting someone: a wet 'splut' and bubble blips (Should)",
+     "Slot to add: on the person hit (with T_UI_FoamSplat on their screen). ATT_SFX_Small"),
+    ("LostOverboard", s_lost_overboard, 0.8, False, 0.1,
+     "A rising slide-whistle 'fwooop' and a tiny distant 'plink' (Should)",
+     "Slot to add: at the hole when a body or prop goes out. ATT_SFX_Medium"),
 ]
 
 
@@ -864,10 +1490,12 @@ def write_readme():
         "",
         "- **Attenuation.** A Sound Wave with no attenuation plays at full volume everywhere, even through",
         "  `PlaySoundAtLocation`. Make three Sound Attenuation assets and set them on the waves (or cues):",
-        "  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe).",
-        "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door).",
+        "  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe, ScopePing, ScopeStatic;",
+        "    F5: BoxSparks, PlugWhistle, CorkWhistle, MagnetClack, WeldCrackle_01-04, TapeRip_01-03, TapeFlutter, WrenchRatchet, FuseClick, BoltClunk, ExtinguisherEmpty, FoamSplat).",
+        "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;",
+        "    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard).",
         "    PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.",
-        "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip).",
+        "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap).",
         "  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds).",
         "- **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in",
         "  Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue",
@@ -877,8 +1505,20 @@ def write_readme():
         "  a zero crossing so `Play()` doesn't click. For softer starts/stops the code could use `FadeIn`/`FadeOut`.",
         "- **Volume.** Every file peaks at -3 dBFS, so the sustained ones are much louder than the clicks. Start the",
         "  Sound Wave Volume at: DeliveryBuzzer and LaunchKeyBuzzer 0.35 (dense saturated buzz), PumpThrum 0.5,",
-        "  LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7; everything else 1.0. Then mix by ear in PIE.",
+        "  LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7, ScopePing 0.4, ScopeStatic 0.5, RockCaution 0.5;",
+        "  F5: LeakHiss 0.5, FireCrackle 0.6 (times the fire's size), BoxSparks 0.5, PlugWhistle 0.3, CorkWhistle 0.3, WeldBuzz 0.45,",
+        "  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7; everything else 1.0.",
+        "  Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the",
+        "  zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.",
+        "- **Variants.** WeldCrackle_01-04 and TapeRip_01-03: pick one at random each time, or wrap them in a Sound Cue",
+        "  (`SC_WeldCrackle`, `SC_TapeRip`) with a Random node and a Modulator (pitch 0.92-1.08).",
         "- **Sound Class.** Put all of them in an `SFX` Sound Class (and later a Sound Mix) so a volume slider can reach them.",
+        "- **PA lines (F5, Docs/ShipFlightDamage_Plan.md F5.11).** Until Gibby's voice is decided (ArtStyle open question 14),",
+        "  each plays SFX_PAChime, then shows the line as a subtitle:",
+        "  - First leak: \"Folks, that whistling is just the ship saying hello to space. Please keep your hats, and yourselves, away from it.\"",
+        "  - First fire: \"Gopher Spacelines reminds you that smoking is not permitted in the cabin. That includes the cabin.\"",
+        "  - First weld: \"And that's a genuine Gopher Spacelines Temporary Repair. Warranty void if hit.\"",
+        "  - A bag plugs a hole: \"Our thanks to the passenger who has kindly volunteered their luggage.\"",
     ]
     with open(README, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")

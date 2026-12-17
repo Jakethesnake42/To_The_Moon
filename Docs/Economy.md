@@ -3,9 +3,10 @@
 The business side of To the Moon: what Gopher Spacelines pays the crew, what it bills them, and why. Owned by
 economy-designer.
 
-**Status: milestone 3 numbers set; milestone 4 passenger numbers set; milestone 4F ship damage numbers set (16 Dec
-2026, see "Ship damage"); milestone 5 mixed-run numbers set and a balance pass over every run type (17 Dec 2026, see
-"Balance pass and mixed runs").** Covers one cargo run ("Depot
+**Status: milestone 3 numbers set; milestone 4 passenger numbers set; milestone 4F ship damage numbers set, with the
+F4 asteroid field checked and recalibrated to the measured field (16 Dec 2026, see "Ship damage"); milestone 5 mixed-run
+numbers set and a balance pass over every run type (17 Dec 2026, see "Balance pass and mixed runs"); F5 inside
+repairs priced and the damage sim re-run on the spec's repair times (17 Dec 2026, see "F5: inside repairs").** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -24,8 +25,8 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Tools/EconomySim/run_sim.py` | Monte Carlo of the cargo run. Reads the CSV, prints net profit, Gibby's stamps, strategy comparisons and the design-rule checks. Exit code 1 if a rule fails. |
 | `Data/Milestone4_Passengers.csv` | Every milestone 4 passenger-run money number, mood value and timer, one row each, same columns as the milestone 3 file. Passenger runs also use the shared rows of `Milestone3_Economy.csv` (late fees, fuel, consequences, "By the book", stamps). |
 | `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search. Reads both CSVs. Exit code 1 if a rule fails. |
-| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival. Same columns as the milestone 3 file. |
-| `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one asteroid field, fires, inside and outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. |
+| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls). Same columns as the milestone 3 file. |
+| `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one F4 asteroid field (AUTO's hits, Heavy share and near misses calibrated to the 2-player editor test; `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the old F4.13 model; crossers, pilot skill levels, speed through the field, Light/Heavy, invulnerability, near misses, junk, passenger moods priced in fares), fires, the F5 inside repairs on the spec's job times (plate and welder, tape, extinguisher, junction box, popped rail, the air leak and its moods), outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. `passenger_sim.py` hands it each passenger's mood before Shore Leave so a Cruise mood change can be priced in fare bands. |
 | `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
 | `Tools/EconomySim/mixed_sim.py` | Plays the cargo and passenger sims with the same seeds and merges them into one mixed run (one boarding clock, one checklist, the turnaround, one refuel, one bill), with the damage layer on top. Reads all four CSVs. Exit code 1 if a mixed-run rule (`M` numbers) fails. |
 
@@ -33,10 +34,10 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 
 | Column | Meaning |
 | --- | --- |
-| `system` | Mission, Boarding, Preflight, Cargo, Arrival, Refuel, Payout; milestone 4 adds PassengerRun, Bags, Mood, Shore, Rescue, Stowaway, Airlock; milestone 4F adds Repair, Hull, Tow, Docking, Flight |
+| `system` | Mission, Boarding, Preflight, Cargo, Arrival, Refuel, Payout; milestone 4 adds PassengerRun, Bags, Mood, Shore, Rescue, Stowaway, Airlock; milestone 4F adds Repair, Hull, Tow, Docking, Flight, Field (F4), Tools, Leak, RepairPhysics, WelderCable (F5) |
 | `name` | The tunable. Per-crate rows are `Field.Type` (e.g. `DeliveryPay.Fragile`). The sim reads values by this name. |
 | `value` | The number to use |
-| `unit` | credits, s, L, L/s, credits/L, x (multiplier), % |
+| `unit` | credits, s, L, L/s, credits/L, x (multiplier), %; F5 adds cm, cm/s, deg/s, degrees, g, kg, count, on/off (1/0) |
 | `lives_in` | Where the number lives: code default (file and field) or asset path. "New:" = a field that does not exist yet |
 | `placeholder_before` | The placeholder it replaces ("none" = new) |
 | `status` | Built (code exists), Must (stage 5a) or Should (a Should item in its plan); milestone 4 rows name their stage, e.g. Must (stage 7) |
@@ -245,9 +246,12 @@ python Tools/EconomySim/run_sim.py --players 1     # or 4
 python Tools/EconomySim/run_sim.py --must-only     # without the Should bonuses and fees
 python Tools/EconomySim/passenger_sim.py           # passenger run, 2 players (also --players, --must-only, --blowout-chance)
 python Tools/EconomySim/passenger_sim.py --stage7  # only what stage 7 builds: no moods, blowout, shore leave, stowaway
-python Tools/EconomySim/damage_sim.py              # ship damage on both runs, 2 players, 10,000 runs per row (~4 min)
-python Tools/EconomySim/damage_sim.py --cargo-cruise 45   # today's 45 s cargo Cruise (fails D6, D12, D12b; see "Ship damage")
+python Tools/EconomySim/damage_sim.py              # ship damage + the F4 field on both runs, 2 players, 10,000 runs (~8 min)
+python Tools/EconomySim/damage_sim.py --cargo-cruise 45   # a field in a 45 s cargo Cruise (fails D6, D9b, D12, D12b)
 python Tools/EconomySim/damage_sim.py --players 1 --runs 4000   # or 4; --field-chance 0.5 for a field on half the runs
+python Tools/EconomySim/damage_sim.py --no-late-fee       # F4 before the late arrival fee (crawling wins; fails D9/D17)
+python Tools/EconomySim/damage_sim.py --zone-shares Nose=0.25,Antenna=0.15,CargoHold=0.15,CabinPort=0.11,CabinStarboard=0.11,ThrusterLeft=0.09,ThrusterRight=0.09,EngineBay=0.05
+                                                   # paste the F4.9 soak histogram; also --no-ride, --windshield-fee 50
 python Tools/EconomySim/mixed_sim.py               # mixed run, 2 players, damage on, 10,000 runs (~4 min); --players 1/4, --no-damage
 ```
 
@@ -682,8 +686,9 @@ passengers, up to the 6 seats) and not by a player-count multiplier.
 
 ## Ship damage (milestone 4F: F3 damage zones, F4 asteroids, F5/F6 repairs, F7 docking)
 
-Numbers for `Docs/ShipFlightDamage_Plan.md` section 3 (damage zones, hull, tow, repair bill) and the F7 docking fees, set
-16 Dec 2026. Data: `Data/Milestone4F_Damage.csv`. Sim: `Tools/EconomySim/damage_sim.py`. Every number and rule here is
+Numbers for `Docs/ShipFlightDamage_Plan.md` section 3 (damage zones, hull, tow, repair bill), the F4 asteroid field
+(F4.13 checks, below under "F4: the asteroid field") and the F7 docking fees, set 16 Dec 2026. Data:
+`Data/Milestone4F_Damage.csv`. Sim: `Tools/EconomySim/damage_sim.py`. Every number and rule here is
 **Decided by Claude while Jake was away (16 Dec 2026)** unless it says otherwise; the plan's own rules it keeps: damage
 never fails a mission, the tow at hull zero with a TOWED stamp, Patched billed less than Holed, Fixed free, the ship
 starts every mission fixed.
@@ -700,11 +705,18 @@ Fixed are always 0.
 - **The bill reads the Hull Status Board when the docking clamps lock** (after any docking bump), and shows at Payout
   under "Ship repairs", one line per damaged zone ("Cabin, port: patched hole 175"). Repairs after the clamps lock do not
   change it: "the yard has it now". See the decision below.
-- **What a crew pays for:** zones left Dented, Patched or Holed/Broken; a fire still burning at the clamps (depot fire
-  crew 300); the docking (AUTO docking 100, or a bump 150 plus the nose hit); the tow if the hull reached 0.
-- **What it never pays for:** a zone fixed from outside (Fixed = 0), a fire put out, a planned EVA (no spacewalk report,
-  no airlock recharge fee; see below), the time spent repairing.
-- **Best possible net is unchanged (2,500 on both runs):** a run with no damage is the best run.
+- **What a crew pays for:** zones left Dented, Patched or Holed/Broken (a taped hole is still Holed); a fire still
+  burning at the clamps (depot fire crew 300); the docking (AUTO docking 100, or a bump 150 plus the nose hit); the tow
+  if the hull reached 0; a repair tool lost overboard (F5: 25-500).
+- **What it never pays for:** a zone fixed from outside (Fixed = 0), a fire put out, foam used (no extinguisher
+  recharge, F5), the air that leaks out (no air fee, F5), a planned EVA (no spacewalk report, no airlock recharge fee;
+  see below), the time spent repairing, junk left on the windshield (F4).
+- **A leg with an asteroid field pays hazard pay (100, F4; was 150 before the field was measured)** on both run types:
+  about what a well-flown field costs a clean crew, so flying it well breaks even and taking it on AUTO loses.
+- **On a passenger run the field also costs fares:** near misses, hits and thrown passengers lower moods, a clean pass
+  ("What a ride!") raises them (F4, below).
+- **Best possible net is 2,500 on both runs, plus the hazard pay on a leg with a field:** a run with no damage is the
+  best run.
 
 **Example bills** (net shown on a clean Must-only run that would net 2,500):
 
@@ -713,7 +725,7 @@ Fixed are always 0.
 | Clean: one rock dents the nose, banged out on the EVA, docked by hand | none | 0 | 2,500 |
 | Clean but short of time: that nose dent left | Nose dented 100 | 100 | 2,400 |
 | Sloppy: cabin holed and patched, a bent thruster, a dented dish, AUTO docking | 175 + 75 + 50 + 100 | 400 | 2,100 |
-| AUTO through the field, nobody repairs: nose holed, cabin dented, dish dented, AUTO docking | 500 + 75 + 50 + 100 | 725 | 1,775 |
+| AUTO through the field, nobody repairs: the large rock holes the nose, a small one dents the dish, AUTO docking | 500 + 50 + 100 | 650 | 1,850 |
 | Disaster: engine fire left burning (spreads into the hold and a thruster), nose holed, a bump | 550 + 300 + 400 + 75 + 500 + 150 | 1,975 | 525 |
 | Hull reached 0: TOWED | Recovery tug: tow and yard repairs | 4,500 | -2,000 |
 
@@ -760,8 +772,9 @@ Every zone at its worst = exactly 100 (D3), so without fires the hull only reach
 broken; burning fires (up to 20 more) let it reach 0 a little sooner. A typical run ends the field at 97-99 (clean),
 88-91 (sloppy) or about 80 (chaotic).
 
-**Fire (proposals for game-designer to confirm; physics and timing are theirs):** a hit that leaves the engine bay
-Holed starts a fire half the time (`FireChance.EngineBay` 0.5), a cabin 20% of the time (`FireChance.Cabin` 0.2).
+**Fire (confirmed by game-designer 16 Dec 2026, F4 design calls; the F4 sim re-run passes with them):** a hit that
+leaves the engine bay Holed starts a fire half the time (`FireChance.EngineBay` 0.5), a cabin 20% of the time
+(`FireChance.Cabin` 0.2).
 Every 20 s a fire burns (`FireSpreadSeconds`), it hits one neighbouring zone once (engine bay: cargo hold or a thruster;
 a cabin: nose, cargo hold or the other cabin). That is the only way the hull can run away, so it is the one job that
 cannot wait.
@@ -773,7 +786,7 @@ cannot wait.
 | Tow fee (hull reached 0 before the clamps) | **4,500**, one flat line that **replaces** every zone and fire line | Above the largest possible repair bill (every zone at its worst plus three fires = 4,250, D4), so letting the hull hit 0 is always worse than any state you could dock in. One line ("Recovery tug: tow and yard repairs") reads better than 8 lines plus a tow. Deliveries and fares are still paid (the run never fails); TOWED blocks EXEMPLARY. |
 | Assisted docking fee (AUTO docks the ship) | **100** | Small, like a late fee: worth learning to dock by hand (a clean crew bumps 10% of the time, expected cost about 25), not worth panicking over. |
 | Docking bump fee (manual, too fast) | **150** per bump, plus a hit on the nose and the kick to everything loose | Above the AUTO fee whatever state the nose is in (D5), so ramming the dock never beats paying for AUTO, even with a nose already holed (where the hit itself adds nothing). |
-| Late arrival fee (Should, F7 proposal) | **150** once, when Cruise ends more than **20 s** behind the AUTO schedule | Without it a crew can crawl at 40 m/s and buy minutes of free repair time. As a nudge (like the launch slot fee), crawling to finish a repair is allowed ("doing the job late beats skipping it") but not free. game-designer to confirm; nothing reads `IsOnSchedule()` for money yet. |
+| Late arrival fee (accepted in the plan's F3 economy calls; **now needed in F4c**, not F7) | **150** once, when Cruise ends more than **20 s** (plus **5 s per damaging field hit**, `LateArrivalGracePerHitSeconds`, built by gameplay-coder) behind the AUTO schedule | **AUTO is never late (D20):** a Heavy hit costs AUTO about 0.27 s (8 m/s off, back over 4 s), and even with a generous 1 s per Heavy hit the sim's worst AUTO leg ends 4.5 s behind, against at least 20 s allowed. The per-hit slack is a safety margin that AUTO never needs. Without the fee a crew can crawl at 40 m/s and buy minutes of free repair time, and crawling through an asteroid field (+40 s) beats flying it at cruise speed in 19-40% of runs on the measured field (35-57% on the F4.13 model; F4 check 3 below). As a nudge (like the launch slot fee), crawling to finish a repair is allowed ("doing the job late beats skipping it") but not free. **Easing off inside the grace to finish a repair is free by design** (D21: worth at most about 15-30 a run, cargo only). Built in F4c: `UPayoutComponent::CheckLateArrival`, only on a leg whose field woke. |
 
 ### Decisions behind the numbers
 
@@ -788,123 +801,492 @@ cannot wait.
    out, jettisoned, a cut or unclipped tether), not for a suited crew member who cycles the airlock with the tether
    clipped. The airlock recharge ladder (100-1,000) is for the Express Disembarkation lever only; a normal cycle is free.
    Otherwise one EVA would cost more than it saves.
-4. **The cargo leg needs about 90 s of Cruise when it has an asteroid field** (today 45 s; game-designer's call). With
-   45 s there are about 30 s between the field and the clamps: enough to patch, never enough for an EVA (suit and
-   airlock alone are 45 s), so outside repair is worthless on cargo, a clean crew's EXEMPLARY share falls 14 points
-   (77% to 63%), and crawling to buy time beats doing it right in 21% of runs. With 90 s every rule passes. The
-   passenger run's 120 s is enough as it is. The sim's default is 90; `--cargo-cruise 45` shows today's build.
+4. **Settled (F4.1, 16 Dec 2026): 90 s of Cruise only on a leg with an asteroid field.** `Field.CruiseSecondsWithField`
+   90 applies only when the template's `AsteroidField.bEnabled` is on: the leg is `max(Cruise AutoAdvanceSeconds, 90)`
+   on AUTO, so a cargo leg with a field is 90 s, a cargo leg without one keeps 45 s, and a passenger leg stays 120 s
+   either way. Why: with 45 s there are about 30 s between the field and the clamps: enough to patch, never enough for an
+   EVA (suit and airlock alone are 45 s), so outside repair is worthless on cargo, a clean crew's EXEMPLARY share falls
+   14 points, and crawling to buy time beats doing it right in 21% of runs. With 90 s there are 74 s from the field's
+   end to the clamps (60 s of Cruise plus the 14 s approach), one EVA trip with a rivet is 65 s (D16a), and every rule
+   passes. A leg with no field has nothing to repair, so it does not need the extra 45 s. The sim reads 90 from the
+   CSV; `--cargo-cruise 45` shows a field squeezed into today's 45 s leg.
 5. **Damage prices do not scale with crew size** (like every other fee). Crew size changes how many rocks hit (a
    spotter) and how fast the crew repairs.
 
-### Hits per run (F4 guesses, replace with playtest numbers)
+### F4: the asteroid field (the F4.13 checks, 16 Dec 2026; recalibrated to the measured field the same day)
 
-The sim's asteroid field: one per run, 10 s into Cruise, 20 s long, **8 rocks whose path crosses the lane centre**
-(others drift past whatever you do). Per crossing rock: **AUTO hits 50% of the time** (it never dodges; half pass a few
-metres off); **a decent pilot 15%**, 10.5% with a spotter at a porthole (3+ players); a sloppy pilot 25%, a chaotic one
-40%. Flying a damaged ship is harder: x1.3 with the nose holed (blind), x1.4 with the antenna broken (no radar), x1.15
-per broken thruster. Zones hit: nose 24%, antenna 16%, each cabin 12%, each thruster 10%, cargo hold 10%, engine bay 6%
-(rocks come from ahead).
+#### Recalibrated to the measured field (16 Dec 2026)
 
-| Who | Field hits | All hits (with fire spread and bumps) |
+The 2-player editor test measured the built field on AUTO (5 complete fields, different seeds; near misses over the
+whole session, 47 in 14 fields). **Design call (already made): the field density stays as built, so the first playable is
+gentler on AUTO** (`ShipFlightDamage_Plan.md`, "Hit rate stays as built").
+
+| AUTO, per field | F4.13 model | Measured (editor, 2 players) | Sim now (2-4 players) | Sim now (solo, 6 crossers) |
+| --- | --- | --- | --- | --- |
+| Damaging hits | 3.50 | 2.0 | 2.02 | 1.65 |
+| of them Heavy | 0.44 | 0.6 | 0.61 | 0.63 |
+| Glancing blows | 0.48 | 0.4 | 0.37 | 0.26 |
+| Contacts (damaging + glancing) | 4.0 | 2.4 | 2.39 | 1.91 |
+| Near misses (after the 1 s cooldown) | 4.6 | about 3.4 | 3.43 | 2.65 |
+| "What a ride!" | 0% | - | 5% | 8% |
+
+What changed in `damage_sim.py` (no game number changes from this alone):
+- **AUTO's contact chance per crosser** is by size: small and medium 0.215, large 0.64 (was 0.50 for every size). The built
+  field aims fewer crossers at the hull, and the large one (the only rock that hits Heavy at cruise speed) more often. The
+  Heavy share rests on 3 Heavy hits in 5 fields: the least certain number here.
+- **A damaging hit is followed by a glancing blow 12% of the time** (the same rock touching again inside 1.5 s); two
+  different rocks inside the window only give about 7% of contacts, the test saw 17%. It changes nothing but the near-miss
+  count.
+- **Every near-miss chance x0.52** (AUTO, a pilot's dodges, drifters; not a pilot chasing them on purpose), fitted to 3.4.
+- **The pilot guesses x0.6** (decent 0.15 → 0.09 a crosser): a pilot has 40% fewer rocks on a collision course to dodge,
+  the same ratio as AUTO (2.4 contacts of 8, not 4). This is an assumption; `--pilot-scale 1.0` keeps the old guesses and
+  every rule still passes with them (below).
+- **The late arrival fee reads the per-hit grace** (20 s + 5 s per damaging field hit, as built) and AUTO is knocked
+  behind its schedule by hits (1.0 s a Heavy hit, 0.5 s a Light one, 0.25 s a glancing blow: generous; the built nav loses
+  about 0.27 s to a Heavy hit). New rule **D20**: AUTO is never late.
+- New strategy "slow down after the field when damaged, just inside the grace" and rule **D21** (below).
+- `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the F4.13 model.
+
+**What the gentler field did to the rules** (1, 2 and 4 players, 10,000 runs, seed 1):
+- **Hazard pay 150 stopped working: changed to 100.** At 150, AUTO through the field and fixing everything cost only 156-161
+  on cargo with 2-4 players, so the hazard pay all but paid for AUTO (it lost 6-11 a run). At **100** AUTO-and-fix loses
+  56-61 on cargo (153 solo) and 121-178 on passenger runs; a clean crew keeps +15 / +31 / +41 on cargo and -22 / -15 / +3
+  on passenger runs (1 / 2 / 4 players): a well-flown field about breaks even. D19 now asks AUTO to lose at least 50.
+- **D7 and D8 floors lowered** (sloppy damage 250 → 200, chaotic 500 → 400). Every crew takes about 40% fewer hits, so
+  cargo crews pay less: sloppy 225-263, chaotic 415-461. The order (chaotic at least 1.5x sloppy, sloppy well above clean)
+  still holds; the absolute floors were set against the 3.5-hit model, and gentler is the design call.
+- **Using the 20 s grace to finish a repair is now a measured strategy (D21).** Easing off after the field when damaged,
+  never past the grace, beats doing everything at cruise speed by 8-18 a run on cargo (wins 8-15% of runs; +31 and 30%
+  with the old pilot guesses) and by nothing on passenger runs (120 s legs already have the time). It existed in the F4.13
+  model too; the sim had not tried it. **Kept, by design:** it is the pilot and the repair crew working together ("ease off,
+  I'm still on the hull"), it is capped by a fixed 20 s, and past the grace the 150 fee hits. Cutting the per-hit grace to
+  0 barely changes it (+13 instead of +15); only a 10 s grace would (+7). D21 holds it to at most 50 a run; it is not held
+  to D9.
+- Everything else passes unchanged: crawling with the fee loses 96-132, full throttle loses 4-43, the damage farm loses
+  344-382, repairing pays an AUTO crew 216-378, and a clean crew's EXEMPLARY share drops 2.7-7.3 points (was 3.8-10.2).
+
+**With the old pilot guesses** (`--pilot-scale 1.0`, 2 players): every rule passes. Clean damage 93 / 150, sloppy 319 /
+549, chaotic 552 / 892; flying beats AUTO by 68 / 76; D21 +31 / -1; a clean crew keeps +7 / -50 of the 100 hazard pay.
+
+**Measured clean cargo run, field off:** pay 3,100 + bonuses 350 - fees 600 = **NET 2,850 EXEMPLARY**. That matches the
+"Clean" row of "What each kind of run should feel like" exactly (2,850: 3,100 delivery, By the book 150 + Quick turnaround
+200, the 600 full-fill fuel bill). With the field on, the same clean run would add the 100 hazard pay and pay its damage.
+
+The sim's field follows `ShipFlightDamage_Plan.md` F4.2-F4.5 and what physics-netcode built (F4a/F4b API): one field
+per leg, 1,200-3,600 m into Cruise (10-30 s at cruise speed 120 m/s, 12 s at full throttle 200 m/s, 60 s at 40 m/s).
+**8 crossers** (1 large, 3 medium, 4 small), **6 when one player is aboard at wake** (1 large, 3 medium, 2 small: the
+built split), spread over the field by the trapezoid density curve. **AUTO holds course and meets 21.5% of the small and
+medium rocks and 64% of the large one** (measured; the F4.13 model said 50% of every rock). Zones by
+the F4.3 shares (nose 25%, antenna 15%, cargo hold 15%, each cabin 11%, each thruster 9%, engine bay 5%; replace with
+the soak histogram: `--zone-shares`). **Light** steps a zone Intact → Dented → Holed; **Heavy** goes straight to Holed.
+**1.5 s after a damaging hit, further contacts are glancing blows** (no damage, no mood). Junk: 35% one piece, plus 10%
+a second; AUTO always catches it, a pilot half the time. Drifters never hit in the sim (AUTO never meets one; a
+swerving pilot's drifter hits are folded into his hit chance).
+
+**Pilot skill levels** (hit chance per crosser at cruise speed, flying with the scope; GUESSES to replace with playtest
+numbers): ace 8%, decent 15% (the clean crew), learner 25% (sloppy), rookie 40% (chaotic), **x0.6 for the measured
+field** (so 4.8%, 9%, 15%, 24%). x0.7 with a spotter on the
+scope (3+ players). Flying a damaged ship is harder for the rest of the field: x1.3 nose holed, x1.4 antenna broken,
+x1.1 antenna dented or junk on the windshield, x1.15 per broken thruster. **Speed through the field** (GUESSES): full
+throttle x0.7 on the pilot's hit chance (crossers timed for the wake speed arrive late, but only 4.5 s of scope
+warning), crawling at 40 m/s x0.3 (22 s of warning per rock, crossers mis-timed); section 4b of the sim sweeps both.
+**Near misses:** the F4.13 geometry (on AUTO every crosser that misses passes inside 12 m of the hull, 91% of the large
+one; about half of a pilot's dodges do; about 0.66 drifters a field in the 8-12 m ring) **x0.52 for the measured field**.
+
+**Field per pilot, measured field** (damaging hits a field, of them Heavy; glancing blows; share of fields with "What a
+ride!"; the F4.13 model in brackets):
+
+| Pilot | Solo (6 crossers) | 2-4 players (8 crossers) | With a spotter (4 players) |
+| --- | --- | --- | --- |
+| AUTO | 1.65 (H 0.63), 0.26 glancing, ride 8% [2.78] | 2.02 (H 0.61), 0.37 glancing, ride 5% [3.50 (H 0.44), 0.48 glancing] | same |
+| Ace at cruise | 0.28 (H 0.05), ride 20% [0.47] | 0.38 (H 0.05), ride 29% [0.63] | 0.26, ride 32% |
+| Decent at cruise | 0.54 (H 0.10), ride 16% [0.90] | 0.71 (H 0.10), ride 20% [1.18, ride 24%] | 0.49, ride 26% |
+| Learner at cruise | 0.90 (H 0.15), ride 11% [1.51] | 1.18 (H 0.15), ride 12% [1.94] | 0.83, ride 18% |
+| Rookie at cruise | 1.45 (H 0.24), ride 6% [2.39] | 1.87 (H 0.23), 0.35 glancing, ride 4% [3.05] | 1.31, ride 10% |
+| Decent at full throttle | 0.37 (all Heavy) | 0.49 (all Heavy), 0.08 glancing [0.82] | 0.34 |
+| Decent crawling at 40 m/s | 0.15 (all Light) | 0.20 (all Light), ride 36% [0.35, ride 62%] | 0.14 |
+
+A decent pilot now sees 2.2 near misses a field (was 3.7), so "What a ride!" fires a little less (20% of fields, was 24%)
+and AUTO gets it now and then (5%: some AUTO fields have no contact at all).
+
+**The invulnerability (check 6):** on the F4.13 model AUTO made about 4 contacts a field with 2-4 players and 3 solo; 12%
+of them (0.48 a field) landed inside the 1.5 s window. **The measured field makes 2.4 contacts, 0.4 of them glancing**
+(the sim: 2.39, 0.37). Full throttle packs the rocks into 12 s, so a rookie at full throttle loses some hits to it: one
+more small reason flying fast is tempting.
+
+Checks 1-7 below are the **F4.13 run on the modelled field** (AUTO 3.5 hits, hazard pay 150). They are kept as the
+record of why each number was set; the decisions they led to (moods, Heavy small rocks, the late fee, no windshield fee,
+solo 6 crossers) all still pass on the measured field. Current numbers: "Recalibrated to the measured field" above,
+"Rules the numbers keep" and "Sim results" below.
+
+#### Check 1: D6-D12 (and every other rule) with the field, 1, 2 and 4 players
+
+All pass (10,000 runs per row, seed 1; table below). The field costs a little more than the F3 guess did, mostly
+Heavy hits (the large crosser holes a zone at cruise speed) and, on passenger runs, the fares: clean crews pay 98
+(cargo, was 90) and 157 (passenger, was 107) a run in damage before the 150 hazard pay. EXEMPLARY falls 8.3 points
+(cargo, limit 10) and 4.5 (passenger) with 2 players.
+
+#### Check 2: solo with 6 crossers
+
+A clean solo cargo crew takes 0.90 field hits (1.08 with fire spread and bumps) against 1.18 for a pair, pays 122 a
+run (84 repairs, 28 docking) and keeps **54% EXEMPLARY** (64.5% with no field): **-10.2 points, inside the solo limit of
+12**. Solo is the tightest crew because one person flies, patches and goes outside. The solo passenger crew: 74.5%
+(82.6% with no field, -8.1). **Acceptable: 6 crossers stay as specced.** Repairing still clearly pays solo (an AUTO
+crew gains 207 / 305 by fixing everything, limit 150).
+
+#### Check 3: full throttle and crawling against a decent pilot at cruise speed
+
+| Clean crew, 2 players | Cargo gap | Beats cruise | Passenger gap | Beats cruise |
+| --- | --- | --- | --- | --- |
+| Full throttle through the field (0.82 hits, all Heavy) | -66 | 11.8% | -14 | 22.9% |
+| Crawl at 40 m/s, late fee 150 (0.35 hits, all Light, +40 s) | -101 | 6.9% | -69 | 17.1% |
+| **Crawl at 40 m/s, no late fee (F4 before F7)** | **+41** | **34.9%** | **+74** | **57.0%** |
+
+Solo: full -69 / -36, crawl with the fee -83 / -56, without +59 / +86. 4 players: full -30 / -5, crawl with the fee
+-121 / -88, without +21 / +55.
+
+- **Full throttle failed as specced and is fixed by a spec change.** With small rocks "always Light", fast flying hits
+  only 0.39 Heavy a field, so on passenger runs it beat cruise speed (+28 a run, better in 31% of runs; every hit
+  costs fares there). **Changed: small rocks are Heavy at 150 m/s and up too** (`Field.HeavyClosingSpeed.Small` 150), so
+  above 150 m/s every hit holes a zone ("fly fast and whatever hits you goes through"). Now full throttle loses 66 /
+  14. It is a fair trade, not a trap, but it rests on a guess (full throttle leaves a decent pilot 0.7x his
+  cruise-speed hits). The sweep (sim section 4b, 1-4 players): full throttle only beats cruise once it cuts a decent
+  pilot's hits to about 0.3-0.4x on cargo or 0.5-0.65x on passenger runs. If playtests show that, F7's fuel cost for
+  throttle (plan section 2) is the lever, not a cheaper hit.
+- **Crawling needs F7's late fee: yes.** Without it, crawling through the field (+40 s, 0.35 hits, never Heavy) beats a
+  decent pilot by 41 (cargo) and 74 (passenger) and wins 35-57% of runs: the dominant way to fly a field, and boring.
+  With the 150 fee (40 s is past the 20 s grace) it loses 101 / 69, and even a perfect crawl that takes no hits at all
+  loses (-95 cargo, -33 passenger). **The late arrival fee (and the `IsOnSchedule()` read behind it) must ship with F4c,
+  not wait for F7.** If it cannot, playtest F4 knowing that crawling is the best play.
+
+#### Check 4: the passenger mood hooks, priced in fares
+
+The sim gives each passenger the field's mood change during Cruise (before Shore Leave's clamp) and reprices the fare
+in bands. **One mood point to all four passengers is worth about 20-30 credits** (a band is 20 points and a band step is
+77-232 credits a passenger), more for sloppy crews whose passengers sit near the Fine/Uneasy line.
+
+- **As specced (near miss -2 up to 3 times, hit -5, "What a ride!" +5) it fails D7, D8, D9, D15 and D17 on passenger
+  runs:** the field costs a sloppy crew's fares 534 a run (on top of the bill), 45% of sloppy passenger runs lose money
+  (18% with no field), and full throttle beats cruise. The near misses alone are a flat -6 to everyone on almost every
+  field (3.7 near misses a field even for a decent pilot), about 120 credits.
+- **Changed: near miss -1 (still at most 3 a field), hit -2 (Light or Heavy), "What a ride!" +5 kept.** A thrown
+  passenger (unbelted when a rock hits: -20, no fee, the launch-only `ThrownFromSeatFee` does not apply) is the big
+  one, as it should be: it is the crew's fault. Field mood cost a run: clean 43, AUTO 115, sloppy 284, chaotic 394.
+  A clean pass is now a small net gain (-3 + 5).
+- **"What a ride!" loses money when chased (D18, passes).** A decent pilot gets it on 22.5% of passenger runs (2
+  players; 27% solo, 35% with a spotter), worth 27-41 in fares when it fires (many of a clean crew's passengers are
+  already Happy). One extra hit costs 76-130 (bill, moods, throws and the lost bonus). A pilot who flies close to rocks
+  for near misses (x1.5 hits) gets the bonus less often (11.6% vs 22.5%, because near misses come anyway and the bonus
+  needs 0 hits) and loses 44 a run (33-61 by crew size). There is nothing to chase: 3 near misses happen on their own.
+
+#### Check 5: windshield cleaning fee: no
+
+0.45 junk pieces come at the nose a field; about half land (AUTO catches every one, a pilot half) and 0.23 pieces are
+still on at the clamps. A fee would only be a tax: in F4 junk
+does nothing after the field, the only way off is the F6 EVA scrape, and it is the company's own galley trash. A 50 fee
+makes crews scrape when they are outside anyway (0.23 → 0.12-0.14 left on cargo, 0.03 on passenger runs) for about 5-9
+credits and half an EXEMPLARY point a run: no decision, just noise on the bill. **Junk left on is free (as F3).**
+Revisit in F7: the blind windshield (a higher docking bump chance) is the cost of leaving it, priced through the bump.
+
+#### Check 6 and 7
+
+Invulnerability: above (12% of AUTO's contacts dropped). Fire: `FireChance.EngineBay` 0.5, `FireChance.Cabin` 0.2 and
+`FireSpreadSeconds` 20 are marked Confirmed in the CSV; with them the tow stays a wreck-only outcome (below).
+
+#### New: hazard pay on a leg with a field (150 on the model, **100 on the measured field**)
+
+The field is a contract property, so a leg with one must pay for its risk, or a crew (and later, in milestone 5, a crew
+choosing contracts) would always want the leg without it. **`Field.HazardPay` per leg, both run types, a pay line
+"Asteroid zone hazard pay"; it counts in that run's best possible net**, so the EXEMPLARY bar moves with it. It is set
+at about what a clean crew's field costs, so a well-flown field breaks even, and an AUTO crew that fixes everything still
+loses (D19).
+- F4.13 model: 150 (clean 98 cargo / 157 passenger, kept +52 / -7; AUTO-and-fix 257 / 305).
+- **Measured field: 100.** Clean 69 / 115 (2 players), keeps +31 / -15 (+15 / -22 solo, +41 / +3 with 4); AUTO-and-fix
+  161 / 226 (253 / 278 solo, 156 / 221 with 4), so AUTO loses at least 56. At 150 AUTO-and-fix lost only 6-11 on cargo
+  with 2-4 players: the hazard pay would have paid for AUTO.
+- Sloppy passenger runs stay inside D7 with 100: 27% of them lose money with 2 players (limit 1/3), 33% solo (limit 40%).
+
+**Solo sloppy passenger runs get a looser limit: at most 40% of runs losing money** (D7 and D15 solo, passenger only;
+1/3 everywhere else). On the measured field with hazard pay 100 it is 33% (23% with no field; 37% on the F4.13 model). The loss comes from
+passengers left unbelted being thrown by hits, the same rule as the launch throw, and one person cannot fly, patch and
+buckle in. Same precedent as D6 and D12 solo.
+
+### F5: inside repairs (17 Dec 2026)
+
+Numbers for `ShipFlightDamage_Plan.md` "F5 spec: inside repairs" (F5.20). **Decided by Claude while Jake was away (17 Dec
+2026)**, like everything else here. Data: the `Tools`, `Mood` and three `Repair` rows added to
+`Data/Milestone4F_Damage.csv` (no column change). Sim: `damage_sim.py` sections 7b and rules D22-D26; `mixed_sim.py`.
+
+**Repair times: the sim now uses the spec's jobs** (was `PATCH_PS` 20 person-seconds, `SOLO_PATCH_SLOW` 1.25, `FIRE_PS`
+8, all guesses):
+
+| Job | Sim model now | Was |
 | --- | --- | --- |
-| AUTO through the field | 3.98 | 4.07 |
-| Decent pilot (clean crew, 2 players) | 1.35 | 1.44 |
-| Decent pilot + spotter (4 players) | 0.99 | 1.08 |
-| Sloppy crew (flies the field 70% of the time) | 2.62 | 2.84 |
-| Chaotic crew (flies it 50% of the time) | 3.64 | 4.07 |
+| Plate and welder | 8 s to the locker and back, then 10 s held square by two (18 s, 36 person-seconds) or 22 s stuck and solo (30 s); in between, the rate scales with the hands free. **One welder: one hole at a time.** 3 plates a run. A stuck plate under 50 % pops on a felt kick (3 s to seat it again); a hit on the zone resets its weld | 20 person-seconds, any number of hands, 25 % slower solo |
+| Extinguisher | 4 s to a bracket + 4 s foam (cabin) or 6 s (engine bay); one person per can, two cans | 8 person-seconds, any hands |
+| Junction box (engine bay) | smack: 1 s, 50 %, a zap costs 4 s solo (3 s lockout) or 1.5 s with a crewmate ("you try!"); wrench: 12 s with the locker trip | the 20 s weld |
+| Engine fire relight (Should) | a fire put out with the box still Holed comes back after 30 s | none |
+| Tape | 3 s (+8 s to fetch the roll the first time); spare hands tape a leaking hole that is waiting for the welder; peels at 60 s or on any hit | none |
+| Popped rail | 14.5 s (wrench from the locker, slide the crate off, 3 bolts, re-strap) | the hold-hole model below |
+| Patches and fire | a burning zone refuses every patch job (F5.1 rule 2) | patched while burning |
 
-Other guesses: patch 20 person-seconds (two people 10 s; solo magnetic mode 25% slower), extinguisher 8, EVA 25 s out
-and 20 s back in plus 20 s per rivet, 15 per dent, 25 per thruster or dish; nobody goes outside during the field. Crew
-profiles: clean repairs 97% of holes, fights every fire, goes outside 90% of the time; sloppy 65%, 85%, 45%; chaotic
-35%, 60%, 15%; each with a reaction delay (5 / 15 / 30 s). Manual docking bump chance 10% / 30% / 55% (x1.5 blind, x1.3
-with a broken thruster). **Money value of in-flight effects** (guesses): an unpatched cabin hole on a passenger run costs
-about 12 per 10 s in fares (the air leak: about -1 mood per passenger per 10 s), a burning cabin 30 per 10 s; on a
-passenger run every person-second spent repairing in Cruise is a want not served (1 credit each); an unpatched cargo
-hold pops the tie-downs, so at the docking brake each intact crate has a 25% x 30% chance to be damaged (half pay);
-a bump's kick costs 40 (cargo) or 30 (passenger). The stage 11 blowout is the cargo door, not a damage zone: it costs
-the crew 20 s of repair time on the passenger runs that roll it.
+**1. Repair times: every D rule still passes with 1, 2 and 4 players** (10,000 runs, seed 1). The jobs barely move the
+money: holes are rare (0.05-0.14 welds a run), and the real welds take about the old time. What moved (1 / 2 / 4 players,
+cargo then passenger; before → after):
+- D6 clean damage: cargo 85 / 69 / 59 → **93 / 75 / 63**, passenger 122 / 115 / 97 → **126 / 115 / 98**. EXEMPLARY drop
+  cargo 7.3 / 6.0 / 5.1 → 8.0 / 6.4 / 5.5 points (limit 10, solo 12), passenger 5.5 / 3.1 / 2.7 → 5.9 / 3.2 / 2.7.
+- D7 sloppy damage: cargo 261 / 256 / 225 → 275 / 268 / 236; passenger 409 / 433 / 378 → 448 / 464 / 404; sloppy
+  passenger runs losing money 33 / 27.5 / 28 % → **34 / 29 / 29 %** (limits 40 % / 1/3 / 1/3).
+- D8 chaotic damage: cargo 436 / 461 / 415 → 461 / 487 / 438; passenger 665 / 739 / 660 → 696 / 772 / 690.
+- D11 flying the field beats AUTO by cargo 167 / 92 / 97 → 175 / 112 / 116, passenger 157 / 111 / 124 → 177 / 116 / 133.
+- D12 repairing pays an AUTO crew cargo 216 / 340 / 345 → 225 / 343 / 351, passenger 296 / 373 / 378 → **366 / 457 /
+  457** (the leak now costs moods on every leaking zone, not 1.2 a second on the cabins only).
+- D21 easing off inside the grace: cargo +18 / +15 / +8 → +19 / +19 / +12 (limit 50), passenger 0.
+- D24: no run of any crew welds more than 3 holes before the clamps, and no hole ever waited on an empty rack. **3 plates
+  are enough**; the Should (a popped patch's plate can be used again) costs nothing.
+
+**2. Tape: no new price (confirmed).** A taped zone is Holed and bills the Holed price, worded "hole (taped over)". Tape
+cannot beat welding on money by design (it never changes the bill), and the sim agrees (D22): a crew that tapes every
+hole and never welds loses 12-25 a run on cargo and 22-32 on passenger runs, and never beats welding in more than 0.4 %
+of runs. The sim's crews almost never tape (0.00 tapings a run): with one hole the pair is already welding it, and the
+plate stops the leak 8 s after the job starts. Tape is the crisis tool, as the spec says.
+
+**3. Moods, priced in fares (the spec's numbers kept):** every passenger aboard loses **1 every 10 s per leaking zone**,
+**1 every 4 s per burning cabin**, **1 every 10 s while the engine bay burns**; a bag plugging a hole costs its owner
+**5** once; foam on a passenger **2** (at most once every 10 s). One mood point to every passenger is worth about 20-30
+in fares, so a leak costs about 2-3 credits a second (the old guess was 1.2) and a cabin fire 5-7 (was 3.0). In a run:
+
+| Passenger crew (1 / 2 / 4 players) | Leak seconds | Leak and smoke ticks | F5 moods in fares |
+| --- | --- | --- | --- |
+| Clean | 4.7 / 1.6 / 0.9 | 0.5 / 0.15 / 0.1 | 7 / 1 / 1 |
+| Sloppy | 17.8 / 14.0 / 11.6 | 1.9 / 1.5 / 1.3 | 47 / 37 / 31 |
+| Chaotic | 34.9 / 35.3 / 30.0 | 3.9 / 3.9 / 3.4 | 51 / 50 / 44 |
+
+Rules for gameplay-coder: **one clock per zone** (nose, each cabin, hold; each burning zone), running only while that
+zone leaks or burns; the tick goes to every passenger aboard. **The leak clock must not reset while the zone stays
+Holed** (only when it is welded), so pulling a bag off a hole and letting it plug again cannot dodge a tick. The built
+fire clock resets when the fire goes out (`UShipRepairComponent::TickFireMoods`): fine, nobody can relight a fire on
+purpose. The passenger D rules pass with them (above); the sloppy passenger crew is the one
+that feels it (+31 a run with 2 players).
+
+**4. Tools lost overboard** (`LostToolValue.*`, billed through the existing lost-overboard path, "Lost overboard:
+wrench", Cargo losses; the same value if a tool is left on the dock at lift-off). **They do not block EXEMPLARY** (not
+manifest cargo): the fee is the sting.
+
+| Tool | Value | Through a hole? | Feel |
+| --- | --- | --- | --- |
+| Duct tape | **25** | yes | a shrug |
+| Wrench | **50** | yes | a shrug; you lose the sure box fix and the rail bolt (smacking still works), and F6's tool board has a second |
+| Patch plate | **100** | no (plugs it) | a small sting: one of three plates |
+| Extinguisher | **250** | no | a real cost: a checklist consequence (200-300), and that end of the ship has no can |
+| Welder | **500** | no, and it is on a 9 m cable | painful: the cart's 500, and no more welding that run (each hole left Holed costs 250-325 more) |
+
+Only the tape and the wrench fit through a hole (radius under 20 cm, F5.9), so the expensive tools can only go out of an
+open cargo door. Nothing is gained by losing a tool, so there is nothing to exploit.
+
+**5. The rail: "the first hold hit pops one tie-down and frees the crate strapped there"** (replaces `HOLD_LOOSE_P`: an
+unpatched hold hole loosened each crate 25 % of the time at the docking brake). Now the first hold hit, Light or Heavy,
+frees one strapped crate until someone bolts the point back (14.5 s). A freed crate is damaged by a Heavy hit 15 % of the
+time and at the docking brake 30 % (60 % with a docking bump). It pops on 8-26 % of cargo runs (more for worse pilots);
+the freed crate ends up damaged on 0.2-2.4 % of clean runs (solo is the high end: one person flies and fixes) and 2-8 %
+of sloppy and chaotic ones. Never bolting it back costs a clean cargo pair 12 a run (about 110 each time it pops). **The Should** (each further hold hit pops one more, up
+to 3) changes almost nothing (0.11 → 0.11 pops a run for a clean pair, 0.20 → 0.22 sloppy): keep it a Should.
+
+**6. No air fee on cargo runs (confirmed).** On a cargo run a leak costs nothing but the hole on the bill (and a wrench or
+roll of tape that drifts out of it). The sim says it is not worth leaving: **leaving every hole until the approach loses
+15-39 a run on cargo and 31-43 on passenger runs** and never wins more than 0.4 % of runs (D23), because a hole left late
+is often still open at the clamps, and an unpatched hole cannot be riveted outside. **Waiting for the rocks to pass
+before welding** is good play, not a shortcut: it gains nothing (-4 to 0) because a weld finished in the field can be
+hit again. No "cabin air top-up" line (`CabinAirTopUpFee` 0).
+
+**7. No extinguisher recharge fee (confirmed).** Fires are rare (0.01-0.04 a run), but a crew that lets one burn loses
+**1,050-1,210 on that cargo run and 2,320-2,560 on that passenger run** (spread, the depot fire crew and, on passenger runs,
+smoke moods). A fee would not change the choice (a 100 fee only narrows it by about 100), so it would only be a tax on the
+right thing (D26). `ExtinguisherRechargeFee` 0; both cans refill free at MissionStart.
+
+**8. The smack (F5.20 item 8): it stays 50 % with a 3 s lockout.** Solo, standing at the box, a smack takes 4.9 s on
+average (13 s at the 90th percentile; slower than walking to the locker for the wrench 12 % of the time) against 4 s with
+the wrench already in hand and 12 s with the locker trip. So it is faster than fetching the wrench, by design: that is
+what "the quick gamble" means. It is no faster than the wrench in hand (D25), and in money it makes no difference: a crew
+that always uses the wrench nets the same (0 a run; the engine bay is 5 % of hits). If playtests show everyone smacks,
+the lever is the lockout (5 s), not a fee.
+
+**9. Mixed runs: the known gap is fixed.** `mixed_sim.py` now pays the hazard pay (100, flat, not x the Combo Saver rate;
+it counts in the best possible net) on the field leg, and prices the field's moods and the F5 moods in fares at the mixed
+rate (x0.85, x1.1 solo). Every M rule passes with 1, 2 and 4 players:
+
+| Mixed, mean net (1 / 2 / 4 players) | Before | After | Moods in fares (2 players; of them F5) |
+| --- | --- | --- | --- |
+| Clean | 2,421 / 4,127 / 4,127 | **2,498 / 4,203 / 4,208** | 23 (1) |
+| Sloppy | 651 / 1,814 / 1,799 | **645 / 1,727 / 1,742** | 179 (32) |
+| Chaotic | -1,719 / -1,616 / -1,658 | **-1,764 / -1,793 / -1,803** | 269 (42) |
+
+Clean pairs: 81 % EXEMPLARY, 0 % loss; sloppy pairs lose money in 8.6 % of runs (was 7.4 %), sloppy solo 24.7 % (was
+24.0 %). Clean pay per minute 255 (was 250) against cargo 224 and passenger 175.
+
+**F5d as built (gameplay-coder, 17 Dec 2026): the sim matches.** New `FShipRepairTuning` fields, now `Repair` rows in
+the CSV (status "Built (F5d)"):
+
+| Field | Value | Sim |
+| --- | --- | --- |
+| `TapeHoldSeconds` | 3 s | `TAPE_S` 3 |
+| `TapeLastsSeconds` | 60 s | `TAPE_LASTS_S` 60 |
+| `TapeFlutterSeconds` | 10 s | not modelled (no money effect) |
+| `BoxReseatSeconds` | 3 s | `BOX_WRENCH_S` 12 = 8 s for the wrench + 3 s + 1 s to shut the door |
+| `SmackWorkChance` | 0.5 | `SMACK_P` 0.5 |
+| `SmackLockoutSeconds` | 3 s | `SMACK_LOCKOUT_S` 3 |
+| `ZapShoveCmS` | 300 cm/s | not modelled (no money effect) |
+| `FireRelightSeconds` | 30 s | `FIRE_RELIGHT_S` 30 |
+| `RailBoltSeconds` | 3 s | `RAIL_S` 14.5 = 8 s for the wrench + 2 s to slide the freed crate off + **3 s** + 1.5 s to strap it again |
+| `RailHopCmS` | 120 cm/s (raised from 60 so the hop shows) | not modelled (no money effect) |
+
+The rail is no mismatch: the code's 3 s is the bolting alone; the sim's 14.5 s is the whole job, with the wrench trip,
+the crate moved off (the code refuses to bolt with a crate on the point) and the existing 1.5 s strap. Their calls, all
+fine on money: **re-taping in the 10 s flutter window gives a fresh 60 s** (the sim re-tapes only after the peel; tape is
+almost never used, so it makes no difference); **any hit or felt kick peels every tape, except the docking clamp clunk**
+(the sim now peels tape on glancing blows too, not only on damaging hits; the clamp is not a kick in the sim either);
+**the rail pops once per mission and is never billed** (`RAIL_MAX_POPS` 1; no bill line). New rule **D27**: the sim's
+job times equal these CSV rows. **Re-run with 1, 2 and 4 players after the change: every rule passes and no number
+moves** (the output is identical apart from the new D27 line; tape is almost never used).
+
+**Every F5 tuning number is now a CSV row (17 Dec 2026, after reviewer-qa's review).** The numbers had lived only as
+C++ defaults. `Data/Milestone4F_Damage.csv` now also holds, read from the code:
+- **`Repair` (17 rows):** the rest of `FShipRepairTuning` (`Repair/RepairTypes.h`): weld times, seat distance and angle,
+  weld reach, stuck tilt, `WelderCableCm` 900, extinguisher charge, foam seconds, range and cone, recoil.
+- **`Leak.*` (31 rows):** `FAirLeakTuning` (`Damage/AirLeakComponent.h`): pull, burst, near lift, capture, plugs, player
+  drift, the cork and the burst's jolt and sway. Its three mood fields are the existing `Delta.AirLeak`,
+  `AirLeakMoodIntervalSeconds` and `Delta.BagPlug` rows, now pointing at the built fields (no duplicates).
+- **`RepairPhysics.*` (19 rows):** `FRepairPhysicsTuning` (`Physics/RepairPhysicsComponent.h`): plate seat and knock-off,
+  brace, recoil scales, foam push, the tool overboard check.
+- **`WelderCable.*` (11 rows):** the scalars of `FHoseTetherFeel::WelderCable()` (`Physics/HoseTetherComponent.cpp`). The
+  socket name and the mesh offset (0, 0, -50) are attachment details, not tunables, and have no row.
+
+Each row's `lives_in` names its field and says **"Money effect: none"** (most of them: feel, physics, performance),
+**"indirect"** with the reason (the pull, capture and small-radius numbers decide which tools go out of a hole and which
+bags plug it; the cork pauses the leak mood clock; the overboard check bills tools lost out of the door; weld and foam
+times are repair time), or points at the money row it feeds. Status "Built (F5)"; the values are the C++ defaults today.
+D27 now also checks `WeldSecondsHeld` 10, `WeldSecondsStuck` 20 (+2 s to seat and swap = the sim's 22), `TackedFraction`
+0.5 and `FoamSecondsCabin` / `FoamSecondsEngineBay` 4 / 6 against the sim (12 numbers, all match). No column change.
+
+**10. Milestone 5 upgrades (F5.20 item 10), for later:** a second welder, 90 s tape and a third extinguisher. The sim says
+all three are worth little in money on the starter field (one welder is rarely the bottleneck: at most 3 welds in a run
+and 0.05-0.14 on average; tape is almost never used; fires are 0.01-0.04 a run), so price them as comfort or
+cosmetic-tier upgrades (a few hundred), or let them matter on rougher destinations.
 
 ### Rules the numbers keep (`damage_sim.py`, `D` numbers)
 
-All pass with 1, 2 and 4 players (cargo Cruise 90 s):
+All pass with 1, 2 and 4 players (10,000 runs, seed 1, the **measured** F4 field on every run, cargo Cruise 90 s, hazard
+pay 100; recalibrated 16 Dec 2026). They also all pass with the old pilot guesses (`--pilot-scale 1.0`, 1, 2 and 4
+players). Values are 1 / 2 / 4 players where three are given, otherwise 2 players; cargo / passenger.
 - **D1-D3** price and hull order (Dented < Patched < Holed, Fixed 0, the worst ship = hull 0); **D2/D2b** a patch saves
   250+, a rivet 150+.
 - **D4/D14** the tow fee (4,500) is above the largest possible bill (4,250); the largest untowed bill the sim saw was
   2,550.
-- **D5/D13** a bump costs more than AUTO docking; ramming the dock every run averages about 190-205 less than paying
-  for AUTO.
-- **D6** clean crews pay little: mean damage 90 (cargo) and 107 (passenger), EXEMPLARY down 8.1 and 2.8 points (limit
-  10). Solo the limit is 12: a solo clean cargo crew already sits close to the EXEMPLARY line (base 2,227 against
-  2,125), so its mean bill of 117 takes it from 64% to 54% EXEMPLARY.
-- **D7/D15** sloppy crews feel it (321 / 317 a run) but still profit on average and in at least two runs out of three.
-- **D8** chaotic crews pay the most (577 / 595) and are almost never towed.
-- **D9-D12** no ship strategy beats doing it right; damage on purpose never pays; flying the field beats AUTO; repairing
-  pays (a crew that took four hits on AUTO gains 330 / 449 by repairing with 2 players; solo 195 / 312, limit 150 solo
-  and 300 otherwise: one pair of hands cannot fix four hits before the clamps).
+- **D5/D13** a bump costs more than AUTO docking; ramming the dock every run averages 185-200 less than paying for AUTO.
+- **D6** clean crews pay little: mean damage 85 / 69 / 59 (cargo) and 122 / 115 / 97 (passenger); EXEMPLARY down 7.3 /
+  6.0 / 5.1 and 5.5 / 3.1 / 2.7 points (limit 10; solo 12).
+- **D7/D15** sloppy crews feel it (cargo 261 / 256 / 225, passenger 409 / 433 / 378; **floor 200, was 250**) but still
+  profit on average: cargo 10-13% of runs lose money, passenger 27-28% (solo 33%, limit 40%).
+- **D8** chaotic crews pay the most (cargo 436 / 461 / 415, passenger 665 / 739 / 660; **floor 400, was 500**; always at
+  least 1.5x sloppy) and are never towed on the starter field.
+- **D9-D12** no ship strategy beats doing it right (runner-up on mean: let fires burn -10 on cargo, full throttle -9 on
+  passenger runs; full throttle beats it in 7% / 16% of runs); damage on purpose never pays (-382 / -344); flying the
+  field beats AUTO (167 / 92 / 97 cargo, 157 / 111 / 124 passenger; limit 50); repairing pays an AUTO crew 216 / 340 /
+  345 and 296 / 373 / 378 (limit 300, solo 150); going outside pays (58 / 39).
+- **D16** AUTO's field matches the 2-player editor test: 2.02 damaging hits (Heavy 0.61), 0.37 glancing, 3.43 near
+  misses (measured 2.0, 0.6, 0.4, about 3.4); solo 1.65 (Heavy 0.63). **D16a** a 90 s cargo Cruise leaves 74 s from the
+  field's end to the clamps, more than one EVA trip (65 s).
+- **D17** neither full throttle (-43 / -41 / -16 cargo, -20 / -9 / -4 passenger) nor crawling with the late fee (-112 /
+  -123 / -132, -96 / -98 / -110) beats a decent pilot at cruise speed on mean net, or in 25% of runs.
+- **D18** chasing near misses for "What a ride!" loses money (-32 / -29 / -19), and one extra hit (80) costs more than
+  the bonus pays when it fires (28).
+- **D19** hazard pay never pays for AUTO (AUTO-and-fix damage at least 50 above the 100; it is 156-278) and a clean crew
+  keeps at most 100 of it (+15 / +31 / +41 cargo, -22 / -15 / +3 passenger).
+- **D20** (new) the late arrival fee never hits AUTO: 0 of every AUTO run at 1, 2 and 4 players; the most an AUTO leg
+  ended behind its schedule was 4.5 s, against at least 20 s allowed (20 s + 5 s a damaging hit).
+- **D21** (new) easing off after the field to finish repairs, inside the grace and with no fee, gains at most 50 a run:
+  +18 / +15 / +8 on cargo (wins 8-15% of runs), 0 on passenger runs. Allowed by design; not held to D9.
+- **Re-run 17 Dec 2026 on the F5 repair model: every rule above still passes with 1, 2 and 4 players**; what moved is in
+  "F5: inside repairs" above. New rules:
+- **D22** tape never beats welding on money (no taped price; tape-only loses 12-32 a run).
+- **D23** no air fee is needed: leaving holes until the approach loses (15-43 a run, wins under 0.5 %), and waiting out
+  the rocks before welding gains at most 50 (it gains nothing). "Weld after the field" is reported, not held to D9.
+- **D24** 3 plates a run are enough (no crew, 1-4 players, ever waits on an empty rack; at most 3 welds in a run).
+- **D25** the smack is a gamble: solo it is no faster than a wrench in hand (4.9 s against 4 s).
+- **D26** fighting fires pays with no recharge fee (letting a fire burn costs 1,050-2,560 on the run it happens).
 
-### Sim results (2 players, 10,000 runs, seed 1, field on every run, cargo Cruise 90 s)
+### Sim results (2 players, 10,000 runs, seed 1, measured field on every run, cargo Cruise 90 s, hazard pay 100)
 
-"Base" is the net from the milestone 3 / 4 sims (same seeds); "damage" is the repair bill plus docking plus effects.
+"Base" is the net from the milestone 3 / 4 sims with no field (same seeds); "damage" is the repair bill plus docking
+plus effects (on passenger runs including the field's moods in fares); net = base + 100 hazard pay - damage. Damage
+column: F4.13 model → measured field.
 
-| Run | Crew | Base | Damage | Net | Loss (before → after) | EXEMPLARY (before → after) | SEE ME |
+| Run | Crew | Base | Damage (model → measured) | Net | Loss (no field → now) | EXEMPLARY (no field → now) | SEE ME |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Cargo | Clean | 2,436 | 90 | 2,346 | 0% → 0% | 77% → 68% | 0.1% |
-| Cargo | Sloppy | 1,310 | 321 | 989 | 7% → 13% | 14% → 7% | 28% |
-| Cargo | Chaotic | -424 | 577 | -1,001 | 57% → 75% | 0% | 91% |
-| Passenger | Clean | 2,641 | 107 | 2,535 | 0% → 0% | 86% → 84% | 0.3% |
-| Passenger | Sloppy | 934 | 317 | 616 | 18% → 26% | 10% → 4% | 46% |
-| Passenger | Chaotic | -1,631 | 595 | -2,225 | 88% → 94% | 0% | 99% |
+| Cargo | Clean | 2,436 | 98 → 69 | 2,467 | 0% → 0% | 76.5% → 70.5% | 0.1% |
+| Cargo | Sloppy | 1,310 | 355 → 256 | 1,155 | 7% → 10% | 14% → 8% | 23% |
+| Cargo | Chaotic | -424 | 620 → 461 | -785 | 57% → 68% | 0% | 87% |
+| Passenger | Clean | 2,641 | 157 → 115 | 2,627 | 0% → 0% | 86.5% → 83% | 0.2% |
+| Passenger | Sloppy | 934 | 633 → 433 | 600 | 18% → 27.5% | 10% → 4% | 48% |
+| Passenger | Chaotic | -1,631 | 1,027 → 739 | -2,270 | 88% → 96% | 0% | 99% |
 
-Mean damage split: clean cargo = repairs 58, docking 28, effects 4; clean passenger = repairs 23, docking 28, effects 56
-(mostly the service time spent repairing); sloppy = repairs about 200-250, docking 66, effects 10-50; chaotic = repairs
-about 450, docking 95. 90th percentile damage: clean 290, sloppy 700, chaotic 1,000. Nobody was towed in these rows.
+Mean damage split: clean cargo = repairs 34, docking 28, effects 6; clean passenger = repairs 19, docking 28, effects 67
+(field moods 26, the rest service time spent repairing); sloppy passenger = repairs 150, docking 66, effects 217 (field
+moods 173). 90th percentile damage: clean 290 / 280, sloppy 625 / 926, chaotic 840 / 1,369. Field moods a run, AUTO 68
+(was 114), clean 26 (was 43), sloppy 173 (was 284), chaotic 266 (was 394).
 
-**The tow** needs a wreck. Stress test (chaotic crew, AUTO through the field, nobody repairs or fights fires): with this
-field 0.02% of passenger runs and no cargo runs are towed (lowest hull 6); with a field twice as thick (16 crossing
-rocks, about 9 hits) 0.1-0.3%; three times (24 rocks, about 14 hits) 1.7-2.3%. Towed runs net about -5,300 to -7,200 on a
-chaotic base. That is the intent: a safety net and a spectacle for later, rougher destinations, never something a crew
-meets on the starter run by bad luck.
+**The tow** still needs a wreck. Stress test (chaotic crew, AUTO through the field, nobody repairs or fights fires):
+with this field no run is towed (lowest hull 27 cargo, 22 passenger); with twice the crossers 0.02-0.08%; three times
+0.04-0.14%. Towed runs net about -4,700 to -7,700.
 
-**Crew size** (mean damage, net; prices identical for every crew size):
+**Crew size** (mean damage, net after hazard pay; prices identical for every crew size):
 
 | Crew | Cargo 1 / 2 / 4 players | Passenger 1 / 2 / 4 players |
 | --- | --- | --- |
-| Clean | 115, 2,112 / 91, 2,343 / 72, 2,357 | 126, 2,394 / 108, 2,536 / 92, 2,537 |
-| Sloppy | 359, 773 / 322, 987 / 276, 1,021 | 360, 385 / 318, 618 / 277, 600 |
-| Chaotic | 600, -1,335 / 576, -968 / 506, -927 | 625, -2,395 / 593, -2,200 / 519, -2,266 |
+| Clean | 87, 2,240 / 69, 2,465 / 59, 2,470 | 122, 2,497 / 116, 2,628 / 98, 2,631 |
+| Sloppy | 263, 969 / 257, 1,152 / 227, 1,170 | 411, 434 / 437, 599 / 380, 597 |
+| Chaotic | 435, -1,070 / 461, -753 / 415, -736 | 665, -2,335 / 741, -2,248 / 662, -2,309 |
 
-Solo pays a little more (no spotter, the pilot is also the repair crew, solo patching is slower); 4 players pay a little
-less (a spotter cuts hits by a quarter, more hands repair). The tightest row is **solo sloppy on a passenger run: 33% of
-runs lose money (23% before damage), 46% ADEQUATE or better.** It passes (loss under a third, ADEQUATE+ over 40%, the
-same floor as P12), but only just.
+Solo pays more per hit (no spotter, the pilot is also the repair crew, solo patching is slower) but meets fewer rocks;
+4 players pay the least (a spotter cuts hits by a quarter, more hands repair).
 
 **Strategies** (a clean 2-player crew that always does one thing with the ship; gap = mean net against thorough):
 
 | Strategy | Cargo gap | Beats thorough | Passenger gap | Beats thorough |
 | --- | --- | --- | --- | --- |
-| Thorough: fly the field, fix everything, dock by hand (2,346 / 2,535) | - | - | - | - |
-| Let fires burn, repair the rest | -6 | 0% | -11 | 0% |
-| Always let AUTO dock (pay the fee) | -58 | 8.8% | -60 | 8.8% |
-| Fly, patch and fight fires, never go outside | -71 | 0.2% | -55 | 5.6% |
-| Crawl to buy repair time when damaged (late arrival 150) | -76 | 5.5% | -113 | 0% |
-| Fly the field, never repair anything | -98 | 0% | -88 | 5.5% |
-| AUTO through the field, fix everything | -171 | 0.8% | -84 | 0.6% |
-| Ram the dock every time | -263 | 0% | -249 | 0% |
-| Fly into rocks on purpose, then fix everything | -414 | 0.1% | -221 | 0.1% |
-| AUTO through the field, never repair | -501 | 0% | -533 | 0.2% |
+| Thorough: fly the field at cruise, fix everything, dock by hand (2,467 / 2,627) | - | - | - | - |
+| Let fires burn, repair the rest | -10 | 0% | -15 | 0% |
+| Chase near misses for "What a ride!" | -18 | 0.4% | -29 | 3.6% |
+| Fly the field at full throttle | -41 | 6.6% | -9 | 15.7% |
+| Fly, patch and fight fires, never go outside | -58 | 0.1% | -38 | 4.6% |
+| Always let AUTO dock (pay the fee) | -59 | 8.8% | -60 | 8.8% |
+| Crawl after the field to buy repair time when damaged (late fee) | -67 | 2.3% | -83 | 0% |
+| AUTO through the field, fix everything | -92 | 0.9% | -111 | 1.9% |
+| Fly the field, never repair anything | -94 | 0% | -80 | 4.5% |
+| Crawl through the field at 40 m/s (late fee 150) | -123 | 3.1% | -98 | 8.7% |
+| Ram the dock every time | -259 | 0% | -246 | 0% |
+| Fly into rocks on purpose, then fix everything | -382 | 0.2% | -344 | 0.5% |
+| AUTO through the field, never repair | -432 | 0% | -484 | 1.6% |
+| (D21, allowed) Ease off after the field inside the grace when damaged | +15 | 14.5% | 0 | 0.1% |
+| (not held to D9) Crawl through the field, no late fee | +20 | 19.1% | +44 | 39.5% |
 
-Reading it: dodging is worth about 170 a run on cargo and 85 on passenger runs (where there is time to fix more);
-repairing is worth about 330-450 a run to a crew that took four hits; going outside is worth 55-70 a run to a crew that
-only took one or two; "let fires burn" is close only because fires are rare (engine bay hits are 6%), and when one
-starts it is the most expensive single mistake on the ship (a 60 s engine fire is about 1,300 with its spread).
+Reading it: dodging is worth about 90-110 a run; repairing is worth 340-370 to a crew that took 2 hits; going outside is
+worth 40-60; "let fires burn" is close only because fires are rare (engine bay hits are 5%), and when one starts it is
+the most expensive single mistake on the ship. Without the late fee crawling would still be the best way through the
+field (+20 / +44), so the fee stays.
 
-**What does not hold as written:**
-- **Today's 45 s cargo Cruise** (decision 4): fails D6 (clean EXEMPLARY -14 points), D12 (repairing worth only 155 to an
-  AUTO crew) and D12b (going outside is worth 0: there is never time).
-- **The tow never happens on the starter field.** The rule is right (it is the safety net), but nobody will see the
-  TOWED stamp in normal play until a destination has a much thicker field or more hazards.
-- **Sloppy passenger runs fall further behind cargo** (616 vs 989 after damage; 934 vs 1,310 before). The gap is the
-  same size as before; damage hits both runs about equally.
+**Speed sweep** (sim section 4b): full throttle only beats cruise speed once it cuts a decent pilot's hits to about 0.3x
+(cargo) or 0.6x (passenger) of his cruise-speed hits; the guess is 0.7x.
+
+**What does not hold as written** (now fixed by the changes above, or open):
+- **The spec's mood hooks (-2 / -5)** and **small rocks never Heavy**: fail D7-D9, D15, D17 on passenger runs (check 3
+  and 4). Changed in the plan.
+- **Crawling with no late fee** dominates (check 3): the fee must come with F4c (built).
+- **Hazard pay 150 on the measured field** all but pays for AUTO on cargo: 100 (above).
+- **The tow never happens on the starter field.** The rule is right (the safety net), but nobody will see the TOWED
+  stamp in normal play until a destination has a much thicker field or more hazards.
+- **Sloppy passenger runs fall further behind cargo** (600 vs 1,155 after the field; 934 vs 1,310 before): the field's
+  fares widen the gap. Same open question as before.
 
 ### What has to change in the game
 
@@ -913,7 +1295,7 @@ starts it is the most expensive single mistake on the ship (a 60 s engine fire i
   `Data/Milestone4F_Damage.csv`: `RepairPrices[Zone][State]`, `HullLoss[Zone][State]` (incl. `OnFire`), `HullMax` 100,
   `TowFee` 4,500. Intact and Fixed are 0 and need no field. Parts have no Patched state.
 - Payout: a new category **"Ship repairs"**, one line per zone not Intact or Fixed (state name and price), one
-  "Depot fire crew" line (300) per zone still burning, the docking line (F7), and the late arrival line (F7, Should).
+  "Depot fire crew" line (300) per zone still burning, the docking line (F7), and the late arrival line.
   **Freeze the zone states for the bill when the nav mode goes Docked** (after the docking bump is applied).
 - Tow: when the hull reaches 0 before Docked (server), the run continues to Payout as towed: one line "Recovery tug: tow
   and yard repairs" 4,500 **instead of** every zone and fire line; the TOWED stamp; never EXEMPLARY. Deliveries and fares
@@ -921,16 +1303,61 @@ starts it is the most expensive single mistake on the ship (a 60 s engine fire i
 - Spacewalk report (stage 11, `SpacewalkReportFee`): bill it for the adrift/outside state only (blown out, jettisoned,
   tether cut or unclipped), never for a suited crew member who went out through a normal airlock cycle with the tether
   clipped. Airlock recharge fees: Express Disembarkation lever cycles only.
-- Fire (F4/F5): `FireChance.EngineBay` 0.5, `FireChance.Cabin` 0.2, `FireSpreadSeconds` 20 (proposals; game-designer
-  may change them, the sim reads the CSV).
+- Fire: `FireChance.EngineBay` 0.5, `FireChance.Cabin` 0.2, `FireSpreadSeconds` 20 (confirmed; already the F3
+  defaults).
 - F7: `AssistedDockingFee` 100 when AUTO docks (nobody flew the approach), `DockingBumpFee` 150 per bump plus a hit on
-  `Nose`. Should: `LateArrivalFee` 150 when Cruise ends more than `LateArrivalGraceSeconds` 20 behind the AUTO schedule.
+  `Nose`.
 - No column or shape change in the milestone 3 or 4 CSVs. The new CSV uses the same seven columns.
 
-**game-designer:** confirm the fire proposals, add "bang out a dent" (about 15 s) to the F6 outside jobs, decide the
-cargo Cruise length for a leg with a field (recommended 90 s), and confirm the late arrival fee.
+**gameplay-coder (F4c, new):**
+- **Hazard pay:** on a mission whose template has `AsteroidField.bEnabled`, a pay line "Asteroid zone hazard pay"
+  `Field.HazardPay` (built with 150; now 100, below) (server, at Payout, in the pay section, not "Ship repairs"), and add it to that run's best
+  possible net for Gibby's stamp ratio. A new field on `FAsteroidFieldSpec` or the template is fine.
+- **Mood hooks** (`PassengerManifestComponent`, server, from `OnFieldMoodEvent`): `NearMiss` **-1** to every passenger
+  aboard (the component already stops after 3 a field), `RockHit` **-2** to everyone aboard per damaging hit, Light or
+  Heavy (glancing blows give nothing), `ThrillRide` **+5** to everyone (Should). The kick's throw of unbelted passengers
+  is the existing `Kick` reaction (-20, no `ThrownFromSeatFee`).
+- **Late arrival fee moves into F4c** (was F7): `LateArrivalFee` 150 once when Cruise ends more than
+  `LateArrivalGraceSeconds` 20 behind the AUTO schedule (`IsOnSchedule()`), a "Late fees" line.
+- Junk: no fee (nothing to build).
 
-**editor-operator:** nothing yet (no assets carry these numbers). If a `UMissionTemplate` asset is made, copy the CSV.
+**gameplay-coder (recalibration to the measured field, 16 Dec 2026): one number.** `FPayoutTuning::AsteroidHazardPay`
+default **150 → 100** (`Source/ToTheMoon/Payout/PayoutTypes.h`; `Field.HazardPay` in the CSV). No mission asset
+overrides `PayoutTuning` today, so the C++ default is what the game pays; the alternative is editor-operator setting
+`PayoutTuning.AsteroidHazardPay` 100 on `DA_Mission_Cargo` and `DA_Mission_Passenger`. Nothing else changes:
+`LateArrivalFee` 150, `LateArrivalGraceSeconds` 20 and `LateArrivalGracePerHitSeconds` 5 stay as built (the per-hit
+slack is now a CSV row, `Flight.LateArrivalGracePerHitSeconds`, no column change), and every field, mood and repair
+number stays. Test after the change: a field leg's statement shows "Asteroid zone hazard pay 100", and a clean
+Must-only cargo run with a field and no damage nets 2,600 against a best possible net of 2,600.
+
+**physics-netcode (F4b, built; one number to add):** `FAsteroidFieldSpec` gets `SmallHeavyClosingMs` = **150** (small
+rocks are Heavy from 150 m/s closing speed, like medium; today the header says "Small rocks are always Light"). Every
+other built default matches the CSV (`CruiseSecondsWithField` 90, `CrosserCount` 8, `SoloCrosserCount` 6, 1 large and 3
+medium crossers, `MediumHeavyClosingMs` 150, `LargeHeavyClosingMs` 80, `InvulnerabilitySeconds` 1.5,
+`MaxMoodNearMissesPerField` 3, `ThrillMinNearMisses` 3, `JunkChance` 0.35, `SecondJunkChance` 0.10). Send the F4.9
+soak's zone histogram and damaging-hit counts back here. (`SmallHeavyClosingMs` 150 is now built. The 2-player editor
+test's AUTO counts are in the sim; a longer soak, 20+ fields, would firm up the Heavy share, which rests on 5 fields.)
+
+**editor-operator:** when `DA_Mission_Passenger` and the new `DA_Mission_Cargo` get the field turned on, copy the
+`Field` rows of the CSV into their `AsteroidField`. The hazard pay is on `PayoutTuning` (see above: 100).
+
+**gameplay-coder (F5, new; C++ defaults, no asset needed):**
+- **Lost tool values** (`FShipRepairTuning`, `Source/ToTheMoon/Repair/RepairTypes.h`; the built placeholders in
+  brackets): `LostValueDuctTape` **25** (10), `LostValueWrench` **50** (25), `LostValuePlate` **100** (60),
+  `LostValueExtinguisher` **250** (150), `LostValueWelder` **500** (400). Bill them as a "Lost overboard: <tool>" line,
+  category Cargo losses (the existing lost-overboard path), also for a tool left on the dock at lift-off. A lost tool
+  does not block EXEMPLARY.
+- **Air leak mood (built in F5c, matches):** `FAirLeakTuning::LeakMoodEverySeconds` **10** and `LeakMoodTick` **-1**:
+  every passenger aboard (`ApplyCabinMood`) each time a leaking zone's own clock reaches 10 s. One clock per zone (nose,
+  each cabin, hold), paused while taped, plated, plugged or corked, **not reset while the zone stays Holed** (reset when
+  welded). Leaks stop at Docked (F5.1 rule 3).
+- **Already built and matching** (no change): `FShipRepairTuning::MoodFireTick` -1, `MoodFireCabinEverySeconds` 4,
+  `MoodFireEngineBayEverySeconds` 10, `MoodFoamed` -2, `MoodFoamCooldownSeconds` 10; `FAirLeakTuning::BagPlugMood` -5.
+  No mission asset overrides `RepairTuning` yet, so the C++ defaults are what the game uses.
+- **Bill:** a taped Holed zone bills the Holed price with the wording "<zone>: hole (taped over) <price>". No new price.
+- **Nothing to build** for the extinguisher (no recharge fee; MissionStart refills both cans free), the air (no fee), or
+  the popped rail (no bill line; its cost is the loose crate).
+- No column or shape change in any CSV: the new rows use the same seven columns.
 
 ## Balance pass and mixed runs (17 Dec 2026)
 
@@ -939,12 +1366,18 @@ Every decision here is **Decided by Claude while Jake was away (17 Dec 2026)** u
 
 ### What was checked, and the result
 
-- **All four sims pass every rule** (cargo `R`, passenger `P`, damage `D`, mixed `M`) with 1, 2 and 4 players. The
-  cargo, passenger and damage sims print exactly what they printed on 16 Dec: the changes to them only add hooks for
-  the mixed sim.
-- **The built code matches the data files**, with two known gaps that are planned, not drift:
-  `TTMMissionTemplateDefaults::ShoreLeaveLateFee` is still 500 (the CSV's 200 lands with stage 13), and
-  `CruiseAutoAdvanceSeconds` is still 45 s (see decision 2 below).
+- **All four sims pass every rule** (cargo `R`, passenger `P`, damage `D`, mixed `M`) with 1, 2 and 4 players
+  (re-run 17 Dec after merging with the F4 recalibration: the damage layer now flies the measured field and pays hazard
+  pay 100 on single runs). The changes to the cargo, passenger and damage sims in this pass only add hooks for the mixed
+  sim.
+- **The built code matches the data files**, with one known gap: `TTMMissionTemplateDefaults::ShoreLeaveLateFee` is
+  still 500 (the CSV's 200 lands with stage 13). `FPayoutTuning::AsteroidHazardPay` is 100 in C++ (F4 recalibration,
+  tested: "Asteroid zone hazard pay: 100"). Cruise 90 s on a field leg is built (`AsteroidFieldComponent` lengthens the leg to
+  `CruiseSecondsWithField`), and so is the late arrival fee (F4c).
+- **Known sim gap (fixed 17 Dec 2026 with F5, see "F5: inside repairs"):** `mixed_sim.py` flew every mixed run through
+  the field but paid no hazard pay and did not price the field's moods in fares. It now does both (and the F5 moods),
+  and every M rule still passes; the mixed numbers below are from before the fix (clean 4,129 → 4,203, sloppy 1,816 →
+  1,727, chaotic -1,665 → -1,793 with 2 players).
 - **No single-run number changes.** The numbers in testing (a clean cargo run nets 2,850 with both bonuses; the
   pre-flight late fee is 150; crate forfeits 300-500; repairs 50-550 a zone; the tow 4,500; Quick turnaround +200) do
   what the design rules ask. A chaotic crew losing money is intended (rule 10): see decision 4 for what that means once
@@ -954,9 +1387,9 @@ Every decision here is **Decided by Claude while Jake was away (17 Dec 2026)** u
 
 | Crew | Cargo | Passenger | Mixed | Mixed per minute (cargo / passenger) |
 | --- | --- | --- | --- | --- |
-| Clean | 2,343 (0% loss, 68% EXEMPLARY) | 2,536 (0%, 84%) | 4,114 (0%, 82%) | 249 (213 / 169) |
-| Sloppy | 987 (13%) | 618 (26%) | 1,765 (8%) | 107 (90 / 41) |
-| Chaotic | -968 (75%) | -2,200 (94%) | -1,776 (85%) | -108 (-88 / -147) |
+| Clean | 2,465 (0% loss, 71% EXEMPLARY) | 2,628 (0%, 83%) | 4,129 (0%, 82%) | 250 (224 / 175) |
+| Sloppy | 1,152 (10%) | 599 (27%) | 1,816 (7%) | 110 (105 / 40) |
+| Chaotic | -753 (67%) | -2,248 (95%) | -1,665 (83%) | -101 (-68 / -150) |
 
 Per minute uses guessed run lengths (cargo 11 min, passenger 15, mixed 16.5); replace with playtest times.
 
@@ -990,7 +1423,7 @@ the Fragile as the fretting passenger's crate, one co-lift), as the plan says. I
 | Mixed boarding window | **210 s** (plan placeholder 240) | Three crates and four bags with a pair: 240 s was never late for a clean crew and only 9% for a chaotic one, which is not "tight on purpose". At 210 s: clean 0%, sloppy 5%, chaotic 18%. 200 s also works (clean 1%, chaotic 24%). Solo x1.25 (262 s) is never the problem: on the 2 + 2 contract solo boarding is late 0-2%. |
 | Mixed boarding late fee | **250** | The boarding fee, unchanged: one fee for the one window. |
 | Mixed launch slot | **90 s / 150** | Unchanged: SEAT BELTS adds about 6 s of work; a clean pair is late 1% of the time. |
-| Solo contract rate | **x1.1** | At x0.85 a solo 2 + 2 contract (best 1,822) left a sloppy solo crew losing money in 46% of runs; at x1.0, 34%. At x1.1 (best 2,535): sloppy solo 27%, clean solo 2,391, still well under a pair's 4,114 ("possible, never optimal"). |
+| Solo contract rate | **x1.1** | At x0.85 a solo 2 + 2 contract (best 1,822) left a sloppy solo crew losing money in 46% of runs; at x1.0, 34%. At x1.1 (best 2,535): sloppy solo 24%, clean solo 2,421, still well under a pair's 4,127 ("possible, never optimal"). |
 | Oversize luggage fee (Should, 14d) | **150**, a pay line | The passenger pays it at the bag drop; paid when the item reaches the pick-up pallet, x0.5 Damaged, x0.8 Late (it is a crate in every rule). |
 | Oversize forfeit / declared value | **400 / 500** | Left behind costs like the Trunk (400, above the boarding late fee); lost overboard 500, above the Trunk's 450 (it is the biggest bag). |
 
@@ -998,17 +1431,17 @@ the Fragile as the fretting passenger's crate, one co-lift), as the plan says. I
 
 | Crew | Mean | p10 | p90 | Loss | EXEMPLARY | ADEQUATE | SEE ME |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Clean | 4,114 | 3,435 | 4,675 | 0% | 82% | 18% | 0% |
-| Sloppy | 1,765 | 209 | 3,162 | 8% | 4% | 71% | 25% |
-| Chaotic | -1,776 | -4,025 | 370 | 85% | 0% | 4% | 96% |
+| Clean | 4,129 | 3,442 | 4,699 | 0% | 82% | 18% | 0% |
+| Sloppy | 1,816 | 270 | 3,208 | 7% | 4% | 72% | 23% |
+| Chaotic | -1,665 | -3,880 | 484 | 83% | 0% | 5% | 95% |
 
-Crew size (mean net): clean 2,391 / 4,112 / 4,116 (1 / 2 / 4 players); sloppy 550 / 1,765 / 1,763; chaotic -1,890 /
--1,725 / -1,739. Late on the shared clocks, clean pair: boarding 0%, checks 1%, shore leave 5%.
+Crew size (mean net): clean 2,421 / 4,127 / 4,127 (1 / 2 / 4 players); sloppy 651 / 1,814 / 1,799 (solo loses money
+in 24% of runs); chaotic -1,719 / -1,616 / -1,658. Late on the shared clocks, clean pair: boarding 0%, checks 1%, shore leave 5%.
 
 Strategies (a clean pair that always takes one shortcut): every one loses to doing every job. The closest is "throw
-every crate and bag" (3,675 against 4,112; beats it in 0.1% of runs); leaving the Heavy (2,506) or the last passenger
-(2,930) to beat the clocks never pays, and doing both (1,324) is the worst of the plain shortcuts. Skipping every check
-(490, 32% loss) is the mixed run's big mistake, as on the single runs.
+every crate and bag" (3,690 against 4,127; beats it in 0.1% of runs); leaving the Heavy (2,521) or the last passenger
+(2,946) to beat the clocks never pays, and doing both (1,339) is the worst of the plain shortcuts. Skipping every check
+(505, 32% loss) is the mixed run's big mistake, as on the single runs.
 
 **Rules (`M` numbers):** M1 best net at least 1.5x a single run; M2 the best pay per minute of the three for a clean
 crew; M3 clean crews mostly EXEMPLARY; M4 sloppy crews profit, loss in under a third of runs (solo included); M5-M6
@@ -1022,7 +1455,7 @@ The plan asks that a 2-player crew that splits at the turnaround nets more than 
 cannot make that true, and should not try:**
 - The plan's own 2-player split is "both unload first, then one rounds up while the other refuels". Together is "both
   unload, both round up, both refuel". They end within a few seconds of each other (226 s against 220 s in the sim) and
-  net the same (4,112 against 4,129): one refueller alone is on the clip at half flow, which eats the time the split
+  net the same (4,127 against 4,144): one refueller alone is on the clip at half flow, which eats the time the split
   saves, and no clock runs out either way.
 - Tightening a clock does not help: whatever forces the pair to hurry hurts both plans alike.
 - **With 3-4 players splitting does win, in time:** 150 s against 186 s with 4 players (two unload, one rounds up, one
@@ -1037,22 +1470,23 @@ cannot make that true, and should not try:**
 1. **EVA (`Docs/EVA_Plan.md`) needs no new money lines: confirmed.** A planned EVA stays free; any unclip outside
    counts as adrift and bills the spacewalk report (150) every time. That is the 16 Dec rule ("adrift: blown out,
    jettisoned, a cut or unclipped tether"), and it keeps the Human Cannonball dare honest.
-2. **Cargo Cruise 90 s on a leg with an asteroid field, and the late arrival fee (150, 20 s grace): both decided yes**
-   (the two "still open" ship damage items of 16 Dec; the MixedRuns plan already treats the 90 s rule as accepted).
-   gameplay-coder: `CruiseAutoAdvanceSeconds` 45 → 90 when the template has a field; F7: bill `LateArrivalFee`.
+2. **Cargo Cruise 90 s on a leg with an asteroid field, and the late arrival fee: both decided yes, and both already
+   built in F4** (the two "still open" ship damage items of 16 Dec). The field lengthens the leg to
+   `CruiseSecondsWithField` 90; the fee is 150 once, past a 20 s grace plus 5 s per damaging hit, and never hits AUTO
+   (D20, "Ship damage"). Nothing left to build.
 3. **Sloppy crews earning less on passenger runs than on cargo: accepted.** Passenger runs are the careful crew's
    contract, cargo the forgiving one, and mixed the one that pays best for crews who can do both. A sloppy pair earns
-   618 on a passenger run, 987 on cargo and 1,765 on a mixed run, and loses money in about a quarter of passenger runs
+   599 on a passenger run, 1,152 on cargo and 1,816 on a mixed run, and loses money in about a quarter of passenger runs
    (a third solo). Giving cargo runs their own events (Roadmap: "survive two events") would narrow it; nothing to change in
    the numbers.
-4. **When money persists (milestone 5), no game over: Gibby's Easy Credit.** A chaotic crew loses 900-2,200 a run on
+4. **When money persists (milestone 5), no game over: Gibby's Easy Credit.** A chaotic crew loses 750-2,250 a run on
    average, which is fine for one results screen and a dead end for a bank. The bank can go below zero and the crew
    can always take a contract. While in debt each statement adds an "Easy Credit interest" line (10% of the debt, at
    least 50) and the shop is closed. The debt is floored at -2,500 (one contract's best net): Gibby writes off the rest
    ("Gibby forgives. Gibby never forgets."), so a bad streak never digs a hole one clean run can't climb out of. This
    answers Jake's open question (debt or floor): both.
-5. **Pay per minute is the milestone 5 yardstick.** With the guessed run lengths a clean pair earns 213 a minute on
-   cargo, 169 on passenger runs and 249 on mixed runs. When playtests time the runs, price the passenger contracts on
+5. **Pay per minute is the milestone 5 yardstick.** With the guessed run lengths a clean pair earns 224 a minute on
+   cargo, 175 on passenger runs and 250 on mixed runs. When playtests time the runs, price the passenger contracts on
    the board so a clean crew earns about what cargo pays per minute (today that would be `ContractPayMultiplier` about
    1.2 on passenger contracts), so all three contracts are worth taking.
 6. **Side gigs (`Docs/SideGigs_Plan.md`): checked against the run economy only.** Gibby Bucks are a separate personal
@@ -1071,8 +1505,8 @@ net = (full delivery pay + full Fine fares) x the multiplier - the full fill; EX
 towed or fetched on either side. **Stage 14d:** `DA_CrateType_Oversize*` with DeliveryPay 150, ForfeitFee 400,
 DeclaredValue 500, `bIsLuggage` off (it is unloaded and paid like a crate).
 
-**Already planned elsewhere:** stage 13 `ShoreLeaveLateFee` 500 → 200; Cruise 90 s on a leg with a field; F7 late
-arrival fee.
+**Already planned elsewhere:** stage 13 `ShoreLeaveLateFee` 500 → 200; `AsteroidHazardPay` 150 → 100 (F4
+recalibration, "Ship damage"). Cruise 90 s on a field leg and the late arrival fee are built (F4).
 
 **game-designer:** `Docs/MixedRuns_Plan.md` placeholders now have numbers (boarding 210 s, Combo Saver 0.85, solo x1.1,
 oversize 150 / 400 / 500); money target 3 (the split) is answered above with a design lever.
@@ -1124,24 +1558,70 @@ Ship damage (milestone 4F), also decided by Claude while Jake was away (16 Dec 2
 20. **AUTO docking 100, a docking bump 150** plus a nose hit, so learning to dock pays and ramming never does.
 21. **A planned EVA is free** (no spacewalk report, no airlock recharge); dents can be banged out from outside.
 
-Balance pass and mixed runs (17 Dec 2026), also decided by Claude while Jake was away:
-22. **No single-run number changes:** every cargo, passenger and damage rule still passes; the fees and payouts in
-    testing (clean cargo 2,850, launch slot fee 150, tow 4,500, Quick turnaround 200) stay.
-23. **Mixed runs pay the Combo Saver rate, x0.85:** best net 4,160 (1.66x a single run), the best pay per minute for a
-    clean crew (249 against 213 on cargo) without making the single runs pointless.
-24. **Mixed boarding window 210 s** (the plan's placeholder was 240 s, which was never late for anyone careful).
-25. **A solo mixed contract (2 + 2) pays x1.1** (best 2,535, like a single run), so a sloppy solo crew loses money in
-    27% of runs instead of 46%.
-26. **Oversize luggage:** a 150 pay line; left behind 400, lost overboard 500.
-27. **Splitting at the turnaround is a time win for 3-4 players, not a money rule:** for a pair, split and together end
+F4 asteroid field (the F4.13 checks), also decided by Claude while Jake was away (16 Dec 2026):
+22. **90 s of Cruise only on a leg with a field** (settles the old "45 s to 90 s" question); legs without a field keep
+    45 s (cargo) and 120 s (passenger).
+23. **Passenger moods softened:** near miss -1 (was -2, still at most 3 a field), rock hit -2 (was -5), "What a ride!"
+    +5 kept. As specced, the field cost sloppy passenger crews 534 a run in fares and 45% of their runs lost money.
+24. **Every rock is Heavy at 150 m/s and up** (small rocks were always Light), so full throttle stops beating cruise
+    speed on passenger runs.
+25. **Hazard pay on any leg with a field**, so a well-flown field breaks even and AUTO through it loses: 150 on the
+    model, **100 on the measured field** (item 30).
+26. **The late arrival fee (150 after 20 s behind schedule) ships with F4, not F7:** without it crawling through the
+    field is the best way to fly it (wins 35-57% of runs).
+27. **No windshield cleaning fee;** junk left on at the clamps is free. Revisit with F7's blind windshield.
+28. **Solo sloppy passenger runs may lose money in up to 40% of runs** (33% on the measured field; 1/3 everywhere
+    else).
+29. **Fire confirmed:** engine bay 50%, cabin 20%, spread every 20 s.
+
+Recalibration to the measured field (2-player editor test: AUTO 2.0 damaging hits a field, 0.6 Heavy, 0.4 glancing,
+about 3.4 near misses; density kept as built, the design call), also decided by Claude while Jake was away (16 Dec 2026):
+30. **Hazard pay 150 → 100.** With AUTO taking 2 hits instead of 3.5, AUTO-and-fix cost only 156-161 on cargo, so 150
+    all but paid for flying the field on AUTO. At 100 AUTO loses at least 56 and a clean crew about breaks even.
+31. **The "sloppy crews feel it" and "chaotic crews pay the most" floors drop** (250 → 200, 500 → 400): every crew takes
+    about 40% fewer hits on the gentler field. The order between crews is unchanged.
+32. **Easing off inside the 20 s grace to finish a repair is allowed** and worth 8-18 a run on cargo (nothing on
+    passenger runs). It is the pilot and the repair crew working together; past the grace the 150 fee hits.
+33. **The late arrival fee never hits AUTO:** at most 4.5 s behind against 20 s + 5 s a hit. No change needed.
+
+Still open for Jake (ship damage):
+- **The speed guesses decide the full-throttle trade.** Full throttle stays fair while it leaves a decent pilot more
+  than about 0.3x (cargo) / 0.6x (passenger) of his cruise-speed hits (measured field; 0.4x / 0.65x on the model). Playtest it; if it does better, price throttle in
+  fuel (F7) rather than cheapen hits.
+
+Balance pass and mixed runs (17 Dec 2026), also decided by Claude while Jake was away (numbered after the F4 items):
+34. **No single-run number changes in this pass:** every cargo, passenger and damage rule still passes; the fees and
+    payouts in testing (clean cargo 2,850, launch slot fee 150, tow 4,500, Quick turnaround 200) stay. (The one damage
+    change, hazard pay 150 → 100, is the F4 recalibration, item 30.)
+35. **Mixed runs pay the Combo Saver rate, x0.85:** best net 4,160 (1.66x a single run), the best pay per minute for a
+    clean crew (250 against 224 on cargo) without making the single runs pointless.
+36. **Mixed boarding window 210 s** (the plan's placeholder was 240 s, which was never late for anyone careful).
+37. **A solo mixed contract (2 + 2) pays x1.1** (best 2,535, like a single run), so a sloppy solo crew loses money in
+    24% of runs instead of 46%.
+38. **Oversize luggage:** a 150 pay line; left behind 400, lost overboard 500.
+39. **Splitting at the turnaround is a time win for 3-4 players, not a money rule:** for a pair, split and together end
     within seconds and net the same. If it should matter for pairs, the lounge needs a design reason to be watched.
-28. **Cargo Cruise 90 s on a leg with a field, and the late arrival fee 150 (20 s grace): yes.**
-29. **Sloppy crews earn less on passenger runs than on cargo: accepted** (passenger runs are for careful crews; mixed
+40. **Cargo Cruise 90 s on a leg with a field, and the late arrival fee: yes, both already built in F4** (items 22,
+    26 and 33): Cruise 90 s on a field leg, the fee 150 once, 20 s grace plus 5 s per damaging hit, never billed on AUTO.
+41. **Sloppy crews earn less on passenger runs than on cargo: accepted** (passenger runs are for careful crews; mixed
     runs pay sloppy pairs best).
-30. **Money persists in milestone 5 with no game over:** debt allowed, floored at -2,500, with an Easy Credit interest
+42. **Money persists in milestone 5 with no game over:** debt allowed, floored at -2,500, with an Easy Credit interest
     line while in debt.
-31. **EVA needs no new money lines** (any unclip outside bills the spacewalk report); **side gig team costs are fine**
+43. **EVA needs no new money lines** (any unclip outside bills the spacewalk report); **side gig team costs are fine**
     (two 100 lines, capped at 10% of the best net).
+
+F5 inside repairs (17 Dec 2026), also decided by Claude while Jake was away:
+44. **Tape needs no price:** a taped hole bills as Holed ("hole (taped over)"); tape-only loses to welding.
+45. **Leak and fire moods kept as specced:** -1 to everyone per 10 s of each leaking zone, per 4 s of a burning cabin,
+    per 10 s of an engine fire; bag plug -5 to its owner, foam -2. One clock per zone that never resets.
+46. **Tools lost overboard:** tape 25, wrench 50, plate 100, extinguisher 250, welder 500; not an EXEMPLARY blocker.
+47. **The rail:** the first hold hit frees one strapped crate until it is bolted back; the "up to 3" Should changes
+    almost nothing.
+48. **No air fee** (leaving holes to the approach already loses) and **no extinguisher recharge fee** (never punish
+    fighting a fire).
+49. **The smack stays 50 % with a 3 s lockout:** faster than fetching the wrench, no faster than a wrench in hand, no
+    money difference.
+50. **Mixed runs now get the hazard pay and their moods priced in the sim**; every mixed rule still passes.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

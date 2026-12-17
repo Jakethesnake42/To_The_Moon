@@ -427,6 +427,47 @@ public:
 	UFUNCTION(Exec)
 	void NavFuel(const FString& Percent);
 
+	/** NavField on|off|template [seed <n>|seed random]: asteroid field on the next Cruise leg regardless of the contract
+	 *  (sticky until changed; F4). No argument: show the setting. */
+	UFUNCTION(Exec)
+	void NavField(const FString& Args);
+
+	/** NavFieldStatus [server]: the asteroid field as this machine sees it (seed, rocks, hits, nearest threat); "server"
+	 *  adds the server's god mode, invulnerability and per-zone hit counts. */
+	UFUNCTION(Exec)
+	void NavFieldStatus(const FString& Where);
+
+	/** NavFieldShow [on|off]: local debug draw of the hull capsule, rock spheres and closest-approach lines. */
+	UFUNCTION(Exec)
+	void NavFieldShow(const FString& OnOff);
+
+	/** NavRock <small|medium|large> [right up] [seconds]: a still rock on the ship's path, its centre right / up (m) of the
+	 *  nose axis, arriving in N s (default 0 0 5). Hits within hull radius + rock radius (3.2 + 1.5 / 4 / 10 m). */
+	UFUNCTION(Exec)
+	void NavRock(const FString& Args);
+
+	/** NavFieldGod [on|off]: asteroid hits are logged and kick but do no damage. */
+	UFUNCTION(Exec)
+	void NavFieldGod(const FString& OnOff);
+
+	/** NavFieldNow: wake an asteroid field 1000 m ahead now (Flight only); again = a new field. */
+	UFUNCTION(Exec)
+	void NavFieldNow();
+
+	/** NavJunk [tray|tape|foil]: the server acts as if that galley junk hit the nose (OnJunkContact: the windshield gets
+	 *  it, no damage). F4c; the flying debug piece is physics-netcode's. */
+	UFUNCTION(Exec)
+	void NavJunk(const FString& Which);
+
+	/** NavScopeTest [on|off]: local: the radar scope's axis test pattern (arrow at the top = ahead, dot upper left), and
+	 *  the scope's status line. */
+	UFUNCTION(Exec)
+	void NavScopeTest(const FString& OnOff);
+
+	/** NextStep [on|off]: local: shows or hides the "Next step" objective line at the top of the screen. */
+	UFUNCTION(Exec)
+	void NextStep(const FString& OnOff);
+
 	/** ShipDamage <Zone> <Intact|Dented|Patched|Holed|Broken|Fixed|Fire|NoFire|Junk [tray|tape|foil]|NoJunk>: set a damage
 	 *  zone on the server (F3). Zones: Nose, CabinPort, CabinStarboard, CargoHold (Hold), EngineBay, ThrusterLeft,
 	 *  ThrusterRight, Antenna. */
@@ -445,6 +486,23 @@ public:
 	UFUNCTION(Exec)
 	void ShipDamageStatus(const FString& Where);
 
+	/** RepairStatus [server]: every zone's repair job (plate, weld, foam) and, from the server, every tool (F5). */
+	UFUNCTION(Exec)
+	void RepairStatus(const FString& Where);
+
+	/** RepairGive <Plate|Welder|Tape|Wrench|Extinguisher>: a free tool of that kind into your hands (server). */
+	UFUNCTION(Exec)
+	void RepairGive(const FString& Tool);
+
+	/** RepairJob <Zone> [weld|tape|box|fire|rail]: finish that zone's job now (weld: Holed nose, cabin or hold to Patched;
+	 *  tape: tape the hole; box: EngineBay reseat + shut, Patched; fire: out; rail: bolt the hold's popped tie-down). */
+	UFUNCTION(Exec)
+	void RepairJob(const FString& ZoneAndJob);
+
+	/** RepairReset: every repair tool home and full (lost ones replaced), every job cleared. */
+	UFUNCTION(Exec)
+	void RepairReset();
+
 protected:
 
 	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */
@@ -462,6 +520,10 @@ protected:
 	/** Server: the ShipDamage / ShipHit / ShipRepairAll debug commands (empty in Shipping). */
 	UFUNCTION(Server, Reliable)
 	void ServerShipDamageCommand(const FString& Command, const FString& Args);
+
+	/** Server: the Repair* debug commands (empty in Shipping). */
+	UFUNCTION(Server, Reliable)
+	void ServerRepairCommand(const FString& Command, const FString& Args);
 
 	/** Local: when the last pilot packet went out and what it said (rate limit). */
 	double LastShipPilotInputSendTime = -1.0;

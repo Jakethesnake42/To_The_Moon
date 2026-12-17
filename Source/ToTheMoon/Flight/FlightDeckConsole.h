@@ -8,6 +8,8 @@
 
 class AAutopilotButton;
 class APilotSeat;
+class ARadarRangeKnob;
+class URadarScopeComponent;
 class UBoxComponent;
 class USceneComponent;
 class UStaticMesh;
@@ -45,7 +47,8 @@ public:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Editor: moves LinkedPilotSeat to the PilotSeat socket and LinkedAutoButton to the Auto socket. */
+	/** Editor: moves LinkedPilotSeat to the PilotSeat socket, LinkedAutoButton to the Auto socket and LinkedRangeKnob to the
+	 *  RadarKnob socket (F4c). */
 	UFUNCTION(CallInEditor, BlueprintCallable, Category = "Flight Deck")
 	void SnapLinkedActors();
 
@@ -119,8 +122,37 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
 	TObjectPtr<UStaticMeshComponent> HullNeedle;
 
+	/** Slot_Radar: the radar scope (F4c: SM_FlightDeck_RadarScope, screen slot 1 = M_RadarScope driven by RadarScope); the
+	 *  blank plate while the scope mesh is missing. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
 	TObjectPtr<UStaticMeshComponent> RadarSlotPlate;
+
+	/** F4c: the scope's picture, the threat bar lamps, the klaxon and Gibby's field PA line (local, every machine). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Radar")
+	TObjectPtr<URadarScopeComponent> RadarScope;
+
+	/** F4c: the threat bar housing on the console's ThreatBar socket (Docs/Art/AsteroidField_Brief.md section 5) and its
+	 *  six lenses on the housing's sockets. All NoCollision. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Radar")
+	TObjectPtr<UStaticMeshComponent> ThreatBarHousing;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Radar")
+	TObjectPtr<UStaticMeshComponent> RockLamp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Radar")
+	TObjectPtr<UStaticMeshComponent> CollisionLamp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Radar")
+	TObjectPtr<UStaticMeshComponent> ArrowLeft;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Radar")
+	TObjectPtr<UStaticMeshComponent> ArrowRight;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Radar")
+	TObjectPtr<UStaticMeshComponent> ArrowHigh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Radar")
+	TObjectPtr<UStaticMeshComponent> ArrowLow;
 
 	// ---- Linked actors (editor placement helper) ----
 
@@ -129,6 +161,15 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
 	TObjectPtr<AAutopilotButton> LinkedAutoButton;
+
+	/** F4c: the radar RANGE knob (snapped to the RadarKnob socket). Without it the scope finds the first one in the level. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
+	TObjectPtr<ARadarRangeKnob> LinkedRangeKnob;
+
+	/** F4c, optional: the klaxon horn prop (SM_FlightDeck_Klaxon, placed by hand); the klaxon sounds from it, else from the
+	 *  threat bar. Not snapped. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flight Deck|Linked")
+	TObjectPtr<AActor> LinkedKlaxonHorn;
 
 	// ---- Art (soft defaults under /Game/Art/FirstPlayable/Meshes, skipped until imported) ----
 
@@ -177,6 +218,32 @@ protected:
 	/** F3: the hull dial face on Slot_HullDial (replaces the blank plate there once imported). */
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
 	TSoftObjectPtr<UStaticMesh> HullDialFaceMeshAsset;
+
+	/** F4c: the radar scope on Slot_Radar (replaces the blank plate there once imported, at scale 1). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> RadarScopeMeshAsset;
+
+	/** F4c: the threat bar housing and the lens pairs (Docs/Art/AsteroidField_Brief.md section 5). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThreatBarMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> RockLampOffMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> RockLampOnMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> CollisionLampOffMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> CollisionLampOnMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThreatArrowOffMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThreatArrowOnMeshAsset;
 
 	/** The radar slot is a little bigger: the blank plate is scaled this much there (README: 1.1, 1.1, 1.0). */
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
@@ -259,6 +326,9 @@ private:
 	void AnimateFromNav(float DeltaSeconds);
 	void SetLamp(bool bLit);
 
+	/** F4c: hands the scope screen, threat bar lenses, lens meshes, knob and horn to RadarScope. */
+	void HandPartsToRadar();
+
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> LoadedLampOff;
 
@@ -277,4 +347,7 @@ private:
 	float ShownHullValue = 1.0f;
 	bool bLampLit = false;
 	bool bLampMeshSet = false;
+
+	/** F4c: SM_FlightDeck_RadarScope is imported (Slot_Radar shows the scope, scale 1, instead of the blank plate). */
+	bool bRadarScopeMesh = false;
 };

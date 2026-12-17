@@ -7,6 +7,14 @@
 #include "Mission/MissionTemplate.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Preflight/PreflightTypes.h"
+#include "Passengers/PassengerPoints.h"
+#include "Passengers/CabinSigns.h"
+#include "Cargo/LaunchReadyButton.h"
+#include "Cargo/CargoManifestComponent.h"
+#include "Passengers/PassengerManifestComponent.h"
+#include "EngineUtils.h"
+#include "TimerManager.h"
+#include "GameFramework/PlayerController.h"
 
 AToTheMoonGameMode::AToTheMoonGameMode()
 {
@@ -20,8 +28,122 @@ void AToTheMoonGameMode::StartPlay()
 
 	if (bAutoStartMission)
 	{
-		StartMission(AutoStartRunType);
+		// Wait for the first player's pawn (the listen host spawns around StartPlay), then start
+		AutoStartBeganTime = GetWorld()->GetTimeSeconds();
+		GetWorldTimerManager().SetTimer(AutoStartTimer, this, &AToTheMoonGameMode::TryAutoStartMission, 0.25f, true, 1.0f);
 	}
+}
+
+void AToTheMoonGameMode::PostLogin(APlayerController* NewPlayer)
+{
+	Super::PostLogin(NewPlayer);
+	if (GetWorld())
+	{
+		GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::RescaleBoardingTimerForCrew);
+	}
+}
+
+void AToTheMoonGameMode::Logout(AController* Exiting)
+{
+	Super::Logout(Exiting);
+	// The leaving player's state leaves the player array after Logout: count next tick (no world during teardown)
+	if (GetWorld())
+	{
+		GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::RescaleBoardingTimerForCrew);
+	}
+}
+
+void AToTheMoonGameMode::RescaleBoardingTimerForCrew()
+{
+	UMissionDirectorComponent* Director = GetMissionDirector();
+	if (!Director || !Director->IsMissionActive() || Director->GetCurrentPhase() != EMissionPhase::Boarding)
+	{
+		return;
+	}
+	// Loading has started: the crew has been working to this clock, so it stays
+	if (const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(this))
+	{
+		for (const FCargoManifestEntry& Entry : Cargo->GetManifest().Entries)
+		{
+			if (Entry.bAboard || Entry.bInHold)
+			{
+				return;
+			}
+		}
+	}
+	if (const UPassengerManifestComponent* Pax = UPassengerManifestComponent::Get(this))
+	{
+		for (const FPassengerManifestEntry& Entry : Pax->GetManifest().Entries)
+		{
+			if (Entry.bAboard)
+			{
+				return;
+			}
+		}
+	}
+	Director->RescaleTimerForCrewSize();
+}
+
+void AToTheMoonGameMode::TryAutoStartMission()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const UMissionDirectorComponent* Director = GetMissionDirector();
+	if (Director && Director->IsMissionActive())
+	{
+		// Someone typed MissionStart first: leave their mission alone
+		GetWorldTimerManager().ClearTimer(AutoStartTimer);
+		return;
+	}
+
+	bool bHavePawn = false;
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (const APlayerController* PC = It->Get(); PC && PC->GetPawn())
+		{
+			bHavePawn = true;
+			break;
+		}
+	}
+	const bool bTimedOut = World->GetTimeSeconds() - AutoStartBeganTime >= AutoStartTimeoutSeconds;
+	if (!bHavePawn && !bTimedOut)
+	{
+		return;
+	}
+
+	GetWorldTimerManager().ClearTimer(AutoStartTimer);
+	if (!TActorIterator<ALaunchReadyButton>(World))
+	{
+		// Not a mission level (no Ready button: the template map, the test console runner): no run
+		UE_LOG(LogMission, Log, TEXT("Auto-start skipped: no Ready button in this level. Type MissionStart to start a run."));
+		return;
+	}
+	const EMissionRunType RunType = PickAutoStartRunType();
+	UE_LOG(LogMission, Log, TEXT("Auto-start: %s run (%s)%s."), *UEnum::GetDisplayValueAsText(RunType).ToString(),
+		bAutoStartRunTypeFromLevel ? TEXT("picked from the level") : TEXT("game mode setting"),
+		bHavePawn ? TEXT("") : TEXT(", no player pawn after 10 s"));
+	StartMission(RunType);
+}
+
+EMissionRunType AToTheMoonGameMode::PickAutoStartRunType() const
+{
+	if (!bAutoStartRunTypeFromLevel)
+	{
+		return AutoStartRunType;
+	}
+	UWorld* World = GetWorld();
+	if (World)
+	{
+		// The passenger level places spawn points and a departure board; the cargo levels place neither
+		if (TActorIterator<APassengerSpawnPoint>(World) || TActorIterator<ADepartureBoard>(World))
+		{
+			return EMissionRunType::Passenger;
+		}
+	}
+	return EMissionRunType::Cargo;
 }
 
 bool AToTheMoonGameMode::StartMission(EMissionRunType RunType)

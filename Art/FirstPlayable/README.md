@@ -10,7 +10,7 @@ Rebuild everything (FBX, textures, .blend, renders) in about a minute:
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable
 ```
 
-Add `--only PassengerBoarding` (or `--only PassengerMoods`, `--only FlightDeck`, `--only DamageZones`) after the folder to export FBX and render previews for that section only (the
+Add `--only PassengerBoarding` (or `--only PassengerMoods`, `--only FlightDeck`, `--only DamageZones`, `--only AsteroidField`) after the folder to export FBX and render previews for that section only (the
 whole kit is still built and the `.blend` saved; the other sections' FBX and renders are left alone, and the palette
 files are rewritten only if the swatch list changed).
 
@@ -288,8 +288,16 @@ when engaged), OFF COURSE lamp `_Off` / `_On`.
 **Materials:** `SM_FlightDeck_AutoCap_On` and `SM_FlightDeck_OffCourseLamp_On` use `MI_Palette_Lamp` (child of
 `M_Toon_Master` with `ExposureCompensate` on, EmissiveStrength 1.0: emissive x EyeAdaptationInverse, so the lamp keeps
 its swatch's hue at any exposure). `SM_FlightDeck_WindshieldGlass` uses `M_Windshield_Glass` (translucent, Surface
-ForwardShading, Starlight, opacity lerp(0.06, 0.30, vertex alpha), roughness 0.2, specular 0.5, no refraction). Everything
-else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow and the glass with the same opacity rule.
+ForwardShading, Starlight, opacity lerp(`OpacityBase` 0.0, `OpacityGlint` 0.30, vertex alpha), roughness 0.2, specular
+0.5, no refraction). Everything else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow and the glass
+with the same opacity rule (the previews were rendered with the old 0.06 body).
+
+**`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026).** The PIE check settled it:
+with the glass shown, empty space read (55,43,22)-(60,48,26); with `SM_FlightDeck_WindshieldGlass` hidden it read
+(0,0,0). The lit translucent body (GlassColor (1.0, 0.92, 0.69) at 0.06, lit by the cabin) was the brown veil, so the
+body is 0.0 for good: the import script's default (`g_o0` in `import_to_unreal.py`) stays 0.0 and the editor asset is set
+to match (round 3 step 2 below). `OpacityGlint` stays 0.30: the frame and the glint strips say "glass". The black seen
+with the glass hidden was the second fault, M_Starfield's background (round 3 step 3).
 
 **Departures from the brief** (geometry that did not fit as written; all accepted in the brief's Review 1, yoke pitch now -12..+6):
 1. Ball well and radar recess are r 0.14, not 0.16: the hood face is 0.30 m tall round z 0.89, so r 0.16 would cut
@@ -525,27 +533,477 @@ Worst case on screen (two fires, two leaks, the junction box): about 130 particl
 5. Screenshots for art-director: the busy board from `PilotEye` looking up 20 deg and from the cabin at 5 m (both
    blink frames), the six wall states from across the hold, the engine bay states, the windshield states.
 
-## Hazards, outside hull damage and EVA (milestone 4F, stages F4-F6; built 17 Dec 2026, not yet imported)
+## Asteroid field and radar (milestone 4F, stage F4; built 16 Dec 2026, not yet imported)
 
-Section 10 of `build_first_playable.py`, from `Docs/Art/HazardsEVA_Brief.md` (design calls and colour choices are
-there). Three export sections, each rebuilt alone with the Blender command at the top and `--only Asteroids`,
-`--only HullExterior` or `--only EVA`; import with `import_to_unreal.py --set Asteroids` / `HullExterior` / `EVA`. No new
-palette cell, no new material: lamps on `MI_Palette_Lamp`, the helmet bubble on `M_Windshield_Glass`, everything else on
-`MI_Palette`; the EVA set also makes `MI_Crew_Suit` (Shuttle Orange body for the mannequin). Previews (each with a
-`_Gray` copy): `Renders/15_Asteroids_Radar.png` (the rock lineup in space, close-ups, rock chips, the radar scope with
-sweep and blips and with static, the CREW OUTSIDE lamp off and on), `Renders/16_HullExterior.png` (five hull panel
-states from outside, close-ups of dented / holed / patched / fixed, thruster pods intact and bent, mast with dish and
-torn with the bent dish on its cable, the engine nozzle intact and scorched, the outer hatch shut and open with the
-tether anchor, the rail kit and both decals), `Renders/17_EVA_Airlock_Tools.png` (suited grey-box crew front and back,
-the four player bands, the airlock room, the CYCLE panel in its three states, the plate rack and suit locker, the
-tools, the repair kit locker with one tool out). Grey-box crew, slabs and tables are preview-only, never exported.
+Section 10 of `build_first_playable.py` (`--only AsteroidField`), from `Docs/Art/AsteroidField_Brief.md`. 22 new FBX
+plus a re-export of `SM_FlightDeck_Console` (two new sockets, no geometry change) and `SM_FlightDeck_ThrottleLever`
+(shafts 0.20 -> 0.16 m). Every other FBX and the renders 01-14 in the repo are the previous files (a full build was
+checked against the pre-F4 build: the other 115 FBX are identical in geometry, UVs, slots and sockets). Palette cells
+24-26 appended (`RockDust`, `RockShadow`, `ScopeAmber_Glow` FFA530 glow); cells 0-23 unchanged.
+
+**Review 1 palette fix (17 Dec 2026, must-fix 2):** `RockDust` 9C8E7E -> **7B7063**, `RockShadow` 54493F -> **413830**
+(the old colours at 0.6 x their linear value, so sunlit facets land 150-215 grey at the cabin's exposure). Roughness,
+metal and emissive unchanged; no mesh changed (the rocks' UVs point at the cells). Only the palette was rebuilt, with the
+new `--palette-only` flag (writes the two PNGs and `Palette.csv`, then stops: no FBX, render or .blend):
+`"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python
+Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable --palette-only`. Pixel diff against the pre-fix PNG: exactly cells 24 and 25 changed (256 px each, 9C8E7E -> 7B7063 and
+54493F -> 413830); against git HEAD (pre-F4) cells 24, 25, 26 (all three new in F4); `T_Palette_RMA.png` byte-identical
+to the pre-fix file. The renders 15-17 still show the old rock colours. editor-operator re-imports the two palette
+textures (`--set AsteroidField`); a fallback pair is in the brief if the sunlit facets miss 150-215.
+
+**Review 1 round 2 (17 Dec 2026): the 0.5 x fallback.** In flight the 0.6 x rocks still read too bright (per rock, lit
+side p90 223-245 with 15-44 % of lit pixels above 230; shade side p10 37-131), so per the brief's rule cell 24 `RockDust`
+7B7063 -> **71675B** and cell 25 `RockShadow` 413830 -> **3B332C** (0.5 x the first colours' linear value; the brief's
+floor, nothing lower without art-director). Same `--palette-only` run. Pixel diff against the round 1 PNG: only cells 24
+and 25 changed (256 px each, 7B7063 -> 71675B and 413830 -> 3B332C; in the PNG they are the top row's first two 16 px
+cells, the palette's V runs up), `T_Palette_RMA.png` byte-identical, `Palette.csv` only rows 24 and 25. No mesh changed.
+
+Rebuild: `"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python
+Art/FirstPlayable/build_first_playable.py -- Art/FirstPlayable --only AsteroidField` (exports only section 10's FBX and
+renders 15-17; the console and lever FBX need a full run or `--only FlightDeck`, which also rewrites renders 10/11).
+Radar textures: `python Art/FirstPlayable/build_radar_textures.py`. Sounds: `python Tools/Audio/synth_sfx.py`.
+
+Previews (stand-ins never exported):
+- `Renders/15_AsteroidField.png` (+ `_Gray`): true-size row (common scale), the 3 x 3 at own scale, the same with the
+  Starlight rim stand-in, the six-view silhouette sheet, the distance sheet on Deep Space / Earth Sky / Mars cards at
+  90 deg HFOV, chunks and a frozen `NS_RockShatter`, the three junk meshes tumbling, a spin strip, hazard vs decor.
+- `Renders/16_RadarScope.png` (+ `_Gray`): scope face-on with the sketch's intact and broken discs as the screen, scope
+  3/4, the bar off / ROCK / ROCK + COLLISION + LEFT + LOW, the busy bar close, the knob at NEAR and FAR, the klaxon, the
+  console 3/4 with everything placed.
+- `Renders/17_RadarScope_PilotEye.png` (+ `_Gray`): `PilotEye`, 90 deg HFOV, level and -8 deg, throttle idle / cruise /
+  full; the standing crew eye; the busy bar close-up. Throttle check (printed as `THROTTLE_CHECK`): with 16 cm shafts the
+  lever covers nothing of the scope at idle or cruise; at full it covers the bottom of the disc below the dart line
+  (294 of 1,741 sample points) and none of the dart or anything ahead of it.
+
+### Assets
+
+| Asset | Pivot | Tris (budget) | Collision / sockets |
+| --- | --- | --- | --- |
+| `SM_Asteroid_Small_01..03` | hit sphere centre, r 1.5 m | 28 / 32 / 36 (24-36) | none |
+| `SM_Asteroid_Medium_01..03` | centre, r 4 m | 56 / 64 / 72 (48-72) | none |
+| `SM_Asteroid_Large_01..03` | centre, r 10 m | 112 / 128 / 144 (96-144) | none |
+| `SM_FX_RockChunk`, `_Dark` (mirrored) | centre, 30 cm | 8 each (8-12) | none |
+| `SM_FlightDeck_RadarScope` | recess floor centre, +Z out, +X up the face | 779 (600) | none; slot 0 `MI_Palette`, slot 1 `M_RadarScope` |
+| `SM_FlightDeck_ThreatBar` | front bottom edge centre, deck axes | 142 (500) | 1 UCX; 6 sockets below |
+| `SM_FlightDeck_RockLamp_Off/_On` | lens seat centre, +Z out, +X up | 100 each (120) | none |
+| `SM_FlightDeck_CollisionLamp_Off/_On` | seat centre | 67 each (100) | none |
+| `SM_FlightDeck_ThreatArrow_Off/_On` | seat centre, points local +X | 18 each (40) | none |
+| `SM_FlightDeck_RadarKnobPlate` | plate back centre, +Z out, +X up | 190 (300) | socket `Knob` (1.5 cm left of centre, on the face) |
+| `SM_FlightDeck_RadarKnob` | skirt base centre | 90 (200) | none; FAR = +35 deg about local Z, NEAR = -35 |
+| `SM_FlightDeck_Klaxon` | bracket wall face, +X out of the wall, +Z up | 420 (500) | none |
+
+Rocks: **scale 1 = the hit radius**; every vertex sits at 0.85-1.10 r (printed per rock as `ROCK ...`: min 0.850-0.904,
+mean 0.929-1.002, max 1.07-1.10). Flat-shaded, `RockDust` body with 24.5-26.6 % `RockShadow`; `StationPanel` fracture
+faces on Small_02 (6.3 %), Medium_02 (9.7 %), Large_02 (6.9 %). Seeded per mesh name, so a rebuild is byte-stable.
+
+Threat bar sockets (cm on the face, u = to the pilot's right, v = up the face; +Z out of the face): `Arrow_Left`
+(-14.5, 0, points right), `Lamp_Rock` (-7.5, 0), `Lamp_Collision` (+1.5, 0), `Arrow_High` (+9.5, +1.9, points down),
+`Arrow_Low` (+9.5, -1.9, points up), `Arrow_Right` (+14.5, 0, points left). Each lens is a sibling pair at one pivot:
+show one (`_Off` on `MI_Palette`, `_On` on `MI_Palette_Lamp`).
+
+New console sockets: `ThreatBar` at deck (-0.08, -0.27, 1.06); `RadarKnob` on the hood face at y -0.22, z 0.91, panel
+frame. Every existing console socket is unchanged (checked).
+
+### Materials
+
+- `MI_Palette_Rock` (built by the import script): child of `M_Toon_Master` with the new `RimLight` static switch on,
+  `RimStrength` 0.6, `RimColour` Starlight (1.0, 0.922, 0.686): Fresnel (exponent 3) x strength x colour x
+  EyeAdaptationInverse, added to the emissive. The switch defaults off, so every other instance compiles as before. The
+  hazard rocks use it; decor copies override to `MI_Palette`.
+- `M_RadarScope`: built by hand in the editor (below). The import script assigns it to the scope's slot 1 when
+  `/Game/Art/FirstPlayable/Materials/M_RadarScope` exists, else `MI_Palette` and a NOTE in the report.
+- Radar textures in `Textures/Radar/` (`build_radar_textures.py`): `T_RadarScope_Graticule` 512 (R = rings at 0.2308 and
+  0.4615 UV round (0.5, 0.6923), 2 px, plus 12 edge ticks; G = the own-ship dart, 24 px), `T_RadarScope_Noise` 64 (4 px
+  blocks), `T_RadarScope_Blip` 32, `T_RadarScope_Ring` 32 (4 px stroke), `T_RadarScope_Bracket` 64 (6 px stroke). All
+  sRGB off, no mips, never stream; Nearest on Noise only.
+
+**RT contract (brief 4.3):** 256 x 256 canvas RT, R = phosphor intensity, G = hot marks; the dart at RT pixel (128, 177)
+= UV (0.5, 0.6923); 5.08 m per pixel on FAR, a third on NEAR; `SweepAngle` in turns, clockwise from ahead. The screen
+dome's UVs are planar 0-1: u = the pilot's right, v = up the face (UE texture V 0 = ahead).
+
+### Departures from the brief
+
+- Scope 779 tris against 600: the card text (two lines of baked letters) is most of the overage. The bezel and dome are
+  already at 24 segments.
+- The ROCKS MAY BE CLOSER card is 17 x 4.8 cm at 2 o'clock (cantilevered off the bezel, never over the screen): at
+  1:30 the glare-shield lip hid it from `PilotEye`. Text cap 1.0-1.1 cm.
+- ROCK legend cap 1.7 (2.0 does not fit the 6.6 cm inside the lens) and flat on the lens; FAR / NEAR cap 1.3-1.4.
+- Silhouette test vs the radius rule: with every vertex inside 0.85-1.10 r a silhouette corner sharper than about
+  100 deg is impossible (the outline holds a disc of 0.85 r, a tip reaches 1.10 r at most). Small rocks show 1-3 corners
+  at 115 deg or less per view; Medium_01/_03 up to 2; Medium_02 and the large rocks read as rounded polygons. For
+  art-director: loosen the band (for example 0.75-1.25 r) or drop "two corners under 90 deg".
+- Junk back-face check (brief 3): nothing needed. Ray test (20,000 rays each, every side): Tray and Foil have no
+  see-through faces; on the Tape 2 % of rays reach the inner side through the 1 mm open edge between its two sheets,
+  never through a sheet (sub-pixel; closing it would cost about 180 tris).
+
+### M_RadarScope (editor-operator builds it; there is no headless material-graph authoring here)
+
+`/Game/Art/FirstPlayable/Materials/M_RadarScope`: Material Domain Surface, Blend Mode Opaque, Shading Model **Unlit**,
+two-sided off. Parameters (names must match, the code sets them on a MID):
+
+| Parameter | Node | Default |
+| --- | --- | --- |
+| `ScopeRT` | TextureSampleParameter2D, **Sampler Type Linear Color** | black (`/Engine/EngineResources/Black`) |
+| `Graticule` | TextureSampleParameter2D, Linear Color | `T_RadarScope_Graticule` |
+| `Noise` | TextureSampleParameter2D, Linear Grayscale (Masks) | `T_RadarScope_Noise` |
+| `SweepAngle` | Scalar | 0 (turns, clockwise from ahead) |
+| `SweepCentre` | Vector | (0.5, 0.6923, 0, 0) |
+| `Static` | Scalar | 0 |
+| `Power` | Scalar | 1 |
+| `PhosphorColour` | Vector | (1.0, 0.376, 0.030) = FFA530 linear |
+| `HotColour` | Vector | (1.0, 0.922, 0.686) = Starlight linear |
+| `FaceColour` | Vector | (0.011, 0.011, 0.014) = Ink linear |
+| `Brightness` | Scalar | 1.0 |
+
+Graph (simplest as one Custom node, Output Type CMOT Float 3, inputs `UV` (TexCoord 0), `RT` (ScopeRT RGB), `Grat`
+(Graticule RGB), `Snow` (Noise R, sampled at `UV * 4 + frac(floor(Time * 15) * float2(0.37, 0.71))`), `T` (Time), and
+the scalar/vector parameters; then multiply the output by `Brightness` and by `EyeAdaptationInverse` and plug into
+Emissive Color; Base Color black):
+
+```hlsl
+float2 d = UV - SweepCentre.xy;                       // sweep turns about the dart
+float ang = frac(atan2(d.x, -d.y) / 6.2831853);       // 0 = ahead (up the screen), clockwise
+float behind = frac(SweepAngle - ang) * 360.0;        // degrees behind the sweep line
+float sweep = (behind < 1.5 ? 0.9 : 0.0) + 0.25 * saturate(1.0 - behind / 35.0);
+float rr = length(UV - 0.5) / 0.5;                    // disc centre, for the edge darkening
+float roll = (Static > 0.5 && abs(frac(UV.y - T * 0.5) - 0.5) < 0.025) ? 0.18 : 0.0;
+float I = RT.r + Grat.r * 0.35 + sweep + Static * Snow * step(1.0 - 0.6 * Static, Snow) + roll;   // sparse snow: ~15 % of blocks at Static 0.25, ~60 % at 1.0
+I = saturate(I * (1.0 - 0.35 * rr * rr)) * Power;
+float3 c = I < 0.85 ? lerp(FaceColour, PhosphorColour, I / 0.85)
+                    : lerp(PhosphorColour, HotColour, (I - 0.85) / 0.15 * 0.2);   // amber core: 20 % toward Hot at I = 1
+if (RT.g > 0.5 || Grat.g > 0.5) c = HotColour * Power;
+float ga = atan2(UV.y - 0.5, UV.x - 0.5) * 57.29578;   // glint: thin crescent, upper left (V down: 180-270)
+if (ga < 0.0) ga += 360.0;
+if (ga > 200.0 && ga < 245.0 && abs(rr - 0.93) < 0.03) c += HotColour * 0.12;
+return c;
+```
+
+(Check the glint lands upper left on the placed scope; if it lands elsewhere, change the 200-245 window, not the UVs.)
+
+Review 1 (17 Dec 2026, must-fixes 5 and 6) changed two lines above: the snow term is gated by
+`step(1.0 - 0.6 * Static, Snow)` (Dented is sparse specks with every blip findable, Broken stays busy), and the core lerps
+`* 0.3` toward `HotColour` (was `* 0.6`; fresh blips read amber, white stays the threat colour). Round 2 took the
+brief's fallback: the editor's node now uses **`* 0.2`**, and the block above matches it. Paste the whole block into the
+existing Custom node; nothing else changes.
+Sweep direction, the dart and the `NavScopeTest` pattern are checked in PIE per brief 8.2.
+
+### Import, build and placement (editor-operator, in order)
+
+1. If `MI_Palette_Lamp` does not exist yet, run `--set FlightDeck` first.
+2. Build `M_RadarScope` as above and save it (so the import finds it for slot 1).
+3. Run `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField`.
+   It imports the 22 meshes and re-imports `SM_FlightDeck_Console` and `SM_FlightDeck_ThrottleLever`, the palette
+   textures (cells 24-26), the five radar textures, adds the `RimLight` switch to `M_Toon_Master` if missing, builds
+   `MI_Palette_Rock`, assigns slot 0 of the rocks, slot 1 of the scope and the lamp `_On` meshes, and writes
+   `import_report_AsteroidField.txt`. Check every socket says `scale 100->1` and the ThreatBar has 6 sockets, the
+   console its new `ThreatBar` and `RadarKnob`.
+4. The console code (`AFlightDeckConsole`) mounts the scope at `Slot_Radar` (hiding the blank plate), the bar at
+   `ThreatBar` and the lenses at its sockets by itself once the meshes exist: re-run the construction script (move the
+   console actor 0 and back, or reopen the level) in both levels and check from `PilotEye`.
+5. Place an `ARadarRangeKnob` and set it as the console's `LinkedRangeKnob` (it snaps to `RadarKnob`). Place
+   `SM_FlightDeck_Klaxon` on the nose bulkhead's cabin face at about deck (+0.50, -1.50, 1.75) m, bell toward the cabin,
+   turned 20 deg inward (yaw 160 in deck axes), and set it as `LinkedKlaxonHorn`.
+6. Import the ten `Art/Audio/SFX/SFX_Rock*`, `SFX_Scope*`, `SFX_JunkSplat` waves to `/Game/Audio/SFX` (tick Looping on
+   `SFX_RockKlaxon` and `SFX_ScopeStatic`; attenuation and volumes per `Art/Audio/README.md`).
+7. Build `NS_RockShatter` (brief section 2, user param `User.Chunks` int, `SM_FX_RockChunk` / `_Dark`) and, if time,
+   `NS_FieldDust`. Then aim its chunks with the code's two new user parameters: "NS_RockShatter: aim the chunks" below.
+8. Tests and shots for art-director: brief 8.1 (rock exposure and rim; tune `RimStrength` once), 8.2 (scope readability,
+   `NavScopeTest`, tune `Brightness` once), 8.3 (lamp test on the bar lenses).
+
+### Review 1 round 3: editor steps (editor-operator, 17 Dec 2026)
+
+Round 2 measured the rocks still hot and space brown through the glass, black without it. Three changes, then re-shoot.
+
+1. **Rock cells.** Pull the round 2 palette into the editor: run
+   `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField` (re-imports both
+   palette PNGs, as in round 1), or reimport just `/Game/Art/FirstPlayable/Textures/T_Palette_BaseColor` from
+   `Art/FirstPlayable/Textures/T_Palette_BaseColor.png` (RMA is unchanged) and check sRGB on, Nearest, no mips. Save the
+   texture. Spot check: the texture's cell 24 reads 71675B. Do not save any stale copy of it over the reimport.
+2. **Windshield glass.** Open `/Game/Art/FirstPlayable/Materials/M_Windshield_Glass`, select the Scalar Parameter
+   **`OpacityBase`**, set Default Value **0.0** (from 0.06). `OpacityGlint` stays **0.30**, `GlassColor` unchanged. Apply,
+   save. (If an instance of it is on the mesh instead, set the override there.)
+3. **Deep Space behind the stars.** Run `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/build_starfield_space.py"`.
+   It edits `/Game/Preflight/M_Starfield` (unlit, two-sided; emissive `T_Sky_Stars` x 4, built by
+   `Tools/Tests/preflight/pf_make_assets.py`) without touching the star nodes: a Vector Parameter **`SpaceColour`**
+   (linear **0.0070, 0.0086, 0.0273**, alpha 1 = `#14172E`) x a Scalar Parameter **`SpaceStrength` 1.0** x an
+   **`EyeAdaptationInverse`** node, added to the star term (an Add with the description `DeepSpaceBackground`) and wired to
+   Emissive Color. It saves the material and lists every `*Starfield*` actor in the open level with its slot 0 material:
+   each must be `M_Starfield` (or an instance of it). By hand, the same: in `M_Starfield` add those three nodes, two
+   Multiplies and an Add (A = the existing star Multiply, B = `SpaceColour` x `SpaceStrength` x `EyeAdaptationInverse`),
+   Add -> Emissive Color, apply, save.
+   **Exposure:** the background is exposure-compensated like the lamps and the scope face, so it lands near its swatch
+   whatever auto exposure does. For the record: `FD_CockpitExposure` (`Tools/Tests/flight/f1_ppv.py`) clamps the deck to
+   EV100 -2 .. -1 where it is placed; the docs' in-flight reading is near EV100 -4. Expected on screen through the centre
+   pane (glass on): about (8-12, 10-16, 30-40), grey 13-22, blue highest (from the scope's Ink face: linear 0.011 lands
+   16-25 grey; Deep Space is 0.87 x Ink's luminance).
+   **One tuning value**, `SpaceStrength`: grey under 10 -> 1.5; over 35 -> 0.7. Never change `SpaceColour`.
+   **Never re-run `pf_make_assets.py` on its own afterwards:** it deletes all of `M_Starfield`'s nodes and rebuilds the
+   black version. If it is re-run, run `build_starfield_space.py` after it.
+4. **Re-shoot** (client at `PilotEye`, field core, colour and grey; the glass shown): F2_collision, L1_core, C1_bar_b,
+   C2_dented, C2_broken, F2_pa_subtitle, plus
+   - empty space through the centre pane (`Tools/Tests/flight/f4r2_space.py` with glass shown and hidden): pass = blue
+     highest, grey 10-35, and the two readings within about 5 grey of each other (the glass adds no veil);
+   - rocks (`f4r2_rocks.py`): sunlit `RockDust` 150-215 with none above 230, shade facets 60-120. This is the brief's
+     floor (0.5 x): if the lit side is still above 215, report, do not go darker; art-director then calls a flight-phase
+     sun or exposure instead;
+   - then the rim (brief must-fix 3, `RimStrength` 0.6 first) and the blip core (`* 0.2`: R at least 200, G 140-185,
+     B at most 110).
+   If a veil is still there with `OpacityBase` 0.0 (space with glass more than 5 grey above space without), the lit
+   body's specular is leaking: report it, don't change other glass values.
+
+### NS_RockShatter: aim the chunks (Review 1; editor-operator)
+
+What the code does (`AAsteroidFieldActor::PlayShatter`): spawns `NS_RockShatter` at the touch point with rotation
+`HitNormal.Rotation()` (so the component's +X is the hit normal) and scale = the rock's DrawScale clamped 0.05-1, then
+sets `User.Chunks` (12 shatter, 4 chip), **`User.HitNormal`** (world unit vector, hull -> rock, i.e. out of the hull) and
+**`User.RockVelocity`** (world cm/s, the rock's velocity relative to the ship before the hit). The built system (from
+`Tools/Tests/fx/f4_rockshatter.py`) ignores the last two: its `Chunks` emitter flies out in a 3-12 m/s sphere. Brief
+section 2 wants: 3-12 m/s in a **70 degree cone** (35 degrees either side of the normal) away from the hull, **plus 30 %
+of the rock's relative velocity**. Only the `Chunks` emitter changes; `Dust` and `Flash` stay as built.
+
+Stock modules only. In 5.8 the old "Add Velocity in Cone" module is hidden from the library (deprecated); use **Add
+Velocity** (`/Niagara/Modules/Spawn/Velocity/AddVelocity`, the combined Linear / In Cone / From Point module) twice.
+
+1. **User parameters** (system User Parameters panel): add `HitNormal`, type **Vector** (Vector3f, not Position),
+   default **(1, 0, 0)**; add `RockVelocity`, type **Vector**, default **(0, 0, 0)**. Names exact: the code sets
+   `User.HitNormal` / `User.RockVelocity` with `SetVariableVec3`. `User.Chunks` stays.
+2. **`Chunks` > Particle Spawn > the Set Parameters module:** delete the `Particles.Velocity` entry (the random sphere).
+   Keep `Particles.MeshIndex`, `ChunkS`, `ChipAxis`, `ChipRate`. Nothing else in the stack sets velocity.
+3. **Add Velocity #1, the cone** (Particle Spawn, below Set Parameters):
+   - `Velocity Mode` = **In Cone**
+   - `Coordinate Space` = **World** (the axis is a world vector; the module turns it into the emitter's local space)
+   - `Cone Axis` = link **`User.HitNormal`**
+   - `Cone Angle Mode` (if shown) = **Degrees**; `Cone Angle` = **70**; `Inner Cone Angle` = **0**
+   - `Distribution Along Cone Axis` = **0** (even spread over the cone)
+   - `Velocity Speed` = dynamic input **Random Range Float**, Minimum **300**, Maximum **1200** (cm/s)
+   - `Use Cone Falloff` (speed falloff from the axis) = **off**; `Velocity Speed Scale` = **1.0**
+4. **Add Velocity #2, the rock's carry** (Particle Spawn, below #1):
+   - `Velocity Mode` = **Linear**; `Coordinate Space` = **World**
+   - `Velocity` = dynamic input **Multiply Vector By Float**: Vector = link **`User.RockVelocity`**, Float = **0.3**
+   - `Velocity Speed Scale` = **1.0**
+5. **`Chunks` emitter properties:** keep **Local Space on** (the component scale shrinks the burst with DrawScale, as
+   built) and CPU. Fixed Bounds **-15000..15000** on all axes (was +-1500): 30 % of a 120 m/s pass is 36 m/s, so a chunk
+   travels up to about 120 m in its 2.5 s and a 15 m box would cull the burst while chunks are still on screen. Cap stays
+   12, `Dust` / `Flash` bounds stay +-1500. `SolveForcesAndVelocity` in Particle Update stays (it integrates the velocity).
+6. Compile, poll `GetSystemCompileState` until not compiling and not stale, then save (Gotchas: never save mid-compile).
+
+Scripted (NiagaraToolsets, `f3_fx_lib.py` helpers): `module(em, PS, '/Niagara/Modules/Spawn/Velocity/AddVelocity')`
+twice; set `Velocity Mode` with `enum_in` (enum `/Niagara/Enums/Utility/ENiagara_VelocityMode`, Linear / In Cone / From
+Point); `Coordinate Space` with `enum_in` on `/Niagara/Enums/ENiagaraCoordinateSpace` (Simulation / Local / World); the
+links and the random speed as HLSL inputs with `hl`: `User.HitNormal`, `lerp(300.0, 1200.0, rand(1.0))`,
+`User.RockVelocity * 0.3`. Read the real input and enumerator names from the stack first (`stacks()` /
+`GetEmitterTopology`): the names above are the module's display names.
+
+**Checks**
+- a. **Cone width** (Niagara editor preview: identity transform, so the default `HitNormal` (1, 0, 0) = preview +X).
+  Fire the system five times and view it from the side (down -Y): every chunk path within about 35-40 degrees of +X,
+  none behind the spawn point. If the outermost paths are near 70 degrees off the axis, this version reads `Cone Angle`
+  as the half angle: set it to **35**. Report which.
+- b. **Carry:** set the `RockVelocity` default to (0, 3000, 0) for a moment: the whole burst drifts +Y at about 9 m/s on
+  top of the cone. Put it back to (0, 0, 0) before saving.
+- c. **In PIE through the game's code** (Python-spawned systems never activate in PIE, see Gotchas), 2 players: a small
+  rock shattering and a medium one chipping. Chunks leave the hull outward round the contact normal and drift with the
+  rock's motion, on host and client alike (cosmetic: each machine rolls its own chunks, only the direction must agree).
+- d. **Head-on hits (watch for this):** `RockVelocity` mostly points **into** the hull (rock -> ship), so on a head-on hit
+  30 % of it (for example 36 m/s inward) beats the 3-12 m/s cone and the chunks fly into the ship; particles have no
+  collision, so they can show inside the cabin. If any chunk is seen inside the cabin or through a porthole from inside,
+  set #4's `Velocity` to this expression instead of the multiply (a stock "New Expression" input) and tell art-director,
+  since it departs from the brief's wording: it keeps the sliding part of the rock's velocity and drops the part that
+  points into the hull.
+  `0.3 * (User.RockVelocity - min(dot(User.RockVelocity, User.HitNormal), 0.0) * User.HitNormal)`
+
+## Inside repairs (milestone 4F, stage F5; built 17 Dec 2026, not yet imported)
+
+Brief: `Docs/Art/InsideRepairs_Brief.md` (sketch `Docs/Art/InsideRepairs_Sketch.png`), `Docs/ArtStyle.md` "Repairs (F5)",
+spec `Docs/ShipFlightDamage_Plan.md` "F5 spec: inside repairs". Section 11 of `build_first_playable.py`
+(`SECTION = 'InsideRepairs'`); the F3 meshes the brief changed are built in section 9 with the shared `patch_plate()`
+and exported with `--only DamageZones`. Every Must and Should item is built; the Coulds (`SM_FX_Paper`,
+`SM_Zone_ZapCard`, `SM_Cabin_OxygenBag`, `NS_PaperBits`) are not.
+
+Rebuild (headless Blender, the scratch-folder method in `Docs/Gotchas.md`: copy back only the files below):
+```
+blender -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <scratch> --only InsideRepairs
+blender -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <scratch> --only DamageZones
+python Art/FirstPlayable/build_repair_textures.py            # Textures/Icons/T_UI_FoamSplat.png
+python Tools/Audio/synth_sfx.py LeakHiss ... LostOverboard   # the 36 F5 rows (Art/Audio/README.md)
+```
+(`<scratch>` needs `Textures/Palette.csv`.) `--only InsideRepairs` writes the 35 FBX below and renders 18 and 19;
+`--only DamageZones` writes the eight re-built zone FBX (and renders 12-14, which show the new `_Patched`).
+
+Renders: `Renders/18_InsideRepairs.png` (26 tiles: the locker full and empty, its nose end, the brackets, the poster, the
+tools at 3/4 and side-on, the tape siblings and dial needles, the silhouette sheet, the bay row of plate / bead / taped
+states, the swap pair, the flap at rest and lifted, a weld arc and the weld done, tape peel, the draft, edge whistle, the
+tie-down popped and bolted, the foam bench, the zap, the lens bench, a put-out fire with steam and splats, the windshield
+taped / patched), `Renders/19_InsideRepairs_InHand.png` (2 x 3 first-person shots at 90 deg HFOV with the crosshair:
+plate held, welder near and at the end of its cable, tape, wrench, extinguisher on a fire). `_Gray` copies of both.
+
+### Assets (tris against the brief's budget; all FBX in metres, +Z up)
+
+| Mesh | What | Tris (budget) | Collision |
+| --- | --- | --- | --- |
+| SM_Tool_PatchPlate | The standard F5 plate: slate 60 x 60 x 1.2, stencil, four chrome magnet pucks, two Hi-Vis bar handles | 581 (600) | 1 UCX box 60 x 60 x 2.7 (X 0-2.7), handles left out |
+| SM_Tool_PatchPlate_Bead_01..12 | One weld-bead run each (the `_Patched` bead, same lumps), pivot = the plate's pivot | 15 each (60) | none |
+| SM_Tool_Welder | "Spark-O-Matic Jr.": Hi-Vis grip, teal body, orange stripe, CABLE dial, gooseneck, stencil | 1,193 (1,200) | 2 UCX: body + grip, gooseneck |
+| SM_Tool_Welder_Needle | Dial needle | 30 (30) | none |
+| SM_Tool_WelderCable | 1 m orange cable segment (8 sides, an Ink band at 50 cm), +X along | 48 (50 / m) | none |
+| SM_Tool_TapeRoll / _Low / _Empty | Gibby-Grip roll: tape r 7 / 5.5 / core only, Hi-Vis core, badge, tail | 326 (400) / 326 (350) / 104 (150) | 1 UCX 12-sided cylinder each (its own radius) x 5 |
+| SM_Tool_Wrench | Chrome wrench, Hi-Vis grip, IF FOUND / RETURN TO GIBBY tag | 489 (500) | 2 UCX: shank + grip, jaw head |
+| SM_Tool_Extinguisher | Orange can, FIRE label, horn, gauge, Hi-Vis handle and lever | 1,359 (1,400) | 3 UCX: 12-sided can, valve head + handle box, 8-point horn hull |
+| SM_Tool_Extinguisher_Needle | Gauge needle | 30 (30) | none |
+| SM_Tool_ExtinguisherBracket | Back plate with the can's halo, foot cup, C-band, FIRE EXTINGUISHER sign | 657 (700) | 1 UCX box round the back plate (sign none) |
+| SM_RepairLocker | The shadow board round the hold porthole: header, plate rack and tray, hooks, halos, outlet | 2,340 (2,500) | 2 UCX: board slab 180 x 4 x 133, tray floor 74 x 22 x 1.5 |
+| SM_RepairLocker_Reel | Cable reel (Ink knob) | 278 (300) | none |
+| SM_Zone_TapeFlap | The loose tape end (6 x 8, two-sided), pivot on its hinge line | 12 (12) | none |
+| SM_Zone_Windshield_Taped | Windshield tape hash over the shattered hole, `Flap` socket | 376 (600) | none |
+| SM_FX_TapeStrip | Curled tape strip for `NS_TapePeel` | 12 (4-24) | none |
+| SM_Zone_TieDown_Bolted | Splice plate and three hex bolts over the popped rail | 148 (300) | none |
+| SM_HullBoard_Lens_HoleHeld | The `_Hole` triangle with an Ink tape bar instead of the "!" (`MI_Palette_Lamp`) | 55 (120) | none |
+| SM_FX_Puff_Foam / _FoamBlue | Starlight / EarthSky puff (lit `MI_Palette`) | 20 / 20 (4-24) | none |
+| SM_FX_Bolt | Zigzag bolt, Starlight glow with an Ink copy behind (`MI_Palette_Lamp`) | 24 (24) | none |
+| SM_Decal_FoamSplat_Floor | Lumpy foam blob 60 x 40, 2 mm proud | 55 (80) | none |
+| SM_Poster_PatchItUp | HOLE? NO PROBLEM! poster, 50 x 70 | **1,149 (800): over** | none |
+
+Re-built F3 meshes (`--only DamageZones`): `SM_Zone_WallPanel_Intact` 346, `_Dented` 382, `_Holed` 645 (all gained
+`PatchSeat`), `_Patched` 999 (1,100; no tape now), `_Riveted` 1,245 (1,300; no pucks), `_Taped` 691 (700; flap cut short,
+`Flap` socket), `SM_Zone_Windshield_Shattered` 366 (800; `PatchSeat`), `SM_Zone_Windshield_Patched` 821 (1,300).
+
+**Over budget: `SM_Poster_PatchItUp`, 1,149 against 800.** The lettering alone is 837 tris (the small line 484):
+`bm_text` triangles do not shrink when the text is scaled to fit. Every word in the brief is kept; to reach 800,
+drop the small line TEMPORARY REPAIRS. PERMANENT SMILES. GOPHER SPACELINES. (art-director's call).
+
+Busy cabin (locker + reel, two brackets with cans, all tools, plate + 12 beads, 9 m of cable, two `_Patched` zones, the
+poster): about 13,100 tris (15,000), effects not counted.
+
+### Pivots, sockets and physics (cm, Blender axes; in Unreal flip Y; `import_to_unreal.py` resets the scale and roll)
+
+Every tool's pivot is where the hand holds, +X the working direction, +Z up. Masses are the spec's (physics-netcode sets
+them as overrides); CCD on anything thinner than 4 cm.
+
+| Mesh | Pivot | Sockets | Mass, CoM, CCD | Bounding radius (measured) |
+| --- | --- | --- | --- | --- |
+| PatchPlate | The seat point: back centre, the pucks' contact plane; +X out of the front | Grip_L / Grip_R (4.2, -+25, 0); Bead_01..12 (leading end of each run, +X out; Bead_01 at (0.9, -11.4, -30.6)) | 4 kg, centre, CCD on | 40.7: plugs |
+| Welder | Grip centre, +X along the torch | Tip (29.1, 0, 6.1), +X along the torch (25 deg down); CablePoint (-16, 0, 11), +X out of the back; Needle (4, 0, 17.6), +Z out of the dial face (tilted 30 deg back) | 3 kg, CoM in the body | 24.4: plugs |
+| TapeRoll / _Low / _Empty | Roll centre, +X along the axis (badge side) | none | 0.5 kg | 10.7 / 9.1 / 7.2: goes out a hole |
+| Wrench | Grip centre, +X to the open jaw, lying flat, +Z out of the face | Jaw (17.4, 1, 0); Lanyard (-14.1, 0, 0) | 1 kg, CCD on | 17.6: goes out a hole (under 18) |
+| Extinguisher | Carry-handle grip, +X = the jet | Nozzle (29, 0, -10.6), +X along the jet; Gauge (-7.2, 0, -6.5), +Z out of the face (45 deg up) | 6 kg, CoM about z -28 (low in the can) | 32.1: plugs |
+| ExtinguisherBracket | Wall face at floor level, wall frame (+X along the ship, +Y into the cabin) | Home_Extinguisher (0, 13, 75), the can's grip pivot, +X along the wall | static | - |
+| RepairLocker | Wall face at floor level on the porthole axis, wall frame | Home_Plate_1/2/3 (0, 17.6 / 12.8 / 8.0, 42.2), plates leaning back 6 deg; Home_Welder (70, 11, 104), +X to the aft end; Home_Wrench (-52, 6.6, 117.2), +X up; Home_Tape (-74, 7.7, 122); CableOutlet (79, 5.2, 74), +X out of the board (the `UHoseTetherComponent` anchor, 900 cm, axis X, `SM_Tool_WelderCable`); Reel (60, 4, 38) | static; every tool at home is 1 cm clear of both boxes | - |
+| WallPanel_* | as F3 | `PatchSeat` (0, 13.1, 179.4): the `Hole` point, +X out of the panel, turned 4 deg about +X (the plate's seated pose: the prop's pivot goes exactly here) | - | - |
+| WallPanel_Taped | as F3 | `Flap` (-21, 13.9, 172.9): the hinge of `SM_Zone_TapeFlap`; rest = the socket, lift by rotating about the socket's +Y (render 18: -20 deg rest, -55 deg in the 50 s flutter) | - | - |
+| Windshield_Shattered / _Patched / _Taped | deck (bulkhead `Glass` socket) | `PatchSeat` (-0.3, -90, 150), +X toward the cabin, turned 4 deg; `_Taped` also `Flap` (-0.6, -90.3, 154) | - | - |
+
+Siblings swap at one pivot: the tape roll `_Low` at 1 use left and `_Empty` at 0; the welder needle at
+`135 - 270 x slack` (UE yaw `-135 + 270 x slack`, Gotchas), the extinguisher needle at `charge / 12`; bead run n shows at
+weld n / 12.
+
+### State map additions (gameplay-coder)
+
+| Zone state | Wall zones | Nose |
+| --- | --- | --- |
+| Holed, a plate seated (square or crooked), not welded | `_Holed` + the plate prop at `PatchSeat` (crooked = +4..12 deg about its +X) + `NS_Hiss` `User.Mode` 2 | `_Shattered` + plate prop |
+| Welding | + bead runs 1..n at the plate's pivot, `NS_WeldArc` at `Bead_n` | same |
+| Welded (100 %) | square the plate (0.12 s), `NS_WeldDone`, hide prop and beads, show `_Patched` | `_Patched` |
+| Taped (0-50 s / 50-60 s) | `_Taped` + `SM_Zone_TapeFlap` at `Flap` (rest / flutter, `NS_Hiss` Mode 2 after 50 s) | `_Shattered` + `Windshield_Taped` + flap |
+| Tape fails | `NS_TapePeel` at `Hole`, back to `_Holed` | scale 0.7 |
+| Rail popped / bolted back | `SM_Zone_TieDown_Popped` / `SM_Zone_TieDown_Bolted` (for the rest of the mission) | - |
+| Board lens | `_Hole` blinking while leaking; `_HoleHeld` steady when taped, plugged, corked or a plate seated before the weld ends | |
+
+### Departures from the brief
+
+1. Locker board top at z 1.43, not 1.40: the porthole cut needs a 3 cm bridge over it.
+2. The plate tray is 4 cm deeper than drawn (y 4-26) so three leaning plates clear the board, and its UCX is the floor
+   only (a box round the whole tray would hold a plate inside it on unlock).
+3. Four thin chrome divider rods (r 0.45, 5 tall), not three, sitting in the 13 mm gaps between the plates.
+4. The welder hangs 11 cm off the board on longer J-hook arms than drawn (every tool at home 1 cm clear of the UCX).
+5. Extinguisher can z -44..-15 (7 cm shorter than the brief's -46..-8) so the fingers fit under the carry bar; the same
+   overall height. Its UCX follow the built can.
+6. Patch plate: pucks 8-sided, handle bars 8-sided with no bevel, posts square, stencil at text resolution 1, to meet
+   600 with the shared function (the same in `_Patched`, `_Riveted` and the windshield patch). `_Riveted` drops the
+   magnet pucks (riveted from outside; it was 1,341 against 1,300 with them).
+7. The windshield plate spans the right pane from the mullion to the outer frame, its edges tucked into the mullion and
+   the reveal (the brief's call 9 plate, placed where the right pane allows).
+8. The poster's small line runs as one line, and the poster is over budget (above).
+9. The AFT extinguisher at y about -565, the welder outlet at the locker's nose end, and the locker's two collision boxes
+   follow the brief (its "Clashes" 4 and 7), not the plan.
+
+### Niagara systems (editor-operator builds them; there is no headless Niagara authoring)
+
+Folder `/Game/Art/FirstPlayable/FX/`, the F3 conventions ("Damage zones" > Niagara systems: CPU, fixed bounds, no
+lights, mesh renderers with the meshes' own materials, Scalability Low halves the rates, socket +X = out of the
+surface). Full numbers in the brief's sections 3, 4, 6, 7 and 9; the short form:
+
+1. **NS_WeldArc** (bounds +-150; at `Bead_n`, or the welder's `Tip` with `User.Shower` = 1). `Core`: one `SM_FX_Spark`
+   scale 4, camera-facing, random roll every frame, scale jitter +-20 % (never off and on). `Sparks`: `SM_FX_Spark` /
+   `_Orange` 50/50, 25 per s, 150-350 cm/s in a 70 deg cone round +X, gravity -980, life 0.3-0.5, scale 1.5 to 0, max 16.
+   `Fume`: `SM_FX_Puff` 3 per s, r 2 to 8, rising 40 cm/s, life 1, max 4. `User.Shower` (bool/float): no core, sparks
+   40 per s. Optional light off. Cap 22.
+2. **NS_WeldDone** (one shot at the plate centre; bounds +-150). `Ring`: 10 `SM_FX_Puff_Light` round the edge (r 30),
+   out at 80 cm/s, scale 0.5 to 1.5 to 0 over 0.5 s. `Flash`: one `SM_FX_Spark` scale 8, 0.08 s. `Sparks`: 12 (50/50).
+3. **NS_TapePeel** (one shot at `Hole`; bounds +-100; Local Space on). `Strips`: 5 `SM_FX_TapeStrip` from a ring r 15,
+   100-180 cm/s out (+X) and sideways, spin 180-360 deg/s; after 0.25 s Point Attraction to the origin (strength about
+   1,200); kill within 8 cm of the origin or at 1.2 s; scale 1 to 0.6. `Puffs`: 2 `SM_FX_Puff_Light`. Component scale
+   0.7 on the windshield.
+4. **NS_FoamJet** (at `Nozzle` while spraying; bounds +-400; user float `User.Pressure` 0-1). `Foam`: two emitters,
+   `SM_FX_Puff_Foam` (60 %) and `SM_FX_Puff_FoamBlue` (40 %), 40 per s x Pressure together, 550-700 cm/s x Pressure along
+   +X in a 20 deg cone, Drag 2.0, gravity -150, scale 0.15 to 1.0 over the first 60 % of life and to 0 over the last
+   15 %, life 0.55-0.7, spin 90 deg/s, max 30. `Core`: `SM_FX_Streak` 15 per s at 700 cm/s, life 0.12, velocity-aligned,
+   scale 1.2, max 3.
+5. **NS_Steam** (one shot at the fire's `Fire` socket, world up; bounds +-200). 12 puffs (70 % `SM_FX_Puff_Foam`, 30 %
+   `SM_FX_Puff_Light`), rising 90-140 cm/s, spreading 30 cm/s, scale 0.3 to 2.0 to 0 over 1.2-1.6 s, spinning.
+6. **NS_Fire_Small: add `User.Size`** (float, default 1.0): multiply every flame emitter's spawn rate and mesh scale,
+   and the smoke's spawn height, by it. Code uses 0.75 / 1.0 / 1.3, foam brings it down to 0.3.
+7. **NS_Zap** (one shot at the box's `Sparks`; bounds +-200; user vector `User.Target`, world space). `Flash`: one
+   `SM_FX_Spark` scale 10, 0.1 s, once. `Bolts`: 8 `SM_FX_Bolt` at random points along the first 60 % of the line
+   socket -> Target, random roll, scale 1-1.6, life 0.15-0.25, no motion. `Sparks`: 16 (50/50) out of +X at 200-450 cm/s,
+   gravity. `Smoke`: 3 `SM_FX_Puff` rising. Starlight only, never blue.
+8. **NS_SmackPuff** (Should; one shot at the box's `Smoke`): 4 `SM_FX_Puff_Light` at 60 cm/s, life 0.5.
+9. **NS_ZapFrizz** (Should; attached to the zapped player's head for 3 s, owner-no-see): 3 `SM_FX_Bolt` at scale 0.4
+   popping round the helmet, 3 per s, life 0.25.
+10. **NS_Draft** (at `Hole` while leaking; bounds +-500; user float `User.Burst`). `Streaks` (`SM_FX_Streak`) and
+    `Streaks_Ink` (`SM_FX_Streak_Ink`): 6 per s each, born on a shell r 150-450 in a 70 deg cone round +X, Add Velocity
+    from Point (negative) 150-250 cm/s toward the origin, velocity-aligned, mesh scale (1, 2, 2), scale 0 to 1 over the
+    first 20 % of life; kill within 60 cm of the origin or at 2.5 s; max 8 each. `User.Burst` = 1: spawn x3, speed x2.
+11. **NS_Hiss: add `User.Mode`** (int, default 1): 1 = as now; 2 = only a new emitter `EdgeWhistle` (4 + 4 two-tone
+    streaks per s on a ring r 38-42 round the socket axis, 8 cm out, inward at 120 cm/s, life 0.12, scale 0.6, max 8);
+    0 = off.
+
+Budget check (brief 14.2): worst case on screen under 250 particles and 4,000 particle tris.
+
+### Import, build and placement (editor-operator, in order)
+
+1. In the open editor (Python console):
+   `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set InsideRepairs`
+   It imports the 35 new meshes, re-imports the eight F3 zone meshes in place, imports `T_UI_FoamSplat`, sets
+   `MI_Palette_Lamp` on `SM_FX_Bolt` and `SM_HullBoard_Lens_HoleHeld`, and checks "Used with Niagara Mesh Particles" on
+   `M_Toon_Master`. Read `import_report_InsideRepairs.txt`: 43 meshes, the sockets above with scale 1, collision prims
+   PatchPlate 1, Welder 2, TapeRoll x 3 1 each, Wrench 2, Extinguisher 3, Bracket 1, Locker 2.
+2. Import the 36 new WAVs from `Art/Audio/SFX` to `/Game/Audio/SFX` (Looping on the loops; attenuation and volume in
+   `Art/Audio/README.md`).
+3. Build the Niagara systems above.
+4. Place (both levels): the locker at world (+200, -900, 35), yaw -90 on the starboard wall (check the board faces into
+   the cabin and the outlet is at the nose end: the cable must reach the windshield hole within 8 m); the AFT bracket on
+   the starboard wall at about y -565 and the FORE bracket on the port wall at about y -1365, each 5 cm clear of porthole
+   rings, ribs and buttons; the poster on the starboard wall at about y -765, bottom at z 70.
+5. Run the in-game checks in the brief's 14.2 with colour and grey shots for art-director.
+
+## Outside hull damage, EVA and the airlock (milestone 4F, stage F6; built 17 Dec 2026, not yet imported)
+
+Section 12 of `build_first_playable.py`, from `Docs/Art/HazardsEVA_Brief.md` (design calls and colour choices are
+there). Two export sections, each rebuilt alone with the Blender command at the top and `--only HullExterior` or
+`--only EVA`; import with `import_to_unreal.py --set HullExterior` / `--set EVA`. The asteroids, radar scope and inside
+repair tools (wrench, welder, patch plate, extinguisher, tape, locker) are sections 10 and 11; this set reuses them. No
+new palette cell, no new material: lamps on `MI_Palette_Lamp`, the helmet bubble on `M_Windshield_Glass`, everything
+else on `MI_Palette`; the EVA set also makes `MI_Crew_Suit` (Shuttle Orange body for the mannequin). Previews (each with
+a `_Gray` copy): `Renders/16_HullExterior.png` (five hull panel states from outside, close-ups of dented / holed /
+patched / fixed, thruster pods intact and bent, mast with dish and torn with the bent dish on its cable, the engine
+nozzle intact and scorched, the outer hatch shut and open with the tether anchor, the rail kit and both decals),
+`Renders/17_EVA_Airlock_Tools.png` (suited grey-box crew front and back, the four player bands, the airlock room, the
+CYCLE panel in its three states, the plate rack and suit locker, the outside tools, the CREW OUTSIDE lamp off and on).
+Grey-box crew, slabs and tables are preview-only, never exported.
 
 **Placement (editor-operator):**
-- **Radar:** `SM_FlightDeck_RadarScope` at console `Slot_Radar` (remove the blank plate there; no scale). Sweep, blips and
-  static attach at the scope's `Screen` socket: a blip at range fraction f and bearing b (0 = ahead, + = right) goes at
-  Screen-relative (0.112 f cos b, -0.112 f sin b, 0). Sweep yaw = -360 t / 2.5 s. Static replaces sweep and blips while
-  the Antenna zone is Broken.
-- **CREW OUTSIDE:** plate at console `Spare_1`, the `_Off` / `_On` lens pair at the plate's `Lens` socket.
+- **CREW OUTSIDE:** plate at console `Spare_1`, the `_Off` / `_On` lens pair at the plate's `Lens` socket. On while any
+  crew member is outside the airlock.
 - **Outer hull panels:** at the same pivot as the zone's inside panel (`DamageZones` placement table), one sibling per
   state: Intact, Dented, Holed, Patched, Fixed. During the rivet job put `SM_Tool_HullPlate` at `PlateSnap` and one
   `SM_Tool_Rivet` per finished rivet at `Rivet_1..4`; swap to `_Fixed` when all four are in. They float on the current
@@ -558,89 +1016,69 @@ tools, the repair kit locker with one tool out). Grey-box crew, slabs and tables
 - **Suit pieces on the mannequin (NoCollision):** helmet + bubble + the player's band on the head (pivot = neck-ring
   centre, tune once by eye), backpack and chest box on `spine_05`, belt on `pelvis`, a lanyard from a belt
   `ToolClip_*` socket to the tool's `Lanyard` socket.
-- **Tools:** pivot at the grip (hand socket), +X toward the working end. Tank, extinguisher and tape roll (they can
-  roll) have convex UCX and a `Grip` socket. Masses from the plan: patch plate 4 kg, welder + tank 3 kg, wrench 1 kg,
-  extinguisher 6 kg, mallet 2 kg, pry bar 3 kg, scraper 1 kg, hull plate 6 kg, dish 10 kg.
+- **Outside tools:** pivot at the grip (hand socket), +X toward the working end. Masses from the plan: mallet 2 kg, pry
+  bar 3 kg, scraper 1 kg, hull plate 6 kg, dish 10 kg. The wrench, welder and patch plate are section 11's.
 
 Asset list (tris and collision from the export log; full notes on each `Asset(...)` in the script):
 
 | Asset | Tris | UCX | Sockets |
 | --- | --- | --- | --- |
-| SM_Asteroid_Large_A | 80 | 1 | - |
-| SM_Asteroid_Large_B | 80 | 1 | - |
-| SM_Asteroid_Medium_A | 80 | 1 | - |
-| SM_Asteroid_Medium_B | 80 | 1 | - |
-| SM_Asteroid_Small_A | 20 | 1 | - |
-| SM_Asteroid_Small_B | 20 | 1 | - |
-| SM_Asteroid_Pebble | 20 | 1 | - |
-| SM_FX_RockChip | 4 | 0 | - |
-| SM_FlightDeck_RadarScope | 872 | 0 | Screen |
-| SM_FlightDeck_RadarSweep | 36 | 0 | - |
-| SM_FlightDeck_RadarBlip | 64 | 0 | - |
-| SM_FlightDeck_RadarStatic | 454 | 0 | - |
-| SM_FlightDeck_CrewOutsidePlate | 446 | 0 | Lens |
-| SM_FlightDeck_CrewOutsideLamp_Off | 230 | 0 | - |
-| SM_FlightDeck_CrewOutsideLamp_On | 230 | 0 | - |
-| SM_HullExt_Panel_Intact | 1,255 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
-| SM_HullExt_Panel_Dented | 1,333 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
-| SM_HullExt_Panel_Holed | 1,456 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
-| SM_HullExt_Panel_Patched | 1,606 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
-| SM_HullExt_Panel_Fixed | 2,087 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
-| SM_HullExt_Decal_Scorch | 264 | 0 | - |
-| SM_HullExt_Decal_Dent | 100 | 0 | - |
-| SM_HullExt_ThrusterPod_Intact | 982 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
-| SM_HullExt_ThrusterPod_Bent | 1,028 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
-| SM_HullExt_AntennaMast | 684 | 1 | Dish, Cable |
-| SM_HullExt_AntennaMast_Torn | 80 | 0 | - |
-| SM_HullExt_AntennaDish | 1,784 | 1 | Grip_L, Grip_R, Plug, Cable |
-| SM_HullExt_AntennaDish_Bent | 1,704 | 1 | Grip_L, Grip_R, Plug, Cable |
-| SM_HullExt_EngineNozzle_Intact | 1,798 | 1 | Exhaust |
-| SM_HullExt_EngineNozzle_Scorched | 2,176 | 1 | Exhaust |
-| SM_EVA_GrabRail_Straight | 848 | 1 | Snap_A, Snap_B |
-| SM_EVA_GrabRail_Corner90 | 860 | 2 | Snap_A, Snap_B |
-| SM_EVA_GrabRail_Tee | 1,296 | 2 | Snap_A, Snap_B, Snap_C |
-| SM_Airlock_HatchWheel | 1,156 | 0 | - |
-| SM_Airlock_OuterHatchFrame | 1,552 | 4 | Hinge, TetherAnchor |
-| SM_Airlock_OuterHatchLeaf | 968 | 1 | Wheel_Out, Wheel_In |
-| SM_EVA_Helmet | 1,284 | 0 | - |
-| SM_EVA_HelmetBubble | 276 | 0 | - |
-| SM_EVA_HelmetBand_1 | 200 | 0 | - |
-| SM_EVA_HelmetBand_2 | 208 | 0 | - |
-| SM_EVA_HelmetBand_3 | 216 | 0 | - |
-| SM_EVA_HelmetBand_4 | 224 | 0 | - |
-| SM_EVA_Backpack | 1,975 | 0 | Puff_1, Puff_2, Puff_3, Puff_4, Tether |
-| SM_EVA_ChestBox | 882 | 0 | - |
-| SM_EVA_Belt | 1,000 | 0 | ToolClip_L, ToolClip_R, ToolClip_Back |
-| SM_EVA_ToolLanyard | 726 | 0 | Belt, Tool |
-| SM_EVA_TetherSegment | 112 | 0 | - |
-| SM_EVA_TetherClip | 236 | 0 | Hook |
-| SM_Airlock_TetherAnchor | 604 | 1 | Clip |
-| SM_Airlock_InnerDoorFrame | 882 | 3 | Leaf |
-| SM_Airlock_InnerDoorLeaf | 708 | 1 | Wheel_Cabin, Wheel_Lock |
-| SM_Airlock_CyclePanel | 1,390 | 0 | Lamp_Sealed, Lamp_Cycling, Lamp_Open, CycleButton |
-| SM_Airlock_Lamp_Sealed_Off | 102 | 0 | - |
-| SM_Airlock_Lamp_Sealed_On | 102 | 0 | - |
-| SM_Airlock_Lamp_Cycling_Off | 42 | 0 | - |
-| SM_Airlock_Lamp_Cycling_On | 42 | 0 | - |
-| SM_Airlock_Lamp_Open_Off | 67 | 0 | - |
-| SM_Airlock_Lamp_Open_On | 67 | 0 | - |
-| SM_Airlock_TetherReel | 330 | 1 | Drum, LineOut |
-| SM_Airlock_TetherReelDrum | 1,048 | 0 | Handle |
-| SM_Airlock_PlateRack | 1,061 | 12 | Plate_1, Plate_2, Plate_3, Plate_4 |
-| SM_Airlock_SuitLocker | 2,101 | 8 | Suit_1, Helmet_1, Suit_2, Helmet_2 |
-| SM_Tool_Wrench | 556 | 1 | Tip, Lanyard |
-| SM_Tool_Mallet | 816 | 2 | Tip, Lanyard |
-| SM_Tool_PryBar | 280 | 2 | Tip, Lanyard |
-| SM_Tool_Scraper | 793 | 2 | Tip, Lanyard |
-| SM_Tool_RivetGun | 924 | 1 | Tip, Lanyard |
-| SM_Tool_Rivet | 64 | 0 | - |
-| SM_Tool_HullPlate | 1,072 | 1 | Rivet_1, Rivet_2, Rivet_3, Rivet_4, Grip_L, Grip_R |
-| SM_Tool_PatchPlate | 973 | 1 | Grip_Bottom, Grip_Top |
-| SM_Tool_Welder | 528 | 1 | Tip, Cable |
-| SM_Tool_WelderTank | 871 | 1 | Cable, Grip |
-| SM_Tool_Extinguisher | 1,104 | 1 | Grip, Nozzle |
-| SM_Tool_DuctTape | 300 | 1 | Grip |
-| SM_Tool_RepairKitLocker | 2,377 | 6 | Wrench, Mallet, Welder, DuctTape, Extinguisher, WelderTank, PatchPlate |
+| `SM_HullExt_Panel_Intact` | 1255 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Dented` | 1333 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Holed` | 1460 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Patched` | 1613 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Panel_Fixed` | 2087 | 0 | Hole, PlateSnap, Rivet_1, Rivet_2, Rivet_3, Rivet_4 |
+| `SM_HullExt_Decal_Scorch` | 264 | 0 | - |
+| `SM_HullExt_Decal_Dent` | 100 | 0 | - |
+| `SM_HullExt_ThrusterPod_Intact` | 982 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
+| `SM_HullExt_ThrusterPod_Bent` | 1028 | 2 | Bolt_1, Bolt_2, Bolt_3, Bolt_4, Nozzle, PryPoint |
+| `SM_HullExt_AntennaMast` | 684 | 1 | Dish, Cable |
+| `SM_HullExt_AntennaMast_Torn` | 80 | 0 | - |
+| `SM_HullExt_AntennaDish` | 1784 | 1 | Grip_L, Grip_R, Plug, Cable |
+| `SM_HullExt_AntennaDish_Bent` | 1704 | 1 | Grip_L, Grip_R, Plug, Cable |
+| `SM_HullExt_EngineNozzle_Intact` | 1798 | 1 | Exhaust |
+| `SM_HullExt_EngineNozzle_Scorched` | 2176 | 1 | Exhaust |
+| `SM_EVA_GrabRail_Straight` | 848 | 1 | Snap_A, Snap_B |
+| `SM_EVA_GrabRail_Corner90` | 860 | 2 | Snap_A, Snap_B |
+| `SM_EVA_GrabRail_Tee` | 1296 | 2 | Snap_A, Snap_B, Snap_C |
+| `SM_Airlock_HatchWheel` | 1156 | 0 | - |
+| `SM_Airlock_OuterHatchFrame` | 1552 | 4 | Hinge, TetherAnchor |
+| `SM_Airlock_OuterHatchLeaf` | 968 | 1 | Wheel_Out, Wheel_In |
+| `SM_FlightDeck_CrewOutsidePlate` | 446 | 0 | Lens |
+| `SM_FlightDeck_CrewOutsideLamp_Off` | 230 | 0 | - |
+| `SM_FlightDeck_CrewOutsideLamp_On` | 230 | 0 | - |
+| `SM_EVA_Helmet` | 1284 | 0 | - |
+| `SM_EVA_HelmetBubble` | 276 | 0 | - |
+| `SM_EVA_HelmetBand_1` | 200 | 0 | - |
+| `SM_EVA_HelmetBand_2` | 208 | 0 | - |
+| `SM_EVA_HelmetBand_3` | 216 | 0 | - |
+| `SM_EVA_HelmetBand_4` | 224 | 0 | - |
+| `SM_EVA_Backpack` | 1975 | 0 | Puff_1, Puff_2, Puff_3, Puff_4, Tether |
+| `SM_EVA_ChestBox` | 882 | 0 | - |
+| `SM_EVA_Belt` | 1000 | 0 | ToolClip_L, ToolClip_R, ToolClip_Back |
+| `SM_EVA_ToolLanyard` | 726 | 0 | Belt, Tool |
+| `SM_EVA_TetherSegment` | 112 | 0 | - |
+| `SM_EVA_TetherClip` | 236 | 0 | Hook |
+| `SM_Airlock_TetherAnchor` | 604 | 1 | Clip |
+| `SM_Airlock_InnerDoorFrame` | 882 | 3 | Leaf |
+| `SM_Airlock_InnerDoorLeaf` | 708 | 1 | Wheel_Cabin, Wheel_Lock |
+| `SM_Airlock_CyclePanel` | 1390 | 0 | Lamp_Sealed, Lamp_Cycling, Lamp_Open, CycleButton |
+| `SM_Airlock_Lamp_Sealed_Off` | 102 | 0 | - |
+| `SM_Airlock_Lamp_Sealed_On` | 102 | 0 | - |
+| `SM_Airlock_Lamp_Cycling_Off` | 42 | 0 | - |
+| `SM_Airlock_Lamp_Cycling_On` | 42 | 0 | - |
+| `SM_Airlock_Lamp_Open_Off` | 67 | 0 | - |
+| `SM_Airlock_Lamp_Open_On` | 67 | 0 | - |
+| `SM_Airlock_TetherReel` | 330 | 1 | Drum, LineOut |
+| `SM_Airlock_TetherReelDrum` | 1048 | 0 | Handle |
+| `SM_Airlock_PlateRack` | 1061 | 12 | Plate_1, Plate_2, Plate_3, Plate_4 |
+| `SM_Airlock_SuitLocker` | 2101 | 8 | Suit_1, Helmet_1, Suit_2, Helmet_2 |
+| `SM_Tool_Mallet` | 816 | 2 | Tip, Lanyard |
+| `SM_Tool_PryBar` | 280 | 2 | Tip, Lanyard |
+| `SM_Tool_Scraper` | 793 | 2 | Tip, Lanyard |
+| `SM_Tool_RivetGun` | 924 | 1 | Tip, Lanyard |
+| `SM_Tool_Rivet` | 64 | 0 | - |
+| `SM_Tool_HullPlate` | 1072 | 1 | Rivet_1, Rivet_2, Rivet_3, Rivet_4, Grip_L, Grip_R |
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
@@ -656,6 +1094,14 @@ needs a full re-export and re-import check first, so the export is left as it is
 `SM_Cabin_Seat_CallLampOn` and `SM_Ctrl_Button_Cap_Green` (F3 round 3) gets `MI_Palette_Lamp`; `SM_Cabin_SeatBeltSign_FaceOn` gets `MI_Palette_Sign`. Only a
 full or `--set FlightDeck` run (re)builds `MI_Palette_Lamp`; a `--set PassengerMoods` run loads it and falls back to
 `MI_Palette` if it does not exist yet.
+
+Import just the asteroid field set (22 meshes plus the console and throttle lever, the palette and radar
+textures, `RimLight`, `MI_Palette_Rock`; `M_RadarScope` must be built by hand first). It writes
+`import_report_AsteroidField.txt`:
+
+```
+py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set AsteroidField
+```
 
 Import just the damage zones set (38 meshes; lamps on `MI_Palette_Lamp`; turns on "Used with Niagara Mesh
 Particles" on `M_Toon_Master` if it is off). It writes `import_report_DamageZones.txt`:

@@ -4,6 +4,8 @@
 #include "Payout/RunResultsWidget.h"
 #include "Arrival/CargoDeliveryComponent.h"
 #include "Damage/ShipDamageComponent.h"
+#include "Flight/ShipNavComponent.h"
+#include "Hazards/AsteroidFieldComponent.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoManifestComponent.h"
 #include "Mission/MissionDirectorComponent.h"
@@ -142,6 +144,11 @@ void UPayoutComponent::BeginPlay()
 	{
 		Checklist->OnChecklistChanged.AddDynamic(this, &UPayoutComponent::HandleSourceChanged);
 	}
+	if (UAsteroidFieldComponent* Field = Owner->FindComponentByClass<UAsteroidFieldComponent>())
+	{
+		Field->OnFieldStateChanged.AddDynamic(this, &UPayoutComponent::HandleFieldStateChanged);
+		bFieldBound = true;
+	}
 }
 
 void UPayoutComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -167,6 +174,18 @@ void UPayoutComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		{
 			Checklist->OnChecklistChanged.RemoveDynamic(this, &UPayoutComponent::HandleSourceChanged);
 		}
+		if (bFieldBound)
+		{
+			if (UAsteroidFieldComponent* Field = Owner->FindComponentByClass<UAsteroidFieldComponent>())
+			{
+				Field->OnFieldStateChanged.RemoveDynamic(this, &UPayoutComponent::HandleFieldStateChanged);
+			}
+			bFieldBound = false;
+		}
+	}
+	if (const UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(LateArrivalTimer);
 	}
 
 	// Queued next-tick calls are weak lambdas on this component and check MissionSerial; nothing else to clear
@@ -220,6 +239,13 @@ void UPayoutComponent::HandleMissionStarted(EMissionRunType RunType)
 	bRunCompletedFired = false;
 	bNextRunQueued = false;
 	GibbyLineSeed = FMath::Rand();
+	FieldLegsThisRun = 0;
+	LastFieldLegStart = -1.0;
+	bLateArrivalCharged = false;
+	if (const UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(LateArrivalTimer);
+	}
 
 	const bool bHadSummary = RunSummary.bBuilt;
 	RunSummary = FRunSummary();
@@ -275,6 +301,86 @@ void UPayoutComponent::HandleSourceChanged()
 		// Several sources can change in one frame (the refuel close adds fuel lines): one rebuild next tick
 		QueueProcessNextTick();
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server, F4c: hazard pay and the late arrival fee (Docs/Economy.md "F4: the asteroid field")
+
+void UPayoutComponent::HandleFieldStateChanged(EAsteroidFieldState NewState)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	// Only a field that woke (Active) is paid and watched; Planned alone (a jump out of Flight first) is not
+	if (NewState != EAsteroidFieldState::Active)
+	{
+		return;
+	}
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	const double LegStart = Nav ? Nav->GetLegInfo().LegStartServerTime : GetServerNow();
+	if (FieldLegsThisRun > 0 && FMath::IsNearlyEqual(LegStart, LastFieldLegStart))
+	{
+		return;	// the same leg woke a field again (debug): paid once
+	}
+	++FieldLegsThisRun;
+	LastFieldLegStart = LegStart;
+	UE_LOG(LogPayout, Log, TEXT("Asteroid field woke on this leg (%d this run): hazard pay on the statement, late arrival watch on."), FieldLegsThisRun);
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(LateArrivalTimer, this, &UPayoutComponent::CheckLateArrival, 1.0f, true);
+	}
+}
+
+void UPayoutComponent::CheckLateArrival()
+{
+	UWorld* World = GetWorld();
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (!HasServerAuthority() || !World || !Nav || !Director || bLateArrivalCharged || FieldLegsThisRun == 0)
+	{
+		if (World)
+		{
+			World->GetTimerManager().ClearTimer(LateArrivalTimer);
+		}
+		return;
+	}
+	const FShipNavLegInfo& Leg = Nav->GetLegInfo();
+	if (!Leg.bLegActive)
+	{
+		// The leg ended (docking began) on time, or has not been laid yet: stop once it is over
+		if (Leg.LegStartServerTime > 0.0 && GetServerNow() > Leg.LegStartServerTime + 1.0)
+		{
+			World->GetTimerManager().ClearTimer(LateArrivalTimer);
+		}
+		return;
+	}
+
+	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(FindCurrentTemplate());
+	const FPayoutTuning& Tuning = Template->PayoutTuning;
+	if (Tuning.LateArrivalFee <= 0)
+	{
+		return;
+	}
+
+	// The AUTO schedule is the leg time (it already has the field's 90 s); AUTO knocked off its rail by hits gets extra
+	// slack per damaging hit, so flying the field on AUTO is never late, crawling through it is
+	const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
+	const int32 Hits = Field ? static_cast<int32>(Field->GetNetState().HitsLight) + static_cast<int32>(Field->GetNetState().HitsHeavy) : 0;
+	const double Elapsed = GetServerNow() - Leg.LegStartServerTime;
+	const double Allowed = Leg.LegSeconds + Tuning.LateArrivalGraceSeconds + Tuning.LateArrivalGracePerHitSeconds * Hits;
+	if (Elapsed <= Allowed)
+	{
+		return;
+	}
+
+	bLateArrivalCharged = true;
+	World->GetTimerManager().ClearTimer(LateArrivalTimer);
+	const FText Reason = FText::Format(LOCTEXT("LateArrivalFee", "Late arrival: more than {0} s behind the AUTO schedule"),
+		FText::AsNumber(FMath::RoundToInt(Tuning.LateArrivalGraceSeconds)));
+	Director->RecordFee(Director->GetCurrentPhase(), Reason, Tuning.LateArrivalFee, EMissionFeeCategory::LateFees);
+	UE_LOG(LogPayout, Log, TEXT("Late arrival fee %d: leg %.0f s so far, AUTO schedule %.0f s + grace %.0f s + %d hit(s) x %.0f s."),
+		Tuning.LateArrivalFee, Elapsed, Leg.LegSeconds, Tuning.LateArrivalGraceSeconds, Hits, Tuning.LateArrivalGracePerHitSeconds);
 }
 
 void UPayoutComponent::QueueProcessNextTick()
@@ -609,6 +715,14 @@ void UPayoutComponent::BuildSummary()
 		Summary.BonusTotal += Bonus.Amount;
 	}
 
+	// ---- F4c: hazard pay for a leg with an asteroid field (pay, so it is in the best possible net too) ----
+	if (FieldLegsThisRun > 0 && Tuning.AsteroidHazardPay > 0)
+	{
+		Summary.HazardPay = Tuning.AsteroidHazardPay * FieldLegsThisRun;
+		Summary.GrossPay += Summary.HazardPay;
+		BestPay += Summary.HazardPay;
+	}
+
 	// ---- Ship damage (F3): the bill froze at the docking clamps; if the ship never docked (a debug jump), freeze it now so
 	// the "Ship repairs" lines are on the ledger before it is read below ----
 	if (UShipDamageComponent* ShipDamage = UShipDamageComponent::Get(this))
@@ -882,6 +996,10 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 				Line.Tumbles, Line.Mood, *UPassengerManifestComponent::GetMoodBandName(Line.MoodBand), Line.MoodMultiplier,
 				*TTMPayoutHelpers::PayoutMoney(Line.Fare)));
 		}
+	}
+	if (Summary.HazardPay > 0)
+	{
+		OutLines.Add(FString::Printf(TEXT("  Asteroid zone hazard pay: %s"), *TTMPayoutHelpers::PayoutMoney(Summary.HazardPay)));
 	}
 	OutLines.Add(FString::Printf(TEXT("  Contract pay: %s"), *TTMPayoutHelpers::PayoutMoney(Summary.GrossPay)));
 

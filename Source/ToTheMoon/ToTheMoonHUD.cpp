@@ -14,11 +14,21 @@
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Damage/ShipDamageComponent.h"
+#include "Hazards/AsteroidFieldComponent.h"
 #include "Flight/PilotSeat.h"
 #include "ToTheMoonPlayerController.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "CanvasItem.h"
+#include "GlobalRenderResources.h"
+#include "Flight/ShipPASubsystem.h"
+#include "GameFramework/PlayerState.h"
+#include "GameFramework/GameStateBase.h"
+#include "Preflight/ShipMotionBridge.h"
+#include "Cargo/HoldVolume.h"
+#include "EngineUtils.h"
+#include "Repair/ShipRepairComponent.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -26,6 +36,360 @@ namespace TTMMissionHUDHelpers
 	{
 		const int32 TotalSeconds = FMath::Max(0, FMath::FloorToInt(Seconds));
 		return FString::Printf(TEXT("%d:%02d"), TotalSeconds / 60, TotalSeconds % 60);
+	}
+}
+
+/** The player-facing HUD style (Docs/ArtStyle.md colour bible): dark rounded panels, cream text, Hi-Vis key caps. */
+namespace TTMHudDrawLocal
+{
+	FLinearColor HudInk(float Alpha = 1.0f)		{ FLinearColor C(FColor(0x1B, 0x1B, 0x1F)); C.A = Alpha; return C; }
+	FLinearColor HudCream()						{ return FLinearColor(FColor(0xF4, 0xEA, 0xD5)); }
+	FLinearColor HudHiVis()						{ return FLinearColor(FColor(0xFF, 0xC9, 0x3C)); }
+	FLinearColor HudGoGreen()					{ return FLinearColor(FColor(0x2E, 0xC4, 0xB6)); }
+	FLinearColor HudSignalBlue()				{ return FLinearColor(FColor(0x3A, 0x86, 0xFF)); }
+	FLinearColor HudShuttleOrange()				{ return FLinearColor(FColor(0xFF, 0x7A, 0x2F)); }
+	FLinearColor HudSlate()						{ return FLinearColor(FColor(0x4A, 0x52, 0x66)); }
+	FLinearColor HudStarlight()					{ return FLinearColor(FColor(0xFF, 0xF6, 0xD8)); }
+
+	/** A piece of a line: text, or a key drawn as a cap ("[E]" in the line). */
+	struct FHudSegment
+	{
+		FString Text;
+		bool bKey = false;
+	};
+
+	void HudParseSegments(const FString& Line, TArray<FHudSegment>& Out)
+	{
+		Out.Reset();
+		FString Pending;
+		int32 Index = 0;
+		while (Index < Line.Len())
+		{
+			const int32 Close = Line[Index] == TEXT('[') ? Line.Find(TEXT("]"), ESearchCase::CaseSensitive, ESearchDir::FromStart, Index + 1) : INDEX_NONE;
+			if (Close != INDEX_NONE && Close - Index - 1 >= 1 && Close - Index - 1 <= 24)
+			{
+				if (!Pending.IsEmpty())
+				{
+					Out.Add({ Pending, false });
+					Pending.Reset();
+				}
+				Out.Add({ Line.Mid(Index + 1, Close - Index - 1), true });
+				Index = Close + 1;
+				continue;
+			}
+			Pending.AppendChar(Line[Index]);
+			++Index;
+		}
+		if (!Pending.IsEmpty())
+		{
+			Out.Add({ Pending, false });
+		}
+	}
+
+	/** Height of one line of text at Scale. */
+	float HudLineHeight(UCanvas* Canvas, UFont* Font, float Scale)
+	{
+		float W = 0.0f;
+		float H = 0.0f;
+		Canvas->TextSize(Font, TEXT("Ag"), W, H, Scale, Scale);
+		return H;
+	}
+
+	float HudTextWidth(UCanvas* Canvas, UFont* Font, float Scale, const FString& Text)
+	{
+		float W = 0.0f;
+		float H = 0.0f;
+		Canvas->TextSize(Font, Text, W, H, Scale, Scale);
+		return W;
+	}
+
+	/** A key cap's width (and the gap either side of it). */
+	float HudKeyCapWidth(UCanvas* Canvas, UFont* Font, float Scale, float LineH, const FString& Key)
+	{
+		return FMath::Max(HudTextWidth(Canvas, Font, Scale, Key) + LineH * 0.6f, LineH * 1.05f);
+	}
+
+	float HudSegmentsWidth(UCanvas* Canvas, UFont* Font, float Scale, float LineH, const TArray<FHudSegment>& Segments)
+	{
+		float Width = 0.0f;
+		for (const FHudSegment& Segment : Segments)
+		{
+			Width += Segment.bKey ? HudKeyCapWidth(Canvas, Font, Scale, LineH, Segment.Text) + LineH * 0.3f : HudTextWidth(Canvas, Font, Scale, Segment.Text);
+		}
+		return Width;
+	}
+
+	/** A filled rounded rectangle (one triangle fan, translucent). */
+	void HudDrawRoundedRect(UCanvas* Canvas, const FVector2D& Pos, const FVector2D& Size, float Radius, const FLinearColor& Color)
+	{
+		Radius = FMath::Clamp(Radius, 0.0f, static_cast<float>(FMath::Min(Size.X, Size.Y)) * 0.5f);
+		constexpr int32 StepsPerCorner = 5;
+		const FVector2D Centres[4] = {
+			FVector2D(Pos.X + Radius, Pos.Y + Radius),
+			FVector2D(Pos.X + Size.X - Radius, Pos.Y + Radius),
+			FVector2D(Pos.X + Size.X - Radius, Pos.Y + Size.Y - Radius),
+			FVector2D(Pos.X + Radius, Pos.Y + Size.Y - Radius)
+		};
+		const float StartDeg[4] = { 180.0f, 270.0f, 0.0f, 90.0f };
+		TArray<FVector2D> Outline;
+		Outline.Reserve(4 * (StepsPerCorner + 1));
+		for (int32 Corner = 0; Corner < 4; ++Corner)
+		{
+			for (int32 Step = 0; Step <= StepsPerCorner; ++Step)
+			{
+				const float Rad = FMath::DegreesToRadians(StartDeg[Corner] + 90.0f * Step / StepsPerCorner);
+				Outline.Add(Centres[Corner] + FVector2D(FMath::Cos(Rad), FMath::Sin(Rad)) * Radius);
+			}
+		}
+		const FVector2D Middle = Pos + Size * 0.5f;
+		TArray<FCanvasUVTri> Tris;
+		Tris.Reserve(Outline.Num());
+		for (int32 Index = 0; Index < Outline.Num(); ++Index)
+		{
+			FCanvasUVTri Tri;
+			Tri.V0_Pos = Middle;
+			Tri.V1_Pos = Outline[Index];
+			Tri.V2_Pos = Outline[(Index + 1) % Outline.Num()];
+			Tri.V0_Color = Color;
+			Tri.V1_Color = Color;
+			Tri.V2_Color = Color;
+			Tris.Add(Tri);
+		}
+		FCanvasTriangleItem Item(Tris, GWhiteTexture);
+		Item.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Item);
+	}
+
+	void HudDrawText(UCanvas* Canvas, UFont* Font, float Scale, const FString& Text, float X, float Y, const FLinearColor& Color, bool bShadow = true)
+	{
+		FCanvasTextItem Item(FVector2D(X, Y), FText::FromString(Text), Font, Color);
+		Item.Scale = FVector2D(Scale, Scale);
+		if (bShadow)
+		{
+			Item.EnableShadow(FLinearColor(0.0f, 0.0f, 0.0f, 0.75f), FVector2D(1.0f, 1.0f) * FMath::Max(1.0f, Scale * 0.6f));
+		}
+		Canvas->DrawItem(Item);
+	}
+
+	/** One line with key caps, starting at X (top Y). */
+	void HudDrawSegments(UCanvas* Canvas, UFont* Font, float Scale, float LineH, const TArray<FHudSegment>& Segments, float X, float Y, const FLinearColor& Color)
+	{
+		for (const FHudSegment& Segment : Segments)
+		{
+			if (!Segment.bKey)
+			{
+				HudDrawText(Canvas, Font, Scale, Segment.Text, X, Y, Color);
+				X += HudTextWidth(Canvas, Font, Scale, Segment.Text);
+				continue;
+			}
+			// A Hi-Vis key cap with the key in Ink: "you can press this" (ArtStyle reserved colour)
+			const float Gap = LineH * 0.15f;
+			const float CapW = HudKeyCapWidth(Canvas, Font, Scale, LineH, Segment.Text);
+			const FVector2D CapPos(X + Gap, Y - LineH * 0.06f);
+			const FVector2D CapSize(CapW, LineH * 1.12f);
+			HudDrawRoundedRect(Canvas, CapPos + FVector2D(0.0f, LineH * 0.08f), CapSize, LineH * 0.2f, HudInk(0.9f));
+			HudDrawRoundedRect(Canvas, CapPos, CapSize, LineH * 0.2f, HudHiVis());
+			const float KeyW = HudTextWidth(Canvas, Font, Scale, Segment.Text);
+			HudDrawText(Canvas, Font, Scale, Segment.Text, CapPos.X + (CapW - KeyW) * 0.5f, Y, HudInk(), false);
+			X += CapW + Gap * 2.0f;
+		}
+	}
+
+	/** Splits Line into lines no wider than MaxWidth (at spaces). */
+	void HudWrapLine(UCanvas* Canvas, UFont* Font, float Scale, const FString& Line, float MaxWidth, TArray<FString>& Out)
+	{
+		TArray<FString> Words;
+		Line.ParseIntoArray(Words, TEXT(" "), true);
+		FString Current;
+		for (const FString& Word : Words)
+		{
+			const FString Candidate = Current.IsEmpty() ? Word : Current + TEXT(" ") + Word;
+			if (!Current.IsEmpty() && HudTextWidth(Canvas, Font, Scale, Candidate) > MaxWidth)
+			{
+				Out.Add(Current);
+				Current = Word;
+			}
+			else
+			{
+				Current = Candidate;
+			}
+		}
+		if (!Current.IsEmpty())
+		{
+			Out.Add(Current);
+		}
+	}
+
+	/** Width of a line with its key caps. */
+	float HudKeyedLineWidth(UCanvas* Canvas, UFont* Font, float Scale, const FString& Line)
+	{
+		TArray<FHudSegment> Segments;
+		HudParseSegments(Line, Segments);
+		return HudSegmentsWidth(Canvas, Font, Scale, HudLineHeight(Canvas, Font, Scale), Segments);
+	}
+
+	/** The pilot panel's lines split at their field separators ("  |  " on the status line, "   " between key groups)
+	 *  and packed into as few lines as fit MaxWidth; a field still too wide is word-wrapped. OutSource: which input line
+	 *  each output line came from (for its colour). */
+	void HudPackPilotLines(UCanvas* Canvas, UFont* Font, float Scale, const TArray<FString>& Lines, float MaxWidth,
+		TArray<FString>& Out, TArray<int32>& OutSource)
+	{
+		for (int32 Source = 0; Source < Lines.Num(); ++Source)
+		{
+			const FString& Line = Lines[Source];
+			const TCHAR* Sep = Line.Contains(TEXT("  |  ")) ? TEXT("  |  ") : TEXT("   ");
+			TArray<FString> Parts;
+			Line.ParseIntoArray(Parts, Sep, true);
+			FString Current;
+			auto Flush = [&]()
+			{
+				if (!Current.IsEmpty())
+				{
+					Out.Add(Current);
+					OutSource.Add(Source);
+					Current.Reset();
+				}
+			};
+			for (FString& Part : Parts)
+			{
+				Part.TrimStartAndEndInline();
+				if (Part.IsEmpty())
+				{
+					continue;
+				}
+				const FString Candidate = Current.IsEmpty() ? Part : Current + Sep + Part;
+				if (HudKeyedLineWidth(Canvas, Font, Scale, Candidate) <= MaxWidth)
+				{
+					Current = Candidate;
+					continue;
+				}
+				Flush();
+				if (HudKeyedLineWidth(Canvas, Font, Scale, Part) <= MaxWidth)
+				{
+					Current = Part;
+				}
+				else
+				{
+					TArray<FString> Wrapped;
+					HudWrapLine(Canvas, Font, Scale, Part, MaxWidth, Wrapped);
+					for (const FString& Piece : Wrapped)
+					{
+						Out.Add(Piece);
+						OutSource.Add(Source);
+					}
+				}
+			}
+			Flush();
+		}
+	}
+
+	/** A centred panel of lines. bParseKeys: "[E]" becomes a key cap (the prompt, the Next step line and the pilot panel;
+	 *  never notices, whose "[Ship]" tags are words). Progress >= 0 adds a bar under the text. bLeftAlign: X is the
+	 *  panel's left edge and the lines are left-aligned (the seated pilot's panel). Returns the bottom. */
+	float HudDrawPanel(UCanvas* Canvas, UFont* Font, float Scale, const TArray<FString>& Lines, const TArray<FLinearColor>& Colors,
+		float CentreX, float TopY, float Progress = -1.0f, bool bObjectiveDiamond = false, bool bParseKeys = true, bool bLeftAlign = false)
+	{
+		if (Lines.Num() == 0)
+		{
+			return TopY;
+		}
+		const float LineH = HudLineHeight(Canvas, Font, Scale);
+		const float Pad = LineH * 0.45f;
+		const float LineStep = LineH * 1.3f;
+		const float IconSpace = bObjectiveDiamond ? LineH * 0.9f : 0.0f;
+
+		TArray<TArray<FHudSegment>> Parsed;
+		TArray<float> Widths;
+		float TextW = 0.0f;
+		for (const FString& Line : Lines)
+		{
+			TArray<FHudSegment>& Segments = Parsed.AddDefaulted_GetRef();
+			if (bParseKeys)
+			{
+				HudParseSegments(Line, Segments);
+			}
+			else
+			{
+				Segments.Add({ Line, false });
+			}
+			Widths.Add(HudSegmentsWidth(Canvas, Font, Scale, LineH, Segments));
+			TextW = FMath::Max(TextW, Widths.Last());
+		}
+		const float BarH = Progress >= 0.0f ? LineH * 0.32f : 0.0f;
+		const float BarGap = Progress >= 0.0f ? Pad * 0.7f : 0.0f;
+		const FVector2D Size(TextW + IconSpace + Pad * 2.0f, LineStep * (Lines.Num() - 1) + LineH + Pad * 1.5f + BarGap + BarH);
+		const FVector2D Pos(bLeftAlign ? CentreX : CentreX - Size.X * 0.5f, TopY);
+		HudDrawRoundedRect(Canvas, Pos, Size, LineH * 0.4f, HudInk(0.82f));
+
+		const float TextLeft = Pos.X + Pad + IconSpace;
+		float Y = Pos.Y + Pad * 0.75f;
+		if (bObjectiveDiamond)
+		{
+			// The objective marker: a Signal Blue diamond (ArtStyle: information, objectives)
+			FCanvasNGonItem Diamond(FVector2D(Pos.X + Pad + IconSpace * 0.4f, Y + LineH * 0.5f), FVector2D(LineH * 0.3f, LineH * 0.3f), 4, HudSignalBlue());
+			Canvas->DrawItem(Diamond);
+		}
+		for (int32 Index = 0; Index < Parsed.Num(); ++Index)
+		{
+			const FLinearColor Color = Colors.IsValidIndex(Index) ? Colors[Index] : HudCream();
+			HudDrawSegments(Canvas, Font, Scale, LineH, Parsed[Index], bLeftAlign ? TextLeft : TextLeft + (TextW - Widths[Index]) * 0.5f, Y, Color);
+			Y += LineStep;
+		}
+		if (Progress >= 0.0f)
+		{
+			const FVector2D BarPos(Pos.X + Pad, Pos.Y + Size.Y - Pad * 0.75f - BarH);
+			const FVector2D BarSize(Size.X - Pad * 2.0f, BarH);
+			HudDrawRoundedRect(Canvas, BarPos, BarSize, BarH * 0.5f, HudSlate());
+			if (Progress > 0.0f)
+			{
+				HudDrawRoundedRect(Canvas, BarPos, FVector2D(FMath::Max(BarH, BarSize.X * FMath::Clamp(Progress, 0.0f, 1.0f)), BarH), BarH * 0.5f, HudGoGreen());
+			}
+		}
+		return Pos.Y + Size.Y;
+	}
+
+	/** Any side: names of the players whose pawn is outside the ship (the same test as the ground crew's shuttle: the
+	 *  ship interior volume, or a hold volume). Empty when nobody is outside or there is no ship volume to ask. */
+	TArray<FString> HudPlayersOutsideShip(const APlayerController* PC)
+	{
+		TArray<FString> Outside;
+		UWorld* World = PC ? PC->GetWorld() : nullptr;
+		const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+		bool bKnown = false;
+		TTMShipMotionBridge::IsPointInShip(PC, FVector::ZeroVector, bKnown);
+		if (!GameState || !bKnown)
+		{
+			return Outside;
+		}
+		for (const APlayerState* PlayerState : GameState->PlayerArray)
+		{
+			const APawn* Pawn = PlayerState ? PlayerState->GetPawn() : nullptr;
+			if (!Pawn)
+			{
+				continue;
+			}
+			const FVector Where = Pawn->GetActorLocation();
+			bool bInside = TTMShipMotionBridge::IsPointInShip(PC, Where, bKnown);
+			for (TActorIterator<AHoldVolume> It(World); It && !bInside; ++It)
+			{
+				bInside = It->ContainsPoint(Where);
+			}
+			if (!bInside)
+			{
+				Outside.Add(Pawn == PC->GetPawn() ? FString(TEXT("you")) : PlayerState->GetPlayerName());
+			}
+		}
+		return Outside;
+	}
+
+	/** "cargo door, gyro and fuel hose". */
+	FString HudJoinList(const TArray<FString>& Items)
+	{
+		if (Items.Num() <= 1)
+		{
+			return Items.Num() == 1 ? Items[0] : FString();
+		}
+		return FString::Join(TArrayView<const FString>(Items.GetData(), Items.Num() - 1), TEXT(", ")) + TEXT(" and ") + Items.Last();
 	}
 }
 
@@ -140,47 +504,48 @@ void AToTheMoonHUD::DrawHUD()
 {
 	Super::DrawHUD();
 
+	DebugLinesTop = 24.0f;
 	if (Canvas && GEngine)
 	{
-		DrawUsePrompt();
-
-		// The latest notice for this player ([Ship] refusals, shuttled aboard, ...), amber, under the prompt for 4 s
-		const AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetOwningPlayerController());
-		FString Notice;
-		if (PC && PC->GetRecentNotice(Notice))
+		// Player-facing, in every build (ArtStyle "HUD placement for the seated pilot"): the top stack (Next step, Gibby's
+		// PA subtitle, and the notice while seated as pilot), the prompt and notice under the crosshair, and the seated
+		// pilot's panel at the bottom left, clear of the scope, the course ball and the threat bar
+		const float Gap = 0.012f * Canvas->ClipY;
+		const float NextStepBottom = bShowNextStep ? DrawNextStep() : 0.0f;
+		float StackBottom = NextStepBottom > 0.0f ? NextStepBottom : 0.0f;
+		const float SubtitleTop = NextStepBottom > 0.0f ? NextStepBottom + Gap : 0.02f * Canvas->ClipY;
+		const float SubtitleBottom = DrawPASubtitle(SubtitleTop);
+		if (SubtitleBottom > SubtitleTop)
 		{
-			UFont* NoticeFont = GEngine->GetMediumFont();
-			float NoticeWidth = 0.0f;
-			float NoticeHeight = 0.0f;
-			GetTextSize(Notice, NoticeWidth, NoticeHeight, NoticeFont);
-			const float NoticeX = Canvas->ClipX * 0.5f - NoticeWidth * 0.5f;
-			const float NoticeY = Canvas->ClipY * 0.5f + 72.0f;
-			DrawText(Notice, FLinearColor::Black, NoticeX + 1.0f, NoticeY + 1.0f, NoticeFont);
-			DrawText(Notice, FLinearColor(1.0f, 0.75f, 0.3f), NoticeX, NoticeY, NoticeFont);
+			StackBottom = SubtitleBottom;
 		}
-
-		// Seated pilot (F1): status, keys and a hint, centred at the bottom of the screen (ships in Shipping)
-		TArray<FString> PilotLines;
-		bool bPilotHintAmber = false;
-		if (PC && APilotSeat::BuildPilotPanelLines(PC, PilotLines, bPilotHintAmber))
+		const bool bSeatedPilot = IsLocalPlayerSeatedPilot();
+		const float PromptBottom = DrawUsePrompt();
+		if (bSeatedPilot)
 		{
-			UFont* PilotFont = GEngine->GetMediumFont();
-			const float LineStep = 22.0f;
-			float PilotY = Canvas->ClipY - 32.0f - LineStep * PilotLines.Num();
-			for (int32 Index = 0; Index < PilotLines.Num(); ++Index)
+			const float NoticeTop = (StackBottom > 0.0f ? StackBottom : 0.02f * Canvas->ClipY) + Gap;
+			const float NoticeBottom = DrawNotice(NoticeTop, 0.6f);
+			if (NoticeBottom > NoticeTop)
 			{
-				const FString& PilotLine = PilotLines[Index];
-				float LineWidth = 0.0f;
-				float LineHeight = 0.0f;
-				GetTextSize(PilotLine, LineWidth, LineHeight, PilotFont);
-				const float LineX = Canvas->ClipX * 0.5f - LineWidth * 0.5f;
-				const bool bAmber = bPilotHintAmber && Index == PilotLines.Num() - 1;
-				const FLinearColor Color = bAmber ? FLinearColor(1.0f, 0.55f, 0.1f) : (Index == 0 ? FLinearColor(0.3f, 1.0f, 0.4f) : FLinearColor::White);
-				DrawText(PilotLine, FLinearColor::Black, LineX + 1.0f, PilotY + 1.0f, PilotFont);
-				DrawText(PilotLine, Color, LineX, PilotY, PilotFont);
-				PilotY += LineStep;
+				StackBottom = NoticeBottom;
 			}
 		}
+		else
+		{
+			DrawNotice(PromptBottom + Gap, 0.7f);
+		}
+		DrawPilotPanel();
+
+		// F5 held-tool strip, bottom centre: "Extinguisher 9.5 s", "Welder: cable 6/9 m" (amber near the end), "Tape 3/4"
+		FString ToolLine;
+		bool bToolAmber = false;
+		if (!bSeatedPilot && UShipRepairComponent::BuildHeldToolLine(GetOwningPawn(), ToolLine, bToolAmber))
+		{
+			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { ToolLine },
+				{ bToolAmber ? TTMHudDrawLocal::HudShuttleOrange() : TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.86f,
+				-1.0f, false, false);
+		}
+		DebugLinesTop = FMath::Max(DebugLinesTop, StackBottom + 8.0f);
 	}
 
 #if !UE_BUILD_SHIPPING
@@ -197,7 +562,7 @@ void AToTheMoonHUD::DrawHUD()
 
 	UFont* Font = GEngine->GetMediumFont();
 	const float X = 24.0f;
-	const float Y = 24.0f;
+	const float Y = DebugLinesTop;
 
 	// Drop shadow, then the line (amber when the phase is running late)
 	DrawText(Line, FLinearColor::Black, X + 1.0f, Y + 1.0f, Font);
@@ -291,6 +656,17 @@ void AToTheMoonHUD::DrawHUD()
 		NextY += 24.0f;
 	}
 
+	// "Field core | rocks 88 (12 in range) | hits 2 (L1 H1) | near 3 | threat 4.2 s (medium left)" while a field is on
+	// (F4; amber with a threat inside 8 s, red inside 3 s)
+	FLinearColor FieldColor = FLinearColor::White;
+	const FString FieldLine = UAsteroidFieldComponent::BuildFieldLine(this, FieldColor);
+	if (!FieldLine.IsEmpty())
+	{
+		DrawText(FieldLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(FieldLine, FieldColor, X, NextY, Font);
+		NextY += 24.0f;
+	}
+
 	// "Hull 87% | Nose dent | CabinPort open hole +FIRE | bill frozen: 725 | TOWED" while anything is damaged (F3; red
 	// with a fire or TOWED, amber with a hole)
 	FLinearColor DamageColor = FLinearColor::White;
@@ -299,6 +675,15 @@ void AToTheMoonHUD::DrawHUD()
 	{
 		DrawText(DamageLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
 		DrawText(DamageLine, DamageColor, X, NextY, Font);
+		NextY += 24.0f;
+	}
+
+	// "Repair | CabinPort plate stuck weld 40% WELDING | EngineBay foam 55% | welds 1" while a job is under way (F5)
+	const FString RepairLine = UShipRepairComponent::BuildRepairLine(this);
+	if (!RepairLine.IsEmpty())
+	{
+		DrawText(RepairLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(RepairLine, FLinearColor(0.55f, 0.85f, 1.0f), X, NextY, Font);
 		NextY += 24.0f;
 	}
 
@@ -342,41 +727,513 @@ void AToTheMoonHUD::DrawHUD()
 #endif
 }
 
-void AToTheMoonHUD::DrawUsePrompt()
+float AToTheMoonHUD::GetTextScale() const
 {
+	// About 2x the old prompt at 1080p, growing with the window; never below MinTextScale in a small PIE window
+	const float Height = Canvas ? Canvas->ClipY : 1080.0f;
+	return FMath::Max(MinTextScale, PromptScaleAt1080 * Height / 1080.0f);
+}
+
+float AToTheMoonHUD::DrawUsePrompt()
+{
+	using namespace TTMHudDrawLocal;
+
+	const float TopY = Canvas->ClipY * 0.5f + Canvas->ClipY * 0.05f;
 	const AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetOwningPlayerController());
 	const AActor* Target = PC ? PC->GetUseFocusActor() : nullptr;
 	const IUseInteractable* Usable = Cast<IUseInteractable>(Target);
 	if (!Usable || !Usable->CanUse(PC))
 	{
 		// Nothing to use, or not usable right now (e.g. the Ready button outside Boarding): no prompt
-		return;
+		return TopY;
+	}
+	if (Target && Target == APilotSeat::FindSeatOccupiedBy(PC->GetPawn()))
+	{
+		// Seated: the "Leave the pilot seat" fallback would cover the ROCK lamp; the pilot panel lists how to leave
+		return TopY;
 	}
 
-	FString Prompt;
+	const FString Label = Usable->GetUsePromptFor(PC).ToString();
+	const FString Key = PC->GetUseKeyLabel().ToString();
 	const float Progress = PC->GetLocalUseProgress();
-	if (Progress >= 0.0f && Usable->IsContinuousHold())
+	const float JobProgress = Usable->GetUseProgressFor(PC);
+	const bool bHoldUse = Usable->IsContinuousHold() || Usable->GetUseHoldSecondsFor(PC) > 0.0f;
+	FText WarningText;
+	const bool bWarning = Usable->GetUseWarningFor(PC, WarningText);
+
+	FString Line;
+	float Bar = -1.0f;
+	FLinearColor Color = HudCream();
+	if (Progress >= 0.0f && Usable->IsContinuousHold() && JobProgress >= 0.0f)
+	{
+		// Continuous hold on a job with progress (the weld): the job's bar
+		Line = FString::Printf(TEXT("[%s] %s  %d%%"), *Key, *Label, FMath::FloorToInt(FMath::Clamp(JobProgress, 0.0f, 1.0f) * 100.0f));
+		Bar = FMath::Clamp(JobProgress, 0.0f, 1.0f);
+		Color = HudGoGreen();
+	}
+	else if (Progress >= 0.0f && Usable->IsContinuousHold())
 	{
 		// Continuous hold (pump handle, bracing): no bar, it lasts as long as the button is down
-		Prompt = FString::Printf(TEXT("%s  (holding)"), *Usable->GetUsePromptFor(PC).ToString());
+		Line = FString::Printf(TEXT("[%s] %s  (holding)"), *Key, *Label);
+		Color = HudGoGreen();
 	}
 	else if (Progress >= 0.0f)
 	{
-		Prompt = FString::Printf(TEXT("%s  %d%%"), *Usable->GetUsePromptFor(PC).ToString(), FMath::FloorToInt(FMath::Clamp(Progress, 0.0f, 1.0f) * 100.0f));
+		Line = FString::Printf(TEXT("[%s] %s  %d%%"), *Key, *Label, FMath::FloorToInt(FMath::Clamp(Progress, 0.0f, 1.0f) * 100.0f));
+		Bar = FMath::Clamp(Progress, 0.0f, 1.0f);
+		Color = HudGoGreen();
 	}
 	else
 	{
-		Prompt = FString::Printf(TEXT("[%s] %s%s"), *PC->GetUseKeyLabel().ToString(), *Usable->GetUsePromptFor(PC).ToString(), (Usable->IsContinuousHold() || Usable->GetUseHoldSecondsFor(PC) > 0.0f) ? TEXT(" (hold)") : TEXT(""));
+		Line = FString::Printf(TEXT("[%s] %s%s"), *Key, *Label, bHoldUse ? TEXT("  (hold)") : TEXT(""));
+		if (JobProgress > 0.0f)
+		{
+			Line += FString::Printf(TEXT("  %d%%"), FMath::FloorToInt(FMath::Clamp(JobProgress, 0.0f, 1.0f) * 100.0f));
+		}
+	}
+	if (bWarning)
+	{
+		// e.g. "[E] Ready for pre-flight  (hold) - 0/4 crates aboard, the rest stay behind!", amber while held too;
+		// empty text: the prompt is the warning ("Launch with 5 unsigned (3 s)")
+		if (!WarningText.IsEmpty())
+		{
+			Line += FString::Printf(TEXT(" - %s"), *WarningText.ToString());
+		}
+		Color = HudShuttleOrange();
 	}
 
 	UFont* Font = GEngine->GetMediumFont();
-	float TextWidth = 0.0f;
-	float TextHeight = 0.0f;
-	GetTextSize(Prompt, TextWidth, TextHeight, Font);
+	return HudDrawPanel(Canvas, Font, GetTextScale(), { Line }, { Color }, Canvas->ClipX * 0.5f, TopY, Bar);
+}
 
-	// Just below the screen centre
-	const float X = Canvas->ClipX * 0.5f - TextWidth * 0.5f;
-	const float Y = Canvas->ClipY * 0.5f + 40.0f;
-	DrawText(Prompt, FLinearColor::Black, X + 1.0f, Y + 1.0f, Font);
-	DrawText(Prompt, Progress >= 0.0f ? FLinearColor(0.3f, 1.0f, 0.4f) : FLinearColor::White, X, Y, Font);
+float AToTheMoonHUD::DrawNotice(float TopY, float WrapFraction)
+{
+	using namespace TTMHudDrawLocal;
+
+	// The latest notice for this player ([Ship] refusals, shuttled aboard, ...), for 4 s
+	const AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetOwningPlayerController());
+	FString Notice;
+	if (!PC || !PC->GetRecentNotice(Notice) || Notice.IsEmpty())
+	{
+		return TopY;
+	}
+	UFont* Font = GEngine->GetMediumFont();
+	const float Scale = GetTextScale() * NextStepScaleFactor;
+	TArray<FString> Lines;
+	HudWrapLine(Canvas, Font, Scale, Notice, Canvas->ClipX * WrapFraction, Lines);
+	TArray<FLinearColor> Colors;
+	Colors.Init(HudShuttleOrange(), Lines.Num());
+	return HudDrawPanel(Canvas, Font, Scale, Lines, Colors, Canvas->ClipX * 0.5f, TopY, -1.0f, false, false);
+}
+
+bool AToTheMoonHUD::IsLocalPlayerSeatedPilot() const
+{
+	const APlayerController* PC = GetOwningPlayerController();
+	return PC && PC->GetPawn() && APilotSeat::FindSeatOccupiedBy(PC->GetPawn()) != nullptr;
+}
+
+float AToTheMoonHUD::DrawPilotPanel()
+{
+	using namespace TTMHudDrawLocal;
+
+	// Seated pilot: status, keys (for a while) and a hint, bottom left over the speed and hull dials, so it stays clear
+	// of the course ball, the scope and the threat bar (ArtStyle "HUD placement for the seated pilot")
+	const AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(GetOwningPlayerController());
+	const AActor* Seat = PC ? APilotSeat::FindSeatOccupiedBy(PC->GetPawn()) : nullptr;
+	if (!Seat)
+	{
+		KeysSeat.Reset();
+		return Canvas->ClipY;
+	}
+
+	// The key lines: PilotKeysAfterSitSeconds after sitting down, PilotKeysAfterAutoSeconds after each AUTO toggle
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetRealTimeSeconds() : 0.0;
+	const UShipNavComponent* Nav = UShipNavComponent::Get(PC);
+	const bool bAuto = Nav && Nav->IsAutopilotOn();
+	if (KeysSeat.Get() != Seat)
+	{
+		KeysSeat = Seat;
+		KeysShowUntil = Now + PilotKeysAfterSitSeconds;
+		bKeysLastAuto = bAuto;
+	}
+	else if (bAuto != bKeysLastAuto)
+	{
+		bKeysLastAuto = bAuto;
+		KeysShowUntil = FMath::Max(KeysShowUntil, Now + PilotKeysAfterAutoSeconds);
+	}
+
+	TArray<FString> PilotLines;
+	bool bPilotHintAmber = false;
+	if (!APilotSeat::BuildPilotPanelLines(PC, PilotLines, bPilotHintAmber, Now < KeysShowUntil) || PilotLines.Num() == 0)
+	{
+		return Canvas->ClipY;
+	}
+
+	UFont* Font = GEngine->GetMediumFont();
+	float Scale = GetTextScale() * PilotPanelScaleFactor;
+	const float LeftX = Canvas->ClipX * 0.015f;
+	const float MaxPanelW = Canvas->ClipX * 0.36f;
+
+	// Wrap at the field separators to fit the panel; shrink only if a single field is still too wide (floor kept)
+	auto TextWidthFor = [&](float InScale) { return MaxPanelW - HudLineHeight(Canvas, Font, InScale) * 0.9f; };
+	float WidestField = 0.0f;
+	for (const FString& Line : PilotLines)
+	{
+		TArray<FString> Parts;
+		Line.ParseIntoArray(Parts, Line.Contains(TEXT("  |  ")) ? TEXT("  |  ") : TEXT("   "), true);
+		for (const FString& Part : Parts)
+		{
+			WidestField = FMath::Max(WidestField, HudKeyedLineWidth(Canvas, Font, Scale, Part.TrimStartAndEnd()));
+		}
+	}
+	const float FitW = TextWidthFor(Scale);
+	if (WidestField > FitW && WidestField > 0.0f)
+	{
+		Scale = FMath::Max(Scale * FitW / WidestField, MinTextScale * 0.6f);
+	}
+
+	TArray<FString> Packed;
+	TArray<int32> Source;
+	HudPackPilotLines(Canvas, Font, Scale, PilotLines, TextWidthFor(Scale), Packed, Source);
+
+	// Status in Hull Cream (Go Green means safe or done, and the line also carries hull damage); the hint amber when it warns
+	TArray<FLinearColor> Colors;
+	for (const int32 Index : Source)
+	{
+		const bool bHint = bPilotHintAmber && Index == PilotLines.Num() - 1;
+		Colors.Add(bHint ? HudShuttleOrange() : HudCream());
+	}
+
+	// Measure first: the panel's height from the same layout as HudDrawPanel, bottom at 0.97 x ClipY
+	const float ScaledLineH = HudLineHeight(Canvas, Font, Scale);
+	const float Pad = ScaledLineH * 0.45f;
+	const float Height = ScaledLineH * 1.3f * (Packed.Num() - 1) + ScaledLineH + Pad * 1.5f;
+	const float TopY = Canvas->ClipY * 0.97f - Height;
+	HudDrawPanel(Canvas, Font, Scale, Packed, Colors, LeftX, TopY, -1.0f, false, true, true);
+	return TopY;
+}
+
+float AToTheMoonHUD::DrawPASubtitle(float TopY)
+{
+	using namespace TTMHudDrawLocal;
+
+	const UShipPASubsystem* PA = UShipPASubsystem::Get(this);
+	FString Text;
+	float Alpha = 1.0f;
+	if (!PA || !PA->GetCurrentLine(Text, Alpha))
+	{
+		return TopY;
+	}
+	UFont* Font = GEngine->GetMediumFont();
+	const float Scale = GetTextScale() * NextStepScaleFactor;
+	TArray<FString> Lines;
+	HudWrapLine(Canvas, Font, Scale, Text, Canvas->ClipX * 0.6f, Lines);
+	FLinearColor Color = HudStarlight();
+	Color.A = Alpha;
+	TArray<FLinearColor> Colors;
+	Colors.Init(Color, Lines.Num());
+	return HudDrawPanel(Canvas, Font, Scale, Lines, Colors, Canvas->ClipX * 0.5f, TopY, -1.0f, false, false);
+}
+
+float AToTheMoonHUD::DrawNextStep()
+{
+	using namespace TTMHudDrawLocal;
+
+	TArray<FString> Lines;
+	BuildNextStepLines(GetOwningPlayerController(), Lines);
+	if (Lines.Num() == 0)
+	{
+		return 0.0f;
+	}
+	UFont* Font = GEngine->GetMediumFont();
+	const float Scale = GetTextScale() * NextStepScaleFactor;
+	TArray<FString> Wrapped;
+	for (const FString& Line : Lines)
+	{
+		HudWrapLine(Canvas, Font, Scale, Line, Canvas->ClipX * 0.8f, Wrapped);
+	}
+	TArray<FLinearColor> Colors;
+	Colors.Init(HudCream(), Wrapped.Num());
+	return HudDrawPanel(Canvas, Font, Scale, Wrapped, Colors, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.02f, -1.0f, true);
+}
+
+void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FString>& OutLines)
+{
+	using namespace TTMHudDrawLocal;
+
+	OutLines.Reset();
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(PC);
+	if (!PC)
+	{
+		return;
+	}
+	if (!Director || !Director->IsMissionActive())
+	{
+		// Never blank: say there is no run (a level without a Ready button, or a run that finished)
+		const bool bDone = Director && Director->GetPhaseState().Phase == EMissionPhase::Complete;
+#if UE_BUILD_SHIPPING
+		// MissionStart is compiled out of Shipping: never point a player at it
+		OutLines.Add(bDone ? TEXT("Run complete: waiting for the next run") : TEXT("Waiting for the next run"));
+#else
+		OutLines.Add(bDone ? TEXT("Run complete: type MissionStart for the next run") : TEXT("No mission running: type MissionStart"));
+#endif
+		return;
+	}
+	const AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC);
+	const FString Key = FString::Printf(TEXT("[%s]"), TTMPC ? *TTMPC->GetUseKeyLabel().ToString() : TEXT("E"));
+	const FString ReadyButton = TEXT("the green READY button (back of the hold, starboard wall)");
+
+	// Passengers aboard, belted, and what they want (passenger and mixed runs)
+	int32 PaxTotal = 0;
+	int32 PaxAboard = 0;
+	int32 PaxBelted = 0;
+	TArray<FString> Wants;
+	bool bPaxClosed = false;
+	if (const UPassengerManifestComponent* Pax = UPassengerManifestComponent::Get(PC))
+	{
+		bPaxClosed = Pax->GetManifest().bClosed;
+		for (const FPassengerManifestEntry& Entry : Pax->GetManifest().Entries)
+		{
+			if (Entry.bLeftBehind)
+			{
+				continue;
+			}
+			++PaxTotal;
+			PaxAboard += Entry.bAboard ? 1 : 0;
+			PaxBelted += (Entry.bAboard && Entry.Status == EPassengerStatus::Belted) ? 1 : 0;
+			if (Entry.bAboard && Entry.Want != EPassengerWant::None)
+			{
+				const TCHAR* What = Entry.Want == EPassengerWant::Drink ? TEXT("a drink") : (Entry.Want == EPassengerWant::Calm ? TEXT("calming down") : TEXT("a stretch"));
+				Wants.Add(FString::Printf(TEXT("%s %s"), Entry.ShortName.IsEmpty() ? *Entry.DisplayName : *Entry.ShortName, What));
+			}
+		}
+	}
+
+	switch (Director->GetCurrentPhase())
+	{
+	case EMissionPhase::Boarding:
+	{
+		int32 Crates = 0;
+		int32 CratesAboard = 0;
+		int32 Bags = 0;
+		int32 BagsInRack = 0;
+		if (const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(PC))
+		{
+			for (const FCargoManifestEntry& Entry : Cargo->GetManifest().Entries)
+			{
+				// Something gone (lost, forfeited, destroyed) can no longer be loaded: not in the count
+				if (Entry.bLost || Entry.bForfeited || Entry.bRemoved)
+				{
+					continue;
+				}
+				if (UCargoManifestComponent::IsLuggageEntry(Entry))
+				{
+					++Bags;
+					BagsInRack += Entry.bInHold ? 1 : 0;
+				}
+				else
+				{
+					++Crates;
+					CratesAboard += Entry.bAboard ? 1 : 0;
+				}
+			}
+		}
+		const bool bCratesLeft = Crates > 0 && CratesAboard < Crates;
+		const bool bPaxLeft = PaxTotal > 0 && PaxAboard < PaxTotal && !bPaxClosed;
+		if (bCratesLeft)
+		{
+			OutLines.Add(FString::Printf(TEXT("Load all crates into the hold (%d/%d), then hold %s on %s"), CratesAboard, Crates, *Key, *ReadyButton));
+		}
+		else if (bPaxLeft)
+		{
+			OutLines.Add(FString::Printf(TEXT("Passengers boarding (%d/%d aboard): seat them, then hold %s on %s"), PaxAboard, PaxTotal, *Key, *ReadyButton));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("All aboard: hold %s on %s to start pre-flight"), *Key, *ReadyButton));
+		}
+		if (Bags > 0 && BagsInRack < Bags)
+		{
+			OutLines.Add(FString::Printf(TEXT("Bags %d/%d in the LUGGAGE rack: carry them aboard and put them in the rack"), BagsInRack, Bags));
+		}
+		if (PaxAboard > PaxBelted)
+		{
+			OutLines.Add(FString::Printf(TEXT("Buckle in the passengers (%d/%d belted): hold %s on a seated passenger"), PaxBelted, PaxAboard, *Key));
+		}
+		break;
+	}
+	case EMissionPhase::PreflightChecks:
+	{
+		const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(PC);
+		const TArray<FPreflightItemState>* Items = Checklist ? &Checklist->GetChecklist().Items : nullptr;
+		if (!Items || Items->Num() == 0)
+		{
+			OutLines.Add(FString::Printf(TEXT("Pre-flight: hold %s on the LAUNCH KEY in the cockpit"), *Key));
+			break;
+		}
+		TArray<FString> Unsigned;
+		for (const FPreflightItemState& Item : *Items)
+		{
+			if (!Item.bSigned)
+			{
+				Unsigned.Add(UPreflightChecklistComponent::GetItemLabel(Item.Item).ToString().ToLower());
+			}
+		}
+		const int32 Signed = Items->Num() - Unsigned.Num();
+		if (Unsigned.Num() > 0)
+		{
+			OutLines.Add(FString::Printf(TEXT("Pre-flight %d/%d: check the %s, then hold %s on each check button"), Signed, Items->Num(), *HudJoinList(Unsigned), *Key));
+			OutLines.Add(FString::Printf(TEXT("Then hold %s on the LAUNCH KEY in the cockpit"), *Key));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("Pre-flight %d/%d signed: hold %s on the LAUNCH KEY in the cockpit"), Signed, Items->Num(), *Key));
+		}
+		// Anyone left on the dock at lift-off is shuttled aboard by the ground crew, for a fee
+		const TArray<FString> Outside = HudPlayersOutsideShip(PC);
+		if (Outside.Num() > 0)
+		{
+			OutLines.Add(FString::Printf(TEXT("All crew aboard before the launch key: %s still outside (the ground crew charges a fee)"), *HudJoinList(Outside)));
+		}
+		break;
+	}
+	case EMissionPhase::Launch:
+		OutLines.Add(TEXT("Hold on! Lift-off."));
+		break;
+	case EMissionPhase::TicketCheck:
+	case EMissionPhase::Cruise:
+	case EMissionPhase::InFlightEvents:
+	{
+		const UShipNavComponent* Nav = UShipNavComponent::Get(PC);
+		const APawn* Pilot = Nav ? Nav->GetPilotPawn() : nullptr;
+		const bool bAuto = Nav && Nav->IsAutopilotOn();
+		const bool bCanToggle = Nav && Nav->CanToggleAutopilot();
+		if (Pilot && Pilot == PC->GetPawn())
+		{
+			if (bAuto)
+			{
+				// The same words as the pilot panel (the yoke is what the code switches AUTO off with)
+				OutLines.Add(bCanToggle ? APilotSeat::GetTakeOverText() : FString(TEXT("You're in the pilot seat: AUTO has the controls for now")));
+			}
+			else
+			{
+				OutLines.Add(FString::Printf(TEXT("You're flying: %s. Stay in the lane"), *APilotSeat::GetFlightKeysText()));
+			}
+		}
+		else if (Pilot)
+		{
+			const FString Name = Pilot->GetPlayerState() ? Pilot->GetPlayerState()->GetPlayerName() : FString(TEXT("Someone"));
+			OutLines.Add(FString::Printf(TEXT("%s is flying%s"), *Name, bAuto ? TEXT(" (AUTO is on)") : TEXT("")));
+		}
+		else if (bAuto)
+		{
+			OutLines.Add(FString::Printf(TEXT("AUTO is flying. To fly her yourself, sit in the pilot seat (%s on the seat)"), *Key));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("Nobody is flying: get in the pilot seat (%s on the seat)"), *Key));
+		}
+
+		// F5: a fire, else a hull breach: where the extinguishers or the plate and welder are
+		const FString RepairHint = UShipRepairComponent::BuildNextStepHint(PC);
+		if (!RepairHint.IsEmpty())
+		{
+			OutLines.Add(RepairHint);
+		}
+
+		const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(PC);
+		const EAsteroidFieldState FieldState = Field ? Field->GetFieldState() : EAsteroidFieldState::None;
+		if (FieldState == EAsteroidFieldState::Active)
+		{
+			OutLines.Add(TEXT("Asteroid field! Watch the radar scope and call out the rocks"));
+		}
+		else if (Wants.Num() > 0)
+		{
+			OutLines.Add(FString::Printf(TEXT("Passengers want: %s"), *HudJoinList(Wants)));
+		}
+		else if (PaxAboard > PaxBelted && UPassengerManifestComponent::IsSeatBeltSignLit(PC))
+		{
+			OutLines.Add(FString::Printf(TEXT("Seat belt sign is on: buckle in the passengers (%d/%d belted)"), PaxBelted, PaxAboard));
+		}
+		break;
+	}
+	case EMissionPhase::Arrival:
+	{
+		// Docking is AUTO today (manual docking is stage F7): say who has her from the nav state, not by assumption
+		const UShipNavComponent* Nav = UShipNavComponent::Get(PC);
+		const APawn* Pilot = Nav ? Nav->GetPilotPawn() : nullptr;
+		if (!Nav || Nav->IsAutopilotOn())
+		{
+			OutLines.Add(TEXT("Docking: AUTO brings her in. Hold on!"));
+		}
+		else if (Pilot && Pilot == PC->GetPawn())
+		{
+			OutLines.Add(FString::Printf(TEXT("Docking: bring her in to the clamps. %s"), *APilotSeat::GetFlightKeysText()));
+		}
+		else
+		{
+			OutLines.Add(TEXT("Docking: hold on!"));
+		}
+		if (PaxAboard > PaxBelted)
+		{
+			OutLines.Add(FString::Printf(TEXT("Buckle in the passengers before the clamps (%d/%d belted)"), PaxBelted, PaxAboard));
+		}
+		break;
+	}
+	case EMissionPhase::CargoUnload:
+	{
+		const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(PC);
+		const int32 Still = Delivery ? Delivery->CountStillToDeliver() : 0;
+		if (Still > 0)
+		{
+			OutLines.Add(FString::Printf(TEXT("Unload: carry the crates onto the delivery pad (%d to go), then hold %s on SIGN FOR DELIVERY at the depot desk"), Still, *Key));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("All crates on the pad: hold %s on SIGN FOR DELIVERY at the depot desk"), *Key));
+		}
+		break;
+	}
+	case EMissionPhase::ShoreLeave:
+		OutLines.Add(TEXT("Shore leave: the passengers are sightseeing. Get them all back aboard"));
+		break;
+	case EMissionPhase::Refuel:
+	{
+		const URefuelComponent* Refuel = URefuelComponent::Get(PC);
+		if (!Refuel || !Refuel->GetRefuelState().bOpen)
+		{
+			OutLines.Add(TEXT("Refuel: the depot pump opens after delivery"));
+			break;
+		}
+		const FRefuelState& State = Refuel->GetRefuelState();
+		const int32 Tank = FMath::RoundToInt(State.GetTankPercent());
+		if (!State.IsTankFull())
+		{
+			OutLines.Add(State.SeatedNozzle
+				? FString::Printf(TEXT("Refuel: hold %s on the pump handle (tank %d%%)"), *Key, Tank)
+				: FString::Printf(TEXT("Refuel: take the nozzle from the depot pump and push it into the ship's fuel port (tank %d%%)"), Tank));
+		}
+		else if (!State.bNozzleHolstered)
+		{
+			OutLines.Add(TEXT("Tank full: hang the nozzle back in the pump's holster"));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("Ready to go: everyone aboard, then hold %s on the LAUNCH KEY to depart"), *Key));
+		}
+		const TArray<FString> Outside = HudPlayersOutsideShip(PC);
+		if (Outside.Num() > 0)
+		{
+			OutLines.Add(FString::Printf(TEXT("All crew aboard before departing: %s still outside (the depot crew charges a fee)"), *HudJoinList(Outside)));
+		}
+		break;
+	}
+	case EMissionPhase::Payout:
+	case EMissionPhase::Complete:
+		OutLines.Add(TEXT("Payout: here's how the run went. The host presses CONTINUE for the next run"));
+		break;
+	default:
+		break;
+	}
 }

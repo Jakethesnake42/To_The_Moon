@@ -2,6 +2,12 @@
 
 #include "Cargo/LaunchReadyButton.h"
 #include "Cargo/CargoTypes.h"
+#include "Cargo/CargoManifestComponent.h"
+#include "Cargo/CargoCrateType.h"
+#include "Components/AudioComponent.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
+#include "Engine/World.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
@@ -73,6 +79,17 @@ ALaunchReadyButton::ALaunchReadyButton()
 	UseZone->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 	UseZone->SetGenerateOverlapEvents(false);
 	UseZone->SetCanEverAffectNavigation(false);
+
+	BuzzerAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("BuzzerAudio"));
+	BuzzerAudio->SetupAttachment(Root);
+	BuzzerAudio->bAutoActivate = false;
+
+	// The launch key's buzzer (Content/Audio is in DirectoriesToAlwaysCook)
+	static ConstructorHelpers::FObjectFinder<USoundBase> ReadyBuzzerFinder(TEXT("/Game/Audio/SFX/SFX_LaunchKeyBuzzer.SFX_LaunchKeyBuzzer"));
+	if (ReadyBuzzerFinder.Succeeded())
+	{
+		BuzzerSound = ReadyBuzzerFinder.Object;
+	}
 }
 
 void ALaunchReadyButton::BeginPlay()
@@ -91,11 +108,61 @@ void ALaunchReadyButton::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(ALaunchReadyButton, PressedCount);
+	DOREPLIFETIME(ALaunchReadyButton, LatchedHoldSeconds);
 }
 
 FText ALaunchReadyButton::GetUsePrompt() const
 {
-	return LOCTEXT("UsePrompt", "Ready to Launch");
+	// It ends Boarding and starts pre-flight (the launch is the key in the cockpit)
+	return LOCTEXT("UsePrompt", "Ready for pre-flight");
+}
+
+bool ALaunchReadyButton::CountCratesAboard(const UObject* WorldContextObject, int32& OutAboard, int32& OutTotal)
+{
+	OutAboard = 0;
+	OutTotal = 0;
+	if (const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(WorldContextObject))
+	{
+		for (const FCargoManifestEntry& Entry : Cargo->GetManifest().Entries)
+		{
+			if (!UCargoManifestComponent::IsLuggageEntry(Entry) && !Entry.bLost && !Entry.bForfeited && !Entry.bRemoved)
+			{
+				++OutTotal;
+				OutAboard += Entry.bAboard ? 1 : 0;
+			}
+		}
+	}
+	return OutTotal > 0;
+}
+
+float ALaunchReadyButton::GetLiveHoldSeconds() const
+{
+	if (LatchedHoldSeconds > 0.0f)
+	{
+		return LatchedHoldSeconds;
+	}
+	int32 Aboard = 0;
+	int32 Total = 0;
+	const bool bMissing = CountCratesAboard(this, Aboard, Total) && Aboard < Total;
+	return bMissing ? FMath::Max(MissingCargoHoldSeconds, HoldSeconds) : HoldSeconds;
+}
+
+float ALaunchReadyButton::GetUseHoldSeconds() const
+{
+	return GetLiveHoldSeconds();
+}
+
+bool ALaunchReadyButton::GetUseWarningFor(const APlayerController* User, FText& OutWarning) const
+{
+	int32 Aboard = 0;
+	int32 Total = 0;
+	if (!CountCratesAboard(this, Aboard, Total) || Aboard >= Total)
+	{
+		return false;
+	}
+	OutWarning = FText::Format(LOCTEXT("MissingCargoWarning", "{0}/{1} crates aboard, the rest stay behind!"),
+		FText::AsNumber(Aboard), FText::AsNumber(Total));
+	return true;
 }
 
 bool ALaunchReadyButton::CanUse(const APlayerController* User) const
@@ -118,15 +185,27 @@ bool ALaunchReadyButton::CanStartUse(APlayerController* User, FText& OutRefusal)
 
 void ALaunchReadyButton::OnUseStarted(APlayerController* User)
 {
+	if (PressedCount == 0)
+	{
+		// Lock the hold for this press (a crate rolling in or out mid-hold does not change it)
+		LatchedHoldSeconds = 0.0f;
+		LatchedHoldSeconds = GetLiveHoldSeconds();
+	}
 	++PressedCount;
 	UpdateCapVisual();
+	RefreshBuzzer();
 	ForceNetUpdate();
 }
 
 void ALaunchReadyButton::OnUseStopped(APlayerController* User, bool bCompleted)
 {
 	PressedCount = FMath::Max(0, PressedCount - 1);
+	if (PressedCount == 0)
+	{
+		LatchedHoldSeconds = 0.0f;
+	}
 	UpdateCapVisual();
+	RefreshBuzzer();
 	ForceNetUpdate();
 }
 
@@ -152,12 +231,65 @@ bool ALaunchReadyButton::TryEndBoarding(APlayerController* User, const UObject* 
 	}
 
 	UE_LOG(LogCargo, Log, TEXT("Ready to Launch pressed by %s: Boarding ends."), *GetNameSafe(User ? User->PlayerState : nullptr));
-	return Director->AdvancePhase();
+	if (!Director->AdvancePhase())
+	{
+		return false;
+	}
+
+	// Leaving Boarding closed the manifest: tell every player what stayed on the dock (it was easy to miss)
+	if (const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(WorldContextObject))
+	{
+		TArray<FString> Left;
+		int32 Fees = 0;
+		for (const FCargoManifestEntry& Entry : Cargo->GetManifest().Entries)
+		{
+			if (Entry.bForfeited)
+			{
+				Left.Add(UCargoManifestComponent::GetEntryLabel(Entry));
+				Fees += Entry.CrateType ? Entry.CrateType->ForfeitFee : 0;
+			}
+		}
+		if (Left.Num() > 0)
+		{
+			const FString Notice = FString::Printf(TEXT("[Cargo] Left on the dock and forfeited (%d in fees): %s"), Fees, *FString::Join(Left, TEXT(", ")));
+			UE_LOG(LogCargo, Log, TEXT("%s"), *Notice);
+			if (UWorld* World = Director->GetWorld())
+			{
+				for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+				{
+					if (APlayerController* PC = It->Get())
+					{
+						PC->ClientMessage(Notice);
+					}
+				}
+			}
+		}
+	}
+	return true;
 }
 
 void ALaunchReadyButton::OnRep_PressedCount()
 {
 	UpdateCapVisual();
+	RefreshBuzzer();
+}
+
+void ALaunchReadyButton::RefreshBuzzer()
+{
+	if (!BuzzerAudio)
+	{
+		return;
+	}
+	const bool bShouldBuzz = PressedCount > 0 && LatchedHoldSeconds > HoldSeconds && BuzzerSound;
+	if (bShouldBuzz && !BuzzerAudio->IsPlaying())
+	{
+		BuzzerAudio->SetSound(BuzzerSound);
+		BuzzerAudio->Play();
+	}
+	else if (!bShouldBuzz && BuzzerAudio->IsPlaying())
+	{
+		BuzzerAudio->Stop();
+	}
 }
 
 void ALaunchReadyButton::UpdateCapVisual()

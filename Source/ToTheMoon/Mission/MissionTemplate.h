@@ -12,6 +12,8 @@
 #include "Passengers/PassengerTypes.h"
 #include "Flight/ShipNavTypes.h"
 #include "Damage/ShipDamageTypes.h"
+#include "Hazards/AsteroidFieldTypes.h"
+#include "Repair/RepairTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -67,6 +69,16 @@ public:
 	 *  tow fee. Numbers: Docs/Economy.md "Ship damage" (Data/Milestone4F_Damage.csv); the defaults are the CSV's. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Damage")
 	FShipDamageTuning DamageTuning;
+
+	/** Asteroid field on the Cruise leg (Docs/ShipFlightDamage_Plan.md F4). Off by default: Cruise stays 45 s cargo /
+	 *  120 s passenger. On: Cruise lasts at least CruiseSecondsWithField (90 s) on AUTO. Copied to clients once a mission. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Hazards")
+	FAsteroidFieldSpec AsteroidField;
+
+	/** Inside repairs (Docs/ShipFlightDamage_Plan.md F5): weld times, foam, extinguisher charge, fire moods, lost-tool
+	 *  values. PLACEHOLDERS for playtest. Copied to clients by UShipRepairComponent at MissionStart. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Repair")
+	FShipRepairTuning RepairTuning;
 
 	/** The docking timeline at Arrival (brake, clunk, exterior switch, length). PLACEHOLDERS. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")

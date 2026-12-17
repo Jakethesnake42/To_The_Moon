@@ -196,10 +196,14 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
   hull dial, the Payout repair bill, the tow rule. Debug `ShipDamage <Zone> <State>`. Test: damage each zone on the
   server, both clients see the same board and walls. [gameplay-coder; pipeline-artist damaged panel variants;
   economy-designer repair prices and tow fee]
-- **F4. Asteroid field and radar.** Seeded hazards, hits to zones, near-miss shoves, radar scope. [physics-netcode
-  hazards; gameplay-coder scope]
+- **F4. Asteroid field and radar.** *Status: F4a field and drawing and F4b hits and near misses are built and reviewed
+  by reading, not PIE tested (see "F4a/F4b status and playtest checklist"); F4c scope, lamps, mood and junk in progress;
+  spec in "F4 spec: asteroid field and radar".*
+  Seeded hazards, hits to zones, near-miss shoves, radar scope. [physics-netcode hazards; gameplay-coder scope]
 - **F5. Inside repairs.** Patch plate plus welder, junction box, extinguisher, duct tape; air leak draft. [gameplay-
-  coder; physics-netcode for the draft and extinguisher recoil]
+  coder; physics-netcode for the draft and extinguisher recoil] *Status: F5a-F5d code built in DebugGame (17 Dec 2026), reviewed by reading, not placed and not PIE tested
+  (see "F5 review and playtest checklist" at the end of this file). Build
+  spec: "F5 spec: inside repairs" (F5a tools and the patch, F5b fire, F5c air leak, F5d tape, junction box and rail).*
 - **F6. Airlock and EVA.** Suit, tether, airlock cycle, grab rails, outside jobs (rivet plate, thruster, antenna,
   windshield). [physics-netcode tether and suit movement; gameplay-coder jobs; pipeline-artist exterior hull with
   rails and panel variants] **Build spec: `Docs/EVA_Plan.md`** (17 Dec 2026: F6a airlock, suit, tether and moving
@@ -566,6 +570,271 @@ console. First fix: add `#include "Engine/CollisionProfile.h"` to `HullStatusBoa
 .cpp files; the popped tie-down collision can appear inside a crate; the debug RPC has no host-only check; with no nav
 component the bill freezes only at Payout (fires keep spreading through unload and shore leave).
 
+## F4 spec: asteroid field and radar (game-designer, 16 Dec 2026)
+
+**Fantasy:** "Folks, we're passing through a scenic asteroid area." The pilot weaves, someone shouts "LEFT, LEFT!" off
+the radar, a rock clangs off the hull, the board lights amber, and the crew runs to patch while the next blip flashes.
+All numbers are PLACEHOLDERS for playtest; money is economy-designer's. Physics owner: physics-netcode (field, hits,
+kicks). gameplay-coder: scope, lamps, klaxon, mood hooks, junk.
+
+### F4.1 Where the field sits
+
+- **New struct `FAsteroidFieldSpec AsteroidField` on `UMissionTemplate`** (category "Mission|Hazards"). `bEnabled`
+  defaults to **false**, so code defaults and `DA_Mission_Passenger` keep today's 45 s and 120 s Cruise exactly.
+- **Any run type can have one** (cargo, passenger, mixed): it is a contract property. At most one field per leg in F4.
+- **Leg length:** when the field is on, the leg is `AutoCruiseSpeedMs x max(Cruise AutoAdvanceSeconds,
+  CruiseSecondsWithField)`, with `CruiseSecondsWithField` = **90**. Cargo becomes 90 s (10,800 m); passenger stays 120 s
+  (14,400 m). The 4x backstop uses the new length.
+- **Placement:** `FieldStartM` **1,200** (10 s into Cruise on AUTO), `FieldLengthM` **2,400** (20 s on AUTO, 12 s at full
+  throttle, 60 s at 40 m/s). Cargo leaves about 60 s of Cruise plus the docking approach after the field: room for an EVA.
+- **Spawn ("wake"):** the hazard rocks are generated when the ship passes `FieldStartM - FieldSpawnLeadM` (**1,000 m**,
+  more than the radar range, so no blip pops in on the scope). Crossers are timed to the ship's speed at that moment, so
+  crawling up to the field does not mis-time them (see F4.2).
+- **Regression and test path:** debug `NavField on|off|template` overrides the template on the server from the next
+  Cruise start (sticks until changed). After F4 passes its 2-player test, editor-operator turns the flag on in
+  `DA_Mission_Passenger` and creates a `DA_Mission_Cargo` with it on (assigned in the game mode's `MissionTemplates`);
+  scripted tests that check the 45 s / 120 s Cruise call `NavField off` first.
+
+### F4.2 The field
+
+**Nav space:** X metres along the route from the leg start, Y right, Z up, the same frame as the nav state's position and
+lane offset. Rocks live only in nav space. The ship never moves (F1): rocks are drawn through the exterior root and hit
+tests are done in nav space.
+
+- **Seed:** `FieldSeed = hash(mission random seed, leg index)`; `NavField seed <n>` fixes it. All generation uses one
+  `FRandomStream` in a pure function `GenerateAsteroidField(Spec, Seed, WakeShipPos, WakeSpeedMs, CrosserCount)`.
+- **Clock:** a rock's position is `P0 + V x (t - WakeServerTime)`, spin the same way. The server uses its sim time; every
+  client uses the **ServerTime of the nav render state it is drawing**, so ship and rocks are drawn at the same instant
+  and a hit on the server looks like a hit on every screen (both are about 100 ms behind, together).
+- **Replicated:** `UAsteroidFieldComponent` on `AToTheMoonGameState` (like nav and damage). One struct
+  `FAsteroidFieldNetState`: `Seed`, `State` (None, Planned, Active, Passed), `WakeServerTime`, `WakeShipPos` (X, Y, Z),
+  `WakeSpeedMs`, `CrosserCount`, and `Hits` (up to 16 `{RockIndex, ServerTime, Zone, Severity, DirQuantized}`; also
+  the "spent" list), plus `DebugRocks` (up to 8 full rock defs, debug only). About 30 bytes at wake, 12 per hit.
+  Never per-rock transforms.
+- **Two kinds of hazard rock** (all spheres for hits):
+  - **Crossers (8; 6 when one player is connected at wake):** the rocks that matter. Each is aimed to cross the ship's
+    straight-ahead path from its position at wake (so hugging a lane wall doesn't dodge them all) at a point X_i spread
+    over the field, at the time the ship would reach X_i holding `WakeSpeedMs` straight. Its miss distance from the
+    ship's axis is drawn uniform in 0..2 x (hull radius + rock radius), so holding course and speed hits **about 50%**
+    of them. Drift 6-14 m/s across the lane, direction 70% within 30 degrees of
+    horizontal (the lane is wider than tall), the rest any angle. Late crossers start beyond the lane walls.
+  - **Drifters (80):** spread through the lane (plus 15 m into the soft wall), drift 0-5 m/s any way. Re-rolled if their
+    path comes within hull + rock + 8 m of that straight-ahead path, so AUTO never hits one; a pilot who swerves can.
+- **Sizes** (crossers / drifters): **Small** r 1.5 m (4 / 40), **Medium** r 4 m (3 / 28), **Large** r 10 m (1 / 12). Spin
+  5-40 deg/s about a random axis. Small rocks shatter when they hit; medium and large bounce off.
+- **Density curve:** a trapezoid along X: ramp up over the first 25 % (entry: 2 crossers), flat for 50 % (core: 4),
+  ramp down over the last 25 % (exit: 2). Drifters follow the same curve.
+- **Decor rocks (Should):** 150 non-colliding rocks r 8-40 m, 140-600 m off the lane centre, from Cruise start to field
+  end, slow tumble. They make it look like a field; they never hit and never show on the radar.
+- **Drawing:** `AAsteroidFieldActor` spawned locally on every machine (not a replicated actor), tagged
+  `ShipExterior_Near` and `ShipExterior_Space`, its local frame = nav space with the origin at `FieldStartM` (keeps the
+  numbers small). One `UInstancedStaticMeshComponent` per mesh variant, no collision, no shadows. Each frame, update only
+  rocks between 300 m behind and 2,000 m ahead (`BatchUpdateInstancesTransforms`), hide the rest; rocks fade in over 1 s
+  at wake. Hit rocks: hidden (small, with `NS_RockShatter`) or drawn on a bounce path from the hit event's direction.
+- **Budget:** at most 88 hazard + 150 decor instances, one frame update; server hit tests only on rocks within +-80 m
+  in X of the ship. Field state goes to Passed 300 m after the field end (instances cleared), reset on MissionStart.
+
+### F4.3 Hits
+
+- **Hull shape (nav space, ship frame, placeholder until the F6 exterior hull exists):** one capsule along the nose
+  axis, **radius 3.2 m** (covers the pods and the mast), **length 15 m**, centre at the cabin middle.
+- **Test (server, every 30 Hz sim step):** a swept test of the rock sphere's motion relative to the ship over the step
+  against the capsule (at 200 m/s the ship moves 6.7 m a step, so a plain overlap would tunnel). Spent rocks are skipped.
+- **Zone from where the rock comes from** (the side it came from takes it; easy to read for the crew):
+  1. Relative velocity coming from behind (rare: a slow ship and a fast drifter): **EngineBay**.
+  2. Otherwise take the rock centre's offset from the ship's axis at contact, in the ship's cross-section, as a
+     fraction rho of (hull radius + rock radius). rho < 0.25: **Nose** (dead on).
+  3. Else by the angle around the nose axis: up +-35 degrees **Antenna**; down +-35 degrees **CargoHold** (the belly);
+     port or starboard: a seeded roll per rock: **Cabin** on that side 50 %, **Thruster** on that side 40 %,
+     **EngineBay** 10 % (it scraped all the way down the side).
+  Expected share of hits: Nose about 25 %, Antenna 15, CargoHold 15, each cabin 11, each thruster 9, EngineBay 5.
+  `NavFieldStatus` logs the real histogram; economy-designer uses that after the AUTO soak (F4.9).
+- **Light or Heavy** (closing speed = relative speed at contact):
+
+  | Rock | Light | Heavy |
+  | --- | --- | --- |
+  | Small | below 150 m/s | 150 m/s and up (fast flying) |
+  | Medium | below 150 m/s | 150 m/s and up (fast flying) |
+  | Large | below 80 m/s | 80 m/s and up (cruise speed) |
+
+  (economy-designer, 16 Dec 2026: small rocks were "always Light"; changed so that above 150 m/s every hit is Heavy.
+  With small rocks Light, full throttle beat cruise speed on passenger runs, failing F4.13 check 3. See F4.13.)
+
+  So flying fast through the field is a real trade: less time for crossers to reach you, but harder hits. The server
+  calls `ShipDamageComponent::ApplyHit(Zone, Severity, "Asteroid")` (fire rolls as in F3).
+- **Invulnerability:** 1.5 s after a hit, further contacts do no damage. They still spend the rock and give a
+  near-miss-sized kick and a scrape sound ("glancing blow").
+- **Felt kick (server, through F2's path):** `AShipInteriorVolume::KickAllLoose` away from the impact side: Light **90
+  cm/s** (spread 20), Heavy **160 cm/s** (spread 40). A Nose hit kicks aft. Plus a jolt to the nav state: Light 3 deg/s,
+  Heavy 8 deg/s of yaw and roll away from the impact, Heavy also -8 m/s speed. On AUTO the ship recovers by itself;
+  the jolt's bank is felt through F2. New enum value **`RockHit`** at the end of both `EShipMotionImpulseKind` and
+  `EPaxImpulseKind` (passengers treat it as `Kick`: unbelted seated thrown, standing may fall).
+- **Every screen (reliable multicast `MulticastRockHit(RockIndex, Zone, Severity, DirQuantized)`, cosmetic):** camera
+  jolt 0.6 Light / 1.0 Heavy (1 = a launch jolt); `CLANG` (Light) or `KA-RUNCH` plus a bell (Heavy), played at the
+  zone's hole point (`GetHoleWorldTransform`); the F3 `NS_HitBurst` already plays from `HitSerial`. Late joiners get
+  nothing replayed (they read `Hits` for the spent rocks only).
+
+### F4.4 Near misses
+
+- **When:** a rock's closest approach to the hull surface is under **12 m**, no hit, closing speed over 20 m/s. One per
+  rock; 1 s cooldown between near misses.
+- **Shove:** `KickAllLoose` **40 cm/s** sideways away from the rock (cups and the cart move, crates mostly stay), camera
+  jolt 0.25, a whoosh panned to the rock's side (unreliable multicast `MulticastNearMiss(RockIndex, SideQuantized)`).
+  New enum value **`NearMiss`** at the end of both enums; passengers treat it as `Sway` (standing ones stumble).
+- **Passenger mood:** a near miss is **-1** to every passenger aboard with a "Whoa!" bark from a window seat, counted at
+  most 3 times per field (a glancing blow counts as a near miss). A damaging hit is **-2** to everyone aboard (on top of
+  any throw or fall). **Should:** "What a ride!": a field with 0 contacts (glancing blows count) and 3+ near misses
+  gives **+5** to everyone at the field's end (skill is a show). New mood reasons `NearMiss`, `RockHit`, `ThrillRide`
+  in `PassengerManifestComponent`, beside "rough ride". (economy-designer, 16 Dec 2026: were -2 and -5; one mood point
+  to all four passengers is worth 20-30 credits in fares, so -2 / -5 made sloppy passenger runs lose money in 45% of
+  runs, failing D7 and D15. See F4.13.)
+
+### F4.5 AUTO in the field
+
+**AUTO flies the lane centre at cruise speed and never dodges.** A pilot is needed for a clean run, and AUTO always gets
+through. Expected hits per field (the economy sim's guesses, which this design is built to hit):
+
+| Who | Crossers | Hits per field | Of them Heavy |
+| --- | --- | --- | --- |
+| AUTO, 2-4 players | 8 | about 4.0 (8 x 50 %) | about 0.5 (the large crosser) |
+| AUTO, solo | 6 | about 3.0 | about 0.5 |
+| Decent pilot, no spotter | 8 | 1.2-1.5 | 0.2 |
+| Decent pilot plus a spotter on the scope | 8 | 0.9-1.1 | 0.1 |
+| Antenna broken (no radar) | 8 | pilot's rate x 1.4 | |
+
+AUTO with a fixed seed hits the same rocks on the same zones every time: the F4 regression test.
+
+### F4.6 The radar scope
+
+- **Where:** the console's `Slot_Radar` (fits the r 14 recess, `Docs/Art/FlightDeck_Brief.md`), 27 degrees right of
+  the pilot's straight ahead, readable by anyone standing behind the seat.
+- **Shows:** a top-down, offset-centre scope: the ship glyph 30 % up from the bottom, **900 m ahead, 400 m behind, about
+  600 m either side**; the lane walls as two dashed lines (they slide when the ship is off centre); one blip per hazard rock in
+  range (size by rock size; a small up or down tick if more than 15 m above or below the ship); junk as a hollow blip.
+- **Sweep:** a rotating line, **1.5 s per turn**. A blip is drawn where the rock was when the line last passed and
+  fades over the turn (phosphor), so the picture is up to 1.5 s old: watching the window still matters.
+- **Warnings (computed locally on every machine from the render state, nothing replicated):** a rock is a threat if
+  its predicted closest approach at the current relative velocity is under hull + rock + 4 m. Time to it 8 s or less:
+  the amber **ROCK** lamp lights and that blip flashes. 3 s or less: the red **COLLISION** lamp and the klaxon (a cheery
+  two-tone "ah-OOO-gah", at the console, heard in the whole cabin). A dodge that clears the path turns them off: the
+  pilot hears that it worked. **Should:** four small arrow lamps round the scope (LEFT, RIGHT, HIGH, LOW) show where the
+  nearest threat comes from, not which way to steer.
+- **Antenna state:** Intact: as above. **Dented:** range 450 m, light static, 20 % of blips skipped per sweep, warnings
+  still work. **Broken:** the scope fills with static (random ghost blips), no warnings, lamps dark, klaxon silent. Fixed
+  only by EVA (F6), so a broken dish means the rest of the field is flown by eye and by shouting.
+- **Spotter (optional role):** anyone can stand at the scope and call out. No seat, no button: it is a voice job.
+  **Should:** a range knob on the scope (900 m / 300 m zoom) that anyone can turn, replicated, click on every machine.
+- **Build:** `URadarScopeComponent` on the console draws to a 256x256 canvas render target at 30 Hz on every machine;
+  material `M_RadarScope` gets the target plus a `Static` 0-1 parameter. Lamps are mesh components on the console.
+
+### F4.7 Space junk on the windshield
+
+- **Chance per field:** 35 % one piece, plus 10 % a second piece (seeded at wake). Junk is Gopher Spacelines' own
+  dumped galley trash: a meal tray, a tape strip, a foil sheet (the F3 `JunkTray`, `JunkTape`, `JunkFoil` bits).
+- **How:** a junk piece is a crosser aimed at the nose (miss distance up to 1 x hull radius, so AUTO always catches it,
+  a dodge avoids it). It never damages: on contact it calls `SetNoseJunk` with its bit, a soft "splat", no kick.
+- **Cost:** the windshield view is partly blocked (F3 visual). Removing it is the F6 EVA scrape; the blind-flying
+  effect is F7. It has no price in F4 (economy check below).
+
+### F4.8 Micrometeor squall: deferred
+
+Not in F4. It is "a rattle of small hits you can only shorten by flying fast", which needs F7's throttle costs (late
+fee, fuel) to be a real choice, and it would muddy the first test of the field. Later it reuses this code: a field of
+about 30 Light-only tiny rocks with no radar warning and a rattle sound.
+
+### F4.9 Debug and test plan
+
+**Debug (not in Shipping, server-run like the Nav* commands):** `NavField on|off|template [seed <n>]`;
+`NavFieldStatus [server]` (state, seed, rocks in range, hits by zone and severity, near misses, invulnerable, nearest
+threat); `NavFieldNow` (wake a field 1,000 m ahead now, in Flight); `NavRock <small|medium|large> [y z] [seconds]` (one
+aimed rock arriving in N s, default 5, through `DebugRocks`); `NavJunk [tray|tape|foil]`; `NavFieldGod [on|off]` (hits
+logged, no damage); `NavFieldShow` (local debug draw: capsule, lane, closest-approach lines). HUD line `Field core |
+rocks 88 (12 in range) | hits 2 (L1 H1) | near 3 | threat 4.2 s`. Log category `LogAsteroidField` (`[Field]`).
+
+**Test (2 players, the client pilots, `Net PktLag=100`):**
+- [ ] `NavField off`: cargo Cruise is 45 s, passenger 120 s (regression). `NavField on`: cargo 90 s, field at 10 s.
+- [ ] `NavField on seed 42`, AUTO, three runs: the same hit count, zones and order each run, on both screens.
+- [ ] Both screens: rocks pass the windshield at the same place; a hit on the server shows the rock touching the hull
+  on the client (not 10 m off); the shattered rock is gone on both; a late joiner mid-field sees no spent rocks.
+- [ ] Client pilots through with the scope: amber then red lamp then klaxon on a threat; a dodge turns them off; the
+  host's scope shows the same blips within a sweep.
+- [ ] `ShipDamage Antenna Dented`, then `Broken`: shorter range and static, then full static and no warnings.
+- [ ] `NavRock large 0 0 4` at cruise: Heavy Nose hit, windshield shatters, loose things thrown aft on both screens.
+  At 40 m/s: Light. `NavRock small 4 0`: near miss, whoosh, cups slide, no damage.
+- [ ] Two rocks within 1 s: the second is a glancing blow (no damage).
+- [ ] Passenger run: a near miss gives "Whoa!" and -2 (capped at 3), a hit -5 and throws unbelted passengers.
+- [ ] `NavJunk`: AUTO catches it, the junk shows on the windshield on both screens, no hull change.
+- [ ] Try to break it: `MissionStart` mid-field, `MissionJump Arrival` mid-field, disconnect the pilot mid-field (ship
+  drifts, host presses AUTO), `NavFieldNow` twice, 16+ hits in one field (the list stops at 16; extra hits still
+  damage, only the drawing of their rocks may differ).
+- [ ] Soak: 20 AUTO fields with random seeds, `NavFieldStatus` totals: about 4 hits a field, Heavy about 0.5; send the
+  zone histogram to economy-designer.
+
+### F4.10 Server / client split
+
+| Piece | Server | Every machine |
+| --- | --- | --- |
+| Field plan, wake, seed, crosser count | Decides, replicates `FAsteroidFieldNetState` | Generates the same rocks from it |
+| Rock positions | Sim time | Render state's ServerTime; draws instances |
+| Hits, zone, severity, invulnerability, near misses | Detects and applies (`ApplyHit`, `SetNoseJunk`, kicks, nav jolt, moods) | Multicast sounds and camera jolt; `Hits` hides spent rocks |
+| Radar picture, threat lamps, klaxon | - | Local from render state and the antenna's replicated zone state |
+| Range knob (Should) | Owns the setting | Replicated value |
+
+### F4.11 Build stages
+
+1. **F4a Field and drawing** [physics-netcode]: spec on the template, leg length, generator, net state, field actor via
+   the exterior root, `NavField`, `NavFieldStatus`, `NavFieldShow`. Test: both screens see the same rocks; 45/90/120 s.
+2. **F4b Hits and near misses** [physics-netcode]: swept test, zones, severity, invulnerability, kicks and nav jolt,
+   the two enum values, multicasts, `NavRock`, `NavFieldGod`, `NavFieldNow`. Test: seed 42 on AUTO repeats.
+3. **F4c Scope, lamps, mood, junk** [gameplay-coder]: radar component and material hookup, lamps, klaxon, antenna
+   states, the three mood reasons, junk via `SetNoseJunk`, `NavJunk`, the field-entry PA line. Test: F4.9 scope items.
+4. **F4d Art and sound** [art-director brief, then pipeline-artist], in parallel with F4a-c (list below).
+5. **F4e Place and test** [editor-operator]: scope in `Slot_Radar`, lamps, both test levels, the 2-player test above.
+6. **Numbers** [economy-designer], in parallel: the checks below. Then reviewer-qa reviews and updates `Mechanics.md`.
+
+**Smallest version worth playtesting:** F4a + F4b + the scope blips and the red lamp from F4c, on the cargo run with
+grey placeholder spheres for rocks. Decor rocks, arrows, the knob, the thrill bonus and junk can follow.
+
+### F4.12 Art for the art-director brief
+
+- **Rocks:** low-poly, faceted, 3 variants per size: small (r 1.5 m, 20-40 tris), medium (r 4 m, 40-80), large (r 10
+  m, 80-150); decor reuses the large ones scaled 1-4x. Dusty warm palette greys with a rim so they read on black
+  space and in the windshield at 300 m. Pivot at the centre, no collision.
+- **Rock bits:** `NS_RockShatter` (small rocks breaking on the hull, palette chunks), **Should** `NS_FieldDust` (drifting
+  grit streaks in the field so speed reads).
+- **Junk in flight:** tray, tape strip and foil sheet as small spinning meshes matching the F3 windshield overlays.
+- **Radar scope:** bezel `SM_FlightDeck_RadarScope` for the r 14 recess, a domed CRT face with `M_RadarScope` (render
+  target, sweep glow, phosphor fade, range rings, the ship glyph, `Static` parameter); the scope colour (phosphor green
+  or a Gibby amber) is the art-director's call against the colour bible.
+- **Lamps and horn:** ROCK (amber) and COLLISION (red) lamps on the hood by the scope, **Should** four arrow lamps and
+  the range knob, **Could** a visible klaxon horn.
+- **Sounds (placeholder OK):** klaxon, near-miss whoosh, hit Light clang, Heavy crunch plus bell, glancing scrape, junk
+  splat, scope sweep ping, static crackle, Gibby PA "scenic asteroid area" line.
+
+### F4.13 For economy-designer: what to check
+
+1. Re-run `damage_sim.py` with this field: 8 crossers (6 solo), AUTO 50 % per crosser, the zone shares in F4.3 (then
+   the soak histogram), Heavy only from the large crosser at cruise speed and from mediums at 150 m/s and up, the field
+   at 10-30 s of a 90 s cargo leg. Check D6-D12 still pass for 1, 2 and 4 players.
+2. Solo with 6 crossers: is the clean solo cargo crew's EXEMPLARY share still acceptable (D6 solo limit 12)?
+3. Flying the field at full throttle (fewer hits, more Heavy) and crawling at 40 m/s (fewest hits, all Light, +40 s):
+   neither may beat a decent pilot at cruise speed (D9); say whether crawling needs F7's late fee to stay fair.
+4. Mood: near miss -2 (max 3 a field), hit -5 each, "What a ride!" +5 (Should). Price them in fares; check that chasing
+   near misses for the +5 has a negative expected value (one extra hit must cost more than the bonus).
+5. Junk left on the windshield at the clamps: free (as F3), or a small "windshield cleaning" line?
+6. The 1.5 s invulnerability: the sim's double hits on the same rock pass should be dropped.
+7. Mark `FireChance.EngineBay` 0.5, `FireChance.Cabin` 0.2 and `FireSpreadSeconds` 20 as confirmed in the CSV (below).
+
+**Answered (economy-designer, 16 Dec 2026; numbers and sim results in `Docs/Economy.md` "F4: the asteroid field",
+rows in `Data/Milestone4F_Damage.csv`).** Every D rule passes for 1, 2 and 4 players after these changes:
+- Checks 3 and 4 failed as specced, so two spec numbers changed: **small rocks are Heavy from 150 m/s** (F4.3), and
+  the moods are **near miss -1, hit -2** (F4.4; "What a ride!" +5 kept).
+- **Crawling needs the late fee:** `LateArrivalFee` 150 (20 s grace) moves from F7 into **F4c**.
+- **New: hazard pay 150** on any leg with a field ("Asteroid zone hazard pay", F4c).
+- **No windshield cleaning fee.** The fire rows are confirmed.
+- The F4.9 soak should expect about **3.5 damaging hits plus 0.5 glancing blows** a field on AUTO (Heavy about 0.45),
+  not 4 hits: the invulnerability drops about 12% of contacts.
+
 ## Content needed (art-director brief first)
 
 - Flight deck: yoke, throttle quadrant, AUTO button, course ball, Hull Status Board (light-up ship outline),
@@ -575,6 +844,9 @@ component the bill freezes only at Payout (fires keep spreading through unload a
   antenna mast, and panel variants: intact, dented, holed, patched, riveted.
 - Inside wall panel variants matching the outside ones, junction box, repair kit locker, suit locker, helmet.
 - Effects: sparks, smoke, small fire, hiss particles at a hole.
+- F4: rocks, junk in flight, radar scope, warning lamps, rock VFX and sounds (list in F4.12).
+- F5: repair locker, patch plate, welder, tape, wrench, extinguishers, taped panel, bolted rail, repair VFX and sounds
+  (list in F5.19).
 
 ## Server / client split
 
@@ -583,7 +855,7 @@ component the bill freezes only at Payout (fires keep spreading through unload a
 | Nav state sim, AUTO, lane, arrival | Server | Replicated nav state, interpolated; exterior root moved locally from it |
 | Pilot input | Seated client sends to server | Yoke and throttle positions replicated for the animation |
 | Felt motion pushes | Server (physics bodies) | Replicated movement of the bodies; camera shake from the replicated motion state |
-| Hazards and hits | Server, seeded | Hazard actors replicated; hit effects as multicast |
+| Hazards and hits | Server, seeded | Seed, wake snapshot and hit list replicated; rocks generated and drawn locally; hit effects as multicast (F4.10) |
 | Damage zones, hull, repair progress | Server | One replicated struct per zone; meshes, decals and effects swapped locally |
 | Airlock, tether, outside state | Server | Replicated door state, tether rope, outside flag |
 
@@ -624,3 +896,944 @@ later with the rock-blaster. The flight deck gets a new low console and a nose w
   only be switched off in Flight. The pilot stays seated into the next run after CONTINUE. Follow-ups for F2: reset
   the throttle lever to idle on a new mission (it stayed at 50%), and the placeholder station and planet blow out
   white when close (an art-director call on an exposure-compensated exterior material when real exterior art comes).
+- F4 design calls (game-designer, 16 Dec 2026, Jake away; change any of them):
+  - **A field is a template flag, off by default.** With it on, Cruise is at least 90 s (cargo 45 to 90, passenger stays
+    120); this settles Economy.md's "45 s to 90 s" question. Field 1,200-3,600 m into the leg, one per leg.
+  - **AUTO flies the centre and never dodges:** about 4 hits a field on AUTO, 1.2-1.5 for a decent pilot, under 1 with a
+    spotter. AUTO always gets through (no tow risk on the starter field).
+  - **Only the seed, the wake snapshot and the hit list replicate;** every machine generates and draws the rocks.
+  - **The side a rock comes from takes the hit;** fast flying means fewer hits but Heavy ones.
+  - **Radar warnings are local and die with the antenna.** A Broken dish means flying by eye and by shouting.
+  - **Solo fields have 6 crossers instead of 8;** bigger crews get the same field (the spotter is their edge).
+  - **Junk is our own dumped galley trash** and never damages; the micrometeor squall is deferred past F7.
+  - **F3 fire proposals confirmed:** engine bay 50 %, cabin 20 %, spread every 20 s.
+- F5 design calls (game-designer, 17 Dec 2026, Jake away; change any of them): listed in "F5 spec", F5.21. The two things
+  to react to in play (slapstick with no health, the human cork) are in F5.22.
+
+## F4a/F4b API (physics-netcode, 16 Dec 2026)
+
+Status: built, DebugGame compiles; Editor build and 2-player test pending (editor-operator). Code in `Source/ToTheMoon/Hazards/`.
+
+- **Data:** `UMissionTemplate::AsteroidField` (`FAsteroidFieldSpec`, category Mission|Hazards), off by default. On: the
+  Cruise leg lasts `max(AutoAdvanceSeconds, CruiseSecondsWithField = 90)` on AUTO. The server sends the spec to clients
+  once a mission.
+- **`UAsteroidFieldComponent`** on `AToTheMoonGameState` (`UAsteroidFieldComponent::Get(this)`, any side):
+  - State: `GetFieldState()` None / Planned / Active / Passed; `GetNetState()` (seed, wake snapshot, hit list, counts
+    `HitsLight`, `HitsHeavy`, `Glancing`, `NearMisses`); `GetSpec()`; `GetFieldSectionName()`.
+  - Radar (F4c): `GetRadarContacts(Out, AheadM = 900, BehindM = 400, SideM = 600)` returns `FAsteroidRadarContact`
+    (rock index, size, kind, `bJunk`, radius, nav position, `RouteRelativeM` for the top-down scope, `ShipFrameM` for
+    LEFT / RIGHT / HIGH / LOW lamps, velocities, `TimeToClosestS`, `ClosestGapM`, `TimeToContactS` (-1 = miss),
+    `bThreat`). `GetNearestThreat(Out, MaxSeconds = 8)`. Both read this frame's nav render state, so the scope matches
+    the rocks on screen. Spent rocks and decor are left out.
+  - Events, every machine (cosmetic, at the render time of the contact): `OnFieldStateChanged(State)`,
+    `OnRockContact(FAsteroidContactEvent)` (kind Hit / Glancing / Junk, zone, severity, size, junk bit, direction,
+    world location), `OnNearMiss(RockIndex, RockDirectionShip)`.
+  - Events, server only: `OnFieldMoodEvent(EAsteroidFieldMoodEvent NearMiss | RockHit | ThrillRide, CountThisField)`
+    (NearMiss only the first `MaxMoodNearMissesPerField` = 3 of a field; ThrillRide at the field's end with 0 hits and at
+    least 3 near misses) and `OnJunkContact(RockIndex, JunkBit)` (bind to `SetNoseJunk`; physics-netcode does not call
+    it).
+  - HUD: `BuildFieldLine(this, Color)` ("Field core | rocks 88 (12 in range) | hits 2 (L1 H1) | near 3 | threat 4.2 s").
+- **Hits (server):** swept per 30 Hz nav step against the hull capsule (`HullRadiusM` 3.2, `HullLengthM` 15 along the
+  nose axis at the exterior root's pivot); zone by direction (F4.3), Light / Heavy by size and closing speed,
+  `InvulnerabilitySeconds` 1.5 (then Glancing: no damage), `UShipDamageComponent::ApplyHit(Zone, Severity, "Asteroid")`,
+  `AShipInteriorVolume::KickAllLooseAs(RockHit, ...)`, camera jolt, `UShipNavComponent::ApplyHazardJolt` (yaw / roll
+  3 / 8 deg/s, Heavy -8 m/s). New impulse kinds `EShipMotionImpulseKind::RockHit` (like Kick) and `NearMiss`
+  (stumble only).
+- **Debug:** `NavField on|off|template [seed n]`, `NavFieldStatus [server]`, `NavFieldShow [on|off]`,
+  `NavRock small|medium|large [right up] [seconds]` (offsets of the rock's centre from the nose axis: it hits within
+  hull + rock radius, e.g. small within 4.7 m, so `NavRock small 4 0` is a light side hit and `NavRock small 9 0` a near
+  miss), `NavFieldGod [on|off]`, `NavFieldNow`. Log category `LogAsteroidField`, lines start with `[Field]`.
+- **Replication:** spec about 250 bytes once a mission; wake about 60 bytes; about 16 bytes per hit (max 16); hits
+  reliable multicast, near misses unreliable. Late joiners get the wake and the hit list and draw the same field.
+- **Review fixes (16 Dec 2026):** small rocks Heavy from `SmallHeavyClosingMs` 150; crossers re-aimed at the ship from
+  snapshots at FieldStart - `ReaimLeadM` (400) and every `ReaimEveryM` (800) after (3 per default field, each about
+  60 bytes, replicated in `NetState.Aims`, applied on every machine, late-join safe); glancing blows count as near
+  misses; invulnerability per severity (a Heavy contact still damages after a Light hit); felt kick = minus the contact
+  normal plus `KickAftBlend` (0.35) aft; `[Field] AUTO recovery` and `2 s after the hit` log lines give the lane offset.
+
+## F4a/F4b status and playtest checklist (reviewer-qa, 16 Dec 2026)
+
+Status: **F4a (field, wake, generator, replication, drawing) and F4b (swept hits, zones, severity, invulnerability, kicks,
+nav jolt, near misses, debug commands) are written and reviewed by reading only. Nothing was compiled or run in the
+review.** The scope, lamps, klaxon, mood hooks and junk on the glass are F4c (gameplay-coder). Mechanics are in
+`Docs/Mechanics.md` ("Asteroid field: rocks, hits and near misses"). Before testing: close the editor and do a full
+Editor build (header edits in `MissionTemplate.h`, `ToTheMoonGameState.h`, `ToTheMoonPlayerController.h`,
+`ShipInteriorVolume.h`, `PassengerPhysicsTypes.h`, `ShipNavComponent.h`, `ShipExteriorRoot.h`). The rock meshes are not
+imported yet, so rocks are engine spheres on `MI_Palette`; hit sounds and `NS_RockShatter` are silent until they exist.
+
+**Findings from the review (not fixed; most severe first; each has file and line and a repro):**
+1. Small rocks never Heavy. `AsteroidFieldTypes.cpp:525-527` returns Light for Small; F4.3 and the CSV rows
+   `Field.HeavyClosingSpeed.Small` (150) say Heavy at 150 m/s and up, and `FAsteroidFieldSpec` has no field for it. Four
+   of the eight crossers are small, so at full throttle (200 m/s) most hits stay Light and economy check D9/D17 (full
+   throttle must not beat cruise) will fail. Repro: AUTO off, throttle full, `NavRock small 0 0 5` logs `light`; the plan
+   expects `HEAVY`. Fix: add `SmallHeavyClosingMs = 150` to the spec, Sanitize and `SeverityForContact`.
+2. Crossers are aimed from the wake snapshot, so one sidestep dodges all of them. `AsteroidFieldTypes.cpp:263-267` aims
+   each crosser at `WakeShipPos.Y/Z` plus a miss of at most 2 x (hull + rock) (9.4 m small, 14.4 m medium, 26.4 m
+   large); the wake is 1,000 m ahead (5 to 8 s of warning). A pilot who moves 27 m or more off that line after the wake
+   gets no crosser hit and needs no radar (the 80 drifters, kept clear of the wake line only, then give about 0.4 hits
+   by my estimate). That undercuts the "decent pilot 1.2-1.5 hits, spotter under 1" numbers in F4.5 and the D9 check.
+   Repro: `NavField on seed 42`, fly manually, steer 5 degrees right for 5 s as soon as `[Field] Wake` appears, level
+   off; `NavFieldStatus server` shows 0 hits. Fix options: a second snapshot (re-aim the late crossers at the ship's
+   position when it reaches `FieldStart - 400 m`, replicated like the first), or aim the crossers at the lane axis plus
+   a spread, or widen the miss.
+3. The first hit takes AUTO off its rail and the jolt moves the ship off the axis. `ShipNavComponent.cpp`
+   (`ApplyHazardJolt`) sets `bOnSchedule` false and adds 3 / 8 deg/s of yaw and roll rate (decay 0.9 s). My estimate
+   (not measured): a Light jolt gives about 2.7 degrees of heading, so about 5 m/s sideways until AUTO steers back; a
+   Heavy one about 15 m/s. The crossers after the first hit then meet a ship that is several metres off the axis, so
+   AUTO's real hits per field may come out under the sim's 4.0 (the 20-field soak will show it) and the leg ends by
+   distance after the 90 s. It stays repeatable for a fixed seed on AUTO (AUTO has no wobble or drift bias), except after
+   a host frame hitch: off the rail the ship integrates a fixed 1/30 s per step but the rocks follow server time.
+   Repro: `NavField on seed 42`, AUTO, `NavStatus` after the first `[Field] HIT` shows the lateral offset; compare
+   the soak average with 4.0. Fix if it matters: apply the jolt to the attitude only (no rail break) or make AUTO's
+   recovery stronger, then re-run the soak.
+4. Glancing blows do not count as near misses. `AsteroidFieldComponent.cpp:581-587` only raises `Glancing`; F4.4 and the
+   CSV (`Delta.NearMiss`) say a glancing blow counts as a near miss for the mood. Repro: two rocks 1 s apart
+   (`NavRock medium 0 0 5` then `NavRock small 0 0 6`): the second logs "Glancing blow", `near` on the HUD line stays 0.
+5. The felt kick is always aft. `AsteroidFieldComponent.cpp:567-578` uses the rock's travel relative to the ship (the
+   ship does 40 to 200 m/s, rocks at most 14), so a side, roof or belly hit kicks loose bodies aft, not away from the
+   side (F4.3). The yaw and roll jolt does go away from the side. Repro: `NavRock medium 4 0 5` (starboard hit): crates
+   slide aft on both screens, not to port.
+6. First draw checks the disk once per rock. `AsteroidFieldActor.cpp:233-251` calls `LoadMeshIfPresent` (up to 3 tries)
+   and the material loader for each of about 380 instances, and `Rebuild` runs again on every layout change (each
+   `NavRock` changes the key). While the meshes and `MI_Palette_Rock` are not imported each call is a package-exists
+   check: about 1,500 in one frame. Repro: `NavFieldNow` with `stat unit`, or spam `NavRock`. Fix: resolve each
+   variant and material once per `Rebuild`.
+7. Packaged builds with art missing: the fallback sphere and cube are `/Engine/BasicShapes/Sphere` and `Cube` soft
+   paths (`AsteroidFieldActor.cpp:91-92`), not in `DirectoriesToAlwaysCook`; if they are not cooked the rocks are
+   invisible while still hitting. (`PaperCup.cpp` uses the same pattern.) Add the three `SM_Asteroid_*` meshes (once
+   made) and `/Engine/BasicShapes` to the cook list, and check a packaged build.
+8. Late joiner may replay the field-entry event. `AsteroidFieldComponent.cpp:105` seeds `ShownState` in `BeginPlay`, but
+   if `OnRep_NetState` runs first (line 761) the join fires `OnFieldStateChanged(Active)` mid-field (the F4c PA line
+   would replay). Unconfirmed by reading; check in the late-join test.
+9. A host hitch longer than 0.25 s makes the contact time wrong. `AsteroidFieldComponent.cpp:408-415` replaces a long
+   step by 1/30 s but keeps the old pose, so the hit is still found but its `TimeAfterBase` and sound are up to a
+   fraction of a second off the drawn rock. Rare; ignore unless the 200 ms test shows it.
+10. Small things: scenery rocks (r up to 40 m at 140 m) can reach inside the lane edge, so a ship at the wall flies
+    through one (cosmetic); a small hit shields the Heavy rock that follows within 1.5 s (the window is shared by all
+    sizes); the actor is not tagged `ShipExterior_Near` as F4.2 says (right: it places itself, tagging would move it twice);
+    `NavField` and the other debug commands work for any client in non-Shipping builds like the other Nav* commands.
+
+**Checked and fine (by reading):** clients cannot create rocks (all debug paths run on the server and are compiled out
+of Shipping; the draw actor is local with `bReplicates` false); generation is one pure function of replicated bit-exact
+values and seeded streams, spec serial and wake serial are checked before a client generates, a client that gets the wake
+first waits for the spec; a rock is spent once (flag set before the hit is resolved) and the sweep is continuous, so no
+tunnelling at 200 m/s and no double hit on the same rock; the hit list holds 16 and extra hits still damage; mission
+restart, leaving Flight and a new wake all clear the rocks, the hit list and the counters; `LastDamageTime` resets on
+MissionStart; the enum values are appended at the end of both impulse enums and the passenger mirror matches; every
+file-local name is in a uniquely named namespace (`TTMAsteroidTypesLocal`, `TTMAsteroidFieldLocal`,
+`TTMAsteroidActorLocal`), the namespace `AsteroidField` shares a name with two members but is only used outside those
+classes; every Shipping guard is in place; cook paths for sounds, materials, meshes and FX are in
+`DirectoriesToAlwaysCook`; missing art, sounds and Niagara systems are skipped quietly; with the field off the only change
+in the Cruise path is one component lookup per step, so 45 s and 120 s are unchanged (to be confirmed by the first test
+line below). Thrill farming: one field a mission, 3 near misses cost -3 (mood) and the bonus is +5 only with no damaging
+hit, so a crew can earn it by skimming drifters but not repeat it within a mission.
+
+**Solo (host only, `Lvl_CargoRun`, then `Lvl_PassengerRun`):**
+- [ ] `NavField off`: cargo Cruise 45 s, passenger 120 s, no `[Field]` lines except mission start (regression).
+- [ ] `NavField on`: cargo `[Nav] Cruise with an asteroid field: AUTO leg 45 s -> 90 s`, `[Field] Planned` at the Cruise
+  start, `[Field] Wake` about 2 s later (spawn point 200 m into the leg), 6 crossers (solo), `Field approach/entry/core/exit`
+  on the HUD line, `Passed` 300 m after the field end; passenger stays 120 s.
+- [ ] `NavFieldShow on`: the capsule, rock spheres and lines; a red line is a rock on a collision course.
+- [ ] `NavRock large 0 0 4` at cruise: a Heavy Nose hit, the Nose zone Holed, windshield shatters, loose things slide aft,
+  the ship yaws and rolls a little and AUTO corrects it. At 40 m/s (AUTO off, throttle 0): Light. `NavRock small 4 0`: a
+  light side hit; `NavRock small 9 0`: a near miss, a whoosh, cups slide, no damage.
+- [ ] With full throttle (200 m/s) `NavRock small 0 0 5` and `NavRock medium 0 0 5`: check the severity against finding 1.
+- [ ] Two rocks within 1 s (`NavRock medium 0 0 5`, `NavRock small 0 0 6`): the second is a glancing blow, no damage.
+- [ ] `NavField on seed 42`, AUTO, three runs: the same rock indexes, zones and order each run; write down the hit counts.
+- [ ] Soak: 20 AUTO fields with random seeds (`NavFieldStatus server` after each): about 4 hits a field (3 solo), Heavy
+  about 0.5; send the zone histogram and the average to economy-designer. If it is well under, see finding 3.
+- [ ] Pilot test: fly the field by eye with `NavFieldShow on`, then sidestep right after the wake (finding 2): how many
+  hits? Then fly it normally.
+- [ ] `NavFieldGod on`: hits kick and are logged, the hull never changes, `LastDamageTime` still gives glancing blows.
+- [ ] Passenger run: a hit throws unbelted seated passengers; a near miss makes standing ones stumble and never throws
+  anyone.
+
+**2 players (host + client):**
+- [ ] The client is the pilot, `NavField on seed 42`, AUTO off, `Net PktLag=100`: both screens show the rocks at the same
+  place passing the windshield; a hit on the server shows the rock touching the hull on the client (not metres off); a
+  small rock is gone on both; a medium one bounces away on both.
+- [ ] `NavFieldStatus` on the client and `NavFieldStatus server` agree on seed, wake time, hit list and counters.
+- [ ] The camera jolt and the loose-body kick land on both screens; the sound plays once per screen about 0.1 s after the
+  server's log line; no sound for a hit that happened before the client joined.
+- [ ] The client leaves the pilot seat mid-field: the ship carries on (AUTO), hits go on; the host presses AUTO again.
+- [ ] Crosser count: with the client connected at the wake there are 8 crossers; start the same run solo: 6.
+
+**With lag (200 ms, 5 % loss, `Net PktLag=200 PktLoss=5`):**
+- [ ] Hits and near misses: the hit rock is hidden or bouncing on the client within about 0.3 s of the server's log; a
+  dropped near-miss multicast only loses its whoosh, never a rock or a hit; the hit list still ends identical.
+- [ ] Spam `NavRock small 0 0 3` ten times: the list and counters match, nothing flickers, no frame hitch above about 30 ms
+  at the first draw (finding 6).
+
+**Late join:**
+- [ ] Join in the middle of the core: same rocks, spent ones gone, no sounds, no PA replay (finding 8), the HUD line
+  matches the host's within a second.
+- [ ] Join between the wake and the field start and between the field end and `Passed`: same.
+
+**Try to break it:**
+- [ ] `MissionStart` mid-field, `MissionJump Arrival` mid-field, `MissionJump Boarding` from Cruise: rocks vanish on both
+  screens, counters zero, the next run's field is new, no stale hit on the next mission's rocks.
+- [ ] Disconnect the client right after a hit and mid-field; rejoin: same state, no stuck sounds.
+- [ ] `NavFieldNow` twice in a row, and again inside the field: a new field each time, no rock left over, the draw actor
+  does not double.
+- [ ] Throw cargo and cups at the hull while rocks hit: nothing falls out of the world or tunnels; the kick does not push a
+  stuck body further into the hull (`[Ship] KickAllLoose: ... stuck` line).
+- [ ] 16 or more contacts in one field (`NavRock` from a hold at 40 m/s, many times): the list stops at 16, extra hits
+  still damage, no crash.
+- [ ] Hit the same zone four times in a row (Light, Light, Heavy, Light): Dented, Holed, Holed, Holed; the board and the bill
+  follow; a fire may start in a cabin or the engine bay (the log shows the roll).
+- [ ] Run out of fuel inside the field: the ship coasts, rocks still hit, no crash.
+- [ ] Pause the host (breakpoint or `Sleep`) for 1 s mid-field and resume (finding 9): no crash, no double hit.
+- [ ] Packaged build (development): the field draws (spheres or real meshes), hits damage, no console commands in
+  Shipping (finding 7).
+
+## F4c status and playtest checklist (reviewer-qa, 16 Dec 2026)
+
+Status: **F4c (radar scope, RANGE knob, threat bar, klaxon, PA line, field moods, junk on the glass, hazard pay, late
+arrival fee) and the HUD rework (Next step line, bigger prompts, PA subtitle) are written and reviewed by reading only.
+Nothing was compiled or run.** Mechanics are in `Docs/Mechanics.md` ("Radar scope, threat bar..." and "HUD rework").
+Before testing: close the editor and do a full Editor build (new `RenderCore` dependency in `ToTheMoon.Build.cs`, new
+classes, header edits in `FlightDeckConsole.h`, `PayoutTypes.h`, `PassengerTypes.h`, `ToTheMoonHUD.h`,
+`ToTheMoonPlayerController.h`). The scope mesh, `M_RadarScope`, threat bar and lens meshes, knob meshes and the radar and
+rock sounds are not imported: expect a blank scope and silent lamps until they are; the HUD, moods, pay and fee work
+without them.
+
+**Findings from the review (not fixed; most severe first):**
+1. Missing assets are looked up on disk every frame. `RadarScopeComponent.cpp:392` calls `EnsureAudio` every tick;
+   while `SFX_RockKlaxon` or `SFX_ScopeStatic` is not imported, `ScopeLoadIfPresent` (`:41-58`) runs
+   `FPackageName::DoesPackageExist` for each, every frame, on every machine (two disk checks a frame per console). Repro:
+   PIE without the sounds, `stat unit` in Flight; or put a log in the helper. Fix: remember a miss and retry every few
+   seconds (or once per mission). The same helper is used for the ping and caution sounds and in the field's
+   `PlayCosmeticSound` (`AsteroidFieldComponent.cpp:1303-1321`): the first use also does a synchronous load in the middle
+   of a field (a hitch at the first rock); preload at Wake or at the scope's BeginPlay.
+2. The ping can play several times a turn. `RadarScopeComponent.cpp:381-396`: `bTurnWrapped` compares the sweep turn
+   with `LastSweepPos`, which only moves in `PaintSweep` (30 Hz). Every frame between the wrap and the next paint sees a
+   wrap again, so at 60 fps the ping plays about twice, at 144 fps up to four or five times, on top of each other.
+   Repro: PIE at 120+ fps in Flight with the ping imported, listen at the scope. Fix: keep a separate
+   `LastPingTurn` and ping when `FloorToDouble(SweepPos)` changes from it.
+3. A bracket tag in a notice is drawn as a key cap. `ToTheMoonHUD.cpp:45-71` (`HudParseSegments`) turns every
+   "[...]" of 1-24 characters into a yellow cap, and `DrawNotice` (`:434-452`) sends notices through it. Notices start
+   with tags like "[Ship]", "[Cargo]", "[Mission]". Repro: press the Ready button in the wrong phase: the "[Mission]" tag
+   shows as a key cap. Fix: parse caps only for the prompt, the Next step line and the pilot panel, not notices.
+4. Next step says "AUTO is flying" with nobody flying. `ToTheMoonHUD.cpp:674-677`: with no pilot the line is "Fly: sit in
+   the pilot seat ... AUTO is flying" whatever `bAuto` is. Repro: in Cruise, sit in the seat, press AUTO off, stand up
+   (the ship drifts), read the line on the other player's screen. Also `:665-668` spells "W/S pitch, A/D bank,
+   Shift/Ctrl throttle" and "Stay in the lane" as fixed text (same text as the pilot panel `PilotSeat.cpp:1129`, so a
+   rebind would have to change both).
+5. The crate count can never complete. `ToTheMoonHUD.cpp:593-613`: "Load all crates (3/4)" counts `bAboard` entries; a
+   crate destroyed or lost before launch keeps the count under the total. The line still names the READY button, so a
+   player is not stuck, but "all crates" is wrong when a crate is gone. Repro: `Lvl_CargoRun`, push one crate out of
+   the world in Boarding, load the rest, read the line.
+6. Hazard pay is set when the field is Planned, not when it is flown. `PayoutComponent.cpp:573-576`. A run that leaves
+   Flight before the wake (a debug jump, a restart that keeps the mission) still pays 150 and arms the late fee watch. In a
+   normal run the field is always flown (the leg cannot end before it), so this only shows in tests. `bFieldLegThisRun`
+   also stays true into a second Cruise leg of the same mission (none exists today), where the fee check would then run on
+   a leg without a field.
+7. Stale comments: `PassengerTypes.h` (`MoodNearMiss`) and `PassengerManifestComponent.cpp:287` say glancing blows give
+   no mood. The field counts them as near misses (`AsteroidFieldComponent.cpp:618`, the CSV and Economy.md agree), so the
+   code is right and the comments are wrong.
+8. Smaller: the knob prompt hard-codes "900 m" / "300 m" (`RadarRangeKnob.cpp`), which is wrong with a dented antenna
+   (half range) or a changed `NearRangeFactor`; a client that joins after the knob was turned clicks once at join; the
+   scope redraws its target at 30 Hz in every Flight (lane walls scroll) on every machine, even when nobody is near the
+   console (skip it unless `Deck.Screen->WasRecentlyRendered()`); `GetNearestThreat` builds a rock list every frame.
+   Next step says "Docking: AUTO brings her in" and "press [E] on the AUTO button" without checking whether the pilot can
+   toggle AUTO (`CanToggleAutopilot`) or docks by hand.
+
+**Checked and fine (by reading):**
+- Late arrival fee: charged once (`bLateArrivalCharged`, reset only at mission start), only after `bFieldLegThisRun`,
+  never with the field off (the flag is set only by a Planned or Active field), timer cleared at mission start, on end of
+  play and when the leg ends. AUTO through a field: a hit takes AUTO off the rail, but off the rail it flies to the same
+  cruise speed (120 m/s, 4 s response); a heavy hit costs 8 m/s, about 0.3 s of distance, so even 5 hits are under 2 s
+  against a grace of 20 s plus 5 s a hit. The leg still ends on the distance, so the lateral recovery cannot make it
+  later. Crawling (40 m/s) is late, as designed. Server only; the ledger replicates.
+- Hazard pay: part of `GrossPay` and `BestPay` (so of the EXEMPLARY ratio), 0 without a field, built fresh from a new
+  `FRunSummary` each time (no double pay on a rebuild), shown above "Contract pay".
+- Moods: only passengers aboard, not left behind and not removed; per-field cap held twice (the field stops broadcasting
+  after 3, the manifest counts 3 and resets when a field goes Active and at mission start); glancing blows count as
+  near misses, the damaging hit is -2 and the thrill ride needs no damaging hit; the bark comes from one seated passenger;
+  the field's events are server only, the manifest and payout handlers check authority.
+- Klaxon and lamps: threats come from the render-state rocks only while the field is Active in Flight, so the klaxon
+  stops when the field ends, on leaving Flight, on mission restart, when the rock is hit and with a broken antenna
+  (no threat is returned), and `EndPlay` stops both audio components. It only repeats if the wave has Looping ticked.
+- Range knob: Use runs on the server through the controller's reach and hold checks, the state is replicated with a turn
+  counter, the host clicks from `OnUseCompleted` and clients from the OnRep.
+- PA: every machine announces from the replicated Active state; a late joiner more than 3 s after the wake takes the state
+  silently (`AsteroidFieldComponent.cpp:837-849`, which also fixes the 4a/4b finding 8); the same line twice in 3 s is
+  ignored, and it does not repeat inside one field.
+- Render target: created once (UPROPERTY, outer is the component), the MID only when the screen mesh changes, so no leak;
+  it is skipped on a dedicated server and when no scope mesh or material exists.
+- Next step: built from replicated state only (manifests, checklist, receipt, refuel state, nav render state); the
+  READY button text matches the button's phase rule; the depart text matches the launch key rule in Refuel.
+- Unity build: all new file-local helpers are in uniquely named namespaces (`TTMHudDrawLocal`, `TTMRadarScopeLocal`,
+  `TTMRangeKnobLocal`). Cook: sounds under `/Game/Audio`, materials, meshes under `/Game/Art/FirstPlayable`, the textures
+  are hard references of `M_RadarScope`, and `/Engine/BasicShapes` is now in the list.
+
+**Solo (host only):**
+- [ ] First look: start a cargo run, read the Next step line at every phase from Boarding to Payout. Do exactly and only
+  what it says. It must get you from loading the crates to the READY button, pre-flight, the key, flying, unloading,
+  refuelling, departing and the statement without guessing. Then `NextStep off` and `NextStep on`.
+- [ ] Stand at the back of the hold: the READY button is on the starboard wall by the engine bay and the line says so.
+- [ ] `NavField on`, AUTO, sit at the console: the PA chime, the "scenic asteroid area" subtitle for 8 s, once. Scope: the
+  lane walls, blips painted as the sweep passes, brackets on the incoming rocks, the ROCK lamp, then COLLISION with the
+  klaxon, the arrow on the side the rock comes from, the klaxon stops when the rock hits or passes.
+- [ ] `NavScopeTest on`: the arrow is at the top and the dot at the upper left; ahead is up the screen, a rock to the
+  right of the ship (`NavRock small 4 0 6`) is right of the mark.
+- [ ] Range knob: turn it FAR to NEAR (click, pointer turns, prompt flips, blips spread out three times more). Turn it again.
+- [ ] Antenna: `ShipDamage Antenna Dented`: half range, some blips missing, light static, warnings still come.
+  `ShipDamage Antenna Broken`: ghosts, full static, no brackets, the bar dark, no klaxon even for a rock on the nose.
+  Break it while the klaxon is sounding: it stops at once.
+- [ ] Hazard pay: a run with a field shows "Asteroid zone hazard pay 150" above Contract pay; a run with `NavField off` does not.
+  Check the net and the rating against Economy.md (best possible net is 2,650 on a clean field run).
+- [ ] Late arrival fee: field run on AUTO with several hits: no fee. Field run flown by hand at 40 m/s (throttle down):
+  the fee line appears once, 150, "Late arrival: more than 20 s behind the AUTO schedule", before the Cruise ends.
+- [ ] `NavJunk tray` / `tape` / `foil`: the windshield shows the piece, no hull loss, no bill line; clean it from outside later.
+- [ ] Passenger run: near misses "Whoa!" and -1 (three at most), a hit -2, a clean field with 3+ near misses "What a ride!" +5;
+  check the mood log lines and a cargo run for no mood lines.
+
+**2 players (host + client):**
+- [ ] Both screens show the PA subtitle once, the scope sweep at the same angle, the same blips and brackets, the klaxon on
+  both. The client turns the RANGE knob: it moves and clicks on the host and the client, and both scopes change scale.
+- [ ] The client reads the Next step line through Boarding, Pre-flight and Cruise: same text as the host except
+  "You're flying" lines that follow who sits in the seat. The pilot sees "AUTO is flying: press [E] on the AUTO button".
+- [ ] The client takes the pilot seat, AUTO off, then both leave the seat: the line must not say "AUTO is flying" (finding 4).
+- [ ] Hazard pay and the late fee show once on the host's statement and on the client's.
+
+**With lag (200 ms, 5 % loss):**
+- [ ] The klaxon starts within about a second of the host's, the lamps follow the klaxon, the ping does not stutter, the knob
+  click plays once per turn on the client, the sweep angle matches within a few degrees.
+- [ ] Spam the knob from both machines: the final setting is the same on both, the click count matches the turns.
+
+**Late join:**
+- [ ] Join in the middle of the field: no PA chime, no subtitle, the scope shows the field within a sweep, the Next step line
+  matches. Join within 3 s of the wake: the PA may play (accepted). Join with the knob on NEAR: the scope is on NEAR.
+- [ ] Join during Boarding with half the crates loaded: the count matches the host's.
+
+**Try to break it:**
+- [ ] Klaxon never stops: let the field end while the klaxon sounds (`NavRock large 0 0 3` then hit), `MissionJump Arrival`,
+  `MissionStart` mid-klaxon, leave the seat, break the antenna, quit to the menu: silence every time, also the static hiss.
+- [ ] Spam `NavFieldNow` and `NavRock`: no extra pings, no stuck lamp, no hitch above about 30 ms at the first rock (finding 1).
+- [ ] Turn the knob during a COLLISION: the blips jump to the new scale, no stuck bracket.
+- [ ] Mood: unbelted passengers during a hit, a passenger carried through a near miss, a run where nobody is aboard yet
+  (moods unchanged), a passenger left behind (no mood line).
+- [ ] Money: `MissionStart` again after a late fee: no fee carried over; two field runs in a row: hazard pay once each.
+  Fly one run with the field on, restart the mission mid-Cruise with the field off (`NavField off`): no hazard pay, no fee.
+- [ ] Throw cargo and cups at the console and the knob during a field; stand on the console: nothing falls out, the knob
+  still turns with Use from the pilot seat.
+- [ ] Shipping or packaged build: the Next step line, prompts and PA subtitle show, no debug lines, `NavScopeTest` and
+  `NavJunk` do nothing; missing sounds and meshes cause no log spam (finding 1).
+- [ ] Small PIE window and a 4K window: the Next step panel wraps and stays on screen, no panel overlaps the crosshair prompt.
+
+## F4 test calls (main session, 16 Dec 2026)
+- **Hit rate stays as built.** The 2-player test measured about 2.0 damaging hits per field on AUTO (0.6 heavy) plus 0.4 glancing, over 5 seeds. The spec expected about 3.5. We keep the density, so AUTO is gentler for the first playable. Economy-designer recalibrates the sims to the measured rate. Retune after Jake's playtest if fields feel too safe.
+- **The clean cargo run pays NET 2,850 EXEMPLARY** with the field off, matching Economy.md. The 2,300 quoted after F3 was from a run with fees and is not the reference.
+- **Rocks on the client are drawn up to about 100 ms behind at 100 ms lag** (mean gap 1.6 m, p95 4.8 m). This is accepted, because the server decides every hit.
+- **Fixes before the F4 merge:**
+  - rock shatter FX never activated (spawn path)
+  - auto-start ran before PIE clients logged in (solo timer)
+  - the crew-aboard hint before the launch key
+  - the bags hint during passenger Boarding
+  - the pilot-seat wording mismatch
+  - NavRock aim at speeds other than 120 m/s
+- **Hazard pay drops from 150 to 100 per field leg** (economy-designer recalibration to the measured hit rate; see Economy.md "Recalibrated to the measured field"). The `FPayoutTuning::AsteroidHazardPay` default changes after the round 2 editor test, so it does not collide with that build.
+- **Rock shatter chunks keep only the outward part of the rock's velocity**, so chunks never fly into the cabin on head-on hits (main session ruling for the NS_RockShatter setup).
+- **Round 2 test (17 Dec):** auto-start, the crew-outside hint, the pilot text, the bags hint, the seated HUD, the prompts, the scope snow and the regression all pass. The shatter plays and cleans up.
+  - Open items: chunks sometimes spawn inside the cabin (a spawn-pose timing bug), NavRock aim under turning, rocks still too bright (swatches go to 71675B / 3B332C), and space reads brown through the glass.
+  - Main session rulings:
+    - The glass body goes to opacity 0.0.
+    - The starfield background goes to Deep Space #14172E, not black.
+    - The fresh-blip core stays at 0.2, with a few cores at G 186-201 accepted.
+    - AsteroidHazardPay is now 100 in C++.
+
+## F4 fix round playtest checklist (reviewer-qa, 17 Dec 2026)
+
+**Solo:**
+- [ ] Press Play in the cargo and passenger levels: a run starts about 1 s after the pawn spawns, with the solo timer (Boarding shows 3:45 on the cargo default). A level with no Ready button starts nothing and the Next step line says so.
+- [ ] Hold E on READY with all crates aboard (1 s bar), then with one crate outside (amber prompt "N/M crates aboard...", 3 s bar, buzzer). Roll a crate in mid-hold: the bar does not jump. After the Ready, the [Cargo] notice names the forfeited crate and the fee.
+- [ ] Sit in the pilot seat: the key lines show for 12 s, then only "[Space]: leave the seat". Toggle AUTO: keys come back for 6 s. The "Leave the pilot seat" prompt never covers the ROCK lamp.
+- [ ] `NavRock small 4 0 5`, `NavRock medium 0 0 5`: the shatter chunks start outside the hull on the side the rock touched, not inside the cabin; both sizes at 120 m/s and at 60 m/s.
+- [ ] Scope: a bright blip is never dimmed by a dim one drawn over it; brackets stay visible on top of a blip.
+
+**2 players:**
+- [ ] Host and client both see the same Boarding timer. Client joins at once after Play: the timer is 3:00 on both. Join late (more than 3:00 into Boarding): see the finding about the instant late fee.
+- [ ] Client leaves during Boarding before anything is loaded: the host's timer grows to x1.25 with the elapsed time kept. After the first crate is in the hold, leave and rejoin: the timer does not change.
+- [ ] Both see the READY buzzer, the amber prompt and the same hold length; the second player pressing while the first holds uses the first press's hold.
+- [ ] Hits: both see the shatter at the same spot of the hull. Hazard pay shows once (100) on both statements.
+
+**With lag (200 ms, 5 % loss):**
+- [ ] Contact effects: the shatter still starts outside the hull and within about 0.4 s of the sound; no chunk in the cabin. The READY hold still completes once; the bar does not run past the server's hold by more than the margin.
+- [ ] `NavRock` steering at lag: the debug rock path is the same on the client within 2 m (it is steered every step for 1.5 s, so the client sees many small direction changes).
+
+**Late join:**
+- [ ] Join during Boarding with crates already loaded: the timer is not touched. Join in the middle of a field: the replicated debug rocks and the scope match the host.
+
+**Try to break it:**
+- [ ] Join and leave the client six times in the first 30 s of Boarding: no stuck timer, the log shows one "Crew size changed" line per change, only one late fee at most.
+- [ ] Disconnect the client in the same second the Boarding timer would run out, and the host's last crate goes in at the same moment: one late fee at most, no crash, Next step line right.
+- [ ] Disconnect the host's partner during the pre-flight signing, the launch, the cruise: no timer changes in those phases (only Boarding rescales).
+- [ ] Type `MissionStart` while the auto-start poll is waiting (first second): one mission, not two.
+- [ ] Throw crates at the READY button during the hold; hold READY then leave the game from the other player: the buzzer stops, the latched hold clears.
+- [ ] Wake the field with 2 players, disconnect one before the wake: 6 crossers instead of 8 (expected).
+- [ ] Shipping or packaged build: the Next step line never tells the player to type a command (finding 3 in the review).
+
+## F5 spec: inside repairs (game-designer, 17 Dec 2026)
+
+**Fantasy:** "Somebody hold this!" A rock clangs off the hull, a board lamp blinks red, the cabin starts to whistle and the
+cups slide toward the hole. One crew member slaps a patch plate over it, the other drags the welder across on its
+too-short cable, sparks fly in both their faces, and the whistle stops. Meanwhile the engine bay is on fire and the
+extinguisher is pushing its owner backwards down the aisle.
+
+**Status (17 Dec 2026): F5a, F5b, F5c and F5d are built in C++ (DebugGame), reviewed by reading only; F5e art and F5f
+placing and the 2-player test are not done. Stage table: F5a built, F5b built, F5c built, F5d built (rail collision
+desync open), F5e not started, F5f not started.** The text below is the original spec. Numbers are PLACEHOLDERS for playtest; money is economy-designer's (F5.20). Owners:
+gameplay-coder (tools, Use routing, the jobs, repair state, moods, HUD, PA, debug), physics-netcode (the tool props'
+seat-and-pin and cable, the air leak pull on props and players, plugging and loss through a hole, extinguisher recoil and
+foam push, the popped rail letting a crate go). Every design call here was made by Claude while Jake was away
+**[Claude, 17 Dec 2026]**; change any of them. Read with: "F3 API", the F3 test calls ("Fire and repair are separate
+jobs"), `Docs/EVA_Plan.md` (F6 rivets what F5 patches), `Docs/Economy.md` "Ship damage".
+
+### F5.1 What F5 fixes, and the two-step rule
+
+| Damage | Inside job (F5) | Zone after | Outside job (F6) | Zone after |
+| --- | --- | --- | --- | --- |
+| Cabin port or starboard, hold, nose: Holed | Weld a patch plate (F5.4) | Patched | Rivet a hull plate | Fixed |
+| Same | Duct tape (F5.5) | still Holed, **taped** (no leak, 60 s) | Refused (still Holed) | - |
+| Engine bay: Holed | Junction box: wrench or smack (F5.6) | Patched | Rivet a hull plate | Fixed |
+| Cabin or engine bay on fire | Extinguisher (F5.8) | fire out, state unchanged | - | - |
+| Hold: popped tie-down rail (new flag) | Wrench, three bolts (F5.7) | rail back, state unchanged | - | - |
+| Any zone Dented; thrusters or antenna Broken; nose junk | Nothing inside | - | Mallet, pry bar, dish, scraper | Fixed / clear |
+
+Rules:
+1. **Inside repairs only ever take Holed to Patched.** They never make a zone Fixed and never touch dents (dents are F6's
+   mallet job, Economy decision 2). This keeps the inside-outside two-step of section 3 and gives the spacewalker work.
+2. **Fire first** (F3 call): every patch job (plate, tape, fuse, smack) refuses a zone that is burning: "Too hot! Put the
+   fire out first."
+3. **The yard has it after the clamps.** Once the bill is frozen (Docked in Arrival or later), every F5 job refuses: "The
+   yard has it now (the bill's already sent)". Leaks and drafts stop too (the depot berth is pressurised). The
+   extinguisher still sprays (harmless fun); the depot crew has already put the fires out (F3).
+4. **A new hit on a zone resets that zone's job:** weld progress and the fuse step go to zero, any plate on it is knocked
+   off (held or not), any tape on it peels.
+
+### F5.2 The tools, and where they live
+
+**Repair locker** (one): an open wall rack with a 60s painted shadow board (an empty outline shows what is out), mid-ship
+on the starboard wall (editor-operator: bay y -900 if it is free, else the nearest free bay; rule: every hole point within
+8 m in a straight line of the welder's outlet, and every hole point within 1.5 m of a floor spot a player can stand on).
+Header "REPAIR KIT", stencil "PROPERTY OF GOPHER SPACELINES. TOOLS ARE COUNTED. (BY GIBBY.)". It holds a rack of 3 patch
+plates, the welder on a hook beside its SHIP POWER outlet and cable reel, the duct tape on a peg, the wrench on a peg.
+
+**Extinguishers** (two, on wall brackets): AFT on the starboard wall near the engine bay (about y -480) and FORE on the
+port wall at the flight deck door (about y -1350). Fires start at both ends of the ship, so each end has one, and a crew
+of four can fight two fires.
+
+| Tool | Mass and size | In the hand | Uses | Home |
+| --- | --- | --- | --- | --- |
+| Patch plate | 4 kg, 60 x 60 x 1.2 cm (matches the plate baked into `_Patched`) | Lifted, face out where you look | Used up by a weld | Locker rack, 3 |
+| Welder ("Spark-O-Matic Jr.") | 3 kg, 45 cm torch, **9 m cable** | Lifted, tip along your view | Unlimited | Locker hook |
+| Duct tape ("Gibby-Grip") | 0.5 kg, roll r 7 cm | Lifted | **4 tapings** a roll | Locker peg |
+| Wrench | 1 kg, 35 cm, chunky | Lifted | Unlimited | Locker peg (F6's tool board has a second one) |
+| Extinguisher | 6 kg, 50 cm tall | Lifted, nozzle along your view | **12 s** of foam | Two brackets |
+
+**Carrying:** tools are ordinary grabbable physics props (`UGrabbableComponent`, the existing grab, drop and throw). A tool
+on its hook or bracket is locked until someone grabs it, and the grab unlocks it into their hands (the nozzle's holster
+rule). One thing in your hands at a time. A loose tool is a loose body: it slides in a bank, is kicked by rocks and is
+pulled by a leak. A player who drops out or is unpossessed lets go of what they hold (existing). **Should:** a tool let go
+within 30 cm of its own hook snaps back onto it.
+
+**Reset:** MissionStart puts every tool back on its hook, refills the plates (3), the tape (4) and the extinguishers
+(12 s), and replaces lost tools.
+
+**Handoff to F6:** one base class `ARepairTool` (tool kind, home hook, lost-overboard value, reset). F6's outside tools
+and lanyards extend it; the wrench is the same class inside and out, so "who has the wrench?" is a real shout.
+
+### F5.3 Use with a tool in your hands
+
+- **Use (E) with a tool in hand works on the thing under the crosshair if it takes that tool**, and the prompt names the
+  job ("[E] Weld (hold)"). Each damage zone actor gets a Use box round its hole point (the F3 art brief already asks for
+  it); the engine bay's box covers the junction box; the hold's popped rail is its own target.
+- **The extinguisher needs no target:** with it in hand, Use always sprays where you look.
+- **Wrong tool:** the target still shows, with what it needs ("Needs the wrench", "Hold a patch plate over the hole
+  first", "Needs the welder").
+- **The welder with no seated plate in front of it** makes a harmless shower of sparks (fun, nothing happens).
+- For gameplay-coder: `IUseInteractable::GetUsePromptFor` already reads what the user holds (the cup); the held
+  extinguisher can be its own Use target, like the Use redirect on the seated nozzle. Your call how.
+
+### F5.4 Patch a hole: plate plus welder (the two-person job, Must)
+
+1. **Fetch a plate** from the rack and carry it to the hole. It is held face out, where you look.
+2. **Seat it:** bring the held plate's centre within **40 cm** of the hole point, facing the wall within **30 degrees**: it
+   clunks flat onto the hole (the fuel nozzle's snap). The leak stops at once; the hiss turns into a thin whistle round the
+   edge.
+3. **Weld it:** a crew member with the welder looks at the seated plate within **1.5 m** and holds Use (continuous). A
+   bead creeps round the plate's edge (12 lumps, one every 8 %). At 100 % the plate prop goes, the wall swaps to
+   `_Patched` (the same plate, baked in, so the swap is invisible), and the server calls
+   `SetZoneState(Zone, Patched, "Weld")`. A big clank.
+
+**Held square or stuck:**
+- **Held square:** someone keeps their grab on the seated plate. Weld time **10 s**. The server pins the plate to the hole;
+  the holder's hold spring is off while it is seated, so nothing fights. The holder must stay within reach (the existing
+  150 cm slip rule); slipping off makes it stuck.
+- **Stuck:** nobody holds it, and its "Magna-Corner" magnets keep it on the wall, crooked (4-12 degrees). Weld time
+  **20 s** (a crooked edge needs a longer bead). A stuck plate **pops off** on any felt kick (a rock hit or glancing blow,
+  a hard-manoeuvre kick, a lane wall bump; not a near miss) unless the weld is at **50 % or more** ("tacked"). It clangs to
+  the floor, the leak restarts, and the draft may suck it straight back on (F5.9).
+- **So:** two players 10 s; solo: seat it, let go, grab the welder, weld 20 s. A third player cannot speed it up: **one
+  welder per ship** (a second welder is a milestone 5 upgrade).
+- **Progress stays on the zone** when welding stops (let go, cable yank, plate popped off) and carries on when anyone
+  welds again. A hit on that zone resets it (F5.1 rule 4).
+- **The cable:** 9 m (`UHoseTetherComponent` from the outlet, the hose rule). Walk past the end and the welder is yanked
+  out of your hands and swings back toward the locker. Every hole is within 8 m, so it reaches, just.
+- **Arc glare (Should):** anyone looking at the arc from within 3 m gets a white bloom that fades over 1 s (local,
+  cosmetic). The holder always does. Stencil on the welder: "EYE PROTECTION RECOMMENDED. NOT INCLUDED."
+- **Plates:** 3 on the rack. **Should:** when a welded patch pops (F3: a Light hit on Patched goes to Holed), the plate
+  clangs off the wall onto the floor and can be used again ("WARRANTY VOID IF HIT").
+- **Refusals:** zone burning (the plate will not seat: "Too hot!"); zone not Holed; the hole plugged by luggage or a person
+  ("Something's in the way"). A plate seats over tape (the tape goes when the weld completes). The engine bay has no plate
+  job: its "hole" is the junction box.
+
+### F5.5 Duct tape (the quick, weak patch, Must)
+
+- **Hold Use 3 s** on a Holed hole (cabins, hold, nose) with the roll in hand: five strips criss-cross it
+  (`SM_Zone_WallPanel_Taped`). One use of the roll's 4.
+- **Result:** the zone stays **Holed** with a new **taped** flag: no leak, no draft, no mood drain. The bill and the hull
+  dial still count a hole: **the yard does not count tape as a repair.** It cannot be riveted from outside (still Holed,
+  F6's rule).
+- **It does not last:** at 50 s a loose flap starts to flutter and the hiss creeps back; at **60 s** it peels off with a
+  raspberry. Any hit anywhere on the ship, or any felt kick (as F5.4), peels it at once. Re-tape or weld.
+- **Why it exists:** it is the crisis tool. Solo with a fire and a hole: tape the hole (3 s), fight the fire, then weld.
+  Four players, two holes, one welder: tape one while the other is welded. Taping during an asteroid field is mostly
+  wasted (the next rock peels it), which is a nice lesson.
+- **Board:** the zone's lamp goes **steady red** (blinking red now means "leaking", F5.10). Bill line: "Cabin, port: hole
+  (taped over) 450".
+
+### F5.6 The junction box (engine bay, Must)
+
+A Holed engine bay shows the box door open, the fuse popped, sparks and smoke (F3). Two ways to reset it:
+- **Wrench (sure):** with the wrench, hold Use 3 s on the fuse ("Reseat the fuse"): it clicks home and the sparks stop.
+  Then Use on the door (instant, any hands, "Shut the box"): it slams. **Patched.**
+- **Smack it (quick, "works half the time"):** Use with empty hands or any tool except the wrench on the box body ("Smack
+  it", the box's label says DO NOT SMACK). Instant. **50 %:** the fuse jumps home and the door bangs shut: **Patched.**
+  **50 %: ZAP:** you are shoved back about 2 m (a 300 cm/s push), drop what you hold, a blue flash, your antennae stand on
+  end for 3 s; you cannot smack again for 3 s (anyone else can: "you try!"). The server rolls it from the mission's random
+  stream; nothing is predicted.
+- **Burning:** both refused. **Dented** box: smacking does nothing ("It's fine. Probably.").
+- **Should, the sparks relight it:** a fire put out while the box is still Holed comes back after **30 s** unless the box is
+  reset first. One sprays, one resets.
+- Money: engine bay Holed 550 becomes Patched 225 (F3 prices); F6 rivets it to Fixed.
+
+### F5.7 The tie-down rail (hold, cargo level, Must)
+
+F3 shows a popped tie-down (`bUsePoppedTieDown`, off by default). F5 makes it real.
+- **It pops** on the first hit that leaves the hold Dented or Holed: a new flag `bRailPopped`, separate from the zone
+  state. One tie-down point pops (L1 in the cargo level, set on the hold zone actor). **Should:** each further hold hit
+  pops one more (L1, then R1, then L2; at most 3).
+- **What it does:** a crate strapped to that point comes loose with a twang and a small hop (60 cm/s up; never thrown out
+  of the ship) and is a loose crate for the rest of the flight; the point cannot be strapped until it is fixed. The popped
+  plate is a bump crates catch on (F3's UCX), **but its collision only turns on for a body once that body no longer
+  overlaps it** (fixes the F3 review finding of the plate appearing inside a crate).
+- **Fix it:** with the wrench, hold Use 3 s on the popped rail (three bolt clunks, one a second). The floor goes flat, the
+  ring turns Hi-Vis again (the F3 brief's "bolt it back" state) and the point can be strapped again (existing 1.5 s strap).
+  Refused while a crate sits on it: "Move the crate off the rail".
+- **Independent of the hull:** patching or riveting the hold does not fix the rail; bolting the rail does not patch the
+  hole. No bill line: the cost is a loose crate denting itself in the next bank and at the docking brake.
+- The passenger level has no tie-downs, so no rail.
+
+### F5.8 Fire and the extinguisher (Must)
+
+F3 already has: cabins and the engine bay burn; a burning zone hits a neighbour (Light) every 20 s; extra hull loss while
+burning; the depot fire crew (300) at the clamps. F5 adds the extinguisher and makes fire readable.
+- **Spray:** with the extinguisher in hand, hold Use (continuous). A foam jet 3 m long, 20 degree cone, from the nozzle
+  along your view. **Charge 12 s**, shown by a needle on the can and the held-tool strip. Empty: "pfft" and a sad puff.
+- **Putting it out:** the server counts foam seconds while the fire's base (the zone's `Fire` socket) is inside the jet
+  with a clear line: **4 s for a cabin, 6 s for the engine bay**. Not sprayed, the count falls back 0.5 s every second (so
+  dabbing does not work). At the target: `SetZoneOnFire(Zone, false, "Extinguisher")`, a steam puff, the F3 floor scorch.
+  The flames shrink with the count, so the sprayer sees it working.
+- **Recoil** (physics-netcode, predicted like F2's drift): while spraying, a push opposite the flat part of your aim,
+  **150 cm/s**. Walking toward the fire still gets you there, slower; standing still slides you back down the aisle.
+  **Should:** crouching halves it; a crew member standing within 80 cm behind you halves it too (a brace, and a conga
+  line).
+- **Spread you can see (Should):** the flames grow through three sizes over each 20 s spread clock and the board lamp
+  blinks faster in the last 5 s (from the replicated fire start time), so "it's about to spread" is readable.
+- **Foam push (Should):** loose bodies in the jet are pushed 60 cm/s away; a passenger in the jet loses 2 mood ("Hey!"), at
+  most once every 10 s each; a crew member in it gets a white splat on their screen for 2 s (local).
+- **Touching flames (Should):** a player walking into a fire is pushed out about 1 m ("Ow!") and drops what they hold.
+  There is no health; nobody is hurt.
+- **Fire and moods:** every passenger aboard loses 1 every **4 s** per burning cabin and 1 every **10 s** while the engine bay
+  burns (smoke).
+- **Could:** foam sprayed on the inside of the windshield leaves a smear that blocks the pilot's view for 15 s;
+  unbelted passengers within 3 m of a fire step away from it.
+
+### F5.9 The air leak (physics-netcode for the pushes, gameplay-coder for the state and moods)
+
+**A zone leaks** while it is Holed, not taped, has no plate seated, is not plugged, and the ship is not Docked. Only the
+nose, both cabins and the hold can leak (F3's list; the engine bay never does). The server decides; every machine reads it
+from replicated state. F3's stubs `IsZoneLeakingAir` / `GetLeakingZones` are wired to this rule.
+
+1. **Burst:** when a zone goes Holed (any cause), 1 s at 3x the steady pull: cups and bags whoosh toward the hole, and a
+   small camera jolt (0.3) on every screen.
+2. **Steady pull on loose bodies** (server, the door draft's code with one source per hole): toward the hole point, **0.15 g
+   at 1 m falling to 0 at 6 m**, speed toward the hole capped at 250 cm/s. A crate (friction 0.8) does not start sliding
+   from it alone; cups, bags, tools, plates and the cart do. Held bodies get the existing held share; strapped and secured
+   bodies nothing. Several holes add up, capped like the door draft.
+3. **At the hole** (server, when a body's centre comes within 30 cm of the hole point):
+   - **Small enough to fit** (bounding radius under 20 cm: cups, the tape roll, the wrench): it goes out through the hole
+     (the existing lost-overboard path: removed, its value billed, "Lost overboard: wrench").
+   - **Too big** (bags, plates, the welder, the extinguisher, crates, the cart): it **plugs** the hole and is pinned
+     there (the crates' replicated secured lock). The leak stops while it is there. Grab it to pull it off; it is pulled
+     again as soon as you let go. A patch plate that plugs a hole is a seated, stuck plate (F5.4): weld it where it is.
+     A passenger's bag plugging a hole costs its owner 5 mood once: "My suitcase is NOT a hull plate!"
+4. **Players** (every machine, predicted exactly like F2's drift, in the move's quantized input acceleration): within 6 m,
+   a drift toward the hole, **90 cm/s at 1 m falling to 0 at 6 m**, added to F2's drift and capped together at 120 cm/s.
+   Walking beats it; standing still slides you to the hole; crouching halves it. The seated pilot is never pulled.
+5. **Human cork (Should):** a player who ends up against a leaking hole (capsule within 40 cm of the hole point and not
+   walking away) is **corked**: a "thwump", pinned with their back to the hole, the whistle stops. **The leak stops while
+   they are there.** They can look, talk and Use, but not walk. Hold Jump 1 s to pop free (a cork "pop"). The ship docking
+   or a hit on that zone pops them free too. A real tactic ("sit on it while I get the plate"), paid for with a crew
+   member. A plate cannot seat on a corked hole. Passengers are never corked in F5 (Could).
+6. **Passengers:** when a hole opens, standing unbelted passengers stumble toward it once (the existing Sway impulse);
+   belted ones hold on. **Mood: every passenger aboard loses 1 every 10 s per leaking zone** (the sim's guess). Plugged,
+   taped, corked or plated: no drain.
+7. **Look and sound:** `NS_Hiss` at the hole (exists), a thin whistle when plugged or plated, a squeaky one when corked.
+   **Could:** paper bits streaming toward the hole (local cosmetic); with two or more leaks, Gibby-branded paper-bag oxygen
+   masks drop over the seats.
+8. **Deterministic enough for co-op:** the pull field has no randomness; plugging and losing a body are server decisions
+   replicated by the existing lock and removal; the player drift is predicted from the replicated leak state and the
+   fixed hole points. A client learns of a new hole about a ping late, so expect one small correction at the burst.
+
+### F5.10 Zone results: the board, the hull dial and the bill
+
+| What the crew did | Zone after | Board lamp | Hull loss | Bill line when the clamps lock |
+| --- | --- | --- | --- | --- |
+| Nothing (open hole) | Holed | **Red, blinking** (leaking) | Holed | "Cabin, port: hole 450" |
+| Plugged by a bag, a person or a stuck plate | Holed | Red, steady (not leaking) | Holed | Same as Holed |
+| Taped | Holed, taped | Red, steady | Holed | "Cabin, port: hole (taped over) 450" |
+| Welded plate | Patched | Blue | Patched | "Cabin, port: patched hole 175" |
+| Junction box reset | Patched | Blue | Patched | "Engine bay: patched 225" |
+| Fire put out | unchanged | The state's colour (orange blinking stops) | Fire loss gone | No fire line |
+| Rail bolted back | unchanged | - | - | - |
+| Later, F6 rivet | Fixed | Green | 0 | Nothing |
+
+The bill still freezes at the clamps (F3); F5 only adds the "(taped over)" wording. **Results card, funny stats (Should):**
+"Holes welded 2 | taped 1 | plugged with luggage 1 | fires out 1 | smacks 3 (1 worked) | tools lost overboard 1".
+
+### F5.11 Failure modes and comedy
+
+| What goes wrong | Why it happens | What it costs |
+| --- | --- | --- |
+| The plate gets sucked onto the hole on its own, crooked, then rattles off at the next jolt | The draft pulls loose plates; stuck plates pop on kicks under 50 % | Time; a 20 s weld instead of 10 |
+| The welder is yanked out of your hand and clonks back into the locker | 9 m cable, straight line | Time |
+| The extinguisher sends you backwards down the aisle into a passenger | Recoil | A "Hey!" and time |
+| "DO NOT SMACK." Smack. ZAP. | 50 % | 3 s and whatever you were holding |
+| The wrench goes out the hole, followed by a cup | Small things fit through | "Lost overboard: wrench" |
+| A suitcase plugs the hole and its owner is outraged | Big things plug | 5 mood, and you have to pull it off to weld |
+| A crew member becomes the hull | Human cork | One crew member, standing very still |
+| The tape gives up with a raspberry just as everyone walks away | 60 s, or the next jolt | The leak is back |
+| The fire spreads while two people argue over one extinguisher | 20 s spread clock | Another zone hit, a bigger bill |
+| A welded patch pops off at the next rock and clangs across the floor | F3: a Light hit on Patched holes it | Weld it again |
+
+**Gibby's PA** (`UShipPASubsystem`, local on every machine from replicated changes, at most one F5 line every 30 s, none in
+the first 3 s after a late join):
+- First leak of the run: "Folks, that whistling is just the ship saying hello to space. Please keep your hats, and
+  yourselves, away from it."
+- First fire of the run: "Gopher Spacelines reminds you that smoking is not permitted in the cabin. That includes the
+  cabin."
+- First weld of the run: "And that's a genuine Gopher Spacelines Temporary Repair. Warranty void if hit."
+- A bag plugs a hole: "Our thanks to the passenger who has kindly volunteered their luggage."
+- Tape peels: no PA, just the raspberry and the hiss.
+
+**Labels and stencils:** the locker's "TOOLS ARE COUNTED. (BY GIBBY.)", the plate's "TEMPORARY PATCH / WARRANTY VOID IF
+HIT" (exists in the F3 art), the welder's "EYE PROTECTION RECOMMENDED. NOT INCLUDED.", the tape's "GIBBY-GRIP: HOLDS FOR UP
+TO A MINUTE OR YOUR TAPE BACK", the extinguisher's "FOR FIRES ONLY. NOT FOR FUN. (MOSTLY.)", the box's "DO NOT SMACK
+(WORKS HALF THE TIME)" (exists).
+
+### F5.12 Co-op: 1, 2, 3 and 4 players
+
+| Crew | How it plays |
+| --- | --- |
+| **1** | AUTO on, then run. Fire first (it spreads), tape a leak if the fire is far, weld solo (seat, let go, weld 20 s). Smack the box if you feel lucky. Slower, never blocked. |
+| **2** | One flies, one fixes; between rocks the pilot puts AUTO on and comes back to hold the plate (10 s weld). One sprays while the other resets the junction box before the sparks relight the fire. |
+| **3** | Pilot plus a repair pair (holder and welder); or the third fights the fire while the pair welds. |
+| **4** | Pilot, spotter, two on repairs. Two holes and one welder: one is welded, the other taped or corked. Two extinguishers, two fires. |
+
+**Join late:** the joiner spawns in crew quarters (existing) and sees every zone, every seated plate, weld bead, tape,
+corked player, popped rail and fire size from replicated state; tools are where they lie (replicated physics).
+**Drop:** what the leaver held falls (existing); a plate they held on a hole becomes stuck; a weld they were doing stops,
+its progress stays; a corked player who leaves unplugs the hole.
+
+### F5.13 Controls (inside, with tools)
+
+| Input | What it does |
+| --- | --- |
+| Grab (LMB / right trigger) | Take a tool off its hook or bracket, pick up a loose one, let go; pull a bag off a hole |
+| Throw (RMB / left trigger) | Throw the tool in hand (existing throw) |
+| Use (E), held | With a tool: its job on the target (weld, tape, fuse, bolts) or spray; empty hands: smack the junction box, shut its door |
+| Crouch | Halves the leak pull and (Should) the recoil |
+| Jump, held 1 s | Pop free when corked (Should) |
+
+### F5.14 UI
+
+- **Use prompts:** "[E] Weld (hold)", "[E] Tape over the hole (3 s)", "[E] Reseat the fuse (3 s)", "[E] Smack it (works
+  half the time)", "[E] Shut the box", "[E] Bolt the rail (3 s)", "[E] Spray". Refusals and wrong-tool hints in amber
+  (`GetUseWarningFor`). The weld's continuous hold shows the zone's weld percentage as the bar.
+- **Held-tool strip** under the crosshair: "Extinguisher 9.5 s", "Tape 3/4", "Welder: cable 6/9 m" (amber past 8 m).
+- **Next step line** in Cruise, first match wins: "Fire in the <zone>! Extinguishers: aft wall and flight deck door";
+  "Hull breach, <zone>: patch plate and welder in the repair locker (starboard, mid-ship)"; "Engine bay: reset the
+  junction box (wrench, or smack it)"; "Tie-down popped in the hold: bolt it back with the wrench".
+- **Hull Status Board:** blinking red only while leaking, steady red for a taped or plugged hole (F5.10); (Should) faster
+  orange blink in the last 5 s before a spread.
+- **Results:** the "(taped over)" bill wording and (Should) the funny stats line.
+
+### F5.15 Server / client split
+
+| Piece | Server | Every machine |
+| --- | --- | --- |
+| Tools: who holds what, hooks, charge, tape uses, plate count, lost tools | Owns (grab rules as today) | Replicated props and small replicated values; gauge needle, strip |
+| Plate seat, held or stuck, pops, weld progress, tape and its timer, fuse step, smack roll and zap, rail flag, foam count | Decides and replicates (new `UShipRepairComponent` on the game state, one `FShipZoneRepairNetState` per zone: plate state and actor, weld %, taped and end time, foam %, plug kind, box step, rail popped) | Bead, tape strips, flame size, rail mesh, prompts, HUD |
+| Zone results | `SetZoneState(Patched)`, `SetZoneOnFire(false)` (F3 API) | F3's visuals and board read the zone state |
+| Leak state | Decides (rule in F5.9) | Reads the replicated state; hiss and whistle |
+| Pull on loose bodies, plugging, lost through a hole, foam push | Server physics (physics-netcode) | Replicated bodies and locks |
+| Player drift to a hole, recoil | Server authoritative | Owning client predicts from replicated state (F2 drift path) |
+| Corking (Should) | Decides and pins | Replicated; the owner's movement locked |
+| Moods (leak, fire, foam, bag plug) | `UPassengerManifestComponent` reasons | Faces and barks, as today |
+| PA lines, arc glare, foam splat, zap flash | - | Local, from replicated changes |
+
+F3's `FShipZoneNetState` stays as it is; the bill freeze asks the repair component whether a Holed zone was taped, for the
+wording. Tool use goes through the existing Use RPCs (server checks reach, sight, tool, zone state, the bill being open).
+
+### F5.16 Debug (not in Shipping, server-run, like the Ship* commands)
+
+- `RepairStatus [server]`: each tool (where, who holds, charge, uses), each zone's job (plate held or stuck and weld %,
+  taped and seconds left, foam %, plug, box step, rail).
+- `RepairGive <Plate|Welder|Tape|Wrench|Extinguisher>`: put that tool in the local player's hands.
+- `RepairJob <Zone> [weld|tape|box|fire|rail]`: finish that job now, through the same server path as the real job.
+- `RepairReset`: every tool home and refilled. `LeakShow [on|off]`: local debug draw of each leak's pull.
+- F3's `ShipDamage` gains `Taped`, `NoTape`, `Rail`, `NoRail`.
+- HUD line: `Repair | CabinPort Holed: plate held, weld 40% | Nose taped 38 s | EngineBay box: fuse out | Hold rail
+  popped | Ext AFT 9.5 s FWD 12 s | tape 3/4 | plates 2/3`. Log category `LogShipRepair` (`[Repair]`).
+
+### F5.17 Test plan (2-player PIE, listen server + 1 client; the client does every job at least once; `Net PktLag=100`)
+
+- [ ] `ShipDamage CabinPort Holed`: both screens show the hole, the blinking red lamp, the hiss; a cup and a bag slide to
+  it; the cup goes out ("Lost overboard"), the bag plugs it (lamp goes steady, whistle).
+- [ ] Client holds the plate, host welds: seats on both screens, 10 s, Patched, blue lamp, the plate prop gone and the
+  `_Patched` panel in its place. Swap roles: the same.
+- [ ] Client solo: seat, let go (crooked), weld 20 s. At 30 %, `ShipHit Nose` (a kick): the stuck plate falls and is
+  sucked back on; at 60 % another kick: it stays.
+- [ ] Walk the welder past 9 m: it leaves the client's hands and swings back on both screens.
+- [ ] `ShipDamage CabinPort Fire` with the hole: plate and tape refused ("Too hot!"). Client sprays 4 s: fire out, steam,
+  scorch. The client slides back while spraying; walking forward still gets there; the host sees the same slide within a
+  ping. Spray in bursts of 1 s on, 2 s off: the fire never goes out.
+- [ ] `ShipDamage EngineBay Holed`: wrench 3 s, shut the box: Patched. Again: smack until it works; a zap drops the held
+  tool and shoves the smacker on both screens; the 3 s lockout applies only to that player.
+- [ ] `ShipDamage Nose Holed`, tape it: steady red, no hiss; wait 60 s: it peels; tape again and `ShipHit CabinStarboard`:
+  it peels at once. Weld a plate over tape: Patched.
+- [ ] Cargo level: strap a crate on L1, `ShipHit CargoHold`: the crate hops loose, the point refuses a strap; bolt it (3 s);
+  strap again. Rail bolting is refused with the crate on it.
+- [ ] Standing near a hole without input: the client drifts to it, no rubber-banding at 100 ms; crouched: slower; walking
+  away: free. (Should) corked: the whistle stops, Jump 1 s pops free.
+- [ ] Passenger run: leak and fire mood ticks in `PaxStatus`; a bag plug gives its owner -5 once; foam on a passenger -2.
+- [ ] Clamps lock with one welded, one taped and one open hole and the engine bay on fire: bill lines Patched, "hole
+  (taped over)", hole, plus the depot fire crew line; after the clamps every job refuses and leaks stop.
+- [ ] Late join mid-weld and mid-fire: the joiner sees the bead, the tape, the flame size and the plugged bag.
+- [ ] **Try to break it:** both players grab the last plate; weld from 1.6 m; throw a plate at a hole (it plugs it, which
+  is allowed); spray an empty extinguisher; smack a burning box; disconnect while holding a seated plate, while welding
+  and while corked; `MissionStart` mid-weld (tools home, progress gone); 16 cups at one hole; a crate dragged onto a hole
+  (it plugs; nothing passes through the wall); hit the same zone during a weld (plate off, progress 0).
+- [ ] With lag (200 ms, 5 % loss): the weld completes once; a seated plate never shows on the client where the server has
+  none after 2 s; the drift and recoil give no corrections over 15 cm.
+- [ ] Shipping build: no `Repair*` commands; missing tool meshes and sounds are skipped quietly.
+
+### F5.18 Build stages
+
+1. **F5a Tools and the patch** [gameplay-coder; physics-netcode for the seat-and-pin, stuck pop and cable]: `ARepairTool`,
+   the locker and hooks, reset, Use with a held tool, the plate and welder, weld progress, `UShipRepairComponent`,
+   prompts, `RepairStatus` / `RepairGive` / `RepairJob`, `LogShipRepair`. Test: the first four F5.17 items with no
+   draft (stuck plates hold by magnets alone).
+2. **F5b Fire and the extinguisher** [gameplay-coder: foam count, charge, refusals, fire moods; physics-netcode: recoil,
+   foam push]. In parallel with F5c. Test: the fire items.
+3. **F5c The air leak** [physics-netcode: pull on bodies and players, burst, plugging, loss through a hole, (Should) the
+   cork; gameplay-coder: the leak rule wired into `IsZoneLeakingAir`, leak and bag moods, board blink rule, PA]. Test: the
+   leak, drift and passenger items.
+4. **F5d Tape, junction box and the rail** [gameplay-coder; physics-netcode: the crate's hop off the popped point and the
+   rail's no-overlap collision]. After F5a (uses the tool base and Use routing). Test: the tape, box and rail items.
+5. **F5e Art and sound** [art-director brief, then pipeline-artist], in parallel from the start (F5.19).
+6. **F5f Place and test** [editor-operator]: locker, brackets, Use boxes, `bUsePoppedTieDown` on in `Lvl_CargoRun`, the 8 m
+   reach check, both levels, the 2-player test.
+7. **Numbers** [economy-designer], in parallel (F5.20). Then reviewer-qa reviews each PR and updates `Docs/Mechanics.md`.
+
+**Smallest version worth playtesting:** F5a + F5b with grey placeholders (a slab plate, a cylinder welder and can), no
+draft, on the cargo run with the F4 field on: one flies, one patches and puts out fires, and the Payout shows what they
+saved. With F1-F4 that is the plan's "smallest version" of the whole milestone.
+
+### F5.19 Art for the art-director brief
+
+Low poly, palette swatches, sibling meshes for states, Hi-Vis for "grab this" (`Docs/ArtStyle.md`, the F3 brief's
+conventions).
+- **Repair locker:** open rack with a painted shadow board (tool outlines), 3-plate rack, welder hook, SHIP POWER outlet
+  plate and cable reel, two pegs, header and stencil. Collision: one box.
+- **Patch plate prop:** must match the plate baked into `SM_Zone_WallPanel_Patched` (60 x 60, PanelSlate, stencil), plus
+  four chrome Magna-Corner pucks on the back and a 12-step weld bead (sibling meshes or 12 toggled lumps).
+- **Welder "Spark-O-Matic Jr.":** a 60s torch with a chunky grip and a dial, cable look (the fuel hose segment, thinner),
+  stencil.
+- **Duct tape "Gibby-Grip":** roll with a Gibby badge; `SM_Zone_WallPanel_Taped` (already a Should in the F3 brief) with a
+  peeling-flap variant; a taped overlay for the windshield hole.
+- **Wrench:** chunky 1.5x, Hi-Vis grip.
+- **Extinguisher and bracket:** 60s can with a gauge needle, the "FOR FIRES ONLY" stencil; colour is the art-director's
+  call against the colour bible (Hazard Red means danger).
+- **Junction box:** the fuse reseat and door slam use the F3 meshes; a zap flash.
+- **Popped tie-down:** the bolted-back state (flat, Hi-Vis ring) and three bolts.
+- **FX:** weld arc and sparks (`NS_WeldArc`), foam jet (`NS_FoamJet`), foam splat on the floor (mesh decal), steam puff
+  (`NS_Steam`), zap (`NS_Zap`), tape peel, (Could) paper bits to a hole, (Could) dropped oxygen masks.
+- **Sounds (placeholders OK):** weld buzz loop, arc crackle, plate clunk on seat, magnet clack, plate pop clang, cable yank
+  twang, tape rip, tape raspberry peel, wrench ratchet, fuse click, box door slam, smack thud, zap, extinguisher spray
+  loop, empty "pfft", fire grow whoomph, steam hiss, plugged-hole whistle, cork thwump and pop, bolt clunks, crate strap
+  twang, the four Gibby PA lines.
+
+### F5.20 For economy-designer: numbers to check
+
+1. **Repair times for `damage_sim.py`:** weld 10 s for two (20 person-seconds) or 20 s solo on a stuck plate (about 22 with
+   seating and the tool swap), plus the walk to the locker (about 4 s each way); tape 3 s; fuse 3 s plus the door, or
+   smack (expected about 3 s); extinguisher 4 s cabin, 6 s engine bay of foam, plus about 4 s to a bracket. Replace
+   `PATCH_PS`, `SOLO_PATCH_SLOW` and `FIRE_PS` and re-run D2, D6-D12, D21 for 1, 2 and 4 players.
+2. **Tape bills as Holed.** Confirm no new price is needed, and that tape can never beat welding on money (it cannot, by
+   design: it only stops the leak, the mood drain and buys time).
+3. **Moods:** leak -1 every 10 s per leaking zone to every passenger (the sim's 1.2 a second); burning cabin -1 every 4 s,
+   engine bay -1 every 10 s (the sim's 3.0 a second); bag plug -5 to its owner once; foam -2 (at most once every 10 s).
+   Price them in fares and check the passenger D rules.
+4. **Tools lost overboard** (through a hole or the door) are billed at a declared value. Feel: the tape and the wrench a
+   shrug, a plate a small sting, the extinguisher a real cost, the welder painful (and no more welding that run). Set them.
+5. **The rail model:** the sim's `HOLD_LOOSE_P` (an unpatched hold hole pops tie-downs at the docking brake) becomes: the
+   first hold hit pops one tie-down and frees the crate strapped there until someone bolts it (3 s). Re-model the crate
+   damage.
+6. **No air fee on cargo runs** (proposal): a leak costs nothing but the bill on a cargo run, so a crew could leave a hole
+   until the approach. Say whether the sim shows that beating early patching; if it does, propose a small "cabin air
+   top-up" line.
+7. **No extinguisher recharge fee** (proposal: never punish fighting a fire). Confirm.
+8. **The smack:** 50 % with a 3 s lockout; check it is not faster than the wrench on average for a solo crew.
+9. **Plates:** 3 a run. Check no sim run needs more (more than 3 holes welded before the clamps).
+10. **Milestone 5 upgrades** to price later: a second welder, better tape (90 s), a third extinguisher.
+
+### F5.21 Design calls (17 Dec 2026, Claude while Jake was away; change any)
+
+1. Inside repairs only take Holed to Patched; dents and parts are outside jobs (F6).
+2. Every F5 job refuses a burning zone, and refuses after the bill freezes at the clamps; leaks stop when docked.
+3. The patch is the two-person job: held square 10 s, stuck solo 20 s; magnets keep a released plate on the hole; stuck
+   plates pop on kicks until 50 % welded; progress stays on the zone; one welder per ship on a 9 m cable from one
+   mid-ship locker.
+4. Tape keeps the zone Holed (billed and counted as a hole), stops the leak for 60 s or until the next jolt; 4 uses a roll.
+5. The junction box: wrench (sure, 3 s) or smack (instant, 50 %, a zap that shoves you and drops your tool). Should: an
+   engine bay fire relights 30 s after being put out unless the box is reset.
+6. The popped rail is its own flag, frees one strapped crate, and is bolted back with the wrench; its collision waits until
+   nothing overlaps it.
+7. Two extinguishers, 12 s each, 4 s or 6 s of foam per fire, recoil 150 cm/s; no health anywhere: fire and zaps push and
+   make you drop things.
+8. The leak pulls loose bodies and players toward the hole; small things go out, big things plug it; a bag plug is
+   allowed and offends its owner; (Should) a player can cork a hole.
+9. Leak and fire lower passenger moods every few seconds (numbers to economy-designer).
+10. New `UShipRepairComponent` on the game state holds all repair state; F3's zone struct is unchanged.
+
+### F5.22 Open questions for Jake
+
+None blocking. To react to when you play it:
+- **Slapstick without health:** the junction box zaps you across the floor, fire shoves you out and the extinguisher pushes
+  you down the aisle, but nobody is ever hurt or knocked out. Is that the right line, or should a zap stun for a few
+  seconds?
+- **The human cork** (a crew member pinned to a hole as its plug) is a Should. Keep it, or is it too silly?
+
+## F5 review and playtest checklist (reviewer-qa, 17 Dec 2026, reading only)
+
+Code reviewed by reading: `Repair/`, `Damage/AirLeakComponent`, `Physics/RepairPhysicsComponent`, and the edits listed in
+`Docs/Mechanics.md` ("Inside repairs"). Nothing was built or run by the reviewer. This adds to the F5.17 test plan above
+(do that first); every box here is new or sharper. Use `Net PktLag=100` for "with lag" unless it says otherwise.
+
+**Before the first PIE (editor-operator)**
+- [ ] Full Editor build with the editor closed (header changes with new UPROPERTY and USTRUCT: movement component, crate,
+  damage component, mission template, game state). No Live Coding.
+- [ ] Place the locker and both brackets, set `bUsePoppedTieDown` on the hold zone actor, check every hole point is within
+  8 m of the welder outlet. Log `[Repair] ... hook N: <tool>` six times for the locker and once per bracket.
+
+**Solo**
+- [ ] Plate, weld alone: seat (crooked), weld 20 s, Patched, plate gone. Drop the plate near the hook: it snaps back.
+- [ ] Hold E on the seated plate with empty hands: it straightens (0.1 s glide); let go: it slips crooked again.
+- [ ] Carry the plate to a hole: the carrier keeps their grab and the plate is square (the brace); walk 3 m away: "You let
+  go of the plate" and it goes crooked.
+- [ ] Extinguisher in hand: E always sprays; you cannot use anything else while it is in your hands (door, seat, strap).
+  Note whether that annoys you.
+- [ ] Tape a hole, wait out 60 s (it peels, raspberry); tape in the last 10 s (a fresh 60 s). Count 4 uses, the fifth is
+  refused ("The roll's empty").
+- [ ] Junction box: wrench path, then smack path until a zap. The zap shoves you about 2 m with no rubber-band, drops your
+  tool, and you cannot smack for 3 s. Smack a Dented box 20 times quickly (reliable multicast flood: watch the log and ping).
+- [ ] Welder past 9 m: slips out of your hands and swings back. With the real mesh (when it lands): the cable end sits at
+  the torch's back, not 50 cm behind it.
+- [ ] Standing near a leaking hole with no input: you drift toward it, crouched less, free walking away. Jump while corked:
+  free in about 1 s, you cannot cork again for 2 s.
+- [ ] `RepairJob <Zone> weld|tape|box|fire|rail` each once; `RepairReset` mid-job leaves no hidden tool, no plate on a hole.
+
+**Two players (host and client; the client does every job once, then swap)**
+- [ ] Client holds the plate, host welds: both screens show seat, bead and Patched within a ping; swap roles.
+- [ ] Client zaps at the box: the client slides back with no snap-back (log `shove N applied on the client's move`, no
+  `not applied ... launched by the server` warning). The host sees the same slide.
+- [ ] Client sprays: slides back, host sees it within a ping. Host stands right behind the client: the push halves.
+- [ ] Rail (the open issue): strap a crate on L1, `ShipHit CargoHold`. Stand one player on and beside the popped plate while
+  it turns solid: neither player may be corrected. (Fails today: the solid collision is decided per machine.)
+- [ ] Late join during a weld, a fire, a taped hole and a plugged bag: the joiner sees the bead, flames, tape and plug, and
+  hears no PA line for 3 s.
+- [ ] Both players press Use on the same plate, the same box and the same hole in the same frame: one job runs, nobody is
+  stuck in a Use state afterwards.
+- [ ] Disconnect the client while welding, while holding a seated plate, while spraying and while corked: the plate goes
+  crooked, the can stops draining (check `RepairStatus server`), the hole opens again, nothing crashes.
+
+**With lag (200 ms, 5 % loss, then 300 ms)**
+- [ ] The weld finishes once and the zone is Patched once (no second "first weld" PA line, `WeldsThisRun` is 1).
+- [ ] A seated plate never shows on the client where the server has none after 2 s.
+- [ ] Drift, recoil and a zap give no correction larger than 15 cm. At 300 ms with 10 % loss a zap may fall back to the
+  server launch after 1 s (one visible correction, a warning in the log): note how often.
+- [ ] Tape peel and the 60 s clock agree on both screens within a ping.
+
+**Try to break it**
+- [ ] Throw a plate at a hole, a welder, a wrench, a bag, 16 cups: tools and cups go out or plug, nothing passes through the
+  wall, the bill has one "Lost overboard" line per item (no duplicates).
+- [ ] Let go of the welder in the leak's pull: it goes out or plugs; if lost, one 500 fee line, replaced next mission.
+- [ ] Throw the extinguisher out of the cargo door in space, then land: one fee, the next MissionStart shows it back on its
+  bracket, full.
+- [ ] Hit the same zone during a weld: plate off, progress 0. Hit a Patched zone: the used plate drops on the floor and is
+  usable again.
+- [ ] Weld to 99 %, then `ShipDamage <Zone> Fixed` or MissionStart: no plate lost for good, no frozen "welding" bead.
+- [ ] Spray a burning zone you cannot reach (wall between): no progress. Spray for 1 s, stop for 2 s, repeat: the fire never
+  goes out.
+- [ ] Put out an engine bay fire with the fuse still out: it relights after 30 s unless the box is reset first.
+- [ ] Hold E on the bolt job with the wrench, then drop it or slide a crate onto the rail: the hold ends, no bolt.
+- [ ] Tape, then plate, then a plug at the same hole: each refusal text is the right one, the leak mood clock does not reset
+  by taping and re-taping (only a weld resets it).
+- [ ] `MissionStart` in the middle of a weld, a fire, a taped hole, a corked player and a held plate: every tool home and
+  full, rail normal, moods clock 0, nobody still corked.
+- [ ] Clamps lock with one welded, one taped and one open hole and the engine bay burning: bill lines Patched, "hole (taped
+  over)", hole, fire crew; afterwards every job refuses and leaks stop. Throw a tool out of the door after the clamps: no
+  extra fee.
+- [ ] Shipping build: no `Repair*` commands; missing meshes and sounds are skipped quietly.
+
+**Review findings that still need a fix or a decision (ranked in the review report)**
+1. Rail collision per machine (blocks the 2-player sign-off): replicate a server-decided flag.
+2. Welder cable end offset only fits the placeholder: art must add a `CablePoint` socket.
+3. `FinishWeld` uses the plate up before `SetZoneState(Patched)` is known to succeed.
+4. Dead recoil code (`ApplyExtinguisherRecoil`, `AExtinguisherTool::GetRecoilVelocity`).
+5. Dented-box smack has no cooldown and sends a reliable multicast each press.
+6. The held extinguisher takes every Use press (design check in play).
+
+## F5 build calls (main session, 17 Dec 2026)
+- **SM_Poster_PatchItUp is accepted at 1,149 tris** (budget 800), with all of the brief's text kept. A busy cabin stays about 13,100 against the 15,000 limit. If the cabin ever runs short, drop the poster footer line first (about 670 tris without it).
+- **The rail hop is 120 cm/s** (was 60, which gave a 2 cm hop).
+- **The rail collision is decided by the server** (the replicated `bRailSolid`), per the review.
+
+## F5 test calls (main session, 17 Dec 2026, after the 2-player editor test)
+- **The docking brake is not a felt kick.** It no longer peels tape or pops a stuck plate. It is a gentle, scripted manoeuvre, and counting it made the "(taped over)" bill line almost unreachable. Rock hits and hard thrust jolts still count.
+- **The bill wording stays "open hole (taped over)"** as built. It is clearer than the "hole (taped over)" shown in the tables above.
+- **A held tool or prop is never lost overboard.** It is checked again when it is let go. The test lost an extinguisher still in the host's hand at the open cargo door.
+- **The zap shove carries the player about 2 m** with a 1.5 s skid window: retested at 195 cm on both machines with 0 corrections, even at 100 ms and 2 % loss. The first build gave about 30 cm because falling braking ate the hop.
+  - In the cramped aft hold, a zap usually ends against the doorframe, the cart or a tie-down after about 1 m. **Accepted as slapstick**; the hold layout stays.
+- **The Nose seat cone is 55°** (SeatAngleDegNose). A plate seats from a level view down to about 30°. Looking further down, the plate rests on the console, too far from the hole, and no hint shows. The hole is at eye height, so a natural look works; revisit only if playtesters get stuck.
+- **Half recoil and half drift when crouched are moot.** The character has no crouch, so bracing is the only way to halve them.
+- **Lvl_PassengerRun layout:** PX_GibbyFizz moved to (165,-745,35). There, the AFT extinguisher bracket and the poster sit on the port wall. Seat 3B still partly blocks the locker's welder and plate end; leave it for the cabin layout pass.
+- **Deferred to the next playtest:**
+  - holding E through a knock-off doesn't resume the weld (press E again)
+  - the foam's first-person read
+  - steady vs blinking hull lenses
+  - white debug boxes seen on the client in the leak shots (source unknown)

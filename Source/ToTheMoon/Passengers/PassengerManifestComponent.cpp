@@ -10,6 +10,7 @@
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoManifestComponent.h"
+#include "Hazards/AsteroidFieldComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "Physics/GrabberComponent.h"
@@ -146,6 +147,8 @@ void UPassengerManifestComponent::BeginPlay()
 	Director->OnPhaseChanged.AddDynamic(this, &UPassengerManifestComponent::HandlePhaseChanged);
 
 	TryBindShipMotion();
+	TryBindAsteroidField();
+	FieldBarkStream.Initialize(FMath::Rand());
 	UE_LOG(LogPassengers, Log, TEXT("Passenger manifest ready (physics-netcode APIs: carry mode %s, ship motion event %s, passenger launch %s)."),
 		TTMPassengerMotionBridge::HasCarryMode() ? TEXT("yes") : TEXT("FALLBACK"),
 		TTMPassengerMotionBridge::HasShipMotionImpulse() ? TEXT("yes") : TEXT("FALLBACK"),
@@ -165,8 +168,142 @@ void UPassengerManifestComponent::EndPlay(const EEndPlayReason::Type EndPlayReas
 		Director->OnMissionStarted.RemoveDynamic(this, &UPassengerManifestComponent::HandleMissionStarted);
 		Director->OnPhaseChanged.RemoveDynamic(this, &UPassengerManifestComponent::HandlePhaseChanged);
 	}
+	if (bAsteroidFieldBound)
+	{
+		if (UAsteroidFieldComponent* Field = GetOwner() ? GetOwner()->FindComponentByClass<UAsteroidFieldComponent>() : nullptr)
+		{
+			Field->OnFieldMoodEvent.RemoveDynamic(this, &UPassengerManifestComponent::HandleFieldMoodEvent);
+			Field->OnFieldStateChanged.RemoveDynamic(this, &UPassengerManifestComponent::HandleFieldStateChanged);
+		}
+		bAsteroidFieldBound = false;
+	}
 
 	Super::EndPlay(EndPlayReason);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// F4c: asteroid field moods (server)
+
+void UPassengerManifestComponent::TryBindAsteroidField()
+{
+	if (bAsteroidFieldBound || !HasServerAuthority())
+	{
+		return;
+	}
+	// The field lives on the same game state (Docs/ShipFlightDamage_Plan.md "F4a/F4b API"); its mood events are server
+	// only. A glancing blow arrives as a NearMiss event (the field counts it), so it is not handled separately here.
+	UAsteroidFieldComponent* Field = GetOwner() ? GetOwner()->FindComponentByClass<UAsteroidFieldComponent>() : nullptr;
+	if (!Field)
+	{
+		return;
+	}
+	Field->OnFieldMoodEvent.AddDynamic(this, &UPassengerManifestComponent::HandleFieldMoodEvent);
+	Field->OnFieldStateChanged.AddDynamic(this, &UPassengerManifestComponent::HandleFieldStateChanged);
+	bAsteroidFieldBound = true;
+}
+
+int32 UPassengerManifestComponent::ApplyFieldMood(float Delta, const TCHAR* Why, const TCHAR* Bark, EPassengerSpeechTone BarkTone)
+{
+	TArray<APassengerCharacter*> Aboard;
+	TArray<APassengerCharacter*> Seated;
+	for (const FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		if (Entry.Passenger && Entry.bAboard && !Entry.bLeftBehind && !Entry.Passenger->GetNetState().bRemoved)
+		{
+			Aboard.Add(Entry.Passenger);
+			if (Entry.IsSeated())
+			{
+				Seated.Add(Entry.Passenger);
+			}
+		}
+	}
+	for (APassengerCharacter* Passenger : Aboard)
+	{
+		Passenger->AddMood(Delta, Why);
+	}
+
+	// One voice for the cabin, from a seat (every seat in the cabin is a window seat) or anyone standing
+	if (Bark && Aboard.Num() > 0)
+	{
+		const TArray<APassengerCharacter*>& From = Seated.Num() > 0 ? Seated : Aboard;
+		From[FieldBarkStream.RandRange(0, From.Num() - 1)]->Say(Bark, BarkTone);
+	}
+	return Aboard.Num();
+}
+
+int32 UPassengerManifestComponent::ApplyCabinMood(float Delta, const TCHAR* Why, const TCHAR* Bark, EPassengerSpeechTone BarkTone)
+{
+	return GetOwner() && GetOwner()->HasAuthority() ? ApplyFieldMood(Delta, Why, Bark, BarkTone) : 0;
+}
+
+bool UPassengerManifestComponent::IsPassengerAboard(const APassengerCharacter* Passenger) const
+{
+	if (!Passenger)
+	{
+		return false;
+	}
+	// ApplyFieldMood's test
+	const FPassengerManifestEntry* Entry = Manifest.Entries.FindByPredicate([Passenger](const FPassengerManifestEntry& E) { return E.Passenger == Passenger; });
+	return Entry && Entry->bAboard && !Entry->bLeftBehind && !Passenger->GetNetState().bRemoved;
+}
+
+void UPassengerManifestComponent::ApplyFieldNearMissMood(const TCHAR* Why)
+{
+	const UAsteroidFieldComponent* Field = GetOwner() ? GetOwner()->FindComponentByClass<UAsteroidFieldComponent>() : nullptr;
+	const int32 Cap = Field ? Field->GetSpec().MaxMoodNearMissesPerField : 3;
+	if (FieldNearMissMoods >= Cap)
+	{
+		return;
+	}
+	++FieldNearMissMoods;
+	const int32 Count = ApplyFieldMood(Tuning.MoodNearMiss, Why, TEXT("Whoa!"), EPassengerSpeechTone::Neutral);
+	if (Count > 0)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("Asteroid field: %s, mood %+.0f to %d passenger(s) aboard (%d of %d this field)."),
+			Why, Tuning.MoodNearMiss, Count, FieldNearMissMoods, Cap);
+	}
+}
+
+void UPassengerManifestComponent::HandleFieldMoodEvent(EAsteroidFieldMoodEvent Event, int32 CountThisField)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	switch (Event)
+	{
+	case EAsteroidFieldMoodEvent::NearMiss:
+		ApplyFieldNearMissMood(TEXT("asteroid near miss"));
+		break;
+	case EAsteroidFieldMoodEvent::RockHit:
+	{
+		const int32 Count = ApplyFieldMood(Tuning.MoodRockHit, TEXT("asteroid hit the ship"), nullptr, EPassengerSpeechTone::Neutral);
+		if (Count > 0)
+		{
+			UE_LOG(LogPassengers, Log, TEXT("Asteroid field: hit %d, mood %+.0f to %d passenger(s) aboard."), CountThisField, Tuning.MoodRockHit, Count);
+		}
+		break;
+	}
+	case EAsteroidFieldMoodEvent::ThrillRide:
+	{
+		const int32 Count = ApplyFieldMood(Tuning.MoodThrillRide, TEXT("what a ride! (asteroid field, no hits)"), TEXT("What a ride!"), EPassengerSpeechTone::Happy);
+		if (Count > 0)
+		{
+			UE_LOG(LogPassengers, Log, TEXT("Asteroid field: What a ride! (%d near misses), mood %+.0f to %d passenger(s) aboard."), CountThisField, Tuning.MoodThrillRide, Count);
+		}
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+void UPassengerManifestComponent::HandleFieldStateChanged(EAsteroidFieldState NewState)
+{
+	if (HasServerAuthority() && NewState == EAsteroidFieldState::Active)
+	{
+		FieldNearMissMoods = 0;
+	}
 }
 
 void UPassengerManifestComponent::TryBindShipMotion()
@@ -237,6 +374,7 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	bFallbackClunkDone = false;
 	LastMoodTickTime = -1.0;
 	bRoughRideApplied = false;
+	FieldNearMissMoods = 0;
 	BagDentsSeen.Reset();
 	BagLossSeen.Reset();
 
@@ -1362,11 +1500,11 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 			{
 				bThrow = LaunchElapsed >= Tuning.ThrowFromSeatAfterLaunchSeconds && Strength >= Tuning.ThrowMinJoltStrength;
 			}
-			else if (Kind == EPaxImpulseKind::DockingClunk || Kind == EPaxImpulseKind::Kick)
+			else if (Kind == EPaxImpulseKind::DockingClunk || Kind == EPaxImpulseKind::Kick || Kind == EPaxImpulseKind::RockHit)
 			{
 				bThrow = true;
 			}
-			// DockingBrake, Sway (F2 felt motion): stays seated
+			// DockingBrake, Sway (F2 felt motion), NearMiss (F4): stays seated
 
 			if (bThrow)
 			{
@@ -1392,6 +1530,7 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 		{
 		case EPaxImpulseKind::DockingBrake:
 		case EPaxImpulseKind::Sway:	// F2: a hard bank or throttle push leans them downhill, never a fall
+		case EPaxImpulseKind::NearMiss:	// F4: a rock whooshing past, a shove, never a fall
 			bStumble = true;
 			break;
 		case EPaxImpulseKind::DockingClunk:

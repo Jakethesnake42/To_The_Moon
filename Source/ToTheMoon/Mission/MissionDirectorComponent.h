@@ -60,6 +60,14 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool SuspendAutoAdvance(int32 PhaseSerial);
 
+	/**
+	 *  Server: the crew size changed (a join or a leave). Re-applies the solo timer multiplier to the running timer, keeping
+	 *  the time already elapsed: the phase ends at Start + TimerSeconds * the new scale. Only for a running, unexpired,
+	 *  timed phase; the caller decides when that is fair (the game mode: Boarding, before anything is loaded).
+	 *  Returns true if the timer changed.
+	 */
+	bool RescaleTimerForCrewSize();
+
 	/** Runs out the current phase's timer now (debug). Fails on untimed or already expired phases. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool ForceExpireTimer();
@@ -184,6 +192,9 @@ private:
 	 *  replicated PhaseDuration carries the scaled length, so clients need nothing else.
 	 */
 	float SoloTimerMultiplier = 1.0f;
+
+	/** Server: a crew-size rescale that shortens a running timer always leaves at least this many seconds. */
+	static constexpr float RescaleMinRemainingSeconds = 30.0f;
 
 	/** Client: what we last broadcast, so OnRep only fires events for real changes. */
 	EMissionPhase LastSeenPhase = EMissionPhase::None;

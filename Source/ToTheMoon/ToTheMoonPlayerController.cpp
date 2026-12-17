@@ -35,6 +35,8 @@
 #include "Passengers/PassengerSeat.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/PilotSeat.h"
+#include "Hazards/AsteroidFieldComponent.h"
+#include "Flight/RadarScopeComponent.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Physics/GrabberComponent.h"
 #include "EnhancedInputComponent.h"
@@ -43,6 +45,10 @@
 #include "GameFramework/Pawn.h"
 #include "TimerManager.h"
 #include "EngineUtils.h"
+#include "Repair/RepairTool.h"
+#include "Repair/ExtinguisherTool.h"
+#include "Repair/ShipRepairComponent.h"
+#include "GameFramework/PawnMovementComponent.h"
 
 namespace TTMPaxTraceHelpers
 {
@@ -199,6 +205,7 @@ void AToTheMoonPlayerController::PlayerTick(float DeltaTime)
 	RefreshRunResultsVisibility();
 
 	UseFocusActor = TraceForUsable();
+	// Extinguisher recoil lives in the movement component (predicted), not here
 
 	// Looking away lets go, after a short grace so a one-frame slip doesn't cancel the hold
 	if (LocalUseTarget.IsValid())
@@ -282,8 +289,23 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 	FRotator ViewRotation;
 	GetPlayerViewPoint(ViewLocation, ViewRotation);
 
+	// F5.8: an extinguisher in hand is always the Use target (Spray where you look)
+	ARepairTool* HeldTool = ARepairTool::GetHeldTool(GetPawn());
+	if (AExtinguisherTool* HeldCan = Cast<AExtinguisherTool>(HeldTool))
+	{
+		if (HeldCan->CanUse(this))
+		{
+			return HeldCan;
+		}
+	}
+
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseTrace), false, GetPawn());
 	TTMPaxTraceHelpers::IgnoreAttachedActors(GetPawn(), Params);
+	// A tool carried along the view (the welder's torch) is never in the way of what it is pointed at
+	if (HeldTool)
+	{
+		Params.AddIgnoredActor(HeldTool);
+	}
 	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, nullptr, this);
 	FHitResult Hit;
 	if (World->LineTraceSingleByChannel(Hit, ViewLocation, ViewLocation + ViewRotation.Vector() * UseReach, ECC_Visibility, Params))
@@ -317,6 +339,15 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 	if (APilotSeat* PilotSeat = APilotSeat::FindSeatOccupiedBy(GetPawn()))
 	{
 		return PilotSeat;
+	}
+
+	// F5.3: a welder with nothing to weld in front of it makes a harmless shower of sparks (it is its own target)
+	if (AWelderTool* HeldWelder = Cast<AWelderTool>(HeldTool))
+	{
+		if (HeldWelder->CanUse(this))
+		{
+			return HeldWelder;
+		}
 	}
 	return nullptr;
 }
@@ -670,8 +701,18 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 	}
 
 	// Same channel as the client's focus trace. Crew standing in the way are not walls.
+	// The tool in your own hands (the extinguisher sprays itself) is always in sight; it is never in the way either
+	ARepairTool* HeldTool = ARepairTool::GetHeldTool(ControlledPawn);
+	if (HeldTool && HeldTool == Target)
+	{
+		return true;
+	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMUseSightTrace), false, ControlledPawn);
 	TTMPaxTraceHelpers::IgnoreAttachedActors(ControlledPawn, Params);
+	if (HeldTool)
+	{
+		Params.AddIgnoredActor(HeldTool);
+	}
 	TTMPaxTraceHelpers::IgnoreStandingPassengers(World, Params, Target, this);
 	if (const AGameStateBase* GameState = World->GetGameState())
 	{
@@ -2162,11 +2203,139 @@ void AToTheMoonPlayerController::NavFuel(const FString& Percent)
 #endif
 }
 
+void AToTheMoonPlayerController::NavField(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Field"), Args.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::NavFieldStatus(const FString& Where)
+{
+#if !UE_BUILD_SHIPPING
+	if (Where.TrimStartAndEnd().Equals(TEXT("server"), ESearchCase::IgnoreCase))
+	{
+		ServerShipNavCommand(TEXT("FieldStatus"), FString());
+		return;
+	}
+
+	const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
+	if (!Field)
+	{
+		PrintMissionDebug(TEXT("Field: no asteroid field component (game state is not AToTheMoonGameState)."));
+		return;
+	}
+	TArray<FString> Lines;
+	Field->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::NavFieldShow(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
+	if (!Field)
+	{
+		PrintMissionDebug(TEXT("Field: no asteroid field component."));
+		return;
+	}
+	const FString Arg = OnOff.TrimStartAndEnd();
+	bool bShow = !Field->IsDebugShow();
+	if (Arg.Equals(TEXT("on"), ESearchCase::IgnoreCase) || Arg == TEXT("1"))
+	{
+		bShow = true;
+	}
+	else if (Arg.Equals(TEXT("off"), ESearchCase::IgnoreCase) || Arg == TEXT("0"))
+	{
+		bShow = false;
+	}
+	Field->SetDebugShow(bShow);
+	PrintMissionDebug(FString::Printf(TEXT("Field debug draw %s (this machine only)."), bShow ? TEXT("on") : TEXT("off")));
+#endif
+}
+
+void AToTheMoonPlayerController::NavRock(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Rock"), Args.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::NavFieldGod(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("FieldGod"), OnOff.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::NavFieldNow()
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("FieldNow"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::NavJunk(const FString& Which)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Junk"), Which.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::NavScopeTest(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	int32 Count = 0;
+	URadarScopeComponent::ForEachScope(this, [this, &OnOff, &Count](URadarScopeComponent& Scope)
+	{
+		const bool bOn = OnOff.IsEmpty() ? !Scope.IsTestPattern() : (OnOff.Equals(TEXT("on"), ESearchCase::IgnoreCase) || OnOff == TEXT("1"));
+		Scope.SetTestPattern(bOn);
+		PrintMissionDebug(FString::Printf(TEXT("[Scope] test pattern %s | %s"), bOn ? TEXT("ON") : TEXT("off"), *Scope.GetStatusLine()));
+		++Count;
+	});
+	if (Count == 0)
+	{
+		PrintMissionDebug(TEXT("[Scope] no radar scope in this world (place an AFlightDeckConsole)."));
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::NextStep(const FString& OnOff)
+{
+	if (AToTheMoonHUD* TTMHUD = Cast<AToTheMoonHUD>(GetHUD()))
+	{
+		const bool bShow = OnOff.IsEmpty() ? !TTMHUD->IsNextStepShown() : (OnOff.Equals(TEXT("on"), ESearchCase::IgnoreCase) || OnOff == TEXT("1"));
+		TTMHUD->SetNextStepShown(bShow);
+		ClientMessage(FString::Printf(TEXT("Next step line %s."), bShow ? TEXT("shown") : TEXT("hidden")));
+	}
+}
+
 void AToTheMoonPlayerController::ServerShipNavCommand_Implementation(const FString& Command, const FString& Args)
 {
 #if !UE_BUILD_SHIPPING
 	TArray<FString> Lines;
-	if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+	if (Command.Equals(TEXT("Junk"), ESearchCase::IgnoreCase))
+	{
+		// F4c: the same event the field fires when junk touches the nose (UShipDamageComponent adds it to the windshield)
+		uint8 Bit = ::ShipDamage::JunkTray;
+		if (Args.Equals(TEXT("tape"), ESearchCase::IgnoreCase)) { Bit = ::ShipDamage::JunkTape; }
+		else if (Args.Equals(TEXT("foil"), ESearchCase::IgnoreCase)) { Bit = ::ShipDamage::JunkFoil; }
+		if (UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this))
+		{
+			Field->OnJunkContact.Broadcast(INDEX_NONE, Bit);
+			Lines.Add(FString::Printf(TEXT("junk %s on the windshield (OnJunkContact bit %d)."), Bit == ::ShipDamage::JunkTape ? TEXT("tape")
+				: (Bit == ::ShipDamage::JunkFoil ? TEXT("foil") : TEXT("tray")), Bit));
+		}
+		else
+		{
+			Lines.Add(TEXT("no asteroid field component on the game state."));
+		}
+	}
+	else if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
 	{
 		Nav->RunDebugCommand(this, Command.Left(16), Args.Left(64), Lines);
 	}
@@ -2224,6 +2393,71 @@ void AToTheMoonPlayerController::ShipDamageStatus(const FString& Where)
 	for (const FString& Line : Lines)
 	{
 		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::RepairStatus(const FString& Where)
+{
+#if !UE_BUILD_SHIPPING
+	if (Where.TrimStartAndEnd().Equals(TEXT("server"), ESearchCase::IgnoreCase))
+	{
+		ServerRepairCommand(TEXT("Status"), FString());
+		return;
+	}
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	if (!Repair)
+	{
+		PrintMissionDebug(TEXT("Repair: no repair state (game state is not AToTheMoonGameState)."));
+		return;
+	}
+	TArray<FString> Lines;
+	Repair->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::RepairGive(const FString& Tool)
+{
+#if !UE_BUILD_SHIPPING
+	ServerRepairCommand(TEXT("Give"), Tool);
+#endif
+}
+
+void AToTheMoonPlayerController::RepairJob(const FString& ZoneAndJob)
+{
+#if !UE_BUILD_SHIPPING
+	ServerRepairCommand(TEXT("Job"), ZoneAndJob);
+#endif
+}
+
+void AToTheMoonPlayerController::RepairReset()
+{
+#if !UE_BUILD_SHIPPING
+	ServerRepairCommand(TEXT("Reset"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::ServerRepairCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	if (UShipRepairComponent* Repair = UShipRepairComponent::Get(this))
+	{
+		Repair->RunDebugCommand(this, Command.Left(16), Args.Left(64), Lines);
+	}
+	else
+	{
+		Lines.Add(TEXT("no repair state (game state is not AToTheMoonGameState)."));
+	}
+	const FString Name = FString(TEXT("Repair")) + Command;
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogShipRepair, Log, TEXT("%s: %s (requested by %s)"), *Name, *Lines[Index], *GetNameSafe(PlayerState));
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] %s: %s"), *Name, *Lines[Index]) : Lines[Index]);
 	}
 #endif
 }

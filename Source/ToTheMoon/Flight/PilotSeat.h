@@ -95,8 +95,17 @@ public:
 	static bool GetLocalPilotControls(const UObject* WorldContextObject, FVector& OutYoke, float& OutThrottleLever);
 
 	/** Local: the seated pilot's HUD panel (status, keys, a hint). False if PC's pawn is not seated. OutHintAmber: the last
-	 *  line is a warning. Ships in Shipping. */
-	static bool BuildPilotPanelLines(const APlayerController* PC, TArray<FString>& OutLines, bool& bOutHintAmber);
+	 *  line is a warning. bShowKeys false: the flying and AUTO key lines become one "[Space] leave the seat" line (the HUD
+	 *  shows the keys only for a while after sitting down or an AUTO toggle). The first line's fields are separated by
+	 *  "  |  " (the HUD wraps there). Ships in Shipping. */
+	static bool BuildPilotPanelLines(const APlayerController* PC, TArray<FString>& OutLines, bool& bOutHintAmber, bool bShowKeys = true);
+
+	/** The flying keys as the pilot panel and the HUD's Next step line spell them (one place to change on a rebind). */
+	static FString GetFlightKeysText();
+
+	/** How the seated pilot takes over from AUTO in Flight (UShipNavComponent::ReceivePilotInput: moving the yoke past
+	 *  AutoDisengageYoke switches AUTO off). Shared by the pilot panel and the HUD's Next step line. */
+	static FString GetTakeOverText();
 
 	// ---- Server ----
 

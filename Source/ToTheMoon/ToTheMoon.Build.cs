@@ -26,7 +26,8 @@ public class ToTheMoon : ModuleRules
 			"Niagara"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		// RenderCore: GWhiteTexture for canvas triangles (HUD panels, the radar scope picture)
+		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"ToTheMoon"

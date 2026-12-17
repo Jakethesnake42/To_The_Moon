@@ -5,7 +5,12 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Damage/ShipDamageTypes.h"
+#include "Cargo/UseInteractable.h"
 #include "ShipDamageZoneActor.generated.h"
+
+class APawn;
+class UAudioComponent;
+class UBoxComponent;
 
 class UNiagaraComponent;
 class UNiagaraSystem;
@@ -25,8 +30,49 @@ class UStaticMeshComponent;
  *  Art loads through soft defaults that tolerate missing assets (the FlightDeckAssets pattern): meshes under
  *  /Game/Art/FirstPlayable/Meshes, Niagara systems under /Game/Art/FirstPlayable/FX. A missing system is skipped quietly.
  */
+/** F5d: the repair state a zone actor shows (every machine, from UShipRepairComponent's replicated zone state). */
+struct FTTMZoneRepairShown
+{
+	bool bTaped = false;
+	/** Taped, in its last seconds (the flap flutters, the hiss creeps back). */
+	bool bTapeFlutter = false;
+	/** Engine bay: the fuse is back in (sparks off), the door still open. */
+	bool bFuseIn = false;
+	/** Hold: the tie-down rail popped / bolted back. */
+	bool bRailPopped = false;
+	bool bRailBolted = false;
+	/** Hold: the popped tie-down's collision is on (the server's call, replicated). */
+	bool bRailSolid = false;
+	/** F5 art pass: a plate on the hole (unwelded) and how it sits (EPatchPlateSeat), the weld and pop serials. */
+	bool bPlateSeated = false;
+	uint8 PlateSeat = 0;
+	uint8 WeldDoneSerial = 0;
+	uint8 PlatePopSerial = 0;
+	/** NS_Hiss "User.Mode": 0 off, 1 the leak, 2 the edge whistle (plugged, a seated plate, the tape's last seconds). */
+	uint8 HissMode = 0;
+
+	bool operator==(const FTTMZoneRepairShown& Other) const
+	{
+		return bTaped == Other.bTaped && bTapeFlutter == Other.bTapeFlutter && bFuseIn == Other.bFuseIn
+			&& bRailPopped == Other.bRailPopped && bRailBolted == Other.bRailBolted && bRailSolid == Other.bRailSolid
+			&& bPlateSeated == Other.bPlateSeated && PlateSeat == Other.PlateSeat && WeldDoneSerial == Other.WeldDoneSerial
+			&& PlatePopSerial == Other.PlatePopSerial && HissMode == Other.HissMode;
+	}
+	bool operator!=(const FTTMZoneRepairShown& Other) const { return !(*this == Other); }
+};
+
+/** F5d: what Use on a zone's Use box does (the hole: tape; the engine bay's junction box: reseat, shut, smack). */
+enum class ETTMZoneUseAction : uint8
+{
+	None,
+	Tape,
+	BoxReseat,
+	BoxShut,
+	BoxSmack
+};
+
 UCLASS(Abstract)
-class TOTHEMOON_API AShipDamageZoneActor : public AActor
+class TOTHEMOON_API AShipDamageZoneActor : public AActor, public IUseInteractable
 {
 	GENERATED_BODY()
 
@@ -45,8 +91,34 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Damage Zone")
 	virtual FTransform GetHoleWorldTransform() const;
 
+	/** World transform of the base of the zone's fire (where the flames sit; F5's extinguisher aims at it). Any side.
+	 *  The hole transform for zones that cannot burn. */
+	virtual FTransform GetFireWorldTransform() const { return GetHoleWorldTransform(); }
+
+	/** F5.4: where a patch plate seats (the panel's "PatchSeat" socket: the baked patch's own pose, +X out into the
+	 *  cabin), or the hole transform while the mesh has none. Any side. */
+	virtual FTransform GetPatchSeatWorldTransform() const { return GetHoleWorldTransform(); }
+
 	/** The placed zone actor for Zone in this world, or null. Any side. */
 	static AShipDamageZoneActor* FindZoneActor(const UObject* WorldContextObject, EShipDamageZone InZone);
+
+	// IUseInteractable (F5.3): the open hole of a nose, cabin or hold zone says what it needs. The plate seats itself and
+	// the weld targets the seated plate, so Use on the bare hole explains ("Hold a patch plate over the hole first"),
+	// except with the tape: hold Use 3 s to tape it (F5.5). The engine bay's box is the junction box (F5.6): the wrench
+	// reseats the fuse (3 s), then Shut the box; anything else smacks it. The action is locked for the hold (server).
+	virtual FText GetUsePrompt() const override;
+	virtual FText GetUsePromptFor(const APlayerController* User) const override;
+	virtual float GetUseHoldSecondsFor(const APlayerController* User) const override;
+	virtual bool CanUse(const APlayerController* User) const override;
+	virtual bool CanContinueUse(const APlayerController* User) const override;
+	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
+	virtual bool GetUseWarningFor(const APlayerController* User, FText& OutWarning) const override;
+	virtual void OnUseStarted(APlayerController* User) override;
+	virtual void OnUseStopped(APlayerController* User, bool bCompleted) override;
+	virtual void OnUseCompleted(APlayerController* User) override;
+
+	/** Any side: what Use on this zone's Use box does for User now (not the locked one). */
+	ETTMZoneUseAction GetUseActionFor(const APlayerController* User) const;
 
 	/** Editor: moves this actor onto MountActor's MountSocket (the nose overlays sit on the bulkhead's Glass socket). */
 	UFUNCTION(CallInEditor, Category = "Damage Zone|Mount")
@@ -65,8 +137,46 @@ protected:
 	/** Per-frame cosmetic easing (doors). */
 	virtual void AnimateVisual(float DeltaSeconds) {}
 
+	/** F5c: air is going out of this zone's hole now (UAirLeakComponent::IsZoneLeaking: Holed, not sealed, not plugged,
+	 *  not docked). The hiss reads it; ApplyZoneVisual runs again when it changes. Every machine. */
+	bool IsHoleLeakShown() const { return bLeakShown; }
+
 	/** Where NS_HitBurst plays on a hit. */
 	virtual FTransform GetHitBurstWorldTransform() const { return GetHoleWorldTransform(); }
+
+	/** F5d: the repair state shown now (ApplyZoneVisual reads it; it runs again when it changes). */
+	const FTTMZoneRepairShown& GetRepairShown() const { return RepairShown; }
+
+	/** F5d: the repair state changed after the first look (one-shot sounds and effects; the base plays the tape peel,
+	 *  the plate's clunk, clack and pop, and the weld's KA-CLANK). */
+	virtual void OnRepairShownChanged(const FTTMZoneRepairShown& Old, const FShipZoneNetState& State);
+
+	// ---- F5 art pass: sounds and effect parameters (every machine, local, from replicated state) ----
+
+	/** Sets NS_Hiss "User.Mode" (GetRepairShown().HissMode). Subclasses show the hiss while the mode is not 0. */
+	static void ApplyHissMode(UNiagaraComponent* Hiss, int32 Mode);
+
+	/** NS_Fire_Small "User.Size" now: the spread clock's third (0.75 / 1.0 / 1.3) shrunk by the foam (x (1 - 0.7 foam),
+	 *  never under 0.3). */
+	float GetFireSizeShown() const { return FireSizeShown; }
+
+	/** The zone's fire effect (the base drives its User.Size every tick), or null. */
+	virtual UNiagaraComponent* GetFireEffect() const { return nullptr; }
+
+	/** Where the wrench job's ratchet plays (the hold: the popped tie-down; the engine bay: the junction box). */
+	virtual FTransform GetWrenchJobWorldTransform() const { return GetHoleWorldTransform(); }
+
+	/** Every machine, every tick: the loops (leak hiss, plug and cork whistles, tape flutter, ratchet, fire crackle), the
+	 *  one-shots (the leak burst, lost overboard, cork thwump and pop, tape rips, fire whoomph, steam) and the fire size. */
+	void UpdateZoneSounds(const FShipZoneNetState& State);
+
+	/** Where the Use box sits and its half size (the hole: 3 cm in front of it, 70 x 70 cm). */
+	virtual FTransform GetUseBoxWorldTransform(FVector& OutExtent) const;
+
+	/** F5.5: places Flap on Parent's "Flap" socket (hidden when Parent has none and no placeholder tape is shown) and
+	 *  remembers its rest pose; AnimateTapeFlap lifts it 20 degrees, fluttering 15-55 in the tape's last seconds. */
+	void PlaceTapeFlap(UStaticMeshComponent* Flap, UStaticMeshComponent* Parent, bool bShow, bool bPlaceholder, const FTransform& Fallback);
+	void AnimateTapeFlap(UStaticMeshComponent* Flap, float DeltaSeconds);
 
 	// ---- Helpers ----
 
@@ -98,8 +208,25 @@ protected:
 	/** True in PIE and game, false in the editor's level viewport (no effects spawned there). */
 	bool IsGameWorldActor() const;
 
+	/** One-shot: SFX_<Name> from /Game/Audio/SFX at At, if it exists (game worlds, not a dedicated server). */
+	void PlayKitSound(const TCHAR* Name, const FVector& At) const;
+
+	/** One-shot: System at At, if it exists (game worlds). */
+	UNiagaraComponent* SpawnKitFxOnce(const TSoftObjectPtr<UNiagaraSystem>& System, const FTransform& At) const;
+
+	/** "/Game/Art/FirstPlayable/Meshes/<Name>" if it is imported, else null (the BasicShapes fallbacks take over). */
+	static UStaticMesh* LoadKitMeshIfPresent(const TCHAR* Name);
+
+	/** /Engine/BasicShapes/Cube: the placeholder for tape, flaps and the bolted rail while their meshes are missing. */
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PlaceholderCube;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Damage Zone")
 	TObjectPtr<USceneComponent> Root;
+
+	/** F5.3: a thin Use target over the hole (Visibility only), on while the zone is Holed with no plate seated on it. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Damage Zone")
+	TObjectPtr<UBoxComponent> HoleUseBox;
 
 	/** Which zone this actor shows. Set it on every placed actor. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Damage Zone")
@@ -116,6 +243,17 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Damage Zone|Effects")
 	TSoftObjectPtr<UNiagaraSystem> HitBurstSystem;
 
+	/** F5.5: the tape strips sucked out of the hole when it peels. */
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Effects")
+	TSoftObjectPtr<UNiagaraSystem> TapePeelSystem;
+
+	/** F5 art pass: the weld done ring (at the hole), the steam of a fire put out (at the fire, world up). */
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Effects")
+	TSoftObjectPtr<UNiagaraSystem> WeldDoneSystem;
+
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Effects")
+	TSoftObjectPtr<UNiagaraSystem> SteamSystem;
+
 private:
 
 	/** What is shown now. */
@@ -123,4 +261,51 @@ private:
 	bool bApplied = false;
 	bool bSeenHitSerial = false;
 	uint8 SeenHitSerial = 0;
+
+	/** Every machine: the hole's Use box follows the zone and repair state. */
+	void UpdateHoleUseBox();
+	bool bHoleUseBoxOn = false;
+
+	/** Every machine: the repair state shown (F5d). */
+	FTTMZoneRepairShown RepairShown;
+
+	/** Server: the action each player's Use hold started with (the hold time and the job must not change mid-hold). */
+	TMap<TWeakObjectPtr<const APlayerController>, ETTMZoneUseAction> LockedUseAction;
+
+	/** Every machine: the tape flap's rest pose and flutter clock. */
+	FTransform FlapRestRelative = FTransform::Identity;
+	float FlapClock = 0.0f;
+
+	/** Every machine: the leak as last shown (IsHoleLeakShown). Starts true so a Holed zone hisses before the leak
+	 *  component has replicated. */
+	bool bLeakShown = true;
+
+	/** Every machine (F5 art pass): the loops, and what the one-shots last saw (seeded on the first look). */
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> LeakLoop;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> WhistleLoop;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> CorkLoop;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> FlutterLoop;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> RatchetLoop;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> FireLoop;
+
+	bool bSoundsSeeded = false;
+	double SoundSeenBurstTime = -1.0;
+	bool bSoundSeenFire = false;
+	uint8 SoundSeenFireStep = 0;
+	uint8 SoundSeenLossSerial = 0;
+	bool bSoundSeenCork = false;
+	double NextTapeRipTime = 0.0;
+	float FireSizeShown = 1.0f;
+	float FireSizeApplied = -1.0f;
 };

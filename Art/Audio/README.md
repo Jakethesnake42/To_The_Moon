@@ -35,15 +35,63 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_KeyTurn.wav` | Launch key turned: two ratchet clicks and a detent clack | NO SLOT: `ALaunchKey` press/turn (only BuzzerSound exists) | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_KeyTurn` |
 | `SFX/SFX_FizzPour.wav` | Gibby Fizz pour: lever clack, rising soda stream with glugs, tap clack, fizz sparkle | `AGibbyFizzDispenser::PourSound` (Passengers/GibbyFizzDispenser.h); default path is `FizzPourSoundPath` in GibbyFizzDispenser.cpp (now SFX_PumpClipClick): repoint it or set it on the placed dispenser | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_FizzPour` |
 | `SFX/SFX_FizzServe.wav` | Passenger sips: short gurgly slurp, then a warm gliding 'ahh' tone and bubbles (no voice) | `APassengerCharacter::ServeSound` (Passengers/PassengerCharacter.h, set on BP_PassengerCharacter); plays when a cup is served | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_FizzServe` |
+| `SFX/SFX_RockKlaxon.wav` | Cheery two-tone car-horn 'ah-OOO-gah' (detuned saws, 600 Hz reed band-pass), 1 s cycle with a 0.15 s gap | `URadarScopeComponent::KlaxonSound` (Flight/RadarScopeComponent.h); loops while COLLISION is on, from the klaxon horn (or the ThreatBar socket): set the wave to Looping. ATT_SFX_Large | **loop** (1 s) | `/Game/Audio/SFX/SFX_RockKlaxon` |
+| `SFX/SFX_RockHitLight.wav` | 'CLANG': a hull plate struck from outside, struck-metal modes, then small rattles | `UAsteroidFieldComponent::HitLightSound` (Hazards/AsteroidFieldComponent.h), at the zone's hole point. ATT_SFX_Large | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_RockHitLight` |
+| `SFX/SFX_RockHitHeavy.wav` | 'KA-RUNCH': boom and three crumples, then a cheery ship's-bell ding (E6) and a debris rattle | `UAsteroidFieldComponent::HitHeavySound`, at the hole point. ATT_SFX_Large | one-shot (2 s) | `/Game/Audio/SFX/SFX_RockHitHeavy` |
+| `SFX/SFX_RockGlance.wav` | Glancing blow: a grinding scrape sliding down (1,800 to 700 Hz) and gravel ticks, no boom | `UAsteroidFieldComponent::GlancingSound`, at the hole point. ATT_SFX_Large | one-shot (0.7 s) | `/Game/Audio/SFX/SFX_RockGlance` |
+| `SFX/SFX_RockShatter.wav` | A stony crack and a gravel burst (layered on RockHitLight when a small rock breaks) | `UAsteroidFieldComponent::ShatterSound`, at the hole point. ATT_SFX_Large | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_RockShatter` |
+| `SFX/SFX_RockWhoosh.wav` | Near miss: noise swelling 300 to 1,500 Hz with a doppler dip to 400 Hz, a 40 Hz rumble under it | `UAsteroidFieldComponent::NearMissSound`, 6 m outside the hull on the rock's side (gain by size: 0.6 / 0.8 / 1.0). ATT_SFX_Large | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_RockWhoosh` |
+| `SFX/SFX_JunkSplat.wav` | A soft wet splat (noise slap, 150 Hz thump) and two hollow plastic tray clicks | `UAsteroidFieldComponent::JunkSplatSound`, at the windshield centre. ATT_SFX_Medium | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_JunkSplat` |
+| `SFX/SFX_ScopePing.wav` | Soft sonar pip: 1,100 Hz sine, 2 ms attack, 0.3 s decay | `URadarScopeComponent::PingSound`, once a turn as the sweep passes ahead, at the scope. ATT_SFX_Small | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_ScopePing` |
+| `SFX/SFX_ScopeStatic.wav` | Crackling static: noise band-passed 1-5 kHz with about 15 random pops a second | `URadarScopeComponent::StaticSound`, at the scope, volume = Static (0.25 dented, 1.0 broken): set the wave to Looping. ATT_SFX_Small | **loop** (2 s) | `/Game/Audio/SFX/SFX_ScopeStatic` |
+| `SFX/SFX_RockCaution.wav` | Soft two-note 'bing-bong' a fourth apart (A5, E5) on the vibraphone, quieter than PAChime | `URadarScopeComponent::CautionSound`, when ROCK first lights (not again within 4 s), at the ThreatBar. ATT_SFX_Medium | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_RockCaution` |
+| `SFX/SFX_LeakHiss.wav` | Air rushing out: noise band-passed 2-6 kHz with a slow 0.5 Hz swell and a low rumble (F3 debt) | Slot to add (gameplay-coder): a looping audio component at the zone's `Hole` while it leaks; set the wave to Looping. ATT_SFX_Medium | **loop** (2 s) | `/Game/Audio/SFX/SFX_LeakHiss` |
+| `SFX/SFX_FireCrackle.wav` | Campfire crackle with soft 'fwoo' gusts (F3 debt) | Slot to add: looping at the zone's `Fire` socket while burning, volume with the fire's `User.Size` (0.6 / 0.8 / 1.0); set Looping. ATT_SFX_Medium | **loop** (2 s) | `/Game/Audio/SFX/SFX_FireCrackle` |
+| `SFX/SFX_BoxSparks.wav` | Electric crackle and spits: gated bursts of a 120 Hz buzz with bright ticks (F3 debt) | Slot to add: looping at the junction box's `Sparks` socket while it sparks; set Looping. ATT_SFX_Small | **loop** (1.5 s) | `/Game/Audio/SFX/SFX_BoxSparks` |
+| `SFX/SFX_LeakBurst.wav` | The first second of a hole: a thump and a big 'FWOOOSH' falling in pitch into the hiss (Should) | Slot to add: once at the zone's `Hole` when it breaks, then LeakHiss. ATT_SFX_Large | one-shot (1 s) | `/Game/Audio/SFX/SFX_LeakBurst` |
+| `SFX/SFX_PlugWhistle.wav` | A thin, slightly wavering 2.2 kHz whistle, a kettle almost boiling | Slot to add: looping at the `Hole` while plugged, a plate is seated, or the tape is older than 50 s; set Looping. ATT_SFX_Small | **loop** (1.5 s) | `/Game/Audio/SFX/SFX_PlugWhistle` |
+| `SFX/SFX_CorkWhistle.wav` | A squeaky, rubbery whistle with a comic 3 Hz wobble (Should) | Slot to add: looping at the `Hole` while a crew member corks it; set Looping. ATT_SFX_Small | **loop** (1 s) | `/Game/Audio/SFX/SFX_CorkWhistle` |
+| `SFX/SFX_CorkThwump.wav` | A suction-cup 'thwump' (Should) | Slot to add: on the corked player when the hole grabs them. ATT_SFX_Medium | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_CorkThwump` |
+| `SFX/SFX_CorkPop.wav` | A champagne-cork 'pop' (Should) | Slot to add: on the corked player when they come free. ATT_SFX_Medium | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_CorkPop` |
+| `SFX/SFX_PlateClunk.wav` | A metal plate slapped flat on a wall: thunk and a short ring | Slot to add: at the plate when it seats on `PatchSeat`. ATT_SFX_Medium | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_PlateClunk` |
+| `SFX/SFX_MagnetClack.wav` | Two fast clacks, the magnet pucks grabbing | Slot to add: at the plate when it is let go and stays stuck. ATT_SFX_Small | one-shot (0.25 s) | `/Game/Audio/SFX/SFX_MagnetClack` |
+| `SFX/SFX_PlatePopClang.wav` | The plate pops off: a rising 'ploink', then two clanging bounces on the floor | Slot to add (gameplay-coder / physics-netcode): at the plate when an unwelded plate pops. ATT_SFX_Medium | one-shot (1 s) | `/Game/Audio/SFX/SFX_PlatePopClang` |
+| `SFX/SFX_WeldBuzz.wav` | Arc hum: a 120 Hz buzzy square under flickering fizz, steady | Slot to add: looping at the welder's `Tip` while welding; set Looping. ATT_SFX_Medium | **loop** (1 s) | `/Game/Audio/SFX/SFX_WeldBuzz` |
+| `SFX/SFX_WeldCrackle_01.wav` | Arc crackle pops, variant 1 of 4 | Slot to add: at the welder's `Tip`, a random variant every 0.3-0.8 s over WeldBuzz; alone for the spark shower. ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_WeldCrackle_01` |
+| `SFX/SFX_WeldCrackle_02.wav` | Arc crackle pops, variant 2 of 4 | Slot to add: at the welder's `Tip`, a random variant every 0.3-0.8 s over WeldBuzz; alone for the spark shower. ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_WeldCrackle_02` |
+| `SFX/SFX_WeldCrackle_03.wav` | Arc crackle pops, variant 3 of 4 | Slot to add: at the welder's `Tip`, a random variant every 0.3-0.8 s over WeldBuzz; alone for the spark shower. ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_WeldCrackle_03` |
+| `SFX/SFX_WeldCrackle_04.wav` | Arc crackle pops, variant 4 of 4 | Slot to add: at the welder's `Tip`, a random variant every 0.3-0.8 s over WeldBuzz; alone for the spark shower. ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_WeldCrackle_04` |
+| `SFX/SFX_WeldDone.wav` | The big 'KA-CLANK' and a short cooling tick-tick-tick | Slot to add: at the plate when the bead reaches 100 %. ATT_SFX_Large | one-shot (1.2 s) | `/Game/Audio/SFX/SFX_WeldDone` |
+| `SFX/SFX_CableYank.wav` | A cable twanging taut, a whip, then a distant clonk | Slot to add: at the welder when the 9 m cable yanks it out of the hand. ATT_SFX_Medium | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_CableYank` |
+| `SFX/SFX_TapeRip_01.wav` | Duct tape pulled off the roll, 'zzzrip', variant 1 of 3 | Slot to add: at the hole, a variant every 0.6 s while taping. ATT_SFX_Small | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_TapeRip_01` |
+| `SFX/SFX_TapeRip_02.wav` | Duct tape pulled off the roll, 'zzzrip', variant 2 of 3 | Slot to add: at the hole, a variant every 0.6 s while taping. ATT_SFX_Small | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_TapeRip_02` |
+| `SFX/SFX_TapeRip_03.wav` | Duct tape pulled off the roll, 'zzzrip', variant 3 of 3 | Slot to add: at the hole, a variant every 0.6 s while taping. ATT_SFX_Small | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_TapeRip_03` |
+| `SFX/SFX_TapeFlutter.wav` | A loose flap fluttering 'brrrt' in the draft (Should) | Slot to add: looping at the `_Taped` panel's `Flap` socket from 50 to 60 s; set Looping. ATT_SFX_Small | **loop** (1 s) | `/Game/Audio/SFX/SFX_TapeFlutter` |
+| `SFX/SFX_TapePeel.wav` | A rude raspberry 'pbbbt' and a rip, then a little 'fwip' as the strips go out | `PlayKitSound("TapePeel")` (Damage/ShipDamageZoneActor.cpp), at the hole when the tape fails. ATT_SFX_Medium | one-shot (1 s) | `/Game/Audio/SFX/SFX_TapePeel` |
+| `SFX/SFX_WrenchRatchet.wav` | Ratchet clicks, 8 a second | Slot to add: looping at the target while a fuse or rail job is wrenched; set Looping. ATT_SFX_Small | **loop** (0.5 s) | `/Game/Audio/SFX/SFX_WrenchRatchet` |
+| `SFX/SFX_FuseClick.wav` | A fuse snapping home: click-thunk and the hum starting | `PlayKitSound("FuseClick")` (Damage/ShipZoneActors.cpp), at the junction box. ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_FuseClick` |
+| `SFX/SFX_BoxDoorSlam.wav` | A small steel door slammed, a rattle | `PlayKitSound("BoxDoorSlam")` (Damage/ShipZoneActors.cpp), at the junction box. ATT_SFX_Medium | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_BoxDoorSlam` |
+| `SFX/SFX_SmackThud.wav` | A palm on a metal box: hollow 'BONK' | `PlayKitSound("SmackThud")` (Damage/ShipZoneActors.cpp), at the box's sparks point, every smack. ATT_SFX_Medium | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_SmackThud` |
+| `SFX/SFX_Zap.wav` | 'BZZT-POW' and a cartoon spring 'boing' as you fly back | `PlayKitSound("Zap")` (Damage/ShipZoneActors.cpp), at the box's sparks point. ATT_SFX_Large | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_Zap` |
+| `SFX/SFX_BoltClunk.wav` | A bolt run home, one heavy clunk | `PlayKitSound("BoltClunk")` (Damage/ShipZoneActors.cpp), at the rail, three in 3 s. ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_BoltClunk` |
+| `SFX/SFX_StrapTwang.wav` | A strap snapping loose with a twang and a crate hop thump | `PlayKitSound("StrapTwang")` (Damage/ShipZoneActors.cpp), at the tie-down when a rail pops. ATT_SFX_Medium | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_StrapTwang` |
+| `SFX/SFX_ExtinguisherSpray.wav` | Pressurised foam 'FSSHHH' with a wet sputter | Slot to add: looping at the extinguisher's `Nozzle` while spraying; set Looping. ATT_SFX_Medium | **loop** (1 s) | `/Game/Audio/SFX/SFX_ExtinguisherSpray` |
+| `SFX/SFX_ExtinguisherEmpty.wav` | A weak 'pfft' and a sad wheeze | Slot to add: at the `Nozzle` when an empty extinguisher is triggered. ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_ExtinguisherEmpty` |
+| `SFX/SFX_FireWhoomph.wav` | A fire growing a size: a soft 'WHOOMPH' | Slot to add: at the zone's `Fire` socket at each size step. ATT_SFX_Medium | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_FireWhoomph` |
+| `SFX/SFX_SteamHiss.wav` | A fire going out: a sizzle into a long 'tssss' | Slot to add: at the zone's `Fire` socket when it is put out. ATT_SFX_Medium | one-shot (1.2 s) | `/Game/Audio/SFX/SFX_SteamHiss` |
+| `SFX/SFX_FoamSplat.wav` | Foam hitting someone: a wet 'splut' and bubble blips (Should) | Slot to add: on the person hit (with T_UI_FoamSplat on their screen). ATT_SFX_Small | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_FoamSplat` |
+| `SFX/SFX_LostOverboard.wav` | A rising slide-whistle 'fwooop' and a tiny distant 'plink' (Should) | Slot to add: at the hole when a body or prop goes out. ATT_SFX_Medium | one-shot (0.8 s) | `/Game/Audio/SFX/SFX_LostOverboard` |
 
 ## Setup suggestions
 
 - **Attenuation.** A Sound Wave with no attenuation plays at full volume everywhere, even through
   `PlaySoundAtLocation`. Make three Sound Attenuation assets and set them on the waves (or cues):
-  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe).
-  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door).
+  - `/Game/Audio/ATT_SFX_Small`: inner radius 150 cm, falloff 1500 cm (clicks, buttons, clip, key, latch, crate bump, FizzPour, FizzServe, ScopePing, ScopeStatic;
+    F5: BoxSparks, PlugWhistle, CorkWhistle, MagnetClack, WeldCrackle_01-04, TapeRip_01-03, TapeFlutter, WrenchRatchet, FuseClick, BoltClunk, ExtinguisherEmpty, FoamSplat).
+  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;
+    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard).
     PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.
-  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip).
+  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap).
   - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds).
 - **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in
   Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue
@@ -53,5 +101,17 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
   a zero crossing so `Play()` doesn't click. For softer starts/stops the code could use `FadeIn`/`FadeOut`.
 - **Volume.** Every file peaks at -3 dBFS, so the sustained ones are much louder than the clicks. Start the
   Sound Wave Volume at: DeliveryBuzzer and LaunchKeyBuzzer 0.35 (dense saturated buzz), PumpThrum 0.5,
-  LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7; everything else 1.0. Then mix by ear in PIE.
+  LaunchRumble 0.6, DraftWind 0.5, PAChime 0.7, ScopePing 0.4, ScopeStatic 0.5, RockCaution 0.5;
+  F5: LeakHiss 0.5, FireCrackle 0.6 (times the fire's size), BoxSparks 0.5, PlugWhistle 0.3, CorkWhistle 0.3, WeldBuzz 0.45,
+  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7; everything else 1.0.
+  Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the
+  zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.
+- **Variants.** WeldCrackle_01-04 and TapeRip_01-03: pick one at random each time, or wrap them in a Sound Cue
+  (`SC_WeldCrackle`, `SC_TapeRip`) with a Random node and a Modulator (pitch 0.92-1.08).
 - **Sound Class.** Put all of them in an `SFX` Sound Class (and later a Sound Mix) so a volume slider can reach them.
+- **PA lines (F5, Docs/ShipFlightDamage_Plan.md F5.11).** Until Gibby's voice is decided (ArtStyle open question 14),
+  each plays SFX_PAChime, then shows the line as a subtitle:
+  - First leak: "Folks, that whistling is just the ship saying hello to space. Please keep your hats, and yourselves, away from it."
+  - First fire: "Gopher Spacelines reminds you that smoking is not permitted in the cabin. That includes the cabin."
+  - First weld: "And that's a genuine Gopher Spacelines Temporary Repair. Warranty void if hit."
+  - A bag plugs a hole: "Our thanks to the passenger who has kindly volunteered their luggage."

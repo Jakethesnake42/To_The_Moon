@@ -40,6 +40,8 @@ public:
 	// IUseInteractable
 	virtual FText GetUsePrompt() const override;
 	virtual float GetUseHoldSeconds() const override;
+	/** "Launch with 5 unsigned (3 s)" and a not-ready depart are skip warnings: the prompt is drawn in Shuttle Orange. */
+	virtual bool GetUseWarningFor(const APlayerController* User, FText& OutWarning) const override;
 	virtual bool CanUse(const APlayerController* User) const override;
 	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
 	virtual void OnUseCompleted(APlayerController* User) override;

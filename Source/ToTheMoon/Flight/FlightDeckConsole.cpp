@@ -4,6 +4,8 @@
 #include "Flight/AutopilotButton.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Flight/PilotSeat.h"
+#include "Flight/RadarRangeKnob.h"
+#include "Flight/RadarScopeComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
 #include "Damage/ShipDamageComponent.h"
@@ -32,6 +34,15 @@ namespace TTMFlightConsoleLocal
 	const FName ConsoleSocketNeedle(TEXT("Needle"));
 	const FName ConsoleSocketGripL(TEXT("Grip_L"));
 	const FName ConsoleSocketGripR(TEXT("Grip_R"));
+	// F4c (Docs/Art/AsteroidField_Brief.md 4.6 and 5)
+	const FName ConsoleSocketThreatBar(TEXT("ThreatBar"));
+	const FName ConsoleSocketRadarKnob(TEXT("RadarKnob"));
+	const FName ThreatBarSocketArrowLeft(TEXT("Arrow_Left"));
+	const FName ThreatBarSocketLampRock(TEXT("Lamp_Rock"));
+	const FName ThreatBarSocketLampCollision(TEXT("Lamp_Collision"));
+	const FName ThreatBarSocketArrowHigh(TEXT("Arrow_High"));
+	const FName ThreatBarSocketArrowLow(TEXT("Arrow_Low"));
+	const FName ThreatBarSocketArrowRight(TEXT("Arrow_Right"));
 
 	/** Panel frames without the mesh (+Z out of the panel toward the pilot, +X up it). Hood face leans back 11.3 deg, the
 	 *  slope rises 23.6 deg. */
@@ -51,6 +62,19 @@ namespace TTMFlightConsoleLocal
 
 	/** Speed dial full scale when the nav has no leg info yet (m/s). */
 	constexpr float ConsoleDefaultMaxSpeedMs = 200.0f;
+
+	/** The threat bar face leans back 40 deg from the housing's front-bottom edge; face centre at (2.7, 0, 3.2) cm. */
+	constexpr float ThreatBarFaceTiltDeg = 40.0f;
+
+	/** A lens on the threat bar face without the housing's sockets: U to the pilot's right, V up the face (cm), its
+	 *  arrow turned YawDeg about the face normal (UE sign: + turns +X, up the face, toward the pilot's right). */
+	FTransform ThreatBarLensFallback(float U, float V, float YawDeg)
+	{
+		const float Rad = FMath::DegreesToRadians(ThreatBarFaceTiltDeg);
+		const FVector Location(2.7f + FMath::Sin(Rad) * V, U, 3.2f + FMath::Cos(Rad) * V);
+		const FQuat Rotation = ConsolePanelRotation(ThreatBarFaceTiltDeg).Quaternion() * FRotator(0.0f, YawDeg, 0.0f).Quaternion();
+		return FTransform(Rotation, Location);
+	}
 }
 
 AFlightDeckConsole::AFlightDeckConsole()
@@ -103,6 +127,15 @@ AFlightDeckConsole::AFlightDeckConsole()
 	HullSlotPlate = MakePart(TEXT("HullSlotPlate"), ConsoleMesh, ConsoleSocketSlotHull, false);
 	HullNeedle = MakePart(TEXT("HullNeedle"), HullSlotPlate, ConsoleSocketNeedle, false);
 	RadarSlotPlate = MakePart(TEXT("RadarSlotPlate"), ConsoleMesh, ConsoleSocketSlotRadar, false);
+	ThreatBarHousing = MakePart(TEXT("ThreatBarHousing"), ConsoleMesh, ConsoleSocketThreatBar, false);
+	RockLamp = MakePart(TEXT("RockLamp"), ThreatBarHousing, ThreatBarSocketLampRock, false);
+	CollisionLamp = MakePart(TEXT("CollisionLamp"), ThreatBarHousing, ThreatBarSocketLampCollision, false);
+	ArrowLeft = MakePart(TEXT("ArrowLeft"), ThreatBarHousing, ThreatBarSocketArrowLeft, false);
+	ArrowRight = MakePart(TEXT("ArrowRight"), ThreatBarHousing, ThreatBarSocketArrowRight, false);
+	ArrowHigh = MakePart(TEXT("ArrowHigh"), ThreatBarHousing, ThreatBarSocketArrowHigh, false);
+	ArrowLow = MakePart(TEXT("ArrowLow"), ThreatBarHousing, ThreatBarSocketArrowLow, false);
+
+	RadarScope = CreateDefaultSubobject<URadarScopeComponent>(TEXT("RadarScope"));
 
 	auto Kit = [](const TCHAR* Name) { return TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(Name)); };
 	ConsoleMeshAsset = Kit(TEXT("SM_FlightDeck_Console"));
@@ -120,6 +153,14 @@ AFlightDeckConsole::AFlightDeckConsole()
 	NeedleMeshAsset = Kit(TEXT("SM_FlightDeck_DialNeedle"));
 	BlankPlateMeshAsset = Kit(TEXT("SM_FlightDeck_BlankPlate"));
 	HullDialFaceMeshAsset = Kit(TEXT("SM_FlightDeck_DialFace_Hull"));
+	RadarScopeMeshAsset = Kit(TEXT("SM_FlightDeck_RadarScope"));
+	ThreatBarMeshAsset = Kit(TEXT("SM_FlightDeck_ThreatBar"));
+	RockLampOffMeshAsset = Kit(TEXT("SM_FlightDeck_RockLamp_Off"));
+	RockLampOnMeshAsset = Kit(TEXT("SM_FlightDeck_RockLamp_On"));
+	CollisionLampOffMeshAsset = Kit(TEXT("SM_FlightDeck_CollisionLamp_Off"));
+	CollisionLampOnMeshAsset = Kit(TEXT("SM_FlightDeck_CollisionLamp_On"));
+	ThreatArrowOffMeshAsset = Kit(TEXT("SM_FlightDeck_ThreatArrow_Off"));
+	ThreatArrowOnMeshAsset = Kit(TEXT("SM_FlightDeck_ThreatArrow_On"));
 }
 
 void AFlightDeckConsole::OnConstruction(const FTransform& Transform)
@@ -133,6 +174,36 @@ void AFlightDeckConsole::BeginPlay()
 	Super::BeginPlay();
 	// Meshes may have been imported after the console was placed
 	PlaceParts();
+	HandPartsToRadar();
+}
+
+void AFlightDeckConsole::HandPartsToRadar()
+{
+	if (!RadarScope)
+	{
+		return;
+	}
+	using namespace TTMFlightDeckAssets;
+
+	FRadarDeckParts Parts;
+	Parts.Screen = RadarSlotPlate;
+	Parts.bScreenIsScope = bRadarScopeMesh;
+	Parts.ThreatBar = ThreatBarHousing;
+	Parts.KlaxonAttach = LinkedKlaxonHorn ? LinkedKlaxonHorn->GetRootComponent() : nullptr;
+	Parts.RockLamp = RockLamp;
+	Parts.CollisionLamp = CollisionLamp;
+	Parts.ArrowLeft = ArrowLeft;
+	Parts.ArrowRight = ArrowRight;
+	Parts.ArrowHigh = ArrowHigh;
+	Parts.ArrowLow = ArrowLow;
+	Parts.RockOff = LoadMeshIfPresent(RockLampOffMeshAsset);
+	Parts.RockOn = LoadMeshIfPresent(RockLampOnMeshAsset);
+	Parts.CollisionOff = LoadMeshIfPresent(CollisionLampOffMeshAsset);
+	Parts.CollisionOn = LoadMeshIfPresent(CollisionLampOnMeshAsset);
+	Parts.ArrowOff = LoadMeshIfPresent(ThreatArrowOffMeshAsset);
+	Parts.ArrowOn = LoadMeshIfPresent(ThreatArrowOnMeshAsset);
+	Parts.RangeKnob = LinkedRangeKnob;
+	RadarScope->SetDeckParts(Parts);
 }
 
 bool AFlightDeckConsole::GetFallbackSocketTransform(FName Socket, FTransform& OutLocal)
@@ -151,6 +222,9 @@ bool AFlightDeckConsole::GetFallbackSocketTransform(FName Socket, FTransform& Ou
 	if (Socket == ConsoleSocketSlotRadar)      { OutLocal = FTransform(Hood, FVector(-5.0f, 44.0f, 89.0f)); return true; }
 	if (Socket == ConsoleSocketAuto)           { OutLocal = FTransform(Slope, FVector(-24.0f, -34.0f, 67.0f)); return true; }
 	if (Socket == ConsoleSocketThrottle)       { OutLocal = FTransform(Slope, FVector(-24.0f, 36.0f, 67.0f)); return true; }
+	// F4c (Docs/Art/AsteroidField_Brief.md 4.6 and 5; kit y -22 and -27 = UE +22 and +27)
+	if (Socket == ConsoleSocketRadarKnob)      { OutLocal = FTransform(Hood, FVector(-4.6f, 22.0f, 91.0f)); return true; }
+	if (Socket == ConsoleSocketThreatBar)      { OutLocal = FTransform(FRotator::ZeroRotator, FVector(-8.0f, 27.0f, 106.0f)); return true; }
 	return false;
 }
 
@@ -193,7 +267,17 @@ void AFlightDeckConsole::GatherParts(TArray<FDeckPart>& OutParts) const
 	Add(FuelNeedle, FuelDialFace, ConsoleSocketNeedle, FTransform(FVector(0.0f, 0.0f, 5.0f)), One);
 	Add(HullSlotPlate, ConsoleMesh, ConsoleSocketSlotHull, ConsoleFallback(ConsoleSocketSlotHull), One);
 	Add(HullNeedle, HullSlotPlate, ConsoleSocketNeedle, FTransform(FVector(0.0f, 0.0f, 5.0f)), One);
-	Add(RadarSlotPlate, ConsoleMesh, ConsoleSocketSlotRadar, ConsoleFallback(ConsoleSocketSlotRadar), RadarPlateScale);
+	Add(RadarSlotPlate, ConsoleMesh, ConsoleSocketSlotRadar, ConsoleFallback(ConsoleSocketSlotRadar), bRadarScopeMesh ? One : RadarPlateScale);
+
+	// F4c: the threat bar and its lenses (brief section 5). Arrows point the way the brief draws them: LEFT +90, RIGHT -90,
+	// HIGH 180 (down the face), LOW 0 (up it), UE yaw about the face normal.
+	Add(ThreatBarHousing, ConsoleMesh, ConsoleSocketThreatBar, ConsoleFallback(ConsoleSocketThreatBar), One);
+	Add(ArrowLeft, ThreatBarHousing, ThreatBarSocketArrowLeft, ThreatBarLensFallback(-14.5f, 0.0f, 90.0f), One);
+	Add(RockLamp, ThreatBarHousing, ThreatBarSocketLampRock, ThreatBarLensFallback(-7.5f, 0.0f, 0.0f), One);
+	Add(CollisionLamp, ThreatBarHousing, ThreatBarSocketLampCollision, ThreatBarLensFallback(1.5f, 0.0f, 0.0f), One);
+	Add(ArrowHigh, ThreatBarHousing, ThreatBarSocketArrowHigh, ThreatBarLensFallback(9.5f, 1.9f, 180.0f), One);
+	Add(ArrowLow, ThreatBarHousing, ThreatBarSocketArrowLow, ThreatBarLensFallback(9.5f, -1.9f, 0.0f), One);
+	Add(ArrowRight, ThreatBarHousing, ThreatBarSocketArrowRight, ThreatBarLensFallback(14.5f, 0.0f, -90.0f), One);
 }
 
 void AFlightDeckConsole::PlaceParts()
@@ -217,7 +301,17 @@ void AFlightDeckConsole::PlaceParts()
 	ApplyMesh(HullSlotPlate, bHullDial ? HullDialFaceMeshAsset : BlankPlateMeshAsset);
 	ApplyMesh(HullNeedle, NeedleMeshAsset);
 	HullNeedle->SetVisibility(bHullDial);
-	ApplyMesh(RadarSlotPlate, BlankPlateMeshAsset);
+	// F4c: the radar scope replaces the blank plate in its slot once imported
+	bRadarScopeMesh = LoadMeshIfPresent(RadarScopeMeshAsset) != nullptr;
+	ApplyMesh(RadarSlotPlate, bRadarScopeMesh ? RadarScopeMeshAsset : BlankPlateMeshAsset);
+	ApplyMesh(ThreatBarHousing, ThreatBarMeshAsset);
+	// Lenses start dark (the Off meshes); the radar lights them in play
+	ApplyMesh(RockLamp, RockLampOffMeshAsset);
+	ApplyMesh(CollisionLamp, CollisionLampOffMeshAsset);
+	ApplyMesh(ArrowLeft, ThreatArrowOffMeshAsset);
+	ApplyMesh(ArrowRight, ThreatArrowOffMeshAsset);
+	ApplyMesh(ArrowHigh, ThreatArrowOffMeshAsset);
+	ApplyMesh(ArrowLow, ThreatArrowOffMeshAsset);
 
 	LoadedLampOff = LoadMeshIfPresent(OffCourseLampOffMeshAsset);
 	LoadedLampOn = LoadMeshIfPresent(OffCourseLampOnMeshAsset);
@@ -415,4 +509,5 @@ void AFlightDeckConsole::SnapLinkedActors()
 	};
 	Snap(LinkedPilotSeat, TTMFlightConsoleLocal::ConsoleSocketPilotSeat);
 	Snap(LinkedAutoButton, TTMFlightConsoleLocal::ConsoleSocketAuto);
+	Snap(LinkedRangeKnob, TTMFlightConsoleLocal::ConsoleSocketRadarKnob);
 }
