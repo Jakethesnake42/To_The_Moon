@@ -12,6 +12,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/GameStateBase.h"
 #include "HAL/IConsoleManager.h"
 #include "PhysicsPublic.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
@@ -150,6 +151,9 @@ void ACargoCrate::BeginPlay()
 void ACargoCrate::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+
+	// Every machine: a lock glide (the seated plate pulled onto its hole) plays frame by frame
+	UpdateLockGlide();
 
 	if (!HasAuthority())
 	{
@@ -495,6 +499,8 @@ void ACargoCrate::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(ACargoCrate, SecuredState);
 	DOREPLIFETIME(ACargoCrate, SecuredGrabRefusal);
 	DOREPLIFETIME(ACargoCrate, bGrabReleasesLock);
+	DOREPLIFETIME(ACargoCrate, bGrabKeepsLock);
+	DOREPLIFETIME(ACargoCrate, LockGlide);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -525,6 +531,8 @@ void ACargoCrate::SetSecured(bool bInSecured)
 	else
 	{
 		SecuredState.bSecured = false;
+		// The brace rule belongs to one lock (the seated plate): any unlock clears it
+		bGrabKeepsLock = false;
 		ApplySecuredState();
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s released from its lock at %s"), *GetName(), *GetActorLocation().ToCompactString());
 	}
@@ -546,6 +554,167 @@ void ACargoCrate::SetGrabReleasesLock(bool bInGrabReleasesLock)
 	bGrabReleasesLock = bInGrabReleasesLock;
 	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s: a grab %s its lock"), *GetName(), bGrabReleasesLock ? TEXT("releases") : TEXT("no longer releases"));
 	ForceNetUpdate();
+}
+
+void ACargoCrate::SetGrabKeepsLock(bool bInGrabKeepsLock)
+{
+	if (!HasAuthority() || bGrabKeepsLock == bInGrabKeepsLock)
+	{
+		return;
+	}
+	bGrabKeepsLock = bInGrabKeepsLock;
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s: a grab %s"), *GetName(), bGrabKeepsLock ? TEXT("braces it in its lock") : TEXT("no longer braces its lock"));
+	ForceNetUpdate();
+}
+
+void ACargoCrate::SecureWithGlide(const FTransform& Lock, const FTransform& Via, float PullSeconds, float SettleSeconds)
+{
+	if (!HasAuthority() || !CrateMesh)
+	{
+		return;
+	}
+	const FTransform From = GetActorTransform();
+	const bool bKeepHolders = bGrabKeepsLock && !bGrabReleasesLock;
+	if (!bKeepHolders && Grabbable)
+	{
+		Grabbable->ReleaseAllHolders();
+	}
+	const FVector Speed = CrateMesh->IsSimulatingPhysics() ? CrateMesh->GetPhysicsLinearVelocity() : FVector::ZeroVector;
+
+	// The lock first (gameplay sees it secured now; the body goes kinematic where it is), then the glide onto it
+	SecuredState.bSecured = true;
+	SecuredState.Location = Lock.GetLocation();
+	SecuredState.Rotation = Lock.GetRotation().GetNormalized();
+	ApplySecuredState();
+
+	LockGlide.FromLocation = From.GetLocation();
+	LockGlide.FromRotation = From.GetRotation().GetNormalized();
+	LockGlide.ViaLocation = Via.GetLocation();
+	LockGlide.ViaRotation = Via.GetRotation().GetNormalized();
+	LockGlide.PullSeconds = FMath::Max(PullSeconds, 0.f);
+	LockGlide.SettleSeconds = FMath::Max(SettleSeconds, 0.f);
+	const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	LockGlide.StartServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : 0.0;
+	LockGlide.Serial = static_cast<uint8>(LockGlide.Serial == 255 ? 1 : LockGlide.Serial + 1);
+	BeginLocalLockGlide();
+
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s secured at %s, gliding %.0f cm in %.2f + %.2f s (was moving %.0f cm/s, %d holder(s) bracing)"),
+		*GetName(), *SecuredState.Location.ToCompactString(), FVector::Dist(From.GetLocation(), SecuredState.Location),
+		LockGlide.PullSeconds, LockGlide.SettleSeconds, Speed.Size(), Grabbable ? Grabbable->GetNumHolders() : 0);
+	ForceNetUpdate();
+}
+
+void ACargoCrate::MoveLockKeepingHolders(const FTransform& Transform, float GlideSeconds)
+{
+	if (!HasAuthority() || !SecuredState.bSecured)
+	{
+		return;
+	}
+	const FTransform From = GetActorTransform();
+	SecuredState.Location = Transform.GetLocation();
+	SecuredState.Rotation = Transform.GetRotation().GetNormalized();
+	if (GlideSeconds <= 0.f)
+	{
+		LockGlideLocalStart = -1.0;
+		SetActorLocationAndRotation(SecuredState.Location, SecuredState.Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	else
+	{
+		// One leg: from where it is now (Via = From, no pull) to the new lock
+		LockGlide.FromLocation = From.GetLocation();
+		LockGlide.FromRotation = From.GetRotation().GetNormalized();
+		LockGlide.ViaLocation = LockGlide.FromLocation;
+		LockGlide.ViaRotation = LockGlide.FromRotation;
+		LockGlide.PullSeconds = 0.f;
+		LockGlide.SettleSeconds = GlideSeconds;
+		const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+		LockGlide.StartServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : 0.0;
+		LockGlide.Serial = static_cast<uint8>(LockGlide.Serial == 255 ? 1 : LockGlide.Serial + 1);
+		BeginLocalLockGlide();
+	}
+	UE_LOG(LogCargoPhysics, Verbose, TEXT("[Crate] %s lock re-posed (holders kept: %d)"), *GetName(), Grabbable ? Grabbable->GetNumHolders() : 0);
+	ForceNetUpdate();
+}
+
+void ACargoCrate::OnRep_LockGlide()
+{
+	BeginLocalLockGlide();
+}
+
+void ACargoCrate::BeginLocalLockGlide()
+{
+	UWorld* World = GetWorld();
+	const double Total = static_cast<double>(LockGlide.PullSeconds) + static_cast<double>(LockGlide.SettleSeconds);
+	if (!World || LockGlide.Serial == 0 || Total <= 0.0)
+	{
+		return;
+	}
+	// A late joiner (or a very late packet) gets the lock as it is now, not a replay of an old glide
+	if (!HasAuthority())
+	{
+		const AGameStateBase* GameState = World->GetGameState();
+		if (GameState && GameState->GetServerWorldTimeSeconds() - LockGlide.StartServerTime > Total + 1.0)
+		{
+			return;
+		}
+	}
+	if (LockGlideLocalStart < 0.0)
+	{
+		// Every frame while it glides (the crate ticks at 0.1 s otherwise)
+		LockGlideSavedTickInterval = GetActorTickInterval();
+		SetActorTickInterval(0.f);
+	}
+	LockGlideLocalStart = World->GetTimeSeconds();
+	SetActorLocationAndRotation(LockGlide.FromLocation, LockGlide.FromRotation, false, nullptr, ETeleportType::TeleportPhysics);
+}
+
+void ACargoCrate::UpdateLockGlide()
+{
+	if (LockGlideLocalStart < 0.0)
+	{
+		return;
+	}
+	const UWorld* World = GetWorld();
+	const bool bEnd = !World || !SecuredState.bSecured;
+	const double Elapsed = World ? World->GetTimeSeconds() - LockGlideLocalStart : 0.0;
+	const double Pull = LockGlide.PullSeconds;
+	const double Settle = LockGlide.SettleSeconds;
+
+	FVector Location = SecuredState.Location;
+	FQuat Rotation = SecuredState.Rotation;
+	bool bDone = bEnd;
+	if (!bEnd && Elapsed < Pull)
+	{
+		// The magnets: slow at first, then faster as it nears the wall
+		const float Alpha = FMath::Square(static_cast<float>(Elapsed / Pull));
+		Location = FMath::Lerp(LockGlide.FromLocation, LockGlide.ViaLocation, Alpha);
+		Rotation = FQuat::Slerp(LockGlide.FromRotation, LockGlide.ViaRotation, Alpha);
+	}
+	else if (!bEnd && Elapsed < Pull + Settle)
+	{
+		// The clunk: quick, then easing onto the lock
+		const float Linear = static_cast<float>((Elapsed - Pull) / Settle);
+		const float Alpha = 1.f - FMath::Square(1.f - Linear);
+		Location = FMath::Lerp(LockGlide.ViaLocation, SecuredState.Location, Alpha);
+		Rotation = FQuat::Slerp(LockGlide.ViaRotation, SecuredState.Rotation, Alpha);
+	}
+	else
+	{
+		bDone = true;
+	}
+
+	if (bDone)
+	{
+		LockGlideLocalStart = -1.0;
+		SetActorTickInterval(LockGlideSavedTickInterval);
+		if (SecuredState.bSecured)
+		{
+			SetActorLocationAndRotation(SecuredState.Location, SecuredState.Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		return;
+	}
+	// Server: a kinematic move (it nudges loose things it passes); clients: a plain teleport of the copy
+	SetActorLocationAndRotation(Location, Rotation.GetNormalized(), false, nullptr, HasAuthority() ? ETeleportType::None : ETeleportType::TeleportPhysics);
 }
 
 void ACargoCrate::SetSecuredGrabRefusal(const FString& Reason)
@@ -581,6 +750,14 @@ void ACargoCrate::SecureAt(const FTransform& Transform)
 {
 	if (!HasAuthority())
 	{
+		return;
+	}
+	// Re-pose (the seated plate going square or crooked): same spot, new turn, the bracing holders keep their grab
+	constexpr float CargoCrateRePoseMaxMoveCm = 5.f;
+	if (SecuredState.bSecured && bGrabKeepsLock && !bGrabReleasesLock
+		&& FVector::DistSquared(Transform.GetLocation(), SecuredState.Location) <= FMath::Square(CargoCrateRePoseMaxMoveCm))
+	{
+		MoveLockKeepingHolders(Transform, LockMoveGlideSeconds);
 		return;
 	}
 	// Out of the hands, zero speed, teleport (clients snap through ResetCount), then the lock replicates its exact transform
@@ -622,8 +799,12 @@ void ACargoCrate::ApplySecuredState()
 			{
 				Replication->RemoveReplicatedTarget(CrateMesh);
 			}
-			// The server's exact spot (a client copy may be a few cm off a crate that was still settling)
-			SetActorLocationAndRotation(SecuredState.Location, SecuredState.Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+			// The server's exact spot (a client copy may be a few cm off a crate that was still settling). A lock glide
+			// ends there by itself.
+			if (!IsLockGliding())
+			{
+				SetActorLocationAndRotation(SecuredState.Location, SecuredState.Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+			}
 		}
 	}
 	else if (!CrateMesh->IsSimulatingPhysics())
@@ -669,6 +850,11 @@ void ACargoCrate::PostNetReceiveLocationAndRotation()
 {
 	if (SecuredState.bSecured)
 	{
+		// Gliding into the lock: the glide owns the transform (the server's in-between spots arrive a ping late)
+		if (IsLockGliding())
+		{
+			return;
+		}
 		// FRepMovement's location and rotation are rounded; the lock carries the exact transform
 		if (!GetActorLocation().Equals(SecuredState.Location, 0.01) || !GetActorQuat().Equals(SecuredState.Rotation, 1.e-5))
 		{

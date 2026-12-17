@@ -14,6 +14,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipZoneChangedSignature, EShipDama
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipHullChangedSignature, int32, Hull);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FShipTowedSignature);
 
+/** Server only (F5): a hit landed on a zone (after its state changed). Bind with AddUObject / AddWeakLambda. */
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnShipZoneHit, EShipDamageZone /*Zone*/, EShipHitSeverity /*Severity*/, FName /*Source*/);
+
 /**
  *  Ship damage zones and the hull (Docs/ShipFlightDamage_Plan.md section 3, stage F3; numbers in Docs/Economy.md "Ship
  *  damage"). Lives on AToTheMoonGameState, so it exists on every machine without placing anything.
@@ -84,6 +87,10 @@ public:
 	/** Server: the tuning in use this mission (the template's DamageTuning, else the CSV defaults). */
 	const FShipDamageTuning& GetTuning() const { return Tuning; }
 
+	/** Server (F5 fire size): how far Zone's fire is through its spread clock, 0..1 (0 just lit or just spread), or -1
+	 *  when it is not burning or never spreads. */
+	float GetFireSpreadFraction(EShipDamageZone Zone) const;
+
 	// ---- Any side ----
 
 	/** One zone's replicated state (Intact with everything off before the first replication). */
@@ -106,11 +113,13 @@ public:
 
 	const FShipDamageStatus& GetStatus() const { return Status; }
 
-	/** F5 stub: the zone has an open hole that leaks air (nose, cabins, hold while Holed). Nothing reads it in F3. */
+	/** F5.9: the zone's hole is open to space: nose, cabins or hold Holed, not sealed by a repair (a seated patch plate,
+	 *  live tape: UShipRepairComponent::IsLeakSuppressed) and the ship not docked (nav Docked or the bill frozen).
+	 *  Plugs (bags, crates, the human cork) are F5c's UAirLeakComponent, on top of this. Any side. */
 	UFUNCTION(BlueprintPure, Category = "Damage")
 	bool IsZoneLeakingAir(EShipDamageZone Zone) const;
 
-	/** F5 stub: any zone leaks air; OutZones lists them. */
+	/** Any zone's hole is open (IsZoneLeakingAir); OutZones lists them. */
 	UFUNCTION(BlueprintPure, Category = "Damage")
 	bool GetLeakingZones(TArray<EShipDamageZone>& OutZones) const;
 
@@ -129,6 +138,9 @@ public:
 	/** Fires on every machine when the run becomes TOWED. */
 	UPROPERTY(BlueprintAssignable, Category = "Damage")
 	FShipTowedSignature OnShipTowed;
+
+	/** Server only (F5): every ApplyHit, after the zone changed. A new hit resets the zone's repair job (weld, plate). */
+	FOnShipZoneHit OnZoneHit;
 
 	// ---- HUD and debug ----
 

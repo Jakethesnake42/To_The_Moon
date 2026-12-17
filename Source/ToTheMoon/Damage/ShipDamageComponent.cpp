@@ -6,6 +6,7 @@
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
+#include "Repair/ShipRepairComponent.h"
 #include "ToTheMoonGameMode.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
@@ -88,6 +89,18 @@ bool UShipDamageComponent::HasServerAuthority() const
 {
 	const AActor* Owner = GetOwner();
 	return Owner && Owner->HasAuthority();
+}
+
+float UShipDamageComponent::GetFireSpreadFraction(EShipDamageZone Zone) const
+{
+	const int32 Index = static_cast<int32>(Zone);
+	if (Tuning.FireSpreadSeconds <= 0.0f || !Zones.IsValidIndex(Index) || !Zones[Index].bOnFire
+		|| !NextFireSpreadTime.IsValidIndex(Index) || NextFireSpreadTime[Index] < 0.0)
+	{
+		return -1.0f;
+	}
+	const double Left = NextFireSpreadTime[Index] - GetServerNow();
+	return FMath::Clamp(1.0f - static_cast<float>(Left / Tuning.FireSpreadSeconds), 0.0f, 1.0f);
 }
 
 double UShipDamageComponent::GetServerNow() const
@@ -274,6 +287,7 @@ EShipZoneState UShipDamageComponent::ApplyHit(EShipDamageZone Zone, EShipHitSeve
 		FireRoll < 0.0f ? TEXT("") : *FString::Printf(TEXT(", fire roll %.2f vs %.2f%s"), FireRoll, FireChance, Next.bOnFire ? TEXT(": ON FIRE") : TEXT("")));
 
 	CommitZone(Zone, Next, Source);
+	OnZoneHit.Broadcast(Zone, Severity, Source);
 	return Zones[Index].State;
 }
 
@@ -551,8 +565,14 @@ void UShipDamageComponent::FreezeBillIfOpen(const TCHAR* Why)
 			const int32 Price = Tuning.GetRepairPrice(Zone, Zones[Index].State);
 			if (Price > 0)
 			{
-				Director->RecordFee(Phase, FText::Format(LOCTEXT("FeeZoneRepair", "{0}: {1}"), ShipDamage::GetZoneDisplayName(Zone),
-					ShipDamage::GetStateDisplayName(Zone, Zones[Index].State)), Price, EMissionFeeCategory::ShipRepairs);
+				// F5.10: a taped hole bills as a hole, worded "hole (taped over)" (the yard does not count tape as a repair)
+				const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+				const bool bTaped = Repair && Zones[Index].State == EShipZoneState::Holed && Repair->IsZoneTaped(Zone);
+				const FText StateText = bTaped
+					? FText::Format(LOCTEXT("FeeZoneTaped", "{0} (taped over)"), ShipDamage::GetStateDisplayName(Zone, Zones[Index].State))
+					: ShipDamage::GetStateDisplayName(Zone, Zones[Index].State);
+				Director->RecordFee(Phase, FText::Format(LOCTEXT("FeeZoneRepair", "{0}: {1}"), ShipDamage::GetZoneDisplayName(Zone), StateText),
+					Price, EMissionFeeCategory::ShipRepairs);
 				Total += Price;
 				++LineCount;
 			}
@@ -607,7 +627,17 @@ float UShipDamageComponent::GetHullIntegrity01() const
 
 bool UShipDamageComponent::IsZoneLeakingAir(EShipDamageZone Zone) const
 {
-	return ShipDamage::CanZoneLeakAir(Zone) && GetZoneState(Zone).State == EShipZoneState::Holed;
+	if (!ShipDamage::CanZoneLeakAir(Zone) || GetZoneState(Zone).State != EShipZoneState::Holed)
+	{
+		return false;
+	}
+	// Docked (or the bill already sent): the yard has the ship, no leak
+	if (Status.bBillFrozen || IsDockedForBill())
+	{
+		return false;
+	}
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	return !(Repair && Repair->IsLeakSuppressed(Zone));
 }
 
 bool UShipDamageComponent::GetLeakingZones(TArray<EShipDamageZone>& OutZones) const
@@ -784,7 +814,7 @@ void UShipDamageComponent::RunDebugCommand(APlayerController* From, const FStrin
 	EShipDamageZone Zone = EShipDamageZone::Nose;
 	if (Words.Num() < 1 || !ShipDamage::ParseZone(Words[0], Zone))
 	{
-		OutLines.Add(TEXT("usage: ShipDamage <Zone> <Intact|Dented|Patched|Holed|Broken|Fixed|Fire|NoFire|Junk [tray|tape|foil]|NoJunk>, ShipHit <Zone> [heavy]. Zones: Nose, CabinPort, CabinStarboard, CargoHold (Hold), EngineBay, ThrusterLeft, ThrusterRight, Antenna."));
+		OutLines.Add(TEXT("usage: ShipDamage <Zone> <Intact|Dented|Patched|Holed|Broken|Fixed|Fire|NoFire|Junk [tray|tape|foil]|NoJunk|Taped|NoTape|Rail|NoRail>, ShipHit <Zone> [heavy]. Zones: Nose, CabinPort, CabinStarboard, CargoHold (Hold), EngineBay, ThrusterLeft, ThrusterRight, Antenna."));
 		return;
 	}
 
@@ -837,6 +867,26 @@ void UShipDamageComponent::RunDebugCommand(APlayerController* From, const FStrin
 		}
 		SetNoseJunk(Mask, Source);
 	}
+	else if (What.Equals(TEXT("Taped"), ESearchCase::IgnoreCase) || What.Equals(TEXT("NoTape"), ESearchCase::IgnoreCase)
+		|| What.Equals(TEXT("Rail"), ESearchCase::IgnoreCase) || What.Equals(TEXT("NoRail"), ESearchCase::IgnoreCase))
+	{
+		// F5d (Docs/ShipFlightDamage_Plan.md F5.16): the repair component's tape on Zone, or the hold's rail
+		UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+		if (!Repair)
+		{
+			OutLines.Add(TEXT("no repair component (game state is not AToTheMoonGameState)."));
+			return;
+		}
+		if (What.Equals(TEXT("Taped"), ESearchCase::IgnoreCase) || What.Equals(TEXT("NoTape"), ESearchCase::IgnoreCase))
+		{
+			Repair->DebugSetTape(Zone, What.Equals(TEXT("Taped"), ESearchCase::IgnoreCase), OutLines);
+		}
+		else
+		{
+			Repair->DebugSetRail(What.Equals(TEXT("Rail"), ESearchCase::IgnoreCase), OutLines);
+		}
+		return;
+	}
 	else if (TTMShipDamageLocal::DamageParseState(What, NewState))
 	{
 		bOk = SetZoneState(Zone, NewState, Source);
@@ -848,7 +898,7 @@ void UShipDamageComponent::RunDebugCommand(APlayerController* From, const FStrin
 	}
 	else
 	{
-		OutLines.Add(FString::Printf(TEXT("unknown state \"%s\": Intact, Dented, Patched, Holed (Broken), Fixed, Fire, NoFire, Junk [tray|tape|foil], NoJunk."), *What));
+		OutLines.Add(FString::Printf(TEXT("unknown state \"%s\": Intact, Dented, Patched, Holed (Broken), Fixed, Fire, NoFire, Junk [tray|tape|foil], NoJunk, Taped, NoTape, Rail, NoRail."), *What));
 		return;
 	}
 

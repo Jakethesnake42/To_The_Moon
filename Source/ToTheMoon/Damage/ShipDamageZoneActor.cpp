@@ -2,6 +2,18 @@
 
 #include "Damage/ShipDamageZoneActor.h"
 #include "Damage/ShipDamageComponent.h"
+#include "Damage/AirLeakComponent.h"
+#include "Repair/RepairTool.h"
+#include "Repair/ShipRepairComponent.h"
+#include "Repair/RepairSfxSubsystem.h"
+#include "Flight/FlightDeckAssets.h"
+#include "Components/AudioComponent.h"
+#include "Components/BoxComponent.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -12,6 +24,40 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 
+#define LOCTEXT_NAMESPACE "ShipDamageZone"
+
+namespace TTMZoneActorUseLocal
+{
+	/** F5.5: the tape flap rests lifted this much, and flutters between the two in the tape's last seconds (degrees). */
+	const float ZoneFlapRestDeg = 20.0f;
+	const float ZoneFlapFlutterMinDeg = 15.0f;
+	const float ZoneFlapFlutterMaxDeg = 55.0f;
+
+	/** Placeholder flap (a flat cube 8 x 6 cm), hinge at one end. */
+	const FTransform ZoneFlapPlaceholder(FQuat::Identity, FVector(4.0f, 0.0f, 0.0f), FVector(0.08f, 0.06f, 0.003f));
+
+	/** F5 art pass: NS_Hiss "User.Mode", NS_Fire_Small "User.Size" (Docs/Art/InsideRepairs_Brief.md). */
+	const FName ZoneHissModeParam(TEXT("User.Mode"));
+	const FName ZoneFireSizeParam(TEXT("User.Size"));
+
+	/** The fire's size by spread-clock third, the foam's shrink, the floor. */
+	const float ZoneFireSizeSteps[3] = { 0.75f, 1.0f, 1.3f };
+	const float ZoneFireFoamShrink = 0.7f;
+	const float ZoneFireMinSize = 0.3f;
+
+	/** A tape rip every this long while someone tapes the hole (s). */
+	const double ZoneTapeRipSeconds = 0.6;
+	const int32 ZoneTapeRipVariants = 3;
+
+	/** "[Ship] Too hot! ..." without the notice tag (for the amber warning line). */
+	FText ZoneWarningFromRefusal(const FText& Refusal)
+	{
+		FString Text = Refusal.ToString();
+		Text.RemoveFromStart(TEXT("[Ship] "));
+		return FText::FromString(Text);
+	}
+}
+
 AShipDamageZoneActor::AShipDamageZoneActor()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -20,8 +66,54 @@ AShipDamageZoneActor::AShipDamageZoneActor()
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
+	WeldDoneSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_WeldDone")));
+	SteamSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_Steam")));
+
+	// F5.3: the hole's Use target, 70 x 70 cm and 6 cm deep in front of the wall; placed on the hole when it turns on
+	HoleUseBox = CreateDefaultSubobject<UBoxComponent>(TEXT("HoleUseBox"));
+	HoleUseBox->SetupAttachment(Root);
+	HoleUseBox->SetBoxExtent(FVector(3.0f, 35.0f, 35.0f));
+	HoleUseBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HoleUseBox->SetCollisionObjectType(ECC_WorldDynamic);
+	HoleUseBox->SetCollisionResponseToAllChannels(ECR_Ignore);
+	HoleUseBox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	HoleUseBox->SetGenerateOverlapEvents(false);
+	HoleUseBox->SetCanEverAffectNavigation(false);
+	HoleUseBox->SetHiddenInGame(true);
 
 	HitBurstSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_HitBurst")));
+	TapePeelSystem = TSoftObjectPtr<UNiagaraSystem>(KitFxPath(TEXT("NS_TapePeel")));
+
+	static ConstructorHelpers::FObjectFinderOptional<UStaticMesh> ZoneCubeShape(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	PlaceholderCube = ZoneCubeShape.Get();
+}
+
+UStaticMesh* AShipDamageZoneActor::LoadKitMeshIfPresent(const TCHAR* Name)
+{
+	return TTMFlightDeckAssets::LoadMeshIfPresent(TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(Name)));
+}
+
+void AShipDamageZoneActor::PlayKitSound(const TCHAR* Name, const FVector& At) const
+{
+	const UWorld* World = GetWorld();
+	if (!IsGameWorldActor() || !World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	// The F5 sound set (preloaded, a missing sound skipped quietly and checked again every 10 s)
+	URepairSfxSubsystem::PlayAt(this, FName(Name), At);
+}
+
+UNiagaraComponent* AShipDamageZoneActor::SpawnKitFxOnce(const TSoftObjectPtr<UNiagaraSystem>& System, const FTransform& At) const
+{
+	const UWorld* World = GetWorld();
+	if (!IsGameWorldActor() || !World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return nullptr;
+	}
+	UNiagaraSystem* Loaded = LoadSystemIfPresent(System);
+	return Loaded ? UNiagaraFunctionLibrary::SpawnSystemAtLocation(const_cast<AShipDamageZoneActor*>(this), Loaded, At.GetLocation(), At.Rotator(),
+		FVector::OneVector, true, true, ENCPoolMethod::None, false) : nullptr;
 }
 
 FSoftObjectPath AShipDamageZoneActor::KitFxPath(const TCHAR* Name)
@@ -171,12 +263,49 @@ void AShipDamageZoneActor::Tick(float DeltaSeconds)
 
 	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
 	const FShipZoneNetState State = Damage ? Damage->GetZoneState(Zone) : FShipZoneNetState();
-	if (!bApplied || State != Applied)
+	const UAirLeakComponent* Leak = UAirLeakComponent::Get(this);
+	const bool bLeakNow = Leak ? Leak->IsZoneLeaking(Zone) : (!Damage || Damage->IsZoneLeakingAir(Zone));
+	const bool bLeakChanged = bLeakNow != bLeakShown;
+	bLeakShown = bLeakNow;
+
+	// F5d: tape, the box's fuse, the rail
+	FTTMZoneRepairShown RepairNow;
+	if (const UShipRepairComponent* Repair = UShipRepairComponent::Get(this))
 	{
-		ApplyZoneVisual(State, !bApplied);
+		const FShipZoneRepairNetState& Job = Repair->GetZoneRepair(Zone);
+		RepairNow.bTaped = Repair->IsZoneTaped(Zone);
+		RepairNow.bTapeFlutter = Repair->IsTapeFluttering(Zone);
+		RepairNow.bFuseIn = Job.bFuseReseated;
+		RepairNow.bRailPopped = Job.bRailPopped;
+		RepairNow.bRailBolted = Job.bRailBolted;
+		RepairNow.bRailSolid = Job.bRailSolid;
+		RepairNow.bPlateSeated = Job.PlateSeat != EPatchPlateSeat::None && Job.Plate != nullptr;
+		RepairNow.PlateSeat = static_cast<uint8>(Job.PlateSeat);
+		RepairNow.WeldDoneSerial = Job.WeldDoneSerial;
+		RepairNow.PlatePopSerial = Job.PlatePopSerial;
+	}
+	// The hole's hiss: the leak, or the edge whistle round a plug, a seated plate or the tape's last seconds
+	if (State.State == EShipZoneState::Holed)
+	{
+		const EAirLeakPlugKind Plug = Leak ? Leak->GetPlugKind(Zone) : EAirLeakPlugKind::None;
+		RepairNow.HissMode = bLeakNow ? 1 : (Plug != EAirLeakPlugKind::None || RepairNow.bPlateSeated || RepairNow.bTapeFlutter) ? 2 : 0;
+	}
+	const FTTMZoneRepairShown RepairOld = RepairShown;
+	const bool bRepairChanged = RepairNow != RepairShown;
+	RepairShown = RepairNow;
+
+	if (!bApplied || State != Applied || bLeakChanged || bRepairChanged)
+	{
+		const bool bFirstLook = !bApplied;
+		ApplyZoneVisual(State, bFirstLook);
 		Applied = State;
 		bApplied = true;
+		if (bRepairChanged && !bFirstLook)
+		{
+			OnRepairShownChanged(RepairOld, State);
+		}
 	}
+	UpdateHoleUseBox();
 
 	// A hit: the burst on every machine. Seeded with the first value seen, so a late joiner or a reset plays nothing.
 	if (Damage)
@@ -197,12 +326,511 @@ void AShipDamageZoneActor::Tick(float DeltaSeconds)
 		}
 	}
 
+	UpdateZoneSounds(State);
 	AnimateVisual(DeltaSeconds);
+}
+
+void AShipDamageZoneActor::ApplyHissMode(UNiagaraComponent* Hiss, int32 Mode)
+{
+	if (Hiss)
+	{
+		Hiss->SetVariableInt(TTMZoneActorUseLocal::ZoneHissModeParam, Mode);
+	}
+}
+
+void AShipDamageZoneActor::UpdateZoneSounds(const FShipZoneNetState& State)
+{
+	using namespace TTMZoneActorUseLocal;
+	const UWorld* World = GetWorld();
+	if (!IsGameWorldActor() || !World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	const UAirLeakComponent* Leak = UAirLeakComponent::Get(this);
+	const FShipZoneRepairNetState Job = Repair ? Repair->GetZoneRepair(Zone) : FShipZoneRepairNetState();
+	const FAirLeakZoneNetState LeakState = Leak ? Leak->GetZoneLeakState(Zone) : FAirLeakZoneNetState();
+	const bool bHoled = State.State == EShipZoneState::Holed;
+	const bool bCork = bHoled && LeakState.PlugKind == EAirLeakPlugKind::Crew;
+	const FVector HoleAt = GetHoleWorldTransform().GetLocation();
+
+	// The fire's size: the spread clock's third, shrunk by the foam on it
+	const int32 Step = FMath::Clamp<int32>(Job.FireSizeStep, 0, 2);
+	FireSizeShown = FMath::Max(ZoneFireMinSize, ZoneFireSizeSteps[Step] * (1.0f - ZoneFireFoamShrink * FMath::Clamp(Job.FoamProgress, 0.0f, 1.0f)));
+	if (UNiagaraComponent* Fire = GetFireEffect())
+	{
+		if (FMath::Abs(FireSizeShown - FireSizeApplied) > 0.01f || !Fire->IsActive())
+		{
+			FireSizeApplied = FireSizeShown;
+			Fire->SetVariableFloat(ZoneFireSizeParam, FireSizeShown);
+		}
+	}
+
+	// Loops (each stops itself with a short fade when its condition ends)
+	const uint8 HissMode = RepairShown.HissMode;
+	const bool bPlugWhistle = HissMode == 2 && !bCork && !RepairShown.bTapeFlutter;
+	URepairSfxSubsystem::SetLoopAt(LeakLoop, Root, HoleAt, TEXT("LeakHiss"), bHoled && HissMode == 1);
+	URepairSfxSubsystem::SetLoopAt(WhistleLoop, Root, HoleAt, TEXT("PlugWhistle"), bPlugWhistle);
+	URepairSfxSubsystem::SetLoopAt(CorkLoop, Root, HoleAt, TEXT("CorkWhistle"), bCork);
+	URepairSfxSubsystem::SetLoopAt(FlutterLoop, Root, HoleAt, TEXT("TapeFlutter"), bHoled && RepairShown.bTapeFlutter);
+	URepairSfxSubsystem::SetLoopAt(RatchetLoop, Root, GetWrenchJobWorldTransform().GetLocation(), TEXT("WrenchRatchet"), Job.bWrenching);
+	URepairSfxSubsystem::SetLoopAt(FireLoop, Root, GetFireWorldTransform().GetLocation(), TEXT("FireCrackle"), State.bOnFire, FireSizeShown);
+
+	// Tape rips while someone tapes the hole
+	const double Now = World->GetTimeSeconds();
+	if (Job.bTaping)
+	{
+		if (Now >= NextTapeRipTime)
+		{
+			NextTapeRipTime = Now + ZoneTapeRipSeconds;
+			URepairSfxSubsystem::PlayVariantAt(this, TEXT("TapeRip"), ZoneTapeRipVariants, HoleAt);
+		}
+	}
+	else
+	{
+		NextTapeRipTime = 0.0;
+	}
+
+	// One-shots from replicated changes; seeded with the first values seen so a late joiner or a reset plays nothing
+	if (!bSoundsSeeded)
+	{
+		bSoundsSeeded = true;
+		SoundSeenBurstTime = LeakState.BurstStartServerTime;
+		bSoundSeenFire = State.bOnFire;
+		SoundSeenFireStep = Job.FireSizeStep;
+		SoundSeenLossSerial = LeakState.LossSerial;
+		bSoundSeenCork = bCork;
+		return;
+	}
+	if (LeakState.BurstStartServerTime != SoundSeenBurstTime)
+	{
+		// A new hole: the decompression bang
+		SoundSeenBurstTime = LeakState.BurstStartServerTime;
+		if (SoundSeenBurstTime >= 0.0)
+		{
+			PlayKitSound(TEXT("LeakBurst"), HoleAt);
+		}
+	}
+	if (LeakState.LossSerial != SoundSeenLossSerial)
+	{
+		SoundSeenLossSerial = LeakState.LossSerial;
+		PlayKitSound(TEXT("LostOverboard"), HoleAt);
+	}
+	if (bCork != bSoundSeenCork)
+	{
+		bSoundSeenCork = bCork;
+		PlayKitSound(bCork ? TEXT("CorkThwump") : TEXT("CorkPop"), HoleAt);
+	}
+	if (State.bOnFire && bSoundSeenFire && Job.FireSizeStep > SoundSeenFireStep)
+	{
+		PlayKitSound(TEXT("FireWhoomph"), GetFireWorldTransform().GetLocation());
+	}
+	SoundSeenFireStep = Job.FireSizeStep;
+	if (State.bOnFire != bSoundSeenFire)
+	{
+		bSoundSeenFire = State.bOnFire;
+		if (!State.bOnFire)
+		{
+			// Put out (or burnt out): a puff of steam straight up and the hiss
+			const FVector FireAt = GetFireWorldTransform().GetLocation();
+			SpawnKitFxOnce(SteamSystem, FTransform(FRotator(90.0f, 0.0f, 0.0f), FireAt));
+			PlayKitSound(TEXT("SteamHiss"), FireAt);
+		}
+		else
+		{
+			PlayKitSound(TEXT("FireWhoomph"), GetFireWorldTransform().GetLocation());
+		}
+	}
 }
 
 FTransform AShipDamageZoneActor::GetHoleWorldTransform() const
 {
 	return GetActorTransform();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// F5.3: Use on the open hole
+
+void AShipDamageZoneActor::UpdateHoleUseBox()
+{
+	if (!HoleUseBox || !IsGameWorldActor())
+	{
+		return;
+	}
+	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	bool bOn = false;
+	if (Damage && Repair)
+	{
+		const EShipZoneState ZoneState = Damage->GetZoneState(Zone).State;
+		// The open hole (no plate on it), or the engine bay's junction box while it is broken or dented (F5.6)
+		bOn = (ShipRepair::HasPlateJob(Zone) && ZoneState == EShipZoneState::Holed && Repair->GetZoneRepair(Zone).PlateSeat == EPatchPlateSeat::None)
+			|| (Zone == EShipDamageZone::EngineBay && (ZoneState == EShipZoneState::Holed || ZoneState == EShipZoneState::Dented));
+	}
+	if (bOn == bHoleUseBoxOn)
+	{
+		return;
+	}
+	bHoleUseBoxOn = bOn;
+	if (bOn)
+	{
+		FVector Extent;
+		const FTransform At = GetUseBoxWorldTransform(Extent);
+		HoleUseBox->SetBoxExtent(Extent);
+		HoleUseBox->SetWorldLocationAndRotation(At.GetLocation(), At.GetRotation());
+	}
+	HoleUseBox->SetCollisionEnabled(bOn ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+}
+
+FTransform AShipDamageZoneActor::GetUseBoxWorldTransform(FVector& OutExtent) const
+{
+	// 3 cm in front of the hole point, square to the wall, 70 x 70 cm
+	OutExtent = FVector(3.0f, 35.0f, 35.0f);
+	const FTransform Hole = GetHoleWorldTransform();
+	return FTransform(Hole.GetRotation(), Hole.GetLocation() + Hole.GetUnitAxis(EAxis::X) * 3.0f);
+}
+
+ETTMZoneUseAction AShipDamageZoneActor::GetUseActionFor(const APlayerController* User) const
+{
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	const APawn* Pawn = User ? User->GetPawn() : nullptr;
+	if (!Repair || !bHoleUseBoxOn)
+	{
+		return ETTMZoneUseAction::None;
+	}
+	if (Zone == EShipDamageZone::EngineBay)
+	{
+		switch (Repair->GetBoxActionFor(Pawn))
+		{
+		case EJunctionBoxAction::Reseat:	return ETTMZoneUseAction::BoxReseat;
+		case EJunctionBoxAction::Shut:		return ETTMZoneUseAction::BoxShut;
+		case EJunctionBoxAction::Smack:		return ETTMZoneUseAction::BoxSmack;
+		default:							return ETTMZoneUseAction::None;
+		}
+	}
+	return ARepairTool::GetHeldToolOfKind(Pawn, ERepairToolKind::DuctTape) ? ETTMZoneUseAction::Tape : ETTMZoneUseAction::None;
+}
+
+FText AShipDamageZoneActor::GetUsePrompt() const
+{
+	return Zone == EShipDamageZone::EngineBay ? LOCTEXT("PromptBox", "Junction box") : LOCTEXT("PromptHole", "Hull breach");
+}
+
+FText AShipDamageZoneActor::GetUsePromptFor(const APlayerController* User) const
+{
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	const FShipRepairTuning Tuning = Repair ? Repair->GetTuning() : FShipRepairTuning();
+	switch (GetUseActionFor(User))
+	{
+	case ETTMZoneUseAction::Tape:
+		return FText::Format(LOCTEXT("PromptTape", "Tape over the hole ({0} s)"), FText::AsNumber(FMath::RoundToInt(Tuning.TapeHoldSeconds)));
+	case ETTMZoneUseAction::BoxReseat:
+		return FText::Format(LOCTEXT("PromptReseat", "Reseat the fuse ({0} s)"), FText::AsNumber(FMath::RoundToInt(Tuning.BoxReseatSeconds)));
+	case ETTMZoneUseAction::BoxShut:
+		return LOCTEXT("PromptShut", "Shut the box");
+	case ETTMZoneUseAction::BoxSmack:
+		return LOCTEXT("PromptSmack", "Smack it (works half the time)");
+	default:
+		break;
+	}
+	const ARepairTool* Held = ARepairTool::GetHeldTool(User ? User->GetPawn() : nullptr);
+	if (Held && Held->GetToolKind() == ERepairToolKind::Welder)
+	{
+		return LOCTEXT("PromptHoleWeld", "Weld");
+	}
+	if (Held && Held->GetToolKind() == ERepairToolKind::PatchPlate)
+	{
+		return LOCTEXT("PromptHolePlate", "Press the plate flat on the hole");
+	}
+	const float TapeLeft = Repair ? Repair->GetTapeSecondsLeft(Zone) : -1.0f;
+	if (TapeLeft >= 0.0f)
+	{
+		return FText::Format(LOCTEXT("PromptHoleTaped", "Hull breach (taped, {0} s)"), FText::AsNumber(FMath::CeilToInt(TapeLeft)));
+	}
+	return GetUsePrompt();
+}
+
+float AShipDamageZoneActor::GetUseHoldSecondsFor(const APlayerController* User) const
+{
+	const ETTMZoneUseAction* Locked = LockedUseAction.Find(User);
+	const ETTMZoneUseAction Action = Locked ? *Locked : GetUseActionFor(User);
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	const FShipRepairTuning Tuning = Repair ? Repair->GetTuning() : FShipRepairTuning();
+	switch (Action)
+	{
+	case ETTMZoneUseAction::Tape:		return Tuning.TapeHoldSeconds;
+	case ETTMZoneUseAction::BoxReseat:	return Tuning.BoxReseatSeconds;
+	default:							return 0.0f;
+	}
+}
+
+bool AShipDamageZoneActor::CanUse(const APlayerController* User) const
+{
+	return bHoleUseBoxOn;
+}
+
+bool AShipDamageZoneActor::CanContinueUse(const APlayerController* User) const
+{
+	// The hold ends if what it started as is no longer the job (the roll or wrench dropped, the zone changed, a fire)
+	const ETTMZoneUseAction* Locked = LockedUseAction.Find(User);
+	if (!Locked || *Locked == ETTMZoneUseAction::None)
+	{
+		return true;
+	}
+	if (GetUseActionFor(User) != *Locked)
+	{
+		return false;
+	}
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	if (!Repair)
+	{
+		return false;
+	}
+	if (*Locked == ETTMZoneUseAction::Tape)
+	{
+		return Repair->GetTapeRefusal(Zone, ARepairTool::GetHeldToolOfKind(User->GetPawn(), ERepairToolKind::DuctTape)).IsEmpty();
+	}
+	return Repair->GetBoxRefusal(EJunctionBoxAction::Reseat, nullptr).IsEmpty();
+}
+
+bool AShipDamageZoneActor::GetUseWarningFor(const APlayerController* User, FText& OutWarning) const
+{
+	using namespace TTMZoneActorUseLocal;
+
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	const ETTMZoneUseAction Action = GetUseActionFor(User);
+	const ARepairTool* Held = ARepairTool::GetHeldTool(User ? User->GetPawn() : nullptr);
+
+	// The junction box: the fire, the bill
+	if (Zone == EShipDamageZone::EngineBay)
+	{
+		const FText Refusal = Repair ? Repair->GetJobRefusal(Zone, true) : FText::GetEmpty();
+		if (!Refusal.IsEmpty())
+		{
+			OutWarning = ZoneWarningFromRefusal(Refusal);
+			return true;
+		}
+		if (Action == ETTMZoneUseAction::BoxSmack && Repair)
+		{
+			const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
+			if (Damage && Damage->GetZoneState(Zone).State == EShipZoneState::Holed)
+			{
+				// The wrong-tool hint (amber, F5.14): the sure way needs the wrench
+				OutWarning = LOCTEXT("WarnSmackWrench", "the sure way needs the wrench");
+				return true;
+			}
+		}
+		return false;
+	}
+
+	if (Action == ETTMZoneUseAction::Tape)
+	{
+		const FText Refusal = Repair ? Repair->GetTapeRefusal(Zone, Held) : FText::GetEmpty();
+		if (!Refusal.IsEmpty())
+		{
+			OutWarning = ZoneWarningFromRefusal(Refusal);
+			return true;
+		}
+		return false;
+	}
+
+	const FText Refusal = Repair ? Repair->GetHoleCoverRefusal(Zone) : FText::GetEmpty();
+	if (!Refusal.IsEmpty())
+	{
+		OutWarning = ZoneWarningFromRefusal(Refusal);
+		return true;
+	}
+	const ERepairToolKind Kind = Held ? Held->GetToolKind() : ERepairToolKind::Wrench;
+	if (Held && Kind == ERepairToolKind::Welder)
+	{
+		OutWarning = LOCTEXT("WarnNeedPlate", "Hold a patch plate over the hole first");
+	}
+	else if (Held && Kind == ERepairToolKind::PatchPlate)
+	{
+		OutWarning = LOCTEXT("WarnPressPlate", "it clunks on by itself");
+		return false;
+	}
+	else if (Repair && Repair->IsZoneTaped(Zone))
+	{
+		OutWarning = LOCTEXT("WarnTaped", "weld a plate over the tape before it peels");
+	}
+	else
+	{
+		OutWarning = LOCTEXT("WarnNeedKit", "patch plate and welder, or tape: repair locker");
+	}
+	return true;
+}
+
+bool AShipDamageZoneActor::CanStartUse(APlayerController* User, FText& OutRefusal) const
+{
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	const ETTMZoneUseAction Action = GetUseActionFor(User);
+	const ARepairTool* Held = ARepairTool::GetHeldTool(User ? User->GetPawn() : nullptr);
+	if (!Repair)
+	{
+		return false;
+	}
+	switch (Action)
+	{
+	case ETTMZoneUseAction::Tape:
+		OutRefusal = Repair->GetTapeRefusal(Zone, Held);
+		return OutRefusal.IsEmpty();
+	case ETTMZoneUseAction::BoxReseat:
+		OutRefusal = Repair->GetBoxRefusal(EJunctionBoxAction::Reseat, User);
+		return OutRefusal.IsEmpty();
+	case ETTMZoneUseAction::BoxShut:
+		OutRefusal = Repair->GetBoxRefusal(EJunctionBoxAction::Shut, User);
+		return OutRefusal.IsEmpty();
+	case ETTMZoneUseAction::BoxSmack:
+		OutRefusal = Repair->GetBoxRefusal(EJunctionBoxAction::Smack, User);
+		return OutRefusal.IsEmpty();
+	default:
+		break;
+	}
+
+	// Nothing to do on the bare hole itself: say what it needs
+	const FText Refusal = Repair->GetHoleCoverRefusal(Zone);
+	if (!Refusal.IsEmpty())
+	{
+		OutRefusal = Refusal;
+	}
+	else if (Held && Held->GetToolKind() == ERepairToolKind::Welder)
+	{
+		OutRefusal = LOCTEXT("RefuseNeedPlate", "[Ship] Hold a patch plate over the hole first (the welder welds a seated plate).");
+	}
+	else if (Held && Held->GetToolKind() == ERepairToolKind::PatchPlate)
+	{
+		OutRefusal = LOCTEXT("RefusePressPlate", "[Ship] Push the plate flat against the hole, held level with it: it clunks on by itself.");
+	}
+	else
+	{
+		OutRefusal = LOCTEXT("RefuseNeedKit", "[Ship] Hull breach: get a patch plate and the welder (or the tape) from the repair locker (starboard, mid-ship).");
+	}
+	return false;
+}
+
+void AShipDamageZoneActor::OnUseStarted(APlayerController* User)
+{
+	const ETTMZoneUseAction Action = GetUseActionFor(User);
+	LockedUseAction.Add(User, Action);
+	// The job's sound on every machine (the tape rips, the ratchet), from the replicated repair state
+	if (UShipRepairComponent* Repair = (Action == ETTMZoneUseAction::Tape || Action == ETTMZoneUseAction::BoxReseat) ? UShipRepairComponent::Get(this) : nullptr)
+	{
+		Repair->SetJobSoundCue(Zone, Action == ETTMZoneUseAction::BoxReseat, true);
+	}
+}
+
+void AShipDamageZoneActor::OnUseStopped(APlayerController* User, bool bCompleted)
+{
+	const ETTMZoneUseAction* Action = LockedUseAction.Find(User);
+	if (Action && (*Action == ETTMZoneUseAction::Tape || *Action == ETTMZoneUseAction::BoxReseat))
+	{
+		if (UShipRepairComponent* Repair = UShipRepairComponent::Get(this))
+		{
+			Repair->SetJobSoundCue(Zone, *Action == ETTMZoneUseAction::BoxReseat, false);
+		}
+	}
+	// OnUseCompleted follows a completed hold and still needs the locked action
+	if (!bCompleted)
+	{
+		LockedUseAction.Remove(User);
+	}
+}
+
+void AShipDamageZoneActor::OnUseCompleted(APlayerController* User)
+{
+	ETTMZoneUseAction Action = ETTMZoneUseAction::None;
+	LockedUseAction.RemoveAndCopyValue(User, Action);
+	UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	if (!Repair || !User)
+	{
+		return;
+	}
+	switch (Action)
+	{
+	case ETTMZoneUseAction::Tape:		Repair->ServerTapeHole(Zone, User, TEXT("Tape")); break;
+	case ETTMZoneUseAction::BoxReseat:	Repair->ServerBoxAction(EJunctionBoxAction::Reseat, User); break;
+	case ETTMZoneUseAction::BoxShut:	Repair->ServerBoxAction(EJunctionBoxAction::Shut, User); break;
+	case ETTMZoneUseAction::BoxSmack:	Repair->ServerBoxAction(EJunctionBoxAction::Smack, User); break;
+	default:							break;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// F5d cosmetics (every machine)
+
+void AShipDamageZoneActor::OnRepairShownChanged(const FTTMZoneRepairShown& Old, const FShipZoneNetState& State)
+{
+	// F5.5: the tape peeled (60 s, a hit, a kick): the strips go out of the hole with a raspberry. Not when a weld or a
+	// state change took it (the zone is no longer Holed then).
+	if (Old.bTaped && !RepairShown.bTaped && State.State == EShipZoneState::Holed)
+	{
+		const FTransform Hole = GetHoleWorldTransform();
+		SpawnKitFxOnce(TapePeelSystem, Hole);
+		PlayKitSound(TEXT("TapePeel"), Hole.GetLocation());
+	}
+
+	// F5.4: the plate. Seated: the clunk; let go of (Held to Stuck): the magnets clack crooked; knocked off: the clang.
+	const FTransform Seat = GetPatchSeatWorldTransform();
+	if (RepairShown.bPlateSeated && !Old.bPlateSeated)
+	{
+		PlayKitSound(TEXT("PlateClunk"), Seat.GetLocation());
+	}
+	else if (RepairShown.bPlateSeated && Old.PlateSeat == static_cast<uint8>(EPatchPlateSeat::Held) && RepairShown.PlateSeat == static_cast<uint8>(EPatchPlateSeat::Stuck))
+	{
+		PlayKitSound(TEXT("MagnetClack"), Seat.GetLocation());
+	}
+	if (RepairShown.PlatePopSerial != Old.PlatePopSerial)
+	{
+		PlayKitSound(TEXT("PlatePopClang"), Seat.GetLocation());
+	}
+	// The weld is done: KA-CLANK and the ring of sparks round the plate
+	if (RepairShown.WeldDoneSerial != Old.WeldDoneSerial)
+	{
+		SpawnKitFxOnce(WeldDoneSystem, Seat);
+		PlayKitSound(TEXT("WeldDone"), Seat.GetLocation());
+	}
+}
+
+void AShipDamageZoneActor::PlaceTapeFlap(UStaticMeshComponent* Flap, UStaticMeshComponent* Parent, bool bShow, bool bPlaceholder, const FTransform& Fallback)
+{
+	using namespace TTMZoneActorUseLocal;
+
+	if (!Flap || !Parent)
+	{
+		return;
+	}
+	static const FName FlapSocket(TEXT("Flap"));
+	const bool bHasSocket = Parent->DoesSocketExist(FlapSocket);
+	// The rebuilt taped meshes carry the loose end as SM_Zone_TapeFlap at "Flap"; the old ones have it baked in
+	const bool bVisible = bShow && (bHasSocket || bPlaceholder) && Flap->GetStaticMesh() != nullptr;
+	Flap->SetVisibility(bVisible);
+	if (!bVisible)
+	{
+		return;
+	}
+	AttachToSocketOr(Flap, Parent, FlapSocket, Fallback);
+	FlapRestRelative = Flap->GetRelativeTransform();
+	if (Flap->GetStaticMesh() == PlaceholderCube)
+	{
+		FlapRestRelative = ZoneFlapPlaceholder * FlapRestRelative;
+	}
+	Flap->SetRelativeTransform(FTransform(FRotator(ZoneFlapRestDeg, 0.0f, 0.0f)) * FlapRestRelative);
+}
+
+void AShipDamageZoneActor::AnimateTapeFlap(UStaticMeshComponent* Flap, float DeltaSeconds)
+{
+	using namespace TTMZoneActorUseLocal;
+
+	if (!Flap || !Flap->IsVisible() || !RepairShown.bTapeFlutter)
+	{
+		return;
+	}
+	// A 4-6 Hz wobble between 15 and 55 degrees (two sines so it never looks like a metronome)
+	FlapClock += DeltaSeconds;
+	const float Wobble = 0.6f * FMath::Sin(FlapClock * 2.0f * PI * 4.3f) + 0.4f * FMath::Sin(FlapClock * 2.0f * PI * 5.9f + 1.3f);
+	const float Angle = FMath::Lerp(ZoneFlapFlutterMinDeg, ZoneFlapFlutterMaxDeg, 0.5f + 0.5f * Wobble);
+	Flap->SetRelativeTransform(FTransform(FRotator(Angle, 0.0f, 0.0f)) * FlapRestRelative);
 }
 
 AShipDamageZoneActor* AShipDamageZoneActor::FindZoneActor(const UObject* WorldContextObject, EShipDamageZone InZone)
@@ -243,3 +871,5 @@ void AShipDamageZoneActor::SnapToMount()
 	}
 	UE_LOG(LogShipDamage, Warning, TEXT("[Damage] %s: %s has no socket %s to snap to."), *GetName(), *GetNameSafe(MountActor), *MountSocket.ToString());
 }
+
+#undef LOCTEXT_NAMESPACE

@@ -1,0 +1,45 @@
+M_Toon_Master: Used with Niagara Mesh Particles already on
+T_UI_FoamSplat: 512 x 512, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+SM_Decal_FoamSplat_Floor: size 59 x 39 x 0 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Bolt: size 17 x 4 x 0 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FX_Puff_Foam: size 18 x 17 x 20 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Puff_FoamBlue: size 18 x 17 x 20 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_TapeStrip: size 21 x 6 x 8 cm, slots 1 (MI_Palette), collision prims 0
+SM_HullBoard_Lens_HoleHeld: size 4 x 5 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Poster_PatchItUp: size 50 x 1 x 70 cm, slots 1 (MI_Palette), collision prims 0
+SM_RepairLocker: size 180 x 26 x 157 cm, slots 1 (MI_Palette), collision prims 2, sockets ['CableOutlet @(79.0, -5.2, 74.0) rot(P -0, Y -90, R -0) scale 1->1', 'Home_Plate_1 @(0.0, -17.6, 42.2) rot(P 6, Y -90, R 0) scale 1->1', 'Home_Plate_2 @(0.0, -12.8, 42.2) rot(P 6, Y -90, R 0) scale 1->1', 'Home_Plate_3 @(0.0, -8.0, 42.2) rot(P 6, Y -90, R 0) scale 1->1', 'Home_Tape @(-74.0, -7.7, 122.0) rot(P -0, Y -90, R -0) scale 1->1', 'Home_Welder @(70.0, -11.0, 104.0) rot(P 0, Y 180, R 0) scale 1->1', 'Home_Wrench @(-52.0, -6.6, 117.2) rot(P 90, Y 90, R 0) scale 1->1', 'Reel @(60.0, -4.0, 38.0) rot(P -0, Y -90, R -0) scale 1->1']
+SM_RepairLocker_Reel: size 16 x 32 x 32 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_Extinguisher: size 39 x 18 x 53 cm, slots 1 (MI_Palette), collision prims 3, sockets ['Gauge @(-7.2, 0.0, -6.5) rot(P 45, Y -0, R -0) scale 1->1', 'Grip @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Nozzle @(29.0, 0.0, -10.6) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Tool_ExtinguisherBracket: size 30 x 23 x 96 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Home_Extinguisher @(0.0, -13.0, 75.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Tool_Extinguisher_Needle: size 3 x 1 x 0 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate: size 6 x 60 x 60 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Bead_01 @(0.9, 11.4, -30.6) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_02 @(0.9, -8.6, -30.6) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_03 @(0.9, -28.4, -29.9) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_04 @(0.9, -30.6, -10.6) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_05 @(0.9, -30.6, 9.4) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_06 @(0.9, -30.6, 26.0) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_07 @(0.9, -13.1, 30.6) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_08 @(0.9, 6.9, 30.6) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_09 @(0.9, 26.8, 30.4) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_10 @(0.9, 30.6, 12.3) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_11 @(0.9, 30.6, -7.7) rot(P 0, Y 0, R -0) scale 1->1', 'Bead_12 @(0.9, 30.2, -27.7) rot(P 0, Y 0, R -0) scale 1->1', 'Grip_L @(4.2, 25.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Grip_R @(4.2, -25.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Tool_PatchPlate_Bead_01: size 2 x 18 x 2 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_02: size 2 x 17 x 2 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_03: size 2 x 18 x 3 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_04: size 2 x 2 x 18 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_05: size 2 x 2 x 17 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_06: size 2 x 2 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_07: size 2 x 17 x 3 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_08: size 2 x 18 x 2 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_09: size 2 x 18 x 2 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_10: size 2 x 3 x 18 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_11: size 2 x 2 x 17 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_PatchPlate_Bead_12: size 2 x 2 x 18 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_TapeRoll: size 5 x 15 x 14 cm, slots 1 (MI_Palette), collision prims 1
+SM_Tool_TapeRoll_Empty: size 5 x 9 x 10 cm, slots 1 (MI_Palette), collision prims 1
+SM_Tool_TapeRoll_Low: size 5 x 12 x 12 cm, slots 1 (MI_Palette), collision prims 1
+SM_Tool_Welder: size 45 x 11 x 32 cm, slots 1 (MI_Palette), collision prims 2, sockets ['CablePoint @(-16.0, -0.0, 11.0) rot(P 0, Y 180, R 0) scale 1->1', 'Grip @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Needle @(4.0, -0.0, 17.6) rot(P 30, Y -0, R -0) scale 1->1', 'Tip @(29.1, -0.0, 6.1) rot(P -25, Y 0, R -0) scale 1->1']
+SM_Tool_WelderCable: size 100 x 3 x 3 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_Welder_Needle: size 4 x 1 x 0 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_Wrench: size 35 x 7 x 4 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Grip @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Jaw @(17.4, -1.0, -0.0) rot(P -0, Y -15, R -0) scale 1->1', 'Lanyard @(-14.1, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Zone_TapeFlap: size 8 x 6 x 0 cm, slots 1 (MI_Palette), collision prims 0
+SM_Zone_TieDown_Bolted: size 44 x 12 x 2 cm, slots 1 (MI_Palette), collision prims 0
+SM_Zone_WallPanel_Dented: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1', 'PatchSeat @(0.0, -13.1, 179.4) rot(P -15, Y -90, R 4) scale 1->1']
+SM_Zone_WallPanel_Holed: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1', 'PatchSeat @(0.0, -13.1, 179.4) rot(P -15, Y -90, R 4) scale 1->1']
+SM_Zone_WallPanel_Intact: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1', 'PatchSeat @(0.0, -13.1, 179.4) rot(P -15, Y -90, R 4) scale 1->1']
+SM_Zone_WallPanel_Patched: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1', 'PatchSeat @(0.0, -13.1, 179.4) rot(P -15, Y -90, R 4) scale 1->1']
+SM_Zone_WallPanel_Riveted: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1', 'PatchSeat @(0.0, -13.1, 179.4) rot(P -15, Y -90, R 4) scale 1->1']
+SM_Zone_WallPanel_Taped: size 180 x 30 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Flap @(-21.0, -13.9, 172.9) rot(P -31, Y 171, R 108) scale 1->1', 'Hole @(0.0, -13.1, 179.4) rot(P -15, Y -90, R -0) scale 1->1', 'Label @(72.0, -5.4, 150.0) rot(P -15, Y -90, R -0) scale 1->1', 'PatchSeat @(0.0, -13.1, 179.4) rot(P -15, Y -90, R 4) scale 1->1']
+SM_Zone_Windshield_Patched: size 3 x 91 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(-0.3, 90.0, 150.0) rot(P -0, Y -180, R 0) scale 1->1', 'PatchSeat @(-0.3, 90.0, 150.0) rot(P -0, Y -180, R 4) scale 1->1']
+SM_Zone_Windshield_Shattered: size 0 x 88 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hole @(-0.3, 90.0, 150.0) rot(P -0, Y -180, R 0) scale 1->1', 'PatchSeat @(-0.3, 90.0, 150.0) rot(P -0, Y -180, R 4) scale 1->1']
+SM_Zone_Windshield_Taped: size 0 x 88 x 100 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Flap @(-0.6, 90.3, 154.0) rot(P 85, Y 90, R 90) scale 1->1', 'Hole @(-0.3, 90.0, 150.0) rot(P -0, Y -180, R 0) scale 1->1', 'PatchSeat @(-0.3, 90.0, 150.0) rot(P -0, Y -180, R 4) scale 1->1']

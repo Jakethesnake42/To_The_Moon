@@ -2,6 +2,8 @@
 
 #include "Damage/HullStatusBoard.h"
 #include "Damage/ShipDamageComponent.h"
+#include "Damage/AirLeakComponent.h"
+#include "Repair/ShipRepairComponent.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
@@ -82,6 +84,7 @@ AHullStatusBoard::AHullStatusBoard()
 	LensPatchMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_HullBoard_Lens_Patch")));
 	LensHoleMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_HullBoard_Lens_Hole")));
 	LensFireMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_HullBoard_Lens_Fire")));
+	LensHoleHeldMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_HullBoard_Lens_HoleHeld")));
 }
 
 void AHullStatusBoard::LoadArt()
@@ -96,6 +99,9 @@ void AHullStatusBoard::LoadArt()
 	LensMeshes.Add(TTMFlightDeckAssets::LoadMeshIfPresent(LensPatchMesh));
 	LensMeshes.Add(TTMFlightDeckAssets::LoadMeshIfPresent(LensHoleMesh));
 	LensMeshes.Add(TTMFlightDeckAssets::LoadMeshIfPresent(LensFireMesh));
+	UStaticMesh* HoleHeld = TTMFlightDeckAssets::LoadMeshIfPresent(LensHoleHeldMesh);
+	LensMeshes.Add(HoleHeld ? HoleHeld : LensMeshes[static_cast<int32>(EHullBoardLens::Hole)].Get());	// the steady Hole lens until it is made
+	static_assert(static_cast<int32>(EHullBoardLens::HoleHeld) == 6, "LensMeshes is indexed by EHullBoardLens");
 
 	// Lamps on their sockets (or the import report's positions while the board mesh is missing)
 	for (int32 Index = 0; Index < Lenses.Num() && Index < ShipDamage::ZoneCount; ++Index)
@@ -149,7 +155,19 @@ EHullBoardLens AHullStatusBoard::GetLensFor(EShipDamageZone Zone, const FShipZon
 	{
 	case EShipZoneState::Dented:	return EHullBoardLens::Dent;
 	case EShipZoneState::Patched:	return EHullBoardLens::Patch;
-	case EShipZoneState::Holed:		return TTMHullBoardLocal::BoardBlinkOn(TimeSeconds, HolePeriodSeconds, HoleOnSeconds) ? EHullBoardLens::Hole : EHullBoardLens::Off;
+	case EShipZoneState::Holed:
+	{
+		// F5.10: a hull hole blinks only while air goes out; held (plate, tape, a plug) or docked it is a steady red
+		const UAirLeakComponent* Leak = ShipDamage::CanZoneLeakAir(Zone) ? UAirLeakComponent::Get(this) : nullptr;
+		if (Leak && !Leak->IsZoneLeaking(Zone))
+		{
+			// Held by tape, a plate or a plug: the held lens; docked (no pull) just the steady hole
+			const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+			const bool bHeld = Leak->IsZonePlugged(Zone) || (Repair && Repair->IsLeakSuppressed(Zone));
+			return bHeld ? EHullBoardLens::HoleHeld : EHullBoardLens::Hole;
+		}
+		return TTMHullBoardLocal::BoardBlinkOn(TimeSeconds, HolePeriodSeconds, HoleOnSeconds) ? EHullBoardLens::Hole : EHullBoardLens::Off;
+	}
 	default:						return EHullBoardLens::Ok;
 	}
 }

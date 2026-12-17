@@ -159,6 +159,11 @@ public:
 	 *  draft if the ship is in flight. OutMessage is for the player. */
 	bool DebugPopDoor(FString& OutMessage);
 
+	/** Server: Actor (a cargo item) is lost overboard now: out of hands, hidden, its manifest entry lost, and billed
+	 *  "Lost overboard: <label>" (Cargo losses; a bag: "Lost luggage", Passengers). The door check calls it, and so does
+	 *  F5c's air leak for cargo that goes out through a hole. */
+	void LoseOverboard(AActor* Actor, UCargoItemComponent* Item);
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -242,7 +247,6 @@ private:
 	/** Server, just before the pawn walls turn on: steps pawns in the doorway inward, shuttles pawns past it (no fee). */
 	void ClearPawnsFromDoorways();
 	void CheckOverboard();
-	void LoseOverboard(AActor* Actor, UCargoItemComponent* Item);
 	void UpdateDraft();
 	void StartDraftNow(bool bBurst);
 	void StopDraftNow(const TCHAR* Why);

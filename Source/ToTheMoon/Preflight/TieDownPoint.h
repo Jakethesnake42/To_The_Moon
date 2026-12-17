@@ -40,10 +40,16 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
-	// IUseInteractable
+	// IUseInteractable. F5.7: while this is the hold's popped rail point (UShipRepairComponent::IsTieDownPopped) Use is
+	// the wrench job "Bolt the rail" (RailBoltSeconds, refused with a crate on it) and the point cannot be strapped.
 	virtual FText GetUsePrompt() const override;
+	virtual FText GetUsePromptFor(const APlayerController* User) const override;
 	virtual float GetUseHoldSeconds() const override;
+	virtual bool GetUseWarningFor(const APlayerController* User, FText& OutWarning) const override;
+	virtual bool CanContinueUse(const APlayerController* User) const override;
 	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
+	virtual void OnUseStarted(APlayerController* User) override;
+	virtual void OnUseStopped(APlayerController* User, bool bCompleted) override;
 	virtual void OnUseCompleted(APlayerController* User) override;
 
 	// IPreflightShipPart
@@ -123,6 +129,9 @@ protected:
 	TObjectPtr<UStaticMeshComponent> BandTop;
 
 private:
+
+	/** Server (F5 art pass): players holding Use to bolt the popped rail (the hold's ratchet sound while any do). */
+	TSet<TWeakObjectPtr<APlayerController>> RailBolters;
 
 	/** Server: the crate Use would strap now, or null with the player-facing reason. */
 	AActor* FindStrapCandidate(FText& OutRefusal) const;

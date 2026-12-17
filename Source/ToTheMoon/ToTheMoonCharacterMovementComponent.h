@@ -24,6 +24,11 @@ public:
 	/** F2 scripted roll: cabin gravity was rotated for this move, by RollQ (angle / 360 x 256). */
 	bool bRollActive = false;
 	uint8 RollQ = 0;
+	/** F5d server shove (the zap) applied at the start of this move: its id (0 = none) and velocity (local only). */
+	uint8 ShoveId = 0;
+	FVector ShoveVelocity = FVector::ZeroVector;
+	/** F5 B2: the shove slide window left (s) when this move started (0 = none). */
+	float ShoveSlideLeft = 0.f;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
@@ -55,6 +60,8 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	/** F2 scripted roll (1 bit, + 8 bits of angle while active). */
 	bool bRollActive = false;
 	uint8 RollQ = 0;
+	/** F5d: the server shove this move applied (1 bit, + 8 bits of id when set). The server uses its own velocity. */
+	uint8 ShoveId = 0;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType) override;
@@ -65,6 +72,24 @@ struct FToTheMoonCharacterNetworkMoveDataContainer : public FCharacterNetworkMov
 	FToTheMoonCharacterNetworkMoveDataContainer();
 
 	FToTheMoonCharacterNetworkMoveData CarryMoveData[3];
+};
+
+/** A server shove sent to the owning client (UToTheMoonCharacterMovementComponent::ShoveCharacter). */
+USTRUCT()
+struct FTTMMoveShove
+{
+	GENERATED_BODY()
+
+	/** 1..255, wrapping (0 = none yet). */
+	UPROPERTY()
+	uint8 Id = 0;
+
+	UPROPERTY()
+	FVector_NetQuantize10 Velocity = FVector::ZeroVector;
+
+	/** Server world time it was sent: a late joiner (or a very late packet) ignores an old shove. */
+	UPROPERTY()
+	float SentServerTime = 0.f;
 };
 
 /**
@@ -123,8 +148,62 @@ public:
 	/** F2: the player's input acceleration plus the ship's felt drift (see the class comment). */
 	virtual FVector ScaleInputAcceleration(const FVector& InputAcceleration) const override;
 
-	/** F2: the drift velocity (cm/s, world) the felt motion asks of this character now; zero when not applicable. */
+	/** F2: the drift velocity (cm/s, world) the felt motion asks of this character now; zero when not applicable.
+	 *  F5c: plus the drift toward leaking holes (UAirLeakComponent::ComputePlayerLeakDrift), capped together. */
 	FVector GetFeltDriftVelocity() const;
+
+	/** F5c: this player is a human cork in a leaking hole (UAirLeakComponent, replicated): no walking, no jump. */
+	bool IsCorkedInHole() const;
+
+	/** F5b: the extinguisher's recoil on this player while they spray (cm/s, world, horizontal; quantized like the drift),
+	 *  zero otherwise. Locally controlled only (URepairPhysicsComponent::ComputeExtinguisherRecoil: the player's own Use
+	 *  input, so it starts with the spray). Added to the input acceleration like the drift, so it is predicted: the
+	 *  server replays the client's acceleration. Crouching halves it, a crew member right behind you halves it. */
+	FVector GetExtinguisherRecoilVelocity() const;
+
+	/** F5c: no jump while corked (a Jump press wriggles free instead, see UpdateCharacterStateBeforeMovement). */
+	virtual bool CanAttemptJump() const override;
+
+	/**
+	 *  Server: shove this character (a launch: the velocity replaces its own, like LaunchCharacter(V, true, true)), e.g. the
+	 *  F5d junction box zap. Predicted without a correction: a remote player's own machine applies it at the start of its
+	 *  next move and tags that move; the server applies the same shove (its own velocity) when it simulates that move, so
+	 *  both run the identical move. Not acknowledged within ShoveAckTimeoutSeconds (a dropped client), the server launches
+	 *  it itself. The host's own character and NPCs are launched at once. Why is for the log.
+	 */
+	void ShoveCharacter(const FVector& VelocityCmS, const TCHAR* Why);
+
+	/** Server: a remote player's shove not applied by its machine within this long (s) is launched by the server. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Ship|Network", meta=(ClampMin="0.2"))
+	float ShoveAckTimeoutSeconds = 1.0f;
+
+	/**
+	 *  F5 B2: after a shove the character skids instead of stopping dead: for this long (s) its own braking (ground
+	 *  friction, BrakingDecelerationWalking and the 1500 BrakingDecelerationFalling) is replaced by ShoveSlideDecelerationCmS2.
+	 *  Distance is about speed^2 / (2 x deceleration): the 300 cm/s zap with 225 slides about 2 m in about 1.3 s.
+	 *  0 = old behaviour (stops in about 30 cm).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Ship|Shove", meta=(ClampMin="0", ClampMax="3"))
+	float ShoveSlideSeconds = 1.5f;
+
+	/** F5 B2: the steady slow-down during the shove skid (cm/s^2). Lower = longer, icier skid. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Ship|Shove", meta=(ClampMin="50", ClampMax="3000"))
+	float ShoveSlideDecelerationCmS2 = 225.f;
+
+	/** F5 B2: ground friction scale during the skid while the player steers (1 = full grip, 0 = no steering out of it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Ship|Shove", meta=(ClampMin="0", ClampMax="1"))
+	float ShoveSlideFrictionScale = 0.15f;
+
+	/** Friction scaled by ShoveSlideFrictionScale during a shove skid (the steering path), then the engine's. */
+	virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
+
+	// Read and written by the saved move and the network move data (F5d shove): the shove applied by the move being
+	// simulated (0 = none) and its velocity
+	uint8 ShoveMoveId = 0;
+	FVector ShoveMoveVelocity = FVector::ZeroVector;
+	/** F5 B2 shove skid left (s). Set with the shove's Launch on the same move on both machines, counted down by move
+	 *  time (OnMovementUpdated), saved per move and restored on replays, so client and server skid identically. */
+	float ShoveSlideRemaining = 0.f;
 
 	// Read and written by the saved move and the network move data (F2 scripted roll)
 	bool bRollMoveActive = false;
@@ -293,6 +372,10 @@ protected:
 	virtual void OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode) override;
 
 	virtual void ControlledCharacterMove(const FVector& InputVector, float DeltaSeconds) override;
+
+	/** F5c, server: a Jump press on a move while corked starts the wriggle free (UAirLeakComponent::ServerNotifyCorkJump). */
+	virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
+
 	virtual void MoveAutonomous(float ClientTimeStamp, float DeltaTime, uint8 CompressedFlags, const FVector& NewAccel) override;
 
 	/** Notes contact with simulating bodies (server trust window), then the engine's impact handling. */
@@ -423,6 +506,9 @@ private:
 	/** Can this character take part in felt motion (player controlled, walking or falling, inside the ship)? */
 	bool IsInShipForFeltMotion() const;
 
+	/** F2's own drift (the nav's felt push), without the F5c leak drift. */
+	FVector GetNavFeltDriftVelocity() const;
+
 	/** Rotation rules saved while the roll gravity is applied. */
 	bool bRollGravityApplied = false;
 	bool bSavedUseControllerRotationYaw = true;
@@ -432,6 +518,47 @@ private:
 	double LastRollRejectLogTime = -1000.0;
 
 	mutable TWeakObjectPtr<UGrabberComponent> CachedGrabber;
+
+	// ---- F5d server shove (ShoveCharacter) ----
+
+	/** Owner only: the latest shove for this player's own machine to apply. */
+	UPROPERTY(ReplicatedUsing=OnRep_Shove)
+	FTTMMoveShove ReplicatedShove;
+
+	UFUNCTION()
+	void OnRep_Shove();
+
+	/** Owning client: the last shove id applied by a move, and one waiting for the next new move (0 = none). */
+	uint8 LocalAppliedShoveId = 0;
+	uint8 LocalPendingShoveId = 0;
+	FVector LocalPendingShoveVelocity = FVector::ZeroVector;
+
+	/** Server, remote player: the shove waiting for the client's tagged move, and when it was sent. */
+	bool bServerShovePending = false;
+	FVector ServerPendingShoveVelocity = FVector::ZeroVector;
+	double ServerShoveSentTime = 0.0;
+
+	/** Server: a pending shove past ShoveAckTimeoutSeconds is launched by the server (tick). */
+	void ServerCheckShoveTimeout();
+
+	/** F5 B2: during a shove skid (walking or falling), braking is ShoveSlideDecelerationCmS2 only, no friction. */
+	virtual void ApplyVelocityBraking(float DeltaTime, float Friction, float BrakingDeceleration) override;
+
+	/** F5 B2: counts the shove skid down by the move's time and writes the [Move] shove distance log line. */
+	virtual void OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity) override;
+
+	/** F5 B2: a shove skid is active and the character walks or falls. */
+	bool IsShoveSliding() const;
+
+	/** F5 B2: starts the skid window with a shove (and the distance log, unless this is a client replay). */
+	void StartShoveSlide(uint8 Id, const TCHAR* Side);
+
+	/** F5 B2 distance log (not touched by replays): where the shove started, its id, who logs it and the time since. */
+	bool bShoveLogActive = false;
+	FVector ShoveLogStart = FVector::ZeroVector;
+	uint8 ShoveLogId = 0;
+	const TCHAR* ShoveLogSide = TEXT("");
+	float ShoveLogSeconds = 0.f;
 
 	FToTheMoonCharacterNetworkMoveDataContainer CarryMoveDataContainer;
 };

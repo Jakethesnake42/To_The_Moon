@@ -102,8 +102,10 @@ public:
 
 	const TArray<TObjectPtr<UGrabberComponent>>& GetHolders() const { return Holders; }
 
-	/** Server: claim a free grab point near NearWorld. Returns the index, or INDEX_NONE if none is free. */
-	int32 AddHolder(UGrabberComponent* Grabber, const FVector& NearWorld);
+	/** Server: claim a free grab point near NearWorld. Returns the index, or INDEX_NONE if none is free.
+	 *  bBraceLock (F5a): the owner is secured with ACargoCrate::GetGrabKeepsLock: the holder braces it in its lock (no
+	 *  simulation needed, the grab block does not apply). */
+	int32 AddHolder(UGrabberComponent* Grabber, const FVector& NearWorld, bool bBraceLock = false);
 
 	/** Server: Grabber lets go. */
 	void RemoveHolder(UGrabberComponent* Grabber);

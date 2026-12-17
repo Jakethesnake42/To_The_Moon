@@ -812,6 +812,180 @@ links and the random speed as HLSL inputs with `hl`: `User.HitNormal`, `lerp(300
   points into the hull.
   `0.3 * (User.RockVelocity - min(dot(User.RockVelocity, User.HitNormal), 0.0) * User.HitNormal)`
 
+## Inside repairs (milestone 4F, stage F5; built 17 Dec 2026, not yet imported)
+
+Brief: `Docs/Art/InsideRepairs_Brief.md` (sketch `Docs/Art/InsideRepairs_Sketch.png`), `Docs/ArtStyle.md` "Repairs (F5)",
+spec `Docs/ShipFlightDamage_Plan.md` "F5 spec: inside repairs". Section 11 of `build_first_playable.py`
+(`SECTION = 'InsideRepairs'`); the F3 meshes the brief changed are built in section 9 with the shared `patch_plate()`
+and exported with `--only DamageZones`. Every Must and Should item is built; the Coulds (`SM_FX_Paper`,
+`SM_Zone_ZapCard`, `SM_Cabin_OxygenBag`, `NS_PaperBits`) are not.
+
+Rebuild (headless Blender, the scratch-folder method in `Docs/Gotchas.md`: copy back only the files below):
+```
+blender -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <scratch> --only InsideRepairs
+blender -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <scratch> --only DamageZones
+python Art/FirstPlayable/build_repair_textures.py            # Textures/Icons/T_UI_FoamSplat.png
+python Tools/Audio/synth_sfx.py LeakHiss ... LostOverboard   # the 36 F5 rows (Art/Audio/README.md)
+```
+(`<scratch>` needs `Textures/Palette.csv`.) `--only InsideRepairs` writes the 35 FBX below and renders 18 and 19;
+`--only DamageZones` writes the eight re-built zone FBX (and renders 12-14, which show the new `_Patched`).
+
+Renders: `Renders/18_InsideRepairs.png` (26 tiles: the locker full and empty, its nose end, the brackets, the poster, the
+tools at 3/4 and side-on, the tape siblings and dial needles, the silhouette sheet, the bay row of plate / bead / taped
+states, the swap pair, the flap at rest and lifted, a weld arc and the weld done, tape peel, the draft, edge whistle, the
+tie-down popped and bolted, the foam bench, the zap, the lens bench, a put-out fire with steam and splats, the windshield
+taped / patched), `Renders/19_InsideRepairs_InHand.png` (2 x 3 first-person shots at 90 deg HFOV with the crosshair:
+plate held, welder near and at the end of its cable, tape, wrench, extinguisher on a fire). `_Gray` copies of both.
+
+### Assets (tris against the brief's budget; all FBX in metres, +Z up)
+
+| Mesh | What | Tris (budget) | Collision |
+| --- | --- | --- | --- |
+| SM_Tool_PatchPlate | The standard F5 plate: slate 60 x 60 x 1.2, stencil, four chrome magnet pucks, two Hi-Vis bar handles | 581 (600) | 1 UCX box 60 x 60 x 2.7 (X 0-2.7), handles left out |
+| SM_Tool_PatchPlate_Bead_01..12 | One weld-bead run each (the `_Patched` bead, same lumps), pivot = the plate's pivot | 15 each (60) | none |
+| SM_Tool_Welder | "Spark-O-Matic Jr.": Hi-Vis grip, teal body, orange stripe, CABLE dial, gooseneck, stencil | 1,193 (1,200) | 2 UCX: body + grip, gooseneck |
+| SM_Tool_Welder_Needle | Dial needle | 30 (30) | none |
+| SM_Tool_WelderCable | 1 m orange cable segment (8 sides, an Ink band at 50 cm), +X along | 48 (50 / m) | none |
+| SM_Tool_TapeRoll / _Low / _Empty | Gibby-Grip roll: tape r 7 / 5.5 / core only, Hi-Vis core, badge, tail | 326 (400) / 326 (350) / 104 (150) | 1 UCX 12-sided cylinder each (its own radius) x 5 |
+| SM_Tool_Wrench | Chrome wrench, Hi-Vis grip, IF FOUND / RETURN TO GIBBY tag | 489 (500) | 2 UCX: shank + grip, jaw head |
+| SM_Tool_Extinguisher | Orange can, FIRE label, horn, gauge, Hi-Vis handle and lever | 1,359 (1,400) | 3 UCX: 12-sided can, valve head + handle box, 8-point horn hull |
+| SM_Tool_Extinguisher_Needle | Gauge needle | 30 (30) | none |
+| SM_Tool_ExtinguisherBracket | Back plate with the can's halo, foot cup, C-band, FIRE EXTINGUISHER sign | 657 (700) | 1 UCX box round the back plate (sign none) |
+| SM_RepairLocker | The shadow board round the hold porthole: header, plate rack and tray, hooks, halos, outlet | 2,340 (2,500) | 2 UCX: board slab 180 x 4 x 133, tray floor 74 x 22 x 1.5 |
+| SM_RepairLocker_Reel | Cable reel (Ink knob) | 278 (300) | none |
+| SM_Zone_TapeFlap | The loose tape end (6 x 8, two-sided), pivot on its hinge line | 12 (12) | none |
+| SM_Zone_Windshield_Taped | Windshield tape hash over the shattered hole, `Flap` socket | 376 (600) | none |
+| SM_FX_TapeStrip | Curled tape strip for `NS_TapePeel` | 12 (4-24) | none |
+| SM_Zone_TieDown_Bolted | Splice plate and three hex bolts over the popped rail | 148 (300) | none |
+| SM_HullBoard_Lens_HoleHeld | The `_Hole` triangle with an Ink tape bar instead of the "!" (`MI_Palette_Lamp`) | 55 (120) | none |
+| SM_FX_Puff_Foam / _FoamBlue | Starlight / EarthSky puff (lit `MI_Palette`) | 20 / 20 (4-24) | none |
+| SM_FX_Bolt | Zigzag bolt, Starlight glow with an Ink copy behind (`MI_Palette_Lamp`) | 24 (24) | none |
+| SM_Decal_FoamSplat_Floor | Lumpy foam blob 60 x 40, 2 mm proud | 55 (80) | none |
+| SM_Poster_PatchItUp | HOLE? NO PROBLEM! poster, 50 x 70 | **1,149 (800): over** | none |
+
+Re-built F3 meshes (`--only DamageZones`): `SM_Zone_WallPanel_Intact` 346, `_Dented` 382, `_Holed` 645 (all gained
+`PatchSeat`), `_Patched` 999 (1,100; no tape now), `_Riveted` 1,245 (1,300; no pucks), `_Taped` 691 (700; flap cut short,
+`Flap` socket), `SM_Zone_Windshield_Shattered` 366 (800; `PatchSeat`), `SM_Zone_Windshield_Patched` 821 (1,300).
+
+**Over budget: `SM_Poster_PatchItUp`, 1,149 against 800.** The lettering alone is 837 tris (the small line 484):
+`bm_text` triangles do not shrink when the text is scaled to fit. Every word in the brief is kept; to reach 800,
+drop the small line TEMPORARY REPAIRS. PERMANENT SMILES. GOPHER SPACELINES. (art-director's call).
+
+Busy cabin (locker + reel, two brackets with cans, all tools, plate + 12 beads, 9 m of cable, two `_Patched` zones, the
+poster): about 13,100 tris (15,000), effects not counted.
+
+### Pivots, sockets and physics (cm, Blender axes; in Unreal flip Y; `import_to_unreal.py` resets the scale and roll)
+
+Every tool's pivot is where the hand holds, +X the working direction, +Z up. Masses are the spec's (physics-netcode sets
+them as overrides); CCD on anything thinner than 4 cm.
+
+| Mesh | Pivot | Sockets | Mass, CoM, CCD | Bounding radius (measured) |
+| --- | --- | --- | --- | --- |
+| PatchPlate | The seat point: back centre, the pucks' contact plane; +X out of the front | Grip_L / Grip_R (4.2, -+25, 0); Bead_01..12 (leading end of each run, +X out; Bead_01 at (0.9, -11.4, -30.6)) | 4 kg, centre, CCD on | 40.7: plugs |
+| Welder | Grip centre, +X along the torch | Tip (29.1, 0, 6.1), +X along the torch (25 deg down); CablePoint (-16, 0, 11), +X out of the back; Needle (4, 0, 17.6), +Z out of the dial face (tilted 30 deg back) | 3 kg, CoM in the body | 24.4: plugs |
+| TapeRoll / _Low / _Empty | Roll centre, +X along the axis (badge side) | none | 0.5 kg | 10.7 / 9.1 / 7.2: goes out a hole |
+| Wrench | Grip centre, +X to the open jaw, lying flat, +Z out of the face | Jaw (17.4, 1, 0); Lanyard (-14.1, 0, 0) | 1 kg, CCD on | 17.6: goes out a hole (under 18) |
+| Extinguisher | Carry-handle grip, +X = the jet | Nozzle (29, 0, -10.6), +X along the jet; Gauge (-7.2, 0, -6.5), +Z out of the face (45 deg up) | 6 kg, CoM about z -28 (low in the can) | 32.1: plugs |
+| ExtinguisherBracket | Wall face at floor level, wall frame (+X along the ship, +Y into the cabin) | Home_Extinguisher (0, 13, 75), the can's grip pivot, +X along the wall | static | - |
+| RepairLocker | Wall face at floor level on the porthole axis, wall frame | Home_Plate_1/2/3 (0, 17.6 / 12.8 / 8.0, 42.2), plates leaning back 6 deg; Home_Welder (70, 11, 104), +X to the aft end; Home_Wrench (-52, 6.6, 117.2), +X up; Home_Tape (-74, 7.7, 122); CableOutlet (79, 5.2, 74), +X out of the board (the `UHoseTetherComponent` anchor, 900 cm, axis X, `SM_Tool_WelderCable`); Reel (60, 4, 38) | static; every tool at home is 1 cm clear of both boxes | - |
+| WallPanel_* | as F3 | `PatchSeat` (0, 13.1, 179.4): the `Hole` point, +X out of the panel, turned 4 deg about +X (the plate's seated pose: the prop's pivot goes exactly here) | - | - |
+| WallPanel_Taped | as F3 | `Flap` (-21, 13.9, 172.9): the hinge of `SM_Zone_TapeFlap`; rest = the socket, lift by rotating about the socket's +Y (render 18: -20 deg rest, -55 deg in the 50 s flutter) | - | - |
+| Windshield_Shattered / _Patched / _Taped | deck (bulkhead `Glass` socket) | `PatchSeat` (-0.3, -90, 150), +X toward the cabin, turned 4 deg; `_Taped` also `Flap` (-0.6, -90.3, 154) | - | - |
+
+Siblings swap at one pivot: the tape roll `_Low` at 1 use left and `_Empty` at 0; the welder needle at
+`135 - 270 x slack` (UE yaw `-135 + 270 x slack`, Gotchas), the extinguisher needle at `charge / 12`; bead run n shows at
+weld n / 12.
+
+### State map additions (gameplay-coder)
+
+| Zone state | Wall zones | Nose |
+| --- | --- | --- |
+| Holed, a plate seated (square or crooked), not welded | `_Holed` + the plate prop at `PatchSeat` (crooked = +4..12 deg about its +X) + `NS_Hiss` `User.Mode` 2 | `_Shattered` + plate prop |
+| Welding | + bead runs 1..n at the plate's pivot, `NS_WeldArc` at `Bead_n` | same |
+| Welded (100 %) | square the plate (0.12 s), `NS_WeldDone`, hide prop and beads, show `_Patched` | `_Patched` |
+| Taped (0-50 s / 50-60 s) | `_Taped` + `SM_Zone_TapeFlap` at `Flap` (rest / flutter, `NS_Hiss` Mode 2 after 50 s) | `_Shattered` + `Windshield_Taped` + flap |
+| Tape fails | `NS_TapePeel` at `Hole`, back to `_Holed` | scale 0.7 |
+| Rail popped / bolted back | `SM_Zone_TieDown_Popped` / `SM_Zone_TieDown_Bolted` (for the rest of the mission) | - |
+| Board lens | `_Hole` blinking while leaking; `_HoleHeld` steady when taped, plugged, corked or a plate seated before the weld ends | |
+
+### Departures from the brief
+
+1. Locker board top at z 1.43, not 1.40: the porthole cut needs a 3 cm bridge over it.
+2. The plate tray is 4 cm deeper than drawn (y 4-26) so three leaning plates clear the board, and its UCX is the floor
+   only (a box round the whole tray would hold a plate inside it on unlock).
+3. Four thin chrome divider rods (r 0.45, 5 tall), not three, sitting in the 13 mm gaps between the plates.
+4. The welder hangs 11 cm off the board on longer J-hook arms than drawn (every tool at home 1 cm clear of the UCX).
+5. Extinguisher can z -44..-15 (7 cm shorter than the brief's -46..-8) so the fingers fit under the carry bar; the same
+   overall height. Its UCX follow the built can.
+6. Patch plate: pucks 8-sided, handle bars 8-sided with no bevel, posts square, stencil at text resolution 1, to meet
+   600 with the shared function (the same in `_Patched`, `_Riveted` and the windshield patch). `_Riveted` drops the
+   magnet pucks (riveted from outside; it was 1,341 against 1,300 with them).
+7. The windshield plate spans the right pane from the mullion to the outer frame, its edges tucked into the mullion and
+   the reveal (the brief's call 9 plate, placed where the right pane allows).
+8. The poster's small line runs as one line, and the poster is over budget (above).
+9. The AFT extinguisher at y about -565, the welder outlet at the locker's nose end, and the locker's two collision boxes
+   follow the brief (its "Clashes" 4 and 7), not the plan.
+
+### Niagara systems (editor-operator builds them; there is no headless Niagara authoring)
+
+Folder `/Game/Art/FirstPlayable/FX/`, the F3 conventions ("Damage zones" > Niagara systems: CPU, fixed bounds, no
+lights, mesh renderers with the meshes' own materials, Scalability Low halves the rates, socket +X = out of the
+surface). Full numbers in the brief's sections 3, 4, 6, 7 and 9; the short form:
+
+1. **NS_WeldArc** (bounds +-150; at `Bead_n`, or the welder's `Tip` with `User.Shower` = 1). `Core`: one `SM_FX_Spark`
+   scale 4, camera-facing, random roll every frame, scale jitter +-20 % (never off and on). `Sparks`: `SM_FX_Spark` /
+   `_Orange` 50/50, 25 per s, 150-350 cm/s in a 70 deg cone round +X, gravity -980, life 0.3-0.5, scale 1.5 to 0, max 16.
+   `Fume`: `SM_FX_Puff` 3 per s, r 2 to 8, rising 40 cm/s, life 1, max 4. `User.Shower` (bool/float): no core, sparks
+   40 per s. Optional light off. Cap 22.
+2. **NS_WeldDone** (one shot at the plate centre; bounds +-150). `Ring`: 10 `SM_FX_Puff_Light` round the edge (r 30),
+   out at 80 cm/s, scale 0.5 to 1.5 to 0 over 0.5 s. `Flash`: one `SM_FX_Spark` scale 8, 0.08 s. `Sparks`: 12 (50/50).
+3. **NS_TapePeel** (one shot at `Hole`; bounds +-100; Local Space on). `Strips`: 5 `SM_FX_TapeStrip` from a ring r 15,
+   100-180 cm/s out (+X) and sideways, spin 180-360 deg/s; after 0.25 s Point Attraction to the origin (strength about
+   1,200); kill within 8 cm of the origin or at 1.2 s; scale 1 to 0.6. `Puffs`: 2 `SM_FX_Puff_Light`. Component scale
+   0.7 on the windshield.
+4. **NS_FoamJet** (at `Nozzle` while spraying; bounds +-400; user float `User.Pressure` 0-1). `Foam`: two emitters,
+   `SM_FX_Puff_Foam` (60 %) and `SM_FX_Puff_FoamBlue` (40 %), 40 per s x Pressure together, 550-700 cm/s x Pressure along
+   +X in a 20 deg cone, Drag 2.0, gravity -150, scale 0.15 to 1.0 over the first 60 % of life and to 0 over the last
+   15 %, life 0.55-0.7, spin 90 deg/s, max 30. `Core`: `SM_FX_Streak` 15 per s at 700 cm/s, life 0.12, velocity-aligned,
+   scale 1.2, max 3.
+5. **NS_Steam** (one shot at the fire's `Fire` socket, world up; bounds +-200). 12 puffs (70 % `SM_FX_Puff_Foam`, 30 %
+   `SM_FX_Puff_Light`), rising 90-140 cm/s, spreading 30 cm/s, scale 0.3 to 2.0 to 0 over 1.2-1.6 s, spinning.
+6. **NS_Fire_Small: add `User.Size`** (float, default 1.0): multiply every flame emitter's spawn rate and mesh scale,
+   and the smoke's spawn height, by it. Code uses 0.75 / 1.0 / 1.3, foam brings it down to 0.3.
+7. **NS_Zap** (one shot at the box's `Sparks`; bounds +-200; user vector `User.Target`, world space). `Flash`: one
+   `SM_FX_Spark` scale 10, 0.1 s, once. `Bolts`: 8 `SM_FX_Bolt` at random points along the first 60 % of the line
+   socket -> Target, random roll, scale 1-1.6, life 0.15-0.25, no motion. `Sparks`: 16 (50/50) out of +X at 200-450 cm/s,
+   gravity. `Smoke`: 3 `SM_FX_Puff` rising. Starlight only, never blue.
+8. **NS_SmackPuff** (Should; one shot at the box's `Smoke`): 4 `SM_FX_Puff_Light` at 60 cm/s, life 0.5.
+9. **NS_ZapFrizz** (Should; attached to the zapped player's head for 3 s, owner-no-see): 3 `SM_FX_Bolt` at scale 0.4
+   popping round the helmet, 3 per s, life 0.25.
+10. **NS_Draft** (at `Hole` while leaking; bounds +-500; user float `User.Burst`). `Streaks` (`SM_FX_Streak`) and
+    `Streaks_Ink` (`SM_FX_Streak_Ink`): 6 per s each, born on a shell r 150-450 in a 70 deg cone round +X, Add Velocity
+    from Point (negative) 150-250 cm/s toward the origin, velocity-aligned, mesh scale (1, 2, 2), scale 0 to 1 over the
+    first 20 % of life; kill within 60 cm of the origin or at 2.5 s; max 8 each. `User.Burst` = 1: spawn x3, speed x2.
+11. **NS_Hiss: add `User.Mode`** (int, default 1): 1 = as now; 2 = only a new emitter `EdgeWhistle` (4 + 4 two-tone
+    streaks per s on a ring r 38-42 round the socket axis, 8 cm out, inward at 120 cm/s, life 0.12, scale 0.6, max 8);
+    0 = off.
+
+Budget check (brief 14.2): worst case on screen under 250 particles and 4,000 particle tris.
+
+### Import, build and placement (editor-operator, in order)
+
+1. In the open editor (Python console):
+   `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set InsideRepairs`
+   It imports the 35 new meshes, re-imports the eight F3 zone meshes in place, imports `T_UI_FoamSplat`, sets
+   `MI_Palette_Lamp` on `SM_FX_Bolt` and `SM_HullBoard_Lens_HoleHeld`, and checks "Used with Niagara Mesh Particles" on
+   `M_Toon_Master`. Read `import_report_InsideRepairs.txt`: 43 meshes, the sockets above with scale 1, collision prims
+   PatchPlate 1, Welder 2, TapeRoll x 3 1 each, Wrench 2, Extinguisher 3, Bracket 1, Locker 2.
+2. Import the 36 new WAVs from `Art/Audio/SFX` to `/Game/Audio/SFX` (Looping on the loops; attenuation and volume in
+   `Art/Audio/README.md`).
+3. Build the Niagara systems above.
+4. Place (both levels): the locker at world (+200, -900, 35), yaw -90 on the starboard wall (check the board faces into
+   the cabin and the outlet is at the nose end: the cable must reach the windshield hole within 8 m); the AFT bracket on
+   the starboard wall at about y -565 and the FORE bracket on the port wall at about y -1365, each 5 cm clear of porthole
+   rings, ribs and buttons; the poster on the starboard wall at about y -765, bottom at z 70.
+5. Run the in-game checks in the brief's 14.2 with colour and grey shots for art-director.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
