@@ -267,6 +267,30 @@ def task(filename, dest, options=None):
     return t
 
 
+def ucx_default_flag(sm):
+    """Sets a UCX_SHELL mesh's collision complexity to Default (simple = its UCX hulls). Returns the old flag or None.
+    The body setup only cooks its convex hulls when the flag is not Complex-as-Simple, and a reimport copies the
+    old flag onto the new body setup (CopyBodySetupProperty), so this must run BEFORE the import: flipping it after
+    leaves a body cooked without hulls (in-level retest: no simple collision until a second import)."""
+    body = sm.get_editor_property('body_setup')
+    if not body:
+        return None
+    old = body.get_editor_property('collision_trace_flag')
+    if old != unreal.CollisionTraceFlag.CTF_USE_DEFAULT:
+        sm.modify()
+        body.set_editor_property('collision_trace_flag', unreal.CollisionTraceFlag.CTF_USE_DEFAULT)
+    return old
+
+
+def recook_collision(sm):
+    """Forces the body setup to drop its cooked physics and cook again from the current flag and hulls.
+    UStaticMesh::PostEditChangeProperty on bSupportPhysicalMaterialMasks runs BodySetup InvalidatePhysicsData +
+    CreatePhysicsMeshes (then a silent Build); ALWAYS makes it fire although the value is unchanged."""
+    sm.modify()
+    sm.set_editor_property('support_physical_material_masks', sm.get_editor_property('support_physical_material_masks'),
+                           unreal.PropertyAccessChangeNotifyMode.ALWAYS)
+
+
 # ---------------------------------------------------------------- textures
 # A set-only run keeps the existing palette textures and M_Toon_Master (they are shared by every kit mesh).
 KIT_BASE = ONLY is None or not all(eal.does_asset_exist(p) for p in (
@@ -698,6 +722,12 @@ for fn in [n + '.fbx' for n in FBX_NAMES]:
         aid = unreal.load_asset(old).get_editor_property('asset_import_data')
         if isinstance(aid, unreal.FbxStaticMeshImportData):
             aid.set_editor_property('convert_scene_unit', True)
+        if fn[:-4] in UCX_SHELL:       # before the import, so the import cooks the UCX shell (see ucx_default_flag)
+            try:
+                was = ucx_default_flag(unreal.load_asset(old))
+                log.append(f'{fn[:-4]}: collision complexity before import {was} -> Default')
+            except Exception as e_:
+                log.append(f'{fn[:-4]}: could not set the collision complexity before import ({e_})')
 at.import_asset_tasks(tasks)
 unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 1')
 
@@ -767,12 +797,15 @@ for name in FBX_NAMES:
         agg = body.get_editor_property('agg_geom')
         n_col = len(agg.get_editor_property('box_elems')) + len(agg.get_editor_property('convex_elems'))
     if body and name in UCX_SHELL:     # its UCX slab shell is the collision: undo a Complex-as-Simple stopgap
-        try:
-            body.set_editor_property('collision_trace_flag', unreal.CollisionTraceFlag.CTF_USE_DEFAULT)
-            sm.modify()
-            log.append(f'{name}: collision complexity set to Default (the UCX shell, {n_col} pieces)')
+        try:                           # (set again in case the import changed it, then always recook the hulls)
+            ucx_default_flag(sm)
+            recook_collision(sm)
+            body = sm.get_editor_property('body_setup')
+            log.append(f'{name}: collision complexity {body.get_editor_property("collision_trace_flag")}, '
+                       f'recooked ({n_col} UCX pieces)')
         except Exception as e_:
-            log.append(f'{name}: could not set the collision complexity to Default ({e_}); set it by hand')
+            log.append(f'{name}: could not set Default + recook the collision ({e_}); set Project Default by hand, '
+                       f'then save, close and reopen the mesh')
     sockets = fix_sockets(sm)
     if name in RAIL_LOD1:              # EVA Review 1: auto LOD1 at 50 % on the rail tube, switching at screen size 0.03
         try:

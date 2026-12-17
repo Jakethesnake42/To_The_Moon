@@ -1633,7 +1633,10 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
   the panelling) sit inside a nose cone collision hull (control: the first build's solid shoulder hull held 5,184).
   The slabs are the skin and the skin 2 cm in, merged over stations and segments while the inner chord sags 1.5 cm or
   less; `import_to_unreal.py` sets the cone's collision complexity back to Default (undoing the Complex-as-Simple
-  stopgap).
+  stopgap). It does so BEFORE the import (a reimport copies the old flag onto the new body setup, and a body cooked
+  under Complex-as-Simple has no hulls), then again after it with a forced physics recook (an ALWAYS-notified write of
+  `support_physical_material_masks`, whose PostEditChange runs InvalidatePhysicsData + CreatePhysicsMeshes). Check it
+  in the editor with `test_ucx_shell_recook.py` (header has the steps; scratch copy only, saves nothing).
 - `LAYOUT HOOD`: 0 of 25 rays from each eye to the upper bezels of the five hood dials hit the console.
 - Side pane from PilotEye: 19-49 deg left, -16 to +12 deg (brief about 40-75 / -10 to +15): a consequence of the
   brief's hinge-line geometry, not a build error.
