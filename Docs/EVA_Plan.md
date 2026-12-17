@@ -748,3 +748,6 @@ out too" is not built.
 - [ ] PIE: stop and start PIE twice, then dock with someone outside: the static `OnArrivalSetDown` delegate must not fire
   in a stale world (it is guarded by a world check; confirm the "Hauled in" line shows once).
 - [ ] Packaged Development build: confirm none of the `Eva*` commands exist in Shipping.
+
+## Helmet view (Jake, 17 Dec 2026)
+- Jake asked for an elliptical visor with a soft vignette at the edges, not a square cut. `T_UI_HelmetFrame` is rebuilt that way (Art/FirstPlayable/build_eva_textures.py). The wrist strip stays where the HUD draws it (bottom centre, top at 0.80 of the height), not bottom-left as EVA_Brief section 8 says. The brief's "square rim band" wording is superseded.
