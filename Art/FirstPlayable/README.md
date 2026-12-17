@@ -1548,9 +1548,9 @@ before the redesign (10-15, 20-24) are not re-rendered: they show the old layout
 | `SM_Zone_Junk_Tray` / `_Tape` / `_Foil` (re-posed on the slanted pane) | 396, 280, 36 | as before | as before |
 | `SM_Airlock_InnerDoor_Frame` (rebuilt: no arc cheeks, flat AIRLOCK sign, bold Ink letters) | 1064 | as before | as before |
 | `SM_ShipExt_Hull` (rebuilt) | 5090 / 6000 | skin slabs, aft face round the door | Zone_Hold_Out, Zone_CabinPort_Out, Zone_CabinStarboard_Out |
-| `SM_ShipExt_NoseCone` | 2741 / 3000 | 3 convex hulls | Dent, PlateSeat_Out, Hole_Out, JobPoint |
+| `SM_ShipExt_NoseCone` | 2741 / 3000 | 3 convex hulls | Dent, PlateSeat_Out, Hole_Out, JobPoint (the outside nose job: on the roof at HF (2125, +22, 227), placement fix) |
 | `SM_ShipExt_Wing` (rebuilt) | 168 / 1200 | 1 hull per wing | - |
-| `SM_ThrusterPod_Root` / `_Tip` (rebuilt: under-wing engine pods) | 120 / 300, 680 / 1400 | 1 box, 1 capsule hull | Kink; Dent, Smoke, Exhaust, JobPoint, Splint, Letter |
+| `SM_ThrusterPod_Root` / `_Tip` (rebuilt: under-wing engine pods; placed 78 forward, the root's pad sunk in the wing) | 120 / 300, 680 / 1400 | 1 box, 1 capsule hull | Kink; Dent, Smoke, Exhaust, JobPoint, Splint, Letter |
 | `SM_ShipExt_AntennaMast` (pivot moved to the flange) | 324 | 1 box | DishSeat, JobPoint, CablePoint |
 | `SM_ShipExt_RearDoorRing` | 812 / 1200 | none (the hull's aft face has it) | HomeLamp, DoorPlane |
 | `SM_ShipExt_PillboxCap` | **619 / 600** | 1 hull | - |
@@ -1609,14 +1609,16 @@ name is kept; most moved (the console is wider and the throttle and AUTO moved t
 | `SM_ShipExt_Hull`, `_NoseCone`, `_Wing`, `_RearDoorRing` | origin | (0, -400, 35) | yaw -90; `SM_ShipExt_Fin` 10 up |
 | `SM_ShipExt_AntennaMast` | (450, 0, 370) | (0, -850, 405) | dish at DishSeat |
 | `SM_ShipExt_PillboxCap` | (1500, 0, 370) | (0, -1900, 405) | |
-| Pods: `SM_ThrusterPod_Root` | port (100, -310, 52); starboard mirrored (scale Y -1) | (-310, -500, 87) / (310, -500, 87) | Tip at Root's Kink, letter at Tip's Letter |
+| Pods: `SM_ThrusterPod_Root` | port (178, -310, 66.5); starboard mirrored (scale Y -1) | (-310, -578, 101.5) / (310, -578, 101.5) | Tip at Root's Kink, letter at Tip's Letter (placement fix: was (100, -310, 52); the pod now runs X -2 to 238, ahead of the aft face) |
 | Outer zone plates | hull Zone_*_Out; engine bay flat plate at (-10, 158, 120) facing aft | (158, -390, 155) | |
 | D-rings | (30, -88 / +88, 110) inside the door jambs | (-88 / 88, -430, 145) | |
 
-**Rails.** 11 runs, 78.0 m (brief about 78): the door arch with its edge drops and two arch legs from the rear door,
-both flanks at a 30 / 150 deg on the hull's r 213 axis arc (wrapping from the aft face) to the cone ring at X 1840, the
-cross-over hoop at X 420, the spine at a 100 to X 1390, the two cone spurs to (2185, +-110) and the windshield top rail
-at X 2180. `ShipLayout_Rails.csv` lists every spline point (HF cm, +Y starboard) with the hull normal as its up vector
+**Rails.** 11 runs, 80.3 m (brief about 78): the door arch with its edge drops (running forward along the lower flank to
+X 120, for the pods) and two arch legs from the rear door (leaning out along the line from the door's centre to the
+arch's top corners, Y +-124 / Z 197 up to Y +-175 / Z 256), both flanks at a 30 / 150 deg on the hull's r 213 axis arc
+(wrapping from the aft face) to the cone ring at X 1840, the cross-over hoop at X 420, the spine at a 100 to X 1390, the
+two cone spurs (the straight chord over the shoulder laid on the skin) from the cone ring to the windshield top rail over
+each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-110 with end hoops. `ShipLayout_Rails.csv` lists every spline point (HF cm, +Y starboard) with the hull normal as its up vector
 (`axis` 1: the point is already on the tube axis, a corner wrap); give each `AGrabRail` spline those points.
 
 ### Checks (from the build log)
@@ -1630,11 +1632,13 @@ at X 2180. `ShipLayout_Rails.csv` lists every spline point (HF cm, +Y starboard)
 - `LAYOUT HOOD`: 0 of 25 rays from each eye to the upper bezels of the five hood dials hit the console.
 - Side pane from PilotEye: 19-49 deg left, -16 to +12 deg (brief about 40-75 / -10 to +15): a consequence of the
   brief's hinge-line geometry, not a build error.
-- Rail reach (80 cm since Review 1; the build was 60) and path from the nearest D-ring: engine bay 56 cm / 3.4 m, pods 52 cm / 5.1 m, mast base 31 cm,
-  nose Dent 21 cm / 23.5 m: ok. Hold and cabin plates 67 cm (the brief's Z 260 flank sits 67 cm from the plate centres),
-  windshield pane middles 76 cm and the copilot hole 71 cm from the top rail (the brief's 52 cm is not reachable with
-  100 cm panes): accepted in Review 1 under the 80 cm rule; every path is under 27 m. The mast's DishSeat (98 cm)
-  is reached from the mast base (31 cm).
+- `LAYOUT PATH` uses the level check's metric (`Tools/Tests/eva/eva_reach.py`: D-ring -> the DoorPlane centre -> any rail
+  sample within 2 m -> along the rails, hops under 35 cm -> the rail sample nearest the job + the reach from it; it
+  matched the level within 5 cm). Target 26.5 m (rule 27): engine bay 5.15 m, pods 7.55 m (JobPoint 46 cm from the edge
+  drop; pod top Dent 80 cm), hold / cabin plates 15.28 / 19.28 / 21.28 m (67 cm), mast base 10.42 m, DishSeat 11.09 m
+  (98 cm: reached from the mast base), nose Dent 24.6 m (26 cm), the nose's outside job (roof seat) 26.27 m (62 cm).
+  For reference, points on the glass: the copilot pane hole 26.83 m, the pane middles 26.87 m (under 27; no point on the
+  glass gets under 26.5 with the top rail 35 cm off the glass: 26.51 m just under the top frame).
 
 ### Departures from the brief
 
@@ -1644,6 +1648,11 @@ at X 2180. `ShipLayout_Rails.csv` lists every spline point (HF cm, +Y starboard)
 - DOORS & AIR plate 26 tall; `SM_ZoneOut_Reglazed` not rebuilt; helmet bands keep the neck-ring pivot; master's
   intact mast, dish and nozzle kept as the base states of the torn / bent / scorched swaps.
 - Cone: 32 segments and 33 stations (brief 24 / 20) so the windshield flats blend cleanly; GS-112 aft of the side pane.
+- Placement fixes (plan section 18): the pods sit 78 further forward (nothing aft of the aft face); the outside nose job
+  (`PlateSeat_Out`, `Hole_Out`, `JobPoint` together) is on the roof above the copilot's pane at HF (2125, +22, 227),
+  between the spurs, not on the glass (brief section 10: over the copilot pane's hole point): the path to it is 26.27 m
+  against the 26.5 target; the inside hole and its overlays are unchanged at HF (2226, +50, 129). The spurs meet the
+  windshield top rail over the panes' middles, not at its ends, and the arch legs lean out (brief: vertical).
 - Hull stripe does not sweep into the fin. Rail cross-over at X 420 (brief 430: clears the mast flange).
 - `SM_Airlock_CyclePanel`: the LOOSE CARGO lamp (`Lamp_Loose`, amber lens) sits in the OPEN row, right of the OPEN
   legend at the lens spacing (face X +7, Y +5 from the pivot), with a two-line LOOSE / CARGO legend to its right; below
