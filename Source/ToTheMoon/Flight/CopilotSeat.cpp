@@ -21,8 +21,9 @@ ACopilotSeat::ACopilotSeat()
 	SeatMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_FlightDeck_CopilotSeat")));
 	FallbackSeatMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_FlightDeck_PilotSeat")));
 
-	// Docs/ShipLayout_Plan.md section 17: both seats can read the roof-hung Hull Status Board
-	SeatedLookYawLimitDeg = 80.0f;
+	// Docs/ShipLayout_Plan.md section 17: both seats can read the roof-hung Hull Status Board. Yaw 110 (not the plan's
+	// 80): AUTO on the centre pedestal is about 88 deg to the copilot's left, and the Use line must reach it with margin.
+	SeatedLookYawLimitDeg = 110.0f;
 	SeatedLookPitchMinDeg = -45.0f;
 	SeatedLookPitchMaxDeg = 50.0f;
 }

@@ -509,6 +509,9 @@ bool APilotSeat::CanStartUse(APlayerController* User, FText& OutRefusal) const
 	}
 	if (FindSeatOccupiedBy(Pawn))
 	{
+		// Seated in the other seat: no swapping across the pedestal
+		OutRefusal = bCopilotSeat ? LOCTEXT("RefuseSeatedCopilot", "[Ship] Get up first ([Space]), then take the copilot seat.")
+			: LOCTEXT("RefuseSeatedPilot", "[Ship] Get up first ([Space]), then take the pilot seat.");
 		return false;
 	}
 

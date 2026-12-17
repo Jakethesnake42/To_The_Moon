@@ -574,7 +574,7 @@ Jake confirmed every default:
 ## 17. Calls after the art brief (17 Dec 2026, Claude)
 - The art-director's ten layout calls in `Docs/ArtStyle.md` question 18 are accepted.
 - **Luggage rack:** it moves to the cabin's port wall, forward of the EVA corner (suit locker bay 1,300), and the seat rows shift forward to make room. Seat rows sit 50 cm either side of each bay centre, so the twin-porthole cabin segments line up. The aft starboard corner stays clear for the L2 CYCLE panel twin and the stage 9 spot on bulkhead A.
-- **Seated look limits:** at least ±80° yaw and -45° to +50° pitch, so both seats can read the roof-hung Hull Status Board.
+- **Seated look limits:** pilot ±120° yaw, copilot ±110° yaw (so the copilot reaches AUTO on the pedestal, about 88° to the left), both -45° to +50° pitch, so both seats can read the roof-hung Hull Status Board.
 
 ## 18. Calls after the first in-level placement (17 Dec 2026, Claude)
 - **Luggage rack moves to the hold** (supersedes the section 17 rack spot). The 2.0 x 1.56 m rack blocked the cabin aisle on the port wall (NavMesh failed for every seat). Checked bags ride in the hold, like a real airline. It goes along the starboard hold wall at the forward end, clear of the cargo tie-down rails, the portholes, and the walking line to the inner door. Bags racked on it count as secured: they don't light LOOSE CARGO and don't slide out when the hold is vented. A bag left on the floor is loose like any crate. Economy note: the bag walk is shorter than the cabin-rack timing in the layout pass, so the 220 s mixed boarding has slack. No number changes.

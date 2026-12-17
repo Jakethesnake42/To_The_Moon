@@ -108,6 +108,8 @@ namespace TTMEvaAirlockLocal
 	constexpr float EvaAirlockSetDownSpreadCm = 60.0f;
 	/** Hold mode: set-down rows back from the rear door (60 cm apart) before the hold runs out. */
 	constexpr int32 EvaAirlockSetDownHoldRows = 12;
+	/** MissionStart: seconds before the set-down and suit return (after every prop has been reset and settled). */
+	constexpr float EvaAirlockMissionStartSetDownDelay = 0.3f;
 	/** The set-down probe: a standing capsule this wide when the character's own is unknown, lifted this far off the
 	 *  floor (so the floor itself never counts as in the way). */
 	constexpr float EvaAirlockSetDownProbeRadiusCm = 42.0f;
@@ -1313,20 +1315,28 @@ void AEvaAirlock::HandleMissionStarted(EMissionRunType RunType)
 	{
 		return;
 	}
-	// Nobody is left in space when the hatch shuts for the new mission: everyone outside is put in the room first
-	ServerSetDownEveryoneOutside(true);
-
-	// Then every suit goes back in its locker (a fresh mission starts in uniform; the lockers are full again)
+	// Nobody is left in space for the new mission: everyone outside is set down in the room, then every suit goes back
+	// in its locker (a fresh mission starts in uniform; the lockers are full again). Deferred a moment: the other
+	// MissionStart handlers put the cart and the crates back on their placed spots (in no set order, and the manifest
+	// settles them again the next tick), and the set-down's free-spot probe must see them where they end up.
 	if (UWorld* World = GetWorld())
 	{
-		for (TActorIterator<ACharacter> It(World); It; ++It)
+		FTimerHandle Unused;
+		World->GetTimerManager().SetTimer(Unused, FTimerDelegate::CreateWeakLambda(this, [this]()
 		{
-			UEvaSuitComponent* Suit = UEvaSuitComponent::Get(*It);
-			if (Suit && Suit->IsSuited())
+			ServerSetDownEveryoneOutside(true);
+			if (UWorld* LaterWorld = GetWorld())
 			{
-				Suit->ServerSetSuited(false, nullptr, TEXT("MissionStart: back in the locker"));
+				for (TActorIterator<ACharacter> It(LaterWorld); It; ++It)
+				{
+					UEvaSuitComponent* Suit = UEvaSuitComponent::Get(*It);
+					if (Suit && Suit->IsSuited())
+					{
+						Suit->ServerSetSuited(false, nullptr, TEXT("MissionStart: back in the locker"));
+					}
+				}
 			}
-		}
+		}), TTMEvaAirlockLocal::EvaAirlockMissionStartSetDownDelay, false);
 	}
 
 	// Per-mission reset (Docs/Gotchas.md): hatch shut with air, inner door open, Gibby's line owed again.
