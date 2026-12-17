@@ -1548,7 +1548,7 @@ before the redesign (10-15, 20-24) are not re-rendered: they show the old layout
 | `SM_Zone_Junk_Tray` / `_Tape` / `_Foil` (re-posed on the slanted pane) | 396, 280, 36 | as before | as before |
 | `SM_Airlock_InnerDoor_Frame` (rebuilt: no arc cheeks, flat AIRLOCK sign, bold Ink letters) | 1064 | as before | as before |
 | `SM_ShipExt_Hull` (rebuilt) | 5090 / 6000 | skin slabs, aft face round the door | Zone_Hold_Out, Zone_CabinPort_Out, Zone_CabinStarboard_Out |
-| `SM_ShipExt_NoseCone` | 2741 / 3000 | 3 convex hulls | Dent, PlateSeat_Out, Hole_Out, JobPoint (the outside nose job: on the roof at HF (2125, +22, 227), placement fix) |
+| `SM_ShipExt_NoseCone` | 2741 / 3000 | 3 convex hulls | Dent, PlateSeat_Out, Hole_Out, JobPoint (the outside nose job, over the inside hole on the copilot pane) |
 | `SM_ShipExt_Wing` (rebuilt) | 168 / 1200 | 1 hull per wing | - |
 | `SM_ThrusterPod_Root` / `_Tip` (rebuilt: under-wing engine pods; placed 78 forward, the root's pad sunk in the wing) | 120 / 300, 680 / 1400 | 1 box, 1 capsule hull | Kink; Dent, Smoke, Exhaust, JobPoint, Splint, Letter |
 | `SM_ShipExt_AntennaMast` (pivot moved to the flange) | 324 | 1 box | DishSeat, JobPoint, CablePoint |
@@ -1634,11 +1634,12 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
   brief's hinge-line geometry, not a build error.
 - `LAYOUT PATH` uses the level check's metric (`Tools/Tests/eva/eva_reach.py`: D-ring -> the DoorPlane centre -> any rail
   sample within 2 m -> along the rails, hops under 35 cm -> the rail sample nearest the job + the reach from it; it
-  matched the level within 5 cm). Target 26.5 m (rule 27): engine bay 5.15 m, pods 7.55 m (JobPoint 46 cm from the edge
-  drop; pod top Dent 80 cm), hold / cabin plates 15.28 / 19.28 / 21.28 m (67 cm), mast base 10.42 m, DishSeat 11.09 m
-  (98 cm: reached from the mast base), nose Dent 24.6 m (26 cm), the nose's outside job (roof seat) 26.27 m (62 cm).
-  For reference, points on the glass: the copilot pane hole 26.83 m, the pane middles 26.87 m (under 27; no point on the
-  glass gets under 26.5 with the top rail 35 cm off the glass: 26.51 m just under the top frame).
+  matched the level within 5 cm). Rule 27 m (plan section 18's nose-reach target is 27 m: the coordinator's 26.5 m was
+  extra margin, dropped so the outside patch stays over the inside hole): engine bay 5.15 m, pods 7.55 m (JobPoint 46 cm
+  from the edge drop; pod top Dent 80 cm), hold / cabin plates 15.28 / 19.28 / 21.28 m (67 cm), mast base 10.42 m,
+  DishSeat 11.09 m (98 cm: reached from the mast base), nose Dent 24.6 m (26 cm), the nose's outside job (PlateSeat_Out /
+  JobPoint over the copilot pane hole) 26.83 m (71 cm; was 27.29 before the rail changes), the pane middles 26.87 m.
+  `LAYOUT NOSEJOB`: a 60 x 60 plate on the nose seat clears every rail.
 
 ### Departures from the brief
 
@@ -1648,11 +1649,10 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
 - DOORS & AIR plate 26 tall; `SM_ZoneOut_Reglazed` not rebuilt; helmet bands keep the neck-ring pivot; master's
   intact mast, dish and nozzle kept as the base states of the torn / bent / scorched swaps.
 - Cone: 32 segments and 33 stations (brief 24 / 20) so the windshield flats blend cleanly; GS-112 aft of the side pane.
-- Placement fixes (plan section 18): the pods sit 78 further forward (nothing aft of the aft face); the outside nose job
-  (`PlateSeat_Out`, `Hole_Out`, `JobPoint` together) is on the roof above the copilot's pane at HF (2125, +22, 227),
-  between the spurs, not on the glass (brief section 10: over the copilot pane's hole point): the path to it is 26.27 m
-  against the 26.5 target; the inside hole and its overlays are unchanged at HF (2226, +50, 129). The spurs meet the
-  windshield top rail over the panes' middles, not at its ends, and the arch legs lean out (brief: vertical).
+- Placement fixes (plan section 18): the pods sit 78 further forward (nothing aft of the aft face); the nose job stays
+  over the copilot pane's hole point (brief section 10) and its path comes under the 27 m rule from the rail changes: the
+  spurs meet the windshield top rail over the panes' middles, not at its ends, and take the chord over the shoulder, and
+  the arch legs lean out (brief: vertical).
 - Hull stripe does not sweep into the fin. Rail cross-over at X 420 (brief 430: clears the mast flange).
 - `SM_Airlock_CyclePanel`: the LOOSE CARGO lamp (`Lamp_Loose`, amber lens) sits in the OPEN row, right of the OPEN
   legend at the lens spacing (face X +7, Y +5 from the pivot), with a two-line LOOSE / CARGO legend to its right; below

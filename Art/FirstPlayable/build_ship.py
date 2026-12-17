@@ -1335,7 +1335,7 @@ def cone_y_limit(X, z, margin=0.06):
 
 
 def _sl_cone():
-    a = Asset('SM_ShipExt_NoseCone', 'Nose cone (ship layout; SM_ShipExt_Nose retires): HF X 1850 (joins SM_ShipExt_Hull seamlessly) to the rounded point at X 2545 (sphere r 25 round (2520, 0, 30): the tip droops near floor level so it stays under the pilot\'s 10 deg sightline). Stations: rounded superellipses through the brief\'s top / bottom / half-width (widest at 45 % of the height, exponent 2.5 to 2.0); below the widest line the hull\'s own section (straight side, r 30 chine, belly) carries on to X 2120 and blends into the superellipse by X 2275 (Review 1: the cockpit\'s lower walls stay inside), 32 segments round, 33 stations; the windshield planes (front 40 deg, sides turned 45 deg about the hinge lines) are flats 10 cm outside the glass (the inside skin + reveal close the gap), blended back into the round over X 2275-2350. Four pane openings with chrome frames 4 wide / 2 proud. A chrome trim ring 3 wide at the hull join. Livery: the orange stripe swoops from the flanks (Z 185-215) down each cheek under the side panes and narrows to a point at about (2500, +-40, 35); GS-112 (Ink, cap 26) on each cheek aft of the side pane, clear of the stripe and the rails. Pivot = HF origin. Sockets Dent (starboard shoulder by the windshield spur, +Z out), PlateSeat_Out, Hole_Out, JobPoint (one point on the roof above the copilot\'s pane at HF (2125, +35), between the spurs and 1 m aft of the windshield top rail\'s line: placement fix, so the rail path stays under 26.5 m; +Z out along the skin normal, +X forward; a 60 x 60 patch plate there clears the rails). UCX: three convex hulls (shoulder 1850-2191, windshield 2191-2350, tip 2350-2545).')
+    a = Asset('SM_ShipExt_NoseCone', 'Nose cone (ship layout; SM_ShipExt_Nose retires): HF X 1850 (joins SM_ShipExt_Hull seamlessly) to the rounded point at X 2545 (sphere r 25 round (2520, 0, 30): the tip droops near floor level so it stays under the pilot\'s 10 deg sightline). Stations: rounded superellipses through the brief\'s top / bottom / half-width (widest at 45 % of the height, exponent 2.5 to 2.0); below the widest line the hull\'s own section (straight side, r 30 chine, belly) carries on to X 2120 and blends into the superellipse by X 2275 (Review 1: the cockpit\'s lower walls stay inside), 32 segments round, 33 stations; the windshield planes (front 40 deg, sides turned 45 deg about the hinge lines) are flats 10 cm outside the glass (the inside skin + reveal close the gap), blended back into the round over X 2275-2350. Four pane openings with chrome frames 4 wide / 2 proud. A chrome trim ring 3 wide at the hull join. Livery: the orange stripe swoops from the flanks (Z 185-215) down each cheek under the side panes and narrows to a point at about (2500, +-40, 35); GS-112 (Ink, cap 26) on each cheek aft of the side pane, clear of the stripe and the rails. Pivot = HF origin. Sockets Dent (starboard shoulder by the windshield spur, +Z out), PlateSeat_Out, Hole_Out, JobPoint (over the copilot pane\'s hole point on the glass\'s outer face, +Z out along the pane\'s outer normal). UCX: three convex hulls (shoulder 1850-2191, windshield 2191-2350, tip 2350-2545).')
     phis = [-90 + 360 * k / CONE_NSEG for k in range(CONE_NSEG)]
     rows = [[cone_pt(X, ph) for ph in phis] for X in CONE_XS]
     out_fn = lambda c: Vector((0, c.y, c.z - 0.6)) if c.x < 24.0 else (c - Vector((25.20, 0, 0.30)))
@@ -1373,12 +1373,11 @@ def _sl_cone():
     # sockets
     ph = cone_at_y(2060, -1.50)
     a.socket('Dent', mat=m_on(tuple(cone_pt(2060, ph)), (1, 0, 0), tuple(cone_norm(2060, ph))))
-    # the outside nose job (placement fix, plan section 18): on the roof above the copilot's pane, between the spurs, so
-    # the path from the D-ring is under 26.5 m (on the glass it can't get under 26.5: the top rail is 35 cm off the glass)
-    q_, n_ = cone_job()
-    xa = (Vector((1, 0, 0)) - n_ * n_.x).normalized()
+    # the outside nose job over the inside hole on the copilot pane's outer face (brief section 10; kept there after the
+    # placement fix: an outside patch over the inside hole beats margin; the rule is 27 m of rail path)
+    hole = PF_S @ Vector((OV_HOLE[0], OV_HOLE[1], -0.002))
     for nm in ('PlateSeat_Out', 'Hole_Out', 'JobPoint'):
-        a.socket(nm, mat=m_on(tuple(q_), tuple(xa), tuple(n_)))
+        a.socket(nm, mat=m_on(tuple(hole), tuple(WS_V), tuple(-WS_N)))
     # collision: three convex hulls of the stations
     for x0, x1 in ((1850, 2191), (2191, 2350), (2350, 2545)):
         pts = [tuple(cone_pt(X, ph)) for X in CONE_XS if x0 <= X <= x1 for ph in phis[::2]]
@@ -2001,14 +2000,6 @@ def cone_surf(X, y):
     return (cone_pt(X * 100, ph), cone_norm(X * 100, ph))
 
 
-NOSE_JOB = (21.25, -0.35)                         # the outside nose job on the roof: HF X 2125, Y +35 (the copilot's side)
-
-
-def cone_job():
-    """(point, outward normal) of the nose cone's outside job: PlateSeat_Out, Hole_Out and JobPoint."""
-    return surf_proj(Vector((NOSE_JOB[0], NOSE_JOB[1], 3.0)))
-
-
 SL_TX, SL_XS = 21.80, 18.40                       # windshield top rail X; where the spurs leave the flanks (the cone ring)
 
 
@@ -2133,15 +2124,13 @@ def sl_rail_checks():
             'Hold plate': Vector((11.0, 2.142, 2.0)), 'CabinPort plate': Vector((15.0, 2.142, 2.0)),
             'CabinStarboard plate': Vector((17.0, -2.142, 2.0)), 'Mast base': Vector((4.50, 0, SH_WALL + SH_OR + 0.04)),
             'Mast DishSeat': Vector((4.50, 0, SH_WALL + SH_OR + 1.06)), 'Nose Dent': cs['Dent'].translation,
-            'Nose JobPoint / PlateSeat_Out (roof)': cs['JobPoint'].translation,
-            'glass: copilot pane hole (inside job, for reference)': PF_S @ Vector((OV_HOLE[0], OV_HOLE[1], -0.002)),
-            'glass: pilot pane middle (for reference)': PF_S @ Vector((-0.50, 0.50, -0.002)),
-            'glass: copilot pane middle (for reference)': PF_S @ Vector((0.50, 0.50, -0.002))}
-    q_, n_ = cone_job()
-    xa = (Vector((1, 0, 0)) - n_ * n_.x).normalized()
-    cl = min(seg_dist(q_ + xa * a_ * 0.30 + n_.cross(xa) * b_ * 0.30 + n_ * 0.02, Q[k], Q[k + 1])
+            'Nose JobPoint / PlateSeat_Out (copilot pane hole)': cs['JobPoint'].translation,
+            'Pilot pane middle (junk tray)': PF_S @ Vector((-0.50, 0.50, -0.002)),
+            'Copilot pane middle': PF_S @ Vector((0.50, 0.50, -0.002))}
+    hole_ = cs['JobPoint'].translation                # LAYOUT NOSEJOB: a 60 x 60 plate on the seat must clear the rails
+    cl = min(seg_dist(hole_ + WS_U * a_ * 0.30 + WS_V * b_ * 0.30 - WS_N * 0.02, Q[k], Q[k + 1])
              for a_ in (-1, 0, 1) for b_ in (-1, 0, 1) for Q in SL_AX.values() for k in range(len(Q) - 1))
-    print(f'LAYOUT NOSEJOB roof seat HF ({q_.x * 100:.0f}, {-q_.y * 100:.0f}, {q_.z * 100:.0f}): a 60 x 60 plate on it clears every rail by {cl * 100:.0f} cm (>= 8)')
+    print(f'LAYOUT NOSEJOB seat on the copilot pane HF ({hole_.x * 100:.0f}, {-hole_.y * 100:.0f}, {hole_.z * 100:.0f}): a 60 x 60 plate on it clears every rail by {cl * 100:.0f} cm (>= 8)')
     dists = {k: dijkstra(v) for k, v in DRINGS.items()}
     for jn, p in jobs.items():
         best = min((seg_dist(p, Q[k], Q[k + 1]), nm) for nm, Q in SL_AX.items() for k in range(len(Q) - 1))
@@ -2151,7 +2140,7 @@ def sl_rail_checks():
               f'LAYOUT RAIL path {pl[0][0]:.1f} m from the {pl[0][1]} ({pl[1][0]:.1f} m from the other) {"ok" if pl[0][0] <= 27.0 else "OVER"}')
     # LAYOUT PATH: Tools/Tests/eva/eva_reach.py's metric (the level check): D-ring -> the rear door's DoorPlane centre ->
     # any rail sample within 2 m -> along the rails (samples every 10 cm, hops under 35 cm between runs) to the rail
-    # sample nearest the job, + the straight reach from there. Rule 27 m; the build aims at 26.5 m.
+    # sample nearest the job, + the straight reach from there. Rule 27 m (plan section 18's nose target is 27 m too).
     dp = Vector((HULL_X0, 0, 1.15))                # SM_ShipExt_RearDoorRing DoorPlane
     smp, sadj, runs_ = [], {}, []
     for nm, Q in SL_AX.items():
@@ -2188,8 +2177,7 @@ def sl_rail_checks():
         i = min(sd_, key=lambda i: (smp[i] - p).length)
         r_ = (smp[i] - p).length
         worst = max(worst, (sd_[i] + r_, jn))
-        lim = 27.0 if jn.startswith('glass') else 26.5
-        print(f'LAYOUT PATH {jn}: {sd_[i] + r_:.2f} m (last reach {r_ * 100:.0f} cm) {"ok" if sd_[i] + r_ <= lim else f"OVER {lim}"}')
+        print(f'LAYOUT PATH {jn}: {sd_[i] + r_:.2f} m (last reach {r_ * 100:.0f} cm) {"ok" if sd_[i] + r_ <= 27.0 else "OVER 27"}')
     print(f'LAYOUT PATH worst {worst[0]:.2f} m ({worst[1]}); D-ring -> DoorPlane {base * 100:.0f} cm')
     tot = 0.0
     for nm, Q in SL_AX.items():
