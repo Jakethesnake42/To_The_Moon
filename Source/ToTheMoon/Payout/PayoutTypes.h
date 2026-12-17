@@ -327,6 +327,21 @@ struct FRunSummary
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 PopOuts = 0;
 
+	// ---- Ship (Docs/ShipFlightDamage_Plan.md F3) ----
+
+	/** The hull reached 0 before docking: the Gopher Recovery Tug towed the ship in (one tow line on the bill, the TOWED
+	 *  stamp, never EXEMPLARY). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bTowed = false;
+
+	/** Hull integrity (0-100 %) when the repair bill froze (the docking clamps). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 HullPercentAtDocking = 100;
+
+	/** The "Ship repairs" lines' total (zone repairs, depot fire crew, or the tow). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 ShipRepairTotal = 0;
+
 	// ---- Stamp ----
 
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")

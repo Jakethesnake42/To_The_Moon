@@ -150,7 +150,7 @@ def _on_pie_end():
         _unreg(m._handle)
         m._handle = None
         stopped.append("rp")
-    for attr in ("_f2_handle", "_s12_jtick_handle", "_s12r_aw_handle"):
+    for attr in ("_f2_handle", "_s12_jtick_handle", "_s12r_aw_handle", "_f3_handle"):
         if getattr(sys, attr, None) is not None:
             _unreg(getattr(sys, attr))
             setattr(sys, attr, None)

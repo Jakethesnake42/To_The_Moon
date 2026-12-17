@@ -427,6 +427,24 @@ public:
 	UFUNCTION(Exec)
 	void NavFuel(const FString& Percent);
 
+	/** ShipDamage <Zone> <Intact|Dented|Patched|Holed|Broken|Fixed|Fire|NoFire|Junk [tray|tape|foil]|NoJunk>: set a damage
+	 *  zone on the server (F3). Zones: Nose, CabinPort, CabinStarboard, CargoHold (Hold), EngineBay, ThrusterLeft,
+	 *  ThrusterRight, Antenna. */
+	UFUNCTION(Exec)
+	void ShipDamage(const FString& ZoneAndState);
+
+	/** ShipHit <Zone> [heavy]: one hit on a zone on the server, as a hazard would (may start a fire). */
+	UFUNCTION(Exec)
+	void ShipHit(const FString& ZoneAndSeverity);
+
+	/** ShipRepairAll: every zone intact, fires out, no junk (the bill, once frozen, does not change). */
+	UFUNCTION(Exec)
+	void ShipRepairAll();
+
+	/** ShipDamageStatus [server]: every zone, the hull, the bill and TOWED as this machine (or the server) sees them. */
+	UFUNCTION(Exec)
+	void ShipDamageStatus(const FString& Where);
+
 protected:
 
 	/** Server: one packet of the seated pilot's controls (unreliable; a lost one is replaced by the next ~33 ms later). */
@@ -440,6 +458,10 @@ protected:
 	/** Server: the Nav* debug commands (empty in Shipping). */
 	UFUNCTION(Server, Reliable)
 	void ServerShipNavCommand(const FString& Command, const FString& Args);
+
+	/** Server: the ShipDamage / ShipHit / ShipRepairAll debug commands (empty in Shipping). */
+	UFUNCTION(Server, Reliable)
+	void ServerShipDamageCommand(const FString& Command, const FString& Args);
 
 	/** Local: when the last pilot packet went out and what it said (rate limit). */
 	double LastShipPilotInputSendTime = -1.0;

@@ -278,6 +278,21 @@ void URunResultsWidget::BuildLayout()
 	UVerticalBoxSlot* GibbySlot = NetBox->AddChildToVerticalBox(GibbyText);
 	GibbySlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
 
+	// TOWED (F3): a red stamp tilted the other way, shown only when the Gopher Recovery Tug brought the ship in
+	TowedStamp = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("TowedStamp"));
+	TowedStamp->SetPadding(FMargin(4.0f));
+	TowedStamp->SetBrushColor(ResultsRed());
+	TowedStamp->SetRenderTransformAngle(6.0f);
+	TowedStamp->SetVisibility(ESlateVisibility::Collapsed);
+	UHorizontalBoxSlot* TowedSlot = Footer->AddChildToHorizontalBox(TowedStamp);
+	TowedSlot->SetVerticalAlignment(VAlign_Center);
+	TowedSlot->SetPadding(FMargin(24.0f, 0.0f, 0.0f, 0.0f));
+	UBorder* TowedInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	TowedInner->SetBrushColor(ResultsCream());
+	TowedInner->SetPadding(FMargin(16.0f, 6.0f));
+	TowedStamp->SetContent(TowedInner);
+	TowedInner->SetContent(MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 30, ResultsRed()));
+
 	// The stamp: a coloured frame round a cream box, tilted, slammed down last
 	StampOuter = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Stamp"));
 	StampOuter->SetPadding(FMargin(5.0f));
@@ -484,6 +499,18 @@ void URunResultsWidget::RefreshContent()
 		{ FuelText, 0.84f }
 	}, FMargin(0.0f, 1.0f));
 
+	// Hull (F3): the hull dial at the docking clamps; TOWED when the Gopher Recovery Tug brought the ship in
+	const FText HullValue = Summary.bTowed
+		? LOCTEXT("HullTowed", "Hull 0%  |  TOWED in by the Gopher Recovery Tug (one tow line replaces the repair bill)")
+		: FText::Format(LOCTEXT("HullLine", "Hull {0}% at docking  |  ship repairs {1}"), FText::AsNumber(Summary.HullPercentAtDocking),
+			UPayoutComponent::FormatMoney(Summary.ShipRepairTotal));
+	UTextBlock* HullText = MakeText(HullValue, Summary.bTowed ? TEXT("Bold") : TEXT("Regular"), 15, Summary.bTowed ? ResultsRed() : ResultsInk());
+	HullText->SetAutoWrapText(true);
+	AddRow({
+		{ MakeText(LOCTEXT("HullLabel", "HULL"), TEXT("Bold"), 15, ResultsInk()), 0.16f },
+		{ HullText, 0.84f }
+	}, FMargin(0.0f, 1.0f));
+
 	// Fees, grouped
 	AddSectionHeading(LOCTEXT("FeesHeading", "FEES"));
 	if (Summary.Fees.Num() == 0)
@@ -527,6 +554,11 @@ void URunResultsWidget::RefreshContent()
 	{
 		GibbyText->SetText(Summary.GibbyLine.IsEmpty() ? FText::GetEmpty()
 			: FText::Format(LOCTEXT("GibbySays", "Gibby says: \"{0}\""), Summary.GibbyLine));
+	}
+
+	if (TowedStamp)
+	{
+		TowedStamp->SetVisibility(Summary.bTowed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
 	// The stamp slams down again only when it changes (a rebuild with the same rating keeps it in place)

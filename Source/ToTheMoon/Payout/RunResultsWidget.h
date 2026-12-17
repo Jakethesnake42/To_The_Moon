@@ -115,6 +115,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StampText;
 
+	/** The TOWED stamp beside Gibby's (F3: the hull reached 0 and the Gopher Recovery Tug brought the ship in). */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> TowedStamp;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ContinueButton;
 

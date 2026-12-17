@@ -93,7 +93,9 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # glowing particle shapes. SM_HullBoard_Lens_Off, the puffs, the streaks and the shard stay on MI_Palette.
          'SM_HullBoard_Lens_Ok', 'SM_HullBoard_Lens_Dent', 'SM_HullBoard_Lens_Patch', 'SM_HullBoard_Lens_Hole',
          'SM_HullBoard_Lens_Fire', 'SM_FX_Spark', 'SM_FX_Spark_Orange', 'SM_FX_Flame_Red', 'SM_FX_Flame_Orange',
-         'SM_FX_Flame_Core'}
+         'SM_FX_Flame_Core',
+         # F3 round 3 fix R3-1: the green push-button cap (GoGreen_Lamp cell; launch-ready, preflight, arrival buttons)
+         'SM_Ctrl_Button_Cap_Green'}
 # The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.06 -> 0.30 by vertex alpha for the glints).
 GLASS = {'SM_FlightDeck_WindshieldGlass'}
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch

@@ -3,6 +3,7 @@
 #include "Payout/PayoutComponent.h"
 #include "Payout/RunResultsWidget.h"
 #include "Arrival/CargoDeliveryComponent.h"
+#include "Damage/ShipDamageComponent.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoManifestComponent.h"
 #include "Mission/MissionDirectorComponent.h"
@@ -31,6 +32,7 @@ namespace TTMPayoutHelpers
 		EMissionFeeCategory::LateFees,
 		EMissionFeeCategory::CargoLosses,
 		EMissionFeeCategory::Passengers,
+		EMissionFeeCategory::ShipRepairs,
 		EMissionFeeCategory::Consequences,
 		EMissionFeeCategory::Crew,
 		EMissionFeeCategory::Fuel,
@@ -607,6 +609,18 @@ void UPayoutComponent::BuildSummary()
 		Summary.BonusTotal += Bonus.Amount;
 	}
 
+	// ---- Ship damage (F3): the bill froze at the docking clamps; if the ship never docked (a debug jump), freeze it now so
+	// the "Ship repairs" lines are on the ledger before it is read below ----
+	if (UShipDamageComponent* ShipDamage = UShipDamageComponent::Get(this))
+	{
+		ShipDamage->FreezeBillIfOpen(TEXT("payout"));
+		const FShipDamageStatus& DamageStatus = ShipDamage->GetStatus();
+		Summary.bTowed = DamageStatus.bTowed;
+		Summary.HullPercentAtDocking = DamageStatus.HullMax > 0
+			? FMath::RoundToInt(100.0f * static_cast<float>(DamageStatus.bBillFrozen ? DamageStatus.HullAtFreeze : DamageStatus.Hull) / static_cast<float>(DamageStatus.HullMax))
+			: 100;
+	}
+
 	// ---- Fees: every ledger line, whatever recorded it, grouped by category ----
 	for (const FMissionFeeEntry& Entry : Director->GetFeeLedger())
 	{
@@ -616,6 +630,7 @@ void UPayoutComponent::BuildSummary()
 		Line.Reason = Entry.Reason;
 		Line.Amount = Entry.Amount;
 		Summary.FeeTotal += Entry.Amount;
+		Summary.ShipRepairTotal += Entry.Category == EMissionFeeCategory::ShipRepairs ? Entry.Amount : 0;
 	}
 	for (const EMissionFeeCategory Category : TTMPayoutHelpers::PayoutCategoryOrder)
 	{
@@ -677,7 +692,7 @@ void UPayoutComponent::BuildSummary()
 		Summary.Rating = ECrewRating::Adequate;
 	}
 	else if (Summary.RatingRatio >= Tuning.RatingExemplaryRatio && Summary.CratesLost == 0
-		&& Summary.PassengersLeftBehind == 0 && Summary.LuggageLost == 0)
+		&& Summary.PassengersLeftBehind == 0 && Summary.LuggageLost == 0 && !Summary.bTowed)	// TOWED is never EXEMPLARY
 	{
 		Summary.Rating = ECrewRating::Exemplary;
 	}
@@ -818,10 +833,10 @@ FString UPayoutComponent::BuildPayoutLine(const UObject* WorldContextObject, FLi
 	}
 
 	const FString BonusText = Summary.BonusTotal > 0 ? FString::Printf(TEXT(" | bonus %s"), *TTMPayoutHelpers::PayoutMoney(Summary.BonusTotal)) : FString();
-	return FString::Printf(TEXT("Payout: pay %s%s | fees %s | %s %s | %s%s"),
+	return FString::Printf(TEXT("Payout: pay %s%s | fees %s | %s %s | %s%s%s"),
 		*TTMPayoutHelpers::PayoutMoney(Summary.GrossPay), *BonusText, *TTMPayoutHelpers::PayoutMoney(Summary.FeeTotal),
 		Summary.NetProfit < 0 ? TEXT("NET LOSS") : TEXT("NET"), *TTMPayoutHelpers::PayoutMoney(Summary.NetProfit),
-		*GetRatingText(Summary.Rating).ToString(), Summary.bFinal ? TEXT(" | final") : TEXT(""));
+		*GetRatingText(Summary.Rating).ToString(), Summary.bTowed ? TEXT(" | TOWED") : TEXT(""), Summary.bFinal ? TEXT(" | final") : TEXT(""));
 }
 
 void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
@@ -879,6 +894,8 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 	OutLines.Add(FString::Printf(TEXT("Fuel%s: arrived %.0f%% | left %.0f%% | %.0f L pumped | %.0f L spilled | surges braced %d of %d | pop-outs %d"),
 		Summary.bRefuelClosed ? TEXT("") : TEXT(" (refuel not closed)"), Summary.ArrivalFuelPercent, Summary.DepartureFuelPercent,
 		Summary.LitresPumped, Summary.LitresSpilled, Summary.SurgesBraced, Summary.Surges, Summary.PopOuts));
+	OutLines.Add(FString::Printf(TEXT("Ship: hull %d%% at docking | ship repairs %s%s"), Summary.HullPercentAtDocking,
+		*TTMPayoutHelpers::PayoutMoney(Summary.ShipRepairTotal), Summary.bTowed ? TEXT(" | TOWED (no EXEMPLARY)") : TEXT("")));
 
 	OutLines.Add(FString::Printf(TEXT("Fees (%d line(s)):"), Summary.Fees.Num()));
 	for (const FRunCategoryTotal& Total : Summary.CategoryTotals)

@@ -1,7 +1,7 @@
 # Art brief: damage zones and the Hull Status Board (milestone 4F, stage F3)
 
-**For:** pipeline-artist. **From:** art-director, 16 Dec 2026. **Status:** built; reviewed 16 Dec 2026, two fixes before
-import (see "Review" at the end).
+**For:** pipeline-artist. **From:** art-director, 16 Dec 2026. **Status:** built and imported; in-engine review round 2
+on 16 Dec 2026: seven fixes before the F3 PR (see "Review", "F3 round 2" at the end).
 **Spec:** `Docs/ShipFlightDamage_Plan.md` section 3 (visible damage), sections 5-6 (what the repairs will touch), stage
 F3 and "Content needed".
 **Style:** `Docs/ArtStyle.md` ("Damage and repair", "Material and shader rules", "Emissive lamps keep their hue",
@@ -60,7 +60,7 @@ Placement (editor-operator; world, cm, floor z 35). One pivot per bay: every mes
 | CabinStarboard | both | (+200, -1100, 35) | into the ship (-X) | Check_Cart at 1.15 m sits below the panel and beside the porthole: fine |
 | Hold | both | (-200, -700, 35) | into the ship (+X) | Check_Straps (bay -900), the cart (floor) |
 | Hold popped tie-down | cargo only | tie-down L1 (-80, -650, 35) | rail along Y | - |
-| EngineBay | both | aft bulkhead inner face, (+150, -415, 35) | toward the nose (-Y) | the door frame ends at x +105; the rack (passenger level) starts at y -500 |
+| EngineBay | both | aft bulkhead inner face, (+150, -415, 35) | toward the nose (-Y) | the door frame ends at x +105; the rack (passenger level) starts at y -500. Placed here 17 Dec 2026; the `ReadyButton` that sat on this spot moved to the starboard hull wall (+200, -445, 145) yaw -90 |
 | Nose | both | `FD_NoseBulkhead` socket `Glass` | deck axes | the reticle (F7) in the middle 60 cm |
 | Board | both | `FD_NoseBulkhead` socket `HullBoard` | toward the cabin, tilted 15 deg down | - |
 | Hull dial | both | console socket `Slot_HullDial` (replaces the blank plate) | panel frame | - |
@@ -103,8 +103,9 @@ outline), `StationPanel` (light smoke, hiss dust), `DeepSpaceGlass` (the view th
 whoosh lines). Reserved, meaning only: `HiVisYellow` (the junction box latch and fuse tab: "use this"), `GoGreen` /
 `GoGreen_Glow` (lamp: intact), `HazardRed` / `HazardRed_Glow` (lamp: hole or fire, flames, the danger sticker), hazard
 stripe (the hot vent's frame). Lamp and flame glows: `ShuttleOrange_Glow` (lamp: dented or patched; flames),
-`Starlight_Glow` (sparks, flame cores). **No new palette cells.** `ShuttleOrange_Glow` (cell 21) gets a written role in
-ArtStyle with this brief. Not used: Signal Blue (nothing here is an objective), Hi-Vis on anything that is not a handle.
+`Starlight_Glow` (sparks, flame cores). `ShuttleOrange_Glow` (cell 21) gets a written role in ArtStyle with this brief.
+**One new cell (round 2):** `GoGreen_Lamp` (cell 23, `#1DB07A`), the lit Go Green lens on `MI_Palette_Lamp` (`GoGreen_Glow`
+read pale cyan there; see ArtStyle "Emissive lamps keep their hue"). Not used: Signal Blue (nothing here is an objective), Hi-Vis on anything that is not a handle.
 
 Roughness comes with the swatch. Every lit part (`_Glow`) uses **`MI_Palette_Lamp`** (exposure-compensated, see the
 Gotchas on emissive: at the cabin's EV100 -4 plain `MI_Palette` glows clip to white).
@@ -169,7 +170,7 @@ shows one.
 | Mesh | Shape (on the face) | Lit? | Swatch | Means |
 | --- | --- | --- | --- | --- |
 | `_Off` | Circle r 2.2 | no | `Ink` (was `PanelSlate`; changed in review: lit Hazard Red and Panel Slate are the same grey) | Board unpowered, or the dark half of a blink |
-| `_Ok` | Circle r 2.2 | yes | `GoGreen_Glow` | Intact, or Fixed |
+| `_Ok` | Circle r 2.2 | yes | `GoGreen_Lamp` (was `GoGreen_Glow`; changed in round 2: it read pale cyan) | Intact, or Fixed |
 | `_Dent` | Circle r 2.2 with a round bite (r 1.0, centre at 45 deg up-right on the rim) | yes | `ShuttleOrange_Glow` | Dented (and Dented for parts) |
 | `_Patch` | Circle r 2.2 with an `Ink` tape cross (two bars 3.6 x 0.6 at +-45 deg) 2 mm proud | lens yes, cross no | `ShuttleOrange_Glow`, `Ink` | Patched inside: holding, needs the outside rivet |
 | `_Hole` | Up-pointing triangle, side 5.4, corners r 0.4, with an `Ink` "!" (cap 2.4) 2 mm proud | lens yes, mark no | `HazardRed_Glow`, `Ink` | Holed, or Broken (parts) |
@@ -322,7 +323,7 @@ and a `HiVisYellow` pull tab ring (r 1.8) on the outer cap: F5's "reseat the fus
 | Engine bay state | Door | Fuse | Decals | Effects |
 | --- | --- | --- | --- | --- |
 | Intact | shut | seated | - | - |
-| Dented | ajar 20 deg | seated | `SM_Decal_Scorch_Wall` small (scale 0.5) above the box | `NS_Sparks` at `Sparks`, slow |
+| Dented | ajar 30 deg (was 20; round 2) | seated | `SM_Decal_Scorch_Wall` small (scale 0.5) above the box | `NS_Sparks` at `Sparks`, slow |
 | Broken | open 70 deg | popped | scorch full size above the box | `NS_Sparks` fast + `NS_SmokeWisp` at `Smoke` |
 | On fire | as before | as before | + scorch at the vent and `SM_Decal_Scorch_Floor` (shown when the fire goes out) | + `NS_Fire_Small` at the panel's `Fire` |
 | Fixed | shut | seated | scorches stay for the mission (the ship starts the next run repaired) | - |
@@ -383,7 +384,7 @@ capped. If Niagara systems can't be authored headless, editor-operator builds th
 
 | Mesh | Build | Swatch / material |
 | --- | --- | --- |
-| `SM_FX_Spark` | Flat four-ray starburst 3 across (8 tris): the 60s starburst motif and spiky | `Starlight_Glow`, `MI_Palette_Lamp` |
+| `SM_FX_Spark` | Flat four-ray starburst 3 across (8 tris): the 60s starburst motif and spiky. Round 2: plus an `Ink` copy 1.4x, 1 mm behind (16 tris), so it reads on Hull Cream | `Starlight_Glow` + `Ink`, `MI_Palette_Lamp` |
 | `SM_FX_Spark_Orange` | Same | `ShuttleOrange_Glow`, `MI_Palette_Lamp` |
 | `SM_FX_Flame_Red`, `_Orange`, `_Core` | A faceted three-sided spike, 8 base x 30 tall, pivot at the base, slight curl (8-12 tris) | `HazardRed_Glow`, `ShuttleOrange_Glow`, `Starlight_Glow`; `MI_Palette_Lamp` |
 | `SM_FX_Puff` | Icosphere, no subdivision (20 tris), flat-shaded, r 10 | `PanelSlate`, `MI_Palette` (lit) |
@@ -613,3 +614,82 @@ test and the `NS_Hiss` build follow the import straight away.
   Screenshots for art-director: the six wall states from 4 and 6 m, the busy board from the cabin (both frames), a
   live `NS_Hiss` on a cabin wall.
 - **pipeline-artist (only if the screenshots fail):** the dent's bare-slate facets; the riveted panel's rivet tails.
+
+### F3 round 2: in-engine review
+
+**[art-director, 16 Dec 2026]** PIE screenshots at real exposure, `Saved/Screenshots/F3/` (walls at 4 and 6 m and in
+place, board from `PilotEye` and the cabin in both blink frames, `NS_Hiss`, fire, sparks and smoke, hull dial, junction
+box door 0 / 20 / 30 deg), plus editor-operator's lamp readings. **Verdict: fix items 1-7 before the F3 PR; items 8-11
+can wait for a polish pass.** Passing as shot: the board layout and blink, the Dent / Patch / Hole / Fire lamps, the
+Intact, Holed and Taped walls (plain panel, dark star with stars and petals, light hash), the junction box silhouette and
+Hi-Vis latch, the hull dial bands and HULL legend, palette and roughness everywhere.
+
+**Rulings**
+- **Lamp test `_Ok`: fail.** Lit it reads (122-126, 219-221, 208-210): R lifted to 122 and G only 10 over B, a pale cyan,
+  and paler and bluer than its own unlit legend dot beside it (21, 142, 107). The tonemapper lifts Go Green's low channel
+  about 75 levels, against 30-45 for orange and red, so no exposure value fixes Go Green alone, and lowering
+  `MI_Palette_Lamp` would darken the red blink. Fix 1 gives the lit green lens its own cell.
+- **Fire / Hole minus Off in grey: pass.** The rule is lit lens pixels against the off frame: 80 measured (95-104 on the
+  brightest lens pixels in the cabin pair). The 2-4 px spot (46-57) averages in the Ink "!" and flame marks in the lens
+  centre, which are there on purpose. In both colour and grey the 5 m pair reads as a lit triangle against a dead disc.
+  Item 10 makes the Fire lens a little brighter on average; it is not needed to pass.
+- **Junction box ajar 30 deg: accepted.** 20 deg showed only a hairline; 30 deg shows a dark gap with the fuse block in
+  it from the cabin. Brief section 4 updated; pipeline-artist updates the README's "ajar 20" mentions to 30 (code
+  already changed).
+
+**Fix before the F3 PR**
+
+| # | Change | Owner |
+| --- | --- | --- |
+| 1 | **Lit Go Green lamp cell.** Append `('GoGreen_Lamp', '1DB07A', 0.5, 0, 1)` to the end of `SW` as cell 23. Append only, never reorder (every mesh's UVs point at a cell index). `LENS_SW['Ok']` becomes `GoGreen_Lamp` (`SM_HullBoard_Lens_Ok`), and `SM_FlightDeck_AutoCap_On`'s lens becomes `GoGreen_Lamp` as well, so the two green lamps on one deck match. Everything else keeps `GoGreen_Glow`: the fuel port ring, button caps and the belt lamp, which are on `MI_Palette`. The board's legend dot stays unlit `GoGreen`. Rebuild sections 8 and 9, then re-import `--set FlightDeck` (it re-imports the palette textures and the AUTO cap), then `--set DamageZones`. `MI_Palette_Lamp` EmissiveStrength stays 1.0. **Pass:** the lit `_Ok` centre pixel has G highest, R under 120 and B at least 25 under G. If it fails, step the hex to `12A06A` once and report both readings. | pipeline-artist (palette, script); editor-operator re-runs the lamp test |
+| 2 | **Dent reads at 4-6 m.** In `SM_Zone_WallPanel_Dented`, every facet of the inner cone (inside the 3.6-proud shoulder ring at 55% radius, about 31 x 21 cm, a third of the bulge) becomes `PanelSlate` (bare metal), instead of two facets. Both Ink creases go from 0.5 to 1.0 wide and run out to the bulge's edge (56 and 38 cm). Same tris. **Target in grey at 6 m:** a mid-dark faceted patch with a light cream rim, clearly not Intact and clearly not the near-black spiky hole. (This is the fallback agreed in round 1; the condition was met.) | pipeline-artist |
+| 3 | **Hull dial icon.** At 90 cm the 2.5 cm outline ship reads as a crossed wrench. Replace it with one solid Ink dart: the board's fuselage and delta wings filled as a single polygon, nose up, pods and fin dropped, 3.0 tall x 3.4 wide, same place (centre y +3.6 in `dial_face`). The needle crossing the icon at mid-scale is the dial family's layout (speed and fuel do the same): leave it. | pipeline-artist |
+| 4 | **Green glow through the junction box.** Every engine bay shot shows a cyan-white blob clipping at the box's lower right (`jbox_door_*`, `fx_sparks_smoke_*`). By position it is `SM_Hold_Bulkhead`'s baked door-button group: the slate plate 16 x 26 at bulkhead y 1.30, z 1.20, the Hi-Vis cap, and the `GoGreen_Glow` lamp r 2 at z 1.13 on `MI_Palette` 6x (`build_first_playable.py`, the three lines after the header stripes). The working cargo door controls are the `BP_DoorButton` actors on the port side. **editor-operator:** confirm the blob is that group (hide the bulkhead in PIE). **If it is, pipeline-artist** deletes the three parts from `SM_Hold_Bulkhead` (a Hi-Vis button that does nothing breaks the Hi-Vis rule anyway) and re-imports it. Do not move the engine bay panel: no 70 cm slot between the door frame (x 105) and the wall clears x 122-138. If the group turns out to be wired to anything, stop and report. | editor-operator (identify), pipeline-artist (mesh) |
+| 5 | **Sparks read on cream.** Mesh: `SM_FX_Spark` and `SM_FX_Spark_Orange` get an `Ink` backing (the same four-ray starburst at 1.4x, 1 mm behind on -X; Ink has no emissive mask, so it stays dark on `MI_Palette_Lamp`), 8 to 16 tris. White glow on Hull Cream is white on white, the same trap as the hiss lines; camera-facing keeps the glow side toward you. Niagara `NS_Sparks`: mesh scale 1 to **2** (6 cm, 8.4 cm with the Ink rim), mix 70/30 to **50/50** (white 5-8 and orange 5-8 per burst, max 16 + 16), `Flash` scale 4 to **5** (15 cm). Rates and the 32 cap are unchanged. | pipeline-artist (meshes), editor-operator (Niagara) |
+| 6 | **Hiss lines too faint.** `NS_Hiss` `Streaks` and `Streaks_Ink`: mesh scale **(1.2, 2.5, 2.5)** (blades 30 x 3.75 cm), spawn 15 to **24** per s each, speed 300-500 to **200-300**, lifetime 0.15-0.25 to **0.25-0.35** (the 72 cm path still ends at the hole as they die), max 6 to **8** each. `Swirl` unchanged. System max 18. | editor-operator |
+| 7 | **Fire must out-contrast its smoke.** As shot: 3-4 thin flames, almost no red (about 50 red pixels in `fx_fire_live_a`), under a dark smoke column bigger than the fire. `NS_Fire_Small` at the dado vent: attach offset (20, 0, 0) to **(26, 0, 0)** so the r 22 disc and ring sit wholly in front of the wall; check that `Flame_Red` really spawns on its ring. Spawn Orange 6 to **9**, Red 3.6 to **6**, Core 2.4 to **3** per s, caps **12 / 8 / 5**, flame mesh scale **1.5** (12 x 45 cm, 54 cm at the 1.2 peak). `Smoke`: spawn point (0, 0, 50) to **(0, 0, 75)** (above the flame tips), 5 to **4** per s, size curve 1 to 3 becomes **0.8 to 2.0** (r 8 to 20), rise 60 to **80** cm/s, cap 12 to **8**. The engine bay fire gets the same numbers (its offset stays 0). Budget: two fires 66, two leaks 36, sparks 32, wisp 8 = 142, under 150. | editor-operator |
+
+**Can wait (polish pass; do it now only if it costs nothing extra)**
+
+| # | Change | Owner |
+| --- | --- | --- |
+| 8 | **Patched vs Riveted at 6 m** (needed by F6, when Fixed becomes reachable). At 6 m only the tape corner tells them apart. Rivet tails r 1.2 to **1.8** (agreed in round 1), plus a Go Green "done" sticker on the patch plate's lower-left corner: an unlit `GoGreen` disc r 5 (16 segs) with an Ink check mark (Go Green's own meaning and paired shape; it matches the board's green circle). The Ink INSPECTED stamp stays. Budget for `_Riveted` raised to 1,400 tris. | pipeline-artist |
+| 9 | **Hull dial TOW.** It is readable at pilot eye, but it stacks under HULL like one label. Move it beside the empty end (where the fuel dial's E sits, about x -3.5, y -6.0) at cap 2.0 if it fits clear of the red band; otherwise leave it. | pipeline-artist |
+| 10 | **Fire lens mark.** The Ink flame on `SM_HullBoard_Lens_Fire` goes from 2.8 to **2.2** tall, centred 0.3 lower, so more lit lens shows at 5 m. | pipeline-artist |
+| 11 | **Smoke wisp reads as a rock with snow on it** (overlapping slate and light puffs, `fx_sparks_smoke_*`). `NS_SmokeWisp`: size 0.4 to 1.5 becomes **0.3 to 1.0** (r 3 to 10), rise 30 to **45** cm/s, so the puffs climb as a chain rather than a lump. Keep the 70/30 mix and cap 8. It may still cover ENGINE BAY (accepted in round 1). | editor-operator |
+
+**Round 3 screenshots (editor-operator, after fixes 1-7):** the lamp test readings and the board from `PilotEye` (the
+`_Ok` and AUTO lamps next to the legend dot); the Dented wall at 4 and 6 m, colour and grey; the engine bay in Dented
+and Broken from the cabin, with sparks over the cream bulkhead; a live fire at the dado vent from 1.5 m and 4 m; a live
+`NS_Hiss` at 4 m. Also owed from round 1: the windshield states from `PilotEye` in PIE (cracked, shattered, patched,
+junk).
+
+### F3 round 3
+
+**[art-director, 16 Dec 2026]** PIE shots `Saved/Shots/F3/round3/` (colour and `_grey`) plus editor-operator's lamp
+readings. **Verdict: F3 ships after one quick fix (R3-1).** No art-director re-review needed: editor-operator's pass
+reading closes it.
+
+| Round 2 item | Ruling |
+| --- | --- |
+| 1 `GoGreen_Lamp` | **Pass.** `_Ok` lit (80-91, 210-218, 164-174), AUTO (78, 216, 169): G highest, R under 120, B about 45 under G. Both read green and brighter than the unlit legend dot (22, 147, 111); `_Ok` and AUTO match |
+| 2 Dented wall | **Pass.** At 6 m in grey: a mid-dark faceted patch, light cream rim, creases to the edge; clearly not Intact, clearly not the near-black spiky hole |
+| 3 Dial dart | **Pass.** One solid dart at 90 cm; no wrench read |
+| 4 Junction box glow | **Pass** for the box (the blob was the ReadyButton, now moved). The moved cap is R3-1 |
+| 5 Sparks | **Pass.** Ink-backed stars read on the slate panel and the black box mouth, colour and grey; 50/50 mix shows |
+| 6 Hiss | **Pass.** Ink streaks read on cream at 4 m, Starlight ones on the hole |
+| 7 Fire | **Pass.** Big orange / red / white spikes in front of the vent; smoke starts above the flame tips and no longer hides the fire. In grey the flames are the lightest shape on the slate dado |
+| 11 Wisp | **Pass.** It climbs as a chain; latch and fuse clear (covers ENGINE BAY, accepted round 1) |
+| Windshield (owed) | **Pass.** Cracked, shattered, patched and junk all read from `PilotEye`; middle pane clear in cracked / shattered / patched |
+
+**Fix before the F3 PR**
+
+| # | Change | Owner |
+| --- | --- | --- |
+| R3-1 | **ReadyButton cap: Go Green lamp.** It is the brightest thing in every engine bay frame, cyan-white with a halo on the cream wall, and in grey it out-shines the sparks (`eb_Dented_sparks_b_grey`). Green there means "go", so it follows the lamp rule. Mesh `SM_Ctrl_Button_Cap_Green` (`build_first_playable.py` line 763): its swatch `GoGreen_Glow` to **`GoGreen_Lamp`** (cell 23). Material slot 0 of that mesh to **`MI_Palette_Lamp`** in `import_to_unreal.py` (as for `SM_FlightDeck_AutoCap_On`). Both together: the cell alone on `MI_Palette` 6x still clips. The mesh is shared (`ALaunchReadyButton`, `APreflightCheckButton` signed cap, the arrival button), and every lit green cap should match. Rebuild, re-import that mesh. **Pass:** lit cap centre pixel G highest, R under 120, B at least 25 under G, no halo on the wall. | pipeline-artist (cell, material slot); editor-operator (re-import, one reading) |
+
+**Can wait (polish pass):** round 2 items 8, 9, 10 unchanged, plus:
+
+| # | Change | Owner |
+| --- | --- | --- |
+| 12 | **Fire smoke at 4 m reads as a stacked rock column** taller than the fire (`fire_live_4m`). `NS_Fire_Small` `Smoke`: give it the wisp's 70/30 slate / light mix and fade the size back down over the last third of life (2.0 to 1.2), so it thins as it rises. Same caps | editor-operator |

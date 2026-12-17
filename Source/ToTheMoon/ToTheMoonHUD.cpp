@@ -13,6 +13,7 @@
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Flight/ShipNavComponent.h"
+#include "Damage/ShipDamageComponent.h"
 #include "Flight/PilotSeat.h"
 #include "ToTheMoonPlayerController.h"
 #include "Engine/Canvas.h"
@@ -287,6 +288,17 @@ void AToTheMoonHUD::DrawHUD()
 	{
 		DrawText(NavLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
 		DrawText(NavLine, NavColor, X, NextY, Font);
+		NextY += 24.0f;
+	}
+
+	// "Hull 87% | Nose dent | CabinPort open hole +FIRE | bill frozen: 725 | TOWED" while anything is damaged (F3; red
+	// with a fire or TOWED, amber with a hole)
+	FLinearColor DamageColor = FLinearColor::White;
+	const FString DamageLine = UShipDamageComponent::BuildDamageLine(this, DamageColor);
+	if (!DamageLine.IsEmpty())
+	{
+		DrawText(DamageLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(DamageLine, DamageColor, X, NextY, Font);
 		NextY += 24.0f;
 	}
 

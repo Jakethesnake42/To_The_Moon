@@ -6,6 +6,7 @@
 #include "Flight/PilotSeat.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
+#include "Damage/ShipDamageComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -100,6 +101,7 @@ AFlightDeckConsole::AFlightDeckConsole()
 	FuelDialFace = MakePart(TEXT("FuelDialFace"), ConsoleMesh, ConsoleSocketDialFuel, false);
 	FuelNeedle = MakePart(TEXT("FuelNeedle"), FuelDialFace, ConsoleSocketNeedle, false);
 	HullSlotPlate = MakePart(TEXT("HullSlotPlate"), ConsoleMesh, ConsoleSocketSlotHull, false);
+	HullNeedle = MakePart(TEXT("HullNeedle"), HullSlotPlate, ConsoleSocketNeedle, false);
 	RadarSlotPlate = MakePart(TEXT("RadarSlotPlate"), ConsoleMesh, ConsoleSocketSlotRadar, false);
 
 	auto Kit = [](const TCHAR* Name) { return TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(Name)); };
@@ -117,6 +119,7 @@ AFlightDeckConsole::AFlightDeckConsole()
 	FuelDialFaceMeshAsset = Kit(TEXT("SM_FlightDeck_DialFace_Fuel"));
 	NeedleMeshAsset = Kit(TEXT("SM_FlightDeck_DialNeedle"));
 	BlankPlateMeshAsset = Kit(TEXT("SM_FlightDeck_BlankPlate"));
+	HullDialFaceMeshAsset = Kit(TEXT("SM_FlightDeck_DialFace_Hull"));
 }
 
 void AFlightDeckConsole::OnConstruction(const FTransform& Transform)
@@ -189,6 +192,7 @@ void AFlightDeckConsole::GatherParts(TArray<FDeckPart>& OutParts) const
 	Add(FuelDialFace, ConsoleMesh, ConsoleSocketDialFuel, ConsoleFallback(ConsoleSocketDialFuel), One);
 	Add(FuelNeedle, FuelDialFace, ConsoleSocketNeedle, FTransform(FVector(0.0f, 0.0f, 5.0f)), One);
 	Add(HullSlotPlate, ConsoleMesh, ConsoleSocketSlotHull, ConsoleFallback(ConsoleSocketSlotHull), One);
+	Add(HullNeedle, HullSlotPlate, ConsoleSocketNeedle, FTransform(FVector(0.0f, 0.0f, 5.0f)), One);
 	Add(RadarSlotPlate, ConsoleMesh, ConsoleSocketSlotRadar, ConsoleFallback(ConsoleSocketSlotRadar), RadarPlateScale);
 }
 
@@ -208,7 +212,11 @@ void AFlightDeckConsole::PlaceParts()
 	ApplyMesh(SpeedNeedle, NeedleMeshAsset);
 	ApplyMesh(FuelDialFace, FuelDialFaceMeshAsset);
 	ApplyMesh(FuelNeedle, NeedleMeshAsset);
-	ApplyMesh(HullSlotPlate, BlankPlateMeshAsset);
+	// F3: the hull dial replaces the blank plate in its slot; until the face is imported the plate stays, needle hidden
+	const bool bHullDial = LoadMeshIfPresent(HullDialFaceMeshAsset) != nullptr;
+	ApplyMesh(HullSlotPlate, bHullDial ? HullDialFaceMeshAsset : BlankPlateMeshAsset);
+	ApplyMesh(HullNeedle, NeedleMeshAsset);
+	HullNeedle->SetVisibility(bHullDial);
 	ApplyMesh(RadarSlotPlate, BlankPlateMeshAsset);
 
 	LoadedLampOff = LoadMeshIfPresent(OffCourseLampOffMeshAsset);
@@ -262,12 +270,14 @@ void AFlightDeckConsole::PlaceParts()
 	ThrottleLeverRest = ThrottleLever->GetRelativeRotation();
 	SpeedNeedleRest = SpeedNeedle->GetRelativeRotation();
 	FuelNeedleRest = FuelNeedle->GetRelativeRotation();
+	HullNeedleRest = HullNeedle->GetRelativeRotation();
 	CourseBallRest = CourseBall->GetRelativeRotation();
 
 	// Editor and before the first nav frame: idle lever, empty speed, full fuel
 	ThrottleLever->SetRelativeRotation((ThrottleLeverRest.Quaternion() * FRotator(ThrottleIdlePitchDeg, 0.0f, 0.0f).Quaternion()).Rotator());
 	SpeedNeedle->SetRelativeRotation((SpeedNeedleRest.Quaternion() * FRotator(0.0f, NeedleEmptyYawDeg, 0.0f).Quaternion()).Rotator());
 	FuelNeedle->SetRelativeRotation((FuelNeedleRest.Quaternion() * FRotator(0.0f, NeedleFullYawDeg, 0.0f).Quaternion()).Rotator());
+	HullNeedle->SetRelativeRotation((HullNeedleRest.Quaternion() * FRotator(0.0f, NeedleFullYawDeg, 0.0f).Quaternion()).Rotator());
 }
 
 void AFlightDeckConsole::SetLamp(bool bLit)
@@ -346,6 +356,12 @@ void AFlightDeckConsole::AnimateFromNav(float DeltaSeconds)
 	ShownFuelValue = FMath::Lerp(ShownFuelValue, FuelValue, Ease);
 	SpeedNeedle->SetRelativeRotation((SpeedNeedleRest.Quaternion() * FRotator(0.0f, FMath::Lerp(NeedleEmptyYawDeg, NeedleFullYawDeg, ShownSpeedValue), 0.0f).Quaternion()).Rotator());
 	FuelNeedle->SetRelativeRotation((FuelNeedleRest.Quaternion() * FRotator(0.0f, FMath::Lerp(NeedleEmptyYawDeg, NeedleFullYawDeg, ShownFuelValue), 0.0f).Quaternion()).Rotator());
+
+	// Hull dial (F3): the replicated hull integrity, same sweep as fuel (1 = full at 4:30, 0 = TOW at 7:30)
+	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
+	const float HullValue = Damage ? Damage->GetHullIntegrity01() : 1.0f;
+	ShownHullValue = FMath::Lerp(ShownHullValue, HullValue, Ease);
+	HullNeedle->SetRelativeRotation((HullNeedleRest.Quaternion() * FRotator(0.0f, FMath::Lerp(NeedleEmptyYawDeg, NeedleFullYawDeg, ShownHullValue), 0.0f).Quaternion()).Rotator());
 
 	// OFF COURSE: flashes in flight while in the lane wall or near it ("the course ball scolds you")
 	const bool bOffCourse = Nav->GetNavMode() == EShipNavMode::Flight

@@ -191,7 +191,8 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
   API notes and playtest checklist").* Nav accelerations and bank through `ShipMotionBridge` into crates, cart, passengers and
   players; gravity tilt; scripted full roll prototype. Test: a hard left turn slides an unstrapped crate and not a
   strapped one on both screens. [physics-netcode]
-- **F3. Damage zones and the Hull Status Board.** Zone states, mesh and decal swaps inside and out, the board, the
+- **F3. Damage zones and the Hull Status Board.** *Status: code built and reviewed by reading, not yet compiled or PIE
+  tested (see "F3 status and playtest checklist").* Zone states, mesh and decal swaps inside and out, the board, the
   hull dial, the Payout repair bill, the tow rule. Debug `ShipDamage <Zone> <State>`. Test: damage each zone on the
   server, both clients see the same board and walls. [gameplay-coder; pipeline-artist damaged panel variants;
   economy-designer repair prices and tow fee]
@@ -285,6 +286,53 @@ does not read it yet.
 `NavInput <pitch> <yaw> <roll> [throttle] | off` (holds the yoke on the server). HUD line `Nav Flight AUTO on schedule
 | pilot: ... | 120 m/s thr 50% | lane R 0 U 0 m | P 0 Y 0 R 0 | fuel 64% | arrive 0:31 (3.7 km)`, amber when
 drifting or in the lane wall. Log category `LogShipNav` (`[Nav]`, `[Exterior]`).
+
+## F3 API (gameplay-coder, 16 Dec 2026)
+
+Damage zones are built (code in `Source/ToTheMoon/Damage/`). F4 hazards, F5/F6 repairs and F7 flying talk to them only
+through this API.
+
+**Where it lives:** `UShipDamageComponent` on `AToTheMoonGameState` (`UShipDamageComponent::Get(WorldContext)` or
+`GameState->GetShipDamage()`). Replicated: one `FShipZoneNetState` per zone (`State`, `bOnFire`, `bScorched`,
+`WorstState`, `JunkMask`, `HitSerial`) and one `FShipDamageStatus` (`Hull`, `HullMax`, `bTowed`, `bBillFrozen`,
+`FrozenBill`, `HullAtFreeze`). Zones: `EShipDamageZone` Nose, CabinPort, CabinStarboard, CargoHold, EngineBay,
+ThrusterLeft, ThrusterRight, Antenna (the art's Hold / ThrusterPort / ThrusterStarboard). States: `EShipZoneState`
+Intact, Dented, Patched (hull zones only), Holed (Broken for parts), Fixed. Numbers: `FShipDamageTuning DamageTuning`
+on the mission template (defaults = `Data/Milestone4F_Damage.csv`).
+
+**Server:**
+- `EShipZoneState ApplyHit(Zone, EShipHitSeverity Light|Heavy, FName Source)`: Light: Intact/Fixed to Dented, Dented
+  or Patched to Holed (a patch pops), Holed stays. Heavy: Holed. Any hit that leaves a cabin or the engine bay Holed and
+  not burning rolls `FireChance` (engine 0.5, cabin 0.2). Every burning zone hits one random neighbour (Light) every
+  `FireSpreadSeconds` (20).
+- `bool SetZoneState(Zone, State, Source)` (F5 Patched, F6 Fixed; refuses Patched on parts), `bool SetZoneOnFire(Zone,
+  bOnFire, Source)` (F5 extinguisher; only cabins and engine bay burn), `SetNoseJunk(Mask, Source)` /
+  `ClearNoseJunkPiece(Bit, Source)` (F4 junk, F6 scrape; `ShipDamage::JunkTray|JunkTape|JunkFoil`), `RepairAll` (debug).
+- Hull = HullMax - the sum of every zone's `HullLoss` (+ `OnFire` while burning). Hull 0 while the mission runs and the
+  bill is open: TOWED (latched until the next MissionStart), a [Ship] line to everyone.
+- The bill freezes when the nav mode is Docked in Arrival or later (or at Payout via `FreezeBillIfOpen`): "Ship
+  repairs" ledger lines (`EMissionFeeCategory::ShipRepairs`), one per damaged zone, "Depot fire crew: <zone>" 300 per
+  burning zone, or the single "Recovery tug: tow and yard repairs" 4,500 when TOWED. The depot crew then puts out every
+  fire. Later damage or repairs never change the bill. MissionStart resets every zone (the ship starts repaired).
+
+**Any side:** `GetZoneState(Zone)`, `GetHullIntegrity()` / `GetHullIntegrity01()`, `IsTowed()`, `IsBillFrozen()`,
+`IsAnyZoneOnFire()`, F5 stub `IsZoneLeakingAir(Zone)` / `GetLeakingZones(Out)` (nose, cabins, hold while Holed; nothing
+reads it yet), events `OnZoneChanged(Zone)`, `OnHullChanged(Hull)`, `OnShipTowed()` (fire on every machine).
+`AShipDamageZoneActor::FindZoneActor(World, Zone)->GetHoleWorldTransform()` gives the hole point (F4 hit position, F5
+draft and patch plate; the engine bay's is the junction box `Sparks` socket).
+
+**Visuals (cosmetic, every machine, not replicated, read the struct each frame):** `AShipWallZoneActor` (CabinPort,
+CabinStarboard, CargoHold), `AShipEngineBayZoneActor`, `AShipNoseZoneActor`, `AHullStatusBoard`; the console's hull
+dial (`AFlightDeckConsole::HullNeedle`); the pilot panel line "hull N%"; the debug HUD line "Hull 87% | ...". Niagara
+systems are optional by name under `/Game/Art/FirstPlayable/FX` (`NS_Hiss`, `NS_Fire_Small`, `NS_Sparks` with user
+float `Rate`, `NS_SmokeWisp`, `NS_HitBurst`).
+
+**Payout:** `FRunSummary` gains `bTowed`, `HullPercentAtDocking`, `ShipRepairTotal`; TOWED is never EXEMPLARY; the
+results card adds a HULL row and a red TOWED stamp.
+
+**Debug (not in Shipping):** `ShipDamage <Zone> <Intact|Dented|Patched|Holed|Broken|Fixed|Fire|NoFire|Junk
+[tray|tape|foil]|NoJunk>`, `ShipHit <Zone> [heavy]`, `ShipRepairAll`, `ShipDamageStatus [server]`. Log category
+`LogShipDamage` (`[Damage]`).
 
 ## F1 status and playtest checklist (reviewer-qa, 16 Dec 2026)
 
@@ -446,6 +494,77 @@ includes `ShipNavTypes.h`, new enum value `Sway`, new saved-move fields): close 
   nothing spins up, frame time is steady (the body cap is `MaxPushedBodies`).
 - [ ] Press AUTO on and off quickly while banked: no kick spam (cooldown 1.5 s), no log flood.
 
+## F3 status and playtest checklist (reviewer-qa, 16 Dec 2026)
+
+Status: **F3 code is written (damage component on the game state, zone actors, Hull Status Board, hull dial, repair
+bill, tow, results card), reviewed by reading only. Not compiled, not placed in a level, not PIE tested.** Mechanics
+are in `Docs/Mechanics.md` ("Ship damage zones, Hull Status Board and repair bill (milestone 4F, stage F3)"). Before
+testing: close the editor, do a full Editor build (header changes in `MissionTemplate.h`, `MissionTypes.h`,
+`PayoutTypes.h`, `ToTheMoonGameState.h`, `ToTheMoonPlayerController.h`, new `Niagara` module in `ToTheMoon.Build.cs`),
+then place one `AShipWallZoneActor` per cabin and the hold (set `Zone`), `AShipEngineBayZoneActor`,
+`AShipNoseZoneActor` and `AHullStatusBoard` (with their mount actor and socket), and check the hull dial on the
+console. First fix: add `#include "Engine/CollisionProfile.h"` to `HullStatusBoard.cpp` and `ShipZoneActors.cpp`.
+
+**Solo (host only, `Lvl_CargoRun`):**
+- [ ] `ShipDamageStatus`: eight zones Intact, hull 100/100, bill open, towed no.
+- [ ] `ShipDamage CabinPort Dented`, then `Holed`, `Patched`, `Fixed`, `Intact`: the wall, the board lamp (amber, red
+  blinking, blue, green) and the console needle follow each one; the draught effect shows only while Holed.
+- [ ] Same for `Nose` (crack, shatter and hiss, patch), `EngineBay` (door ajar then open, fuse pops, sparks, smoke,
+  scorch stays after `Intact`), `CargoHold`, `ThrusterLeft` (`Patched` is refused with a message), `Antenna`.
+- [ ] `ShipDamage EngineBay Fire` and `CabinStarboard Fire`: flames, orange blinking lamp, hull drops 8 and 6 more; a
+  fire in the nose or hold is refused. `NoFire`: floor scorch appears, wall scorch stays.
+- [ ] `ShipHit Nose` twice: dent then hole, one burst each. `ShipHit EngineBay heavy` several times: about half start a
+  fire (look at the `[Damage]` roll lines).
+- [ ] Leave a fire alone for 60 s: it hits a neighbour about every 20 s (`ShipDamageStatus` shows "spreads in").
+- [ ] Hull maths: hole every zone one by one; the dial reaches 0 exactly when all eight are Holed (D3). At 0 a
+  `[Ship] Hull at zero!` line appears for everyone and the HUD/pilot panel say TOWED. `ShipRepairAll` clears it
+  (debug only), fixing the zones one by one does not.
+- [ ] Run a whole cargo mission with a dented nose, a holed cabin port, a patched hold and a bent antenna: the bill
+  freezes as the docking clamps lock (`[Damage] Repair bill frozen` in the log, HUD "bill frozen: N"), Payout shows a
+  "Ship repairs" group with one line per zone, the HULL row and the right net. Expected for that set: 100 + 450 + 150
+  + 50 = 750.
+- [ ] Same run with a fire left burning at the clamps: a "Depot fire crew: <zone>" 300 line, and the fire is out after.
+- [ ] Same run TOWED (hole every zone before docking): one "Recovery tug" 4,500 line only, red TOWED stamp, no
+  EXEMPLARY, run still reaches Payout and Complete.
+- [ ] After the clamps lock, `ShipRepairAll` and `ShipDamage Nose Holed`: the bill and Payout lines do not change.
+- [ ] `MissionStart` mid-flight with damage and fire: every zone intact, no fire, bill open, not towed, hull 100, no
+  burst replays.
+
+**2 players (host + client):**
+- [ ] Every command above run on the host: the client sees the same walls, board, needle and HUD within a ping.
+- [ ] Run `ShipDamage` as the client: it works (debug build only) and both screens agree. `ShipDamageStatus` on the
+  client and `ShipDamageStatus server` agree line for line.
+- [ ] A hit burst plays once on both screens, not twice, and not at all for a client who joins after it.
+- [ ] Client joins late (after damage, a fire and a tow): same board, scorch marks and TOWED stamp, no burst, no
+  "hull at zero" replay, a correct Payout card.
+- [ ] Payout card on the client shows the same HULL row, group and TOWED stamp as the host.
+
+**With lag (200 ms, 5 % loss, `Net PktLag=200 PktLoss=5`):**
+- [ ] Spam `ShipHit` on different zones from the host: each zone ends in the same state on the client; the board never
+  shows a state the server does not have after 2 s.
+- [ ] Hit the same zone twice in under 100 ms: at most one burst per replicated change, never an endless stream.
+- [ ] Fire and zone changes in the same second as the docking clamps: the bill matches the server's log.
+
+**Try to break it:**
+- [ ] `ShipDamage` with junk input (`ShipDamage`, `ShipDamage Nowhere Holed`, `ShipDamage Nose Banana`, a 500
+  character line): a usage message, no crash.
+- [ ] Disconnect the client right after a hit and during a fire; rejoin: same state, no stuck effects.
+- [ ] Hit all eight zones in one frame (several commands): hull never below 0, TOWED once, one tug message.
+- [ ] Hole the hull to 0 before the clamps, then `ShipRepairAll`, then dock: the log and Payout say what the latch
+  rule does (the debug command clears TOWED while the bill is open; real repairs must not).
+- [ ] `MissionJump Payout` straight from Boarding with damage: the bill freezes at Payout, the lines are in the
+  ledger before the card is built, once only.
+- [ ] `MissionNext` through Arrival while a fire burns: bill frozen once, fire out, no second freeze at Payout.
+- [ ] Restart the mission at the instant of the docking clamps and during Payout: no old bill carries over.
+- [ ] Throw a crate and a cup at the hull board and at the popped tie-down (`bUsePoppedTieDown` on): they bounce, the
+  board does not move, a crate sitting where the tie-down pops does not shoot out.
+- [ ] Packaged build: the five FX systems and all `SM_Zone_*` meshes load (nothing pink or missing); a Shipping build
+  has no `ShipDamage` commands.
+
+**Findings from the review (not fixed, see the review report):** missing `Engine/CollisionProfile.h` include in two
+.cpp files; the popped tie-down collision can appear inside a crate; the debug RPC has no host-only check; with no nav
+component the bill freezes only at Payout (fires keep spreading through unload and shore leave).
+
 ## Content needed (art-director brief first)
 
 - Flight deck: yoke, throttle quadrant, AUTO button, course ball, Hull Status Board (light-up ship outline),
@@ -487,6 +606,16 @@ later with the rock-blaster. The flight deck gets a new low console and a nose w
   outside (~15 s, an F6 job); fire: a holed engine bay catches fire 50% of the time, a cabin hole 20%, and a fire
   spreads to a neighbouring zone every 20 s; F7 adds a 150 late-arrival fee after 20 s behind the AUTO schedule;
   the sim thresholds economy-designer loosened are accepted.
+- F3 test calls:
+  - **Fire and repair are separate jobs.** A fire is its own state, and repairing the wall under it does not put it out.
+    - F5's patch tools refuse a zone that is still burning, so the crew must put the fire out first.
+    - The debug `ShipDamage <Zone> Intact` leaves a fire burning, which is consistent with this.
+  - **The ready button moved** to the starboard hull wall at (200,-445,145) in both levels, so that the engine bay junction box keeps the brief's spot.
+    - Its glowing cap was the cyan-white glow seen through the junction box.
+  - **The cabin fire now sits 26 cm out from the dado vent,** so its back flames clear the wall.
+  - **A lit "Ok" lamp uses its own palette cell, GoGreen_Lamp** (cell 23). The plain GoGreen cell reads cyan once lit.
+    - The green button caps use it too: ready, preflight and arrival.
+    - The arrival button in direct depot sun reads mint (137,237,205). That is accepted, because the lamp test is meant for cabin light.
 - F2 test calls: bags slide off the luggage rack in a hard bank (0.42 g); that is intended chaos. A rack lip or
   cargo net can be a later ship upgrade (milestone 5). A throttle chop alone no longer kicks (fore/aft threshold
   450); running out of fuel coasts the ship gently down to 40 m/s.

@@ -110,9 +110,14 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
 	TObjectPtr<UStaticMeshComponent> FuelNeedle;
 
-	/** "INSTRUMENT ON ORDER" plates in the F3 hull dial and F4 radar slots. */
+	/** The hull dial's face in the Slot_HullDial slot (F3: SM_FlightDeck_DialFace_Hull; the blank "INSTRUMENT ON ORDER"
+	 *  plate while that mesh is missing). The F4 radar slot keeps its plate. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
 	TObjectPtr<UStaticMeshComponent> HullSlotPlate;
+
+	/** F3: hull integrity (UShipDamageComponent), 1 = intact at 4:30, 0 = TOW at 7:30. Hidden on the blank plate. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
+	TObjectPtr<UStaticMeshComponent> HullNeedle;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Dials")
 	TObjectPtr<UStaticMeshComponent> RadarSlotPlate;
@@ -168,6 +173,10 @@ protected:
 
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
 	TSoftObjectPtr<UStaticMesh> BlankPlateMeshAsset;
+
+	/** F3: the hull dial face on Slot_HullDial (replaces the blank plate there once imported). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> HullDialFaceMeshAsset;
 
 	/** The radar slot is a little bigger: the blank plate is scaled this much there (README: 1.1, 1.1, 1.0). */
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
@@ -261,9 +270,11 @@ private:
 	FRotator ThrottleLeverRest = FRotator::ZeroRotator;
 	FRotator SpeedNeedleRest = FRotator::ZeroRotator;
 	FRotator FuelNeedleRest = FRotator::ZeroRotator;
+	FRotator HullNeedleRest = FRotator::ZeroRotator;
 	FRotator CourseBallRest = FRotator::ZeroRotator;
 	float ShownSpeedValue = 0.0f;
 	float ShownFuelValue = 1.0f;
+	float ShownHullValue = 1.0f;
 	bool bLampLit = false;
 	bool bLampMeshSet = false;
 };
