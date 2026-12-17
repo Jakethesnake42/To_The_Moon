@@ -1,7 +1,7 @@
 # EVA Plan (milestone 4F, stage F6: the airlock and outside repairs)
 
 **Status (17 Dec 2026): F6a (airlock, suit, tether, rails, floating) is written in C++ and reviewed by reading, not yet placed or
-PIE tested (see "Review and playtest checklist F6a" at the end). F6b and F6c: spec only, nothing built.** Owner: game-designer. Build spec for stage F6 of
+PIE tested (see "Review and playtest checklist F6a" at the end). F6b (outside jobs) is built and passed most of the editor-operator's 2-player test, fixes in 6931b85, retest running (see "Playtest checklist F6b"). F6c: spec only, nothing built.** Owner: game-designer. Build spec for stage F6 of
 `Docs/ShipFlightDamage_Plan.md` (section 6, "Outside repairs (EVA)"), which stays the summary; this doc is the detail
 the coders build from. Numbers marked PLACEHOLDER are starting values for playtest; money numbers belong to
 economy-designer (`Docs/Economy.md`, "Ship damage"). Every design call here was made by Claude while Jake was away and is
@@ -685,6 +685,55 @@ The rule is the same as F6a, with one twist:
   the grab that pulls an unbolted dish out is never caught by it.
 - `OuterUseExtent` zero (the new default) means the zone's default half size: hull 30x60x60, nose 30x125x60 (the junk
   tray), thrusters 60x110x110 (start the pry from the edge-drop rail), antenna 40x60x60. The 1.5 m job reach still applies.
+
+## Playtest checklist F6b (reviewer-qa, 17 Dec 2026, reading only)
+
+Code reviewed at 6931b85, nothing compiled or run by the reviewer. Mechanics are in `Docs/Mechanics.md` ("EVA: the outside
+repair jobs"). Use the debug damage commands to set up each job (`ShipDamage <Zone> <State>`), fly in Flight, cycle out.
+Numbers to watch are all PLACEHOLDER: 5 hits, 4 rivets, 3 strokes, 3 s pry, 3 and 2 bolts.
+
+**Solo (host only)**
+- [ ] Take the mallet from the tool board while suited: the belt clips it (the cord shows). `ShipDamage CabinPort Dented`,
+  go out, 5 hits 0.6 s apart: the panel flattens a step each hit, Fixed on the Hull Status Board, Gibby's line.
+- [ ] `ShipDamage CabinPort Patched`: bring a plate, hold it flat on the patch (it glides on), keep holding 2 s (clamps), then
+  4 rivets with the rivet gun. Let go of the plate before the 2 s: it slides off and drifts. Fixed, plate used up.
+- [ ] `ShipDamage CabinPort Holed`: the plate is blown off and drifts, with the "won't seat against the draft" line.
+  Patch it inside (F5), then the plate seats.
+- [ ] `NavJunk tray`, `tape`, `foil`: scrape each (hold Use and sweep the view, 3 strokes); each peels and tumbles; the last
+  one gives the "windshield clear" line. A poke without a sweep does nothing.
+- [ ] `ShipDamage ThrusterLeft Broken`: pry (brace with Left Ctrl or hold a rail, pull the view down), the pod creaks straight,
+  then 3 bolts. `ShipDamage Antenna Broken`: the dish hangs on its cable; grab it, push it into the socket, 2 bolts.
+- [ ] Wrong tool, too far, no plate, flat rivet battery: each shows a clear refusal. Rivet 12 times: the 13th says the battery is flat.
+- [ ] Drop the mallet outside: it dangles on its cord and bonks the hull; grab it again. Let go of a plate outside: it drifts
+  and is gone after 3 s ("Lost overboard: hull plate 100" on the results).
+- [ ] Hang tools back on the board: they unclip. Come in through the rear door with a tool trailing: it is brought in.
+- [ ] Dock with a job half done: nothing more can be fixed ("Docked: the yard has it now") and the bill is what the board showed.
+
+**Two players (host and client; do the client outside, then swap)**
+- [ ] The client does every solo job above; both screens agree on counts, the plate, the dish, the junk and the board.
+- [ ] Both outside on one rivet job: the second holds the plate, the first rivets at once (no 2 s wait). Both on the pry: about 2 times as fast.
+- [ ] Client grabs a dropped lanyard tool, the dish and the host's seated plate, including when the tool hangs in front of a
+  dented panel or a bent pod. (Review flag: a remote client's grab may be refused while a job point is lit.)
+- [ ] The pilot flies hard while the client rivets or pries: the client is thrown off the rail or hull, the plate is knocked off, nothing sticks.
+- [ ] A rock hits the zone the client is working on: progress resets, a seated plate is knocked off.
+- [ ] Join a second client after some jobs are done: it sees Fixed zones, the right plate and dish, and hears no replay of old clangs or Gibby lines (review flag).
+
+**With lag (200 ms, 2 percent loss on the client)**
+- [ ] Client mallet at full speed: clang plays at once, the server counts only the paced hits, the count never runs ahead for long.
+- [ ] Client rivets, scrapes and bolts: one sound per step, not two; the count on the HUD matches the server.
+- [ ] Client holds the plate onto a patch and lets go at the moment the clamps bite: it either holds or drifts, never both.
+- [ ] Client pries while the host watches: the pod bend and creak match within a moment.
+
+**Try to break it**
+- [ ] Throw tools and plates out of the open door. A clipped tool should stay on its cord; an unclipped one, a plate or a
+  tool taken out by an unsuited player is lost and billed once.
+- [ ] Disconnect the client while they hold a plate on a patch, while prying, and while the dish is in the socket unbolted. Rejoin and look at the zone, the plate and the dish.
+- [ ] Two players use the same job point at the same instant (both hit the last mallet hit, both place the last rivet): Fixed once, one PA line, one fee change.
+- [ ] Hit the zone with `ShipDamage` while a plate is seated, while you pry, and in the middle of a scrape stroke.
+- [ ] Try each job from inside the cabin and the cockpit against a wall or window (review flag: no "outside only" check).
+- [ ] Start a new mission (debug) with a plate seated, a tool clipped and the dish out: everything returns to its hook, rack and mast, and the zones are clean.
+- [ ] Take a tool out unsuited (turn the suit off at the locker, carry it out the open door): it is lost, billed once.
+- [ ] Spam Grab and Use on the dish and a plate at once; spam CYCLE while tools dangle outside.
 
 ## Open questions for Jake
 
