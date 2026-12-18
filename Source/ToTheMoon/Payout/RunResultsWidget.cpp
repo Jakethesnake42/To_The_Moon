@@ -42,7 +42,7 @@ namespace TTMResultsStyle
 	FLinearColor ResultsTile()		{ return ResultsHex(TEXT("EADDC0")); }	// a shade under the cream, for tally tiles
 
 	constexpr float ResultsPaperWidth = 1080.0f;
-	constexpr float ResultsPaperHeight = 780.0f;
+	constexpr float ResultsPaperHeight = 640.0f;	// fits the summary page; the full statement scrolls
 	constexpr float ResultsMeterWidth = 460.0f;
 	constexpr float ResultsThunkSeconds = 0.12f;
 	constexpr float ResultsContinueCooldownSeconds = 2.0f;
