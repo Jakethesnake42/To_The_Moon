@@ -661,6 +661,7 @@ FText UMissionDirectorComponent::GetFeeCategoryDisplayName(EMissionFeeCategory F
 	case EMissionFeeCategory::Bonuses:		return LOCTEXT("FeeCatBonuses", "Bonuses");
 	case EMissionFeeCategory::Passengers:	return LOCTEXT("FeeCatPassengers", "Passengers");
 	case EMissionFeeCategory::ShipRepairs:	return LOCTEXT("FeeCatShipRepairs", "Ship repairs");
+	case EMissionFeeCategory::AirlockRecovery:	return LOCTEXT("FeeCatAirlockRecovery", "Airlock and recovery");
 	default:								return LOCTEXT("FeeCatOther", "Other");
 	}
 }

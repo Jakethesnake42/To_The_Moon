@@ -8,6 +8,7 @@
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaTetherReel.h"
+#include "EVA/OutsideStateComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
@@ -295,6 +296,11 @@ bool TTMEvaDebug::RunServerCommand(APlayerController* PC, const FString& Command
 			if (TTMEvaPhysicsBridge::ShakeOff(*It, Side * Push))
 			{
 				++Count;
+				// F6c: unclipped = the cause becomes Event (a clipped one just swings)
+				if (UOutsideStateComponent* Outside = UOutsideStateComponent::Get(*It))
+				{
+					Outside->NotifyShakenOff(Side * Push);
+				}
 			}
 		}
 		OutLines.Add(FString::Printf(TEXT("shook %d spacewalker(s) off at %.0f cm/s%s."), Count, Push,
@@ -304,7 +310,87 @@ bool TTMEvaDebug::RunServerCommand(APlayerController* PC, const FString& Command
 
 	if (Command == TEXT("Unclip"))
 	{
-		OutLines.Add(TTMEvaPhysicsBridge::Unclip(Character, TEXT("EvaUnclip")) ? TEXT("unclipped.") : TEXT("not clipped."));
+		// F6c: the same as the own-D-ring hold (adrift, cause Self, once outside)
+		if (!TTMEvaPhysicsBridge::IsClipped(Character))
+		{
+			OutLines.Add(TEXT("not clipped."));
+			return true;
+		}
+		if (UOutsideStateComponent* Outside = UOutsideStateComponent::Get(Character))
+		{
+			Outside->ServerUnclipSelf();
+		}
+		else
+		{
+			TTMEvaPhysicsBridge::Unclip(Character, TEXT("EvaUnclip"));
+		}
+		OutLines.Add(TTMEvaPhysicsBridge::IsOutside(Character) ? TEXT("unclipped outside: ADRIFT (Self).") : TEXT("unclipped (inside: not adrift)."));
+		return true;
+	}
+
+	// ---- F6c: adrift and the tug ----
+
+	if (Command == TEXT("AdriftStatus"))
+	{
+		const FEvaAirlockTuning Tuning = AEvaAirlock::GetTuningFor(PC);
+		OutLines.Add(FString::Printf(TEXT("beacon %.0f s, tug range %.0f m, tug wait %.0f s, unclip hold %.1f s, report %d, crew tow %d"),
+			Tuning.BeaconSeconds, Tuning.TugCallRangeCm / 100.0f, Tuning.TugWaitSeconds, Tuning.UnclipHoldSeconds, Tuning.SpacewalkReportFee, Tuning.CrewTowFee));
+		int32 Count = 0;
+		for (TActorIterator<ACharacter> It(World); It; ++It)
+		{
+			if (const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(*It))
+			{
+				OutLines.Add(TEXT("  ") + Outside->DescribeForDebug());
+				++Count;
+			}
+		}
+		if (Count == 0)
+		{
+			OutLines.Add(TEXT("  nobody has an outside-state component."));
+		}
+		return true;
+	}
+
+	if (Command == TEXT("Beacon"))
+	{
+		UOutsideStateComponent* Outside = UOutsideStateComponent::Get(Character);
+		const float Seconds = First.IsNumeric() ? FMath::Clamp(FCString::Atof(*First), 0.0f, 600.0f) : 5.0f;
+		if (!Outside || !Outside->IsAdrift())
+		{
+			OutLines.Add(TEXT("you are not adrift (EvaUnclip outside first)."));
+		}
+		else if (!Outside->ServerSetBeaconSecondsLeft(Seconds))
+		{
+			OutLines.Add(Outside->IsTugCalled() ? TEXT("the tug is already coming.") : TEXT("you hold a rail: the beacon is stopped (let go first)."));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("your beacon has %.0f s left."), Seconds));
+		}
+		return true;
+	}
+
+	if (Command == TEXT("TugNow"))
+	{
+		// No argument: honk and the usual wait for everyone adrift; "now": picked up at once (the arrival rule)
+		const bool bNow = EvaDebugWordIs(First, TEXT("now"));
+		int32 Count = 0;
+		if (bNow)
+		{
+			Count = UOutsideStateComponent::ServerTugEveryoneAdrift(PC, TEXT("EvaTugNow now"));
+		}
+		else
+		{
+			for (TActorIterator<ACharacter> It(World); It; ++It)
+			{
+				UOutsideStateComponent* Outside = UOutsideStateComponent::Get(*It);
+				if (Outside && Outside->ServerCallTug(TEXT("EvaTugNow"), false))
+				{
+					++Count;
+				}
+			}
+		}
+		OutLines.Add(FString::Printf(TEXT("tug called for %d adrift crew member(s)%s."), Count, bNow ? TEXT(", picked up at once") : TEXT("")));
 		return true;
 	}
 

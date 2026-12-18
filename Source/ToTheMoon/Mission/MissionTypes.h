@@ -89,7 +89,9 @@ enum class EMissionFeeCategory : uint8
 	/** Passenger runs: left at the gate, lost luggage (Docs/PassengerRuns_Plan.md). Added last so stored values keep. */
 	Passengers,
 	/** Ship damage (Docs/ShipFlightDamage_Plan.md F3): one line per damaged zone, depot fire crew, or the recovery tug. */
-	ShipRepairs		UMETA(DisplayName = "Ship Repairs")
+	ShipRepairs		UMETA(DisplayName = "Ship Repairs"),
+	/** Economy "Airlock and recovery" (F6c, stage 9 and 11): spacewalk reports, tug tows, later airlock recharges. Added last. */
+	AirlockRecovery	UMETA(DisplayName = "Airlock and Recovery")
 };
 
 /** One line of the mission's fee ledger (late fees, cargo losses, consequences, crew, fuel). Bonuses are not ledger lines. */

@@ -1,7 +1,7 @@
 # EVA Plan (milestone 4F, stage F6: the airlock and outside repairs)
 
 **Status (17 Dec 2026): F6a (airlock, suit, tether, rails, floating) is written in C++ and reviewed by reading, not yet placed or
-PIE tested (see "Review and playtest checklist F6a" at the end). F6b (outside jobs) is built and passed most of the editor-operator's 2-player test, fixes in 6931b85, retest running (see "Playtest checklist F6b"). F6c: spec only, nothing built.** Owner: game-designer. Build spec for stage F6 of
+PIE tested (see "Review and playtest checklist F6a" at the end). F6b (outside jobs) is built and passed most of the editor-operator's 2-player test, fixes in 6931b85, retest running (see "Playtest checklist F6b"). F6c: the gameplay half (outside state, unclip, beacon, tug, fees) is written, not yet PIE tested (18 Dec 2026, see "F6c build split and interface").** Owner: game-designer. Build spec for stage F6 of
 `Docs/ShipFlightDamage_Plan.md` (section 6, "Outside repairs (EVA)"), which stays the summary; this doc is the detail
 the coders build from. Numbers marked PLACEHOLDER are starting values for playtest; money numbers belong to
 economy-designer (`Docs/Economy.md`, "Ship damage"). Every design call here was made by Claude while Jake was away and is
@@ -887,3 +887,113 @@ by the brief's four channels and the clean-image rule; the antenna rule is not b
 - [ ] Press the board while holding cargo, and while suited.
 - [ ] 4 players, screen on, in the cockpit: frame time stays flat (one capture at 10 Hz, 160 x 120).
 - [ ] Packaged build: colours, screen and chips work with cooked materials (RT_HullCam comes in through the screen material).
+
+## F6c build split and interface (gameplay-coder, 18 Dec 2026)
+
+**gameplay-coder (built):** `EVA/OutsideStateComponent.h/.cpp`, `UOutsideStateComponent` ("OutsideState") on every
+`AToTheMoonCharacter` (passengers get it in stage 11).
+- **State (server, replicated `FOutsideNetState`, late joiners get it with the pawn):** derived 10 times a second from
+  physics-netcode's EVA state: not outside (walking) = `Inside`; outside and clipped = `OutsideTethered` (a planned EVA:
+  no fee, no tug); outside and unclipped = `Adrift`. Cause: `None`, `Self`, `Event` (stage 9/11 append `Lever`,
+  `Interlock`, `Consequence` at the end; stored by value). Fields: adrift start, the timer end (the beacon; stage 11's
+  float ring reuses it), on-hull, report filed, tug called and its arrival time. All times are server time.
+- **Unclip (your own D-ring):** your own pawn is the Use target when you are outside, clipped, looking at least
+  `UnclipLookDownDeg` 40 below level (from the body's up) and nothing else usable is in view. Hold Use
+  `UnclipHoldSeconds` 1.5: the wrist strip shows "UNCLIPPING... n%", the prompt "Unclip your tether" warns in amber;
+  looking up or letting go cancels. Done: the tether unclips (the reel stays at the hatch), `Adrift`, cause `Self`.
+  Other crew are never Use targets. Not while the arrival reel-in is hauling you.
+- **Clip back on:** the existing D-ring Use (1 s) works from outside too; no change in the tether code. (No Grab on the
+  D-ring: Use only.)
+- **"Back on the hull" (my call):** holding a grab rail (`IsOnRail`). The beacon stops while you hold one; letting go
+  while still unclipped starts a fresh full count. Inside the hatch, or clipped again, ends the adrift spell (no tow).
+- **Beacon:** `BeaconSeconds` 60. Runs out, or adrift farther than `TugCallRangeCm` 60 m from the nearest grab rail
+  (the hatch when a level has no rails) = the tug is called: a honk (SFX_TugHonk, the delivery buzzer until it exists),
+  a radio line on the PA subtitle and a notice to everyone, then after `TugWaitSeconds` 10 the pickup. Once called it
+  is committed. At Arrival or later anyone adrift is collected at once.
+- **Pickup:** hands emptied (the held thing stays outside: the overboard rules), unclipped (the reel is free and home),
+  walking, teleported to the CrewQuarters point (actor tag `CrewQuarters`, PF_CrewQuarters; 80 cm steps sideways if
+  someone stands there; the airlock if no point), still suited.
+- **Fees (category `Airlock and recovery`, new `EMissionFeeCategory::AirlockRecovery`, statement after Passengers):**
+  spacewalk report `SpacewalkReportFee` 150 the first time a person is adrift in a mission ("Gopher Spacelines Safety
+  Office: spacewalk report filed for Zib"); crew tow `CrewTowFee` 100 at the pickup ("Picked up by Gopher Recovery Tug
+  #7: Zib. Invoiced for the tow."). Reset at MissionStart. Outside a mission nothing is billed.
+- **Shows:** the wrist strip ("ADRIFT  BEACON 0:41", "ADRIFT  ON HULL", "ADRIFT  TUG 0:08"), the pilot line's names
+  ("Kit BEACON 0:41"; the ADRIFT line flashes red in step with the lamp), the ADRIFT lamp label ("ADRIFT 0:41",
+  "ADRIFT TUG"), the airlock debug line.
+- **Drop-out while adrift:** the component dies with the pawn; no timers (the tick is the clock), nothing billed, the
+  reel is already free.
+- Numbers live in `FEvaAirlockTuning` (the mission template's EVA airlock tuning), copied to clients by the airlock.
+- Debug: `EvaUnclip` (= the own D-ring: adrift, Self), `EvaAdriftStatus`, `EvaBeacon [s]` (default 5),
+  `EvaTugNow [now]`; `EvaShake` also reports the shake-off to the outside state.
+
+**For physics-netcode (the hazards and the tow):**
+- `UOutsideStateComponent::Get(Actor)`; any side: `IsAdrift()`, `IsOutside()`, `GetState()`, `GetCause()`,
+  `IsTugCalled()`; `OnOutsideStateChanged` (native multicast: component, old, new; every machine).
+- Server: `NotifyShakenOff(FVector Push)` after a shake-off: unclipped = the cause becomes `Event`; a clipped person
+  swings (no change). Safe to call on anyone, from any side.
+- Nothing to call for the tow: when the rescuer brings the adrift one back inside (walking) they read `Inside`; clipped
+  on reads `OutsideTethered`. The spacewalk report still stands; no tow fee.
+
+**Stage 11 extension points:** a rescue-bonus-paid flag and `bStowaway` (no report) go in `FOutsideNetState`; the
+45 s float ring sets the timer for unsuited people; passengers call `ServerCallTug` and bill `TowFee.Passenger`
+instead of the crew tow; new causes at the end of `EOutsideCause`.
+
+**physics-netcode (built 18 Dec 2026, DebugGame builds pass; not PIE tested; header changes, so the Editor target needs a
+full build):**
+- **Asteroid shake-off** (`UEvaWorldSubsystem::ServerAsteroidHit`, called by `UAsteroidFieldComponent::ResolveContact`,
+  server): a real hit (not glancing, not junk) shakes off every unbraced spacewalker **on a rail** within
+  `AsteroidShakeRadiusCm` 400 of the touching point on the hull (the draw actor's ship frame, as the shatter cosmetic
+  places it; else the zone's outside job point, else its hole). Push away from the hit at `AsteroidShakeLightCmS` 200 /
+  `AsteroidShakeHeavyCmS` 280 through `TryGripBreak` (which adds the rail's out share, caps at 300 and respects the
+  brace and the 1 s shake cooldown). Floaters are never pushed (rocks never touch a person); tethers are never touched.
+  Each one thrown off is reported with `NotifyShakenOff(Push)` (unclipped = cause `Event`; clipped = they just swing out
+  to the end of the line and yo-yo).
+- **Near-miss shove** (`ServerAsteroidNearMiss`, from `ResolveNearMiss` and from glancing blows, which F4 already counts
+  as near misses): a felt shove like a hard turn: every unbraced spacewalker on a rail is thrown off along the direction
+  loose bodies are kicked inside (away from the rock) at `NearMissShakeCmS` 150 (0 = off), also reported with
+  `NotifyShakenOff`. My call: lane wall bumps report too (a hazard); hard manoeuvres do not (the pilot's doing).
+- **Tow an adrift crewmate** (`EVA/EvaTow.cpp`, members of `UToTheMoonCharacterMovementComponent`):
+  - Grab (outside, empty hands, not held yourself) on a crew member who is floating, unclipped and not in a tow, within
+    the grabber's 200 cm reach and a `TowGrabConeDeg` 25 view cone with no hull in between, wins over the rail grip.
+    Server RPC `ServerEvaTowGrab`; the server re-checks (reach + `TowGrabExtraReachCm` 80, static line of sight).
+  - Replicated: `EvaTowState` on the towed person (rescuer, serial, release velocity) and `EvaTowTarget` on the
+    rescuer; any side `IsEvaTowing()`, `IsEvaTowed()`, `GetEvaTowTarget()`, `GetEvaTowRescuer()` (both halves must
+    agree). Gameplay can read these for the HUD ("HOLDING Kit", "TOWED BY Zib").
+  - **How it moves (my call: a soft hand-hold, not an attachment):** the towed person stays in their own predicted
+    `EVA_Float` move. Their velocity turns toward the rescuer's at `TowDragPerSecond` 3/s, they never close in nearer
+    than `TowMinDistanceCm` 75 and never trail farther than `TowLeashCm` 130 (a stretched hold is taken in at most
+    `TowCatchUpSpeedCmS` 250 faster than the rescuer moves, so the grab never yanks). Cap `TowMaxSpeedCmS` 450 (the
+    arrival reel-in still tows). The two capsules ignore each other in movement sweeps while towing (every machine).
+  - **Prediction:** each machine tows against its own copy of the rescuer (the server: the real one; the towed owner:
+    its simulated proxy, a ping late). The server takes the towed owner's position, without a correction, within
+    `TowClientTrustCm` 250 of its own (a wall-checked adopt, like the crate trust), and for `TowReleaseTrustSeconds` 1 s
+    plus the ping after the release; mode differences at the hatch are adopted too. No rubber-banding; other players see
+    the towed body trail a little farther (lag x speed), which a hand-hold hides. An attachment was rejected: an
+    attached autonomous pawn is corrected against the server's rescuer every frame, and the proxy's yaw jitter moves it.
+  - **The rescuer** moves exactly as before: climbs rails (floating with someone in hand, Grab catches a rail within
+    reach and keeps them), self-reels, is reeled by the crank or the arrival reel-in.
+  - **The towed person:** own puffs at `TowedPuffScale` 0.35 of their push (still costs a puff; 0 = blocked), no rail
+    catching while held, felt push as usual.
+  - **Let go:** the throw button: a tap (< `OutsideThrowTapSeconds` 0.3) lets go at their own drift + 30 cm/s ahead; held
+    longer is a throw along the view at the grabber's outside throw speed (150-400 by charge) x `TowThrowScale` 0.75,
+    from the rescuer's velocity, capped at 300. Grab while floating with no rail in reach also lets go gently. The
+    release velocity replicates (`EvaTowState`), the towed owner applies it when it hears of it.
+  - **Ends by itself (server, each tick):** the towed person is back inside (crossing the hatch plane into the hold puts
+    them in falling, so the outside state reads `Inside`; the tug pickup does the same), clips on, is on a rail, the
+    rescuer took a prop, the rescuer or the towed person leaves (EndPlay), or the hold stays stretched past
+    `TowBreakDistanceCm` 350 for `TowBreakSeconds` 1 (snagged on the hull). Logs `[EVA] Tow: ...`.
+  - **Grabber routing** (`Physics/GrabberComponent.cpp`): while towing, `RequestGrabOrDrop` is the tow's Grab press,
+    `BeginThrowCharge`/`EndThrowCharge` charge and release the person, and `ServerGrab` refuses props. No change in
+    `ToTheMoonCharacter.cpp`: the existing Grab and Throw bindings reach these.
+- **Adrift floating:** unclipped floaters have no tether pull (no `Clipped` flag in the move), keep their drift (no
+  damping) and keep the 6 puffs per 10 s bucket (unchanged). New gentle drift cap in the predicted move: past
+  `AdriftDriftSoftCm` 65 m from the box round every grab rail (never farther than the nearest rail the tug's 60 m rule
+  uses, so the tug is always called first) the speed away from the ship dies out at `AdriftOutwardBrakePerSecond`
+  1.5/s; past `AdriftDriftHardCm` 90 m there is none. Speed along or back toward the ship is untouched.
+- **Perf:** new `ttm.Eva.PerfLog` slots "tow and drift" (the hand-hold and drift cap per move, the server's tow
+  checks) and "rock shake-off" (per hit or near miss). Expected well under 0.01 ms a frame on top of the measured
+  0.05 ms; editor-operator to confirm.
+- **Debug (host console):** `ttm.Eva.TestRockHit [metres] [heavy]` fakes a hit that many metres along the rail from
+  the first spacewalker on a rail (default 2; no damage, same code path as a real hit); `ttm.Eva.TestNearMiss` fakes a
+  near-miss shove. Real rocks: F4's `NavRock`.
+- All numbers are in `FEvaPhysicsTuning` (`UEvaPhysicsSettings`, Project Settings), PLACEHOLDER.

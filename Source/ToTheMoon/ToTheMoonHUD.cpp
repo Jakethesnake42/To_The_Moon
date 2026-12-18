@@ -983,6 +983,8 @@ float AToTheMoonHUD::DrawPilotPanel()
 	HudPackPilotLines(Canvas, Font, Scale, PilotLines, TextWidthFor(Scale), Packed, Source);
 
 	// Status in Hull Cream (Go Green means safe or done, and the line also carries hull damage); the hint amber when it warns
+	// F6c: an ADRIFT line flashes Hazard Red / Hull Cream in step with the console's ADRIFT lamp
+	const bool bAdriftBlinkOn = TTMEva::IsAdriftBlinkOn(GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0, AEvaAirlock::GetTuningFor(this));
 	TArray<FLinearColor> Colors;
 	for (const int32 Index : Source)
 	{
@@ -990,7 +992,7 @@ float AToTheMoonHUD::DrawPilotPanel()
 		// F6a: the CREW OUTSIDE line in the CREW OUT lamp's Signal Blue, Hazard Red while anyone is adrift (the ADRIFT lamp)
 		const bool bCrewOutside = PilotLines.IsValidIndex(Index) && PilotLines[Index].StartsWith(TEXT("CREW OUTSIDE"));
 		Colors.Add(bHint ? HudShuttleOrange()
-			: (bCrewOutside ? (PilotLines[Index].Contains(TEXT("ADRIFT")) ? HudHazardRed() : HudSignalBlue()) : HudCream()));
+			: (bCrewOutside ? (PilotLines[Index].Contains(TEXT("ADRIFT")) ? (bAdriftBlinkOn ? HudHazardRed() : HudCream()) : HudSignalBlue()) : HudCream()));
 	}
 
 	// Measure first: the panel's height from the same layout as HudDrawPanel, bottom at 0.97 x ClipY

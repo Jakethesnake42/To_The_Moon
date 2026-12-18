@@ -10,6 +10,7 @@
 #include "Mission/MissionTemplate.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "Physics/PassengerPhysicsTypes.h"
+#include "EVA/EvaWorldSubsystem.h"
 #include "ToTheMoonGameMode.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
@@ -715,6 +716,13 @@ void UAsteroidFieldComponent::ResolveContact(int32 RockIndex, const FAsteroidRoc
 			AsteroidField::SizeName(Rock.Size), AsteroidField::KindName(Rock.Kind), RockIndex, ZoneId, Closing, ContactTime - LastDamageTime);
 		KickLooseShipFrame(false, KickDirection, Spec.NearMissKickCmS, 10.0f, Spec.NearMissCameraJolt);
 		CountNearMiss(ContactTime);	// F4.4: a glancing blow counts as a near miss (counter and mood)
+		// F6c: a felt shove outside too (unbraced spacewalkers on a rail thrown off, the way loose bodies go inside)
+		FVector GlanceForward, GlanceRight, GlanceUp;
+		UEvaWorldSubsystem* GlanceEva = UEvaWorldSubsystem::Get(this);
+		if (GlanceEva && GetShipBasis(GlanceForward, GlanceRight, GlanceUp))
+		{
+			GlanceEva->ServerAsteroidNearMiss(GlanceForward * KickDirection.X + GlanceRight * KickDirection.Y, TEXT("glancing blow"));
+		}
 	}
 	else
 	{
@@ -777,6 +785,27 @@ void UAsteroidFieldComponent::ResolveContact(int32 RockIndex, const FAsteroidRoc
 		}
 
 		OnFieldMoodEvent.Broadcast(EAsteroidFieldMoodEvent::RockHit, NetState.HitsLight + NetState.HitsHeavy);
+
+		// F6c (Docs/EVA_Plan.md "Hazards while outside"): spacewalkers on a rail near the touching point are shaken off
+		// (unless braced). The touching point through the draw actor's still ship frame (as the shatter cosmetic puts
+		// it), else the zone's outside job point, else its hole.
+		bool bHitWorld = false;
+		FVector HitWorld = FVector::ZeroVector;
+		if (DrawActor)
+		{
+			HitWorld = DrawActor->GetActorTransform().TransformPosition(SurfaceShipCm * (DrawActor->GetNavToWorldScale() / 100.0f));
+			bHitWorld = true;
+		}
+		else if (const AShipDamageZoneActor* HitZoneActor = AShipDamageZoneActor::FindZoneActor(this, Hit.Zone))
+		{
+			HitWorld = HitZoneActor->HasOuterJob() ? HitZoneActor->GetOuterJobWorldTransform().GetLocation()
+				: HitZoneActor->GetHoleWorldTransform().GetLocation();
+			bHitWorld = true;
+		}
+		if (UEvaWorldSubsystem* HitEva = bHitWorld ? UEvaWorldSubsystem::Get(this) : nullptr)
+		{
+			HitEva->ServerAsteroidHit(HitWorld, bHeavy, ZoneId);
+		}
 	}
 
 	MulticastRockHit(Hit.RockIndex, Hit.Kind, Hit.Zone, Hit.Severity, Normal, SurfaceShipCm, ContactTime);
@@ -801,6 +830,14 @@ void UAsteroidFieldComponent::ResolveNearMiss(int32 RockIndex, const FAsteroidRo
 		Side = Rock.SideRoll < 0.5f ? -1.0f : 1.0f;
 	}
 	KickLooseShipFrame(false, FVector(0.0f, Side, 0.0f), Spec.NearMissKickCmS, 10.0f, Spec.NearMissCameraJolt);
+
+	// F6c: the same shove outside, like a hard turn (unbraced spacewalkers on a rail thrown off sideways)
+	FVector MissForward, MissRight, MissUp;
+	UEvaWorldSubsystem* MissEva = UEvaWorldSubsystem::Get(this);
+	if (MissEva && GetShipBasis(MissForward, MissRight, MissUp))
+	{
+		MissEva->ServerAsteroidNearMiss(MissRight * Side, TEXT("near miss"));
+	}
 
 	UE_LOG(LogAsteroidField, Log, TEXT("[Field] Near miss: %s %s #%d passed %.1f m off the hull at %.0f m/s (%s side)."),
 		AsteroidField::SizeName(Rock.Size), AsteroidField::KindName(Rock.Kind), RockIndex, GapM, ClosingMs,

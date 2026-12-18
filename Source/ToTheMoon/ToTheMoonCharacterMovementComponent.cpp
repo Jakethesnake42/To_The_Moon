@@ -130,6 +130,8 @@ void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLi
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedShove, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaRailIndex, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaFlags, COND_SkipOwner);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, EvaTowState);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, EvaTowTarget);
 }
 
 uint8 UToTheMoonCharacterMovementComponent::QuantizeCarrySpeed(float Multiplier)
@@ -1090,10 +1092,12 @@ void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevel
 	CheckServerDisplacement(TEXT("tick"));
 	ServerCheckShoveTimeout();
 	ServerTrackSuit();
+	ServerUpdateEvaTow();
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	TrackServerLocation();	// based movement (standing on a moving crate) moves it inside the tick
 	UpdateClientCrateStandIgnores();
 	UpdateAttachedPawnIgnores();
+	UpdateEvaTowIgnores();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1181,6 +1185,29 @@ void UToTheMoonCharacterMovementComponent::EndPlay(const EEndPlayReason::Type En
 		}
 	}
 	AttachedPawnIgnores.Reset();
+	// F6c: a tow ends with either person (EVA/EvaTow.cpp)
+	if (CharacterOwner && CharacterOwner->HasAuthority())
+	{
+		if (ACharacter* Towed = GetEvaTowTarget())
+		{
+			if (UToTheMoonCharacterMovementComponent* TowedMove = Cast<UToTheMoonCharacterMovementComponent>(Towed->GetCharacterMovement()))
+			{
+				TowedMove->ServerEndEvaTow(false, FVector::ZeroVector, TEXT("the rescuer left"));
+			}
+		}
+		if (IsEvaTowed())
+		{
+			ServerEndEvaTow(false, FVector::ZeroVector, TEXT("the towed person left"));
+		}
+	}
+	if (AActor* TowIgnored = EvaTowIgnoredActor.Get())
+	{
+		if (UPrimitiveComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr)
+		{
+			Capsule->IgnoreActorWhenMoving(TowIgnored, false);
+		}
+	}
+	EvaTowIgnoredActor.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -1446,6 +1473,15 @@ bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(f
 		}
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: teleport trust block timed out after %.1f s"), *GetNameSafe(CharacterOwner), TeleportTrustBlockMaxSeconds);
 		TeleportTrustBlockStart = -1.0;
+	}
+
+	// F6c tow: the towed owner tows against its own copy of the rescuer (a ping from the server's): take its position,
+	// whatever the mode (it may cross the hatch a move before or after the server's copy)
+	if (ServerTrustsEvaTowClient(ClientWorldLocation) && IsTrustedMoveClear(ClientWorldLocation))
+	{
+		bTrustClientPositionThisMove = true;
+		bNetworkLargeClientCorrection = false;
+		return false;
 	}
 
 	// Modes may differ only between walking and falling (standing on a crate copy the server does not have there, or

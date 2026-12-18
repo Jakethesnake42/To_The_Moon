@@ -306,6 +306,8 @@ const TCHAR* TTMEvaPerf::GetSlotName(ESlot Slot)
 	case ESlot::RailSight:		return TEXT("rail sight");
 	case ESlot::DishMount:		return TEXT("dish mount");
 	case ESlot::Pods:			return TEXT("pods");
+	case ESlot::Tow:			return TEXT("tow and drift");
+	case ESlot::Hazards:		return TEXT("rock shake-off");
 	default:					return TEXT("?");
 	}
 }

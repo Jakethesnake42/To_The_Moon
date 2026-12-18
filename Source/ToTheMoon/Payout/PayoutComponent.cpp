@@ -34,6 +34,7 @@ namespace TTMPayoutHelpers
 		EMissionFeeCategory::LateFees,
 		EMissionFeeCategory::CargoLosses,
 		EMissionFeeCategory::Passengers,
+		EMissionFeeCategory::AirlockRecovery,
 		EMissionFeeCategory::ShipRepairs,
 		EMissionFeeCategory::Consequences,
 		EMissionFeeCategory::Crew,

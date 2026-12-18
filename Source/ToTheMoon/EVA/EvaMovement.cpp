@@ -86,6 +86,9 @@ namespace TTMEvaMoveLocal
 	/** Server: a rail index from a client is taken if that rail is within the grab reach plus this (cm). */
 	constexpr float TTMEvaMoveRailAcceptExtraCm = 60.0f;
 
+	/** F6c: after a tow request, Grab waits this long for the server's answer (s). */
+	constexpr double TTMEvaMoveTowRequestSeconds = 0.6;
+
 	/** Throttle for the tether overshoot warning (s). */
 	constexpr double TTMEvaMoveOvershootLogSeconds = 2.0;
 
@@ -400,8 +403,10 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 		return;
 	}
 
-	// Floating
-	if (bJumpPress)
+	// Floating. F6c: held by a rescuer, the own puffs are weak (TowedPuffScale; 0 = blocked) and rails are theirs to catch
+	const bool bTowed = Move.IsEvaTowed();
+	const float PuffScale = bTowed ? T.TowedPuffScale : 1.0f;
+	if (bJumpPress && PuffScale > 0.0f)
 	{
 		// The owner decides (a full puff in the budget) and its move says so (TTMEvaMoveFlag::Puff). The server simulating
 		// a remote client puffs only where the owner did, allowing a little clock drift in the budget, never more puffs.
@@ -412,7 +417,8 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 		{
 			Move.bEvaMovePuffed = true;
 			Move.EvaPuffTokens = FMath::Max(0.0f, Move.EvaPuffTokens - 1.0f);
-			Move.Velocity = (Move.Velocity + Move.EvaMoveView.Vector() * T.PuffSpeedCmS).GetClampedToMaxSize(T.FloatMaxSpeedCmS);
+			Move.Velocity = (Move.Velocity + Move.EvaMoveView.Vector() * (T.PuffSpeedCmS * PuffScale))
+				.GetClampedToMaxSize(bTowed ? FMath::Max(T.FloatMaxSpeedCmS, T.TowMaxSpeedCmS) : T.FloatMaxSpeedCmS);
 			LogTransition(Move, TEXT("puff"), *FString::Printf(TEXT("%.1f left"), Move.EvaPuffTokens));
 			if (UEvaTetherComponent* Look = UEvaTetherComponent::Get(Owner))
 			{
@@ -421,7 +427,7 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 		}
 	}
 	uint8 RailIndex = 255;
-	if (bGrip && !bArrival && Move.EvaRegrabLeft <= 0.0f && FindRailInReach(Move, Centre, false, RailIndex))
+	if (bGrip && !bArrival && !bTowed && Move.EvaRegrabLeft <= 0.0f && FindRailInReach(Move, Centre, false, RailIndex))
 	{
 		EnterRail(Move, RailIndex, TEXT("caught a rail"));
 	}
@@ -693,14 +699,29 @@ void FEvaMovementSim::PhysFloat(UToTheMoonCharacterMovementComponent& Move, floa
 			}
 		}
 	}
+	// F6c: held by a rescuer (this machine's copy of them): the hand turns the drift toward theirs
+	const ACharacter* Rescuer = Move.GetEvaTowRescuer();
+	if (Rescuer)
+	{
+		ApplyTowDrag(Move, *Rescuer, Velocity, DeltaSeconds);
+	}
+	else if (!bHasPath)
+	{
+		// Adrift (no line): far from the hull the drift away from it dies out (the tug's range rule comes first)
+		ApplyDriftCap(Move, Velocity, DeltaSeconds);
+	}
 	if (T.FloatDampingPerSecond > 0.0f)
 	{
 		Velocity *= FMath::Max(0.0f, 1.0f - T.FloatDampingPerSecond * DeltaSeconds);
 	}
-	Move.Velocity = Velocity.GetClampedToMaxSize(T.FloatMaxSpeedCmS);
+	Move.Velocity = Velocity.GetClampedToMaxSize(Rescuer ? FMath::Max(T.FloatMaxSpeedCmS, T.TowMaxSpeedCmS) : T.FloatMaxSpeedCmS);
 
 	MoveWithBounce(Move, Move.Velocity * DeltaSeconds, DeltaSeconds, T.HullBounce);
 	ApplyTetherLimit(Move);
+	if (Rescuer)
+	{
+		ApplyTowLeash(Move, *Rescuer, DeltaSeconds);
+	}
 }
 
 void FEvaMovementSim::ApplyTetherLimit(UToTheMoonCharacterMovementComponent& Move)
@@ -890,12 +911,42 @@ bool UToTheMoonCharacterMovementComponent::HandleEvaGrabPressed()
 	{
 		return false;
 	}
+	uint8 RailIndex = 255;
+	// F6c tow (EVA/EvaTow.cpp): holding a crewmate, Grab catches a rail within reach (they stay in hand), else lets them
+	// go gently. The throw button lets go (tap) or throws them (hold), through UGrabberComponent's charge.
+	if (IsEvaTowing())
+	{
+		if (IsFloating() && FEvaMovementSim::FindRailInReach(*this, UpdatedComponent->GetComponentLocation(), false, RailIndex))
+		{
+			bEvaGripInput = true;
+		}
+		else if (!IsOnRail())
+		{
+			RequestEvaTowRelease(0.0f);
+		}
+		return true;
+	}
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (Now - EvaTowRequestTime < TTMEvaMoveLocal::TTMEvaMoveTowRequestSeconds)
+	{
+		return true;	// a tow request in flight: wait for the answer
+	}
 	// Holding a crate or a passenger: Grab drops or throws as usual. Floating, Grab catches a rail within reach and the
 	// item stays in hand (carry a crate out through the hatch and along a rail); with no rail in reach it lets the item go
 	// gently (the grabber's drop; outside it leaves with your own velocity, UGrabberComponent::ReleaseInternal)
 	const UGrabberComponent* Grabber = GetGrabber();
 	const bool bHandsFull = (Grabber && Grabber->IsHolding()) || GetPassengerCarryMode() != ETTMPassengerCarryMode::None;
-	uint8 RailIndex = 255;
+	// F6c: empty hands outside, an adrift crewmate in front of you is taken before a rail (the server checks it again)
+	if (!bHandsFull && IsOutside() && !IsEvaTowed())
+	{
+		if (ACharacter* Candidate = FindEvaTowCandidate())
+		{
+			EvaTowRequestTime = Now;
+			UE_LOG(LogEVA, Log, TEXT("[EVA] %s reaches for %s (tow request)."), *GetNameSafe(CharacterOwner), *GetNameSafe(Candidate));
+			ServerEvaTowGrab(Candidate);
+			return true;
+		}
+	}
 	if (bHandsFull && (!IsFloating() || !FEvaMovementSim::FindRailInReach(*this, UpdatedComponent->GetComponentLocation(), false, RailIndex)))
 	{
 		return false;

@@ -119,6 +119,37 @@ struct FEvaAirlockTuning
 	/** How long a PA line stays on screen (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|PA", meta = (ClampMin = "1", Units = "Seconds"))
 	float PASeconds = 7.0f;
+
+	// ---- Adrift and the tug (F6c, UOutsideStateComponent; Docs/EVA_Plan.md "Adrift (F6c)") ----
+
+	/** Hold Use on your own D-ring (look down at your chest, outside, clipped) this long to unclip (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "0.2", Units = "Seconds"))
+	float UnclipHoldSeconds = 1.5f;
+
+	/** Your own D-ring is the Use target when you look at least this far below level (degrees, from the body's up). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "0", ClampMax = "89"))
+	float UnclipLookDownDeg = 40.0f;
+
+	/** The suit beacon: an adrift spacewalker's countdown before the tug is called (s). PLACEHOLDER. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "1", Units = "Seconds"))
+	float BeaconSeconds = 60.0f;
+
+	/** Adrift farther than this from the hull (the nearest grab rail, or the hatch) calls the tug at once (cm). PLACEHOLDER. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "500", Units = "Centimeters"))
+	float TugCallRangeCm = 6000.0f;
+
+	/** From the honk to the pickup (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "0", Units = "Seconds"))
+	float TugWaitSeconds = 10.0f;
+
+	/** Economy "Airlock and recovery" (Data/Milestone4_Passengers.csv SpacewalkReportFee): once per person per mission
+	 *  for anyone who was ever adrift. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "0"))
+	int32 SpacewalkReportFee = 150;
+
+	/** Economy "Airlock and recovery" (Data/Milestone4_Passengers.csv TowFee.Crew): the tug picks up a crew member. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "0"))
+	int32 CrewTowFee = 100;
 };
 
 /** The airlock's replicated state (server-owned). */

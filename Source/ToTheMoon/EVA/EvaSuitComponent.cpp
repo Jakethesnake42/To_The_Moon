@@ -6,6 +6,7 @@
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaTetherReel.h"
+#include "EVA/OutsideStateComponent.h"
 #include "ToTheMoonPlayerController.h"
 #include "ToTheMoonCharacter.h"
 #include "Physics/GrabberComponent.h"
@@ -520,10 +521,11 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 	}
 	const bool bClipped = TTMEvaPhysicsBridge::IsClipped(Character);
 
-	// Holding Use on a D-ring: "UNCLIPPING... 60%" (or CLIPPING) replaces the TETHER section (Docs/Art/EVA_Brief.md)
+	// Holding Use on a D-ring: "UNCLIPPING... 60%" (or CLIPPING) replaces the TETHER section (Docs/Art/EVA_Brief.md).
+	// F6c: your own D-ring (Use on yourself, outside) too
 	const AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(Pawn->GetController());
 	const float UseProgress = PC ? PC->GetLocalUseProgress() : -1.0f;
-	if (UseProgress >= 0.0f && Cast<AEvaTetherClipPoint>(PC->GetUseFocusActor()))
+	if (UseProgress >= 0.0f && (Cast<AEvaTetherClipPoint>(PC->GetUseFocusActor()) || PC->GetUseFocusActor() == Pawn))
 	{
 		OutLine = FString::Printf(TEXT("%s %d%%"), bClipped ? TEXT("UNCLIPPING...") : TEXT("CLIPPING..."),
 			FMath::RoundToInt(FMath::Clamp(UseProgress, 0.0f, 1.0f) * 100.0f));
@@ -587,7 +589,22 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 	}
 	if (bOutside)
 	{
-		OutLine = TEXT("ADRIFT: grab a rail or call for a crank");
+		// F6c: the suit beacon ("ADRIFT  BEACON 0:41"), stopped on a rail, then the tug
+		const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(Pawn);
+		const FString Beacon = Outside ? Outside->BuildBeaconShortText() : FString();
+		if (Outside && Outside->IsTugCalled())
+		{
+			OutLine = FString::Printf(TEXT("ADRIFT  %s: the Recovery Tug is coming, hold still"), *Beacon);
+		}
+		else if (Outside && Outside->GetNetState().bOnHull)
+		{
+			OutLine = TEXT("ADRIFT  ON HULL: beacon stopped, get to the hatch D-ring");
+		}
+		else
+		{
+			OutLine = Beacon.IsEmpty() ? FString(TEXT("ADRIFT: grab a rail or call for a crank"))
+				: FString::Printf(TEXT("ADRIFT  %s: grab a rail or call for a crank"), *Beacon);
+		}
 		if (!Puffs.IsEmpty())
 		{
 			OutLine += TEXT("  |  ") + Puffs;

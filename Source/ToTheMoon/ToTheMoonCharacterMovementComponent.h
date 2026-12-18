@@ -112,6 +112,28 @@ struct FTTMMoveShove
 	float SentServerTime = 0.f;
 };
 
+/** F6c tow, on the towed person's movement (EVA/EvaTow.cpp): who holds them, and how they were let go. */
+USTRUCT()
+struct FTTMEvaTowState
+{
+	GENERATED_BODY()
+
+	/** The spacewalker holding this person (null = not towed). */
+	UPROPERTY()
+	TObjectPtr<ACharacter> Rescuer = nullptr;
+
+	/** Up by one on every grab and release (wraps). */
+	UPROPERTY()
+	uint8 Serial = 0;
+
+	/** The release: the owner takes this velocity when it hears of it (a let-go or a throw). */
+	UPROPERTY()
+	bool bReleaseVelocity = false;
+
+	UPROPERTY()
+	FVector_NetQuantize10 ReleaseVelocity = FVector::ZeroVector;
+};
+
 /**
  *  Character movement with prediction-safe carry effects (walk speed multiplier, no jump while hauling something heavy).
  *
@@ -296,6 +318,31 @@ public:
 	 *  A remote player gets one correction (a server-side mode change). */
 	void EnterEvaFloat();
 	void ExitEva();
+
+	// ---- F6c tow (EVA/EvaTow.cpp, Docs/EVA_Plan.md "Rescue without the life ring"): a spacewalker outside grabs an adrift
+	//      crewmate (floating, unclipped) and brings them back. The towed person floats on a short hand-hold (a damped
+	//      leash, TowLeashCm) behind the rescuer, simulated in their own predicted EVA_Float move against this machine's
+	//      copy of the rescuer; the server takes the towed owner's position within TowClientTrustCm (no corrections from
+	//      the copies being a ping apart). The rescuer moves as usual (rails, reel). Ends on a let-go or throw, inside the
+	//      hatch (gameplay's outside state reads Inside), clipped on, snagged, or either one leaving. ----
+
+	/** Any side (replicated): this rescuer holds someone / this person is held. */
+	bool IsEvaTowing() const { return GetEvaTowTarget() != nullptr; }
+	bool IsEvaTowed() const { return GetEvaTowRescuer() != nullptr; }
+	ACharacter* GetEvaTowTarget() const;
+	ACharacter* GetEvaTowRescuer() const;
+
+	/** Local: the crewmate Grab would take now (outside, hands empty, an adrift floater in reach and in the view cone). */
+	ACharacter* FindEvaTowCandidate() const;
+
+	/** Local: towing, the throw button (UGrabberComponent's charge): a tap lets go gently, a longer hold throws them. */
+	void RequestEvaTowRelease(float ChargeSeconds);
+
+	/** Server: Rescuer (this component's character) takes Target. False if not allowed (logged). */
+	bool ServerStartEvaTow(ACharacter* Target, const TCHAR* Why);
+
+	/** Server, on the towed person's component: the tow ends; bSetVelocity = they leave at Velocity (else as they are). */
+	void ServerEndEvaTow(bool bSetVelocity, const FVector& NewVelocity, const TCHAR* Why);
 
 	// Read and written by the saved move and the network move data (F6a EVA): the move's flags (TTMEvaMoveFlag), felt
 	// push (FeltStepCmS2 steps), tether limit (cm), view (quantized like the engine's wire format); the EVA state
@@ -691,6 +738,45 @@ private:
 
 	/** Server: the last grip break (ShakeCooldownSeconds). */
 	double LastGripBreakTime = -1000.0;
+
+	// ---- F6c tow (private) ----
+
+	/** On the towed person: who holds them (everyone sees it: the cable-free hand-hold, the ignores). */
+	UPROPERTY(ReplicatedUsing = OnRep_EvaTowState)
+	FTTMEvaTowState EvaTowState;
+
+	/** On the rescuer: whom they hold. */
+	UPROPERTY(Replicated)
+	TObjectPtr<ACharacter> EvaTowTarget = nullptr;
+
+	UFUNCTION()
+	void OnRep_EvaTowState();
+
+	UFUNCTION(Server, Reliable)
+	void ServerEvaTowGrab(ACharacter* Target);
+
+	UFUNCTION(Server, Reliable)
+	void ServerEvaTowRelease(uint8 ChargeCentis);
+
+	/** Server tick: ends a tow that no longer holds (towed side). */
+	void ServerUpdateEvaTow();
+
+	/** Every machine: the rescuer and the towed person's capsules ignore each other in movement sweeps while towing. */
+	void UpdateEvaTowIgnores();
+	TWeakObjectPtr<AActor> EvaTowIgnoredActor;
+
+	/** Server: a remote towed player's position is trusted (see TowClientTrustCm). */
+	bool ServerTrustsEvaTowClient(const FVector& ClientWorldLocation) const;
+
+	/** Owning client: a tow request in flight (no second one, Grab does nothing until the answer or 1 s). */
+	double EvaTowRequestTime = -1000.0;
+
+	/** Server: when the last tow of this person ended (TowReleaseTrustSeconds), and since when it has been stretched. */
+	double EvaTowEndTime = -1000.0;
+	double EvaTowStretchedSince = -1.0;
+
+	/** The last serial whose release velocity the owner applied. */
+	uint8 EvaTowAppliedSerial = 0;
 
 	FToTheMoonCharacterNetworkMoveDataContainer CarryMoveDataContainer;
 };

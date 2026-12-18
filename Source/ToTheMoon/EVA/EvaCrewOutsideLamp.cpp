@@ -3,6 +3,7 @@
 #include "EVA/EvaCrewOutsideLamp.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/OutsideStateComponent.h"
 #include "Flight/FlightDeckConsole.h"
 #include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -309,9 +310,20 @@ void AEvaCrewOutsideLamp::Refresh()
 		{
 			Label->SetText(Total <= 0 ? LOCTEXT("LampLabelIdle", "CREW OUT") : FText::Format(LOCTEXT("LampLabelCount", "CREW OUT {0}"), Total));
 		}
-		if (AdriftLabel)
+	}
+	// F6c: the most urgent adrift crew member's beacon under the lamp ("ADRIFT 0:41", "ADRIFT TUG"); the count when two
+	// are out with no clock running
+	if (AdriftLabel)
+	{
+		FString Beacon;
+		const bool bBeacon = Adrift > 0 && UOutsideStateComponent::BuildMostUrgentBeaconText(this, Beacon) && !Beacon.IsEmpty();
+		const FText NewText = Adrift <= 0 ? LOCTEXT("AdriftLabelIdle", "ADRIFT")
+			: (bBeacon ? FText::Format(LOCTEXT("AdriftLabelBeacon", "ADRIFT {0}"), FText::FromString(Beacon))
+				: FText::Format(LOCTEXT("AdriftLabelCount", "ADRIFT {0}"), Adrift));
+		if (NewText.ToString() != ShownAdriftText)
 		{
-			AdriftLabel->SetText(Adrift <= 0 ? LOCTEXT("AdriftLabelIdle", "ADRIFT") : FText::Format(LOCTEXT("AdriftLabelCount", "ADRIFT {0}"), Adrift));
+			ShownAdriftText = NewText.ToString();
+			AdriftLabel->SetText(NewText);
 		}
 	}
 

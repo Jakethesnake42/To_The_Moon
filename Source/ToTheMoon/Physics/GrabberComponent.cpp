@@ -209,6 +209,14 @@ void UGrabberComponent::RequestGrabOrDrop()
 		return;
 	}
 
+	// F6c: holding a crewmate outside (EVA/EvaTow.cpp), Grab is the tow's press (catch a rail, or let them go)
+	if (UToTheMoonCharacterMovementComponent* TowMove = GetCharacter() ? Cast<UToTheMoonCharacterMovementComponent>(GetCharacter()->GetCharacterMovement()) : nullptr;
+		TowMove && TowMove->IsEvaTowing())
+	{
+		TowMove->HandleEvaGrabPressed();
+		return;
+	}
+
 	const bool bAuthority = HasOwnerAuthority();
 
 	if (GetEffectiveState().Grabbable)
@@ -299,8 +307,19 @@ void UGrabberComponent::RequestThrow()
 
 void UGrabberComponent::BeginThrowCharge()
 {
-	if (!IsOwnerLocallyControlled() || !GetEffectiveState().Grabbable)
+	if (!IsOwnerLocallyControlled())
 	{
+		return;
+	}
+	if (!GetEffectiveState().Grabbable)
+	{
+		// F6c: holding a crewmate outside: the same tap / charged throw, for a person (EVA/EvaTow.cpp)
+		const UToTheMoonCharacterMovementComponent* TowMove = GetCharacter() ? Cast<UToTheMoonCharacterMovementComponent>(GetCharacter()->GetCharacterMovement()) : nullptr;
+		if (TowMove && TowMove->IsEvaTowing())
+		{
+			bChargingThrow = true;
+			ThrowChargeStartTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		}
 		return;
 	}
 	if (!IsHolderOutside())
@@ -319,6 +338,13 @@ void UGrabberComponent::EndThrowCharge()
 		return;
 	}
 	bChargingThrow = false;
+	UToTheMoonCharacterMovementComponent* TowMove = GetCharacter() ? Cast<UToTheMoonCharacterMovementComponent>(GetCharacter()->GetCharacterMovement()) : nullptr;
+	if (IsOwnerLocallyControlled() && !GetEffectiveState().Grabbable && TowMove && TowMove->IsEvaTowing())
+	{
+		const double TowNow = GetWorld() ? GetWorld()->GetTimeSeconds() : ThrowChargeStartTime;
+		TowMove->RequestEvaTowRelease(static_cast<float>(TowNow - ThrowChargeStartTime));
+		return;
+	}
 	if (!IsOwnerLocallyControlled() || !GetEffectiveState().Grabbable)
 	{
 		return;	// let go some other way meanwhile
@@ -398,8 +424,15 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 	{
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (secured)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
 	}
+	// F6c: hands full with a crewmate (EVA/EvaTow.cpp)
+	const UToTheMoonCharacterMovementComponent* GrabTowMove = Character ? Cast<UToTheMoonCharacterMovementComponent>(Character->GetCharacterMovement()) : nullptr;
+	const bool bTowing = GrabTowMove && GrabTowMove->IsEvaTowing();
+	if (bTowing)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (towing a crewmate)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
+	}
 
-	if (!bCoolingDown && !bSecured && Character && TargetActor && !NetState.Grabbable && GetWorld())
+	if (!bCoolingDown && !bSecured && !bTowing && Character && TargetActor && !NetState.Grabbable && GetWorld())
 	{
 		const FVector ViewLocation = GetViewLocation();
 		const bool bInReach = FVector::Dist(ViewLocation, HitLocation) <= ReachCm + ServerReachToleranceCm;

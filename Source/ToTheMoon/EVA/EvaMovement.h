@@ -68,6 +68,17 @@ private:
 	/** Floating: back inside the tether's limit (the yo-yo). */
 	static void ApplyTetherLimit(UToTheMoonCharacterMovementComponent& Move);
 
+	/** F6c tow (EVA/EvaTow.cpp), floating and held: the velocity turns toward the rescuer's (the hand's grip) and stops
+	 *  closing in nearer than TowMinDistanceCm. Rescuer = this machine's copy. */
+	static void ApplyTowDrag(UToTheMoonCharacterMovementComponent& Move, const ACharacter& Rescuer, FVector& InOutVelocity, float DeltaSeconds);
+
+	/** F6c tow, after the move: back within TowLeashCm of the rescuer (taken in at most TowCatchUpSpeedCmS faster than
+	 *  the rescuer moves), and no speed away from them along the hand-hold. */
+	static void ApplyTowLeash(UToTheMoonCharacterMovementComponent& Move, const ACharacter& Rescuer, float DeltaSeconds);
+
+	/** F6c drift cap (EVA/EvaTow.cpp), unclipped floaters: far from the hull, the speed away from it dies out. */
+	static void ApplyDriftCap(const UToTheMoonCharacterMovementComponent& Move, FVector& InOutVelocity, float DeltaSeconds);
+
 	/** A mode-change log line (not during client replays). */
 	static void LogTransition(const UToTheMoonCharacterMovementComponent& Move, const TCHAR* What, const TCHAR* Why);
 };

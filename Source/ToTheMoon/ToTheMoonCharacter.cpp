@@ -18,6 +18,7 @@
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaToolBelt.h"
 #include "EVA/EvaOuterJobPoint.h"
+#include "EVA/OutsideStateComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "ToTheMoon.h"
 #include "Physics/GrabberComponent.h"
@@ -204,7 +205,61 @@ AToTheMoonCharacter::AToTheMoonCharacter(const FObjectInitializer& ObjectInitial
 
 	// The suit belt's tool lanyards (F6b, physics-netcode): the clipped tools, replicated; found with UEvaToolBeltComponent::Get
 	CreateDefaultSubobject<UEvaToolBeltComponent>(TEXT("EvaToolBelt"));
+
+	// F6c: Inside / OutsideTethered / Adrift, the suit beacon and the tug (server-owned, replicated); UOutsideStateComponent::Get
+	CreateDefaultSubobject<UOutsideStateComponent>(TEXT("OutsideState"));
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Your own D-ring (F6c): Use on yourself, forwarded to the outside state
+
+#define LOCTEXT_NAMESPACE "ToTheMoonCharacterDRing"
+
+FText AToTheMoonCharacter::GetUsePrompt() const
+{
+	return LOCTEXT("OwnDRingPrompt", "Unclip your tether");
+}
+
+float AToTheMoonCharacter::GetUseHoldSecondsFor(const APlayerController* User) const
+{
+	const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(this);
+	return Outside ? Outside->GetUnclipHoldSeconds() : 1.5f;
+}
+
+bool AToTheMoonCharacter::GetUseWarningFor(const APlayerController* User, FText& OutWarning) const
+{
+	OutWarning = LOCTEXT("OwnDRingWarning", "you will drift: beacon, then the tug (fees)");
+	return true;
+}
+
+bool AToTheMoonCharacter::CanUse(const APlayerController* User) const
+{
+	const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(this);
+	return Outside && Outside->CanUnclipSelf(User, false);
+}
+
+bool AToTheMoonCharacter::CanContinueUse(const APlayerController* User) const
+{
+	const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(this);
+	return Outside && Outside->CanUnclipSelf(User, false);
+}
+
+bool AToTheMoonCharacter::CanStartUse(APlayerController* User, FText& OutRefusal) const
+{
+	const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(this);
+	return Outside && Outside->CanUnclipSelf(User, false);
+}
+
+void AToTheMoonCharacter::OnUseCompleted(APlayerController* User)
+{
+	UOutsideStateComponent* Outside = UOutsideStateComponent::Get(this);
+	if (Outside && HasAuthority() && Outside->CanUnclipSelf(User, false))
+	{
+		Outside->ServerUnclipSelf();
+	}
+}
+
+#undef LOCTEXT_NAMESPACE
 
 void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {	
