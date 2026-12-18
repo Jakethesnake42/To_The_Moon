@@ -136,6 +136,18 @@ chances, the late back mood hit, the tug fetch for anyone left ashore and every 
 - **NavMesh:** one walkable path from the cabin seats, through the inner door (110 cm), the hold (along the centre line,
   between the tie-down rails), the rear door, the berth, the archway, to every attraction and the STAFF ONLY corridor.
   Passengers never walk onto the DELIVERIES pad or behind the pump (nav modifiers).
+- **[Corrected to the F7 berth, 18 Dec 2026]** (art-director; the ASCII above is the old guess). The depot as built (world
+  cm, the ship exterior frame: world = (HF Y, -400 - HF X, 35 + HF Z); world -X is port, +Y is aft over the berth):
+  - **The pump is on the port side**, in the far corner (-310, 540), not across from the lounge. The archway still goes on
+    the port side, near the ship: centre (-410, -20), 5.6 m from the rear door, 5.6 m short of the pump. The hose runs
+    from the port far corner to the starboard fuel port and never crosses the passengers' walk.
+  - **The DELIVERIES pad is mid-deck** (X -200 to 200, Y 200 to 400), not on the far side. Crates go straight aft from
+    the door; passengers turn to port just past the collar ring.
+  - **The shore leave post stands at (-170, -220)** (HF (-180, -170)), 2.4 m from the door, yaw -45 (one face to the door,
+    one to the archway). The old spot, 2 m port of the door frame and 1.5 m out, is inside the pocket between the F7
+    collar wall, its arms and the port pylon.
+  - The lounge is world X -410 to -1,410, Y -340 to 860; the STAFF ONLY corridor runs aft from it (Y 860 to 1,460). The
+    port rail is cut for the archway. Layout, sockets and sizes: `Docs/Art/Brief_Stage13_Lounge.md`.
 
 ### How it plays (4 passengers, 2 players)
 

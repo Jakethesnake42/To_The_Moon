@@ -547,6 +547,25 @@ monitor on the cabin wall beside the airlock CYCLE panel. **Art calls [art-direc
   dome) with an orange spire, a starburst and the GIBBY'S / ORBITAL DEPOT boomerang sign, off the berth's quarter.
 - **The approach gate is a hoop of Signal Blue diamonds** (the waypoint colour). No new palette cells.
 
+### Shore leave (stage 13)
+
+Spec: `Docs/Art/Brief_Stage13_Lounge.md` (sketch `Docs/Art/Stage13_Lounge_Sketch.png`); plan: `Docs/PassengerExtras_Plan.md`
+section 3. **Art calls [art-director, 18 Dec 2026]**, Jake can overrule any (open question 20):
+- **Gibby's Starview Lounge is the cabin's finish in a Googie shell:** cream walls, walnut dado with the orange stripe, a
+  Cabin Teal carpet with orange boomerangs, sputnik lamps; Station Panel outside with an orange fascia; a Shuttle Orange
+  parabolic arch with a double-sided blade sign over the deck.
+- **The view is painted:** the picture window shows a 60s poster planet on a backdrop card, with a tape seam, one curled
+  corner (BACKDROP 2 OF 2) and an ACTUAL VIEW MAY VARY plaque. The coin telescopes point at it.
+- **Flip digits are mechanical:** Ink cards with Starlight figures, never lit. The only coloured card is RECALL (Hazard Red).
+- **The recall horn is a Hazard Red mushroom (alarm) on a Hi-Vis collar (press this)**, the one thing in the set the crew
+  presses. The post's only lamp is a steady Go Green ALL ABOARD, lit after the horn when everyone is aboard.
+- **Room lights may flicker only at random, to mean "broken"** (the STAFF ONLY corridor). A regular rhythm stays red's.
+- **No Signal Blue in the lounge** (nothing there is a crew objective); STAFF ONLY is Ink on cream, not red.
+- **Gibby's face is never shown until the design is final:** the cardboard Gibby is a face-in-hole BE GIBBY! board.
+- **No plants:** the only greens are reserved, so corners get props (a GENUINE MOON ROCK (REPLICA) display).
+- **A LOUNGE CLOSED shutter** closes the archway on runs with no shore leave.
+- **Seven gags in the set, no more.** No new palette cells.
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
@@ -705,3 +724,8 @@ monitor on the cabin wall beside the airlock CYCLE panel. **Art calls [art-direc
     Orange, Cobalt Blue, Moon White, Jet Black; the hull-camera monitor on a cheek block at the pilot's left; four fixed
     cameras with a selector and AUTO, not a following camera; the amber 160 x 120, 10 fps feed. All in
     `Docs/Art/EVA_Brief.md` sections 22-23.
+20. **Shore leave art calls (18 Dec 2026, overrule any).** The painted view behind the lounge window; the cabin finish in a
+    Googie shell; the blade sign and the LOUNGE CLOSED shutter; the post as a two-faced 60s parking-meter pillar moved to
+    world (-170, -220) to clear the F7 berth's arm pocket; Ink and Starlight flip digits with a red RECALL card; the red
+    mushroom horn on a Hi-Vis collar; a random flicker for the broken corridor light; the face-in-hole BE GIBBY! board
+    (no gopher face); no plants. All in `Docs/Art/Brief_Stage13_Lounge.md`.
