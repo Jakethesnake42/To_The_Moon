@@ -3030,3 +3030,40 @@ or the money (no bill line, `CheckLateArrival` untouched).
 - [ ] Late fee: take two go-arounds with a tight schedule: the late fee appears once, never twice, and not at all if already paid by the timer.
 - [ ] Leave the back-in idle for 10 minutes (stuck nav): the safety net docks her, no refusal during the unload afterwards.
 - [ ] Packaged build: the four dock sounds are optional; with them missing nothing errors.
+
+### F7a playtest checklist: damage changes flying (reviewer-qa, 18 Dec 2026)
+Set states with `ShipDamage <Zone> <State>`, junk with `NavJunk tray|tape|foil`, read the server with `NavFlyDamage`, force a cough with `NavSputter [long]`, A/B with `NavFlyDamageOff on|off`.
+
+**Solo**
+- [ ] No damage: fly a whole Cruise by hand and on AUTO. It must feel exactly as before F7a, and `NavFlyDamage` must say "no flying damage". Then `NavFlyDamageOff on` with damage set: the pull ends within 0.4 s, no cap, no cough.
+- [ ] Port pod Broken, hands off the yoke: she yaws left about 2 deg/s and settles in a lean. Hold the yoke about 35 % right and she flies straight. Turning left is clearly harder than turning right. Repeat with the starboard pod (mirror), and with a Dented pod (half the pull).
+- [ ] Both pods Broken: no pull, turns are slow and heavy. Fix one pod mid-flight: the pull starts and the "back online" bang and Gibby's PA play.
+- [ ] Engine bay Holed: the ENGINE LIMIT lamp and the red line come on, coughs every 8 to 14 s (bang, puff on the TAIL camera, lights dip and recover, crates nudge toward the nose then aft). Lever under the red line: only the cough dips. Lever past it: coughs every 4 to 7 s, longer.
+- [ ] Put the engine bay on fire and then put the fire out with the box still Holed: the cap stays. Reseat the junction box: lamp and red line go off, coughs stop within a second, full speed again.
+- [ ] AUTO with a Broken pod: it weaves about 15 m either way every 6 s, leaning, and arrives. Fix the pod mid-weave: it returns to the rail in about 2 s and the weave stops. AUTO with Dented: half the weave.
+- [ ] AUTO with the engine holed and never fixed: it flies at 105, leaves the schedule, and still ends Cruise inside the late-fee grace (rule D29). Then with one go-around at the dock: expect a late fee.
+- [ ] Junk on the glass (one, two, three pieces): first over the reticle, second on the pilot's side pane, third higher. The copilot's pane is clear. With nobody outside, the monitor switches itself on to 5 NOSE and the pilot panel says "Glass blocked". Turn the knob through all six positions and back to AUTO; DOCK is never on the knob.
+- [ ] Tape a Holed windshield (the open call): check which pane the tape is on, and whether "Glass blocked" and NOSE should show.
+- [ ] Docking approach with a pod broken and the engine holed: the pull, cap and a cough in the approach must not make the gate impossible. AUTO trims; it does not weave in the approach.
+
+**Two players (host and client)**
+- [ ] The client sees the same lamps, red line, panel lines, cough bang, puffs, light dip and relight PA at the same moments as the host, once each. The client's felt kicks match the host's.
+- [ ] Client flies, host fixes: the pull and the cap are felt by the client at once; the host reseating the box ends the coughs on both screens and the lights are never left dim.
+- [ ] Client flies AUTO with a Broken pod through an asteroid field: rocks hit or miss the same on both machines (compare `NavField` output and the re-aim log lines "AUTO weave path"). The weave is not a free dodge: the hit rate should be near the rail's.
+- [ ] Spacewalker on the hull with the pod Broken and the engine coughing: the walker is not thrown off by the cough kick (the cough should not peel or pop anything outside); the pilot with junk on the glass sees the walker on 5 NOSE only if AUTO is on (a walker in view wins the channel).
+- [ ] Late join: join in the middle of a cough, and after a pod relight. The joiner sees the right lamps at once, with no replayed bang, PA or dip.
+
+**Lag (about 150 ms and 3 % loss on the client)**
+- [ ] The cough bang and the light dip still come once per cough; the catch always follows; the lights end up at normal brightness.
+- [ ] Two quick relights (fix both pods within a second): at least one PA and bang, no errors.
+- [ ] The pull and lean on the client look smooth, no snapping when a pod is fixed or broken.
+
+**Try to break it**
+- [ ] Mission restart in the middle of a cough, with a pod Broken and junk on the glass: lights back to normal at once, lamps off, no pull, no cap, junk spots cleared with the zone.
+- [ ] Break and fix the same pod ten times in 20 s; fix it during the 0.4 s slew.
+- [ ] Rock hit during the weave: AUTO flies straight for about 3 s, then starts a new weave; no snap or double jolt.
+- [ ] Set `NavSputter long` ten times fast, and `NavSputter` while capped: no stuck dip, no kick storm, the next natural cough is timed from the last.
+- [ ] Hold the lever past the red line, then pull it back under during a cough: the cough ends normally and the faster clock stops.
+- [ ] Pilot leaves the seat mid-cough and mid-weave; AUTO on and off during a cough: no stuck cap, no stuck lean.
+- [ ] Throw a crate at the nose glass with the camera on 5 NOSE; a cargo crate loose in the cabin during a cough: it is nudged, tied crates hold.
+- [ ] Packaged build: with `NS_EngineCough` and the three new sounds missing, a cough does not error (stand-in puff, no sound).
