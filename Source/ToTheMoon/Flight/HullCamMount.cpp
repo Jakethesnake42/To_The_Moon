@@ -3,8 +3,10 @@
 #include "Flight/HullCamMount.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Flight/ShipNavTypes.h"
+#include "Components/SceneCaptureComponent2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "UObject/ConstructorHelpers.h"
@@ -22,6 +24,8 @@ namespace TTMHullCamMountLocal
 	/** The brief's fields of view (degrees): 1 DOOR 80, the rest 70. */
 	constexpr float HullCamDoorFov = 80.0f;
 	constexpr float HullCamOtherFov = 70.0f;
+	/** F7: the DOCK camera's narrower lens (Docking_Brief section 3). */
+	constexpr float HullCamDockFov = 40.0f;
 
 	/** The feed's aspect (160 x 120): the vertical view from the horizontal one. */
 	constexpr float HullCamAspect = 160.0f / 120.0f;
@@ -35,8 +39,66 @@ const TCHAR* TTMHullCam::ChannelLabel(EHullCamChannel Channel)
 	case EHullCamChannel::Tail:	return TEXT("2 TAIL");
 	case EHullCamChannel::Port:	return TEXT("3 PORT");
 	case EHullCamChannel::Stbd:	return TEXT("4 STBD");
+	case EHullCamChannel::Dock:	return TEXT("DOCK");
 	default:					return TEXT("AUTO");
 	}
+}
+
+void TTMHullCam::SetUpFeedCapture(USceneCaptureComponent2D* Capture, float ExposureBias, float HighlightContrast)
+{
+	if (!Capture)
+	{
+		return;
+	}
+	Capture->bCaptureEveryFrame = false;
+	Capture->bCaptureOnMovement = false;
+	Capture->bAlwaysPersistRenderingState = false;
+	Capture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
+	Capture->FOVAngle = 70.0f;
+	Capture->MaxViewDistanceOverride = 1000000.0f;
+	// The brief's cost rule: no dynamic shadows, fog, motion blur or bloom. Post processing stays on for one thing only, a
+	// fixed exposure and the tone curve (without it the sunlit hull clipped to flat white); the rest of it is off
+	Capture->ShowFlags.SetDynamicShadows(false);
+	Capture->ShowFlags.SetFog(false);
+	Capture->ShowFlags.SetMotionBlur(false);
+	Capture->ShowFlags.SetBloom(false);
+	Capture->ShowFlags.SetLensFlares(false);
+	Capture->ShowFlags.SetVignette(false);
+	Capture->ShowFlags.SetGrain(false);
+	Capture->ShowFlags.SetDepthOfField(false);
+	Capture->ShowFlags.SetEyeAdaptation(true);
+	Capture->PostProcessBlendWeight = 1.0f;
+	FPostProcessSettings& Post = Capture->PostProcessSettings;
+	Post.bOverride_AutoExposureMethod = true;
+	Post.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+	Post.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+	Post.AutoExposureApplyPhysicalCameraExposure = false;
+	Post.bOverride_AutoExposureBias = true;
+	// Keep the highlights' shading (the cream hull in full sun) rather than lifting the shadows
+	Post.bOverride_LocalExposureHighlightContrastScale = true;
+	ApplyFeedExposure(Capture, ExposureBias, HighlightContrast);
+}
+
+void TTMHullCam::ApplyFeedExposure(USceneCaptureComponent2D* Capture, float ExposureBias, float HighlightContrast)
+{
+	if (Capture)
+	{
+		Capture->PostProcessSettings.AutoExposureBias = ExposureBias;
+		Capture->PostProcessSettings.LocalExposureHighlightContrastScale = HighlightContrast;
+	}
+}
+
+UTextureRenderTarget2D* TTMHullCam::MakeFeedTarget(UObject* Outer, FName Name)
+{
+	if (!Outer)
+	{
+		return nullptr;
+	}
+	UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(Outer, Name);
+	Target->RenderTargetFormat = RTF_RGBA8;
+	Target->InitAutoFormat(FeedWidth, FeedHeight);
+	Target->UpdateResourceImmediate(true);
+	return Target;
 }
 
 AHullCamMount::AHullCamMount()
@@ -64,6 +126,7 @@ AHullCamMount::AHullCamMount()
 
 	CameraMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_ShipExt_HullCam")));
 	BoomMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_ShipExt_HullCamBoom")));
+	DockCameraMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_ShipExt_DockCam")));
 }
 
 void AHullCamMount::OnConstruction(const FTransform& Transform)
@@ -76,7 +139,8 @@ void AHullCamMount::BeginPlay()
 {
 	ApplyArt();
 	Super::BeginPlay();
-	if (bSnapToHull && !TrySnapToHull())
+	// DOCK has no hull socket: it stays where editor-operator placed it
+	if (bSnapToHull && Channel != EHullCamChannel::Dock && !TrySnapToHull())
 	{
 		UE_LOG(LogShipNav, Log, TEXT("[HullCam] %s (%s): no %s socket on the hull yet; the camera stays where it was placed."),
 			*GetName(), TTMHullCam::ChannelLabel(Channel), *GetHullSocket().ToString());
@@ -98,7 +162,7 @@ void AHullCamMount::ApplyArt()
 	{
 		return;
 	}
-	if (UStaticMesh* Camera = TTMFlightDeckAssets::LoadMeshIfPresent(CameraMeshAsset))
+	if (UStaticMesh* Camera = TTMFlightDeckAssets::LoadMeshIfPresent(Channel == EHullCamChannel::Dock ? DockCameraMeshAsset : CameraMeshAsset))
 	{
 		CameraMesh->SetStaticMesh(Camera);
 		CameraMesh->SetRelativeScale3D(FVector::OneVector);
@@ -124,6 +188,7 @@ FName AHullCamMount::GetHullSocket() const
 	case EHullCamChannel::Tail:	return HullCamTailSocket;
 	case EHullCamChannel::Port:	return HullCamPortSocket;
 	case EHullCamChannel::Stbd:	return HullCamStbdSocket;
+	case EHullCamChannel::Dock:	return NAME_None;
 	default:					return HullCamBoomHullSocket;
 	}
 }
@@ -200,6 +265,10 @@ float AHullCamMount::GetFieldOfView() const
 	if (FieldOfViewDeg > 1.0f)
 	{
 		return FieldOfViewDeg;
+	}
+	if (Channel == EHullCamChannel::Dock)
+	{
+		return TTMHullCamMountLocal::HullCamDockFov;
 	}
 	return Channel == EHullCamChannel::Door ? TTMHullCamMountLocal::HullCamDoorFov : TTMHullCamMountLocal::HullCamOtherFov;
 }

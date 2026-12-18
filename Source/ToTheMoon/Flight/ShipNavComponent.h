@@ -15,6 +15,11 @@ class AShipInteriorVolume;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipNavAutopilotChangedSignature, bool, bAutopilotOn);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipNavPilotChangedSignature, APawn*, NewPilot);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipNavLaneWallBumpSignature, float, SidewaysSpeedMs);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FShipDockPhaseChangedSignature, EShipDockPhase, NewPhase, EShipDockPhase, OldPhase);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FShipDockControllerChangedSignature, EShipDockController, NewController, EShipDockController, OldController);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipDockContactSignature, const FShipDockContact&, Contact);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FShipDockEventSignature);
+DECLARE_MULTICAST_DELEGATE(FShipDockAutoReadyNative);
 
 /**
  *  The ship's nav state (Docs/ShipFlightDamage_Plan.md, "The key decision" and stage F1; API in "F1 API").
@@ -138,9 +143,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Flight")
 	bool IsAutopilotOn() const { return RenderState.bAutopilot; }
 
-	/** AUTO can be switched off now (only in Flight: Ticket check, Cruise, In-flight Events). */
+	/** AUTO can be switched off now: in Flight (Ticket check, Cruise, In-flight Events) and in the docking approach (F7). */
 	UFUNCTION(BlueprintPure, Category = "Flight")
-	bool CanToggleAutopilot() const { return RenderState.Mode == EShipNavMode::Flight; }
+	bool CanToggleAutopilot() const
+	{
+		return RenderState.Mode == EShipNavMode::Flight || (RenderState.Mode == EShipNavMode::Docking && RenderState.DockPhase == EShipDockPhase::Approach);
+	}
 
 	/** The whole leg so far on AUTO: arrival exactly on today's Cruise time. */
 	UFUNCTION(BlueprintPure, Category = "Flight")
@@ -225,6 +233,119 @@ public:
 	/** Any side: the attitude the exterior is drawn with (the nav attitude plus the scripted roll). */
 	FQuat GetDrawAttitude() const;
 
+	// ---- F7 docking from the docking station (Docs/ShipFlightDamage_Plan.md, "F7 build split and interface") ----
+	// Operator frame: X + = the docker's right facing aft = the ship's port side (ThrusterLeft), Y + = up.
+
+	/** Server: Pawn mans the docking station. In BackIn, Bounce or GoAround they take control at once from the current
+	 *  motion (also back from AUTO); before the back-in it is stored. False (nothing stored) while the tug has it, the
+	 *  berth is refused, or after an AUTO hard dock's contact (the re-latch can't be interrupted). The pawn being
+	 *  destroyed clears it. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Flight|Docking")
+	bool SetDockOperator(APawn* Pawn);
+
+	/** Server: the operator stepped away (null = whoever). If they had control the ship holds (controller None). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Flight|Docking")
+	void ClearDockOperator(APawn* Pawn = nullptr);
+
+	/** Server: one packet of docking station input (from UToTheMoonCharacterMovementComponent::ServerShipDockInput, or the
+	 *  host directly). Ignored unless From is the operator and has control. Clamped and sanitised. */
+	void ReceiveDockInput(APawn* From, const FShipDockInput& Input);
+
+	/** The operator's own machine (client or host): call every frame while LocalOperator mans the station. About 30
+	 *  packets/s, sooner when the input jumps, unreliable. False if LocalOperator is not a locally controlled character. */
+	UFUNCTION(BlueprintCallable, Category = "Flight|Docking")
+	static bool SendDockInput(APawn* LocalOperator, const FShipDockInput& Input);
+
+	/** Server: AUTO takes the back-in now and flies Plan (gameplay's roll). Overrides an operator (who keeps the station
+	 *  but not control). Before the back-in the plan waits for the turnaround's end. False while Latched, Tug or Refused,
+	 *  or outside Docking. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Flight|Docking")
+	bool StartAutoDocking(const FShipDockAutoPlan& Plan, AActor* By = nullptr);
+
+	/** Server: the berth is closed (the third strike). Any go-around still runs; then AUTO holds at the back-in start and
+	 *  nobody can take over. False outside Docking or once Latched. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Flight|Docking")
+	bool RefuseBerth(AActor* By = nullptr);
+
+	/** Server (debug, not in Shipping): jump to 150 m short of the gate at 12 m/s, in the approach. */
+	bool DebugJumpToGate();
+
+	/** Server (debug): a bump now at the current motion. Side +1 port pod, -1 starboard pod, 0 the engine bay. */
+	bool DebugForceBump(EShipHitSeverity Severity, int32 Side);
+
+	/** Server (debug): set the back-in offset (operator frame, m). */
+	bool DebugSetDockOffset(float RightM, float UpM);
+
+	/** Server (debug): hold the operator's input on the server (bHold false: let go). For tests without the station. */
+	bool DebugHoldDockInput(bool bHold, const FShipDockInput& Input);
+
+	/** Any side: where the docking is, and who flies the back-in. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	EShipDockPhase GetDockPhase() const { return RenderState.Mode == EShipNavMode::Docking ? RenderState.DockPhase : EShipDockPhase::None; }
+
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	EShipDockController GetDockController() const { return RenderState.Mode == EShipNavMode::Docking ? RenderState.DockController : EShipDockController::None; }
+
+	/** The pawn manning the docking station (replicated), or null. It may not have control (see GetDockController). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	APawn* GetDockOperator() const { return DockOperatorPawn; }
+
+	/** Tail to collar along the berth axis (m); -1 outside Turnaround..Latched. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	float GetDockRangeM() const;
+
+	/** Closing speed toward the berth (m/s, + = in). 0 when not docking. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	float GetDockClosingSpeedMs() const { return RenderState.Mode == EShipNavMode::Docking ? RenderState.DockClosingMs : 0.0f; }
+
+	/** Offset from the berth axis (m, operator frame). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	FVector2D GetDockOffsetM() const { return FVector2D(RenderState.Lateral, RenderState.Vertical); }
+
+	/** The docking station's stick (-1..1, operator frame) and lever (m/s closing) as the sim has them (AUTO moves them). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	FVector2D GetDockStick() const { return FVector2D(RenderState.DockStickRight, RenderState.DockStickUp); }
+
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	float GetDockLeverMs() const { return RenderState.DockLeverMs; }
+
+	/** The RCS is coughing right now (engine bay Holed): the stick does nothing. For the cough sound. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	bool IsDockRcsCoughing() const { return RenderState.Mode == EShipNavMode::Docking && RenderState.bDockCough; }
+
+	/** Metres to the approach gate in the approach; -1 otherwise. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	float GetDistanceToGateM() const;
+
+	/** The docking knobs in use (thresholds for the lamps and dials). */
+	const FShipDockingFlightTuning& GetDockingTuning() const { return GetTuningAnySide().Docking; }
+
+	/** The last touch of the collar (Serial 0 = none yet). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	const FShipDockContact& GetLastDockContact() const { return LastDockContact; }
+
+	/** Every machine: the docking phase changed (Turnaround start: the PA and the rear door; BackIn start: the hand-off). */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Docking")
+	FShipDockPhaseChangedSignature OnDockPhaseChanged;
+
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Docking")
+	FShipDockControllerChangedSignature OnDockControllerChanged;
+
+	/** Every machine: a touch of the collar. Physics has already applied a bump's hit, kick and jolt. */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Docking")
+	FShipDockContactSignature OnDockContact;
+
+	/** Every machine: the latches caught. Start the clamp clunk, the depot swap and Cargo Unload from here. */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Docking")
+	FShipDockEventSignature OnDockLatched;
+
+	/** Every machine: AUTO's miss was waved off (physics has applied the brake kick). Gameplay: the strike and the lamps. */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Docking")
+	FShipDockEventSignature OnDockWaveOff;
+
+	/** Server only: a go-around ended at the back-in start and AUTO has no plan. Roll and call StartAutoDocking. */
+	FShipDockAutoReadyNative OnDockAutoReady;
+
 	/** Fires on every machine when AUTO goes on or off (server at once, clients from the replicated state). */
 	UPROPERTY(BlueprintAssignable, Category = "Flight")
 	FShipNavAutopilotChangedSignature OnAutopilotChanged;
@@ -287,7 +408,7 @@ private:
 	void StepSim(float Dt, double Now);
 	void StepAscent(float Dt);
 	void StepFlight(float Dt, double Now);
-	void StepDocking(double Now);
+	void StepDocking(float Dt, double Now);
 	void StepLaneWalls(float Dt, const FVector& RouteVelocity, double Now);
 	void UpdateWobble(float Dt);
 	FShipPilotInput ComputeAutopilotInput() const;
@@ -343,6 +464,17 @@ private:
 	UPROPERTY(ReplicatedUsing = OnRep_PilotPawn)
 	TObjectPtr<APawn> PilotPawn;
 
+	/** F7: the pawn manning the docking station. */
+	UPROPERTY(Replicated)
+	TObjectPtr<APawn> DockOperatorPawn;
+
+	/** F7: the last touch of the collar; clients fire OnDockContact when its Serial changes. */
+	UPROPERTY(ReplicatedUsing = OnRep_LastDockContact)
+	FShipDockContact LastDockContact;
+
+	UFUNCTION()
+	void OnRep_LastDockContact();
+
 	/** The server's tuning (changes once per mission): clients work out the felt motion and camera from it. */
 	UPROPERTY(Replicated)
 	FShipNavTuning ReplicatedTuning;
@@ -388,16 +520,85 @@ private:
 	/** Server: the OUT OF FUEL line was logged for the current dry spell. */
 	bool bOutOfFuelAnnounced = false;
 
-	// Docking approach
-	double DockStartServerTime = 0.0;
-	float DockStartDistance = 0.0f;
-	float DockStartSpeed = 0.0f;
-	float DockHoldSpeed = 0.0f;
-	/** Extra seconds at DockHoldSpeed before the brake (a far dock stop with the hold speed capped at MaxSpeedMs). */
-	float DockHoldSeconds = 0.0f;
-	float DockBrakeStartSeconds = 0.5f;
-	float DockBrakeEndSeconds = 7.0f;
-	FShipNavNetState DockStartState;
+	// ---- F7 docking (server; Flight/ShipNavDocking.cpp) ----
+
+	/** AUTO is forced on now (every mode but Flight and the docking approach). */
+	bool IsAutoForcedNow() const;
+
+	/** Any side: the lane's half size for State (the docking funnel narrows it toward the gate). */
+	void GetLaneHalfSizes(const FShipNavNetState& State, const FShipNavTuning& Tuning, float& OutHalfWidthM, float& OutHalfHeightM) const;
+
+	/** AUTO's throttle in the docking approach: the calm braking profile to the gate. */
+	float ComputeDockApproachAutoThrottle() const;
+
+	void ResetDockingState();
+	void StepDockApproach(float Dt, double Now);
+	void StartDockTurnaround(double Now);
+	void StepDockTurnaround(double Now);
+	void StartDockBackIn(double Now);
+	void StepDockBackIn(float Dt, double Now);
+	void StepDockScripted(double Now);
+	void StepDockLatched(double Now);
+	void BeginDockAutoAttempt();
+	FShipDockInput ComputeDockAutoInput(double Now) const;
+	void DockContact(double Now);
+	void DockBump(EShipDockContactResult Result, EShipHitSeverity Severity, EShipDamageZone Zone, double Now);
+	void DockLatch(double Now);
+	void DockWaveOff(double Now);
+	void StartDockScriptedLeg(float Seconds, const FVector& EndRangeOffsets, double Now);
+	void FinishDockGoAround(double Now);
+	void WriteDockPose();
+	void SetDockPhase(EShipDockPhase NewPhase, const TCHAR* Why);
+	void SetDockController(EShipDockController NewController, const TCHAR* Why);
+	void KickDockLoose(const FVector& ShipFrameKickCmS, float CameraJolt, const TCHAR* Why);
+
+	/** Any side: fires the docking phase and controller events for a newly seen state. */
+	void BroadcastDockStateChanges(const FShipNavNetState& State);
+
+	UFUNCTION()
+	void HandleDockOperatorDestroyed(AActor* DestroyedActor);
+
+	double DockArrivalStartTime = 0.0;
+	bool bDockApproachTimedOut = false;
+	/** The scripted legs (turnaround, bounce, go-around): start time, length, start and end (X = route distance in the
+	 *  turnaround, range otherwise; Y lateral, Z vertical) and the start velocity. */
+	double DockLegStartTime = 0.0;
+	float DockLegSeconds = 1.0f;
+	FVector DockLegStartPos = FVector::ZeroVector;
+	FVector DockLegStartVel = FVector::ZeroVector;
+	FVector DockLegEndPos = FVector::ZeroVector;
+	FRotator DockLegStartAttitude = FRotator::ZeroRotator;
+	float DockYawSign = 1.0f;
+	/** Back-in: tail to collar (m) and the sideways speeds (operator frame, m/s). The offsets are Sim.Lateral / Vertical. */
+	float DockRange = 0.0f;
+	FVector2D DockOffVel = FVector2D::ZeroVector;
+	FVector2D DockStartOffset = FVector2D::ZeroVector;
+	FVector2D DockDriftDir = FVector2D(1.0f, 0.0f);
+	FShipDockInput DockInput;
+	double DockInputTime = -1.0;
+	bool bDockLeverNeedsHold = false;
+	bool bDockDebugInputHeld = false;
+	bool bDockAutoHasPlan = false;
+	FShipDockAutoPlan DockAutoPlan;
+	FVector2D DockAutoAim = FVector2D::ZeroVector;
+	float DockAutoWobblePhase = 0.0f;
+	double DockAutoStartTime = 0.0;
+	bool bDockHardDockRelatch = false;
+	bool bDockRefused = false;
+	double DockCoughUntil = -1.0;
+	double DockCoughNextRoll = -1.0;
+	FVector2D DockLatchStartOffset = FVector2D::ZeroVector;
+	double DockLatchTime = 0.0;
+	TWeakObjectPtr<APawn> BoundDockOperator;
+
+	/** Any side: what the docking events last reported. */
+	EShipDockPhase ShownDockPhase = EShipDockPhase::None;
+	EShipDockController ShownDockController = EShipDockController::None;
+	uint8 ShownDockContactSerial = 0;
+
+	/** Any side: the docking lines for NavStatus and the debug HUD, and the one-line summary for the nav HUD line. */
+	void GetDockDebugLines(TArray<FString>& OutLines) const;
+	FString BuildDockSummary() const;
 
 	// Client interpolation
 	TArray<FShipNavNetState> Snapshots;

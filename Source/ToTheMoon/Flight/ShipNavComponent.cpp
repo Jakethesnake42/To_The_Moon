@@ -103,6 +103,8 @@ void UShipNavComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(UShipNavComponent, PilotPawn);
 	DOREPLIFETIME(UShipNavComponent, ReplicatedTuning);
 	DOREPLIFETIME(UShipNavComponent, ScriptedRoll);
+	DOREPLIFETIME(UShipNavComponent, DockOperatorPawn);
+	DOREPLIFETIME(UShipNavComponent, LastDockContact);
 }
 
 void UShipNavComponent::BeginPlay()
@@ -112,6 +114,9 @@ void UShipNavComponent::BeginPlay()
 	// Seed "last shown" from what already arrived (Docs/Gotchas.md: one-shot events from replicated state)
 	bShownAutopilot = NetState.bAutopilot;
 	ShownWallBumpCount = NetState.WallBumpCount;
+	ShownDockPhase = NetState.Mode == EShipNavMode::Docking ? NetState.DockPhase : EShipDockPhase::None;
+	ShownDockController = NetState.Mode == EShipNavMode::Docking ? NetState.DockController : EShipDockController::None;
+	ShownDockContactSerial = LastDockContact.Serial;
 	RenderState = NetState;
 
 	if (!HasServerAuthority())
@@ -141,6 +146,11 @@ void UShipNavComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		Bound->OnDestroyed.RemoveDynamic(this, &UShipNavComponent::HandlePilotDestroyed);
 	}
 	BoundPilot.Reset();
+	if (APawn* BoundOperator = BoundDockOperator.Get())
+	{
+		BoundOperator->OnDestroyed.RemoveDynamic(this, &UShipNavComponent::HandleDockOperatorDestroyed);
+	}
+	BoundDockOperator.Reset();
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -228,6 +238,7 @@ void UShipNavComponent::ResetForNewMission()
 	LastSwayTime = -100.0;
 	StepAccumulator = 0.0;
 	StopScriptedRoll(TEXT("mission reset"));
+	ResetDockingState();
 	if (AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
 	{
 		Volume->SetNavFeltMotion(FVector::ZeroVector, ActiveTuning.FeltMotion);
@@ -311,6 +322,24 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 		Sim.Speed = ActiveTuning.AutoCruiseSpeedMs;
 		Sim.Throttle = Sim.ThrottleLever = GetAutoThrottle();
 	}
+	// F7: a debug jump back into flight from the docking or the dock (tail-first): nose forward again, at once
+	if (NewMode == EShipNavMode::Flight && (Sim.Mode == EShipNavMode::Docking || Sim.Mode == EShipNavMode::Docked)
+		&& FMath::Abs(Sim.Attitude.Yaw) > ActiveTuning.MaxYawOffRouteDeg)
+	{
+		Sim.Attitude = FRotator::ZeroRotator;
+		Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
+		Sim.Lateral = Sim.Vertical = 0.0f;
+		Sim.Speed = FMath::Max(Sim.Speed, ActiveTuning.AutoCruiseSpeedMs);
+		++Sim.SnapCount;
+	}
+	// F7: leaving Docking ends the docking state (the events fire from SetDockPhase)
+	if (NewMode != EShipNavMode::Docking && Sim.Mode == EShipNavMode::Docking)
+	{
+		SetDockPhase(EShipDockPhase::None, Why);
+		SetDockController(EShipDockController::None, Why);
+		bDockAutoHasPlan = false;
+		bDockHardDockRelatch = false;
+	}
 	// The climb ends at cruise speed with the lever at full: AUTO takes over at its cruise throttle at once. Slewing the
 	// real throttle down from full would briefly target top speed, a felt push aft on AUTO (F2: AUTO stays calm).
 	if (NewMode == EShipNavMode::Flight && Sim.Mode == EShipNavMode::Ascent)
@@ -323,15 +352,16 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 		StopScriptedRoll(TEXT("left Flight"));
 	}
 
-	// AUTO can only be off in Flight: every other mode (the climb, the docking approach, the pad, the dock) puts it back on
-	if (NewMode != EShipNavMode::Flight && !bAutoWanted)
+	// AUTO can only be off in Flight and (F7) the docking approach: every other mode (the climb, the pad, the dock) puts it
+	// back on. Entering Docking keeps the pilot's choice: if AUTO is off the pilot flies the approach.
+	if (NewMode != EShipNavMode::Flight && NewMode != EShipNavMode::Docking && !bAutoWanted)
 	{
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] AUTO back on for %s."), TTMShipNavLocal::NavModeName(NewMode));
 		bAutoWanted = true;
 	}
 
 	Sim.Mode = NewMode;
-	Sim.bAutopilot = bAutoWanted || NewMode != EShipNavMode::Flight;
+	Sim.bAutopilot = bAutoWanted || IsAutoForcedNow();
 	if (NewMode != EShipNavMode::Flight)
 	{
 		Sim.bOnSchedule = false;
@@ -377,19 +407,15 @@ void UShipNavComponent::StartCruiseLeg()
 	LegInfo.bLegEndsCruise = bTakeOver;
 	LegPhaseSerial = PhaseState.PhaseSerial;
 
-	// The docking stop: the leg end plus the AUTO approach (In-flight Events, then the brake from the template's docking)
+	// The docking stop (F7): the leg end, In-flight Events at AUTO speed, then the berth ApproachStartRangeM ahead when
+	// Arrival starts (the approach funnel and gate are measured back from it)
 	float InFlightSeconds = 0.0f;
 	for (int32 Index = PhaseState.PhaseIndex + 1; Index < Phases.Num() && Phases[Index].Phase != EMissionPhase::Arrival; ++Index)
 	{
 		InFlightSeconds += Phases[Index].AutoAdvanceSeconds;
 	}
-	const UWorld* World = GetWorld();
-	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
-	const FDockingTuning Docking = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(PhaseState.RunType) : nullptr)->DockingTuning;
-	const float BrakeStart = FMath::Max(0.0f, Docking.BrakeStartSeconds);
-	const float BrakeEnd = FMath::Max(BrakeStart + 0.5f, Docking.BrakeEndSeconds);
 	LegInfo.DockDistance = LegInfo.LegStartDistance + LegInfo.LegLength
-		+ ActiveTuning.AutoCruiseSpeedMs * (InFlightSeconds + BrakeStart + 0.5f * (BrakeEnd - BrakeStart));
+		+ ActiveTuning.AutoCruiseSpeedMs * InFlightSeconds + ActiveTuning.Docking.ApproachStartRangeM;
 
 	// On AUTO and lined up (the normal case after the climb): the leg runs on rails and takes exactly LegSeconds
 	const bool bAligned = FMath::Abs(Sim.Lateral) < TTMShipNavLocal::NavAlignedOffsetM && FMath::Abs(Sim.Vertical) < TTMShipNavLocal::NavAlignedOffsetM
@@ -418,95 +444,24 @@ void UShipNavComponent::StartCruiseLeg()
 	}
 }
 
-void UShipNavComponent::StartDockingApproach()
-{
-	if (Sim.Mode == EShipNavMode::Parked || Sim.Mode == EShipNavMode::Docked)
-	{
-		DockAtOnce(TEXT("Arrival without a flight"));
-		return;
-	}
-
-	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
-	const UWorld* World = GetWorld();
-	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
-	const EMissionRunType RunType = Director ? Director->GetPhaseState().RunType : EMissionRunType::Cargo;
-	const FDockingTuning Docking = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(RunType) : nullptr)->DockingTuning;
-
-	DockBrakeStartSeconds = FMath::Max(0.0f, Docking.BrakeStartSeconds);
-	DockBrakeEndSeconds = FMath::Max(DockBrakeStartSeconds + 0.5f, Docking.BrakeEndSeconds);
-
-	LegInfo.bLegActive = false;
-	EnterMode(EShipNavMode::Docking, TEXT("Arrival"));
-
-	DockStartServerTime = GetServerNow();
-	DockStartDistance = Sim.Distance;
-	DockStartSpeed = FMath::Max(0.0f, Sim.Speed);
-	DockStartState = Sim;
-
-	// Fly to the planned stop: speed blends to a hold speed until the brake starts, holds it for DockHoldSeconds (0 in the
-	// normal case), then falls linearly to 0 over the brake. Distance covered = v0 * Bs / 2 + vh * Be / 2 + vh * H.
-	if (LegInfo.DockDistance <= DockStartDistance + 1.0f)
-	{
-		LegInfo.DockDistance = DockStartDistance + DockStartSpeed * (DockBrakeStartSeconds + 0.5f * (DockBrakeEndSeconds - DockBrakeStartSeconds));
-	}
-	const float Remaining = LegInfo.DockDistance - DockStartDistance;
-	const float BlendCovered = DockStartSpeed * DockBrakeStartSeconds * 0.5f;
-	DockHoldSpeed = (Remaining - BlendCovered) / (DockBrakeEndSeconds * 0.5f);
-	DockHoldSeconds = 0.0f;
-	if (DockHoldSpeed < 0.0f)
-	{
-		// Came in too fast to stop at the planned spot: the destination moves (rare; the pilot overflew it)
-		DockHoldSpeed = 0.0f;
-		LegInfo.DockDistance = DockStartDistance + BlendCovered;
-		UE_LOG(LogShipNav, Warning, TEXT("[Nav] Docking: arrived too fast (%.0f m/s); dock stop moved to %.0f m."), DockStartSpeed, LegInfo.DockDistance);
-	}
-	else if (DockHoldSpeed > ActiveTuning.MaxSpeedMs)
-	{
-		// Far from the stop (Cruise ended by the backstop, or a slow In-flight Events): never faster than full throttle.
-		// Hold top speed for longer instead, but stop before the depot replaces the stars (the docking timeline does not
-		// wait); past that the dock stop comes closer (the destination jumps, logged).
-		const float RequestedHoldSpeed = DockHoldSpeed;
-		DockHoldSpeed = ActiveTuning.MaxSpeedMs;
-		const float LatestStopSeconds = FMath::Min(Docking.ExteriorSwitchSeconds, Docking.DockingSeconds);
-		const float MaxHoldSeconds = FMath::Max(0.0f, LatestStopSeconds - DockBrakeEndSeconds);
-		const float WantedHoldSeconds = (Remaining - BlendCovered - DockHoldSpeed * DockBrakeEndSeconds * 0.5f) / DockHoldSpeed;
-		DockHoldSeconds = FMath::Clamp(WantedHoldSeconds, 0.0f, MaxHoldSeconds);
-		if (WantedHoldSeconds > MaxHoldSeconds)
-		{
-			LegInfo.DockDistance = DockStartDistance + BlendCovered + DockHoldSpeed * (DockBrakeEndSeconds * 0.5f + DockHoldSeconds);
-			UE_LOG(LogShipNav, Warning, TEXT("[Nav] Docking: %.0f m to the stop needs %.0f m/s; capped at %.0f m/s with %.1f s more at top speed, dock stop pulled in to %.0f m."),
-				Remaining, RequestedHoldSpeed, DockHoldSpeed, DockHoldSeconds, LegInfo.DockDistance);
-		}
-		else
-		{
-			UE_LOG(LogShipNav, Log, TEXT("[Nav] Docking: %.0f m to the stop needs %.0f m/s; capped at %.0f m/s, %.1f s more at top speed."),
-				Remaining, RequestedHoldSpeed, DockHoldSpeed, DockHoldSeconds);
-		}
-	}
-
-	if (AActor* Owner = GetOwner())
-	{
-		Owner->ForceNetUpdate();
-	}
-
-	UE_LOG(LogShipNav, Log, TEXT("[Nav] Docking approach: %.0f m to go at %.0f m/s, hold %.0f m/s (+%.1f s), brake %.1f-%.1f s, stop at %.0f m."),
-		LegInfo.DockDistance - DockStartDistance, DockStartSpeed, DockHoldSpeed, DockHoldSeconds,
-		DockBrakeStartSeconds + DockHoldSeconds, DockBrakeEndSeconds + DockHoldSeconds, LegInfo.DockDistance);
-}
-
 void UShipNavComponent::DockAtOnce(const TCHAR* Why)
 {
 	// Docked where the approach would have stopped (MissionNext mid-docking), or right here (no flight, or overflown)
 	LegInfo.DockDistance = FMath::Max(LegInfo.DockDistance, Sim.Distance);
 
-	const bool bJump = FMath::Abs(Sim.Distance - LegInfo.DockDistance) > 1.0f || !Sim.Attitude.IsNearlyZero(1.0)
+	// F7: docked tail-first (the berth behind the rear door)
+	const FRotator DockedAttitude(0.0f, 180.0f, 0.0f);
+	const bool bJump = FMath::Abs(Sim.Distance - LegInfo.DockDistance) > 1.0f || !Sim.Attitude.Quaternion().Equals(DockedAttitude.Quaternion(), 0.01)
 		|| FMath::Abs(Sim.Lateral) > 1.0f || FMath::Abs(Sim.Vertical) > 1.0f;
 
 	LegInfo.bLegActive = false;
 	Sim.Distance = LegInfo.DockDistance;
 	Sim.Lateral = Sim.Vertical = 0.0f;
 	Sim.Speed = 0.0f;
-	Sim.Attitude = FRotator::ZeroRotator;
+	Sim.Attitude = DockedAttitude;
+	Sim.DockClosingMs = 0.0f;
+	Sim.DockStickRight = Sim.DockStickUp = Sim.DockLeverMs = 0.0f;
+	Sim.bDockCough = false;
 	Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
 	Sim.Throttle = Sim.ThrottleLever = 0.0f;
 	Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
@@ -604,8 +559,9 @@ bool UShipNavComponent::SetAutopilot(bool bOn, AActor* PressedBy)
 		return false;
 	}
 
-	// Only Flight lets AUTO go off (the pad, the climb, the docking approach and the dock keep it on)
-	const bool bForced = Sim.Mode != EShipNavMode::Flight;
+	// Only Flight and the docking approach (F7) let AUTO go off (the pad, the climb, the turnaround, the back-in and the
+	// dock keep it on)
+	const bool bForced = IsAutoForcedNow();
 	if (!bOn && bForced)
 	{
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] AUTO off refused during %s (requested by %s)."), TTMShipNavLocal::NavModeName(Sim.Mode), *GetNameSafe(PressedBy));
@@ -648,7 +604,7 @@ FText UShipNavComponent::GetAutopilotLockedMessage() const
 	case EShipNavMode::Ascent:
 		return NSLOCTEXT("ShipNav", "AutoLockedLaunch", "[Ship] AUTO stays on during the launch.");
 	case EShipNavMode::Docking:
-		return NSLOCTEXT("ShipNav", "AutoLockedDocking", "[Ship] AUTO stays on while docking.");
+		return NSLOCTEXT("ShipNav", "AutoLockedDocking", "[Ship] AUTO has the turnaround. The docking station backs her in.");
 	case EShipNavMode::Docked:
 		return NSLOCTEXT("ShipNav", "AutoLockedDocked", "[Ship] AUTO stays on while we're docked.");
 	case EShipNavMode::Parked:
@@ -676,7 +632,7 @@ void UShipNavComponent::ReceivePilotInput(APlayerController* From, const FShipPi
 	PilotInputServerTime = GetServerNow();
 
 	// Taking the yoke in flight takes over from AUTO
-	if (bAutoWanted && Sim.Mode == EShipNavMode::Flight && PilotInput.GetYokeMagnitude() > ActiveTuning.AutoDisengageYoke)
+	if (bAutoWanted && !IsAutoForcedNow() && PilotInput.GetYokeMagnitude() > ActiveTuning.AutoDisengageYoke)
 	{
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] %s takes the yoke: AUTO off."), *GetNameSafe(From->PlayerState));
 		SetAutopilot(false, From);
@@ -745,7 +701,7 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 {
 	const FShipNavNetState Before = Sim;	// the asteroid field sweeps rocks from the last step's pose to this one's
 	Sim.ServerTime = Now;
-	Sim.bAutopilot = bAutoWanted || Sim.Mode != EShipNavMode::Flight;
+	Sim.bAutopilot = bAutoWanted || IsAutoForcedNow();
 
 	switch (Sim.Mode)
 	{
@@ -756,7 +712,7 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 		StepFlight(Dt, Now);
 		break;
 	case EShipNavMode::Docking:
-		StepDocking(Now);
+		StepDocking(Dt, Now);
 		break;
 	case EShipNavMode::Parked:
 	case EShipNavMode::Docked:
@@ -845,9 +801,13 @@ FShipPilotInput UShipNavComponent::ComputeAutopilotInput() const
 	const FShipNavTuning& T = ActiveTuning;
 	FShipPilotInput Out;
 
-	// Steer back to the lane centre: heading (and pitch) proportional to the offset, capped
-	const float DesiredYaw = FMath::Clamp(-Sim.Lateral * T.AutoMaxCorrectionDeg / T.LaneHalfWidthM, -T.AutoMaxCorrectionDeg, T.AutoMaxCorrectionDeg);
-	const float DesiredPitch = FMath::Clamp(-Sim.Vertical * T.AutoMaxCorrectionDeg / T.LaneHalfHeightM, -T.AutoMaxCorrectionDeg, T.AutoMaxCorrectionDeg);
+	// Steer back to the lane centre: heading (and pitch) proportional to the offset, capped. In the docking funnel (F7) the
+	// lane is narrower, so AUTO steers harder for the same offset and lines up on the gate.
+	float HalfWidth = T.LaneHalfWidthM;
+	float HalfHeight = T.LaneHalfHeightM;
+	GetLaneHalfSizes(Sim, T, HalfWidth, HalfHeight);
+	const float DesiredYaw = FMath::Clamp(-Sim.Lateral * T.AutoMaxCorrectionDeg / HalfWidth, -T.AutoMaxCorrectionDeg, T.AutoMaxCorrectionDeg);
+	const float DesiredPitch = FMath::Clamp(-Sim.Vertical * T.AutoMaxCorrectionDeg / HalfHeight, -T.AutoMaxCorrectionDeg, T.AutoMaxCorrectionDeg);
 
 	// Angle to rate (P), rate lag gives the damping (about 0.7 with the default 0.9 s response)
 	constexpr float AngleGain = 0.6f;
@@ -941,9 +901,15 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 
 	// Who flies: AUTO, the pilot, or nobody (yoke centred, the lever stays where it was left)
 	FShipPilotInput Command;
+	const bool bDockApproach = Sim.Mode == EShipNavMode::Docking;
 	if (Sim.bAutopilot)
 	{
 		Command = ComputeAutopilotInput();
+		if (bDockApproach)
+		{
+			// F7: AUTO brakes calmly to the gate instead of holding cruise speed
+			Command.Throttle = ComputeDockApproachAutoThrottle();
+		}
 	}
 	else if (HasFreshPilotInput(Now))
 	{
@@ -964,15 +930,17 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 	// dry never slams the cabin (ComputeShipFeltSample reads the same law)
 	const float ThrottleCap = bDry ? 0.0f : 1.0f;
 	Sim.Throttle = FMath::FInterpConstantTo(Sim.Throttle, FMath::Min(Command.Throttle, ThrottleCap), Dt, T.ThrottleSlewPerSecond);
+	// F7: in the docking approach the throttle's low end is 0 (station-keeping) instead of the cruise floor
+	const float MinSpeed = GetShipMinSpeedMs(Sim, T);
 	if (bDry)
 	{
-		const float Gap = T.MinSpeedMs - Sim.Speed;
+		const float Gap = MinSpeed - Sim.Speed;
 		const float MaxStep = T.GetOutOfFuelCoastDecelMs2() * Dt;
 		Sim.Speed += FMath::Clamp(Gap * TTMShipNavLocal::ApproachExp(Dt, T.SpeedResponseSeconds), -MaxStep, MaxStep);
 	}
 	else
 	{
-		const float TargetSpeed = FMath::Lerp(T.MinSpeedMs, T.MaxSpeedMs, Sim.Throttle);
+		const float TargetSpeed = FMath::Lerp(MinSpeed, T.MaxSpeedMs, Sim.Throttle);
 		Sim.Speed += (TargetSpeed - Sim.Speed) * TTMShipNavLocal::ApproachExp(Dt, T.SpeedResponseSeconds);
 	}
 
@@ -1064,9 +1032,12 @@ void UShipNavComponent::StepLaneWalls(float Dt, const FVector& RouteVelocity, do
 		return (bNewContact && Outward > T.LaneWallBumpMinSpeedMs) ? Outward * Side : 0.0f;
 	};
 
-	// Right of the lane: turn the nose left (yaw -). Above it: nose down (pitch -).
-	const float LateralBump = WallAxis(Sim.Lateral, static_cast<float>(RouteVelocity.Y), T.LaneHalfWidthM, Sim.YawRate, bLateralWallContact, 1.0f);
-	const float VerticalBump = WallAxis(Sim.Vertical, static_cast<float>(RouteVelocity.Z), T.LaneHalfHeightM, Sim.PitchRate, bVerticalWallContact, 1.0f);
+	// Right of the lane: turn the nose left (yaw -). Above it: nose down (pitch -). F7: the docking funnel narrows the lane.
+	float HalfWidth = T.LaneHalfWidthM;
+	float HalfHeight = T.LaneHalfHeightM;
+	GetLaneHalfSizes(Sim, T, HalfWidth, HalfHeight);
+	const float LateralBump = WallAxis(Sim.Lateral, static_cast<float>(RouteVelocity.Y), HalfWidth, Sim.YawRate, bLateralWallContact, 1.0f);
+	const float VerticalBump = WallAxis(Sim.Vertical, static_cast<float>(RouteVelocity.Z), HalfHeight, Sim.PitchRate, bVerticalWallContact, 1.0f);
 	Sim.bInLaneWall = bLateralWallContact || bVerticalWallContact;
 
 	if (LateralBump != 0.0f || VerticalBump != 0.0f)
@@ -1095,55 +1066,6 @@ void UShipNavComponent::StepLaneWalls(float Dt, const FVector& RouteVelocity, do
 			Volume->PlayCameraJolt(T.WallScrapeJolt);
 		}
 	}
-}
-
-void UShipNavComponent::StepDocking(double Now)
-{
-	const float T = FMath::Max(0.0f, static_cast<float>(Now - DockStartServerTime));
-	const float Bs = DockBrakeStartSeconds;
-	const float Be = DockBrakeEndSeconds;
-	const float V0 = DockStartSpeed;
-	const float Vh = DockHoldSpeed;
-	const float H = DockHoldSeconds;
-	const float StopSeconds = Be + H;
-
-	float Covered = 0.0f;
-	float Speed = 0.0f;
-	if (Bs > 0.0f && T < Bs)
-	{
-		Speed = V0 + (Vh - V0) * T / Bs;
-		Covered = V0 * T + (Vh - V0) * T * T / (2.0f * Bs);
-	}
-	else if (T < Bs + H)
-	{
-		// Far dock stop: hold the (capped) speed before braking
-		Speed = Vh;
-		Covered = (V0 + Vh) * Bs * 0.5f + Vh * (T - Bs);
-	}
-	else if (T < StopSeconds)
-	{
-		const float Tau = T - Bs - H;
-		const float Span = Be - Bs;
-		Speed = Vh * (1.0f - Tau / Span);
-		Covered = (V0 + Vh) * Bs * 0.5f + Vh * H + Vh * (Tau - Tau * Tau / (2.0f * Span));
-	}
-	else
-	{
-		Covered = LegInfo.DockDistance - DockStartDistance;
-	}
-
-	Sim.Distance = DockStartDistance + Covered;
-	Sim.Speed = Speed;
-
-	// Line up on the way in: attitude and lane offset ease to zero by the end of the brake
-	const float K = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(T / StopSeconds, 0.0f, 1.0f));
-	Sim.Attitude = FQuat::Slerp(DockStartState.Attitude.Quaternion(), FQuat::Identity, K).Rotator();
-	Sim.Lateral = DockStartState.Lateral * (1.0f - K);
-	Sim.Vertical = DockStartState.Vertical * (1.0f - K);
-	Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
-	Sim.Throttle = Sim.ThrottleLever = DockStartState.ThrottleLever * (1.0f - K);
-	Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
-	Sim.bInLaneWall = false;
 }
 
 void UShipNavComponent::CheckLegEnd(double Now)
@@ -1202,7 +1124,8 @@ bool UShipNavComponent::IsKickAllowed() const
 	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
 	const EMissionPhase Phase = GetCurrentPhase();
 	return Launch && Launch->IsExteriorSpace()
-		&& (Phase == EMissionPhase::Cruise || Phase == EMissionPhase::InFlightEvents || Phase == EMissionPhase::TicketCheck);
+		&& (Phase == EMissionPhase::Cruise || Phase == EMissionPhase::InFlightEvents || Phase == EMissionPhase::TicketCheck
+			|| Phase == EMissionPhase::Arrival);
 }
 
 bool UShipNavComponent::GetShipBasis(FVector& OutForward, FVector& OutRight, FVector& OutUp) const
@@ -1247,9 +1170,11 @@ void UShipNavComponent::KickLoose(const FVector& ShipFrameKickCmS, float RandomS
 
 bool UShipNavComponent::IsFeltAllowedAnySide(const FShipNavNetState& State) const
 {
-	// Flight only (the climb and the docking approach have their own shakes), out in space, no scripted roll running
+	// Flight and (F7) the docking approach, out in space, no scripted roll running. The climb has its own shake; the
+	// turnaround and the back-in are gentle (only a bump is felt, as a kick).
 	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
-	return State.Mode == EShipNavMode::Flight && !ScriptedRoll.bActive && (!Launch || Launch->IsExteriorSpace());
+	const bool bFlying = State.Mode == EShipNavMode::Flight || (State.Mode == EShipNavMode::Docking && State.DockPhase == EShipDockPhase::Approach);
+	return bFlying && !ScriptedRoll.bActive && (!Launch || Launch->IsExteriorSpace());
 }
 
 void UShipNavComponent::UpdateFeltMotion(double Now)
@@ -1509,6 +1434,8 @@ void UShipNavComponent::OnRep_NetState()
 		ShownWallBumpCount = NetState.WallBumpCount;
 		OnLaneWallBump.Broadcast(0.0f);
 	}
+
+	BroadcastDockStateChanges(NetState);
 }
 
 void UShipNavComponent::OnRep_PilotPawn()
@@ -1588,7 +1515,10 @@ void UShipNavComponent::UpdateClientRenderState(float DeltaTime)
 
 FVector2D UShipNavComponent::GetLaneOffsetNormalized() const
 {
-	return FVector2D(RenderState.Lateral / FMath::Max(LegInfo.LaneHalfWidthM, 1.0f), RenderState.Vertical / FMath::Max(LegInfo.LaneHalfHeightM, 1.0f));
+	float HalfWidth = LegInfo.LaneHalfWidthM;
+	float HalfHeight = LegInfo.LaneHalfHeightM;
+	GetLaneHalfSizes(RenderState, GetTuningAnySide(), HalfWidth, HalfHeight);
+	return FVector2D(RenderState.Lateral / FMath::Max(HalfWidth, 1.0f), RenderState.Vertical / FMath::Max(HalfHeight, 1.0f));
 }
 
 float UShipNavComponent::GetDistanceToArrivalM() const
@@ -1660,6 +1590,10 @@ FString UShipNavComponent::BuildNavLine(const UObject* WorldContextObject, FLine
 	{
 		Line += TEXT(" | LANE WALL");
 	}
+	if (S.Mode == EShipNavMode::Docking)
+	{
+		Line += FString::Printf(TEXT(" | dock %s"), *Nav->BuildDockSummary());
+	}
 	const bool bOutOfFuel = (S.Mode == EShipNavMode::Flight || S.Mode == EShipNavMode::Docking) && IsShipFuelDry(S);
 	if (bOutOfFuel)
 	{
@@ -1697,6 +1631,8 @@ void UShipNavComponent::GetDebugLines(TArray<FString>& OutLines) const
 			RenderFelt.ManoeuvreLevel, GetCameraFeltRollDeg(), GetCameraFeltShake(),
 			bRolling ? *FString::Printf(TEXT("%.0f deg"), RollDeg) : (ScriptedRoll.bActive ? TEXT("pending") : TEXT("none"))));
 	}
+
+	GetDockDebugLines(OutLines);
 
 	if (HasServerAuthority())
 	{

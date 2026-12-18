@@ -172,6 +172,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> TowedStamp;
 
+	/** The stamp's words: TOWED, or BERTH REFUSED (F7D.5b; TOWED wins). */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> TowedStampText;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ContinueButton;
 

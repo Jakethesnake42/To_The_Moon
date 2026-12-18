@@ -10,6 +10,7 @@
 const FName AShipExteriorRoot::FarTag(TEXT("ShipExterior_Far"));
 const FName AShipExteriorRoot::NearTag(TEXT("ShipExterior_Near"));
 const FName AShipExteriorRoot::DestinationTag(TEXT("ShipExterior_Destination"));
+const FName AShipExteriorRoot::GateTag(TEXT("ShipExterior_Gate"));
 
 AShipExteriorRoot::AShipExteriorRoot()
 {
@@ -61,8 +62,8 @@ void AShipExteriorRoot::BeginPlay()
 	RestPivot.SetScale3D(FVector::OneVector);
 	GatherLayers();
 
-	UE_LOG(LogShipNav, Log, TEXT("[Exterior] %s: %d far, %d near, %d destination actor(s); %.0f cm per nav metre."),
-		*GetName(), FarLayer.Num(), NearLayer.Num(), DestinationLayer.Num(), NavToWorldScale);
+	UE_LOG(LogShipNav, Log, TEXT("[Exterior] %s: %d far, %d near, %d destination, %d gate actor(s); %.0f cm per nav metre; docked yaw %.0f."),
+		*GetName(), FarLayer.Num(), NearLayer.Num(), DestinationLayer.Num(), GateLayer.Num(), NavToWorldScale, DestinationDockedYawDeg);
 }
 
 void AShipExteriorRoot::GatherLayers()
@@ -82,6 +83,10 @@ void AShipExteriorRoot::GatherLayers()
 	{
 		AddToLayer(DestinationLayer, Actor, TEXT("destination"), Seen);
 	}
+	for (AActor* Actor : GateActors)
+	{
+		AddToLayer(GateLayer, Actor, TEXT("gate"), Seen);
+	}
 
 	if (bGatherTaggedActors)
 	{
@@ -99,6 +104,10 @@ void AShipExteriorRoot::GatherLayers()
 			else if (Actor->ActorHasTag(DestinationTag))
 			{
 				AddToLayer(DestinationLayer, Actor, TEXT("destination"), Seen);
+			}
+			else if (Actor->ActorHasTag(GateTag))
+			{
+				AddToLayer(GateLayer, Actor, TEXT("gate"), Seen);
 			}
 		}
 	}
@@ -184,18 +193,25 @@ void AShipExteriorRoot::Tick(float DeltaSeconds)
 	// Destination: at the dock stop ahead, in the ship's frame; pulled in and shrunk past the draw distance.
 	// Only once there is a dock stop: it is planned when Cruise starts (DockDistance is 0 on the pad, in the climb and in
 	// the Boarding-pass Check), so before that it would be drawn behind the ship. Hidden until then.
+	// F7: its actors are placed for the docked pose, tail-first (DestinationDockedYawDeg 180), so the layer turns with the
+	// docked attitude; in the back-in (and after) it is always full size, right behind the DOCK camera.
 	const FShipNavLegInfo& Leg = Nav->GetLegInfo();
 	const bool bShowDestination = (State.Mode == EShipNavMode::Flight && Leg.DockDistance > 0.0f)
 		|| ((State.Mode == EShipNavMode::Docking || State.Mode == EShipNavMode::Docked) && Leg.DockDistance + 1.0f >= State.Distance);
-	FVector ToDestination = Inverse.RotateVector(FVector(Leg.DockDistance - State.Distance, -State.Lateral, -State.Vertical) * NavToWorldScale);
+	const FQuat DockedFrameRotation = Inverse * FRotator(0.0f, DestinationDockedYawDeg, 0.0f).Quaternion();
+	const FVector ToDockedPivot = Inverse.RotateVector(FVector(Leg.DockDistance - State.Distance, -State.Lateral, -State.Vertical) * NavToWorldScale);
+	FVector ToDestination = ToDockedPivot;
 	double DestinationScale = 1.0;
 	const double DestinationRange = ToDestination.Size();
-	if (DestinationRange > DestinationMaxDrawDistanceCm)
+	const EShipDockPhase DockPhase = Nav->GetDockPhase();
+	const bool bFullSize = State.Mode == EShipNavMode::Docked || DockPhase == EShipDockPhase::BackIn || DockPhase == EShipDockPhase::Bounce
+		|| DockPhase == EShipDockPhase::GoAround || DockPhase == EShipDockPhase::Latched;
+	if (DestinationRange > DestinationMaxDrawDistanceCm && !bFullSize)
 	{
 		DestinationScale = DestinationMaxDrawDistanceCm / DestinationRange;
 		ToDestination *= DestinationScale;
 	}
-	const FTransform Destination(Inverse, ToDestination, FVector(DestinationScale));
+	const FTransform Destination(DockedFrameRotation, ToDestination, FVector(DestinationScale));
 
 	const bool bFarChanged = !bAppliedOnce || !Far.Equals(LastFar, 1.e-6);
 	const bool bNearChanged = !bAppliedOnce || !Near.Equals(LastNear, 1.e-4);
@@ -216,6 +232,9 @@ void AShipExteriorRoot::Tick(float DeltaSeconds)
 		ApplyLayer(DestinationLayer, Destination);
 		LastDestination = Destination;
 	}
+	// F7: the approach gate (each beacon on its own line of sight), shown with the destination
+	ApplyGateLayer(FTransform(DockedFrameRotation, ToDockedPivot), bShowDestination);
+
 	// After the move, so it never shows a frame at the old spot
 	for (const FExteriorLayerActor& Entry : DestinationLayer)
 	{
@@ -226,4 +245,49 @@ void AShipExteriorRoot::Tick(float DeltaSeconds)
 		}
 	}
 	bAppliedOnce = true;
+}
+
+void AShipExteriorRoot::ApplyGateLayer(const FTransform& DockedFrame, bool bShow)
+{
+	if (GateLayer.Num() == 0)
+	{
+		return;
+	}
+
+	if (bShow)
+	{
+		for (const FExteriorLayerActor& Entry : GateLayer)
+		{
+			AActor* Actor = Entry.Actor.Get();
+			if (!Actor)
+			{
+				continue;
+			}
+			// Where the beacon is relative to the ship's pivot; past the draw distance it is pulled in along its own line of
+			// sight and shrunk by the same ratio (the same apparent size from the pivot), so it stays inside the starfield
+			// sphere far out and is life size as the ship flies through it
+			FTransform Relative = Entry.RestRelative * DockedFrame;
+			const FVector Location = Relative.GetLocation();
+			const double Range = Location.Size();
+			if (Range > DestinationMaxDrawDistanceCm)
+			{
+				const double Scale = DestinationMaxDrawDistanceCm / Range;
+				Relative.SetLocation(Location * Scale);
+				Relative.SetScale3D(Relative.GetScale3D() * Scale);
+			}
+			Actor->SetActorTransform(Relative * RestPivot, /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
+		}
+	}
+
+	if (bGateShown != bShow)
+	{
+		bGateShown = bShow;
+		for (const FExteriorLayerActor& Entry : GateLayer)
+		{
+			if (AActor* Actor = Entry.Actor.Get())
+			{
+				Actor->SetActorHiddenInGame(!bShow);
+			}
+		}
+	}
 }

@@ -5,6 +5,7 @@
 #include "Flight/FlightDeckConsole.h"
 #include "Flight/HullCamSelector.h"
 #include "Flight/ShipNavTypes.h"
+#include "Docking/DockingControlComponent.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
@@ -69,36 +70,10 @@ AHullCamMonitor::AHullCamMonitor()
 	MonitorMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	MonitorMesh->SetCanEverAffectNavigation(false);
 
+	// The Hull-O-Vision set-up (shared with the F7 docking station's monitor: TTMHullCam::SetUpFeedCapture)
 	Capture = CreateDefaultSubobject<USceneCaptureComponent2D>(TEXT("Capture"));
 	Capture->SetupAttachment(Root);
-	Capture->bCaptureEveryFrame = false;
-	Capture->bCaptureOnMovement = false;
-	Capture->bAlwaysPersistRenderingState = false;
-	Capture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
-	Capture->FOVAngle = 70.0f;
-	Capture->MaxViewDistanceOverride = 1000000.0f;
-	// The brief's cost rule: no dynamic shadows, fog, motion blur or bloom. Post processing stays on for one thing only, a
-	// fixed exposure and the tone curve (without it the sunlit hull clipped to flat white); the rest of it is off
-	Capture->ShowFlags.SetDynamicShadows(false);
-	Capture->ShowFlags.SetFog(false);
-	Capture->ShowFlags.SetMotionBlur(false);
-	Capture->ShowFlags.SetBloom(false);
-	Capture->ShowFlags.SetLensFlares(false);
-	Capture->ShowFlags.SetVignette(false);
-	Capture->ShowFlags.SetGrain(false);
-	Capture->ShowFlags.SetDepthOfField(false);
-	Capture->ShowFlags.SetEyeAdaptation(true);
-	Capture->PostProcessBlendWeight = 1.0f;
-	FPostProcessSettings& Post = Capture->PostProcessSettings;
-	Post.bOverride_AutoExposureMethod = true;
-	Post.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
-	Post.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
-	Post.AutoExposureApplyPhysicalCameraExposure = false;
-	Post.bOverride_AutoExposureBias = true;
-	Post.AutoExposureBias = FeedExposureBias;
-	// Keep the highlights' shading (the cream hull in full sun) rather than lifting the shadows
-	Post.bOverride_LocalExposureHighlightContrastScale = true;
-	Post.LocalExposureHighlightContrastScale = FeedHighlightContrast;
+	TTMHullCam::SetUpFeedCapture(Capture, FeedExposureBias, FeedHighlightContrast);
 
 	MonitorMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_FlightDeck_HullCamMonitor")));
 }
@@ -112,11 +87,7 @@ void AHullCamMonitor::OnConstruction(const FTransform& Transform)
 
 void AHullCamMonitor::ApplyFeedExposure()
 {
-	if (Capture)
-	{
-		Capture->PostProcessSettings.AutoExposureBias = FeedExposureBias;
-		Capture->PostProcessSettings.LocalExposureHighlightContrastScale = FeedHighlightContrast;
-	}
+	TTMHullCam::ApplyFeedExposure(Capture, FeedExposureBias, FeedHighlightContrast);
 }
 
 void AHullCamMonitor::SetFeedExposureBias(float Bias)
@@ -219,10 +190,7 @@ void AHullCamMonitor::EnsureScreen()
 	}
 	if (!FeedTarget && ScreenMID)
 	{
-		FeedTarget = NewObject<UTextureRenderTarget2D>(this, TEXT("HullCamFeed"));
-		FeedTarget->RenderTargetFormat = RTF_RGBA8;
-		FeedTarget->InitAutoFormat(HullCamFeedWidth, HullCamFeedHeight);
-		FeedTarget->UpdateResourceImmediate(true);
+		FeedTarget = TTMHullCam::MakeFeedTarget(this, TEXT("HullCamFeed"));
 	}
 	if (FeedTarget)
 	{
@@ -237,7 +205,7 @@ void AHullCamMonitor::EnsureScreen()
 AHullCamMount* AHullCamMonitor::GetMount(EHullCamChannel Camera)
 {
 	const int32 Index = static_cast<int32>(Camera);
-	if (Index <= 0 || Index >= TTMHullCam::ChannelCount)
+	if (Index <= 0 || Index >= TTMHullCam::MountCount)
 	{
 		return nullptr;
 	}
@@ -310,6 +278,11 @@ EHullCamChannel AHullCamMonitor::PickAutoCamera() const
 	if (!World)
 	{
 		return EHullCamChannel::Door;
+	}
+	// F7: during the back-in AUTO shows the DOCK camera (the pilot watches the docker's view and shouts)
+	if (UDockingControlComponent::IsBackInShowing(this) && Mounts[static_cast<int32>(EHullCamChannel::Dock)].IsValid())
+	{
+		return EHullCamChannel::Dock;
 	}
 	// The crew outside: adrift first, then by line out (most first). Every pawn (and so its tether cable) is ignored by
 	// the sight traces
@@ -431,7 +404,7 @@ void AHullCamMonitor::Tick(float DeltaSeconds)
 		{
 			Selector = AHullCamSelector::FindInWorld(this);
 		}
-		for (int32 Index = 1; Index < TTMHullCam::ChannelCount; ++Index)
+		for (int32 Index = 1; Index < TTMHullCam::MountCount; ++Index)
 		{
 			GetMount(static_cast<EHullCamChannel>(Index));
 		}
@@ -449,7 +422,8 @@ void AHullCamMonitor::Tick(float DeltaSeconds)
 	const AHullCamSelector* Knob = Selector.Get();
 	const EHullCamChannel KnobChannel = Knob ? Knob->GetChannel() : EHullCamChannel::Auto;
 	const bool bTurnedLately = Knob && Now - Knob->GetLocalTurnTime() < KnobOnSeconds;
-	const bool bWantOn = bAnyoneOutside || bTurnedLately;
+	// F7: on through the back-in too (its AUTO channel shows DOCK)
+	const bool bWantOn = bAnyoneOutside || bTurnedLately || UDockingControlComponent::IsBackInShowing(this);
 	if (bWantOn && !bPowered)
 	{
 		bForceCapture = true;

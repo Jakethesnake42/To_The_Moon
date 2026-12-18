@@ -357,6 +357,19 @@ struct FRunSummary
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	bool bTowed = false;
 
+	/** F7D.5b: AUTO's third miss closed the berth (and the ship was not TOWED): no contract pay, fares refunded,
+	 *  everything aboard returned to sender, the BERTH REFUSED stamp, SEE ME. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bBerthRefused = false;
+
+	/** F7: who docked her and how ("Docked by Zib: 0.3 m/s, 0.2 m off. Textbook."); "" without the docking station. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FString DockingLine;
+
+	/** F7: AUTO's go-arounds in the docking. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 DockingGoArounds = 0;
+
 	/** Hull integrity (0-100 %) when the repair bill froze (the docking clamps). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 HullPercentAtDocking = 100;

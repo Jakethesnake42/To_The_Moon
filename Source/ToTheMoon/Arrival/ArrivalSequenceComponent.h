@@ -40,6 +40,15 @@ struct FArrivalNetState
 	/** Bumped at every clamp clunk: every machine plays ClampClunkSound once per bump. */
 	UPROPERTY(BlueprintReadOnly, Category = "Arrival")
 	uint8 ClunkCount = 0;
+
+	/** F7: the nav flies the docking (approach, turnaround, the docking station's back-in). No brake and no T+12; the
+	 *  clunk, the depot and the unload follow the nav's OnDockLatched. */
+	UPROPERTY(BlueprintReadOnly, Category = "Arrival")
+	bool bBackInMode = false;
+
+	/** F7: server time the latches caught (0 = not yet). The depot swap and the unload count from here. */
+	UPROPERTY(BlueprintReadOnly, Category = "Arrival")
+	double LatchServerTime = 0.0;
 };
 
 /**
@@ -99,6 +108,9 @@ public:
 	/** DockNow: docks at once and jumps to the phase after Arrival. False with a reason if it can't. */
 	bool DebugDockNow(FString& OutMessage);
 
+	/** F7: the berth was refused (UDockingControlComponent). Stops the timeline without docking; Payout follows. */
+	void ServerAbortForRefusal();
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -136,8 +148,18 @@ private:
 	/** Server: the clamp clunk (kick every loose body, camera jolt). */
 	void DoClunk();
 
-	/** Server: docks the ship (launch sequence). */
+	/** Server: docks the ship (launch sequence). Never after a berth refusal. */
 	void DockShip(const TCHAR* Why);
+
+	/** F7, server: the nav's latch (the clunk now, the depot swap and the unload after). */
+	UFUNCTION()
+	void HandleDockLatched();
+
+	/** F7, server: the timeline step in back-in mode. */
+	void TickBackIn(float Elapsed);
+
+	/** F7: the nav is flying a docking (its dock phase is past None). */
+	bool IsNavDocking() const;
 
 	/** Server: the run type's mission template (null = built-in defaults). */
 	const UMissionTemplate* FindTemplate(EMissionRunType RunType) const;

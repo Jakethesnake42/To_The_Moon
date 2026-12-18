@@ -38,6 +38,7 @@
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Flight/RadarScopeComponent.h"
 #include "Flight/HullCamMonitor.h"
+#include "Docking/DockingControlComponent.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Physics/GrabberComponent.h"
 #include "EnhancedInputComponent.h"
@@ -1520,6 +1521,82 @@ void AToTheMoonPlayerController::ArrivalStatus()
 	for (const FString& Line : Lines)
 	{
 		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::DockStatus(const FString& Where)
+{
+#if !UE_BUILD_SHIPPING
+	if (Where.Equals(TEXT("server"), ESearchCase::IgnoreCase) && !HasAuthority())
+	{
+		ServerDockCommand(TEXT("Status"), FString());
+		return;
+	}
+	const UDockingControlComponent* Docking = UDockingControlComponent::Get(this);
+	if (!Docking)
+	{
+		PrintMissionDebug(TEXT("Docking: none (game state is not AToTheMoonGameState)."));
+		return;
+	}
+	TArray<FString> Lines;
+	Docking->GetDebugLines(Lines);
+	for (const FString& Line : Lines)
+	{
+		PrintMissionDebug(Line);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::DockAuto(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerDockCommand(TEXT("Auto"), Args);
+#endif
+}
+
+void AToTheMoonPlayerController::DockRefuse()
+{
+#if !UE_BUILD_SHIPPING
+	ServerDockCommand(TEXT("Refuse"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::DockBump(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerDockCommand(TEXT("Bump"), Args);
+#endif
+}
+
+void AToTheMoonPlayerController::DockOffset(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerDockCommand(TEXT("Offset"), Args);
+#endif
+}
+
+void AToTheMoonPlayerController::DockGate()
+{
+#if !UE_BUILD_SHIPPING
+	ServerDockCommand(TEXT("Gate"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::ServerDockCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	UDockingControlComponent* Docking = UDockingControlComponent::Get(this);
+	if (!Docking)
+	{
+		TTMArrivalCmdHelpers::ReplyArrivalCommand(this, FString::Printf(TEXT("[Ship] Dock%s rejected: no docking control."), *Command));
+		return;
+	}
+	TArray<FString> Lines;
+	Docking->RunDebugCommand(Command, Args, Lines);
+	for (const FString& Line : Lines)
+	{
+		TTMArrivalCmdHelpers::ReplyArrivalCommand(this, FString::Printf(TEXT("[Ship] Dock%s: %s"), *Command, *Line));
 	}
 #endif
 }

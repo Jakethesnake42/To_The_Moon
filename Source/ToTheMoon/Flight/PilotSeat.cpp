@@ -35,6 +35,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
 #include "EVA/EvaAirlock.h"
+#include "Docking/DockingControlComponent.h"
 
 #define LOCTEXT_NAMESPACE "PilotSeat"
 
@@ -293,7 +294,7 @@ FVector APilotSeat::GetSeatedPawnLocation(const APawn* Pawn) const
 
 FRotator APilotSeat::GetSeatFacing() const
 {
-	return FRotator(0.0f, GetActorRotation().Yaw, 0.0f);
+	return FRotator(0.0f, GetActorRotation().Yaw + SeatFacingYawOffsetDeg, 0.0f);
 }
 
 void APilotSeat::OnRep_SeatState()
@@ -781,8 +782,9 @@ void APilotSeat::BuildPilotInput()
 		return Action;
 	};
 
-	// The copilot has no flying keys (it never takes the nav controls): only Space to get up and busy hands
-	if (!bCopilotSeat)
+	// The copilot has no flying keys (it never takes the nav controls): only Space to get up and busy hands. The docking
+	// station keeps them (stick and lever, F7).
+	if (!bCopilotSeat || bDockingStation)
 	{
 		PitchAction = MakeAction(TEXT("IA_PilotPitch"), EInputActionValueType::Axis1D, true);
 		RollAction = MakeAction(TEXT("IA_PilotRoll"), EInputActionValueType::Axis1D, true);
@@ -909,7 +911,7 @@ void APilotSeat::BeginLocalPilot(APawn* Pawn)
 	{
 		if (UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(InputComponent))
 		{
-			if (!bCopilotSeat)
+			if (!bCopilotSeat || bDockingStation)
 			{
 				Input->BindAction(PitchAction, ETriggerEvent::Triggered, this, &APilotSeat::OnPilotPitch);
 				Input->BindAction(PitchAction, ETriggerEvent::Completed, this, &APilotSeat::OnPilotPitchReleased);
@@ -999,6 +1001,7 @@ void APilotSeat::EndLocalPilot()
 	LocalYoke = FVector::ZeroVector;
 	bLeaveRequested = false;
 	LocalPilotPC.Reset();
+	OnLocalControlsEnded();
 	LocalPilotPawn.Reset();
 
 	UE_LOG(LogShipNav, Log, TEXT("[Deck] Local pilot controls off."));
@@ -1031,6 +1034,14 @@ void APilotSeat::UpdateLocalPilot(float DeltaSeconds)
 		{
 			TTMPC->RequestLeavePilotSeat();
 		}
+	}
+
+	// F7: the docking station's stick (W up, A left) and lever (the throttle keys); never the nav's pilot input
+	if (bDockingStation)
+	{
+		UpdateLocalStationControls(PC, FVector2D(RollKeys, -PitchKeys), ThrottleRateKeys, PendingThrottleSteps, DeltaSeconds);
+		PendingThrottleSteps = 0.0f;
+		return;
 	}
 
 	// The copilot sends no pilot input (the nav controls are the pilot's)
@@ -1152,6 +1163,10 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 	{
 		return false;
 	}
+	if (Seat->BuildOwnPanelLines(PC, OutLines, bOutHintAmber, bShowKeys))
+	{
+		return true;
+	}
 
 	const UShipNavComponent* Nav = UShipNavComponent::Get(PC);
 	const AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC);
@@ -1245,8 +1260,24 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 		OutLines.Add(TEXT("Launching: AUTO has the controls."));
 		break;
 	case EShipNavMode::Docking:
-		OutLines.Add(TEXT("Docking: AUTO brings her in."));
+	{
+		// F7: the docking station's state (the station has control, AUTO backs in, the tug, berth closed)
+		const FString DockLine = UDockingControlComponent::BuildPilotPanelLine(PC);
+		if (!DockLine.IsEmpty())
+		{
+			OutLines.Add(DockLine);
+			bOutHintAmber = UDockingControlComponent::IsBerthRefused(PC);
+		}
+		else if (Nav && Nav->GetDockPhase() != EShipDockPhase::None)
+		{
+			OutLines.Add(TEXT("Approach: line up the gate and slow down before it. AUTO turns her round, then the docking station backs her in."));
+		}
+		else
+		{
+			OutLines.Add(TEXT("Docking: AUTO brings her in."));
+		}
 		break;
+	}
 	case EShipNavMode::Docked:
 		OutLines.Add(TEXT("Docked."));
 		break;

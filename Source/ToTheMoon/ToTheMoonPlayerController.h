@@ -262,6 +262,32 @@ public:
 	UFUNCTION(Exec)
 	void ArrivalStatus();
 
+	// ---- F7 docking station debug console commands (any player; forwarded to the server; disabled in Shipping) ----
+
+	/** DockStatus: this machine's docking state (control, phase, dials, AUTO odds, the station); "DockStatus server" asks the host. */
+	UFUNCTION(Exec)
+	void DockStatus(const FString& Where = TEXT(""));
+
+	/** DockAuto [clean|bump|miss|seed N]: AUTO takes the back-in now (forced outcome), or fixes the per-mission seed. */
+	UFUNCTION(Exec)
+	void DockAuto(const FString& Args = TEXT(""));
+
+	/** DockRefuse: the third strike now (BERTH CLOSED, Payout in 6 s). During Arrival; not when TOWED. */
+	UFUNCTION(Exec)
+	void DockRefuse();
+
+	/** DockBump [heavy] [left|right]: a bump now (left = the port pod, right = starboard, neither = the engine bay). */
+	UFUNCTION(Exec)
+	void DockBump(const FString& Args = TEXT(""));
+
+	/** DockOffset <right m> <up m>: sets the back-in offset (the DOCK camera's frame). */
+	UFUNCTION(Exec)
+	void DockOffset(const FString& Args = TEXT(""));
+
+	/** DockGate: 150 m short of the approach gate at 12 m/s. */
+	UFUNCTION(Exec)
+	void DockGate();
+
 	/** DeliveryStatus: prints the live unload tally (each crate on the pad or not, condition) and the zones. */
 	UFUNCTION(Exec)
 	void DeliveryStatus();
@@ -626,6 +652,10 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerDockNow();
+
+	/** Server: the Dock* debug commands (F7; empty in Shipping). */
+	UFUNCTION(Server, Reliable)
+	void ServerDockCommand(const FString& Command, const FString& Args);
 
 	UFUNCTION(Server, Reliable)
 	void ServerCargoToZone(const FString& IdOrAll);

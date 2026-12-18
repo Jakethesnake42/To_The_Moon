@@ -2031,7 +2031,7 @@ that it looks like what was rolled (it drifts, over-corrects, comes in hot):
 | --- | --- |
 | **Clean** | The latches catch, exactly as a clean manual contact. |
 | **Hard dock (bump)** | Contact too fast or off-centre: **the same bump as a manual one** (F7D.5: the Light or Heavy hit on EngineBay or a pod, the kick toward the rear door, every screen jolts; **no fee**, like any bump): AUTO costs only the damage, the time and the refusal risk. AUTO shoves straight back in and the latches catch on the rebound. PA: "Docked! Firmly." A hard dock ends the docking: no second bump. |
-| **Miss (wave-off)** | AUTO drifts wide, the depot waves it off (lamps **WAVE-OFF**, a buzzer, PA: "Gopher shuttle, wave off, go around"), and AUTO brakes and backs out to 35 m for another try: a **go-around of about 20 s** PLACEHOLDER. The brake is a mild kick toward the nose (about 60 cm/s PLACEHOLDER, under the Light hit's 90; loose cups and crates shuffle). No damage. A strike lamp lights (1, 2, 3). |
+| **Miss (wave-off)** | AUTO drifts wide, the depot waves it off (lamps **WAVE-OFF**, a buzzer, PA: "Gopher shuttle, wave off, go around"), and AUTO brakes and backs out to 35 m for another try: a **go-around of about 20 s** PLACEHOLDER. The brake is a mild kick toward the rear door (about 60 cm/s PLACEHOLDER, under the Light hit's 90; loose cups and crates shuffle aft) [Decided by Claude, 18 Dec 2026: a ship backing in that brakes throws loose things toward the rear door, the same way as a bump; `WaveOffKickCmS` -60]. No damage. A strike lamp lights (1, 2, 3). |
 
 **Odds per attempt** (the source is `Data/Milestone4F_Damage.csv`: `Docking.AutoMissChance`, `Docking.AutoBumpChance`,
 `Docking.AutoHeavyShare`, `Docking.AutoHeavyShareDamaged`, `Docking.AutoMaxStrikes`, `Docking.GoAroundSeconds`; set by
@@ -2198,6 +2198,274 @@ D13, D13b, D20 and D28 passing, the refused-berth fines, the go-around hook adop
 59-86 s to the contact). See `Docs/Economy.md`, "F7: docking from the docking station", and For Jake items 56-60.
 Re-run the sims once the build's measured AUTO outcomes are in.
 
+### F7 build split and interface (physics-netcode side, 18 Dec 2026)
+
+**Where:** everything is on `UShipNavComponent` (the F1 nav state on the game state, `UShipNavComponent::Get(this)`). The
+types are in `Source/ToTheMoon/Flight/ShipDockingTypes.h`. The tuning is `FShipNavTuning::Docking`
+(`FShipDockingFlightTuning`), so it is per contract on the mission template with no change to `MissionTemplate.h`, and
+it replicates with the rest of the nav tuning (`GetDockingTuning()` on any side). The back-in is part of the nav
+snapshot: one 30 Hz state, interpolated on clients, never Chaos.
+
+**Frames.** The **operator frame** is what the docker sees, facing aft at the station and on the DOCK camera:
+- X + = the operator's right = the ship's **port** side (`ThrusterLeft`).
+- Y + = up.
+
+The stick, the offsets and the bump side all use it. Range is measured tail to collar along the berth axis; contact is
+range 0, which is the clean-dock pose: `SM_Depot_Berth`'s pivot at the hull frame origin. Contact does not read
+`CollarFace` or any collision.
+
+**Phases** (`EShipDockPhase`, replicated in the snapshot):
+
+| Phase | What it is |
+| --- | --- |
+| `None` | Not docking (any nav mode but Docking). |
+| `Approach` | The pilot or AUTO flies the funnel to the gate. AUTO may be switched off here. |
+| `Turnaround` | Past the gate: AUTO stops and yaws tail-first, about 8 s. Ends at 35 m. |
+| `BackIn` | The docking station's leg. The controller decides who flies it (below). |
+| `Bounce` | After a bump: the ship springs back to 8 m (an AUTO hard dock: about 1.5 m). Input is ignored. |
+| `GoAround` | AUTO's miss: the wave-off brake, then back out to 35 m (`GoAroundSeconds`, 20 s). |
+| `Latched` | The latches caught. The ship rests at the collar until the nav goes Docked (`CargoUnload`). |
+
+**Controllers** (`EShipDockController`, replicated):
+
+| Controller | Who flies the back-in |
+| --- | --- |
+| `None` | Nobody: the ship **holds**. The lever goes to HOLD, the drift is damped and the closing speed falls to 0. |
+| `Operator` | The pawn manning the station. |
+| `Auto` | AUTO flies the plan it was handed. |
+| `Tug` | The ship is TOWED. Set **automatically** by physics at the back-in start, or the moment TOWED becomes true. Always clean; nobody can take over. |
+| `Refused` | `RefuseBerth()` was called: AUTO backs to 35 m and holds. Nobody can take over. |
+
+**Server: the docking station (gameplay's `ADockingStation` calls these):**
+- `bool SetDockOperator(APawn* Pawn)`: someone mans the station. In `BackIn`, `Bounce` or `GoAround` they take control at
+  once, from the current motion (no snap). This includes taking it back from AUTO mid-attempt or mid-go-around.
+  - Before the back-in it is stored, and they get control when the turnaround ends. A plan AUTO was handed earlier is
+    dropped (the later call wins).
+  - Returns false (and stores nothing) while the controller is `Tug` or `Refused`, and after an AUTO hard dock's contact
+    (the re-latch can't be interrupted, so there is never a second bump).
+  - Calling it again with the same pawn takes control back from AUTO (for example after the 90 s fallback).
+  - The pawn being destroyed clears it.
+- `void ClearDockOperator(APawn* Pawn = nullptr)`: they stepped away (null = whoever). If they had control, the
+  controller goes to `None` and the ship holds. Gameplay's 15 s countdown then calls `StartAutoDocking`.
+- `void ReceiveDockInput(APawn* From, const FShipDockInput& Input)`: called by the RPC. It is ignored unless From is the
+  operator **and** has control. It is clamped and sanitised (NaN becomes 0).
+
+**The operator's machine (the station's input code, every frame while manned):**
+- `static bool UShipNavComponent::SendDockInput(APawn* LocalOperator, const FShipDockInput& Input)`.
+  - The pilot yoke's pattern: about 30 packets a second (sooner when the input jumps), unreliable, 3 bytes.
+  - It goes through `UToTheMoonCharacterMovementComponent::ServerShipDockInput` on the operator's own pawn. No player
+    controller change is needed; the host applies it directly.
+- `FShipDockInput`:
+  - `StickRight` (-1..1, + = the operator's right);
+  - `StickUp` (-1..1);
+  - `LeverMs`: the closing speed the lever asks for, from -0.5 (full OUT) through 0 (HOLD) to 3 (full IN). The station
+    steps it in 0.25 m/s clicks (`LeverStepMs`); the server clamps it.
+- When you take control, or after a bump, **start the local lever and stick from `GetDockLeverMs()` and
+  `GetDockStick()`**, like the throttle after AUTO.
+  - After a bump the server keeps the lever at HOLD until a packet arrives with the lever back at HOLD (within half a
+    click). So reset the local lever to HOLD on `OnDockContact` with a bump result.
+
+**Server: AUTO and the berth (gameplay's hand-off rules and outcome roll call these):**
+- `bool StartAutoDocking(const FShipDockAutoPlan& Plan, AActor* By)`: AUTO takes the back-in now and flies Plan's outcome.
+  - It overrides an operator (the 90 s fallback); the operator stays set but has no control.
+  - Called before the back-in (`DockAuto` during the approach), the plan is kept and AUTO starts with it when the
+    turnaround ends.
+  - Returns false while `Latched`, `Tug` or `Refused`, or outside Docking.
+  - `FShipDockAutoPlan` fields:
+    - `Outcome`: `Clean`, `HardDock` or `Miss`.
+    - `Severity`: `EShipHitSeverity`; hard dock only.
+    - `Zone`: `EngineBay`, `ThrusterLeft` or `ThrusterRight`; hard dock only. The roll and the "a Broken pod takes
+      every pod hit" rule are yours.
+  - The contact is classified as planned whatever the sim drifted to; a mismatch is logged.
+- `bool RefuseBerth(AActor* By)`: the third strike. Call it from your `OnDockWaveOff` handler. The go-around still runs,
+  then the ship holds at 35 m with controller `Refused`.
+- Debug (not in Shipping), for your `Dock*` commands:
+  - `bool DebugJumpToGate()`: puts the ship 150 m short of the gate at 12 m/s in Approach.
+  - `bool DebugForceBump(EShipHitSeverity Severity, int32 Side)`: a bump now, at the current range. Side is +1 port,
+    -1 starboard, 0 the engine bay.
+  - `bool DebugSetDockOffset(float RightM, float UpM)`: the back-in offset, in the operator frame.
+  - `bool DebugHoldDockInput(bool bHold, const FShipDockInput& Input)`: holds that input on the server as if the operator
+    sent it (bHold false lets go). It needs an operator with control (`SetDockOperator`).
+  - `DockNow` stays as it is: `DockAtOnce`.
+  - Physics' own server console command (host or PIE server, not in Shipping) for testing without the station:
+    `ttm.Dock status | gate | operator <player index>|off | input <right> <up> <lever>|off | auto clean|miss|bump [heavy]
+    [port|starboard|centre] | refuse | bump [heavy] [port|starboard|centre] | offset <right> <up>`. Each prints the dock
+    debug lines to the log (`LogShipNav`, `[Dock]`).
+
+**Any side (dials, lamps, HUD; this frame's smoothed state):**
+- `GetDockPhase()`, `GetDockController()`, `GetDockOperator()`. The operator pawn is replicated.
+- `GetDockRangeM()`: tail to collar along the berth axis (m). It is -1 outside Turnaround..Latched.
+- `GetDockClosingSpeedMs()`: + = toward the berth.
+- `GetDockOffsetM()`: FVector2D in the operator frame (m).
+- `GetDockStick()`: FVector2D, -1..1, operator frame. AUTO moves it too.
+- `GetDockLeverMs()`: the lever setting; AUTO moves it too.
+- `IsDockRcsCoughing()`: true during a cough blip (engine bay Holed). Use it for the cough sound and the stick shudder.
+- `GetDistanceToGateM()`: approach only, else -1. Use it for the pilot's Next step and the gate lamp.
+- `GetDockingTuning()`: the thresholds.
+  - ON CENTRE uses `CleanMaxOffsetM` 0.6.
+  - TOO FAST uses `CleanMaxClosingMs` 0.6 inside `TooFastRangeM` 5.
+  - The dial ranges are 0-40 m and 0-3 m/s.
+- `GetLastDockContact()` gives `FShipDockContact`:
+  - `Result`: `Clean`, `Bump` or `HardDock`;
+  - `ClosingSpeedMs` and `OffsetM`;
+  - `Severity` and `Zone` (for a bump);
+  - `bByAuto`;
+  - `Serial`.
+- `CanToggleAutopilot()` is now true in Flight **and** in the Docking approach. AUTO is no longer forced on at Docking
+  start. After the gate AUTO is locked on; the refusal line is "[Ship] AUTO has the turnaround."
+
+**Events, on every machine** (server at once; clients from replication, which may be a snapshot late):
+- `OnDockPhaseChanged(EShipDockPhase New, EShipDockPhase Old)`:
+  - Turnaround start: Gibby's PA and the airlock closing the rear door.
+  - BackIn start: the hand-off chime and your 15 s countdown when the controller is `None`.
+- `OnDockControllerChanged(EShipDockController New, EShipDockController Old)`: lamps such as YOU HAVE CONTROL, AUTO HAS
+  CONTROL and TUG HAS CONTROL.
+- `OnDockContact(const FShipDockContact&)`: every touch.
+  - **Physics has already applied the bump's `ApplyHit(Zone, Severity, "Docking")`, the kick toward the rear door and
+    the screen jolt.** Don't repeat them. Gameplay adds the BONK sound and the results flavour line.
+- `OnDockLatched()`: the latches caught. **Start the clamp clunk, the depot swap (1 s) and Cargo Unload (4 s after)
+  from here, not from contact.**
+  - On a clean contact it fires in the same step as the contact.
+  - On an AUTO hard dock it fires on the re-latch, about 4 s after the bump.
+- `OnDockWaveOff()`: AUTO's miss. Physics has already applied the mild brake kick (toward the rear door, F7D.5a). Gameplay owns the strike, the lamps,
+  the buzzer and the PA.
+- Server only, native: `OnDockAutoReady`. A go-around has ended at 35 m and AUTO has no plan.
+  - Roll the next attempt and call `StartAutoDocking`.
+  - Until you do, AUTO holds there.
+
+**What gameplay changes on its side because of this:**
+- `UArrivalSequenceComponent`: run the clunk, depot swap and unload from `OnDockLatched`.
+  - **Stop starting the docking brake at T+0.5.** The approach's brake is now felt motion (F2) in a manual approach,
+    plus the gate overspeed kick; AUTO's approach stays calm.
+  - The 12 s `DockingSeconds` timer must not advance to Cargo Unload any more. Until it stops, it cuts the back-in
+    short.
+- The level: the `ShipExterior_Destination` actors are now placed **where they stand when the ship is docked tail-first**.
+  `SM_Depot_Berth` and `SM_Depot_Station` go at the ship exterior transform. `AShipExteriorRoot::DestinationDockedYawDeg`
+  is 180.
+- Gate actors get the new tag `ShipExterior_Gate`, placed in the same docked frame, 80 m out along the axis. Each one
+  is drawn life size when near and pulled in and shrunk when far, so it stays inside the starfield sphere.
+
+**Level setup for editor-operator (physics' numbers; check them against `Saved/Shots/Docking`):**
+
+The berth collision. The moving copy of the depot (the destination layer) stays **NoCollision**: it is teleported every
+frame and is never where the crew is. For walking about at the dock, place a **separate static copy** of the depot
+(`SM_Depot_Berth` with its pylons) at the ship exterior transform (world (0,-400,35), yaw -90), tagged nothing, mobility
+Static, hidden in game until docked if wanted, and give it these **BlockingVolume** boxes (collision preset `BlockAll`,
+or `InvisibleWall` if the pawns should pass physics props). Positions are the box **centre in world space**; sizes are
+**half extents** in cm (the BlockingVolume brush is 200 cm, so scale = half extent / 100).
+
+| Box | World centre (cm) | Half extents X, Y, Z (cm) | Yaw | From |
+| --- | --- | --- | --- | --- |
+| Pylon L | (300, -210, 307.5) | 20, 20, 272.5 | 0 | hull frame (-190, +300), Z 0..545 |
+| Pylon R | (-300, -210, 307.5) | 20, 20, 272.5 | 0 | hull frame (-190, -300) |
+| Lower arm L | (198, -281.75, 55) | 118, 5, 14 | 35.96 | collar (-51.5, +106, 30) to pylon (-185, +290, 10) |
+| Lower arm R | (-198, -281.75, 55) | 118, 5, 14 | 144.04 | the mirror |
+| Upper arm L | (197, -281.75, 235) | 118, 6, 16 | 36.26 | head height, Z 185..215 + the tube |
+| Upper arm R | (-197, -281.75, 235) | 118, 6, 16 | 143.74 | the mirror |
+| Collar wall L | (101, -365.5, 151) | 7, 21, 132 | 0 | hull frame X -13.5..-55.5, Y +94..+108, Z -16..248 |
+| Collar wall R | (-101, -365.5, 151) | 7, 21, 132 | 0 | the mirror |
+
+The top beam (Z 445-475) and the collar top (Z 234-248) are above head height: no box. `Dock_Platform` at world
+(0,0,35) overlaps the berth; leave its collision as it is and check nobody can stand inside a pylon.
+
+The approach gate. One `SM_Depot_ApproachGate` actor (more for a lit row) tagged **`ShipExterior_Gate`** and
+`ShipExterior_Space`, mobility Movable, collision NoCollision, placed in the docked frame 80 m in front of the nose:
+world location = the `AShipExteriorRoot` location + (0, -8000, 0), world yaw **90** (+X, the way through, points at
+the berth). The root is the nav pivot, at hull frame (15, 0, 1.85) m by default (`Docs/Gotchas.md`), so that is about
+world (0, -9900, 220); read the root's real location in the level rather than trusting this. Leave its scale at 1 (the hoop is about 8.2 m in radius; `GateRadiusM` is 8). The exterior root gathers it
+by tag (or add it to `GateActors`), shows it with the destination and pulls it in when it is past the draw distance.
+
+**Physics owns (this list is F7D.8's):**
+- the funnel and the gate test;
+- the throttle floor of 0 in Docking;
+- the turnaround;
+- the back-in sim, its drift and its damage modifiers (pod drift and weak stick, the engine bay cough);
+- contact, the bump, the bounce, the kick and `ApplyHit`;
+- AUTO's back-in for each outcome, the wave-off brake and the go-around;
+- the take-over;
+- the tug;
+- the hold;
+- the exterior drawing (the berth full size, the gate layer);
+- felt motion in the manual approach.
+
+The antenna's dead or jittery dials are gameplay's (read the zone state); physics doesn't change the replicated
+numbers.
+
+### F7 build split and interface (gameplay-coder side, 18 Dec 2026)
+
+**Where:** `Source/ToTheMoon/Docking/`. `UDockingControlComponent` on the game state holds the rules;
+`ADockingStation` is the panel (a standing `APilotSeat`); `ADockStnLamp` is the cockpit repeater. Gameplay's numbers
+are `FDockStationTuning` on the mission template (`DockStationTuning`, the CSV's `Docking.*` rows). They are copied
+into a replicated copy at MissionStart. Gameplay only uses the nav's types for anything that reaches the nav
+(`FShipDockInput`, `FShipDockAutoPlan`, `FShipDockContact`). The old placeholder link (`IDockingPhysicsLink`) is gone.
+
+**What gameplay calls on the nav (server):**
+- `SetDockOperator(Pawn)` and `ClearDockOperator(Pawn)`. The server polls the station's seated pawn at 10 Hz and calls
+  them on a change.
+  - If the nav has not taken a pawn that is still standing there, it retries once a second. It skips the retry while the
+    nav still has them, or during Latched, Tug or Refused.
+  - So after the 90 s fallback, the docker has to step away and step back to take control again (one new call).
+- `StartAutoDocking(Plan, GameState)` is called when:
+  - the 15 s hand-off countdown runs out (nobody has had control yet);
+  - the 15 s hold runs out (the docker stepped away);
+  - the 90 s manual timeout runs out (the docker keeps the station but loses control);
+  - `OnDockAutoReady` fires (after a go-around);
+  - someone runs `DockAuto`.
+- `RefuseBerth(GameState)` in the wave-off handler on the last strike, unless the ship is TOWED.
+- Debug: `DebugForceBump`, `DebugSetDockOffset` and `DebugJumpToGate`, from `DockBump`, `DockOffset` and `DockGate`.
+
+**What gameplay listens to:**
+- `OnDockPhaseChanged`, on every machine:
+  - Approach to Turnaround plays Gibby's turnaround PA.
+  - Leaving GoAround turns WAVE-OFF off.
+- `OnDockContact`, server, Bump or HardDock only: counts the bumps for "Docking collar scuffed." and counts the hard
+  docks for the "Docked! Firmly." PA.
+  - The BONK plays on every machine from `GetLastDockContact().Serial`.
+  - Nothing else: physics owns the hit, the kick and the jolt.
+- `OnDockLatched`, server:
+  - `UDockingControlComponent` records the results line (who docked her, closing speed, offset) and runs the go-around
+    late hook.
+  - `UArrivalSequenceComponent` starts the clunk at once, then the depot swap (`ExteriorSwitchSeconds - ClampSeconds`,
+    1 s) and `AdvancePhase` (`DockingSeconds - ClampSeconds`, 4 s).
+- `OnDockWaveOff`, server: strike +1, go-around +1, WAVE-OFF lamp, the buzzer and the depot PA. On the last strike,
+  `RefuseBerth`.
+- `OnDockAutoReady`, server: rolls the next attempt.
+
+**The AUTO roll (server, F7D.5a):**
+- An `FRandomStream` seeded per mission. `DockAuto seed N` fixes the seed.
+- Every attempt draws four numbers: the outcome, Heavy, the zone and the side. A forced outcome (`DockAuto
+  clean|bump|miss`) replaces only the outcome draw, so it doesn't shift later rolls.
+- The odds come from the zone states when the attempt starts. `Severity` and `Zone` are filled for every plan; the nav
+  reads them only for a HardDock.
+
+**Arrival in F7 mode:**
+- `UArrivalSequenceComponent` switches to back-in mode once it sees the nav's dock phase past None. It checks before the
+  T+8 clunk, normally at the first 0.1 s step.
+- In back-in mode there is no T+0.5 brake (it is stopped if it was already running) and no T+8 clunk.
+- The `DockingSeconds` advance becomes "4 s after the latch".
+- A stuck nav is docked anyway at T+600 s, with a warning.
+- A nav that never leaves dock phase None (today's stub) runs the old 12 s timeline unchanged.
+- The refusal stops the timeline without docking. `DockShip` does nothing once the berth is refused, so the jump to
+  Payout leaves the ship out in space.
+
+**What the station reads from the nav (any side):**
+- `GetDockPhase` and `GetDockController`, for the lamps through `UDockingControlComponent::GetControl()`.
+- `GetDockOperator`.
+- `GetDockRangeM`, `GetDockClosingSpeedMs` and `GetDockOffsetM`, for the dials, ON CENTRE and TOO FAST (with the nav's
+  `CleanMaxOffsetM`, `CleanMaxClosingMs` and `TooFastRangeM`).
+- `GetDockStick` and `GetDockLeverMs`, for the stick and lever meshes when this machine is not the one flying, and to
+  seed the local controls on a take-over.
+- `IsDockRcsCoughing`: the stick shudders.
+- `GetLastDockContact`: the BONK, and the lever back to HOLD after a bump.
+- `GetDistanceToGateM`: the pilot line.
+- The operator's machine sends `UShipNavComponent::SendDockInput` every frame while it has control, with the lever in
+  the nav's `LeverStepMs` clicks between `LeverMinMs` and `LeverMaxMs`.
+
+**Antenna:** gameplay reads the zone itself.
+- Broken: the needles drop to rest and the HUD readout says the dials are dead.
+- Dented: the needles jitter.
+- The replicated numbers are never touched.
+
 ### F7D.9 Art needs (for the art-director brief)
 
 - **The docking station** (`SM_DockStation_*`), about 70 x 110 cm, on the bulkhead's cabin face at Jake's spot:
@@ -2234,7 +2502,7 @@ Re-run the sims once the build's measured AUTO outcomes are in.
 - [ ] Nobody at the station: a 15 s countdown, AUTO HAS CONTROL, AUTO backs in; no docking fee on the statement.
 - [ ] `DockAuto bump`: a hard dock: the hit, **no bump fee** on the statement, the kick toward the door, then the latches catch without a
   second contact; clunk, depot, unload.
-- [ ] `DockAuto miss` twice: WAVE-OFF, the mild kick toward the nose, the go-around to 35 m, strike lamps 1 and 2 on both
+- [ ] `DockAuto miss` twice: WAVE-OFF, the mild kick toward the rear door, the go-around to 35 m, strike lamps 1 and 2 on both
   screens; the client mans the station during the second go-around and docks clean; strikes stay lit, no refusal.
 - [ ] `DockAuto miss` three times (or `DockRefuse`): BERTH CLOSED, the depot PA on both machines, about 6 s later Payout
   with no contract pay, hazard pay kept, every crate aboard Undelivered at its forfeit fee ("returned to sender"), no

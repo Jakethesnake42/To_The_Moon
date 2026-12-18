@@ -107,6 +107,14 @@ public:
 	 */
 	static bool TryRequestNextRun(APlayerController* User, const UObject* WorldContextObject, bool bRequireHost, const TCHAR* Source, FString& OutMessage);
 
+	/**
+	 *  F7 go-around hook (Docs/ShipFlightDamage_Plan.md F7D.5a), called by UDockingControlComponent at the latch: the time
+	 *  behind the AUTO schedule when Arrival began, plus GoAroundSeconds per AUTO go-around, against the late arrival
+	 *  grace (plus per damaging field hit). Charges LateArrivalFee once a mission, on any run with a docking. Time spent
+	 *  docking by hand never counts.
+	 */
+	void ServerCheckLateAfterGoArounds(int32 GoArounds, float GoAroundSeconds);
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -150,6 +158,9 @@ private:
 
 	/** Server, 1 Hz while a field leg runs: the late arrival fee, once a mission. */
 	void CheckLateArrival();
+
+	/** Server, F7: seconds the leg ran past its AUTO schedule when Arrival began (0 if on time or no leg). */
+	double LegBehindAtArrival = 0.0;
 
 	/** Server: builds (Payout) or builds and finalises (Complete) for the current phase, waiting for the sources. */
 	void ProcessCurrentPhase();
