@@ -354,6 +354,20 @@ Built on `claude/passenger-stage13` (DebugGame compiles). Calls made while build
   - The horn plays from the two lounge horn speakers and the post only. The code also supports the archway's
     `HornSpeaker_Out` socket, but the archway is left untagged.
 
+#### Stage 13 known limits (reviewer-qa final review, 18 Dec 2026; none block the merge)
+- Free time against the 300 s timer: a slow unbuckle plus open-the-door can eat the timer before the horn (fee 200,
+  Late back hit). Economy to confirm.
+- A leader's Dragging speed follows a passenger turning Stubborn within about 0.25 s (the server re-checks 4 times a
+  second), not instantly. Each switch is a mode change, covered by the 2 s grace window on the server.
+- The crate knock has two paths (the crate's physics hit and the passenger's `NotifyHit`); the 2 s per-passenger guard
+  and the reaction lock stop a double fire. Every crate now has hit events on and ticks every frame on the server
+  (a small cost per crate; watch it on a run with many crates).
+- Corridor lamp flicker is local, so players see different beats. Cosmetic.
+- Attraction one-shots (VendingUse, TelescopeCoin, TelescopeTick, PhotoBooth and its flash) are not done.
+- The post hides the archway's aft leg from the rear door's centre; the window glass is hidden; row 3's stand offset
+  points into the cockpit (nav link covers it).
+- `SFX_ShoreHorn` and `SFX_PaxSnore` may be missing: the horn falls back to `SFX_TugHonk`, the snore is silent.
+
 #### Placeholder tuning invented in code (not in `Data/Milestone4_Passengers.csv` yet; economy-designer to adopt)
 
 | Number | Where | Value |

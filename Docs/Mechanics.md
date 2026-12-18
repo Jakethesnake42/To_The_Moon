@@ -322,7 +322,7 @@ Known issues:
 - No face icon on the results screen yet (band name and colour only).
 
 ## Shore leave and the round-up (milestone 4, stage 13)
-Status: **Built; needs playtest (the lounge set, post art and NavMesh are editor work still to come). Reviewed by reading only (18 Dec 2026, branch claude/passenger-stage13, Source diff against 14a30aa).** Spec: `Docs/PassengerExtras_Plan.md` section 3 (with "Build notes and calls"), `Docs/Art/Brief_Stage13_Lounge.md`, `Docs/Economy.md` "Stage 13". Numbers: `Data/Milestone4_Passengers.csv` (`Shore.*` and `Mood.Delta.*` rows); the code defaults match the CSV.
+Status: **Built and tested in 2-player PIE (editor-operator: the full run, all behaviours, tug 400, late fee 200, the crate knock at 757 cm/s, races, lag at 100 ms / 2 % and 200 ms / 2 %, late join, off-mesh walks, row 3, repeater visibility, cargo run net 2,850). Code reviewed by reading at 14a30aa and again for the changes up to 9c20f46; no blockers.** Spec: `Docs/PassengerExtras_Plan.md` section 3 (with "Build notes and calls"), `Docs/Art/Brief_Stage13_Lounge.md`, `Docs/Economy.md` "Stage 13". Numbers: `Data/Milestone4_Passengers.csv` (`Shore.*` and `Mood.Delta.*` rows); the code defaults match the CSV.
 
 - **When it runs.** Passenger and mixed runs only, after docking (and after Cargo Unload on a mixed run). A refused berth jumps straight to Payout, so shore leave never starts. With no passengers it moves on by itself. It no longer advances on a 1 s timer: the 300 s timer is soft (one fee of 200 when it runs out). It ends when "All aboard!" moves the run to Refuel, or when the launch key departs.
 - **Sending them out.** The FASTEN SEAT BELTS sign goes off, PA welcome. One unbuckled passenger inside the ship is sent to an attraction every 1.5 s (belted ones stay put). Doors: the inner door counts as shut while sealed, the rear door while more than 35 % closed. A passenger who meets a shut door walks to a spot 90 cm in front of it, knocks every 4 s ("Hello? Is this the way out?", coming back "Hello? Let us back in!") and loses 2 mood per 20 s of waiting. In a doorway they go single file.
@@ -334,7 +334,7 @@ Status: **Built; needs playtest (the lounge set, post art and NavMesh are editor
   | --- | --- |
   | Comes back | Nothing; they walk to their own seat |
   | Engrossed | Hold Use 1 s on them ("Time to go!"); they walk home |
-  | Stubborn | Take their hand and lead them (the lead drag x0.7 is not wired yet, see limits) |
+  | Stubborn | Take their hand and lead them; the leader walks at x0.85 x 0.7 = x0.595 (the Dragging carry mode, predicted on the leader's client, switches by itself when the horn rolls Stubborn while being led) |
   | Asleep | Carry them (Throw); a hand-hold is refused |
   | Lost | Find them in the STAFF ONLY corridor, then lead them |
 
@@ -344,20 +344,28 @@ Status: **Built; needs playtest (the lounge set, post art and NavMesh are editor
 - **Departing.** The launch key departs in Shore Leave as well as Refuel (a jump to Payout; the pump closes and bills like a jump past Refuel). Ready check: 1 s when the tank is full, the nozzle is holstered and crew and passengers are aboard; otherwise 3 s with the first reason ("Depart with Mr. X ashore"). The rear door need not be shut.
 - **Left ashore.** Each passenger outside the ship at departure: the Gopher Recovery Tug fetches them. Ledger line "Gopher Recovery Tug: fetched X from the lounge" 400 (category Airlock and recovery, recorded once, under Shore Leave), their fare is refunded (pays 0), their mood is set to 0 (Furious), results row "Arrived home by tug. Furious." Whoever was leading or carrying them lets go.
 - **Timer out.** When the 300 s timer runs out, the director charges 200 once, and each passenger outside the ship takes the Late back hit (-10) once.
-- **Crate knock (Should).** A cargo item moving at 300 cm/s or more that hits a standing passenger (not seated, led or carried) knocks them down (-10 mood, tumble, "Ow! Watch the luggage!"), at most once per 2 s each, in any phase. Server only, from the passenger's own collision callback.
+- **Crate knock (Should).** A cargo item moving at 300 cm/s or more that hits a standing passenger (not seated, led or carried) knocks them down (-10 mood, tumble, "Ow! Watch the luggage!"), at most once per 2 s each, in any phase. Server only. The main path is the crate's own physics hit (`ACargoCrate::EvaluatePassengerKnock`: its pre-step speed along the contact normal, so a passenger walking into a crate is not a knock); the passenger's `NotifyHit` is a fallback. A crate someone is holding never knocks. Tested: a knock at 757 cm/s.
 - **Co-op split.** Server: the sends, the picks, the free time, the horn, the rolls, all walking, the aboard count, the tug fee. Replicated: `FShoreLeaveNetState` on the game state (free time end on the server clock, horn and PA counters, aboard count, flags) and four small fields on each passenger (shore state, round-up roll, attraction type, asleep) plus `bFetchedByTug` on the manifest entry. Every machine draws the post's digits and clock and plays the horn and PA from those counters (a counter reset to 0 at mission start is silent; a late joiner's first counters are not replayed).
 - **Debug (not in Shipping):** `ShoreFree`, `ShoreHorn`, `ShoreStatus`, `PaxBehaviour <Id|All> <Back|Engrossed|Stubborn|Asleep|Lost>` (forces the next roll, or applies it now if they are ashore after the horn), `PaxAshore <Id|All>`, `PaxToShip <Id|All>`. HUD line `Shore: free 0:41 | ashore 3 (...) | aboard 1/4`.
 - **Code:** `Passengers/ShoreLeaveComponent` (game state), `ShoreLeavePost` (post, repeater and `ALoungeShutter`), `PassengerPoints` (`APassengerAttractionPoint`), `PassengerCharacter` (shore goals, doors, sleeping, hat, knock), `PassengerManifestComponent` (`FetchByTug`, Ashore status, sleeper hand-hold refused), `PassengerTypes`; `Refuel/RefuelComponent` (opens in Shore Leave, depart from Shore Leave, ashore reason), `Preflight/LaunchKey`, `Payout/*` (fare refund, results row), `Mission/MissionTemplate` (300 s, fee 200, no auto-advance), `ToTheMoonGameState`, `ToTheMoonHUD`, `ToTheMoonPlayerController` (debug), `EVA/EvaAirlock` (`GetInnerDoorCentre`).
 
-### Stage 13 known limits and open issues (reviewer-qa, 18 Dec 2026, reading only)
-- **The Stubborn drag is not wired.** `APassengerCharacter::GetLeadSpeedMultiplier()` has no caller; the leader still walks at full speed. It needs physics-netcode's lead code.
-- **The crate knock only works if the capsule reports physics hits.** It relies on `NotifyHit` from a simulating crate; `OnStruckByCargo` has no other caller. A crate carried by a running crew member (held crates move fast) can also trigger it. Check in PIE.
-- **A shore leave with nobody to send.** `StartShoreLeave` only checks that the manifest has entries. If every passenger is left behind or removed the shore leave starts anyway, nothing ever advances it, and the 200 fee is charged when the timer runs out (the crew can still depart with the key).
-- **The shore leave stays active through Refuel.** Its tick keeps running and the tug fetch still triggers at Payout, so a passenger who ends up outside during Refuel is fetched too.
-- **A carried sleeper reports "at an attraction".** While carried across the berth their replicated shore state stays AtAttraction (the HUD and label say so).
+- **Level set (done).** The Starview Lounge is placed in both levels (`Tools/Tests/eva/layout_place.py`, section 10): lounge collision tagged DEPOT, moving approach copies, 14 attraction points, lights, sounds, lounge NavMesh and seat-aisle nav fix. The post stands at (-140, -140) yaw -60. The cabin repeater shows only on runs with a Shore Leave phase. The horn plays from tagged speakers (`ShoreLeaveHornSpeaker`: `HornSpeaker` or `HornSpeaker_Out` socket); RECALL replaces the clock digits.
+- **Corridor lamp.** `ALoungeCorridorLamp` is cosmetic and local (not replicated): lit 1.5-7 s, out 0.04-0.3 s, 40 % stutter; players see different beats.
+- **Walking off the NavMesh.** A goal off the mesh is walked to the nearest mesh point; only the last 250 cm (level, inside the ship or at the path end) is a straight step. A stuck straight step at the seat is followed by a real re-path. The cockpit door has a nav link so row 3 can stand up and path out.
+- **Empty shore leave moves on.** With nobody eligible to go ashore, the phase passes to Refuel at once.
+- **Tug fetch only from Shore Leave.** A departure from Refuel never fetches or bills a passenger who ended up outside after "All aboard!". The "Depart with X ashore" reason shows only in Shore Leave.
+- **Carried or led outside** counts as Ashore (before the horn) or Walking back (after), never at an attraction.
+
+### Stage 13 known limits (reviewer-qa, 18 Dec 2026; also in Docs/PassengerExtras_Plan.md)
 - **Free time against the 300 s timer.** The timer starts with the phase, free time only when the first passenger is outside; a slow unbuckle plus open-the-door can eat the timer before the horn (fee 200 and the Late back hit). Economy to confirm.
-- **Missing optional assets.** `SFX_ShoreHorn` (falls back to `SFX_TugHonk`) and `SFX_PaxSnore` (silent) do not exist yet; `T_Pax_Asleep_Zzz` falls back to the text "ZZZ". All in cooked folders, none errors when missing.
-- **No level data yet.** Without placed `APassengerAttractionPoint` actors passengers stand 3.5 m out of the rear door.
+- **Missing optional sounds fall back.** `SFX_ShoreHorn` falls back to `SFX_TugHonk`; a missing `SFX_PaxSnore` is silent. All in cooked folders, none errors when missing.
+- **Attraction one-shots not done:** VendingUse, TelescopeCoin, TelescopeTick, PhotoBooth and the photo booth flash (which attraction a passenger is at is server-only; needs a small replicated hook).
+- **The post hides the archway's aft leg** from the rear door's centre (accepted; further aft hits the crate lane and fuel hose).
+- **Lounge window glass is hidden** in the level (it washed out the painted sky); a low-reflection lounge glass is a later art item.
+- **Row 3's stand offset points into the cockpit;** the nav link lets them path out. Later item.
+- **Corridor lamp flicker is local,** not the same on every machine.
+- **Dragging mode re-checks the led passenger 4 times a second** (and a leader holding two passengers is not possible), so a passenger turning Stubborn mid-lead speeds the leader down within about 0.25 s, not instantly.
+
 
 ## Ship flying (milestone 4F, stage F1)
 
