@@ -16,6 +16,11 @@ SRC = 'C:/Users/Mulli/Projects/To_the_Moon/Art/Audio/SFX/'
 DST = '/Game/Audio/SFX'
 SETTINGS = {
     'TugHonk': (None, 0.6, False),       # F6c: PlaySound2D on every client (OutsideStateComponent), no attenuation
+    # F7 docking (DockingStation.cpp): the beeper, chime and wave-off play at the station; the bonk is 2D on every machine
+    'DockBeep': ('M', 0.4, False),
+    'DockChime': ('M', 1.0, False),
+    'DockWaveOff': ('M', 0.6, False),
+    'DockBonk': (None, 1.0, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
 
