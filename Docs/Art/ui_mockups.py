@@ -1,9 +1,10 @@
 """Mockups for the UI pass (Docs/UI_Plan.md). Not game assets: they show the look the build should match.
 
-Draws three 1920x1080 sheets plus a grayscale copy of each (ArtStyle "Value before hue"):
+Draws four 1920x1080 sheets plus a grayscale copy of each (ArtStyle "Value before hue"):
   UI_Clipboard_Mockup.png  - the manifest clipboard raised with M, first person, on a mixed run during Boarding
-  UI_Prompts_Mockup.png    - the stylized on-screen text in play: Next step ticket, PA caption, use prompt, teletype
-                             notice, Dymo label strips, the "manifest changed" corner
+  UI_Quiet_Play.png        - a typical moment under the quiet-HUD rules: the Next step chip and the use prompt only
+  UI_Quiet_Busiest.png     - the most the HUD ever shows at once: a fresh Next step ticket, one message, the prompt
+                             with its hold bar, the "manifest changed" corner
   UI_Kit_Sheet.png         - every piece on its own, labelled: fonts, key caps, ticket, caption, notice tapes, Dymo
                              strips, the pilot placard, the tool tag, the clipboard's pencil marks and stamps
 
@@ -424,33 +425,54 @@ def note(base, xy, text):
         d.text((x + 15, y + 10 + i * 30), l, font=f, fill=C['Chrome'])
 
 # ---------------------------------------------------------------------------------------------------------- prompts
-def mock_prompts():
-    base = bg(HOLD, C['Cream'])
-    t = next_step_ticket([["Load the crates into the hold (2/3), then hold ", ('E',), " on the"],
-                          ["green READY button (back of the hold, starboard wall)"]], 1080)
-    put(base, t, ((1920 - 1080) // 2, 22))
-    cap = pa_caption('"Folks, that heavy crate won\'t lift itself. Union rules."', 960)
-    put(base, cap, ((1920 - 960) // 2, 22 + t.height + 2))
-    # crosshair: a small Starlight ring with an Ink edge
+def next_step_chip(text, count):
+    """The Next step after its first 6 s: a small one-line ticket, top centre."""
+    f = nunito(26, 'ExtraBold'); dummy = ImageDraw.Draw(layer((10, 10)))
+    stub = 52; w = stub + 22 + tw(dummy, text, f) + 18 + tw(dummy, count, f) + 22; h = 50
+    lay = layer((w + 20, h + 20)); d = ImageDraw.Draw(lay)
+    d.rounded_rectangle((0, 0, w, h), 12, fill=C['Cream'], outline=C['Ink'], width=3)
+    d.rounded_rectangle((0, 0, stub, h), 12, fill=C['Orange'], outline=C['Ink'], width=3)
+    d.rectangle((stub - 12, 3, stub, h - 3), fill=C['Orange'])
+    for y in range(8, h - 6, 10):
+        d.ellipse((stub - 3, y, stub + 3, y + 6), fill=C['Ink'])
+    diamond(d, stub / 2, h / 2, 13, C['SignalBlue'], C['Ink'])
+    d.text((stub + 22, h / 2), text, font=f, fill=C['Ink'], anchor='lm')
+    d.text((w - 22, h / 2), count, font=f, fill=C['Teal'], anchor='rm')
+    return lay
+
+def crosshair(base):
     d = ImageDraw.Draw(base)
     d.ellipse((953, 533, 967, 547), outline=C['Ink'], width=5); d.ellipse((954, 534, 966, 546), outline=C['Starlight'], width=3)
-    up = use_prompt('E', 'Lift: Heavy crate (needs two)', progress=0.55)
+
+def caption(base, text):
+    d = ImageDraw.Draw(base); f = nunito(24, 'Bold')
+    w = tw(d, text, f) + 30
+    d.rounded_rectangle((30, 1080 - 70, 30 + w, 1080 - 26), 10, fill=A(C['DeepSpace'], 0.9), outline=C['SignalBlue'], width=2)
+    d.text((45, 1080 - 48), text, font=f, fill=C['Chrome'], anchor='lm')
+
+def mock_quiet():
+    # A typical moment: the Next step chip and the use prompt. Nothing else.
+    base = bg(HOLD, C['Cream'])
+    chip = next_step_chip('Load the crates into the hold', '2/3')
+    put(base, chip, ((1920 - chip.width) // 2, 22))
+    crosshair(base)
+    up = use_prompt('E', 'Lift: Heavy crate (needs two)')
     put(base, up, ((1920 - up.width) // 2 + 10, 578))
-    tt = teletype('C-02 FRAGILE KNOCKED. DENTED. -150 CR ON DELIVERY', 900, danger=True, typed=0.82)
-    put(base, tt, ((1920 - 900) // 2, 578 + up.height + 6))
-    dy = dymo('WELDER  CABLE 6/9 M', C['Slate'])
-    put(base, dy, ((1920 - dy.width) // 2, 900))
-    dy2 = dymo('TETHER 12/25 M  ·  PUFFS 4/6  ·  LOCKED', C['Teal'], chip=hx('#2E5AAE'))
-    put(base, dy2, ((1920 - dy2.width) // 2, 830))
+    caption(base, 'Mockup: a typical moment. Two things on screen; the strips, PA and notices are all quiet.')
+    save(base, 'UI_Quiet_Play')
+    # The busiest allowed moment: the step just changed (full ticket, 6 s), one message, the prompt with its hold bar.
+    base = bg(HOLD, C['Cream'])
+    t = next_step_ticket([["Hold ", ('E',), " on the green READY button (back of the hold, starboard wall)"]], 1180)
+    put(base, t, ((1920 - 1180) // 2, 22))
+    tt = teletype('C-02 FRAGILE KNOCKED. DENTED. -150 CR ON DELIVERY', 900, danger=True)
+    put(base, tt, ((1920 - 900) // 2, 22 + t.height + 4))
+    crosshair(base)
+    up = use_prompt('E', 'Ready to launch (hold)', progress=0.55)
+    put(base, up, ((1920 - up.width) // 2 + 10, 578))
     cp = corner_peek()
     put(base, cp, (1920 - cp.width, 1080 - cp.height))
-    note(base, (40, 300), 'Next step: boarding-pass ticket.\nSplit-flap flicker when the step changes')
-    note(base, (40, 470), 'PA: 60s TV caption with Gibby\'s badge')
-    note(base, (1380, 470), 'Use prompt: Hi-Vis key cap +\ngauge bar for holds (unchanged place)')
-    note(base, (1380, 660), 'Notice: teletype tape, types on;\nred edge + triangle for danger')
-    note(base, (40, 820), 'Tool and suit strips: Dymo\nlabel tape, raised letters\n(EVA strip shown for the look)')
-    note(base, (1380, 820), 'Manifest changed: the\nclipboard corner peeks in,\npencil tick, [M] cap, 3 s')
-    save(base, 'UI_Prompts_Mockup')
+    caption(base, 'Mockup: the most ever on screen at once. Step just changed (6 s), one message, the prompt, a manifest peek.')
+    save(base, 'UI_Quiet_Busiest')
 
 def put(base, lay, xy):
     full = layer(base.size); full.alpha_composite(lay, (int(xy[0]), int(xy[1])))
@@ -524,4 +546,4 @@ def mock_kit():
 
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
-    mock_clipboard(); mock_prompts(); mock_kit()
+    mock_clipboard(); mock_quiet(); mock_kit()

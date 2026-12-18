@@ -203,6 +203,9 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   subtitle sits in the **top stack** under the Next step panel for everyone; while seated, notices also go to the top
   stack, and the "Leave the pilot seat" fallback prompt is not drawn (the pilot panel already lists the keys).
   Everything else keeps its place: Next step top-centre, use prompts and notices under the crosshair.
+  **Update [Claude, 18 Dec 2026, Jake's clutter review]:** standing notices move to one shared message slot in the top
+  stack with the PA (only one message at a time), and the Next step folds to a small chip after 6 s; see the quiet-HUD
+  budget in `Docs/UI_Plan.md` section 5.0.
   **F6:** the CREW OUT / ADRIFT bar mirrors the threat bar on the glare shield, left of centre; no HUD panel may cover it
   either. A suited player's wrist strip takes the bottom-left spot (never shown with the pilot panel; hidden while seated).
   **[art-director, 17 Dec 2026]**
@@ -627,7 +630,7 @@ monitor on the cabin wall beside the airlock CYCLE panel. **Art calls [art-direc
 9. **UI kit:** one font family (a rounded sans for UI, a bold display face for headers), one corner radius, one
    icon stroke width. Icons use the same shape language. **Chosen [Claude, 18 Dec 2026]:** Righteous (display) and
    Nunito (UI); Courier Prime (typed forms, teletype notices) and Kalam (pencil notes) only on paper things such as
-   the manifest clipboard. All SIL OFL, in `Art/UI/Fonts/`. The HUD's shapes (boarding-pass ticket, TV caption,
+   the manifest clipboard. All SIL OFL, in `Art/UI/Fonts/`. The quiet-HUD budget, the HUD's shapes (boarding-pass ticket, TV caption,
    teletype tape, Dymo tape, walnut placard) and the M clipboard: `Docs/UI_Plan.md`, kit sheet
    `Docs/Art/UI_Kit_Sheet.png`.
 10. **Owner.** The `art-director` agent owns this doc and reviews new art against it.
