@@ -38,8 +38,9 @@ namespace TTMFlyFeedbackLocal
 	constexpr double FlyFeedbackNozzleSearchSeconds = 5.0;
 	constexpr float FlyFeedbackPASeconds = 5.0f;
 	/** Without CabinLight tags: the hull's inside in world cm (Docs/Art/ShipLayout_Brief.md: the ship at (0, -400, 35)
-	 *  yaw -90, 4.4 m wide, the aft bulkhead at world Y -400 to the windshield near Y -2670, the crown under Z 400). */
-	const FBox FlyFeedbackHullBox(FVector(-220.0f, -2700.0f, 0.0f), FVector(220.0f, -380.0f, 450.0f));
+	 *  yaw -90, 4.4 m wide, the aft bulkhead at world Y -400 to the windshield near Y -2870 since the cabin refit
+	 *  (Docs/ShipLayout_Plan.md 19.7), the crown under Z 400). */
+	const FBox FlyFeedbackHullBox(FVector(-220.0f, -2900.0f, 0.0f), FVector(220.0f, -380.0f, 450.0f));
 
 	FText FlyFeedbackSpeakerGibby() { return LOCTEXT("SpeakerGibby", "GIBBY (PA)"); }
 

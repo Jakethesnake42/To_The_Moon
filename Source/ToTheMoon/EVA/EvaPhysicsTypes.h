@@ -311,9 +311,10 @@ struct FEvaPhysicsTuning
 	// ---- Tether ----
 
 	/** The line on each reel (cm). Ship layout pass (Docs/ShipLayout_Plan.md "Grab rails and reach"): 30 m, so every outside
-	 *  job point is within 27 m of rail path from its D-ring on the 26 m ship. */
+	 *  job point was within 27 m of rail path from its D-ring on the 26 m ship. Cabin refit (section 19.7): 32 m, the reach
+	 *  rule 29 m, for the 28 m ship (the windshield job point is about 28.8 m of rail out). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "200", ClampMax = "6000", Units = "Centimeters"))
-	float TetherLengthCm = 3000.0f;
+	float TetherLengthCm = 3200.0f;
 
 	/** Reeling in (crank, arrival) stops this close to the D-ring (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tether", meta = (ClampMin = "30", Units = "Centimeters"))
@@ -462,11 +463,12 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
 	float HullSkinStandoffCm = 10.0f;
 
-	/** The section is the real hull up to this HF X (cm; the cone starts at HF X 1850). A spacewalker inside the section
+	/** The section is the real hull up to this HF X (cm; the cone starts at HF X 2050 since the cabin refit, 1850 before).
+	 *  A spacewalker inside the section
 	 *  short of it is in the doorway or the ship (straight to the D-ring); further forward, along the cone (HullConeStations),
 	 *  the line still wraps. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (ClampMin = "0", Units = "Centimeters"))
-	float HullPrismLengthCm = 1850.0f;
+	float HullPrismLengthCm = 2050.0f;
 
 	/** The hatch plane's HF X (cm; the rear door leaf's middle, world Y -403 with the ship at the origin). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap", meta = (Units = "Centimeters"))
@@ -479,19 +481,20 @@ struct FEvaPhysicsTuning
 
 	/** The nose cone's outside, aft to fore, from the prism's end (HullPrismLengthCm) to the tip (the last station). The
 	 *  wrap section shrinks to fit between them, so a line along the cone (the nose JobPoint) stays outside it. Empty: the
-	 *  prism runs on unchanged. Defaults from Docs/Art/ShipLayout_Brief.md (cone stations; tip sphere r 25 at HF X 2520). */
+	 *  prism runs on unchanged. Defaults from Docs/Art/ShipLayout_Brief.md (cone stations; tip sphere r 25 at HF X 2520),
+	 *  moved +200 cm with the nose for the cabin refit (Docs/ShipLayout_Plan.md 19.1: cone joint 2050, tip about 2750). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap")
 	TArray<FEvaHullStation> HullConeStations = {
-		FEvaHullStation(1950.0f, 362.0f, -20.0f, 220.0f),
-		FEvaHullStation(2050.0f, 300.0f, -20.0f, 218.0f),
-		FEvaHullStation(2120.0f, 241.0f, -19.0f, 214.0f),
-		FEvaHullStation(2191.0f, 172.0f, -16.0f, 206.0f),
-		FEvaHullStation(2275.0f, 100.0f, -10.0f, 190.0f),
-		FEvaHullStation(2350.0f, 82.0f, -4.0f, 160.0f),
-		FEvaHullStation(2400.0f, 74.0f, 0.0f, 125.0f),
-		FEvaHullStation(2450.0f, 66.0f, 5.0f, 85.0f),
-		FEvaHullStation(2500.0f, 57.0f, 10.0f, 45.0f),
-		FEvaHullStation(2545.0f, 31.0f, 29.0f, 1.0f) };
+		FEvaHullStation(2150.0f, 362.0f, -20.0f, 220.0f),
+		FEvaHullStation(2250.0f, 300.0f, -20.0f, 218.0f),
+		FEvaHullStation(2320.0f, 241.0f, -19.0f, 214.0f),
+		FEvaHullStation(2391.0f, 172.0f, -16.0f, 206.0f),
+		FEvaHullStation(2475.0f, 100.0f, -10.0f, 190.0f),
+		FEvaHullStation(2550.0f, 82.0f, -4.0f, 160.0f),
+		FEvaHullStation(2600.0f, 74.0f, 0.0f, 125.0f),
+		FEvaHullStation(2650.0f, 66.0f, 5.0f, 85.0f),
+		FEvaHullStation(2700.0f, 57.0f, 10.0f, 45.0f),
+		FEvaHullStation(2745.0f, 31.0f, 29.0f, 1.0f) };
 
 	/** The tail fin on the crown's centre line, its outline in HF (X, Z) cm (SM_ShipExt_Fin: root X 0-400, tip chord X 20-140
 	 *  at Z 590), and its half thickness. A wrapped line that would cut through it goes over its rim instead. Fewer than 3

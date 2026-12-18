@@ -84,7 +84,7 @@ struct FTTMEvaTetherPath
 	FVector HullRight = FVector::RightVector;
 	FVector HullUp = FVector::UpVector;
 	/** How far forward of the hatch plane the section is the real hull (cm; the cone starts there). */
-	float PrismLengthCm = 1850.0f;
+	float PrismLengthCm = 2050.0f;
 	/** The door's mouth and the aft-face leg: this far aft of the hatch plane (cm; the aft skin plus the standoff). */
 	float AftOffsetCm = 23.0f;
 	/** The section's taper along the cone (first entry: the prism's end, unscaled), and the tip (cm forward of the hatch). */
@@ -329,11 +329,11 @@ protected:
 
 	/** The current limit (cm, whole). */
 	UPROPERTY(Replicated)
-	float LimitCm = 3000.0f;
+	float LimitCm = 3200.0f;
 
 	/** The full line (cm). */
 	UPROPERTY(Replicated)
-	float LineLengthCm = 3000.0f;
+	float LineLengthCm = 3200.0f;
 
 	UPROPERTY(Replicated)
 	bool bArrivalReel = false;

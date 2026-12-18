@@ -1095,9 +1095,13 @@ One piece, used by the blowout (stage 11), the pre-flight door pop (stage 11, Co
 - **The door funnel:** anyone floating in toward the open rear door within 250 cm of the plane and 260 cm of its axis is
   steered onto the axis (up to 150 cm/s sideways) and comes in at 40 cm/s at most while still more than 25 cm off it
   within 80 cm of the plane (`FEvaPhysicsTuning` `DoorFunnel*`). Crew in the predicted float move, passengers on the server.
-- **Not tuned yet (wait for the cabin refit):** people at the cabin's aft end travel 1317-1356 cm in the burst but end
-  12-50 cm inside the door, short of the "aft two thirds of the cabin goes out" target. Retune `PullMaxSpeedCmS` /
-  `PullAccelCmS2` / `BurstSeconds` after the cabin is lengthened.
+- **Retuned for the cabin refit (Docs/ShipLayout_Plan.md 19.1, cabin to HF X 2,000):** `PullAccelCmS2` 800 (was 600),
+  `PullMaxSpeedCmS` 880 (was 700), `BurstSeconds` 3 (unchanged). The old cabin's aft end travelled 1,317-1,356 cm and
+  stopped 12-50 cm short of the door. The new numbers aim the out/aboard line at about HF X 1,700, the gap between rows 2
+  and 3, so rows 1 and 2 go out and row 3, the service bay and the cockpit doorway (HF 2,000) stay aboard. Each 10 cm/s
+  of `PullMaxSpeedCmS` moves that line about 15 cm. To be confirmed in the C4 retest.
+- **Seats that anchor:** any `APilotSeat` occupant (pilot, copilot, docking station, the crew jump seats) is anchored
+  against the pull, felt motion and shoves (`UToTheMoonCharacterMovementComponent::IsSeatAnchored`).
 
 ### The outside state (from F6c)
 

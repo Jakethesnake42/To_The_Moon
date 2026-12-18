@@ -1,5 +1,5 @@
-# F6a / ship layout check: every outside job point within 27 m of tether path from a D-ring (Docs/ShipLayout_Plan.md
-# "Grab rails and reach", 30 m line; F6a was 22 m of a 25 m line).
+# F6a / ship layout check: every outside job point within 29 m of tether path from a D-ring (Docs/ShipLayout_Plan.md
+# 19.7, the cabin refit: 32 m line on the 28 m ship; it was 27 m of a 30 m line, and F6a 22 m of a 25 m line).
 # Path = D-ring -> hatch plane centre (the rear door ring's DoorPlane socket; F6a's outer hatch frame as a fallback) ->
 # along the placed AGrabRail splines (hops between rails closer than 35 cm) -> straight to the job point. The nearer
 # D-ring wins. Run in the editor: Tools/Tests/bridge_runpy.sh Tools/Tests/eva/eva_reach.py 120
@@ -89,5 +89,5 @@ for name, p in sorted(jobs):
     # along the rails to the rail point nearest the job, then the reach from there (the walker's real route)
     best = min(((dist[i] + d(nodes[i], p), d(nodes[i], p)) for i in dist if i != start), key=lambda t: t[1])
     worst = max(worst, best[0])
-    out('%-34s path %6.0f cm (last reach %4.0f cm) %s' % (name, best[0], best[1], 'OK' if best[0] <= 2700 else 'OVER 27 m'))
+    out('%-34s path %6.0f cm (last reach %4.0f cm) %s' % (name, best[0], best[1], 'OK' if best[0] <= 2900 else 'OVER 29 m'))
 out('worst %.0f cm' % worst)

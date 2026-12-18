@@ -356,6 +356,11 @@ public:
 	//      Pull: CalcVelocity carries the character along the flow path (PullAccelCmS2 up to PullMaxSpeedCmS, its own
 	//      walking at most OwnMaxSpeedCmS). Anchored: no walking, no jump, no pull. ----
 
+	/** Any side: is this pawn strapped into a seat that anchors it: seated in any APilotSeat (the pilot, the copilot, the
+	 *  docking station, the cabin refit's crew jump seats, ACrewJumpSeat : APilotSeat), or held at MOVE_None by one. Such a
+	 *  pawn feels no felt motion (the move skips MOVE_None), no shove (ShoveCharacter), and no people pull. */
+	static bool IsSeatAnchored(const APawn* Pawn);
+
 	/** Any side (replicated): the grab handle (AGrabHandle) this crew member holds, or null. */
 	AActor* GetAnchorHandle() const { return AnchorHandle; }
 	bool IsAnchoredToHandle() const { return AnchorHandle != nullptr; }

@@ -35,7 +35,7 @@ namespace TTMPaxAILocal
 		const bool bGoalOnMesh = NavSys->ProjectPointToNavigation(Goal, GoalOnMesh, PaxAIProjectExtent);
 
 		// 1. The final bit straight: close and level, and inside the ship or already at the end of the NavMesh path
-		//    (the cockpit door threshold for rows 3A/3B ends the path at (-19, -2164), the stand point is just off it)
+		//    (a stand point a little off the NavMesh; before the cabin refit row 3's ended in the cockpit doorway)
 		bool bKnown = false;
 		const bool bInShip = TTMShipMotionBridge::IsPointInShip(AI, From, bKnown) && bKnown;
 		const bool bAtPathEnd = bGoalOnMesh && FVector::Dist2D(From, GoalOnMesh.Location) <= PaxAIOnPathEndCm + AcceptanceRadiusCm;

@@ -316,9 +316,9 @@ bool UPeoplePullComponent::IsAnchored(const APawn* Person)
 		return IsPassengerAnchoredServer(Character);
 	}
 	const UToTheMoonCharacterMovementComponent* Move = TTMPeoplePullLocal::PeoplePullMove(Character);
-	if (!Move || Move->MovementMode == MOVE_None || Move->IsAnchoredToHandle())
+	if (!Move || UToTheMoonCharacterMovementComponent::IsSeatAnchored(Character) || Move->IsAnchoredToHandle())
 	{
-		return true;	// seated (pilot, copilot), or holding a grab handle
+		return true;	// strapped into any APilotSeat (pilot, copilot, crew jump seats, docking station), or on a grab handle
 	}
 	const UEvaTetherComponent* Tether = UEvaTetherComponent::Get(Character);
 	return Tether && Tether->IsClipped();

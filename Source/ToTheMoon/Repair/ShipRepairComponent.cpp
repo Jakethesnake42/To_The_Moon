@@ -1954,7 +1954,7 @@ FString UShipRepairComponent::BuildNextStepHint(const UObject* WorldContextObjec
 			return FString::Printf(TEXT("The %s hole is taped (%.0f s left): weld a plate over it before it peels"),
 				*ShipDamage::GetZoneDisplayName(Zone).ToString().ToLower(), TapeLeft);
 		}
-		return FString::Printf(TEXT("Hull breach, %s: patch plate and welder in the repair locker (cabin, starboard)"),
+		return FString::Printf(TEXT("Hull breach, %s: patch plate and welder in the repair kit (port, by the cockpit door)"),
 			*ShipDamage::GetZoneDisplayName(Zone).ToString().ToLower());
 	}
 	if (Damage->GetZoneState(EShipDamageZone::EngineBay).State == EShipZoneState::Holed)

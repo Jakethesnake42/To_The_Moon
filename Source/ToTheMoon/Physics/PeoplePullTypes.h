@@ -80,11 +80,14 @@ struct FPeoplePullTuning
 
 	/** The rough start: speed along the path builds at this rate (cm/s^2) ... */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "50", ClampMax = "3000"))
-	float PullAccelCmS2 = 600.0f;
+	float PullAccelCmS2 = 800.0f;
 
-	/** ... up to this speed (cm/s). The main "how far does it reach" knob: 800 takes the front row out too. */
+	/** ... up to this speed (cm/s). The main "how far does it reach" knob. Cabin refit (Docs/ShipLayout_Plan.md 19.1, the
+	 *  cabin to HF X 2000): 880 aims the line between "out" and "aboard" at about HF X 1700, the gap between rows 2 and 3
+	 *  (17 m of path from the rear door). Each 10 cm/s moves that line about 15 cm (1.9 s at top speed, about 0.8 of it
+	 *  straight-line progress). The old 26 m cabin used 600 / 700, which stopped its aft end 12-50 cm short. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "100", ClampMax = "2000"))
-	float PullMaxSpeedCmS = 700.0f;
+	float PullMaxSpeedCmS = 880.0f;
 
 	/** A person's own walking during the burst: at most this fast (cm/s) across the flow, or against / with it. About 1 m
 	 *  in the 3 s burst toward a handle, not 5. */

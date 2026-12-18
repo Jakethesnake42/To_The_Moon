@@ -13,6 +13,7 @@
 #include "EVA/EvaMovement.h"
 #include "EVA/EvaPhysicsTypes.h"
 #include "Physics/PeoplePullComponent.h"
+#include "Flight/PilotSeat.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
@@ -233,10 +234,31 @@ void UToTheMoonCharacterMovementComponent::ControlledCharacterMove(const FVector
 // ---------------------------------------------------------------------------------------------------------------------
 // F5d: predicted server shove (the junction box zap)
 
+bool UToTheMoonCharacterMovementComponent::IsSeatAnchored(const APawn* Pawn)
+{
+	const ACharacter* Character = Cast<ACharacter>(Pawn);
+	if (!Character)
+	{
+		return false;
+	}
+	const UCharacterMovementComponent* Move = Character->GetCharacterMovement();
+	if (Move && Move->MovementMode == MOVE_None)
+	{
+		return true;	// held by a seat (APilotSeat keeps its occupant at MOVE_None)
+	}
+	return APilotSeat::FindSeatOccupiedBy(Pawn) != nullptr;
+}
+
 void UToTheMoonCharacterMovementComponent::ShoveCharacter(const FVector& VelocityCmS, const TCHAR* Why)
 {
 	if (!CharacterOwner || !CharacterOwner->HasAuthority())
 	{
+		return;
+	}
+	// Strapped in (pilot, copilot, jump seat, docking station): the seat holds them; a launch would pull them out of it
+	if (CharacterOwner->IsPlayerControlled() && IsSeatAnchored(CharacterOwner))
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s not shoved (%s): strapped into a seat."), *GetNameSafe(CharacterOwner), Why);
 		return;
 	}
 	// The exact numbers the owning client will get (FVector_NetQuantize10: 0.1 cm/s), so both simulate the same move
