@@ -17,6 +17,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ShipLayout
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6d
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Pillbox
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Docking
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -74,6 +75,10 @@ MI_SuitTrim_CabinTeal, TetherPair MI_SuitTrim_HullCream, the uniform's UniformBa
 MI_SuitTrim_CabinTeal / MI_SuitTrim_Ink (the code swaps in each player's MIs from Palette_Player.csv),
 M_HullCamScreen the screen material. Any later run loads them if they exist (else MI_Palette and a NOTE). Run
 PassengerBoarding before it once (M_Pax_Placeholder). README "F6d".
+Docking (build_docking.py, Docs/Art/Docking_Brief.md) imports the F7 docking station (panel, needle, stick, lever,
+annunciator tiles, strike lamps), the cockpit DOCKING STN lamp, the DOCK camera pod, the depot's berth 3 (berth, lights,
+latch, wave-off beacons), the station and the approach gate. Lit lamps get MI_Palette_Lamp; the panel's screen slot
+(named M_HullCamScreen) gets the F6d screen material, so run F6d (and FlightDeck) before it once. README "Docking".
 """
 import csv
 import os
@@ -236,6 +241,23 @@ SETS = {
         'SM_Pillbox_Lamp_Safe_Off', 'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_Off', 'SM_Pillbox_Lamp_Hot_On',
         'SM_Pillbox_RopeLadder_Rolled', 'SM_Pillbox_RopeLadder_Down', 'SM_Pillbox_Bolt',
     ],
+    # Docs/Art/Docking_Brief.md (build_docking.py): F7 docking station, DOCK camera, Gibby's Orbital Depot berth 3
+    # and station, the approach gate. The panel's screen slot is named M_HullCamScreen (run F6d once before it).
+    'Docking': [
+        'SM_DockStation_Panel', 'SM_DockStation_DialNeedle', 'SM_DockStation_Stick', 'SM_DockStation_Lever',
+        'SM_DockStation_Tile_StandBy_Off', 'SM_DockStation_Tile_StandBy_On',
+        'SM_DockStation_Tile_YouHaveControl_Off', 'SM_DockStation_Tile_YouHaveControl_On',
+        'SM_DockStation_Tile_AutoHasControl_Off', 'SM_DockStation_Tile_AutoHasControl_On',
+        'SM_DockStation_Tile_TugHasControl_Off', 'SM_DockStation_Tile_TugHasControl_On',
+        'SM_DockStation_Tile_OnCentre_Off', 'SM_DockStation_Tile_OnCentre_On',
+        'SM_DockStation_Tile_TooFast_Off', 'SM_DockStation_Tile_TooFast_On',
+        'SM_DockStation_Tile_WaveOff_Off', 'SM_DockStation_Tile_WaveOff_On',
+        'SM_DockStation_Tile_BerthClosed_Off', 'SM_DockStation_Tile_BerthClosed_On',
+        'SM_DockStation_Strike_Off', 'SM_DockStation_Strike_On',
+        'SM_FlightDeck_DockStnLamp_Off', 'SM_FlightDeck_DockStnLamp_On', 'SM_ShipExt_DockCam',
+        'SM_Depot_Berth', 'SM_Depot_BerthLights_On', 'SM_Depot_BerthLights_Off', 'SM_Depot_Latch',
+        'SM_Depot_WaveOffBeacon_On', 'SM_Depot_WaveOffBeacon_Off', 'SM_Depot_Station', 'SM_Depot_ApproachGate',
+    ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -273,6 +295,11 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          'SM_Suit_ChestLamp_On', 'SM_Suit_Beacon_On', 'SM_FlightDeck_CrewLamp_On', 'SM_FlightDeck_AdriftLamp_On',
          # Pillbox: the lit lamps and the zap-ring bolt
          'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_On', 'SM_Pillbox_Bolt',
+         # Docking (F7): the lit annunciator tiles, strike lamps, the cockpit repeater, the berth lights and beacons
+         'SM_DockStation_Tile_StandBy_On', 'SM_DockStation_Tile_YouHaveControl_On', 'SM_DockStation_Tile_AutoHasControl_On',
+         'SM_DockStation_Tile_TugHasControl_On', 'SM_DockStation_Tile_OnCentre_On', 'SM_DockStation_Tile_TooFast_On',
+         'SM_DockStation_Tile_WaveOff_On', 'SM_DockStation_Tile_BerthClosed_On', 'SM_DockStation_Strike_On',
+         'SM_FlightDeck_DockStnLamp_On', 'SM_Depot_BerthLights_On', 'SM_Depot_WaveOffBeacon_On',
          # (the PR 25 CREW OUTSIDE lens, airlock lamps and chest box were cut in the ship layout cleanup; the DOORS & AIR
          # panel uses the F6a airlock lenses above)
          }

@@ -1891,6 +1891,30 @@ Built by `build_pillbox.py` (exec'd as section 14 of `build_first_playable.py`);
 Rendered headless with the `bpy` 5.3 module (EEVEE on Mesa llvmpipe, 16 samples) in the cloud session, so the sheet is
 a little noisier than the PC renders; the meshes and FBX are the same.
 
+## Docking: the docking station, the DOCK camera and Gibby's Orbital Depot (milestone 4F, F7; built 18 Dec 2026; not yet imported)
+
+Built by `build_docking.py` (exec'd as section 16 of `build_first_playable.py`); spec `Docs/ShipFlightDamage_Plan.md`
+"F7 spec: docking from the docking station", brief `Docs/Art/Docking_Brief.md` (asset tables, pivots, sockets,
+placement). Rebuild and render only this set with `--only Docking` (writes `Renders/37_Docking.png` and `_Gray`, and
+`38_DockCam.png`, the amber DOCK feed at 35, 8 and 1 m with the painted crosshair over it); import with
+`import_to_unreal.py --set Docking`.
+
+| Mesh | Tris | Notes |
+| --- | --- | --- |
+| `SM_DockStation_Panel` | 5,340 | bulkhead A's `Stage9` socket; the screen on slot 1 = `M_HullCamScreen` (matched by slot name) |
+| `SM_DockStation_DialNeedle`, `_Stick`, `_Lever` | 48 / 376 / 172 | the panel's `Needle_*`, `Stick`, `Lever` sockets |
+| `SM_DockStation_Tile_<Name>_Off/_On` (8 pairs), `_Strike_Off/_On` | 19-189 | the panel's `Tile_*`, `Strike_1..3`; lit ones on `MI_Palette_Lamp` |
+| `SM_FlightDeck_DockStnLamp_Off/_On` | 141 | the cockpit repeater, beside the AUTO cap |
+| `SM_ShipExt_DockCam` | 474 | aft face, HF (-10, 0, 342), yaw 180; socket `Lens` |
+| `SM_Depot_Berth` | 3,422 | the HF origin of a clean dock (the ship's ShipExt transform); no collision |
+| `SM_Depot_BerthLights_On/_Off` | 854 | the berth's `Lights` socket (= its pivot); `_On` on `MI_Palette_Lamp` |
+| `SM_Depot_Latch`, `SM_Depot_WaveOffBeacon_On/_Off` | 300 / 34 | the berth's `Latch_L/_R`, `WaveOff_L/_R` |
+| `SM_Depot_Station` | 4,984 | the HF origin of a clean dock; within 47.1 m of the ship's pivot |
+| `SM_Depot_ApproachGate` | 2,008 | 80 m out on the berth axis, +X toward the station |
+
+Rendered headless with the `bpy` 5.2 module (EEVEE on Mesa llvmpipe) in the cloud session, so the sheets are a little
+noisier than the PC renders; the meshes and FBX are the same.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
