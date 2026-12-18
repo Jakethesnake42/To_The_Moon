@@ -10,6 +10,7 @@
 class APawn;
 class ARepairTool;
 class UEvaToolBeltComponent;
+class APawn;
 class UPrimitiveComponent;
 class UStaticMeshComponent;
 enum class EShipDamageZone : uint8;
@@ -87,6 +88,17 @@ private:
 		double NoSnapUntil = 0.0;
 		/** Loose outside since (negative = not drifting). */
 		double DriftSince = -1.0;
+		/** The through-the-hull guard: not again before this (s), and how many times it moved this plate. */
+		double NextHullGuardTime = 0.0;
+		int32 HullGuardMoves = 0;
+		/** Who held it last tick, and whether they were being reeled in for docking then. */
+		TWeakObjectPtr<APawn> LastHolder;
+		bool bLastHolderArrivalReeling = false;
+		/** Let go (slipped) during its holder's docking reel-in: it comes along with them (no drift, no loss) and is put
+		 *  beside them once they are aboard. */
+		TWeakObjectPtr<APawn> ComeAlongWith;
+		double ComeAlongSince = -1.0;
+		double ComeAlongOutsideSince = -1.0;
 	};
 
 	struct FEvaPlateNote
@@ -141,6 +153,20 @@ private:
 	int32 PlatesDriftedAway = 0;
 	int32 JunkTumbled = 0;
 	int32 PlatesPulledOutOfHull = 0;
+	int32 PlatesBroughtAlong = 0;
+
+	/** The ship's lowest point (the interior volume's box), refreshed with the props. */
+	double ShipFloorZ = 0.0;
+	bool bShipFloorKnown = false;
+
+	/** ttm.Eva.PerfLog: the timers' window. */
+	double PerfWindowStart = -1.0;
+	int32 PerfWindowFrames = 0;
+	void LogPerf(double Now);
+
+	/** Server: a plate let go during its holder's docking reel-in comes along (see FEvaPlateTrack::ComeAlongWith). True
+	 *  if it handled the plate this tick. */
+	bool ServerUpdateComeAlong(ARepairTool* Plate, FEvaPlateTrack& Track, double Now);
 	int32 PlatesFellOff = 0;
 };
 

@@ -137,5 +137,9 @@ private:
 	 *  its wearer is aboard. */
 	FVector LastAnchor = FVector::ZeroVector;
 	bool bHasLastAnchor = false;
+
+	/** Every machine: the belt speed the cords follow, smoothed (LanyardBeltSpeedSmoothingSeconds). */
+	FVector SmoothedAnchorVelocity = FVector::ZeroVector;
+	bool bHasSmoothedAnchorVelocity = false;
 	TMap<TWeakObjectPtr<const AActor>, double> TrailingSince;
 };

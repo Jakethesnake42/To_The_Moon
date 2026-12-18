@@ -74,6 +74,11 @@ public:
 	void SetServerGrabToleranceCm(float InToleranceCm) { ServerGrabToleranceCm = FMath::Max(0.f, InToleranceCm); }
 	float GetServerGrabToleranceCm() const { return ServerGrabToleranceCm; }
 
+	/** Server: while set, a camera hold that snags too far from where its holder wants it is moved back into their hands
+	 *  instead of slipping out of them (a plate held through the docking reel-in, caught on the hatch). */
+	void SetTeleportOnSnag(bool bInTeleportOnSnag) { bTeleportOnSnag = bInTeleportOnSnag; }
+	bool GetTeleportOnSnag() const { return bTeleportOnSnag; }
+
 	/** The simulating body that gets grabbed (the owner's root primitive). */
 	UPrimitiveComponent* GetPhysicsBody() const;
 
@@ -195,6 +200,9 @@ protected:
 
 	/** Server only: see SetServerGrabToleranceCm. */
 	float ServerGrabToleranceCm = 0.f;
+
+	/** Server only: see SetTeleportOnSnag. */
+	bool bTeleportOnSnag = false;
 
 	/** Local mirror of the owner's secured state (see SetGrabBlocked). */
 	bool bGrabBlocked = false;

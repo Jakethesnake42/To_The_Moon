@@ -435,9 +435,14 @@ struct FEvaJobPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "0", UIMax = "40"))
 	float LanyardPullGain = 12.0f;
 
-	/** Cap on that pull (cm/s): a tool left far behind comes back calmly. */
+	/** Cap on that pull (cm/s, relative to the belt): a dropped tool is taken up calmly. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
-	float LanyardMaxPullSpeedCmS = 600.0f;
+	float LanyardMaxPullSpeedCmS = 100.0f;
+
+	/** The belt's speed the cord follows is smoothed over this (s): a remote wearer's moves arriving in a burst (lag)
+	 *  would otherwise jerk the tool for a frame or two. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Network", meta = (ClampMin = "0", Units = "Seconds"))
+	float LanyardBeltSpeedSmoothingSeconds = 0.15f;
 
 	/** Caught at the end of the cord, the tool bounces back with this share of its outward speed (0 dead, 1 full).
 	 *  Higher = a livelier, bonkier dangle. */

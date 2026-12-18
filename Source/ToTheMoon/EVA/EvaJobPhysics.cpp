@@ -8,6 +8,9 @@
 #include "EVA/EvaPhysicsTypes.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/EvaPerf.h"
+#include "Physics/CargoCrate.h"
+#include "HAL/IConsoleManager.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Damage/ShipDamageTypes.h"
 #include "Physics/ShipInteriorVolume.h"
@@ -24,6 +27,48 @@
 
 namespace TTMEvaJobPhysicsLocal
 {
+	TAutoConsoleVariable<int32> CVarEvaJobPerfLog(TEXT("ttm.Eva.PerfLog"), 0,
+		TEXT("1: log the F6b EVA job physics timers (game-thread ms per frame) every 5 s."));
+	TAutoConsoleVariable<int32> CVarEvaJobPlateCcd(TEXT("ttm.Eva.PlateCCD"), 1,
+		TEXT("1: continuous collision on hull plates (applied on the next prop scan, every second)."));
+	TAutoConsoleVariable<int32> CVarEvaJobPlateHullGuard(TEXT("ttm.Eva.PlateHullGuard"), 1,
+		TEXT("1: a held plate outside that went through the hull is put back on the holder's side."));
+
+	constexpr double EvaJobPerfWindowSeconds = 5.0;
+	/** The through-the-hull guard runs at most this often per plate (s), and logs its first few moves per plate at Warning. */
+	constexpr double EvaJobHullGuardSeconds = 0.25;
+	constexpr int32 EvaJobHullGuardWarnings = 3;
+	/** A plate that slipped during its holder's docking reel-in: put beside them this long (s) after they are aboard
+	 *  while it is still outside, and forgotten after this long (s) if they never come aboard. */
+	constexpr double EvaJobComeAlongDelaySeconds = 0.5;
+	constexpr double EvaJobComeAlongGiveUpSeconds = 20.0;
+
+	/** Fixed ship geometry only: not a pawn (a crewmate floating in the way), not a prop (crates, tools, the dish, a
+	 *  plate on its rack), nothing simulating, nothing query-only (Use boxes, triggers). */
+	bool EvaJobIsFixedGeometry(const UPrimitiveComponent* Component)
+	{
+		if (!Component || Component->IsSimulatingPhysics() || Component->GetCollisionEnabled() == ECollisionEnabled::QueryOnly)
+		{
+			return false;
+		}
+		const AActor* Owner = Component->GetOwner();
+		return !Cast<APawn>(Owner) && !Cast<ACargoCrate>(Owner);
+	}
+
+	/** Being reeled in for docking (UEvaTetherComponent::IsArrivalReeling). */
+	bool EvaJobIsArrivalReeling(const APawn* Pawn)
+	{
+		const UEvaTetherComponent* Tether = Pawn ? UEvaTetherComponent::Get(Pawn) : nullptr;
+		return Tether && Tether->IsArrivalReeling();
+	}
+
+	/** Inside the ship's interior or the airlock room (any flight phase). */
+	bool EvaJobIsAboard(const UObject* WorldContextObject, const FVector& WorldPoint)
+	{
+		const AShipInteriorVolume* Interior = AShipInteriorVolume::Get(WorldContextObject);
+		return (Interior && Interior->ContainsPoint(WorldPoint)) || TTMEvaAccess::IsInAirlockRoom(WorldContextObject, WorldPoint);
+	}
+
 	constexpr uint8 EvaJobNoZone = 0xFF;
 	constexpr double EvaJobPropScanSeconds = 1.0;
 	constexpr double EvaJobWeightlessSeconds = 0.2;
@@ -51,7 +96,7 @@ namespace TTMEvaJobPhysicsLocal
 				return false;
 			}
 			UPrimitiveComponent* Component = OutHit.GetComponent();
-			if (Component && (Component->IsSimulatingPhysics() || Component->GetCollisionEnabled() == ECollisionEnabled::QueryOnly))
+			if (!EvaJobIsFixedGeometry(Component))
 			{
 				Params.AddIgnoredComponent(Component);
 				continue;
@@ -170,6 +215,7 @@ void UEvaJobPhysicsSubsystem::Tick(float DeltaTime)
 	{
 		return;
 	}
+	using namespace TTMEvaPerf;
 	const double Now = World->GetTimeSeconds();
 	if (Now >= NextPropScanTime)
 	{
@@ -177,14 +223,88 @@ void UEvaJobPhysicsSubsystem::Tick(float DeltaTime)
 	}
 	if (World->GetNetMode() != NM_Client)
 	{
+		FScope Timer(ESlot::Plates);
 		ServerUpdatePlates(Now);
 	}
 	if (Now >= NextWeightlessTime)
 	{
+		FScope Timer(ESlot::Weightless);
 		NextWeightlessTime = Now + TTMEvaJobPhysicsLocal::EvaJobWeightlessSeconds;
 		UpdateWeightless();
 	}
-	UpdateJunkTumble();
+	{
+		FScope Timer(ESlot::Junk);
+		UpdateJunkTumble();
+	}
+	LogPerf(Now);
+}
+
+void UEvaJobPhysicsSubsystem::LogPerf(double Now)
+{
+	using namespace TTMEvaPerf;
+	FTotals& Totals = GetTotals();
+	if (TTMEvaJobPhysicsLocal::CVarEvaJobPerfLog.GetValueOnGameThread() == 0)
+	{
+		PerfWindowStart = -1.0;
+		return;
+	}
+	if (PerfWindowStart < 0.0)
+	{
+		Totals = FTotals();
+		PerfWindowStart = Now;
+		PerfWindowFrames = 0;
+		return;
+	}
+	++PerfWindowFrames;
+	if (Now - PerfWindowStart < TTMEvaJobPhysicsLocal::EvaJobPerfWindowSeconds || PerfWindowFrames <= 0)
+	{
+		return;
+	}
+	const double Frames = static_cast<double>(PerfWindowFrames);
+	FString Line = FString::Printf(TEXT("[EVA] Perf (%s, %d frames, %.1f ms/frame wall): "), *GetWorld()->GetName(), PerfWindowFrames,
+		(Now - PerfWindowStart) * 1000.0 / Frames);
+	double Total = 0.0;
+	for (int32 Index = 0; Index < static_cast<int32>(ESlot::Count); ++Index)
+	{
+		Total += Totals.Seconds[Index];
+		Line += FString::Printf(TEXT("%s %.3f ms (%.1f/frame) | "), GetSlotName(static_cast<ESlot>(Index)), Totals.Seconds[Index] * 1000.0 / Frames,
+			Totals.Calls[Index] / Frames);
+	}
+	int32 Simulating = 0;
+	for (const TWeakObjectPtr<ARepairTool>& Entry : KnownPlates)
+	{
+		const UPrimitiveComponent* Body = Entry.IsValid() ? Entry->GetCrateMesh() : nullptr;
+		Simulating += Body && Body->IsSimulatingPhysics() ? 1 : 0;
+	}
+	Line += FString::Printf(TEXT("all EVA job physics %.3f ms/frame; belts %d, plates %d (%d simulating), weightless %d"),
+		Total * 1000.0 / Frames, Belts.Num(), KnownPlates.Num(), Simulating, WeightlessBodies.Num());
+	UE_LOG(LogEVA, Log, TEXT("%s"), *Line);
+	Totals = FTotals();
+	PerfWindowStart = Now;
+	PerfWindowFrames = 0;
+}
+
+TTMEvaPerf::FTotals& TTMEvaPerf::GetTotals()
+{
+	static FTotals Totals;
+	return Totals;
+}
+
+const TCHAR* TTMEvaPerf::GetSlotName(ESlot Slot)
+{
+	switch (Slot)
+	{
+	case ESlot::Belts:			return TEXT("belts");
+	case ESlot::Plates:			return TEXT("plates");
+	case ESlot::PlateGuard:		return TEXT("plate hull guard");
+	case ESlot::Weightless:		return TEXT("weightless");
+	case ESlot::Junk:			return TEXT("junk");
+	case ESlot::HoldClearance:	return TEXT("hold clearance");
+	case ESlot::RailSight:		return TEXT("rail sight");
+	case ESlot::DishMount:		return TEXT("dish mount");
+	case ESlot::Pods:			return TEXT("pods");
+	default:					return TEXT("?");
+	}
 }
 
 void UEvaJobPhysicsSubsystem::RefreshKnownProps(double Now)
@@ -205,10 +325,11 @@ void UEvaJobPhysicsSubsystem::RefreshKnownProps(double Now)
 			{
 				Grabbable->SetHoldClearanceCm(PlateClearanceCm);
 			}
-			// A thin plate pushed at the thin hull skin must not tunnel through it
-			if (UPrimitiveComponent* Body = It->GetCrateMesh(); Body && !Body->BodyInstance.bUseCCD)
+			// A thin plate pushed at the thin hull skin must not tunnel through it (ttm.Eva.PlateCCD to compare the cost)
+			const bool bWantCcd = TTMEvaJobPhysicsLocal::CVarEvaJobPlateCcd.GetValueOnGameThread() != 0;
+			if (UPrimitiveComponent* Body = It->GetCrateMesh(); Body && Body->BodyInstance.bUseCCD != bWantCcd)
 			{
-				Body->SetUseCCD(true);
+				Body->SetUseCCD(bWantCcd);
 			}
 		}
 	}
@@ -216,6 +337,10 @@ void UEvaJobPhysicsSubsystem::RefreshKnownProps(double Now)
 	{
 		KnownDishes.Add(*It);
 	}
+	const AShipInteriorVolume* Interior = AShipInteriorVolume::Get(this);
+	const FBox ShipBox = Interior ? Interior->GetComponentsBoundingBox(true) : FBox(ForceInit);
+	bShipFloorKnown = ShipBox.IsValid != 0;
+	ShipFloorZ = bShipFloorKnown ? ShipBox.Min.Z : 0.0;
 	for (auto It = PlateTracks.CreateIterator(); It; ++It)
 	{
 		if (!It->Key.IsValid())
@@ -411,6 +536,37 @@ void UEvaJobPhysicsSubsystem::ServerUpdatePlate(ARepairTool* Plate, FEvaPlateTra
 		return;
 	}
 
+	// ---- Docking reel-in: a plate held by someone being reeled in comes along with them ----
+	{
+		APawn* HolderNow = Plate->IsHeld() ? Plate->GetHolderPawn() : nullptr;
+		const bool bReeling = EvaJobIsArrivalReeling(HolderNow);
+		// Snagged on the hatch on the way in: the grabber moves it back into their hands instead of letting it slip
+		if (UGrabbableComponent* Grabbable = Plate->GetGrabbable())
+		{
+			Grabbable->SetTeleportOnSnag(bReeling);
+		}
+		if (HolderNow)
+		{
+			Track.ComeAlongWith.Reset();
+		}
+		else if (Track.LastHolder.IsValid() && Track.bLastHolderArrivalReeling && !Plate->IsSecured())
+		{
+			// It got out of their hands anyway: it still comes along, no drift, no loss
+			Track.ComeAlongWith = Track.LastHolder;
+			Track.ComeAlongSince = Now;
+			Track.ComeAlongOutsideSince = -1.0;
+			Track.DriftSince = -1.0;
+			UE_LOG(LogEVA, Log, TEXT("[EVA] Plate: %s left %s's hands during the docking reel-in: it comes along with them."),
+				*Plate->GetName(), *GetNameSafe(Track.LastHolder.Get()));
+		}
+		Track.LastHolder = HolderNow;
+		Track.bLastHolderArrivalReeling = bReeling;
+	}
+	if (Track.ComeAlongWith.IsValid() && !Plate->IsHeld() && !Plate->IsSecured() && ServerUpdateComeAlong(Plate, Track, Now))
+	{
+		return;
+	}
+
 	// ---- On the rack, or locked by something else ----
 	if (Plate->IsSecured())
 	{
@@ -434,18 +590,30 @@ void UEvaJobPhysicsSubsystem::ServerUpdatePlate(ARepairTool* Plate, FEvaPlateTra
 
 		// Never through the hull: a held plate the holder cannot see past fixed geometry went through it (held from
 		// right against the skin): put it back on the holder's side, still in their hands
+		// Only fixed ship geometry counts (a crewmate or a prop in between does not), at most every 0.25 s per plate
 		const ACharacter* HolderCharacter = Cast<ACharacter>(Holder);
 		FHitResult Through;
-		if (HolderCharacter && UEvaTetherComponent::IsOutside(HolderCharacter)
-			&& EvaJobPlateSightBlocked(GetWorld(), Body, Holder, Eye, Body->GetCenterOfMass(), Through))
+		if (HolderCharacter && Now >= Track.NextHullGuardTime && CVarEvaJobPlateHullGuard.GetValueOnGameThread() != 0
+			&& UEvaTetherComponent::IsOutside(HolderCharacter))
 		{
-			const FVector Back = Through.ImpactPoint + Through.ImpactNormal * (Tuning.PlateHoldClearanceCm + 8.0f);
-			const FVector Move = Back - Body->GetCenterOfMass();
-			Plate->SetActorLocation(Plate->GetActorLocation() + Move, false, nullptr, ETeleportType::ResetPhysics);
-			Body->WakeAllRigidBodies();
-			++PlatesPulledOutOfHull;
-			UE_LOG(LogEVA, Warning, TEXT("[EVA] Plate: %s was through %s (held by %s): put back %.0f cm on the holder's side."),
-				*Plate->GetName(), *GetNameSafe(Through.GetActor()), *GetNameSafe(Holder), Move.Size());
+			TTMEvaPerf::FScope GuardTimer(TTMEvaPerf::ESlot::PlateGuard);
+			Track.NextHullGuardTime = Now + EvaJobHullGuardSeconds;
+			if (EvaJobPlateSightBlocked(GetWorld(), Body, Holder, Eye, Body->GetCenterOfMass(), Through))
+			{
+				const FVector Back = Through.ImpactPoint + Through.ImpactNormal * (Tuning.PlateHoldClearanceCm + 8.0f);
+				const FVector Move = Back - Body->GetCenterOfMass();
+				Plate->SetActorLocation(Plate->GetActorLocation() + Move, false, nullptr, ETeleportType::ResetPhysics);
+				Body->WakeAllRigidBodies();
+				++PlatesPulledOutOfHull;
+				++Track.HullGuardMoves;
+				UE_LOG(LogEVA, Log, TEXT("[EVA] Plate: %s was through %s (%s, held by %s): put back %.0f cm on the holder's side (%d)."),
+					*Plate->GetName(), *GetNameSafe(Through.GetActor()), *GetNameSafe(Through.GetComponent()), *GetNameSafe(Holder),
+					Move.Size(), Track.HullGuardMoves);
+				if (Track.HullGuardMoves == EvaJobHullGuardWarnings)
+				{
+					UE_LOG(LogEVA, Warning, TEXT("[EVA] Plate: %s has been put back through the hull %d times."), *Plate->GetName(), Track.HullGuardMoves);
+				}
+			}
 		}
 
 		float SnapDistanceCm = 40.0f;
@@ -535,10 +703,7 @@ void UEvaJobPhysicsSubsystem::ServerUpdatePlate(ARepairTool* Plate, FEvaPlateTra
 
 	// ---- Loose and fallen far below the ship (let go docked or on the pad, off the edge): once ----
 	{
-		const AShipInteriorVolume* Interior = AShipInteriorVolume::Get(this);
-		const FBox ShipBox = Interior ? Interior->GetComponentsBoundingBox(true) : FBox(ForceInit);
-		const double FloorZ = ShipBox.IsValid ? ShipBox.Min.Z : 0.0;
-		if (Body->GetCenterOfMass().Z < FloorZ - Tuning.PlateFallLostBelowCm)
+		if (Body->GetCenterOfMass().Z < (bShipFloorKnown ? ShipFloorZ : 0.0) - Tuning.PlateFallLostBelowCm)
 		{
 			Track.DriftSince = -1.0;
 			const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
@@ -707,8 +872,68 @@ bool UEvaJobPhysicsSubsystem::KnockPlateOff(ARepairTool* Plate, const FVector& P
 bool UEvaJobPhysicsSubsystem::IsPlateDriftingAway(const ARepairTool* Plate) const
 {
 	const FEvaPlateTrack* Track = Plate ? PlateTracks.Find(const_cast<ARepairTool*>(Plate)) : nullptr;
-	return Track && Track->DriftSince >= 0.0 && Track->SeatedZone == TTMEvaJobPhysicsLocal::EvaJobNoZone
-		&& !Plate->IsSecured() && !Plate->IsHeld() && !Plate->IsLost();
+	if (!Track || Plate->IsSecured() || Plate->IsHeld() || Plate->IsLost())
+	{
+		return false;
+	}
+	// Drifting off (the 3 s before it is lost), or coming along with its holder after a docking reel-in slip
+	return (Track->DriftSince >= 0.0 && Track->SeatedZone == TTMEvaJobPhysicsLocal::EvaJobNoZone) || Track->ComeAlongWith.IsValid();
+}
+
+bool UEvaJobPhysicsSubsystem::ServerUpdateComeAlong(ARepairTool* Plate, FEvaPlateTrack& Track, double Now)
+{
+	using namespace TTMEvaJobPhysicsLocal;
+
+	APawn* Pawn = Track.ComeAlongWith.Get();
+	UPrimitiveComponent* Body = Plate->GetCrateMesh();
+	if (!Pawn || !Body || Now - Track.ComeAlongSince > EvaJobComeAlongGiveUpSeconds)
+	{
+		Track.ComeAlongWith.Reset();
+		return false;
+	}
+	Track.DriftSince = -1.0;
+	const bool bPawnAboard = EvaJobIsAboard(this, Pawn->GetActorLocation());
+	const bool bPlateAboard = EvaJobIsAboard(this, Body->GetCenterOfMass());
+	if (bPlateAboard)
+	{
+		if (bPawnAboard)
+		{
+			Track.ComeAlongWith.Reset();	// both in: done
+			return false;
+		}
+		return true;
+	}
+	if (!bPawnAboard)
+	{
+		// Still being hauled in: it trails them instead of floating off (beyond 2 m, a pull back toward them)
+		const FVector ToPawn = Pawn->GetActorLocation() - Body->GetCenterOfMass();
+		const float Excess = ToPawn.Size() - 200.0f;
+		if (Body->IsSimulatingPhysics() && Excess > 0.0f)
+		{
+			Body->WakeAllRigidBodies();
+			Body->SetPhysicsLinearVelocity(Pawn->GetVelocity() + ToPawn.GetSafeNormal() * FMath::Min(Excess * 3.0f, 300.0f));
+		}
+		return true;
+	}
+	// They are aboard and it is still outside: after a moment it is put beside them
+	if (Track.ComeAlongOutsideSince < 0.0)
+	{
+		Track.ComeAlongOutsideSince = Now;
+	}
+	if (Now - Track.ComeAlongOutsideSince < EvaJobComeAlongDelaySeconds)
+	{
+		return true;
+	}
+	FVector Spot = Pawn->GetActorLocation() + Pawn->GetActorForwardVector() * 70.0f;
+	if (!EvaJobIsAboard(this, Spot))
+	{
+		Spot = Pawn->GetActorLocation() + Pawn->GetActorUpVector() * 120.0f;
+	}
+	UE_LOG(LogEVA, Log, TEXT("[EVA] Plate: %s came in with %s after the docking reel-in."), *Plate->GetName(), *GetNameSafe(Pawn));
+	Plate->ResetToTransform(FTransform(Plate->GetActorQuat(), Spot));
+	++PlatesBroughtAlong;
+	Track.ComeAlongWith.Reset();
+	return true;
 }
 
 bool UEvaJobPhysicsSubsystem::GetPlateSeat(const ARepairTool* Plate, EShipDamageZone& OutZone) const

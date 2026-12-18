@@ -5,6 +5,7 @@
 #include "EVA/EvaGameplayAccess.h"
 #include "EVA/EvaPhysicsTypes.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/EvaPerf.h"
 #include "Repair/RepairTool.h"
 #include "Repair/RepairSfxSubsystem.h"
 #include "Physics/GrabbableComponent.h"
@@ -72,6 +73,8 @@ namespace TTMEvaToolBeltLocal
 		{
 			WantedOutSpeed = FMath::Min(WantedOutSpeed, -Tuning.LanyardCatchBounce * OutSpeed);
 		}
+		// The take-up never runs faster than the cap, the catch's bounce included
+		WantedOutSpeed = FMath::Max(WantedOutSpeed, -Tuning.LanyardMaxPullSpeedCmS);
 		FVector NewRelative = Relative;
 		if (OutSpeed > WantedOutSpeed)
 		{
@@ -407,6 +410,7 @@ void UEvaToolBeltComponent::OnRep_Clipped()
 void UEvaToolBeltComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	TTMEvaPerf::FScope Timer(TTMEvaPerf::ESlot::Belts);
 
 	const AActor* Owner = GetOwner();
 	if (!Owner)
@@ -434,7 +438,19 @@ void UEvaToolBeltComponent::UpdateDangles(float DeltaTime)
 	const bool bServer = Pawn->HasAuthority();
 	const bool bOwningClient = !bServer && IsLocallyOwned();
 	const FVector Anchor = GetBeltPointWorld();
-	const FVector AnchorVelocity = Pawn->GetVelocity();
+	// The belt's speed, smoothed: bursts of a laggy wearer's moves must not fling the tools for a frame
+	const FVector RawAnchorVelocity = Pawn->GetVelocity();
+	if (!bHasSmoothedAnchorVelocity || Tuning.LanyardBeltSpeedSmoothingSeconds <= 0.0f)
+	{
+		SmoothedAnchorVelocity = RawAnchorVelocity;
+		bHasSmoothedAnchorVelocity = true;
+	}
+	else
+	{
+		const float Blend = 1.0f - FMath::Exp(-DeltaTime / Tuning.LanyardBeltSpeedSmoothingSeconds);
+		SmoothedAnchorVelocity += (RawAnchorVelocity - SmoothedAnchorVelocity) * Blend;
+	}
+	const FVector AnchorVelocity = SmoothedAnchorVelocity;
 	const float RoundTrip = bOwningClient ? GetRoundTripSeconds() : 0.0f;
 
 	// Server: did the wearer jump this tick (set down at the brake, a reset), and are they aboard?

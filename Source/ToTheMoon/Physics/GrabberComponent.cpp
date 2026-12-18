@@ -10,6 +10,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerState.h"
+#include "EVA/EvaPerf.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
@@ -995,6 +996,7 @@ FTransform UGrabberComponent::ComputeHoldTarget(const UGrabbableComponent* Grabb
 
 FVector UGrabberComponent::ClampHoldTargetToClearance(const UGrabbableComponent* Grabbable, const FVector& Target) const
 {
+	TTMEvaPerf::FScope Timer(TTMEvaPerf::ESlot::HoldClearance);
 	const UWorld* World = GetWorld();
 	const UPrimitiveComponent* Body = Grabbable ? Grabbable->GetPhysicsBody() : nullptr;
 	const FVector Eye = GetViewLocation();
@@ -1118,7 +1120,24 @@ void UGrabberComponent::UpdateHandleTarget(float DeltaTime)
 	if (Error.SizeSquared() > FMath::Square(SlipDistance))
 	{
 		OverDistanceSeconds += DeltaTime;
-		if (OverDistanceSeconds > SlipGrace)
+		if (OverDistanceSeconds > SlipGrace && !bDrag && Grabbable->GetTeleportOnSnag())
+		{
+			// Snagged while it must come along (a plate through the docking reel-in): back into the hands, not dropped
+			if (AActor* HeldActor = Grabbable->GetOwner())
+			{
+				const FVector Move = Desired.GetLocation() - HeldPoint;
+				HeldActor->SetActorLocation(HeldActor->GetActorLocation() + Move, false, nullptr, ETeleportType::ResetPhysics);
+				if (UPrimitiveComponent* SnagBody = Grabbable->GetPhysicsBody())
+				{
+					SnagBody->WakeAllRigidBodies();
+				}
+				UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s: %s snagged %.0f cm away; moved back into the hands (it comes along)"),
+					*GetNameSafe(GetOwner()), *GetNameSafe(HeldActor), Move.Size());
+			}
+			OverDistanceSeconds = 0.f;
+			LastHandleTarget = Desired.GetLocation();
+		}
+		else if (OverDistanceSeconds > SlipGrace)
 		{
 			ForceRelease(EGrabReleaseReason::Slipped);
 		}

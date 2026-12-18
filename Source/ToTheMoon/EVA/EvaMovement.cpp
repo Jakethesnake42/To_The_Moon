@@ -2,6 +2,7 @@
 
 #include "EVA/EvaMovement.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/EvaPerf.h"
 #include "EVA/EvaGameplayAccess.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaWorldSubsystem.h"
@@ -30,6 +31,12 @@ namespace TTMEvaMoveLocal
 	bool TTMEvaMoveRailSightBlocked(const UWorld* World, const FVector& From, const FVector& To, const FCollisionObjectQueryParams& Objects,
 		FCollisionQueryParams Params)
 	{
+		TTMEvaPerf::FScope Timer(TTMEvaPerf::ESlot::RailSight);
+		// Fast path (the usual case): nothing at all in the way
+		if (!World->LineTraceTestByObjectType(From, To, Objects, Params))
+		{
+			return false;
+		}
 		for (int32 Try = 0; Try < 4; ++Try)
 		{
 			FHitResult Hit;

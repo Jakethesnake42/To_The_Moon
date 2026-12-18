@@ -4,6 +4,7 @@
 #include "EVA/EvaGameplayAccess.h"
 #include "EVA/EvaPhysicsTypes.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/EvaPerf.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/GrabberComponent.h"
@@ -308,6 +309,7 @@ void AEvaAntennaMount::TryRegisterJobProp()
 void AEvaAntennaMount::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	TTMEvaPerf::FScope Timer(TTMEvaPerf::ESlot::DishMount);
 	TryRegisterJobProp();
 	if (HasAuthority())
 	{
@@ -562,6 +564,7 @@ void AEvaThrusterPod::ApplyBend()
 void AEvaThrusterPod::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	TTMEvaPerf::FScope Timer(TTMEvaPerf::ESlot::Pods);
 
 	const FEvaJobPhysicsTuning& Tuning = UEvaPhysicsSettings::GetJobTuning();
 	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
