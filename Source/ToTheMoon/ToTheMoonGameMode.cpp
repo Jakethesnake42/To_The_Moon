@@ -3,6 +3,7 @@
 #include "ToTheMoonGameMode.h"
 #include "ToTheMoonGameState.h"
 #include "ToTheMoonHUD.h"
+#include "ToTheMoonPlayerState.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "Preflight/LaunchSequenceComponent.h"
@@ -20,6 +21,17 @@ AToTheMoonGameMode::AToTheMoonGameMode()
 {
 	GameStateClass = AToTheMoonGameState::StaticClass();
 	HUDClass = AToTheMoonHUD::StaticClass();
+	PlayerStateClass = AToTheMoonPlayerState::StaticClass();
+}
+
+void AToTheMoonGameMode::GenericPlayerInitialization(AController* C)
+{
+	// Before the pawn spawns (HandleStartingNewPlayer runs after this), so the first look is already the right colour
+	if (AToTheMoonPlayerState* State = C ? C->GetPlayerState<AToTheMoonPlayerState>() : nullptr)
+	{
+		State->ServerAssignJoinColour();
+	}
+	Super::GenericPlayerInitialization(C);
 }
 
 void AToTheMoonGameMode::StartPlay()

@@ -4,6 +4,7 @@
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaJobComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
+#include "EVA/EvaSuitColours.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaTetherReel.h"
@@ -11,6 +12,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
+#include "ToTheMoonPlayerState.h"
 
 #if !UE_BUILD_SHIPPING
 
@@ -70,6 +72,40 @@ bool TTMEvaDebug::RunServerCommand(APlayerController* PC, const FString& Command
 			Jobs->GetDebugLines(OutLines);
 		}
 		TTMEvaPhysicsBridge::GetJobPhysicsDebugLines(PC, OutLines);
+		return true;
+	}
+
+	// F6d: EvaColour [<name or 0-7>|next]: your suit colour (refused if another player wears it)
+	if (Command == TEXT("Colour"))
+	{
+		AToTheMoonPlayerState* State = PC->GetPlayerState<AToTheMoonPlayerState>();
+		if (!State)
+		{
+			OutLines.Add(TEXT("no AToTheMoonPlayerState (is the game mode's PlayerStateClass set?)."));
+			return true;
+		}
+		bool bDone = false;
+		if (First.IsEmpty() || EvaDebugWordIs(First, TEXT("next")))
+		{
+			bDone = State->ServerCycleColour();
+		}
+		else
+		{
+			const int32 Wanted = TTMSuitColours::Parse(Args);
+			if (Wanted < 0)
+			{
+				OutLines.Add(FString::Printf(TEXT("no colour \"%s\" (black, red, blue, purple, green, orange, yellow, white or 0-7)."), *Args));
+				return true;
+			}
+			bDone = State->ServerSetColour(Wanted, TEXT("EvaColour"));
+			if (!bDone)
+			{
+				OutLines.Add(FString::Printf(TEXT("%s is taken."), TTMSuitColours::GetId(Wanted)));
+				return true;
+			}
+		}
+		OutLines.Add(bDone ? FString::Printf(TEXT("you wear %s (%d)."), TTMSuitColours::GetId(State->GetSuitColour()), State->GetSuitColour())
+			: FString(TEXT("every other colour is taken.")));
 		return true;
 	}
 

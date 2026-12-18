@@ -41,6 +41,10 @@ public:
 
 protected:
 
+	/** Server, every join (PostLogin and seamless travel): the player's suit colour (F6d: the first free one in the join
+	 *  order, or the colour they carried over if it is still free). */
+	virtual void GenericPlayerInitialization(AController* C) override;
+
 	/** Designer phase lists, one per run type. Run types without one use the built-in fallback. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission")
 	TArray<TObjectPtr<UMissionTemplate>> MissionTemplates;

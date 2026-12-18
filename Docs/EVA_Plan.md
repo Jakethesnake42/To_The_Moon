@@ -826,3 +826,32 @@ out too" is not built.
 
 ## Helmet view (Jake, 17 Dec 2026)
 - Jake asked for an elliptical visor with a soft vignette at the edges, not a square cut. `T_UI_HelmetFrame` is rebuilt that way (Art/FirstPlayable/build_eva_textures.py). The wrist strip stays where the HUD draws it (bottom centre, top at 0.80 of the height), not bottom-left as EVA_Brief section 8 says. The brief's "square rim band" wording is superseded.
+
+## F6d build notes (gameplay-coder, 17 Dec 2026)
+
+**Suit colours.** The colour index 0-7 lives on the new `AToTheMoonPlayerState` (server picks, replicated). A joining player
+gets the first free colour in the order Shuttle Orange, Cobalt Blue, Moon White, Jet Black, then by index (the game mode's
+`GenericPlayerInitialization`, so seamless travel keeps a colour that is still free).
+- **Picking (call made here):** a small **SUIT COLOUR board** (`AEvaSuitColourBoard`) on the wall beside the suit locker:
+  eight swatch tiles, instant Use (E) changes your colour to the next one nobody else wears (index order, wrapping). The
+  prompt says "Suit colour: Shuttle Orange. Change to Harvest Gold". Your tile sticks out, tiles others wear sit flat. Works
+  suited or not; the suit, tether and uniform change at once on every screen. Chosen over a hold on the locker (the locker's
+  hold already means suit up / off) and over a menu (no menu exists yet).
+- **Not built:** the "picked in your profile and saved locally" rule from "The suit" above. The colour is per session for
+  now; a saved preference would be a client RPC at join asking for its colour (the server keeps the uniqueness rule).
+- `UEvaCrewLookComponent` on the character does the look on every machine: suited, the body and first-person arms take the
+  colour's body material and the gloves, boots and knee pads show; unsuited, the body's own materials come back and the
+  uniform collar and cuffs show. Every static mesh on the character with an F6d slot name (PlayerColour, PlayerTrim,
+  TetherPair, UniformBand, UniformPiping) gets that slot's material: the helmet crest, the pack and box stripes and the
+  tether segments follow without their owners doing anything. Missing art and materials are skipped.
+- HUD: a chip (body fill, 2 px trim border) at the wrist strip's left end and before each name in the EVA status line, the
+  pilot panel's CREW OUTSIDE line (now "CREW OUTSIDE: 2 (chip Bob, chip Zib)") and the "still outside" next-step lines.
+  Names keep the line's colour. Lines carry `[#5]` tokens that the HUD draws as chips.
+- Debug: `EvaColour [name|0-7|next]`.
+
+**Hull camera.** `AHullCamSelector` (knob, replicated position, Use cycles AUTO > 1 DOOR > 2 TAIL > 3 PORT > 4 STBD),
+`AHullCamMonitor` (local: on/off, AUTO, the capture, the screen material) and four `AHullCamMount` cameras that snap to
+their hull sockets. The selector and the monitor snap to the console's HullCamSelector / HullCamMonitor sockets. Anyone
+may turn the knob. "In the cockpit" for the capture is the local player within 4.5 m of the monitor (there is no cockpit
+volume). The game designer's three cameras (nose, mid-ship, aft) and the static while the antenna is Broken are replaced
+by the brief's four channels and the clean-image rule; the antenna rule is not built.

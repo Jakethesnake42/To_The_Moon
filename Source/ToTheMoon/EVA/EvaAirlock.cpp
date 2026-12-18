@@ -4,6 +4,7 @@
 #include "EVA/EvaHullPlateRack.h"
 #include "EVA/EvaJobTypes.h"
 #include "EVA/EvaPhysicsBridge.h"
+#include "EVA/EvaSuitColours.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaTetherComponent.h"
@@ -1790,9 +1791,22 @@ bool AEvaAirlock::BuildPilotPanelLine(const UObject* WorldContextObject, FString
 	{
 		return false;
 	}
+	// F6d: who, each with their colour chip (the HUD draws "[#5]" as a chip; the names stay in the line's colour)
+	TArray<FString> Names;
+	if (const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr)
+	{
+		for (TActorIterator<ACharacter> It(World); It; ++It)
+		{
+			if (IsValid(*It) && UEvaSuitComponent::Get(*It) && TTMEvaPhysicsBridge::IsOutside(*It))
+			{
+				Names.Add(TTMSuitColours::ChipToken(It->GetPlayerState()) + TTMEvaAirlockLocal::EvaAirlockWho(*It));
+			}
+		}
+	}
+	const FString Who = Names.Num() > 0 ? FString::Printf(TEXT(" (%s)"), *FString::Join(Names, TEXT(", "))) : FString();
 	OutLine = Adrift > 0
-		? FString::Printf(TEXT("CREW OUTSIDE: %d  |  %d ADRIFT! Fly gently"), Clipped + Adrift, Adrift)
-		: FString::Printf(TEXT("CREW OUTSIDE: %d  |  fly gently, call \"Brace!\" for rocks"), Clipped);
+		? FString::Printf(TEXT("CREW OUTSIDE: %d%s  |  %d ADRIFT! Fly gently"), Clipped + Adrift, *Who, Adrift)
+		: FString::Printf(TEXT("CREW OUTSIDE: %d%s  |  fly gently, call \"Brace!\" for rocks"), Clipped, *Who);
 	return true;
 }
 
@@ -1834,7 +1848,9 @@ FString AEvaAirlock::BuildDebugLine(const UObject* WorldContextObject, FLinearCo
 			continue;
 		}
 		bAnySuited = true;
-		FString Entry = FString::Printf(TEXT("%s: %s"), *EvaAirlockWho(*It), *TTMEvaPhysicsBridge::DescribeMovement(*It));
+		// F6d: the colour chip before the name (the HUD draws "[#5]" as a chip)
+		FString Entry = FString::Printf(TEXT("%s%s: %s"), *TTMSuitColours::ChipToken(It->GetPlayerState()), *EvaAirlockWho(*It),
+			*TTMEvaPhysicsBridge::DescribeMovement(*It));
 		const bool bClipped = TTMEvaPhysicsBridge::IsClipped(*It);
 		float Line = 0.0f;
 		float Max = 0.0f;

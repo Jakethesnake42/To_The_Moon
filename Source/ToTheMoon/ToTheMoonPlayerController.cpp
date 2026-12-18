@@ -37,6 +37,7 @@
 #include "Flight/PilotSeat.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Flight/RadarScopeComponent.h"
+#include "Flight/HullCamMonitor.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Physics/GrabberComponent.h"
 #include "EnhancedInputComponent.h"
@@ -2543,6 +2544,13 @@ void AToTheMoonPlayerController::EvaShake(const FString& PushCmS)
 #endif
 }
 
+void AToTheMoonPlayerController::EvaColour(const FString& Colour)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Colour"), Colour);
+#endif
+}
+
 void AToTheMoonPlayerController::EvaUnclip()
 {
 #if !UE_BUILD_SHIPPING
@@ -2563,6 +2571,11 @@ void AToTheMoonPlayerController::EvaStatus(const FString& Where)
 	if (const UEvaJobComponent* Jobs = UEvaJobComponent::Get(this))
 	{
 		Jobs->GetDebugLines(Lines);
+	}
+	// F6d: this machine's hull camera monitor (AUTO's pick and the capture are local)
+	if (const AHullCamMonitor* Monitor = AHullCamMonitor::FindInWorld(this))
+	{
+		Lines.Add(Monitor->DescribeState());
 	}
 	for (const FString& Line : Lines)
 	{
