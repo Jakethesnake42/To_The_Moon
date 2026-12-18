@@ -328,3 +328,140 @@ def look_gate(who='server'):
             log('LOOKGATE %s eye (%.0f, %.0f, %.0f) view pitch %.1f yaw %.1f | gate (%.0f, %.0f, %.0f) scale %.3f hidden %s | pitch to gate %.1f' % (
                 who, e.x, e.y, e.z, r.pitch, r.yaw, g.x, g.y, g.z, a.get_actor_scale3d().x, a.get_editor_property('hidden'), pitch))
             d.look_at(who, (g.x, g.y, g.z), keep=True)
+
+
+# ---- retest round helpers (F7 fixes, 1d3c3f7)
+
+def crates(tag=''):
+    """Server: each crate's speed (cm/s) and whether its body is awake."""
+    parts = []
+    for mid, c in sorted(d.crates(d.pc('server')).items()):
+        pc_ = c.get_component_by_class(unreal.PrimitiveComponent)
+        v = pc_.get_physics_linear_velocity().length() if pc_ else -1
+        awake = pc_.is_any_rigid_body_awake() if pc_ else None
+        parts.append('%s %.1f%s' % (mid, v, ' AWAKE' if awake else ''))
+    log('CRATES %s %s' % (tag, ' | '.join(parts)))
+
+
+_cw = []
+
+
+def crate_watch(secs=40.0, every=1.0, tag='CW'):
+    """Server: log the crates every `every` s for secs (awake flags and speeds)."""
+    _cw.append(dict(until=time.time() + secs, every=every, next=0.0, tag=tag))
+    _install()
+
+
+def _cw_tick():
+    now = time.time()
+    for c in list(_cw):
+        if now > c['until']:
+            _cw.remove(c); continue
+        if now >= c['next']:
+            c['next'] = now + c['every']
+            crates(c['tag'])
+
+
+_old_tick5 = _tick
+
+
+def _tick(dt):
+    _old_tick5(dt)
+    if _cw:
+        _cw_tick()
+
+
+def force_latch(tag=''):
+    """Server: ForceDockLatch(); log the phase and controller before and after."""
+    n = nav('server')
+    b = (str(n.get_dock_phase()), str(n.get_dock_controller()))
+    n.force_dock_latch()
+    a = (str(n.get_dock_phase()), str(n.get_dock_controller()))
+    log('FORCELATCH %s before %s/%s after %s/%s range %.2f' % (tag, b[0], b[1], a[0], a[1], n.get_dock_range_m()))
+
+
+def lead(who='client', tag=''):
+    n = nav(who)
+    log('LEAD %s %s %.3f s' % (tag, who, n.get_dock_prediction_lead_seconds()))
+
+
+def lamp(tag=''):
+    """Server: where the cockpit DOCKING STN lamp is (for framing the shot)."""
+    for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc('server'), unreal.DockStnLamp):
+        p_ = a.get_actor_location()
+        log('LAMP %s %s at (%.1f, %.1f, %.1f)' % (tag, a.get_name(), p_.x, p_.y, p_.z))
+        return p_
+
+
+_rng = []
+
+
+def range_at(metres=8.0, who='server', secs=200.0, phase='BACK_IN'):
+    """Log 'RANGEAT <m>' once when who's dock range in that phase first drops under metres."""
+    _rng.append(dict(until=time.time() + secs, m=metres, who=who, phase=phase))
+    _install()
+
+
+def _rng_tick():
+    now = time.time()
+    for r in list(_rng):
+        if now > r['until']:
+            _rng.remove(r); continue
+        n = nav(r['who'])
+        if n and r['phase'] in str(n.get_dock_phase()) and 0 <= n.get_dock_range_m() < r['m']:
+            log('RANGEAT %.0f %s: %.2f m' % (r['m'], r['who'], n.get_dock_range_m()))
+            _rng.remove(r)
+
+
+_old_tick6 = _tick
+
+
+def _tick(dt):
+    _old_tick6(dt)
+    if _rng:
+        _rng_tick()
+
+
+def feed_test(who='client', name='ft'):
+    """The DOCK feed three ways on who's machine: as is; with the Far/Near/Space star spheres hidden from the capture;
+    and with only the depot berth layer drawn. Tells occlusion from 'not drawn / out of frame'. Restores the capture."""
+    w = d.pc(who)
+    st = None
+    for a in unreal.GameplayStatics.get_all_actors_of_class(w, unreal.DockingStation):
+        st = a
+    if not st:
+        log('FEEDTEST %s: no station' % who); return
+    c = st.get_component_by_class(unreal.SceneCaptureComponent2D)
+    feed(who, name + '_asis')
+    stars, depot = [], []
+    for a in unreal.GameplayStatics.get_all_actors_of_class(w, unreal.StaticMeshActor):
+        tags = [str(t) for t in a.tags]
+        if 'ShipExterior_Far' in tags or 'ShipExterior_Near' in tags:
+            stars.append(a)
+        if 'ShipExterior_Destination' in tags:
+            depot.append(a)
+    old_hidden = list(c.get_editor_property('hidden_actors'))
+    old_mode = c.get_editor_property('primitive_render_mode')
+    old_only = list(c.get_editor_property('show_only_actors'))
+    try:
+        c.set_editor_property('hidden_actors', stars)
+        c.capture_scene()
+        feed(who, name + '_nostars')
+        c.set_editor_property('hidden_actors', old_hidden)
+        c.set_editor_property('show_only_actors', depot)
+        c.set_editor_property('primitive_render_mode', unreal.SceneCapturePrimitiveRenderMode.PRM_USE_SHOW_ONLY_LIST)
+        c.capture_scene()
+        feed(who, name + '_onlydepot')
+    finally:
+        c.set_editor_property('hidden_actors', old_hidden)
+        c.set_editor_property('show_only_actors', old_only)
+        c.set_editor_property('primitive_render_mode', old_mode)
+    p_ = c.get_world_location()
+    log('FEEDTEST %s %s: %d star actors %s, %d depot actors; capture at (%.0f, %.0f, %.0f)' % (who, name, len(stars), [s.get_name() for s in stars], len(depot), p_.x, p_.y, p_.z))
+    for s in stars:
+        q = s.get_actor_location()
+        log('FEEDTEST   %s at (%.0f, %.0f, %.0f) scale %.1f hidden %s' % (s.get_name(), q.x, q.y, q.z, s.get_actor_scale3d().x, s.get_editor_property('hidden')))
+    depot_ = [a for a in depot if 'Berth' in a.static_mesh_component.static_mesh.get_name()]
+    for a in depot_[:1]:
+        q = a.get_actor_location()
+        log('FEEDTEST   berth %s at (%.0f, %.0f, %.0f) yaw %.1f scale %.2f hidden %s' % (a.get_name(), q.x, q.y, q.z, a.get_actor_rotation().yaw, a.get_actor_scale3d().x, a.get_editor_property('hidden')))

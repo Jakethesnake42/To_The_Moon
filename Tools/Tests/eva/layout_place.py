@@ -600,6 +600,17 @@ if dp:
     t = [str(x) for x in dp.tags]
     LOG.append('Dock_Platform tags %s' % t)
 
+# 8g. the starfield must enclose the berth in the back-in (F7 retest, 18 Dec). The Far layer turns about the exterior
+# root, so a sphere centred 9 m ahead of the root swings 9 m aft after the turnaround; at 50 m radius its aft wall then
+# stood 26 m behind the DOCK camera and hid the berth (35 m out at the back-in start) from the feed. Centred on the root
+# and 75 m in radius (scale 150 of the engine Sphere) it encloses the berth and the station in every attitude.
+star = acts().get('PF_Starfield')
+xroot = acts().get('NAV_ExteriorRoot')
+if star and xroot:
+    star.set_actor_location(xroot.get_actor_location(), False, False)
+    star.set_actor_scale3d(unreal.Vector(150, 150, 150))
+    LOG.append('PF_Starfield -> %s scale 150 (centred on NAV_ExteriorRoot)' % star.get_actor_location())
+
 for l in LOG:
     out(l)
 out('layout_place done: %d actors in the level' % len(acts()))

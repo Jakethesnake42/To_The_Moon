@@ -14,3 +14,5 @@ tds() { local m=$(mark); $B "server|ttm.Dock status"; sleep 0.6; tail -n +$m $LO
 dcruise() { lcruise; }
 # toarrive <mark>: wait for Docking (the arrival distance)
 toarrive() { waitlog $1 "Arrival distance reached" ${2:-200}; }
+# snd [server|client] [tag]: dump that machine's active sounds (au.DumpActiveSounds), print the count and the SFX names
+snd() { local m=$(mark); $B "${1:-client}|au.DumpActiveSounds"; sleep 0.6; echo "SND ${2:-} ${1:-client}: $(tail -n +$m $LOG | grep -a "Active Sound Count" | tail -1 | sed 's/.*Count: //') active: $(tail -n +$m $LOG | grep -ao "SFX_[A-Za-z0-9_]*\|S_[A-Za-z0-9_]*\|SC_[A-Za-z0-9_]*" | sort | uniq -c | tr '\n' ' ')"; }

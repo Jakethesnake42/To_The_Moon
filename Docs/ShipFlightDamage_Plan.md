@@ -2628,6 +2628,12 @@ into a replicated copy at MissionStart. Gameplay only uses the nav's types for a
    economy-designer, rule D5].** A bump costs only its hit and its kick. AUTO also costs time and the refusal risk.
 8. **The go-around hook (adopted by economy-designer, 18 Dec 2026).** At contact, 20 s per AUTO go-around is added and
    the late check runs again, on every run with a docking. Time spent docking by hand never counts.
+9. **A refusal wins over a late TOWED [Decided by Claude, 18 Dec 2026, after the retest].** The refusal freezes the
+   repair bill, so the hull cannot reach TOWED during the 6 s before Payout (nothing hits the ship at the berth anyway;
+   only a debug command can). The refusal's returned-to-sender fines stand. TOWED still overrides a refusal that comes
+   while the ship is already towed (the tug never misses). The `FinishRefusal` TOWED re-check stays as a guard.
+10. **The DOCK chime plays on the hand-off ("YOU HAVE CONTROL"); the latch keeps the existing clamp clunk**
+    [Claude, 18 Dec 2026]. To revisit by ear in a playtest, with the beeper rate and the volumes.
 
 ### F7D.12 Open questions for Jake
 
