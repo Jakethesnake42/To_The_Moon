@@ -21,6 +21,10 @@ SETTINGS = {
     'DockChime': ('M', 1.0, False),
     'DockWaveOff': ('M', 0.6, False),
     'DockBonk': (None, 1.0, False),
+    # F7a: the sputter's cough and catch are ship-wide (2D on every machine); the relight bangs at the mended pod
+    'EngineCough': (None, 0.8, False),
+    'EngineCatch': (None, 0.6, False),
+    'ThrusterRelight': ('L', 0.9, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
 

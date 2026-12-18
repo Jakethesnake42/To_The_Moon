@@ -4516,6 +4516,10 @@ pillbox_meshes()
 DOCKING_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_docking.py')
 exec(compile(open(DOCKING_PY, encoding='utf-8').read(), DOCKING_PY, 'exec'))
 docking_meshes()
+# ================================================================ 17. F7a (damage changes flying): Art/FirstPlayable/build_f7a.py
+F7A_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_f7a.py')
+exec(compile(open(F7A_PY, encoding='utf-8').read(), F7A_PY, 'exec'))
+f7a_meshes()
 
 SECTION = 'Kit'
 
@@ -4534,6 +4538,7 @@ ship_post_build()                               # ship layout: tris against the 
 f6d_post_build()                                # F6d: budgets, LAYOUT HULLCAM
 pillbox_post_build()                            # pillbox: tris against the brief, the gunner's sight lines
 docking_post_build()                            # docking: tris against the brief, collar and camera clearances
+f7a_post_build()                                # F7a: tris, the NOSE view, the lamp spots, the red line's pitch
 
 # ================================================================ preview layouts
 
@@ -5690,6 +5695,7 @@ ship_previews()                                 # ship layout previews (render-h
 f6d_previews()                                  # F6d previews (render-hidden): suit lineups, walkers, cameras, monitor
 pillbox_previews()                              # pillbox on the ship layout preview (render-hidden)
 docking_previews()                              # docking: the depot, the docking station and the DOCK camera (render-hidden)
+f7a_previews()                                  # F7a: the NOSE pod, the hood lamps, the red line, a frozen cough (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6277,6 +6283,8 @@ if not ONLY or ONLY == 'Pillbox':
     pillbox_renders()                       # pillbox: 34_Pillbox
 if not ONLY or ONLY == 'Docking':
     docking_renders()                       # docking: 37_Docking, 38_DockCam
+if not ONLY or ONLY == 'F7a':
+    f7a_renders()                           # F7a: 39_F7a, 40_F7a_Feeds
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

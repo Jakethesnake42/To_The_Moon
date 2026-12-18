@@ -2717,7 +2717,7 @@ Broken. The pilot panel line: "Port thruster out: she pulls left."
 - **Sputter:** every **8-14 s** PLACEHOLDER (server's mission random stream) the engine cuts for **0.5 s**: the speed
   target drops about **20 m/s** for that moment and the felt push gives one `KickAllLoose` **toward the nose** (about
   **60 cm/s** PLACEHOLDER, under the Light hit's 90), then a smaller one aft (about **40**) when it catches. The cough
-  and bang sound, a black puff from the nozzle (seen on the TAIL camera), the cabin lights dip. Unbelted passengers get
+  and bang sound, a black puff from each pod nozzle (seen from outside and at the corners of the DOOR camera; TAIL looks forward and cannot see the nozzles [Claude, 18 Dec 2026]), the cabin lights dip. Unbelted passengers get
   the existing `Kick`.
 - **Past the red line:** with the lever above the cap, the sputters come every **4-7 s** and last **0.8 s**. Pushing a
   sick engine makes it worse, and gains nothing: the pilot's lesson.

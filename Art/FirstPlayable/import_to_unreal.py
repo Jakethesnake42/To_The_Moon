@@ -18,6 +18,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6d
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Pillbox
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Docking
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F7a
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -248,6 +249,17 @@ SETS = {
     # and station, the approach gate. The panel's screen slot is named M_HullCamScreen (run F6d once before it).
     # F7 DOCK feed fix: the berth's lit target face (material slot 1 = MI_Palette_Lamp)
     'DockFeed': ['SM_Depot_Berth'],
+    # F7a damage changes flying (build_f7a.py): the 5 NOSE camera pod, the throttle red line, the ENGINE LIMIT and
+    # THRUSTER LEFT / RIGHT lamps, the soot puff for NS_EngineCough (all new assets: safe headless with the editor open)
+    'F7a': [
+        'SM_ShipExt_NoseCam', 'SM_FlightDeck_ThrottleRedLine', 'SM_FlightDeck_EngineLimitLamp_Off',
+        'SM_FlightDeck_EngineLimitLamp_On', 'SM_FlightDeck_ThrusterLamp_L_Off', 'SM_FlightDeck_ThrusterLamp_L_Amber',
+        'SM_FlightDeck_ThrusterLamp_L_Red', 'SM_FlightDeck_ThrusterLamp_R_Off', 'SM_FlightDeck_ThrusterLamp_R_Amber',
+        'SM_FlightDeck_ThrusterLamp_R_Red', 'SM_FX_Puff_Ink',
+    ],
+    # F7a: the nose cone with its new HullCam_Nose socket (geometry unchanged). In the editor only (it is loaded there);
+    # Tools/Tests/eva/f7a_nose_socket.py adds just the socket in place instead.
+    'F7aNose': ['SM_ShipExt_NoseCone'],
     'Docking': [
         'SM_DockStation_Panel', 'SM_DockStation_DialNeedle', 'SM_DockStation_Stick', 'SM_DockStation_Lever',
         'SM_DockStation_Tile_StandBy_Off', 'SM_DockStation_Tile_StandBy_On',
@@ -305,6 +317,9 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          'SM_DockStation_Tile_TugHasControl_On', 'SM_DockStation_Tile_OnCentre_On', 'SM_DockStation_Tile_TooFast_On',
          'SM_DockStation_Tile_WaveOff_On', 'SM_DockStation_Tile_BerthClosed_On', 'SM_DockStation_Strike_On',
          'SM_FlightDeck_DockStnLamp_On', 'SM_Depot_BerthLights_On', 'SM_Depot_WaveOffBeacon_On',
+         # F7a: the throttle red line and the lit cockpit lamps (their legends sit on non-glow cells, so they stay dark)
+         'SM_FlightDeck_ThrottleRedLine', 'SM_FlightDeck_EngineLimitLamp_On', 'SM_FlightDeck_ThrusterLamp_L_Amber',
+         'SM_FlightDeck_ThrusterLamp_L_Red', 'SM_FlightDeck_ThrusterLamp_R_Amber', 'SM_FlightDeck_ThrusterLamp_R_Red',
          # (the PR 25 CREW OUTSIDE lens, airlock lamps and chest box were cut in the ship layout cleanup; the DOORS & AIR
          # panel uses the F6a airlock lenses above)
          }

@@ -1986,6 +1986,58 @@ and the world light off, only the emissive cells, at 35 m offset and 8 m on cent
 Rendered headless with the `bpy` 5.2 module (EEVEE on Mesa llvmpipe) in the cloud session, so the sheets are a little
 noisier than the PC renders; the meshes and FBX are the same.
 
+## F7a: damage changes flying (milestone 4F, F7a; built 18 Dec 2026; the F7a set imported headless, the nose socket and NS_EngineCough not yet)
+
+Built by `build_f7a.py` (exec'd as section 17 of `build_first_playable.py`); spec `Docs/ShipFlightDamage_Plan.md` "F7a
+spec" (F7a.3-F7a.5, F7a.8), no separate brief (the F6d Hull-O-Vision art and the DOCKING STN tile are the style). Rebuild
+with `--only F7a` (also re-exports `SM_ShipExt_NoseCone` for its new socket; writes `Renders/39_F7a.png` + `_Gray` and
+`40_F7a_Feeds.png`: the NOSE feed ahead, and the DOOR and TAIL feeds during a cough). Import the new meshes with
+`import_to_unreal.py --set F7a` (headless is fine: all new assets).
+
+| Mesh | Tris | Notes |
+| --- | --- | --- |
+| `SM_ShipExt_NoseCam` | 632 | 5 NOSE camera: a chrome chin pod hung 15 cm under the nose cone's `HullCam_Nose` socket, the F6d three-barrel turret, NOSE stencils. Pivot = the mount on the belly, +X the view (level), +Z up. Sockets `Lens`, `Base`. One UCX box |
+| `SM_ShipExt_NoseCone` (socket only) | 2,741 | new socket `HullCam_Nose` at HF (2490, 0, 9.0), level, +X ahead; geometry unchanged |
+| `SM_FlightDeck_ThrottleRedLine` | 24 | two lit `HazardRed_Glow` strips across the quadrant's chrome top plates (slot left open). Pivot = the quadrant top's arc centre, quadrant (0, 0, -21) cm; the strips sit at lever 0.5 |
+| `SM_FlightDeck_EngineLimitLamp_Off/_On` | 139 | ENGINE / LIMIT tile 10 x 4.5, bar mark; On = `ShuttleOrange_Glow` (caution), steady |
+| `SM_FlightDeck_ThrusterLamp_L_Off/_Amber/_Red`, `_R_...` | 173 / 192 | THRUSTER / LEFT and RIGHT tiles, arrowhead to the pod's side; Amber = Dented (`ShuttleOrange_Glow`), Red = Broken (`HazardRed_Glow`), steady |
+| `SM_FX_Puff_Ink` | 20 | the black sibling of `SM_FX_Puff` for `NS_EngineCough` |
+
+**The NOSE pod.** Checked in the build (`F7A NOSEVIEW`): from the lens, the nose tip covers 1.6 % of the 70 deg frame (a
+sliver at the top centre; 8.6 % with a 12 cm drop, 10.7 % 30 cm further aft). `F7A_NC_X` / `F7A_NC_DROP` move it.
+
+**The lamps** sit on the hood face between the course ball and the radar (the deck frame's y 0.23-0.40), where the
+pilot already looks while flying: ENGINE LIMIT above, THRUSTER LEFT and RIGHT side by side under it (left on the pilot's
+left). Console-local placements (UE cm, `rzx(z, x)` as `Tools/Tests/eva/layout_place.py`):
+- ENGINE LIMIT: `TF((-3.9, -29.0, 94.5), rzx((-0.9806, 0, 0.1961), (0.1961, 0, 0.9806)))`
+- THRUSTER LEFT: `TF((-5.2, -34.7, 88.0), rzx((-0.9806, 0, 0.1961), (0.1961, 0, 0.9806)))`
+- THRUSTER RIGHT: `TF((-5.2, -23.3, 88.0), rzx((-0.9806, 0, 0.1961), (0.1961, 0, 0.9806)))`
+
+Gaps (`F7A LAMPCLEAR`): 3.3 cm to the course ball housing and the radar bezel, 1.5-2.3 cm between tiles. Legends and
+marks are 1 mm proud (0.2 mm z-fought in the first renders; Docs/Gotchas.md).
+
+**The red line.** Attach to the throttle quadrant at (0, 0, -21) cm and pitch it with the lever's own formula,
+`Lerp(30, -30, f)`, for the cap's lever fraction f (105 / 200 = 0.525 -> -1.5 deg). The quadrant's printed scale (IDLE to
+FULL along the arc) agrees within 2.2 deg everywhere. Hide it when the cap is off.
+
+**NS_EngineCough** (Niagara, built in the editor like every other `NS_`: `python Tools/Tests/mcp_call.py script
+Tools/Tests/fx/f7a_fx_build.py`, then save). It goes in `/Game/Art/FirstPlayable/FX`. One shot at each engine pod's
+`Exhaust` socket (`SM_ThrusterPod_Tip`, +X aft out of the nozzle), local space:
+- an orange flash;
+- 9 Ink soot puffs blown aft (150-320 cm/s, drag 2.5, swell to 2.4 then shrink, about 1.1 s);
+- 2 slate puffs that linger 1.5 s;
+- 4 action lines.
+
+`User.Size` (default 1, about 1.4 for a long sputter) scales it.
+
+**Seen on which camera.** The TAIL camera looks forward along the crown from the fin top, so the pod nozzles are behind
+it. The DOOR camera catches the two coughs at its bottom corners (`40_F7a_Feeds.png`).
+
+**Sounds** (`Tools/Audio/synth_sfx.py`, imported headless by `Tools/Audio/import_sfx.py`):
+- `SFX_EngineCough`: 2D, volume 0.8;
+- `SFX_EngineCatch`: 2D, volume 0.6;
+- `SFX_ThrusterRelight`: `ATT_SFX_Large` at the pod, volume 0.9.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
