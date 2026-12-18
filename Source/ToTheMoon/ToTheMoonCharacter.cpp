@@ -231,6 +231,8 @@ void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		if (ThrowAction)
 		{
 			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoThrow);
+			// F6b: outside, the release ends the charge (a tap lets go gently, a hold throws)
+			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoThrowEnd);
 		}
 
 		// EVA Brace (Left Ctrl) and Reel (R): runtime actions until IA_Brace / IA_Reel are set on the Blueprint
@@ -377,10 +379,34 @@ void AToTheMoonCharacter::DoThrow()
 		return;
 	}
 
+	// Inside this throws at once; outside, with something in hand, it starts the charge that the release ends
 	if (Grabber)
 	{
-		Grabber->RequestThrow();
+		Grabber->BeginThrowCharge();
+		LocalThrowChargeStart = Grabber->IsChargingThrow() && GetWorld() ? GetWorld()->GetTimeSeconds() : -1.0;
 	}
+}
+
+void AToTheMoonCharacter::DoThrowEnd()
+{
+	LocalThrowChargeStart = -1.0;
+	if (Grabber)
+	{
+		Grabber->EndThrowCharge();
+	}
+}
+
+float AToTheMoonCharacter::GetThrowCharge01() const
+{
+	const UWorld* World = GetWorld();
+	if (!Grabber || !World || !Grabber->IsChargingThrow() || LocalThrowChargeStart < 0.0)
+	{
+		return -1.0f;
+	}
+	// The grabber's own timing: a tap up to OutsideThrowTapSeconds, full at OutsideThrowFullChargeSeconds
+	const float Held = static_cast<float>(World->GetTimeSeconds() - LocalThrowChargeStart);
+	const float Span = FMath::Max(0.01f, Grabber->OutsideThrowFullChargeSeconds - Grabber->OutsideThrowTapSeconds);
+	return FMath::Clamp((Held - Grabber->OutsideThrowTapSeconds) / Span, 0.0f, 1.0f);
 }
 
 bool AToTheMoonCharacter::CanJumpInternal_Implementation() const

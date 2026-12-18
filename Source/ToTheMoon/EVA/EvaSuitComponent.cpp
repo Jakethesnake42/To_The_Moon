@@ -486,10 +486,20 @@ void UEvaSuitComponent::AppendLetGoHint(const APawn* Pawn, FString& InOutLine)
 {
 	const AToTheMoonCharacter* Character = Cast<AToTheMoonCharacter>(Pawn);
 	const UGrabberComponent* Grabber = Character ? Character->GetGrabber() : nullptr;
-	if (Grabber && Grabber->IsHolding())
+	if (!Grabber || !Grabber->IsHolding())
 	{
-		InOutLine += FString::Printf(TEXT("  |  [%s] let go"), *Character->GetThrowKeyLabel().ToString());
+		return;
 	}
+	// Charging (the Throw key held): a 5-cell meter, "THROW ###--"; empty while it is still a tap (a gentle let-go)
+	const float Charge = Character->GetThrowCharge01();
+	if (Charge >= 0.0f)
+	{
+		constexpr int32 EvaSuitThrowCells = 5;
+		const int32 Filled = FMath::Clamp(FMath::CeilToInt(Charge * EvaSuitThrowCells), 0, EvaSuitThrowCells);
+		InOutLine += TEXT("  |  THROW ") + FString::ChrN(Filled, TEXT('#')) + FString::ChrN(EvaSuitThrowCells - Filled, TEXT('-'));
+		return;
+	}
+	InOutLine += FString::Printf(TEXT("  |  [%s] let go / hold to throw"), *Character->GetThrowKeyLabel().ToString());
 }
 
 bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, bool& bOutDanger)
@@ -566,8 +576,10 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		{
 			OutLine += TEXT("  |  ") + JobText;
 		}
-		// Something in your hands outside: Grab grips a rail and keeps it, so say which key lets go (once per line)
-		if (bOutside && !JobText.Contains(TEXT("[")))
+		// Something in your hands outside: Grab grips a rail and keeps it, so say which key lets go (once per line; the
+		// THROW meter while the key is held)
+		const AToTheMoonCharacter* TTMCharacter = Cast<AToTheMoonCharacter>(Pawn);
+		if (bOutside && (!JobText.Contains(TEXT("[")) || (TTMCharacter && TTMCharacter->GetThrowCharge01() >= 0.0f)))
 		{
 			AppendLetGoHint(Pawn, OutLine);
 		}
