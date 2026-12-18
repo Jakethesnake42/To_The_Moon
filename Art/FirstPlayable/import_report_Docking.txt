@@ -1,0 +1,33 @@
+SM_Depot_ApproachGate: size 100 x 1636 x 1813 cm, slots 1 (MI_Palette), collision prims 0
+SM_Depot_Berth: size 347 x 650 x 723 cm, slots 1 (MI_Palette), collision prims 0, sockets ['CollarFace @(-13.5, -0.0, 116.0) rot(P 0, Y 0, R -0) scale 1->1', 'Latch_L @(-25.5, -110.5, 120.0) rot(P 0, Y -0, R -90) scale 1->1', 'Latch_R @(-25.5, 110.5, 120.0) rot(P -0, Y 0, R 90) scale 1->1', 'Lights @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Standoff @(-122.0, -0.0, 342.0) rot(P 0, Y 0, R -0) scale 1->1', 'Target @(-171.7, -0.0, 342.0) rot(P 0, Y 0, R -0) scale 1->1', 'WaveOff_L @(-190.0, -300.0, 543.0) rot(P 0, Y 0, R -0) scale 1->1', 'WaveOff_R @(-190.0, 300.0, 543.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Depot_BerthLights_Off: size 9 x 612 x 417 cm, slots 1 (MI_Palette), collision prims 0
+SM_Depot_BerthLights_On: size 9 x 612 x 417 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Depot_Latch: size 37 x 9 x 16 cm, slots 1 (MI_Palette), collision prims 0
+SM_Depot_Station: size 2198 x 2261 x 2480 cm, slots 1 (MI_Palette), collision prims 0
+SM_Depot_WaveOffBeacon_Off: size 8 x 29 x 51 cm, slots 1 (MI_Palette), collision prims 0
+SM_Depot_WaveOffBeacon_On: size 8 x 29 x 51 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_DockStation_DialNeedle: size 6 x 2 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Lever: size 3 x 9 x 13 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Panel: size 24 x 72 x 124 cm, slots 2 (MI_Palette), collision prims 1, sockets ['Beeper @(4.0, -20.0, 115.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lever @(14.0, -16.5, 97.0) rot(P 0, Y 0, R -0) scale 1->1', 'Needle_Closing @(5.8, -27.8, 159.5) rot(P 90, Y -180, R 0) scale 1->1', 'Needle_Range @(5.8, 27.8, 159.5) rot(P 90, Y -180, R 0) scale 1->1', 'Operator @(62.0, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1', 'OperatorEye @(62.0, -0.0, 164.0) rot(P -14, Y 180, R 0) scale 1->1', 'Screen @(19.2, -0.0, 159.7) rot(P 0, Y 0, R -0) scale 1->1', 'Stick @(13.0, 16.5, 102.6) rot(P 0, Y 0, R -0) scale 1->1', 'Strike_1 @(3.6, 17.0, 115.0) rot(P 90, Y -180, R 0) scale 1->1', 'Strike_2 @(3.6, 12.0, 115.0) rot(P 90, Y -180, R 0) scale 1->1', 'Strike_3 @(3.6, 7.0, 115.0) rot(P 90, Y -180, R 0) scale 1->1', 'Tile_AutoHasControl @(3.7, -7.3, 128.5) rot(P 90, Y -180, R 0) scale 1->1', 'Tile_BerthClosed @(3.7, -21.8, 122.0) rot(P 90, Y -180, R 0) scale 1->1', 'Tile_OnCentre @(3.7, 21.7, 122.0) rot(P 90, Y -180, R 0) scale 1->1', 'Tile_StandBy @(3.7, 21.7, 128.5) rot(P 90, Y -180, R 0) scale 1->1', 'Tile_TooFast @(3.7, 7.2, 122.0) rot(P 90, Y -180, R 0) scale 1->1', 'Tile_TugHasControl @(3.7, -21.8, 128.5) rot(P 90, Y -180, R 0) scale 1->1', 'Tile_WaveOff @(3.7, -7.3, 122.0) rot(P 90, Y -180, R 0) scale 1->1', 'Tile_YouHaveControl @(3.7, 7.2, 128.5) rot(P 90, Y -180, R 0) scale 1->1']
+SM_DockStation_Stick: size 4 x 4 x 13 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Strike_Off: size 3 x 3 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Strike_On: size 3 x 3 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_DockStation_Tile_AutoHasControl_Off: size 6 x 13 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Tile_AutoHasControl_On: size 6 x 13 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_DockStation_Tile_BerthClosed_Off: size 6 x 13 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Tile_BerthClosed_On: size 6 x 13 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_DockStation_Tile_OnCentre_Off: size 6 x 13 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Tile_OnCentre_On: size 6 x 13 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_DockStation_Tile_StandBy_Off: size 6 x 13 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Tile_StandBy_On: size 6 x 13 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_DockStation_Tile_TooFast_Off: size 6 x 13 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Tile_TooFast_On: size 6 x 13 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_DockStation_Tile_TugHasControl_Off: size 6 x 13 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Tile_TugHasControl_On: size 6 x 13 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_DockStation_Tile_WaveOff_Off: size 6 x 13 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Tile_WaveOff_On: size 6 x 13 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_DockStation_Tile_YouHaveControl_Off: size 6 x 13 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_DockStation_Tile_YouHaveControl_On: size 6 x 13 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_DockStnLamp_Off: size 5 x 10 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_DockStnLamp_On: size 5 x 10 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_ShipExt_DockCam: size 22 x 18 x 15 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Lens @(19.5, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']

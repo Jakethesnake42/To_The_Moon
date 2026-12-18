@@ -77,6 +77,7 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - Fixed (9f670e1): the tug pickup now searches for a clear spot near PF_CrewQuarters ("crew quarters spot N cm from the point"). In Lvl_PassengerRun, with the centre and both 75 cm spots taken, the next pickup landed 200 cm away in the aisle, clear of the seats. (editor-operator, 18 Dec)
 - Fixed (9f670e1): the 150 spacewalk report is keyed on the player's net id ([id:...] in EvaAdriftStatus), so it survives a rejoin ("adrift again: spacewalk report already filed this mission"); MissionStart clears it. `EvaTugNow now` collects EVERY adrift crew member, the one being towed included: to send the tug for one person, use `EvaBeacon 1` from that person's machine. (editor-operator, 18 Dec)
 
+- Unsaved scratch level for looking at meshes: `EditorLoadingAndSavingUtils.new_blank_map(False)` (only when no map is dirty). To leave it, call `new_blank_map(False)` again: it drops the dirty `/Temp/Untitled_N` with no Save dialog, and then `load_level` of the real map is clean. A `load_level` straight from a dirty untitled level may pop the Save Content dialog. A blank level has no sky: add a DirectionalLight and a SkyLight with `real_time_capture` off (on, it prints a red warning over every capture). (editor-operator)
 
 ## Builds
 - Unity builds merge .cpp files: give file-local helpers and anonymous-namespace constants unique names.
