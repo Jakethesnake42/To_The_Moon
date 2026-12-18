@@ -2794,3 +2794,31 @@ None blocking. To react to in play:
 2. Is the NOSE camera too much help when the glass is blind, or not enough?
 3. Should leaving the engine broken make a crew late on its own (a sharper reason to fix it), instead of only using up
    the slack?
+
+## Playtest checklist F7 docking (reviewer-qa, 18 Dec 2026, reading only, branch claude/f7-docking at 8211afb)
+**Solo (host, one person does pilot and docker in turn):**
+- [ ] Fly to Arrival by hand. Approach: the gate distance shows on the pilot panel. Cross the gate under 15 m/s: no brake kick. Cross it too fast: AUTO brakes hard (things slide toward the nose), no fee. Never reach it: AUTO takes the rest after 60 s.
+- [ ] Turnaround PA plays, the yoke goes dead and centres. Walk to the docking station: the controls come alive after the turnaround, "YOU HAVE CONTROL" and a chime.
+- [ ] Back in clean (under 0.6 m/s, within 0.6 m): latch, clunk, depot swap about 1 s later, unload about 4 s after the latch. The results line reads "Docked by <you>: x m/s, y m off".
+- [ ] Back in hard or off centre: a bump, bounce back, control returns when the lever is at HOLD. The collar line says scuffed.
+- [ ] Do not man the station: "AUTO in 15 s", then AUTO backs her in. AUTO rolls clean, firm (bump, "Docked! Firmly.") or miss (wave-off, go around, WAVE-OFF lamp, strike 1 of 3).
+- [ ] `DockAuto miss` three times (or let AUTO miss three times): BERTH CLOSED, the depot PA, Payout after 6 s with BERTH REFUSED, SEE ME, no contract pay, fares refunded, bags and passengers billed once each, crates undelivered.
+- [ ] Use the 90 s manual limit: do not dock in time, AUTO takes over; step away and back to take it back.
+- [ ] Debug: `DockStatus`, `DockAuto clean|bump|miss|seed N`, `DockRefuse`, `DockBump`, `DockOffset`, `DockGate`.
+**Two players:**
+- [ ] Pilot in the cockpit, client at the station: the client's stick and lever move the ship, the pilot sees the same range and closing speed on the panel and the DOCK picture on the cockpit monitor (AUTO channel), and the pilot's yoke does nothing.
+- [ ] Client walks away from the station mid back-in: "holding", AUTO in 15 s. Walks back before then: control returns, no jump in speed (the lever starts at the current closing speed).
+- [ ] Host takes the station mid AUTO attempt or mid go-around: the take-over is immediate and AUTO's roll is dropped.
+- [ ] Client at the station during AUTO's third wave-off: the berth closes anyway (a known 6 s window; see the review notes).
+**Lag (`Net PktLag=100 PktLoss=2`):**
+- [ ] Back in under lag with 2 percent loss: the ship still answers the stick, lost packets only make it feel soft (input older than 0.5 s counts as hands off). Latch happens once; the results line and fees match on both machines.
+- [ ] The needles and the lamps agree between the two screens within about a second; the late-joining client sees the right phase and strike count.
+**Try to break it:**
+- [ ] Operator disconnects mid back-in: AUTO in 15 s, no frozen ship. Operator disconnects during the 6 s refusal.
+- [ ] Mission restart (MissionJump or a new run) in the middle of a back-in or a go-around: nothing stays latched or refused, strikes are 0, the next Arrival starts clean (check that a re-entered Arrival does not skip to "latched").
+- [ ] Hull at 0 (TOWED) before or during the back-in: the tug docks it, never a refusal, TOWED stamp on the results.
+- [ ] Two people press the station seat at once; a third presses the cockpit monitor knob during the back-in.
+- [ ] Hold the lever at full IN into the collar: bump, not a latch; the lever must go back to HOLD before it counts again.
+- [ ] Late fee: take two go-arounds with a tight schedule: the late fee appears once, never twice, and not at all if already paid by the timer.
+- [ ] Leave the back-in idle for 10 minutes (stuck nav): the safety net docks her, no refusal during the unload afterwards.
+- [ ] Packaged build: the four dock sounds are optional; with them missing nothing errors.
