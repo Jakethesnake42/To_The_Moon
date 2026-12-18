@@ -46,6 +46,14 @@ Milestones and what's next. The main session keeps this current with Jake.
      a cabin float movement mode, minimum spec in its section 7). Stages A1-A5 in `Docs/CrewAnimation_Plan.md`; A1 (seats)
      first, A2-A3 after F6, A4 with the gravity flicker event, A5 with the alien crew mesh.
 
+7. **UI pass: the manifest clipboard and a stylized HUD (Jake, 18 Dec 2026)** — planned, not started. Press M to lift
+   a Gopher Spacelines clipboard whose typed manifest updates live (pencil ticks, DAMAGED stamps, struck names); every
+   other on-screen line keeps its place but gets a 60s airline look (boarding-pass Next step, Gibby TV caption,
+   teletype notices, Dymo label strips, a walnut pilot placard). Fonts chosen (Righteous, Nunito, Courier Prime,
+   Kalam; SIL OFL, `Art/UI/Fonts/`). Spec, mockups and stages U1-U4 in `Docs/UI_Plan.md`. **For the build thread to
+   pick up after the current editor work** (passenger runs and the pilotable ship); U1 (fonts) is small and can go
+   first whenever the editor is free.
+
 Mission phases for milestones 3-5 (boarding, checks, stowaways, services, unload, refuel hose, side gigs) are staged in `Docs/MissionFlow_Plan.md` (Build stages).
 
 ## Decisions (Jake, 15 Dec 2026)

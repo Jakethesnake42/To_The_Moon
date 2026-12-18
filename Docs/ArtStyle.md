@@ -625,14 +625,18 @@ monitor on the cabin wall beside the airlock CYCLE panel. **Art calls [art-direc
    every model starts the same way.
 8. **Naming and folders:** `Art/<Area>/<AssetType>_<Name>`, plus the `SM_`, `M_`, `MI_`, `T_` prefixes.
 9. **UI kit:** one font family (a rounded sans for UI, a bold display face for headers), one corner radius, one
-   icon stroke width. Icons use the same shape language.
+   icon stroke width. Icons use the same shape language. **Chosen [Claude, 18 Dec 2026]:** Righteous (display) and
+   Nunito (UI); Courier Prime (typed forms, teletype notices) and Kalam (pencil notes) only on paper things such as
+   the manifest clipboard. All SIL OFL, in `Art/UI/Fonts/`. The HUD's shapes (boarding-pass ticket, TV caption,
+   teletype tape, Dymo tape, walnut placard) and the M clipboard: `Docs/UI_Plan.md`, kit sheet
+   `Docs/Art/UI_Kit_Sheet.png`.
 10. **Owner.** The `art-director` agent owns this doc and reviews new art against it.
 
 ## Open questions for Jake
 
-1. **Fonts for the UI kit and signage.** Signs use Blender's built-in font and in-game text the engine default as
-   placeholders. Pick one rounded sans (UI) and one bold display face (headers, signs), both with a license that
-   allows shipping (for example an SIL Open Font License font).
+1. **Fonts for the UI kit and signage.** *Answered with a default [Claude, 18 Dec 2026], change any:* Righteous for
+   headers and signs, Nunito for the UI, both SIL OFL (`Docs/UI_Plan.md` section 3). Signs keep Blender's built-in
+   font until a sign pass swaps in Righteous.
 2. **Gibby's final design.** Needed before any real poster, badge or statue; until then the "G" badge placeholder.
 3. **Passenger clothing colours.** ArtStyle asks for "muted versions of the palette" but has no muted swatches.
    Placeholders use Regolith, Sunset Haze, Panel Slate, Walnut Veneer and Station Panel. Add a small muted passenger

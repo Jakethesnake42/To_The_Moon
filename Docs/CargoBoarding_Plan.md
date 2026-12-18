@@ -97,7 +97,8 @@ physics-netcode. Update (Dec 2026): straps moved to stage 3, `Docs/PreflightChec
   - Frozen: `Manifest (closed) 3/4 aboard | Forfeit: C-04 Heavy`
   - Console `ManifestStatus` prints the full list: id, type, aboard or not, forfeited or not.
   - Later (art task, not stage 2): the dock clock flip digits show the Boarding time left, and a chalkboard or
-    clipboard by the hold door shows the tally.
+    clipboard by the hold door shows the tally. *The tally is now the M clipboard every crew member carries
+    (`Docs/UI_Plan.md`, 18 Dec 2026); the dock clock digits stay.*
 
 ### 3. Boarding phase rules
 

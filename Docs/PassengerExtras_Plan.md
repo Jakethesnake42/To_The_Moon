@@ -485,6 +485,10 @@ there are tickets.
   overboard, the hook board gets a spare at the next MissionStart (no fee: cheap stationery).
 - **Clipboard:** held, it shows a card in the lower half of the screen of whoever holds it: the four names, their seats
   and a tick for each verified passenger; at the bottom, **MANIFEST 4**.
+  **Superseded [Claude, 18 Dec 2026]:** every crew member now has their own manifest clipboard on M
+  (`Docs/UI_Plan.md`), which lists the names, seats, belts, moods and a punched hole for each verified passenger, with
+  **MANIFEST 4** in its footer. The hook board keeps the punch and the ticket book; no clipboard prop or held card is
+  built. The stowaway clue is unchanged (the M clipboard never lists a stowaway).
 - **The souls counter [Claude, 18 Dec 2026]:** stage 13's repeater over the inner door reads, in flight,
   `SOULS ABOARD 5`: every passenger **and stowaway** inside the ship (not crew). It is the clue: the clipboard says 4. If
   stage 13 is not in yet, stage 8 places the plate itself.
