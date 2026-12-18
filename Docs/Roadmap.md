@@ -23,8 +23,9 @@ Milestones and what's next. The main session keeps this current with Jake.
    `Docs/RewardLoop_Plan.md` (18 Dec 2026), numbers in `Data/Milestone5_Rewards.csv` and `Data/Catalogue.csv`. Asteroid avoidance (old stage 15) and
    EVA (old stage 16) moved into milestone 4F. **First ship upgrade planned: the roof pillbox asteroid blaster** (Jake,
    17 Dec 2026; a glass dome on the roof, E to snap in, shoot rocks in the field), stages P1-P3 in
-   `Docs/ShipLayout_Plan.md` section 11. Its roof mount is built (capped) in the 4F layout pass. In the shop: 7,500
-   credits, unlocked after 3 runs through an asteroid field (`Docs/RewardLoop_Plan.md` section 6).
+   `Docs/Pillbox_Plan.md` (full spec and art, 18 Dec 2026; the short version is `Docs/ShipLayout_Plan.md` section 11).
+   Its roof mount is built (capped) in the 4F layout pass. In the shop: 7,500 credits, unlocked after 3 runs through an
+   asteroid field (`Docs/RewardLoop_Plan.md` section 6).
 
 Mission phases for milestones 3-5 (boarding, checks, stowaways, services, unload, refuel hose, side gigs) are staged in `Docs/MissionFlow_Plan.md` (Build stages).
 

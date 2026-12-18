@@ -1688,6 +1688,24 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
 4. Colour and grey shots for art-director: the four views of render 32 in game, the hold from the rear door, the cabin
    from bulkhead A.
 
+## Pillbox: the roof Rock-Buster turret (milestone 5, P1-P2; built 18 Dec 2026; not yet imported)
+
+Built by `build_pillbox.py` (exec'd as section 14 of `build_first_playable.py`); spec `Docs/Pillbox_Plan.md`, brief
+`Docs/Art/Pillbox_Brief.md` (asset table, pivots, sockets, placement). Rebuild and render only this set with
+`--only Pillbox` (writes `Renders/34_Pillbox.png` and `_Gray`); import with `import_to_unreal.py --set Pillbox`.
+
+| Mesh | Tris | Notes |
+| --- | --- | --- |
+| `SM_Pillbox_Collar` | 1,313 | HF (1500, 0, 370); replaces `SM_ShipExt_PillboxCap` and `SM_Cabin_CeilingHatch` when owned |
+| `SM_Pillbox_Bubble` | 4,135 | yaws on the collar's `Bubble` socket; glass on slot 1 (`M_Windshield_Glass`) |
+| `SM_Pillbox_Barrel` | 1,016 | twice, at `Barrel_L` / `Barrel_R`; pitches about Y |
+| `SM_Pillbox_HeatNeedle`, `_Lamp_Safe_Off/_On`, `_Lamp_Hot_Off/_On` | 18-40 | the grip box; lit ones on `MI_Palette_Lamp` |
+| `SM_Pillbox_RopeLadder_Rolled` / `_Down` | 593 / 1,348 | the collar's `LadderTop`; no collision |
+| `SM_Pillbox_Bolt` | 404 | Starlight glow zap ring, cosmetic |
+
+Rendered headless with the `bpy` 5.3 module (EEVEE on Mesa llvmpipe, 16 samples) in the cloud session, so the sheet is
+a little noisier than the PC renders; the meshes and FBX are the same.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

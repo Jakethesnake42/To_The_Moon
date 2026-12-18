@@ -75,6 +75,8 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - `APassengerAIController` calls `UNavigationSystemV1`: the Editor target needs `"NavigationSystem"` in `ToTheMoon.Build.cs` (AIModule does not bring it in; DebugGame links anyway). Added 16 Dec 2026 after LNK2019. (editor-operator)
 - Header changes need a full Editor build with the editor closed; Live Coding only for .cpp function bodies.
 
+- Running the Blender art build in the cloud container (no Blender, no GPU): `pip install bpy` (the module matches the system Python), `git lfs pull --include "Docs/Art/*.png,Art/FirstPlayable/Textures/*"` (the build reads LFS PNGs; pointer files crash it), and `apt-get install libegl1 libegl-mesa0 libgl1-mesa-dri` for EEVEE on llvmpipe. Run it through a wrapper that sets `sys.argv = ['blender', '--', out, ...]`. llvmpipe renders an 800x450 tile in about 7 min at the default 64 samples; set `scene.eevee.taa_render_samples` to 16 first.
+
 ## Code
 - UI built in C++ with no widget asset (`URunResultsWidget`): build the tree in `RebuildWidget()` when `WidgetTree->RootWidget` is null (a native class gets an empty `WidgetTree` from `Initialize`), then call `Super::RebuildWidget()`. Inside a `UUserWidget` subclass, locals or parameters named `Slot` or `Padding` shadow `UWidget::Slot` / `UUserWidget::Padding` and fail the build (C4458 is an error); use `CellSlot`, `RowPadding`. Fonts from `FCoreStyle::GetDefaultFontStyle` need `SlateCore` in Build.cs (UMG keeps it private). (gameplay-coder)
 - `UMETA(DisplayName=...)` is editor-only metadata: in game builds `UEnum::GetDisplayNameText*` falls back to the raw name. For player-facing enum text write a switch (see `UMissionDirectorComponent::GetPhaseDisplayName`). (gameplay-coder)

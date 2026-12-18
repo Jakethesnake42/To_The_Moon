@@ -4420,6 +4420,10 @@ eva_meshes()
 SHIP_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_ship.py')
 exec(compile(open(SHIP_PY, encoding='utf-8').read(), SHIP_PY, 'exec'))
 ship_meshes()
+# ================================================================ 14. PILLBOX (P1-P2): Art/FirstPlayable/build_pillbox.py
+PILLBOX_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_pillbox.py')
+exec(compile(open(PILLBOX_PY, encoding='utf-8').read(), PILLBOX_PY, 'exec'))
+pillbox_meshes()
 
 SECTION = 'Kit'
 
@@ -4435,6 +4439,7 @@ for p in _gme.polygons:
 _gme.color_attributes.active_color = _ca
 eva_post_build()                                # EVA glass glints, the PilotEye check on the nose, bounding radii
 ship_post_build()                               # ship layout: tris against the brief, board, console, side pane, reticle
+pillbox_post_build()                            # pillbox: tris against the brief, the gunner's sight lines
 
 # ================================================================ preview layouts
 
@@ -5588,6 +5593,7 @@ for o, m_ in zip(IR_XHAIR, (MAT_CARDS['HullCream'], MAT_SIL)):
 
 eva_previews()                                  # EVA previews in their own collection (render-hidden)
 ship_previews()                                 # ship layout previews (render-hidden) and the LAYOUT rail / eye checks
+pillbox_previews()                              # pillbox on the ship layout preview (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6167,6 +6173,8 @@ if not ONLY or ONLY == 'EVAJobs':
     evj_renders()                           # F6b: 23_EVA_Tools, 24_EVA_JobDecals
 if not ONLY or ONLY == 'ShipLayout':
     ship_renders()                          # ship layout: 30_ShipExterior, 31_ShipInterior, 32_SeatEyes, 33_ShipZones
+if not ONLY or ONLY == 'Pillbox':
+    pillbox_renders()                       # pillbox: 34_Pillbox
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue
