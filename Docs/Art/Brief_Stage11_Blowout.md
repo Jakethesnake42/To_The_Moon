@@ -51,7 +51,7 @@ bulkhead A (12 m).
 | --- | --- | --- |
 | Housing | A rounded box 72 W x 28 H x 8 deep, corner r 5, bevel 1; a 1.5 `ChromeTrim` lip round the front; four chrome screw heads | `PanelSlate`, `ChromeTrim` |
 | Face (sibling pair, 0.5 proud of the housing front) | An inset 66 x 22: at the left a rounded triangle lens, side 16, pointing up, with an Ink **"!"** 3 mm proud; at the right the legend **SEAL** / **WARNING** (two lines, cap 6.5, condensed 0.8 allowed) | `_Off`: lens `Ink`, legend face `Ink`, letters `PanelSlate` (readable up close when dark). `_On`: lens and legend face `HazardRed_Glow` on `MI_Palette_Sign` (it carries text), letters and "!" `Ink` |
-| Card (part of the housing mesh) | A taped `HullCream` card 30 x 9 to the right of the housing, two `Regolith` tape tabs: **IF FLASHING, HOLD ON** / **(TO ANYTHING BOLTED DOWN)** (Ink, cap 2.4 / 1.4) | as stated |
+| Card (part of the housing mesh) | A taped `HullCream` card 48 x 14 to the right of the housing, two `Regolith` tape tabs: **IF FLASHING, HOLD ON** / **(TO ANYTHING BOLTED DOWN)** (Ink, cap 4.5 / 2.4; Review 1) | as stated |
 
 **Sockets:** `Face` (the face pivot, +X out), `Hiss_L`, `Hiss_R` are NOT on this mesh (see 7).
 **Collision:** none (above head height). **Tris:** housing 500 (with the card), each face 400.
@@ -164,7 +164,7 @@ Z 264.
 | Part | Build (cm; pivot = the ring's centre, +Z along the ring's axis, +X "up" when it hangs on the hook) | Swatch |
 | --- | --- | --- |
 | Tube | A torus, outer r 35 (the plan's 70 cm), tube r 9, 24 x 8 segments, smooth (manufactured) | `HiVisYellow` |
-| Wraps | Four bands 6 wide wrapping the tube at 45, 135, 225, 315 degrees | `PanelSlate` |
+| Wraps | Four bands 6 wide wrapping the tube at 0, 90, 180, 270 degrees (Review 1) | `PanelSlate` |
 | Grab line | Four rope swags round the outside, between the wraps, r 1.5, 6 sides, sagging 5 | `HullCream` |
 
 **Why yellow:** it is a tool you grab and throw (Hi-Vis = grab, use). The float ring the floaters wear is Shuttle Orange
@@ -187,7 +187,8 @@ one reel language on the ship). New:
   `HullCream` and `PanelSlate` (the rope). 300 tris. Spins one turn per 107 cm of rope.
 - **`SM_LifeRing_ReelPlate`:** at the number plate's seat: **RING** (Ink on `HullCream`, cap 4). 40 tris.
 - The lever is placed fixed at FREE (the rope pays out freely on a throw; the reel only reels in). No code.
-- The dial's needle uses the built formula with **1,500 cm** of rope: `angle = 135 - 270 x (1 - rope out / 1,500)`.
+- The dial's needle uses the built tether reel's code formula with **1,500 cm** of rope (Review 1, the reel needle):
+  `yaw = -135 + 270 x (1 - rope out / 1,500)`.
 **Placement:** the mount on the wall between rib 200 and the bay 300 porthole, reel centre HF (232, +200, 95), world
 **(200, -632, 130)**, axle out of the wall (world -X). The reel's flanges (r 22) clear the rib's grab handle (rib X
 196-204) and the porthole ring (from X 260) by about 6 cm each side.
@@ -228,7 +229,7 @@ A kid's swim ring at the waist, deflating in four steps over the 45 s. Sibling m
 
 | Mesh | Shown (seconds left of 45) | Build (cm) |
 | --- | --- | --- |
-| `_Full` | 45 to 30 | Torus outer r 38, tube r 13 (inner r 25), 24 x 8, round and plump |
+| `_Full` | 45 to 30 | Torus inner r 25, tube r 13 (outer r 51, 102 across; Review 1), 24 x 8, round and plump |
 | `_Half` | 30 to 15 | Tube r 10, the front sagging 4 down, two soft dents |
 | `_Low` | 15 to 5 | Tube r 7, a fold at the front, the back riding up 3 |
 | `_Flat` | 5 to 0, and the 10 s tug wait | Tube flattened to 14 x 3, hanging like a limp skirt, the front 15 down |
@@ -279,7 +280,7 @@ bubble cabin, the butterfly net on a telescopic arm, one `Starlight_Glow` dome l
 **Recommendation (producer's call):** build it with stage 11. A floating passenger is outside for up to 55 s with the
 pilot watching on the aft hull camera and the crew at the portholes; the net swing is the punchline of the whole event.
 Without it the person just vanishes. Stage 11 adds one thing: the net hoop (r 80) swings round a floater with their
-float ring on (76 across): the floater hides at the swing (as for crew), so no fit check is needed.
+float ring on (102 across): the floater hides at the swing (as for crew), so no fit check is needed.
 `SFX_TugScoop.wav` (EVA_Brief, F6c, Should) also not built: build it with the mesh.
 
 ## 7. FX (reuse first)
@@ -377,3 +378,73 @@ All on `MI_Palette` unless stated; roughness by cell (chrome 0.2, Ink and cream 
    luggage rack; cabin handles on ribs 1,400 and 1,600 and the aft wall, movable 60 cm to match a seat row.
 7. Safety kit carries no gags; the jokes are on stencils, cards, the float and the tug.
 8. The tug mesh is recommended for stage 11 (producer's call, not Jake's).
+
+## Review 1: renders 42 (art-director, 18 Dec 2026)
+
+Sheet `Art/FirstPlayable/Renders/42_Blowout.png` (+ `_Gray`), 11 tiles; deviations as listed in the README's Blowout
+section. Grey in space: float orange 181, cream band 254, space 24 (targets 140+ against 40 or less: met).
+
+**Verdict: pass with four small mesh fixes (pipeline-artist).** None blocks import; all four can go in one rebuild.
+
+### What passes
+- **Handles:** chrome loop, yellow sleeve, slate plate read first on ribs and on cream walls, in colour and in grey.
+  The starboard handle beside the rack, on the wall forward of rib 400, is where the brief put it.
+- **LIFE RING station:** the board on the arc facet, the header (LIFE RING / IN CASE OF PASSENGER) legible from the door
+  tile, the cream halo behind the empty hook, the yellow ring with slate wraps as the strongest value on the board, the
+  cream-and-slate rope (clearly not the orange-and-cream tether), the reel family matching the EVA corner.
+- **The thrown ring and the float ring never read alike** (yellow and slate against orange and cream), also in grey.
+- **SEAL WARNING:** the door housing, the 1.5x tiles on both panels, the lens set with its Ink off state: shapes and
+  legends right; off states read as dark bulbs.
+- **Floaters:** round bubbles with the orange collar and knot (nothing like the crew's egg helmet), the whip beacons
+  above the shoulders, the orange ring the strongest shape on space at both distances; at 14 m the rings and red tips
+  still read. Tone: comic, nobody hurt.
+- **The tug:** cream round hull, orange fender with Ink tyres, bubble cabin, dome lamp, TUG 7, the badge, the net
+  round a floater: the brief's silhouette and the right joke.
+
+### Deviations
+1. **Hook at board Z +5.2, 22 out:** accepted (the ring hangs clear under the header and its 18 thick tube needs the
+   reach). The `Hook` socket and the hung `UsePoint` move with it.
+2. **Standoffs follow the wall arc:** accepted (better than straight rails).
+3. **Wraps at 0 / 90 / 180 / 270:** accepted; the brief contradicted itself (wraps at 45s, hand sockets "at the 90 / 270
+   wraps"). Brief corrected.
+4. **Float ring inner r 25, Full 102 across:** accepted; my outer r 38 did not fit tube r 13 with inner r 25. A big swim
+   ring is the better read at range, and the tug's net (hoop 160 across) still swallows it. Brief corrected.
+5. **RING plate at cap 1.3:** **fix** (item C below). Text under 2 cm on a prop is unreadable at arm's length.
+6. **OffInk "!" in Panel Slate:** accepted. An Ink "!" on an Ink lens would vanish; the slate mark matches the tile's off
+   legend.
+7. **Tri overruns** (bracket 110 / 80, housing 504 / 500, plate 41 / 40): accepted.
+8. **Tug without collision:** as briefed (scenery; the pickup is a teleport).
+
+### Fixes (pipeline-artist)
+- **A. Low stage: lose the pinch.** The front V reads as a pinch (or a heart) in plan. Keep the ring round from above;
+  instead the front third of the tube drops 6 and slims to r 6, with one soft crease of two facets across the tube at
+  the front. The back stays at r 7.
+- **B. Flat stage: limp, not twisted.** Remove the twist. Keep it round in plan, the whole hoop tilted about 20 degrees
+  front-down (front 15 below the back), the tube flattened to 14 x 3, and a slow wave along the outer edge (4 crests,
+  2 high) for the crinkle. It must read as "deflated and hanging on the hips", not "broken and falling off".
+- **C. RING plate:** replace the text with a pictogram: an Ink ring outline (outer r 1.8, stroke 0.6) with four short
+  wrap ticks, centred on the plate. Reads at 1.5 m; the board above already says LIFE RING.
+- **D. CYCLE tile bracket tabs:** the two tabs land on the taped PATIENCE card and hide its ends. Move them out to the
+  back plate's corners (at least 8 from the centre each side; the card is 14 wide), so the card shows whole.
+- **E. Door card (your doubt): yes, enlarge it** to 48 x 14 with cap 4.5 / 2.4 (brief corrected). It teaches the handle
+  rule, so it must read from the middle of the hold. editor-operator checks it clears the tether conduit on the
+  starboard side of the bulkhead (the card spans HF Y +42 to +90).
+
+### Can wait for in-level lighting (editor-operator, brief section 10)
+- The hold tiles saturate near the preview lamps, so grey values there are not evidence. In particular the lit
+  `HazardRed_Glow` faces render salmon pink here: the in-level lamp test (check 1, 2 and 6) must show them red, not pink
+  or white, at the hold's and the cockpit's exposure. If they wash out, lower `MI_Palette_Sign`'s exposure compensation
+  on these faces (editor-operator), not the swatch.
+- The door lamp from bulkhead A at 12 m is small in tile 1; check 1 decides it in-level. If the lit face is not the
+  brightest thing on the aft wall there, report back before changing the mesh.
+
+### Optional (no action needed)
+- The tug's net bag reads a little like a cage. If the tug is touched again, taper the bag to a rounded point behind
+  the hoop (a cone, not a cylinder) so it reads as a butterfly net.
+
+### The reel needle (physics-netcode's question): use the built formula
+Use the built tether reel's code formula, `yaw = -135 + 270 x (1 - rope out / rope length)` with length 1,500. Both
+reels share the body and its dial face, so the needle must move the same way on both: on the green band at home, on the
+red band at the end of the rope. The brief's `135 - 270 x ...` was copied from `EVA_Brief.md`, which states the angle in
+the mesh's own frame; the code's UE yaw runs the other way. Brief corrected. Check by eye once: needle on green with the
+ring on its hook.
