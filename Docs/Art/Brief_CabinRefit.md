@@ -199,3 +199,49 @@ Sheets: `Art/FirstPlayable/Renders/43_CabinRefit.png` (+ `_Gray`), 12 tiles; re-
   coplanar faces: the slate fill disc against the board's front face, or the plate's back against the board. Weld the
   fill into the board's front (one face, no disc on top of it) and delete the plate's back face, keeping it 0.5 proud.
   If nothing is coplanar, it is the preview renderer's shadow; editor-operator confirms in the level shot at 1.5 m.
+
+## Review 2: in level, and the EVA reel dials (art-director, 18 Dec 2026)
+
+Shots in `Saved/Shots/CabinRefit/`.
+
+### 1. The reel dials: fix (pipeline-artist), the one thing Jake named
+
+**Why they still don't read:** the dial plate on `SM_TetherReel_Body` leans 30 degrees **sideways**, along the wall
+(`build_eva.py`: `nz = (0, Hs * 0.5, 0.866)`, local +Y). That was right when the reels hung on the locker's two ends and
+the operator stood beside them. On bulkhead A the operator stands **in front**, out along the axle (+X), so both dials
+show their edge-on side to the eye. Giving both reels the same pose (plan 19.4) made them match but did not turn them
+toward the operator. Reel 1 looks worse only because it sits further off to the side of the usual standing spot.
+
+**The fix, one rebuild of the body (both reels, and the LIFE RING reel, which shares it):**
+- **Turn the tilt axis:** the dial plate leans toward **+X** (out of the wall, toward the operator), about the local Y
+  axis, with no sideways lean. Operator eye 165 cm, standing about 70 cm out from the wall; the dial centre is about
+  Z 128 and 14 cm out. The eye is then about 38 degrees above the dial, so **tilt the plate 50 degrees up from
+  horizontal**, its top edge toward the wall, so its face points 40 degrees above horizontal, straight at the eye.
+  Keep the plate's top edge at least 6 cm off the wall, clear of the viewing window's ring (bottom at Z 123, 3 proud).
+- **Bigger face:** dial face r 6 -> **r 9**, bezel r 7.5 -> **r 10.5**; plate about 24 x 24. Needle 4.5 -> **7** long
+  (`SM_TetherReel_Needle` rebuilt to match), hub r 1.2. Green band (0-20 % out) and red band (88-100 %) **2.0 deep**
+  radially; five Ink ticks 0.8 wide, 2.5 long; **LINE** cap 1.2 -> **2.0**. The `Needle` socket moves with the face.
+- **No numerals.** The dial has never had numbers: it is a fraction gauge (green = home, red = end of the line, five
+  ticks at quarters), and that is all it needs to say at a glance. The exact metres are on the wrist strip and the HUD
+  ("TETHER 26/32 m"). Numerals would also be wrong on the LIFE RING reel, which shares the body on a 15 m rope.
+- **So the 32 m tether needs no art change:** the needle already reads line out over line length from code
+  (`yaw = -135 + 270 x (1 - out / length)`), so it is at red at 32 m as it was at 30. (`EVA_Brief.md`'s "2,500" text is
+  stale, as the plan says.)
+- **Pass (editor-operator, after re-import):** from the operator spot in front of each reel (eye 165, 70 cm out), the dial
+  face looks round, not a sliver (its short axis at least 75 % of its long axis on screen), and the needle's position
+  against the green band, the ticks and the red band reads in a 1080p screenshot for both reels, with a spacewalker 10 m
+  out. Same check at the LIFE RING reel from the hold aisle.
+
+### 2. The rest, in level
+- **Cabin forward (`r_cabin_fwd`):** pass. Rows, the 86 cm aisle, the runner, the fascia and the cockpit door read; the
+  new bay looks like it was always there.
+- **Service bay (`r_servicebay`):** pass. The cubicle carries the cabin's dado and band, and the Gibby Fizz sits clear
+  of the cubicle door and the aisle.
+- **SHIP MAP at 1.5 m (`r_shipmap_150cm`):** pass. SHIP MAP, the rooms, the blue diamond and YOU ARE HERE /
+  (APPROXIMATELY) all read. No streaks in level, so Review 1 fix D was the preview renderer; pipeline-artist only
+  needs to check for coplanar faces if they rebuild the board anyway.
+- **Jump seats from the pilot (`r_jumpseats_pilot`):** pass. Folded: CREW ONLY, the stencil and the yellow PULL tab
+  read through the door; the seated crew member's lamp reads green. (Review 1 fixes A and B still apply if not done.)
+- **Roundel (`r_roundel_outside`):** **not judged; re-shoot.** The shot frames the CabinStarboard zone plate (bay 1,700),
+  not bay 1,900. editor-operator: frame bay 1,900 on each flank from 4 to 6 m (the berth camera or a hull walk), both
+  sides, so the mirrored G is seen reading right.
