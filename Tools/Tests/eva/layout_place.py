@@ -909,6 +909,103 @@ if 'PX_Seat_3A' in acts():
 o, e = nb.get_actor_bounds(False)
 LOG.append('PX_NavMeshBounds_Lounge X %.0f..%.0f Y %.0f..%.0f Z %.0f..%.0f' % (o.x - e.x, o.x + e.x, o.y - e.y, o.y + e.y, o.z - e.z, o.z + e.z))
 
+# ---- 11. Stage 11, the rear door blowout and the rescue (Docs/PassengerExtras_Plan.md section 4, Docs/Art/
+# Brief_Stage11_Blowout.md, Art/FirstPlayable/README.md "Blowout"), 18 Dec. Both ship levels.
+# 11a. SEAL WARNING lamps: the Door style above the rear door (housing pivot HF (15, 0, 262), facing the hold: yaw -90; the
+# actor builds the housing and puts the face on its Face socket), and a Tile style on each CYCLE panel at the panel's own
+# mesh transform (the bracket's Tile socket carries the tile, 27.9 cm over the panel pivot). The hiss plays at the door's
+# doorway centre (UInFlightEventComponent), so no hiss actors.
+sw = get_or_spawn(unreal.SealWarningLamp, 'BO_SealWarn_Door', 'Blowout', TF((0, -415, 297), R(yaw=-90)))
+sw.set_editor_property('style', unreal.SealWarningLampStyle.DOOR)
+sw.set_actor_transform(sw.get_actor_transform(), False, False)
+for lbl, panel in (('BO_SealWarn_TileHold', 'EVA_CyclePanel_Hold'), ('BO_SealWarn_TileRoom', 'EVA_CyclePanel_Room')):
+    pa = acts().get(panel)
+    if pa is None:
+        LOG.append('MISSING %s: %s not placed' % (panel, lbl))
+        continue
+    bm = [c for c in pa.get_components_by_class(unreal.StaticMeshComponent) if c.get_name() == 'BaseMesh'][0].get_world_transform()
+    tl = get_or_spawn(unreal.SealWarningLamp, lbl, 'Blowout', TF((bm.translation.x, bm.translation.y, bm.translation.z), bm.rotation.rotator()))
+    tl.set_editor_property('style', unreal.SealWarningLampStyle.TILE)
+    tl.set_actor_transform(tl.get_actor_transform(), False, False)
+for lbl in ('BO_SealWarn_Door', 'BO_SealWarn_TileHold', 'BO_SealWarn_TileRoom'):
+    a = acts().get(lbl)
+    if a:
+        fm = [c for c in a.get_components_by_class(unreal.StaticMeshComponent) if c.get_name() == 'FaceMesh'][0]
+        hm = [c for c in a.get_components_by_class(unreal.StaticMeshComponent) if c.get_name() == 'HousingMesh'][0]
+        ft = fm.get_world_transform()
+        LOG.append('%s housing %s face %s at (%.1f, %.1f, %.1f) fwd %s' % (lbl, hm.static_mesh.get_name() if hm.static_mesh else None,
+                   fm.static_mesh.get_name() if fm.static_mesh else None, ft.translation.x, ft.translation.y, ft.translation.z,
+                   ML.get_forward_vector(ft.rotation.rotator())))
+# 11b. The LIFE RING station: reel centre world (200, -632, 130), +X out of the starboard wall (yaw 180). Its Board
+# component should land near world (191, -700, 243), pitch -17 (the class default offset); logged to check.
+rr = get_or_spawn(unreal.LifeRingReel, 'BO_LifeRingReel', 'Blowout', TF((200, -632, 130), R(yaw=180)))
+rr.set_actor_transform(rr.get_actor_transform(), False, False)
+for c in rr.get_components_by_class(unreal.StaticMeshComponent):
+    if c.get_name() == 'Board':
+        bt = c.get_world_transform(); br = bt.rotation.rotator()
+        LOG.append('BO_LifeRingReel Board at (%.1f, %.1f, %.1f) pitch %.1f yaw %.1f roll %.1f, mesh %s' % (
+            bt.translation.x, bt.translation.y, bt.translation.z, br.pitch, br.yaw, br.roll, c.static_mesh.get_name() if c.static_mesh else None))
+# 11c. 24 grab handles, world Z 175 (HF Z 140): pivot = the plate's back centre on the wall, +X out of the wall. Port wall
+# -X (yaw 0), starboard +X (yaw 180); the rear door pair faces the hold (yaw -90), bulkhead A's hold pair aft (yaw 90)
+# and its cabin pair forward (yaw -90). Each is traced back to its wall and the gap logged (pivot to wall, cm).
+# Moved from the brief's table after measuring the placed kit (the brief predates the tool board and suit colour board):
+#  RearDoor_P  X -112 -> -146 (34 cm): the inside door button's cap and Use box fill X -134..-110 and the latch lever is
+#              at X -178..-158, so the handle goes between them (7 cm clear of each mesh; the brief's -130 still hit the
+#              button). RearDoor_S X 112 -> 109 (3 cm): the engine bay panel starts at X 115.
+#  Rib400_P    (-188, -800) -> the tool board's aft side face (-176, -748.5), facing aft (53 cm): EVA_ToolBoard fills the
+#              port wall Y -853..-749, Z 105..203, and the portholes either side of it leave no wall at Z 175.
+#  Bay1100_P   (-200, -1570) -> bulkhead A's hold face at (-170, -1600), facing aft (42 cm, the brief's own fallback):
+#              the suit colour board fills Y -1589..-1537, Z 148..188.
+#  BhdACabin_S (70, -1625, 175) -> (88, -1625, 125) under the CYCLE twin (50 cm): the twin's back plate starts at X 71.5
+#              (not 76) and the inner door surround ends at X 65, 6.5 cm for a 10 cm handle. The leaf (open 100 deg,
+#              X 50..78, Y -1642..-1741) clears it.
+#  CabinAft_P  Y -1650 -> -1634 (16 cm): the suit locker starts at Y -1643.7 (the handle was inside it).
+#  CabinAft_S  Y -1650 -> -1634 (16 cm): the Gibby Fizz dispenser starts at Y -1642.4.
+#  Bay1100_P   (on bulkhead A) X -160, not -170: the Hold zone wall panel reaches X -170.3 down to Z 184.6.
+#  BhdACabin_P Z 175 -> 190 (15 cm): reel 2's body and lever reach X -72 / -65.4 up to Z 165; the door surround ends
+#              at X -65, so the handle sits just over the reel.
+HANDLES = [('RearDoor_P', -146, -415, -90), ('RearDoor_S', 109, -415, -90),
+           ('Rib200_P', -188, -600, 0), ('Rib200_S', 188, -600, 180),
+           ('Rib400_P', -176, -748.5, 90), ('Bay300_S', 200, -785, 180),
+           ('Rib600_P', -188, -1000, 0), ('Bay700_S', 200, -1015, 180),
+           ('Rib800_P', -188, -1200, 0), ('Rib800_S', 188, -1200, 180),
+           ('Rib1000_P', -188, -1400, 0), ('Rib1000_S', 188, -1400, 180),
+           ('Bay1100_P', -160, -1600, 90), ('Bay1100_S', 200, -1570, 180),
+           ('BhdAHold_P', -70, -1600, 90), ('BhdAHold_S', 70, -1600, 90),
+           ('BhdACabin_P', -70, -1625, -90, 190), ('BhdACabin_S', 88, -1625, -90, 125),
+           ('CabinAft_P', -200, -1634, 0), ('CabinAft_S', 200, -1634, 180),
+           ('Rib1400_P', -188, -1800, 0), ('Rib1400_S', 188, -1800, 180),
+           ('Rib1600_P', -188, -2000, 0), ('Rib1600_S', 188, -2000, 180)]
+world = unreal.EditorLevelLibrary.get_editor_world()
+SKIPO = ('SL_', 'EVA_ShipExt', 'LG_', 'PX_NavMesh', 'BO_Handle_', 'Nav', 'PPV', 'Sky', 'Light', 'Fog', 'PF_Starfield', 'AR_Depot_Starfield', 'EVA_Rail_')
+others = [(a.get_actor_label(), c) for a in eas.get_all_level_actors() if not a.get_actor_label().startswith(SKIPO)
+          for c in a.get_components_by_class(unreal.StaticMeshComponent) if c.static_mesh and c.is_visible()]
+for hd in HANDLES:
+    name, x, y, yaw = hd[:4]
+    z = hd[4] if len(hd) > 4 else 175
+    h = get_or_spawn(unreal.GrabHandle, 'BO_Handle_' + name, 'Blowout/Handles', TF((x, y, z), R(yaw=yaw)))
+    h.set_actor_transform(h.get_actor_transform(), False, False)
+    f = h.get_actor_forward_vector()
+    st = V(x + f.x * 30, y + f.y * 30, z)
+    en = V(x - f.x * 40, y - f.y * 40, z)
+    hit = unreal.SystemLibrary.line_trace_single(world, st, en, unreal.TraceTypeQuery.TRACE_TYPE_QUERY1, False, [h],
+                                                unreal.DrawDebugTrace.NONE, True)
+    if hit:
+        t = hit.to_tuple()
+        d = (t[4].x - x) * f.x + (t[4].y - y) * f.y
+        hn = t[9].get_actor_label() if t[9] else '?'
+        LOG.append('BO_Handle_%-12s (%5.0f, %6.0f) yaw %4.0f: wall %+.1f cm along +X (%s)' % (name, x, y, yaw, d, hn))
+    else:
+        LOG.append('BO_Handle_%-12s (%5.0f, %6.0f) yaw %4.0f: NO WALL within 40 cm' % (name, x, y, yaw))
+    hm = [c for c in h.get_components_by_class(unreal.StaticMeshComponent) if c.get_name() == 'Mesh'][0]
+    ho, he, _ = unreal.SystemLibrary.get_component_bounds(hm)
+    for lbl, c in others:
+        o, e, _ = unreal.SystemLibrary.get_component_bounds(c)
+        ov = [min(ho.x + he.x, o.x + e.x) - max(ho.x - he.x, o.x - e.x), min(ho.y + he.y, o.y + e.y) - max(ho.y - he.y, o.y - e.y),
+              min(ho.z + he.z, o.z + e.z) - max(ho.z - he.z, o.z - e.z)]
+        if min(ov) > 0.5:
+            LOG.append('    BOX OVERLAP %s with %s.%s (%s) by %.1f/%.1f/%.1f cm' % (name, lbl, c.get_name(), c.static_mesh.get_name(), ov[0], ov[1], ov[2]))
+
 for l in LOG:
     out(l)
 out('layout_place done: %d actors in the level' % len(acts()))
