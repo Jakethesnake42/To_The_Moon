@@ -864,3 +864,26 @@ by the brief's four channels and the clean-image rule; the antenna rule is not b
   If no camera has a clear line to anyone, the cone-only pick is the fallback, then 1 DOOR. Still 2 Hz.
 - First-person gloves are scaled x1.3 (`FirstPersonGloveScale`, on top of the offsets). While suited, the first-person
   arms' finger bones are hidden (`FirstPersonBonesHiddenWhileSuited`), so no bare fingers poke out of the glove.
+
+## Playtest checklist F6d (reviewer-qa, 18 Dec 2026, reading only, at ebaab88)
+**Solo (host):**
+- [ ] You spawn Shuttle Orange. Use the SUIT COLOUR board: your tile sticks out, the prompt names the next colour. Suit up and the suit, crest, pack stripes and tether take the colour; suit off and the uniform collar and cuffs are back.
+- [ ] First-person: the gloves cover your hands and no bare fingers poke out; take the suit off and the fingers are back.
+- [ ] The Hull-O-Vision screen is off in the cockpit with nobody outside. Turn the selector knob: the screen powers on, rolls, shows the camera, goes off about 20 s after the last turn. Go outside: it powers on by itself with AUTO.
+- [ ] Walk out of the cockpit (past 4.5 m): the picture stops updating on your machine. Come back: it runs again.
+- [ ] `HullCamExposure -1` and `-3`: more negative is brighter (the header comment says the opposite).
+**Two players:**
+- [ ] Join order: host Orange, client Cobalt Blue. Each sees the other's suit in the right colour, and the chips in the EVA line, the CREW OUTSIDE line and the wrist strip match.
+- [ ] Both press the board in the same second: you never end up with the same colour. Cycle until one free colour is left, then until none ("every other colour is worn").
+- [ ] Client turns the knob: the host's knob turns and clunks and the host's screen wakes. Host turns it: same on the client.
+- [ ] Client goes outside while the host sits in the cockpit: the host's AUTO picks a camera that sees the walker.
+- [ ] Two players outside, one adrift: AUTO prefers the adrift one. Walker hidden behind the hull from a camera: AUTO moves to another one, and does not flick more often than the hold time.
+**Lag (`Net PktLag=100 PktLoss=2`):**
+- [ ] Press the board on the client: tile and suit change within about a second on both screens, no stuck wrong colour after 2 s.
+- [ ] Knob turns while lagging: both machines end on the same position.
+**Try to break it:**
+- [ ] A client disconnects, then a new client joins: the new player gets the freed colour (join order). The same player rejoining within a few minutes gets their colour back if it is still free.
+- [ ] Late join while someone is suited and outside: the late joiner sees the right colour, gloves, boots and tether colour on that player, and the knob in the right position, without the screen waking by itself.
+- [ ] Press the board while holding cargo, and while suited.
+- [ ] 4 players, screen on, in the cockpit: frame time stays flat (one capture at 10 Hz, 160 x 120).
+- [ ] Packaged build: colours, screen and chips work with cooked materials (RT_HullCam comes in through the screen material).

@@ -139,7 +139,7 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Tuning", meta = (ClampMin = "1", ClampMax = "60"))
 	float CaptureHz = 10.0f;
 
-	/** The feed's fixed exposure (EV: 0 = exposure 1, each -1 halves it). Manual exposure, no physical camera. The sunlit
+	/** The feed's fixed exposure (EV). Measured in PIE: with this manual setup a MORE NEGATIVE value gives a BRIGHTER feed (the levels use -1). No physical camera. The sunlit
 	 *  cream hull should keep its shading and a walker read against it; tune with HullCamExposure <ev> in PIE. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Feed")
 	float FeedExposureBias = -2.0f;
