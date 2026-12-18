@@ -530,6 +530,23 @@ not refused. **Art calls [art-director, 17 Dec 2026]**, Jake can overrule any (o
   a rail.
 - **No new palette cells.**
 
+### Docking (F7)
+
+Spec: `Docs/Art/Docking_Brief.md`; plan: `Docs/ShipFlightDamage_Plan.md` "F7 spec". **Jake's ask (18 Dec 2026):** dock from a
+monitor on the cabin wall beside the airlock CYCLE panel. **Art calls [art-director, 18 Dec 2026]**, Jake can overrule any:
+- **The docking station is a 60s wall TV and a parking console:** the Hull-O-Vision screen (amber, 160 x 120) in a Hull
+  Cream cabinet, a Starlight crosshair with an Ink edge painted on the glass, F1-family dials at 0.56 scale (RANGE,
+  CLOSING), annunciator tiles, a walnut ledge with a Hi-Vis stick and lever.
+- **Control lamps:** STAND BY Starlight, YOU HAVE CONTROL Signal Blue diamond (the cockpit's DOCKING STN repeater is the
+  same), AUTO / TUG HAS CONTROL and WAVE-OFF orange (caution) squares, ON CENTRE Go Green circle, TOO FAST and BERTH CLOSED
+  red triangles that blink (off Ink), strikes steady red triangles. Unlit tiles show their legend in Regolith.
+- **The depot berth is an open carport:** a door-shaped collar ring with an Ink rubber seal and a hazard band, on arms
+  from a Googie gantry that carries the lights and a **standoff target** (Hull Cream disc, Ink rings, an Ink cross 50 cm
+  in front) on the DOCK camera's axis. Black on white survives the amber posterize; the station never sits behind it.
+- **Gibby's Orbital Depot is a Googie saucer** (orbit station palette: Station Panel, Signal Blue windows, Deep Space glass
+  dome) with an orange spire, a starburst and the GIBBY'S / ORBITAL DEPOT boomerang sign, off the berth's quarter.
+- **The approach gate is a hoop of Signal Blue diamonds** (the waypoint colour). No new palette cells.
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.

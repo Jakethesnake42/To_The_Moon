@@ -4512,6 +4512,10 @@ f6d_meshes()
 PILLBOX_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_pillbox.py')
 exec(compile(open(PILLBOX_PY, encoding='utf-8').read(), PILLBOX_PY, 'exec'))
 pillbox_meshes()
+# ================================================================ 16. DOCKING (F7): Art/FirstPlayable/build_docking.py
+DOCKING_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_docking.py')
+exec(compile(open(DOCKING_PY, encoding='utf-8').read(), DOCKING_PY, 'exec'))
+docking_meshes()
 
 SECTION = 'Kit'
 
@@ -4529,6 +4533,7 @@ eva_post_build()                                # EVA glass glints, the PilotEye
 ship_post_build()                               # ship layout: tris against the brief, board, console, side pane, reticle
 f6d_post_build()                                # F6d: budgets, LAYOUT HULLCAM
 pillbox_post_build()                            # pillbox: tris against the brief, the gunner's sight lines
+docking_post_build()                            # docking: tris against the brief, collar and camera clearances
 
 # ================================================================ preview layouts
 
@@ -5684,6 +5689,7 @@ eva_previews()                                  # EVA previews in their own coll
 ship_previews()                                 # ship layout previews (render-hidden) and the LAYOUT rail / eye checks
 f6d_previews()                                  # F6d previews (render-hidden): suit lineups, walkers, cameras, monitor
 pillbox_previews()                              # pillbox on the ship layout preview (render-hidden)
+docking_previews()                              # docking: the depot, the docking station and the DOCK camera (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6269,6 +6275,8 @@ if not ONLY or ONLY == 'F6d':
         dash_culled_sheet()                 # 36_DashCulled (a full build makes it in ship_renders)
 if not ONLY or ONLY == 'Pillbox':
     pillbox_renders()                       # pillbox: 34_Pillbox
+if not ONLY or ONLY == 'Docking':
+    docking_renders()                       # docking: 37_Docking, 38_DockCam
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue
