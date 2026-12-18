@@ -1,6 +1,6 @@
 # Passenger Runs Plan (milestone 4: boarding, moods, shore leave and round-up, in-flight rescue, ticket check and the airlock)
 
-**Status (16 Dec 2026): stage 7 (passenger boarding) is built and reviewed, needs playtest (see "Playtest checklist (stage 7)" and `Docs/Mechanics.md`, "Passenger boarding"); stages 8, 9, 11, 12 and 13 are spec only.** Expands milestone 4 of `Docs/MissionFlow_Plan.md` (sections 1 Boarding,
+**Status (16 Dec 2026): stage 7 (passenger boarding) is built and reviewed, needs playtest (see "Playtest checklist (stage 7)" and `Docs/Mechanics.md`, "Passenger boarding"); stages 8, 9, 11, 12 and 13 are spec only.** **(18 Dec 2026: stages 7 and 12 are built; the build specs for stages 13, 11, 8 and 9 on the new ship are in `Docs/PassengerExtras_Plan.md`.)** Expands milestone 4 of `Docs/MissionFlow_Plan.md` (sections 1 Boarding,
 4 and 4a ticket check and Express Disembarkation, 5 moods, 6d recovery, 8b shore leave, 10 payout, Build stages 7-13).
 Builds on everything milestone 3 built, as recorded in `Docs/Mechanics.md`: the mission director and its soft timers,
 the cargo manifest and hold volume, the Use hold and continuous hold, grab/carry/throw, the pre-flight checklist, the
@@ -627,6 +627,9 @@ Try to break it:
 
 ## Stage 13: shore leave and the round-up (third PR)
 
+> **Superseded for building (18 Dec 2026):** the build spec for stage 13 on the new ship (one rear door, the hold is
+> the airlock) is `Docs/PassengerExtras_Plan.md`. This section is kept for history; where they differ, that doc wins.
+
 **The attraction** **[Claude, 16 Dec 2026]**: **Gibby's Starview Lounge** at Gibby's Orbital Depot, next to the berth
 (the "vending-machine lounge" Vision promised the depot). One more set tagged `ShipExterior_Depot`, about 12 x 10 m,
 through an archway off the berth: a big viewing window with three coin telescopes, a row of vending machines, a photo
@@ -684,6 +687,9 @@ Reason: it reuses docking, the depot exterior and the refuel; a second destinati
   prop; passengers buying a snack and littering. **Could:** a passenger from another airline's tour tries to board.
 
 ## Stage 11 (MissionFlow 10 and 11): the cabin door blowout and the rescue (fourth PR)
+
+> **Superseded for building (18 Dec 2026):** the build spec for stage 11 on the new ship (one rear door, the hold is
+> the airlock) is `Docs/PassengerExtras_Plan.md`. This section is kept for history; where they differ, that doc wins.
 
 (17 Dec 2026, ship layout pass: the door that blows is the rear door at the back of the hold, and the hold is the airlock.
 With the inner door open the burst reaches the cabin as below; sealing the inner door during the 3 s warning saves the
@@ -765,6 +771,9 @@ holds a handle. **Could:** a second event type (asteroid hit) using the same out
 
 ## Stage 8: ticket check and one stowaway (fifth PR)
 
+> **Superseded for building (18 Dec 2026):** the build spec for stage 8 on the new ship (one rear door, the hold is
+> the airlock) is `Docs/PassengerExtras_Plan.md`. This section is kept for history; where they differ, that doc wins.
+
 - **When:** Ticket Check runs after Launch (existing order) and now lasts 60 s of flight (auto-advance) **[Claude,
   16 Dec 2026]**; the check carries on into Cruise. Unverified passengers at arrival cost nothing (only a missed
   stowaway does).
@@ -790,6 +799,9 @@ holds a handle. **Could:** a second event type (asteroid hit) using the same out
   (security fine). **Should:** fake tickets (crayon, cereal-box coupon), crate stowaways on cargo runs.
 
 ## Stage 9: the ticket offer, the airlock and Express Disembarkation (sixth PR)
+
+> **Superseded for building (18 Dec 2026):** the build spec for stage 9 on the new ship (one rear door, the hold is
+> the airlock) is `Docs/PassengerExtras_Plan.md`. This section is kept for history; where they differ, that doc wins.
 
 (17 Dec 2026, ship layout pass: the airlock is the hold, not a small room. The lever sits on the cabin face of the
 cabin-hold bulkhead and a lever cycle vents the whole hold with a burst. `Docs/ShipLayout_Plan.md` sections 5 and 8.)

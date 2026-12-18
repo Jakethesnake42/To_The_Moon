@@ -19,6 +19,10 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Components/Spacer.h"
+#include "Components/WidgetSwitcher.h"
+#include "Components/WrapBox.h"
+#include "Components/WrapBoxSlot.h"
 #include "Kismet/GameplayStatics.h"
 #include "Styling/CoreStyle.h"
 
@@ -35,9 +39,11 @@ namespace TTMResultsStyle
 	FLinearColor ResultsTeal()		{ return ResultsHex(TEXT("1F7A8C")); }
 	FLinearColor ResultsSlate()		{ return ResultsHex(TEXT("4A5266")); }
 	FLinearColor ResultsRed()		{ return ResultsHex(TEXT("E63946")); }
+	FLinearColor ResultsTile()		{ return ResultsHex(TEXT("EADDC0")); }	// a shade under the cream, for tally tiles
 
 	constexpr float ResultsPaperWidth = 1080.0f;
-	constexpr float ResultsPaperHeight = 940.0f;
+	constexpr float ResultsPaperHeight = 780.0f;
+	constexpr float ResultsMeterWidth = 460.0f;
 	constexpr float ResultsThunkSeconds = 0.12f;
 	constexpr float ResultsContinueCooldownSeconds = 2.0f;
 }
@@ -65,6 +71,7 @@ void URunResultsWidget::NativeConstruct()
 
 	ShownBuildSerial = -1;
 	ShownRating = ECrewRating::None;
+	SetDetailsShown(false);	// every showing opens on the summary
 	RefreshContent();
 }
 
@@ -176,6 +183,59 @@ void URunResultsWidget::AddMoneyRow(const FText& Label, int32 Amount, FName Type
 	AddRow({ { LabelText, 1.0f }, { AmountText, 0.0f } }, FMargin(Indent, 1.0f, 0.0f, 1.0f));
 }
 
+UWidget* URunResultsWidget::MakePip(const FLinearColor& Color, bool bHollow)
+{
+	USizeBox* PipSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	PipSize->SetWidthOverride(18.0f);
+	PipSize->SetHeightOverride(18.0f);
+	UBorder* Edge = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Edge->SetBrushColor(bHollow ? Color : TTMResultsStyle::ResultsInk());
+	Edge->SetPadding(FMargin(2.0f));
+	PipSize->SetContent(Edge);
+	UBorder* Face = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Face->SetBrushColor(bHollow ? TTMResultsStyle::ResultsCream() : Color);
+	Edge->SetContent(Face);
+	return PipSize;
+}
+
+void URunResultsWidget::AddTallyTile(const FText& Heading, const FText& Value, const FLinearColor& ValueColor, UWrapBox* Pips, const FText& Note)
+{
+	using namespace TTMResultsStyle;
+
+	if (!TallyBox)
+	{
+		return;
+	}
+
+	// An ink-edged tile on a slightly darker cream, like a ticket stub
+	UBorder* Edge = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Edge->SetBrushColor(ResultsInk());
+	Edge->SetPadding(FMargin(2.0f));
+	UHorizontalBoxSlot* TileSlot = TallyBox->AddChildToHorizontalBox(Edge);
+	TileSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	TileSlot->SetVerticalAlignment(VAlign_Fill);
+	TileSlot->SetPadding(FMargin(6.0f, 0.0f));
+
+	UBorder* Face = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Face->SetBrushColor(ResultsTile());
+	Face->SetPadding(FMargin(14.0f, 10.0f));
+	Edge->SetContent(Face);
+
+	UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Face->SetContent(Box);
+	Box->AddChildToVerticalBox(MakeText(Heading, TEXT("Bold"), 13, ResultsSlate()));
+	UVerticalBoxSlot* ValueSlot = Box->AddChildToVerticalBox(MakeText(Value, TEXT("Black"), 34, ValueColor));
+	ValueSlot->SetPadding(FMargin(0.0f, -2.0f, 0.0f, 2.0f));
+	if (Pips)
+	{
+		UVerticalBoxSlot* PipSlot = Box->AddChildToVerticalBox(Pips);
+		PipSlot->SetPadding(FMargin(0.0f, 2.0f, 0.0f, 6.0f));
+	}
+	UTextBlock* NoteText = MakeText(Note, TEXT("Regular"), 14, ResultsInk());
+	NoteText->SetAutoWrapText(true);
+	Box->AddChildToVerticalBox(NoteText);
+}
+
 void URunResultsWidget::BuildLayout()
 {
 	using namespace TTMResultsStyle;
@@ -183,14 +243,14 @@ void URunResultsWidget::BuildLayout()
 	UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("ResultsRoot"));
 	WidgetTree->RootWidget = Root;
 
-	// Dim the game behind the statement
+	// Dim the game behind the card
 	UBorder* Dim = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Dim"));
 	Dim->SetBrushColor(FLinearColor(0.008f, 0.009f, 0.025f, 0.82f));
 	UOverlaySlot* DimSlot = Root->AddChildToOverlay(Dim);
 	DimSlot->SetHorizontalAlignment(HAlign_Fill);
 	DimSlot->SetVerticalAlignment(VAlign_Fill);
 
-	// A fixed-size sheet of paper, scaled down to fit small windows (never up)
+	// A fixed-size card, scaled down to fit small windows (never up)
 	UScaleBox* Scale = WidgetTree->ConstructWidget<UScaleBox>(UScaleBox::StaticClass(), TEXT("PaperScale"));
 	Scale->SetStretch(EStretch::ScaleToFit);
 	Scale->SetStretchDirection(EStretchDirection::DownOnly);
@@ -212,10 +272,10 @@ void URunResultsWidget::BuildLayout()
 	UVerticalBox* PaperBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("PaperBox"));
 	Paper->SetContent(PaperBox);
 
-	// ---- Header band ----
+	// ---- Header band: one line of title, one line of run ----
 	UBorder* Band = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("HeaderBand"));
 	Band->SetBrushColor(ResultsOrange());
-	Band->SetPadding(FMargin(28.0f, 14.0f));
+	Band->SetPadding(FMargin(28.0f, 12.0f));
 	UVerticalBoxSlot* BandSlot = PaperBox->AddChildToVerticalBox(Band);
 	BandSlot->SetHorizontalAlignment(HAlign_Fill);
 
@@ -224,7 +284,7 @@ void URunResultsWidget::BuildLayout()
 
 	UHorizontalBox* TitleRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	BandBox->AddChildToVerticalBox(TitleRow);
-	TitleText = MakeText(LOCTEXT("Title", "GOPHER SPACELINES  -  STATEMENT OF ACCOUNT"), TEXT("Black"), 26, ResultsCream());
+	TitleText = MakeText(LOCTEXT("Title", "GOPHER SPACELINES  -  RUN REPORT"), TEXT("Black"), 24, ResultsCream());
 	UHorizontalBoxSlot* TitleSlot = TitleRow->AddChildToHorizontalBox(TitleText);
 	TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	TitleSlot->SetVerticalAlignment(VAlign_Center);
@@ -232,51 +292,56 @@ void URunResultsWidget::BuildLayout()
 	UHorizontalBoxSlot* TagSlot = TitleRow->AddChildToHorizontalBox(CompleteTagText);
 	TagSlot->SetVerticalAlignment(VAlign_Center);
 
-	HeaderText = MakeText(FText::GetEmpty(), TEXT("Bold"), 14, ResultsInk());
+	HeaderText = MakeText(FText::GetEmpty(), TEXT("Bold"), 15, ResultsInk());
 	HeaderText->SetAutoWrapText(true);
 	UVerticalBoxSlot* HeaderSlot = BandBox->AddChildToVerticalBox(HeaderText);
-	HeaderSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
+	HeaderSlot->SetPadding(FMargin(0.0f, 2.0f, 0.0f, 0.0f));
 
-	// ---- Body (scrolls when the bill is long) ----
-	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("BodyScroll"));
-	UVerticalBoxSlot* ScrollSlot = PaperBox->AddChildToVerticalBox(Scroll);
-	ScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	ScrollSlot->SetPadding(FMargin(28.0f, 6.0f, 28.0f, 6.0f));
-	BodyBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Body"));
-	Scroll->AddChild(BodyBox);
+	// ---- Pages: summary (0), details (1) ----
+	PageSwitcher = WidgetTree->ConstructWidget<UWidgetSwitcher>(UWidgetSwitcher::StaticClass(), TEXT("Pages"));
+	UVerticalBoxSlot* PagesSlot = PaperBox->AddChildToVerticalBox(PageSwitcher);
+	PagesSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	PagesSlot->SetPadding(FMargin(28.0f, 10.0f, 28.0f, 6.0f));
 
-	// ---- Footer: net, Gibby's line, the stamp ----
-	UBorder* FooterRule = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	FooterRule->SetBrushColor(ResultsInk());
-	FooterRule->SetPadding(FMargin(0.0f, 1.5f));
-	UVerticalBoxSlot* FooterRuleSlot = PaperBox->AddChildToVerticalBox(FooterRule);
-	FooterRuleSlot->SetPadding(FMargin(28.0f, 0.0f));
+	// ---- Summary page ----
+	UVerticalBox* SummaryBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("SummaryPage"));
+	PageSwitcher->AddChild(SummaryBox);
 
-	UHorizontalBox* Footer = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Footer"));
-	UVerticalBoxSlot* FooterSlot = PaperBox->AddChildToVerticalBox(Footer);
-	FooterSlot->SetPadding(FMargin(28.0f, 10.0f, 28.0f, 4.0f));
+	// Hero row: the net in big type, the meter under it; the stamps on the right
+	UHorizontalBox* Hero = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Hero"));
+	SummaryBox->AddChildToVerticalBox(Hero);
 
 	UVerticalBox* NetBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	UHorizontalBoxSlot* NetBoxSlot = Footer->AddChildToHorizontalBox(NetBox);
+	UHorizontalBoxSlot* NetBoxSlot = Hero->AddChildToHorizontalBox(NetBox);
 	NetBoxSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	NetBoxSlot->SetVerticalAlignment(VAlign_Center);
 
-	UHorizontalBox* NetRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	NetBox->AddChildToVerticalBox(NetRow);
-	NetLabelText = MakeText(LOCTEXT("NetProfit", "NET PROFIT"), TEXT("Black"), 32, ResultsInk());
-	UHorizontalBoxSlot* NetLabelSlot = NetRow->AddChildToHorizontalBox(NetLabelText);
-	NetLabelSlot->SetPadding(FMargin(0.0f, 0.0f, 28.0f, 0.0f));
-	NetAmountText = MakeText(FText::GetEmpty(), TEXT("Black"), 32, ResultsTeal());
-	NetRow->AddChildToHorizontalBox(NetAmountText);
+	NetLabelText = MakeText(LOCTEXT("NetProfit", "NET PROFIT"), TEXT("Black"), 20, ResultsSlate());
+	NetBox->AddChildToVerticalBox(NetLabelText);
+	NetAmountText = MakeText(FText::GetEmpty(), TEXT("Black"), 64, ResultsTeal());
+	UVerticalBoxSlot* NetAmountSlot = NetBox->AddChildToVerticalBox(NetAmountText);
+	NetAmountSlot->SetPadding(FMargin(0.0f, -6.0f, 0.0f, 2.0f));
 
-	BestText = MakeText(FText::GetEmpty(), TEXT("Regular"), 13, ResultsSlate());
-	BestText->SetAutoWrapText(true);	// stays inside its column, never under the stamp
-	NetBox->AddChildToVerticalBox(BestText);
+	// The meter: ink frame, cream track, fill share = this run's net against the best possible
+	USizeBox* MeterSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("MeterSize"));
+	MeterSize->SetWidthOverride(ResultsMeterWidth);
+	MeterSize->SetHeightOverride(18.0f);
+	UVerticalBoxSlot* MeterSlot = NetBox->AddChildToVerticalBox(MeterSize);
+	MeterSlot->SetHorizontalAlignment(HAlign_Left);
+	UBorder* MeterFrame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	MeterFrame->SetBrushColor(ResultsInk());
+	MeterFrame->SetPadding(FMargin(2.0f));
+	MeterSize->SetContent(MeterFrame);
+	UBorder* MeterTrack = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	MeterTrack->SetBrushColor(ResultsCream());
+	MeterTrack->SetPadding(FMargin(0.0f));
+	MeterFrame->SetContent(MeterTrack);
+	MeterBox = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Meter"));
+	MeterTrack->SetContent(MeterBox);
 
-	GibbyText = MakeText(FText::GetEmpty(), TEXT("Italic"), 18, ResultsInk());
-	GibbyText->SetAutoWrapText(true);
-	UVerticalBoxSlot* GibbySlot = NetBox->AddChildToVerticalBox(GibbyText);
-	GibbySlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
+	BestText = MakeText(FText::GetEmpty(), TEXT("Bold"), 14, ResultsSlate());
+	UVerticalBoxSlot* BestSlot = NetBox->AddChildToVerticalBox(BestText);
+	BestSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 
 	// TOWED (F3): a red stamp tilted the other way, shown only when the Gopher Recovery Tug brought the ship in
 	TowedStamp = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("TowedStamp"));
@@ -284,7 +349,7 @@ void URunResultsWidget::BuildLayout()
 	TowedStamp->SetBrushColor(ResultsRed());
 	TowedStamp->SetRenderTransformAngle(6.0f);
 	TowedStamp->SetVisibility(ESlateVisibility::Collapsed);
-	UHorizontalBoxSlot* TowedSlot = Footer->AddChildToHorizontalBox(TowedStamp);
+	UHorizontalBoxSlot* TowedSlot = Hero->AddChildToHorizontalBox(TowedStamp);
 	TowedSlot->SetVerticalAlignment(VAlign_Center);
 	TowedSlot->SetPadding(FMargin(24.0f, 0.0f, 0.0f, 0.0f));
 	UBorder* TowedInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
@@ -293,12 +358,12 @@ void URunResultsWidget::BuildLayout()
 	TowedStamp->SetContent(TowedInner);
 	TowedInner->SetContent(MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 30, ResultsRed()));
 
-	// The stamp: a coloured frame round a cream box, tilted, slammed down last
+	// Gibby's stamp: a coloured frame round a cream box, tilted, slammed down last
 	StampOuter = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Stamp"));
 	StampOuter->SetPadding(FMargin(5.0f));
 	StampOuter->SetRenderTransformAngle(StampAngleDegrees);
 	StampOuter->SetRenderOpacity(0.0f);
-	UHorizontalBoxSlot* StampSlot = Footer->AddChildToHorizontalBox(StampOuter);
+	UHorizontalBoxSlot* StampSlot = Hero->AddChildToHorizontalBox(StampOuter);
 	StampSlot->SetVerticalAlignment(VAlign_Center);
 	// Room for the tilt: a rotated stamp draws outside its layout box (about 12 px each side at -9 degrees)
 	StampSlot->SetPadding(FMargin(44.0f, 0.0f, 16.0f, 0.0f));
@@ -307,15 +372,66 @@ void URunResultsWidget::BuildLayout()
 	StampInner->SetBrushColor(ResultsCream());
 	StampInner->SetPadding(FMargin(22.0f, 8.0f));
 	StampOuter->SetContent(StampInner);
-	StampText = MakeText(FText::GetEmpty(), TEXT("Black"), 38, ResultsRed());
+	StampText = MakeText(FText::GetEmpty(), TEXT("Black"), 42, ResultsRed());
 	StampInner->SetContent(StampText);
 
-	// ---- Bottom bar: CONTINUE (host) or the waiting note ----
+	// Gibby's one line
+	GibbyText = MakeText(FText::GetEmpty(), TEXT("Italic"), 19, ResultsInk());
+	GibbyText->SetAutoWrapText(true);
+	UVerticalBoxSlot* GibbySlot = SummaryBox->AddChildToVerticalBox(GibbyText);
+	GibbySlot->SetPadding(FMargin(0.0f, 12.0f, 0.0f, 0.0f));
+
+	// Tally tiles (rebuilt on each refresh: which tiles show depends on the run)
+	TallyBox = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Tallies"));
+	UVerticalBoxSlot* TallySlot = SummaryBox->AddChildToVerticalBox(TallyBox);
+	TallySlot->SetPadding(FMargin(-6.0f, 18.0f, -6.0f, 0.0f));
+
+	// The money line: pay + bonus - fees, then the three biggest fee categories
+	UHorizontalBox* MoneyRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MoneyLine"));
+	UVerticalBoxSlot* MoneySlot = SummaryBox->AddChildToVerticalBox(MoneyRow);
+	MoneySlot->SetPadding(FMargin(0.0f, 20.0f, 0.0f, 0.0f));
+	MoneyPayText = MakeText(FText::GetEmpty(), TEXT("Black"), 22, ResultsInk());
+	MoneyRow->AddChildToHorizontalBox(MoneyPayText)->SetPadding(FMargin(0.0f, 0.0f, 28.0f, 0.0f));
+	MoneyBonusText = MakeText(FText::GetEmpty(), TEXT("Black"), 22, ResultsTeal());
+	MoneyRow->AddChildToHorizontalBox(MoneyBonusText)->SetPadding(FMargin(0.0f, 0.0f, 28.0f, 0.0f));
+	MoneyFeesText = MakeText(FText::GetEmpty(), TEXT("Black"), 22, ResultsRed());
+	MoneyRow->AddChildToHorizontalBox(MoneyFeesText);
+
+	BiggestFeesText = MakeText(FText::GetEmpty(), TEXT("Regular"), 15, ResultsSlate());
+	BiggestFeesText->SetAutoWrapText(true);
+	UVerticalBoxSlot* BiggestSlot = SummaryBox->AddChildToVerticalBox(BiggestFeesText);
+	BiggestSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
+
+	// ---- Details page: the full statement, scrolls when the bill is long ----
+	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("BodyScroll"));
+	PageSwitcher->AddChild(Scroll);
+	BodyBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Body"));
+	Scroll->AddChild(BodyBox);
+
+	// ---- Bottom bar: DETAILS (everyone), the note, CONTINUE (host) ----
+	UBorder* BottomRule = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	BottomRule->SetBrushColor(ResultsInk());
+	BottomRule->SetPadding(FMargin(0.0f, 1.5f));
+	UVerticalBoxSlot* BottomRuleSlot = PaperBox->AddChildToVerticalBox(BottomRule);
+	BottomRuleSlot->SetPadding(FMargin(28.0f, 0.0f));
+
 	UHorizontalBox* Bottom = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("BottomBar"));
 	UVerticalBoxSlot* BottomSlot = PaperBox->AddChildToVerticalBox(Bottom);
-	BottomSlot->SetPadding(FMargin(28.0f, 6.0f, 28.0f, 18.0f));
+	BottomSlot->SetPadding(FMargin(28.0f, 10.0f, 28.0f, 18.0f));
 
-	WaitingText = MakeText(FText::GetEmpty(), TEXT("Regular"), 16, ResultsSlate());
+	DetailsButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("DetailsButton"));
+	DetailsButton->SetBackgroundColor(ResultsSlate());
+	DetailsButton->OnClicked.AddDynamic(this, &URunResultsWidget::HandleDetailsClicked);
+	UHorizontalBoxSlot* DetailsSlot = Bottom->AddChildToHorizontalBox(DetailsButton);
+	DetailsSlot->SetVerticalAlignment(VAlign_Center);
+	DetailsSlot->SetPadding(FMargin(0.0f, 0.0f, 20.0f, 0.0f));
+	DetailsLabel = MakeText(LOCTEXT("ShowDetails", "FULL STATEMENT"), TEXT("Black"), 16, ResultsCream());
+	if (UButtonSlot* DetailsLabelSlot = Cast<UButtonSlot>(DetailsButton->SetContent(DetailsLabel)))
+	{
+		DetailsLabelSlot->SetPadding(FMargin(18.0f, 6.0f));
+	}
+
+	WaitingText = MakeText(FText::GetEmpty(), TEXT("Regular"), 15, ResultsSlate());
 	WaitingText->SetAutoWrapText(true);
 	UHorizontalBoxSlot* WaitingSlot = Bottom->AddChildToHorizontalBox(WaitingText);
 	WaitingSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -326,11 +442,14 @@ void URunResultsWidget::BuildLayout()
 	ContinueButton->OnClicked.AddDynamic(this, &URunResultsWidget::HandleContinueClicked);
 	UHorizontalBoxSlot* ContinueSlot = Bottom->AddChildToHorizontalBox(ContinueButton);
 	ContinueSlot->SetVerticalAlignment(VAlign_Center);
+	ContinueSlot->SetPadding(FMargin(20.0f, 0.0f, 0.0f, 0.0f));
 	ContinueLabel = MakeText(LOCTEXT("Continue", "CONTINUE"), TEXT("Black"), 22, ResultsInk());
 	if (UButtonSlot* LabelSlot = Cast<UButtonSlot>(ContinueButton->SetContent(ContinueLabel)))
 	{
 		LabelSlot->SetPadding(FMargin(28.0f, 6.0f));
 	}
+
+	SetDetailsShown(false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -354,21 +473,277 @@ void URunResultsWidget::RefreshContent()
 
 	const FRunSummary& Summary = Payout->GetRunSummary();
 
-	// ---- Header ----
+	// ---- Header: one line ----
 	if (CompleteTagText)
 	{
 		CompleteTagText->SetVisibility(ShownPhase == EMissionPhase::Complete ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 	if (HeaderText)
 	{
-		const FText Crew = Summary.CrewNames.Num() > 0 ? FText::FromString(FString::Join(Summary.CrewNames, TEXT(", "))) : LOCTEXT("NoCrew", "-");
-		HeaderText->SetText(FText::Format(LOCTEXT("HeaderLine", "{0}  |  {1} run to {2}  |  Run time {3}  |  Crew: {4}"),
+		HeaderText->SetText(FText::Format(LOCTEXT("HeaderLine", "{0}  |  {1} run to {2}  |  Run time {3}"),
 			Summary.ContractName, UMissionDirectorComponent::GetRunTypeDisplayName(Summary.RunType), Summary.DestinationName,
-			FText::FromString(UPayoutComponent::FormatRunTime(Summary.RunTimeSeconds)), Crew));
+			FText::FromString(UPayoutComponent::FormatRunTime(Summary.RunTimeSeconds))));
 	}
 
-	// ---- Body ----
+	RefreshSummaryPage(Summary);
+	RefreshDetailsPage(Summary);
+
+	if (TowedStamp)
+	{
+		TowedStamp->SetVisibility(Summary.bTowed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+
+	// The stamp slams down again only when it changes (a rebuild with the same rating keeps it in place)
+	if (Summary.Rating != ShownRating)
+	{
+		ShownRating = Summary.Rating;
+		StampElapsed = 0.0f;
+		bStampLanded = false;
+		const FLinearColor StampColor = UPayoutComponent::GetRatingColor(Summary.Rating);
+		if (StampOuter)
+		{
+			StampOuter->SetBrushColor(StampColor);
+			StampOuter->SetRenderOpacity(0.0f);
+		}
+		if (StampText)
+		{
+			StampText->SetText(UPayoutComponent::GetRatingText(Summary.Rating));
+			StampText->SetColorAndOpacity(FSlateColor(StampColor));
+		}
+	}
+
+	// ---- Bottom bar ----
+	if (ContinueButton)
+	{
+		ContinueButton->SetVisibility(bShownAsHost ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+	if (WaitingText)
+	{
+		if (bShownAsHost)
+		{
+			WaitingText->SetText(LOCTEXT("HostNote", "CONTINUE when the crew has finished arguing."));
+		}
+		else
+		{
+			const FText Host = Summary.HostName.IsEmpty() ? LOCTEXT("TheHost", "the host") : FText::FromString(Summary.HostName);
+			WaitingText->SetText(FText::Format(LOCTEXT("WaitingNote", "Waiting for {0} to start the next run."), Host));
+		}
+	}
+}
+
+void URunResultsWidget::RefreshSummaryPage(const FRunSummary& Summary)
+{
+	using namespace TTMResultsStyle;
+
+	// ---- Hero: the net ----
+	const bool bLoss = Summary.NetProfit < 0;
+	if (NetLabelText)
+	{
+		NetLabelText->SetText(bLoss ? LOCTEXT("NetLoss", "NET LOSS") : LOCTEXT("NetProfit", "NET PROFIT"));
+		NetLabelText->SetColorAndOpacity(FSlateColor(bLoss ? ResultsRed() : ResultsSlate()));
+	}
+	if (NetAmountText)
+	{
+		NetAmountText->SetText(UPayoutComponent::FormatMoney(Summary.NetProfit));
+		NetAmountText->SetColorAndOpacity(FSlateColor(bLoss ? ResultsRed() : ResultsTeal()));
+	}
+
+	// The meter: the share of the best possible net, in the stamp's colour
+	const float Share = FMath::Clamp(Summary.RatingRatio, 0.0f, 1.0f);
+	if (MeterBox)
+	{
+		MeterBox->ClearChildren();
+		if (Share > 0.0f)
+		{
+			UBorder* Fill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+			Fill->SetBrushColor(UPayoutComponent::GetRatingColor(Summary.Rating));
+			UHorizontalBoxSlot* FillSlot = MeterBox->AddChildToHorizontalBox(Fill);
+			FSlateChildSize FillSize(ESlateSizeRule::Fill);
+			FillSize.Value = Share;
+			FillSlot->SetSize(FillSize);
+			FillSlot->SetVerticalAlignment(VAlign_Fill);
+		}
+		if (Share < 1.0f)
+		{
+			USpacer* Rest = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
+			UHorizontalBoxSlot* RestSlot = MeterBox->AddChildToHorizontalBox(Rest);
+			FSlateChildSize RestSize(ESlateSizeRule::Fill);
+			RestSize.Value = 1.0f - Share;
+			RestSlot->SetSize(RestSize);
+		}
+	}
+	if (BestText)
+	{
+		BestText->SetText(FText::Format(LOCTEXT("BestShort", "{0}% of the best possible ({1})"),
+			FText::AsNumber(FMath::RoundToInt(Summary.RatingRatio * 100.0f)), UPayoutComponent::FormatMoney(Summary.BestPossibleNet)));
+	}
+	if (GibbyText)
+	{
+		GibbyText->SetText(Summary.GibbyLine.IsEmpty() ? FText::GetEmpty()
+			: FText::Format(LOCTEXT("GibbySays", "\"{0}\"  - Gibby"), Summary.GibbyLine));
+		GibbyText->SetVisibility(Summary.GibbyLine.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+
+	// ---- Tally tiles: only the ones this run has ----
+	if (TallyBox)
+	{
+		TallyBox->ClearChildren();
+
+		// Cargo: delivered of total, one pip per crate (teal clean, orange damaged or late, red lost or smashed)
+		if (Summary.Crates.Num() > 0)
+		{
+			UWrapBox* Pips = WidgetTree->ConstructWidget<UWrapBox>(UWrapBox::StaticClass());
+			Pips->SetInnerSlotPadding(FVector2D(4.0f, 4.0f));
+			int32 Delivered = 0, Damaged = 0, Late = 0, Lost = 0;
+			for (const FRunCrateLine& Line : Summary.Crates)
+			{
+				const bool bArrived = Line.Outcome == EDeliveryOutcome::Delivered && Line.Condition != ECargoCondition::Smashed;
+				FLinearColor PipColor = ResultsRed();
+				if (bArrived)
+				{
+					++Delivered;
+					const bool bDamaged = Line.Condition == ECargoCondition::Damaged;
+					Damaged += bDamaged ? 1 : 0;
+					Late += Line.bLate ? 1 : 0;
+					PipColor = (bDamaged || Line.bLate) ? ResultsOrange() : ResultsTeal();
+				}
+				else
+				{
+					++Lost;
+				}
+				Pips->AddChildToWrapBox(MakePip(PipColor));
+			}
+			TArray<FText> Parts;
+			if (Damaged > 0) { Parts.Add(FText::Format(LOCTEXT("CargoDamaged", "{0} damaged"), FText::AsNumber(Damaged))); }
+			if (Late > 0) { Parts.Add(FText::Format(LOCTEXT("CargoLate", "{0} late"), FText::AsNumber(Late))); }
+			if (Lost > 0) { Parts.Add(FText::Format(LOCTEXT("CargoLost", "{0} lost"), FText::AsNumber(Lost))); }
+			const FText Note = Parts.Num() > 0 ? FText::Join(FText::FromString(TEXT(", ")), Parts) : LOCTEXT("CargoClean", "All intact, on time");
+			const FLinearColor ValueColor = Delivered == 0 ? ResultsRed() : (Parts.Num() == 0 ? ResultsTeal() : ResultsInk());
+			AddTallyTile(LOCTEXT("TileCargo", "CARGO"),
+				FText::Format(LOCTEXT("OfTotal", "{0}/{1}"), FText::AsNumber(Delivered), FText::AsNumber(Summary.Crates.Num())),
+				ValueColor, Pips, Note);
+		}
+
+		// Passengers: flown of booked, one pip per passenger in their mood colour (hollow = didn't fly)
+		if (Summary.Passengers.Num() > 0)
+		{
+			UWrapBox* Pips = WidgetTree->ConstructWidget<UWrapBox>(UWrapBox::StaticClass());
+			Pips->SetInnerSlotPadding(FVector2D(4.0f, 4.0f));
+			int32 Flew = 0, Tumbles = 0, Grumpy = 0;
+			for (const FRunPassengerLine& Line : Summary.Passengers)
+			{
+				Flew += Line.bFlew ? 1 : 0;
+				Tumbles += Line.Tumbles;
+				Grumpy += (Line.bFlew && (Line.MoodBand == EPassengerMoodBand::Upset || Line.MoodBand == EPassengerMoodBand::Furious)) ? 1 : 0;
+				Pips->AddChildToWrapBox(Line.bFlew ? MakePip(UPassengerManifestComponent::GetMoodBandColor(Line.MoodBand)) : MakePip(ResultsSlate(), true));
+			}
+			TArray<FText> Parts;
+			const int32 Missed = Summary.Passengers.Num() - Flew;
+			if (Missed > 0) { Parts.Add(FText::Format(LOCTEXT("PaxMissed", "{0} missed"), FText::AsNumber(Missed))); }
+			if (Grumpy > 0) { Parts.Add(FText::Format(LOCTEXT("PaxGrumpy", "{0} upset"), FText::AsNumber(Grumpy))); }
+			if (Tumbles > 0) { Parts.Add(FText::Format(LOCTEXT("PaxTumblesShort", "{0} tumbles"), FText::AsNumber(Tumbles))); }
+			if (Summary.LuggageLost > 0) { Parts.Add(FText::Format(LOCTEXT("PaxBags", "{0} bags lost"), FText::AsNumber(Summary.LuggageLost))); }
+			const FText Note = Parts.Num() > 0 ? FText::Join(FText::FromString(TEXT(", ")), Parts) : LOCTEXT("PaxClean", "Everyone aboard, all calm");
+			const FLinearColor ValueColor = Flew == 0 ? ResultsRed() : (Parts.Num() == 0 ? ResultsTeal() : ResultsInk());
+			AddTallyTile(LOCTEXT("TilePassengers", "PASSENGERS"),
+				FText::Format(LOCTEXT("OfTotal", "{0}/{1}"), FText::AsNumber(Flew), FText::AsNumber(Summary.Passengers.Num())),
+				ValueColor, Pips, Note);
+		}
+
+		// Hull at docking (or TOWED)
+		{
+			const int32 Hull = Summary.bTowed ? 0 : Summary.HullPercentAtDocking;
+			const FLinearColor HullColor = Summary.bTowed || Hull < 40 ? ResultsRed() : (Hull < 75 ? ResultsOrange() : ResultsTeal());
+			const FText Value = Summary.bTowed ? LOCTEXT("HullValueTowed", "TOWED")
+				: FText::Format(LOCTEXT("Percent", "{0}%"), FText::AsNumber(Hull));
+			const FText Note = Summary.bTowed ? LOCTEXT("HullNoteTowed", "Tug fee on the bill")
+				: (Summary.ShipRepairTotal > 0 ? FText::Format(LOCTEXT("HullNoteRepairs", "Repairs {0}"), UPayoutComponent::FormatMoney(Summary.ShipRepairTotal))
+					: LOCTEXT("HullNoteClean", "Not a scratch"));
+			AddTallyTile(LOCTEXT("TileHull", "HULL"), Value, HullColor, nullptr, Note);
+		}
+
+		// Fuel: litres spilled at the depot (or the arrival level when there are no refuel figures)
+		if (Summary.bRefuelClosed)
+		{
+			const int32 Spilled = FMath::RoundToInt(Summary.LitresSpilled);
+			const FText Note = Summary.Surges > 0
+				? FText::Format(LOCTEXT("FuelNoteSurges", "Surges braced {0}/{1}"), FText::AsNumber(Summary.SurgesBraced), FText::AsNumber(Summary.Surges))
+				: FText::Format(LOCTEXT("FuelNotePumped", "{0} L pumped"), FText::AsNumber(FMath::RoundToInt(Summary.LitresPumped)));
+			AddTallyTile(LOCTEXT("TileFuelSpilled", "FUEL SPILLED"),
+				FText::Format(LOCTEXT("Litres", "{0} L"), FText::AsNumber(Spilled)), Spilled > 0 ? ResultsRed() : ResultsTeal(), nullptr, Note);
+		}
+		else
+		{
+			AddTallyTile(LOCTEXT("TileFuel", "FUEL"),
+				FText::Format(LOCTEXT("Percent", "{0}%"), FText::AsNumber(FMath::RoundToInt(Summary.ArrivalFuelPercent))),
+				ResultsInk(), nullptr, LOCTEXT("FuelNoteArrived", "Left on arrival"));
+		}
+
+		// Pre-flight: checks skipped (only when there is a checklist record)
+		if (!Summary.ChecklistLine.IsEmpty() || Summary.ChecksSkipped > 0)
+		{
+			TArray<FText> Parts;
+			if (Summary.ChecksFaked > 0) { Parts.Add(FText::Format(LOCTEXT("ChecksFaked", "{0} faked"), FText::AsNumber(Summary.ChecksFaked))); }
+			if (Summary.ConsequencesFired > 0) { Parts.Add(FText::Format(LOCTEXT("ChecksBackfired", "{0} backfired"), FText::AsNumber(Summary.ConsequencesFired))); }
+			const FText Note = Parts.Num() > 0 ? FText::Join(FText::FromString(TEXT(", ")), Parts)
+				: (Summary.ChecksSkipped > 0 ? LOCTEXT("ChecksLucky", "Got away with it") : LOCTEXT("ChecksClean", "By the book"));
+			AddTallyTile(LOCTEXT("TileChecks", "CHECKS SKIPPED"), FText::AsNumber(Summary.ChecksSkipped),
+				Summary.ChecksSkipped > 0 ? ResultsRed() : ResultsTeal(), nullptr, Note);
+		}
+	}
+
+	// ---- The money line ----
+	if (MoneyPayText)
+	{
+		MoneyPayText->SetText(FText::Format(LOCTEXT("PayShort", "PAY {0}"), UPayoutComponent::FormatMoney(Summary.GrossPay)));
+	}
+	if (MoneyBonusText)
+	{
+		MoneyBonusText->SetText(FText::Format(LOCTEXT("BonusShort", "+ BONUS {0}"), UPayoutComponent::FormatMoney(Summary.BonusTotal)));
+		MoneyBonusText->SetVisibility(Summary.BonusTotal != 0 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (MoneyFeesText)
+	{
+		MoneyFeesText->SetText(Summary.FeeTotal != 0
+			? FText::Format(LOCTEXT("FeesShort", "- FEES {0}"), UPayoutComponent::FormatMoney(Summary.FeeTotal))
+			: LOCTEXT("NoFeesShort", "NO FEES"));
+		MoneyFeesText->SetColorAndOpacity(FSlateColor(Summary.FeeTotal != 0 ? ResultsRed() : ResultsTeal()));
+	}
+	if (BiggestFeesText)
+	{
+		// The three biggest fee categories, largest first; the rest is one tap away on the full statement
+		TArray<FRunCategoryTotal> Sorted = Summary.CategoryTotals;
+		Sorted.Sort([](const FRunCategoryTotal& A, const FRunCategoryTotal& B) { return A.Total > B.Total; });
+		TArray<FText> Parts;
+		for (int32 Index = 0; Index < Sorted.Num() && Parts.Num() < 3; ++Index)
+		{
+			if (Sorted[Index].Total != 0)
+			{
+				Parts.Add(FText::Format(LOCTEXT("FeeHit", "{0} {1}"), UMissionDirectorComponent::GetFeeCategoryDisplayName(Sorted[Index].Category),
+					UPayoutComponent::FormatMoney(Sorted[Index].Total)));
+			}
+		}
+		const int32 More = FMath::Max(0, Sorted.Num() - Parts.Num());
+		FText Line = Parts.Num() > 0
+			? FText::Format(LOCTEXT("BiggestFees", "Biggest bites: {0}"), FText::Join(FText::FromString(TEXT("  |  ")), Parts))
+			: LOCTEXT("NoFees", "No fees. Gibby is suspicious.");
+		if (More > 0)
+		{
+			Line = FText::Format(LOCTEXT("BiggestFeesMore", "{0}  (+{1} more)"), Line, FText::AsNumber(More));
+		}
+		BiggestFeesText->SetText(Line);
+	}
+}
+
+void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
+{
+	using namespace TTMResultsStyle;
+
 	BodyBox->ClearChildren();
+
+	// Crew (the summary header leaves it out)
+	const FText Crew = Summary.CrewNames.Num() > 0 ? FText::FromString(FString::Join(Summary.CrewNames, TEXT(", "))) : LOCTEXT("NoCrew", "-");
+	AddRow({ { MakeText(FText::Format(LOCTEXT("CrewLine", "Crew: {0}"), Crew), TEXT("Bold"), 15, ResultsSlate()), 1.0f } }, FMargin(0.0f, 0.0f, 0.0f, 2.0f));
 
 	// Delivery receipt
 	// A passenger run has no cargo receipt: its passenger section stands alone
@@ -535,72 +910,30 @@ void URunResultsWidget::RefreshContent()
 	AddRule();
 	AddMoneyRow(LOCTEXT("TotalFees", "Total fees"), Summary.FeeTotal, TEXT("Bold"), 16, ResultsInk(), 520.0f);
 
-	// ---- Footer ----
-	const bool bLoss = Summary.NetProfit < 0;
-	if (NetLabelText)
-	{
-		NetLabelText->SetText(bLoss ? LOCTEXT("NetLoss", "NET LOSS") : LOCTEXT("NetProfit", "NET PROFIT"));
-		NetLabelText->SetColorAndOpacity(FSlateColor(bLoss ? ResultsRed() : ResultsInk()));
-	}
-	if (NetAmountText)
-	{
-		NetAmountText->SetText(UPayoutComponent::FormatMoney(Summary.NetProfit));
-		NetAmountText->SetColorAndOpacity(FSlateColor(bLoss ? ResultsRed() : ResultsTeal()));
-	}
-	if (BestText)
-	{
-		// Two short lines (one long line ran under the stamp at PIE window sizes)
-		BestText->SetText(FText::Format(LOCTEXT("BestLine", "Pay {0} + bonuses {1} - fees {2}\nBest possible for this contract {3}  |  this run {4}%"),
-			UPayoutComponent::FormatMoney(Summary.GrossPay), UPayoutComponent::FormatMoney(Summary.BonusTotal), UPayoutComponent::FormatMoney(Summary.FeeTotal),
-			UPayoutComponent::FormatMoney(Summary.BestPossibleNet), FText::AsNumber(FMath::RoundToInt(Summary.RatingRatio * 100.0f))));
-	}
-	if (GibbyText)
-	{
-		GibbyText->SetText(Summary.GibbyLine.IsEmpty() ? FText::GetEmpty()
-			: FText::Format(LOCTEXT("GibbySays", "Gibby says: \"{0}\""), Summary.GibbyLine));
-	}
 
-	if (TowedStamp)
-	{
-		TowedStamp->SetVisibility(Summary.bTowed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	}
+	// The bottom line, so the details page stands alone
+	AddRule();
+	AddMoneyRow(FText::Format(LOCTEXT("NetSum", "Net: pay {0} + bonuses {1} - fees {2}"), UPayoutComponent::FormatMoney(Summary.GrossPay),
+		UPayoutComponent::FormatMoney(Summary.BonusTotal), UPayoutComponent::FormatMoney(Summary.FeeTotal)),
+		Summary.NetProfit, TEXT("Black"), 18, Summary.NetProfit < 0 ? ResultsRed() : ResultsInk(), 0.0f);
+}
 
-	// The stamp slams down again only when it changes (a rebuild with the same rating keeps it in place)
-	if (Summary.Rating != ShownRating)
+void URunResultsWidget::SetDetailsShown(bool bShow)
+{
+	bDetailsShown = bShow;
+	if (PageSwitcher)
 	{
-		ShownRating = Summary.Rating;
-		StampElapsed = 0.0f;
-		bStampLanded = false;
-		const FLinearColor StampColor = UPayoutComponent::GetRatingColor(Summary.Rating);
-		if (StampOuter)
-		{
-			StampOuter->SetBrushColor(StampColor);
-			StampOuter->SetRenderOpacity(0.0f);
-		}
-		if (StampText)
-		{
-			StampText->SetText(UPayoutComponent::GetRatingText(Summary.Rating));
-			StampText->SetColorAndOpacity(FSlateColor(StampColor));
-		}
+		PageSwitcher->SetActiveWidgetIndex(bShow ? 1 : 0);
 	}
+	if (DetailsLabel)
+	{
+		DetailsLabel->SetText(bShow ? LOCTEXT("ShowSummary", "BACK TO SUMMARY") : LOCTEXT("ShowDetails", "FULL STATEMENT"));
+	}
+}
 
-	// ---- Bottom bar ----
-	if (ContinueButton)
-	{
-		ContinueButton->SetVisibility(bShownAsHost ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	}
-	if (WaitingText)
-	{
-		if (bShownAsHost)
-		{
-			WaitingText->SetText(LOCTEXT("HostNote", "Press CONTINUE when the crew has finished arguing. A new run starts at the boarding gate."));
-		}
-		else
-		{
-			const FText Host = Summary.HostName.IsEmpty() ? LOCTEXT("TheHost", "the host") : FText::FromString(Summary.HostName);
-			WaitingText->SetText(FText::Format(LOCTEXT("WaitingNote", "Waiting for {0} to start the next run."), Host));
-		}
-	}
+void URunResultsWidget::HandleDetailsClicked()
+{
+	SetDetailsShown(!bDetailsShown);
 }
 
 void URunResultsWidget::UpdateStamp(float DeltaTime)

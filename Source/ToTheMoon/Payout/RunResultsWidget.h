@@ -15,6 +15,8 @@ class UVerticalBox;
 class UHorizontalBox;
 class USoundBase;
 class UWidget;
+class UWidgetSwitcher;
+class UWrapBox;
 
 /**
  *  The results screen (Docs/RefuelPayout_Plan.md, Decision 12): Gopher Spacelines' "Statement of Account". Local UI on
@@ -22,10 +24,14 @@ class UWidget;
  *  widget tree in code, so it works with no widget asset; AToTheMoonPlayerController shows and hides it (and owns the
  *  input mode) through UPayoutComponent::ShouldShowRunResults.
  *
- *  Layout: header band (contract, destination, run time, crew), delivery receipt table, bonuses, pre-flight and fuel
- *  lines, fees grouped by category with subtotals, net profit or NET LOSS, Gibby's stamp (thunks in last) and his line.
- *  CONTINUE (host only) calls AToTheMoonPlayerController::RequestNextRun; everyone else reads "Waiting for <host> to
- *  start the next run".
+ *  Layout (Decision 12, "report card at a glance", Dec 2026): two pages behind a DETAILS toggle.
+ *   - Summary (opens first): one header line (contract, run, time); NET PROFIT or NET LOSS in big type with Gibby's
+ *     stamp beside it; a meter of this run against the best possible; Gibby's line; a row of tally tiles (cargo and
+ *     passenger pips, hull, fuel, pre-flight), each a big value and one short line; the pay + bonus - fees sum and the
+ *     three biggest fee categories.
+ *   - Details: the full statement (crew, receipt, passenger manifest, bonuses, ship's record, every fee line, net).
+ *  DETAILS / SUMMARY is local to each player. CONTINUE (host only) calls AToTheMoonPlayerController::RequestNextRun;
+ *  everyone else reads "Waiting for <host> to start the next run".
  *
  *  A Blueprint subclass may restyle it: with its own widget tree nothing is built here (the subclass reads the summary
  *  itself); the sound and timing knobs below work either way.
@@ -72,11 +78,23 @@ private:
 	/** Fills the frame from the current summary and phase. */
 	void RefreshContent();
 
+	/** The summary page: hero numbers, meter, tally tiles, money line. */
+	void RefreshSummaryPage(const FRunSummary& Summary);
+
+	/** The details page: the full statement, every line. */
+	void RefreshDetailsPage(const FRunSummary& Summary);
+
+	/** Shows the summary (false) or the details page (true); local only. */
+	void SetDetailsShown(bool bShow);
+
 	/** The stamp animation (scale slam, then a small thunk). */
 	void UpdateStamp(float DeltaTime);
 
 	UFUNCTION()
 	void HandleContinueClicked();
+
+	UFUNCTION()
+	void HandleDetailsClicked();
 
 	// Small builders
 	UTextBlock* MakeText(const FText& Text, FName Typeface, int32 Size, const FLinearColor& Color);
@@ -84,6 +102,12 @@ private:
 	void AddRow(const TArray<TPair<UWidget*, float>>& Cells, const FMargin& RowPadding);
 	void AddMoneyRow(const FText& Label, int32 Amount, FName Typeface, int32 Size, const FLinearColor& Color, float Indent, bool bPlus = false);
 	void AddRule();
+
+	/** One tally pip: a small square in Color with an ink edge (hollow = cream inside, for "didn't happen"). */
+	UWidget* MakePip(const FLinearColor& Color, bool bHollow = false);
+
+	/** One tally tile on the summary page: a small heading, a big value, optional pips, one short line. */
+	void AddTallyTile(const FText& Heading, const FText& Value, const FLinearColor& ValueColor, UWrapBox* Pips, const FText& Note);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> TitleText;
@@ -105,6 +129,35 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> BestText;
+
+	/** Summary (0) and details (1). */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidgetSwitcher> PageSwitcher;
+
+	/** The run-against-best meter: rebuilt with the fill share on each refresh. */
+	UPROPERTY(Transient)
+	TObjectPtr<UHorizontalBox> MeterBox;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UHorizontalBox> TallyBox;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> MoneyPayText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> MoneyBonusText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> MoneyFeesText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> BiggestFeesText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> DetailsButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> DetailsLabel;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> GibbyText;
@@ -133,6 +186,9 @@ private:
 	EMissionPhase ShownPhase = EMissionPhase::None;
 	ECrewRating ShownRating = ECrewRating::None;
 	bool bShownAsHost = false;
+
+	/** This player opened the details page. */
+	bool bDetailsShown = false;
 
 	/** Stamp animation: time since it was (re)started; landed = the sound played. */
 	float StampElapsed = 0.0f;
