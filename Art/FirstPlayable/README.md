@@ -1672,6 +1672,26 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
   `support_physical_material_masks`, whose PostEditChange runs InvalidatePhysicsData + CreatePhysicsMeshes). Check it
   in the editor with `test_ucx_shell_recook.py` (header has the steps; scratch copy only, saves nothing).
 - `LAYOUT HOOD`: 0 of 25 rays from each eye to the upper bezels of the five hood dials hit the console.
+- `LAYOUT SEETHROUGH` (dash-gap fix, Jake's playtest): from PilotEye, CopilotEye and three standing eyes (HF (1990, 0,
+  165), (2040, +-50, 160)), 25,252 rays each: azimuth -80..+80 and elevation -60..+20 every 2 deg, plus the dash at
+  azimuth -60..+60 and elevation -40..+5 every 0.5 deg. Every ray walks through back faces, which Unreal culls. It
+  must end on a front face or on the windshield glass. Ending on nothing, or on glass after crossing a back face,
+  shows space where a wall should be. Result: 0 for every eye (must be 0). Rays that see through a back face to a
+  solid face behind it are listed for information: the throttle quadrant (up to 16), the shell (3-18) and the console
+  (up to 7).
+  Before the fix there were three faults:
+  - The exact boolean returned an empty mesh for the console body (`bool_cut` now checks the volume and retries with
+    the Manifold solver, printing `BOOL CHECK`).
+  - The shell's skin faces under the windshield were wound outward (the grid aimed them at z 1.4 instead of the clamp
+    centre 0.9).
+  - The ±30 cm pane cutters and the open-sheet boolean tore the skin between each front pane and its side pane.
+    Three changes in the shell fix it. The cutters are now ±6 cm. Flat Hull Cream frame bands, 15 cm wide, sit 2 mm
+    outside the glass plane behind the skin, run 2 cm past the hinge, and stay 5 mm inside the cone. A walnut cove
+    closes the slit between the floor edge and the cone-pinched wall foot (HF X 1960-2262).
+- `Renders/36_DashCulled.png` draws the cockpit with backface culling on every material, as Unreal does: the pilot's
+  and copilot's dash at -12 deg, the copilot's hinge corner from the pilot, standing behind the seats, the floor edge by
+  the pilot's seat, and the copilot's sill corner. The other sheets draw both sides of each face, so they hid these
+  gaps.
 - Side pane from PilotEye: 19-49 deg left, -16 to +12 deg (brief about 40-75 / -10 to +15): a consequence of the
   brief's hinge-line geometry, not a build error.
 - `LAYOUT PATH` uses the level check's metric (`Tools/Tests/eva/eva_reach.py`: D-ring -> the DoorPlane centre -> any rail

@@ -485,6 +485,8 @@ CK_HW = [(1815, 2.0), (1950, 2.0), (2050, 1.98), (2120, 1.94), (2191, 1.86), (22
 CK_ROOF = [(1815, 3.50), (1950, 3.50), (2050, 2.88), (2120, 2.22), (2191, 1.80), (2268, 1.80)]
 CK_XS = [1815, 1850, 1896, 1904, 1950] + list(range(1960, 2262, 10)) + [2262]
 CK_ZC = 0.90
+CK_BAND, CK_BAND_Z, CK_BAND_CONE = 0.15, 0.002, 0.005   # pane frame bands (dash-gap fix): width, outside the glass, cone clearance
+CK_CUT = (-0.06, 0.06)                           # pane hole cutters' depth about the glass planes (was +-0.30: cut across the creases)
 
 
 def ck_section(X):
@@ -526,10 +528,15 @@ def _sl_cockpit_shell():
     swf = lambda c: 'WalnutVeneer' if c.z < 0.60 else ('ShuttleOrange' if c.z < 0.75 else 'HullCream')
     nk = len(rows[0]) - 1
     swk = lambda k: 'WalnutVeneer' if k in (0, nk - 1) else ('ShuttleOrange' if k in (1, nk - 2) else 'HullCream')
-    skin = grid_bm(rows, swf, lambda c: Vector((0, -c.y, 1.4 - c.z)), sw_k=swk)
+    # facing: toward the section's clamp centre (z CK_ZC), and on the glass planes the plane's cabin side (dash-gap fix:
+    # the old rule aimed at z 1.4 and turned the skin faces under the windshield outward, so Unreal culled the skin
+    # round the sill and the pane corners and showed space through the glass behind it)
+    wpl = ws_planes(0.02)
+    skin = grid_bm(rows, swf, lambda c: next((-n_ for P, n_ in wpl if abs((c - P).dot(n_)) < 0.03),
+                                             Vector((0, -c.y, CK_ZC - c.z))), sw_k=swk)
     cut = []
     for nm, F, outl in pane_frames():
-        c_ = bm_uv(bm_extrude(outl, -0.30, 0.30), 'Ink')
+        c_ = bm_uv(bm_extrude(outl, *CK_CUT), 'Ink')
         cut.append(bm_xf(c_, F))
     a.add(bool_cut_ht(skin, cut), None, mat=L0, keep_uv=True, smooth_angle=30)
     # reveals (inside skin +0.02 -> the cone skin -0.10), chrome rings, the post, rivets
@@ -557,6 +564,21 @@ def _sl_cockpit_shell():
     fl = [(X / 100.0, min(r_[0].y, ck_wall_y(X, -0.02))) for X, r_ in zip(CK_XS, rows)]
     fpoly = [(x, y) for x, y in fl] + [(x, -y) for x, y in reversed(fl)]
     a.add(bm_extrude(fpoly, -0.02, 0.0), 'PanelSlate', mat=L0)      # 2 thick: the belly rises under the kick panel
+    # floor cove (dash-gap fix): where the cone pinches the lower walls the wall's foot (the cone limit at z 0) stands
+    # outboard of the floor's edge (the limit at z -0.02), which left a slit to space along the floor from X 1960 to the
+    # kick panel. A walnut strip from 1 cm inboard of the floor's edge (1 mm up, so it laps over the seam) up to the
+    # wall's foot closes it; it shares the wall's points, so the 6 cm cone slide below moves it with the wall.
+    cove = []
+    for sy in (1, -1):
+        for (X0, r0), (X1, r1) in zip(zip(CK_XS, rows), zip(CK_XS[1:], rows[1:])):
+            f0 = Vector((X0 / 100.0, sy * (min(r0[0].y, ck_wall_y(X0, -0.02)) - 0.01), 0.001))
+            f1 = Vector((X1 / 100.0, sy * (min(r1[0].y, ck_wall_y(X1, -0.02)) - 0.01), 0.001))
+            w0 = r0[0] if sy > 0 else r0[-1]
+            w1 = r1[0] if sy > 0 else r1[-1]
+            if abs(w0.y) - abs(f0.y) < 0.012 and abs(w1.y) - abs(f1.y) < 0.012:
+                continue
+            cove.append(face([f0, f1, w1, w0], (0, -sy, 0.3)))
+    polys_add(a, cove, 'WalnutVeneer', mat=L0)
     a.add(bm_box(2.15, 0.92, 0.005), 'ShuttleOrange', mat=L0 @ T(18.15 + 1.075, 0, 0.0025))
     for sy in (-1, 1):
         a.add(bm_box(2.15, 0.04, 0.005), 'CabinTeal', mat=L0 @ T(18.15 + 1.075, sy * 0.48, 0.0025))
@@ -581,6 +603,41 @@ def _sl_cockpit_shell():
             else:
                 hi = mid
         v.co = c.lerp(p, lo) - Vector((CK_X0, 0, 0))
+    # pane frame bands (dash-gap fix): the skin's window holes come from an open-sheet boolean, which tore the skin
+    # between each front pane and its side pane and left ragged gaps to space at the hinge corners. A flat Hull Cream
+    # band 15 cm wide round every pane, 2 mm outside the glass plane (2.2 cm behind the skin, like the reveals it
+    # meets), backs the skin there: where the skin is whole it hides the band, where the boolean left a gap the band
+    # reads as more cream skin. Each band runs 2 cm past its own hinge line so the bands of two planes overlap, and each
+    # outer point is pulled in along the band toward the pane until it is 5 mm inside the cone (the cone's mullion at the
+    # hinges is only 1 cm outside the glass planes). Built after the cone slide so it stays flat and faces the cabin.
+    band = []
+    for nm, F, outl in pane_frames():
+        o = ccw(outl)
+        ob = offset_poly(o, CK_BAND)
+        if nm in ('Side_Copilot', 'Side_Pilot'):
+            hx = (F.inverted() @ (WS_G0 + WS_U * ((1 if nm == 'Side_Copilot' else -1) * WS_HINGE_U))).x
+            ob = [((max(x, hx - 0.02) if hx < 0 else min(x, hx + 0.02)), y) for x, y in ob]
+        else:
+            ob = [(max(-WS_HINGE_U - 0.02, min(WS_HINGE_U + 0.02, x)), y) for x, y in ob]
+        pi = [F @ Vector((x, y, -CK_BAND_Z)) for x, y in o]
+        po = []
+        for P0, (x, y) in zip(pi, ob):
+            P1 = F @ Vector((x, y, -CK_BAND_Z))
+            lo, hi = 0.0, 1.0
+            if cone_clearance(P1) < CK_BAND_CONE:
+                for _ in range(16):
+                    mid = (lo + hi) / 2
+                    if cone_clearance(P0.lerp(P1, mid)) >= CK_BAND_CONE:
+                        lo = mid
+                    else:
+                        hi = mid
+                P1 = P0.lerp(P1, lo)
+            po.append(P1)
+        zc = F.to_3x3() @ Vector((0, 0, 1))
+        n = len(o)
+        band += [face([po[k], po[(k + 1) % n], pi[(k + 1) % n], pi[k]], zc) for k in range(n)
+                 if (po[k] - pi[k]).length > 0.002 or (po[(k + 1) % n] - pi[(k + 1) % n]).length > 0.002]
+    polys_add(a, band, 'HullCream', mat=L0)
     # sockets
     a.socket('Glass', tuple(WS_G0 - Vector((CK_X0, 0, 0))))
     a.socket('Console', (22.10 - CK_X0, 0, 0))
@@ -2308,6 +2365,86 @@ def sl_hood_check():
               + (f': {sorted(set(bad))}' if bad else ''))
 
 
+SEE_EYES = {'pilot': None, 'copilot': None, 'standing': (1990, 0, 165), 'standing_pilot': (2040, -50, 160),
+            'standing_copilot': (2040, 50, 160)}
+
+
+def sl_seethrough_check(verbose=True):
+    """LAYOUT SEETHROUGH (dash-gap fix): Unreal draws one side of every face, so a gap anywhere in the cockpit shows
+    space. From the pilot's, copilot's and three standing eyes, rays fan over the cockpit ahead (azimuth -80..+80,
+    elevation -60..+20, every 2 deg) and, finer, over the dash (azimuth -60..+60, elevation -40..+5, every 0.5 deg).
+    Each ray walks through back faces (invisible in Unreal) until it meets a front face (solid: fine) or the windshield
+    glass (a window: fine, unless the ray crossed a back face first); a ray that meets nothing, or the glass behind a
+    back face, shows space where a wall should be (FAIL). Rays whose first hit is a back face (they
+    look through a wall at something behind it) are counted too, for information. Uses the placed ship layout (SLC),
+    preview cards excluded. Returns {eye: leaks}."""
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    C0 = SLM @ hf(2150, 0, 100)
+    verts, polys, owner = [], [], []
+    for o in SLC.all_objects:
+        if o.type != 'MESH' or o.name.startswith('pv_'):
+            continue
+        bb = [o.matrix_world @ Vector(c) for c in o.bound_box]
+        lo = Vector([min(b[i] for b in bb) for i in range(3)])
+        hi = Vector([max(b[i] for b in bb) for i in range(3)])
+        if any(lo[i] > C0[i] + 6.0 or hi[i] < C0[i] - 6.0 for i in range(3)):
+            continue
+        oe = o.evaluated_get(dg)
+        me = oe.to_mesh()
+        base = len(verts)
+        verts += [o.matrix_world @ v.co for v in me.vertices]
+        for p_ in me.polygons:
+            polys.append([base + i for i in p_.vertices])
+            sl = o.material_slots[p_.material_index].material if p_.material_index < len(o.material_slots) else None
+            owner.append((o.data.name, bool(sl and 'Glass' in sl.name) or 'WindshieldGlass' in o.data.name))
+        oe.to_mesh_clear()
+    tree = BVHTree.FromPolygons(verts, polys)
+    fans = [(range(-80, 81, 2), range(-60, 21, 2), 1.0), (range(-120, 121), range(-80, 11), 0.5)]
+    res = {}
+    for en, hfp in SEE_EYES.items():
+        E = SL_EYES[en].translation if hfp is None else SLM @ hf(*hfp)
+        leaks, thru, n = [], {}, 0
+        for azs, els, st in fans:
+            for az_ in azs:
+                for el_ in els:
+                    az, el = az_ * st, el_ * st
+                    a_, e_ = math.radians(az), math.radians(el)
+                    d = Vector((math.cos(e_) * math.cos(a_), math.sin(a_) * math.cos(e_), math.sin(e_)))   # +Y port
+                    n += 1
+                    p0, first_back = E.copy(), None
+                    for _ in range(12):
+                        loc, nrm, idx, dist = tree.ray_cast(p0, d, 12.0)
+                        if idx is None:
+                            leaks.append((az, el, first_back))
+                            break
+                        nm, gl = owner[idx]
+                        if gl and first_back:                   # through a culled face, then out of a window
+                            leaks.append((az, el, first_back))
+                            break
+                        if gl or nrm.dot(d) < 0:
+                            if first_back:
+                                thru[first_back[0]] = thru.get(first_back[0], 0) + 1
+                                if os.environ.get('SEE_DBG'):
+                                    print('SEE_THRU', en, az, el, first_back, nm)
+                            break
+                        if first_back is None:
+                            q = loc - SLM.translation
+                            first_back = (nm, round(q.x * 100), round(-q.y * 100), round(q.z * 100))
+                        p0 = loc + d * 0.0005
+        res[en] = len(leaks)
+        msg = f'LAYOUT SEETHROUGH {en}: {len(leaks)} of {n} rays reach space (must be 0)'
+        if leaks and verbose:
+            by = {}
+            for az, el, fb in leaks:
+                by.setdefault(fb[0] if fb else '<open>', []).append((az, el, fb[1:] if fb else None))
+            msg += '; first back face crossed (HF cm, Unreal Y): ' + '; '.join(
+                f'{k} x{len(v)} e.g. az/el {v[0][0]}/{v[0][1]} at {v[0][2]}' for k, v in sorted(by.items(), key=lambda kv: -len(kv[1])))
+        msg += '; through a back face to a solid face behind (info): ' + (', '.join(f'{k} {c}' for k, c in sorted(thru.items(), key=lambda kv: -kv[1])) or 'none')
+        print(msg)
+    return res
+
+
 def ship_previews():
     global SLC, SHIP
     SLC = bpy.data.collections.new('PreviewShipLayout')
@@ -2343,6 +2480,7 @@ def ship_previews():
     sl_rail_checks()
     sl_eye_checks()
     sl_hood_check()
+    sl_seethrough_check()
 
 
 # ================================================================ renders 30-33
@@ -2442,6 +2580,62 @@ def ship_renders():
     ts((17.0, 0.6, 1.5), (17.0, -2.0, 1.6), 22)               # CabinStarboard (1700), Patched
     contact_sheet(tiles, 4, '33_ShipZones.png', '33_ShipZones_Gray.png')
     tiles.clear()
+    for o in lights:
+        bpy.data.objects.remove(o, do_unlink=True)
+    SLC.hide_render = True
+    scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+    dash_culled_sheet()
+
+
+DASH_SHEET = []
+
+
+def dash_culled_sheet():
+    """36_DashCulled: the dash and the windshield frame from the seats and standing, rendered with backface culling on
+    every material, as Unreal draws them, so a gap to space or a face wound the wrong way shows (the other sheets draw
+    both sides and hid the dash gaps Jake found). Once per run: a full build calls it from ship_renders, which already
+    has the F6d console; `--only F6d` calls it from f6d_renders."""
+    if DASH_SHEET or os.environ.get('SHIP_NORENDER'):
+        return
+    DASH_SHEET.append(1)
+    SLC.hide_render = False
+    mats = {}
+    for o in SLC.all_objects:
+        for sl in getattr(o, 'material_slots', []):
+            if sl.material and sl.material not in mats:
+                mats[sl.material] = sl.material.use_backface_culling
+                sl.material.use_backface_culling = True
+    lights = []
+    for x, e in ((13.0, 110), (16.0, 110), (18.8, 70), (20.4, 25)):
+        pl = bpy.data.lights.new(f'DCLamp{len(lights)}', 'POINT'); pl.energy = e; pl.color = lin('FFF6D8')[:3]; pl.shadow_soft_size = 0.3
+        po = bpy.data.objects.new(pl.name, pl); scene.collection.objects.link(po)
+        po.location = tuple(SLM @ Vector((x, 0, 1.9 if x > 20 else 2.6)))
+        lights.append(po)
+    scene.render.resolution_x, scene.render.resolution_y = 800, 450
+    tiles = []
+
+    def tv(E, az, el, hfov):
+        tiles.append(f'_dc{len(tiles):02d}.png')
+        d = Vector((math.cos(math.radians(el)) * math.cos(math.radians(az)), math.sin(math.radians(az)) * math.cos(math.radians(el)),
+                    math.sin(math.radians(el))))
+        cam_d.sensor_fit = 'HORIZONTAL'
+        cam.location = tuple(E)
+        cam.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
+        cam_d.angle = math.radians(hfov)
+        scene.render.filepath = os.path.join(OUT, 'Renders', tiles[-1])
+        bpy.ops.render.render(write_still=True)
+        cam_d.sensor_fit = 'AUTO'
+        print('rendered', tiles[-1])
+    E, C = SL_EYES['pilot'].translation, SL_EYES['copilot'].translation
+    tv(E, 0, -12, 90)                                   # the pilot's dash (Jake's view)
+    tv(C, 0, -12, 90)                                   # the copilot's dash
+    tv(E, -40, 4, 70)                                   # the pilot across to the copilot's hinge corner and side pane
+    tv(SLM @ hf(*SEE_EYES['standing']), 0, -14, 70)     # standing behind the seats
+    tv(SLM @ hf(*SEE_EYES['standing_pilot']), 70, -40, 80)   # the floor edge by the pilot's seat
+    tv(SLM @ hf(*SEE_EYES['standing_copilot']), 25, -14, 60)  # the sill corner, copilot side
+    contact_sheet(tiles, 2, '36_DashCulled.png', '36_DashCulled_Gray.png')
+    for m, v in mats.items():
+        m.use_backface_culling = v
     for o in lights:
         bpy.data.objects.remove(o, do_unlink=True)
     SLC.hide_render = True

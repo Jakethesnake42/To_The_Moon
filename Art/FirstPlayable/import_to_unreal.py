@@ -226,6 +226,9 @@ SETS = {
         # Review 1 (F6d): the tool board at 104 wide, its tools re-laid (same Home_* / LanyardPeg_* socket names)
         'SM_Airlock_ToolBoard',
     ],
+    # Jake's dash gaps: the console's hood and glare shield (the exact boolean had dropped them), the shell's skin winding
+    # under the windshield, its pane frame bands and floor cove. Same sockets and slots as before.
+    'DashFix': ['SM_Ship_CockpitShell', 'SM_FlightDeck_Console'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {

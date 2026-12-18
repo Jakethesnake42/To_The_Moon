@@ -1624,15 +1624,13 @@ def bm_sweep_yz(path, half_a, half_b, n=8):
     return bm
 
 
-def bool_cut(base, cutters):
-    """Boolean DIFFERENCE (exact solver) of cutter bmeshes from base. Faces keep their operand's UVs, so a cutter given
-    an Ink UV lines its hole in Ink. Consumes the inputs; returns a triangulated bmesh."""
+def _bool_run(base, cutters, solver):
+    """One Boolean DIFFERENCE pass (copies of the inputs) with the given solver. Returns a bmesh."""
     tmp = []
 
     def to_obj(b, nm):
         me = bpy.data.meshes.new(nm)
         b.to_mesh(me)
-        b.free()
         o = bpy.data.objects.new(nm, me)
         scene.collection.objects.link(o)
         tmp.append(o)
@@ -1641,7 +1639,7 @@ def bool_cut(base, cutters):
     for c in cutters:
         md = ob.modifiers.new('cut', 'BOOLEAN')
         md.operation = 'DIFFERENCE'
-        md.solver = 'EXACT' if 'EXACT' in BOOL_SOLVERS else BOOL_SOLVERS[0]
+        md.solver = solver
         md.object = to_obj(c, 'tmp_cut')
     dg = bpy.context.evaluated_depsgraph_get()
     me = bpy.data.meshes.new_from_object(ob.evaluated_get(dg))
@@ -1652,6 +1650,41 @@ def bool_cut(base, cutters):
         m_ = o.data
         bpy.data.objects.remove(o, do_unlink=True)
         bpy.data.meshes.remove(m_)
+    return out
+
+
+def _bm_vol(b):
+    b.normal_update()
+    return b.calc_volume(signed=True)
+
+
+def bool_cut(base, cutters):
+    """Boolean DIFFERENCE (exact solver) of cutter bmeshes from base. Faces keep their operand's UVs, so a cutter given
+    an Ink UV lines its hole in Ink. Consumes the inputs; returns a triangulated bmesh.
+    The result is checked by volume (base - sum of cutters <= result <= base, closed operands): the exact solver in
+    Blender 5.2 can return an empty or gutted mesh (the ship layout console lost its hood and glare shield that way, and
+    Unreal showed space through the dash). On a failed check it retries with the Manifold solver, then Float, and prints
+    BOOL CHECK."""
+    import inspect
+    v_b = _bm_vol(base)
+    v_c = sum(abs(_bm_vol(c)) for c in cutters)
+    closed = all(e.is_manifold for e in base.edges)
+    where = '%s:%d' % (inspect.stack()[1].function, inspect.stack()[1].lineno)
+    out = None
+    for solver in [s_ for s_ in ('EXACT', 'MANIFOLD', 'FLOAT') if s_ in BOOL_SOLVERS]:
+        res = _bool_run(base, cutters, solver)
+        v_r = _bm_vol(res) if res.faces else 0.0
+        ok = len(res.faces) > 0 and (not closed or (v_b - v_c - 1e-4 <= v_r <= v_b + 1e-4))
+        if ok or solver == 'FLOAT':
+            out = res
+            if solver != 'EXACT' or not ok:
+                print(f'BOOL CHECK {where}: base {v_b:.4f} m3, cutters {v_c:.4f}, result {v_r:.4f} with {solver}'
+                      + ('' if ok else ' STILL OUT OF RANGE'))
+            break
+        res.free()
+    base.free()
+    for c in cutters:
+        c.free()
     bmesh.ops.triangulate(out, faces=[f for f in out.faces if len(f.verts) > 3], quad_method='BEAUTY', ngon_method='EAR_CLIP')
     return out
 
@@ -6224,6 +6257,8 @@ if not ONLY or ONLY == 'ShipLayout':
     ship_renders()                          # ship layout: 30_ShipExterior, 31_ShipInterior, 32_SeatEyes, 33_ShipZones
 if not ONLY or ONLY == 'F6d':
     f6d_renders()                           # F6d: 34_SuitColours, 35_HullCam
+    if ONLY == 'F6d' and not os.environ.get('F6D_NORENDER'):
+        dash_culled_sheet()                 # 36_DashCulled (a full build makes it in ship_renders)
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue
