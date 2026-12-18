@@ -50,7 +50,7 @@ bulkhead A (12 m).
 | Part | Build (cm; pivot = the housing's back centre on the wall, +X out of the wall into the hold, +Z up) | Swatch |
 | --- | --- | --- |
 | Housing | A rounded box 72 W x 28 H x 8 deep, corner r 5, bevel 1; a 1.5 `ChromeTrim` lip round the front; four chrome screw heads | `PanelSlate`, `ChromeTrim` |
-| Face (sibling pair, 0.5 proud of the housing front) | An inset 66 x 22: at the left a rounded triangle lens, side 16, pointing up, with an Ink **"!"** 3 mm proud; at the right the legend **SEAL** / **WARNING** (two lines, cap 6.5, condensed 0.8 allowed) | `_Off`: lens `Ink`, legend face `Ink`, letters `PanelSlate` (readable up close when dark). `_On`: lens and legend face `HazardRed_Glow` on `MI_Palette_Sign` (it carries text), letters and "!" `Ink` |
+| Face (sibling pair, 0.5 proud of the housing front) | An inset 66 x 22: at the left a rounded triangle lens, side 16, pointing up, with an Ink **"!"** 3 mm proud; at the right the legend **SEAL** / **WARNING** (two lines, cap 6.5, condensed 0.8 allowed) | `_Off`: lens `Ink`, legend face `Ink`, letters `PanelSlate` (readable up close when dark). `_On`: lens and legend face `HazardRed_Glow` on `MI_Palette_Lamp` (Review 3; was `MI_Palette_Sign`), letters and "!" `Ink` |
 | Card (part of the housing mesh) | A taped `HullCream` card 48 x 14 to the right of the housing, two `Regolith` tape tabs: **IF FLASHING, HOLD ON** / **(TO ANYTHING BOLTED DOWN)** (Ink, cap 4.5 / 2.4; Review 1) | as stated |
 
 **Sockets:** `Face` (the face pivot, +X out), `Hiss_L`, `Hiss_R` are NOT on this mesh (see 7).
@@ -261,9 +261,9 @@ beyond, and on the dark side of the ship, the blinking red triangle is the read.
 The F6c wrist strip's look: **FLOAT 0:32** in `Starlight` digits (the UI kit font) on an `Ink` pill (so it reads on the
 cream hull and on space), with a `HazardRed` triangle chip and an Ink "!" at the left, blinking 1 Hz in step with the
 beacon. When the timer runs out and the tug is called, it becomes **TUG 0:10** with a `ShuttleOrange` square chip,
-steady (caution: a fee is coming), counting down the 10 s. Minimum size 24 px tall at 1080p, scaled down with
-distance from there. If an off-screen pointer is used, it is the existing adrift crew pointer's look (F6c), not a new
-colour. Never Signal Blue here (the person is not an objective marker; the chip is the alarm).
+steady (caution: a fee is coming), counting down the 10 s. Size, stacking and the name: see Review 3, item 4
+(they replace this paragraph's first sizing). If an off-screen pointer is used, it is the existing adrift crew
+pointer's look (F6c), not a new colour. Never Signal Blue here (the person is not an objective marker; the chip is the alarm).
 
 ### 5e. Motion and pose (gameplay-coder / physics-netcode, the look only)
 
@@ -475,3 +475,62 @@ pipeline-artist on stage 11.**
 - **For when the cabin refit lands (`Docs/ShipLayout_Plan.md` section 19 on master):** the handle table in section 3
   gains three handles (rib 1,800 both sides, bulkhead B's cabin face port), 27 in all; the "clear of the toilet cubicle
   (bay 1,700)" note on rib 1,600 drops. Apply it with the refit, not now.
+
+## Review 3 (in level): stage 11 level check (art-director, 18 Dec 2026)
+
+Shots in `Saved/Shots/Stage11/`: `s11_G_doorlamp_on_forced_both.png`, `s11_F_floaters_*`, `s11_J_joiner_view_*`.
+**Passed in level:** handles from 2 m, the LIFE RING station from 3 m, the DOORS & AIR lens. **Fails: the door lamp,
+and two floater reads.**
+
+### 1. Door lamp: yes, switch the lit face to `MI_Palette_Lamp` (my brief's error)
+
+The brief put `SM_SealWarn_DoorFace_On` on `MI_Palette_Sign`. That rule predates `MI_Palette_Lamp`: at the hold's
+exposure the 1.5x sign strength clips Hazard Red to salmon (249 / 102 / 100) and lifts the lettering to white. ArtStyle
+already says every lamp whose colour carries meaning goes on `MI_Palette_Lamp`, and the tiles and lens that pass are on
+it. Your proposal is the fix. No bigger lamp, no stronger emissive, no new instance, no light.
+- **editor-operator (now, in the editor):** on the asset `SM_SealWarn_DoorFace_On`, set material slot 0 to
+  `MI_Palette_Lamp`; save. `_Off` and the housing stay on `MI_Palette`.
+- **pipeline-artist (import script):** in `Art/FirstPlayable/import_to_unreal.py`, move `SM_SealWarn_DoorFace_On` from
+  `SIGN_FACES` to `LAMPS`, so a re-import keeps it. Check the letters and the "!" sit on the Ink cell (4), not a glow cell.
+- **Pass numbers (re-shoot the same two views, lamp forced on):**
+  - 3 m: the lit face's median within R 200 or more, G 80 or less, B 90 or less (the swatch is 230 / 57 / 70); the
+    letters and "!" each channel 60 or less; the `_Off` face 40 or less.
+  - 12 m from bulkhead A: the face reads red, not pink: median R 170 or more and R at least 100 above G. It does **not**
+    have to be brighter than the ceiling lights; a white light always wins on value. The red hue, the blink and the slate
+    frame are the read.
+- **Fallback, only if 12 m still fails after the swap:** pipeline-artist scales the housing and face 1.25x (housing 90 x
+  35, face 82 x 27, lens side 20, cap 8); same placement, bottom edge still 18 above the door.
+- ArtStyle "Two emissive strengths" now says it outright: `MI_Palette_Sign` is only for neutral lit faces (Starlight,
+  like the FASTEN SEAT BELTS sign); a lit face in a reserved colour goes on `MI_Palette_Lamp`, text or not.
+
+### 2. The bubble at the Flat stage
+
+In `s11_F_floaters_flat_server.png` the head is bare: no glints, and no orange collar either. The collar is opaque, so
+this is not the glass being too clear: **the bubble is not drawn**. editor-operator confirms with the same shot at the
+Full stage (same spot, same angle) and the bubble component's visibility at Flat on both machines. Likely a code slip
+(gameplay-coder): the stage swap must toggle only the four `SM_FloatRing_*` meshes and move the whip; the bubble stays
+from ejection until rescue or pickup. No art change.
+
+### 3. Floaters lining up at 11-16 m (a drift-number recommendation for the producer)
+
+From the doorway, ejected people drift straight down the door axis and stack behind each other, so from 11 m only the
+front one reads. For the art read they need about 1.5 m between them sideways at 15 m (6 degrees apart or more).
+**Recommendation:** a random yaw spread of ±20 degrees off dead aft (not 15 in total) plus ±10 degrees of pitch, and
+each person keeps their sideways position across the doorway at the moment they cross the door plane. That is the
+plan's drift number (`PassengerExtras_Plan.md` section 4, "a 15 degree random spread"), so it is the producer's and
+physics-netcode's call; nothing else in the art depends on it.
+
+### 4. HUD markers (gameplay-coder): smaller, stacked, one label per person
+
+They dominate at 11-16 m: each person carries two labels (the passenger seat tag "NAME (1A) NO BELT" and the FLOAT
+pill), at a fixed size while the body shrinks.
+- **One label outside:** hide the passenger seat and belt tag while the person is outside. The pill shows the surname
+  and the time: **PLOOM 0:41** (the red chip says "adrift"; the word FLOAT is not needed). Crew: their player name. The
+  TUG pill: **PLOOM TUG 0:10** with the orange chip.
+- **Size:** pill height 22 px at 1080p up to 6 m, shrinking linearly to 16 px at 15 m, never under 16. Text in the pill
+  at 70 % of its height.
+- **Opacity:** pill 100 % up to 8 m, 70 % beyond; the red chip always 100 % and blinking.
+- **Anchor:** 30 cm above the top of the bubble in world space, so the pill never covers the body or the ring.
+- **Stacking:** where two pills' screen boxes overlap, the farther one moves up by its height plus 2 px (repeat for a
+  third), so they never sit on top of each other.
+- Debug text (the cyan status block in the joiner view) is not part of this; it is off in Shipping.

@@ -608,7 +608,10 @@ Brief: `Docs/Art/Brief_Stage11_Blowout.md`. **[art-director, 18 Dec 2026]**
   `MI_Palette_Sign` (same master, EmissiveStrength 1.5) so the glow doesn't bloom over the lettering. No other strengths.
   **Hue rule:** at 6x the tonemapper clips Signal Blue and Go Green to the same pale cyan. So a coloured lamp that
   must be told apart by hue from another lit lamp near it also uses `MI_Palette_Sign`. The first case is the seat
-  call lamp (Signal Blue) beside the belt lamp (Go Green). **[art-director, 16 Dec 2026]**
+  call lamp (Signal Blue) beside the belt lamp (Go Green). **[art-director, 16 Dec 2026]** **Since `MI_Palette_Lamp`
+  (below), `MI_Palette_Sign` is only for neutral lit faces (Starlight, like the FASTEN SEAT BELTS sign). A lit face in a
+  reserved colour goes on `MI_Palette_Lamp`, text or not: on `MI_Palette_Sign` the SEAL WARNING face clipped to salmon
+  with white letters in the hold (stage 11). [art-director, 18 Dec 2026]**
 - **Emissive lamps keep their hue (`MI_Palette_Lamp`).** In game, the cabin's auto exposure (about EV100 -4) clips
   both strengths above to white (see `Docs/Gotchas.md`). So `M_Toon_Master` gets a static switch `ExposureCompensate`
   (default off) that multiplies emissive by `EyeAdaptationInverse`, and the instance `MI_Palette_Lamp` turns it on
