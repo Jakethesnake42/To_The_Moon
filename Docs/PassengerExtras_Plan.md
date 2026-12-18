@@ -677,6 +677,47 @@ it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
 11. Lag 200 ms: the pull, the ejection and the reel look the same on both screens; a client floating outside puffs
     without rubber-banding; the client's own pull has no corrections above the usual.
 
+### Playtest checklist (reviewer-qa, 18 Dec 2026)
+
+**Solo**
+- Force the roll on (`EventBlowoutRoll on`), take a 4-passenger run, fly to In-flight Events. At T+10 s the hiss, PA and flashing lamps come on and the belt sign lights even if the switch is off.
+- Belt everyone, sit at the controls: nobody moves, the belted passengers stay, the door pops, the bill shows no tow.
+- Unbelt one passenger in the aisle and stand at a grab handle in the hold: they go out, you stay. Throw the ring, reel it in with Use held. Check the results: report 150, rescue bonus 125 (Bonuses), "hauled back in" line, no EXEMPLARY loss.
+- Let the float ring run out (or `RingTimer 5`): tug honk, set down in the hold, tow fee 200, fare refunded, "Towed back by the tug. Furious." and no EXEMPLARY.
+- Shut the blown door with the rear door button, then with CYCLE (inner door sealed, then open): the door shuts, latches, the hold refills in 5 s only with the inner door sealed.
+- `EventBlowoutRoll off`: no event, no lamps, no belt sign change.
+
+**Two players**
+- Host on the inner wheel, client in the hold with no handle: the client is carried out and floats (bubble, ring, puff controls), the host seals the door in time (2 s wheel started inside the warning). Cabin passengers stay.
+- Start the wheel half a second before the burst: torn out of the hands, the cabin is pulled too.
+- Client holds a handle, host stands in the aisle: the host goes out, the client stays and throws the ring; the host grabs it, the client reels. Crew rescue pays 50 against the 150 report.
+- Suited clipped client goes out of the blown door and fetches a floating passenger beyond the ring.
+- Both players check the same ring step, the same drift direction and the same ejected passengers on both screens.
+
+**With lag (100 ms / 2 % and 200 ms / 2 %)**
+- Client pulled out of the door: the pull and the float entry look the same on both screens, with no snap-back at the moment of ejection (the server forces the float at the plane).
+- Client grabs a handle within a quarter second of the burst: they may get tugged a little, but must not be ejected after holding on.
+- Client hanging on the ring while it is reeled: no rubber band, the server and client agree they came back in.
+- Client wheel hold of 4 s against the draft completes on both sides.
+
+**Late join**
+- Join during the warning: lamps blink, belt sign on, no PA or hiss replay if the warning was over. Join mid-burst and with a passenger floating: you see the float ring deflating, the helmet, and the person at the same place.
+- Join with someone holding a handle or hanging on the ring: they show holding on.
+
+**Try to break it**
+- Unbelt a passenger on purpose, let the blowout take them, rescue them: the net must be a loss (125 against 150), never a gain. Do it for yourself: 50 against 150.
+- Rescue the same passenger twice (second blowout with `EventBlowout`, or `PaxEject P-01 Event` twice): the bonus is paid once.
+- `PaxEject P-01 Consequence`, `Lever`, `Interlock`, `Self` and rescue them: no bonus, the report still applies.
+- Throw the ring so it sits outside and reel it empty, throw it at the ship wall, leave it in the ship at rest, jump out with it: it always ends back on its hook, never lost overboard.
+- Shut the rear door while a passenger floats outside, then throw: the tug takes them. Shut it during the burst with the button.
+- Disconnect the client who is floating, holding a handle, on the wheel mid-hold, or on the ring: nobody left stuck, no leftover anchor or wheel lock, the ring lets go.
+- Restart the mission in the middle of the warning, burst and After: no leftover lamps, belt sign, drift, ignored door wall or fee; the next run rolls fresh (watch for the OldPhase item in the limits).
+- Rescue a floater during the 10 s tug wait: note what you are billed.
+- Make the door pop in Cruise with the latch skipped: Consequence tag, no bonus, same pull and the same wheel rules.
+- Hold the wheel while someone else holds the other pair of hands and a burst starts.
+- Press CYCLE during the burst and with someone in the doorway.
+- Cargo run and mixed run: cargo never rolls; mixed rolls.
+
 ### Content
 
 SEAL WARNING lamps (rear door frame, both CYCLE panels, DOORS & AIR lens), the bubble helmet and float ring, the LIFE RING
