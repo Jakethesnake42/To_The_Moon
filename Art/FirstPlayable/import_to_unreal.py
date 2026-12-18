@@ -16,6 +16,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set HullExterior   (also HazardsEVA)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ShipLayout
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6d
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Pillbox
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -229,6 +230,12 @@ SETS = {
     # Jake's dash gaps: the console's hood and glare shield (the exact boolean had dropped them), the shell's skin winding
     # under the windshield, its pane frame bands and floor cove. Same sockets and slots as before.
     'DashFix': ['SM_Ship_CockpitShell', 'SM_FlightDeck_Console'],
+    # Docs/Art/Pillbox_Brief.md (build_pillbox.py): the roof Rock-Buster turret (milestone 5, P1-P2)
+    'Pillbox': [
+        'SM_Pillbox_Collar', 'SM_Pillbox_Bubble', 'SM_Pillbox_Barrel', 'SM_Pillbox_HeatNeedle',
+        'SM_Pillbox_Lamp_Safe_Off', 'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_Off', 'SM_Pillbox_Lamp_Hot_On',
+        'SM_Pillbox_RopeLadder_Rolled', 'SM_Pillbox_RopeLadder_Down', 'SM_Pillbox_Bolt',
+    ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -264,6 +271,8 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # F6a EVA: the lit lenses (their Ink marks sit on non-glow cells, so they stay dark)
          'SM_Airlock_Lens_Green_On', 'SM_Airlock_Lens_Orange_On', 'SM_Airlock_Lens_Red_On', 'SM_Airlock_HomeLamp_On',
          'SM_Suit_ChestLamp_On', 'SM_Suit_Beacon_On', 'SM_FlightDeck_CrewLamp_On', 'SM_FlightDeck_AdriftLamp_On',
+         # Pillbox: the lit lamps and the zap-ring bolt
+         'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_On', 'SM_Pillbox_Bolt',
          # (the PR 25 CREW OUTSIDE lens, airlock lamps and chest box were cut in the ship layout cleanup; the DOORS & AIR
          # panel uses the F6a airlock lenses above)
          }
@@ -275,7 +284,9 @@ UCX_SHELL = {'SM_ShipExt_NoseCone'}   # in-level fix: a shell of skin slabs roun
 GLASS_SLOTS = {'SM_Suit_Helmet', 'SM_Airlock_InnerDoor_Leaf', 'SM_SuitLocker_Suit',
                # ship layout: the porthole glass, bulkhead A's window, the cockpit door's porthole
                'SM_Ship_HoldSegment', 'SM_Ship_CabinSegment', 'SM_Ship_CabinSegment_Twin', 'SM_Ship_BulkheadA',
-               'SM_CockpitDoor_Leaf'}
+               'SM_CockpitDoor_Leaf',
+               # Pillbox: the dome and the gunsight glass
+               'SM_Pillbox_Bubble'}
 RAIL_LOD1 = {'SM_GrabRail_Tube', 'SM_GrabRail_Straight'}      # EVA Review 1; _Standoff: no LOD, a 2,500 cm cull distance in AGrabRail
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).

@@ -407,7 +407,8 @@ the throttle), Space to get up. Cockpit door: Use. Pillbox: section 11.
 
 ## 11. Later: the roof pillbox asteroid blaster (ship upgrade, after milestone 4F)
 
-**Status: Later (milestone 5, the reward loop).** A stage-level spec; it gets its own full spec when it is built.
+**Status: Later (milestone 5, the reward loop).** A stage-level spec. **The full spec is `Docs/Pillbox_Plan.md`
+(18 Dec 2026)**, which wins where the two differ (rope ladder, the whole bubble turns, ring bolts, the netcode).
 Vision's "dorsal rock-blaster turret" Could and ShipFlightDamage's "Could: dorsal rock-blaster" become this.
 
 **Player fantasy:** "Leave the rocks to me!" One crew member sits in a glass bubble on the roof with a 60s ray-gun
@@ -454,6 +455,8 @@ blurs the gunner's view.
 - **P2:** shots, heat, the server shot test, rock shatter and split, replicated hit records. [physics-netcode,
   gameplay-coder]
 - **P3:** the upgrade in the shop, its price and unlock. [economy-designer, gameplay-coder]
+  **Set 18 Dec 2026** (`Docs/RewardLoop_Plan.md` section 6, stage R3): 7,500 credits, unlocked after 3 runs through
+  an asteroid field; fitted in the Hangar by Gibby's Fit-Out Crew; `bHasPillbox` becomes "the company owns `UPG_Pillbox`".
 
 **Smallest version worth playtesting:** P1 + P2 with small rocks only, AUTO through the starter field, one gunner.
 

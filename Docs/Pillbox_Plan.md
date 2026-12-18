@@ -1,0 +1,223 @@
+# Pillbox Plan: the roof Rock-Buster turret (ship upgrade, milestone 5, stages P1-P3)
+
+**Owner:** game-designer (this spec), economy-designer (section 9 numbers), physics-netcode (section 7), gameplay-coder
+(sections 3-6, 8), art-director / pipeline-artist (section 10, `Docs/Art/Pillbox_Brief.md`).
+**Status:** spec and art written 18 Dec 2026 (Claude, while Jake was away). Not built. Expands
+`Docs/ShipLayout_Plan.md` section 11 (the stage-level spec), which stays the short version and now points here.
+**Depends on:** the 4F ship layout (the capped roof mount `SM_ShipExt_PillboxCap` at HF (1500, 0, 370) and the ceiling
+hatch at HF (1500, 0, 342)), the F4 asteroid field (`UAsteroidFieldComponent`), the pilot seat rules (`APilotSeat`).
+P3 also needs the milestone 5 shop, which has no spec yet.
+
+All numbers are PLACEHOLDERS for playtest unless marked otherwise. Coordinates are HF (hull frame, Unreal cm: +X nose,
++Y starboard, +Z up), as `Docs/ShipLayout_Plan.md`.
+
+## 1. The pitch
+
+**"Leave the rocks to me!"** One crew member climbs a rope ladder into a glass bubble on the roof, swings a twin-barrel
+1960s ray gun around and pops asteroids before they reach the ship. The pilot still has to dodge the big ones the gun
+cannot break. It is the first "big toy" upgrade in the shop: loud, showy, a little silly, and it gives a third or fourth
+player a seat that matters in every asteroid field.
+
+**Satire hook:** Gopher Spacelines sells it as the "Rock-Buster Deluxe Defense Bubble". It is a surplus carnival ride
+gun on a bubble from a diner's dessert display, reached by a rope ladder because the real ladder was an extra. Gibby's
+sticker on the dome says **"AIM AWAY FROM FACE"**.
+
+## 2. Design calls (Claude, 18 Dec 2026, while Jake was away; change any)
+
+1. **Rope ladder, not a fixed ladder.** A fixed ladder from floor to ceiling would block the 100 cm aisle. A rope
+   ladder drops from the hatch when you pull its cord and rolls back up when nobody is on the gun. No collision, so the
+   aisle and the trolley still get past. It is also a joke about the company cutting corners.
+2. **The gunner's legs dangle into the cabin.** The seat sits at the bottom of the hatch well, so the gunner's boots hang
+   down into the cabin above head height (about Z 260). Passengers and crew see who is on the gun. Hold the boots in
+   place like a seated pose; no collision below the ceiling.
+3. **The whole bubble turns.** The dome, the seat and the two guns yaw together on a ring (like a carnival ride car);
+   the barrels pitch on side trunnions outside the glass. From outside, anyone can see where the gunner is aiming.
+4. **Heat, not ammo** (as section 11). Holding the trigger forever overheats; short bursts don't. There is no reload.
+5. **Bolts are glowing rings** ("zap rings"), not lasers or bullets. Slow enough to see (600 m/s), big enough to forgive
+   a near aim. They hit only rocks and junk: nothing on the ship, never the station, never a player.
+6. **The gun only fires in flight** (Launch, Cruise, In-flight Events, Arrival before the dock clamps). Otherwise the
+   trigger clicks and the SAFE lamp lights: no shooting the depot.
+7. **No cash per rock.** The results card shows "Rocks busted: 7" (it counts toward the Cool-Jet Barrels unlock, keeps
+   the late-arrival fee the only brake on loitering in a field). A busted rock is not a near miss for the "What a ride!" mood bonus.
+8. **The dome is not a damage zone** in the first version. Roof hits still go to Antenna.
+9. **One gunner at a time.** The seat is a pilot-seat sibling: one pawn, server decides.
+10. **Mild aim help, not lock-on.** Each bolt's hit sphere is the rock's radius plus 1.5 m, so a ring that grazes the
+    rock counts. No homing.
+
+## 3. How it plays (controls)
+
+| Where | Input | What happens |
+| --- | --- | --- |
+| Cabin, under the hatch (X 1,500) | **E** on the Hi-Vis pull cord | The rope ladder drops (0.4 s), the player snaps up into the gunner seat (0.6 s blend, the pilot seat's snap). If someone is already on the gun: "Rock-Buster occupied" and nothing else. |
+| In the seat | **Mouse** | Look. The bubble turns to follow the camera at up to **120 deg/s** yaw; the barrels pitch at up to **90 deg/s**. Fast flicks lead the bubble a little: the gunsight shows where the barrels point now. |
+| In the seat | **Left mouse (hold)** | Fire. The two barrels take turns, **5 bolts a second** in total. |
+| In the seat | **Right mouse (hold)** | Lean into the gunsight: FOV 90 to 55 deg (Should). |
+| In the seat | **F** | "Mark it!": tags the rock under the gunsight; its blip flashes on the cockpit radar for 4 s (Could; ties the gunner to the copilot). |
+| In the seat | **Space** | Drop out: you land on the cabin floor under the hatch (pushed 60 cm along the aisle if someone stands there); the ladder rolls back up after 2 s. |
+
+**Look limits:** yaw free all the way round; pitch **-5 to +85 deg**. **Safety collar:** within **+-20 deg of straight
+aft** the barrels will not go below **+14 deg** (the fin top and the antenna mast). The camera may look there; the
+barrels stop and the gunsight shows a slate "COLLAR" tab. No other part of the ship is in the gun's view above -5 deg
+(the wings and pods are aft and low).
+
+**Seated rules (the pilot seat's):** held in place, not thrown by kicks or rock hits; the camera still gets the jolts.
+The server gets you out if you drop or disconnect. Arms hidden; the gunner's two hands on the grips are part of the seat
+pose. Passengers ignore the gunner (Could: "Look, Harold, a man's legs").
+
+## 4. What the gun does to rocks
+
+The F4 field (`Docs/ShipFlightDamage_Plan.md` F4.2) has crossers (8, the ones that hit), drifters (80) and junk
+(0-2). The gun can shoot all of them.
+
+| Target | Hits to bust | What happens |
+| --- | --- | --- |
+| **Small** (r 1.5 m) | 1 | Shatters (`NS_RockShatter`, palette chunks), spent. |
+| **Medium** (r 4 m) | 3 | Breaks into **2 small rocks** on new paths: the parent's velocity plus **10 m/s** each, opposite ways, at right angles to the bolt. They are real rocks: they can hit the ship ("you made it worse!"), show on the radar and make near misses. |
+| **Large** (r 10 m) | cannot bust | Every **6** hits nudge its path by **3 m/s** away from the bolt (at most **2 nudges** a rock). Should; P2 can ship without it. |
+| **Junk** (tray, tape, foil) | 1 | Pops in a puff of foil confetti before it reaches the windshield. |
+| Decor rocks (never collide) | - | Bolts pass through them. |
+
+- Non-final hits on a medium or large rock show a spark and a chip sound on every screen (cosmetic).
+- **A split rock's pieces** are numbered `FragmentBase (256) + 2 x parent + k` (k 0 or 1) and seeded from the field seed
+  and the parent, so every machine makes the same two pieces.
+- Bolts: **600 m/s** in the ship's frame (they inherit the ship's velocity), **450 m range** (0.75 s), then fade.
+- **Crew outside (EVA):** bolts pass through. Within 1 m of a suited player: a harmless ZAP, a bark ("Hey! Watch it,
+  Rock-Buster!"). Could: a small shove that breaks an unbraced grip, as a prank within limits.
+
+## 5. Heat
+
+- Each bolt adds **7 %** heat (14 bolts, about 2.8 s of holding the trigger, overheats).
+- After **0.5 s** without firing, heat falls **35 % a second**.
+- At 100 %: **overheat**, the gun is locked for **4 s**; steam hisses out of the collar vent **into the cabin** (a short
+  white puff under the hatch: everyone knows the gunner overdid it). After the lock, heat restarts at 40 %.
+- Shown on the **heat dial** on the grip box (green 0-60, orange 60-85, red 85-100) and as a needle. No HUD bar: the
+  dial is in the gunner's view under the gunsight. The gunsight ring dims while locked.
+
+## 6. Co-op roles
+
+- **Gunner:** sees close and fast; busts smalls and mediums; tells the pilot what's left.
+- **Copilot / spotter:** sees far on the radar; calls "Big one, twelve o'clock, leave it to the pilot!" With "Mark it!"
+  the gunner can point a rock out to the copilot the other way.
+- **Pilot:** dodges the large rocks and the split pieces.
+
+| Players | Typical setup in a field |
+| --- | --- |
+| 1 | AUTO flies (it never dodges), you man the gun. A real solo strategy: the gun clears the crossers AUTO would eat. |
+| 2 | Pilot plus gunner. |
+| 3 | Pilot, copilot on the radar, gunner. |
+| 4 | Pilot, copilot, gunner, one on repairs or outside. |
+
+**Targets (tuning, checked by economy-designer in P3):** AUTO plus a busy gunner takes about **half** of AUTO's damaging
+hits (about 1.9 down to about 1.0 a field on the measured field); pilot, copilot and gunner together under **0.5**. A
+field must never be free: the large crosser and split pieces are the floor.
+
+## 7. Netcode (physics-netcode owns the shot test, busts, splits and their replication)
+
+**Who runs what:**
+- **Server:** who is seated, heat (authoritative), the shot test, busts, splits, nudges, the bust records, the
+  "Rocks busted" count.
+- **Gunner's client:** camera, aim, predicted heat, local bolt cosmetics and a predicted impact spark. It sends shots.
+- **Every machine:** draws other players' bolts from the replicated aim and shot counter, draws busts and fragments from
+  the bust records at the render time of the nav state it is drawing (as F4's hits).
+
+**Replicated state:**
+- `APillboxTurret` (placed with the ship, replicated, server-owned): `SeatState` (as `APilotSeat`),
+  `AimYawPitch` (two `uint16`, sent at **20 Hz** while seated, interpolated on other machines), `ShotCounter` (`uint8`,
+  wraps; each step = one bolt from the next barrel), `HeatQ` (`uint8`, 0-255) and `bOverheated`, `bSafe`.
+- `UAsteroidFieldComponent::FAsteroidFieldNetState` gains `Busts` (up to **48** records of
+  `{RockIndex uint16, ServerTime float, Kind (Shatter, Split, Nudge, Junk) uint8, DirQuantized uint8}`, about 8 bytes)
+  and `RocksBusted` (`uint8`). Busted and split parents join the spent list; fragments are generated from the records.
+  Late joiners rebuild the field from the wake, the aims, the hits and the busts.
+- About 10 bytes x 5 a second for shots (unreliable server RPC), 4 bytes x 20 a second for the aim. Busts go in the
+  replicated array (reliable by property replication) plus an unreliable multicast for the instant effect.
+
+**A shot:**
+1. The gunner's client fires at its own pace (5 a second, heat predicted) and sends
+   `ServerFire(ShotSeq uint16, ShotTime float = the ServerTime of the nav render state it is drawing, AimDir
+   FVector_NetQuantizeNormal)`. **Unreliable**: a lost shot is a miss.
+2. The server rejects shots faster than 5 a second (+10 % slack), while overheated, unsafe or not seated, and clamps the
+   aim to the look limits and the safety collar. It adds heat.
+3. **Cheap rewind:** `ShotTime` is clamped to **[now - 0.25 s, now]**. The ship's nav state at that time comes from a new
+   **1 s ring buffer of nav states** on `UShipNavComponent` (30 Hz, interpolated). The muzzle (the barrel's `Muzzle`
+   socket in ship frame) and the aim go to nav space with that state.
+4. The rocks' positions are already a pure function of time (`P0 + V x (t - WakeServerTime)`, plus aims, nudges and
+   splits). The bolt and each live rock within 500 m move in straight lines, so the first contact is **one quadratic**
+   (moving sphere of radius rock r + 1.5 m against a moving point) over the bolt's 0.75 s.
+5. A contact at `ShotTime + t` adds a hit to the rock (server-only `TMap<RockIndex, uint8>`). On the last hit the server
+   writes a bust record stamped `ShotTime + t` and multicasts the effect. Every machine shows it when its render clock
+   reaches that time (usually at once, as F4's hits).
+6. Splits: the two fragments start at the parent's position at the bust time (+-2 m), with the section 4 velocities,
+   and join the server's 30 Hz hit test and near misses like any rock.
+7. **Prediction:** the gunner's client runs the same test against its own render state and plays the spark at once. The
+   shatter waits for the record (one round trip, about 100-200 ms; the spark covers it). A predicted hit that the server
+   misses shows a spark and no shatter: fine.
+
+**Fairness:** the rocks are the same on every machine and the rewind is short, so the gunner hits what they see at
+200 ms ping. A pilot swerve during those 250 ms changes the ship's position in the buffer, not the rocks, so the shot
+is still judged against where the gunner was.
+
+**Bolts:** cosmetic only, drawn in the ship's frame (the ship never moves, F1), no collision. Other machines spawn a
+bolt for each `ShotCounter` step along the interpolated aim.
+
+**Tests (2-player PIE, listen server + 1 client, `Net PktLag=100`, then 200):**
+- `NavRock small 0 0 6` then the client gunner shoots it at 300 m: shatters on both screens at the same moment; no
+  damage; `Busts` has one Shatter.
+- `NavRock medium 0 0 6`: three hits, two fragments on matching paths on both screens; one of them can still hit.
+- Overheat on the client: both see the steam; the server refuses shots during the lock (log `[Pillbox] refused heat`).
+- Late join after a split: the joiner sees the same fragments.
+- AUTO soak with a scripted gunner (`PillboxBot on`, server-only debug that aims at the nearest threat with 0.4 s
+  reaction and +-0.8 deg error) for the hit counts in section 6.
+- Fire outside flight: SAFE, nothing sent.
+
+**Debug (not in Shipping, server-run):** `Pillbox on|off` (the template flag), `PillboxBot on|off`, `PillboxHeat
+<0-100>`, `PillboxStatus` (log the busts and heat), log category `LogPillbox`, lines start `[Pillbox]`.
+
+## 8. Gameplay-coder's part
+
+- **`APillboxTurret`** (new, `Source/ToTheMoon/Flight/`): the collar, the turning bubble (dome, seat, grips, guns) as
+  components, the rope ladder states, the pull cord's `IUseInteractable`, the seat (an `APilotSeat` sibling like
+  `ACopilotSeat`, eye at the dome's `GunnerEye` socket), the look limits and collar, heat, SAFE, the dial and needle,
+  the gunsight dim, steam and sounds. Placed with "Snap Linked Actors" on the cap's spot; when the upgrade is off the
+  cap and the closed hatch show instead.
+- **Flag:** `UMissionTemplate::bHasPillbox` (P1-P2, before the shop), later the company's owned upgrades (P3).
+- **Results card line:** "Rocks busted: N" (from `RocksBusted`).
+- **Barks and PA:** first bust of a run, "Nice shooting, Rock-Buster!" (PA from the pilot's seat); overheat, "She's
+  steaming!"; a split piece that then hits the ship, the gunner gets "You made it worse!" from a crewmate bark (Could).
+- **Hull Status Board:** once owned, the board drawing shows a small circle on the roof (art: the board brief's note).
+
+## 9. Shop, price and unlock (owned by `Docs/RewardLoop_Plan.md` section 6 and `Data/Catalogue.csv`)
+
+The reward loop spec (merged the same day) sets these; this plan follows it:
+- **Price 7,500**, unlocked after **3 runs through an asteroid field** (`UPG_Pillbox`). A clean pair owns it around run 6.
+- **A toy, not an investment, on the starter field:** at the design target (a busy gunner halves the hits,
+  `Pillbox.TargetHitShareBusyGunner` 0.5 in `Data/Milestone5_Rewards.csv`) it saves about 15-35 a run. Denser later
+  fields are where it saves real money.
+- **No cash per rock;** "Rocks busted" goes into the company record and unlocks the **Cool-Jet Barrels** (2,500, at 50
+  rocks: overheat lock 4 s to 2.5 s, section 5).
+- `bHasPillbox` (P1-P2) becomes "the company owns `UPG_Pillbox`" in P3; the debug flag still forces it on.
+- **Check in P2/P3 (economy-designer):** `damage_sim.py` / `reward_sim.py` with the measured `PillboxBot` hit cut,
+  against D16-D21 and the W rules.
+
+## 10. Art (art-director brief: `Docs/Art/Pillbox_Brief.md`; built headless in `Art/FirstPlayable/build_pillbox.py`)
+
+Collar ring, the turning bubble (dome glass, ribs, base band with ROCK-BUSTER), the gunner seat with footrest, grip box
+with the heat dial, needle and the reflector gunsight, two ray-gun barrels on trunnion pods, the rope ladder (rolled and
+down) with the pull cord, the open hatch ring, the zap-ring bolt, the SAFE and overheat lamps. Effects (Niagara, the
+editor's job): muzzle flash ring, bolt fade, impact spark, chip, steam puff, foil confetti; `NS_RockShatter` is reused.
+Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "ding", the ladder unroll, SAFE click.
+
+## 11. Build stages (each testable on its own)
+
+| Stage | What | Owner | Test |
+| --- | --- | --- | --- |
+| **P1** | The art imported; `APillboxTurret` with the ladder, snap in and out, free look, turning bubble, collar, legs in the cabin, behind `bHasPillbox`. No shots. | pipeline-artist (built), editor-operator (import, place), gameplay-coder | 2 players: each takes the gun in turn; the other sees the bubble turn and the legs; the aisle stays passable. |
+| **P2** | Shots, heat, the server shot test with the rewind, bust records, split, junk; replication; the results line; SAFE. Large nudge is Should. | physics-netcode (shot test, busts, splits, ring buffer), gameplay-coder (fire input, heat, dial, sounds, results) | Section 7 tests at 100 and 200 ms; AUTO soak with `PillboxBot`. |
+| **P3** | The shop item, price, unlock, saved ownership. | economy-designer (numbers, sim), gameplay-coder (shop, save) | Buy it, it appears; a new save doesn't have it. |
+
+**Smallest version worth playtesting:** P1 + P2 with small rocks only, AUTO through the starter field, one gunner.
+
+## 12. Open questions for Jake
+
+1. Rope ladder and dangling legs: funny or too silly for the crew's own ship?
+2. Should a gunner's bust ever pay a little (a "pest control" line from Gibby), or stay pride only?
+3. The rope ladder drops in this plan; the reward loop says "the ladder unfolds". Same thing, or a fixed folding ladder?

@@ -4506,6 +4506,10 @@ ship_meshes()
 F6D_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_f6d.py')
 exec(compile(open(F6D_PY, encoding='utf-8').read(), F6D_PY, 'exec'))
 f6d_meshes()
+# ================================================================ 15. PILLBOX (P1-P2): Art/FirstPlayable/build_pillbox.py
+PILLBOX_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_pillbox.py')
+exec(compile(open(PILLBOX_PY, encoding='utf-8').read(), PILLBOX_PY, 'exec'))
+pillbox_meshes()
 
 SECTION = 'Kit'
 
@@ -4522,6 +4526,7 @@ _gme.color_attributes.active_color = _ca
 eva_post_build()                                # EVA glass glints, the PilotEye check on the nose, bounding radii
 ship_post_build()                               # ship layout: tris against the brief, board, console, side pane, reticle
 f6d_post_build()                                # F6d: budgets, LAYOUT HULLCAM
+pillbox_post_build()                            # pillbox: tris against the brief, the gunner's sight lines
 
 # ================================================================ preview layouts
 
@@ -5676,6 +5681,7 @@ for o, m_ in zip(IR_XHAIR, (MAT_CARDS['HullCream'], MAT_SIL)):
 eva_previews()                                  # EVA previews in their own collection (render-hidden)
 ship_previews()                                 # ship layout previews (render-hidden) and the LAYOUT rail / eye checks
 f6d_previews()                                  # F6d previews (render-hidden): suit lineups, walkers, cameras, monitor
+pillbox_previews()                              # pillbox on the ship layout preview (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6259,6 +6265,8 @@ if not ONLY or ONLY == 'F6d':
     f6d_renders()                           # F6d: 34_SuitColours, 35_HullCam
     if ONLY == 'F6d' and not os.environ.get('F6D_NORENDER'):
         dash_culled_sheet()                 # 36_DashCulled (a full build makes it in ship_renders)
+if not ONLY or ONLY == 'Pillbox':
+    pillbox_renders()                       # pillbox: 34_Pillbox
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue
