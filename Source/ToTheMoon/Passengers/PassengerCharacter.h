@@ -9,6 +9,7 @@
 #include "PassengerCharacter.generated.h"
 
 class APassengerAIController;
+class APassengerAttractionPoint;
 class APassengerDawdlePoint;
 class APassengerSeat;
 class UStaticMesh;
@@ -26,7 +27,9 @@ enum class EPassengerUseAction : uint8
 	/** Holding a Gibby Fizz cup: hold Use ServeHoldSeconds. */
 	Serve,
 	/** A Calm want, or Furious: hold Use CalmHoldSeconds (CalmFuriousHoldSeconds when Furious). */
-	Calm
+	Calm,
+	/** Stage 13: Engrossed at a telescope or the photo booth after the horn: hold Use RecallHoldSeconds ("Time to go!"). */
+	Recall
 };
 
 /** What the passenger is doing (server only, never replicated: clients see FPassengerNetState). */
@@ -55,7 +58,15 @@ enum class EPassengerGoal : uint8
 	/** Stands where they are (after a fall in flight, left behind, or put down in flight). */
 	StandStill,
 	/** A short straight walk out of someone's way (the nudge), then back to GoalBeforeStep. */
-	StepAside
+	StepAside,
+	/** Stage 13: walking to a lounge attraction (AttractionPoint). */
+	ToAttraction,
+	/** Stage 13: at the attraction (free time, or Engrossed / Stubborn / Lost after the horn). */
+	AtAttraction,
+	/** Stage 13: in front of a shut door on the way out or back, knocking; then back to GoalBeforeDoor. */
+	WaitAtDoor,
+	/** Stage 13: asleep (on a bench, or where they were put down outside). Carry only. */
+	Asleep
 };
 
 /**
@@ -207,6 +218,55 @@ public:
 	/** Any side: the cockpit point exists and they are heading for or standing in it. */
 	bool IsAtCockpit() const { return NetState.bAtCockpit; }
 
+	// ---- Stage 13: shore leave (server, UShoreLeaveComponent; Docs/PassengerExtras_Plan.md section 3) ----
+
+	/** Free to set off for the lounge now: unbelted, inside the ship, seated or standing about, nobody has them. */
+	bool CanStartShoreOuting() const;
+
+	/** Sets off for Point (null: out onto the berth), standing up first; Line is said as they go ("Finally!"). */
+	void ShoreGoTo(APassengerAttractionPoint* Point, const TCHAR* Line);
+
+	/** Walks back to their own seat by themselves (sits unbelted). */
+	void ShoreHeadHome(const TCHAR* Line);
+
+	/** The horn sounded while they were still in the ship: anyone on the way out turns round. */
+	void ShoreRecalledInside();
+
+	/** The horn's roll. Target: where they need to be for it (the telescope, the bench, the corridor; null = here). */
+	void ShoreApplyRoundUp(EPassengerRoundUp Behaviour, APassengerAttractionPoint* Target);
+
+	/** Once per shore leave tick: attraction mood (bFreeTimeRunning), snoring, the hat. */
+	void TickShoreLeave(double Now, float DeltaSeconds, bool bFreeTimeRunning);
+
+	/** Debug: teleported to Point, at the attraction. */
+	void ShoreDebugPlaceAt(APassengerAttractionPoint* Point);
+
+	/** Still ashore at departure: the tug fetches them, Furious (the manifest removes them from play after this). */
+	void ShoreFetchedByTug();
+
+	/** Server: the attraction they are at or heading for (null: none). */
+	APassengerAttractionPoint* GetAttractionPoint() const { return AttractionPoint.Get(); }
+
+	/** Server: walks back to the seat by themselves when free (came back, recalled, or let go inside after the horn). */
+	bool IsShoreHeadingHome() const { return bShoreHeadingHome; }
+
+	/** Any side, replicated state: the speed multiplier for the crew member leading this passenger (stage 13: a Stubborn
+	 *  one drags, x StubbornLeadSpeedMultiplier, 0.7). physics-netcode's lead code applies it; 1 otherwise. */
+	float GetLeadSpeedMultiplier() const
+	{
+		return NetState.RoundUpBehaviour == EPassengerRoundUp::Stubborn ? FMath::Clamp(Tuning.StubbornLeadSpeedMultiplier, 0.1f, 1.0f) : 1.0f;
+	}
+
+	/** Server: about to go back out for their hat, or on the way (the "All aboard!" check waits for them). */
+	bool HasShoreErrandPending() const { return bHatPending || bHatTrip; }
+
+	/** Server: a crate or bag (Cargo) moving at CargoVelocity hit them. A standing passenger is knocked down when it moves
+	 *  at least CrateKnockMinSpeedCmS (stage 13 Should; physics-netcode can call this from the crate's own hit too). */
+	void OnStruckByCargo(AActor* Cargo, const FVector& CargoVelocity);
+
+	virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation,
+		FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
+
 protected:
 
 	/** Fallback hats by roster HatIndex, for roster entries with no Hat and no default look (P-01..P-06 have one). */
@@ -273,6 +333,23 @@ protected:
 	/** Hold Use this long to calm a Furious passenger (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Service", meta = (ClampMin = "0", Units = "Seconds"))
 	float CalmFuriousHoldSeconds = 3.0f;
+
+	/** Stage 13: hold Use this long on an Engrossed passenger to get them going ("Time to go!", s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Service", meta = (ClampMin = "0", Units = "Seconds"))
+	float RecallHoldSeconds = 1.0f;
+
+	/** Stage 13: knocking on a shut door (every machine). Empty: /Game/Audio/SFX/SFX_CockpitDoorKnock. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
+	TObjectPtr<class USoundBase> KnockSound;
+
+	/** Stage 13: snoring on a bench (every machine). Empty: /Game/Audio/SFX/SFX_PaxSnore if it exists, else silent. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
+	TObjectPtr<class USoundBase> SnoreSound;
+
+	/** Stage 13: the asleep sticker, shown where the want bubble sits (with IconBaseMaterial). Empty:
+	 *  /Game/Art/FirstPlayable/Textures/Icons/T_Pax_Asleep_Zzz if it exists, else "ZZZ" as text. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	TObjectPtr<UTexture2D> AsleepIconTexture;
 
 	/** A speech line stays over the head this long (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Speech", meta = (ClampMin = "0.5", Units = "Seconds"))
@@ -393,6 +470,30 @@ private:
 	/** Server: the last bit to the seat's stand point, straight (no NavMesh). */
 	void StepToSeatStand(const APassengerSeat* Seat);
 
+	/** Server, stage 13: shore leave goals and helpers. */
+	void ThinkToAttraction(double Now);
+	void ThinkAtAttraction(double Now);
+	void ThinkWaitAtDoor(double Now);
+	void ThinkAsleep(double Now);
+	/** Walking out or back through the ship: a shut door ahead (wait and knock) or someone in the doorway (let them
+	 *  through). True if this Think is spent on it. */
+	bool ThinkShoreDoors(double Now);
+	/** Where a walk with ForGoal is going (the attraction spot or the seat's stand point); false if it is not a shore walk. */
+	bool GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& OutTarget) const;
+	/** ResumeOwnGoal's shore leave branch (true = it set the goal). */
+	bool ResumeShoreGoal(bool bComplain);
+	/** The shore state from the goal and where they are (replicated when it changes). */
+	void RefreshShoreState();
+	void SetAttraction(APassengerAttractionPoint* Point);
+	void FallAsleepHere();
+	void WakeUp(const TCHAR* Line);
+	void ShoreRecall(APlayerController* By);
+	void StartHatTrip();
+	/** Server: StartFollow / StartCarry after the horn (the crew has them: no hat trip, a let-go inside walks home). */
+	void NoteShoreHandled();
+	bool IsShoreLeaveRunning() const;
+	bool HasHornSounded() const;
+
 	/** Every machine: the leader and the led passenger never block each other (from the replicated LedBy). */
 	void UpdateLeaderCollisionIgnore();
 
@@ -461,6 +562,37 @@ private:
 	double MarchStuckSince = -1.0;
 	TWeakObjectPtr<APassengerSeat> CallLampSeat;
 
+	// ---- Stage 13, server ----
+	TWeakObjectPtr<APassengerAttractionPoint> AttractionPoint;
+	/** The last attraction they were at or heading for (the hat is left there). */
+	TWeakObjectPtr<APassengerAttractionPoint> LastAttractionPoint;
+	FVector AttractionSpot = FVector::ZeroVector;
+	/** Attractions reached this shore leave (one or two on free time). */
+	int32 AttractionsVisited = 0;
+	bool bSecondAttractionDecided = false;
+	/** Walks back to the seat by themselves (came back, recalled, put down or let go inside after the horn). */
+	bool bShoreHeadingHome = false;
+	/** Led, carried or recalled by the crew after the horn: no "I forgot my hat". */
+	bool bShoreHandled = false;
+	bool bHatRolled = false;
+	bool bHatPending = false;
+	bool bHatTrip = false;
+	double HatLeaveTime = 0.0;
+	/** Shore mood gained this shore leave (capped) and the time banked toward the next gain. */
+	float ShoreMoodGained = 0.0f;
+	float ShoreMoodSeconds = 0.0f;
+	// Waiting at a shut door
+	EPassengerGoal GoalBeforeDoor = EPassengerGoal::StandStill;
+	FVector DoorWaitSpot = FVector::ZeroVector;
+	bool bDoorWaitGoingOut = true;
+	bool bAtDoorWaitSpot = false;
+	double NextDoorCheckTime = 0.0;
+	double NextKnockTime = 0.0;
+	double DoorWaitPenaltySince = -1.0;
+	double DoorYieldUntil = 0.0;
+	double NextSnoreTime = 0.0;
+	double LastCargoKnockTime = -1000.0;
+
 	/** Locked Use action per crew member while they hold Use on this passenger. */
 	TMap<TWeakObjectPtr<const APlayerController>, EPassengerUseAction> LockedUseActions;
 	TMap<TWeakObjectPtr<const APlayerController>, float> LockedCalmSeconds;
@@ -477,6 +609,7 @@ private:
 	double SpeechShownUntil = -1.0;
 	EPassengerMoodBand ShownIconBand = EPassengerMoodBand::Fine;
 	EPassengerWant ShownIconWant = EPassengerWant::None;
+	bool bShownIconAsleep = false;
 	bool bIconsApplied = false;
 	FString ShownMoodText;
 	bool bMeshBaseCaptured = false;

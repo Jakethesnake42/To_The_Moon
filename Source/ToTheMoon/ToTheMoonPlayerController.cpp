@@ -2014,6 +2014,48 @@ void AToTheMoonPlayerController::PaxFurious(const FString& IdOrAll)
 #endif
 }
 
+void AToTheMoonPlayerController::ShoreFree()
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("ShoreFree"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::ShoreHorn()
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("ShoreHorn"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::ShoreStatus()
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("ShoreStatus"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::PaxBehaviour(const FString& IdAndBehaviour)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Behaviour"), IdAndBehaviour.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxAshore(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Ashore"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxToShip(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("ToShip"), IdOrAll.Left(64));
+#endif
+}
+
 void AToTheMoonPlayerController::SeatBeltSign(const FString& OnOff)
 {
 #if !UE_BUILD_SHIPPING

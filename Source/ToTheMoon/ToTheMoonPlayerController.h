@@ -395,6 +395,31 @@ public:
 	UFUNCTION(Exec)
 	void PaxFurious(const FString& IdOrAll);
 
+	/** Stage 13. ShoreFree: free time starts now (shore leave must be running). */
+	UFUNCTION(Exec)
+	void ShoreFree();
+
+	/** Stage 13. ShoreHorn: sounds the recall horn now (the round-up rolls). */
+	UFUNCTION(Exec)
+	void ShoreHorn();
+
+	/** Stage 13. ShoreStatus: the shore leave line and every passenger's shore state, roll and goal (console). */
+	UFUNCTION(Exec)
+	void ShoreStatus();
+
+	/** Stage 13. PaxBehaviour <Id|All> <Back|Engrossed|Stubborn|Asleep|Lost>: forces the roll at the horn (after the
+	 *  horn: applied now to anyone ashore). */
+	UFUNCTION(Exec)
+	void PaxBehaviour(const FString& IdAndBehaviour);
+
+	/** Stage 13. PaxAshore <Id|All>: teleports a passenger to an attraction in the lounge. */
+	UFUNCTION(Exec)
+	void PaxAshore(const FString& IdOrAll);
+
+	/** Stage 13. PaxToShip <Id|All>: teleports a passenger into their own seat (unbelted). */
+	UFUNCTION(Exec)
+	void PaxToShip(const FString& IdOrAll);
+
 	/** SeatBeltSign <on|off>: flips the cockpit seat belt sign switch (no argument: shows it). */
 	UFUNCTION(Exec)
 	void SeatBeltSign(const FString& OnOff);

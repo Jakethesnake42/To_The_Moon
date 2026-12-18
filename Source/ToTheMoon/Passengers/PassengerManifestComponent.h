@@ -136,6 +136,10 @@ public:
 	 *  leader walked off ("Oh! Where did you go?"). */
 	void ReleaseLead(APassengerCharacter* Passenger, bool bLostGrip);
 
+	/** Stage 13: still ashore at departure: the Gopher Recovery Tug takes them home (whoever had them lets go; Furious;
+	 *  removed from play; the entry is marked bFetchedByTug for the payout). UShoreLeaveComponent records the fee. */
+	void FetchByTug(APassengerCharacter* Passenger);
+
 	/** Buckles or unbuckles a seated passenger (the seat's Use). */
 	void SetPassengerBelted(APassengerCharacter* Passenger, bool bBelted, APlayerController* By);
 

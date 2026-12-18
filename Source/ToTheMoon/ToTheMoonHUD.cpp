@@ -4,6 +4,7 @@
 #include "Mission/MissionDirectorComponent.h"
 #include "Cargo/CargoManifestComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
+#include "Passengers/ShoreLeaveComponent.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Arrival/CargoDeliveryComponent.h"
@@ -674,6 +675,15 @@ void AToTheMoonHUD::DrawHUD()
 			DrawText(MoodLine, FLinearColor::White, X, NextY, Font);
 			NextY += 24.0f;
 		}
+
+		// Stage 13: shore leave (free time, who is ashore where, aboard count)
+		const FString ShoreLine = UShoreLeaveComponent::BuildShoreLine(this);
+		if (!ShoreLine.IsEmpty())
+		{
+			DrawText(ShoreLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+			DrawText(ShoreLine, FLinearColor::White, X, NextY, Font);
+			NextY += 24.0f;
+		}
 	}
 	const EMissionPhase Phase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
 	if (Phase == EMissionPhase::PreflightChecks || Phase == EMissionPhase::Launch)
@@ -1305,8 +1315,28 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 		break;
 	}
 	case EMissionPhase::ShoreLeave:
-		OutLines.Add(TEXT("Shore leave: the passengers are sightseeing. Get them all back aboard"));
+	{
+		// Stage 13: from the replicated shore leave state
+		const UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(PC);
+		const FShoreLeaveNetState* ShoreState = (Shore && Shore->IsActive()) ? &Shore->GetShoreState() : nullptr;
+		if (!ShoreState)
+		{
+			OutLines.Add(TEXT("Shore leave: the passengers are sightseeing. Get them all back aboard"));
+		}
+		else if (!ShoreState->bHornSounded)
+		{
+			OutLines.Add(ShoreState->bFreeTimeStarted
+				? FString::Printf(TEXT("Shore leave: free time %d:%02d. Refuel now; the recall horn sounds by itself (or press it on the post)"),
+					FMath::CeilToInt(Shore->GetFreeTimeLeftSeconds()) / 60, FMath::CeilToInt(Shore->GetFreeTimeLeftSeconds()) % 60)
+				: FString::Printf(TEXT("Shore leave: unbuckle the passengers (hold %s on their seat) and open the doors"), *Key));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("Round-up: get everyone back aboard (%d/%d). Engrossed: hold %s on them. Stubborn or lost: lead them. Asleep: carry them"),
+				ShoreState->AboardCount, ShoreState->PassengerCount, *Key));
+		}
 		break;
+	}
 	case EMissionPhase::Refuel:
 	{
 		const URefuelComponent* Refuel = URefuelComponent::Get(PC);

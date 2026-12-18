@@ -802,9 +802,10 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 		AddSectionHeading(LOCTEXT("PassengersHeading", "PASSENGER MANIFEST"));
 		for (const FRunPassengerLine& Line : Summary.Passengers)
 		{
-			const FLinearColor RowColor = Line.bFlew ? ResultsInk() : ResultsRed();
-			const FText Outcome = Line.bFlew ? LOCTEXT("PaxFlew", "Flew")
-				: (Line.bLeftBehind ? LOCTEXT("PaxLeftBehind", "Left at the gate (rebooked)") : LOCTEXT("PaxNoShow", "Did not fly"));
+			const FLinearColor RowColor = (Line.bFlew && !Line.bFetchedByTug) ? ResultsInk() : ResultsRed();
+			const FText Outcome = Line.bFetchedByTug ? LOCTEXT("PaxFetchedByTug", "Arrived home by tug. Furious.")
+				: (Line.bFlew ? LOCTEXT("PaxFlew", "Flew")
+				: (Line.bLeftBehind ? LOCTEXT("PaxLeftBehind", "Left at the gate (rebooked)") : LOCTEXT("PaxNoShow", "Did not fly")));
 			const FText Tumbles = Line.Tumbles > 0
 				? FText::Format(LOCTEXT("PaxTumbles", "Tumbles: {0}"), FText::AsNumber(Line.Tumbles)) : FText::GetEmpty();
 

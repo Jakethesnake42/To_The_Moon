@@ -251,6 +251,59 @@ Every machine draws the post's digits, the clock and the repeater from that. The
 next roll), `PaxAshore <Id|All>` (teleport to an attraction), `PaxToShip <Id|All>` (teleport to their seat),
 `ShoreStatus`. HUD debug line: `Shore: free 0:41 | ashore 3 (Ploom telescope, Fitch bench asleep) | aboard 1/4`.
 
+### Build notes and calls (gameplay-coder) [Decided by Claude, 18 Dec 2026]
+
+Built on `claude/passenger-stage13` (DebugGame compiles). Calls made while building:
+
+- **Where the state lives.** The shore leave's own state (free time end, horn, aboard count, PA and horn counters) is
+  `FShoreLeaveNetState` on `UShoreLeaveComponent` (game state), not inside `FPassengerManifestState`. Each passenger's
+  `FPassengerNetState` gains `ShoreState`, `RoundUpBehaviour`, `AttractionType` and `bAsleep`; the manifest entry copies
+  them and adds `bFetchedByTug`. Status `Ashore` = off the ship after lift-off.
+- **Sending them out.** Before the horn, the server sends one unbelted passenger inside the ship (seated, standing or
+  walking to their seat) every 1.5 s (`ShoreSendIntervalSeconds`), so they leave in a line, not a clump. "Finally!"
+- **Free time at the attractions.** A stay of 25 to 45 s (`AttractionStayMin/MaxSeconds`), then a 50% chance
+  (`SecondAttractionChance`) of a second attraction; otherwise they stay put until the horn. Points with room first
+  (`Capacity`); when all are full, any point. All three are placeholders for economy-designer.
+- **Before the horn, let go inside the ship:** they stand and are sent out again by the next send. After the horn: they
+  walk to their seat (as specced).
+- **Round-up targets.** Engrossed walks to the nearest telescope or photo booth if not at one; Asleep walks to the nearest
+  bench point (none: falls asleep where they stand); Lost walks to the nearest StaffOnly point. With no telescope / booth
+  or StaffOnly point in the level, Engrossed and Lost become Stubborn (logged). Comes back: "Coming, coming!" and walks to
+  the seat (no vending stop yet).
+- **The guarantee** (at least one to fetch, at most one asleep) applies when the run's roster is 4 or more
+  (`RoundUpGuaranteeMinPassengers`), counting only the passengers ashore at the horn; `PaxBehaviour` forced rolls are
+  never re-rolled.
+- **Anyone still inside the ship at the horn** (walking out) turns round ("Already? I only just got off!") and goes home;
+  they do not roll.
+- **Engrossed recall:** hold Use 1 s (`RecallHoldSeconds` on the passenger) "Time to go! (Ploom)" → "Oh! Is it that time
+  already?", they walk home. Counts as handled (no hat).
+- **The hat** (Should): rolled once per passenger per run, when they sit in their own seat after the horn having come back
+  by themselves (not led, carried or recalled) and before "All aboard!". 1.5 s later they stand: "I left my hat at the
+  telescope!", walk to the last attraction, "Found it!", walk home. "All aboard!" waits for them. Leading or carrying them
+  on the way cancels the trip.
+- **"All aboard!"** needs everyone inside the ship volume after the horn and nobody walking out or about to go for a hat.
+- **Shut doors.** The inner door counts as shut while sealed; the rear door while it is more than 35% closed. The waiting
+  spot is 90 cm in front of the door on the passenger's side. Knock line going out "Hello? Is this the way out?", coming
+  back "Hello? Let us back in!". Single file: a walker within 2.2 m of a doorway waits 0.5 s while another walking
+  passenger is within 60 cm of its centre.
+- **The tug fee** is recorded under the Shore Leave phase. A fetched passenger's mood is set to 0 (Furious) and they say
+  "You LEFT me there?!"; the results row reads "Arrived home by tug. Furious." with fare 0.
+- **Departing from Shore Leave** jumps to Payout (as a Refuel jump does); the pump opens at the start of Shore Leave on
+  runs with a Refuel phase and stays open into Refuel. The not-ready reason "Depart with {name} ashore" comes after the
+  crew reason.
+- **Mixed runs** keep CargoUnload, then Shore Leave, in sequence (the Turnaround is not built). Shore Leave no longer
+  auto-advances on either run type.
+- **The post** shows (with collision) only while the depot exterior shows on a run with a Shore Leave phase; the
+  `ALoungeShutter` is down at the depot otherwise (art brief). Neither is tagged `ShipExterior_Depot`. Before the card
+  meshes are imported the post draws two text lines instead.
+- **The horn** plays from the post's `HornSpeaker` socket and every actor tagged `ShoreLeaveHornSpeaker`; 2D when there
+  are none. Placeholder sound until `SFX_ShoreHorn` exists: `SFX_TugHonk`.
+- **Crate knock** (Should): the passenger's server `NotifyHit` (and a public `OnStruckByCargo` for physics-netcode): a
+  cargo actor moving at 300 cm/s or more (`CrateKnockMinSpeedCmS`) knocks down a standing passenger (not seated, led or
+  carried), at most once per 2 s: the existing knocked down (-10, a tumble), "Ow! Watch the luggage!". Any phase.
+- **Stubborn drag:** `APassengerCharacter::GetLeadSpeedMultiplier()` returns 0.7 for a Stubborn passenger; physics-netcode
+  applies it to the leader.
+
 ### Tests (2-player PIE, listen server + 1 client)
 
 1. Full passenger run to the depot. At the dock, the inner door is open. Unbuckle all four; they walk out through the
@@ -264,7 +317,7 @@ next roll), `PaxAshore <Id|All>` (teleport to an attraction), `PaxToShip <Id|All
 6. Again, depart with one passenger ashore: the tug fetch line, the refund, Furious on the results.
 7. Let the Shore Leave timer run out with two ashore: the fee once, -10 mood each.
 8. Lag (200 ms, 2% loss): leading the Stubborn passenger across the berth and through the rear door, no snapping.
-9. Cargo run regression: no lounge, no post shown, nothing changes.
+9. Cargo run regression: the lounge is shut (the LOUNGE CLOSED shutter is down), no post shown, nothing else changes.
 
 ### Content (art-director brief first, then pipeline-artist)
 

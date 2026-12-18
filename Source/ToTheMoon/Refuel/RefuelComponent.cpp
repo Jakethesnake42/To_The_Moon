@@ -8,6 +8,7 @@
 #include "Cargo/CargoCrateBridge.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
+#include "Passengers/ShoreLeaveComponent.h"
 #include "Preflight/FuelPortSocket.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Preflight/PreflightChecklistComponent.h"
@@ -226,8 +227,9 @@ void URefuelComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase 
 		return;
 	}
 
-	// Leaving Refuel by any route (own flag, never OldPhase: Docs/Gotchas.md)
-	if (RefuelState.bOpen && NewPhase != EMissionPhase::Refuel)
+	// Leaving Refuel by any route (own flag, never OldPhase: Docs/Gotchas.md). Stage 13: the pump opens with Shore Leave
+	// and stays open into Refuel; departing from Shore Leave closes it like a jump past Refuel.
+	if (RefuelState.bOpen && NewPhase != EMissionPhase::Refuel && NewPhase != EMissionPhase::ShoreLeave)
 	{
 		const FString How = !PendingDepartHow.IsEmpty() ? PendingDepartHow
 			: FString::Printf(TEXT("left Refuel for %s"), *TTMRefuelCompHelpers::RefuelPhaseName(NewPhase));
@@ -235,7 +237,11 @@ void URefuelComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase 
 	}
 	PendingDepartHow.Reset();
 
-	if (NewPhase == EMissionPhase::Refuel)
+	// Stage 13: on runs with a Refuel phase, the depot pump opens when Shore Leave starts (refuel during free time)
+	const UMissionDirectorComponent* PhaseDirector = UMissionDirectorComponent::Get(this);
+	const bool bShoreLeaveOpens = NewPhase == EMissionPhase::ShoreLeave && PhaseDirector
+		&& PhaseDirector->GetActivePhases().ContainsByPredicate([](const FMissionPhaseEntry& Entry) { return Entry.Phase == EMissionPhase::Refuel; });
+	if (NewPhase == EMissionPhase::Refuel || bShoreLeaveOpens)
 	{
 		if (RefuelState.bClosed)
 		{
@@ -257,7 +263,8 @@ void URefuelComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase 
 void URefuelComponent::TryOpenRefuel()
 {
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
-	if (!Director || Director->GetCurrentPhase() != EMissionPhase::Refuel || RefuelState.bOpen || RefuelState.bClosed)
+	const EMissionPhase OpenPhase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
+	if ((OpenPhase != EMissionPhase::Refuel && OpenPhase != EMissionPhase::ShoreLeave) || RefuelState.bOpen || RefuelState.bClosed)
 	{
 		return;
 	}
@@ -968,9 +975,15 @@ float URefuelComponent::GetDepartHoldSeconds(const UObject* WorldContextObject, 
 	else
 	{
 		const FString Outside = TTMRefuelCompHelpers::RefuelFirstCrewOutside(WorldContextObject);
+		const FString Ashore = Outside.IsEmpty() ? UShoreLeaveComponent::GetFirstPassengerAshoreName(WorldContextObject) : FString();
 		if (!Outside.IsEmpty())
 		{
 			OutNotReadyReason = FText::Format(LOCTEXT("NotReadyCrew", "Depart with {0} outside"), FText::FromString(Outside));
+		}
+		else if (!Ashore.IsEmpty())
+		{
+			// Stage 13: a passenger still ashore (the tug fetches them for a fee)
+			OutNotReadyReason = FText::Format(LOCTEXT("NotReadyAshore", "Depart with {0} ashore"), FText::FromString(Ashore));
 		}
 	}
 
@@ -987,10 +1000,12 @@ bool URefuelComponent::TryDepart(APlayerController* User, const UObject* WorldCo
 		return false;
 	}
 
-	// Re-checked at the end of the hold: a second player finishing in the same moment finds the phase over
-	if (!Director->IsMissionActive() || Director->GetCurrentPhase() != EMissionPhase::Refuel)
+	// Re-checked at the end of the hold: a second player finishing in the same moment finds the phase over. Stage 13:
+	// the ship departs from Shore Leave too (a jump to Payout; anyone still ashore is fetched by the tug).
+	const EMissionPhase DepartPhase = Director->GetCurrentPhase();
+	if (!Director->IsMissionActive() || (DepartPhase != EMissionPhase::Refuel && DepartPhase != EMissionPhase::ShoreLeave))
 	{
-		OutMessage = FString::Printf(TEXT("[Mission] Depart refused: the ship departs during Refuel (phase: %s)."),
+		OutMessage = FString::Printf(TEXT("[Mission] Depart refused: the ship departs during Shore Leave or Refuel (phase: %s)."),
 			*TTMRefuelCompHelpers::RefuelPhaseName(Director->GetCurrentPhase()));
 		UE_LOG(LogRefuel, Log, TEXT("%s (%s, requested by %s)"), *OutMessage, Source, *TTMRefuelCompHelpers::RefuelPlayerName(User));
 		return false;
@@ -1003,7 +1018,7 @@ bool URefuelComponent::TryDepart(APlayerController* User, const UObject* WorldCo
 
 	// The close (on the phase change) bills fuel, hose and crew
 	Refuel->PendingDepartHow = FString::Printf(TEXT("departed by %s (%s)"), *Who, Source);
-	const bool bAdvanced = Director->AdvancePhase();
+	const bool bAdvanced = DepartPhase == EMissionPhase::ShoreLeave ? Director->JumpToPhase(EMissionPhase::Payout) : Director->AdvancePhase();
 	Refuel->PendingDepartHow.Reset();
 	OutMessage = bAdvanced ? FString::Printf(TEXT("[Depot] Departed (%s)."), NotReady.IsEmpty() ? TEXT("all ready") : *NotReady.ToString())
 		: FString(TEXT("[Mission] Depart refused: the phase did not advance."));

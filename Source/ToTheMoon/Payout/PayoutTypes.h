@@ -163,6 +163,10 @@ struct FRunPassengerLine
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	bool bLeftBehind = false;
 
+	/** Stage 13: still ashore at departure, fetched by the Gopher Recovery Tug (fee on the ledger, fare refunded, Furious). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bFetchedByTug = false;
+
 	/** Falls this mission (thrown from a seat, knocked down). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 Tumbles = 0;
@@ -181,7 +185,7 @@ struct FRunPassengerLine
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	float MoodMultiplier = 1.0f;
 
-	/** Paid: BaseFare x MoodMultiplier if they flew, else 0. */
+	/** Paid: BaseFare x MoodMultiplier if they flew (and were not fetched by the tug), else 0. */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 Fare = 0;
 };

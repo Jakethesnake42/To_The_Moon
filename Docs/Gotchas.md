@@ -115,6 +115,13 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - The PC's debug command `ShipDamage` shares its name with the `ShipDamage::` helper namespace (`Damage/ShipDamageTypes.h`). Inside `AToTheMoonPlayerController` member functions `ShipDamage::ParseZone` finds the member function first and fails to compile: write `::ShipDamage::ParseZone` there (and in `AToTheMoonGameState`, whose component pointer is also named `ShipDamage`). (gameplay-coder)
 - `UShipNavComponent::GetNavMode()` is the render state: right after a `MissionStart` it can still read `Docked` from the last mission for a frame or two. Anything keyed on "the nav went Docked" (the repair bill freeze) must also check the mission phase (Arrival or later). (gameplay-coder)
 
+- `UMissionDirectorComponent::GetServerWorldTime` is private. For a time both sides agree on, use the game state's
+  `GetServerWorldTimeSeconds()` (stage 13's free time end is on that clock). (gameplay-coder)
+- Appending to a source file with a bash heredoc writes LF lines into a CRLF file. The file still compiles, but exact-match
+  edit tools then fail on the mixed part. Normalise the line endings after an append. (gameplay-coder)
+- A passenger's `ResumeOwnGoal` has an "at or after Launch: stand still" branch for flight. Anything that lets passengers
+  walk by themselves after landing (stage 13 shore leave) must be checked before it (`ResumeShoreGoal`). (gameplay-coder)
+
 ## Physics and co-op
 - UE 5.8 made `FBodyInstance::MaxDepenetrationVelocity` / `bOverrideMaxDepenetrationVelocity` protected: call `BodyInstance.SetMaxDepenetrationVelocity(v)` (it turns the override on). (physics-netcode)
 - `UPhysicsHandleComponent` drives are Chaos joint drives in Acceleration mode: stiffness and damping are mass independent (a 120 kg crate follows as fast as a 10 kg one). Make weight matter through rules (lift capacity, carry speed), not through the spring. Create it with `NewObject` + `RegisterComponent` rather than subclassing it (MinimalAPI class). The spring is also a slingshot: a crate pinned x cm from its target (door frame) leaves at up to about sqrt(stiffness) * x when it pops free (400 and 150 cm gave 2500-3800 cm/s), and a target that jumps (a remote client's moves arriving in a burst on the server) moves the handle's kinematic body at the jump speed, which the drive's damping passes to the crate. `UGrabberComponent` therefore speed-limits the target (`HoldTargetMaxSpeedCmS`) and caps a held crate's speed relative to its holder (`HeldMaxRelativeSpeedCmS`); keep both if you touch the hold. (physics-netcode)
