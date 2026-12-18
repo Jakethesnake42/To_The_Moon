@@ -161,6 +161,24 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Doors and Air")
 	TObjectPtr<UStaticMeshComponent> DoorAirPanel;
 
+	/** F7a: the THRUSTER LEFT / RIGHT tiles on the hood face between the course ball and the radar (amber steady Dented,
+	 *  red steady Broken), at console sockets Lamp_ThrusterL / _R, else build_f7a.py's spots. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Fly Damage")
+	TObjectPtr<UStaticMeshComponent> ThrusterLampL;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Fly Damage")
+	TObjectPtr<UStaticMeshComponent> ThrusterLampR;
+
+	/** F7a: the ENGINE LIMIT tile above the thruster tiles (console socket Lamp_EngineLimit, else build_f7a.py's spot),
+	 *  lit Shuttle Orange while the cap is on. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Fly Damage")
+	TObjectPtr<UStaticMeshComponent> EngineLimitLamp;
+
+	/** F7a: the lit red line across the throttle quadrant's top at the cap: on the quadrant's arc centre (quadrant frame
+	 *  (0, 0, -21)), turned like the lever to the cap's lever position. Hidden while there is no cap. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Fly Damage")
+	TObjectPtr<UStaticMeshComponent> ThrottleRedLine;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Flight Deck|Doors and Air")
 	TObjectPtr<UStaticMeshComponent> DoorLampRear;
 
@@ -272,6 +290,40 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
 	TSoftObjectPtr<UStaticMesh> DoorAirPanelMeshAsset;
 
+	/** F7a lamp tiles (each skipped for the airlock lens set until imported: orange off / orange lit / red lit). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrusterLampLeftOffMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrusterLampLeftAmberMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrusterLampLeftRedMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrusterLampRightOffMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrusterLampRightAmberMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrusterLampRightRedMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> EngineLimitLampOffMeshAsset;
+
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> EngineLimitLampOnMeshAsset;
+
+	/** F7a: the red line (pivot = the quadrant top's arc centre, drawn at lever 0.5 on top). Until it is imported: the red
+	 *  airlock lens at RedLineFallbackRadiusCm out along the arc. */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrottleRedLineMeshAsset;
+
+	/** F7a: without SM_FlightDeck_ThrottleRedLine, the stand-in lens sits this far from the arc centre (the top's radius). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Fly Damage", meta = (ClampMin = "0", Units = "Centimeters"))
+	float RedLineFallbackRadiusCm = 30.5f;
+
 	/** The radar slot is a little bigger: the blank plate is scaled this much there (README: 1.1, 1.1, 1.0). */
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
 	FVector RadarPlateScale = FVector(1.1, 1.1, 1.0);
@@ -364,6 +416,22 @@ private:
 
 	/** Ship layout L3: the DOORS & AIR lenses from the airlock (every machine, cosmetic). */
 	void RefreshDoorAirPanel();
+
+	/** F7a: the THRUSTER lamps (0 off, 1 amber, 2 red each), ENGINE LIMIT and the red line at CapLever01 (the lever position
+	 *  of the cap, 0 idle .. 1 full) from the replicated fly-damage state. Every machine, cosmetic. */
+	void RefreshFlyDamageLamps();
+	void ApplyFlyDamageLamps(int32 LeftLevel, int32 RightLevel, bool bCapOn, float CapLever01);
+
+	/** F7a lamp meshes: left Off / Amber / Red, right Off / Amber / Red, ENGINE LIMIT Off / On, the red line. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> FlyDamageLampMeshes;
+
+	int32 ShownThrusterLevel[2] = { -1, -1 };
+	int32 ShownEngineLimit = -1;
+	float ShownCapLever01 = -1.0f;
+	FRotator RedLineRest = FRotator::ZeroRotator;
+	FVector RedLineRestLocation = FVector::ZeroVector;
+	bool bRedLineMesh = false;
 
 	/** Lens meshes, Off / On per row (REAR red, INNER green, HOLD orange, LOOSE orange). */
 	UPROPERTY(Transient)

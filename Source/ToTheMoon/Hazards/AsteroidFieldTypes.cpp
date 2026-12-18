@@ -417,7 +417,8 @@ namespace AsteroidField
 		const float WindowEnd = bLast ? TNumericLimits<float>::Max() : SnapX + Spec.ReaimLeadM + Spec.ReaimEveryM;
 
 		const double ShipX = Aim.ShipPos.X;
-		const double SpeedX = FMath::Max(Aim.ShipVel.X, 10.0);
+		// F7a: a weaving AUTO's nose swings a few degrees either way: its mean speed along the route is about its full speed
+		const double SpeedX = FMath::Max(Aim.Weave.bActive ? Aim.ShipVel.Size() : Aim.ShipVel.X, 10.0);
 		int32 Turned = 0;
 		for (FAsteroidRock& Rock : Rocks)
 		{
@@ -429,7 +430,14 @@ namespace AsteroidField
 			// Where the ship will be when it reaches the crossing point (holding its velocity), plus the generated miss
 			const double TimeToShip = (Rock.CrossX - ShipX) / SpeedX;
 			const FVector ShipThere = Aim.ShipPos + Aim.ShipVel * TimeToShip;
-			const FVector Target(Rock.CrossX, ShipThere.Y + Rock.AimMissM.X, ShipThere.Z + Rock.AimMissM.Y);
+			FVector Target(Rock.CrossX, ShipThere.Y + Rock.AimMissM.X, ShipThere.Z + Rock.AimMissM.Y);
+			if (Aim.Weave.bActive)
+			{
+				// F7a: AUTO flies a scripted path by route distance: exactly where it will be at the crossing point
+				const FVector2D There = Aim.Weave.GetOffsetAt(Rock.CrossX);
+				Target.Y = There.X + Rock.AimMissM.X;
+				Target.Z = There.Y + Rock.AimMissM.Y;
+			}
 			const FVector Here = Rock.GetPositionAt(Aim.ServerTime);
 			FVector NewV = (Target - Here) / TimeToShip;
 			NewV.X = 0.0;

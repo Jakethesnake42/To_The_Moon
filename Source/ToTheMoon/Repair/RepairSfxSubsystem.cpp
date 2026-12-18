@@ -37,6 +37,8 @@ const TArray<FName>& URepairSfxSubsystem::GetAllNames()
 		TEXT("TapeRip_01"), TEXT("TapeRip_02"), TEXT("TapeRip_03"), TEXT("TapePeel"), TEXT("FuseClick"), TEXT("BoxDoorSlam"),
 		TEXT("SmackThud"), TEXT("Zap"), TEXT("BoltClunk"), TEXT("StrapTwang"), TEXT("ExtinguisherEmpty"), TEXT("FireWhoomph"),
 		TEXT("SteamHiss"), TEXT("FoamSplat"), TEXT("LostOverboard"),
+		// F7a (damage changes flying): the cough-bang, the catch, the pod relight bang
+		TEXT("EngineCough"), TEXT("EngineCatch"), TEXT("ThrusterRelight"),
 	};
 	return Names;
 }

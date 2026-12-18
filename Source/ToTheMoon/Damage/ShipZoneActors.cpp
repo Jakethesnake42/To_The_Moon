@@ -497,6 +497,54 @@ FTransform AShipEngineBayZoneActor::GetFireWorldTransform() const
 // ---------------------------------------------------------------------------------------------------------------
 // Nose
 
+namespace TTMNoseJunkSpotsLocal
+{
+	// The ship layout windshield (Art/FirstPlayable/build_ship.py, "L1 6-7. the windshield frames") in the Glass socket's
+	// frame (deck axes, cm, UE: +X toward the nose, +Y starboard). The front plane rises 40 deg above horizontal from the
+	// sill (the socket); each side pane is the front plane turned 45 deg about the hinge line at Y -+101, 50 outboard x 60
+	// up the slope, its centre 50 up the slope.
+	constexpr float NoseJunkSlopeDeg = 40.0f;
+	constexpr float NoseJunkSideTurnDeg = 45.0f;
+	constexpr float NoseJunkHingeCm = 101.0f;
+	constexpr float NoseJunkSidePaneWidthCm = 50.0f;
+	constexpr float NoseJunkSidePaneUpCm = 50.0f;
+
+	/** Where each piece was built (front-plane u to starboard, v up the slope, cm): tray on the pilot's pane over the reticle
+	 *  point, tape across the centre post, foil on the copilot's pane's lower half (build_ship.py "junk: ... re-posed"). */
+	const FVector2D NoseJunkBuiltAt[3] = { FVector2D(-58.0f, 43.5f), FVector2D(0.0f, 55.0f), FVector2D(50.0f, 28.0f) };
+
+	/** F7a spots on the front plane: the pilot's pane over the reticle point, and higher on the same pane (a third piece). */
+	const FVector2D NoseJunkFrontSpot(-58.0f, 43.5f);
+	const FVector2D NoseJunkFrontHighSpot(-50.0f, 80.0f);
+
+	/** The offset (Glass frame to Glass frame) that moves piece PieceIndex from where it was built to Spot. */
+	FTransform NoseJunkSpotOffset(int32 PieceIndex, int32 Spot)
+	{
+		const float SlopeRad = FMath::DegreesToRadians(NoseJunkSlopeDeg);
+		const FVector U(0.0f, 1.0f, 0.0f);
+		const FVector V(-FMath::Cos(SlopeRad), 0.0f, FMath::Sin(SlopeRad));
+		const FVector2D Built = NoseJunkBuiltAt[FMath::Clamp(PieceIndex, 0, 2)];
+		const FVector BuiltPoint = U * Built.X + V * Built.Y;
+		if (Spot != ShipDamage::JunkSpotPilotSide)
+		{
+			const FVector2D To = Spot == ShipDamage::JunkSpotPilotFrontHigh ? NoseJunkFrontHighSpot : NoseJunkFrontSpot;
+			return FTransform(FQuat::Identity, U * To.X + V * To.Y - BuiltPoint);
+		}
+		// The pilot's side pane: the same piece turned from the front plane onto that pane's plane, centred on the pane.
+		// Both frames are (across to starboard, up the slope, across x up = out of the glass)
+		const FVector N = (U ^ V);
+		const float TurnRad = FMath::DegreesToRadians(NoseJunkSideTurnDeg);
+		const FVector Hinge = U * -NoseJunkHingeCm;
+		const FVector Outboard = (-U * FMath::Cos(TurnRad) - N * FMath::Sin(TurnRad)).GetSafeNormal();
+		const FVector SideCentre = Hinge + Outboard * (NoseJunkSidePaneWidthCm * 0.5f) + V * NoseJunkSidePaneUpCm;
+		const FVector SideX = -Outboard;
+		const FQuat Front(FMatrix(U, V, U ^ V, FVector::ZeroVector));
+		const FQuat Side(FMatrix(SideX, V, SideX ^ V, FVector::ZeroVector));
+		const FQuat Turn = Side * Front.Inverse();
+		return FTransform(Turn, SideCentre - Turn.RotateVector(BuiltPoint));
+	}
+}
+
 AShipNoseZoneActor::AShipNoseZoneActor()
 {
 	Zone = EShipDamageZone::Nose;
@@ -567,6 +615,7 @@ void AShipNoseZoneActor::ApplyZoneVisual(const FShipZoneNetState& State, bool bI
 	}
 	PlaceTapeFlap(TapeFlap, bTapedMesh ? Taped.Get() : Shattered.Get(), bTapedHole, bTapeCover, ZoneGlassHoleFallback);
 
+	PlaceJunkSpots(State);
 	JunkTray->SetVisibility((State.JunkMask & ShipDamage::JunkTray) != 0 && JunkTray->GetStaticMesh() != nullptr);
 	JunkTape->SetVisibility((State.JunkMask & ShipDamage::JunkTape) != 0 && JunkTape->GetStaticMesh() != nullptr);
 	JunkFoil->SetVisibility((State.JunkMask & ShipDamage::JunkFoil) != 0 && JunkFoil->GetStaticMesh() != nullptr);
@@ -600,16 +649,60 @@ void AShipNoseZoneActor::AnimateVisual(float DeltaSeconds)
 void AShipNoseZoneActor::BeginPlay()
 {
 	Super::BeginPlay();
-	// F6b: the junk's rest poses (the strokes tip them from here)
+	// F6b: the junk's rest poses (the strokes tip them from here); F7a: on their spots
+	CaptureJunkHome();
+	bJunkRestCaptured = true;
+}
+
+void AShipNoseZoneActor::CaptureJunkHome()
+{
+	if (bJunkHomeCaptured)
+	{
+		return;
+	}
+	bJunkHomeCaptured = true;
 	int32 BitCount = 0;
 	const uint8* Bits = TTMEvaJobs::GetJunkBits(BitCount);
 	for (int32 Index = 0; Index < BitCount && Index < 3; ++Index)
 	{
 		const UStaticMeshComponent* Piece = GetJunkComponent(Bits[Index]);
-		JunkRest[Index] = Piece ? Piece->GetRelativeTransform() : FTransform::Identity;
+		JunkHome[Index] = Piece ? Piece->GetRelativeTransform() : FTransform::Identity;
+		JunkRest[Index] = JunkHome[Index];
+		JunkLiftShown[Index] = 0.0f;
+		JunkSpotShown[Index] = INDEX_NONE;
+	}
+}
+
+void AShipNoseZoneActor::PlaceJunkSpots(const FShipZoneNetState& State)
+{
+	// Game worlds only: a pose set in the editor would be saved with the level and then offset twice
+	const UWorld* World = GetWorld();
+	if (!World || !World->IsGameWorld())
+	{
+		return;
+	}
+	CaptureJunkHome();
+	int32 BitCount = 0;
+	const uint8* Bits = TTMEvaJobs::GetJunkBits(BitCount);
+	for (int32 Index = 0; Index < BitCount && Index < 3; ++Index)
+	{
+		UStaticMeshComponent* Piece = GetJunkComponent(Bits[Index]);
+		if (!Piece || (State.JunkMask & Bits[Index]) == 0)
+		{
+			continue;
+		}
+		const int32 Spot = ShipDamage::GetJunkSpot(State.JunkSpots, Bits[Index]);
+		if (Spot == JunkSpotShown[Index])
+		{
+			continue;
+		}
+		JunkSpotShown[Index] = Spot;
+		// The piece's own pose (built in the Glass frame), then the move onto the spot (Glass frame to Glass frame)
+		const int32 PieceIndex = Bits[Index] == ShipDamage::JunkTray ? 0 : (Bits[Index] == ShipDamage::JunkTape ? 1 : 2);
+		JunkRest[Index] = JunkHome[Index] * TTMNoseJunkSpotsLocal::NoseJunkSpotOffset(PieceIndex, Spot);
+		Piece->SetRelativeTransform(JunkRest[Index]);
 		JunkLiftShown[Index] = 0.0f;
 	}
-	bJunkRestCaptured = true;
 }
 
 UStaticMeshComponent* AShipNoseZoneActor::GetJunkComponent(uint8 JunkBit) const

@@ -22,24 +22,28 @@ enum class EHullCamChannel : uint8
 	Tail = 2	UMETA(DisplayName = "2 TAIL"),
 	Port = 3	UMETA(DisplayName = "3 PORT"),
 	Stbd = 4	UMETA(DisplayName = "4 STBD"),
+	/** F7a: the NOSE camera in a chrome pod under the nose cone, looking straight ahead (Docs/ShipFlightDamage_Plan.md
+	 *  F7a.5): the pilot flies by it when junk or tape covers the glass. A knob position. */
+	Nose = 5	UMETA(DisplayName = "5 NOSE"),
 	/** F7: the DOCK camera above the rear door (Docs/Art/Docking_Brief.md section 3). Not a knob position: the docking
-	 *  station's monitor shows it, and the cockpit monitor's AUTO picks it during the back-in. */
-	Dock = 5	UMETA(DisplayName = "DOCK"),
+	 *  station's monitor shows it, and the cockpit monitor's AUTO picks it during the back-in. (Was 5 before F7a: placed
+	 *  mounts keep it, enum properties are saved by name.) */
+	Dock = 6	UMETA(DisplayName = "DOCK"),
 };
 
 namespace TTMHullCam
 {
-	/** The selector knob's positions (AUTO and 1-4). DOCK is not on the knob. */
-	constexpr int32 ChannelCount = 5;
+	/** The selector knob's positions (AUTO and 1-5; F7a added 5 NOSE). DOCK is not on the knob. */
+	constexpr int32 ChannelCount = 6;
 
 	/** Every camera mount, DOCK included (array size for lookups by channel). */
-	constexpr int32 MountCount = 6;
+	constexpr int32 MountCount = 7;
 
 	/** The feed's size (the brief's 160 x 120). */
 	constexpr int32 FeedWidth = 160;
 	constexpr int32 FeedHeight = 120;
 
-	/** "AUTO", "1 DOOR", ..., "DOCK" */
+	/** "AUTO", "1 DOOR", ..., "5 NOSE", "DOCK" */
 	TOTHEMOON_API const TCHAR* ChannelLabel(EHullCamChannel Channel);
 
 	/** The Hull-O-Vision capture set-up shared by every monitor (F6d, F7): captured by hand, final colour LDR, no shadows,
@@ -55,10 +59,12 @@ namespace TTMHullCam
 
 /**
  *  F6d: one fixed hull camera (Docs/Art/EVA_Brief.md section 23; the pilot's monitor, AHullCamMonitor, shows its view).
- *  Not replicated, scenery: every machine has the level's copy. Place four, one per channel, anywhere near their spot and
+ *  Not replicated, scenery: every machine has the level's copy. Place five (F7a: 5 NOSE), one per channel, anywhere near their spot and
  *  set Channel; at BeginPlay (and with Snap To Hull in the editor) each moves itself onto its hull socket:
  *    1 DOOR: the boom (SM_ShipExt_HullCamBoom) on the fin's HullCamBoom socket, the camera on the boom's CamMount.
  *    2 TAIL: the fin's HullCam_Tail.  3 PORT / 4 STBD: the wings' HullCam_Port / HullCam_Stbd.
+ *    5 NOSE (F7a): the nose cone's HullCam_Nose (SM_ShipExt_NoseCam, else the F6d camera); until the cone has the socket,
+ *    place it by hand under the cone at HF (2440, 0, -3), +X toward the nose.
  *  It looks for the socket on every static mesh in the level and takes the one nearest to where it was placed. Without the
  *  socket (art not imported) it stays where it was placed (aim it by hand: +X is the view).
  *  The view starts at the camera mesh's Lens socket (+X along the view), else at the actor, with AimOffset on top
@@ -90,7 +96,7 @@ public:
 	/** Any side: is Point in this camera's view and nearer than MaxRangeCm? (The brief's "the camera sees them".) */
 	bool Sees(const FVector& Point, float MaxRangeCm) const;
 
-	/** Any side: the mount for Channel in the world (1-4, DOCK), or null. */
+	/** Any side: the mount for Channel in the world (1-5, DOCK), or null. */
 	static AHullCamMount* FindForChannel(const UObject* WorldContextObject, EHullCamChannel Channel);
 
 protected:
@@ -140,4 +146,8 @@ protected:
 	/** F7: the DOCK channel's camera (SM_ShipExt_DockCam; it has no hull socket: place it at HF (-10, 0, 342), yaw 180). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Art")
 	TSoftObjectPtr<UStaticMesh> DockCameraMeshAsset;
+
+	/** F7a: the NOSE channel's pod (SM_ShipExt_NoseCam; the F6d camera while it is missing). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Art")
+	TSoftObjectPtr<UStaticMesh> NoseCameraMeshAsset;
 };

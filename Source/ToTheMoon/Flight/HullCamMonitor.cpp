@@ -6,6 +6,9 @@
 #include "Flight/HullCamSelector.h"
 #include "Flight/ShipNavTypes.h"
 #include "Docking/DockingControlComponent.h"
+#include "Damage/ShipDamageComponent.h"
+#include "Flight/ShipNavComponent.h"
+#include "Repair/ShipRepairComponent.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
@@ -311,9 +314,12 @@ EHullCamChannel AHullCamMonitor::PickAutoCamera() const
 		float Max = 0.0f;
 		TTMEvaPhysicsBridge::GetTether(*It, Target.LineOutCm, Max);
 	}
+	// F7a: with the glass blind in Flight and nobody to show, the NOSE camera (fly by TV)
+	const EHullCamChannel Fallback = bGlassBlind && Mounts[static_cast<int32>(EHullCamChannel::Nose)].IsValid()
+		? EHullCamChannel::Nose : EHullCamChannel::Door;
 	if (Targets.Num() == 0)
 	{
-		return EHullCamChannel::Door;
+		return Fallback;
 	}
 	// Every mount, DOCK included, is ignored by the line-of-sight trace
 	for (int32 Index = 1; Index < TTMHullCam::MountCount; ++Index)
@@ -368,7 +374,24 @@ EHullCamChannel AHullCamMonitor::PickAutoCamera() const
 			}
 		}
 	}
-	return EHullCamChannel::Door;
+	return Fallback;
+}
+
+bool AHullCamMonitor::IsPilotGlassBlindInFlight(const UObject* WorldContextObject)
+{
+	const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject);
+	const UShipDamageComponent* Damage = UShipDamageComponent::Get(WorldContextObject);
+	if (!Nav || !Damage || Nav->GetNavMode() != EShipNavMode::Flight)
+	{
+		return false;
+	}
+	const FShipZoneNetState Nose = Damage->GetZoneState(EShipDamageZone::Nose);
+	if (Nose.JunkMask != 0)
+	{
+		return true;
+	}
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(WorldContextObject);
+	return Nose.State == EShipZoneState::Holed && Repair && Repair->GetZoneRepair(EShipDamageZone::Nose).bTaped;
 }
 
 void AHullCamMonitor::CaptureFrom(EHullCamChannel Camera)
@@ -417,14 +440,15 @@ void AHullCamMonitor::Tick(float DeltaSeconds)
 		int32 Adrift = 0;
 		AEvaAirlock::CountCrewOutside(this, Clipped, Adrift);
 		bAnyoneOutside = Clipped + Adrift > 0;
+		bGlassBlind = IsPilotGlassBlindInFlight(this);
 	}
 
 	// On while anyone is outside, or for a while after a knob turn
 	const AHullCamSelector* Knob = Selector.Get();
 	const EHullCamChannel KnobChannel = Knob ? Knob->GetChannel() : EHullCamChannel::Auto;
 	const bool bTurnedLately = Knob && Now - Knob->GetLocalTurnTime() < KnobOnSeconds;
-	// F7: on through the back-in too (its AUTO channel shows DOCK)
-	const bool bWantOn = bAnyoneOutside || bTurnedLately || UDockingControlComponent::IsBackInShowing(this);
+	// F7: on through the back-in too (its AUTO channel shows DOCK); F7a: and while the glass is blind in Flight (NOSE)
+	const bool bWantOn = bAnyoneOutside || bTurnedLately || bGlassBlind || UDockingControlComponent::IsBackInShowing(this);
 	if (bWantOn && !bPowered)
 	{
 		bForceCapture = true;
@@ -494,8 +518,10 @@ FString AHullCamMonitor::DescribeState() const
 	{
 		Cameras += Mounts[Index].IsValid() ? 1 : 0;
 	}
-	return FString::Printf(TEXT("Hull cam %s > %s | %s%s | %d/5 cameras (DOCK %s) | exposure %.1f EV%s%s"), TTMHullCam::ChannelLabel(KnobChannel), TTMHullCam::ChannelLabel(ShownCamera),
-		bPowered ? TEXT("on") : TEXT("off"), bCapturing ? TEXT(", capturing") : TEXT(""), Cameras,
+	return FString::Printf(TEXT("Hull cam %s > %s | %s%s%s | %d/%d cameras (NOSE %s, DOCK %s) | exposure %.1f EV%s%s"), TTMHullCam::ChannelLabel(KnobChannel), TTMHullCam::ChannelLabel(ShownCamera),
+		bPowered ? TEXT("on") : TEXT("off"), bCapturing ? TEXT(", capturing") : TEXT(""), bGlassBlind ? TEXT(", glass blind") : TEXT(""),
+		Cameras, TTMHullCam::MountCount - 1,
+		Mounts[static_cast<int32>(EHullCamChannel::Nose)].IsValid() ? TEXT("found") : TEXT("missing"),
 		Mounts[static_cast<int32>(EHullCamChannel::Dock)].IsValid() ? TEXT("found") : TEXT("missing"), FeedExposureBias,
 		ScreenMID ? TEXT("") : TEXT(" | no screen material"), Knob ? TEXT("") : TEXT(" | no selector"));
 }

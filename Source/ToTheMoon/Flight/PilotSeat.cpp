@@ -36,11 +36,61 @@
 #include "Sound/SoundBase.h"
 #include "EVA/EvaAirlock.h"
 #include "Docking/DockingControlComponent.h"
+#include "Flight/HullCamMonitor.h"
+#include "Flight/ShipFlyDamageTypes.h"
 
 #define LOCTEXT_NAMESPACE "PilotSeat"
 
 namespace TTMPilotSeatLocal
 {
+	/**
+	 *  F7a: what the damage does to the flying, in one line for the pilot panel (empty when nothing): "Port thruster out:
+	 *  she pulls left.", the engine cap and the red line, the blind glass. bOutAmber: a warning the pilot should act on.
+	 */
+	FString PilotSeatFlyDamageLine(const UObject* WorldContextObject, const UShipNavComponent& Nav, bool bAuto, bool& bOutAmber)
+	{
+		bOutAmber = false;
+		const FShipFlyDamageState& Fly = Nav.GetFlyDamageState();
+		TArray<FString> Parts;
+		if (Fly.bActive && !Fly.bDebugOff)
+		{
+			const bool bLeft = Fly.PullSide == EShipPullSide::Left;
+			const EShipPodFlyState Pod = bLeft ? Fly.LeftPod : Fly.RightPod;
+			if (Fly.PullSide == EShipPullSide::Left || Fly.PullSide == EShipPullSide::Right)
+			{
+				Parts.Add(FString::Printf(TEXT("%s thruster %s: she pulls %s%s."), bLeft ? TEXT("Port") : TEXT("Starboard"),
+					Pod == EShipPodFlyState::Broken ? TEXT("out") : TEXT("dented"), bLeft ? TEXT("left") : TEXT("right"),
+					Pod == EShipPodFlyState::Broken ? TEXT("") : TEXT(" a little")));
+				bOutAmber = !bAuto;
+			}
+			else if (Fly.PullSide == EShipPullSide::Both)
+			{
+				Parts.Add(TEXT("Both thrusters hurt: no pull, but she turns slow and heavy."));
+			}
+			if (bAuto && Fly.bAutoWeave)
+			{
+				Parts.Add(TEXT("AUTO leans and weaves to hold the line."));
+			}
+			if (Fly.bCapOn)
+			{
+				if (Fly.bOverRedLine && !bAuto)
+				{
+					Parts.Add(FString::Printf(TEXT("PAST THE RED LINE: no faster than %.0f m/s, and she coughs more. Ease off!"), Fly.CapSpeedMs));
+					bOutAmber = true;
+				}
+				else
+				{
+					Parts.Add(FString::Printf(TEXT("ENGINE LIMIT %.0f m/s: keep the lever under the red line."), Fly.CapSpeedMs));
+				}
+			}
+		}
+		if (AHullCamMonitor::IsPilotGlassBlindInFlight(WorldContextObject))
+		{
+			Parts.Add(TEXT("Glass blocked: fly by the hull camera (5 NOSE) or AUTO."));
+		}
+		return FString::Join(Parts, TEXT("  "));
+	}
+
 	/** The brief's seat sockets (UE axes: the kit's +Y, the pilot's left, is UE -Y), used when the mesh has none. */
 	const FName PilotSeatSitSocket(TEXT("SitPoint"));
 	const FName PilotSeatEyeSocket(TEXT("PilotEye"));
@@ -1195,6 +1245,13 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 		{
 			OutLines.Add(CopilotCrewLine);
 		}
+		// F7a: the copilot sees what the damage does to the flying too
+		bool bCopilotFlyAmber = false;
+		const FString CopilotFlyLine = TTMPilotSeatLocal::PilotSeatFlyDamageLine(PC, *Nav, bAuto, bCopilotFlyAmber);
+		if (!CopilotFlyLine.IsEmpty())
+		{
+			OutLines.Add(CopilotFlyLine);
+		}
 		if (bShowKeys)
 		{
 			OutLines.Add(FString::Printf(TEXT("[%s] on AUTO or the radar RANGE knob: use them   [%s] elsewhere or [Space]: leave the seat"), *UseKey, *UseKey));
@@ -1237,6 +1294,13 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 	if (AEvaAirlock::BuildPilotPanelLine(PC, CrewOutsideLine))
 	{
 		OutLines.Add(CrewOutsideLine);
+	}
+	// F7a: "Port thruster out: she pulls left.", the engine limit and the red line, the blind glass
+	bool bFlyAmber = false;
+	const FString FlyLine = TTMPilotSeatLocal::PilotSeatFlyDamageLine(PC, *Nav, bAuto, bFlyAmber);
+	if (!FlyLine.IsEmpty())
+	{
+		OutLines.Add(FlyLine);
 	}
 	if (bShowKeys)
 	{

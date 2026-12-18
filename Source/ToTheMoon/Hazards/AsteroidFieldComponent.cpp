@@ -428,6 +428,11 @@ void UAsteroidFieldComponent::ServerNavStep(const FShipNavNetState& Before, cons
 			Aim.ServerTime = After.ServerTime;
 			Aim.ShipPos = FVector(After.Distance, After.Lateral, After.Vertical);
 			Aim.ShipVel = After.GetRouteVelocity();
+			// F7a: a weaving AUTO is aimed at along its scripted path (Economy D31)
+			if (const UShipNavComponent* Nav = UShipNavComponent::Get(this))
+			{
+				Aim.Weave = Nav->GetAutoWeavePath();
+			}
 			bNewAim = true;
 		}
 		if (bNewAim)
@@ -1001,8 +1006,9 @@ void UAsteroidFieldComponent::ApplyNewAims()
 	{
 		const FAsteroidAimSnapshot& Aim = NetState.Aims[AppliedAimCount++];
 		const int32 Turned = AsteroidField::ApplyReaim(ReplicatedSpec, NetState, Aim, Rocks);
-		UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s re-aim #%d at %.2f s: ship %.0f m (R %+.1f U %+.1f), %d crosser(s) turned toward it."),
-			HasServerAuthority() ? TEXT("Server") : TEXT("Client"), Aim.Index, Aim.ServerTime, Aim.ShipPos.X, Aim.ShipPos.Y, Aim.ShipPos.Z, Turned);
+		UE_LOG(LogAsteroidField, Log, TEXT("[Field] %s re-aim #%d at %.2f s: ship %.0f m (R %+.1f U %+.1f), %d crosser(s) turned toward it%s."),
+			HasServerAuthority() ? TEXT("Server") : TEXT("Client"), Aim.Index, Aim.ServerTime, Aim.ShipPos.X, Aim.ShipPos.Y, Aim.ShipPos.Z, Turned,
+			Aim.Weave.bActive ? *FString::Printf(TEXT(" (AUTO weave path: %+.1f m every %.0f m)"), Aim.Weave.AmplitudeM, Aim.Weave.WavelengthM) : TEXT(""));
 	}
 }
 

@@ -2873,6 +2873,136 @@ None blocking. To react to in play:
 3. Should leaving the engine broken make a crew late on its own (a sharper reason to fix it), instead of only using up
    the slack?
 
+### F7a build split and interface (physics-netcode, 18 Dec 2026)
+
+**The interface (every machine; `Source/ToTheMoon/Flight/ShipFlyDamageTypes.h`, `UShipNavComponent`):**
+- `const FShipFlyDamageState& UShipNavComponent::GetFlyDamageState()`: a replicated block of its own (not in the nav
+  snapshot), written by the server every step:
+  - `bActive` (Flight or the docking approach, and not `NavFlyDamageOff`), `bDebugOff`;
+  - `PullSide` (`EShipPullSide` None / Left / Right / Both), `LeftPod` / `RightPod` (`EShipPodFlyState` Working / Dented /
+    Broken; Left = port = ThrusterLeft), `PullDegS` (+ = right);
+  - `bCapOn` and `CapSpeedMs` (the ENGINE LIMIT lamp and the red line), `bOverRedLine`;
+  - `bCoughing`, `CoughSerial`, `bCoughLong`, `NextCoughServerTime`;
+  - `RelightSerial`, `bRelightLeft`; `bAutoWeave`.
+  - The pod and cap fields follow the zone states in every mode (lamps on the pad too); they change the flying only while
+    `bActive`.
+- Events (`BlueprintAssignable`, fired on the server at once and on clients from the replicated block):
+  `OnEngineCough(bool bLong)`, `OnEngineCatch()` (also when a reseat, a mode change or a mission reset ends a cough),
+  `OnThrusterBackOnline(bool bLeft)` (only in Flight or the approach, never at a mission reset or the yard),
+  `OnFlyDamageChanged()` (a lamp field changed).
+- `FString BuildFlyDamageSummary()`: "pull L 2.0 | cap 105 | cough 3.2 s | AUTO weave"; the nav HUD line already shows it.
+- `const FShipAutoWeavePath& GetAutoWeavePath()` (server): AUTO's scripted path, for the asteroid re-aim.
+- Tuning: `FShipNavTuning::FlyDamage` (`FShipFlyDamageTuning`), on the mission template's `FlightTuning`.
+- Debug (server, not in Shipping; `AToTheMoonPlayerController` forwards them): `NavFlyDamage [server]`,
+  `NavSputter [long]`, `NavFlyDamageOff on|off`. States: `ShipDamage ThrusterLeft Broken`, `ShipDamage EngineBay Holed`.
+
+**Who runs what:** the server's nav sim (30 Hz, `UShipNavComponent::StepSim` then `StepFlight`) reads the zones each
+step, applies the pull, the turn scales, the cap and the cough, and flies AUTO's weave. The pose goes out in the nav
+snapshot as before (clients interpolate it, so the lean and the weave need nothing new on clients). The cough kicks are
+server physics (`AShipInteriorVolume::KickAllLooseAs`, kind `Sway`, with a camera jolt that replicates). Lamps, sounds,
+lights, lines and the PA are gameplay-coder's, from the block and events.
+
+**How it flies (the numbers are the knobs below):**
+- **Pull:** a yaw bias toward the worse pod (net share = right minus left; Broken 1, Dented 0.5), faded in and out over
+  0.4 s (a fix ends the pull inside the spec's 0.5 s). Turning against the pull (yoke and bank turn together) is x0.7.
+- **The lean:** while a pod pulls, the bank settles where the yoke holds it (the self-level stays on with the yoke held,
+  37 degrees of bank per full yoke), so a part-held yoke is a steady lean. Measured in a sim of the built model:
+  - Broken: 36 % yoke flies straight with 13 degrees of bank (0.14 g in the cabin: the cart and cups roll, crates
+    stay); hands off, the ship reaches the lane wall in 8.4 s from the centre.
+  - Dented: 18 % yoke with 6.5 degrees of bank; hands off, 11.6 s to the wall.
+- **Both pods Broken:** no pull, every turn x0.6, response 1.4 s (Dented + Broken: halfway).
+- **Cap:** the real throttle (not the lever) is held to the cap, so every machine's felt fore/aft follows it.
+- **Cough:** every 8-14 s while capped (4-7 s and 0.8 s with the lever past the red line; a lever pushed past the line
+  pulls the next cough in). The speed target dips 20 m/s for the cough (never the speed itself). Kicks: 60 cm/s toward
+  the nose at the cut, 40 aft at the catch; passengers `Sway`; not through `NotifyFeltKick`. AUTO coughs too.
+- **Reseat:** the cap ends and a running cough stops at once (no catch kick; `OnEngineCatch` still fires). A fire put out
+  with the box still Holed keeps the cap.
+- **AUTO:**
+  - It flies at the lower of cruise and the cap. With the cap under the rail's speed it leaves the rail (logged); the
+    schedule does not move.
+  - With one pod pulling, in Flight, AUTO flies a scripted path by route distance: a critically damped return to the
+    rail plus a ±15 m sine (Broken; Dented half), 6 s a cycle, grown in over one cycle, and a 12 degree lean plus 5
+    degrees into each weave turn.
+    - On the rail it stays on schedule; off the rail (after a jolt, or capped) it weaves about the centre line.
+    - Peak bank 17 degrees x `AutoFeltScale` = 0.09 g: under `CalmG`, so loose bodies stay asleep and nothing is kicked.
+    - A rock's jolt drops the path for 3 s (the jolt is felt), then a new path starts.
+    - A fixed pod gets a return path (no weave) back to the rail.
+  - Both pods Broken: no change to its line (the rail, or its normal steering with the heavy turns).
+  - In the docking approach AUTO trims the pull out and holds the lean (no weave: it lines up on the gate).
+- **Re-aim (Economy D31):** each asteroid re-aim snapshot carries the path (`FAsteroidAimSnapshot::Weave`). While it is
+  active, crossers are aimed at the path's offset at their crossing point, exact whatever the speed does, on the server
+  and on every client. The weave is never a dodge.
+- **Outside bodies:** spacewalkers already get the nav's felt push (`GetFeltPushWorldCmS2`), so the lean that holds a
+  pulling ship straight pushes them sideways (0.14 g at a Broken pod). Grip break stays off on AUTO, as before.
+- **200 ms:** nothing new on the input path. The held yoke goes out about 30 times a second and the pull is constant, so
+  a steady hold flies steady at any ping; input older than 0.5 s still counts as hands off.
+
+**Differences from the spec (physics-netcode calls, 18 Dec 2026; change the knobs if play says otherwise):**
+1. **Pull 2 deg/s, not 4.** With F1's yoke (A / D bank, and the yaw follows the bank) a pull of 4 needs about 36
+   degrees of bank to hold straight (0.36 g: crates slide, passengers sway). The spec's 35 % yoke and steady lean fit 2.
+   - The wall comes in 8.4 s, not 12.
+2. **The lean is 13 degrees of bank, not 8.** 8 degrees is only 0.09 g in the cabin, under `CalmG`, so nothing would
+   roll. 13 degrees is 0.14 g: the cart and cups roll, crates stay put.
+3. **Nothing moves under AUTO.** AUTO's weave stays under `CalmG`, as the spec asks, so the loose carts do not roll back
+   and forth: only the course ball and the camera rock. Raise `AutoWeaveBankDeg` to about 8 if the carts should roll.
+4. **Economy numbers:** cap 105, passengers `Sway`.
+
+**Tuning (`FShipFlyDamageTuning`, starting values):**
+
+| Knob | Value | What it does |
+| --- | --- | --- |
+| `PullBrokenDegS` | 2.0 | yaw toward a Broken pod (deg/s) |
+| `PodDentedShare` | 0.5 | a Dented pod pulls this share |
+| `TurnAwayScale` | 0.7 | turning against the pull |
+| `PulledBankDegPerYoke` | 37 | the lean: steady bank per full yoke while a pod pulls (lower = more lean) |
+| `BothBrokenTurnScale` | 0.6 | all turns, both pods Broken |
+| `BothBrokenResponseSeconds` | 1.4 | turn response, both pods Broken (normally 0.9) |
+| `PodShareSlewSeconds` | 0.4 | the pull comes and goes over this |
+| `AutoLeanDeg` | 12 | AUTO's steady bank (Broken; Dented half) |
+| `AutoWeaveAmplitudeM` | 15 | AUTO's weave half-width (Broken; Dented half) |
+| `AutoWeavePeriodSeconds` | 6 | one weave cycle |
+| `AutoWeaveBankDeg` | 5 | extra bank into each weave turn |
+| `AutoWeaveFadeInCycles` | 1 | the weave grows in over this |
+| `AutoWeaveReturnSeconds` | 2 | AUTO's path back to the rail (time constant) |
+| `AutoWeaveResumeAfterJoltSeconds` | 3 | normal steering after a rock's jolt |
+| `EngineCapSpeedMs` | 105 | CSV `Flight.EngineCapSpeedMs` |
+| `RedLineMarginMs` | 2 | lever this far above the cap = past the red line |
+| `CoughMinSeconds` / `CoughMaxSeconds` | 8 / 14 | CSV `Flight.CoughMinSeconds` / `CoughMaxSeconds` |
+| `CoughSeconds` | 0.5 | a cough's length |
+| `RedLineCoughMinSeconds` / `RedLineCoughMaxSeconds` / `RedLineCoughSeconds` | 4 / 7 / 0.8 | past the red line |
+| `CoughSpeedDipMs` | 20 | CSV `Flight.CoughSpeedDipMs`: the speed target's dip |
+| `CoughKickNoseCmS` / `CatchKickAftCmS` | 60 / 40 | the two kicks |
+| `CoughKickSpreadCmS` | 8 | random extra per body |
+| `CoughCameraJolt` / `CatchCameraJolt` | 0.35 / 0.2 | camera jolt on every screen |
+| `bCoughPassengerSway` | true | CSV `Flight.CoughPassengerSway` = 1 |
+
+`NavFlyDamageOff on` makes every modifier neutral: the pull fades out in 0.4 s, AUTO's path returns to the rail, and
+from then on the flying is today's bit for bit (scales exactly 1, the pull exactly 0).
+
+### F7a build notes: gameplay-coder side (18 Dec 2026)
+
+Reads physics-netcode's replicated `UShipNavComponent::GetFlyDamageState()` and events; nothing here changes the flying
+or the money (no bill line, `CheckLateArrival` untouched).
+- **Lamps** (`AFlightDeckConsole`, every machine): THRUSTER LEFT / RIGHT tiles (off, amber Dented, red Broken, steady)
+  and ENGINE LIMIT on the hood face between the course ball and the radar (build_f7a.py's spots; optional console
+  sockets `Lamp_ThrusterL`, `Lamp_ThrusterR`, `Lamp_EngineLimit`). The red line sits on the quadrant top's arc centre and
+  turns like the lever to where the lever gives the cap ((cap - MinSpeedMs) / (MaxSpeedMs - MinSpeedMs), 0.41 at 105 m/s);
+  hidden without a cap. Until the tiles are imported, the airlock lenses stand in.
+- **Feedback** (`UFlyDamageFeedbackSubsystem`, local on every machine): a cough plays SFX_EngineCough (2D), NS_EngineCough
+  at both pods' `Exhaust` sockets (NS_SmokeWisp until imported) and dips the cabin lights to 30 % until the catch
+  (SFX_EngineCatch, lights back over 0.4 s). Cabin lights = lights tagged `CabinLight`, else every non-static local light
+  not on a pawn. A pod back online: SFX_ThrusterRelight at that pod's nozzle and Gibby's "Port / Starboard thruster back
+  online!".
+- **Lines:** the pilot and copilot panels add "Port thruster out: she pulls left.", "ENGINE LIMIT 105 m/s: keep the lever
+  under the red line.", "PAST THE RED LINE ..." and "Glass blocked: fly by the hull camera (5 NOSE) or AUTO."; the Next
+  step says "Engine coughing: reseat the junction box in the engine bay" while the cap is on.
+- **5 NOSE:** `EHullCamChannel::Nose = 5` (DOCK moved to 6; enum properties save by name, so placed DOCK mounts keep
+  it); the knob cycles AUTO, 1-5. It snaps to the nose cone's `HullCam_Nose`. AUTO picks NOSE in Flight while there is
+  junk on the glass or the Holed windshield is taped, and nobody outside is seen by a camera; the monitor stays on then.
+- **Junk spots:** a replicated `FShipZoneNetState::JunkSpots` (2 bits a piece): the server gives each new piece the first
+  free spot, the pilot's front pane over the reticle, then the pilot's side pane, then higher on the front pane. Pieces
+  keep their spot until scraped. Every machine moves the pieces there (game worlds only).
+
 ## Playtest checklist F7 docking (reviewer-qa, 18 Dec 2026, reading only, branch claude/f7-docking at 8211afb)
 **Solo (host, one person does pilot and docker in turn):**
 - [ ] Fly to Arrival by hand. Approach: the gate distance shows on the pilot panel. Cross the gate under 15 m/s: no brake kick. Cross it too fast: AUTO brakes hard (things slide toward the nose), no fee. Never reach it: AUTO takes the rest after 60 s.

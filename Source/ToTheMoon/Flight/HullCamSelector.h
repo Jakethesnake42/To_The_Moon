@@ -16,7 +16,7 @@ struct FHullCamSelectorState
 {
 	GENERATED_BODY()
 
-	/** EHullCamChannel (0 AUTO .. 4 STBD). */
+	/** EHullCamChannel (0 AUTO .. 5 NOSE; never DOCK). */
 	UPROPERTY()
 	uint8 Channel = 0;
 
@@ -27,7 +27,7 @@ struct FHullCamSelectorState
 
 /**
  *  F6d: the hull camera selector (Docs/Art/EVA_Brief.md section 23): a plate with a chicken-head knob beside the pilot's
- *  hull camera monitor. Instant Use (E) turns it to the next position: AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD, AUTO...
+ *  hull camera monitor. Instant Use (E) turns it to the next position: AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD, 5 NOSE (F7a), AUTO...
  *  Anyone may turn it (it is on the pilot's side of the console).
  *
  *  Server: owns the position (FHullCamSelectorState, replicated).
@@ -84,10 +84,11 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Control|Art")
 	TSoftObjectPtr<UStaticMesh> KnobMeshAsset;
 
-	/** Pointer yaw about the plate's +Z per position (AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD). The brief's Blender detents
-	 *  +60, +30, 0, -30, -60 with the sign flipped for UE, as on the radar knob. Check once in PIE. */
+	/** Pointer yaw about the plate's +Z per position (AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD, 5 NOSE). The brief's Blender
+	 *  detents +60, +30, 0, -30, -60 with the sign flipped for UE, as on the radar knob; F7a's 5 NOSE one more 30 deg step
+	 *  (the plate needs a "5 NOSE" legend there). Check once in PIE. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Control")
-	TArray<float> DetentYawDeg = { -60.0f, -30.0f, 0.0f, 30.0f, 60.0f };
+	TArray<float> DetentYawDeg = { -60.0f, -30.0f, 0.0f, 30.0f, 60.0f, 90.0f };
 
 	/** The clunk on every turn (every machine). Default SFX_HullCamChannel, else SFX_ButtonPress. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Control|Sound")

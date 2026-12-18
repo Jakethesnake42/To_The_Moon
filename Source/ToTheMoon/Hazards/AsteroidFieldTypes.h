@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Engine/NetSerialization.h"
 #include "Damage/ShipDamageTypes.h"
+#include "Flight/ShipFlyDamageTypes.h"
 #include "AsteroidFieldTypes.generated.h"
 
 /** Log category for the asteroid field (F4: generation, wake, hits, near misses). Lines start with "[Field]". */
@@ -665,6 +666,11 @@ struct FAsteroidAimSnapshot
 
 	UPROPERTY()
 	FVector ShipVel = FVector::ZeroVector;
+
+	/** F7a: AUTO's scripted weave path at the snapshot (bActive false = none). While it is active the crossers are aimed at
+	 *  the path's offset at their crossing point instead of the held velocity (Economy D31: the weave is never a dodge). */
+	UPROPERTY()
+	FShipAutoWeavePath Weave;
 };
 
 /**

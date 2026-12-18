@@ -20,6 +20,8 @@ namespace TTMHullCamMountLocal
 	const FName HullCamTailSocket(TEXT("HullCam_Tail"));
 	const FName HullCamPortSocket(TEXT("HullCam_Port"));
 	const FName HullCamStbdSocket(TEXT("HullCam_Stbd"));
+	/** F7a: on SM_ShipExt_NoseCone, under the cone (+X straight ahead). */
+	const FName HullCamNoseSocket(TEXT("HullCam_Nose"));
 
 	/** The brief's fields of view (degrees): 1 DOOR 80, the rest 70. */
 	constexpr float HullCamDoorFov = 80.0f;
@@ -39,6 +41,7 @@ const TCHAR* TTMHullCam::ChannelLabel(EHullCamChannel Channel)
 	case EHullCamChannel::Tail:	return TEXT("2 TAIL");
 	case EHullCamChannel::Port:	return TEXT("3 PORT");
 	case EHullCamChannel::Stbd:	return TEXT("4 STBD");
+	case EHullCamChannel::Nose:	return TEXT("5 NOSE");
 	case EHullCamChannel::Dock:	return TEXT("DOCK");
 	default:					return TEXT("AUTO");
 	}
@@ -127,6 +130,7 @@ AHullCamMount::AHullCamMount()
 	CameraMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_ShipExt_HullCam")));
 	BoomMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_ShipExt_HullCamBoom")));
 	DockCameraMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_ShipExt_DockCam")));
+	NoseCameraMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_ShipExt_NoseCam")));
 }
 
 void AHullCamMount::OnConstruction(const FTransform& Transform)
@@ -162,7 +166,16 @@ void AHullCamMount::ApplyArt()
 	{
 		return;
 	}
-	if (UStaticMesh* Camera = TTMFlightDeckAssets::LoadMeshIfPresent(Channel == EHullCamChannel::Dock ? DockCameraMeshAsset : CameraMeshAsset))
+	UStaticMesh* Camera = TTMFlightDeckAssets::LoadMeshIfPresent(Channel == EHullCamChannel::Dock ? DockCameraMeshAsset : CameraMeshAsset);
+	if (Channel == EHullCamChannel::Nose)
+	{
+		// F7a: the NOSE pod, else the F6d camera
+		if (UStaticMesh* NosePod = TTMFlightDeckAssets::LoadMeshIfPresent(NoseCameraMeshAsset))
+		{
+			Camera = NosePod;
+		}
+	}
+	if (Camera)
 	{
 		CameraMesh->SetStaticMesh(Camera);
 		CameraMesh->SetRelativeScale3D(FVector::OneVector);
@@ -188,6 +201,7 @@ FName AHullCamMount::GetHullSocket() const
 	case EHullCamChannel::Tail:	return HullCamTailSocket;
 	case EHullCamChannel::Port:	return HullCamPortSocket;
 	case EHullCamChannel::Stbd:	return HullCamStbdSocket;
+	case EHullCamChannel::Nose:	return HullCamNoseSocket;
 	case EHullCamChannel::Dock:	return NAME_None;
 	default:					return HullCamBoomHullSocket;
 	}
