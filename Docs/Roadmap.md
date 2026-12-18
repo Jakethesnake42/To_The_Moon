@@ -23,6 +23,12 @@ Milestones and what's next. The main session keeps this current with Jake.
      on the cabin wall by the airlock; the pilot flies the approach. Nobody at the station: AUTO tries for free but can
      bump, go around, or be waved off three times and fail the mission (Jake, 18 Dec 2026: no fee). Spec:
      `Docs/ShipFlightDamage_Plan.md`, "F7 spec: docking from the docking station".
+   - **Bigger cabin and cockpit jump seats (Jake, 18 Dec 2026): next for the build thread, right after passenger
+     stage 11.** The cabin grows one 2 m bay forward (the ship is about 28 m; the hold and the rear door stay put),
+     with six seats at a 150 cm pitch and an 86 cm aisle, a windowless service bay with the repair kit (port) and the
+     Gibby Fizz and toilet (starboard), so nothing stands in front of the docking station. Reel 1's dial turns to face
+     the cabin, and two fold-down crew jump seats go on the cockpit side of the door. Spec, knock-on table and stages
+     C1-C5: `Docs/ShipLayout_Plan.md` section 19.
    - **F7a damage changes flying (spec 18 Dec 2026):** a broken pod pulls the ship and leans the cabin, a holed engine
      bay caps the speed and coughs, junk blinds the pilot's side of the glass (a fifth hull camera, 5 NOSE). Stages
      F7a-1 to F7a-3 in `Docs/ShipFlightDamage_Plan.md`, "F7a spec: damage changes flying".
