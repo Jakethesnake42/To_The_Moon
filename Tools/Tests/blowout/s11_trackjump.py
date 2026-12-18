@@ -4,6 +4,7 @@ largest frame-to-frame jump beyond the speed it had (a snap), and the client-vs-
 Usage: python s11_trackjump.py <log> <from_line> <pawn suffix in client world> <pawn suffix in server world>"""
 import re, sys
 log, start, cpawn, spawn = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+DT = float(sys.argv[5]) if len(sys.argv) > 5 else 0.12  # the sample interval (s), with a little slack
 lines = open(log, encoding='utf-8', errors='replace').read().splitlines()[start - 1:]
 pat = re.compile(r'(server|client1?): crew (\S+) \((-?\d+), (-?\d+), (-?\d+)\) v (\d+) (\S+)')
 blocks, cur = [], None
@@ -23,7 +24,7 @@ for i, b in enumerate(blocks):
         gaps.append(((c[0]-s[0])**2 + (c[1]-s[1])**2 + (c[2]-s[2])**2) ** 0.5)
     if c and prev:
         step = ((c[0]-prev[0])**2 + (c[1]-prev[1])**2 + (c[2]-prev[2])**2) ** 0.5
-        excess = step - max(c[3], prev[3]) * 0.12
+        excess = step - max(c[3], prev[3]) * DT
         if excess > worst[0]:
             worst = (excess, (i, prev[:3], c[:3], step, prev[3], c[3], prev[4], c[4]))
     prev = c
