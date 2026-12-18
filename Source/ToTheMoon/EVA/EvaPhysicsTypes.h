@@ -394,6 +394,41 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "30", Units = "Centimeters"))
 	float HatchCrossRadiusCm = 150.0f;
 
+	// ---- Stage 11: the door funnel. Floating back in toward the open rear door, a person's sideways (and up-down) drift
+	//      is steered onto the door's axis so they arrive centred, and slowed while still off-centre close to the frame,
+	//      instead of snagging on the sill or the frame. Crew (predicted, in the float move) and passengers (server). ----
+
+	/** Active this far outside the door plane (cm) ... */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door funnel", meta = (ClampMin = "0", Units = "Centimeters"))
+	float DoorFunnelDepthCm = 250.0f;
+
+	/** ... and within this distance of the door's axis (cm; 0 = off). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door funnel", meta = (ClampMin = "0", Units = "Centimeters"))
+	float DoorFunnelRadiusCm = 260.0f;
+
+	/** Only for someone coming in at least this fast (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door funnel", meta = (ClampMin = "0"))
+	float DoorFunnelMinInwardCmS = 10.0f;
+
+	/** How fast the sideways drift turns to the one that centres them by the plane (1/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door funnel", meta = (ClampMin = "0"))
+	float DoorFunnelSteerPerSecond = 5.0f;
+
+	/** The centring drift's top speed (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door funnel", meta = (ClampMin = "0"))
+	float DoorFunnelMaxLateralCmS = 150.0f;
+
+	/** Centred = within this of the axis (cm): the capsule clears the 180 x 230 opening (230/2 - 88 = 27 up and down). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door funnel", meta = (ClampMin = "5", Units = "Centimeters"))
+	float DoorFunnelPassRadiusCm = 25.0f;
+
+	/** Not yet centred within this of the plane (cm): the inward speed is held to DoorFunnelSlowInwardCmS. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door funnel", meta = (ClampMin = "0", Units = "Centimeters"))
+	float DoorFunnelSlowDepthCm = 80.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Door funnel", meta = (ClampMin = "0"))
+	float DoorFunnelSlowInwardCmS = 40.0f;
+
 	/** Self-reel from just aft of the door: the pull aims ReelClearCm out in front of the door, fading in from this far
 	 *  off the door's centre (cm). (The wrap round the hull itself is the Hull wrap section below.) */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch", meta = (ClampMin = "20", Units = "Centimeters"))

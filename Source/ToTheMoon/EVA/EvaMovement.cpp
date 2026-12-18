@@ -366,7 +366,7 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 			const UPeoplePullComponent* Pull = (Move.PeopleMoveFlags & TTMPeopleMoveFlag::Pull) != 0 ? UPeoplePullComponent::Get(&Move) : nullptr;
 			if (Pull)
 			{
-				EnterFloat(Move, Pull->ComputeEjectDrift(UPeoplePullComponent::GetPersonSeed(Owner)), false, TEXT("blown out of the rear door"));
+				EnterFloat(Move, Pull->ComputeEjectDrift(UPeoplePullComponent::GetPersonSeed(Owner), Centre), false, TEXT("blown out of the rear door"));
 			}
 			else
 			{
@@ -683,6 +683,43 @@ void FEvaMovementSim::PhysRail(UToTheMoonCharacterMovementComponent& Move, float
 	}
 }
 
+void FEvaMovementSim::ApplyDoorFunnel(const UObject* WorldContextObject, const FVector& Centre, FVector& InOutVelocity, float DeltaSeconds,
+	bool bWholeStep)
+{
+	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
+	if (T.DoorFunnelRadiusCm <= 0.0f || DeltaSeconds <= 0.0f)
+	{
+		return;
+	}
+	FVector Hatch, Out;
+	bool bHatchOpen = false;
+	if (!TTMEvaAccess::GetHatch(WorldContextObject, Hatch, Out, bHatchOpen) || !(bHatchOpen || TTMEvaAccess::IsRearDoorOpenInFlight(WorldContextObject)))
+	{
+		return;
+	}
+	Out = Out.GetSafeNormal();
+	const FVector FromHatch = Centre - Hatch;
+	const float Depth = static_cast<float>(FVector::DotProduct(FromHatch, Out));
+	const FVector Lateral = FromHatch - Out * Depth;
+	const float LateralCm = static_cast<float>(Lateral.Size());
+	const float Inward = -static_cast<float>(FVector::DotProduct(InOutVelocity, Out));
+	if (Depth < -20.0f || Depth > T.DoorFunnelDepthCm || LateralCm > T.DoorFunnelRadiusCm || Inward < T.DoorFunnelMinInwardCmS)
+	{
+		return;
+	}
+	// Sideways: the drift that reaches the axis by the time they reach the plane, blended in
+	const float SecondsToPlane = FMath::Max(Depth, 0.0f) / Inward + 0.2f;
+	const FVector LateralVelocity = InOutVelocity - Out * FVector::DotProduct(InOutVelocity, Out);
+	const FVector WantedLateral = (-Lateral / SecondsToPlane).GetClampedToMaxSize(T.DoorFunnelMaxLateralCmS);
+	const float Blend = bWholeStep ? 1.0f : 1.0f - FMath::Exp(-T.DoorFunnelSteerPerSecond * DeltaSeconds);
+	InOutVelocity += (WantedLateral - LateralVelocity) * Blend;
+	// Close to the frame and still off-centre: come in slowly until centred
+	if (Depth < T.DoorFunnelSlowDepthCm && LateralCm > T.DoorFunnelPassRadiusCm && Inward > T.DoorFunnelSlowInwardCmS)
+	{
+		InOutVelocity += Out * (Inward - T.DoorFunnelSlowInwardCmS);
+	}
+}
+
 void FEvaMovementSim::PhysFloat(UToTheMoonCharacterMovementComponent& Move, float DeltaSeconds)
 {
 	using namespace TTMEvaMoveLocal;
@@ -736,6 +773,11 @@ void FEvaMovementSim::PhysFloat(UToTheMoonCharacterMovementComponent& Move, floa
 	{
 		// Adrift (no line): far from the hull the drift away from it dies out (the tug's range rule comes first)
 		ApplyDriftCap(Move, Velocity, DeltaSeconds);
+	}
+	// Stage 11: floating back in at the open rear door, centred onto its axis (the self-reel has its own aim)
+	if ((Move.EvaMoveFlags & TTMEvaMoveFlag::Reel) == 0)
+	{
+		ApplyDoorFunnel(&Move, Centre, Velocity, DeltaSeconds);
 	}
 	if (T.FloatDampingPerSecond > 0.0f)
 	{

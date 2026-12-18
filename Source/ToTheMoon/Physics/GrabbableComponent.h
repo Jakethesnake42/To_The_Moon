@@ -38,6 +38,21 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="Grab")
 	FOnGrabHoldersChanged OnHoldersChanged;
 
+	// ---- Stage 11: the charged throw inside (the life ring). 0 = the grabber's fixed throw (ThrowSpeedCmS). ----
+
+	/** Hold Throw to throw harder, inside too: a tap throws at ChargedThrowMinSpeedCmS, held ChargedThrowFullSeconds or
+	 *  longer at this, straight along the view (no lob). Outside, the grabber's own charged throw applies as before. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw", meta=(ClampMin="0"))
+	float ChargedThrowMaxSpeedCmS = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw", meta=(ClampMin="0"))
+	float ChargedThrowMinSpeedCmS = 200.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw", meta=(ClampMin="0.1"))
+	float ChargedThrowFullSeconds = 1.f;
+
+	bool UsesChargedThrow() const { return ChargedThrowMaxSpeedCmS > 0.f; }
+
 	// ---- Held aim (Docs/RefuelPayout_Plan.md section 2: the nozzle points where you look) ----
 
 	/** Carried alone, the body turns so AimLocalAxis points along the holder's view (a soft rotation drive: the hold's

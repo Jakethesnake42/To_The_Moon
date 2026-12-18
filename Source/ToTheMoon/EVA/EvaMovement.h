@@ -50,6 +50,14 @@ struct FEvaMovementSim
 	 *  the tether component for simulated proxies. Any side. */
 	static void SyncDoorPawnWall(ACharacter* Character, bool bSuited, bool bOutside, bool bClipped = false, bool bPulled = false);
 
+	/** Stage 11, any side: the door funnel (FEvaPhysicsTuning DoorFunnel*). Someone at Centre floating in toward the open
+	 *  rear door has InOutVelocity's sideways part steered onto the door's axis, and the inward part slowed while still
+	 *  off-centre near the frame. Used by the float move (crew, predicted) and the outside passengers (server).
+	 *  bWholeStep: the velocity is worked out afresh each tick (the passengers' leash), so the steering applies in full
+	 *  instead of blending in over DoorFunnelSteerPerSecond. */
+	static void ApplyDoorFunnel(const UObject* WorldContextObject, const FVector& Centre, FVector& InOutVelocity, float DeltaSeconds,
+		bool bWholeStep = false);
+
 	static void EnterFloat(UToTheMoonCharacterMovementComponent& Move, const FVector& NewVelocity, bool bBlockRegrab, const TCHAR* Why);
 	static void EnterRail(UToTheMoonCharacterMovementComponent& Move, uint8 RailIndex, const TCHAR* Why);
 	static void ExitToFalling(UToTheMoonCharacterMovementComponent& Move, const TCHAR* Why);

@@ -690,7 +690,7 @@ void UOutsideStateComponent::ServerEjectSafetyNet()
 		UCharacterMovementComponent* Move = Character->GetCharacterMovement();
 		if (Pull && Move)
 		{
-			Move->Velocity = Pull->ComputeEjectDrift(UPeoplePullComponent::GetPersonSeed(Character));
+			Move->Velocity = Pull->ComputeEjectDrift(UPeoplePullComponent::GetPersonSeed(Character), Character->GetActorLocation());
 		}
 	}
 	UE_LOG(LogEVA, Warning, TEXT("[EVA] %s was ejected but had not floated by their own move: %s (safety net)."), *GetPersonName(),

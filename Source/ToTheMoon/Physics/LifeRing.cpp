@@ -5,6 +5,7 @@
 #include "Physics/GrabbableComponent.h"
 #include "Physics/HoseTetherComponent.h"
 #include "Physics/PeoplePullComponent.h"
+#include "Physics/ShipInteriorVolume.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaWorldSubsystem.h"
@@ -21,6 +22,8 @@
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
+#include "HAL/IConsoleManager.h"
+#include "EngineUtils.h"
 
 #define LOCTEXT_NAMESPACE "LifeRing"
 
@@ -59,6 +62,18 @@ namespace TTMLifeRingLocal
 
 	/** The rope's length only changes when it moves this much (cm): every change is a net update. */
 	constexpr float LifeRingRopeStepCm = 1.0f;
+
+	/** The reel's steering: a person deeper than this (cm, negative = inside the door plane) is in. */
+	constexpr float LifeRingPersonInsideDepthCm = -40.0f;
+
+	/** Approach: nearer the hull than this share of the mouth's depth and off the axis = straight out first. */
+	constexpr float LifeRingBackOffFraction = 0.7f;
+
+	/** Approach: at the mouth means on the axis and no deeper than the mouth plus this (cm). */
+	constexpr float LifeRingMouthDepthToleranceCm = 60.0f;
+
+	/** Test commands: a launch from this far outside the door plane (cm), on the axis. */
+	constexpr float LifeRingTestLaunchOutCm = 60.0f;
 
 	/** The reel's art (the tether reel's family). */
 	constexpr float LifeRingReelRopePerTurnCm = 107.0f;
@@ -144,6 +159,10 @@ ALifeRing::ALifeRing()
 	RingMesh->SetGenerateOverlapEvents(false);
 
 	Grabbable = CreateDefaultSubobject<UGrabbableComponent>(TEXT("Grabbable"));
+	// Hold Throw to throw harder (a 900 cm/s crate throw overshoots most floaters)
+	Grabbable->ChargedThrowMinSpeedCmS = 200.0f;
+	Grabbable->ChargedThrowMaxSpeedCmS = 500.0f;
+	Grabbable->ChargedThrowFullSeconds = 1.0f;
 
 	RingArt = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_LifeRing")));
 }
@@ -226,14 +245,18 @@ void ALifeRing::ApplyZone()
 	}
 	const bool bOutside = !bParked && IsOutsideShip();
 	const bool bGravity = !bParked && !bOutside;
-	if (bZoneApplied && bOutside == bZoneOutside && RingMesh->IsGravityEnabled() == bGravity)
+	const bool bHeld = HeldPerson != nullptr;
+	if (bZoneApplied && bOutside == bZoneOutside && bHeld == bZoneHeld && RingMesh->IsGravityEnabled() == bGravity)
 	{
 		return;
 	}
 	bZoneApplied = true;
 	bZoneOutside = bOutside;
+	bZoneHeld = bHeld;
 	RingMesh->SetEnableGravity(bGravity);
-	RingMesh->SetLinearDamping(bParked ? LifeRingParkedDamping : (bOutside ? OutsideLinearDamping : InsideLinearDamping));
+	// Outside with someone on it: hard damping (ring and person come to rest together); else a free throw carries
+	RingMesh->SetLinearDamping(bParked ? LifeRingParkedDamping
+		: (bOutside ? (bHeld ? HeldLinearDamping : OutsideLinearDamping) : InsideLinearDamping));
 	RingMesh->SetAngularDamping(bParked ? LifeRingParkedDamping : 0.5f);
 }
 
@@ -376,6 +399,7 @@ void ALifeRing::ServerTryCatch()
 			{
 				HeldPerson = Passenger;
 				Pull->SetPassengerHeldBy(Passenger, this);
+				ServerSettleOnCatch(Passenger);
 				ForceNetUpdate();
 				UE_LOG(LogCargoPhysics, Log, TEXT("[Ring] %s catches the life ring."), *GetNameSafe(Passenger));
 				return;
@@ -404,10 +428,53 @@ void ALifeRing::ServerTryCatch()
 		}
 		HeldPerson = Pawn;
 		Move->ServerSetLifeRingHold(this);
+		ServerSettleOnCatch(Pawn);
 		ForceNetUpdate();
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Ring] %s catches the life ring."), *GetNameSafe(Pawn));
 		return;
 	}
+}
+
+void ALifeRing::ServerSettleOnCatch(APawn* Person)
+{
+	if (!Person || !RingMesh || !RingMesh->IsSimulatingPhysics())
+	{
+		return;
+	}
+	// A 2 kg ring hardly moves an 80 kg person: the pair goes on at about the person's own velocity
+	const FVector PersonVelocity = Person->GetVelocity();
+	const FVector RingVelocity = RingMesh->GetPhysicsLinearVelocity();
+	const FVector Handoff = ((RingVelocity - PersonVelocity) * CatchVelocityShare).GetClampedToMaxSize(CatchMaxHandoffCmS);
+	RingMesh->SetPhysicsLinearVelocity(PersonVelocity + Handoff);
+	RingMesh->SetPhysicsAngularVelocityInDegrees(RingMesh->GetPhysicsAngularVelocityInDegrees() * 0.2f);
+	ApplyZone();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ring] Catch: ring %.0f cm/s, %s %.0f cm/s; the pair goes on at %.0f cm/s."),
+		RingVelocity.Size(), *GetNameSafe(Person), PersonVelocity.Size(), (PersonVelocity + Handoff).Size());
+}
+
+void ALifeRing::ServerDebugLaunch(const FVector& From, const FVector& Velocity)
+{
+	if (!HasAuthority() || !RingMesh)
+	{
+		return;
+	}
+	if (Grabbable)
+	{
+		Grabbable->ReleaseAllHolders();
+	}
+	ServerReleasePerson(TEXT("test launch"));
+	bParked = false;
+	RestSince = -1.0;
+	SetActorLocation(From, false, nullptr, ETeleportType::TeleportPhysics);
+	ApplyZone();
+	if (RingMesh->IsSimulatingPhysics())
+	{
+		RingMesh->WakeRigidBody();
+		RingMesh->SetPhysicsLinearVelocity(Velocity);
+		RingMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	}
+	ForceNetUpdate();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ring] %s launched (test) from (%.0f, %.0f, %.0f) at %.0f cm/s."), *GetName(), From.X, From.Y, From.Z, Velocity.Size());
 }
 
 void ALifeRing::ServerCheckHeldPerson()
@@ -777,26 +844,26 @@ void ALifeRingReel::ServerTickRope(float DeltaSeconds)
 	if (OwnRing->IsParked())
 	{
 		SetLength(RopeLengthCm);
+		SetReelPhase(ETTMRingReelPhase::Approach, nullptr);
 		return;
 	}
 	const bool bInHands = OwnRing->GetGrabbable() && OwnRing->GetGrabbable()->IsHeld();
 	const float Distance = Rope->GetDistanceCm();
 	if (IsReeling() && !bInHands)
 	{
-		if (Distance <= MinRopeCm)
+		const FVector Target = ServerReelTarget(*OwnRing);
+		const bool bHome = ReelPhase == ETTMRingReelPhase::Home;
+		if (bHome && Distance <= MinRopeCm)
 		{
-			return;	// all in
+			OwnRing->ServerReelToward(Target, 0.0f);	// all in: stop it here
+			SetLength(Distance + RopeReelSlackCm);
+			return;
 		}
-		// Outside: along the rear door's axis (so it comes in through the door, not against the hull beside it); then to us
-		FVector Target = GetRopeAnchor();
-		float Depth = 0.0f;
-		FVector Hatch, Out;
-		if (LifeRingDoorDepth(this, OwnRing->GetActorLocation(), Depth, Hatch, Out) && Depth > 0.0f)
-		{
-			Target = Hatch + Out * (Depth - DoorAxisLeadCm);
-		}
-		OwnRing->ServerReelToward(Target, ReelSpeedCmS);
-		SetLength(FMath::Min(Rope->GetMaxLengthCm(), Distance + 20.0f) - ReelSpeedCmS * DeltaSeconds);
+		// The steering pulls (the rope stays a little slack: pulled straight to the reel it would drag the ring and the
+		// person through the hull); it slows into each steering point
+		const float ToTarget = static_cast<float>(FVector::Dist(Target, OwnRing->GetActorLocation()));
+		OwnRing->ServerReelToward(Target, FMath::Min(ReelSpeedCmS, ToTarget * ReelArriveGain));
+		SetLength(FMath::Min(RopeLengthCm, Distance + RopeReelSlackCm));
 		if (!bLoggedReeling)
 		{
 			bLoggedReeling = true;
@@ -806,10 +873,141 @@ void ALifeRingReel::ServerTickRope(float DeltaSeconds)
 		return;
 	}
 	// Not reeling: in someone's hands or with nobody on it the rope pays out (a throw); with someone on it, it holds
+	MouthWaitSince = -1.0;
 	if (bInHands || !OwnRing->GetHeldPerson())
 	{
 		SetLength(RopeLengthCm);
+		SetReelPhase(ETTMRingReelPhase::Approach, nullptr);
 	}
+}
+
+void ALifeRingReel::SetReelPhase(ETTMRingReelPhase NewPhase, const TCHAR* Why)
+{
+	if (ReelPhase == NewPhase)
+	{
+		return;
+	}
+	ReelPhase = NewPhase;
+	MouthWaitSince = -1.0;
+	if (Why)
+	{
+		static const TCHAR* const PhaseNames[] = { TEXT("approach"), TEXT("through the door"), TEXT("home") };
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ring] %s reel: %s (%s)."), *GetName(), PhaseNames[static_cast<uint8>(NewPhase)], Why);
+	}
+}
+
+FVector ALifeRingReel::ServerReelTarget(const ALifeRing& OwnRing)
+{
+	using namespace TTMLifeRingLocal;
+	const FVector Anchor = GetRopeAnchor();
+	float Depth = 0.0f;
+	FVector Hatch, Out;
+	const FVector RingAt = OwnRing.GetActorLocation();
+	if (!LifeRingDoorDepth(this, RingAt, Depth, Hatch, Out))
+	{
+		SetReelPhase(ETTMRingReelPhase::Home, TEXT("no rear door"));
+		return Anchor;
+	}
+	const FVector Lateral = (RingAt - Hatch) - Out * Depth;
+	const float LateralCm = static_cast<float>(Lateral.Size());
+
+	// Inside the ship: the hold (the airlock room) or the cabin's interior volume
+	const AEvaAirlock* Airlock = UEvaWorldSubsystem::GetAirlock(this);
+	const AShipInteriorVolume* Interior = AShipInteriorVolume::Get(this);
+	const bool bRingInside = Depth < 0.0f && ((Airlock && Airlock->ContainsPoint(RingAt)) || (Interior && Interior->ContainsPoint(RingAt)));
+
+	// The person on it: inside yet? (Crew are let go of as they cross; a passenger crosses as the rescue)
+	const APawn* Person = OwnRing.GetHeldPerson();
+	float PersonDepth = -1000.0f;
+	float PersonLateralCm = 0.0f;
+	if (Person)
+	{
+		const FVector PersonAt = Person->GetActorLocation();
+		PersonDepth = static_cast<float>(FVector::DotProduct(PersonAt - Hatch, Out));
+		PersonLateralCm = static_cast<float>(((PersonAt - Hatch) - Out * PersonDepth).Size());
+	}
+	const bool bPersonInside = !Person || PersonDepth < LifeRingPersonInsideDepthCm;
+
+	if (bRingInside && bPersonInside)
+	{
+		SetReelPhase(ETTMRingReelPhase::Home, Person ? TEXT("both inside") : TEXT("inside"));
+		return Anchor;
+	}
+	if (ReelPhase == ETTMRingReelPhase::Home && !bRingInside)
+	{
+		SetReelPhase(ETTMRingReelPhase::Approach, TEXT("out of the ship again"));
+	}
+
+	const FVector ThroughPoint = Hatch - Out * DoorThroughCm;
+	if (ReelPhase == ETTMRingReelPhase::Through || ReelPhase == ETTMRingReelPhase::Home)
+	{
+		// Knocked off the axis outside: back to the approach
+		if (Depth > 0.0f && LateralCm > DoorAxisReleaseCm)
+		{
+			SetReelPhase(ETTMRingReelPhase::Approach, TEXT("off the door's axis"));
+		}
+		else
+		{
+			if (ReelPhase == ETTMRingReelPhase::Home)
+			{
+				SetReelPhase(ETTMRingReelPhase::Through, TEXT("the person is still outside"));
+			}
+			return ThroughPoint;
+		}
+	}
+
+	// Approach. Close to the hull and off the axis: straight out first (away from the aft face or along the hull's side),
+	// so the line to the axis clears the door frame and the hull
+	if (Depth < DoorMouthOutCm * LifeRingBackOffFraction && LateralCm > DoorAxisCaptureCm)
+	{
+		MouthWaitSince = -1.0;
+		return Hatch + Lateral + Out * DoorMouthOutCm;
+	}
+	// Onto the axis, coming closer along it, no nearer than the mouth
+	const FVector AxisPoint = Hatch + Out * FMath::Max(DoorMouthOutCm, Depth - DoorAxisLeadCm);
+	const bool bAtMouth = LateralCm <= DoorAxisCaptureCm && Depth <= DoorMouthOutCm + LifeRingMouthDepthToleranceCm;
+	if (!bAtMouth)
+	{
+		MouthWaitSince = -1.0;
+		return AxisPoint;
+	}
+	// At the mouth: in through the door once the person hangs near the axis (or after a short wait)
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	if (MouthWaitSince < 0.0)
+	{
+		MouthWaitSince = Now;
+	}
+	const bool bPersonReady = !Person || PersonLateralCm <= PersonAxisCaptureCm;
+	if (bPersonReady || Now - MouthWaitSince >= DoorWaitSeconds)
+	{
+		SetReelPhase(ETTMRingReelPhase::Through, bPersonReady ? TEXT("lined up at the door") : TEXT("waited at the door"));
+		return ThroughPoint;
+	}
+	return AxisPoint;
+}
+
+FString ALifeRingReel::DescribeForDebug() const
+{
+	using namespace TTMLifeRingLocal;
+	const ALifeRing* OwnRing = Ring.Get();
+	if (!OwnRing)
+	{
+		return FString::Printf(TEXT("%s: no ring"), *GetName());
+	}
+	float Depth = 0.0f;
+	FVector Hatch, Out;
+	float LateralCm = 0.0f;
+	if (LifeRingDoorDepth(this, OwnRing->GetActorLocation(), Depth, Hatch, Out))
+	{
+		LateralCm = static_cast<float>(((OwnRing->GetActorLocation() - Hatch) - Out * Depth).Size());
+	}
+	static const TCHAR* const PhaseNames[] = { TEXT("approach"), TEXT("through"), TEXT("home") };
+	const FVector At = OwnRing->GetActorLocation();
+	return FString::Printf(TEXT("%s: ring %s at (%.0f, %.0f, %.0f) depth %.0f off-axis %.0f, %.0f cm/s, on it %s; rope %.0f / %.0f cm; reeling %s (%s)"),
+		*GetName(), OwnRing->IsParked() ? TEXT("parked") : TEXT("free"), At.X, At.Y, At.Z, Depth, LateralCm, OwnRing->GetVelocity().Size(),
+		OwnRing->GetHeldPerson() ? *GetNameSafe(OwnRing->GetHeldPerson()) : TEXT("nobody"), Rope ? Rope->GetDistanceCm() : 0.0f,
+		Rope ? Rope->GetMaxLengthCm() : 0.0f, IsReeling() ? TEXT("yes") : TEXT("no"), PhaseNames[static_cast<uint8>(ReelPhase)]);
 }
 
 void ALifeRingReel::ApplyLook(float DeltaSeconds)
@@ -833,6 +1031,159 @@ void ALifeRingReel::ApplyLook(float DeltaSeconds)
 	}
 	Drum->SetRelativeRotation(FRotator(90.0f, 0.0f, DrumRollDeg));
 	CrankMesh->SetRelativeRotation(FRotator(90.0f, 0.0f, CrankAngleDeg));
+}
+
+// =====================================================================================================================
+// Test commands (host / server world only): a ring rescue without hands. ttm.Ring.ThrowAt launches the ring from the door
+// at an outside person, ttm.Ring.Reel turns the crank, ttm.Ring.Status logs the state.
+
+namespace TTMLifeRingLocal
+{
+	ALifeRingReel* LifeRingFirstReel(UWorld* World)
+	{
+		for (TActorIterator<ALifeRingReel> It(World); It; ++It)
+		{
+			return *It;
+		}
+		return nullptr;
+	}
+
+	bool LifeRingTestHostOnly(UWorld* World, const TCHAR* Command)
+	{
+		if (!World || World->GetNetMode() == NM_Client)
+		{
+			UE_LOG(LogCargoPhysics, Warning, TEXT("[Ring] %s runs on the host (server) only."), Command);
+			return false;
+		}
+		return true;
+	}
+
+	/** Outside people (crew floating, passengers moved outside); Filter "crew", "pax", a name part, or empty for all. */
+	void LifeRingTestOutsidePeople(UWorld* World, const FString& Filter, TArray<APawn*>& OutPeople)
+	{
+		const bool bAll = Filter.IsEmpty() || Filter.Equals(TEXT("nearest"), ESearchCase::IgnoreCase);
+		const bool bCrewOnly = Filter.Equals(TEXT("crew"), ESearchCase::IgnoreCase);
+		const bool bPaxOnly = Filter.Equals(TEXT("pax"), ESearchCase::IgnoreCase);
+		auto Matches = [&](const APawn* Pawn)
+		{
+			return bAll || bCrewOnly || bPaxOnly || Pawn->GetName().Contains(Filter)
+				|| (Pawn->GetPlayerState() && Pawn->GetPlayerState()->GetPlayerName().Contains(Filter));
+		};
+		if (!bPaxOnly && World->GetGameState())
+		{
+			for (const APlayerState* State : World->GetGameState()->PlayerArray)
+			{
+				APawn* Pawn = State ? State->GetPawn() : nullptr;
+				const UToTheMoonCharacterMovementComponent* Move = LifeRingMove(Pawn);
+				if (Move && Move->IsOutside() && Matches(Pawn))
+				{
+					OutPeople.Add(Pawn);
+				}
+			}
+		}
+		if (!bCrewOnly)
+		{
+			if (const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(World))
+			{
+				TArray<APawn*> Passengers;
+				Pull->GetOutsidePassengers(Passengers);
+				for (APawn* Passenger : Passengers)
+				{
+					if (Passenger && Matches(Passenger))
+					{
+						OutPeople.Add(Passenger);
+					}
+				}
+			}
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs GTTMLifeRingThrowAtCmd(
+		TEXT("ttm.Ring.ThrowAt"),
+		TEXT("Stage 11: launch the life ring from just outside the rear door at an outside person [nearest|crew|pax|name] [cm/s, default 250] (host)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (!LifeRingTestHostOnly(World, TEXT("ttm.Ring.ThrowAt")))
+			{
+				return;
+			}
+			ALifeRingReel* Reel = LifeRingFirstReel(World);
+			ALifeRing* Ring = Reel ? Reel->GetRing() : nullptr;
+			float Depth = 0.0f;
+			FVector Hatch, Out;
+			if (!Ring || !LifeRingDoorDepth(World, Ring->GetActorLocation(), Depth, Hatch, Out))
+			{
+				UE_LOG(LogCargoPhysics, Warning, TEXT("[Ring] ThrowAt: no life ring reel or no rear door."));
+				return;
+			}
+			const FString Filter = Args.Num() > 0 && !Args[0].IsNumeric() ? Args[0] : FString();
+			float Speed = 250.0f;
+			for (const FString& Arg : Args)
+			{
+				if (Arg.IsNumeric())
+				{
+					Speed = FMath::Clamp(FCString::Atof(*Arg), 50.0f, 1500.0f);
+				}
+			}
+			TArray<APawn*> People;
+			LifeRingTestOutsidePeople(World, Filter, People);
+			const FVector From = Hatch + Out * LifeRingTestLaunchOutCm;
+			APawn* Target = nullptr;
+			for (APawn* Person : People)
+			{
+				if (!Target || FVector::DistSquared(Person->GetActorLocation(), From) < FVector::DistSquared(Target->GetActorLocation(), From))
+				{
+					Target = Person;
+				}
+			}
+			if (!Target)
+			{
+				UE_LOG(LogCargoPhysics, Warning, TEXT("[Ring] ThrowAt: nobody outside matches \"%s\"."), *Filter);
+				return;
+			}
+			// Aim where they will be (their drift over the flight time)
+			const FVector TargetAt = Target->GetActorLocation();
+			const float FlightSeconds = static_cast<float>(FVector::Dist(TargetAt, From)) / Speed;
+			const FVector Aim = TargetAt + Target->GetVelocity() * FlightSeconds;
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Ring] ThrowAt %s, %.0f cm away, %.0f cm/s (about %.1f s)."), *GetNameSafe(Target),
+				FVector::Dist(TargetAt, From), Speed, FlightSeconds);
+			Ring->ServerDebugLaunch(From, (Aim - From).GetSafeNormal() * Speed);
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs GTTMLifeRingReelCmd(
+		TEXT("ttm.Ring.Reel"),
+		TEXT("Stage 11: turn the life ring reel's crank as if someone held it [on|off, default on] (host)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (!LifeRingTestHostOnly(World, TEXT("ttm.Ring.Reel")))
+			{
+				return;
+			}
+			ALifeRingReel* Reel = LifeRingFirstReel(World);
+			if (!Reel)
+			{
+				UE_LOG(LogCargoPhysics, Warning, TEXT("[Ring] Reel: no life ring reel."));
+				return;
+			}
+			const bool bOn = Args.Num() == 0 || !Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase);
+			Reel->SetDebugReel(bOn);
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Ring] Test crank %s. %s"), bOn ? TEXT("on") : TEXT("off"), *Reel->DescribeForDebug());
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs GTTMLifeRingStatusCmd(
+		TEXT("ttm.Ring.Status"),
+		TEXT("Stage 11: log the life ring and reel state (host)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (!LifeRingTestHostOnly(World, TEXT("ttm.Ring.Status")))
+			{
+				return;
+			}
+			for (TActorIterator<ALifeRingReel> It(World); It; ++It)
+			{
+				UE_LOG(LogCargoPhysics, Log, TEXT("[Ring] Status: %s"), *It->DescribeForDebug());
+			}
+		}));
 }
 
 #undef LOCTEXT_NAMESPACE

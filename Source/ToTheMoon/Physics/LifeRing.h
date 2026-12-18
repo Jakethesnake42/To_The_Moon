@@ -70,9 +70,25 @@ public:
 	/** Server: the reel drives it toward Target at SpeedCmS (velocity, this tick). Ignored while parked or in hands. */
 	void ServerReelToward(const FVector& Target, float SpeedCmS);
 
+	/** Server (test command ttm.Ring.ThrowAt): off the hook, out of any hands, at From moving at Velocity. */
+	void ServerDebugLaunch(const FVector& From, const FVector& Velocity);
+
 	/** Server: the person on it is caught within this radius of the Catch point (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "30", ClampMax = "400"))
 	float CatchRadiusCm = 120.0f;
+
+	/** Server, on a catch: the ring keeps the person's velocity plus this share of the difference (a 2 kg ring hardly moves
+	 *  an 80 kg person), so a fast throw doesn't launch them; the caught person stays roughly where they were. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "0", ClampMax = "1"))
+	float CatchVelocityShare = 0.1f;
+
+	/** Server, on a catch: the share above is capped at this speed (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "0"))
+	float CatchMaxHandoffCmS = 30.0f;
+
+	/** Outside with someone on it: hard damping, so ring and person come to rest together (the rope then holds them). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "0", ClampMax = "10"))
+	float HeldLinearDamping = 1.5f;
 
 	/** Mass (kg). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "0.5", ClampMax = "20"))
@@ -116,6 +132,9 @@ protected:
 	/** Server: the never-lost rule and the walk back to the hook. */
 	void ServerCheckHome(float DeltaSeconds);
 
+	/** Server: a catch: the ring takes the person's velocity (plus CatchVelocityShare), hard damping from now on. */
+	void ServerSettleOnCatch(APawn* Person);
+
 	UFUNCTION()
 	void OnRep_Parked();
 
@@ -144,7 +163,19 @@ protected:
 
 	bool bPlaceholder = true;
 	bool bZoneOutside = false;
+	bool bZoneHeld = false;
 	bool bZoneApplied = false;
+};
+
+/** The reel's steering phase for the ring (server). */
+enum class ETTMRingReelPhase : uint8
+{
+	/** Outside: back off the hull, then onto the rear door's axis, to the mouth (DoorMouthOutCm out). */
+	Approach,
+	/** On the axis: straight in through the door (to DoorThroughCm inside), waiting there for the person to cross. */
+	Through,
+	/** Inside, the person (if any) inside too: home to the reel. */
+	Home
 };
 
 /**
@@ -170,7 +201,13 @@ public:
 	// ---- Any side ----
 
 	ALifeRing* GetRing() const { return Ring; }
-	bool IsReeling() const { return ReelerCount > 0; }
+	bool IsReeling() const { return ReelerCount > 0 || bDebugReel; }
+
+	/** Server (test command ttm.Ring.Reel): reel as if someone held the crank. */
+	void SetDebugReel(bool bOn) { bDebugReel = bOn; }
+
+	/** Server: one line of the reel's state for logs and the test command. */
+	FString DescribeForDebug() const;
 
 	/** The rope out (cm): 0 while the ring is parked. */
 	float GetRopeOutCm() const;
@@ -199,6 +236,35 @@ public:
 	 *  the door instead of against the hull beside it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "20"))
 	float DoorAxisLeadCm = 150.0f;
+
+	/** The door's mouth: the point on the door's axis this far outside (cm) where the ring lines up before coming in. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "50"))
+	float DoorMouthOutCm = 150.0f;
+
+	/** Through the door: the ring is pulled to the axis point this far inside (cm) and waits there for the person. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "50"))
+	float DoorThroughCm = 200.0f;
+
+	/** The ring is on the axis within this (cm) to start through the door; it backs out again past DoorAxisReleaseCm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "5"))
+	float DoorAxisCaptureCm = 35.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "10"))
+	float DoorAxisReleaseCm = 80.0f;
+
+	/** The person on the ring must be within this (cm) of the axis before it goes through (or after DoorWaitSeconds). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "30"))
+	float PersonAxisCaptureCm = 120.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "0"))
+	float DoorWaitSeconds = 3.0f;
+
+	/** Slows the ring into each steering point: speed = min(ReelSpeedCmS, distance * this) (1/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "0.5"))
+	float ReelArriveGain = 3.0f;
+
+	/** While reeling the rope is kept this much (cm) longer than the straight line, so it never pulls the ring through the
+	 *  hull; the steering does the pulling. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring", meta = (ClampMin = "10"))
+	float RopeReelSlackCm = 100.0f;
 
 	/** The ring to spawn. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life Ring")
@@ -303,4 +369,15 @@ protected:
 
 	/** Server: the reel-in log (start, distance). */
 	bool bLoggedReeling = false;
+
+	/** Server: the steering phase, and when the ring started waiting at the mouth (world time; < 0 = not). */
+	ETTMRingReelPhase ReelPhase = ETTMRingReelPhase::Approach;
+	double MouthWaitSince = -1.0;
+
+	/** Server: the test command's virtual crank. */
+	bool bDebugReel = false;
+
+	/** Server: the steering point for this tick (and logs the phase changes). */
+	FVector ServerReelTarget(const ALifeRing& OwnRing);
+	void SetReelPhase(ETTMRingReelPhase NewPhase, const TCHAR* Why);
 };

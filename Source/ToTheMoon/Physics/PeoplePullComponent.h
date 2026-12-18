@@ -108,7 +108,13 @@ public:
 	bool GetRearDoorDepth(const FVector& Location, float& OutDepthCm) const;
 
 	/** The drift an ejected person leaves the door with (cm/s, world): EjectDriftCmS mostly aft (the rear door's
-	 *  outward normal), turned by up to EjectSpreadDeg by Seed and the burst's serial (the same on every machine). */
+	 *  outward normal), turned by up to EjectSpreadDeg of yaw and EjectPitchSpreadDeg of pitch by Seed and the burst's
+	 *  serial (the same on every machine). CrossingLocation: where they crossed the door plane; off the centre line they
+	 *  turn toward their own side (plus EjectFanDegPerMetre), so people side by side stay side by side. Pass the location
+	 *  the move crossed at on both machines. */
+	FVector ComputeEjectDrift(uint32 Seed, const FVector& CrossingLocation) const;
+
+	/** As above, crossing on the door's centre line (no side of its own): the seed alone picks the side. */
 	FVector ComputeEjectDrift(uint32 Seed) const;
 
 	/** A seed for ComputeEjectDrift that every machine agrees on (the player id for crew). */

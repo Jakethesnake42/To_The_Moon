@@ -105,9 +105,23 @@ struct FPeoplePullTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Outside", meta = (ClampMin = "0", ClampMax = "300"))
 	float EjectDriftCmS = 30.0f;
 
-	/** ... within this random spread (degrees off straight aft; the same on every machine). */
+	/** ... turned sideways by up to this (degrees of yaw off straight aft; random from the seed, the same on every machine).
+	 *  Someone who crossed the door plane off its centre line turns toward their own side, so people leaving side by side
+	 *  fan apart instead of lining up behind each other. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Outside", meta = (ClampMin = "0", ClampMax = "60"))
-	float EjectSpreadDeg = 15.0f;
+	float EjectSpreadDeg = 20.0f;
+
+	/** ... and up or down by up to this (degrees of pitch, random from the seed). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Outside", meta = (ClampMin = "0", ClampMax = "45"))
+	float EjectPitchSpreadDeg = 10.0f;
+
+	/** ... plus this much yaw (degrees) per metre of sideways offset across the doorway at the crossing, outward. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Outside", meta = (ClampMin = "0", ClampMax = "30"))
+	float EjectFanDegPerMetre = 5.0f;
+
+	/** Closer than this (cm) to the door's centre line at the crossing, the side is the seed's (not the offset's). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Outside", meta = (ClampMin = "0", ClampMax = "90"))
+	float EjectCentreBandCm = 15.0f;
 
 	/** An ejected passenger's slow spin (deg/s of yaw; the sign is picked per person): one turn per 8 s (art brief 5e).
 	 *  Crew do not spin (it is their view). */

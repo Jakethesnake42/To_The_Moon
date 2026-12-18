@@ -328,9 +328,14 @@ void UGrabberComponent::BeginThrowCharge()
 		}
 		return;
 	}
-	if (!IsHolderOutside())
+	// Inside the throw goes on the press, except for things with their own charged throw (stage 11: the life ring)
+	if (!IsHolderOutside() && !GetEffectiveState().Grabbable->UsesChargedThrow())
 	{
 		RequestThrow();
+		return;
+	}
+	if (IsHolderAnchored())
+	{
 		return;
 	}
 	bChargingThrow = true;
@@ -569,6 +574,32 @@ void UGrabberComponent::ServerReleaseThrow(float ChargeSeconds)
 	const float Mass = Grabbable->GetMassKg();
 	const bool bCanThrow = NetState.bLifted && Grabbable->GetNumHolders() == 1 && Mass > KINDA_SMALL_NUMBER && Mass <= MaxThrowMassKg;
 	const float MassScale = Mass > KINDA_SMALL_NUMBER ? FMath::Sqrt(FMath::Clamp(ThrowReferenceMassKg / Mass, 0.f, 1.f)) : 0.f;
+
+	if (!IsHolderOutside() && Grabbable->UsesChargedThrow())
+	{
+		// Stage 11 (the life ring): inside, harder the longer Throw is held, straight along the view (it is meant to fly out
+		// of the door into zero-g, where a lob would carry it over the floater's head)
+		if (bCanThrow)
+		{
+			const float Charge = FMath::Clamp(FMath::Max(ChargeSeconds, 0.f) / FMath::Max(Grabbable->ChargedThrowFullSeconds, 0.1f), 0.f, 1.f);
+			const float Speed = FMath::Lerp(Grabbable->ChargedThrowMinSpeedCmS, Grabbable->ChargedThrowMaxSpeedCmS, Charge);
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s threw %s (Throw held %.2f s): %.0f cm/s"), *GetNameSafe(GetOwner()),
+				*GetNameSafe(Grabbable->GetOwner()), ChargeSeconds, Speed);
+			if (UPrimitiveComponent* ThrownBody = Grabbable->GetPhysicsBody(); ThrownBody && ThrownBody->IsSimulatingPhysics())
+			{
+				// From the hand's own velocity (not the hold spring's), then the throw
+				const ACharacter* Thrower = GetCharacter();
+				ThrownBody->SetPhysicsLinearVelocity(Thrower ? Thrower->GetVelocity() : FVector::ZeroVector);
+				ThrownBody->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+			}
+			ReleaseInternal(EGrabReleaseReason::Thrown, GetViewRotation().Vector() * Speed);
+		}
+		else
+		{
+			ReleaseInternal(EGrabReleaseReason::Dropped, FVector::ZeroVector);
+		}
+		return;
+	}
 
 	if (!IsHolderOutside())
 	{

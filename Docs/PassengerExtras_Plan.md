@@ -511,7 +511,7 @@ with suit puffs and the 60 s beacon, cause `Event`).
 ### Outside
 
 - An ejected passenger or unsuited crew member gets a **bubble helmet and an orange float ring** at once, on every machine,
-  from replicated state. They drift away from the rear door at about 30 cm/s, mostly aft (a 15 degree random spread) with
+  from replicated state. They drift away from the rear door at about 30 cm/s, mostly aft (20 degrees of yaw, 10 of pitch, fanned by their side of the doorway; see "Build notes (physics-netcode)" in section 7) with
   a slow spin, against the starfield. Through the hold portholes and the open rear door they can be seen waving.
 - **The pilot sees them on the hull camera monitor** (built for EVA): the monitor shows anyone outside, not only suited
   crew, with the aft camera when they are behind the ship **[Claude, 18 Dec 2026]**. The pilot panel line reads
@@ -667,6 +667,23 @@ it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
   saved). In flight a rescued passenger stands where they were set down until the crew leads them, as after any upset.
 - **EXEMPLARY:** a passenger towed back from space, or fetched from the depot by the tug (stage 13, which missed it),
   blocks the stamp; a rescued one does not (Docs/Economy.md).
+- **The tug is seen (the coordinator's call, built 18 Dec 2026):** `ARecoveryTugVisual` (`SM_RecoveryTug`, no collision,
+  never replicated) is spawned by every machine from the replicated tug call, for crew and passengers alike. It sets off
+  1 s after the honk from 60 m aft (8 m up, 15 m to the floater's side of the door), curves in nose-first to the floater
+  and, over the last 0.6 s, sweeps 35 degrees round them and back with the `Net` socket on them. Half way through the
+  sweep (0.3 s before the pickup) `SFX_TugScoop` plays at the floater and they hide on that machine (the whole person,
+  bubble and ring included); they show again when the server's pickup puts them inside, and the tug turns and leaves aft
+  and up. If they are rescued before the sweep, it turns away slowly with its nose drooping and dawdles off. No pickup
+  seen 3 s after the arrival time: it leaves and shows them anyway. A late joiner sees it part way in. The honk is
+  unchanged. An immediate pickup (arrival) has no tug flight.
+- **Blowout skip reasons name the EVA first:** the T+10 check asks "anyone outside" and "an EVA under way (airlock
+  cycling or cycled out)" before the rear door, so an EVA logs "someone is outside (Zib)" instead of "rear door open".
+- **The HUD pill (art Review 3 item 4):** one label per person outside: the passenger's seat and belt tag hides while they
+  are outside or the tug is coming. The pill reads the surname (passengers) or the player name, upper case, and the
+  clock: "PLOOM 0:41" with the blinking red chip, "PLOOM TUG 0:10" with the orange chip. 22 px tall at 1080p up to 6 m,
+  down to 16 px at 15 m and never smaller; text 70% of the pill; 100% opaque up to 8 m, 70% beyond (the red chip stays
+  100%); anchored 30 cm above the top of the bubble; the farther of two overlapping pills moves up by its height plus
+  2 px. The pill hides while the tug's net has them.
 
 ### Tests (2-player PIE, listen server + 1 client)
 
@@ -1049,6 +1066,33 @@ One piece, used by the blowout (stage 11), the pre-flight door pop (stage 11, Co
 - **Ejection:** a person whose capsule centre crosses the rear door's plane outward during the burst is handed to the
   outside system with the source's cause tag. The pawn wall at the rear door is off for pawns during the burst only.
 - **The pop** (Consequence) uses the same pull and the same inner door rule, with no warning.
+
+### Build notes (physics-netcode) [Decided by Claude, 18 Dec 2026]
+
+- **Eject drift (art review: floaters lined up on the door axis):** 30 cm/s, up to **20 degrees of yaw** off dead aft and
+  **10 degrees of pitch**, both from the person's seed and the burst's serial (the same on client and server). Someone who
+  crosses the door plane off its centre line turns toward their own side (a random share of the 20 degrees, plus
+  **5 degrees per metre** of offset), so two people leaving side by side stay side by side and fan apart (about 1.5 m or more
+  at 15 m). Within **15 cm** of the centre line the seed picks the side (blended, so a few cm of client/server difference
+  never flips it). `FPeoplePullTuning`: `EjectSpreadDeg` 20, `EjectPitchSpreadDeg` 10, `EjectFanDegPerMetre` 5,
+  `EjectCentreBandCm` 15.
+- **The catch:** the ring keeps the caught person's velocity plus 10% of the difference, capped at 30 cm/s
+  (`CatchVelocityShare` 0.1, `CatchMaxHandoffCmS` 30), then damps hard while someone hangs on it outside
+  (`HeldLinearDamping` 1.5): the caught person ends up about where they were.
+- **The reel steers, the rope only limits:** outside, the ring backs straight off the hull, lines up on the door's axis
+  at the mouth (`DoorMouthOutCm` 150 out, within `DoorAxisCaptureCm` 35), waits there until the person hangs within
+  `PersonAxisCaptureCm` 120 of the axis (at most `DoorWaitSeconds` 3), then comes straight in to `DoorThroughCm` 200 inside
+  and waits for the person to cross; then home to the reel. It slows into each point (`ReelArriveGain` 3/s) at up to
+  150 cm/s. While reeling the rope is kept `RopeReelSlackCm` 100 longer than the straight line, so it never drags anyone
+  through the hull.
+- **The ring throw is charged:** hold Throw, 200 cm/s on a tap up to 500 cm/s at 1 s, straight along the view
+  (`UGrabbableComponent::ChargedThrow*`; other props keep the fixed 900 cm/s throw).
+- **The door funnel:** anyone floating in toward the open rear door within 250 cm of the plane and 260 cm of its axis is
+  steered onto the axis (up to 150 cm/s sideways) and comes in at 40 cm/s at most while still more than 25 cm off it
+  within 80 cm of the plane (`FEvaPhysicsTuning` `DoorFunnel*`). Crew in the predicted float move, passengers on the server.
+- **Not tuned yet (wait for the cabin refit):** people at the cabin's aft end travel 1317-1356 cm in the burst but end
+  12-50 cm inside the door, short of the "aft two thirds of the cabin goes out" target. Retune `PullMaxSpeedCmS` /
+  `PullAccelCmS2` / `BurstSeconds` after the cabin is lengthened.
 
 ### The outside state (from F6c)
 

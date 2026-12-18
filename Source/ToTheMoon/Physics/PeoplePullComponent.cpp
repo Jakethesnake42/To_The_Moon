@@ -7,6 +7,7 @@
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaWorldSubsystem.h"
 #include "EVA/EvaTetherComponent.h"
+#include "EVA/EvaMovement.h"
 #include "Flight/CockpitDoor.h"
 #include "Passengers/PassengerCharacter.h"
 #include "Passengers/PassengerManifestComponent.h"
@@ -242,11 +243,22 @@ bool UPeoplePullComponent::GetPullDirection(const FVector& Location, FVector& Ou
 
 FVector UPeoplePullComponent::ComputeEjectDrift(uint32 Seed) const
 {
-	using namespace TTMPeoplePullLocal;
-	FVector Out = FVector::ForwardVector;
+	FVector Hatch = FVector::ZeroVector;
+	FVector Out;
 	if (const AEvaAirlock* Airlock = UEvaWorldSubsystem::GetAirlock(this))
 	{
-		FVector Hatch;
+		Airlock->GetHatchPlane(Hatch, Out);
+	}
+	return ComputeEjectDrift(Seed, Hatch);
+}
+
+FVector UPeoplePullComponent::ComputeEjectDrift(uint32 Seed, const FVector& CrossingLocation) const
+{
+	using namespace TTMPeoplePullLocal;
+	FVector Out = FVector::ForwardVector;
+	FVector Hatch = CrossingLocation;
+	if (const AEvaAirlock* Airlock = UEvaWorldSubsystem::GetAirlock(this))
+	{
 		Airlock->GetHatchPlane(Hatch, Out);
 		Out = Out.GetSafeNormal();
 		if (Out.IsNearlyZero())
@@ -254,16 +266,30 @@ FVector UPeoplePullComponent::ComputeEjectDrift(uint32 Seed) const
 			Out = FVector::ForwardVector;
 		}
 	}
-	const uint32 H = PeoplePullHash(Seed, PullState.Serial);
-	const float Spread = Tuning.EjectSpreadDeg;
-	const float YawDeg = PeoplePullUnit(H) * Spread;
-	const float PitchDeg = PeoplePullUnit(H >> 16) * Spread * 0.5f;
-	FVector Dir = Out.RotateAngleAxis(YawDeg, FVector::UpVector);
-	const FVector Side = FVector::CrossProduct(FVector::UpVector, Dir).GetSafeNormal();
-	if (!Side.IsNearlyZero())
+	// The doorway's own frame: across it (horizontal) and up it
+	FVector Across = FVector::CrossProduct(FVector::UpVector, Out).GetSafeNormal();
+	if (Across.IsNearlyZero())
 	{
-		Dir = Dir.RotateAngleAxis(PitchDeg, Side);
+		Across = FVector::RightVector;
 	}
+	const FVector Up = FVector::CrossProduct(Out, Across).GetSafeNormal();
+	const float OffsetCm = static_cast<float>(FVector::DotProduct(CrossingLocation - Hatch, Across));
+
+	const uint32 H = PeoplePullHash(Seed, PullState.Serial);
+	const float YawUnit = PeoplePullUnit(H);
+	const float PitchUnit = PeoplePullUnit(H >> 16);
+	// Off the centre line: toward their own side (a random amount of the spread) plus the fan; on it: the seed's side.
+	// Blended across the centre band, so a few cm of difference between the client's and the server's crossing never
+	// flips the side (no correction)
+	const float SeedYawDeg = YawUnit * Tuning.EjectSpreadDeg;
+	const float OwnSideYawDeg = FMath::Sign(OffsetCm) * (FMath::Abs(YawUnit) * Tuning.EjectSpreadDeg + FMath::Abs(OffsetCm) * 0.01f * Tuning.EjectFanDegPerMetre);
+	const float SideWeight = Tuning.EjectCentreBandCm > 0.0f ? FMath::Clamp(FMath::Abs(OffsetCm) / Tuning.EjectCentreBandCm, 0.0f, 1.0f) : 1.0f;
+	const float YawDeg = FMath::Clamp(FMath::Lerp(SeedYawDeg, OwnSideYawDeg, SideWeight), -60.0f, 60.0f);
+	const float PitchDeg = PitchUnit * Tuning.EjectPitchSpreadDeg;
+	const float YawRad = FMath::DegreesToRadians(YawDeg);
+	const float PitchRad = FMath::DegreesToRadians(PitchDeg);
+	const FVector Flat = Out * FMath::Cos(YawRad) + Across * FMath::Sin(YawRad);
+	const FVector Dir = Flat * FMath::Cos(PitchRad) + Up * FMath::Sin(PitchRad);
 	return Dir.GetSafeNormal() * Tuning.EjectDriftCmS;
 }
 
@@ -607,7 +633,7 @@ void UPeoplePullComponent::StartOutsideDrift(APawn* Passenger, ETTMPullSource So
 	}
 	FOutsideTrack& Track = Outside.AddDefaulted_GetRef();
 	Track.Person = Passenger;
-	Track.DriftVelocity = ComputeEjectDrift(GetPersonSeed(Passenger));
+	Track.DriftVelocity = ComputeEjectDrift(GetPersonSeed(Passenger), Passenger->GetActorLocation());
 	const uint32 SpinBits = PeoplePullHash(GetPersonSeed(Passenger), 0x51u);
 	Track.SpinDegS = Tuning.EjectSpinDegS * ((SpinBits & 1u) ? 1.0f : -1.0f);
 	Track.LastLocation = Passenger->GetActorLocation();
@@ -729,6 +755,8 @@ void UPeoplePullComponent::TickOutside(float DeltaSeconds)
 			}
 			Velocity = Velocity.GetClampedToMaxSize(PeoplePullHeldMaxSpeedCmS);
 		}
+		// Coming back in at the door: centred onto its axis so the capsule clears the sill and the frame
+		FEvaMovementSim::ApplyDoorFunnel(this, Location, Velocity, DeltaSeconds, true);
 		if (Move->MovementMode != MOVE_Flying)
 		{
 			Move->SetMovementMode(MOVE_Flying);
