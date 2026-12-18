@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "TimerManager.h"
 #include "Sound/SoundBase.h"
 
 namespace TTMCorridorLampLocal
@@ -19,8 +20,9 @@ namespace TTMCorridorLampLocal
 
 ALoungeCorridorLamp::ALoungeCorridorLamp()
 {
-	PrimaryActorTick.bCanEverTick = true;
-	PrimaryActorTick.bStartWithTickEnabled = false;
+	// The flicker runs on one-shot timers (BeginPlay), not the tick: SetActorTickInterval called inside Tick only takes
+	// effect a tick later, which swapped the lit and dark spells (Docs/Gotchas.md)
+	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = false;
 
 	LampMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("LampMesh"));
@@ -88,34 +90,50 @@ void ALoungeCorridorLamp::BeginPlay()
 	const UWorld* World = GetWorld();
 	const bool bRenders = World && World->GetNetMode() != NM_DedicatedServer;
 	SetLit(bFlickers, false);
-	if (bFlickers && bRenders)
+	if (!bFlickers || !bRenders)
 	{
-		SetActorTickInterval(FMath::FRandRange(LitSecondsMin, FMath::Max(LitSecondsMin, LitSecondsMax)));
-		SetActorTickEnabled(true);
+		return;
 	}
+
+	// Each flip arms the next one-shot timer with the duration of the spell it just started. A local class has the
+	// member function's access, so the lamp's private state stays private (no header change).
+	struct FTTMCorridorFlicker
+	{
+		static void Arm(ALoungeCorridorLamp* Lamp, float Delay)
+		{
+			FTimerHandle Unused;
+			Lamp->GetWorldTimerManager().SetTimer(Unused, FTimerDelegate::CreateWeakLambda(Lamp, [Lamp]() { Flip(Lamp); }),
+				FMath::Max(Delay, 0.02f), /*bLoop*/ false);
+		}
+
+		/** Lit -> a dropout (crackle); out -> a stutter blink or a full lit spell. */
+		static void Flip(ALoungeCorridorLamp* Lamp)
+		{
+			using namespace TTMCorridorLampLocal;
+			float Next = 0.0f;
+			if (Lamp->bLit)
+			{
+				Lamp->SetLit(false, true);
+				Next = FMath::FRandRange(Lamp->DropoutSecondsMin, FMath::Max(Lamp->DropoutSecondsMin, Lamp->DropoutSecondsMax));
+				Lamp->bStutterNext = FMath::FRand() < Lamp->StutterChance;
+			}
+			else
+			{
+				Lamp->SetLit(true, false);
+				Next = Lamp->bStutterNext ? FMath::FRandRange(CorridorLampStutterBlinkMin, CorridorLampStutterBlinkMax)
+					: FMath::FRandRange(Lamp->LitSecondsMin, FMath::Max(Lamp->LitSecondsMin, Lamp->LitSecondsMax));
+				Lamp->bStutterNext = false;
+			}
+			Arm(Lamp, Next);
+		}
+	};
+	FTTMCorridorFlicker::Arm(this, FMath::FRandRange(LitSecondsMin, FMath::Max(LitSecondsMin, LitSecondsMax)));
 }
 
 void ALoungeCorridorLamp::Tick(float DeltaSeconds)
 {
-	using namespace TTMCorridorLampLocal;
+	// Unused (the flicker is on timers); kept so the header does not change
 	Super::Tick(DeltaSeconds);
-
-	// Lit -> a dropout (crackle); out -> a stutter blink or a full lit spell
-	float Next = 0.0f;
-	if (bLit)
-	{
-		SetLit(false, true);
-		Next = FMath::FRandRange(DropoutSecondsMin, FMath::Max(DropoutSecondsMin, DropoutSecondsMax));
-		bStutterNext = FMath::FRand() < StutterChance;
-	}
-	else
-	{
-		SetLit(true, false);
-		Next = bStutterNext ? FMath::FRandRange(CorridorLampStutterBlinkMin, CorridorLampStutterBlinkMax)
-			: FMath::FRandRange(LitSecondsMin, FMath::Max(LitSecondsMin, LitSecondsMax));
-		bStutterNext = false;
-	}
-	SetActorTickInterval(FMath::Max(Next, 0.02f));
 }
 
 void ALoungeCorridorLamp::SetLit(bool bNewLit, bool bCrackle)

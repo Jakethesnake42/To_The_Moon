@@ -338,6 +338,21 @@ Built on `claude/passenger-stage13` (DebugGame compiles). Calls made while build
     nothing sensible they stand, and the stuck rule tries again later.
   - The stuck rule's straight step at the seat happens only inside the ship within 250 cm of the stand point, and a
     straight step that also sticks is followed by a real NavMesh re-path, never another straight step.
+- **Corridor lamp flicker fixed (stage 13 retest):** it ran inverted (lit about 0.2 s, dark for seconds) because
+  `SetActorTickInterval` inside `Tick` applies a tick late. It now runs on one-shot timers: lit 1.5-7 s, out 0.04-0.3 s,
+  40% of dropouts stutter (back on 0.05-0.15 s, then out again).
+- **Lead lost-grip rule, as intended:** the server lets go only after the passenger is more than `LostGripDistanceCm`
+  (250 cm, 3D) from the leader for `LostGripSeconds` (0.5 s) in a row. A single 278 cm sample at 100 ms / 2% loss,
+  with 166 and 189 cm samples 0.5 s either side, is under that grace, so no drop is right.
+- **Calls from the stage 13 retest (coordinator):**
+  - The post at (-140, -140) still hides the archway's aft leg from the rear door's centre; the opening, the forward
+    leg and the STARVIEW sign show. Accepted: moving it further aft runs into the crate lane and the fuel hose.
+  - The lounge window glass stays hidden in the level. It reflected the bright room and washed out the painted sky
+    (sky grey 134-148 with the glass, 60 or less without). A lounge-only low-reflection glass is a later art item.
+  - The cockpit door nav link (`PX_NavLink_CockpitDoor`) lets row 3 stand up into the cockpit and still path out.
+    Row 3's StandOffset pointing into the cockpit is a known item for later.
+  - The horn plays from the two lounge horn speakers and the post only. The code also supports the archway's
+    `HornSpeaker_Out` socket, but the archway is left untagged.
 
 #### Placeholder tuning invented in code (not in `Data/Milestone4_Passengers.csv` yet; economy-designer to adopt)
 
