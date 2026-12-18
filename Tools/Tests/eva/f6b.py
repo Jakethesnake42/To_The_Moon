@@ -54,15 +54,14 @@ def look(who, zone, out=0.0, up=0.0, side=0.0):
 
 
 def held(who):
-    """The tool in who's hand (server world)."""
+    """The actor in who's hands (server world), from the pawn's Grabber (RepairTool has no Python holder getter)."""
     pw = d.server_pawn(who)
-    for t in unreal.GameplayStatics.get_all_actors_of_class(d.pc('server'), unreal.RepairTool):
-        try:
-            if t.get_holder_pawn() == pw:
-                return t
-        except Exception:
-            pass
-    return None
+    try:
+        g = pw.get_editor_property('Grabber')
+        h = g.get_held_grabbable() if g else None
+        return h.get_owner() if h else None
+    except Exception:
+        return None
 
 
 def tools(cls_part, who='server'):
