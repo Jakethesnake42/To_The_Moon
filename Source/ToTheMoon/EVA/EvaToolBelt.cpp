@@ -9,6 +9,7 @@
 #include "Repair/RepairTool.h"
 #include "Repair/RepairSfxSubsystem.h"
 #include "Physics/GrabbableComponent.h"
+#include "Physics/GrabberComponent.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -394,6 +395,7 @@ void UEvaToolBeltComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		}
 		ServerUnclipAll(TEXT("its spacewalker left"));
 	}
+	RestoreHeldIgnores();
 	UnbindAll();
 	if (UEvaJobPhysicsSubsystem* Subsystem = UEvaJobPhysicsSubsystem::Get(this))
 	{
@@ -421,6 +423,7 @@ void UEvaToolBeltComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	{
 		ServerUpdateClips();
 	}
+	UpdateHeldIgnores();
 	UpdateDangles(DeltaTime);
 	UpdateCords();
 }
@@ -517,6 +520,69 @@ void UEvaToolBeltComponent::UpdateDangles(float DeltaTime)
 			}
 		}
 	}
+}
+
+void UEvaToolBeltComponent::UpdateHeldIgnores()
+{
+	using namespace TTMEvaToolBeltLocal;
+
+	const APawn* Pawn = GetPawn();
+	const UGrabberComponent* Grabber = Pawn ? Pawn->FindComponentByClass<UGrabberComponent>() : nullptr;
+	const UGrabbableComponent* Held = Grabber ? Grabber->GetHeldGrabbable() : nullptr;
+	const UPrimitiveComponent* HeldBody = Held ? Held->GetPhysicsBody() : nullptr;
+	const ECollisionChannel HeldChannel = HeldBody ? HeldBody->GetCollisionObjectType() : ECC_MAX;
+
+	TArray<UPrimitiveComponent*, TInlineAllocator<8>> Wanted;
+	for (const TObjectPtr<ARepairTool>& Entry : Clipped)
+	{
+		UPrimitiveComponent* Body = EvaBeltToolBody(Entry.Get());
+		if (!Body || !HeldBody || Body == HeldBody)
+		{
+			continue;
+		}
+		Wanted.Add(Body);
+		FEvaBeltHeldIgnore* State = HeldIgnores.Find(Body);
+		if (State && State->Channel != HeldChannel)
+		{
+			Body->SetCollisionResponseToChannel(State->Channel, State->Previous);
+			HeldIgnores.Remove(Body);
+			State = nullptr;
+		}
+		if (!State)
+		{
+			const ECollisionResponse Previous = Body->GetCollisionResponseToChannel(HeldChannel);
+			if (Previous != ECR_Ignore)
+			{
+				Body->SetCollisionResponseToChannel(HeldChannel, ECR_Ignore);
+				HeldIgnores.Add(Body, { HeldChannel, Previous });
+			}
+		}
+	}
+	for (auto It = HeldIgnores.CreateIterator(); It; ++It)
+	{
+		UPrimitiveComponent* Body = It->Key.Get();
+		if (!Body)
+		{
+			It.RemoveCurrent();
+		}
+		else if (!Wanted.Contains(Body))
+		{
+			Body->SetCollisionResponseToChannel(It->Value.Channel, It->Value.Previous);
+			It.RemoveCurrent();
+		}
+	}
+}
+
+void UEvaToolBeltComponent::RestoreHeldIgnores()
+{
+	for (const TPair<TWeakObjectPtr<UPrimitiveComponent>, FEvaBeltHeldIgnore>& Entry : HeldIgnores)
+	{
+		if (UPrimitiveComponent* Body = Entry.Key.Get())
+		{
+			Body->SetCollisionResponseToChannel(Entry.Value.Channel, Entry.Value.Previous);
+		}
+	}
+	HeldIgnores.Reset();
 }
 
 bool UEvaToolBeltComponent::ServerBringAlong(ARepairTool* Tool, const FVector& Anchor, const FVector& AnchorJump, bool bWearerAboard, double Now)

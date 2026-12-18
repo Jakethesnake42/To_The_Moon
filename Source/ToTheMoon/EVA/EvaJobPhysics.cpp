@@ -55,11 +55,14 @@ namespace TTMEvaJobPhysicsLocal
 		return !Cast<APawn>(Owner) && !Cast<ACargoCrate>(Owner);
 	}
 
-	/** Being reeled in for docking (UEvaTetherComponent::IsArrivalReeling). */
+	/** After the docking-brake set-down ends the reel-in, the come-along rules still apply this long (s). */
+	constexpr double EvaJobArrivalSetDownGraceSeconds = 2.0;
+
+	/** Being reeled in for docking (UEvaTetherComponent::IsArrivalReeling), or just set down in the airlock by it. */
 	bool EvaJobIsArrivalReeling(const APawn* Pawn)
 	{
 		const UEvaTetherComponent* Tether = Pawn ? UEvaTetherComponent::Get(Pawn) : nullptr;
-		return Tether && Tether->IsArrivalReeling();
+		return Tether && (Tether->IsArrivalReeling() || Tether->WasArrivalSetDownWithin(EvaJobArrivalSetDownGraceSeconds));
 	}
 
 	/** Inside the ship's interior or the airlock room (any flight phase). */

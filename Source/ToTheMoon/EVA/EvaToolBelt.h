@@ -106,6 +106,11 @@ private:
 	/** Every machine: the drawn cords. */
 	void UpdateCords();
 
+	/** Every machine: while the wearer holds something (a hull plate), their own dangling tools do not collide with it
+	 *  (a mallet floating in front of the plate held it off its seat). Restored when they let go or the tool unclips. */
+	void UpdateHeldIgnores();
+	void RestoreHeldIgnores();
+
 	/** Server: the wearer jumped (set down, a reset) or is aboard while a tool still trails outside (hauled in by the
 	 *  reel): the tools come with them. True if Tool was moved. */
 	bool ServerBringAlong(ARepairTool* Tool, const FVector& Anchor, const FVector& AnchorJump, bool bWearerAboard, double Now);
@@ -141,5 +146,13 @@ private:
 	/** Every machine: the belt speed the cords follow, smoothed (LanyardBeltSpeedSmoothingSeconds). */
 	FVector SmoothedAnchorVelocity = FVector::ZeroVector;
 	bool bHasSmoothedAnchorVelocity = false;
+
+	/** A clipped tool's response to the held prop's channel, before UpdateHeldIgnores set it to Ignore. */
+	struct FEvaBeltHeldIgnore
+	{
+		ECollisionChannel Channel = ECC_MAX;
+		ECollisionResponse Previous = ECR_Block;
+	};
+	TMap<TWeakObjectPtr<UPrimitiveComponent>, FEvaBeltHeldIgnore> HeldIgnores;
 	TMap<TWeakObjectPtr<const AActor>, double> TrailingSince;
 };

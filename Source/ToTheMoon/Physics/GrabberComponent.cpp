@@ -297,6 +297,45 @@ void UGrabberComponent::RequestThrow()
 	ServerThrow(RequestId);
 }
 
+void UGrabberComponent::BeginThrowCharge()
+{
+	if (!IsOwnerLocallyControlled() || !GetEffectiveState().Grabbable)
+	{
+		return;
+	}
+	if (!IsHolderOutside())
+	{
+		RequestThrow();
+		return;
+	}
+	bChargingThrow = true;
+	ThrowChargeStartTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+}
+
+void UGrabberComponent::EndThrowCharge()
+{
+	if (!bChargingThrow)
+	{
+		return;
+	}
+	bChargingThrow = false;
+	if (!IsOwnerLocallyControlled() || !GetEffectiveState().Grabbable)
+	{
+		return;	// let go some other way meanwhile
+	}
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : ThrowChargeStartTime;
+	const float ChargeSeconds = static_cast<float>(Now - ThrowChargeStartTime);
+	const uint8 ChargeCentis = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(ChargeSeconds * 100.f), 0, 255));
+
+	// Predicted as RequestThrow is: the hold ends here now, the server's release follows
+	const uint8 RequestId = ++NextRequestId;
+	if (!HasOwnerAuthority())
+	{
+		BeginPrediction(FGrabberNetState());
+	}
+	ServerThrowCharged(RequestId, ChargeCentis);
+}
+
 void UGrabberComponent::BeginPrediction(const FGrabberNetState& Predicted)
 {
 	PredictedState = Predicted;
@@ -441,24 +480,82 @@ void UGrabberComponent::ServerDrop_Implementation(uint8 RequestId)
 void UGrabberComponent::ServerThrow_Implementation(uint8 RequestId)
 {
 	NoteServerRequestReceived(RequestId);
-	if (UGrabbableComponent* Grabbable = NetState.Grabbable)
+	ServerReleaseThrow(-1.f);
+	NetState.AckRequestId = RequestId;
+	RefreshServerCarryState();
+}
+
+void UGrabberComponent::ServerThrowCharged_Implementation(uint8 RequestId, uint8 ChargeCentis)
+{
+	NoteServerRequestReceived(RequestId);
+	ServerReleaseThrow(static_cast<float>(ChargeCentis) * 0.01f);
+	NetState.AckRequestId = RequestId;
+	RefreshServerCarryState();
+}
+
+bool UGrabberComponent::IsHolderOutside() const
+{
+	const ACharacter* Holder = GetCharacter();
+	const UToTheMoonCharacterMovementComponent* HolderMove = Holder ? Cast<UToTheMoonCharacterMovementComponent>(Holder->GetCharacterMovement()) : nullptr;
+	return HolderMove && HolderMove->IsOutside();
+}
+
+void UGrabberComponent::ServerReleaseThrow(float ChargeSeconds)
+{
+	UGrabbableComponent* Grabbable = NetState.Grabbable;
+	if (!Grabbable)
 	{
-		const float Mass = Grabbable->GetMassKg();
-		const bool bCanThrow = NetState.bLifted && Grabbable->GetNumHolders() == 1 && Mass > KINDA_SMALL_NUMBER && Mass <= MaxThrowMassKg;
+		return;
+	}
+	const float Mass = Grabbable->GetMassKg();
+	const bool bCanThrow = NetState.bLifted && Grabbable->GetNumHolders() == 1 && Mass > KINDA_SMALL_NUMBER && Mass <= MaxThrowMassKg;
+	const float MassScale = Mass > KINDA_SMALL_NUMBER ? FMath::Sqrt(FMath::Clamp(ThrowReferenceMassKg / Mass, 0.f, 1.f)) : 0.f;
+
+	if (!IsHolderOutside())
+	{
+		// Inside: the throw as always (on the press)
 		if (bCanThrow)
 		{
 			FRotator Aim = GetViewRotation();
 			Aim.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch) + ThrowUpAngleDeg, -89.f, 89.f);
-			const float Speed = ThrowSpeedCmS * FMath::Sqrt(FMath::Clamp(ThrowReferenceMassKg / Mass, 0.f, 1.f));
-			ReleaseInternal(EGrabReleaseReason::Thrown, Aim.Vector() * Speed);
+			ReleaseInternal(EGrabReleaseReason::Thrown, Aim.Vector() * ThrowSpeedCmS * MassScale);
 		}
 		else
 		{
 			ReleaseInternal(EGrabReleaseReason::Dropped, FVector::ZeroVector);
 		}
+		return;
 	}
-	NetState.AckRequestId = RequestId;
-	RefreshServerCarryState();
+
+	// Outside, weightless: a tap lets go gently (the hand's velocity, a nudge along the view); a held Throw throws, gentler
+	// than inside and straight along the view (no lob in zero-g)
+	UPrimitiveComponent* Body = Grabbable->GetPhysicsBody();
+	const FVector Forward = GetViewRotation().Vector();
+	if (!bCanThrow || ChargeSeconds < OutsideThrowTapSeconds)
+	{
+		ReleaseInternal(EGrabReleaseReason::Dropped, FVector::ZeroVector);	// outside: leaves with the holder's velocity
+		if (Body && Body->IsSimulatingPhysics() && OutsideLetGoForwardCmS > 0.f)
+		{
+			Body->AddImpulse(Forward * OutsideLetGoForwardCmS, NAME_None, true);
+		}
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s let go of %s outside (Throw %s): drifts at %.0f cm/s"), *GetNameSafe(GetOwner()),
+			*GetNameSafe(Grabbable->GetOwner()), ChargeSeconds < 0.f ? TEXT("press") : *FString::Printf(TEXT("tap %.2f s"), ChargeSeconds),
+			Body ? Body->GetPhysicsLinearVelocity().Size() : 0.f);
+		return;
+	}
+	const float Range = FMath::Max(OutsideThrowFullChargeSeconds - OutsideThrowTapSeconds, 0.05f);
+	const float Charge = FMath::Clamp((ChargeSeconds - OutsideThrowTapSeconds) / Range, 0.f, 1.f);
+	const float Speed = FMath::Lerp(OutsideThrowMinSpeedCmS, OutsideThrowMaxSpeedCmS, Charge) * MassScale;
+	if (Body && Body->IsSimulatingPhysics())
+	{
+		// From the hand's own velocity (not the hold spring's), then the throw
+		const ACharacter* Holder = GetCharacter();
+		Body->SetPhysicsLinearVelocity(Holder ? Holder->GetVelocity() : FVector::ZeroVector);
+		Body->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+	}
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s threw %s outside (Throw held %.2f s): %.0f cm/s"), *GetNameSafe(GetOwner()),
+		*GetNameSafe(Grabbable->GetOwner()), ChargeSeconds, Speed);
+	ReleaseInternal(EGrabReleaseReason::Thrown, Forward * Speed);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

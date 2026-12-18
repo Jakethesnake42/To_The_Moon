@@ -8,6 +8,8 @@
 #include "EVA/EvaTetherReel.h"
 #include "EVA/EvaSuitComponent.h"
 #include "ToTheMoonCharacterMovementComponent.h"
+#include "Physics/GrabberComponent.h"
+#include "Physics/GrabbableComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Camera/CameraComponent.h"
@@ -1736,6 +1738,12 @@ void UEvaTetherComponent::ServerSetArrivalReel(bool bOn)
 	}
 }
 
+bool UEvaTetherComponent::WasArrivalSetDownWithin(double Seconds) const
+{
+	const UWorld* World = GetWorld();
+	return World && LastArrivalSetDownTime >= 0.0 && World->GetTimeSeconds() - LastArrivalSetDownTime <= Seconds;
+}
+
 void UEvaTetherComponent::ServerSetDownInAirlock(int32 Slot)
 {
 	ACharacter* Character = Cast<ACharacter>(GetOwner());
@@ -1748,11 +1756,27 @@ void UEvaTetherComponent::ServerSetDownInAirlock(int32 Slot)
 		Move->ExitEva();
 		Move->Velocity = FVector::ZeroVector;
 	}
+	// What they hold comes with them (F6b: a hull plate held through the reel-in), kept in their hands
+	const UGrabberComponent* Grabber = Character->FindComponentByClass<UGrabberComponent>();
+	const UGrabbableComponent* Held = Grabber ? Grabber->GetHeldGrabbable() : nullptr;
+	AActor* HeldActor = Held ? Held->GetOwner() : nullptr;
+	const FVector Before = Character->GetActorLocation();
 	FVector Spot;
 	if (TTMEvaAccess::GetInsideSetDownLocation(this, Slot, Spot))
 	{
 		Character->TeleportTo(Spot, Character->GetActorRotation(), false, true);
 	}
+	const FVector Moved = Character->GetActorLocation() - Before;
+	if (HeldActor && !Moved.IsNearlyZero())
+	{
+		HeldActor->SetActorLocation(HeldActor->GetActorLocation() + Moved, false, nullptr, ETeleportType::ResetPhysics);
+		if (UPrimitiveComponent* HeldBody = Held->GetPhysicsBody())
+		{
+			HeldBody->WakeAllRigidBodies();
+		}
+		UE_LOG(LogEVA, Log, TEXT("[EVA] Set down: %s comes along in %s's hands (%.0f cm)."), *HeldActor->GetName(), *GetNameSafe(Character), Moved.Size());
+	}
+	LastArrivalSetDownTime = GetWorld() ? GetWorld()->GetTimeSeconds() : -1.0;
 	ServerUnclip(TEXT("set down in the airlock at the docking brake"));
 	UE_LOG(LogEVA, Log, TEXT("[EVA] Hauled in by the tether: %s (set down in the airlock)."), *GetNameSafe(Character));
 	OnArrivalSetDown.Broadcast(Character);

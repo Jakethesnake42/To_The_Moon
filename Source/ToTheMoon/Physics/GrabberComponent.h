@@ -177,6 +177,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw")
 	float ThrowUpAngleDeg = 10.f;
 
+	/** Outside (EVA, weightless): a tap of Throw (shorter than this, s) only lets go: the hand's velocity plus
+	 *  OutsideLetGoForwardCmS along the view. Held longer, then released: a throw (OutsideThrowMin/MaxSpeedCmS). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw|Outside", meta=(ClampMin="0"))
+	float OutsideThrowTapSeconds = 0.3f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw|Outside", meta=(ClampMin="0"))
+	float OutsideLetGoForwardCmS = 30.f;
+
+	/** Outside: held this long (s) the throw is at full speed; from the tap time to here it grows from Min to Max. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw|Outside", meta=(ClampMin="0.05"))
+	float OutsideThrowFullChargeSeconds = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw|Outside", meta=(ClampMin="0"))
+	float OutsideThrowMinSpeedCmS = 150.f;
+
+	/** Zero-g: a gentler top speed than inside (ThrowSpeedCmS), for things of ThrowReferenceMassKg or lighter. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw|Outside", meta=(ClampMin="0"))
+	float OutsideThrowMaxSpeedCmS = 400.f;
+
 	/** Safety clamp on the crate's speed right after a throw (cm/s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Throw", meta=(ClampMin="0"))
 	float MaxReleaseSpeedCmS = 1500.f;
@@ -274,9 +293,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Grab")
 	void RequestGrabOrDrop();
 
-	/** Throw what is held (drops it if it is too heavy to throw). */
+	/** Throw what is held (drops it if it is too heavy to throw). Outside (EVA) this is a tap: a gentle let-go. */
 	UFUNCTION(BlueprintCallable, Category="Grab")
 	void RequestThrow();
+
+	/** The Throw key's press (owning client). Inside: throws at once (RequestThrow). Outside, holding something: starts the
+	 *  charge; EndThrowCharge on the key's release lets go (a tap) or throws (held, OutsideThrow*). */
+	UFUNCTION(BlueprintCallable, Category="Grab")
+	void BeginThrowCharge();
+
+	/** The Throw key's release (owning client): ends a charge BeginThrowCharge started. Nothing otherwise. */
+	UFUNCTION(BlueprintCallable, Category="Grab")
+	void EndThrowCharge();
+
+	/** A charge is running (the Throw key is held outside). Owning client. */
+	UFUNCTION(BlueprintPure, Category="Grab")
+	bool IsChargingThrow() const { return bChargingThrow; }
 
 	// ---- Queries ----
 
@@ -348,6 +380,10 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerThrow(uint8 RequestId);
 
+	/** Throw after a charge: ChargeCentis = how long Throw was held (1/100 s, up to 2.55 s). */
+	UFUNCTION(Server, Reliable)
+	void ServerThrowCharged(uint8 RequestId, uint8 ChargeCentis);
+
 private:
 	/** Camera: lifted alone. Tether: co-lift (two or more holders). Drag: too heavy to lift (pulled low, force capped). */
 	enum class EHoldMode : uint8 { None, Camera, Tether, Drag };
@@ -403,6 +439,12 @@ private:
 	/** Server: drop or throw. */
 	void ReleaseInternal(EGrabReleaseReason Reason, const FVector& ThrowVelocity);
 
+	/** Server: the Throw key let go of what is held. ChargeSeconds < 0: a plain press (outside: a tap). */
+	void ServerReleaseThrow(float ChargeSeconds);
+
+	/** The holder is outside (EVA, weightless): Throw is let-go or charged throw there. */
+	bool IsHolderOutside() const;
+
 	/** Where the grab point should be this frame (and the crate's yaw, camera mode only). */
 	FTransform ComputeHoldTarget(const UGrabbableComponent* Grabbable, int32 GrabPointIndex, EHoldMode Mode) const;
 
@@ -450,6 +492,10 @@ private:
 
 	/** Server: the next release was not asked for by the player (reset, slip, left): un-ignore the crate late. */
 	bool bServerInitiatedRelease = false;
+
+	/** Owning client: the Throw key is held outside (see BeginThrowCharge), since this world time. */
+	bool bChargingThrow = false;
+	double ThrowChargeStartTime = 0.0;
 
 	/** Seconds the grab point has been past AutoDropDistanceCm (server). */
 	float OverDistanceSeconds = 0.f;
