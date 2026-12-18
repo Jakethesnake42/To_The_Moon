@@ -888,6 +888,33 @@ by the brief's four channels and the clean-image rule; the antenna rule is not b
 - [ ] 4 players, screen on, in the cockpit: frame time stays flat (one capture at 10 Hz, 160 x 120).
 - [ ] Packaged build: colours, screen and chips work with cooked materials (RT_HullCam comes in through the screen material).
 
+## Playtest checklist F6c (reviewer-qa, 18 Dec 2026, reading only, branch claude/f6c-adrift-tug, code 369a7e6)
+**Solo (host):**
+- [ ] Go outside clipped on. Look down at your chest and hold E: "Unclip your tether" with the warning, UNCLIPPING percent on the wrist strip, you drift. Let go of E early: nothing happens, still clipped.
+- [ ] Adrift: beacon counts from 1:00 on the wrist strip and the pilot line. Grab a rail: ON HULL, the count stops. Let go: a fresh 1:00.
+- [ ] Let the beacon run out: honk, radio line, PA, then pickup 10 s later. You land in the crew quarters, suited, with a "Picked up by Gopher Recovery Tug #7" line and a 100 fee. Payout shows an "Airlock and recovery" group with the 150 report and the 100 tow.
+- [ ] Drift away fast (puff): past 60 m the tug is called at once; past about 65 to 90 m you stop gaining distance.
+- [ ] Hold something (a crate) and get picked up: the crate stays outside, billed as lost.
+- [ ] `EvaAdriftStatus`, `EvaBeacon 5`, `EvaTugNow now` work.
+**Two players:**
+- [ ] Client unclips and drifts: the host sees "name BEACON 0:xx" in the CREW OUTSIDE line, the lamp goes red, the client's own wrist strip shows the same time within a second.
+- [ ] Host steps out clipped and looks at the drifting client, presses Grab: the client is towed. Walk the host back along the hull to the hatch: the client follows without snapping back, can puff only weakly and cannot grab a rail. Host presses Grab near a rail: the host holds the rail and the client stays in hand. Tap Throw: let go gently. Hold Throw: thrown.
+- [ ] Swap roles: client rescues host (the towed side is the host).
+- [ ] Asteroid field with someone on a rail, unclipped: shaken off, becomes adrift with cause Event. Same clipped: swings, no state change. Braced (Left Ctrl): holds on.
+- [ ] Arrival with someone adrift: collected at once, tow fee billed.
+**Lag (`Net PktLag=100 PktLoss=2`):**
+- [ ] Tow in both roles: no rubber-banding on the towed side, no snap when you let go (the velocity you let go with is kept).
+- [ ] Beacon clocks on both machines agree within about a second; honk and pickup happen once.
+**Try to break it:**
+- [ ] Press Grab twice quickly at an adrift crewmate; press Grab on someone clipped on, inside, or behind the hull: refused, nothing stuck.
+- [ ] Two rescuers grab the same person in the same moment: only one holds them.
+- [ ] While towing, pick up a tool or crate (refused), go in through the hatch with the towed person (the hold ends, they are not left stuck to you), let the towed person clip on (ends), have the tug pick up either person (the other is free within about a second and can grab things again).
+- [ ] A towing or towed player disconnects: the other is free at once, no stuck "holding" state.
+- [ ] Late join while one is adrift and another is towing: the joiner sees the beacon text, the towed body following, and the tug text.
+- [ ] Disconnect while the tug is on its way: no tow fee. Rejoin (known issue: the report may bill again).
+- [ ] Look at another player's chest and press E: nothing happens (only your own D-ring is a Use target); a crewmate is never a Use target; passengers still serve and calm.
+- [ ] Unclip over and over: only one 150 report per person per mission; a new mission can bill it again.
+
 ## F6c build split and interface (gameplay-coder, 18 Dec 2026)
 
 **gameplay-coder (built):** `EVA/OutsideStateComponent.h/.cpp`, `UOutsideStateComponent` ("OutsideState") on every

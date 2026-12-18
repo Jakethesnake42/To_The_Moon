@@ -67,7 +67,7 @@ Rescue,TugPickupDelaySeconds,10,s,"New: outside-state tuning (stage 11): honk th
 Rescue,CrewRespawnSeconds,10,s,"New: outside-state tuning (stage 11)",10,Must (stage 11)
 Rescue,TowFee.Passenger,200,credits,"New: outside-state tuning (stage 11); fare refunded too; category Airlock and recovery",250,Must (stage 11)
 Rescue,TowFee.Crew,100,credits,"New: outside-state tuning (stage 11)",100,Must (stage 11)
-Rescue,SpacewalkReportFee,150,credits per person,"New (not in the plan): once per crew member or passenger per mission who goes outside, any cause; never for a stowaway; category Airlock and recovery",none,Must (stage 11)
+Rescue,SpacewalkReportFee,150,credits per person,"New (not in the plan): once per crew member or passenger per mission who ends up adrift outside, any cause (a planned EVA on a clipped tether is free, Economy.md F6 decision); never for a stowaway; category Airlock and recovery",none,Must (stage 11)
 Rescue,RescueBonus.Passenger,125,credits,"New: Bonuses; cause Event only; once per person per mission; never for a stowaway",300,Should (stage 11)
 Rescue,RescueBonus.Crew,50,credits,"New: Bonuses; cause Event only; once per person per mission",100,Should (stage 11)
 Stowaway,MissedStowawayFine,400,credits,"New: FPassengerRunTuning (stage 8); category Passengers",400,Should (stage 8)
