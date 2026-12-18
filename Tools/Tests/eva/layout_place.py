@@ -611,6 +611,39 @@ if star and xroot:
     star.set_actor_scale3d(unreal.Vector(150, 150, 150))
     LOG.append('PF_Starfield -> %s scale 150 (centred on NAV_ExteriorRoot)' % star.get_actor_location())
 
+# ---- 9. F7a (Docs/ShipFlightDamage_Plan.md "F7a build notes: gameplay-coder side")
+# 9a. the fifth hull camera, 5 NOSE, in its chrome pod under the nose cone: spawned on SM_ShipExt_NoseCone's HullCam_Nose
+# socket (added by Tools/Tests/eva/f7a_nose_socket.py), then Snap To Hull (again at BeginPlay).
+ncam = get_or_spawn(unreal.HullCamMount, 'HC_Cam_5_NOSE', 'Exterior', on('SM_ShipExt_NoseCone', 'HullCam_Nose', HF))
+ncam.set_editor_property('channel', unreal.HullCamChannel.NOSE)
+ncam.call_method('SnapToHull')
+LOG.append('   HC_Cam_5_NOSE (SnapToHull) -> %s' % ncam.get_actor_location())
+# 9b. the cough's light dip (UFlyDamageFeedbackSubsystem) dims the lights tagged CabinLight: tag every non-static point,
+# spot or rect light inside the hull's box (world X -220..220, Y -2700..-380, Z 0..450) that is not on a pawn, the depot,
+# the berth, the airlock or a belt sign. (18 Dec: neither test level has any such light; the dome lights are mesh only.)
+SKIP = ('DK_', 'EVA_Airlock', 'Belt', 'Depot', 'Berth')
+ntag = 0
+for l, a in acts().items():
+    if isinstance(a, unreal.Pawn) or any(s in l for s in SKIP):
+        continue
+    for c in a.get_components_by_class(unreal.LightComponent):
+        if not isinstance(c, (unreal.PointLightComponent, unreal.SpotLightComponent, unreal.RectLightComponent)):
+            continue
+        p = c.get_world_location()
+        if c.mobility != unreal.ComponentMobility.STATIC and -220 <= p.x <= 220 and -2700 <= p.y <= -380 and 0 <= p.z <= 450:
+            if 'CabinLight' not in [str(t) for t in a.tags]:
+                a.tags = list(a.tags) + [unreal.Name('CabinLight')]
+            ntag += 1
+            LOG.append('   CabinLight %s (%s)' % (l, c.get_name()))
+            break
+LOG.append('CabinLight lights tagged: %d' % ntag)
+# 9c. the channel knob: back to the class default detents (6 entries since F7a's 5 NOSE)
+sel = acts().get('FD_HullCamSelector')
+if sel:
+    d = unreal.get_default_object(unreal.HullCamSelector).get_editor_property('detent_yaw_deg')
+    sel.set_editor_property('detent_yaw_deg', list(d))
+    LOG.append('FD_HullCamSelector detents -> %s' % list(sel.get_editor_property('detent_yaw_deg')))
+
 for l in LOG:
     out(l)
 out('layout_place done: %d actors in the level' % len(acts()))
