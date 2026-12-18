@@ -221,8 +221,21 @@ void UShoreLeaveComponent::PlayCues()
 			{
 				if (It->ActorHasTag(HornSpeakerTag))
 				{
-					const UStaticMeshComponent* Mesh = It->FindComponentByClass<UStaticMeshComponent>();
-					Speakers.Add((Mesh && Mesh->DoesSocketExist(TEXT("HornSpeaker"))) ? Mesh->GetSocketLocation(TEXT("HornSpeaker")) : It->GetActorLocation());
+					// The horn prop's `HornSpeaker` socket or the lounge archway's `HornSpeaker_Out`, on any of the
+					// actor's meshes; else the actor itself
+					FVector Speaker = It->GetActorLocation();
+					TInlineComponentArray<UStaticMeshComponent*> Meshes(*It);
+					for (const UStaticMeshComponent* Mesh : Meshes)
+					{
+						const FName Socket = Mesh->DoesSocketExist(TEXT("HornSpeaker")) ? FName(TEXT("HornSpeaker"))
+							: Mesh->DoesSocketExist(TEXT("HornSpeaker_Out")) ? FName(TEXT("HornSpeaker_Out")) : NAME_None;
+						if (!Socket.IsNone())
+						{
+							Speaker = Mesh->GetSocketLocation(Socket);
+							break;
+						}
+					}
+					Speakers.Add(Speaker);
 				}
 			}
 			if (Speakers.Num() == 0)

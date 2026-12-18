@@ -24,6 +24,9 @@ namespace TTMShorePostLocal
 	constexpr int32 PostClockWordSeat = 8;
 	constexpr int32 PostLampSeat = 9;
 
+	/** The post's Aboard cards are built 1.4x the clock cards (Art/FirstPlayable/README.md, Lounge); an art fit, not tuning. */
+	constexpr float PostAboardCardScale = 1.4f;
+
 	/** The repeater's seats: Word, Card_1-5. */
 	constexpr int32 RepeaterSeatCount = 6;
 
@@ -222,13 +225,19 @@ void AShoreLeavePost::BuildCards()
 		}
 	}
 
-	for (const FName& Socket : Sockets)
+	for (int32 Index = 0; Index < Sockets.Num(); ++Index)
 	{
+		const FName Socket = Sockets[Index];
 		UStaticMeshComponent* Seat = nullptr;
 		if (BaseMesh->DoesSocketExist(Socket))
 		{
 			Seat = NewObject<UStaticMeshComponent>(this, FName(*FString::Printf(TEXT("Card_%s"), *Socket.ToString())));
 			Seat->SetupAttachment(BaseMesh, Socket);
+			// Post seats 0-4 of each face are the Aboard counter (big cards); the clock, word, lamp and repeater are 1.0
+			if (!bIsRepeater && (Index % TTMShorePostLocal::PostSeatsPerFace) < 5)
+			{
+				Seat->SetRelativeScale3D(FVector(TTMShorePostLocal::PostAboardCardScale));
+			}
 			Seat->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			Seat->SetCanEverAffectNavigation(false);
 			Seat->SetCastShadow(false);
@@ -307,7 +316,8 @@ void AShoreLeavePost::Refresh(bool bSilent)
 		}
 	}
 
-	// The clock: the full free time (still) before it starts, counting down, then RECALL over the digits
+	// The clock: the full free time (still) before it starts, counting down, then RECALL in place of the digits
+	// (the word card overlaps the digit seats, so they hide while it shows)
 	FName Clock[3] = { PostBlankCard, PostBlankCard, PostBlankCard };
 	FName ClockWord = NAME_None;
 	FString ClockLine;
@@ -315,6 +325,7 @@ void AShoreLeavePost::Refresh(bool bSilent)
 	{
 		if (State->bHornSounded)
 		{
+			Clock[0] = Clock[1] = Clock[2] = NAME_None;
 			ClockWord = PostWordRecall;
 			ClockLine = TEXT("RECALL");
 		}

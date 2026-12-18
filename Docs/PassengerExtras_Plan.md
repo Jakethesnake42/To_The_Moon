@@ -311,6 +311,17 @@ Built on `claude/passenger-stage13` (DebugGame compiles). Calls made while build
   - Led or carried outside counts as Ashore before the horn and WalkingBack after it, never AtAttraction (a carried
     sleeper).
   - The crate knock ignores a crate someone is holding.
+- **Matched to the imported lounge art (stage 13 art pass):**
+  - The post's Aboard cards sit at scale 1.4 (clock, word and lamp cards and all repeater cards at 1.0).
+  - After the horn the three clock digit cards hide and the RECALL word card shows in their place.
+  - Tagged horn speakers (`ShoreLeaveHornSpeaker`) use the `HornSpeaker` socket (the horn prop) or `HornSpeaker_Out`
+    (the archway) on any of the actor's meshes.
+  - New cosmetic `ALoungeCorridorLamp`: the STAFF ONLY corridor's tube. Lamp_1 drops out at random (lit 1.5-7 s,
+    out 0.04-0.3 s, 40% stutter), swaps `_On`/`_Off`, its light and the tube buzz go with it, and each dropout
+    crackles. Lamp_2 (`bFlickers` off) is always Off. Local on every machine, not replicated, so players see
+    different flicker beats.
+  - Not done (left for later): the attraction one-shots (VendingUse, TelescopeCoin, TelescopeTick, PhotoBooth) and the
+    photo booth flash. Which attraction a passenger is at is server-only, so these need a small replicated hook.
 
 #### Placeholder tuning invented in code (not in `Data/Milestone4_Passengers.csv` yet; economy-designer to adopt)
 
