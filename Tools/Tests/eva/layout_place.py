@@ -348,6 +348,20 @@ for n, x, yaw in ((1, -88, 0), (2, 88, 180)):
     clip.set_editor_property('reel', reel)
     reel.set_actor_transform(reel.get_actor_transform(), False, False)
 
+# ---- 7b. the fuel port (FUEL HOSE check), 18 Dec. The dock's chrome docking ring (Dock_Platform mesh) stands 10 cm
+# proud of the aft face with its tube at |X| 104..152 from Z 100 to 300, and hid the port at X 120 behind it. Starboard
+# of the ring the aft face (X 152..212) is all EVA_ZonePlate_EngineBay (X 107..209, Z 94..216, the engine bay outside
+# job at (158, Z 155)), so the port goes on the port side of the ring instead: the flat aft face X -216..-153, centred
+# X -184, Z 185 (1.5 m above the deck), 1 cm clear of the ring tube and 2 cm of the hull edge, nearer the depot pump
+# (port side of the dock). It covers the NOW WITH AIRLOCK starburst on the RearDoorRing mesh. No room for the check
+# button beside it, so the button goes right under it (Z 132). Port: X out of the hull (yaw 90), the 13 cm base from Y
+# -400 to -387. Button: its Z out of the hull (pitch -90, yaw 90), the base on the hull face (Y -390). The home nozzle
+# sits plugged in on NozzleSocket (port X+60, Z-11), as MissionStart puts it.
+FP_X, FP_Z = -184.0, 185.0
+move('PF_FuelPort', TF((FP_X, -400.0, FP_Z), R(yaw=90)))
+move('PF_Check_Hose', TF((FP_X, -390.0, 132.0), R(pitch=-90, yaw=90)))
+move('PF_FuelNozzle', TF((FP_X, -340.0, FP_Z - 11.0), R(yaw=-90)))
+
 # ---- 8. volumes and roots
 iv = acts().get('PF_ShipInteriorVolume')
 if iv:

@@ -287,3 +287,18 @@ def knob(machine):
 def knobs(tag=''):
     log('%s KNOB server %s | client %s | screen server %s client %s' % (tag, knob('server'), knob('client'),
         str(cam_state('server')[:3]), str(cam_state('client')[:3])))
+
+
+def feed_png(machine, name, folder='C:/Users/Mulli/Projects/To_the_Moon/Saved/Shots/F6d/feed'):
+    """Export this machine's Hull-O-Vision render target (the raw feed, before the CRT screen material) to
+    <folder>/<name>.png (export_render_target writes HDR targets as .hdr; logs what it wrote)."""
+    m = monitor(machine)
+    if m is None:
+        log('FEED %s: no monitor' % machine); return
+    caps = m.get_components_by_class(unreal.SceneCaptureComponent2D)
+    rt = caps[0].get_editor_property('texture_target') if caps else None
+    if rt is None:
+        log('FEED %s: no render target' % machine); return
+    unreal.RenderingLibrary.export_render_target(m, rt, folder, name)
+    log('FEED %s -> %s/%s (%dx%d, format %s, exposure %.2f)' % (machine, folder, name, rt.size_x, rt.size_y,
+        rt.get_editor_property('render_target_format'), m.get_editor_property('feed_exposure_bias')))
