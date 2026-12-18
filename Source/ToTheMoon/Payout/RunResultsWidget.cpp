@@ -802,8 +802,9 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 		AddSectionHeading(LOCTEXT("PassengersHeading", "PASSENGER MANIFEST"));
 		for (const FRunPassengerLine& Line : Summary.Passengers)
 		{
-			const FLinearColor RowColor = (Line.bFlew && !Line.bFetchedByTug) ? ResultsInk() : ResultsRed();
+			const FLinearColor RowColor = (Line.bFlew && !Line.bFetchedByTug && !Line.bTowedFromSpace) ? ResultsInk() : ResultsRed();
 			const FText Outcome = Line.bFetchedByTug ? LOCTEXT("PaxFetchedByTug", "Arrived home by tug. Furious.")
+				: Line.bTowedFromSpace ? LOCTEXT("PaxTowedFromSpace", "Towed back by the tug. Furious.")
 				: (Line.bFlew ? LOCTEXT("PaxFlew", "Flew")
 				: (Line.bLeftBehind ? LOCTEXT("PaxLeftBehind", "Left at the gate (rebooked)") : LOCTEXT("PaxNoShow", "Did not fly")));
 			const FText Tumbles = Line.Tumbles > 0
@@ -909,6 +910,18 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 		AddRow({
 			{ MakeText(LOCTEXT("DockingLabel", "DOCKING"), TEXT("Bold"), 15, ResultsInk()), 0.16f },
 			{ DockText, 0.84f }
+		}, FMargin(0.0f, 1.0f));
+	}
+
+	// Stage 11: who went outside and how it ended (the rescue bonus is in the bonuses, the tow in the fees)
+	for (const FString& OutsideLine : Summary.OutsideLines)
+	{
+		UTextBlock* OutsideText = MakeText(FText::FromString(OutsideLine), TEXT("Italic"), 15,
+			OutsideLine.Contains(TEXT("Furious")) || OutsideLine.Contains(TEXT("Invoiced")) ? ResultsRed() : ResultsInk());
+		OutsideText->SetAutoWrapText(true);
+		AddRow({
+			{ MakeText(LOCTEXT("OutsideLabel", "OUTSIDE"), TEXT("Bold"), 15, ResultsInk()), 0.16f },
+			{ OutsideText, 0.84f }
 		}, FMargin(0.0f, 1.0f));
 	}
 

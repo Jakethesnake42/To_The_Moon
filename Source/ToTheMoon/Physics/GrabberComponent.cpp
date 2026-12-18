@@ -236,6 +236,11 @@ void UGrabberComponent::RequestGrabOrDrop()
 	{
 		return;
 	}
+	// Stage 11: one hand on a grab handle, the other is not free for a new grab
+	if (IsHolderAnchored())
+	{
+		return;
+	}
 
 	FVector ViewLocation;
 	FRotator ViewRotation;
@@ -292,7 +297,8 @@ void UGrabberComponent::RequestGrabOrDrop()
 
 void UGrabberComponent::RequestThrow()
 {
-	if (!IsOwnerLocallyControlled() || !GetEffectiveState().Grabbable)
+	// Stage 11: no throwing while hanging on to a grab handle (what you hold dangles)
+	if (!IsOwnerLocallyControlled() || !GetEffectiveState().Grabbable || IsHolderAnchored())
 	{
 		return;
 	}
@@ -322,9 +328,14 @@ void UGrabberComponent::BeginThrowCharge()
 		}
 		return;
 	}
-	if (!IsHolderOutside())
+	// Inside the throw goes on the press, except for things with their own charged throw (stage 11: the life ring)
+	if (!IsHolderOutside() && !GetEffectiveState().Grabbable->UsesChargedThrow())
 	{
 		RequestThrow();
+		return;
+	}
+	if (IsHolderAnchored())
+	{
 		return;
 	}
 	bChargingThrow = true;
@@ -432,7 +443,14 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (towing a crewmate)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
 	}
 
-	if (!bCoolingDown && !bSecured && !bTowing && Character && TargetActor && !NetState.Grabbable && GetWorld())
+	// Stage 11: hanging on to a grab handle
+	const bool bAnchored = IsHolderAnchored();
+	if (bAnchored)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (holding a grab handle)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
+	}
+
+	if (!bCoolingDown && !bSecured && !bTowing && !bAnchored && Character && TargetActor && !NetState.Grabbable && GetWorld())
 	{
 		const FVector ViewLocation = GetViewLocation();
 		const bool bInReach = FVector::Dist(ViewLocation, HitLocation) <= ReachCm + ServerReachToleranceCm;
@@ -513,7 +531,10 @@ void UGrabberComponent::ServerDrop_Implementation(uint8 RequestId)
 void UGrabberComponent::ServerThrow_Implementation(uint8 RequestId)
 {
 	NoteServerRequestReceived(RequestId);
-	ServerReleaseThrow(-1.f);
+	if (!IsHolderAnchored())
+	{
+		ServerReleaseThrow(-1.f);
+	}
 	NetState.AckRequestId = RequestId;
 	RefreshServerCarryState();
 }
@@ -521,9 +542,19 @@ void UGrabberComponent::ServerThrow_Implementation(uint8 RequestId)
 void UGrabberComponent::ServerThrowCharged_Implementation(uint8 RequestId, uint8 ChargeCentis)
 {
 	NoteServerRequestReceived(RequestId);
-	ServerReleaseThrow(static_cast<float>(ChargeCentis) * 0.01f);
+	if (!IsHolderAnchored())
+	{
+		ServerReleaseThrow(static_cast<float>(ChargeCentis) * 0.01f);
+	}
 	NetState.AckRequestId = RequestId;
 	RefreshServerCarryState();
+}
+
+bool UGrabberComponent::IsHolderAnchored() const
+{
+	const ACharacter* Holder = GetCharacter();
+	const UToTheMoonCharacterMovementComponent* HolderMove = Holder ? Cast<UToTheMoonCharacterMovementComponent>(Holder->GetCharacterMovement()) : nullptr;
+	return HolderMove && HolderMove->IsAnchoredToHandle();
 }
 
 bool UGrabberComponent::IsHolderOutside() const
@@ -543,6 +574,32 @@ void UGrabberComponent::ServerReleaseThrow(float ChargeSeconds)
 	const float Mass = Grabbable->GetMassKg();
 	const bool bCanThrow = NetState.bLifted && Grabbable->GetNumHolders() == 1 && Mass > KINDA_SMALL_NUMBER && Mass <= MaxThrowMassKg;
 	const float MassScale = Mass > KINDA_SMALL_NUMBER ? FMath::Sqrt(FMath::Clamp(ThrowReferenceMassKg / Mass, 0.f, 1.f)) : 0.f;
+
+	if (!IsHolderOutside() && Grabbable->UsesChargedThrow())
+	{
+		// Stage 11 (the life ring): inside, harder the longer Throw is held, straight along the view (it is meant to fly out
+		// of the door into zero-g, where a lob would carry it over the floater's head)
+		if (bCanThrow)
+		{
+			const float Charge = FMath::Clamp(FMath::Max(ChargeSeconds, 0.f) / FMath::Max(Grabbable->ChargedThrowFullSeconds, 0.1f), 0.f, 1.f);
+			const float Speed = FMath::Lerp(Grabbable->ChargedThrowMinSpeedCmS, Grabbable->ChargedThrowMaxSpeedCmS, Charge);
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s threw %s (Throw held %.2f s): %.0f cm/s"), *GetNameSafe(GetOwner()),
+				*GetNameSafe(Grabbable->GetOwner()), ChargeSeconds, Speed);
+			if (UPrimitiveComponent* ThrownBody = Grabbable->GetPhysicsBody(); ThrownBody && ThrownBody->IsSimulatingPhysics())
+			{
+				// From the hand's own velocity (not the hold spring's), then the throw
+				const ACharacter* Thrower = GetCharacter();
+				ThrownBody->SetPhysicsLinearVelocity(Thrower ? Thrower->GetVelocity() : FVector::ZeroVector);
+				ThrownBody->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+			}
+			ReleaseInternal(EGrabReleaseReason::Thrown, GetViewRotation().Vector() * Speed);
+		}
+		else
+		{
+			ReleaseInternal(EGrabReleaseReason::Dropped, FVector::ZeroVector);
+		}
+		return;
+	}
 
 	if (!IsHolderOutside())
 	{

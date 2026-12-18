@@ -35,6 +35,10 @@ namespace TTMEvaAccess
 	/** The hold is the airlock and its inner door (bulkhead A) is sealed: a draft through the rear door moves only the hold. */
 	bool IsHoldSealedOff(const UObject* WorldContextObject);
 
+	/** Stage 11: the rear door (the airlock's outer door) is not fully shut while the ship flies (nav mode Flight): blown,
+	 *  popped, vented or cycled open. A suited, clipped crew member may go out through it then. */
+	bool IsRearDoorOpenInFlight(const UObject* WorldContextObject);
+
 	/** Is WorldPoint inside the airlock room's volume? False without an airlock. */
 	bool IsInAirlockRoom(const UObject* WorldContextObject, const FVector& WorldPoint);
 

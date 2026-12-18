@@ -12,6 +12,7 @@
 #include "Damage/ShipDamageComponent.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaTypes.h"
+#include "Passengers/InFlightEventComponent.h"
 #include "Preflight/HoldDoor.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
@@ -615,6 +616,14 @@ void AFlightDeckConsole::RefreshDoorAirPanel()
 		if (RearDoor && Airlock->GetNetState().Cycle != EEvaAirlockCycle::Pressurised) { Lit |= 1 << 2; }
 		if (Airlock->GetLooseCargoCount() > 0) { Lit |= 1 << 3; }
 	}
+	// Stage 11 (Docs/Art/Brief_Stage11_Blowout.md 2c): through the blowout's warning the REAR DOOR row blinks 1 Hz, its
+	// off phase on the Ink lens (SM_Airlock_Lens_Red_OffInk, the plain Off until it is imported)
+	bool bSealOn = false;
+	const bool bSealBlink = Airlock && UInFlightEventComponent::GetSealWarningBlink(this, bSealOn);
+	if (bSealBlink)
+	{
+		Lit = (Lit & ~1) | (bSealOn ? 1 : 0) | (1 << 4);
+	}
 	if (Lit == ShownDoorAirLamps)
 	{
 		return;
@@ -625,6 +634,13 @@ void AFlightDeckConsole::RefreshDoorAirPanel()
 	{
 		const bool bOn = (Lit & (1 << Row)) != 0;
 		UStaticMesh* Wanted = DoorAirLensMeshes[Row * 2 + (bOn ? 1 : 0)].Get();
+		if (Row == 0 && bSealBlink && !bOn)
+		{
+			if (UStaticMesh* OffInk = TTMEva::LoadEvaArt(TEXT("SM_Airlock_Lens_Red_OffInk")))
+			{
+				Wanted = OffInk;
+			}
+		}
 		if (!Wanted)
 		{
 			Wanted = DoorAirLensMeshes[Row * 2].Get();

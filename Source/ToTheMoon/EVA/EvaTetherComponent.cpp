@@ -27,6 +27,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "Net/UnrealNetwork.h"
+#include "Physics/PeoplePullComponent.h"
 
 FOnEvaArrivalSetDown UEvaTetherComponent::OnArrivalSetDown;
 
@@ -1858,7 +1859,8 @@ void UEvaTetherComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	ACharacter* Character = Cast<ACharacter>(GetOwner());
 	if (Character && Character->GetLocalRole() == ROLE_SimulatedProxy)
 	{
-		FEvaMovementSim::SyncDoorPawnWall(Character, TTMEvaAccess::IsSuited(Character), IsOutside(Character));
+		FEvaMovementSim::SyncDoorPawnWall(Character, TTMEvaAccess::IsSuited(Character), IsOutside(Character), IsClipped(),
+			UPeoplePullComponent::IsPullActiveNow(Character));
 	}
 }
 

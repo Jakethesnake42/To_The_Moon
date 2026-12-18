@@ -2,6 +2,8 @@
 
 #include "EVA/EvaAirlockControl.h"
 #include "EVA/EvaAirlock.h"
+#include "Preflight/HoldDoor.h"
+#include "ToTheMoonPlayerController.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -352,6 +354,12 @@ FText AEvaAirlockControl::GetUsePrompt() const
 	switch (Lock->GetNetState().Cycle)
 	{
 	case EEvaAirlockCycle::Pressurised:
+		// Stage 11: the rear door blown or popped open: CYCLE shuts it
+		if (Lock->GetOuterDoor() && !Lock->GetOuterDoor()->IsFullyClosed())
+		{
+			return Lock->IsInnerSealed() ? LOCTEXT("PromptCycleBlownSealed", "CYCLE: shut the open rear door and fill the hold")
+				: LOCTEXT("PromptCycleBlown", "CYCLE: shut the open rear door");
+		}
 		return Lock->GetOuterDoor() ? LOCTEXT("PromptCycleOutHold", "CYCLE: vent the hold and open the rear door")
 			: LOCTEXT("PromptCycleOut", "CYCLE: open the outer hatch");
 	case EEvaAirlockCycle::HatchOpen:
@@ -373,16 +381,21 @@ float AEvaAirlockControl::GetUseHoldSeconds() const
 	{
 		return 0.0f;
 	}
-	return Lock->IsInnerSealed() ? Lock->GetTuning().InnerUnsealSeconds : Lock->GetTuning().InnerSealSeconds;
+	// Stage 11: sealing against the draft of an open rear door in flight takes longer (InnerSealAgainstDraftSeconds)
+	return Lock->IsInnerSealed() ? Lock->GetTuning().InnerUnsealSeconds : Lock->GetInnerSealSecondsNow();
 }
 
 float AEvaAirlockControl::GetUseHoldSecondsFor(const APlayerController* User) const
 {
 	// While a player holds the wheel, its job (and so its time) is locked (Docs/Gotchas.md)
+	if (const float* Seconds = LockedWheelSeconds.Find(User))
+	{
+		return *Seconds;
+	}
 	if (const bool* bSeal = LockedWheelSeal.Find(User))
 	{
 		const AEvaAirlock* Lock = GetAirlock();
-		return Lock ? (*bSeal ? Lock->GetTuning().InnerSealSeconds : Lock->GetTuning().InnerUnsealSeconds) : 0.0f;
+		return Lock ? (*bSeal ? Lock->GetInnerSealSecondsNow() : Lock->GetTuning().InnerUnsealSeconds) : 0.0f;
 	}
 	return GetUseHoldSeconds();
 }
@@ -452,8 +465,16 @@ void AEvaAirlockControl::OnUseStarted(APlayerController* User)
 				It.RemoveCurrent();
 			}
 		}
+		for (auto It = LockedWheelSeconds.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid())
+			{
+				It.RemoveCurrent();
+			}
+		}
 		const AEvaAirlock* Lock = GetAirlock();
 		LockedWheelSeal.Add(User, Lock ? !Lock->IsInnerSealed() : true);
+		LockedWheelSeconds.Add(User, GetUseHoldSeconds());
 	}
 	Super::OnUseStarted(User);
 	if (PressSound && GetNetMode() != NM_DedicatedServer && ControlRole == EEvaAirlockControlRole::CyclePanel)
@@ -468,6 +489,7 @@ void AEvaAirlockControl::OnUseStopped(APlayerController* User, bool bCompleted)
 	if (!bCompleted)
 	{
 		LockedWheelSeal.Remove(User);
+		LockedWheelSeconds.Remove(User);
 	}
 	Super::OnUseStopped(User, bCompleted);
 }
@@ -475,6 +497,7 @@ void AEvaAirlockControl::OnUseStopped(APlayerController* User, bool bCompleted)
 void AEvaAirlockControl::OnUseCompleted(APlayerController* User)
 {
 	AEvaAirlock* Lock = GetAirlock();
+	LockedWheelSeconds.Remove(User);
 	if (!Lock)
 	{
 		LockedWheelSeal.Remove(User);
@@ -505,6 +528,36 @@ void AEvaAirlockControl::OnUseCompleted(APlayerController* User)
 		Lock->ServerBuzz(GetActorLocation());
 	}
 	RefreshMovingPart();
+}
+
+void AEvaAirlockControl::ServerTearFromHands(const FText& Message)
+{
+	if (!HasAuthority() || ControlRole != EEvaAirlockControlRole::InnerWheel)
+	{
+		return;
+	}
+	TArray<APlayerController*> Holders;
+	for (const TPair<TWeakObjectPtr<const APlayerController>, bool>& Pair : LockedWheelSeal)
+	{
+		if (const APlayerController* Holder = Pair.Key.Get())
+		{
+			Holders.Add(const_cast<APlayerController*>(Holder));
+		}
+	}
+	if (Holders.Num() == 0)
+	{
+		return;
+	}
+	for (APlayerController* Holder : Holders)
+	{
+		TellUser(Holder, Message);
+	}
+	// Ends every hold on this wheel unfinished (OnUseStopped(false) drops the locks)
+	AToTheMoonPlayerController::ServerEndAllUsesOn(this, TEXT("the blowout tore the wheel out of their hands"));
+	LockedWheelSeal.Reset();
+	LockedWheelSeconds.Reset();
+	RefreshMovingPart();
+	UE_LOG(LogEVA, Log, TEXT("[EVA] The burst tore the inner wheel out of %d pair(s) of hands."), Holders.Num());
 }
 
 #undef LOCTEXT_NAMESPACE

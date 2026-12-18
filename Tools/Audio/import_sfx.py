@@ -39,6 +39,14 @@ SETTINGS = {
     'PhotoBooth': ('M', 0.7, False),
     'CorridorTube': ('S', 0.35, True),
     'CorridorCrackle': ('S', 0.6, False),
+    # Stage 11 blowout and rescue (Docs/Art/Brief_Stage11_Blowout.md section 8): the rush is the ship-wide 2D bed
+    'SealHiss': ('L', 0.7, False),
+    'BlowoutPop': ('L', 1.0, False),
+    'BlowoutRush': (None, 0.6, False),
+    'RingCatch': ('M', 0.7, False),
+    'FloatSqueal': ('M', 0.4, False),
+    'BubblePop': ('M', 0.6, False),
+    'TugScoop': ('L', 0.8, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
 

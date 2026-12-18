@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Preflight/PreflightControlBase.h"
+#include "Flight/RadarScopeComponent.h"	// SetLinkedScope's inline TWeakObjectPtr assignment needs the full type (unity order)
 #include "RadarRangeKnob.generated.h"
 
 class URadarScopeComponent;

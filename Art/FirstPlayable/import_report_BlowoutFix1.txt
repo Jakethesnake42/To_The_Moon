@@ -1,0 +1,6 @@
+SM_FloatRing_Flat: size 80 x 78 x 24 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hand_L @(22.9, -22.9, -5.9) rot(P 0, Y 0, R -0) scale 1->1', 'Valve @(-28.0, -28.2, 5.6) rot(P 64, Y -130, R 0) scale 1->1', 'Whip @(-32.4, -0.0, 6.9) rot(P 40, Y -0, R -0) scale 1->1']
+SM_FloatRing_Low: size 78 x 78 x 22 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Hand_L @(22.9, -22.9, 4.4) rot(P 0, Y 0, R -0) scale 1->1', 'Valve @(-28.8, -29.0, 5.6) rot(P 25, Y -133, R 0) scale 1->1', 'Whip @(-32.0, -0.0, 10.0) rot(P 30, Y -0, R -0) scale 1->1']
+SM_LifeRing_ReelPlate: size 0 x 5 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_RecoveryTug: size 494 x 224 x 280 cm, slots 2 (MI_Palette), collision prims 0, sockets ['Engine @(-167.0, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1', 'Honk @(15.0, -0.0, 139.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lamp @(15.0, -0.0, 145.0) rot(P 0, Y 0, R -0) scale 1->1', 'Net @(323.8, -0.0, 96.5) rot(P 0, Y 0, R -0) scale 1->1']
+SM_SealWarn_DoorHousing: size 9 x 128 x 28 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Face @(8.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_SealWarn_TileBracket: size 2 x 27 x 17 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Tile @(3.0, -0.0, 27.9) rot(P 90, Y -180, R 0) scale 1->1']

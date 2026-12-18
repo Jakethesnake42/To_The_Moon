@@ -133,6 +133,11 @@ public:
 	/** Every machine (as above): the whole feel and look at once (FHoseTetherFeel::WelderCable() for the welder). */
 	void ApplyFeel(const FHoseTetherFeel& Feel);
 
+	/** Every machine (the owner's BeginPlay, before Super::BeginPlay, or later): the drawn segment mesh (1 m along +X,
+	 *  pivot at the start, like SM_Fuel_HoseSegment) and its own thickness (cm). Null keeps the current one. Stage 11: the
+	 *  life ring's rope (SM_LifeRing_RopeSegment). */
+	void SetHoseMesh(UStaticMesh* InMesh, float InMeshThicknessCm);
+
 	UFUNCTION(BlueprintPure, Category="Hose")
 	float GetMaxLengthCm() const { return MaxLengthCm; }
 

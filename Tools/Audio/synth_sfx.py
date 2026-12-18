@@ -2099,6 +2099,129 @@ def s_pax_snore(rng, n):
     return out
 
 
+# --- Stage 11: the rear door blowout and the rescue (Docs/Art/Brief_Stage11_Blowout.md section 8) -----------------
+
+def _squeak(n, f0, f1, rng):
+    """A rubbery squeak: a bright reedy tone gliding f0 -> f1 with a fast wobble."""
+    f = [(f0 * (f1 / f0) ** (i / max(1, n - 1))) * (1.0 + 0.05 * math.sin(TAU * 31.0 * i / SR)) for i in range(n)]
+    tone = lp(osc(f, n, "saw", max_harm=12), 3500)
+    return mul(tone, env_gate(n, 0.01, max(0.0, n / SR - 0.05), 0.04))
+
+
+def s_seal_hiss(rng, n):
+    # the rear door seal giving way: a thin hiss rising (filtered noise sweeping 2 to 6 kHz), two rubbery squeaks at
+    # 1.2 s and 2.4 s, cut dead at 3.0 s (the pop covers it)
+    dur = n / SR
+    hiss = filt(noise(rng, n), "bp", lambda t: 2000.0 * (3.0 ** (t / dur)), 2.5)
+    whistle = osc(sweep(2600.0, 5200.0, n), n)
+    out = zeros(n)
+    for i in range(n):
+        t = i / SR
+        g = 0.25 + 0.75 * (t / dur) ** 1.3
+        flick = 1.0 + 0.25 * math.sin(TAU * 7.0 * t) * (t / dur)
+        out[i] = g * flick * (hiss[i] * 1.6 + 0.10 * whistle[i])
+    add_into(out, _squeak(ns(0.16), 620.0, 980.0, rng), 1.2, 0.55)
+    add_into(out, _squeak(ns(0.20), 700.0, 1150.0, rng), 2.4, 0.65)
+    return out
+
+
+def s_blowout_pop(rng, n):
+    # the burst: a huge cartoon cork THWOOMP (a 60 Hz thump with a bright pop on top) and the door's clang, a short
+    # metal rattle
+    out = zeros(n)
+    add_into(out, thump(n, 140.0, 52.0, 0.05, 0.28, 0.002), 0.0, 1.0)
+    add_into(out, lp(burst(rng, ns(0.25), 0.05), 400), 0.0, 0.8)
+    m = ns(0.06)                                        # the cork: a bright "pok" falling fast
+    add_into(out, mul(osc(sweep(1400.0, 380.0, m, 0.012), m), env_perc(m, 0.0005, 0.018)), 0.0, 0.7)
+    add_into(out, bp(burst(rng, ns(0.03), 0.004), 3200, 1.0), 0.0, 0.6)
+    add_into(out, modes(ns(0.7), [287.0, 461.0, 803.0, 1312.0, 2010.0], [0.30, 0.22, 0.14, 0.09, 0.05],
+                        [0.45, 0.35, 0.25, 0.15, 0.08], bend=-0.02), 0.04, 0.7)
+    for k in range(7):                                  # the rattle: loose bits settling
+        at = 0.16 + 0.09 * k + rng.uniform(-0.02, 0.02)
+        add_into(out, click(rng, ns(0.05), rng.uniform(1400, 2600), 0.6 * (1.0 - k / 8.0), 0.010), at, 0.5)
+    return sat(out, 1.4)
+
+
+def s_blowout_rush(rng, n):
+    # the air leaving: a roaring vacuum-cleaner rush at full from the start, pitch rising as it thins, a comic
+    # draining "shloooop" at 2.7 s, then silence
+    end = 2.7
+    m = ns(end + 0.05)
+    roar = filt(brown(rng, m, 0.985), "lp", lambda t: 900.0 + 2200.0 * (t / end) ** 1.4, 0.9)
+    air = filt(noise(rng, m), "bp", lambda t: 700.0 + 2600.0 * (t / end) ** 1.2, 0.9)
+    whine = osc(sweep(320.0, 1250.0, m), m, "tri")
+    out = zeros(n)
+    for i in range(m):
+        t = i / SR
+        g = (min(1.0, t / 0.03)) * (1.0 - 0.55 * (t / end)) * (1.0 if t < end else max(0.0, 1.0 - (t - end) / 0.05))
+        out[i] = g * (3.0 * roar[i] + 0.9 * air[i] + 0.12 * whine[i] * (t / end))
+    k = ns(0.32)                                        # the shloooop: a gurgly falling slide down the drain
+    f = [900.0 * (120.0 / 900.0) ** (i / k) * (1.0 + 0.18 * math.sin(TAU * 17.0 * i / SR)) for i in range(k)]
+    add_into(out, mul(lp(osc(f, k, "tri"), 1800), env_gate(k, 0.01, 0.22, 0.09)), end - 0.08, 0.55)
+    return out
+
+
+def s_ring_catch(rng, n):
+    # the catch: a rubbery WHUMP (a soft 110 Hz thud) with a squeaky rubber "boing" tail
+    out = zeros(n)
+    add_into(out, thump(n, 170.0, 105.0, 0.03, 0.09, 0.003), 0.0, 1.0)
+    add_into(out, lp(burst(rng, ns(0.08), 0.02), 700), 0.0, 0.4)
+    m = ns(0.40)
+    f = [300.0 * (1.0 + 0.22 * math.exp(-i / SR / 0.12) * math.sin(TAU * 13.0 * i / SR)) for i in range(m)]
+    add_into(out, mul(osc(f, m, "tri"), env_perc(m, 0.01, 0.12)), 0.05, 0.45)
+    return out
+
+
+def s_float_squeal(rng, n):
+    # a balloon neck squealing "pfweee": short and a little sad (rises, wavers, sags at the end)
+    m = n
+    f = []
+    for i in range(m):
+        t = i / m
+        base = 820.0 + 520.0 * min(1.0, t / 0.35) - 300.0 * max(0.0, (t - 0.65) / 0.35)
+        f.append(base * (1.0 + 0.03 * math.sin(TAU * 26.0 * i / SR) + 0.015 * math.sin(TAU * 61.0 * i / SR)))
+    reed = lp(osc(f, m, "square", max_harm=9), 3000)
+    air = bp(noise(rng, m), 1800, 0.8)
+    env = env_gate(m, 0.03, max(0.0, m / SR - 0.18), 0.15)
+    pf = env_perc(m, 0.002, 0.04)
+    return [env[i] * (0.8 * reed[i] + 0.25 * air[i]) + 0.5 * air[i] * pf[i] for i in range(m)]
+
+
+def s_bubble_pop(rng, n):
+    # a bubblegum "plip" as the bubble and ring appear (the code plays it at 0.8 pitch when they go)
+    out = zeros(n)
+    m = ns(0.06)
+    add_into(out, mul(osc(sweep(420.0, 1500.0, m, 0.02), m), env_perc(m, 0.001, 0.03)), 0.0, 1.0)
+    add_into(out, bp(burst(rng, ns(0.02), 0.003), 2400, 1.2), 0.0, 0.35)
+    k = ns(0.12)
+    add_into(out, mul(osc(sweep(900.0, 1300.0, k), k), env_perc(k, 0.002, 0.04)), 0.05, 0.25)
+    return out
+
+
+def s_tug_scoop(rng, n):
+    # the tug's net at the swing: a net swish, a "boing", a little motor puttering away
+    out = zeros(n)
+    m = ns(0.35)
+    sw_ = filt(noise(rng, m), "bp", lambda t: 700.0 + 2800.0 * t / 0.35, 1.4)
+    add_into(out, mul(sw_, env_gate(m, 0.08, 0.12, 0.15)), 0.0, 1.2)
+    b = ns(0.45)
+    f = [210.0 * (1.0 + 0.30 * math.exp(-i / SR / 0.15) * math.sin(TAU * 11.0 * i / SR)) for i in range(b)]
+    add_into(out, mul(osc(f, b, "tri"), env_perc(b, 0.004, 0.14)), 0.33, 0.7)
+    t0 = 0.75
+    t = t0
+    k = 0
+    while t < n / SR - 0.05:                            # the putter: pops speeding up and fading as it goes
+        rate = 9.0 + 6.0 * (t - t0)
+        g = max(0.0, 1.0 - (t - t0) / (n / SR - t0)) ** 1.3
+        p = ns(0.05)
+        pop = mul(lp(burst(rng, p, 0.012), 900 - 300 * (t - t0)), [1.0] * p)
+        add_into(out, pop, t, 0.7 * g)
+        add_into(out, thump(p, 120.0, 80.0, 0.01, 0.015), t, 0.5 * g)
+        t += 1.0 / rate
+        k += 1
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -2521,6 +2644,29 @@ SOUNDS = [
     ("CorridorCrackle", s_corridor_crackle, 0.45, False, 0.05,
      "The tube dropping out: a crackly 'zzt-zt' and the starter's tiny 'tink'",
      "At `Lamp_1` on each flicker dropout. ATT_SFX_Small"),
+    # Stage 11: the rear door blowout and the rescue (Docs/Art/Brief_Stage11_Blowout.md section 8); the tug's scoop
+    # (EVA_Brief section 21, built with stage 11)
+    ("SealHiss", s_seal_hiss, 3.0, False, 0.004,
+     "The rear door seal giving way: a thin hiss rising (2 to 6 kHz), rubbery squeaks at 1.2 s and 2.4 s, cut dead at 3.0 s",
+     "Slot to add: at the rear door at the warning's start (volume 0.7). ATT_SFX_Large"),
+    ("BlowoutPop", s_blowout_pop, 1.0, False, 0.15,
+     "The burst: a huge cartoon cork THWOOMP (a 60 Hz thump, a bright pop on top) and the door's clang with a short metal rattle",
+     "Slot to add: at the rear door at the burst (volume 1.0). The pre-flight pop keeps SFX_HoldDoorBang. ATT_SFX_Large"),
+    ("BlowoutRush", s_blowout_rush, 3.0, False, 0.02,
+     "The air leaving: a roaring vacuum-cleaner rush, pitch rising as it thins, a comic draining 'shloooop' at 2.7 s, then silence",
+     "Slot to add: 2D ship-wide at the burst (volume 0.6); the cabin hears it low-passed (800 Hz) at 0.3 if the inner door was sealed"),
+    ("RingCatch", s_ring_catch, 0.5, False, 0.08,
+     "The LIFE RING catch: a rubbery WHUMP (a soft 110 Hz thud) with a squeaky rubber 'boing' tail",
+     "Slot to add: at the ring when a floater grabs it (volume 0.7). ATT_SFX_Medium"),
+    ("FloatSqueal", s_float_squeal, 0.7, False, 0.08,
+     "A balloon neck squealing 'pfweee': short and a little sad",
+     "Slot to add: at the float ring's `Valve` at each stage swap, 3 per float (volume 0.4). ATT_SFX_Medium"),
+    ("BubblePop", s_bubble_pop, 0.3, False, 0.05,
+     "A bubblegum 'plip' as the bubble and float ring appear (play it at 0.8 pitch when they go)",
+     "Slot to add: at the person when the bubble and ring appear or go. ATT_SFX_Medium"),
+    ("TugScoop", s_tug_scoop, 2.0, False, 0.15,
+     "The Recovery Tug's net: a swish, a 'boing' and a little motor puttering away",
+     "Slot to add: at the tug's `Net` socket at the swing (F6c and stage 11). ATT_SFX_Large"),
 ]
 
 
@@ -2621,11 +2767,12 @@ def write_readme():
         "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;",
         "    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard;",
         "    F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer; F7: DockBeep, DockChime, DockWaveOff;",
-        "    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide).",
+        "    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide;",
+        "    stage 11: RingCatch, FloatSqueal, BubblePop).",
         "    PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.",
         "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;",
-        "    F6: CycleOut, CycleIn, HatchOpen, HatchClose; F7a: ThrusterRelight).",
-        "  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds);",
+        "    F6: CycleOut, CycleIn, HatchOpen, HatchClose; F7a: ThrusterRelight; stage 11: SealHiss, BlowoutPop, TugScoop).",
+        "  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble, DraftWind and BlowoutRush (ship-wide beds);",
         "    F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D); F7: DockBonk (PlaySound2D);",
         "    F7a: EngineCough, EngineCatch (PlaySound2D: the whole ship coughs).",
         "- **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in",

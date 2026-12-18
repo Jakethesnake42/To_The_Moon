@@ -511,7 +511,7 @@ with suit puffs and the 60 s beacon, cause `Event`).
 ### Outside
 
 - An ejected passenger or unsuited crew member gets a **bubble helmet and an orange float ring** at once, on every machine,
-  from replicated state. They drift away from the rear door at about 30 cm/s, mostly aft (a 15 degree random spread) with
+  from replicated state. They drift away from the rear door at about 30 cm/s, mostly aft (20 degrees of yaw, 10 of pitch, fanned by their side of the doorway; see "Build notes (physics-netcode)" in section 7) with
   a slow spin, against the starfield. Through the hold portholes and the open rear door they can be seen waving.
 - **The pilot sees them on the hull camera monitor** (built for EVA): the monitor shows anyone outside, not only suited
   crew, with the aft camera when they are behind the ship **[Claude, 18 Dec 2026]**. The pilot panel line reads
@@ -535,6 +535,7 @@ it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
 ### The rescue: two ways
 
 **1. The life ring on a rope** (the quick way, anyone can do it).
+- **[Corrected by art-director, 18 Dec 2026]** The spot below is taken by the built AFT extinguisher. The station moves to bay 300 starboard: the board on the arc facet above the porthole, centre HF (300, +191, 208) = world (191, -700, 243), pitched 17 degrees; the reel at HF (232, +200, 95) = world (200, -632, 130). It is 3 m from the door plane, not 1.8 m. See `Docs/Art/Brief_Stage11_Blowout.md`.
 - **Where [Claude, 18 Dec 2026]:** the **LIFE RING station** on the hold's starboard wall, about HF (180, +190, 110), world
   about (190, -580, 145): forward of the READY button and the AFT extinguisher, 1.8 m from the door plane. A hook with the
   ring, the rope reel below it, a stencil **IN CASE OF PASSENGER**.
@@ -618,6 +619,77 @@ it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
 `PaxEject <Id> [Event|Consequence|Lever|Interlock|Self]`, `CrewEject <player> [cause]`, `RingTimer <seconds>`,
 `OutsideStatus`. HUD debug line: `Blowout: warning 1.8 s | inner door OPEN | outside: Vandersnoot (Event, ring 31 s)`.
 
+### Build notes and calls (gameplay-coder) [Decided by Claude, 18 Dec 2026]
+
+- **Where it lives:** `UInFlightEventComponent` on the game state (server: the roll at MissionStart, the T+10 check with
+  2 s retries to T+25, the warning, the burst, the after; replicated `FBlowoutNetState`; every machine plays the cues from
+  it). The people pull is physics-netcode's `UPeoplePullComponent`; this component calls `StartPull` and binds
+  `OnPersonEjected`. Passengers carry a `UOutsideStateComponent` now (the same F6c state as the crew).
+- **Passengers outside fly on the pull's drift, not the EVA float.** On the server "outside" for a passenger is
+  `UPeoplePullComponent::IsPassengerOutside` (or the EVA float); clients read the replicated outside state. Back in
+  through the rear door (the pull's return) = rescued. The tug calls `ReleaseOutsidePassenger` before the set-down.
+- **The wheel:** locked both ways while any burst runs (the blowout's, the pop's, a lever's: "The draft holds the door");
+  unsealing is refused while the rear door is open in flight; sealing against that draft takes `InnerSealAgainstDraftSeconds`
+  (4 s), the time locked at the start of the hold. A hold still running at the burst is ended unfinished with "The wheel
+  spins out of your hands!".
+- **CYCLE on a popped or blown rear door in flight** (the cycle still Pressurised): inner door sealed = the built cycle in
+  (the door shuts and latches, the hold repressurises over 5 s); inner door open = the door just shuts and latches (no
+  step). Refused during the burst, with the doorway and line-out refusals of the cycle in. The prompt says "CYCLE: shut
+  the open rear door".
+- **The seat belt sign** is forced on through the warning and the burst only.
+- **Witnesses:** -5 once per burst, to every aboard passenger not ejected (a debug eject batches them over 0.5 s).
+- **SEAL WARNING lamps** blink 1 Hz, on-phase first, from the warning's server start, through the 3 s warning only (off
+  for the burst), on every lamp (`ASealWarningLamp`, Door or Tile style) and the DOORS & AIR REAR DOOR lens (its off phase
+  on `SM_Airlock_Lens_Red_OffInk`).
+- **Sounds:** the event's pop (`SFX_BlowoutPop`, none until imported; the pre-flight pop keeps the door's bang), the rush
+  bed 2D (0.3 and low-passed 800 Hz outside the hold when the inner door was sealed), `SFX_DraftWind` looped at the rear
+  door through the After phase.
+- **Results:** a towed passenger's fare is refunded (`bTowedFromSpace`), "Towed back by the tug. Furious."; one OUTSIDE gag
+  line per trip outside; the rescue bonus is a Bonuses line from the run's outside records.
+- **Spacewalk rewards ignore ejections (Docs/Economy.md item 73):** the `SpacewalksCompleted` unlock counter and the
+  Human Cannonball gig are not built yet. Whoever builds them must count a spell only when
+  `UOutsideStateComponent::CountsForSpacewalkRewards(Cause, bPlannedUnclip)` is true (cause Self, straight from clipped
+  on outside, suited, crew): `FOutsideRunRecord::bPlannedUnclip` or `IsPlannedUnclipAdrift()` carry it.
+- The burst can straddle the end of In-flight Events (25 + 3 + 3 = 31 s against 30 s): fine, the arrival tug rule
+  collects anyone still out.
+- **Hands on a grab handle** refuse taking a passenger's hand and picking one up ("let go first").
+- **Rescued during the tug's 10 s wait (the coordinator's call, recorded 18 Dec 2026):** back inside before the pickup
+  (the life ring, a spacewalker, puffing in) cancels the tug: no tow fee, no refund, not Furious; the normal rescue rules
+  apply (the Event bonus if due, +15 mood). The honk has already played; the notice says "Gopher Recovery Tug #7 turns
+  around, disappointed. No tow today." and the results' OUTSIDE line ends "The tug turned around, disappointed." Clipping
+  back on outside during the wait does not cancel it (only back inside does).
+- **Crew ejections float by their own predicted move** (the pull's `ComputeEjectDrift`, the same on both sides). The
+  server does not force the float for a pull ejection; it keeps the cause pending and floats them with the same drift only
+  if they have not floated 0.5 s plus their round trip later (logged as a safety net). A debug `CrewEject` floats them at
+  once.
+- **The phase end uses the component's own "In-flight Events is open" flag** (cleared at MissionStart), not `OldPhase`.
+- **"Dazed 2 s" after a rescue** is a stand-still, not a knock-down (a knock-down would cost mood and a tumble for being
+  saved). In flight a rescued passenger stands where they were set down until the crew leads them, as after any upset.
+- **EXEMPLARY:** a passenger towed back from space, or fetched from the depot by the tug (stage 13, which missed it),
+  blocks the stamp; a rescued one does not (Docs/Economy.md).
+- **The tug is seen (the coordinator's call, built 18 Dec 2026):** `ARecoveryTugVisual` (`SM_RecoveryTug`, no collision,
+  never replicated) is spawned by every machine from the replicated tug call, for crew and passengers alike. It sets off
+  1 s after the honk from 60 m aft (8 m up, 15 m to the floater's side of the door), curves in nose-first to the floater
+  and, over the last 0.6 s, sweeps 35 degrees round them and back with the `Net` socket on them. Half way through the
+  sweep (0.3 s before the pickup) `SFX_TugScoop` plays at the floater and they hide on that machine (the whole person,
+  bubble and ring included); they show again when the server's pickup puts them inside, and the tug turns and leaves aft
+  and up. If they are rescued before the sweep, it turns away slowly with its nose drooping and dawdles off. No pickup
+  seen 3 s after the arrival time: it leaves and shows them anyway. A late joiner sees it part way in. The honk is
+  unchanged. An immediate pickup (arrival) has no tug flight.
+- **Blowout skip reasons name the EVA first:** the T+10 check asks "anyone outside" and "an EVA under way (airlock
+  cycling or cycled out)" before the rear door, so an EVA logs "someone is outside (Zib)" instead of "rear door open".
+- **The HUD pill (art Review 3 item 4):** one label per person outside: the passenger's seat and belt tag hides while they
+  are outside or the tug is coming. The pill reads the surname (passengers) or the player name, upper case, and the
+  clock: "PLOOM 0:41" with the blinking red chip, "PLOOM TUG 0:10" with the orange chip. 22 px tall at 1080p up to 6 m,
+  down to 16 px at 15 m and never smaller; text 70% of the pill; 100% opaque up to 8 m, 70% beyond (the red chip stays
+  100%); anchored 30 cm above the top of the bubble; the farther of two overlapping pills moves up by its height plus
+  2 px. The pill hides while the tug's net has them. The passenger's mood face, want bubble and mood text hide with the
+  seat tag while they are outside (the pill is the one label) and come back once they are inside.
+- **A MissionStart is a reset, never a rescue:** someone outside at MissionStart who is back inside within 2 s (the
+  airlock sets crew down 0.3 s in; the pull's reset lets passengers go) goes plainly to Inside: no rescue, no bonus, no
+  record, no mood, no tug. The world's records are cleared at the reset, so their one rescue bonus is still there for a
+  real rescue in the new mission.
+
 ### Tests (2-player PIE, listen server + 1 client)
 
 1. Host holding a grab handle in the cabin, client standing in the aisle, inner door open: `EventBlowout`. The client is
@@ -636,6 +708,47 @@ it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
 10. Blowout skipped: start an EVA before In-flight Events; the blowout never fires; the log says why.
 11. Lag 200 ms: the pull, the ejection and the reel look the same on both screens; a client floating outside puffs
     without rubber-banding; the client's own pull has no corrections above the usual.
+
+### Playtest checklist (reviewer-qa, 18 Dec 2026)
+
+**Solo**
+- Force the roll on (`EventBlowoutRoll on`), take a 4-passenger run, fly to In-flight Events. At T+10 s the hiss, PA and flashing lamps come on and the belt sign lights even if the switch is off.
+- Belt everyone, sit at the controls: nobody moves, the belted passengers stay, the door pops, the bill shows no tow.
+- Unbelt one passenger in the aisle and stand at a grab handle in the hold: they go out, you stay. Throw the ring, reel it in with Use held. Check the results: report 150, rescue bonus 125 (Bonuses), "hauled back in" line, no EXEMPLARY loss.
+- Let the float ring run out (or `RingTimer 5`): tug honk, set down in the hold, tow fee 200, fare refunded, "Towed back by the tug. Furious." and no EXEMPLARY.
+- Shut the blown door with the rear door button, then with CYCLE (inner door sealed, then open): the door shuts, latches, the hold refills in 5 s only with the inner door sealed.
+- `EventBlowoutRoll off`: no event, no lamps, no belt sign change.
+
+**Two players**
+- Host on the inner wheel, client in the hold with no handle: the client is carried out and floats (bubble, ring, puff controls), the host seals the door in time (2 s wheel started inside the warning). Cabin passengers stay.
+- Start the wheel half a second before the burst: torn out of the hands, the cabin is pulled too.
+- Client holds a handle, host stands in the aisle: the host goes out, the client stays and throws the ring; the host grabs it, the client reels. Crew rescue pays 50 against the 150 report.
+- Suited clipped client goes out of the blown door and fetches a floating passenger beyond the ring.
+- Both players check the same ring step, the same drift direction and the same ejected passengers on both screens.
+
+**With lag (100 ms / 2 % and 200 ms / 2 %)**
+- Client pulled out of the door: the pull and the float entry look the same on both screens, with no snap-back at the moment of ejection (the server forces the float at the plane).
+- Client grabs a handle within a quarter second of the burst: they may get tugged a little, but must not be ejected after holding on.
+- Client hanging on the ring while it is reeled: no rubber band, the server and client agree they came back in.
+- Client wheel hold of 4 s against the draft completes on both sides.
+
+**Late join**
+- Join during the warning: lamps blink, belt sign on, no PA or hiss replay if the warning was over. Join mid-burst and with a passenger floating: you see the float ring deflating, the helmet, and the person at the same place.
+- Join with someone holding a handle or hanging on the ring: they show holding on.
+
+**Try to break it**
+- Unbelt a passenger on purpose, let the blowout take them, rescue them: the net must be a loss (125 against 150), never a gain. Do it for yourself: 50 against 150.
+- Rescue the same passenger twice (second blowout with `EventBlowout`, or `PaxEject P-01 Event` twice): the bonus is paid once.
+- `PaxEject P-01 Consequence`, `Lever`, `Interlock`, `Self` and rescue them: no bonus, the report still applies.
+- Throw the ring so it sits outside and reel it empty, throw it at the ship wall, leave it in the ship at rest, jump out with it: it always ends back on its hook, never lost overboard.
+- Shut the rear door while a passenger floats outside, then throw: the tug takes them. Shut it during the burst with the button.
+- Disconnect the client who is floating, holding a handle, on the wheel mid-hold, or on the ring: nobody left stuck, no leftover anchor or wheel lock, the ring lets go.
+- Restart the mission in the middle of the warning, burst and After: no leftover lamps, belt sign, drift, ignored door wall or fee; the next run rolls fresh (watch for the OldPhase item in the limits).
+- Rescue a floater during the 10 s tug wait: note what you are billed.
+- Make the door pop in Cruise with the latch skipped: Consequence tag, no bonus, same pull and the same wheel rules.
+- Hold the wheel while someone else holds the other pair of hands and a burst starts.
+- Press CYCLE during the burst and with someone in the doorway.
+- Cargo run and mixed run: cargo never rolls; mixed rolls.
 
 ### Content
 
@@ -958,6 +1071,33 @@ One piece, used by the blowout (stage 11), the pre-flight door pop (stage 11, Co
 - **Ejection:** a person whose capsule centre crosses the rear door's plane outward during the burst is handed to the
   outside system with the source's cause tag. The pawn wall at the rear door is off for pawns during the burst only.
 - **The pop** (Consequence) uses the same pull and the same inner door rule, with no warning.
+
+### Build notes (physics-netcode) [Decided by Claude, 18 Dec 2026]
+
+- **Eject drift (art review: floaters lined up on the door axis):** 30 cm/s, up to **20 degrees of yaw** off dead aft and
+  **10 degrees of pitch**, both from the person's seed and the burst's serial (the same on client and server). Someone who
+  crosses the door plane off its centre line turns toward their own side (a random share of the 20 degrees, plus
+  **5 degrees per metre** of offset), so two people leaving side by side stay side by side and fan apart (about 1.5 m or more
+  at 15 m). Within **15 cm** of the centre line the seed picks the side (blended, so a few cm of client/server difference
+  never flips it). `FPeoplePullTuning`: `EjectSpreadDeg` 20, `EjectPitchSpreadDeg` 10, `EjectFanDegPerMetre` 5,
+  `EjectCentreBandCm` 15.
+- **The catch:** the ring keeps the caught person's velocity plus 10% of the difference, capped at 30 cm/s
+  (`CatchVelocityShare` 0.1, `CatchMaxHandoffCmS` 30), then damps hard while someone hangs on it outside
+  (`HeldLinearDamping` 1.5): the caught person ends up about where they were.
+- **The reel steers, the rope only limits:** outside, the ring backs straight off the hull, lines up on the door's axis
+  at the mouth (`DoorMouthOutCm` 150 out, within `DoorAxisCaptureCm` 35), waits there until the person hangs within
+  `PersonAxisCaptureCm` 120 of the axis (at most `DoorWaitSeconds` 3), then comes straight in to `DoorThroughCm` 200 inside
+  and waits for the person to cross; then home to the reel. It slows into each point (`ReelArriveGain` 3/s) at up to
+  150 cm/s. While reeling the rope is kept `RopeReelSlackCm` 100 longer than the straight line, so it never drags anyone
+  through the hull.
+- **The ring throw is charged:** hold Throw, 200 cm/s on a tap up to 500 cm/s at 1 s, straight along the view
+  (`UGrabbableComponent::ChargedThrow*`; other props keep the fixed 900 cm/s throw).
+- **The door funnel:** anyone floating in toward the open rear door within 250 cm of the plane and 260 cm of its axis is
+  steered onto the axis (up to 150 cm/s sideways) and comes in at 40 cm/s at most while still more than 25 cm off it
+  within 80 cm of the plane (`FEvaPhysicsTuning` `DoorFunnel*`). Crew in the predicted float move, passengers on the server.
+- **Not tuned yet (wait for the cabin refit):** people at the cabin's aft end travel 1317-1356 cm in the burst but end
+  12-50 cm inside the door, short of the "aft two thirds of the cabin goes out" target. Retune `PullMaxSpeedCmS` /
+  `PullAccelCmS2` / `BurstSeconds` after the cabin is lengthened.
 
 ### The outside state (from F6c)
 

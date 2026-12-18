@@ -244,6 +244,27 @@ public:
 	/** Still ashore at departure: the tug fetches them, Furious (the manifest removes them from play after this). */
 	void ShoreFetchedByTug();
 
+	// ---- Stage 11: out of the rear door (server; UInFlightEventComponent and UOutsideStateComponent) ----
+
+	/** Let go of everything before going outside: out of the seat, off the shoulder, off the lead, out of the cockpit,
+	 *  no reaction, no walking. The people pull's drift (physics-netcode) does the moving from here. */
+	void OutsidePrepareEject();
+
+	/** Went out of the rear door: OutsidePrepareEject, mood MoodEjected (-30) and a line. Once per trip outside. */
+	void OutsideEjected();
+
+	/** Saw someone go out of the rear door: mood MoodWitnessEjection (-5). */
+	void OutsideWitnessedEjection();
+
+	/** Pulled back in by the crew (the life ring, a reel, a push): mood MoodRescued (+15), a line, back to their own goal. */
+	void OutsideRescued();
+
+	/** The tug brought them back: set down at Location in the hold facing FacingYaw, Furious, a line. */
+	void OutsideTowedBack(const FVector& Location, float FacingYaw);
+
+	/** Any side (replicated outside state; the server also asks the people pull): outside the ship now. */
+	bool IsOutsideShip() const;
+
 	/** Server: the attraction they are at or heading for (null: none). */
 	APassengerAttractionPoint* GetAttractionPoint() const { return AttractionPoint.Get(); }
 
@@ -572,6 +593,9 @@ private:
 	bool bSecondAttractionDecided = false;
 	/** Walks back to the seat by themselves (came back, recalled, put down or let go inside after the horn). */
 	bool bShoreHeadingHome = false;
+
+	/** Stage 11: OutsideEjected already ran for this trip outside (cleared when they are back in). */
+	bool bOutsideEjectedThisTrip = false;
 	/** Led, carried or recalled by the crew after the horn: no "I forgot my hat". */
 	bool bShoreHandled = false;
 	bool bHatRolled = false;
@@ -610,6 +634,10 @@ private:
 	EPassengerMoodBand ShownIconBand = EPassengerMoodBand::Fine;
 	EPassengerWant ShownIconWant = EPassengerWant::None;
 	bool bShownIconAsleep = false;
+
+	/** Every machine (stage 11 art Review 3 item 4): outside the ship or the tug is coming: the HUD's float pill is the one
+	 *  label, so the seat tag, the mood face, the want bubble and the mood text hide. Read each tick from the outside state. */
+	bool bLabelsHiddenOutside = false;
 	bool bIconsApplied = false;
 	FString ShownMoodText;
 	bool bMeshBaseCaptured = false;

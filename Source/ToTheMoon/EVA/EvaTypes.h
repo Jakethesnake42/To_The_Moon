@@ -150,6 +150,30 @@ struct FEvaAirlockTuning
 	/** Economy "Airlock and recovery" (Data/Milestone4_Passengers.csv TowFee.Crew): the tug picks up a crew member. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "0"))
 	int32 CrewTowFee = 100;
+
+	// ---- Stage 11 (Docs/PassengerExtras_Plan.md section 4; Data/Milestone4_Passengers.csv "Rescue") ----
+
+	/** The orange float ring of an unsuited person outside (a passenger, or crew without a suit) deflates over this long;
+	 *  then the tug is called (CSV Rescue.FloatRingSeconds). Suited people keep BeaconSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "1", Units = "Seconds"))
+	float FloatRingSeconds = 45.0f;
+
+	/** "Airlock and recovery": the tug brings a passenger back to the hold; their fare is refunded too (CSV TowFee.Passenger). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "0"))
+	int32 PassengerTowFee = 200;
+
+	/** "Bonuses": rescued without the tug after a cause-Event ejection (the blowout), once per person per mission
+	 *  (CSV RescueBonus.Passenger / RescueBonus.Crew). Never for a stowaway. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "0"))
+	int32 RescueBonusPassenger = 125;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Adrift", meta = (ClampMin = "0"))
+	int32 RescueBonusCrew = 50;
+
+	/** The inner wheel takes this long to seal against the steady draft (the rear door open in flight after a blowout or a
+	 *  pop; plan section 4 "The inner door save"). InnerSealSeconds otherwise. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Inner door", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float InnerSealAgainstDraftSeconds = 4.0f;
 };
 
 /** The airlock's replicated state (server-owned). */

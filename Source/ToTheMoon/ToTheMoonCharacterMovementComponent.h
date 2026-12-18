@@ -42,6 +42,8 @@ public:
 	uint8 EvaRailIndex = 255;
 	float EvaPuffTokens = -1.f;
 	float EvaRegrabLeft = 0.f;
+	/** Stage 11 people pull: TTMPeopleMoveFlag (Physics/PeoplePullTypes.h) the move was simulated with. */
+	uint8 PeopleFlags = 0;
 
 	virtual void Clear() override;
 	virtual void SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override;
@@ -83,6 +85,8 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	int16 EvaFeltY = 0;
 	uint16 EvaLimitCm = 0;
 	uint8 EvaRailIndex = 255;
+	/** Stage 11 people pull: TTMPeopleMoveFlag (2 bits). The server validates them (ServerResolveClientPeople). */
+	uint8 PeopleFlags = 0;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType) override;
@@ -204,7 +208,8 @@ public:
 	 *  server replays the client's acceleration. Crouching halves it, a crew member right behind you halves it. */
 	FVector GetExtinguisherRecoilVelocity() const;
 
-	/** F5c: no jump while corked (a Jump press wriggles free instead, see UpdateCharacterStateBeforeMovement). */
+	/** F5c: no jump while corked (a Jump press wriggles free instead, see UpdateCharacterStateBeforeMovement). Stage 11:
+	 *  none while the people pull has you or you hold a grab handle. */
 	virtual bool CanAttemptJump() const override;
 
 	/**
@@ -344,6 +349,37 @@ public:
 
 	/** Server, on the towed person's component: the tow ends; bSetVelocity = they leave at Velocity (else as they are). */
 	void ServerEndEvaTow(bool bSetVelocity, const FVector& NewVelocity, const TCHAR* Why);
+
+	// ---- Stage 11 people pull (Physics/PeoplePullComponent.h, Docs/PassengerExtras_Plan.md section 7). The pull and the
+	//      handle anchor ride in every move as PeopleMoveFlags (TTMPeopleMoveFlag: Pull, Anchored), set by the owner from
+	//      the replicated pull state and anchor, validated by the server within a grace window (ServerResolveClientPeople).
+	//      Pull: CalcVelocity carries the character along the flow path (PullAccelCmS2 up to PullMaxSpeedCmS, its own
+	//      walking at most OwnMaxSpeedCmS). Anchored: no walking, no jump, no pull. ----
+
+	/** Any side (replicated): the grab handle (AGrabHandle) this crew member holds, or null. */
+	AActor* GetAnchorHandle() const { return AnchorHandle; }
+	bool IsAnchoredToHandle() const { return AnchorHandle != nullptr; }
+
+	/** Server (AGrabHandle's hold): hang on to Handle; null lets go. */
+	void ServerSetAnchorHandle(AActor* Handle);
+
+	/** Any side (replicated): the life ring (ALifeRing) this floating crew member hangs on, or null. Their float move
+	 *  follows its copy like the F6c tow follows a rescuer. */
+	AActor* GetLifeRingHold() const { return LifeRingHold; }
+
+	/** Server (ALifeRing): Ring holds this floating crew member now; null lets go. */
+	void ServerSetLifeRingHold(AActor* Ring);
+
+	/** Server, non-player pawns only (an ejected passenger outside, UPeoplePullComponent): moves at Velocity, turning at
+	 *  SpinDegS of yaw, whatever its controller asks. Off: back to the usual movement. */
+	void SetNpcOutsideDrift(bool bOn, const FVector& Velocity = FVector::ZeroVector, float SpinDegS = 0.f);
+	bool IsNpcOutsideDrift() const { return bNpcOutsideDrift; }
+
+	/** Stage 11: the ejected passenger's spin, else the engine's. */
+	virtual void PhysicsRotation(float DeltaTime) override;
+
+	// Read and written by the saved move and the network move data (stage 11): TTMPeopleMoveFlag for the move
+	uint8 PeopleMoveFlags = 0;
 
 	// Read and written by the saved move and the network move data (F6a EVA): the move's flags (TTMEvaMoveFlag), felt
 	// push (FeltStepCmS2 steps), tether limit (cm), view (quantized like the engine's wire format); the EVA state
@@ -794,6 +830,39 @@ private:
 
 	/** Owning client: a tow request in flight (no second one, Grab does nothing until the answer or 1 s). */
 	double EvaTowRequestTime = -1000.0;
+
+	// ---- Stage 11 people pull (private) ----
+
+	/** The grab handle held (replicated to everyone: the hand pose can read it). */
+	UPROPERTY(Replicated)
+	TObjectPtr<AActor> AnchorHandle;
+
+	/** The life ring held while floating (replicated to everyone). */
+	UPROPERTY(Replicated)
+	TObjectPtr<AActor> LifeRingHold;
+
+	/** Server: when the handle was last let go of (the grace for moves made before the owner heard). */
+	double ServerAnchorEndTime = -1000.0;
+
+	/** Server, NPCs: the outside drift. */
+	bool bNpcOutsideDrift = false;
+	FVector NpcDriftVelocity = FVector::ZeroVector;
+	float NpcDriftSpinDegS = 0.f;
+
+	/** Server: throttle for the people flag clamp log. */
+	double LastPeopleClampLogTime = -1000.0;
+
+	/** Locally controlled: the people flags for a new move. */
+	void PullLocalPeopleState();
+
+	/** Server, remote client's move: the client's people flags, validated. */
+	void ServerResolveClientPeople(uint8 ClientFlags);
+
+	/** The pull's velocity for this move (walking or falling, normal gravity, on the path). False = not applied. */
+	bool ApplyPeoplePullVelocity(float DeltaTime);
+
+	/** Server: the remote owner's round trip (s, clamped to 0.5), from its player state. */
+	float GetServerRoundTripSeconds() const;
 
 	/** Owning client: the docking station input last sent and when (rate limit). */
 	FShipDockInput LastShipDockInputSent;

@@ -20,6 +20,7 @@
 #include "Flight/PilotSeat.h"
 #include "ToTheMoonPlayerController.h"
 #include "Engine/Canvas.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
 #include "CanvasItem.h"
@@ -35,6 +36,10 @@
 #include "EVA/EvaJobComponent.h"
 #include "EVA/EvaSuitColours.h"
 #include "EVA/EvaSuitComponent.h"
+#include "EVA/OutsideStateComponent.h"
+#include "EVA/EvaTypes.h"
+#include "GameFramework/Character.h"
+#include "Passengers/InFlightEventComponent.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -391,6 +396,70 @@ namespace TTMHudDrawLocal
 		return Pos.Y + Size.Y;
 	}
 
+	/** Stage 11 (Docs/Art/Brief_Stage11_Blowout.md 5d and Review 3 item 4): the pill over a floater, sized and faded by
+	 *  distance (HudOutsidePill*). */
+	constexpr float HudOutsidePillNearPx = 22.0f;		// pill height at 1080p up to the near distance
+	constexpr float HudOutsidePillFarPx = 16.0f;		// ... shrinking linearly to this at the far distance, never smaller
+	constexpr float HudOutsidePillNearCm = 600.0f;
+	constexpr float HudOutsidePillFarCm = 1500.0f;
+	constexpr float HudOutsidePillTextShare = 0.7f;		// the text's height in the pill
+	constexpr float HudOutsidePillFadeCm = 800.0f;		// full opacity up to here, then HudOutsidePillFarAlpha
+	constexpr float HudOutsidePillFarAlpha = 0.7f;
+	constexpr float HudOutsidePillStackGapPx = 2.0f;	// at 1080p, between stacked pills
+
+	/** The pill's height (px at this canvas) for a floater this far from the camera. */
+	float HudOutsidePillHeight(const UCanvas* Canvas, float DistanceCm)
+	{
+		const float Alpha = FMath::Clamp((DistanceCm - HudOutsidePillNearCm) / (HudOutsidePillFarCm - HudOutsidePillNearCm), 0.0f, 1.0f);
+		return FMath::Lerp(HudOutsidePillNearPx, HudOutsidePillFarPx, Alpha) * Canvas->ClipY / 1080.0f;
+	}
+
+	/** The pill's width for Text at Height (the layout of HudDrawOutsideMarker). */
+	float HudOutsidePillWidth(UCanvas* Canvas, UFont* Font, float Height, const FString& Text, float& OutScale)
+	{
+		const float LineH = HudLineHeight(Canvas, Font, 1.0f);
+		OutScale = LineH > 0.0f ? Height * HudOutsidePillTextShare / LineH : 1.0f;
+		const float Pad = Height * 0.3f;
+		const float Chip = Height * 0.5f;
+		return Pad + Chip + Pad * 0.7f + HudTextWidth(Canvas, Font, OutScale, Text) + Pad;
+	}
+
+	/** The marker over a floater: an Ink pill, a chip on its left (a Hazard Red triangle, blinking, while the ring deflates,
+	 *  always at full opacity; a Shuttle Orange square while the tug comes) and the text in Starlight ("PLOOM 0:41",
+	 *  "PLOOM TUG 0:10"), Height tall with its top left at Pos; Opacity fades the pill, the text and the orange chip. */
+	void HudDrawOutsideMarker(UCanvas* Canvas, UFont* Font, const FString& Text, const FVector2D& Pos, float Height, float Opacity, bool bTug, bool bChipOn)
+	{
+		float Scale = 1.0f;
+		const FVector2D Size(HudOutsidePillWidth(Canvas, Font, Height, Text, Scale), Height);
+		const float Pad = Height * 0.3f;
+		const float Chip = Height * 0.5f;
+		HudDrawRoundedRect(Canvas, Pos, Size, Size.Y * 0.5f, HudInk(0.88f * Opacity));
+		const FVector2D ChipCentre(Pos.X + Pad + Chip * 0.5f, Pos.Y + Size.Y * 0.5f);
+		if (bTug)
+		{
+			FLinearColor Orange = HudShuttleOrange();
+			Orange.A = Opacity;
+			HudDrawRoundedRect(Canvas, ChipCentre - FVector2D(Chip, Chip) * 0.5f, FVector2D(Chip, Chip), Chip * 0.12f, Orange);
+		}
+		else if (bChipOn)
+		{
+			FCanvasUVTri Tri;
+			Tri.V0_Pos = ChipCentre + FVector2D(0.0f, -Chip * 0.5f);
+			Tri.V1_Pos = ChipCentre + FVector2D(Chip * 0.55f, Chip * 0.45f);
+			Tri.V2_Pos = ChipCentre + FVector2D(-Chip * 0.55f, Chip * 0.45f);
+			Tri.V0_Color = HudHazardRed();
+			Tri.V1_Color = HudHazardRed();
+			Tri.V2_Color = HudHazardRed();
+			FCanvasTriangleItem Item(TArray<FCanvasUVTri>{ Tri }, GWhiteTexture);
+			Item.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Item);
+		}
+		FLinearColor TextColour = HudStarlight();
+		TextColour.A = Opacity;
+		const float TextH = HudLineHeight(Canvas, Font, Scale);
+		HudDrawText(Canvas, Font, Scale, Text, Pos.X + Pad + Chip + Pad * 0.7f, Pos.Y + (Height - TextH) * 0.5f, TextColour, false);
+	}
+
 	/** Any side: names of the players whose pawn is outside the ship (the same test as the ground crew's shuttle: the
 	 *  ship interior volume, or a hold volume). Empty when nobody is outside or there is no ship volume to ask. */
 	TArray<FString> HudPlayersOutsideShip(const APlayerController* PC)
@@ -619,6 +688,80 @@ void AToTheMoonHUD::DrawHUD()
 					{ TTMHudDrawLocal::HudHiVis() }, MarkerScreen.X, MarkerScreen.Y, -1.0f, false, false);
 			}
 		}
+
+		// Stage 11 (art Review 3 item 4): one pill over every floater, "PLOOM 0:41" / "PLOOM TUG 0:10" (not over yourself:
+		// your own ring is on your wrist strip), smaller and fainter with distance, the farther of two overlapping pills
+		// moved up clear of the nearer
+		if (const UWorld* World = GetWorld())
+		{
+			using namespace TTMHudDrawLocal;
+
+			struct FHudOutsidePill
+			{
+				FString Text;
+				FVector2D Pos;
+				FVector2D Size;
+				float Distance = 0.0f;
+				bool bTug = false;
+			};
+			const AGameStateBase* GameState = World->GetGameState();
+			const double ServerNow = GameState ? GameState->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+			const bool bChipOn = TTMEva::IsAdriftBlinkOn(ServerNow, AEvaAirlock::GetTuningFor(this));
+			const APawn* Own = GetOwningPawn();
+			const FVector Eye = PlayerOwner && PlayerOwner->PlayerCameraManager ? PlayerOwner->PlayerCameraManager->GetCameraLocation()
+				: (Own ? Own->GetActorLocation() : FVector::ZeroVector);
+			UFont* PillFont = GEngine->GetMediumFont();
+			TArray<FHudOutsidePill> Pills;
+			for (TActorIterator<ACharacter> It(World); It; ++It)
+			{
+				const UOutsideStateComponent* Outside = (IsValid(*It) && *It != Own) ? UOutsideStateComponent::Get(*It) : nullptr;
+				if (!Outside || !Outside->GetNetState().bFloatRing || !(Outside->IsAdrift() || Outside->IsTugCalled()) || Outside->IsHiddenByTug())
+				{
+					continue;
+				}
+				const FVector Anchor = Outside->GetMarkerAnchor();
+				const FVector Screen = Project(Anchor, false);
+				if (Screen.Z <= 0.0f)
+				{
+					continue;
+				}
+				FHudOutsidePill& Pill = Pills.AddDefaulted_GetRef();
+				Pill.Text = Outside->BuildMarkerText();
+				Pill.Distance = FVector::Dist(Eye, Anchor);
+				Pill.bTug = Outside->IsTugCalled();
+				float Scale = 1.0f;
+				const float Height = HudOutsidePillHeight(Canvas, Pill.Distance);
+				Pill.Size = FVector2D(HudOutsidePillWidth(Canvas, PillFont, Height, Pill.Text, Scale), Height);
+				Pill.Pos = FVector2D(Screen.X - Pill.Size.X * 0.5f, Screen.Y - Pill.Size.Y);
+			}
+			// Nearest first; each farther pill moves up by its height plus the gap until it overlaps none placed before it
+			Pills.Sort([](const FHudOutsidePill& A, const FHudOutsidePill& B) { return A.Distance < B.Distance; });
+			const float PillGap = HudOutsidePillStackGapPx * Canvas->ClipY / 1080.0f;
+			for (int32 Index = 1; Index < Pills.Num(); ++Index)
+			{
+				FHudOutsidePill& Pill = Pills[Index];
+				for (int32 Guard = 0; Guard < Pills.Num(); ++Guard)
+				{
+					bool bOverlap = false;
+					for (int32 Placed = 0; Placed < Index && !bOverlap; ++Placed)
+					{
+						const FHudOutsidePill& Other = Pills[Placed];
+						bOverlap = Pill.Pos.X < Other.Pos.X + Other.Size.X && Other.Pos.X < Pill.Pos.X + Pill.Size.X
+							&& Pill.Pos.Y < Other.Pos.Y + Other.Size.Y && Other.Pos.Y < Pill.Pos.Y + Pill.Size.Y;
+					}
+					if (!bOverlap)
+					{
+						break;
+					}
+					Pill.Pos.Y -= Pill.Size.Y + PillGap;
+				}
+			}
+			for (const FHudOutsidePill& Pill : Pills)
+			{
+				HudDrawOutsideMarker(Canvas, PillFont, Pill.Text, Pill.Pos, Pill.Size.Y,
+					Pill.Distance > HudOutsidePillFadeCm ? HudOutsidePillFarAlpha : 1.0f, Pill.bTug, bChipOn);
+			}
+		}
 		DebugLinesTop = FMath::Max(DebugLinesTop, StackBottom + 8.0f);
 	}
 
@@ -820,6 +963,16 @@ void AToTheMoonHUD::DrawHUD()
 		TTMHudDrawLocal::HudDrawSegments(Canvas, Font, 1.0f, TTMHudDrawLocal::HudLineHeight(Canvas, Font, 1.0f), EvaSegments, X, NextY, EvaColor);
 		NextY += 24.0f;
 	}
+
+	// Stage 11: "Blowout: warning 1.8 s | inner door OPEN | outside: Vandersnoot (Event, ring 31 s)"
+	FLinearColor BlowoutColor = FLinearColor::White;
+	const FString BlowoutLine = UInFlightEventComponent::BuildDebugLine(this, BlowoutColor);
+	if (!BlowoutLine.IsEmpty())
+	{
+		DrawText(BlowoutLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(BlowoutLine, BlowoutColor, X, NextY, Font);
+		NextY += 24.0f;
+	}
 #endif
 }
 
@@ -1001,7 +1154,9 @@ float AToTheMoonHUD::DrawPilotPanel()
 	{
 		const bool bHint = bPilotHintAmber && Index == PilotLines.Num() - 1;
 		// F6a: the CREW OUTSIDE line in the CREW OUT lamp's Signal Blue, Hazard Red while anyone is adrift (the ADRIFT lamp)
-		const bool bCrewOutside = PilotLines.IsValidIndex(Index) && PilotLines[Index].StartsWith(TEXT("CREW OUTSIDE"));
+		// (stage 11: "2 outside (1 passenger): ..." with passengers out)
+		const bool bCrewOutside = PilotLines.IsValidIndex(Index)
+			&& (PilotLines[Index].StartsWith(TEXT("CREW OUTSIDE")) || PilotLines[Index].Contains(TEXT(" outside (")));
 		Colors.Add(bHint ? HudShuttleOrange()
 			: (bCrewOutside ? (PilotLines[Index].Contains(TEXT("ADRIFT")) ? (bAdriftBlinkOn ? HudHazardRed() : HudCream()) : HudSignalBlue()) : HudCream()));
 	}

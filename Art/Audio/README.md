@@ -148,6 +148,13 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_PhotoBooth.wav` | One sitting: the flash POP, the capacitor whine, then the motor whirr and the print strip sliding out | A passenger in the booth (the booth's `Flash`; show SM_Lounge_PhotoBooth_Flash_On for 0.1 s on the pop). ATT_SFX_Medium | one-shot (2.6 s) | `/Game/Audio/SFX/SFX_PhotoBooth` |
 | `SFX/SFX_CorridorTube.wav` | The STAFF ONLY corridor's tired fluorescent tube (loop): a 120 Hz ballast buzz with a faint flutter | At the corridor's `Lamp_1` while the tube is lit; silent while it is out. ATT_SFX_Small | **loop** (2 s) | `/Game/Audio/SFX/SFX_CorridorTube` |
 | `SFX/SFX_CorridorCrackle.wav` | The tube dropping out: a crackly 'zzt-zt' and the starter's tiny 'tink' | At `Lamp_1` on each flicker dropout. ATT_SFX_Small | one-shot (0.45 s) | `/Game/Audio/SFX/SFX_CorridorCrackle` |
+| `SFX/SFX_SealHiss.wav` | The rear door seal giving way: a thin hiss rising (2 to 6 kHz), rubbery squeaks at 1.2 s and 2.4 s, cut dead at 3.0 s | Slot to add: at the rear door at the warning's start (volume 0.7). ATT_SFX_Large | one-shot (3 s) | `/Game/Audio/SFX/SFX_SealHiss` |
+| `SFX/SFX_BlowoutPop.wav` | The burst: a huge cartoon cork THWOOMP (a 60 Hz thump, a bright pop on top) and the door's clang with a short metal rattle | Slot to add: at the rear door at the burst (volume 1.0). The pre-flight pop keeps SFX_HoldDoorBang. ATT_SFX_Large | one-shot (1 s) | `/Game/Audio/SFX/SFX_BlowoutPop` |
+| `SFX/SFX_BlowoutRush.wav` | The air leaving: a roaring vacuum-cleaner rush, pitch rising as it thins, a comic draining 'shloooop' at 2.7 s, then silence | Slot to add: 2D ship-wide at the burst (volume 0.6); the cabin hears it low-passed (800 Hz) at 0.3 if the inner door was sealed | one-shot (3 s) | `/Game/Audio/SFX/SFX_BlowoutRush` |
+| `SFX/SFX_RingCatch.wav` | The LIFE RING catch: a rubbery WHUMP (a soft 110 Hz thud) with a squeaky rubber 'boing' tail | Slot to add: at the ring when a floater grabs it (volume 0.7). ATT_SFX_Medium | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_RingCatch` |
+| `SFX/SFX_FloatSqueal.wav` | A balloon neck squealing 'pfweee': short and a little sad | Slot to add: at the float ring's `Valve` at each stage swap, 3 per float (volume 0.4). ATT_SFX_Medium | one-shot (0.7 s) | `/Game/Audio/SFX/SFX_FloatSqueal` |
+| `SFX/SFX_BubblePop.wav` | A bubblegum 'plip' as the bubble and float ring appear (play it at 0.8 pitch when they go) | Slot to add: at the person when the bubble and ring appear or go. ATT_SFX_Medium | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_BubblePop` |
+| `SFX/SFX_TugScoop.wav` | The Recovery Tug's net: a swish, a 'boing' and a little motor puttering away | Slot to add: at the tug's `Net` socket at the swing (F6c and stage 11). ATT_SFX_Large | one-shot (2 s) | `/Game/Audio/SFX/SFX_TugScoop` |
 
 ## Setup suggestions
 
@@ -160,11 +167,12 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
   - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;
     F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard;
     F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer; F7: DockBeep, DockChime, DockWaveOff;
-    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide).
+    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide;
+    stage 11: RingCatch, FloatSqueal, BubblePop).
     PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.
   - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;
-    F6: CycleOut, CycleIn, HatchOpen, HatchClose; F7a: ThrusterRelight).
-  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds);
+    F6: CycleOut, CycleIn, HatchOpen, HatchClose; F7a: ThrusterRelight; stage 11: SealHiss, BlowoutPop, TugScoop).
+  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble, DraftWind and BlowoutRush (ship-wide beds);
     F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D); F7: DockBonk (PlaySound2D);
     F7a: EngineCough, EngineCatch (PlaySound2D: the whole ship coughs).
 - **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in

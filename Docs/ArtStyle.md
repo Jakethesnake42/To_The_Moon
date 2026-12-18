@@ -569,6 +569,23 @@ section 3. **Art calls [art-director, 18 Dec 2026]**, Jake can overrule any (ope
 - **A LOUNGE CLOSED shutter** closes the archway on runs with no shore leave.
 - **Seven gags in the set, no more.** No new palette cells.
 
+### Blowout and rescue (stage 11)
+
+Brief: `Docs/Art/Brief_Stage11_Blowout.md`. **[art-director, 18 Dec 2026]**
+- **Safety kit that works looks trustworthy.** Grab handles, the LIFE RING, its reel and the warning lamps carry no gags
+  (a handle with an OUT OF ORDER card would lie about the mechanic). The joke lives on stencils and cards (LIFE RING /
+  IN CASE OF PASSENGER), the deflating float, the waving floaters and the tug's butterfly net.
+- **Two rings, two jobs:** the thrown LIFE RING is Hi-Vis Yellow with Panel Slate wraps (a tool: grab, throw); the
+  float ring a floater wears is Shuttle Orange with Hull Cream bands and the G badge (airline issue). Never swap them.
+- **The complimentary bubble is a round ball** with an orange collar and a cream party-balloon knot. It never takes the
+  crew helmet's egg shape, ear discs or tanks (silhouette test: crew outside vs passenger outside).
+- **SEAL WARNING** is a Hazard Red triangle with an Ink "!" and the legend, blinking 1 Hz (act now), off to Ink, for the
+  3 s warning only. On the CYCLE panels it is the docking annunciator tile at 1.5x.
+- **Grab handles:** a chrome loop with a Hi-Vis grip sleeve on a Panel Slate plate, never straight on cream.
+- **Floaters read on stars by shape and one signal:** the orange ring and cream bands up close, the built suit beacon
+  (blinking red) on a chrome whip beyond 20 m. No glow on the ring; emissive is for signals only.
+- **Tone:** nobody goes limp, panics or chokes; floaters wave, spin slowly and deflate with a squeak. No new palette cells.
+
 ### Earth launch and the dome terminal (milestone 4E)
 
 Specs: `Docs/EarthLaunch_Plan.md`, `Docs/DomeTerminal_Plan.md`; brief: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`; concept
@@ -620,7 +637,10 @@ station's main terminal is a retro-future glass dome. **Art calls [Claude, 18 De
   `MI_Palette_Sign` (same master, EmissiveStrength 1.5) so the glow doesn't bloom over the lettering. No other strengths.
   **Hue rule:** at 6x the tonemapper clips Signal Blue and Go Green to the same pale cyan. So a coloured lamp that
   must be told apart by hue from another lit lamp near it also uses `MI_Palette_Sign`. The first case is the seat
-  call lamp (Signal Blue) beside the belt lamp (Go Green). **[art-director, 16 Dec 2026]**
+  call lamp (Signal Blue) beside the belt lamp (Go Green). **[art-director, 16 Dec 2026]** **Since `MI_Palette_Lamp`
+  (below), `MI_Palette_Sign` is only for neutral lit faces (Starlight, like the FASTEN SEAT BELTS sign). A lit face in a
+  reserved colour goes on `MI_Palette_Lamp`, text or not: on `MI_Palette_Sign` the SEAL WARNING face clipped to salmon
+  with white letters in the hold (stage 11). [art-director, 18 Dec 2026]**
 - **Emissive lamps keep their hue (`MI_Palette_Lamp`).** In game, the cabin's auto exposure (about EV100 -4) clips
   both strengths above to white (see `Docs/Gotchas.md`). So `M_Toon_Master` gets a static switch `ExposureCompensate`
   (default off) that multiplies emissive by `EyeAdaptationInverse`, and the instance `MI_Palette_Lamp` turns it on
@@ -630,6 +650,9 @@ station's main terminal is a retro-future glass dome. **Art calls [Claude, 18 De
   goes off to Ink, see "Damage lamps") and pairs
   its hue with a shape; Ink legends on a lit face are never emissive. Pass test: the lit lens's
   centre pixel keeps its swatch's strongest channel and is not white. **[art-director, 16 Dec 2026]**
+  Expect a lit Hazard Red face to clip toward coral up close in the hold, about (255, 118, 107) at 3 m: that passes (R
+  leads G and B by 100 or more). Don't make a dimmer per-colour instance to chase the swatch's own values.
+  **[art-director, 18 Dec 2026, stage 11]**
 - **`GoGreen_Lamp` (palette cell 23, `#1DB07A`): the lit Go Green lens on `MI_Palette_Lamp`.** On that material
   `GoGreen_Glow` reads pale cyan in PIE (122, 220, 209): the tonemapper lifts its red channel about 75 levels, far
   more than it lifts orange or red, and the lens came out paler and bluer than the unlit Go Green legend dot beside it.
@@ -762,6 +785,11 @@ station's main terminal is a retro-future glass dome. **Art calls [Claude, 18 De
     `Docs/Art/EVA_Brief.md` sections 22-23.
 20. **Shore leave art calls (18 Dec 2026, overrule any).** The painted view behind the lounge window; the cabin finish in a
     Googie shell; the blade sign and the LOUNGE CLOSED shutter; the post as a two-faced 60s parking-meter pillar moved to
-    world (-170, -220) to clear the F7 berth's arm pocket; Ink and Starlight flip digits with a red RECALL card; the red
+    world (-140, -140) to clear the F7 berth's arm pocket and the archway sightline (Review 3); Ink and Starlight flip digits with a red RECALL card; the red
     mushroom horn on a Hi-Vis collar; a random flicker for the broken corridor light; the face-in-hole BE GIBBY! board
     (no gopher face); no plants. All in `Docs/Art/Brief_Stage13_Lounge.md`.
+21. **Blowout and rescue art calls (18 Dec 2026, overrule any).** The LIFE RING station moves from the plan's spot (the
+    AFT extinguisher hangs there) to bay 300 starboard, 3 m from the door; the thrown ring is Hi-Vis Yellow, the worn
+    float Shuttle Orange; the bubble is a round ball with a balloon knot; the float deflates in four steps with the suit
+    beacon on a drooping whip; SEAL WARNING blinks 1 Hz on the door, both CYCLE panels and the cockpit REAR DOOR lens;
+    handles are chrome loops with Hi-Vis sleeves on slate plates. All in `Docs/Art/Brief_Stage11_Blowout.md`.

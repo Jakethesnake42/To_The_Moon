@@ -6,6 +6,7 @@
 #include "Passengers/PassengerPoints.h"
 #include "Passengers/PassengerSeat.h"
 #include "Passengers/PaperCup.h"
+#include "Passengers/InFlightEventComponent.h"
 #include "Passengers/ShoreLeaveComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Cargo/CargoCrateType.h"
@@ -20,6 +21,7 @@
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/ShipExteriorVolume.h"
 #include "Preflight/ShipMotionBridge.h"
+#include "ToTheMoonCharacterMovementComponent.h"
 #include "ToTheMoonGameMode.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
@@ -46,7 +48,7 @@ namespace TTMPaxManifestLocal
 			|| A.bAboardAtLiftoff != B.bAboardAtLiftoff || A.bThrownFeeCharged != B.bThrownFeeCharged
 			|| A.Mood != B.Mood || A.MoodBand != B.MoodBand || A.Want != B.Want
 			|| A.ShoreState != B.ShoreState || A.RoundUp != B.RoundUp || A.AttractionType != B.AttractionType || A.bAsleep != B.bAsleep
-			|| A.bFetchedByTug != B.bFetchedByTug;
+			|| A.bFetchedByTug != B.bFetchedByTug || A.bTowedFromSpace != B.bTowedFromSpace;
 	}
 
 	FString PaxCrewName(const APawn* Crew)
@@ -855,6 +857,11 @@ bool UPassengerManifestComponent::IsSeatBeltSignLit(const UObject* WorldContextO
 	{
 		return false;
 	}
+	// Stage 11: the blowout's warning and burst force it on, whatever the switch says
+	if (UInFlightEventComponent::IsSeatBeltSignForced(WorldContextObject))
+	{
+		return true;
+	}
 	// Docs/PassengerRuns_Plan.md, Decision 4 and stage 12: always lit from Boarding to the end of Launch and in Arrival;
 	// between them (Ticket Check, Cruise, In-flight Events) it follows the cockpit switch
 	const EMissionPhase Phase = Director->GetCurrentPhase();
@@ -1146,6 +1153,19 @@ void UPassengerManifestComponent::HandlePassengerAction(APlayerController* User,
 	const FPassengerNetState& State = Passenger->GetNetState();
 	const FString Name = State.DisplayName;
 
+	// Stage 11: both hands on a grab handle (physics-netcode's anchor): no taking a hand, no lifting anyone
+	if (Action == EPassengerHandAction::TakeHand || Action == EPassengerHandAction::PickUp)
+	{
+		const ACharacter* CrewCharacter = Cast<ACharacter>(Crew);
+		const UToTheMoonCharacterMovementComponent* CrewMove = CrewCharacter
+			? Cast<UToTheMoonCharacterMovementComponent>(CrewCharacter->GetCharacterMovement()) : nullptr;
+		if (CrewMove && CrewMove->IsAnchoredToHandle())
+		{
+			ReplyToUser(User, TEXT("You're holding on to a grab handle: let go first."));
+			return;
+		}
+	}
+
 	switch (Action)
 	{
 	case EPassengerHandAction::LetGo:
@@ -1288,6 +1308,22 @@ void UPassengerManifestComponent::FetchByTug(APassengerCharacter* Passenger)
 	Manifest.Entries[Index].bFetchedByTug = true;
 	RebuildEntries();
 	Passenger->RemoveFromPlay();
+	MarkManifestChanged();
+}
+
+void UPassengerManifestComponent::MarkTowedFromSpace(APassengerCharacter* Passenger)
+{
+	if (!HasServerAuthority() || !Passenger)
+	{
+		return;
+	}
+	const int32 Index = Passengers.IndexOfByKey(Passenger);
+	if (!Manifest.Entries.IsValidIndex(Index) || Manifest.Entries[Index].bTowedFromSpace)
+	{
+		return;
+	}
+	Manifest.Entries[Index].bTowedFromSpace = true;
+	RebuildEntries();
 	MarkManifestChanged();
 }
 

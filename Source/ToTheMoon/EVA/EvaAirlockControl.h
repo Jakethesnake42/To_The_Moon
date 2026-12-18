@@ -59,6 +59,10 @@ public:
 
 	EEvaAirlockControlRole GetControlRole() const { return ControlRole; }
 
+	/** Server, stage 11: the blowout's burst tears the wheel out of every hand on it: each holder is told Message and
+	 *  their hold ends unfinished (the seal does not happen). */
+	void ServerTearFromHands(const FText& Message);
+
 protected:
 
 	virtual void OnConstruction(const FTransform& Transform) override;
@@ -139,4 +143,7 @@ private:
 
 	/** Server: the wheel's action locked at OnUseStarted (true = seal), per player (Docs/Gotchas.md lock-the-job rule). */
 	TMap<TWeakObjectPtr<const APlayerController>, bool> LockedWheelSeal;
+
+	/** Server: the wheel's hold time locked at OnUseStarted with the job (stage 11: longer against the draft). */
+	TMap<TWeakObjectPtr<const APlayerController>, float> LockedWheelSeconds;
 };

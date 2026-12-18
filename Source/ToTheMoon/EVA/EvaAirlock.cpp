@@ -13,7 +13,10 @@
 #include "EVA/OutsideStateComponent.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/HoldVolume.h"
+#include "Passengers/InFlightEventComponent.h"
 #include "Passengers/PaperCup.h"
+#include "Passengers/PassengerCharacter.h"
+#include "Physics/PeoplePullComponent.h"
 #include "Physics/CargoCrate.h"
 #include "Physics/HoldCart.h"
 #include "Preflight/HoldDoor.h"
@@ -838,11 +841,35 @@ bool AEvaAirlock::GetCycleRefusal(FText& OutRefusal) const
 			OutRefusal = EvaAirlockNavRefusal(Mode);
 			return true;
 		}
-		// The rear door already open (a popped door): it is no airlock until it is shut
+		// Stage 11: the rear door blown or popped open in flight: CYCLE shuts it (and, with the inner door sealed, fills the
+		// hold: the built cycle in), with the cycle in's own refusals; never while the burst still blows
 		if (OuterDoor && !OuterDoor->IsFullyClosed())
 		{
-			OutRefusal = LOCTEXT("RefuseDoorOpen", "[Ship] The rear door is already open: shut it with the door button first.");
-			return true;
+			if (UInFlightEventComponent::IsBurstRunning(this) || UPeoplePullComponent::IsPullActiveNow(this))
+			{
+				OutRefusal = LOCTEXT("RefuseBurstDoor", "[Ship] The draft holds the door: wait for the burst to pass.");
+				return true;
+			}
+			if (UWorld* World = GetWorld())
+			{
+				for (TActorIterator<ACharacter> It(World); It; ++It)
+				{
+					if (TTMEvaPhysicsBridge::IsLineOutPastHatch(*It))
+					{
+						OutRefusal = LOCTEXT("RefuseCrewOutsideBlown", "[Ship] CREW OUTSIDE: reel them in before you shut the rear door.");
+						return true;
+					}
+				}
+				for (TActorIterator<ACharacter> It(World); It; ++It)
+				{
+					if (EvaAirlockCapsuleTouchesBox(OuterHatchBlocker, *It))
+					{
+						OutRefusal = LOCTEXT("RefuseDoorwayBlown", "[Ship] Someone's in the doorway: in or out, please.");
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 		if (!NetState.bInnerSealed)
 		{
@@ -921,6 +948,12 @@ bool AEvaAirlock::GetWheelRefusal(FText& OutRefusal) const
 		OutRefusal = LOCTEXT("RefuseWheelCycling", "[Ship] The wheel is locked while the airlock cycles.");
 		return true;
 	}
+	// Stage 11: the burst slams the inner door against its frame: nobody turns the wheel either way until it passes
+	if (UInFlightEventComponent::IsBurstRunning(this) || UPeoplePullComponent::IsPullActiveNow(this))
+	{
+		OutRefusal = LOCTEXT("RefuseWheelBurst", "[Ship] The draft holds the door: wait for the burst to pass.");
+		return true;
+	}
 	if (NetState.bInnerSealed)
 	{
 		// Unseal: only with air on both sides
@@ -929,6 +962,12 @@ bool AEvaAirlock::GetWheelRefusal(FText& OutRefusal) const
 			OutRefusal = OuterDoor
 				? LOCTEXT("RefuseNoAirHold", "[Ship] No air in the hold: CYCLE to shut the rear door and fill it first.")
 				: LOCTEXT("RefuseNoAir", "[Ship] No air in the airlock: CYCLE to shut the hatch and fill it first.");
+			return true;
+		}
+		// Stage 11: nor onto a hold whose rear door is open to space
+		if (IsRearDoorOpenInFlight())
+		{
+			OutRefusal = LOCTEXT("RefuseRearDoorOpen", "[Ship] The rear door is open to space: CYCLE to shut it and fill the hold first.");
 			return true;
 		}
 		return false;
@@ -963,6 +1002,32 @@ bool AEvaAirlock::ServerPressCycle(APlayerController* By, FText& OutRefusal, boo
 	{
 		UE_LOG(LogEVA, Log, TEXT("[EVA] CYCLE by %s refused: %s"), *Who, *OutRefusal.ToString());
 		return false;
+	}
+
+	// Stage 11: the rear door blown or popped open in flight: CYCLE shuts it. Inner door sealed: the built cycle in
+	// (the door slides shut and latches, the hold fills). Inner door open: the door shuts and latches; there is no step
+	// (the cabin's air never left the hold for good).
+	if (NetState.Cycle == EEvaAirlockCycle::Pressurised && OuterDoor && !OuterDoor->IsFullyClosed())
+	{
+		if (NetState.bInnerSealed)
+		{
+			NetState.Cycle = EEvaAirlockCycle::Repressurising;
+			NetState.StepStartServerTime = GetServerNow();
+			NetState.StepSeconds = FMath::Max(Tuning.RepressuriseSeconds, 0.1f);
+			UE_LOG(LogEVA, Log, TEXT("[EVA] CYCLE by %s on the open rear door: shutting it, repressurising the hold %.1f s%s."), *Who,
+				NetState.StepSeconds, bSkipTimer ? TEXT(" (skipped)") : TEXT(""));
+		}
+		else
+		{
+			UE_LOG(LogEVA, Log, TEXT("[EVA] CYCLE by %s on the open rear door: shutting and latching it (inner door open: no step)."), *Who);
+		}
+		OuterDoor->AirlockShut(bSkipTimer);
+		CommitState(TEXT("cycle: shut the open rear door"));
+		if (bSkipTimer && IsCycling())
+		{
+			ServerFinishStep();
+		}
+		return true;
 	}
 
 	switch (NetState.Cycle)
@@ -1761,6 +1826,51 @@ void AEvaAirlock::HandleArrivalSetDown(ACharacter* Character)
 // ---------------------------------------------------------------------------------------------------------------------
 // Crew
 
+bool AEvaAirlock::IsRearDoorOpenInFlight() const
+{
+	if (!OuterDoor || OuterDoor->IsFullyClosed())
+	{
+		return false;
+	}
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	return Nav && Nav->GetNavMode() == EShipNavMode::Flight;
+}
+
+float AEvaAirlock::GetInnerSealSecondsNow() const
+{
+	return IsRearDoorOpenInFlight() ? FMath::Max(Tuning.InnerSealSeconds, Tuning.InnerSealAgainstDraftSeconds) : Tuning.InnerSealSeconds;
+}
+
+void AEvaAirlock::CountPeopleOutside(const UObject* WorldContextObject, int32& OutTotal, int32& OutPassengers, int32& OutAdrift)
+{
+	OutTotal = 0;
+	OutPassengers = 0;
+	OutAdrift = 0;
+	UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	if (!World)
+	{
+		return;
+	}
+	for (TActorIterator<ACharacter> It(World); It; ++It)
+	{
+		if (!IsValid(*It))
+		{
+			continue;
+		}
+		const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(*It);
+		const bool bCrew = UEvaSuitComponent::Get(*It) != nullptr;
+		const bool bOut = (Outside && Outside->IsOutside()) || (bCrew && TTMEvaPhysicsBridge::IsOutside(*It));
+		if (!bOut)
+		{
+			continue;
+		}
+		++OutTotal;
+		OutPassengers += Cast<APassengerCharacter>(*It) ? 1 : 0;
+		const bool bAdrift = Outside ? Outside->IsAdrift() : !TTMEvaPhysicsBridge::IsClipped(*It);
+		OutAdrift += bAdrift ? 1 : 0;
+	}
+}
+
 void AEvaAirlock::CountCrewOutside(const UObject* WorldContextObject, int32& OutClipped, int32& OutAdrift)
 {
 	OutClipped = 0;
@@ -1793,6 +1903,36 @@ bool AEvaAirlock::BuildPilotPanelLine(const UObject* WorldContextObject, FString
 	int32 Clipped = 0;
 	int32 Adrift = 0;
 	CountCrewOutside(WorldContextObject, Clipped, Adrift);
+
+	// Stage 11: passengers outside too: "2 outside (1 passenger): Zib, Vandersnoot FLOAT 0:31  |  2 ADRIFT! Fly gently"
+	int32 Total = 0;
+	int32 Passengers = 0;
+	int32 PeopleAdrift = 0;
+	CountPeopleOutside(WorldContextObject, Total, Passengers, PeopleAdrift);
+	if (Passengers > 0)
+	{
+		TArray<FString> Names;
+		if (const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr)
+		{
+			for (TActorIterator<ACharacter> It(World); It; ++It)
+			{
+				const UOutsideStateComponent* Outside = IsValid(*It) ? UOutsideStateComponent::Get(*It) : nullptr;
+				const bool bCrew = UEvaSuitComponent::Get(*It) != nullptr;
+				if (!Outside || !(Outside->IsOutside() || (bCrew && TTMEvaPhysicsBridge::IsOutside(*It))))
+				{
+					continue;
+				}
+				const FString Beacon = Outside->BuildBeaconShortText();
+				Names.Add((bCrew ? TTMSuitColours::ChipToken(It->GetPlayerState()) : FString()) + Outside->GetPersonName()
+					+ (Beacon.IsEmpty() ? FString() : TEXT(" ") + Beacon));
+			}
+		}
+		const FString Who = Names.Num() > 0 ? FString::Printf(TEXT(": %s"), *FString::Join(Names, TEXT(", "))) : FString();
+		OutLine = FString::Printf(TEXT("%d outside (%d passenger%s)%s  |  %s"), Total, Passengers, Passengers == 1 ? TEXT("") : TEXT("s"), *Who,
+			PeopleAdrift > 0 ? *FString::Printf(TEXT("%d ADRIFT! Fly gently"), PeopleAdrift) : TEXT("fly gently"));
+		return true;
+	}
+
 	if (Clipped + Adrift <= 0)
 	{
 		return false;

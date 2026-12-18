@@ -140,6 +140,10 @@ public:
 	 *  removed from play; the entry is marked bFetchedByTug for the payout). UShoreLeaveComponent records the fee. */
 	void FetchByTug(APassengerCharacter* Passenger);
 
+	/** Stage 11: the Gopher Recovery Tug towed them back from space (blown out of the rear door, not rescued): the entry
+	 *  is marked bTowedFromSpace, so the payout refunds the fare. They stay in play (set down in the hold). Server. */
+	void MarkTowedFromSpace(APassengerCharacter* Passenger);
+
 	/** Buckles or unbuckles a seated passenger (the seat's Use). */
 	void SetPassengerBelted(APassengerCharacter* Passenger, bool bBelted, APlayerController* By);
 

@@ -44,9 +44,19 @@ struct FEvaMovementSim
 		uint8& OutRailIndex);
 
 	/** Ship layout pass: the rear door's in-space pawn wall lets this character through while it is suited and the airlock
-	 *  has the door open (the EVA exit), or while it is outside (the way back in). Everyone else stays blocked. Run by the
-	 *  move (owner and server, the move's suit flag) and by the tether component for simulated proxies. Any side. */
-	static void SyncDoorPawnWall(ACharacter* Character, bool bSuited, bool bOutside);
+	 *  has the door open (the EVA exit), or while it is outside (the way back in, suited or not). Stage 11: also while the
+	 *  people pull carries it (bPulled: the burst), and a suited, clipped crew member whenever the rear door is open in
+	 *  flight (blown or popped). Everyone else stays blocked. Run by the move (owner and server, the move's flags) and by
+	 *  the tether component for simulated proxies. Any side. */
+	static void SyncDoorPawnWall(ACharacter* Character, bool bSuited, bool bOutside, bool bClipped = false, bool bPulled = false);
+
+	/** Stage 11, any side: the door funnel (FEvaPhysicsTuning DoorFunnel*). Someone at Centre floating in toward the open
+	 *  rear door has InOutVelocity's sideways part steered onto the door's axis, and the inward part slowed while still
+	 *  off-centre near the frame. Used by the float move (crew, predicted) and the outside passengers (server).
+	 *  bWholeStep: the velocity is worked out afresh each tick (the passengers' leash), so the steering applies in full
+	 *  instead of blending in over DoorFunnelSteerPerSecond. */
+	static void ApplyDoorFunnel(const UObject* WorldContextObject, const FVector& Centre, FVector& InOutVelocity, float DeltaSeconds,
+		bool bWholeStep = false);
 
 	static void EnterFloat(UToTheMoonCharacterMovementComponent& Move, const FVector& NewVelocity, bool bBlockRegrab, const TCHAR* Why);
 	static void EnterRail(UToTheMoonCharacterMovementComponent& Move, uint8 RailIndex, const TCHAR* Why);
@@ -70,11 +80,11 @@ private:
 
 	/** F6c tow (EVA/EvaTow.cpp), floating and held: the velocity turns toward the rescuer's (the hand's grip) and stops
 	 *  closing in nearer than TowMinDistanceCm. Rescuer = this machine's copy. */
-	static void ApplyTowDrag(UToTheMoonCharacterMovementComponent& Move, const ACharacter& Rescuer, FVector& InOutVelocity, float DeltaSeconds);
+	static void ApplyTowDrag(UToTheMoonCharacterMovementComponent& Move, const AActor& Rescuer, FVector& InOutVelocity, float DeltaSeconds);
 
 	/** F6c tow, after the move: back within TowLeashCm of the rescuer (taken in at most TowCatchUpSpeedCmS faster than
 	 *  the rescuer moves), and no speed away from them along the hand-hold. */
-	static void ApplyTowLeash(UToTheMoonCharacterMovementComponent& Move, const ACharacter& Rescuer, float DeltaSeconds);
+	static void ApplyTowLeash(UToTheMoonCharacterMovementComponent& Move, const AActor& Rescuer, float DeltaSeconds);
 
 	/** F6c drift cap (EVA/EvaTow.cpp), unclipped floaters: far from the hull, the speed away from it dies out. */
 	static void ApplyDriftCap(const UToTheMoonCharacterMovementComponent& Move, FVector& InOutVelocity, float DeltaSeconds);

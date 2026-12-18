@@ -9,6 +9,7 @@
 #include "EVA/GrabRail.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Physics/GrabberComponent.h"
+#include "Physics/PeoplePullComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Character.h"
 #include "Engine/World.h"
@@ -213,7 +214,7 @@ bool FEvaMovementSim::GetTetherPathForMove(const UToTheMoonCharacterMovementComp
 	return true;
 }
 
-void FEvaMovementSim::SyncDoorPawnWall(ACharacter* Character, bool bSuited, bool bOutside)
+void FEvaMovementSim::SyncDoorPawnWall(ACharacter* Character, bool bSuited, bool bOutside, bool bClipped, bool bPulled)
 {
 	UPrimitiveComponent* Wall = UEvaWorldSubsystem::GetRearDoorPawnWall(Character);
 	UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
@@ -221,9 +222,16 @@ void FEvaMovementSim::SyncDoorPawnWall(ACharacter* Character, bool bSuited, bool
 	{
 		return;
 	}
-	FVector HatchCentre, HatchNormal;
-	bool bHatchOpen = false;
-	const bool bLetThrough = bSuited && (bOutside || (TTMEvaAccess::GetHatch(Character, HatchCentre, HatchNormal, bHatchOpen) && bHatchOpen));
+	// Outside (suited or, after a blowout, not): the way back in. Stage 11: the people pull's burst carries anyone through;
+	// a suited, clipped spacewalker may go out of a blown door. Else suited, through the door the airlock opened.
+	bool bLetThrough = bOutside || bPulled;
+	if (!bLetThrough && bSuited)
+	{
+		FVector HatchCentre, HatchNormal;
+		bool bHatchOpen = false;
+		bLetThrough = (TTMEvaAccess::GetHatch(Character, HatchCentre, HatchNormal, bHatchOpen) && bHatchOpen)
+			|| (bClipped && TTMEvaAccess::IsRearDoorOpenInFlight(Character));
+	}
 	const bool bIgnoring = Capsule->GetMoveIgnoreComponents().Contains(Wall);
 	if (bLetThrough != bIgnoring)
 	{
@@ -245,7 +253,7 @@ bool FEvaMovementSim::FindRailInReach(const UToTheMoonCharacterMovementComponent
 	FVector HatchCentre, HatchNormal;
 	bool bHatchOpen = false;
 	const bool bHasHatch = TTMEvaAccess::GetHatch(&Move, HatchCentre, HatchNormal, bHatchOpen);
-	if (bOnlyOutsideHatch && (!bHasHatch || !bHatchOpen))
+	if (bOnlyOutsideHatch && (!bHasHatch || !(bHatchOpen || TTMEvaAccess::IsRearDoorOpenInFlight(&Move))))
 	{
 		return false;
 	}
@@ -313,8 +321,10 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 	}
 	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
 
-	// The rear door's pawn wall: open to this suited spacewalker while the airlock has the door open (the move's suit flag)
-	SyncDoorPawnWall(Owner, (Move.EvaMoveFlags & TTMEvaMoveFlag::Suited) != 0, Move.IsOutside());
+	// The rear door's pawn wall: open to this suited spacewalker while the airlock has the door open (the move's suit flag);
+	// stage 11: to a clipped one at a blown door, and to anyone the people pull carries (the move's flags)
+	SyncDoorPawnWall(Owner, (Move.EvaMoveFlags & TTMEvaMoveFlag::Suited) != 0, Move.IsOutside(),
+		(Move.EvaMoveFlags & TTMEvaMoveFlag::Clipped) != 0, (Move.PeopleMoveFlags & TTMPeopleMoveFlag::Pull) != 0);
 
 	// Clocks, by move time (the same on both machines)
 	const float MaxPuffs = static_cast<float>(Move.GetMaxPuffs());
@@ -340,7 +350,8 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 	if (Mode == ETTMEvaMoveMode::None)
 	{
 		const bool bWalkingOrFalling = Move.MovementMode == MOVE_Walking || Move.MovementMode == MOVE_NavWalking || Move.MovementMode == MOVE_Falling;
-		if (!bWalkingOrFalling || !bHasHatch || !bHatchOpen)
+		// Stage 11: a blown or popped rear door in flight is as open as the cycled hatch (the pawn wall decides who passes)
+		if (!bWalkingOrFalling || !bHasHatch || !(bHatchOpen || TTMEvaAccess::IsRearDoorOpenInFlight(&Move)))
 		{
 			return;
 		}
@@ -350,7 +361,17 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 		const float Lateral = (FromHatch - HatchNormal * Depth).Size();
 		if (Depth > T.HatchExitDepthCm && Lateral <= T.HatchCrossRadiusCm)
 		{
-			EnterFloat(Move, Move.Velocity, false, TEXT("out through the hatch"));
+			// Stage 11: carried out by the people pull: away from the door at the ejection drift (the same on both machines:
+			// the move's flag, the player id and the burst's serial), not at the pull's 7 m/s
+			const UPeoplePullComponent* Pull = (Move.PeopleMoveFlags & TTMPeopleMoveFlag::Pull) != 0 ? UPeoplePullComponent::Get(&Move) : nullptr;
+			if (Pull)
+			{
+				EnterFloat(Move, Pull->ComputeEjectDrift(UPeoplePullComponent::GetPersonSeed(Owner), Centre), false, TEXT("blown out of the rear door"));
+			}
+			else
+			{
+				EnterFloat(Move, Move.Velocity, false, TEXT("out through the hatch"));
+			}
 			Mode = ETTMEvaMoveMode::Float;
 		}
 		else
@@ -403,8 +424,9 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 		return;
 	}
 
-	// Floating. F6c: held by a rescuer, the own puffs are weak (TowedPuffScale; 0 = blocked) and rails are theirs to catch
-	const bool bTowed = Move.IsEvaTowed();
+	// Floating. F6c: held by a rescuer (stage 11: or on the life ring), the own puffs are weak (TowedPuffScale; 0 = blocked)
+	// and rails are theirs to catch
+	const bool bTowed = Move.IsEvaTowed() || Move.GetLifeRingHold() != nullptr;
 	const float PuffScale = bTowed ? T.TowedPuffScale : 1.0f;
 	if (bJumpPress && PuffScale > 0.0f)
 	{
@@ -661,6 +683,43 @@ void FEvaMovementSim::PhysRail(UToTheMoonCharacterMovementComponent& Move, float
 	}
 }
 
+void FEvaMovementSim::ApplyDoorFunnel(const UObject* WorldContextObject, const FVector& Centre, FVector& InOutVelocity, float DeltaSeconds,
+	bool bWholeStep)
+{
+	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
+	if (T.DoorFunnelRadiusCm <= 0.0f || DeltaSeconds <= 0.0f)
+	{
+		return;
+	}
+	FVector Hatch, Out;
+	bool bHatchOpen = false;
+	if (!TTMEvaAccess::GetHatch(WorldContextObject, Hatch, Out, bHatchOpen) || !(bHatchOpen || TTMEvaAccess::IsRearDoorOpenInFlight(WorldContextObject)))
+	{
+		return;
+	}
+	Out = Out.GetSafeNormal();
+	const FVector FromHatch = Centre - Hatch;
+	const float Depth = static_cast<float>(FVector::DotProduct(FromHatch, Out));
+	const FVector Lateral = FromHatch - Out * Depth;
+	const float LateralCm = static_cast<float>(Lateral.Size());
+	const float Inward = -static_cast<float>(FVector::DotProduct(InOutVelocity, Out));
+	if (Depth < -20.0f || Depth > T.DoorFunnelDepthCm || LateralCm > T.DoorFunnelRadiusCm || Inward < T.DoorFunnelMinInwardCmS)
+	{
+		return;
+	}
+	// Sideways: the drift that reaches the axis by the time they reach the plane, blended in
+	const float SecondsToPlane = FMath::Max(Depth, 0.0f) / Inward + 0.2f;
+	const FVector LateralVelocity = InOutVelocity - Out * FVector::DotProduct(InOutVelocity, Out);
+	const FVector WantedLateral = (-Lateral / SecondsToPlane).GetClampedToMaxSize(T.DoorFunnelMaxLateralCmS);
+	const float Blend = bWholeStep ? 1.0f : 1.0f - FMath::Exp(-T.DoorFunnelSteerPerSecond * DeltaSeconds);
+	InOutVelocity += (WantedLateral - LateralVelocity) * Blend;
+	// Close to the frame and still off-centre: come in slowly until centred
+	if (Depth < T.DoorFunnelSlowDepthCm && LateralCm > T.DoorFunnelPassRadiusCm && Inward > T.DoorFunnelSlowInwardCmS)
+	{
+		InOutVelocity += Out * (Inward - T.DoorFunnelSlowInwardCmS);
+	}
+}
+
 void FEvaMovementSim::PhysFloat(UToTheMoonCharacterMovementComponent& Move, float DeltaSeconds)
 {
 	using namespace TTMEvaMoveLocal;
@@ -699,8 +758,13 @@ void FEvaMovementSim::PhysFloat(UToTheMoonCharacterMovementComponent& Move, floa
 			}
 		}
 	}
-	// F6c: held by a rescuer (this machine's copy of them): the hand turns the drift toward theirs
-	const ACharacter* Rescuer = Move.GetEvaTowRescuer();
+	// F6c: held by a rescuer (this machine's copy of them): the hand turns the drift toward theirs. Stage 11: the life ring
+	// holds the same way (this machine's copy of the ring)
+	const AActor* Rescuer = Move.GetEvaTowRescuer();
+	if (!Rescuer)
+	{
+		Rescuer = Move.GetLifeRingHold();
+	}
 	if (Rescuer)
 	{
 		ApplyTowDrag(Move, *Rescuer, Velocity, DeltaSeconds);
@@ -709,6 +773,11 @@ void FEvaMovementSim::PhysFloat(UToTheMoonCharacterMovementComponent& Move, floa
 	{
 		// Adrift (no line): far from the hull the drift away from it dies out (the tug's range rule comes first)
 		ApplyDriftCap(Move, Velocity, DeltaSeconds);
+	}
+	// Stage 11: floating back in at the open rear door, centred onto its axis (the self-reel has its own aim)
+	if ((Move.EvaMoveFlags & TTMEvaMoveFlag::Reel) == 0)
+	{
+		ApplyDoorFunnel(&Move, Centre, Velocity, DeltaSeconds);
 	}
 	if (T.FloatDampingPerSecond > 0.0f)
 	{

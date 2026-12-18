@@ -671,6 +671,41 @@ struct FPassengerRunTuning
 	/** Asleep on a bench: "Zzz..." every this many seconds. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "1", Units = "Seconds"))
 	float SnoreSeconds = 4.0f;
+
+	// ---- Stage 11: the rear door blowout (Docs/PassengerExtras_Plan.md section 4; CSV "Event" and "Mood" rows) ----
+	// The roll itself is UMissionTemplate::BlowoutChance (CSV Event.BlowoutChance).
+
+	/** The warning starts this far into In-flight Events when the checks pass (CSV Event.BlowoutWarningStartSeconds). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Blowout", meta = (ClampMin = "0", Units = "Seconds"))
+	float BlowoutWarningStartSeconds = 10.0f;
+
+	/** A failed check is tried again this often (plan: every 2 s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Blowout", meta = (ClampMin = "0.5", Units = "Seconds"))
+	float BlowoutRetrySeconds = 2.0f;
+
+	/** No warning started by this far into In-flight Events: the blowout is skipped this run (CSV Event.BlowoutLastTrySeconds). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Blowout", meta = (ClampMin = "0", Units = "Seconds"))
+	float BlowoutLastTrySeconds = 25.0f;
+
+	/** The hiss and the SEAL WARNING lamps before the burst (CSV Event.BlowoutWarningSeconds). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Blowout", meta = (ClampMin = "0.5", Units = "Seconds"))
+	float BlowoutWarningSeconds = 3.0f;
+
+	/** People are only ejected while the burst lasts (CSV Event.BlowoutBurstSeconds); the pre-flight door pop uses it too. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Blowout", meta = (ClampMin = "0.5", Units = "Seconds"))
+	float BlowoutBurstSeconds = 3.0f;
+
+	/** Ejected out of the rear door (CSV Mood.Delta.Ejected). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Blowout")
+	float MoodEjected = -30.0f;
+
+	/** Rescued without the tug (CSV Mood.Delta.Rescued). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Blowout")
+	float MoodRescued = 15.0f;
+
+	/** Every passenger aboard who saw someone go out (once per burst; CSV Mood.Delta.WitnessEjection). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Blowout")
+	float MoodWitnessEjection = -5.0f;
 };
 
 /** One passenger's replicated state (on the passenger pawn). Every machine shows the body from it. */
@@ -866,6 +901,11 @@ struct FPassengerManifestEntry
 	/** Stage 13: still ashore at departure, fetched by the Gopher Recovery Tug (fee charged, fare refunded, Furious). */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bFetchedByTug = false;
+
+	/** Stage 11: ejected in flight and brought back to the hold by the Gopher Recovery Tug (tow fee charged, fare refunded,
+	 *  Furious). Still aboard. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bTowedFromSpace = false;
 
 	bool IsSeated() const { return Status == EPassengerStatus::Seated || Status == EPassengerStatus::Belted; }
 	bool IsOwnSeat() const { return IsSeated() && SeatId == AssignedSeat; }

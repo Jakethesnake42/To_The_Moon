@@ -10,12 +10,14 @@
 #include "Passengers/ShoreLeaveComponent.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/OutsideStateComponent.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "Physics/GrabberComponent.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/PassengerPhysics.h"
+#include "Physics/PeoplePullComponent.h"
 #include "Preflight/ShipMotionBridge.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -158,6 +160,9 @@ APassengerCharacter::APassengerCharacter(const FObjectInitializer& ObjectInitial
 	AIControllerClass = APassengerAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	bUseControllerRotationYaw = false;
+
+	// Stage 11: the outside state (adrift after a blowout, the float ring, the tug); replicated
+	CreateDefaultSubobject<UOutsideStateComponent>(TEXT("OutsideState"));
 
 	GetCapsuleComponent()->InitCapsuleSize(34.0f, 88.0f);
 	// Grab and Use traces (Visibility) find passengers: Grab takes their hand, Use on a seated one buckles their seat
@@ -394,6 +399,15 @@ bool APassengerCharacter::IsOnTheFloor() const
 void APassengerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+
+	// Stage 11: outside (or the tug coming) the HUD's float pill is the one label: hide the rest, show them again inside
+	const UOutsideStateComponent* OutsideState = UOutsideStateComponent::Get(this);
+	const bool bOutsideNow = OutsideState && (OutsideState->IsOutside() || OutsideState->IsTugCalled());
+	if (bOutsideNow != bLabelsHiddenOutside)
+	{
+		bLabelsHiddenOutside = bOutsideNow;
+		UpdateMoodDisplay();
+	}
 
 	// The labels turn to this machine's camera (cosmetic, local)
 	const APlayerController* LocalPC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
@@ -651,11 +665,11 @@ void APassengerCharacter::UpdateMoodDisplay()
 	}
 	if (MoodIcon)
 	{
-		MoodIcon->SetVisibility(bShow && FaceMaterial != nullptr);
+		MoodIcon->SetVisibility(bShow && !bLabelsHiddenOutside && FaceMaterial != nullptr);
 	}
 	if (WantIcon)
 	{
-		WantIcon->SetVisibility(bShow && WantMaterial != nullptr);
+		WantIcon->SetVisibility(bShow && !bLabelsHiddenOutside && WantMaterial != nullptr);
 	}
 
 	if (MoodText)
@@ -686,7 +700,7 @@ void APassengerCharacter::UpdateMoodDisplay()
 		{
 			MoodText->SetTextRenderColor(TextColor);
 		}
-		MoodText->SetVisibility(bShow && !Text.IsEmpty());
+		MoodText->SetVisibility(bShow && !bLabelsHiddenOutside && !Text.IsEmpty());
 	}
 
 	if (SpeechText && !bShow)
@@ -782,8 +796,10 @@ void APassengerCharacter::UpdateLabel()
 		return;
 	}
 
-	DebugLabel->SetVisibility(bShowDebugLabel && !NetState.bRemoved);
-	if (!bShowDebugLabel || NetState.PassengerId.IsNone())
+	// Stage 11 (art Review 3 item 4): one label per person outside: the HUD's float pill, not the seat and belt tag
+	const bool bOutside = bLabelsHiddenOutside;
+	DebugLabel->SetVisibility(bShowDebugLabel && !NetState.bRemoved && !bOutside);
+	if (!bShowDebugLabel || NetState.PassengerId.IsNone() || bOutside)
 	{
 		return;
 	}
@@ -1420,6 +1436,14 @@ bool APassengerCharacter::IsInsideShip() const
 void APassengerCharacter::Think()
 {
 	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+
+	// Stage 11: outside the ship the people pull's drift and the outside state run them; no walking, no goals
+	const UToTheMoonCharacterMovementComponent* OwnMove = Cast<UToTheMoonCharacterMovementComponent>(GetCharacterMovement());
+	if (IsOutsideShip() || (OwnMove && OwnMove->IsNpcOutsideDrift()))
+	{
+		return;
+	}
+	bOutsideEjectedThisTrip = false;
 
 	// Stage 13: the replicated shore state follows where they are
 	RefreshShoreState();
@@ -2322,6 +2346,11 @@ void APassengerCharacter::LeaveCockpit()
 void APassengerCharacter::TickMood(double Now, float DeltaSeconds, bool bSignLit, bool bInFlight, bool bCruise)
 {
 	if (!HasAuthority() || NetState.bRemoved || NetState.Status == EPassengerStatus::LeftBehind)
+	{
+		return;
+	}
+	// Stage 11: outside the ship the sign rules and wants wait (the ejection already cost them)
+	if (IsOutsideShip())
 	{
 		return;
 	}
@@ -3593,6 +3622,101 @@ void APassengerCharacter::ShoreFetchedByTug()
 	AddMood(-Mood, TEXT("left at the depot, fetched by the tug"));
 	Say(TEXT("You LEFT me there?!"), EPassengerSpeechTone::Grumble);
 	UE_LOG(LogPassengers, Log, TEXT("%s is fetched by the Gopher Recovery Tug (Furious)."), *NetState.DisplayName);
+}
+
+bool APassengerCharacter::IsOutsideShip() const
+{
+	if (HasAuthority())
+	{
+		const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+		if (Pull && Pull->IsPassengerOutside(this))
+		{
+			return true;
+		}
+	}
+	const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(this);
+	return Outside && Outside->IsOutside();
+}
+
+void APassengerCharacter::OutsidePrepareEject()
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	if (APassengerAIController* AI = GetPassengerController())
+	{
+		AI->StopWalking();
+	}
+	LeaveCockpit();
+	DetachFromSeatOrCarrier();
+	NetState.LedBy = nullptr;
+	NetState.CarriedBy = nullptr;
+	NetState.Reaction = EPassengerReaction::None;
+	NetState.bComplaining = false;
+	NetState.bAsleep = false;
+	LostGripSince = -1.0;
+	bWantsWrongSeat = false;
+	RefreshBody();
+	EnsureCanMove();
+	Goal = EPassengerGoal::StandStill;
+	ProgressAnchorTime = -1.0;
+	CommitNetState();
+}
+
+void APassengerCharacter::OutsideEjected()
+{
+	if (!HasAuthority() || NetState.bRemoved || bOutsideEjectedThisTrip)
+	{
+		return;
+	}
+	bOutsideEjectedThisTrip = true;
+	OutsidePrepareEject();
+	AddMood(Tuning.MoodEjected, TEXT("blown out of the rear door"));
+	Say(TEXT("Wheee- wait, WHAT?!"), EPassengerSpeechTone::Grumble);
+	UE_LOG(LogPassengers, Log, TEXT("%s is outside the ship (mood %.0f)."), *NetState.DisplayName, Mood);
+}
+
+void APassengerCharacter::OutsideWitnessedEjection()
+{
+	if (!HasAuthority() || NetState.bRemoved || IsOutsideShip())
+	{
+		return;
+	}
+	AddMood(Tuning.MoodWitnessEjection, TEXT("saw someone go out of the rear door"));
+}
+
+void APassengerCharacter::OutsideRescued()
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	bOutsideEjectedThisTrip = false;
+	AddMood(Tuning.MoodRescued, TEXT("pulled back in by the crew"));
+	Say(TEXT("My hero! Also, I want a refund."), EPassengerSpeechTone::Happy);
+	// Dazed: they stand where they were set down (in flight nobody walks off by themselves; the crew leads them back).
+	// Not a knock-down: that would cost them mood and a tumble for being saved. A reaction already running resumes them.
+	if (NetState.Reaction == EPassengerReaction::None)
+	{
+		ResumeOwnGoal(false);
+	}
+	UE_LOG(LogPassengers, Log, TEXT("%s is back aboard, rescued by the crew (mood %.0f)."), *NetState.DisplayName, Mood);
+}
+
+void APassengerCharacter::OutsideTowedBack(const FVector& Location, float FacingYaw)
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	bOutsideEjectedThisTrip = false;
+	PutDownAt(Location, FacingYaw);
+	// Towed home: Furious (the fare is refunded; the results say so)
+	AddMood(-Mood, TEXT("towed back by the tug"));
+	Say(TEXT("Towed. Like LUGGAGE."), EPassengerSpeechTone::Grumble);
+	ResumeOwnGoal(false);
+	UE_LOG(LogPassengers, Log, TEXT("%s is towed back aboard by the Gopher Recovery Tug (Furious)."), *NetState.DisplayName);
 }
 
 void APassengerCharacter::OnStruckByCargo(AActor* Cargo, const FVector& CargoVelocity)
