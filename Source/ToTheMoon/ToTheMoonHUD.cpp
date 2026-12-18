@@ -30,6 +30,7 @@
 #include "EngineUtils.h"
 #include "Repair/ShipRepairComponent.h"
 #include "EVA/EvaAirlock.h"
+#include "EVA/EvaJobComponent.h"
 #include "EVA/EvaSuitComponent.h"
 
 namespace TTMMissionHUDHelpers
@@ -559,9 +560,23 @@ void AToTheMoonHUD::DrawHUD()
 		bool bWristDanger = false;
 		if (!bSeatedPilot && UEvaSuitComponent::BuildWristStrip(GetOwningPawn(), WristLine, bWristDanger))
 		{
+			// Keys parsed: F6b's "[RMB] let go" is a key cap (the strip's own text has no brackets)
 			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { WristLine },
 				{ bWristDanger ? TTMHudDrawLocal::HudHazardRed() : TTMHudDrawLocal::HudStarlight() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.80f,
-				-1.0f, false, false);
+				-1.0f, false, true);
+		}
+
+		// F6b: the floating tool marker over the job the held tool fits, within 1.5 m ("MALLET 2/5")
+		FVector MarkerWorld;
+		FText MarkerLabel;
+		if (!bSeatedPilot && UEvaJobComponent::GetLocalToolMarker(PlayerOwner, MarkerWorld, MarkerLabel))
+		{
+			const FVector MarkerScreen = Project(MarkerWorld, false);
+			if (MarkerScreen.Z > 0.0f)
+			{
+				TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { MarkerLabel.ToString() },
+					{ TTMHudDrawLocal::HudHiVis() }, MarkerScreen.X, MarkerScreen.Y, -1.0f, false, false);
+			}
 		}
 		DebugLinesTop = FMath::Max(DebugLinesTop, StackBottom + 8.0f);
 	}
@@ -1172,6 +1187,13 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 		if (!RepairHint.IsEmpty())
 		{
 			OutLines.Add(RepairHint);
+		}
+
+		// F6b: the outside jobs still open (a dent to bang out, a plate to rivet, junk on the windshield...)
+		const FString OutsideHint = UEvaJobComponent::BuildNextStepHint(PC);
+		if (!OutsideHint.IsEmpty())
+		{
+			OutLines.Add(OutsideHint);
 		}
 
 		// Ship layout L2: the hold is the airlock; while it is cycled out, the people inside should know why it is cold

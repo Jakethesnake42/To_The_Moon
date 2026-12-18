@@ -28,6 +28,12 @@ bool TTMEvaPhysicsBridge::IsOutside(const ACharacter* Character)
 	return Character && UEvaTetherComponent::IsOutside(Character);
 }
 
+bool TTMEvaPhysicsBridge::IsOnRail(const ACharacter* Character)
+{
+	const UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeLocal::EvaBridgeMove(Character);
+	return Move && Move->IsOnRail();
+}
+
 bool TTMEvaPhysicsBridge::IsClipped(const ACharacter* Character)
 {
 	const UEvaTetherComponent* Tether = TTMEvaBridgeLocal::EvaBridgeTether(Character);

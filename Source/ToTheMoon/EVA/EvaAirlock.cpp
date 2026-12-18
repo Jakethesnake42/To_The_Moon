@@ -2,6 +2,7 @@
 
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaHullPlateRack.h"
+#include "EVA/EvaJobTypes.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaSuitLocker.h"
@@ -1603,6 +1604,12 @@ void AEvaAirlock::ServerCheckHatchOverboard()
 
 		// F5 B4: an item in a player's hands is never lost, carried out or not; it is checked again once let go
 		if (Crate->IsHeld())
+		{
+			continue;
+		}
+		// F6b: an outside tool on its lanyard, or a hull plate seated on a job, belongs outside (Docs/EVA_Plan.md F6b); a
+		// let-go plate drifting away is left to drift (~3 s, physics-netcode loses it at the end) instead of vanishing here
+		if (Tool && (TTMEvaJobs::IsKeptOutside(Tool) || TTMEvaPhysicsBridge::IsToolDriftingAway(Tool)))
 		{
 			continue;
 		}

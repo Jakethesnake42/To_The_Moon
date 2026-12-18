@@ -16,6 +16,18 @@ After import the meshes come out exactly as the brief draws them. Placement (REA
 """
 
 EVA = {}                                    # preview data shared by eva_previews / eva_renders
+
+
+def slot_mat(name):
+    """F6d (EVA_Brief section 22): a named material slot for the per-player colours. The Blender material name is the
+    Unreal slot name (the code sets the instance by slot name). It renders as the palette (the faces' swatch UVs show
+    the default orange suit in the previews); import_to_unreal.py gives it MI_Suit_ShuttleOrange / MI_SuitTrim_*."""
+    m = MAT.copy()
+    m.name = name
+    return m
+
+
+MAT_PC, MAT_PT, MAT_TP = slot_mat('PlayerColour'), slot_mat('PlayerTrim'), slot_mat('TetherPair')
 EVA_GLASS = {}                              # asset name -> list of (first face, last face) glint ranges (vertex alpha 1)
 EVA_RADIUS = []                             # grabbable props: bounding radius printed for the README
 
@@ -561,7 +573,7 @@ def _eva_rack_and_plate():
 HELMET_EGG = (0.21, 0.20, 0.23)          # half extents: 42 D x 40 W x 46 H
 
 
-def build_helmet(a, F, glints=True):
+def build_helmet(a, F, glints=True, player=False):
     gx, gy, gz = HELMET_EGG
     a.add(bm_sphere(1.0, 24, 12), None, mat=F @ Matrix.Diagonal((gx, gy, gz, 1.0)), mat_index=1, sil='helmet')
     if glints:                           # two curved strips, upper left as seen from the front (-Y)
@@ -584,20 +596,34 @@ def build_helmet(a, F, glints=True):
         a.add(bm_cyl(0.07, 0.03, 16), 'HullCream', mat=F @ T(0, sy * (gy + 0.01), 0) @ R(90, 0, 0), sil='helmet')
         a.add(lathe_wind([(0.072, -0.016), (0.072, 0.016)], 16), 'ChromeTrim', mat=F @ T(0, sy * (gy + 0.01), 0) @ R(90, 0, 0))
         a.add(bm_cyl(0.006, 0.08, 6), 'ChromeTrim', mat=F @ T(0, sy * (gy + 0.01), 0.10), sil='helmet')
-    crest = []
-    for k in range(11):                  # front-top to back-top over the crown, 3 wide, 1.5 proud
-        t_ = math.radians(-60 + 12 * k)
-        p = Vector((gx * math.sin(t_), 0, gz * math.cos(t_)))
-        nrm = Vector((math.sin(t_) / gx, 0, math.cos(t_) / gz)).normalized()
-        crest.append([p + Vector((0, -0.015, 0)), p + Vector((0, -0.015, 0)) + nrm * 0.015,
-                      p + Vector((0, 0.015, 0)) + nrm * 0.015, p + Vector((0, 0.015, 0))])
-    a.add(orient(bm_tris(qstrip([[r[i] for r in crest] for i in range(4)])), lambda c: Vector(c)), 'CabinTeal', mat=F)
+    # the crest: F6a 3 wide in Cabin Teal (the locker's suit); F6d (player=True, SM_Suit_Helmet) 5 wide, 1.5 proud, the
+    # middle 3 on slot PlayerColour and a 1 cm edge each side on slot PlayerTrim (EVA_Brief section 22)
+    hw = 0.025 if player else 0.015
+    bands = ((-hw, -0.015, 3), (-0.015, 0.015, 2), (0.015, hw, 3)) if player else ((-hw, hw, 0),)
+    for y0, y1, mi in bands:
+        crest = []
+        for k in range(11):              # front-top to back-top over the crown
+            t_ = math.radians(-60 + 12 * k)
+            p = Vector((gx * math.sin(t_), 0, gz * math.cos(t_)))
+            nrm = Vector((math.sin(t_) / gx, 0, math.cos(t_) / gz)).normalized()
+            q0, q1 = p + Vector((0, y0, 0)), p + Vector((0, y1, 0))
+            row = []
+            if y0 == -hw:
+                row.append(q0)
+            row += [q0 + nrm * 0.015, q1 + nrm * 0.015]
+            if y1 == hw:
+                row.append(q1)
+            crest.append(row)
+        sw = ('ShuttleOrange' if mi == 2 else 'CabinTeal') if player else 'CabinTeal'
+        a.add(orient(bm_tris(qstrip([[r[i] for r in crest] for i in range(len(crest[0]))])), lambda c: Vector(c)), sw,
+              mat=F, mat_index=mi)
 
 
-def build_backpack(a, F):
+def build_backpack(a, F, player=False):
     a.add(bm_box(0.08, 0.38, 0.52, 0.012, 1), 'PanelSlate', mat=F @ T(-0.04, 0, 0), sil='pack')
-    for sy in (-1, 1):
-        a.add(bm_box(0.06, 0.004, 0.48), 'CabinTeal', mat=F @ T(-0.04, sy * 0.1915, 0))
+    for sy in (-1, 1):                   # the player stripe (F6d: slot PlayerColour on SM_Suit_Backpack)
+        a.add(bm_box(0.06, 0.004, 0.48), 'ShuttleOrange' if player else 'CabinTeal', mat=F @ T(-0.04, sy * 0.1915, 0),
+              mat_index=1 if player else 0)
         a.add(bm_capsule(0.09, 0.48, 16), 'HullCream', mat=F @ T(-0.17, sy * 0.10, 0), sil='pack')
         a.add(lathe_wind([(0.0925, -0.02), (0.0925, 0.02)], 16), 'ShuttleOrange', mat=F @ T(-0.17, sy * 0.10, 0))
     a.add(bm_box(0.08, 0.20, 0.10, 0.01, 1), 'PanelSlate', mat=F @ T(-0.13, 0, -0.30), sil='pack')
@@ -614,13 +640,16 @@ def build_backpack(a, F):
 
 
 def _eva_suit_parts():
-    he = Tool('SM_Suit_Helmet', 'Bubble helmet: egg 40 W x 46 H x 42 D (24 x 12) on MATERIAL SLOT 1 (M_Windshield_Glass: body vertex alpha 0, two curved glint strips upper left at vertex alpha 1), Hull Cream neck ring r 21 x 6 at the base, Hull Cream radio ear discs r 7 x 3 with chrome rims and antenna stubs, Cabin Teal crest ridge 3 wide over the top (the player-stripe placeholder). Pivot = the egg centre (attach at the mannequin\'s HelmetSocket on `head`), +X forward, +Z up. Sockets Number_L, Number_R (ear disc faces, +X out: SM_Suit_EarNumber_1 / _2). No collision; owner-no-see.', nocol=True)
-    he.mats = [MAT, MAT_GLASS]
-    build_helmet(he, Matrix.Identity(4))
+    he = Tool('SM_Suit_Helmet', 'Bubble helmet: egg 40 W x 46 H x 42 D (24 x 12) on MATERIAL SLOT 1 (M_Windshield_Glass: body vertex alpha 0, two curved glint strips upper left at vertex alpha 1), Hull Cream neck ring r 21 x 6 at the base, Hull Cream radio ear discs r 7 x 3 with chrome rims and antenna stubs; the crest ridge over the top (F6d rebuild, EVA_Brief section 22) 5 wide x 1.5 proud: the middle 3 on MATERIAL SLOT PlayerColour (slot 2), a 1 cm edge each side on SLOT PlayerTrim (slot 3). Pivot = the egg centre (attach at the mannequin\'s HelmetSocket on `head`), +X forward, +Z up. Sockets Number_L, Number_R (ear disc faces, +X out: SM_Suit_EarNumber_1 / _2). No collision; owner-no-see.', nocol=True)
+    he.mats = [MAT, MAT_GLASS, MAT_PC, MAT_PT]
+    he.also = ('F6d',)
+    build_helmet(he, Matrix.Identity(4), player=True)
     for nm, sy in (('Number_L', 1), ('Number_R', -1)):
         he.socket(nm, mat=m_on((0, sy * (HELMET_EGG[1] + 0.0255), 0), (0, sy, 0), (0, 0, 1)))
-    bp = Tool('SM_Suit_Backpack', 'Twin-tank backpack: slate back frame 38 W x 52 H x 8 with Cabin Teal side edges (player stripe), two Hull Cream tanks r 9 x 48 with domed ends and Shuttle Orange bands, slate jet block 20 x 8 x 10 with four chrome nozzles pointing back and down, Hi-Vis rescue handle (bar r 2 x 22 on posts 5 proud) across the top, slate strap with a cream number disc r 8.5 across the tanks (the number sits there, not on the frame between the tank tops: the tanks leave a 2 cm gap), slate beacon saddle on the tank tops. Pivot = the frame\'s front face centre (attach at BackpackSocket on spine_05, on the back), +X forward, +Z up. Sockets TetherPoint (between the tanks at the top, +X backward), Beacon, Puff (jet block, +X backward), Grab (rescue handle), Number (the strap disc, +X backward: SM_Suit_Number_1 / _2). No collision; owner-no-see.', nocol=True)
-    build_backpack(bp, Matrix.Identity(4))
+    bp = Tool('SM_Suit_Backpack', 'Twin-tank backpack: slate back frame 38 W x 52 H x 8 with Cabin Teal side edges (player stripe), two Hull Cream tanks r 9 x 48 with domed ends and Shuttle Orange bands, slate jet block 20 x 8 x 10 with four chrome nozzles pointing back and down, Hi-Vis rescue handle (bar r 2 x 22 on posts 5 proud) across the top, slate strap with a cream number disc r 8.5 across the tanks (the number sits there, not on the frame between the tank tops: the tanks leave a 2 cm gap), slate beacon saddle on the tank tops. F6d: the frame\'s side edges (the player stripe) on MATERIAL SLOT PlayerColour (slot 1). Pivot = the frame\'s front face centre (attach at BackpackSocket on spine_05, on the back), +X forward, +Z up. Sockets TetherPoint (between the tanks at the top, +X backward), Beacon, Puff (jet block, +X backward), Grab (rescue handle), Number (the strap disc, +X backward: SM_Suit_Number_1 / _2). No collision; owner-no-see.', nocol=True)
+    bp.mats = [MAT, MAT_PC]
+    bp.also = ('F6d',)
+    build_backpack(bp, Matrix.Identity(4), player=True)
     bp.socket('TetherPoint', mat=m_on((-0.17, 0, 0.17), (-1, 0, 0), (0, 0, 1)))
     bp.socket('Beacon', (-0.17, 0, 0.25))
     bp.socket('Puff', mat=m_on((-0.17, 0, -0.30), (-1, 0, 0), (0, 0, 1)))
@@ -630,10 +659,13 @@ def _eva_suit_parts():
         bc = Asset(f'SM_Suit_Beacon_{st}', f'Suit beacon, {"lit: Hazard Red glow on MI_Palette_Lamp (1 Hz 0.7 / 0.3 while adrift)" if st == "On" else "off: Ink (a dead bulb)"}: triangular prism lens side 7, 5 deep, pointing up, on a slate base. Pivot at the backpack socket Beacon, +X forward, +Z up. No collision.', nocol=True)
         bc.add(bm_box(0.06, 0.08, 0.012), 'PanelSlate', (0, 0, 0.006))
         bc.add(bm_profile_y([(-0.035, 0.012), (0.035, 0.012), (0.0, 0.0726)], -0.025, 0.025), sw, mat=R(0, 0, 90))
-    cb = Asset('SM_Suit_ChestBox', 'Chest control box: Hull Cream box 24 W x 16 H x 9 D, bevel 2, tilted 20 deg so its top faces the wearer, Cabin Teal edge band (player stripe), two big chrome knobs r 2.5 on the front, the lamp seat on top. Pivot = the back face centre (attach at ChestSocket on spine_05, front), +X forward, +Z up. Socket Lamp (top centre, +X out of the top). No collision; owner-no-see.', nocol=True)
+    cb = Asset('SM_Suit_ChestBox', 'Chest control box: Hull Cream box 24 W x 16 H x 9 D, bevel 2, tilted 20 deg so its top faces the wearer, the edge band (player stripe) on MATERIAL SLOT PlayerColour (slot 1, F6d), two big chrome knobs r 2.5 on the front, the lamp seat on top. Pivot = the back face centre (attach at ChestSocket on spine_05, front), +X forward, +Z up. Socket Lamp (top centre, +X out of the top). No collision; owner-no-see.', nocol=True)
+    cb.mats = [MAT, MAT_PC]
+    cb.also = ('F6d',)
     TB_ = R(0, -20, 0)
     cb.add(bm_box(0.09, 0.24, 0.16, 0.02, 2), 'HullCream', mat=TB_ @ T(0.045, 0, 0))
-    cb.add(bm_wall(rrect(0.164, 0.244, 0.022, 2), -0.012, 0.012), 'CabinTeal', mat=TB_ @ T(0.045, 0, 0) @ R(0, 90, 0))
+    cb.add(bm_wall(rrect(0.164, 0.244, 0.022, 2), -0.012, 0.012), 'ShuttleOrange', mat=TB_ @ T(0.045, 0, 0) @ R(0, 90, 0),
+           mat_index=1)
     for sy in (-1, 1):
         cb.add(lathe_wind([(0.025, 0.0), (0.025, 0.015), (0.018, 0.022), (0.0, 0.022)], 12), 'ChromeTrim',
                mat=TB_ @ T(0.09, sy * 0.06, -0.02) @ R(0, 90, 0), smooth_angle=50)
@@ -810,14 +842,17 @@ def _eva_dring_tether():
     dg.socket('Ring', mat=m_on((0.025, 0, -0.13), (0, 0, -1), (1, 0, 0)))
     dg.socket('UsePoint', (0.04, 0, -0.07))
     dg.socket('Number', (0.0155, 0.115, -0.04))
-    ts = Asset('SM_Tether_Segment', 'Tether segment: one metre along +X, 10-sided tube r 2.0 (1.5x, reads at 15 m), the two-tone twist as stepped Shuttle Orange / Hull Cream halves turning 72 deg every 25 cm (a smooth spiral needs about ten times the 80-tri budget; it reads as the same dashed line). Pivot at the start (UHoseTetherComponent, EHoseMeshAxis::X). Open ends. No collision.', nocol=True)
+    ts = Asset('SM_Tether_Segment', 'Tether segment: one metre along +X, 10-sided tube r 2.0 (1.5x, reads at 15 m), the two-tone twist as stepped halves turning 72 deg every 25 cm (a smooth spiral needs about ten times the 80-tri budget; it reads as the same dashed line). F6d: the colour halves on MATERIAL SLOT PlayerColour (slot 0), the pair halves on SLOT TetherPair (slot 1): Shuttle Orange / Hull Cream as built by default. Pivot at the start (UHoseTetherComponent, EHoseMeshAxis::X). Open ends. No collision.', nocol=True)
+    ts.mats = [MAT_PC, MAT_TP]
+    ts.also = ('F6d',)
     for i in range(4):
         rows = [[Vector((x_, 0.02 * math.cos(2 * math.pi * k / 10), 0.02 * math.sin(2 * math.pi * k / 10))) for k in range(10)]
                 for x_ in (0.25 * i, 0.25 * (i + 1))]
         for k in range(10):
             q = [rows[0][k], rows[0][(k + 1) % 10], rows[1][(k + 1) % 10], rows[1][k]]
+            pc_ = (k + 2 * i) % 10 < 5
             ts.add(orient(bm_tris([q]), lambda c: Vector((0, c.y, c.z))),
-                   'ShuttleOrange' if (k + 2 * i) % 10 < 5 else 'HullCream', mat=Matrix.Identity(4), smooth_angle=60)
+                   'ShuttleOrange' if pc_ else 'HullCream', mat=Matrix.Identity(4), smooth_angle=60, mat_index=0 if pc_ else 1)
     hk = Asset('SM_Tether_Hook', 'Tether snap hook (carabiner): chrome oval 12 long with an Ink gate, an orange-and-cream boot where it meets the line. Pivot at the hook\'s eye (where the line attaches), +X along the hook. At the D-ring\'s Ring socket while clipped and at the backpack\'s TetherPoint. No collision.', nocol=True)
     hk.add(bm_cyl(0.012, 0.015, 6), 'ShuttleOrange', mat=T(-0.0225, 0, 0) @ R(0, 90, 0))
     hk.add(bm_cyl(0.012, 0.015, 6), 'HullCream', mat=T(-0.0075, 0, 0) @ R(0, 90, 0))
@@ -2098,9 +2133,9 @@ def overlay_helmet(tile, xhair=True, wrist=True):
         cx, cy = w / 2, h / 2
         box(cx - 9, cy - 2, cx + 9, cy + 2, 'Ink'); box(cx - 2, cy - 9, cx + 2, cy + 9, 'Ink')
         box(cx - 7, cy - 1, cx + 7, cy + 1, 'Starlight'); box(cx - 1, cy - 7, cx + 1, cy + 7, 'Starlight')
-    if wrist:
-        x0, y1 = 0.015 * w, 0.97 * h
-        x1, y0 = x0 + 0.24 * w, y1 - 0.075 * h
+    if wrist:                                # where the HUD draws it (ToTheMoonHUD.cpp: centred, top at 0.80 x height)
+        x0, y0 = 0.5 * w - 0.12 * w, 0.80 * h
+        x1, y1 = x0 + 0.24 * w, y0 + 0.075 * h
         box(x0 - 2, y0 - 2, x1 + 2, y1 + 2, 'ChromeTrim')
         box(x0, y0, x1, y1, 'Ink')
         bx0, bx1, by0, by1 = x0 + 0.30 * (x1 - x0), x1 - 0.06 * (x1 - x0), y0 + 0.22 * (y1 - y0), y0 + 0.42 * (y1 - y0)
@@ -2458,19 +2493,24 @@ def _evj_lanyard():
 
 
 # ---------------------------------------------------------------- 13. the outside tool board (stand-alone)
-BRD_W, BRD_H = 1.20, 0.80
+# EVA_Brief Review 1 (F6d): 104 wide (was 120) so its chrome edge is about 9 cm clear of the hold's porthole rings each
+# side. The 115 cm scraper cannot fit inside 104 x 90 at any angle (head 36 wide), so it hangs head-down on the right:
+# its handle up the board's right edge, the head 25-37 cm below the board (where there is no porthole ring). The other
+# four fit inside 80 tall, so the height stays 80.
+BRD_W, BRD_H = 1.04, 0.80
 BF = FACE['+X']                           # board drawing frame: u = reader's right (+Y), v = up (+Z), z = out (+X)
-BRD_IN = rect(-0.585, 0.015, 0.585, 0.785)
+BRD_IN = rect(-BRD_W / 2 + 0.015, 0.015, BRD_W / 2 - 0.015, BRD_H - 0.015)
 _c12, _s12 = math.cos(math.radians(12)), math.sin(math.radians(12))
+SCR_U, SCR_V = 0.44, 0.69                 # the scraper's grip centre (head down)
 EVJ_HOME = {                              # each tool's pivot in its home pose (board local: x out, y = u, z = v)
-    'Scraper': ('SM_Tool_Scraper', sock_xz(Vector((0.073, -0.495, 0.68)), (0, 1, 0), (-1, 0, 0))),
-    'Mallet': ('SM_Tool_Mallet', sock_xz(Vector((0.13, -0.45, 0.12)), (0, 0, 1), (0, 1, 0))),
-    'RivetGun': ('SM_Tool_RivetGun', sock_xz(Vector((0.15, 0.02, 0.36)), (0, -1, 0), (0, 0, 1))),
-    'PryBar': ('SM_Tool_PryBar', sock_xz(Vector((0.078, -0.17, 0.11)), (0, _c12, _s12), (0, -_s12, _c12))),
-    'Wrench': ('SM_Tool_Wrench', sock_xz(Vector((0.068, 0.50, 0.25)), (0, 0, 1), (1, 0, 0))),
+    'Scraper': ('SM_Tool_Scraper', sock_xz(Vector((0.073, SCR_U, SCR_V)), (0, 0, -1), (-1, 0, 0))),
+    'Mallet': ('SM_Tool_Mallet', sock_xz(Vector((0.13, -0.395, 0.265)), (0, 0, 1), (0, 1, 0))),
+    'RivetGun': ('SM_Tool_RivetGun', sock_xz(Vector((0.15, 0.063, 0.523)), (0, -1, 0), (0, 0, 1))),
+    'PryBar': ('SM_Tool_PryBar', sock_xz(Vector((0.078, -0.30, 0.11)), (0, _c12, _s12), (0, -_s12, _c12))),
+    'Wrench': ('SM_Tool_Wrench', sock_xz(Vector((0.068, 0.33, 0.28)), (0, 0, 1), (1, 0, 0))),
 }
-EVJ_LPEG = {'Mallet': (-0.545, 0.09), 'Scraper': (0.06, 0.75), 'RivetGun': (0.21, 0.52), 'PryBar': (-0.02, 0.04),
-            'Wrench': (0.565, 0.06)}
+EVJ_LPEG = {'Mallet': (-0.33, 0.20), 'Scraper': (0.36, 0.74), 'RivetGun': (0.253, 0.683), 'PryBar': (-0.15, 0.04),
+            'Wrench': (0.24, 0.05)}
 
 
 def evj_tool_polys(key):
@@ -2505,11 +2545,11 @@ def evj_peg(a, u, v, x_end, up=0.022, r=0.009):
 
 
 def _evj_board():
-    a = Asset('SM_Airlock_ToolBoard', 'Outside tool board (the F5 shadow board\'s sibling), stand-alone: Panel Slate board 120 W x 80 H x 3 (1 off the wall), chrome edge strip round it; a Hull Cream header plate 90 x 14 above it (v 82-96, left of centre: the scraper\'s head hangs past the board\'s top right) with the G badge r 5, OUTSIDE TOOLS (Ink cap 6) and HOLD ON TO TOOLS. AND SHIP. (Ink cap 1.5); Hull Cream halos 1.2 cm larger than each tool in its home pose, 1 mm proud; chrome J-pegs under every tool; a chrome lanyard peg beside each. Layout seen from the room, left to right: the scraper across the top (blade end right, head hanging over the board\'s top right corner), under it the mallet (head up), the rivet gun (barrel left), the pry bar (rising diagonal, claw up at the right), the second wrench (jaw up, on a peg through its ring). Pivot = the board\'s bottom centre on the wall: +X out of the wall, +Z up, +Y = the reader\'s right. Sockets Home_Mallet, Home_RivetGun, Home_Scraper, Home_PryBar, Home_Wrench (each tool\'s pivot in its home pose), LanyardPeg_<Tool> (the peg tips, +X out). One UCX box round the board slab; every tool at home is 1 cm or more clear of it.')
+    a = Asset('SM_Airlock_ToolBoard', 'Outside tool board (the F5 shadow board\'s sibling), stand-alone: Panel Slate board 104 W x 80 H x 3 (1 off the wall; Review 1 F6d: 104 wide, about 9 cm clear of the hold\'s porthole rings each side), chrome edge strip round it; a Hull Cream header plate 90 x 14 above it (v 82-96, centred) with the G badge r 5, OUTSIDE TOOLS (Ink cap 6) and HOLD ON TO TOOLS. AND SHIP. (Ink cap 1.5); Hull Cream halos 1.2 cm larger than each tool in its home pose, 1 mm proud; chrome J-pegs under every tool; a chrome lanyard peg beside each. Layout seen from the room: the mallet (head up) at the left, the rivet gun (barrel left) top middle, the pry bar along the bottom (rising diagonal, claw up at the right), the second wrench (jaw up, on a peg through its ring) right of the pry bar, and the scraper head-down up the right edge (grip at the top on two pegs; the 115 cm scraper cannot fit inside the board at any angle, so its head hangs 25 to 37 cm below the board\'s bottom right, where the porthole rings are not; leave 40 cm of clear wall under the board\'s right half). Pivot = the board\'s bottom centre on the wall: +X out of the wall, +Z up, +Y = the reader\'s right. Sockets Home_Mallet, Home_RivetGun, Home_Scraper, Home_PryBar, Home_Wrench (each tool\'s pivot in its home pose), LanyardPeg_<Tool> (the peg tips, +X out). One UCX box round the board slab; every tool at home is 1 cm or more clear of it.')
     a.add(bm_extrude(rrect(BRD_W, BRD_H, 0.06, 3, 0, BRD_H / 2), 0.01, 0.04, back=False), 'PanelSlate', mat=BF)
-    a.add(bm_rim(rrect(BRD_W + 0.004, BRD_H + 0.004, 0.062, 3, 0, BRD_H / 2), rrect(1.17, 0.77, 0.045, 3, 0, BRD_H / 2), 0.01, 0.0415),
+    a.add(bm_rim(rrect(BRD_W + 0.004, BRD_H + 0.004, 0.062, 3, 0, BRD_H / 2), rrect(BRD_W - 0.03, BRD_H - 0.03, 0.045, 3, 0, BRD_H / 2), 0.01, 0.0415),
           'ChromeTrim', mat=BF)
-    HDX = -0.10
+    HDX = 0.0                             # centred: nothing hangs over the top any more (was -0.10)
     a.add(bm_extrude(rrect(0.90, 0.14, 0.02, 2, HDX, 0.89), 0.01, 0.02, cham=0.003, back=False), 'HullCream', mat=BF)
     badge(a, 0.05, BF @ T(HDX - 0.39, 0.89, 0.0205))
     text(a, 'OUTSIDE TOOLS', 0.06, 'Ink', BF, HDX + 0.055, 0.905, 0.0205, max_w=0.72)
@@ -2518,12 +2558,13 @@ def _evj_board():
     halo(a, [p for ps in polys.values() for p in ps], 0.041, frame=BF, clip_rect=BRD_IN)
     EVJ['board_polys'] = polys
     # pegs under the tools (u, v of the rod's centre, rod end x)
-    pegs = [(-0.25, 0.655, 0.105), (0.20, 0.655, 0.105),                    # scraper: under the tube
-            (-0.51, 0.464, 0.22), (-0.39, 0.464, 0.22),                     # mallet: under the head, either side of the handle
-            (-0.22, 0.441, 0.19), (-0.075, 0.326, 0.215),                   # rivet gun: under the barrel, under the battery
-            (0.50, 0.109, 0.095)]                                           # wrench: through its ring
+    sv = SCR_V - 0.08 - 0.012                                               # under the grip sleeve's lower end
+    pegs = [(SCR_U - 0.028, sv, 0.105), (SCR_U + 0.028, sv, 0.105),          # scraper: either side of the tube
+            (-0.455, 0.609, 0.22), (-0.335, 0.609, 0.22),                   # mallet: under the head, either side of the handle
+            (-0.177, 0.604, 0.19), (-0.032, 0.489, 0.215),                  # rivet gun: under the barrel, under the battery
+            (0.33, 0.139, 0.095)]                                           # wrench: through its ring
     for x_, off in ((0.02, 0.034), (0.33, 0.0265)):                          # pry bar: under the grip, under the shank
-        pegs.append((-0.17 + x_ * _c12 + _s12 * off, 0.11 + x_ * _s12 - _c12 * off, 0.123))
+        pegs.append((-0.30 + x_ * _c12 + _s12 * off, 0.11 + x_ * _s12 - _c12 * off, 0.123))
     for u_, v_, xe in pegs:
         evj_peg(a, u_, v_, xe, up=0.03 if xe > 0.15 else 0.022)
     for k, (u_, v_) in EVJ_LPEG.items():                                    # lanyard pegs: a rod with a knob
@@ -2656,7 +2697,13 @@ def evj_post_build():
     for k, ps in EVJ['board_polys'].items():
         us = [p[0] for q in ps for p in q]
         vs_ = [p[1] for q in ps for p in q]
-        print(f'EVJ BOARD {k}: u {min(us):.3f}..{max(us):.3f}, v {min(vs_):.3f}..{max(vs_):.3f} (board inner u +-0.585, v 0.015..0.785)')
+        print(f'EVJ BOARD {k}: u {min(us):.3f}..{max(us):.3f}, v {min(vs_):.3f}..{max(vs_):.3f} (board inner u +-{BRD_W / 2 - 0.015:.3f}, v 0.015..{BRD_H - 0.015:.3f})')
+    for k, (u_, v_) in EVJ_LPEG.items():           # the lanyard pegs (knob r 1.2) clear of every tool, inside the board
+        sq = [(u_ - 0.012, v_ - 0.012), (u_ + 0.012, v_ - 0.012), (u_ + 0.012, v_ + 0.012), (u_ - 0.012, v_ + 0.012)]
+        g = min((evj_poly_gap(sq, q), k2) for k2, ps in EVJ['board_polys'].items() for q in ps)
+        inb = abs(u_) + 0.012 <= BRD_W / 2 - 0.015 and 0.015 <= v_ - 0.012 and v_ + 0.012 <= BRD_H - 0.015
+        print(f'EVJ BOARD lanyard peg {k} at ({u_ * 100:.1f}, {v_ * 100:.1f}): {g[0] * 100:.1f} cm from {g[1]}, '
+              f'{"on" if inb else "OFF"} the board')
     for k, (nm, H) in EVJ_HOME.items():            # every tool 1 cm clear of the board's front (x 0.04)
         me = ASSETS[nm].obj.data
         print(f'EVJ BOARD {k}: back {min((H @ v.co).x for v in me.vertices) * 100:.1f} cm from the wall (board front 4.0)')
@@ -2764,8 +2811,13 @@ def evj_previews():
     # ---- row 1 (y EY): the board full / empty on a cream wall (board +X -> -Y, reader's right -> +X)
     for k, full in enumerate((True, False)):
         B = T(EVX + 3.0 * k, EY, 1.05) @ R(0, 0, -90)
-        evj_card(f'pv_ej_wall{k}', (2.4, 0.1, 2.2), (EVX + 3.0 * k, EY + 0.05, 1.5), 'HullCream')
+        evj_card(f'pv_ej_wall{k}', (2.9, 0.1, 2.2), (EVX + 3.0 * k, EY + 0.05, 1.5), 'HullCream')
         evj_board_set(B, full)
+        # preview only: the hold's two porthole rings either side (r 35 outer, centre 40 up; 9 cm clear of the board)
+        for sd in (-1, 1):
+            rg = bm_rim(ngon(0.35, 32), ngon(0.30, 32), 0.0, 0.03)
+            pv_mesh(f'pv_ej_ring{k}{sd}', [(rg, 'ChromeTrim', B @ T(0.0, sd * (BRD_W / 2 + 0.09 + 0.35), 0.40) @ BF),
+                                           (bm_disc(0.30, 32), 'DeepSpaceGlass', B @ T(0.002, sd * (BRD_W / 2 + 0.44), 0.40) @ BF)])
     # ---- rows 2-3 (y EY + 6 / + 9): the tools on a bench, 3/4 and side-on; row 4 (y EY + 12): silhouettes
     for y_, turn in ((EY + 6, -35), (EY + 9, 0)):
         pv_floor(f'pv_ej_bench{y_}', 4, 3, (EVX + 1.0, y_))
@@ -2900,7 +2952,7 @@ def evj_renders():
     scene.render.resolution_x, scene.render.resolution_y = 960, 540
     # ---- 23: the tools
     for k in range(2):                                                          # board full, board empty
-        es((EVX + 3.0 * k, EY - 2.6, 1.60), (EVX + 3.0 * k, EY, 1.52), 40)
+        es((EVX + 3.0 * k, EY - 3.1, 1.36), (EVX + 3.0 * k, EY, 1.30), 40)   # the scraper's head hangs to Z 0.67
     es((EVX + 0.45, EY - 1.1, 1.35), (EVX + 0.2, EY, 1.45), 28)                # board close: the halos round the tools
     es((EVX + 1.0, EY + 6 - 2.9, 1.0), (EVX + 1.0, EY + 6, 0.48), 30)          # bench, 3/4
     es((EVX + 1.0, EY + 9 - 1.4, 0.6), (EVX + 1.0, EY + 9, 0.6), 35, ortho=2.9)   # side-on, one scale

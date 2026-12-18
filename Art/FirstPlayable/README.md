@@ -1006,6 +1006,22 @@ python Tools/Audio/synth_sfx.py DoorWheel ... AdriftBuzzer   # the 30 F6a rows (
 (`<scratch>` needs `Textures/Palette.csv` and, for render 21, `Textures/Icons/T_UI_HelmetFrame.png`.) `--only EVA`
 writes the 73 FBX below and renders 20-22; `--only FlightDeck` is only for `SM_FlightDeck_Console.fbx` (new `CrewBar`
 socket; copy back that one file). `EVA_NORENDER=1` in the environment skips the EVA renders (a fast check run).
+
+`T_UI_HelmetFrame` (Jake, Dec 2026: an elliptical visor with a soft vignette, not the square-cut frame of the brief's
+section 8). 1920 x 1080 RGBA, straight alpha, stretched over the whole view, so it is set in screen fractions and the
+ellipse stays an ellipse on 16:9, 16:10 and 21:9 (only wider or narrower). Visor ellipse r = sqrt((u/1.04)^2 +
+(v/1.10)^2) with u, v from -1 to 1: clear inside r 0.80 (holds the middle 60 % x 60 %, asserted), an Ink vignette
+(eased smoothstep) from there to the solid Ink rim at r 1.12. The corners are solid rim; the top-edge middle is about
+15 % Ink and the side middles about 35 %. The neck ring (Hull Cream, 3 % of the height in the middle to 9 % at the
+corners, eight Chrome Trim rivets between 16 % and 84 % of the width) and the ear discs keep their brief shapes and sit
+under the vignette, so the ring sinks into the rim at the corners; the two Starlight glint arcs (25 %) follow the visor
+edge in the upper left. Palette swatches only. The script prints `HUD READ` lines, the frame's alpha under each HUD
+element at ToTheMoonHUD.cpp's positions: the crosshair, the use prompt and notice, the wrist strip as the HUD draws it
+(centre, 0.80 x height) and the held-tool strip all sit at 0.00-0.02; the Next-step panel at its typical width averages
+0.06 (max 0.41 at its ends), and only a panel wrapped to its full 0.8 x width runs its ends into the solid top corners
+(mean 0.27). The dev-only mission lines (top left, 24 px in) start in the solid corner (mean 0.35-0.46): their white text
+stays legible on Ink, it just loses the frame's see-through. The brief's bottom-left wrist strip position (not what the
+HUD draws) would sit in the rim (mean 0.77): its own Ink panel keeps it legible, but it would read as part of the rim.
 The build prints `EVA PILOTEYE` (nose samples visible through the windshield from `PilotEye`: must be 0),
 `EVA CREWBAR` (the bar's sightline), `EVA RADIUS` (the grabbable props), `EVA RAIL` (run lengths) and `EVA RAIL frames`
 (each rail segment's surface normal against the rail: 137 of 145 square within 1 deg; the rest are where the surface
@@ -1018,7 +1034,8 @@ shut and open, inside and outside; the CYCLE panel off / SEALED / CYCLING / OPEN
 locker full, suit 1 out, empty; reel 1 at home FREE, reel 2 at the end of the line LOCK), `Renders/21_EVA_Suit.png` (a
 crude stand-in body suited, front / side / back with the beacon lit / back with it off, at about 4 m and at 15 m on Deep
 Space and Hull Cream cards; the silhouette sheet, suited vs a bubble-helmet passenger stand-in; T_UI_HelmetFrame over a
-16:9 90 deg view of the hold with the crosshair and a wrist-strip mock-up), `Renders/22_EVA_Exterior.png` (top, port side,
+16:9 90 deg view of the hold with the crosshair and a wrist-strip mock-up where the HUD draws it, centred with its top
+at 0.80 x height), `Renders/22_EVA_Exterior.png` (top, port side,
 3/4 front with the rail network; from the hatch forward along the port flank; from a cabin porthole down at the wing and
 pod; 20 m out; the PilotEye 90 deg view with the F4 deck as built (scope, threat bar, range knob, hull dial) and a
 close look at the crew bar; an intact outer plate and the port flank rail, pod and the spur's end hoop, the dish 3/4 front
@@ -1247,7 +1264,7 @@ of the board).
 | SM_Tool_Scraper | "JUNK-B-GONE": chrome tube 1 m, Hi-Vis sleeve, Cabin Teal wedge head 36 wide, Ink blade | 223 (500) | 2 UCX: handle box, head box |
 | SM_Tool_PryBar | Ink hex crowbar, Hi-Vis sleeve, chrome split claw, chrome chisel, PRY HERE / (NOT HERE) tag | 400 (400) | 2 UCX: shank box, claw hull |
 | SM_Tool_LanyardCoil | 10 cm coiled cord segment (Cabin Teal, 4 turns) | 96 (96) | none |
-| SM_Airlock_ToolBoard | Outside tool board 120 x 80, header plate, halos, J-pegs, lanyard pegs | 1365 (2000) | 1 UCX box (the slab) |
+| SM_Airlock_ToolBoard | Outside tool board 104 x 80 (F6d Review 1; was 120), header plate, halos, J-pegs, lanyard pegs | 1362 (2000) | 1 UCX box (the slab) |
 | SM_ZoneOut_Rivet | Chrome rivet head r 2.5 | 36 (40) | none |
 | SM_ZoneOut_RivetedPlate | The hull plate riveted on: no handles, four rivets, INSPECTED stamp, Go Green check sticker | 643 (650) | 1 UCX box 100 x 100 x 2.5 |
 | SM_ZoneOut_BangedOut / _Flat | Mallet fix: five flat Station Panel facets, chalk loop, chalk OK and tick (bent and flat plate) | 83 / 83 (200) | none |
@@ -1280,9 +1297,25 @@ Every tool's pivot is the centre of its Hi-Vis grip: the hand. +X runs along the
 - **Tool board** (stand-alone, not placed): pivot = the board's bottom centre on the wall, +X out of the wall, +Z up, +Y =
   the reader's right (Blender; flip Y in Unreal). `Home_Mallet`, `Home_RivetGun`, `Home_Scraper`, `Home_PryBar`,
   `Home_Wrench`: attach the tool's pivot to the socket with a zero relative transform. `Home_Wrench` is the second
-  `SM_Tool_Wrench` (F5 mesh, reused). `LanyardPeg_<Tool>`: the peg tip, +X out, where a racked tool's lanyard hangs. The
-  scraper's head hangs over the board's top right corner (by design: keep 15 cm clear above the board there). The board
-  needs 1.2 x 1.0 m of flat wall; place it in the hold beside the rear door once the redesign settles.
+  `SM_Tool_Wrench` (F5 mesh, reused). `LanyardPeg_<Tool>`: the peg tip, +X out, where a racked tool's lanyard hangs.
+  **EVA_Brief Review 1 (F6d): 104 wide** (was 120), so its chrome edge is about 9 cm clear of the hold's porthole rings
+  each side; the tools are re-laid inside it and the height stays 80. The 115 cm scraper cannot fit inside 104 x 90 at
+  any angle (its head is 36 wide), so it hangs **head-down up the board's right edge**: its grip at the top on two pegs,
+  its head 25 to 37 cm below the board's bottom right, below the porthole rings. The board needs 1.04 m of flat wall and
+  40 cm clear under its right half; nothing hangs over the top any more (the header is centred).
+  Socket names are unchanged. Positions (cm, Blender (x out, y reader's right, z up); Unreal Y = -y):
+
+  | Socket | Was | Now | Tool axes (Blender) |
+  | --- | --- | --- | --- |
+  | `Home_Scraper` | (7.3, -49.5, 68) | (7.3, 44, 69) | +X down (was +X to the reader's right), +Z into the wall |
+  | `Home_Mallet` | (13, -45, 12) | (13, -39.5, 26.5) | unchanged (+X up, head up) |
+  | `Home_RivetGun` | (15, 2, 36) | (15, 6.3, 52.3) | unchanged (barrel left) |
+  | `Home_PryBar` | (7.8, -17, 11) | (7.8, -30, 11) | unchanged (rising 12 deg) |
+  | `Home_Wrench` | (6.8, 50, 25) | (6.8, 33, 28) | unchanged (+X up) |
+  | `LanyardPeg_Mallet` / `_Scraper` / `_RivetGun` / `_PryBar` / `_Wrench` | y, z (-54.5, 9) / (6, 75) / (21, 52) / (-2, 4) / (56.5, 6) | (-33, 20) / (36, 74) / (25.3, 68.3) / (-15, 4) / (24, 5); x 7.8 | +X out |
+
+  Clearances (build log): tools 4.5 cm or more apart, lanyard pegs 2.7 cm or more from any tool, every tool 1 cm or more
+  off the board's front.
 - **Rivets:** `SM_ZoneOut_Rivet` is +X out (the kit's socket convention, not the brief's +Z), so it attaches to
   `SM_Tool_HullPlate`'s `Rivet_1`..`Rivet_4` with no rotation. One per rivet done; hide them at Fixed.
 - **Riveted plate:** same pivot and axes as `SM_Tool_HullPlate` (the seat point, +X out of the front, +Z up the plate). At
@@ -1331,8 +1364,9 @@ attenuation and volume to `Art/Audio/README.md`. `PryCreak` is the one loop (1 s
   hull) to fit 650; the rivet heads are 10-sided.
 - `SM_ZoneOut_BangedOut_Flat` is extra: the flat flank plates need their own facets. The chalk OK sits on the orange stripe
   beside the patch (chalk on Hull Cream is too faint).
-- The board's header is its own cream plate above the board, left of centre, because the scraper's head hangs over the top
-  right corner; the scraper rides across the top.
+- The board's header is its own cream plate above the board, centred (F6d Review 1; it was left of centre while the
+  scraper's head hung over the top right corner). The scraper now hangs head-down up the right edge, its head below the
+  board (it cannot fit inside 104 x 90 at any angle).
 - The pry bar lost 12 tris on its split ring (6-sided) to hit 400 exactly; the lanyard coil is 14 helix steps over 4 turns,
   open ends (96).
 - Four coloured shard meshes (`SM_FX_Shard_Slate`, `_Teal`, `_Walnut`, `_Regolith`) instead of tinting one shard: the
@@ -1638,6 +1672,26 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
   `support_physical_material_masks`, whose PostEditChange runs InvalidatePhysicsData + CreatePhysicsMeshes). Check it
   in the editor with `test_ucx_shell_recook.py` (header has the steps; scratch copy only, saves nothing).
 - `LAYOUT HOOD`: 0 of 25 rays from each eye to the upper bezels of the five hood dials hit the console.
+- `LAYOUT SEETHROUGH` (dash-gap fix, Jake's playtest): from PilotEye, CopilotEye and three standing eyes (HF (1990, 0,
+  165), (2040, +-50, 160)), 25,252 rays each: azimuth -80..+80 and elevation -60..+20 every 2 deg, plus the dash at
+  azimuth -60..+60 and elevation -40..+5 every 0.5 deg. Every ray walks through back faces, which Unreal culls. It
+  must end on a front face or on the windshield glass. Ending on nothing, or on glass after crossing a back face,
+  shows space where a wall should be. Result: 0 for every eye (must be 0). Rays that see through a back face to a
+  solid face behind it are listed for information: the throttle quadrant (up to 16), the shell (3-18) and the console
+  (up to 7).
+  Before the fix there were three faults:
+  - The exact boolean returned an empty mesh for the console body (`bool_cut` now checks the volume and retries with
+    the Manifold solver, printing `BOOL CHECK`).
+  - The shell's skin faces under the windshield were wound outward (the grid aimed them at z 1.4 instead of the clamp
+    centre 0.9).
+  - The ±30 cm pane cutters and the open-sheet boolean tore the skin between each front pane and its side pane.
+    Three changes in the shell fix it. The cutters are now ±6 cm. Flat Hull Cream frame bands, 15 cm wide, sit 2 mm
+    outside the glass plane behind the skin, run 2 cm past the hinge, and stay 5 mm inside the cone. A walnut cove
+    closes the slit between the floor edge and the cone-pinched wall foot (HF X 1960-2262).
+- `Renders/36_DashCulled.png` draws the cockpit with backface culling on every material, as Unreal does: the pilot's
+  and copilot's dash at -12 deg, the copilot's hinge corner from the pilot, standing behind the seats, the floor edge by
+  the pilot's seat, and the copilot's sill corner. The other sheets draw both sides of each face, so they hid these
+  gaps.
 - Side pane from PilotEye: 19-49 deg left, -16 to +12 deg (brief about 40-75 / -10 to +15): a consequence of the
   brief's hinge-line geometry, not a build error.
 - `LAYOUT PATH` uses the level check's metric (`Tools/Tests/eva/eva_reach.py`: D-ring -> the DoorPlane centre -> any rail
@@ -1688,6 +1742,137 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
 4. Colour and grey shots for art-director: the four views of render 32 in game, the hold from the rear door, the cabin
    from bulkhead A.
 
+## F6d: suit colours and the Hull-O-Vision (EVA_Brief sections 22-23; built 17 Dec 2026; not yet imported)
+
+Built headless by `build_f6d.py` (hooked into `build_first_playable.py`: `f6d_meshes()` before the build,
+`f6d_post_build()` checks, `f6d_previews()`, `f6d_renders()`), the player palette by `make_player_palette()` in
+`build_first_playable.py`, the label atlas by `build_f6d_textures.py`, the sounds by `Tools/Audio/synth_sfx.py`.
+
+Rebuild:
+```
+py Art/FirstPlayable/build_f6d_textures.py
+"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <out> --only F6d
+python Tools/Audio/synth_sfx.py HullCamChannel HullCamOn
+```
+`--only F6d` exports the 18 meshes below and renders 34 and 35; copy `FBX/`, `Textures/T_Palette_Player*.png`,
+`Textures/Palette_Player.csv`, `Renders/34_*`, `35_*` and `Source/FirstPlayable.blend` back from `<out>`.
+
+### Player colours (section 22)
+
+- `Textures/T_Palette_Player.png` (128 x 16, sRGB) and `T_Palette_Player_RMA.png` (R 0.5 rough, G 0 metal, B 0): one row of
+  eight 16 px cells, in this order: JetBlack, CherryRed, CobaltBlue, Grape, Avocado, ShuttleOrange, HarvestGold, MoonWhite.
+  `Textures/Palette_Player.csv` lists each cell's U, V, trim swatch, tether pair and the five MI names the code uses
+  (`BodyMI`, `TrimMI`, `PairMI` for the suit; `BandMI`, `PipingMI` for the uniform's collar and cuffs).
+- Material slots by name (the importer matches the name, not the index):
+  `PlayerColour` (the suit colour), `PlayerTrim` (the trim: Starlight on the dark four, Ink on Avocado, Harvest Gold and
+  Moon White, Cabin Teal on Shuttle Orange), `TetherPair` (the tether's second colour: Hull Cream, Ink for Moon White).
+  The import puts MI_Suit_ShuttleOrange / MI_SuitTrim_CabinTeal / MI_SuitTrim_HullCream on them; the game code swaps in
+  each player's `BodyMI` / `TrimMI` / `PairMI` from the CSV (or `/Game/Art/FirstPlayable/Materials/<name>`).
+- Default order when players join: Shuttle Orange, Cobalt Blue, Moon White, Jet Black. Players pick a colour at the suit
+  rack in the hold (coordinator's call; the pick is gameplay code).
+- The indoor uniform stays Shuttle Orange (ArtStyle) and carries the player colour on its collar and cuffs (coordinator's
+  call). EVA_Brief Review 1 rule: the bands are the body colour with trim piping, except for Shuttle Orange (the uniform's
+  own colour): solid Cabin Teal bands with Ink piping. The collar and cuff have their own slots, `UniformBand` and
+  `UniformPiping`; `Palette_Player.csv`'s `BandMI` / `PipingMI` columns carry the rule (the code just reads them). The
+  import gives them the default player's MI_SuitTrim_CabinTeal / MI_SuitTrim_Ink.
+
+| Mesh | Tris (budget) | Slots | Pivot, attach | Collision |
+| --- | --- | --- | --- | --- |
+| `SM_Suit_Glove_L` / `_R` | 244 (250) | 0 palette, 1 PlayerTrim (cuff ring, knuckle bar) | the wrist; +X toward the fingers, +Z the back of the hand. `hand_l` / `hand_r` | none |
+| `SM_Suit_Boot_L` / `_R` | 212 (300) | 0 palette (Ink sole), 1 PlayerTrim (foot, cuff, roll) | the ankle; the sole 12.1 below. `foot_l` / `foot_r`. L and R are the same shape | none |
+| `SM_Suit_KneePad` | 44 (80) | PlayerTrim | the pad's back centre, +X out of the knee. `calf_l` / `calf_r` at the knee | none |
+| `SM_Uniform_Collar` | 232 | 0 UniformBand, 1 UniformPiping | the neck's base; +X forward (the opening). `neck_01`, only while NOT suited. A 6 cm ring | none |
+| `SM_Uniform_Cuff` | 192 | 0 UniformBand, 1 UniformPiping | the band centre on the arm axis, +X toward the hand. `lowerarm_l` / `_r` above the wrist, NOT suited. 8 cm wide | none |
+| `SM_Suit_Helmet` (rebuilt) | 1116 | + 2 PlayerColour (crest middle), 3 PlayerTrim (crest edges) | unchanged | unchanged |
+| `SM_Suit_Backpack` (rebuilt) | 794 | + 1 PlayerColour (side stripes) | unchanged | unchanged |
+| `SM_Suit_ChestBox` (rebuilt) | 252 | + 1 PlayerColour (edge band) | unchanged | unchanged |
+| `SM_Tether_Segment` (rebuilt) | 80 | 0 PlayerColour, 1 TetherPair (the twist halves) | unchanged (start, 1 m along +X) | none |
+
+The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing new references them).
+
+### The Hull-O-Vision (section 23)
+
+| Mesh | Tris (budget) | Pivot | Sockets | Collision |
+| --- | --- | --- | --- | --- |
+| `SM_FlightDeck_Console` (rebuilt) | 1310 | unchanged | + `HullCamMonitor`, `HullCamSelector` | + one hull round the cheek block |
+| `SM_FlightDeck_HullCamMonitor` | 1038 (1200) | the swivel's base centre, +X to the viewer, +Z up | `Screen` (the screen centre, +X out; the `SFX_HullCamOn` source) | one box round the cabinet |
+| `SM_FlightDeck_HullCamPlate` | 286 | the plate's back centre, +Z out of the face | `Knob` (the knob's axis, +Z out) | none |
+| `SM_ShipExt_HullCam` | 420 (500) | `Base` (the foot) | `Lens` (+X along the view: the scene capture goes here) | one box |
+| `SM_ShipExt_HullCamBoom` | 156 (200) | the root on the fin's trailing edge | `CamMount` (65 deg down, picture-up forward) | one box |
+| `SM_ShipExt_Fin` (rebuilt) | 672 | unchanged | + `HullCam_Tail` (tip, 15 deg down), `HullCamBoom` (trailing edge, Z 570) | unchanged |
+| `SM_ShipExt_Wing` (rebuilt) | 168 | unchanged | + `HullCam_Port`, `HullCam_Stbd` (tips, 8 deg up, 10 deg inboard) | unchanged |
+
+- The knob is `SM_FlightDeck_RadarKnob` (the F4 range knob, Hi-Vis) on the plate's `Knob` socket (+Z out, +X up); its
+  detents, turning about the socket's +Z: AUTO +60, 1 DOOR +30, 2 TAIL 0, 3 PORT -30, 4 STBD -60 deg (positive turns the
+  pointer to the viewer's left).
+- Lens positions (HF cm, Unreal axes): 1 DOOR (-104, 0, 515) 65 deg down off the boom; 2 TAIL (141, 0, 601) 15 deg down;
+  3 PORT (194, -437, 106) and 4 STBD (194, 437, 106), 8 deg up, 10 deg inboard.
+- `Textures/Icons/T_UI_HullCamLabels.png`: 128 x 80, five 16 px rows (AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD), a 5 x 7 pixel
+  font drawn at 2x in Starlight on transparent. Nearest filter, no mips.
+- `RT_HullCam` (`Textures/`): 160 x 120 RGBA8, clamp. The capture code (one `SceneCaptureComponent2D`, 10 Hz, only for a
+  client whose player is in the cockpit room) is gameplay-coder's.
+- `M_HullCamScreen` (built by `import_to_unreal.py --set F6d`): Unlit, opaque. A Custom node (`HCS_HLSL` in the script;
+  checked with fxc ps_5_0) takes the slot's UV, `Feed` (texture object, default RT_HullCam), `Labels` (texture object,
+  T_UI_HullCamLabels), `Channel` (0 AUTO .. 4 STBD), `PowerOn` (0 off = Ink; 0-0.3 a dot grows into a line; 0.3-1 the
+  line opens into the picture), `Roll` (scrolls the picture up by that fraction for the channel roll) and the three
+  palette cells (`InkUV`, `AmberUV`, `StarUV`: Ink, ScopeAmber_Glow, Starlight sampled from T_Palette_BaseColor). It
+  does a barrel (k 0.06), the feed's luminance posterized to 5 steps through Ink, Scope Amber and Starlight, scanlines
+  (every other of 120 lines at 60 %), the channel label (top left on the undistorted UV, 2 atlas texels a feed pixel, a
+  1 px Ink drop shadow), and the rounded-rectangle edge fading to Ink. Output x `Brightness` (1.6) x
+  `EyeAdaptationInverse` into Emissive. The code drives `Channel`, `PowerOn` and `Roll` on a dynamic instance.
+- Sounds: `Art/Audio/SFX/SFX_HullCamChannel.wav` (0.12 s dial clunk, at the knob) and `SFX_HullCamOn.wav` (0.4 s rising
+  hum with a tick, at the monitor's `Screen` socket), both `ATT_SFX_Small` (`Art/Audio/README.md`).
+
+### Checks (from the build log)
+
+- The console with the cheek block stays 5.2 cm inside the cockpit skin; the block alone 5.1 cm (its outboard face
+  follows the shell 5.5 cm in, so the orange stripe stays 5 cm in).
+- The monitor stays 3.0 cm inside the skin, 10 cm clear of the console's slope, its swivel disc on the block top.
+- From PilotEye the cabinet hides none of the side pane and none of the front panes.
+- The screen centre is at deck (-46, +143, 75): 62.6 deg left, 25.9 deg down, 1.06 m from PilotEye.
+
+### Departures from the brief
+
+- **The cheek block and monitor moved.** At the brief's place (screen (-22, +151, 80), block top 64) the cockpit cone
+  is too narrow: the cabinet came out up to 19 cm through the skin. The build searches outward from the brief's place
+  for the nearest one that fits. The result: the block runs X -46 to -5 (brief -40 to -5), its top is at Z 52 (brief
+  64), and its outboard face follows the cone 5.5 cm inside. The screen is 62.6 deg left and 25.9 deg down (brief 54 /
+  20). The selector plate is on the block's aft face at Z 47.
+- The cabinet is 36 x 30 (brief 34 x 28) so the plate and knobs fit round a full-size 24 x 18 screen; the bezel is 2.5.
+- The uniform collar and cuffs are extra (coordinator's call). In the previews the stand-in's arms are fatter than the
+  mannequin's, so the cuff is drawn 1.3x round there (and the collar 1.12x).
+- Review 1 (F6d) accepted the monitor placement, the 36 x 30 cabinet and the shared boot shape; the bands fix and the
+  narrower tool board (section "F6b" above) are built.
+
+### Import and placement (editor-operator, in order)
+
+1. Run `--set PassengerBoarding` once if `M_Pax_Placeholder` is missing. Then, in the open editor (Python console):
+   `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6d`
+   It imports 11 new meshes and re-imports 8 in place (with the 104 cm tool board). Read `import_report_F6d.txt` and check:
+   - 19 meshes;
+   - the suit MIs and RT_HullCam;
+   - M_HullCamScreen built;
+   - the helmet showing 4 slots, the tether 2.
+   The console, fin and wing are in `Lvl_CargoRun`: don't save a stale copy over them.
+2. Import `SFX_HullCamChannel.wav` and `SFX_HullCamOn.wav` to `/Game/Audio/SFX`.
+3. Hull cameras:
+   - attach `SM_ShipExt_HullCam` to the fin's `HullCam_Tail` socket and to the wing's `HullCam_Port` and `HullCam_Stbd` sockets;
+   - attach `SM_ShipExt_HullCamBoom` to the fin's `HullCamBoom` socket, and a fourth camera to the boom's `CamMount`.
+   Snap each to its socket with a relative transform of zero.
+4. In the cockpit:
+   - attach `SM_FlightDeck_HullCamMonitor` to the console's `HullCamMonitor` socket;
+   - attach `SM_FlightDeck_HullCamPlate` to `HullCamSelector`;
+   - attach `SM_FlightDeck_RadarKnob` to the plate's `Knob` socket.
+   From the pilot seat, the screen sits low on the left and clears the side pane.
+5. Suits (by eye on the mannequin, in a test map):
+   - gloves on `hand_l` / `hand_r`;
+   - boots on `foot_l` / `foot_r`;
+   - knee pads on `calf_l` / `calf_r`;
+   - the collar on `neck_01` and the cuffs on `lowerarm_l` / `lowerarm_r`, shown only while not suited.
+   Note the offsets for gameplay-coder.
+6. For art-director, colour and grey shots:
+   - two suited players in different colours;
+   - the monitor from the pilot seat, with a feed running.
 ## Pillbox: the roof Rock-Buster turret (milestone 5, P1-P2; built 18 Dec 2026; not yet imported)
 
 Built by `build_pillbox.py` (exec'd as section 14 of `build_first_playable.py`); spec `Docs/Pillbox_Plan.md`, brief

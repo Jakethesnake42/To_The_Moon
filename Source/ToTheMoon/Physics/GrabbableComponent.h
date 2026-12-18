@@ -64,6 +64,21 @@ public:
 	 *  true if it moved it, and then lowers InOutSlipDistanceCm to the tether's slip distance. */
 	bool ConstrainHoldTarget(FVector& InOutTarget, const FVector& HandleLocalPoint, float& InOutSlipDistanceCm) const;
 
+	/** Every machine (each sets its own): above 0, a camera hold stops this far (cm) short of the wall or hull the holder
+	 *  looks at instead of pressing the prop into it from closer than the hold distance (the F6b hull plate). */
+	void SetHoldClearanceCm(float InClearanceCm) { HoldClearanceCm = FMath::Max(0.f, InClearanceCm); }
+	float GetHoldClearanceCm() const { return HoldClearanceCm; }
+
+	/** Server: extra room (cm) when it checks a client's grab hit against this prop's bounds. For a prop whose copies are
+	 *  allowed to differ between machines (a lanyard tool dangling on its owner's predicted belt). */
+	void SetServerGrabToleranceCm(float InToleranceCm) { ServerGrabToleranceCm = FMath::Max(0.f, InToleranceCm); }
+	float GetServerGrabToleranceCm() const { return ServerGrabToleranceCm; }
+
+	/** Server: while set, a camera hold that snags too far from where its holder wants it is moved back into their hands
+	 *  instead of slipping out of them (a plate held through the docking reel-in, caught on the hatch). */
+	void SetTeleportOnSnag(bool bInTeleportOnSnag) { bTeleportOnSnag = bInTeleportOnSnag; }
+	bool GetTeleportOnSnag() const { return bTeleportOnSnag; }
+
 	/** The simulating body that gets grabbed (the owner's root primitive). */
 	UPrimitiveComponent* GetPhysicsBody() const;
 
@@ -179,6 +194,15 @@ protected:
 
 	/** Local only (each machine sets its own): see SetHoldTether. */
 	TWeakObjectPtr<UHoseTetherComponent> HoldTether;
+
+	/** Local only (each machine sets its own): see SetHoldClearanceCm. */
+	float HoldClearanceCm = 0.f;
+
+	/** Server only: see SetServerGrabToleranceCm. */
+	float ServerGrabToleranceCm = 0.f;
+
+	/** Server only: see SetTeleportOnSnag. */
+	bool bTeleportOnSnag = false;
 
 	/** Local mirror of the owner's secured state (see SetGrabBlocked). */
 	bool bGrabBlocked = false;

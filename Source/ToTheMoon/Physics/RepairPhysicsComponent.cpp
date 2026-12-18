@@ -11,6 +11,8 @@
 #include "Repair/PatchPlateTool.h"
 #include "Repair/RepairTool.h"
 #include "Repair/ShipRepairComponent.h"
+#include "EVA/EvaJobTypes.h"
+#include "EVA/EvaPhysicsBridge.h"
 #include "ToTheMoonPlayerController.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -476,6 +478,12 @@ void URepairPhysicsComponent::ServerUpdateToolOverboard()
 		if (bTeleported)
 		{
 			continue;	// sent home, a reset, a debug move: not a trip through the doorway
+		}
+		// F6b: an outside tool on its lanyard or a hull plate seated on a job belongs outside (in hold mode the rear door is
+		// the airlock hatch); a let-go plate drifting off is lost by its own drift rule (Docs/EVA_Plan.md F6b)
+		if (TTMEvaJobs::IsKeptOutside(Tool) || TTMEvaPhysicsBridge::IsToolDriftingAway(Tool))
+		{
+			continue;
 		}
 		for (const AShipExteriorVolume* Volume : Volumes)
 		{

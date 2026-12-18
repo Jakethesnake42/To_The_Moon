@@ -112,6 +112,10 @@ protected:
 	UFUNCTION(BlueprintCallable, Category="Input")
 	virtual void DoThrow();
 
+	/** The Throw key's release: ends an outside charged throw (UGrabberComponent::EndThrowCharge). */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	virtual void DoThrowEnd();
+
 	/** No jumping while holding something heavier than one player can lift (prediction-safe: read from the move being simulated) */
 	virtual bool CanJumpInternal_Implementation() const override;
 
@@ -153,6 +157,14 @@ public:
 
 	/** Returns the grabber (grab, carry, throw) **/
 	UGrabberComponent* GetGrabber() const { return Grabber; }
+
+	/** Local: the key bound to Throw (IA_Throw) as a short label ("RMB"), for hints like "[RMB] let go". "Throw" when
+	 *  this machine has no binding for it (a remote player's pawn on the server). */
+	FText GetThrowKeyLabel() const;
+
+	/** Local (owning client): how far an outside charged throw has built up, 0 (still a tap: a gentle let-go) to 1 (the
+	 *  full 400 cm/s); -1 when the Throw key is not charging. For the wrist strip's THROW meter. */
+	float GetThrowCharge01() const;
 
 	/** Returns the space suit (F6a) **/
 	UEvaSuitComponent* GetEvaSuit() const { return EvaSuit; }
@@ -211,6 +223,9 @@ public:
 protected:
 	UFUNCTION(Server, Reliable)
 	void ServerShipMotionDebug(uint8 Command, float Value);
+
+	/** Owning client: world time the current outside throw charge started (-1: none). */
+	double LocalThrowChargeStart = -1.0;
 
 	UFUNCTION(Server, Reliable)
 	void ServerHoseTetherDebug(const FString& Args);

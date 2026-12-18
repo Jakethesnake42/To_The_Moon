@@ -63,6 +63,10 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Damage")
 	bool SetZoneState(EShipDamageZone Zone, EShipZoneState NewState, FName Source);
 
+	/** Server (F6b): Fixed, and how (the look). False if refused (not the server). SetZoneState(Fixed) uses the zone's
+	 *  default (ShipDamage::GetDefaultFixedBy). */
+	bool SetZoneFixed(EShipDamageZone Zone, EShipZoneFixedBy FixedBy, FName Source);
+
 	/** Server: start or put out a fire. False on zones that cannot burn (only the cabins and the engine bay can). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Damage")
 	bool SetZoneOnFire(EShipDamageZone Zone, bool bOnFire, FName Source);

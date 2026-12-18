@@ -22,7 +22,14 @@ enum class ERepairToolKind : uint8
 	Welder,
 	DuctTape,
 	Wrench,
-	Extinguisher
+	Extinguisher,
+	/** F6b outside tools (Docs/EVA_Plan.md "The outside jobs"): on the outside tool board, with lanyards. */
+	Mallet,
+	RivetGun,
+	Scraper,
+	PryBar,
+	/** F6b: the 1 m hull plate from the airlock's rack (no lanyard: let go outside, it drifts off). */
+	HullPlate
 };
 
 /** How a tool was lost (the bill line's wording). */
@@ -299,6 +306,25 @@ struct FShipRepairTuning
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
 	int32 LostValueExtinguisher = 250;
+
+	// F6b outside tools: values from Data/Milestone4F_Damage.csv LostToolValue.* rows (economy-designer, 17 Dec 2026). The lanyard tools are only lost
+	// if their lanyard was never clipped (taken out by someone unsuited) or overboard through a hole inside.
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
+	int32 LostValueMallet = 50;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
+	int32 LostValueRivetGun = 300;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
+	int32 LostValueScraper = 25;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
+	int32 LostValuePryBar = 50;
+
+	/** A hull plate let go outside drifts away: billed like the inside patch plate. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Repair|Lost tools", meta = (ClampMin = "0"))
+	int32 LostValueHullPlate = 100;
 
 	int32 GetLostValue(ERepairToolKind Kind) const;
 

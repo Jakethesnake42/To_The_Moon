@@ -316,6 +316,26 @@ bool UShipDamageComponent::SetZoneState(EShipDamageZone Zone, EShipZoneState New
 	return true;
 }
 
+bool UShipDamageComponent::SetZoneFixed(EShipDamageZone Zone, EShipZoneFixedBy FixedBy, FName Source)
+{
+	if (!HasServerAuthority() || !TTMShipDamageLocal::DamageIsValidZone(Zone))
+	{
+		return false;
+	}
+	FShipZoneNetState Next = Zones[static_cast<int32>(Zone)];
+	const EShipZoneFixedBy Look = FixedBy == EShipZoneFixedBy::None ? ShipDamage::GetDefaultFixedBy(Zone) : FixedBy;
+	if (Next.State == EShipZoneState::Fixed && Next.FixedBy == Look)
+	{
+		return true;
+	}
+	UE_LOG(LogShipDamage, Log, TEXT("[Damage] %s set %s -> Fixed, %s (%s)."), ShipDamage::GetZoneId(Zone),
+		ShipDamage::GetStateId(Zone, Next.State), ShipDamage::GetFixedById(Look), *Source.ToString());
+	Next.State = EShipZoneState::Fixed;
+	Next.FixedBy = Look;
+	CommitZone(Zone, Next, Source);
+	return true;
+}
+
 bool UShipDamageComponent::SetZoneOnFire(EShipDamageZone Zone, bool bOnFire, FName Source)
 {
 	if (!HasServerAuthority() || !TTMShipDamageLocal::DamageIsValidZone(Zone))
@@ -391,6 +411,15 @@ void UShipDamageComponent::CommitZone(EShipDamageZone Zone, const FShipZoneNetSt
 	if (Zone != EShipDamageZone::Nose)
 	{
 		Next.JunkMask = 0;
+	}
+	// F6b: FixedBy is only kept while Fixed (a plain SetZoneState(Fixed) gets the zone's default look)
+	if (Next.State != EShipZoneState::Fixed)
+	{
+		Next.FixedBy = EShipZoneFixedBy::None;
+	}
+	else if (Next.FixedBy == EShipZoneFixedBy::None)
+	{
+		Next.FixedBy = ShipDamage::GetDefaultFixedBy(Zone);
 	}
 
 	// The marks that stay for the mission: the worst state reached, and "has burned"

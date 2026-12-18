@@ -414,6 +414,259 @@ struct FEvaPhysicsTuning
 	float SuitGraceSeconds = 1.0f;
 };
 
+/**
+ *  The F6b outside jobs' physics feel (Docs/EVA_Plan.md "The outside jobs (F6b)", "F6b build split and interface"):
+ *  tool lanyards, the hull plate's snap and drift, the antenna dish on its cable, the pod creak and the junk tumble.
+ *  The job rules and the snap distance and angle are gameplay's (FEvaJobTuning on the mission template); these are how
+ *  it moves. All PLACEHOLDER starting values for playtest. Read with UEvaPhysicsSettings::GetJobTuning().
+ */
+USTRUCT(BlueprintType)
+struct FEvaJobPhysicsTuning
+{
+	GENERATED_BODY()
+
+	// ---- Tool lanyards (UEvaToolBeltComponent) ----
+
+	/** The lanyard cord: from the belt clip to the tool's Lanyard socket (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "10", Units = "Centimeters"))
+	float LanyardLengthCm = 60.0f;
+
+	/** Past the end of the cord, the tool is pulled back at this many cm/s per cm over (1/s). Higher = a stiffer cord. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "0", UIMax = "40"))
+	float LanyardPullGain = 12.0f;
+
+	/** Cap on that pull (cm/s, relative to the belt): a dropped tool is taken up calmly. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float LanyardMaxPullSpeedCmS = 100.0f;
+
+	/** The belt's speed the cord follows is smoothed over this (s): a remote wearer's moves arriving in a burst (lag)
+	 *  would otherwise jerk the tool for a frame or two. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Network", meta = (ClampMin = "0", Units = "Seconds"))
+	float LanyardBeltSpeedSmoothingSeconds = 0.15f;
+
+	/** Caught at the end of the cord, the tool bounces back with this share of its outward speed (0 dead, 1 full).
+	 *  Higher = a livelier, bonkier dangle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "0", ClampMax = "1"))
+	float LanyardCatchBounce = 0.3f;
+
+	/** While the cord is taut, the tool's swing round the belt dies away at this rate (1/s). Lower = it swings longer. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "0", UIMax = "10"))
+	float LanyardSwingDampingPerSecond = 0.6f;
+
+	/** While taut, the tool turns to hang from its cord (its Lanyard end toward the belt) at this rate (1/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "0", UIMax = "20"))
+	float LanyardHangTurnPerSecond = 3.0f;
+
+	/** Spin cap for that turn (degrees/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "30"))
+	float LanyardMaxSpinDegS = 360.0f;
+
+	/** Further past the end than this (cm) is a teleport, not a dangle: the server puts the tool back at the belt (logged). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "50", Units = "Centimeters"))
+	float LanyardTeleportCm = 300.0f;
+
+	/** The belt clip: this socket on any of the pawn's static mesh parts (the suit belt), else BeltOffset. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard")
+	FName LanyardBeltSocket = TEXT("Clip_R");
+
+	/** The belt clip in the pawn's own space when no part has the socket (cm from the capsule centre: belt height, right
+	 *  hip). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard")
+	FVector LanyardBeltOffset = FVector(8.0f, 16.0f, 0.0f);
+
+	/** Where the cord meets the tool (a socket on the tool's mesh; the tool's pivot without it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard")
+	FName LanyardToolSocket = TEXT("Lanyard");
+
+	/** Most tools on one belt (the four outside tools and the wrench). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard", meta = (ClampMin = "1", ClampMax = "8"))
+	int32 MaxLanyardsPerBelt = 5;
+
+	/** Drawn cord: segments of SM_Tool_LanyardCoil (10 cm unscaled, stretched to the span). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Look", meta = (ClampMin = "2", ClampMax = "16"))
+	int32 LanyardCordSegments = 6;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Look", meta = (ClampMin = "1", Units = "Centimeters"))
+	float LanyardCoilMeshLengthCm = 10.0f;
+
+	/** A bonk on the hull plays when the dangling tool hits something at this speed or more (cm/s, the contact's speed
+	 *  change), at most every BonkCooldownSeconds per tool. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Look", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float LanyardBonkMinSpeedCmS = 40.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Look", meta = (ClampMin = "0", Units = "Seconds"))
+	float LanyardBonkCooldownSeconds = 0.4f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Look", meta = (ClampMin = "0", ClampMax = "2"))
+	float LanyardBonkVolume = 0.6f;
+
+	/** Owning client: its own dangling tool follows its predicted belt, and server updates within this (cm, plus speed x
+	 *  round trip) are skipped, so the dangle does not tug back a ping later. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Network", meta = (ClampMin = "0", Units = "Centimeters"))
+	float LanyardOwnerPredictErrorCm = 30.0f;
+
+	/** Server: the wearer moved further than this in one tick (set down at the brake, a reset): the clipped tools come
+	 *  along by the same move instead of trailing behind on their cords. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Network", meta = (ClampMin = "10", Units = "Centimeters"))
+	float LanyardWearerJumpCm = 100.0f;
+
+	/** Server: extra room (cm) when checking a client's grab hit on a clipped tool. The owner's copy dangles from its
+	 *  predicted belt and may sit up to LanyardOwnerPredictErrorCm (plus speed x round trip) from the server's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Network", meta = (ClampMin = "0", Units = "Centimeters"))
+	float LanyardServerGrabToleranceCm = 45.0f;
+
+	/** Hull plate hold: a held plate stops this far (cm) short of the hull or wall the holder looks at, instead of being
+	 *  pressed into it from closer than the hold distance (UGrabbableComponent::SetHoldClearanceCm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "0", Units = "Centimeters"))
+	float PlateHoldClearanceCm = 10.0f;
+
+	/** Aimed snap: when the holder's view meets the seat's face within this (cm) of the seat, the snap is more forgiving
+	 *  (PlateAimSnapDistanceCm, PlateAimSnapAngleDeg instead of FEvaJobTuning's 40 cm / 30 degrees). Seats from the side. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "0", Units = "Centimeters"))
+	float PlateAimSnapRadiusCm = 35.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "0", Units = "Centimeters"))
+	float PlateAimSnapDistanceCm = 75.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "0", ClampMax = "89", Units = "Degrees"))
+	float PlateAimSnapAngleDeg = 60.0f;
+
+	/** A loose plate this far (cm) below the ship's lowest point fell off it: lost in space, back on its rack otherwise
+	 *  (docked, on the pad). Once per plate. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "100", Units = "Centimeters"))
+	float PlateFallLostBelowCm = 3000.0f;
+
+	// ---- Hull plate (the snap distance and angle are FEvaJobTuning's PlateSnapDistanceCm / PlateSnapAngleDeg) ----
+
+	/** Held inside the snap cone this long before it snaps (the nozzle's 0.15 s: a pass-by does not catch). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0", Units = "Seconds"))
+	float PlateSnapHoldSeconds = 0.12f;
+
+	/** The snap: pulled in from this far out along the seat's normal (cm), accelerating over PullSeconds, then settling. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0", Units = "Centimeters"))
+	float PlateSnapViaOutCm = 6.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0", Units = "Seconds"))
+	float PlateSnapPullSeconds = 0.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0", Units = "Seconds"))
+	float PlateSnapSettleSeconds = 0.08f;
+
+	/** After a refused or blown-off try, the same plate is not tried again for this long (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0", Units = "Seconds"))
+	float PlateRetrySeconds = 0.75f;
+
+	/** Blown off a Holed zone: out of the hull at this speed (cm/s), plus a sideways share and a tumble. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float PlateBlowOffSpeedCmS = 220.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0", ClampMax = "1"))
+	float PlateBlowOffSideFraction = 0.3f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0"))
+	float PlateBlowOffSpinDegS = 120.0f;
+
+	/** Let go outside (or off the seat before the clamps): if it is slower than this, it is nudged away from the ship
+	 *  at this speed (cm/s), so a plate never just hangs there. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float PlateDriftSpeedCmS = 35.0f;
+
+	/** A loose plate outside drifts this long before it is lost (billed). Grab it back in time and it is not. 0 = lost at
+	 *  once (the overboard rules). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Plate", meta = (ClampMin = "0", Units = "Seconds"))
+	float PlateDriftLoseSeconds = 3.0f;
+
+	// ---- Antenna dish (AEvaAntennaMount, AEvaAntennaDish) ----
+
+	/** The cable from the mast to the dish (cm; the hose rule). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "50", Units = "Centimeters"))
+	float DishCableLengthCm = 300.0f;
+
+	/** Torn off: it leaves the mast at this speed (cm/s) and spin (degrees/s), and floats out to the end of its cable. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float DishTearOffSpeedCmS = 45.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0"))
+	float DishTearOffSpinDegS = 20.0f;
+
+	/** The mast snap: the dish's pivot within this of DishSeat (cm), its up within this of the seat's (degrees), held
+	 *  there this long (s). Forgiving on purpose: line it up roughly and push. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "1", Units = "Centimeters"))
+	float DishSnapDistanceCm = 40.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "1", ClampMax = "90", Units = "Degrees"))
+	float DishSnapAngleDeg = 30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0", Units = "Seconds"))
+	float DishSnapHoldSeconds = 0.15f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0", Units = "Seconds"))
+	float DishSnapPullSeconds = 0.15f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0", Units = "Seconds"))
+	float DishSnapSettleSeconds = 0.12f;
+
+	/** Loose and weightless: a steady pull straight off the mast (cm/s^2, along DishSeat +Z). It drifts the torn-off dish
+	 *  out to the end of its cable and makes it hang and swing there like a slow pendulum (period about 2 pi
+	 *  sqrt(cable / pull): 20 s at 300 cm and 30). 0 = it just drifts. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0", UIMax = "200"))
+	float DishHangAccelCmS2 = 30.0f;
+
+	/** Loose and weightless: the dish's linear damping (the crate's 0.4 stops it within about a metre). Low keeps the
+	 *  swing going; its angular damping stays high (heavy to turn). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dish", meta = (ClampMin = "0", ClampMax = "2"))
+	float DishLooseLinearDamping = 0.02f;
+
+	// ---- Thruster pod creak (AEvaThrusterPod) ----
+
+	/** A Broken pod's tip is bent this far at its Kink (degrees), straight at 0 pry, back to 0 as the pry finishes. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pod", meta = (ClampMin = "0", ClampMax = "60", Units = "Degrees"))
+	float PodBentDeg = 25.0f;
+
+	/** How fast the tip follows the pry back into line (degrees/s) and how fast a hit bends it (degrees/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pod", meta = (ClampMin = "1"))
+	float PodStraightenDegS = 20.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pod", meta = (ClampMin = "1"))
+	float PodBendDegS = 150.0f;
+
+	/** The wobble while someone pries (degrees, Hz). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pod", meta = (ClampMin = "0", ClampMax = "10", Units = "Degrees"))
+	float PodPryWobbleDeg = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pod", meta = (ClampMin = "0", ClampMax = "20"))
+	float PodPryWobbleHz = 5.0f;
+
+	/** The bent tip also turns outward by this fraction of the bend (about AEvaThrusterPod::BendOutAxis). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Pod", meta = (ClampMin = "0", ClampMax = "2"))
+	float PodBendOutFraction = 0.35f;
+
+	// ---- Junk tumble (every machine, cosmetic) ----
+
+	/** A scraped-off junk piece leaves the glass at a speed in this range (cm/s), with this share sideways along its peel
+	 *  edge, spinning at this range (degrees/s), for this long, shrinking away over the last ShrinkSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Junk", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float JunkTumbleMinSpeedCmS = 150.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Junk", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float JunkTumbleMaxSpeedCmS = 250.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Junk", meta = (ClampMin = "0", ClampMax = "1"))
+	float JunkTumbleSideFraction = 0.3f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Junk", meta = (ClampMin = "0"))
+	float JunkTumbleMinSpinDegS = 90.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Junk", meta = (ClampMin = "0"))
+	float JunkTumbleMaxSpinDegS = 180.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Junk", meta = (ClampMin = "0.2", Units = "Seconds"))
+	float JunkTumbleLifeSeconds = 4.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Junk", meta = (ClampMin = "0", Units = "Seconds"))
+	float JunkTumbleShrinkSeconds = 0.5f;
+};
+
 /** The one FEvaPhysicsTuning: its defaults, overridable from Config/DefaultGame.ini (a plain config object: no extra module). */
 UCLASS(Config = Game, DefaultConfig)
 class TOTHEMOON_API UEvaPhysicsSettings : public UObject
@@ -425,6 +678,12 @@ public:
 	/** The tuning in use (the class default object's, from config). Any side. */
 	static const FEvaPhysicsTuning& GetTuning();
 
+	/** F6b: the outside jobs' physics feel (same config object). Any side. */
+	static const FEvaJobPhysicsTuning& GetJobTuning();
+
 	UPROPERTY(Config, EditAnywhere, Category = "EVA")
 	FEvaPhysicsTuning Tuning;
+
+	UPROPERTY(Config, EditAnywhere, Category = "EVA")
+	FEvaJobPhysicsTuning JobTuning;
 };

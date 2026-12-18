@@ -2,10 +2,13 @@
 
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaAirlock.h"
+#include "EVA/EvaJobComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaTetherReel.h"
 #include "ToTheMoonPlayerController.h"
+#include "ToTheMoonCharacter.h"
+#include "Physics/GrabberComponent.h"
 #include "Misc/PackageName.h"
 #include "CanvasItem.h"
 #include "Components/CapsuleComponent.h"
@@ -479,6 +482,26 @@ void UEvaSuitComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 // ---------------------------------------------------------------------------------------------------------------------
 // HUD
 
+void UEvaSuitComponent::AppendLetGoHint(const APawn* Pawn, FString& InOutLine)
+{
+	const AToTheMoonCharacter* Character = Cast<AToTheMoonCharacter>(Pawn);
+	const UGrabberComponent* Grabber = Character ? Character->GetGrabber() : nullptr;
+	if (!Grabber || !Grabber->IsHolding())
+	{
+		return;
+	}
+	// Charging (the Throw key held): a 5-cell meter, "THROW ###--"; empty while it is still a tap (a gentle let-go)
+	const float Charge = Character->GetThrowCharge01();
+	if (Charge >= 0.0f)
+	{
+		constexpr int32 EvaSuitThrowCells = 5;
+		const int32 Filled = FMath::Clamp(FMath::CeilToInt(Charge * EvaSuitThrowCells), 0, EvaSuitThrowCells);
+		InOutLine += TEXT("  |  THROW ") + FString::ChrN(Filled, TEXT('#')) + FString::ChrN(EvaSuitThrowCells - Filled, TEXT('-'));
+		return;
+	}
+	InOutLine += FString::Printf(TEXT("  |  [%s] let go / hold to throw"), *Character->GetThrowKeyLabel().ToString());
+}
+
 bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, bool& bOutDanger)
 {
 	using namespace TTMEvaSuitLocal;
@@ -547,6 +570,19 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		{
 			OutLine += TEXT("  |  LINE JAMMED");
 		}
+		// F6b: the job in reach ("DENT 2/5", "RIVET 1/4", "PRY 40%")
+		const FString JobText = bOutside ? UEvaJobComponent::BuildWristJobText(Pawn) : FString();
+		if (!JobText.IsEmpty())
+		{
+			OutLine += TEXT("  |  ") + JobText;
+		}
+		// Something in your hands outside: Grab grips a rail and keeps it, so say which key lets go (once per line; the
+		// THROW meter while the key is held)
+		const AToTheMoonCharacter* TTMCharacter = Cast<AToTheMoonCharacter>(Pawn);
+		if (bOutside && (!JobText.Contains(TEXT("[")) || (TTMCharacter && TTMCharacter->GetThrowCharge01() >= 0.0f)))
+		{
+			AppendLetGoHint(Pawn, OutLine);
+		}
 		return true;
 	}
 	if (bOutside)
@@ -556,6 +592,7 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		{
 			OutLine += TEXT("  |  ") + Puffs;
 		}
+		AppendLetGoHint(Pawn, OutLine);
 		bOutDanger = true;
 		return true;
 	}

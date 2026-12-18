@@ -340,11 +340,22 @@ public:
 	/** The shattered overlay's PatchSeat socket, else the hole. */
 	virtual FTransform GetPatchSeatWorldTransform() const override;
 
+	/** F6b: the junk piece's mesh for a JunkMask bit (1 tray, 2 tape, 4 foil), or null. Any side. physics-netcode's
+	 *  tumble starts from it; the scraper aims at its ScrapePoint. */
+	UStaticMeshComponent* GetJunkComponent(uint8 JunkBit) const;
+
+	/** F6b: where the scraper works on a piece (its ScrapePoint socket, else the mesh's bounds centre). */
+	FVector GetJunkScrapeWorldLocation(uint8 JunkBit) const;
+
 protected:
 
+	virtual void BeginPlay() override;
 	virtual void LoadArt() override;
 	virtual void ApplyZoneVisual(const FShipZoneNetState& State, bool bInstant) override;
 	virtual void AnimateVisual(float DeltaSeconds) override;
+
+	/** F6b: each piece tips off the glass about its PeelEdge socket by the replicated scraper strokes (every machine). */
+	void AnimateJunkPeel();
 
 	UPROPERTY(VisibleAnywhere, Category = "Nose Zone")
 	TObjectPtr<UStaticMeshComponent> Cracked;
@@ -410,4 +421,27 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UNiagaraComponent> HissFx;
+
+	/** F6b: each junk piece's rest pose (relative) and the lift shown (degrees). */
+	FTransform JunkRest[3];
+	float JunkLiftShown[3] = { 0.0f, 0.0f, 0.0f };
+	bool bJunkRestCaptured = false;
+};
+
+/**
+ *  F6b: the zone actor for a part with no inside art: ThrusterLeft, ThrusterRight, Antenna (the hull status board lamp is
+ *  their only inside look). It exists for its outside job point: place it anywhere and set OuterJobMountActor /
+ *  OuterJobMountSocket (the pod's JobPoint, the mast's DishSeat), or move OuterJob onto the spot by hand.
+ */
+UCLASS(Blueprintable)
+class TOTHEMOON_API AShipPartZoneActor : public AShipDamageZoneActor
+{
+	GENERATED_BODY()
+
+public:
+
+	AShipPartZoneActor();
+
+	/** No inside hole: the job point stands in for every hit and leak transform. */
+	virtual FTransform GetHoleWorldTransform() const override { return GetOuterJobWorldTransform(); }
 };

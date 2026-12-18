@@ -2,6 +2,7 @@
 
 #include "EVA/EvaDebug.h"
 #include "EVA/EvaAirlock.h"
+#include "EVA/EvaJobComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaSuitLocker.h"
@@ -64,6 +65,25 @@ bool TTMEvaDebug::RunServerCommand(APlayerController* PC, const FString& Command
 	if (Command == TEXT("Status"))
 	{
 		AEvaAirlock::GetDebugLines(PC, OutLines);
+		if (const UEvaJobComponent* Jobs = UEvaJobComponent::Get(PC))
+		{
+			Jobs->GetDebugLines(OutLines);
+		}
+		TTMEvaPhysicsBridge::GetJobPhysicsDebugLines(PC, OutLines);
+		return true;
+	}
+
+	// F6b: EvaJob <Zone|Junk> [seat]
+	if (Command == TEXT("Job"))
+	{
+		if (UEvaJobComponent* Jobs = UEvaJobComponent::Get(PC))
+		{
+			Jobs->RunDebugCommand(PC, Args, OutLines);
+		}
+		else
+		{
+			OutLines.Add(TEXT("no outside job state (game state is not AToTheMoonGameState)."));
+		}
 		return true;
 	}
 

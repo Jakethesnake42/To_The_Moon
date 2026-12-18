@@ -15,6 +15,7 @@
 #include "Hazards/AsteroidFieldTypes.h"
 #include "Repair/RepairTypes.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/EvaJobTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -85,6 +86,11 @@ public:
 	 *  playtest. Copied to clients by AEvaAirlock at MissionStart. The tether and movement numbers are physics-netcode's. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|EVA")
 	FEvaAirlockTuning EvaAirlockTuning;
+
+	/** EVA outside jobs (Docs/EVA_Plan.md F6b): hits, rivets, strokes, pry and bolt times, reach, the co-op speed-up.
+	 *  PLACEHOLDERS for playtest. Copied to clients by UEvaJobComponent at MissionStart. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|EVA")
+	FEvaJobTuning EvaJobTuning;
 
 	/** The docking timeline at Arrival (brake, clunk, exterior switch, length). PLACEHOLDERS. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")

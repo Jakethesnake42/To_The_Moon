@@ -15,6 +15,11 @@ int32 FShipRepairTuning::GetLostValue(ERepairToolKind Kind) const
 	case ERepairToolKind::DuctTape:		return LostValueDuctTape;
 	case ERepairToolKind::Wrench:		return LostValueWrench;
 	case ERepairToolKind::Extinguisher:	return LostValueExtinguisher;
+	case ERepairToolKind::Mallet:		return LostValueMallet;
+	case ERepairToolKind::RivetGun:		return LostValueRivetGun;
+	case ERepairToolKind::Scraper:		return LostValueScraper;
+	case ERepairToolKind::PryBar:		return LostValuePryBar;
+	case ERepairToolKind::HullPlate:	return LostValueHullPlate;
 	default:							return 0;
 	}
 }
@@ -41,6 +46,11 @@ namespace ShipRepair
 		case ERepairToolKind::DuctTape:		return LOCTEXT("ToolTape", "Duct tape");
 		case ERepairToolKind::Wrench:		return LOCTEXT("ToolWrench", "Wrench");
 		case ERepairToolKind::Extinguisher:	return LOCTEXT("ToolExtinguisher", "Extinguisher");
+		case ERepairToolKind::Mallet:		return LOCTEXT("ToolMallet", "Hull mallet");
+		case ERepairToolKind::RivetGun:		return LOCTEXT("ToolRivetGun", "Rivet gun");
+		case ERepairToolKind::Scraper:		return LOCTEXT("ToolScraper", "Scraper");
+		case ERepairToolKind::PryBar:		return LOCTEXT("ToolPryBar", "Pry bar");
+		case ERepairToolKind::HullPlate:	return LOCTEXT("ToolHullPlate", "Hull plate");
 		default:							return LOCTEXT("ToolUnknown", "Tool");
 		}
 	}
@@ -54,6 +64,11 @@ namespace ShipRepair
 		case ERepairToolKind::DuctTape:		return TEXT("Tape");
 		case ERepairToolKind::Wrench:		return TEXT("Wrench");
 		case ERepairToolKind::Extinguisher:	return TEXT("Extinguisher");
+		case ERepairToolKind::Mallet:		return TEXT("Mallet");
+		case ERepairToolKind::RivetGun:		return TEXT("RivetGun");
+		case ERepairToolKind::Scraper:		return TEXT("Scraper");
+		case ERepairToolKind::PryBar:		return TEXT("PryBar");
+		case ERepairToolKind::HullPlate:	return TEXT("HullPlate");
 		default:							return TEXT("Tool");
 		}
 	}
@@ -62,7 +77,8 @@ namespace ShipRepair
 	{
 		const FString Trimmed = Text.TrimStartAndEnd();
 		for (const ERepairToolKind Kind : { ERepairToolKind::PatchPlate, ERepairToolKind::Welder, ERepairToolKind::DuctTape,
-			ERepairToolKind::Wrench, ERepairToolKind::Extinguisher })
+			ERepairToolKind::Wrench, ERepairToolKind::Extinguisher, ERepairToolKind::Mallet, ERepairToolKind::RivetGun,
+			ERepairToolKind::Scraper, ERepairToolKind::PryBar, ERepairToolKind::HullPlate })
 		{
 			if (Trimmed.Equals(GetToolId(Kind), ESearchCase::IgnoreCase))
 			{

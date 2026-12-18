@@ -191,6 +191,10 @@ public:
 	/** The arrival reel-in is pulling this spacewalker home. */
 	bool IsArrivalReeling() const { return bArrivalReel; }
 
+	/** Server: set down in the airlock at the docking brake (ServerSetDownInAirlock) within the last Seconds. What they
+	 *  carried comes along: the F6b come-along rules still apply for a moment after the reel-in ended. */
+	bool WasArrivalSetDownWithin(double Seconds) const;
+
 	/** The crank is turning but a braced spacewalker on a rail holds the line ("LINE JAMMED"). */
 	bool IsLineJammed() const { return bJammed; }
 
@@ -333,6 +337,9 @@ protected:
 
 	UPROPERTY(Replicated)
 	bool bArrivalReel = false;
+
+	/** Server: world time of the last docking-brake set-down (negative = never). */
+	double LastArrivalSetDownTime = -1.0;
 
 	UPROPERTY(Replicated)
 	bool bJammed = false;

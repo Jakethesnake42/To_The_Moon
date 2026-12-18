@@ -15,6 +15,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set EVAJobs
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set HullExterior   (also HazardsEVA)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ShipLayout
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6d
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Pillbox
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
@@ -62,6 +63,17 @@ the copilot seat, the cockpit door leaf and the DOORS & AIR panel, and re-import
 the same name (console, glass, reticle, Hull Status Board, hull dial face, the windshield overlays and junk, the outside
 hull, wings, pods, mast, the inner door frame, the flat outer zone plate). The portholes, the bulkhead A window and the
 door leaf's porthole get M_Windshield_Glass on their glass slot. Run FlightDeck before it once. README "Ship layout".
+F6d (build_f6d.py, Docs/Art/EVA_Brief.md sections 22-23) imports the suit trim (gloves, boots, knee pad), the uniform
+collar and cuff, the Hull-O-Vision monitor, its selector plate, the hull camera and its boom, and re-imports the meshes
+it rebuilt in place (helmet, backpack, chest box, tether segment, console, fin, wing, and the 104 cm tool board). It imports T_Palette_Player /
+_RMA (Textures, from build_first_playable.py) and T_UI_HullCamLabels (Textures/Icons, from build_f6d_textures.py:
+nearest, no mips), (re)builds MI_Suit_<colour> x 8 (children of M_Pax_Placeholder on the player palette, SwatchUV from
+Palette_Player.csv), MI_SuitTrim_Starlight / _Ink / _CabinTeal / _HullCream (the main palette), RT_HullCam (160 x 120)
+and M_HullCamScreen. Slots are matched by name: PlayerColour gets MI_Suit_ShuttleOrange, PlayerTrim
+MI_SuitTrim_CabinTeal, TetherPair MI_SuitTrim_HullCream, the uniform's UniformBand / UniformPiping
+MI_SuitTrim_CabinTeal / MI_SuitTrim_Ink (the code swaps in each player's MIs from Palette_Player.csv),
+M_HullCamScreen the screen material. Any later run loads them if they exist (else MI_Palette and a NOTE). Run
+PassengerBoarding before it once (M_Pax_Placeholder). README "F6d".
 """
 import csv
 import os
@@ -204,6 +216,20 @@ SETS = {
         # Review 1: the pilot seat (cushion colour on the back) and the CYCLE panel (Lamp_Loose)
         'SM_FlightDeck_PilotSeat', 'SM_Airlock_CyclePanel',
     ],
+    # Docs/Art/EVA_Brief.md sections 22-23 (build_f6d.py): suit colours, the uniform trim, the hull camera
+    'F6d': [
+        'SM_Suit_Glove_L', 'SM_Suit_Glove_R', 'SM_Suit_Boot_L', 'SM_Suit_Boot_R', 'SM_Suit_KneePad',
+        'SM_Uniform_Collar', 'SM_Uniform_Cuff', 'SM_FlightDeck_HullCamMonitor', 'SM_FlightDeck_HullCamPlate',
+        'SM_ShipExt_HullCam', 'SM_ShipExt_HullCamBoom',
+        # rebuilt in place (player-colour slots; the console's cheek block; the hull camera sockets)
+        'SM_Suit_Helmet', 'SM_Suit_Backpack', 'SM_Suit_ChestBox', 'SM_Tether_Segment', 'SM_FlightDeck_Console',
+        'SM_ShipExt_Fin', 'SM_ShipExt_Wing',
+        # Review 1 (F6d): the tool board at 104 wide, its tools re-laid (same Home_* / LanyardPeg_* socket names)
+        'SM_Airlock_ToolBoard',
+    ],
+    # Jake's dash gaps: the console's hood and glare shield (the exact boolean had dropped them), the shell's skin winding
+    # under the windshield, its pane frame bands and floor cove. Same sockets and slots as before.
+    'DashFix': ['SM_Ship_CockpitShell', 'SM_FlightDeck_Console'],
     # Docs/Art/Pillbox_Brief.md (build_pillbox.py): the roof Rock-Buster turret (milestone 5, P1-P2)
     'Pillbox': [
         'SM_Pillbox_Collar', 'SM_Pillbox_Bubble', 'SM_Pillbox_Barrel', 'SM_Pillbox_HeatNeedle',
@@ -217,7 +243,9 @@ SET_ICONS = {
                        'T_Want_Drink', 'T_Want_Calm', 'T_Want_Stretch'],
     'InsideRepairs': ['T_UI_FoamSplat'],      # from build_repair_textures.py
     'EVA': ['T_UI_HelmetFrame'],              # from build_eva_textures.py
+    'F6d': ['T_UI_HullCamLabels'],            # from build_f6d_textures.py (pixel font: nearest, no mips, below)
 }
+PIXEL_ICONS = {'T_UI_HullCamLabels'}          # sampled texel-exact by M_HullCamScreen: nearest filter, no mips
 ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
 ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
 PAX_MATS = ONLY_SET in (None, 'PassengerBoarding')     # only these runs rebuild the stage 7 materials
@@ -695,12 +723,192 @@ for n in ICON_NAMES:
         continue
     tex.set_editor_property('srgb', True)
     tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_EDITOR_ICON)
-    tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE)
+    if n in PIXEL_ICONS:
+        tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+        tex.set_editor_property('filter', unreal.TextureFilter.TF_NEAREST)
+    else:
+        tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE)
     tex.set_editor_property('never_stream', True)
     tex.modify()
     log.append(f'{n}: {tex.blueprint_get_size_x()} x {tex.blueprint_get_size_y()}, sRGB {tex.get_editor_property("srgb")}, '
                f'{tex.get_editor_property("compression_settings")}, mips {tex.get_editor_property("mip_gen_settings")}, '
                f'never stream {tex.get_editor_property("never_stream")}')
+
+# ---------------------------------------------------------------- F6d: player colours and the hull camera screen
+F6D_MATS = ONLY_SET in (None, 'F6d')     # only these runs (re)build the suit MIs, RT_HullCam and M_HullCamScreen
+SUIT_DEFAULT = ('MI_Suit_ShuttleOrange', 'MI_SuitTrim_CabinTeal', 'MI_SuitTrim_HullCream')   # body, trim, tether pair
+HCS_HLSL = r"""
+// M_HullCamScreen (EVA_Brief section 23): UV = the screen slot's 0-1 UV (U right, V down). Returns the emissive colour.
+float2 c = UV - 0.5;
+float2 s = 0.5 + c * (1.0 + 0.06 * 4.0 * dot(c, c));                       // barrel, k = 0.06
+float inb = (s.x >= 0.0 && s.x < 1.0 && s.y >= 0.0 && s.y < 1.0) ? 1.0 : 0.0;
+float3 raw = Texture2DSample(Feed, FeedSampler, float2(s.x, frac(s.y + Roll))).rgb;
+float L = dot(raw, float3(0.2126, 0.7152, 0.0722));
+float st = min(floor(saturate(L) * 5.0), 4.0) / 4.0;                     // 5 steps
+float3 col = st <= 0.5 ? lerp(InkC, AmbC, saturate(st / 0.5)) : lerp(AmbC, StarC, saturate((st - 0.5) / 0.5));
+float rowN = floor(saturate(UV.y) * 120.0);
+col *= (fmod(rowN, 2.0) >= 1.0) ? 0.6 : 1.0;                             // scanlines: every other line at 60 %
+// the channel name, top left, on the undistorted UV: 2 atlas texels a feed pixel, a 1 px Ink drop shadow
+float2 lsz = float2(0.40, 8.0 / 120.0);
+float2 lu = (UV - 0.075 - float2(1.0 / 160.0, 1.0 / 120.0)) / lsz;
+if (lu.x >= 0.0 && lu.x < 1.0 && lu.y >= 0.0 && lu.y < 1.0)
+    if (Texture2DSample(Labels, LabelsSampler, float2(lu.x, (Channel + lu.y) / 5.0)).a > 0.5) col = InkC;
+lu = (UV - 0.075) / lsz;
+if (lu.x >= 0.0 && lu.x < 1.0 && lu.y >= 0.0 && lu.y < 1.0)
+    if (Texture2DSample(Labels, LabelsSampler, float2(lu.x, (Channel + lu.y) / 5.0)).a > 0.5) col = StarC;
+// the rounded-rectangle edge fading to Ink
+float2 p = (s - 0.5) * float2(4.0, 3.0);
+float2 q = abs(p) - float2(1.5, 1.0);
+float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.5;
+col = lerp(InkC, col, saturate(-sdf / 0.06) * inb);
+// PowerOn: 0 off (Ink); 0-0.3 a Starlight dot grows into a line across; 0.3-1 the line opens into the picture
+float pw = saturate(PowerOn);
+float w = saturate(pw / 0.3);
+float h = saturate((pw - 0.3) / 0.7);
+float2 d = abs(UV - 0.5);
+float m = (d.x < 0.5 * w && d.y < max(0.5 * h, 0.006)) ? 1.0 : 0.0;
+float3 o = lerp(InkC, lerp(StarC, col, h), m);
+o += StarC * exp(-dot(d, d) * 4000.0) * (1.0 - h) * step(0.001, pw);    // the dot
+return o;
+"""
+
+
+def build_f6d_materials():
+    """T_Palette_Player / _RMA, MI_Suit_* x 8, MI_SuitTrim_*, RT_HullCam and M_HullCamScreen (EVA_Brief 22-23)."""
+    out = {}
+    at.import_asset_tasks([task(f'{SRC}/Textures/T_Palette_Player.png', TEX_DIR),
+                           task(f'{SRC}/Textures/T_Palette_Player_RMA.png', TEX_DIR)])
+    pcol, prma = unreal.load_asset(TEX_DIR + '/T_Palette_Player'), unreal.load_asset(TEX_DIR + '/T_Palette_Player_RMA')
+    for tex, srgb in ((pcol, True), (prma, False)):
+        tex.set_editor_property('srgb', srgb)
+        tex.set_editor_property('filter', unreal.TextureFilter.TF_NEAREST)
+        tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+        tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_EDITOR_ICON)
+        tex.set_editor_property('lod_group', unreal.TextureGroup.TEXTUREGROUP_PIXELS2D)
+        tex.modify()
+        log.append(f'{tex.get_name()}: {tex.blueprint_get_size_x()} x {tex.blueprint_get_size_y()}, sRGB {srgb}, nearest, no mips')
+    pax_path = MAT_DIR + '/M_Pax_Placeholder'
+    if not eal.does_asset_exist(pax_path):
+        log.append('NOTE M_Pax_Placeholder missing: MI_Suit_* / MI_SuitTrim_* not made (run --set PassengerBoarding first)')
+    else:
+        pax = unreal.load_asset(pax_path)
+        with open(f'{SRC}/Textures/Palette_Player.csv', newline='') as f:
+            rows = list(csv.DictReader(f))
+        for r in rows:            # the player palette is one row of 8 cells: SwatchUV = (U, 1 - V) = (U, 0.5)
+            mi = get_or_create(r['BodyMI'], MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+            mel.set_material_instance_parent(mi, pax)
+            mel.set_material_instance_texture_parameter_value(mi, 'PaletteColor', pcol)
+            mel.set_material_instance_texture_parameter_value(mi, 'PaletteRMA', prma)
+            mel.set_material_instance_vector_parameter_value(mi, 'SwatchUV', unreal.LinearColor(float(r['U']), 1.0 - float(r['V']), 0, 0))
+            log.append(f'{r["BodyMI"]}: T_Palette_Player SwatchUV ({float(r["U"]):.4f}, {1.0 - float(r["V"]):.4f}) = {r["Name"]} '
+                       f'{r["Hex"]}; trim {r["TrimMI"]}, tether pair {r["PairMI"]}')
+        with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
+            uv = {r['Name']: (float(r['U']), float(r['V'])) for r in csv.DictReader(f)}
+        trims = {r['Trim'] for r in rows} | {r['TetherPair'] for r in rows}
+        trims |= {r[c][len('MI_SuitTrim_'):] for r in rows for c in ('BandMI', 'PipingMI') if r[c].startswith('MI_SuitTrim_')}
+        for sw in sorted(trims):
+            mi = get_or_create(f'MI_SuitTrim_{sw}', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+            mel.set_material_instance_parent(mi, pax)
+            mel.set_material_instance_vector_parameter_value(mi, 'SwatchUV', unreal.LinearColor(uv[sw][0], 1.0 - uv[sw][1], 0, 0))
+            log.append(f'MI_SuitTrim_{sw}: T_Palette_BaseColor SwatchUV ({uv[sw][0]:.4f}, {1.0 - uv[sw][1]:.4f})')
+    # the feed: one 160 x 120 render target, captured by hand at 10 Hz (gameplay code)
+    rt = get_or_create('RT_HullCam', TEX_DIR, unreal.TextureRenderTarget2D, unreal.TextureRenderTargetFactoryNew())
+    rt.set_editor_property('size_x', 160)
+    rt.set_editor_property('size_y', 120)
+    rt.set_editor_property('render_target_format', unreal.TextureRenderTargetFormat.RTF_RGBA8)
+    rt.set_editor_property('address_x', unreal.TextureAddress.TA_CLAMP)
+    rt.set_editor_property('address_y', unreal.TextureAddress.TA_CLAMP)
+    rt.set_editor_property('clear_color', unreal.LinearColor(0, 0, 0, 1))
+    rt.modify()
+    log.append('RT_HullCam: 160 x 120 RGBA8, clamp')
+    labels = unreal.load_asset(TEX_DIR + '/Icons/T_UI_HullCamLabels')
+    if not isinstance(labels, unreal.Texture2D):
+        log.append('NOTE T_UI_HullCamLabels missing: M_HullCamScreen not built (run build_f6d_textures.py, then --set F6d)')
+        return
+    # M_HullCamScreen: Unlit; the palette cells as parameters (InkUV / AmberUV / StarUV sample T_Palette_BaseColor)
+    mat = get_or_create('M_HullCamScreen', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
+    mel.delete_all_material_expressions(mat)
+    mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property('blend_mode', unreal.BlendMode.BLEND_OPAQUE)
+    with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
+        uv = {r['Name']: (float(r['U']), float(r['V'])) for r in csv.DictReader(f)}
+    cells = []
+    for k, (pn, sw) in enumerate((('InkUV', 'Ink'), ('AmberUV', 'ScopeAmber_Glow'), ('StarUV', 'Starlight'))):
+        vp = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -1300, -200 + 220 * k)
+        vp.set_editor_property('parameter_name', pn)
+        vp.set_editor_property('default_value', unreal.LinearColor(uv[sw][0], 1.0 - uv[sw][1], 0, 0))
+        mk = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -1100, -200 + 220 * k)
+        mk.set_editor_property('r', True); mk.set_editor_property('g', True)
+        mk.set_editor_property('b', False); mk.set_editor_property('a', False)
+        ts = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -900, -200 + 220 * k)
+        ts.set_editor_property('texture', tex_col)
+        ts.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+        mel.connect_material_expressions(vp, '', mk, '')
+        mel.connect_material_expressions(mk, '', ts, 'UVs')
+        cells.append(ts)
+    uvn = mel.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -900, -500)
+    feed = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, -900, 500)
+    feed.set_editor_property('parameter_name', 'Feed')
+    feed.set_editor_property('texture', rt)
+    lab = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, -900, 650)
+    lab.set_editor_property('parameter_name', 'Labels')
+    lab.set_editor_property('texture', labels)
+    scal = {}
+    for k, (pn, dv) in enumerate((('Channel', 1.0), ('PowerOn', 1.0), ('Roll', 0.0), ('Brightness', 1.6))):
+        sp = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -900, 800 + 120 * k)
+        sp.set_editor_property('parameter_name', pn)
+        sp.set_editor_property('default_value', dv)
+        scal[pn] = sp
+    cu = mel.create_material_expression(mat, unreal.MaterialExpressionCustom, -400, 200)
+    cu.set_editor_property('code', HCS_HLSL)
+    cu.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    cu.set_editor_property('description', 'HullCamScreen')
+    names = ['UV', 'Feed', 'Labels', 'Channel', 'PowerOn', 'Roll', 'InkC', 'AmbC', 'StarC']
+    ins = []
+    for n_ in names:
+        ci = unreal.CustomInput()
+        ci.set_editor_property('input_name', n_)
+        ins.append(ci)
+    cu.set_editor_property('inputs', ins)
+    for src_, n_ in ((uvn, 'UV'), (feed, 'Feed'), (lab, 'Labels'), (scal['Channel'], 'Channel'),
+                     (scal['PowerOn'], 'PowerOn'), (scal['Roll'], 'Roll')):
+        mel.connect_material_expressions(src_, '', cu, n_)
+    for ts, n_ in zip(cells, ('InkC', 'AmbC', 'StarC')):
+        mel.connect_material_expressions(ts, 'RGB', cu, n_)
+    m1 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -150, 200)
+    mel.connect_material_expressions(cu, '', m1, 'A')
+    mel.connect_material_expressions(scal['Brightness'], '', m1, 'B')
+    eai = mel.create_material_expression(mat, unreal.MaterialExpressionEyeAdaptationInverse, -150, 400)
+    m2 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, 50, 200)
+    mel.connect_material_expressions(m1, '', m2, 'A')
+    mel.connect_material_expressions(eai, '', m2, 'B')
+    mel.connect_material_property(m2, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(mat)
+    mat.modify()
+    log.append('M_HullCamScreen: Unlit, Custom HLSL (barrel 0.06, 5-step Ink / ScopeAmber_Glow / Starlight, scanlines, '
+               'label atlas, rounded edge, PowerOn, Roll) x Brightness x EyeAdaptationInverse; params Feed, Labels, '
+               'Channel (0 AUTO .. 4 STBD), PowerOn, Roll, Brightness, InkUV, AmberUV, StarUV')
+
+
+if F6D_MATS:
+    build_f6d_materials()
+
+
+def _load_or(path, fallback, what):
+    if eal.does_asset_exist(path):
+        return unreal.load_asset(path)
+    if ONLY is None or ONLY & set(SETS['F6d']):
+        log.append(f'NOTE {path} missing: {what} slots use MI_Palette (run --set F6d)')
+    return fallback
+
+
+SLOT_MATS = {'PlayerColour': _load_or(f'{MAT_DIR}/{SUIT_DEFAULT[0]}', None, 'PlayerColour'),
+             'PlayerTrim': _load_or(f'{MAT_DIR}/{SUIT_DEFAULT[1]}', None, 'PlayerTrim'),
+             'TetherPair': _load_or(f'{MAT_DIR}/{SUIT_DEFAULT[2]}', None, 'TetherPair'),
+             'M_HullCamScreen': _load_or(f'{MAT_DIR}/M_HullCamScreen', None, 'the hull camera screen'),
+             # the uniform's collar and cuffs, default player (Shuttle Orange): Cabin Teal bands, Ink piping (Review 1)
+             'UniformBand': _load_or(f'{MAT_DIR}/MI_SuitTrim_CabinTeal', None, 'UniformBand'),
+             'UniformPiping': _load_or(f'{MAT_DIR}/MI_SuitTrim_Ink', None, 'UniformPiping')}
 
 # ---------------------------------------------------------------- meshes (legacy FBX path: honours UCX and our options)
 unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 0')
@@ -784,7 +992,10 @@ for name in FBX_NAMES:
         continue
     n_slots = len(sm.static_materials)
     for i in range(max(1, n_slots)):
-        if name in GLASS:
+        slot_ = str(sm.static_materials[i].material_slot_name) if i < n_slots else ''
+        if slot_ in SLOT_MATS:             # F6d: matched by the slot's name (PlayerColour, PlayerTrim, TetherPair, the screen)
+            m_ = SLOT_MATS[slot_] or mi_pal
+        elif name in GLASS:
             m_ = m_glass
         elif name in GLASS_SLOTS and 'glass' in str(sm.static_materials[i].material_slot_name).lower():
             m_ = m_glass

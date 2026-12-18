@@ -448,6 +448,8 @@ underneath.
 **Suit identity:** suits are numbered **1** and **2** (big stencils). Player colours are not defined yet (ArtStyle open
 question 17); each part has a `PlayerStripe` material-free band built in `CabinTeal` that becomes the player's colour
 when that is decided.
+> **Superseded (player colours, 17 Dec 2026):** Jake decided per-player suit colours; section 22 says which parts take the
+> colour, the swatches and the material instances. The 1 / 2 stencils stay.
 
 | Mesh | Socket on the mannequin (bone) | Build (cm, part frame: +X forward, +Z up) | Swatch | Tris |
 | --- | --- | --- | --- | --- |
@@ -920,6 +922,247 @@ particles, all opaque.
   **Motion (gameplay-coder / editor-operator):** it flies in from 60 m along a curve over 8 s, swings the net once round the
   adrift crew member (0.6 s), honks, and leaves; the crew member hides at the swing. Seen by everyone who is looking.
 - **Tone (ArtStyle and MissionFlow 4a):** nobody is hurt; the net and the honk are the comedy, the respawn is a shrug.
+
+## F6d: player suit colours and the hull-camera monitor (Jake's calls, 17 Dec 2026)
+
+**From:** art-director, 17 Dec 2026, on branch claude/f6b-outside-jobs. **Status:** brief; nothing built.
+**Decided by Jake:** each player's suit has its own colour, picked from **red, yellow, green, blue, purple, white, black and
+orange**; the pilot gets a **hull-camera monitor** in the cockpit to watch the spacewalkers. (This replaces the EVA_Plan /
+ShipLayout_Plan "no monitor for now".) Everything else here is an art call, listed in "Calls" at the end of this part.
+**Sketch:** `Docs/Art/EVA_ColoursCam_Sketch.png` (+ `_Gray`), made by `Docs/Art/eva_colours_cam_sketch.py`. It shows the eight
+suits on deep space, on the cream hull (sunlit and shade) and on the hold wall, in colour, in grey and as a deuteranope sees
+them, at about 20 m; the swatch strip; the cockpit plan with the monitor; the four hull cameras; and a mock of the feed.
+
+### 22. Player suit colours
+
+**Purpose:** at 20 m, on space, on the hull or in the hold, you can tell which friend is which, and your own colour is with
+you in first person. The colour is identity, never a signal: it never blinks or lights up, and it is never a triangle,
+circle or diamond.
+
+**The rule that makes it work:** every suit is **two values**. The body takes the player colour; the gloves, boots, knee pads
+and the crest's edges take a **trim** that is far from the body in grey (light trim on dark suits, dark trim on light ones).
+The cream hard parts (helmet ring, tanks, chest box) stay as built. So a black suit on black space still shows its light
+gloves, boots, knees, tanks and helmet ring, and a white suit on the cream hull still shows its Ink gloves, boots and knees.
+This is the board's "contrasting gloves, boots and knee pads" (ArtStyle "The crew suit, from the board").
+
+**The swatches** (a new 8-cell strip `T_Palette_Player`, satin 0.5; recorded in ArtStyle "Player suit colours"; none of them
+is a reserved swatch):
+
+| Cell | Name (Jake's word) | Hex | Grey | Trim (gloves, boots, knees, crest edge) | Tether twist | Why this one |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | **Jet Black** (black) | `#26262E` | 39 | `Starlight` | Jet Black + `HullCream` | A blue-black, never pure black; satin, so it catches a sheen on space |
+| 1 | **Cherry Red** (red) | `#9C2335` | 62 | `Starlight` | Cherry + `HullCream` | Deeper and darker than Hazard Red (`#E63946`, grey 95), so it reads as a colour, not an alarm |
+| 2 | **Cobalt Blue** (blue) | `#2E5AAE` | 87 | `Starlight` | Cobalt + `HullCream` | Darker and less electric than Signal Blue (`#3A86FF`, grey 127) |
+| 3 | **Grape** (purple) | `#A24D9C` | 101 | `Starlight` | Grape + `HullCream` | Leans plum (red-purple), so it stays apart from Cobalt for colour-blind players |
+| 4 | **Avocado** (green) | `#6E8B2F` | 126 | `Ink` | Avocado + `HullCream` | The 60s kitchen green, nowhere near Go Green (`#2EC4B6`, a teal) |
+| 5 | **Shuttle Orange** (orange) | `#FF7A2F` | 145 | `CabinTeal` | Orange + `HullCream` (as built) | The company suit and the default; teal trim is the company uniform |
+| 6 | **Harvest Gold** (yellow) | `#B89A3E` | 154 | `Ink` | Gold + `HullCream` | The 60s appliance gold: muted and brown, so it never reads as Hi-Vis "grab this" (`#FFC93C`, grey 202) |
+| 7 | **Moon White** (white) | `#EEF1F5` | 241 | `Ink` | Moon White + **`Ink`** | Cool white, against the warm Hull Cream; the only suit whose tether pair is Ink (cream on white vanishes) |
+
+- **Value ladder:** 39, 62, 87, 101, 126, 145, 154, 241, against Deep Space 24, the sunlit hull 215-235 and its shade about
+  110-150, and the hold's slate dado 82 and cream wall 235. Mid suits (Cobalt to Gold) read on every background by value;
+  the four extremes lean on their trim.
+- **Colour-blind pairs (deuteranope and protanope simulation):** Shuttle Orange / Harvest Gold / Avocado / Cherry turn into
+  olives, and Cobalt / Grape into blues. Their trims differ (Orange's teal against Gold's and Avocado's Ink; Cherry's light
+  trim against Avocado's dark), and the names on the HUD chips (below) settle the rest.
+- **Default order** when players join before anyone picks: **Shuttle Orange, Cobalt Blue, Moon White, Jet Black**. That spreads
+  the values (145, 87, 241, 39) and is safe for every common colour-blindness. Colours are unique per crew.
+
+**What takes the colour** (only while suited; unsuited, the uniform stays Shuttle Orange, see "Calls"):
+
+| Part | What changes | Slot and material |
+| --- | --- | --- |
+| Crew body (`SKM_Manny_Simple` / `SKM_Quinn_Simple`, third person) | The whole body: the suit | `MI_Suit_<Colour>` on the mesh while suited; back to the uniform material when unsuited |
+| First-person arms (`FirstPersonMesh`) | The sleeves you see in your own hands | `MI_Suit_<Colour>` while suited |
+| `SM_Suit_Glove_L` / `_R` (**new**, on `hand_l` / `hand_r`) | A chunky 60s gauntlet: a mitten 1.3x the hand, a cuff 12 long, a chrome wrist ring | slot 0 `MI_Palette` (ring `ChromeTrim`, seams `Ink`), slot `PlayerTrim`. Two copies: third person (owner-no-see) and first person on the arms' hand bones (only-owner-see) |
+| `SM_Suit_Boot_L` / `_R` (**new**, on `foot_l` / `foot_r`) | A moon boot: a rounded box over the foot, a cuff 18 tall, an Ink sole 2 thick with three tread ribs | slot 0 `MI_Palette` (sole), slot `PlayerTrim` |
+| `SM_Suit_KneePad` (**new**, twice, on `calf_l` / `calf_r` at the knee) | A rounded pad 12 x 10 x 3 | slot `PlayerTrim` |
+| `SM_Suit_Helmet` (rebuild in place) | The crest ridge widens from 3 to 5 cm, in the player colour with a 1 cm trim edge each side, so it reads from behind and above (the view you get of a friend on the hull) | crest on slot `PlayerColour`, edges on `PlayerTrim` |
+| `SM_Suit_Backpack`, `SM_Suit_ChestBox` (rebuild in place) | The faces now built as `CabinTeal` "player stripe" (the frame's side edges, the box's edge) | slot `PlayerColour` |
+| `SM_Tether_Segment` (rebuild in place) | The barber-pole twist: the orange bands become the player colour, the cream bands the tether pair | slot `PlayerColour`, slot `TetherPair` |
+| `SM_Suit_Belt`, numbers, beacon, chest lamp | No change. The belt stays Cabin Teal (company kit); the **1** / **2** stencils stay (they are the locker bays, not the players) | as built |
+| `SM_EVA_HelmetBand_1..4` (PR 25 set, never wired) | Retired: the crest does their job | - |
+
+**Materials for pipeline-artist** (all children of `M_Pax_Placeholder`, which already samples a palette at a constant
+`SwatchUV` and has the `PaletteColor` / `PaletteRMA` texture parameters; no change to the main palette's 8 x 4 grid):
+- **`T_Palette_Player`** (8 x 1 cells of 16 px, the eight hexes above in cell order) and **`T_Palette_Player_RMA`** (roughness
+  0.5, metallic 0 in every cell), built by the palette code beside `T_Palette`, same compression and filtering.
+- **Body, 8:** `MI_Suit_JetBlack`, `MI_Suit_CherryRed`, `MI_Suit_CobaltBlue`, `MI_Suit_Grape`, `MI_Suit_Avocado`,
+  `MI_Suit_ShuttleOrange`, `MI_Suit_HarvestGold`, `MI_Suit_MoonWhite`: `PaletteColor` = `T_Palette_Player`, `PaletteRMA` =
+  `T_Palette_Player_RMA`, `SwatchUV` = ((cell + 0.5) / 8, 0.5). `MI_Crew_Suit` stays as it is (Shuttle Orange).
+- **Trim, 4:** `MI_SuitTrim_Starlight`, `MI_SuitTrim_Ink`, `MI_SuitTrim_CabinTeal`, `MI_SuitTrim_HullCream`: the main
+  `T_Palette`, `SwatchUV` at those cells.
+- The parent needs **Used with Skeletal Mesh** (already on) and **Used with Spline Meshes** (the tether), saved on the asset.
+- **Slot names are the contract:** `PlayerColour`, `PlayerTrim`, `TetherPair` (Blender material names; check the import
+  report). Code sets the instance by slot name; no dynamic material instances, no vertex colours.
+- Tris: glove 250 each, boot 300 each, knee pad 80 each; the helmet, pack, box and tether keep their budgets.
+
+**Data for gameplay-coder** (server picks, clients show): the player's colour index 0-7 lives on the PlayerState, server
+authoritative and unique per crew, replicated; on change (and on suiting up or taking the suit off) each client sets the
+slots on that character. One table maps index to body MI, trim MI and tether pair MI (the three right-hand columns above).
+
+**Where the colour shows in the HUD and first person:**
+- **First person:** your sleeves and your gloves (in your colour and trim) are on screen whenever your hands are, and your
+  tether runs out from you in your twist.
+- **Wrist strip:** a **chip** at the strip's left end: a rounded square 0.018 x screen height, filled with the body colour,
+  a 2 px border in the trim colour (so a Jet Black chip shows on the Ink strip), then the strip as now.
+- **HUD crew lines** (the EVA status line "Bob: Rail, tether 12/25 m", the pilot and copilot panel's CREW OUTSIDE names,
+  the "still outside" notices): the same chip before each name. **The text stays Starlight / Hull Cream**: never write a
+  name in its player colour (red, blue or green text would read as danger, information or safe).
+- **The cockpit's CREW OUT lamp stays Signal Blue** (it means "someone is outside", not who).
+- **The hull-camera feed is amber and monochrome** (section 23): there the suits show only as their values (light or dark
+  body, light or dark trim), which is enough to say "the white one" or "the dark one". Names are on the HUD chips.
+
+**Pass tests:**
+- Render `Renders/34_SuitColours.png` (+ `_Gray`): the eight suits front, back and side on a mannequin, on Deep Space, on a
+  sunlit and a shaded patch of `SM_ShipExt_Hull`, and in the hold. In grey, every suit's outline is found within 1 s on all
+  three (the dark suits by their trim, the white one by its trim), and no two suits of the default four look alike.
+- In game (editor-operator, 2-4 players): the four default suits at 20 m on the crown, the flank and in the hold, in colour
+  and grey; your own gloves in first person at the cabin's and outside exposure; the HUD chips.
+- **Lamp rule:** nothing in a suit is emissive except the chest lamp and the beacon (as built).
+
+### 23. The hull-camera monitor
+
+**Purpose:** the pilot (and only the pilot) can glance at a small 60s TV to see where the spacewalkers are and who is in
+trouble. It is a help, not a replacement for the shouting: low resolution, amber, 10 frames a second, and the pilot has to
+turn their head to see it.
+
+**Where (deck frame, as `ShipLayout_Brief.md` section 8: +X nose, +Y = port, the pilot's side):** on a new **cheek block** at
+the **pilot's left end of the console**, outboard of the launch key, between the console and the port wall:
+- The cheek block: deck X -40 to -5, Y +132 to +170, from the floor to Z 64; `PanelSlate` body, a `WalnutVeneer` top inset,
+  the orange knee stripe carried round it. It is part of `SM_FlightDeck_Console` (rebuild in place; +250 tris; one more UCX
+  box). It must stay 5 cm inside the cockpit shell (the `LAYOUT SKIN` check from ShipLayout Review 1).
+- The monitor stands on it, turned to face `PilotEye`: screen centre at about deck (-22, +151, 80), the screen tilted back 20
+  degrees. From `PilotEye` it is **54 degrees left, 20 degrees down, 1.2 m away**: a head turn, like the Hull Status Board.
+  Its top edge may hide at most the bottom-inner corner of the port side pane (the pane spans 19-49 degrees left, -16 to +12;
+  the cabinet top sits at about -14 degrees).
+- The **channel selector** on the cheek block's aft face, facing the pilot, at deck (-40, +150, 52): the F4 range knob mesh
+  (`SM_FlightDeck_RadarKnob`, Hi-Vis: use this) on a new plate `SM_FlightDeck_HullCamPlate` (a cream plate 14 x 9 with five
+  Ink legends at 30 degree detents: **AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD**).
+- New sockets on the console: `HullCamMonitor` (the monitor's base, already turned to face `PilotEye`), `HullCamSelector`.
+- Clear of everything already built: the yoke, the launch key (Y +122, on the main slope), the pilot's exit (seat local
+  (0, +80, 0), 68 cm aft of the block) and the copilot's half. The copilot does not see it (72 degrees left, past the pilot);
+  a copilot repeater is a Could (the same render target on a second screen at `Spare_2`).
+
+**`SM_FlightDeck_HullCamMonitor` (new):** a 60s portable TV.
+- Cabinet 34 W x 28 H x 26 D, `HullCream`, corners r 4, bevel 1.5; the back half tapers to 20 x 18 in `PanelSlate` (the tube
+  housing); a chrome swivel yoke under it bolted to the block.
+- Face: a `ChromeTrim` bezel 3 wide round a **rounded-rectangle screen 24 x 18 (4:3), corner r 3**, domed 1 cm (8 x 6
+  segments), on material slot 1 (`M_HullCamScreen`). Two small chrome knobs (r 1.5, cosmetic) on the right of the screen.
+- Under the screen, a cream plate: **HULL-O-VISION** (Ink, cap 2.4). On the cabinet top, a taped card (two `Regolith` tabs):
+  **KEEP AN EYE ON THEM. / THEY'RE NOT INSURED.** (Ink, cap 1.4 / 1.1).
+- Sockets: `Screen` (the screen centre, +X out). One UCX box. **1,200 tris.**
+- Grey: the bright amber screen in a chrome bezel on a cream cabinet on a slate block: found from the seat in grey.
+
+**The cameras (`SM_ShipExt_HullCam`, new, four placed; HF cm, +X nose, +Y starboard):** a tiny 60s TV studio camera. A cream
+box 20 L x 12 W x 14 H, bevel 2; at the front a chrome lens **turret** (disc r 7 x 2) carrying three lens barrels (r 2.2 x 6
+on the axis, r 1.8 x 4 and r 1.5 x 3 off it) with `Ink` glass; a slate pan-tilt yoke on a base plate 16 x 12 with four
+rivets; **SMILE** stencilled on each side (Ink, cap 2). Sockets `Lens` (the capture origin, +X along the view) and `Base`.
+One UCX box. **500 tris.** `SM_ShipExt_HullCamBoom` (new): a chrome tube r 2.5 x 150 with a diagonal strut and a base flange,
+socket `CamMount` at its end. **200 tris.**
+
+| Channel | Where (HF) | Looks at | Covers |
+| --- | --- | --- | --- |
+| **1 DOOR** | On the boom, off the fin's trailing-edge tip: boom from about (0, 0, 590) aft to (-150, 0, 560) | Down and forward at the aft face's top centre, about 65 degrees down; 80 degree view | The rear door and its ring (walkers going out and coming home), the engine bay plate, both pods |
+| **2 TAIL** | The fin's top front corner, about (120, 0, 595) | Forward along the crown, 15 degrees down; 70 degree view | The spine rail, the mast and dish, the pillbox cap, the cockpit roof, the windshield spurs, the nose shoulder's dent |
+| **3 PORT** | The port wingtip's leading corner, about (200, -450, 75) | Forward, 10 degrees inboard, 8 degrees up; 70 degree view | The port flank: the Hold and CabinPort plates, the flank rail, the porthole row, the cone's cheek |
+| **4 STBD** | The starboard wingtip, mirrored | Mirrored | The CabinStarboard plate, the starboard flank and shoulder |
+
+The windshield jobs need no camera: the pilot sees them through the glass. editor-operator sets the final aim from a test
+shot per channel (every job point of that side in frame) and reports it; the camera meshes stay off rails and plate seats.
+
+**What it shows (gameplay-coder):**
+- **Selector:** AUTO, then the four channels. **AUTO** (the default) shows, in this order: the camera that sees an **adrift**
+  crew member; else the one that sees the crew member with the **most tether out**; else **1 DOOR**. It re-picks at 2 Hz and
+  holds a channel at least 2 s before switching. A camera "sees" someone when they are inside its view and nearer than 30 m.
+  The knob position is server state, replicated (everyone in the cockpit sees the same channel); AUTO's pick is worked out
+  on each client from replicated positions.
+- **On and off:** on while the console is powered and anyone is outside (the CREW OUT lamp's condition), or for 20 s after
+  someone turns the knob; off otherwise. Switching on: the classic CRT warm-up, a bright horizontal line opening to the full
+  picture in 0.35 s; off: the picture collapses to a dot in 0.25 s. A channel change "rolls" the picture (one vertical scroll
+  in 0.25 s). No static or snow (the clean-image rule).
+
+**The feed and the screen material (cheap):**
+- **One** `SceneCaptureComponent2D` on the monitor's actor, client-side only, not replicated, moved to the chosen camera's
+  `Lens` socket before each capture. One render target **`RT_HullCam`, 160 x 120**, captured by hand at **10 Hz** (not every
+  frame), and only on a client whose own player is in the cockpit room. Capture show flags trimmed: no dynamic shadows,
+  fog, post process, motion blur or bloom. Total: one tiny capture a tenth of a second on one or two machines.
+- **`M_HullCamScreen`** (the CRT exception, a sibling of `M_RadarScope`): Unlit, emissive x `EyeAdaptationInverse`. The
+  render target's luminance, **posterized to 5 steps**, mapped through Ink to `ScopeAmber_Glow` to Starlight (palette cells
+  as material parameters, never hex in the graph); **scanlines**: every other one of the 120 lines at 60 %; a slight barrel
+  curve (k = 0.06) and a rounded-rectangle edge fading to Ink in the last 4 %; the channel name top-left from a small atlas
+  `T_UI_HullCamLabels` (Pillow: AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD in Starlight pixel capitals, 128 x 16 each), chosen
+  by a scalar; scalars `PowerOn` (the warm-up line and the dot) and `Roll` (the channel roll). Off, the screen is Ink.
+- **What reads on it:** at 15 m a walker is about 12 px tall on a 160 x 120 feed: an egg helmet, a body and the chest lamp
+  as the brightest dot. Suit colours do not show (amber); light and dark suits do (section 22).
+
+**Sounds (placeholders, `Tools/Audio/synth_sfx.py`):** `SFX_HullCamChannel.wav`, a chunky rotary-dial clunk (a 60s TV
+channel knob, 0.12 s), one-shot at the knob; `SFX_HullCamOn.wav`, a soft rising tube hum with a tick at the top (0.4 s),
+one-shot at the monitor. Both `ATT_SFX_Small`.
+
+**Pass tests:**
+- Render `Renders/35_HullCam.png` (+ `_Gray`): the console with the block, monitor and selector from `PilotEye` (level and
+  at -8 degrees) and from the cockpit door; the four cameras on the hull close up; a mock feed frame from each camera.
+  Build check `LAYOUT HULLCAM`: the cabinet hides no more than 3 degrees of the port side pane from `PilotEye`, nothing of
+  either front pane, and the cheek block is 5 cm or more inside the shell.
+- In game: the four channels' frames with a walker at a job point on each; AUTO following an adrift crew member; the screen
+  at the cockpit's exposure (amber kept, not white: the lamp test); the cost on the profiler with the feed running.
+
+### Calls (art-director, 17 Dec 2026; Jake can overrule any; ArtStyle open question 19)
+
+1. The eight suit swatches above, each shifted off the reserved colour of the same name (darker red and blue, plum purple,
+   avocado green, muted gold, a cool white, a blue-black).
+2. Two values per suit: body in the player colour, trim on gloves, boots, knee pads and crest edges (new rigid gloves, boots
+   and knee pads, the board's "contrasting gloves, boots and knee pads").
+3. The colour shows only while suited; the uniform inside the ship stays Shuttle Orange for everyone. (Superseded by the
+   producer's call: the indoor uniform carries the player colour on the collar and cuffs; see Review 1, item 3.)
+4. The default order Shuttle Orange, Cobalt Blue, Moon White, Jet Black.
+5. Names are never written in their colour; a colour chip goes before the name.
+6. The monitor sits on a cheek block at the pilot's left (not on the copilot's half: it is the pilot's, and the copilot's
+   half has the F7 approach readout slot and the door and air panel). The copilot repeater is a Could.
+7. Four fixed cameras with a selector and an AUTO setting, rather than a camera that flies after a walker: fixed cameras are
+   cheaper, read as 60s TV, and let the pilot lose a walker behind the hull (more shouting).
+8. Amber, 160 x 120, 10 fps, posterized and scanlined: the CRT rule (amber screens) and the cost rule.
+
+### Review 1: F6d renders 34-35 (art-director, 17 Dec 2026, build cc990e7)
+
+Reviewed `Renders/34_SuitColours` and `35_HullCam` (colour and `_Gray`), and the tool board shots
+`Saved/Shots/F6b/f6b2_board_*.png` and `f6b_board_both.png`. **Verdict: nothing blocks the import.** One fix for the indoor
+uniform and one for the tool board come before the in-game art pass; two camera aims are tuned in game.
+
+**What passes:** the eight suits read on space, on the hull and in the hold, in colour and in grey: Jet Black by its light
+gloves, boots, knees and tanks on space, Moon White by its Ink trim on the cream hull, the mid suits by value. The crest
+reads from behind and the tether twists carry the colours. The
+monitor is found from the pilot's seat and from the cockpit door, the selector's legends and Hi-Vis pointer read, the
+Hull-O-Vision cabinet is right, and the four feeds are amber, posterized and scanlined with their labels. The seat backs now
+carry their cushion colours (ShipLayout Review 1 fix 4).
+
+**Rulings on the four reported deviations:**
+1. **Monitor placement** (cheek block X -46 to -5, top at 52; screen centre deck (-46, +143, 75); from `PilotEye` 62.6 deg
+   left, 25.9 deg down, 1.06 m): **accepted.** It hides no pane, which is better than the brief, and it stays well inside the
+   pilot's look limits (yaw 120). Section 23's numbers are replaced by these.
+2. **Cabinet 36 x 30, bezel 2.5:** accepted.
+3. **Shuttle Orange collar and cuffs indoors** (the producer's call: the uniform carries the player colour on the collar and
+   cuffs): **fix before the in-game art pass.** Rule: the indoor bands are the body colour with trim-colour piping, **except
+   when the body colour is the uniform's own (Shuttle Orange): then the bands are solid Cabin Teal (its trim) with Ink
+   piping.** Not cream: cream would read as Moon White's white bands. Also widen the bands so they read across the cabin:
+   cuffs 8 cm (now about 4), the collar a 6 cm ring. Cobalt's bands (87, Starlight piping) and the orange player's teal
+   bands (104, Ink piping) differ in piping as well as hue.
+4. **Both boots one mesh shape:** fine (the moon boot is symmetrical).
+
+**Tool board: make it narrower (before the in-game art pass).** Between the hold's portholes at bays 100 and 300 its chrome
+edge is about 1 cm from both porthole rings, so the two chrome edges read as touching and the bay looks crammed. Make the
+board **104 wide** (about 9 cm clear of each ring) and re-lay the tools inside it; if a tool does not fit, make the board up to 90
+tall (moving the header up with it) rather than wider. Halos and `Home_*` sockets move with the tools.
+
+**Wait for the in-game review (editor-operator tunes, art-director judges):**
+- **1 DOOR aim:** the feed shows the crown's aft end and a foreshortened aft face; the door is hard to find. Tilt it further
+  down (or move the camera lower on the boom) until the door opening fills the lower middle third of the frame.
+- **4 STBD aim:** the hull fills half the frame from very close. Turn it about 5 degrees less inboard so the flank runs along
+  one side and the CabinStarboard plate is in frame.
+- A walker at a job point on each channel (about 12 px tall at 15 m), and AUTO following an adrift crew member.
+- The monitor's taped card (KEEP AN EYE ON THEM. / THEY'RE NOT INSURED.) is not visible in the renders: check it is on the
+  cabinet top.
 
 ## Sounds (placeholders in `Tools/Audio/synth_sfx.py`)
 

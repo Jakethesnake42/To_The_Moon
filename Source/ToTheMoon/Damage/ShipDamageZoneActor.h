@@ -8,6 +8,7 @@
 #include "Cargo/UseInteractable.h"
 #include "ShipDamageZoneActor.generated.h"
 
+class AEvaOuterJobPoint;
 class APawn;
 class UAudioComponent;
 class UBoxComponent;
@@ -101,6 +102,27 @@ public:
 
 	/** The placed zone actor for Zone in this world, or null. Any side. */
 	static AShipDamageZoneActor* FindZoneActor(const UObject* WorldContextObject, EShipDamageZone InZone);
+
+	/** F6b: the outside job point (the OuterJob component), +X out of the hull, +Z up along the surface. The twin of
+	 *  GetHoleWorldTransform for the spacewalker. Any side. */
+	UFUNCTION(BlueprintPure, Category = "Damage Zone|Outer Job")
+	FTransform GetOuterJobWorldTransform() const;
+
+	/** F6b: this zone has an outside job point (false: no job point is spawned). */
+	bool HasOuterJob() const { return bHasOuterJob; }
+
+	/** The job point's Use box half size: OuterUseExtent, or the zone's default when that is zero. */
+	FVector GetOuterUseExtent() const;
+
+	/** The actor OuterJob is mounted on (the hull, the nose cone, a thruster pod, the antenna mast), or null. */
+	AActor* GetOuterJobMountActor() const { return OuterJobMountActor; }
+
+	/** F6b: the job point the server spawned here (clients: once replicated, through UEvaJobComponent::FindJobPoint). */
+	AEvaOuterJobPoint* GetOuterJobPoint() const { return OuterJobPoint.Get(); }
+
+	/** Editor (and BeginPlay): moves OuterJob onto OuterJobMountActor's OuterJobMountSocket on the exterior mesh. */
+	UFUNCTION(CallInEditor, Category = "Damage Zone|Outer Job")
+	void SnapOuterJobToMount();
 
 	// IUseInteractable (F5.3): the open hole of a nose, cabin or hold zone says what it needs. The plate seats itself and
 	// the weld targets the seated plate, so Use on the bare hole explains ("Hold a patch plate over the hole first"),
@@ -239,6 +261,48 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Damage Zone|Mount")
 	FName MountSocket;
 
+	// ---- F6b: the outside job (Docs/EVA_Plan.md "The outside jobs (F6b)") ----
+
+	/** Where the outside job is: on the zone's exterior socket (Zone_<Id>_Out on the hull, the pod's JobPoint, the nose
+	 *  cone's JobPoint, the mast's DishSeat). +X out of the hull. Move it in the editor, or set the mount and snap. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Damage Zone|Outer Job")
+	TObjectPtr<USceneComponent> OuterJob;
+
+	/** The exterior mesh actor carrying the job socket (ShipExt, a pod, the nose cone, the mast). Empty: OuterJob stays
+	 *  where it was placed. */
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")
+	TObjectPtr<AActor> OuterJobMountActor;
+
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")
+	FName OuterJobMountSocket;
+
+	/** The kit's job sockets have +Z out of the surface: OuterJob's +X is put on the socket's +Z. Off: the socket's +X. */
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")
+	bool bOuterJobSocketZOut = true;
+
+	/** Half size of the job point's Use box (cm, in OuterJob's frame; +X out of the hull). Zero: the zone's default
+	 *  (GetOuterUseExtent: hull 30x60x60, nose 30x125x60 for the junk tray, thrusters 60x110x110 so the pry starts
+	 *  from the edge-drop rail, antenna 40x60x60). The 1.5 m job reach is checked on top of this box. */
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")
+	FVector OuterUseExtent = FVector::ZeroVector;
+
+	/** False: no outside job point here (a zone actor that is only an inside look). */
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")
+	bool bHasOuterJob = true;
+
+	/** F6b outside look at Fixed: SM_ZoneOut_RivetedPlate (riveted) or SM_ZoneOut_BangedOut (banged out) at OuterJob. */
+	UPROPERTY(VisibleAnywhere, Category = "Damage Zone|Outer Job")
+	TObjectPtr<UStaticMeshComponent> OuterFixMark;
+
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")
+	TSoftObjectPtr<UStaticMesh> OuterRivetedMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Damage Zone|Outer Job")
+	TSoftObjectPtr<UStaticMesh> OuterBangedOutMesh;
+
+	/** Every machine: the outside fix mark from the zone state (base Tick, after ApplyZoneVisual). */
+	void ApplyOuterVisual(const FShipZoneNetState& State);
+
 	/** One-shot burst on every hit (Should in the brief; skipped while it does not exist). */
 	UPROPERTY(EditAnywhere, Category = "Damage Zone|Effects")
 	TSoftObjectPtr<UNiagaraSystem> HitBurstSystem;
@@ -261,6 +325,12 @@ private:
 	bool bApplied = false;
 	bool bSeenHitSerial = false;
 	uint8 SeenHitSerial = 0;
+
+	/** Server: the spawned outside job point. */
+	TWeakObjectPtr<AEvaOuterJobPoint> OuterJobPoint;
+
+	/** Server (BeginPlay): spawns the outside job point at OuterJob. */
+	void SpawnOuterJobPoint();
 
 	/** Every machine: the hole's Use box follows the zone and repair state. */
 	void UpdateHoleUseBox();

@@ -15,6 +15,8 @@
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaTetherComponent.h"
+#include "EVA/EvaToolBelt.h"
+#include "EVA/EvaOuterJobPoint.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "ToTheMoon.h"
 #include "Physics/GrabberComponent.h"
@@ -30,6 +32,43 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "CollisionQueryParams.h"
+
+namespace TTMCharacterEvaGrabLocal
+{
+	/** F6b: outside with empty hands, Grab goes to the grabber when its trace (same ray, channel and reach) finds a prop it
+	 *  can take: the antenna dish, a dangling lanyard tool, a seated plate a crewmate is holding, a crate. Else the rail. */
+	bool CharEvaGrabFindsProp(const ACharacter* Character, const UGrabberComponent* Grabber)
+	{
+		const APlayerController* PC = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+		UWorld* World = Character ? Character->GetWorld() : nullptr;
+		if (!PC || !World || !Grabber || Grabber->IsHolding())
+		{
+			return false;
+		}
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(EvaGrabPropTrace), false, Character);
+		FHitResult Hit;
+		if (!World->LineTraceSingleByChannel(Hit, ViewLocation, ViewLocation + ViewRotation.Vector() * Grabber->ReachCm, ECC_Visibility, Params))
+		{
+			return false;
+		}
+		const AActor* HitActor = Hit.GetActor();
+		const UGrabbableComponent* Target = HitActor ? HitActor->FindComponentByClass<UGrabbableComponent>() : nullptr;
+		if (!Target)
+		{
+			return false;
+		}
+		// The grabber's own rules: a secured prop is taken only when its grab unlocks or braces it; a full prop is not
+		const ACargoCrate* Crate = Cast<ACargoCrate>(HitActor);
+		if (Target->IsGrabBlocked() && !(Crate && (Crate->GetGrabReleasesLock() || Crate->GetGrabKeepsLock())))
+		{
+			return false;
+		}
+		return Target->FindFreeGrabPoint(Hit.ImpactPoint) != INDEX_NONE;
+	}
+}
 
 namespace ToTheMoonCharacterLocal
 {
@@ -158,6 +197,9 @@ AToTheMoonCharacter::AToTheMoonCharacter(const FObjectInitializer& ObjectInitial
 
 	// The EVA tether (F6a, physics-netcode): server-owned line state, replicated; found with UEvaTetherComponent::Get
 	CreateDefaultSubobject<UEvaTetherComponent>(TEXT("EvaTether"));
+
+	// The suit belt's tool lanyards (F6b, physics-netcode): the clipped tools, replicated; found with UEvaToolBeltComponent::Get
+	CreateDefaultSubobject<UEvaToolBeltComponent>(TEXT("EvaToolBelt"));
 }
 
 void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -189,6 +231,8 @@ void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		if (ThrowAction)
 		{
 			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoThrow);
+			// F6b: outside, the release ends the charge (a tap lets go gently, a hold throws)
+			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoThrowEnd);
 		}
 
 		// EVA Brace (Left Ctrl) and Reel (R): runtime actions until IA_Brace / IA_Reel are set on the Blueprint
@@ -268,6 +312,23 @@ void AToTheMoonCharacter::DoGrab()
 	// F6a: outside (or reaching out of the open hatch for a rail) Grab holds a rail, not a crate
 	if (UToTheMoonCharacterMovementComponent* TTMMove = Cast<UToTheMoonCharacterMovementComponent>(GetCharacterMovement()))
 	{
+		// F6b: outside with empty hands, a prop in the grab ray within reach wins over the rail grip (the dish, a dropped
+		// lanyard tool, a crewmate's seated plate). The job points' Use boxes let this one trace through, so a tool hanging
+		// in front of a dent is still taken. No prop: the rail grip below, predicted as before
+		if (Grabber && TTMMove->IsOutside() && !Grabber->IsHolding())
+		{
+			AEvaOuterJobPoint::SuppressUseBoxesForGrab(this, true);
+			const bool bProp = TTMCharacterEvaGrabLocal::CharEvaGrabFindsProp(this, Grabber);
+			if (bProp)
+			{
+				Grabber->RequestGrabOrDrop();
+			}
+			AEvaOuterJobPoint::SuppressUseBoxesForGrab(this, false);
+			if (bProp)
+			{
+				return;
+			}
+		}
 		if (TTMMove->HandleEvaGrabPressed())
 		{
 			return;
@@ -287,6 +348,28 @@ void AToTheMoonCharacter::DoGrab()
 	}
 }
 
+FText AToTheMoonCharacter::GetThrowKeyLabel() const
+{
+	// Same pick as the controller's Use key label: the first keyboard or mouse key mapped to the action
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	const ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
+	const UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (ThrowAction && Subsystem)
+	{
+		const TArray<FKey> Keys = Subsystem->QueryKeysMappedToAction(ThrowAction);
+		const FKey* Picked = Keys.FindByPredicate([](const FKey& Key) { return !Key.IsGamepadKey() && !Key.IsTouch(); });
+		if (!Picked && Keys.Num() > 0)
+		{
+			Picked = &Keys[0];
+		}
+		if (Picked)
+		{
+			return Picked->GetDisplayName(false);
+		}
+	}
+	return NSLOCTEXT("ToTheMoon", "ThrowKeyUnbound", "Throw");
+}
+
 void AToTheMoonCharacter::DoThrow()
 {
 	// Passengers first (pick up, put down)
@@ -296,10 +379,34 @@ void AToTheMoonCharacter::DoThrow()
 		return;
 	}
 
+	// Inside this throws at once; outside, with something in hand, it starts the charge that the release ends
 	if (Grabber)
 	{
-		Grabber->RequestThrow();
+		Grabber->BeginThrowCharge();
+		LocalThrowChargeStart = Grabber->IsChargingThrow() && GetWorld() ? GetWorld()->GetTimeSeconds() : -1.0;
 	}
+}
+
+void AToTheMoonCharacter::DoThrowEnd()
+{
+	LocalThrowChargeStart = -1.0;
+	if (Grabber)
+	{
+		Grabber->EndThrowCharge();
+	}
+}
+
+float AToTheMoonCharacter::GetThrowCharge01() const
+{
+	const UWorld* World = GetWorld();
+	if (!Grabber || !World || !Grabber->IsChargingThrow() || LocalThrowChargeStart < 0.0)
+	{
+		return -1.0f;
+	}
+	// The grabber's own timing: a tap up to OutsideThrowTapSeconds, full at OutsideThrowFullChargeSeconds
+	const float Held = static_cast<float>(World->GetTimeSeconds() - LocalThrowChargeStart);
+	const float Span = FMath::Max(0.01f, Grabber->OutsideThrowFullChargeSeconds - Grabber->OutsideThrowTapSeconds);
+	return FMath::Clamp((Held - Grabber->OutsideThrowTapSeconds) / Span, 0.0f, 1.0f);
 }
 
 bool AToTheMoonCharacter::CanJumpInternal_Implementation() const
