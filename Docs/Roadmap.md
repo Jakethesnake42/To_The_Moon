@@ -19,10 +19,13 @@ Milestones and what's next. The main session keeps this current with Jake.
      work order: `Docs/ShipLayout_Plan.md` (stages L1-L4).
 5. Mixed runs and the reward loop (cosmetics, ship upgrades) — not started. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
-   `Docs/SideGigs_Plan.md`. The reward loop itself (bank, shop, upgrades) still needs a spec. Asteroid avoidance (old stage 15) and
+   `Docs/SideGigs_Plan.md`. The reward loop (bank, the Hangar and Gibby's Wish Book catalogue, ship upgrades, cosmetics, stages R1-R5) is specced in
+   `Docs/RewardLoop_Plan.md` (18 Dec 2026), numbers in `Data/Milestone5_Rewards.csv` and `Data/Catalogue.csv`. Asteroid avoidance (old stage 15) and
    EVA (old stage 16) moved into milestone 4F. **First ship upgrade planned: the roof pillbox asteroid blaster** (Jake,
    17 Dec 2026; a glass dome on the roof, E to snap in, shoot rocks in the field), stages P1-P3 in
-   `Docs/Pillbox_Plan.md` (full spec and art, 18 Dec 2026; the short version is `Docs/ShipLayout_Plan.md` section 11). Its roof mount is built (capped) in the 4F layout pass.
+   `Docs/Pillbox_Plan.md` (full spec and art, 18 Dec 2026; the short version is `Docs/ShipLayout_Plan.md` section 11).
+   Its roof mount is built (capped) in the 4F layout pass. In the shop: 7,500 credits, unlocked after 3 runs through an
+   asteroid field (`Docs/RewardLoop_Plan.md` section 6).
 
 Mission phases for milestones 3-5 (boarding, checks, stowaways, services, unload, refuel hose, side gigs) are staged in `Docs/MissionFlow_Plan.md` (Build stages).
 

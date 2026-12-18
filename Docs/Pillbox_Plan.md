@@ -37,8 +37,8 @@ sticker on the dome says **"AIM AWAY FROM FACE"**.
    a near aim. They hit only rocks and junk: nothing on the ship, never the station, never a player.
 6. **The gun only fires in flight** (Launch, Cruise, In-flight Events, Arrival before the dock clamps). Otherwise the
    trigger clicks and the SAFE lamp lights: no shooting the depot.
-7. **No cash per rock.** The results card shows "Rocks busted: 7" and nothing else (keeps the late-arrival fee the only
-   brake on loitering in a field). A busted rock is not a near miss for the "What a ride!" mood bonus.
+7. **No cash per rock.** The results card shows "Rocks busted: 7" (it counts toward the Cool-Jet Barrels unlock, keeps
+   the late-arrival fee the only brake on loitering in a field). A busted rock is not a near miss for the "What a ride!" mood bonus.
 8. **The dome is not a damage zone** in the first version. Roof hits still go to Antenna.
 9. **One gunner at a time.** The seat is a pilot-seat sibling: one pawn, server decides.
 10. **Mild aim help, not lock-on.** Each bolt's hit sphere is the rock's radius plus 1.5 m, so a ring that grazes the
@@ -185,20 +185,18 @@ bolt for each `ShotCounter` step along the interpolated aim.
   steaming!"; a split piece that then hits the ship, the gunner gets "You made it worse!" from a crewmate bark (Could).
 - **Hull Status Board:** once owned, the board drawing shows a small circle on the roof (art: the board brief's note).
 
-## 9. Shop, price and unlock (economy-designer to confirm in P3)
+## 9. Shop, price and unlock (owned by `Docs/RewardLoop_Plan.md` section 6 and `Data/Catalogue.csv`)
 
-- **Price: 4,500** PLACEHOLDER: under two clean runs' net (a clean field run nets about 2,460-2,630), so a crew saves for
-  it over a few runs instead of buying it after the first. It should feel like the first big toy.
-- **Unlock:** after the crew finishes **2 runs that had an asteroid field** (so they know what it's for). Shown before
-  that as "Rock-Buster Deluxe: coming soon" in the shop.
-- **Upkeep:** none in the first version.
-- **What it saves:** on the measured field AUTO-fix damage is about 181-225 a field; halving the hits saves about 90-110
-  a field run. So it pays for itself slowly in money and quickly in fun and in passenger moods (fewer -2 hit moods).
-  That is on purpose: it must not make the field free, and the payback is not why you buy it.
-- **Tiers (Could, later):** faster cooling ("Frosty Coils", 1,500), a second pair of barrels, a "flak" spread for the
-  denser Bramblewick debris field.
-- **Check in P3:** run `damage_sim.py` with a gunner model (a hit cut per crosser by size) against D16-D21, and confirm
-  the 0.5-1.0 hits a field targets do not drop a clean crew's hazard pay margin past D19.
+The reward loop spec (merged the same day) sets these; this plan follows it:
+- **Price 7,500**, unlocked after **3 runs through an asteroid field** (`UPG_Pillbox`). A clean pair owns it around run 6.
+- **A toy, not an investment, on the starter field:** at the design target (a busy gunner halves the hits,
+  `Pillbox.TargetHitShareBusyGunner` 0.5 in `Data/Milestone5_Rewards.csv`) it saves about 15-35 a run. Denser later
+  fields are where it saves real money.
+- **No cash per rock;** "Rocks busted" goes into the company record and unlocks the **Cool-Jet Barrels** (2,500, at 50
+  rocks: overheat lock 4 s to 2.5 s, section 5).
+- `bHasPillbox` (P1-P2) becomes "the company owns `UPG_Pillbox`" in P3; the debug flag still forces it on.
+- **Check in P2/P3 (economy-designer):** `damage_sim.py` / `reward_sim.py` with the measured `PillboxBot` hit cut,
+  against D16-D21 and the W rules.
 
 ## 10. Art (art-director brief: `Docs/Art/Pillbox_Brief.md`; built headless in `Art/FirstPlayable/build_pillbox.py`)
 
@@ -222,4 +220,4 @@ Sounds: zap (two pitches for the barrels), chip, the overheat hiss and a dial "d
 
 1. Rope ladder and dangling legs: funny or too silly for the crew's own ship?
 2. Should a gunner's bust ever pay a little (a "pest control" line from Gibby), or stay pride only?
-3. Price 4,500 and the 2-field unlock: about right for the first big upgrade?
+3. The rope ladder drops in this plan; the reward loop says "the ladder unfolds". Same thing, or a fixed folding ladder?
