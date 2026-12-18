@@ -693,3 +693,57 @@ beside the target, never behind it.
 - [ ] Every grey target above passes.
 - [ ] The corridor flicker is irregular; `Lamp_2` is dark.
 - [ ] BE GIBBY shows no gopher face.
+
+## Review 1: renders 41 (art-director, 18 Dec 2026)
+
+Reviewed `Renders/41_Lounge.png` and `_Gray`. **Verdict: passes with three must-fixes (pipeline-artist) before the set is
+placed.** The rest is lighting, judged again in level.
+
+**Passes:**
+- The lounge reads as the cabin's promise:
+  - the sputnik lamps, carpet boomerangs and sloped ceiling;
+  - the window with the planet and ring, the curl at the aft top corner, and the plaque;
+  - the vending row with OUT OF ORDER, and the booth.
+- The post: all four states read in colour and grey, the RECALL card is the only red card, and ALL ABOARD is lit only at
+  12/12. The horn cap is red on yellow.
+- The repeater over the AIRLOCK sign, the card kit, the SOULS ABOARD state and the Zzz sticker (on cream and on space).
+
+**Rulings on the deviations:**
+1. **Blade sign raised to Z 360-520 on a mast, STAR / VIEW split:** accepted. From the rear door it sits about 26 degrees
+   above eye level, still in view when looking at the archway. Don't raise it further.
+2. **BE GIBBY board 228 tall:** accepted, **if the face hole's centre stays at Z 160 +-5** (a crew or passenger face
+   must fit). Check it.
+3. **Full 25 cm jambs:** accepted.
+4. **Mop bucket at (-455, 885):** accepted. It leaves about 97 cm clear through the door (capsule 68).
+5. **Tri overruns** (vending, BE GIBBY, poster, shutter): accepted while the lounge set stays under 30,000 tris in total.
+
+**Must-fix (pipeline-artist):**
+1. **BE GIBBY reads as a bear or a famous cartoon mouse.** Two big round ears on top of a round head make that
+   silhouette. That breaks "keep it original", and the ears are the first thing you see.
+   - Ears r 6, set low on the sides of the head at the cap band, half behind the cap.
+   - Make the **pilot cap** the top of the silhouette: a crown wider than the head and a visor, in `PanelSlate` with a
+     chrome badge.
+   - Remove the small rectangle under the face hole (it reads as buck teeth; no face parts until Gibby is final).
+2. **The tape seam on the window card is missing.** Make it a 6 cm `Regolith` strip, full height, at HF X -540: in the
+   pane on the ship side of the planet, clear of the mullions. Without it the "painted view" gag rests on the curl alone.
+3. **The post's labels are too small** next to the digits. ABOARD and FREE TIME are cap 5 and cap 4 on a 14 cm figure,
+   and they vanish at range on face A in the sheet.
+   - Make ABOARD cap 7 and FREE TIME cap 6, Ink, bold.
+   - Check that both labels are on **both** faces.
+
+**Check (pipeline-artist, quick):**
+- The bench cushions read walnut, not `CabinTeal`. If teal was used and it is the light, fine; if not, set the cushions to
+  teal (the walnut back and arms stay).
+- The telescope posts read brown. Chrome reflecting the walnut sill is fine; a walnut post is not. Confirm `ChromeTrim`.
+
+**Can wait for in-level lighting (editor-operator, then a level review):**
+- **Carpet 151 vs target 104, walls 163-197 vs 200-225, STAFF leaf 118 vs 82.** The preview lights hit the floor hard and
+  graze the walls, which squeezes the floor-to-wall gap to about 30 levels.
+  - In level, aim for walls 200-225 and carpet under 130, so walls sit at least 70 above carpet.
+  - Use warmer, lower-intensity sputnik lights plus a soft wall wash.
+  - If the carpet stays above 130 under correct wall exposure, tell me: don't change the swatch.
+- **The corridor shows bright white through the STAFF ONLY door.** In level it must be the darkest space in the set: one
+  flickering light only, no fill leaking from the lounge.
+- **The post stands in front of the archway from the rear door** (both lie about 45 degrees to port). I accept this: the
+  counter and the arch read in one glance, and returning passengers pass right beside it. Re-check from the door in
+  level: some of the opening must show on both sides of the post's head.
