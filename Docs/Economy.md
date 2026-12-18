@@ -30,6 +30,9 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one F4 asteroid field (AUTO's hits, Heavy share and near misses calibrated to the 2-player editor test; `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the old F4.13 model; crossers, pilot skill levels, speed through the field, Light/Heavy, invulnerability, near misses, junk, passenger moods priced in fares), fires, the F5 inside repairs on the spec's job times (plate and welder, tape, extinguisher, junction box, popped rail, the air leak and its moods), outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. `passenger_sim.py` hands it each passenger's mood before Shore Leave so a Cruise mood change can be priced in fare bands. |
 | `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
 | `Tools/EconomySim/mixed_sim.py` | Plays the cargo and passenger sims with the same seeds and merges them into one mixed run (one boarding clock, one checklist, the turnaround, one refuel, one bill), with the damage layer on top. Reads all four CSVs. Exit code 1 if a mixed-run rule (`M` numbers) fails. |
+| `Data/Milestone5_Rewards.csv` | Milestone 5 reward loop tunables (`Docs/RewardLoop_Plan.md`): starting bank, debt floors, Easy Credit, the countersign window, vouchers, Gibby's Crew Allowance. Same columns as the milestone 3 file. |
+| `Data/Catalogue.csv` | Every catalogue item (ship upgrades, liveries, cabin decor, personal cosmetics): price, currency, unlock, what chaos it removes, status. Imported as `DT_Catalogue`. |
+| `Tools/EconomySim/reward_sim.py` | Careers of 20 runs drawn from the run sims (damage on): bank, Easy Credit, unlocks, the run each wish-list item is bought on, Gibby Bucks a mission, the pillbox's savings. Exit code 1 if a reward-loop rule (`W` numbers) fails. |
 
 **`Milestone3_Economy.csv` columns (keep stable; add columns at the end only):**
 
@@ -1615,6 +1618,23 @@ That keeps the mixed run's money where it is and gives the crew one more job in 
 
 **gameplay-coder / editor-operator: nothing to change for this pass** except authoring the mixed template's Boarding
 phase with 220 s when stage 14b is built (`Data/Milestone5_Mixed.csv`, row `Mixed.BoardingSeconds`). No column changed.
+
+## Reward loop (milestone 5, 18 Dec 2026)
+
+Specced in `Docs/RewardLoop_Plan.md` (numbers and sim results in its section 13). **Decided by Claude while Jake was
+away (18 Dec 2026).** In short:
+- **Bank:** start 1,000; the run's net goes in at Payout; Easy Credit 10% (min 50) and the -2,500 floor as decided in the
+  balance pass, **-2,000 for a solo crew** (a clean solo cargo run nets about 2,230, so one clean run climbs out about
+  half the time, as for a crew); CREDIT HOLD closes only the team side of the shop.
+- **Catalogue (credits):** Quick-Ratchet Tie-Downs 1,200, Long-Reach Fuel Hose 1,500 (2 runs), Deluxe Padded Seats 2,000
+  (1 passenger run), **Rock-Buster Pillbox 7,500 (3 field runs)**; liveries 1,500-3,000, decor 400-1,200. A clean pair
+  buys its first upgrade after run 1 and owns the pillbox at run 6; a sloppy pair at run 13.
+- **No upgrade pays for itself in under 10 runs.** The starter field costs a clean crew only about 30-70 a run, so the
+  pillbox saves about 15-35: a toy on the starter field, a saver on denser later fields.
+- **Gibby's Crew Allowance (personal GB):** 60 / 40 / 20 per player by stamp, x1.5 solo; with gigs and awards a 250 GB
+  cosmetic every 3-4 missions (W8).
+- **Known:** a chaotic crew sits at the floor and never shops the team side (it still earns hats); a clean crew outruns
+  the first catalogue by about run 10. Destination licences are the next milestone's big sink.
 
 ## Progression feel (direction for milestone 5)
 
