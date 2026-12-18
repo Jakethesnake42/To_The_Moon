@@ -3,10 +3,12 @@
 Run with any Python that has Pillow (no Blender needed):
   python Art/FirstPlayable/build_f6d_textures.py
 
-Writes Textures/Icons/T_UI_HullCamLabels.png: 128 x 80 RGBA, five rows of 128 x 16 (row k = channel k: AUTO, 1 DOOR,
-2 TAIL, 3 PORT, 4 STBD), Starlight (#FFF6D8) pixel capitals at 2x a 5 x 7 font (glyphs 10 x 14, advance 12), left
-aligned 2 px in, 1 px down; everything else transparent (straight alpha, the Starlight colour kept under alpha 0 so a
-filtered edge never goes dark). M_HullCamScreen picks the row with its Channel scalar: V = (Channel + v) / 5.
+Writes Textures/Icons/T_UI_HullCamLabels.png: 128 x 128 RGBA, eight rows of 128 x 16 (row k = EHullCamChannel k:
+AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD, 5 NOSE (F7a), DOCK (6: not a knob position; the docking station's screen sets
+Channel 0 today, 6 would show DOCK), row 7 blank), Starlight (#FFF6D8) pixel capitals at 2x a 5 x 7 font (glyphs
+10 x 14, advance 12), left aligned 2 px in, 1 px down; everything else transparent (straight alpha, the Starlight colour
+kept under alpha 0 so a filtered edge never goes dark). M_HullCamScreen picks the row with its Channel scalar:
+V = (Channel + v) / ROWS, ROWS = 8 (import_to_unreal.py HCS_HLSL must match: it was 5 before F7a).
 Import: sRGB on, filter Nearest, no mips (import_to_unreal.py --set F6d does this).
 """
 import os
@@ -15,7 +17,8 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'Textures', 'Icons', 'T_UI_HullCamLabels.png')
 STARLIGHT = (0xFF, 0xF6, 0xD8)
-LABELS = ['AUTO', '1 DOOR', '2 TAIL', '3 PORT', '4 STBD']
+LABELS = ['AUTO', '1 DOOR', '2 TAIL', '3 PORT', '4 STBD', '5 NOSE', 'DOCK', '']
+ROWS = 8                                     # rows in the atlas (HCS_HLSL divides by this)
 ROW, W, SCALE, ADV = 16, 128, 2, 12
 
 FONT = {
@@ -34,12 +37,18 @@ FONT = {
     '2': ['.###.', '#...#', '....#', '...#.', '..#..', '.#...', '#####'],
     '3': ['####.', '....#', '....#', '.###.', '....#', '....#', '####.'],
     '4': ['...#.', '..##.', '.#.#.', '#..#.', '#####', '...#.', '...#.'],
+    '5': ['#####', '#....', '####.', '....#', '....#', '#...#', '.###.'],
+    'N': ['#...#', '##..#', '#.#.#', '#..##', '#...#', '#...#', '#...#'],
+    'E': ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+    'C': ['.###.', '#...#', '#....', '#....', '#....', '#...#', '.###.'],
+    'K': ['#...#', '#..#.', '#.#..', '##...', '#.#..', '#..#.', '#...#'],
     ' ': ['.....'] * 7,
 }
 
 
 def main():
-    img = Image.new('RGBA', (W, ROW * len(LABELS)), STARLIGHT + (0,))
+    assert len(LABELS) == ROWS
+    img = Image.new('RGBA', (W, ROW * ROWS), STARLIGHT + (0,))
     px = img.load()
     for row, s in enumerate(LABELS):
         x0, y0 = 2, row * ROW + 1

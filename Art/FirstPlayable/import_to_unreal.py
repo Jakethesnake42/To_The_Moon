@@ -19,6 +19,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Pillbox
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Docking
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F7a
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F7aFix   (in the editor: loaded assets)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -255,11 +256,21 @@ SETS = {
         'SM_ShipExt_NoseCam', 'SM_FlightDeck_ThrottleRedLine', 'SM_FlightDeck_EngineLimitLamp_Off',
         'SM_FlightDeck_EngineLimitLamp_On', 'SM_FlightDeck_ThrusterLamp_L_Off', 'SM_FlightDeck_ThrusterLamp_L_Amber',
         'SM_FlightDeck_ThrusterLamp_L_Red', 'SM_FlightDeck_ThrusterLamp_R_Off', 'SM_FlightDeck_ThrusterLamp_R_Amber',
-        'SM_FlightDeck_ThrusterLamp_R_Red', 'SM_FX_Puff_Ink',
+        'SM_FlightDeck_ThrusterLamp_R_Red', 'SM_FX_Puff_Ink', 'SM_FlightDeck_ThrottleRedLine_Off',
     ],
     # F7a: the nose cone with its new HullCam_Nose socket (geometry unchanged). In the editor only (it is loaded there);
     # Tools/Tests/eva/f7a_nose_socket.py adds just the socket in place instead.
     'F7aNose': ['SM_ShipExt_NoseCone'],
+    # F7a art-director fixes: the lamps (1.5x, new legend colours), the red line bar and its _Off, the soot puff, the
+    # NOSE pod (SMILE, no fin) and the selector plate's 5 NOSE legend; plus T_UI_HullCamLabels (8 rows) and
+    # M_HullCamScreen rebuilt for it. These are loaded in the open editor: run this set IN the editor.
+    'F7aFix': [
+        'SM_ShipExt_NoseCam', 'SM_FlightDeck_ThrottleRedLine', 'SM_FlightDeck_ThrottleRedLine_Off',
+        'SM_FlightDeck_EngineLimitLamp_Off', 'SM_FlightDeck_EngineLimitLamp_On', 'SM_FlightDeck_ThrusterLamp_L_Off',
+        'SM_FlightDeck_ThrusterLamp_L_Amber', 'SM_FlightDeck_ThrusterLamp_L_Red', 'SM_FlightDeck_ThrusterLamp_R_Off',
+        'SM_FlightDeck_ThrusterLamp_R_Amber', 'SM_FlightDeck_ThrusterLamp_R_Red', 'SM_FX_Puff_Ink',
+        'SM_FlightDeck_HullCamPlate',
+    ],
     'Docking': [
         'SM_DockStation_Panel', 'SM_DockStation_DialNeedle', 'SM_DockStation_Stick', 'SM_DockStation_Lever',
         'SM_DockStation_Tile_StandBy_Off', 'SM_DockStation_Tile_StandBy_On',
@@ -283,6 +294,7 @@ SET_ICONS = {
     'InsideRepairs': ['T_UI_FoamSplat'],      # from build_repair_textures.py
     'EVA': ['T_UI_HelmetFrame'],              # from build_eva_textures.py
     'F6d': ['T_UI_HullCamLabels'],            # from build_f6d_textures.py (pixel font: nearest, no mips, below)
+    'F7aFix': ['T_UI_HullCamLabels'],         # F7a: 8 rows (5 NOSE, DOCK)
 }
 PIXEL_ICONS = {'T_UI_HullCamLabels'}          # sampled texel-exact by M_HullCamScreen: nearest filter, no mips
 ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
@@ -796,13 +808,14 @@ float3 col = st <= 0.5 ? lerp(InkC, AmbC, saturate(st / 0.5)) : lerp(AmbC, StarC
 float rowN = floor(saturate(UV.y) * 120.0);
 col *= (fmod(rowN, 2.0) >= 1.0) ? 0.6 : 1.0;                             // scanlines: every other line at 60 %
 // the channel name, top left, on the undistorted UV: 2 atlas texels a feed pixel, a 1 px Ink drop shadow
+// (T_UI_HullCamLabels: 8 rows since F7a, row = EHullCamChannel: AUTO, 1 DOOR .. 5 NOSE, DOCK, blank)
 float2 lsz = float2(0.40, 8.0 / 120.0);
 float2 lu = (UV - 0.075 - float2(1.0 / 160.0, 1.0 / 120.0)) / lsz;
 if (lu.x >= 0.0 && lu.x < 1.0 && lu.y >= 0.0 && lu.y < 1.0)
-    if (Texture2DSample(Labels, LabelsSampler, float2(lu.x, (Channel + lu.y) / 5.0)).a > 0.5) col = InkC;
+    if (Texture2DSample(Labels, LabelsSampler, float2(lu.x, (Channel + lu.y) / 8.0)).a > 0.5) col = InkC;
 lu = (UV - 0.075) / lsz;
 if (lu.x >= 0.0 && lu.x < 1.0 && lu.y >= 0.0 && lu.y < 1.0)
-    if (Texture2DSample(Labels, LabelsSampler, float2(lu.x, (Channel + lu.y) / 5.0)).a > 0.5) col = StarC;
+    if (Texture2DSample(Labels, LabelsSampler, float2(lu.x, (Channel + lu.y) / 8.0)).a > 0.5) col = StarC;
 // the rounded-rectangle edge fading to Ink
 float2 p = (s - 0.5) * float2(4.0, 3.0);
 float2 q = abs(p) - float2(1.5, 1.0);
@@ -868,6 +881,13 @@ def build_f6d_materials():
     rt.set_editor_property('clear_color', unreal.LinearColor(0, 0, 0, 1))
     rt.modify()
     log.append('RT_HullCam: 160 x 120 RGBA8, clamp')
+    build_hullcam_screen(rt)
+
+
+def build_hullcam_screen(rt=None):
+    """M_HullCamScreen (EVA_Brief 23) on T_UI_HullCamLabels; on its own for --set F7aFix (the 8-row label atlas)."""
+    if rt is None:
+        rt = unreal.load_asset(TEX_DIR + '/RT_HullCam')
     labels = unreal.load_asset(TEX_DIR + '/Icons/T_UI_HullCamLabels')
     if not isinstance(labels, unreal.Texture2D):
         log.append('NOTE T_UI_HullCamLabels missing: M_HullCamScreen not built (run build_f6d_textures.py, then --set F6d)')
@@ -934,11 +954,13 @@ def build_f6d_materials():
     mat.modify()
     log.append('M_HullCamScreen: Unlit, Custom HLSL (barrel 0.06, 5-step Ink / ScopeAmber_Glow / Starlight, scanlines, '
                'label atlas, rounded edge, PowerOn, Roll) x Brightness x EyeAdaptationInverse; params Feed, Labels, '
-               'Channel (0 AUTO .. 4 STBD), PowerOn, Roll, Brightness, InkUV, AmberUV, StarUV')
+               'Channel (0 AUTO .. 5 NOSE, 6 DOCK; 8-row label atlas), PowerOn, Roll, Brightness, InkUV, AmberUV, StarUV')
 
 
 if F6D_MATS:
     build_f6d_materials()
+elif ONLY_SET == 'F7aFix':
+    build_hullcam_screen()
 
 
 def _load_or(path, fallback, what):

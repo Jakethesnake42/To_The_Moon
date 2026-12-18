@@ -1,7 +1,7 @@
 # F7a Niagara system (Docs/ShipFlightDamage_Plan.md F7a.4; Art/FirstPlayable/README.md "F7a"): NS_EngineCough.
 # Run with: python Tools/Tests/mcp_call.py script Tools/Tests/fx/f7a_fx_build.py (the helpers are copied from f6_fx_build.py;
 # delete the asset first to rebuild it). Then poll GetSystemCompileState until not compiling or stale, THEN save.
-# Needs SM_FX_Puff_Ink (headless import, Art/FirstPlayable/import_to_unreal.py --set F7a) besides the F3 shapes.
+# Needs SM_FX_Puff_Ink (import_to_unreal.py --set F7a, or --set F7aFix in the editor once it is loaded) besides the F3 shapes.
 WHICH = ['NS_EngineCough']
 import json
 
@@ -196,9 +196,11 @@ def cone_world(em, strength_expr, angle, axis_expr):
 
 def build_enginecough():
     """One shot per sputter at each engine pod's Exhaust socket (+X out of the nozzle, aft), local space: an orange
-    backfire flash, a ring of soot (SM_FX_Puff_Ink) blown aft that swells and shrinks away, two slate smoke puffs that
-    linger, and Ink / Starlight action lines. No gravity (space), drag 2.5 on the soot. User.Size (default 1): 1.4 for a
-    long sputter past the red line (scales the puffs and the flash)."""
+    backfire flash (the only emissive part, 0.09 s), a ring of soot puffs (SM_FX_Puff_Ink: Panel Slate lobes on an Ink
+    core, art-director review) blown aft that swell and shrink away, two slate smoke puffs (SM_FX_Puff) that linger,
+    and Ink / Starlight action lines (SM_FX_Streak is plain Starlight, not a glow cell). Every mesh but the flash is on
+    MI_Palette (lit, never emissive). No gravity (space), drag 2.5 on the soot. User.Size (default 1): 1.4 for a long
+    sputter past the red line (scales the puffs and the flash)."""
     new_system('NS_EngineCough')
     user_var('User.Size', FLOAT, 1.0)
     bb = (-150, -400, -400, 700, 400, 400)
@@ -207,7 +209,7 @@ def build_enginecough():
     once(em, 0.6); burst(em, 1); lifetime(em, '0.09')
     setp(em, PS, [('Particles.Position', POS, 'float3(10.0, 0.0, 0.0)')])
     setp(em, PU, [('Particles.Scale', V3, '(7.0 * User.Size * (1.0 - 0.5 * %s)).xxx' % NA)])
-    em = 'Soot'   # 9 black puffs
+    em = 'Soot'   # 9 soot puffs (slate lobes, Ink core)
     emitter(em, ['SM_FX_Puff_Ink'], local=True, bounds=bb, cap=9)
     once(em, 0.6); burst(em, 9)
     lifetime(em, 'lerp(0.9, 1.3, rand(1.0))')
