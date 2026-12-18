@@ -5,6 +5,11 @@ to the first round of open questions (return trip, timers, stowaways, rescues, s
 here is built yet. Anything under Open questions is still waiting on Jake. Numbers are left to economy-designer; physics tuning to
 physics-netcode. Read with `Docs/Vision.md` (Core loop, Crew roles, NPC passengers, Random events).
 
+**Update (18 Dec 2026, Jake): every mission starts on Earth.** The crew boards at Gibby Field (a sunny, low-poly Earth
+airfield with trees in the distance), the pilot taxis to the runway and takes off, and the ship climbs into space with no
+loading screen. At a space station the main terminal is a retro-future glass dome. Phases 1-3 and 7 below are updated;
+the full specs are `Docs/EarthLaunch_Plan.md` (stages E1-E6) and `Docs/DomeTerminal_Plan.md` (stages T1-T4).
+
 ## Goal and player fantasy
 
 Turn every mission into a short, readable sequence of phases, each with its own physical job and its own way of
@@ -23,7 +28,7 @@ are in and what the next deadline is.
 | --- | --- | --- | --- | --- |
 | 1 | Boarding (timed, pre-launch) | Load cargo from the dock | Board passengers, stow luggage | Both, split crew |
 | 2 | Pre-flight checks | Yes (cargo checks) | Yes (cabin checks) | Yes (all checks) |
-| 3 | Launch | Yes | Yes | Yes |
+| 3 | Launch (taxi, takeoff, climb to space) | Yes | Yes | Yes |
 | 4 | Boarding-pass check (in flight) | Crate inspection only (stowaways hide in crates) | Yes, full ticket check | Yes, both |
 | 5 | Cruise: in-flight services and moods | Skipped (no passengers); quiet stretch for re-strapping cargo | Yes | Yes |
 | 6 | In-flight events | Some missions | Some missions | Some missions |
@@ -69,7 +74,8 @@ Authority shorthand: "Server" means the server owns the state and decides outcom
 ### 1. Boarding (timed, pre-launch)
 
 A flip-board departure sign at the gate counts down to the launch window. Before it runs out the crew must get
-everything and everyone aboard.
+everything and everyone aboard. **Where (18 Dec 2026):** Gate 3 at Gibby Field, a raised deck at the hold floor's height
+beside a Googie terminal on a sunny Earth airfield (`Docs/EarthLaunch_Plan.md`, "Gibby Field").
 
 - **Hands:** take bags from passengers at the ramp, drop them on the luggage scale, sling them into the hold or the
   overhead bins. Walk (or steer, or carry) passengers to their seats and buckle them. On cargo runs: hand-truck,
@@ -117,6 +123,14 @@ The crew does it and confirms by stamping their station's check light (a big pus
   destination.
 
 ### 3. Launch
+
+**Rewritten 18 Dec 2026 (Jake): taxi, takeoff and a climb to space with no loading screen.** The launch key now starts
+the engines; the gate closes (off-block: anyone or anything outside is left behind, crew are driven aboard for a fee);
+the pilot taxis along a blue guide line to the runway's hold-short bar, waits for "Gibby Ground" to clear the ship, lines
+up, rolls, rotates and climbs. The airfield moves around the still ship (the 15 Dec rule holds). A cloud white-out hides
+the switch from the real-scale field to space; then a booster kick and the sky fades to Deep Space. Launch lasts about
+1:45 instead of 12 s. Full spec, the re-timed checklist consequences and stages E1-E6: `Docs/EarthLaunch_Plan.md`. The
+original ritual below still holds inside it (switches, key, throttle through the shake).
 
 Already described in Vision (Cockpit). The ritual: switches in order, turn the launch key, push the throttle,
 the cabin shakes.
@@ -371,6 +385,9 @@ victims earn none, see section 4a); the tug is the fallback.
   timeout, so nothing is ever lost permanently by default.
 
 ### 7. Arrival and landing
+
+**At a space station (18 Dec 2026, Jake):** the ship backs into the berth as built (F7) and the crew and passengers walk
+down a glass gangway into the station's main terminal, a retro-future glass dome (`Docs/DomeTerminal_Plan.md`).
 
 As in Vision: the Pilot lands, each destination has its hazard. Seatbelt sign on, everyone belted, everything
 stowed. Unbelted people and loose items get thrown around on touchdown.
@@ -748,6 +765,9 @@ art-director writes the briefs; pipeline-artist builds.
   and false-report PA lines.
 
 ## Build stages
+
+**Earth launch and the dome terminal (milestone 4E, 18 Dec 2026):** stages E1-E6 in `Docs/EarthLaunch_Plan.md` and
+T1-T4 in `Docs/DomeTerminal_Plan.md`, queued after the cabin refit (`Docs/Roadmap.md`).
 
 Each stage is small enough to test on its own. Owners in brackets. editor-operator wires up and tests every stage
 (placing actors, PIE with 2 clients); reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
