@@ -9,8 +9,14 @@ Mockups (`Docs/Art/ui_mockups.py`, each with a `_Gray` copy for the value check)
 | Mockup | Shows |
 | --- | --- |
 | ![Clipboard](Art/UI_Clipboard_Mockup.png) `Art/UI_Clipboard_Mockup.png` | The manifest clipboard raised with M, first person, a mixed run during Boarding |
-| ![Prompts](Art/UI_Prompts_Mockup.png) `Art/UI_Prompts_Mockup.png` | The stylized on-screen text in play, in the hold |
-| ![Kit](Art/UI_Kit_Sheet.png) `Art/UI_Kit_Sheet.png` | Every piece on its own: fonts, key caps, ticket, caption, tapes, strips, placard, marks |
+| ![Quiet](Art/UI_Quiet_Play.png) `Art/UI_Quiet_Play.png` | A typical moment under the quiet-HUD rules (section 5.0): the Next step chip and the use prompt, nothing else |
+| ![Busiest](Art/UI_Quiet_Busiest.png) `Art/UI_Quiet_Busiest.png` | The most the HUD ever shows at once: a fresh Next step ticket, one message, the prompt with its hold bar, the manifest peek |
+| ![Kit](Art/UI_Kit_Sheet.png) `Art/UI_Kit_Sheet.png` | A catalogue of every piece on its own (fonts, key caps, ticket, caption, tapes, strips, placard, marks). Never all on screen together |
+
+**Revised 18 Dec 2026 after Jake's review:** the first prompts mockup put every piece on screen at once and Jake
+found it cluttered ("having this many messages on screen would be very annoying to play with"). This revision adds
+the **quiet HUD** rules (section 5.0): a hard budget on what can show at once, a Next step that shrinks to a chip, one
+shared message slot, strips that only appear when they matter, and routine news moved onto the clipboard.
 
 ## 1. The ask
 
@@ -41,7 +47,7 @@ results screen is a code-built UMG widget (`URunResultsWidget`, already styled a
 | Next step | Top centre | Dark panel, blue diamond | **Boarding-pass ticket** |
 | Gibby's PA subtitle | Top stack, under Next step | Dark panel | **TV caption** with Gibby's badge |
 | Use prompt + hold bar | Under the crosshair | Dark panel, key cap, green bar | Same, tightened: key cap + **gauge bar** |
-| Notice | Under the prompt (top stack while seated) | Dark panel, plain text | **Teletype tape** that types on |
+| Notice | Under the prompt (top stack while seated); **moves to the top message slot** (5.0) | Dark panel, plain text | **Teletype tape** that types on |
 | Seated pilot's panel | Bottom left | Dark panel, lines of keys | **Walnut placard** with key caps |
 | Held-tool strip | Bottom centre | Dark panel | **Dymo label tape** |
 | Suit wrist strip (EVA) | Bottom centre, above the tool strip | Dark panel, chip | **Dymo label tape**, chip kept |
@@ -78,11 +84,14 @@ results screen is a code-built UMG widget (`URunResultsWidget`, already styled a
 7. **Stay on the canvas HUD.** The HUD pieces are restyled in `AToTheMoonHUD`'s draw helpers, not rebuilt in UMG. It
    is all code today, it works in every PIE window and on clients, and the restyle is shape and font work. UMG/CommonUI
    stays for menus and the results screen.
-8. **Places don't move.** Every piece keeps its place from `Docs/ArtStyle.md` "HUD placement for the seated pilot";
+8. **Places don't move,** with one exception: notices leave the crosshair area for the top message slot (5.0).
+   Everything else keeps its place from `Docs/ArtStyle.md` "HUD placement for the seated pilot";
    nothing new may cover the scope, the course ball, the threat bar or the CREW OUT bar.
 9. **Reserved colours keep their meanings on paper too.** A tick is Go Green with a check shape, a forfeit or left
    behind is Hazard Red with a triangle, objectives are Signal Blue diamonds, key caps are Hi-Vis. The brand (Shuttle
    Orange, Hull Cream, Walnut, Teal, Slate) dresses everything else.
+10. **Quiet HUD first (Jake, 18 Dec 2026).** Fewer things on screen beats prettier things on screen. Section 5.0 is
+    the rule every other piece obeys; the styling in 5.1 only applies to what is allowed to show.
 
 ## 4. The manifest clipboard
 
@@ -194,6 +203,45 @@ alien crew mesh (CrewAnimation A5) exists, the third-person clipboard is a stati
 
 ## 5. The stylized on-screen text
 
+### 5.0 The quiet HUD (the budget)
+
+**In normal play the screen shows two things: the Next step chip and, when you look at something usable, the use
+prompt.** Everything else stays off until it matters, then leaves on its own.
+
+1. **Budget: at most four pieces at once,** and that is the rare worst case: the Next step (ticket or chip), one
+   message, the use prompt, and one corner item (the manifest peek or a strip). If a fifth wants in, it waits.
+2. **The Next step shrinks.** When the step changes, the full boarding-pass ticket shows for **6 s**, then folds into
+   a one-line **chip** at the top centre: a short title and a count (`Load the crates into the hold  2/3`). The full
+   wording is always at the top of the clipboard. Each step gets a short title (`NextStepShort`) beside its long text.
+   Option: "Next step: Full / Chip / Off" (default Chip).
+3. **One message slot, top centre, under the Next step.** Gibby's PA and notices share it; they never stack.
+   Priority: danger notice, then the PA, then a normal notice. Each shows 3.5 s (danger 5 s); a newer message of the
+   same or higher priority replaces the current one, lower ones queue (at most 2 waiting, older ones are dropped), and
+   repeats inside 10 s are merged (`x2`). **Notices move out of the centre of the screen** to this slot, so the
+   crosshair area holds only the use prompt. (While seated as pilot the slot already sits there.)
+4. **Routine news is not a message.** Anything the clipboard already shows (a crate aboard, a bag racked, a passenger
+   belted, a checklist item signed) does **not** send a notice: it ticks on the clipboard and triggers the small
+   manifest peek in the corner (section 4.4). Only things that need action now, or cost money, become messages
+   (danger, a forfeit, a fee, a timer under 30 s, a wave-off).
+5. **PA lines are short and spaced.** At most one PA subtitle every 20 s outside events; flavour lines (jokes, ads)
+   are audio only with no subtitle unless the "Subtitles: all PA lines" option is on (default: only lines that tell
+   the crew to do something).
+6. **Strips appear only when they matter.**
+   - Held-tool strip: prints in for 2 s when you pick the tool up, then hides; it comes back only in the tool's last
+     25 % (extinguisher time, welder cable, tape).
+   - Suit wrist strip: only outside the ship, and only the reading that is getting short (tether over 70 %, puffs 2
+     or fewer) or the danger state (ADRIFT). When nothing is short it is hidden.
+   - Tool marker over a job: only the nearest job within 1.5 m (today's rule); just the Hi-Vis diamond, with text
+     only for counts (`2/5`).
+   - Pilot placard: the keys for 12 s after sitting (today's rule), then a single small plate `MANUAL` or `AUTO`
+     with `[Space] leave`.
+7. **The use prompt is one line:** key cap, verb, object (`[E] Lift: Heavy crate`). The hold gauge appears only while
+   the key is held.
+8. **Debug lines are off by default** in PIE and dev builds (`MissionHUD` turns them on). Playtest screenshots so far
+   have shown the debug stack, which makes the HUD look far busier than a player will see.
+
+### 5.1 The look of each piece
+
 All of it draws through the HUD helpers in `ToTheMoonHUD.cpp` (`HudDrawPanel`, `HudDrawSegments`, the key caps) and
 a new `FTTMUIStyle` (fonts and palette colours in one place, also read by `URunResultsWidget` and the clipboard). The
 text scale rules (`PromptScaleAt1080`, `MinTextScale`) stay. Every shape below has a drop shadow (Ink, 35 %, soft) so
@@ -204,11 +252,12 @@ it reads on the cream cabin and on space.
 | **Next step ticket** | A boarding-pass stub: Shuttle Orange stub on the left (Signal Blue diamond, "NEXT"), a perforation, two notches, a Hull Cream ticket with an Ink edge | Righteous small header (`NEXT STEP · BOARDING · DOCK CLOCK 2:14`, Teal), Nunito ExtraBold lines in Ink | Orange, Cream, Ink, Teal header, Signal Blue diamond | When the step changes, the text flickers through 2-3 split-flap frames (0.25 s, a soft clack) |
 | **PA caption** | A pill-shaped TV caption bar: Ink at 88 %, Gibby's round badge on the left, a tiny speaker grille | Righteous `GIBBY ON THE PA` (Orange), Nunito Bold quote in Starlight | Ink, Orange, Starlight | Slides down 8 px and fades in (0.15 s); the grille dots pulse while the line plays |
 | **Use prompt** | The current dark rounded panel, kept (it sits over the busy centre of the screen, where a dark panel reads best), Hi-Vis key cap | Nunito ExtraBold, Starlight | Ink, Hi-Vis cap | Hold bar becomes a **gauge**: a Go Green fill with ten Ink tick marks |
-| **Notice** | A strip of teletype tape: Starlight paper, torn zig-zag ends, a Shuttle Orange top edge | Courier Prime Bold caps, Ink | Danger notices: Hazard Red edge + red triangle | Types on at 14 characters per 0.1 s with a cursor block and a soft clatter; a danger notice shakes once |
+| **Notice** (in the message slot) | A strip of teletype tape: Starlight paper, torn zig-zag ends, a Shuttle Orange top edge | Courier Prime Bold caps, Ink | Danger notices: Hazard Red edge + red triangle | Types on at 14 characters per 0.1 s with a cursor block and a soft clatter; a danger notice shakes once |
 | **Pilot placard** | A Walnut Veneer plate, chrome screws, an Ink edge | Righteous `PILOT · MANUAL` / `PILOT · AUTO`, Nunito ExtraBold engraved Starlight lines, key caps inline | Walnut, Chrome, Starlight, Hi-Vis caps | None (it's furniture) |
 | **Held-tool strip** | **Dymo label tape**: coloured tape, raised Starlight capital letters with an Ink under-edge, rounded cut ends | Nunito Black caps | Panel Slate tape; Shuttle Orange tape near the end (today's amber) | The tape "prints" in from the left once (0.2 s) when the tool is picked up |
 | **Wrist strip (EVA)** | Dymo tape, the player's colour chip at the left end (a Starlight square holding the suit colour) | Nunito Black caps | Teal tape; Hazard Red tape in the last 12 % or adrift (today's rule) | As the tool strip |
 | **Tool marker** | A small Dymo tag hanging on an Ink string from a Hi-Vis diamond at the job point | Nunito Black caps | Slate tape | Sways a little with the felt motion |
+| **Next step chip** | A small one-line ticket: orange stub with the blue diamond, cream body | Nunito ExtraBold title in Ink, count in Teal | Orange, Cream, Ink | Folds from the full ticket after 6 s (0.2 s) |
 | **Clipboard hint strip** | The use-prompt panel style, a row of key caps and words | Nunito ExtraBold | Ink, Hi-Vis | Fades out after the rules in 4.1 |
 
 Rules for the whole set:
@@ -238,14 +287,15 @@ watches the other raise and lower it.
 | Stage | What | Owners | Size | Needs |
 | --- | --- | --- | --- | --- |
 | **U1. UI kit** | Import the four fonts as UFont assets (`/Game/UI/Fonts/`, runtime cache, headless commandlet), `FTTMUIStyle` (fonts + palette colours), switch the HUD and `URunResultsWidget` to the kit fonts. No new shapes yet. | pipeline-artist (import), gameplay-coder (style + switch) | S | Nothing |
-| **U2. Stylized text** | Section 5: the ticket, caption, gauge, teletype tape, placard, Dymo strips and tag, the reduced-motion option, a notice tone (Normal / Danger) passed with each notice instead of parsing words | gameplay-coder; art-director review of PIE screenshots | M | U1 |
+| **U2. Quiet, stylized text** | Section 5.0 first (the budget, the chip, the one message slot, notice priorities, strips that hide, debug lines off by default), then 5.1: the ticket, caption, gauge, teletype tape, placard, Dymo strips and tag, the reduced-motion option, a notice tone (Normal / Danger) passed with each notice instead of parsing words | gameplay-coder; art-director review of PIE screenshots | M | U1 |
 | **U3. Clipboard core** | Section 4.1, 4.2 page 1, 4.3, 4.5, 4.6: M, the mesh, the paper render target, the manifest page for cargo, passenger and mixed runs, live marks, the hands, EVA and seat rules, third-person view | gameplay-coder; pipeline-artist (`SM_Clipboard`, paper material, sounds); editor-operator (`IA_Manifest`, Blueprint defaults, 2-player PIE test) | L | U1 |
 | **U4. Clipboard extras** | Pages 2 and 3, page flips, the corner peek (4.4), the knock-out on jolts, the world blur, the hint strip rules, options (hold to read, reminders) | gameplay-coder, editor-operator | M | U3 |
 
 U2 and U3 can run in parallel after U1 (different files apart from `ToTheMoonHUD.cpp`'s draw-call order; U3 only adds
 "hide the crosshair and use prompt while the clipboard is up").
 
-**Test scripts** (editor-operator): `UI_KitShots` (one screenshot of every HUD piece at 1920 x 1080 and 960 x 540, plus
+**Test scripts** (editor-operator): `UI_QuietBudget` (a full cargo run with 2 players, a screenshot every 5 s; fail if any frame shows more than four
+HUD pieces or more than one message); `UI_KitShots` (one screenshot of every HUD piece at 1920 x 1080 and 960 x 540, plus
 grayscale); `UI_ClipboardMixed` (2 players, mixed run: raise on both, load a crate, dent the fragile one, leave one
 passenger behind, check both clipboards match at Boarding close, at Launch (CLOSED stamp) and at Cargo Unload).
 
@@ -267,3 +317,4 @@ passenger behind, check both clipboards match at Boarding close, at Launch (CLOS
    in your pocket**: it is the main way to read the manifest, and losing it would hide information, not add fun.
 2. Fonts: **Righteous, Nunito, Courier Prime, Kalam** (see the kit sheet). Easy to swap in U1 if another look appeals.
 3. Toggle or hold for M? **Toggle**, with a hold option.
+4. Next step on screen: **a chip after 6 s**, or off entirely (the clipboard only)? Off is an option either way.

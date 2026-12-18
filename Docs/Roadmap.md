@@ -48,7 +48,9 @@ Milestones and what's next. The main session keeps this current with Jake.
 
 7. **UI pass: the manifest clipboard and a stylized HUD (Jake, 18 Dec 2026)** — planned, not started. Press M to lift
    a Gopher Spacelines clipboard whose typed manifest updates live (pencil ticks, DAMAGED stamps, struck names); every
-   other on-screen line keeps its place but gets a 60s airline look (boarding-pass Next step, Gibby TV caption,
+   other on-screen line keeps its place but gets a 60s airline look under a **quiet-HUD budget** (Jake found the first
+   mockup cluttered: normally only a small Next step chip and the use prompt, one shared message slot, strips only
+   when they matter) (boarding-pass Next step that folds to a chip, Gibby TV caption,
    teletype notices, Dymo label strips, a walnut pilot placard). Fonts chosen (Righteous, Nunito, Courier Prime,
    Kalam; SIL OFL, `Art/UI/Fonts/`). Spec, mockups and stages U1-U4 in `Docs/UI_Plan.md`. **For the build thread to
    pick up after the current editor work** (passenger runs and the pilotable ship); U1 (fonts) is small and can go
