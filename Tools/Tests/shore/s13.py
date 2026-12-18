@@ -230,6 +230,9 @@ def _lt_tick(dt):
                 on = any(c.static_mesh and c.static_mesh.get_name().endswith('_On')
                          for c in a.get_components_by_class(unreal.StaticMeshComponent))
                 _lt['data'].setdefault('%s %s' % (w, a.get_actor_label()), []).append(1 if on else 0)
+                au = [c for c in a.get_components_by_class(unreal.AudioComponent) if c.get_name() == 'TubeAudio']
+                if au:
+                    _lt['data'].setdefault('%s %s buzz' % (w, a.get_actor_label()), []).append(1 if au[0].is_playing() else 0)
         except Exception:
             pass
     if now >= _lt['until']:
