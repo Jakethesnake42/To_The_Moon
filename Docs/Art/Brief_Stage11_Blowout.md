@@ -428,7 +428,8 @@ section. Grey in space: float orange 181, cream band 254, space 24 (targets 140+
   back plate's corners (at least 8 from the centre each side; the card is 14 wide), so the card shows whole.
 - **E. Door card (your doubt): yes, enlarge it** to 48 x 14 with cap 4.5 / 2.4 (brief corrected). It teaches the handle
   rule, so it must read from the middle of the hold. editor-operator checks it clears the tether conduit on the
-  starboard side of the bulkhead (the card spans HF Y +42 to +90).
+  port side of the bulkhead (the card spans HF Y -42 to -90, world X -42 to -90: "right of the housing" as read from
+  inside the hold, facing aft, is port; corrected in Review 2).
 
 ### Can wait for in-level lighting (editor-operator, brief section 10)
 - The hold tiles saturate near the preview lamps, so grey values there are not evidence. In particular the lit
@@ -448,3 +449,29 @@ reels share the body and its dial face, so the needle must move the same way on 
 red band at the end of the rope. The brief's `135 - 270 x ...` was copied from `EVA_Brief.md`, which states the angle in
 the mesh's own frame; the code's UE yaw runs the other way. Brief corrected. Check by eye once: needle on green with the
 ring on its hook.
+
+## Review 2: renders 42, fixes A to E (art-director, 18 Dec 2026)
+
+Sheet `Art/FirstPlayable/Renders/42_Blowout.png` (+ `_Gray`), now 12 tiles. **Verdict: pass. Nothing left for
+pipeline-artist on stage 11.**
+
+- **A. Low stage:** the pinch is gone; the ring is round from above with a soft front sag. The crease 30 degrees off the
+  centre line so it misses the G badge: accepted (the badge must stay whole).
+- **B. Flat stage:** limp, round and untwisted; it reads as deflated on the hips. A tilt of about 13 degrees instead of
+  20: accepted. The front 15 below the back is the number that matters, and on a 102 cm ring that is 13 degrees; my 20
+  did not fit my own drop.
+- **C. RING plate:** the ring pictogram with wrap ticks reads beside the built REEL legend at the dial. Pass.
+- **D. CYCLE bracket:** the legs now stand outside the PATIENCE card; the card shows whole (the grey strips on it are its
+  own tape tabs). Pass, on both panels.
+- **E. Door card:** IF FLASHING, HOLD ON / (TO ANYTHING BOLTED DOWN) reads at the larger size. The cream card on the
+  cream bulkhead shows only by its tape tabs: accepted, the words are the read. **Side corrected:** the card is to the
+  right of the housing as seen from inside the hold facing aft, which is **port**, HF Y -42 to -90, world X -42 to -90.
+  Review 1 said +42 to +90 (a handedness slip); the text above is corrected. editor-operator checks the card against the
+  **port** tether conduit and the door button and latch lever below it.
+- **Tug net (optional item):** the bag now tapers to a point behind the hoop and reads as a butterfly net. Pass.
+- **Still open for the level (editor-operator, brief section 10):** the lamp test (lit red stays red, not salmon pink or
+  white, at the hold's and cockpit's exposure), the door lamp from bulkhead A at 12 m, and the floaters on the aft hull
+  camera.
+- **For when the cabin refit lands (`Docs/ShipLayout_Plan.md` section 19 on master):** the handle table in section 3
+  gains three handles (rib 1,800 both sides, bulkhead B's cabin face port), 27 in all; the "clear of the toilet cubicle
+  (bay 1,700)" note on rib 1,600 drops. Apply it with the refit, not now.
