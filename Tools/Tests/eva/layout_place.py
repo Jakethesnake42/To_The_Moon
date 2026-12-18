@@ -175,6 +175,23 @@ for k in ('CabinPort', 'CabinStarboard', 'Hold'):
     LOG.append('   %s plate +Z %s' % (k, a.get_actor_up_vector()))
 place_mesh('SM_ZoneOut_Plate_Intact_Flat', at_hf(-10, 158, 120, rzx((-1, 0, 0), (0, 0, 1))), 'EVA_ZonePlate_EngineBay', 'Exterior')
 
+# F6d: the four hull cameras (Hull-O-Vision channels). Each is spawned on its socket and then snaps itself (Snap To Hull,
+# again at BeginPlay): 1 DOOR on the boom at the fin's trailing edge, 2 TAIL at the fin tip, 3 PORT / 4 STBD at the wing
+# tips. HC_AIM is the per-channel aim tweak on top of the socket (AHullCamMount::AimOffset; pitch, yaw, roll), tuned by
+# editor-operator from feed shots (Tools/Tests/eva/f6d_feeds.py).
+HC_AIM = {1: (8, 0, 0), 2: (0, 0, 0), 3: (0, 0, 0), 4: (0, 5, 0)}   # 1 DOOR up 8: the door in the lower middle third; 4 STBD 5 deg less inboard (18 Dec)
+fin_w = at_hf(0, 0, 10)
+HC = ((1, 'DOOR', unreal.HullCamChannel.DOOR, on('SM_ShipExt_Fin', 'HullCamBoom', fin_w)),
+      (2, 'TAIL', unreal.HullCamChannel.TAIL, on('SM_ShipExt_Fin', 'HullCam_Tail', fin_w)),
+      (3, 'PORT', unreal.HullCamChannel.PORT, on('SM_ShipExt_Wing', 'HullCam_Port', HF)),
+      (4, 'STBD', unreal.HullCamChannel.STBD, on('SM_ShipExt_Wing', 'HullCam_Stbd', HF)))
+for n, name, ch, w in HC:
+    cam = get_or_spawn(unreal.HullCamMount, 'HC_Cam_%d_%s' % (n, name), 'Exterior', w)
+    cam.set_editor_property('channel', ch)
+    cam.set_editor_property('aim_offset', R(*HC_AIM[n]))
+    cam.call_method('SnapToHull')
+    LOG.append('   HC_Cam_%d_%s (SnapToHull) -> %s aim %s' % (n, name, cam.get_actor_location(), HC_AIM[n]))
+
 # ---- 4. the cockpit
 console = move('FD_Console', console_w, 'Ship/Cockpit')
 move('FD_WindshieldGlass', glass, 'Ship/Cockpit')
@@ -192,6 +209,12 @@ lamp = get_or_spawn(unreal.EvaCrewOutsideLamp, 'EVA_CrewOutsideLamp', 'Airlock',
 if lamp:
     lamp.call_method('SnapToConsole')
     LOG.append('moved   EVA_CrewOutsideLamp (SnapToConsole) -> %s' % lamp.get_actor_location())
+# F6d: the Hull-O-Vision monitor and its channel knob snap to the console's HullCamMonitor / HullCamSelector sockets
+# (SnapToConsole; they re-snap at BeginPlay too). The aim tweaks and the knob's detent direction are set further down.
+for cls, label in ((unreal.HullCamMonitor, 'FD_HullCamMonitor'), (unreal.HullCamSelector, 'FD_HullCamSelector')):
+    a = get_or_spawn(cls, label, 'Ship/Cockpit', compose(TF((-40, 140, 60)), console_w))
+    a.call_method('SnapToConsole')
+    LOG.append('   %s (SnapToConsole) -> %s' % (label, a.get_actor_location()))
 # The PA horn (Jake, 18 Dec: it floated 44 cm off the curved cockpit wall at its pre-redesign spot): its backplate (mesh
 # +X out of the plate) goes flush on the shell's starboard wall at world y -2330, z 230, the horn along the wall's normal
 # into the room. The wall is found by a trace against SL_CockpitShell; the fallback is the measured hit (194.5 cm, normal
@@ -200,7 +223,7 @@ def wall_mount(start, end, actor, fallback):
     h = unreal.SystemLibrary.line_trace_single(actor.get_world(), V(*start), V(*end), unreal.TraceTypeQuery.TRACE_TYPE_QUERY1,
                                                True, [], unreal.DrawDebugTrace.NONE, True)
     t = h.to_tuple() if h else (False,)
-    if t[0] and t[9] and t[9].get_owner() == actor:
+    if t[0] and t[9] and (t[9] == actor or t[9].get_owner() == actor):   # t[9] is the hit actor
         p, n = t[4], t[7]
     else:
         p, n = V(*fallback[0]), V(*fallback[1])
@@ -306,6 +329,14 @@ get_or_spawn(unreal.EvaHullPlateRack, 'EVA_HullPlateRack', 'Airlock', TF((-200, 
 # at -802.5; -801 leaves about 0.8 cm each side (all the room there is; a visible gap needs a narrower board)
 get_or_spawn(unreal.EvaToolBoard, 'EVA_ToolBoard', 'Airlock', TF((-187, -801.0, 105), R(yaw=0)))
 locker = get_or_spawn(unreal.EvaSuitLocker, 'EVA_SuitLocker', 'Airlock', at_hf(1325, -200, 0, R(yaw=90)))   # world yaw 0, +X out of the port wall
+# F6d: the suit colour board (pivot on the wall, +X out). The locker stands in the cabin's port bay just forward of bulkhead
+# A, and the cabin wall beside it is all rib and portholes (the porthole recesses run Y -1820..-1880 and -1920..-1980,
+# Z 105-195), so the board goes on the hold side of the same bulkhead: the flat port wall Y -1530..-1595 between the hold's
+# last porthole and bulkhead A, centre Y -1563, Z 168 (133 above the deck, the top 2 cm under the HOLD panel line), 8 cm clear of the porthole ring and the
+# bulkhead, 1.2 m from the tool board and outside the locker's Use box. Flush on the traced wall.
+hold3 = acts().get('SL_HoldSegment_3')
+get_or_spawn(unreal.EvaSuitColourBoard, 'EVA_SuitColourBoard', 'Airlock',
+             wall_mount((0, -1563, 168), (-400, -1563, 168), hold3, ((-199.5, -1563, 168), (1, 0, 0))))
 for n, x, yaw in ((1, -88, 0), (2, 88, 180)):
     clip = get_or_spawn(unreal.EvaTetherClipPoint, 'EVA_DRing_%d' % n, 'Airlock', TF((x, -430, 170), R(yaw=yaw)))
     mw = on('SM_Ship_BulkheadA', 'Reel_%d' % n, bA)
