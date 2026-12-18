@@ -111,7 +111,7 @@ Arcade, not a sim (Vision: "no complex flight model").
 - **Rough flying is felt.** Hard turns slide crates, spill coffee and tip passengers. Passenger mood already drops
   on rough flying (Vision); this gives it a source.
 - **Damage changes the flying** (section 3): a broken thruster pulls the ship to one side, a damaged engine caps
-  the throttle, a blinded windshield hides the lane.
+  the throttle, a blinded windshield hides the lane. Full spec: "F7a spec: damage changes flying".
 
 ## 3. Visible damage
 
@@ -235,7 +235,9 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
   and the windshield reticle, the turnaround, the docking station by the airlock (rear camera monitor, dials, stick
   and lever), bump damage, AUTO's back-in odds (no fee: a bump, a go-around, or three misses and the berth refused).
   [physics-netcode; gameplay-coder] **Docking spec: "F7 spec: docking
-  from the docking station"** (18 Dec 2026); the damage-to-flying half still needs its own detail pass.
+  from the docking station"** (18 Dec 2026). **Damage-to-flying spec: "F7a spec: damage changes flying"** (18 Dec 2026:
+  pods pull and lean the cabin, a holed engine bay caps the speed and coughs, junk blinds the pilot's side; stages
+  F7a-1 to F7a-3).
 - **Later (Could):** dorsal rock-blaster, mag-boots, scripted full-roll event, pilot-side exterior prediction. (17 Dec
   2026: the rock-blaster is now Jake's roof pillbox upgrade, milestone 5, `Docs/ShipLayout_Plan.md` section 11.)
 
@@ -2298,3 +2300,229 @@ None blocking. To react to in play:
    hand.
 4. Is 1 in 8 refusals on a ship nobody repaired the right sting for solo players, or should a solo crew get gentler
    odds (for example 4 strikes)?
+
+## F7a spec: damage changes flying (game-designer, 18 Dec 2026)
+
+**Status: spec only, nothing built.** The other half of F7 (the docking half is "F7 spec: docking from the docking
+station" above, being built on `claude/f7-docking`; this section does not change it). It turns the F3 table's "Effect
+while damaged" column into flying: a broken pod pulls, a holed engine bay caps the throttle and coughs, junk blinds the
+windshield. Everything reuses what is built: the F3 zones and states, the F1 nav sim (`UShipNavComponent`, server,
+30 Hz, not Chaos), the F2 felt motion (`KickAllLoose`, the gravity tilt), the F5 junction box, the F6b outside jobs and
+the F6d Hull-O-Vision. Calls are marked **[Decided by Claude while Jake was away, 18 Dec 2026]**. Numbers marked
+PLACEHOLDER are for physics-netcode to tune; money is economy-designer's.
+
+### F7a.1 The player fantasy
+
+"She's pulling left!" The pilot leans on the yoke with both hands while the whole cabin tilts a little and the coffee
+cart rolls slowly to port. A spacewalker straightens the bent pod, it fires up with a bang, and the ship lurches the
+other way because the pilot was still holding it over. In the back, the engine coughs every few seconds, everyone
+lurches, and someone is smacking a box marked DO NOT SMACK. Each failure has a fix, and the fix lives in someone
+else's hands.
+
+### F7a.2 The smallest fun set [Decided by Claude while Jake was away, 18 Dec 2026]
+
+| Zone and state | What changes in flight | Who fixes it, where |
+| --- | --- | --- |
+| Thruster pod **Broken** (Dented: half) | The ship pulls toward that side; turning away from it is weaker | Spacewalker, F6b pry bar and wrench |
+| Both pods Broken | No pull, but every turn is slow and heavy | Two spacewalkers, or one twice |
+| Engine bay **Holed**, or **on fire** | Top speed capped below cruise; the engine coughs (sputters) and everyone lurches | Inside, F5.6 junction box (wrench or smack); the fire first |
+| Nose: junk, or a taped-over pane | The pilot can't see through part of the glass | Spacewalker, F6b scraper (junk); the tape stays until F6 rivets |
+| Antenna | **No new flying effect** (F4's radar static and F7D's docking already cover it) | Spacewalker |
+
+Left out on purpose: Dented engine bay, Dented nose glass (a crack decal only, as built), cabin and hold zones (they
+leak and loosen cargo, F5), and any effect on Ascent (the ship always launches fixed). Effects run in **Flight** and in
+the Docking **approach** (F7D leg 1); the turnaround and the back-in are F7D's.
+
+### F7a.3 Thruster pull
+
+**What the pilot feels:**
+- A Broken pod adds a steady yaw toward its side: about **4 deg/s** PLACEHOLDER (Dented: 2). To fly straight the pilot
+  holds the yoke about **35 %** PLACEHOLDER toward the good side (Dented: about 15 %). Let go and the ship curves into the
+  lane wall in about **12 s** PLACEHOLDER from the centre (a wall bump, the F1 kick).
+- Turning **away** from the broken side is weaker: the turn rate that way is **x0.7** PLACEHOLDER.
+- **The lean (the comedy):** since A / D bank and the yaw follows the bank, holding the ship straight means a steady
+  bank of about **8 degrees** PLACEHOLDER. Through F2's gravity tilt the whole cabin leans the same way for as long as the
+  pod is broken: cups and the coffee cart roll to the low side, unbelted passengers sway, loose crates creep on a slick
+  floor. Nothing is thrown; it just slowly ends up on one side.
+- **Both pods Broken:** the pulls cancel, but all turn rates are **x0.6** and the response lag goes from 0.9 s to
+  **1.4 s** PLACEHOLDER: dodging is like steering a barge.
+- **The fix lands:** when a spacewalker finishes the pod (F6b), the pull stops within **0.5 s** with a bang from that
+  side. A pilot still holding the yoke over now swings the ship the other way (the F1 hard-manoeuvre kick if they
+  overdo it). The THRUSTER lamp goes out and Gibby says "Port thruster back online!" so the pilot hears it coming.
+
+**AUTO:** copes and stays on schedule, but sloppily. It holds the same lean, and it **weaves**: about +-15 m across the
+lane with a 6 s period PLACEHOLDER, so the course ball rocks and the cabin sways gently side to side (under `CalmG`,
+no kicks: loose carts roll back and forth). A pilot holding a steady line is kinder to the cargo than AUTO, and AUTO
+still never dodges. Both pods Broken: AUTO flies at cruise speed with the heavy turns (no change to its line).
+
+**Co-op:** the pilot fights the pull while a spacewalker fixes the pod. That spacewalker feels the ship's turn as a push
+(outside bodies get the felt push, F1 point 4), so the pilot is asked to fly gently while holding a turn: the shouting
+is the point. Solo: put AUTO on (it copes), go out and fix it.
+
+**Console:** the THRUSTER L and R lamps (the F3 table's "warning lamp only"): amber steady for Dented, red steady for
+Broken. The pilot panel line: "Port thruster out: she pulls left."
+
+### F7a.4 Engine bay: throttle cap and sputter
+
+**What the pilot feels** (engine bay **Holed** or **on fire**; Intact, Dented, Patched and Fixed fly normally):
+- **Cap:** the top speed is **100 m/s** PLACEHOLDER (AUTO's cruise is 120, full throttle 200). The throttle quadrant gets
+  a lit **red line** at the cap and an amber **ENGINE LIMIT** lamp. The lever still moves past the line, but the ship
+  goes no faster.
+- **Sputter:** every **8-14 s** PLACEHOLDER (server's mission random stream) the engine cuts for **0.5 s**: the speed
+  target drops about **20 m/s** for that moment and the felt push gives one `KickAllLoose` **toward the nose** (about
+  **60 cm/s** PLACEHOLDER, under the Light hit's 90), then a smaller one aft (about **40**) when it catches. The cough
+  and bang sound, a black puff from the nozzle (seen on the TAIL camera), the cabin lights dip. Unbelted passengers get
+  the existing `Kick`.
+- **Past the red line:** with the lever above the cap, the sputters come every **4-7 s** and last **0.8 s**. Pushing a
+  sick engine makes it worse, and gains nothing: the pilot's lesson.
+- **Reseat the box:** the moment the F5.6 junction box is Patched (wrench, or a lucky smack), the cap and the sputter
+  stop, the red line goes dark and the pilot can floor it to catch up on the schedule. A fire put out while the box is
+  still Holed keeps the cap (the box, not the fire, is the engine's problem).
+
+**AUTO:** flies at the cap and never pushes past the red line, so it sputters at the normal rate. AUTO is not worse
+here: it is the steady option. Sputters kick whoever is flying (they are damage, not manoeuvres, so F1's "AUTO never
+kicks" does not cover them). With the cap below 120 m/s AUTO falls behind its own rails (physics-netcode: AUTO flies at
+the lower of cruise speed and the cap, and the schedule does not move).
+
+**Co-op:** the classic pair: one smacks the box (50 % ZAP) or fetches the wrench while the pilot nurses the throttle and
+calls each cough. Solo: AUTO on, walk aft, smack it.
+
+### F7a.5 Blind windshield
+
+What is built: up to two junk pieces (tray, tape, foil; F4.7) stick on the nose glass, a Holed nose can be taped over
+(F5d's taped windshield), and the F6b scraper peels junk off from outside. Being blind is already visual: F7a adds no
+fog or shader, only where the junk sits and ways to see round it.
+
+**What the pilot feels:**
+- **Junk lands on the pilot's side** [Decided by Claude while Jake was away]: the first piece over the pilot's front
+  pane, where the reticle is (so the F7D approach gate is also hard to line up); the second over the pilot's side pane.
+  The copilot's pane stays clear. If the built junk placement differs, move the pieces to these spots.
+- Rocks come out from behind the junk late: the radar and the spotter matter more.
+
+**Ways to see round it:**
+1. **The copilot seat** becomes the eyes: a clear pane and a clear job ("rock, two o'clock, big one!").
+2. **Hull-O-Vision NOSE camera** [Decided by Claude while Jake was away]: a fifth mount, **5 NOSE**, in a small chrome
+   pod under the nose cone, looking straight ahead (the F6d tech: amber, low-res, about 10 fps, only drawn within
+   4.5 m of the monitor, which is on the pilot's console). The selector's AUTO channel shows NOSE in Flight while there
+   is junk or tape on the pilot's glass and nobody is outside (a spacewalker still wins the AUTO channel). Flying by a
+   grainy TV is worse than a window and better than nothing. The knob still cycles 1-5 by hand.
+3. The course ball and the radar were never blind.
+
+**AUTO:** not affected at all (it flies by instruments). So with junk on the glass AUTO is the safe choice, but it still
+never dodges. That is the trade-off for a solo player.
+
+**Co-op:** a spacewalker scrapes the junk while the pilot flies gently and the copilot calls the rocks. Solo: AUTO, or
+fly by the NOSE camera.
+
+### F7a.6 Co-op: 1, 2, 3 and 4 players
+
+| Crew | How it plays |
+| --- | --- |
+| **1** | AUTO copes with all three (weaving, capped, blind), so a solo player puts AUTO on and goes to fix things: the box inside first (quick), then a spacewalk for a pod or the junk if there is time before Arrival. |
+| **2** | The pilot fights the pull or the cough; the other fixes. The smack-the-box job and the pod job pull them apart: one inside, one outside, nobody at the yoke unless AUTO is on. |
+| **3** | Pilot, a fixer inside, a spacewalker or a copilot calling rocks through the clear pane. |
+| **4** | Pilot, copilot as the eyes, one on the box and fires, one outside on the pod or the junk. |
+
+**Join late:** flying effects come from the replicated zone states and nav state, so a late joiner feels the lean and
+the coughs at once. **Drop:** a pilot who drops leaves the ship as F1 does (AUTO as it was; without AUTO a broken pod
+curves it into the wall faster: that is the warning for the crew).
+
+### F7a.7 Money and the late fee (for economy-designer)
+
+- **No new money.** Damage is billed as today (F3 prices). The pull and the coughs cost through what they knock over
+  (crate dents, spilled cups, passenger moods) and through time.
+- **The cap and the late fee.** The late fee is checked at the end of Cruise on a field leg (20 s grace + 5 s per
+  damaging field hit), and again at the contact for AUTO's go-arounds. A capped engine loses time: on the cargo field
+  leg, an engine bay holed at the field's entry (1,200 m) and never fixed leaves 9,600 m at 100 m/s instead of 120: about
+  **16 s** behind; on the passenger leg about **22 s**. Both are inside the 25 s grace that the hit itself added, so
+  **AUTO with a broken engine and nobody fixing it is never late on its own (keeps D20)**, but it has used up the slack:
+  a crew that also crawls through the field, or takes a go-around at the dock, is late. Reseating the box quickly and
+  flooring it wins the time back. Economy-designer: check this with the sim, and lower the cap's effect (raise the
+  PLACEHOLDER cap) rather than add a new grace if D20 breaks.
+- **The pull:** AUTO stays on schedule; a pilot fighting the pull may be slower (their choice). No hook.
+- **The junk:** no time effect.
+- **Sputter kicks:** about 6-10 per minute of capped flight PLACEHOLDER, each a small kick toward the nose: check the
+  crate dent and the passenger mood cost in `damage_sim.py` (they should sting a crew who leaves the box for the whole leg,
+  about the price of a reseat, not more).
+
+### F7a.8 Build split
+
+**physics-netcode** (most of it, in `UShipNavComponent::StepSim`, server):
+- per-zone flying modifiers read from `UShipDamageComponent` each step: the pod yaw bias and the weaker turn away, the
+  both-pods turn scale and lag, the speed cap, the sputter timer and its speed dip (mission random stream)
+- the felt motion for the sputter (two `KickAllLoose` kicks and the `Kick` to passengers) and the lean through F2's
+  gravity tilt; the same pushes reach bodies outside
+- AUTO's compensation: hold the lean, the weave, fly at the lower of cruise and the cap
+- the fix moment: the pull ends within 0.5 s
+- a small replicated `FlyDamage` state (cap on, sputtering now, pull side) for lamps and sounds on every machine
+- tuning: a new `FShipFlyDamageTuning` on `FShipNavTuning` (every PLACEHOLDER above)
+- debug (not in Shipping, server-run): `NavFlyDamage [server]` (prints the current modifiers: pull deg/s, turn scales,
+  cap, next sputter), `NavSputter [long]` (cough now), `NavFlyDamageOff on|off` (turn the effects off for A/B tests).
+  States are set with the existing `ShipDamage <Zone> <State>`.
+
+**gameplay-coder:**
+- console lamps THRUSTER L / R and ENGINE LIMIT, the throttle quadrant's red line, all from the replicated state
+- the pilot panel lines, Gibby's "back online" PA lines, the Next step hints ("Engine coughing: reseat the junction box
+  in the engine bay")
+- the cough, bang and pod-back-online sounds; the nozzle puff and light dip triggers
+- the **5 NOSE** hull camera: a new `AHullCamMount` channel, the selector's 1-5 cycle and the AUTO channel rule
+- the junk pieces' spots on the pilot's panes (if the built placement differs)
+- the HUD nav debug line gains "pull L 4 | cap 100 | cough 3.2 s"
+
+**pipeline-artist** (from an art-director brief): the NOSE camera pod, the throttle quadrant red line and the ENGINE
+LIMIT lamp, `NS_EngineCough` (a black puff at the nozzle), the sounds (cough-bang, thruster relight bang).
+
+**editor-operator:** the NOSE mount in both test levels; the 2-player tests.
+
+**economy-designer:** F7a.7.
+
+**Stages, each testable on its own:**
+- **F7a-1 Thruster pull** (physics-netcode; the lamps gameplay-coder): `ShipDamage ThrusterLeft Broken` and fly.
+- **F7a-2 Engine cap and sputter** (physics-netcode; lamps, red line, sounds gameplay-coder).
+- **F7a-3 Blind windshield** (gameplay-coder; pipeline-artist the pod; editor-operator the mount).
+- **Smallest version worth playtesting:** F7a-1 + F7a-2 on a cargo field leg with 2 players: one flies a pulling,
+  coughing ship through the rocks while the other smacks the box and then goes out for the pod.
+
+### F7a.9 Tests (2-player PIE, listen server + 1 client; the client pilots at least once; then 200 ms and 2 % loss)
+
+- [ ] `ShipDamage ThrusterLeft Broken`, client pilots: the ship yaws left hands-off and reaches the wall in about 12 s;
+  holding about 35 % right flies straight with a steady lean; a cup and the cart roll to the low side on both screens.
+- [ ] Turn right vs left at full yoke: the turn away from the broken side is slower. `ThrusterLeft Dented`: half the pull.
+- [ ] Both pods Broken: no pull, slow heavy turns.
+- [ ] A spacewalker fixes the pod while the pilot holds the yoke over: the bang, the lamp out, the ship swings the other
+  way; the spacewalker feels the turn's push while the pull is on.
+- [ ] AUTO with a Broken pod: on schedule, the lean, the weave on the course ball, no kicks.
+- [ ] `ShipDamage EngineBay Holed`: ENGINE LIMIT lit, the red line, top speed 100 m/s; a cough every 8-14 s with a kick
+  toward the nose and a smaller one aft on both screens; past the red line the coughs come faster.
+- [ ] Reseat the box with the wrench mid-cough: the cap and the coughs stop at once; floor it.
+- [ ] Engine bay on fire and Holed, fire put out, box still Holed: the cap stays.
+- [ ] AUTO on a field leg with the engine bay holed at the field's entry and never fixed: Cruise ends inside the grace,
+  no late fee (log the seconds behind).
+- [ ] `NavJunk tray` then `NavJunk foil`: the pieces cover the pilot's front and side panes, the copilot's pane is clear;
+  the hull cam's AUTO channel shows 5 NOSE; with someone outside it shows them instead.
+- [ ] Lag: at 200 ms the client pilot's held-over yoke against the pull feels steady; a cough's kick lands the same on
+  both machines.
+- [ ] Break it: a pod fixed and broken again in the same second; `MissionStart` mid-cough; the pilot leaves the seat with
+  AUTO off and a pod Broken; `NavFlyDamageOff on` restores today's flying exactly.
+
+### F7a.10 Calls made (18 Dec 2026, Claude while Jake was away; change any)
+
+1. The smallest set: pods pull (and both broken is sluggish), a holed or burning engine bay caps the speed and coughs,
+   junk blinds the pilot's side of the glass. No new effect for the antenna, the cabin, the hold, Dented engine bays or
+   cracked glass.
+2. The pull's comedy is the lean: flying straight means a steady bank, and the cabin tilts with it (F2).
+3. AUTO copes with all three: it weaves with a broken pod (rough on the cargo, on schedule), flies at the cap and never
+   past the red line, and ignores junk. It still never dodges.
+4. Pushing the lever past the red line makes the engine cough more, never faster.
+5. Reseating the junction box ends the cap and the coughs; putting out the fire alone does not.
+6. Junk lands on the pilot's side; the copilot's pane stays clear; a fifth hull camera, 5 NOSE, lets the pilot fly by TV.
+7. The cap is set so AUTO with an unfixed engine is never late on its own (D20 holds), but it uses up the slack.
+
+### F7a.11 Open questions for Jake
+
+None blocking. To react to in play:
+1. Is a whole-flight cabin lean from one broken pod funny, or annoying after a minute? (Fallback: a smaller bank, or the
+   pull fixed by yaw alone with no lean.)
+2. Is the NOSE camera too much help when the glass is blind, or not enough?
+3. Should leaving the engine broken make a crew late on its own (a sharper reason to fix it), instead of only using up
+   the slack?
