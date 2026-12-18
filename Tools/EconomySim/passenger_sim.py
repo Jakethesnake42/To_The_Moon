@@ -9,6 +9,13 @@ Docs/Economy.md say, and prints:
   - the per-passenger outcome ladder and the jettison chain search,
   - PASS/FAIL checks of the five passenger rules (plus the cargo-style fee rules), exit code 1 if any fails.
 
+Shore leave (stage 13, Docs/PassengerExtras_Plan.md section 3) is a timeline from the docking clamp: the crew unbuckles,
+the passengers walk the 30 m out (single file through the inner and rear doors, a shut door waits and costs
+Delta.WaitingAtShutDoor), free time starts with the first on the berth and ticks +2 per 10 s at an attraction, the
+horn rolls each passenger's round-up behaviour (RoundUpChance.*), the herders the crew plan frees up fetch the
+Engrossed, Stubborn, Asleep and Lost ones, a Back passenger may forget a hat, and the soft timer charges the late fee
+and Delta.LateBack. Section 7 prints it at 1-4 players, with forced worst cases (passenger_run_plan says who does what).
+
 Money comes from Data/Milestone4_Passengers.csv plus the shared numbers (late fees, fuel, consequences, "By the
 book", stamps) from Data/Milestone3_Economy.csv. Times, odds and crew behaviour below are GUESSES from the plan's test
 level: replace them with playtest numbers.
@@ -74,7 +81,6 @@ BAG_OVERBOARD_P = {"open": 0.45, "popped": 0.30, "blowout": 0.6}
 BAG_DENT_P_CAREFUL, BAG_DENT_P_THROWN = 0.03, 0.35
 SOLO_RESCUE_MULT = 0.8                    # solo: throw and reel alone
 SOLO_SERVE_MULT = 0.85                    # solo: one pair of hands for every want
-SOLO_SHORE_LATE_ADD = 0.25                # solo: refuel first, then round up
 BLOWOUT_CHANCE = 0.5                      # share of passenger runs with the stage 11 blowout (--blowout-chance;
                                           # the plan: it rolls on about half of passenger runs)
 
@@ -90,6 +96,35 @@ STRETCH_BUCKLE_BEFORE_BURST = 0.5         # x the crew's rebuckle chance: a stre
 SERVE_DELAY_S = (8, 40)                   # bubble to service for a want the crew answers (x crew speed)
 CALL_NEIGHBOURS = 2                       # passengers seated within 250 cm of a call lamp (seatmate + the row behind)
 
+# Stage 13: shore leave and the round-up on the 26 m ship (Docs/PassengerExtras_Plan.md section 3, 18 Dec 2026).
+# Time 0 = the start of Shore Leave (the docking clamp). Built: the passenger walk 220 cm/s and led cap 400 cm/s
+# (PassengerTypes.h), crew x0.85 leading and x0.5 carrying (Mechanics.md). The rest are GUESSES (metres, m/s, s).
+PAX_MS = 2.2                              # WalkSpeedCmS 220
+SEAT_TO_INNER_M, INNER_TO_REAR_M = 5, 12  # seat to the inner door, then the hold to the rear door (the spec's ~30 m in all
+DOOR_TO_ATTR_M = (9.0, 15.0)              # with the berth and the lounge: rear door 5-7 m to the archway, then inside)
+LOST_EXTRA_M = 8                          # the STAFF ONLY corridor's far end, past the last vending machine
+PUMP_EXTRA_M = 6                          # the pump at the berth's far corner: to an attraction = door distance + 6
+PUMP_TO_DOOR_M = 10
+CREW_MS = 4.5                             # crew walking with turns and doors (600 cm/s top speed)
+LEAD_MS = 3.0                             # leading (x0.85; the passenger is capped at LedMaxSpeedCmS 400)
+STUBBORN_MS = 2.7                         # a Stubborn passenger drags (the spec: leader x0.7)
+CARRY_MS = 2.25                           # carrying a sleeper (x0.5)
+LOUNGE_HOP_M = 5                          # a crew member already in the lounge to any attraction
+COCKPIT_TO_CABIN_S = 5                    # the pilot leaves the cockpit after the clamp and starts unbuckling
+DOCKER_DOOR_S = 4                         # the docker (aft, at the docking station) presses the rear door button
+UNBUCKLE_S = 3                            # hold Use 1 s + the step to the next seat
+DOOR_GAP_S = 1.0                          # single file through each door
+SECOND_ATTR_P, SECOND_ATTR_S = 0.5, 4     # half pick a second attraction: the walk between costs free-time ticks
+REACT_S = (1.0, 3.0)                      # horn (or a hand on the shoulder) to walking
+VEND_DETOUR = (0.5, 3.0, 10.0)            # "Comes back": share that stops at a vending machine on the way, and how long
+HAT_PICKUP_S = 3
+KNOCK_HEARD_S = 15                        # mean wait (x crew speed) before someone opens a forgotten door after a knock
+ACTION_S = 1.0                            # each hold-Use, hand-take, pick-up or put-down
+BEHAVIOURS = ("Back", "Engrossed", "Stubborn", "Asleep", "Lost")
+NEEDY = ("Engrossed", "Stubborn", "Asleep", "Lost")
+NEEDY_FETCH_MULT = 2.0                    # the crew's "give up and depart" roll (profile fetch) now applies only to a
+                                          # passenger who needs fetching (about 2 of 4), doubled to keep the old incidence
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Crew profiles (per passenger / per bag / per event probabilities)
 # ---------------------------------------------------------------------------------------------------------------------
@@ -97,19 +132,22 @@ PROFILES = {
     "clean": dict(speed=1.0, chaos_s=10, skip_check=0.03, forget_buckle=0.03, rebuckle=0.9, throw_bags=0.10,
                   bag_left=0.01, pax_left=0.003, carry=0.10, unbelted_wait_s=15, serve=0.85, stand_at_blowout=0.05,
                   crew_no_handle=0.10, rescue=0.85, door_open_share=0.35, fix_in_flight=0.5, loose_bag=0.03,
-                  recall_early=0.2, shore_late=0.05, fetch=0.005, stow_found=0.8, jettison_refuser=0.5,
+                  recall_early=0.2, fetch=0.005, door_forget=0.03, inner_sealed=0.02,
+                  lost_search_s=15, stow_found=0.8, jettison_refuser=0.5,
                   offer=1.0, wrongful=0.0, leave_short=0.02, drive_off=0.01, hose_left_out=0.05, brace=0.9,
                   shuttle=0.01, pump_late=0.03, unasked_drink=0.3),
     "sloppy": dict(speed=1.05, chaos_s=25, skip_check=0.20, forget_buckle=0.20, rebuckle=0.6, throw_bags=0.40,
                    bag_left=0.06, pax_left=0.03, carry=0.25, unbelted_wait_s=40, serve=0.55, stand_at_blowout=0.25,
                    crew_no_handle=0.35, rescue=0.6, door_open_share=0.35, fix_in_flight=0.3, loose_bag=0.20,
-                   recall_early=0.4, shore_late=0.25, fetch=0.03, stow_found=0.5, jettison_refuser=0.5,
+                   recall_early=0.4, fetch=0.03, door_forget=0.15, inner_sealed=0.08,
+                   lost_search_s=30, stow_found=0.5, jettison_refuser=0.5,
                    offer=0.8, wrongful=0.0, leave_short=0.10, drive_off=0.04, hose_left_out=0.30, brace=0.6,
                    shuttle=0.04, pump_late=0.15, unasked_drink=0.1),
     "chaotic": dict(speed=1.2, chaos_s=45, skip_check=0.45, forget_buckle=0.45, rebuckle=0.3, throw_bags=0.60,
                     bag_left=0.15, pax_left=0.08, carry=0.45, unbelted_wait_s=70, serve=0.3, stand_at_blowout=0.5,
                     crew_no_handle=0.6, rescue=0.35, door_open_share=0.35, fix_in_flight=0.1, loose_bag=0.40,
-                    recall_early=0.5, shore_late=0.45, fetch=0.08, stow_found=0.3, jettison_refuser=0.7,
+                    recall_early=0.5, fetch=0.08, door_forget=0.30, inner_sealed=0.15,
+                    lost_search_s=50, stow_found=0.3, jettison_refuser=0.7,
                     offer=0.5, wrongful=0.03, leave_short=0.25, drive_off=0.12, hose_left_out=0.60, brace=0.3,
                     shuttle=0.10, pump_late=0.3, unasked_drink=0.0),
 }
@@ -202,6 +240,7 @@ class Pax:
     outside: bool = False
     stretching_at_events: bool = False   # unbuckled for a Stretch that ran past the end of Cruise
     pre_shore: float = None              # mood just before Shore Leave's clamp (damage_sim prices Cruise mood deltas)
+    beh: str = ""                        # stage 13 round-up behaviour (Back / Engrossed / Stubborn / Asleep / Lost)
 
 
 @dataclass
@@ -220,6 +259,7 @@ class Run:
     last_seated: float = 0.0
     thrown_fees: float = 0.0     # the cabin's own consequence (SEAT BELTS); the rest are the shared checks
     shore_late: bool = False
+    shore: object = None         # ShoreResult (stage 13 timeline)
 
     def fee(self, cat, v):
         self.fees[cat] = self.fees.get(cat, 0) + v
@@ -232,7 +272,260 @@ def clamp(m):
     return max(0.0, min(100.0, m))
 
 
-def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False, force_shore_late=False):
+# ---------------------------------------------------------------------------------------------------------------------
+# Stage 13: shore leave and the round-up (a timeline, time 0 = the start of Shore Leave)
+# ---------------------------------------------------------------------------------------------------------------------
+@dataclass
+class ShoreResult:
+    timer: float = 0.0           # the soft timer (300 s, x1.25 solo)
+    door_open: float = 0.0       # the rear door
+    free_start: float = 0.0      # first passenger on the berth
+    horn: float = 0.0
+    end: float = 0.0             # the last passenger aboard (the crew departs; fetched passengers left out)
+    depart: float = 0.0          # end, or the refuel's end if later (a passenger run departs from Shore Leave or Refuel)
+    late: bool = False
+    behs: list = field(default_factory=list)
+    gains: list = field(default_factory=list)
+    wait_hits: int = 0           # Delta.WaitingAtShutDoor hits, all passengers
+    late_back: int = 0
+    carried: int = 0
+    hat: str = ""                # "" / "stopped" (the door minder turned them round) / "out" (walked back to the lounge)
+    fetched: int = 0
+    herder_busy: float = 0.0     # crew seconds spent on the round-up after the horn
+
+
+def refuel_seconds(cfg, p, hands, rng):
+    """The cargo sim's pump job length (same dice keys as the fee loop): walk and plug, flow, re-plugs, unplug, walk."""
+    need = cargo.full_fill_litres(cfg)
+    target = need
+    if rng.random("leave_short") < p["leave_short"]:
+        target = need - min(need, cfg["TankLitres"] * rng.uniform("short_pct", 0.10, 0.50))
+    flow = cfg["FullFlowLitresPerSecond"] if hands >= 2 else cfg["ClippedFlowLitresPerSecond"]
+    flow_s = target / flow
+    s, k, pops = cargo.SURGE_FIRST_S, 0, 0
+    while s < flow_s:
+        if rng.random(f"brace.{k}") >= p["brace"]:
+            pops += 1
+        s += rng.uniform(f"surge.{k}", *cargo.SURGE_GAP)
+        k += 1
+    return (cargo.REFUEL_WALK_PLUG + flow_s + cargo.REPLUG_S * pops + cargo.REFUEL_DEPART_WALK
+            + cargo.REFUEL_UNPLUG_HANG + rng.expo("chaos.refuel", p["chaos_s"]) * 0.6) * p["speed"]
+
+
+def passenger_run_plan(cfg, p, players, rng):
+    """Who does what at the depot on a passenger run. Returns plan(unbuckle_ends) -> dict(door, herders, minder,
+    refuel_end), plus the unbucklers' start times. Herders are (free from, where): lounge / door / pump.
+      1: unbuckle all, open the rear door on the way out, refuel alone (clipped flow), then round up from the pump
+         (p["solo_roundup_first"]: round up from the door at the horn, refuel in the Refuel phase after it).
+      2: the pilot unbuckles and minds the lounge; the docker (aft) opens the door and refuels alone (clipped).
+      3: two unbuckle; one minds the lounge, the other joins the docker at the pump (full flow).
+      4: two unbuckle; one minds the lounge, one minds the door (the spec's door minder); two refuel (full flow)."""
+    walk = lambda m: m / CREW_MS * p["speed"]  # noqa: E731
+    seat_door = SEAT_TO_INNER_M + INNER_TO_REAR_M
+    if players == 1:
+        unb = [COCKPIT_TO_CABIN_S]
+        r1 = refuel_seconds(cfg, p, 1, rng)
+
+        def plan(ends):
+            door = ends[0] + walk(seat_door) + ACTION_S
+            if p.get("solo_roundup_first"):
+                return dict(door=door, herders=[(door, "door")], minder=False, refuel_after=r1, refuel_end=None)
+            f = door + walk(PUMP_TO_DOOR_M) + r1
+            return dict(door=door, herders=[(f, "pump")], minder=False, refuel_end=f)
+        return unb, plan
+    door = DOCKER_DOOR_S * p["speed"]
+    if players == 2:
+        r1 = refuel_seconds(cfg, p, 1, rng)
+
+        def plan(ends):
+            f = door + walk(PUMP_TO_DOOR_M) + r1
+            return dict(door=door, herders=[(ends[0] + walk(seat_door + 12), "lounge"), (f, "pump")], minder=False,
+                        refuel_end=f)
+        return [COCKPIT_TO_CABIN_S], plan
+    r2 = refuel_seconds(cfg, p, 2, rng)
+
+    def plan(ends):
+        if players == 3:
+            f = max(door + walk(PUMP_TO_DOOR_M), ends[1] + walk(seat_door + PUMP_TO_DOOR_M)) + r2
+            return dict(door=door, herders=[(ends[0] + walk(seat_door + 12), "lounge"), (f, "pump"), (f, "pump")],
+                        minder=False, refuel_end=f)
+        f = door + walk(PUMP_TO_DOOR_M) + r2
+        return dict(door=door, herders=[(ends[0] + walk(seat_door + 12), "lounge"), (ends[1] + walk(seat_door), "door"),
+                                        (f, "pump"), (f, "pump")], minder=True, refuel_end=f)
+    return [COCKPIT_TO_CABIN_S, 3.0], plan
+
+
+def roll_behaviours(cfg, rng, n, forced=None):
+    """Each passenger ashore rolls at the horn. The spec: every run with 4 passengers has at least one who needs
+    fetching and at most one asleep. Extra sleepers re-roll without Asleep; with 4 ashore and nobody needy, one
+    passenger (picked by a die) re-rolls among the needy four."""
+    w = {b: cfg["RoundUpChance." + b] for b in BEHAVIOURS}
+
+    def pick(key, allowed):
+        tot = sum(w[b] for b in allowed)
+        u, acc = rng.random(key) * tot, 0.0
+        for b in allowed:
+            acc += w[b]
+            if u < acc:
+                return b
+        return allowed[-1]
+    if forced:
+        return [forced[i % len(forced)] for i in range(n)]
+    behs = [pick(f"beh.{i}", BEHAVIOURS) for i in range(n)]
+    asleep = [i for i, b in enumerate(behs) if b == "Asleep"]
+    for i in asleep[1:]:
+        behs[i] = pick(f"beh.reroll.{i}", tuple(b for b in BEHAVIOURS if b != "Asleep"))
+    if n >= 4 and not any(b in NEEDY for b in behs):
+        i = min(n - 1, int(rng.random("beh.force") * n))
+        behs[i] = pick("beh.force.b", NEEDY)
+    return behs
+
+
+def shore_leave(cfg, p, players, rng, live, D, plan_of, unbucklers, early=None, forced_behs=None):
+    """The stage 13 timeline for the passengers in `live`. Applies the moods (wait at a shut door, the free-time gain,
+    carried, late back) and returns a ShoreResult. plan_of(unbuckle ends) gives the door, the herders and the minder."""
+    sp = p["speed"]
+    sh = ShoreResult()
+    tm = cfg["SoloTimerMultiplier"] if players == 1 else 1.0
+    sh.timer = cfg["ShoreLeaveSeconds"] * tm
+    n = len(live)
+    # --- unbuckle (belted passengers round-robin over the unbucklers, in seat order) -----------------------------------
+    release = [0.0] * n
+    ends = list(unbucklers)
+    k = 0
+    for i, x in enumerate(live):
+        if x.belted:
+            u = k % len(unbucklers)
+            ends[u] += UNBUCKLE_S * sp
+            release[i] = ends[u]
+            k += 1
+        else:
+            release[i] = 1.0                        # unbelted (or thrown at the clunk): up and off at once
+    plan = plan_of(ends)
+    # --- the walk out: the inner door, the hold, the rear door (single file, a shut door waits) -----------------------
+    t_inner = sorted((release[i] + SEAT_TO_INNER_M / PAX_MS, i) for i in range(n))
+    inner_open = 0.0
+    if n and rng.random("inner_sealed") < p.get("inner_sealed", 0.0):
+        inner_open = t_inner[0][0] + rng.expo("inner_heard", KNOCK_HEARD_S * sp)
+    passed, wait = {}, [0.0] * n
+    prev = -9.0
+    for t, i in t_inner:
+        go = max(t, inner_open, prev + DOOR_GAP_S)
+        wait[i] += max(0.0, inner_open - t)
+        passed[i] = prev = go
+    t_rear = sorted((passed[i] + INNER_TO_REAR_M / PAX_MS, i) for i in range(n))
+    door = plan["door"]
+    if n and rng.random("door_forget") < p.get("door_forget", 0.0):
+        door = max(door, t_rear[0][0] + rng.expo("door_heard", KNOCK_HEARD_S * sp))
+    sh.door_open = door
+    out = [0.0] * n
+    prev = -9.0
+    for t, i in t_rear:
+        go = max(t, door, prev + DOOR_GAP_S)
+        wait[i] += max(0.0, door - t)
+        out[i] = prev = go + 1.0                     # on the berth
+    sh.free_start = min(out) if n else 0.0
+    free = cfg["FreeTimeSeconds"]
+    if early is not None:
+        free *= early
+    sh.horn = sh.free_start + free
+    # --- free time ----------------------------------------------------------------------------------------------------
+    dist = [rng.uniform(f"attr_m.{i}", *DOOR_TO_ATTR_M) for i in range(n)]
+    ashore = []
+    for i, x in enumerate(live):
+        at = out[i] + dist[i] / PAX_MS
+        if rng.random(f"attr2.{i}") < SECOND_ATTR_P:
+            at += SECOND_ATTR_S
+        ticks = int(max(0.0, sh.horn - at) // 10)
+        g = min(cfg["Delta.ShoreLeaveCap"], cfg["Delta.ShoreLeavePer10s"] * ticks) if D("ShoreLeavePer10s") else 0.0
+        sh.gains.append(g)
+        hits = int(wait[i] // cfg["ShutDoorWaitSeconds"])
+        sh.wait_hits += hits
+        x.pre_shore = x.mood
+        x.mood = clamp(clamp(x.mood) + D("WaitingAtShutDoor") * hits) + g
+        if out[i] < sh.horn:
+            dist[i] = min(dist[i], (sh.horn - out[i]) * PAX_MS)   # an early horn catches some on the way
+            ashore.append(i)
+    # --- the horn: behaviours, then the round-up ----------------------------------------------------------------------
+    behs = roll_behaviours(cfg, rng, len(ashore), forced_behs)
+    aboard = [0.0] * n                               # still inside at the horn: aboard (they turn round and sit)
+    for j, i in enumerate(ashore):
+        live[i].beh = behs[j]
+    sh.behs = [live[i].beh for i in ashore]
+    react = {i: rng.uniform(f"react.{i}", *REACT_S) for i in ashore}
+    for i in ashore:
+        if live[i].beh == "Back":
+            det = rng.uniform(f"vend.{i}", *VEND_DETOUR[1:]) if rng.random(f"vend_p.{i}") < VEND_DETOUR[0] else 0.0
+            aboard[i] = sh.horn + react[i] + dist[i] / PAX_MS + det
+    chaos = rng.expo("chaos.shore", p["chaos_s"]) * 0.5
+    herders = [[max(t, sh.horn + chaos + REACT_S[0]), pos] for t, pos in plan["herders"]]
+    order = {"Engrossed": 0, "Stubborn": 1, "Asleep": 2, "Lost": 3}
+    jobs = sorted((i for i in ashore if live[i].beh in NEEDY), key=lambda i: (order[live[i].beh], dist[i]))
+    busy = 0.0
+    for i in jobs:
+        h = min(range(len(herders)), key=lambda q: herders[q][0])
+        t0, pos = herders[h]
+        b = live[i].beh
+        d = dist[i] + (LOST_EXTRA_M if b == "Lost" else 0.0)
+        go = {"lounge": LOUNGE_HOP_M + (LOST_EXTRA_M if b == "Lost" else 0.0), "attr": LOUNGE_HOP_M,
+              "door": d, "pump": d + PUMP_EXTRA_M}[pos]
+        t = t0 + go / CREW_MS * sp
+        if b == "Lost":
+            t += rng.expo(f"lost_search.{i}", p.get("lost_search_s", 15) * sp)
+        t += ACTION_S * sp
+        if b == "Engrossed":
+            aboard[i] = t + react[i] + dist[i] / PAX_MS
+            herders[h] = [t, "attr"]
+        elif b == "Asleep":
+            aboard[i] = t + d / CARRY_MS * sp
+            herders[h] = [aboard[i] + ACTION_S * sp, "door"]
+            live[i].mood += D("Carried")
+            sh.carried += 1
+        else:                                        # Stubborn (drags) or Lost (found, then led)
+            aboard[i] = t + d / ((STUBBORN_MS if b == "Stubborn" else LEAD_MS)) * sp
+            herders[h] = [aboard[i], "door"]
+        busy += herders[h][0] - t0
+    # --- fetched: the crew departs without someone (the strategy, or a crew that gives up on a straggler) -------------
+    fetched = set()
+    fetch_n = p.get("fetch_n", 0)
+    if fetch_n and ashore:
+        fetched |= set(sorted(ashore, key=lambda i: aboard[i])[-fetch_n:])
+    for i in ashore:
+        if live[i].beh in NEEDY and rng.random(f"fetch.{i}") < p["fetch"] * NEEDY_FETCH_MULT:
+            fetched.add(i)
+    # --- "I forgot my hat" (Should): once per run, someone who came back alone turns round at their seat --------------
+    kept = [i for i in range(n) if i not in fetched]
+    end0 = max((aboard[i] for i in kept), default=0.0)
+    seat_t = lambda i: aboard[i] + (SEAT_TO_INNER_M + INNER_TO_REAR_M) / PAX_MS  # noqa: E731
+    for i in sorted((i for i in ashore if live[i].beh == "Back" and i in kept), key=seat_t):
+        if seat_t(i) >= end0:
+            break                                    # "All aboard!" came first: Refuel, no hat
+        if rng.random(f"hat.{i}") < cfg.get("ForgotHatChance", 0.0):
+            if plan["minder"]:
+                sh.hat = "stopped"                   # the door minder turns them round at the rear door
+            else:
+                sh.hat = "out"
+                aboard[i] = seat_t(i) + (SEAT_TO_INNER_M + INNER_TO_REAR_M) / PAX_MS + 2 * dist[i] / PAX_MS + HAT_PICKUP_S
+            break
+    sh.end = max((aboard[i] for i in kept), default=0.0)
+    sh.late = sh.end > sh.timer
+    sh.late_back = sum(aboard[i] > sh.timer for i in range(n))
+    for i in range(n):
+        if aboard[i] > sh.timer:
+            live[i].mood += D("LateBack")
+    for i in fetched:
+        live[i].status = "fetched"
+    sh.fetched = len(fetched)
+    sh.herder_busy = busy
+    rf = plan.get("refuel_end")
+    if rf is None and plan.get("refuel_after") is not None:
+        rf = sh.end + plan["refuel_after"]
+    sh.depart = max(sh.end, rf or 0.0)
+    return sh
+
+
+def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False, force_shore_late=False,
+             shore_plan=None):
     n = int(cfg["PassengerCount"])
     moods = not stage7
     if players == 1:
@@ -241,7 +534,6 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
         p = dict(p)
         p["rescue"] *= SOLO_RESCUE_MULT
         p["serve"] *= SOLO_SERVE_MULT
-        p["shore_late"] = min(1.0, p["shore_late"] + SOLO_SHORE_LATE_ADD)
     tm = cfg["SoloTimerMultiplier"] if players == 1 else 1.0
     neff = cargo.n_eff(players)
     pax = [Pax(cfg["MoodStart"]) for _ in range(n)]
@@ -457,29 +749,23 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
             x.mood += D("ThrownFromSeat")
             x.tumbles += 1
 
-    # --- Shore leave (stage 13) -----------------------------------------------------------------------------------
+    # --- Shore leave (stage 13): the timeline (PassengerExtras_Plan section 3) -----------------------------------
     if not stage7:
-        gain_full = min(cfg["Delta.ShoreLeaveCap"],
-                        cfg["Delta.ShoreLeavePer10s"] * cfg["FreeTimeSeconds"] / 10)
-        early = rng.random("recall_early") < p["recall_early"]
-        late = rng.random("shore_late") < p["shore_late"] or force_shore_late
-        r.shore_late = late
+        live = [x for x in aboard if x.status == "aboard"]
+        if shore_plan is None:
+            unb, plan_of = passenger_run_plan(cfg, p, players, rng)
+        else:
+            unb, plan_of = shore_plan(len(live))
+        early = None
+        if rng.random("recall_early") < p["recall_early"]:
+            early = p["recall_gain"] / 100.0 if "recall_gain" in p else rng.uniform("recall.0", 0.3, 0.8)
+        sh = shore_leave(cfg, p, players, rng, live, D, plan_of, unb, early, p.get("force_beh"))
+        late = sh.late or force_shore_late or p.get("shore_late", 0.0) >= 1.0
+        r.shore_late, r.shore = late, sh
         if late:
             r.fee("Late fees", cfg["ShoreLeaveLateFee"])
-        live = [x for x in aboard if x.status == "aboard"]
-        fetch_n = p.get("fetch_n", 0)
-        for i, x in enumerate(live):
-            g = gain_full
-            if early:
-                g = p["recall_gain"] if "recall_gain" in p else rng.uniform(f"recall.{i}", 0.3, 0.8) * gain_full
-            x.pre_shore = x.mood
-            x.mood = clamp(x.mood) + g                 # mood is clamped as it moves; clamp before the gain
-            if rng.random(f"asleep.{i}") < 0.10:
-                x.mood += D("Carried")
-            if late and rng.random(f"ashore_at_timer.{i}") < 0.4:
-                x.mood += D("LateBack")
-            if i >= len(live) - fetch_n or rng.random(f"fetch.{i}") < p["fetch"]:
-                x.status = "fetched"
+        for x in live:
+            if x.status == "fetched":
                 r.fee("Airlock and recovery", cfg["TugFetchFee"])
                 r.stamp_blockers += 1
 
@@ -767,6 +1053,30 @@ def chain_search(cfg, max_len=5):
 # ---------------------------------------------------------------------------------------------------------------------
 # Reporting
 # ---------------------------------------------------------------------------------------------------------------------
+def shore_stats(cfg, p, players, runs, seed, extra=None):
+    """Stage 13 timeline numbers over many runs (same dice as run_many)."""
+    q = dict(p)
+    q.update(extra or {})
+    S = []
+    for i in range(runs):
+        BAG_LOOSE.clear()
+        S.append(simulate(cfg, q, players, cargo.Dice(seed * 1_000_003 + i)).shore)
+    ends = sorted(s.end for s in S)
+    pct = lambda f: ends[int(f * (len(ends) - 1))]  # noqa: E731
+    full = [g for s in S for g in s.gains]
+    return dict(timer=S[0].timer, free=statistics.mean(s.free_start for s in S),
+                horn=statistics.mean(s.horn for s in S), end=statistics.mean(ends), p90=pct(0.9), p99=pct(0.99),
+                worst=ends[-1], late=statistics.mean(s.late for s in S),
+                late_at={T: statistics.mean(s.end > T * (S[0].timer / cfg["ShoreLeaveSeconds"]) for s in S)
+                         for T in (200, 240, 300)},
+                gain=statistics.mean(full), late_back=statistics.mean(s.late_back for s in S),
+                wait=statistics.mean(s.wait_hits for s in S), carried=statistics.mean(s.carried for s in S),
+                hat=statistics.mean(s.hat == "out" for s in S), fetched=statistics.mean(s.fetched for s in S),
+                depart=statistics.mean(s.depart for s in S),
+                lost=statistics.mean("Lost" in s.behs for s in S), asleep=statistics.mean("Asleep" in s.behs for s in S),
+                needy=statistics.mean(sum(b in NEEDY for b in s.behs) for s in S))
+
+
 def summarise(bills):
     nets = [b.net for b in bills]
     n = len(bills)
@@ -885,8 +1195,47 @@ def main():
         print(f"  sanctioned: one refused stowaway out once = {cs['sanctioned']:+.0f}")
         print(f"  best other chain = {cs['best_other']:+.0f}: {cs['best_other_seq']}")
 
+    shore = {}
+    if not s7:
+        n8 = max(1000, args.runs // 4)
+        print(f"\n7. Shore leave and the round-up (stage 13 timeline, {n8} runs each; seconds from the docking clamp)")
+        print(f"  {'crew':<20} {'timer':>5} {'free':>5} {'horn':>5} {'aboard':>7} {'p90':>5} {'p99':>5} {'worst':>6}"
+              f" {'late':>6} {'@240':>6} {'@200':>6} {'gain':>5} {'wait':>5} {'carry':>5} {'hat':>5} {'tug':>5}"
+              f" {'depart':>6}")
+
+        def row(label, d):
+            print(f"  {label:<20} {d['timer']:>5.0f} {d['free']:>5.0f} {d['horn']:>5.0f} {d['end']:>7.0f}"
+                  f" {d['p90']:>5.0f} {d['p99']:>5.0f} {d['worst']:>6.0f} {d['late'] * 100:>5.1f}%"
+                  f" {d['late_at'][240] * 100:>5.1f}% {d['late_at'][200] * 100:>5.1f}% {d['gain']:>+5.1f}"
+                  f" {d['wait']:>5.2f} {d['carried']:>5.2f} {d['hat'] * 100:>4.0f}% {d['fetched']:>5.3f}"
+                  f" {d['depart']:>6.0f}")
+        for name in PROFILES:
+            for pl in (1, 2, 3, 4):
+                shore[(name, pl)] = d = shore_stats(cfg, PROFILES[name], pl, n8, args.seed)
+                row(f"{name} x{pl}", d)
+        d = shore[("clean", 2)]
+        print(f"  (clean pair: a needy passenger in {d['needy']:.2f} of 4 on average, a sleeper in {d['asleep'] * 100:.0f}%"
+              f" of runs, a lost one in {d['lost'] * 100:.0f}%. 'late' is against the timer shown (solo x1.25);"
+              f" '@240'/'@200' what a shorter timer would give. 'gain' is the free-time mood per passenger, 'wait' the"
+              f" shut-door hits per run, 'hat' the share with a passenger back out for a hat, 'tug' fetched per run,"
+              f" 'depart' clamp to ready (aboard and refuelled).)")
+        print("\n  Worst round-ups, forced at the horn (sleeper + lost + stubborn + engrossed; refuel first unless noted):")
+        worst = ["Asleep", "Lost", "Stubborn", "Engrossed"]
+        for name in PROFILES:
+            for pl, extra, lab in ((1, {}, "x1"), (1, {"solo_roundup_first": True}, "x1 round up first"),
+                                   (2, {}, "x2"), (4, {}, "x4")):
+                e = dict(extra)
+                e["force_beh"] = worst
+                shore[("worst", name, lab)] = d = shore_stats(cfg, PROFILES[name], pl, n8, args.seed, e)
+                row(f"{name} {lab}"[:20], d)
+        full = shore_stats(cfg, PROFILES["clean"], P, n8, args.seed, {"recall_early": 0.0})
+        shore["full_gain"] = full["gain"]
+        print(f"\n  Free time vs late back: the full free time gives {full['gain']:+.1f} mood per passenger (clean, {P}"
+              f" players, no early horn), against {cfg['Delta.LateBack']:+.0f} for each passenger still ashore at the"
+              f" timer and the {cfg['ShoreLeaveLateFee']:.0f} fee once.")
+
     # ----- rules -----
-    print("\n7. Rules")
+    print("\n8. Rules")
     F = fare(cfg)
     if not s7:
         ck.check("P1 no jettison chain beats doing nothing (except the sanctioned one)",
@@ -967,6 +1316,18 @@ def main():
                  f"fetch {cfg['TugFetchFee']:.0f} + refund vs late fee {cfg['ShoreLeaveLateFee']:.0f} + worst late-back drop")
         ck.check("P9b tug fetch fee alone > shore leave late fee", cfg["TugFetchFee"] > cfg["ShoreLeaveLateFee"],
                  f"{cfg['TugFetchFee']:.0f} vs {cfg['ShoreLeaveLateFee']:.0f}")
+        wl = shore[("worst", "clean", "x1")]
+        ck.check("P17 a solo crew rounds up four (sleeper, lost, stubborn, engrossed) inside 300 s",
+                 wl["p99"] < cfg["ShoreLeaveSeconds"],
+                 f"clean solo, refuel first: mean {wl['end']:.0f} s, p99 {wl['p99']:.0f} s,"
+                 f" worst {wl['worst']:.0f} s (solo timer {wl['timer']:.0f})")
+        ck.check("P18 the shore leave timer is fair: late clean < 2%, sloppy < 10% (1, 2, 4 players)",
+                 all(shore[("clean", pl)]["late"] < 0.02 and shore[("sloppy", pl)]["late"] < 0.10 for pl in (1, 2, 4)),
+                 " / ".join(f"{shore[(k, pl)]['late'] * 100:.1f}" for k in ("clean", "sloppy") for pl in (1, 2, 4))
+                 + " % (clean x1/x2/x4, sloppy x1/x2/x4)")
+        ck.check("P19 the full free time outweighs the late back hit (enjoy it, then hurry)",
+                 shore["full_gain"] > -cfg["Delta.LateBack"],
+                 f"{shore['full_gain']:+.1f} vs {cfg['Delta.LateBack']:+.0f} per passenger")
         ck.check("P10 missed stowaway fine > boarding late fee and < walk-up fare + bounty",
                  cfg["BoardingLateFee"] < cfg["MissedStowawayFine"],
                  f"{cfg['MissedStowawayFine']:.0f}")
