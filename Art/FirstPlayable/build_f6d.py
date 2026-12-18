@@ -465,6 +465,177 @@ def _mon_solve():
     return M, psi, MON_TARGET
 
 
+SEL_W, SEL_H = 0.14, 0.09                 # the selector plate (local Y x local X)
+SEL_KN = -0.025                           # the knob centre on the plate (local X)
+SEL_DEG = (60, 30, 0, -30, -60)           # the detents (AUTO .. 4 STBD), local Z rotation of the knob
+SEL_RING = float(os.environ.get('F6D_SEL_RING', '0.05'))   # clear sight ring round the knob centre (its tip at 3.6)
+
+
+def _sel_points(M):
+    """Deck points of the selector seen from PilotEye: a 5 x 3 grid on the plate face, the five legends and the knob's
+    pointer tip at each detent."""
+    pts = [M @ Vector((x, y, 0.005)) for x in (-0.035, 0.0, 0.035) for y in (-0.06, -0.03, 0.0, 0.03, 0.06)]
+    for d in SEL_DEG:
+        a_ = math.radians(d)
+        pts.append(M @ Vector((SEL_KN + 0.055 * math.cos(a_), 0.055 * math.sin(a_), 0.005)))
+        pts.append(M @ Vector((SEL_KN + 0.033 * math.cos(a_), 0.033 * math.sin(a_), 0.022)))
+    return pts
+
+
+def _sel_pedestal(M, top):
+    """The pedestal under the plate: the hull of a 9 x 6.6 patch of the plate's back (the plate overhangs it 2.5 cm
+    each side and 1.2 cm top and bottom), the same 1.5 cm behind, and a 9 x 7 foot on the block top under the plate
+    centre, squared to the plate in plan: a tapered 60s pod.
+    Returns (all hull points, the foot's four corners)."""
+    pts = []
+    for z in (0.0, -0.015):
+        for x in (-SEL_H / 2 + 0.012, SEL_H / 2 - 0.012):
+            for y in (-SEL_W / 2 + 0.025, SEL_W / 2 - 0.025):
+                pts.append(M @ Vector((x, y, z)))
+    c = M.translation
+    ax = (M.to_3x3() @ Vector((0, 1, 0)))
+    ax = Vector((ax.x, ax.y, 0)).normalized()
+    ay = Vector((-ax.y, ax.x, 0))
+    foot = [Vector((c.x, c.y, top)) + ax * sx * 0.045 + ay * sy * 0.035 for sx in (-1, 1) for sy in (-1, 1)]
+    return pts + foot, foot
+
+
+def _sel_solve(cn, HCM):
+    """Cockpit walls review, item 2: the HullCam selector plate goes on a pedestal on the cheek block's top, beside the
+    monitor screen, facing PilotEye (the plate's +Z points at the eye, +X up the plate). Candidates on a 1 cm grid over
+    the block top and 5-35 cm above it; the winner is the one nearest the screen as seen from PilotEye (plus 4 deg per
+    10 cm of pedestal) whose pedestal foot stands on the block top (the plate may overhang it, 2 cm over the console),
+    whose pedestal stays 5.2 cm and plate and knob 3 cm inside the skin, all 2 cm clear of the monitor and 3 cm clear of
+    the deck's instruments, whose plate face, legends and pointer tips all have a clear line from PilotEye past the
+    monitor, the console and the deck's instruments (and a clear ring SEL_RING round the knob, the hand's way in), that
+    hides nothing of the side or front panes or of the monitor's screen, and that is within 1.5 m of the eye.
+    Returns the socket matrix and the pedestal bmesh (deck = console asset space)."""
+    from mathutils.bvhtree import BVHTree
+    E = EYE_S - Vector((22.10, 0, 0))
+    top = CB_TOP + CB_INSET
+    mb = ASSETS['SM_FlightDeck_HullCamMonitor'].bm
+    mon_t = BVHTree.FromPolygons([HCM @ v.co for v in mb.verts], [[v.index for v in f.verts] for f in mb.faces])
+    cn_t = BVHTree.FromBMesh(cn.bm)
+    # the rest of the deck the way sl_deck() places it on the console's sockets (the instruments, levers, yoke and the
+    # pilot's seat; the previews don't exist yet when the console is built), in deck coordinates
+    I4 = Matrix.Identity(4)
+    def ks(a_, n_):
+        return dict(ASSETS[a_].sockets).get(n_, I4) if a_ in ASSETS else I4    # (sk() is defined later)
+    parts = [('SM_FlightDeck_PilotSeat', 'PilotSeat', I4), ('SM_FlightDeck_YokeColumn', 'YokePivot', I4),
+             ('SM_FlightDeck_YokeWheel', 'YokePivot', ks('SM_FlightDeck_YokeColumn', 'Wheel')),
+             ('SM_FlightDeck_CourseBallHousing', 'CourseBall', I4),
+             ('SM_FlightDeck_DialFace_Speed', 'Dial_Speed', I4), ('SM_FlightDeck_DialFace_Fuel', 'Dial_Fuel', I4),
+             ('SM_FlightDeck_DialFace_Hull', 'Slot_HullDial', I4), ('SM_FlightDeck_RadarScope', 'Slot_Radar', I4),
+             ('SM_FlightDeck_RadarKnobPlate', 'RadarKnob', I4), ('SM_FlightDeck_AutoBase', 'Auto', I4),
+             ('SM_FlightDeck_AutoCap_Off', 'Auto', I4), ('SM_FlightDeck_ThrottleQuadrant', 'Throttle', I4),
+             ('SM_FlightDeck_ThrottleLever', 'Throttle', ks('SM_FlightDeck_ThrottleQuadrant', 'LeverPivot')),
+             ('SM_Ctrl_LaunchKey_Base', 'LaunchKey', I4), ('SM_Ctrl_LaunchKey', 'LaunchKey', T(0, 0, 0.03) @ R(0, 0, -45)),
+             ('SM_Ctrl_Toggle_Base', 'GyroToggle', I4), ('SM_Ctrl_Toggle_Arm', 'GyroToggle', T(0, 0, 0.025) @ R(0, 25, 0)),
+             ('SM_Ctrl_SeatBeltPlate', 'SeatBeltPlate', I4), ('SM_FlightDeck_ThreatBar', 'ThreatBar', I4),
+             ('SM_FlightDeck_CrewBar', 'CrewBar', I4), ('SM_FlightDeck_DoorAirPanel', 'DoorAirPanel', I4)]
+    cs_ = dict(cn.sockets)
+    dv, dp, n_occ = [], [], 0
+    for a_, sn, off in parts:
+        if a_ not in ASSETS or sn not in cs_ or ASSETS[a_].bm is None or not ASSETS[a_].bm.is_valid:
+            print(f'F6D SELECTOR occluder missing: {a_} at {sn}')
+            continue
+        Md = cs_[sn] @ off
+        b_ = ASSETS[a_].bm
+        b_.verts.index_update()
+        base = len(dv)
+        dv += [Md @ v.co for v in b_.verts]
+        dp += [[base + v.index for v in f.verts] for f in b_.faces]
+        n_occ += 1
+    deck_t = BVHTree.FromPolygons(dv, dp) if dp else None
+    occ = [t_ for t_ in (mon_t, cn_t, deck_t) if t_ is not None]
+    scr = HCM @ dict(ASSETS['SM_FlightDeck_HullCamMonitor'].sockets)['Screen'].translation
+    DS = Vector((22.10, 0, 0))
+    side = [p - DS for p in f6_pane_samples(SF_S[-1][0], SP_OUT, 0.012)]
+    front = [p - DS for k_ in ('Pilot', 'Copilot') for p in f6_pane_samples(PF_S, WS_PANES[k_], 0.03)]
+    ds = (scr - E).normalized()
+    SCRm = HCM @ dict(ASSETS['SM_FlightDeck_HullCamMonitor'].sockets)['Screen']
+    screen = [SCRm @ Vector((0.0, SCR_W * u / 8, SCR_H * w / 6)) for u in range(-4, 5) for w in range(-3, 4)]
+
+    def frame(c):
+        n_ = (E - c).normalized()
+        up = (Vector((0, 0, 1)) - n_ * n_.z).normalized()
+        return sock_xz(c, up, n_)
+    cands = []
+    for i in range(int(round((CB_X1 - CB_X0) / 0.01)) + 1):
+        for j in range(0, 31):
+            for k in range(5, int(os.environ.get('F6D_SEL_KMAX', '36'))):
+                c = Vector((CB_X0 + 0.01 * i, CB_Y0 + 0.01 * j, top + 0.01 * k))
+                if (c - E).length > 1.5:
+                    continue
+                ang = math.degrees((c - E).normalized().angle(ds))
+                cands.append((ang + 40.0 * (c.z - top), c))
+    cands.sort(key=lambda t: t[0])
+    fails = {}
+    for sc, c in cands:
+        M = frame(c)
+        ped, foot = _sel_pedestal(M, top)
+        plate = [M @ Vector((x, y, z)) for x in (-SEL_H / 2, SEL_H / 2) for y in (-SEL_W / 2, SEL_W / 2) for z in (0.0, 0.004)]
+        knob = [M @ Vector((SEL_KN + 0.036 * math.cos(math.radians(d)), 0.036 * math.sin(math.radians(d)), z))
+                for d in range(-90, 271, 30) for z in (0.0, 0.03)]
+        why = None
+        if min(p.z for p in plate + knob) < top + 0.015:
+            why = 'low'
+        elif any(not (CB_X0 + 0.015 <= p.x <= CB_X1 - 0.015 and CB_Y0 + 0.015 <= p.y <= _cb_out(p.x, CB_TOP) - 0.015)
+               for p in foot):
+            why = 'footprint'
+        elif min(_skin_clear(p) for p in ped) < 0.052 or min(_skin_clear(p) for p in plate + knob) < 0.03:
+            why = 'skin'                            # the pod is console (LAYOUT CONSOLE: 5 cm); plate and knob 3 cm
+        elif min(mon_t.find_nearest(p)[3] for p in ped + plate + knob) < 0.02:
+            why = 'monitor'
+        elif any(p.y < CB_Y0 + 0.005 and p.z < _slope_top(p.x) + 0.02 for p in ped + plate + knob):
+            why = 'console'
+        elif deck_t is not None and min(deck_t.find_nearest(p)[3] for p in ped + plate + knob) < 0.03:
+            why = 'instruments'
+        else:
+            blocked = 0
+            for p in _sel_points(M):
+                d = p - E
+                for t_ in occ:
+                    if t_.ray_cast(E, d.normalized(), d.length - 0.006)[0] is not None:
+                        blocked += 1
+                        break
+            for k_ in range(12):                     # a clear ring SEL_RING round the knob: the hand's (and the
+                a_ = math.radians(30 * k_)          # interaction trace's) way in, past the launch key and levers
+                p = M @ Vector((SEL_KN + SEL_RING * math.cos(a_), SEL_RING * math.sin(a_), 0.02))
+                d = p - E
+                if any(t_.ray_cast(E, d.normalized(), d.length)[0] is not None for t_ in (mon_t, deck_t) if t_ is not None):
+                    blocked += 1
+            if blocked:
+                why = 'view'
+        if why is None:
+            b = bmesh.new()
+            bmesh.ops.convex_hull(b, input=[b.verts.new(p) for p in ped])
+            for v in [v for v in b.verts if not v.link_faces]:
+                b.verts.remove(v)
+            bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
+            pb = BVHTree.FromBMesh(b)
+            pl = BVHTree.FromPolygons([M @ Vector((x, y, 0.03)) for x, y in        # the plate and knob, as a slab
+                                       ((-SEL_H / 2, -SEL_W / 2), (SEL_H / 2, -SEL_W / 2), (SEL_H / 2, SEL_W / 2),
+                                        (-SEL_H / 2, SEL_W / 2))], [(0, 1, 2, 3)])
+            hid = sum(1 for p in side + front + screen for t_ in (pb, pl)
+                      if t_.ray_cast(E, (p - E).normalized(), (p - E).length)[0] is not None)
+            if hid:
+                why = 'panes'
+                b.free()
+        if why is None:
+            v = c - E
+            F6D['sel_view'] = (math.degrees(math.atan2(v.y, v.x)), math.degrees(math.atan2(v.z, v.xy.length)), v.length,
+                               math.degrees(v.normalized().angle(ds)), c.z - top)
+            print(f'F6D SELECTOR placed: plate centre deck ({c.x * 100:.0f}, {c.y * 100:.0f}, {c.z * 100:.0f}), pedestal '
+                  f'{(c.z - top) * 100:.0f} cm over the block top; from PilotEye {F6D["sel_view"][0]:.1f} deg left, '
+                  f'{F6D["sel_view"][1]:.1f} deg, {v.length:.2f} m, {F6D["sel_view"][3]:.1f} deg from the screen centre; '
+                  f'nearer places rejected: {fails}; sight lines checked against the monitor, the console and {n_occ} '
+                  f'deck meshes')
+            return M, b
+        fails[why] = fails.get(why, 0) + 1
+    raise RuntimeError(f'F6D SELECTOR: no place passes ({fails})')
+
+
 def _f6d_console():
     """The cheek block on SM_FlightDeck_Console (rebuilt in place) and its HullCamMonitor / HullCamSelector sockets."""
     cn = ASSETS['SM_FlightDeck_Console']
@@ -488,7 +659,9 @@ def _f6d_console():
     cn.col_hull([(x, y, z) for x in (CB_X0, CB_X1) for z in (0.0, CB_TOP) for y in (CB_Y0, _cb_out(x, z))])
     F6D['cb_out'] = {(x, z): _cb_out(x, z) for x in (CB_X0, CB_X1) for z in (0.0, CB_TOP)}
     cn.socket('HullCamMonitor', mat=HCM)
-    sel = sock_xz(Vector((CB_X0 - 0.004, CB_Y0 + 0.5 * (_cb_out(CB_X0, SEL_Z) - CB_Y0), SEL_Z)), (0, 0, 1), (-1, 0, 0))
+    sel, ped = _sel_solve(cn, HCM)
+    cn.col_hull([tuple(v.co) for v in ped.verts])                   # (before add(), which frees the bmesh)
+    cn.add(ped, 'PanelSlate', mat=I4)
     cn.socket('HullCamSelector', mat=sel)
     F6D['HCM'], F6D['SEL'], F6D['psi'], F6D['target'] = HCM, sel, psi, tgt
     o_ = F6D['cb_out']
@@ -498,8 +671,9 @@ def _f6d_console():
                 f'+{o_[(CB_X0, CB_TOP)] * 100:.0f} / +{o_[(CB_X1, CB_TOP)] * 100:.0f} at the top, aft / fore), floor to Z '
                 f'{CB_TOP * 100:.0f}: Panel Slate, a walnut inset on top, the orange knee stripe carried round its aft, '
                 f'outboard and fore faces; one more UCX (a hull of the block). Sockets HullCamMonitor (the monitor\'s '
-                f'base on the inset, yawed {psi:.1f} deg to face PilotEye) and HullCamSelector (the selector plate on the '
-                f'aft face at Z {SEL_Z * 100:.0f}, +Z out toward the pilot, +X up).')
+                f'base on the inset, yawed {psi:.1f} deg to face PilotEye) and HullCamSelector (the selector plate on a Panel '
+                f'Slate pedestal on the block top beside the screen, facing PilotEye: +Z out toward the pilot\'s eye, +X '
+                f'up the plate; one more UCX, a hull of the pedestal).')
     cn.also = tuple(sorted(set(getattr(cn, 'also', ())) | {'F6d'}))
 
 
@@ -818,6 +992,7 @@ def f6d_previews():
     f6_group('deck', [F6D['mon_obj'], inst('SM_FlightDeck_HullCamPlate', SEL),
                       inst('SM_FlightDeck_RadarKnob', SEL @ sk('SM_FlightDeck_HullCamPlate', 'Knob') @ R(0, 0, 60))])
     F6D['MON'], F6D['SELW'] = MON, SEL
+    _sel_scene_check(SEL)
     for o in [o for o in PREVIEW.objects if o.name not in start]:
         PREVIEW.objects.unlink(o)
         F6C.objects.link(o)
@@ -826,6 +1001,43 @@ def f6d_previews():
             continue
         for o in objs:
             o.hide_render = True
+
+
+def _sel_scene_check(SEL):
+    """LAYOUT SELECTOR (cockpit walls review): in the placed preview, sight lines from PilotEye to the plate face (5 x 3),
+    the five legends and the knob's pointer tip at each detent, against every preview mesh within 2 m of the eye but
+    the plate and its knob. Must be 0 blocked. Also prints where the plate sits from the eye and how far it is."""
+    from mathutils.bvhtree import BVHTree
+    Ew = SL_EYES['pilot'].translation
+    own = {'SM_FlightDeck_HullCamPlate'}
+    dv, dp = [], []
+    knob_near = None
+    for o in list(PREVIEW.objects) + list(F6C.objects if F6C else []):
+        if o.type != 'MESH' or o.data.name in own:
+            continue
+        if o.data.name == 'SM_FlightDeck_RadarKnob' and (o.matrix_world.translation - SEL.translation).length < 0.06:
+            continue                                                    # the selector's own knob
+        bb = [o.matrix_world @ Vector(c_) for c_ in o.bound_box]
+        lo = Vector([min(q[i] for q in bb) for i in range(3)])
+        hi = Vector([max(q[i] for q in bb) for i in range(3)])
+        if all(lo[i] - 0.02 <= Ew[i] <= hi[i] + 0.02 for i in range(3)) or ((lo + hi) / 2 - Ew).length - (hi - lo).length / 2 > 2.0:
+            continue
+        base = len(dv)
+        dv += [o.matrix_world @ v.co for v in o.data.vertices]
+        dp += [[base + i for i in p_.vertices] for p_ in o.data.polygons]
+    bvh = BVHTree.FromPolygons(dv, dp)
+    pts = _sel_points(SEL)
+    bad = []
+    for p in pts:
+        d = p - Ew
+        h = bvh.ray_cast(Ew, d.normalized(), d.length - 0.006)
+        if h[0] is not None:
+            bad.append(tuple(round(c, 2) for c in p))
+    v = SEL.translation - Ew
+    print(f'LAYOUT SELECTOR from PilotEye: {len(bad)} of {len(pts)} sight lines to the plate face, legends and pointer '
+          f'tips blocked by the deck (must be 0); plate {math.degrees(math.atan2(v.y, v.x)):.1f} deg left, '
+          f'{math.degrees(math.atan2(v.z, v.xy.length)):.1f} deg, {v.length * 100:.0f} cm from the eye (grab reach 200)'
+          + (f'; blocked {bad[:4]}: FAIL' if bad else ': PASS'))
 
 
 # ================================================================ renders 34 and 35
