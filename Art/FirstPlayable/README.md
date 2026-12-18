@@ -1571,7 +1571,7 @@ before the redesign (10-15, 20-24) are not re-rendered: they show the old layout
 | `SM_Ship_CabinSegment` | 2448 / 3800 | floor, walls, arc in 4 slabs | - |
 | `SM_Ship_CabinSegment_Twin` (x2) | 3600 / 4600 | as above | - |
 | `SM_Ship_BulkheadB` | 987 / 1500 | boxes round the opening | DoorLeaf, Fore_Extinguisher, CrewQuarters |
-| `SM_Ship_CockpitShell` | 3653 / 6000 | floor, wall and roof slabs, a box per pane, kick panel | Glass, Console, BoardMount, Pane_Pilot, Pane_Copilot |
+| `SM_Ship_CockpitShell` | 3718 / 6000 | 83 hulls: floor, lower-wall slabs (4 stations long, 1 forward of HF X 2120), wall and roof slabs, a box per pane, kick panel | Glass, Console, BoardMount, Pane_Pilot, Pane_Copilot |
 | `SM_FlightDeck_Console` (rebuilt) | 1186 / 3500 | knee, slope, hood, pedestal | brief section 8 (below) |
 | `SM_FlightDeck_WindshieldGlass` (rebuilt) | 72 / 300 | none (shell UCX) | - |
 | `SM_FlightDeck_DockReticle` (rebuilt) | 369 / 400 | none | - |
@@ -1688,6 +1688,42 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
     Three changes in the shell fix it. The cutters are now ±6 cm. Flat Hull Cream frame bands, 15 cm wide, sit 2 mm
     outside the glass plane behind the skin, run 2 cm past the hinge, and stay 5 mm inside the cone. A walnut cove
     closes the slit between the floor edge and the cone-pinched wall foot (HF X 1960-2262).
+- Windshield-post sliver and side-wall folds (Jake's playtest after the dash fix):
+  - The pale crumpled polygon at the foot of each outer hinge strut, seen from both seats, was the skin between the
+    rail and the wall top near the nose (HF X 2230-2260). The radial clamp laid each row's wall-top point on the front
+    glass plane just inboard of the hinge line, so the quad up from the rail cut across the side window's lower
+    corner 6-23 cm inside the glass, and the pane cutter trimmed it into the sliver. The dash fix's rewinding had made
+    it visible. Two changes fix it:
+    - `ck_hinge_foot` slides that point outward along the front plane to the hinge line, so the quad lies on the
+      side pane's plane and the pane cut opens it.
+    - `LAYOUT SKINCULL` drops each skin face whose corners, edge midpoints and centre all lie on a band or its glass.
+      The test covers up to 25 cm in front of a front pane and 6 cm in front of a side pane, with the side bands
+      reaching down to the sill. It applies only where the band clears the cone by 0.5 cm below Z 140 (the strut
+      feet), or by 3 cm above (the hinge tops, where less opens space). About 310 faces are dropped and the bands show
+      there.
+    A few small band and reveal facets remain behind the glass at the copilot's strut foot (HF (2237-2265, 92-111,
+    95-114)), where the boolean left the starboard side slightly different from the port side.
+  - The lower side walls (the walnut dado and the orange rail, floor to Z 75) followed the nose cone point by point,
+    so they creased into four faceted folds. They are now one straight panel per side, from the foot at Z 0 to the
+    rail at Z 75. At each station the panel sits at the tightest cone limit over the whole band, 1.2 cm more than the
+    6 cm the slide wants. Along the ship the panel is fitted concave and non-increasing from bulkhead B, so it runs
+    flat and then only turns in toward the nose. `LAYOUT LOWERWALL` prints the half-width at the foot and at the rail:
+    1.91 / 2.00 m at the bulkhead, 1.83 / 1.99 at X 1995, then tapering in toward the kick panel. The exterior nose is
+    unchanged.
+    - `ck_wall_y` returns the panel, so the floor, the console (now clamped 5 cm off the wall) and the F6d cheek
+      block follow it.
+    - The walnut cove is now a 2 cm 45-degree fillet along the whole floor-wall seam.
+    - The lower band has its own UCX slabs, and the nose chunk of the upper slabs is split in two. The old single
+      hull over the cheek pinch reached 30 cm into the cabin by the console's cheek; now no hull reaches more than
+      2.5 cm past the wall.
+  - `LAYOUT SEETHROUGH` now counts a leaking ray only if one of four rays 0.02 deg off it leaks too. A single ray
+    landing exactly on the shared edge of a front and a back triangle (the hinge foot, HF (2231, 104, 110)) leaked or
+    not depending on the BVH order between builds; Unreal's raster is watertight there. A slit half a pixel wide still
+    fails.
+  - `LAYOUT BENT`: about 50 shell faces bent by the cone slide and the wall taper are triangulated before export, so
+    the check, the FBX and Unreal see the same triangles.
+  - Before/after pictures from Jake's camera (standing behind the seats, culled):
+    `Saved/Shots/ShipLayout/jake_bugs/cockpit_walls_before.png` and `_after.png` (not in git).
 - `Renders/36_DashCulled.png` draws the cockpit with backface culling on every material, as Unreal does: the pilot's
   and copilot's dash at -12 deg, the copilot's hinge corner from the pilot, standing behind the seats, the floor edge by
   the pilot's seat, and the copilot's sill corner. The other sheets draw both sides of each face, so they hid these
@@ -1754,6 +1790,8 @@ py Art/FirstPlayable/build_f6d_textures.py
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <out> --only F6d
 python Tools/Audio/synth_sfx.py HullCamChannel HullCamOn
 ```
+Render numbers clash: master's Pillbox set also writes `Renders/34_Pillbox.png`, next to this set's `34_SuitColours` (and
+35 / 36). The files keep their names; they are different files, but `34_*` in copy-back steps means both.
 `--only F6d` exports the 18 meshes below and renders 34 and 35; copy `FBX/`, `Textures/T_Palette_Player*.png`,
 `Textures/Palette_Player.csv`, `Renders/34_*`, `35_*` and `Source/FirstPlayable.blend` back from `<out>`.
 
@@ -1875,7 +1913,7 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
    - the monitor from the pilot seat, with a feed running.
 ## Pillbox: the roof Rock-Buster turret (milestone 5, P1-P2; built 18 Dec 2026; not yet imported)
 
-Built by `build_pillbox.py` (exec'd as section 14 of `build_first_playable.py`); spec `Docs/Pillbox_Plan.md`, brief
+Built by `build_pillbox.py` (exec'd as section 15 of `build_first_playable.py`); spec `Docs/Pillbox_Plan.md`, brief
 `Docs/Art/Pillbox_Brief.md` (asset table, pivots, sockets, placement). Rebuild and render only this set with
 `--only Pillbox` (writes `Renders/34_Pillbox.png` and `_Gray`); import with `import_to_unreal.py --set Pillbox`.
 
