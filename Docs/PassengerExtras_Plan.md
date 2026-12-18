@@ -303,6 +303,35 @@ Built on `claude/passenger-stage13` (DebugGame compiles). Calls made while build
   carried), at most once per 2 s: the existing knocked down (-10, a tumble), "Ow! Watch the luggage!". Any phase.
 - **Stubborn drag:** `APassengerCharacter::GetLeadSpeedMultiplier()` returns 0.7 for a Stubborn passenger; physics-netcode
   applies it to the leader.
+- **Review fixes (after f5245d9):**
+  - A shore leave with nobody eligible to go ashore (no passengers, or all left behind, removed or fetched) moves on to
+    Refuel at once. It no longer sits there until the 300 s fee.
+  - The tug only fetches on a departure **from the Shore Leave phase**. After "All aboard!" (Refuel), a passenger who
+    ends up outside is not fetched or billed. The "Depart with {name} ashore" reason shows only in Shore Leave.
+  - Led or carried outside counts as Ashore before the horn and WalkingBack after it, never AtAttraction (a carried
+    sleeper).
+  - The crate knock ignores a crate someone is holding.
+
+#### Placeholder tuning invented in code (not in `Data/Milestone4_Passengers.csv` yet; economy-designer to adopt)
+
+| Number | Where | Value |
+| --- | --- | --- |
+| Send-out interval (one passenger at a time) | `FPassengerRunTuning::ShoreSendIntervalSeconds` | 1.5 s |
+| Stay at an attraction during free time | `FPassengerRunTuning::AttractionStayMinSeconds` / `AttractionStayMaxSeconds` | 25 to 45 s |
+| Chance of a second attraction | `FPassengerRunTuning::SecondAttractionChance` | 0.5 |
+| Attraction weights (spec numbers, not yet CSV rows) | `FPassengerRunTuning::AttractionWeight*` | 35 / 25 / 20 / 20 |
+| Snore interval | `FPassengerRunTuning::SnoreSeconds` | 4 s |
+| Crate knock speed (spec number, not yet a CSV row) | `FPassengerRunTuning::CrateKnockMinSpeedCmS` | 300 cm/s |
+| Stubborn leader multiplier (spec number, not yet a CSV row) | `FPassengerRunTuning::StubbornLeadSpeedMultiplier` | 0.7 |
+| Guarantee roster size (spec number, not yet a CSV row) | `FPassengerRunTuning::RoundUpGuaranteeMinPassengers` | 4 |
+| Knock interval at a shut door (spec number, not yet a CSV row) | `FPassengerRunTuning::DoorKnockSeconds` | 4 s |
+| Recall hold on an Engrossed passenger | `APassengerCharacter::RecallHoldSeconds` | 1 s |
+| Rear door counts as shut when more than this closed | `TTMShoreLeaveLocal::ShoreRearDoorShutAlpha` (code constant) | 0.35 |
+| Wait spot in front of a shut door | `TTMShoreLeaveLocal::ShoreDoorWaitOffsetCm` (code constant) | 90 cm |
+| Delay before the hat trip | `APassengerCharacter::SitIn` (code literal) | 1.5 s |
+| Single file at doorways: busy / approach / yield | `TTMPassengerCharLocal::PaxDoorway*` (code constants) | 60 cm / 220 cm / 0.5 s |
+| Cargo knock cooldown per passenger | `TTMPassengerCharLocal::PaxCargoKnockCooldownSeconds` (code constant) | 2 s |
+| Post cap press | `AShoreLeavePost::CapPressSeconds` | 0.15 s |
 
 ### Tests (2-player PIE, listen server + 1 client)
 

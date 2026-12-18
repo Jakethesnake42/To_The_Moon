@@ -307,6 +307,7 @@ void UShoreLeaveComponent::ResetShoreLeave(const TCHAR* Why)
 	NextSendTime = 0.0;
 	LastTickTime = -1.0;
 	bEnded = false;
+	bInShoreLeavePhase = false;
 	ForcedRolls.Reset();
 	MarkChanged();
 	if (bWasActive)
@@ -322,6 +323,10 @@ void UShoreLeaveComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPh
 		return;
 	}
 
+	// Own flag, never OldPhase (Docs/Gotchas.md): departing from Shore Leave is the only route that leaves anyone ashore
+	const bool bWasShoreLeavePhase = bInShoreLeavePhase;
+	bInShoreLeavePhase = NewPhase == EMissionPhase::ShoreLeave;
+
 	if (NewPhase == EMissionPhase::ShoreLeave && !ShoreState.bActive && !bEnded)
 	{
 		// F7: a refused berth jumps to Payout and never gets here; a debug jump onto a refused berth is refused too
@@ -334,10 +339,18 @@ void UShoreLeaveComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPh
 		return;
 	}
 
-	// Departure (the launch key, a jump past Refuel, the Refuel timer's own route): the tug fetches anyone still ashore
+	// Departure: the tug fetches anyone still ashore, but only when the ship departs from Shore Leave itself. After
+	// "All aboard!" (Refuel) a passenger who ends up outside (knocked off the ramp) is nobody's tug job.
 	if (ShoreState.bActive && (NewPhase == EMissionPhase::Payout || NewPhase == EMissionPhase::Complete))
 	{
-		FetchAshoreByTug();
+		if (bWasShoreLeavePhase)
+		{
+			FetchAshoreByTug();
+		}
+		else
+		{
+			UE_LOG(LogPassengers, Log, TEXT("Shore leave: departed from a later phase; no tug fetch."));
+		}
 		if (UWorld* World = GetWorld())
 		{
 			World->GetTimerManager().ClearTimer(TickTimerHandle);
@@ -352,11 +365,12 @@ void UShoreLeaveComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPh
 void UShoreLeaveComponent::StartShoreLeave()
 {
 	UWorld* World = GetWorld();
-	const UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this);
-	if (!World || !Manifest || Manifest->GetManifest().Entries.Num() == 0)
+	TArray<APassengerCharacter*> ShorePassengers;
+	GetShorePassengers(ShorePassengers);
+	if (!World || ShorePassengers.Num() == 0)
 	{
 		// Nobody to send ashore: on to Refuel (next tick, not inside the director's phase broadcast)
-		UE_LOG(LogPassengers, Log, TEXT("Shore leave: no passengers this run; moving on."));
+		UE_LOG(LogPassengers, Log, TEXT("Shore leave: nobody to send ashore (no passengers, or all left behind or removed); moving on."));
 		if (World)
 		{
 			World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
@@ -382,8 +396,6 @@ void UShoreLeaveComponent::StartShoreLeave()
 	NextSendTime = 0.0;
 	LastTickTime = -1.0;
 
-	TArray<APassengerCharacter*> ShorePassengers;
-	GetShorePassengers(ShorePassengers);
 	ShoreState.PassengerCount = static_cast<uint8>(FMath::Min(ShorePassengers.Num(), 255));
 
 	int32 AttractionCount = 0;
@@ -985,7 +997,9 @@ FString UShoreLeaveComponent::GetFirstPassengerAshoreName(const UObject* WorldCo
 {
 	const UShoreLeaveComponent* Shore = Get(WorldContextObject);
 	const UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(WorldContextObject);
-	if (!Shore || !Shore->IsActive() || !Manifest)
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+	// Only while departing would leave them for the tug (the Shore Leave phase)
+	if (!Shore || !Shore->IsActive() || !Manifest || !Director || Director->GetCurrentPhase() != EMissionPhase::ShoreLeave)
 	{
 		return FString();
 	}

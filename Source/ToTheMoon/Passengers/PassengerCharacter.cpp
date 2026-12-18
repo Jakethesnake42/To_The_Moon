@@ -3212,11 +3212,16 @@ void APassengerCharacter::RefreshShoreState()
 		{
 			NewState = bGoingOut ? EPassengerShoreState::WalkingOut : EPassengerShoreState::Aboard;
 		}
+		else if (NetState.CarriedBy || NetState.LedBy)
+		{
+			// In the crew's hands outside (a carried sleeper too): on the way back after the horn, else just ashore
+			NewState = HasHornSounded() ? EPassengerShoreState::WalkingBack : EPassengerShoreState::Ashore;
+		}
 		else if (Goal == EPassengerGoal::AtAttraction || Goal == EPassengerGoal::Asleep)
 		{
 			NewState = EPassengerShoreState::AtAttraction;
 		}
-		else if (bShoreHeadingHome && !bHatTrip && !NetState.LedBy && !NetState.CarriedBy)
+		else if (bShoreHeadingHome && !bHatTrip)
 		{
 			NewState = EPassengerShoreState::WalkingBack;
 		}
@@ -3606,8 +3611,15 @@ void APassengerCharacter::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, 
 {
 	Super::NotifyHit(MyComp, Other, OtherComp, bSelfMoved, HitLocation, HitNormal, NormalImpulse, Hit);
 
-	// Stage 13 Should: a crate or bag flying into a standing passenger knocks them down (the server's own collision)
+	// Stage 13 Should, fallback: a crate or bag flying into a standing passenger knocks them down (the server's own
+	// collision). physics-netcode's crate hit calls OnStruckByCargo too; both in one contact cannot double-fire: the first
+	// knock sets the reaction (refused while it lasts) and the 2 s guard. A crate someone is holding never counts.
 	if (!HasAuthority() || !Other || Other == this || !Other->FindComponentByClass<UCargoItemComponent>())
+	{
+		return;
+	}
+	const UGrabbableComponent* Grabbable = Other->FindComponentByClass<UGrabbableComponent>();
+	if (Grabbable && Grabbable->IsHeld())
 	{
 		return;
 	}

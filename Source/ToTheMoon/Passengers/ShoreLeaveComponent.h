@@ -224,6 +224,8 @@ private:
 	double NextSendTime = 0.0;
 	double LastTickTime = -1.0;
 	bool bEnded = false;
+	/** The director is in Shore Leave (set on every phase change): the tug only fetches on a departure from it. */
+	bool bInShoreLeavePhase = false;
 	UPROPERTY()
 	FPassengerRunTuning CachedTuning;
 
