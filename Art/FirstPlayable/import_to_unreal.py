@@ -27,6 +27,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefitNew   (cabin refit C1: new meshes; headless is fine)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefit   (cabin refit C1: the hull and the repair board; in the editor: loaded assets)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefitFix   (cabin refit Review 1 fixes; in the editor: loaded assets)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ReelDial   (cabin refit Review 2: the reel dials; in the editor: loaded assets)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -341,6 +342,9 @@ SETS = {
     'CabinRefitFix': ['SM_Cockpit_JumpSeat_Lamp_On', 'SM_Cockpit_JumpSeat_Fasten_On', 'SM_Cockpit_JumpSeat_Fasten_Off',
                       'SM_Cabin_WC_Slider_Vacant',
                       'SM_Cabin_WC_Slider_Occupied', 'SM_RepairLocker'],
+    # Cabin refit Review 2: the reel dial plate turned toward the operator (+X, face 40 deg up), a bigger face (r 9) and
+    # needle (7), the fairlead out past the plate. Both bodies (reel 1 = _Aft, reel 2 and the LIFE RING reel = Body)
+    'ReelDial': ['SM_TetherReel_Body', 'SM_TetherReel_Body_Aft', 'SM_TetherReel_Needle'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {

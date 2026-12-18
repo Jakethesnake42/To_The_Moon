@@ -2193,6 +2193,14 @@ after `build_blowout.py`) plus the ship changes in `build_ship.py` (`NOSE_DX = 2
   0.5 mm so no cap lies on the plate face. The SHIP MAP "streaks" were not geometry (no coplanar faces between the board
   front and the plate, which has no back face): the same FBX renders clean at the origin and streaked at X 9 km and
   14 km, so the refit studio moved to X -600 and the map close-up is shot there.
+- **Review 2, the reel dials** (`--set ReelDial`, in the editor: `SM_TetherReel_Body`, `_Body_Aft`, `SM_TetherReel_Needle`;
+  built by `build_eva.py`, `--only EVA`): the dial plate (32 W x 24 H) now leans toward the operator (+X), 50 deg up from
+  horizontal, the face 40 deg above horizontal (`REEL_DIAL_TILT`, `REEL_DIAL_PC`); its top edge is 6.8 off the wall. Face
+  r 9, bezel r 10.5, bands 2.0 deep, five ticks 0.8 x 2.5, LINE cap 2.0, no numerals (`_reel_dial`); needle 7 long, hub
+  r 1.2. The fairlead and `LineExit` moved out to Y +-20 on a slate arm so the line clears the plate. The `Needle`
+  socket keeps its axes (+Z out of the face, +X = 12 o'clock). Check: `check_reel_eye.py` (blender -b --factory-startup
+  --python check_reel_eye.py -- <FBX dir> <out dir> 95) renders the reel from the operator eye and measures the bezel's
+  on-screen ellipse: `Renders/44_ReelDial_OperatorEye.png`.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
