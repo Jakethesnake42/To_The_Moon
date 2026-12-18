@@ -713,7 +713,7 @@ Numbers to watch are all PLACEHOLDER: 5 hits, 4 rivets, 3 strokes, 3 s pry, 3 an
 - [ ] The client does every solo job above; both screens agree on counts, the plate, the dish, the junk and the board.
 - [ ] Both outside on one rivet job: the second holds the plate, the first rivets at once (no 2 s wait). Both on the pry: about 2 times as fast.
 - [ ] Client grabs a dropped lanyard tool, the dish and the host's seated plate, including when the tool hangs in front of a
-  dented panel or a bent pod. (Review flag: a remote client's grab may be refused while a job point is lit.)
+  dented panel or a bent pod.
 - [ ] The pilot flies hard while the client rivets or pries: the client is thrown off the rail or hull, the plate is knocked off, nothing sticks.
 - [ ] A rock hits the zone the client is working on: progress resets, a seated plate is knocked off.
 - [ ] Join a second client after some jobs are done: it sees Fixed zones, the right plate and dish, and hears no replay of old clangs or Gibby lines (review flag).
@@ -730,9 +730,13 @@ Numbers to watch are all PLACEHOLDER: 5 hits, 4 rivets, 3 strokes, 3 s pry, 3 an
 - [ ] Disconnect the client while they hold a plate on a patch, while prying, and while the dish is in the socket unbolted. Rejoin and look at the zone, the plate and the dish.
 - [ ] Two players use the same job point at the same instant (both hit the last mallet hit, both place the last rivet): Fixed once, one PA line, one fee change.
 - [ ] Hit the zone with `ShipDamage` while a plate is seated, while you pry, and in the middle of a scrape stroke.
-- [ ] Try each job from inside the cabin and the cockpit against a wall or window (review flag: no "outside only" check).
+- [ ] Try each job from inside the cabin and the cockpit against a wall or window (refused: "That's an outside job").
 - [ ] Start a new mission (debug) with a plate seated, a tool clipped and the dish out: everything returns to its hook, rack and mast, and the zones are clean.
 - [ ] Take a tool out unsuited (turn the suit off at the locker, carry it out the open door): it is lost, billed once.
+- [ ] Throw outside: tap Throw with a tool or plate in hand (gentle let-go), then hold it and release (meter fills, faster and farther). Hold a plate on a patch and let go with Throw ("or [key] to let go" hint). Throw a crate out: lost and billed once.
+- [ ] Hold a plate and push it into the hull from close: it stops short, and never ends up on the far side of the skin.
+- [ ] Dock with a plate in hand outside: it comes in with you; let it slip during the reel-in: it still comes in, no fee.
+- [ ] Disconnect a client who has tools clipped: the tools are back on the board, no lost fee.
 - [ ] Spam Grab and Use on the dish and a plate at once; spam CYCLE while tools dangle outside.
 
 ## Open questions for Jake
