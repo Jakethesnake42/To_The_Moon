@@ -11,7 +11,9 @@ ship layout checked (17 Dec 2026, see "Ship layout pass"): no money changes, mix
 the docking station priced (18 Dec 2026, see "F7: docking from the docking station"): no docking fees, AUTO is a gamble;
 F7a damage-changes-flying checked (18 Dec 2026, see "F7a: damage changes flying"): engine cap 100 → 105 m/s, the
 engine's cough pushes passengers with a Sway, no new money line; stage 13 shore leave on the 26 m ship modelled as a
-timeline (18 Dec 2026, see "Stage 13: shore leave and the round-up"): late fee 200 confirmed, no new money line.** Covers one cargo run ("Depot
+timeline (18 Dec 2026, see "Stage 13: shore leave and the round-up"): late fee 200 confirmed, no new money line; stage
+11 rear door blowout on the 26 m ship checked against Jake's three rescue rules (18 Dec 2026, see "Stage 11: the rear
+door blowout and the rescue"): every deliberate route loses, no money change, the event rows added to the CSV.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -29,7 +31,7 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Data/Milestone3_Economy.csv` | Every milestone 3 money and timer tunable, one row each. The source the coders copy into code defaults and assets. |
 | `Tools/EconomySim/run_sim.py` | Monte Carlo of the cargo run. Reads the CSV, prints net profit, Gibby's stamps, strategy comparisons and the design-rule checks. Exit code 1 if a rule fails. |
 | `Data/Milestone4_Passengers.csv` | Every milestone 4 passenger-run money number, mood value and timer, one row each, same columns as the milestone 3 file. Passenger runs also use the shared rows of `Milestone3_Economy.csv` (late fees, fuel, consequences, "By the book", stamps). |
-| `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search; shore leave is a stage 13 timeline (`shore_leave`, shared with `mixed_sim.py`). Reads both CSVs. Exit code 1 if a rule fails. |
+| `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search; shore leave is a stage 13 timeline (`shore_leave`, shared with `mixed_sim.py`); the stage 11 blowout is the 26 m ship's (inner door save, front row, Consequence pop) and section 8 plays every deliberate way to put someone outside. Reads both CSVs. Exit code 1 if a rule fails. |
 | `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls), and F6b (the outside tools lost overboard), and F7 (the docking station: both docking fees retired, AUTO's back-in odds, the go-around seconds), and F7a (the engine cap, the cough gap, dip and passenger push, bound by rules D29-D30). Same columns as the milestone 3 file. |
 | `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one F4 asteroid field (AUTO's hits, Heavy share and near misses calibrated to the 2-player editor test; `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the old F4.13 model; crossers, pilot skill levels, speed through the field, Light/Heavy, invulnerability, near misses, junk, passenger moods priced in fares), fires, the F5 inside repairs on the spec's job times (plate and welder, tape, extinguisher, junction box, popped rail, the air leak and its moods), outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. `passenger_sim.py` hands it each passenger's mood before Shore Leave so a Cruise mood change can be priced in fare bands. |
 | `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
@@ -526,6 +528,7 @@ cap does its job: five unasked drinks each add only 11 a run.
 | 17 | Tow fee, crew / respawn wait | 100 / 10 s | unchanged | |
 | 18 | Float ring time | 45 s | unchanged | |
 | 5 | Luggage overboard | see stage 7 | | |
+| - | Blowout chance, In-flight Events length, warning and burst | 0.5, 30 s, T+10, 3 s + 3 s | unchanged, now CSV rows | See "Stage 11: the rear door blowout and the rescue" (18 Dec 2026). |
 
 **Stages 8 and 9: stowaway and airlock**
 
@@ -565,9 +568,10 @@ Stowaways get no report, no tow fee and no rescue bonus: they were never on the 
    jettisoning without one. Jettison, reel in and jettison three times averages 2,854 against 3,041 for seating the
    refuser.
 2. **Rescue farming loses** (P2, P2b): 125 - 150 = -25 per passenger before mood. In the sim, unbelting everyone before
-   the blowout averages 2,539 against 2,639 and wins only 2.2% of runs (by luck elsewhere in the run).
+   the blowout averages 2,520 against 2,659 and wins only 0.4% of runs (by luck elsewhere in the run; the 26 m ship,
+   18 Dec 2026).
 3. **Crew bonus < passenger bonus, once per person, not farmable** (P3-P3c): 50 < 125; a crew member out on purpose is
-   -100. Crew who wait by the door at the blowout average 2,609 against 2,639 for crew on the handles.
+   -100. Crew who wait by the door at the blowout average 2,642 against 2,659 for crew on the handles.
 4. **Outcome order** (P4, P4b), money one passenger brings to the run: belted and Happy **853** > unbelted but Fine
    **775** > thrown from the seat **459** (typical, Uneasy; 653 even if the mood fully recovers, 32 if Furious) > towed
    **-350** / fetched **-400** > left at the gate **-500**.
@@ -580,6 +584,10 @@ Stowaways get no report, no tow fee and no rescue bonus: they were never on the 
 8. **Shore leave is fair** (P17-P19, 18 Dec 2026): a solo crew rounds up the worst mix inside 300 s, the timer is
    rarely hit by clean or sloppy crews at 1, 2 and 4 players, and the full free time outweighs the late back hit. See
    "Stage 13: shore leave and the round-up".
+9. **No deliberate trip outside pays, and a blown run is still worth flying** (P20-P21, 18 Dec 2026): every way to put
+   a person out on purpose (Event, Self, Consequence, or two in a row on the same person) is negative on its money lines
+   alone and loses to a thorough crew in the sim; a blown run with one passenger rescued keeps about 95% of a calm run.
+   See "Stage 11: the rear door blowout and the rescue".
 
 ### Sim results (2 players, 20,000 runs, seed 1, Must and Should)
 
@@ -2199,6 +2207,175 @@ fields as they are being built on `claude/passenger-stage13`, which already matc
     fare 0, Furious on the results, and it blocks EXEMPLARY like any fetched or towed passenger.
 - Nothing else in the payout changes; the best possible net is unchanged.
 
+## Stage 11: the rear door blowout and the rescue (18 Dec 2026)
+
+`Docs/PassengerExtras_Plan.md` section 4 ("Money and mood") and section 10 item 1. Stage 11 puts the blowout on the
+26 m ship: the rear door is 12 m of hold behind the cabin, a crew member who turns the inner door wheel (2 s) inside the
+3 s warning saves the whole cabin, the front row is pulled but never goes out, and the pre-flight door pop now pulls
+people too (cause Consequence). **No money number changes.** The spacewalk report, the rescue bonuses, the tow fees,
+the moods and the luggage values all stay as set on 16 Dec (see "Stage 11: the blowout and the rescue" in the passenger
+table above); the event's timings become CSV rows.
+
+### The numbers (`Data/Milestone4_Passengers.csv`)
+
+| Row | Value | Status |
+| --- | --- | --- |
+| **`Event,BlowoutChance`** (new) | **0.5**, rolled once at MissionStart, passenger and mixed runs only | Must |
+| **`Event,InFlightEventsSeconds.Passenger`** (new) | **30 s** (cargo runs keep 1 s) | Must |
+| **`Event,BlowoutWarningStartSeconds`** / **`BlowoutRetrySeconds`** / **`BlowoutLastTrySeconds`** (new) | **10 / 2 / 25 s** | Must |
+| **`Event,BlowoutWarningSeconds`** / **`BlowoutBurstSeconds`** (new) | **3 / 3 s** | Must |
+| `Rescue,FloatRingSeconds` / `TugPickupDelaySeconds` / `CrewRespawnSeconds` | 45 / 10 / 10 s | Must (unchanged) |
+| `Rescue,SpacewalkReportFee` | 150 per person, any cause, once per person per mission, never a stowaway | Must (unchanged) |
+| `Rescue,RescueBonus.Passenger` / `.Crew` | 125 / 50, cause Event only, once per person per mission | Should (unchanged) |
+| `Rescue,TowFee.Passenger` / `.Crew` | 200 plus the fare refunded / 100 | Must (unchanged) |
+| `Mood,Delta.Ejected` / `Rescued` / `WitnessEjection` | -30 / +15 / -5; towed ends Furious | **Should → Must** (they are built) |
+| `Luggage,DeclaredValue.*` | 350 / 400 / 450 (overboard pays the declared value) | unchanged |
+
+The wheel times (2 s before the burst, 4 s against the draft), the ring's 15 m rope and 150 cm/s reel, and the 3 puffs
+per 10 s are feel numbers on the physics side, not money, so they stay in the plan and the code, not this CSV.
+
+### What the sim plays (`passenger_sim.py`, guesses unless noted)
+
+- **The inner door save** (`seal_inner`, section 10's guess): clean 50%, sloppy 20%, chaotic 5% with 2 players; x0.5
+  solo (the only crew member is often flying), x1.3 with 3-4 (one is free for the wheel), capped at 95%.
+- **Sealed:** the cabin feels a thump; only crew without a handle who were in the hold can go out (95%), and the loose
+  bags lying in the hold (half of them) at the usual 60%.
+- **Not sealed:** a back-row passenger standing goes out 55%, seated and unbelted 30% (the old 15 m ship: 75% / 45%);
+  the front row (P-01, P-02) is pulled, knocked down (-10), never out; crew without a handle on the flow path 50%
+  (was 60%), in the hold 95%; cabin bags 30%, hold bags 60%. The pilot is seated (anchored) with 2-4 players.
+- **The Consequence pop** (door skipped, popped 8 s into Cruise, no warning, no time to seal): unbelted back-row
+  passengers 30%, crew walking about (half the no-handle share) 50%. Report yes, bonus no.
+- **Outside:** the report once per person, then the ring (the crew's rescue odds: 85 / 60 / 35%, x0.8 solo) or the tug.
+
+| Crew x players (5,000 forced blowouts each) | Inner door sealed | Passengers out | Crew out | Rescue bonus | Net blown | Same run calm | Cost of the blowout |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| clean x1 | 25% | 0.06 | 0.05 | 7 | 2,556 | 2,633 | **-77** |
+| clean x2 | 50% | 0.04 | 0.05 | 6 | 2,631 | 2,686 | **-54** |
+| clean x4 | 65% | 0.03 | 0.13 | 8 | 2,623 | 2,679 | **-56** |
+| sloppy x1 | 10% | 0.27 | 0.21 | 22 | 703 | 1,230 | -526 |
+| sloppy x2 | 20% | 0.25 | 0.21 | 25 | 860 | 1,323 | -463 |
+| sloppy x4 | 26% | 0.23 | 0.59 | 35 | 794 | 1,300 | -506 |
+| chaotic x1 | 2% | 0.52 | 0.38 | 24 | -1,867 | -972 | -895 |
+| chaotic x2 | 5% | 0.51 | 0.37 | 29 | -1,729 | -873 | -856 |
+| chaotic x4 | 6% | 0.50 | 1.13 | 42 | -1,947 | -950 | -997 |
+
+As section 10 expected, **fewer rescue bonuses**: a clean pair's mean bonus over all runs drops from 134 to 121 (By the
+book unchanged, so the rescues went from about 16 to 3 a run), and the "Airlock and recovery" line from 41 to 16 (sloppy
+190 → 98, chaotic 421 → 254). Four players lose more crew out of the hold (3 walkers, not 1), which is fair: a bigger
+crew has more hands for handles. With four, a clean crew's blown run still costs only 56.
+
+### Jake's three rules, with the sim
+
+The worry: the report is "any cause", so a crew could put a passenger (or themselves) outside on purpose, ring them
+back, and collect. **Every route loses.** The money lines alone, the farmer's most lenient reading (no mood, no luggage,
+the ring always works, every fee once per person):
+
+| Deliberate route | Money lines | Why |
+| --- | --- | --- |
+| Event, passenger: stood in the hold at the burst, ringed back | **-25** | bonus 125 - report 150 |
+| Event, crew member, reeled in or puffing back | **-100** | crew bonus 50 - report 150 (rule 3: crew pays less) |
+| Event, left to the tug | -1,125 / -250 | passenger: report + tow 200 + fare 775; crew: report + tow 100 |
+| Self (thrown or pushed out of the blown door after the burst), ringed back | **-150** | report, no bonus (rule 2: Event only) |
+| Consequence (rear door left unlatched so it pops), ringed back | **-600** | report + `DoorPoppedFee` + no "By the book" |
+| Self or Consequence first, then Event on the same person | -25 | report once, bonus once: never more than the Event route |
+| Event twice on the same person | -25 | the second trip bills nothing and pays nothing |
+
+In the sim (the blowout forced on every run, everything counted: mood and the fare it moves, the witnesses' -5, the
+stamp, luggage, fees), against a thorough crew on the same forced runs:
+
+| Route (clean crew, blowout forced) | Solo | 2 players | 4 players | Beats thorough (2 players) |
+| --- | --- | --- | --- | --- |
+| Thorough (do every job) | 2,556 | 2,631 | 2,623 | - |
+| Event, passenger, ring always works | **-83** | **-80** | **-83** | 2.4% |
+| Event, passenger, a real ring (85%) | -435 | -249 | -252 | 1.5% |
+| Event, passenger, left to the tug | -1,204 | -1,210 | -1,209 | 0.3% |
+| Event, crew, reeled in | **-92** | **-94** | **-92** | 0.7% |
+| Consequence, passenger, ringed back | -648 | -643 | -654 | 0.7% |
+| Self, passenger, ringed back | -212 | -208 | -210 | 0.8% |
+| Consequence then Event, same passenger | -640 | -621 | -631 | 0.7% |
+
+The few "wins" (at most 3.7%, solo) are runs where luck elsewhere in the run favoured the farmer. **Tip and rating:**
+there is no tip system; the rating is Gibby's stamp. A rescued passenger does not block EXEMPLARY (only towed, fetched,
+left, lost luggage and jettisoned do), so a farmed rescue usually keeps the stamp, but it never pays: the closest route
+is still 80 below thorough. A towed one always loses EXEMPLARY. **No number or rule changes.** The report rule stays
+"any cause"; restricting it would only make the Self and Consequence routes cheaper.
+
+Two reward-loop hooks to keep closed (gameplay-coder, not money): the `SpacewalksCompleted` unlock counter
+(`Data/Catalogue.csv`: suit trim chevrons at 1, Mag-Boots at 5) and the Human Cannonball gig (adrift 15 s, 200 GB)
+should count only an EVA unclip, never being blown or thrown out. Otherwise a crew member can tick both for the crew
+route's -100 (the gig's designed cost is the full 150 report).
+
+### Is a blown run still worth flying? Yes.
+
+Blown runs by outcome, the same run calm alongside:
+
+| Clean crew, blown run | Share (solo / 2 / 4) | Net, 2 players | Calm | Kept | EXEMPLARY |
+| --- | --- | --- | --- | --- | --- |
+| Nobody out | 89% / 92% / 86% | 2,648 | 2,685 | 99% | 87% |
+| **One passenger out, rescued** | 3.6% / 3.1% / 1.7% | **2,570** | 2,704 | **95%** (solo 94%, 4 players 95%) | 85% |
+| One passenger out, towed | 1.5% / 0.6% / 0.2% | 1,448 | 2,697 | 54% | 0% |
+| Crew only out | 5% / 4% / 12% | 2,528 | 2,686 | 94% | 83% |
+| Two or more out | 0.5% / 0.3% / 0.6% | 2,053 | 2,730 | 75% | 50% |
+
+A sloppy pair's blown run with one rescue nets 820 against 1,316 calm (62%, still a profit, 5% EXEMPLARY); towed,
+28. So the ring is worth about 1,100 a passenger (the fare kept, the tow saved, the bonus), and a rescue keeps the run
+well in profit: the bad launch hurts but never ends it.
+
+### Pay per minute (M2) and the nets (blowout on half the runs, `mixed_sim.py` section 3)
+
+| | Before (stage 13) | After |
+| --- | --- | --- |
+| M2, clean pair, per minute: mixed / cargo / passenger | 242 / 208 / 165 | **244 / 208 / 167** (holds) |
+| Solo per minute: cargo / passenger / mixed | 189 / 160 / 148 | 189 / 163 / 149 |
+| Passenger nets, 2 players: clean / sloppy / chaotic | 2,628 / 921 / -1,598 | **2,659 / 1,086 / -1,317** |
+| Passenger nets, solo | 2,556 / 798 / -1,694 | 2,594 / 958 / -1,434 |
+| Passenger nets, 4 players | 2,615 / 870 / -1,731 | 2,652 / 1,044 / -1,462 |
+| Mixed nets, 2 players: clean / sloppy / chaotic | 4,189 / 1,663 / -1,946 | 4,217 / 1,808 / -1,696 |
+| Damage sim, passenger after the field, 2 players | 2,611 / 508 / -2,387 | 2,641 / 663 / -2,123 |
+| Clean pair EXEMPLARY / sloppy ADEQUATE (passenger) | 86% / 55% | 88% / 61% |
+
+The 26 m ship's blowout is milder (the hold and the front row), so passenger runs gain about 30 for clean crews and
+150-250 for sloppy and chaotic ones. Chaotic crews still lose on 87% of runs and get SEE ME 95% of the time. Mixed runs
+still earn the most per minute; cargo still beats a passenger run per minute, solo too.
+
+### Rules changed or added (`passenger_sim.py`)
+
+- **P20** every deliberate route outside is negative on its money lines alone (best -25). **P20b** in the sim, every
+  route nets below a thorough crew and beats it in under 10% of runs (closest -80 to -83, wins 1.8-3.7%).
+- **P21** a blown run with one passenger rescued keeps at least 85% of the same run calm for a clean crew (94-95%).
+- **P5c** (clean passenger mean within 15% of cargo): the band is **20% solo and with `--must-only`**. Solo passenger
+  was +15% (just inside) and the milder blowout made it +16%; with Must only it was +14.6%, now +16% (solo +18%). Solo
+  cargo is the outlier (8-9% under a pair; passenger is 2-3% under), Must only already puts the perfect passenger run
+  12% above cargo (why P5b is skipped there), and per minute a solo cargo run still earns more (189 against 163). Two
+  and four players stay at 15% (+9% both).
+- **P14** (no shortcut beats thorough on the mean): a tie no longer counts as a win. With `--stage7` (no blowout),
+  throwing every bag costs exactly nothing, matched thorough to the credit and float noise named it "best", so the
+  check failed before this change too (found in this pass).
+
+All runs pass: passenger 34/34 at 1, 2 and 4 players, 33/33 with `--must-only` (1 and 2 players), 14/14 with
+`--stage7`; mixed 14/14 at 2 and 4 players (solo 7/7); damage 65/65 at 1, 2 and 4 players; the reward loop 9/9.
+
+### What has to change (stage 11)
+
+gameplay-coder (no column changes; new rows only, in `Data/Milestone4_Passengers.csv`, whose `lives_in` names the
+fields already on `claude/passenger-stage11` with these values):
+- `UMissionTemplate::BlowoutChance` 0.5; `TTMMissionTemplateDefaults` In-flight Events 30 s on passenger and mixed
+  runs, 1 s on cargo; `FPassengerRunTuning` `BlowoutWarningStartSeconds` 10, `BlowoutRetrySeconds` 2,
+  `BlowoutLastTrySeconds` 25, `BlowoutWarningSeconds` 3, `BlowoutBurstSeconds` 3, `MoodEjected` -30, `MoodRescued`
+  +15, `MoodWitnessEjection` -5.
+- Rules the money depends on:
+  - The spacewalk report (150): once per person per mission, **any cause** (Event, Self, Consequence, Lever,
+    Interlock), crew or passenger, never a stowaway. A second trip outside bills nothing new.
+  - The rescue bonus: **cause Event only**, once per person per mission, passenger 125, crew 50. A person whose first
+    trip was Self or Consequence can still earn it once on a later Event ejection (the sim shows that route at -25).
+    Puffing back by yourself counts as a rescue.
+  - The tug: passenger 200 plus the fare refunded, Furious, and it blocks EXEMPLARY; crew 100 and the 10 s respawn.
+  - A rescued passenger does **not** block EXEMPLARY.
+  - `SpacewalksCompleted` and the Human Cannonball gig count only an EVA unclip, never an ejection.
+- Nothing else in the payout changes; the best possible net is unchanged.
+
+editor-operator: nothing for the economy; the CSV rows match the C++ defaults, so no asset needs a value typed in.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -2366,6 +2543,21 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     size, the first hit only after 20 s.
 69. **A pair that splits at the mixed turnaround is now faster** (198 s against 214 s, same money), because most
     passengers come back by themselves and the herder then takes the pump's second hand. No rule needed for it.
+70. **Stage 11: Jake's three rescue rules hold with no change** (18 Dec 2026). Every deliberate way to put someone
+    outside loses: -25 (Event passenger, ringed back) to -600 (door left unlatched) on the money lines alone, and 80 to
+    650 below a thorough crew in the sim. The report stays "any cause"; narrowing it would make the Self and
+    Consequence routes cheaper.
+71. **The inner door save and the 26 m ship's eject odds are guesses** (`seal_inner` clean 50% / sloppy 20% / chaotic
+    5%; a back-row passenger standing 55%, seated unbelted 30%; the front row never out). A clean pair's blown run
+    costs about 55 (solo 77); with one passenger rescued it keeps 95% of a calm run. Playtest the wheel: if crews seal
+    it far more often than 50%, the blowout is nearly free for them, which is fine (it is the skill it rewards).
+72. **P5c is 20% solo and with Must only** (was 15% everywhere). Solo passenger runs are +16% over solo cargo per run,
+    because solo cargo is the hard one; per minute solo cargo still earns more (189 against 163). If Jake wants the
+    15% kept, solo cargo needs help (its timers), not passenger runs a penalty.
+73. **Two counters must ignore ejections** (`SpacewalksCompleted`, the Human Cannonball gig): otherwise a crew member
+    blown out on purpose ticks them for 100 instead of the 150 the gig was priced at.
+74. **The stage 11 mood rows are Must now** (`Delta.Ejected`, `Rescued`, `WitnessEjection`), because they are built.
+    The no-farming rules do not depend on them (the money alone holds).
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).
