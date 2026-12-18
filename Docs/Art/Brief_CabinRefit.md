@@ -40,7 +40,7 @@ Folded depth from the wall: about 12 (the back 6 plus the pan's 5 thickness and 
 about 2,063), clear of the walk line from the door (world X ±50) to the pilot seats.
 
 **`SM_Cockpit_JumpSeat_Lamp_Off` / `_On`** (sibling pair at the back's `Lamp` socket, 60 tris each): the passenger
-seat's belt lamp: `_Off` `PanelSlate`, `_On` `GoGreen_Glow` on `MI_Palette_Lamp` (belted = safe). Steady.
+seat's belt lamp: `_Off` `PanelSlate`, `_On` `GoGreen_Lamp` (cell 23) on `MI_Palette_Lamp` (belted = safe; Review 1). Steady.
 **Should: `SM_Cockpit_JumpSeat_Fasten_Off` / `_On`** (at socket `Fasten`, 80 tris each): a mini FASTEN SEAT BELTS sign
 14 x 5 above the back (Z 128), the cabin sign's look: `_On` face `Starlight_Glow` with Ink belt icon and **FASTEN**,
 `_Off` `PanelSlate` with `StationPanel` icon. Driven by the console seat belt switch.
@@ -118,7 +118,7 @@ Stage 8's cubicle, now in the starboard forward corner (plan 19.2): footprint **
 | --- | --- | --- | --- |
 | `SM_Cabin_WC_Shell` | Aft wall (90 long) and inboard wall (90 long) 4 thick, 205 tall; the inboard wall has a 62 x 192 door opening centred; a roof at Z 205 meeting the hull arc (its outboard edge trimmed to the arc); a walnut dado band 0-60 and the orange band 60-75 continuing the cabin's; chrome edge trims | `HullCream`, `WalnutVeneer`, `ShuttleOrange`, `ChromeTrim` | 800 |
 | `SM_Cabin_WC_DoorLeaf` (placed twice: a bifold) | A leaf 30 W x 190 H x 3, corner r 2, a `ChromeTrim` piano hinge on one edge; a slate kick plate 0-20; on the aft leaf a slate pull knob r 2.5 at Z 100 | `HullCream`, `PanelSlate`, `ChromeTrim` | 150 each |
-| `SM_Cabin_WC_Slider_Vacant` / `_Occupied` | A chrome bezel 18 x 6 (1.5x) on the aft leaf at Z 145, a window 15 x 4: **VACANT** (Ink on `HullCream`, cap 2.6) / **OCCUPIED** (`HullCream` on `Ink`, cap 2.6) | as stated | 60 each |
+| `SM_Cabin_WC_Slider_Vacant` / `_Occupied` | A `PanelSlate` bezel 18 x 6, 1.2 wide (1.5x; Review 1, was chrome) on the aft leaf at Z 145, a window 15 x 4: **VACANT** (Ink on `HullCream`, cap 2.6) / **OCCUPIED** (`HullCream` on `Ink`, cap 2.6) | as stated | 60 each |
 | `SM_Cabin_WC_Loo` (Should) | Seen when the door bursts open: a chrome bowl on a plinth, a cream lid, and a taped card on the back wall **PLEASE DO NOT FLUSH** / **DURING LAUNCH** (Ink, cap 3 / 2) | `ChromeTrim`, `HullCream` | 400 |
 
 - **Slider colours, art call:** dark OCCUPIED against light VACANT (Ink and cream), not the usual red and green: red is
@@ -153,3 +153,49 @@ Stage 8's cubicle, now in the starboard forward corner (plan 19.2): footprint **
 - **Checks (editor-operator, after the build):** from the cockpit door, both folded jump seats read as "pull here"; a
   seated crew member's view takes in the windshield and the Hull Status Board; from the cabin's aft end, the fascia's
   first line reads; the roundel from the F7 berth camera and the flank hull camera; the map from 1.5 m at the board.
+
+## Review 1: renders 43 and the 2 m longer ship (art-director, 18 Dec 2026)
+
+Sheets: `Art/FirstPlayable/Renders/43_CabinRefit.png` (+ `_Gray`), 12 tiles; re-renders `30_ShipExterior`,
+`31_ShipInterior`, `32_SeatEyes`, `33_ShipZones`, `36_DashCulled` (+ `_Gray`).
+
+**Verdict: pass with four small fixes (pipeline-artist).** None blocks the build thread; all go in one re-export.
+
+### What passes
+- **Roundel:** orange ring, cream disc, Ink G, teal swoosh and the Ink rim, on the porthole line in the blank bay: it
+  reads as livery, not a missing window, also in grey. (Recheck shot: show the other flank too, so the mirrored G is
+  seen reading right.)
+- **SHIP MAP:** nose to the right, the three rooms, SHIP MAP / YOU ARE HERE / (APPROXIMATELY), and the Signal Blue
+  diamond on the forward port end of the cabin, where the kit is. The board keeps its tools, halos and header.
+- **Jump seats:** folded, a slate panel with the yellow PULL tab and the upright-position stencil (the joke reads);
+  down, a cream pan and teal back that read as a seat; CREW ONLY legible; from the cockpit both flank the door and the
+  walk line stays clear.
+- **Galley and WC:** the cubicle continues the cabin's dado and band, so it reads as furniture; the fascia (teal,
+  cream letters, badge, drop rods) reads from the aisle; the Gibby Fizz sits clear of the door.
+- **Re-renders of the longer ship:** the extra bay keeps the stripe, seams, rails and rib rhythm; the interior,
+  zones, seat eyes and dash views show no regressions from the move.
+
+### Departures
+1. **Pan hinge at Z 47:** accepted, as long as the pan's top stays at Z 47 when down (`SitPoint` unchanged).
+2. **Belt lamp on the sitter's left:** that is the brief (Y +18, +Y = the sitter's left). Fine.
+3. **Two cubicle door leaf meshes:** accepted.
+4. **Lap belt halves on the back, not the pan:** accepted. Real jump seats belt to the frame, and the halves don't
+   swing with the pan.
+5. **Tri overruns from lettering** (fascia 934 / 450, back 759 / 650, pan 563 / 450): accepted. The refit stays near
+   its 5,200 total, and text is what those pieces are for.
+
+### Fixes (pipeline-artist)
+- **A. Jump seat lamp:** the lit dome renders cyan. My brief's error: on `MI_Palette_Lamp` a Go Green lens uses
+  **`GoGreen_Lamp` (cell 23)**, not `GoGreen_Glow` (ArtStyle). Move `_Lamp_On` to cell 23, and put
+  `SM_Cockpit_JumpSeat_Lamp_On` in `LAMPS` in `import_to_unreal.py`. (The passenger seats' belt lamps also read cyan; they are
+  the existing "Follow-up: add SM_Cabin_Seat_BeltBuckled" in that file, not part of this fix.)
+- **B. Mini FASTEN sign, `_On`:** the lit face loses the word FASTEN; only the icon shows. Put the legend on the Ink
+  cell (4), cap 2.0 (was smaller), and the lit face on `MI_Palette_Sign` (a neutral Starlight face, the cabin sign's
+  rule) so it does not bloom over the letters.
+- **C. WC slider:** VACANT shows as loose text; the chrome bezel vanishes on the cream leaf. Make the bezel
+  `PanelSlate`, 1.2 wide, round both windows (brief corrected), so VACANT reads as a slider window and OCCUPIED as the
+  same window gone dark.
+- **D. SHIP MAP close-up streaks:** fine vertical streaks run across the slate board and the cream plate. Check for
+  coplanar faces: the slate fill disc against the board's front face, or the plate's back against the board. Weld the
+  fill into the board's front (one face, no disc on top of it) and delete the plate's back face, keeping it 0.5 proud.
+  If nothing is coplanar, it is the preview renderer's shadow; editor-operator confirms in the level shot at 1.5 m.
