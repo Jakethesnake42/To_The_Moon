@@ -207,7 +207,7 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Crate|Damage")
 	void IgnoreHardImpactsFor(float Seconds);
 
-	/** Server: hard impacts are evaluated here (then the usual hit dispatch). */
+	/** Server: hard impacts and passenger knocks are evaluated here (then the usual hit dispatch). */
 	virtual void DispatchPhysicsCollisionHit(const FRigidBodyCollisionInfo& MyInfo, const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData) override;
 
 	UStaticMeshComponent* GetCrateMesh() const { return CrateMesh; }
@@ -378,6 +378,10 @@ private:
 	/** Server: hard impact bookkeeping (see the Crate|Damage properties). */
 	void ResolveHardImpactThreshold();
 	void EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData);
+
+	/** Server, passenger stage 13: this crate flying into a passenger's capsule (its own head-on speed at the start of the
+	 *  step) goes to APassengerCharacter::OnStruckByCargo, which knocks a standing passenger down from 300 cm/s. */
+	void EvaluatePassengerKnock(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData);
 	void SnapshotPreStepVelocity();
 	void OnCrateTransformUpdated(USceneComponent* Component, EUpdateTransformFlags Flags, ETeleportType Teleport);
 

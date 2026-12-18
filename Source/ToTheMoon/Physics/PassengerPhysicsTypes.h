@@ -8,14 +8,17 @@
 /**
  *  What a crew member is doing with a passenger (Docs/PassengerRuns_Plan.md, Decision 3). Set on the server through
  *  UToTheMoonCharacterMovementComponent::SetPassengerCarryMode; part of the predicted move like the crate carry speed.
- *  None = full speed, Leading = x0.85 (holding a hand), Carrying = x0.5 and no jump (over the shoulder).
+ *  None = full speed, Leading = x0.85 (holding a hand), Carrying = x0.5 and no jump (over the shoulder), Dragging =
+ *  leading a passenger who drags their feet (stage 13 Stubborn: x0.85 x their GetLeadSpeedMultiplier, 0.7). The movement
+ *  component turns Leading into Dragging by itself on the server (callers only ever ask for Leading). 2 bits on the wire.
  */
 UENUM()
 enum class ETTMPassengerCarryMode : uint8
 {
 	None,
 	Leading,
-	Carrying
+	Carrying,
+	Dragging
 };
 
 /**

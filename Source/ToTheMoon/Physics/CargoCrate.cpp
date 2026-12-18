@@ -6,6 +6,7 @@
 #include "Physics/ShipInteriorVolume.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoCrateType.h"
+#include "Passengers/PassengerCharacter.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
@@ -133,6 +134,14 @@ void ACargoCrate::BeginPlay()
 		if (CrateMesh)
 		{
 			TransformUpdatedHandle = CrateMesh->TransformUpdated.AddUObject(this, &ACargoCrate::OnCrateTransformUpdated);
+
+			// Passenger knocks (stage 13) need the hit events and the per-frame velocity snapshot on every crate, also a
+			// type with hard impacts off
+			if (!CrateMesh->BodyInstance.bNotifyRigidBodyCollision)
+			{
+				CrateMesh->SetNotifyRigidBodyCollision(true);
+			}
+			SetActorTickInterval(0.f);
 		}
 		if (Grabbable)
 		{
@@ -288,7 +297,59 @@ void ACargoCrate::DispatchPhysicsCollisionHit(const FRigidBodyCollisionInfo& MyI
 	{
 		EvaluateHardImpact(OtherInfo, RigidCollisionData);
 	}
+	if (HasAuthority())
+	{
+		EvaluatePassengerKnock(OtherInfo, RigidCollisionData);
+	}
 	Super::DispatchPhysicsCollisionHit(MyInfo, OtherInfo, RigidCollisionData);
+}
+
+void ACargoCrate::EvaluatePassengerKnock(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData)
+{
+	APassengerCharacter* Passenger = Cast<APassengerCharacter>(OtherInfo.Actor.Get());
+	// Only a free crate flying on its own: not one in a crew member's hands (walking with it is not a knock), not locked,
+	// and only with this frame's pre-step velocity (the post-step one is already the bounce)
+	if (!Passenger || !CrateMesh || !CrateMesh->IsSimulatingPhysics() || SecuredState.bSecured || IsHeld()
+		|| PreStepFrame != GFrameCounter || RigidCollisionData.ContactInfos.Num() == 0)
+	{
+		return;
+	}
+	if (PreStepLinearVelocity.SizeSquared() < FMath::Square(100.f))
+	{
+		return;	// resting against them, rocking, or a gentle bump: never worth a look
+	}
+
+	// The crate's own speed into the capsule (its velocity along the contact normal; the passenger's walk does not count,
+	// so walking into a crate is never a knock). The hardest contact point counts.
+	const FVector PassengerCentre = Passenger->GetActorLocation();
+	float HeadOn = 0.f;
+	for (const FRigidBodyContactInfo& Contact : RigidCollisionData.ContactInfos)
+	{
+		if (Contact.bContactProbe)
+		{
+			continue;
+		}
+		FVector Normal = Contact.ContactNormal.GetSafeNormal();
+		if (Normal.IsNearlyZero())
+		{
+			continue;
+		}
+		if (FVector::DotProduct(PassengerCentre - Contact.ContactPosition, Normal) < 0.f)
+		{
+			Normal = -Normal;
+		}
+		HeadOn = FMath::Max(HeadOn, static_cast<float>(FVector::DotProduct(PreStepLinearVelocity, Normal)));
+	}
+	if (HeadOn <= 0.f)
+	{
+		return;
+	}
+	// The passenger applies its threshold (CrateKnockMinSpeedCmS, 300) and its rules (standing only, a 2 s cooldown);
+	// hand it the head-on speed along the crate's direction of travel
+	const FVector Struck = PreStepLinearVelocity.GetSafeNormal() * HeadOn;
+	UE_LOG(LogCargoPhysics, Verbose, TEXT("[Crate] %s hits passenger %s: %.0f cm/s head-on (%.0f cm/s travel)."),
+		*GetName(), *Passenger->GetName(), HeadOn, PreStepLinearVelocity.Size());
+	Passenger->OnStruckByCargo(this, Struck);
 }
 
 void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData)
