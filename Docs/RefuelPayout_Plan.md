@@ -323,7 +323,10 @@ summary; the full statement below moves behind a FULL STATEMENT button.** Same i
   net (filled in the stamp's colour), Gibby's line. Then the tallies, then where the money went.
 - **Tally tiles** show only what the run had: CARGO (crates delivered of total; one pip per crate, teal = intact and on
   time, orange = damaged or late, red = lost, forfeited, undelivered or smashed), PASSENGERS (flew of booked; one pip
-  per passenger in their mood colour, hollow = didn't fly), HULL (% at docking, or TOWED), FUEL SPILLED (litres, or
+  per passenger in their mood colour, except Fine, which is slate because its cream vanishes on the card; a red
+  outline = didn't fly). A run with no crates shows no CARGO tile: passenger luggage is not cargo, and lost bags are
+  in the PASSENGERS note ("2 bags lost"). Pips are 20 px with 3 px edges (5 px when hollow) so they hold up when the
+  card scales down to a 650 px client window, HULL (% at docking, or TOWED), FUEL SPILLED (litres, or
   FUEL % at arrival with no refuel figures), CHECKS SKIPPED (only with a checklist record). Each tile is a heading, a
   big value, optional pips and one short line built from the non-zero counts ("1 damaged, 2 lost"), or a clean-run
   line ("All intact, on time", "By the book", "Not a scratch").

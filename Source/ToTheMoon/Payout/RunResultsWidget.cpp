@@ -186,11 +186,12 @@ void URunResultsWidget::AddMoneyRow(const FText& Label, int32 Amount, FName Type
 UWidget* URunResultsWidget::MakePip(const FLinearColor& Color, bool bHollow)
 {
 	USizeBox* PipSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	PipSize->SetWidthOverride(18.0f);
-	PipSize->SetHeightOverride(18.0f);
+	// Big enough, with thick enough edges, to survive the card scaling down to a 650 px client window (a 2 px edge broke up there)
+	PipSize->SetWidthOverride(20.0f);
+	PipSize->SetHeightOverride(20.0f);
 	UBorder* Edge = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	Edge->SetBrushColor(bHollow ? Color : TTMResultsStyle::ResultsInk());
-	Edge->SetPadding(FMargin(2.0f));
+	Edge->SetPadding(FMargin(bHollow ? 5.0f : 3.0f));
 	PipSize->SetContent(Edge);
 	UBorder* Face = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	Face->SetBrushColor(bHollow ? TTMResultsStyle::ResultsCream() : Color);
@@ -635,7 +636,10 @@ void URunResultsWidget::RefreshSummaryPage(const FRunSummary& Summary)
 				Flew += Line.bFlew ? 1 : 0;
 				Tumbles += Line.Tumbles;
 				Grumpy += (Line.bFlew && (Line.MoodBand == EPassengerMoodBand::Upset || Line.MoodBand == EPassengerMoodBand::Furious)) ? 1 : 0;
-				Pips->AddChildToWrapBox(Line.bFlew ? MakePip(UPassengerManifestComponent::GetMoodBandColor(Line.MoodBand)) : MakePip(ResultsSlate(), true));
+				// Fine's mood colour is the card's own cream, so a Fine pip would read as empty: it fills with slate here.
+				// Hollow (red outline) is kept for "didn't fly" only.
+				const FLinearColor MoodColor = Line.MoodBand == EPassengerMoodBand::Fine ? ResultsSlate() : UPassengerManifestComponent::GetMoodBandColor(Line.MoodBand);
+				Pips->AddChildToWrapBox(Line.bFlew ? MakePip(MoodColor) : MakePip(ResultsRed(), true));
 			}
 			TArray<FText> Parts;
 			const int32 Missed = Summary.Passengers.Num() - Flew;
@@ -643,7 +647,7 @@ void URunResultsWidget::RefreshSummaryPage(const FRunSummary& Summary)
 			if (Grumpy > 0) { Parts.Add(FText::Format(LOCTEXT("PaxGrumpy", "{0} upset"), FText::AsNumber(Grumpy))); }
 			if (Tumbles > 0) { Parts.Add(FText::Format(LOCTEXT("PaxTumblesShort", "{0} tumbles"), FText::AsNumber(Tumbles))); }
 			if (Summary.LuggageLost > 0) { Parts.Add(FText::Format(LOCTEXT("PaxBags", "{0} bags lost"), FText::AsNumber(Summary.LuggageLost))); }
-			const FText Note = Parts.Num() > 0 ? FText::Join(FText::FromString(TEXT(", ")), Parts) : LOCTEXT("PaxClean", "Everyone aboard, all calm");
+			const FText Note = Parts.Num() > 0 ? FText::Join(FText::FromString(TEXT(", ")), Parts) : LOCTEXT("PaxClean", "All aboard, all calm");
 			const FLinearColor ValueColor = Flew == 0 ? ResultsRed() : (Parts.Num() == 0 ? ResultsTeal() : ResultsInk());
 			AddTallyTile(LOCTEXT("TilePassengers", "PASSENGERS"),
 				FText::Format(LOCTEXT("OfTotal", "{0}/{1}"), FText::AsNumber(Flew), FText::AsNumber(Summary.Passengers.Num())),
