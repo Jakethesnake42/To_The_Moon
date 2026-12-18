@@ -27,7 +27,7 @@ void FShipAutoWeavePath::Evaluate(double X, FVector2D& OutOffset, FVector2D& Out
 
 	// The weave: smoothstep fade-in (value and slope both start at 0, so the anchor is seamless)
 	double Weave = 0.0, WeaveSlope = 0.0, Share = 0.0;
-	if (AmplitudeM > 0.0f && WavelengthM > 1.0f)
+	if (FMath::Abs(AmplitudeM) > KINDA_SMALL_NUMBER && WavelengthM > 1.0f)	// signed: < 0 swings left first (port pod)
 	{
 		const double K = 2.0 * UE_DOUBLE_PI / static_cast<double>(WavelengthM);
 		const double Fade = FMath::Max(static_cast<double>(FadeM), 1.0);

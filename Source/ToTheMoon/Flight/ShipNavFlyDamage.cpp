@@ -217,6 +217,7 @@ void UShipNavComponent::UpdateFlyDamage(float Dt, double Now)
 	// The replicated block (lamps first, so a cough started below sees the new red line)
 	const float ShareLeftNow = FlyPodShare(Left, D);
 	const float ShareRightNow = FlyPodShare(Right, D);
+	const bool bCapWasOn = FlyDamage.bCapOn;
 	FlyDamage.bActive = bActive;
 	FlyDamage.bDebugOff = bFlyDamageDebugOff;
 	FlyDamage.LeftPod = Left;
@@ -245,7 +246,9 @@ void UShipNavComponent::UpdateFlyDamage(float Dt, double Now)
 	}
 	else
 	{
-		if (FlyDamage.bCoughing && !Mods.bCapOn && !bDebugCough)
+		// A reseat stops a running cough at once, no catch kick (OnEngineCatch still fires for the lights). A NavSputter
+		// cough on an uncapped engine runs out on its own, but the reseat edge stops that one too.
+		if (FlyDamage.bCoughing && !Mods.bCapOn && (!bDebugCough || bCapWasOn))
 		{
 			EndEngineCough(Now, false, TEXT("the junction box is reseated"));
 		}
