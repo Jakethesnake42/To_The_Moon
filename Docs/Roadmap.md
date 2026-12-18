@@ -23,9 +23,26 @@ Milestones and what's next. The main session keeps this current with Jake.
      on the cabin wall by the airlock; the pilot flies the approach. Nobody at the station: AUTO tries for free but can
      bump, go around, or be waved off three times and fail the mission (Jake, 18 Dec 2026: no fee). Spec:
      `Docs/ShipFlightDamage_Plan.md`, "F7 spec: docking from the docking station".
+   - **Bigger cabin and cockpit jump seats (Jake, 18 Dec 2026): next for the build thread, right after passenger
+     stage 11.** The cabin grows one 2 m bay forward (the ship is about 28 m; the hold and the rear door stay put),
+     with six seats at a 150 cm pitch and an 86 cm aisle, a windowless service bay with the repair kit (port) and the
+     Gibby Fizz and toilet (starboard), so nothing stands in front of the docking station. Reel 1's dial turns to face
+     the cabin, and two fold-down crew jump seats go on the cockpit side of the door. Spec, knock-on table and stages
+     C1-C5: `Docs/ShipLayout_Plan.md` section 19.
    - **F7a damage changes flying (spec 18 Dec 2026):** a broken pod pulls the ship and leans the cabin, a holed engine
      bay caps the speed and coughs, junk blinds the pilot's side of the glass (a fifth hull camera, 5 NOSE). Stages
      F7a-1 to F7a-3 in `Docs/ShipFlightDamage_Plan.md`, "F7a spec: damage changes flying".
+4E. **Earth launch and the glass dome terminal (Jake, 18 Dec 2026)** — spec written, not started. **Queued for the build
+   thread after the current ship work and the cabin refit (stages C1-C5 in `Docs/ShipLayout_Plan.md` section 19).**
+   Every mission starts at Gibby Field, a simple low-poly Earth airfield on a sunny day with trees in the distance: cargo
+   and passengers board at Gate 3, the pilot taxis along a blue line to the runway, waits for clearance, takes off and
+   climbs; a cloud white-out hides the switch to space (no loading screen, one persistent level), the sky fades to Deep
+   Space and the flight carries on as today. The airfield moves around the still ship (the 15 Dec rule holds). Stages
+   E1-E6 in `Docs/EarthLaunch_Plan.md` (E1 ground layer and gray box, E2 field art, E3 taxi, E4 takeoff and climb, E5 the
+   sky transition, E6 review). At a space station the ship backs into the berth as built and a glass gangway leads into
+   the main terminal, a retro-future geodesic glass dome: stages T1-T4 in `Docs/DomeTerminal_Plan.md` (T1 can run beside
+   E1). Art brief and concept renders: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`, `Docs/Art/*_Concept.png`. Replaces
+   MotionIllusion V4 (climb-out); E5 builds V1's Origin Earth layer if it isn't in yet.
 5. Mixed runs and the reward loop (cosmetics, ship upgrades) — not started. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
    `Docs/SideGigs_Plan.md`. The reward loop (bank, the Hangar and Gibby's Wish Book catalogue, ship upgrades, cosmetics, stages R1-R5) is specced in
@@ -83,3 +100,13 @@ Mission phases for milestones 3-5 (boarding, checks, stowaways, services, unload
 - **The pilot gets a hull camera monitor** that shows the spacewalker during an EVA (`Docs/EVA_Plan.md`, "Felt motion").
 - **Every player has their own suit colour:** red, yellow, green, blue, purple, white, black or orange, picked per
   player and never shared in one crew (`Docs/EVA_Plan.md`, "The suit").
+
+## Decisions (Jake, 18 Dec 2026, Earth launch)
+- **Every mission starts on Earth** at a ground boarding station, and the pilot drives the ship onto a runway and launches.
+  This answers Vision open question 2 (ground base, not starting in orbit).
+- **No loading screen** between the ground and space: a smooth visual transition, then the flight to the destination.
+- **A space station's main terminal is a retro-future glass dome.**
+- Design choices made with it (Claude, change any): the airfield moves around the still ship like space does; one
+  short taxi route; the pilot flies the climb in a forgiving band with AUTO as the fallback; a white-out (never black)
+  hides the scale switch; the dome sits behind the berth as built, joined by a glass gangway, so docking, unloading and
+  refuelling don't move; the dome is a reusable kit for every space station.

@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+
+const P = {
+  grass:0x7FB069, sky:0x8ECAE6, haze:0xFFB4A2, space:0x14172E, star:0xFFF6D8, cream:0xF4EAD5,
+  orange:0xFF7A2F, teal:0x1F7A8C, slate:0x4A5266, ink:0x1B1B1F, chrome:0xC9D1D9, walnut:0x8B5A3C,
+  station:0xD9D4C7, blue:0x3A86FF, red:0xE63946, green:0x2EC4B6, yellow:0xFFC93C,
+  fir:0x3E6B48, canopy:0x5C8F4E, tarmac:0x5B6170, regolith:0xBFC0C9, violet:0x4B2E83,
+};
+const params = new URLSearchParams(location.search);
+const view = params.get('view') || 'field';
+const W = +(params.get('w')||1600), H = +(params.get('h')||900);
+
+const renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true});
+renderer.setSize(W,H); renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, W/H, 0.5, 200000);
+
+const mat = (c, o={}) => new THREE.MeshStandardMaterial({color:c, flatShading:o.flat!==false, roughness:o.r??0.8, metalness:o.m??0, transparent:!!o.op, opacity:o.op??1, side:o.side??THREE.FrontSide, emissive:o.e??0x000000, emissiveIntensity:o.ei??1, depthWrite:o.dw??true});
+function mesh(g, m, x=0,y=0,z=0, cast=true){ const o=new THREE.Mesh(g,m); o.position.set(x,y,z); o.castShadow=cast; o.receiveShadow=true; return o; }
+let seed = 7; const rnd = () => (seed = (seed*16807)%2147483647)/2147483647;
+
+function gradientSky(top, mid, bottom, midPos=0.5){
+  const c=document.createElement('canvas'); c.width=4; c.height=512; const g=c.getContext('2d');
+  const gr=g.createLinearGradient(0,0,0,512);
+  const hx=n=>'#'+n.toString(16).padStart(6,'0');
+  gr.addColorStop(0,hx(top)); gr.addColorStop(midPos,hx(mid)); gr.addColorStop(1,hx(bottom));
+  g.fillStyle=gr; g.fillRect(0,0,4,512);
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace; return t;
+}
+function skyDome(top, mid, bottom, midPos){
+  const g=new THREE.SphereGeometry(150000,32,16);
+  const m=new THREE.MeshBasicMaterial({map:gradientSky(top,mid,bottom,midPos), side:THREE.BackSide, fog:false, depthWrite:false, toneMapped:false});
+  // map v from equator to top: remap uvs so top of sphere = top of gradient, horizon at 0.85
+  const uv=g.attributes.uv; for(let i=0;i<uv.count;i++){ const v=uv.getY(i); uv.setY(i, THREE.MathUtils.clamp(0.15+ (v-0.5)*1.7,0,1)); }
+  const s=new THREE.Mesh(g,m); scene.add(s); return s;
+}
+function stars(n, r=120000){
+  const pos=[]; for(let i=0;i<n;i++){ const u=rnd()*2-1, t=rnd()*Math.PI*2, s=Math.sqrt(1-u*u); pos.push(r*s*Math.cos(t), r*u, r*s*Math.sin(t)); }
+  const g=new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({color:P.star, size:2.2, sizeAttenuation:false, fog:false})));
+}
+
+// ---------- the shuttle (~28 m, nose +X) ----------
+function shuttle(){
+  const s=new THREE.Group();
+  const hull=mat(P.cream,{flat:false,r:0.5}), orange=mat(P.orange,{flat:false,r:0.5}), chrome=mat(P.chrome,{flat:false,r:0.2,m:0.6}), glass=mat(P.space,{r:0.2}), slate=mat(P.slate,{flat:false,r:0.5});
+  const body=mesh(new THREE.CylinderGeometry(2.3,2.5,20,16),hull); body.rotation.z=Math.PI/2; s.add(body);
+  const nose=mesh(new THREE.ConeGeometry(2.3,6,16),hull,13,0,0); nose.rotation.z=-Math.PI/2; s.add(nose);
+  const tail=mesh(new THREE.CylinderGeometry(2.5,2.2,2,16),hull,-11,0,0); tail.rotation.z=Math.PI/2; s.add(tail);
+  const stripe=mesh(new THREE.CylinderGeometry(2.33,2.53,20.05,16,1,true),orange); stripe.rotation.z=Math.PI/2; stripe.scale.set(1,1,1);
+  // stripe as a band: use a thin torus-like ring set
+  for(let i=-8;i<=8;i+=2){ }
+  const band=mesh(new THREE.BoxGeometry(22,0.5,5.06),orange,0,-0.2,0); s.add(band);
+  const ws=mesh(new THREE.BoxGeometry(2.2,1.1,3.2),glass,11.2,1.45,0); ws.rotation.z=-0.55; s.add(ws);
+  for(let i=0;i<6;i++){ for(const z of [-2.42,2.42]){ const w=mesh(new THREE.CircleGeometry(0.45,12),glass,6-i*2.6,0.7,z); w.rotation.y = z>0?0:Math.PI; s.add(w);} }
+  const wingShape=new THREE.Shape(); wingShape.moveTo(3,0); wingShape.lineTo(-5,0); wingShape.lineTo(-7,9); wingShape.lineTo(-4.5,9); wingShape.closePath();
+  const wg=new THREE.ExtrudeGeometry(wingShape,{depth:0.4,bevelEnabled:false});
+  for(const sgn of [1,-1]){ const w=mesh(wg,hull,-1,-1.2,0); w.rotation.x= sgn>0? Math.PI/2 : -Math.PI/2; s.add(w);
+    const tipStripe=mesh(new THREE.BoxGeometry(2.6,0.45,0.6),orange,-6.4,-1.0,sgn*8.7); s.add(tipStripe);
+    const pod=mesh(new THREE.CylinderGeometry(0.9,1.1,6,14),chrome,-6,-2.4,sgn*3.4); pod.rotation.z=Math.PI/2; s.add(pod);
+    const podN=mesh(new THREE.ConeGeometry(0.9,1.6,14),hull,-2.2,-2.4,sgn*3.4); podN.rotation.z=-Math.PI/2; s.add(podN);
+    const pylon=mesh(new THREE.BoxGeometry(3,1.2,0.3),slate,-5.5,-1.7,sgn*3.4); s.add(pylon);
+    const noz=mesh(new THREE.CylinderGeometry(1.0,0.7,0.8,14),mat(P.ink),-9.4,-2.4,sgn*3.4); noz.rotation.z=Math.PI/2; s.add(noz);
+  }
+  const finS=new THREE.Shape(); finS.moveTo(0,0); finS.lineTo(-5,0); finS.lineTo(-7,6); finS.lineTo(-5.2,6); finS.closePath();
+  const fin=mesh(new THREE.ExtrudeGeometry(finS,{depth:0.35,bevelEnabled:false}),hull,-5,2,-0.17); s.add(fin);
+  const finStripe=mesh(new THREE.BoxGeometry(2.2,0.7,0.4),orange,-11.0,6.6,0); finStripe.rotation.z=-0.35; s.add(finStripe);
+  const pill=mesh(new THREE.SphereGeometry(0.9,12,8,0,Math.PI*2,0,Math.PI/2),mat(P.space,{r:0.2}),2,2.25,0); s.add(pill);
+  return s;
+}
+function gear(s){
+  const g=new THREE.Group(), tyre=mat(P.ink), strut=mat(P.chrome,{r:0.2,m:0.6});
+  for(const [x,z] of [[9,0],[-4,2.2],[-4,-2.2]]){ g.add(mesh(new THREE.CylinderGeometry(0.15,0.15,1.6,8),strut,x,-3.1,z));
+    const t=mesh(new THREE.CylinderGeometry(0.6,0.6,0.45,14),tyre,x,-3.9,z); t.rotation.x=Math.PI/2; g.add(t); }
+  s.add(g);
+}
+
+// low poly tree kinds
+const treeMats={fir:mat(P.fir), can:mat(P.canopy), trunk:mat(P.walnut)};
+const firG=new THREE.ConeGeometry(3,11,6), canG=new THREE.IcosahedronGeometry(4.2,0), trunkG=new THREE.CylinderGeometry(0.4,0.5,3,5);
+function tree(x,z,k,sc=1){
+  const g=new THREE.Group(); g.position.set(x,0,z); g.scale.setScalar(sc);
+  g.add(mesh(trunkG,treeMats.trunk,0,1.5,0));
+  if(k) g.add(mesh(firG,treeMats.fir,0,8,0)); else { const c=mesh(canG,treeMats.can,0,6.5,0); c.scale.y=1.15; g.add(c);}
+  scene.add(g);
+}
+function cloud(x,y,z,sc=1,m){
+  const g=new THREE.Group(); g.position.set(x,y,z); g.scale.setScalar(sc);
+  const cm=m||mat(0xFFFFFF,{r:0.9});
+  for(let i=0;i<5;i++){ const b=mesh(new THREE.IcosahedronGeometry(6+rnd()*5,1),cm,(i-2)*8+rnd()*4,rnd()*3,rnd()*6-3,false); b.scale.y=0.6; g.add(b);} scene.add(g); return g;
+}
+
+function sunLight(dir, col=0xFFF3DC, int=3.2, size=400){
+  const l=new THREE.DirectionalLight(col,int); l.position.copy(dir); l.castShadow=true;
+  l.shadow.mapSize.set(4096,4096); const c=l.shadow.camera; c.left=-size;c.right=size;c.top=size;c.bottom=-size;c.near=1;c.far=5000; l.shadow.bias=-0.0004;
+  scene.add(l); scene.add(l.target); return l;
+}
+
+// ================= VIEW: Gibby Field (Earth boarding station) =================
+function field(){
+  scene.fog=new THREE.Fog(0xCFE6EE, 900, 6500);
+  skyDome(0x5FAED6, P.sky, 0xDCEFF2, 0.62);
+  scene.add(new THREE.HemisphereLight(0xCFE8F5, 0x6A8F50, 1.1));
+  const sun=sunLight(new THREE.Vector3(-300,500,260),0xFFF1D6,3.0,260);
+  // sun disc
+  const sd=new THREE.Mesh(new THREE.CircleGeometry(2600,24), new THREE.MeshBasicMaterial({color:0xFFF6D8, fog:false})); sd.position.set(-60000,90000,52000); sd.lookAt(0,0,0); scene.add(sd);
+  const ground=mesh(new THREE.PlaneGeometry(40000,40000),mat(P.grass),0,0,0,false); ground.rotation.x=-Math.PI/2; scene.add(ground);
+  // rolling hills (far)
+  for(let i=0;i<26;i++){ const a=rnd()*Math.PI*2, r=3200+rnd()*2400; const h=mesh(new THREE.IcosahedronGeometry(500+rnd()*700,0),mat(0x6E9E58),Math.cos(a)*r,-260,Math.sin(a)*r,false); h.scale.y=0.35; scene.add(h); }
+  // runway along X at z=-120
+  const tarm=mat(P.tarmac,{r:0.9});
+  const rw=mesh(new THREE.BoxGeometry(1800,0.3,45),tarm,-150,0.15,-140,false); scene.add(rw);
+  for(let x=-1000;x<700;x+=60){ scene.add(mesh(new THREE.BoxGeometry(30,0.32,1.2),mat(P.star),x,0.2,-140,false)); }
+  for(let k=0;k<6;k++) for(const zz of [-158,-122]) scene.add(mesh(new THREE.BoxGeometry(40,0.32,2.4),mat(P.star),-1000+k*0+((k%3)*0)+ (zz>-140?0:0),0.2,zz-(k-2.5)*0,false));
+  // threshold piano keys
+  for(let k=0;k<8;k++) scene.add(mesh(new THREE.BoxGeometry(30,0.32,2.2),mat(P.star),620,0.2,-158+k*4.6,false));
+  // runway number plate
+  // taxiway from apron to runway
+  const tw1=mesh(new THREE.BoxGeometry(23,0.28,120),tarm,130,0.14,-60,false); scene.add(tw1);
+  const tw2=mesh(new THREE.BoxGeometry(160,0.28,23),tarm,60,0.14,-10,false); scene.add(tw2);
+  // apron
+  const apron=mesh(new THREE.BoxGeometry(140,0.26,90),tarm,-30,0.13,40,false); scene.add(apron);
+  // Signal Blue taxi guide line with diamonds
+  const blue=mat(P.blue,{r:0.5});
+  const linePts=[[-10,20],[-10,-10],[130,-10],[130,-118]];
+  for(let i=0;i<linePts.length-1;i++){ const [x1,z1]=linePts[i],[x2,z2]=linePts[i+1]; const L=Math.hypot(x2-x1,z2-z1); const n=Math.floor(L/6);
+    for(let j=0;j<n;j++){ const t=(j+0.5)/n; const d=mesh(new THREE.BoxGeometry(j%5==4?1.6:0.5,0.33,j%5==4?1.6:3.2),blue,x1+(x2-x1)*t,0.2,z1+(z2-z1)*t,false); if(Math.abs(x2-x1)>1) d.rotation.y=Math.PI/2; if(j%5==4) d.rotation.y=Math.PI/4; scene.add(d);} }
+  // red stop bar at hold short
+  for(let i=-5;i<=5;i++){ scene.add(mesh(new THREE.CylinderGeometry(0.35,0.35,0.5,8),mat(P.red,{e:P.red,ei:0.8}),130+i*2,0.4,-112,false)); }
+  // edge posts cream with ink band
+  for(let z=-100;z<0;z+=14) for(const x of [118,142]){ scene.add(mesh(new THREE.CylinderGeometry(0.25,0.25,1.2,6),mat(P.cream),x,0.6,z)); }
+
+  // ---- the terminal: Googie boomerang roof, glass front ----
+  const term=new THREE.Group(); term.position.set(-40,0,88); scene.add(term);
+  term.add(mesh(new THREE.BoxGeometry(70,7,18),mat(P.cream),0,3.5,0));
+  term.add(mesh(new THREE.BoxGeometry(66,4.2,0.4),mat(0x2A3550,{r:0.2}),0,3.8,-9.1));
+  for(let x=-30;x<=30;x+=6) term.add(mesh(new THREE.BoxGeometry(0.4,5,0.6),mat(P.chrome,{r:0.2,m:0.6}),x,3.5,-9.3));
+  // boomerang roof: two tilted slabs meeting in a V
+  const roofM=mat(P.orange,{flat:false,r:0.5});
+  const r1=mesh(new THREE.BoxGeometry(42,0.8,26),roofM,-19,9.5,-1); r1.rotation.z=0.13; term.add(r1);
+  const r2=mesh(new THREE.BoxGeometry(42,0.8,26),roofM,19,9.5,-1); r2.rotation.z=-0.13; term.add(r2);
+  term.add(mesh(new THREE.BoxGeometry(84,0.9,0.5),mat(P.teal),0,7.3,-12.5));
+  // tilted pylon sign with starburst
+  const py=mesh(new THREE.BoxGeometry(1.4,22,1.4),mat(P.chrome,{r:0.2,m:0.6}),40,11,-8); py.rotation.z=-0.18; term.add(py);
+  const star=new THREE.Group(); star.position.set(42,22.5,-8); term.add(star);
+  for(let i=0;i<8;i++){ const sp=mesh(new THREE.ConeGeometry(0.5,i%2?4:6,4),mat(P.star,{e:P.star,ei:0.3}),0,0,0); sp.rotation.z=i*Math.PI/4; sp.translateY(i%2?2:3); star.add(sp); }
+  const sign=mesh(new THREE.BoxGeometry(12,3.4,0.6),mat(P.teal),38,15,-8.8); term.add(sign);
+  // gate dock: raised deck at hold height with canopy, toward the ship
+  const gate=new THREE.Group(); gate.position.set(-40,0,48); scene.add(gate);
+  gate.add(mesh(new THREE.BoxGeometry(18,2.2,24),mat(P.station),0,1.1,0));
+  for(const x of [-8.5,8.5]) for(const z of [-10,10]) gate.add(mesh(new THREE.CylinderGeometry(0.25,0.25,5,8),mat(P.chrome,{r:0.2,m:0.6}),x,4.7,z));
+  const can=mesh(new THREE.BoxGeometry(22,0.5,28),mat(P.teal,{flat:false}),0,7.3,0); can.rotation.x=0.08; gate.add(can);
+  gate.add(mesh(new THREE.BoxGeometry(22.4,0.5,0.5),mat(P.orange),0,7.0,-14));
+  // departure board on gate
+  gate.add(mesh(new THREE.BoxGeometry(6,2.6,0.4),mat(P.ink),-4,4.2,-11.5));
+  for(let i=0;i<4;i++) gate.add(mesh(new THREE.BoxGeometry(5.2,0.35,0.42),mat(P.star),-4,5.1-i*0.55,-11.48));
+  // crates on gate deck
+  const crateC=[P.walnut,P.cream,P.teal,P.orange];
+  for(let i=0;i<7;i++){ const s=1+rnd()*0.8; gate.add(mesh(new THREE.BoxGeometry(s,s,s),mat(crateC[i%4]),-6+rnd()*5,2.2+s/2,-4+rnd()*10)); }
+  // stairs down
+  for(let i=0;i<5;i++) gate.add(mesh(new THREE.BoxGeometry(3,0.44,0.8),mat(P.station),10.5,0.22+i*0.44,6-i*0.8));
+  // passengers queue (little capsules)
+  const paxC=[0xBFC0C9,P.haze,P.slate,P.walnut,P.station];
+  for(let i=0;i<5;i++){ const p=mesh(new THREE.CapsuleGeometry(0.32,0.9,4,8),mat(paxC[i]),-6+i*1.1,2.2+0.77,9.5); gate.add(p);
+    const hat=mesh(new THREE.CylinderGeometry(0.28,0.3,0.25,8),mat(i%2?P.ink:P.orange),-6+i*1.1,2.2+1.75,9.5); gate.add(hat); }
+
+  // the ship parked at the gate, tail to the gate deck
+  const ship=shuttle(); gear(ship); ship.position.set(-40,4.0,22); ship.rotation.y=Math.PI/2; scene.add(ship);
+  // fuel truck
+  const ft=new THREE.Group(); ft.position.set(-22,0,28); ft.rotation.y=0.4; scene.add(ft);
+  ft.add(mesh(new THREE.BoxGeometry(3,2.4,2.4),mat(P.orange,{flat:false}),2.5,1.6,0));
+  const tank=mesh(new THREE.CylinderGeometry(1.2,1.2,5,12),mat(P.cream,{flat:false}),-1.5,1.9,0); tank.rotation.z=Math.PI/2; ft.add(tank);
+  for(const x of [2.5,-2.5]) for(const z of [1.2,-1.2]){ const t=mesh(new THREE.CylinderGeometry(0.5,0.5,0.4,10),mat(P.ink),x,0.5,z); t.rotation.x=Math.PI/2; ft.add(t); }
+  // control tower (Googie saucer top)
+  const tw=new THREE.Group(); tw.position.set(70,0,110); scene.add(tw);
+  tw.add(mesh(new THREE.CylinderGeometry(2.2,3,26,10),mat(P.cream),0,13,0));
+  tw.add(mesh(new THREE.CylinderGeometry(9,5,2.2,16),mat(P.cream,{flat:false}),0,27,0));
+  tw.add(mesh(new THREE.CylinderGeometry(6.5,7.5,3,16),mat(0x2A3550,{r:0.2}),0,29.5,0));
+  tw.add(mesh(new THREE.CylinderGeometry(8.5,6.5,0.8,16),mat(P.orange,{flat:false}),0,31.4,0));
+  tw.add(mesh(new THREE.CylinderGeometry(0.2,0.2,8,6),mat(P.chrome),0,35,0));
+  // windsock
+  const ws=new THREE.Group(); ws.position.set(200,0,-80); scene.add(ws);
+  ws.add(mesh(new THREE.CylinderGeometry(0.15,0.15,8,6),mat(P.cream),0,4,0));
+  const sock=mesh(new THREE.ConeGeometry(0.8,4,8,1,true),mat(P.orange,{side:THREE.DoubleSide}),-2,7.6,0); sock.rotation.z=Math.PI/2; ws.add(sock);
+  // water tower with a G
+  const wt=new THREE.Group(); wt.position.set(-260,0,240); scene.add(wt);
+  for(let i=0;i<4;i++){ const a=i*Math.PI/2+0.78; wt.add(mesh(new THREE.CylinderGeometry(0.4,0.4,24,6),mat(P.chrome),Math.cos(a)*4,12,Math.sin(a)*4)); }
+  wt.add(mesh(new THREE.SphereGeometry(7,12,8),mat(P.cream,{flat:false}),0,29,0));
+  wt.add(mesh(new THREE.CylinderGeometry(7.05,7.05,2,12,1,true),mat(P.orange),0,29,0));
+
+  // trees: tree lines and clumps beyond the field
+  for(let i=0;i<420;i++){ const a=rnd()*Math.PI*2; const r=330+rnd()*900; const x=Math.cos(a)*r, z=Math.sin(a)*r; if(z<-190&&z>-90-0) continue; if(Math.abs(z+140)<60) continue; tree(x,z,rnd()<0.45,0.9+rnd()*0.8); }
+  for(let i=0;i<40;i++) tree(-150+rnd()*60, 150+rnd()*60, rnd()<0.5, 0.8+rnd()*0.5);
+  for(let i=0;i<40;i++) tree(160+rnd()*90, 140+rnd()*70, rnd()<0.5, 0.8+rnd()*0.5);
+  // clouds high up
+  for(let i=0;i<14;i++) cloud(-3000+rnd()*6000, 900+rnd()*500, -4000+rnd()*2000, 6+rnd()*6);
+
+  camera.position.set(2,9,-14); camera.lookAt(-44,5,40); camera.fov=55; camera.updateProjectionMatrix();
+  sun.target.position.set(0,0,0);
+}
+
+// ================= VIEW: ascent transition panels =================
+function ascent(stage){
+  // stage: roll | climb | punch | space
+  const ship=shuttle(); scene.add(ship);
+  scene.add(new THREE.HemisphereLight(0xCFE8F5, 0x6A8F50, stage==='space'?0.35:1.0));
+  const sun=sunLight(new THREE.Vector3(-200,300,200),0xFFF1D6,stage==='space'?3.4:3.0,60);
+  if(stage==='roll'){
+    gear(ship); ship.position.set(0,4,0); ship.rotation.z=0.03;
+    scene.fog=new THREE.Fog(0xCFE6EE,400,4000); skyDome(0x5FAED6,P.sky,0xDCEFF2,0.62);
+    const g=mesh(new THREE.PlaneGeometry(40000,40000),mat(P.grass),0,0,0,false); g.rotation.x=-Math.PI/2; scene.add(g);
+    scene.add(mesh(new THREE.BoxGeometry(4000,0.3,45),mat(P.tarmac,{r:0.9}),0,0.15,0,false));
+    for(let x=-2000;x<2000;x+=60) scene.add(mesh(new THREE.BoxGeometry(30,0.32,1.2),mat(P.star),x,0.2,0,false));
+    for(let i=0;i<300;i++){ const x=-2000+rnd()*4000, z=(rnd()<0.5?-1:1)*(80+rnd()*900); tree(x,z,rnd()<0.5,0.9+rnd()*0.7);}
+    for(let i=0;i<10;i++) cloud(-3000+rnd()*6000, 900+rnd()*400, -3000+rnd()*1500, 6+rnd()*5);
+    // exhaust
+    for(const z of [3.4,-3.4]){ const f=mesh(new THREE.ConeGeometry(0.9,6,10),mat(P.orange,{e:P.orange,ei:2}),-13,1.6,z,false); f.rotation.z=Math.PI/2; scene.add(f);}
+    camera.position.set(26,7,30); camera.lookAt(-4,4,0);
+  } else if(stage==='climb'){
+    ship.rotation.z=0.45; ship.position.set(0,0,0);
+    scene.fog=new THREE.Fog(0xD6EBF2,800,9000); skyDome(0x4E9CC8,P.sky,0xE8F1F2,0.6);
+    const g=mesh(new THREE.PlaneGeometry(80000,80000),mat(P.grass),0,-1500,0,false); g.rotation.x=-Math.PI/2; scene.add(g);
+    for(let i=0;i<60;i++){ const t=new THREE.Group(); }
+    const cm=mat(0xFFFFFF,{r:0.95});
+    for(let i=0;i<70;i++) cloud(-2500+rnd()*5000, -260-rnd()*80, -2500+rnd()*5000, 3+rnd()*4, cm);
+    for(const z of [3.4,-3.4]){ const f=mesh(new THREE.ConeGeometry(1.0,9,10),mat(P.orange,{e:P.orange,ei:2}),-14.5,-2.4,z,false); f.rotation.z=Math.PI/2; ship.add(f);}
+    camera.position.set(30,-6,34); camera.lookAt(-2,1,0);
+  } else if(stage==='punch'){
+    ship.rotation.z=0.5;
+    scene.fog=new THREE.Fog(0xF4F6F6,18,95); skyDome(0xF4F6F6,0xF4F6F6,0xF4F6F6,0.5);
+    const cm=mat(0xFFFFFF,{r:0.95});
+    for(let i=0;i<40;i++){ let x=-120+rnd()*240, y=-30+rnd()*60, z=-120+rnd()*240; if(Math.hypot(x-28,y+4,z-30)<45) continue; cloud(x,y,z,0.6+rnd()*1.2,cm);}
+    for(const z of [3.4,-3.4]){ const f=mesh(new THREE.ConeGeometry(1.0,9,10),mat(P.orange,{e:P.orange,ei:2}),-14.5,-2.4,z,false); f.rotation.z=Math.PI/2; ship.add(f);}
+    camera.position.set(28,-4,30); camera.lookAt(-2,1,0);
+  } else {
+    ship.rotation.z=0.12;
+    skyDome(P.space,P.violet,P.haze,0.75); stars(1600);
+    // the Earth: big faceted sphere below with Earth Sky rim
+    const e=new THREE.Group(); e.position.set(0,-6700,-2500); scene.add(e);
+    e.add(mesh(new THREE.IcosahedronGeometry(6000,4),mat(0x5FA8D3,{r:0.7}),0,0,0,false));
+    for(let i=0;i<70;i++){ const v=new THREE.Vector3(rnd()-0.5,rnd()*0.7+0.3,rnd()-0.5).normalize(); const c=mesh(new THREE.IcosahedronGeometry(260+rnd()*420,0),mat(rnd()<0.55?0xFFFFFF:P.grass,{r:0.9}),v.x*5960,v.y*5960,v.z*5960,false); c.lookAt(0,0,0); c.scale.z=0.15; e.add(c);}
+    const rim=mesh(new THREE.SphereGeometry(6250,48,32),new THREE.MeshBasicMaterial({color:P.sky,transparent:true,opacity:0.28,side:THREE.BackSide,fog:false}),0,0,0,false); e.add(rim);
+    for(const z of [3.4,-3.4]){ const f=mesh(new THREE.ConeGeometry(1.0,12,10),mat(P.orange,{e:P.orange,ei:2.4}),-16,-2.4,z,false); f.rotation.z=Math.PI/2; ship.add(f);}
+    camera.position.set(32,8,32); camera.lookAt(-2,-4,0);
+  }
+  sun.target.position.set(0,0,0);
+}
+
+// ================= VIEW: glass dome terminal =================
+function domeTerminal(inside){
+  skyDome(P.space,P.space,P.violet,0.7); stars(2200);
+  scene.add(new THREE.HemisphereLight(0x9FB4D0, 0x2A2F45, inside?0.9:0.55));
+  const sun=sunLight(new THREE.Vector3(260,180,-140),0xFFF6D8,3.2,70);
+  // Earth below/behind
+  const e=new THREE.Group(); e.position.set(-2600,-2400,-6200); if(inside) e.position.set(1800,1500,-5200); scene.add(e);
+  e.add(mesh(new THREE.IcosahedronGeometry(2200,4),mat(0x5FA8D3,{r:0.7}),0,0,0,false));
+  for(let i=0;i<60;i++){ const v=new THREE.Vector3(rnd()-0.5,rnd()-0.2,rnd()-0.1).normalize(); const c=mesh(new THREE.IcosahedronGeometry(120+rnd()*200,0),mat(rnd()<0.55?0xFFFFFF:P.grass,{r:0.9}),v.x*2180,v.y*2180,v.z*2180,false); c.lookAt(0,0,0); c.scale.z=0.15; e.add(c);}
+  e.add(mesh(new THREE.SphereGeometry(2300,48,32),new THREE.MeshBasicMaterial({color:P.sky,transparent:true,opacity:0.25,side:THREE.BackSide}),0,0,0,false));
+
+  const R=16;
+  // deck
+  const deck=mesh(new THREE.CylinderGeometry(R+3,R+1,2,24),mat(P.station),0,-1,0); scene.add(deck);
+  scene.add(mesh(new THREE.CylinderGeometry(R+3.05,R+3.05,0.5,24,1,true),mat(P.orange),0,-0.3,0,false));
+  const under=mesh(new THREE.ConeGeometry(R+1,9,24),mat(P.slate),0,-6.5,0); under.rotation.x=Math.PI; scene.add(under);
+  for(let i=0;i<12;i++){ const a=i/12*Math.PI*2; const w=mesh(new THREE.BoxGeometry(0.9,0.6,0.2),mat(P.blue,{e:P.blue,ei:1.2}),Math.cos(a)*(R+1.6),-3,Math.sin(a)*(R+1.6),false); w.lookAt(0,-3,0); scene.add(w);}
+  // floor: cream with teal ring and orange boomerangs
+  scene.add(mesh(new THREE.CylinderGeometry(R,R,0.1,48),mat(P.cream,{flat:false,r:0.5}),0,0.05,0,false));
+  const ring=mesh(new THREE.RingGeometry(6,8.5,48),mat(P.teal,{side:THREE.DoubleSide}),0,0.12,0,false); ring.rotation.x=-Math.PI/2; scene.add(ring);
+  for(let i=0;i<8;i++){ const a=i/8*Math.PI*2; const b=mesh(new THREE.BoxGeometry(1.6,0.05,0.5),mat(P.orange),Math.cos(a)*7.25,0.16,Math.sin(a)*7.25,false); b.rotation.y=-a+0.6; scene.add(b);}
+  // central atomic info pylon with flip board
+  const py=new THREE.Group(); scene.add(py);
+  py.add(mesh(new THREE.CylinderGeometry(0.6,0.9,9,12),mat(P.chrome,{flat:false,r:0.2,m:0.6}),0,4.5,0));
+  py.add(mesh(new THREE.CylinderGeometry(2.6,2.2,2.4,8),mat(P.walnut),0,1.2,0));
+  for(let i=0;i<4;i++){ const a=i/4*Math.PI*2; const b=mesh(new THREE.BoxGeometry(3.2,1.6,0.25),mat(P.ink),Math.cos(a)*1.0,6.2,Math.sin(a)*1.0); b.rotation.y=-a+Math.PI/2; b.translateZ(0.8); py.add(b);
+    for(let k=0;k<3;k++){ const l=mesh(new THREE.BoxGeometry(2.8,0.22,0.27),mat(P.star),0,0,0,false); l.position.copy(b.position); l.position.y=6.7-k*0.45; l.rotation.copy(b.rotation); l.translateZ(0.01); py.add(l);} }
+  const at=new THREE.Group(); at.position.set(0,10.5,0); py.add(at);
+  at.add(mesh(new THREE.SphereGeometry(0.7,12,8),mat(P.orange,{e:P.orange,ei:0.6}),0,0,0));
+  for(let i=0;i<3;i++){ const t=mesh(new THREE.TorusGeometry(2.0,0.09,6,32),mat(P.chrome,{r:0.2,m:0.6}),0,0,0); t.rotation.set(i*1.05,i*0.6,0.3*i); t.scale.set(1,0.45,1); at.add(t);}
+  // egg chairs and planters ring
+  for(let i=0;i<10;i++){ const a=i/10*Math.PI*2+0.2; const r=11.5; const ch=new THREE.Group(); ch.position.set(Math.cos(a)*r,0,Math.sin(a)*r); ch.lookAt(0,0,0); scene.add(ch);
+    const shell=mesh(new THREE.SphereGeometry(0.9,12,8,0,Math.PI*2,0,Math.PI*0.62),mat(i%2?P.orange:P.teal,{flat:false,r:0.5}),0,1.25,0); shell.rotation.x=-1.25; ch.add(shell);
+    ch.add(mesh(new THREE.CylinderGeometry(0.1,0.4,0.7,8),mat(P.chrome),0,0.35,0)); }
+  // concourse arches (Googie) at four gates
+  for(let i=0;i<3;i++){ const a=Math.PI/2+i*Math.PI*2/3+Math.PI/3; const g=new THREE.Group(); g.position.set(Math.cos(a)*(R-0.5),0,Math.sin(a)*(R-0.5)); g.lookAt(0,0,0); scene.add(g);
+    const arch=mesh(new THREE.TorusGeometry(2.4,0.25,8,16,Math.PI),mat(P.orange,{flat:false}),0,0,0); arch.scale.y=1.5; g.add(arch);
+    g.add(mesh(new THREE.BoxGeometry(4.2,3.4,0.3),mat(P.slate),0,1.7,-0.5)); }
+  // the dome: half icosphere glass + chrome ribs
+  const dg=new THREE.IcosahedronGeometry(R,2);
+  const glass=new THREE.MeshPhysicalMaterial({color:0xDDEAF2, transparent:true, opacity:0.1, roughness:0.05, metalness:0, side:THREE.DoubleSide, depthWrite:false, flatShading:true, clearcoat:1});
+  const dome=new THREE.Mesh(dg,glass); dome.scale.y=0.85; scene.add(dome);
+  const clip=new THREE.Plane(new THREE.Vector3(0,1,0),0); glass.clippingPlanes=[clip]; renderer.localClippingEnabled=true;
+  const edges=new THREE.EdgesGeometry(dg,1);
+  const ribM=new THREE.LineBasicMaterial({color:P.chrome, clippingPlanes:[clip]});
+  const rib=new THREE.LineSegments(edges,ribM); rib.scale.y=0.85; scene.add(rib);
+  // painted pane gag: one panel opaque
+  // (one face opaque with a painted planet)
+  const pane=mesh(new THREE.CircleGeometry(2.2,3),mat(P.haze,{side:THREE.DoubleSide}),0,0,0,false); pane.position.set(-9.2,8.8,-8.6); pane.lookAt(0,4,0); scene.add(pane);
+  // top cupola + spire + starburst
+  scene.add(mesh(new THREE.CylinderGeometry(1.6,2.2,1.2,12),mat(P.slate),0,R*0.85+0.2,0));
+  scene.add(mesh(new THREE.CylinderGeometry(0.15,0.4,9,8),mat(P.orange),0,R*0.85+5,0));
+  const sb=new THREE.Group(); sb.position.set(0,R*0.85+9.8,0); scene.add(sb);
+  for(let i=0;i<8;i++){ const sp=mesh(new THREE.ConeGeometry(0.25,i%2?2:3,4),mat(P.star,{e:P.star,ei:1.2}),0,0,0,false); sp.rotation.z=i*Math.PI/4; sp.translateY(i%2?1:1.5); sb.add(sp);}
+  // warm sputnik lamps inside
+  for(let i=0;i<6;i++){ const a=i/6*Math.PI*2; const l=new THREE.PointLight(0xFFD9A0,60,24,1.6); l.position.set(Math.cos(a)*8,7,Math.sin(a)*8); scene.add(l);
+    scene.add(mesh(new THREE.SphereGeometry(0.22,8,6),mat(P.star,{e:0xFFE2B0,ei:3}),l.position.x,l.position.y,l.position.z,false)); }
+  // gangway: glass barrel vault from dome to the berth collar (toward +X)
+  const gw=new THREE.Group(); gw.position.set(R+5,0,0); scene.add(gw);
+  gw.add(mesh(new THREE.BoxGeometry(12,1.6,8),mat(P.station),0,-0.8,0));
+  const vault=new THREE.Mesh(new THREE.CylinderGeometry(4,4,12,12,1,true,0,Math.PI), glass.clone()); vault.material.clippingPlanes=[]; vault.rotation.z=Math.PI/2; vault.rotation.y=Math.PI/2; vault.rotation.x=0; vault.position.y=0;
+  const vg=new THREE.CylinderGeometry(4,4,12,12,1,true,-Math.PI/2,Math.PI); const v2=new THREE.Mesh(vg,new THREE.MeshPhysicalMaterial({color:0xDDEAF2,transparent:true,opacity:0.1,side:THREE.DoubleSide,depthWrite:false,flatShading:true})); v2.rotation.z=Math.PI/2; gw.add(v2);
+  const ve=new THREE.LineSegments(new THREE.EdgesGeometry(vg,1),new THREE.LineBasicMaterial({color:P.chrome})); ve.rotation.z=Math.PI/2; gw.add(ve);
+  for(let x=-6;x<=6;x+=3){ const rr=mesh(new THREE.TorusGeometry(4,0.12,6,16,Math.PI),mat(P.chrome,{r:0.2,m:0.6}),x,0,0,false); rr.rotation.y=Math.PI/2; gw.add(rr);}
+  // collar ring with hazard band
+  const col=mesh(new THREE.TorusGeometry(3.2,0.5,8,20),mat(P.ink),6.3,2.6,0); col.rotation.y=Math.PI/2; gw.add(col);
+  const colB=mesh(new THREE.TorusGeometry(3.2,0.55,8,20,Math.PI*0.5),mat(P.yellow),6.35,2.6,0); colB.rotation.y=Math.PI/2; gw.add(colB);
+  // the ship backed in (tail to the collar), nose away (+X)
+  const ship=shuttle(); ship.position.set(R+5+6.3+11.6,2.2,0); scene.add(ship);
+  // the old Googie saucer station body under/behind
+  const sau=new THREE.Group(); sau.position.set(-14,-14,-30); scene.add(sau);
+  const sd=mesh(new THREE.CylinderGeometry(4,16,3,24),mat(P.station,{flat:false}),0,0,0); sau.add(sd);
+  sau.add(mesh(new THREE.CylinderGeometry(16,4,2,24),mat(P.slate,{flat:false}),0,-2.5,0));
+  sau.add(mesh(new THREE.CylinderGeometry(16.1,16.1,0.6,24,1,true),mat(P.chrome,{r:0.2,m:0.6}),0,-1.4,0));
+  const tube=mesh(new THREE.CylinderGeometry(2,2,24,10),mat(P.station),-6,6,12); tube.rotation.x=0.95; tube.rotation.z=-0.2; sau.add(tube);
+  // boomerang sign on a pylon by the gangway
+  const bs=new THREE.Group(); bs.position.set(R+2,0,-7); scene.add(bs);
+  const bp=mesh(new THREE.BoxGeometry(0.6,14,0.6),mat(P.chrome,{r:0.2,m:0.6}),0,7,0); bp.rotation.z=0.15; bs.add(bp);
+  const bsg=mesh(new THREE.BoxGeometry(9,2.2,0.5),mat(P.orange),-1,11.5,0); bsg.rotation.z=0.12; bs.add(bsg);
+  const bsg2=mesh(new THREE.BoxGeometry(7,1.4,0.52),mat(P.teal),-1.2,9.4,0); bsg2.rotation.z=-0.1; bs.add(bsg2);
+  // little passengers inside
+  const paxC=[0xBFC0C9,P.haze,P.slate,P.walnut,P.station];
+  for(let i=0;i<9;i++){ const a=rnd()*Math.PI*2, r=3+rnd()*10; scene.add(mesh(new THREE.CapsuleGeometry(0.3,0.9,4,8),mat(paxC[i%5]),Math.cos(a)*r,0.8,Math.sin(a)*r)); }
+  if(inside){ camera.position.set(-9.9,1.7,1.1); camera.lookAt(8,6.5,-4); camera.fov=72; }
+  else { camera.position.set(-30,26,62); camera.lookAt(10,0,0); camera.fov=50; }
+  camera.updateProjectionMatrix(); sun.target.position.set(0,0,0);
+}
+
+if(view==='field') field();
+else if(view.startsWith('ascent-')) ascent(view.slice(7));
+else if(view==='dome') domeTerminal(false);
+else if(view==='domein') domeTerminal(true);
+renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.0;
+renderer.render(scene,camera);
+window.__done=true;
+</script></body></html>

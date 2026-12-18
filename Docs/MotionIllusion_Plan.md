@@ -133,6 +133,9 @@ These are cosmetic springs per machine, not physics bodies (no replication, no c
 
 ### 4.7 Climb-out at launch (Could, V4)
 
+**Replaced 18 Dec 2026** by the Earth launch (`Docs/EarthLaunch_Plan.md`, stage E5: the real climb from the runway, the
+cloud white-out and the sky fade). V4 is dropped. If V1 is not built when E5 starts, E5 builds the Origin layer below.
+
 Today the exterior switches from the home dock to space at lift-off in one frame. A Could: during the 12 s Launch, a
 low-poly cloud deck and the curve of the Earth drop away below the ship, and the sky behind the portholes fades from
 sky blue to Deep Space `#14172E` (a sky sphere colour parameter on the same timer). Clouds are a Near-style

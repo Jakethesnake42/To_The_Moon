@@ -1,0 +1,361 @@
+# Earth Launch Plan: board on Earth, taxi to the runway, climb to space with no loading screen (stages E1-E6)
+
+**Status (18 Dec 2026): spec only, nothing built.** Owner: game-designer. Queued on the roadmap after the current ship
+work and the cabin refit (`Docs/ShipLayout_Plan.md` section 19, stages C1-C5); see `Docs/Roadmap.md`, milestone 4E.
+The space station end of the trip (the glass dome terminal) is its own plan: `Docs/DomeTerminal_Plan.md`.
+
+Decisions are marked **[Jake, 18 Dec 2026]**. Every other call was made by Claude while Jake was away and is marked
+**[Claude, 18 Dec 2026]**; change any. Numbers are placeholders: forces and tuning are physics-netcode's, money is
+economy-designer's, the look is art-director's.
+
+Read with: `Docs/MissionFlow_Plan.md` (phases 1-3), `Docs/ShipFlightDamage_Plan.md` ("The key decision", "F1 API"),
+`Docs/PreflightChecks_Plan.md` (the launch key, the consequences), `Docs/PassengerRuns_Plan.md` (the gate),
+`Docs/MotionIllusion_Plan.md` (the Origin layer, V1, and the climb-out, V4, which this plan replaces),
+`Docs/ArtStyle.md` (Launch base palette, "Earth launch and the dome terminal").
+
+Concept art (rendered low-poly sketches, not final art):
+- `Docs/Art/EarthLaunch_Field_Concept.png`: Gibby Field, the boarding station on a sunny day.
+- `Docs/Art/EarthLaunch_Ascent_Concept.png`: the four beats of the climb, runway to space.
+- Source: `Docs/Art/earth_launch_concepts.html` (three.js scene; render notes at the top of the brief).
+
+## What Jake asked for [Jake, 18 Dec 2026]
+
+1. **Every mission starts on an Earth-like planet.** Cargo and passengers board at a station on the ground.
+2. **The pilot drives the ship onto a runway and launches it into space.**
+3. **No loading screen.** A smooth visual transition from the ground into space, then the flight to the destination.
+4. **The boarding station can be simple and low poly,** but lit like a sunny day on Earth, with very basic trees in the
+   distance.
+5. (The other half of the ask, the glass dome terminal at the space station, is in `Docs/DomeTerminal_Plan.md`.)
+
+This answers `Docs/Vision.md` open question 2 (launch from the ground or start in orbit): **from the ground.**
+
+## Goal and player fantasy
+
+"We're an airline." The crew loads up at a sunny little 60s airfield, the pilot trundles the shuttle out along the
+taxiway like a bus driver who's late, lines up on the runway, floors it, and the whole crew watches the trees fall away,
+the sky go from blue to pink to black, and the stars come out, all without the game ever stopping. Then it's the same
+space trip as today.
+
+Why it's fun and not just a cutscene:
+- **The pilot has a real driving job.** Taxiing is easy to do badly: turns too fast, cut a corner onto the grass,
+  forget to stop at the red bar. The cabin feels every bit of it.
+- **The cabin is already in chaos.** Taxi turns and braking slide whatever wasn't strapped, the takeoff roll throws it
+  aft, the climb tilts the floor. The pre-flight checks now have three moments to bite instead of one.
+- **It's a show.** The climb out is the best view in the game, and every crew member gets it out of a window.
+
+## The key rule still holds: the ship never moves
+
+The 15 Dec 2026 rule stands (`Docs/Roadmap.md`, Decisions): **the shuttle interior never moves as a physics body.**
+On the ground we do exactly what flight already does: the pilot drives a server-owned nav state, and **the airfield
+moves around the still ship.** Taxi forward and the runway slides back under the nose; turn left and the field turns
+right. Felt motion goes through `ShipMotionBridge` as it does in flight. So no new physics replication, no moving
+platform, and co-op stays as stable as today. **[Claude, 18 Dec 2026]**
+
+What this means in practice:
+- The airfield (ground, taxiway, runway, terminal, trees, sun) is one exterior layer, `ShipExterior_Ground`, attached to
+  one root that `AShipExteriorRoot` places from the nav state's ground pose (2D position and heading, then altitude in
+  the climb). One transform per frame, not hundreds.
+- The sun turns with the field, so shadows sweep across the cabin when the ship turns on the taxiway (the "sun sweep"
+  from `Docs/MotionIllusion_Plan.md` 4.5 comes for free here).
+- Nobody walks on the field while it moves: the doors are shut and the boarding gate is closed before the ship rolls
+  (see "Off-block" below), so moving collision never meets a player.
+
+## The mission at a glance, new version
+
+| # | Phase (director) | What happens | Nav mode | Exterior |
+| --- | --- | --- | --- | --- |
+| 1 | Boarding | At Gate 3 on Gibby Field: load crates, board passengers, bags | Parked | HomeDock (the field, walkable) |
+| 2 | Pre-flight Checks | As today, at the gate. The launch key now starts the engines | Parked | HomeDock |
+| 3a | Launch: off-block and taxi | Gate closes, the pilot taxis along the blue line to the hold-short bar | **Taxi** (new) | **Ground** (new) |
+| 3b | Launch: hold short, line up | Wait for "Gibby Ground" clearance, roll onto the runway, line up | Taxi | Ground |
+| 3c | Launch: takeoff roll | Full throttle, rumble, rotate at speed | **TakeoffRoll** (new) | Ground |
+| 3d | Launch: climb | Nose up, the field drops away, cloud puffs stream past | **Climb** (new) | Ground |
+| 3e | Launch: cloud punch and ascent | A white-out hides the swap; booster kick; the sky fades to Deep Space | Ascent | Space |
+| 4+ | Ticket check, Cruise, Events, Arrival... | Unchanged | Flight, Docking, Docked | Space, Depot |
+
+The director keeps one Launch phase (no new phase in the enum, so the run-type tables, debug jumps and HUD keep working).
+The sub-steps are nav modes and a replicated `ELaunchStep` on `ULaunchSequenceComponent`. The nav state takes over the
+Launch auto-advance the same way it takes over Cruise (`SuspendAutoAdvance`): Launch ends when Ascent ends.
+**[Claude, 18 Dec 2026]**
+
+Time budget (AUTO from off-block, placeholders): taxi 45 s, hold short 3-8 s, line-up 8 s, roll 16 s, climb 12 s,
+punch and ascent 14 s. About 1:45 in all, against 12 s today. A pilot who drives well saves about 15 s of taxi. The
+mission gets about 1:30 longer; Boarding and Pre-flight keep their timers. economy-designer to check pacing against the
+cargo run's 45 s Cruise (a launch longer than the flight is fine: the launch is the show, Cruise is the job).
+
+## Gibby Field: the boarding station
+
+Name: **Gibby Field**, Gopher Spacelines' home spaceport, "on Earth (or somewhere very like it)". The invented worlds
+stay invented; Earth is Earth-ish on purpose so we never owe anyone a correct coastline. **[Claude, 18 Dec 2026]**
+
+Layout (top view; real scale; the ship's pivot stays where it is in the test levels):
+
+```
+        trees / hills ring (300 m - 1.5 km out)                      trees
+   ----------------------------------------------------------------------------
+   ============================== RUNWAY 27 (1,600 m x 45 m) ========== >>> takeoff
+                                         |  RED STOP BAR (hold short)
+                                         |
+                                         |  TAXIWAY A (blue diamond line)
+          terminal (boomerang roof)      |
+        +--------------------------+      |
+        |  GATE 3 deck  <== SHIP ===+======+  (the line leaves the gate, turns twice)
+        +--------------------------+
+           cargo dock   bag drop   fuel truck            control tower (Googie saucer top)
+```
+
+What is there (Must unless marked):
+- **Gate 3, the boarding deck:** a raised deck at the hold floor's height (so crates roll straight in), under a teal
+  canopy with an orange fascia. It holds everything the home dock holds today: the departure board, the passenger
+  queue, the BAG DROP mat, the client's crates on their pallets, the Ready to Launch button just inside the hold door.
+  Stairs down to the apron (Should: a crate tipped off the deck is "lost on the apron").
+- **The fuel truck** stands where the dock pump stands today, its hose to the fuel port. "Hose still plugged" is still a
+  check; the rip now happens at off-block (see below).
+- **The terminal:** a low Googie building with a boomerang roof, a glass front and a tilted pylon with a starburst and
+  the GOPHER SPACELINES sign. Set dressing; not enterable in E1-E6 (a Could: walk in to the check-in desk).
+- **The apron, taxiway A and runway 27:** flat tarmac (`Tarmac`, a new palette cell), Starlight runway markings, a
+  Signal Blue dashed guide line with a diamond every fifth dash (the waypoint colour), Hull Cream edge posts with Ink
+  bands, a red stop bar at the hold short.
+- **The control tower** with a saucer cab: the voice of "Gibby Ground".
+- **The ring of trees:** two shapes only, a fir cone and a lollipop blob on a walnut trunk, scattered 300 m to 1.5 km
+  out, clumped near the buildings, never on the runway line. Beyond them, low faceted hills fading into the fog.
+- **Sky and light: a sunny day.** One sun about 55 degrees up, warm Starlight white, soft shadows; Earth Sky overhead
+  fading to a pale horizon; light height fog. A few low-poly cumulus puffs high up (they become the cloud deck in the
+  climb). The lighting rig is the "Launch base (Earth)" preset in `Docs/ArtStyle.md`.
+- **Set dressing (Should, pick three):** a windsock (orange), a water tower with a G, a FOLLOW ME car parked by the
+  taxiway, a baggage tug, a row of runway approach lights, a cow-free pasture fence.
+
+Scale and draw distance: real metres. The field is about 3 x 3 km; trees are instanced (two meshes, a few hundred
+instances); the hills are a handful of big faceted meshes. Everything in this layer is Movable (it moves), so it is lit
+dynamically. Budget: under 1 ms GPU at 4 players on Jake's PC; the field only draws until the cloud punch.
+
+## Off-block: the moment the gate closes
+
+The launch key (Pre-flight) now reads **"Start engines"**. Holding it as today ends Pre-flight Checks (the checklist
+snapshot is unchanged) and starts Launch with **off-block**: **[Claude, 18 Dec 2026]**
+- The rear door closes by itself if it is open and the gate's boarding bridge pulls back. (A door left unlatched is
+  still unlatched: the checks keep their teeth.)
+- **Everything that today happens at lift-off for the people and bags left behind now happens at off-block:** passengers
+  outside are left at the gate, bags outside are lost luggage, forfeited crates are removed. It is the same code moved
+  earlier (`Boarding closes` and `Lift-off` in `Docs/Mechanics.md`).
+- **Crew outside at off-block** are driven aboard by the ground crew in the baggage tug: teleported to the crew quarters
+  with the existing ground-crew sweep, fee "Baggage tug ride" (economy-designer; the old "Taxi fee: small and silly" in
+  `Docs/PreflightChecks_Plan.md` finally gets its taxi). Could, later: a crew member outside can chase the ship and jump
+  in through the rear door while it still taxis slowly, if the door was left open.
+- **Hose still plugged** rips off at off-block (the fuel truck lurches, the hose whips, fee as today).
+- The exterior switches HomeDock to **Ground**: the field stays visible but loses collision for walkers, the pawn wall
+  comes on at the door, and "lost overboard" now means "lost on the runway".
+
+## Taxi (the pilot drives)
+
+The pilot sits at the existing flight deck; no new controls. **[Claude, 18 Dec 2026]**
+- **Throttle** = engine power; the ship creeps at idle (2 m/s) and taxis up to **15 m/s** (fast for a taxi; it's a
+  cheap airline). The throttle at zero with the yoke pulled back is the brake (a "BRAKE" lamp lights).
+- **Yoke left and right** steers the nose wheel (turn radius about 25 m at walking pace, wider when fast). Pitch and roll
+  do nothing on the ground.
+- **The blue line** runs from the gate to the hold-short bar with two 90-degree turns, about 400 m. The course ball
+  becomes a taxi guide in Taxi mode: its "line" shows how far off the centreline the nose wheel is.
+- **Taxiway edges:** off the tarmac the gear hits grass. Speed is capped to 5 m/s, the cabin rumbles and bumps
+  (small jolts on every loose body), and the bill gets "Mowed the infield" once (fee, economy-designer). AUTO, if pressed,
+  steers back onto the line.
+- **Edge posts and signs** knock over when the ship's footprint crosses them (cosmetic swap, a clunk, fee per post,
+  capped). The check is 2D in nav space, like the asteroid hits: no physics.
+- **Felt motion:** acceleration and braking push loose bodies fore and aft; turns push them outward (speed squared over
+  radius); tarmac seams give a tiny regular tick (every 12 m) that makes speed readable in the cabin. A turn taken at
+  full speed is a hard manoeuvre: one `KickAllLoose` outward, like a full-yoke turn in flight.
+- **Who stands:** the seat belt sign is lit from Boarding to the end of Launch, as today. Passengers standing in the
+  aisle stumble on hard braking and fall in fast turns (the existing reactions to motion impulses).
+- **AUTO taxi:** on by default when nobody sits in the pilot seat, as AUTO is in flight. It follows the line at 8 m/s,
+  stops at the bar, waits for clearance, and lines up. It never mows the infield but it is slow, so a crew that leaves
+  it to AUTO spends about 15 s more. The pilot takes over by moving the yoke past 0.35, as in flight.
+
+### Hold short and the clearance (the co-op beat)
+
+- The red stop bar (Hazard Red lamps, flashing triangle sign beside it) marks the hold short. The ship should stop
+  before it.
+- **"Gibby Ground"** (the tower) clears the ship 3-8 s after it stops at the bar: a PA line on the cockpit speaker and a
+  flip of the bar from red to Go Green. **[Claude, 18 Dec 2026]**
+- **Who hears it:** the copilot's side of the console has the radio handset and a lamp; the clearance plays on the
+  cockpit speaker for everyone in the cockpit, and on a solo run the pilot's placard shows CLEARED. So a copilot (or a
+  crew member in a cockpit jump seat) is the natural "Cleared! Go go go" caller.
+- **Crossing the bar before clearance** is a runway incursion: Gibby Ground scolds the crew, a fee, and (Should) a crop
+  duster roars low over the runway ahead so everyone gets the point. It never stops the run.
+- Should: the copilot's taxi chart. Each contract's clearance names a route ("taxi via Alpha, Charlie"); taxiway letters
+  are on signs at the junctions. A wrong turn means a longer loop back. Must is one fixed route.
+
+## Takeoff roll and rotate
+
+- **Line up:** past the bar the line curves onto the runway centreline. Lined up within 3 m and 5 degrees, the
+  THROTTLE UP lamp lights.
+- **Roll:** full throttle. The engines spool for 2 s (the existing Engineer gauge callout from `MissionFlow_Plan.md`
+  phase 3 lives here now), then the ship accelerates at about 5 m/s squared. **The felt push aft is the old Launch
+  push**: loose crates slide aft, the cart is kicked at roll + 2 s, every screen shakes, runway seams tick faster and
+  faster.
+- **Rotate:** at 80 m/s the ROTATE lamp lights and the pilot pulls back on the yoke. The nose lifts, the ticking stops,
+  and the cabin floor tilts nose-up (cabin gravity tilt, up to 15 degrees: crates and bags slide aft along the floor).
+- **Late rotate:** if the pilot hasn't pulled back by the last 300 m, AUTO rotates hard: a big jolt, everything loose
+  bounces, "Rough rotation" mood hit like a gyro-off launch. No fee: the lesson is the jolt.
+- **Door open on the roll** (the old "door open at lift-off" consequence): the rear door was left open or pops open on
+  the roll; loose things slide aft and out onto the runway. Lost crates and bags are billed as lost overboard.
+- **Abort (Could):** throttle to zero before rotate brakes hard (big forward lurch), taxi back to the bar. Not in E1-E6.
+
+## Climb
+
+- **Nav mode Climb:** the pilot holds the nose in a green climb band on the attitude ball (pitch about 20-30 degrees).
+  Too steep: a stall buzzer, a shudder, the nose drops by itself. Too shallow: the climb is slower and the punch is
+  later. AUTO flies the band exactly. Roll and yaw are damped hard; the pilot can't steer off the heading (the field is
+  scenery, not a level to fly around). **[Claude, 18 Dec 2026]**
+- **Altitude** is a nav value (0 to 1,500 m in about 12 s on AUTO). The Ground root moves the field down and back by it,
+  at real scale: the gate, the terminal and the trees drop away under the wings and shrink toward the horizon. Fog
+  thickens with altitude so the field softens rather than pops.
+- **The cloud deck:** low-poly cumulus puffs between 1,200 and 1,600 m, a dressing layer driven by altitude (not by the
+  nav position, so it's the same for every crew). They stream past the portholes in the last few seconds of the climb.
+- **Felt motion:** a steady aft push (climb acceleration) and the nose-up floor tilt. Banking is damped, so no side
+  slides.
+
+## The transition: ground to space with no loading screen
+
+The whole trip, from Gate 3 to the station, is **one persistent level**. Nothing travels; no map loads. Two tricks keep
+it seamless. **[Jake, 18 Dec 2026: no loading screen; how is Claude's call, 18 Dec 2026]**
+
+1. **Everything needed is already loaded before the ship moves.** The field (`ShipExterior_Ground`) and the space layers
+   (stars, planets, the Origin Earth, the destination) are all in memory from Boarding. When destinations become
+   separate sub-levels, the mission's destination sub-level is streamed in (hidden) during Boarding, never during the
+   flight. The field's sub-level is streamed out after the punch, in Cruise, when a hitch can't be seen (and garbage
+   collection is deferred until the ship is in Cruise).
+2. **A cloud white-out hides the one moment where the scale changes.** The field is real scale; space is drawn small
+   (the 50 m starfield sphere, the compressed planets). They never share a frame: the switch happens while every window
+   is white.
+
+The beats (times from rotate, AUTO; the concept sheet shows them as panels 1-4):
+
+| Time | What every window shows | What the code does |
+| --- | --- | --- |
+| R+0 | The runway falls away; trees and the terminal drop under the wings | Nav mode Climb; Ground root moves down by altitude |
+| R+0 to R+10 | Fog thickens, the sky overhead deepens a little, the field shrinks | Sky gradient driven by altitude; height fog density up |
+| R+10 to R+12 | Cloud puffs stream past, thicker and thicker | Cloud layer by altitude |
+| **R+12 to R+13.5** | **White-out:** cloud fills every window and the windshield | A post-process white blend on every machine (0 to 0.85 to 0 over 1.5 s) and a cloud card around the ship |
+| **R+12.75 (peak white)** | (nothing visible changes) | **The swap:** exterior Ground to Space; field hidden and collision off; Space layers shown; the sky sphere starts at Earth Sky; the Origin Earth is shown big below the ship with a cloud sea on it; stars at alpha 0; nav mode Ascent |
+| R+13.5 | Bright blue sky above a sea of cloud on a curving Earth | Origin layer at its launch size (`OriginStartDistanceCm`) |
+| R+14 | **Booster kick:** a bang, a big shove aft, every screen shakes | The old 12 s Launch shake starts here (same tuning, `ShipMotionBridge`) |
+| R+14 to R+24 | Sky fades from the zenith down: Earth Sky to Sunset Haze at the horizon band to Deep Space. The curve of Earth grows, with an Earth Sky rim glow | Sky sphere colour parameters on the ascent timer; Origin layer pulls away |
+| R+20 | Stars fade in | Starfield alpha on the same timer |
+| R+24 to R+26 | Shake settles; a Gibby PA line ("Welcome to space. Please keep your seat belts fastened until the captain has stopped screaming.") | Launch ends; Cruise (or Ticket Check) starts; V1's Origin shrink takes over |
+
+Why a white-out and not a fade to black: black is a loading screen in every player's head; white is weather. It is also
+fast (1.5 s), it happens at the most exciting moment, and the ship's own interior never goes white (only the glass and
+the open-door view), so players can watch the crates fly about through it.
+
+The sun: on the ground it is the field's sun (turns with the field). At the swap the space sun takes its direction from
+the field's sun at that moment, so the shadows in the cabin don't jump. **[Claude, 18 Dec 2026]**
+
+The Origin Earth: this is the `ShipExterior_Origin` layer from `Docs/MotionIllusion_Plan.md` 4.4 (stage V1). If V1 is not
+built by E5, **E5 builds the Origin layer** and V1 only adds the dust. MotionIllusion's V4 (climb-out at launch) is
+replaced by this plan.
+
+Late joiners and respawns during Launch: they spawn in the crew quarters (as after lift-off today) and see whatever the
+replicated nav state says (the field at its altitude, or space). A late joiner arriving during the white-out sees the
+white-out from its current alpha; nobody needs to load anything.
+
+## The pre-flight consequences, re-timed
+
+| Item | Today (lift-off) | Now |
+| --- | --- | --- |
+| Hose still plugged | Ripped at lift-off | Ripped at **off-block** (the fuel truck lurches) |
+| Door open | Open to space at lift-off | Things slide out on the **takeoff roll** (lost on the runway); after the punch, open to space as today |
+| Door shut but unlatched | Pops 8 s into Cruise | Unchanged |
+| Cart not clamped | Kicked aft at T+2 s | Kicked aft at **roll + 2 s**, and it rolls about on taxi turns |
+| Loose crates ("Load shifted") | Measured at the end of Launch | Unchanged (more time to shift) |
+| Gyro off (rough ride) | Launch at double intensity | The **roll and the booster kick** at double intensity |
+| Seat belts | Thrown on launch jolts | Also on hard taxi braking, fast turns and a late rotate |
+
+The results line (`Checks skipped: N | consequences: N | fixed in flight: N`) still appears after Launch ends.
+
+## Co-op roles in the launch
+
+| Players | Who does what |
+| --- | --- |
+| 1 | The pilot drives (or presses AUTO and runs back to catch the cart). The placard shows the clearance. |
+| 2 | Pilot drives; the other sits in the copilot seat calling the clearance, or rides in the cabin catching what slides. |
+| 3-4 | Pilot, copilot on the radio, one or two in the cabin and hold: the turns and the roll are when straps get tested. |
+
+## Server and client
+
+- **Server:** the nav state in its new modes (Taxi, TakeoffRoll, Climb; ground pose, altitude), the launch step, the
+  clearance timer, the fees, the edge-post knock list, the off-block bookkeeping, felt motion to loose bodies.
+- **Replicated:** the nav state (already at 30 Hz on the game state: add the 2D ground pose, heading and altitude, about
+  12 bytes), `ELaunchStep`, the stop bar state, knocked posts (a bitmask), the white-out start time (server time, so
+  every machine fades on the same clock).
+- **Every machine (cosmetic, from replicated values):** placing the Ground root, the cloud layer, the sky gradient, the
+  white-out, the star fade, the gear wheels spinning, the sun direction. Late joiners rebuild it all from the
+  replicated values.
+- **The pilot's machine:** may predict the Ground root locally from its own input later (as flight may), never the
+  interior physics.
+
+## Debug (not in Shipping)
+
+`LaunchStep [offblock|taxi|hold|lineup|roll|climb|punch|ascent]` (jump), `TaxiStatus` (line offset, speed, fees),
+`TaxiClear` (instant clearance), `TaxiAuto`, `NavAltitude <m>`, `Whiteout` (play the white-out alone), `SkyAscent <0-1>`
+(scrub the sky fade), `ttm.Ground.Debug 1` (draw the taxi line, the footprint and the posts). `LaunchNow` keeps working:
+it skips straight to the punch.
+
+## Test plan (editor-operator, 2-player PIE, listen server + 1 client, `Net PktLag=100`)
+
+1. Board at Gate 3 as today (crates and passengers); the client loads half.
+2. Start engines with one crew member still on the apron: they are driven aboard, the fee is on the bill.
+3. The client pilots the taxi: both screens show the field turning the same way within a ping; the sun's shadows sweep
+   through the cabin on the turns.
+4. Cut a corner onto the grass: rumble, speed cap, one fee. Knock a post: it falls on both screens.
+5. Cross the bar before clearance once: incursion line and fee.
+6. Leave the cart unclamped: it rolls on the turns and is kicked on the roll.
+7. Rotate late on one run (AUTO rotates hard), on time on another.
+8. Through the climb and the punch: no frame where the field and space are both visible; no hitch over 50 ms (stat unit);
+   the white-out starts within 100 ms on both machines.
+9. A third player joins mid-climb and again mid-ascent: they see the right sky.
+10. Screenshots for art-director: the gate from the apron, the cockpit view on the taxiway, the climb at R+6, the white-out
+    peak, R+20.
+
+## Build stages
+
+Each stage is small enough to test alone. Owners in brackets; editor-operator wires up and tests every stage;
+reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
+
+- **E1. The ground layer and the gray-box field.** `ShipExterior_Ground` layer and root on `AShipExteriorRoot`; the
+  exterior state Ground; nav mode Taxi with the 2D ground pose (throttle, steering, brake), AUTO taxi along a spline;
+  a gray-box field (tarmac boxes, the line, the bar, a few tree cubes) in both test levels. Off-block moves the lift-off
+  bookkeeping. [physics-netcode: nav and layer; gameplay-coder: off-block, the launch key's new label; editor-operator]
+- **E2. Gibby Field art.** The gate deck and canopy, the terminal, the tower, the fuel truck, trees (two meshes, instanced),
+  hills, runway markings, the sunny rig preset. The departure board, bag drop and crates move onto the gate deck.
+  [art-director brief exists: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`; pipeline-artist; editor-operator]
+- **E3. Taxi gameplay.** The line offset on the course ball, grass and fees, edge posts, the hold-short bar and Gibby
+  Ground's clearance, the incursion, felt motion on the ground (pushes, seam ticks, turn kicks), passengers reacting.
+  [physics-netcode: felt motion; gameplay-coder: clearance, fees, lamps, PA lines; economy-designer: fees]
+- **E4. Takeoff roll, rotate and climb.** Nav modes TakeoffRoll and Climb, the roll push (the old Launch push moved
+  here), rotate, late rotate, the floor tilt, the climb band, altitude driving the Ground root, consequences re-timed.
+  [physics-netcode; gameplay-coder for the consequence timing]
+- **E5. The sky transition.** Cloud layer, the white-out, the swap at peak white, the sky gradient and star fade, the
+  booster kick, the Origin Earth hand-off (builds the Origin layer if V1 hasn't), streaming rules (destination loaded in
+  Boarding, field unloaded in Cruise). [physics-netcode: timeline and layers; pipeline-artist: clouds, sky material,
+  Origin Earth with cloud sea; editor-operator: the hitch test]
+- **E6. Review and polish.** 2-player and 4-player test, art review against the brief, the Mechanics entry, the
+  Gotchas. [reviewer-qa, art-director]
+
+Order: E1 then E2 and E3 in parallel (different files), then E4, then E5, then E6. E5 can start its art (clouds, sky
+material) during E3.
+
+## For economy-designer: numbers to set and check
+
+New fees (all PLACEHOLDER, small and silly; none should beat a pre-flight consequence, so checks stay worth doing):
+"Baggage tug ride" (crew outside at off-block) 100, "Mowed the infield" 50 once, "Runway furniture" 40 per post capped at
+3, "Runway incursion" 200 once. No new pay. Check the longer Launch against Boarding and Pre-flight timers and the
+dock-slot pacing, and whether "By the book" should also need a clean taxi (my call: no, keep it about the checklist).
+
+## Open questions for Jake (defaults chosen; change any)
+
+1. **The field's name.** Default: Gibby Field, "on Earth (or somewhere very like it)".
+2. **Taxi length.** Default: one short route (about 400 m, two turns) so the launch stays under 2 minutes. Longer routes
+   and the copilot's taxi chart are a Should.
+3. **Does the pilot fly the climb?** Default: yes, inside a forgiving climb band; AUTO flies it otherwise. The punch and
+   the ascent are always on AUTO.
+4. **Do we ever land back on Earth?** Default: no (no played return flight stays, per 15 Dec 2026). The Teacup and other
+   planet destinations may reuse the taxi and runway code later for landings.
