@@ -2551,6 +2551,24 @@ void AToTheMoonPlayerController::EvaColour(const FString& Colour)
 #endif
 }
 
+void AToTheMoonPlayerController::HullCamExposure(const FString& Ev)
+{
+#if !UE_BUILD_SHIPPING
+	AHullCamMonitor* Monitor = AHullCamMonitor::FindInWorld(this);
+	if (!Monitor)
+	{
+		PrintMissionDebug(TEXT("HullCamExposure: no hull camera monitor in this level."));
+		return;
+	}
+	const FString Value = Ev.TrimStartAndEnd();
+	if (!Value.IsEmpty() && Value.IsNumeric())
+	{
+		Monitor->SetFeedExposureBias(FCString::Atof(*Value));
+	}
+	PrintMissionDebug(FString::Printf(TEXT("HullCamExposure: %.2f EV (%s)"), Monitor->GetFeedExposureBias(), *Monitor->DescribeState()));
+#endif
+}
+
 void AToTheMoonPlayerController::EvaUnclip()
 {
 #if !UE_BUILD_SHIPPING

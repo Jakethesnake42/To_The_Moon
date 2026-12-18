@@ -10,6 +10,7 @@
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaTypes.h"
 #include "Components/SceneCaptureComponent2D.h"
+#include "Components/ShapeComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -37,6 +38,10 @@ namespace TTMHullCamMonitorLocal
 	/** The feed's size when RT_HullCam is not there (the brief's). */
 	constexpr int32 HullCamFeedWidth = 160;
 	constexpr int32 HullCamFeedHeight = 120;
+
+	/** A sight trace blocked this close to the walker's chest or head counts as clear: their own kit (a held plate or
+	 *  tool, the rail under their hand) is not hull between them and the camera (cm). */
+	constexpr float HullCamSightToleranceCm = 35.0f;
 
 	/** How often the crew-outside count and the lookups are refreshed (s). */
 	constexpr double HullCamStatusSeconds = 0.1;
@@ -72,12 +77,28 @@ AHullCamMonitor::AHullCamMonitor()
 	Capture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
 	Capture->FOVAngle = 70.0f;
 	Capture->MaxViewDistanceOverride = 1000000.0f;
-	// The brief's cost rule: no dynamic shadows, fog, post process, motion blur or bloom
+	// The brief's cost rule: no dynamic shadows, fog, motion blur or bloom. Post processing stays on for one thing only, a
+	// fixed exposure and the tone curve (without it the sunlit hull clipped to flat white); the rest of it is off
 	Capture->ShowFlags.SetDynamicShadows(false);
 	Capture->ShowFlags.SetFog(false);
-	Capture->ShowFlags.SetPostProcessing(false);
 	Capture->ShowFlags.SetMotionBlur(false);
 	Capture->ShowFlags.SetBloom(false);
+	Capture->ShowFlags.SetLensFlares(false);
+	Capture->ShowFlags.SetVignette(false);
+	Capture->ShowFlags.SetGrain(false);
+	Capture->ShowFlags.SetDepthOfField(false);
+	Capture->ShowFlags.SetEyeAdaptation(true);
+	Capture->PostProcessBlendWeight = 1.0f;
+	FPostProcessSettings& Post = Capture->PostProcessSettings;
+	Post.bOverride_AutoExposureMethod = true;
+	Post.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+	Post.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+	Post.AutoExposureApplyPhysicalCameraExposure = false;
+	Post.bOverride_AutoExposureBias = true;
+	Post.AutoExposureBias = FeedExposureBias;
+	// Keep the highlights' shading (the cream hull in full sun) rather than lifting the shadows
+	Post.bOverride_LocalExposureHighlightContrastScale = true;
+	Post.LocalExposureHighlightContrastScale = FeedHighlightContrast;
 
 	MonitorMeshAsset = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_FlightDeck_HullCamMonitor")));
 }
@@ -86,6 +107,23 @@ void AHullCamMonitor::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
 	ApplyArt();
+	ApplyFeedExposure();
+}
+
+void AHullCamMonitor::ApplyFeedExposure()
+{
+	if (Capture)
+	{
+		Capture->PostProcessSettings.AutoExposureBias = FeedExposureBias;
+		Capture->PostProcessSettings.LocalExposureHighlightContrastScale = FeedHighlightContrast;
+	}
+}
+
+void AHullCamMonitor::SetFeedExposureBias(float Bias)
+{
+	FeedExposureBias = Bias;
+	ApplyFeedExposure();
+	bForceCapture = true;
 }
 
 void AHullCamMonitor::ApplyArt()
@@ -104,6 +142,7 @@ void AHullCamMonitor::BeginPlay()
 		PowerOnSound = TTMEva::LoadEvaSfx(TEXT("SFX_HullCamOn"));
 	}
 	ApplyArt();
+	ApplyFeedExposure();
 	if (bSnapToConsole)
 	{
 		TrySnapToConsole();
@@ -217,6 +256,54 @@ bool AHullCamMonitor::IsLocalPlayerNear() const
 	return Pawn && FVector::DistSquared(Pawn->GetActorLocation(), GetActorLocation()) <= FMath::Square(CockpitRangeCm);
 }
 
+bool AHullCamMonitor::HasClearLine(const FTransform& Lens, const ACharacter* Character, const FCollisionQueryParams& BaseParams) const
+{
+	UWorld* World = GetWorld();
+	if (!World || !Character)
+	{
+		return false;
+	}
+	const FVector Start = Lens.GetLocation();
+	const float HalfHeight = Character->GetSimpleCollisionHalfHeight();
+	const FVector Points[2] = {
+		Character->GetActorLocation() + FVector(0.0f, 0.0f, HalfHeight * 0.3f),		// chest
+		Character->GetActorLocation() + Character->GetActorUpVector() * HalfHeight * 0.8f	// head
+	};
+	for (const FVector& End : Points)
+	{
+		FCollisionQueryParams Params = BaseParams;
+		bool bBlocked = false;
+		// Use boxes, trigger shapes and the like block Visibility too: step past them (a few at most), stop at real geometry
+		for (int32 Step = 0; Step < 4; ++Step)
+		{
+			FHitResult Hit;
+			if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+			{
+				bBlocked = false;
+				break;
+			}
+			bBlocked = Hit.Distance < FVector::Dist(Start, End) - TTMHullCamMonitorLocal::HullCamSightToleranceCm;
+			if (!bBlocked)
+			{
+				break;
+			}
+			const UPrimitiveComponent* HitComponent = Hit.GetComponent();
+			const bool bShapeOnly = HitComponent && HitComponent->IsA<UShapeComponent>()
+				&& HitComponent->GetCollisionEnabled() == ECollisionEnabled::QueryOnly;
+			if (!bShapeOnly)
+			{
+				break;
+			}
+			Params.AddIgnoredComponent(HitComponent);
+		}
+		if (!bBlocked)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 EHullCamChannel AHullCamMonitor::PickAutoCamera() const
 {
 	UWorld* World = GetWorld();
@@ -224,57 +311,87 @@ EHullCamChannel AHullCamMonitor::PickAutoCamera() const
 	{
 		return EHullCamChannel::Door;
 	}
-	// The crew outside: adrift first, then by line out (most first)
+	// The crew outside: adrift first, then by line out (most first). Every pawn (and so its tether cable) is ignored by
+	// the sight traces
 	struct FHullCamTarget
 	{
-		FVector Where;
+		const ACharacter* Character = nullptr;
 		bool bAdrift = false;
 		float LineOutCm = 0.0f;
 	};
 	TArray<FHullCamTarget> Targets;
+	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(HullCamSight), false);
 	for (TActorIterator<ACharacter> It(World); It; ++It)
 	{
-		if (!IsValid(*It) || !UEvaSuitComponent::Get(*It) || !TTMEvaPhysicsBridge::IsOutside(*It))
+		if (!IsValid(*It))
+		{
+			continue;
+		}
+		TraceParams.AddIgnoredActor(*It);
+		if (!UEvaSuitComponent::Get(*It) || !TTMEvaPhysicsBridge::IsOutside(*It))
 		{
 			continue;
 		}
 		FHullCamTarget& Target = Targets.AddDefaulted_GetRef();
-		Target.Where = It->GetActorLocation();
+		Target.Character = *It;
 		Target.bAdrift = !TTMEvaPhysicsBridge::IsClipped(*It);
 		float Max = 0.0f;
 		TTMEvaPhysicsBridge::GetTether(*It, Target.LineOutCm, Max);
+	}
+	if (Targets.Num() == 0)
+	{
+		return EHullCamChannel::Door;
+	}
+	for (int32 Index = 1; Index < TTMHullCam::ChannelCount; ++Index)
+	{
+		if (const AHullCamMount* Mount = Mounts[Index].Get())
+		{
+			TraceParams.AddIgnoredActor(Mount);
+		}
 	}
 	Targets.Sort([](const FHullCamTarget& A, const FHullCamTarget& B)
 	{
 		return A.bAdrift != B.bAdrift ? A.bAdrift : A.LineOutCm > B.LineOutCm;
 	});
-	for (const FHullCamTarget& Target : Targets)
+
+	// First pass: only cameras with a clear line to the target. Second (nobody in clear sight anywhere): the view cone alone
+	for (int32 Pass = 0; Pass < 2; ++Pass)
 	{
-		// Of the cameras that see them: the one showing now if it does (no needless switch), else the nearest
-		EHullCamChannel Best = EHullCamChannel::Auto;
-		double BestDistSq = TNumericLimits<double>::Max();
-		for (int32 Index = 1; Index < TTMHullCam::ChannelCount; ++Index)
+		const bool bNeedClearLine = Pass == 0;
+		for (const FHullCamTarget& Target : Targets)
 		{
-			const AHullCamMount* Mount = Mounts[Index].Get();
-			if (!Mount || !Mount->Sees(Target.Where, SeeRangeCm))
+			const FVector Where = Target.Character->GetActorLocation();
+			// Of the cameras that see them: the one showing now if it does (no needless switch), else the nearest
+			EHullCamChannel Best = EHullCamChannel::Auto;
+			double BestDistSq = TNumericLimits<double>::Max();
+			for (int32 Index = 1; Index < TTMHullCam::ChannelCount; ++Index)
 			{
-				continue;
+				const AHullCamMount* Mount = Mounts[Index].Get();
+				if (!Mount || !Mount->Sees(Where, SeeRangeCm))
+				{
+					continue;
+				}
+				const FTransform Lens = Mount->GetLensTransform();
+				if (bNeedClearLine && !HasClearLine(Lens, Target.Character, TraceParams))
+				{
+					continue;
+				}
+				const EHullCamChannel Camera = static_cast<EHullCamChannel>(Index);
+				if (Camera == AutoCamera)
+				{
+					return Camera;
+				}
+				const double DistSq = FVector::DistSquared(Lens.GetLocation(), Where);
+				if (DistSq < BestDistSq)
+				{
+					BestDistSq = DistSq;
+					Best = Camera;
+				}
 			}
-			const EHullCamChannel Camera = static_cast<EHullCamChannel>(Index);
-			if (Camera == AutoCamera)
+			if (Best != EHullCamChannel::Auto)
 			{
-				return Camera;
+				return Best;
 			}
-			const double DistSq = FVector::DistSquared(Mount->GetLensTransform().GetLocation(), Target.Where);
-			if (DistSq < BestDistSq)
-			{
-				BestDistSq = DistSq;
-				Best = Camera;
-			}
-		}
-		if (Best != EHullCamChannel::Auto)
-		{
-			return Best;
 		}
 	}
 	return EHullCamChannel::Door;
@@ -402,8 +519,8 @@ FString AHullCamMonitor::DescribeState() const
 	{
 		Cameras += Mounts[Index].IsValid() ? 1 : 0;
 	}
-	return FString::Printf(TEXT("Hull cam %s > %s | %s%s | %d/4 cameras%s%s"), TTMHullCam::ChannelLabel(KnobChannel), TTMHullCam::ChannelLabel(ShownCamera),
-		bPowered ? TEXT("on") : TEXT("off"), bCapturing ? TEXT(", capturing") : TEXT(""), Cameras,
+	return FString::Printf(TEXT("Hull cam %s > %s | %s%s | %d/4 cameras | exposure %.1f EV%s%s"), TTMHullCam::ChannelLabel(KnobChannel), TTMHullCam::ChannelLabel(ShownCamera),
+		bPowered ? TEXT("on") : TEXT("off"), bCapturing ? TEXT(", capturing") : TEXT(""), Cameras, FeedExposureBias,
 		ScreenMID ? TEXT("") : TEXT(" | no screen material"), Knob ? TEXT("") : TEXT(" | no selector"));
 }
 

@@ -231,11 +231,16 @@ void UEvaCrewLookComponent::ApplyLook()
 		FTransform Offset;
 		bool bFirstPerson;
 	};
+	// The first-person gloves a bit bigger, so they cover the arms' hands
+	FTransform FirstGloveL = FirstPersonGloveOffsetL;
+	FTransform FirstGloveR = FirstPersonGloveOffsetR;
+	FirstGloveL.SetScale3D(FirstGloveL.GetScale3D() * FirstPersonGloveScale);
+	FirstGloveR.SetScale3D(FirstGloveR.GetScale3D() * FirstPersonGloveScale);
 	const FPartSpec Specs[] = {
 		{ &SuitParts[CrewGloveL],      TEXT("CrewGloveL"),      TEXT("SM_Suit_Glove_L"),  Body, HandBoneL,  GloveOffsetL,            false },
 		{ &SuitParts[CrewGloveR],      TEXT("CrewGloveR"),      TEXT("SM_Suit_Glove_R"),  Body, HandBoneR,  GloveOffsetR,            false },
-		{ &SuitParts[CrewFirstGloveL], TEXT("CrewFirstGloveL"), TEXT("SM_Suit_Glove_L"),  Arms, HandBoneL,  FirstPersonGloveOffsetL, true },
-		{ &SuitParts[CrewFirstGloveR], TEXT("CrewFirstGloveR"), TEXT("SM_Suit_Glove_R"),  Arms, HandBoneR,  FirstPersonGloveOffsetR, true },
+		{ &SuitParts[CrewFirstGloveL], TEXT("CrewFirstGloveL"), TEXT("SM_Suit_Glove_L"),  Arms, HandBoneL,  FirstGloveL,             true },
+		{ &SuitParts[CrewFirstGloveR], TEXT("CrewFirstGloveR"), TEXT("SM_Suit_Glove_R"),  Arms, HandBoneR,  FirstGloveR,             true },
 		{ &SuitParts[CrewBootL],       TEXT("CrewBootL"),       TEXT("SM_Suit_Boot_L"),   Body, FootBoneL,  BootOffsetL,             false },
 		{ &SuitParts[CrewBootR],       TEXT("CrewBootR"),       TEXT("SM_Suit_Boot_R"),   Body, FootBoneR,  BootOffsetR,             false },
 		{ &SuitParts[CrewKneeL],       TEXT("CrewKneeL"),       TEXT("SM_Suit_KneePad"),  Body, KneeBoneL,  KneeOffsetL,             false },
@@ -269,6 +274,28 @@ void UEvaCrewLookComponent::ApplyLook()
 
 	ApplyBodyMaterials(Body, SavedBodyMaterials, bSuited, Colour);
 	ApplyBodyMaterials(Arms, SavedArmsMaterials, bSuited, Colour);
+
+	// The first-person arms' fingers hidden while the gloves are on (only once the glove art is there to cover the hand)
+	const bool bHideFingers = bSuited && SuitParts[CrewFirstGloveL] && SuitParts[CrewFirstGloveR];
+	if (Arms && bHideFingers != bFirstPersonFingersHidden)
+	{
+		bFirstPersonFingersHidden = bHideFingers;
+		for (const FName& Bone : FirstPersonBonesHiddenWhileSuited)
+		{
+			if (Arms->GetBoneIndex(Bone) == INDEX_NONE)
+			{
+				continue;
+			}
+			if (bHideFingers)
+			{
+				Arms->HideBoneByName(Bone, EPhysBodyOp::PBO_None);
+			}
+			else
+			{
+				Arms->UnHideBoneByName(Bone);
+			}
+		}
+	}
 
 	// Every named F6d slot on the character: suit parts (crest, pack and box stripes, gloves, boots, knees), the cable
 	// (physics-netcode's instances) and the uniform bands

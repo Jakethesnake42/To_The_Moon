@@ -95,6 +95,20 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Crew Look|Offsets")
 	FTransform FirstPersonGloveOffsetR = FTransform(FRotator(0.0f, 180.0f, 0.0f));
 
+	/** The first-person gloves are scaled by this on top of their offsets, so the glove covers the arms' hand (the
+	 *  first-person arms are a little bigger than the glove's hand). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Crew Look|Offsets", meta = (ClampMin = "0.5", ClampMax = "3"))
+	float FirstPersonGloveScale = 1.3f;
+
+	/** Hidden on the first-person arms while suited, so the bare fingers don't poke out of the glove (each bone hides its
+	 *  children; names the mesh doesn't have are skipped). The hand bones themselves stay: the gloves hang on them. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Crew Look|Bones")
+	TArray<FName> FirstPersonBonesHiddenWhileSuited = {
+		TEXT("thumb_01_l"), TEXT("index_metacarpal_l"), TEXT("middle_metacarpal_l"), TEXT("ring_metacarpal_l"), TEXT("pinky_metacarpal_l"),
+		TEXT("index_01_l"), TEXT("middle_01_l"), TEXT("ring_01_l"), TEXT("pinky_01_l"),
+		TEXT("thumb_01_r"), TEXT("index_metacarpal_r"), TEXT("middle_metacarpal_r"), TEXT("ring_metacarpal_r"), TEXT("pinky_metacarpal_r"),
+		TEXT("index_01_r"), TEXT("middle_01_r"), TEXT("ring_01_r"), TEXT("pinky_01_r") };
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Crew Look|Offsets")
 	FTransform BootOffsetL = FTransform::Identity;
 
@@ -151,4 +165,7 @@ private:
 
 	uint32 AppliedSignature = 0;
 	bool bSuitBound = false;
+
+	/** The first-person fingers are hidden now (FirstPersonBonesHiddenWhileSuited). */
+	bool bFirstPersonFingersHidden = false;
 };

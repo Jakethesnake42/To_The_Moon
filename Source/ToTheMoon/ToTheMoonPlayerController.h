@@ -537,6 +537,10 @@ public:
 	UFUNCTION(Exec)
 	void EvaColour(const FString& Colour);
 
+	/** F6d: HullCamExposure [ev]: this machine's hull camera feed exposure (EV, e.g. -2); no argument prints it. Local. */
+	UFUNCTION(Exec)
+	void HullCamExposure(const FString& Ev);
+
 	/** F6b: EvaJob <Zone|Junk> [seat]: finish that zone's outside job now (Junk: scrape the windshield clean; "seat": put
 	 *  the nearest hull plate on a Patched zone's seat). Server. */
 	UFUNCTION(Exec)

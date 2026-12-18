@@ -855,3 +855,12 @@ their hull sockets. The selector and the monitor snap to the console's HullCamSe
 may turn the knob. "In the cockpit" for the capture is the local player within 4.5 m of the monitor (there is no cockpit
 volume). The game designer's three cameras (nose, mid-ship, aft) and the static while the antenna is Broken are replaced
 by the brief's four channels and the clean-image rule; the antenna rule is not built.
+
+**F6d fixes after the 2P test (gameplay-coder, 18 Dec 2026):**
+- The feed has a fixed exposure: manual, `FeedExposureBias` -2 EV, tone curve on, local exposure highlight contrast 0.6,
+  the rest of post processing off. Tune it live with `HullCamExposure <ev>`.
+- AUTO only picks a camera with a clear line: a Visibility trace from the Lens to the walker's chest, then the head. Every
+  pawn and its tether are ignored, Use boxes are stepped past, and a hit within 35 cm of the walker counts as their own kit.
+  If no camera has a clear line to anyone, the cone-only pick is the fallback, then 1 DOOR. Still 2 Hz.
+- First-person gloves are scaled x1.3 (`FirstPersonGloveScale`, on top of the offsets). While suited, the first-person
+  arms' finger bones are hidden (`FirstPersonBonesHiddenWhileSuited`), so no bare fingers poke out of the glove.

@@ -62,12 +62,23 @@ public:
 	/** Any side: the first monitor in the world, or null. */
 	static AHullCamMonitor* FindInWorld(const UObject* WorldContextObject);
 
+	/** Local: the feed's exposure (EV, the HullCamExposure debug command), applied from the next capture. */
+	void SetFeedExposureBias(float Bias);
+	float GetFeedExposureBias() const { return FeedExposureBias; }
+
 protected:
 
 	virtual void BeginPlay() override;
 
 	void ApplyArt();
 	bool TrySnapToConsole();
+
+	/** The fixed exposure and highlight settings onto the capture's post process. */
+	void ApplyFeedExposure();
+
+	/** Local: Lens can see Character (a Visibility trace to the chest, then the head, through no hull; pawns, their tethers
+	 *  and Use boxes ignored). */
+	bool HasClearLine(const FTransform& Lens, const ACharacter* Character, const FCollisionQueryParams& BaseParams) const;
 
 	/** Local: AUTO's camera for now (no hold rule; the caller holds). */
 	EHullCamChannel PickAutoCamera() const;
@@ -127,6 +138,15 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Tuning", meta = (ClampMin = "1", ClampMax = "60"))
 	float CaptureHz = 10.0f;
+
+	/** The feed's fixed exposure (EV: 0 = exposure 1, each -1 halves it). Manual exposure, no physical camera. The sunlit
+	 *  cream hull should keep its shading and a walker read against it; tune with HullCamExposure <ev> in PIE. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Feed")
+	float FeedExposureBias = -2.0f;
+
+	/** Local exposure's highlight contrast for the feed (below 1 squeezes the bright end, so the sunlit hull keeps detail). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Feed", meta = (ClampMin = "0", ClampMax = "1"))
+	float FeedHighlightContrast = 0.6f;
 
 	/** The local player counts as in the cockpit within this distance of the monitor (there is no cockpit volume). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Tuning", meta = (ClampMin = "100", Units = "Centimeters"))
