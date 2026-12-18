@@ -144,10 +144,12 @@ ARRIVAL_S = 14                # the F3 arrival: 12 s automatic docking to the cl
 # fee). The late-arrival clock stops when Arrival starts (UPayoutComponent::CheckLateArrival runs only while the leg is
 # active), so none of this counts against the AUTO schedule. Seconds, GUESSES until playtest.
 F7_DOCKING = True
-APPROACH_S = 12               # AUTO approach (today's docking flight); a hand-flown one is about the same (60 s cap)
+APPROACH_S = 18               # AUTO approach: brakes at 8 m/s^2 to the gate at 9.8 m/s (physics-netcode, 1d3c3f7; was 12)
 TURN_S = 8                    # Gibby's Patented Turnaround (spec PLACEHOLDER)
 STATION_WAIT_S = 15           # nobody mans the station: the countdown, then AUTO backs in
-AUTO_BACKIN_S = 15
+AUTO_BACKIN_S = 21             # AUTO's back-in, clean contact (1d3c3f7; was 15). A hard dock lands sooner: Light 16 s,
+AUTO_HARD_S = {"Light": 16, "Heavy": 14}   # Heavy 14 s, then about 4 s to re-latch
+AUTO_RELATCH_S = 4
 HANDOFF_S = 3                 # the docker takes the controls
 BUMP_RETRY_S = 20             # bounced back to 8 m, the second try
 RETRY_BUMP_MULT = 0.6         # the next try is more careful
@@ -1034,7 +1036,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                     z = "ThrusterLeft" if rng.random(hk + ".side") < 0.5 else "ThrusterRight"
                 hit(z, clamp, hk, sev)                         # a fire it starts burns at the clamps: no time to fight
                 r.effects += KICK_COST[kind]
-                return took
+                return took - AUTO_BACKIN_S + AUTO_HARD_S[sev] + AUTO_RELATCH_S
             r.goarounds += 1                                   # a miss: wave-off, a strike, go around
             took += cfg.get("Docking.GoAroundSeconds", AUTO_ODDS["goaround_s"]) + AUTO_BACKIN_S
         r.failed = True                                        # the third strike: BERTH REFUSED
@@ -1101,7 +1103,8 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     # 20 s + 5 s per damaging field hit (glancing blows, fire spread and docking bumps do not count).
     late = field_on and behind > r.allowed_s
     if F7_DOCKING and not r.towed and not r.failed and r.goarounds:
-        over = (behind if field_on else 0.0) + r.goarounds * cfg.get("Docking.GoAroundSeconds", AUTO_ODDS["goaround_s"])
+        # the leg's time behind is taken at Cruise end in whole seconds (FloorToDouble, 1d3c3f7)
+        over = (math.floor(max(0.0, behind)) if field_on else 0.0) + r.goarounds * cfg.get("Docking.GoAroundSeconds", AUTO_ODDS["goaround_s"])
         r.behind_dock = over
         r.late_dock = over > r.allowed_s and not late
         late = late or over > r.allowed_s

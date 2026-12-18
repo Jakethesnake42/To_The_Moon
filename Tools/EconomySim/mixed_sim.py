@@ -45,9 +45,9 @@ SOLO_ROUNDUP_MULT = 0.5
 # Run length (GUESSES, minutes, clean 2-player crew, for pay per minute only): boarding, checks, launch, flight, dock,
 # unload/shore leave, refuel, payout. Cargo Cruise 90 s with a field; passenger and mixed fly 120 s + 30 s events; mixed
 # boards for up to 240 s and its turnaround replaces the unload and shore leave.
-# F7 docking station (18 Dec 2026): Arrival to the contact grows from about 14 s to about 60 s (clean crew), +0.75 min
-# on every run type (was cargo 11, passenger 15, mixed 16.5).
-RUN_MINUTES = {"cargo": 11.75, "passenger": 15.75, "mixed": 17.25}
+# F7 docking station (18 Dec 2026): Arrival to the contact grows from about 14 s to about 64 s (clean crew by hand;
+# AUTO's 18 s braking approach, 1d3c3f7), +0.8 min on every run type (was cargo 11, passenger 15, mixed 16.5).
+RUN_MINUTES = {"cargo": 11.8, "passenger": 15.8, "mixed": 17.3}
 
 # The contract (Docs/MixedRuns_Plan.md, capacity): 4 passengers and 3 crates in the aft hold; solo 2 and 2.
 CRATES = {"crew": ["Small", "Fragile", "Heavy"], "solo": ["Small", "Fragile"]}

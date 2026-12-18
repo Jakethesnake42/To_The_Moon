@@ -1764,21 +1764,38 @@ damaging field hit).
 
 Arrival to the contact:
 
-| Crew | Today (12 s docking) | F7 |
-| --- | --- | --- |
-| Clean | 14 s | about 60 s (approach 12 + turnaround 8 + hand-off 3 + back-in about 35) |
-| Sloppy | 14 s | about 71 s |
-| Chaotic | 14 s | about 86 s |
-| Unmanned AUTO | 14 s | about 59 s |
+Updated 18 Dec 2026 for physics-netcode's docking fixes (`1d3c3f7`):
+- AUTO now brakes at 8 m/s² to the gate (9.8 m/s), so the approach is about 18 s, not 12. The turnaround stays at 8 s.
+- AUTO's back-in is 21 s for a clean contact, not 15. A hard dock lands sooner, 16 s Light or 14 s Heavy, plus about
+  4 s to re-latch.
+
+| Crew | Before F7 (12 s docking) | F7 as first priced | F7 now (sim mean, 2 players) |
+| --- | --- | --- | --- |
+| Clean by hand | 14 s | about 60 s | **about 64 s** (approach 18 + turnaround 8 + hand-off 3 + back-in about 35) |
+| Unmanned AUTO, clean contact | 14 s | about 59 s | **about 62 s** (18 + 8 + countdown 15 + 21) |
+| Clean crew, mixed (15 % AUTO, its bumps and go-arounds) | 14 s | 60 s | 67 s |
+| Sloppy | 14 s | about 71 s | 79 s |
+| Chaotic | 14 s | about 86 s | 95 s |
 
 - **The dock clock, unload, shore leave and the mixed turnaround** start at the contact, so none of them changes.
-- **The leg's late check stops when Arrival starts,** so docking by hand never counts against it (D20). No timer changes.
-- **Passenger wants:** `passenger_sim.py` gives open wants until the dock 90 s after Cruise (was 40), and every P rule
-  still passes. Means move by 0 to -13 (clean -1, sloppy -9, chaotic -13).
+- **The leg's lateness is now measured at the end of Cruise, in whole seconds** (floored). Docking time never enters
+  the late check except through the go-around hook (D20). One go-around (20 s) on an on-time leg is never late. The sim
+  floors the leg's seconds the same way before adding go-arounds. No timer changes.
+- **Passenger wants:** `passenger_sim.py` gives open wants until the dock, now 94 s after Cruise (was 90 when first
+  priced, 40 before F7). Every P rule still passes, and the means do not move from 90 to 94 (clean 2,638, sloppy 914,
+  chaotic -1,655). The move from 40 was 0 to -13 (clean -1, sloppy -9, chaotic -13).
 - **Inside repairs** continue through the approach and the back-in. The docker is busy, but an unmanned AUTO dock frees
   that pair of hands. Spacewalkers are still reeled in from Arrival start.
-- **Pay per minute** (`mixed_sim.py` `RUN_MINUTES`): +0.75 min on every run type (cargo 11.75, passenger 15.75, mixed
-  17.25). Clean pay per minute is now 209 cargo, 167 passenger, 243 mixed (was 224 / 175 / 255); M2 still passes.
+- **Pay per minute** (`mixed_sim.py` `RUN_MINUTES`): +0.8 min on every run type, not the +0.75 first priced. Run
+  lengths are now cargo 11.8, passenger 15.8 and mixed 17.3 minutes.
+  - Clean pay per minute is now 208 cargo, 166 passenger and 243 mixed.
+  - It was 209 / 167 / 243 at +0.75 min, and 224 / 175 / 255 before F7.
+  - M2 still passes.
+- **Re-run with the new timings** (10,000 runs, seed 1): damage 65 / 65 rules at 1, 2 and 4 players, mixed 14 / 14 (solo
+  7 / 7), passenger 28 / 28.
+  - AUTO's cost gap (162-186), late share (3.5 %) and refusals (0.8 %) do not change.
+  - 2-player nets move by 3 or less: cargo 2,456 / 1,101 / -942; passenger 2,622 / 509 / -2,447; mixed 4,197 /
+    1,655 / -2,019.
 
 ### Expected cost of leaving it to AUTO (sim, clean crew, "always leave the back-in to AUTO" against thorough)
 
@@ -2126,8 +2143,9 @@ F7 docking from the docking station (18 Dec 2026; Jake's call: no fee, AUTO risk
     worse than TOWED (4,500).
 59. **The go-around time hook: yes.** At the contact each AUTO go-around adds 20 s and the late fee (150, once) is checked
     again on any run; docking by hand never counts.
-60. **Arrival is about 46 s longer** (about 60 s to the contact for a clean crew); no timer changes, pay per minute
-    re-based (cargo 11.75, passenger 15.75, mixed 17.25 minutes).
+60. **Arrival is about 50 s longer** (about 64 s to the contact for a clean crew, 62 s for an unmanned AUTO, after
+    physics-netcode's braking approach). No timer changes. Pay per minute is re-based to cargo 11.8, passenger 15.8 and
+    mixed 17.3 minutes.
 
 F7a damage changes flying (18 Dec 2026), also decided by Claude while Jake was away:
 61. **The engine cap is 105 m/s, not 100.** At 100 an unfixed engine left AUTO 0.5 s inside the late grace on a
