@@ -162,8 +162,8 @@ def _rf_jumpseat():
     p.col((0.42, 0.46, 0.05), (0.21, 0, -0.025))
 
     # ---- the belt lamp (dome only: the chrome ring is on the back)
-    for nm, sw in (('SM_Cockpit_JumpSeat_Lamp_Off', 'PanelSlate'), ('SM_Cockpit_JumpSeat_Lamp_On', 'GoGreen_Glow')):
-        l = _rf_asset(nm, f'Jump seat belt lamp, {"off (Panel Slate)" if sw == "PanelSlate" else "lit (Go Green glow on MI_Palette_Lamp): someone is belted in"}: a dome r 5 (the passenger seat\'s 1.5x lamp) on the back\'s Lamp socket. Pivot = the dome\'s base centre, +Z up. No collision.', nocol=True)
+    for nm, sw in (('SM_Cockpit_JumpSeat_Lamp_Off', 'PanelSlate'), ('SM_Cockpit_JumpSeat_Lamp_On', 'GoGreen_Lamp')):      # Review 1 A: cell 23 on MI_Palette_Lamp
+        l = _rf_asset(nm, f'Jump seat belt lamp, {"off (Panel Slate)" if sw == "PanelSlate" else "lit (GoGreen_Lamp, cell 23, on MI_Palette_Lamp): someone is belted in"}: a dome r 5 (the passenger seat\'s 1.5x lamp) on the back\'s Lamp socket. Pivot = the dome\'s base centre, +Z up. No collision.', nocol=True)
         l.add(bm_lathe([(0.0, 0.05), (0.05 * math.sin(math.radians(45)), 0.05 * math.cos(math.radians(45))), (0.05, 0.0)], 10), sw)
     # ---- the mini FASTEN sign faces (the cabin sign's look)
     for nm, on in (('SM_Cockpit_JumpSeat_Fasten_Off', False), ('SM_Cockpit_JumpSeat_Fasten_On', True)):
@@ -173,7 +173,7 @@ def _rf_jumpseat():
         f.add(bm_flat_polys([rect(-0.07, -0.025, 0.07, 0.025)], 0.0015), plate, mat=FF)      # ink 1.5 mm over it
         f.add(bm_flat_polys([poly_beam((-0.060, 0.016), (-0.047, -0.006), 0.006), poly_beam((-0.032, 0.016), (-0.045, -0.006), 0.006),
                              ngon(0.008, 6, -0.046, -0.010)], 0.003), ink, mat=FF)
-        _rf_label(f, 'FASTEN', 0.022, ink, FF, 0.017, 0.0, 0.003, 0.085)
+        _rf_label(f, 'FASTEN', 0.020, ink, FF, 0.017, 0.0, 0.003, 0.088)          # Review 1 B: Ink cell 4, cap 2.0
 
 
 # ================================================================ 2. the roundel
@@ -208,7 +208,7 @@ def _rf_map_plate():
                   z0 + 0.005, z0 + 0.0095), 'ChromeTrim', mat=W)
     for k in range(4):
         g = math.radians(45 + 90 * k)
-        lk.add(bm_cyl(0.008, 0.004, 6), 'ChromeTrim', mat=W @ T(cx + 0.245 * math.cos(g), cy + 0.245 * math.sin(g), z0 + 0.007))
+        lk.add(bm_cyl(0.008, 0.004, 6), 'ChromeTrim', mat=W @ T(cx + 0.245 * math.cos(g), cy + 0.245 * math.sin(g), z0 + 0.0065))   # base 0.5 mm into the plate (Review 1 D: no cap on its face)
     zt = z0 + 0.0065                                       # Ink 1.5 mm over the plate (0.5 mm z-fought in the renders)
     _rf_arc_label(lk, 'SHIP MAP', 0.035, 'Ink', W, cx, cy, 0.215, zt)
     _rf_label(lk, 'YOU ARE HERE', 0.03, 'Ink', W, cx, cy - 0.155, zt, 0.40)
@@ -314,9 +314,12 @@ def _rf_wc():
     # ---- the slider pair (pivot = the Slider socket: +X out to the aisle)
     for nm, occ in (('SM_Cabin_WC_Slider_Vacant', False), ('SM_Cabin_WC_Slider_Occupied', True)):
         bg, ink = ('Ink', 'HullCream') if occ else ('HullCream', 'Ink')
-        s_ = _rf_asset(nm, f'Toilet door slider window 15 x 4, {"OCCUPIED (Hull Cream on Ink)" if occ else "VACANT (Ink on Hull Cream)"}, cap 2.6: a value flip that reads from 2 m in grey (not red / green: Brief_CabinRefit art call). Pivot = the slider seat (the aft leaf\'s or the shell\'s Slider socket), +X out to the aisle, +Z up. No collision.', nocol=True)
+        s_ = _rf_asset(nm, f'Toilet door slider window 15 x 4 in a Panel Slate bezel 1.2 wide (17.4 x 6.4 overall), {"OCCUPIED (Hull Cream on Ink)" if occ else "VACANT (Ink on Hull Cream)"}, cap 2.6: a value flip that reads from 2 m in grey (not red / green: Brief_CabinRefit art call). Pivot = the slider seat (the aft leaf\'s or the shell\'s Slider socket), +X out to the aisle, +Z up. No collision.', nocol=True)
         FF = FACE['+X']
         s_.add(bm_flat_polys([rect(-0.075, -0.02, 0.075, 0.02)], 0.002), bg, mat=FF)
+        bw = 0.012                                          # Review 1 C: a Panel Slate bezel 1.2 wide round the window
+        s_.add(bm_flat_polys([rect(-0.075 - bw, 0.02, 0.075 + bw, 0.02 + bw), rect(-0.075 - bw, -0.02 - bw, 0.075 + bw, -0.02),
+                              rect(-0.075 - bw, -0.02, -0.075, 0.02), rect(0.075, -0.02, 0.075 + bw, 0.02)], 0.0025), 'PanelSlate', mat=FF)
         _rf_label(s_, 'OCCUPIED' if occ else 'VACANT', 0.026, ink, FF, 0, 0, 0.0035, 0.14, kmin=0.7)
     # ---- the loo (same pivot as the shell)
     lo = _rf_asset('SM_Cabin_WC_Loo', 'Toilet (Should; seen when the door bursts open): a Panel Slate plinth, a Chrome bowl, a Hull Cream lid, against the hull opposite the door; a taped Hull Cream card on the hull behind it: PLEASE DO NOT FLUSH / DURING LAUNCH (Ink, cap 3 / 2) with two Regolith tape tabs. Same pivot as SM_Cabin_WC_Shell (place at the same transform). UCX: one box round the plinth and bowl.')
@@ -388,7 +391,8 @@ def _rf_hf(x, y, z=0.0, yaw_b=0.0):
     return SLM @ T(x / 100, -y / 100, z / 100) @ R(0, 0, yaw_b)
 
 
-RX = 14000.0                                   # the lineup studio (Blender X, m)
+RX = -600.0                                    # the lineup studio (Blender X, m). Near the origin: at 9-14 km float32 steps 1-2 mm
+                                               # and EEVEE draws fine vertical shadow streaks on flat faces (Review 1 D)
 
 
 def _rf_crank_check():
@@ -495,6 +499,10 @@ def refit_previews():
     inst('SM_ShipExt_Roundel', S @ T(0.0, -2.6, 1.2))
     inst('SM_Cabin_WC_Slider_Vacant', S @ T(0.0, -3.2, 1.6))
     inst('SM_Cabin_WC_Slider_Occupied', S @ T(0.0, -3.2, 1.5))
+    # Review 1: the repair board (SHIP MAP) on its own wall section, front +X (locker local +Y), for the close-up
+    pv_mesh('pv_rf_wall2', [(bm_box(0.1, 3.0, 2.0), 'HullCream', T(RX - 0.05, -5.5, 1.0)),
+                            (bm_box(3.0, 3.0, 0.1), 'StationPanel', T(RX + 1.5, -5.5, -0.05))])
+    inst('SM_RepairLocker', S @ T(0.0, -5.5, 0.0) @ R(0, 0, -90))
     for o in [o for o in PREVIEW.objects if o.name not in start]:
         PREVIEW.objects.unlink(o)
         RFC.objects.link(o)
@@ -536,6 +544,7 @@ def refit_renders():
     lamp(tuple(SLM @ Vector((22.6, 0, 1.9))), 25)
     for x_, y_ in ((RX + 2.0, 0.0), (RX + 2.0, 3.0), (RX + 2.0, -3.0)):
         lamp((x_, y_, 3.2), 260, 0.6)
+    lamp((RX + 1.6, -5.5, 2.4), 120, 0.6)                    # the repair board's wall section
     keep_samples = getattr(getattr(scene, 'eevee', None), 'taa_render_samples', None)
     if keep_samples is not None:
         scene.eevee.taa_render_samples = 16
@@ -560,13 +569,15 @@ def refit_renders():
     _rf_sample(f_, [('roundel port ring', V(1900, -220.5, 108 + 27)), ('roundel port disc', V(1880, -220.5, 108)),
                     ('hull cream', V(1900, -220, 60))])
     ts(V(1960, 520, 110), V(1900, 220, 108), 40)                       # the starboard roundel, close
+    ts(V(1960, -520, 110), V(1900, -220, 108), 40)                     # the port roundel, close (Review 1: the G reads right on both)
     for o, h in hide:
         o.hide_render = h
     # 3-6: inside
     ts(V(1330, 0, 165), V(2000, 0, 120), 16)                           # the cabin forward from row 1's aisle
     f_ = ts(V(1900, 70, 160), V(1900, -200, 100), 17)                  # the service bay's port wall: the repair kit
     _rf_sample(f_, [('board slate', V(1900, -196, 90)), ('map plate', V(1900, -195.4, 125))])
-    ts(V(1900, -118, 110), V(1900, -200, 110), 30)                     # the SHIP MAP plate from 80 cm
+    f_ = ts((RX + 0.85, -5.5, 1.10), (RX, -5.5, 1.10), 30)             # the SHIP MAP plate from 85 cm (studio: no 9 km streaks)
+    _rf_sample(f_, [('board slate', (RX + 0.045, -5.5 + 0.45, 0.80)), ('map plate', (RX + 0.046, -5.5 + 0.12, 1.21))])
     f_ = ts(V(1640, -60, 165), V(1930, 150, 150), 18)                  # the galley, the cubicle, the fascia
     _rf_sample(f_, [('fascia teal', V(1880, 104.6, 237)), ('slider', V(1934.5, 110, 145))])
     # 7-9: the cockpit
@@ -578,6 +589,10 @@ def refit_renders():
     ts((RX + 2.4, 1.2, 1.3), (RX, 0.2, 0.75), 30)                      # jump seats: down + lit, folded + off (the underside stencil)
     ts((RX + 3.0, 4.6, 1.6), (RX + 3.0, 0.9, 1.0), 26)                 # the cubicle shut and open
     ts((RX + 2.6, -2.9, 1.8), (RX, -2.85, 1.75), 32)                   # fascia, roundel, sliders
+    f_ = ts((RX + 0.35, -3.2, 1.55), (RX, -3.2, 1.55), 30)             # Review 1 C: the sliders in their slate bezels
+    _rf_sample(f_, [('slider bezel', (RX + 0.003, -3.2 + 0.081, 1.6)), ('vacant window', (RX + 0.003, -3.2 + 0.05, 1.6))])
+    E2 = T(RX, 0.7, 0) @ sk('SM_Cockpit_JumpSeat', 'Fasten')
+    ts((E2.translation + Vector((0.45, -0.12, -0.05))), (E2.translation + Vector((0, 0.08, -0.04))), 40)   # Review 1 A, B: lamp and FASTEN lit
     contact_sheet(tiles, 3, '43_CabinRefit.png', '43_CabinRefit_Gray.png')
     for o in lights:
         bpy.data.objects.remove(o, do_unlink=True)

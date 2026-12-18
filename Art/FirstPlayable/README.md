@@ -2188,6 +2188,11 @@ after `build_blowout.py`) plus the ship changes in `build_ship.py` (`NOSE_DX = 2
 - **Repair board:** the porthole cut-out is filled and a SHIP MAP plate r 28 sits there (no new sockets).
 - Import: `--set CabinRefitNew` (new meshes, headless) and `--set CabinRefit` (`SM_ShipExt_Hull`, `SM_RepairLocker`;
   loaded in the editor, so run it there). `_Lamp_On` uses MI_Palette_Lamp, `_Fasten_On` MI_Palette_Sign.
+- **Review 1 fixes** (`--set CabinRefitFix`, in the editor): `_Lamp_On` on `GoGreen_Lamp` (cell 23); the FASTEN legend
+  (both faces) Ink at cap 2.0; the sliders in a Panel Slate bezel 1.2 wide (17.4 x 6.4); the map plate's screws sunk
+  0.5 mm so no cap lies on the plate face. The SHIP MAP "streaks" were not geometry (no coplanar faces between the board
+  front and the plate, which has no back face): the same FBX renders clean at the origin and streaked at X 9 km and
+  14 km, so the refit studio moved to X -600 and the map close-up is shot there.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 

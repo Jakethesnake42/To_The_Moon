@@ -26,6 +26,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set BlowoutFix1   (stage 11 review 1 fixes)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefitNew   (cabin refit C1: new meshes; headless is fine)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefit   (cabin refit C1: the hull and the repair board; in the editor: loaded assets)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefitFix   (cabin refit Review 1 fixes; in the editor: loaded assets)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -335,6 +336,11 @@ SETS = {
     # Cabin refit C1, re-exports of assets the open editor has loaded (run in the editor, then save there): the hull to
     # X 2050 with the Roundel_Port / _Stbd sockets; the repair board with the cut-out filled and the SHIP MAP plate
     'CabinRefit': ['SM_ShipExt_Hull', 'SM_RepairLocker'],
+    # Cabin refit Review 1 (art-director): the lit belt lamp on GoGreen_Lamp, the FASTEN legend at cap 2.0, the sliders'
+    # slate bezels, the map plate's screws off the plate face. Loaded in the editor: run there, then save there
+    'CabinRefitFix': ['SM_Cockpit_JumpSeat_Lamp_On', 'SM_Cockpit_JumpSeat_Fasten_On', 'SM_Cockpit_JumpSeat_Fasten_Off',
+                      'SM_Cabin_WC_Slider_Vacant',
+                      'SM_Cabin_WC_Slider_Occupied', 'SM_RepairLocker'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
