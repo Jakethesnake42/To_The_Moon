@@ -292,8 +292,9 @@ The next slice adds four passengers and one attraction with a shore-leave round-
 ## Open questions for Jake
 
 1. **Passengers per flight:** a handful (4-8) you know individually, or a crowd (20+) you manage in bulk?
-2. **Launch:** from a ground base/launch pad (with launch prep outdoors), or do missions start already in orbit at a
-   space station?
+2. ~~**Launch:**~~ Answered 18 Dec 2026: every mission starts on Earth. The crew boards at a sunny ground station
+   (Gibby Field), the pilot taxis to a runway and takes off, and the ship climbs into space with no loading screen.
+   Space stations greet you with a glass dome terminal. Specs: `Docs/EarthLaunch_Plan.md`, `Docs/DomeTerminal_Plan.md`.
 3. **The ship:** does the crew build or assemble the shuttle, or is it a fixed shuttle that gets upgraded (new
    rooms, parts)? Or one shuttle early and a choice of shuttles later?
 4. ~~**Piloting:**~~ Answered 16 Dec 2026: real manual flying (lane, hazards, throttle, manual docking) with an

@@ -569,6 +569,35 @@ section 3. **Art calls [art-director, 18 Dec 2026]**, Jake can overrule any (ope
 - **A LOUNGE CLOSED shutter** closes the archway on runs with no shore leave.
 - **Seven gags in the set, no more.** No new palette cells.
 
+### Earth launch and the dome terminal (milestone 4E)
+
+Specs: `Docs/EarthLaunch_Plan.md`, `Docs/DomeTerminal_Plan.md`; brief: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`; concept
+renders `Docs/Art/EarthLaunch_Field_Concept.png`, `EarthLaunch_Ascent_Concept.png`, `DomeTerminal_Exterior_Concept.png`,
+`DomeTerminal_Interior_Concept.png` (+ `_Gray`). **Jake's ask (18 Dec 2026):** every mission boards at a simple, low-poly,
+sunny Earth station with basic trees in the distance, taxis to a runway and climbs to space with no loading screen; the
+station's main terminal is a retro-future glass dome. **Art calls [Claude, 18 Dec 2026]**, Jake can overrule any:
+- **Gibby Field is a Googie airfield on a sunny day:** Launch base palette (grass, Shuttle Orange accents, Earth Sky), a
+  boomerang-roofed terminal, a saucer-topped tower, a teal gate canopy. One sun about 55 degrees up, soft shadows, light
+  fog that turns the far hills pale.
+- **Trees are two shapes only:** a six-sided fir cone and a lollipop blob (an icosahedron) on a Walnut trunk, flat-shaded,
+  instanced. **Earth only:** the station rule "no plants" still holds in space.
+- **The taxi guide line is Signal Blue** (it is the waypoint), dashed, with a diamond every fifth dash; never Hi-Vis
+  yellow, which stays "grab or press". The hold-short stop bar is Hazard Red lamps (danger, do not cross) that flip to Go
+  Green circles when cleared. Runway markings are Starlight on Tarmac.
+- **The ground-to-space white-out is white, never black:** black reads as a loading screen. The sky then fades zenith
+  first: Earth Sky, Sunset Haze at the horizon band, Deep Space; stars fade in last.
+- **The dome is a squashed geodesic hemisphere:** Chrome Trim ribs on every edge, `M_Windshield_Glass` panes, a slate
+  cupola, an orange spire and a Starlight starburst. Inside: Hull Cream terrazzo with a Cabin Teal ring and orange
+  boomerangs, a walnut and chrome info pylon with mechanical flip cards and an atom on top, orange and teal egg chairs,
+  orange parabolic arches, sputnik lamps. One painted plywood pane (PANE 14 ON BACKORDER) is the dome's only gag.
+- **The DOCK camera keeps a dark field:** a Panel Slate backboard behind the standoff target, since the dome now sits
+  behind it.
+- **New palette cells (appended, never reordered):** 28 `Tarmac` `#5B6170` (matte; runways, taxiways, the apron;
+  darker and cooler than Panel Slate so the Starlight markings and the Signal Blue line read), 29 `Fir` `#3E6B48` (matte;
+  fir trees), 30 `Canopy` `#5C8F4E` (matte; lollipop trees). Cell 27 stays held for `SignalBlue_Lamp`. Check: Canopy
+  sits near the Avocado suit (`#6E8B2F`); trees never stand where suits are read (they are 300 m out), but art-director
+  confirms in the grey test.
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
