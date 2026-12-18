@@ -270,28 +270,40 @@ void AShoreLeavePost::SetCard(int32 Index, FName MeshName, bool bSilent)
 	}
 }
 
+namespace TTMShorePostLocal
+{
+	/** The current run has a Shore Leave phase (replicated phase list: any side). */
+	bool PostRunHasShoreLeave(const UObject* WorldContextObject)
+	{
+		const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+		return Director
+			&& Director->GetActivePhases().ContainsByPredicate([](const FMissionPhaseEntry& Entry) { return Entry.Phase == EMissionPhase::ShoreLeave; });
+	}
+}
+
 bool AShoreLeavePost::IsLoungeOpen(const UObject* WorldContextObject)
 {
 	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(WorldContextObject);
-	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
-	return Launch && Launch->IsExteriorDepot() && Director
-		&& Director->GetActivePhases().ContainsByPredicate([](const FMissionPhaseEntry& Entry) { return Entry.Phase == EMissionPhase::ShoreLeave; });
+	return Launch && Launch->IsExteriorDepot() && TTMShorePostLocal::PostRunHasShoreLeave(WorldContextObject);
 }
 
 void AShoreLeavePost::Refresh(bool bSilent)
 {
 	using namespace TTMShorePostLocal;
 
-	// The post is part of the open lounge; the repeater is in the cabin, always there
-	if (!bIsRepeater)
+	// The post is part of the open lounge (hidden, no collision, otherwise). The cabin repeater shows on any run with a
+	// Shore Leave phase, in flight too, and hides on the others (visibility only: it has no collision)
 	{
-		const bool bShow = IsLoungeOpen(this);
+		const bool bShow = bIsRepeater ? PostRunHasShoreLeave(this) : IsLoungeOpen(this);
 		if (!bVisibilityApplied || bShow != bShownLast)
 		{
 			bVisibilityApplied = true;
 			bShownLast = bShow;
 			SetActorHiddenInGame(!bShow);
-			SetActorEnableCollision(bShow);
+			if (!bIsRepeater)
+			{
+				SetActorEnableCollision(bShow);
+			}
 			bSilent = true;
 		}
 	}

@@ -70,8 +70,12 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxSeatStraightApproachCm = 350.0f;
 
 	/** Stuck this many times on the way to the seat: the next stuck check steps straight at the stand point instead of
-	 *  re-pathing again. */
+	 *  re-pathing again (inside the ship and within PaxSeatStuckStraightMaxCm only; a straight step that also sticks is
+	 *  followed by a real re-path, never another straight step). */
 	constexpr int32 PaxSeatStraightAfterRepaths = 2;
+
+	/** The stuck rule's straight step at the seat (no sweep) only from this close to the stand point (2D, cm). */
+	constexpr float PaxSeatStuckStraightMaxCm = 250.0f;
 
 	/** Re-paths while stuck back off (StuckRepathSeconds, then double each time) up to this (s). */
 	constexpr double PaxStuckRepathMaxSeconds = 8.0;
@@ -1880,7 +1884,9 @@ void APassengerCharacter::ThinkStuck(double Now)
 			Goal = EPassengerGoal::ToSeat;
 			StuckRepaths = 0;
 		}
-		else if (OwnSeat && StuckRepaths >= TTMPassengerCharLocal::PaxSeatStraightAfterRepaths && !IsStandingOnCargo())
+		else if (OwnSeat && StuckRepaths >= TTMPassengerCharLocal::PaxSeatStraightAfterRepaths && !IsStandingOnCargo()
+			&& SeatStraightSteps == 0 && IsInsideShip()
+			&& FVector::Dist2D(Location, OwnSeat->GetStandLocation()) <= TTMPassengerCharLocal::PaxSeatStuckStraightMaxCm)
 		{
 			// Re-pathing has not got them there: straight at the stand point; ThinkToSeat sits them once it ends close
 			UE_LOG(LogPassengers, Log, TEXT("%s is stuck (%s); stepping straight to the seat (next try in %.0f s)."), *NetState.DisplayName,
@@ -1900,6 +1906,17 @@ void APassengerCharacter::ThinkStuck(double Now)
 			AI->StopWalking();
 		}
 		NextRepathTime = 0.0;
+
+		// A straight step at the seat that also stuck (or far from the seat / outside): a real NavMesh re-path now, held
+		// for PaxRepathSeconds so ThinkToSeat does not swap it straight back to a straight step (stage 13 playtest: a
+		// passenger behind the hold luggage rack stepped straight at the seat forever)
+		if (OwnSeat && AI && SeatStraightSteps > 0 && !IsStandingOnCargo())
+		{
+			SeatStraightSteps = 0;
+			AI->WalkTo(OwnSeat->GetStandLocation(), Tuning.OwnSeatSitRadiusCm * 0.5f);
+			NextRepathTime = Now + TTMPassengerCharLocal::PaxRepathSeconds;
+			return;
+		}
 
 		FVector Spot;
 		if (Goal != EPassengerGoal::Follow && IsStandingOnCargo() && FindStepSpot(Location - GetActorForwardVector() * 10.0f, GetActorForwardVector(), Spot))

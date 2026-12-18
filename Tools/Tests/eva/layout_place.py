@@ -732,7 +732,7 @@ for i, y in enumerate((1010, 1110, 1210)):
 lounge('SM_Lounge_MopBucket', W(-455, 885, yaw=180), 'LG_MopBucket')
 
 # 10e. game actors: the post (BaseMesh empty: the kit), the cabin repeater, the archway shutter, the corridor lamps
-post = get_or_spawn(unreal.ShoreLeavePost, 'PX_ShoreLeavePost', 'Depot/Lounge', W(-170, -220, yaw=-45))
+post = get_or_spawn(unreal.ShoreLeavePost, 'PX_ShoreLeavePost', 'Depot/Lounge', W(-140, -140, yaw=-60))  # moved off the door-to-arch sightline (Review 3)
 rep = get_or_spawn(unreal.ShoreLeavePost, 'PX_AboardRepeater', 'Ship/Cabin', W(0, -1625, 300, -90))
 rep.set_editor_property('is_repeater', True)
 get_or_spawn(unreal.LoungeShutter, 'LG_Shutter', LG, HF)
@@ -829,9 +829,9 @@ MODS = (('LG_NavNull_Deliveries', (0, 300, 100), (200, 100, 80)), ('LG_NavNull_B
 MODS += (('LG_NavNull_Post', None, (72, 95, 80)),)
 for l, c, h in MODS:
     if c is None:
-        pw = W(-170, -220, yaw=-45)
+        pw = W(-140, -140, yaw=-60)
         ctr = compose(TF((-11.5, 0, 65)), pw).translation
-        c = (ctr.x, ctr.y, ctr.z); rot = R(yaw=-45)
+        c = (ctr.x, ctr.y, ctr.z); rot = R(yaw=-60)
     else:
         rot = R()
     m = eas.spawn_actor_from_class(unreal.NavModifierVolume, V(*c), rot)

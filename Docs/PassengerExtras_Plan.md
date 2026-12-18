@@ -143,8 +143,9 @@ chances, the late back mood hit, the tug fetch for anyone left ashore and every 
     from the port far corner to the starboard fuel port and never crosses the passengers' walk.
   - **The DELIVERIES pad is mid-deck** (X -200 to 200, Y 200 to 400), not on the far side. Crates go straight aft from
     the door; passengers turn to port just past the collar ring.
-  - **The shore leave post stands at (-170, -220)** (HF (-180, -170)), 2.4 m from the door, yaw -45 (one face to the door,
-    one to the archway). The old spot, 2 m port of the door frame and 1.5 m out, is inside the pocket between the F7
+  - **The shore leave post stands at (-140, -140, 35)** (HF (-260, -140)), yaw -60 (face A to the rear door, face B 36
+    degrees off the archway). Moved there in the art Review 3 from (-170, -220), yaw -45, which hid the archway from the
+    rear door. The spot before that, 2 m port of the door frame and 1.5 m out, is inside the pocket between the F7
     collar wall, its arms and the port pylon.
   - The lounge is world X -410 to -1,410, Y -340 to 860; the STAFF ONLY corridor runs aft from it (Y 860 to 1,460). The
     port rail is cut for the archway. Layout, sockets and sizes: `Docs/Art/Brief_Stage13_Lounge.md`.
@@ -322,6 +323,21 @@ Built on `claude/passenger-stage13` (DebugGame compiles). Calls made while build
     different flicker beats.
   - Not done (left for later): the attraction one-shots (VendingUse, TelescopeCoin, TelescopeTick, PhotoBooth) and the
     photo booth flash. Which attraction a passenger is at is server-only, so these need a small replicated hook.
+- **The post moved** (art Review 3) to world (-140, -140, 35), yaw -60: from the rear door, the old spot (-170, -220),
+  yaw -45, hid the archway. No code holds the spot; the placement script (`Tools/Tests/eva/layout_place.py`, the post
+  and its NavMesh null box) and the late-join look in `Tools/Tests/shore/s13_net.sh` are updated.
+- **The cabin repeater hides on runs with no Shore Leave phase** (cargo runs, and before a run is picked), as the spec
+  says ("Hidden on cargo runs"). It shows on any run with a Shore Leave phase, in flight too. Visibility only: it has no
+  collision.
+- **No more endless straight steps (2-player playtest fix):**
+  - When a walk's goal is off the NavMesh, a straight step is allowed only for the last bit: within 250 cm and 100 cm
+    level, and inside the ship or already at the end of the NavMesh path. The rows 3A/3B cockpit-door threshold still
+    works this way: the path ends at (-19, -2164) and the last bit is straight.
+  - Otherwise the goal is snapped to the nearest NavMesh point (within 300 x 300 x 200 cm) and the passenger walks
+    there; the next try does the last bit. A passenger standing off the mesh steps back onto it (up to 250 cm). With
+    nothing sensible they stand, and the stuck rule tries again later.
+  - The stuck rule's straight step at the seat happens only inside the ship within 250 cm of the stand point, and a
+    straight step that also sticks is followed by a real NavMesh re-path, never another straight step.
 
 #### Placeholder tuning invented in code (not in `Data/Milestone4_Passengers.csv` yet; economy-designer to adopt)
 

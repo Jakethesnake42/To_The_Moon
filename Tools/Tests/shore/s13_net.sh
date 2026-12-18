@@ -14,7 +14,7 @@ ML=$(mark); $B "client|reconnect"; sleep 14; loads13 >/dev/null 2>&1
 py "s13.vis('client','rejoin'); s13.paxpos('client','rejoin'); s13.paxpos('server','rejoin')"; sleep 1
 echo "--- late join"; tail -n +$ML $LOG | grep -a "VIS rejoin\|PAXPOS rejoin\|\[PA\]\|SFX_ShoreHorn\|Exterior" | grep -av Bridge | cut -c40-330
 snd client rejoin
-py "d.teleport('client',-20,-440,90); d.look_at('client',(-170,-220,175), keep=True)"; sleep 2; capl s13_net_rejoin_post
+py "d.teleport('client',-20,-440,90); d.look_at('client',(-140,-140,175), keep=True)"; sleep 2; capl s13_net_rejoin_post
 # both press the horn at once
 $B "server|PaxBehaviour All Back"; $B "server|PaxBehaviour P-02 Stubborn"; $B "server|PaxBehaviour P-03 Stubborn"; sleep 0.5
 py "d._lookers.clear(); d.teleport('server',-60,-80,-110); d.teleport('client',-250,-130,-20)"; sleep 1.2
