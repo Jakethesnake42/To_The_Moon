@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Logging/LogMacros.h"
+#include "Cargo/UseInteractable.h"
 #include "ToTheMoonCharacter.generated.h"
 
 class UInputComponent;
@@ -23,7 +24,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
  *  A basic first person character
  */
 UCLASS(abstract)
-class AToTheMoonCharacter : public ACharacter
+class AToTheMoonCharacter : public ACharacter, public IUseInteractable
 {
 	GENERATED_BODY()
 
@@ -168,6 +169,17 @@ public:
 
 	/** Returns the space suit (F6a) **/
 	UEvaSuitComponent* GetEvaSuit() const { return EvaSuit; }
+
+	// ---- IUseInteractable: your own D-ring (F6c). Only ever your own pawn is the target (TraceForUsable offers it when
+	// you are outside, clipped and looking down at your chest; other crew are never Use targets). Forwarded to
+	// UOutsideStateComponent: hold 1.5 s to unclip and go adrift. ----
+	virtual FText GetUsePrompt() const override;
+	virtual float GetUseHoldSecondsFor(const APlayerController* User) const override;
+	virtual bool GetUseWarningFor(const APlayerController* User, FText& OutWarning) const override;
+	virtual bool CanUse(const APlayerController* User) const override;
+	virtual bool CanContinueUse(const APlayerController* User) const override;
+	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
+	virtual void OnUseCompleted(APlayerController* User) override;
 
 	/** Local (the owning client): Brace (Left Ctrl) / Reel (R) held now. For physics-netcode's predicted move. */
 	bool IsBraceInputHeld() const { return bBraceInputHeld; }

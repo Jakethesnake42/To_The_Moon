@@ -1498,7 +1498,7 @@ cannot make that true, and should not try:**
 ### Other decisions in this pass
 
 1. **EVA (`Docs/EVA_Plan.md`) needs no new money lines: confirmed.** A planned EVA stays free; any unclip outside
-   counts as adrift and bills the spacewalk report (150) every time. That is the 16 Dec rule ("adrift: blown out,
+   counts as adrift and bills the spacewalk report (150), once per person per mission as in the fee table (F6c builds it that way). That is the 16 Dec rule ("adrift: blown out,
    jettisoned, a cut or unclipped tether"), and it keeps the Human Cannonball dare honest.
 2. **Cargo Cruise 90 s on a leg with an asteroid field, and the late arrival fee: both decided yes, and both already
    built in F4** (the two "still open" ship damage items of 16 Dec). The field lengthens the leg to

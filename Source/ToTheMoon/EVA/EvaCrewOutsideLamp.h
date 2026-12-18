@@ -150,5 +150,7 @@ private:
 	TObjectPtr<UAudioComponent> BuzzAudio;
 	int32 ShownClipped = -1;
 	int32 ShownAdrift = -1;
+	/** F6c: the ADRIFT label as last set ("ADRIFT 0:41"), so it is only rebuilt when it changes. */
+	FString ShownAdriftText;
 	int64 LastBuzzBlink = -1;
 };

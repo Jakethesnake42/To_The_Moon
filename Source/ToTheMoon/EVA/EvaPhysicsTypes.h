@@ -220,6 +220,94 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grip", meta = (ClampMin = "0", Units = "Seconds"))
 	float ShakeCooldownSeconds = 1.0f;
 
+	// ---- F6c hazards outside (Docs/EVA_Plan.md "Hazards while outside"; server decides) ----
+
+	/** An asteroid hit (not glancing, not junk) within this distance (cm) of a spacewalker on a rail shakes them off,
+	 *  unless braced. Measured from the touching point on the hull (else the zone's hole). PLACEHOLDER (plan: 4 m). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazards", meta = (ClampMin = "0", Units = "Centimeters"))
+	float AsteroidShakeRadiusCm = 400.0f;
+
+	/** The push away from the hit (cm/s; TryGripBreak adds the rail's out share and caps it at FloatMaxSpeedCmS). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazards", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float AsteroidShakeLightCmS = 200.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazards", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float AsteroidShakeHeavyCmS = 280.0f;
+
+	/** A near miss (and a glancing blow) is a felt shove like a hard turn: every unbraced spacewalker on a rail is thrown
+	 *  off sideways (away from the rock) at this speed (cm/s). 0 = near misses never shake anyone off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazards", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float NearMissShakeCmS = 150.0f;
+
+	// ---- F6c adrift drift cap (every machine, in the predicted move; unclipped floaters only) ----
+
+	/** Farther than this from the hull (the box round every grab rail, which is never farther than the nearest rail the
+	 *  tug's 60 m rule measures from), the speed away from the ship dies out at AdriftOutwardBrakePerSecond (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Adrift", meta = (ClampMin = "0", Units = "Centimeters"))
+	float AdriftDriftSoftCm = 6500.0f;
+
+	/** No speed away from the ship at all past this (cm): nobody leaves the level while the tug comes. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Adrift", meta = (ClampMin = "0", Units = "Centimeters"))
+	float AdriftDriftHardCm = 9000.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Adrift", meta = (ClampMin = "0"))
+	float AdriftOutwardBrakePerSecond = 1.5f;
+
+	// ---- F6c tow: a spacewalker grabs an adrift crewmate (EVA/EvaTow.cpp) ----
+
+	/** The hand-hold: the towed person trails at most this far from the rescuer (capsule centres, cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "60", Units = "Centimeters"))
+	float TowLeashCm = 130.0f;
+
+	/** ...and never closes in nearer than this (the two capsules ignore each other while towing) (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "0", Units = "Centimeters"))
+	float TowMinDistanceCm = 75.0f;
+
+	/** How firmly the rescuer's hand holds: the towed velocity turns toward the rescuer's at this rate (1/s). Lower =
+	 *  floppier tow that swings past when the rescuer stops; higher = carried rigidly. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "0"))
+	float TowDragPerSecond = 3.0f;
+
+	/** A stretched hand-hold (the grab itself, a snag on the hull) is taken in at most this much faster than the rescuer
+	 *  moves (cm/s), so the grab never yanks. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "10", Units = "CentimetersPerSecond"))
+	float TowCatchUpSpeedCmS = 250.0f;
+
+	/** Speed cap of a towed person (cm/s; above FloatMaxSpeedCmS so the arrival reel-in at 300 can still tow). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "50", Units = "CentimetersPerSecond"))
+	float TowMaxSpeedCmS = 450.0f;
+
+	/** The towed person's own puffs still work at this share of their push (and still cost a puff). 0 = blocked. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "0", ClampMax = "1"))
+	float TowedPuffScale = 0.35f;
+
+	/** Grab finds a crewmate within the grabber's reach and this cone round the view (degrees). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "1", ClampMax = "60"))
+	float TowGrabConeDeg = 25.0f;
+
+	/** Server: a tow request is accepted up to this much beyond the grabber's reach (the two copies differ) (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "0", Units = "Centimeters"))
+	float TowGrabExtraReachCm = 80.0f;
+
+	/** Server: the hold breaks when the towed person stays farther than this (snagged on the hull) for TowBreakSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "100", Units = "Centimeters"))
+	float TowBreakDistanceCm = 350.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "0", Units = "Seconds"))
+	float TowBreakSeconds = 1.0f;
+
+	/** A charged throw of a person goes at the grabber's outside throw speed (OutsideThrowMin/MaxSpeedCmS) x this. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "0", ClampMax = "2"))
+	float TowThrowScale = 0.75f;
+
+	/** Server: a towed remote player's own position is taken (no correction) within this of the server's (cm): each
+	 *  machine tows against its own copy of the rescuer, a ping apart. Also for TowReleaseTrustSeconds after the release. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "0", Units = "Centimeters"))
+	float TowClientTrustCm = 250.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tow", meta = (ClampMin = "0", Units = "Seconds"))
+	float TowReleaseTrustSeconds = 1.0f;
+
 	// ---- Tether ----
 
 	/** The line on each reel (cm). Ship layout pass (Docs/ShipLayout_Plan.md "Grab rails and reach"): 30 m, so every outside

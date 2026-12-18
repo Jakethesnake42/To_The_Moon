@@ -23,6 +23,8 @@ namespace TTMEvaPerf
 		RailSight,		// EVA movement: rail line-of-sight
 		DishMount,		// AEvaAntennaMount ticks
 		Pods,			// AEvaThrusterPod ticks
+		Tow,			// F6c: the tow hand-hold and the adrift drift cap in the EVA move, the server's tow checks
+		Hazards,		// F6c: the asteroid shake-off and near-miss shove (server, per event)
 		Count
 	};
 

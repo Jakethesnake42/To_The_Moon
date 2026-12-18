@@ -27,7 +27,7 @@ public class ToTheMoon : ModuleRules
 		});
 
 		// RenderCore: GWhiteTexture for canvas triangles (HUD panels, the radar scope picture)
-		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "CoreOnline" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"ToTheMoon"

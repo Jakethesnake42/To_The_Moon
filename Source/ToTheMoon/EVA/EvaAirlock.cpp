@@ -10,6 +10,7 @@
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaTetherReel.h"
 #include "EVA/EvaPhysicsTypes.h"
+#include "EVA/OutsideStateComponent.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/HoldVolume.h"
 #include "Passengers/PaperCup.h"
@@ -1799,7 +1800,11 @@ bool AEvaAirlock::BuildPilotPanelLine(const UObject* WorldContextObject, FString
 		{
 			if (IsValid(*It) && UEvaSuitComponent::Get(*It) && TTMEvaPhysicsBridge::IsOutside(*It))
 			{
-				Names.Add(TTMSuitColours::ChipToken(It->GetPlayerState()) + TTMEvaAirlockLocal::EvaAirlockWho(*It));
+				// F6c: an adrift one carries their beacon ("Kit BEACON 0:41", "Kit ON HULL", "Kit TUG 0:08")
+				const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(*It);
+				const FString Beacon = Outside ? Outside->BuildBeaconShortText() : FString();
+				Names.Add(TTMSuitColours::ChipToken(It->GetPlayerState()) + TTMEvaAirlockLocal::EvaAirlockWho(*It)
+					+ (Beacon.IsEmpty() ? FString() : TEXT(" ") + Beacon));
 			}
 		}
 	}
@@ -1863,6 +1868,12 @@ FString AEvaAirlock::BuildDebugLine(const UObject* WorldContextObject, FLinearCo
 		else if (bOutside)
 		{
 			Entry += TEXT(", ADRIFT");
+			// F6c: the beacon or the tug
+			if (const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(*It))
+			{
+				const FString Beacon = Outside->BuildBeaconShortText();
+				Entry += Beacon.IsEmpty() ? FString() : TEXT(" ") + Beacon;
+			}
 			OutColor = FLinearColor(1.0f, 0.55f, 0.1f);
 		}
 		else if (!bClipped)

@@ -53,6 +53,7 @@
 #include "EVA/EvaDebug.h"
 #include "EVA/EvaJobComponent.h"
 #include "EVA/EvaOuterJobPoint.h"
+#include "EVA/OutsideStateComponent.h"
 #include "GameFramework/PawnMovementComponent.h"
 
 namespace TTMPaxTraceHelpers
@@ -334,7 +335,8 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 			return HitPassenger->GetNetState().Seat.Get();
 		}
 
-		if (HitActor && HitActor->Implements<UUseInteractable>())
+		// A crewmate is never a Use target (F6c: a crew pawn is usable only as its owner's own D-ring, below)
+		if (HitActor && HitActor->Implements<UUseInteractable>() && !Cast<APawn>(HitActor))
 		{
 			return HitActor;
 		}
@@ -357,6 +359,12 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 	if (OwnSeat)
 	{
 		return OwnSeat;
+	}
+
+	// F6c: outside and clipped, looking down at your chest with nothing usable in view: your own D-ring (hold to unclip)
+	if (const UOutsideStateComponent* OwnOutside = UOutsideStateComponent::Get(GetPawn()); OwnOutside && OwnOutside->CanUnclipSelf(this, true))
+	{
+		return GetPawn();
 	}
 
 	// F5.3: a welder with nothing to weld in front of it makes a harmless shower of sparks (it is its own target)
@@ -731,6 +739,11 @@ bool AToTheMoonPlayerController::HasUseLineOfSight(const AActor* Target) const
 	// The tool in your own hands (the extinguisher sprays itself) is always in sight; it is never in the way either
 	ARepairTool* HeldTool = ARepairTool::GetHeldTool(ControlledPawn);
 	if (HeldTool && HeldTool == Target)
+	{
+		return true;
+	}
+	// F6c: your own D-ring is on your chest
+	if (Target == ControlledPawn)
 	{
 		return true;
 	}
@@ -2573,6 +2586,27 @@ void AToTheMoonPlayerController::EvaUnclip()
 {
 #if !UE_BUILD_SHIPPING
 	ServerEvaCommand(TEXT("Unclip"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::EvaAdriftStatus()
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("AdriftStatus"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::EvaBeacon(const FString& Seconds)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Beacon"), Seconds);
+#endif
+}
+
+void AToTheMoonPlayerController::EvaTugNow(const FString& Now)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("TugNow"), Now);
 #endif
 }
 

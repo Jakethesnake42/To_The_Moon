@@ -529,6 +529,18 @@ public:
 	UFUNCTION(Exec)
 	void EvaUnclip();
 
+	/** F6c (EVA/OutsideStateComponent.h), server: EvaAdriftStatus (everyone's outside state, beacon, report, distance from
+	 *  the hull), EvaBeacon [s] (your beacon has s left, default 5; adrift only), EvaTugNow [now] (call the tug for everyone
+	 *  adrift: honk and the wait, or "now" = picked up at once). */
+	UFUNCTION(Exec)
+	void EvaAdriftStatus();
+
+	UFUNCTION(Exec)
+	void EvaBeacon(const FString& Seconds);
+
+	UFUNCTION(Exec)
+	void EvaTugNow(const FString& Now);
+
 	UFUNCTION(Exec)
 	void EvaStatus(const FString& Where);
 

@@ -3,8 +3,10 @@
 #include "EVA/EvaWorldSubsystem.h"
 #include "EVA/EvaTypes.h"
 #include "EVA/EvaPhysicsTypes.h"
+#include "EVA/EvaPerf.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaTetherComponent.h"
+#include "EVA/OutsideStateComponent.h"
 #include "EVA/GrabRail.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Flight/ShipNavComponent.h"
@@ -15,6 +17,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
+#include "HAL/IConsoleManager.h"
 
 namespace TTMEvaWorldLocal
 {
@@ -26,6 +29,77 @@ namespace TTMEvaWorldLocal
 
 	/** Server: try to hook the nav and the director this often until both are found (s). */
 	constexpr double TTMEvaWorldBindRetrySeconds = 1.0;
+
+	/** F6c: a hazard threw this person off: the outside state hears of it (an unclipped one becomes adrift, cause Event;
+	 *  a clipped one just swings on the tether, no state change). */
+	void TTMEvaWorldReportShakenOff(ACharacter* Character, const FVector& Push)
+	{
+		if (UOutsideStateComponent* Outside = UOutsideStateComponent::Get(Character))
+		{
+			Outside->NotifyShakenOff(Push);
+		}
+	}
+
+	/** Debug (server world): the first spacewalker on a rail, else null. */
+	ACharacter* TTMEvaWorldFirstOnRail(UWorld* World)
+	{
+		for (TActorIterator<ACharacter> It(World); It; ++It)
+		{
+			const UToTheMoonCharacterMovementComponent* Move = Cast<UToTheMoonCharacterMovementComponent>(It->GetCharacterMovement());
+			if (Move && Move->IsOnRail())
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	/** ttm.Eva.TestRockHit [metres] [heavy]: a fake asteroid hit on the hull (no damage) that many metres along the rail
+	 *  from the first spacewalker on a rail (default 2): runs the shake-off exactly as a real hit does. Host only. */
+	FAutoConsoleCommandWithWorldAndArgs GTTMEvaWorldTestRockHitCmd(
+		TEXT("ttm.Eva.TestRockHit"),
+		TEXT("F6c: fake asteroid hit [metres along the rail from the first spacewalker on a rail, default 2] [heavy] (host; no damage)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (!World || World->GetNetMode() == NM_Client)
+			{
+				UE_LOG(LogEVA, Warning, TEXT("[EVA] ttm.Eva.TestRockHit runs on the host (server) only."));
+				return;
+			}
+			ACharacter* Walker = TTMEvaWorldFirstOnRail(World);
+			const UToTheMoonCharacterMovementComponent* Move = Walker ? Cast<UToTheMoonCharacterMovementComponent>(Walker->GetCharacterMovement()) : nullptr;
+			const AGrabRail* Rail = Move ? Move->GetEvaRail() : nullptr;
+			UEvaWorldSubsystem* Eva = UEvaWorldSubsystem::Get(World);
+			if (!Rail || !Eva)
+			{
+				UE_LOG(LogEVA, Warning, TEXT("[EVA] ttm.Eva.TestRockHit: nobody is on a rail."));
+				return;
+			}
+			const float Metres = Args.Num() > 0 && Args[0].IsNumeric() ? FCString::Atof(*Args[0]) : 2.0f;
+			const bool bHeavy = Args.ContainsByPredicate([](const FString& Arg) { return Arg.Equals(TEXT("heavy"), ESearchCase::IgnoreCase); });
+			const FVector HitWorld = Rail->GetPointAt(Move->GetEvaRailDistanceCm() + Metres * 100.0f);
+			UE_LOG(LogEVA, Log, TEXT("[EVA] TestRockHit: %s hit %.1f m from %s (no damage)."), bHeavy ? TEXT("heavy") : TEXT("light"),
+				FVector::Dist(HitWorld, Walker->GetActorLocation()) / 100.0f, *GetNameSafe(Walker));
+			Eva->ServerAsteroidHit(HitWorld, bHeavy, TEXT("TestRockHit"));
+		}));
+
+	/** ttm.Eva.TestNearMiss: a fake near miss (sideways shove) for everyone outside. Host only. */
+	FAutoConsoleCommandWithWorldAndArgs GTTMEvaWorldTestNearMissCmd(
+		TEXT("ttm.Eva.TestNearMiss"),
+		TEXT("F6c: fake near-miss shove for every spacewalker on a rail (host)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UEvaWorldSubsystem* Eva = UEvaWorldSubsystem::Get(World);
+			if (!World || World->GetNetMode() == NM_Client || !Eva)
+			{
+				UE_LOG(LogEVA, Warning, TEXT("[EVA] ttm.Eva.TestNearMiss runs on the host (server) only."));
+				return;
+			}
+			const AShipInteriorVolume* Volume = AShipInteriorVolume::Get(World);
+			const FVector Nose = Volume ? Volume->GetNoseDirection() : FVector::ForwardVector;
+			const FVector Right = FVector::CrossProduct(FVector::UpVector, Nose).GetSafeNormal();
+			Eva->ServerAsteroidNearMiss(Right, TEXT("TestNearMiss"));
+		}));
 
 	int16 TTMEvaWorldQuantizeFelt(double Value)
 	{
@@ -147,6 +221,7 @@ void UEvaWorldSubsystem::RegisterRail(AGrabRail* Rail)
 	{
 		Rails.Add(Rail);
 		bRailsDirty = true;
+		bRailBoundsDirty = true;
 		if (Rails.Num() > 255)
 		{
 			UE_LOG(LogEVA, Error, TEXT("[EVA] More than 255 grab rails: the extra ones can't be held (one byte on the wire)."));
@@ -164,6 +239,27 @@ void UEvaWorldSubsystem::UnregisterRail(AGrabRail* Rail)
 			Entry.Reset();
 		}
 	}
+	bRailBoundsDirty = true;
+}
+
+const FBox& UEvaWorldSubsystem::GetRailBounds() const
+{
+	if (bRailBoundsDirty)
+	{
+		bRailBoundsDirty = false;
+		RailBounds = FBox(ForceInit);
+		for (const TWeakObjectPtr<AGrabRail>& Entry : Rails)
+		{
+			if (const AGrabRail* Rail = Entry.Get())
+			{
+				if (Rail->GetCachedBounds().IsValid)
+				{
+					RailBounds += Rail->GetCachedBounds();
+				}
+			}
+		}
+	}
+	return RailBounds;
 }
 
 void UEvaWorldSubsystem::SortRailsIfNeeded() const
@@ -368,10 +464,10 @@ void UEvaWorldSubsystem::HandleLaneWallBump(float SidewaysSpeedMs)
 		return;
 	}
 	// Straight off the hull (TryGripBreak adds the rail's out on top of the push; here the push is all "out")
-	ServerThrowOffRails(FVector::ZeroVector, UEvaPhysicsSettings::GetTuning().LaneBumpThrowCmS, TEXT("lane wall bump"));
+	ServerThrowOffRails(FVector::ZeroVector, UEvaPhysicsSettings::GetTuning().LaneBumpThrowCmS, TEXT("lane wall bump"), true);
 }
 
-void UEvaWorldSubsystem::ServerThrowOffRails(const FVector& PushCmS, float OutwardCmS, const TCHAR* Why)
+int32 UEvaWorldSubsystem::ServerThrowOffRails(const FVector& PushCmS, float OutwardCmS, const TCHAR* Why, bool bHazard)
 {
 	int32 Thrown = 0;
 	int32 Held = 0;
@@ -393,6 +489,10 @@ void UEvaWorldSubsystem::ServerThrowOffRails(const FVector& PushCmS, float Outwa
 		if (Move->TryGripBreak(Push, Why))
 		{
 			++Thrown;
+			if (bHazard)
+			{
+				TTMEvaWorldLocal::TTMEvaWorldReportShakenOff(*It, Push);
+			}
 		}
 		else
 		{
@@ -403,6 +503,79 @@ void UEvaWorldSubsystem::ServerThrowOffRails(const FVector& PushCmS, float Outwa
 	{
 		UE_LOG(LogEVA, Log, TEXT("[EVA] %s: %d spacewalker(s) thrown off, %d held on (braced)."), Why, Thrown, Held);
 	}
+	return Thrown;
+}
+
+int32 UEvaWorldSubsystem::ServerAsteroidHit(const FVector& HitWorld, bool bHeavy, const TCHAR* ZoneName)
+{
+	const UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return 0;
+	}
+	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
+	if (T.AsteroidShakeRadiusCm <= 0.0f)
+	{
+		return 0;
+	}
+	TTMEvaPerf::FScope Timer(TTMEvaPerf::ESlot::Hazards);
+	const float Speed = bHeavy ? T.AsteroidShakeHeavyCmS : T.AsteroidShakeLightCmS;
+	int32 Thrown = 0;
+	int32 Held = 0;
+	int32 Far = 0;
+	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
+	{
+		UToTheMoonCharacterMovementComponent* Move = Cast<UToTheMoonCharacterMovementComponent>(It->GetCharacterMovement());
+		if (!Move || !Move->IsOnRail())
+		{
+			continue;
+		}
+		const FVector Centre = It->GetActorLocation();
+		const float Distance = static_cast<float>(FVector::Dist(Centre, HitWorld));
+		if (Distance > T.AsteroidShakeRadiusCm)
+		{
+			++Far;
+			continue;
+		}
+		// Away from the hit (straight out of the rail when the hit is right under the hands)
+		FVector Away = (Centre - HitWorld).GetSafeNormal();
+		if (Away.IsNearlyZero())
+		{
+			const AGrabRail* Rail = Move->GetEvaRail();
+			Away = Rail ? Rail->GetOutAt(Move->GetEvaRailDistanceCm()) : FVector::UpVector;
+		}
+		const FVector Push = Away * Speed;
+		const FString Why = FString::Printf(TEXT("asteroid hit on %s %.1f m away"), ZoneName ? ZoneName : TEXT("the hull"), Distance / 100.0f);
+		if (Move->TryGripBreak(Push, *Why))
+		{
+			++Thrown;
+			TTMEvaWorldLocal::TTMEvaWorldReportShakenOff(*It, Push);
+		}
+		else
+		{
+			++Held;
+		}
+	}
+	if (Thrown + Held > 0)
+	{
+		UE_LOG(LogEVA, Log, TEXT("[EVA] Asteroid %s hit on %s: %d spacewalker(s) shaken off, %d held on (braced or cooling down), %d out of the %.1f m radius."),
+			bHeavy ? TEXT("HEAVY") : TEXT("light"), ZoneName ? ZoneName : TEXT("the hull"), Thrown, Held, Far, T.AsteroidShakeRadiusCm / 100.0f);
+	}
+	return Thrown;
+}
+
+int32 UEvaWorldSubsystem::ServerAsteroidNearMiss(const FVector& ShoveDirectionWorld, const TCHAR* Why)
+{
+	const UWorld* World = GetWorld();
+	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
+	if (!World || World->GetNetMode() == NM_Client || T.NearMissShakeCmS <= 0.0f)
+	{
+		return 0;
+	}
+	TTMEvaPerf::FScope Timer(TTMEvaPerf::ESlot::Hazards);
+	const FVector Direction = ShoveDirectionWorld.GetSafeNormal();
+	// The ship lurches one way: the spacewalker's body goes the other (like the felt push of a hard turn)
+	return ServerThrowOffRails(Direction * T.NearMissShakeCmS, 0.0f, Why, true);
 }
 
 void UEvaWorldSubsystem::ServerUpdateArrivalSetDown()

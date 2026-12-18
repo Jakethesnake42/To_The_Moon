@@ -57,6 +57,21 @@ public:
 	/** Every rail, in wire order (nulls skipped by callers). */
 	const TArray<TWeakObjectPtr<AGrabRail>>& GetRails() const;
 
+	/** F6c: the box round every grab rail (the hull, for the adrift drift cap); invalid with no rails. Cached. */
+	const FBox& GetRailBounds() const;
+
+	// ---- F6c hazards outside (server; Docs/EVA_Plan.md "Hazards while outside") ----
+
+	/** Server: an asteroid hit the hull at HitWorld (UAsteroidFieldComponent): unbraced spacewalkers on a rail within
+	 *  AsteroidShakeRadiusCm are shaken off, pushed away from the hit; an unclipped one is also reported to the outside
+	 *  state (UOutsideStateComponent::NotifyShakenOff, cause Event). Never touches a tether, never hits a person.
+	 *  Returns how many were shaken off. */
+	int32 ServerAsteroidHit(const FVector& HitWorld, bool bHeavy, const TCHAR* ZoneName);
+
+	/** Server: a near miss or a glancing blow shoved the ship (world direction of the shove, any length): a felt push
+	 *  like a hard turn, unbraced spacewalkers on a rail are thrown off along it (NearMissShakeCmS). */
+	int32 ServerAsteroidNearMiss(const FVector& ShoveDirectionWorld, const TCHAR* Why);
+
 	// ---- Felt push (the outside felt push, Docs/EVA_Plan.md "Felt motion") ----
 
 	/** Felt push quantization step (cm/s^2): the move carries it as two int16. */
@@ -92,8 +107,9 @@ private:
 	/** Server: the hard-manoeuvre grip break (the same rule the nav uses for kicks inside, with the EVA tuning). */
 	void ServerUpdateGripBreak(double Now);
 
-	/** Server: throws every unbraced spacewalker on a rail off with this push (world, cm/s); bOutward adds the rail's out. */
-	void ServerThrowOffRails(const FVector& PushCmS, float OutwardCmS, const TCHAR* Why);
+	/** Server: throws every unbraced spacewalker on a rail off with this push (world, cm/s); bOutward adds the rail's out.
+	 *  bHazard: a hazard (F6c), so an unclipped one thrown off is reported to the outside state. Returns how many. */
+	int32 ServerThrowOffRails(const FVector& PushCmS, float OutwardCmS, const TCHAR* Why, bool bHazard = false);
 
 	/** Server: the docking brake started: set down whoever the arrival reel-in did not bring back in. */
 	void ServerUpdateArrivalSetDown();
@@ -102,6 +118,8 @@ private:
 
 	mutable TArray<TWeakObjectPtr<AGrabRail>> Rails;
 	mutable bool bRailsDirty = false;
+	mutable FBox RailBounds = FBox(ForceInit);
+	mutable bool bRailBoundsDirty = true;
 
 	TWeakObjectPtr<AEvaAirlock> CachedAirlock;
 	double LastAirlockLookupTime = -1000.0;

@@ -128,6 +128,7 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_CockpitDoorKnock.wav` | Three hollow knuckle raps on the cockpit door, 'tok-tok-tok' | Slot to add: at the leaf's `Knock` socket when a passenger knocks on the shut door. ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_CockpitDoorKnock` |
 | `SFX/SFX_HullCamChannel.wav` | The hull-camera selector turning one detent: a short rotary 'clunk' | Slot to add: at the console's HullCamSelector socket each time the channel changes (AUTO, 1-4). ATT_SFX_Small | one-shot (0.12 s) | `/Game/Audio/SFX/SFX_HullCamChannel` |
 | `SFX/SFX_HullCamOn.wav` | The Hull-O-Vision monitor warming up: a relay tick and a rising tube hum | Slot to add: at SM_FlightDeck_HullCamMonitor's Screen socket when it powers on (PowerOn 0 -> 1). ATT_SFX_Small | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_HullCamOn` |
+| `SFX/SFX_TugHonk.wav` | The Gopher Recovery Tug's horn: a cheery, wheezy, slightly off-key tugboat double honk 'HONK-HONNNK' | `UOutsideStateComponent::TugHonkSound` (EVA C++, loads `/Game/Audio/SFX/SFX_TugHonk`, falls back to SFX_DeliveryBuzzer); PlaySound2D on every client, no attenuation | one-shot (1.2 s) | `/Game/Audio/SFX/SFX_TugHonk` |
 
 ## Setup suggestions
 
@@ -145,7 +146,7 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
   - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;
     F6: CycleOut, CycleIn, HatchOpen, HatchClose).
   - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds);
-    F6: SuitBreath (the wearer only), RadioCrackle_01-03.
+    F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D).
 - **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in
   Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue
   to DamageSound instead of the wave. Add a Sound Concurrency of max 4 (stop quietest) so a toppled stack
@@ -158,7 +159,7 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
   F5: LeakHiss 0.5, FireCrackle 0.6 (times the fire's size), BoxSparks 0.5, PlugWhistle 0.3, CorkWhistle 0.3, WeldBuzz 0.45,
   WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7;
   F6: CycleOut and CycleIn 0.7, ReelRatchet 0.4, ReelPayout 0.3, SelfReel 0.4, RailHands 0.3, SuitBreath 0.25, AdriftBuzzer 0.4;
-  F6b: RivetGun 0.6, Scrape 0.5, PryCreak 0.5, LanyardBonk 0.6;
+  F6b: RivetGun 0.6, Scrape 0.5, PryCreak 0.5, LanyardBonk 0.6; F6c: TugHonk 0.6 (dense saturated reeds, heard 2D);
   everything else 1.0.
   Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the
   zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.

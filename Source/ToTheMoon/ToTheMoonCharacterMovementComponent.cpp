@@ -10,6 +10,7 @@
 #include "Physics/RepairPhysicsComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "EVA/EvaMovement.h"
+#include "EVA/EvaPhysicsTypes.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
@@ -130,6 +131,8 @@ void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLi
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedShove, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaRailIndex, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaFlags, COND_SkipOwner);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, EvaTowState);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, EvaTowTarget);
 }
 
 uint8 UToTheMoonCharacterMovementComponent::QuantizeCarrySpeed(float Multiplier)
@@ -1090,10 +1093,12 @@ void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevel
 	CheckServerDisplacement(TEXT("tick"));
 	ServerCheckShoveTimeout();
 	ServerTrackSuit();
+	ServerUpdateEvaTow();
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	TrackServerLocation();	// based movement (standing on a moving crate) moves it inside the tick
 	UpdateClientCrateStandIgnores();
 	UpdateAttachedPawnIgnores();
+	UpdateEvaTowIgnores();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1181,6 +1186,29 @@ void UToTheMoonCharacterMovementComponent::EndPlay(const EEndPlayReason::Type En
 		}
 	}
 	AttachedPawnIgnores.Reset();
+	// F6c: a tow ends with either person (EVA/EvaTow.cpp)
+	if (CharacterOwner && CharacterOwner->HasAuthority())
+	{
+		if (ACharacter* Towed = GetEvaTowTarget())
+		{
+			if (UToTheMoonCharacterMovementComponent* TowedMove = Cast<UToTheMoonCharacterMovementComponent>(Towed->GetCharacterMovement()))
+			{
+				TowedMove->ServerEndEvaTow(false, FVector::ZeroVector, TEXT("the rescuer left"));
+			}
+		}
+		if (IsEvaTowed())
+		{
+			ServerEndEvaTow(false, FVector::ZeroVector, TEXT("the towed person left"));
+		}
+	}
+	if (AActor* TowIgnored = EvaTowIgnoredActor.Get())
+	{
+		if (UPrimitiveComponent* Capsule = CharacterOwner ? CharacterOwner->GetCapsuleComponent() : nullptr)
+		{
+			Capsule->IgnoreActorWhenMoving(TowIgnored, false);
+		}
+	}
+	EvaTowIgnoredActor.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -1446,6 +1474,36 @@ bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(f
 		}
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: teleport trust block timed out after %.1f s"), *GetNameSafe(CharacterOwner), TeleportTrustBlockMaxSeconds);
 		TeleportTrustBlockStart = -1.0;
+	}
+
+	// F6c tow: the towed owner tows against its own copy of the rescuer (a ping from the server's): take its position,
+	// whatever the mode (it may cross the hatch a move before or after the server's copy). From the same budget as the
+	// crate trust, sized for the tow: it holds up to TowClientTrustCm and refills at twice the tow's top speed, so a
+	// client can never gain more than its own legal speed again through it (each adopt re-syncs the two copies, so a
+	// tow's per-move error is a few cm).
+	if (ServerTrustsEvaTowClient(ClientWorldLocation))
+	{
+		const FEvaPhysicsTuning& TowTuning = UEvaPhysicsSettings::GetTuning();
+		const float TowError = static_cast<float>(FVector::Dist(ClientWorldLocation, UpdatedComponent->GetComponentLocation()));
+		const float TowCap = FMath::Max(PhysicsContactClientTrustCm, TowTuning.TowClientTrustCm);
+		const float TowRefill = FMath::Max(PhysicsContactTrustCmPerSecond, 2.f * TowTuning.TowMaxSpeedCmS);
+		TrustBudgetCm = TrustBudgetCm < 0.f ? TowCap
+			: FMath::Min(TowCap, FMath::Max(TrustBudgetCm, 0.f) + static_cast<float>(Now - TrustBudgetTime) * TowRefill);
+		TrustBudgetTime = Now;
+		if (TowError <= TrustBudgetCm && IsTrustedMoveClear(ClientWorldLocation))
+		{
+			TrustBudgetCm -= TowError;
+			bTrustClientPositionThisMove = true;
+			bNetworkLargeClientCorrection = false;
+			return false;
+		}
+		if (Now - LastTrustLogTime >= TTMMoveTrustLogIntervalSeconds)
+		{
+			LastTrustLogTime = Now;
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: did not trust towed client position (error %.1f cm, %s); corrected"),
+				*GetNameSafe(CharacterOwner), TowError, TowError > TrustBudgetCm ? TEXT("over the tow budget") : TEXT("a wall is in the way"));
+		}
+		return true;
 	}
 
 	// Modes may differ only between walking and falling (standing on a crate copy the server does not have there, or
