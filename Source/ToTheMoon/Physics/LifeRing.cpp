@@ -11,6 +11,7 @@
 #include "EVA/EvaWorldSubsystem.h"
 #include "EVA/EvaTetherComponent.h"
 #include "Flight/FlightDeckAssets.h"
+#include "Preflight/HoldDoor.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
@@ -244,8 +245,10 @@ void ALifeRing::ApplyZone()
 		return;
 	}
 	const bool bOutside = !bParked && IsOutsideShip();
-	const bool bGravity = !bParked && !bOutside;
 	const bool bHeld = HeldPerson != nullptr;
+	// No gravity with someone on it (they are outside): reeled through the door it stays at the door's mid-height on the
+	// axis until they have crossed, instead of dropping to the floor and towing them down into the sill
+	const bool bGravity = !bParked && !bOutside && !bHeld;
 	if (bZoneApplied && bOutside == bZoneOutside && bHeld == bZoneHeld && RingMesh->IsGravityEnabled() == bGravity)
 	{
 		return;
@@ -933,6 +936,23 @@ FVector ALifeRingReel::ServerReelTarget(const ALifeRing& OwnRing)
 		SetReelPhase(ETTMRingReelPhase::Home, Person ? TEXT("both inside") : TEXT("inside"));
 		return Anchor;
 	}
+
+	// Someone on the ring outside a shut rear door: the ring holds them against it (say so once, not silently)
+	const AHoldDoor* OuterDoor = Airlock ? Airlock->GetOuterDoor() : nullptr;
+	const bool bDoorShut = OuterDoor && OuterDoor->IsFullyClosed();
+	if (bDoorShut && Person && !bPersonInside)
+	{
+		if (!bLoggedDoorShut)
+		{
+			bLoggedDoorShut = true;
+			UE_LOG(LogCargoPhysics, Warning, TEXT("[Ring] %s reel: the rear door is shut, so %s is held outside it (%.0f cm out); open the door to bring them in."),
+				*GetName(), *GetNameSafe(Person), PersonDepth);
+		}
+	}
+	else
+	{
+		bLoggedDoorShut = false;
+	}
 	if (ReelPhase == ETTMRingReelPhase::Home && !bRingInside)
 	{
 		SetReelPhase(ETTMRingReelPhase::Approach, TEXT("out of the ship again"));
@@ -985,6 +1005,26 @@ FVector ALifeRingReel::ServerReelTarget(const ALifeRing& OwnRing)
 		return ThroughPoint;
 	}
 	return AxisPoint;
+}
+
+void ALifeRingReel::ServerResetForMission()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	bDebugReel = false;
+	bLoggedReeling = false;
+	bLoggedDoorShut = false;
+	SetReelPhase(ETTMRingReelPhase::Approach, nullptr);
+	if (ALifeRing* OwnRing = Ring.Get(); OwnRing && !OwnRing->IsParked())
+	{
+		OwnRing->ServerPark(GetHookTransform(), TEXT("mission start"));
+	}
+	if (Rope && Rope->GetMaxLengthCm() != RopeLengthCm)
+	{
+		Rope->SetMaxLengthCm(RopeLengthCm);
+	}
 }
 
 FString ALifeRingReel::DescribeForDebug() const

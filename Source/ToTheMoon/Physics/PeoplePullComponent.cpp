@@ -8,6 +8,7 @@
 #include "EVA/EvaWorldSubsystem.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaMovement.h"
+#include "Physics/LifeRing.h"
 #include "Flight/CockpitDoor.h"
 #include "Passengers/PassengerCharacter.h"
 #include "Passengers/PassengerManifestComponent.h"
@@ -793,6 +794,14 @@ void UPeoplePullComponent::ServerResetForMission()
 		}
 	}
 	Tracks.Reset();
+	// The life ring back on its hook (a ring left out on its rope would start the next mission outside)
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<ALifeRingReel> It(World); It; ++It)
+		{
+			It->ServerResetForMission();
+		}
+	}
 	PullState.bActive = false;
 	PullState.Source = ETTMPullSource::None;
 	GetOwner()->ForceNetUpdate();

@@ -209,6 +209,10 @@ public:
 	/** Server: one line of the reel's state for logs and the test command. */
 	FString DescribeForDebug() const;
 
+	/** Server, at MissionStart (UPeoplePullComponent::ServerResetForMission): the ring back on its hook, the rope full
+	 *  length, the steering and the test crank reset. */
+	void ServerResetForMission();
+
 	/** The rope out (cm): 0 while the ring is parked. */
 	float GetRopeOutCm() const;
 
@@ -376,6 +380,9 @@ protected:
 
 	/** Server: the test command's virtual crank. */
 	bool bDebugReel = false;
+
+	/** Server: the "door is shut" line was logged (once per hold against it). */
+	bool bLoggedDoorShut = false;
 
 	/** Server: the steering point for this tick (and logs the phase changes). */
 	FVector ServerReelTarget(const ALifeRing& OwnRing);
