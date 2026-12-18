@@ -1114,8 +1114,8 @@ one-shot at the monitor. Both `ATT_SFX_Small`.
    avocado green, muted gold, a cool white, a blue-black).
 2. Two values per suit: body in the player colour, trim on gloves, boots, knee pads and crest edges (new rigid gloves, boots
    and knee pads, the board's "contrasting gloves, boots and knee pads").
-3. The colour shows only while suited; the uniform inside the ship stays Shuttle Orange for everyone. (Whether the uniform
-   also carries the player colour, say on the collar and cuffs, is open question 19 for Jake.)
+3. The colour shows only while suited; the uniform inside the ship stays Shuttle Orange for everyone. (Superseded by the
+   producer's call: the indoor uniform carries the player colour on the collar and cuffs; see Review 1, item 3.)
 4. The default order Shuttle Orange, Cobalt Blue, Moon White, Jet Black.
 5. Names are never written in their colour; a colour chip goes before the name.
 6. The monitor sits on a cheek block at the pilot's left (not on the copilot's half: it is the pilot's, and the copilot's
@@ -1123,6 +1123,46 @@ one-shot at the monitor. Both `ATT_SFX_Small`.
 7. Four fixed cameras with a selector and an AUTO setting, rather than a camera that flies after a walker: fixed cameras are
    cheaper, read as 60s TV, and let the pilot lose a walker behind the hull (more shouting).
 8. Amber, 160 x 120, 10 fps, posterized and scanlined: the CRT rule (amber screens) and the cost rule.
+
+### Review 1: F6d renders 34-35 (art-director, 17 Dec 2026, build cc990e7)
+
+Reviewed `Renders/34_SuitColours` and `35_HullCam` (colour and `_Gray`), and the tool board shots
+`Saved/Shots/F6b/f6b2_board_*.png` and `f6b_board_both.png`. **Verdict: nothing blocks the import.** One fix for the indoor
+uniform and one for the tool board come before the in-game art pass; two camera aims are tuned in game.
+
+**What passes:** the eight suits read on space, on the hull and in the hold, in colour and in grey: Jet Black by its light
+gloves, boots, knees and tanks on space, Moon White by its Ink trim on the cream hull, the mid suits by value. The crest
+reads from behind and the tether twists carry the colours. The
+monitor is found from the pilot's seat and from the cockpit door, the selector's legends and Hi-Vis pointer read, the
+Hull-O-Vision cabinet is right, and the four feeds are amber, posterized and scanlined with their labels. The seat backs now
+carry their cushion colours (ShipLayout Review 1 fix 4).
+
+**Rulings on the four reported deviations:**
+1. **Monitor placement** (cheek block X -46 to -5, top at 52; screen centre deck (-46, +143, 75); from `PilotEye` 62.6 deg
+   left, 25.9 deg down, 1.06 m): **accepted.** It hides no pane, which is better than the brief, and it stays well inside the
+   pilot's look limits (yaw 120). Section 23's numbers are replaced by these.
+2. **Cabinet 36 x 30, bezel 2.5:** accepted.
+3. **Shuttle Orange collar and cuffs indoors** (the producer's call: the uniform carries the player colour on the collar and
+   cuffs): **fix before the in-game art pass.** Rule: the indoor bands are the body colour with trim-colour piping, **except
+   when the body colour is the uniform's own (Shuttle Orange): then the bands are solid Cabin Teal (its trim) with Ink
+   piping.** Not cream: cream would read as Moon White's white bands. Also widen the bands so they read across the cabin:
+   cuffs 8 cm (now about 4), the collar a 6 cm ring. Cobalt's bands (87, Starlight piping) and the orange player's teal
+   bands (104, Ink piping) differ in piping as well as hue.
+4. **Both boots one mesh shape:** fine (the moon boot is symmetrical).
+
+**Tool board: make it narrower (before the in-game art pass).** Between the hold's portholes at bays 100 and 300 its chrome
+edge is about 1 cm from both porthole rings, so the two chrome edges read as touching and the bay looks crammed. Make the
+board **104 wide** (about 9 cm clear of each ring) and re-lay the tools inside it; if a tool does not fit, make the board up to 90
+tall (moving the header up with it) rather than wider. Halos and `Home_*` sockets move with the tools.
+
+**Wait for the in-game review (editor-operator tunes, art-director judges):**
+- **1 DOOR aim:** the feed shows the crown's aft end and a foreshortened aft face; the door is hard to find. Tilt it further
+  down (or move the camera lower on the boom) until the door opening fills the lower middle third of the frame.
+- **4 STBD aim:** the hull fills half the frame from very close. Turn it about 5 degrees less inboard so the flank runs along
+  one side and the CabinStarboard plate is in frame.
+- A walker at a job point on each channel (about 12 px tall at 15 m), and AUTO following an adrift crew member.
+- The monitor's taped card (KEEP AN EYE ON THEM. / THEY'RE NOT INSURED.) is not visible in the renders: check it is on the
+  cabinet top.
 
 ## Sounds (placeholders in `Tools/Audio/synth_sfx.py`)
 

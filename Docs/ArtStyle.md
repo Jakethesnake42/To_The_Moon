@@ -131,8 +131,9 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
 - Low poly, smooth-shaded, around 3 heads tall so hands and expressions read from across the cabin.
 - Wearing the company uniform: Shuttle Orange jumpsuit, teal trim, 60s bubble helmet for EVA. **Each player's EVA suit
   has its own colour (decided by Jake, 17 Dec 2026):** the suit body in one of eight player colours (see "Player suit
-  colours") with contrasting trim on the gloves, boots and knee pads. The uniform inside the ship stays orange (open
-  question 19).
+  colours") with contrasting trim on the gloves, boots and knee pads. Inside the ship the uniform stays orange with the
+  player colour on the collar and cuffs (the producer's call, 17 Dec 2026); the orange player's bands are Cabin Teal with
+  Ink piping, so they still show on an orange uniform.
 - Customisation (a mission reward): head shape, skin tone, antenna, hats, badges, uniform variants.
 - **Passengers are humans only (decided).** Same low-poly style and proportions, dressed as 60s travellers (suits,
   hats, dresses, tour-group shirts) in muted versions of the palette, so the alien crew in their bright uniforms
@@ -682,8 +683,8 @@ not refused. **Art calls [art-director, 17 Dec 2026]**, Jake can overrule any (o
     hangs them under the belly). All in `Docs/Art/ShipLayout_Brief.md`.
 19. **Player colours and the hull camera: art calls (17 Dec 2026, overrule any).** The eight swatches (each shifted off the
     reserved colour of the same name); a light or dark trim on new rigid gloves, boots and knee pads; the colour only while
-    suited, with the uniform inside staying orange for everyone (**for Jake:** should the uniform also carry the player
-    colour, for example on the collar and cuffs, so friends are told apart inside the ship too?); the default order Shuttle
+    suited (since then the producer added collar and cuffs in the player colour on the indoor uniform; the orange player's
+    are Cabin Teal); the default order Shuttle
     Orange, Cobalt Blue, Moon White, Jet Black; the hull-camera monitor on a cheek block at the pilot's left; four fixed
     cameras with a selector and AUTO, not a following camera; the amber 160 x 120, 10 fps feed. All in
     `Docs/Art/EVA_Brief.md` sections 22-23.
