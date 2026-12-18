@@ -319,6 +319,39 @@ Built on `claude/passenger-stage13` (DebugGame compiles). Calls made while build
 8. Lag (200 ms, 2% loss): leading the Stubborn passenger across the berth and through the rear door, no snapping.
 9. Cargo run regression: the lounge is shut (the LOUNGE CLOSED shutter is down), no post shown, nothing else changes.
 
+### Playtest checklist (reviewer-qa, 18 Dec 2026)
+Tools: `ShoreStatus`, `ShoreFree`, `ShoreHorn`, `PaxBehaviour <Id|All> <Back|Engrossed|Stubborn|Asleep|Lost>`, `PaxAshore`, `PaxToShip`, `MissionJump ShoreLeave`.
+
+**Solo**
+- [ ] Passenger run to the depot. Open the rear door, unbuckle all four: they leave one every 1.5 s, down the hold, out of the door, to the lounge. The aboard counter steps down. Free time (90 s) starts when the first one is outside.
+- [ ] Refuel from the pump during free time, sound the horn early from the post: mood gain stops, PA plays, the round-up rolls. Count the five behaviours over a few runs: with 4 passengers there is always at least one to fetch and never two asleep.
+- [ ] Force each behaviour. Engrossed: hold Use 1 s, they walk home. Stubborn: lead them to just inside the rear door and let go: they walk to their seat alone. Let go on the berth: they go back to the attraction. Lost: find them in the STAFF ONLY corridor. Asleep: a hand-hold is refused; carry them in, put down inside (wakes, walks home), put down on the berth (asleep again).
+- [ ] "All aboard!" with everyone back, Refuel opens by itself (it was already open), depart. Results show the fares.
+- [ ] Depart with one passenger still ashore: "Depart with X ashore" and the 3 s buzzer; then the ledger line (400, Airlock and recovery, once), their fare 0, "Arrived home by tug. Furious."
+- [ ] Depart straight from Shore Leave with nobody out, and with all four still seated: allowed, no fee, nobody fetched.
+- [ ] Let the 300 s timer run out with two ashore: fee 200 once, -10 each once; keep playing, nothing repeats.
+- [ ] Seal the inner door before unbuckling: first passenger waits and knocks every 4 s, -2 mood per 20 s. Open it: they carry on. Same at the rear door (shut, and half shut).
+- [ ] Hat (set `HatChance` to 1 to test): a passenger who came back alone goes out again once, "All aboard!" waits for them, they never do it twice.
+- [ ] Cargo run regression: no lounge, no post, no Shore Leave phase, nothing else changes. Refused berth (F7): no shore leave, no tug fee, fares refunded once only.
+
+**Two players**
+- [ ] One refuels, one watches the lounge. The post's digits, clock, horn and PA match on both screens; the horn sounds once per machine.
+- [ ] Host leads a Stubborn passenger while the client carries the sleeper through the same doorway. Single file at the doors, no one stuck or pushed out.
+- [ ] Both players press the horn button at once; both grab the same passenger (lead, carry): one wins, nobody is duplicated or lost.
+- [ ] Late join in the middle of free time and in the middle of the round-up: the joiner sees the right counter, clock and passenger poses, and does not hear the old horn or PA again.
+
+**Lag (about 200 ms, 2 % loss on the client)**
+- [ ] Lead a Stubborn passenger across the berth and through the rear door: no snapping, they do not pop back to the attraction at the doorway. Carry a sleeper through the same door.
+- [ ] The aboard counter and "All aboard!" never flicker on the client or announce twice.
+
+**Try to break it**
+- [ ] Restart the mission in the middle of free time, the round-up, a hat trip and a carry: new passengers, counter 0, no horn, the pump closed, nobody left walking.
+- [ ] Depart while a crew member is leading a Stubborn passenger on the berth, and while a sleeper is carried outside: both are fetched once, the crew's hands are free.
+- [ ] Sound the horn before anyone is outside, and again after: the second is refused.
+- [ ] Throw a crate hard at a standing passenger (and a seated one, a led one): only a standing free passenger is knocked down, at most once per 2 s; a crew member running with a held crate through the doorway: check it does not knock people over.
+- [ ] Close the rear door on a passenger standing in it; shut the inner door behind someone in the hold; knock them out of the ship on the berth.
+- [ ] Packaged build: `SFX_ShoreHorn`, `SFX_PaxSnore` and the Zzz icon are missing: nothing errors (horn uses the tug honk).
+
 ### Content (art-director brief first, then pipeline-artist)
 
 The lounge set (window card with the planet and stars, three coin telescopes, three vending machines, a photo booth with
