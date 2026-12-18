@@ -1,0 +1,61 @@
+# Import synthesized WAVs from Art/Audio/SFX to /Game/Audio/SFX as Sound Waves (re-imports in place if they exist).
+# Sets Looping, the starting volume and the attenuation from Art/Audio/README.md "Setup suggestions", and copies the
+# sound class of an existing wave (SFX_BoltClunk). Saves only the waves it imports.
+#
+# Headless (the open editor must not have these waves loaded; a brand-new wave is safe):
+#   "C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" ^
+#     "C:/Users/Mulli/Projects/To_the_Moon/ToTheMoon.uproject" -run=pythonscript ^
+#     -script="C:/Users/Mulli/Projects/To_the_Moon/Tools/Audio/import_sfx.py TugHonk" -unattended -nop4 -nosplash
+# In the editor's Python console:  py "C:/Users/Mulli/Projects/To_the_Moon/Tools/Audio/import_sfx.py" TugHonk
+#
+# Per-sound settings: add a row to SETTINGS (attenuation: 'S', 'M', 'L' or None = 2D; volume; looping).
+import sys
+import unreal
+
+SRC = 'C:/Users/Mulli/Projects/To_the_Moon/Art/Audio/SFX/'
+DST = '/Game/Audio/SFX'
+SETTINGS = {
+    'TugHonk': (None, 0.6, False),       # F6c: PlaySound2D on every client (OutsideStateComponent), no attenuation
+}
+ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
+
+
+def log(msg):
+    unreal.log_warning('[import_sfx] ' + msg)       # Warning: Display-level logs are filtered in a commandlet
+    print('[import_sfx] ' + msg)
+
+
+names = [a for a in sys.argv[1:] if not a.startswith('-')] or list(SETTINGS)
+unknown = [n for n in names if n not in SETTINGS]
+if unknown:
+    log('ERROR no SETTINGS row for: ' + ', '.join(unknown))
+    names = [n for n in names if n in SETTINGS]
+tasks = []
+for n in names:
+    t = unreal.AssetImportTask()
+    t.filename = SRC + 'SFX_%s.wav' % n
+    t.destination_path = DST
+    t.destination_name = 'SFX_' + n
+    t.replace_existing = True
+    t.automated = True
+    t.save = False
+    tasks.append(t)
+unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(tasks)
+ref = unreal.load_asset(DST + '/SFX_BoltClunk')
+cls = ref.get_editor_property('sound_class_object') if ref else None
+for n in names:
+    w = unreal.load_asset('%s/SFX_%s' % (DST, n))
+    if w is None:
+        log('ERROR SFX_%s not imported' % n)
+        continue
+    att_key, vol, loop = SETTINGS[n]
+    w.set_editor_property('looping', loop)
+    w.set_editor_property('volume', vol)
+    w.set_editor_property('attenuation_settings', unreal.load_asset(ATT[att_key]) if att_key else None)
+    if cls:
+        w.set_editor_property('sound_class_object', cls)
+    ok = unreal.EditorAssetLibrary.save_loaded_asset(w, only_if_is_dirty=False)
+    a = w.get_editor_property('attenuation_settings')
+    log('SFX_%-12s %.2f s loop %s vol %.2f att %s class %s saved %s' % (
+        n, w.get_editor_property('duration'), w.get_editor_property('looping'), w.get_editor_property('volume'),
+        a.get_name() if a else 'none (2D)', cls.get_name() if cls else None, ok))

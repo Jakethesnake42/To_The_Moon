@@ -1681,6 +1681,44 @@ def s_cockpit_door_knock(rng, n):
     return out
 
 
+def _tug_honk_note(rng, n, f0, ratio, sag):
+    """One tugboat honk: two reedy voices a sour, slightly-too-wide minor third apart, scooping up into pitch, sagging
+    as the bellows run down, with a breathy wheeze, a fluttering reed and a droop at the end."""
+    att, rel = 0.03, 0.08
+    fs = []
+    for i in range(n):
+        t = i / SR
+        scoop = 1.0 - 0.06 * math.exp(-t / 0.035)                       # the reed catches flat and pulls up
+        droop = 1.0 - 0.07 * max(0.0, (t - (n / SR - rel - 0.05)) / (rel + 0.05)) ** 1.5
+        vib = 1.0 + 0.006 * math.sin(TAU * 5.5 * t) + 0.003 * math.sin(TAU * 13.0 * t + 1.3)
+        fs.append(f0 * scoop * droop * vib * (1.0 - sag * t / (n / SR)))
+    v1 = [0.6 * a + 0.4 * b for a, b in zip(osc(fs, n, "saw", max_harm=30), osc([f * 1.003 for f in fs], n, "square", max_harm=21))]
+    f2 = [f * ratio for f in fs]
+    v2 = [0.6 * a + 0.4 * b for a, b in zip(osc(f2, n, "saw", max_harm=26), osc([f * 0.997 for f in f2], n, "square", max_harm=19))]
+    mix = [a + 0.8 * b for a, b in zip(v1, v2)]
+    body = [0.8 * a + 0.45 * b for a, b in zip(bp(mix, 480, 1.3), lp(mix, 1700))]
+    env = env_gate(n, att, max(0.0, n / SR - att - rel), rel)
+    # the wheeze: a reed that doesn't quite seal, a fast irregular flutter on the level and breath noise through it
+    flut = [1.0 - 0.14 * (0.5 + 0.5 * math.sin(TAU * 23.0 * i / SR + 0.8 * math.sin(TAU * 3.1 * i / SR))) for i in range(n)]
+    breath = bp(noise(rng, n), 1300, 0.7)
+    chuff = env_perc(n, 0.004, 0.05)                                     # the puff of air as the valve opens
+    out = [0.0] * n
+    for i in range(n):
+        out[i] = env[i] * (body[i] * flut[i] + 0.22 * breath[i] * (0.6 + 0.4 * flut[i])) + 0.35 * breath[i] * chuff[i]
+    return sat(out, 1.6)
+
+
+def s_tug_honk(rng, n):
+    # the Gopher Recovery Tug's horn: a comic "HONK-HONNNK", the second a little longer and a little flatter, both a
+    # touch out of tune (the third is 30 cents too wide) and wheezy
+    out = zeros(n)
+    a = ns(0.44)
+    add_into(out, _tug_honk_note(rng, a, 196.0, 1.208, 0.02), 0.02, 0.9)
+    b = ns(0.50)
+    add_into(out, _tug_honk_note(rng, b, 187.0, 1.214, 0.05), 0.60, 1.0)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -2039,6 +2077,10 @@ SOUNDS = [
     ("HullCamOn", s_hullcam_on, 0.4, False, 0.06,
      "The Hull-O-Vision monitor warming up: a relay tick and a rising tube hum",
      "Slot to add: at SM_FlightDeck_HullCamMonitor's Screen socket when it powers on (PowerOn 0 -> 1). ATT_SFX_Small"),
+    # F6c: the adrift rescue
+    ("TugHonk", s_tug_honk, 1.2, False, 0.06,
+     "The Gopher Recovery Tug's horn: a cheery, wheezy, slightly off-key tugboat double honk 'HONK-HONNNK'",
+     "`UOutsideStateComponent::TugHonkSound` (EVA C++, loads `/Game/Audio/SFX/SFX_TugHonk`, falls back to SFX_DeliveryBuzzer); PlaySound2D on every client, no attenuation"),
 ]
 
 
@@ -2144,7 +2186,7 @@ def write_readme():
         "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;",
         "    F6: CycleOut, CycleIn, HatchOpen, HatchClose).",
         "  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds);",
-        "    F6: SuitBreath (the wearer only), RadioCrackle_01-03.",
+        "    F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D).",
         "- **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in",
         "  Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue",
         "  to DamageSound instead of the wave. Add a Sound Concurrency of max 4 (stop quietest) so a toppled stack",
@@ -2157,7 +2199,7 @@ def write_readme():
         "  F5: LeakHiss 0.5, FireCrackle 0.6 (times the fire's size), BoxSparks 0.5, PlugWhistle 0.3, CorkWhistle 0.3, WeldBuzz 0.45,",
         "  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7;",
         "  F6: CycleOut and CycleIn 0.7, ReelRatchet 0.4, ReelPayout 0.3, SelfReel 0.4, RailHands 0.3, SuitBreath 0.25, AdriftBuzzer 0.4;",
-        "  F6b: RivetGun 0.6, Scrape 0.5, PryCreak 0.5, LanyardBonk 0.6;",
+        "  F6b: RivetGun 0.6, Scrape 0.5, PryCreak 0.5, LanyardBonk 0.6; F6c: TugHonk 0.6 (dense saturated reeds, heard 2D);",
         "  everything else 1.0.",
         "  Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the",
         "  zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.",
