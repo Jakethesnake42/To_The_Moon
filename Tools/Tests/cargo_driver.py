@@ -32,8 +32,22 @@ def log(msg):
     unreal.log("[Drive] " + msg)
 
 
+_pcs_cache = {"t": 0.0, "pcs": {}}
+
+
 def pcs():
-    return bridge._local_pie_pcs()
+    """The local PIE player controllers, cached for 0.2 s. bridge._local_pie_pcs() walks every UObject
+    (unreal.ObjectIterator), about 2.5 ms a call; a keep=True looker calls it several times a frame, which cost about
+    10 ms a frame with two lookers (F6b round 4: outside 24 ms vs 14 ms game thread, all of it this harness)."""
+    now = time.time()
+    c = _pcs_cache
+    if now - c["t"] > 0.2 or not c["pcs"] or not all(unreal.SystemLibrary.is_valid(p) for p in c["pcs"].values()):
+        c["pcs"] = bridge._local_pie_pcs()
+        c["t"] = now
+    elif not bridge.pie_running():
+        c["pcs"] = {}
+        c["t"] = 0.0
+    return c["pcs"]
 
 
 def pc(name):
