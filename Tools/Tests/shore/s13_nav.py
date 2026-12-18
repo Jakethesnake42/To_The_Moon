@@ -80,7 +80,7 @@ def back(who='server'):
     w = d.pc(who)
     starts = [('telescope 1', V(-1185, -70, 125)), ('bench 1', V(-960, -174, 125)), ('vending 1', V(-575, 380, 125)), ('booth', V(-955, 690, 125)),
               ('archway', V(-450, -20, 125)), ('berth', V(-100, 0, 125)), ('hold', V(0, -800, 125))]
-    goals = [('seat 1A cushion', V(-100, -1947, 127)), ('aisle by 1A', V(0, -1947, 40)), ('inner door', V(0, -1620, 40))]
+    goals = [('seat 1A cushion', V(-110, -1847, 127)), ('aisle by 1A', V(0, -1847, 40)), ('inner door', V(0, -1620, 40))]   # cabin refit rows
     for sn, s in starts:
         for gn, g in goals:
             p = N.find_path_to_location_synchronously(w, s, g)

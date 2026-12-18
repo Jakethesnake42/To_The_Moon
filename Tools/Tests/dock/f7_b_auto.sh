@@ -8,7 +8,7 @@ loadf7; M=$(mark); echo "MARK $M"
 $B "server|EvaSuit off" "client|EvaSuit off"; sleep 0.5
 FIELD=off lcruise
 [ -n "$SEED" ] && { $B "server|DockAuto seed $SEED"; sleep 0.5; }
-py "d.teleport('server', -58, -2420, -90)"; sleep 0.5; py "p.use('server','FD_PilotSeat')"; sleep 2
+py "d.teleport('server', -58, -2620, -90)"; sleep 0.5; py "p.use('server','FD_PilotSeat')"; sleep 2
 py "d.teleport('client', 152, -1830, 90)"; sleep 0.5; py "d.look_at('client', (152,-1644,190), keep=True)"
 toarrive $M 120; echo "ARRIVE $(mark)"
 py "f7.track(200, 2.0, ('server',), 'B')"

@@ -177,7 +177,7 @@ def evcount(tag=''):
 
 # ---- the pilot seat
 def seat(who):
-    d.teleport(who, -58, -2420, -90)
+    d.teleport(who, -58, -2620, -90)   # cabin refit: the cockpit is 200 further forward
     p.use(who, 'FD_PilotSeat')
     log('%s sits in the pilot seat' % who)
 
