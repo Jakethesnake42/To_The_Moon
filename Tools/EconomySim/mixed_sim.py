@@ -9,8 +9,9 @@ come out the same in both), then merges them under the mixed-run rules:
 - One checklist: the cargo checks plus SEAT BELTS. Shared consequences (hose, gyro, cart, door, shuttles) are billed
   once; the cabin's own consequence (passenger thrown from seat) is added.
 - The turnaround: Cargo Unload and Shore Leave run side by side and the pump is open (see turnaround() for who does
-  what with 1-4 players, "split" or "together"). Shore Leave is late if the round-up ends after its timer (or on the
-  passenger sim's own late roll); the pump slot starts with the Refuel phase, after the turnaround.
+  what with 1-4 players, "split" or "together"). Shore Leave is the passenger sim's stage 13 timeline (unbuckle, the
+  walk out, 90 s free time, the horn, the round-up behaviours) with the herders the turnaround plan frees up; it is late
+  if the last passenger is aboard after its timer. The pump slot starts with the Refuel phase, after the turnaround.
 - One refuel, one fuel bill (the cargo sim's).
 - Pay = (delivery pay + fares) x Mixed.ContractPayMultiplier (the "Combo Saver" rate). Best possible net = full delivery pay + full Fine fares
   - one full fill. EXEMPLARY needs nothing lost, left, towed or fetched on either side.
@@ -38,10 +39,9 @@ import run_sim as cargo  # noqa: E402
 import passenger_sim as pax  # noqa: E402
 import damage_sim as dmg  # noqa: E402
 
-# Turnaround time model (GUESSES). ROUNDUP_PS: crew person-seconds to collect four passengers once the horn sounds
-# (solo: about half, because most drift back by themselves after the horn, MissionFlow 8b).
-ROUNDUP_PS = 60
-SOLO_ROUNDUP_MULT = 0.5
+PUMP_TAIL_S = cargo.REFUEL_UNPLUG_HANG + cargo.REFUEL_DEPART_WALK
+# Turnaround time model: the unload and the refuel are the cargo sim's; the shore leave round-up is the passenger
+# sim's stage 13 timeline (passenger_sim.shore_leave, 18 Dec 2026; before it: 60 crew person-seconds after the horn).
 # Run length (GUESSES, minutes, clean 2-player crew, for pay per minute only): boarding, checks, launch, flight, dock,
 # unload/shore leave, refuel, payout. Cargo Cruise 90 s with a field; passenger and mixed fly 120 s + 30 s events; mixed
 # boards for up to 240 s and its turnaround replaces the unload and shore leave.
@@ -97,36 +97,48 @@ def best_possible_net(cfg, players=2):
 
 
 def turnaround(cfg, players, plan, unload_s, refuel_s_by, speed):
-    """Timeline from the start of the turnaround. unload_s(n) = unload length with n hands (the cargo sim's, chaos
-    included); refuel_s_by(n) = pump job length with n hands (clipped flow when alone). Returns (round-up end, refuel
-    end, turnaround end)."""
-    free = cfg["FreeTimeSeconds"]
+    """Who does what at the turnaround, from the docking clamp (time 0). unload_s(n) = unload length with n hands (the
+    cargo sim's, chaos included); refuel_s_by(n) = pump job length with n hands (clipped flow when alone). Stage 13
+    (18 Dec 2026): the passengers must be unbuckled before they can walk out, and the round-up is the passenger sim's
+    timeline (pax.shore_leave), so this returns (unbucklers, plan_of, tl): plan_of(unbuckle ends) gives the rear door,
+    the herders and the door minder to the passenger sim, and fills tl with the unload end (u) and the refuel end (f;
+    or after=True and the refuel's length when everyone refuels after the round-up)."""
+    walk = lambda m: m / pax.CREW_MS * speed  # noqa: E731
+    seat_door = pax.SEAT_TO_INNER_M + pax.INNER_TO_REAR_M
+    tl = {}
+    unb = [pax.COCKPIT_TO_CABIN_S]
+    if players == 1:                         # unbuckle, open the door, unload, refuel, then the horn and the stragglers
+        def plan_of(ends):
+            door = ends[0] + walk(seat_door) + pax.ACTION_S
+            u = door + unload_s(1)
+            f = u + refuel_s_by(1)
+            tl.update(u=u, f=f, after=False)
+            return dict(door=door, herders=[(f, "pump")], minder=False, refuel_end=f)
+        return unb, plan_of, tl
+    door = pax.DOCKER_DOOR_S * speed         # the docker is aft: the rear door opens at once for the unload
+    if plan == "together" or players == 2:
+        def plan_of(ends):
+            lag = (ends[0] + walk(seat_door)) / players          # the unbuckler joins the unload late
+            u = unload_s(players) + lag
+            if plan == "together":                           # everyone unloads, everyone rounds up, everyone refuels
+                tl.update(u=u, f=None, after=True, refuel=refuel_s_by(players))
+                return dict(door=door, herders=[(u, "door")] * players, minder=players >= 3, refuel_end=None)
+            f = u + refuel_s_by(1)                           # 2: both unload; one rounds up, the other refuels
+            tl.update(u=u, f=f, after=False, lone_pump=True)
+            return dict(door=door, herders=[(u, "door"), (f, "pump")], minder=False, refuel_end=f)
+        return unb, plan_of, tl
 
-    def roundup(start, n):
-        mult = SOLO_ROUNDUP_MULT if players == 1 else 1.0
-        return max(free, start) + ROUNDUP_PS * mult * speed / cargo.n_eff(n)
-
-    if players == 1:                         # unload, refuel (the pump is open), then the horn and the stragglers
-        u = unload_s(1)
-        f = u + refuel_s_by(1)
-        r = roundup(f, 1)
-        return r, f, max(u, r)
-    if plan == "together":                   # everyone unloads, everyone rounds up, then everyone refuels in Refuel
-        u = unload_s(players)
-        r = roundup(u, players)
-        end = max(u, r)
-        return r, end + refuel_s_by(players), end
-    if players == 2:                         # both unload; then one rounds up while the other refuels
+    def plan_of(ends):                       # 3-4: one unbuckles and minds the lounge; two unload
+        lounge = (ends[0] + walk(seat_door + 12), "lounge")
         u = unload_s(2)
-        r = roundup(u, 1)
-        return r, u + refuel_s_by(1), max(u, r)
-    if players == 3:                         # two unload, then refuel together (full flow); one minds the lounge and
-        u = unload_s(2)                      # rounds up at the horn. (The herder refuelling alone after the round-up is
-        r = roundup(0, 1)                    # slower: on the clip at half flow, 266 s against 192 s together.)
-        return r, u + refuel_s_by(2), max(u, r)
-    u = unload_s(2)                          # 4: two unload, one rounds up at the horn, one refuels from the start
-    r = roundup(0, 1)
-    return r, refuel_s_by(1), max(u, r)
+        if players == 3:                     # the two unloaders refuel together after the unload (full flow)
+            f = u + refuel_s_by(2)
+            tl.update(u=u, f=f, after=False)
+            return dict(door=door, herders=[lounge, (f, "pump"), (f, "pump")], minder=False, refuel_end=f)
+        f = refuel_s_by(1)                   # 4: the fourth refuels from the start; the unloaders mind the door after
+        tl.update(u=u, f=f, after=False, lone_pump=True)
+        return dict(door=door, herders=[lounge, (u, "door"), (u, "door"), (f, "pump")], minder=True, refuel_end=f)
+    return unb, plan_of, tl
 
 
 class MixedBill:
@@ -168,21 +180,33 @@ def mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
         return hold_run(players, n).refuel_seconds
 
     speed = pp.get("speed", 1.0)
-    r_end, f_end, t_end = turnaround(cfg, players, plan, unload_s, refuel_s_by, speed)
-    o = hold_run(used["u"], used["r"])         # the outcome with the hands that did the jobs
+    unb, plan_of, tl = turnaround(cfg, players, plan, unload_s, refuel_s_by, speed)
 
-    # --- the cabin -----------------------------------------------------------------------------------------------
-    force_late = r_end > cfg["ShoreLeaveSeconds"] * tm
+    # --- the cabin (its shore leave timeline asks the turnaround plan for the door, the herders and the hold's jobs) ---
     saved_bags, saved_n = pax.BAGS, cfg["PassengerCount"]
     pax.BAGS = list(BAGS[k])
     cfg["PassengerCount"] = PAX_N[k]
     try:
         pax.BAG_LOOSE.clear()
-        r = pax.simulate(cfg, pp, players, cargo.Dice(seed_i), force_shore_late=force_late)
+        r = pax.simulate(cfg, pp, players, cargo.Dice(seed_i), shore_plan=lambda n: (unb, plan_of))
         pb = pax.bill(cfg, r)
     finally:
         pax.BAGS, cfg["PassengerCount"] = saved_bags, saved_n
+    if "u" not in tl:                          # nobody aboard reached Shore Leave: the hold still turns round
+        plan_of(list(unb))
+    o = hold_run(used["u"], used["r"])         # the outcome with the hands that did the jobs
     cb = cargo.bill(cfg, o)
+    r_end = r.shore.end if r.shore else 0.0
+    t_end = max(tl["u"], r_end)
+    f_end = t_end + tl["refuel"] if tl["after"] else tl["f"]
+    if tl.get("lone_pump") and f_end > t_end:
+        # Stage 13: the round-up often ends before a lone refueller (clipped flow) is done, and the pump slot starts
+        # with the Refuel phase. Whoever is free walks to the pump and takes the second hand: full flow for the rest
+        # (the last PUMP_TAIL_S of unplugging, hanging up and walking back do not halve).
+        join = t_end + (pax.PUMP_TO_DOOR_M + pax.PUMP_EXTRA_M) / pax.CREW_MS * speed
+        left = f_end - join - PUMP_TAIL_S
+        if left > 0:
+            f_end = join + left * cfg["ClippedFlowLitresPerSecond"] / cfg["FullFlowLitresPerSecond"] + PUMP_TAIL_S
 
     # --- shared phases on one clock ----------------------------------------------------------------------------------
     board_t = max(r.last_seated, (o.board_work + r.board_work) / neff) + o.board_fixed

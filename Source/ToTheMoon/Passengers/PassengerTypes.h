@@ -88,7 +88,58 @@ enum class EPassengerSpeechTone : uint8
 	Grumble,
 	Happy,
 	/** A cup was served: the serve sound and the "ahh". */
-	Served
+	Served,
+	/** Stage 13: knocking on a shut door ("Hello? Is this the way out?"): the knock sound. */
+	Knock,
+	/** Stage 13: asleep on a bench ("Zzz..."): the snore sound (if set). */
+	Snore
+};
+
+/** Stage 13 (Docs/PassengerExtras_Plan.md section 3): where a passenger is on shore leave. Replicated. */
+UENUM(BlueprintType)
+enum class EPassengerShoreState : uint8
+{
+	/** In the ship (or no shore leave running). */
+	Aboard,
+	/** On the way out to an attraction (still inside, or crossing the berth). */
+	WalkingOut,
+	/** Outside the ship, not at an attraction (let go on the berth, waiting at the shut rear door, led about). */
+	Ashore,
+	/** At an attraction in the lounge (the STAFF ONLY corridor and asleep on a bench count). */
+	AtAttraction,
+	/** On the way back to their own seat. */
+	WalkingBack
+};
+
+/** Stage 13: what a passenger ashore does when the recall horn sounds (rolled once, at the horn). Replicated. */
+UENUM(BlueprintType)
+enum class EPassengerRoundUp : uint8
+{
+	/** No roll yet (before the horn, or never went ashore). */
+	None,
+	/** Walks back aboard to their own seat by themselves. */
+	ComesBack,
+	/** Glued to a telescope or the photo booth: hold Use 1 s ("Time to go!"), then they walk back. */
+	Engrossed,
+	/** "Five more minutes!": must be led (drags the leader). */
+	Stubborn,
+	/** Asleep on a bench: carry only. */
+	Asleep,
+	/** Walked into the STAFF ONLY corridor: find them, then lead them. */
+	Lost
+};
+
+/** Stage 13: a lounge attraction (APassengerAttractionPoint). None = not at one. */
+UENUM(BlueprintType)
+enum class EPassengerAttractionType : uint8
+{
+	None,
+	Telescope,
+	Vending,
+	PhotoBooth,
+	Bench,
+	/** The STAFF ONLY corridor: never picked for free time; where Lost passengers go. */
+	StaffOnly
 };
 
 /** A short line over a passenger's head ("That's my seat!"), replicated: every machine shows it for a few seconds
@@ -517,6 +568,109 @@ struct FPassengerRunTuning
 	/** A Furious passenger who was calmed, led or carried waits this long before marching to the cockpit again (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "0", Units = "Seconds"))
 	float FuriousCooldownSeconds = 45.0f;
+
+	// ---- Shore leave and the round-up (stage 13, Docs/PassengerExtras_Plan.md section 3). Money and the mood rows are
+	// Data/Milestone4_Passengers.csv (economy-designer); the rest are game-designer placeholders. ----
+
+	/** Free time, from the first passenger stepping onto the berth to the recall horn (CSV Shore.FreeTimeSeconds). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "1", Units = "Seconds"))
+	float FreeTimeSeconds = 90.0f;
+
+	/** At an attraction during free time: this much mood per ShoreLeaveMoodTickSeconds (CSV Mood.Delta.ShoreLeavePer10s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave")
+	float MoodShoreLeave = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "1", Units = "Seconds"))
+	float ShoreLeaveMoodTickSeconds = 10.0f;
+
+	/** Most mood one passenger gains on one shore leave (CSV Mood.Delta.ShoreLeaveCap). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float MoodShoreLeaveCap = 20.0f;
+
+	/** Still ashore when the Shore Leave timer runs out (CSV Mood.Delta.LateBack). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave")
+	float MoodLateBack = -10.0f;
+
+	/** "Waiting at a shut door", per ShutDoorWaitTickSeconds of waiting (the call button's size). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave")
+	float MoodShutDoorWait = -2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "1", Units = "Seconds"))
+	float ShutDoorWaitTickSeconds = 20.0f;
+
+	/** A passenger waiting at a shut door knocks (a line and the knock sound) every this many seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0.5", Units = "Seconds"))
+	float DoorKnockSeconds = 4.0f;
+
+	/** "Gopher Recovery Tug: fetched ... from the lounge", per passenger still ashore at departure, category Airlock and
+	 *  recovery; their fare is refunded too (CSV Shore.TugFetchFee). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	int32 TugFetchFee = 400;
+
+	/** Unbuckled passengers set off for the lounge one at a time, this far apart (single file through the doors). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0", Units = "Seconds"))
+	float ShoreSendIntervalSeconds = 1.5f;
+
+	/** Time at one attraction before (maybe) moving on to a second one (random in the range, s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "1", Units = "Seconds"))
+	float AttractionStayMinSeconds = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "1", Units = "Seconds"))
+	float AttractionStayMaxSeconds = 45.0f;
+
+	/** Chance a passenger moves on to a second attraction (each picks one or two). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0", ClampMax = "1"))
+	float SecondAttractionChance = 0.5f;
+
+	/** Which attraction a passenger picks (weights; types with no free point in the level are skipped). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float AttractionWeightTelescope = 35.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float AttractionWeightVending = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float AttractionWeightPhotoBooth = 20.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float AttractionWeightBench = 20.0f;
+
+	/** Round-up behaviour chances at the horn (weights; they need not add up to 1). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float RoundUpChanceComesBack = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float RoundUpChanceEngrossed = 0.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float RoundUpChanceStubborn = 0.15f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float RoundUpChanceAsleep = 0.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	float RoundUpChanceLost = 0.05f;
+
+	/** With a roster this big, the horn roll guarantees at least one passenger who needs fetching and at most one asleep. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
+	int32 RoundUpGuaranteeMinPassengers = 4;
+
+	/** A Stubborn passenger drags the crew member leading them: their speed x this (physics-netcode applies it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0.1", ClampMax = "1"))
+	float StubbornLeadSpeedMultiplier = 0.7f;
+
+	/** Should, "I forgot my hat": a passenger who came back by themselves turns round at their seat once per run. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0", ClampMax = "1"))
+	float HatChance = 0.1f;
+
+	/** Should (Must on mixed runs): a crate or bag moving at least this fast that hits a standing passenger knocks them
+	 *  down (the knocked down mood hit and a tumble). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float CrateKnockMinSpeedCmS = 300.0f;
+
+	/** Asleep on a bench: "Zzz..." every this many seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "1", Units = "Seconds"))
+	float SnoreSeconds = 4.0f;
 };
 
 /** One passenger's replicated state (on the passenger pawn). Every machine shows the body from it. */
@@ -607,6 +761,20 @@ struct FPassengerNetState
 	/** The latest line over their head. */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	FPassengerSpeech Speech;
+
+	/** Stage 13: shore leave state, the round-up roll (None before the horn), the attraction they are at or heading to,
+	 *  and asleep (lying down; carry only). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerShoreState ShoreState = EPassengerShoreState::Aboard;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerRoundUp RoundUpBehaviour = EPassengerRoundUp::None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerAttractionType AttractionType = EPassengerAttractionType::None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bAsleep = false;
 };
 
 /** One passenger on the mission's passenger manifest (replicated on the game state as one struct). */
@@ -681,6 +849,23 @@ struct FPassengerManifestEntry
 
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	EPassengerWant Want = EPassengerWant::None;
+
+	/** Stage 13 (from the passenger's net state): shore state, round-up roll, attraction, asleep. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerShoreState ShoreState = EPassengerShoreState::Aboard;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerRoundUp RoundUp = EPassengerRoundUp::None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerAttractionType AttractionType = EPassengerAttractionType::None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bAsleep = false;
+
+	/** Stage 13: still ashore at departure, fetched by the Gopher Recovery Tug (fee charged, fare refunded, Furious). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bFetchedByTug = false;
 
 	bool IsSeated() const { return Status == EPassengerStatus::Seated || Status == EPassengerStatus::Belted; }
 	bool IsOwnSeat() const { return IsSeated() && SeatId == AssignedSeat; }

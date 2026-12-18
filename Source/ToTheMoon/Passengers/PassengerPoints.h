@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Passengers/PassengerTypes.h"
 #include "PassengerPoints.generated.h"
 
 class APassengerCharacter;
@@ -73,6 +74,51 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Passengers")
 	TObjectPtr<USceneComponent> Root;
+};
+
+/**
+ *  A lounge attraction (stage 13, Docs/PassengerExtras_Plan.md section 3): where a passenger on shore leave stands during
+ *  free time (a coin telescope, a vending machine, the photo booth, a bench) or gets lost (the STAFF ONLY corridor). Place
+ *  one per telescope / machine / booth / bench seat on the lounge floor in front of the prop, arrow facing the prop (the
+ *  way the passenger looks), inside the NavMesh. Level-only marker, not replicated: the server reads it. Tag it
+ *  ShipExterior_Depot with the lounge set if it must vanish with it (it is invisible anyway).
+ */
+UCLASS()
+class APassengerAttractionPoint : public AActor
+{
+	GENERATED_BODY()
+
+public:
+
+	APassengerAttractionPoint();
+
+	/** Every attraction point in the level of this type (any type with None). Any side. */
+	static void GetPoints(const UObject* WorldContextObject, EPassengerAttractionType InType, TArray<APassengerAttractionPoint*>& OutPoints);
+
+	/** Player-facing type name ("telescope", "vending machine", "photo booth", "bench", "STAFF ONLY corridor"). */
+	static FString GetTypeName(EPassengerAttractionType InType);
+
+	/** What it is (decides the weights, the round-up and the HUD word). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers")
+	EPassengerAttractionType Type = EPassengerAttractionType::Telescope;
+
+	/** Passengers at most at once (a telescope 1, a bench 2). Full points are not picked. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers", meta = (ClampMin = "1"))
+	int32 Capacity = 1;
+
+	/** Passengers stand within this distance of the point (cm; spread out on a bench or in the corridor). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers", meta = (ClampMin = "0", Units = "Centimeters"))
+	float RadiusCm = 30.0f;
+
+private:
+
+	UPROPERTY(VisibleAnywhere, Category = "Passengers")
+	TObjectPtr<USceneComponent> Root;
+
+#if WITH_EDITORONLY_DATA
+	UPROPERTY()
+	TObjectPtr<UArrowComponent> FacingArrow;
+#endif
 };
 
 /**

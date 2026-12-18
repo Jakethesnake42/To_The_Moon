@@ -102,6 +102,10 @@ public:
 	/** Any side: the rear cargo door this airlock uses as its outer hatch (ship layout L2), or null (F6a's own hatch). */
 	AHoldDoor* GetOuterDoor() const { return OuterDoor; }
 
+	/** Any side: the inner wheel door's doorway centre (its blocker box; the actor's +X points aft, away from the cabin).
+	 *  Stage 13: passengers on shore leave wait in front of it while it is sealed. */
+	FVector GetInnerDoorCentre() const;
+
 	/** Any side: the hold has no air (the rear door is the hatch and the cycle has it vented). */
 	bool IsHoldVented() const;
 

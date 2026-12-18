@@ -596,6 +596,11 @@ float AEvaAirlock::GetStepProgress01() const
 	return FMath::Clamp(static_cast<float>((GetServerNow() - NetState.StepStartServerTime) / NetState.StepSeconds), 0.0f, 1.0f);
 }
 
+FVector AEvaAirlock::GetInnerDoorCentre() const
+{
+	return InnerDoorBlocker ? InnerDoorBlocker->GetComponentLocation() : GetActorLocation();
+}
+
 void AEvaAirlock::GetHatchPlane(FVector& OutCentre, FVector& OutOutwardNormal) const
 {
 	// Hold mode: the rear door's plane (the blocker is the doorway box, centred on the shut leaf)

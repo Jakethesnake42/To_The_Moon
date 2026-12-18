@@ -1567,7 +1567,8 @@ def bm_profile_y(pts, y0, y1, tri=True):
         j = (i + 1) % n
         bm.faces.new((a[i], a[j], b[j], b[i]))
     if tri:
-        bmesh.ops.triangulate(bm, faces=caps, quad_method='BEAUTY', ngon_method='EAR_CLIP')
+        bm.normal_update()      # a new face's normal is zero until updated; ear-clipping an XZ cap without it fans
+        bmesh.ops.triangulate(bm, faces=caps, quad_method='BEAUTY', ngon_method='EAR_CLIP')   # concave caps wrongly
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return bm
 
@@ -4520,6 +4521,10 @@ docking_meshes()
 F7A_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_f7a.py')
 exec(compile(open(F7A_PY, encoding='utf-8').read(), F7A_PY, 'exec'))
 f7a_meshes()
+# ================================================================ 18. LOUNGE (stage 13 shore leave): Art/FirstPlayable/build_lounge.py
+LOUNGE_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_lounge.py')
+exec(compile(open(LOUNGE_PY, encoding='utf-8').read(), LOUNGE_PY, 'exec'))
+lounge_meshes()
 
 SECTION = 'Kit'
 
@@ -4539,6 +4544,7 @@ f6d_post_build()                                # F6d: budgets, LAYOUT HULLCAM
 pillbox_post_build()                            # pillbox: tris against the brief, the gunner's sight lines
 docking_post_build()                            # docking: tris against the brief, collar and camera clearances
 f7a_post_build()                                # F7a: tris, the NOSE view, the lamp spots, the red line's pitch
+lounge_post_build()                             # lounge: tris against the brief, attraction points, clearances
 
 # ================================================================ preview layouts
 
@@ -5696,6 +5702,7 @@ f6d_previews()                                  # F6d previews (render-hidden): 
 pillbox_previews()                              # pillbox on the ship layout preview (render-hidden)
 docking_previews()                              # docking: the depot, the docking station and the DOCK camera (render-hidden)
 f7a_previews()                                  # F7a: the NOSE pod, the hood lamps, the red line, a frozen cough (render-hidden)
+lounge_previews()                               # lounge: the set on the berth, the post states, the repeater (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6285,6 +6292,8 @@ if not ONLY or ONLY == 'Docking':
     docking_renders()                       # docking: 37_Docking, 38_DockCam
 if not ONLY or ONLY == 'F7a':
     f7a_renders()                           # F7a: 39_F7a, 40_F7a_Feeds
+if not ONLY or ONLY == 'Lounge':
+    lounge_renders()                        # lounge: 41_Lounge
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

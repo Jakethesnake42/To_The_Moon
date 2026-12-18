@@ -6,6 +6,7 @@
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/PassengerPhysics.h"
 #include "Physics/ShipInteriorVolume.h"
+#include "Passengers/PassengerCharacter.h"
 #include "Damage/AirLeakComponent.h"
 #include "Physics/RepairPhysicsComponent.h"
 #include "Flight/ShipNavComponent.h"
@@ -27,6 +28,7 @@
 #include "PhysicsProxy/SingleParticlePhysicsProxy.h"
 #include "HAL/IConsoleManager.h"
 #include "Net/UnrealNetwork.h"
+#include "EngineUtils.h"
 
 namespace ToTheMoonMovementLocal
 {
@@ -99,8 +101,11 @@ namespace ToTheMoonMovementLocal
 	/** Passenger carry mode from the wire (anything out of range reads as None; the server then validates it). */
 	ETTMPassengerCarryMode TTMMovePassengerModeFromByte(uint8 Value)
 	{
-		return Value <= static_cast<uint8>(ETTMPassengerCarryMode::Carrying) ? static_cast<ETTMPassengerCarryMode>(Value) : ETTMPassengerCarryMode::None;
+		return Value <= static_cast<uint8>(ETTMPassengerCarryMode::Dragging) ? static_cast<ETTMPassengerCarryMode>(Value) : ETTMPassengerCarryMode::None;
 	}
+
+	/** Server: how often a leading crew member's passenger is re-checked for a drag change (s). */
+	constexpr double TTMMoveLeadDragCheckSeconds = 0.25;
 
 	const TCHAR* TTMMovePassengerModeName(ETTMPassengerCarryMode Mode)
 	{
@@ -108,6 +113,7 @@ namespace ToTheMoonMovementLocal
 		{
 		case ETTMPassengerCarryMode::Leading: return TEXT("Leading");
 		case ETTMPassengerCarryMode::Carrying: return TEXT("Carrying");
+		case ETTMPassengerCarryMode::Dragging: return TEXT("Dragging");
 		default: return TEXT("None");
 		}
 	}
@@ -128,6 +134,7 @@ void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLi
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedPassengerCarryMode, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedPassengerDragScale, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedShove, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaRailIndex, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaFlags, COND_SkipOwner);
@@ -862,8 +869,59 @@ float UToTheMoonCharacterMovementComponent::GetPassengerSpeedMultiplier(ETTMPass
 	{
 	case ETTMPassengerCarryMode::Leading: return PassengerLeadingSpeedMultiplier;
 	case ETTMPassengerCarryMode::Carrying: return PassengerCarryingSpeedMultiplier;
+	case ETTMPassengerCarryMode::Dragging: return PassengerLeadingSpeedMultiplier * FMath::Clamp(ReplicatedPassengerDragScale, 0.1f, 1.f);
 	default: return 1.f;
 	}
+}
+
+ETTMPassengerCarryMode UToTheMoonCharacterMovementComponent::ServerResolveLeadDrag(ETTMPassengerCarryMode Requested)
+{
+	if (Requested != ETTMPassengerCarryMode::Leading && Requested != ETTMPassengerCarryMode::Dragging)
+	{
+		return Requested;
+	}
+	// The passenger whose hand we hold (a handful of passengers at most; server only, a few times a second)
+	float Drag = 1.f;
+	for (TActorIterator<APassengerCharacter> It(GetWorld()); It; ++It)
+	{
+		const FPassengerNetState& State = It->GetNetState();
+		if (State.LedBy == CharacterOwner && !State.bRemoved)
+		{
+			Drag = FMath::Clamp(It->GetLeadSpeedMultiplier(), 0.1f, 1.f);
+			break;
+		}
+	}
+	if (Drag >= 0.999f)
+	{
+		return ETTMPassengerCarryMode::Leading;
+	}
+	// The scale only ever changes together with a mode change (or while not Dragging), so a move never sees a new
+	// scale under its old mode
+	if (ReplicatedPassengerCarryMode != ETTMPassengerCarryMode::Dragging)
+	{
+		ReplicatedPassengerDragScale = Drag;
+	}
+	return ETTMPassengerCarryMode::Dragging;
+}
+
+void UToTheMoonCharacterMovementComponent::ServerUpdateLeadDrag()
+{
+	using namespace ToTheMoonMovementLocal;
+
+	const UWorld* World = GetWorld();
+	if (!CharacterOwner || !World || CharacterOwner->GetLocalRole() != ROLE_Authority
+		|| (ReplicatedPassengerCarryMode != ETTMPassengerCarryMode::Leading && ReplicatedPassengerCarryMode != ETTMPassengerCarryMode::Dragging))
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	if (Now - LastLeadDragCheckTime < TTMMoveLeadDragCheckSeconds)
+	{
+		return;
+	}
+	LastLeadDragCheckTime = Now;
+	// Turned Stubborn while led (the horn's roll), or calmed down: switch modes (the grace window covers the client)
+	SetPassengerCarryMode(ETTMPassengerCarryMode::Leading);
 }
 
 void UToTheMoonCharacterMovementComponent::SetPassengerCarryMode(ETTMPassengerCarryMode Mode)
@@ -879,6 +937,8 @@ void UToTheMoonCharacterMovementComponent::SetPassengerCarryMode(ETTMPassengerCa
 
 	if (CharacterOwner->GetLocalRole() == ROLE_Authority)
 	{
+		// Stage 13: leading a Stubborn passenger is Dragging (the passenger's drag rides with the mode)
+		Mode = ServerResolveLeadDrag(Mode);
 		if (Mode == ReplicatedPassengerCarryMode)
 		{
 			return;
@@ -893,6 +953,7 @@ void UToTheMoonCharacterMovementComponent::SetPassengerCarryMode(ETTMPassengerCa
 		Entry.Mode = ReplicatedPassengerCarryMode;
 		Entry.ExpireTime = Now + PassengerCarryGraceSeconds;
 
+		LastLeadDragCheckTime = Now;
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: passenger carry mode %s -> %s (speed x%.2f%s)"), *GetNameSafe(CharacterOwner),
 			TTMMovePassengerModeName(ReplicatedPassengerCarryMode), TTMMovePassengerModeName(Mode), GetPassengerSpeedMultiplier(Mode),
 			Mode == ETTMPassengerCarryMode::Carrying ? TEXT(", no jump") : TEXT(""));
@@ -944,7 +1005,7 @@ void UToTheMoonCharacterMovementComponent::ServerResolveClientPassengerMode(uint
 	using namespace ToTheMoonMovementLocal;
 
 	const ETTMPassengerCarryMode ServerMode = ReplicatedPassengerCarryMode;
-	const bool bValidByte = ClientModeByte <= static_cast<uint8>(ETTMPassengerCarryMode::Carrying);
+	const bool bValidByte = ClientModeByte <= static_cast<uint8>(ETTMPassengerCarryMode::Dragging);
 	const ETTMPassengerCarryMode ClientMode = bValidByte ? static_cast<ETTMPassengerCarryMode>(ClientModeByte) : ServerMode;
 
 	// What the server allows: the current mode, plus anything that was current within the grace window
@@ -1094,6 +1155,7 @@ void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevel
 	ServerCheckShoveTimeout();
 	ServerTrackSuit();
 	ServerUpdateEvaTow();
+	ServerUpdateLeadDrag();
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	TrackServerLocation();	// based movement (standing on a moving crate) moves it inside the tick
 	UpdateClientCrateStandIgnores();

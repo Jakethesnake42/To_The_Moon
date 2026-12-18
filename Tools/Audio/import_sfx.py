@@ -25,6 +25,20 @@ SETTINGS = {
     'EngineCough': (None, 0.8, False),
     'EngineCatch': (None, 0.6, False),
     'ThrusterRelight': ('L', 0.9, False),
+    # Stage 13 shore leave: the horn is big (three speakers at once); the muzak sits low in the mix (about -24 dB with
+    # the attenuation); loops are flagged looping so an AmbientSound or a looped component plays them seamlessly
+    'ShoreHorn': ('L', 1.0, False),
+    'HornButton': ('S', 0.8, False),
+    'FlipClack': ('S', 0.35, False),
+    'PaxSnore': ('S', 0.5, True),
+    'LoungeMuzak': ('L', 0.25, True),
+    'VendingHum': ('S', 0.3, True),
+    'VendingUse': ('S', 0.6, False),
+    'TelescopeCoin': ('S', 0.6, False),
+    'TelescopeTick': ('S', 0.3, True),
+    'PhotoBooth': ('M', 0.7, False),
+    'CorridorTube': ('S', 0.35, True),
+    'CorridorCrackle': ('S', 0.6, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
 

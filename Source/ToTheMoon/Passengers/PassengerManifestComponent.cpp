@@ -6,6 +6,7 @@
 #include "Passengers/PassengerPoints.h"
 #include "Passengers/PassengerSeat.h"
 #include "Passengers/PaperCup.h"
+#include "Passengers/ShoreLeaveComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoItemComponent.h"
@@ -43,7 +44,9 @@ namespace TTMPaxManifestLocal
 			|| A.LedByName != B.LedByName || A.CarriedByName != B.CarriedByName || A.Tumbles != B.Tumbles
 			|| A.bReleased != B.bReleased || A.bAboard != B.bAboard || A.bLeftBehind != B.bLeftBehind
 			|| A.bAboardAtLiftoff != B.bAboardAtLiftoff || A.bThrownFeeCharged != B.bThrownFeeCharged
-			|| A.Mood != B.Mood || A.MoodBand != B.MoodBand || A.Want != B.Want;
+			|| A.Mood != B.Mood || A.MoodBand != B.MoodBand || A.Want != B.Want
+			|| A.ShoreState != B.ShoreState || A.RoundUp != B.RoundUp || A.AttractionType != B.AttractionType || A.bAsleep != B.bAsleep
+			|| A.bFetchedByTug != B.bFetchedByTug;
 	}
 
 	FString PaxCrewName(const APawn* Crew)
@@ -980,12 +983,21 @@ void UPassengerManifestComponent::RebuildEntries()
 		{
 			Status = Passenger->IsBelted() ? EPassengerStatus::Belted : EPassengerStatus::Seated;
 		}
+		else if (Manifest.bLiftedOff && !bInsideNow)
+		{
+			// Stage 13: off the ship after the flight (shore leave at the depot)
+			Status = EPassengerStatus::Ashore;
+		}
 		else
 		{
 			Status = bInsideNow ? EPassengerStatus::AboardStanding : EPassengerStatus::Walking;
 		}
 
 		Entry.Status = Status;
+		Entry.ShoreState = State.ShoreState;
+		Entry.RoundUp = State.RoundUpBehaviour;
+		Entry.AttractionType = State.AttractionType;
+		Entry.bAsleep = State.bAsleep;
 		Entry.bReleased = Passenger->IsReleased();
 		Entry.SeatId = bSeated ? State.Seat->GetSeatId() : NAME_None;
 		Entry.bBelted = Passenger->IsBelted();
@@ -1191,6 +1203,12 @@ void UPassengerManifestComponent::HandlePassengerAction(APlayerController* User,
 		ReplyToUser(User, FString::Printf(TEXT("Unbuckle first: %s is belted in."), *Name));
 		return;
 	}
+	if (Action == EPassengerHandAction::TakeHand && State.bAsleep)
+	{
+		// Stage 13: a sleeper can only be carried
+		ReplyToUser(User, FString::Printf(TEXT("%s is fast asleep (Throw to carry them)."), *Name));
+		return;
+	}
 	if (State.Reaction == EPassengerReaction::Thrown || (Action == EPassengerHandAction::TakeHand && Passenger->IsOnTheFloor()))
 	{
 		ReplyToUser(User, FString::Printf(TEXT("%s is still on the floor (Throw to pick them up)."), *Name));
@@ -1240,6 +1258,37 @@ void UPassengerManifestComponent::HandlePassengerAction(APlayerController* User,
 		SetCrewMode(Crew, static_cast<uint8>(EPaxCarryMode::Carrying));
 		UE_LOG(LogPassengers, Log, TEXT("%s picks %s up."), *PaxCrewName(Crew), *Name);
 	}
+}
+
+void UPassengerManifestComponent::FetchByTug(APassengerCharacter* Passenger)
+{
+	if (!HasServerAuthority() || !Passenger)
+	{
+		return;
+	}
+	const int32 Index = Passengers.IndexOfByKey(Passenger);
+	if (!Manifest.Entries.IsValidIndex(Index))
+	{
+		return;
+	}
+
+	// Whoever had them lets go (the crew's hands are free again)
+	const FPassengerNetState& State = Passenger->GetNetState();
+	if (APawn* Leader = State.LedBy)
+	{
+		Passenger->StopFollow();
+		SetCrewMode(Leader, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+	}
+	if (APawn* Carrier = State.CarriedBy)
+	{
+		SetCrewMode(Carrier, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+	}
+
+	Passenger->ShoreFetchedByTug();
+	Manifest.Entries[Index].bFetchedByTug = true;
+	RebuildEntries();
+	Passenger->RemoveFromPlay();
+	MarkManifestChanged();
 }
 
 void UPassengerManifestComponent::ReleaseLead(APassengerCharacter* Passenger, bool bLostGrip)
@@ -1927,6 +1976,22 @@ void UPassengerManifestComponent::RunDebugCommand(const FString& Command, const 
 	if (!HasServerAuthority())
 	{
 		OutLines.Add(TEXT("server only."));
+		return;
+	}
+
+	// Stage 13: the shore leave commands live on UShoreLeaveComponent
+	if (Command.Equals(TEXT("ShoreFree"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("ShoreHorn"), ESearchCase::IgnoreCase)
+		|| Command.Equals(TEXT("ShoreStatus"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Behaviour"), ESearchCase::IgnoreCase)
+		|| Command.Equals(TEXT("Ashore"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("ToShip"), ESearchCase::IgnoreCase))
+	{
+		if (UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(this))
+		{
+			Shore->RunDebugCommand(Command, Args, OutLines);
+		}
+		else
+		{
+			OutLines.Add(TEXT("No shore leave component on the game state."));
+		}
 		return;
 	}
 

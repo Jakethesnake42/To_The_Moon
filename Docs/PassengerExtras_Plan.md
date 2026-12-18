@@ -136,6 +136,19 @@ chances, the late back mood hit, the tug fetch for anyone left ashore and every 
 - **NavMesh:** one walkable path from the cabin seats, through the inner door (110 cm), the hold (along the centre line,
   between the tie-down rails), the rear door, the berth, the archway, to every attraction and the STAFF ONLY corridor.
   Passengers never walk onto the DELIVERIES pad or behind the pump (nav modifiers).
+- **[Corrected to the F7 berth, 18 Dec 2026]** (art-director; the ASCII above is the old guess). The depot as built (world
+  cm, the ship exterior frame: world = (HF Y, -400 - HF X, 35 + HF Z); world -X is port, +Y is aft over the berth):
+  - **The pump is on the port side**, in the far corner (-310, 540), not across from the lounge. The archway still goes on
+    the port side, near the ship: centre (-410, -20), 5.6 m from the rear door, 5.6 m short of the pump. The hose runs
+    from the port far corner to the starboard fuel port and never crosses the passengers' walk.
+  - **The DELIVERIES pad is mid-deck** (X -200 to 200, Y 200 to 400), not on the far side. Crates go straight aft from
+    the door; passengers turn to port just past the collar ring.
+  - **The shore leave post stands at (-140, -140, 35)** (HF (-260, -140)), yaw -60 (face A to the rear door, face B 36
+    degrees off the archway). Moved there in the art Review 3 from (-170, -220), yaw -45, which hid the archway from the
+    rear door. The spot before that, 2 m port of the door frame and 1.5 m out, is inside the pocket between the F7
+    collar wall, its arms and the port pylon.
+  - The lounge is world X -410 to -1,410, Y -340 to 860; the STAFF ONLY corridor runs aft from it (Y 860 to 1,460). The
+    port rail is cut for the archway. Layout, sockets and sizes: `Docs/Art/Brief_Stage13_Lounge.md`.
 
 ### How it plays (4 passengers, 2 players)
 
@@ -239,6 +252,143 @@ Every machine draws the post's digits, the clock and the repeater from that. The
 next roll), `PaxAshore <Id|All>` (teleport to an attraction), `PaxToShip <Id|All>` (teleport to their seat),
 `ShoreStatus`. HUD debug line: `Shore: free 0:41 | ashore 3 (Ploom telescope, Fitch bench asleep) | aboard 1/4`.
 
+### Build notes and calls (gameplay-coder) [Decided by Claude, 18 Dec 2026]
+
+Built on `claude/passenger-stage13` (DebugGame compiles). Calls made while building:
+
+- **Where the state lives.** The shore leave's own state (free time end, horn, aboard count, PA and horn counters) is
+  `FShoreLeaveNetState` on `UShoreLeaveComponent` (game state), not inside `FPassengerManifestState`. Each passenger's
+  `FPassengerNetState` gains `ShoreState`, `RoundUpBehaviour`, `AttractionType` and `bAsleep`; the manifest entry copies
+  them and adds `bFetchedByTug`. Status `Ashore` = off the ship after lift-off.
+- **Sending them out.** Before the horn, the server sends one unbelted passenger inside the ship (seated, standing or
+  walking to their seat) every 1.5 s (`ShoreSendIntervalSeconds`), so they leave in a line, not a clump. "Finally!"
+- **Free time at the attractions.** A stay of 25 to 45 s (`AttractionStayMin/MaxSeconds`), then a 50% chance
+  (`SecondAttractionChance`) of a second attraction; otherwise they stay put until the horn. Points with room first
+  (`Capacity`); when all are full, any point. All three are placeholders for economy-designer.
+- **Before the horn, let go inside the ship:** they stand and are sent out again by the next send. After the horn: they
+  walk to their seat (as specced).
+- **Round-up targets.** Engrossed walks to the nearest telescope or photo booth if not at one; Asleep walks to the nearest
+  bench point (none: falls asleep where they stand); Lost walks to the nearest StaffOnly point. With no telescope / booth
+  or StaffOnly point in the level, Engrossed and Lost become Stubborn (logged). Comes back: "Coming, coming!" and walks to
+  the seat (no vending stop yet).
+- **The guarantee** (at least one to fetch, at most one asleep) applies when the run's roster is 4 or more
+  (`RoundUpGuaranteeMinPassengers`), counting only the passengers ashore at the horn; `PaxBehaviour` forced rolls are
+  never re-rolled.
+- **Anyone still inside the ship at the horn** (walking out) turns round ("Already? I only just got off!") and goes home;
+  they do not roll.
+- **Engrossed recall:** hold Use 1 s (`RecallHoldSeconds` on the passenger) "Time to go! (Ploom)" → "Oh! Is it that time
+  already?", they walk home. Counts as handled (no hat).
+- **The hat** (Should): rolled once per passenger per run, when they sit in their own seat after the horn having come back
+  by themselves (not led, carried or recalled) and before "All aboard!". 1.5 s later they stand: "I left my hat at the
+  telescope!", walk to the last attraction, "Found it!", walk home. "All aboard!" waits for them. Leading or carrying them
+  on the way cancels the trip.
+- **"All aboard!"** needs everyone inside the ship volume after the horn and nobody walking out or about to go for a hat.
+- **Shut doors.** The inner door counts as shut while sealed; the rear door while it is more than 35% closed. The waiting
+  spot is 90 cm in front of the door on the passenger's side. Knock line going out "Hello? Is this the way out?", coming
+  back "Hello? Let us back in!". Single file: a walker within 2.2 m of a doorway waits 0.5 s while another walking
+  passenger is within 60 cm of its centre.
+- **The tug fee** is recorded under the Shore Leave phase. A fetched passenger's mood is set to 0 (Furious) and they say
+  "You LEFT me there?!"; the results row reads "Arrived home by tug. Furious." with fare 0.
+- **Departing from Shore Leave** jumps to Payout (as a Refuel jump does); the pump opens at the start of Shore Leave on
+  runs with a Refuel phase and stays open into Refuel. The not-ready reason "Depart with {name} ashore" comes after the
+  crew reason.
+- **Mixed runs** keep CargoUnload, then Shore Leave, in sequence (the Turnaround is not built). Shore Leave no longer
+  auto-advances on either run type.
+- **The post** shows (with collision) only while the depot exterior shows on a run with a Shore Leave phase; the
+  `ALoungeShutter` is down at the depot otherwise (art brief). Neither is tagged `ShipExterior_Depot`. Before the card
+  meshes are imported the post draws two text lines instead.
+- **The horn** plays from the post's `HornSpeaker` socket and every actor tagged `ShoreLeaveHornSpeaker`; 2D when there
+  are none. Placeholder sound until `SFX_ShoreHorn` exists: `SFX_TugHonk`.
+- **Crate knock** (Should): the passenger's server `NotifyHit` (and a public `OnStruckByCargo` for physics-netcode): a
+  cargo actor moving at 300 cm/s or more (`CrateKnockMinSpeedCmS`) knocks down a standing passenger (not seated, led or
+  carried), at most once per 2 s: the existing knocked down (-10, a tumble), "Ow! Watch the luggage!". Any phase.
+- **Stubborn drag:** `APassengerCharacter::GetLeadSpeedMultiplier()` returns 0.7 for a Stubborn passenger; physics-netcode
+  applies it to the leader.
+- **Review fixes (after f5245d9):**
+  - A shore leave with nobody eligible to go ashore (no passengers, or all left behind, removed or fetched) moves on to
+    Refuel at once. It no longer sits there until the 300 s fee.
+  - The tug only fetches on a departure **from the Shore Leave phase**. After "All aboard!" (Refuel), a passenger who
+    ends up outside is not fetched or billed. The "Depart with {name} ashore" reason shows only in Shore Leave.
+  - Led or carried outside counts as Ashore before the horn and WalkingBack after it, never AtAttraction (a carried
+    sleeper).
+  - The crate knock ignores a crate someone is holding.
+- **Matched to the imported lounge art (stage 13 art pass):**
+  - The post's Aboard cards sit at scale 1.4 (clock, word and lamp cards and all repeater cards at 1.0).
+  - After the horn the three clock digit cards hide and the RECALL word card shows in their place.
+  - Tagged horn speakers (`ShoreLeaveHornSpeaker`) use the `HornSpeaker` socket (the horn prop) or `HornSpeaker_Out`
+    (the archway) on any of the actor's meshes.
+  - New cosmetic `ALoungeCorridorLamp`: the STAFF ONLY corridor's tube. Lamp_1 drops out at random (lit 1.5-7 s,
+    out 0.04-0.3 s, 40% stutter), swaps `_On`/`_Off`, its light and the tube buzz go with it, and each dropout
+    crackles. Lamp_2 (`bFlickers` off) is always Off. Local on every machine, not replicated, so players see
+    different flicker beats.
+  - Not done (left for later): the attraction one-shots (VendingUse, TelescopeCoin, TelescopeTick, PhotoBooth) and the
+    photo booth flash. Which attraction a passenger is at is server-only, so these need a small replicated hook.
+- **The post moved** (art Review 3) to world (-140, -140, 35), yaw -60: from the rear door, the old spot (-170, -220),
+  yaw -45, hid the archway. No code holds the spot; the placement script (`Tools/Tests/eva/layout_place.py`, the post
+  and its NavMesh null box) and the late-join look in `Tools/Tests/shore/s13_net.sh` are updated.
+- **The cabin repeater hides on runs with no Shore Leave phase** (cargo runs, and before a run is picked), as the spec
+  says ("Hidden on cargo runs"). It shows on any run with a Shore Leave phase, in flight too. Visibility only: it has no
+  collision.
+- **No more endless straight steps (2-player playtest fix):**
+  - When a walk's goal is off the NavMesh, a straight step is allowed only for the last bit: within 250 cm and 100 cm
+    level, and inside the ship or already at the end of the NavMesh path. The rows 3A/3B cockpit-door threshold still
+    works this way: the path ends at (-19, -2164) and the last bit is straight.
+  - Otherwise the goal is snapped to the nearest NavMesh point (within 300 x 300 x 200 cm) and the passenger walks
+    there; the next try does the last bit. A passenger standing off the mesh steps back onto it (up to 250 cm). With
+    nothing sensible they stand, and the stuck rule tries again later.
+  - The stuck rule's straight step at the seat happens only inside the ship within 250 cm of the stand point, and a
+    straight step that also sticks is followed by a real NavMesh re-path, never another straight step.
+- **Corridor lamp flicker fixed (stage 13 retest):** it ran inverted (lit about 0.2 s, dark for seconds) because
+  `SetActorTickInterval` inside `Tick` applies a tick late. It now runs on one-shot timers: lit 1.5-7 s, out 0.04-0.3 s,
+  40% of dropouts stutter (back on 0.05-0.15 s, then out again).
+- **Lead lost-grip rule, as intended:** the server lets go only after the passenger is more than `LostGripDistanceCm`
+  (250 cm, 3D) from the leader for `LostGripSeconds` (0.5 s) in a row. A single 278 cm sample at 100 ms / 2% loss,
+  with 166 and 189 cm samples 0.5 s either side, is under that grace, so no drop is right.
+- **Calls from the stage 13 retest (coordinator):**
+  - The post at (-140, -140) still hides the archway's aft leg from the rear door's centre; the opening, the forward
+    leg and the STARVIEW sign show. Accepted: moving it further aft runs into the crate lane and the fuel hose.
+  - The lounge window glass stays hidden in the level. It reflected the bright room and washed out the painted sky
+    (sky grey 134-148 with the glass, 60 or less without). A lounge-only low-reflection glass is a later art item.
+  - The cockpit door nav link (`PX_NavLink_CockpitDoor`) lets row 3 stand up into the cockpit and still path out.
+    Row 3's StandOffset pointing into the cockpit is a known item for later.
+  - The horn plays from the two lounge horn speakers and the post only. The code also supports the archway's
+    `HornSpeaker_Out` socket, but the archway is left untagged.
+
+#### Stage 13 known limits (reviewer-qa final review, 18 Dec 2026; none block the merge)
+- Free time against the 300 s timer: a slow unbuckle plus open-the-door can eat the timer before the horn (fee 200,
+  Late back hit). Economy to confirm.
+- A leader's Dragging speed follows a passenger turning Stubborn within about 0.25 s (the server re-checks 4 times a
+  second), not instantly. Each switch is a mode change, covered by the 2 s grace window on the server.
+- The crate knock has two paths (the crate's physics hit and the passenger's `NotifyHit`); the 2 s per-passenger guard
+  and the reaction lock stop a double fire. Every crate now has hit events on and ticks every frame on the server
+  (a small cost per crate; watch it on a run with many crates).
+- Corridor lamp flicker is local, so players see different beats. Cosmetic.
+- Attraction one-shots (VendingUse, TelescopeCoin, TelescopeTick, PhotoBooth and its flash) are not done.
+- The post hides the archway's aft leg from the rear door's centre; the window glass is hidden; row 3's stand offset
+  points into the cockpit (nav link covers it).
+- `SFX_ShoreHorn` and `SFX_PaxSnore` may be missing: the horn falls back to `SFX_TugHonk`, the snore is silent.
+
+#### Placeholder tuning invented in code (not in `Data/Milestone4_Passengers.csv` yet; economy-designer to adopt)
+
+| Number | Where | Value |
+| --- | --- | --- |
+| Send-out interval (one passenger at a time) | `FPassengerRunTuning::ShoreSendIntervalSeconds` | 1.5 s |
+| Stay at an attraction during free time | `FPassengerRunTuning::AttractionStayMinSeconds` / `AttractionStayMaxSeconds` | 25 to 45 s |
+| Chance of a second attraction | `FPassengerRunTuning::SecondAttractionChance` | 0.5 |
+| Attraction weights (spec numbers, not yet CSV rows) | `FPassengerRunTuning::AttractionWeight*` | 35 / 25 / 20 / 20 |
+| Snore interval | `FPassengerRunTuning::SnoreSeconds` | 4 s |
+| Crate knock speed (spec number, not yet a CSV row) | `FPassengerRunTuning::CrateKnockMinSpeedCmS` | 300 cm/s |
+| Stubborn leader multiplier (spec number, not yet a CSV row) | `FPassengerRunTuning::StubbornLeadSpeedMultiplier` | 0.7 |
+| Guarantee roster size (spec number, not yet a CSV row) | `FPassengerRunTuning::RoundUpGuaranteeMinPassengers` | 4 |
+| Knock interval at a shut door (spec number, not yet a CSV row) | `FPassengerRunTuning::DoorKnockSeconds` | 4 s |
+| Recall hold on an Engrossed passenger | `APassengerCharacter::RecallHoldSeconds` | 1 s |
+| Rear door counts as shut when more than this closed | `TTMShoreLeaveLocal::ShoreRearDoorShutAlpha` (code constant) | 0.35 |
+| Wait spot in front of a shut door | `TTMShoreLeaveLocal::ShoreDoorWaitOffsetCm` (code constant) | 90 cm |
+| Delay before the hat trip | `APassengerCharacter::SitIn` (code literal) | 1.5 s |
+| Single file at doorways: busy / approach / yield | `TTMPassengerCharLocal::PaxDoorway*` (code constants) | 60 cm / 220 cm / 0.5 s |
+| Cargo knock cooldown per passenger | `TTMPassengerCharLocal::PaxCargoKnockCooldownSeconds` (code constant) | 2 s |
+| Post cap press | `AShoreLeavePost::CapPressSeconds` | 0.15 s |
+
 ### Tests (2-player PIE, listen server + 1 client)
 
 1. Full passenger run to the depot. At the dock, the inner door is open. Unbuckle all four; they walk out through the
@@ -252,7 +402,40 @@ next roll), `PaxAshore <Id|All>` (teleport to an attraction), `PaxToShip <Id|All
 6. Again, depart with one passenger ashore: the tug fetch line, the refund, Furious on the results.
 7. Let the Shore Leave timer run out with two ashore: the fee once, -10 mood each.
 8. Lag (200 ms, 2% loss): leading the Stubborn passenger across the berth and through the rear door, no snapping.
-9. Cargo run regression: no lounge, no post shown, nothing changes.
+9. Cargo run regression: the lounge is shut (the LOUNGE CLOSED shutter is down), no post shown, nothing else changes.
+
+### Playtest checklist (reviewer-qa, 18 Dec 2026)
+Tools: `ShoreStatus`, `ShoreFree`, `ShoreHorn`, `PaxBehaviour <Id|All> <Back|Engrossed|Stubborn|Asleep|Lost>`, `PaxAshore`, `PaxToShip`, `MissionJump ShoreLeave`.
+
+**Solo**
+- [ ] Passenger run to the depot. Open the rear door, unbuckle all four: they leave one every 1.5 s, down the hold, out of the door, to the lounge. The aboard counter steps down. Free time (90 s) starts when the first one is outside.
+- [ ] Refuel from the pump during free time, sound the horn early from the post: mood gain stops, PA plays, the round-up rolls. Count the five behaviours over a few runs: with 4 passengers there is always at least one to fetch and never two asleep.
+- [ ] Force each behaviour. Engrossed: hold Use 1 s, they walk home. Stubborn: lead them to just inside the rear door and let go: they walk to their seat alone. Let go on the berth: they go back to the attraction. Lost: find them in the STAFF ONLY corridor. Asleep: a hand-hold is refused; carry them in, put down inside (wakes, walks home), put down on the berth (asleep again).
+- [ ] "All aboard!" with everyone back, Refuel opens by itself (it was already open), depart. Results show the fares.
+- [ ] Depart with one passenger still ashore: "Depart with X ashore" and the 3 s buzzer; then the ledger line (400, Airlock and recovery, once), their fare 0, "Arrived home by tug. Furious."
+- [ ] Depart straight from Shore Leave with nobody out, and with all four still seated: allowed, no fee, nobody fetched.
+- [ ] Let the 300 s timer run out with two ashore: fee 200 once, -10 each once; keep playing, nothing repeats.
+- [ ] Seal the inner door before unbuckling: first passenger waits and knocks every 4 s, -2 mood per 20 s. Open it: they carry on. Same at the rear door (shut, and half shut).
+- [ ] Hat (set `HatChance` to 1 to test): a passenger who came back alone goes out again once, "All aboard!" waits for them, they never do it twice.
+- [ ] Cargo run regression: no lounge, no post, no Shore Leave phase, nothing else changes. Refused berth (F7): no shore leave, no tug fee, fares refunded once only.
+
+**Two players**
+- [ ] One refuels, one watches the lounge. The post's digits, clock, horn and PA match on both screens; the horn sounds once per machine.
+- [ ] Host leads a Stubborn passenger while the client carries the sleeper through the same doorway. Single file at the doors, no one stuck or pushed out.
+- [ ] Both players press the horn button at once; both grab the same passenger (lead, carry): one wins, nobody is duplicated or lost.
+- [ ] Late join in the middle of free time and in the middle of the round-up: the joiner sees the right counter, clock and passenger poses, and does not hear the old horn or PA again.
+
+**Lag (about 200 ms, 2 % loss on the client)**
+- [ ] Lead a Stubborn passenger across the berth and through the rear door: no snapping, they do not pop back to the attraction at the doorway. Carry a sleeper through the same door.
+- [ ] The aboard counter and "All aboard!" never flicker on the client or announce twice.
+
+**Try to break it**
+- [ ] Restart the mission in the middle of free time, the round-up, a hat trip and a carry: new passengers, counter 0, no horn, the pump closed, nobody left walking.
+- [ ] Depart while a crew member is leading a Stubborn passenger on the berth, and while a sleeper is carried outside: both are fetched once, the crew's hands are free.
+- [ ] Sound the horn before anyone is outside, and again after: the second is refused.
+- [ ] Throw a crate hard at a standing passenger (and a seated one, a led one): only a standing free passenger is knocked down, at most once per 2 s; a crew member running with a held crate through the doorway: check it does not knock people over.
+- [ ] Close the rear door on a passenger standing in it; shut the inner door behind someone in the hold; knock them out of the ship on the berth.
+- [ ] Packaged build: `SFX_ShoreHorn`, `SFX_PaxSnore` and the Zzz icon are missing: nothing errors (horn uses the tug honk).
 
 ### Content (art-director brief first, then pipeline-artist)
 

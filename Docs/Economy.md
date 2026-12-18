@@ -10,7 +10,8 @@ repairs priced and the damage sim re-run on the spec's repair times (17 Dec 2026
 ship layout checked (17 Dec 2026, see "Ship layout pass"): no money changes, mixed boarding 210 → 220 s; F7 docking from
 the docking station priced (18 Dec 2026, see "F7: docking from the docking station"): no docking fees, AUTO is a gamble;
 F7a damage-changes-flying checked (18 Dec 2026, see "F7a: damage changes flying"): engine cap 100 → 105 m/s, the
-engine's cough pushes passengers with a Sway, no new money line.** Covers one cargo run ("Depot
+engine's cough pushes passengers with a Sway, no new money line; stage 13 shore leave on the 26 m ship modelled as a
+timeline (18 Dec 2026, see "Stage 13: shore leave and the round-up"): late fee 200 confirmed, no new money line.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -28,7 +29,7 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Data/Milestone3_Economy.csv` | Every milestone 3 money and timer tunable, one row each. The source the coders copy into code defaults and assets. |
 | `Tools/EconomySim/run_sim.py` | Monte Carlo of the cargo run. Reads the CSV, prints net profit, Gibby's stamps, strategy comparisons and the design-rule checks. Exit code 1 if a rule fails. |
 | `Data/Milestone4_Passengers.csv` | Every milestone 4 passenger-run money number, mood value and timer, one row each, same columns as the milestone 3 file. Passenger runs also use the shared rows of `Milestone3_Economy.csv` (late fees, fuel, consequences, "By the book", stamps). |
-| `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search. Reads both CSVs. Exit code 1 if a rule fails. |
+| `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search; shore leave is a stage 13 timeline (`shore_leave`, shared with `mixed_sim.py`). Reads both CSVs. Exit code 1 if a rule fails. |
 | `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls), and F6b (the outside tools lost overboard), and F7 (the docking station: both docking fees retired, AUTO's back-in odds, the go-around seconds), and F7a (the engine cap, the cough gap, dip and passenger push, bound by rules D29-D30). Same columns as the milestone 3 file. |
 | `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one F4 asteroid field (AUTO's hits, Heavy share and near misses calibrated to the 2-player editor test; `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the old F4.13 model; crossers, pilot skill levels, speed through the field, Light/Heavy, invulnerability, near misses, junk, passenger moods priced in fares), fires, the F5 inside repairs on the spec's job times (plate and welder, tape, extinguisher, junction box, popped rail, the air leak and its moods), outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. `passenger_sim.py` hands it each passenger's mood before Shore Leave so a Cruise mood change can be priced in fare bands. |
 | `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
@@ -510,7 +511,7 @@ cap does its job: five unasked drinks each add only 11 a run.
 | --- | --- | --- | --- | --- |
 | 10 | **Shore leave timer / late fee** | 300 s / 500 | 300 s / **200** | A nudge, like the other late fees (100-250). 500 was the old cargo-era placeholder in `MissionTemplate.cpp`. |
 | 11 | Late back | -10 mood | -10 mood | Like the crate Late stamp. |
-| 12 | Recall early | up to +20 mood lost | unchanged | Costs about 150 a run in the sim (2,467 vs 2,619): allowed, slightly costly. |
+| 12 | Recall early | up to +20 mood lost | unchanged | Costs about 150 a run in the sim (2,467 vs 2,619): allowed, slightly costly. Since the stage 13 timeline (18 Dec 2026) about 83 (2,545 vs 2,628), because the full free time now gives about +15, not +18. |
 | 13 | Tug fetch from the depot, per passenger | 400 + fare refunded | unchanged | 400 alone is twice the shore leave fee; with the refund it is about 1,250 per passenger, far worse than waiting. |
 | - | Free time | 90 s | unchanged | |
 
@@ -576,6 +577,9 @@ Stowaways get no report, no tow fee and no rescue bonus: they were never on the 
    left at the gate > boarding late fee; overboard > gate per bag type; the tug fetch (400) > the shore leave fee (200),
    so waiting for a straggler always beats leaving them.
 7. **Crews land where they should, and no shortcut is dominant** (P11-P16), see the results.
+8. **Shore leave is fair** (P17-P19, 18 Dec 2026): a solo crew rounds up the worst mix inside 300 s, the timer is
+   rarely hit by clean or sloppy crews at 1, 2 and 4 players, and the full free time outweighs the late back hit. See
+   "Stage 13: shore leave and the round-up".
 
 ### Sim results (2 players, 20,000 runs, seed 1, Must and Should)
 
@@ -586,8 +590,8 @@ handle pulled out, ring rescue or tug); loose bags out of the door; shore leave 
 without someone; the refuel; and on "Depot Shuttle 002" one stowaway (found or not, offer, buy, jettison). **Guesses**
 (replace with playtest numbers): every time and odd at the top of the file, and the crew profiles (clean: 3% of buckles
 forgotten, 5% of passengers on their feet at the blowout, 85% of wants served, 85% of ring throws succeed; sloppy: 20%,
-25%, 55%, 60%; chaotic: 45%, 50%, 30%, 35%). Solo crews also rescue 20% less often, serve 15% fewer wants and are late
-from shore leave 25% more often (one pair of hands).
+25%, 55%, 60%; chaotic: 45%, 50%, 30%, 35%). Solo crews also rescue 20% less often and serve 15% fewer wants (one pair
+of hands). Since 18 Dec 2026 shore leave is a timeline, not a late roll: see "Stage 13: shore leave and the round-up".
 
 | Crew | Mean | p10 | p50 | p90 | Loss | EXEMPLARY | ADEQUATE | SEE ME |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1492,7 +1496,9 @@ cannot make that true, and should not try:**
 - The plan's own 2-player split is "both unload first, then one rounds up while the other refuels". Together is "both
   unload, both round up, both refuel". They end within a few seconds of each other (226 s against 220 s in the sim) and
   net the same (4,127 against 4,144): one refueller alone is on the clip at half flow, which eats the time the split
-  saves, and no clock runs out either way.
+  saves, and no clock runs out either way. **Since stage 13 (18 Dec 2026)** the split pair is faster, 198 s against
+  214 s, at the same money (4,188 against 4,204): most passengers walk back by themselves at the horn, so the herder
+  is free early and takes the pump's second hand. See "Stage 13: shore leave and the round-up".
 - Tightening a clock does not help: whatever forces the pair to hurry hurts both plans alike.
 - **With 3-4 players splitting does win, in time:** 150 s against 186 s with 4 players (two unload, one rounds up, one
   refuels), at the same money. In milestone 5 time is money (more runs per session).
@@ -2013,6 +2019,186 @@ The passenger rows are the cough cost on a whole unfixed passenger leg, priced i
 They are flight tuning for `FShipFlyDamageTuning`, recorded here because the money rules D29 and D30 bind them.
 `mixed_sim.py` reads the same rows through `damage_sim.py`.
 
+## Stage 13: shore leave and the round-up (18 Dec 2026)
+
+`Docs/PassengerExtras_Plan.md` section 3 rebuilds shore leave for the 26 m ship: the passengers are unbuckled, walk
+about 30 m out (cabin, inner door, the hold, the rear door, the berth, the lounge archway), get 90 s of free time in
+Gibby's Starview Lounge, and must be rounded up when the horn sounds. **No new money line.** Every number is the one
+already set ("Passenger runs", stage 13 table); this pass adds the spec's one new mood delta and puts the round-up odds
+in the data, then plays the whole thing as a timeline in the sims instead of the old late roll.
+
+### The numbers (`Data/Milestone4_Passengers.csv`)
+
+| Row | Value | Status |
+| --- | --- | --- |
+| `ShoreLeaveSeconds` | 300 s soft timer (x1.25 solo = 375 s, the director's `SoloTimerMultiplier`) | Built |
+| `ShoreLeaveLateFee` | **200** (code default `TTMMissionTemplateDefaults::ShoreLeaveLateFee` is still 500: change it in stage 13) | Built, change |
+| `FreeTimeSeconds` | 90 s from the first passenger on the berth | Must |
+| `TugFetchFee` | 400 per passenger left at the depot, fare refunded (pays 0), Airlock and recovery | Must |
+| `Delta.ShoreLeavePer10s` / `Delta.ShoreLeaveCap` | +2 per 10 s at an attraction / +20 | Must |
+| `Delta.LateBack` | -10 for each passenger still ashore when the timer runs out | Must |
+| `Delta.Carried` | -10, once per carry (a sleeper) | Built (stage 12) |
+| **`Delta.WaitingAtShutDoor`** (new) | **-2** per **`ShutDoorWaitSeconds`** (new) **20 s** waiting at a shut rear door or a sealed inner door | Must |
+| **`RoundUpChance.Back / Engrossed / Stubborn / Asleep / Lost`** (new) | **0.5 / 0.2 / 0.15 / 0.1 / 0.05** (the old spec's chances, now data) | Must |
+| **`ForgotHatChance`** (new) | **0.1**, once per run | Should |
+
+The free-time gain ticks only while a passenger is at an attraction, so the walk from the berth costs one or two ticks:
+a full free time gives about **+15**, not the +18 the passenger section assumed. That moves a clean crew's passengers
+from Happy 82% to 78% and costs a clean pair about 10 a run. It is left at 90 s (For Jake 66).
+
+### What the sim plays (`passenger_sim.py` `shore_leave`, `passenger_run_plan`; guesses unless noted)
+
+- **Who does what** (passenger run). Solo: unbuckle all, open the rear door on the way out, refuel alone (clipped
+  flow), then round up from the pump. 2: the pilot unbuckles and minds the lounge; the docker (aft after the back-in)
+  opens the rear door 4 s after the clamp and refuels alone. 3: two unbuckle; one minds the lounge, the other joins the
+  pump (full flow). 4: as 3, plus a door minder at the rear door.
+- **The walk:** unbuckle 3 s a passenger (hold 1 s and the step), then 5 m to the inner door, 12 m of hold, the rear
+  door, 9-15 m to an attraction, at the built 220 cm/s; single file through both doors (1 s apart). A forgotten rear
+  door (clean 3%, sloppy 15%, chaotic 30% of runs) or a sealed inner door (2% / 8% / 15%) opens a while after the first
+  knock (mean 15 s); every 20 s of waiting is a -2.
+- **Free time:** starts with the first passenger on the berth (about 17 s after the clamp with 2 players); half pick a
+  second attraction (4 s of walking). An early horn (clean 20%, sloppy 40%, chaotic 50% of runs, at 30-80% of the free
+  time) cuts the ticks.
+- **The horn:** each passenger ashore rolls a behaviour; with 4 ashore at least one needs fetching (one passenger
+  re-rolls among the four needy ones) and at most one is asleep (extra sleepers re-roll). A clean pair meets 2.0 needy
+  passengers a run, a sleeper in 35% of runs and a lost one in 19%.
+- **The round-up:** Back walks in by themselves (react 1-3 s, half stop 3-10 s at a vending machine). The free herder
+  takes the rest, quickest first: Engrossed (walk over, Use 1 s, they walk back), Stubborn (lead them to the rear door
+  at 2.7 m/s, the spec's x0.7), Asleep (carry at 2.25 m/s, x0.5, and put down inside: -10), Lost (search the lounge and
+  the STAFF ONLY corridor: mean 15 / 30 / 50 s for clean / sloppy / chaotic, then lead at 3 m/s). Crew walk 4.5 m/s.
+  Aboard is the capsule inside the ship (the hold counts), so a let-go at the rear door counts at once.
+- **The hat:** a passenger who came back alone, seated before "All aboard", turns round with 10% (once a run) and walks
+  back out and in again (about 25 s); a door minder (4 players) turns them round at the door.
+- **Left at the depot:** the strategy "depart with one still ashore", or a crew that gives up on a needy passenger
+  (the profile's old fetch odds, now on the needy only, doubled so the incidence stays the same).
+
+### Results (`passenger_sim.py`, 5,000 runs per row, seconds from the docking clamp)
+
+| Crew | Horn | All aboard (mean / p90 / p99) | Late at 300 s | Free-time gain | Clamp to ready |
+| --- | --- | --- | --- | --- | --- |
+| Clean x1 (timer 375) | 105 | 160 / 178 / 218 | 0.0% | +13.3 | 160 |
+| Clean x2 | 99 | 122 / 145 / 176 | 0.0% | +13.0 | 131 |
+| Clean x4 | 97 | 117 / 135 / 170 | 0.0% | +13.2 | 118 |
+| Sloppy x1 (375) | 97 | 183 / 221 / 294 | 0.1% | +11.7 | 187 |
+| Sloppy x2 | 91 | 123 / 161 / 226 | 0.1% | +11.3 | 156 |
+| Sloppy x4 | 90 | 118 / 156 / 217 | 0.1% | +11.5 | 126 |
+| Chaotic x1 (375) | 94 | 207 / 289 / 422 | 2.2% | +10.9 | 230 |
+| Chaotic x2 | 89 | 128 / 183 / 295 | 1.0% | +10.6 | 201 |
+| Chaotic x4 | 89 | 125 / 180 / 288 | 0.9% | +10.7 | 154 |
+
+The gain includes early horns; a clean pair that lets the free time run gets **+14.6** per passenger.
+
+**Can a solo crew round up four, a sleeper and a lost one included, inside 300 s? Yes, comfortably.** Forced at the
+horn to the worst mix the rules allow (Asleep, Lost, Stubborn, Engrossed):
+
+| Forced worst mix | All aboard (mean / p99 / worst) | Late |
+| --- | --- | --- |
+| Clean solo, refuel first | 189 / 243 / 291 s | 0% (also 0% against 300 s) |
+| Clean solo, round up first, refuel after | 158 / 219 / 277 s | 0% |
+| Clean x2 / x4 | 146 / 206 / 264 s, 132 / 194 / 254 s | 0% |
+| Sloppy solo, refuel first / round up first | 230 / 353 s, 172 / 296 s | 0.4% / 0% |
+| Sloppy x2 | 163 / 286 s | 0.6% |
+| Chaotic solo, refuel first / round up first | 282 / 519 s, 191 / 420 s | 12% / 2% |
+| Chaotic x2 / x4 | 186 / 414 s, 175 / 399 s | 7% / 6% |
+
+A solo crew that refuels first finishes the round-up about 30 s later than one that rounds up first and refuels in
+Refuel (the pump slot, 150 s solo, is never the problem): both are inside the timer. A chaotic solo crew with the worst
+mix is the only case where the fee lands often, and it should.
+
+**Is the late fee fair at 1, 2 and 4 players? Yes, and the 300 s timer is generous.** The horn comes about 90-105 s
+after the clamp, which leaves about 200 s for the round-up (275 s solo). Clean crews are never late, sloppy crews about
+0.1%, chaotic crews 1-2%. The old late roll (5% / 25% / 45%, +25 points solo) was far harsher than the timeline: the
+fee now lands on the crew that really dawdles, not on bad luck. A shorter timer would make the fee a real clock: at
+240 s late is 0% / 0.5-0.9% / 2-8%, at 200 s 0-0.2% / 2-4% / 6-23% (solo gets the worst of it). **Kept at 300 s** for
+the first build: the lounge, the carry and the NavMesh are guesses, and a soft timer that is never hit costs nothing.
+Revisit after playtest (For Jake 65).
+
+**The tug fetch is never forced.** Every behaviour can be fetched by one crew member (the worst chaotic round-up the sim
+found is 11 minutes, never "impossible"), waiting always beats departing (P9: 400 plus the refunded fare against the
+200 fee and a -10), and the ready check makes a departure with someone ashore a deliberate 3 s hold with the buzzer.
+Fetches per run: clean 0.02, sloppy 0.11, chaotic 0.25, the same at 1, 2 and 4 players.
+
+**Free time against the late back hit.** The full free time gives +14.6 per passenger; the late back hit is -10 for
+each passenger still ashore at the timer, plus the 200 fee once. Since the timer is almost never reached, the full
+free time is always worth taking: sounding the horn at once costs a clean pair 83 a run (2,545 against 2,628) and wins
+only 2.6% of runs. Even a passenger who enjoys the full free time and then comes back late ends +4.6 up (P19).
+
+**The shut door** is a nudge: a clean crew pays 0.07 hits a run, chaotic 0.6, never a band on its own.
+
+### Pay per minute (M2) and the nets
+
+A clean pair's passenger run spends 131 s from the clamp to ready-to-depart (aboard and refuelled; 160 s solo). The run
+length guesses (`RUN_MINUTES`: cargo 11.8, passenger 15.8, mixed 17.3) stay: M2 holds with a wide margin (clean mixed
+242 a minute, cargo 208, passenger 165). The passenger run would have to be shorter than 10.8 minutes, or the mixed run
+longer than 20.1, before M2 broke. The mixed turnaround got shorter (226 → 198 s for a clean pair), so if anything the
+mixed run is quicker than its guess.
+
+Mean net, 2 players (passenger sim 20,000 runs; mixed 10,000 with damage on):
+
+| | Before (late roll) | After (timeline) |
+| --- | --- | --- |
+| Passenger clean / sloppy / chaotic | 2,638 / 914 / -1,655 | **2,628 / 921 / -1,598** |
+| Passenger clean x1 / x4 | 2,518 / 2,626 | 2,559 / 2,617 |
+| Passenger sloppy x1 | 723 | 808 |
+| Mixed clean / sloppy / chaotic | 4,197 / 1,655 / -2,019 | **4,189 / 1,663 / -1,946** |
+| Mixed clean x1 | 2,500 | 2,554 |
+| Damage layer (net after the field), passenger clean / sloppy / chaotic | 2,622 / 509 / -2,447 | **2,611 / 508 / -2,387** |
+
+Clean crews lose about 10 (a slightly smaller free-time gain); sloppy crews gain about 8 and chaotic crews 55-75,
+because the late fee now lands only when they are really late (shore late: sloppy 25% → 0%, chaotic 45-48% → 1-3%).
+Solo crews gain the most (clean +40 to +55, sloppy +85, chaotic +110 to +130): the old roll added 25 points of lateness
+for being alone, and the timeline shows a solo crew has the time.
+
+### Mixed runs: the turnaround with the real round-up
+
+- The passengers must now be **unbuckled first** (3 s each), so one crew member starts the unload late (the turnaround
+  plan spreads that over the hands).
+- Most passengers walk back by themselves at the horn, which sounds at about 105 s, usually before the unload is done.
+  The round-up is short, so **the turnaround often ends before a lone refueller** (clipped flow) is done, and the pump
+  slot starts with the Refuel phase. The sim lets whoever is free take the pump's second hand (full flow for the rest);
+  without that a sloppy pair was late at the pump in 37% of runs. A crew that leaves one person on the clip can be late
+  at the pump now. Pump late with the second hand: clean 0%, sloppy 0%, chaotic 2% (pairs); solo chaotic 17% (there is
+  no second hand, and the passengers come back while the solo is still pumping).
+- **Split against together, clean crew:** 2 players **198 s against 214 s** (was 226 s against 220 s), 3 players 187 s
+  against 200 s, 4 players 127 s against 198 s (was 150 s against 186 s), at the same money. The split now wins for a
+  pair too, in time, which answers the old "For game-designer" note without a new rule.
+- Late at the shared clocks, clean pair: boarding 0%, checks 1%, shore leave **0%** (was 5%), pump 0%.
+
+### Rules added (`passenger_sim.py`)
+
+- **P17** a clean solo crew rounds up the worst mix (sleeper, lost, stubborn, engrossed) inside 300 s, the unscaled
+  timer, at the 99th percentile: 243 s.
+- **P18** the shore leave timer is fair: late under 2% for clean and under 10% for sloppy crews at 1, 2 and 4 players
+  (all 0.0-0.1%).
+- **P19** the full free time outweighs the late back hit: +14.6 against -10.
+
+All runs pass: passenger 31/31 at 1, 2 and 4 players; mixed 14/14 at 2 and 4 players (solo 7/7); damage 65/65 at 1, 2 and 4 players;
+the reward loop 9/9.
+
+### What has to change (stage 13)
+
+gameplay-coder (no column changes; new rows only, in `Data/Milestone4_Passengers.csv`; its `lives_in` column names the
+fields as they are being built on `claude/passenger-stage13`, which already match these values):
+- `TTMMissionTemplateDefaults::ShoreLeaveLateFee` **500 → 200** (`Mission/MissionTemplate.cpp`; done in the working
+  tree). Keep `ShoreLeaveSeconds` 300; Shore Leave must stay a timed phase so the solo x1.25 applies (375 s).
+- `FPassengerRunTuning`: `FreeTimeSeconds` 90, `TugFetchFee` 400, `MoodShoreLeave` 2 per `ShoreLeaveMoodTickSeconds`
+  10, `MoodShoreLeaveCap` 20, `MoodLateBack` -10, **`MoodShutDoorWait` -2** per **`ShutDoorWaitTickSeconds` 20**,
+  **`RoundUpChanceComesBack` 0.5 / `Engrossed` 0.2 / `Stubborn` 0.15 / `Asleep` 0.1 / `Lost` 0.05**, **`HatChance`
+  0.1** (Should).
+- Rules the money depends on:
+  - The free-time gain ticks only at an attraction: +2 per whole 10 s there, cap +20 for the run, none while walking.
+  - An early horn stops the ticks (that is the whole cost of recalling early).
+  - The roll guarantee (a 4-passenger run): roll each passenger ashore; extra sleepers re-roll without Asleep; with
+    nobody needy, one passenger (a die) re-rolls among Engrossed / Stubborn / Asleep / Lost by their weights. The build
+    on the branch does exactly this (it checks the roster size; the sim checks 4 ashore, a negligible difference).
+  - The shut-door hit: the first -2 after 20 s at the door, then every 20 s; none for a shorter wait.
+  - The hat only while Shore Leave is still running (never after "All aboard!", so it cannot strand a passenger in
+    Refuel), once per run, only for a passenger who came back alone.
+  - When the timer runs out: the 200 fee once, and -10 to each passenger outside the ship at that moment.
+  - A passenger ashore at departure: `Gopher Recovery Tug: fetched <name> from the lounge` 400 (Airlock and recovery),
+    fare 0, Furious on the results, and it blocks EXEMPLARY like any fetched or towed passenger.
+- Nothing else in the payout changes; the best possible net is unchanged.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -2164,6 +2350,22 @@ F7a damage changes flying (18 Dec 2026), also decided by Claude while Jake was a
 64. **AUTO's weave must not become a dodge.** Crossers re-aimed while AUTO weaves must aim at where it will really be.
     The first re-aim made a weaving AUTO miss most of them: about 0.08 fewer hits a run, tiny money, but it broke "AUTO
     never dodges". physics-netcode has built the fix (path-change snapshots), and D31 passes.
+
+Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude while Jake was away:
+65. **The shore leave timer stays 300 s, though it is generous.** With the real walk and round-up a clean crew is never
+    late, a sloppy one about 0.1% and a chaotic one 1-2%; a solo crew rounds up the worst mix (sleeper, lost, stubborn,
+    engrossed) in 243 s at the 99th percentile. The 200 fee is a backstop, not a clock. If playtests agree, 240 s would
+    make it a light clock (sloppy under 1%, chaotic 3-8%) without hurting solo crews.
+66. **Free time stays 90 s, so a full free time is worth about +15 mood, not +18:** the gain ticks only at an
+    attraction, and the walk from the berth eats a tick or two. Clean crews' passengers are Happy 78% of the time (was
+    82%), about 10 a run. 100 s would give back about +2.
+67. **The round-up odds and the hat chance are data now** (`RoundUpChance.*`, `ForgotHatChance`), and the "at least one
+    to fetch, at most one asleep" guarantee is a re-roll (see the stage 13 section). The hat cannot fire after "All
+    aboard!", so it never strands a passenger in Refuel.
+68. **Waiting at a shut door: -2 every 20 s** (`Delta.WaitingAtShutDoor`, `ShutDoorWaitSeconds`), the call button's
+    size, the first hit only after 20 s.
+69. **A pair that splits at the mixed turnaround is now faster** (198 s against 214 s, same money), because most
+    passengers come back by themselves and the herder then takes the pump's second hand. No rule needed for it.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

@@ -644,6 +644,271 @@ if sel:
     sel.set_editor_property('detent_yaw_deg', list(d))
     LOG.append('FD_HullCamSelector detents -> %s' % list(sel.get_editor_property('detent_yaw_deg')))
 
+
+# ---- 10. Stage 13: Gibby's Starview Lounge, the shore leave post (Docs/PassengerExtras_Plan.md section 3;
+# Docs/Art/Brief_Stage13_Lounge.md "Placement", "Attraction points", "NavMesh and walkways"). Depot scenery in both levels.
+# 10a. the port rail is cut for the archway: AR_Rail_Left keeps world Y 150..600, AR_Rail_Left_Fwd is Y -400..-190.
+DEPOT = 'ShipExterior_Depot'
+LG = 'Depot/Lounge'
+rail = acts().get('AR_Rail_Left')
+if rail:
+    fwd = acts().get('AR_Rail_Left_Fwd')
+    if fwd is None:
+        fwd = eas.duplicate_actor(rail)
+        fwd.set_actor_label('AR_Rail_Left_Fwd')
+    sm = rail.static_mesh_component.static_mesh
+    half_unit = sm.get_bounding_box().max.y  # half length at scale 1 (centred cube)
+    for a, y0, y1 in ((rail, 150.0, 600.0), (fwd, -400.0, -190.0)):
+        sc = a.get_actor_scale3d()
+        a.set_actor_scale3d(V(sc.x, (y1 - y0) / 2.0 / half_unit, sc.z))
+        loc = a.get_actor_location()
+        a.set_actor_location(V(loc.x, (y0 + y1) / 2.0, loc.z), False, False)
+        o, e = a.get_actor_bounds(False)
+        LOG.append('rail %-18s Y %.0f..%.0f' % (a.get_actor_label(), o.y - e.y, o.y + e.y))
+
+# 10b. clear my previous lounge run (static meshes, lights, sounds, nav modifiers, approach copies); game actors are moved
+gone = [l for l, a in acts().items() if (l.startswith('LG_') and not isinstance(a, (unreal.PassengerAttractionPoint,
+        unreal.LoungeShutter, unreal.LoungeCorridorLamp, unreal.PostProcessVolume))) or l.startswith('DK_Lounge_')]
+if len(gone) > 50:
+    raise RuntimeError('lounge: would delete %d actors: stop and report' % len(gone))
+for l in gone:
+    eas.destroy_actor(acts()[l])
+LOG.append('lounge: deleted %d' % len(gone))
+
+
+def lounge(name, world, label, tags=(DEPOT,), visible=True):
+    a = place_mesh(name, world, label, LG)
+    a.tags = [unreal.Name(t) for t in tags]
+    if not visible:
+        a.static_mesh_component.set_visibility(False)
+    return a
+
+
+# 10c. the set at the ship exterior transform. The berth's own drawing is the moving destination copy (shown from the
+# approach to departure, at the docked pose while docked) over invisible static collision, so the lounge does the same
+# for the parts seen from outside: the exterior shell, the archway and the corridor are moving NoCollision copies
+# (DK_Lounge_*, ShipExterior_Space + _Destination); the archway and the corridor also get an invisible static copy for
+# collision and the NavMesh (two visible copies at the same pose would z-fight). The interior shell, window card and
+# glass are static depot meshes (only seen from inside).
+lounge('SM_Lounge_Shell_Interior', HF, 'LG_Shell_Interior')
+lounge('SM_Lounge_WindowCard', HF, 'LG_WindowCard')
+GLASS_VISIBLE = False  # Review 3: the glass reflects the lit room over the card (sky 140 with it, 41 without); hidden
+# until pipeline-artist makes a lounge-only low-reflection glass
+lounge('SM_Lounge_WindowGlass', HF, 'LG_WindowGlass', visible=GLASS_VISIBLE)
+# the horn plays from the two LG_HornSpeaker_* only (the archway's tag doubled LG_HornSpeaker_Out 45 cm away)
+arch = lounge('SM_Lounge_Archway', HF, 'LG_Archway_Collision', visible=False)
+corr = lounge('SM_Lounge_Corridor', HF, 'LG_Corridor_Collision', visible=False)
+for n, l in (('SM_Lounge_Shell_Exterior', 'DK_Lounge_ShellExterior'), ('SM_Lounge_Archway', 'DK_Lounge_Archway'),
+             ('SM_Lounge_Corridor', 'DK_Lounge_Corridor')):
+    scenery(n, HF, l, DEST, folder='Exterior/Depot')
+# 10d. props (world cm, floor z 35)
+W = lambda x, y, z=35.0, yaw=0.0: TF((x, y, z), R(yaw=yaw))
+TELE = [W(-1250, y, yaw=180) for y in (-70, 260, 590)]
+BEN = [W(-880, -140, yaw=180), W(-880, 320, yaw=180)]
+VEND = [('SM_Lounge_Vending_Fizz', W(-470, 380, yaw=180)), ('SM_Lounge_Vending_Snax', W(-470, 490, yaw=180)),
+        ('SM_Lounge_Vending_Sundae', W(-470, 600, yaw=180))]
+BOOTH = W(-955, 790, yaw=-90)
+BOARD = W(-1120, 800, yaw=-90)
+SPUT = [W(-900, y, 320) for y in (-100, 260, 600)]
+for i, t in enumerate(TELE):
+    lounge('SM_Lounge_Telescope', t, 'LG_Telescope_%d' % (i + 1))
+for i, t in enumerate(BEN):
+    lounge('SM_Lounge_Bench', t, 'LG_Bench_%d' % (i + 1))
+for n, t in VEND:
+    lounge(n, t, 'LG_' + n[3:])
+lounge('SM_Lounge_PhotoBooth', BOOTH, 'LG_PhotoBooth')
+lounge('SM_Lounge_GibbyBoard', BOARD, 'LG_GibbyBoard')
+for i, t in enumerate(SPUT):
+    lounge('SM_Lounge_SputnikLamp', t, 'LG_SputnikLamp_%d' % (i + 1))
+lounge('SM_Lounge_MoonRock', W(-1330, -260), 'LG_MoonRock')
+lounge('SM_Lounge_Poster_ShoreLeave', W(-760, -320, 200, 90), 'LG_Poster')
+lounge('SM_Lounge_HornSpeaker', W(-900, -320, 305, 90), 'LG_HornSpeaker_In', (DEPOT, 'ShoreLeaveHornSpeaker'))
+lounge('SM_Lounge_HornSpeaker', on('SM_Lounge_Archway', 'HornSpeaker_Out', HF), 'LG_HornSpeaker_Out', (DEPOT, 'ShoreLeaveHornSpeaker'))
+# the door's collision is one convex hull over the leaf and frame, which plugs the doorway (no NavMesh into the corridor,
+# the crew can't walk in): NoCollision until the mesh gets separate hulls; the shell's walls frame the opening
+sd = lounge('SM_Lounge_StaffDoor', W(-515, 840, yaw=-90), 'LG_StaffDoor')
+sd.static_mesh_component.set_collision_profile_name('NoCollision')
+CR = ('SM_Lounge_SupplyCrate', 'SM_Lounge_SupplyCrate_MoreNapkins', 'SM_Lounge_SupplyCrate_Spoons')
+for i, y in enumerate((1010, 1110, 1210)):
+    lounge(CR[i], W(-570, y, 35, 90), 'LG_Crate_%d_Low' % (i + 1))
+    lounge(CR[(i + 1) % 3], W(-570, y, 85, 90), 'LG_Crate_%d_High' % (i + 1))
+lounge('SM_Lounge_MopBucket', W(-455, 885, yaw=180), 'LG_MopBucket')
+
+# 10e. game actors: the post (BaseMesh empty: the kit), the cabin repeater, the archway shutter, the corridor lamps
+post = get_or_spawn(unreal.ShoreLeavePost, 'PX_ShoreLeavePost', 'Depot/Lounge', W(-140, -140, yaw=-60))  # moved off the door-to-arch sightline (Review 3)
+rep = get_or_spawn(unreal.ShoreLeavePost, 'PX_AboardRepeater', 'Ship/Cabin', W(0, -1625, 300, -90))
+rep.set_editor_property('is_repeater', True)
+get_or_spawn(unreal.LoungeShutter, 'LG_Shutter', LG, HF)
+for i, (sk, fl) in enumerate((('Lamp_1', True), ('Lamp_2', False))):
+    lp = get_or_spawn(unreal.LoungeCorridorLamp, 'LG_CorridorLamp_%d' % (i + 1), LG, on('SM_Lounge_Corridor', sk, HF))
+    lp.set_editor_property('snap_to_actor', corr)
+    lp.set_editor_property('snap_socket', sk)
+    lp.set_editor_property('flickers', fl)
+    lp.tags = [unreal.Name(DEPOT)]
+    LOG.append('   %s at %s flickers %s' % (lp.get_actor_label(), lp.get_actor_location(), fl))
+
+# 10f. attraction points from the props' sockets (location and facing)
+AT = unreal.PassengerAttractionType
+
+
+def point(label, typ, world, cap=1, radius=30.0):
+    pt = get_or_spawn(unreal.PassengerAttractionPoint, label, LG + '/Points', world)
+    pt.set_editor_property('type', typ)
+    pt.set_editor_property('capacity', cap)
+    pt.set_editor_property('radius_cm', radius)
+    LOG.append('   point %-16s %-10s at (%.0f, %.0f, %.0f) yaw %.0f' % (label, typ, pt.get_actor_location().x, pt.get_actor_location().y,
+               pt.get_actor_location().z, pt.get_actor_rotation().yaw))
+
+
+for i, t in enumerate(TELE):
+    point('LG_Pt_Telescope_%d' % (i + 1), AT.TELESCOPE, on('SM_Lounge_Telescope', 'Attract', t))
+for i, (n, t) in enumerate(VEND):
+    point('LG_Pt_Vending_%d' % (i + 1), AT.VENDING, on(n, 'Attract', t))
+# the booth's Attract (on the stool) is off the NavMesh: the opening is 70 cm, the agent 2 x 35 cm. The point stands at
+# the opening facing in, on the NavMesh, until the booth or the walk-in is changed
+point('LG_Pt_PhotoBooth_1', AT.PHOTO_BOOTH, TF((-955, 690, 35), R(yaw=90)))
+point('LG_Pt_PhotoBooth_2', AT.PHOTO_BOOTH, on('SM_Lounge_GibbyBoard', 'Attract', BOARD))
+for i, t in enumerate(BEN):
+    for j, s in enumerate(('Attract_1', 'Attract_2')):
+        point('LG_Pt_Bench_%d%s' % (i + 1, 'ab'[j]), AT.BENCH, on('SM_Lounge_Bench', s, t))
+point('LG_Pt_StaffOnly_1', AT.STAFF_ONLY, W(-515, 1400, yaw=90), cap=2, radius=40.0)
+point('LG_Pt_StaffOnly_2', AT.STAFF_ONLY, W(-490, 1180, yaw=90), cap=1, radius=30.0)
+
+# 10g. ambient sounds, tight attenuation (the lounge stands 10 m from the hold in flight too: never heard there)
+
+
+def ambient(label, sound, world, inner, falloff):
+    a = eas.spawn_actor_from_class(unreal.AmbientSound, world.translation, world.rotation.rotator())
+    finish(a, label, LG, world)
+    ac = a.get_component_by_class(unreal.AudioComponent)
+    ac.set_sound(unreal.load_asset('/Game/Audio/SFX/' + sound))
+    ac.set_editor_property('override_attenuation', True)
+    att = ac.get_editor_property('attenuation_overrides')
+    att.set_editor_property('attenuation_shape_extents', V(inner, 0, 0))
+    att.set_editor_property('falloff_distance', falloff)
+    ac.set_editor_property('attenuation_overrides', att)
+    a.tags = [unreal.Name(DEPOT)]
+    LOG.append('sound %-18s %s inner %d falloff %d' % (label, sound, inner, falloff))
+
+
+ambient('LG_Snd_Muzak', 'SFX_LoungeMuzak', SPUT[1], 450, 350)
+for i, (n, t) in enumerate(VEND):
+    ambient('LG_Snd_VendingHum_%d' % (i + 1), 'SFX_VendingHum', TF((t.translation.x, t.translation.y, 130)), 120, 250)
+
+# 10h. lights: warm movable point lights at the sputnik hubs, a soft wash on the walls, none in the corridor (its lamp
+# carries its own). Tagged depot: hidden (dark) with the set.
+# measured 18 Dec under auto exposure: the levels barely change the picture (it re-exposes); wall-hugging wash lights
+# lift the walls over the carpet: walls 227, carpet 163 at 60 / 300 (the carpet can't reach 130 without recolouring)
+# Review 3 (18 Dec, glass hidden, washes on the side walls): walls 230, carpet 170, card sky 41-57, planet 198; sputniks
+# 60 -> 45 changed nothing measurable (auto exposure), kept at 45 as the review asked
+LIGHT = dict(sput=(45.0, 700.0), wash=(300.0, 650.0))
+
+
+def plight(label, loc, intensity, radius, color=(255, 212, 160)):
+    a = eas.spawn_actor_from_class(unreal.PointLight, V(*loc), R())
+    finish(a, label, LG + '/Lights', TF(loc))
+    c = a.point_light_component
+    c.set_mobility(unreal.ComponentMobility.MOVABLE)
+    c.set_intensity(intensity)
+    c.set_attenuation_radius(radius)
+    c.set_light_color(unreal.LinearColor(color[0] / 255.0, color[1] / 255.0, color[2] / 255.0, 1.0))
+    c.set_cast_shadows(False)
+    a.tags = [unreal.Name(DEPOT)]
+    return a
+
+
+for i, t in enumerate(SPUT):
+    l = on('SM_Lounge_SputnikLamp', 'Light', t).translation
+    plight('LG_Light_Sputnik_%d' % (i + 1), (l.x, l.y, l.z), LIGHT['sput'][0], LIGHT['sput'][1])
+# Review 3: the washes hug the ship-end (Y -340) and aft (Y 860) walls, none on the window wall (X -1410). Near-wall
+# washes (X -500) were tried: walls fell to 190 against a carpet of 170 from the archway view
+WASH = ((-650, -290), (-1050, -290), (-650, 810), (-1050, 810))
+for i, (x, y) in enumerate(WASH):
+    plight('LG_Light_Wash_%d' % (i + 1), (x, y, 300), LIGHT['wash'][0], LIGHT['wash'][1])
+
+# 10h2. Review 3: the corridor keeps the lounge's exposure (auto exposure lifted its near wall to 230 from inside). A bound
+# PostProcessVolume over the corridor, X -610..-420, Y 870..1470, Z 35..280, priority 1, blend radius 80: auto exposure
+# min = max = the lounge's settled EV100 (PPV_EV), or exposure compensation PPV_COMP if PPV_EV is None.
+# the lounge's settled EV100 mid-room (ShowFlag.VisualizeHDR: 2.7 facing the window, 4.7 the vending row, 5.6 the
+# ship-end wall); 4.7 gives near wall 141, far end 41 from inside
+PPV_EV = 4.7
+PPV_COMP = -1.5
+ppv = get_or_spawn(unreal.PostProcessVolume, 'LG_PPV_Corridor', LG + '/Lights', TF((-515, 1170, 157.5), None, (0.95, 3.0, 1.225)))
+ppv.set_editor_property('unbound', False)
+ppv.set_editor_property('priority', 1.0)
+ppv.set_editor_property('blend_radius', 80.0)
+ppv.set_editor_property('blend_weight', 1.0)
+pps = ppv.get_editor_property('settings')
+for k in ('auto_exposure_min_brightness', 'auto_exposure_max_brightness', 'auto_exposure_bias'):
+    pps.set_editor_property('override_' + k, False)
+if PPV_EV is not None:
+    for k in ('auto_exposure_min_brightness', 'auto_exposure_max_brightness'):
+        pps.set_editor_property('override_' + k, True)
+        pps.set_editor_property(k, float(PPV_EV))
+else:
+    pps.set_editor_property('override_auto_exposure_bias', True)
+    pps.set_editor_property('auto_exposure_bias', float(PPV_COMP))
+ppv.set_editor_property('settings', pps)
+_o, _e = ppv.get_actor_bounds(False)
+LOG.append('LG_PPV_Corridor X %.0f..%.0f Y %.0f..%.0f Z %.0f..%.0f | EV %s comp %s' % (_o.x - _e.x, _o.x + _e.x, _o.y - _e.y,
+           _o.y + _e.y, _o.z - _e.z, _o.z + _e.z, PPV_EV, None if PPV_EV is not None else PPV_COMP))
+
+# 10i. NavMesh: bounds over the berth, the lounge and the corridor; no passengers on the DELIVERIES pad, behind the pump
+# or in the F7 arm pockets
+nb = get_or_spawn(unreal.NavMeshBoundsVolume, 'PX_NavMeshBounds_Lounge', 'Nav', TF((-500, 540, 150), None, (9.6, 9.8, 1.7)))
+MODS = (('LG_NavNull_Deliveries', (0, 300, 100), (200, 100, 80)), ('LG_NavNull_BehindPump', (-330, 575, 100), (80, 35, 80)),
+        ('LG_NavNull_ArmPocketL', (-205, -310, 100), (95, 80, 80)), ('LG_NavNull_ArmPocketR', (205, -310, 100), (95, 80, 80)))
+# the post's meshes don't affect navigation (APreflightControlBase), so the NavMesh ran through it and passengers stuck
+# on it: a null box over its footprint (local X -53..30, Y +-65) plus 30 cm, turned with it; it also closes the gap to
+# the port arm
+MODS += (('LG_NavNull_Post', None, (72, 95, 80)),)
+for l, c, h in MODS:
+    if c is None:
+        pw = W(-140, -140, yaw=-60)
+        ctr = compose(TF((-11.5, 0, 65)), pw).translation
+        c = (ctr.x, ctr.y, ctr.z); rot = R(yaw=-60)
+    else:
+        rot = R()
+    m = eas.spawn_actor_from_class(unreal.NavModifierVolume, V(*c), rot)
+    finish(m, l, 'Nav', TF(c, rot, (h[0] / 100.0, h[1] / 100.0, h[2] / 100.0)))
+    m.set_editor_property('area_class', unreal.NavArea_Null)
+    o, e = m.get_actor_bounds(False)
+    LOG.append('navnull %-22s X %.0f..%.0f Y %.0f..%.0f' % (l, o.x - e.x, o.x + e.x, o.y - e.y, o.y + e.y))
+# The walk back from the lounge targets each seat's stand point (in the aisle in front of the seat); the NavMesh must
+# reach it or the passenger walks a straight line into the lounge walls. The seats' collision (x +-67 from x +-100)
+# leaves a 66 cm aisle for the 70 cm agent, so the NavMesh ended at row 1: the seat meshes stay solid but no longer
+# cut the NavMesh, and the cabin bounds reach row 3's stand points in the cockpit doorway (Y -2240).
+for l, a in acts().items():
+    if l.startswith('PX_Seat_'):
+        for c in a.get_components_by_class(unreal.StaticMeshComponent):
+            if c.get_name() == 'SeatMesh':
+                c.modify()
+                c.set_editor_property('can_ever_affect_navigation', False)
+                LOG.append('   %s SeatMesh affects nav %s' % (l, c.get_editor_property('can_ever_affect_navigation')))
+cb = acts().get('PX_NavMeshBounds')
+if cb and 'PX_Seat_1A' in acts():
+    o, e = cb.get_actor_bounds(False)
+    sc = cb.get_actor_scale3d()
+    cb.set_actor_scale3d(V(sc.x, sc.y * 1440.0 / e.y, sc.z))
+    cb.set_actor_location(V(o.x, -910, o.z), False, False)
+    o, e = cb.get_actor_bounds(False)
+    LOG.append('PX_NavMeshBounds (cabin to row 3) Y %.0f..%.0f' % (o.y - e.y, o.y + e.y))
+# Row 3 sits against bulkhead B, so its stand points (Y -2240) are in the cockpit, past the cockpit doorway. The doorway
+# (X -55..+45, about 100 cm) is eroded off the NavMesh by the 35 cm agent (cabin nav ends at Y -2160, cockpit nav starts
+# at Y -2250), so a row-3 passenger who stood up could not path out to shore leave (stuck, re-pathing every 8 s). A
+# two-way nav link through the doorway joins the two islands.
+if 'PX_Seat_3A' in acts():
+    lk = get_or_spawn(unreal.NavLinkProxy, 'PX_NavLink_CockpitDoor', 'Nav', TF((-5, -2200, 35)))
+    nl = unreal.NavigationLink()
+    nl.set_editor_property('left', V(0, 65, 0))
+    nl.set_editor_property('right', V(0, -65, 0))
+    nl.set_editor_property('direction', unreal.NavLinkDirection.BOTH_WAYS)
+    lk.set_editor_property('point_links', [nl])
+    pl = lk.get_editor_property('point_links')[0]
+    LOG.append('PX_NavLink_CockpitDoor (-5,-2200): %s <-> %s %s' % (pl.get_editor_property('left'), pl.get_editor_property('right'), pl.get_editor_property('direction')))
+o, e = nb.get_actor_bounds(False)
+LOG.append('PX_NavMeshBounds_Lounge X %.0f..%.0f Y %.0f..%.0f Z %.0f..%.0f' % (o.x - e.x, o.x + e.x, o.y - e.y, o.y + e.y, o.z - e.z, o.z + e.z))
+
 for l in LOG:
     out(l)
 out('layout_place done: %d actors in the level' % len(acts()))

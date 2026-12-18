@@ -696,13 +696,14 @@ void UPayoutComponent::BuildSummary()
 			Line.Label = FString::Printf(TEXT("%s %s"), *Entry.PassengerId.ToString(), *Entry.DisplayName);
 			Line.bFlew = Entry.bAboardAtLiftoff;
 			Line.bLeftBehind = Entry.bLeftBehind;
+			Line.bFetchedByTug = Entry.bFetchedByTug;
 			Line.Tumbles = Entry.Tumbles;
 			Line.BaseFare = BaseFare;
 			Line.Mood = Entry.Mood;
 			Line.MoodBand = Entry.MoodBand;
 			Line.MoodMultiplier = PaxTuning.GetFareMultiplier(Line.MoodBand);
-			// F7D.5b: berth refused, every fare refunded
-			Line.Fare = (Entry.bAboardAtLiftoff && !bFaresRefunded) ? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
+			// F7D.5b: berth refused, every fare refunded. Stage 13: fetched from the depot by the tug, that fare refunded.
+			Line.Fare = (Entry.bAboardAtLiftoff && !bFaresRefunded && !Entry.bFetchedByTug) ? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
 			Summary.PassengerFares += Line.Fare;
 			Summary.PassengersLeftBehind += Entry.bLeftBehind ? 1 : 0;
 			BestPay += FMath::RoundToInt(BaseFare * PaxTuning.FareMultiplierFine);
@@ -1054,7 +1055,7 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 		for (const FRunPassengerLine& Line : Summary.Passengers)
 		{
 			OutLines.Add(FString::Printf(TEXT("  %s: %s | tumbles %d | mood %d %s x%.2f | fare %s"), *Line.Label,
-				Line.bFlew ? TEXT("flew") : (Line.bLeftBehind ? TEXT("left at the gate") : TEXT("did not fly")),
+				Line.bFetchedByTug ? TEXT("fetched by tug (fare refunded)") : (Line.bFlew ? TEXT("flew") : (Line.bLeftBehind ? TEXT("left at the gate") : TEXT("did not fly"))),
 				Line.Tumbles, Line.Mood, *UPassengerManifestComponent::GetMoodBandName(Line.MoodBand), Line.MoodMultiplier,
 				*TTMPayoutHelpers::PayoutMoney(Line.Fare)));
 		}

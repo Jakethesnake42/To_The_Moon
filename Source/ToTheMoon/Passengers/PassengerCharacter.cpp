@@ -7,6 +7,9 @@
 #include "Passengers/PassengerPoints.h"
 #include "Passengers/PassengerSeat.h"
 #include "Passengers/PaperCup.h"
+#include "Passengers/ShoreLeaveComponent.h"
+#include "EVA/EvaAirlock.h"
+#include "EVA/EvaTypes.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Physics/ShipInteriorVolume.h"
@@ -67,8 +70,12 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxSeatStraightApproachCm = 350.0f;
 
 	/** Stuck this many times on the way to the seat: the next stuck check steps straight at the stand point instead of
-	 *  re-pathing again. */
+	 *  re-pathing again (inside the ship and within PaxSeatStuckStraightMaxCm only; a straight step that also sticks is
+	 *  followed by a real re-path, never another straight step). */
 	constexpr int32 PaxSeatStraightAfterRepaths = 2;
+
+	/** The stuck rule's straight step at the seat (no sweep) only from this close to the stand point (2D, cm). */
+	constexpr float PaxSeatStuckStraightMaxCm = 250.0f;
 
 	/** Re-paths while stuck back off (StuckRepathSeconds, then double each time) up to this (s). */
 	constexpr double PaxStuckRepathMaxSeconds = 8.0;
@@ -81,6 +88,24 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxMoodRowZ = 145.0f;
 	constexpr float PaxSpeechRowZ = 172.0f;
 	constexpr float PaxDebugRowZ = 196.0f;
+
+	/** Stage 13: within this (2D) of the attraction spot counts as there (cm); a walk that ended within the second
+	 *  distance counts too (a crowd at the spot). Pushed further than the third, they walk back to it. */
+	constexpr float PaxAttractionArriveCm = 50.0f;
+	constexpr float PaxAttractionEndedCm = 160.0f;
+	constexpr float PaxAttractionDriftCm = 140.0f;
+
+	/** Stage 13: a shut door is looked for this often on a shore walk (s). */
+	constexpr double PaxDoorCheckSeconds = 0.3;
+
+	/** Stage 13, single file: a passenger this close to a doorway centre (2D) is in the doorway; one approaching within
+	 *  the second distance waits PaxDoorYieldSeconds for them (cm, s). */
+	constexpr float PaxDoorwayBusyCm = 60.0f;
+	constexpr float PaxDoorwayApproachCm = 220.0f;
+	constexpr double PaxDoorYieldSeconds = 0.5;
+
+	/** Stage 13: a cargo knock-down at most this often per passenger (s). */
+	constexpr double PaxCargoKnockCooldownSeconds = 2.0;
 
 	/** Within this (2D) of the cockpit point counts as standing in the doorway (cm). */
 	constexpr float PaxCockpitArriveCm = 60.0f;
@@ -243,6 +268,20 @@ void APassengerCharacter::BeginPlay()
 	bShownComplaining = NetState.bComplaining;
 	// A late joiner's first copy of the speech line is old news: not shown, no sound
 	ShownSpeechCount = NetState.Speech.Count;
+
+	// Stage 13 defaults (soft: skipped until the assets exist; /Game/Audio and the icon folder are cooked)
+	if (!KnockSound)
+	{
+		KnockSound = TTMEva::LoadEvaSfx(TEXT("SFX_CockpitDoorKnock"));
+	}
+	if (!SnoreSound)
+	{
+		SnoreSound = TTMEva::LoadEvaSfx(TEXT("SFX_PaxSnore"));
+	}
+	if (!AsleepIconTexture)
+	{
+		AsleepIconTexture = TTMEva::LoadEvaIcon(TEXT("T_Pax_Asleep_Zzz"));
+	}
 	RefreshBody();
 }
 
@@ -323,6 +362,14 @@ void APassengerCharacter::PlaySpeechSound(EPassengerSpeechTone Tone)
 			UGameplayStatics::PlaySoundAtLocation(this, ServeSound, GetActorLocation());
 		}
 		Sound = AhhSound;
+	}
+	else if (Tone == EPassengerSpeechTone::Knock)
+	{
+		Sound = KnockSound;
+	}
+	else if (Tone == EPassengerSpeechTone::Snore)
+	{
+		Sound = SnoreSound;
 	}
 	if (Sound)
 	{
@@ -457,7 +504,12 @@ void APassengerCharacter::RefreshBody()
 			Pose = FQuat(FVector::RightVector, FMath::DegreesToRadians(15.0f)) * Pose;
 			break;
 		default:
-			if (NetState.Seat)
+			if (NetState.bAsleep && !NetState.CarriedBy)
+			{
+				// Stage 13: lying down asleep (placeholder pose until an AnimBP plays the bench lie)
+				Pose = FQuat(FVector::ForwardVector, UE_HALF_PI) * Pose;
+			}
+			else if (NetState.Seat)
 			{
 				Offset.Z -= SeatedMeshDropCm;
 			}
@@ -528,13 +580,30 @@ void APassengerCharacter::UpdateMoodDisplay()
 	const bool bShow = !NetState.bRemoved && !NetState.PassengerId.IsNone() && NetState.Status != EPassengerStatus::LeftBehind;
 	const EPassengerMoodBand Band = NetState.MoodBand;
 	const EPassengerWant Want = NetState.Want;
+	// Stage 13: asleep shows the Zzz sticker where the want bubble sits (wants are forgotten once docked)
+	const bool bAsleepIcon = NetState.bAsleep;
 
 	UMaterialInterface* FaceMaterial = nullptr;
 	UMaterialInterface* WantMaterial = nullptr;
 	if (bShow)
 	{
 		FaceMaterial = ResolveIconMaterial(false, static_cast<uint8>(Band));
-		WantMaterial = Want != EPassengerWant::None ? ResolveIconMaterial(true, static_cast<uint8>(Want)) : nullptr;
+		if (bAsleepIcon)
+		{
+			if (IconBaseMaterial && AsleepIconTexture)
+			{
+				if (!WantIconInstance)
+				{
+					WantIconInstance = UMaterialInstanceDynamic::Create(IconBaseMaterial, this);
+				}
+				WantIconInstance->SetTextureParameterValue(IconTextureParameter, AsleepIconTexture);
+				WantMaterial = WantIconInstance;
+			}
+		}
+		else
+		{
+			WantMaterial = Want != EPassengerWant::None ? ResolveIconMaterial(true, static_cast<uint8>(Want)) : nullptr;
+		}
 	}
 
 	// Also rebuild when the billboards hold a different material than the one resolved now: the first call can come
@@ -546,11 +615,12 @@ void APassengerCharacter::UpdateMoodDisplay()
 	const bool bMaterialsStale = (MoodIcon && PaxBillboardMaterial(MoodIcon) != FaceMaterial)
 		|| (WantIcon && PaxBillboardMaterial(WantIcon) != WantMaterial);
 
-	if (!bIconsApplied || bMaterialsStale || Band != ShownIconBand || Want != ShownIconWant)
+	if (!bIconsApplied || bMaterialsStale || Band != ShownIconBand || Want != ShownIconWant || bAsleepIcon != bShownIconAsleep)
 	{
 		bIconsApplied = true;
 		ShownIconBand = Band;
 		ShownIconWant = Want;
+		bShownIconAsleep = bAsleepIcon;
 		if (MoodIcon)
 		{
 			TArray<FMaterialSpriteElement> Elements;
@@ -595,7 +665,11 @@ void APassengerCharacter::UpdateMoodDisplay()
 		{
 			Text = FString(TTMPassengerCharLocal::PaxMoodBandLabel(Band)).ToUpper();
 		}
-		if (bShow && Want != EPassengerWant::None && !WantMaterial)
+		if (bShow && bAsleepIcon && !WantMaterial)
+		{
+			Text = Text.IsEmpty() ? FString(TEXT("ZZZ")) : FString::Printf(TEXT("ZZZ<br>%s"), *Text);
+		}
+		else if (bShow && Want != EPassengerWant::None && !WantMaterial)
 		{
 			const TCHAR* WantLabel = Want == EPassengerWant::Drink ? TEXT("WANTS A DRINK")
 				: (Want == EPassengerWant::Calm ? TEXT("NEEDS CALMING") : TEXT("WANTS TO STRETCH"));
@@ -732,6 +806,13 @@ void APassengerCharacter::UpdateLabel()
 	else if (NetState.bComplaining)
 	{
 		Extra = NetState.Seat ? FString() : FString(TEXT("<br>HMPH!"));
+	}
+	// Stage 13: where they are on shore leave and the horn's roll
+	if (NetState.ShoreState != EPassengerShoreState::Aboard || NetState.RoundUpBehaviour != EPassengerRoundUp::None || NetState.bAsleep)
+	{
+		Extra += FString::Printf(TEXT("<br>%s%s%s"), *UShoreLeaveComponent::GetShoreStateName(NetState.ShoreState).ToUpper(),
+			NetState.RoundUpBehaviour != EPassengerRoundUp::None ? *FString::Printf(TEXT(" / %s"), *UShoreLeaveComponent::GetRoundUpName(NetState.RoundUpBehaviour).ToUpper()) : TEXT(""),
+			NetState.bAsleep ? TEXT(" ZZZ") : TEXT(""));
 	}
 
 	const FString Label = FString::Printf(TEXT("%s<br>%s%s"), *NetState.DisplayName, *Where, *Extra);
@@ -973,6 +1054,31 @@ bool APassengerCharacter::SitIn(APassengerSeat* Seat)
 
 	UE_LOG(LogPassengers, Log, TEXT("%s sat in %s%s."), *NetState.DisplayName, *Seat->GetSeatId().ToString(),
 		Seat->GetSeatId() == NetState.AssignedSeat ? TEXT(" (own seat)") : TEXT(" (NOT their seat)"));
+
+	// Stage 13: back from shore leave (a sleeper put in a seat wakes up)
+	if (NetState.bAsleep)
+	{
+		WakeUp(TEXT("Put me down!"));
+	}
+	if (IsShoreLeaveRunning())
+	{
+		AttractionPoint = nullptr;
+		NetState.AttractionType = EPassengerAttractionType::None;
+		bHatTrip = false;
+		// "I forgot my hat" (Should): once per run, only for someone who came back to their own seat by themselves
+		const UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(this);
+		if (!bHatRolled && Shore && Shore->HasHornSounded() && !Shore->GetShoreState().bAllAboard && !bShoreHandled && AttractionsVisited > 0
+			&& LastAttractionPoint.IsValid() && Seat->GetSeatId() == NetState.AssignedSeat)
+		{
+			bHatRolled = true;
+			if (FMath::FRand() < Tuning.HatChance)
+			{
+				bHatPending = true;
+				HatLeaveTime = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) + 1.5;
+				UE_LOG(LogPassengers, Log, TEXT("%s will go back for their hat."), *NetState.DisplayName);
+			}
+		}
+	}
 	CommitNetState();
 	return true;
 }
@@ -1008,6 +1114,7 @@ void APassengerCharacter::StandUp(bool bInPlace)
 
 void APassengerCharacter::StartFollow(APawn* Leader)
 {
+	NoteShoreHandled();
 	if (NetState.Seat)
 	{
 		// Led out of a seat that is not theirs (stage 12)
@@ -1058,6 +1165,7 @@ void APassengerCharacter::StartCarry(APawn* Carrier)
 	{
 		AI->StopWalking();
 	}
+	NoteShoreHandled();
 	// Stage 12: nobody likes being slung over a shoulder (once per pick-up); out of a wrong seat counts too
 	if (NetState.Seat && NetState.Seat->GetSeatId() != NetState.AssignedSeat)
 	{
@@ -1259,6 +1367,10 @@ void APassengerCharacter::ResumeOwnGoal(bool bComplain)
 	{
 		Goal = EPassengerGoal::Seated;
 	}
+	else if (ResumeShoreGoal(bComplain))
+	{
+		// Stage 13: shore leave has its own rules (inside after the horn: walk to the seat; outside: the attraction)
+	}
 	else if (TTMPassengerCharLocal::PaxIsPhaseAtOrAfterLaunch(this))
 	{
 		// In flight nobody finds their own way back: the crew has to lead them ("That was rough!")
@@ -1309,6 +1421,9 @@ void APassengerCharacter::Think()
 {
 	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 
+	// Stage 13: the replicated shore state follows where they are
+	RefreshShoreState();
+
 	if (NetState.Reaction != EPassengerReaction::None)
 	{
 		ThinkReaction(Now);
@@ -1354,11 +1469,38 @@ void APassengerCharacter::Think()
 		break;
 
 	case EPassengerGoal::ToSeat:
-		ThinkToSeat(Now);
+		// Stage 13: on the way back from shore leave a shut door or a busy doorway stops them first
+		if (!IsShoreLeaveRunning() || !ThinkShoreDoors(Now))
+		{
+			ThinkToSeat(Now);
+		}
 		break;
 
 	case EPassengerGoal::Follow:
 		ThinkFollow(Now);
+		break;
+
+	case EPassengerGoal::ToAttraction:
+		ThinkToAttraction(Now);
+		break;
+
+	case EPassengerGoal::AtAttraction:
+		ThinkAtAttraction(Now);
+		break;
+
+	case EPassengerGoal::WaitAtDoor:
+		ThinkWaitAtDoor(Now);
+		break;
+
+	case EPassengerGoal::Asleep:
+		ThinkAsleep(Now);
+		break;
+
+	case EPassengerGoal::Seated:
+		if (bHatPending && Now >= HatLeaveTime)
+		{
+			StartHatTrip();
+		}
 		break;
 
 	case EPassengerGoal::ToCockpit:
@@ -1400,6 +1542,8 @@ bool APassengerCharacter::IsIdleStanding() const
 	case EPassengerGoal::Dawdling:
 	case EPassengerGoal::StandStill:
 	case EPassengerGoal::Stretching:
+	case EPassengerGoal::AtAttraction:
+	case EPassengerGoal::WaitAtDoor:
 		return true;
 	case EPassengerGoal::ToSeat:
 		// Waiting by their taken seat ("That's my seat!")
@@ -1620,7 +1764,9 @@ void APassengerCharacter::ThinkStuck(double Now)
 {
 	// Only walkers that want to move: to a seat (not waiting by a taken one), to a dawdle point, after a leader
 	const bool bWantsToMove = NetState.Reaction == EPassengerReaction::None && !NetState.Seat && !NetState.CarriedBy
+		&& Now >= DoorYieldUntil
 		&& (Goal == EPassengerGoal::ToDawdle || Goal == EPassengerGoal::ToCockpit || (Goal == EPassengerGoal::ToSeat && !NetState.bComplaining)
+			|| Goal == EPassengerGoal::ToAttraction || (Goal == EPassengerGoal::WaitAtDoor && !bAtDoorWaitSpot)
 			|| (Goal == EPassengerGoal::Follow && NetState.LedBy
 				&& FVector::Dist2D(GetActorLocation(), NetState.LedBy->GetActorLocation()) > Tuning.LeadFollowDistanceCm + 40.0f));
 	if (!bWantsToMove)
@@ -1738,7 +1884,9 @@ void APassengerCharacter::ThinkStuck(double Now)
 			Goal = EPassengerGoal::ToSeat;
 			StuckRepaths = 0;
 		}
-		else if (OwnSeat && StuckRepaths >= TTMPassengerCharLocal::PaxSeatStraightAfterRepaths && !IsStandingOnCargo())
+		else if (OwnSeat && StuckRepaths >= TTMPassengerCharLocal::PaxSeatStraightAfterRepaths && !IsStandingOnCargo()
+			&& SeatStraightSteps == 0 && IsInsideShip()
+			&& FVector::Dist2D(Location, OwnSeat->GetStandLocation()) <= TTMPassengerCharLocal::PaxSeatStuckStraightMaxCm)
 		{
 			// Re-pathing has not got them there: straight at the stand point; ThinkToSeat sits them once it ends close
 			UE_LOG(LogPassengers, Log, TEXT("%s is stuck (%s); stepping straight to the seat (next try in %.0f s)."), *NetState.DisplayName,
@@ -1758,6 +1906,17 @@ void APassengerCharacter::ThinkStuck(double Now)
 			AI->StopWalking();
 		}
 		NextRepathTime = 0.0;
+
+		// A straight step at the seat that also stuck (or far from the seat / outside): a real NavMesh re-path now, held
+		// for PaxRepathSeconds so ThinkToSeat does not swap it straight back to a straight step (stage 13 playtest: a
+		// passenger behind the hold luggage rack stepped straight at the seat forever)
+		if (OwnSeat && AI && SeatStraightSteps > 0 && !IsStandingOnCargo())
+		{
+			SeatStraightSteps = 0;
+			AI->WalkTo(OwnSeat->GetStandLocation(), Tuning.OwnSeatSitRadiusCm * 0.5f);
+			NextRepathTime = Now + TTMPassengerCharLocal::PaxRepathSeconds;
+			return;
+		}
 
 		FVector Spot;
 		if (Goal != EPassengerGoal::Follow && IsStandingOnCargo() && FindStepSpot(Location - GetActorForwardVector() * 10.0f, GetActorForwardVector(), Spot))
@@ -2474,6 +2633,12 @@ EPassengerUseAction APassengerCharacter::GetUseActionFor(const APlayerController
 	{
 		return EPassengerUseAction::None;
 	}
+	// Stage 13: an Engrossed passenger ashore after the horn needs a word ("Time to go!")
+	if (NetState.RoundUpBehaviour == EPassengerRoundUp::Engrossed && !NetState.bAsleep
+		&& (NetState.ShoreState == EPassengerShoreState::AtAttraction || NetState.ShoreState == EPassengerShoreState::Ashore))
+	{
+		return EPassengerUseAction::Recall;
+	}
 	// A cup in hand makes Serve the action only for someone who asked for a drink, or a seated passenger (the unasked
 	// drink; seated ones are in the Use trace anyway). A standing passenger with no want stays out of the trace, and a
 	// Furious one with no Drink want gets Calm, cup or not.
@@ -2509,6 +2674,8 @@ FText APassengerCharacter::GetUsePromptFor(const APlayerController* User) const
 	case EPassengerUseAction::Calm:
 		return FText::FromString(NetState.MoodBand == EPassengerMoodBand::Furious
 			? FString::Printf(TEXT("Calm %s down"), *NetState.ShortName) : FString::Printf(TEXT("There, there (%s)"), *NetState.ShortName));
+	case EPassengerUseAction::Recall:
+		return FText::FromString(FString::Printf(TEXT("Time to go! (%s)"), *NetState.ShortName));
 	default:
 		return GetUsePrompt();
 	}
@@ -2522,6 +2689,10 @@ float APassengerCharacter::GetUseHoldSecondsFor(const APlayerController* User) c
 	if (Action == EPassengerUseAction::Serve)
 	{
 		return ServeHoldSeconds;
+	}
+	if (Action == EPassengerUseAction::Recall)
+	{
+		return RecallHoldSeconds;
 	}
 	if (Action == EPassengerUseAction::Calm)
 	{
@@ -2568,6 +2739,10 @@ bool APassengerCharacter::CanContinueUse(const APlayerController* User) const
 	if (*Locked == EPassengerUseAction::Calm)
 	{
 		return bAvailable && (NetState.Want == EPassengerWant::Calm || NetState.MoodBand == EPassengerMoodBand::Furious);
+	}
+	if (*Locked == EPassengerUseAction::Recall)
+	{
+		return bAvailable && NetState.RoundUpBehaviour == EPassengerRoundUp::Engrossed;
 	}
 	return false;
 }
@@ -2624,6 +2799,10 @@ void APassengerCharacter::OnUseCompleted(APlayerController* User)
 	{
 		Calm(User);
 	}
+	else if (Action == EPassengerUseAction::Recall)
+	{
+		ShoreRecall(User);
+	}
 }
 
 FString APassengerCharacter::DescribeGoal() const
@@ -2644,6 +2823,823 @@ FString APassengerCharacter::DescribeGoal() const
 	case EPassengerGoal::BlockCockpit:	return TEXT("blocking the cockpit doorway (Furious)");
 	case EPassengerGoal::Stretching:	return FString::Printf(TEXT("stretching in the aisle (%.0f s left)"),
 											FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
+	case EPassengerGoal::ToAttraction:	return FString::Printf(TEXT("walking to the %s%s"), AttractionPoint.IsValid()
+											? *APassengerAttractionPoint::GetTypeName(AttractionPoint->Type) : TEXT("berth"), bHatTrip ? TEXT(" (for their hat)") : TEXT(""));
+	case EPassengerGoal::AtAttraction:	return FString::Printf(TEXT("at the %s"), AttractionPoint.IsValid()
+											? *APassengerAttractionPoint::GetTypeName(AttractionPoint->Type) : TEXT("berth"));
+	case EPassengerGoal::WaitAtDoor:	return FString::Printf(TEXT("waiting at a shut door (%s)"), bDoorWaitGoingOut ? TEXT("going out") : TEXT("coming back"));
+	case EPassengerGoal::Asleep:		return TEXT("asleep");
 	default:							return TEXT("?");
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Stage 13: shore leave (server; UShoreLeaveComponent sends them out and rolls the round-up)
+
+bool APassengerCharacter::IsShoreLeaveRunning() const
+{
+	const UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(this);
+	return Shore && Shore->IsActive();
+}
+
+bool APassengerCharacter::HasHornSounded() const
+{
+	const UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(this);
+	return Shore && Shore->IsActive() && Shore->HasHornSounded();
+}
+
+bool APassengerCharacter::CanStartShoreOuting() const
+{
+	if (!HasAuthority() || NetState.bRemoved || NetState.Status == EPassengerStatus::LeftBehind || NetState.LedBy || NetState.CarriedBy
+		|| NetState.Reaction != EPassengerReaction::None || IsBelted() || bShoreHeadingHome || bHatTrip || (GetAttachParentActor() && !NetState.Seat))
+	{
+		return false;
+	}
+	switch (Goal)
+	{
+	case EPassengerGoal::Seated:
+	case EPassengerGoal::StandStill:
+	case EPassengerGoal::Stretching:
+	case EPassengerGoal::ToSeat:
+	case EPassengerGoal::Wait:
+		break;
+	default:
+		return false;
+	}
+	// Only from inside the ship (anyone outside is already ashore)
+	return IsInsideShip();
+}
+
+void APassengerCharacter::SetAttraction(APassengerAttractionPoint* Point)
+{
+	AttractionPoint = Point;
+	if (Point)
+	{
+		LastAttractionPoint = Point;
+		const FVector2D Spread = FMath::RandPointInCircle(FMath::Max(0.0f, Point->RadiusCm));
+		AttractionSpot = Point->GetActorLocation() + FVector(Spread.X, Spread.Y, 0.0f);
+		NetState.AttractionType = Point->Type;
+		return;
+	}
+	NetState.AttractionType = EPassengerAttractionType::None;
+
+	// No attraction points in the level: a spot on the berth, 3.5 m out of the rear door
+	if (const AEvaAirlock* Airlock = AEvaAirlock::Get(this))
+	{
+		FVector Centre;
+		FVector Outward;
+		Airlock->GetHatchPlane(Centre, Outward);
+		const FVector2D Spread = FMath::RandPointInCircle(120.0f);
+		AttractionSpot = Centre + Outward.GetSafeNormal2D() * 350.0f + FVector(Spread.X, Spread.Y, 0.0f);
+		AttractionSpot.Z = GetActorLocation().Z;
+	}
+	else
+	{
+		AttractionSpot = GetActorLocation();
+	}
+}
+
+void APassengerCharacter::ShoreGoTo(APassengerAttractionPoint* Point, const TCHAR* Line)
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	if (NetState.Seat)
+	{
+		StandUp(false);
+	}
+	LeaveCockpit();
+	EnsureCanMove();
+	NetState.bStretching = false;
+	NetState.bComplaining = false;
+	SetAttraction(Point);
+	Goal = EPassengerGoal::ToAttraction;
+	NextRepathTime = 0.0;
+	ProgressAnchorTime = -1.0;
+	StuckRepaths = 0;
+	NextDoorCheckTime = 0.0;
+	bHurry = false;
+	SetWalkSpeed(Tuning.WalkSpeedCmS);
+	if (Line && *Line)
+	{
+		Say(Line);
+	}
+	CommitNetState();
+}
+
+void APassengerCharacter::ShoreHeadHome(const TCHAR* Line)
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	bShoreHeadingHome = true;
+	AttractionPoint = nullptr;
+	NetState.AttractionType = EPassengerAttractionType::None;
+	if (NetState.bAsleep)
+	{
+		NetState.bAsleep = false;
+	}
+	if (Line && *Line)
+	{
+		Say(Line);
+	}
+	// Someone has them, or already seated: the flag does the rest when they are let go
+	if (NetState.LedBy || NetState.CarriedBy || NetState.Seat || NetState.Reaction != EPassengerReaction::None)
+	{
+		CommitNetState();
+		return;
+	}
+	if (APassengerAIController* AI = GetPassengerController())
+	{
+		AI->StopWalking();
+	}
+	EnsureCanMove();
+	Goal = EPassengerGoal::ToSeat;
+	NetState.bComplaining = false;
+	NextRepathTime = 0.0;
+	ProgressAnchorTime = -1.0;
+	StuckRepaths = 0;
+	SeatStraightSteps = 0;
+	NextDoorCheckTime = 0.0;
+	SetWalkSpeed(Tuning.WalkSpeedCmS);
+	CommitNetState();
+}
+
+void APassengerCharacter::ShoreRecalledInside()
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	const bool bWasGoingOut = Goal == EPassengerGoal::ToAttraction || (Goal == EPassengerGoal::WaitAtDoor && bDoorWaitGoingOut)
+		|| (Goal == EPassengerGoal::StepAside && GoalBeforeStep == EPassengerGoal::ToAttraction);
+	if (Goal == EPassengerGoal::StepAside)
+	{
+		GoalBeforeStep = EPassengerGoal::ToSeat;
+	}
+	ShoreHeadHome(bWasGoingOut ? TEXT("Already? I only just got off!") : nullptr);
+}
+
+void APassengerCharacter::ShoreApplyRoundUp(EPassengerRoundUp Behaviour, APassengerAttractionPoint* Target)
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	NetState.RoundUpBehaviour = Behaviour;
+
+	// Already in someone's hands: led or carried home anyway (a let-go inside walks home, outside goes back to Target)
+	if (NetState.LedBy || NetState.CarriedBy)
+	{
+		bShoreHandled = true;
+		if (Target)
+		{
+			SetAttraction(Target);
+		}
+		if (Behaviour == EPassengerRoundUp::ComesBack)
+		{
+			bShoreHeadingHome = true;
+		}
+		CommitNetState();
+		return;
+	}
+
+	if (APassengerAIController* AI = GetPassengerController())
+	{
+		AI->StopWalking();
+	}
+	NextRepathTime = 0.0;
+	ProgressAnchorTime = -1.0;
+	StuckRepaths = 0;
+	const bool bAlreadyThere = Target && AttractionPoint.Get() == Target && Goal == EPassengerGoal::AtAttraction;
+	if (Target && !bAlreadyThere)
+	{
+		SetAttraction(Target);
+	}
+	const bool bReaction = NetState.Reaction != EPassengerReaction::None;
+
+	switch (Behaviour)
+	{
+	case EPassengerRoundUp::ComesBack:
+		ShoreHeadHome(TEXT("Coming, coming!"));
+		return;
+
+	case EPassengerRoundUp::Engrossed:
+		Say(TEXT("Just one more look..."));
+		break;
+
+	case EPassengerRoundUp::Stubborn:
+		Say(TEXT("Five more minutes!"), EPassengerSpeechTone::Grumble);
+		break;
+
+	case EPassengerRoundUp::Asleep:
+		if (!Target && !bReaction)
+		{
+			FallAsleepHere();
+			return;
+		}
+		Say(TEXT("*yawn*"));
+		break;
+
+	case EPassengerRoundUp::Lost:
+		Say(TEXT("Ooh, what's through here?"));
+		break;
+
+	default:
+		break;
+	}
+
+	if (!bReaction)
+	{
+		if (bAlreadyThere)
+		{
+			if (Behaviour == EPassengerRoundUp::Asleep)
+			{
+				FallAsleepHere();
+				return;
+			}
+		}
+		else
+		{
+			Goal = AttractionPoint.IsValid() ? EPassengerGoal::ToAttraction : EPassengerGoal::StandStill;
+		}
+	}
+	CommitNetState();
+}
+
+void APassengerCharacter::ShoreRecall(APlayerController* By)
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	bShoreHandled = true;
+	NetState.RoundUpBehaviour = EPassengerRoundUp::ComesBack;
+	UE_LOG(LogPassengers, Log, TEXT("%s: recalled from the %s by %s."), *NetState.DisplayName,
+		AttractionPoint.IsValid() ? *APassengerAttractionPoint::GetTypeName(AttractionPoint->Type) : TEXT("lounge"),
+		*GetNameSafe(By ? By->PlayerState : nullptr));
+	ShoreHeadHome(TEXT("Oh! Is it that time already?"));
+}
+
+void APassengerCharacter::NoteShoreHandled()
+{
+	if (!HasAuthority() || !IsShoreLeaveRunning())
+	{
+		return;
+	}
+	if (!HasHornSounded())
+	{
+		return;
+	}
+	bShoreHandled = true;
+	if (bHatPending || bHatTrip)
+	{
+		// The crew caught them going back for the hat: they give up on it
+		bHatPending = false;
+		bHatTrip = false;
+		bShoreHeadingHome = true;
+	}
+}
+
+void APassengerCharacter::StartHatTrip()
+{
+	bHatPending = false;
+	APassengerAttractionPoint* Point = LastAttractionPoint.Get();
+	if (!Point || !IsShoreLeaveRunning() || NetState.LedBy || NetState.CarriedBy || NetState.bRemoved)
+	{
+		return;
+	}
+	bHatTrip = true;
+	bShoreHeadingHome = false;
+	UE_LOG(LogPassengers, Log, TEXT("%s goes back out for their hat (%s)."), *NetState.DisplayName, *Point->GetName());
+	ShoreGoTo(Point, *FString::Printf(TEXT("I left my hat at the %s!"), *APassengerAttractionPoint::GetTypeName(Point->Type)));
+}
+
+void APassengerCharacter::FallAsleepHere()
+{
+	if (APassengerAIController* AI = GetPassengerController())
+	{
+		AI->StopWalking();
+	}
+	if (UCharacterMovementComponent* Move = GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+	}
+	Goal = EPassengerGoal::Asleep;
+	NetState.bAsleep = true;
+	NetState.bComplaining = false;
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	NextSnoreTime = Now + FMath::Max(1.0f, Tuning.SnoreSeconds);
+	if (AttractionPoint.IsValid())
+	{
+		SetActorRotation(FRotator(0.0f, AttractionPoint->GetActorRotation().Yaw, 0.0f));
+	}
+	UE_LOG(LogPassengers, Log, TEXT("%s falls asleep%s."), *NetState.DisplayName,
+		AttractionPoint.IsValid() ? *FString::Printf(TEXT(" on the %s"), *APassengerAttractionPoint::GetTypeName(AttractionPoint->Type)) : TEXT(""));
+	Say(TEXT("Zzz..."), EPassengerSpeechTone::Snore);
+	CommitNetState();
+}
+
+void APassengerCharacter::WakeUp(const TCHAR* Line)
+{
+	if (!NetState.bAsleep)
+	{
+		return;
+	}
+	NetState.bAsleep = false;
+	UE_LOG(LogPassengers, Log, TEXT("%s wakes up."), *NetState.DisplayName);
+	if (Line && *Line)
+	{
+		Say(Line, EPassengerSpeechTone::Grumble);
+	}
+	CommitNetState();
+}
+
+bool APassengerCharacter::ResumeShoreGoal(bool bComplain)
+{
+	if (!IsShoreLeaveRunning())
+	{
+		return false;
+	}
+	const bool bHorn = HasHornSounded();
+	NextRepathTime = 0.0;
+	NextDoorCheckTime = 0.0;
+
+	if (IsInsideShip())
+	{
+		// Put down or let go inside the ship: a sleeper wakes; after the horn everyone walks to their seat by themselves
+		WakeUp(TEXT("Put me down!"));
+		if (bHorn || bShoreHeadingHome)
+		{
+			bShoreHeadingHome = true;
+			bHatTrip = bHatTrip && !bShoreHandled;
+			if (bHatTrip)
+			{
+				Goal = EPassengerGoal::ToAttraction;
+				return true;
+			}
+			AttractionPoint = nullptr;
+			NetState.AttractionType = EPassengerAttractionType::None;
+			Goal = EPassengerGoal::ToSeat;
+			NetState.bComplaining = false;
+			SeatStraightSteps = 0;
+			return true;
+		}
+		// Before the horn: stand about; the shore leave sends them out again
+		Goal = EPassengerGoal::StandStill;
+		NetState.bComplaining = bComplain;
+		return true;
+	}
+
+	// Outside the ship
+	if (bShoreHeadingHome && !bHatTrip)
+	{
+		Goal = EPassengerGoal::ToSeat;
+		NetState.bComplaining = false;
+		SeatStraightSteps = 0;
+		return true;
+	}
+	if (!bHorn && !AttractionPoint.IsValid())
+	{
+		// Before the horn with nowhere picked (put down on the berth): pick one
+		const UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(this);
+		SetAttraction(Shore ? Shore->PickAttraction(this, nullptr) : nullptr);
+	}
+	if (bHorn && NetState.RoundUpBehaviour == EPassengerRoundUp::Asleep)
+	{
+		// Put down outside (or back on their feet after a fall): asleep again where they are; the crew has to carry them in
+		FallAsleepHere();
+		return true;
+	}
+	Goal = (AttractionPoint.IsValid() || !bHorn) ? EPassengerGoal::ToAttraction : EPassengerGoal::StandStill;
+	NetState.bComplaining = bComplain && bHorn;
+	return true;
+}
+
+void APassengerCharacter::RefreshShoreState()
+{
+	EPassengerShoreState NewState = EPassengerShoreState::Aboard;
+	if (IsShoreLeaveRunning() && !NetState.bRemoved)
+	{
+		const bool bInside = IsInsideShip();
+		const bool bGoingOut = Goal == EPassengerGoal::ToAttraction || (Goal == EPassengerGoal::WaitAtDoor && bDoorWaitGoingOut);
+		if (bInside)
+		{
+			NewState = bGoingOut ? EPassengerShoreState::WalkingOut : EPassengerShoreState::Aboard;
+		}
+		else if (NetState.CarriedBy || NetState.LedBy)
+		{
+			// In the crew's hands outside (a carried sleeper too): on the way back after the horn, else just ashore
+			NewState = HasHornSounded() ? EPassengerShoreState::WalkingBack : EPassengerShoreState::Ashore;
+		}
+		else if (Goal == EPassengerGoal::AtAttraction || Goal == EPassengerGoal::Asleep)
+		{
+			NewState = EPassengerShoreState::AtAttraction;
+		}
+		else if (bShoreHeadingHome && !bHatTrip)
+		{
+			NewState = EPassengerShoreState::WalkingBack;
+		}
+		else
+		{
+			NewState = EPassengerShoreState::Ashore;
+		}
+	}
+	if (NewState != NetState.ShoreState)
+	{
+		NetState.ShoreState = NewState;
+		CommitNetState();
+	}
+}
+
+bool APassengerCharacter::GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& OutTarget) const
+{
+	if (ForGoal == EPassengerGoal::ToAttraction)
+	{
+		OutTarget = AttractionSpot;
+		return true;
+	}
+	if (ForGoal == EPassengerGoal::ToSeat && IsShoreLeaveRunning())
+	{
+		if (const APassengerSeat* Seat = APassengerSeat::FindById(this, NetState.AssignedSeat))
+		{
+			OutTarget = Seat->GetStandLocation();
+			return true;
+		}
+	}
+	return false;
+}
+
+bool APassengerCharacter::ThinkShoreDoors(double Now)
+{
+	using namespace TTMPassengerCharLocal;
+
+	APassengerAIController* AI = GetPassengerController();
+	if (Now < DoorYieldUntil)
+	{
+		return true;
+	}
+	if (DoorYieldUntil > 0.0)
+	{
+		// Done letting someone through: walk on
+		DoorYieldUntil = 0.0;
+		NextRepathTime = 0.0;
+		ProgressAnchorTime = -1.0;
+	}
+	if (Now < NextDoorCheckTime)
+	{
+		return false;
+	}
+	NextDoorCheckTime = Now + PaxDoorCheckSeconds;
+
+	FVector Target;
+	if (!GetShoreWalkTarget(Goal, Target))
+	{
+		return false;
+	}
+	const FVector Location = GetActorLocation();
+
+	// A shut door on the way: walk up to it and knock
+	FVector WaitSpot;
+	bool bGoingOut = true;
+	if (UShoreLeaveComponent::FindShutDoorOnRoute(this, Location, Target, WaitSpot, bGoingOut))
+	{
+		GoalBeforeDoor = Goal;
+		DoorWaitSpot = WaitSpot;
+		bDoorWaitGoingOut = bGoingOut;
+		bAtDoorWaitSpot = false;
+		DoorWaitPenaltySince = -1.0;
+		NextKnockTime = 0.0;
+		Goal = EPassengerGoal::WaitAtDoor;
+		NextRepathTime = 0.0;
+		ProgressAnchorTime = -1.0;
+		if (AI)
+		{
+			AI->StopWalking();
+		}
+		UE_LOG(LogPassengers, Log, TEXT("%s: the %s door is shut; waiting at it."), *NetState.DisplayName, bGoingOut ? TEXT("way-out") : TEXT("way-in"));
+		CommitNetState();
+		return true;
+	}
+
+	// Single file through the doorways: someone already in the doorway ahead goes first
+	FVector Inner;
+	FVector Rear;
+	if (!AI || !AI->IsWalking() || !UShoreLeaveComponent::GetDoorwayCentres(this, Inner, Rear))
+	{
+		return false;
+	}
+	const FVector Heading = (AI->GetImmediateMoveDestination() - Location).GetSafeNormal2D();
+	for (const FVector& Doorway : { Inner, Rear })
+	{
+		const float MyDist = FVector::Dist2D(Location, Doorway);
+		if (MyDist <= PaxDoorwayBusyCm || MyDist > PaxDoorwayApproachCm || FMath::Abs(Location.Z - Doorway.Z) > 200.0f
+			|| FVector::DotProduct((Doorway - Location).GetSafeNormal2D(), Heading) < 0.3f)
+		{
+			continue;
+		}
+		for (TActorIterator<APassengerCharacter> It(GetWorld()); It; ++It)
+		{
+			const APassengerCharacter* Other = *It;
+			if (Other == this || Other->NetState.bRemoved || Other->IsIdleStanding() || Other->NetState.Seat || Other->NetState.CarriedBy
+				|| FVector::Dist2D(Other->GetActorLocation(), Doorway) > PaxDoorwayBusyCm)
+			{
+				continue;
+			}
+			DoorYieldUntil = Now + PaxDoorYieldSeconds;
+			AI->StopWalking();
+			UE_LOG(LogPassengers, Verbose, TEXT("%s waits for %s in the doorway."), *NetState.DisplayName, *Other->NetState.DisplayName);
+			return true;
+		}
+	}
+	return false;
+}
+
+void APassengerCharacter::ThinkToAttraction(double Now)
+{
+	using namespace TTMPassengerCharLocal;
+
+	if (ThinkShoreDoors(Now))
+	{
+		return;
+	}
+	APassengerAIController* AI = GetPassengerController();
+	const float Dist = FVector::Dist2D(GetActorLocation(), AttractionSpot);
+	const bool bWalkEnded = AI && !AI->IsWalking() && Now >= NextRepathTime;
+	if (Dist <= PaxAttractionArriveCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= PaxAttractionEndedCm))
+	{
+		if (AI)
+		{
+			AI->StopWalking();
+		}
+		Goal = EPassengerGoal::AtAttraction;
+		NetState.bComplaining = false;
+		if (APassengerAttractionPoint* Point = AttractionPoint.Get())
+		{
+			SetActorRotation(FRotator(0.0f, Point->GetActorRotation().Yaw, 0.0f));
+		}
+
+		if (bHatTrip)
+		{
+			// Back for the hat: found it, home again (the roll was once per run)
+			bHatTrip = false;
+			UE_LOG(LogPassengers, Log, TEXT("%s found their hat."), *NetState.DisplayName);
+			ShoreHeadHome(TEXT("Found it!"));
+			return;
+		}
+		if (!HasHornSounded())
+		{
+			++AttractionsVisited;
+			GoalUntil = Now + FMath::FRandRange(Tuning.AttractionStayMinSeconds, FMath::Max(Tuning.AttractionStayMinSeconds, Tuning.AttractionStayMaxSeconds));
+			UE_LOG(LogPassengers, Log, TEXT("%s is at the %s (%.0f s)."), *NetState.DisplayName,
+				AttractionPoint.IsValid() ? *APassengerAttractionPoint::GetTypeName(AttractionPoint->Type) : TEXT("berth"), GoalUntil - Now);
+		}
+		else if (NetState.RoundUpBehaviour == EPassengerRoundUp::Asleep)
+		{
+			FallAsleepHere();
+			return;
+		}
+		CommitNetState();
+		return;
+	}
+	if (bWalkEnded && AI)
+	{
+		AI->WalkTo(AttractionSpot, PaxAttractionArriveCm * 0.5f);
+		NextRepathTime = Now + PaxRepathSeconds;
+	}
+}
+
+void APassengerCharacter::ThinkAtAttraction(double Now)
+{
+	using namespace TTMPassengerCharLocal;
+
+	// Pushed off the spot (a nudge, a crate, a crowd): back to it
+	if (FVector::Dist2D(GetActorLocation(), AttractionSpot) > PaxAttractionDriftCm)
+	{
+		Goal = EPassengerGoal::ToAttraction;
+		NextRepathTime = 0.0;
+		ProgressAnchorTime = -1.0;
+		CommitNetState();
+		return;
+	}
+	if (HasHornSounded() || Now < GoalUntil)
+	{
+		return;
+	}
+
+	// Free time: had enough of this one; maybe one more attraction, else stay here until the horn
+	if (!bSecondAttractionDecided && AttractionsVisited < 2)
+	{
+		bSecondAttractionDecided = true;
+		const UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(this);
+		APassengerAttractionPoint* Next = (Shore && FMath::FRand() < Tuning.SecondAttractionChance) ? Shore->PickAttraction(this, AttractionPoint.Get()) : nullptr;
+		if (Next)
+		{
+			UE_LOG(LogPassengers, Log, TEXT("%s moves on to the %s."), *NetState.DisplayName, *APassengerAttractionPoint::GetTypeName(Next->Type));
+			ShoreGoTo(Next, nullptr);
+			return;
+		}
+	}
+	GoalUntil = TNumericLimits<double>::Max();
+}
+
+void APassengerCharacter::ThinkWaitAtDoor(double Now)
+{
+	using namespace TTMPassengerCharLocal;
+
+	APassengerAIController* AI = GetPassengerController();
+	const FVector Location = GetActorLocation();
+
+	// The door opened: on their way again
+	FVector Target;
+	FVector Spot;
+	bool bGoingOut = true;
+	if (!GetShoreWalkTarget(GoalBeforeDoor, Target) || !UShoreLeaveComponent::FindShutDoorOnRoute(this, Location, Target, Spot, bGoingOut))
+	{
+		if (AI)
+		{
+			AI->StopWalking();
+		}
+		Goal = GoalBeforeDoor == EPassengerGoal::WaitAtDoor ? EPassengerGoal::StandStill : GoalBeforeDoor;
+		NextRepathTime = 0.0;
+		ProgressAnchorTime = -1.0;
+		SeatStraightSteps = 0;
+		NextDoorCheckTime = Now + PaxDoorCheckSeconds;
+		UE_LOG(LogPassengers, Log, TEXT("%s: the door is open; carrying on."), *NetState.DisplayName);
+		CommitNetState();
+		return;
+	}
+
+	if (!bAtDoorWaitSpot)
+	{
+		const bool bWalkEnded = AI && !AI->IsWalking() && Now >= NextRepathTime;
+		if (FVector::Dist2D(Location, DoorWaitSpot) <= 60.0f || (bWalkEnded && NextRepathTime > 0.0))
+		{
+			if (AI)
+			{
+				AI->StopWalking();
+			}
+			bAtDoorWaitSpot = true;
+			DoorWaitPenaltySince = Now;
+			NextKnockTime = Now;
+			const FVector ToDoor = (Spot - Location).GetSafeNormal2D();
+			FVector Inner;
+			FVector Rear;
+			if (UShoreLeaveComponent::GetDoorwayCentres(this, Inner, Rear))
+			{
+				const FVector Door = FVector::Dist2D(Location, Inner) < FVector::Dist2D(Location, Rear) ? Inner : Rear;
+				SetActorRotation(FRotator(0.0f, (Door - Location).Rotation().Yaw, 0.0f));
+			}
+			else if (!ToDoor.IsNearlyZero())
+			{
+				SetActorRotation(FRotator(0.0f, ToDoor.Rotation().Yaw, 0.0f));
+			}
+		}
+		else if (bWalkEnded && AI)
+		{
+			AI->WalkTo(DoorWaitSpot, 25.0f);
+			NextRepathTime = Now + PaxRepathSeconds;
+			return;
+		}
+		else
+		{
+			return;
+		}
+	}
+
+	// The cockpit door's knock rule: a line and a knock every DoorKnockSeconds; mood drips while they wait
+	if (Now >= NextKnockTime)
+	{
+		NextKnockTime = Now + FMath::Max(0.5f, Tuning.DoorKnockSeconds);
+		Say(bDoorWaitGoingOut ? TEXT("Hello? Is this the way out?") : TEXT("Hello? Let us back in!"), EPassengerSpeechTone::Knock);
+	}
+	const double PenaltyTick = FMath::Max(1.0f, Tuning.ShutDoorWaitTickSeconds);
+	if (DoorWaitPenaltySince >= 0.0 && Now - DoorWaitPenaltySince >= PenaltyTick)
+	{
+		DoorWaitPenaltySince += PenaltyTick;
+		AddMood(Tuning.MoodShutDoorWait, TEXT("waiting at a shut door"));
+	}
+}
+
+void APassengerCharacter::ThinkAsleep(double Now)
+{
+	// Asleep: nothing to do (snoring is in TickShoreLeave); only the crew carrying them changes it
+}
+
+void APassengerCharacter::TickShoreLeave(double Now, float DeltaSeconds, bool bFreeTimeRunning)
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+
+	// Enjoying an attraction during free time: +MoodShoreLeave per tick, up to the cap (the horn stops it; an early
+	// horn costs what they would still have gained)
+	if (bFreeTimeRunning && Goal == EPassengerGoal::AtAttraction && ShoreMoodGained < Tuning.MoodShoreLeaveCap)
+	{
+		const float TickSeconds = FMath::Max(1.0f, Tuning.ShoreLeaveMoodTickSeconds);
+		ShoreMoodSeconds += DeltaSeconds;
+		if (ShoreMoodSeconds >= TickSeconds)
+		{
+			ShoreMoodSeconds -= TickSeconds;
+			const float Gain = FMath::Min(Tuning.MoodShoreLeave, Tuning.MoodShoreLeaveCap - ShoreMoodGained);
+			ShoreMoodGained += Gain;
+			AddMood(Gain, TEXT("enjoying the lounge"));
+		}
+	}
+
+	// Snoring on the bench
+	if (Goal == EPassengerGoal::Asleep && NetState.bAsleep && !NetState.CarriedBy && Now >= NextSnoreTime)
+	{
+		NextSnoreTime = Now + FMath::Max(1.0f, Tuning.SnoreSeconds);
+		Say(TEXT("Zzz..."), EPassengerSpeechTone::Snore);
+	}
+}
+
+void APassengerCharacter::ShoreDebugPlaceAt(APassengerAttractionPoint* Point)
+{
+	if (!HasAuthority() || !Point || NetState.bRemoved || NetState.LedBy || NetState.CarriedBy)
+	{
+		return;
+	}
+	SetAttraction(Point);
+	DebugPlaceAt(AttractionSpot + FVector(0.0f, 0.0f, GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.0f));
+	bShoreHeadingHome = false;
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	AttractionsVisited = FMath::Max(AttractionsVisited, 1);
+	Goal = EPassengerGoal::AtAttraction;
+	GoalUntil = Now + FMath::FRandRange(Tuning.AttractionStayMinSeconds, FMath::Max(Tuning.AttractionStayMinSeconds, Tuning.AttractionStayMaxSeconds));
+	SetActorRotation(FRotator(0.0f, Point->GetActorRotation().Yaw, 0.0f));
+	if (HasHornSounded() && NetState.RoundUpBehaviour == EPassengerRoundUp::Asleep)
+	{
+		FallAsleepHere();
+		return;
+	}
+	CommitNetState();
+}
+
+void APassengerCharacter::ShoreFetchedByTug()
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	NetState.bAsleep = false;
+	bHatPending = false;
+	bHatTrip = false;
+	// Arrived home by tug: Furious (the fare is refunded; the results say so)
+	AddMood(-Mood, TEXT("left at the depot, fetched by the tug"));
+	Say(TEXT("You LEFT me there?!"), EPassengerSpeechTone::Grumble);
+	UE_LOG(LogPassengers, Log, TEXT("%s is fetched by the Gopher Recovery Tug (Furious)."), *NetState.DisplayName);
+}
+
+void APassengerCharacter::OnStruckByCargo(AActor* Cargo, const FVector& CargoVelocity)
+{
+	if (!HasAuthority() || NetState.bRemoved || NetState.Seat || NetState.CarriedBy || NetState.LedBy || GetAttachParentActor()
+		|| NetState.Reaction != EPassengerReaction::None || NetState.Status == EPassengerStatus::AtGate)
+	{
+		return;
+	}
+	const float Speed = CargoVelocity.Size();
+	if (Speed < Tuning.CrateKnockMinSpeedCmS)
+	{
+		return;
+	}
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (Now - LastCargoKnockTime < TTMPassengerCharLocal::PaxCargoKnockCooldownSeconds)
+	{
+		return;
+	}
+	LastCargoKnockTime = Now;
+	FVector Direction = CargoVelocity.GetSafeNormal2D();
+	if (Direction.IsNearlyZero() && Cargo)
+	{
+		Direction = (GetActorLocation() - Cargo->GetActorLocation()).GetSafeNormal2D();
+	}
+	UE_LOG(LogPassengers, Log, TEXT("%s is knocked down by %s (%.0f cm/s)."), *NetState.DisplayName, *GetNameSafe(Cargo), Speed);
+	React(EPassengerReaction::KnockedDown, Direction * Tuning.KnockdownSlideSpeedCmS);
+	Say(TEXT("Ow! Watch the luggage!"), EPassengerSpeechTone::Grumble);
+}
+
+void APassengerCharacter::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation,
+	FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit)
+{
+	Super::NotifyHit(MyComp, Other, OtherComp, bSelfMoved, HitLocation, HitNormal, NormalImpulse, Hit);
+
+	// Stage 13 Should, fallback: a crate or bag flying into a standing passenger knocks them down (the server's own
+	// collision). physics-netcode's crate hit calls OnStruckByCargo too; both in one contact cannot double-fire: the first
+	// knock sets the reaction (refused while it lasts) and the 2 s guard. A crate someone is holding never counts.
+	if (!HasAuthority() || !Other || Other == this || !Other->FindComponentByClass<UCargoItemComponent>())
+	{
+		return;
+	}
+	const UGrabbableComponent* Grabbable = Other->FindComponentByClass<UGrabbableComponent>();
+	if (Grabbable && Grabbable->IsHeld())
+	{
+		return;
+	}
+	const FVector Velocity = (OtherComp && OtherComp->IsSimulatingPhysics()) ? OtherComp->GetPhysicsLinearVelocity() : Other->GetVelocity();
+	OnStruckByCargo(Other, Velocity);
 }

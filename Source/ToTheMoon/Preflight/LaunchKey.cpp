@@ -40,17 +40,19 @@ namespace TTMLaunchKeyHelpers
 		return FText::GetEmpty();
 	}
 
-	/** Why the key can't be used right now (empty = it can): it launches in Pre-flight Checks and departs in Refuel. */
+	/** Why the key can't be used right now (empty = it can): it launches in Pre-flight Checks and departs in Shore Leave
+	 *  (stage 13) and Refuel. */
 	FText GetKeyRefusal(const UMissionDirectorComponent* Director)
 	{
-		if (Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Refuel)
+		if (Director && Director->IsMissionActive()
+			&& (Director->GetCurrentPhase() == EMissionPhase::Refuel || Director->GetCurrentPhase() == EMissionPhase::ShoreLeave))
 		{
 			return FText::GetEmpty();
 		}
 		const FText LaunchRefusal = GetLaunchRefusal(Director);
 		if (!LaunchRefusal.IsEmpty() && Director && Director->IsMissionActive())
 		{
-			return FText::Format(LOCTEXT("RefuseNotKeyPhase", "The key only turns during Pre-flight Checks (launch) and Refuel (depart) (phase: {0})."),
+			return FText::Format(LOCTEXT("RefuseNotKeyPhase", "The key only turns during Pre-flight Checks (launch), Shore Leave and Refuel (depart) (phase: {0})."),
 				UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()));
 		}
 		return LaunchRefusal;
@@ -79,7 +81,8 @@ void ALaunchKey::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 bool ALaunchKey::IsDepartMode() const
 {
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
-	return Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Refuel;
+	return Director && Director->IsMissionActive()
+		&& (Director->GetCurrentPhase() == EMissionPhase::Refuel || Director->GetCurrentPhase() == EMissionPhase::ShoreLeave);
 }
 
 FText ALaunchKey::GetUsePrompt() const

@@ -20,6 +20,8 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Docking
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F7a
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F7aFix   (in the editor: loaded assets)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Lounge   (stage 13 shore leave, + T_Pax_Asleep_Zzz)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set LoungeFix1   (review 1: board, window card, post)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -286,6 +288,26 @@ SETS = {
         'SM_Depot_Berth', 'SM_Depot_BerthLights_On', 'SM_Depot_BerthLights_Off', 'SM_Depot_Latch',
         'SM_Depot_WaveOffBeacon_On', 'SM_Depot_WaveOffBeacon_Off', 'SM_Depot_Station', 'SM_Depot_ApproachGate',
     ],
+    # Stage 13 shore leave (Docs/Art/Brief_Stage13_Lounge.md, build_lounge.py): the lounge set, the STAFF ONLY corridor,
+    # the shore leave post with its flip cards, the cabin's ABOARD repeater; plus the asleep sticker (SET_ICONS)
+    'Lounge': [
+        'SM_Lounge_Shell_Interior', 'SM_Lounge_Shell_Exterior', 'SM_Lounge_Archway', 'SM_Lounge_ArchShutter',
+        'SM_Lounge_WindowCard', 'SM_Lounge_WindowGlass', 'SM_Lounge_Telescope',
+        'SM_Lounge_Vending_Fizz', 'SM_Lounge_Vending_Snax', 'SM_Lounge_Vending_Sundae',
+        'SM_Lounge_PhotoBooth', 'SM_Lounge_PhotoBooth_Flash_Off', 'SM_Lounge_PhotoBooth_Flash_On',
+        'SM_Lounge_GibbyBoard', 'SM_Lounge_Bench', 'SM_Lounge_SputnikLamp', 'SM_Lounge_MoonRock',
+        'SM_Lounge_Poster_ShoreLeave', 'SM_Lounge_HornSpeaker', 'SM_Lounge_StaffDoor', 'SM_Lounge_Corridor',
+        'SM_Lounge_CorridorLamp_On', 'SM_Lounge_CorridorLamp_Off', 'SM_Lounge_SupplyCrate',
+        'SM_Lounge_SupplyCrate_MoreNapkins', 'SM_Lounge_SupplyCrate_Spoons', 'SM_Lounge_MopBucket',
+        'SM_ShoreLeavePost', 'SM_ShoreLeavePost_HornCap', 'SM_ShoreLeavePost_Lamp_Off', 'SM_ShoreLeavePost_Lamp_On',
+        'SM_Flip_Card_0', 'SM_Flip_Card_1', 'SM_Flip_Card_2', 'SM_Flip_Card_3', 'SM_Flip_Card_4', 'SM_Flip_Card_5',
+        'SM_Flip_Card_6', 'SM_Flip_Card_7', 'SM_Flip_Card_8', 'SM_Flip_Card_9', 'SM_Flip_Card_Blank',
+        'SM_Flip_Card_Slash', 'SM_Flip_Word_Aboard', 'SM_Flip_Word_SoulsAboard', 'SM_Flip_Word_Recall',
+        'SM_Flip_Word_Blank', 'SM_Flip_FlapTop', 'SM_Cabin_AboardRepeater',
+    ],
+    # Stage 13 art-director review 1: the BE GIBBY head (cap on top, small low ears), the window's tape seam, the post's
+    # bigger bold labels (and its lamp moved to the clock row)
+    'LoungeFix1': ['SM_Lounge_GibbyBoard', 'SM_Lounge_WindowCard', 'SM_ShoreLeavePost'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -295,6 +317,7 @@ SET_ICONS = {
     'EVA': ['T_UI_HelmetFrame'],              # from build_eva_textures.py
     'F6d': ['T_UI_HullCamLabels'],            # from build_f6d_textures.py (pixel font: nearest, no mips, below)
     'F7aFix': ['T_UI_HullCamLabels'],         # F7a: 8 rows (5 NOSE, DOCK)
+    'Lounge': ['T_Pax_Asleep_Zzz'],           # stage 13: the asleep sticker, from build_zzz_icon.py
 }
 PIXEL_ICONS = {'T_UI_HullCamLabels'}          # sampled texel-exact by M_HullCamScreen: nearest filter, no mips
 ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
@@ -332,6 +355,10 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # F7a: the throttle red line and the lit cockpit lamps (their legends sit on non-glow cells, so they stay dark)
          'SM_FlightDeck_ThrottleRedLine', 'SM_FlightDeck_EngineLimitLamp_On', 'SM_FlightDeck_ThrusterLamp_L_Amber',
          'SM_FlightDeck_ThrusterLamp_L_Red', 'SM_FlightDeck_ThrusterLamp_R_Amber', 'SM_FlightDeck_ThrusterLamp_R_Red',
+         # Stage 13 lounge: the lit archway rim and starburst, the sputnik bulbs, the corridor tube, the booth flash, the
+         # post's ALL ABOARD lamp (their non-glow cells look as on MI_Palette)
+         'SM_Lounge_Archway', 'SM_Lounge_SputnikLamp', 'SM_Lounge_CorridorLamp_On', 'SM_Lounge_PhotoBooth_Flash_On',
+         'SM_ShoreLeavePost_Lamp_On',
          # (the PR 25 CREW OUTSIDE lens, airlock lamps and chest box were cut in the ship layout cleanup; the DOORS & AIR
          # panel uses the F6a airlock lenses above)
          }
@@ -345,7 +372,10 @@ GLASS_SLOTS = {'SM_Suit_Helmet', 'SM_Airlock_InnerDoor_Leaf', 'SM_SuitLocker_Sui
                'SM_Ship_HoldSegment', 'SM_Ship_CabinSegment', 'SM_Ship_CabinSegment_Twin', 'SM_Ship_BulkheadA',
                'SM_CockpitDoor_Leaf',
                # Pillbox: the dome and the gunsight glass
-               'SM_Pillbox_Bubble'}
+               'SM_Pillbox_Bubble',
+               # Stage 13 lounge: the window glass (one slot), the vending bay windows and the moon rock's dome
+               'SM_Lounge_WindowGlass', 'SM_Lounge_Vending_Fizz', 'SM_Lounge_Vending_Snax', 'SM_Lounge_Vending_Sundae',
+               'SM_Lounge_MoonRock'}
 RAIL_LOD1 = {'SM_GrabRail_Tube', 'SM_GrabRail_Straight'}      # EVA Review 1; _Standoff: no LOD, a 2,500 cm cull distance in AGrabRail
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).

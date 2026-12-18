@@ -22,18 +22,20 @@ namespace TTMMissionTemplateDefaults
 	constexpr float RefuelSeconds = 120.0f;
 	constexpr int32 RefuelLateFee = 100;
 
+	// Stage 13 (Docs/PassengerExtras_Plan.md section 3; Data/Milestone4_Passengers.csv): 300 s soft timer, fee 200
 	constexpr float ShoreLeaveSeconds = 300.0f;
-	constexpr int32 ShoreLeaveLateFee = 500;
+	constexpr int32 ShoreLeaveLateFee = 200;
 
 	// The flight length (Docs/ArrivalUnload_Plan.md, Decision 1): Cruise ends by itself, In-flight Events blips past
 	// until the events stage gives it content. Cargo and Mixed runs only, as in the plan.
 	constexpr float CruiseAutoAdvanceSeconds = 45.0f;
 	constexpr float InFlightEventsAutoAdvanceSeconds = 1.0f;
 
-	// Passenger runs (Docs/PassengerRuns_Plan.md, stage 7): the ticket check and shore leave are placeholders that blip
-	// past until stages 8 and 13 give them content. Mixed runs get the same, so they never stall on an empty phase.
+	// Passenger runs (Docs/PassengerRuns_Plan.md, stage 7): the ticket check is a placeholder that blips past until
+	// stage 8 gives it content. Shore leave (stage 13) never auto-advances: "All aboard!" after the recall horn moves it
+	// on to Refuel (UShoreLeaveComponent), or the launch key departs from it.
 	constexpr float TicketCheckAutoAdvanceSeconds = 1.0f;
-	constexpr float ShoreLeaveAutoAdvanceSeconds = 1.0f;
+	constexpr float ShoreLeaveAutoAdvanceSeconds = 0.0f;
 }
 
 TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType InRunType)

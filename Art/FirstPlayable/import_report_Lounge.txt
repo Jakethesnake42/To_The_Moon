@@ -1,0 +1,50 @@
+T_Pax_Asleep_Zzz: 128 x 128, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+SM_Cabin_AboardRepeater: size 4 x 100 x 26 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Card_1 @(3.4, 3.6, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Card_2 @(3.4, -7.2, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Card_3 @(3.4, -18.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Card_4 @(3.4, -28.8, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Card_5 @(3.4, -39.6, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Word @(3.4, 27.6, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Flip_Card_0: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_1: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_2: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_3: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_4: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_5: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_6: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_7: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_8: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_9: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_Blank: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Card_Slash: size 1 x 10 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_FlapTop: size 1 x 10 x 7 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Word_Aboard: size 1 x 34 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Word_Blank: size 1 x 34 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Word_Recall: size 1 x 34 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Flip_Word_SoulsAboard: size 1 x 34 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Lounge_ArchShutter: size 299 x 5 x 270 cm, slots 1 (MI_Palette), collision prims 1
+SM_Lounge_Archway: size 350 x 145 x 567 cm, slots 1 (MI_Palette_Lamp), collision prims 3, sockets ['HornSpeaker_Out @(-380.0, -410.0, 324.0) rot(P 0, Y 90, R -0) scale 1->1']
+SM_Lounge_Bench: size 60 x 201 x 84 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Attract_1 @(80.0, -45.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Attract_2 @(80.0, 45.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lie @(0.0, -0.0, 50.0) rot(P 0, Y 90, R -0) scale 1->1', 'Sit_1 @(5.0, -45.0, 45.0) rot(P 0, Y 0, R -0) scale 1->1', 'Sit_2 @(5.0, 45.0, 45.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Lounge_Corridor: size 615 x 190 x 275 cm, slots 1 (MI_Palette), collision prims 5, sockets ['Lamp_1 @(-1520.0, -515.0, 238.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lamp_2 @(-1760.0, -515.0, 238.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Lounge_CorridorLamp_Off: size 40 x 16 x 8 cm, slots 1 (MI_Palette), collision prims 0
+SM_Lounge_CorridorLamp_On: size 40 x 16 x 8 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Lounge_GibbyBoard: size 63 x 123 x 228 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Attract @(20.0, -90.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Lounge_HornSpeaker: size 42 x 28 x 32 cm, slots 1 (MI_Palette), collision prims 0, sockets ['HornSpeaker @(42.0, -0.0, 18.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Lounge_MoonRock: size 48 x 48 x 126 cm, slots 2 (MI_Palette), collision prims 1
+SM_Lounge_MopBucket: size 56 x 37 x 140 cm, slots 1 (MI_Palette), collision prims 1
+SM_Lounge_PhotoBooth: size 103 x 113 x 242 cm, slots 1 (MI_Palette), collision prims 4, sockets ['Attract @(-20.0, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1', 'Flash @(-42.5, -0.0, 180.0) rot(P 0, Y 0, R -0) scale 1->1', 'Sit @(-20.0, -0.0, 50.0) rot(P 0, Y 180, R 0) scale 1->1']
+SM_Lounge_PhotoBooth_Flash_Off: size 2 x 10 x 10 cm, slots 1 (MI_Palette), collision prims 0
+SM_Lounge_PhotoBooth_Flash_On: size 2 x 10 x 10 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Lounge_Poster_ShoreLeave: size 1 x 62 x 90 cm, slots 1 (MI_Palette), collision prims 0
+SM_Lounge_Shell_Exterior: size 1230 x 1015 x 411 cm, slots 1 (MI_Palette), collision prims 0
+SM_Lounge_Shell_Interior: size 1200 x 1010 x 410 cm, slots 1 (MI_Palette), collision prims 11
+SM_Lounge_SputnikLamp: size 87 x 87 x 99 cm, slots 1 (MI_Palette_Lamp), collision prims 0, sockets ['Light @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Lounge_StaffDoor: size 129 x 195 x 216 cm, slots 1 (MI_Palette), collision prims 1
+SM_Lounge_SupplyCrate: size 80 x 50 x 50 cm, slots 1 (MI_Palette), collision prims 1
+SM_Lounge_SupplyCrate_MoreNapkins: size 80 x 50 x 50 cm, slots 1 (MI_Palette), collision prims 1
+SM_Lounge_SupplyCrate_Spoons: size 80 x 50 x 50 cm, slots 1 (MI_Palette), collision prims 1
+SM_Lounge_Telescope: size 56 x 56 x 165 cm, slots 1 (MI_Palette), collision prims 3, sockets ['Attract @(-65.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Eyepiece @(-28.0, -0.0, 156.0) rot(P 0, Y 180, R 0) scale 1->1']
+SM_Lounge_Vending_Fizz: size 85 x 100 x 195 cm, slots 2 (MI_Palette), collision prims 1, sockets ['Attract @(105.0, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1', 'Button @(33.0, -32.5, 120.0) rot(P 0, Y 0, R -0) scale 1->1', 'Tray @(31.5, 5.0, 21.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Lounge_Vending_Snax: size 85 x 100 x 195 cm, slots 2 (MI_Palette), collision prims 1, sockets ['Attract @(105.0, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1', 'Button @(33.0, -32.5, 120.0) rot(P 0, Y 0, R -0) scale 1->1', 'Tray @(31.5, 5.0, 21.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Lounge_Vending_Sundae: size 85 x 104 x 195 cm, slots 2 (MI_Palette), collision prims 1, sockets ['Attract @(105.0, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1', 'Button @(33.0, -32.5, 120.0) rot(P 0, Y 0, R -0) scale 1->1', 'Tray @(31.5, 5.0, 21.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Lounge_WindowCard: size 968 x 42 x 240 cm, slots 1 (MI_Palette), collision prims 0
+SM_Lounge_WindowGlass: size 960 x 0 x 230 cm, slots 1 (M_Windshield_Glass), collision prims 0
+SM_ShoreLeavePost: size 83 x 130 x 235 cm, slots 1 (MI_Palette), collision prims 4, sockets ['A_Aboard_1 @(-8.9, 23.5, 183.0) rot(P 0, Y 0, R -0) scale 1->1', 'A_Aboard_2 @(-8.9, 8.7, 183.0) rot(P 0, Y 0, R -0) scale 1->1', 'A_Aboard_3 @(-8.9, -6.1, 183.0) rot(P 0, Y 0, R -0) scale 1->1', 'A_Aboard_4 @(-8.9, -20.9, 183.0) rot(P 0, Y 0, R -0) scale 1->1', 'A_Aboard_5 @(-8.9, -35.7, 183.0) rot(P 0, Y 0, R -0) scale 1->1', 'A_ClockWord @(-7.5, -11.2, 156.0) rot(P 0, Y 0, R -0) scale 1->1', 'A_Clock_1 @(-8.9, 1.0, 156.0) rot(P 0, Y 0, R -0) scale 1->1', 'A_Clock_2 @(-8.9, -13.0, 156.0) rot(P 0, Y 0, R -0) scale 1->1', 'A_Clock_3 @(-8.9, -23.4, 156.0) rot(P 0, Y 0, R -0) scale 1->1', 'A_Lamp @(-8.9, -50.5, 183.0) rot(P 0, Y 0, R -0) scale 1->1', 'B_Aboard_1 @(-31.2, -23.5, 183.0) rot(P 0, Y 180, R 0) scale 1->1', 'B_Aboard_2 @(-31.2, -8.7, 183.0) rot(P 0, Y 180, R 0) scale 1->1', 'B_Aboard_3 @(-31.2, 6.1, 183.0) rot(P 0, Y 180, R 0) scale 1->1', 'B_Aboard_4 @(-31.2, 20.9, 183.0) rot(P 0, Y 180, R 0) scale 1->1', 'B_Aboard_5 @(-31.2, 35.7, 183.0) rot(P 0, Y 180, R 0) scale 1->1', 'B_ClockWord @(-32.4, 11.2, 156.0) rot(P 0, Y 180, R 0) scale 1->1', 'B_Clock_1 @(-31.2, -1.0, 156.0) rot(P 0, Y 180, R 0) scale 1->1', 'B_Clock_2 @(-31.2, 13.0, 156.0) rot(P 0, Y 180, R 0) scale 1->1', 'B_Clock_3 @(-31.2, 23.4, 156.0) rot(P 0, Y 180, R 0) scale 1->1', 'B_Lamp @(-31.1, 50.5, 183.0) rot(P 0, Y 180, R 0) scale 1->1', 'HornCap @(0.8, -0.0, 103.9) rot(P -12, Y 0, R -0) scale 1->1', 'HornSpeaker @(-46.8, -0.0, 224.5) rot(P 30, Y -180, R 0) scale 1->1', 'UsePoint @(2.1, -0.0, 109.8) rot(P -12, Y 0, R -0) scale 1->1']
+SM_ShoreLeavePost_HornCap: size 15 x 15 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_ShoreLeavePost_Lamp_Off: size 1 x 9 x 9 cm, slots 1 (MI_Palette), collision prims 0
+SM_ShoreLeavePost_Lamp_On: size 1 x 9 x 9 cm, slots 1 (MI_Palette_Lamp), collision prims 0

@@ -546,6 +546,21 @@ private:
 	UPROPERTY(ReplicatedUsing=OnRep_PassengerCarryMode)
 	ETTMPassengerCarryMode ReplicatedPassengerCarryMode = ETTMPassengerCarryMode::None;
 
+	/** Stage 13: the led passenger's drag in Dragging mode (APassengerCharacter::GetLeadSpeedMultiplier on the server, so
+	 *  the run's tuning, not the client's defaults). Replicated with the mode in the same update, so both sides always
+	 *  simulate a move with the same pair. */
+	UPROPERTY(Replicated)
+	float ReplicatedPassengerDragScale = 1.f;
+
+	/** Server: when the led passenger's drag was last checked (it can turn Stubborn while led, at the horn). */
+	double LastLeadDragCheckTime = -1000.0;
+
+	/** Server: Leading or Dragging, from the passenger this crew member leads now (Requested: Leading / Dragging / else as is). */
+	ETTMPassengerCarryMode ServerResolveLeadDrag(ETTMPassengerCarryMode Requested);
+
+	/** Server tick: re-checks the led passenger's drag a few times a second while leading. */
+	void ServerUpdateLeadDrag();
+
 	UFUNCTION()
 	void OnRep_PassengerCarryMode();
 
