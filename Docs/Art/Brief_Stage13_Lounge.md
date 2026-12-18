@@ -747,3 +747,29 @@ placed.** The rest is lighting, judged again in level.
 - **The post stands in front of the archway from the rear door** (both lie about 45 degrees to port). I accept this: the
   counter and the arch read in one glance, and returning passengers pass right beside it. Re-check from the door in
   level: some of the opening must show on both sides of the post's head.
+
+## Review 2: renders 41, after the Review 1 fixes (art-director, 18 Dec 2026)
+
+Reviewed the new `Renders/41_Lounge.png` and `_Gray`, and the close-ups of the board, the post's face A and the archway
+from the rear door. **Verdict: pass. Nothing left for pipeline-artist.** The in-level lighting items from Review 1 stand
+for the editor round.
+
+1. **BE GIBBY: pass.**
+   - The pilot cap (slate crown wider than the head, visor, chrome badge) is now the top of the silhouette. The small
+     ears sit low at the sides under the cap.
+   - It no longer reads as a bear or a mouse.
+   - No face parts; the strut no longer pokes through.
+2. **The board at 238 cm: accepted**, on the Review 1 condition: the face hole's centre at Z 160 +-5. editor-operator
+   confirms it in level with a crew member behind the board.
+3. **Tape seam: pass.** It reads in the pane on the ship side of the planet, clear of the mullions. The painted view now
+   gives itself away twice (seam and curl).
+4. **Chrome telescope posts and teal bench cushions: pass.** It was the preview light, as pipeline-artist said.
+5. **Post labels: pass.** ABOARD cap 7 condensed to 0.71 width is fine: a condensed 60s face is on-period, and at 0.71 the
+   letters stay open. **Keep the cap at 7; don't go smaller.** Condense down to 0.65 at most. Both labels are on both
+   faces and read in colour and grey.
+
+**Still for the in-level review (editor-operator, unchanged from Review 1):**
+- walls 200-225 and carpet under 130;
+- the corridor the darkest space;
+- some of the archway's opening visible on both sides of the post's head from the rear door (in the archway close-up
+  the head covers most of the opening; judge it at real eye height in level).
