@@ -240,6 +240,9 @@ private:
 
 	// ---- Every machine ----
 
+	/** Server: In-flight Events is running (set on entering it, cleared on leaving it and at MissionStart). */
+	bool bInFlightEventsOpen = false;
+
 	/** The warning start the cues last played for (seeded at BeginPlay: a late joiner does not replay an old warning). */
 	double CuedWarningStartServerTime = -1.0;
 

@@ -70,6 +70,9 @@ struct TOTHEMOON_API FOutsideRunRecord
 	 *  CountsForSpacewalkRewards). */
 	bool bPlannedUnclip = false;
 
+	/** Rescued during the tug's 10 s wait: the tug turned back (no tow, no refund; the results' gag). */
+	bool bTugTurnedBack = false;
+
 	/** "Vandersnoot (passenger, Event): rescued, bonus 125". */
 	FString Describe() const;
 };
@@ -261,7 +264,9 @@ public:
 	 *  updates now (Inside: the rescue, its mood and bonus) instead of at the next 0.1 s tick. */
 	void ServerNotifyReturned();
 
-	/** Server (stage 8): a stowaway never gets the spacewalk report billed or a rescue bonus. */
+	/** Server (stage 8): a stowaway never gets the spacewalk report billed or a rescue bonus.
+	 *  TODO stage 8: nothing calls SetStowaway yet. The stowaway's spawn (Docs/PassengerExtras_Plan.md section 5) must call
+	 *  SetStowaway(true) on their UOutsideStateComponent, and SetStowaway(false) if they are caught and become a passenger. */
 	void SetStowaway(bool bInStowaway) { bStowaway = bInStowaway; }
 	bool IsStowaway() const { return bStowaway; }
 
@@ -386,6 +391,16 @@ private:
 
 	/** Server: the cause the next Adrift gets (set by ServerUnclipSelf / NotifyShakenOff before the tether drops). */
 	EOutsideCause PendingCause = EOutsideCause::None;
+
+	/** Server (stage 11): a crew member the pull ejected floats by their own predicted move; until this server time the
+	 *  pending cause waits for it, after it the safety net floats them (ServerUpdate). -1 = none pending. */
+	double PendingEjectUntilServerTime = -1.0;
+
+	/** Server: the rescue being handled cancelled a called tug (for its record and notice). */
+	bool bRescueCancelledTug = false;
+
+	/** Server: the safety net above: float them now with the pull's own eject drift. */
+	void ServerEjectSafetyNet();
 
 	/** Server: on a rail last update (to restart the beacon when they let go). */
 	bool bWasOnHull = false;

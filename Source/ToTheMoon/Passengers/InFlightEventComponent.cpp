@@ -563,6 +563,7 @@ void UInFlightEventComponent::HandleMissionStarted(EMissionRunType RunType)
 	EjectedThisBurst.Reset();
 	CurrentRunType = RunType;
 	InFlightEventsStartServerTime = -1.0;
+	bInFlightEventsOpen = false;
 #if TTM_INFLIGHT_HAS_PULL
 	// No burst and nobody on the drift carries over into the new mission
 	if (UPeoplePullComponent* Pull = GetOwner() ? GetOwner()->FindComponentByClass<UPeoplePullComponent>() : nullptr)
@@ -602,6 +603,7 @@ void UInFlightEventComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissio
 	}
 	if (NewPhase == EMissionPhase::InFlightEvents)
 	{
+		bInFlightEventsOpen = true;
 		const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
 		InFlightEventsStartServerTime = Director ? Director->GetPhaseState().PhaseStartServerTime : GetServerNow();
 		if (bBlowoutDue && BlowoutState.Phase == EBlowoutPhase::None)
@@ -611,8 +613,11 @@ void UInFlightEventComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissio
 			UE_LOG(LogPassengers, Log, TEXT("[Blowout] In-flight Events: the blowout check runs at T+%.0f s."), CachedTuning.BlowoutWarningStartSeconds);
 		}
 	}
-	else if (OldPhase == EMissionPhase::InFlightEvents)
+	else if (bInFlightEventsOpen)
 	{
+		// Our own flag, not OldPhase (Docs/Gotchas.md): a MissionStart mid-phase already cleared it, so the change that
+		// follows cannot skip the next run's fresh roll
+		bInFlightEventsOpen = false;
 		World->GetTimerManager().ClearTimer(TryTimerHandle);
 		if (bBlowoutDue && BlowoutState.Phase == EBlowoutPhase::None)
 		{

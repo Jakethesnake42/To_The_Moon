@@ -653,6 +653,16 @@ it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
 - The burst can straddle the end of In-flight Events (25 + 3 + 3 = 31 s against 30 s): fine, the arrival tug rule
   collects anyone still out.
 - **Hands on a grab handle** refuse taking a passenger's hand and picking one up ("let go first").
+- **Rescued during the tug's 10 s wait (the coordinator's call, recorded 18 Dec 2026):** back inside before the pickup
+  (the life ring, a spacewalker, puffing in) cancels the tug: no tow fee, no refund, not Furious; the normal rescue rules
+  apply (the Event bonus if due, +15 mood). The honk has already played; the notice says "Gopher Recovery Tug #7 turns
+  around, disappointed. No tow today." and the results' OUTSIDE line ends "The tug turned around, disappointed." Clipping
+  back on outside during the wait does not cancel it (only back inside does).
+- **Crew ejections float by their own predicted move** (the pull's `ComputeEjectDrift`, the same on both sides). The
+  server does not force the float for a pull ejection; it keeps the cause pending and floats them with the same drift only
+  if they have not floated 0.5 s plus their round trip later (logged as a safety net). A debug `CrewEject` floats them at
+  once.
+- **The phase end uses the component's own "In-flight Events is open" flag** (cleared at MissionStart), not `OldPhase`.
 - **"Dazed 2 s" after a rescue** is a stand-still, not a knock-down (a knock-down would cost mood and a tumble for being
   saved). In flight a rescued passenger stands where they were set down until the crew leads them, as after any upset.
 - **EXEMPLARY:** a passenger towed back from space, or fetched from the depot by the tug (stage 13, which missed it),

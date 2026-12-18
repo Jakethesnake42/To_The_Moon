@@ -743,6 +743,8 @@ void UPeoplePullComponent::ServerResetForMission()
 	{
 		return;
 	}
+	// Burst closed first, so ending the outside motion below also puts the pawn wall back
+	bServerBurstOpen = false;
 	TArray<FOutsideTrack> Old = MoveTemp(Outside);
 	Outside.Reset();
 	for (const FOutsideTrack& Track : Old)
@@ -752,8 +754,17 @@ void UPeoplePullComponent::ServerResetForMission()
 			EndOutsideMotion(Person);
 		}
 	}
+	// A burst cut off by the reset: the passengers it let through the rear door's pawn wall are blocked again (FinishBurst
+	// would have done it). Their move flags follow the pull state (off below), and the outside drift ended above.
+	for (const FPullTrack& Track : Tracks)
+	{
+		ACharacter* Character = Cast<ACharacter>(Track.Person.Get());
+		if (Track.bPassenger && Character)
+		{
+			SetPawnWallIgnored(Character, false);
+		}
+	}
 	Tracks.Reset();
-	bServerBurstOpen = false;
 	PullState.bActive = false;
 	PullState.Source = ETTMPullSource::None;
 	GetOwner()->ForceNetUpdate();

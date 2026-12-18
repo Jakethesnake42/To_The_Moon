@@ -39,6 +39,10 @@ namespace TTMOutsideStateLocal
 	/** Server update rate (s). */
 	constexpr float OutsideStateTickSeconds = 0.1f;
 
+	/** Stage 11: a crew member the pull ejected gets this long (s), plus their round trip, to float by their own predicted
+	 *  move before the server floats them. */
+	constexpr float OutsideEjectFloatGraceSeconds = 0.5f;
+
 	/** The pickup spots round the CrewQuarters point (cm): the point, then rings of these radii (sideways first, then
 	 *  forward and back, then the diagonals), each capsule-checked. None free = the airlock. */
 	const float OutsideTugSpotRingsCm[] = { 75.0f, 140.0f, 200.0f };
@@ -601,10 +605,16 @@ void UOutsideStateComponent::ServerNotifyEjected(EOutsideCause Cause, const TCHA
 		}
 		else
 		{
-			bOut = TTMEvaPhysicsBridge::EnterFloat(Character);
+			// Crew float out by their own predicted move (the pull's ComputeEjectDrift, the same on both sides): forcing the
+			// float here would zero the server's velocity and correct the client. Wait for it; the safety net floats them
+			// if it has not happened after the grace plus their round trip (ServerUpdate). A debug CrewEject floats them first.
+			const APlayerState* PlayerState = Character->GetPlayerState();
+			const double RoundTripSeconds = PlayerState ? PlayerState->GetPingInMilliseconds() * 0.001 : 0.0;
+			PendingEjectUntilServerTime = GetServerNow() + TTMOutsideStateLocal::OutsideEjectFloatGraceSeconds + RoundTripSeconds;
+			bOut = true;
 		}
 		UE_LOG(LogEVA, Log, TEXT("[EVA] %s ejected (%s) while not outside yet: %s."), *GetPersonName(), Why,
-			bOut ? TEXT("put outside") : TEXT("could not put them outside (no people pull or EVA movement)"));
+			bOut ? TEXT("going outside") : TEXT("could not put them outside (no people pull)"));
 	}
 	if (IsAdrift() && NetState.Cause != Cause)
 	{
@@ -612,6 +622,30 @@ void UOutsideStateComponent::ServerNotifyEjected(EOutsideCause Cause, const TCHA
 		MarkChanged();
 	}
 	UE_LOG(LogEVA, Log, TEXT("[EVA] %s ejected out of the rear door (%s): cause %s."), *GetPersonName(), Why, TTMOutsideStateLocal::OutsideCauseName(Cause));
+	ServerUpdate();
+}
+
+void UOutsideStateComponent::ServerEjectSafetyNet()
+{
+	PendingEjectUntilServerTime = -1.0;
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character || TTMOutsideStateLocal::OutsideIsOutsideServer(Character))
+	{
+		return;
+	}
+	// Still behind the door plane (the pull ended first, or the move never came): float them with the pull's own drift
+	const bool bFloat = TTMEvaPhysicsBridge::EnterFloat(Character);
+	if (bFloat)
+	{
+		const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+		UCharacterMovementComponent* Move = Character->GetCharacterMovement();
+		if (Pull && Move)
+		{
+			Move->Velocity = Pull->ComputeEjectDrift(UPeoplePullComponent::GetPersonSeed(Character));
+		}
+	}
+	UE_LOG(LogEVA, Warning, TEXT("[EVA] %s was ejected but had not floated by their own move: %s (safety net)."), *GetPersonName(),
+		bFloat ? TEXT("floated now with the eject drift") : TEXT("could NOT float (no EVA movement)"));
 	ServerUpdate();
 }
 
@@ -682,7 +716,19 @@ void UOutsideStateComponent::ServerUpdate()
 	{
 		ServerEnterState(Derived, bOutside ? (bClipped ? TEXT("clipped on outside") : TEXT("outside, unclipped")) : TEXT("inside the hatch"));
 	}
-	if (!IsOutside())
+	// Stage 11: a crew ejection still waiting for its predicted float keeps its cause; past the wait, the safety net
+	if (PendingEjectUntilServerTime > 0.0)
+	{
+		if (IsOutside())
+		{
+			PendingEjectUntilServerTime = -1.0;
+		}
+		else if (GetServerNow() >= PendingEjectUntilServerTime)
+		{
+			ServerEjectSafetyNet();
+		}
+	}
+	if (!IsOutside() && PendingEjectUntilServerTime <= 0.0)
 	{
 		// A shake-off reported on the way in does not carry over to the next spacewalk
 		PendingCause = EOutsideCause::None;
@@ -691,7 +737,8 @@ void UOutsideStateComponent::ServerUpdate()
 	const double Now = GetServerNow();
 	if (NetState.bTugCalled)
 	{
-		// Committed once it honks: the tug picks them up wherever they are now
+		// Committed once it honks: the tug picks them up wherever they are now, unless they get back inside first (stage 11:
+		// ServerEnterState cancels it as a rescue)
 		if (Now >= NetState.TugArriveServerTime)
 		{
 			ServerTugPickup();
@@ -776,6 +823,23 @@ void UOutsideStateComponent::ServerEnterState(EOutsideState NewState, const TCHA
 					: FString::Printf(TEXT("[Suit] ADRIFT: your beacon gives you %.0f s. Grab a rail, get in the hatch or clip on at its D-ring."), Tuning.BeaconSeconds));
 			}
 		}
+	}
+	else if (NetState.bTugCalled && OldState == EOutsideState::Adrift && NewState == EOutsideState::Inside && !bTugPickupRunning)
+	{
+		// Stage 11 [Decided by Claude, 18 Dec 2026]: back inside before the tug arrives (the life ring, a spacewalker,
+		// puffing in): the tug turns back. No tow, no refund, not Furious; the normal rescue rules apply.
+		NetState.bTugCalled = false;
+		NetState.TugArriveServerTime = -1.0;
+		UE_LOG(LogEVA, Log, TEXT("[EVA] %s is back inside before the tug arrived (%s): tug cancelled, a rescue."), *GetPersonName(), Why);
+		{
+			TGuardValue<bool> CancelGuard(bRescueCancelledTug, true);
+			ServerRescued();
+		}
+		NetState.Cause = EOutsideCause::None;
+		NetState.AdriftStartServerTime = -1.0;
+		NetState.TimerEndServerTime = -1.0;
+		NetState.bOnHull = false;
+		NetState.bFloatRing = false;
 	}
 	else if (!NetState.bTugCalled)
 	{
@@ -1147,11 +1211,16 @@ void UOutsideStateComponent::ServerRescued()
 		Record.Outcome = EOutsideRunOutcome::Rescued;
 		Record.RescueBonus = Bonus;
 		Record.bPlannedUnclip = bAdriftFromPlannedUnclip;
+		Record.bTugTurnedBack = bRescueCancelledTug;
 		Records->AddRunRecord(Record);
 	}
 	if (Passenger)
 	{
 		Passenger->OutsideRescued();
+	}
+	if (bRescueCancelledTug)
+	{
+		OutsideTellEveryone(GetWorld(), TEXT("[Ship] Gopher Recovery Tug #7 turns around, disappointed. No tow today."));
 	}
 	// Only a person who was really in trouble gets the notice (a spacewalker climbing back in by themselves is routine)
 	if (bPassenger || Cause != EOutsideCause::Self)
@@ -1190,6 +1259,7 @@ void UOutsideStateComponent::ServerResetForMission()
 	}
 	NetState.bTugCalled = false;
 	NetState.TugArriveServerTime = -1.0;
+	PendingEjectUntilServerTime = -1.0;
 	if (IsAdrift())
 	{
 		// Still out there at MissionStart (the airlock sets everyone outside down): a fresh beacon, a fresh report

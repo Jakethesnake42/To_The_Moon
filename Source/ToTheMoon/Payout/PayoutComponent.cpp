@@ -779,7 +779,8 @@ void UPayoutComponent::BuildSummary()
 				: (Record.Cause == EOutsideCause::Consequence ? FString(TEXT("the popped door"))
 				: FString(UOutsideStateComponent::GetCauseName(Record.Cause)).ToLower());
 			FString Line = Record.Outcome == EOutsideRunOutcome::Rescued
-				? FString::Printf(TEXT("%s went for a float (%s): hauled back in by the crew."), *Record.Who, *Why)
+				? FString::Printf(TEXT("%s went for a float (%s): hauled back in by the crew%s"), *Record.Who, *Why,
+					Record.bTugTurnedBack ? TEXT(" just as the tug arrived. The tug turned around, disappointed.") : TEXT("."))
 				: (Record.bPassenger
 					? FString::Printf(TEXT("%s went for a float (%s): towed home by Gopher Recovery Tug #7. Furious. Fare refunded."), *Record.Who, *Why)
 					: FString::Printf(TEXT("%s went for a float (%s): towed home by Gopher Recovery Tug #7. Invoiced."), *Record.Who, *Why));
