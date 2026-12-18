@@ -2,7 +2,7 @@
 # F7a: AUTO through the field with the engine Holed from the field entry and never fixed (Economy: Cruise runs
 # behind, no late fee). RUN=Cargo|Passenger. Logs the Cruise leg, arrival seconds, and any fee / late lines to the end.
 cd /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests; source flight/f7a_lib.sh
-loadf7a; $B "server|NavFieldGod on"; FIELD=on lcruise; M=$(mark); echo "MARK $M RUN=${RUN:-Cargo}"
+loadf7a; $B "server|NavFieldGod on"; FIELD=on RUN=${RUN:-Cargo} lcruise; M=$(mark); echo "MARK $M RUN=${RUN:-Cargo}"
 sleep 1
 since $M "Field\] " | head -3 | cut -c40-200
 $B "server|ShipDamage EngineBay Holed"; echo "HOLED at $(date +%T)"

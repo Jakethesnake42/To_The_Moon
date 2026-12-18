@@ -2864,6 +2864,17 @@ LIMIT lamp, `NS_EngineCough` (a black puff at the nozzle), the sounds (cough-ban
 6. Junk lands on the pilot's side; the copilot's pane stays clear; a fifth hull camera, 5 NOSE, lets the pilot fly by TV.
 7. The cap is set so AUTO with an unfixed engine is never late on its own (D20 holds), but it uses up the slack.
 
+### F7a.10a Known limits after the 2-player test (18 Dec 2026)
+
+- The lean (13-15 degrees, 0.22 g sideways) barely moves loose cups (1 cm) or an unsecured cart (15 cm, then stops); a
+  secured cart never moves. The "things roll to the low side" comedy is weak. Next tuning pass (physics-netcode): check the
+  felt-motion calm threshold and the cup and cart friction against the steady lean. Left for Jake's feel check (F7a.11 Q1).
+- The test levels have no cabin point or spot lights, so the cough's light dip has nothing to dim. Art follow-up: add
+  cabin ceiling lights tagged `CabinLight`.
+- The cough puffs are faint against black space on the DOOR feed.
+- Measured: hands-off with a Broken pod reaches the wall in 9.4 s on average, always on the broken side (undamaged 13.7 s,
+  random side). The capped AUTO leg ends 12 s (cargo) and 17 s (passenger) behind, no late fee.
+
 ### F7a.11 Open questions for Jake
 
 None blocking. To react to in play:
