@@ -640,6 +640,27 @@ bool UInFlightEventComponent::ServerCheckConditions(FString& OutWhy) const
 		OutWhy = TEXT("nav mode is not Flight");
 		return false;
 	}
+	// Nobody outside, tethered or adrift (an EVA in progress never gets a blowout on top of it). Checked before the door:
+	// an EVA has the rear door open too, and the log should name the EVA
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<ACharacter> It(World); It; ++It)
+		{
+			const UOutsideStateComponent* Outside = IsValid(*It) ? UOutsideStateComponent::Get(*It) : nullptr;
+			if (TTMEvaPhysicsBridge::IsOutside(*It) || (Outside && Outside->IsOutside()))
+			{
+				OutWhy = FString::Printf(TEXT("someone is outside (%s)"), *InFlightPersonName(*It));
+				return false;
+			}
+		}
+	}
+	// An EVA with nobody out yet (cycled out, or cycling) opens the rear door too: name the EVA, not the door
+	const AEvaAirlock* EvaAirlock = AEvaAirlock::Get(this);
+	if (EvaAirlock && (EvaAirlock->IsCycling() || EvaAirlock->GetNetState().Cycle != EEvaAirlockCycle::Pressurised))
+	{
+		OutWhy = TEXT("an EVA is under way (the airlock is cycling or cycled out)");
+		return false;
+	}
 	const AHoldDoor* Door = InFlightFindRearDoor(this);
 	if (!Door)
 	{
@@ -663,19 +684,6 @@ bool UInFlightEventComponent::ServerCheckConditions(FString& OutWhy) const
 		{
 			OutWhy = TEXT("hold not pressurised (airlock cycling or vented)");
 			return false;
-		}
-	}
-	// Nobody outside, tethered or adrift (an EVA in progress never gets a blowout on top of it)
-	if (UWorld* World = GetWorld())
-	{
-		for (TActorIterator<ACharacter> It(World); It; ++It)
-		{
-			const UOutsideStateComponent* Outside = IsValid(*It) ? UOutsideStateComponent::Get(*It) : nullptr;
-			if (TTMEvaPhysicsBridge::IsOutside(*It) || (Outside && Outside->IsOutside()))
-			{
-				OutWhy = FString::Printf(TEXT("someone is outside (%s)"), *InFlightPersonName(*It));
-				return false;
-			}
 		}
 	}
 #if TTM_INFLIGHT_HAS_PULL

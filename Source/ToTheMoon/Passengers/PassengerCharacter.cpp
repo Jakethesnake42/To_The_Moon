@@ -787,8 +787,11 @@ void APassengerCharacter::UpdateLabel()
 		return;
 	}
 
-	DebugLabel->SetVisibility(bShowDebugLabel && !NetState.bRemoved);
-	if (!bShowDebugLabel || NetState.PassengerId.IsNone())
+	// Stage 11 (art Review 3 item 4): one label per person outside: the HUD's float pill, not the seat and belt tag
+	const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(this);
+	const bool bOutside = Outside && (Outside->IsOutside() || Outside->IsTugCalled());
+	DebugLabel->SetVisibility(bShowDebugLabel && !NetState.bRemoved && !bOutside);
+	if (!bShowDebugLabel || NetState.PassengerId.IsNone() || bOutside)
 	{
 		return;
 	}

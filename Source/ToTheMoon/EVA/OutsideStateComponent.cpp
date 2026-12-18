@@ -5,6 +5,7 @@
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/RecoveryTugVisual.h"
 #include "Flight/ShipPASubsystem.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Passengers/PassengerCharacter.h"
@@ -400,6 +401,12 @@ void UOutsideStateComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		Director->OnMissionStarted.RemoveDynamic(this, &UOutsideStateComponent::HandleMissionStarted);
 	}
 	bMissionBound = false;
+	// The cosmetic tug leaves on its own (and never keeps anyone hidden)
+	if (ARecoveryTugVisual* Tug = TugVisual.Get())
+	{
+		Tug->Abandon();
+	}
+	TugVisual = nullptr;
 	if (GetOwner() && GetOwner()->HasAuthority() && (IsAdrift() || NetState.bTugCalled))
 	{
 		UE_LOG(LogEVA, Log, TEXT("[EVA] %s left the game while %s%s: nothing left behind."), *GetPersonName(),
@@ -520,6 +527,48 @@ FString UOutsideStateComponent::BuildBeaconShortText() const
 	}
 	const TCHAR* Word = NetState.bFloatRing ? TEXT("FLOAT") : TEXT("BEACON");
 	return IsBeaconRunning() ? FString::Printf(TEXT("%s %s"), Word, *OutsideClock(GetBeaconSecondsLeft())) : FString(Word);
+}
+
+FString UOutsideStateComponent::BuildMarkerText() const
+{
+	using namespace TTMOutsideStateLocal;
+
+	// A passenger by their surname (the last word of "Mrs. Dorothy Ploom"); crew by their player name
+	FString Name = GetPersonName();
+	if (Cast<APassengerCharacter>(GetOwner()))
+	{
+		Name.TrimStartAndEndInline();
+		int32 Space = INDEX_NONE;
+		if (Name.FindLastChar(TEXT(' '), Space))
+		{
+			Name.RightChopInline(Space + 1);
+		}
+	}
+	Name = Name.ToUpper();
+	if (NetState.bTugCalled)
+	{
+		return FString::Printf(TEXT("%s TUG %s"), *Name, *OutsideClock(GetTugSecondsLeft()));
+	}
+	return IsBeaconRunning() ? FString::Printf(TEXT("%s %s"), *Name, *OutsideClock(GetBeaconSecondsLeft())) : Name;
+}
+
+FVector UOutsideStateComponent::GetMarkerAnchor() const
+{
+	constexpr float OutsideMarkerAboveBubbleCm = 30.0f;
+	const AActor* Owner = GetOwner();
+	if (!Owner)
+	{
+		return FVector::ZeroVector;
+	}
+	float Top = Owner->GetActorLocation().Z + Owner->GetSimpleCollisionHalfHeight();
+	FVector Over = Owner->GetActorLocation();
+	if (HelmetMesh && HelmetMesh->IsRegistered())
+	{
+		const FBoxSphereBounds& Bounds = HelmetMesh->Bounds;
+		Top = Bounds.Origin.Z + Bounds.BoxExtent.Z;
+		Over = Bounds.Origin;
+	}
+	return FVector(Over.X, Over.Y, Top + OutsideMarkerAboveBubbleCm);
 }
 
 bool UOutsideStateComponent::BuildMostUrgentBeaconText(const UObject* WorldContextObject, FString& OutText)
@@ -1400,19 +1449,90 @@ void UOutsideStateComponent::UpdateFloatVisuals()
 			}
 		}
 	}
-	for (UStaticMeshComponent* Part : { HelmetMesh.Get(), RingMesh.Get(), WhipMesh.Get(), BeaconMesh.Get() })
-	{
-		if (Part)
-		{
-			Part->SetVisibility(bShow);
-		}
-	}
+	// The bubble stays on with the ring from ejection to the rescue or pickup: the ring stages never touch it
+	ApplyFloatPartVisibility(bShow);
 	// Clients tick only to step the ring down and blink the beacon while it shows (the server ticks anyway)
 	if (!Character->HasAuthority())
 	{
 		SetComponentTickEnabled(bShow);
 	}
 	UpdateRingDeflate();
+	UpdateTugVisual();
+}
+
+void UOutsideStateComponent::ApplyFloatPartVisibility(bool bShow)
+{
+	for (UStaticMeshComponent* Part : { HelmetMesh.Get(), RingMesh.Get(), WhipMesh.Get(), BeaconMesh.Get() })
+	{
+		if (Part)
+		{
+			Part->SetVisibility(bShow && !bHiddenByTug);
+		}
+	}
+}
+
+void UOutsideStateComponent::UpdateTugVisual()
+{
+	const UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_DedicatedServer || !HasBegunPlay())
+	{
+		return;
+	}
+	if (NetState.bTugCalled)
+	{
+		// One tug per call (a late joiner's is part way in; one long past its arrival is not spawned at all)
+		if (!TugVisual.IsValid() && TugVisualArriveServerTime != NetState.TugArriveServerTime
+			&& GetServerNow() < NetState.TugArriveServerTime)
+		{
+			TugVisualArriveServerTime = NetState.TugArriveServerTime;
+			TugVisual = ARecoveryTugVisual::SpawnFor(this, NetState.TugArriveServerTime, AEvaAirlock::GetTuningFor(this).TugWaitSeconds);
+		}
+		return;
+	}
+	// The call ended: picked up (it leaves with its catch) or rescued first (it turns back, disappointed)
+	if (ARecoveryTugVisual* Tug = TugVisual.Get())
+	{
+		Tug->EndTug();
+	}
+	TugVisual = nullptr;
+	SetHiddenByTug(false);
+}
+
+void UOutsideStateComponent::SetHiddenByTug(bool bHidden)
+{
+	AActor* Owner = GetOwner();
+	if (bHiddenByTug == bHidden || !Owner)
+	{
+		return;
+	}
+	bHiddenByTug = bHidden;
+	if (bHidden)
+	{
+		// Every part of the person that shows now, bar the float parts (those follow ApplyFloatPartVisibility)
+		PartsHiddenByTug.Reset();
+		TArray<UPrimitiveComponent*> Parts;
+		Owner->GetComponents(Parts);
+		for (UPrimitiveComponent* Part : Parts)
+		{
+			if (Part && Part->IsVisible() && Part != HelmetMesh && Part != RingMesh && Part != WhipMesh && Part != BeaconMesh)
+			{
+				Part->SetVisibility(false);
+				PartsHiddenByTug.Add(Part);
+			}
+		}
+	}
+	else
+	{
+		for (const TWeakObjectPtr<UPrimitiveComponent>& Part : PartsHiddenByTug)
+		{
+			if (UPrimitiveComponent* Shown = Part.Get())
+			{
+				Shown->SetVisibility(true);
+			}
+		}
+		PartsHiddenByTug.Reset();
+	}
+	ApplyFloatPartVisibility(NetState.bFloatRing && (IsAdrift() || NetState.bTugCalled));
 }
 
 void UOutsideStateComponent::UpdateRingDeflate()
@@ -1422,6 +1542,11 @@ void UOutsideStateComponent::UpdateRingDeflate()
 	if (!RingMesh || !RingMesh->IsVisible())
 	{
 		return;
+	}
+	// Art Review 3 item 2: the bubble is on whenever the ring is (a stage swap only changes the ring and moves the whip)
+	if (HelmetMesh && !HelmetMesh->IsVisible())
+	{
+		HelmetMesh->SetVisibility(true);
 	}
 	// Brief 5b: four steps over the float timer (Full, Half, Low, Flat; Flat through the tug wait)
 	const float SecondsLeft = IsBeaconRunning() ? GetBeaconSecondsLeft() : (NetState.bTugCalled ? 0.0f : TNumericLimits<float>::Max());

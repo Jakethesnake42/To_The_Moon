@@ -11,6 +11,8 @@
 class ACharacter;
 class APassengerCharacter;
 class APlayerController;
+class ARecoveryTugVisual;
+class UPrimitiveComponent;
 class USoundBase;
 class UStaticMesh;
 class UStaticMeshComponent;
@@ -237,6 +239,19 @@ public:
 	 *  "ON HULL", unsuited "FLOAT 0:31"; empty when not adrift. */
 	FString BuildBeaconShortText() const;
 
+	/** Any side (stage 11 art Review 3, item 4): the HUD pill over a floater: the surname (a passenger) or the player name,
+	 *  upper case, and the clock: "PLOOM 0:41", "PLOOM TUG 0:10"; just the name when no clock runs. */
+	FString BuildMarkerText() const;
+
+	/** Any side: where the HUD pill anchors: 30 cm above the top of the bubble (the capsule top when there is none). */
+	FVector GetMarkerAnchor() const;
+
+	/** Every machine: the cosmetic tug has the floater in its net (hidden until the server's pickup shows them inside). */
+	bool IsHiddenByTug() const { return bHiddenByTug; }
+
+	/** Every machine (ARecoveryTugVisual only): hide or show the whole person locally (never replicated). */
+	void SetHiddenByTug(bool bHidden);
+
 	/** Any side: the most urgent adrift crew member's beacon ("0:41", or "TUG" once any tug is called), for the lamp.
 	 *  False when nobody is adrift. */
 	static bool BuildMostUrgentBeaconText(const UObject* WorldContextObject, FString& OutText);
@@ -339,6 +354,13 @@ protected:
 	void UpdateFloatVisuals();
 	void UpdateRingDeflate();
 
+	/** Every machine: the bubble, ring, whip and beacon shown or not (on while the ring shows, off in the tug's net). */
+	void ApplyFloatPartVisibility(bool bShow);
+
+	/** Every machine: the cosmetic tug (ARecoveryTugVisual) from the replicated tug state: spawned when the tug is called,
+	 *  told when the call ends (the pickup, or a rescue: it turns back). */
+	void UpdateTugVisual();
+
 	/** Server: the spacewalk report (once per mission). */
 	void ServerFileReport();
 
@@ -420,4 +442,12 @@ private:
 	FVector RingFullScale = FVector::OneVector;
 	int32 ShownRingStage = -1;
 	bool bRingIsKit = false;
+
+	/** Every machine: this person's cosmetic tug, and the arrival time it was spawned for (one tug per call). */
+	TWeakObjectPtr<ARecoveryTugVisual> TugVisual;
+	double TugVisualArriveServerTime = -1.0;
+
+	/** Every machine: in the tug's net; the person's own parts it hid (shown again as they were). */
+	bool bHiddenByTug = false;
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> PartsHiddenByTug;
 };
