@@ -66,7 +66,8 @@ How it works (physics-netcode owns the details):
    machine may predict the exterior locally later; never the interior physics.
 6. **AUTO.** The AUTO button holds course and speed, and flies today's behaviour (Cruise ends on arrival, the
    12 s automatic docking). It never dodges, so hazards hit more often on AUTO. Anyone can leave the seat by
-   pressing AUTO first; leaving without it lets the ship drift off course.
+   pressing AUTO first; leaving without it lets the ship drift off course. (F7: the AUTO docking becomes the paid
+   fallback when nobody backs the ship in from the docking station; see "F7 spec: docking from the docking station".)
 
 What this changes in existing docs: "ship motion" now has a source (the pilot) instead of only scripted shakes.
 The first cargo run's flight and docking become what AUTO does, so nothing built so far is thrown away.
@@ -84,7 +85,7 @@ windshield. `Docs/ShipLayout_Plan.md` sections 2 and 3.)
 - **Goes wrong:** the pilot gets up to help and forgets AUTO; a mug slides into the throttle; the windshield gets
   junk on it and the pilot flies by the course ball and shouted callouts.
 - **Friend:** a spotter at the observation bubble or a porthole calls out what the pilot can't see.
-- **1 / 2 / 4:** 1: AUTO most of the time, take the yoke for hazards and docking. 2: one flies, one fixes. 4:
+- **1 / 2 / 4:** 1: AUTO most of the time, take the yoke for hazards and the docking approach. 2: one flies, one fixes. 4:
   pilot, spotter or gunner, two on repairs and passengers.
 - **Authority:** server owns the nav state, who is seated, and AUTO. Clients see the controls move through
   replicated state.
@@ -97,9 +98,12 @@ Arcade, not a sim (Vision: "no complex flight model").
 - **Throttle vs fuel.** Faster arrives sooner (time bonus) but burns more fuel (bigger refuel bill) and shakes the
   cabin more (moods drop). This makes throttle a team call.
 - **Dodge hazards.** Asteroids and debris in the lane (section 4).
-- **Manual docking.** Line the docking ring up with the reticle painted on the windshield and come in slow. Too fast
-  is a bump: a kick to everything loose and a dent at the nose. AUTO docking stays as the fallback (it costs a
-  small "assisted docking" fee from the station so manual docking is worth learning).
+- **Manual docking (rewritten 18 Dec 2026 for Jake's docking monitor).** The ship docks through its one rear door, so
+  it backs in. The pilot flies the approach and threads the approach gate (lined up in the windshield reticle), AUTO
+  turns the ship tail-first, and whoever mans the **docking station** (a wall monitor by the airlock, fed by a camera
+  above the rear door) backs her in with a small stick and an IN / OUT lever. Too fast or off-centre is a bump: a kick
+  to everything loose, a dent at the tail and a fee. Nobody at the station: AUTO backs her in for a small "assisted
+  docking" fee, so docking by hand is worth learning. Full spec: "F7 spec: docking from the docking station".
 - **Rough flying is felt.** Hard turns slide crates, spill coffee and tip passengers. Passenger mood already drops
   on rough flying (Vision); this gives it a source.
 - **Damage changes the flying** (section 3): a broken thruster pulls the ship to one side, a damaged engine caps
@@ -150,7 +154,8 @@ mission fixed. A hangar where damage carries over is a later idea, not in this p
 - **Micrometeor squall:** a short rattle of small hits, mostly dents, that the pilot can't fully dodge, only
   shorten by flying through fast.
 - **Space junk:** sticks to the windshield (Vision event 12), needs an EVA scrape.
-- **Docking bump:** manual docking too fast dents the nose.
+- **Docking bump:** backing in too fast or off-centre dents the tail (the engine bay plate, or the engine pod on the side
+  you were off). F7 spec.
 - **Could: dorsal rock-blaster.** A turret on a hatch above the cabin. A crew member breaks up asteroids ahead
   while the pilot dodges what's left. Gibby-branded and silly, no ship-to-ship combat.
 - **Authority:** server spawns hazards from a per-mission seed and resolves hits.
@@ -222,8 +227,10 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
   rails and panel variants] **Build spec: `Docs/EVA_Plan.md`** (17 Dec 2026: F6a airlock, suit, tether and moving
   outside; F6b the five outside jobs; F6c adrift and the tug). **The F6a PR waits for the ship layout pass
   (`Docs/ShipLayout_Plan.md`, Jake 17 Dec 2026): the hold becomes the airlock and the rear door its outer hatch.**
-- **F7. Damage changes flying, and manual docking.** Thruster pull, throttle cap, blind windshield; docking reticle
-  and bump damage, AUTO docking fee. [physics-netcode; gameplay-coder]
+- **F7. Damage changes flying, and manual docking.** Thruster pull, throttle cap, blind windshield; the approach gate
+  and the windshield reticle, the turnaround, the docking station by the airlock (rear camera monitor, dials, stick
+  and lever), bump damage, the AUTO docking fee. [physics-netcode; gameplay-coder] **Docking spec: "F7 spec: docking
+  from the docking station"** (18 Dec 2026); the damage-to-flying half still needs its own detail pass.
 - **Later (Could):** dorsal rock-blaster, mag-boots, scripted full-roll event, pilot-side exterior prediction. (17 Dec
   2026: the rock-blaster is now Jake's roof pillbox upgrade, milestone 5, `Docs/ShipLayout_Plan.md` section 11.)
 
@@ -248,6 +255,8 @@ dials) talks to it only through this API.
   the AUTO button, anyone may press it. Turning it off is refused (returns false) outside Flight (Parked, Ascent,
   Docking, Docked), where AUTO is forced; it is switched back on when Ascent and Docking start. `ToggleAutopilot` flips
   the server's own wanted state; `GetAutopilotLockedMessage()` gives the [Ship] refusal line for the current mode.
+  (As built for F1. F7 changes Docking: AUTO is no longer forced on at Docking start, the pilot may fly the approach,
+  and the back-in is flown from the docking station. See "F7 spec: docking from the docking station".)
 - `void ReceivePilotInput(APlayerController* From, const FShipPilotInput&)`: called by the RPC below; ignored unless
   From's pawn is the seated pilot.
 
@@ -856,7 +865,8 @@ rows in `Data/Milestone4F_Damage.csv`).** Every D rule passes for 1, 2 and 4 pla
 ## Content needed (art-director brief first)
 
 - Flight deck: yoke, throttle quadrant, AUTO button, course ball, Hull Status Board (light-up ship outline),
-  transparent windshield with a painted docking reticle. Today the portholes are opaque (see `Docs/Gotchas.md`);
+  transparent windshield with a painted reticle (F7: for the approach gate; the final docking is on the docking
+  station's monitor). Today the portholes are opaque (see `Docs/Gotchas.md`);
   the windshield and at least two portholes must show the real exterior.
 - An exterior hull model of the shuttle around the existing interior, with grab rails, airlock, thruster pods,
   antenna mast, and panel variants: intact, dented, holed, patched, riveted.
@@ -1861,3 +1871,253 @@ Code reviewed by reading: `Repair/`, `Damage/AirLeakComponent`, `Physics/RepairP
   - the foam's first-person read
   - steady vs blinking hull lenses
   - white debug boxes seen on the client in the leak shots (source unknown)
+
+## F7 spec: docking from the docking station (game-designer, 18 Dec 2026)
+
+**Status: spec only, nothing built.** Jake's ask (18 Dec 2026): "For when the ship needs to dock with a space station
+I'd like for it to be controlled from a monitor here." He circled the blank cabin wall on the cabin face of the
+cabin-hold bulkhead, beside the airlock CYCLE twin and the inner door (the AIRLOCK sign). The ship docks through its one
+rear door (`Docs/ShipLayout_Plan.md`: the hold is the airlock), so docking means **backing in**, and nobody in the
+cockpit can see behind the ship. This replaces the old "line the docking ring up in the windshield reticle" idea. The
+other half of F7 (damage changes flying: thruster pull, throttle cap, blind windshield) is not specced here beyond the
+docking hooks.
+
+Calls in this section are marked **[Decided by Claude while Jake was away, 18 Dec 2026]**; change any. Numbers marked
+PLACEHOLDER are starting values for playtest; the money is economy-designer's (`AssistedDockingFee` 100,
+`DockingBumpFee` 150, already in `Data/Milestone4F_Damage.csv`).
+
+### F7D.1 The player fantasy
+
+"Left a bit. LEFT. Okay, back... back... STOP." The pilot brings the ship in, then someone at the back of the ship
+watches a grainy amber camera and backs a 26 m shuttle into a docking collar, like reversing a camper van into a
+parking spot while the whole family shouts. A clean dock is a quiet clunk; a bad one dents the tail, throws the
+luggage about and gets an invoice from the station.
+
+### F7D.2 How it plays: three legs [Decided by Claude while Jake was away, 18 Dec 2026]
+
+Arrival (nav mode Docking) becomes three legs instead of today's fixed 12 s automatic docking:
+
+1. **Approach (the pilot, cockpit).** Arrival starts with the station ahead (about 1,500 m PLACEHOLDER). The lane
+   narrows into a funnel that ends at the **approach gate**, a ring of beacon lights 80 m PLACEHOLDER off the berth.
+   The pilot lines the gate up in the windshield reticle (painted on the pilot's front pane) and brings the speed under
+   **15 m/s** PLACEHOLDER by the gate; in Docking the throttle's low end reaches 0 (station-keeping) instead of the
+   40 m/s cruise floor. AUTO is **no longer forced on** at Docking start: if AUTO is on, AUTO flies the approach exactly
+   as it does today (free); if it is off, the pilot flies it. Felt motion (F2) runs as in Flight, so a hard brake slides
+   things forward.
+   - **Too fast at the gate:** AUTO grabs it and brakes hard: a felt kick toward the nose (like a throttle slam). No fee,
+     just the mess.
+   - **Never reaching the gate:** 60 s PLACEHOLDER after Arrival starts, the station's approach control (AUTO) flies the
+     rest of the approach. No fee.
+2. **Turnaround (AUTO, about 8 s PLACEHOLDER).** Past the gate AUTO stops the ship and yaws it 180 degrees, tail to the
+   berth, ending about 35 m out (inside the 35 m at which the destination is drawn full size). PA: "Gibby's Patented
+   Turnaround! Please keep your arms, legs and luggage inside the vehicle." The felt push stays under `CalmG`, so nothing
+   slides; the stars sweep past every porthole. Spacewalkers are already reeled in (existing rule); the airlock closes
+   the rear door by the end of the turnaround and anyone still outside is set down in the hold.
+3. **Back-in (the docking station).** Control passes to whoever mans the **docking station** by the airlock. They back
+   the ship 35 m into the berth's docking collar with the stick and the IN / OUT lever, watching the rear camera.
+   Contact (F7D.5) ends the leg; the existing clamp clunk, depot swap and Cargo Unload follow from the contact
+   instead of from T+8.
+
+The pilot's hands are off after the turnaround (the yoke is ignored and centres). They can watch the back-in on the
+cockpit hull camera monitor (its AUTO channel shows the docking camera during the back-in) and shout, or walk aft to get
+ready for the unload.
+
+### F7D.3 The docking station [Decided by Claude while Jake was away, 18 Dec 2026]
+
+**Where:** Jake's circled spot: the cabin face of the cabin-hold bulkhead (bulkhead A), starboard side, outboard of
+the CYCLE twin, beside the starboard porthole. About 70 W x 110 H cm of wall, monitor centre at about 1.5 m, controls at
+about 1.0 m. It is pressurised (cabin side), next to the door the cargo goes out of, and as far from the cockpit as the
+ship allows: the pilot and the docker are 7 m apart and have to shout down the cabin.
+
+**What is on it:**
+
+| Part | What it does |
+| --- | --- |
+| **Rear camera monitor** (a chunky 60s CRT, about 40 cm) | The feed from a new **DOCK camera** in a small chrome pod above the rear door, looking straight aft along the docking axis. The Hull-O-Vision tech of F6d: one amber, low-resolution scene capture at about 10 fps, rendered only on machines whose player is within 4.5 m of the monitor. A **crosshair and a centre circle are painted on the glass** (a mesh overlay, not drawn into the capture). Whenever the ship is in space it shows the view behind the ship (rocks going away in a field, for fun); on the pad and at the depot it shows the dock. |
+| **RANGE dial** | 0-40 m, needle from the replicated nav state. |
+| **CLOSING dial** | 0-3 m/s, green to 0.6, amber to 1.5, red above. Needle from the replicated nav state. |
+| **Lamps** | **YOU HAVE CONTROL** (steady, with a chime at the hand-off), **ON CENTRE** (green when the offset is within 0.6 m), **TOO FAST** (red, blinks when the closing speed is over 0.6 m/s inside 5 m). |
+| **RCS stick** (2-axis, Hi-Vis knob) | Moves the ship sideways and up / down (translate, no rotation). |
+| **IN / HOLD / OUT lever** | Sets the closing speed: OUT backs away at up to 0.5 m/s, HOLD keeps the range, IN up to 3 m/s. It moves in steps you feel (clicks every 0.25 m/s). |
+| **Parking beeper** | Beeps faster as the range closes, like a car's parking sensor (a 60s chirp). |
+
+**Manning it:** Use on the station: "Take the docking controls". You stand locked in front of it (the pilot seat's
+rules, standing: held in place, camera fixed on the monitor with a little look-around, Space or Use on a non-control to
+step away, the server lets you go if you are pushed 60 cm off). One operator at a time; a second gets "[Ship] Zib has
+the docking controls." Anyone may man it at any time; the controls only do something in the back-in. Before the
+hand-off the lamps read STAND BY and the Next step line says "Docking soon: man the docking station (cabin, by the
+airlock)".
+
+**Controls while manned:** W / S / A / D: the stick (A / D sideways, W / S up and down); Shift or Ctrl and the mouse
+wheel: the lever (the pilot seat's throttle keys, so nobody learns two schemes); Space: step away. The panel line on the
+HUD: "DOCKING | range 12.4 m | closing 0.8 m/s | off 0.4 m left".
+
+**In the cockpit:** a **DOCKING STN** lamp on the console lights blue while the station has control, and the pilot
+panel line reads "Docking station has control (Zib)".
+
+### F7D.4 The back-in (physics-netcode tunes)
+
+- The server sims the back-in as a small kinematic state relative to the berth axis: range, sideways and up / down
+  offsets, their speeds. Not Chaos; the 30 Hz nav step, as the rest of the nav state.
+- **Start:** 35 m out, offsets random within +-3 m PLACEHOLDER (per-mission seed), plus a slow drift (about 0.05 m/s²
+  PLACEHOLDER) so letting go of the stick is never free.
+- **Stick:** 0.4 m/s² sideways, at most 1 m/s PLACEHOLDER; let go and it damps slowly (a heavy shuttle).
+- **Lever:** the closing speed follows the lever with about a 1 s lag (the RCS is weak).
+- **Input:** the operator's machine sends stick and lever like the pilot's yoke (`ServerShipPilotInput`'s pattern:
+  unreliable, about 30 a second, clamped), applied only if the sender's pawn mans the station. The slow response hides
+  the ping.
+- **Felt:** the back-in is gentle (under `CalmG`); only a bump is felt.
+- **The exterior:** the station is drawn from the nav pose as now; during the back-in it must be full size and in
+  front of the DOCK camera.
+
+### F7D.5 Contact, the bump and the fallback [Decided by Claude while Jake was away, 18 Dec 2026]
+
+**Contact** happens when the range reaches 0.
+- **Clean:** closing speed at most **0.6 m/s** and offset at most **0.6 m** PLACEHOLDER. The collar's latches catch: the
+  existing clamp clunk (its kick and camera jolt, unchanged), the depot swap 1 s later and Cargo Unload 4 s after that.
+  Results stat: "Docked by Zib: 0.3 m/s, 0.2 m off. Textbook."
+- **Bump:** anything else. The ship bounces back to 8 m PLACEHOLDER out with the lever at HOLD, and:
+  - **damage:** a Light hit (Heavy if closing faster than 1.5 m/s) through `ApplyHit(Zone, Severity, "Docking")`:
+    **EngineBay** if the offset was 1 m or less (the tail plate meets the collar), else the **Thruster on the side of the
+    offset** (the collar clips that engine pod). The fire roll applies as for any hit.
+  - **money:** `DockingBumpFee` 150 per bump ("Docking collar scuffed").
+  - **felt:** every loose body is kicked toward the rear door (90 cm/s Light, 160 Heavy, the F4 rock-hit sizes), every
+    screen jolts, unbelted passengers are thrown (the existing `Kick`).
+  - Then they try again.
+- The bump replaces the old "dent at the nose". The bill still freezes at the clamps, so a bump is always billed.
+
+**AUTO fallback:** AUTO backs the ship in cleanly (about 15 s) and the station bills `AssistedDockingFee` 100 once
+("Assisted docking: Gibby's Depot traffic control") when:
+- nobody mans the station within **15 s** PLACEHOLDER of the turnaround's end (a countdown on the station's lamps and in
+  the Next step line), or
+- the operator steps away and nobody takes over for 15 s (meanwhile the ship holds: closing speed to 0, drift damped), or
+- there is no clean contact **90 s** PLACEHOLDER after the hand-off (a docker who can't do it doesn't stall the run).
+
+A clean manual dock after bumps pays the bump fees but not the AUTO fee. The fee is charged at most once a docking.
+**TOWED** ships are docked by the tug ("TUG HAS CONTROL" on the station), with no AUTO fee (the tow fee covers it).
+
+### F7D.6 What damage does to docking [Decided by Claude while Jake was away, 18 Dec 2026]
+
+| Zone state | In the approach (pilot) | In the back-in (docking station) |
+| --- | --- | --- |
+| Thruster port or starboard Broken | F7's pull to one side on the yoke | The ship drifts toward the broken side (about 0.15 m/s² PLACEHOLDER) and the stick's push away from it is half strength (that pod's RCS is dead). Dented: half of that |
+| Engine bay Holed, or the junction box not reseated | F7's throttle cap | The RCS coughs: the stick drops out about a third of the time in 0.3 s blips, with a cough sound |
+| Antenna Broken | Radar dead (F4) | RANGE and CLOSING dials dead (they read the station's beacon by radio). Dock by the camera and the crosshair. Dented: the needles jitter |
+| Nose junk or windshield cracked or shattered | The gate is hard to see | No effect: the camera is at the back |
+| TOWED | The tug flies it | The tug docks it |
+
+So a broken ship is harder to dock and more likely to bump, which is one more reason to fix the pods and the engine bay
+before arrival.
+
+### F7D.7 Co-op: 1, 2, 3 and 4 players
+
+| Crew | How docking plays |
+| --- | --- |
+| **1** | Fly the approach or leave it on AUTO, get up during the 8 s turnaround (AUTO is flying), walk 7 m aft to the station inside the 15 s window and back her in yourself. Or let AUTO dock for the fee. |
+| **2** | The pilot flies the approach; the other mans the docking station before the gate and takes the back-in. After the hand-off the pilot watches the cockpit hull camera and shouts "you're drifting left!", or goes aft to unlatch the door the moment the clamps lock. |
+| **3** | Pilot, docker, and a third on the cargo: nobody unstraps before the clamps (a bump would throw every crate aft), so they wait by the straps. On passenger runs, they check belts for the bump. |
+| **4** | Pilot, docker, a spotter at a hold porthole calling the distance as the berth arms slide past ("five metres!"), one on cargo or passengers. |
+
+**Vision roles:** the docking station sits where the Loadmaster works, so the Loadmaster naturally docks and then
+unloads. **Join late** during Arrival: spawn in the cabin (as now) and man the station if it is free. **Drop:** an
+operator who leaves frees the station; the 15 s hold and the AUTO fallback cover it.
+
+### F7D.8 Build split
+
+**physics-netcode:**
+- the approach funnel and the gate test
+- the throttle floor in Docking
+- the turnaround
+- the back-in state and its tuning
+- the operator input path
+- the contact test, the bump bounce, the kick toward the door and the `ApplyHit` call
+- the damage modifiers in F7D.6
+- the AUTO back-in and the hold while unmanned
+- full-size drawing of the berth during the back-in
+- felt motion in the manual approach
+
+**gameplay-coder:**
+- `ADockingStation`: Use to man it, the claim, the standing pose, input mapping, prompts, the HUD panel line
+- the monitor: `AHullCamMonitor`'s capture tech on a new `DOCK` mount, local within 4.5 m
+- dials, lamps and the beeper, all driven from replicated state
+- the hand-off countdowns and the fallback rules (server)
+- the cockpit DOCKING STN lamp and pilot panel line
+- the hull camera's AUTO channel showing DOCK during the back-in
+- `AssistedDockingFee` and `DockingBumpFee` on the statement
+- the arrival sequence running the clunk, depot swap and unload from the contact instead of T+8
+- PA, Next step and results lines
+- debug commands (not in Shipping): `DockStatus [server]`, `DockAuto` (fallback now), `DockBump [heavy] [left|right]`,
+  `DockOffset <x> <z>`, `DockGate` (jump to the gate); the existing `DockNow` still docks at once
+
+**pipeline-artist:** the content below, from an art-director brief.
+
+**editor-operator:**
+- the station at Jake's spot in both test levels
+- the DOCK camera pod
+- the gate beacons and the berth's collar target on the depot
+- the 2-player tests
+
+**economy-designer:**
+- move the bump's hit in the CSV note from Nose to EngineBay / Thruster
+- check that `DockingBumpFee` stays above `AssistedDockingFee` whatever state those zones are in
+- check the longer Arrival: about 20-40 s per run on AUTO, longer by hand
+
+### F7D.9 Art needs (for the art-director brief)
+
+- **The docking station** (`SM_DockStation_*`), about 70 x 110 cm, on the bulkhead's cabin face at Jake's spot:
+  - the CRT monitor with a chrome bezel and the painted crosshair overlay on its glass
+  - RANGE and CLOSING dials (F1 dial family; the CLOSING dial has green, amber and red zones)
+  - three lamps on `MI_Palette_Lamp`: YOU HAVE CONTROL, ON CENTRE, TOO FAST (the "only red blinks" rule holds)
+  - the RCS stick with a Hi-Vis knob
+  - the IN / HOLD / OUT lever with detents
+  - a header **DOCKING CONTROL** and a joke placard, for example "BACK IN SLOWLY. THE STATION IS BIGGER THAN US."
+  - sockets for the monitor, the needles, the stick, the lever and the lamps
+- **The DOCK camera pod:** a small chrome 60s camera on the aft face above the rear door, looking straight aft (it must
+  clear the door's hazard ring and the D-rings).
+- **Depot berth:** a docking collar with a high-contrast **target** that reads in low-res amber (a bold cross in
+  concentric rings), and a light bar.
+- **Approach gate:** two beacon pylons or a ring of lights, readable through the windshield at 300 m.
+- **Windshield reticle** (`SM_FlightDeck_DockReticle`, FlightDeck brief section 11): now for lining up the gate, on
+  the pilot's front pane.
+- **Cockpit:** a DOCKING STN lamp (Signal Blue).
+- **Sounds:** RCS puffs (muffled thumps), the parking beeper, the hand-off chime, a bump BONK-crunch, the RCS cough, the
+  collar latch (the existing clunk), the turnaround PA.
+- **The stage 9 lever's reserved spot** was on this side of the bulkhead. The docking station takes Jake's spot; stage
+  9's spec re-picks the lever's place.
+
+### F7D.10 Tests (2-player PIE, listen server + 1 client; the client docks at least once; then 200 ms and 2 % loss)
+
+- [ ] Host flies the approach, client mans the station: the hand-off chime and YOU HAVE CONTROL on both screens; the
+  client backs in cleanly; clunk, depot, unload; no AUTO fee.
+- [ ] Client comes in at 1 m/s: a bump on both screens, a Light EngineBay hit, the bump fee, loose crates kicked toward
+  the door, the ship 8 m out; then a clean dock.
+- [ ] 1.5 m off to port: the port pod takes the hit.
+- [ ] Nobody at the station: a 15 s countdown, AUTO backs in, the AUTO fee once.
+- [ ] Operator steps away mid back-in: the ship holds; someone else takes over within 15 s: no fee.
+- [ ] Too fast at the gate: AUTO brakes hard (a kick), turnaround, back-in.
+- [ ] AUTO on all the way with nobody at the station: approach, turnaround and AUTO back-in (about 20-40 s longer than
+  today's 12 s docking), the AUTO fee once.
+- [ ] `ShipDamage ThrusterStarboard Broken`: the back-in drifts to starboard; `ShipDamage Antenna Broken`: dials dead,
+  camera fine; `ShipDamage EngineBay Holed`: the stick coughs.
+- [ ] Solo: AUTO approach, walk to the station during the turnaround, dock by hand.
+- [ ] Lag: the client's stick and lever at 200 ms feel heavy but not jumpy; no snap of the stars at contact.
+- [ ] Break it: two players grab the station at once; the operator drops mid back-in; `MissionStart` mid back-in;
+  `DockNow` mid back-in; a spacewalker still clipped on at the turnaround.
+
+### F7D.11 Calls made (18 Dec 2026, Claude while Jake was away; change any)
+
+1. Docking is three legs: the pilot flies the approach through a gate, AUTO turns the ship tail-first, the docking
+   station backs it in. AUTO is no longer forced on at Docking start.
+2. The station is a standing post at Jake's spot: a rear camera monitor (the Hull-O-Vision tech, a new DOCK camera),
+   RANGE and CLOSING dials, three lamps, a translate stick and an IN / OUT lever, on the pilot seat's keys.
+3. Fallbacks: AUTO backs in for the 100 fee if nobody mans the station for 15 s, or there is no contact 90 s after the
+   hand-off. An AUTO approach is free, and so is AUTO braking an overspeed at the gate.
+4. Clean contact is at most 0.6 m/s and 0.6 m off. A bump bounces the ship back and costs the 150 fee, a hit on the
+   engine bay (or the pod on the offset side) and a kick toward the door. This replaces the dent at the nose.
+5. Damage hooks: a broken pod drifts the back-in, a broken engine bay makes the RCS cough, a broken antenna kills the
+   dials. The docking station takes the spot reserved for the stage 9 lever.
+
+### F7D.12 Open questions for Jake
+
+None blocking. One to react to in play: should the turnaround be the pilot's job (yaw the ship round by hand) instead of
+AUTO's? The spec gives it to AUTO so the hand-off has a clear moment and a solo player has time to walk aft.
