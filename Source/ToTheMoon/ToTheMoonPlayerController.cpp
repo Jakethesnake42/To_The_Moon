@@ -30,6 +30,7 @@
 #include "Refuel/RefuelComponent.h"
 #include "Payout/PayoutComponent.h"
 #include "Cargo/CargoItemComponent.h"
+#include "Passengers/InFlightEventComponent.h"
 #include "Passengers/PassengerCharacter.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Passengers/PassengerSeat.h"
@@ -2060,6 +2061,69 @@ void AToTheMoonPlayerController::SeatBeltSign(const FString& OnOff)
 {
 #if !UE_BUILD_SHIPPING
 	ServerPaxCommand(TEXT("Sign"), OnOff.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::EventBlowout()
+{
+#if !UE_BUILD_SHIPPING
+	ServerInFlightEventCommand(TEXT("Blowout"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::EventBlowoutRoll(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerInFlightEventCommand(TEXT("Roll"), OnOff.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxEject(const FString& IdAndCause)
+{
+#if !UE_BUILD_SHIPPING
+	ServerInFlightEventCommand(TEXT("PaxEject"), IdAndCause.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::CrewEject(const FString& WhoAndCause)
+{
+#if !UE_BUILD_SHIPPING
+	ServerInFlightEventCommand(TEXT("CrewEject"), WhoAndCause.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::RingTimer(const FString& Seconds)
+{
+#if !UE_BUILD_SHIPPING
+	ServerInFlightEventCommand(TEXT("RingTimer"), Seconds.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::OutsideStatus()
+{
+#if !UE_BUILD_SHIPPING
+	ServerInFlightEventCommand(TEXT("OutsideStatus"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::ServerInFlightEventCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	if (UInFlightEventComponent* Events = UInFlightEventComponent::Get(this))
+	{
+		Events->RunDebugCommand(this, Command.Left(16), Args.Left(64), Lines);
+	}
+	else
+	{
+		Lines.Add(TEXT("no in-flight events component (game state is not AToTheMoonGameState)."));
+	}
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("[Blowout] %s: %s (requested by %s)"), *Command, *Lines[Index], *GetNameSafe(PlayerState));
+		// Only the first line goes on screen; the rest are console lines
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Ship] %s: %s"), *Command, *Lines[Index]) : Lines[Index]);
+	}
 #endif
 }
 

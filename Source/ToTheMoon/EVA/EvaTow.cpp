@@ -394,7 +394,8 @@ bool UToTheMoonCharacterMovementComponent::ServerTrustsEvaTowClient(const FVecto
 	{
 		return false;
 	}
-	if (!IsEvaTowed())
+	// Stage 11: hanging on the life ring is the same hand-hold against this machine's copy of the ring
+	if (!IsEvaTowed() && !GetLifeRingHold())
 	{
 		const APlayerState* State = CharacterOwner ? CharacterOwner->GetPlayerState() : nullptr;
 		const double RoundTrip = State ? FMath::Clamp(State->GetPingInMilliseconds() * 0.001, 0.0, 0.5) : 0.0;
@@ -410,7 +411,7 @@ bool UToTheMoonCharacterMovementComponent::ServerTrustsEvaTowClient(const FVecto
 // ---------------------------------------------------------------------------------------------------------------------
 // FEvaMovementSim: the hand-hold and the drift cap (in the predicted move)
 
-void FEvaMovementSim::ApplyTowDrag(UToTheMoonCharacterMovementComponent& Move, const ACharacter& Rescuer, FVector& InOutVelocity, float DeltaSeconds)
+void FEvaMovementSim::ApplyTowDrag(UToTheMoonCharacterMovementComponent& Move, const AActor& Rescuer, FVector& InOutVelocity, float DeltaSeconds)
 {
 	TTMEvaPerf::FScope Timer(TTMEvaPerf::ESlot::Tow);
 	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
@@ -433,7 +434,7 @@ void FEvaMovementSim::ApplyTowDrag(UToTheMoonCharacterMovementComponent& Move, c
 	}
 }
 
-void FEvaMovementSim::ApplyTowLeash(UToTheMoonCharacterMovementComponent& Move, const ACharacter& Rescuer, float DeltaSeconds)
+void FEvaMovementSim::ApplyTowLeash(UToTheMoonCharacterMovementComponent& Move, const AActor& Rescuer, float DeltaSeconds)
 {
 	TTMEvaPerf::FScope Timer(TTMEvaPerf::ESlot::Tow);
 	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();

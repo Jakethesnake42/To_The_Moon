@@ -19,6 +19,8 @@
 #include "EVA/EvaJobComponent.h"
 #include "Docking/DockingControlComponent.h"
 #include "Passengers/ShoreLeaveComponent.h"
+#include "Passengers/InFlightEventComponent.h"
+#include "Physics/PeoplePullComponent.h"
 
 AToTheMoonGameState::AToTheMoonGameState()
 {
@@ -45,6 +47,10 @@ AToTheMoonGameState::AToTheMoonGameState()
 	CreateDefaultSubobject<UDockingControlComponent>(TEXT("DockingControl"));
 	// Stage 13 shore leave and the round-up: found through UShoreLeaveComponent::Get, so it needs no member here
 	CreateDefaultSubobject<UShoreLeaveComponent>(TEXT("ShoreLeave"));
+	// Stage 11 in-flight events (the rear door blowout): found through UInFlightEventComponent::Get, so it needs no member here
+	CreateDefaultSubobject<UInFlightEventComponent>(TEXT("InFlightEvents"));
+	// Stage 11 people pull (physics-netcode): found through UPeoplePullComponent::Get, so it needs no member here
+	CreateDefaultSubobject<UPeoplePullComponent>(TEXT("PeoplePull"));
 
 	// The nav state is one compact snapshot per 30 Hz sim step (Docs/ShipFlightDamage_Plan.md F1); AInfo's default is
 	// 10 Hz. Unchanged properties cost nothing on the wire, so the rest of the game state is not resent more often.

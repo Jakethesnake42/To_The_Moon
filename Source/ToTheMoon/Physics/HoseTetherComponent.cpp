@@ -125,6 +125,23 @@ void UHoseTetherComponent::ApplyFeel(const FHoseTetherFeel& Feel)
 	HoseFloorClearanceCm = FMath::Max(Feel.FloorClearanceCm, 0.f);
 }
 
+void UHoseTetherComponent::SetHoseMesh(UStaticMesh* InMesh, float InMeshThicknessCm)
+{
+	if (!InMesh)
+	{
+		return;
+	}
+	HoseMesh = InMesh;
+	HoseMeshAxis = EHoseMeshAxis::X;
+	bHoseMeshPivotAtStart = true;
+	HoseMeshLengthCm = 100.f;
+	HoseMeshThicknessCm = FMath::Max(InMeshThicknessCm, 0.1f);
+	if (HoseInstances)
+	{
+		HoseInstances->SetStaticMesh(InMesh);
+	}
+}
+
 FHoseTetherFeel FHoseTetherFeel::WelderCable()
 {
 	FHoseTetherFeel Feel;

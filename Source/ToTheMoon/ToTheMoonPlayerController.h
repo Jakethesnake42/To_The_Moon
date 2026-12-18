@@ -424,6 +424,30 @@ public:
 	UFUNCTION(Exec)
 	void SeatBeltSign(const FString& OnOff);
 
+	/** Stage 11. EventBlowout: the rear door blowout's warning now, skipping the roll and the checks (3 s, then the burst). */
+	UFUNCTION(Exec)
+	void EventBlowout();
+
+	/** Stage 11. EventBlowoutRoll <on|off|roll>: forces this run's blowout roll (and the next runs'); "roll" goes back to the dice. */
+	UFUNCTION(Exec)
+	void EventBlowoutRoll(const FString& OnOff);
+
+	/** Stage 11. PaxEject <Id> [cause]: puts a passenger outside the rear door, adrift (cause Event by default). */
+	UFUNCTION(Exec)
+	void PaxEject(const FString& IdAndCause);
+
+	/** Stage 11. CrewEject [player|me] [cause]: puts a crew member outside the rear door, adrift. */
+	UFUNCTION(Exec)
+	void CrewEject(const FString& WhoAndCause);
+
+	/** Stage 11. RingTimer <seconds>: sets every running float ring and beacon to this many seconds. */
+	UFUNCTION(Exec)
+	void RingTimer(const FString& Seconds);
+
+	/** Stage 11. OutsideStatus: the blowout, everyone outside and this run's outside records (console). */
+	UFUNCTION(Exec)
+	void OutsideStatus();
+
 	/**
 	 *  Local (the owning client): Grab or Throw pressed. If the player leads or carries a passenger, or looks at one with
 	 *  empty hands, sends the passenger action to the server and returns true (the grabber does nothing this press).
@@ -713,6 +737,11 @@ protected:
 	/** Server: a Pax* debug command ("Status", "Release", ...). */
 	UFUNCTION(Server, Reliable)
 	void ServerPaxCommand(const FString& Command, const FString& Args);
+
+	/** Server: a stage 11 in-flight event debug command ("Blowout", "Roll", "PaxEject", "CrewEject", "RingTimer",
+	 *  "OutsideStatus"). */
+	UFUNCTION(Server, Reliable)
+	void ServerInFlightEventCommand(const FString& Command, const FString& Args);
 
 	/** Server: Grab / Throw on a passenger (EPassengerHandAction as uint8). Validated by the passenger manifest. */
 	UFUNCTION(Server, Reliable)

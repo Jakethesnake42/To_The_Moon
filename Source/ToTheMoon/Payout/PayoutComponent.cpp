@@ -12,6 +12,7 @@
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "Passengers/PassengerManifestComponent.h"
+#include "EVA/OutsideStateComponent.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Refuel/RefuelComponent.h"
 #include "ToTheMoonGameMode.h"
@@ -697,13 +698,16 @@ void UPayoutComponent::BuildSummary()
 			Line.bFlew = Entry.bAboardAtLiftoff;
 			Line.bLeftBehind = Entry.bLeftBehind;
 			Line.bFetchedByTug = Entry.bFetchedByTug;
+			Line.bTowedFromSpace = Entry.bTowedFromSpace;
 			Line.Tumbles = Entry.Tumbles;
 			Line.BaseFare = BaseFare;
 			Line.Mood = Entry.Mood;
 			Line.MoodBand = Entry.MoodBand;
 			Line.MoodMultiplier = PaxTuning.GetFareMultiplier(Line.MoodBand);
 			// F7D.5b: berth refused, every fare refunded. Stage 13: fetched from the depot by the tug, that fare refunded.
-			Line.Fare = (Entry.bAboardAtLiftoff && !bFaresRefunded && !Entry.bFetchedByTug) ? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
+			// Stage 11: towed back from space by the tug, that fare refunded too.
+			Line.Fare = (Entry.bAboardAtLiftoff && !bFaresRefunded && !Entry.bFetchedByTug && !Entry.bTowedFromSpace)
+				? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
 			Summary.PassengerFares += Line.Fare;
 			Summary.PassengersLeftBehind += Entry.bLeftBehind ? 1 : 0;
 			BestPay += FMath::RoundToInt(BaseFare * PaxTuning.FareMultiplierFine);
@@ -762,6 +766,33 @@ void UPayoutComponent::BuildSummary()
 			Line.Reason = FText::Format(LOCTEXT("BonusQuickTurnaround", "Quick turnaround: every crate intact, signed with {0} to spare"),
 				FText::FromString(FormatRunTime(Receipt->SlotSecondsLeftAtFreeze)));
 			Line.Amount = DeliveryFees.QuickTurnaroundBonus;
+		}
+	}
+
+	// ---- Stage 11: out of the rear door. A rescue from a blowout (cause Event) pays a bonus (once per person, set when
+	// they came back in); every trip outside gets a gag line ----
+	if (const UOutsideStateRecords* OutsideRecords = UOutsideStateRecords::Get(this))
+	{
+		for (const FOutsideRunRecord& Record : OutsideRecords->GetRunRecords())
+		{
+			const FString Why = Record.Cause == EOutsideCause::Event ? FString(TEXT("the blowout"))
+				: (Record.Cause == EOutsideCause::Consequence ? FString(TEXT("the popped door"))
+				: FString(UOutsideStateComponent::GetCauseName(Record.Cause)).ToLower());
+			FString Line = Record.Outcome == EOutsideRunOutcome::Rescued
+				? FString::Printf(TEXT("%s went for a float (%s): hauled back in by the crew."), *Record.Who, *Why)
+				: (Record.bPassenger
+					? FString::Printf(TEXT("%s went for a float (%s): towed home by Gopher Recovery Tug #7. Furious. Fare refunded."), *Record.Who, *Why)
+					: FString::Printf(TEXT("%s went for a float (%s): towed home by Gopher Recovery Tug #7. Invoiced."), *Record.Who, *Why));
+			if (Record.RescueBonus > 0)
+			{
+				FRunMoneyLine& Bonus = Summary.Bonuses.AddDefaulted_GetRef();
+				Bonus.Category = EMissionFeeCategory::Bonuses;
+				Bonus.Phase = EMissionPhase::InFlightEvents;
+				Bonus.Reason = FText::Format(LOCTEXT("BonusRescue", "Rescue: {0} pulled back aboard after the blowout"), FText::FromString(Record.Who));
+				Bonus.Amount = Record.RescueBonus;
+				Line += FString::Printf(TEXT(" +$%d rescue bonus."), Record.RescueBonus);
+			}
+			Summary.OutsideLines.Add(Line);
 		}
 	}
 
@@ -869,7 +900,9 @@ void UPayoutComponent::BuildSummary()
 		Summary.Rating = ECrewRating::Adequate;
 	}
 	else if (Summary.RatingRatio >= Tuning.RatingExemplaryRatio && Summary.CratesLost == 0
-		&& Summary.PassengersLeftBehind == 0 && Summary.LuggageLost == 0 && !Summary.bTowed)	// TOWED is never EXEMPLARY
+		&& Summary.PassengersLeftBehind == 0 && Summary.LuggageLost == 0 && !Summary.bTowed	// TOWED is never EXEMPLARY
+		// Stage 11 (Docs/Economy.md): a passenger the tug brought back is never EXEMPLARY either (a rescued one is fine)
+		&& !Summary.Passengers.ContainsByPredicate([](const FRunPassengerLine& Line) { return Line.bTowedFromSpace || Line.bFetchedByTug; }))
 	{
 		Summary.Rating = ECrewRating::Exemplary;
 	}
@@ -1055,7 +1088,7 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 		for (const FRunPassengerLine& Line : Summary.Passengers)
 		{
 			OutLines.Add(FString::Printf(TEXT("  %s: %s | tumbles %d | mood %d %s x%.2f | fare %s"), *Line.Label,
-				Line.bFetchedByTug ? TEXT("fetched by tug (fare refunded)") : (Line.bFlew ? TEXT("flew") : (Line.bLeftBehind ? TEXT("left at the gate") : TEXT("did not fly"))),
+				Line.bFetchedByTug ? TEXT("fetched by tug (fare refunded)") : Line.bTowedFromSpace ? TEXT("towed back from space (fare refunded)") : (Line.bFlew ? TEXT("flew") : (Line.bLeftBehind ? TEXT("left at the gate") : TEXT("did not fly"))),
 				Line.Tumbles, Line.Mood, *UPassengerManifestComponent::GetMoodBandName(Line.MoodBand), Line.MoodMultiplier,
 				*TTMPayoutHelpers::PayoutMoney(Line.Fare)));
 		}
@@ -1069,6 +1102,10 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 	for (const FRunMoneyLine& Bonus : Summary.Bonuses)
 	{
 		OutLines.Add(FString::Printf(TEXT("Bonus: %s +%s"), *Bonus.Reason.ToString(), *TTMPayoutHelpers::PayoutMoney(Bonus.Amount)));
+	}
+	for (const FString& OutsideLine : Summary.OutsideLines)
+	{
+		OutLines.Add(FString::Printf(TEXT("Outside: %s"), *OutsideLine));
 	}
 
 	OutLines.Add(FString::Printf(TEXT("Pre-flight: %s"), Summary.ChecklistLine.IsEmpty() ? TEXT("(no snapshot)") : *Summary.ChecklistLine));

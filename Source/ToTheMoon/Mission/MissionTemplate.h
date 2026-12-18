@@ -128,6 +128,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers")
 	FPassengerRunTuning PassengerTuning;
 
+	/** Stage 11 (Docs/PassengerExtras_Plan.md section 4; CSV Event.BlowoutChance): the chance this run schedules the rear
+	 *  door blowout, rolled once at MissionStart on Passenger and Mixed runs (Cargo runs never roll). Set 0 on cargo
+	 *  templates to be explicit. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers", meta = (ClampMin = "0", ClampMax = "1"))
+	float BlowoutChance = 0.5f;
+
 	/** Built-in fallback phase list for a run type, used when no template asset is assigned. Numbers: Docs/Economy.md
 	 *  (Data/Milestone3_Economy.csv). */
 	static TArray<FMissionPhaseEntry> MakeDefaultPhases(EMissionRunType InRunType);

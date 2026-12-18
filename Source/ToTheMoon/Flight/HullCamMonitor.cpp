@@ -12,6 +12,7 @@
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/OutsideStateComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/ShapeComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -303,13 +304,16 @@ EHullCamChannel AHullCamMonitor::PickAutoCamera() const
 			continue;
 		}
 		TraceParams.AddIgnoredActor(*It);
-		if (!UEvaSuitComponent::Get(*It) || !TTMEvaPhysicsBridge::IsOutside(*It))
+		// Stage 11: anyone outside, passengers too (their replicated outside state; crew also by the EVA movement)
+		const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(*It);
+		const bool bCrew = UEvaSuitComponent::Get(*It) != nullptr;
+		if (!(Outside && Outside->IsOutside()) && !(bCrew && TTMEvaPhysicsBridge::IsOutside(*It)))
 		{
 			continue;
 		}
 		FHullCamTarget& Target = Targets.AddDefaulted_GetRef();
 		Target.Character = *It;
-		Target.bAdrift = !TTMEvaPhysicsBridge::IsClipped(*It);
+		Target.bAdrift = Outside ? Outside->IsAdrift() : !TTMEvaPhysicsBridge::IsClipped(*It);
 		float Max = 0.0f;
 		TTMEvaPhysicsBridge::GetTether(*It, Target.LineOutCm, Max);
 	}
@@ -431,10 +435,12 @@ void AHullCamMonitor::Tick(float DeltaSeconds)
 	if (Now >= NextStatusTime)
 	{
 		NextStatusTime = Now + HullCamStatusSeconds;
-		int32 Clipped = 0;
+		// Stage 11: anyone outside (crew and passengers)
+		int32 Total = 0;
+		int32 Passengers = 0;
 		int32 Adrift = 0;
-		AEvaAirlock::CountCrewOutside(this, Clipped, Adrift);
-		bAnyoneOutside = Clipped + Adrift > 0;
+		AEvaAirlock::CountPeopleOutside(this, Total, Passengers, Adrift);
+		bAnyoneOutside = Total > 0;
 		bGlassBlind = IsPilotGlassBlindInFlight(this);
 	}
 

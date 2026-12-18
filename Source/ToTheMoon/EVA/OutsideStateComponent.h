@@ -9,8 +9,11 @@
 #include "OutsideStateComponent.generated.h"
 
 class ACharacter;
+class APassengerCharacter;
 class APlayerController;
 class USoundBase;
+class UStaticMesh;
+class UStaticMeshComponent;
 
 /** Where a person is (Docs/EVA_Plan.md "Adrift (F6c)"). Stored by value: add new states at the end. */
 UENUM(BlueprintType)
@@ -32,8 +35,43 @@ enum class EOutsideCause : uint8
 	None,
 	/** Unclipped themselves (the D-ring hold, the wall D-ring, a debug unclip, any unclip we were not told the reason for). */
 	Self,
-	/** Shaken off by a hazard while unclipped (NotifyShakenOff). The only cause that can earn a rescue bonus (stage 11). */
-	Event
+	/** Shaken off by a hazard while unclipped (NotifyShakenOff), or ejected by the blowout's burst (stage 11). The only
+	 *  cause that can earn a rescue bonus. */
+	Event,
+	/** Stage 11: ejected by the pre-flight door pop (a door left unlatched at launch). No rescue bonus. */
+	Consequence,
+	/** Stage 9: the Express Disembarkation lever. No rescue bonus. */
+	Lever,
+	/** Stage 9: the faulty interlock (a lever cycle with the inner door open). No rescue bonus. */
+	Interlock
+};
+
+/** Stage 11: how an outside spell ended, for the results' gag lines. */
+enum class EOutsideRunOutcome : uint8
+{
+	/** Back inside without the tug (the life ring, a spacewalker, puffing in, the hatch). */
+	Rescued,
+	/** Picked up by the Gopher Recovery Tug. */
+	Towed
+};
+
+/** Stage 11, server: one outside spell that ended this mission (UOutsideStateRecords; the payout reads them). */
+struct TOTHEMOON_API FOutsideRunRecord
+{
+	FString Who;
+	bool bPassenger = false;
+	EOutsideCause Cause = EOutsideCause::None;
+	EOutsideRunOutcome Outcome = EOutsideRunOutcome::Rescued;
+	/** The rescue bonus this spell earned (cause Event, once per person per mission), 0 for none. */
+	int32 RescueBonus = 0;
+
+	/** A planned EVA unclip (suited, clipped on outside, then unclipped by their own hand): the only kind of spell that may
+	 *  count for the SpacewalksCompleted unlock counter and the Human Cannonball gig (UOutsideStateComponent::
+	 *  CountsForSpacewalkRewards). */
+	bool bPlannedUnclip = false;
+
+	/** "Vandersnoot (passenger, Event): rescued, bonus 125". */
+	FString Describe() const;
 };
 
 /** The replicated outside state of one person (server-owned). Times are on the server clock (GameState server time). */
@@ -73,6 +111,15 @@ struct FOutsideNetState
 	UPROPERTY(BlueprintReadOnly, Category = "Outside")
 	double TugArriveServerTime = -1.0;
 
+	/** Stage 11: adrift without a suit (a passenger, or crew who went out unsuited): the bubble helmet and the orange
+	 *  float ring, and the timer is the float ring's (FloatRingSeconds), not the suit beacon. */
+	UPROPERTY(BlueprintReadOnly, Category = "Outside")
+	bool bFloatRing = false;
+
+	/** Stage 11: the rescue bonus was paid for this person this mission. */
+	UPROPERTY(BlueprintReadOnly, Category = "Outside")
+	bool bRescueBonusPaid = false;
+
 	/** Up by one on every change (wraps): one-shots on clients. */
 	UPROPERTY()
 	uint8 ChangeCount = 0;
@@ -99,6 +146,14 @@ public:
 	bool HasReport(const FString& Key) const { return ReportFiled.Contains(Key); }
 	void AddReport(const FString& Key) { ReportFiled.Add(Key); }
 
+	/** Stage 11: the rescue bonus, once per person per mission (also across a rejoin). */
+	bool HasRescueBonus(const FString& Key) const { return RescueBonusPaid.Contains(Key); }
+	void AddRescueBonus(const FString& Key) { RescueBonusPaid.Add(Key); }
+
+	/** Stage 11: every outside spell that ended this mission, in order (the payout's bonus and gag lines). */
+	void AddRunRecord(const FOutsideRunRecord& Record) { RunRecords.Add(Record); }
+	const TArray<FOutsideRunRecord>& GetRunRecords() const { return RunRecords; }
+
 	/** MissionStart. Returns how many were cleared. */
 	int32 ResetForMission();
 
@@ -111,6 +166,8 @@ protected:
 private:
 
 	TSet<FString> ReportFiled;
+	TSet<FString> RescueBonusPaid;
+	TArray<FOutsideRunRecord> RunRecords;
 };
 
 class UOutsideStateComponent;
@@ -151,21 +208,30 @@ public:
 	/** Outside at all (tethered or adrift). */
 	bool IsOutside() const { return NetState.State != EOutsideState::Inside; }
 
-	/** Adrift and the beacon is counting down (not holding a rail, tug not yet called). */
+	/** Adrift and the beacon (or, unsuited, the float ring) is counting down (not holding a rail, tug not yet called). */
 	bool IsBeaconRunning() const { return IsAdrift() && NetState.TimerEndServerTime > 0.0 && !NetState.bTugCalled; }
 
-	/** Seconds left on the beacon (0 when not running). */
+	/** Seconds left on the beacon or the float ring (0 when not running). */
 	float GetBeaconSecondsLeft() const;
+
+	/** Stage 11: adrift unsuited: the float ring's timer runs instead of the beacon (and the helmet and ring show). */
+	bool HasFloatRing() const { return IsAdrift() && NetState.bFloatRing; }
+
+	/** Stage 11: 1 = a full float ring, 0 = deflated (1 when there is no running ring timer). */
+	float GetFloatRingFill01() const;
+
+	/** "Event", "Consequence", ... */
+	static const TCHAR* GetCauseName(EOutsideCause Cause);
 
 	/** The tug is on its way, and the seconds until it picks them up. */
 	bool IsTugCalled() const { return NetState.bTugCalled; }
 	float GetTugSecondsLeft() const;
 
-	/** "Zib" (the player's name, else the actor's). */
+	/** "Zib" (the player's name; a passenger's display name; else the actor's). */
 	FString GetPersonName() const;
 
 	/** Any side: the beacon in a few characters for the wrist strip, pilot line and lamp: "BEACON 0:41", "TUG 0:08",
-	 *  "ON HULL"; empty when not adrift. */
+	 *  "ON HULL", unsuited "FLOAT 0:31"; empty when not adrift. */
 	FString BuildBeaconShortText() const;
 
 	/** Any side: the most urgent adrift crew member's beacon ("0:41", or "TUG" once any tug is called), for the lamp.
@@ -186,6 +252,28 @@ public:
 
 	/** Server: the own-D-ring hold completed (Use on yourself): unclip the tether, adrift with cause Self. */
 	void ServerUnclipSelf();
+
+	/** Server (stage 11, UInFlightEventComponent): the people pull carried this person out of the rear door (or a debug
+	 *  eject): adrift now with Cause. Puts them in the float if the pull has not. */
+	void ServerNotifyEjected(EOutsideCause Cause, const TCHAR* Why);
+
+	/** Server (stage 11): the people pull says this passenger is back inside the rear door (OnPersonReturned): the state
+	 *  updates now (Inside: the rescue, its mood and bonus) instead of at the next 0.1 s tick. */
+	void ServerNotifyReturned();
+
+	/** Server (stage 8): a stowaway never gets the spacewalk report billed or a rescue bonus. */
+	void SetStowaway(bool bInStowaway) { bStowaway = bInStowaway; }
+	bool IsStowaway() const { return bStowaway; }
+
+	/** Server (stage 11 rule, Docs/Economy.md item 73): this adrift spell started as a planned EVA unclip: suited, clipped
+	 *  on outside, unclipped by their own hand (cause Self straight from OutsideTethered). Being blown, thrown or popped
+	 *  out (Event, Consequence, Lever, Interlock) or any other way out (a debug eject, unsuited) never is. */
+	bool IsPlannedUnclipAdrift() const { return IsAdrift() && bAdriftFromPlannedUnclip; }
+
+	/** The gate for the SpacewalksCompleted unlock counter (chevrons at 1, Mag-Boots at 5) and the Human Cannonball gig
+	 *  (adrift 15 s): count a spell only when this is true. Neither counter is built yet: whoever builds them must ask
+	 *  this (or FOutsideRunRecord::bPlannedUnclip), so nobody farms them by getting ejected. */
+	static bool CountsForSpacewalkRewards(EOutsideCause Cause, bool bPlannedUnclip) { return bPlannedUnclip && Cause == EOutsideCause::Self; }
 
 	/** Server: call the tug for this person now (honk and notice); bImmediate: pick them up at once (arrival, debug).
 	 *  Only for someone adrift (Why for the log). False if not adrift or already called (an immediate call still picks up). */
@@ -229,6 +317,23 @@ protected:
 	/** Server: the tug picks them up now. */
 	void ServerTugPickup();
 
+	/** Server (stage 11): the tug brings a passenger back to the hold by the rear door (Furious, fare refunded, tow fee). */
+	void ServerTugPickupPassenger(APassengerCharacter* Passenger);
+
+	/** Server (stage 11): back inside without the tug: the rescue bonus (cause Event), the passenger's mood, the record. */
+	void ServerRescued();
+
+	/** Server: the timer for an adrift spell starting now (the float ring unsuited, else the suit beacon). */
+	float GetAdriftTimerSeconds() const;
+
+	/** Server: this person has a suit on (crew with a suit component, suited). Passengers never do. */
+	bool IsWearingSuit() const;
+
+	/** Every machine: the bubble helmet and the float ring on while HasFloatRing (created on demand), the ring deflating
+	 *  with the timer. */
+	void UpdateFloatVisuals();
+	void UpdateRingDeflate();
+
 	/** Server: the spacewalk report (once per mission). */
 	void ServerFileReport();
 
@@ -249,6 +354,31 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Outside|Sound")
 	TObjectPtr<USoundBase> TugHonkSound;
 
+	/** Stage 11 (Docs/Art/Brief_Stage11_Blowout.md section 5): the bubble (kit SM_Float_Bubble on HelmetSocket, else an
+	 *  engine sphere in M_Windshield_Glass; owner-no-see), the float ring (kit SM_FloatRing_Full/_Half/_Low/_Flat on
+	 *  FloatRingSocket, else a flattened engine cylinder in MI_Suit_ShuttleOrange), the whip and the suit beacon on it
+	 *  (kit only). Created on every machine from the replicated state; no collision. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> HelmetMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> RingMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> WhipMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> BeaconMesh;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMesh>> RingStageMeshes;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> BeaconOffMesh;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> BeaconOnMesh;
+
 private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_NetState)
@@ -261,4 +391,18 @@ private:
 	bool bWasOnHull = false;
 
 	bool bMissionBound = false;
+
+	/** Server: inside ServerTugPickup (its Inside is a tow, not a rescue). */
+	bool bTugPickupRunning = false;
+
+	/** Server (stage 8): a stowaway (no report, no bonus). */
+	bool bStowaway = false;
+
+	/** Server: the current adrift spell began as a planned EVA unclip (see IsPlannedUnclipAdrift). */
+	bool bAdriftFromPlannedUnclip = false;
+
+	/** Every machine: the ring's full scale, the stage shown (0 Full .. 3 Flat) and whether the kit stages are in. */
+	FVector RingFullScale = FVector::OneVector;
+	int32 ShownRingStage = -1;
+	bool bRingIsKit = false;
 };

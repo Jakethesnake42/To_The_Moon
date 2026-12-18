@@ -35,6 +35,10 @@
 #include "EVA/EvaJobComponent.h"
 #include "EVA/EvaSuitColours.h"
 #include "EVA/EvaSuitComponent.h"
+#include "EVA/OutsideStateComponent.h"
+#include "EVA/EvaTypes.h"
+#include "GameFramework/Character.h"
+#include "Passengers/InFlightEventComponent.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -391,6 +395,46 @@ namespace TTMHudDrawLocal
 		return Pos.Y + Size.Y;
 	}
 
+	/** Stage 11 (Docs/Art/Brief_Stage11_Blowout.md 5d): the marker over a floater: an Ink pill, a chip on its left (a Hazard
+	 *  Red triangle, blinking, while the ring deflates; a steady Shuttle Orange square while the tug comes) and the text in
+	 *  Starlight ("FLOAT 0:32", "TUG 0:10"). Centred on CentreX with its bottom at BottomY; the text at least 24 px tall at
+	 *  1080p. */
+	void HudDrawOutsideMarker(UCanvas* Canvas, UFont* Font, float Scale, const FString& Text, float CentreX, float BottomY, bool bTug, bool bChipOn)
+	{
+		const float MinLineH = 24.0f * Canvas->ClipY / 1080.0f;
+		float LineH = HudLineHeight(Canvas, Font, Scale);
+		if (LineH < MinLineH && LineH > 0.0f)
+		{
+			Scale *= MinLineH / LineH;
+			LineH = MinLineH;
+		}
+		const float Pad = LineH * 0.4f;
+		const float Chip = LineH * 0.7f;
+		const float TextW = HudTextWidth(Canvas, Font, Scale, Text);
+		const FVector2D Size(Pad + Chip + Pad * 0.6f + TextW + Pad, LineH + Pad);
+		const FVector2D Pos(CentreX - Size.X * 0.5f, BottomY - Size.Y);
+		HudDrawRoundedRect(Canvas, Pos, Size, Size.Y * 0.5f, HudInk(0.88f));
+		const FVector2D ChipCentre(Pos.X + Pad + Chip * 0.5f, Pos.Y + Size.Y * 0.5f);
+		if (bTug)
+		{
+			HudDrawRoundedRect(Canvas, ChipCentre - FVector2D(Chip, Chip) * 0.5f, FVector2D(Chip, Chip), Chip * 0.12f, HudShuttleOrange());
+		}
+		else if (bChipOn)
+		{
+			FCanvasUVTri Tri;
+			Tri.V0_Pos = ChipCentre + FVector2D(0.0f, -Chip * 0.5f);
+			Tri.V1_Pos = ChipCentre + FVector2D(Chip * 0.55f, Chip * 0.45f);
+			Tri.V2_Pos = ChipCentre + FVector2D(-Chip * 0.55f, Chip * 0.45f);
+			Tri.V0_Color = HudHazardRed();
+			Tri.V1_Color = HudHazardRed();
+			Tri.V2_Color = HudHazardRed();
+			FCanvasTriangleItem Item(TArray<FCanvasUVTri>{ Tri }, GWhiteTexture);
+			Item.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Item);
+		}
+		HudDrawText(Canvas, Font, Scale, Text, Pos.X + Pad + Chip + Pad * 0.6f, Pos.Y + Pad * 0.5f, HudStarlight(), false);
+	}
+
 	/** Any side: names of the players whose pawn is outside the ship (the same test as the ground crew's shuttle: the
 	 *  ship interior volume, or a hold volume). Empty when nobody is outside or there is no ship volume to ask. */
 	TArray<FString> HudPlayersOutsideShip(const APlayerController* PC)
@@ -619,6 +663,31 @@ void AToTheMoonHUD::DrawHUD()
 					{ TTMHudDrawLocal::HudHiVis() }, MarkerScreen.X, MarkerScreen.Y, -1.0f, false, false);
 			}
 		}
+
+		// Stage 11: "FLOAT 0:32" / "TUG 0:10" over every floater (not over yourself: your own ring is on your wrist strip)
+		if (const UWorld* World = GetWorld())
+		{
+			const AGameStateBase* GameState = World->GetGameState();
+			const double ServerNow = GameState ? GameState->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+			const bool bChipOn = TTMEva::IsAdriftBlinkOn(ServerNow, AEvaAirlock::GetTuningFor(this));
+			const APawn* Own = GetOwningPawn();
+			for (TActorIterator<ACharacter> It(World); It; ++It)
+			{
+				const UOutsideStateComponent* Outside = (IsValid(*It) && *It != Own) ? UOutsideStateComponent::Get(*It) : nullptr;
+				if (!Outside || !Outside->GetNetState().bFloatRing || !(Outside->IsAdrift() || Outside->IsTugCalled()))
+				{
+					continue;
+				}
+				const FString Text = Outside->BuildBeaconShortText();
+				const FVector Head = It->GetActorLocation() + FVector(0.0f, 0.0f, It->GetSimpleCollisionHalfHeight() + 30.0f);
+				const FVector Screen = Project(Head, false);
+				if (!Text.IsEmpty() && Screen.Z > 0.0f)
+				{
+					TTMHudDrawLocal::HudDrawOutsideMarker(Canvas, GEngine->GetMediumFont(), GetTextScale() * 0.8f, Text, Screen.X, Screen.Y,
+						Outside->IsTugCalled(), bChipOn);
+				}
+			}
+		}
 		DebugLinesTop = FMath::Max(DebugLinesTop, StackBottom + 8.0f);
 	}
 
@@ -820,6 +889,16 @@ void AToTheMoonHUD::DrawHUD()
 		TTMHudDrawLocal::HudDrawSegments(Canvas, Font, 1.0f, TTMHudDrawLocal::HudLineHeight(Canvas, Font, 1.0f), EvaSegments, X, NextY, EvaColor);
 		NextY += 24.0f;
 	}
+
+	// Stage 11: "Blowout: warning 1.8 s | inner door OPEN | outside: Vandersnoot (Event, ring 31 s)"
+	FLinearColor BlowoutColor = FLinearColor::White;
+	const FString BlowoutLine = UInFlightEventComponent::BuildDebugLine(this, BlowoutColor);
+	if (!BlowoutLine.IsEmpty())
+	{
+		DrawText(BlowoutLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(BlowoutLine, BlowoutColor, X, NextY, Font);
+		NextY += 24.0f;
+	}
 #endif
 }
 
@@ -1001,7 +1080,9 @@ float AToTheMoonHUD::DrawPilotPanel()
 	{
 		const bool bHint = bPilotHintAmber && Index == PilotLines.Num() - 1;
 		// F6a: the CREW OUTSIDE line in the CREW OUT lamp's Signal Blue, Hazard Red while anyone is adrift (the ADRIFT lamp)
-		const bool bCrewOutside = PilotLines.IsValidIndex(Index) && PilotLines[Index].StartsWith(TEXT("CREW OUTSIDE"));
+		// (stage 11: "2 outside (1 passenger): ..." with passengers out)
+		const bool bCrewOutside = PilotLines.IsValidIndex(Index)
+			&& (PilotLines[Index].StartsWith(TEXT("CREW OUTSIDE")) || PilotLines[Index].Contains(TEXT(" outside (")));
 		Colors.Add(bHint ? HudShuttleOrange()
 			: (bCrewOutside ? (PilotLines[Index].Contains(TEXT("ADRIFT")) ? (bAdriftBlinkOn ? HudHazardRed() : HudCream()) : HudSignalBlue()) : HudCream()));
 	}

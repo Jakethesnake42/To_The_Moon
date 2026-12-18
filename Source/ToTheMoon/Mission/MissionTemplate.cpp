@@ -27,9 +27,11 @@ namespace TTMMissionTemplateDefaults
 	constexpr int32 ShoreLeaveLateFee = 200;
 
 	// The flight length (Docs/ArrivalUnload_Plan.md, Decision 1): Cruise ends by itself, In-flight Events blips past
-	// until the events stage gives it content. Cargo and Mixed runs only, as in the plan.
+	// on cargo runs (no events yet). Stage 11 (Docs/PassengerExtras_Plan.md section 4; CSV Event.InFlightEventsSeconds.
+	// Passenger): 30 s on passenger and mixed runs, the blowout's window.
 	constexpr float CruiseAutoAdvanceSeconds = 45.0f;
 	constexpr float InFlightEventsAutoAdvanceSeconds = 1.0f;
+	constexpr float InFlightEventsPassengerAutoAdvanceSeconds = 30.0f;
 
 	// Passenger runs (Docs/PassengerRuns_Plan.md, stage 7): the ticket check is a placeholder that blips past until
 	// stage 8 gives it content. Shore leave (stage 13) never auto-advances: "All aboard!" after the recall horn moves it
@@ -58,7 +60,8 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 	// Cruise: services and moods on passenger runs (stage 10), the quiet re-strapping stretch on cargo runs. Until the
 	// passenger content exists every run type flies on the same auto-advances.
 	Result.Emplace(EMissionPhase::Cruise, 0.0f, 0, CruiseAutoAdvanceSeconds);
-	Result.Emplace(EMissionPhase::InFlightEvents, 0.0f, 0, InFlightEventsAutoAdvanceSeconds);
+	Result.Emplace(EMissionPhase::InFlightEvents, 0.0f, 0,
+		InRunType == EMissionRunType::Cargo ? InFlightEventsAutoAdvanceSeconds : InFlightEventsPassengerAutoAdvanceSeconds);
 
 	// Arrival: docking at Gibby's Orbital Depot for the first destination
 	Result.Emplace(EMissionPhase::Arrival, 0.0f, 0);

@@ -156,8 +156,20 @@ public:
 	/** Every crew character with a suit component: who is outside, clipped or adrift (clipped = a planned EVA). */
 	static void CountCrewOutside(const UObject* WorldContextObject, int32& OutClipped, int32& OutAdrift);
 
-	/** "CREW OUTSIDE: 2" (the HUD draws it Hazard Red when anyone is adrift) for the seated pilot's panel; false when nobody is outside. */
+	/** Stage 11: everyone outside the ship (crew and passengers; from the replicated outside state, so any side): the
+	 *  total, how many are passengers, and how many are adrift (not clipped on). */
+	static void CountPeopleOutside(const UObject* WorldContextObject, int32& OutTotal, int32& OutPassengers, int32& OutAdrift);
+
+	/** "CREW OUTSIDE: 2" (the HUD draws it Hazard Red when anyone is adrift) for the seated pilot's panel; with passengers
+	 *  out (stage 11) "2 outside (1 passenger): ..."; false when nobody is outside. */
 	static bool BuildPilotPanelLine(const UObject* WorldContextObject, FString& OutLine);
+
+	/** Stage 11: the rear door is open (popped or blown) while the ship flies (nav mode Flight). Any side. */
+	bool IsRearDoorOpenInFlight() const;
+
+	/** Stage 11: the wheel's seal hold now: InnerSealAgainstDraftSeconds against the draft of an open rear door in flight,
+	 *  else InnerSealSeconds. Any side. */
+	float GetInnerSealSecondsNow() const;
 
 	/** Any side (replicated): who the arrival reel-in hauled in by the tether this mission, in order (the results'
 	 *  "Hauled in by the tether: <name>" funny stat; cleared at MissionStart). */

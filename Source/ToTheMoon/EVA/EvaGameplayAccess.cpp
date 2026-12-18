@@ -11,6 +11,9 @@
 #include "Damage/ShipDamageZoneActor.h"
 #include "Damage/ShipZoneActors.h"
 #include "Repair/RepairTool.h"
+#include "Preflight/HoldDoor.h"
+#include "Flight/ShipNavComponent.h"
+#include "Flight/ShipNavTypes.h"
 #include "GameFramework/Actor.h"
 
 bool TTMEvaAccess::GetHatch(const UObject* WorldContextObject, FVector& OutCentre, FVector& OutOutwardNormal, bool& bOutOpen)
@@ -43,6 +46,18 @@ bool TTMEvaAccess::IsHoldSealedOff(const UObject* WorldContextObject)
 {
 	const AEvaAirlock* Airlock = UEvaWorldSubsystem::GetAirlock(WorldContextObject);
 	return Airlock && Airlock->GetOuterDoor() != nullptr && Airlock->IsInnerSealed();
+}
+
+bool TTMEvaAccess::IsRearDoorOpenInFlight(const UObject* WorldContextObject)
+{
+	const AEvaAirlock* Airlock = UEvaWorldSubsystem::GetAirlock(WorldContextObject);
+	const AHoldDoor* Door = Airlock ? Airlock->GetOuterDoor() : nullptr;
+	if (!Door || Door->IsFullyClosed())
+	{
+		return false;
+	}
+	const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject);
+	return Nav && Nav->GetNavMode() == EShipNavMode::Flight;
 }
 
 bool TTMEvaAccess::IsInAirlockRoom(const UObject* WorldContextObject, const FVector& WorldPoint)

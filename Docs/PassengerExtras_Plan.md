@@ -619,6 +619,45 @@ it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
 `PaxEject <Id> [Event|Consequence|Lever|Interlock|Self]`, `CrewEject <player> [cause]`, `RingTimer <seconds>`,
 `OutsideStatus`. HUD debug line: `Blowout: warning 1.8 s | inner door OPEN | outside: Vandersnoot (Event, ring 31 s)`.
 
+### Build notes and calls (gameplay-coder) [Decided by Claude, 18 Dec 2026]
+
+- **Where it lives:** `UInFlightEventComponent` on the game state (server: the roll at MissionStart, the T+10 check with
+  2 s retries to T+25, the warning, the burst, the after; replicated `FBlowoutNetState`; every machine plays the cues from
+  it). The people pull is physics-netcode's `UPeoplePullComponent`; this component calls `StartPull` and binds
+  `OnPersonEjected`. Passengers carry a `UOutsideStateComponent` now (the same F6c state as the crew).
+- **Passengers outside fly on the pull's drift, not the EVA float.** On the server "outside" for a passenger is
+  `UPeoplePullComponent::IsPassengerOutside` (or the EVA float); clients read the replicated outside state. Back in
+  through the rear door (the pull's return) = rescued. The tug calls `ReleaseOutsidePassenger` before the set-down.
+- **The wheel:** locked both ways while any burst runs (the blowout's, the pop's, a lever's: "The draft holds the door");
+  unsealing is refused while the rear door is open in flight; sealing against that draft takes `InnerSealAgainstDraftSeconds`
+  (4 s), the time locked at the start of the hold. A hold still running at the burst is ended unfinished with "The wheel
+  spins out of your hands!".
+- **CYCLE on a popped or blown rear door in flight** (the cycle still Pressurised): inner door sealed = the built cycle in
+  (the door shuts and latches, the hold repressurises over 5 s); inner door open = the door just shuts and latches (no
+  step). Refused during the burst, with the doorway and line-out refusals of the cycle in. The prompt says "CYCLE: shut
+  the open rear door".
+- **The seat belt sign** is forced on through the warning and the burst only.
+- **Witnesses:** -5 once per burst, to every aboard passenger not ejected (a debug eject batches them over 0.5 s).
+- **SEAL WARNING lamps** blink 1 Hz, on-phase first, from the warning's server start, through the 3 s warning only (off
+  for the burst), on every lamp (`ASealWarningLamp`, Door or Tile style) and the DOORS & AIR REAR DOOR lens (its off phase
+  on `SM_Airlock_Lens_Red_OffInk`).
+- **Sounds:** the event's pop (`SFX_BlowoutPop`, none until imported; the pre-flight pop keeps the door's bang), the rush
+  bed 2D (0.3 and low-passed 800 Hz outside the hold when the inner door was sealed), `SFX_DraftWind` looped at the rear
+  door through the After phase.
+- **Results:** a towed passenger's fare is refunded (`bTowedFromSpace`), "Towed back by the tug. Furious."; one OUTSIDE gag
+  line per trip outside; the rescue bonus is a Bonuses line from the run's outside records.
+- **Spacewalk rewards ignore ejections (Docs/Economy.md item 73):** the `SpacewalksCompleted` unlock counter and the
+  Human Cannonball gig are not built yet. Whoever builds them must count a spell only when
+  `UOutsideStateComponent::CountsForSpacewalkRewards(Cause, bPlannedUnclip)` is true (cause Self, straight from clipped
+  on outside, suited, crew): `FOutsideRunRecord::bPlannedUnclip` or `IsPlannedUnclipAdrift()` carry it.
+- The burst can straddle the end of In-flight Events (25 + 3 + 3 = 31 s against 30 s): fine, the arrival tug rule
+  collects anyone still out.
+- **Hands on a grab handle** refuse taking a passenger's hand and picking one up ("let go first").
+- **"Dazed 2 s" after a rescue** is a stand-still, not a knock-down (a knock-down would cost mood and a tumble for being
+  saved). In flight a rescued passenger stands where they were set down until the crew leads them, as after any upset.
+- **EXEMPLARY:** a passenger towed back from space, or fetched from the depot by the tug (stage 13, which missed it),
+  blocks the stamp; a rescued one does not (Docs/Economy.md).
+
 ### Tests (2-player PIE, listen server + 1 client)
 
 1. Host holding a grab handle in the cabin, client standing in the aisle, inner door open: `EventBlowout`. The client is

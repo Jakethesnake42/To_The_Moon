@@ -167,6 +167,11 @@ struct FRunPassengerLine
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	bool bFetchedByTug = false;
 
+	/** Stage 11: blown out of the rear door and towed back by the Gopher Recovery Tug (fee on the ledger, fare refunded,
+	 *  Furious). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bTowedFromSpace = false;
+
 	/** Falls this mission (thrown from a seat, knocked down). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 Tumbles = 0;
@@ -185,7 +190,7 @@ struct FRunPassengerLine
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	float MoodMultiplier = 1.0f;
 
-	/** Paid: BaseFare x MoodMultiplier if they flew (and were not fetched by the tug), else 0. */
+	/** Paid: BaseFare x MoodMultiplier if they flew (and were not fetched or towed by the tug), else 0. */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 Fare = 0;
 };
@@ -369,6 +374,11 @@ struct FRunSummary
 	/** F7: who docked her and how ("Docked by Zib: 0.3 m/s, 0.2 m off. Textbook."); "" without the docking station. */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	FString DockingLine;
+
+	/** Stage 11: who went outside this run and how it ended, one gag line each ("Vandersnoot went for a float (blowout):
+	 *  hauled back in by the crew. +$125 rescue bonus."); empty when nobody did. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TArray<FString> OutsideLines;
 
 	/** F7: AUTO's go-arounds in the docking. */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")

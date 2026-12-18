@@ -1,0 +1,141 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PeoplePullTypes.generated.h"
+
+/**
+ *  The people pull (Docs/PassengerExtras_Plan.md section 7, "The people pull"): what started it. Stored by value in
+ *  replicated state: add new sources at the end.
+ */
+UENUM(BlueprintType)
+enum class ETTMPullSource : uint8
+{
+	None,
+	/** Stage 11: the scripted rear door blowout (cause tag Event). */
+	Blowout,
+	/** Stage 11: the pre-flight door pop (a door left unlatched at launch pops in Cruise; cause tag Consequence). */
+	Pop,
+	/** Stage 9: the lever (hold-only burst). */
+	Lever,
+	/** Stage 9: the interlock. */
+	Interlock
+};
+
+/**
+ *  The people pull's replicated state (UPeoplePullComponent on the game state). Every machine works the pull out from
+ *  this, the ship's level actors and the person's own position, so the owner's predicted pull and the server's match.
+ */
+USTRUCT(BlueprintType)
+struct FPeoplePullState
+{
+	GENERATED_BODY()
+
+	/** What started the latest burst (None = never). */
+	UPROPERTY(BlueprintReadOnly, Category = "People Pull")
+	ETTMPullSource Source = ETTMPullSource::None;
+
+	/** Server world time the burst started (AGameStateBase::GetServerWorldTimeSeconds on every machine). */
+	UPROPERTY(BlueprintReadOnly, Category = "People Pull")
+	double ServerStartTime = 0.0;
+
+	/** The inner door was sealed when the burst started: the path is the hold only. */
+	UPROPERTY(BlueprintReadOnly, Category = "People Pull")
+	bool bInnerDoorSealed = false;
+
+	/** A burst has been started this mission (the time window says whether it still runs; see IsBurstRunningAt). */
+	UPROPERTY(BlueprintReadOnly, Category = "People Pull")
+	bool bActive = false;
+
+	/** Up by one on every StartPull (wraps): seeds the ejection drift's spread, so every machine picks the same one. */
+	UPROPERTY(BlueprintReadOnly, Category = "People Pull")
+	uint8 Serial = 0;
+
+	/** The burst's length (s), copied from the tuning when it starts. */
+	UPROPERTY(BlueprintReadOnly, Category = "People Pull")
+	float BurstSeconds = 3.0f;
+
+	/** Is the burst running at this server time? */
+	bool IsBurstRunningAt(double ServerTime) const
+	{
+		return bActive && ServerTime >= ServerStartTime && ServerTime < ServerStartTime + BurstSeconds;
+	}
+};
+
+/**
+ *  The people pull's feel (physics-netcode tuning; Docs/PassengerExtras_Plan.md section 7 "Tuning targets"). Defaults
+ *  reach those targets on the ship layout: from rest a person covers about 1,690 cm along the path in the 3 s burst,
+ *  so anyone in the hold or the aft two thirds of the cabin (up to about 1,610 cm from the rear door) is out, and the
+ *  front of the cabin (1,750-1,800 cm) and the cockpit doorway stay aboard.
+ */
+USTRUCT(BlueprintType)
+struct FPeoplePullTuning
+{
+	GENERATED_BODY()
+
+	/** The burst's length (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0.5", ClampMax = "10"))
+	float BurstSeconds = 3.0f;
+
+	/** The rough start: speed along the path builds at this rate (cm/s^2) ... */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "50", ClampMax = "3000"))
+	float PullAccelCmS2 = 600.0f;
+
+	/** ... up to this speed (cm/s). The main "how far does it reach" knob: 800 takes the front row out too. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "100", ClampMax = "2000"))
+	float PullMaxSpeedCmS = 700.0f;
+
+	/** A person's own walking during the burst: at most this fast (cm/s) across the flow, or against / with it. About 1 m
+	 *  in the 3 s burst toward a handle, not 5. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0", ClampMax = "300"))
+	float OwnMaxSpeedCmS = 40.0f;
+
+	/** Sideways speed (not along the path, not their own) dies out at this rate (cm/s^2): the flow funnels people through
+	 *  the doorways instead of pinning them on a wall. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0", ClampMax = "5000"))
+	float SideBrakeCmS2 = 400.0f;
+
+	/** The pull aims this far (cm) past each doorway (rear door, inner door, cockpit door), so it carries people through
+	 *  instead of stopping them in it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0", ClampMax = "1000"))
+	float AimPastDoorCm = 250.0f;
+
+	/** Ejected: the drift away from the rear door (cm/s), mostly aft ... */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Outside", meta = (ClampMin = "0", ClampMax = "300"))
+	float EjectDriftCmS = 30.0f;
+
+	/** ... within this random spread (degrees off straight aft; the same on every machine). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Outside", meta = (ClampMin = "0", ClampMax = "60"))
+	float EjectSpreadDeg = 15.0f;
+
+	/** An ejected passenger's slow spin (deg/s of yaw; the sign is picked per person): one turn per 8 s (art brief 5e).
+	 *  Crew do not spin (it is their view). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Outside", meta = (ClampMin = "0", ClampMax = "180"))
+	float EjectSpinDegS = 45.0f;
+
+	/** After the burst, anyone it pulled who is still aboard tumbles: crew get a stumble shove at this speed (cm/s) along the
+	 *  path (about 1 s of skid); passengers are knocked down (their own -10 mood and 3 s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0", ClampMax = "600"))
+	float CrewStumbleSpeedCmS = 150.0f;
+
+	/** Seated, unbelted passengers on the path are thrown out of the seat at the burst's start at this speed along the path
+	 *  (cm/s), plus a little up. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0", ClampMax = "1000"))
+	float SeatThrowSpeedCmS = 300.0f;
+
+	/** Server: a client's move may disagree with the server about whether the burst runs (or the person is anchored) this
+	 *  long (s) plus its round trip around each edge, without a correction. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Network", meta = (ClampMin = "0", ClampMax = "2"))
+	float GraceSeconds = 0.3f;
+};
+
+/** Bits of UToTheMoonCharacterMovementComponent::PeopleMoveFlags (2 bits in every move). */
+namespace TTMPeopleMoveFlag
+{
+	/** The burst runs for this move (the owner's clock; the server checks it within the grace). */
+	constexpr uint8 Pull = 1 << 0;
+	/** Anchored: holding a grab handle (AGrabHandle) or clipped on in a suit. No walking, no pull. */
+	constexpr uint8 Anchored = 1 << 1;
+	constexpr uint8 All = Pull | Anchored;
+}

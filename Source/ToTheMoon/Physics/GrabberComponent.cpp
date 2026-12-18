@@ -236,6 +236,11 @@ void UGrabberComponent::RequestGrabOrDrop()
 	{
 		return;
 	}
+	// Stage 11: one hand on a grab handle, the other is not free for a new grab
+	if (IsHolderAnchored())
+	{
+		return;
+	}
 
 	FVector ViewLocation;
 	FRotator ViewRotation;
@@ -292,7 +297,8 @@ void UGrabberComponent::RequestGrabOrDrop()
 
 void UGrabberComponent::RequestThrow()
 {
-	if (!IsOwnerLocallyControlled() || !GetEffectiveState().Grabbable)
+	// Stage 11: no throwing while hanging on to a grab handle (what you hold dangles)
+	if (!IsOwnerLocallyControlled() || !GetEffectiveState().Grabbable || IsHolderAnchored())
 	{
 		return;
 	}
@@ -432,7 +438,14 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (towing a crewmate)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
 	}
 
-	if (!bCoolingDown && !bSecured && !bTowing && Character && TargetActor && !NetState.Grabbable && GetWorld())
+	// Stage 11: hanging on to a grab handle
+	const bool bAnchored = IsHolderAnchored();
+	if (bAnchored)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (holding a grab handle)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
+	}
+
+	if (!bCoolingDown && !bSecured && !bTowing && !bAnchored && Character && TargetActor && !NetState.Grabbable && GetWorld())
 	{
 		const FVector ViewLocation = GetViewLocation();
 		const bool bInReach = FVector::Dist(ViewLocation, HitLocation) <= ReachCm + ServerReachToleranceCm;
@@ -513,7 +526,10 @@ void UGrabberComponent::ServerDrop_Implementation(uint8 RequestId)
 void UGrabberComponent::ServerThrow_Implementation(uint8 RequestId)
 {
 	NoteServerRequestReceived(RequestId);
-	ServerReleaseThrow(-1.f);
+	if (!IsHolderAnchored())
+	{
+		ServerReleaseThrow(-1.f);
+	}
 	NetState.AckRequestId = RequestId;
 	RefreshServerCarryState();
 }
@@ -521,9 +537,19 @@ void UGrabberComponent::ServerThrow_Implementation(uint8 RequestId)
 void UGrabberComponent::ServerThrowCharged_Implementation(uint8 RequestId, uint8 ChargeCentis)
 {
 	NoteServerRequestReceived(RequestId);
-	ServerReleaseThrow(static_cast<float>(ChargeCentis) * 0.01f);
+	if (!IsHolderAnchored())
+	{
+		ServerReleaseThrow(static_cast<float>(ChargeCentis) * 0.01f);
+	}
 	NetState.AckRequestId = RequestId;
 	RefreshServerCarryState();
+}
+
+bool UGrabberComponent::IsHolderAnchored() const
+{
+	const ACharacter* Holder = GetCharacter();
+	const UToTheMoonCharacterMovementComponent* HolderMove = Holder ? Cast<UToTheMoonCharacterMovementComponent>(Holder->GetCharacterMovement()) : nullptr;
+	return HolderMove && HolderMove->IsAnchoredToHandle();
 }
 
 bool UGrabberComponent::IsHolderOutside() const

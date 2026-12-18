@@ -12,6 +12,7 @@
 #include "Flight/ShipNavComponent.h"
 #include "EVA/EvaMovement.h"
 #include "EVA/EvaPhysicsTypes.h"
+#include "Physics/PeoplePullComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
@@ -140,6 +141,8 @@ void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLi
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaFlags, COND_SkipOwner);
 	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, EvaTowState);
 	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, EvaTowTarget);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, AnchorHandle);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, LifeRingHold);
 }
 
 uint8 UToTheMoonCharacterMovementComponent::QuantizeCarrySpeed(float Multiplier)
@@ -204,6 +207,7 @@ void UToTheMoonCharacterMovementComponent::ControlledCharacterMove(const FVector
 		PullLocalCarryState();
 		PullLocalRollState();
 		PullLocalEvaState();
+		PullLocalPeopleState();
 
 		// F5d: a server shove waiting for us starts this move (the saved move and the move data carry it, so replays
 		// redo it and the server applies the same shove when it simulates this move)
@@ -321,6 +325,22 @@ void UToTheMoonCharacterMovementComponent::StartShoveSlide(uint8 Id, const TCHAR
 
 void UToTheMoonCharacterMovementComponent::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)
 {
+	// Stage 11: an ejected passenger outside drifts as the people pull says (server, NPCs only)
+	if (bNpcOutsideDrift)
+	{
+		Velocity = NpcDriftVelocity;
+		return;
+	}
+	// Stage 11: holding a grab handle, no walking (the move's flag, so the owner and the server stop alike); the people
+	// pull carries everyone else along the flow path
+	if ((PeopleMoveFlags & TTMPeopleMoveFlag::Anchored) != 0)
+	{
+		Acceleration = FVector::ZeroVector;
+	}
+	else if ((PeopleMoveFlags & TTMPeopleMoveFlag::Pull) != 0 && ApplyPeoplePullVelocity(DeltaTime))
+	{
+		return;
+	}
 	if (IsShoveSliding())
 	{
 		Friction *= ShoveSlideFrictionScale;
@@ -422,7 +442,7 @@ bool UToTheMoonCharacterMovementComponent::IsCorkedInHole() const
 
 bool UToTheMoonCharacterMovementComponent::CanAttemptJump() const
 {
-	return !IsCorkedInHole() && Super::CanAttemptJump();
+	return !IsCorkedInHole() && (PeopleMoveFlags & TTMPeopleMoveFlag::All) == 0 && Super::CanAttemptJump();
 }
 
 void UToTheMoonCharacterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSeconds)
@@ -437,6 +457,13 @@ void UToTheMoonCharacterMovementComponent::UpdateCharacterStateBeforeMovement(fl
 		{
 			Leak->ServerNotifyCorkJump(CharacterOwner);
 		}
+	}
+
+	// Stage 11: a server-driven pawn (a passenger) takes the people pull from the server's own state
+	if (CharacterOwner && CharacterOwner->HasAuthority() && !CharacterOwner->IsPlayerControlled())
+	{
+		const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+		PeopleMoveFlags = Pull ? Pull->GetNpcMoveFlags(CharacterOwner) : 0;
 	}
 
 	// F6a: EVA transitions (through the open hatch, into the airlock room, grab / let go of a rail, push off, puffs)
@@ -691,6 +718,17 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 		// F6a EVA: the client's inputs, felt push and tether limit, validated
 		ServerResolveClientEva(CarryData);
 		ApplyRollMoveGravity();
+
+		// Stage 11 people pull: the client's pull and anchor flags, within the grace window (after the EVA flags: a
+		// clipped-on spacewalker is never pulled)
+		if (CarryData)
+		{
+			ServerResolveClientPeople(CarryData->PeopleFlags);
+		}
+		else
+		{
+			PullLocalPeopleState();
+		}
 
 		// F5d: the move the client applied our shove on gets the same shove here (our velocity, not the client's)
 		ShoveMoveId = CarryData ? CarryData->ShoveId : 0;
@@ -1760,6 +1798,7 @@ void FSavedMove_ToTheMoon::Clear()
 	EvaRailIndex = 255;
 	EvaPuffTokens = -1.f;
 	EvaRegrabLeft = 0.f;
+	PeopleFlags = 0;
 }
 
 void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData)
@@ -1784,6 +1823,7 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		EvaRailIndex = Movement->EvaRailIndex;
 		EvaPuffTokens = Movement->EvaPuffTokens;
 		EvaRegrabLeft = Movement->EvaRegrabLeft;
+		PeopleFlags = Movement->PeopleMoveFlags;
 	}
 }
 
@@ -1817,6 +1857,8 @@ void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
 		Movement->EvaRailIndex = EvaRailIndex;
 		Movement->EvaPuffTokens = EvaPuffTokens;
 		Movement->EvaRegrabLeft = EvaRegrabLeft;
+		// Stage 11: the pull and anchor the move was made with
+		Movement->PeopleMoveFlags = PeopleFlags;
 	}
 }
 
@@ -1839,7 +1881,9 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 		|| ShoveId != 0 || Other->ShoveId != 0 || ShoveSlideLeft > 0.f || Other->ShoveSlideLeft > 0.f
 		// F6a: never outside (the EVA start state of the older move would be lost), nor across an EVA input change
 		|| bEvaStart || Other->bEvaStart || EvaFlags != Other->EvaFlags || EvaFeltX != Other->EvaFeltX || EvaFeltY != Other->EvaFeltY
-		|| EvaLimitCm != Other->EvaLimitCm)
+		|| EvaLimitCm != Other->EvaLimitCm
+		// Stage 11: never across a pull or anchor change
+		|| PeopleFlags != Other->PeopleFlags)
 	{
 		return false;
 	}
@@ -1857,7 +1901,7 @@ bool FSavedMove_ToTheMoon::IsImportantMove(const FSavedMovePtr& LastAckedMove) c
 	if (const FSavedMove_ToTheMoon* Acked = static_cast<const FSavedMove_ToTheMoon*>(LastAckedMove.Get()))
 	{
 		if (CarrySpeedQ != Acked->CarrySpeedQ || bCarryNoJump != Acked->bCarryNoJump || PassengerMode != Acked->PassengerMode
-			|| bRollActive != Acked->bRollActive || EvaFlags != Acked->EvaFlags)
+			|| bRollActive != Acked->bRollActive || EvaFlags != Acked->EvaFlags || PeopleFlags != Acked->PeopleFlags)
 		{
 			return true;
 		}
@@ -1889,6 +1933,7 @@ void FToTheMoonCharacterNetworkMoveData::ClientFillNetworkMoveData(const FSavedM
 	EvaFeltY = Move.EvaFeltY;
 	EvaLimitCm = Move.EvaLimitCm;
 	EvaRailIndex = Move.bEvaStart ? Move.EvaRailIndex : 255;
+	PeopleFlags = Move.PeopleFlags;
 }
 
 bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap, ENetworkMoveType MoveType)
@@ -1927,6 +1972,11 @@ bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& 
 
 	// F6a EVA: one bit when there is nothing (inside, no suit, no tether), else the flags and what they need
 	FEvaMovementSim::SerializeMoveData(Ar, EvaFlags, EvaFeltX, EvaFeltY, EvaLimitCm, EvaRailIndex);
+
+	// Stage 11 people pull: 2 bits
+	uint8 PeopleBits = PeopleFlags & TTMPeopleMoveFlag::All;
+	Ar.SerializeBits(&PeopleBits, 2);
+	PeopleFlags = PeopleBits & TTMPeopleMoveFlag::All;
 
 	return bSuperOk && !Ar.IsError();
 }
@@ -1990,4 +2040,174 @@ void UToTheMoonCharacterMovementComponent::ServerShipDockInput_Implementation(FS
 		Input.Sanitize();
 		Nav->ReceiveDockInput(CharacterOwner, Input);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Stage 11 people pull (Physics/PeoplePullComponent.h): the predicted pull, the grab handle anchor, the life ring hold,
+// the ejected passenger's drift
+
+void UToTheMoonCharacterMovementComponent::ServerSetAnchorHandle(AActor* Handle)
+{
+	if (!CharacterOwner || !CharacterOwner->HasAuthority() || AnchorHandle == Handle)
+	{
+		return;
+	}
+	if (AnchorHandle && !Handle)
+	{
+		ServerAnchorEndTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	}
+	AnchorHandle = Handle;
+	CharacterOwner->ForceNetUpdate();
+}
+
+void UToTheMoonCharacterMovementComponent::ServerSetLifeRingHold(AActor* Ring)
+{
+	if (!CharacterOwner || !CharacterOwner->HasAuthority() || LifeRingHold == Ring)
+	{
+		return;
+	}
+	if (LifeRingHold && !Ring)
+	{
+		// The owner's moves made on the ring are still trusted for a moment (the F6c tow's release window)
+		EvaTowEndTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	}
+	LifeRingHold = Ring;
+	CharacterOwner->ForceNetUpdate();
+}
+
+void UToTheMoonCharacterMovementComponent::SetNpcOutsideDrift(bool bOn, const FVector& InVelocity, float SpinDegS)
+{
+	if (!CharacterOwner || !CharacterOwner->HasAuthority() || CharacterOwner->IsPlayerControlled())
+	{
+		return;
+	}
+	bNpcOutsideDrift = bOn;
+	NpcDriftVelocity = bOn ? InVelocity : FVector::ZeroVector;
+	NpcDriftSpinDegS = bOn ? SpinDegS : 0.f;
+}
+
+void UToTheMoonCharacterMovementComponent::PhysicsRotation(float DeltaTime)
+{
+	if (bNpcOutsideDrift)
+	{
+		if (UpdatedComponent && !FMath::IsNearlyZero(NpcDriftSpinDegS))
+		{
+			FRotator Rotation = UpdatedComponent->GetComponentRotation();
+			Rotation.Yaw = FRotator::NormalizeAxis(Rotation.Yaw + NpcDriftSpinDegS * DeltaTime);
+			MoveUpdatedComponent(FVector::ZeroVector, Rotation, false);
+		}
+		return;
+	}
+	Super::PhysicsRotation(DeltaTime);
+}
+
+void UToTheMoonCharacterMovementComponent::PullLocalPeopleState()
+{
+	PeopleMoveFlags = 0;
+	if (IsAnchoredToHandle())
+	{
+		PeopleMoveFlags |= TTMPeopleMoveFlag::Anchored;
+	}
+	// Pulled: the burst runs on the server clock and nothing anchors us (handle, seat, clipped on); outside, the float
+	// move has its own rules
+	const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+	if (Pull && Pull->IsPullActive() && !IsOutside() && !UPeoplePullComponent::IsAnchored(CharacterOwner))
+	{
+		PeopleMoveFlags |= TTMPeopleMoveFlag::Pull;
+	}
+}
+
+float UToTheMoonCharacterMovementComponent::GetServerRoundTripSeconds() const
+{
+	const APlayerState* State = CharacterOwner ? CharacterOwner->GetPlayerState() : nullptr;
+	return State ? FMath::Clamp(State->GetPingInMilliseconds() * 0.001f, 0.f, 0.5f) : 0.f;
+}
+
+void UToTheMoonCharacterMovementComponent::ServerResolveClientPeople(uint8 ClientFlags)
+{
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+	const double Grace = static_cast<double>((Pull ? Pull->GetTuning().GraceSeconds : 0.3f) + GetServerRoundTripSeconds());
+	const uint8 Asked = ClientFlags & TTMPeopleMoveFlag::All;
+	uint8 Used = Asked;
+
+	// Anchored only while the server has us on a handle (or just let go: moves made before the owner heard)
+	const bool bServerAnchorRecent = IsAnchoredToHandle() || Now - ServerAnchorEndTime <= Grace;
+	if ((Used & TTMPeopleMoveFlag::Anchored) != 0 && !bServerAnchorRecent)
+	{
+		Used &= ~TTMPeopleMoveFlag::Anchored;
+	}
+
+	// Pulled only around the burst; and never left out of it well inside the burst unless something anchors us
+	if (Pull)
+	{
+		const FPeoplePullState& State = Pull->GetState();
+		const double ServerNow = Pull->GetServerTimeNow();
+		const bool bNearBurst = State.bActive && ServerNow >= State.ServerStartTime - Grace
+			&& ServerNow < State.ServerStartTime + State.BurstSeconds + Grace;
+		const bool bDeepInBurst = State.IsBurstRunningAt(ServerNow - Grace) && State.IsBurstRunningAt(ServerNow + Grace);
+		if ((Used & TTMPeopleMoveFlag::Pull) != 0 && !bNearBurst)
+		{
+			Used &= ~TTMPeopleMoveFlag::Pull;
+		}
+		const bool bExempt = (Used & TTMPeopleMoveFlag::Anchored) != 0 || bServerAnchorRecent || IsOutside()
+			|| (EvaMoveFlags & TTMEvaMoveFlag::Clipped) != 0 || MovementMode == MOVE_None || UPeoplePullComponent::IsAnchored(CharacterOwner);
+		if ((Used & TTMPeopleMoveFlag::Pull) == 0 && bDeepInBurst && !bExempt)
+		{
+			Used |= TTMPeopleMoveFlag::Pull;
+		}
+	}
+	else
+	{
+		Used &= ~TTMPeopleMoveFlag::Pull;
+	}
+
+	if (Used != Asked && Now - LastPeopleClampLogTime > 1.0)
+	{
+		LastPeopleClampLogTime = Now;
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Pull] %s move asked people flags %d, server used %d (anchor %s, burst %s)."), *GetNameSafe(CharacterOwner),
+			Asked, Used, IsAnchoredToHandle() ? TEXT("held") : TEXT("none"), (Pull && Pull->IsPullActive()) ? TEXT("running") : TEXT("off"));
+	}
+	PeopleMoveFlags = Used;
+}
+
+bool UToTheMoonCharacterMovementComponent::ApplyPeoplePullVelocity(float DeltaTime)
+{
+	if ((MovementMode != MOVE_Walking && MovementMode != MOVE_NavWalking && MovementMode != MOVE_Falling) || !UpdatedComponent
+		|| FMath::Abs(GetGravityDirection().Z) < 0.99f)
+	{
+		return false;
+	}
+	const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+	FVector Direction;
+	if (!Pull || !Pull->GetPullDirection(UpdatedComponent->GetComponentLocation(), Direction))
+	{
+		return false;
+	}
+	const FPeoplePullTuning& Tuning = Pull->GetTuning();
+
+	// Split the flat velocity into along the path and sideways
+	const FVector Flat(Velocity.X, Velocity.Y, 0.f);
+	float Along = static_cast<float>(FVector::DotProduct(Flat, Direction));
+	FVector Side = Flat - Direction * Along;
+
+	// Their own walking (0..1 of full input, the move's acceleration): a little along or against the flow, a little across
+	FVector Own(Acceleration.X, Acceleration.Y, 0.f);
+	Own = (Own / FMath::Max(GetMaxAcceleration(), 1.f)).GetClampedToMaxSize(1.f);
+	const float OwnAlong = static_cast<float>(FVector::DotProduct(Own, Direction));
+	const FVector OwnSide = (Own - Direction * OwnAlong) * Tuning.OwnMaxSpeedCmS;
+
+	// Along: the rough start up to the cap (a corner's extra speed bleeds off at the same rate)
+	const float Cap = Tuning.PullMaxSpeedCmS + OwnAlong * Tuning.OwnMaxSpeedCmS;
+	const float Step = Tuning.PullAccelCmS2 * DeltaTime;
+	Along = Along < Cap ? FMath::Min(Along + Step, Cap) : FMath::Max(Along - Step, Cap);
+
+	// Sideways: only their own wish survives (the flow funnels them)
+	Side += (OwnSide - Side).GetClampedToMaxSize(Tuning.SideBrakeCmS2 * DeltaTime);
+
+	const FVector NewFlat = Direction * Along + Side;
+	Velocity.X = NewFlat.X;
+	Velocity.Y = NewFlat.Y;
+	return true;
 }

@@ -7,6 +7,7 @@
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/ShipExteriorVolume.h"
 #include "Preflight/ShipMotionBridge.h"
+#include "Passengers/InFlightEventComponent.h"
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoItemComponent.h"
@@ -968,6 +969,11 @@ void ULaunchSequenceComponent::FireDoorConsequence(const TCHAR* Why)
 		if (NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()) && ComputeExterior() == EShipExterior::Space)
 		{
 			StartDraftNow(true);
+			// Stage 11: the pop pulls people toward the open door too (the people pull, cause Consequence)
+			if (UInFlightEventComponent* Events = UInFlightEventComponent::Get(this))
+			{
+				Events->ServerStartPopPull(Why);
+			}
 		}
 		UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR popped open in flight (%s)."), Why);
 		FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorPopped", "Cargo door popped in flight"), Fees.DoorPoppedFee);
@@ -1582,10 +1588,38 @@ bool ULaunchSequenceComponent::DebugPopDoor(FString& OutMessage)
 	if (bInFlight)
 	{
 		StartDraftNow(true);
+		// Stage 11: the people pull (cause Consequence), as the armed pop does
+		if (UInFlightEventComponent* Events = UInFlightEventComponent::Get(this))
+		{
+			Events->ServerStartPopPull(TEXT("DoorPop command"));
+		}
 	}
 	OutMessage = bInFlight
-		? FString(TEXT("cargo door popped (debug: no armed consequence, no fee); burst draft on."))
+		? FString(TEXT("cargo door popped (debug: no armed consequence, no fee); burst draft and people pull on."))
 		: FString(TEXT("cargo door popped (debug: no armed consequence, no fee); no draft, the ship is not in flight."));
+	return true;
+}
+
+bool ULaunchSequenceComponent::ServerPopDoorForEvent(const TCHAR* Why)
+{
+	if (!HasServerAuthority())
+	{
+		return false;
+	}
+	AHoldDoor* Door = FindDoor();
+	if (!Door)
+	{
+		UE_LOG(LogPreflight, Warning, TEXT("No AHoldDoor in the level: %s cannot pop the rear door."), Why);
+		return false;
+	}
+	Door->PopOpen();
+	TTMShipMotionBridge::PlayCameraJolt(this, GetTuning().DoorPopCameraJolt);
+	const bool bInFlight = NetState.bLiftedOff && IsFlightPhase(GetCurrentPhase()) && ComputeExterior() == EShipExterior::Space;
+	if (bInFlight)
+	{
+		StartDraftNow(true);
+	}
+	UE_LOG(LogPreflight, Warning, TEXT("Rear door popped open by %s%s."), Why, bInFlight ? TEXT(" (burst draft on)") : TEXT(" (not in flight: no draft)"));
 	return true;
 }
 

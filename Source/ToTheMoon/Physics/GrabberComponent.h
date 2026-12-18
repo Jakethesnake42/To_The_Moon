@@ -445,6 +445,9 @@ private:
 	/** The holder is outside (EVA, weightless): Throw is let-go or charged throw there. */
 	bool IsHolderOutside() const;
 
+	/** Stage 11: the holder hangs on to a grab handle (AGrabHandle): no grabbing, no throwing (letting go is fine). */
+	bool IsHolderAnchored() const;
+
 	/** Where the grab point should be this frame (and the crate's yaw, camera mode only). */
 	FTransform ComputeHoldTarget(const UGrabbableComponent* Grabbable, int32 GrabPointIndex, EHoldMode Mode) const;
 

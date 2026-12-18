@@ -159,6 +159,11 @@ public:
 	 *  draft if the ship is in flight. OutMessage is for the player. */
 	bool DebugPopDoor(FString& OutMessage);
 
+	/** Stage 11: the in-flight blowout opens the rear door: the built pop (the bang, the camera jolt) and, in flight in
+	 *  space, the burst draft then the steady one. No preflight consequence and no fee (UInFlightEventComponent starts the
+	 *  people pull). False without a door. */
+	bool ServerPopDoorForEvent(const TCHAR* Why);
+
 	/** Server: Actor (a cargo item) is lost overboard now: out of hands, hidden, its manifest entry lost, and billed
 	 *  "Lost overboard: <label>" (Cargo losses; a bag: "Lost luggage", Passengers). The door check calls it, and so does
 	 *  F5c's air leak for cargo that goes out through a hole. */
