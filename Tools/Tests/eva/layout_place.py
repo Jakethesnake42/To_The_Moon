@@ -390,6 +390,15 @@ if ev:
     ev.set_editor_property('door', door)
     LOG.append('   PF_ShipExteriorVolume +X %s door %s' % (ev.get_actor_forward_vector(), door.get_actor_label()))
 
+# refit: the galley, starboard bay 1900 aft half. Both levels (the same ship; the cargo level had none until round 2)
+fz = get_or_spawn(unreal.GibbyFizzDispenser, 'PX_GibbyFizz', 'Ship/Cabin', TF((165, -2245, 35), R(yaw=180)))
+fz.modify()
+if not fz.get_editor_property('cup_class'):
+    fz.set_editor_property('cup_class', unreal.BlueprintEditorLibrary.generated_class(unreal.load_asset('/Game/Passengers/BP_PaperCup')))
+fzb = fz.get_editor_property('body_mesh')
+if not fzb.static_mesh:
+    fzb.set_static_mesh(mesh('SM_Galley_FizzDispenser'))
+
 # ---- 8b. passenger level only (Docs/ShipLayout_Plan.md section 1 "Cabin", section 17): the cabin props
 if 'PX_Seat_1A' in acts():
     # seat rows at bay centre +-50 (HF 1550 / 1650 / 1750), x +-100. The 2.06 x 1.56 m luggage rack does not fit on the
@@ -417,7 +426,6 @@ if 'PX_Seat_1A' in acts():
         rh.set_editor_property('luggage_rack', True)
         o, e = rh.get_actor_bounds(False)
         LOG.append('   PX_LuggageRack_Hold luggage_rack %s box (%.0f,%.0f,%.0f) +- (%.0f,%.0f,%.0f)' % (rh.get_editor_property('luggage_rack'), o.x, o.y, o.z, e.x, e.y, e.z))
-    move('PX_GibbyFizz', TF((165, -2245, 35), R(yaw=180)), 'Ship/Cabin')       # refit: the galley, starboard bay 1900 aft half
     move('PX_Dawdle_Porthole', TF((130, -1765, 125)), 'Ship/Cabin')             # starboard bay 1300 porthole
     move('PX_Dawdle_CockpitDoor', TF((-50, -2165 - NOSE_DX, 125)), 'Ship/Cabin')          # at the cockpit door, cabin side
     move('PX_CockpitPoint', TF((0, -2154 - NOSE_DX, 125), R(yaw=90)), 'Ship/Cabin')       # 45 cm aft of the cockpit door, as built
@@ -896,6 +904,10 @@ for l, c, h in MODS:
     m.set_editor_property('area_class', unreal.NavArea_Null)
     o, e = m.get_actor_bounds(False)
     LOG.append('navnull %-22s X %.0f..%.0f Y %.0f..%.0f' % (l, o.x - e.x, o.x + e.x, o.y - e.y, o.y + e.y))
+# The 4th gate queue spot (px_build_level.py: X -150, Y 0/90/180/270) sat on the DELIVERIES pad's null box (Y 200..400,
+# added in stage 13), so P-04 spawned off the NavMesh and never walked aboard. It stands beside the 3rd instead.
+# (A 5th passenger would queue 100 cm behind the last point, on the pad again: rosters are 4.)
+move('PX_PassengerSpawn_3', TF((-245, 180, 125), R(yaw=-90)), 'Gate')
 # The walk back from the lounge targets each seat's stand point (in the aisle in front of the seat); the NavMesh must
 # reach it or the passenger walks a straight line into the lounge walls. The seats' collision (x +-67 from x +-100)
 # leaves a 66 cm aisle for the 70 cm agent, so the NavMesh ended at row 1: the seat meshes stay solid but no longer
@@ -996,7 +1008,8 @@ for c in rr.get_components_by_class(unreal.StaticMeshComponent):
 #  BhdBCabin_P X -180 -> -165 (refit): the repair board (X -199..-174) reaches Y -2390 and the handle stands 10.6 cm off
 #              bulkhead B, so it goes inboard of the board's edge (3.8 cm clear), still outboard of PF_Check_SeatBelts (X -115).
 #  BhdACabin_P Z 175 -> 190 (15 cm): reel 2's body and lever reach X -72 / -65.4 up to Z 165; the door surround ends
-#              at X -65, so the handle sits just over the reel.
+#              at X -65, so the handle sits just over the reel. Z 190 -> 197 (round 2): the ReelDial body's tilted
+#              dial plate overlapped it by 5.4 cm.
 HANDLES = [('RearDoor_P', -146, -415, -90), ('RearDoor_S', 109, -415, -90),
            ('Rib200_P', -188, -600, 0), ('Rib200_S', 188, -600, 180),
            ('Rib400_P', -176, -748.5, 90), ('Bay300_S', 200, -785, 180),
@@ -1005,7 +1018,7 @@ HANDLES = [('RearDoor_P', -146, -415, -90), ('RearDoor_S', 109, -415, -90),
            ('Rib1000_P', -188, -1400, 0), ('Rib1000_S', 188, -1400, 180),
            ('Bay1100_P', -160, -1600, 90), ('Bay1100_S', 200, -1570, 180),
            ('BhdAHold_P', -70, -1600, 90), ('BhdAHold_S', 70, -1600, 90),
-           ('BhdACabin_P', -70, -1625, -90, 190), ('BhdACabin_S', 88, -1625, -90, 125),
+           ('BhdACabin_P', -70, -1625, -90, 197), ('BhdACabin_S', 88, -1625, -90, 125),
            ('CabinAft_P', -200, -1634, 0), ('CabinAft_S', 200, -1634, 180),
            ('Rib1400_P', -188, -1806, 0, 160), ('Rib1400_S', 188, -1800, 180),
            ('Rib1600_P', -188, -2000, 0), ('Rib1600_S', 188, -2000, 180),
