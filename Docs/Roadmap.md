@@ -18,8 +18,9 @@ Milestones and what's next. The main session keeps this current with Jake.
      PR is held until the new layout is in both test levels and retested; F6b and F6c follow on the new ship. Spec and
      work order: `Docs/ShipLayout_Plan.md` (stages L1-L4).
    - **F7 docking (Jake, 18 Dec 2026):** the ship backs into the station from a docking station (a rear camera monitor)
-     on the cabin wall by the airlock; the pilot flies the approach. Spec: `Docs/ShipFlightDamage_Plan.md`, "F7 spec:
-     docking from the docking station".
+     on the cabin wall by the airlock; the pilot flies the approach. Nobody at the station: AUTO tries for free but can
+     bump, go around, or be waved off three times and fail the mission (Jake, 18 Dec 2026: no fee). Spec:
+     `Docs/ShipFlightDamage_Plan.md`, "F7 spec: docking from the docking station".
 5. Mixed runs and the reward loop (cosmetics, ship upgrades) — not started. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
    `Docs/SideGigs_Plan.md`. The reward loop (bank, the Hangar and Gibby's Wish Book catalogue, ship upgrades, cosmetics, stages R1-R5) is specced in
