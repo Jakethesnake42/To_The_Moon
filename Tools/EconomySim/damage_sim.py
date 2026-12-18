@@ -42,6 +42,10 @@ Usage:  python damage_sim.py [--runs 10000] [--seed 1] [--players 2] [--field-ch
                              [--old-ship] (the 15 m capsule) [--old-docking] (the F3 12 s automatic docking)
 F7 (18 Dec 2026): Arrival = approach + turnaround + the back-in from the docking station; unmanned AUTO rolls clean /
 hard dock / miss per attempt (Docking.* rows), three misses = BERTH REFUSED; no docking fees.
+F7a (18 Dec 2026, section 4c, rules D29-D31): the engine bay Holed or burning caps the speed (Flight.EngineCapSpeedMs)
+and coughs (Flight.Cough* rows: a speed-target dip, two KickAllLoose kicks, the passengers' Sway or Kick) until the
+junction box is Patched; a Broken pod makes AUTO weave. [--no-f7a] [--engine-cap 105] [--cough-pax sway|kick]
+[--cough-peels] [--weave aimed|built|off] [--dip-on-speed] [--no-catchup]
 """
 
 import argparse
@@ -162,6 +166,11 @@ AUTO_MODS = dict(pod_dented=0.05, pod_broken=0.10, bay_holed_bump=0.15, antenna_
                  antenna_broken_miss=0.15)
 
 
+def cough_pax_mode(cfg):
+    """F7a: the cough's passenger impulse: the CLI override, else Flight.CoughPassengerSway (1 = Sway, 0 = Kick)."""
+    return F7A_OPT["pax"] or ("sway" if cfg.get("Flight.CoughPassengerSway", 0.0) else "kick")
+
+
 def auto_odds(cfg, st):
     """F7D.5a / F7D.6: (miss, bump, heavy share) for one AUTO attempt from the zone states (sim 'Holed' = Broken for a
     part). Each pod: Dented +5 / +5, Broken +10 / +10; engine bay Holed: bump +15; antenna Dented / Broken: miss +5 / +15;
@@ -194,6 +203,39 @@ def refusal_odds(miss, bump, strikes=3):
 
 BLOWOUT_BUSY = (5, 25)        # seconds into In-flight Events with no repair work on a blowout run
 CRAWL_EXTRA_S = 60            # "crawl to buy repair time": a slow leg after the field adds this much
+
+# F7a (Docs/ShipFlightDamage_Plan.md "F7a spec: damage changes flying", 18 Dec 2026). The engine bay Holed or on fire
+# caps the speed (Flight.EngineCapSpeedMs, AUTO flies at the lower of cruise and the cap, the schedule does not move) and
+# coughs every 8-14 s (4-7 s with the lever past the red line) in Flight and the docking approach, until the junction
+# box is Patched. A cough: the speed target dips 20 m/s for 0.5 s (0.8 s past the red line), then KickAllLoose 60 cm/s
+# toward the nose and 40 aft, and the passengers' Kick. A Broken pod makes AUTO weave +-15 m (period 6 s; a Dented pod is
+# taken as half). All flight numbers are physics-netcode PLACEHOLDERS; the money ones are GUESSES.
+F7A = True
+F7A_OPT = dict(cap_ms=100.0, cough=(8.0, 14.0), cough_red=(4.0, 7.0), dip_ms=20.0, dip_s=0.5, dip_red_s=0.8,
+               pax=None, peel=False, weave="aimed", catchup=True)   # pax None: Flight.CoughPassengerSway (CSV)
+# Time a cough costs: the speed target dips dip_ms for dip_s; a lagged speed (F1 SpeedResponseSeconds) loses the dip's
+# area (20 x 0.5 = 10 m), so about 0.1 s at 100 m/s. A cut of the speed itself (not the target) would lose about
+# 20 m/s x 4 s = 80 m (0.8 s) a cough: physics-netcode must dip the target.
+COUGH_KICKS_CMS = (60.0, 40.0)
+# A freed (loose) crate damaged by one cough: the Heavy hit's 15 % at 160 cm/s, scaled by the kick energy (v^2), both kicks
+COUGH_FREED_DMG_P = 0.15 * sum((v / 160.0) ** 2 for v in COUGH_KICKS_CMS)        # 0.030 (0.15 = FREED_HEAVY_DMG_P)
+BAG_DENT_P_COUGH = 0.05       # a bag left loose in the aisle slides into a seat leg and dents, per cough (owner -8, once)
+# Passenger impulse per cough. "kick" = the spec's existing Kick: a seated unbelted passenger is thrown (-20), a
+# standing one knocked down half the time (-10), so -20 for the loose share like a rock hit. "sway" = F2's Sway (a
+# stumble, -3, never a fall; seated passengers stay seated).
+COUGH_PAX = {"kick": ("Delta.ThrownFromSeat", -20.0), "sway": ("Delta.Stumble", -3.0)}
+# The red line: a pilot at the yoke with the lever past the cap (every 4-7 s, 0.8 s): PROFILES' redline share (GUESS:
+# clean 10 %, sloppy 40 %, chaotic 70 % of pilots leave the lever up). AUTO never pushes past it.
+# F7a.3 AUTO weave with a Broken pod against the built field (weave_geom.py: the compound hull's frontal section, the
+# crossers' CrosserMissFactor 2 aim, drifters re-rolled 8 m clear of the straight path). "built": the re-aim snapshot
+# (AsteroidField::ApplyReaim) extrapolates the ship's lateral velocity, so a weaving AUTO meets x0.04-0.11 of the crossers
+# re-aimed after the weave began (and x0.29-0.81 of those aimed before it): it dodges. "aimed": the re-aim targets where the
+# weaving ship will really be (its rail plus the weave's offset then): x1. Drifters: a whole field of +-15 m weaving
+# meets 0.052 of them (0.016 S, 0.020 M, 0.016 L); +-7.5 m about 0.
+WEAVE_CROSSER = {"built": {"Holed": {"S": 0.04, "M": 0.06, "L": 0.11}, "Dented": {"S": 0.08, "M": 0.12, "L": 0.23}},
+                 "before": {"Holed": {"S": 0.29, "M": 0.48, "L": 0.81}, "Dented": {"S": 0.62, "M": 0.86, "L": 0.97}}}
+WEAVE_DRIFTERS = {"S": 0.016, "M": 0.020, "L": 0.016}
+WEAVE_REAIM_S = 10.0          # crossers met within this long of the weave starting were aimed before it (lead 400-1200 m)
 
 # Inside repairs: the F5 spec's job times (Docs/ShipFlightDamage_Plan.md F5.4-F5.8, F5.20; 17 Dec 2026). Seconds.
 LOCKER_WALK_S = 8             # to the mid-ship repair locker and back to the job (about 4 s each way)
@@ -237,11 +279,14 @@ SERVICE_COST_PER_PS = 1.0     # passenger: each person-second spent repairing in
 # ---------------------------------------------------------------------------------------------------------------------
 PROFILES = {
     "clean": dict(fly_field=0.95, pilot="decent", pilot_helps=0.9, do_job=0.97, do_fire=1.0, delay=5, eva=0.9,
-                  eva_judgement=1.0, manual_dock=0.85, bump=0.10, service=0.35, loose=0.03, backin_s=35, bump_heavy=0.10),
+                  eva_judgement=1.0, manual_dock=0.85, bump=0.10, service=0.35, loose=0.03, backin_s=35, bump_heavy=0.10,
+                  loose_bag=0.03, redline=0.10),
     "sloppy": dict(fly_field=0.70, pilot="learner", pilot_helps=0.6, do_job=0.65, do_fire=0.85, delay=15, eva=0.45,
-                   eva_judgement=0.5, manual_dock=0.65, bump=0.30, service=0.25, loose=0.10, backin_s=45, bump_heavy=0.25),
+                   eva_judgement=0.5, manual_dock=0.65, bump=0.30, service=0.25, loose=0.10, backin_s=45, bump_heavy=0.25,
+                   loose_bag=0.20, redline=0.40),
     "chaotic": dict(fly_field=0.50, pilot="rookie", pilot_helps=0.4, do_job=0.35, do_fire=0.6, delay=30, eva=0.15,
-                    eva_judgement=0.2, manual_dock=0.60, bump=0.55, service=0.15, loose=0.20, backin_s=55, bump_heavy=0.40),
+                    eva_judgement=0.2, manual_dock=0.60, bump=0.55, service=0.15, loose=0.20, backin_s=55, bump_heavy=0.40,
+                    loose_bag=0.40, redline=0.70),
 }
 
 THOROUGH = "thorough (fly the field, fix everything, dock by hand)"
@@ -355,7 +400,9 @@ class DamageResult:
                  "states", "fires", "flying", "total", "behind_s", "allowed_s",
                  "welds", "plate_short", "tapes", "leak_s", "fires_out", "relights", "smack_s", "box_s", "pops",
                  "rail_pops", "freed", "freed_dmg", "rails_fixed", "mood_leak", "mood_fire", "ext_fee", "f5_all", "f5_pax",
-                 "mood_f5", "bumps", "dock_auto", "arrival_s", "failed", "goarounds", "late_dock", "refuse_fine")
+                 "mood_f5", "bumps", "dock_auto", "arrival_s", "failed", "goarounds", "late_dock", "refuse_fine",
+                 "coughs", "cap_lost", "cap_s", "cough_pax", "cough_dmg", "cough_cost", "cough_mood", "capped_end",
+                 "weave_s", "weave_dodged", "drift_hits", "redline", "behind_dock")
 
 
 def mood_cfg(cfg):
@@ -379,6 +426,10 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     r.bumps, r.arrival_s, r.goarounds = 0, 0.0, 0
     r.failed = r.late_dock = False
     r.refuse_fine = 0.0
+    r.coughs, r.cap_lost, r.cap_s, r.cough_cost, r.cough_mood, r.capped_end = 0, 0.0, 0.0, 0.0, 0.0, False
+    r.weave_s, r.weave_dodged, r.drift_hits, r.redline, r.behind_dock = 0, 0.0, 0, False, 0.0
+    r.cough_pax = [0.0] * n_pax
+    r.cough_dmg = set()
     r.dock_fee = r.late_arrival = r.effects = r.mood_all = r.mood_cost = r.mood_leak = r.mood_fire = r.ext_fee = 0.0
     r.smack_s = r.box_s = 0.0
     r.mood_pax = [0.0] * n_pax
@@ -502,6 +553,11 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                                                                          cfg["Field.JunkSecondChance"])
         for j in range(njunk):
             rocks.append((FIELD_START_S + flen * rng.random(f"dmg.junk{j}.t"), f"j{j}", "junk"))
+        if F7A and F7A_OPT["weave"] != "off":
+            # F7a.3: drifters near the straight path that only a +-15 m weave reaches (they count only while AUTO weaves)
+            for sz, mean in WEAVE_DRIFTERS.items():
+                for j in range(poisson(rng, f"dmg.wdrift{sz}", mean)):
+                    rocks.append((FIELD_START_S + flen * rng.random(f"dmg.wdrift{sz}{j}.t"), f"w{sz}{j}", "w" + sz))
         rocks.sort(key=lambda q: q[0])
         dmean = DRIFTER_NEAR_MEAN * NEAR_SCALE + (CHASE_DRIFTER_NEAR if chase else 0.0)
         near_times = [FIELD_START_S + flen * rng.random(f"dmg.drift{i}.t")
@@ -528,9 +584,24 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     else:
         backin_start = clamp = eva_clamp = arrive + ARRIVAL_S
     outside = None                # [phase, remaining, job_zone]
+    # F7a state
+    cap_ms = cfg.get("Flight.EngineCapSpeedMs", F7A_OPT["cap_ms"])
+    cough_iv = (cfg.get("Flight.CoughMinSeconds", F7A_OPT["cough"][0]), cfg.get("Flight.CoughMaxSeconds", F7A_OPT["cough"][1]))
+    cap_from, next_cough, cap_owed, weave_since = None, 0.0, 0.0, None
+    r.redline = flying and rng.random("dmg.redline") < p.get("redline", 0.0)
+    bag_loose = [pax_run and rng.random(f"dmg.bagloose{j}") < p.get("loose_bag", 0.0) for j in range(len(pax.BAGS))]
+    bag_dented = set()
     ri = 0
     t = 0
     while t < clamp:
+        # 0. F7a.3: a Broken (sim Holed) or Dented pod makes AUTO weave
+        pods = (st["ThrusterLeft"], st["ThrusterRight"])
+        pod_w = "Holed" if "Holed" in pods else ("Dented" if "Dented" in pods else None)
+        if F7A and pod_w:
+            weave_since = t if weave_since is None else weave_since
+            r.weave_s += (not flying) and t < field_end
+        else:
+            weave_since = None
         # 1. rocks this second
         while ri < len(rocks) and rocks[ri][0] < t + 1:
             tr, k, size = rocks[ri]
@@ -540,7 +611,12 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 if not flying or rng.random(f"dmg.junk{k}.catch") < JUNK_CATCH_PILOT:
                     junk_on += 1                              # SetNoseJunk: a splat, no damage, no kick
                 continue
-            if flying:
+            if size[0] == "w":                               # a drifter only a weaving AUTO (Broken pod) reaches
+                if flying or pod_w != "Holed" or not F7A:
+                    continue
+                size, ph = size[1:], 1.0
+                r.drift_hits += 1
+            elif flying:
                 ph = skill * SPEED_MULT[mode] * SHIP_HIT_SCALE[mode]
                 if chase:
                     ph *= CHASE_MULT
@@ -560,6 +636,10 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 ph = min(ph, 0.95)
             else:
                 ph = (HIT_P_AUTO[size] if isinstance(HIT_P_AUTO, dict) else HIT_P_AUTO) * SHIP_HIT_SCALE["cruise"]
+                if F7A and pod_w and F7A_OPT["weave"] == "built":
+                    tab = WEAVE_CROSSER["before" if tr - weave_since < WEAVE_REAIM_S else "built"][pod_w]
+                    r.weave_dodged += ph * (1.0 - tab[size])
+                    ph *= tab[size]
             if rng.random(f"dmg.rock{k}.hit") < ph:
                 contacts += 1
                 if tr - last_damage_t < cfg["Field.InvulnerableSeconds"]:
@@ -618,6 +698,70 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 cruise_end += room
                 clamp += room
                 behind += room
+        # 1b. F7a.4: the engine cap and the coughs (Flight and the docking approach), the catch-up once the box is reseated
+        if F7A:
+            capped = st["EngineBay"] == "Holed" or "EngineBay" in fire
+            at_yoke = flying and (t < field_end or not pilot_helps)
+            v_now = SPEED_MS[mode] if (flying and t < field_end) else SPEED_MS["cruise"]
+            if t < cruise_end:
+                r.capped_end = capped
+            if capped and t < backin_start:
+                red = r.redline and at_yoke
+                if cap_from is None:
+                    cap_from = t
+                    lo, hi = F7A_OPT["cough_red"] if red else cough_iv
+                    next_cough = t + lo + (hi - lo) * rng.random(f"dmg.cough{r.coughs}.first")
+                x = 0.0
+                if t < cruise_end:
+                    r.cap_s += 1
+                    x += max(0.0, 1.0 - min(v_now, cap_ms) / v_now)          # 1/6 s a second at 100 m/s vs 120
+                if t >= next_cough:
+                    r.coughs += 1
+                    lo, hi = F7A_OPT["cough_red"] if red else cough_iv
+                    next_cough = t + lo + (hi - lo) * rng.random(f"dmg.cough{r.coughs}.gap")
+                    if t < cruise_end:
+                        x += (cfg.get("Flight.CoughSpeedDipMs", F7A_OPT["dip_ms"])
+                              * (F7A_OPT["dip_red_s"] if red else F7A_OPT["dip_s"]) / min(v_now, cap_ms))
+                    for i in sorted(freed):
+                        if i not in freed_dmg and rng.random(f"dmg.cough{r.coughs}.freed{i}") < COUGH_FREED_DMG_P:
+                            freed_dmg.add(i)
+                            r.cough_dmg.add(i)
+                    if F7A_OPT["peel"]:
+                        kick()
+                    if pax_run:
+                        dkey, dflt = COUGH_PAX[cough_pax_mode(cfg)]
+                        dm = cfg.get(dkey, dflt)
+                        lp = min(1.0, p["loose"] * OPT["loose_mult"])
+                        for i in range(n_pax):
+                            if rng.random(f"dmg.cough{r.coughs}.throw{i}") < lp:
+                                r.mood_pax[i] += dm
+                                r.cough_pax[i] += dm
+                        for j, loose_j in enumerate(bag_loose):
+                            if loose_j and j not in bag_dented and rng.random(f"dmg.cough{r.coughs}.bag{j}") < BAG_DENT_P_COUGH:
+                                bag_dented.add(j)
+                                dm = cfg.get("Delta.OwnBagDented", -8.0)
+                                r.mood_pax[j % n_pax] += dm
+                                r.cough_pax[j % n_pax] += dm
+                if x > 0:
+                    cruise_end += x
+                    arrive += x
+                    backin_start += x
+                    clamp += x
+                    eva_clamp += x
+                    behind += x
+                    r.cap_lost += x
+                    cap_owed += x
+            elif not capped:
+                cap_from = None
+                if F7A_OPT["catchup"] and cap_owed > 0 and at_yoke and field_end <= t < cruise_end:
+                    g = min(cap_owed, SPEED_MS["full"] / SPEED_MS["cruise"] - 1.0)    # floor it: 0.67 s back a second
+                    cap_owed -= g
+                    cruise_end -= g
+                    arrive -= g
+                    backin_start -= g
+                    clamp -= g
+                    eva_clamp -= g
+                    behind -= g
         # 2. fires spread
         for z in list(fire):
             if t - fire[z] >= (spreads[z] + 1) * cfg["FireSpreadSeconds"]:
@@ -685,7 +829,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
         gate = {"field": field_end, "approach": cruise_end + EVENTS_S[kind]}.get(p.get("patch_after"), -1)
         j = box_job.get("EngineBay")
         if (j is not None and st["EngineBay"] == "Holed" and "EngineBay" not in fire and j["will"] and t >= j["ready"]
-                and t >= gate and budget > 0):
+                and t >= gate and budget > 0 and not p.get("no_box")):
             if j["need"] is None:
                 if p.get("box", "smack") == "wrench":
                     j["need"] = BOX_WRENCH_S
@@ -958,6 +1102,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     late = field_on and behind > r.allowed_s
     if F7_DOCKING and not r.towed and not r.failed and r.goarounds:
         over = (behind if field_on else 0.0) + r.goarounds * cfg.get("Docking.GoAroundSeconds", AUTO_ODDS["goaround_s"])
+        r.behind_dock = over
         r.late_dock = over > r.allowed_s and not late
         late = late or over > r.allowed_s
     if late and OPT["late_fee"] and not p.get("no_late_fee"):
@@ -969,6 +1114,10 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
         c = crates[i]
         pay = cargo.pay_of(cfg, c.type) * (cfg["LatePayMultiplier"] if c.late else 1.0)
         r.effects += round(pay * (1 - cfg["DamagedPayMultiplier"]))
+    for i in r.cough_dmg:
+        c = crates[i]
+        pay = cargo.pay_of(cfg, c.type) * (cfg["LatePayMultiplier"] if c.late else 1.0)
+        r.cough_cost += round(pay * (1 - cfg["DamagedPayMultiplier"]))
     r.freed = len(freed) + sum(rj["done"] for rj in rail_jobs if rj["crate"] is not None)
     r.freed_dmg = len(freed_dmg)
     if kind in PAX_KINDS:
@@ -987,7 +1136,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     return r
 
 
-def mood_money(cfg, base, d, without_f5=False):
+def mood_money(cfg, base, d, without_f5=False, without_cough=False):
     """Fare change from the field's and the F5 repairs' mood deltas (Cruise, before Shore Leave's clamp), per passenger,
     in bands. without_f5: leave out the leak, smoke, bag-plug and foam deltas (to price them on their own)."""
     if not base.moods:
@@ -998,6 +1147,8 @@ def mood_money(cfg, base, d, without_f5=False):
         dm = d.mood_all + d.mood_pax[i]
         if without_f5:
             dm -= d.f5_all + d.f5_pax[i]
+        if without_cough:
+            dm -= d.cough_pax[i]
         if dm == 0:
             continue
         new = fin + dm if pre is None else fin - pax.clamp(pre) + pax.clamp(pre + dm)
@@ -1058,6 +1209,8 @@ def run_layer(cfg, kind, base_prof, dmg_p, players, runs, seed, field_chance=1.0
         if kind == "passenger":
             d.mood_cost = mood_money(cfg, b, d)
             d.mood_f5 = d.mood_cost - mood_money(cfg, b, d, without_f5=True)
+            d.cough_mood = d.mood_cost - mood_money(cfg, b, d, without_cough=True)
+            d.cough_cost += d.cough_mood
             d.effects += d.mood_cost
             d.total += d.mood_cost
         rows.append(restamp(cfg, b, d, best, cfg.get("Field.HazardPay", 0.0) if field_on else 0.0))
@@ -1224,7 +1377,7 @@ def static_rules(cfg, ck):
 
 
 def main():
-    global CROSSER_MULT, HIT_P_AUTO, PILOT_THREAT_SCALE, NEAR_SCALE, RAIL_MAX_POPS, F7_DOCKING
+    global CROSSER_MULT, HIT_P_AUTO, PILOT_THREAT_SCALE, NEAR_SCALE, RAIL_MAX_POPS, F7_DOCKING, F7A
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", type=int, default=10000)
     ap.add_argument("--seed", type=int, default=1)
@@ -1249,6 +1402,14 @@ def main():
     ap.add_argument("--old-ship", action="store_true",
                     help="the 15 m capsule (hit chances x1, the F4.3 zone shares) instead of the 26 m ship")
     ap.add_argument("--zone-shares", default="", help="e.g. Nose=0.25,Antenna=0.15,... (the F4.9 soak histogram)")
+    ap.add_argument("--no-f7a", action="store_true", help="before F7a: damage does not change flying (no cap, coughs, weave)")
+    ap.add_argument("--engine-cap", type=float, default=None, help="F7a engine cap m/s (default: Flight.EngineCapSpeedMs)")
+    ap.add_argument("--cough-pax", choices=("kick", "sway"), default=None, help="F7a: a cough's passenger impulse")
+    ap.add_argument("--cough-peels", action="store_true", help="F7a: a cough is a felt kick (peels tape, pops plates)")
+    ap.add_argument("--weave", choices=("aimed", "built", "off"), default=None,
+                    help="F7a: crossers re-aimed at the weaving AUTO (aimed), by today's snapshot (built), or no weave")
+    ap.add_argument("--dip-on-speed", action="store_true", help="F7a: a cough cuts the speed itself (80 m), not the target")
+    ap.add_argument("--no-catchup", action="store_true", help="F7a: a pilot does not floor it after the reseat")
     ap.add_argument("--m3", default=os.path.join(HERE, "..", "..", "Data", "Milestone3_Economy.csv"))
     ap.add_argument("--m4", default=os.path.join(HERE, "..", "..", "Data", "Milestone4_Passengers.csv"))
     ap.add_argument("--csv", default=os.path.join(HERE, "..", "..", "Data", "Milestone4F_Damage.csv"))
@@ -1270,6 +1431,17 @@ def main():
                loose_mult=args.loose_mult)
     if args.old_docking:
         F7_DOCKING = False
+    F7A = not args.no_f7a
+    if args.engine_cap is not None:
+        cfg["Flight.EngineCapSpeedMs"] = args.engine_cap
+    if args.cough_pax:
+        F7A_OPT["pax"] = args.cough_pax
+    F7A_OPT["peel"] = args.cough_peels
+    if args.weave:
+        F7A_OPT["weave"] = args.weave
+    if args.dip_on_speed:
+        F7A_OPT.update(dip_s=4.0, dip_red_s=4.0)
+    F7A_OPT["catchup"] = not args.no_catchup
     if args.old_ship:
         SHIP_HIT_SCALE.update(cruise=1.0, full=1.0, crawl=1.0)
         ZONE_WEIGHTS.clear()
@@ -1399,6 +1571,111 @@ def main():
                     line += f" | x{mlt:.2f}{' no fee' if nf else ''}: {g:+5.0f}"
                 SPEED_MULT[mode] = old
             print(line)
+
+    f7a = {}
+    if F7A:
+        print("\n4c. F7a: damage changes flying (Docs/ShipFlightDamage_Plan.md F7a.7). The engine bay Holed or burning caps the")
+        print(f"    speed at {cfg.get('Flight.EngineCapSpeedMs', F7A_OPT['cap_ms']):.0f} m/s and coughs every "
+              f"{cfg.get('Flight.CoughMinSeconds', 8):.0f}-{cfg.get('Flight.CoughMaxSeconds', 14):.0f} s (passenger impulse: "
+              f"{cough_pax_mode(cfg)}; a cough peels tape: {'yes' if F7A_OPT['peel'] else 'no'}; AUTO weave re-aim: "
+              f"{F7A_OPT['weave']}). capped = runs the cap ever came on; unfixed = still capped when Cruise ends;")
+        print("    lost = Cruise seconds the cap and the coughs cost (mean over capped runs / worst); margin = the least")
+        print("    (grace - behind) in any run; late = runs billed the fee; goaround = late only through AUTO's go-arounds;")
+        print("    cough cost = crates the coughs damaged + the coughs' passenger and bag moods in fares (all runs / unfixed runs)")
+        f7a_rows = [("AUTO through the field, never repair", None), ("AUTO through the field, fix everything", None),
+                    (THOROUGH, None), ("sloppy crew", "sloppy"), ("chaotic crew", "chaotic"),
+                    ("leave the box all leg: clean", "clean"), ("leave the box all leg: sloppy", "sloppy"),
+                    ("leave the box all leg: chaotic", "chaotic")]
+        for kind in ("cargo", "passenger"):
+            for label, pn in f7a_rows:
+                for pl in ((1, 2, 4) if label.startswith("AUTO") else (P,)):
+                    if pn is None:
+                        p = dict(PROFILES["clean"]); p.update(STRATEGIES[label]); bp = "clean"
+                    else:
+                        p = dict(PROFILES[pn]); bp = pn
+                        if label.startswith("leave"):
+                            p["no_box"] = True
+                    rows = run_layer(cfg, kind, bp, p, pl, N // 2, S, FC)
+                    n = len(rows)
+                    cap = [r.dmg for r in rows if r.dmg.cap_s > 0]
+                    unf = [r.dmg for r in rows if r.dmg.capped_end]
+                    co = sum(r.dmg.coughs for r in rows)
+                    x = dict(capped=len(cap) / n, unfixed=len(unf) / n,
+                             lost=statistics.mean([d.cap_lost for d in cap] or [0.0]),
+                             lost_max=max([d.cap_lost for d in cap] or [0.0]),
+                             margin=min(r.dmg.allowed_s - r.dmg.behind_s for r in rows),
+                             margin_unf=min([d.allowed_s - d.behind_s for d in unf] or [99.0]),
+                             late=sum(r.dmg.late_arrival > 0 for r in rows) / n,
+                             late_unf=sum(d.late_arrival > 0 for d in unf) / max(1, len(unf)),
+                             late_go=sum(r.dmg.late_dock for r in rows) / n,
+                             late_hand_clean=sum(r.dmg.late_arrival > 0 and not r.dmg.dock_auto and r.dmg.bumps == 0
+                                                 for r in rows) / n,
+                             coughs=co / n, coughs_unf=statistics.mean([d.coughs for d in unf] or [0.0]),
+                             cost=statistics.mean(r.dmg.cough_cost for r in rows),
+                             cost_unf=statistics.mean([d.cough_cost for d in unf] or [0.0]),
+                             per_cough=sum(r.dmg.cough_cost for r in rows) / max(1, co),
+                             mean=statistics.mean(r.net for r in rows))
+                    f7a[(kind, label, pl)] = x
+                    print(f"  {kind:<9} {label:<40} x{pl} capped {x['capped']*100:4.1f}% unfixed {x['unfixed']*100:4.1f}% | "
+                          f"lost {x['lost']:4.1f} / {x['lost_max']:4.1f} s | margin {x['margin']:5.1f} (unfixed "
+                          f"{x['margin_unf']:5.1f}) | late {x['late']*100:4.1f}% (unfixed {x['late_unf']*100:4.1f}%, goaround "
+                          f"{x['late_go']*100:4.1f}%) | coughs {x['coughs']:.2f} ({x['coughs_unf']:.1f}) | cough cost "
+                          f"{x['cost']:4.0f} ({x['cost_unf']:4.0f}, {x['per_cough']:.1f} a cough)")
+        print("  The cap against D20 (AUTO through the field, never repair, 2 players; margin = least grace - behind of")
+        print("  any run, unfixed runs; the fee must never fire on a clean back-in by hand):")
+        for cap_v in (90.0, 95.0, 100.0, 105.0, 110.0):
+            old_cap = cfg.get("Flight.EngineCapSpeedMs")
+            cfg["Flight.EngineCapSpeedMs"] = cap_v
+            line = f"    cap {cap_v:3.0f} m/s"
+            for kind in ("cargo", "passenger"):
+                p = dict(PROFILES["clean"]); p.update(STRATEGIES["AUTO through the field, never repair"])
+                rows = run_layer(cfg, kind, "clean", p, P, N // 2, S, FC)
+                unf = [r.dmg for r in rows if r.dmg.capped_end]
+                mg = min([d.allowed_s - d.behind_s for d in unf] or [99.0])
+                lh = sum(r.dmg.late_arrival > 0 and not r.dmg.dock_auto and r.dmg.bumps == 0 for r in rows) / len(rows)
+                lu = sum(d.late_arrival > 0 for d in unf) / max(1, len(unf))
+                f7a[("sweep", kind, cap_v)] = (mg, lh, lu)
+                line += (f" | {kind}: lost {statistics.mean([d.cap_lost for d in unf] or [0]):4.1f} s, margin {mg:5.1f}, "
+                         f"late on a clean hand dock {lh*100:.2f}%, late if unfixed {lu*100:4.1f}%")
+            if old_cap is None:
+                cfg.pop("Flight.EngineCapSpeedMs")
+            else:
+                cfg["Flight.EngineCapSpeedMs"] = old_cap
+            print(line)
+        print("  A cough that cuts the speed itself (80 m a cough) instead of the target (10 m):")
+        old_d = (F7A_OPT["dip_s"], F7A_OPT["dip_red_s"])
+        F7A_OPT.update(dip_s=4.0, dip_red_s=4.0)
+        for kind in ("cargo", "passenger"):
+            p = dict(PROFILES["clean"]); p.update(STRATEGIES["AUTO through the field, never repair"])
+            rows = run_layer(cfg, kind, "clean", p, P, N // 2, S, FC)
+            unf = [r.dmg for r in rows if r.dmg.capped_end]
+            mg = min([d.allowed_s - d.behind_s for d in unf] or [99.0])
+            f7a[("speeddip", kind)] = mg
+            print(f"    {kind:<9} lost {statistics.mean([d.cap_lost for d in unf] or [0]):4.1f} s, margin {mg:5.1f}, late if "
+                  f"unfixed {sum(d.late_arrival > 0 for d in unf) / max(1, len(unf))*100:4.1f}%")
+        F7A_OPT.update(dip_s=old_d[0], dip_red_s=old_d[1])
+        print("  The AUTO weave (F7a.3; AUTO through the field, fix everything, 2 players): field hits by re-aim model, and")
+        print("  F7a off for comparison (weave s = AUTO seconds in the field with a pod Dented or Broken)")
+        old_w = F7A_OPT["weave"]
+        for kind in ("cargo", "passenger"):
+            line = f"    {kind:<9}"
+            for wm in ("off", "aimed", "built", "none"):
+                if wm == "none":
+                    F7A = False
+                else:
+                    F7A_OPT["weave"] = wm
+                p = dict(PROFILES["clean"]); p.update(STRATEGIES["AUTO through the field, fix everything"])
+                rows = run_layer(cfg, kind, "clean", p, P, N // 2, S, FC)
+                st_ = summ(rows)
+                ws = statistics.mean(r.dmg.weave_s for r in rows)
+                dh = statistics.mean(r.dmg.drift_hits for r in rows)
+                dd = statistics.mean(r.dmg.weave_dodged for r in rows)
+                f7a[("weave", kind, wm)] = (st_["fhits"], st_["dmg"], st_["mean"])
+                line += (f" | {('F7a off' if wm == 'none' else 'weave ' + wm)}: hits {st_['fhits']:.3f}, dmg {st_['dmg']:.0f}, "
+                         f"weave {ws:.2f} s, drifters {dh:.3f}, dodged {dd:.3f}")
+                F7A = True
+            print(line)
+        F7A_OPT["weave"] = old_w
 
     print("\n5. 'What a ride!' and the near-miss moods (passenger, clean crew, decent pilot)")
     rows_on = run_layer(cfg, "passenger", "clean", dict(PROFILES["clean"]), P, N, S, FC)
@@ -1657,6 +1934,26 @@ def main():
     ck.check("D25 the smack is a gamble, not a free win: solo it is no faster than a wrench in hand on average",
              smack_mean >= wrench_hand, f"smack {smack_mean:.1f} s vs wrench in hand {wrench_hand} s (from the locker "
              f"{wrench_locker} s)")
+    if f7a:
+        unf = [f7a[(k, "AUTO through the field, never repair", pl)] for k in ("cargo", "passenger") for pl in (1, 2, 4)]
+        ck.check("D29 F7a: AUTO with the engine bay holed and never reseated is never late on its own (the capped leg ends "
+                 "inside the grace, 1, 2, 4 players, both runs; only a go-around at the dock can tip it over)",
+                 all(x["margin_unf"] > 0 and x["late_hand_clean"] == 0 for x in unf),
+                 f"cap {cfg.get('Flight.EngineCapSpeedMs', F7A_OPT['cap_ms']):.0f} m/s; lost up to "
+                 f"{max(x['lost_max'] for x in unf):.1f} s; least margin {min(x['margin_unf'] for x in unf):.1f} s; late "
+                 f"through a go-around {max(x['late_unf'] for x in unf)*100:.1f}% of unfixed runs")
+        saving = cfg["RepairPrice.EngineBay.Holed"] - cfg["RepairPrice.EngineBay.Patched"]
+        lv = [(k, n, f7a[(k, "leave the box all leg: " + n, P)]["cost_unf"]) for k in ("cargo", "passenger")
+              for n in ("clean", "sloppy", "chaotic")]
+        ck.check(f"D30 F7a: the coughs sting a crew that leaves the junction box all leg about a reseat's yard saving "
+                 f"({saving:.0f}), not more (mean cough cost on unfixed runs <= that, any crew; > 0 for sloppy and chaotic "
+                 f"passenger crews, whose passengers are loose)",
+                 all(c <= saving for _, _, c in lv) and all(c > 0 for k, n, c in lv if k == "passenger" and n != "clean"),
+                 ", ".join(f"{k} {n} {c:.0f}" for k, n, c in lv))
+        wk = [(k, f7a[("weave", k, F7A_OPT["weave"])][0], f7a[("weave", k, "none")][0]) for k in ("cargo", "passenger")]
+        ck.check(f"D31 F7a: AUTO's weave never makes AUTO safer (field hits with the weave >= without; re-aim model "
+                 f"'{F7A_OPT['weave']}')", all(a >= b - 0.002 for _, a, b in wk),
+                 ", ".join(f"{k} {a:.3f} vs {b:.3f}" for k, a, b in wk))
     ok = ck.report()
     print(f"\n{'ALL RULES PASS' if ok else 'SOME RULES FAIL'}")
     return 0 if ok else 1

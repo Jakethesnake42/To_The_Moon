@@ -225,6 +225,8 @@ def mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
         # the field's and the F5 repairs' moods, priced in fares at the mixed rate (as damage_sim does for passengers)
         d.mood_cost = dmg.mood_money(cfg, pb, d) * pay_mult(cfg, players)
         d.mood_f5 = d.mood_cost - dmg.mood_money(cfg, pb, d, without_f5=True) * pay_mult(cfg, players)
+        d.cough_mood = d.mood_cost - dmg.mood_money(cfg, pb, d, without_cough=True) * pay_mult(cfg, players)
+        d.cough_cost += d.cough_mood                  # F7a: the engine's coughs (crates + moods), for the report
         d.effects += d.mood_cost
         d.total += d.mood_cost
         b.dmg = d
