@@ -143,3 +143,18 @@ def put_behind(rescuer, towed, cm=120.0):
     f = unreal.Rotator(roll=0, pitch=0, yaw=yaw).get_forward_vector()
     p = me.get_actor_location() - f * cm
     u.put_still(towed, p.x, p.y, p.z)
+
+
+def quarters_check(who, tag=''):
+    """Where the pickup put who: distance from PF_CrewQuarters, what is under and around the capsule (seats, walls)."""
+    w = d.pc('server').get_world()
+    cq = [a for a in unreal.GameplayStatics.get_all_actors_of_class(w, unreal.TargetPoint) if 'CrewQuarters' in [str(t) for t in a.tags]]
+    pw = d.server_pawn(who); p = pw.get_actor_location()
+    dist = (p - cq[0].get_actor_location()).length() if cq else -1
+    cap = pw.get_component_by_class(unreal.CapsuleComponent)
+    r, hh = cap.get_scaled_capsule_radius(), cap.get_scaled_capsule_half_height()
+    hits = unreal.SystemLibrary.capsule_overlap_actors(w, p, r - 2, hh - 2, [unreal.ObjectTypeQuery.OBJECT_TYPE_QUERY1, unreal.ObjectTypeQuery.OBJECT_TYPE_QUERY2], None, [pw]) or []
+    down = unreal.SystemLibrary.line_trace_single(w, p, p - unreal.Vector(0, 0, 300), unreal.TraceTypeQuery.TRACE_TYPE_QUERY1, False, [pw], unreal.DrawDebugTrace.NONE, True)
+    floor = down.to_tuple()[9].get_actor_label() if down and down.to_tuple()[9] else None
+    log('QUARTERS %s %s at (%.0f,%.0f,%.0f) %.0f cm from PF_CrewQuarters | overlaps %s | floor %s | mode %s' % (tag, who, p.x, p.y, p.z, dist,
+        [a.get_actor_label() or a.get_name() for a in hits], floor, pw.get_movement_component().movement_mode))
