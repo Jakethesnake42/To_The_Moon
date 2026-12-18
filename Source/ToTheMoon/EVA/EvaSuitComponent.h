@@ -84,6 +84,9 @@ public:
 	 *  or adrift. */
 	static bool BuildWristStrip(const APawn* Pawn, FString& OutLine, bool& bOutDanger);
 
+	/** F6b: "  |  [RMB] let go" (the real Throw key, drawn as a key cap) while Pawn holds something. */
+	static void AppendLetGoHint(const APawn* Pawn, FString& InOutLine);
+
 	/** The helmet frame over the view while Pawn is suited (edge darkness, a band of rivets). No-op otherwise. */
 	static void DrawHelmetFrame(UCanvas* Canvas, const APawn* Pawn);
 

@@ -154,6 +154,10 @@ public:
 	/** Returns the grabber (grab, carry, throw) **/
 	UGrabberComponent* GetGrabber() const { return Grabber; }
 
+	/** Local: the key bound to Throw (IA_Throw) as a short label ("RMB"), for hints like "[RMB] let go". "Throw" when
+	 *  this machine has no binding for it (a remote player's pawn on the server). */
+	FText GetThrowKeyLabel() const;
+
 	/** Returns the space suit (F6a) **/
 	UEvaSuitComponent* GetEvaSuit() const { return EvaSuit; }
 

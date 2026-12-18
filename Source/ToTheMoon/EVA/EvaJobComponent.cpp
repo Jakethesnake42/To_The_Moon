@@ -15,6 +15,7 @@
 #include "Flight/ShipPASubsystem.h"
 #include "ToTheMoonGameMode.h"
 #include "ToTheMoonPlayerController.h"
+#include "ToTheMoonCharacter.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -646,6 +647,11 @@ FText UEvaJobComponent::GetUsePromptFor(EShipDamageZone Zone, const APlayerContr
 	case EEvaJobStep::Hit:
 		return FText::Format(LOCTEXT("PromptHit", "Bang the dent out ({0}/{1})"), static_cast<int32>(Job.Hits), Tuning.DentHits);
 	case EEvaJobStep::HoldPlate:
+		if (const AToTheMoonCharacter* Holder = Job.SeatedPlate ? Cast<AToTheMoonCharacter>(Job.SeatedPlate->GetHolderPawn()) : nullptr;
+			Holder && User && Holder == User->GetPawn())
+		{
+			return FText::Format(LOCTEXT("PromptHoldOwn", "Hold it on until the clamps bite, or [{0}] to let go"), Holder->GetThrowKeyLabel());
+		}
 		return LOCTEXT("PromptHold", "Hold the plate: the clamps are biting");
 	case EEvaJobStep::Rivet:
 		return FText::Format(LOCTEXT("PromptRivet", "Rivet ({0}/{1})"), static_cast<int32>(Job.Rivets), Tuning.Rivets);
@@ -1515,7 +1521,15 @@ FString UEvaJobComponent::BuildWristJobText(const APawn* Pawn)
 		{
 		case EEvaJobStep::Hit:			Text = FString::Printf(TEXT("DENT %d/%d"), Job.Hits, T.DentHits); break;
 		case EEvaJobStep::PlacePlate:	Text = TEXT("NEEDS A PLATE"); break;
-		case EEvaJobStep::HoldPlate:	Text = TEXT("CLAMPS..."); break;
+		case EEvaJobStep::HoldPlate:
+		{
+			// The plate in your own hands: say how to let go (Grab here would grip a rail and keep it)
+			const AToTheMoonCharacter* Own = Cast<AToTheMoonCharacter>(Pawn);
+			const bool bHolding = Own && Job.SeatedPlate && Job.SeatedPlate->GetHolderPawn() == Own;
+			Text = bHolding ? FString::Printf(TEXT("HOLD IT ON TILL THE CLAMPS BITE, OR [%s] LET GO"), *Own->GetThrowKeyLabel().ToString())
+				: FString(TEXT("CLAMPS..."));
+			break;
+		}
 		case EEvaJobStep::Rivet:		Text = FString::Printf(TEXT("RIVET %d/%d"), Job.Rivets, T.Rivets); break;
 		case EEvaJobStep::Scrape:		Text = JunkBit ? FString::Printf(TEXT("JUNK %s %d/%d"), TTMEvaJobs::GetJunkId(JunkBit), Job.GetStrokes(JunkBit), T.StrokesPerPiece) : TEXT("JUNK"); break;
 		case EEvaJobStep::Pry:			Text = FString::Printf(TEXT("PRY %d%%"), FMath::RoundToInt(Job.PryProgress * 100.0f)); break;

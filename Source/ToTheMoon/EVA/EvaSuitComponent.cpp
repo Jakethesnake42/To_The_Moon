@@ -7,6 +7,8 @@
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaTetherReel.h"
 #include "ToTheMoonPlayerController.h"
+#include "ToTheMoonCharacter.h"
+#include "Physics/GrabberComponent.h"
 #include "Misc/PackageName.h"
 #include "CanvasItem.h"
 #include "Components/CapsuleComponent.h"
@@ -480,6 +482,16 @@ void UEvaSuitComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 // ---------------------------------------------------------------------------------------------------------------------
 // HUD
 
+void UEvaSuitComponent::AppendLetGoHint(const APawn* Pawn, FString& InOutLine)
+{
+	const AToTheMoonCharacter* Character = Cast<AToTheMoonCharacter>(Pawn);
+	const UGrabberComponent* Grabber = Character ? Character->GetGrabber() : nullptr;
+	if (Grabber && Grabber->IsHolding())
+	{
+		InOutLine += FString::Printf(TEXT("  |  [%s] let go"), *Character->GetThrowKeyLabel().ToString());
+	}
+}
+
 bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, bool& bOutDanger)
 {
 	using namespace TTMEvaSuitLocal;
@@ -554,6 +566,11 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		{
 			OutLine += TEXT("  |  ") + JobText;
 		}
+		// Something in your hands outside: Grab grips a rail and keeps it, so say which key lets go (once per line)
+		if (bOutside && !JobText.Contains(TEXT("[")))
+		{
+			AppendLetGoHint(Pawn, OutLine);
+		}
 		return true;
 	}
 	if (bOutside)
@@ -563,6 +580,7 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		{
 			OutLine += TEXT("  |  ") + Puffs;
 		}
+		AppendLetGoHint(Pawn, OutLine);
 		bOutDanger = true;
 		return true;
 	}

@@ -560,9 +560,10 @@ void AToTheMoonHUD::DrawHUD()
 		bool bWristDanger = false;
 		if (!bSeatedPilot && UEvaSuitComponent::BuildWristStrip(GetOwningPawn(), WristLine, bWristDanger))
 		{
+			// Keys parsed: F6b's "[RMB] let go" is a key cap (the strip's own text has no brackets)
 			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { WristLine },
 				{ bWristDanger ? TTMHudDrawLocal::HudHazardRed() : TTMHudDrawLocal::HudStarlight() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.80f,
-				-1.0f, false, false);
+				-1.0f, false, true);
 		}
 
 		// F6b: the floating tool marker over the job the held tool fits, within 1.5 m ("MALLET 2/5")

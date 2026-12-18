@@ -346,6 +346,28 @@ void AToTheMoonCharacter::DoGrab()
 	}
 }
 
+FText AToTheMoonCharacter::GetThrowKeyLabel() const
+{
+	// Same pick as the controller's Use key label: the first keyboard or mouse key mapped to the action
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	const ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
+	const UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (ThrowAction && Subsystem)
+	{
+		const TArray<FKey> Keys = Subsystem->QueryKeysMappedToAction(ThrowAction);
+		const FKey* Picked = Keys.FindByPredicate([](const FKey& Key) { return !Key.IsGamepadKey() && !Key.IsTouch(); });
+		if (!Picked && Keys.Num() > 0)
+		{
+			Picked = &Keys[0];
+		}
+		if (Picked)
+		{
+			return Picked->GetDisplayName(false);
+		}
+	}
+	return NSLOCTEXT("ToTheMoon", "ThrowKeyUnbound", "Throw");
+}
+
 void AToTheMoonCharacter::DoThrow()
 {
 	// Passengers first (pick up, put down)
