@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Subsystems/WorldSubsystem.h"
 #include "Mission/MissionTypes.h"
 #include "OutsideStateComponent.generated.h"
 
@@ -75,6 +76,41 @@ struct FOutsideNetState
 	/** Up by one on every change (wraps): one-shots on clients. */
 	UPROPERTY()
 	uint8 ChangeCount = 0;
+};
+
+/**
+ *  F6c, server only: who has had the spacewalk report filed this mission, by person key (the player's unique net id,
+ *  else their name; an actor without a player state by its name). Lives on the world, so a player who drops and rejoins
+ *  (a new PlayerState and a new pawn) is not billed a second report. Cleared at MissionStart by the outside-state
+ *  components. Not replicated: each person's own FOutsideNetState::bReportFiled shows it.
+ */
+UCLASS()
+class TOTHEMOON_API UOutsideStateRecords : public UWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+
+	static UOutsideStateRecords* Get(const UObject* WorldContextObject);
+
+	/** "id:DESKTOP-1-<guid>" (unique net id), "name:Zib" (no valid id), or "actor:<name>" (no player state). */
+	static FString MakePersonKey(const AActor* Person);
+
+	bool HasReport(const FString& Key) const { return ReportFiled.Contains(Key); }
+	void AddReport(const FString& Key) { ReportFiled.Add(Key); }
+
+	/** MissionStart. Returns how many were cleared. */
+	int32 ResetForMission();
+
+	int32 GetReportCount() const { return ReportFiled.Num(); }
+
+protected:
+
+	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+
+private:
+
+	TSet<FString> ReportFiled;
 };
 
 class UOutsideStateComponent;

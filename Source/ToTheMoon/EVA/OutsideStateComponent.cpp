@@ -6,6 +6,8 @@
 #include "EVA/EvaTypes.h"
 #include "Flight/ShipPASubsystem.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Passengers/PassengerCharacter.h"
+#include "Passengers/PassengerManifestComponent.h"
 #include "Physics/GrabberComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -27,9 +29,102 @@ namespace TTMOutsideStateLocal
 	/** Server update rate (s). */
 	constexpr float OutsideStateTickSeconds = 0.1f;
 
-	/** The pickup spots beside the CrewQuarters point when someone stands on it: 0, +1, -1, +2, -2 steps of this (cm). */
-	constexpr float OutsideTugSpotStepCm = 80.0f;
-	constexpr int32 OutsideTugSpotTries = 5;
+	/** The pickup spots round the CrewQuarters point (cm): the point, then rings of these radii (sideways first, then
+	 *  forward and back, then the diagonals), each capsule-checked. None free = the airlock. */
+	const float OutsideTugSpotRingsCm[] = { 75.0f, 140.0f, 200.0f };
+	constexpr int32 OutsideTugSpotsPerRing = 8;
+
+	/** A candidate's floor more than this above or below the point's floor is a seat top or another deck: skipped (cm). */
+	constexpr float OutsideTugSpotFloorToleranceCm = 30.0f;
+
+	/** World geometry (static and movable: the ship's floors and walls may be either). */
+	FCollisionObjectQueryParams OutsideWorldObjects()
+	{
+		FCollisionObjectQueryParams Objects;
+		Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+		Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+		return Objects;
+	}
+
+	/** The first world surface from Start down to End (a seat top counts: the caller's floor-height check rejects it). */
+	bool OutsideFindFloor(const UWorld* World, const FVector& Start, const FVector& End, const FCollisionQueryParams& Params, FVector& OutFloor)
+	{
+		FHitResult Hit;
+		if (!World->LineTraceSingleByObjectType(Hit, Start, End, OutsideWorldObjects(), Params))
+		{
+			return false;
+		}
+		OutFloor = Hit.ImpactPoint;
+		return true;
+	}
+
+	/**
+	 *  A free standing spot (capsule centre) for Character near Base: the point first, then the rings, sideways steps first.
+	 *  Each candidate must have floor at the point's floor height, no static wall between it and the point (at head
+	 *  height), and room for the capsule (nothing blocking: seats, crew, props). False if none.
+	 */
+	bool OutsideFindFreeSpot(const UWorld* World, const ACharacter* Character, const FVector& Base, const FRotator& Facing, FVector& OutSpot)
+	{
+		const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
+		if (!World || !Capsule)
+		{
+			return false;
+		}
+		float Radius = 0.0f;
+		float HalfHeight = 0.0f;
+		Capsule->GetScaledCapsuleSize(Radius, HalfHeight);
+		const FVector Up = FVector::UpVector;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMOutsideTugSpot), false, Character);
+		FCollisionResponseParams Response;
+		Capsule->InitSweepCollisionParams(Params, Response);
+		const FCollisionShape Shape = FCollisionShape::MakeCapsule(Radius, HalfHeight);
+
+		FVector BaseFloor;
+		// The point may sit on the floor or at capsule-centre height
+		if (!OutsideFindFloor(World, Base + Up * (HalfHeight * 0.5f), Base - Up * (HalfHeight * 3.0f), Params, BaseFloor))
+		{
+			BaseFloor = Base - Up * HalfHeight;
+		}
+		const FVector BaseHead = BaseFloor + Up * (HalfHeight * 1.6f);
+
+		// Offsets in the point's frame: X forward, Y sideways
+		TArray<FVector, TInlineAllocator<1 + 3 * OutsideTugSpotsPerRing>> Offsets;
+		Offsets.Add(FVector::ZeroVector);
+		static const float RingAnglesDeg[OutsideTugSpotsPerRing] = { 90.0f, -90.0f, 0.0f, 180.0f, 45.0f, -45.0f, 135.0f, -135.0f };
+		for (const float Ring : OutsideTugSpotRingsCm)
+		{
+			for (const float AngleDeg : RingAnglesDeg)
+			{
+				const float Rad = FMath::DegreesToRadians(AngleDeg);
+				Offsets.Add(FVector(FMath::Cos(Rad) * Ring, FMath::Sin(Rad) * Ring, 0.0f));
+			}
+		}
+
+		for (const FVector& Offset : Offsets)
+		{
+			const FVector XY = FVector(Base.X, Base.Y, BaseFloor.Z) + Facing.RotateVector(Offset);
+			FVector Floor;
+			if (!OutsideFindFloor(World, XY + Up * (HalfHeight * 1.2f), XY - Up * HalfHeight, Params, Floor)
+				|| FMath::Abs(Floor.Z - BaseFloor.Z) > OutsideTugSpotFloorToleranceCm)
+			{
+				continue;
+			}
+			// Same room: no wall between the point and the candidate at head height
+			if (!Offset.IsNearlyZero()
+				&& World->LineTraceTestByObjectType(BaseHead, Floor + Up * (HalfHeight * 1.6f), OutsideWorldObjects(), Params))
+			{
+				continue;
+			}
+			const FVector Spot = Floor + Up * (HalfHeight + 2.0f);
+			if (World->OverlapBlockingTestByChannel(Spot, FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Params, Response))
+			{
+				continue;
+			}
+			OutSpot = Spot;
+			return true;
+		}
+		return false;
+	}
 
 	/** "0:41" */
 	FString OutsideClock(float Seconds)
@@ -75,6 +170,48 @@ namespace TTMOutsideStateLocal
 		}
 	}
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Report records (server, survive a rejoin)
+
+UOutsideStateRecords* UOutsideStateRecords::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	return World ? World->GetSubsystem<UOutsideStateRecords>() : nullptr;
+}
+
+bool UOutsideStateRecords::DoesSupportWorldType(const EWorldType::Type WorldType) const
+{
+	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+FString UOutsideStateRecords::MakePersonKey(const AActor* Person)
+{
+	const APawn* Pawn = Cast<APawn>(Person);
+	const APlayerState* PlayerState = Pawn ? Pawn->GetPlayerState() : Cast<APlayerState>(Person);
+	if (!PlayerState)
+	{
+		return FString::Printf(TEXT("actor:%s"), *GetNameSafe(Person));
+	}
+	// The online subsystem's id survives a rejoin (OSS Null in PIE: a random id per PIE client process, kept for as long
+	// as that client runs, so disconnect + reconnect from the same PIE window keeps it)
+	const FUniqueNetIdRepl& Id = PlayerState->GetUniqueId();
+	if (Id.IsValid())
+	{
+		return FString::Printf(TEXT("id:%s"), *Id.ToString());
+	}
+	return FString::Printf(TEXT("name:%s"), *PlayerState->GetPlayerName());
+}
+
+int32 UOutsideStateRecords::ResetForMission()
+{
+	const int32 Count = ReportFiled.Num();
+	ReportFiled.Reset();
+	return Count;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Outside state
 
 UOutsideStateComponent::UOutsideStateComponent()
 {
@@ -436,13 +573,25 @@ void UOutsideStateComponent::ServerFileReport()
 	{
 		return;
 	}
-	NetState.bReportFiled = true;
-	MarkChanged();
 	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
 	if (!Director || Director->GetCurrentPhase() == EMissionPhase::None)
 	{
 		UE_LOG(LogEVA, Log, TEXT("[EVA] %s adrift outside a mission: no spacewalk report billed."), *GetPersonName());
 		return;
+	}
+	NetState.bReportFiled = true;
+	MarkChanged();
+	// Once per person per mission, also across a drop and rejoin (a new PlayerState and pawn): the world keeps the record
+	UOutsideStateRecords* Records = UOutsideStateRecords::Get(this);
+	const FString Key = UOutsideStateRecords::MakePersonKey(GetOwner());
+	if (Records && Records->HasReport(Key))
+	{
+		UE_LOG(LogEVA, Log, TEXT("[EVA] %s adrift again: spacewalk report already filed this mission (%s)."), *GetPersonName(), *Key);
+		return;
+	}
+	if (Records)
+	{
+		Records->AddReport(Key);
 	}
 	const FEvaAirlockTuning Tuning = AEvaAirlock::GetTuningFor(this);
 	Director->RecordFee(Director->GetCurrentPhase(),
@@ -511,6 +660,25 @@ void UOutsideStateComponent::ServerTugPickup()
 	{
 		Grabber->ForceRelease(EGrabReleaseReason::Dropped);
 	}
+	// A passenger on the shoulder or by the hand is let go where they are (stage 7/12 put-down and let-go), never
+	// teleported along
+	if (UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this))
+	{
+		APlayerController* CarrierPC = Cast<APlayerController>(Character->GetController());
+		if (APassengerCharacter* Carried = Manifest->FindCarriedBy(Character))
+		{
+			if (CarrierPC)
+			{
+				Manifest->HandlePassengerAction(CarrierPC, Carried, EPassengerHandAction::PutDown);
+			}
+			UE_LOG(LogEVA, Log, TEXT("[EVA] Tug pickup for %s: put down the carried passenger %s first."), *Who, *GetNameSafe(Carried));
+		}
+		if (APassengerCharacter* Led = Manifest->FindLedBy(Character))
+		{
+			Manifest->ReleaseLead(Led, false);
+			UE_LOG(LogEVA, Log, TEXT("[EVA] Tug pickup for %s: let go of the led passenger %s first."), *Who, *GetNameSafe(Led));
+		}
+	}
 	TTMEvaPhysicsBridge::Unclip(Character, TEXT("tug pickup: the reel resets"));
 	TTMEvaPhysicsBridge::ExitToWalking(Character);
 	if (UCharacterMovementComponent* Move = Character->GetCharacterMovement())
@@ -518,19 +686,21 @@ void UOutsideStateComponent::ServerTugPickup()
 		Move->Velocity = FVector::ZeroVector;
 	}
 
+	// The crew quarters: the first free capsule spot within about 2 m of the point (seats, crew and props block it)
 	bool bMoved = false;
 	if (const AActor* Quarters = ULaunchSequenceComponent::FindCrewQuarters(this))
 	{
 		const FRotator Facing(0.0f, Quarters->GetActorRotation().Yaw, 0.0f);
-		for (int32 Slot = 0; Slot < OutsideTugSpotTries && !bMoved; ++Slot)
+		FVector Spot;
+		if (OutsideFindFreeSpot(World, Character, Quarters->GetActorLocation(), Facing, Spot))
 		{
-			const float Step = static_cast<float>((Slot + 1) / 2) * ((Slot % 2) == 1 ? 1.0f : -1.0f);
-			const FVector Spot = Quarters->GetActorLocation() + Facing.RotateVector(FVector(0.0f, Step * OutsideTugSpotStepCm, 0.0f));
-			bMoved = Character->TeleportTo(Spot, Facing, false, false);
+			bMoved = Character->TeleportTo(Spot, Facing, false, true);
+			UE_LOG(LogEVA, Log, TEXT("[EVA] Tug pickup for %s: crew quarters spot %.0f cm from the point."), *Who,
+				FVector::Dist2D(Spot, Quarters->GetActorLocation()));
 		}
-		if (!bMoved)
+		else
 		{
-			bMoved = Character->TeleportTo(Quarters->GetActorLocation(), Facing, false, true);
+			UE_LOG(LogEVA, Warning, TEXT("[EVA] Tug pickup for %s: no free spot within 2 m of the CrewQuarters point, so they are set down in the airlock."), *Who);
 		}
 		if (bMoved)
 		{
@@ -544,12 +714,15 @@ void UOutsideStateComponent::ServerTugPickup()
 	{
 		UE_LOG(LogEVA, Warning, TEXT("[EVA] Tug pickup for %s: no actor tagged %s (PF_CrewQuarters), so they are set down in the airlock."),
 			*Who, *ULaunchSequenceComponent::CrewQuartersTag.ToString());
-		FVector Spot;
+	}
+	// The fallback: the airlock room's set-down spots (each one skips spots someone stands on)
+	if (!bMoved)
+	{
 		if (const AEvaAirlock* Airlock = AEvaAirlock::Get(this))
 		{
-			FVector Out;
-			Airlock->GetHatchPlane(Spot, Out);
-			bMoved = Character->TeleportTo(Spot - Out * 150.0f, Character->GetActorRotation(), false, true);
+			const FVector Spot = Airlock->GetInsideSetDownLocation(0, Character);
+			const FRotator Facing(0.0f, (-Airlock->GetActorForwardVector()).Rotation().Yaw, 0.0f);
+			bMoved = Character->TeleportTo(Spot, Facing, false, false) || Character->TeleportTo(Spot, Facing, false, true);
 		}
 	}
 
@@ -604,6 +777,11 @@ void UOutsideStateComponent::ServerResetForMission()
 		return;
 	}
 	NetState.bReportFiled = false;
+	if (UOutsideStateRecords* Records = UOutsideStateRecords::Get(this))
+	{
+		// Every component hears MissionStart; the first one clears the world's records (the rest find them empty)
+		Records->ResetForMission();
+	}
 	NetState.bTugCalled = false;
 	NetState.TugArriveServerTime = -1.0;
 	if (IsAdrift())
@@ -711,7 +889,12 @@ FString UOutsideStateComponent::DescribeForDebug() const
 	{
 		Line += FString::Printf(TEXT(" | adrift %.0f s"), GetServerNow() - NetState.AdriftStartServerTime);
 	}
-	Line += NetState.bReportFiled ? TEXT(" | report filed") : TEXT(" | no report");
+	// Server: the world's record too (a rejoined player's new pawn starts with the flag clear)
+	const UOutsideStateRecords* Records = UOutsideStateRecords::Get(this);
+	const FString Key = UOutsideStateRecords::MakePersonKey(GetOwner());
+	const bool bFiled = NetState.bReportFiled || (Records && Records->HasReport(Key));
+	Line += bFiled ? TEXT(" | report filed") : TEXT(" | no report");
+	Line += FString::Printf(TEXT(" [%s]"), *Key);
 	if (IsOutside())
 	{
 		const float FromHull = GetDistanceFromHull(GetOwner()->GetActorLocation());

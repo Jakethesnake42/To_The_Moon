@@ -10,6 +10,8 @@
 #include "ToTheMoonPlayerController.h"
 #include "ToTheMoonCharacter.h"
 #include "Physics/GrabberComponent.h"
+#include "ToTheMoonCharacterMovementComponent.h"
+#include "GameFramework/PlayerState.h"
 #include "Misc/PackageName.h"
 #include "CanvasItem.h"
 #include "Components/CapsuleComponent.h"
@@ -31,6 +33,33 @@ namespace TTMEvaSuitLocal
 
 	/** The wrist strip turns Hazard Red in the line's last 12 % (the reel dial's red end, Docs/Art/EVA_Brief.md). */
 	constexpr float EvaSuitLineWarnFraction = 0.88f;
+
+	/** "Zib" for a crewmate (the player's name, else the actor's). */
+	FString EvaSuitTowName(const ACharacter* Character)
+	{
+		const APlayerState* PS = Character ? Character->GetPlayerState() : nullptr;
+		return PS ? PS->GetPlayerName() : GetNameSafe(Character);
+	}
+
+	/** F6c tow (physics-netcode's movement getters, replicated): who Character holds, and who holds Character. */
+	void EvaSuitGetTow(const ACharacter* Character, FString& OutHolding, FString& OutTowedBy)
+	{
+		OutHolding.Reset();
+		OutTowedBy.Reset();
+		const UToTheMoonCharacterMovementComponent* Move = Character ? Cast<UToTheMoonCharacterMovementComponent>(Character->GetCharacterMovement()) : nullptr;
+		if (!Move)
+		{
+			return;
+		}
+		if (Move->IsEvaTowing())
+		{
+			OutHolding = EvaSuitTowName(Move->GetEvaTowTarget());
+		}
+		if (Move->IsEvaTowed())
+		{
+			OutTowedBy = EvaSuitTowName(Move->GetEvaTowRescuer());
+		}
+	}
 
 	/** The beacon art, if imported (looked up by name: never a hard reference). */
 	UStaticMesh* EvaSuitLoadArt(const TSoftObjectPtr<UStaticMesh>& Asset)
@@ -538,6 +567,11 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 	const bool bHavePuffs = TTMEvaPhysicsBridge::GetPuffs(Character, PuffsLeft, PuffsMax);
 	const FString Puffs = bHavePuffs ? FString::Printf(TEXT("PUFFS %d/%d"), PuffsLeft, PuffsMax) : FString();
 
+	// F6c tow: "HOLDING Kit" on the rescuer, "TOWED BY Zib: hang on" on the one being towed
+	FString TowHolding;
+	FString TowedBy;
+	EvaSuitGetTow(Character, TowHolding, TowedBy);
+
 	if (bClipped)
 	{
 		float LineOut = 0.0f;
@@ -563,6 +597,14 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		if (TTMEvaPhysicsBridge::IsBraced(Character))
 		{
 			OutLine += TEXT("  |  BRACED");
+		}
+		if (!TowHolding.IsEmpty())
+		{
+			OutLine += TEXT("  |  HOLDING ") + TowHolding;
+		}
+		if (!TowedBy.IsEmpty())
+		{
+			OutLine += FString::Printf(TEXT("  |  TOWED BY %s: hang on"), *TowedBy);
 		}
 		if (TTMEvaPhysicsBridge::IsArrivalReeling(Character))
 		{
@@ -592,18 +634,30 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		// F6c: the suit beacon ("ADRIFT  BEACON 0:41"), stopped on a rail, then the tug
 		const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(Pawn);
 		const FString Beacon = Outside ? Outside->BuildBeaconShortText() : FString();
+		// Towed by a crewmate: "TOWED BY Zib: hang on" replaces the advice; the beacon stays unless it is stopped (on a rail)
+		const FString TowedText = TowedBy.IsEmpty() ? FString() : FString::Printf(TEXT("TOWED BY %s: hang on"), *TowedBy);
 		if (Outside && Outside->IsTugCalled())
 		{
-			OutLine = FString::Printf(TEXT("ADRIFT  %s: the Recovery Tug is coming, hold still"), *Beacon);
+			OutLine = TowedText.IsEmpty() ? FString::Printf(TEXT("ADRIFT  %s: the Recovery Tug is coming, hold still"), *Beacon)
+				: FString::Printf(TEXT("ADRIFT  %s  %s"), *Beacon, *TowedText);
 		}
 		else if (Outside && Outside->GetNetState().bOnHull)
 		{
-			OutLine = TEXT("ADRIFT  ON HULL: beacon stopped, get to the hatch D-ring");
+			OutLine = TowedText.IsEmpty() ? FString(TEXT("ADRIFT  ON HULL: beacon stopped, get to the hatch D-ring"))
+				: TEXT("ADRIFT  ") + TowedText;
+		}
+		else if (!TowedText.IsEmpty())
+		{
+			OutLine = Beacon.IsEmpty() ? TEXT("ADRIFT  ") + TowedText : FString::Printf(TEXT("ADRIFT  %s  %s"), *Beacon, *TowedText);
 		}
 		else
 		{
 			OutLine = Beacon.IsEmpty() ? FString(TEXT("ADRIFT: grab a rail or call for a crank"))
 				: FString::Printf(TEXT("ADRIFT  %s: grab a rail or call for a crank"), *Beacon);
+		}
+		if (!TowHolding.IsEmpty())
+		{
+			OutLine += TEXT("  |  HOLDING ") + TowHolding;
 		}
 		if (!Puffs.IsEmpty())
 		{
@@ -616,6 +670,10 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 	// Ship layout L2: the D-rings are on the rear door's jambs
 	const AEvaAirlock* Airlock = AEvaAirlock::Get(Pawn);
 	OutLine = Airlock && Airlock->GetOuterDoor() ? TEXT("SUIT ON  |  clip on at a D-ring by the rear door") : TEXT("SUIT ON  |  clip on at the D-ring by the hatch");
+	if (!TowHolding.IsEmpty())
+	{
+		OutLine += TEXT("  |  HOLDING ") + TowHolding;
+	}
 	return true;
 }
 

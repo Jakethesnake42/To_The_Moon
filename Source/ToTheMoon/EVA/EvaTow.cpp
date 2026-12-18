@@ -22,6 +22,7 @@
 #include "EVA/EvaPhysicsTypes.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaWorldSubsystem.h"
+#include "EVA/EvaGameplayAccess.h"
 #include "Physics/GrabberComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Character.h"
@@ -318,6 +319,12 @@ void UToTheMoonCharacterMovementComponent::ServerUpdateEvaTow()
 	else if (!IsOutside())
 	{
 		Why = TEXT("back inside");
+	}
+	else if (!RescuerMove->IsOutside() && !TTMEvaAccess::IsInAirlockRoom(Rescuer, Rescuer->GetActorLocation()))
+	{
+		// The rescuer is back in the ship past the hold (walked in, or the tug's pickup teleport to the crew quarters):
+		// in the hold they may still be dragging the towed person through the rear door, so that alone keeps the tow
+		Why = TEXT("the rescuer is back inside");
 	}
 	else if (IsOnRail())
 	{

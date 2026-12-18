@@ -938,15 +938,21 @@ by the brief's four channels and the clean-image rule; the antenna rule is not b
   a radio line on the PA subtitle and a notice to everyone, then after `TugWaitSeconds` 10 the pickup. Once called it
   is committed. At Arrival or later anyone adrift is collected at once.
 - **Pickup:** hands emptied (the held thing stays outside: the overboard rules), unclipped (the reel is free and home),
-  walking, teleported to the CrewQuarters point (actor tag `CrewQuarters`, PF_CrewQuarters; 80 cm steps sideways if
-  someone stands there; the airlock if no point), still suited.
+  a carried or led passenger put down / let go where they are (the stage 7/12 release), walking, teleported to the
+  CrewQuarters point (actor tag `CrewQuarters`, PF_CrewQuarters), still suited. Fix after the 2P test: the spot is the
+  first free one on the point or on rings of 75 / 140 / 200 cm round it (sideways, then forward and back, then the
+  diagonals), each needing floor at the point's height, no wall in between and room for the capsule; none free (or no
+  point) = the airlock room's set-down spots.
 - **Fees (category `Airlock and recovery`, new `EMissionFeeCategory::AirlockRecovery`, statement after Passengers):**
   spacewalk report `SpacewalkReportFee` 150 the first time a person is adrift in a mission ("Gopher Spacelines Safety
   Office: spacewalk report filed for Zib"); crew tow `CrewTowFee` 100 at the pickup ("Picked up by Gopher Recovery Tug
-  #7: Zib. Invoiced for the tow."). Reset at MissionStart. Outside a mission nothing is billed.
+  #7: Zib. Invoiced for the tow."). Reset at MissionStart. Outside a mission nothing is billed. The "report filed"
+  record lives on the world (`UOutsideStateRecords`, server), keyed by the player's unique net id (else their name), so
+  a player who drops and rejoins is not billed a second report.
 - **Shows:** the wrist strip ("ADRIFT  BEACON 0:41", "ADRIFT  ON HULL", "ADRIFT  TUG 0:08"), the pilot line's names
   ("Kit BEACON 0:41"; the ADRIFT line flashes red in step with the lamp), the ADRIFT lamp label ("ADRIFT 0:41",
-  "ADRIFT TUG"), the airlock debug line.
+  "ADRIFT TUG"), the airlock debug line. The tow: the rescuer's strip adds "HOLDING Kit"; the towed one's reads
+  "ADRIFT  BEACON 0:41  TOWED BY Zib: hang on" (the beacon text hidden only while it is stopped on a rail).
 - **Drop-out while adrift:** the component dies with the pawn; no timers (the tick is the clock), nothing billed, the
   reel is already free.
 - Numbers live in `FEvaAirlockTuning` (the mission template's EVA airlock tuning), copied to clients by the airlock.

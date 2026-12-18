@@ -10,6 +10,7 @@
 #include "Physics/RepairPhysicsComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "EVA/EvaMovement.h"
+#include "EVA/EvaPhysicsTypes.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
@@ -1476,12 +1477,33 @@ bool UToTheMoonCharacterMovementComponent::ServerExceedsAllowablePositionError(f
 	}
 
 	// F6c tow: the towed owner tows against its own copy of the rescuer (a ping from the server's): take its position,
-	// whatever the mode (it may cross the hatch a move before or after the server's copy)
-	if (ServerTrustsEvaTowClient(ClientWorldLocation) && IsTrustedMoveClear(ClientWorldLocation))
+	// whatever the mode (it may cross the hatch a move before or after the server's copy). From the same budget as the
+	// crate trust, sized for the tow: it holds up to TowClientTrustCm and refills at twice the tow's top speed, so a
+	// client can never gain more than its own legal speed again through it (each adopt re-syncs the two copies, so a
+	// tow's per-move error is a few cm).
+	if (ServerTrustsEvaTowClient(ClientWorldLocation))
 	{
-		bTrustClientPositionThisMove = true;
-		bNetworkLargeClientCorrection = false;
-		return false;
+		const FEvaPhysicsTuning& TowTuning = UEvaPhysicsSettings::GetTuning();
+		const float TowError = static_cast<float>(FVector::Dist(ClientWorldLocation, UpdatedComponent->GetComponentLocation()));
+		const float TowCap = FMath::Max(PhysicsContactClientTrustCm, TowTuning.TowClientTrustCm);
+		const float TowRefill = FMath::Max(PhysicsContactTrustCmPerSecond, 2.f * TowTuning.TowMaxSpeedCmS);
+		TrustBudgetCm = TrustBudgetCm < 0.f ? TowCap
+			: FMath::Min(TowCap, FMath::Max(TrustBudgetCm, 0.f) + static_cast<float>(Now - TrustBudgetTime) * TowRefill);
+		TrustBudgetTime = Now;
+		if (TowError <= TrustBudgetCm && IsTrustedMoveClear(ClientWorldLocation))
+		{
+			TrustBudgetCm -= TowError;
+			bTrustClientPositionThisMove = true;
+			bNetworkLargeClientCorrection = false;
+			return false;
+		}
+		if (Now - LastTrustLogTime >= TTMMoveTrustLogIntervalSeconds)
+		{
+			LastTrustLogTime = Now;
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s: did not trust towed client position (error %.1f cm, %s); corrected"),
+				*GetNameSafe(CharacterOwner), TowError, TowError > TrustBudgetCm ? TEXT("over the tow budget") : TEXT("a wall is in the way"));
+		}
+		return true;
 	}
 
 	// Modes may differ only between walking and falling (standing on a crate copy the server does not have there, or
