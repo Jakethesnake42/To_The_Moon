@@ -569,6 +569,23 @@ section 3. **Art calls [art-director, 18 Dec 2026]**, Jake can overrule any (ope
 - **A LOUNGE CLOSED shutter** closes the archway on runs with no shore leave.
 - **Seven gags in the set, no more.** No new palette cells.
 
+### Blowout and rescue (stage 11)
+
+Brief: `Docs/Art/Brief_Stage11_Blowout.md`. **[art-director, 18 Dec 2026]**
+- **Safety kit that works looks trustworthy.** Grab handles, the LIFE RING, its reel and the warning lamps carry no gags
+  (a handle with an OUT OF ORDER card would lie about the mechanic). The joke lives on stencils and cards (LIFE RING /
+  IN CASE OF PASSENGER), the deflating float, the waving floaters and the tug's butterfly net.
+- **Two rings, two jobs:** the thrown LIFE RING is Hi-Vis Yellow with Panel Slate wraps (a tool: grab, throw); the
+  float ring a floater wears is Shuttle Orange with Hull Cream bands and the G badge (airline issue). Never swap them.
+- **The complimentary bubble is a round ball** with an orange collar and a cream party-balloon knot. It never takes the
+  crew helmet's egg shape, ear discs or tanks (silhouette test: crew outside vs passenger outside).
+- **SEAL WARNING** is a Hazard Red triangle with an Ink "!" and the legend, blinking 1 Hz (act now), off to Ink, for the
+  3 s warning only. On the CYCLE panels it is the docking annunciator tile at 1.5x.
+- **Grab handles:** a chrome loop with a Hi-Vis grip sleeve on a Panel Slate plate, never straight on cream.
+- **Floaters read on stars by shape and one signal:** the orange ring and cream bands up close, the built suit beacon
+  (blinking red) on a chrome whip beyond 20 m. No glow on the ring; emissive is for signals only.
+- **Tone:** nobody goes limp, panics or chokes; floaters wave, spin slowly and deflate with a squeak. No new palette cells.
+
 ## Shape language
 
 - **Round = people and friendly things.** Passengers, crew, seats, the shuttle's nose. Soft, bouncy, safe.
@@ -733,6 +750,11 @@ section 3. **Art calls [art-director, 18 Dec 2026]**, Jake can overrule any (ope
     `Docs/Art/EVA_Brief.md` sections 22-23.
 20. **Shore leave art calls (18 Dec 2026, overrule any).** The painted view behind the lounge window; the cabin finish in a
     Googie shell; the blade sign and the LOUNGE CLOSED shutter; the post as a two-faced 60s parking-meter pillar moved to
-    world (-170, -220) to clear the F7 berth's arm pocket; Ink and Starlight flip digits with a red RECALL card; the red
+    world (-140, -140) to clear the F7 berth's arm pocket and the archway sightline (Review 3); Ink and Starlight flip digits with a red RECALL card; the red
     mushroom horn on a Hi-Vis collar; a random flicker for the broken corridor light; the face-in-hole BE GIBBY! board
     (no gopher face); no plants. All in `Docs/Art/Brief_Stage13_Lounge.md`.
+21. **Blowout and rescue art calls (18 Dec 2026, overrule any).** The LIFE RING station moves from the plan's spot (the
+    AFT extinguisher hangs there) to bay 300 starboard, 3 m from the door; the thrown ring is Hi-Vis Yellow, the worn
+    float Shuttle Orange; the bubble is a round ball with a balloon knot; the float deflates in four steps with the suit
+    beacon on a drooping whip; SEAL WARNING blinks 1 Hz on the door, both CYCLE panels and the cockpit REAR DOOR lens;
+    handles are chrome loops with Hi-Vis sleeves on slate plates. All in `Docs/Art/Brief_Stage11_Blowout.md`.

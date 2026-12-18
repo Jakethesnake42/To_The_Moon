@@ -535,6 +535,7 @@ it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
 ### The rescue: two ways
 
 **1. The life ring on a rope** (the quick way, anyone can do it).
+- **[Corrected by art-director, 18 Dec 2026]** The spot below is taken by the built AFT extinguisher. The station moves to bay 300 starboard: the board on the arc facet above the porthole, centre HF (300, +191, 208) = world (191, -700, 243), pitched 17 degrees; the reel at HF (232, +200, 95) = world (200, -632, 130). It is 3 m from the door plane, not 1.8 m. See `Docs/Art/Brief_Stage11_Blowout.md`.
 - **Where [Claude, 18 Dec 2026]:** the **LIFE RING station** on the hold's starboard wall, about HF (180, +190, 110), world
   about (190, -580, 145): forward of the READY button and the AFT extinguisher, 1.8 m from the door plane. A hook with the
   ring, the rope reel below it, a stencil **IN CASE OF PASSENGER**.
