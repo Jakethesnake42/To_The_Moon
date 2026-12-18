@@ -1828,6 +1828,277 @@ def s_thruster_relight(rng, n):
     return sat(out, 1.5)
 
 
+# --- stage 13: shore leave (Docs/Art/Brief_Stage13_Lounge.md, "Sounds") -----------------------------
+
+def _room(x, mix=0.25, decay=0.35):
+    """A short room tail: four Schroeder combs (prime delays 23-41 ms) and an all-pass, mixed under the dry sound."""
+    n = len(x)
+    wet = [0.0] * n
+    for d_ms in (23.0, 29.0, 37.0, 41.0):
+        d = ns(d_ms / 1000.0)
+        g = 10 ** (-3.0 * (d_ms / 1000.0) / decay)          # -60 dB after `decay` seconds
+        y = [0.0] * n
+        for i in range(n):
+            y[i] = x[i] + (g * y[i - d] if i >= d else 0.0)
+        for i in range(n):
+            wet[i] += 0.25 * y[i]
+    d, g = ns(0.005), 0.6
+    ap = [0.0] * n
+    for i in range(n):
+        xd = wet[i - d] if i >= d else 0.0
+        yd = ap[i - d] if i >= d else 0.0
+        ap[i] = -g * wet[i] + xd + g * yd
+    return [a + mix * b for a, b in zip(x, lp(ap, 3500))]
+
+
+def _brass(n, f, bright=1.0):
+    """A big dumb brass air-horn voice: two detuned saws and a square through two formants, a lip scoop into pitch,
+    slight vibrato, driven hard."""
+    fs = []
+    for i in range(n):
+        t = i / SR
+        scoop = 1.0 - 0.05 * math.exp(-t / 0.03)
+        vib = 1.0 + 0.007 * math.sin(TAU * 5.8 * t) * min(1.0, t / 0.15)
+        fs.append(f * scoop * vib)
+    v = [0.45 * a + 0.35 * b + 0.3 * c for a, b, c in zip(osc(fs, n, "saw", max_harm=28), osc([x * 1.004 for x in fs], n, "saw", max_harm=28),
+                                                          osc([x * 0.997 for x in fs], n, "square", max_harm=21))]
+    body = [0.7 * a + 0.5 * b + 0.25 * c for a, b, c in zip(bp(v, 620, 1.4), bp(v, 1250 * bright, 1.8), lp(v, 2400))]
+    return sat(body, 2.2)
+
+
+def s_shore_horn(rng, n):
+    # the recall horn: a cheerful two-note brass air horn, low then high a fourth up ("bah-BAAH"), three blasts of
+    # 0.6 s with 0.2 s gaps, a little distortion and a short room tail: big, dumb and unmissable
+    out = zeros(n)
+    for k in range(3):
+        t0 = 0.8 * k
+        lo, hi = ns(0.22), ns(0.38)
+        add_into(out, mul(_brass(lo, 233.08), env_gate(lo, 0.015, 0.18, 0.025)), t0, 0.9)
+        add_into(out, mul(_brass(hi, 311.13, 1.1), env_gate(hi, 0.012, 0.30, 0.07)), t0 + 0.22, 1.0)
+        add_into(out, mul(bp(noise(rng, ns(0.05)), 900, 0.8), env_perc(ns(0.05), 0.002, 0.015)), t0, 0.25)   # the valve chuff
+    return _room(out, 0.35, 0.45)
+
+
+def s_horn_button(rng, n):
+    # the post's red mushroom: a heavy plastic "THUNK" going down, the spring's short "boing" and a lighter clack as
+    # the cap comes back up
+    out = zeros(n)
+    add_into(out, thump(n, 210, 90, 0.02, 0.045), 0.0, 0.9)
+    add_into(out, modes(n, [380, 690, 1130], [0.035, 0.022, 0.012], [0.5, 0.3, 0.15], bend=-0.03), 0.0, 0.7)
+    add_into(out, bp(burst(rng, ns(0.04), 0.006), 1800, 1.0), 0.0, 0.5)
+    m = ns(0.16)                                                          # the spring: a wobbly sine falling a little
+    f = [520.0 * (1.0 - 0.15 * i / m) * (1.0 + 0.04 * math.sin(TAU * 38.0 * i / SR)) for i in range(m)]
+    add_into(out, mul(osc(f, m, "tri"), env_perc(m, 0.003, 0.05)), 0.03, 0.18)
+    add_into(out, click(rng, ns(0.06), 1500, 0.8, 0.01), 0.17, 0.45)
+    return sat(out, 1.3)
+
+
+def s_flip_clack(rng, n):
+    # one split-flap card falling: a short dry plastic clack (the code varies the pitch per card)
+    out = zeros(n)
+    add_into(out, bp(burst(rng, ns(0.03), 0.004), 2600, 1.2), 0.0, 1.0)
+    add_into(out, modes(ns(0.04), [1450, 2380], [0.008, 0.005], [0.5, 0.25]), 0.0, 0.8)
+    add_into(out, thump(ns(0.03), 260, 160, 0.005, 0.008), 0.0, 0.35)
+    return out
+
+
+# The lounge muzak: an 8-bar bossa in F at 96 bpm (exactly 20 s), soft drawbar organ comping on the clave, a round
+# bass on 1 and 3, a lazy vibraphone tune, rim clicks and a brushed shaker. Every note starts at a fixed beat, so the
+# loop repeats exactly.
+_MZ_BPM = 96.0
+_MZ_BEAT = 60.0 / _MZ_BPM
+_MZ_CHORDS = [  # (root midi, chord tones as semitones over the root) per bar
+    (53, (4, 7, 11, 14)), (53, (4, 7, 11, 14)), (55, (3, 7, 10, 14)), (48, (4, 7, 10, 14)),
+    (57, (3, 7, 10, 14)), (50, (4, 7, 10, 13)), (55, (3, 7, 10, 14)), (48, (4, 7, 10, 13))]
+_MZ_TUNE = [  # (bar, beat, midi, beats) on the vibes
+    (0, 0.0, 72, 1.5), (0, 1.5, 69, 0.5), (0, 2.0, 76, 2.0), (1, 0.5, 74, 1.0), (1, 1.5, 72, 2.5),
+    (2, 0.0, 70, 1.5), (2, 1.5, 74, 0.5), (2, 2.0, 77, 2.0), (3, 0.5, 76, 1.0), (3, 1.5, 74, 2.5),
+    (4, 0.0, 72, 1.5), (4, 1.5, 76, 0.5), (4, 2.0, 79, 2.0), (5, 0.5, 78, 1.0), (5, 1.5, 74, 2.5),
+    (6, 0.0, 74, 1.0), (6, 1.0, 72, 1.0), (6, 2.0, 70, 1.0), (6, 3.0, 67, 1.0), (7, 0.0, 69, 3.0)]
+_MZ_CLAVE = (0, 3, 6, 10, 13)          # eighth-note hits over two bars (the bossa clave)
+
+
+def _midi(m):
+    return 440.0 * 2 ** ((m - 69) / 12.0)
+
+
+def _organ(m, f):
+    """A soft drawbar organ note (8', 4', 2 2/3') with a slow Leslie wobble and a key click."""
+    out = [0.0] * m
+    for k, a in ((1.0, 1.0), (2.0, 0.45), (3.0, 0.22)):
+        ph, step = 0.0, TAU * f * k / SR
+        for i in range(m):
+            out[i] += a * math.sin(ph + 0.002 * k * math.sin(TAU * 5.6 * i / SR))
+            ph += step
+    return mul(out, env_gate(m, 0.008, max(0.0, m / SR - 0.06), 0.05))
+
+
+def s_lounge_muzak(rng, n):
+    out = zeros(n)
+    loop = 8 * 4 * _MZ_BEAT
+    for rep in range(int(n / SR / loop) + 1):
+        base = rep * loop
+        for bar, (root, tones) in enumerate(_MZ_CHORDS):
+            b0 = base + bar * 4 * _MZ_BEAT
+            # organ comping on the clave (an eighth note = half a beat), each hit a short stab of three chord tones
+            for hit in _MZ_CLAVE:
+                if (bar % 2) != (hit // 8):
+                    continue
+                t = base + (bar - bar % 2) * 4 * _MZ_BEAT + hit * 0.5 * _MZ_BEAT
+                m = ns(0.42 * _MZ_BEAT)
+                for st in tones[:3]:
+                    add_into(out, _organ(m, _midi(root + 12 + st)), t, 0.07)
+            # bass: root on 1, fifth on 3 (a round sine with a little 2nd harmonic)
+            for beat, semi in ((0.0, 0), (2.0, 7)):
+                m = ns(1.6 * _MZ_BEAT)
+                f = _midi(root - 12 + semi)
+                note = [a + 0.3 * b for a, b in zip(osc(f, m), osc(2 * f, m))]
+                add_into(out, mul(note, env_gate(m, 0.01, 1.2 * _MZ_BEAT, 0.3 * _MZ_BEAT)), b0 + beat * _MZ_BEAT, 0.32)
+            # rim click on the clave, soft shaker on every eighth
+            for e in range(8):
+                t = b0 + e * 0.5 * _MZ_BEAT
+                m = ns(0.05)
+                add_into(out, mul(hp(noise(rng, m), 5000), env_perc(m, 0.002, 0.012 if e % 2 else 0.02)), t, 0.035 if e % 2 else 0.05)
+            for hit in _MZ_CLAVE:
+                if (bar % 2) == (hit // 8):
+                    t = base + (bar - bar % 2) * 4 * _MZ_BEAT + hit * 0.5 * _MZ_BEAT
+                    add_into(out, click(rng, ns(0.04), 1900, 1.0, 0.008), t, 0.06)
+        for bar, beat, mid, beats in _MZ_TUNE:
+            t = base + (bar * 4 + beat) * _MZ_BEAT
+            m = ns(beats * _MZ_BEAT + 0.4)
+            add_into(out, mul(vibe_note(m, _midi(mid), 1.0), env_gate(m, 0.001, beats * _MZ_BEAT, 0.38)), t, 0.16)
+    return lp(out, 6000)
+
+
+def s_vending_hum(rng, n):
+    # a vending machine idling: a 60 Hz mains hum with its 120/180 Hz overtones and a faint fan, and once a loop the
+    # compressor relay clicks in (a rattly 30 Hz motor under the hum for about 14 s), then clunks off
+    t = [i / SR for i in range(n)]
+    hum = [0.5 * math.sin(TAU * 60 * x) + 0.35 * math.sin(TAU * 120 * x) + 0.12 * math.sin(TAU * 180 * x) + 0.06 * math.sin(TAU * 240 * x)
+           for x in t]
+    out = [0.35 * h for h in hum]
+    add_into(out, lp(noise(rng, n), 900), 0, 0.10)
+    on, off = 10.3, 24.3                                     # gen time (the loop drops the first 0.3 s)
+    if n / SR > off + 0.3:
+        m = ns(off - on)
+        comp = [math.sin(TAU * 30 * x) * (0.7 + 0.3 * math.sin(TAU * 0.4 * x)) for x in t[:m]]
+        rattle = mul(bp(noise(rng, m), 420, 2.0), [0.5 + 0.5 * math.sin(TAU * 30 * x) for x in t[:m]])
+        motor = [0.5 * a + 0.35 * b for a, b in zip(lp(comp, 200), rattle)]
+        add_into(out, mul(motor, env_gate(m, 0.4, m / SR - 1.2, 0.8)), on, 0.6)
+        add_into(out, click(rng, ns(0.08), 1700, 1.0, 0.02), on, 0.5)
+        add_into(out, thump(ns(0.15), 140, 70, 0.02, 0.04), off, 0.4)
+        add_into(out, click(rng, ns(0.08), 1300, 1.0, 0.02), off, 0.3)
+    return out
+
+
+def _coin(rng, out, t, f=4100.0):
+    """A coin into a slot: a bright clink, then two little bounces down the chute."""
+    add_into(out, ping(ns(0.25), f, 0.06, 1.0), t, 0.45)
+    add_into(out, ping(ns(0.15), f * 0.93, 0.03, 0.6), t + 0.09, 0.3)
+    add_into(out, ping(ns(0.12), f * 0.88, 0.02, 0.5), t + 0.15, 0.2)
+
+
+def s_vending_use(rng, n):
+    # buying a snack: coin clink, a chunky button press, a short motor whirr and the can (or bag) thunking into the tray
+    out = zeros(n)
+    _coin(rng, out, 0.0)
+    add_into(out, click(rng, ns(0.06), 900, 1.0, 0.012), 0.42, 0.6)
+    m = ns(0.45)
+    whirr = [a * (0.7 + 0.3 * math.sin(TAU * 18 * i / SR)) for i, a in enumerate(osc(sweep(95, 120, m), m, "saw", max_harm=14))]
+    add_into(out, mul(lp(whirr, 900), env_gate(m, 0.05, 0.3, 0.1)), 0.5, 0.35)
+    add_into(out, thump(n, 120, 55, 0.03, 0.08), 1.0, 0.9)
+    add_into(out, modes(n, [240, 470, 830], [0.08, 0.05, 0.03], [0.5, 0.3, 0.15]), 1.0, 0.6)
+    add_into(out, thump(ns(0.1), 110, 60, 0.02, 0.03), 1.09, 0.3)
+    return sat(out, 1.3)
+
+
+def s_telescope_coin(rng, n):
+    # the coin telescope starts: a coin clink, the chute rattle and the shutter lever's "clunk" opening the view
+    out = zeros(n)
+    _coin(rng, out, 0.0, 3800.0)
+    add_into(out, thump(ns(0.2), 180, 80, 0.02, 0.04), 0.30, 0.6)
+    add_into(out, modes(ns(0.3), [520, 910], [0.05, 0.03], [0.5, 0.25]), 0.30, 0.6)
+    add_into(out, click(rng, ns(0.05), 2200, 1.0, 0.01), 0.36, 0.3)
+    return out
+
+
+def s_telescope_tick(rng, n):
+    # the telescope's clockwork timer while someone looks: a soft "tick-tock" at 4 per second (loop 2 s, periodic)
+    out = zeros(n)
+    k = 0
+    while k * 0.25 < n / SR:
+        f = 2600 if k % 2 == 0 else 2150
+        add_into(out, click(rng, ns(0.03), f, 1.0, 0.004), k * 0.25, 0.5)
+        k += 1
+    add_into(out, lp(noise(rng, n), 1200), 0, 0.02)              # the spring's faint whirr
+    return out
+
+
+def s_photo_booth(rng, n):
+    # one pose: the flash "POP", the capacitor whining back up, then (after the last pose) the motor whirr and the
+    # print strip sliding out of the slot
+    out = zeros(n)
+    add_into(out, thump(ns(0.15), 300, 120, 0.01, 0.03), 0.0, 0.6)
+    add_into(out, hp(burst(rng, ns(0.12), 0.02), 1500), 0.0, 0.8)
+    m = ns(0.9)
+    whine = osc(sweep(1800, 7200, m, 0.5), m)
+    add_into(out, mul(whine, env_gate(m, 0.05, 0.7, 0.15)), 0.05, 0.08)
+    m = ns(1.1)                                                   # the developer motor
+    motor = [a * (0.75 + 0.25 * math.sin(TAU * 11 * i / SR)) for i, a in enumerate(osc(150.0, m, "saw", max_harm=16))]
+    add_into(out, mul(lp(motor, 1100), env_gate(m, 0.08, 0.85, 0.15)), 1.1, 0.25)
+    m = ns(0.7)                                                   # the strip sliding out: a papery swish
+    add_into(out, mul(bp(noise(rng, m), 3200, 0.9), env_gate(m, 0.1, 0.45, 0.15)), 1.6, 0.35)
+    add_into(out, click(rng, ns(0.05), 1300, 1.0, 0.008), 2.3, 0.35)   # it drops into the tray
+    return out
+
+
+def s_corridor_tube(rng, n):
+    # the STAFF ONLY corridor's tired fluorescent tube: a 120 Hz ballast buzz with an edgy top, a faint flutter
+    # (loop 2 s, the buzz periodic)
+    t = [i / SR for i in range(n)]
+    buzz = osc(120.0, n, "square", max_harm=40)
+    out = [0.5 * a for a in bp(buzz, 1600, 0.8)]
+    add_into(out, lp(buzz, 400), 0, 0.4)
+    add_into(out, [math.sin(TAU * 60 * x) for x in t], 0, 0.15)
+    flut = [0.9 + 0.1 * math.sin(TAU * 3.0 * x) * math.sin(TAU * 0.5 * x) for x in t]
+    return mul(out, flut)
+
+
+def s_corridor_crackle(rng, n):
+    # the tube dropping out: a crackly "zzt-zt" and the starter's tiny "tink"
+    out = zeros(n)
+    for t0, d in ((0.0, 0.05), (0.08, 0.03), (0.15, 0.06)):
+        m = ns(d)
+        x = [v if rng.random() > 0.15 else v * 3.0 for v in bp(noise(rng, m), 2600, 0.6)]
+        add_into(out, mul(x, env_gate(m, 0.002, d * 0.6, d * 0.35)), t0, 0.6)
+        add_into(out, mul(bp(osc(120.0, m, "square"), 1600, 0.8), env_gate(m, 0.002, d * 0.6, d * 0.35)), t0, 0.4)
+    add_into(out, ping(ns(0.2), 5200, 0.03, 0.5), 0.22, 0.3)
+    return sat(out, 1.5)
+
+
+def s_pax_snore(rng, n):
+    # an alien snore (loop 3.2 s): a nasal inhale snort that flutters, a pause, then a whistling exhale through the
+    # nose, and a little lip "puh"; the code varies the pitch per passenger
+    out = zeros(n)
+    L = 3.2
+    for rep in range(int(n / SR / L) + 1):
+        b = rep * L
+        m = ns(1.05)                                              # inhale: noise through nasal formants, fluttering
+        nz = noise(rng, m)
+        nasal = [0.5 * a + 0.4 * c for a, c in zip(bp(nz, 420, 3.0), bp(nz, 1050, 4.0))]
+        flut = [0.45 + 0.55 * (0.5 + 0.5 * math.sin(TAU * (27 + 6 * i / m) * i / SR)) ** 2 for i in range(m)]
+        grunt = osc([85.0 + 25.0 * i / m for i in range(m)], m, "saw", max_harm=20)
+        env = [math.sin(math.pi * min(1.0, (i / m) * 1.15)) ** 1.2 for i in range(m)]
+        add_into(out, [e * f * (a + 0.35 * g) for e, f, a, g in zip(env, flut, nasal, lp(grunt, 700))], b + 0.05, 1.0)
+        m = ns(1.25)                                              # exhale: a falling nose whistle over breath
+        f = [1500.0 - 350.0 * i / m + 15.0 * math.sin(TAU * 6.0 * i / SR) for i in range(m)]
+        env = [math.sin(math.pi * i / m) ** 1.5 for i in range(m)]
+        add_into(out, mul(osc(f, m), env), b + 1.55, 0.18)
+        add_into(out, mul(bp(noise(rng, m), 900, 0.8), env), b + 1.55, 0.45)
+        add_into(out, mul(lp(burst(rng, ns(0.06), 0.012), 800), [1.0] * ns(0.06)), b + 2.82, 0.4)   # the "puh"
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -2213,6 +2484,43 @@ SOUNDS = [
     ("ThrusterRelight", s_thruster_relight, 1.1, False, 0.15,
      "A mended pod lights again: a deep ignition 'THOOMP' with a crack and a rising whoosh that settles and fades",
      "F7a pod fixed (/Game/Audio/SFX/SFX_ThrusterRelight): at the mended pod's Exhaust socket (a bang from that side). ATT_SFX_Large"),
+    # Stage 13: shore leave (Docs/Art/Brief_Stage13_Lounge.md, "Sounds"); the code loads the first four by name
+    ("ShoreHorn", s_shore_horn, 2.6, False, 0.3,
+     "The recall horn: a cheerful two-note brass air horn 'bah-BAAH' (low then a fourth up), three blasts, a short room tail",
+     "`UShoreLeaveComponent::HornSound` (/Game/Audio/SFX/SFX_ShoreHorn, falls back to SFX_TugHonk): from the post's `HornSpeaker` and both `SM_Lounge_HornSpeaker`s at once. ATT_SFX_Large"),
+    ("HornButton", s_horn_button, 0.4, False, 0.08,
+     "The post's red mushroom: a heavy plastic THUNK, a spring 'boing' and the cap clacking back up",
+     "`AShoreLeavePost::ButtonSound` (/Game/Audio/SFX/SFX_HornButton, falls back to SFX_ButtonPress): at the post's `HornCap`. ATT_SFX_Small"),
+    ("FlipClack", s_flip_clack, 0.05, False, 0.01,
+     "One split-flap card falling: a short dry clack (40 ms); the code varies the pitch per card",
+     "`AShoreLeavePost::FlipClackSound` (/Game/Audio/SFX/SFX_FlipClack): per changed card on the post and the repeater. ATT_SFX_Small"),
+    ("PaxSnore", s_pax_snore, 3.2, True, 0.0,
+     "An alien snore (loop): a fluttering nasal inhale snort, a pause, a whistling nose exhale and a little 'puh'",
+     "`APassengerCharacter::SnoreSound` (/Game/Audio/SFX/SFX_PaxSnore): looped at an Asleep passenger's head, pitch varied per passenger. ATT_SFX_Small"),
+    ("LoungeMuzak", s_lounge_muzak, 20.0, True, 0.0,
+     "The Starview Lounge muzak (loop): a soft synth-organ bossa in F, 96 bpm, 8 bars, vibes tune, rim and shaker",
+     "Lounge ambience: an AmbientSound on the middle sputnik lamp (SM_Lounge_SputnikLamp, world (-900, 260, 320)), quiet (volume 0.25). ATT_SFX_Large"),
+    ("VendingHum", s_vending_hum, 30.0, True, 0.0,
+     "A vending machine idling (loop): a 60 Hz hum and a faint fan; the compressor clicks on for 14 s once a loop",
+     "Lounge ambience: an AmbientSound on each vending machine (start each at a different time), volume 0.3. ATT_SFX_Small"),
+    ("VendingUse", s_vending_use, 1.4, False, 0.12,
+     "Buying a snack: coin clink, a chunky button, a motor whirr and the can thunking into the tray",
+     "A passenger using a vending point (the machine's `Button`, then `Tray`). ATT_SFX_Small"),
+    ("TelescopeCoin", s_telescope_coin, 0.7, False, 0.1,
+     "The coin telescope starts: a coin clink, the chute rattle and the shutter lever's clunk",
+     "A passenger starting a telescope point (the telescope's `Eyepiece`). ATT_SFX_Small"),
+    ("TelescopeTick", s_telescope_tick, 2.0, True, 0.0,
+     "The telescope's clockwork timer (loop): a soft tick-tock, four a second",
+     "Looped at the telescope's `Eyepiece` while a passenger looks. ATT_SFX_Small"),
+    ("PhotoBooth", s_photo_booth, 2.6, False, 0.12,
+     "One sitting: the flash POP, the capacitor whine, then the motor whirr and the print strip sliding out",
+     "A passenger in the booth (the booth's `Flash`; show SM_Lounge_PhotoBooth_Flash_On for 0.1 s on the pop). ATT_SFX_Medium"),
+    ("CorridorTube", s_corridor_tube, 2.0, True, 0.0,
+     "The STAFF ONLY corridor's tired fluorescent tube (loop): a 120 Hz ballast buzz with a faint flutter",
+     "At the corridor's `Lamp_1` while the tube is lit; silent while it is out. ATT_SFX_Small"),
+    ("CorridorCrackle", s_corridor_crackle, 0.45, False, 0.05,
+     "The tube dropping out: a crackly 'zzt-zt' and the starter's tiny 'tink'",
+     "At `Lamp_1` on each flicker dropout. ATT_SFX_Small"),
 ]
 
 

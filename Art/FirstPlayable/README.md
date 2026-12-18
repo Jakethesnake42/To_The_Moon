@@ -2055,6 +2055,56 @@ it. The DOOR camera catches the two coughs at its bottom corners (`40_F7a_Feeds.
 - `SFX_EngineCatch`: 2D, volume 0.6;
 - `SFX_ThrusterRelight`: `ATT_SFX_Large` at the pod, volume 0.9.
 
+## Lounge: shore leave, Gibby's Starview Lounge (passenger stage 13; built 18 Dec 2026; imported headless, all new)
+
+Built by `build_lounge.py` (exec'd as section 18 of `build_first_playable.py`) from `Docs/Art/Brief_Stage13_Lounge.md`.
+Rebuild with `--only Lounge` (writes `Renders/41_Lounge.png` + `_Gray`). The asleep sticker is Pillow:
+`python Art/FirstPlayable/build_zzz_icon.py` (run it before the Blender build: the sheet's last tile loads it). Import:
+`import_to_unreal.py --set Lounge` (49 meshes + `T_Pax_Asleep_Zzz`, report `import_report_Lounge.txt`).
+
+| Mesh | Tris (budget) | Sockets |
+| --- | --- | --- |
+| `SM_Lounge_Shell_Interior` / `_Exterior` | 780 (5,000) / 216 (2,500) | - (11 UCX on the interior; the exterior has none) |
+| `SM_Lounge_Archway` (+ blade sign, starburst; on `MI_Palette_Lamp`) | 2,100 (2,500) | `HornSpeaker_Out` |
+| `SM_Lounge_ArchShutter` | 434 (300) | - (one UCX filling the opening) |
+| `SM_Lounge_WindowCard` / `SM_Lounge_WindowGlass` (one glass slot) | 841 / 18 | - |
+| `SM_Lounge_Telescope` | 952 (1,000) | `Eyepiece`, `Attract` |
+| `SM_Lounge_Vending_Fizz` / `_Snax` / `_Sundae` (glass slot 1) | 1,534 / 1,207 / 1,705 (1,300) | `Button`, `Tray`, `Attract` |
+| `SM_Lounge_PhotoBooth` + `_Flash_Off` / `_On` | 1,071 / 50 | `Attract`, `Sit`, `Flash` |
+| `SM_Lounge_GibbyBoard` | 783 (500) | `Attract` |
+| `SM_Lounge_Bench` | 748 (900) | `Sit_1`, `Sit_2`, `Lie`, `Attract_1`, `Attract_2` |
+| `SM_Lounge_SputnikLamp` (lamp) / `SM_Lounge_MoonRock` (glass slot 1) / `SM_Lounge_Poster_ShoreLeave` | 552 / 496 / 566 | `Light` (sputnik) |
+| `SM_Lounge_HornSpeaker` | 196 (300) | `HornSpeaker` |
+| `SM_Lounge_StaffDoor` / `SM_Lounge_Corridor` / `SM_Lounge_CorridorLamp_On` / `_Off` | 472 / 325 / 112 | `Lamp_1`, `Lamp_2` (corridor) |
+| `SM_Lounge_SupplyCrate` / `_MoreNapkins` / `_Spoons` / `SM_Lounge_MopBucket` | 192 / 240 / 258 / 274 | - |
+| `SM_ShoreLeavePost` | 1,580 (2,500) | `A_Aboard_1.._5`, `A_Clock_1.._3`, `A_ClockWord`, `A_Lamp`, the same with `B_`, `HornCap`, `UsePoint`, `HornSpeaker` |
+| `SM_ShoreLeavePost_HornCap` / `_Lamp_Off` / `_Lamp_On` | 202 / 84 / 84 | - |
+| `SM_Flip_Card_0`..`_9`, `_Blank`, `_Slash` / `SM_Flip_Word_Aboard`, `_SoulsAboard`, `_Recall`, `_Blank` / `SM_Flip_FlapTop` | 46-80 / 46-226 / 12 | - |
+| `SM_Cabin_AboardRepeater` | 108 (300) | `Word`, `Card_1.._5` |
+
+Set total (one of each lounge mesh) 16,284 tris against the brief's about 27,000. Over their own small budgets, all for
+text or product rows: the shutter's card, the poster, the three crate stencils, the Fizz cans and the Sundae cones (plus
+its OUT OF ORDER card), the BE GIBBY board, the moon rock, the cap and the lamp lens.
+
+**Departures from the brief.** The blade sign is raised to Z 360-520 on a chrome mast (the brief's 300-460 ran through the
+lintel plate and the horn speaker); STARVIEW is split into STAR / VIEW (cap 24 cannot fit 110 cm); the BE GIBBY board is
+228 tall (the header cannot sit above a 160 face hole at 190); the arch jambs are the full 25 cm band (world Y -195..-170
+and 130..155, so the rail ends sit 5 cm inside them, and the depot clock is 17 cm aft of the aft jamb); the glass is 2 cm
+into the room (HF Y -1388) with the card at -1408; WindowGlass is a single glass slot; the crates are three meshes; the
+mop bucket moved to world (-455, 885) yaw 180 (at the brief's spot the propped leaf left 61 cm of corridor, now 89).
+
+**Checks** (build log `LOUNGE ...`): every attraction point and socket lands on the brief's table; post axis to the
+nearest berth geometry 103 cm; blade to the berth 167 cm; grey (tiles lit with 1,400 W sputniks): cream walls 163-197,
+carpet 151, planet 218 over walls 188, post head 229 with Ink cards 46, horn cap 98 on collar 180.
+
+**Fix in the shared kit:** `bm_profile_y` now updates normals before ear-clipping its caps (Docs/Gotchas.md). Concave
+XZ profiles in other sections change (for the better) on their next rebuild.
+
+**Sounds** (`Tools/Audio/synth_sfx.py`, imported headless by `Tools/Audio/import_sfx.py`): `SFX_ShoreHorn`,
+`SFX_HornButton`, `SFX_FlipClack`, `SFX_PaxSnore` (the code loads these four by name), `SFX_LoungeMuzak`,
+`SFX_VendingHum`, `SFX_VendingUse`, `SFX_TelescopeCoin`, `SFX_TelescopeTick`, `SFX_PhotoBooth`, `SFX_CorridorTube`,
+`SFX_CorridorCrackle`; slots in `Art/Audio/README.md`.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
