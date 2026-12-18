@@ -81,8 +81,10 @@ BLOWOUT_CHANCE = 0.5                      # share of passenger runs with the sta
 # Cruise and wants (stage 12). The want rules and timers come from the CSV (Wants.*, CruiseSeconds.Passenger); these
 # are guesses about the crew and the level.
 SIGN_OFF_AFTER_S = 5                      # the pilot flips the seat belt sign off this long into Cruise
-POST_CRUISE_S = 40                        # In-flight Events (30 s, stage 11) + Arrival before the dock: open wants can still
-                                          # be served or time out; at the dock they are forgotten
+POST_CRUISE_S = 90                        # In-flight Events (30 s, stage 11) + Arrival before the dock: open wants can still
+                                          # be served or time out; at the dock they are forgotten. F7 docking station
+                                          # (18 Dec 2026): Arrival to the contact is about 60 s for a clean crew (approach
+                                          # 12, turnaround 8, back-in by hand about 40), was 10 (40 before F7; --old-arrival)
 STRETCH_BUCKLE_BEFORE_BURST = 0.5         # x the crew's rebuckle chance: a stretcher out at the end of Cruise is buckled
                                           # before the blowout's burst (10 s in)
 SERVE_DELAY_S = (8, 40)                   # bubble to service for a want the crew answers (x crew speed)
@@ -796,7 +798,11 @@ def main():
     ap.add_argument("--blowout-chance", type=float, default=0.5,
                     help="share of runs with the stage 11 blowout (the plan's decision log says about half)")
     ap.add_argument("--old-layout", action="store_true", help="the 15 m ship's walks (before the 26 m layout)")
+    ap.add_argument("--old-arrival", action="store_true", help="the 12 s automatic docking (before the F7 docking station)")
     args = ap.parse_args()
+    if args.old_arrival:
+        global POST_CRUISE_S
+        POST_CRUISE_S = 40
     set_layout(old=args.old_layout)
     cfg = load_all(args.m3, args.csv)
     global BLOWOUT_CHANCE
