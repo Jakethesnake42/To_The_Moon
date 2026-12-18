@@ -2220,8 +2220,15 @@ bool UToTheMoonCharacterMovementComponent::ApplyPeoplePullVelocity(float DeltaTi
 	const float OwnAlong = static_cast<float>(FVector::DotProduct(Own, Direction));
 	const FVector OwnSide = (Own - Direction * OwnAlong) * Tuning.OwnMaxSpeedCmS;
 
-	// Along: the rough start up to the cap (a corner's extra speed bleeds off at the same rate)
-	const float Cap = Tuning.PullMaxSpeedCmS + OwnAlong * Tuning.OwnMaxSpeedCmS;
+	// Along: the rough start up to the cap (a corner's extra speed bleeds off at the same rate). The cap fades with
+	// distance from the rear door, so the aft end empties and the front of the cabin only stumbles (deterministic from
+	// the position: the owner's prediction and the server agree)
+	float InsideCm = 0.f;
+	if (Pull->GetRearDoorDepth(UpdatedComponent->GetComponentLocation(), InsideCm))
+	{
+		InsideCm = -InsideCm;
+	}
+	const float Cap = Tuning.GetPullCapAtDistance(InsideCm) + OwnAlong * Tuning.OwnMaxSpeedCmS;
 	const float Step = Tuning.PullAccelCmS2 * DeltaTime;
 	Along = Along < Cap ? FMath::Min(Along + Step, Cap) : FMath::Max(Along - Step, Cap);
 

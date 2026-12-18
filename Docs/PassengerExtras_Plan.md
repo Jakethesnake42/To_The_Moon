@@ -1100,6 +1100,21 @@ One piece, used by the blowout (stage 11), the pre-flight door pop (stage 11, Co
   stopped 12-50 cm short of the door. The new numbers aim the out/aboard line at about HF X 1,700, the gap between rows 2
   and 3, so rows 1 and 2 go out and row 3, the service bay and the cockpit doorway (HF 2,000) stay aboard. Each 10 cm/s
   of `PullMaxSpeedCmS` moves that line about 15 cm. To be confirmed in the C4 retest.
+- **C4 retest: the pull reached too far; now shaped by distance.** At 800 / 880 the line sat at about HF X 1,830-1,880
+  (row 3 out in 2.9 s, HF 1,900 and 2,000 stopped 36-46 cm short): about 0.8 of the speed turns into straight-line
+  progress, not the 0.92 the first estimate used. The cap now fades with the distance from the rear door plane:
+  `PullMaxSpeedCmS` 1,000 up to `PullFullSpeedDepthCm` 1,300, falling linearly to `PullFarMaxSpeedCmS` 100 at
+  `PullFarDepthCm` 1,700; `PullAccelCmS2` 1,000. Simulated at 0.74-0.86 efficiency: the hold and rows 1-2 are out by
+  1.9-2.6 s, HF 1,680 by 2.6-3.0 s, row 3 (1,750) ends 2-6 m inside, HF 1,900 and 2,000 are dragged only 2-4 m. The
+  line sits at about `PullFarDepthCm` and moves with it about one for one; `PullFarMaxSpeedCmS` above about 200 lets
+  row 3 slide out again (the cap rises as they move aft). A flat cap cannot give both: with any one speed, everyone
+  ends the same distance further aft, so 40 cm short at the door means 1.5 m short at row 3.
+- **200 ms client lag (C4):** the server does not clip the client's pull. It accepts the client's Pull flag within
+  0.3 s + RTT of the window and only forces it deep inside the burst. The client starts pulling about one one-way
+  latency late (the burst state reaches it late; with lag on the client alone, its server clock estimate also runs
+  ahead by about RTT/2), so it pulls about 0.1-0.2 s less than the host, about 1-1.5 m less reach near the line, plus
+  tumble noise. The shaped pull gets row 2 out 0.4-0.7 s before the burst ends (0.2-0.5 s with that loss), so no start
+  lead was added; if row 2 stays aboard on a lagged client, raise `PullMaxSpeedCmS` before adding one.
 - **Seats that anchor:** any `APilotSeat` occupant (pilot, copilot, docking station, the crew jump seats) is anchored
   against the pull, felt motion and shoves (`UToTheMoonCharacterMovementComponent::IsSeatAnchored`).
 

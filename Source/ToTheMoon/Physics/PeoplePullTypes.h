@@ -65,9 +65,10 @@ struct FPeoplePullState
 
 /**
  *  The people pull's feel (physics-netcode tuning; Docs/PassengerExtras_Plan.md section 7 "Tuning targets"). Defaults
- *  reach those targets on the ship layout: from rest a person covers about 1,690 cm along the path in the 3 s burst,
- *  so anyone in the hold or the aft two thirds of the cabin (up to about 1,610 cm from the rear door) is out, and the
- *  front of the cabin (1,750-1,800 cm) and the cockpit doorway stay aboard.
+ *  reach those targets on the ship layout. The pull is shaped by distance from the rear door: full speed up to
+ *  PullFullSpeedDepthCm, fading to PullFarMaxSpeedCmS at PullFarDepthCm. So the hold and rows 1-2 (HF X up to 1,600)
+ *  are out by about 2.3-2.6 s, row 3 (HF X 1,750) ends 2-6 m inside, and the service bay and the cockpit doorway
+ *  (HF X 1,900-2,000) are only dragged 2-4 m. The line between "out" and "aboard" sits at about HF X 1,700.
  */
 USTRUCT(BlueprintType)
 struct FPeoplePullTuning
@@ -80,14 +81,36 @@ struct FPeoplePullTuning
 
 	/** The rough start: speed along the path builds at this rate (cm/s^2) ... */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "50", ClampMax = "3000"))
-	float PullAccelCmS2 = 800.0f;
+	float PullAccelCmS2 = 1000.0f;
 
-	/** ... up to this speed (cm/s). The main "how far does it reach" knob. Cabin refit (Docs/ShipLayout_Plan.md 19.1, the
-	 *  cabin to HF X 2000): 880 aims the line between "out" and "aboard" at about HF X 1700, the gap between rows 2 and 3
-	 *  (17 m of path from the rear door). Each 10 cm/s moves that line about 15 cm (1.9 s at top speed, about 0.8 of it
-	 *  straight-line progress). The old 26 m cabin used 600 / 700, which stopped its aft end 12-50 cm short. */
+	/** ... up to this speed (cm/s) near the door (closer than PullFullSpeedDepthCm). How hard the aft end is emptied. The
+	 *  C4 test showed about 0.8 of the speed becomes straight-line progress (the aisle, doorways, tumbling). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "100", ClampMax = "2000"))
-	float PullMaxSpeedCmS = 880.0f;
+	float PullMaxSpeedCmS = 1000.0f;
+
+	/** The speed cap (cm/s) far from the door (from PullFarDepthCm on). Forward people only stumble a couple of metres aft.
+	 *  Raising it past about 200 lets row 3 (HF X 1,750) slide out again: the cap rises as they move aft. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0", ClampMax = "2000"))
+	float PullFarMaxSpeedCmS = 100.0f;
+
+	/** Distance from the rear door plane (cm, about HF X) out to which the pull runs at full speed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0", ClampMax = "5000"))
+	float PullFullSpeedDepthCm = 1300.0f;
+
+	/** Distance from the rear door plane (cm) where the cap has faded to PullFarMaxSpeedCmS. THE knob for where the line
+	 *  between "out" and "aboard" falls: it sits about this far from the door (1,700: between rows 2 and 3). Moving it
+	 *  moves the line about as far. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "1", ClampMax = "5000"))
+	float PullFarDepthCm = 1700.0f;
+
+	/** The speed cap (cm/s) at a distance from the rear door plane (cm, positive inside): PullMaxSpeedCmS near the door,
+	 *  fading linearly to PullFarMaxSpeedCmS. */
+	float GetPullCapAtDistance(float InsideCm) const
+	{
+		const float Span = FMath::Max(PullFarDepthCm - PullFullSpeedDepthCm, 1.f);
+		const float Alpha = FMath::Clamp((InsideCm - PullFullSpeedDepthCm) / Span, 0.f, 1.f);
+		return FMath::Lerp(PullMaxSpeedCmS, PullFarMaxSpeedCmS, Alpha);
+	}
 
 	/** A person's own walking during the burst: at most this fast (cm/s) across the flow, or against / with it. About 1 m
 	 *  in the 3 s burst toward a handle, not 5. */

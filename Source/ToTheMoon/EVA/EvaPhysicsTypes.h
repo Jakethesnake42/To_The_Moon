@@ -482,19 +482,28 @@ struct FEvaPhysicsTuning
 	/** The nose cone's outside, aft to fore, from the prism's end (HullPrismLengthCm) to the tip (the last station). The
 	 *  wrap section shrinks to fit between them, so a line along the cone (the nose JobPoint) stays outside it. Empty: the
 	 *  prism runs on unchanged. Defaults from Docs/Art/ShipLayout_Brief.md (cone stations; tip sphere r 25 at HF X 2520),
-	 *  moved +200 cm with the nose for the cabin refit (Docs/ShipLayout_Plan.md 19.1: cone joint 2050, tip about 2750). */
+	 *  moved +200 cm with the nose for the cabin refit (Docs/ShipLayout_Plan.md 19.1: cone joint 2050, tip about 2750).
+	 *  C4 fix: the wrap section is the hull's (round crown) scaled, but the cone's stations are superellipses (exponent 2.5,
+	 *  widest at 45 % of the height) whose upper shoulders stood up to 10 cm OUTSIDE the brief's numbers at HF X 2100-2400
+	 *  (the line cut the cone at HF X 2127-2150, Z 240). These are fitted to SM_ShipExt_NoseCone's own profile
+	 *  (Art/FirstPlayable/build_ship.py cone_free, placed NOSE_DX 200 forward) so the section clears the skin by at least
+	 *  10 cm everywhere from HF X 2060 to the tip, standoff included: wider and taller than the mesh's numbers, on purpose. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hatch|Hull wrap")
 	TArray<FEvaHullStation> HullConeStations = {
-		FEvaHullStation(2150.0f, 362.0f, -20.0f, 220.0f),
-		FEvaHullStation(2250.0f, 300.0f, -20.0f, 218.0f),
-		FEvaHullStation(2320.0f, 241.0f, -19.0f, 214.0f),
-		FEvaHullStation(2391.0f, 172.0f, -16.0f, 206.0f),
-		FEvaHullStation(2475.0f, 100.0f, -10.0f, 190.0f),
-		FEvaHullStation(2550.0f, 82.0f, -4.0f, 160.0f),
-		FEvaHullStation(2600.0f, 74.0f, 0.0f, 125.0f),
-		FEvaHullStation(2650.0f, 66.0f, 5.0f, 85.0f),
-		FEvaHullStation(2700.0f, 57.0f, 10.0f, 45.0f),
-		FEvaHullStation(2745.0f, 31.0f, 29.0f, 1.0f) };
+		FEvaHullStation(2100.0f, 389.0f, -26.0f, 243.0f),
+		FEvaHullStation(2150.0f, 381.0f, -26.0f, 239.0f),
+		FEvaHullStation(2200.0f, 350.0f, -24.0f, 238.0f),
+		FEvaHullStation(2250.0f, 319.0f, -26.0f, 237.0f),
+		FEvaHullStation(2300.0f, 277.0f, -26.0f, 234.0f),
+		FEvaHullStation(2350.0f, 226.0f, -24.0f, 225.0f),
+		FEvaHullStation(2400.0f, 176.0f, -27.0f, 216.0f),
+		FEvaHullStation(2475.0f, 114.0f, -20.0f, 204.0f),
+		FEvaHullStation(2550.0f, 92.0f, -10.0f, 172.0f),
+		FEvaHullStation(2600.0f, 80.0f, -5.0f, 134.0f),
+		FEvaHullStation(2650.0f, 72.0f, 4.0f, 94.0f),
+		FEvaHullStation(2700.0f, 62.0f, 8.0f, 51.0f),
+		FEvaHullStation(2725.0f, 65.0f, -5.0f, 35.0f),
+		FEvaHullStation(2745.0f, 40.0f, 21.0f, 10.0f) };
 
 	/** The tail fin on the crown's centre line, its outline in HF (X, Z) cm (SM_ShipExt_Fin: root X 0-400, tip chord X 20-140
 	 *  at Z 590), and its half thickness. A wrapped line that would cut through it goes over its rim instead. Fewer than 3
