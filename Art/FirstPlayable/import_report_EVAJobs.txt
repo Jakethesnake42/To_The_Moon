@@ -1,0 +1,18 @@
+M_Toon_Master: Used with Niagara Mesh Particles already on
+SM_Airlock_ToolBoard: size 21 x 120 x 96 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Home_Mallet @(13.0, 45.0, 12.0) rot(P 90, Y 90, R 0) scale 1->1', 'Home_PryBar @(7.8, 17.0, 11.0) rot(P 12, Y -90, R 0) scale 1->1', 'Home_RivetGun @(15.0, -2.0, 36.0) rot(P 0, Y 90, R -0) scale 1->1', 'Home_Scraper @(7.3, 49.5, 68.0) rot(P -0, Y -90, R -90) scale 1->1', 'Home_Wrench @(6.8, -50.0, 25.0) rot(P 90, Y -180, R 0) scale 1->1', 'LanyardPeg_Mallet @(7.8, 54.5, 9.0) rot(P 0, Y 0, R -0) scale 1->1', 'LanyardPeg_PryBar @(7.8, 2.0, 4.0) rot(P 0, Y 0, R -0) scale 1->1', 'LanyardPeg_RivetGun @(7.8, -21.0, 52.0) rot(P 0, Y 0, R -0) scale 1->1', 'LanyardPeg_Scraper @(7.8, -6.0, 75.0) rot(P 0, Y 0, R -0) scale 1->1', 'LanyardPeg_Wrench @(7.8, -56.5, 6.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_FX_Shard_Regolith: size 3 x 4 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Shard_Slate: size 3 x 4 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Shard_Teal: size 3 x 4 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_Shard_Walnut: size 3 x 4 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_LanyardCoil: size 11 x 3 x 3 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_Mallet: size 60 x 15 x 22 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Face @(43.0, -0.0, 11.0) rot(P 0, Y 0, R -0) scale 1->1', 'Grip @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lanyard @(-9.5, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1']
+SM_Tool_PryBar: size 74 x 5 x 21 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Claw @(51.2, -0.0, 13.7) rot(P 18, Y 180, R 0) scale 1->1', 'Grip @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lanyard @(-10.0, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1']
+SM_Tool_RivetGun: size 42 x 20 x 29 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Grip @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lanyard @(-1.8, 0.0, -6.8) rot(P -75, Y 180, R -180) scale 1->1', 'Muzzle @(30.3, -0.0, 11.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Tool_Scraper: size 115 x 36 x 4 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Blade @(106.0, -0.0, 0.6) rot(P 0, Y 0, R -0) scale 1->1', 'Grip @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lanyard @(-8.0, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1']
+SM_ZoneOut_BangedOut: size 72 x 40 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_ZoneOut_BangedOut_Flat: size 72 x 39 x 0 cm, slots 1 (MI_Palette), collision prims 0
+SM_ZoneOut_Rivet: size 1 x 5 x 5 cm, slots 1 (MI_Palette), collision prims 0
+SM_ZoneOut_RivetedPlate: size 3 x 100 x 100 cm, slots 1 (MI_Palette), collision prims 1
+SM_Zone_Junk_Foil: size 33 x 53 x 30 cm, slots 1 (MI_Palette), collision prims 0, sockets ['PeelEdge @(-19.5, 25.4, 19.5) rot(P 0, Y 90, R -40) scale 1->1', 'ScrapePoint @(-16.8, 49.5, 23.7) rot(P 40, Y 180, R 0) scale 1->1']
+SM_Zone_Junk_Tape: size 59 x 82 x 50 cm, slots 1 (MI_Palette), collision prims 0, sockets ['PeelEdge @(-10.6, -24.9, 9.5) rot(P 40, Y 180, R 0) scale 1->1', 'ScrapePoint @(-36.8, 6.1, 31.5) rot(P 40, Y 180, R 0) scale 1->1']
+SM_Zone_Junk_Tray: size 32 x 46 x 27 cm, slots 1 (MI_Palette), collision prims 0, sockets ['PeelEdge @(-21.1, -52.9, 20.6) rot(P 37, Y -155, R 16) scale 1->1', 'ScrapePoint @(-31.9, -58.0, 29.6) rot(P 40, Y 180, R 0) scale 1->1']

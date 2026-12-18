@@ -1006,3 +1006,8 @@ Reviewed `git diff 92472d8..HEAD -- Source`. No must-fix found. Known limits (ac
 - [ ] Two players suit up for the last suit at once; two players press CYCLE together; one presses the door button while the other presses CYCLE.
 
 **Call [Claude, 18 Dec 2026]:** the docking station operator also counts as anchored, because `ADockingStation` is an `APilotSeat` and its operator is in movement mode None. They are holding the station's grips, so the blowout and the bumps don't move them, the same as a seated pilot. This is deliberate.
+
+**Calls after C1 [Claude, 18 Dec 2026]:**
+- **Suit locker moves 5 cm forward, to `at_hf(1330,-200,0)`.** The plan's fix (reel 1 10 cm inboard) still left 0 cm between reel 1's crank and the locker's old reel bracket. The 5 cm move gives 4.5 cm and keeps the row 1 seat backs clear.
+- **The nose cone moves too:** `EVA_ShipExt_NoseCone` goes to `at_hf(200,0,0)`. Its socket children follow it +200: `HC_Cam_5_NOSE`, the nose job point and the plate seat. The 19.7 table left the cone out.
+- **The spine rail still ends at HF 1,390,** because the pillbox cap at HF 1,500 doesn't move.

@@ -378,7 +378,7 @@ def f7a_previews():
     scene.collection.children.link(F7AC)
     F7AC.hide_render = True
     start = {o.name for o in PREVIEW.objects}
-    NC = SLM @ sk('SM_ShipExt_NoseCone', 'HullCam_Nose')
+    NC = SLM @ T(NOSE_DX, 0, 0) @ sk('SM_ShipExt_NoseCone', 'HullCam_Nose')     # cabin refit: the cone 2 m forward
     F7A['nc_m'] = NC
     F7A['nc_obj'] = inst('SM_ShipExt_NoseCam', NC)
     CN = SL_EYES['console']
@@ -503,7 +503,7 @@ def f7a_renders():
     for nm, x_, y_, z_, s_ in (('SM_Asteroid_Medium_01', 25.0, 3.0, 1.0, 1.0), ('SM_Asteroid_Large_02', 45.0, -7.0, 2.5, 1.0),
                                ('SM_Asteroid_Small_03', 70.0, 5.0, -3.0, 1.6)):
         if nm in ASSETS:
-            extra.append(inst(nm, SLM @ T(25.45 + x_, y_, 0.3 + z_) @ R(20, 30, 10) @ scl(s_)))
+            extra.append(inst(nm, SLM @ T(25.45 + NOSE_DX + x_, y_, 0.3 + z_) @ R(20, 30, 10) @ scl(s_)))
     for o in extra:
         o.hide_render = False
     keep_samples = getattr(getattr(scene, 'eevee', None), 'taa_render_samples', None)

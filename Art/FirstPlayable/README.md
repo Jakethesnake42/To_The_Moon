@@ -2164,6 +2164,31 @@ the centre) on a cross bar; the door card is 48 x 14, 6 off the housing (cap 4.5
 0.81: line 1 needs 71 cm at full width); the tug's net bag tapers to a rounded cone. The card is on the reader's right
 seen from the hold, which is the PORT side (HF Y -42 to -90, world X -42 to -90): facing aft, starboard is on the left.
 
+## Cabin refit C1: the service bay, jump seats, roundel, ship map, fascia and toilet cubicle (built 18 Dec 2026; new meshes imported headless, the hull and the repair board to import in the editor)
+
+Spec `Docs/ShipLayout_Plan.md` section 19; brief `Docs/Art/Brief_CabinRefit.md`. Code: `build_refit.py` (section 20, exec'd
+after `build_blowout.py`) plus the ship changes in `build_ship.py` (`NOSE_DX = 2.00`). Rebuild and render
+`43_CabinRefit.png` (+ `_Gray`): `blender -b --factory-startup --python build_first_playable.py -- <out> --only Refit`
+(`REFIT_NORENDER=1` skips the sheet). `--only ShipLayout` re-renders 30-33 and 36 with the preview moved.
+
+- **Longer ship.** `SM_ShipExt_Hull` runs to HF X 2050 (bay 1900 has no portholes; sockets `Roundel_Port` / `Roundel_Stbd`
+  at HF (1900, +-220, 108), +X out of the hull). The nose cone, cockpit shell and everything on them keep their meshes
+  (old frame); they are placed 200 further forward (cone actor at `at_hf(200)`, cockpit at `at_hf(2015)`, bulkhead B at
+  `at_hf(2000)`). New `SM_Ship_CabinSegment_Solid` (no portholes, no glass slot) goes at `at_hf(1800)`.
+- **Rails** (`ShipLayout_Rails.csv`): the flank lines gain a point at 1800 and end at the cone ring, now 2040; the cone
+  ring, spurs and windshield top are the old ones moved +200 exactly. The spine still ends at 1390 (the pillbox cap at
+  1500 does not move, so it cannot run on). Rail path worst case 28.87 m (copilot pane), inside the 29 m rule.
+- **Reels:** both reels in the Fore pose (`place_reel_at(..., num=k)` keeps the number plates 1 and 2).
+- **Jump seat:** `SM_Cockpit_JumpSeat` (back, belt halves, lamp ring, sign housing) + `_Pan` on `PanHinge` (6, 0, 47):
+  the hinge is the pan's top back edge, so UE pitch +90 folds it up in front of the back (6-11 from the wall). Lamp
+  `_Lamp_Off/_On` on `Lamp`, mini sign `_Fasten_Off/_On` on `Fasten`.
+- **Cubicle:** `SM_Cabin_WC_Shell` and `_Loo` share the pivot; `_DoorLeaf` (aft leaf, knob, `Slider`, `Leaf2`) on the
+  shell's `DoorHinge`, `_DoorLeaf_Fore` on `Leaf2`; `_Slider_Vacant/_Occupied` on the leaf's `Slider`. Two leaf meshes
+  (not one placed twice) so only the aft leaf has the knob.
+- **Repair board:** the porthole cut-out is filled and a SHIP MAP plate r 28 sits there (no new sockets).
+- Import: `--set CabinRefitNew` (new meshes, headless) and `--set CabinRefit` (`SM_ShipExt_Hull`, `SM_RepairLocker`;
+  loaded in the editor, so run it there). `_Lamp_On` uses MI_Palette_Lamp, `_Fasten_On` MI_Palette_Sign.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

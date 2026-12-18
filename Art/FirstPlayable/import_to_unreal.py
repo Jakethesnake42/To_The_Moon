@@ -24,6 +24,8 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set LoungeFix1   (review 1: board, window card, post)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Blowout   (passenger stage 11 and the Recovery Tug)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set BlowoutFix1   (stage 11 review 1 fixes)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefitNew   (cabin refit C1: new meshes; headless is fine)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefit   (cabin refit C1: the hull and the repair board; in the editor: loaded assets)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -323,6 +325,16 @@ SETS = {
     # the door card 48 x 14, the tug's net bag tapered
     'BlowoutFix1': ['SM_FloatRing_Low', 'SM_FloatRing_Flat', 'SM_LifeRing_ReelPlate', 'SM_SealWarn_TileBracket',
                     'SM_SealWarn_DoorHousing', 'SM_RecoveryTug'],
+    # Cabin refit C1 (ShipLayout_Plan section 19, Brief_CabinRefit.md): the new meshes (nothing loads them yet: headless)
+    'CabinRefitNew': [
+        'SM_Ship_CabinSegment_Solid', 'SM_ShipExt_Roundel', 'SM_Cockpit_JumpSeat', 'SM_Cockpit_JumpSeat_Pan',
+        'SM_Cockpit_JumpSeat_Lamp_Off', 'SM_Cockpit_JumpSeat_Lamp_On', 'SM_Cockpit_JumpSeat_Fasten_Off',
+        'SM_Cockpit_JumpSeat_Fasten_On', 'SM_Cabin_GalleyFascia', 'SM_Cabin_WC_Shell', 'SM_Cabin_WC_DoorLeaf',
+        'SM_Cabin_WC_DoorLeaf_Fore', 'SM_Cabin_WC_Slider_Vacant', 'SM_Cabin_WC_Slider_Occupied', 'SM_Cabin_WC_Loo',
+    ],
+    # Cabin refit C1, re-exports of assets the open editor has loaded (run in the editor, then save there): the hull to
+    # X 2050 with the Roundel_Port / _Stbd sockets; the repair board with the cut-out filled and the SHIP MAP plate
+    'CabinRefit': ['SM_ShipExt_Hull', 'SM_RepairLocker'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -340,7 +352,7 @@ ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
 PAX_MATS = ONLY_SET in (None, 'PassengerBoarding')     # only these runs rebuild the stage 7 materials
 # Meshes whose slot 0 gets MI_Palette_Sign (1.5x glow) instead of MI_Palette (6x): lit sign faces (6x washes thin Ink
 # text out).
-SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn'}   # stage 11 SEAL WARNING door face moved to LAMPS (Review 3)
+SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn', 'SM_Cockpit_JumpSeat_Fasten_On'}   # stage 11 SEAL WARNING door face moved to LAMPS (Review 3)
 # Lamps whose hue carries meaning: slot 0 gets MI_Palette_Lamp (exposure-compensated emissive, ArtStyle "Emissive lamps
 # keep their hue"). The lit call lens moved here from SIGN_FACES (its Signal Blue must stay blue, not clip to cyan).
 # A --set PassengerMoods run only loads MI_Palette_Lamp (falls back to MI_Palette if a FlightDeck run never built it).
@@ -376,6 +388,8 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # post's ALL ABOARD lamp (their non-glow cells look as on MI_Palette)
          'SM_Lounge_Archway', 'SM_Lounge_SputnikLamp', 'SM_Lounge_CorridorLamp_On', 'SM_Lounge_PhotoBooth_Flash_On',
          'SM_ShoreLeavePost_Lamp_On',
+         # cabin refit: the jump seat's lit belt lamp (belted = Go Green)
+         'SM_Cockpit_JumpSeat_Lamp_On',
          # (the PR 25 CREW OUTSIDE lens, airlock lamps and chest box were cut in the ship layout cleanup; the DOORS & AIR
          # panel uses the F6a airlock lenses above)
          }

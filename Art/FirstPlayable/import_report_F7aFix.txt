@@ -1,0 +1,15 @@
+T_UI_HullCamLabels: 128 x 128, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_NO_MIPMAPS: 13>, never stream True
+M_HullCamScreen: Unlit, Custom HLSL (barrel 0.06, 5-step Ink / ScopeAmber_Glow / Starlight, scanlines, label atlas, rounded edge, PowerOn, Roll) x Brightness x EyeAdaptationInverse; params Feed, Labels, Channel (0 AUTO .. 5 NOSE, 6 DOCK; 8-row label atlas), PowerOn, Roll, Brightness, InkUV, AmberUV, StarUV
+SM_FX_Puff_Ink: size 17 x 17 x 20 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_EngineLimitLamp_Off: size 7 x 15 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_EngineLimitLamp_On: size 7 x 15 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_HullCamPlate: size 9 x 14 x 0 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Knob @(-2.5, -0.0, 0.4) rot(P 0, Y 0, R -0) scale 1->1']
+SM_FlightDeck_ThrottleRedLine: size 2 x 14 x 9 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_ThrottleRedLine_Off: size 2 x 14 x 9 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_ThrusterLamp_L_Amber: size 7 x 15 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_ThrusterLamp_L_Off: size 7 x 15 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_ThrusterLamp_L_Red: size 7 x 15 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_ThrusterLamp_R_Amber: size 7 x 15 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_ThrusterLamp_R_Off: size 7 x 15 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_ThrusterLamp_R_Red: size 7 x 15 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_ShipExt_NoseCam: size 23 x 10 x 21 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Base @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lens @(11.5, 0.0, -15.0) rot(P 0, Y 0, R -0) scale 1->1']

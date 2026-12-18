@@ -1,0 +1,15 @@
+SM_Cabin_GalleyFascia: size 9 x 180 x 115 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cabin_WC_DoorLeaf: size 30 x 6 x 190 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Leaf2 @(30.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Slider @(15.0, -1.5, 145.0) rot(P -0, Y -90, R -0) scale 1->1']
+SM_Cabin_WC_DoorLeaf_Fore: size 30 x 3 x 190 cm, slots 1 (MI_Palette), collision prims 1
+SM_Cabin_WC_Loo: size 48 x 42 x 128 cm, slots 1 (MI_Palette), collision prims 1
+SM_Cabin_WC_Shell: size 96 x 90 x 206 cm, slots 1 (MI_Palette), collision prims 5, sockets ['DoorHinge @(14.5, 2.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'ExitPoint @(45.0, -60.0, -0.0) rot(P -0, Y -90, R -0) scale 1->1', 'Slider @(29.5, 0.5, 145.0) rot(P -0, Y -90, R -0) scale 1->1', 'StowawaySpot @(47.0, 38.0, 0.0) rot(P -0, Y -90, R -0) scale 1->1', 'UsePoint @(45.0, -0.0, 110.0) rot(P -0, Y -90, R -0) scale 1->1']
+SM_Cabin_WC_Slider_Occupied: size 0 x 15 x 4 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cabin_WC_Slider_Vacant: size 0 x 15 x 4 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cockpit_JumpSeat: size 12 x 51 x 104 cm, slots 1 (MI_Palette), collision prims 1, sockets ['ExitPoint @(75.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'EyePoint @(30.0, -0.0, 122.0) rot(P 0, Y 0, R -0) scale 1->1', 'Fasten @(3.0, -0.0, 128.0) rot(P 0, Y 0, R -0) scale 1->1', 'Lamp @(6.0, -18.0, 121.2) rot(P 0, Y 0, R -0) scale 1->1', 'PanHinge @(6.0, -0.0, 47.0) rot(P 0, Y 0, R -0) scale 1->1', 'SitPoint @(27.0, -0.0, 47.0) rot(P 0, Y 0, R -0) scale 1->1', 'UsePoint @(9.0, -0.0, 90.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Cockpit_JumpSeat_Fasten_Off: size 0 x 14 x 5 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cockpit_JumpSeat_Fasten_On: size 0 x 14 x 5 cm, slots 1 (MI_Palette_Sign), collision prims 0
+SM_Cockpit_JumpSeat_Lamp_Off: size 10 x 10 x 5 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cockpit_JumpSeat_Lamp_On: size 10 x 10 x 5 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Cockpit_JumpSeat_Pan: size 47 x 46 x 5 cm, slots 1 (MI_Palette), collision prims 1
+SM_ShipExt_Roundel: size 0 x 63 x 62 cm, slots 1 (MI_Palette), collision prims 0
+SM_Ship_CabinSegment_Solid: size 200 x 416 x 370 cm, slots 1 (MI_Palette), collision prims 7
