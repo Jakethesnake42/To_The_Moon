@@ -67,8 +67,9 @@ struct FPeoplePullState
  *  The people pull's feel (physics-netcode tuning; Docs/PassengerExtras_Plan.md section 7 "Tuning targets"). Defaults
  *  reach those targets on the ship layout. The pull is shaped by distance from the rear door: full speed up to
  *  PullFullSpeedDepthCm, fading to PullFarMaxSpeedCmS at PullFarDepthCm. So the hold and rows 1-2 (HF X up to 1,600)
- *  are out by about 2.3-2.6 s, row 3 (HF X 1,750) ends 2-6 m inside, and the service bay and the cockpit doorway
- *  (HF X 1,900-2,000) are only dragged 2-4 m. The line between "out" and "aboard" sits at about HF X 1,700.
+ *  are out by about 2.0-2.3 s, row 3 (HF X 1,750) ends 3.5-6 m inside, and the service bay and the cockpit doorway
+ *  (HF X 1,900-2,000) are only dragged 2-3 m. The line between "out" and "aboard" sits at about HF X 1,650-1,700. The
+ *  last DoorFunnelDepthCm before the door steer everyone onto the opening's centre line.
  */
 USTRUCT(BlueprintType)
 struct FPeoplePullTuning
@@ -86,7 +87,7 @@ struct FPeoplePullTuning
 	/** ... up to this speed (cm/s) near the door (closer than PullFullSpeedDepthCm). How hard the aft end is emptied. The
 	 *  C4 test showed about 0.8 of the speed becomes straight-line progress (the aisle, doorways, tumbling). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "100", ClampMax = "2000"))
-	float PullMaxSpeedCmS = 1000.0f;
+	float PullMaxSpeedCmS = 1100.0f;
 
 	/** The speed cap (cm/s) far from the door (from PullFarDepthCm on). Forward people only stumble a couple of metres aft.
 	 *  Raising it past about 200 lets row 3 (HF X 1,750) slide out again: the cap rises as they move aft. */
@@ -98,10 +99,44 @@ struct FPeoplePullTuning
 	float PullFullSpeedDepthCm = 1300.0f;
 
 	/** Distance from the rear door plane (cm) where the cap has faded to PullFarMaxSpeedCmS. THE knob for where the line
-	 *  between "out" and "aboard" falls: it sits about this far from the door (1,700: between rows 2 and 3). Moving it
-	 *  moves the line about as far. */
+	 *  between "out" and "aboard" falls: it sits about this far from the door (1,650: just aft of the middle of rows 2 and
+	 *  3, so row 3 keeps 3 m or more). Moving it moves the line about as far. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "1", ClampMax = "5000"))
-	float PullFarDepthCm = 1700.0f;
+	float PullFarDepthCm = 1650.0f;
+
+	/** The door funnel: within this distance of the rear door's plane (cm), the pull steers people onto the opening's
+	 *  centre line, so they come through the door instead of pinning on a jamb (C4 retest: people 100 cm to port stuck on
+	 *  the port jamb, the open leaf and the door button). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Door funnel", meta = (ClampMin = "0", ClampMax = "2000"))
+	float DoorFunnelDepthCm = 500.0f;
+
+	/** How fast the sideways offset from the centre line closes (1/s): the wanted sideways speed is this times the offset. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Door funnel", meta = (ClampMin = "0", ClampMax = "20"))
+	float DoorFunnelSteerPerSecond = 4.0f;
+
+	/** The centring speed's top (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Door funnel", meta = (ClampMin = "0", ClampMax = "2000"))
+	float DoorFunnelMaxLateralCmS = 400.0f;
+
+	/** How fast the sideways speed turns to the centring one (cm/s^2). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Door funnel", meta = (ClampMin = "0", ClampMax = "20000"))
+	float DoorFunnelLateralAccelCmS2 = 4000.0f;
+
+	/** Half the opening's width (cm; the rear door is 170 wide between the jambs). Centred = within this minus the
+	 *  capsule's radius minus DoorFunnelMarginCm of the centre line (crew, radius 55: 22 cm; passengers, 34: 43 cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Door funnel", meta = (ClampMin = "10", ClampMax = "500"))
+	float DoorOpeningHalfWidthCm = 85.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Door funnel", meta = (ClampMin = "0", ClampMax = "100"))
+	float DoorFunnelMarginCm = 8.0f;
+
+	/** Not centred yet near the plane: the speed toward the door is held to DoorFunnelSlowSpeedCmS plus this times the
+	 *  distance to the plane (1/s), so nobody hits a jamb at full speed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Door funnel", meta = (ClampMin = "0", ClampMax = "50"))
+	float DoorFunnelBrakePerSecond = 6.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Door funnel", meta = (ClampMin = "0", ClampMax = "2000"))
+	float DoorFunnelSlowSpeedCmS = 150.0f;
 
 	/** The speed cap (cm/s) at a distance from the rear door plane (cm, positive inside): PullMaxSpeedCmS near the door,
 	 *  fading linearly to PullFarMaxSpeedCmS. */

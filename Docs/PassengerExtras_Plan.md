@@ -1115,6 +1115,27 @@ One piece, used by the blowout (stage 11), the pre-flight door pop (stage 11, Co
   ahead by about RTT/2), so it pulls about 0.1-0.2 s less than the host, about 1-1.5 m less reach near the line, plus
   tumble noise. The shaped pull gets row 2 out 0.4-0.7 s before the burst ends (0.2-0.5 s with that loss), so no start
   lead was added; if row 2 stays aboard on a lagged client, raise `PullMaxSpeedCmS` before adding one.
+- **Round 2 (shaped pull retest):**
+  - **Door funnel.** People who stopped about 40 cm inside were pinned about 100 cm to port, on the port jamb, the
+    open leaf and the inside door button. The opening is X -85..+85, and a crew capsule (r 55) passes only within
+    about 30 cm of the centre line. Within `DoorFunnelDepthCm` 500 of the door plane, the pull now steers onto the
+    centre line: a sideways speed of 4/s times the offset, up to 400 cm/s, reached at 4,000 cm/s^2. Until someone is
+    centred (within 85 - capsule radius - 8 cm: 22 for crew, 43 for passengers), the speed toward the door is held
+    to 150 + 6/s times the distance left. This is position-based in `ApplyPeoplePullVelocity`, so client and server
+    agree.
+  - **Nobody leaves silently.** After the burst, people who were pulled and stayed within 8 m of the door are
+    watched for 3 s. Anyone whose leftover speed carries them over the plane is ejected like the burst's own (log
+    "sliding on after the burst"; `OnPersonEjected` with the burst's source).
+  - **No outward stumble by the door.** Within 4 m of the door the after-burst tumble pushes no one along the path:
+    crew get no stumble shove, passengers are knocked down in place. The old 150 cm/s stumble along the path carried
+    people out after the burst.
+  - **Line pulled back.** `PullMaxSpeedCmS` is now 1,100 and `PullFarDepthCm` 1,650 (simulated at 0.82-0.9):
+    - rows 1-2 are out by 2.0-2.3 s;
+    - HF 1,680 is out at 2.7-2.9 s;
+    - row 3 ends 3.7-6 m inside;
+    - HF 1,900 and 2,000 are dragged 2.5-3 m before the tumble.
+  - **LIFE RING rope.** It now starts at the reel body's `LineExit` socket (the fairlead), falling back to (12, 0, -20)
+    under the drum.
 - **Seats that anchor:** any `APilotSeat` occupant (pilot, copilot, docking station, the crew jump seats) is anchored
   against the pull, felt motion and shoves (`UToTheMoonCharacterMovementComponent::IsSeatAnchored`).
 

@@ -107,6 +107,9 @@ public:
 	/** Where Location is along the rear door's outward normal (cm; > 0 is past the door's plane). False without an airlock. */
 	bool GetRearDoorDepth(const FVector& Location, float& OutDepthCm) const;
 
+	/** The rear door's opening centre and its outward normal (unit). False without an airlock. */
+	bool GetRearDoorFrame(FVector& OutCentre, FVector& OutOutward) const;
+
 	/** The drift an ejected person leaves the door with (cm/s, world): EjectDriftCmS mostly aft (the rear door's
 	 *  outward normal), turned by up to EjectSpreadDeg of yaw and EjectPitchSpreadDeg of pitch by Seed and the burst's
 	 *  serial (the same on every machine). CrossingLocation: where they crossed the door plane; off the centre line they
@@ -176,6 +179,11 @@ private:
 	TArray<FPullTrack> Tracks;
 	bool bServerBurstOpen = false;
 
+	/** Server: people the burst left near the rear door, watched for a few seconds after it (AfterWatchUntil, server
+	 *  time): one who slides out on what is left of their speed is ejected like the burst's own, never silently. */
+	TArray<FPullTrack> AfterTracks;
+	double AfterWatchUntil = 0.0;
+
 	TArray<FOutsideTrack> Outside;
 
 	/** Server: the start of a burst: who is on the path, seats, hands and shoulders, the pawn wall for passengers. */
@@ -186,6 +194,12 @@ private:
 
 	/** Server: the burst ended: the tumble, the log, the pawn wall. */
 	void FinishBurst();
+
+	/** Server, each tick after a burst: AfterTracks' crossings of the door plane. */
+	void TickAfterBurst();
+
+	/** Server: Track's person crossed the rear door plane (When: for the log). */
+	void EjectTrack(FPullTrack& Track, const TCHAR* When);
 
 	/** Server, each tick: the passengers outside. */
 	void TickOutside(float DeltaSeconds);

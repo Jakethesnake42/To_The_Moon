@@ -51,6 +51,15 @@ namespace TTMPeoplePullLocal
 	/** The knock-down slide after the burst (cm/s along the path). */
 	constexpr float PeoplePullKnockSlideCmS = 100.0f;
 
+	/** After the burst: closer than this to the rear door's plane (cm), the tumble gets no slide along the path (that
+	 *  would carry them out of the door after the burst; C4 retest). */
+	constexpr float PeoplePullTumbleDoorClearCm = 400.0f;
+
+	/** After the burst, people who stayed aboard within this of the rear door's plane (cm) are watched for
+	 *  PeoplePullAfterWatchSeconds: one who slides out on what is left of their speed is ejected like the burst's own. */
+	constexpr float PeoplePullAfterWatchDepthCm = 800.0f;
+	constexpr double PeoplePullAfterWatchSeconds = 3.0;
+
 	/** A tiny hash for the ejection spread (the same on every machine). */
 	uint32 PeoplePullHash(uint32 A, uint32 B)
 	{
@@ -148,6 +157,18 @@ bool UPeoplePullComponent::IsPullActiveNow(const UObject* WorldContextObject)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The flow path (any side)
+
+bool UPeoplePullComponent::GetRearDoorFrame(FVector& OutCentre, FVector& OutOutward) const
+{
+	const AEvaAirlock* Airlock = UEvaWorldSubsystem::GetAirlock(this);
+	if (!Airlock)
+	{
+		return false;
+	}
+	Airlock->GetHatchPlane(OutCentre, OutOutward);
+	OutOutward = OutOutward.GetSafeNormal();
+	return !OutOutward.IsNearlyZero();
+}
 
 bool UPeoplePullComponent::GetRearDoorDepth(const FVector& Location, float& OutDepthCm) const
 {
@@ -392,6 +413,7 @@ void UPeoplePullComponent::BeginBurst()
 	}
 	bServerBurstOpen = true;
 	Tracks.Reset();
+	AfterTracks.Reset();	// a new burst tracks everyone again
 	UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this);
 
 	for (TActorIterator<ACharacter> It(World); It; ++It)
@@ -489,18 +511,59 @@ void UPeoplePullComponent::TickBurst()
 		}
 		const bool bCrossed = Track.LastDepthCm <= 0.0f && Depth > 0.0f;
 		Track.LastDepthCm = Depth;
-		if (!bCrossed)
+		if (bCrossed)
 		{
+			EjectTrack(Track, TEXT(""));
+		}
+	}
+}
+
+void UPeoplePullComponent::EjectTrack(FPullTrack& Track, const TCHAR* When)
+{
+	using namespace TTMPeoplePullLocal;
+	APawn* Person = Track.Person.Get();
+	if (!Person || Track.bEjected)
+	{
+		return;
+	}
+	Track.bEjected = true;
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Pull] %s is out of the rear door (%s)%s, %.0f cm travelled in %.1f s."), *PeoplePullName(Person),
+		PeoplePullSourceName(PullState.Source), When, Track.TravelledCm, static_cast<float>(GetServerTimeNow() - PullState.ServerStartTime));
+	if (Track.bPassenger)
+	{
+		StartOutsideDrift(Person, PullState.Source);
+	}
+	OnPersonEjected.Broadcast(Person, PullState.Source);
+}
+
+void UPeoplePullComponent::TickAfterBurst()
+{
+	using namespace TTMPeoplePullLocal;
+	const bool bExpired = GetServerTimeNow() > AfterWatchUntil;
+	for (int32 Index = AfterTracks.Num() - 1; Index >= 0; --Index)
+	{
+		FPullTrack& Track = AfterTracks[Index];
+		APawn* Person = Track.Person.Get();
+		float Depth = 0.0f;
+		if (!Person || !GetRearDoorDepth(Person->GetActorLocation(), Depth))
+		{
+			AfterTracks.RemoveAtSwap(Index);
 			continue;
 		}
-		Track.bEjected = true;
-		UE_LOG(LogCargoPhysics, Log, TEXT("[Pull] %s is out of the rear door (%s), %.0f cm travelled in %.1f s."), *PeoplePullName(Person),
-			PeoplePullSourceName(PullState.Source), Track.TravelledCm, static_cast<float>(GetServerTimeNow() - PullState.ServerStartTime));
-		if (Track.bPassenger)
+		const FVector Now = Person->GetActorLocation();
+		Track.TravelledCm += static_cast<float>(FVector::Dist(Now, Track.Last));
+		Track.Last = Now;
+		const bool bCrossed = Track.LastDepthCm <= 0.0f && Depth > 0.0f;
+		Track.LastDepthCm = Depth;
+		if (bCrossed && !IsAnchored(Person) && !(Track.bPassenger && IsPassengerOutside(Person)))
 		{
-			StartOutsideDrift(Person, PullState.Source);
+			EjectTrack(Track, TEXT(" sliding on after the burst"));
+			AfterTracks.RemoveAtSwap(Index);
 		}
-		OnPersonEjected.Broadcast(Person, PullState.Source);
+		else if (bExpired)
+		{
+			AfterTracks.RemoveAtSwap(Index);
+		}
 	}
 }
 
@@ -535,9 +598,20 @@ void UPeoplePullComponent::FinishBurst()
 		{
 			continue;
 		}
-		// Still aboard after a pull: the tumble where they are
+		// Near the door: watched for a while (what is left of their speed may still carry them out: then they are ejected
+		// like the burst's own, never silently)
+		float Depth = Track.LastDepthCm;
+		GetRearDoorDepth(Now, Depth);
+		Track.LastDepthCm = Depth;
+		if (Depth > -PeoplePullAfterWatchDepthCm)
+		{
+			FPullTrack& Watch = AfterTracks.Add_GetRef(Track);
+			Watch.Last = Now;
+		}
+		// Still aboard after a pull: the tumble where they are. Not along the path by the door: that slide carried people
+		// out of it after the burst (C4 retest)
 		FVector Direction;
-		if (!GetPullDirection(Now, Direction))
+		if (Depth > -PeoplePullTumbleDoorClearCm || !GetPullDirection(Now, Direction))
 		{
 			Direction = FVector::ZeroVector;
 		}
@@ -551,15 +625,19 @@ void UPeoplePullComponent::FinishBurst()
 		}
 		else if (UToTheMoonCharacterMovementComponent* Move = PeoplePullMove(Person))
 		{
-			if (!Move->IsOutside() && Move->MovementMode != MOVE_None)
+			// By the door the crew get no stumble shove at all: their own move brakes them (a late shove from the server
+			// could land after they slid out)
+			if (!Move->IsOutside() && Move->MovementMode != MOVE_None && !Direction.IsNearlyZero())
 			{
 				Move->ShoveCharacter(Direction * Tuning.CrewStumbleSpeedCmS, TEXT("people pull tumble"));
 				++Tumbled;
 			}
 		}
 	}
-	UE_LOG(LogCargoPhysics, Log, TEXT("[Pull] Burst %d over: %d out, %d tumbled, %d tracked."), PullState.Serial, Out, Tumbled, Tracks.Num());
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Pull] Burst %d over: %d out, %d tumbled, %d tracked, %d watched by the door."), PullState.Serial, Out,
+		Tumbled, Tracks.Num(), AfterTracks.Num());
 	Tracks.Reset();
+	AfterWatchUntil = GetServerTimeNow() + PeoplePullAfterWatchSeconds;
 }
 
 void UPeoplePullComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -579,8 +657,12 @@ void UPeoplePullComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 			FinishBurst();
 		}
 	}
+	else if (AfterTracks.Num() > 0)
+	{
+		TickAfterBurst();
+	}
 	TickOutside(DeltaTime);
-	if (!bServerBurstOpen && Outside.Num() == 0)
+	if (!bServerBurstOpen && Outside.Num() == 0 && AfterTracks.Num() == 0)
 	{
 		SetComponentTickEnabled(false);
 	}
@@ -794,6 +876,7 @@ void UPeoplePullComponent::ServerResetForMission()
 		}
 	}
 	Tracks.Reset();
+	AfterTracks.Reset();
 	// The life ring back on its hook (a ring left out on its rope would start the next mission outside)
 	if (UWorld* World = GetWorld())
 	{

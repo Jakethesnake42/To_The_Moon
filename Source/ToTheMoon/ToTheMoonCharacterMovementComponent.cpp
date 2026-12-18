@@ -2235,7 +2235,35 @@ bool UToTheMoonCharacterMovementComponent::ApplyPeoplePullVelocity(float DeltaTi
 	// Sideways: only their own wish survives (the flow funnels them)
 	Side += (OwnSide - Side).GetClampedToMaxSize(Tuning.SideBrakeCmS2 * DeltaTime);
 
-	const FVector NewFlat = Direction * Along + Side;
+	FVector NewFlat = Direction * Along + Side;
+
+	// The door funnel: the last few metres steer onto the opening's centre line, and anyone not centred yet near the plane
+	// is slowed, so nobody pins on a jamb (position and velocity only: the owner's prediction and the server agree)
+	FVector DoorCentre, DoorOut;
+	if (InsideCm > 0.f && InsideCm < Tuning.DoorFunnelDepthCm && Pull->GetRearDoorFrame(DoorCentre, DoorOut))
+	{
+		const FVector OutFlat = FVector(DoorOut.X, DoorOut.Y, 0.f).GetSafeNormal();
+		FVector FromDoor = UpdatedComponent->GetComponentLocation() - DoorCentre;
+		FromDoor.Z = 0.f;
+		const FVector Offset = FromDoor - OutFlat * FVector::DotProduct(FromDoor, OutFlat);
+		const float OffsetCm = static_cast<float>(Offset.Size());
+		if (!OutFlat.IsNearlyZero() && OffsetCm > 0.5f)
+		{
+			const FVector OffsetDir = Offset / OffsetCm;
+			float VOut = static_cast<float>(FVector::DotProduct(NewFlat, OutFlat));
+			float VOff = static_cast<float>(FVector::DotProduct(NewFlat, OffsetDir));
+			const float WantOff = -FMath::Min(OffsetCm * Tuning.DoorFunnelSteerPerSecond, Tuning.DoorFunnelMaxLateralCmS);
+			VOff += FMath::Clamp(WantOff - VOff, -Tuning.DoorFunnelLateralAccelCmS2 * DeltaTime, Tuning.DoorFunnelLateralAccelCmS2 * DeltaTime);
+			const float Radius = CharacterOwner ? CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.f;
+			const float PassCm = FMath::Max(Tuning.DoorOpeningHalfWidthCm - Radius - Tuning.DoorFunnelMarginCm, 5.f);
+			if (OffsetCm > PassCm)
+			{
+				VOut = FMath::Min(VOut, Tuning.DoorFunnelSlowSpeedCmS + InsideCm * Tuning.DoorFunnelBrakePerSecond);
+			}
+			NewFlat = OutFlat * VOut + OffsetDir * VOff;
+		}
+	}
+
 	Velocity.X = NewFlat.X;
 	Velocity.Y = NewFlat.Y;
 	return true;
