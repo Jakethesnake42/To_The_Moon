@@ -340,8 +340,7 @@ ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
 PAX_MATS = ONLY_SET in (None, 'PassengerBoarding')     # only these runs rebuild the stage 7 materials
 # Meshes whose slot 0 gets MI_Palette_Sign (1.5x glow) instead of MI_Palette (6x): lit sign faces (6x washes thin Ink
 # text out).
-SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn',
-              'SM_SealWarn_DoorFace_On'}       # stage 11: the lit SEAL WARNING door lamp face carries text
+SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn'}   # stage 11 SEAL WARNING door face moved to LAMPS (Review 3)
 # Lamps whose hue carries meaning: slot 0 gets MI_Palette_Lamp (exposure-compensated emissive, ArtStyle "Emissive lamps
 # keep their hue"). The lit call lens moved here from SIGN_FACES (its Signal Blue must stay blue, not clip to cyan).
 # A --set PassengerMoods run only loads MI_Palette_Lamp (falls back to MI_Palette if a FlightDeck run never built it).
@@ -361,6 +360,7 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # F6a EVA: the lit lenses (their Ink marks sit on non-glow cells, so they stay dark)
          'SM_Airlock_Lens_Green_On', 'SM_Airlock_Lens_Orange_On', 'SM_Airlock_Lens_Red_On', 'SM_Airlock_HomeLamp_On',
          'SM_SealWarn_Tile_On',                                  # stage 11: the lit SEAL WARNING tile
+         'SM_SealWarn_DoorFace_On',                              # stage 11 Review 3: a reserved-colour lit face is a lamp
          'SM_Suit_ChestLamp_On', 'SM_Suit_Beacon_On', 'SM_FlightDeck_CrewLamp_On', 'SM_FlightDeck_AdriftLamp_On',
          # Pillbox: the lit lamps and the zap-ring bolt
          'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_On', 'SM_Pillbox_Bolt',

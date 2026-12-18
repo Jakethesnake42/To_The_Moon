@@ -534,3 +534,28 @@ pill), at a fixed size while the body shrinks.
 - **Stacking:** where two pills' screen boxes overlap, the farther one moves up by its height plus 2 px (repeat for a
   third), so they never sit on top of each other.
 - Debug text (the cyan status block in the joiner view) is not part of this; it is off in Shipping.
+
+### Review 3, addendum: the door lamp on `MI_Palette_Lamp` (art-director, 18 Dec 2026)
+
+Re-shot after the swap (`s11_RI_lamp_on_server.png`, `s11_RI_lamp12_on_client1.png`): lit face (255, 118, 107) at 3 m,
+letters (114, 56, 49), off face (55, 49, 39), 12 m (246, 126, 118).
+
+**Verdict: accepted as it is. No further change, no child material.** My 3 m numbers in item 1 were the swatch's own
+values, which no emissive survives in the hold's exposure; they were the wrong bar. The bar is ArtStyle's lamp test (the
+lit pixel keeps its swatch's strongest channel and is not white), and this face passes it with room: R leads G by 137
+and B by 148. In the shot it reads red on its slate frame, the letters are dark and legible, and it blinks.
+- **Letters:** (114, 56, 49) is not a glow cell. A glow-cell letter would measure like the face (255, 118, 107); these
+  sit at about half of it. That is the red bleeding into thin strokes at 3 m (anti-aliasing and bloom). In grey they sit
+  about 78 levels under the face (luma 68 against 146), so they read.
+- **Off face:** (55, 49, 39) is the Ink cell lit by the hold's bright ceiling. It is an unlit surface, so it can't get
+  lower, and the on/off flip is about 95 levels of luma. That is the read the blink needs.
+- **Why not a dimmer child instance (`MI_Palette_Lamp_SealRed`):** it would split the lamp language. This would be the
+  only red lamp on its own strength, and the next agent would have to know about it. It would also dim the 12 m read,
+  which is the one that matters, to fix a 3 m number nobody sees as wrong.
+- **Corrected pass numbers for any lit Hazard Red face on `MI_Palette_Lamp`** (replacing item 1's 3 m line):
+  - Lit face: R 230 or more, with G and B each at least 100 under R.
+  - Letters or icon: luma at least 50 under the lit face's luma.
+  - Off face: luma 60 or less.
+  - 12 m: R 170 or more and R at least 100 over G (unchanged).
+- Nothing for editor-operator or pipeline-artist. The import script change (`SM_SealWarn_DoorFace_On` in `LAMPS`) still
+  stands so a re-import keeps the swap.

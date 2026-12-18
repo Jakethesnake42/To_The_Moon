@@ -621,6 +621,9 @@ Brief: `Docs/Art/Brief_Stage11_Blowout.md`. **[art-director, 18 Dec 2026]**
   goes off to Ink, see "Damage lamps") and pairs
   its hue with a shape; Ink legends on a lit face are never emissive. Pass test: the lit lens's
   centre pixel keeps its swatch's strongest channel and is not white. **[art-director, 16 Dec 2026]**
+  Expect a lit Hazard Red face to clip toward coral up close in the hold, about (255, 118, 107) at 3 m: that passes (R
+  leads G and B by 100 or more). Don't make a dimmer per-colour instance to chase the swatch's own values.
+  **[art-director, 18 Dec 2026, stage 11]**
 - **`GoGreen_Lamp` (palette cell 23, `#1DB07A`): the lit Go Green lens on `MI_Palette_Lamp`.** On that material
   `GoGreen_Glow` reads pale cyan in PIE (122, 220, 209): the tonemapper lifts its red channel about 75 levels, far
   more than it lifts orange or red, and the lens came out paler and bluer than the unlit Go Green legend dot beside it.
