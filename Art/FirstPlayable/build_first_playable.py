@@ -148,10 +148,13 @@ def make_player_palette():
     import io
     buf = io.StringIO(newline='')
     w = csv.writer(buf)
-    w.writerow(['Index', 'Name', 'Hex', 'U', 'V', 'Trim', 'TetherPair', 'BodyMI', 'TrimMI', 'PairMI'])
+    # BandMI / PipingMI: the indoor uniform's collar and cuffs (EVA_Brief Review 1 F6d fix 3): the body colour with its
+    # trim piping, except Shuttle Orange (the uniform's own colour): solid Cabin Teal with Ink piping
+    w.writerow(['Index', 'Name', 'Hex', 'U', 'V', 'Trim', 'TetherPair', 'BodyMI', 'TrimMI', 'PairMI', 'BandMI', 'PipingMI'])
     for i, (n, hx, tr, pa) in enumerate(PLAYER_SW):
+        band, pipe = ('MI_SuitTrim_CabinTeal', 'MI_SuitTrim_Ink') if n == 'ShuttleOrange' else ('MI_Suit_' + n, 'MI_SuitTrim_' + tr)
         w.writerow([i, n, '#' + hx, round((i + 0.5) / 8, 4), 0.5, tr, pa, 'MI_Suit_' + n, 'MI_SuitTrim_' + tr,
-                    'MI_SuitTrim_' + pa])
+                    'MI_SuitTrim_' + pa, band, pipe])
     csv_path = os.path.join(OUT, 'Textures', 'Palette_Player.csv')
     old = open(csv_path, newline='').read() if os.path.isfile(csv_path) else ''
     if ONLY and ONLY != 'F6d' and old == buf.getvalue():

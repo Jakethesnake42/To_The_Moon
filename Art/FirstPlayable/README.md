@@ -1264,7 +1264,7 @@ of the board).
 | SM_Tool_Scraper | "JUNK-B-GONE": chrome tube 1 m, Hi-Vis sleeve, Cabin Teal wedge head 36 wide, Ink blade | 223 (500) | 2 UCX: handle box, head box |
 | SM_Tool_PryBar | Ink hex crowbar, Hi-Vis sleeve, chrome split claw, chrome chisel, PRY HERE / (NOT HERE) tag | 400 (400) | 2 UCX: shank box, claw hull |
 | SM_Tool_LanyardCoil | 10 cm coiled cord segment (Cabin Teal, 4 turns) | 96 (96) | none |
-| SM_Airlock_ToolBoard | Outside tool board 120 x 80, header plate, halos, J-pegs, lanyard pegs | 1365 (2000) | 1 UCX box (the slab) |
+| SM_Airlock_ToolBoard | Outside tool board 104 x 80 (F6d Review 1; was 120), header plate, halos, J-pegs, lanyard pegs | 1362 (2000) | 1 UCX box (the slab) |
 | SM_ZoneOut_Rivet | Chrome rivet head r 2.5 | 36 (40) | none |
 | SM_ZoneOut_RivetedPlate | The hull plate riveted on: no handles, four rivets, INSPECTED stamp, Go Green check sticker | 643 (650) | 1 UCX box 100 x 100 x 2.5 |
 | SM_ZoneOut_BangedOut / _Flat | Mallet fix: five flat Station Panel facets, chalk loop, chalk OK and tick (bent and flat plate) | 83 / 83 (200) | none |
@@ -1297,9 +1297,25 @@ Every tool's pivot is the centre of its Hi-Vis grip: the hand. +X runs along the
 - **Tool board** (stand-alone, not placed): pivot = the board's bottom centre on the wall, +X out of the wall, +Z up, +Y =
   the reader's right (Blender; flip Y in Unreal). `Home_Mallet`, `Home_RivetGun`, `Home_Scraper`, `Home_PryBar`,
   `Home_Wrench`: attach the tool's pivot to the socket with a zero relative transform. `Home_Wrench` is the second
-  `SM_Tool_Wrench` (F5 mesh, reused). `LanyardPeg_<Tool>`: the peg tip, +X out, where a racked tool's lanyard hangs. The
-  scraper's head hangs over the board's top right corner (by design: keep 15 cm clear above the board there). The board
-  needs 1.2 x 1.0 m of flat wall; place it in the hold beside the rear door once the redesign settles.
+  `SM_Tool_Wrench` (F5 mesh, reused). `LanyardPeg_<Tool>`: the peg tip, +X out, where a racked tool's lanyard hangs.
+  **EVA_Brief Review 1 (F6d): 104 wide** (was 120), so its chrome edge is about 9 cm clear of the hold's porthole rings
+  each side; the tools are re-laid inside it and the height stays 80. The 115 cm scraper cannot fit inside 104 x 90 at
+  any angle (its head is 36 wide), so it hangs **head-down up the board's right edge**: its grip at the top on two pegs,
+  its head 25 to 37 cm below the board's bottom right, below the porthole rings. The board needs 1.04 m of flat wall and
+  40 cm clear under its right half; nothing hangs over the top any more (the header is centred).
+  Socket names are unchanged. Positions (cm, Blender (x out, y reader's right, z up); Unreal Y = -y):
+
+  | Socket | Was | Now | Tool axes (Blender) |
+  | --- | --- | --- | --- |
+  | `Home_Scraper` | (7.3, -49.5, 68) | (7.3, 44, 69) | +X down (was +X to the reader's right), +Z into the wall |
+  | `Home_Mallet` | (13, -45, 12) | (13, -39.5, 26.5) | unchanged (+X up, head up) |
+  | `Home_RivetGun` | (15, 2, 36) | (15, 6.3, 52.3) | unchanged (barrel left) |
+  | `Home_PryBar` | (7.8, -17, 11) | (7.8, -30, 11) | unchanged (rising 12 deg) |
+  | `Home_Wrench` | (6.8, 50, 25) | (6.8, 33, 28) | unchanged (+X up) |
+  | `LanyardPeg_Mallet` / `_Scraper` / `_RivetGun` / `_PryBar` / `_Wrench` | y, z (-54.5, 9) / (6, 75) / (21, 52) / (-2, 4) / (56.5, 6) | (-33, 20) / (36, 74) / (25.3, 68.3) / (-15, 4) / (24, 5); x 7.8 | +X out |
+
+  Clearances (build log): tools 4.5 cm or more apart, lanyard pegs 2.7 cm or more from any tool, every tool 1 cm or more
+  off the board's front.
 - **Rivets:** `SM_ZoneOut_Rivet` is +X out (the kit's socket convention, not the brief's +Z), so it attaches to
   `SM_Tool_HullPlate`'s `Rivet_1`..`Rivet_4` with no rotation. One per rivet done; hide them at Fixed.
 - **Riveted plate:** same pivot and axes as `SM_Tool_HullPlate` (the seat point, +X out of the front, +Z up the plate). At
@@ -1348,8 +1364,9 @@ attenuation and volume to `Art/Audio/README.md`. `PryCreak` is the one loop (1 s
   hull) to fit 650; the rivet heads are 10-sided.
 - `SM_ZoneOut_BangedOut_Flat` is extra: the flat flank plates need their own facets. The chalk OK sits on the orange stripe
   beside the patch (chalk on Hull Cream is too faint).
-- The board's header is its own cream plate above the board, left of centre, because the scraper's head hangs over the top
-  right corner; the scraper rides across the top.
+- The board's header is its own cream plate above the board, centred (F6d Review 1; it was left of centre while the
+  scraper's head hung over the top right corner). The scraper now hangs head-down up the right edge, its head below the
+  board (it cannot fit inside 104 x 90 at any angle).
 - The pry bar lost 12 tris on its split ring (6-sided) to hit 400 exactly; the lanyard coil is 14 helix steps over 4 turns,
   open ends (96).
 - Four coloured shard meshes (`SM_FX_Shard_Slate`, `_Teal`, `_Walnut`, `_Regolith`) instead of tinting one shard: the
@@ -1724,7 +1741,8 @@ python Tools/Audio/synth_sfx.py HullCamChannel HullCamOn
 
 - `Textures/T_Palette_Player.png` (128 x 16, sRGB) and `T_Palette_Player_RMA.png` (R 0.5 rough, G 0 metal, B 0): one row of
   eight 16 px cells, in this order: JetBlack, CherryRed, CobaltBlue, Grape, Avocado, ShuttleOrange, HarvestGold, MoonWhite.
-  `Textures/Palette_Player.csv` lists each cell's U, V, trim swatch, tether pair and the three MI names the code uses.
+  `Textures/Palette_Player.csv` lists each cell's U, V, trim swatch, tether pair and the five MI names the code uses
+  (`BodyMI`, `TrimMI`, `PairMI` for the suit; `BandMI`, `PipingMI` for the uniform's collar and cuffs).
 - Material slots by name (the importer matches the name, not the index):
   `PlayerColour` (the suit colour), `PlayerTrim` (the trim: Starlight on the dark four, Ink on Avocado, Harvest Gold and
   Moon White, Cabin Teal on Shuttle Orange), `TetherPair` (the tether's second colour: Hull Cream, Ink for Moon White).
@@ -1733,15 +1751,18 @@ python Tools/Audio/synth_sfx.py HullCamChannel HullCamOn
 - Default order when players join: Shuttle Orange, Cobalt Blue, Moon White, Jet Black. Players pick a colour at the suit
   rack in the hold (coordinator's call; the pick is gameplay code).
 - The indoor uniform stays Shuttle Orange (ArtStyle) and carries the player colour on its collar and cuffs (coordinator's
-  call). The Shuttle Orange player's collar and cuffs read only by their Cabin Teal piping indoors.
+  call). EVA_Brief Review 1 rule: the bands are the body colour with trim piping, except for Shuttle Orange (the uniform's
+  own colour): solid Cabin Teal bands with Ink piping. The collar and cuff have their own slots, `UniformBand` and
+  `UniformPiping`; `Palette_Player.csv`'s `BandMI` / `PipingMI` columns carry the rule (the code just reads them). The
+  import gives them the default player's MI_SuitTrim_CabinTeal / MI_SuitTrim_Ink.
 
 | Mesh | Tris (budget) | Slots | Pivot, attach | Collision |
 | --- | --- | --- | --- | --- |
 | `SM_Suit_Glove_L` / `_R` | 244 (250) | 0 palette, 1 PlayerTrim (cuff ring, knuckle bar) | the wrist; +X toward the fingers, +Z the back of the hand. `hand_l` / `hand_r` | none |
 | `SM_Suit_Boot_L` / `_R` | 212 (300) | 0 palette (Ink sole), 1 PlayerTrim (foot, cuff, roll) | the ankle; the sole 12.1 below. `foot_l` / `foot_r`. L and R are the same shape | none |
 | `SM_Suit_KneePad` | 44 (80) | PlayerTrim | the pad's back centre, +X out of the knee. `calf_l` / `calf_r` at the knee | none |
-| `SM_Uniform_Collar` | 232 | 0 PlayerColour, 1 PlayerTrim piping | the neck's base; +X forward (the opening). `neck_01`, only while NOT suited | none |
-| `SM_Uniform_Cuff` | 192 | 0 PlayerColour, 1 PlayerTrim piping | the band centre on the arm axis, +X toward the hand. `lowerarm_l` / `_r` above the wrist, NOT suited | none |
+| `SM_Uniform_Collar` | 232 | 0 UniformBand, 1 UniformPiping | the neck's base; +X forward (the opening). `neck_01`, only while NOT suited. A 6 cm ring | none |
+| `SM_Uniform_Cuff` | 192 | 0 UniformBand, 1 UniformPiping | the band centre on the arm axis, +X toward the hand. `lowerarm_l` / `_r` above the wrist, NOT suited. 8 cm wide | none |
 | `SM_Suit_Helmet` (rebuilt) | 1116 | + 2 PlayerColour (crest middle), 3 PlayerTrim (crest edges) | unchanged | unchanged |
 | `SM_Suit_Backpack` (rebuilt) | 794 | + 1 PlayerColour (side stripes) | unchanged | unchanged |
 | `SM_Suit_ChestBox` (rebuilt) | 252 | + 1 PlayerColour (edge band) | unchanged | unchanged |
@@ -1799,14 +1820,16 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
   20). The selector plate is on the block's aft face at Z 47.
 - The cabinet is 36 x 30 (brief 34 x 28) so the plate and knobs fit round a full-size 24 x 18 screen; the bezel is 2.5.
 - The uniform collar and cuffs are extra (coordinator's call). In the previews the stand-in's arms are fatter than the
-  mannequin's, so the cuff is drawn 1.3x round there.
+  mannequin's, so the cuff is drawn 1.3x round there (and the collar 1.12x).
+- Review 1 (F6d) accepted the monitor placement, the 36 x 30 cabinet and the shared boot shape; the bands fix and the
+  narrower tool board (section "F6b" above) are built.
 
 ### Import and placement (editor-operator, in order)
 
 1. Run `--set PassengerBoarding` once if `M_Pax_Placeholder` is missing. Then, in the open editor (Python console):
    `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6d`
-   It imports 11 new meshes and re-imports 7 in place. Read `import_report_F6d.txt` and check:
-   - 18 meshes;
+   It imports 11 new meshes and re-imports 8 in place (with the 104 cm tool board). Read `import_report_F6d.txt` and check:
+   - 19 meshes;
    - the suit MIs and RT_HullCam;
    - M_HullCamScreen built;
    - the helmet showing 4 slots, the tether 2.

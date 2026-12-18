@@ -89,6 +89,9 @@ def f6_loft(o0, z0, o1, z1, cap1=True):
 
 
 # ================================================================ 22. suit parts
+MAT_UB, MAT_UP = slot_mat('UniformBand'), slot_mat('UniformPiping')
+
+
 def _f6d_suit_parts():
     for side, L in ((1, 'L'), (-1, 'R')):
         ts = -side                                   # the thumb: +Y is the wearer's left with the palm down
@@ -124,18 +127,21 @@ def _f6d_suit_parts():
     kp.add(pb, 'CabinTeal', (0.015, 0, 0))
 
     # the uniform's collar and cuffs (coordinator's call, 17 Dec 2026: the indoor uniform carries the player colour too)
-    co = Asset('SM_Uniform_Collar', 'Uniform collar, F6d (coordinator\'s call: the indoor uniform carries the player colour on the collar and cuffs, so friends are easy to tell apart inside): a 60s mandarin collar 4.5 high round a neck r 6.6-7.4, open 50 deg at the front, MATERIAL SLOT 0 PlayerColour, with a piping 7 mm square along its top edge on SLOT 1 PlayerTrim. Pivot at the neck\'s base centre, +Z up the neck, +X forward (the opening). Attach at neck_01 while the crew member is NOT suited (hidden while suited). No collision.', nocol=True)
-    co.mats = [MAT_PC, MAT_PT]
+    # EVA_Brief Review 1 (F6d) fix 3: the bands are the body colour with trim piping, except for Shuttle Orange (the
+    # uniform's own colour): solid Cabin Teal bands with Ink piping. Own slot names, so the code picks BandMI / PipingMI
+    # from Palette_Player.csv and the rule lives in the data. Widened: the collar a 6 cm ring, the cuffs 8 cm.
+    co = Asset('SM_Uniform_Collar', 'Uniform collar, F6d (coordinator\'s call: the indoor uniform carries the player colour on the collar and cuffs, so friends are easy to tell apart inside; Review 1: a 6 cm ring): a 60s mandarin collar 6 high (a 5.2 band and a piping 8 mm tall along its top edge) round a neck r 6.6-7.5, open 50 deg at the front, MATERIAL SLOT 0 UniformBand, SLOT 1 UniformPiping. The code puts BandMI / PipingMI from Palette_Player.csv on them (the body colour and its trim; Shuttle Orange: Cabin Teal and Ink). Pivot at the neck\'s base centre, +Z up the neck, +X forward (the opening). Attach at neck_01 while the crew member is NOT suited (hidden while suited). No collision.', nocol=True)
+    co.mats = [MAT_UB, MAT_UP]
     co.section = 'F6d'
-    co.add(f6_ring([(0.066, 0.0), (0.074, 0.0), (0.071, 0.045), (0.065, 0.045)], 25, 335, 14), 'ShuttleOrange')
-    co.add(f6_ring([(0.067, 0.043), (0.075, 0.043), (0.075, 0.050), (0.067, 0.050)], 25, 335, 14), 'CabinTeal',
+    co.add(f6_ring([(0.066, 0.0), (0.074, 0.0), (0.071, 0.052), (0.065, 0.052)], 25, 335, 14), 'ShuttleOrange')
+    co.add(f6_ring([(0.066, 0.051), (0.075, 0.051), (0.075, 0.060), (0.066, 0.060)], 25, 335, 14), 'CabinTeal',
            mat_index=1)
-    cf = Asset('SM_Uniform_Cuff', 'Uniform cuff, F6d: a band r 4.6-5.2 x 6 long round the forearm near the wrist, MATERIAL SLOT 0 PlayerColour, with a piping round its hand end on SLOT 1 PlayerTrim. Pivot at the band centre on the arm\'s axis, +X toward the hand. Place two (one mesh for both arms) on lowerarm_l / lowerarm_r just above the wrist while NOT suited. No collision.', nocol=True)
-    cf.mats = [MAT_PC, MAT_PT]
+    cf = Asset('SM_Uniform_Cuff', 'Uniform cuff, F6d (Review 1: 8 cm): a band r 4.6-5.2 x 7.2 long round the forearm near the wrist and a piping 8 mm wide round its hand end (r 4.7-5.6), 8 cm in all, MATERIAL SLOT 0 UniformBand, SLOT 1 UniformPiping (BandMI / PipingMI from Palette_Player.csv, as the collar). Pivot at the band centre on the arm\'s axis, +X toward the hand. Place two (one mesh for both arms) on lowerarm_l / lowerarm_r just above the wrist while NOT suited. No collision.', nocol=True)
+    cf.mats = [MAT_UB, MAT_UP]
     cf.section = 'F6d'
-    cf.add(f6_ring([(0.046, -0.03), (0.052, -0.03), (0.052, 0.024), (0.046, 0.024)], 0, 360, 12), 'ShuttleOrange',
+    cf.add(f6_ring([(0.046, -0.040), (0.052, -0.040), (0.052, 0.032), (0.046, 0.032)], 0, 360, 12), 'ShuttleOrange',
            mat=R(0, 90, 0))
-    cf.add(f6_ring([(0.047, 0.024), (0.056, 0.024), (0.056, 0.032), (0.047, 0.032)], 0, 360, 12), 'CabinTeal',
+    cf.add(f6_ring([(0.047, 0.032), (0.056, 0.032), (0.056, 0.040), (0.047, 0.040)], 0, 360, 12), 'CabinTeal',
            mat=R(0, 90, 0), mat_index=1)
 
 
@@ -658,12 +664,23 @@ def f6_colours(cell_name):
     return body, trim, pair
 
 
+def f6_band(cell_name):
+    """(band, piping) swatch names of the indoor uniform's collar and cuffs (Review 1 fix 3)."""
+    _, hx, tr, pa = next(p for p in PLAYER_SW if p[0] == cell_name)
+    return ('CabinTeal', 'Ink') if cell_name == 'ShuttleOrange' else (None, tr)
+
+
 def f6_paint(objs, cell_name, body_too=()):
     body, trim, pair = f6_colours(cell_name)
+    swd = {s_[0]: s_ for s_ in SW}
+    bnd, pip = f6_band(cell_name)
+    band = body if bnd is None else f6_mat('M_pv_Trim_' + bnd, swd[bnd][1], swd[bnd][2], swd[bnd][3])
+    piping = f6_mat('M_pv_Trim_' + pip, swd[pip][1], swd[pip][2], swd[pip][3])
     for o in objs:
         for slot in o.material_slots:
             nm = slot.material.name if slot.material else ''
-            m = {'PlayerColour': body, 'PlayerTrim': trim, 'TetherPair': pair}.get(nm)
+            m = {'PlayerColour': body, 'PlayerTrim': trim, 'TetherPair': pair, 'UniformBand': band,
+                 'UniformPiping': piping}.get(nm)
             if o in body_too:
                 m = body
             if m is not None:
@@ -700,7 +717,7 @@ def f6_suit(base, cell_name, number=1, tether=None, unsuited=False):
             os_.append(inst(f'SM_Suit_Boot_{L}', base @ T(0, sy * 0.10, 0.121)))
             os_.append(inst('SM_Suit_KneePad', base @ T(0.07, sy * 0.10, 0.52)))
     if unsuited:
-        os_.append(inst('SM_Uniform_Collar', base @ T(0, 0, 1.47) @ Matrix.Diagonal((1.12, 1.12, 1.0, 1.0))))
+        os_.append(inst('SM_Uniform_Collar', base @ T(0, 0, 1.485) @ Matrix.Diagonal((1.12, 1.12, 1.0, 1.0))))
         head = pv_mesh(f'pv_f6_head{k}', [(bm_sphere(0.11, 14, 8), 'StationPanel', base @ T(0, 0, 1.64))]
                        + [(bm_box(0.24, 0.11, 0.10, 0.03, 1), 'PanelSlate', base @ T(0.04, sy * 0.10, 0.05)) for sy in (1, -1)])
         os_.append(head)

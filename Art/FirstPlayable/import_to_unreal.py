@@ -64,12 +64,13 @@ hull, wings, pods, mast, the inner door frame, the flat outer zone plate). The p
 door leaf's porthole get M_Windshield_Glass on their glass slot. Run FlightDeck before it once. README "Ship layout".
 F6d (build_f6d.py, Docs/Art/EVA_Brief.md sections 22-23) imports the suit trim (gloves, boots, knee pad), the uniform
 collar and cuff, the Hull-O-Vision monitor, its selector plate, the hull camera and its boom, and re-imports the meshes
-it rebuilt in place (helmet, backpack, chest box, tether segment, console, fin, wing). It imports T_Palette_Player /
+it rebuilt in place (helmet, backpack, chest box, tether segment, console, fin, wing, and the 104 cm tool board). It imports T_Palette_Player /
 _RMA (Textures, from build_first_playable.py) and T_UI_HullCamLabels (Textures/Icons, from build_f6d_textures.py:
 nearest, no mips), (re)builds MI_Suit_<colour> x 8 (children of M_Pax_Placeholder on the player palette, SwatchUV from
 Palette_Player.csv), MI_SuitTrim_Starlight / _Ink / _CabinTeal / _HullCream (the main palette), RT_HullCam (160 x 120)
 and M_HullCamScreen. Slots are matched by name: PlayerColour gets MI_Suit_ShuttleOrange, PlayerTrim
-MI_SuitTrim_CabinTeal, TetherPair MI_SuitTrim_HullCream (the code swaps in each player's MIs from Palette_Player.csv),
+MI_SuitTrim_CabinTeal, TetherPair MI_SuitTrim_HullCream, the uniform's UniformBand / UniformPiping
+MI_SuitTrim_CabinTeal / MI_SuitTrim_Ink (the code swaps in each player's MIs from Palette_Player.csv),
 M_HullCamScreen the screen material. Any later run loads them if they exist (else MI_Palette and a NOTE). Run
 PassengerBoarding before it once (M_Pax_Placeholder). README "F6d".
 """
@@ -222,6 +223,8 @@ SETS = {
         # rebuilt in place (player-colour slots; the console's cheek block; the hull camera sockets)
         'SM_Suit_Helmet', 'SM_Suit_Backpack', 'SM_Suit_ChestBox', 'SM_Tether_Segment', 'SM_FlightDeck_Console',
         'SM_ShipExt_Fin', 'SM_ShipExt_Wing',
+        # Review 1 (F6d): the tool board at 104 wide, its tools re-laid (same Home_* / LanyardPeg_* socket names)
+        'SM_Airlock_ToolBoard',
     ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
@@ -787,7 +790,9 @@ def build_f6d_materials():
                        f'{r["Hex"]}; trim {r["TrimMI"]}, tether pair {r["PairMI"]}')
         with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
             uv = {r['Name']: (float(r['U']), float(r['V'])) for r in csv.DictReader(f)}
-        for sw in sorted({r['Trim'] for r in rows} | {r['TetherPair'] for r in rows}):
+        trims = {r['Trim'] for r in rows} | {r['TetherPair'] for r in rows}
+        trims |= {r[c][len('MI_SuitTrim_'):] for r in rows for c in ('BandMI', 'PipingMI') if r[c].startswith('MI_SuitTrim_')}
+        for sw in sorted(trims):
             mi = get_or_create(f'MI_SuitTrim_{sw}', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
             mel.set_material_instance_parent(mi, pax)
             mel.set_material_instance_vector_parameter_value(mi, 'SwatchUV', unreal.LinearColor(uv[sw][0], 1.0 - uv[sw][1], 0, 0))
@@ -886,7 +891,10 @@ def _load_or(path, fallback, what):
 SLOT_MATS = {'PlayerColour': _load_or(f'{MAT_DIR}/{SUIT_DEFAULT[0]}', None, 'PlayerColour'),
              'PlayerTrim': _load_or(f'{MAT_DIR}/{SUIT_DEFAULT[1]}', None, 'PlayerTrim'),
              'TetherPair': _load_or(f'{MAT_DIR}/{SUIT_DEFAULT[2]}', None, 'TetherPair'),
-             'M_HullCamScreen': _load_or(f'{MAT_DIR}/M_HullCamScreen', None, 'the hull camera screen')}
+             'M_HullCamScreen': _load_or(f'{MAT_DIR}/M_HullCamScreen', None, 'the hull camera screen'),
+             # the uniform's collar and cuffs, default player (Shuttle Orange): Cabin Teal bands, Ink piping (Review 1)
+             'UniformBand': _load_or(f'{MAT_DIR}/MI_SuitTrim_CabinTeal', None, 'UniformBand'),
+             'UniformPiping': _load_or(f'{MAT_DIR}/MI_SuitTrim_Ink', None, 'UniformPiping')}
 
 # ---------------------------------------------------------------- meshes (legacy FBX path: honours UCX and our options)
 unreal.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 0')

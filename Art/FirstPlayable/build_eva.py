@@ -2493,19 +2493,24 @@ def _evj_lanyard():
 
 
 # ---------------------------------------------------------------- 13. the outside tool board (stand-alone)
-BRD_W, BRD_H = 1.20, 0.80
+# EVA_Brief Review 1 (F6d): 104 wide (was 120) so its chrome edge is about 9 cm clear of the hold's porthole rings each
+# side. The 115 cm scraper cannot fit inside 104 x 90 at any angle (head 36 wide), so it hangs head-down on the right:
+# its handle up the board's right edge, the head 25-37 cm below the board (where there is no porthole ring). The other
+# four fit inside 80 tall, so the height stays 80.
+BRD_W, BRD_H = 1.04, 0.80
 BF = FACE['+X']                           # board drawing frame: u = reader's right (+Y), v = up (+Z), z = out (+X)
-BRD_IN = rect(-0.585, 0.015, 0.585, 0.785)
+BRD_IN = rect(-BRD_W / 2 + 0.015, 0.015, BRD_W / 2 - 0.015, BRD_H - 0.015)
 _c12, _s12 = math.cos(math.radians(12)), math.sin(math.radians(12))
+SCR_U, SCR_V = 0.44, 0.69                 # the scraper's grip centre (head down)
 EVJ_HOME = {                              # each tool's pivot in its home pose (board local: x out, y = u, z = v)
-    'Scraper': ('SM_Tool_Scraper', sock_xz(Vector((0.073, -0.495, 0.68)), (0, 1, 0), (-1, 0, 0))),
-    'Mallet': ('SM_Tool_Mallet', sock_xz(Vector((0.13, -0.45, 0.12)), (0, 0, 1), (0, 1, 0))),
-    'RivetGun': ('SM_Tool_RivetGun', sock_xz(Vector((0.15, 0.02, 0.36)), (0, -1, 0), (0, 0, 1))),
-    'PryBar': ('SM_Tool_PryBar', sock_xz(Vector((0.078, -0.17, 0.11)), (0, _c12, _s12), (0, -_s12, _c12))),
-    'Wrench': ('SM_Tool_Wrench', sock_xz(Vector((0.068, 0.50, 0.25)), (0, 0, 1), (1, 0, 0))),
+    'Scraper': ('SM_Tool_Scraper', sock_xz(Vector((0.073, SCR_U, SCR_V)), (0, 0, -1), (-1, 0, 0))),
+    'Mallet': ('SM_Tool_Mallet', sock_xz(Vector((0.13, -0.395, 0.265)), (0, 0, 1), (0, 1, 0))),
+    'RivetGun': ('SM_Tool_RivetGun', sock_xz(Vector((0.15, 0.063, 0.523)), (0, -1, 0), (0, 0, 1))),
+    'PryBar': ('SM_Tool_PryBar', sock_xz(Vector((0.078, -0.30, 0.11)), (0, _c12, _s12), (0, -_s12, _c12))),
+    'Wrench': ('SM_Tool_Wrench', sock_xz(Vector((0.068, 0.33, 0.28)), (0, 0, 1), (1, 0, 0))),
 }
-EVJ_LPEG = {'Mallet': (-0.545, 0.09), 'Scraper': (0.06, 0.75), 'RivetGun': (0.21, 0.52), 'PryBar': (-0.02, 0.04),
-            'Wrench': (0.565, 0.06)}
+EVJ_LPEG = {'Mallet': (-0.33, 0.20), 'Scraper': (0.36, 0.74), 'RivetGun': (0.253, 0.683), 'PryBar': (-0.15, 0.04),
+            'Wrench': (0.24, 0.05)}
 
 
 def evj_tool_polys(key):
@@ -2540,11 +2545,11 @@ def evj_peg(a, u, v, x_end, up=0.022, r=0.009):
 
 
 def _evj_board():
-    a = Asset('SM_Airlock_ToolBoard', 'Outside tool board (the F5 shadow board\'s sibling), stand-alone: Panel Slate board 120 W x 80 H x 3 (1 off the wall), chrome edge strip round it; a Hull Cream header plate 90 x 14 above it (v 82-96, left of centre: the scraper\'s head hangs past the board\'s top right) with the G badge r 5, OUTSIDE TOOLS (Ink cap 6) and HOLD ON TO TOOLS. AND SHIP. (Ink cap 1.5); Hull Cream halos 1.2 cm larger than each tool in its home pose, 1 mm proud; chrome J-pegs under every tool; a chrome lanyard peg beside each. Layout seen from the room, left to right: the scraper across the top (blade end right, head hanging over the board\'s top right corner), under it the mallet (head up), the rivet gun (barrel left), the pry bar (rising diagonal, claw up at the right), the second wrench (jaw up, on a peg through its ring). Pivot = the board\'s bottom centre on the wall: +X out of the wall, +Z up, +Y = the reader\'s right. Sockets Home_Mallet, Home_RivetGun, Home_Scraper, Home_PryBar, Home_Wrench (each tool\'s pivot in its home pose), LanyardPeg_<Tool> (the peg tips, +X out). One UCX box round the board slab; every tool at home is 1 cm or more clear of it.')
+    a = Asset('SM_Airlock_ToolBoard', 'Outside tool board (the F5 shadow board\'s sibling), stand-alone: Panel Slate board 104 W x 80 H x 3 (1 off the wall; Review 1 F6d: 104 wide, about 9 cm clear of the hold\'s porthole rings each side), chrome edge strip round it; a Hull Cream header plate 90 x 14 above it (v 82-96, centred) with the G badge r 5, OUTSIDE TOOLS (Ink cap 6) and HOLD ON TO TOOLS. AND SHIP. (Ink cap 1.5); Hull Cream halos 1.2 cm larger than each tool in its home pose, 1 mm proud; chrome J-pegs under every tool; a chrome lanyard peg beside each. Layout seen from the room: the mallet (head up) at the left, the rivet gun (barrel left) top middle, the pry bar along the bottom (rising diagonal, claw up at the right), the second wrench (jaw up, on a peg through its ring) right of the pry bar, and the scraper head-down up the right edge (grip at the top on two pegs; the 115 cm scraper cannot fit inside the board at any angle, so its head hangs 25 to 37 cm below the board\'s bottom right, where the porthole rings are not; leave 40 cm of clear wall under the board\'s right half). Pivot = the board\'s bottom centre on the wall: +X out of the wall, +Z up, +Y = the reader\'s right. Sockets Home_Mallet, Home_RivetGun, Home_Scraper, Home_PryBar, Home_Wrench (each tool\'s pivot in its home pose), LanyardPeg_<Tool> (the peg tips, +X out). One UCX box round the board slab; every tool at home is 1 cm or more clear of it.')
     a.add(bm_extrude(rrect(BRD_W, BRD_H, 0.06, 3, 0, BRD_H / 2), 0.01, 0.04, back=False), 'PanelSlate', mat=BF)
-    a.add(bm_rim(rrect(BRD_W + 0.004, BRD_H + 0.004, 0.062, 3, 0, BRD_H / 2), rrect(1.17, 0.77, 0.045, 3, 0, BRD_H / 2), 0.01, 0.0415),
+    a.add(bm_rim(rrect(BRD_W + 0.004, BRD_H + 0.004, 0.062, 3, 0, BRD_H / 2), rrect(BRD_W - 0.03, BRD_H - 0.03, 0.045, 3, 0, BRD_H / 2), 0.01, 0.0415),
           'ChromeTrim', mat=BF)
-    HDX = -0.10
+    HDX = 0.0                             # centred: nothing hangs over the top any more (was -0.10)
     a.add(bm_extrude(rrect(0.90, 0.14, 0.02, 2, HDX, 0.89), 0.01, 0.02, cham=0.003, back=False), 'HullCream', mat=BF)
     badge(a, 0.05, BF @ T(HDX - 0.39, 0.89, 0.0205))
     text(a, 'OUTSIDE TOOLS', 0.06, 'Ink', BF, HDX + 0.055, 0.905, 0.0205, max_w=0.72)
@@ -2553,12 +2558,13 @@ def _evj_board():
     halo(a, [p for ps in polys.values() for p in ps], 0.041, frame=BF, clip_rect=BRD_IN)
     EVJ['board_polys'] = polys
     # pegs under the tools (u, v of the rod's centre, rod end x)
-    pegs = [(-0.25, 0.655, 0.105), (0.20, 0.655, 0.105),                    # scraper: under the tube
-            (-0.51, 0.464, 0.22), (-0.39, 0.464, 0.22),                     # mallet: under the head, either side of the handle
-            (-0.22, 0.441, 0.19), (-0.075, 0.326, 0.215),                   # rivet gun: under the barrel, under the battery
-            (0.50, 0.109, 0.095)]                                           # wrench: through its ring
+    sv = SCR_V - 0.08 - 0.012                                               # under the grip sleeve's lower end
+    pegs = [(SCR_U - 0.028, sv, 0.105), (SCR_U + 0.028, sv, 0.105),          # scraper: either side of the tube
+            (-0.455, 0.609, 0.22), (-0.335, 0.609, 0.22),                   # mallet: under the head, either side of the handle
+            (-0.177, 0.604, 0.19), (-0.032, 0.489, 0.215),                  # rivet gun: under the barrel, under the battery
+            (0.33, 0.139, 0.095)]                                           # wrench: through its ring
     for x_, off in ((0.02, 0.034), (0.33, 0.0265)):                          # pry bar: under the grip, under the shank
-        pegs.append((-0.17 + x_ * _c12 + _s12 * off, 0.11 + x_ * _s12 - _c12 * off, 0.123))
+        pegs.append((-0.30 + x_ * _c12 + _s12 * off, 0.11 + x_ * _s12 - _c12 * off, 0.123))
     for u_, v_, xe in pegs:
         evj_peg(a, u_, v_, xe, up=0.03 if xe > 0.15 else 0.022)
     for k, (u_, v_) in EVJ_LPEG.items():                                    # lanyard pegs: a rod with a knob
@@ -2691,7 +2697,13 @@ def evj_post_build():
     for k, ps in EVJ['board_polys'].items():
         us = [p[0] for q in ps for p in q]
         vs_ = [p[1] for q in ps for p in q]
-        print(f'EVJ BOARD {k}: u {min(us):.3f}..{max(us):.3f}, v {min(vs_):.3f}..{max(vs_):.3f} (board inner u +-0.585, v 0.015..0.785)')
+        print(f'EVJ BOARD {k}: u {min(us):.3f}..{max(us):.3f}, v {min(vs_):.3f}..{max(vs_):.3f} (board inner u +-{BRD_W / 2 - 0.015:.3f}, v 0.015..{BRD_H - 0.015:.3f})')
+    for k, (u_, v_) in EVJ_LPEG.items():           # the lanyard pegs (knob r 1.2) clear of every tool, inside the board
+        sq = [(u_ - 0.012, v_ - 0.012), (u_ + 0.012, v_ - 0.012), (u_ + 0.012, v_ + 0.012), (u_ - 0.012, v_ + 0.012)]
+        g = min((evj_poly_gap(sq, q), k2) for k2, ps in EVJ['board_polys'].items() for q in ps)
+        inb = abs(u_) + 0.012 <= BRD_W / 2 - 0.015 and 0.015 <= v_ - 0.012 and v_ + 0.012 <= BRD_H - 0.015
+        print(f'EVJ BOARD lanyard peg {k} at ({u_ * 100:.1f}, {v_ * 100:.1f}): {g[0] * 100:.1f} cm from {g[1]}, '
+              f'{"on" if inb else "OFF"} the board')
     for k, (nm, H) in EVJ_HOME.items():            # every tool 1 cm clear of the board's front (x 0.04)
         me = ASSETS[nm].obj.data
         print(f'EVJ BOARD {k}: back {min((H @ v.co).x for v in me.vertices) * 100:.1f} cm from the wall (board front 4.0)')
@@ -2799,8 +2811,13 @@ def evj_previews():
     # ---- row 1 (y EY): the board full / empty on a cream wall (board +X -> -Y, reader's right -> +X)
     for k, full in enumerate((True, False)):
         B = T(EVX + 3.0 * k, EY, 1.05) @ R(0, 0, -90)
-        evj_card(f'pv_ej_wall{k}', (2.4, 0.1, 2.2), (EVX + 3.0 * k, EY + 0.05, 1.5), 'HullCream')
+        evj_card(f'pv_ej_wall{k}', (2.9, 0.1, 2.2), (EVX + 3.0 * k, EY + 0.05, 1.5), 'HullCream')
         evj_board_set(B, full)
+        # preview only: the hold's two porthole rings either side (r 35 outer, centre 40 up; 9 cm clear of the board)
+        for sd in (-1, 1):
+            rg = bm_rim(ngon(0.35, 32), ngon(0.30, 32), 0.0, 0.03)
+            pv_mesh(f'pv_ej_ring{k}{sd}', [(rg, 'ChromeTrim', B @ T(0.0, sd * (BRD_W / 2 + 0.09 + 0.35), 0.40) @ BF),
+                                           (bm_disc(0.30, 32), 'DeepSpaceGlass', B @ T(0.002, sd * (BRD_W / 2 + 0.44), 0.40) @ BF)])
     # ---- rows 2-3 (y EY + 6 / + 9): the tools on a bench, 3/4 and side-on; row 4 (y EY + 12): silhouettes
     for y_, turn in ((EY + 6, -35), (EY + 9, 0)):
         pv_floor(f'pv_ej_bench{y_}', 4, 3, (EVX + 1.0, y_))
@@ -2935,7 +2952,7 @@ def evj_renders():
     scene.render.resolution_x, scene.render.resolution_y = 960, 540
     # ---- 23: the tools
     for k in range(2):                                                          # board full, board empty
-        es((EVX + 3.0 * k, EY - 2.6, 1.60), (EVX + 3.0 * k, EY, 1.52), 40)
+        es((EVX + 3.0 * k, EY - 3.1, 1.36), (EVX + 3.0 * k, EY, 1.30), 40)   # the scraper's head hangs to Z 0.67
     es((EVX + 0.45, EY - 1.1, 1.35), (EVX + 0.2, EY, 1.45), 28)                # board close: the halos round the tools
     es((EVX + 1.0, EY + 6 - 2.9, 1.0), (EVX + 1.0, EY + 6, 0.48), 30)          # bench, 3/4
     es((EVX + 1.0, EY + 9 - 1.4, 0.6), (EVX + 1.0, EY + 9, 0.6), 35, ortho=2.9)   # side-on, one scale
