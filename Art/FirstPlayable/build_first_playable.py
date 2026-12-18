@@ -4525,6 +4525,10 @@ f7a_meshes()
 LOUNGE_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_lounge.py')
 exec(compile(open(LOUNGE_PY, encoding='utf-8').read(), LOUNGE_PY, 'exec'))
 lounge_meshes()
+# ================================================================ 19. BLOWOUT (stage 11 blowout and rescue, the tug): Art/FirstPlayable/build_blowout.py
+BLOWOUT_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_blowout.py')
+exec(compile(open(BLOWOUT_PY, encoding='utf-8').read(), BLOWOUT_PY, 'exec'))
+blowout_meshes()
 
 SECTION = 'Kit'
 
@@ -4545,6 +4549,7 @@ pillbox_post_build()                            # pillbox: tris against the brie
 docking_post_build()                            # docking: tris against the brief, collar and camera clearances
 f7a_post_build()                                # F7a: tris, the NOSE view, the lamp spots, the red line's pitch
 lounge_post_build()                             # lounge: tris against the brief, attraction points, clearances
+blowout_post_build()                            # stage 11: tris against the brief, labels, the tile and board numbers, placements
 
 # ================================================================ preview layouts
 
@@ -5703,6 +5708,7 @@ pillbox_previews()                              # pillbox on the ship layout pre
 docking_previews()                              # docking: the depot, the docking station and the DOCK camera (render-hidden)
 f7a_previews()                                  # F7a: the NOSE pod, the hood lamps, the red line, a frozen cough (render-hidden)
 lounge_previews()                               # lounge: the set on the berth, the post states, the repeater (render-hidden)
+blowout_previews()                              # stage 11: the kit in the hold, a lineup studio, floaters and the tug in space (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6294,6 +6300,8 @@ if not ONLY or ONLY == 'F7a':
     f7a_renders()                           # F7a: 39_F7a, 40_F7a_Feeds
 if not ONLY or ONLY == 'Lounge':
     lounge_renders()                        # lounge: 41_Lounge
+if not ONLY or ONLY == 'Blowout':
+    blowout_renders()                       # stage 11: 42_Blowout
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

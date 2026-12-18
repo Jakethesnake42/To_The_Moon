@@ -2115,6 +2115,47 @@ XZ profiles in other sections change (for the better) on their next rebuild.
   the ABOARD cards moved 6.4 cm right and the ALL ABOARD lamp moved to the free right end of the clock row (sockets
   `A_/B_Aboard_1..5` and `A_/B_Lamp` moved with them).
 
+## Blowout: the rear door blowout and the rescue (passenger stage 11) and the Recovery Tug (built 18 Dec 2026; imported headless, all new)
+
+Built by `build_blowout.py` (exec'd as section 19 of `build_first_playable.py`) from `Docs/Art/Brief_Stage11_Blowout.md`
+(and `EVA_Brief.md` section 21 for the tug). Rebuild with `--only Blowout` (writes `Renders/42_Blowout.png` + `_Gray`;
+`BLOWOUT_NORENDER=1` skips the renders). Import: `import_to_unreal.py --set Blowout` (20 meshes, report
+`import_report_Blowout.txt`). Sounds: `python Tools/Audio/synth_sfx.py SealHiss BlowoutPop BlowoutRush RingCatch
+FloatSqueal BubblePop TugScoop`, then `Tools/Audio/import_sfx.py` with the same names.
+
+| Mesh | Tris (budget) | Sockets |
+| --- | --- | --- |
+| `SM_SealWarn_DoorHousing` | 504 (500) | `Face` |
+| `SM_SealWarn_DoorFace_Off` / `_On` (`_On` on `MI_Palette_Sign`) | 283 (400) | - |
+| `SM_SealWarn_Tile_Off` / `_On` (`_On` on `MI_Palette_Lamp`) | 163 (250) | - |
+| `SM_SealWarn_TileBracket` | 110 (80) | `Tile` |
+| `SM_Airlock_Lens_Red_OffInk` | 67 (100) | - |
+| `SM_GrabHandle` (x 24) | 344 (360) | `UsePoint`, `Hand_R`, `Anchor` (UCX box) |
+| `SM_LifeRing_Board` | 684 (900) | `Hook`, `UsePoint` (UCX box) |
+| `SM_LifeRing` | 832 (1,100) | `HookPoint`, `RopePoint`, `Hand_R`, `Hand_L`, `Catch` (UCX 16-sided disc r 35 x 18) |
+| `SM_LifeRing_RopeDrum` / `_ReelPlate` / `_RopeSegment` | 106 (300) / 41 (40) / 80 (80) | - |
+| `SM_Float_Bubble` (glass slot 1) | 872 (900) | - |
+| `SM_FloatRing_Full` / `_Half` / `_Low` / `_Flat` | 734 (900) | `Whip`, `Valve`, `Hand_L` |
+| `SM_FloatRing_Whip` | 40 (60) | `Beacon` (carries the existing `SM_Suit_Beacon_Off` / `_On`) |
+| `SM_RecoveryTug` (glass slot 1) | 2,042 (2,500) | `Net`, `Lamp`, `Engine`, `Honk` |
+
+Placement (HF cm -> UE world = (HF Y, -400 - HF X, 35 + HF Z)):
+- Door lamp housing: HF (15, 0, 262), world (0, -415, 297), yaw -90 (faces the hold); a face at its `Face` socket.
+- Tile bracket: at the CYCLE panel actor's own transform (hold panel world (-200, -440, 168) yaw 0; bulkhead A's twin
+  at the ship's `CyclePanel` socket); the tile at the bracket's `Tile` socket (tile centre 27.9 cm over the panel pivot).
+- LIFE RING board: pivot HF (300, 191.4, 208), world (191.4, -700, 243), rotation (pitch -16.9, yaw 180, roll 0): its
+  standoff rails fit the hold wall's r 200 arc. Ring: `SM_LifeRing` HookPoint on the board's `Hook` socket.
+- LIFE RING reel: `SM_TetherReel_WallMount` at HF (232, 200, 95), world (200, -632, 130), yaw 180; at its `Reel` socket
+  `SM_TetherReel_Body_Aft` + `SM_LifeRing_RopeDrum` (same transform), the crank, lever (fixed FREE), needle and
+  `SM_LifeRing_ReelPlate` at the body's sockets. Rope from the body's `LineExit` to the ring's `RopePoint`.
+- Grab handles: Z 140 (world 175), 24 placements printed by the build log (`BLOWOUT PLACE handle ...`).
+
+Departures from the brief: the hook bar sits at board Z +5.2 (not +28) and reaches 22 out (not 14) so the hung ring
+(centre Z -10) clears the header and its 18 cm tube fits in the J; the board's standoffs follow the wall arc (the flat
+board touches the wall at its ends and stands 8 cm off in the middle); the ring's wraps are at 0/90/180/270 so the
+sockets sit on them; the float ring keeps an inner r 25 at every stage (Full is 103 across, tube r 13); RING on the
+reel plate is cap 1.3 (cap 4 does not fit a 5 cm plate); the tile bracket is 110 tris (80) and the housing 504 (500).
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

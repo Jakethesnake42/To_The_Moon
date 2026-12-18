@@ -22,6 +22,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F7aFix   (in the editor: loaded assets)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Lounge   (stage 13 shore leave, + T_Pax_Asleep_Zzz)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set LoungeFix1   (review 1: board, window card, post)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Blowout   (passenger stage 11 and the Recovery Tug)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -308,6 +309,15 @@ SETS = {
     # Stage 13 art-director review 1: the BE GIBBY head (cap on top, small low ears), the window's tape seam, the post's
     # bigger bold labels (and its lamp moved to the clock row)
     'LoungeFix1': ['SM_Lounge_GibbyBoard', 'SM_Lounge_WindowCard', 'SM_ShoreLeavePost'],
+    # Passenger stage 11 (Brief_Stage11_Blowout.md): SEAL WARNING lamps, grab handle, LIFE RING station, the bubble and
+    # float ring stages; the Recovery Tug (EVA_Brief section 21)
+    'Blowout': [
+        'SM_SealWarn_DoorHousing', 'SM_SealWarn_DoorFace_Off', 'SM_SealWarn_DoorFace_On', 'SM_SealWarn_Tile_Off',
+        'SM_SealWarn_Tile_On', 'SM_SealWarn_TileBracket', 'SM_Airlock_Lens_Red_OffInk', 'SM_GrabHandle',
+        'SM_LifeRing_Board', 'SM_LifeRing', 'SM_LifeRing_RopeDrum', 'SM_LifeRing_ReelPlate', 'SM_LifeRing_RopeSegment',
+        'SM_Float_Bubble', 'SM_FloatRing_Full', 'SM_FloatRing_Half', 'SM_FloatRing_Low', 'SM_FloatRing_Flat',
+        'SM_FloatRing_Whip', 'SM_RecoveryTug',
+    ],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -325,7 +335,8 @@ ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
 PAX_MATS = ONLY_SET in (None, 'PassengerBoarding')     # only these runs rebuild the stage 7 materials
 # Meshes whose slot 0 gets MI_Palette_Sign (1.5x glow) instead of MI_Palette (6x): lit sign faces (6x washes thin Ink
 # text out).
-SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn'}
+SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn',
+              'SM_SealWarn_DoorFace_On'}       # stage 11: the lit SEAL WARNING door lamp face carries text
 # Lamps whose hue carries meaning: slot 0 gets MI_Palette_Lamp (exposure-compensated emissive, ArtStyle "Emissive lamps
 # keep their hue"). The lit call lens moved here from SIGN_FACES (its Signal Blue must stay blue, not clip to cyan).
 # A --set PassengerMoods run only loads MI_Palette_Lamp (falls back to MI_Palette if a FlightDeck run never built it).
@@ -344,6 +355,7 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          'SM_FX_Bolt', 'SM_HullBoard_Lens_HoleHeld',
          # F6a EVA: the lit lenses (their Ink marks sit on non-glow cells, so they stay dark)
          'SM_Airlock_Lens_Green_On', 'SM_Airlock_Lens_Orange_On', 'SM_Airlock_Lens_Red_On', 'SM_Airlock_HomeLamp_On',
+         'SM_SealWarn_Tile_On',                                  # stage 11: the lit SEAL WARNING tile
          'SM_Suit_ChestLamp_On', 'SM_Suit_Beacon_On', 'SM_FlightDeck_CrewLamp_On', 'SM_FlightDeck_AdriftLamp_On',
          # Pillbox: the lit lamps and the zap-ring bolt
          'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_On', 'SM_Pillbox_Bolt',
@@ -375,7 +387,9 @@ GLASS_SLOTS = {'SM_Suit_Helmet', 'SM_Airlock_InnerDoor_Leaf', 'SM_SuitLocker_Sui
                'SM_Pillbox_Bubble',
                # Stage 13 lounge: the window glass (one slot), the vending bay windows and the moon rock's dome
                'SM_Lounge_WindowGlass', 'SM_Lounge_Vending_Fizz', 'SM_Lounge_Vending_Snax', 'SM_Lounge_Vending_Sundae',
-               'SM_Lounge_MoonRock'}
+               'SM_Lounge_MoonRock',
+               # stage 11: the complimentary bubble; the Recovery Tug's cabin bubble
+               'SM_Float_Bubble', 'SM_RecoveryTug'}
 RAIL_LOD1 = {'SM_GrabRail_Tube', 'SM_GrabRail_Straight'}      # EVA Review 1; _Standoff: no LOD, a 2,500 cm cull distance in AGrabRail
 FD_MATS = ONLY_SET in (None, 'FlightDeck')      # only these runs touch the flight deck materials and M_Toon_Master's switch
 # Passenger body tints: MI name -> Palette.csv swatch (the brief's allowed list; never orange, teal, skin or reserved).
