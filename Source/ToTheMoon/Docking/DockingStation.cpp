@@ -79,6 +79,8 @@ namespace TTMDockStationLocal
 	{
 		UStaticMeshComponent* Part = Owner->CreateDefaultSubobject<UStaticMeshComponent>(Name);
 		Part->SetupAttachment(Parent);
+		// Movable: its mesh swaps (lamps) and turns (needles, stick, lever) during play; a Static component refuses both
+		Part->SetMobility(EComponentMobility::Movable);
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Part->SetCanEverAffectNavigation(false);
 		Part->SetGenerateOverlapEvents(false);
@@ -278,6 +280,28 @@ FText ADockingStation::GetUsePromptFor(const APlayerController* User) const
 	return GetUsePrompt();
 }
 
+bool ADockingStation::IsStationDone() const
+{
+	const UDockingControlComponent* Docking = UDockingControlComponent::Get(this);
+	if (!Docking)
+	{
+		return false;
+	}
+	const EDockControl Control = Docking->GetControl();
+	return Control == EDockControl::Refused || Control == EDockControl::Latched;
+}
+
+bool ADockingStation::CanUse(const APlayerController* User) const
+{
+	// The operator can always step away; nobody new mans it once the berth is closed or she is latched
+	const APawn* Pawn = User ? User->GetPawn() : nullptr;
+	if (Pawn && GetSeatedPawn() == Pawn)
+	{
+		return true;
+	}
+	return !IsStationDone() && Super::CanUse(User);
+}
+
 bool ADockingStation::CanStartUse(APlayerController* User, FText& OutRefusal) const
 {
 	APawn* Pawn = User ? User->GetPawn() : nullptr;
@@ -288,6 +312,10 @@ bool ADockingStation::CanStartUse(APlayerController* User, FText& OutRefusal) co
 	if (GetSeatedPawn() == Pawn)
 	{
 		return true;
+	}
+	if (IsStationDone())
+	{
+		return false;
 	}
 	if (GetSeatedPawn())
 	{
@@ -636,13 +664,15 @@ void ADockingStation::UpdateMonitor(float DeltaSeconds, bool bNear)
 		DockMount = AHullCamMount::FindForChannel(this, EHullCamChannel::Dock);
 	}
 	const AHullCamMount* Mount = DockMount.Get();
+	// On for the back-in (and a few seconds after the latch); off before it, after it and when the berth is refused
+	const bool bShowing = UDockingControlComponent::IsBackInShowing(this);
 	if (ScreenMID)
 	{
-		ScreenMID->SetScalarParameterValue(DockStationParamPowerOn, Mount ? 1.0f : 0.0f);
+		ScreenMID->SetScalarParameterValue(DockStationParamPowerOn, Mount && bShowing ? 1.0f : 0.0f);
 	}
 
 	// Only on a machine whose player stands at the station (the brief's cost rule)
-	bCapturing = bNear && Mount && FeedTarget;
+	bCapturing = bNear && bShowing && Mount && FeedTarget;
 	if (!bCapturing)
 	{
 		bForceCapture = true;

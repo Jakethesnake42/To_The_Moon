@@ -197,10 +197,13 @@ struct FShipDockingFlightTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking|Approach", meta = (ClampMin = "5", Units = "Seconds"))
 	float ApproachTimeoutSeconds = 60.0f;
 
-	/** AUTO's approach: brakes at most this hard (m/s^2; felt on AUTO = this x FeltAccelScale x AutoFeltScale, under
-	 *  CalmG with the defaults) and crosses the gate at AutoGateSpeedMs. */
+	/** AUTO's approach: brakes at most this hard (m/s^2), on a profile of 0.8 x this, and crosses the gate at
+	 *  AutoGateSpeedMs. Flown directly (AUTO's retro thrust), not through the throttle's speed model, which can only brake
+	 *  at speed / SpeedResponseSeconds with the throttle shut (2.5 m/s^2 at 10 m/s). Felt on AUTO = this x FeltAccelScale
+	 *  x AutoFeltScale: 10 is about 0.06 g, under CalmG 0.1. From 120 m/s it needs about 900 m plus the 80 m gate, well
+	 *  inside the 1500 m approach (about 18 s Arrival-to-gate). Was 4 (it could not stop in 1500 m: 56 m/s at the gate). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking|Approach", meta = (ClampMin = "0.5", Units = "MetersPerSecondSquared"))
-	float AutoApproachDecelMs2 = 4.0f;
+	float AutoApproachDecelMs2 = 10.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking|Approach", meta = (ClampMin = "1", Units = "MetersPerSecond"))
 	float AutoGateSpeedMs = 10.0f;
@@ -301,9 +304,11 @@ struct FShipDockingFlightTuning
 	// ---- Damage (F7D.6) ----
 
 	/** A Broken thruster pod: the back-in drifts toward its side (m/s^2) and the stick's push away from it is scaled by
-	 *  BrokenPodStickScale. A Dented pod: DentedPodShare of both effects. */
+	 *  BrokenPodStickScale. A Dented pod: DentedPodShare of both effects. Kept under the weakened stick (0.4 x 0.5 = 0.2)
+	 *  with room for the random drift: holding the stick against it holds centre (net 0.08 m/s^2 at worst). Was 0.15: at
+	 *  HOLD the ship slid 0.6 m/s sideways and a held stick barely won. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking|Damage", meta = (ClampMin = "0", Units = "MetersPerSecondSquared"))
-	float BrokenPodDriftMs2 = 0.15f;
+	float BrokenPodDriftMs2 = 0.07f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking|Damage", meta = (ClampMin = "0", ClampMax = "1"))
 	float BrokenPodStickScale = 0.5f;

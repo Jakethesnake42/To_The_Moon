@@ -267,6 +267,12 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Flight|Docking")
 	bool RefuseBerth(AActor* By = nullptr);
 
+	/** Server: the safety net (gameplay's 600 s arrival limit). Snaps the ship to the latched pose at the collar from any
+	 *  dock phase and fires OnDockLatched once. No contact, no hit, no kick. No-op outside Docking, once Latched, or after
+	 *  RefuseBerth. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Flight|Docking")
+	void ForceDockLatch();
+
 	/** Server (debug, not in Shipping): jump to 150 m short of the gate at 12 m/s, in the approach. */
 	bool DebugJumpToGate();
 
@@ -278,6 +284,14 @@ public:
 
 	/** Server (debug): hold the operator's input on the server (bHold false: let go). For tests without the station. */
 	bool DebugHoldDockInput(bool bHold, const FShipDockInput& Input);
+
+	/** The operator's own client (called by UToTheMoonCharacterMovementComponent::SendShipDockInput): an input that was
+	 *  just sent, for the local docking prediction. */
+	void RecordLocalDockInput(const FShipDockInput& Input);
+
+	/** The operator's own client: how far ahead of the snapshot the back-in is drawn (s); 0 when not predicting. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
+	float GetDockPredictionLeadSeconds() const { return DockPredictionLeadSeconds; }
 
 	/** Any side: where the docking is, and who flies the back-in. */
 	UFUNCTION(BlueprintPure, Category = "Flight|Docking")
@@ -531,6 +545,9 @@ private:
 	/** AUTO's throttle in the docking approach: the calm braking profile to the gate. */
 	float ComputeDockApproachAutoThrottle() const;
 
+	/** AUTO's acceleration in the docking approach (m/s^2): the braking profile to the gate, flown directly. */
+	float ComputeDockApproachAutoAccelMs2() const;
+
 	void ResetDockingState();
 	void StepDockApproach(float Dt, double Now);
 	void StartDockTurnaround(double Now);
@@ -599,6 +616,23 @@ private:
 	/** Any side: the docking lines for NavStatus and the debug HUD, and the one-line summary for the nav HUD line. */
 	void GetDockDebugLines(TArray<FString>& OutLines) const;
 	FString BuildDockSummary() const;
+
+	/** F7 [Decided by Claude, 18 Dec 2026]: the docking operator's own client draws the back-in ahead of the snapshot,
+	 *  replaying its own recent inputs on the render state (cosmetic: the server stays authoritative; recomputed every
+	 *  frame, so it reconciles to each snapshot by itself). Called at the end of the client's render state update. */
+	void ApplyLocalDockPrediction(float DeltaTime);
+
+	struct FLocalDockInputSample
+	{
+		double ServerTime = 0.0;
+		FShipDockInput Input;
+	};
+	TArray<FLocalDockInputSample> LocalDockInputs;
+	float DockPredictionLeadSeconds = 0.0f;
+	/** Predicted minus snapshot at the last predicted frame: eased out when the prediction stops (a bump, a hand-off). */
+	FVector2D DockPredictionOffsetDelta = FVector2D::ZeroVector;
+	float DockPredictionRangeDelta = 0.0f;
+	float DockPredictionClosingDelta = 0.0f;
 
 	// Client interpolation
 	TArray<FShipNavNetState> Snapshots;

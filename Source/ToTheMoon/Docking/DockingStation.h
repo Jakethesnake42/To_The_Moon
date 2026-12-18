@@ -81,6 +81,10 @@ public:
 	virtual FText GetUsePrompt() const override;
 	virtual FText GetUsePromptFor(const APlayerController* User) const override;
 	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
+	virtual bool CanUse(const APlayerController* User) const override;
+
+	/** Any side: the station has nothing left to do this mission (BERTH CLOSED, or latched): no prompt to man it. */
+	bool IsStationDone() const;
 
 	/** Any side: the station in the world (one per ship), or null. */
 	static ADockingStation* FindInWorld(const UObject* WorldContextObject);

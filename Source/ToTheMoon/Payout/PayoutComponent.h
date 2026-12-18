@@ -159,7 +159,7 @@ private:
 	/** Server, 1 Hz while a field leg runs: the late arrival fee, once a mission. */
 	void CheckLateArrival();
 
-	/** Server, F7: seconds the leg ran past its AUTO schedule when Arrival began (0 if on time or no leg). */
+	/** Server, F7: whole seconds the leg ran past its AUTO schedule when Cruise ended (0 if on time or no leg). */
 	double LegBehindAtArrival = 0.0;
 
 	/** Server: builds (Payout) or builds and finalises (Complete) for the current phase, waiting for the sources. */

@@ -431,6 +431,9 @@ void UArrivalSequenceComponent::StartDocking()
 
 	NetState.bDocking = true;
 	NetState.bWithMotion = bWithMotion;
+	// F7: a new docking (also a jump back into Arrival) decides back-in mode and waits for its own latch again
+	NetState.bBackInMode = false;
+	NetState.LatchServerTime = 0.0;
 	NetState.DockingStartServerTime = GetNow();
 	NetState.DockingSeconds = ActiveTuning.DockingSeconds;
 	ReplicateNow();
@@ -632,8 +635,16 @@ void UArrivalSequenceComponent::TickBackIn(float Elapsed)
 	{
 		if (Elapsed >= TTMArrivalSeqHelpers::ArrivalBackInSafetySeconds)
 		{
-			UE_LOG(LogArrival, Warning, TEXT("Docking T+%.0f s: the nav never latched; docking anyway (safety net)."), Elapsed);
-			HandleDockLatched();
+			UE_LOG(LogArrival, Warning, TEXT("Docking T+%.0f s: the nav never latched; forcing the latch (safety net)."), Elapsed);
+			// The nav snaps to the latched pose and fires OnDockLatched (HandleDockLatched); if it can't, latch here anyway
+			if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+			{
+				Nav->ForceDockLatch();
+			}
+			if (NetState.LatchServerTime <= 0.0)
+			{
+				HandleDockLatched();
+			}
 		}
 		return;
 	}

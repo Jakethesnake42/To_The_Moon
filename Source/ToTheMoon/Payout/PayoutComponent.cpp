@@ -266,12 +266,16 @@ void UPayoutComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase 
 		return;
 	}
 
-	// F7 go-around hook: how far behind the AUTO schedule the leg was when docking began
-	if (NewPhase == EMissionPhase::Arrival)
+	// F7 go-around hook: how far behind the AUTO schedule the leg was when it ended. Measured as Cruise ends (the nav ends
+	// Cruise at the leg's end), never at Arrival: the phases between (In-flight Events, Ticket Check) are not the leg and
+	// must not count as lateness. Whole seconds, so the 30 Hz step's rounding never makes a clean flight "late".
+	if (OldPhase == EMissionPhase::Cruise && NewPhase != EMissionPhase::Cruise)
 	{
 		const UShipNavComponent* Nav = UShipNavComponent::Get(this);
 		const FShipNavLegInfo* Leg = Nav ? &Nav->GetLegInfo() : nullptr;
-		LegBehindAtArrival = (Leg && Leg->LegStartServerTime > 0.0) ? FMath::Max(0.0, GetServerNow() - Leg->LegStartServerTime - Leg->LegSeconds) : 0.0;
+		LegBehindAtArrival = (Leg && Leg->LegStartServerTime > 0.0 && Leg->LegSeconds > 0.0f)
+			? FMath::FloorToDouble(FMath::Max(0.0, GetServerNow() - Leg->LegStartServerTime - Leg->LegSeconds)) : 0.0;
+		UE_LOG(LogPayout, Log, TEXT("Leg ended %.0f s behind the AUTO schedule (the go-around hook counts from here)."), LegBehindAtArrival);
 	}
 
 	if (NewPhase == EMissionPhase::Payout || NewPhase == EMissionPhase::Complete)

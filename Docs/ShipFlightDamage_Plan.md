@@ -2391,6 +2391,78 @@ by tag (or add it to `GateActors`), shows it with the destination and pulls it i
 The antenna's dead or jittery dials are gameplay's (read the zone state); physics doesn't change the replicated
 numbers.
 
+### F7 fixes after the first 2-player test (physics-netcode, 18 Dec 2026)
+
+**AUTO's approach crossed the gate at 56 m/s (limit 15).**
+- Cause: AUTO braked through the throttle. In Docking the throttle's floor is 0, so the speed model can only brake at
+  speed / `SpeedResponseSeconds` with the throttle shut (2.5 m/s^2 at 10 m/s). The profile always lagged, and 4 m/s^2
+  needed about 2,250 m from 120 m/s.
+- Fix:
+  - AUTO (and the tug) now fly the brake directly: a constant-deceleration profile to the gate, with feed-forward.
+  - `AutoApproachDecelMs2` is now **10** (profile 8 m/s^2). Felt on AUTO that is about 0.06 g, under `CalmG` 0.1, so
+    nothing slides.
+  - `ApproachStartRangeM` stays 1,500. At Arrival the berth is moved out (logged) only if the Arrival speed can't brake
+    to the gate in the room left. A manual arrival at 200 m/s gets about 3,000 m.
+  - Sim result: 120 m/s at Arrival, gate crossed at 9.8 m/s, so TOO FAST never fires on AUTO.
+- AUTO's time from Arrival to contact (sim):
+
+| Leg | F7 now | Economy.md "The longer Arrival" assumed |
+| --- | --- | --- |
+| Approach (Arrival to the gate, AUTO) | about 18 s | 12 s |
+| Turnaround | 8 s | 8 s |
+| Hand-off (the 15 s countdown if nobody mans the station) | 3 s manned / 15 s unmanned | 3 s |
+| Back-in by AUTO, clean / Light hard dock / Heavy hard dock | 21 / 16 / 14 s, plus about 4 s re-latch after a hard dock | about 35 s by hand |
+| **Unmanned AUTO, clean** | **about 62 s** | about 59 s |
+| Clean crew by hand | about 64 s | about 60 s |
+
+  - Economy-designer: about +4 to +6 s per Arrival. Pay per minute moves by under 1 %.
+  - The late fee is unaffected: docking time never counts.
+- **The "leg 1 s" in the go-around hook is not the docking.** `UPayoutComponent` measures "behind" at Arrival start as
+  (Arrival start - leg start - `LegSeconds`). That includes the 1 s In-flight Events phase between Cruise's end and
+  Arrival, so one go-around read 21 s against the 20 s grace.
+  - The nav leg info now has `LegEndServerTime`.
+  - Gameplay: use `LegEndServerTime - LegStartServerTime - LegSeconds` for `LegBehindAtArrival`.
+  - On an AUTO leg this is 0.00-0.01 s, so one go-around is 20 s and never late.
+
+**Refusal holes:**
+- `SetDockOperator` returns false once `RefuseBerth` was called.
+- `RefuseBerth` during a go-around (the third wave-off) or a bounce sets the controller to `Refused` at once, so nobody
+  can take over and latch. A refused go-around still runs to 35 m, then holds.
+
+**New: `void ForceDockLatch()`** (server). This is the arrival's 600 s safety net.
+- It snaps the ship to the latched pose at the collar from any dock phase and fires `OnDockLatched` once.
+- There is no contact, hit or kick.
+- It is a no-op outside Docking, once Latched, or after `RefuseBerth`.
+
+**Pod drift was too strong** (ThrusterRight Broken: 0.6 m/s sideways at HOLD; a held stick barely won).
+- `BrokenPodDriftMs2` is now **0.07** (Dented: 0.035).
+- Against it, the stick toward the good side is 0.4 x `BrokenPodStickScale` 0.5 = **0.2 m/s^2**.
+- With the random drift `DriftAccelMs2` 0.05 on top, the worst net push back to centre is 0.08 m/s^2. A careful operator
+  holds centre by holding the stick against the drift.
+- Hands off, the drift settles at about 0.3 m/s.
+
+**The lever's HOLD on the wire was -0.006 m/s** (the byte scale was 3.5/255), so a ship at HOLD crept outward. The
+lever byte is now in 1/64 m/s steps with HOLD and every 0.25 click exact.
+
+**200 ms ping: the operator's own client predicts the back-in [Decided by Claude, 18 Dec 2026].**
+- Why: at 200 ms ping the operator saw their stick act about 400 ms late (the round trip plus the 0.1 s interpolation
+  delay). Key-driven players overcorrected (+-1.3 m) and bumped 4 times. Slowing the ship enough to hide 400 ms would
+  make the back-in dull for everyone else.
+- How (cosmetic, operator only, server authoritative):
+  - Every input the operator's client sends is kept for 1.5 s.
+  - Each frame, on that client only, the newest interpolated snapshot is moved forward by (now + half the ping - the
+    snapshot's time), up to 0.75 s. The replay uses the operator's own inputs from that window: the same stick, damping,
+    pod and lever-lag model as the server.
+  - The DOCK camera view, the dials and the panel's stick and lever all read this state (it is the nav render state).
+  - It is recomputed from the newest snapshot every frame, so it reconciles to the server by itself. What the client
+    can't know (the random drift, a cough, the server ignoring the lever after a bump) is corrected smoothly within one
+    ping.
+  - When prediction stops (a bump, the latch, a hand-off) the difference eases out over about 0.2 s, with no snap.
+  - The snapshot now also carries the sideways velocity (4 more bytes while docking). `GetDockPredictionLeadSeconds()`
+    shows how far ahead it runs; it is also on the dock debug line.
+- Not predicted: contact and the bump (server only, so at high ping the BONK comes up to one ping after the view
+  touched), and the host (no lag there). Other players see the normal interpolated snapshot.
+
 ### F7 build split and interface (gameplay-coder side, 18 Dec 2026)
 
 **Where:** `Source/ToTheMoon/Docking/`. `UDockingControlComponent` on the game state holds the rules;

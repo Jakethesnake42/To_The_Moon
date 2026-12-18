@@ -2,6 +2,8 @@
 
 #include "Docking/DockingControlComponent.h"
 #include "Docking/DockingStation.h"
+#include "Docking/DockStnLamp.h"
+#include "EngineUtils.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoManifestComponent.h"
@@ -27,6 +29,9 @@ namespace TTMDockControlLocal
 {
 	/** How long the PA lines stay up (s). */
 	constexpr float DockPASeconds = 6.0f;
+
+	/** The DOCK monitors stay on this long after the latch, so the crew sees the clamps close (s). */
+	constexpr double DockMonitorAfterLatchSeconds = 4.0;
 
 	FText DockSpeakerGibby() { return LOCTEXT("SpeakerGibby", "GIBBY (PA)"); }
 	FText DockSpeakerDepot() { return LOCTEXT("SpeakerDepot", "DEPOT"); }
@@ -182,6 +187,12 @@ double UDockingControlComponent::GetNow() const
 	return UPreflightChecklistComponent::GetServerWorldSeconds(this);
 }
 
+bool UDockingControlComponent::IsInArrival() const
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	return Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Arrival;
+}
+
 UShipNavComponent* UDockingControlComponent::GetNav() const
 {
 	return BoundNav.IsValid() ? BoundNav.Get() : UShipNavComponent::Get(this);
@@ -245,7 +256,17 @@ bool UDockingControlComponent::IsBackInPhase(EShipDockPhase Phase)
 bool UDockingControlComponent::IsBackInShowing(const UObject* WorldContextObject)
 {
 	const UDockingControlComponent* Docking = Get(WorldContextObject);
-	return Docking && (IsBackInPhase(Docking->GetDockPhase()) || Docking->NetState.bRefused);
+	if (!Docking || Docking->NetState.bRefused)
+	{
+		// Refused: nothing to back into; the monitors power down
+		return false;
+	}
+	if (Docking->NetState.bLatched)
+	{
+		return Docking->NetState.LatchedServerTime > 0.0 && Docking->GetNow() - Docking->NetState.LatchedServerTime < TTMDockControlLocal::DockMonitorAfterLatchSeconds;
+	}
+	// The nav's Latched may arrive a moment before bLatched: keep showing until the 4 s count above takes over
+	return IsBackInPhase(Docking->GetDockPhase());
 }
 
 bool UDockingControlComponent::IsBerthRefused(const UObject* WorldContextObject)
@@ -385,7 +406,8 @@ FString UDockingControlComponent::BuildResultsLine() const
 	const FString Scuffed = S.Bumps > 0 ? FString(TEXT(" Docking collar scuffed.")) : FString();
 	if (S.bRefused)
 	{
-		return FString::Printf(TEXT("Berth refused after %d wave-offs: towed home by the Gopher Recovery Tug. Contract pay forfeited, fares refunded."), S.Strikes);
+		const FString After = S.Strikes > 0 ? FString::Printf(TEXT(" after %d wave-off%s"), S.Strikes, S.Strikes == 1 ? TEXT("") : TEXT("s")) : FString();
+		return FString::Printf(TEXT("Berth refused%s: towed home by the Gopher Recovery Tug. Contract pay forfeited, fares refunded."), *After);
 	}
 	if (!S.bLatched)
 	{
@@ -541,6 +563,7 @@ void UDockingControlComponent::HandleDockLatched()
 	const FShipDockContact& Contact = Nav->GetLastDockContact();
 	const EShipDockController Controller = Nav->GetDockController();
 	NetState.bLatched = true;
+	NetState.LatchedServerTime = GetNow();
 	NetState.CountdownEndServerTime = 0.0;
 	NetState.bWaveOffLit = false;
 	NetState.DockedBy = Controller == EShipDockController::Tug ? EDockControl::Tug
@@ -565,7 +588,8 @@ void UDockingControlComponent::HandleDockLatched()
 
 void UDockingControlComponent::HandleDockWaveOff()
 {
-	if (!HasServerAuthority() || NetState.bRefused || NetState.bLatched)
+	// Only during Arrival: a late wave-off must never count a strike or jump to Payout mid unload
+	if (!HasServerAuthority() || NetState.bRefused || NetState.bLatched || !IsInArrival())
 	{
 		return;
 	}
@@ -586,7 +610,7 @@ void UDockingControlComponent::HandleDockWaveOff()
 
 void UDockingControlComponent::HandleDockAutoReady()
 {
-	if (!HasServerAuthority() || NetState.bRefused || NetState.bLatched)
+	if (!HasServerAuthority() || NetState.bRefused || NetState.bLatched || !IsInArrival())
 	{
 		return;
 	}
@@ -784,6 +808,11 @@ FShipDockAutoPlan UDockingControlComponent::RollAttempt(float& OutMiss, float& O
 
 void UDockingControlComponent::BeginRefusal(const TCHAR* Why)
 {
+	if (!IsInArrival() || NetState.bRefused || NetState.bLatched)
+	{
+		UE_LOG(LogDocking, Log, TEXT("Docking: no refusal (%s): not in Arrival, or already latched or refused."), Why);
+		return;
+	}
 	NetState.bRefused = true;
 	NetState.CountdownEndServerTime = 0.0;
 	NetState.RefusalEndServerTime = GetNow() + Tuning.RefusalSeconds;
@@ -822,7 +851,16 @@ void UDockingControlComponent::FinishRefusal()
 	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
 	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(Director->GetPhaseState().RunType) : nullptr);
 	int32 Billed = 0;
-	if (const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(this))
+	// TOWED during the 6 s wins (F7D.5b): the tug brings everyone in, so nothing is returned to sender here (the tow
+	// line is on the repair bill; Payout shows TOWED, not BERTH REFUSED)
+	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
+	const bool bTowedNow = Damage && Damage->IsTowed();
+	if (bTowedNow)
+	{
+		UE_LOG(LogDocking, Log, TEXT("Docking: the ship went TOWED during the refusal: no returned-to-sender fees."));
+	}
+	const UCargoManifestComponent* Cargo = bTowedNow ? nullptr : UCargoManifestComponent::Get(this);
+	if (Cargo)
 	{
 		for (const FCargoManifestEntry& Entry : Cargo->GetManifest().Entries)
 		{
@@ -840,7 +878,7 @@ void UDockingControlComponent::FinishRefusal()
 			}
 		}
 	}
-	if (const UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
+	if (const UPassengerManifestComponent* Passengers = bTowedNow ? nullptr : UPassengerManifestComponent::Get(this))
 	{
 		const int32 Fee = Template->PassengerTuning.LeftAtGateFee;
 		for (const FPassengerManifestEntry& Entry : Passengers->GetManifest().Entries)
@@ -905,9 +943,15 @@ void UDockingControlComponent::PlayStateEvents()
 		bShownRefused = NetState.bRefused;
 		if (NetState.bRefused && PA)
 		{
-			PA->Announce(DockSpeakerDepot(),
-				LOCTEXT("PARefused", "Gibby's Orbital Depot to Gopher shuttle: your berth is closed. Your cargo will be returned to sender. Have a nice day."),
-				nullptr, DockPASeconds);
+			// The line fits the run: cargo, passengers, or both
+			const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+			const EMissionRunType RunType = Director ? Director->GetPhaseState().RunType : EMissionRunType::Cargo;
+			const FText Line = RunType == EMissionRunType::Passenger
+				? LOCTEXT("PARefusedPax", "Gibby's Orbital Depot to Gopher shuttle: your berth is closed. Your passengers will be returned to sender. Have a nice day.")
+				: (RunType == EMissionRunType::Mixed
+					? LOCTEXT("PARefusedMixed", "Gibby's Orbital Depot to Gopher shuttle: your berth is closed. Your cargo and passengers will be returned to sender. Have a nice day.")
+					: LOCTEXT("PARefused", "Gibby's Orbital Depot to Gopher shuttle: your berth is closed. Your cargo will be returned to sender. Have a nice day."));
+			PA->Announce(DockSpeakerDepot(), Line, nullptr, DockPASeconds);
 		}
 	}
 }
@@ -965,6 +1009,19 @@ void UDockingControlComponent::GetDebugLines(TArray<FString>& OutLines) const
 	else
 	{
 		OutLines.Add(TEXT("  No docking station in this level."));
+	}
+	bool bLamp = false;
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<ADockStnLamp> It(World); It; ++It)
+		{
+			OutLines.Add(FString::Printf(TEXT("  %s"), *It->DescribeLamp()));
+			bLamp = true;
+		}
+	}
+	if (!bLamp)
+	{
+		OutLines.Add(TEXT("  No cockpit DOCKING STN lamp in this level."));
 	}
 }
 
@@ -1049,7 +1106,7 @@ void UDockingControlComponent::RunDebugCommand(const FString& Command, const FSt
 		}
 		else
 		{
-			NetState.Strikes = static_cast<uint8>(FMath::Max(1, Tuning.AutoMaxStrikes));
+			// The strikes stay as they are: the results line counts only the real wave-offs
 			BeginRefusal(TEXT("DockRefuse"));
 			OutLines.Add(FString::Printf(TEXT("BERTH CLOSED; Payout in %.0f s."), Tuning.RefusalSeconds));
 		}

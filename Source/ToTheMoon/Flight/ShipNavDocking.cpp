@@ -153,7 +153,8 @@ void FShipDockInput::Sanitize()
 
 bool FShipDockInput::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSuccess)
 {
-	// Stick: signed bytes (-127..127). Lever: one byte over -0.5..3.0 m/s (about 1.4 cm/s a step; the clicks are 25).
+	// Stick: signed bytes (-127..127). Lever: one byte in 1/64 m/s from -0.5 (0) to 3.0 (224), so HOLD (32) and every
+	// 0.25 click are exact (the old 3.5/255 scale sent HOLD as -0.006 m/s: a ship at HOLD crept out).
 	int8 Right = 0;
 	int8 Up = 0;
 	uint8 Lever = 0;
@@ -161,7 +162,7 @@ bool FShipDockInput::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSucc
 	{
 		Right = static_cast<int8>(FMath::RoundToInt(FMath::Clamp(StickRight, -1.0f, 1.0f) * 127.0f));
 		Up = static_cast<int8>(FMath::RoundToInt(FMath::Clamp(StickUp, -1.0f, 1.0f) * 127.0f));
-		Lever = static_cast<uint8>(FMath::RoundToInt((FMath::Clamp(LeverMs, -0.5f, 3.0f) + 0.5f) / 3.5f * 255.0f));
+		Lever = static_cast<uint8>(FMath::RoundToInt(FMath::Clamp(LeverMs, -0.5f, 3.0f) * 64.0f) + 32);
 	}
 	Ar << Right;
 	Ar << Up;
@@ -170,7 +171,7 @@ bool FShipDockInput::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSucc
 	{
 		StickRight = Right / 127.0f;
 		StickUp = Up / 127.0f;
-		LeverMs = Lever / 255.0f * 3.5f - 0.5f;
+		LeverMs = FMath::Clamp((static_cast<int32>(Lever) - 32) / 64.0f, -0.5f, 3.0f);
 	}
 	bOutSuccess = true;
 	return true;
@@ -336,6 +337,160 @@ bool UShipNavComponent::SendDockInput(APawn* LocalOperator, const FShipDockInput
 	return true;
 }
 
+void UShipNavComponent::RecordLocalDockInput(const FShipDockInput& Input)
+{
+	if (HasServerAuthority())
+	{
+		return;
+	}
+	const double Now = GetServerNow();
+	FLocalDockInputSample& Sample = LocalDockInputs.AddDefaulted_GetRef();
+	Sample.ServerTime = Now;
+	Sample.Input = Input;
+
+	// About 1.5 s of history (the prediction looks back one ping plus the interpolation delay), plus one older sample
+	int32 Drop = 0;
+	while (Drop + 1 < LocalDockInputs.Num() && LocalDockInputs[Drop + 1].ServerTime < Now - 1.5)
+	{
+		++Drop;
+	}
+	if (Drop > 0)
+	{
+		LocalDockInputs.RemoveAt(0, Drop);
+	}
+}
+
+void UShipNavComponent::ApplyLocalDockPrediction(float DeltaTime)
+{
+	using namespace TTMShipDockLocal;
+
+	// The operator's own client only, in its own back-in: the snapshot is the server's state about one ping plus the
+	// interpolation delay ago (300-400 ms at 100-200 ms ping), so the stick's effect would show that late. Replay this
+	// client's own inputs over that gap on the render state. Recomputed every frame from the newest render state, so it
+	// reconciles to the server by itself; what the client can't know (the random drift, a cough) is corrected smoothly.
+	APawn* Operator = DockOperatorPawn;
+	const bool bPredict = Operator && Operator->IsLocallyControlled() && RenderState.Mode == EShipNavMode::Docking
+		&& RenderState.DockPhase == EShipDockPhase::BackIn && RenderState.DockController == EShipDockController::Operator
+		&& LocalDockInputs.Num() > 0 && LocalDockInputs.Last().ServerTime > GetServerNow() - 0.5 && LegInfo.DockDistance > 0.0f;
+	if (!bPredict)
+	{
+		// Ease the last prediction out instead of snapping back (a bump, a hand-off, the latch)
+		const float Ease = FMath::Exp(-DeltaTime / 0.2f);
+		DockPredictionOffsetDelta *= Ease;
+		DockPredictionRangeDelta *= Ease;
+		DockPredictionClosingDelta *= Ease;
+		DockPredictionLeadSeconds = 0.0f;
+		if (RenderState.Mode == EShipNavMode::Docking && (DockPredictionOffsetDelta.SizeSquared() > 1.e-6 || FMath::Abs(DockPredictionRangeDelta) > 1.e-3f))
+		{
+			RenderState.Lateral += static_cast<float>(DockPredictionOffsetDelta.X);
+			RenderState.Vertical += static_cast<float>(DockPredictionOffsetDelta.Y);
+			RenderState.Distance = FMath::Min(RenderState.Distance - DockPredictionRangeDelta, LegInfo.DockDistance);
+			RenderState.DockClosingMs += DockPredictionClosingDelta;
+		}
+		else
+		{
+			DockPredictionOffsetDelta = FVector2D::ZeroVector;
+			DockPredictionRangeDelta = DockPredictionClosingDelta = 0.0f;
+		}
+		return;
+	}
+
+	const FShipDockingFlightTuning& D = GetTuningAnySide().Docking;
+	const APlayerState* PlayerState = Operator->GetPlayerState();
+	const double OneWay = PlayerState ? 0.0005 * PlayerState->GetPingInMilliseconds() : 0.05;
+	const double Now = GetServerNow();
+
+	// How far ahead: to when the server will apply what is sent now. Smoothed, so a ping wobble doesn't shake the view.
+	const float WantedLead = FMath::Clamp(static_cast<float>(Now + OneWay - RenderClock), 0.0f, 0.75f);
+	DockPredictionLeadSeconds = DockPredictionLeadSeconds <= 0.0f ? WantedLead : FMath::FInterpTo(DockPredictionLeadSeconds, WantedLead, DeltaTime, 4.0f);
+	const float Lead = DockPredictionLeadSeconds;
+
+	// The input the server was applying at the render state's moment (sent one-way earlier), and the latest one
+	auto InputAt = [this](double Time, FShipDockInput& Out)
+	{
+		for (int32 Index = LocalDockInputs.Num() - 1; Index >= 0; --Index)
+		{
+			if (LocalDockInputs[Index].ServerTime <= Time)
+			{
+				Out = LocalDockInputs[Index].Input;
+				return true;
+			}
+		}
+		return false;
+	};
+	const double ReplayStart = RenderClock - OneWay;
+	FShipDockInput Echo;
+	Echo.StickRight = RenderState.DockStickRight;
+	Echo.StickUp = RenderState.DockStickUp;
+	Echo.LeverMs = RenderState.DockLeverMs;
+
+	// The server ignoring the lever (after a bump, until HOLD) or clamping it: replay its lever, not ours. Only when the
+	// lever had been steady for a while (a click still on its way also differs from the echo for a moment)
+	FShipDockInput Applied;
+	FShipDockInput Before;
+	const bool bLeverIgnored = InputAt(ReplayStart, Applied) && InputAt(ReplayStart - 0.25, Before)
+		&& FMath::Abs(Applied.LeverMs - Before.LeverMs) < 0.5f * D.LeverStepMs
+		&& FMath::Abs(Applied.LeverMs - Echo.LeverMs) > 0.5f * D.LeverStepMs;
+
+	const UShipDamageComponent* Damage = UShipDamageComponent::Get(this);
+	const float PortLoss = DockPodLoss(Damage, EShipDamageZone::ThrusterLeft, D.DentedPodShare);
+	const float StarboardLoss = DockPodLoss(Damage, EShipDamageZone::ThrusterRight, D.DentedPodShare);
+
+	const FVector2D SnapshotOffset(RenderState.Lateral, RenderState.Vertical);
+	const float SnapshotRange = FMath::Max(0.0f, LegInfo.DockDistance - RenderState.Distance);
+	const float SnapshotClosing = RenderState.DockClosingMs;
+	FVector2D Offset = SnapshotOffset;
+	FVector2D Vel(RenderState.DockLatVelMs, RenderState.DockVertVelMs);
+	float Closing = SnapshotClosing;
+	float Range = SnapshotRange;
+
+	const int32 Steps = FMath::Max(1, FMath::CeilToInt(Lead * 30.0f));
+	const float StepDt = Lead / Steps;
+	FShipDockInput Input = Echo;
+	for (int32 Step = 0; Step < Steps && Lead > 0.0f; ++Step)
+	{
+		if (!InputAt(ReplayStart + (Step + 0.5) * StepDt, Input))
+		{
+			Input = Echo;
+		}
+		FVector2D Stick(Input.StickRight, Input.StickUp);
+		Stick.X *= 1.0f - (Stick.X < 0.0f ? PortLoss : StarboardLoss) * (1.0f - D.BrokenPodStickScale);
+		Vel += Stick * (D.StickAccelMs2 * StepDt);
+		const float Damp = FMath::Exp(-StepDt / D.LateralDampingSeconds);
+		if (FMath::Abs(Stick.X) < 0.05f)
+		{
+			Vel.X *= Damp;
+		}
+		if (FMath::Abs(Stick.Y) < 0.05f)
+		{
+			Vel.Y *= Damp;
+		}
+		Vel.X = FMath::Clamp(Vel.X, -static_cast<double>(D.MaxLateralSpeedMs), static_cast<double>(D.MaxLateralSpeedMs));
+		Vel.Y = FMath::Clamp(Vel.Y, -static_cast<double>(D.MaxLateralSpeedMs), static_cast<double>(D.MaxLateralSpeedMs));
+		Offset += Vel * StepDt;
+		const float Lever = bLeverIgnored ? Echo.LeverMs : FMath::Clamp(Input.LeverMs, D.LeverMinMs, D.LeverMaxMs);
+		Closing += (Lever - Closing) * DockApproachExp(StepDt, D.ClosingResponseSeconds);
+		Range = FMath::Max(0.0f, Range - Closing * StepDt);
+	}
+
+	// The newest input drives the panel (stick and lever move at once)
+	FShipDockInput Latest = LocalDockInputs.Last().Input;
+	RenderState.Lateral = static_cast<float>(Offset.X);
+	RenderState.Vertical = static_cast<float>(Offset.Y);
+	RenderState.DockLatVelMs = static_cast<float>(Vel.X);
+	RenderState.DockVertVelMs = static_cast<float>(Vel.Y);
+	RenderState.Distance = LegInfo.DockDistance - Range;
+	RenderState.DockClosingMs = Closing;
+	RenderState.Speed = -Closing;
+	RenderState.DockStickRight = Latest.StickRight;
+	RenderState.DockStickUp = Latest.StickUp;
+	RenderState.DockLeverMs = bLeverIgnored ? Echo.LeverMs : Latest.LeverMs;
+
+	DockPredictionOffsetDelta = Offset - SnapshotOffset;
+	DockPredictionRangeDelta = Range - SnapshotRange;
+	DockPredictionClosingDelta = Closing - SnapshotClosing;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Server: state changes
 
@@ -401,6 +556,7 @@ void UShipNavComponent::ResetDockingState()
 	Sim.DockController = EShipDockController::None;
 	Sim.DockClosingMs = 0.0f;
 	Sim.DockStickRight = Sim.DockStickUp = Sim.DockLeverMs = 0.0f;
+	Sim.DockLatVelMs = Sim.DockVertVelMs = 0.0f;
 	Sim.bDockCough = false;
 
 	bDockApproachTimedOut = false;
@@ -467,10 +623,10 @@ bool UShipNavComponent::SetDockOperator(APawn* Pawn)
 		return false;
 	}
 	const bool bDocking = Sim.Mode == EShipNavMode::Docking;
-	if (bDocking && (Sim.DockController == EShipDockController::Tug || Sim.DockController == EShipDockController::Refused || bDockHardDockRelatch))
+	if (bDocking && (Sim.DockController == EShipDockController::Tug || Sim.DockController == EShipDockController::Refused || bDockHardDockRelatch || bDockRefused))
 	{
 		UE_LOG(LogShipNav, Log, TEXT("[Dock] %s can't take the docking controls: %s."), *TTMShipDockLocal::DockPawnName(Pawn),
-			bDockHardDockRelatch ? TEXT("AUTO is re-latching after its hard dock") : TTMShipDockLocal::DockControllerName(Sim.DockController));
+			bDockRefused ? TEXT("the berth is refused") : (bDockHardDockRelatch ? TEXT("AUTO is re-latching after its hard dock") : TTMShipDockLocal::DockControllerName(Sim.DockController)));
 		return false;
 	}
 
@@ -604,11 +760,36 @@ bool UShipNavComponent::RefuseBerth(AActor* By)
 	UE_LOG(LogShipNav, Log, TEXT("[Dock] Berth refused (by %s): AUTO holds the ship %.0f m off."), *GetNameSafe(By), ActiveTuning.Docking.BackInStartRangeM);
 	bDockRefused = true;
 	bDockAutoHasPlan = false;
-	if (Sim.DockPhase == EShipDockPhase::BackIn && Sim.DockController != EShipDockController::Tug)
+	bDockHardDockRelatch = false;
+	// From the turnaround's end on (the back-in, a bounce, the go-around of the third wave-off) the refusal takes the
+	// controls at once: nobody can take over and latch. A go-around still runs to 35 m first. Before that,
+	// StartDockBackIn picks Refused. The tug is exempt (TOWED ships never miss, so are never refused by the strikes).
+	const EShipDockPhase Phase = Sim.DockPhase;
+	if ((Phase == EShipDockPhase::BackIn || Phase == EShipDockPhase::Bounce || Phase == EShipDockPhase::GoAround)
+		&& Sim.DockController != EShipDockController::Tug)
 	{
 		SetDockController(EShipDockController::Refused, TEXT("berth refused"));
 	}
 	return true;
+}
+
+void UShipNavComponent::ForceDockLatch()
+{
+	if (!HasServerAuthority() || Sim.Mode != EShipNavMode::Docking || Sim.DockPhase == EShipDockPhase::Latched || bDockRefused)
+	{
+		UE_LOG(LogShipNav, Log, TEXT("[Dock] ForceDockLatch ignored (%s)."), Sim.Mode != EShipNavMode::Docking ? TEXT("not docking")
+			: (Sim.DockPhase == EShipDockPhase::Latched ? TEXT("already latched") : TEXT("berth refused")));
+		return;
+	}
+	UE_LOG(LogShipNav, Warning, TEXT("[Dock] ForceDockLatch: snapping to the collar from %s (range %.1f m, offset %.2f m)."),
+		TTMShipDockLocal::DockPhaseName(Sim.DockPhase), DockRange, FVector2D(Sim.Lateral, Sim.Vertical).Size());
+	bDockAutoHasPlan = false;
+	bDockHardDockRelatch = false;
+	Sim.Lateral = Sim.Vertical = 0.0f;
+	Sim.bAutopilot = true;
+	++Sim.SnapCount;
+	DockLatch(GetServerNow());	// zeroes the range and the motion, writes the tail-first pose, fires OnDockLatched
+	DockLatchStartOffset = FVector2D::ZeroVector;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -622,7 +803,8 @@ void UShipNavComponent::StartDockingApproach()
 		return;
 	}
 
-	const FShipDockingFlightTuning& D = ActiveTuning.Docking;
+	const FShipNavTuning& T = ActiveTuning;
+	const FShipDockingFlightTuning& D = T.Docking;
 	const double Now = GetServerNow();
 	LegInfo.bLegActive = false;
 
@@ -646,11 +828,18 @@ void UShipNavComponent::StartDockingApproach()
 
 	// The berth ApproachStartRangeM ahead (planned at Cruise start). Too close (overflown, a debug jump) or absurdly far: put
 	// it ApproachStartRangeM ahead now (the destination jumps; logged)
+	// AUTO (or the tug, or the timeout) must always be able to brake to the gate speed from the Arrival speed: if the berth
+	// is closer than that (a fast manual arrival), it moves out
 	const float Remaining = LegInfo.DockDistance - Sim.Distance;
-	if (Remaining < D.GateRangeM + 100.0f || Remaining > 4.0f * D.ApproachStartRangeM)
+	const float ArrivalSpeed = FMath::Max3(Sim.Speed, T.AutoCruiseSpeedMs, D.AutoGateSpeedMs);
+	const float BrakeM = (ArrivalSpeed * ArrivalSpeed - D.AutoGateSpeedMs * D.AutoGateSpeedMs) / (2.0f * 0.8f * D.AutoApproachDecelMs2);
+	const float NeededM = D.GateRangeM + BrakeM + 2.0f * ArrivalSpeed;
+	if (Remaining < NeededM || Remaining > 4.0f * FMath::Max(D.ApproachStartRangeM, NeededM))
 	{
-		UE_LOG(LogShipNav, Warning, TEXT("[Dock] The berth was %.0f m ahead at Arrival; moved to %.0f m ahead."), Remaining, D.ApproachStartRangeM);
-		LegInfo.DockDistance = Sim.Distance + D.ApproachStartRangeM;
+		const float NewRemaining = FMath::Max(D.ApproachStartRangeM, NeededM);
+		UE_LOG(LogShipNav, Warning, TEXT("[Dock] The berth was %.0f m ahead at Arrival (%.0f m/s needs %.0f m); moved to %.0f m ahead."),
+			Remaining, Sim.Speed, NeededM, NewRemaining);
+		LegInfo.DockDistance = Sim.Distance + NewRemaining;
 	}
 
 	DockArrivalStartTime = Now;
@@ -676,18 +865,29 @@ void UShipNavComponent::StartDockingApproach()
 		DockStartOffset.X, DockStartOffset.Y, D.DriftAccelMs2, DockDriftDir.X, DockDriftDir.Y);
 }
 
-float UShipNavComponent::ComputeDockApproachAutoThrottle() const
+float UShipNavComponent::ComputeDockApproachAutoAccelMs2() const
 {
 	const FShipNavTuning& T = ActiveTuning;
 	const FShipDockingFlightTuning& D = T.Docking;
 
-	// Brake calmly to cross the gate at AutoGateSpeedMs: the speed for the distance left at 80 % of the allowed braking,
-	// then aim the throttle so the speed model accelerates at the wanted rate (its felt push stays calm on AUTO)
+	// Cross the gate at AutoGateSpeedMs on a constant-deceleration profile (v^2 = vg^2 + 2 x 0.8 x decel x distance), at
+	// most AUTO cruise speed before it. On the profile: its own deceleration (feed-forward) plus a 1/s correction toward
+	// it, so the ship sits on the line instead of lagging it (the lag was what overspeeded the gate).
 	const float ToGate = FMath::Max(0.0f, LegInfo.DockDistance - D.GateRangeM - Sim.Distance);
 	const float Profile = 0.8f * D.AutoApproachDecelMs2;
-	const float Wanted = FMath::Min(FMath::Sqrt(D.AutoGateSpeedMs * D.AutoGateSpeedMs + 2.0f * Profile * ToGate), T.MaxSpeedMs);
-	const float AccelMs2 = FMath::Clamp(Wanted - Sim.Speed, -D.AutoApproachDecelMs2, D.AutoApproachDecelMs2);
-	const float TargetSpeed = Sim.Speed + AccelMs2 * T.SpeedResponseSeconds;
+	const float OnProfile = FMath::Sqrt(D.AutoGateSpeedMs * D.AutoGateSpeedMs + 2.0f * Profile * ToGate);
+	const float Cruise = FMath::Max(T.AutoCruiseSpeedMs, D.AutoGateSpeedMs);
+	const bool bBraking = OnProfile < Cruise;
+	const float Wanted = bBraking ? OnProfile : Cruise;
+	const float FeedForward = bBraking ? -Profile : 0.0f;
+	return FMath::Clamp(FeedForward + (Wanted - Sim.Speed), -D.AutoApproachDecelMs2, D.AutoApproachDecelMs2);
+}
+
+float UShipNavComponent::ComputeDockApproachAutoThrottle() const
+{
+	// What the throttle lever shows while AUTO brakes (the speed model would give this acceleration where it can)
+	const FShipNavTuning& T = ActiveTuning;
+	const float TargetSpeed = Sim.Speed + ComputeDockApproachAutoAccelMs2() * T.SpeedResponseSeconds;
 	return T.MaxSpeedMs > KINDA_SMALL_NUMBER ? FMath::Clamp(TargetSpeed / T.MaxSpeedMs, 0.0f, 1.0f) : 0.0f;
 }
 
@@ -1125,6 +1325,8 @@ void UShipNavComponent::WriteDockPose()
 	Sim.Attitude = FRotator(0.0f, TTMShipDockLocal::DockedYawDeg * DockYawSign, 0.0f);
 	Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
 	Sim.Speed = -Sim.DockClosingMs;
+	Sim.DockLatVelMs = static_cast<float>(DockOffVel.X);
+	Sim.DockVertVelMs = static_cast<float>(DockOffVel.Y);
 	Sim.Throttle = Sim.ThrottleLever = 0.0f;
 	Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
 	Sim.bInLaneWall = false;
@@ -1501,9 +1703,9 @@ void UShipNavComponent::GetDockDebugLines(TArray<FString>& OutLines) const
 	{
 		return;
 	}
-	OutLines.Add(FString::Printf(TEXT("  Dock: %s | operator %s | last contact #%d %s %.2f m/s %.2f m off%s"),
+	OutLines.Add(FString::Printf(TEXT("  Dock: %s | operator %s (predicted %.2f s ahead here) | last contact #%d %s %.2f m/s %.2f m off%s"),
 		RenderState.Mode == EShipNavMode::Docking ? *BuildDockSummary() : TEXT("not docking"),
-		*TTMShipDockLocal::DockPawnName(DockOperatorPawn), LastDockContact.Serial,
+		*TTMShipDockLocal::DockPawnName(DockOperatorPawn), DockPredictionLeadSeconds, LastDockContact.Serial,
 		TTMShipDockLocal::DockResultName(LastDockContact.Result), LastDockContact.ClosingSpeedMs, LastDockContact.OffsetM.Size(),
 		LastDockContact.bByAuto ? TEXT(" (AUTO)") : TEXT("")));
 	if (HasServerAuthority() && Sim.Mode == EShipNavMode::Docking)

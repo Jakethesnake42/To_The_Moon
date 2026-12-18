@@ -29,6 +29,9 @@ public:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void Tick(float DeltaSeconds) override;
 
+	/** "Cockpit DOCKING STN lamp FD_DockStnLamp: LIT (mesh SM_FlightDeck_DockStnLamp_On) at X=..." for DockStatus. */
+	FString DescribeLamp() const;
+
 protected:
 
 	virtual void BeginPlay() override;

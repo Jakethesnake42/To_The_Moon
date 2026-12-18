@@ -62,6 +62,10 @@ struct FDockingNetState
 	UPROPERTY()
 	bool bLatched = false;
 
+	/** Server time of the latch: the DOCK monitors stay on a few seconds after it, then power down. */
+	UPROPERTY()
+	double LatchedServerTime = 0.0;
+
 	UPROPERTY()
 	EDockControl DockedBy = EDockControl::StandBy;
 
@@ -195,6 +199,9 @@ private:
 
 	bool HasServerAuthority() const;
 	double GetNow() const;
+
+	/** Server: the mission is in Arrival (strikes, wave-offs and the refusal count only there). */
+	bool IsInArrival() const;
 	UShipNavComponent* GetNav() const;
 	ADockingStation* FindStation() const;
 

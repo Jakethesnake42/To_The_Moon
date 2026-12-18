@@ -315,7 +315,8 @@ EHullCamChannel AHullCamMonitor::PickAutoCamera() const
 	{
 		return EHullCamChannel::Door;
 	}
-	for (int32 Index = 1; Index < TTMHullCam::ChannelCount; ++Index)
+	// Every mount, DOCK included, is ignored by the line-of-sight trace
+	for (int32 Index = 1; Index < TTMHullCam::MountCount; ++Index)
 	{
 		if (const AHullCamMount* Mount = Mounts[Index].Get())
 		{
@@ -489,12 +490,13 @@ FString AHullCamMonitor::DescribeState() const
 	const AHullCamSelector* Knob = Selector.Get();
 	const EHullCamChannel KnobChannel = Knob ? Knob->GetChannel() : EHullCamChannel::Auto;
 	int32 Cameras = 0;
-	for (int32 Index = 1; Index < TTMHullCam::ChannelCount; ++Index)
+	for (int32 Index = 1; Index < TTMHullCam::MountCount; ++Index)
 	{
 		Cameras += Mounts[Index].IsValid() ? 1 : 0;
 	}
-	return FString::Printf(TEXT("Hull cam %s > %s | %s%s | %d/4 cameras | exposure %.1f EV%s%s"), TTMHullCam::ChannelLabel(KnobChannel), TTMHullCam::ChannelLabel(ShownCamera),
-		bPowered ? TEXT("on") : TEXT("off"), bCapturing ? TEXT(", capturing") : TEXT(""), Cameras, FeedExposureBias,
+	return FString::Printf(TEXT("Hull cam %s > %s | %s%s | %d/5 cameras (DOCK %s) | exposure %.1f EV%s%s"), TTMHullCam::ChannelLabel(KnobChannel), TTMHullCam::ChannelLabel(ShownCamera),
+		bPowered ? TEXT("on") : TEXT("off"), bCapturing ? TEXT(", capturing") : TEXT(""), Cameras,
+		Mounts[static_cast<int32>(EHullCamChannel::Dock)].IsValid() ? TEXT("found") : TEXT("missing"), FeedExposureBias,
 		ScreenMID ? TEXT("") : TEXT(" | no screen material"), Knob ? TEXT("") : TEXT(" | no selector"));
 }
 

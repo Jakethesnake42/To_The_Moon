@@ -587,6 +587,13 @@ struct FShipNavNetState
 	UPROPERTY()
 	float DockLeverMs = 0.0f;
 
+	/** The back-in's sideways velocity (m/s, operator frame): the start point of the operator's local prediction. */
+	UPROPERTY()
+	float DockLatVelMs = 0.0f;
+
+	UPROPERTY()
+	float DockVertVelMs = 0.0f;
+
 	/** The RCS is coughing right now (engine bay Holed). */
 	UPROPERTY()
 	bool bDockCough = false;
@@ -628,6 +635,12 @@ struct FShipNavLegInfo
 
 	UPROPERTY(BlueprintReadOnly, Category = "Nav")
 	double LegStartServerTime = 0.0;
+
+	/** When the leg ended (server world time; 0 while it runs or before one). The time behind the AUTO schedule is
+	 *  LegEndServerTime - LegStartServerTime - LegSeconds: measured here, not at Arrival, it leaves out the phases in
+	 *  between (In-flight Events' 1 s) and the docking. */
+	UPROPERTY(BlueprintReadOnly, Category = "Nav")
+	double LegEndServerTime = 0.0;
 
 	/** A leg is running and reaching its end ends Cruise (the nav state took over the director's auto-advance). */
 	UPROPERTY(BlueprintReadOnly, Category = "Nav")

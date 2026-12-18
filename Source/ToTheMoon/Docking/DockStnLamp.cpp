@@ -14,6 +14,8 @@ ADockStnLamp::ADockStnLamp()
 
 	Lamp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Lamp"));
 	RootComponent = Lamp;
+	// Movable: a Static component refuses SetStaticMesh during play, so the lamp never swapped to _On
+	Lamp->SetMobility(EComponentMobility::Movable);
 	Lamp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Lamp->SetCanEverAffectNavigation(false);
 	Lamp->SetGenerateOverlapEvents(false);
@@ -50,6 +52,14 @@ void ADockStnLamp::SetLampLit(bool bLit)
 	{
 		Lamp->SetStaticMesh(Wanted);
 	}
+}
+
+FString ADockStnLamp::DescribeLamp() const
+{
+	const UStaticMesh* Shown = Lamp ? Lamp->GetStaticMesh() : nullptr;
+	return FString::Printf(TEXT("Cockpit DOCKING STN lamp %s: %s (mesh %s%s) at %s; lit only while the station has control (YOU HAVE CONTROL)"),
+		*GetName(), bShownLit ? TEXT("LIT") : TEXT("off"), Shown ? *Shown->GetName() : TEXT("none"),
+		(OnMesh && OffMesh) ? TEXT("") : TEXT(", ON/OFF MESH MISSING"), *GetActorLocation().ToCompactString());
 }
 
 void ADockStnLamp::Tick(float DeltaSeconds)

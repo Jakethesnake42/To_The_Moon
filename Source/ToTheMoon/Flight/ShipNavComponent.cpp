@@ -224,6 +224,7 @@ void UShipNavComponent::ResetForNewMission()
 	LegInfo.LegStartDistance = 0.0f;
 	LegInfo.LegLength = 0.0f;
 	LegInfo.LegSeconds = 0.0f;
+	LegInfo.LegEndServerTime = 0.0;
 	LegInfo.DockDistance = 0.0f;
 
 	PilotInput = FShipPilotInput();
@@ -403,6 +404,7 @@ void UShipNavComponent::StartCruiseLeg()
 	LegInfo.LegLength = ActiveTuning.AutoCruiseSpeedMs * LegInfo.LegSeconds;
 	LegInfo.LegStartDistance = Sim.Distance;
 	LegInfo.LegStartServerTime = Now;
+	LegInfo.LegEndServerTime = 0.0;
 	LegInfo.bLegActive = true;
 	LegInfo.bLegEndsCruise = bTakeOver;
 	LegPhaseSerial = PhaseState.PhaseSerial;
@@ -938,6 +940,12 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 		const float MaxStep = T.GetOutOfFuelCoastDecelMs2() * Dt;
 		Sim.Speed += FMath::Clamp(Gap * TTMShipNavLocal::ApproachExp(Dt, T.SpeedResponseSeconds), -MaxStep, MaxStep);
 	}
+	else if (bDockApproach && Sim.bAutopilot)
+	{
+		// F7: AUTO flies its approach brake directly (the throttle above only shows it): the speed model brakes at most
+		// speed / SpeedResponseSeconds with the throttle shut, too weak to reach the gate speed near the gate
+		Sim.Speed = FMath::Max(0.0f, Sim.Speed + ComputeDockApproachAutoAccelMs2() * Dt);
+	}
 	else
 	{
 		const float TargetSpeed = FMath::Lerp(MinSpeed, T.MaxSpeedMs, Sim.Throttle);
@@ -1086,6 +1094,7 @@ void UShipNavComponent::CheckLegEnd(double Now)
 	}
 
 	LegInfo.bLegActive = false;
+	LegInfo.LegEndServerTime = Now;
 	if (bRailDone)
 	{
 		Sim.Distance = FMath::Max(Sim.Distance, LegEnd);
@@ -1508,6 +1517,9 @@ void UShipNavComponent::UpdateClientRenderState(float DeltaTime)
 			Snapshots.RemoveAt(0, Index);
 		}
 	}
+
+	// F7: the docking operator's own view runs ahead on its own inputs
+	ApplyLocalDockPrediction(DeltaTime);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

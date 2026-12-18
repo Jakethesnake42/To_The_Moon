@@ -305,6 +305,8 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 		SerializeNavSignedByte(Ar, DockStickRight);
 		SerializeNavSignedByte(Ar, DockStickUp);
 		SerializeNavQ16(Ar, DockLeverMs, 0.001f);
+		SerializeNavQ16(Ar, DockLatVelMs, 0.001f);
+		SerializeNavQ16(Ar, DockVertVelMs, 0.001f);
 		if (Ar.IsLoading())
 		{
 			DockPhase = PhaseByte <= static_cast<uint8>(EShipDockPhase::Latched) ? static_cast<EShipDockPhase>(PhaseByte) : EShipDockPhase::None;
@@ -316,7 +318,7 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 	{
 		DockPhase = EShipDockPhase::None;
 		DockController = EShipDockController::None;
-		DockClosingMs = DockStickRight = DockStickUp = DockLeverMs = 0.0f;
+		DockClosingMs = DockStickRight = DockStickUp = DockLeverMs = DockLatVelMs = DockVertVelMs = 0.0f;
 		bDockCough = false;
 	}
 
@@ -354,6 +356,8 @@ FShipNavNetState FShipNavNetState::Interpolate(const FShipNavNetState& A, const 
 	Out.DockStickRight = FMath::Lerp(A.DockStickRight, B.DockStickRight, T);
 	Out.DockStickUp = FMath::Lerp(A.DockStickUp, B.DockStickUp, T);
 	Out.DockLeverMs = FMath::Lerp(A.DockLeverMs, B.DockLeverMs, T);
+	Out.DockLatVelMs = FMath::Lerp(A.DockLatVelMs, B.DockLatVelMs, T);
+	Out.DockVertVelMs = FMath::Lerp(A.DockVertVelMs, B.DockVertVelMs, T);
 	return Out;
 }
 

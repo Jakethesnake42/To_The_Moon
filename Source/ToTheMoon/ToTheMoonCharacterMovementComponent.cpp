@@ -1913,6 +1913,12 @@ void UToTheMoonCharacterMovementComponent::SendShipDockInput(const FShipDockInpu
 	LastShipDockInputSendTime = Now;
 	LastShipDockInputSent = Clean;
 	ServerShipDockInput(Clean);
+
+	// F7: the operator's own docking view runs ahead on what was sent (UShipNavComponent's local prediction)
+	if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+	{
+		Nav->RecordLocalDockInput(Clean);
+	}
 }
 
 void UToTheMoonCharacterMovementComponent::ServerShipDockInput_Implementation(FShipDockInput Input)
