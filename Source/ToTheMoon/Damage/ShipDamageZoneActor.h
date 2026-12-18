@@ -114,6 +114,9 @@ public:
 	/** The job point's Use box half size: OuterUseExtent, or the zone's default when that is zero. */
 	FVector GetOuterUseExtent() const;
 
+	/** The actor OuterJob is mounted on (the hull, the nose cone, a thruster pod, the antenna mast), or null. */
+	AActor* GetOuterJobMountActor() const { return OuterJobMountActor; }
+
 	/** F6b: the job point the server spawned here (clients: once replicated, through UEvaJobComponent::FindJobPoint). */
 	AEvaOuterJobPoint* GetOuterJobPoint() const { return OuterJobPoint.Get(); }
 

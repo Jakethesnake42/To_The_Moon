@@ -14,6 +14,7 @@
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Repair/RepairTool.h"
 #include "Physics/GrabbableComponent.h"
+#include "GameFramework/Controller.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -33,6 +34,48 @@ namespace TTMEvaJobPhysicsLocal
 	EShipDamageZone EvaJobZone(uint8 Value)
 	{
 		return static_cast<EShipDamageZone>(Value);
+	}
+
+	/** Fixed, physical geometry the plate itself would hit between From and To (its own channel and responses; loose
+	 *  props and query-only boxes skipped). */
+	bool EvaJobPlateSightBlocked(const UWorld* World, const UPrimitiveComponent* Body, const AActor* Holder, const FVector& From,
+		const FVector& To, FHitResult& OutHit)
+	{
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(EvaPlateThroughHull), false, Holder);
+		Params.AddIgnoredActor(Body->GetOwner());
+		const FCollisionResponseParams Responses(Body->GetCollisionResponseToChannels());
+		for (int32 Try = 0; Try < 6; ++Try)
+		{
+			if (!World->LineTraceSingleByChannel(OutHit, From, To, Body->GetCollisionObjectType(), Params, Responses))
+			{
+				return false;
+			}
+			UPrimitiveComponent* Component = OutHit.GetComponent();
+			if (Component && (Component->IsSimulatingPhysics() || Component->GetCollisionEnabled() == ECollisionEnabled::QueryOnly))
+			{
+				Params.AddIgnoredComponent(Component);
+				continue;
+			}
+			return true;
+		}
+		return false;
+	}
+
+	/** The holder's view ray meets the seat's face within Radius of the seat (looking at it from outside, within Reach). */
+	bool EvaJobAimedAtSeat(const FVector& Eye, const FVector& ViewDirection, const FTransform& Seat, float Radius, float Reach)
+	{
+		const FVector Normal = Seat.GetUnitAxis(EAxis::X);
+		const float Denominator = FVector::DotProduct(ViewDirection, Normal);
+		if (Denominator > -0.2f)
+		{
+			return false;	// edge-on, or from behind the hull
+		}
+		const float Along = FVector::DotProduct(Seat.GetLocation() - Eye, Normal) / Denominator;
+		if (Along <= 0.0f || Along > Reach)
+		{
+			return false;
+		}
+		return FVector::Dist(Eye + ViewDirection * Along, Seat.GetLocation()) <= Radius;
 	}
 
 	/** A random spin vector (degrees/s) of up to MaxDegS. */
@@ -161,6 +204,11 @@ void UEvaJobPhysicsSubsystem::RefreshKnownProps(double Now)
 			if (UGrabbableComponent* Grabbable = It->GetGrabbable())
 			{
 				Grabbable->SetHoldClearanceCm(PlateClearanceCm);
+			}
+			// A thin plate pushed at the thin hull skin must not tunnel through it
+			if (UPrimitiveComponent* Body = It->GetCrateMesh(); Body && !Body->BodyInstance.bUseCCD)
+			{
+				Body->SetUseCCD(true);
 			}
 		}
 	}
@@ -343,6 +391,13 @@ void UEvaJobPhysicsSubsystem::ServerUpdatePlate(ARepairTool* Plate, FEvaPlateTra
 			}
 			return;
 		}
+		// A seated plate is braced, never taken off, by any grab (the seater, or a crewmate on a handle): keep the rule even
+		// if something re-locked it in between
+		if (!Plate->GetGrabKeepsLock() || Plate->GetGrabReleasesLock())
+		{
+			Plate->SetGrabReleasesLock(false);
+			Plate->SetGrabKeepsLock(true);
+		}
 		if (Track.bJobReleased)
 		{
 			return;	// the job ended it: gameplay hides it (riveted) or knocks it off
@@ -373,10 +428,32 @@ void UEvaJobPhysicsSubsystem::ServerUpdatePlate(ARepairTool* Plate, FEvaPlateTra
 			Track.ConeZone = EvaJobNoZone;
 			return;
 		}
+		APawn* Holder = Plate->GetHolderPawn();
+		const FVector Eye = Holder ? Holder->GetPawnViewLocation() : Plate->GetActorLocation();
+		const FVector ViewDirection = Holder ? Holder->GetViewRotation().Vector() : FVector::ForwardVector;
+
+		// Never through the hull: a held plate the holder cannot see past fixed geometry went through it (held from
+		// right against the skin): put it back on the holder's side, still in their hands
+		const ACharacter* HolderCharacter = Cast<ACharacter>(Holder);
+		FHitResult Through;
+		if (HolderCharacter && UEvaTetherComponent::IsOutside(HolderCharacter)
+			&& EvaJobPlateSightBlocked(GetWorld(), Body, Holder, Eye, Body->GetCenterOfMass(), Through))
+		{
+			const FVector Back = Through.ImpactPoint + Through.ImpactNormal * (Tuning.PlateHoldClearanceCm + 8.0f);
+			const FVector Move = Back - Body->GetCenterOfMass();
+			Plate->SetActorLocation(Plate->GetActorLocation() + Move, false, nullptr, ETeleportType::ResetPhysics);
+			Body->WakeAllRigidBodies();
+			++PlatesPulledOutOfHull;
+			UE_LOG(LogEVA, Warning, TEXT("[EVA] Plate: %s was through %s (held by %s): put back %.0f cm on the holder's side."),
+				*Plate->GetName(), *GetNameSafe(Through.GetActor()), *GetNameSafe(Holder), Move.Size());
+		}
+
 		float SnapDistanceCm = 40.0f;
 		float SnapAngleDeg = 30.0f;
 		TTMEvaAccess::GetPlateSnapCone(this, SnapDistanceCm, SnapAngleDeg);
 		const float MinCos = FMath::Cos(FMath::DegreesToRadians(SnapAngleDeg));
+		const float AimedMinCos = FMath::Cos(FMath::DegreesToRadians(FMath::Max(SnapAngleDeg, Tuning.PlateAimSnapAngleDeg)));
+		const float AimedDistanceCm = FMath::Max(SnapDistanceCm, Tuning.PlateAimSnapDistanceCm);
 		const FVector Location = Plate->GetActorLocation();
 		const FVector Facing = Plate->GetActorForwardVector();
 
@@ -395,9 +472,13 @@ void UEvaJobPhysicsSubsystem::ServerUpdatePlate(ARepairTool* Plate, FEvaPlateTra
 			{
 				bTaken |= Other.Key.Get() != Plate && Other.Value.SeatedZone == ZoneIndex;
 			}
-			// Facing either way: a plate pressed on back to front still snaps (the glide turns it the right way out)
+			// Facing either way: a plate pressed on back to front still snaps (the glide turns it the right way out). Aimed
+			// at the seat (the holder looks at it), the cone is wider: a plate held from the side still goes on.
+			const bool bAimed = Holder && EvaJobAimedAtSeat(Eye, ViewDirection, Seat, Tuning.PlateAimSnapRadiusCm, 400.0f);
 			const float Distance = FVector::Dist(Location, Seat.GetLocation());
-			if (bTaken || Distance > BestDistance || FMath::Abs(FVector::DotProduct(Facing, Seat.GetUnitAxis(EAxis::X))) < MinCos)
+			const float FacingCos = FMath::Abs(FVector::DotProduct(Facing, Seat.GetUnitAxis(EAxis::X)));
+			if (bTaken || Distance > BestDistance || Distance > (bAimed ? AimedDistanceCm : SnapDistanceCm)
+				|| FacingCos < (bAimed ? AimedMinCos : MinCos))
 			{
 				continue;
 			}
@@ -450,6 +531,32 @@ void UEvaJobPhysicsSubsystem::ServerUpdatePlate(ARepairTool* Plate, FEvaPlateTra
 			break;
 		}
 		return;
+	}
+
+	// ---- Loose and fallen far below the ship (let go docked or on the pad, off the edge): once ----
+	{
+		const AShipInteriorVolume* Interior = AShipInteriorVolume::Get(this);
+		const FBox ShipBox = Interior ? Interior->GetComponentsBoundingBox(true) : FBox(ForceInit);
+		const double FloorZ = ShipBox.IsValid ? ShipBox.Min.Z : 0.0;
+		if (Body->GetCenterOfMass().Z < FloorZ - Tuning.PlateFallLostBelowCm)
+		{
+			Track.DriftSince = -1.0;
+			const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
+			if ((Launch && Launch->IsExteriorSpace()) || !Plate->GetHome())
+			{
+				// In space it is gone; with no rack to go back to, it is put away unbilled (MarkLost stops it either way)
+				UE_LOG(LogEVA, Log, TEXT("[EVA] Plate: %s fell away from the ship (z %.0f): lost."), *Plate->GetName(), Body->GetCenterOfMass().Z);
+				const bool bInSpace = Launch && Launch->IsExteriorSpace();
+				Plate->MarkLost(TEXT("fell away from the ship"), bInSpace ? ERepairToolLoss::Overboard : ERepairToolLoss::NoBill);
+			}
+			else
+			{
+				UE_LOG(LogEVA, Log, TEXT("[EVA] Plate: %s fell off the ship (z %.0f): back on its rack."), *Plate->GetName(), Body->GetCenterOfMass().Z);
+				Plate->ReturnHome(TEXT("fell off the ship"));
+			}
+			++PlatesFellOff;
+			return;
+		}
 	}
 
 	// ---- Loose: outside, it drifts away and is lost unless caught ----
@@ -727,8 +834,9 @@ void UEvaJobPhysicsSubsystem::GetDebugLines(TArray<FString>& OutLines) const
 		Clamped += Entry.Value.bClamped ? 1 : 0;
 		Drifting += IsPlateDriftingAway(Entry.Key.Get()) ? 1 : 0;
 	}
-	OutLines.Add(FString::Printf(TEXT("EVA jobs (physics): plates %d known, %d seated (%d clamped), %d drifting | seated %d, blown off %d, drifted away %d | weightless %d | junk tumbled %d"),
-		KnownPlates.Num(), Seated, Clamped, Drifting, PlatesSeated, PlatesBlownOff, PlatesDriftedAway, WeightlessBodies.Num(), JunkTumbled));
+	OutLines.Add(FString::Printf(TEXT("EVA jobs (physics): plates %d known, %d seated (%d clamped), %d drifting | seated %d, blown off %d, drifted away %d, fell off %d, pulled out of the hull %d | weightless %d | junk tumbled %d"),
+		KnownPlates.Num(), Seated, Clamped, Drifting, PlatesSeated, PlatesBlownOff, PlatesDriftedAway, PlatesFellOff, PlatesPulledOutOfHull,
+		WeightlessBodies.Num(), JunkTumbled));
 	for (const TWeakObjectPtr<UEvaToolBeltComponent>& Entry : Belts)
 	{
 		if (const UEvaToolBeltComponent* Belt = Entry.Get(); Belt && Belt->GetClippedTools().Num() > 0)

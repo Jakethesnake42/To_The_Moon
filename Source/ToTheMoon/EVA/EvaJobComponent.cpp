@@ -116,8 +116,15 @@ bool UEvaJobComponent::HasServerAuthority() const
 void UEvaJobComponent::BeginPlay()
 {
 	Super::BeginPlay();
-	Jobs.SetNum(ShipDamage::ZoneCount);
-	SeenStepSerial.Init(0, ShipDamage::ZoneCount);
+	if (HasServerAuthority())
+	{
+		Jobs.SetNum(ShipDamage::ZoneCount);
+	}
+	// A client whose first OnRep_Jobs came before BeginPlay is already seeded: keep that (no old one-shots replayed)
+	if (!bSeenSerials)
+	{
+		SeenStepSerial.Init(0, ShipDamage::ZoneCount);
+	}
 	PredictedAt.Init(-100.0, ShipDamage::ZoneCount);
 	LocalPredictHitAt.Init(-100.0, ShipDamage::ZoneCount);
 	if (HasServerAuthority())
@@ -451,6 +458,35 @@ AActor* UEvaJobComponent::GetUseRedirect(const AActor* HitActor)
 			return Self->FindJobPoint(Prop.Key);
 		}
 	}
+	// A part's own mount (the antenna mast, a thruster pod) stands for its job point while the step is a Use on it: the
+	// bolts and the pry can be aimed at (and seen through) the part from any side, not only at the point's box
+	static const EShipDamageZone PartZones[] = { EShipDamageZone::ThrusterLeft, EShipDamageZone::ThrusterRight, EShipDamageZone::Antenna };
+	for (const EShipDamageZone Zone : PartZones)
+	{
+		const EEvaJobStep Step = Self->GetStep(Zone);
+		if (Step != EEvaJobStep::Pry && Step != EEvaJobStep::Bolt)
+		{
+			continue;
+		}
+		AEvaOuterJobPoint* Point = Self->FindJobPoint(Zone);
+		const AShipDamageZoneActor* ZoneActor = Point ? Point->GetZoneActor() : nullptr;
+		if (!ZoneActor || ZoneActor->GetOuterJobMountActor() != HitActor)
+		{
+			continue;
+		}
+		// Only a mount of this zone alone (a pod mounted on the shared hull would turn the whole hull into it)
+		bool bShared = false;
+		for (int32 Other = 0; Other < ShipDamage::ZoneCount && !bShared; ++Other)
+		{
+			const EShipDamageZone OtherZone = ShipDamage::ZoneFromIndex(Other);
+			const AEvaOuterJobPoint* OtherPoint = OtherZone != Zone ? Self->FindJobPoint(OtherZone) : nullptr;
+			bShared = OtherPoint && OtherPoint->GetZoneActor() && OtherPoint->GetZoneActor()->GetOuterJobMountActor() == HitActor;
+		}
+		if (!bShared)
+		{
+			return Point;
+		}
+	}
 	return nullptr;
 }
 
@@ -566,6 +602,11 @@ FText UEvaJobComponent::GetRefusal(EShipDamageZone Zone, EEvaJobStep Step, const
 		return LOCTEXT("RefuseDish", "[Ship] Catch the dangling dish and push it into the mast socket first.");
 	default:
 		break;
+	}
+	// Outside jobs are done outside: nobody scrapes the windshield from the cockpit or hammers through a porthole
+	if (!TTMEvaPhysicsBridge::IsOutside(Cast<ACharacter>(Pawn)))
+	{
+		return LOCTEXT("RefuseInside", "[Ship] That's an outside job: suit up and go out through the hold.");
 	}
 	if (!IsInJobReach(Zone, Pawn, Step == EEvaJobStep::Scrape ? JunkBit : 0, HasServerAuthority() ? TTMEvaJobLocal::EvaJobReachSlackCm : 0.0f))
 	{
@@ -1022,12 +1063,16 @@ void UEvaJobComponent::ServerDishSeated(bool bSeated, APawn* By)
 		return;
 	}
 	Job.bDishSeated = bSeated;
+	const APlayerController* ByPC = By ? Cast<APlayerController>(By->GetController()) : nullptr;
 	if (!bSeated)
 	{
+		const int32 BoltsDone = Job.Bolts;
 		Job.Bolts = 0;
 		ServerEndUsesOn(EShipDamageZone::Antenna, TEXT("dish pulled out"));
+		TTMEvaJobLocal::EvaJobTell(ByPC, FText::Format(LOCTEXT("DishNotBolted",
+			"[Ship] Not bolted! The dish came out of the mast ({0}/{1} bolts). Plug it back in and bolt it."),
+			BoltsDone, Tuning.DishBolts));
 	}
-	const APlayerController* ByPC = By ? Cast<APlayerController>(By->GetController()) : nullptr;
 	if (bSeated)
 	{
 		ServerStep(EShipDamageZone::Antenna, EEvaJobStepKind::DishSeated, ByPC);

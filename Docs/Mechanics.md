@@ -632,7 +632,7 @@ Code: `Source/ToTheMoon/EVA/` (`EvaJobComponent`, `EvaJobTypes`, `EvaOuterJobPoi
 
 ### F6b known limits and open issues (reviewer-qa, 17 Dec 2026, reading only)
 - **Remote client grab outside** (see the review report): the host suppresses the job points' Use boxes during its own grab trace, but the server's grab line-of-sight check for a remote client does not, so a client's grab of a prop in front of a job point whose box is on may be refused on the server. Check in the retest.
-- **Rivet battery:** 12 rivets per mission; each plate takes 4, so at most 3 plates (a knocked-off plate wastes the rivets already spent). The rack has 4 plates and 5 hull zones can be Patched. Refilled only at mission start.
+- **Rivet battery:** 16 rivets per mission (producer call, 17 Dec 2026); each plate takes 4, so 4 plates, matching the rack (a knocked-off plate wastes the rivets already spent). 5 hull zones can be Patched. Refilled only at mission start.
 - **No "outside" check on the steps:** a job works from anywhere the use trace reaches (eyes within 1.5 m of the job point and a clear line); nothing requires being suited or outside. Walls block the trace, so this should only matter at windows.
 - **A late joiner may see the last step of each job replayed once** (the one-shot sound and the PA line), because the serial seed can be overwritten in `BeginPlay`.
 - **A clipped tool's wearer who disconnects** leaves the tool unclipped outside: it falls under gravity, and the safety net then bills it as lost.

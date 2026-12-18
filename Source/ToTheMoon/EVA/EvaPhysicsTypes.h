@@ -505,10 +505,31 @@ struct FEvaJobPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Network", meta = (ClampMin = "10", Units = "Centimeters"))
 	float LanyardWearerJumpCm = 100.0f;
 
+	/** Server: extra room (cm) when checking a client's grab hit on a clipped tool. The owner's copy dangles from its
+	 *  predicted belt and may sit up to LanyardOwnerPredictErrorCm (plus speed x round trip) from the server's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lanyard|Network", meta = (ClampMin = "0", Units = "Centimeters"))
+	float LanyardServerGrabToleranceCm = 45.0f;
+
 	/** Hull plate hold: a held plate stops this far (cm) short of the hull or wall the holder looks at, instead of being
 	 *  pressed into it from closer than the hold distance (UGrabbableComponent::SetHoldClearanceCm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "0", Units = "Centimeters"))
 	float PlateHoldClearanceCm = 10.0f;
+
+	/** Aimed snap: when the holder's view meets the seat's face within this (cm) of the seat, the snap is more forgiving
+	 *  (PlateAimSnapDistanceCm, PlateAimSnapAngleDeg instead of FEvaJobTuning's 40 cm / 30 degrees). Seats from the side. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "0", Units = "Centimeters"))
+	float PlateAimSnapRadiusCm = 35.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "0", Units = "Centimeters"))
+	float PlateAimSnapDistanceCm = 75.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "0", ClampMax = "89", Units = "Degrees"))
+	float PlateAimSnapAngleDeg = 60.0f;
+
+	/** A loose plate this far (cm) below the ship's lowest point fell off it: lost in space, back on its rack otherwise
+	 *  (docked, on the pad). Once per plate. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Plate", meta = (ClampMin = "100", Units = "Centimeters"))
+	float PlateFallLostBelowCm = 3000.0f;
 
 	// ---- Hull plate (the snap distance and angle are FEvaJobTuning's PlateSnapDistanceCm / PlateSnapAngleDeg) ----
 

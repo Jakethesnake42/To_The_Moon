@@ -140,6 +140,8 @@ private:
 	int32 PlatesBlownOff = 0;
 	int32 PlatesDriftedAway = 0;
 	int32 JunkTumbled = 0;
+	int32 PlatesPulledOutOfHull = 0;
+	int32 PlatesFellOff = 0;
 };
 
 /**

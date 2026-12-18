@@ -3,6 +3,7 @@
 #include "EVA/EvaOutsideTools.h"
 #include "EVA/EvaJobComponent.h"
 #include "Flight/FlightDeckAssets.h"
+#include "Physics/GrabbableComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "UObject/ConstructorHelpers.h"
@@ -123,6 +124,12 @@ AEvaHullPlateTool::AEvaHullPlateTool()
 	RivetHead2 = MakeToolPart(TEXT("RivetHead2"));
 	RivetHead3 = MakeToolPart(TEXT("RivetHead3"));
 	RivetHead4 = MakeToolPart(TEXT("RivetHead4"));
+	// Two players on one plate (a crewmate holds it seated while the other rivets): the centre plus the two handles at
+	// y +-30 (EVA brief: bars 8.5 cm proud of the back plane). Each grab point takes one holder
+	if (UGrabbableComponent* PlateGrab = GetGrabbable())
+	{
+		PlateGrab->GrabPoints = { FVector(1.75f, 0.0f, 0.0f), FVector(8.5f, -30.0f, 0.0f), FVector(8.5f, 30.0f, 0.0f) };
+	}
 }
 
 void AEvaHullPlateTool::OnToolArtApplied()

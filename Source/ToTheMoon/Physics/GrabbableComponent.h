@@ -69,6 +69,11 @@ public:
 	void SetHoldClearanceCm(float InClearanceCm) { HoldClearanceCm = FMath::Max(0.f, InClearanceCm); }
 	float GetHoldClearanceCm() const { return HoldClearanceCm; }
 
+	/** Server: extra room (cm) when it checks a client's grab hit against this prop's bounds. For a prop whose copies are
+	 *  allowed to differ between machines (a lanyard tool dangling on its owner's predicted belt). */
+	void SetServerGrabToleranceCm(float InToleranceCm) { ServerGrabToleranceCm = FMath::Max(0.f, InToleranceCm); }
+	float GetServerGrabToleranceCm() const { return ServerGrabToleranceCm; }
+
 	/** The simulating body that gets grabbed (the owner's root primitive). */
 	UPrimitiveComponent* GetPhysicsBody() const;
 
@@ -187,6 +192,9 @@ protected:
 
 	/** Local only (each machine sets its own): see SetHoldClearanceCm. */
 	float HoldClearanceCm = 0.f;
+
+	/** Server only: see SetServerGrabToleranceCm. */
+	float ServerGrabToleranceCm = 0.f;
 
 	/** Local mirror of the owner's secured state (see SetGrabBlocked). */
 	bool bGrabBlocked = false;

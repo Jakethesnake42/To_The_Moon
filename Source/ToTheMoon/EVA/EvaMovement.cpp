@@ -18,6 +18,35 @@ namespace TTMEvaMoveLocal
 	/** The rail move's line check ends this far short of the rail (cm), so the hull the rail sits on never counts. */
 	constexpr float TTMEvaMoveRailLosShortCm = 5.0f;
 
+	/** A query-only box that does not block pawns (a job point's Use box, a trigger) is not a wall between the hands and a
+	 *  rail. Its collision can also differ between machines for a moment (Use boxes switched off around a grab). */
+	bool TTMEvaMoveIsSeeThrough(const UPrimitiveComponent* Component)
+	{
+		return Component && Component->GetCollisionEnabled() == ECollisionEnabled::QueryOnly
+			&& Component->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block;
+	}
+
+	/** Solid geometry between From and To (see-through boxes skipped). */
+	bool TTMEvaMoveRailSightBlocked(const UWorld* World, const FVector& From, const FVector& To, const FCollisionObjectQueryParams& Objects,
+		FCollisionQueryParams Params)
+	{
+		for (int32 Try = 0; Try < 4; ++Try)
+		{
+			FHitResult Hit;
+			if (!World->LineTraceSingleByObjectType(Hit, From, To, Objects, Params))
+			{
+				return false;
+			}
+			UPrimitiveComponent* Component = Hit.GetComponent();
+			if (!TTMEvaMoveIsSeeThrough(Component))
+			{
+				return true;
+			}
+			Params.AddIgnoredComponent(Component);
+		}
+		return true;
+	}
+
 	/** Moves at or below this along-rail speed (cm/s) never look for a junction. */
 	constexpr float TTMEvaMoveJunctionMinSpeedCmS = 1.0f;
 
@@ -246,7 +275,7 @@ bool FEvaMovementSim::FindRailInReach(const UToTheMoonCharacterMovementComponent
 		{
 			FCollisionQueryParams RailParams = Params;
 			RailParams.AddIgnoredActor(Rail);
-			if (World->LineTraceTestByObjectType(Centre, Point - Dir * TTMEvaMoveRailLosShortCm, Objects, RailParams))
+			if (TTMEvaMoveRailSightBlocked(World, Centre, Point - Dir * TTMEvaMoveRailLosShortCm, Objects, RailParams))
 			{
 				continue;
 			}

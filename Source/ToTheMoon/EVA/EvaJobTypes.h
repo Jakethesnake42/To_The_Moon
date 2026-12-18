@@ -90,9 +90,9 @@ struct FEvaJobTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA Jobs|Rivet", meta = (ClampMin = "0.1", Units = "Seconds"))
 	float RivetSeconds = 1.5f;
 
-	/** Rivets in a full rivet gun battery (one charge each; refilled at MissionStart). */
+	/** Rivets in a full rivet gun battery (one charge each; refilled at MissionStart). 16 = the rack's 4 plates. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA Jobs|Rivet", meta = (ClampMin = "1"))
-	int32 RivetGunBatteryRivets = 12;
+	int32 RivetGunBatteryRivets = 16;
 
 	/** Solo mode: a seated plate's magnetic clamps hold it on by themselves after this long. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA Jobs|Rivet", meta = (ClampMin = "0", Units = "Seconds"))

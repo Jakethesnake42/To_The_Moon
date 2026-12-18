@@ -9,6 +9,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/PlayerState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
@@ -47,6 +48,42 @@ namespace GrabberComponentLocal
 
 	/** Grab points may sit this far outside the target's bounds (cm) when the server validates a grab. */
 	constexpr float GrabberHitBoundsToleranceCm = 30.f;
+
+	/** A moving target may be this much further (cm) from the client's hit, at most (speed x the requester's round trip). */
+	constexpr float GrabberMovingTargetMaxExtraCm = 60.f;
+
+	/** A query-only box that does not block pawns (a job point's Use box, a trigger) does not hide a prop from a grab. The
+	 *  client may have switched it off for its own grab trace (AEvaOuterJobPoint::SuppressUseBoxesForGrab). */
+	bool GrabberIsSeeThrough(const UPrimitiveComponent* Component)
+	{
+		return Component && Component->GetCollisionEnabled() == ECollisionEnabled::QueryOnly
+			&& Component->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block;
+	}
+
+	/** Server: nothing solid between the eyes and the client's hit (the target itself and see-through boxes skipped). */
+	bool GrabberServerSightClear(const UWorld* World, const FVector& From, const FVector& To, const AActor* TargetActor, FCollisionQueryParams Params)
+	{
+		const float TotalDistance = FVector::Dist(From, To);
+		for (int32 Try = 0; Try < 4; ++Try)
+		{
+			FHitResult Blocker;
+			if (!World->LineTraceSingleByChannel(Blocker, From, To, ECC_Visibility, Params))
+			{
+				return true;
+			}
+			if (Blocker.GetActor() == TargetActor || Blocker.Distance >= TotalDistance - GrabberHitBoundsToleranceCm)
+			{
+				return true;
+			}
+			UPrimitiveComponent* Component = Blocker.GetComponent();
+			if (!GrabberIsSeeThrough(Component))
+			{
+				return false;
+			}
+			Params.AddIgnoredComponent(Component);
+		}
+		return false;
+	}
 
 	/** Grace after grabbing before the "slipped" auto-drop can fire (s), while the spring pulls the crate in. */
 	constexpr float GrabberAutoDropStartGraceSeconds = 0.5f;
@@ -326,16 +363,23 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 	{
 		const FVector ViewLocation = GetViewLocation();
 		const bool bInReach = FVector::Dist(ViewLocation, HitLocation) <= ReachCm + ServerReachToleranceCm;
-		const bool bOnTarget = TargetActor->GetComponentsBoundingBox(true).ExpandBy(GrabberHitBoundsToleranceCm).IsInside(HitLocation);
+		// The client hit its own copy: allow for a prop allowed to differ (SetServerGrabToleranceCm) and for one moving
+		// (its speed over the requester's round trip)
+		float MovingExtraCm = 0.f;
+		if (const UPrimitiveComponent* TargetBody = Target->GetPhysicsBody(); TargetBody && TargetBody->IsSimulatingPhysics())
+		{
+			const APlayerState* RequesterState = Character ? Character->GetPlayerState() : nullptr;
+			const float RoundTrip = RequesterState ? FMath::Clamp(RequesterState->GetPingInMilliseconds() * 0.001f, 0.f, 0.5f) : 0.f;
+			MovingExtraCm = FMath::Min(TargetBody->GetPhysicsLinearVelocity().Size() * RoundTrip, GrabberMovingTargetMaxExtraCm);
+		}
+		const float BoundsTolerance = GrabberHitBoundsToleranceCm + Target->GetServerGrabToleranceCm() + MovingExtraCm;
+		const bool bOnTarget = TargetActor->GetComponentsBoundingBox(true).ExpandBy(BoundsTolerance).IsInside(HitLocation);
 
 		bool bLineOfSight = false;
 		if (bInReach && bOnTarget)
 		{
 			FCollisionQueryParams Params(SCENE_QUERY_STAT(GrabberServerTrace), false, Character);
-			FHitResult Blocker;
-			const bool bBlocked = GetWorld()->LineTraceSingleByChannel(Blocker, ViewLocation, HitLocation, ECC_Visibility, Params);
-			const float TotalDistance = FVector::Dist(ViewLocation, HitLocation);
-			bLineOfSight = !bBlocked || Blocker.GetActor() == TargetActor || Blocker.Distance >= TotalDistance - GrabberHitBoundsToleranceCm;
+			bLineOfSight = GrabberServerSightClear(GetWorld(), ViewLocation, HitLocation, TargetActor, Params);
 		}
 
 		// A valid grab on a prop whose grab releases its lock: unlock it (released where it is, at rest), then take it
@@ -373,8 +417,8 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 
 		if (!bAccepted)
 		{
-			UE_LOG(LogCargoPhysics, Verbose, TEXT("[Grab] %s refused %s (reach %d, on target %d, sight %d)"),
-				*GetNameSafe(Character), *GetNameSafe(TargetActor), bInReach, bOnTarget, bLineOfSight);
+			UE_LOG(LogCargoPhysics, Verbose, TEXT("[Grab] %s refused %s (reach %d, on target %d (tolerance %.0f cm), sight %d)"),
+				*GetNameSafe(Character), *GetNameSafe(TargetActor), bInReach, bOnTarget, BoundsTolerance, bLineOfSight);
 		}
 	}
 
@@ -952,32 +996,50 @@ FTransform UGrabberComponent::ComputeHoldTarget(const UGrabbableComponent* Grabb
 FVector UGrabberComponent::ClampHoldTargetToClearance(const UGrabbableComponent* Grabbable, const FVector& Target) const
 {
 	const UWorld* World = GetWorld();
+	const UPrimitiveComponent* Body = Grabbable ? Grabbable->GetPhysicsBody() : nullptr;
 	const FVector Eye = GetViewLocation();
 	const FVector ToTarget = Target - Eye;
 	const float Reach = ToTarget.Size();
 	const float Clearance = Grabbable ? Grabbable->GetHoldClearanceCm() : 0.f;
-	if (!World || Reach < 1.f || Clearance <= 0.f)
+	if (!World || !Body || Reach < 1.f || Clearance <= 0.f)
 	{
 		return Target;
 	}
 	const FVector Direction = ToTarget / Reach;
+
+	// How far the prop's front reaches past the held point along the view: its box's support along the view, plus where
+	// the box centre sits relative to the held point. The held point stops that much further back.
+	const FQuat Rotation = Body->GetComponentQuat();
+	const FBox LocalBox = Body->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, Body->GetComponentScale())).GetBox();
+	const FVector Extent = LocalBox.GetExtent();
+	const float Support = FMath::Abs(FVector::DotProduct(Rotation.GetAxisX(), Direction)) * Extent.X
+		+ FMath::Abs(FVector::DotProduct(Rotation.GetAxisY(), Direction)) * Extent.Y
+		+ FMath::Abs(FVector::DotProduct(Rotation.GetAxisZ(), Direction)) * Extent.Z;
+	const FVector BoxCentre = Body->GetComponentLocation() + Rotation.RotateVector(LocalBox.GetCenter());
+	const FVector HeldPoint = HandleGrabbable.Get() == Grabbable ? GetHandlePointWorld(Grabbable) : BoxCentre;
+	const float FrontDepth = FMath::Max(0.f, Support + FVector::DotProduct(BoxCentre - HeldPoint, Direction));
+
+	// What the prop itself would hit (its own collision channel and responses: the hull's collision, whatever it does
+	// with Visibility). Only fixed, physical geometry counts: loose props (a dangling lanyard tool) and query-only boxes
+	// (Use boxes, triggers) are skipped.
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(GrabHoldClearance), false, GetOwner());
 	Params.AddIgnoredActor(Grabbable->GetOwner());
-	// Only fixed geometry counts (hull, walls): loose props in the way (a tool dangling on its lanyard) are skipped
-	for (int32 Try = 0; Try < 4; ++Try)
+	const FCollisionResponseParams Responses(Body->GetCollisionResponseToChannels());
+	const FVector End = Eye + Direction * (Reach + Clearance + FrontDepth);
+	for (int32 Try = 0; Try < 6; ++Try)
 	{
 		FHitResult Hit;
-		if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Direction * (Reach + Clearance), ECC_Visibility, Params))
+		if (!World->LineTraceSingleByChannel(Hit, Eye, End, Body->GetCollisionObjectType(), Params, Responses))
 		{
 			return Target;
 		}
 		UPrimitiveComponent* HitComponent = Hit.GetComponent();
-		if (HitComponent && HitComponent->IsSimulatingPhysics())
+		if (HitComponent && (HitComponent->IsSimulatingPhysics() || HitComponent->GetCollisionEnabled() == ECollisionEnabled::QueryOnly))
 		{
 			Params.AddIgnoredComponent(HitComponent);
 			continue;
 		}
-		const float Allowed = FMath::Max(Hit.Distance - Clearance, MinClearHoldCm);
+		const float Allowed = FMath::Max(Hit.Distance - Clearance - FrontDepth, MinClearHoldCm);
 		return Allowed < Reach ? Eye + Direction * Allowed : Target;
 	}
 	return Target;

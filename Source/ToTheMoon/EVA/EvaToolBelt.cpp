@@ -15,6 +15,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 
@@ -23,6 +24,15 @@ namespace TTMEvaToolBeltLocal
 	/** A tool outside the ship this long (s) while its wearer is aboard is brought in (a tool following through the hatch
 	 *  takes less). */
 	constexpr double EvaBeltTrailingBringInSeconds = 0.5;
+
+	/** Server: a clipped tool's copies may differ (the owner's dangles from its predicted belt): grabs get more room. */
+	void EvaBeltSetGrabTolerance(ARepairTool* Tool, bool bClipped)
+	{
+		if (UGrabbableComponent* Grabbable = Tool ? Tool->GetGrabbable() : nullptr)
+		{
+			Grabbable->SetServerGrabToleranceCm(bClipped ? UEvaPhysicsSettings::GetJobTuning().LanyardServerGrabToleranceCm : 0.0f);
+		}
+	}
 
 	/** Inside the ship's interior or the airlock room (any flight phase, docked included). */
 	bool EvaBeltIsAboard(const UObject* WorldContextObject, const FVector& WorldPoint)
@@ -242,6 +252,7 @@ bool UEvaToolBeltComponent::ServerClip(ARepairTool* Tool, const TCHAR* Why)
 		Other->ServerUnclip(Tool, TEXT("taken by another spacewalker"));
 	}
 	Clipped.Add(Tool);
+	TTMEvaToolBeltLocal::EvaBeltSetGrabTolerance(Tool, true);
 	RefreshBindings();
 	Owner->ForceNetUpdate();
 	UE_LOG(LogEVA, Log, TEXT("[EVA] Lanyard: %s clipped to %s's belt (%s)."), *Tool->GetName(), *GetNameSafe(Owner), Why ? Why : TEXT(""));
@@ -260,6 +271,7 @@ bool UEvaToolBeltComponent::ServerUnclip(ARepairTool* Tool, const TCHAR* Why)
 	{
 		return false;
 	}
+	TTMEvaToolBeltLocal::EvaBeltSetGrabTolerance(Tool, false);
 	RefreshBindings();
 	Owner->ForceNetUpdate();
 	UE_LOG(LogEVA, Log, TEXT("[EVA] Lanyard: %s unclipped from %s's belt (%s)."), *Tool->GetName(), *GetNameSafe(Owner), Why ? Why : TEXT(""));
@@ -275,6 +287,10 @@ void UEvaToolBeltComponent::ServerUnclipAll(const TCHAR* Why)
 	}
 	UE_LOG(LogEVA, Log, TEXT("[EVA] Lanyard: %s's belt unclips %d tool%s (%s)."), *GetNameSafe(Owner), Clipped.Num(),
 		Clipped.Num() == 1 ? TEXT("") : TEXT("s"), Why ? Why : TEXT(""));
+	for (const TObjectPtr<ARepairTool>& Tool : Clipped)
+	{
+		TTMEvaToolBeltLocal::EvaBeltSetGrabTolerance(Tool.Get(), false);
+	}
 	Clipped.Reset();
 	RefreshBindings();
 	Owner->ForceNetUpdate();
@@ -357,6 +373,24 @@ void UEvaToolBeltComponent::BeginPlay()
 
 void UEvaToolBeltComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	// Server: the wearer left (disconnect, pawn destroyed): their clipped tools go back on their hooks instead of being
+	// left dangling from nothing outside (lost overboard, on the crew's bill)
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority() && Clipped.Num() > 0
+		&& (EndPlayReason == EEndPlayReason::Destroyed || EndPlayReason == EEndPlayReason::RemovedFromWorld))
+	{
+		const TArray<TObjectPtr<ARepairTool>> Tools = Clipped;
+		for (const TObjectPtr<ARepairTool>& Entry : Tools)
+		{
+			ARepairTool* Tool = Entry.Get();
+			if (IsValid(Tool) && !Tool->IsLost() && !Tool->IsUsedUp())
+			{
+				UE_LOG(LogEVA, Log, TEXT("[EVA] Lanyard: %s left; %s goes back on its hook."), *GetNameSafe(Owner), *Tool->GetName());
+				Tool->ReturnHome(TEXT("its spacewalker left"));
+			}
+		}
+		ServerUnclipAll(TEXT("its spacewalker left"));
+	}
 	UnbindAll();
 	if (UEvaJobPhysicsSubsystem* Subsystem = UEvaJobPhysicsSubsystem::Get(this))
 	{
@@ -418,11 +452,19 @@ void UEvaToolBeltComponent::UpdateDangles(float DeltaTime)
 		bWearerAboard = EvaBeltIsAboard(this, Anchor);
 	}
 
-	for (const TObjectPtr<ARepairTool>& Entry : Clipped)
+	// A client predicting its own grab of a clipped tool (before the server answers): its hold pulls the tool to the hand,
+	// so the cord must not pull against it (the fight flung the tool at up to 350 cm/s, and the grab then missed it)
+	const APlayerController* LocalController = !bServer && GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const ARepairTool* LocallyHeld = LocalController ? ARepairTool::GetHeldTool(LocalController->GetPawn()) : nullptr;
+
+	// Iterate a copy: bringing a tool along (ResetToTransform) can end a hold, and that can unclip
+	const TArray<TObjectPtr<ARepairTool>> Tools = Clipped;
+	for (const TObjectPtr<ARepairTool>& Entry : Tools)
 	{
 		ARepairTool* Tool = Entry.Get();
 		UPrimitiveComponent* Body = EvaBeltToolBody(Tool);
-		if (!IsValid(Tool) || !Body || Tool->IsHidden() || Tool->IsSecured() || Tool->IsHeld() || !Body->IsSimulatingPhysics())
+		if (!IsValid(Tool) || !Body || Tool->IsHidden() || Tool->IsSecured() || Tool->IsHeld() || Tool == LocallyHeld
+			|| !Body->IsSimulatingPhysics())
 		{
 			continue;
 		}

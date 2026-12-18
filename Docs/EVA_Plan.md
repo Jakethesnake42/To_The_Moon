@@ -651,7 +651,7 @@ The rule is the same as F6a, with one twist:
 
 **Timing** (PLACEHOLDER, all in `FEvaJobTuning`):
 - Dent: mallet, 5 hits, 0.6 s apart.
-- Rivet: 4 rivets, 1.5 s held each, one battery charge each (12 to a battery). The solo clamps take 2 s.
+- Rivet: 4 rivets, 1.5 s held each, one battery charge each (16 to a battery: the rack's 4 plates; Jake's call, 17 Dec 2026). The solo clamps take 2 s.
 - Scrape: 3 strokes a piece, each a 0.8 s hold with at least 6° of drag.
 - Pry: 3 s while the view is held 10° or more below where the hold started, braced or on a rail. Twice as fast with a
   second suited crew member within 1.5 m.
@@ -703,7 +703,7 @@ Numbers to watch are all PLACEHOLDER: 5 hits, 4 rivets, 3 strokes, 3 s pry, 3 an
   one gives the "windshield clear" line. A poke without a sweep does nothing.
 - [ ] `ShipDamage ThrusterLeft Broken`: pry (brace with Left Ctrl or hold a rail, pull the view down), the pod creaks straight,
   then 3 bolts. `ShipDamage Antenna Broken`: the dish hangs on its cable; grab it, push it into the socket, 2 bolts.
-- [ ] Wrong tool, too far, no plate, flat rivet battery: each shows a clear refusal. Rivet 12 times: the 13th says the battery is flat.
+- [ ] Wrong tool, too far, no plate, flat rivet battery: each shows a clear refusal. Rivet 16 times: the 17th says the battery is flat.
 - [ ] Drop the mallet outside: it dangles on its cord and bonks the hull; grab it again. Let go of a plate outside: it drifts
   and is gone after 3 s ("Lost overboard: hull plate 100" on the results).
 - [ ] Hang tools back on the board: they unclip. Come in through the rear door with a tool trailing: it is brought in.
