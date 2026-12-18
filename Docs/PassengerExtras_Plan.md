@@ -1,0 +1,968 @@
+# Passenger Extras Plan (milestone 4: shore leave, the rear door blowout, the ticket check and stowaway, Express Disembarkation, on the new ship)
+
+**Status (18 Dec 2026): spec only, nothing built.** Owner: game-designer. This is the build spec for the four passenger
+stages that are left in milestone 4, rewritten for the ship as it is now built (`Docs/ShipLayout_Plan.md`, built and
+retested 17 Dec 2026): about 26 m long, cockpit and cone nose forward, then the cabin, then **bulkhead A with the inner
+wheel door**, then the **hold, which is the airlock**, with **one rear door** at the aft end that is both the cargo door
+and the outer hatch.
+
+It **replaces the build detail** of these sections of `Docs/PassengerRuns_Plan.md`, which were written for the old
+15 m ship with a side airlock room:
+- Stage 13, shore leave and the round-up
+- Stage 11, the cabin door blowout and the rescue (now **the rear door blowout**)
+- Stage 8, the ticket check and one stowaway
+- Stage 9, the ticket offer, the airlock and Express Disembarkation
+
+`Docs/PassengerRuns_Plan.md` stays the source for the passenger NPC, stages 7 and 12 (built), the goal, the Economy
+hooks table and the no-farming rules. Where this doc and that one disagree, this doc wins for stages 8, 9, 11 and 13.
+
+Jake asked Claude to make the design calls while he is away. Every call that is new here is marked
+**[Claude, 18 Dec 2026]** and listed again, with a one-line reason each, in "Design calls made" at the end. Change any.
+Calls carried over from the old spec keep their old tags. **All money comes from the numbers economy-designer already
+set** (`Docs/Economy.md` "Passenger runs", `Data/Milestone4_Passengers.csv`). This spec adds **no new money line**.
+Forces, speeds and times are PLACEHOLDERS for physics-netcode and playtest.
+
+Read with: `Docs/ShipLayout_Plan.md` (sections 1, 5, 8), `Docs/EVA_Plan.md` (the suit, the tether, "Adrift (F6c)"),
+`Docs/Mechanics.md` ("Passenger boarding", "Passenger moods", "Ship layout redesign", "EVA"), `Docs/MissionFlow_Plan.md`
+(sections 4, 4a, 6, 8b), `Docs/MixedRuns_Plan.md` (the Turnaround), `Docs/Economy.md` ("Passenger runs", "Ship layout
+pass").
+
+**Hull frame (HF)** coordinates as in `Docs/ShipLayout_Plan.md`: cm, origin at the aft bulkhead's outer face on the centre
+line at floor level, +X toward the nose, +Y to starboard, +Z up. World = (HF Y, -400 - HF X, HF Z + 35) in both test
+levels. The rear door plane is HF X 0; bulkhead A (the inner door) is HF X 1,200 to 1,230; the cabin runs to bulkhead B
+(the cockpit door) at HF X 1,800.
+
+---
+
+## Contents
+
+1. What the new ship changes, in one table
+2. Build order and what each stage needs first
+3. Stage 13: shore leave and the round-up
+4. Stage 11: the rear door blowout and the rescue
+5. Stage 8: the ticket check and one stowaway
+6. Stage 9: the ticket offer and Express Disembarkation
+7. Shared pieces: grab handles, the people pull, the outside state, the counters
+8. Server and client split
+9. Controls
+10. Money: every line, all existing numbers
+11. UI, content and owners
+12. Build stages (one PR each, split into parts)
+13. Design calls made
+14. Open questions for Jake
+
+---
+
+## 1. What the new ship changes, in one table
+
+| Topic | Old spec (15 m ship) | Now (26 m ship, hold = airlock) |
+| --- | --- | --- |
+| Way off the ship at the depot | The cargo door, straight out of the cabin | Cabin, **inner door**, the full 12 m hold, the **rear door**, the berth, then the lounge archway. About 20 m from seat to berth |
+| Inner door during shore leave | Did not exist | Must be open. A sealed inner door stops passengers: they queue at it and knock |
+| Aboard counter | Above the cargo door | On a **shore leave post** on the berth by the rear door, with a repeater over the inner door in the cabin |
+| The blowout | The cargo door's seal, right next to the cabin | **The rear door's seal**, 12 m behind the cabin. The burst reaches the cabin only through the open inner door |
+| New co-op save | None | **Seal the inner door during the 3 s warning** and the cabin is safe; only the hold vents |
+| Life ring | Hook and reel by the cabin door | **In the hold, by the rear door** (starboard wall), because that is where people go out |
+| Shutting the door after | Door button, 2 s against the draft | Door button as built, **or CYCLE from the cabin twin**, which now also closes a blown door |
+| Stowaway hiding spots | Cabin toilet, cabin luggage rack | Cabin toilet, or **the luggage rack in the hold** (it moved there in the layout pass). A rack stowaway blocks the EVA CYCLE: that is a clue |
+| Cornering the stowaway | Two crew in the cabin | Its lap is the whole cabin and hold. **Seal it in the hold** with the inner door, or shut the cockpit door |
+| The airlock | A small room off the cabin with its own lever | **The hold.** The lever is on the cabin face of bulkhead A, starboard of the inner door. A lever cycle vents the whole hold with a burst |
+| Faulty interlock | The cabin blows out into the small room | The lever pulled with the inner door open fires the **same burst as the blowout**, through the whole ship |
+
+---
+
+## 2. Build order and what each stage needs first
+
+The order stays the one the Roadmap names: **13, 11, 8, 9** (`Docs/PassengerRuns_Plan.md`, "Milestone 4 scope").
+
+| Order | Stage | Needs before it starts | Can be built at the same time as |
+| --- | --- | --- | --- |
+| 1 | **13. Shore leave and round-up** | Stage 7 and 12 (built). The depot berth and refuel (built). Nothing from 4F | Anything in 4F; it touches `Passengers/` and the depot set, not `EVA/` |
+| 2 | **11. Rear door blowout and rescue** | **F6c's shared outside state and the tug** (`Docs/EVA_Plan.md` "Adrift (F6c)"). If F6c has not merged when stage 11 starts, stage 11's part 11a builds that minimum first, exactly as F6c specs it, and F6c then adds only the suit beacon and the shake-offs | Stage 8 (different files) |
+| 3 | **8. Ticket check and one stowaway** | Stage 7 and 12. Uses stage 13's counter if it is in, works without it | Stage 11 |
+| 4 | **9. Ticket offer and Express Disembarkation** | Stages 8 and 11 (the offer needs a stowaway; the lever needs the people pull, the outside state and the tug) | - |
+
+Nothing in this plan needs the Unreal editor until each stage's wiring part. The editor-operator parts go in the usual
+queue (one editor-operator at a time).
+
+**Milestone 4 is playable** (the Roadmap's definition: boarding, moods, one destination attraction with a shore-leave
+round-up) once stage 13 is in.
+
+---
+
+## 3. Stage 13: shore leave and the round-up
+
+### Goal
+
+The run's turnaround at Gibby's Orbital Depot. The passengers get off for some free time in **Gibby's Starview Lounge**;
+when the horn sounds, the crew has to get all of them back through the lounge, across the berth, through the long hold
+and into the cabin before departure. One refuels while the other keeps an eye on the lounge.
+
+### What stays from the old spec
+
+The lounge and its attractions, the free time and its mood gain, the recall horn, the five round-up behaviours and their
+chances, the late back mood hit, the tug fetch for anyone left ashore and every number
+(`Docs/PassengerRuns_Plan.md` stage 13; `Docs/Economy.md` stage 13 rows).
+
+### The place [Claude, 18 Dec 2026]
+
+```
+           +-------------------- Gibby's Starview Lounge (about 12 x 10 m) --------------------+
+           |  [ big viewing window with the planet and stars ]                                  |
+           |   (T1)        (T2)        (T3)        coin telescopes                              |
+           |                                                                                    |
+           |   [bench]               [bench]              [photo booth + Gibby cut-out]         |
+           |                                                                                    |
+           |   [vend][vend][vend]  <- STAFF ONLY door behind the last machine -> corridor (6 m) |
+           +--------------------------------+   archway (3 m)   +-------------------------------+
+                                            |                   |
+   (ship)  rear door  ===>  depot berth (10 x 8 m)  ......  shore leave post .......  pump (far corner)
+                                                                    DELIVERIES pad (far side, mixed runs)
+```
+
+- **The lounge** is a set tagged `ShipExterior_Depot`, about 12 x 10 m, through a **3 m archway on the port side of the
+  berth, near the ship** (the side away from the pump at the far corner and the DELIVERIES pad on the far side). The
+  archway's centre is 5 to 7 m from the rear door, so the crew at the door cannot see into the whole lounge: they have to
+  go and look.
+- **Inside:** a big viewing window along the far wall with **three coin telescopes**, **two benches**, a **photo booth with
+  a Gibby cut-out**, a row of **three vending machines** and a **STAFF ONLY door** behind the last vending machine into a
+  6 m dead-end corridor (crates, a mop bucket, a flickering light). The corridor is where people get lost.
+- **The shore leave post** (new): a waist-high 60s pillar on the berth, 2 m port of the rear door's frame and 1.5 m out
+  from the hull, holding the **aboard counter** (big flip digits, `ABOARD 3/4`), the **recall horn button** (a big red
+  mushroom, Use) and a small **free time clock** (`FREE TIME 1:12`, then `RECALL`). One prop, so the door is the one place
+  the crew watches.
+- **The repeater counter** inside: a small flip-digit plate over the inner door on the cabin face of bulkhead A, the same
+  digits. In flight stage 8 reuses it (section 5).
+- **NavMesh:** one walkable path from the cabin seats, through the inner door (110 cm), the hold (along the centre line,
+  between the tie-down rails), the rear door, the berth, the archway, to every attraction and the STAFF ONLY corridor.
+  Passengers never walk onto the DELIVERIES pad or behind the pump (nav modifiers).
+
+### How it plays (4 passengers, 2 players)
+
+1. **Docking ends** (existing), Shore Leave starts with its soft timer (300 s, existing fee 200). The FASTEN SEAT BELTS
+   sign goes off by itself at the start of Shore Leave **[Claude, 18 Dec 2026]**. PA: "Welcome to Gibby's Orbital Depot.
+   You have ninety minutes of shore leave." (It is 90 seconds.) The depot pump opens (stage 13 rule, already in the
+   old spec).
+2. **Unbuckle.** Belted passengers cannot leave. The crew unbuckles each one (hold Use 1 s, built). An unbuckled passenger
+   stands, says a line ("Finally!") and walks off: down the aisle, through the inner door, down the hold, out of the rear
+   door, across the berth and through the archway. That is about 30 m, about 14 s at 220 cm/s.
+3. **The way must be open.** The rear door is open (the crew opens it at the depot with its button, as built; it stays
+   shut and latched after docking). The inner door must be **unsealed**: a sealed inner door is a wall. A passenger who
+   reaches a shut door waits in front of it and knocks (the cockpit door's knock, built: a line and a sound every 4 s,
+   "Hello? Is this the way out?"), and loses 2 mood per 20 s of waiting ("Waiting at a shut door", new delta, same size as
+   the call button's) **[Claude, 18 Dec 2026]**.
+4. **Free time** starts when the first passenger steps onto the berth (90 s, existing). Each passenger picks one or two
+   attractions (weighted: telescope 35%, vending machine 25%, photo booth 20%, bench 20%) and gains mood there (+2 per
+   10 s, cap +20, existing). The free time clock on the post counts down on every machine.
+5. **Recall horn.** It sounds by itself when free time ends. Any crew member can sound it early with the post's button
+   (Use, instant); an early recall costs each passenger the mood they would still have gained (existing). The PA: "All
+   Gopher Spacelines passengers, please return to your shuttle. Now. Please."
+6. **Round-up.** On the horn each passenger ashore rolls one behaviour (existing chances, every run with 4 passengers has
+   at least one who needs fetching and at most one asleep):
+
+   | Behaviour | Chance | What they do | How to get them back |
+   | --- | --- | --- | --- |
+   | Comes back | 50% | Walks back aboard (slowly, maybe via a vending machine) to their own seat and sits | Nothing |
+   | Engrossed | 20% | Stays glued to a telescope or the photo booth | Hold Use 1 s on them ("Time to go!"), then they walk back |
+   | Stubborn | 15% | "Five more minutes!" | Take their hand and lead them; they drag (leader x0.7) |
+   | Asleep | 10% | Asleep on a bench, snoring | Carry them (Throw, built). The only way |
+   | Lost | 5% | Walked through the STAFF ONLY door into the corridor | Find them, then lead them |
+
+   **Lead them all the way or just to the door [Claude, 18 Dec 2026]:** a Stubborn or Lost passenger who is let go
+   **inside the ship** (capsule centre inside the ship interior volume) gives up and walks to their seat by themselves.
+   Let go anywhere outside the ship, they go back to their attraction. So the crew only has to drag them as far as the
+   rear door, not 20 m to the cabin. A carried sleeper put down inside the ship wakes ("Put me down!") and walks to their
+   seat; put down outside, they fall asleep again where they are.
+7. **Aboard counter** `ABOARD 3/4`. Aboard = capsule centre inside the ship interior volume (the hold counts). When every
+   passenger is aboard after the horn: PA "All aboard!" and the director moves on to Refuel by itself (existing).
+8. **Seats and belts after shore leave [Claude, 18 Dec 2026]:** returning passengers walk to their own seat and sit
+   **unbelted**. Buckling them is **not required**: the run ends at the depot (no played return flight, Jake's rule), so a
+   belt does nothing. The departure ready check does not look at belts.
+9. **Departure:** the launch key departs in Shore Leave and Refuel (existing old spec rule). Ready in 1 s when the tank is
+   full, the nozzle is holstered, and every crew member and every passenger is aboard; otherwise 3 s with the buzzer and
+   the first reason ("Depart with Mr. Vandersnoot ashore"). Departing from Shore Leave closes the refuel as a jump past it
+   does today. **The rear door does not have to be shut to depart** (the run ends at the depot; the results screen comes
+   up). **[Claude, 18 Dec 2026]**
+10. **Soft timer:** when the Shore Leave timer runs out, the existing one-off fee (200), and every passenger still ashore
+    gets the Late back mood hit (-10, existing).
+11. **Left at the depot:** a passenger still ashore at departure is fetched by the Gopher Recovery Tug: ledger line
+    `Gopher Recovery Tug: fetched Mr. Vandersnoot from the lounge` (400, category Airlock and recovery), fare refunded
+    (pays 0), results line "Arrived home by tug. Furious." Nobody is lost for good.
+
+### Rules for the long walk [Claude, 18 Dec 2026]
+
+- **Passengers walk in single file through doors.** At the inner door and the rear door, a passenger waits for one
+  already in the doorway (the built nudge and stuck rules handle the rest).
+- **One way at a time is not enforced.** People going out and people coming back pass each other in the hold (it is 4 m
+  wide). The built nudge steps an idle one aside.
+- **Wanderers in the hold:** a passenger never stops in the hold on purpose. The hold is not an attraction.
+- **Should: "I forgot my hat".** A passenger who came back by themselves has a 10% chance, once per run, to turn round at
+  their seat and walk back out to the lounge ("I left my hat at the telescope!"). It gives the 4-player "door minder" a
+  job. Never for someone the crew led or carried back.
+
+### On a mixed run (the Turnaround) [Claude, 18 Dec 2026]
+
+Shore leave runs inside the Turnaround at the same time as the unload (`Docs/MixedRuns_Plan.md`). On the new ship the
+crates and the passengers use **the same rear door and the same hold**. That is meant to be busy and funny:
+- Passengers walking out meet crew carrying crates down the hold. Both sides use the built nudge: an idle passenger steps
+  aside, a walking one waits behind a crew member in the doorway.
+- **A thrown crate that hits a passenger** knocks them down (the existing knocked down -10 and tumble). Server rule: a
+  crate moving faster than 300 cm/s whose capsule contact is with a standing passenger. Should in stage 13, Must in the
+  mixed-run stage.
+- Passengers never pick up, push or carry crates.
+
+### Server and client
+
+The server owns the behaviours, the rolls, the free time, the horn, the counter and the departure rule. Replicated:
+each passenger's `FPassengerNetState` gains `ShoreState` (Aboard, WalkingOut, Ashore, AtAttraction, WalkingBack) and
+`RoundUpBehaviour`; the manifest gains `ShoreLeave` (free time end time on the server clock, horn sounded, aboard count).
+Every machine draws the post's digits, the clock and the repeater from that. The horn and the PA play from a counter.
+
+### Code hooks (gameplay-coder)
+
+- `Passengers/ShoreLeaveComponent` (new, on the game state next to the manifest): free time, horn, behaviours, aboard
+  count, the Late back hit, the tug fetch at departure.
+- `Passengers/ShoreLeavePost` (new actor): counter, horn button (`IUseInteractable`, instant), clock.
+- `Passengers/PassengerPoints`: `APassengerAttractionPoint` (new, with a type: Telescope, Vending, PhotoBooth, Bench,
+  StaffOnly) for the lounge. The passenger AI walks to one and plays the idle there.
+- `PassengerCharacter`: the new shore states, "let go inside the ship walks to the seat", the door knock at a sealed
+  inner door (reuse the cockpit door's knock rule, with the inner wheel door as the blocker).
+- Refuel: `URefuelComponent` opens when Shore Leave starts on runs that have it (existing old spec hook).
+- Launch key depart rule: learns Shore Leave and passengers ashore.
+- Payout: reads ashore and fetched passengers.
+- Mission template: Shore Leave on passenger runs stops being the 1 s placeholder: 300 s soft timer, no auto-advance
+  (the "All aboard" rule moves it on). `ShoreLeaveLateFee` 500 → **200** (`Data/Milestone4_Passengers.csv`).
+
+### Debug (server, not in Shipping)
+
+`ShoreFree` (start free time now), `ShoreHorn`, `PaxBehaviour <Id> <Back|Engrossed|Stubborn|Asleep|Lost>` (forces the
+next roll), `PaxAshore <Id|All>` (teleport to an attraction), `PaxToShip <Id|All>` (teleport to their seat),
+`ShoreStatus`. HUD debug line: `Shore: free 0:41 | ashore 3 (Ploom telescope, Fitch bench asleep) | aboard 1/4`.
+
+### Tests (2-player PIE, listen server + 1 client)
+
+1. Full passenger run to the depot. At the dock, the inner door is open. Unbuckle all four; they walk out through the
+   hold and the rear door to the lounge. The counter steps down on both screens.
+2. Seal the inner door before unbuckling: the first passenger stops at it and knocks; unseal it, they carry on.
+3. The client refuels during free time; the host sounds the horn early.
+4. Force one of each behaviour with `PaxBehaviour`. Get everyone back. Lead the Stubborn one only as far as the hold and
+   let go: they walk to their seat alone. Carry the sleeper and put them down on the berth: asleep again; put down in the
+   hold: wakes and walks.
+5. `ABOARD 4/4` on both screens, PA, the director moves to Refuel by itself. Depart.
+6. Again, depart with one passenger ashore: the tug fetch line, the refund, Furious on the results.
+7. Let the Shore Leave timer run out with two ashore: the fee once, -10 mood each.
+8. Lag (200 ms, 2% loss): leading the Stubborn passenger across the berth and through the rear door, no snapping.
+9. Cargo run regression: no lounge, no post shown, nothing changes.
+
+### Content (art-director brief first, then pipeline-artist)
+
+The lounge set (window card with the planet and stars, three coin telescopes, three vending machines, a photo booth with
+the Gibby cut-out, two benches, the STAFF ONLY door and corridor dressing, the archway with a **GIBBY'S STARVIEW LOUNGE**
+sign), the shore leave post (counter digits, horn mushroom, clock), the repeater plate, the horn sound, PA lines, the idle
+animations (look through a telescope, press a vending button, pose in the booth, sit on a bench, asleep), snoring.
+
+---
+
+## 4. Stage 11: the rear door blowout and the rescue
+
+### Goal
+
+The first scripted in-flight event, and the "someone is outside who shouldn't be" system that the lever reuses later.
+On the new ship the door that fails is 12 m behind the cabin, so the blowout is a two-room problem: **the cabin crew can
+save the cabin by sealing the inner door in time; whoever is in the hold is on their own.**
+
+### When it happens [Claude, 18 Dec 2026, extends the old spec]
+
+- **The roll:** on a passenger run the template schedules one blowout on **about half of the runs** (confirmed
+  16 Dec 2026, Economy "The blowout rolls on about half of passenger runs"). The server rolls at MissionStart
+  (`BlowoutChance` 0.5 on the template). Mixed runs use the same roll. Cargo runs: none (later templates may add it).
+- **In-flight Events** on a passenger run lasts **30 s** (was a 1 s placeholder). The blowout's warning starts at
+  **T+10 s**.
+- **It only fires when it makes sense.** At T+10 s the server checks: the rear door is shut and latched, the hold is
+  pressurised (not cycling, not vented), nobody is outside (tethered or adrift) and the nav mode is Flight. If any check
+  fails it tries again every 2 s until T+25 s, then skips the blowout for this run (logged:
+  `[Blowout] skipped: rear door open`). So an EVA in progress never gets a blowout on top of it.
+- It never fires in a nav mode other than Flight (not while docking).
+
+### The event
+
+1. **Warning, 3 s.** A hiss at the rear door. The **SEAL WARNING** lamp flashes red on the rear door frame, on both CYCLE
+   panels and on the DOORS & AIR panel in the cockpit. The FASTEN SEAT BELTS sign comes on by itself (whatever the switch
+   says) **[Claude, 18 Dec 2026]**. PA: "Please remain seated with your seat belt fastened. Which it already is. Right?"
+   The crew grabs a handle, a passenger, or **the inner door's wheel**.
+2. **Burst, 3 s.** The rear door pops open (the built door pop: the bang, the burst draft on loose bodies). In addition,
+   **the people pull** (section 7) carries every unanchored person on the flow path toward the rear door. Anyone whose
+   capsule centre crosses the rear door's plane during the burst is **ejected** (cause `Event`). The rear door's pawn wall
+   is off for the burst only.
+3. **After.** The steady draft (built) continues until the door is shut. Loose bags out of the rack and cups go out (lost
+   overboard, existing bill). **People are only ejected during the 3 s burst**; the steady draft moves things, not people.
+   A person still on the hold floor when the burst ends tumbles where they are (passengers: knocked down, -10 mood, 3 s;
+   crew: a 1 s stumble) and the pawn wall closes the doorway again.
+
+### The inner door save [Claude, 18 Dec 2026]
+
+- **Sealed before the burst starts** (the 2 s wheel finished inside the 3 s warning): the burst and the draft reach **only
+  the hold**. The cabin and the cockpit feel a thump and nothing more. People in the hold are pulled as usual.
+- **Still turning when the burst starts:** the wheel is torn out of their hands ("The wheel spins out of your hands!"),
+  the seal fails and the door stays open. So a crew member who starts turning in the last second does not make it.
+- **During the burst:** the wheel cannot be turned (the draft holds the door).
+- **After the burst, during the steady draft:** the wheel works but takes **4 s** (against the draft, like the rear door
+  button's 2 s against the draft). Sealing it then stops the draft in the cabin at once; the hold keeps venting.
+- The inner door is open by default in flight (layout call 7), so in most runs someone has to run for it. The cabin face
+  of the wheel is the one that counts; a crew member in the hold can also seal it from the hold side (and seals
+  themselves in with the open door, a bad idea).
+
+### Who is anchored (never pulled)
+
+- A **belted passenger**.
+- A **seated pilot or copilot**.
+- A crew member **holding a grab handle** (hold Use, continuous; section 7).
+- A **suited crew member clipped on** at a D-ring (the tether holds them; they swing but stay).
+- A crew member in the cockpit with the **cockpit door shut** (the cockpit is not on the flow path).
+
+Everyone else on the flow path is pulled: standing or seated-unbelted passengers, stretching passengers, the Furious one
+at the cockpit door, crew walking about, crew leading or carrying a passenger (the passenger slips out of the hand; the
+carrier drops the carried one), a suited crew member who is not clipped on (they go out suited and are **Adrift**, F6c,
+with suit puffs and the 60 s beacon, cause `Event`).
+
+### Outside
+
+- An ejected passenger or unsuited crew member gets a **bubble helmet and an orange float ring** at once, on every machine,
+  from replicated state. They drift away from the rear door at about 30 cm/s, mostly aft (a 15 degree random spread) with
+  a slow spin, against the starfield. Through the hold portholes and the open rear door they can be seen waving.
+- **The pilot sees them on the hull camera monitor** (built for EVA): the monitor shows anyone outside, not only suited
+  crew, with the aft camera when they are behind the ship **[Claude, 18 Dec 2026]**. The pilot panel line reads
+  `2 outside (1 passenger)`.
+- **The float timer:** the ring deflates over **45 s** (shown on the ring itself and in the HUD over the person). When it
+  runs out the Gopher Recovery Tug honks and collects them 10 s later (F6c tug).
+- **Floating unsuited crew** use the built `EVA_Float` mode with **3 puffs per 10 s** (the suit has 6). They can Grab the
+  life ring and can puff back through the rear door themselves (that counts as rescued).
+- **The tug pickup:** a passenger is set down in the hold by the rear door (the built set-down lanes), Furious, fare
+  refunded, tow fee; a crew member respawns at CrewQuarters (cabin, by bulkhead B) after a 10 s wait, crew tow fee.
+- **At Arrival T+0** anyone still outside without a tether is collected by the tug at once (same fees), so nobody floats
+  outside when the depot appears (matches EVA "When the ship arrives").
+
+### The cause tag
+
+The outside state (F6c) tags each person outside with what put them there. F6c defines `Self` and `Event`. Stage 11 adds
+**`Consequence`**: the pre-flight door pop (a door left unlatched at launch pops in Cruise, built) now also has the people
+pull and the inner door rule. It has no 3 s warning (only the built pop timing), so a crew that skipped the latch pays for
+it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
+
+### The rescue: two ways
+
+**1. The life ring on a rope** (the quick way, anyone can do it).
+- **Where [Claude, 18 Dec 2026]:** the **LIFE RING station** on the hold's starboard wall, about HF (180, +190, 110), world
+  about (190, -580, 145): forward of the READY button and the AFT extinguisher, 1.8 m from the door plane. A hook with the
+  ring, the rope reel below it, a stencil **IN CASE OF PASSENGER**.
+- `ALifeRing` (2 kg, 70 cm) on a **15 m** rope from the reel (`UHoseTetherComponent`-style maximum-length tether, the hose
+  rule, plus a cosmetic rope). Never lost overboard.
+- Throw it (built throw) out of the open door. If it passes within 120 cm of a floating person they grab it (server).
+- **Reel in:** anyone holds Use on the rope reel (continuous hold): the rope shortens at 150 cm/s and pulls the ring and
+  the person back. When their centre crosses back inside the rear door's plane they are **rescued**: set down inside the
+  hold, dazed 2 s.
+- Reach: the ring reaches about 13 m past the door. A person drifting at 30 cm/s is in reach for about 40 s, which is
+  enough for one miss and a second throw (the old spec's target).
+- The thrower stands in the hold at the open door. The hold may be in vacuum (after the inner door save). Nobody
+  suffocates (no health, `Docs/ShipLayout_Plan.md` section 5). The pawn wall keeps an unsuited thrower inside.
+
+**2. The spacewalker** (the slow way, for someone out of the ring's reach or a crew member adrift).
+- A suited crew member clipped on at a D-ring can go out of the **blown** door: the pawn wall lets a suited, clipped
+  person through whenever the rear door is open in flight, not only when the CYCLE opened it **[Claude, 18 Dec 2026]**.
+- Grab the floating person (Grab on a person outside, the F6c rescue rule), then self-reel or have someone crank. They
+  are rescued when they cross the door plane.
+
+### Shutting the door after [Claude, 18 Dec 2026]
+
+- The **rear door button** shuts it (built: closing is always allowed in flight, 2 s against the draft). It needs someone
+  in the hold.
+- **New: CYCLE on either panel closes a blown door.** Today the CYCLE refuses with "The rear door is already open: shut it
+  with the door button first". After this stage, CYCLE pressed while the rear door is open in flight (blown, popped or
+  vented) runs the built cycle-in: close, latch, repressurise 5 s. Same refusals as the cycle-in (someone in the doorway,
+  a clipped line out past the door). So a crew that sealed the inner door can fix everything from the cabin side.
+- Shutting the door while someone is still floating outside is allowed (neither the button nor the CYCLE checks for
+  it), but nobody can throw the ring through a shut door, so that person is left to the tug. Leaving the door open to
+  finish a rescue has its own cost: luggage and cups keep leaving on the steady draft (the old spec's joke). The crew
+  chooses.
+
+### Money and mood (all existing numbers)
+
+- **Spacewalk report** 150 per person who goes outside, any cause, once per person per mission; never for a stowaway.
+- **Rescue bonus** (category Bonuses), only for `Event`, once per person per mission: passenger **125**, crew **50**.
+  Self-rescue by puffing counts.
+- **Tow fee** passenger **200** plus the fare refunded; crew **100**, respawn after 10 s.
+- `Consequence`, `Self`, `Lever` and `Interlock` rescues pay no bonus; rescuing still saves the tow fee and the refund.
+- **Mood:** ejected -30, rescued +15 back, witnesses -5 (every passenger aboard who was not ejected), towed = Furious.
+- **Luggage overboard** at the declared value (350 / 400 / 450). Racked bags never go (the rack secures them, built).
+
+### Co-op
+
+- **1 player:** belt everyone and keep the sign on before In-flight Events; on the warning, run for the inner wheel or a
+  handle. If someone goes out: throw the ring, then hold the reel yourself.
+- **2 players:** the pilot is seated (anchored) and can't leave the seat in time; the other seals the inner door or grabs
+  a handle. Rescue: one throws, one reels.
+- **3-4 players:** one on the inner wheel, one on a handle in the hold to throw the ring, one keeps passengers back from
+  the doorway after; a spacewalker for anyone out of reach.
+
+### Server and client
+
+- The event schedule, the checks, the warning, the burst state and every ejection: server.
+- The people pull on **passengers**: server (passengers are server-driven).
+- The people pull on **crew**: a **predicted movement modifier** on the owner and the server from the replicated burst
+  state (burst start time on the server clock, inner door sealed flag), like the F5 leak drift. physics-netcode.
+- The outside state, cause tag, float timer, tug, respawn: server, replicated on each person (F6c component).
+- The ring tether and reel: server tether, cosmetic rope everywhere (the hose pattern).
+- The SEAL WARNING lamps and the forced seat belt sign: every machine from replicated state.
+
+### Code hooks
+
+- `Passengers/InFlightEventComponent` (new, on the game state): the roll, the T+10 schedule, the checks, the warning and
+  burst state (`FBlowoutNetState`: phase, start time, inner door sealed at burst start). Calls the built door pop for the
+  door and the loose-body draft.
+- The **people pull** (section 7) as one shared piece with an origin and a "reach the cabin" flag, so stage 9's lever
+  and interlock reuse it.
+- The F6c outside-state component: add `Consequence`, `Lever`, `Interlock` to the cause enum (add at the end, stored by
+  value), the float ring timer for unsuited people, the passenger tug path.
+- `AEvaAirlock`: CYCLE in on a blown door; the wheel refusals during the burst and the 4 s wheel against the draft;
+  the pawn wall rule for suited and clipped people through a blown door (physics-netcode's `SyncDoorPawnWall`).
+- `ALifeRing`, `ALifeRingReel` (new, `Passengers/` or `EVA/`; the reel is a continuous-hold Use like the EVA crank).
+- Grab handles (section 7).
+- Payout: spacewalk report, tow, refund and bonus lines; the results gag lines.
+
+### Debug (server, not in Shipping)
+
+`EventBlowout` (start the warning now, skipping the checks), `EventBlowoutRoll <on|off>` (force the run's roll),
+`PaxEject <Id> [Event|Consequence|Lever|Interlock|Self]`, `CrewEject <player> [cause]`, `RingTimer <seconds>`,
+`OutsideStatus`. HUD debug line: `Blowout: warning 1.8 s | inner door OPEN | outside: Vandersnoot (Event, ring 31 s)`.
+
+### Tests (2-player PIE, listen server + 1 client)
+
+1. Host holding a grab handle in the cabin, client standing in the aisle, inner door open: `EventBlowout`. The client is
+   carried down the hold and out. The host walks to the LIFE RING station, throws, reels in: rescued; crew bonus 50 and the
+   report 150 on the results.
+2. A passenger unbelted in the aisle goes out; rescue with the ring: passenger bonus 125, report 150.
+3. **The inner door save:** client standing at the inner wheel when the warning starts seals it in 2 s. Two unbelted
+   passengers in the cabin stay put; a third standing in the hold goes out.
+4. Seal too late (start the wheel 0.5 s before the burst): torn out of the hands, the cabin is pulled.
+5. Let one time out: tug honk, tow fee, refund, Furious.
+6. `PaxEject P-01 Lever`, rescued: no bonus.
+7. Skip the latch check so the door pops in Cruise with a passenger standing: tagged Consequence, rescue pays no bonus.
+8. Shut the blown door from the cabin with CYCLE on the twin panel (inner door sealed first): door shuts, latches,
+   repressurises.
+9. A suited, clipped client goes out of the blown door and fetches a passenger beyond the ring's reach.
+10. Blowout skipped: start an EVA before In-flight Events; the blowout never fires; the log says why.
+11. Lag 200 ms: the pull, the ejection and the reel look the same on both screens; a client floating outside puffs
+    without rubber-banding; the client's own pull has no corrections above the usual.
+
+### Content
+
+SEAL WARNING lamps (rear door frame, both CYCLE panels, DOORS & AIR lens), the bubble helmet and float ring, the LIFE RING
+station (hook, ring, rope reel, stencil), grab handles, the tug silhouette and honk, seal hiss, blowout pop and wind,
+"whump" of the ring catch, the reel ratchet. art-director reviews the tone: nobody is harmed, the float is comic, the PA
+is cheery.
+
+---
+
+## 5. Stage 8: the ticket check and one stowaway
+
+### Goal
+
+A short in-flight job for the cabin crew: punch every ticket, and notice that there is one more person aboard than
+there are tickets.
+
+### When
+
+- **Ticket Check** runs after Launch (existing phase order) and lasts **60 s** of flight on passenger runs, then moves on by
+  itself (auto-advance) (old spec call). The check can carry on into Cruise; punching works in any flight phase.
+- **Unverified passengers cost nothing.** Only a missed stowaway does.
+
+### The props
+
+- **The purser's hooks [Claude, 18 Dec 2026]:** a small hook board on the cabin face of bulkhead B, **starboard** of the
+  cockpit door, about HF (1,795, +110, 120) (the FORE extinguisher is on the port side). It holds the **ticket punch**
+  (0.3 kg), the **manifest clipboard** (0.5 kg) and, from stage 9, the **walk-up fare ticket book** (0.4 kg). Each is a
+  grabbable prop with a hook home (put it back with Grab near its hook) and is reset at MissionStart. If they are lost
+  overboard, the hook board gets a spare at the next MissionStart (no fee: cheap stationery).
+- **Clipboard:** held, it shows a card in the lower half of the screen of whoever holds it: the four names, their seats
+  and a tick for each verified passenger; at the bottom, **MANIFEST 4**.
+- **The souls counter [Claude, 18 Dec 2026]:** stage 13's repeater over the inner door reads, in flight,
+  `SOULS ABOARD 5`: every passenger **and stowaway** inside the ship (not crew). It is the clue: the clipboard says 4. If
+  stage 13 is not in yet, stage 8 places the plate itself.
+
+### Checking
+
+- Holding the punch, hold Use 1 s on a passenger (seated or standing, not led, carried or on the floor): they hold out
+  their pass, it shows on the puncher's screen (name, seat, a little drawing, 2 s, does not block movement), the punch
+  clicks, and the passenger is **verified** (a small tick by their mood face on every machine).
+- Already verified: "Already punched".
+- Should: the pass prop flutters out of their hand and can be lost overboard (no fee).
+
+### The stowaway
+
+- **Template:** `StowawayCount` 0 or 1. **"Depot Shuttle 002"** has 1. The stowaway is placed at MissionStart, already
+  hidden (it never walks in through the gate).
+- **Two hiding spots** (the server rolls 50/50):
+  1. **The cabin toilet cubicle [Claude, 18 Dec 2026, placement]:** a 90 x 90 cm cubicle with a folding door and an
+     OCCUPIED slider, at the reserved spot (`Docs/ShipLayout_Plan.md` section 1: cabin, port, bay 1,700). If seat row 3
+     or the NavMesh to seat 3A needs that spot, it goes in the **forward port corner against bulkhead B** and the FORE
+     extinguisher moves to bulkhead B's starboard side, below the purser's hooks. editor-operator measures and picks.
+     Clue: the slider reads OCCUPIED and nobody is missing from a seat.
+  2. **The luggage rack in the hold:** a suitcase **with legs**, standing in the rack with the checked bags. It is not on
+     the bag manifest (the HUD debug line counts it as `1 unknown bag`). Clue for a sharp crew: it has a luggage tag that
+     says "MINE".
+- **The airlock clue [Claude, 18 Dec 2026]:** a stowaway in the hold is an **unsuited person in the hold**, so it blocks
+  the EVA CYCLE out exactly like any person (built refusal: "UNSUITED PERSON IN THE HOLD: suit up ... or step out";
+  `AEvaAirlock::GetCharactersInRoom` already counts every character). The refusal does not say who. "Why won't it cycle?" is the clue (`Docs/ShipLayout_Plan.md` section 5, "Could: a crate stowaway").
+- **Found by:** Use on the toilet door (it rattles 1 s, then bursts open and the stowaway runs), or Grab on the fake
+  suitcase (it stands up, sheds the case and runs). The punch is not needed to find it.
+
+### When found it bolts
+
+- It runs at **x0.9 crew walk speed** for **15 s**, then tires: it stands panting for **8 s**, when a Grab takes its hand.
+  Not caught in those 8 s, it bolts again for another 10 s. Repeat.
+- **Its lap [Claude, 18 Dec 2026]:** the cabin aisle and the hold, through the inner door, end to end. It runs away from
+  the nearest crew member along the NavMesh, preferring the longer room.
+- **Cornering:**
+  - **Seal it in the hold:** with the stowaway in the hold, seal the inner door (2 s wheel). It is trapped in a 12 m room
+    and two crew can corner it there; one crew alone can still catch it when it tires.
+  - **Shut the cockpit door:** it never enters the cockpit while the door is shut. Should: with the door open it can run
+    into the cockpit and hide under the console ("Who's flying this thing?"); the pilot gets a "[Ship] There's someone
+    under the console" line and can take its hand from the seat (Grab, it is in reach).
+  - Two crew coming from both ends of a room catch it (the "corner" job): when a crew member is within 150 cm and the way
+    ahead is blocked by another, it gives up and stands.
+- It can't go out of the rear door in flight (the pawn wall, and the door is shut anyway). It never touches the CYCLE,
+  the lever or the wheel.
+- It does not push, steal or break things in this stage. Should: it knocks a cup out of a crew member's hand as it passes.
+
+### Caught (stage 8 alone)
+
+Led to any free seat and buckled. No fare, no fine. It sits sulking with a mood face like a passenger, but its mood pays
+nothing. Stage 9 adds the offer and the lever.
+
+### Missed
+
+At the docking clamp (Arrival end), a stowaway still hidden or loose is found by **depot security**: ledger line
+`Stowaway found by depot security` (**400**, category Passengers). A caught stowaway seated in the cabin is not fined.
+
+### Server and client
+
+Server: the spawn, the spot roll, the hidden state, the reveal, the bolt AI, the catch, verified flags and the souls
+count. Replicated: `FPassengerNetState` gains `bVerified` and `bStowaway` and `StowawayState` (Hidden, Bolting, Tired,
+Caught, Seated); the manifest gains the souls count. The pass close-up is local to the puncher, from the server's
+confirm.
+
+### Code hooks (gameplay-coder)
+
+- `PassengerCharacter`: stowaway flag, hidden pose in the cubicle or as a suitcase (a swap of the mesh: the suitcase with
+  legs), the bolt and tired states.
+- `Passengers/ToiletCubicle` (new, `IUseInteractable`: rattle and open), `Passengers/TicketPunch`, `ManifestClipboard`
+  (grabbable props with a held HUD card), the souls counter on the repeater plate.
+- Payout: the missed stowaway fine; stowaways listed apart from passengers on the results.
+- `AEvaAirlock`: nothing new (a stowaway is a person; the room check already sees it). Check that the room check counts
+  a hidden stowaway in the rack (it is a character in the hold).
+
+### Debug
+
+`StowawaySpawn [Toilet|Rack]`, `StowawayReveal`, `PaxVerify <Id|All>`, `TicketStatus`. HUD debug line:
+`Tickets 3/4 verified | souls 5 | stowaway: Rack (hidden)`.
+
+### Tests (2-player PIE)
+
+1. "Depot Shuttle 002": one reads the clipboard (MANIFEST 4), the other sees SOULS ABOARD 5; punch all four.
+2. Stowaway in the toilet: Use the door; it bolts down the aisle into the hold; seal the inner door behind it; corner
+   it in the hold with two players; lead it to a seat and buckle it. No fine.
+3. Stowaway in the rack: try an EVA CYCLE out: refused; find the suitcase with legs.
+4. Leave it hidden: the security fine at the clamp.
+5. Lag 200 ms: the bolt and the catch look the same on both screens.
+
+### Content
+
+Ticket punch, clipboard and the held card, boarding pass close-up, verified tick, the toilet cubicle (door, OCCUPIED
+slider, rattle), the suitcase with legs, the stowaway (a 60s trench coat, sunglasses, hat low; art-director brief), its
+bolt and panting animations, the punch click, the toilet door rattle, the souls counter plate.
+
+---
+
+## 6. Stage 9: the ticket offer and Express Disembarkation
+
+### Goal
+
+What to do with a caught stowaway: sell them a ticket, or use Gopher Spacelines' patented Express Disembarkation. On the
+new ship the airlock is the whole hold, so the lever is a big, expensive hammer: it vents everything loose in the hold.
+
+### The offer
+
+- Hold the **walk-up fare ticket book** (from the purser's hooks) and hold Use 1 s on a caught stowaway (seated, standing
+  or led). A 3 s "thinking" beat (pats pockets), then the server's hidden roll (**80% buys**; the odds are never shown,
+  Jake's call).
+- **Buys:** a pay line on the statement, `Walk-up fare: stowaway` (**500** x `ContractPayMultiplier`); they are seated and
+  buckled like a passenger and become an ordinary passenger with a mood from then on, **starting at 60** (Fine, the bottom
+  of it) **[Claude, 18 Dec 2026]**, so the band multiplier applies to the walk-up fare. A buyer is never jettison-safe:
+  jettisoning them now is a wrongful jettison (they paid).
+- **Refuses:** folds arms ("I'll take my chances."). **One offer per stowaway**: the roll is final, the book refuses a
+  second try ("They already said no.").
+
+### Express Disembarkation: the lever
+
+- **Where:** on the cabin face of bulkhead A, **starboard of the inner door**, the reserved spot (`Docs/ShipLayout_Plan.md`
+  sections 1 and 8), beside the CYCLE twin. A chrome lever under a **flip-up red guard**, an **air gauge** dial beside it,
+  an **INTERLOCK** lamp (green = inner door sealed, red = open) and the cheery sign: **EXPRESS DISEMBARKATION. Gopher
+  Spacelines thanks you for flying with us.**
+- **Pull:** hold Use **2 s** (the guard flips up at the start of the hold, a two-tone alarm plays during it; release to
+  cancel).
+- **Refused:**
+  - The nav mode is not Flight ("Docked: please use the door like a normal airline." / "Not during launch.").
+  - The air gauge is not full (it refills over **60 s** after every lever cycle): "The air tank is still refilling."
+  - The rear door is already open or the hold is cycling or vented: "The hold is already open to space."
+- **Everything else is allowed.** The lever has no other safety checks. That is the joke and the risk.
+
+### A lever cycle with the inner door sealed (Express Disembarkation)
+
+1. **No pump-down.** The rear door unlatches and slides open at once with a **burst** (the built door pop's bang and
+   burst draft, plus the people pull limited to the hold).
+2. **Everyone unanchored in the hold goes out**, cause `Lever`: the stowaway, any passenger left in the hold, **any crew
+   member in the hold** who is not holding a handle or clipped on. Suited and clipped crew stay. Unsuited people get the
+   bubble helmet and ring (stage 11 outside system: float timer, tug).
+3. **Everything loose in the hold goes out**: unstrapped crates and bags off the rack, the cart if unclamped, tools off
+   their hooks (billed by the existing lost overboard lines). Strapped crates and racked bags stay (built rules).
+4. **After:** the airlock is left **exactly as after a CYCLE out**: hold vented, rear door open. Cycle in from either
+   panel as usual. **If nobody is clipped out past the door, the hold cycles itself in after 30 s** (the door shuts,
+   latches, repressurises) **[Claude, 18 Dec 2026]**, so a crew that forgets isn't flying with the door open.
+5. The air gauge empties and refills over 60 s; the **recharge fee** for this cycle goes on the bill.
+
+**How to get a stowaway into the hold [Claude, 18 Dec 2026]:** lead them by the hand (or carry them) into the hold and let
+go. A refuser let go in the hold stands sulking for **5 s**, arms folded, then walks back to the cabin. That is the
+window: the leader walks out through the inner door and someone seals it (2 s). Seal it with the leader still inside,
+and the leader goes out too.
+
+### A lever cycle with the inner door open (the faulty interlock)
+
+- The INTERLOCK lamp is red and the alarm during the 2 s hold is the urgent one ("INTERLOCK OPEN"). The lever still
+  fires (it is faulty).
+- It fires **the stage 11 burst with the inner door open**: the whole ship's unanchored people are pulled down the
+  hold and out of the rear door, cause **`Interlock`** (never a bonus). The cockpit is safe if its door is shut.
+- After the burst it behaves as a blowout: the steady draft until the door is shut (rear door button, or CYCLE on either
+  panel, the stage 11 change), the life ring and the spacewalker rescues both work.
+- It counts as a lever cycle (recharge fee, gauge).
+
+### Rescuing a lever victim
+
+- After an Express Disembarkation the hold is vented and the inner door can't be unsealed without air (built), so only a
+  **suited** crew member can go after them: a suited, clipped one in the hold at the pull stays and can throw the ring or
+  go out on the tether; or cycle in from the cabin twin (5 s), enter, seal, clip on, cycle out (5 s) and go.
+- After an interlock cycle anyone can throw the ring, as after a blowout.
+- **Rescuing a lever or interlock victim never pays a bonus.** It saves the tow fee and, for a paying passenger, cuts the
+  wrongful jettison penalty from 500 to 150 (the refund stands).
+
+### The no-farming rules (Jake's call; all existing numbers, `Docs/Economy.md` "Rules the numbers keep")
+
+1. Lever and interlock victims never earn a rescue bonus.
+2. **Stowaway bounty** once per stowaway id per mission: **200** if they refused the offer, **50** if jettisoned with no
+   offer made (one or the other, never both). Reeling them back in and jettisoning them again pays nothing more.
+3. A **paying passenger** (including a stowaway who bought a ticket) jettisoned by the lever or the interlock: fare
+   refunded plus the **wrongful jettison penalty 500**; **150** if rescued. The spacewalk report applies.
+4. **Recharge fee** per lever cycle in the mission: **100, 250, 500, 1,000**, then 1,000 for every later cycle. The 60 s
+   refill stops spamming.
+5. **Witness mood:** every passenger aboard and not in the hold loses **15** for each lever cycle that puts at least one
+   person outside, stacking **[Claude, 18 Dec 2026: per cycle, not per person; matches the sim's reading]**. They hear
+   the *fwoomp* and see it through the inner door's porthole.
+6. **Crew jettisoned:** no bonus ever, the spacewalk report, a crew tow fee if not rescued.
+7. Stowaways get no spacewalk report, no tow fee and no rescue bonus (they were never on the manifest).
+
+The sim already checks these with the lever, the reel-in loop and the interlock (`passenger_sim.py` P1-P1e): the only
+chain above zero is the sanctioned one (a refuser, jettisoned once, +100), less than the 500 walk-up fare. The new ship
+only adds costs to a lever cycle (loose cargo in the hold goes too), so the rules hold.
+
+### Results
+
+Lines for walk-up fares, bounties, recharge fees, tows, refunds, penalties and the reports, with the gag fates
+("Picked up by Gopher Recovery Tug #7. Invoiced for the tow.", "Disembarked early. Very early.").
+
+### Tone
+
+Nobody is ever harmed on screen (MissionFlow section 4a). The jettisoned float off waving in their bubble helmet and
+float ring, and the tug always collects them. art-director reviews the lever animation, the sign, the sounds and the PA
+lines before it ships.
+
+### Server and client
+
+Server: the roll (never sent to clients before it lands), the lever hold, the refusals, the burst, the cause tags, the
+bounty and penalty bookkeeping, the auto cycle-in. Replicated: the stowaway's offer state (None, Thinking, Bought,
+Refused), the lever's gauge (refill end time on the server clock), the INTERLOCK lamp from the airlock's inner door
+state, the burst state (stage 11's struct with a `Lever` or `Interlock` source).
+
+### Code hooks
+
+- `EVA/ExpressDisembarkationLever` (new, `IUseInteractable`, 2 s hold), talking to `AEvaAirlock`:
+  `ServerLeverCycle(APlayerController*)`: checks, then either the hold-only burst (inner door sealed) or the stage 11
+  burst (open), then sets the airlock to HatchOpen and arms the 30 s auto cycle-in.
+- `Passengers/WalkUpTicketBook` (grabbable, Use on a stowaway), the hidden roll on the passenger manifest component.
+- Payout: walk-up fare pay line, bounty bonus lines, recharge fees and penalties (category Airlock and recovery /
+  Passengers as in `Data/Milestone4_Passengers.csv`).
+
+### Debug
+
+`OfferRoll <Buy|Refuse>` (forces the next roll), `AirlockLever` (pull now, skipping the hold and the gauge),
+`AirlockRefill`, `AirlockStatus` (gauge, cycles this mission, next fee). HUD debug line:
+`Lever: gauge 41/60 s | cycles 1 (next 250) | interlock OPEN`.
+
+### Tests (2-player PIE)
+
+1. Force a buy: walk-up fare on the results, the new passenger has a mood face.
+2. Force a refusal; lead the refuser into the hold, step out, the client seals the inner door within the 5 s sulk; pull
+   the lever: they go out, bounty 200, recharge 100. The cycle-in happens by itself 30 s later.
+3. Leave a loose crate and a bag off the rack in the hold on a mixed run; pull the lever: both lost overboard and billed;
+   a strapped crate stays.
+4. Jettison a paying passenger, rescue them with a suited spacewalker: penalty 150, refund, report, no bonus.
+5. Pull the lever with the inner door open (interlock): the cabin is pulled; the host on a handle stays.
+6. Jettison and reel in the same stowaway three times: the results show a net loss against seating them.
+7. Refusals: docked, gauge refilling, door already open.
+
+### Content
+
+The lever with its guard, the air gauge, the INTERLOCK lamp, the EXPRESS DISEMBARKATION sign, the ticket book, the
+"thinking" and pay / refuse animations, the Express Disembarkation jingle and *fwoomp*, Gibby's "Thank you for flying
+with us!".
+
+---
+
+## 7. Shared pieces
+
+### Grab handles [Claude, 18 Dec 2026]
+
+`AGrabHandle` (new, continuous-hold Use, like the pumps and the EVA crank): hold Use to hang on. While held, the holder is
+**anchored** against the people pull and is never ejected. The holder can still look around and talk; they cannot walk,
+grab or throw (one hand on the handle, one free for a held tool to dangle). Release Use to let go.
+
+Placement (chrome loop handles at Z 140, the standing hand height):
+- **Cabin:** both walls at each seat row (between the portholes), 6 handles.
+- **Bulkhead A:** both faces, on both sides of the inner door, 4 handles.
+- **Hold:** both walls at bays 100, 300, 500, 700, 900 and 1,100 (on the ribs, above the tie-down rails), 12 handles.
+- **Rear door:** one on each jamb, beside the D-rings (not the D-rings themselves), 2 handles.
+- Every spot in the hold and the cabin is within about 2 m of a handle, so a crew member who reacts at the warning can
+  reach one.
+
+Should: a crew member who holds a handle and leads a passenger by the hand anchors that passenger too (needs both inputs
+held; physics-netcode decides if the hand link can carry the pull).
+
+### The people pull (physics-netcode)
+
+One piece, used by the blowout (stage 11), the pre-flight door pop (stage 11, Consequence) and the lever (stage 9).
+
+- **Inputs:** a source (Blowout, Pop, Lever, Interlock), a start time on the server clock, and whether the inner door was
+  sealed at the start. The burst lasts **3 s**.
+- **The flow path:** a person in the hold is pulled toward the rear door's opening. A person in the cabin is pulled
+  toward the inner doorway, then on down the hold. A person in the cockpit is pulled toward the cockpit doorway only if
+  the cockpit door is open. With the inner door sealed (or the lever's hold-only burst), the path is the hold only.
+  The pull also centres people on the path, so they funnel through the doorways instead of pinning on a wall.
+- **Tuning targets (not forces):**
+  - An unanchored person standing **anywhere in the hold**, or in the **aft two thirds of the cabin**, is out of the door
+    by the end of the burst.
+  - One at the **front of the cabin** or in the cockpit doorway ends up somewhere in the hold or the cabin aisle,
+    tumbles and stays aboard ("Front row seats saved Mr. Fitch").
+  - A crew member who starts running for a handle at the start of the warning always reaches one.
+  - A rough start: accelerate at about 600 cm/s² up to 800 cm/s along the path. physics-netcode tunes it and logs the
+    distance each person travelled.
+- **Passengers** (server-driven): the server adds the pull to their movement each tick; seats, bags and crates in the
+  way stop them (the aisle is the path).
+- **Crew:** a predicted modifier added to the input acceleration from the replicated burst state, like the F5 leak drift
+  and recoil, so the owner and the server compute the same thing. Walking against it is possible but slow (a crew member
+  can make 1 m in the burst toward a handle, not 5).
+- **Ejection:** a person whose capsule centre crosses the rear door's plane outward during the burst is handed to the
+  outside system with the source's cause tag. The pawn wall at the rear door is off for pawns during the burst only.
+- **The pop** (Consequence) uses the same pull and the same inner door rule, with no warning.
+
+### The outside state (from F6c)
+
+Stage 11 extends F6c's per-person component (`Docs/EVA_Plan.md` "Adrift (F6c)"): states `Inside`, `OutsideTethered` (a
+planned EVA, never counts for fees), `Adrift`; cause tags `Self`, `Event` (F6c), `Consequence` (stage 11), `Lever`,
+`Interlock` (stage 9); the timer (60 s suit beacon for suited people, **45 s float ring** for unsuited); the
+rescue-bonus-paid and report-filed flags; the `bStowaway` exemption for fees. Passengers get the component in stage 11.
+
+### The counters
+
+One flip-digit plate type, two jobs:
+- **Shore leave (stage 13):** `ABOARD 3/4` on the shore leave post and the repeater over the inner door.
+- **In flight (stage 8):** the repeater reads `SOULS ABOARD 5`.
+- Hidden on cargo runs (no passengers).
+
+---
+
+## 8. Server and client split (all four stages)
+
+| Piece | Runs on | Notes |
+| --- | --- | --- |
+| Shore leave: free time, horn, behaviours, aboard count, departure rule, tug fetch | Server | Passenger state and manifest replicate; post and repeater drawn from it |
+| Blowout roll, checks, warning, burst, inner door save, ejection | Server | `FBlowoutNetState` replicates |
+| People pull on passengers | Server | |
+| People pull on crew | Owner and server (predicted modifier) | physics-netcode |
+| Outside state, cause, timers, tug, respawn, fees | Server | F6c component, replicated per person |
+| Life ring tether and reel | Server tether, cosmetic rope everywhere | Hose pattern |
+| Grab handles | Client input → Use hold RPC, server decides "anchored" | The anchored flag also goes into the predicted move so the owner agrees |
+| Ticket punch, clipboard card | Client input → Use RPC; card local from the server's confirm | |
+| Stowaway hide, reveal, bolt, catch | Server | Pawn movement replicates |
+| Offer roll | Server only | Never replicated before it lands |
+| Lever hold, refusals, lever burst, auto cycle-in | Server | Gauge and lamps from replicated state |
+| Lamps, signs, counters, PA | Every machine from replicated state and counters | |
+
+---
+
+## 9. Controls
+
+No new input actions.
+
+| Thing | Input | Hold |
+| --- | --- | --- |
+| Recall horn button | Use | - |
+| Engrossed passenger ashore | Use: "Time to go!" | 1 s |
+| Grab handle | Use: hang on | Continuous |
+| Inner wheel during the steady draft | Use | 4 s (2 s otherwise, built) |
+| Life ring | Grab, Throw | - |
+| Life ring reel | Use: reel in | Continuous |
+| Ticket punch on a passenger | Use | 1 s |
+| Toilet cubicle door | Use | - (1 s rattle) |
+| Fake suitcase | Grab | - |
+| Tired stowaway | Grab: take its hand | - |
+| Ticket book on a stowaway | Use: offer | 1 s |
+| Express Disembarkation lever | Use | 2 s |
+| Floating outside, unsuited crew | Jump: puff (3 per 10 s); Grab: the ring | - |
+
+---
+
+## 10. Money: every line, all existing numbers
+
+Nothing here is new; each line is in `Data/Milestone4_Passengers.csv`. The only new mood delta is "waiting at a shut door"
+(-2 per 20 s), which costs mood, not money directly.
+
+| Line | Amount | Category | Stage |
+| --- | --- | --- | --- |
+| Shore leave late fee (one-off) | 200 | Late fees | 13 |
+| Late back (each passenger ashore at the timer) | -10 mood | - | 13 |
+| Tug fetch from the depot | 400 + fare refunded | Airlock and recovery | 13 |
+| Spacewalk report (per person outside, any cause, not stowaways) | 150 | Airlock and recovery | 11 |
+| Rescue bonus (Event only, once per person) | 125 passenger / 50 crew | Bonuses | 11 |
+| Tow fee | 200 passenger + fare refunded / 100 crew | Airlock and recovery | 11 |
+| Luggage overboard | 350 / 400 / 450 | Passengers | 11 |
+| Missed stowaway (depot security) | 400 | Passengers | 8 |
+| Walk-up fare | 500 x contract multiplier x mood band | Pay | 9 |
+| Stowaway bounty (refused / no offer) | 200 / 50 | Bonuses | 9 |
+| Airlock recharge per lever cycle | 100, 250, 500, 1,000, then 1,000 | Airlock and recovery | 9 |
+| Wrongful jettison penalty (not rescued / rescued) | 500 / 150 + fare refunded | Passengers | 9 |
+| Witness mood per lever cycle | -15, stacking | - | 9 |
+
+**For economy-designer (checks, not new numbers):**
+1. **Blowout on the 26 m ship.** Fewer passengers go out than on the old ship (the long hold, the front row stays aboard,
+   and the inner door save). Update `passenger_sim.py`'s blowout model: P(inner door sealed in time) per crew profile
+   (guess: clean 50%, sloppy 20%, chaotic 5%), front-row survival, and re-run rules P2 and P3 (rescue farming and crew
+   farming must still lose). Expect the rescue bonus to be paid less often; that is fine.
+2. **Shore leave walk.** The way out and back is about 30 m each way (was about 10 m): about +18 s per passenger round
+   trip, and carrying the sleeper about 30 m at x0.5. Check the Shore Leave timer (300 s) still has slack for clean crews,
+   and the mixed Turnaround with both clocks.
+3. **Belts after shore leave** are no longer needed (section 3, point 8): remove any re-buckle time from the sim's
+   shore leave.
+4. **The lever on a mixed run** vents loose crates too: already costed by the lost overboard lines; just confirm the
+   no-farming chains with a loose crate in the hold (only costs more).
+
+---
+
+## 11. UI, content and owners
+
+**UI (diegetic first; debug HUD lines compiled out of Shipping):**
+- Stage 13: the shore leave post (counter, horn, free time clock), the repeater, the knock line at a shut inner door, the
+  `ABOARD 3/4` HUD fallback line.
+- Stage 11: SEAL WARNING lamps, the forced seat belt sign, the float ring deflating on the person, an edge-of-screen arrow
+  toward anyone outside with their ring time, the pilot's `2 outside (1 passenger)` line and monitor.
+- Stage 8: the clipboard card, the pass close-up, the verified tick, `SOULS ABOARD 5`, the OCCUPIED slider.
+- Stage 9: the lever's guard, air gauge and INTERLOCK lamp, the sign.
+
+**Briefs:** art-director writes one brief per stage in `Docs/Art/` (`ShoreLeave_Brief.md`, `Blowout_Brief.md`,
+`Stowaway_Brief.md`, `ExpressDisembarkation_Brief.md`), from the swatch sheet and the existing passenger briefs
+(`PassengerBoarding_Brief.md`, `PassengerMoods_Brief.md`), then pipeline-artist builds.
+
+**Owners per stage:**
+
+| Stage | gameplay-coder | physics-netcode | editor-operator | pipeline-artist / art-director | economy-designer | reviewer-qa |
+| --- | --- | --- | --- | --- | --- | --- |
+| 13 | Shore leave component, post, behaviours, attraction points, depart rule, payout | Thrown crate knocks a passenger down (Should) | Lounge set, archway, post, NavMesh through both doors, 2-player test | Lounge props, post, idles | Walk time check | Review, Mechanics.md, playtest list |
+| 11 | Event schedule and checks, outside state for passengers, tug path, fees, results, handles as Use, CYCLE on a blown door | People pull (passengers, crew prediction), pawn wall rules, ring tether and reel, unsuited float | Handles, LIFE RING station, lamps, tests with lag | Helmet, float ring, life ring station, handles, lamps; tone review | Blowout sim update | Same |
+| 8 | Stowaway states, cubicle, punch, clipboard, counter, fine | - | Cubicle placement, purser's hooks, NavMesh lap | Cubicle, suitcase with legs, stowaway look, props | - | Same |
+| 9 | Offer, lever, refusals, auto cycle-in, fees and results | Hold-only burst, interlock reuse | Lever and sign on bulkhead A, tests | Lever, gauge, sign, ticket book; tone review | Re-run the no-farming chains | Same |
+
+---
+
+## 12. Build stages (one PR each, split into parts)
+
+Each PR is tested on its own in 2-player PIE with the debug commands; editor-operator wires and tests; reviewer-qa reviews
+and updates `Docs/Mechanics.md`; art-director reviews visuals.
+
+| PR | Stage | Parts | Testable alone because |
+| --- | --- | --- | --- |
+| 1 | **13. Shore leave and round-up** | 13a free time, attraction points, walk out and back through both doors, the post (placeholder meshes); 13b horn, behaviours, counter, depart rule, tug fetch, late back; 13c the lounge set and idles | A passenger run already reaches the depot and Payout |
+| 2 | **11. Rear door blowout and rescue** | 11a outside state for passengers (or F6c's minimum if it has not merged), timers, tug, respawn, fees, results; 11b the event, the people pull, the inner door save, handles, pawn wall rules; 11c the life ring and reel, CYCLE on a blown door | `EventBlowout` and `PaxEject` run it without a full flight |
+| 3 | **8. Ticket check and stowaway** | 8a punch, clipboard, verified, souls counter; 8b stowaway spawn, the two spots, reveal, bolt, catch, fine | "Depot Shuttle 002" and `StowawaySpawn` |
+| 4 | **9. Offer and Express Disembarkation** | 9a ticket book, offer roll, walk-up fare; 9b lever, gauge, refusals, hold-only burst, interlock, auto cycle-in, bounty, fees, penalties | `OfferRoll`, `AirlockLever`, and stage 8's stowaway |
+
+---
+
+## 13. Design calls made (18 Dec 2026, Claude while Jake was away; change any)
+
+1. **This doc replaces the build detail of stages 8, 9, 11 and 13** in `Docs/PassengerRuns_Plan.md`; that doc keeps the
+   NPC, stages 7 and 12, and the money rules. Reason: those four sections were written for a ship that no longer exists.
+2. **The lounge archway is on the port side of the berth, near the ship**, 5-7 m from the rear door. Reason: away from the
+   pump and the DELIVERIES pad, and far enough that the crew has to go and look.
+3. **One shore leave post on the berth** holds the counter, the horn and the free time clock; a repeater over the inner
+   door. Reason: one place to watch, and the door is where the crew counts heads.
+4. **The seat belt sign goes off by itself at the start of Shore Leave.** Reason: otherwise the built "standing under a
+   lit sign" rules fight the walk out.
+5. **A sealed inner door blocks passengers; they queue and knock (-2 mood per 20 s).** Reason: the door is real, and it
+   gives the crew a reason to leave it open.
+6. **Lead or carry a straggler only as far as the ship.** Let go inside, they walk to their seat. Reason: the long hold
+   would make a 30 m drag a chore, not a laugh.
+7. **No belts needed after shore leave; the door need not be shut to depart.** Reason: no played return flight, so
+   neither does anything.
+8. **Mixed runs: crates and passengers share the one rear door**, and a thrown crate can knock a passenger down. Reason:
+   the busy doorway is the comedy of the turnaround.
+9. **The blowout rolls on half of passenger and mixed runs, at In-flight Events T+10 s (phase now 30 s), and is skipped
+   if the door is not shut and latched, the hold is not pressurised or anyone is outside.** Reason: never on top of an
+   EVA, never on an open door.
+10. **The inner door save:** sealed before the burst saves the cabin; a wheel in progress is torn out of the hands; 4 s
+    wheel against the steady draft. Reason: a clear, fair co-op save with a hard edge.
+11. **People are only ejected during the 3 s burst**, and the front of the cabin stays aboard. Reason: the 12 m hold makes
+    distance matter; the front row gets a near miss instead.
+12. **The LIFE RING station is in the hold by the rear door**, a 15 m rope. Reason: you throw it where people go out.
+13. **A suited, clipped crew member may go out of a blown door.** Reason: the rescue of last resort; the door is open
+    anyway.
+14. **CYCLE closes a blown door from either panel.** Reason: a crew that sealed the inner door can fix the rest from the
+    cabin side.
+15. **The pilot's hull camera monitor shows anyone outside**, passengers too. Reason: the pilot can call "he's behind us".
+16. **The purser's hooks on bulkhead B (starboard)** hold the punch, clipboard and ticket book. Reason: the cabin's
+    forward wall is free and in view of every seat.
+17. **The souls counter** (the repeater in flight) is the stowaway clue against the clipboard's 4. Reason: a diegetic
+    count, no HUD needed.
+18. **Stowaway spots: the cabin toilet or the hold's luggage rack**; a rack stowaway blocks the EVA CYCLE. Reason: the
+    rack moved to the hold; "why won't it cycle?" is a good clue.
+19. **The stowaway laps the cabin and the hold; seal the inner door to trap it in the hold.** Reason: uses the new door
+    as a co-op tool.
+20. **A stowaway who buys a ticket starts at mood 60.** Reason: Fine, but only just: they were caught.
+21. **After a lever cycle the hold is left vented like a CYCLE out, and cycles itself in after 30 s** if nobody is clipped
+    out. Reason: reuse the built airlock states; never fly on with the door open by accident.
+22. **A refuser let go in the hold sulks 5 s before walking back.** Reason: the window for the leader to step out and the
+    partner to seal the door.
+23. **The interlock fires the stage 11 burst through the whole ship**, with a red INTERLOCK lamp and an urgent alarm
+    during the 2 s hold. Reason: one burst system, and the puller is warned.
+24. **Witness mood -15 per lever cycle** that ejects someone, not per person. Reason: matches the sim's reading.
+25. **Grab handles in every room within about 2 m of every spot**; a held handle anchors you. Reason: the warning must be
+    survivable by reacting.
+26. **No new money lines.** Reason: every outcome already has a price; economy-designer only re-runs checks.
+
+---
+
+## 14. Open questions for Jake
+
+None block the build; each has a default above.
+1. **Should the blowout also happen on cargo runs** (the Roadmap's "survive two events")? Default: not yet; Economy notes
+   it would close the sloppy-crew parity gap.
+2. **Is the lounge the right first attraction**, or would you rather the first passenger destination be the Moon with a
+   bounce house? Default: the lounge at the depot (no new destination needed).
+3. **Should the stowaway ever get off the ship by itself** (sneak out at the depot during shore leave)? Default: no in
+   milestone 4; a Could for the side gigs ("Stowaway's Friend").
