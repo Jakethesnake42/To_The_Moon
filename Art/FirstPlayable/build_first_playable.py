@@ -123,6 +123,52 @@ def make_palette():
 
 
 IMG_COL, IMG_RMA = make_palette()
+
+# ---------------------------------------------------------------- player suit palette (F6d, EVA_Brief section 22)
+# A second strip, 8 x 1 cells of 16 px: the eight suit colours in cell order (satin 0.5, metallic 0). M_Pax_Placeholder
+# children (MI_Suit_<Name>) sample it at SwatchUV ((cell + 0.5) / 8, 0.5). Name, hex, trim swatch (gloves, boots, knee
+# pads, crest edges; a main-palette cell), tether pair swatch (main palette). APPEND ONLY, like SW.
+PLAYER_SW = [
+    ('JetBlack', '26262E', 'Starlight', 'HullCream'), ('CherryRed', '9C2335', 'Starlight', 'HullCream'),
+    ('CobaltBlue', '2E5AAE', 'Starlight', 'HullCream'), ('Grape', 'A24D9C', 'Starlight', 'HullCream'),
+    ('Avocado', '6E8B2F', 'Ink', 'HullCream'), ('ShuttleOrange', 'FF7A2F', 'CabinTeal', 'HullCream'),
+    ('HarvestGold', 'B89A3E', 'Ink', 'HullCream'), ('MoonWhite', 'EEF1F5', 'Ink', 'Ink'),
+]
+PLAYER_DEFAULT = ['ShuttleOrange', 'CobaltBlue', 'MoonWhite', 'JetBlack']     # join order before anyone picks
+
+
+def make_player_palette():
+    W, H = 8 * CELL, CELL
+    pc, pr = [], []
+    for y in range(H):
+        for x in range(W):
+            c = hex_srgb(PLAYER_SW[x // CELL][1])
+            pc += [c[0], c[1], c[2], 1.0]
+            pr += [0.5, 0.0, 0.0, 1.0]
+    import io
+    buf = io.StringIO(newline='')
+    w = csv.writer(buf)
+    w.writerow(['Index', 'Name', 'Hex', 'U', 'V', 'Trim', 'TetherPair', 'BodyMI', 'TrimMI', 'PairMI'])
+    for i, (n, hx, tr, pa) in enumerate(PLAYER_SW):
+        w.writerow([i, n, '#' + hx, round((i + 0.5) / 8, 4), 0.5, tr, pa, 'MI_Suit_' + n, 'MI_SuitTrim_' + tr,
+                    'MI_SuitTrim_' + pa])
+    csv_path = os.path.join(OUT, 'Textures', 'Palette_Player.csv')
+    old = open(csv_path, newline='').read() if os.path.isfile(csv_path) else ''
+    if ONLY and ONLY != 'F6d' and old == buf.getvalue():
+        return
+    for nm, px, cs in (('T_Palette_Player', pc, 'sRGB'), ('T_Palette_Player_RMA', pr, 'Non-Color')):
+        img = bpy.data.images.new(nm, W, H, alpha=False)
+        img.colorspace_settings.name = cs
+        img.pixels = px
+        img.filepath_raw = os.path.join(OUT, 'Textures', nm + '.png')
+        img.file_format = 'PNG'
+        img.save()
+    with open(csv_path, 'w', newline='') as f:
+        f.write(buf.getvalue())
+    print('PLAYER PALETTE written:', len(PLAYER_SW), 'suit colours')
+
+
+make_player_palette()
 if PALETTE_ONLY:
     print('PALETTE-ONLY: palette files written, nothing else built')
     sys.exit(0)
@@ -4420,6 +4466,10 @@ eva_meshes()
 SHIP_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_ship.py')
 exec(compile(open(SHIP_PY, encoding='utf-8').read(), SHIP_PY, 'exec'))
 ship_meshes()
+# ================================================================ 14. F6d (suit colours, hull camera): Art/FirstPlayable/build_f6d.py
+F6D_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_f6d.py')
+exec(compile(open(F6D_PY, encoding='utf-8').read(), F6D_PY, 'exec'))
+f6d_meshes()
 
 SECTION = 'Kit'
 
@@ -4435,6 +4485,7 @@ for p in _gme.polygons:
 _gme.color_attributes.active_color = _ca
 eva_post_build()                                # EVA glass glints, the PilotEye check on the nose, bounding radii
 ship_post_build()                               # ship layout: tris against the brief, board, console, side pane, reticle
+f6d_post_build()                                # F6d: budgets, LAYOUT HULLCAM
 
 # ================================================================ preview layouts
 
@@ -5588,6 +5639,7 @@ for o, m_ in zip(IR_XHAIR, (MAT_CARDS['HullCream'], MAT_SIL)):
 
 eva_previews()                                  # EVA previews in their own collection (render-hidden)
 ship_previews()                                 # ship layout previews (render-hidden) and the LAYOUT rail / eye checks
+f6d_previews()                                  # F6d previews (render-hidden): suit lineups, walkers, cameras, monitor
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6167,6 +6219,8 @@ if not ONLY or ONLY == 'EVAJobs':
     evj_renders()                           # F6b: 23_EVA_Tools, 24_EVA_JobDecals
 if not ONLY or ONLY == 'ShipLayout':
     ship_renders()                          # ship layout: 30_ShipExterior, 31_ShipInterior, 32_SeatEyes, 33_ShipZones
+if not ONLY or ONLY == 'F6d':
+    f6d_renders()                           # F6d: 34_SuitColours, 35_HullCam
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

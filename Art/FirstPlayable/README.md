@@ -1705,6 +1705,132 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
 4. Colour and grey shots for art-director: the four views of render 32 in game, the hold from the rear door, the cabin
    from bulkhead A.
 
+## F6d: suit colours and the Hull-O-Vision (EVA_Brief sections 22-23; built 17 Dec 2026; not yet imported)
+
+Built headless by `build_f6d.py` (hooked into `build_first_playable.py`: `f6d_meshes()` before the build,
+`f6d_post_build()` checks, `f6d_previews()`, `f6d_renders()`), the player palette by `make_player_palette()` in
+`build_first_playable.py`, the label atlas by `build_f6d_textures.py`, the sounds by `Tools/Audio/synth_sfx.py`.
+
+Rebuild:
+```
+py Art/FirstPlayable/build_f6d_textures.py
+"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <out> --only F6d
+python Tools/Audio/synth_sfx.py HullCamChannel HullCamOn
+```
+`--only F6d` exports the 18 meshes below and renders 34 and 35; copy `FBX/`, `Textures/T_Palette_Player*.png`,
+`Textures/Palette_Player.csv`, `Renders/34_*`, `35_*` and `Source/FirstPlayable.blend` back from `<out>`.
+
+### Player colours (section 22)
+
+- `Textures/T_Palette_Player.png` (128 x 16, sRGB) and `T_Palette_Player_RMA.png` (R 0.5 rough, G 0 metal, B 0): one row of
+  eight 16 px cells, in this order: JetBlack, CherryRed, CobaltBlue, Grape, Avocado, ShuttleOrange, HarvestGold, MoonWhite.
+  `Textures/Palette_Player.csv` lists each cell's U, V, trim swatch, tether pair and the three MI names the code uses.
+- Material slots by name (the importer matches the name, not the index):
+  `PlayerColour` (the suit colour), `PlayerTrim` (the trim: Starlight on the dark four, Ink on Avocado, Harvest Gold and
+  Moon White, Cabin Teal on Shuttle Orange), `TetherPair` (the tether's second colour: Hull Cream, Ink for Moon White).
+  The import puts MI_Suit_ShuttleOrange / MI_SuitTrim_CabinTeal / MI_SuitTrim_HullCream on them; the game code swaps in
+  each player's `BodyMI` / `TrimMI` / `PairMI` from the CSV (or `/Game/Art/FirstPlayable/Materials/<name>`).
+- Default order when players join: Shuttle Orange, Cobalt Blue, Moon White, Jet Black. Players pick a colour at the suit
+  rack in the hold (coordinator's call; the pick is gameplay code).
+- The indoor uniform stays Shuttle Orange (ArtStyle) and carries the player colour on its collar and cuffs (coordinator's
+  call). The Shuttle Orange player's collar and cuffs read only by their Cabin Teal piping indoors.
+
+| Mesh | Tris (budget) | Slots | Pivot, attach | Collision |
+| --- | --- | --- | --- | --- |
+| `SM_Suit_Glove_L` / `_R` | 244 (250) | 0 palette, 1 PlayerTrim (cuff ring, knuckle bar) | the wrist; +X toward the fingers, +Z the back of the hand. `hand_l` / `hand_r` | none |
+| `SM_Suit_Boot_L` / `_R` | 212 (300) | 0 palette (Ink sole), 1 PlayerTrim (foot, cuff, roll) | the ankle; the sole 12.1 below. `foot_l` / `foot_r`. L and R are the same shape | none |
+| `SM_Suit_KneePad` | 44 (80) | PlayerTrim | the pad's back centre, +X out of the knee. `calf_l` / `calf_r` at the knee | none |
+| `SM_Uniform_Collar` | 232 | 0 PlayerColour, 1 PlayerTrim piping | the neck's base; +X forward (the opening). `neck_01`, only while NOT suited | none |
+| `SM_Uniform_Cuff` | 192 | 0 PlayerColour, 1 PlayerTrim piping | the band centre on the arm axis, +X toward the hand. `lowerarm_l` / `_r` above the wrist, NOT suited | none |
+| `SM_Suit_Helmet` (rebuilt) | 1116 | + 2 PlayerColour (crest middle), 3 PlayerTrim (crest edges) | unchanged | unchanged |
+| `SM_Suit_Backpack` (rebuilt) | 794 | + 1 PlayerColour (side stripes) | unchanged | unchanged |
+| `SM_Suit_ChestBox` (rebuilt) | 252 | + 1 PlayerColour (edge band) | unchanged | unchanged |
+| `SM_Tether_Segment` (rebuilt) | 80 | 0 PlayerColour, 1 TetherPair (the twist halves) | unchanged (start, 1 m along +X) | none |
+
+The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing new references them).
+
+### The Hull-O-Vision (section 23)
+
+| Mesh | Tris (budget) | Pivot | Sockets | Collision |
+| --- | --- | --- | --- | --- |
+| `SM_FlightDeck_Console` (rebuilt) | 1310 | unchanged | + `HullCamMonitor`, `HullCamSelector` | + one hull round the cheek block |
+| `SM_FlightDeck_HullCamMonitor` | 1038 (1200) | the swivel's base centre, +X to the viewer, +Z up | `Screen` (the screen centre, +X out; the `SFX_HullCamOn` source) | one box round the cabinet |
+| `SM_FlightDeck_HullCamPlate` | 286 | the plate's back centre, +Z out of the face | `Knob` (the knob's axis, +Z out) | none |
+| `SM_ShipExt_HullCam` | 420 (500) | `Base` (the foot) | `Lens` (+X along the view: the scene capture goes here) | one box |
+| `SM_ShipExt_HullCamBoom` | 156 (200) | the root on the fin's trailing edge | `CamMount` (65 deg down, picture-up forward) | one box |
+| `SM_ShipExt_Fin` (rebuilt) | 672 | unchanged | + `HullCam_Tail` (tip, 15 deg down), `HullCamBoom` (trailing edge, Z 570) | unchanged |
+| `SM_ShipExt_Wing` (rebuilt) | 168 | unchanged | + `HullCam_Port`, `HullCam_Stbd` (tips, 8 deg up, 10 deg inboard) | unchanged |
+
+- The knob is `SM_FlightDeck_RadarKnob` (the F4 range knob, Hi-Vis) on the plate's `Knob` socket (+Z out, +X up); its
+  detents, turning about the socket's +Z: AUTO +60, 1 DOOR +30, 2 TAIL 0, 3 PORT -30, 4 STBD -60 deg (positive turns the
+  pointer to the viewer's left).
+- Lens positions (HF cm, Unreal axes): 1 DOOR (-104, 0, 515) 65 deg down off the boom; 2 TAIL (141, 0, 601) 15 deg down;
+  3 PORT (194, -437, 106) and 4 STBD (194, 437, 106), 8 deg up, 10 deg inboard.
+- `Textures/Icons/T_UI_HullCamLabels.png`: 128 x 80, five 16 px rows (AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD), a 5 x 7 pixel
+  font drawn at 2x in Starlight on transparent. Nearest filter, no mips.
+- `RT_HullCam` (`Textures/`): 160 x 120 RGBA8, clamp. The capture code (one `SceneCaptureComponent2D`, 10 Hz, only for a
+  client whose player is in the cockpit room) is gameplay-coder's.
+- `M_HullCamScreen` (built by `import_to_unreal.py --set F6d`): Unlit, opaque. A Custom node (`HCS_HLSL` in the script;
+  checked with fxc ps_5_0) takes the slot's UV, `Feed` (texture object, default RT_HullCam), `Labels` (texture object,
+  T_UI_HullCamLabels), `Channel` (0 AUTO .. 4 STBD), `PowerOn` (0 off = Ink; 0-0.3 a dot grows into a line; 0.3-1 the
+  line opens into the picture), `Roll` (scrolls the picture up by that fraction for the channel roll) and the three
+  palette cells (`InkUV`, `AmberUV`, `StarUV`: Ink, ScopeAmber_Glow, Starlight sampled from T_Palette_BaseColor). It
+  does a barrel (k 0.06), the feed's luminance posterized to 5 steps through Ink, Scope Amber and Starlight, scanlines
+  (every other of 120 lines at 60 %), the channel label (top left on the undistorted UV, 2 atlas texels a feed pixel, a
+  1 px Ink drop shadow), and the rounded-rectangle edge fading to Ink. Output x `Brightness` (1.6) x
+  `EyeAdaptationInverse` into Emissive. The code drives `Channel`, `PowerOn` and `Roll` on a dynamic instance.
+- Sounds: `Art/Audio/SFX/SFX_HullCamChannel.wav` (0.12 s dial clunk, at the knob) and `SFX_HullCamOn.wav` (0.4 s rising
+  hum with a tick, at the monitor's `Screen` socket), both `ATT_SFX_Small` (`Art/Audio/README.md`).
+
+### Checks (from the build log)
+
+- The console with the cheek block stays 5.2 cm inside the cockpit skin; the block alone 5.1 cm (its outboard face
+  follows the shell 5.5 cm in, so the orange stripe stays 5 cm in).
+- The monitor stays 3.0 cm inside the skin, 10 cm clear of the console's slope, its swivel disc on the block top.
+- From PilotEye the cabinet hides none of the side pane and none of the front panes.
+- The screen centre is at deck (-46, +143, 75): 62.6 deg left, 25.9 deg down, 1.06 m from PilotEye.
+
+### Departures from the brief
+
+- **The cheek block and monitor moved.** At the brief's place (screen (-22, +151, 80), block top 64) the cockpit cone
+  is too narrow: the cabinet came out up to 19 cm through the skin. The build searches outward from the brief's place
+  for the nearest one that fits. The result: the block runs X -46 to -5 (brief -40 to -5), its top is at Z 52 (brief
+  64), and its outboard face follows the cone 5.5 cm inside. The screen is 62.6 deg left and 25.9 deg down (brief 54 /
+  20). The selector plate is on the block's aft face at Z 47.
+- The cabinet is 36 x 30 (brief 34 x 28) so the plate and knobs fit round a full-size 24 x 18 screen; the bezel is 2.5.
+- The uniform collar and cuffs are extra (coordinator's call). In the previews the stand-in's arms are fatter than the
+  mannequin's, so the cuff is drawn 1.3x round there.
+
+### Import and placement (editor-operator, in order)
+
+1. Run `--set PassengerBoarding` once if `M_Pax_Placeholder` is missing. Then, in the open editor (Python console):
+   `py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6d`
+   It imports 11 new meshes and re-imports 7 in place. Read `import_report_F6d.txt` and check:
+   - 18 meshes;
+   - the suit MIs and RT_HullCam;
+   - M_HullCamScreen built;
+   - the helmet showing 4 slots, the tether 2.
+   The console, fin and wing are in `Lvl_CargoRun`: don't save a stale copy over them.
+2. Import `SFX_HullCamChannel.wav` and `SFX_HullCamOn.wav` to `/Game/Audio/SFX`.
+3. Hull cameras:
+   - attach `SM_ShipExt_HullCam` to the fin's `HullCam_Tail` socket and to the wing's `HullCam_Port` and `HullCam_Stbd` sockets;
+   - attach `SM_ShipExt_HullCamBoom` to the fin's `HullCamBoom` socket, and a fourth camera to the boom's `CamMount`.
+   Snap each to its socket with a relative transform of zero.
+4. In the cockpit:
+   - attach `SM_FlightDeck_HullCamMonitor` to the console's `HullCamMonitor` socket;
+   - attach `SM_FlightDeck_HullCamPlate` to `HullCamSelector`;
+   - attach `SM_FlightDeck_RadarKnob` to the plate's `Knob` socket.
+   From the pilot seat, the screen sits low on the left and clears the side pane.
+5. Suits (by eye on the mannequin, in a test map):
+   - gloves on `hand_l` / `hand_r`;
+   - boots on `foot_l` / `foot_r`;
+   - knee pads on `calf_l` / `calf_r`;
+   - the collar on `neck_01` and the cuffs on `lowerarm_l` / `lowerarm_r`, shown only while not suited.
+   Note the offsets for gameplay-coder.
+6. For art-director, colour and grey shots:
+   - two suited players in different colours;
+   - the monitor from the pilot seat, with a feed running.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

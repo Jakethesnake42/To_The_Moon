@@ -1631,6 +1631,31 @@ def s_lanyard_bonk(rng, n):
     return out
 
 
+def s_hullcam_channel(rng, n):
+    # F6d: the hull-camera selector's rotary clunk: a detent click, a Bakelite knock and a low thunk, 0.12 s
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.03), 2600, 0.7, 0.006), 0, 1.0)
+    add_into(out, modes(n, [410, 960, 1730], [0.03, 0.02, 0.012], [0.6, 0.3, 0.15]), 0.006, 1.0)
+    add_into(out, thump(n, 150, 85, 0.012, 0.03), 0.006, 0.7)
+    return out
+
+
+def s_hullcam_on(rng, n):
+    # F6d: the Hull-O-Vision warming up: a relay tick, then a tube hum rising 60 -> 120 Hz with its harmonics, 0.4 s
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.03), 3000, 0.6, 0.006), 0, 1.0)
+    m = ns(0.38)
+    f = [60.0 * (1.0 + i / m) for i in range(m)]
+    ph, hum = 0.0, []
+    for i in range(m):
+        ph += TAU * f[i] / SR
+        hum.append(0.55 * math.sin(ph) + 0.25 * math.sin(2 * ph) + 0.12 * math.sin(3 * ph) + 0.06 * math.sin(5 * ph))
+    hum = mul(hum, env_gate(m, 0.12, 0.18, 0.08))
+    hiss = scale(lp(hp(noise(rng, m), 3000), 9000), 0.05)
+    add_into(out, [a + b * min(1.0, i / max(1, m // 2)) for i, (a, b) in enumerate(zip(hum, hiss))], 0.02, 0.8)
+    return out
+
+
 def s_cockpit_door_slide(rng, n):
     # the cockpit door: a pneumatic "pssh" as the latch lets go, a rumbling roller slide, a soft rubber "thup" at the stop
     out = zeros(n)
@@ -2007,6 +2032,13 @@ SOUNDS = [
     ("CockpitDoorKnock", s_cockpit_door_knock, 0.6, False, 0.08,
      "Three hollow knuckle raps on the cockpit door, 'tok-tok-tok'",
      "Slot to add: at the leaf's `Knock` socket when a passenger knocks on the shut door. ATT_SFX_Small"),
+    # F6d (Docs/Art/EVA_Brief.md section 23): the pilot's hull-camera monitor
+    ("HullCamChannel", s_hullcam_channel, 0.12, False, 0.02,
+     "The hull-camera selector turning one detent: a short rotary 'clunk'",
+     "Slot to add: at the console's HullCamSelector socket each time the channel changes (AUTO, 1-4). ATT_SFX_Small"),
+    ("HullCamOn", s_hullcam_on, 0.4, False, 0.06,
+     "The Hull-O-Vision monitor warming up: a relay tick and a rising tube hum",
+     "Slot to add: at SM_FlightDeck_HullCamMonitor's Screen socket when it powers on (PowerOn 0 -> 1). ATT_SFX_Small"),
 ]
 
 

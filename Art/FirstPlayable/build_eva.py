@@ -16,6 +16,18 @@ After import the meshes come out exactly as the brief draws them. Placement (REA
 """
 
 EVA = {}                                    # preview data shared by eva_previews / eva_renders
+
+
+def slot_mat(name):
+    """F6d (EVA_Brief section 22): a named material slot for the per-player colours. The Blender material name is the
+    Unreal slot name (the code sets the instance by slot name). It renders as the palette (the faces' swatch UVs show
+    the default orange suit in the previews); import_to_unreal.py gives it MI_Suit_ShuttleOrange / MI_SuitTrim_*."""
+    m = MAT.copy()
+    m.name = name
+    return m
+
+
+MAT_PC, MAT_PT, MAT_TP = slot_mat('PlayerColour'), slot_mat('PlayerTrim'), slot_mat('TetherPair')
 EVA_GLASS = {}                              # asset name -> list of (first face, last face) glint ranges (vertex alpha 1)
 EVA_RADIUS = []                             # grabbable props: bounding radius printed for the README
 
@@ -561,7 +573,7 @@ def _eva_rack_and_plate():
 HELMET_EGG = (0.21, 0.20, 0.23)          # half extents: 42 D x 40 W x 46 H
 
 
-def build_helmet(a, F, glints=True):
+def build_helmet(a, F, glints=True, player=False):
     gx, gy, gz = HELMET_EGG
     a.add(bm_sphere(1.0, 24, 12), None, mat=F @ Matrix.Diagonal((gx, gy, gz, 1.0)), mat_index=1, sil='helmet')
     if glints:                           # two curved strips, upper left as seen from the front (-Y)
@@ -584,20 +596,34 @@ def build_helmet(a, F, glints=True):
         a.add(bm_cyl(0.07, 0.03, 16), 'HullCream', mat=F @ T(0, sy * (gy + 0.01), 0) @ R(90, 0, 0), sil='helmet')
         a.add(lathe_wind([(0.072, -0.016), (0.072, 0.016)], 16), 'ChromeTrim', mat=F @ T(0, sy * (gy + 0.01), 0) @ R(90, 0, 0))
         a.add(bm_cyl(0.006, 0.08, 6), 'ChromeTrim', mat=F @ T(0, sy * (gy + 0.01), 0.10), sil='helmet')
-    crest = []
-    for k in range(11):                  # front-top to back-top over the crown, 3 wide, 1.5 proud
-        t_ = math.radians(-60 + 12 * k)
-        p = Vector((gx * math.sin(t_), 0, gz * math.cos(t_)))
-        nrm = Vector((math.sin(t_) / gx, 0, math.cos(t_) / gz)).normalized()
-        crest.append([p + Vector((0, -0.015, 0)), p + Vector((0, -0.015, 0)) + nrm * 0.015,
-                      p + Vector((0, 0.015, 0)) + nrm * 0.015, p + Vector((0, 0.015, 0))])
-    a.add(orient(bm_tris(qstrip([[r[i] for r in crest] for i in range(4)])), lambda c: Vector(c)), 'CabinTeal', mat=F)
+    # the crest: F6a 3 wide in Cabin Teal (the locker's suit); F6d (player=True, SM_Suit_Helmet) 5 wide, 1.5 proud, the
+    # middle 3 on slot PlayerColour and a 1 cm edge each side on slot PlayerTrim (EVA_Brief section 22)
+    hw = 0.025 if player else 0.015
+    bands = ((-hw, -0.015, 3), (-0.015, 0.015, 2), (0.015, hw, 3)) if player else ((-hw, hw, 0),)
+    for y0, y1, mi in bands:
+        crest = []
+        for k in range(11):              # front-top to back-top over the crown
+            t_ = math.radians(-60 + 12 * k)
+            p = Vector((gx * math.sin(t_), 0, gz * math.cos(t_)))
+            nrm = Vector((math.sin(t_) / gx, 0, math.cos(t_) / gz)).normalized()
+            q0, q1 = p + Vector((0, y0, 0)), p + Vector((0, y1, 0))
+            row = []
+            if y0 == -hw:
+                row.append(q0)
+            row += [q0 + nrm * 0.015, q1 + nrm * 0.015]
+            if y1 == hw:
+                row.append(q1)
+            crest.append(row)
+        sw = ('ShuttleOrange' if mi == 2 else 'CabinTeal') if player else 'CabinTeal'
+        a.add(orient(bm_tris(qstrip([[r[i] for r in crest] for i in range(len(crest[0]))])), lambda c: Vector(c)), sw,
+              mat=F, mat_index=mi)
 
 
-def build_backpack(a, F):
+def build_backpack(a, F, player=False):
     a.add(bm_box(0.08, 0.38, 0.52, 0.012, 1), 'PanelSlate', mat=F @ T(-0.04, 0, 0), sil='pack')
-    for sy in (-1, 1):
-        a.add(bm_box(0.06, 0.004, 0.48), 'CabinTeal', mat=F @ T(-0.04, sy * 0.1915, 0))
+    for sy in (-1, 1):                   # the player stripe (F6d: slot PlayerColour on SM_Suit_Backpack)
+        a.add(bm_box(0.06, 0.004, 0.48), 'ShuttleOrange' if player else 'CabinTeal', mat=F @ T(-0.04, sy * 0.1915, 0),
+              mat_index=1 if player else 0)
         a.add(bm_capsule(0.09, 0.48, 16), 'HullCream', mat=F @ T(-0.17, sy * 0.10, 0), sil='pack')
         a.add(lathe_wind([(0.0925, -0.02), (0.0925, 0.02)], 16), 'ShuttleOrange', mat=F @ T(-0.17, sy * 0.10, 0))
     a.add(bm_box(0.08, 0.20, 0.10, 0.01, 1), 'PanelSlate', mat=F @ T(-0.13, 0, -0.30), sil='pack')
@@ -614,13 +640,16 @@ def build_backpack(a, F):
 
 
 def _eva_suit_parts():
-    he = Tool('SM_Suit_Helmet', 'Bubble helmet: egg 40 W x 46 H x 42 D (24 x 12) on MATERIAL SLOT 1 (M_Windshield_Glass: body vertex alpha 0, two curved glint strips upper left at vertex alpha 1), Hull Cream neck ring r 21 x 6 at the base, Hull Cream radio ear discs r 7 x 3 with chrome rims and antenna stubs, Cabin Teal crest ridge 3 wide over the top (the player-stripe placeholder). Pivot = the egg centre (attach at the mannequin\'s HelmetSocket on `head`), +X forward, +Z up. Sockets Number_L, Number_R (ear disc faces, +X out: SM_Suit_EarNumber_1 / _2). No collision; owner-no-see.', nocol=True)
-    he.mats = [MAT, MAT_GLASS]
-    build_helmet(he, Matrix.Identity(4))
+    he = Tool('SM_Suit_Helmet', 'Bubble helmet: egg 40 W x 46 H x 42 D (24 x 12) on MATERIAL SLOT 1 (M_Windshield_Glass: body vertex alpha 0, two curved glint strips upper left at vertex alpha 1), Hull Cream neck ring r 21 x 6 at the base, Hull Cream radio ear discs r 7 x 3 with chrome rims and antenna stubs; the crest ridge over the top (F6d rebuild, EVA_Brief section 22) 5 wide x 1.5 proud: the middle 3 on MATERIAL SLOT PlayerColour (slot 2), a 1 cm edge each side on SLOT PlayerTrim (slot 3). Pivot = the egg centre (attach at the mannequin\'s HelmetSocket on `head`), +X forward, +Z up. Sockets Number_L, Number_R (ear disc faces, +X out: SM_Suit_EarNumber_1 / _2). No collision; owner-no-see.', nocol=True)
+    he.mats = [MAT, MAT_GLASS, MAT_PC, MAT_PT]
+    he.also = ('F6d',)
+    build_helmet(he, Matrix.Identity(4), player=True)
     for nm, sy in (('Number_L', 1), ('Number_R', -1)):
         he.socket(nm, mat=m_on((0, sy * (HELMET_EGG[1] + 0.0255), 0), (0, sy, 0), (0, 0, 1)))
-    bp = Tool('SM_Suit_Backpack', 'Twin-tank backpack: slate back frame 38 W x 52 H x 8 with Cabin Teal side edges (player stripe), two Hull Cream tanks r 9 x 48 with domed ends and Shuttle Orange bands, slate jet block 20 x 8 x 10 with four chrome nozzles pointing back and down, Hi-Vis rescue handle (bar r 2 x 22 on posts 5 proud) across the top, slate strap with a cream number disc r 8.5 across the tanks (the number sits there, not on the frame between the tank tops: the tanks leave a 2 cm gap), slate beacon saddle on the tank tops. Pivot = the frame\'s front face centre (attach at BackpackSocket on spine_05, on the back), +X forward, +Z up. Sockets TetherPoint (between the tanks at the top, +X backward), Beacon, Puff (jet block, +X backward), Grab (rescue handle), Number (the strap disc, +X backward: SM_Suit_Number_1 / _2). No collision; owner-no-see.', nocol=True)
-    build_backpack(bp, Matrix.Identity(4))
+    bp = Tool('SM_Suit_Backpack', 'Twin-tank backpack: slate back frame 38 W x 52 H x 8 with Cabin Teal side edges (player stripe), two Hull Cream tanks r 9 x 48 with domed ends and Shuttle Orange bands, slate jet block 20 x 8 x 10 with four chrome nozzles pointing back and down, Hi-Vis rescue handle (bar r 2 x 22 on posts 5 proud) across the top, slate strap with a cream number disc r 8.5 across the tanks (the number sits there, not on the frame between the tank tops: the tanks leave a 2 cm gap), slate beacon saddle on the tank tops. F6d: the frame\'s side edges (the player stripe) on MATERIAL SLOT PlayerColour (slot 1). Pivot = the frame\'s front face centre (attach at BackpackSocket on spine_05, on the back), +X forward, +Z up. Sockets TetherPoint (between the tanks at the top, +X backward), Beacon, Puff (jet block, +X backward), Grab (rescue handle), Number (the strap disc, +X backward: SM_Suit_Number_1 / _2). No collision; owner-no-see.', nocol=True)
+    bp.mats = [MAT, MAT_PC]
+    bp.also = ('F6d',)
+    build_backpack(bp, Matrix.Identity(4), player=True)
     bp.socket('TetherPoint', mat=m_on((-0.17, 0, 0.17), (-1, 0, 0), (0, 0, 1)))
     bp.socket('Beacon', (-0.17, 0, 0.25))
     bp.socket('Puff', mat=m_on((-0.17, 0, -0.30), (-1, 0, 0), (0, 0, 1)))
@@ -630,10 +659,13 @@ def _eva_suit_parts():
         bc = Asset(f'SM_Suit_Beacon_{st}', f'Suit beacon, {"lit: Hazard Red glow on MI_Palette_Lamp (1 Hz 0.7 / 0.3 while adrift)" if st == "On" else "off: Ink (a dead bulb)"}: triangular prism lens side 7, 5 deep, pointing up, on a slate base. Pivot at the backpack socket Beacon, +X forward, +Z up. No collision.', nocol=True)
         bc.add(bm_box(0.06, 0.08, 0.012), 'PanelSlate', (0, 0, 0.006))
         bc.add(bm_profile_y([(-0.035, 0.012), (0.035, 0.012), (0.0, 0.0726)], -0.025, 0.025), sw, mat=R(0, 0, 90))
-    cb = Asset('SM_Suit_ChestBox', 'Chest control box: Hull Cream box 24 W x 16 H x 9 D, bevel 2, tilted 20 deg so its top faces the wearer, Cabin Teal edge band (player stripe), two big chrome knobs r 2.5 on the front, the lamp seat on top. Pivot = the back face centre (attach at ChestSocket on spine_05, front), +X forward, +Z up. Socket Lamp (top centre, +X out of the top). No collision; owner-no-see.', nocol=True)
+    cb = Asset('SM_Suit_ChestBox', 'Chest control box: Hull Cream box 24 W x 16 H x 9 D, bevel 2, tilted 20 deg so its top faces the wearer, the edge band (player stripe) on MATERIAL SLOT PlayerColour (slot 1, F6d), two big chrome knobs r 2.5 on the front, the lamp seat on top. Pivot = the back face centre (attach at ChestSocket on spine_05, front), +X forward, +Z up. Socket Lamp (top centre, +X out of the top). No collision; owner-no-see.', nocol=True)
+    cb.mats = [MAT, MAT_PC]
+    cb.also = ('F6d',)
     TB_ = R(0, -20, 0)
     cb.add(bm_box(0.09, 0.24, 0.16, 0.02, 2), 'HullCream', mat=TB_ @ T(0.045, 0, 0))
-    cb.add(bm_wall(rrect(0.164, 0.244, 0.022, 2), -0.012, 0.012), 'CabinTeal', mat=TB_ @ T(0.045, 0, 0) @ R(0, 90, 0))
+    cb.add(bm_wall(rrect(0.164, 0.244, 0.022, 2), -0.012, 0.012), 'ShuttleOrange', mat=TB_ @ T(0.045, 0, 0) @ R(0, 90, 0),
+           mat_index=1)
     for sy in (-1, 1):
         cb.add(lathe_wind([(0.025, 0.0), (0.025, 0.015), (0.018, 0.022), (0.0, 0.022)], 12), 'ChromeTrim',
                mat=TB_ @ T(0.09, sy * 0.06, -0.02) @ R(0, 90, 0), smooth_angle=50)
@@ -810,14 +842,17 @@ def _eva_dring_tether():
     dg.socket('Ring', mat=m_on((0.025, 0, -0.13), (0, 0, -1), (1, 0, 0)))
     dg.socket('UsePoint', (0.04, 0, -0.07))
     dg.socket('Number', (0.0155, 0.115, -0.04))
-    ts = Asset('SM_Tether_Segment', 'Tether segment: one metre along +X, 10-sided tube r 2.0 (1.5x, reads at 15 m), the two-tone twist as stepped Shuttle Orange / Hull Cream halves turning 72 deg every 25 cm (a smooth spiral needs about ten times the 80-tri budget; it reads as the same dashed line). Pivot at the start (UHoseTetherComponent, EHoseMeshAxis::X). Open ends. No collision.', nocol=True)
+    ts = Asset('SM_Tether_Segment', 'Tether segment: one metre along +X, 10-sided tube r 2.0 (1.5x, reads at 15 m), the two-tone twist as stepped halves turning 72 deg every 25 cm (a smooth spiral needs about ten times the 80-tri budget; it reads as the same dashed line). F6d: the colour halves on MATERIAL SLOT PlayerColour (slot 0), the pair halves on SLOT TetherPair (slot 1): Shuttle Orange / Hull Cream as built by default. Pivot at the start (UHoseTetherComponent, EHoseMeshAxis::X). Open ends. No collision.', nocol=True)
+    ts.mats = [MAT_PC, MAT_TP]
+    ts.also = ('F6d',)
     for i in range(4):
         rows = [[Vector((x_, 0.02 * math.cos(2 * math.pi * k / 10), 0.02 * math.sin(2 * math.pi * k / 10))) for k in range(10)]
                 for x_ in (0.25 * i, 0.25 * (i + 1))]
         for k in range(10):
             q = [rows[0][k], rows[0][(k + 1) % 10], rows[1][(k + 1) % 10], rows[1][k]]
+            pc_ = (k + 2 * i) % 10 < 5
             ts.add(orient(bm_tris([q]), lambda c: Vector((0, c.y, c.z))),
-                   'ShuttleOrange' if (k + 2 * i) % 10 < 5 else 'HullCream', mat=Matrix.Identity(4), smooth_angle=60)
+                   'ShuttleOrange' if pc_ else 'HullCream', mat=Matrix.Identity(4), smooth_angle=60, mat_index=0 if pc_ else 1)
     hk = Asset('SM_Tether_Hook', 'Tether snap hook (carabiner): chrome oval 12 long with an Ink gate, an orange-and-cream boot where it meets the line. Pivot at the hook\'s eye (where the line attaches), +X along the hook. At the D-ring\'s Ring socket while clipped and at the backpack\'s TetherPoint. No collision.', nocol=True)
     hk.add(bm_cyl(0.012, 0.015, 6), 'ShuttleOrange', mat=T(-0.0225, 0, 0) @ R(0, 90, 0))
     hk.add(bm_cyl(0.012, 0.015, 6), 'HullCream', mat=T(-0.0075, 0, 0) @ R(0, 90, 0))

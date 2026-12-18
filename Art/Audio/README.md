@@ -126,6 +126,8 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_LanyardBonk_02.wav` | A dangling tool, variant 2 of 2 | as above | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_LanyardBonk_02` |
 | `SFX/SFX_CockpitDoorSlide.wav` | The cockpit door sliding open or shut in 0.6 s: a latch 'pssh', a roller rumble, a soft rubber stop | Slot to add: at the door leaf (SM_CockpitDoor_Leaf) each time it slides. ATT_SFX_Medium | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_CockpitDoorSlide` |
 | `SFX/SFX_CockpitDoorKnock.wav` | Three hollow knuckle raps on the cockpit door, 'tok-tok-tok' | Slot to add: at the leaf's `Knock` socket when a passenger knocks on the shut door. ATT_SFX_Small | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_CockpitDoorKnock` |
+| `SFX/SFX_HullCamChannel.wav` | The hull-camera selector turning one detent: a short rotary 'clunk' | Slot to add: at the console's HullCamSelector socket each time the channel changes (AUTO, 1-4). ATT_SFX_Small | one-shot (0.12 s) | `/Game/Audio/SFX/SFX_HullCamChannel` |
+| `SFX/SFX_HullCamOn.wav` | The Hull-O-Vision monitor warming up: a relay tick and a rising tube hum | Slot to add: at SM_FlightDeck_HullCamMonitor's Screen socket when it powers on (PowerOn 0 -> 1). ATT_SFX_Small | one-shot (0.4 s) | `/Game/Audio/SFX/SFX_HullCamOn` |
 
 ## Setup suggestions
 
