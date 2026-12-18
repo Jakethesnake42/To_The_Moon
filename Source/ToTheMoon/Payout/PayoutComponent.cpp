@@ -4,6 +4,7 @@
 #include "Payout/RunResultsWidget.h"
 #include "Arrival/CargoDeliveryComponent.h"
 #include "Damage/ShipDamageComponent.h"
+#include "Docking/DockingControlComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Cargo/CargoCrateType.h"
@@ -243,6 +244,7 @@ void UPayoutComponent::HandleMissionStarted(EMissionRunType RunType)
 	FieldLegsThisRun = 0;
 	LastFieldLegStart = -1.0;
 	bLateArrivalCharged = false;
+	LegBehindAtArrival = 0.0;
 	if (const UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(LateArrivalTimer);
@@ -262,6 +264,18 @@ void UPayoutComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase 
 	if (!HasServerAuthority())
 	{
 		return;
+	}
+
+	// F7 go-around hook: how far behind the AUTO schedule the leg was when it ended. Measured as Cruise ends (the nav ends
+	// Cruise at the leg's end), never at Arrival: the phases between (In-flight Events, Ticket Check) are not the leg and
+	// must not count as lateness. Whole seconds, so the 30 Hz step's rounding never makes a clean flight "late".
+	if (OldPhase == EMissionPhase::Cruise && NewPhase != EMissionPhase::Cruise)
+	{
+		const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+		const FShipNavLegInfo* Leg = Nav ? &Nav->GetLegInfo() : nullptr;
+		LegBehindAtArrival = (Leg && Leg->LegStartServerTime > 0.0 && Leg->LegSeconds > 0.0f)
+			? FMath::FloorToDouble(FMath::Max(0.0, GetServerNow() - Leg->LegStartServerTime - Leg->LegSeconds)) : 0.0;
+		UE_LOG(LogPayout, Log, TEXT("Leg ended %.0f s behind the AUTO schedule (the go-around hook counts from here)."), LegBehindAtArrival);
 	}
 
 	if (NewPhase == EMissionPhase::Payout || NewPhase == EMissionPhase::Complete)
@@ -382,6 +396,40 @@ void UPayoutComponent::CheckLateArrival()
 	Director->RecordFee(Director->GetCurrentPhase(), Reason, Tuning.LateArrivalFee, EMissionFeeCategory::LateFees);
 	UE_LOG(LogPayout, Log, TEXT("Late arrival fee %d: leg %.0f s so far, AUTO schedule %.0f s + grace %.0f s + %d hit(s) x %.0f s."),
 		Tuning.LateArrivalFee, Elapsed, Leg.LegSeconds, Tuning.LateArrivalGraceSeconds, Hits, Tuning.LateArrivalGracePerHitSeconds);
+}
+
+void UPayoutComponent::ServerCheckLateAfterGoArounds(int32 GoArounds, float GoAroundSeconds)
+{
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (!HasServerAuthority() || !Director || bLateArrivalCharged || GoArounds <= 0)
+	{
+		return;
+	}
+	const FPayoutTuning& Tuning = UMissionTemplate::OrDefaults(FindCurrentTemplate())->PayoutTuning;
+	if (Tuning.LateArrivalFee <= 0)
+	{
+		return;
+	}
+	const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this);
+	const int32 Hits = Field ? static_cast<int32>(Field->GetNetState().HitsLight) + static_cast<int32>(Field->GetNetState().HitsHeavy) : 0;
+	const double Behind = LegBehindAtArrival + GoArounds * FMath::Max(0.0f, GoAroundSeconds);
+	const double Allowed = Tuning.LateArrivalGraceSeconds + Tuning.LateArrivalGracePerHitSeconds * Hits;
+	if (Behind <= Allowed)
+	{
+		UE_LOG(LogPayout, Log, TEXT("Go-around hook: %.0f s behind (leg %.0f s + %d go-around(s) x %.0f s) within %.0f s: not late."),
+			Behind, LegBehindAtArrival, GoArounds, GoAroundSeconds, Allowed);
+		return;
+	}
+	bLateArrivalCharged = true;
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(LateArrivalTimer);
+	}
+	const FText Reason = FText::Format(LOCTEXT("LateArrivalGoAround", "Late arrival: more than {0} s behind the AUTO schedule ({1} go-arounds)"),
+		FText::AsNumber(FMath::RoundToInt(Allowed)), FText::AsNumber(GoArounds));
+	Director->RecordFee(Director->GetCurrentPhase(), Reason, Tuning.LateArrivalFee, EMissionFeeCategory::LateFees);
+	UE_LOG(LogPayout, Log, TEXT("Late arrival fee %d (go-around hook): %.0f s behind (leg %.0f s + %d go-around(s) x %.0f s), grace %.0f s."),
+		Tuning.LateArrivalFee, Behind, LegBehindAtArrival, GoArounds, GoAroundSeconds, Allowed);
 }
 
 void UPayoutComponent::QueueProcessNextTick()
@@ -572,6 +620,9 @@ void UPayoutComponent::BuildSummary()
 
 	// ---- Crates: the frozen receipt (or the manifest when there is no receipt: a jump that skipped the freeze) ----
 	int32 BestPay = 0;
+	// F7D.5b: a refused berth pays no contract pay and refunds every fare (TOWED wins: the tug docks it)
+	const UShipDamageComponent* DamageForRefusal = UShipDamageComponent::Get(this);
+	const bool bNoContractPay = UDockingControlComponent::IsBerthRefused(this) && !(DamageForRefusal && DamageForRefusal->IsTowed());
 	auto AddCrateLine = [&](FName ManifestId, UCargoCrateType* CrateType, EDeliveryOutcome Outcome, ECargoCondition Condition, int32 DentCount, bool bLate)
 	{
 		FRunCrateLine& Line = Summary.Crates.AddDefaulted_GetRef();
@@ -587,7 +638,7 @@ void UPayoutComponent::BuildSummary()
 		Line.BasePay = FMath::RoundToInt(RawBasePay);
 		BestPay += Line.BasePay;
 
-		if (Outcome == EDeliveryOutcome::Delivered && Condition != ECargoCondition::Smashed)
+		if (Outcome == EDeliveryOutcome::Delivered && Condition != ECargoCondition::Smashed && !bNoContractPay)
 		{
 			Line.PayMultiplier = (Condition == ECargoCondition::Damaged ? DeliveryFees.DamagedPayMultiplier : 1.0f)
 				* (bLate ? DeliveryFees.LatePayMultiplier : 1.0f);
@@ -637,6 +688,7 @@ void UPayoutComponent::BuildSummary()
 	if (const UPassengerManifestComponent* PassengerManifest = UPassengerManifestComponent::Get(this))
 	{
 		const FPassengerRunTuning& PaxTuning = Template->PassengerTuning;
+		const bool bFaresRefunded = bNoContractPay;
 		const int32 BaseFare = FMath::RoundToInt(PaxTuning.Fare * ContractPayMultiplier);
 		for (const FPassengerManifestEntry& Entry : PassengerManifest->GetManifest().Entries)
 		{
@@ -649,7 +701,8 @@ void UPayoutComponent::BuildSummary()
 			Line.Mood = Entry.Mood;
 			Line.MoodBand = Entry.MoodBand;
 			Line.MoodMultiplier = PaxTuning.GetFareMultiplier(Line.MoodBand);
-			Line.Fare = Entry.bAboardAtLiftoff ? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
+			// F7D.5b: berth refused, every fare refunded
+			Line.Fare = (Entry.bAboardAtLiftoff && !bFaresRefunded) ? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
 			Summary.PassengerFares += Line.Fare;
 			Summary.PassengersLeftBehind += Entry.bLeftBehind ? 1 : 0;
 			BestPay += FMath::RoundToInt(BaseFare * PaxTuning.FareMultiplierFine);
@@ -736,6 +789,14 @@ void UPayoutComponent::BuildSummary()
 			: 100;
 	}
 
+	// ---- F7: the docking (who docked her, the refusal). TOWED wins over a refusal (the tug docks it) ----
+	if (const UDockingControlComponent* Docking = UDockingControlComponent::Get(this))
+	{
+		Summary.bBerthRefused = Docking->GetNetState().bRefused && !Summary.bTowed;
+		Summary.DockingLine = Docking->BuildResultsLine();
+		Summary.DockingGoArounds = Docking->GetGoArounds();
+	}
+
 	// ---- Fees: every ledger line, whatever recorded it, grouped by category ----
 	for (const FMissionFeeEntry& Entry : Director->GetFeeLedger())
 	{
@@ -797,7 +858,7 @@ void UPayoutComponent::BuildSummary()
 	Summary.BestPossibleNet = Summary.BestPossiblePay - Summary.BestPossibleFuelBill;
 	Summary.RatingRatio = Summary.BestPossibleNet > 0 ? static_cast<float>(Summary.NetProfit) / static_cast<float>(Summary.BestPossibleNet) : 0.0f;
 
-	if (Summary.NetProfit < 0)
+	if (Summary.NetProfit < 0 || Summary.bBerthRefused)	// F7D.5b: a refused berth is always SEE ME
 	{
 		Summary.Rating = ECrewRating::SeeMe;
 	}

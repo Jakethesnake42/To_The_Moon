@@ -23,6 +23,9 @@ Milestones and what's next. The main session keeps this current with Jake.
      on the cabin wall by the airlock; the pilot flies the approach. Nobody at the station: AUTO tries for free but can
      bump, go around, or be waved off three times and fail the mission (Jake, 18 Dec 2026: no fee). Spec:
      `Docs/ShipFlightDamage_Plan.md`, "F7 spec: docking from the docking station".
+   - **F7a damage changes flying (spec 18 Dec 2026):** a broken pod pulls the ship and leans the cabin, a holed engine
+     bay caps the speed and coughs, junk blinds the pilot's side of the glass (a fifth hull camera, 5 NOSE). Stages
+     F7a-1 to F7a-3 in `Docs/ShipFlightDamage_Plan.md`, "F7a spec: damage changes flying".
 5. Mixed runs and the reward loop (cosmetics, ship upgrades) — not started. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
    `Docs/SideGigs_Plan.md`. The reward loop (bank, the Hangar and Gibby's Wish Book catalogue, ship upgrades, cosmetics, stages R1-R5) is specced in

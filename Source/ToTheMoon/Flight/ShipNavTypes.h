@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/NetSerialization.h"
+#include "Flight/ShipDockingTypes.h"
 #include "ShipNavTypes.generated.h"
 
 /** Log category for the ship's nav state (flight sim, autopilot, pilot input, exterior). */
@@ -22,7 +23,8 @@ enum class EShipNavMode : uint8
 	Ascent,
 	/** Ticket check, Cruise, In-flight Events: the pilot (or AUTO, or nobody) flies. */
 	Flight,
-	/** Arrival: automatic docking approach (manual docking is stage F7). AUTO is forced. */
+	/** Arrival (F7): the approach (pilot or AUTO), AUTO's turnaround, the back-in from the docking station; see
+	 *  EShipDockPhase. AUTO is only forced after the gate. */
 	Docking,
 	/** Docked at the destination (Cargo Unload to Payout). Everything at rest. */
 	Docked
@@ -407,6 +409,10 @@ struct FShipNavTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion")
 	FShipFeltMotionTuning FeltMotion;
 
+	/** F7: docking from the docking station (the approach gate, the turnaround, the back-in, contact, AUTO's attempts). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking")
+	FShipDockingFlightTuning Docking;
+
 	/** Clamps every axis to a sane range (bad asset values). */
 	void Sanitize();
 };
@@ -444,6 +450,9 @@ TOTHEMOON_API bool IsShipFuelDry(const FShipNavNetState& State);
  *  it into the felt fore/aft push, so both always agree.
  */
 TOTHEMOON_API float ComputeShipSpeedChangeMs2(const FShipNavNetState& State, const FShipNavTuning& Tuning);
+
+/** Any side: the speed at zero throttle for State: MinSpeedMs, or 0 in the docking approach (F7: station-keeping). */
+TOTHEMOON_API float GetShipMinSpeedMs(const FShipNavNetState& State, const FShipNavTuning& Tuning);
 
 /** The scripted full roll (debug prototype NavRoll, F2). Replicated; every machine works out the angle from server time. */
 USTRUCT()
@@ -556,6 +565,39 @@ struct FShipNavNetState
 	UPROPERTY()
 	uint8 SnapCount = 0;
 
+	// ---- F7 docking (on the wire only in Mode Docking; Lateral, Vertical and Speed are sent full precision then) ----
+
+	UPROPERTY()
+	EShipDockPhase DockPhase = EShipDockPhase::None;
+
+	UPROPERTY()
+	EShipDockController DockController = EShipDockController::None;
+
+	/** Closing speed toward the berth (m/s, + = in). */
+	UPROPERTY()
+	float DockClosingMs = 0.0f;
+
+	/** The docking station's stick (-1..1, operator frame) and lever (m/s closing), whoever moves them (person or AUTO). */
+	UPROPERTY()
+	float DockStickRight = 0.0f;
+
+	UPROPERTY()
+	float DockStickUp = 0.0f;
+
+	UPROPERTY()
+	float DockLeverMs = 0.0f;
+
+	/** The back-in's sideways velocity (m/s, operator frame): the start point of the operator's local prediction. */
+	UPROPERTY()
+	float DockLatVelMs = 0.0f;
+
+	UPROPERTY()
+	float DockVertVelMs = 0.0f;
+
+	/** The RCS is coughing right now (engine bay Holed). */
+	UPROPERTY()
+	bool bDockCough = false;
+
 	bool NetSerialize(FArchive& Ar, class UPackageMap* Map, bool& bOutSuccess);
 
 	/** Any side: interpolates two snapshots (attitude by quaternion). Discrete fields come from the nearer one. */
@@ -593,6 +635,12 @@ struct FShipNavLegInfo
 
 	UPROPERTY(BlueprintReadOnly, Category = "Nav")
 	double LegStartServerTime = 0.0;
+
+	/** When the leg ended (server world time; 0 while it runs or before one). The time behind the AUTO schedule is
+	 *  LegEndServerTime - LegStartServerTime - LegSeconds: measured here, not at Arrival, it leaves out the phases in
+	 *  between (In-flight Events' 1 s) and the docking. */
+	UPROPERTY(BlueprintReadOnly, Category = "Nav")
+	double LegEndServerTime = 0.0;
 
 	/** A leg is running and reaching its end ends Cruise (the nav state took over the director's auto-advance). */
 	UPROPERTY(BlueprintReadOnly, Category = "Nav")

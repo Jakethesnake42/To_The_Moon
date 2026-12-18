@@ -8,7 +8,9 @@ F4 asteroid field checked and recalibrated to the measured field (16 Dec 2026, s
 numbers set and a balance pass over every run type (17 Dec 2026, see "Balance pass and mixed runs"); F5 inside
 repairs priced and the damage sim re-run on the spec's repair times (17 Dec 2026, see "F5: inside repairs"); the 26 m
 ship layout checked (17 Dec 2026, see "Ship layout pass"): no money changes, mixed boarding 210 → 220 s; F7 docking from
-the docking station priced (18 Dec 2026, see "F7: docking from the docking station"): no docking fees, AUTO is a gamble.** Covers one cargo run ("Depot
+the docking station priced (18 Dec 2026, see "F7: docking from the docking station"): no docking fees, AUTO is a gamble;
+F7a damage-changes-flying checked (18 Dec 2026, see "F7a: damage changes flying"): engine cap 100 → 105 m/s, the
+engine's cough pushes passengers with a Sway, no new money line.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -27,7 +29,7 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Tools/EconomySim/run_sim.py` | Monte Carlo of the cargo run. Reads the CSV, prints net profit, Gibby's stamps, strategy comparisons and the design-rule checks. Exit code 1 if a rule fails. |
 | `Data/Milestone4_Passengers.csv` | Every milestone 4 passenger-run money number, mood value and timer, one row each, same columns as the milestone 3 file. Passenger runs also use the shared rows of `Milestone3_Economy.csv` (late fees, fuel, consequences, "By the book", stamps). |
 | `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search. Reads both CSVs. Exit code 1 if a rule fails. |
-| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls), and F6b (the outside tools lost overboard), and F7 (the docking station: both docking fees retired, AUTO's back-in odds, the go-around seconds). Same columns as the milestone 3 file. |
+| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls), and F6b (the outside tools lost overboard), and F7 (the docking station: both docking fees retired, AUTO's back-in odds, the go-around seconds), and F7a (the engine cap, the cough gap, dip and passenger push, bound by rules D29-D30). Same columns as the milestone 3 file. |
 | `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one F4 asteroid field (AUTO's hits, Heavy share and near misses calibrated to the 2-player editor test; `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the old F4.13 model; crossers, pilot skill levels, speed through the field, Light/Heavy, invulnerability, near misses, junk, passenger moods priced in fares), fires, the F5 inside repairs on the spec's job times (plate and welder, tape, extinguisher, junction box, popped rail, the air leak and its moods), outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. `passenger_sim.py` hands it each passenger's mood before Shore Leave so a Cruise mood change can be priced in fare bands. |
 | `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
 | `Tools/EconomySim/mixed_sim.py` | Plays the cargo and passenger sims with the same seeds and merges them into one mixed run (one boarding clock, one checklist, the turnaround, one refuel, one bill), with the damage layer on top. Reads all four CSVs. Exit code 1 if a mixed-run rule (`M` numbers) fails. |
@@ -1244,6 +1246,10 @@ players). Values are 1 / 2 / 4 players where three are given, otherwise 2 player
 - **D24** 3 plates a run are enough (no crew, 1-4 players, ever waits on an empty rack; at most 3 welds in a run).
 - **D25** the smack is a gamble: solo it is no faster than a wrench in hand (4.9 s against 4 s).
 - **D26** fighting fires pays with no recharge fee (letting a fire burn costs 1,050-2,560 on the run it happens).
+- **D29-D31** (F7a, 18 Dec 2026; see "F7a: damage changes flying"):
+  - **D29:** AUTO with the engine bay holed and never reseated is never late on its own (1, 2, 4 players, both runs).
+  - **D30:** the engine's coughs cost a crew that leaves the box all leg no more than the reseat saves at the yard (325).
+  - **D31:** AUTO's weave never makes it safer.
 
 ### Sim results (2 players, 10,000 runs, seed 1, measured field on every run, cargo Cruise 90 s, hazard pay 100)
 
@@ -1758,21 +1764,38 @@ damaging field hit).
 
 Arrival to the contact:
 
-| Crew | Today (12 s docking) | F7 |
-| --- | --- | --- |
-| Clean | 14 s | about 60 s (approach 12 + turnaround 8 + hand-off 3 + back-in about 35) |
-| Sloppy | 14 s | about 71 s |
-| Chaotic | 14 s | about 86 s |
-| Unmanned AUTO | 14 s | about 59 s |
+Updated 18 Dec 2026 for physics-netcode's docking fixes (`1d3c3f7`):
+- AUTO now brakes at 8 m/s² to the gate (9.8 m/s), so the approach is about 18 s, not 12. The turnaround stays at 8 s.
+- AUTO's back-in is 21 s for a clean contact, not 15. A hard dock lands sooner, 16 s Light or 14 s Heavy, plus about
+  4 s to re-latch.
+
+| Crew | Before F7 (12 s docking) | F7 as first priced | F7 now (sim mean, 2 players) |
+| --- | --- | --- | --- |
+| Clean by hand | 14 s | about 60 s | **about 64 s** (approach 18 + turnaround 8 + hand-off 3 + back-in about 35) |
+| Unmanned AUTO, clean contact | 14 s | about 59 s | **about 62 s** (18 + 8 + countdown 15 + 21) |
+| Clean crew, mixed (15 % AUTO, its bumps and go-arounds) | 14 s | 60 s | 67 s |
+| Sloppy | 14 s | about 71 s | 79 s |
+| Chaotic | 14 s | about 86 s | 95 s |
 
 - **The dock clock, unload, shore leave and the mixed turnaround** start at the contact, so none of them changes.
-- **The leg's late check stops when Arrival starts,** so docking by hand never counts against it (D20). No timer changes.
-- **Passenger wants:** `passenger_sim.py` gives open wants until the dock 90 s after Cruise (was 40), and every P rule
-  still passes. Means move by 0 to -13 (clean -1, sloppy -9, chaotic -13).
+- **The leg's lateness is now measured at the end of Cruise, in whole seconds** (floored). Docking time never enters
+  the late check except through the go-around hook (D20). One go-around (20 s) on an on-time leg is never late. The sim
+  floors the leg's seconds the same way before adding go-arounds. No timer changes.
+- **Passenger wants:** `passenger_sim.py` gives open wants until the dock, now 94 s after Cruise (was 90 when first
+  priced, 40 before F7). Every P rule still passes, and the means do not move from 90 to 94 (clean 2,638, sloppy 914,
+  chaotic -1,655). The move from 40 was 0 to -13 (clean -1, sloppy -9, chaotic -13).
 - **Inside repairs** continue through the approach and the back-in. The docker is busy, but an unmanned AUTO dock frees
   that pair of hands. Spacewalkers are still reeled in from Arrival start.
-- **Pay per minute** (`mixed_sim.py` `RUN_MINUTES`): +0.75 min on every run type (cargo 11.75, passenger 15.75, mixed
-  17.25). Clean pay per minute is now 209 cargo, 167 passenger, 243 mixed (was 224 / 175 / 255); M2 still passes.
+- **Pay per minute** (`mixed_sim.py` `RUN_MINUTES`): +0.8 min on every run type, not the +0.75 first priced. Run
+  lengths are now cargo 11.8, passenger 15.8 and mixed 17.3 minutes.
+  - Clean pay per minute is now 208 cargo, 166 passenger and 243 mixed.
+  - It was 209 / 167 / 243 at +0.75 min, and 224 / 175 / 255 before F7.
+  - M2 still passes.
+- **Re-run with the new timings** (10,000 runs, seed 1): damage 65 / 65 rules at 1, 2 and 4 players, mixed 14 / 14 (solo
+  7 / 7), passenger 28 / 28.
+  - AUTO's cost gap (162-186), late share (3.5 %) and refusals (0.8 %) do not change.
+  - 2-player nets move by 3 or less: cargo 2,456 / 1,101 / -942; passenger 2,622 / 509 / -2,447; mixed 4,197 /
+    1,655 / -2,019.
 
 ### Expected cost of leaving it to AUTO (sim, clean crew, "always leave the back-in to AUTO" against thorough)
 
@@ -1817,6 +1840,170 @@ Careless crews leave it to AUTO more often (35-54 %), and AUTO's Heavy hard dock
 
 **CSV shape:** seven columns, unchanged. There are six new rows. `AssistedDockingFee` and `DockingBumpFee` stay as rows,
 at value 0 with status `Retired (F7)`.
+
+## F7a: damage changes flying (18 Dec 2026)
+
+The F7a.7 checks for "F7a spec: damage changes flying" (`Docs/ShipFlightDamage_Plan.md`):
+- a holed or burning engine bay caps the speed and makes the engine cough until the junction box is reseated;
+- a Broken pod makes AUTO weave.
+
+F7a adds **no new money line**. It costs through time (the late fee) and through what the coughs knock over.
+
+`damage_sim.py` now models all three:
+- **The cap:** AUTO flies at the lower of cruise and the cap. The schedule does not move. A pilot who reseats the box
+  floors it and wins the time back.
+- **The coughs:** every 8-14 s in Flight and the docking approach, or 4-7 s with the lever past the red line. Each
+  cough is a 20 m/s dip in the speed target, two `KickAllLoose` kicks on loose crates, the passengers' impulse and loose
+  bags.
+- **The weave:** ±15 m with a period of 6 s with a Broken pod (taken as half for a Dented pod).
+
+The results are in section 4c and rules **D29-D31**. The other 62 rules are unchanged and still pass.
+
+Crew means move by 2 or less: F7a only bites on the about 3 % of runs where the engine bay is holed, and most crews
+reseat the box. 2 players, 10,000 runs, before F7a (`--no-f7a`) → after:
+
+| Crew | Cargo net | Passenger net | Mixed net |
+| --- | --- | --- | --- |
+| Clean | 2,456 → 2,456 | 2,622 → 2,622 | 4,197 → 4,197 |
+| Sloppy | 1,101 → 1,101 | 512 → 511 | 1,658 → 1,656 |
+| Chaotic | -941 → -942 | -2,442 → -2,444 | -2,014 → -2,017 |
+
+Sim runs: damage 65 / 65 rules at 1, 2 and 4 players (62 / 62 with `--no-f7a`); mixed 14 / 14 (solo 7 / 7). Only
+`--weave built` fails, on D31. `run_sim.py` and `passenger_sim.py` do not read the F7a rows.
+
+### The cap and the late fee (rule D29; D20 unchanged): the cap is now 105 m/s (spec 100)
+
+A capped second at speed `c` against AUTO's 120 m/s cruise loses `1 - c/120` s. That is 1/6 s at 100 m/s and 1/8 s at
+105 m/s. Coughs add about 0.1 s each.
+
+The spec's case is a bay holed at the field's entry and never reseated, with AUTO flying. Results, 2 players, 10,000 runs
+(lost is the mean over unfixed runs, worst in brackets):
+
+| Cap | Cargo: lost | Cargo: least margin | Passenger: lost | Passenger: least margin | Passenger: late if unfixed |
+| --- | --- | --- | --- | --- | --- |
+| 90 m/s | 24.8 s | -3.9 s | 35.3 s | -14.6 s | 87 % |
+| 95 m/s | 19.7 s | 1.7 s | 28.0 s | -6.5 s | 41 % |
+| 100 m/s (spec) | 15.0 s (16.9) | 7.1 s | 21.4 s (23.5) | **0.5 s** | 2 % (go-arounds only) |
+| **105 m/s (set)** | **10.9 s (12.4)** | **11.6 s** | **15.5 s (16.9)** | **7.1 s** | 2 % (go-arounds only) |
+| 110 m/s | 7.1 s | 16.0 s | 10.1 s | 13.0 s | 2 % (go-arounds only) |
+
+Margin is the grace minus the time behind, the least in any run. The grace is 20 s plus 5 s for each damaging hit, so at
+least 25 s once a hit has holed the bay.
+
+- **The spec's arithmetic is right** (16 s cargo, 22 s passenger at 100 m/s), and D20 holds at 100 m/s. But it holds by
+  only 0.5 s on the passenger leg:
+  - A hand-flown crew that leaves the box all leg went 0.4 s over: the pilot left the lever past the red line, so the
+    coughs came faster.
+  - The coughs, the glancing blows and the hit's own slowdown all eat into the same 25 s.
+- **Decided: raise the cap to 105 m/s** (`Flight.EngineCapSpeedMs`), not more grace, as the spec asked.
+  - At 105 m/s the worst unfixed leg is 16.9 s behind, with 7.1 s to spare.
+  - It still uses up the slack: one AUTO go-around (20 s) makes an unfixed crew late on both runs (cargo 10.9 + 20,
+    passenger 15.5 + 20, both above 25).
+  - A hand-flown crew that leaves the box keeps at least 6.4 s.
+  - Below 100 m/s it breaks.
+- **The go-around hook.** An unfixed engine bay turns one go-around into a late fee. Without the cap, one go-around alone
+  is never late (about 3 + 20 s against 25 s).
+  - 2-7 % of unfixed runs are late (1 player 4.7-6.1 %, 2 and 4 players 2.0 %). All of them are late through AUTO's
+    go-arounds, never on the cap alone.
+  - Nothing else to change: the cap ends at Arrival, and the approach is far below 105 m/s.
+- **The cough must dip the speed target, not the speed itself.** A lagged speed loses the dip's area: 20 m/s x 0.5 s =
+  10 m, about 0.1 s. Cutting the speed by 20 m/s and letting it recover over F1's 4 s loses about 80 m a cough. At
+  100 m/s that put the passenger leg 10.4 s over the grace: 61 % of unfixed runs late, and D29 fails.
+- **Reseating early pays:** the cap only costs while it is on. "AUTO, fix everything" loses 2-8 s on the runs where it
+  comes on, and a pilot floors it to win that back.
+- **AUTO with an unfixed engine is never late on its own** at 1, 2 and 4 players, on both runs (D29). It answers Jake's
+  open question F7a.11.3 "no" for now: an unfixed engine only uses up the slack.
+
+### The coughs (rule D30): the passengers get a Sway, not a Kick
+
+A whole capped leg is about 8-9 coughs on cargo and 14 on a passenger leg. It is 15-16 with sloppy and chaotic pilots,
+who leave the lever past the red line (a GUESS: 10 % of clean pilots, 40 % sloppy, 70 % chaotic).
+
+| What a cough hits | Model (GUESS) | Cost |
+| --- | --- | --- |
+| Tied crates | Hold: 60 cm/s is under the Light hit's 90, which costs nothing (`ROCK_KICK_COST`) | 0 |
+| A freed crate (a popped tie-down nobody bolted back) | Damaged 3 % a cough (the Heavy hit's 15 % at 160 cm/s, scaled by kick energy) | 4-27 on an unfixed cargo leg (0.5-3 a cough) |
+| A bag left loose in the aisle | Dents 5 % a cough, once (owner -8) | inside the passenger line below |
+| An unbelted or standing passenger, **as specced (`Kick`)** | Thrown from the seat -20 (like a rock hit) | clean 178, **sloppy 735**, chaotic 322 (measured at the 100 m/s cap) |
+| The same passenger, **with `Sway`** | Stumbles -3, never falls | clean 10, sloppy 128, chaotic 129 |
+
+The passenger rows are the cough cost on a whole unfixed passenger leg, priced in fares (mood bands), 2 players.
+
+- **The target** (F7a.7): the coughs should sting a crew that leaves the box all leg about the price of a reseat, not
+  more.
+  - The reseat's price is what it saves at the yard: engine bay Holed 550 against Patched 225, so **325**.
+  - With the spec's `Kick` a sloppy crew pays 735 on top of that: every cough throws each unbelted passenger, -20 each
+    time. That breaks D30.
+- **Decided: the cough pushes passengers with F2's `Sway`** (`Flight.CoughPassengerSway` = 1).
+  - A standing passenger stumbles (-3) and nobody is thrown.
+  - The crates still get both `KickAllLoose` kicks, so the cart and loose boxes still lurch.
+  - "Everyone lurches" stays true; it just no longer costs a sloppy crew 700.
+- **Total cost of leaving the box all leg**, with `Sway` at 105 m/s:
+  - the yard: +325;
+  - the coughs: cargo 0-33, passenger 10-139 (1, 2 and 4 players);
+  - the slack used up, which makes any go-around a late fee (150).
+- **A cough is not a felt kick for the F5 repairs.** As built, `KickAllLoose` does not call
+  `UShipRepairComponent::NotifyFeltKick`, and the spec does not ask it to. The sim checked the other way too (coughs
+  peel tape and pop stuck plates). It changes nothing measurable, because the box comes before the holes in the job
+  order. Leave it unwired.
+
+### The AUTO weave (rule D31): it adds no hits, but as built it would dodge
+
+**Geometry.** Checked with `Tools/EconomySim/weave_geom.py` on the built field:
+- the compound hull's frontal section;
+- crossers aimed with `CrosserMissFactor` 2;
+- drifters re-rolled 8 m clear of the straight path;
+- the re-aim snapshot every 800 m, aiming 400-1,200 m ahead.
+
+| A ±15 m weave against | Small | Medium | Large |
+| --- | --- | --- | --- |
+| Crossers aimed before the weave began | x0.29 | x0.48 | x0.81 |
+| Crossers re-aimed while weaving (built `ApplyReaim`: holds the ship's lateral velocity for 3-10 s) | **x0.04** | **x0.06** | **x0.11** |
+| Drifters the weave reaches (whole field of weaving) | +0.016 | +0.020 | +0.016 |
+
+- **It does not add hits.** The weave reaches 0.05 drifters in a whole field. In the sim AUTO weaves only 2.7 s of a
+  20 s field on average, because a pod is rarely broken early. Field hits go 1.925 → 1.927.
+- **As built, the weave is a dodge.** `AsteroidField::ApplyReaim` predicts the ship's position from its velocity at the
+  snapshot, lateral part included. A ship weaving at up to 15.7 m/s sideways is predicted tens of metres off, so
+  re-aimed crossers miss it almost every time.
+  - The sim with that model gives AUTO 1.844 field hits, against 1.925 without the weave: -0.08 hits, -7 a run in
+    damage.
+  - The money is tiny, but it breaks "AUTO never dodges". D31 fails with `--weave built`.
+- **Required (physics-netcode):** while AUTO weaves, re-aim crossers at where the weaving ship will really be: its rail
+  plus the weave's offset at the crossing time. A scripted sine makes that exact.
+  - Holding the snapshot to the rail with no lateral velocity is simpler, but still lets AUTO dodge about half the
+    crossers met while weaving.
+- **Flag for physics-netcode and game-designer, not F7a:** a pilot who weaves on purpose (±15 m, 6 s) beats the re-aim
+  the same way. That is F4 review finding 2 ("one sidestep dodges them all") in a new form. The sim's pilot hit chances
+  do not include that trick.
+
+### What has to change in the game (F7a)
+
+**physics-netcode** (`FShipFlyDamageTuning`):
+- The cap is **105 m/s**: `Flight.EngineCapSpeedMs`, which was the PLACEHOLDER 100.
+- The cough gap is 8-14 s: `Flight.CoughMinSeconds` and `Flight.CoughMaxSeconds`.
+- A cough dips the **speed target** 20 m/s for 0.5 s (`Flight.CoughSpeedDipMs`). It must not cut the speed itself.
+- The cough's passenger push is `EPaxImpulseKind::Sway`, not `Kick` (`Flight.CoughPassengerSway` = 1).
+- Crates keep the two `KickAllLoose` kicks (60 cm/s toward the nose, 40 aft).
+- Do not route a cough through `NotifyFeltKick`.
+- The AUTO weave's re-aim: see above.
+- The F7a.9 test "AUTO ... holed at the field's entry and never fixed: Cruise ends inside the grace": expect about
+  11 s behind on cargo and 16 s on a passenger leg at 105 m/s.
+
+**gameplay-coder:**
+- Draw the throttle quadrant's red line and the HUD's "cap" at 105.
+- No new bill line.
+- `CheckLateArrival` needs no change: the cap is just time, and the go-around hook already re-checks at the contact.
+
+**CSV shape** (`Data/Milestone4F_Damage.csv`): seven columns, unchanged. Five new `Flight` rows:
+- `Flight.EngineCapSpeedMs` 105
+- `Flight.CoughMinSeconds` 8
+- `Flight.CoughMaxSeconds` 14
+- `Flight.CoughSpeedDipMs` 20
+- `Flight.CoughPassengerSway` 1 (1 = Sway, 0 = Kick)
+
+They are flight tuning for `FShipFlyDamageTuning`, recorded here because the money rules D29 and D30 bind them.
+`mixed_sim.py` reads the same rows through `damage_sim.py`.
 
 ## Progression feel (direction for milestone 5)
 
@@ -1956,8 +2143,19 @@ F7 docking from the docking station (18 Dec 2026; Jake's call: no fee, AUTO risk
     worse than TOWED (4,500).
 59. **The go-around time hook: yes.** At the contact each AUTO go-around adds 20 s and the late fee (150, once) is checked
     again on any run; docking by hand never counts.
-60. **Arrival is about 46 s longer** (about 60 s to the contact for a clean crew); no timer changes, pay per minute
-    re-based (cargo 11.75, passenger 15.75, mixed 17.25 minutes).
+60. **Arrival is about 50 s longer** (about 64 s to the contact for a clean crew, 62 s for an unmanned AUTO, after
+    physics-netcode's braking approach). No timer changes. Pay per minute is re-based to cargo 11.8, passenger 15.8 and
+    mixed 17.3 minutes.
+
+F7a damage changes flying (18 Dec 2026), also decided by Claude while Jake was away:
+61. **The engine cap is 105 m/s, not 100.** At 100 an unfixed engine left AUTO 0.5 s inside the late grace on a
+    passenger leg. At 105 it has 7 s to spare and still uses most of the slack, so one go-around at the dock makes it late.
+62. **A cough pushes passengers with a Sway (stumble, -3), not a Kick (thrown, -20).** With the Kick, a sloppy crew that
+    left the box all leg paid about 735 in fares, more than twice what the reseat saves at the yard (325).
+63. **A cough dips the speed target, not the speed,** and is not a felt kick for tape and plates.
+64. **AUTO's weave must not become a dodge.** Crossers re-aimed while AUTO weaves must aim at where it will really be.
+    As built, the re-aim would make a weaving AUTO miss most of them: about 0.08 fewer hits a run, tiny money, but it
+    breaks "AUTO never dodges".
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

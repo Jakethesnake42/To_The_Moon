@@ -16,6 +16,7 @@
 #include "Repair/RepairTypes.h"
 #include "EVA/EvaTypes.h"
 #include "EVA/EvaJobTypes.h"
+#include "Docking/DockingTypes.h"
 #include "MissionTemplate.generated.h"
 
 /**
@@ -95,6 +96,12 @@ public:
 	/** The docking timeline at Arrival (brake, clunk, exterior switch, length). PLACEHOLDERS. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")
 	FDockingTuning DockingTuning;
+
+	/** F7 docking station (Docs/ShipFlightDamage_Plan.md F7D.3-F7D.5b): hand-off and fallback times, AUTO's odds and
+	 *  strikes, the refusal, the dials and beeper. PLACEHOLDERS (Data/Milestone4F_Damage.csv Docking.* rows). Copied to
+	 *  clients by UDockingControlComponent at MissionStart. The back-in's flying numbers are the nav's (FShipNavTuning). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")
+	FDockStationTuning DockStationTuning;
 
 	/** Undelivered fee and the Payout pay cuts for damaged and late crates. Numbers: Docs/Economy.md. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Arrival")

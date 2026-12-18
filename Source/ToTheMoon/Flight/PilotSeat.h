@@ -93,6 +93,9 @@ public:
 
 	/** The copilot's seat (ACopilotSeat): never flies. */
 	bool IsCopilotSeat() const { return bCopilotSeat; }
+
+	/** F7: the docking station (ADockingStation), a standing post: no nav controls, its own keys and panel line. */
+	bool IsDockingStation() const { return bDockingStation; }
 	bool IsOccupied() const { return SeatState.Pawn != nullptr; }
 
 	/** Local: this machine's player is seated here and flying (camera and input set up). */
@@ -214,6 +217,23 @@ protected:
 
 	/** The copilot's seat: no nav controls, the read-only panel line. */
 	bool bCopilotSeat = false;
+
+	/** F7 (ADockingStation, which also sets bCopilotSeat: no nav controls): the flying keys stay mapped (W/A/S/D the stick,
+	 *  the throttle keys the lever) and go to UpdateLocalStationControls instead of the nav. */
+	bool bDockingStation = false;
+
+	/** Added to the actor's yaw for the seated facing (the docking station's operator faces the wall: 180). */
+	float SeatFacingYawOffsetDeg = 0.0f;
+
+	/** F7, local (the docking station's operator machine), every frame while manned: the keys as a stick (x right, y up,
+	 *  -1..1), the lever rate (-1..1) and the wheel steps since last frame. */
+	virtual void UpdateLocalStationControls(APlayerController* PC, const FVector2D& StickKeys, float LeverRateKeys, float LeverSteps, float DeltaSeconds) {}
+
+	/** F7: a subclass's own HUD panel lines (BuildPilotPanelLines calls this first). False: the seat's own lines. */
+	virtual bool BuildOwnPanelLines(const APlayerController* PC, TArray<FString>& OutLines, bool& bOutHintAmber, bool bShowKeys) const { return false; }
+
+	/** F7: the local operator's controls stopped (stepped away, the pawn gone): put the stick and lever back. */
+	virtual void OnLocalControlsEnded() {}
 
 	/** The eye socket on the seat mesh (PilotEye; the copilot seat's is CopilotEye) and the stand-up spot without a socket. */
 	FName EyeSocketName = FName(TEXT("PilotEye"));

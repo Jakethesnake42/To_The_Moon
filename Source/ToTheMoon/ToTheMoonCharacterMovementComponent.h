@@ -6,6 +6,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/CharacterMovementReplication.h"
 #include "Physics/PassengerPhysicsTypes.h"
+#include "Flight/ShipDockingTypes.h"
 #include "ToTheMoonCharacterMovementComponent.generated.h"
 
 class UGrabberComponent;
@@ -497,6 +498,14 @@ public:
 	/** Server: notes teleports that happened between the client's moves (see ServerTeleportDetectCm). */
 	virtual void ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData) override;
 
+	// ---- F7 docking station input (UShipNavComponent::SendDockInput routes through the operator's own pawn) ----
+
+	/** Owning client or host: rate-limited send (about 30/s, sooner on a jump). The host applies it directly. */
+	void SendShipDockInput(const FShipDockInput& Input);
+
+	UFUNCTION(Server, Unreliable)
+	void ServerShipDockInput(FShipDockInput Input);
+
 protected:
 	friend struct FEvaMovementSim;
 
@@ -770,6 +779,10 @@ private:
 
 	/** Owning client: a tow request in flight (no second one, Grab does nothing until the answer or 1 s). */
 	double EvaTowRequestTime = -1000.0;
+
+	/** Owning client: the docking station input last sent and when (rate limit). */
+	FShipDockInput LastShipDockInputSent;
+	double LastShipDockInputSendTime = -1.0;
 
 	/** Server: when the last tow of this person ended (TowReleaseTrustSeconds), and since when it has been stretched. */
 	double EvaTowEndTime = -1000.0;

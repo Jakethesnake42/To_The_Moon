@@ -6,9 +6,12 @@
 #include "GameFramework/Actor.h"
 #include "HullCamMount.generated.h"
 
+class UObject;
+class USceneCaptureComponent2D;
 class USceneComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
+class UTextureRenderTarget2D;
 
 /** The hull camera selector's positions (Docs/Art/EVA_Brief.md section 23). The values are M_HullCamScreen's Channel. */
 UENUM(BlueprintType)
@@ -19,14 +22,35 @@ enum class EHullCamChannel : uint8
 	Tail = 2	UMETA(DisplayName = "2 TAIL"),
 	Port = 3	UMETA(DisplayName = "3 PORT"),
 	Stbd = 4	UMETA(DisplayName = "4 STBD"),
+	/** F7: the DOCK camera above the rear door (Docs/Art/Docking_Brief.md section 3). Not a knob position: the docking
+	 *  station's monitor shows it, and the cockpit monitor's AUTO picks it during the back-in. */
+	Dock = 5	UMETA(DisplayName = "DOCK"),
 };
 
 namespace TTMHullCam
 {
+	/** The selector knob's positions (AUTO and 1-4). DOCK is not on the knob. */
 	constexpr int32 ChannelCount = 5;
 
-	/** "AUTO", "1 DOOR", ... */
+	/** Every camera mount, DOCK included (array size for lookups by channel). */
+	constexpr int32 MountCount = 6;
+
+	/** The feed's size (the brief's 160 x 120). */
+	constexpr int32 FeedWidth = 160;
+	constexpr int32 FeedHeight = 120;
+
+	/** "AUTO", "1 DOOR", ..., "DOCK" */
 	TOTHEMOON_API const TCHAR* ChannelLabel(EHullCamChannel Channel);
+
+	/** The Hull-O-Vision capture set-up shared by every monitor (F6d, F7): captured by hand, final colour LDR, no shadows,
+	 *  fog, motion blur or bloom, a fixed manual exposure with the highlight contrast kept. Local, cosmetic. */
+	TOTHEMOON_API void SetUpFeedCapture(USceneCaptureComponent2D* Capture, float ExposureBias, float HighlightContrast);
+
+	/** Re-applies the exposure numbers (an edit in the editor, the debug command). */
+	TOTHEMOON_API void ApplyFeedExposure(USceneCaptureComponent2D* Capture, float ExposureBias, float HighlightContrast);
+
+	/** A FeedWidth x FeedHeight RGBA8 render target of Outer's own (a second monitor must not share RT_HullCam). */
+	TOTHEMOON_API UTextureRenderTarget2D* MakeFeedTarget(UObject* Outer, FName Name);
 }
 
 /**
@@ -66,7 +90,7 @@ public:
 	/** Any side: is Point in this camera's view and nearer than MaxRangeCm? (The brief's "the camera sees them".) */
 	bool Sees(const FVector& Point, float MaxRangeCm) const;
 
-	/** Any side: the mount for Channel in the world (1-4), or null. */
+	/** Any side: the mount for Channel in the world (1-4, DOCK), or null. */
 	static AHullCamMount* FindForChannel(const UObject* WorldContextObject, EHullCamChannel Channel);
 
 protected:
@@ -112,4 +136,8 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Art")
 	TSoftObjectPtr<UStaticMesh> BoomMeshAsset;
+
+	/** F7: the DOCK channel's camera (SM_ShipExt_DockCam; it has no hull socket: place it at HF (-10, 0, 342), yaw 180). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Art")
+	TSoftObjectPtr<UStaticMesh> DockCameraMeshAsset;
 };

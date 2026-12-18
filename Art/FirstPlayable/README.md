@@ -1964,11 +1964,24 @@ placement). Rebuild and render only this set with `--only Docking` (writes `Rend
 | `SM_DockStation_Tile_<Name>_Off/_On` (8 pairs), `_Strike_Off/_On` | 19-189 | the panel's `Tile_*`, `Strike_1..3`; lit ones on `MI_Palette_Lamp` |
 | `SM_FlightDeck_DockStnLamp_Off/_On` | 141 | the cockpit repeater, beside the AUTO cap |
 | `SM_ShipExt_DockCam` | 474 | aft face, HF (-10, 0, 342), yaw 180; socket `Lens` |
-| `SM_Depot_Berth` | 3,422 | the HF origin of a clean dock (the ship's ShipExt transform); no collision |
+| `SM_Depot_Berth` | 3,426 | the HF origin of a clean dock (the ship's ShipExt transform); no collision. Material slot 1 = `MI_Palette_Lamp` (the importer sets it by index): the lit target face |
 | `SM_Depot_BerthLights_On/_Off` | 854 | the berth's `Lights` socket (= its pivot); `_On` on `MI_Palette_Lamp` |
 | `SM_Depot_Latch`, `SM_Depot_WaveOffBeacon_On/_Off` | 300 / 34 | the berth's `Latch_L/_R`, `WaveOff_L/_R` |
 | `SM_Depot_Station` | 4,984 | the HF origin of a clean dock; within 47.1 m of the ship's pivot |
 | `SM_Depot_ApproachGate` | 2,008 | 80 m out on the berth axis, +X toward the station |
+
+**DOCK feed fix (18 Dec 2026).** In flight the sun, at (0.49, -0.41, -0.77), lights the target board from behind (it
+faces the ship), and the capture has no shadows or fill, so the board came out black on the feed. The board face is now
+a lit sign on the berth's slot 1 (`MI_Palette_Lamp`):
+- the disc is `Starlight_Glow`, and the four quadrant ticks `HiVis_Glow`;
+- the Ink rings and cross lines stay on slot 0 on top of the disc. Ink has no emissive mask, so they stay dark on the lit
+  disc;
+- the standoff's Ink cross gets a lit Starlight halo 1.5 cm wide, 3 cm behind it, so it reads on the board and, off
+  centre, on black space.
+
+The berth lights were already lamps (`_On` on `MI_Palette_Lamp`). `38_DockCam_Unlit.png` is the worst case: every lamp
+and the world light off, only the emissive cells, at 35 m offset and 8 m on centre. Re-import only the berth with
+`--set DockFeed`.
 
 Rendered headless with the `bpy` 5.2 module (EEVEE on Mesa llvmpipe) in the cloud session, so the sheets are a little
 noisier than the PC renders; the meshes and FBX are the same.

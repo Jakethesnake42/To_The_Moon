@@ -531,6 +531,86 @@ for k, (name, r) in enumerate(runs.items()):
     LOG.append('%s: %d pts, %.1f cm, %d fittings, trim %s' % (label, sp.get_number_of_spline_points(), sp.get_spline_length(),
                                                               len(fits), r['trim']))
 
+# ---- 8. F7 docking (Docs/ShipFlightDamage_Plan.md "Level setup for editor-operator"; Docs/Art/Docking_Brief.md)
+# 8a. the docking station on bulkhead A's Stage9 socket, the cabin face left of the CYCLE panel (Jake's spot), +X into the
+# cabin; the panel mesh is the station's own seat mesh, its needles, stick, lever, tiles and strikes snap to its sockets.
+get_or_spawn(unreal.DockingStation, 'DK_DockingStation', 'Ship/Cabin', on('SM_Ship_BulkheadA', 'Stage9', bA))
+# 8b. the DOCK camera above the rear door: HF (-10, 0, 342), yaw 180 (no hull socket, so no SnapToHull)
+dcam = get_or_spawn(unreal.HullCamMount, 'HC_Cam_5_DOCK', 'Exterior', at_hf(-10, 0, 342, R(yaw=180)))
+dcam.set_editor_property('channel', unreal.HullCamChannel.DOCK)
+LOG.append('   HC_Cam_5_DOCK -> %s' % dcam.get_actor_location())
+# 8c. the cockpit DOCKING STN repeater beside the AUTO cap. The pedestal (deck X -45..-100, y +-12, top sloping 72 -> 66)
+# is full beside the cap itself (AUTO plinth y +-8 from X -97 to -79; the seats' inner armrests 3 cm off its sides hide the
+# side faces there), so the 10 x 4.5 tile lies on the top's free strip on the copilot side of the throttle quadrant
+# (quadrant y -11..+3, X -80..-45), 14 cm forward of the cap: centre deck (-66, 7.8), lens +Z on the 5.7 deg slope's
+# normal, legend up (+X) toward the copilot side so it reads from the pilot's seat across the pedestal.
+DK_LAMP = TF((-66, 7.8, 69.7), rzx((-0.1, 0, 1), (0, 1, 0)))
+get_or_spawn(unreal.DockStnLamp, 'FD_DockStnLamp', 'Ship/Cockpit', compose(DK_LAMP, console_w))
+
+# 8d. the depot, drawn by the exterior root (destination layer) where it stands when the ship is docked tail-first:
+# SM_Depot_Berth and SM_Depot_Station at the ship exterior transform (HF origin), the berth's parts on its sockets
+# (lights on, latches latched, wave-off beacons off). Movable, NoCollision, tags ShipExterior_Space + _Destination (as
+# NAV_DepotStation was; the placeholder cube is retired). The approach gate: ShipExterior_Gate + _Space, 80 m out.
+for l, a in acts().items():
+    if l.startswith('DK_Depot_') or l.startswith('DK_Gate') or l.startswith('DK_Block_') or l == 'NAV_DepotStation':
+        eas.destroy_actor(a)
+        LOG.append('deleted %s' % l)
+
+
+def scenery(name, world, label, tags, folder='Exterior/Depot'):
+    a = eas.spawn_actor_from_object(mesh(name), world.translation, world.rotation.rotator())
+    finish(a, label, folder, world)
+    c = a.static_mesh_component
+    c.set_mobility(unreal.ComponentMobility.MOVABLE)
+    c.set_collision_profile_name('NoCollision')
+    c.set_cast_shadow(False)
+    a.set_actor_enable_collision(False)
+    a.tags = [unreal.Name(t) for t in tags]
+    LOG.append('mesh %-30s %s %s' % (label, name, tags))
+    return a
+
+
+DEST = ('ShipExterior_Space', 'ShipExterior_Destination')
+scenery('SM_Depot_Berth', HF, 'DK_Depot_Berth', DEST)
+scenery('SM_Depot_Station', HF, 'DK_Depot_Station', DEST)
+for s, m in (('Lights', 'SM_Depot_BerthLights_On'), ('Latch_L', 'SM_Depot_Latch'), ('Latch_R', 'SM_Depot_Latch'),
+             ('WaveOff_L', 'SM_Depot_WaveOffBeacon_Off'), ('WaveOff_R', 'SM_Depot_WaveOffBeacon_Off')):
+    scenery(m, on('SM_Depot_Berth', s, HF), 'DK_Depot_%s' % s, DEST)
+xroot = acts()['NAV_ExteriorRoot'].get_actor_location()
+scenery('SM_Depot_ApproachGate', TF((xroot.x, xroot.y - 8000, xroot.z), R(yaw=90)), 'DK_Gate', ('ShipExterior_Gate', 'ShipExterior_Space'))
+
+# 8e. the walking collision at the dock: the moving copy above is NoCollision and is drawn at the docked pose while
+# docked, so the static copy is only physics' eight BlockingVolumes (no second set of meshes, which would z-fight it),
+# tagged ShipExterior_Depot so they block only while the depot is out (the launch sequence switches their collision).
+# World centre, half extents (cm; the 200 cm brush is scaled by half / 100), yaw.
+BLOCKS = (('PylonL', (300, -210, 307.5), (20, 20, 272.5), 0), ('PylonR', (-300, -210, 307.5), (20, 20, 272.5), 0),
+          ('LowerArmL', (198, -281.75, 55), (118, 5, 14), 35.96), ('LowerArmR', (-198, -281.75, 55), (118, 5, 14), 144.04),
+          ('UpperArmL', (197, -281.75, 235), (118, 6, 16), 36.26), ('UpperArmR', (-197, -281.75, 235), (118, 6, 16), 143.74),
+          ('CollarWallL', (101, -365.5, 151), (7, 21, 132), 0), ('CollarWallR', (-101, -365.5, 151), (7, 21, 132), 0))
+for n, c, h, yaw in BLOCKS:
+    v = eas.spawn_actor_from_class(unreal.BlockingVolume, V(*c), R(yaw=yaw))
+    finish(v, 'DK_Block_' + n, 'Depot/Berth', TF(c, R(yaw=yaw), (h[0] / 100.0, h[1] / 100.0, h[2] / 100.0)))
+    v.tags = [unreal.Name('ShipExterior_Depot')]
+    o, e = v.get_actor_bounds(False)
+    LOG.append('block %-12s centre %s ext (%.0f, %.0f, %.0f)' % (n, c, e.x, e.y, e.z))
+
+# 8f. the home dock: Dock_Platform stands where the berth does, so it is home-only (ShipExterior_Dock)
+dp = acts().get('Dock_Platform')
+if dp:
+    t = [str(x) for x in dp.tags]
+    LOG.append('Dock_Platform tags %s' % t)
+
+# 8g. the starfield must enclose the berth in the back-in (F7 retest, 18 Dec). The Far layer turns about the exterior
+# root, so a sphere centred 9 m ahead of the root swings 9 m aft after the turnaround; at 50 m radius its aft wall then
+# stood 26 m behind the DOCK camera and hid the berth (35 m out at the back-in start) from the feed. Centred on the root
+# and 75 m in radius (scale 150 of the engine Sphere) it encloses the berth and the station in every attitude.
+star = acts().get('PF_Starfield')
+xroot = acts().get('NAV_ExteriorRoot')
+if star and xroot:
+    star.set_actor_location(xroot.get_actor_location(), False, False)
+    star.set_actor_scale3d(unreal.Vector(150, 150, 150))
+    LOG.append('PF_Starfield -> %s scale 150 (centred on NAV_ExteriorRoot)' % star.get_actor_location())
+
 for l in LOG:
     out(l)
 out('layout_place done: %d actors in the level' % len(acts()))

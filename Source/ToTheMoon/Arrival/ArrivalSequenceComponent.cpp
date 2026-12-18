@@ -5,6 +5,7 @@
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "Flight/ShipNavComponent.h"
+#include "Docking/DockingControlComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/ShipMotionBridge.h"
@@ -31,6 +32,23 @@ namespace TTMArrivalSeqHelpers
 	FString ArrivalPhaseName(EMissionPhase Phase)
 	{
 		return UMissionDirectorComponent::GetPhaseDisplayName(Phase).ToString();
+	}
+
+	/** F7: nothing latched this long after Arrival began (a stuck nav): dock anyway (s). */
+	constexpr float ArrivalBackInSafetySeconds = 600.0f;
+
+	const TCHAR* ArrivalDockPhaseWord(EShipDockPhase Phase)
+	{
+		switch (Phase)
+		{
+		case EShipDockPhase::Approach:		return TEXT("approach");
+		case EShipDockPhase::Turnaround:	return TEXT("turnaround");
+		case EShipDockPhase::BackIn:		return TEXT("back-in");
+		case EShipDockPhase::Bounce:		return TEXT("bump!");
+		case EShipDockPhase::GoAround:		return TEXT("go-around");
+		case EShipDockPhase::Latched:		return TEXT("latched");
+		default:							return TEXT("docking");
+		}
 	}
 
 	/** "0:31" */
@@ -122,6 +140,12 @@ void UArrivalSequenceComponent::BeginPlay()
 
 	Director->OnMissionStarted.AddDynamic(this, &UArrivalSequenceComponent::HandleMissionStarted);
 	Director->OnPhaseChanged.AddDynamic(this, &UArrivalSequenceComponent::HandlePhaseChanged);
+
+	// F7: the latch starts the clunk, the depot swap and the unload
+	if (UShipNavComponent* Nav = GetOwner()->FindComponentByClass<UShipNavComponent>())
+	{
+		Nav->OnDockLatched.AddUniqueDynamic(this, &UArrivalSequenceComponent::HandleDockLatched);
+	}
 
 	UE_LOG(LogArrival, Log, TEXT("Arrival sequence ready (docking brake: %s, clamp clunk: %s, crate hard impacts: %s)."),
 		TTMArrivalMotionBridge::HasDockingBrake() ? TEXT("physics-netcode API") : TEXT("fallback, no brake"),
@@ -253,6 +277,17 @@ FString UArrivalSequenceComponent::BuildArrivalLine(const UObject* WorldContextO
 		return FString::Printf(TEXT("Arriving at %s in %s"), *Destination, *TTMArrivalSeqHelpers::ArrivalFormatClock(Seconds));
 	}
 
+	if (Phase == EMissionPhase::Arrival && Arrival->NetState.bDocking && Arrival->NetState.bBackInMode)
+	{
+		if (Arrival->NetState.LatchServerTime > 0.0)
+		{
+			return FString::Printf(TEXT("Docking at %s: latched, clamps closing"), *Destination);
+		}
+		const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject);
+		return FString::Printf(TEXT("Docking at %s: %s"), *Destination,
+			TTMArrivalSeqHelpers::ArrivalDockPhaseWord(Nav ? Nav->GetDockPhase() : EShipDockPhase::None));
+	}
+
 	if (Phase == EMissionPhase::Arrival && Arrival->NetState.bDocking)
 	{
 		const int32 Elapsed = FMath::FloorToInt(Arrival->GetDockingElapsedSeconds());
@@ -280,7 +315,8 @@ void UArrivalSequenceComponent::GetDebugLines(TArray<FString>& OutLines) const
 	if (NetState.bDocking)
 	{
 		OutLines.Add(FString::Printf(TEXT("  Docking T+%.1f s of %.0f s (%s)"), GetDockingElapsedSeconds(), NetState.DockingSeconds,
-			NetState.bWithMotion ? TEXT("with motion: brake, clunk") : TEXT("no motion: docked at once")));
+			NetState.bBackInMode ? (NetState.LatchServerTime > 0.0 ? TEXT("F7 back-in: latched, depot and unload follow") : TEXT("F7 back-in: waiting for the nav's latch"))
+			: (NetState.bWithMotion ? TEXT("with motion: brake, clunk") : TEXT("no motion: docked at once"))));
 	}
 	else
 	{
@@ -395,6 +431,9 @@ void UArrivalSequenceComponent::StartDocking()
 
 	NetState.bDocking = true;
 	NetState.bWithMotion = bWithMotion;
+	// F7: a new docking (also a jump back into Arrival) decides back-in mode and waits for its own latch again
+	NetState.bBackInMode = false;
+	NetState.LatchServerTime = 0.0;
 	NetState.DockingStartServerTime = GetNow();
 	NetState.DockingSeconds = ActiveTuning.DockingSeconds;
 	ReplicateNow();
@@ -427,9 +466,28 @@ void UArrivalSequenceComponent::TickDocking()
 	const FDockingTuning& T = ActiveTuning;
 	const float Elapsed = static_cast<float>(GetNow() - NetState.DockingStartServerTime);
 
+	// F7: the nav flies this docking (approach, turnaround, back-in): no brake, no clunk at T+8, no T+12. The latch
+	// (HandleDockLatched) starts the rest. Decided before the clunk; a stubbed nav never leaves dock phase None.
+	if (NetState.bWithMotion && !NetState.bBackInMode && !bClunkDone && IsNavDocking())
+	{
+		NetState.bBackInMode = true;
+		if (bBrakeRunning)
+		{
+			TTMArrivalMotionBridge::StopDockingBrake(this);
+			bBrakeRunning = false;
+		}
+		ReplicateNow();
+		UE_LOG(LogArrival, Log, TEXT("Docking T+%.1f s: the nav flies the docking (F7); the clunk, depot and unload wait for the latch."), Elapsed);
+	}
+	if (NetState.bBackInMode)
+	{
+		TickBackIn(Elapsed);
+		return;
+	}
+
 	if (NetState.bWithMotion)
 	{
-		// Brake: physics-netcode's volume runs it for its duration (and ramps it out)
+		// Brake: physics-netcode's volume runs it for its duration (and ramps it out). Not with the F7 nav (above).
 		if (!bBrakeStarted && Elapsed >= T.BrakeStartSeconds && T.BrakeEndSeconds > T.BrakeStartSeconds)
 		{
 			bBrakeStarted = true;
@@ -531,8 +589,100 @@ void UArrivalSequenceComponent::DoClunk()
 		Kicked >= 0 ? *FString::Printf(TEXT(", fallback kicked %d bodies"), Kicked) : TEXT(""));
 }
 
+bool UArrivalSequenceComponent::IsNavDocking() const
+{
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	return Nav && Nav->GetDockPhase() != EShipDockPhase::None;
+}
+
+void UArrivalSequenceComponent::HandleDockLatched()
+{
+	if (!HasServerAuthority() || !NetState.bDocking || NetState.LatchServerTime > 0.0 || GetCurrentPhase() != EMissionPhase::Arrival)
+	{
+		return;
+	}
+	if (!NetState.bBackInMode)
+	{
+		// The nav latched before the timeline noticed it was flying (a very fast debug docking)
+		NetState.bBackInMode = true;
+		if (bBrakeRunning)
+		{
+			TTMArrivalMotionBridge::StopDockingBrake(this);
+			bBrakeRunning = false;
+		}
+	}
+	NetState.LatchServerTime = GetNow();
+	ReplicateNow();
+	if (!bClunkDone)
+	{
+		bClunkDone = true;
+		DoClunk();
+	}
+	UE_LOG(LogArrival, Log, TEXT("Docking: LATCHED at T+%.1f s; depot in %.1f s, %s in %.1f s."), GetDockingElapsedSeconds(),
+		FMath::Max(0.0f, ActiveTuning.ExteriorSwitchSeconds - ActiveTuning.ClampSeconds), TEXT("the next phase"),
+		FMath::Max(0.0f, ActiveTuning.DockingSeconds - ActiveTuning.ClampSeconds));
+}
+
+void UArrivalSequenceComponent::TickBackIn(float Elapsed)
+{
+	const FDockingTuning& T = ActiveTuning;
+	if (UDockingControlComponent::IsBerthRefused(this))
+	{
+		StopDocking(false, TEXT("berth refused"));
+		return;
+	}
+	if (NetState.LatchServerTime <= 0.0)
+	{
+		if (Elapsed >= TTMArrivalSeqHelpers::ArrivalBackInSafetySeconds)
+		{
+			UE_LOG(LogArrival, Warning, TEXT("Docking T+%.0f s: the nav never latched; forcing the latch (safety net)."), Elapsed);
+			// The nav snaps to the latched pose and fires OnDockLatched (HandleDockLatched); if it can't, latch here anyway
+			if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+			{
+				Nav->ForceDockLatch();
+			}
+			if (NetState.LatchServerTime <= 0.0)
+			{
+				HandleDockLatched();
+			}
+		}
+		return;
+	}
+
+	// The old timeline's gaps, counted from the latch: the clunk (now), the depot swap (+1 s), the unload (+4 s)
+	const float SinceLatch = static_cast<float>(GetNow() - NetState.LatchServerTime);
+	if (!bDockDone && SinceLatch >= FMath::Max(0.0f, T.ExteriorSwitchSeconds - T.ClampSeconds))
+	{
+		DockShip(TEXT("clamps closed"));
+	}
+	if (SinceLatch >= FMath::Max(0.0f, T.DockingSeconds - T.ClampSeconds))
+	{
+		StopDocking(true, TEXT("docking complete"));
+		UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+		if (Director && Director->IsMissionActive() && Director->GetCurrentPhase() == EMissionPhase::Arrival)
+		{
+			UE_LOG(LogArrival, Log, TEXT("Docking T+%.1f s (%.1f s after the latch): docked at %s, on to the next phase."), Elapsed, SinceLatch, *GetDestinationName());
+			Director->AdvancePhase();
+		}
+	}
+}
+
+void UArrivalSequenceComponent::ServerAbortForRefusal()
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	StopDocking(false, TEXT("berth refused"));
+}
+
 void UArrivalSequenceComponent::DockShip(const TCHAR* Why)
 {
+	if (UDockingControlComponent::IsBerthRefused(this))
+	{
+		UE_LOG(LogArrival, Log, TEXT("Arrival: not docking (%s): the berth was refused."), Why);
+		return;
+	}
 	bDockDone = true;
 	if (ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(this))
 	{

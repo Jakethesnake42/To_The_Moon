@@ -1719,6 +1719,53 @@ def s_tug_honk(rng, n):
     return out
 
 
+def s_dock_beep(rng, n):
+    # the BEEP-O-MATIC parking beeper: one bright, round "bip" (a 1.32 kHz sine with a soft square edge and a touch of
+    # vibraphone shimmer); the station repeats it faster as the range closes, and the lever's steps reuse it
+    m = ns(0.075)
+    tone = [0.75 * a + 0.25 * b for a, b in zip(osc(1318.5, m), osc(1318.5, m, "square", max_harm=9))]
+    tone = mul(lp(tone, 4200), env_gate(m, 0.003, 0.05, 0.022))
+    out = zeros(n)
+    add_into(out, tone, 0.0, 1.0)
+    add_into(out, vibe_note(n, 2637.0, 0.12), 0.0, 1.0)
+    return out
+
+
+def s_dock_chime(rng, n):
+    # a clean latch: the airline's cheery rising "ding-ding-DING" on the vibraphone (G5, C6, E6), the last one held
+    out = zeros(n)
+    for t, f, a in ((0.0, 783.99, 0.75), (0.12, 1046.5, 0.8), (0.24, 1318.5, 1.0)):
+        add_into(out, vibe_note(n, f), t, a)
+    return out
+
+
+def s_dock_wave_off(rng, n):
+    # the depot's wave-off klaxon: two falling "BWAAH-bwaah" blasts on a reedy two-saw horn (a sad trombone with a
+    # siren's edge), the second lower: "go around, try again"
+    out = zeros(n)
+    for t, f0, f1, d in ((0.0, 392.0, 330.0, 0.42), (0.50, 349.0, 277.0, 0.55)):
+        m = ns(d)
+        f = sweep(f0, f1, m)
+        wob = [1.0 + 0.012 * math.sin(TAU * 7.0 * i / SR) for i in range(m)]
+        f = [a * b for a, b in zip(f, wob)]
+        saw = [a + b for a, b in zip(osc([v * 0.994 for v in f], m, "saw", max_harm=24), osc([v * 1.006 for v in f], m, "saw", max_harm=24))]
+        horn = [0.75 * a + 0.35 * b for a, b in zip(bp(saw, 700, 1.3), lp(saw, 1500))]
+        add_into(out, sat(mul(horn, env_gate(m, 0.02, d - 0.09, 0.07)), 1.8), t, 1.0)
+    return out
+
+
+def s_dock_bonk(rng, n):
+    # a bump on the collar: a big hollow cartoon "BONK" (a dropping thud and a ringing can), a rubber squeak off the
+    # bumper and a little crunch of dented panel
+    out = zeros(n)
+    add_into(out, thump(n, 150, 70, 0.05, 0.12), 0.0, 1.0)
+    add_into(out, modes(n, [310, 523, 790, 1240], [0.22, 0.14, 0.09, 0.05], [0.7, 0.45, 0.25, 0.12], bend=-0.04), 0.0, 0.8)
+    sq = ns(0.09)
+    add_into(out, mul(osc(sweep(900, 1500, sq), sq, "tri"), env_gate(sq, 0.005, 0.05, 0.035)), 0.01, 0.18)
+    add_into(out, bp(burst(rng, ns(0.12), 0.03), 2600, 0.9), 0.015, 0.35)
+    return sat(out, 1.4)
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -2081,6 +2128,19 @@ SOUNDS = [
     ("TugHonk", s_tug_honk, 1.2, False, 0.06,
      "The Gopher Recovery Tug's horn: a cheery, wheezy, slightly off-key tugboat double honk 'HONK-HONNNK'",
      "`UOutsideStateComponent::TugHonkSound` (EVA C++, loads `/Game/Audio/SFX/SFX_TugHonk`, falls back to SFX_DeliveryBuzzer); PlaySound2D on every client, no attenuation"),
+    # F7: docking (DockingStation.cpp loads these soft paths when they exist)
+    ("DockBeep", s_dock_beep, 0.16, False, 0.02,
+     "The BEEP-O-MATIC parking beeper: one bright round 'bip' (also the lever's step and the ON CENTRE tick)",
+     "`ADockingStation::BeepSound` (/Game/Audio/SFX/SFX_DockBeep): at the station's `Beeper` socket, repeated faster as the range closes. ATT_SFX_Medium"),
+    ("DockChime", s_dock_chime, 1.0, False, 0.15,
+     "A clean latch: the airline's rising vibraphone 'ding-ding-DING'",
+     "`ADockingStation::HandOffChime` (/Game/Audio/SFX/SFX_DockChime): at the station's `Screen` socket. ATT_SFX_Medium"),
+    ("DockWaveOff", s_dock_wave_off, 1.1, False, 0.06,
+     "The depot's wave-off klaxon: two falling reedy horn blasts, 'BWAAH-bwaah'",
+     "`ADockingStation::WaveOffBuzzer` (/Game/Audio/SFX/SFX_DockWaveOff): at the station's `Beeper` socket. ATT_SFX_Medium"),
+    ("DockBonk", s_dock_bonk, 0.6, False, 0.12,
+     "A bump on the collar: a hollow cartoon 'BONK', a rubber squeak and a little crunch",
+     "`ADockingStation::BumpSound` (/Game/Audio/SFX/SFX_DockBonk): PlaySound2D on every machine for a bump or hard dock, no attenuation"),
 ]
 
 
@@ -2180,13 +2240,13 @@ def write_readme():
         "    F6b: MagClamps, Scrape, JunkPeel, LanyardBonk_01-02; ship layout: CockpitDoorKnock).",
         "  - `/Game/Audio/ATT_SFX_Medium`: inner radius 300 cm, falloff 3000 cm (crate dents, pump sounds, buzzers, door, JunkSplat, RockCaution;",
         "    F5: LeakHiss, FireCrackle, CorkThwump, CorkPop, PlateClunk, PlatePopClang, WeldBuzz, CableYank, TapePeel, BoxDoorSlam, SmackThud, StrapTwang, ExtinguisherSpray, FireWhoomph, SteamHiss, LostOverboard;",
-        "    F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer;",
+        "    F6: DoorWheel, DoorSeal, DoorSwing, SuitUp, SuitOff, GripBreak, TetherTwang, AdriftBuzzer; F7: DockBeep, DockChime, DockWaveOff;",
         "    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide).",
         "    PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.",
         "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;",
         "    F6: CycleOut, CycleIn, HatchOpen, HatchClose).",
         "  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds);",
-        "    F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D).",
+        "    F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D); F7: DockBonk (PlaySound2D).",
         "- **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in",
         "  Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue",
         "  to DamageSound instead of the wave. Add a Sound Concurrency of max 4 (stop quietest) so a toppled stack",
@@ -2200,6 +2260,7 @@ def write_readme():
         "  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7;",
         "  F6: CycleOut and CycleIn 0.7, ReelRatchet 0.4, ReelPayout 0.3, SelfReel 0.4, RailHands 0.3, SuitBreath 0.25, AdriftBuzzer 0.4;",
         "  F6b: RivetGun 0.6, Scrape 0.5, PryCreak 0.5, LanyardBonk 0.6; F6c: TugHonk 0.6 (dense saturated reeds, heard 2D);",
+        "  F7: DockBeep 0.4 (it repeats), DockWaveOff 0.6;",
         "  everything else 1.0.",
         "  Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the",
         "  zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.",

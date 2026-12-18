@@ -430,9 +430,21 @@ def _dk_dock_cam():
 
 
 # ================================================================ Gibby's Orbital Depot: berth 3
+def _dk_lamp_mat():
+    """Material slot 1 of SM_Depot_Berth (MI_Palette_Lamp in Unreal): a copy of the palette material with the emissive
+    mask at strength 1.0, the way section 8's M_Palette_Lamp stand-in is made (that one is created later in the run)."""
+    m = bpy.data.materials.get('M_Palette_BerthLamp')
+    if m is None:
+        m = MAT.copy()
+        m.name = 'M_Palette_BerthLamp'
+        next(n for n in m.node_tree.nodes if n.type == 'MATH').inputs[1].default_value = 1.0
+    return m
+
+
 def _dk_berth():
     a = Asset('SM_Depot_Berth', 'Gibby\'s Orbital Depot, berth 3 (F7D.9; Docs/Art/Docking_Brief.md section 4). Built in HF at a clean dock: pivot = the HF origin, so the actor goes at the ship\'s ShipExt transform when docked and the nav pose moves it in flight (ShipExteriorRoot Destination layer). The docking collar: a door-shaped ring the aft face backs into (opening Y +-94, Z -2..234; outside Y +-108, Z -16..248, so it clears the arch rails, the fuel port at Y +120 and the home lamp), an Ink rubber seal on its face at X -13.5, a chrome lip, a Station Panel body 42 deep with a Hi-Vis / Ink hazard band, four Ink dock bumpers, two latch hinges (SM_Depot_Latch); two diagonal arms to the gantry. The gantry 1.9 m aft: two tapered Googie pylons (Station Panel, Shuttle Orange caps) at Y +-300 from a lower beam under the deck (Z -160) to the beam at Z 445-475; BERTH 3 and GOPHER ONLY boards on top of the beam; the target board hung on two chrome hangers: a Hull Cream disc r 90 at X -172 centred on the DOCK camera axis (Z 342) with Ink rings (r 82-90, 48-54, 16-21) and thin Ink cross lines, and the standoff: a chrome post 50 cm toward the ship carrying a bold Ink cross (arms 44 x 8). Aligned, the standoff cross sits in the centre ring. Under the deck the lower beam joins the pier stub (the station mesh carries the rest of the pier). Sockets Target (the board centre, +X toward the ship), Standoff (the cross centre), CollarFace (the seal\'s centre at the contact plane), Latch_L / Latch_R, WaveOff_L / WaveOff_R, Lights (the HF origin, for SM_Depot_BerthLights_*). No collision (Destination scenery; the level\'s deck carries the walking).', nocol=True)
     a.section = 'Docking'
+    a.mats = [MAT, _dk_lamp_mat()]           # slot 1 = MI_Palette_Lamp: the lit target face (DOCK camera feed fix)
     H = lambda x, y, z: bh(x, y, z)
     # ---- the collar (drawn in the YZ plane, extruded along -X); drawing frame CF: x = Blender +Y (HF -Y), y = Z, z = +X
     CF = lambda x_cm: T(x_cm / 100.0, 0, 0) @ FACE['+X']
@@ -539,7 +551,10 @@ def _dk_berth():
         a.add(bm_cyl(0.02, BEAM_Z0 / 100 - (tz + r - 0.05), 8), 'ChromeTrim', (bx - 0.03, sy * 0.45, (BEAM_Z0 / 100 + tz + r - 0.05) / 2))
     TB = T(bx, 0, tz) @ FACE['+X']                          # board frame: x = the camera's right, y = up, z = toward the ship
     a.add(bm_extrude(ngon(r + 0.02, 32), -0.05, 0.0, cham=0.01), 'PanelSlate', mat=TB)
-    a.add(bm_flat_polys([ngon(r, 32)], 0.001), 'HullCream', mat=TB)
+    # DOCK feed fix: the board faces the ship, so in flight the sun lights its back and the capture (no shadows, no
+    # fill) saw a black disc. Its face is a lit sign now: Starlight_Glow on slot 1 (MI_Palette_Lamp), the Ink rings and
+    # cross lines stay dark on top of it (Ink has no emissive mask), the quadrant ticks HiVis_Glow.
+    a.add(bm_flat_polys([ngon(r, 32)], 0.001), 'Starlight_Glow', mat=TB, mat_index=1)
     for r0, r1 in ((r - 0.08, r), (0.48, 0.54), (0.16, 0.21)):
         o_ = ngon(r1, 32)
         i_ = ngon(r0, 32)
@@ -551,12 +566,16 @@ def _dk_berth():
     for k in range(4):
         g = math.radians(45 + 90 * k)
         a.add(bm_flat_polys([rot2(rect(-0.05, -0.025, 0.05, 0.025), math.degrees(g), (r - 0.04) * math.cos(g), (r - 0.04) * math.sin(g))], 0.003),
-              'HiVisYellow', mat=TB)
+              'HiVis_Glow', mat=TB, mat_index=1)
     so = STANDOFF / 100
     a.add(bm_cyl(0.025, so, 8), 'ChromeTrim', mat=TB @ T(0, 0, so / 2))
     SC = TB @ T(0, 0, so)
     a.add(bm_extrude(rect(-0.22, -0.04, 0.22, 0.04), -0.02, 0.02, cham=0.005), 'Ink', mat=SC)
     a.add(bm_extrude(rect(-0.04, -0.22, 0.04, 0.22), -0.0205, 0.0205, cham=0.005), 'Ink', mat=SC)
+    # a lit Starlight halo 1.5 cm round the cross, 3 cm behind it (toward the board): the Ink cross reads on the lit
+    # board and, off centre, on black space too (the brief's grease-pencil rule: Starlight with an Ink edge)
+    for poly in (rect(-0.235, -0.055, 0.235, 0.055), rect(-0.055, -0.235, 0.055, 0.235)):
+        a.add(bm_flat_polys([poly], -0.03), 'Starlight_Glow', mat=SC, mat_index=1)
     a.socket('Target', mat=T(bx + 0.003, 0, tz))
     a.socket('Standoff', mat=T(bx + so, 0, tz))
     a.socket('CollarFace', mat=T(COL_FRONT / 100, 0, cz_i))
@@ -1007,6 +1026,33 @@ def docking_renders():
         bpy.ops.render.render(write_still=True)
         cam_d.sensor_fit = 'AUTO'
         feeds.append((feed(raw), lab))
+    # the worst case in flight (F7 feed fix): the sun behind the board and the capture without shadows or fill, so the
+    # berth is unlit: every lamp and the world light off, only the emissive cells (the lit target face, the berth
+    # lights) show. 38_DockCam_Unlit.png: 35 m offset and 8 m on centre, as the 38 sheet.
+    keep_e = [(o.data, o.data.energy) for o in scene.objects if o.type == 'LIGHT']
+    for d_, _e in keep_e:
+        d_.energy = 0.0
+    bg = [n for n in scene.world.node_tree.nodes if n.type == 'BACKGROUND'] if scene.world and scene.world.use_nodes else []
+    keep_bg = [(n, n.inputs['Strength'].default_value) for n in bg]
+    for n, _v in keep_bg:
+        n.inputs['Strength'].default_value = 0.0
+    unlit = []
+    for rng_, oy, oz in ((35.0, 1.6, -0.8), (8.0, 0.0, 0.0)):
+        dk_pose(rng_, oy, oz)
+        raw = f'_dkrawu{len(unlit)}.png'
+        cam_d.sensor_fit = 'HORIZONTAL'
+        cam.matrix_world = lens_m @ T(0.01, 0, 0) @ R(90, 0, -90)
+        cam_d.angle = math.radians(DOCK_FOV)
+        scene.render.filepath = os.path.join(OUT, 'Renders', raw)
+        bpy.ops.render.render(write_still=True)
+        cam_d.sensor_fit = 'AUTO'
+        unlit.append(feed(raw))
+    for d_, e_ in keep_e:
+        d_.energy = e_
+    for n, v_ in keep_bg:
+        n.inputs['Strength'].default_value = v_
+    save_rgb(np.concatenate([overlay(up(f_, 4), 4) for f_ in unlit], 1), '38_DockCam_Unlit.png')
+    print('rendered 38_DockCam_Unlit.png: unlit (lamps only), 35 m offset and 8 m on centre')
     scene.render.resolution_x, scene.render.resolution_y = keep_res
     DK['cam_obj'].hide_render = False
     # the 38 sheet: four feeds at 4x with the painted crosshair, 2 x 2

@@ -1875,3 +1875,57 @@ FToTheMoonCharacterNetworkMoveDataContainer::FToTheMoonCharacterNetworkMoveDataC
 	PendingMoveData = &CarryMoveData[1];
 	OldMoveData = &CarryMoveData[2];
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// F7 docking station input (Docs/ShipFlightDamage_Plan.md, "F7 build split and interface")
+
+void UToTheMoonCharacterMovementComponent::SendShipDockInput(const FShipDockInput& Input)
+{
+	APawn* Pawn = CharacterOwner;
+	if (!Pawn || !Pawn->IsLocallyControlled())
+	{
+		return;
+	}
+
+	FShipDockInput Clean = Input;
+	Clean.Sanitize();
+
+	if (Pawn->HasAuthority())
+	{
+		// Listen-server host: no RPC
+		if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+		{
+			Nav->ReceiveDockInput(Pawn, Clean);
+		}
+		return;
+	}
+
+	// About 30 packets a second (the pilot yoke's pattern); a big jump of the stick or a lever click goes out at once
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetRealTimeSeconds() : 0.0;
+	const float Jump = FMath::Max3(FMath::Abs(Clean.StickRight - LastShipDockInputSent.StickRight),
+		FMath::Abs(Clean.StickUp - LastShipDockInputSent.StickUp), FMath::Abs(Clean.LeverMs - LastShipDockInputSent.LeverMs));
+	if (LastShipDockInputSendTime >= 0.0 && Now - LastShipDockInputSendTime < 1.0 / 30.0 && Jump < 0.2f)
+	{
+		return;
+	}
+
+	LastShipDockInputSendTime = Now;
+	LastShipDockInputSent = Clean;
+	ServerShipDockInput(Clean);
+
+	// F7: the operator's own docking view runs ahead on what was sent (UShipNavComponent's local prediction)
+	if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+	{
+		Nav->RecordLocalDockInput(Clean);
+	}
+}
+
+void UToTheMoonCharacterMovementComponent::ServerShipDockInput_Implementation(FShipDockInput Input)
+{
+	if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+	{
+		Input.Sanitize();
+		Nav->ReceiveDockInput(CharacterOwner, Input);
+	}
+}

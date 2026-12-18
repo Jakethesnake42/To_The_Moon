@@ -81,10 +81,10 @@ BLOWOUT_CHANCE = 0.5                      # share of passenger runs with the sta
 # Cruise and wants (stage 12). The want rules and timers come from the CSV (Wants.*, CruiseSeconds.Passenger); these
 # are guesses about the crew and the level.
 SIGN_OFF_AFTER_S = 5                      # the pilot flips the seat belt sign off this long into Cruise
-POST_CRUISE_S = 90                        # In-flight Events (30 s, stage 11) + Arrival before the dock: open wants can still
+POST_CRUISE_S = 94                        # In-flight Events (30 s, stage 11) + Arrival before the dock: open wants can still
                                           # be served or time out; at the dock they are forgotten. F7 docking station
-                                          # (18 Dec 2026): Arrival to the contact is about 60 s for a clean crew (approach
-                                          # 12, turnaround 8, back-in by hand about 40), was 10 (40 before F7; --old-arrival)
+                                          # (18 Dec 2026): Arrival to the contact is about 64 s for a clean crew (approach
+                                          # 18, turnaround 8, back-in by hand about 38), was 10 (40 before F7; --old-arrival)
 STRETCH_BUCKLE_BEFORE_BURST = 0.5         # x the crew's rebuckle chance: a stretcher out at the end of Cruise is buckled
                                           # before the blowout's burst (10 s in)
 SERVE_DELAY_S = (8, 40)                   # bubble to service for a want the crew answers (x crew speed)

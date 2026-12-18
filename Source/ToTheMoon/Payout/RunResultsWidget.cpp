@@ -357,7 +357,8 @@ void URunResultsWidget::BuildLayout()
 	TowedInner->SetBrushColor(ResultsCream());
 	TowedInner->SetPadding(FMargin(16.0f, 6.0f));
 	TowedStamp->SetContent(TowedInner);
-	TowedInner->SetContent(MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 30, ResultsRed()));
+	TowedStampText = MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 30, ResultsRed());
+	TowedInner->SetContent(TowedStampText);
 
 	// Gibby's stamp: a coloured frame round a cream box, tilted, slammed down last
 	StampOuter = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Stamp"));
@@ -491,7 +492,11 @@ void URunResultsWidget::RefreshContent()
 
 	if (TowedStamp)
 	{
-		TowedStamp->SetVisibility(Summary.bTowed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		TowedStamp->SetVisibility(Summary.bTowed || Summary.bBerthRefused ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (TowedStampText)
+		{
+			TowedStampText->SetText(Summary.bTowed ? LOCTEXT("TowedStamp", "TOWED") : LOCTEXT("BerthRefusedStamp", "BERTH REFUSED"));
+		}
 	}
 
 	// The stamp slams down again only when it changes (a rebuild with the same rating keeps it in place)
@@ -893,6 +898,18 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 		{ MakeText(LOCTEXT("HullLabel", "HULL"), TEXT("Bold"), 15, ResultsInk()), 0.16f },
 		{ HullText, 0.84f }
 	}, FMargin(0.0f, 1.0f));
+
+	// Docking (F7): who docked her and how, or the refusal
+	if (!Summary.DockingLine.IsEmpty())
+	{
+		UTextBlock* DockText = MakeText(FText::FromString(Summary.DockingLine), Summary.bBerthRefused ? TEXT("Bold") : TEXT("Regular"), 15,
+			Summary.bBerthRefused ? ResultsRed() : ResultsInk());
+		DockText->SetAutoWrapText(true);
+		AddRow({
+			{ MakeText(LOCTEXT("DockingLabel", "DOCKING"), TEXT("Bold"), 15, ResultsInk()), 0.16f },
+			{ DockText, 0.84f }
+		}, FMargin(0.0f, 1.0f));
+	}
 
 	// Fees, grouped
 	AddSectionHeading(LOCTEXT("FeesHeading", "FEES"));

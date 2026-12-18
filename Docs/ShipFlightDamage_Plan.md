@@ -111,7 +111,7 @@ Arcade, not a sim (Vision: "no complex flight model").
 - **Rough flying is felt.** Hard turns slide crates, spill coffee and tip passengers. Passenger mood already drops
   on rough flying (Vision); this gives it a source.
 - **Damage changes the flying** (section 3): a broken thruster pulls the ship to one side, a damaged engine caps
-  the throttle, a blinded windshield hides the lane.
+  the throttle, a blinded windshield hides the lane. Full spec: "F7a spec: damage changes flying".
 
 ## 3. Visible damage
 
@@ -235,7 +235,9 @@ Each stage is one PR, tested in 2-player PIE (client as pilot at least once). re
   and the windshield reticle, the turnaround, the docking station by the airlock (rear camera monitor, dials, stick
   and lever), bump damage, AUTO's back-in odds (no fee: a bump, a go-around, or three misses and the berth refused).
   [physics-netcode; gameplay-coder] **Docking spec: "F7 spec: docking
-  from the docking station"** (18 Dec 2026); the damage-to-flying half still needs its own detail pass.
+  from the docking station"** (18 Dec 2026). **Damage-to-flying spec: "F7a spec: damage changes flying"** (18 Dec 2026:
+  pods pull and lean the cabin, a holed engine bay caps the speed and coughs, junk blinds the pilot's side; stages
+  F7a-1 to F7a-3).
 - **Later (Could):** dorsal rock-blaster, mag-boots, scripted full-roll event, pilot-side exterior prediction. (17 Dec
   2026: the rock-blaster is now Jake's roof pillbox upgrade, milestone 5, `Docs/ShipLayout_Plan.md` section 11.)
 
@@ -2029,7 +2031,7 @@ that it looks like what was rolled (it drifts, over-corrects, comes in hot):
 | --- | --- |
 | **Clean** | The latches catch, exactly as a clean manual contact. |
 | **Hard dock (bump)** | Contact too fast or off-centre: **the same bump as a manual one** (F7D.5: the Light or Heavy hit on EngineBay or a pod, the kick toward the rear door, every screen jolts; **no fee**, like any bump): AUTO costs only the damage, the time and the refusal risk. AUTO shoves straight back in and the latches catch on the rebound. PA: "Docked! Firmly." A hard dock ends the docking: no second bump. |
-| **Miss (wave-off)** | AUTO drifts wide, the depot waves it off (lamps **WAVE-OFF**, a buzzer, PA: "Gopher shuttle, wave off, go around"), and AUTO brakes and backs out to 35 m for another try: a **go-around of about 20 s** PLACEHOLDER. The brake is a mild kick toward the nose (about 60 cm/s PLACEHOLDER, under the Light hit's 90; loose cups and crates shuffle). No damage. A strike lamp lights (1, 2, 3). |
+| **Miss (wave-off)** | AUTO drifts wide, the depot waves it off (lamps **WAVE-OFF**, a buzzer, PA: "Gopher shuttle, wave off, go around"), and AUTO brakes and backs out to 35 m for another try: a **go-around of about 20 s** PLACEHOLDER. The brake is a mild kick toward the rear door (about 60 cm/s PLACEHOLDER, under the Light hit's 90; loose cups and crates shuffle aft) [Decided by Claude, 18 Dec 2026: a ship backing in that brakes throws loose things toward the rear door, the same way as a bump; `WaveOffKickCmS` -60]. No damage. A strike lamp lights (1, 2, 3). |
 
 **Odds per attempt** (the source is `Data/Milestone4F_Damage.csv`: `Docking.AutoMissChance`, `Docking.AutoBumpChance`,
 `Docking.AutoHeavyShare`, `Docking.AutoHeavyShareDamaged`, `Docking.AutoMaxStrikes`, `Docking.GoAroundSeconds`; set by
@@ -2196,6 +2198,346 @@ D13, D13b, D20 and D28 passing, the refused-berth fines, the go-around hook adop
 59-86 s to the contact). See `Docs/Economy.md`, "F7: docking from the docking station", and For Jake items 56-60.
 Re-run the sims once the build's measured AUTO outcomes are in.
 
+### F7 build split and interface (physics-netcode side, 18 Dec 2026)
+
+**Where:** everything is on `UShipNavComponent` (the F1 nav state on the game state, `UShipNavComponent::Get(this)`). The
+types are in `Source/ToTheMoon/Flight/ShipDockingTypes.h`. The tuning is `FShipNavTuning::Docking`
+(`FShipDockingFlightTuning`), so it is per contract on the mission template with no change to `MissionTemplate.h`, and
+it replicates with the rest of the nav tuning (`GetDockingTuning()` on any side). The back-in is part of the nav
+snapshot: one 30 Hz state, interpolated on clients, never Chaos.
+
+**Frames.** The **operator frame** is what the docker sees, facing aft at the station and on the DOCK camera:
+- X + = the operator's right = the ship's **port** side (`ThrusterLeft`).
+- Y + = up.
+
+The stick, the offsets and the bump side all use it. Range is measured tail to collar along the berth axis; contact is
+range 0, which is the clean-dock pose: `SM_Depot_Berth`'s pivot at the hull frame origin. Contact does not read
+`CollarFace` or any collision.
+
+**Phases** (`EShipDockPhase`, replicated in the snapshot):
+
+| Phase | What it is |
+| --- | --- |
+| `None` | Not docking (any nav mode but Docking). |
+| `Approach` | The pilot or AUTO flies the funnel to the gate. AUTO may be switched off here. |
+| `Turnaround` | Past the gate: AUTO stops and yaws tail-first, about 8 s. Ends at 35 m. |
+| `BackIn` | The docking station's leg. The controller decides who flies it (below). |
+| `Bounce` | After a bump: the ship springs back to 8 m (an AUTO hard dock: about 1.5 m). Input is ignored. |
+| `GoAround` | AUTO's miss: the wave-off brake, then back out to 35 m (`GoAroundSeconds`, 20 s). |
+| `Latched` | The latches caught. The ship rests at the collar until the nav goes Docked (`CargoUnload`). |
+
+**Controllers** (`EShipDockController`, replicated):
+
+| Controller | Who flies the back-in |
+| --- | --- |
+| `None` | Nobody: the ship **holds**. The lever goes to HOLD, the drift is damped and the closing speed falls to 0. |
+| `Operator` | The pawn manning the station. |
+| `Auto` | AUTO flies the plan it was handed. |
+| `Tug` | The ship is TOWED. Set **automatically** by physics at the back-in start, or the moment TOWED becomes true. Always clean; nobody can take over. |
+| `Refused` | `RefuseBerth()` was called: AUTO backs to 35 m and holds. Nobody can take over. |
+
+**Server: the docking station (gameplay's `ADockingStation` calls these):**
+- `bool SetDockOperator(APawn* Pawn)`: someone mans the station. In `BackIn`, `Bounce` or `GoAround` they take control at
+  once, from the current motion (no snap). This includes taking it back from AUTO mid-attempt or mid-go-around.
+  - Before the back-in it is stored, and they get control when the turnaround ends. A plan AUTO was handed earlier is
+    dropped (the later call wins).
+  - Returns false (and stores nothing) while the controller is `Tug` or `Refused`, and after an AUTO hard dock's contact
+    (the re-latch can't be interrupted, so there is never a second bump).
+  - Calling it again with the same pawn takes control back from AUTO (for example after the 90 s fallback).
+  - The pawn being destroyed clears it.
+- `void ClearDockOperator(APawn* Pawn = nullptr)`: they stepped away (null = whoever). If they had control, the
+  controller goes to `None` and the ship holds. Gameplay's 15 s countdown then calls `StartAutoDocking`.
+- `void ReceiveDockInput(APawn* From, const FShipDockInput& Input)`: called by the RPC. It is ignored unless From is the
+  operator **and** has control. It is clamped and sanitised (NaN becomes 0).
+
+**The operator's machine (the station's input code, every frame while manned):**
+- `static bool UShipNavComponent::SendDockInput(APawn* LocalOperator, const FShipDockInput& Input)`.
+  - The pilot yoke's pattern: about 30 packets a second (sooner when the input jumps), unreliable, 3 bytes.
+  - It goes through `UToTheMoonCharacterMovementComponent::ServerShipDockInput` on the operator's own pawn. No player
+    controller change is needed; the host applies it directly.
+- `FShipDockInput`:
+  - `StickRight` (-1..1, + = the operator's right);
+  - `StickUp` (-1..1);
+  - `LeverMs`: the closing speed the lever asks for, from -0.5 (full OUT) through 0 (HOLD) to 3 (full IN). The station
+    steps it in 0.25 m/s clicks (`LeverStepMs`); the server clamps it.
+- When you take control, or after a bump, **start the local lever and stick from `GetDockLeverMs()` and
+  `GetDockStick()`**, like the throttle after AUTO.
+  - After a bump the server keeps the lever at HOLD until a packet arrives with the lever back at HOLD (within half a
+    click). So reset the local lever to HOLD on `OnDockContact` with a bump result.
+
+**Server: AUTO and the berth (gameplay's hand-off rules and outcome roll call these):**
+- `bool StartAutoDocking(const FShipDockAutoPlan& Plan, AActor* By)`: AUTO takes the back-in now and flies Plan's outcome.
+  - It overrides an operator (the 90 s fallback); the operator stays set but has no control.
+  - Called before the back-in (`DockAuto` during the approach), the plan is kept and AUTO starts with it when the
+    turnaround ends.
+  - Returns false while `Latched`, `Tug` or `Refused`, or outside Docking.
+  - `FShipDockAutoPlan` fields:
+    - `Outcome`: `Clean`, `HardDock` or `Miss`.
+    - `Severity`: `EShipHitSeverity`; hard dock only.
+    - `Zone`: `EngineBay`, `ThrusterLeft` or `ThrusterRight`; hard dock only. The roll and the "a Broken pod takes
+      every pod hit" rule are yours.
+  - The contact is classified as planned whatever the sim drifted to; a mismatch is logged.
+- `bool RefuseBerth(AActor* By)`: the third strike. Call it from your `OnDockWaveOff` handler. The go-around still runs,
+  then the ship holds at 35 m with controller `Refused`.
+- Debug (not in Shipping), for your `Dock*` commands:
+  - `bool DebugJumpToGate()`: puts the ship 150 m short of the gate at 12 m/s in Approach.
+  - `bool DebugForceBump(EShipHitSeverity Severity, int32 Side)`: a bump now, at the current range. Side is +1 port,
+    -1 starboard, 0 the engine bay.
+  - `bool DebugSetDockOffset(float RightM, float UpM)`: the back-in offset, in the operator frame.
+  - `bool DebugHoldDockInput(bool bHold, const FShipDockInput& Input)`: holds that input on the server as if the operator
+    sent it (bHold false lets go). It needs an operator with control (`SetDockOperator`).
+  - `DockNow` stays as it is: `DockAtOnce`.
+  - Physics' own server console command (host or PIE server, not in Shipping) for testing without the station:
+    `ttm.Dock status | gate | operator <player index>|off | input <right> <up> <lever>|off | auto clean|miss|bump [heavy]
+    [port|starboard|centre] | refuse | bump [heavy] [port|starboard|centre] | offset <right> <up>`. Each prints the dock
+    debug lines to the log (`LogShipNav`, `[Dock]`).
+
+**Any side (dials, lamps, HUD; this frame's smoothed state):**
+- `GetDockPhase()`, `GetDockController()`, `GetDockOperator()`. The operator pawn is replicated.
+- `GetDockRangeM()`: tail to collar along the berth axis (m). It is -1 outside Turnaround..Latched.
+- `GetDockClosingSpeedMs()`: + = toward the berth.
+- `GetDockOffsetM()`: FVector2D in the operator frame (m).
+- `GetDockStick()`: FVector2D, -1..1, operator frame. AUTO moves it too.
+- `GetDockLeverMs()`: the lever setting; AUTO moves it too.
+- `IsDockRcsCoughing()`: true during a cough blip (engine bay Holed). Use it for the cough sound and the stick shudder.
+- `GetDistanceToGateM()`: approach only, else -1. Use it for the pilot's Next step and the gate lamp.
+- `GetDockingTuning()`: the thresholds.
+  - ON CENTRE uses `CleanMaxOffsetM` 0.6.
+  - TOO FAST uses `CleanMaxClosingMs` 0.6 inside `TooFastRangeM` 5.
+  - The dial ranges are 0-40 m and 0-3 m/s.
+- `GetLastDockContact()` gives `FShipDockContact`:
+  - `Result`: `Clean`, `Bump` or `HardDock`;
+  - `ClosingSpeedMs` and `OffsetM`;
+  - `Severity` and `Zone` (for a bump);
+  - `bByAuto`;
+  - `Serial`.
+- `CanToggleAutopilot()` is now true in Flight **and** in the Docking approach. AUTO is no longer forced on at Docking
+  start. After the gate AUTO is locked on; the refusal line is "[Ship] AUTO has the turnaround."
+
+**Events, on every machine** (server at once; clients from replication, which may be a snapshot late):
+- `OnDockPhaseChanged(EShipDockPhase New, EShipDockPhase Old)`:
+  - Turnaround start: Gibby's PA and the airlock closing the rear door.
+  - BackIn start: the hand-off chime and your 15 s countdown when the controller is `None`.
+- `OnDockControllerChanged(EShipDockController New, EShipDockController Old)`: lamps such as YOU HAVE CONTROL, AUTO HAS
+  CONTROL and TUG HAS CONTROL.
+- `OnDockContact(const FShipDockContact&)`: every touch.
+  - **Physics has already applied the bump's `ApplyHit(Zone, Severity, "Docking")`, the kick toward the rear door and
+    the screen jolt.** Don't repeat them. Gameplay adds the BONK sound and the results flavour line.
+- `OnDockLatched()`: the latches caught. **Start the clamp clunk, the depot swap (1 s) and Cargo Unload (4 s after)
+  from here, not from contact.**
+  - On a clean contact it fires in the same step as the contact.
+  - On an AUTO hard dock it fires on the re-latch, about 4 s after the bump.
+- `OnDockWaveOff()`: AUTO's miss. Physics has already applied the mild brake kick (toward the rear door, F7D.5a). Gameplay owns the strike, the lamps,
+  the buzzer and the PA.
+- Server only, native: `OnDockAutoReady`. A go-around has ended at 35 m and AUTO has no plan.
+  - Roll the next attempt and call `StartAutoDocking`.
+  - Until you do, AUTO holds there.
+
+**What gameplay changes on its side because of this:**
+- `UArrivalSequenceComponent`: run the clunk, depot swap and unload from `OnDockLatched`.
+  - **Stop starting the docking brake at T+0.5.** The approach's brake is now felt motion (F2) in a manual approach,
+    plus the gate overspeed kick; AUTO's approach stays calm.
+  - The 12 s `DockingSeconds` timer must not advance to Cargo Unload any more. Until it stops, it cuts the back-in
+    short.
+- The level: the `ShipExterior_Destination` actors are now placed **where they stand when the ship is docked tail-first**.
+  `SM_Depot_Berth` and `SM_Depot_Station` go at the ship exterior transform. `AShipExteriorRoot::DestinationDockedYawDeg`
+  is 180.
+- Gate actors get the new tag `ShipExterior_Gate`, placed in the same docked frame, 80 m out along the axis. Each one
+  is drawn life size when near and pulled in and shrunk when far, so it stays inside the starfield sphere.
+
+**Level setup for editor-operator (physics' numbers; check them against `Saved/Shots/Docking`):**
+
+The berth collision. The moving copy of the depot (the destination layer) stays **NoCollision**: it is teleported every
+frame and is never where the crew is. For walking about at the dock, place a **separate static copy** of the depot
+(`SM_Depot_Berth` with its pylons) at the ship exterior transform (world (0,-400,35), yaw -90), tagged nothing, mobility
+Static, hidden in game until docked if wanted, and give it these **BlockingVolume** boxes (collision preset `BlockAll`,
+or `InvisibleWall` if the pawns should pass physics props). Positions are the box **centre in world space**; sizes are
+**half extents** in cm (the BlockingVolume brush is 200 cm, so scale = half extent / 100).
+
+| Box | World centre (cm) | Half extents X, Y, Z (cm) | Yaw | From |
+| --- | --- | --- | --- | --- |
+| Pylon L | (300, -210, 307.5) | 20, 20, 272.5 | 0 | hull frame (-190, +300), Z 0..545 |
+| Pylon R | (-300, -210, 307.5) | 20, 20, 272.5 | 0 | hull frame (-190, -300) |
+| Lower arm L | (198, -281.75, 55) | 118, 5, 14 | 35.96 | collar (-51.5, +106, 30) to pylon (-185, +290, 10) |
+| Lower arm R | (-198, -281.75, 55) | 118, 5, 14 | 144.04 | the mirror |
+| Upper arm L | (197, -281.75, 235) | 118, 6, 16 | 36.26 | head height, Z 185..215 + the tube |
+| Upper arm R | (-197, -281.75, 235) | 118, 6, 16 | 143.74 | the mirror |
+| Collar wall L | (101, -365.5, 151) | 7, 21, 132 | 0 | hull frame X -13.5..-55.5, Y +94..+108, Z -16..248 |
+| Collar wall R | (-101, -365.5, 151) | 7, 21, 132 | 0 | the mirror |
+
+The top beam (Z 445-475) and the collar top (Z 234-248) are above head height: no box. `Dock_Platform` at world
+(0,0,35) overlaps the berth; leave its collision as it is and check nobody can stand inside a pylon.
+
+The approach gate. One `SM_Depot_ApproachGate` actor (more for a lit row) tagged **`ShipExterior_Gate`** and
+`ShipExterior_Space`, mobility Movable, collision NoCollision, placed in the docked frame 80 m in front of the nose:
+world location = the `AShipExteriorRoot` location + (0, -8000, 0), world yaw **90** (+X, the way through, points at
+the berth). The root is the nav pivot, at hull frame (15, 0, 1.85) m by default (`Docs/Gotchas.md`), so that is about
+world (0, -9900, 220); read the root's real location in the level rather than trusting this. Leave its scale at 1 (the hoop is about 8.2 m in radius; `GateRadiusM` is 8). The exterior root gathers it
+by tag (or add it to `GateActors`), shows it with the destination and pulls it in when it is past the draw distance.
+
+**Physics owns (this list is F7D.8's):**
+- the funnel and the gate test;
+- the throttle floor of 0 in Docking;
+- the turnaround;
+- the back-in sim, its drift and its damage modifiers (pod drift and weak stick, the engine bay cough);
+- contact, the bump, the bounce, the kick and `ApplyHit`;
+- AUTO's back-in for each outcome, the wave-off brake and the go-around;
+- the take-over;
+- the tug;
+- the hold;
+- the exterior drawing (the berth full size, the gate layer);
+- felt motion in the manual approach.
+
+The antenna's dead or jittery dials are gameplay's (read the zone state); physics doesn't change the replicated
+numbers.
+
+### F7 fixes after the first 2-player test (physics-netcode, 18 Dec 2026)
+
+**AUTO's approach crossed the gate at 56 m/s (limit 15).**
+- Cause: AUTO braked through the throttle. In Docking the throttle's floor is 0, so the speed model can only brake at
+  speed / `SpeedResponseSeconds` with the throttle shut (2.5 m/s^2 at 10 m/s). The profile always lagged, and 4 m/s^2
+  needed about 2,250 m from 120 m/s.
+- Fix:
+  - AUTO (and the tug) now fly the brake directly: a constant-deceleration profile to the gate, with feed-forward.
+  - `AutoApproachDecelMs2` is now **10** (profile 8 m/s^2). Felt on AUTO that is about 0.06 g, under `CalmG` 0.1, so
+    nothing slides.
+  - `ApproachStartRangeM` stays 1,500. At Arrival the berth is moved out (logged) only if the Arrival speed can't brake
+    to the gate in the room left. A manual arrival at 200 m/s gets about 3,000 m.
+  - Sim result: 120 m/s at Arrival, gate crossed at 9.8 m/s, so TOO FAST never fires on AUTO.
+- AUTO's time from Arrival to contact (sim):
+
+| Leg | F7 now | Economy.md "The longer Arrival" assumed |
+| --- | --- | --- |
+| Approach (Arrival to the gate, AUTO) | about 18 s | 12 s |
+| Turnaround | 8 s | 8 s |
+| Hand-off (the 15 s countdown if nobody mans the station) | 3 s manned / 15 s unmanned | 3 s |
+| Back-in by AUTO, clean / Light hard dock / Heavy hard dock | 21 / 16 / 14 s, plus about 4 s re-latch after a hard dock | about 35 s by hand |
+| **Unmanned AUTO, clean** | **about 62 s** | about 59 s |
+| Clean crew by hand | about 64 s | about 60 s |
+
+  - Economy-designer: about +4 to +6 s per Arrival. Pay per minute moves by under 1 %.
+  - The late fee is unaffected: docking time never counts.
+- **The "leg 1 s" in the go-around hook is not the docking.** `UPayoutComponent` measures "behind" at Arrival start as
+  (Arrival start - leg start - `LegSeconds`). That includes the 1 s In-flight Events phase between Cruise's end and
+  Arrival, so one go-around read 21 s against the 20 s grace.
+  - The nav leg info now has `LegEndServerTime`.
+  - Gameplay: use `LegEndServerTime - LegStartServerTime - LegSeconds` for `LegBehindAtArrival`.
+  - On an AUTO leg this is 0.00-0.01 s, so one go-around is 20 s and never late.
+
+**Refusal holes:**
+- `SetDockOperator` returns false once `RefuseBerth` was called.
+- `RefuseBerth` during a go-around (the third wave-off) or a bounce sets the controller to `Refused` at once, so nobody
+  can take over and latch. A refused go-around still runs to 35 m, then holds.
+
+**New: `void ForceDockLatch()`** (server). This is the arrival's 600 s safety net.
+- It snaps the ship to the latched pose at the collar from any dock phase and fires `OnDockLatched` once.
+- There is no contact, hit or kick.
+- It is a no-op outside Docking, once Latched, or after `RefuseBerth`.
+
+**Pod drift was too strong** (ThrusterRight Broken: 0.6 m/s sideways at HOLD; a held stick barely won).
+- `BrokenPodDriftMs2` is now **0.07** (Dented: 0.035).
+- Against it, the stick toward the good side is 0.4 x `BrokenPodStickScale` 0.5 = **0.2 m/s^2**.
+- With the random drift `DriftAccelMs2` 0.05 on top, the worst net push back to centre is 0.08 m/s^2. A careful operator
+  holds centre by holding the stick against the drift.
+- Hands off, the drift settles at about 0.3 m/s.
+
+**The lever's HOLD on the wire was -0.006 m/s** (the byte scale was 3.5/255), so a ship at HOLD crept outward. The
+lever byte is now in 1/64 m/s steps with HOLD and every 0.25 click exact.
+
+**200 ms ping: the operator's own client predicts the back-in [Decided by Claude, 18 Dec 2026].**
+- Why: at 200 ms ping the operator saw their stick act about 400 ms late (the round trip plus the 0.1 s interpolation
+  delay). Key-driven players overcorrected (+-1.3 m) and bumped 4 times. Slowing the ship enough to hide 400 ms would
+  make the back-in dull for everyone else.
+- How (cosmetic, operator only, server authoritative):
+  - Every input the operator's client sends is kept for 1.5 s.
+  - Each frame, on that client only, the newest interpolated snapshot is moved forward by (now + half the ping - the
+    snapshot's time), up to 0.75 s. The replay uses the operator's own inputs from that window: the same stick, damping,
+    pod and lever-lag model as the server.
+  - The DOCK camera view, the dials and the panel's stick and lever all read this state (it is the nav render state).
+  - It is recomputed from the newest snapshot every frame, so it reconciles to the server by itself. What the client
+    can't know (the random drift, a cough, the server ignoring the lever after a bump) is corrected smoothly within one
+    ping.
+  - When prediction stops (a bump, the latch, a hand-off) the difference eases out over about 0.2 s, with no snap.
+  - The snapshot now also carries the sideways velocity (4 more bytes while docking). `GetDockPredictionLeadSeconds()`
+    shows how far ahead it runs; it is also on the dock debug line.
+- Not predicted: contact and the bump (server only, so at high ping the BONK comes up to one ping after the view
+  touched), and the host (no lag there). Other players see the normal interpolated snapshot.
+
+### F7 build split and interface (gameplay-coder side, 18 Dec 2026)
+
+**Where:** `Source/ToTheMoon/Docking/`. `UDockingControlComponent` on the game state holds the rules;
+`ADockingStation` is the panel (a standing `APilotSeat`); `ADockStnLamp` is the cockpit repeater. Gameplay's numbers
+are `FDockStationTuning` on the mission template (`DockStationTuning`, the CSV's `Docking.*` rows). They are copied
+into a replicated copy at MissionStart. Gameplay only uses the nav's types for anything that reaches the nav
+(`FShipDockInput`, `FShipDockAutoPlan`, `FShipDockContact`). The old placeholder link (`IDockingPhysicsLink`) is gone.
+
+**What gameplay calls on the nav (server):**
+- `SetDockOperator(Pawn)` and `ClearDockOperator(Pawn)`. The server polls the station's seated pawn at 10 Hz and calls
+  them on a change.
+  - If the nav has not taken a pawn that is still standing there, it retries once a second. It skips the retry while the
+    nav still has them, or during Latched, Tug or Refused.
+  - So after the 90 s fallback, the docker has to step away and step back to take control again (one new call).
+- `StartAutoDocking(Plan, GameState)` is called when:
+  - the 15 s hand-off countdown runs out (nobody has had control yet);
+  - the 15 s hold runs out (the docker stepped away);
+  - the 90 s manual timeout runs out (the docker keeps the station but loses control);
+  - `OnDockAutoReady` fires (after a go-around);
+  - someone runs `DockAuto`.
+- `RefuseBerth(GameState)` in the wave-off handler on the last strike, unless the ship is TOWED.
+- Debug: `DebugForceBump`, `DebugSetDockOffset` and `DebugJumpToGate`, from `DockBump`, `DockOffset` and `DockGate`.
+
+**What gameplay listens to:**
+- `OnDockPhaseChanged`, on every machine:
+  - Approach to Turnaround plays Gibby's turnaround PA.
+  - Leaving GoAround turns WAVE-OFF off.
+- `OnDockContact`, server, Bump or HardDock only: counts the bumps for "Docking collar scuffed." and counts the hard
+  docks for the "Docked! Firmly." PA.
+  - The BONK plays on every machine from `GetLastDockContact().Serial`.
+  - Nothing else: physics owns the hit, the kick and the jolt.
+- `OnDockLatched`, server:
+  - `UDockingControlComponent` records the results line (who docked her, closing speed, offset) and runs the go-around
+    late hook.
+  - `UArrivalSequenceComponent` starts the clunk at once, then the depot swap (`ExteriorSwitchSeconds - ClampSeconds`,
+    1 s) and `AdvancePhase` (`DockingSeconds - ClampSeconds`, 4 s).
+- `OnDockWaveOff`, server: strike +1, go-around +1, WAVE-OFF lamp, the buzzer and the depot PA. On the last strike,
+  `RefuseBerth`.
+- `OnDockAutoReady`, server: rolls the next attempt.
+
+**The AUTO roll (server, F7D.5a):**
+- An `FRandomStream` seeded per mission. `DockAuto seed N` fixes the seed.
+- Every attempt draws four numbers: the outcome, Heavy, the zone and the side. A forced outcome (`DockAuto
+  clean|bump|miss`) replaces only the outcome draw, so it doesn't shift later rolls.
+- The odds come from the zone states when the attempt starts. `Severity` and `Zone` are filled for every plan; the nav
+  reads them only for a HardDock.
+
+**Arrival in F7 mode:**
+- `UArrivalSequenceComponent` switches to back-in mode once it sees the nav's dock phase past None. It checks before the
+  T+8 clunk, normally at the first 0.1 s step.
+- In back-in mode there is no T+0.5 brake (it is stopped if it was already running) and no T+8 clunk.
+- The `DockingSeconds` advance becomes "4 s after the latch".
+- A stuck nav is docked anyway at T+600 s, with a warning.
+- A nav that never leaves dock phase None (today's stub) runs the old 12 s timeline unchanged.
+- The refusal stops the timeline without docking. `DockShip` does nothing once the berth is refused, so the jump to
+  Payout leaves the ship out in space.
+
+**What the station reads from the nav (any side):**
+- `GetDockPhase` and `GetDockController`, for the lamps through `UDockingControlComponent::GetControl()`.
+- `GetDockOperator`.
+- `GetDockRangeM`, `GetDockClosingSpeedMs` and `GetDockOffsetM`, for the dials, ON CENTRE and TOO FAST (with the nav's
+  `CleanMaxOffsetM`, `CleanMaxClosingMs` and `TooFastRangeM`).
+- `GetDockStick` and `GetDockLeverMs`, for the stick and lever meshes when this machine is not the one flying, and to
+  seed the local controls on a take-over.
+- `IsDockRcsCoughing`: the stick shudders.
+- `GetLastDockContact`: the BONK, and the lever back to HOLD after a bump.
+- `GetDistanceToGateM`: the pilot line.
+- The operator's machine sends `UShipNavComponent::SendDockInput` every frame while it has control, with the lever in
+  the nav's `LeverStepMs` clicks between `LeverMinMs` and `LeverMaxMs`.
+
+**Antenna:** gameplay reads the zone itself.
+- Broken: the needles drop to rest and the HUD readout says the dials are dead.
+- Dented: the needles jitter.
+- The replicated numbers are never touched.
+
 ### F7D.9 Art needs (for the art-director brief)
 
 - **The docking station** (`SM_DockStation_*`), about 70 x 110 cm, on the bulkhead's cabin face at Jake's spot:
@@ -2232,7 +2574,7 @@ Re-run the sims once the build's measured AUTO outcomes are in.
 - [ ] Nobody at the station: a 15 s countdown, AUTO HAS CONTROL, AUTO backs in; no docking fee on the statement.
 - [ ] `DockAuto bump`: a hard dock: the hit, **no bump fee** on the statement, the kick toward the door, then the latches catch without a
   second contact; clunk, depot, unload.
-- [ ] `DockAuto miss` twice: WAVE-OFF, the mild kick toward the nose, the go-around to 35 m, strike lamps 1 and 2 on both
+- [ ] `DockAuto miss` twice: WAVE-OFF, the mild kick toward the rear door, the go-around to 35 m, strike lamps 1 and 2 on both
   screens; the client mans the station during the second go-around and docks clean; strikes stay lit, no refusal.
 - [ ] `DockAuto miss` three times (or `DockRefuse`): BERTH CLOSED, the depot PA on both machines, about 6 s later Payout
   with no contract pay, hazard pay kept, every crate aboard Undelivered at its forfeit fee ("returned to sender"), no
@@ -2286,6 +2628,12 @@ Re-run the sims once the build's measured AUTO outcomes are in.
    economy-designer, rule D5].** A bump costs only its hit and its kick. AUTO also costs time and the refusal risk.
 8. **The go-around hook (adopted by economy-designer, 18 Dec 2026).** At contact, 20 s per AUTO go-around is added and
    the late check runs again, on every run with a docking. Time spent docking by hand never counts.
+9. **A refusal wins over a late TOWED [Decided by Claude, 18 Dec 2026, after the retest].** The refusal freezes the
+   repair bill, so the hull cannot reach TOWED during the 6 s before Payout (nothing hits the ship at the berth anyway;
+   only a debug command can). The refusal's returned-to-sender fines stand. TOWED still overrides a refusal that comes
+   while the ship is already towed (the tug never misses). The `FinishRefusal` TOWED re-check stays as a guard.
+10. **The DOCK chime plays on the hand-off ("YOU HAVE CONTROL"); the latch keeps the existing clamp clunk**
+    [Claude, 18 Dec 2026]. To revisit by ear in a playtest, with the beeper rate and the volumes.
 
 ### F7D.12 Open questions for Jake
 
@@ -2298,3 +2646,257 @@ None blocking. To react to in play:
    hand.
 4. Is 1 in 8 refusals on a ship nobody repaired the right sting for solo players, or should a solo crew get gentler
    odds (for example 4 strikes)?
+
+## F7a spec: damage changes flying (game-designer, 18 Dec 2026)
+
+**Status: spec only, nothing built.** The other half of F7 (the docking half is "F7 spec: docking from the docking
+station" above, being built on `claude/f7-docking`; this section does not change it). It turns the F3 table's "Effect
+while damaged" column into flying: a broken pod pulls, a holed engine bay caps the throttle and coughs, junk blinds the
+windshield. Everything reuses what is built: the F3 zones and states, the F1 nav sim (`UShipNavComponent`, server,
+30 Hz, not Chaos), the F2 felt motion (`KickAllLoose`, the gravity tilt), the F5 junction box, the F6b outside jobs and
+the F6d Hull-O-Vision. Calls are marked **[Decided by Claude while Jake was away, 18 Dec 2026]**. Numbers marked
+PLACEHOLDER are for physics-netcode to tune; money is economy-designer's.
+
+### F7a.1 The player fantasy
+
+"She's pulling left!" The pilot leans on the yoke with both hands while the whole cabin tilts a little and the coffee
+cart rolls slowly to port. A spacewalker straightens the bent pod, it fires up with a bang, and the ship lurches the
+other way because the pilot was still holding it over. In the back, the engine coughs every few seconds, everyone
+lurches, and someone is smacking a box marked DO NOT SMACK. Each failure has a fix, and the fix lives in someone
+else's hands.
+
+### F7a.2 The smallest fun set [Decided by Claude while Jake was away, 18 Dec 2026]
+
+| Zone and state | What changes in flight | Who fixes it, where |
+| --- | --- | --- |
+| Thruster pod **Broken** (Dented: half) | The ship pulls toward that side; turning away from it is weaker | Spacewalker, F6b pry bar and wrench |
+| Both pods Broken | No pull, but every turn is slow and heavy | Two spacewalkers, or one twice |
+| Engine bay **Holed**, or **on fire** | Top speed capped below cruise; the engine coughs (sputters) and everyone lurches | Inside, F5.6 junction box (wrench or smack); the fire first |
+| Nose: junk, or a taped-over pane | The pilot can't see through part of the glass | Spacewalker, F6b scraper (junk); the tape stays until F6 rivets |
+| Antenna | **No new flying effect** (F4's radar static and F7D's docking already cover it) | Spacewalker |
+
+Left out on purpose: Dented engine bay, Dented nose glass (a crack decal only, as built), cabin and hold zones (they
+leak and loosen cargo, F5), and any effect on Ascent (the ship always launches fixed). Effects run in **Flight** and in
+the Docking **approach** (F7D leg 1); the turnaround and the back-in are F7D's.
+
+### F7a.3 Thruster pull
+
+**What the pilot feels:**
+- A Broken pod adds a steady yaw toward its side: about **4 deg/s** PLACEHOLDER (Dented: 2). To fly straight the pilot
+  holds the yoke about **35 %** PLACEHOLDER toward the good side (Dented: about 15 %). Let go and the ship curves into the
+  lane wall in about **12 s** PLACEHOLDER from the centre (a wall bump, the F1 kick).
+- Turning **away** from the broken side is weaker: the turn rate that way is **x0.7** PLACEHOLDER.
+- **The lean (the comedy):** since A / D bank and the yaw follows the bank, holding the ship straight means a steady
+  bank of about **8 degrees** PLACEHOLDER. Through F2's gravity tilt the whole cabin leans the same way for as long as the
+  pod is broken: cups and the coffee cart roll to the low side, unbelted passengers sway, loose crates creep on a slick
+  floor. Nothing is thrown; it just slowly ends up on one side.
+- **Both pods Broken:** the pulls cancel, but all turn rates are **x0.6** and the response lag goes from 0.9 s to
+  **1.4 s** PLACEHOLDER: dodging is like steering a barge.
+- **The fix lands:** when a spacewalker finishes the pod (F6b), the pull stops within **0.5 s** with a bang from that
+  side. A pilot still holding the yoke over now swings the ship the other way (the F1 hard-manoeuvre kick if they
+  overdo it). The THRUSTER lamp goes out and Gibby says "Port thruster back online!" so the pilot hears it coming.
+
+**AUTO:** copes and stays on schedule, but sloppily. It holds the same lean, and it **weaves**: about +-15 m across the
+lane with a 6 s period PLACEHOLDER, so the course ball rocks and the cabin sways gently side to side (under `CalmG`,
+no kicks: loose carts roll back and forth). A pilot holding a steady line is kinder to the cargo than AUTO, and AUTO
+still never dodges. Both pods Broken: AUTO flies at cruise speed with the heavy turns (no change to its line).
+
+**Co-op:** the pilot fights the pull while a spacewalker fixes the pod. That spacewalker feels the ship's turn as a push
+(outside bodies get the felt push, F1 point 4), so the pilot is asked to fly gently while holding a turn: the shouting
+is the point. Solo: put AUTO on (it copes), go out and fix it.
+
+**Console:** the THRUSTER L and R lamps (the F3 table's "warning lamp only"): amber steady for Dented, red steady for
+Broken. The pilot panel line: "Port thruster out: she pulls left."
+
+### F7a.4 Engine bay: throttle cap and sputter
+
+**What the pilot feels** (engine bay **Holed** or **on fire**; Intact, Dented, Patched and Fixed fly normally):
+- **Cap:** the top speed is **100 m/s** PLACEHOLDER (AUTO's cruise is 120, full throttle 200). The throttle quadrant gets
+  a lit **red line** at the cap and an amber **ENGINE LIMIT** lamp. The lever still moves past the line, but the ship
+  goes no faster.
+- **Sputter:** every **8-14 s** PLACEHOLDER (server's mission random stream) the engine cuts for **0.5 s**: the speed
+  target drops about **20 m/s** for that moment and the felt push gives one `KickAllLoose` **toward the nose** (about
+  **60 cm/s** PLACEHOLDER, under the Light hit's 90), then a smaller one aft (about **40**) when it catches. The cough
+  and bang sound, a black puff from the nozzle (seen on the TAIL camera), the cabin lights dip. Unbelted passengers get
+  the existing `Kick`.
+- **Past the red line:** with the lever above the cap, the sputters come every **4-7 s** and last **0.8 s**. Pushing a
+  sick engine makes it worse, and gains nothing: the pilot's lesson.
+- **Reseat the box:** the moment the F5.6 junction box is Patched (wrench, or a lucky smack), the cap and the sputter
+  stop, the red line goes dark and the pilot can floor it to catch up on the schedule. A fire put out while the box is
+  still Holed keeps the cap (the box, not the fire, is the engine's problem).
+
+**AUTO:** flies at the cap and never pushes past the red line, so it sputters at the normal rate. AUTO is not worse
+here: it is the steady option. Sputters kick whoever is flying (they are damage, not manoeuvres, so F1's "AUTO never
+kicks" does not cover them). With the cap below 120 m/s AUTO falls behind its own rails (physics-netcode: AUTO flies at
+the lower of cruise speed and the cap, and the schedule does not move).
+
+**Co-op:** the classic pair: one smacks the box (50 % ZAP) or fetches the wrench while the pilot nurses the throttle and
+calls each cough. Solo: AUTO on, walk aft, smack it.
+
+### F7a.5 Blind windshield
+
+What is built: up to two junk pieces (tray, tape, foil; F4.7) stick on the nose glass, a Holed nose can be taped over
+(F5d's taped windshield), and the F6b scraper peels junk off from outside. Being blind is already visual: F7a adds no
+fog or shader, only where the junk sits and ways to see round it.
+
+**What the pilot feels:**
+- **Junk lands on the pilot's side** [Decided by Claude while Jake was away]: the first piece over the pilot's front
+  pane, where the reticle is (so the F7D approach gate is also hard to line up); the second over the pilot's side pane.
+  The copilot's pane stays clear. If the built junk placement differs, move the pieces to these spots.
+- Rocks come out from behind the junk late: the radar and the spotter matter more.
+
+**Ways to see round it:**
+1. **The copilot seat** becomes the eyes: a clear pane and a clear job ("rock, two o'clock, big one!").
+2. **Hull-O-Vision NOSE camera** [Decided by Claude while Jake was away]: a fifth mount, **5 NOSE**, in a small chrome
+   pod under the nose cone, looking straight ahead (the F6d tech: amber, low-res, about 10 fps, only drawn within
+   4.5 m of the monitor, which is on the pilot's console). The selector's AUTO channel shows NOSE in Flight while there
+   is junk or tape on the pilot's glass and nobody is outside (a spacewalker still wins the AUTO channel). Flying by a
+   grainy TV is worse than a window and better than nothing. The knob still cycles 1-5 by hand.
+3. The course ball and the radar were never blind.
+
+**AUTO:** not affected at all (it flies by instruments). So with junk on the glass AUTO is the safe choice, but it still
+never dodges. That is the trade-off for a solo player.
+
+**Co-op:** a spacewalker scrapes the junk while the pilot flies gently and the copilot calls the rocks. Solo: AUTO, or
+fly by the NOSE camera.
+
+### F7a.6 Co-op: 1, 2, 3 and 4 players
+
+| Crew | How it plays |
+| --- | --- |
+| **1** | AUTO copes with all three (weaving, capped, blind), so a solo player puts AUTO on and goes to fix things: the box inside first (quick), then a spacewalk for a pod or the junk if there is time before Arrival. |
+| **2** | The pilot fights the pull or the cough; the other fixes. The smack-the-box job and the pod job pull them apart: one inside, one outside, nobody at the yoke unless AUTO is on. |
+| **3** | Pilot, a fixer inside, a spacewalker or a copilot calling rocks through the clear pane. |
+| **4** | Pilot, copilot as the eyes, one on the box and fires, one outside on the pod or the junk. |
+
+**Join late:** flying effects come from the replicated zone states and nav state, so a late joiner feels the lean and
+the coughs at once. **Drop:** a pilot who drops leaves the ship as F1 does (AUTO as it was; without AUTO a broken pod
+curves it into the wall faster: that is the warning for the crew).
+
+### F7a.7 Money and the late fee (for economy-designer)
+
+- **No new money.** Damage is billed as today (F3 prices). The pull and the coughs cost through what they knock over
+  (crate dents, spilled cups, passenger moods) and through time.
+- **The cap and the late fee.** The late fee is checked at the end of Cruise on a field leg (20 s grace + 5 s per
+  damaging field hit), and again at the contact for AUTO's go-arounds. A capped engine loses time: on the cargo field
+  leg, an engine bay holed at the field's entry (1,200 m) and never fixed leaves 9,600 m at 100 m/s instead of 120: about
+  **16 s** behind; on the passenger leg about **22 s**. Both are inside the 25 s grace that the hit itself added, so
+  **AUTO with a broken engine and nobody fixing it is never late on its own (keeps D20)**, but it has used up the slack:
+  a crew that also crawls through the field, or takes a go-around at the dock, is late. Reseating the box quickly and
+  flooring it wins the time back. Economy-designer: check this with the sim, and lower the cap's effect (raise the
+  PLACEHOLDER cap) rather than add a new grace if D20 breaks.
+- **The pull:** AUTO stays on schedule; a pilot fighting the pull may be slower (their choice). No hook.
+- **The junk:** no time effect.
+- **Sputter kicks:** about 6-10 per minute of capped flight PLACEHOLDER, each a small kick toward the nose: check the
+  crate dent and the passenger mood cost in `damage_sim.py` (they should sting a crew who leaves the box for the whole leg,
+  about the price of a reseat, not more).
+
+### F7a.8 Build split
+
+**physics-netcode** (most of it, in `UShipNavComponent::StepSim`, server):
+- per-zone flying modifiers read from `UShipDamageComponent` each step: the pod yaw bias and the weaker turn away, the
+  both-pods turn scale and lag, the speed cap, the sputter timer and its speed dip (mission random stream)
+- the felt motion for the sputter (two `KickAllLoose` kicks and the `Kick` to passengers) and the lean through F2's
+  gravity tilt; the same pushes reach bodies outside
+- AUTO's compensation: hold the lean, the weave, fly at the lower of cruise and the cap
+- the fix moment: the pull ends within 0.5 s
+- a small replicated `FlyDamage` state (cap on, sputtering now, pull side) for lamps and sounds on every machine
+- tuning: a new `FShipFlyDamageTuning` on `FShipNavTuning` (every PLACEHOLDER above)
+- debug (not in Shipping, server-run): `NavFlyDamage [server]` (prints the current modifiers: pull deg/s, turn scales,
+  cap, next sputter), `NavSputter [long]` (cough now), `NavFlyDamageOff on|off` (turn the effects off for A/B tests).
+  States are set with the existing `ShipDamage <Zone> <State>`.
+
+**gameplay-coder:**
+- console lamps THRUSTER L / R and ENGINE LIMIT, the throttle quadrant's red line, all from the replicated state
+- the pilot panel lines, Gibby's "back online" PA lines, the Next step hints ("Engine coughing: reseat the junction box
+  in the engine bay")
+- the cough, bang and pod-back-online sounds; the nozzle puff and light dip triggers
+- the **5 NOSE** hull camera: a new `AHullCamMount` channel, the selector's 1-5 cycle and the AUTO channel rule
+- the junk pieces' spots on the pilot's panes (if the built placement differs)
+- the HUD nav debug line gains "pull L 4 | cap 100 | cough 3.2 s"
+
+**pipeline-artist** (from an art-director brief): the NOSE camera pod, the throttle quadrant red line and the ENGINE
+LIMIT lamp, `NS_EngineCough` (a black puff at the nozzle), the sounds (cough-bang, thruster relight bang).
+
+**editor-operator:** the NOSE mount in both test levels; the 2-player tests.
+
+**economy-designer:** F7a.7.
+
+**Stages, each testable on its own:**
+- **F7a-1 Thruster pull** (physics-netcode; the lamps gameplay-coder): `ShipDamage ThrusterLeft Broken` and fly.
+- **F7a-2 Engine cap and sputter** (physics-netcode; lamps, red line, sounds gameplay-coder).
+- **F7a-3 Blind windshield** (gameplay-coder; pipeline-artist the pod; editor-operator the mount).
+- **Smallest version worth playtesting:** F7a-1 + F7a-2 on a cargo field leg with 2 players: one flies a pulling,
+  coughing ship through the rocks while the other smacks the box and then goes out for the pod.
+
+### F7a.9 Tests (2-player PIE, listen server + 1 client; the client pilots at least once; then 200 ms and 2 % loss)
+
+- [ ] `ShipDamage ThrusterLeft Broken`, client pilots: the ship yaws left hands-off and reaches the wall in about 12 s;
+  holding about 35 % right flies straight with a steady lean; a cup and the cart roll to the low side on both screens.
+- [ ] Turn right vs left at full yoke: the turn away from the broken side is slower. `ThrusterLeft Dented`: half the pull.
+- [ ] Both pods Broken: no pull, slow heavy turns.
+- [ ] A spacewalker fixes the pod while the pilot holds the yoke over: the bang, the lamp out, the ship swings the other
+  way; the spacewalker feels the turn's push while the pull is on.
+- [ ] AUTO with a Broken pod: on schedule, the lean, the weave on the course ball, no kicks.
+- [ ] `ShipDamage EngineBay Holed`: ENGINE LIMIT lit, the red line, top speed 100 m/s; a cough every 8-14 s with a kick
+  toward the nose and a smaller one aft on both screens; past the red line the coughs come faster.
+- [ ] Reseat the box with the wrench mid-cough: the cap and the coughs stop at once; floor it.
+- [ ] Engine bay on fire and Holed, fire put out, box still Holed: the cap stays.
+- [ ] AUTO on a field leg with the engine bay holed at the field's entry and never fixed: Cruise ends inside the grace,
+  no late fee (log the seconds behind).
+- [ ] `NavJunk tray` then `NavJunk foil`: the pieces cover the pilot's front and side panes, the copilot's pane is clear;
+  the hull cam's AUTO channel shows 5 NOSE; with someone outside it shows them instead.
+- [ ] Lag: at 200 ms the client pilot's held-over yoke against the pull feels steady; a cough's kick lands the same on
+  both machines.
+- [ ] Break it: a pod fixed and broken again in the same second; `MissionStart` mid-cough; the pilot leaves the seat with
+  AUTO off and a pod Broken; `NavFlyDamageOff on` restores today's flying exactly.
+
+### F7a.10 Calls made (18 Dec 2026, Claude while Jake was away; change any)
+
+1. The smallest set: pods pull (and both broken is sluggish), a holed or burning engine bay caps the speed and coughs,
+   junk blinds the pilot's side of the glass. No new effect for the antenna, the cabin, the hold, Dented engine bays or
+   cracked glass.
+2. The pull's comedy is the lean: flying straight means a steady bank, and the cabin tilts with it (F2).
+3. AUTO copes with all three: it weaves with a broken pod (rough on the cargo, on schedule), flies at the cap and never
+   past the red line, and ignores junk. It still never dodges.
+4. Pushing the lever past the red line makes the engine cough more, never faster.
+5. Reseating the junction box ends the cap and the coughs; putting out the fire alone does not.
+6. Junk lands on the pilot's side; the copilot's pane stays clear; a fifth hull camera, 5 NOSE, lets the pilot fly by TV.
+7. The cap is set so AUTO with an unfixed engine is never late on its own (D20 holds), but it uses up the slack.
+
+### F7a.11 Open questions for Jake
+
+None blocking. To react to in play:
+1. Is a whole-flight cabin lean from one broken pod funny, or annoying after a minute? (Fallback: a smaller bank, or the
+   pull fixed by yaw alone with no lean.)
+2. Is the NOSE camera too much help when the glass is blind, or not enough?
+3. Should leaving the engine broken make a crew late on its own (a sharper reason to fix it), instead of only using up
+   the slack?
+
+## Playtest checklist F7 docking (reviewer-qa, 18 Dec 2026, reading only, branch claude/f7-docking at 8211afb)
+**Solo (host, one person does pilot and docker in turn):**
+- [ ] Fly to Arrival by hand. Approach: the gate distance shows on the pilot panel. Cross the gate under 15 m/s: no brake kick. Cross it too fast: AUTO brakes hard (things slide toward the nose), no fee. Never reach it: AUTO takes the rest after 60 s.
+- [ ] Turnaround PA plays, the yoke goes dead and centres. Walk to the docking station: the controls come alive after the turnaround, "YOU HAVE CONTROL" and a chime.
+- [ ] Back in clean (under 0.6 m/s, within 0.6 m): latch, clunk, depot swap about 1 s later, unload about 4 s after the latch. The results line reads "Docked by <you>: x m/s, y m off".
+- [ ] Back in hard or off centre: a bump, bounce back, control returns when the lever is at HOLD. The collar line says scuffed.
+- [ ] Do not man the station: "AUTO in 15 s", then AUTO backs her in. AUTO rolls clean, firm (bump, "Docked! Firmly.") or miss (wave-off, go around, WAVE-OFF lamp, strike 1 of 3).
+- [ ] `DockAuto miss` three times (or let AUTO miss three times): BERTH CLOSED, the depot PA, Payout after 6 s with BERTH REFUSED, SEE ME, no contract pay, fares refunded, bags and passengers billed once each, crates undelivered.
+- [ ] Use the 90 s manual limit: do not dock in time, AUTO takes over; step away and back to take it back.
+- [ ] Debug: `DockStatus`, `DockAuto clean|bump|miss|seed N`, `DockRefuse`, `DockBump`, `DockOffset`, `DockGate`.
+**Two players:**
+- [ ] Pilot in the cockpit, client at the station: the client's stick and lever move the ship, the pilot sees the same range and closing speed on the panel and the DOCK picture on the cockpit monitor (AUTO channel), and the pilot's yoke does nothing.
+- [ ] Client walks away from the station mid back-in: "holding", AUTO in 15 s. Walks back before then: control returns, no jump in speed (the lever starts at the current closing speed).
+- [ ] Host takes the station mid AUTO attempt or mid go-around: the take-over is immediate and AUTO's roll is dropped.
+- [ ] Client at the station during AUTO's third wave-off: the berth closes anyway (a known 6 s window; see the review notes).
+**Lag (`Net PktLag=100 PktLoss=2`):**
+- [ ] Back in under lag with 2 percent loss: the ship still answers the stick, lost packets only make it feel soft (input older than 0.5 s counts as hands off). Latch happens once; the results line and fees match on both machines.
+- [ ] The needles and the lamps agree between the two screens within about a second; the late-joining client sees the right phase and strike count.
+**Try to break it:**
+- [ ] Operator disconnects mid back-in: AUTO in 15 s, no frozen ship. Operator disconnects during the 6 s refusal.
+- [ ] Mission restart (MissionJump or a new run) in the middle of a back-in or a go-around: nothing stays latched or refused, strikes are 0, the next Arrival starts clean (check that a re-entered Arrival does not skip to "latched").
+- [ ] Hull at 0 (TOWED) before or during the back-in: the tug docks it, never a refusal, TOWED stamp on the results.
+- [ ] Two people press the station seat at once; a third presses the cockpit monitor knob during the back-in.
+- [ ] Hold the lever at full IN into the collar: bump, not a latch; the lever must go back to HOLD before it counts again.
+- [ ] Late fee: take two go-arounds with a tight schedule: the late fee appears once, never twice, and not at all if already paid by the timer.
+- [ ] Leave the back-in idle for 10 minutes (stuck nav): the safety net docks her, no refusal during the unload afterwards.
+- [ ] Packaged build: the four dock sounds are optional; with them missing nothing errors.

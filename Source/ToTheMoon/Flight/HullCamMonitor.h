@@ -165,7 +165,7 @@ private:
 	TObjectPtr<UTextureRenderTarget2D> FeedTarget;
 
 	TWeakObjectPtr<AHullCamSelector> Selector;
-	TWeakObjectPtr<AHullCamMount> Mounts[TTMHullCam::ChannelCount];
+	TWeakObjectPtr<AHullCamMount> Mounts[TTMHullCam::MountCount];
 
 	bool bPowered = false;
 	float Power01 = 0.0f;

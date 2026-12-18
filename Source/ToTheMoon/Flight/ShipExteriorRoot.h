@@ -22,6 +22,11 @@ class UShipNavComponent;
  *   - Destination (tag ShipExterior_Destination, or DestinationActors): the station model. Placed (in the editor) where
  *     it stands when the ship is docked; in flight it is drawn at the nav's dock stop ahead, shrunk to keep its apparent
  *     size when farther than DestinationMaxDrawDistanceCm.
+ *   - Gate (F7, tag ShipExterior_Gate, or GateActors): the approach gate beacons. Placed in the same docked frame as the
+ *     destination; each one is drawn life size when near and pulled in and shrunk on its own line of sight when far
+ *     (so it stays inside the starfield sphere). Shown only in the docking approach and turnaround.
+ *  F7: the destination and the gate are placed where they stand when the ship is docked TAIL-FIRST (DestinationDockedYawDeg
+ *  180: SM_Depot_Berth at the ship exterior transform). During the back-in the destination is always drawn full size.
  *  Layer actors keep their other tags: the launch sequence still hides ShipExterior_Space actors on the pad and at the
  *  depot. Moved actors must have no collision (they are scenery) and Movable mobility (set at BeginPlay if not).
  *  Not replicated: each machine computes the same transforms from the same replicated state.
@@ -47,6 +52,7 @@ public:
 	static const FName FarTag;
 	static const FName NearTag;
 	static const FName DestinationTag;
+	static const FName GateTag;
 
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -82,6 +88,14 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior")
 	TArray<TObjectPtr<AActor>> DestinationActors;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior")
+	TArray<TObjectPtr<AActor>> GateActors;
+
+	/** F7: the ship's yaw (deg, route frame) when docked; the destination and gate actors are placed for it. 180 = the ship
+	 *  backs in tail-first (the F7 berth). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior")
+	float DestinationDockedYawDeg = 180.0f;
+
 	/** Also gather actors tagged ShipExterior_Far / _Near / _Destination at BeginPlay. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior")
 	bool bGatherTaggedActors = true;
@@ -105,6 +119,11 @@ private:
 	TArray<FExteriorLayerActor> FarLayer;
 	TArray<FExteriorLayerActor> NearLayer;
 	TArray<FExteriorLayerActor> DestinationLayer;
+	TArray<FExteriorLayerActor> GateLayer;
+
+	/** F7: draws the gate layer (each actor on its own) and shows or hides it. */
+	void ApplyGateLayer(const FTransform& DockedFrame, bool bShow);
+	bool bGateShown = true;
 
 	FTransform RestPivot;
 	bool bTickPrerequisiteSet = false;

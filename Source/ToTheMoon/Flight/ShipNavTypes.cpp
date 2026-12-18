@@ -125,6 +125,7 @@ void FShipNavTuning::Sanitize()
 	HardManoeuvreForeAftThresholdCmS2 = TTMShipNavWire::SanitizeNavAxis(HardManoeuvreForeAftThresholdCmS2, 0.0f, 100000.0f);
 	OutOfFuelCoastDecelMs2 = FMath::Max(TTMShipNavWire::SanitizeNavAxis(OutOfFuelCoastDecelMs2, 0.1f, 100.0f), 0.1f);
 	FeltMotion.Sanitize();
+	Docking.Sanitize();
 }
 
 float FShipNavTuning::GetOutOfFuelCoastDecelMs2() const
@@ -171,7 +172,8 @@ void FShipFeltMotionTuning::Sanitize()
 FShipFeltSample ComputeShipFeltSample(const FShipNavNetState& State, const FShipNavTuning& Tuning)
 {
 	FShipFeltSample Out;
-	if (State.Mode != EShipNavMode::Flight)
+	const bool bDockApproach = State.Mode == EShipNavMode::Docking && State.DockPhase == EShipDockPhase::Approach;
+	if (State.Mode != EShipNavMode::Flight && !bDockApproach)
 	{
 		return Out;
 	}
@@ -219,10 +221,16 @@ float ComputeShipSpeedChangeMs2(const FShipNavNetState& State, const FShipNavTun
 	{
 		// Thrust off: coast toward the lane's minimum speed, never faster than the calm coast deceleration
 		const float CoastMs2 = Tuning.GetOutOfFuelCoastDecelMs2();
-		return FMath::Clamp((Tuning.MinSpeedMs - State.Speed) / Response, -CoastMs2, CoastMs2);
+		return FMath::Clamp((GetShipMinSpeedMs(State, Tuning) - State.Speed) / Response, -CoastMs2, CoastMs2);
 	}
-	const float TargetSpeed = FMath::Lerp(Tuning.MinSpeedMs, Tuning.MaxSpeedMs, FMath::Clamp(State.Throttle, 0.0f, 1.0f));
+	const float TargetSpeed = FMath::Lerp(GetShipMinSpeedMs(State, Tuning), Tuning.MaxSpeedMs, FMath::Clamp(State.Throttle, 0.0f, 1.0f));
 	return (TargetSpeed - State.Speed) / Response;
+}
+
+float GetShipMinSpeedMs(const FShipNavNetState& State, const FShipNavTuning& Tuning)
+{
+	// F7: the docking approach can station-keep (the throttle's low end reaches 0)
+	return State.Mode == EShipNavMode::Docking ? 0.0f : Tuning.MinSpeedMs;
 }
 
 bool FShipScriptedRollState::GetAngleDeg(double Now, float& OutDeg) const
@@ -280,6 +288,40 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 		bInLaneWall = (Flags & 4) != 0;
 	}
 
+	// F7 docking block (about 20 bytes, only while docking). The back-in needs better than the 5 cm lane steps (the berth is
+	// drawn full size a few metres from the DOCK camera), and Speed goes negative backing in: full floats for those three.
+	if (Mode == EShipNavMode::Docking)
+	{
+		uint8 PhaseByte = static_cast<uint8>(DockPhase);
+		uint8 ControllerByte = static_cast<uint8>(DockController);
+		uint8 DockFlags = bDockCough ? 1 : 0;
+		Ar << PhaseByte;
+		Ar << ControllerByte;
+		Ar << DockFlags;
+		Ar << Lateral;
+		Ar << Vertical;
+		Ar << Speed;
+		SerializeNavQ16(Ar, DockClosingMs, 0.001f);	// +-32 m/s
+		SerializeNavSignedByte(Ar, DockStickRight);
+		SerializeNavSignedByte(Ar, DockStickUp);
+		SerializeNavQ16(Ar, DockLeverMs, 0.001f);
+		SerializeNavQ16(Ar, DockLatVelMs, 0.001f);
+		SerializeNavQ16(Ar, DockVertVelMs, 0.001f);
+		if (Ar.IsLoading())
+		{
+			DockPhase = PhaseByte <= static_cast<uint8>(EShipDockPhase::Latched) ? static_cast<EShipDockPhase>(PhaseByte) : EShipDockPhase::None;
+			DockController = ControllerByte <= static_cast<uint8>(EShipDockController::Refused) ? static_cast<EShipDockController>(ControllerByte) : EShipDockController::None;
+			bDockCough = (DockFlags & 1) != 0;
+		}
+	}
+	else if (Ar.IsLoading())
+	{
+		DockPhase = EShipDockPhase::None;
+		DockController = EShipDockController::None;
+		DockClosingMs = DockStickRight = DockStickUp = DockLeverMs = DockLatVelMs = DockVertVelMs = 0.0f;
+		bDockCough = false;
+	}
+
 	bOutSuccess = true;
 	return true;
 }
@@ -310,6 +352,12 @@ FShipNavNetState FShipNavNetState::Interpolate(const FShipNavNetState& A, const 
 	Out.YokeYaw = FMath::Lerp(A.YokeYaw, B.YokeYaw, T);
 	Out.YokeRoll = FMath::Lerp(A.YokeRoll, B.YokeRoll, T);
 	Out.FuelPercent = FMath::Lerp(A.FuelPercent, B.FuelPercent, T);
+	Out.DockClosingMs = FMath::Lerp(A.DockClosingMs, B.DockClosingMs, T);
+	Out.DockStickRight = FMath::Lerp(A.DockStickRight, B.DockStickRight, T);
+	Out.DockStickUp = FMath::Lerp(A.DockStickUp, B.DockStickUp, T);
+	Out.DockLeverMs = FMath::Lerp(A.DockLeverMs, B.DockLeverMs, T);
+	Out.DockLatVelMs = FMath::Lerp(A.DockLatVelMs, B.DockLatVelMs, T);
+	Out.DockVertVelMs = FMath::Lerp(A.DockVertVelMs, B.DockVertVelMs, T);
 	return Out;
 }
 

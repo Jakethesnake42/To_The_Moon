@@ -246,6 +246,8 @@ SETS = {
     ],
     # Docs/Art/Docking_Brief.md (build_docking.py): F7 docking station, DOCK camera, Gibby's Orbital Depot berth 3
     # and station, the approach gate. The panel's screen slot is named M_HullCamScreen (run F6d once before it).
+    # F7 DOCK feed fix: the berth's lit target face (material slot 1 = MI_Palette_Lamp)
+    'DockFeed': ['SM_Depot_Berth'],
     'Docking': [
         'SM_DockStation_Panel', 'SM_DockStation_DialNeedle', 'SM_DockStation_Stick', 'SM_DockStation_Lever',
         'SM_DockStation_Tile_StandBy_Off', 'SM_DockStation_Tile_StandBy_On',
@@ -1031,6 +1033,8 @@ for name in FBX_NAMES:
             m_ = m_glass
         elif name == 'SM_Ctrl_CRT' and i == 1:
             m_ = mi_scr
+        elif name == 'SM_Depot_Berth' and i == 1:
+            m_ = mi_lamp                                         # F7: the lit target face (the DOCK camera feed)
         elif name == 'SM_FlightDeck_RadarScope' and i == 1:
             m_ = m_scope if m_scope is not None else mi_pal      # the screen: M_RadarScope once it exists
         elif name in ROCKS_:

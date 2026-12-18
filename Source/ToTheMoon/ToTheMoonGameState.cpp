@@ -17,6 +17,7 @@
 #include "Physics/RepairPhysicsComponent.h"
 #include "Repair/ShipRepairComponent.h"
 #include "EVA/EvaJobComponent.h"
+#include "Docking/DockingControlComponent.h"
 
 AToTheMoonGameState::AToTheMoonGameState()
 {
@@ -39,6 +40,8 @@ AToTheMoonGameState::AToTheMoonGameState()
 	ShipRepair = CreateDefaultSubobject<UShipRepairComponent>(TEXT("ShipRepair"));
 	// F6b outside jobs: found through UEvaJobComponent::Get, so it needs no member here
 	CreateDefaultSubobject<UEvaJobComponent>(TEXT("EvaJobs"));
+	// F7 docking station rules: found through UDockingControlComponent::Get, so it needs no member here
+	CreateDefaultSubobject<UDockingControlComponent>(TEXT("DockingControl"));
 
 	// The nav state is one compact snapshot per 30 Hz sim step (Docs/ShipFlightDamage_Plan.md F1); AInfo's default is
 	// 10 Hz. Unchanged properties cost nothing on the wire, so the rest of the game state is not resent more often.

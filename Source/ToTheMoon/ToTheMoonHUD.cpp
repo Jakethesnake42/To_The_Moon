@@ -13,6 +13,7 @@
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Flight/ShipNavComponent.h"
+#include "Docking/DockingControlComponent.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Flight/PilotSeat.h"
@@ -1267,7 +1268,11 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 		// Docking is AUTO today (manual docking is stage F7): say who has her from the nav state, not by assumption
 		const UShipNavComponent* Nav = UShipNavComponent::Get(PC);
 		const APawn* Pilot = Nav ? Nav->GetPilotPawn() : nullptr;
-		if (!Nav || Nav->IsAutopilotOn())
+		if (UDockingControlComponent::BuildNextStepLines(PC, OutLines))
+		{
+			// F7: the docking station's lines (who docks her, the hand-off countdown, wave-offs, the refusal)
+		}
+		else if (!Nav || Nav->IsAutopilotOn())
 		{
 			OutLines.Add(TEXT("Docking: AUTO brings her in. Hold on!"));
 		}
