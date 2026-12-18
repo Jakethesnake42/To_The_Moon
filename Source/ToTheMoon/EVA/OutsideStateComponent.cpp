@@ -42,6 +42,9 @@ namespace TTMOutsideStateLocal
 
 	/** Stage 11: a crew member the pull ejected gets this long (s), plus their round trip, to float by their own predicted
 	 *  move before the server floats them. */
+	/** A person outside at MissionStart who is back inside within this long (s) was brought home by the reset (no rescue). */
+	constexpr float OutsideMissionResetHomeSeconds = 2.0f;
+
 	constexpr float OutsideEjectFloatGraceSeconds = 0.5f;
 
 	/** The pickup spots round the CrewQuarters point (cm): the point, then rings of these radii (sideways first, then
@@ -848,7 +851,25 @@ void UOutsideStateComponent::ServerEnterState(EOutsideState NewState, const TCHA
 	const double Now = GetServerNow();
 	NetState.State = NewState;
 
-	if (NewState == EOutsideState::Adrift)
+	const bool bResetHome = NewState == EOutsideState::Inside && MissionResetHomeUntilServerTime > 0.0 && Now <= MissionResetHomeUntilServerTime;
+	if (NewState == EOutsideState::Inside)
+	{
+		MissionResetHomeUntilServerTime = -1.0;
+	}
+	if (bResetHome)
+	{
+		// A plain reset to Inside for the new mission: no rescue, no bonus, no record, no mood, no tug
+		UE_LOG(LogEVA, Log, TEXT("[EVA] %s is home for the new mission (%s): a reset, not a rescue."), *GetPersonName(), Why);
+		NetState.bTugCalled = false;
+		NetState.TugArriveServerTime = -1.0;
+		NetState.Cause = EOutsideCause::None;
+		NetState.AdriftStartServerTime = -1.0;
+		NetState.TimerEndServerTime = -1.0;
+		NetState.bOnHull = false;
+		NetState.bFloatRing = false;
+		bAdriftFromPlannedUnclip = false;
+	}
+	else if (NewState == EOutsideState::Adrift)
 	{
 		const FEvaAirlockTuning Tuning = AEvaAirlock::GetTuningFor(this);
 		const ACharacter* Character = Cast<ACharacter>(GetOwner());
@@ -1309,6 +1330,10 @@ void UOutsideStateComponent::ServerResetForMission()
 	NetState.bTugCalled = false;
 	NetState.TugArriveServerTime = -1.0;
 	PendingEjectUntilServerTime = -1.0;
+	PendingCause = EOutsideCause::None;
+	// Out there at MissionStart: the airlock (crew) and the pull's reset (passengers) bring them home in the next moments.
+	// That is a reset, never a rescue in the new mission (it would pay the bonus and use up their one per mission)
+	MissionResetHomeUntilServerTime = IsOutside() ? GetServerNow() + TTMOutsideStateLocal::OutsideMissionResetHomeSeconds : -1.0;
 	if (IsAdrift())
 	{
 		// Still out there at MissionStart (the airlock sets everyone outside down): a fresh beacon, a fresh report

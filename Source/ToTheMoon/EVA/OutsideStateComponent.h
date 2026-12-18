@@ -418,6 +418,10 @@ private:
 	 *  pending cause waits for it, after it the safety net floats them (ServerUpdate). -1 = none pending. */
 	double PendingEjectUntilServerTime = -1.0;
 
+	/** Server: a MissionStart found this person outside; until this server time their way back in is a plain reset to
+	 *  Inside (no rescue, no bonus, no record, no mood), not a rescue in the new mission. -1 = none. */
+	double MissionResetHomeUntilServerTime = -1.0;
+
 	/** Server: the rescue being handled cancelled a called tug (for its record and notice). */
 	bool bRescueCancelledTug = false;
 

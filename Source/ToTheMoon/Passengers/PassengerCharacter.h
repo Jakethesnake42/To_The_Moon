@@ -634,6 +634,10 @@ private:
 	EPassengerMoodBand ShownIconBand = EPassengerMoodBand::Fine;
 	EPassengerWant ShownIconWant = EPassengerWant::None;
 	bool bShownIconAsleep = false;
+
+	/** Every machine (stage 11 art Review 3 item 4): outside the ship or the tug is coming: the HUD's float pill is the one
+	 *  label, so the seat tag, the mood face, the want bubble and the mood text hide. Read each tick from the outside state. */
+	bool bLabelsHiddenOutside = false;
 	bool bIconsApplied = false;
 	FString ShownMoodText;
 	bool bMeshBaseCaptured = false;

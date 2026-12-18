@@ -400,6 +400,15 @@ void APassengerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	// Stage 11: outside (or the tug coming) the HUD's float pill is the one label: hide the rest, show them again inside
+	const UOutsideStateComponent* OutsideState = UOutsideStateComponent::Get(this);
+	const bool bOutsideNow = OutsideState && (OutsideState->IsOutside() || OutsideState->IsTugCalled());
+	if (bOutsideNow != bLabelsHiddenOutside)
+	{
+		bLabelsHiddenOutside = bOutsideNow;
+		UpdateMoodDisplay();
+	}
+
 	// The labels turn to this machine's camera (cosmetic, local)
 	const APlayerController* LocalPC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
 	const bool bHaveCamera = LocalPC && LocalPC->PlayerCameraManager;
@@ -656,11 +665,11 @@ void APassengerCharacter::UpdateMoodDisplay()
 	}
 	if (MoodIcon)
 	{
-		MoodIcon->SetVisibility(bShow && FaceMaterial != nullptr);
+		MoodIcon->SetVisibility(bShow && !bLabelsHiddenOutside && FaceMaterial != nullptr);
 	}
 	if (WantIcon)
 	{
-		WantIcon->SetVisibility(bShow && WantMaterial != nullptr);
+		WantIcon->SetVisibility(bShow && !bLabelsHiddenOutside && WantMaterial != nullptr);
 	}
 
 	if (MoodText)
@@ -691,7 +700,7 @@ void APassengerCharacter::UpdateMoodDisplay()
 		{
 			MoodText->SetTextRenderColor(TextColor);
 		}
-		MoodText->SetVisibility(bShow && !Text.IsEmpty());
+		MoodText->SetVisibility(bShow && !bLabelsHiddenOutside && !Text.IsEmpty());
 	}
 
 	if (SpeechText && !bShow)
@@ -788,8 +797,7 @@ void APassengerCharacter::UpdateLabel()
 	}
 
 	// Stage 11 (art Review 3 item 4): one label per person outside: the HUD's float pill, not the seat and belt tag
-	const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(this);
-	const bool bOutside = Outside && (Outside->IsOutside() || Outside->IsTugCalled());
+	const bool bOutside = bLabelsHiddenOutside;
 	DebugLabel->SetVisibility(bShowDebugLabel && !NetState.bRemoved && !bOutside);
 	if (!bShowDebugLabel || NetState.PassengerId.IsNone() || bOutside)
 	{

@@ -683,7 +683,12 @@ it. Only `Event` can earn a rescue bonus. Stage 9 adds `Lever` and `Interlock`.
   clock: "PLOOM 0:41" with the blinking red chip, "PLOOM TUG 0:10" with the orange chip. 22 px tall at 1080p up to 6 m,
   down to 16 px at 15 m and never smaller; text 70% of the pill; 100% opaque up to 8 m, 70% beyond (the red chip stays
   100%); anchored 30 cm above the top of the bubble; the farther of two overlapping pills moves up by its height plus
-  2 px. The pill hides while the tug's net has them.
+  2 px. The pill hides while the tug's net has them. The passenger's mood face, want bubble and mood text hide with the
+  seat tag while they are outside (the pill is the one label) and come back once they are inside.
+- **A MissionStart is a reset, never a rescue:** someone outside at MissionStart who is back inside within 2 s (the
+  airlock sets crew down 0.3 s in; the pull's reset lets passengers go) goes plainly to Inside: no rescue, no bonus, no
+  record, no mood, no tug. The world's records are cleared at the reset, so their one rescue bonus is still there for a
+  real rescue in the new mission.
 
 ### Tests (2-player PIE, listen server + 1 client)
 
