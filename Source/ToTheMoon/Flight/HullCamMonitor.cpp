@@ -8,7 +8,6 @@
 #include "Docking/DockingControlComponent.h"
 #include "Damage/ShipDamageComponent.h"
 #include "Flight/ShipNavComponent.h"
-#include "Repair/ShipRepairComponent.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
@@ -385,13 +384,9 @@ bool AHullCamMonitor::IsPilotGlassBlindInFlight(const UObject* WorldContextObjec
 	{
 		return false;
 	}
-	const FShipZoneNetState Nose = Damage->GetZoneState(EShipDamageZone::Nose);
-	if (Nose.JunkMask != 0)
-	{
-		return true;
-	}
-	const UShipRepairComponent* Repair = UShipRepairComponent::Get(WorldContextObject);
-	return Nose.State == EShipZoneState::Holed && Repair && Repair->GetZoneRepair(EShipDamageZone::Nose).bTaped;
+	// Junk only (it all lands on the pilot's panes). The taped Holed windshield is the copilot's pane: the pilot still
+	// sees out (main session's call, 18 Dec 2026)
+	return Damage->GetZoneState(EShipDamageZone::Nose).JunkMask != 0;
 }
 
 void AHullCamMonitor::CaptureFrom(EHullCamChannel Camera)

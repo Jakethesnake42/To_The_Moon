@@ -37,6 +37,9 @@ namespace TTMFlyFeedbackLocal
 	constexpr double FlyFeedbackMaxDipSeconds = 2.5;
 	constexpr double FlyFeedbackNozzleSearchSeconds = 5.0;
 	constexpr float FlyFeedbackPASeconds = 5.0f;
+	/** Without CabinLight tags: the hull's inside in world cm (Docs/Art/ShipLayout_Brief.md: the ship at (0, -400, 35)
+	 *  yaw -90, 4.4 m wide, the aft bulkhead at world Y -400 to the windshield near Y -2670, the crown under Z 400). */
+	const FBox FlyFeedbackHullBox(FVector(-220.0f, -2700.0f, 0.0f), FVector(220.0f, -380.0f, 450.0f));
 
 	FText FlyFeedbackSpeakerGibby() { return LOCTEXT("SpeakerGibby", "GIBBY (PA)"); }
 
@@ -277,6 +280,49 @@ void UFlyDamageFeedbackSubsystem::HandleThrusterBackOnline(bool bLeft)
 	}
 }
 
+void UFlyDamageFeedbackSubsystem::CacheCabinLights()
+{
+	using namespace TTMFlyFeedbackLocal;
+
+	// Once per level (the subsystem lives with the world); again only if a cached light went away
+	const bool bAllValid = !CabinLights.ContainsByPredicate([](const TWeakObjectPtr<ULocalLightComponent>& Light) { return !Light.IsValid(); });
+	UWorld* World = GetWorld();
+	if (!World || (bLightsCached && bAllValid))
+	{
+		return;
+	}
+	bLightsCached = true;
+	// The lights tagged CabinLight (actor or component tag); with none tagged, every non-static local light inside the
+	// hull's box (not on a pawn: the suit lamps), so the depot's lights never dip
+	TArray<TWeakObjectPtr<ULocalLightComponent>> Tagged;
+	TArray<TWeakObjectPtr<ULocalLightComponent>> InHull;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (It->IsA<APawn>())
+		{
+			continue;
+		}
+		TInlineComponentArray<ULocalLightComponent*> Lights(*It);
+		for (ULocalLightComponent* Light : Lights)
+		{
+			if (!Light || Light->Mobility == EComponentMobility::Static)
+			{
+				continue;
+			}
+			if (It->ActorHasTag(FlyFeedbackCabinLightTag) || Light->ComponentHasTag(FlyFeedbackCabinLightTag))
+			{
+				Tagged.Add(Light);
+			}
+			else if (FlyFeedbackHullBox.IsInsideOrOn(Light->GetComponentLocation()))
+			{
+				InHull.Add(Light);
+			}
+		}
+	}
+	TaggedLightCount = Tagged.Num();
+	CabinLights = Tagged.Num() > 0 ? MoveTemp(Tagged) : MoveTemp(InHull);
+}
+
 void UFlyDamageFeedbackSubsystem::StartLightDip()
 {
 	using namespace TTMFlyFeedbackLocal;
@@ -293,37 +339,15 @@ void UFlyDamageFeedbackSubsystem::StartLightDip()
 		// A new cough while the lights are still coming back: dip again from where they are
 		return;
 	}
-	// The cabin lights: tagged ones, else every light that can change at run time and is not on a pawn (suit lamps)
-	TArray<ULocalLightComponent*> Tagged;
-	TArray<ULocalLightComponent*> Others;
-	for (TActorIterator<AActor> It(World); It; ++It)
-	{
-		if (It->IsA<APawn>())
-		{
-			continue;
-		}
-		TInlineComponentArray<ULocalLightComponent*> Lights(*It);
-		for (ULocalLightComponent* Light : Lights)
-		{
-			if (!Light || Light->Mobility == EComponentMobility::Static || !Light->IsVisible())
-			{
-				continue;
-			}
-			if (It->ActorHasTag(FlyFeedbackCabinLightTag) || Light->ComponentHasTag(FlyFeedbackCabinLightTag))
-			{
-				Tagged.Add(Light);
-			}
-			else
-			{
-				Others.Add(Light);
-			}
-		}
-	}
-	TaggedLightCount = Tagged.Num();
+	CacheCabinLights();
 	DippedLights.Reset();
-	for (ULocalLightComponent* Light : Tagged.Num() > 0 ? Tagged : Others)
+	for (const TWeakObjectPtr<ULocalLightComponent>& Weak : CabinLights)
 	{
-		DippedLights.Add(Light, Light->Intensity);
+		ULocalLightComponent* Light = Weak.Get();
+		if (Light && Light->IsVisible())
+		{
+			DippedLights.Add(Light, Light->Intensity);
+		}
 	}
 	bDipping = DippedLights.Num() > 0;
 	ShownLevel = 1.0f;
@@ -364,8 +388,8 @@ FString UFlyDamageFeedbackSubsystem::DescribeState() const
 	{
 		LiveNozzles += Weak.IsValid() ? 1 : 0;
 	}
-	return FString::Printf(TEXT("Fly feedback: %s | lights %d dipped (%d tagged CabinLight) at %.2f | puff %s at %d nozzles"),
-		BoundNav.IsValid() ? TEXT("bound") : TEXT("no nav"), DippedLights.Num(), TaggedLightCount, ShownLevel,
+	return FString::Printf(TEXT("Fly feedback: %s | cabin lights %d (%d tagged CabinLight), %d dipped at %.2f | puff %s at %d nozzles"),
+		BoundNav.IsValid() ? TEXT("bound") : TEXT("no nav"), CabinLights.Num(), TaggedLightCount, DippedLights.Num(), ShownLevel,
 		PuffSystem ? *PuffSystem->GetName() : (bPuffLooked ? TEXT("missing") : TEXT("not loaded yet")), LiveNozzles);
 }
 

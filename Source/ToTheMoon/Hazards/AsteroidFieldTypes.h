@@ -667,10 +667,16 @@ struct FAsteroidAimSnapshot
 	UPROPERTY()
 	FVector ShipVel = FVector::ZeroVector;
 
-	/** F7a: AUTO's scripted weave path at the snapshot (bActive false = none). While it is active the crossers are aimed at
-	 *  the path's offset at their crossing point instead of the held velocity (Economy D31: the weave is never a dodge). */
+	/** F7a: AUTO's scripted weave path at the snapshot (inactive = none; one bit on the wire). While it is active the
+	 *  crossers are aimed at the path's offset at their crossing point, timed along the path with AUTO's speed model,
+	 *  instead of the held velocity (Economy D31: the weave is never a dodge). */
 	UPROPERTY()
-	FShipAutoWeavePath Weave;
+	FShipAutoWeaveAim Weave;
+
+	/** F7a: not a regular snapshot (Index unused) but AUTO's path changing mid-field (a weave starting, a pod fixed, a
+	 *  re-anchor): every crosser already turned and still ahead is turned again toward the new path. */
+	UPROPERTY()
+	bool bPathChange = false;
 };
 
 /**

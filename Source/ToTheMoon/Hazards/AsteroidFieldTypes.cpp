@@ -404,6 +404,65 @@ namespace AsteroidField
 	int32 ApplyReaim(const FAsteroidFieldSpec& Spec, const FAsteroidFieldNetState& Net, const FAsteroidAimSnapshot& Aim,
 		TArray<FAsteroidRock>& Rocks)
 	{
+		const double ShipX = Aim.ShipPos.X;
+
+		// Where the ship will be at a crosser's crossing point and when: AUTO's scripted path (F7a, exact by route distance,
+		// timed along the path with AUTO's speed model), else the snapshot's velocity held
+		auto PredictShip = [&Aim, ShipX](double CrossX, double& OutSeconds, FVector2D& OutOffset)
+		{
+			if (Aim.Weave.IsActive())
+			{
+				OutSeconds = FMath::Max(Aim.Weave.PredictSecondsToX(ShipX, CrossX), 0.05);
+				OutOffset = Aim.Weave.Path.GetOffsetAt(CrossX);
+				return;
+			}
+			OutSeconds = (CrossX - ShipX) / FMath::Max(Aim.ShipVel.X, 10.0);
+			const FVector ShipThere = Aim.ShipPos + Aim.ShipVel * OutSeconds;
+			OutOffset = FVector2D(ShipThere.Y, ShipThere.Z);
+		};
+
+		// The turn toward the target, plus the generated miss; X never changes (crossers cross the route at CrossX)
+		auto AimRock = [&Spec, &Aim](FAsteroidRock& Rock, double Seconds, const FVector2D& ShipOffset, double SpeedCap)
+		{
+			const FVector Target(Rock.CrossX, ShipOffset.X + Rock.AimMissM.X, ShipOffset.Y + Rock.AimMissM.Y);
+			const FVector Here = Rock.GetPositionAt(Aim.ServerTime);
+			FVector NewV = (Target - Here) / Seconds;
+			NewV.X = 0.0;
+			Rock.V2 = NewV.GetClampedToMaxSize(SpeedCap);
+			Rock.TurnServerTime = Aim.ServerTime;
+			Rock.bTurned = true;
+		};
+
+		if (Aim.bPathChange)
+		{
+			// F7a: AUTO's path changed: crossers already turned and still ahead turn again toward the new path. Fold the
+			// path so far into a straight leg ending now (BaseServerTime unchanged: spin and hit records stay valid).
+			if (!Aim.Weave.IsActive())
+			{
+				return 0;
+			}
+			int32 Turned = 0;
+			for (FAsteroidRock& Rock : Rocks)
+			{
+				if (Rock.Kind != EAsteroidRockKind::Crosser || !Rock.bTurned || Rock.CrossX < ShipX + 50.0
+					|| Rock.TurnServerTime > Aim.ServerTime)
+				{
+					continue;
+				}
+				const double SpeedCap = FMath::Max(static_cast<double>(Spec.ReaimMaxDriftMs), Rock.V.Size());
+				const FVector Here = Rock.GetPositionAt(Aim.ServerTime);
+				const FVector VelNow = Rock.V2;
+				Rock.P0 = Here - VelNow * (Aim.ServerTime - Rock.BaseServerTime);
+				Rock.V = VelNow;
+				double Seconds = 0.0;
+				FVector2D Offset;
+				PredictShip(Rock.CrossX, Seconds, Offset);
+				AimRock(Rock, Seconds, Offset, SpeedCap);
+				++Turned;
+			}
+			return Turned;
+		}
+
 		float SnapX = 0.0f;
 		if (!GetReaimSnapshotX(Spec, Net, Aim.Index, SnapX))
 		{
@@ -416,9 +475,6 @@ namespace AsteroidField
 		const float WindowStart = Aim.Index == 0 ? -TNumericLimits<float>::Max() : SnapX + Spec.ReaimLeadM;
 		const float WindowEnd = bLast ? TNumericLimits<float>::Max() : SnapX + Spec.ReaimLeadM + Spec.ReaimEveryM;
 
-		const double ShipX = Aim.ShipPos.X;
-		// F7a: a weaving AUTO's nose swings a few degrees either way: its mean speed along the route is about its full speed
-		const double SpeedX = FMath::Max(Aim.Weave.bActive ? Aim.ShipVel.Size() : Aim.ShipVel.X, 10.0);
 		int32 Turned = 0;
 		for (FAsteroidRock& Rock : Rocks)
 		{
@@ -427,24 +483,10 @@ namespace AsteroidField
 			{
 				continue;
 			}
-			// Where the ship will be when it reaches the crossing point (holding its velocity), plus the generated miss
-			const double TimeToShip = (Rock.CrossX - ShipX) / SpeedX;
-			const FVector ShipThere = Aim.ShipPos + Aim.ShipVel * TimeToShip;
-			FVector Target(Rock.CrossX, ShipThere.Y + Rock.AimMissM.X, ShipThere.Z + Rock.AimMissM.Y);
-			if (Aim.Weave.bActive)
-			{
-				// F7a: AUTO flies a scripted path by route distance: exactly where it will be at the crossing point
-				const FVector2D There = Aim.Weave.GetOffsetAt(Rock.CrossX);
-				Target.Y = There.X + Rock.AimMissM.X;
-				Target.Z = There.Y + Rock.AimMissM.Y;
-			}
-			const FVector Here = Rock.GetPositionAt(Aim.ServerTime);
-			FVector NewV = (Target - Here) / TimeToShip;
-			NewV.X = 0.0;
-			NewV = NewV.GetClampedToMaxSize(FMath::Max(static_cast<double>(Spec.ReaimMaxDriftMs), Rock.V.Size()));
-			Rock.TurnServerTime = Aim.ServerTime;
-			Rock.V2 = NewV;
-			Rock.bTurned = true;
+			double Seconds = 0.0;
+			FVector2D Offset;
+			PredictShip(Rock.CrossX, Seconds, Offset);
+			AimRock(Rock, Seconds, Offset, FMath::Max(static_cast<double>(Spec.ReaimMaxDriftMs), Rock.V.Size()));
 			++Turned;
 		}
 		return Turned;

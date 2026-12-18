@@ -22,7 +22,7 @@ class UShipNavComponent;
  *  - a pod back online: SFX_ThrusterRelight at that pod's Exhaust socket and Gibby's "Port / Starboard thruster back
  *    online!" on the PA.
  *  The cabin lights are every point, spot and rect light tagged CabinLight (actor or component tag); with none tagged,
- *  every non-static local light not on a pawn. Their intensities are put back exactly after each dip.
+ *  every non-static local light inside the hull's box, not on a pawn. Found once per level. Their intensities are put back exactly after each dip.
  *  The sounds and the puff are optional soft assets: a missing one is skipped quietly.
  */
 UCLASS()
@@ -66,6 +66,9 @@ private:
 	/** The nozzle nearest the pod zone actor for that side (ThrusterLeft / ThrusterRight), else the pod by world Y sign. */
 	UStaticMeshComponent* FindNozzleForSide(bool bLeft);
 
+	/** The cabin lights, found once per level (again if one went away). */
+	void CacheCabinLights();
+
 	void StartLightDip();
 	void ApplyLightLevel(float Level);
 	void EndLightDip();
@@ -79,6 +82,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UNiagaraSystem> PuffSystem;
 	bool bPuffLooked = false;
+
+	/** The cabin lights (CacheCabinLights). */
+	TArray<TWeakObjectPtr<ULocalLightComponent>> CabinLights;
+	bool bLightsCached = false;
 
 	/** Lights being dipped and their own intensity (put back at the end). */
 	TMap<TWeakObjectPtr<ULocalLightComponent>, float> DippedLights;

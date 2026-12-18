@@ -731,6 +731,10 @@ private:
 	void UpdateAutoWeave(double Now);
 	void FlyAutoWeaveStep(float Dt, bool bOnRail);
 	void StopAutoWeave(const TCHAR* Why, double ResumeAt);
+	/** A new path from the ship's pose now (WantShare: the pull it weaves for, 0 = a return path; a rock's jolt swung in). */
+	void AnchorAutoWeave(float WantShare, float JoltYawDegS, const TCHAR* Why);
+	/** A rock's jolt while AUTO flies its path: the path restarts with the jolt in it (still exact for the re-aim). */
+	void JoltAutoWeave(float YawDegS, float RollDegS, const TCHAR* Why);
 	/** Any side: fires the F7a events for what changed since the last call. */
 	void BroadcastFlyDamageChanges();
 	void GetFlyDamageDebugLines(TArray<FString>& OutLines) const;
@@ -748,7 +752,20 @@ private:
 	FShipAutoWeavePath AutoWeavePath;
 	float AutoWeaveNetShare = 0.0f;
 	double AutoWeaveResumeTime = -100.0;
+	float AutoWeaveRollKickDegS = 0.0f;
 
-	/** Any side: what the F7a events last reported (seeded at BeginPlay). */
+	/** Any side: what the F7a events last reported (seeded at BeginPlay; one-shots also need a fresh server stamp, so a
+	 *  late joiner replays no old cough or relight). bShownCoughActive: a cough was reported and its catch not yet. */
 	FShipFlyDamageState ShownFlyDamage;
+	bool bShownCoughActive = false;
+
+	/** Server: AUTO's path changes (+1 each new path; the asteroid field re-aims the crossers ahead on a change). */
+	uint16 AutoWeavePathSerial = 0;
+
+public:
+	/** Server: the serial of AUTO's current path (changes on every new weave or return path). */
+	uint16 GetAutoWeavePathSerial() const { return AutoWeavePathSerial; }
+
+	/** Server: AUTO's path with what the re-aim needs to time the crossers (speed model, the next cough). */
+	FShipAutoWeaveAim BuildAutoWeaveAim() const;
 };

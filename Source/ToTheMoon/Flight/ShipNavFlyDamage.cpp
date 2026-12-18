@@ -31,6 +31,9 @@ namespace TTMShipFlyDamageLocal
 	constexpr float FlyWeaveDoneSlope = 0.002f;
 	constexpr float FlyWeaveDoneRollDeg = 0.5f;
 
+	/** A client fires a cough or relight only if it started this recently (s): a late joiner replays no old one. */
+	constexpr double FlyEventFreshSeconds = 2.0;
+
 	/** AUTO's bank follows the weave's bank target with this time constant (s). */
 	constexpr float FlyWeaveRollResponseSeconds = 0.8f;
 
@@ -122,6 +125,7 @@ void UShipNavComponent::ResetFlyDamageState()
 	AutoWeavePath = FShipAutoWeavePath();
 	AutoWeaveNetShare = 0.0f;
 	AutoWeaveResumeTime = -100.0;
+	AutoWeaveRollKickDegS = 0.0f;
 }
 
 void UShipNavComponent::UpdateFlyDamage(float Dt, double Now)
@@ -152,6 +156,7 @@ void UShipNavComponent::UpdateFlyDamage(float Dt, double Now)
 	{
 		FlyDamage.RelightSerial = static_cast<uint8>(FlyDamage.RelightSerial + 1);
 		FlyDamage.bRelightLeft = true;
+		FlyDamage.RelightServerTime = Now;
 		UE_LOG(LogShipNav, Log, TEXT("[FlyDamage] Port thruster back online (was %s): the pull ends within %.1f s."),
 			FlyPodName(FlyDamage.LeftPod), D.PodShareSlewSeconds);
 	}
@@ -159,6 +164,7 @@ void UShipNavComponent::UpdateFlyDamage(float Dt, double Now)
 	{
 		FlyDamage.RelightSerial = static_cast<uint8>(FlyDamage.RelightSerial + 1);
 		FlyDamage.bRelightLeft = false;
+		FlyDamage.RelightServerTime = Now;
 		UE_LOG(LogShipNav, Log, TEXT("[FlyDamage] Starboard thruster back online (was %s): the pull ends within %.1f s."),
 			FlyPodName(FlyDamage.RightPod), D.PodShareSlewSeconds);
 	}
@@ -221,6 +227,9 @@ void UShipNavComponent::UpdateFlyDamage(float Dt, double Now)
 	FlyDamage.PullDegS = (ShareRightNow - ShareLeftNow) * D.PullBrokenDegS;
 	FlyDamage.bCapOn = bCapZone;
 	FlyDamage.CapSpeedMs = D.EngineCapSpeedMs;
+	const float LeverRange = T.MaxSpeedMs - MinSpeed;
+	FlyDamage.CapLeverFraction = (bCapZone && LeverRange > KINDA_SMALL_NUMBER)
+		? FMath::Clamp((D.EngineCapSpeedMs - MinSpeed) / LeverRange, 0.0f, 1.0f) : 1.0f;
 	FlyDamage.bOverRedLine = bOverRedLine;
 	if (bOverRedLine != bWasOverRedLine)
 	{
@@ -284,6 +293,7 @@ void UShipNavComponent::StartEngineCough(bool bLong, double Now, const TCHAR* Wh
 	FlyDamage.bCoughing = true;
 	FlyDamage.bCoughLong = bLong;
 	FlyDamage.CoughSerial = static_cast<uint8>(FlyDamage.CoughSerial + 1);
+	FlyDamage.CoughServerTime = Now;
 	FlyDamage.NextCoughServerTime = 0.0;
 	CoughEndTime = Now + (bLong ? D.RedLineCoughSeconds : D.CoughSeconds);
 	FlyMods.CoughDipMs = D.CoughSpeedDipMs;
@@ -488,6 +498,23 @@ void UShipNavComponent::UpdateAutoWeave(double Now)
 		}
 	}
 
+	AnchorAutoWeave(WantShare, 0.0f, AutoWeavePath.bActive ? TEXT("re-anchored") : TEXT("new"));
+}
+
+void UShipNavComponent::JoltAutoWeave(float YawDegS, float RollDegS, const TCHAR* Why)
+{
+	// The jolt stays inside the scripted path (exact for the re-aim): the path restarts from here with the jolt's turn as
+	// a smooth sideways swing, and the bank kick decays in FlyAutoWeaveStep
+	AutoWeaveRollKickDegS += RollDegS;
+	AnchorAutoWeave(AutoWeaveNetShare, YawDegS, Why);
+}
+
+void UShipNavComponent::AnchorAutoWeave(float WantShare, float JoltYawDegS, const TCHAR* Why)
+{
+	const FShipNavTuning& T = ActiveTuning;
+	const FShipFlyDamageTuning& D = T.FlyDamage;
+	const bool bPull = !FMath::IsNearlyZero(WantShare);
+
 	const float Speed = FMath::Max(Sim.Speed, 10.0f);
 	const double YawRad = FMath::DegreesToRadians(FMath::Clamp(Sim.Attitude.Yaw, -30.0, 30.0));
 	const double PitchRad = FMath::DegreesToRadians(FMath::Clamp(Sim.Attitude.Pitch, -30.0, 30.0));
@@ -501,19 +528,59 @@ void UShipNavComponent::UpdateAutoWeave(double Now)
 	Path.AmplitudeM = D.AutoWeaveAmplitudeM * WantShare;	// signed: the first swing goes toward the pulling side
 	Path.WavelengthM = D.AutoWeavePeriodSeconds * Speed;
 	Path.FadeM = D.AutoWeaveFadeInCycles * Path.WavelengthM;
+	Path.JoltCurvature = FMath::DegreesToRadians(JoltYawDegS) / Speed;	// yaw rate / speed = d slope / d X
+	Path.JoltLengthM = D.AutoWeaveJoltSeconds * Speed;
 
-	const bool bWasActive = AutoWeavePath.bActive;
 	AutoWeavePath = Path;
 	AutoWeaveNetShare = WantShare;
+	AutoWeavePathSerial = static_cast<uint16>(AutoWeavePathSerial + 1);
 	FlyDamage.bAutoWeave = bPull;
 
-	UE_LOG(LogShipNav, Log, TEXT("[FlyDamage] AUTO %s at %.0f m (R %+.1f U %+.1f m, %.0f m/s): weave %+.1f m every %.0f m, lean %+.1f deg%s."),
+	UE_LOG(LogShipNav, Log, TEXT("[FlyDamage] AUTO %s at %.0f m (R %+.1f U %+.1f m, %.0f m/s): weave %+.1f m every %.0f m, lean %+.1f deg%s (%s)."),
 		bPull ? TEXT("weave path") : TEXT("return path (no weave)"), Path.AnchorX, Sim.Lateral, Sim.Vertical, Speed,
-		Path.AmplitudeM, Path.WavelengthM, -D.AutoLeanDeg * WantShare, bWasActive ? TEXT(" (re-anchored)") : TEXT(""));
+		Path.AmplitudeM, Path.WavelengthM, -D.AutoLeanDeg * WantShare,
+		JoltYawDegS != 0.0f ? *FString::Printf(TEXT(", jolt %+.1f deg/s swung in"), JoltYawDegS) : TEXT(""), Why ? Why : TEXT(""));
 	if (AActor* Owner = GetOwner())
 	{
 		Owner->ForceNetUpdate();
 	}
+}
+
+FShipAutoWeaveAim UShipNavComponent::BuildAutoWeaveAim() const
+{
+	FShipAutoWeaveAim Aim;
+	if (!AutoWeavePath.bActive)
+	{
+		return Aim;
+	}
+	const FShipNavTuning& T = ActiveTuning;
+	const FShipFlyDamageTuning& D = T.FlyDamage;
+	const double Now = GetServerNow();
+
+	Aim.Path = AutoWeavePath;
+	Aim.SpeedMs = Sim.Speed;
+	Aim.bOnRail = Sim.bOnSchedule && Sim.bAutopilot && LegInfo.bLegActive && LegInfo.LegSeconds > 0.0f;
+	if (Aim.bOnRail)
+	{
+		Aim.SpeedMs = LegInfo.LegLength / LegInfo.LegSeconds;
+	}
+	Aim.TargetSpeedMs = GetAutoCruiseSpeedWithCap();
+	Aim.SpeedResponseSeconds = T.SpeedResponseSeconds;
+
+	// The cough the server already knows of: the running one (the rest of its dip) or the next one. AUTO never coughs
+	// long. Later coughs are at least CoughMinSeconds after that, past most re-aim leads.
+	if (FlyMods.bActive && FlyDamage.bCoughing && CoughEndTime > Now)
+	{
+		Aim.CoughInSeconds = 0.0f;
+		Aim.CoughLossM = D.CoughSpeedDipMs * static_cast<float>(CoughEndTime - Now);
+	}
+	else if (FlyMods.bCapOn && FlyDamage.NextCoughServerTime > Now)
+	{
+		Aim.CoughInSeconds = static_cast<float>(FlyDamage.NextCoughServerTime - Now) + 0.5f * D.CoughSeconds;
+		Aim.CoughLossM = D.CoughSpeedDipMs * D.CoughSeconds;
+	}
+	Aim.RoundForNet();
+	return Aim;
 }
 
 void UShipNavComponent::FlyAutoWeaveStep(float Dt, bool bOnRail)
@@ -543,7 +610,13 @@ void UShipNavComponent::FlyAutoWeaveStep(float Dt, bool bOnRail)
 	const double NewPitch = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(Slope.Y * FMath::Cos(FMath::DegreesToRadians(NewYaw)))),
 		-static_cast<double>(T.MaxPitchDeg), static_cast<double>(T.MaxPitchDeg));
 	const float RollTarget = -D.AutoLeanDeg * AutoWeaveNetShare - D.AutoWeaveBankDeg * AutoWeaveNetShare * Share;
-	const double NewRoll = Old.Roll + (RollTarget - Old.Roll) * FlyApproachExp(Dt, FlyWeaveRollResponseSeconds);
+	// A rock's bank kick decays like the normal turn response
+	const double NewRoll = Old.Roll + (RollTarget - Old.Roll) * FlyApproachExp(Dt, FlyWeaveRollResponseSeconds) + AutoWeaveRollKickDegS * Dt;
+	AutoWeaveRollKickDegS *= FMath::Exp(-Dt / FMath::Max(T.AttitudeResponseSeconds, 0.1f));
+	if (FMath::Abs(AutoWeaveRollKickDegS) < 0.01f)
+	{
+		AutoWeaveRollKickDegS = 0.0f;
+	}
 
 	Sim.Attitude = FRotator(NewPitch, NewYaw, NewRoll);
 	const float InvDt = Dt > KINDA_SMALL_NUMBER ? 1.0f / Dt : 0.0f;
@@ -568,25 +641,35 @@ void UShipNavComponent::OnRep_FlyDamage()
 
 void UShipNavComponent::BroadcastFlyDamageChanges()
 {
+	using namespace TTMShipFlyDamageLocal;
+
 	const FShipFlyDamageState Now = FlyDamage;
 	const FShipFlyDamageState Was = ShownFlyDamage;
 	ShownFlyDamage = Now;
 
+	// One-shots need a fresh server stamp on clients: a late joiner (whose first copy of the block may arrive after
+	// BeginPlay) plays no old cough, catch or relight. Lamps (OnFlyDamageChanged) always follow the state.
+	const bool bServer = HasServerAuthority();
+	const double ServerNow = GetServerNow();
+	// Both ways: a joiner's clock may not be synced yet on its very first copy (then the age is far off either way)
+	auto IsFresh = [bServer, ServerNow](double Stamp) { return bServer || FMath::Abs(ServerNow - Stamp) <= FlyEventFreshSeconds; };
+
 	const bool bNewCough = Now.CoughSerial != Was.CoughSerial;
-	const bool bCatchOld = Was.bCoughing && (bNewCough || !Now.bCoughing);
-	if (bCatchOld)
+	if (bShownCoughActive && (bNewCough || !Now.bCoughing))
 	{
+		bShownCoughActive = false;
 		OnEngineCatch.Broadcast();
 	}
-	if (bNewCough)
+	if (bNewCough && IsFresh(Now.CoughServerTime))
 	{
 		OnEngineCough.Broadcast(Now.bCoughLong);
+		bShownCoughActive = Now.bCoughing;
 		if (!Now.bCoughing)
 		{
 			OnEngineCatch.Broadcast();	// the whole cough fell between two updates
 		}
 	}
-	if (Now.RelightSerial != Was.RelightSerial)
+	if (Now.RelightSerial != Was.RelightSerial && IsFresh(Now.RelightServerTime))
 	{
 		OnThrusterBackOnline.Broadcast(Now.bRelightLeft);
 	}

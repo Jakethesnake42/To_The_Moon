@@ -63,13 +63,15 @@ namespace TTMFlightConsoleLocal
 	const FName QuadrantSocketRedLine(TEXT("RedLine"));
 	/** The quadrant top's arc centre (quadrant frame, cm): the red line's pivot (build_first_playable.py TQ_ZC). */
 	const FVector ConsoleRedLinePivot(0.0f, 0.0f, -21.0f);
-	/** FlyDamageLampMeshes slots: left Off / Amber / Red, right Off / Amber / Red, ENGINE LIMIT Off / On, the red line */
+	/** FlyDamageLampMeshes slots: left Off / Amber / Red, right Off / Amber / Red, ENGINE LIMIT Off / On, the red line lit,
+	 *  the red line unlit */
 	constexpr int32 ConsoleFlyLampLeft = 0;
 	constexpr int32 ConsoleFlyLampRight = 3;
 	constexpr int32 ConsoleFlyLampLimitOff = 6;
 	constexpr int32 ConsoleFlyLampLimitOn = 7;
 	constexpr int32 ConsoleFlyLampRedLine = 8;
-	constexpr int32 ConsoleFlyLampCount = 9;
+	constexpr int32 ConsoleFlyLampRedLineOff = 9;
+	constexpr int32 ConsoleFlyLampCount = 10;
 
 	/** Panel frames without the mesh (+Z out of the panel toward the pilot, +X up it). Hood face leans back 11.3 deg, the
 	 *  slope rises 23.6 deg. */
@@ -207,6 +209,7 @@ AFlightDeckConsole::AFlightDeckConsole()
 	EngineLimitLampOffMeshAsset = Kit(TEXT("SM_FlightDeck_EngineLimitLamp_Off"));
 	EngineLimitLampOnMeshAsset = Kit(TEXT("SM_FlightDeck_EngineLimitLamp_On"));
 	ThrottleRedLineMeshAsset = Kit(TEXT("SM_FlightDeck_ThrottleRedLine"));
+	ThrottleRedLineOffMeshAsset = Kit(TEXT("SM_FlightDeck_ThrottleRedLine_Off"));
 }
 
 void AFlightDeckConsole::OnConstruction(const FTransform& Transform)
@@ -338,12 +341,12 @@ void AFlightDeckConsole::GatherParts(TArray<FDeckPart>& OutParts) const
 	Add(DoorLampHold, DoorAirPanel, DoorAirSocketLampHold, FTransform(FVector(-1.5f, 11.0f, 1.0f)), One);
 	Add(DoorLampLoose, DoorAirPanel, DoorAirSocketLampLoose, FTransform(FVector(-4.5f, 11.0f, 1.0f)), One);
 
-	// F7a (build_f7a.py LAMP_SPOTS, deck y / z -> UE -Y / Z, on the hood face's plane): THRUSTER LEFT and RIGHT side by
-	// side between the course ball and the radar, ENGINE LIMIT above them; tiles +Z out of the face, +X up it. The red
-	// line on the quadrant top's arc centre
-	Add(ThrusterLampL, ConsoleMesh, ConsoleSocketThrusterLampL, FTransform(ConsolePanelRotation(ConsoleHoodTiltDeg), FVector(-5.2f, -34.75f, 88.0f)), One);
-	Add(ThrusterLampR, ConsoleMesh, ConsoleSocketThrusterLampR, FTransform(ConsolePanelRotation(ConsoleHoodTiltDeg), FVector(-5.2f, -23.25f, 88.0f)), One);
-	Add(EngineLimitLamp, ConsoleMesh, ConsoleSocketEngineLimit, FTransform(ConsolePanelRotation(ConsoleHoodTiltDeg), FVector(-3.9f, -29.0f, 94.5f)), One);
+	// F7a (build_f7a.py LAMP_SPOTS, deck y / z -> UE -Y / Z, on the hood face's plane): the 1.5x tiles in one column
+	// between the course ball and the radar, ENGINE LIMIT on top, THRUSTER LEFT, THRUSTER RIGHT under it; tiles +Z out of
+	// the face, +X up it. The red line on the quadrant top's arc centre
+	Add(EngineLimitLamp, ConsoleMesh, ConsoleSocketEngineLimit, FTransform(ConsolePanelRotation(ConsoleHoodTiltDeg), FVector(-3.4f, -29.0f, 97.0f)), One);
+	Add(ThrusterLampL, ConsoleMesh, ConsoleSocketThrusterLampL, FTransform(ConsolePanelRotation(ConsoleHoodTiltDeg), FVector(-5.0f, -29.0f, 89.0f)), One);
+	Add(ThrusterLampR, ConsoleMesh, ConsoleSocketThrusterLampR, FTransform(ConsolePanelRotation(ConsoleHoodTiltDeg), FVector(-6.6f, -29.0f, 81.0f)), One);
 	Add(ThrottleRedLine, ThrottleQuadrant, QuadrantSocketRedLine, FTransform(ConsoleRedLinePivot), One);
 }
 
@@ -424,11 +427,13 @@ void AFlightDeckConsole::PlaceParts()
 		UStaticMesh* RedLine = LoadMeshIfPresent(ThrottleRedLineMeshAsset);
 		bRedLineMesh = RedLine != nullptr;
 		FlyDamageLampMeshes[ConsoleFlyLampRedLine] = RedLine ? RedLine : TTMEva::LoadEvaArt(TEXT("SM_Airlock_Lens_Red_On"));
+		// Unlit: the real mark's _Off; with the stand-in lens, nothing (hidden)
+		FlyDamageLampMeshes[ConsoleFlyLampRedLineOff] = bRedLineMesh ? LoadMeshIfPresent(ThrottleRedLineOffMeshAsset) : nullptr;
 		ThrusterLampL->SetStaticMesh(FlyDamageLampMeshes[ConsoleFlyLampLeft]);
 		ThrusterLampR->SetStaticMesh(FlyDamageLampMeshes[ConsoleFlyLampRight]);
 		EngineLimitLamp->SetStaticMesh(FlyDamageLampMeshes[ConsoleFlyLampLimitOff]);
-		ThrottleRedLine->SetStaticMesh(FlyDamageLampMeshes[ConsoleFlyLampRedLine]);
-		ThrottleRedLine->SetVisibility(false);
+		ThrottleRedLine->SetStaticMesh(FlyDamageLampMeshes[ConsoleFlyLampRedLineOff]);
+		ThrottleRedLine->SetVisibility(FlyDamageLampMeshes[ConsoleFlyLampRedLineOff] != nullptr);
 		ShownThrusterLevel[0] = ShownThrusterLevel[1] = -1;
 		ShownEngineLimit = -1;
 		ShownCapLever01 = -1.0f;
@@ -490,6 +495,8 @@ void AFlightDeckConsole::PlaceParts()
 	SpeedNeedle->SetRelativeRotation((SpeedNeedleRest.Quaternion() * FRotator(0.0f, NeedleEmptyYawDeg, 0.0f).Quaternion()).Rotator());
 	FuelNeedle->SetRelativeRotation((FuelNeedleRest.Quaternion() * FRotator(0.0f, NeedleFullYawDeg, 0.0f).Quaternion()).Rotator());
 	HullNeedle->SetRelativeRotation((HullNeedleRest.Quaternion() * FRotator(0.0f, NeedleFullYawDeg, 0.0f).Quaternion()).Rotator());
+	// Lamps dark, the unlit red line at the top of the scale
+	ApplyFlyDamageLamps(0, 0, false, 1.0f);
 }
 
 void AFlightDeckConsole::SetLamp(bool bLit)
@@ -530,12 +537,8 @@ void AFlightDeckConsole::RefreshFlyDamageLamps()
 	}
 	const FShipFlyDamageState& Fly = Nav->GetFlyDamageState();
 	auto Level = [](EShipPodFlyState Pod) { return Pod == EShipPodFlyState::Broken ? 2 : (Pod == EShipPodFlyState::Dented ? 1 : 0); };
-	// The red line where the lever gives the cap: the lever's speed runs from the cruise floor (MinSpeedMs; the nav does
-	// not replicate it, so the tuning default) to the leg's MaxSpeedMs
-	const float MaxSpeed = Nav->GetLegInfo().MaxSpeedMs;
-	const float MinSpeed = FShipNavTuning().MinSpeedMs;
-	const float CapLever01 = MaxSpeed > MinSpeed + 1.0f ? (Fly.CapSpeedMs - MinSpeed) / (MaxSpeed - MinSpeed) : 1.0f;
-	ApplyFlyDamageLamps(Level(Fly.LeftPod), Level(Fly.RightPod), Fly.bCapOn, CapLever01);
+	// The red line where the lever gives the cap (the nav works it out from the mode's speed range and replicates it)
+	ApplyFlyDamageLamps(Level(Fly.LeftPod), Level(Fly.RightPod), Fly.bCapOn, Fly.CapLeverFraction);
 }
 
 void AFlightDeckConsole::ApplyFlyDamageLamps(int32 LeftLevel, int32 RightLevel, bool bCapOn, float CapLever01)
@@ -574,9 +577,16 @@ void AFlightDeckConsole::ApplyFlyDamageLamps(int32 LeftLevel, int32 RightLevel, 
 	{
 		return;
 	}
-	ThrottleRedLine->SetVisibility(bCapOn && ThrottleRedLine->GetStaticMesh() != nullptr);
-	const float Lever01 = FMath::Clamp(CapLever01, 0.0f, 1.0f);
-	if (bCapOn && !FMath::IsNearlyEqual(Lever01, ShownCapLever01, 0.001f))
+	// Lit at the cap; without one the unlit mark (SM_FlightDeck_ThrottleRedLine_Off) at the top of the scale, where the
+	// nav's CapLeverFraction sits then too (hidden if there is no unlit mesh)
+	UStaticMesh* LineMesh = FlyDamageLampMeshes[bCapOn ? ConsoleFlyLampRedLine : ConsoleFlyLampRedLineOff].Get();
+	if (ThrottleRedLine->GetStaticMesh() != LineMesh && LineMesh)
+	{
+		ThrottleRedLine->SetStaticMesh(LineMesh);
+	}
+	ThrottleRedLine->SetVisibility(LineMesh != nullptr);
+	const float Lever01 = bCapOn ? FMath::Clamp(CapLever01, 0.0f, 1.0f) : 1.0f;
+	if (LineMesh && !FMath::IsNearlyEqual(Lever01, ShownCapLever01, 0.001f))
 	{
 		ShownCapLever01 = Lever01;
 		// Turned like the lever (AnimateFromNav); the stand-in lens rides out along the arc, the real mark has it built in

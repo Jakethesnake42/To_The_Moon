@@ -655,7 +655,8 @@ void ADockingStation::UpdateMonitor(float DeltaSeconds, bool bNear)
 		FeedTarget = TTMHullCam::MakeFeedTarget(this, TEXT("DockFeed"));
 		Capture->TextureTarget = FeedTarget;
 		ScreenMID->SetTextureParameterValue(DockStationParamFeed, FeedTarget);
-		ScreenMID->SetScalarParameterValue(DockStationParamChannel, 0.0f);
+		// The label atlas row = the EHullCamChannel value: 6 reads DOCK
+		ScreenMID->SetScalarParameterValue(DockStationParamChannel, static_cast<float>(EHullCamChannel::Dock));
 		ScreenMID->SetScalarParameterValue(DockStationParamRoll, 0.0f);
 	}
 	if (!DockMount.IsValid() && World->GetTimeSeconds() >= NextMountLookup)

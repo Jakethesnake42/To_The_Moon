@@ -2881,15 +2881,17 @@ None blocking. To react to in play:
   - `bActive` (Flight or the docking approach, and not `NavFlyDamageOff`), `bDebugOff`;
   - `PullSide` (`EShipPullSide` None / Left / Right / Both), `LeftPod` / `RightPod` (`EShipPodFlyState` Working / Dented /
     Broken; Left = port = ThrusterLeft), `PullDegS` (+ = right);
-  - `bCapOn` and `CapSpeedMs` (the ENGINE LIMIT lamp and the red line), `bOverRedLine`;
-  - `bCoughing`, `CoughSerial`, `bCoughLong`, `NextCoughServerTime`;
-  - `RelightSerial`, `bRelightLeft`; `bAutoWeave`.
+  - `bCapOn` and `CapSpeedMs` (the ENGINE LIMIT lamp and the red line), `CapLeverFraction` (0..1: the lever position
+    that asks for the cap, from the min speed in Flight, 0 in the docking approach; 1 without a cap), `bOverRedLine`;
+  - `bCoughing`, `CoughSerial`, `bCoughLong`, `CoughServerTime`, `NextCoughServerTime`;
+  - `RelightSerial`, `bRelightLeft`, `RelightServerTime`; `bAutoWeave`.
   - The pod and cap fields follow the zone states in every mode (lamps on the pad too); they change the flying only while
     `bActive`.
 - Events (`BlueprintAssignable`, fired on the server at once and on clients from the replicated block):
   `OnEngineCough(bool bLong)`, `OnEngineCatch()` (also when a reseat, a mode change or a mission reset ends a cough),
-  `OnThrusterBackOnline(bool bLeft)` (only in Flight or the approach, never at a mission reset or the yard),
-  `OnFlyDamageChanged()` (a lamp field changed).
+  `OnThrusterBackOnline(bool bLeft)` (only in Flight or the approach, never at a mission reset or the yard). Clients fire
+  a cough or a relight only if its server stamp is under 2 s old, so a late joiner replays no old cough, catch or PA;
+  `OnFlyDamageChanged()` (a lamp field changed; it does fire for a joiner, to set the lamps).
 - `FString BuildFlyDamageSummary()`: "pull L 2.0 | cap 105 | cough 3.2 s | AUTO weave"; the nav HUD line already shows it.
 - `const FShipAutoWeavePath& GetAutoWeavePath()` (server): AUTO's scripted path, for the asteroid re-aim.
 - Tuning: `FShipNavTuning::FlyDamage` (`FShipFlyDamageTuning`), on the mission template's `FlightTuning`.
@@ -2925,13 +2927,19 @@ lights, lines and the PA are gameplay-coder's, from the block and events.
     degrees into each weave turn.
     - On the rail it stays on schedule; off the rail (after a jolt, or capped) it weaves about the centre line.
     - Peak bank 17 degrees x `AutoFeltScale` = 0.09 g: under `CalmG`, so loose bodies stay asleep and nothing is kicked.
-    - A rock's jolt drops the path for 3 s (the jolt is felt), then a new path starts.
+    - A rock's jolt restarts the path from the jolted ship with the jolt built in as a smooth swing (about 8 m and
+      2.6 degrees for a Heavy hit, gone in a few seconds; `AutoWeaveJoltSeconds`), so it is felt and the path stays
+      scripted.
     - A fixed pod gets a return path (no weave) back to the rail.
   - Both pods Broken: no change to its line (the rail, or its normal steering with the heavy turns).
   - In the docking approach AUTO trims the pull out and holds the lean (no weave: it lines up on the gate).
-- **Re-aim (Economy D31):** each asteroid re-aim snapshot carries the path (`FAsteroidAimSnapshot::Weave`). While it is
-  active, crossers are aimed at the path's offset at their crossing point, exact whatever the speed does, on the server
-  and on every client. The weave is never a dodge.
+- **Re-aim (Economy D31):** each asteroid re-aim snapshot carries the path and AUTO's speed model
+  (`FAsteroidAimSnapshot::Weave`, an `FShipAutoWeaveAim`: one bit when there is no path, 16 floats when there is).
+  While it is active, crossers are aimed at the path's offset at their crossing point, timed along the path (the nose
+  distance, AUTO's speed easing to its target, the next known cough's dip), on the server and on every client.
+  - Every new path (a weave starting, a pod fixed, a re-anchor, a rock's jolt) adds a path-change snapshot
+    (`bPathChange`, at most 16 a field): every crosser already turned and still ahead turns again toward the new path.
+    So rocks aimed at the old line follow the new one, and neither the weave nor its end is a dodge.
 - **Outside bodies:** spacewalkers already get the nav's felt push (`GetFeltPushWorldCmS2`), so the lean that holds a
   pulling ship straight pushes them sideways (0.14 g at a Broken pod). Grip break stays off on AUTO, as before.
 - **200 ms:** nothing new on the input path. The held yoke goes out about 30 times a second and the pull is constant, so
@@ -2964,7 +2972,7 @@ lights, lines and the PA are gameplay-coder's, from the block and events.
 | `AutoWeaveBankDeg` | 5 | extra bank into each weave turn |
 | `AutoWeaveFadeInCycles` | 1 | the weave grows in over this |
 | `AutoWeaveReturnSeconds` | 2 | AUTO's path back to the rail (time constant) |
-| `AutoWeaveResumeAfterJoltSeconds` | 3 | normal steering after a rock's jolt |
+| `AutoWeaveJoltSeconds` | 1.4 | a rock's jolt swings AUTO's path over about this long (longer = a bigger swing) |
 | `EngineCapSpeedMs` | 105 | CSV `Flight.EngineCapSpeedMs` |
 | `RedLineMarginMs` | 2 | lever this far above the cap = past the red line |
 | `CoughMinSeconds` / `CoughMaxSeconds` | 8 / 14 | CSV `Flight.CoughMinSeconds` / `CoughMaxSeconds` |
@@ -2984,21 +2992,25 @@ from then on the flying is today's bit for bit (scales exactly 1, the pull exact
 Reads physics-netcode's replicated `UShipNavComponent::GetFlyDamageState()` and events; nothing here changes the flying
 or the money (no bill line, `CheckLateArrival` untouched).
 - **Lamps** (`AFlightDeckConsole`, every machine): THRUSTER LEFT / RIGHT tiles (off, amber Dented, red Broken, steady)
-  and ENGINE LIMIT on the hood face between the course ball and the radar (build_f7a.py's spots; optional console
+  and ENGINE LIMIT, 1.5x tiles in one column (ENGINE LIMIT on top) on the hood face between the course ball and the
+  radar (build_f7a.py's spots; optional console
   sockets `Lamp_ThrusterL`, `Lamp_ThrusterR`, `Lamp_EngineLimit`). The red line sits on the quadrant top's arc centre and
-  turns like the lever to where the lever gives the cap ((cap - MinSpeedMs) / (MaxSpeedMs - MinSpeedMs), 0.41 at 105 m/s);
-  hidden without a cap. Until the tiles are imported, the airlock lenses stand in.
+  turns like the lever to where the lever gives the cap (the replicated `CapLeverFraction`, about 0.41 at 105 m/s);
+  without a cap, the unlit `SM_FlightDeck_ThrottleRedLine_Off` sits at the top of the scale. The DOCK station's screen
+  reads DOCK (label row 6 = `EHullCamChannel::Dock`). Until the tiles are imported, the airlock lenses stand in.
 - **Feedback** (`UFlyDamageFeedbackSubsystem`, local on every machine): a cough plays SFX_EngineCough (2D), NS_EngineCough
   at both pods' `Exhaust` sockets (NS_SmokeWisp until imported) and dips the cabin lights to 30 % until the catch
   (SFX_EngineCatch, lights back over 0.4 s). Cabin lights = lights tagged `CabinLight`, else every non-static local light
-  not on a pawn. A pod back online: SFX_ThrusterRelight at that pod's nozzle and Gibby's "Port / Starboard thruster back
+  inside the hull's box (world X -220..220, Y -2700..-380, Z 0..450), not on a pawn; found once per level. A pod back online: SFX_ThrusterRelight at that pod's nozzle and Gibby's "Port / Starboard thruster back
   online!".
 - **Lines:** the pilot and copilot panels add "Port thruster out: she pulls left.", "ENGINE LIMIT 105 m/s: keep the lever
   under the red line.", "PAST THE RED LINE ..." and "Glass blocked: fly by the hull camera (5 NOSE) or AUTO."; the Next
   step says "Engine coughing: reseat the junction box in the engine bay" while the cap is on.
 - **5 NOSE:** `EHullCamChannel::Nose = 5` (DOCK moved to 6; enum properties save by name, so placed DOCK mounts keep
   it); the knob cycles AUTO, 1-5. It snaps to the nose cone's `HullCam_Nose`. AUTO picks NOSE in Flight while there is
-  junk on the glass or the Holed windshield is taped, and nobody outside is seen by a camera; the monitor stays on then.
+  junk on the glass and nobody outside is seen by a camera; the monitor stays on then. **Tape does not count** (main
+  session's call, 18 Dec 2026): the taped Holed windshield is the copilot's pane, so the pilot still sees out. A placed
+  selector with the old 5-entry `DetentYawDeg` steps on by its last spacing for 5 NOSE.
 - **Junk spots:** a replicated `FShipZoneNetState::JunkSpots` (2 bits a piece): the server gives each new piece the first
   free spot, the pilot's front pane over the reticle, then the pilot's side pane, then higher on the front pane. Pieces
   keep their spot until scraped. Every machine moves the pieces there (game worlds only).

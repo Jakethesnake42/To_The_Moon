@@ -27,6 +27,8 @@ namespace TTMHullCamSelectorLocal
 
 	/** Without the plate's Knob socket: the plate centre, on its face. */
 	const FVector HullCamSelectorKnobFallback(0.0f, 0.0f, 0.6f);
+	/** The detent spacing (deg) when DetentYawDeg has a single entry. */
+	constexpr float HullCamSelectorDetentStepDeg = 30.0f;
 }
 
 AHullCamSelector::AHullCamSelector()
@@ -174,7 +176,19 @@ void AHullCamSelector::ApplyKnob(bool bClickIfTurned)
 	if (MovingMesh && bKnobRestRecorded)
 	{
 		const int32 Index = static_cast<int32>(GetChannel());
-		const float Yaw = DetentYawDeg.IsValidIndex(Index) ? DetentYawDeg[Index] : 0.0f;
+		// A placed selector may have saved the F6d 5-entry array: past its end, keep stepping by its last spacing (30 deg),
+		// so 5 NOSE still gets its own detent
+		float Yaw = 0.0f;
+		if (DetentYawDeg.IsValidIndex(Index))
+		{
+			Yaw = DetentYawDeg[Index];
+		}
+		else if (DetentYawDeg.Num() > 0)
+		{
+			const int32 Last = DetentYawDeg.Num() - 1;
+			const float Step = Last > 0 ? DetentYawDeg[Last] - DetentYawDeg[Last - 1] : TTMHullCamSelectorLocal::HullCamSelectorDetentStepDeg;
+			Yaw = DetentYawDeg[Last] + Step * static_cast<float>(Index - Last);
+		}
 		MovingMesh->SetRelativeRotation((KnobRestRotation.Quaternion() * FRotator(0.0f, Yaw, 0.0f).Quaternion()).Rotator());
 	}
 	if (bClickIfTurned && KnobState.TurnCount != ShownTurnCount)

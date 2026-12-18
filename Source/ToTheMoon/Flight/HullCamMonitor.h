@@ -26,7 +26,7 @@ class UTextureRenderTarget2D;
  *    otherwise. Warm-up WarmUpSeconds (M_HullCamScreen's PowerOn 0 to 1, SFX_HullCamOn at the Screen socket), collapse
  *    OffSeconds (1 to 0).
  *  - AUTO: the camera that sees an adrift crew member; else the one that sees whoever has the most tether out; else
- *    5 NOSE in Flight while junk or tape blinds the glass (F7a; the monitor stays on then too); else 1 DOOR. Re-picked AutoPickHz times a second, each pick held at least AutoHoldSeconds. A camera sees someone inside
+ *    5 NOSE in Flight while junk blinds the pilot's glass (F7a; the monitor stays on then too); else 1 DOOR. Re-picked AutoPickHz times a second, each pick held at least AutoHoldSeconds. A camera sees someone inside
  *    its view and nearer than SeeRangeCm. A channel change (or a knob turn) rolls the picture (Roll 0 to 1 in RollSeconds).
  *  - The feed: one SceneCaptureComponent2D, moved to the chosen camera's Lens before each capture, into RT_HullCam
  *    (160 x 120, from the screen material's Feed parameter), by hand at CaptureHz, only while the screen is on and the
@@ -62,8 +62,8 @@ public:
 	/** Any side: the first monitor in the world, or null. */
 	static AHullCamMonitor* FindInWorld(const UObject* WorldContextObject);
 
-	/** Any side (F7a.5): junk on the nose glass (it all lands on the pilot's panes) or the Holed windshield taped over, in
-	 *  Flight. The AUTO channel then shows 5 NOSE while nobody is outside, and the monitor stays on. */
+	/** Any side (F7a.5): junk on the nose glass (it all lands on the pilot's panes), in Flight. The taped windshield does
+	 *  not count: it is the copilot's pane. The AUTO channel then shows 5 NOSE while nobody is outside, and the monitor stays on. */
 	static bool IsPilotGlassBlindInFlight(const UObject* WorldContextObject);
 
 	/** Local: the feed's exposure (EV, the HullCamExposure debug command), applied from the next capture. */

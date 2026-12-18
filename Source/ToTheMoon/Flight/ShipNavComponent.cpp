@@ -770,12 +770,6 @@ void UShipNavComponent::ApplyHazardJolt(float YawDegS, float RollDegS, float Spe
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] %s: off the AUTO schedule (AUTO flies the rest of the leg; Cruise may end a little late)."), Why);
 	}
 
-	// F7a: a weaving AUTO flies normally for a moment so the jolt is felt, then starts a new weave path
-	if (AutoWeavePath.bActive)
-	{
-		StopAutoWeave(Why, GetServerNow() + ActiveTuning.FlyDamage.AutoWeaveResumeAfterJoltSeconds);
-	}
-
 	// Rates decay toward the yoke / AUTO target over AttitudeResponseSeconds, so this is a jolt, not a turn
 	const FShipNavTuning& T = ActiveTuning;
 	Sim.YawRate = FMath::Clamp(Sim.YawRate + YawDegS, -2.0f * T.MaxYawRateDegS - 10.0f, 2.0f * T.MaxYawRateDegS + 10.0f);
@@ -783,6 +777,13 @@ void UShipNavComponent::ApplyHazardJolt(float YawDegS, float RollDegS, float Spe
 	if (SpeedLossMs > 0.0f)
 	{
 		Sim.Speed = FMath::Max(T.MinSpeedMs, Sim.Speed - SpeedLossMs);
+	}
+
+	// F7a: a weaving AUTO takes the jolt inside its scripted path, anchored at the speed after the hit (felt, and the
+	// crossers re-aim at the jolted path at once: Economy D31)
+	if (AutoWeavePath.bActive)
+	{
+		JoltAutoWeave(YawDegS, RollDegS, Why);
 	}
 
 	UE_LOG(LogShipNav, Log, TEXT("[Nav] %s: jolt yaw %+.1f roll %+.1f deg/s, speed -%.1f m/s (now %.0f m/s)."),

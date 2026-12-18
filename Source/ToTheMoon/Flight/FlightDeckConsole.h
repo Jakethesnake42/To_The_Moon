@@ -320,6 +320,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
 	TSoftObjectPtr<UStaticMesh> ThrottleRedLineMeshAsset;
 
+	/** F7a: the red line unlit, shown at the top of the scale while there is no cap (same pivot as the lit one). */
+	UPROPERTY(EditAnywhere, Category = "Flight Deck|Art")
+	TSoftObjectPtr<UStaticMesh> ThrottleRedLineOffMeshAsset;
+
 	/** F7a: without SM_FlightDeck_ThrottleRedLine, the stand-in lens sits this far from the arc centre (the top's radius). */
 	UPROPERTY(EditAnywhere, Category = "Flight Deck|Fly Damage", meta = (ClampMin = "0", Units = "Centimeters"))
 	float RedLineFallbackRadiusCm = 30.5f;

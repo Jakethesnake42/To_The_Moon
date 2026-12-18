@@ -83,6 +83,11 @@ struct FShipFlyDamageState
 	UPROPERTY(BlueprintReadOnly, Category = "Flight|Damage")
 	float CapSpeedMs = 0.0f;
 
+	/** Where the red line sits on the throttle lever (0..1): the lever position that asks for CapSpeedMs with the current
+	 *  mode's speed range (the lever's low end is MinSpeedMs in Flight, 0 in the docking approach). 1 = no cap. */
+	UPROPERTY(BlueprintReadOnly, Category = "Flight|Damage")
+	float CapLeverFraction = 1.0f;
+
 	/** The throttle lever asks for more than the cap: the coughs come faster (4-7 s) and last longer. */
 	UPROPERTY(BlueprintReadOnly, Category = "Flight|Damage")
 	bool bOverRedLine = false;
@@ -99,6 +104,10 @@ struct FShipFlyDamageState
 	UPROPERTY(BlueprintReadOnly, Category = "Flight|Damage")
 	bool bCoughLong = false;
 
+	/** Server time the last cough started (a joiner fires no cough or catch for an old one). */
+	UPROPERTY(BlueprintReadOnly, Category = "Flight|Damage")
+	double CoughServerTime = 0.0;
+
 	/** When the next cough is due (server time; 0 = none planned). For the debug line. */
 	UPROPERTY(BlueprintReadOnly, Category = "Flight|Damage")
 	double NextCoughServerTime = 0.0;
@@ -110,6 +119,10 @@ struct FShipFlyDamageState
 	/** The pod of the last relight: true = port (ThrusterLeft). */
 	UPROPERTY(BlueprintReadOnly, Category = "Flight|Damage")
 	bool bRelightLeft = false;
+
+	/** Server time of the last relight (a joiner fires no relight for an old one). */
+	UPROPERTY(BlueprintReadOnly, Category = "Flight|Damage")
+	double RelightServerTime = 0.0;
 
 	/** AUTO is flying its scripted weave right now (the course ball rocks). */
 	UPROPERTY(BlueprintReadOnly, Category = "Flight|Damage")
@@ -123,7 +136,7 @@ struct FShipFlyDamageState
 	{
 		return bActive != Other.bActive || bDebugOff != Other.bDebugOff || PullSide != Other.PullSide || LeftPod != Other.LeftPod
 			|| RightPod != Other.RightPod || bCapOn != Other.bCapOn || CapSpeedMs != Other.CapSpeedMs || bOverRedLine != Other.bOverRedLine
-			|| bAutoWeave != Other.bAutoWeave;
+			|| bAutoWeave != Other.bAutoWeave || CapLeverFraction != Other.CapLeverFraction;
 	}
 };
 
@@ -170,12 +183,75 @@ struct FShipAutoWeavePath
 	UPROPERTY()
 	float FadeM = 720.0f;
 
+	/** A rock's jolt at the anchor: a sideways swing K s^2 / 2 e^(-s / JoltLengthM) (curvature K at the anchor, 1/m; smooth
+	 *  in position and slope, gone again after a few JoltLengthM). 0 = none. */
+	UPROPERTY()
+	float JoltCurvature = 0.0f;
+
+	UPROPERTY()
+	float JoltLengthM = 100.0f;
+
 	/** The offset (m) and slope at route distance X; OutWeaveShare = the weave's fade x sin (-1..1, for the bank).
 	 *  Before the anchor it holds the anchor's values. */
 	TOTHEMOON_API void Evaluate(double X, FVector2D& OutOffset, FVector2D& OutSlope, float& OutWeaveShare) const;
 
 	/** Just the offset at X (m). */
 	TOTHEMOON_API FVector2D GetOffsetAt(double X) const;
+};
+
+/**
+ *  F7a: AUTO's path as the asteroid re-aim needs it (FAsteroidAimSnapshot::Weave), with what times the ship along it: the
+ *  speed model (AUTO eases from SpeedMs to TargetSpeedMs with SpeedResponseSeconds) and the next known cough. On the wire
+ *  only a bit when inactive; the payload (16 floats and a bit) when active. RoundForNet makes the server's copy what clients get, so
+ *  every machine re-aims with the very same numbers.
+ */
+USTRUCT()
+struct FShipAutoWeaveAim
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FShipAutoWeavePath Path;
+
+	/** Speed at the snapshot (m/s), the speed AUTO eases to (the lower of cruise and the cap) and the time constant (s). */
+	UPROPERTY()
+	float SpeedMs = 0.0f;
+
+	UPROPERTY()
+	float TargetSpeedMs = 0.0f;
+
+	UPROPERTY()
+	float SpeedResponseSeconds = 4.0f;
+
+	/** On the AUTO rail: the distance runs at SpeedMs exactly, whatever the nose does. */
+	UPROPERTY()
+	bool bOnRail = false;
+
+	/** The next (or running) cough: seconds from the snapshot (< 0 = none) and the distance it costs (m, the dip's area). */
+	UPROPERTY()
+	float CoughInSeconds = -1.0f;
+
+	UPROPERTY()
+	float CoughLossM = 0.0f;
+
+	bool IsActive() const { return Path.bActive; }
+
+	/** Rounds the doubles to what NetSerialize sends. */
+	TOTHEMOON_API void RoundForNet();
+
+	/** Seconds for the ship to get from route distance FromX to ToX along the path (>= 0). */
+	TOTHEMOON_API double PredictSecondsToX(double FromX, double ToX) const;
+
+	TOTHEMOON_API bool NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSuccess);
+};
+
+template<>
+struct TStructOpsTypeTraits<FShipAutoWeaveAim> : public TStructOpsTypeTraitsBase2<FShipAutoWeaveAim>
+{
+	enum
+	{
+		WithNetSerializer = true
+	};
 };
 
 /**
@@ -244,9 +320,11 @@ struct FShipFlyDamageTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fly Damage|AUTO", meta = (ClampMin = "0.5", ClampMax = "10", Units = "Seconds"))
 	float AutoWeaveReturnSeconds = 2.0f;
 
-	/** After a rock's jolt AUTO flies normally this long (the jolt is felt), then starts a new weave path. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fly Damage|AUTO", meta = (ClampMin = "0", ClampMax = "10", Units = "Seconds"))
-	float AutoWeaveResumeAfterJoltSeconds = 3.0f;
+	/** A rock's jolt swings AUTO's weave path over about this long (s): the path restarts from the jolted ship with the
+	 *  jolt's turn built in, so the jolt is felt and the crossers re-aim at the new path at once (no dodge). With 1.4 a
+	 *  Heavy hit's 8 deg/s swings the ship about 8 m and 2.6 degrees off its path, then back. Longer = a bigger swing. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fly Damage|AUTO", meta = (ClampMin = "0.2", ClampMax = "5", Units = "Seconds"))
+	float AutoWeaveJoltSeconds = 1.4f;
 
 	// ---- Engine cap and cough ("how sick a holed engine is") ----
 
