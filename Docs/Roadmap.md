@@ -32,6 +32,16 @@ Milestones and what's next. The main session keeps this current with Jake.
    `Docs/Pillbox_Plan.md` (full spec and art, 18 Dec 2026; the short version is `Docs/ShipLayout_Plan.md` section 11).
    Its roof mount is built (capped) in the 4F layout pass. In the shop: 7,500 credits, unlocked after 3 runs through an
    asteroid field (`Docs/RewardLoop_Plan.md` section 6).
+6. **Feel and polish (low priority, Jake 18 Dec 2026)** — not started, slots in whenever an owner is free:
+   - **Motion illusion out of the windows:** the ship never moves, so add things that pass close by: space dust streaks,
+     Gopher Spacelines lane beacons on the lane walls, roadside billboards, the planet you left shrinking behind, the sun
+     sweeping across the cabin when you turn, a Gibby bobblehead and air freshener that react to the felt push. All
+     cosmetic, every machine, from the nav state; nothing new replicated. Stages V1-V4 in `Docs/MotionIllusion_Plan.md`
+     (V1, dust plus the shrinking Earth, is the smallest test). After the 4F layout pass makes the portholes real glass.
+   - **Crew animations:** sitting (pilot hands on the yoke with IK, copilot, any seat, look and jolt lean), spacewalk
+     floating (rail climb, brace, float, puffs, flail and tumble, reel) and floating when the cabin loses gravity (needs
+     a cabin float movement mode, minimum spec in its section 7). Stages A1-A5 in `Docs/CrewAnimation_Plan.md`; A1 (seats)
+     first, A2-A3 after F6, A4 with the gravity flicker event, A5 with the alien crew mesh.
 
 Mission phases for milestones 3-5 (boarding, checks, stowaways, services, unload, refuel hose, side gigs) are staged in `Docs/MissionFlow_Plan.md` (Build stages).
 
