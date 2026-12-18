@@ -293,6 +293,53 @@ paperwork fraud."). The rating changes nothing else in milestone 3 (reputation i
 
 ### 12. The results screen
 
+**Update, 18 Dec 2026 (Jake: "too much information, it feels dull to process"): the report card opens on a one-glance
+summary; the full statement below moves behind a FULL STATEMENT button.** Same information, nothing removed.
+
+```
+ GOPHER SPACELINES  -  RUN REPORT                                      RUN COMPLETE
+ Depot Run 001  |  Cargo run to Gibby's Orbital Depot  |  9:41
+
+ NET LOSS                                                  [ SEE ME ]  (TOWED stamp beside it when towed)
+ -3,150
+ [######..........................]   12% of the best possible (2,500)
+ "Gibby would like a word."  - Gibby
+
+ +-------------+ +-------------+ +-------------+ +--------------+ +----------------+
+ | CARGO       | | PASSENGERS  | | HULL        | | FUEL SPILLED | | CHECKS SKIPPED |
+ | 2/4         | | 3/4         | | 87%         | | 80 L         | | 2              |
+ | [#][#][#][#]| | [#][#][#][ ]| | Repairs 400 | | Surges 3/4   | | 1 faked,       |
+ | 1 damaged,  | | 1 missed,   | |             | |              | | 2 backfired    |
+ | 2 lost      | | 1 upset     | |             | |              | |                |
+ +-------------+ +-------------+ +-------------+ +--------------+ +----------------+
+
+ PAY 540    + BONUS 0    - FEES 3,690
+ Biggest bites: Cargo losses 1,600  |  Fuel 840  |  Late fees 750  (+2 more)
+
+ [ FULL STATEMENT ]   CONTINUE when the crew has finished arguing.          [ CONTINUE ]
+```
+
+- **Read order:** the net (64 pt, teal or red), Gibby's stamp beside it, a meter of this run against the best possible
+  net (filled in the stamp's colour), Gibby's line. Then the tallies, then where the money went.
+- **Tally tiles** show only what the run had: CARGO (crates delivered of total; one pip per crate, teal = intact and on
+  time, orange = damaged or late, red = lost, forfeited, undelivered or smashed), PASSENGERS (flew of booked; one pip
+  per passenger in their mood colour, except Fine, which is slate because its cream vanishes on the card; a red
+  outline = didn't fly). A run with no crates shows no CARGO tile: passenger luggage is not cargo, and lost bags are
+  in the PASSENGERS note ("2 bags lost"). Pips are 20 px with 3 px edges (5 px when hollow) so they hold up when the
+  card scales down to a 650 px client window, HULL (% at docking, or TOWED), FUEL SPILLED (litres, or
+  FUEL % at arrival with no refuel figures), CHECKS SKIPPED (only with a checklist record). Each tile is a heading, a
+  big value, optional pips and one short line built from the non-zero counts ("1 damaged, 2 lost"), or a clean-run
+  line ("All intact, on time", "By the book", "Not a scratch").
+- **Money:** one line, PAY + BONUS - FEES (bonus hidden at 0, "NO FEES" when clean), and the three biggest fee
+  categories. Every fee line, the receipt, the manifest and the ship's record are on the full statement.
+- **FULL STATEMENT / BACK TO SUMMARY** is local to each player (reading it does not move anyone else's screen); every
+  showing opens on the summary. The crew list moved to the top of the full statement; the statement ends with its own
+  net line so it reads on its own.
+- Future lines (Rocks busted, funny stats, the Incentive Report) go in as a tile or on the full statement, never as
+  extra lines on the summary.
+
+The original single-page layout, now the FULL STATEMENT page:
+
 A UMG widget on every player's screen, styled as a Gopher Spacelines "Statement of Account" (a 1960s airline bill).
 
 ```
