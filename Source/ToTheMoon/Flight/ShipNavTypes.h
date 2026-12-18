@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Engine/NetSerialization.h"
 #include "Flight/ShipDockingTypes.h"
+#include "Flight/ShipFlyDamageTypes.h"
 #include "ShipNavTypes.generated.h"
 
 /** Log category for the ship's nav state (flight sim, autopilot, pilot input, exterior). */
@@ -412,6 +413,10 @@ struct FShipNavTuning
 	/** F7: docking from the docking station (the approach gate, the turnaround, the back-in, contact, AUTO's attempts). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking")
 	FShipDockingFlightTuning Docking;
+
+	/** F7a: damage changes flying (a pulling pod, the engine cap and cough, AUTO's weave). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fly Damage")
+	FShipFlyDamageTuning FlyDamage;
 
 	/** Clamps every axis to a sane range (bad asset values). */
 	void Sanitize();

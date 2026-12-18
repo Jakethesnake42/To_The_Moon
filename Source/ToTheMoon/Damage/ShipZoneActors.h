@@ -357,6 +357,13 @@ protected:
 	/** F6b: each piece tips off the glass about its PeelEdge socket by the replicated scraper strokes (every machine). */
 	void AnimateJunkPeel();
 
+	/** F7a: each piece on its replicated spot (FShipZoneNetState::JunkSpots): the pilot's front pane, then the pilot's side
+	 *  pane; the copilot's pane stays clear. Every machine, game worlds only. */
+	void PlaceJunkSpots(const FShipZoneNetState& State);
+
+	/** The pieces' built poses (relative), once. */
+	void CaptureJunkHome();
+
 	UPROPERTY(VisibleAnywhere, Category = "Nose Zone")
 	TObjectPtr<UStaticMeshComponent> Cracked;
 
@@ -426,6 +433,11 @@ private:
 	FTransform JunkRest[3];
 	float JunkLiftShown[3] = { 0.0f, 0.0f, 0.0f };
 	bool bJunkRestCaptured = false;
+
+	/** F7a: each piece's built pose (relative) and the spot it is shown on (INDEX_NONE: not placed yet). */
+	FTransform JunkHome[3];
+	int32 JunkSpotShown[3] = { INDEX_NONE, INDEX_NONE, INDEX_NONE };
+	bool bJunkHomeCaptured = false;
 };
 
 /**

@@ -126,6 +126,7 @@ void FShipNavTuning::Sanitize()
 	OutOfFuelCoastDecelMs2 = FMath::Max(TTMShipNavWire::SanitizeNavAxis(OutOfFuelCoastDecelMs2, 0.1f, 100.0f), 0.1f);
 	FeltMotion.Sanitize();
 	Docking.Sanitize();
+	FlyDamage.Sanitize();
 }
 
 float FShipNavTuning::GetOutOfFuelCoastDecelMs2() const

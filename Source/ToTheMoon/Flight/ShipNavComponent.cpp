@@ -105,6 +105,7 @@ void UShipNavComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(UShipNavComponent, ScriptedRoll);
 	DOREPLIFETIME(UShipNavComponent, DockOperatorPawn);
 	DOREPLIFETIME(UShipNavComponent, LastDockContact);
+	DOREPLIFETIME(UShipNavComponent, FlyDamage);
 }
 
 void UShipNavComponent::BeginPlay()
@@ -117,6 +118,7 @@ void UShipNavComponent::BeginPlay()
 	ShownDockPhase = NetState.Mode == EShipNavMode::Docking ? NetState.DockPhase : EShipDockPhase::None;
 	ShownDockController = NetState.Mode == EShipNavMode::Docking ? NetState.DockController : EShipDockController::None;
 	ShownDockContactSerial = LastDockContact.Serial;
+	ShownFlyDamage = FlyDamage;
 	RenderState = NetState;
 
 	if (!HasServerAuthority())
@@ -240,6 +242,7 @@ void UShipNavComponent::ResetForNewMission()
 	StepAccumulator = 0.0;
 	StopScriptedRoll(TEXT("mission reset"));
 	ResetDockingState();
+	ResetFlyDamageState();
 	if (AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
 	{
 		Volume->SetNavFeltMotion(FVector::ZeroVector, ActiveTuning.FeltMotion);
@@ -705,6 +708,9 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 	Sim.ServerTime = Now;
 	Sim.bAutopilot = bAutoWanted || IsAutoForcedNow();
 
+	// F7a: what the damage does to flying this step (the pull, the cap, the cough clock)
+	UpdateFlyDamage(Dt, Now);
+
 	switch (Sim.Mode)
 	{
 	case EShipNavMode::Ascent:
@@ -747,6 +753,7 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 
 	UpdateFeltMotion(Now);
 	BroadcastAutopilotIfChanged();
+	BroadcastFlyDamageChanges();
 	CheckLegEnd(Now);
 }
 
@@ -770,6 +777,13 @@ void UShipNavComponent::ApplyHazardJolt(float YawDegS, float RollDegS, float Spe
 	if (SpeedLossMs > 0.0f)
 	{
 		Sim.Speed = FMath::Max(T.MinSpeedMs, Sim.Speed - SpeedLossMs);
+	}
+
+	// F7a: a weaving AUTO takes the jolt inside its scripted path, anchored at the speed after the hit (felt, and the
+	// crossers re-aim at the jolted path at once: Economy D31)
+	if (AutoWeavePath.bActive)
+	{
+		JoltAutoWeave(YawDegS, RollDegS, Why);
 	}
 
 	UE_LOG(LogShipNav, Log, TEXT("[Nav] %s: jolt yaw %+.1f roll %+.1f deg/s, speed -%.1f m/s (now %.0f m/s)."),
@@ -825,6 +839,8 @@ FShipPilotInput UShipNavComponent::ComputeAutopilotInput() const
 	// and that same number is the felt fore/aft push (ComputeShipFeltSample, x FeltAccelScale x AutoFeltScale). So aim
 	// the throttle at a speed no further than the calm gap from the current one: the push stays under CalmG on every
 	// machine (they all work it out from the replicated throttle and speed), and the lever eases down instead of jumping.
+	// F7a: with the engine capped AUTO flies at the lower of cruise and the cap, never past the red line
+	const float CruiseSpeed = GetAutoCruiseSpeedWithCap();
 	Out.Throttle = GetAutoThrottle();
 	const float SpeedRange = T.MaxSpeedMs - T.MinSpeedMs;
 	const float FeltCmS2PerMs2 = T.FeltAccelScale * T.FeltMotion.AutoFeltScale;
@@ -834,9 +850,12 @@ FShipPilotInput UShipNavComponent::ComputeAutopilotInput() const
 		const float MaxChangeMs2 = FMath::Max(TTMShipNavLocal::NavAutoSettleCalmShare * T.FeltMotion.CalmG * FeltGravityCmS2 / FeltCmS2PerMs2,
 			TTMShipNavLocal::NavAutoSettleMinMs2);
 		const float MaxGapMs = MaxChangeMs2 * FMath::Max(T.SpeedResponseSeconds, 0.1f);
-		const float SettleSpeed = FMath::Clamp(T.AutoCruiseSpeedMs, Sim.Speed - MaxGapMs, Sim.Speed + MaxGapMs);
+		const float SettleSpeed = FMath::Clamp(CruiseSpeed, Sim.Speed - MaxGapMs, Sim.Speed + MaxGapMs);
 		Out.Throttle = FMath::Clamp((SettleSpeed - T.MinSpeedMs) / SpeedRange, 0.0f, 1.0f);
 	}
+
+	// F7a: AUTO trims out a pulling pod and holds the lean (the scripted weave replaces this in Flight)
+	ApplyFlyDamageToAutopilot(Out);
 	return Out;
 }
 
@@ -885,17 +904,40 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] Fuel back (%.1f%%): thrust on."), Sim.FuelPercent);
 	}
 
+	// F7a: an engine capped below the rail's speed cannot hold today's schedule: AUTO leaves the rail and flies at the
+	// cap (the schedule does not move, so the cap costs Cruise time against the late fee)
+	if (Sim.bOnSchedule && FlyMods.bCapOn && LegInfo.bLegActive && LegInfo.LegSeconds > 0.0f
+		&& FlyMods.CapSpeedMs < LegInfo.LegLength / LegInfo.LegSeconds - 0.5f)
+	{
+		Sim.bOnSchedule = false;
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Engine capped at %.0f m/s (rail %.0f m/s): off the AUTO schedule, AUTO flies at the cap."),
+			FlyMods.CapSpeedMs, LegInfo.LegLength / LegInfo.LegSeconds);
+		if (AActor* Owner = GetOwner())
+		{
+			Owner->ForceNetUpdate();
+		}
+	}
+
 	// AUTO for the whole leg: on rails, exactly today's Cruise time
 	if (Sim.bOnSchedule && Sim.bAutopilot && LegInfo.bLegActive && LegInfo.LegSeconds > 0.0f)
 	{
 		const float Elapsed = FMath::Max(0.0f, static_cast<float>(Now - LegInfo.LegStartServerTime));
 		Sim.Speed = LegInfo.LegLength / LegInfo.LegSeconds;
 		Sim.Distance = LegInfo.LegStartDistance + Sim.Speed * Elapsed;
-		Sim.Lateral = Sim.Vertical = 0.0f;
-		Sim.Attitude = FRotator::ZeroRotator;
-		Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
+		// F7a: a pulling pod makes AUTO weave about the rail (still on schedule)
+		UpdateAutoWeave(Now);
+		if (AutoWeavePath.bActive)
+		{
+			FlyAutoWeaveStep(Dt, true);
+		}
+		else
+		{
+			Sim.Lateral = Sim.Vertical = 0.0f;
+			Sim.Attitude = FRotator::ZeroRotator;
+			Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
+			Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
+		}
 		Sim.Throttle = Sim.ThrottleLever = GetAutoThrottle();
-		Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
 		Sim.bInLaneWall = false;
 		Sim.FuelPercent = FMath::Max(0.0f, Sim.FuelPercent - AutoBurn * Dt);
 		return;
@@ -930,10 +972,12 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 	// Throttle and speed. A dry tank has no thrust: the real throttle drops to 0 (the lever stays where it was left) and
 	// the ship coasts toward the minimum speed at the gentle coast rate instead of the throttle's speed model, so running
 	// dry never slams the cabin (ComputeShipFeltSample reads the same law)
-	const float ThrottleCap = bDry ? 0.0f : 1.0f;
-	Sim.Throttle = FMath::FInterpConstantTo(Sim.Throttle, FMath::Min(Command.Throttle, ThrottleCap), Dt, T.ThrottleSlewPerSecond);
 	// F7: in the docking approach the throttle's low end is 0 (station-keeping) instead of the cruise floor
 	const float MinSpeed = GetShipMinSpeedMs(Sim, T);
+	// F7a: a capped engine gives no more than the cap, and a cough dips that target for a moment (the real throttle, so
+	// every machine's felt fore/aft push follows it; the lever stays where the pilot put it)
+	const float ThrottleCap = FMath::Min(bDry ? 0.0f : 1.0f, GetFlyDamageThrottleCap(Command.Throttle, MinSpeed));
+	Sim.Throttle = FMath::FInterpConstantTo(Sim.Throttle, FMath::Min(Command.Throttle, ThrottleCap), Dt, T.ThrottleSlewPerSecond);
 	if (bDry)
 	{
 		const float Gap = MinSpeed - Sim.Speed;
@@ -954,14 +998,37 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 
 	// Turn rates follow the yoke (heavy), plus bank-to-turn, wobble and the drift bias; hands off levels bank and pitch
 	UpdateWobble(Dt);
+
+	// F7a: AUTO with a pulling pod flies its scripted weave (exactly predictable for the asteroid re-aim)
+	UpdateAutoWeave(Now);
+	if (AutoWeavePath.bActive)
+	{
+		FlyAutoWeaveStep(Dt, false);
+		const float WeaveSpeedRatio = Sim.Speed / FMath::Max(T.AutoCruiseSpeedMs, 1.0f);
+		Sim.FuelPercent = FMath::Max(0.0f, Sim.FuelPercent - AutoBurn * WeaveSpeedRatio * WeaveSpeedRatio * WeaveSpeedRatio * Dt);
+		return;
+	}
+
 	const float WobbleScale = Sim.bAutopilot ? T.AutoWobbleScale : 1.0f;
 	const float RollRad = FMath::DegreesToRadians(static_cast<float>(Sim.Attitude.Roll));
 
-	float PitchTarget = Command.Pitch * T.MaxPitchRateDegS + static_cast<float>(Wobble.X) * T.WobbleDegS * WobbleScale;
-	float YawTarget = Command.Yaw * T.MaxYawRateDegS + FMath::Sin(RollRad) * T.BankTurnDegS
-		+ (static_cast<float>(Wobble.Y) * T.WobbleDegS + DriftBiasDegS) * WobbleScale;
-	float RollTarget = Command.Roll * T.MaxRollRateDegS + static_cast<float>(Wobble.Z) * T.WobbleDegS * WobbleScale;
-	if (FMath::Abs(Command.Roll) < 0.05f)
+	// F7a: both pods out make every turn heavy; a pulling pod adds its yaw and weakens the turn away from its side. With
+	// no damage the scales are exactly 1 and the pull 0 (today's flying bit for bit).
+	const float TurnScale = FlyMods.TurnScale;
+	float PitchTarget = Command.Pitch * T.MaxPitchRateDegS * TurnScale + static_cast<float>(Wobble.X) * T.WobbleDegS * WobbleScale;
+	float CommandYawDegS = (Command.Yaw * T.MaxYawRateDegS + FMath::Sin(RollRad) * T.BankTurnDegS) * TurnScale;
+	if (CommandYawDegS * FlyMods.PullYawDegS < 0.0f)
+	{
+		CommandYawDegS *= FlyMods.TurnAwayScale;
+	}
+	float YawTarget = CommandYawDegS + (static_cast<float>(Wobble.Y) * T.WobbleDegS + DriftBiasDegS) * WobbleScale + FlyMods.PullYawDegS;
+	float RollTarget = Command.Roll * T.MaxRollRateDegS * TurnScale + static_cast<float>(Wobble.Z) * T.WobbleDegS * WobbleScale;
+	if (FlyMods.RollHoldPerSecond > 0.0f)
+	{
+		// F7a: with a pod pulling, the bank settles where the yoke holds it (the lean that flies straight)
+		RollTarget -= static_cast<float>(Sim.Attitude.Roll) * FMath::Max(FlyMods.RollHoldPerSecond, T.RollSelfLevelPerSecond);
+	}
+	else if (FMath::Abs(Command.Roll) < 0.05f)
 	{
 		RollTarget -= static_cast<float>(Sim.Attitude.Roll) * T.RollSelfLevelPerSecond;
 	}
@@ -970,7 +1037,7 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 		PitchTarget -= static_cast<float>(Sim.Attitude.Pitch) * T.PitchSelfLevelPerSecond;
 	}
 
-	const float RateAlpha = TTMShipNavLocal::ApproachExp(Dt, T.AttitudeResponseSeconds);
+	const float RateAlpha = TTMShipNavLocal::ApproachExp(Dt, FlyMods.ResponseSeconds);
 	Sim.PitchRate += (PitchTarget - Sim.PitchRate) * RateAlpha;
 	Sim.YawRate += (YawTarget - Sim.YawRate) * RateAlpha;
 	Sim.RollRate += (RollTarget - Sim.RollRate) * RateAlpha;
@@ -1606,6 +1673,11 @@ FString UShipNavComponent::BuildNavLine(const UObject* WorldContextObject, FLine
 	{
 		Line += FString::Printf(TEXT(" | dock %s"), *Nav->BuildDockSummary());
 	}
+	const FString FlyDamageSummary = Nav->BuildFlyDamageSummary();
+	if (!FlyDamageSummary.IsEmpty())
+	{
+		Line += TEXT(" | ") + FlyDamageSummary;
+	}
 	const bool bOutOfFuel = (S.Mode == EShipNavMode::Flight || S.Mode == EShipNavMode::Docking) && IsShipFuelDry(S);
 	if (bOutOfFuel)
 	{
@@ -1645,6 +1717,7 @@ void UShipNavComponent::GetDebugLines(TArray<FString>& OutLines) const
 	}
 
 	GetDockDebugLines(OutLines);
+	GetFlyDamageDebugLines(OutLines);
 
 	if (HasServerAuthority())
 	{
@@ -1681,6 +1754,12 @@ void UShipNavComponent::RunDebugCommand(APlayerController* From, const FString& 
 		}
 		return !bCurrent;
 	};
+
+	// F7a: NavFlyDamage, NavSputter, NavFlyDamageOff
+	if (RunFlyDamageDebugCommand(From, Command, Arg, OutLines))
+	{
+		return;
+	}
 
 	// F4 asteroid field commands (NavField, NavFieldStatus, NavFieldNow, NavFieldGod, NavRock)
 	if (Command.StartsWith(TEXT("Field"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Rock"), ESearchCase::IgnoreCase))

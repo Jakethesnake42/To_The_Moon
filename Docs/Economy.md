@@ -1869,7 +1869,7 @@ reseat the box. 2 players, 10,000 runs, before F7a (`--no-f7a`) → after:
 | Chaotic | -941 → -942 | -2,442 → -2,444 | -2,014 → -2,017 |
 
 Sim runs: damage 65 / 65 rules at 1, 2 and 4 players (62 / 62 with `--no-f7a`); mixed 14 / 14 (solo 7 / 7). Only
-`--weave built` fails, on D31. `run_sim.py` and `passenger_sim.py` do not read the F7a rows.
+`--weave snapshot` (the re-aim before `e2e806b`) fails, on D31. `run_sim.py` and `passenger_sim.py` do not read the F7a rows.
 
 ### The cap and the late fee (rule D29; D20 unchanged): the cap is now 105 m/s (spec 100)
 
@@ -1947,7 +1947,7 @@ The passenger rows are the cough cost on a whole unfixed passenger leg, priced i
   peel tape and pop stuck plates). It changes nothing measurable, because the box comes before the holes in the job
   order. Leave it unwired.
 
-### The AUTO weave (rule D31): it adds no hits, but as built it would dodge
+### The AUTO weave (rule D31): it adds no hits, and the built re-aim keeps it from dodging
 
 **Geometry.** Checked with `Tools/EconomySim/weave_geom.py` on the built field:
 - the compound hull's frontal section;
@@ -1958,21 +1958,29 @@ The passenger rows are the cough cost on a whole unfixed passenger leg, priced i
 | A ±15 m weave against | Small | Medium | Large |
 | --- | --- | --- | --- |
 | Crossers aimed before the weave began | x0.29 | x0.48 | x0.81 |
-| Crossers re-aimed while weaving (built `ApplyReaim`: holds the ship's lateral velocity for 3-10 s) | **x0.04** | **x0.06** | **x0.11** |
+| Crossers re-aimed while weaving (the first `ApplyReaim`: held the ship's lateral velocity for 3-10 s) | **x0.04** | **x0.06** | **x0.11** |
 | Drifters the weave reaches (whole field of weaving) | +0.016 | +0.020 | +0.016 |
 
 - **It does not add hits.** The weave reaches 0.05 drifters in a whole field. In the sim AUTO weaves only 2.7 s of a
   20 s field on average, because a pod is rarely broken early. Field hits go 1.925 → 1.927.
-- **As built, the weave is a dodge.** `AsteroidField::ApplyReaim` predicts the ship's position from its velocity at the
-  snapshot, lateral part included. A ship weaving at up to 15.7 m/s sideways is predicted tens of metres off, so
-  re-aimed crossers miss it almost every time.
-  - The sim with that model gives AUTO 1.844 field hits, against 1.925 without the weave: -0.08 hits, -7 a run in
-    damage.
-  - The money is tiny, but it breaks "AUTO never dodges". D31 fails with `--weave built`.
-- **Required (physics-netcode):** while AUTO weaves, re-aim crossers at where the weaving ship will really be: its rail
-  plus the weave's offset at the crossing time. A scripted sine makes that exact.
-  - Holding the snapshot to the rail with no lateral velocity is simpler, but still lets AUTO dodge about half the
-    crossers met while weaving.
+- **The first re-aim made the weave a dodge.** `AsteroidField::ApplyReaim` predicted the ship's position from its
+  velocity at the snapshot, lateral part included. A ship weaving at up to 15.7 m/s sideways was predicted tens of
+  metres off, so re-aimed crossers missed it almost every time.
+  - That gave AUTO 1.844 field hits against 1.925 without the weave: -0.08 hits, -7 a run in damage.
+  - The money is tiny, but it broke "AUTO never dodges".
+  - It is kept in the sim as `--weave snapshot`, and D31 fails there.
+- **Fixed by physics-netcode (`e2e806b`).** Every new AUTO path adds a path-change snapshot (a weave start, a re-anchor,
+  a pod fix, a jolt). The snapshot re-turns the crossers still ahead at where the weaving ship will really be: exact off
+  the rail and through a known cough.
+  - Only crossers within 50 m at the change keep their old aim: about 0.1 m off at a weave start, 1.2 m at a Heavy jolt.
+  - `--weave built` (now the default) models this as x1. AUTO's field hits go 1.925 without the weave → 1.927 with it,
+    and D31 passes at 1, 2 and 4 players.
+  - physics-netcode's own 3,000-run check agrees: 1.905 off, 1.907 aimed, 1.820 with the old snapshot.
+- **A hit's jolt now folds into AUTO's weave path** (about an 8 m swing for a Heavy hit) instead of a 3 s pause.
+  - This changes no money.
+  - The sim still charges AUTO a guessed 1.0 s per Heavy hit and 0.5 s per Light hit (`AUTO_LOST_S`). That is more than
+    either the pause or the swing costs, so D20 and D29 stay on the safe side.
+  - The worst AUTO leg is 20.0 s behind, and the unfixed-engine margin is 7.1 s.
 - **Flag for physics-netcode and game-designer, not F7a:** a pilot who weaves on purpose (±15 m, 6 s) beats the re-aim
   the same way. That is F4 review finding 2 ("one sidestep dodges them all") in a new form. The sim's pilot hit chances
   do not include that trick.
@@ -1986,7 +1994,7 @@ The passenger rows are the cough cost on a whole unfixed passenger leg, priced i
 - The cough's passenger push is `EPaxImpulseKind::Sway`, not `Kick` (`Flight.CoughPassengerSway` = 1).
 - Crates keep the two `KickAllLoose` kicks (60 cm/s toward the nose, 40 aft).
 - Do not route a cough through `NotifyFeltKick`.
-- The AUTO weave's re-aim: see above.
+- The AUTO weave's re-aim: built in `e2e806b`, checked (D31 passes).
 - The F7a.9 test "AUTO ... holed at the field's entry and never fixed: Cruise ends inside the grace": expect about
   11 s behind on cargo and 16 s on a passenger leg at 105 m/s.
 
@@ -2154,8 +2162,8 @@ F7a damage changes flying (18 Dec 2026), also decided by Claude while Jake was a
     left the box all leg paid about 735 in fares, more than twice what the reseat saves at the yard (325).
 63. **A cough dips the speed target, not the speed,** and is not a felt kick for tape and plates.
 64. **AUTO's weave must not become a dodge.** Crossers re-aimed while AUTO weaves must aim at where it will really be.
-    As built, the re-aim would make a weaving AUTO miss most of them: about 0.08 fewer hits a run, tiny money, but it
-    breaks "AUTO never dodges".
+    The first re-aim made a weaving AUTO miss most of them: about 0.08 fewer hits a run, tiny money, but it broke "AUTO
+    never dodges". physics-netcode has built the fix (path-change snapshots), and D31 passes.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

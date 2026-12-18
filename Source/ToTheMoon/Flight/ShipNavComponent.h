@@ -20,6 +20,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FShipDockControllerChangedSignature
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipDockContactSignature, const FShipDockContact&, Contact);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FShipDockEventSignature);
 DECLARE_MULTICAST_DELEGATE(FShipDockAutoReadyNative);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipEngineCoughSignature, bool, bLong);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FShipEngineCatchSignature);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipThrusterBackOnlineSignature, bool, bLeft);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FShipFlyDamageChangedSignature);
 
 /**
  *  The ship's nav state (Docs/ShipFlightDamage_Plan.md, "The key decision" and stage F1; API in "F1 API").
@@ -360,6 +364,41 @@ public:
 	/** Server only: a go-around ended at the back-in start and AUTO has no plan. Roll and call StartAutoDocking. */
 	FShipDockAutoReadyNative OnDockAutoReady;
 
+	// ---- F7a: damage changes flying (Flight/ShipNavFlyDamage.cpp; Docs/ShipFlightDamage_Plan.md "F7a build split and
+	//      interface"). Every machine: the replicated block and the events below. The server's sim applies it. ----
+
+	/** The replicated flying-damage block: pods, pull side, the cap and red line, the cough, the relight, AUTO's weave. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Damage")
+	const FShipFlyDamageState& GetFlyDamageState() const { return FlyDamage; }
+
+	/** The F7a knobs in use (CapSpeedMs is also in the state). */
+	const FShipFlyDamageTuning& GetFlyDamageTuning() const { return GetTuningAnySide().FlyDamage; }
+
+	/** "pull L 2.0 | cap 105 | cough 3.2 s" (empty when nothing is damaged): the nav HUD line has it already. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Damage")
+	FString BuildFlyDamageSummary() const;
+
+	/** Server: AUTO's scripted weave path right now (bActive false when it is not weaving). The asteroid re-aim reads it. */
+	const FShipAutoWeavePath& GetAutoWeavePath() const { return AutoWeavePath; }
+
+	/** Every machine: the engine coughs (bLong = past the red line). Physics has kicked the loose bodies toward the nose.
+	 *  Gameplay: the cough-bang, the nozzle puff, the cabin lights dip. */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Damage")
+	FShipEngineCoughSignature OnEngineCough;
+
+	/** Every machine: the engine caught again after a cough (physics has kicked aft). Also fires when a reseat or a mode
+	 *  change ends a cough early. */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Damage")
+	FShipEngineCatchSignature OnEngineCatch;
+
+	/** Every machine: a pod went from Dented / Broken back to working (bLeft = port). The relight bang, Gibby's line. */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Damage")
+	FShipThrusterBackOnlineSignature OnThrusterBackOnline;
+
+	/** Every machine: a lamp field of the block changed (pods, pull side, cap, red line, active, AUTO weave). */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Damage")
+	FShipFlyDamageChangedSignature OnFlyDamageChanged;
+
 	/** Fires on every machine when AUTO goes on or off (server at once, clients from the replicated state). */
 	UPROPERTY(BlueprintAssignable, Category = "Flight")
 	FShipNavAutopilotChangedSignature OnAutopilotChanged;
@@ -488,6 +527,13 @@ private:
 
 	UFUNCTION()
 	void OnRep_LastDockContact();
+
+	/** F7a: the flying-damage block (server writes it every step; clients fire the events from it). */
+	UPROPERTY(ReplicatedUsing = OnRep_FlyDamage)
+	FShipFlyDamageState FlyDamage;
+
+	UFUNCTION()
+	void OnRep_FlyDamage();
 
 	/** The server's tuning (changes once per mission): clients work out the felt motion and camera from it. */
 	UPROPERTY(Replicated)
@@ -644,4 +690,82 @@ private:
 	uint8 ShownWallBumpCount = 0;
 
 	TWeakObjectPtr<APawn> BoundPilot;
+
+	// ---- F7a damage changes flying (server unless noted; Flight/ShipNavFlyDamage.cpp) ----
+
+	/** This step's flying modifiers (neutral values leave today's flying bit for bit). */
+	struct FShipFlyMods
+	{
+		bool bActive = false;
+		/** Smoothed pull (deg/s of yaw, + = right) and net pod share (right minus left, -1..1); the target share is unsmoothed. */
+		float PullYawDegS = 0.0f;
+		float NetShare = 0.0f;
+		float TargetNetShare = 0.0f;
+		/** Every turn rate x this (both pods), and turning against the pull x TurnAwayScale. */
+		float TurnScale = 1.0f;
+		float TurnAwayScale = 1.0f;
+		/** The turn rates' response time (s), and the bank hold (1/s; 0 = today's self-level only with the yoke centred). */
+		float ResponseSeconds = 0.9f;
+		float RollHoldPerSecond = 0.0f;
+		bool bCapOn = false;
+		float CapSpeedMs = 0.0f;
+		float CoughDipMs = 0.0f;
+	};
+
+	/** Server: the mods, the cough clock and the replicated block, once per step before the mode's step. */
+	void UpdateFlyDamage(float Dt, double Now);
+	void ResetFlyDamageState();
+	/** Any side: the flying effects can run in State's mode (Flight, the docking approach). */
+	static bool IsFlyDamageMode(const FShipNavNetState& State);
+	void ScheduleNextCough(double Now, bool bOverRedLine);
+	void StartEngineCough(bool bLong, double Now, const TCHAR* Why);
+	void EndEngineCough(double Now, bool bCaught, const TCHAR* Why);
+	void KickCough(float NoseKickCmS, float CameraJolt, const TCHAR* Why);
+	/** The highest real throttle the engine gives now (the cap and the cough's dip), 1 = no limit. */
+	float GetFlyDamageThrottleCap(float LeverThrottle, float MinSpeed) const;
+	/** AUTO's speed with the cap: the lower of cruise and the cap. */
+	float GetAutoCruiseSpeedWithCap() const;
+	/** AUTO's extra yaw (feed-forward) and lean against a pulling pod (dynamic AUTO: the docking approach, a jolt). */
+	void ApplyFlyDamageToAutopilot(FShipPilotInput& InOut) const;
+	/** AUTO's scripted weave: start or stop it for this step; then fly it (bOnRail: the rail sets the distance). */
+	void UpdateAutoWeave(double Now);
+	void FlyAutoWeaveStep(float Dt, bool bOnRail);
+	void StopAutoWeave(const TCHAR* Why, double ResumeAt);
+	/** A new path from the ship's pose now (WantShare: the pull it weaves for, 0 = a return path; a rock's jolt swung in). */
+	void AnchorAutoWeave(float WantShare, float JoltYawDegS, const TCHAR* Why);
+	/** A rock's jolt while AUTO flies its path: the path restarts with the jolt in it (still exact for the re-aim). */
+	void JoltAutoWeave(float YawDegS, float RollDegS, const TCHAR* Why);
+	/** Any side: fires the F7a events for what changed since the last call. */
+	void BroadcastFlyDamageChanges();
+	void GetFlyDamageDebugLines(TArray<FString>& OutLines) const;
+	/** The FlyDamage, Sputter and FlyDamageOff debug commands. False = not one of them. */
+	bool RunFlyDamageDebugCommand(APlayerController* From, const FString& Command, const FString& Arg, TArray<FString>& OutLines);
+
+	FShipFlyMods FlyMods;
+	float PodShareLeft = 0.0f;
+	float PodShareRight = 0.0f;
+	bool bFlyDamageDebugOff = false;
+	double CoughEndTime = -1.0;
+	/** The running cough came from NavSputter (it runs to its end even without the cap). */
+	bool bDebugCough = false;
+	FRandomStream FlyRandom;
+	FShipAutoWeavePath AutoWeavePath;
+	float AutoWeaveNetShare = 0.0f;
+	double AutoWeaveResumeTime = -100.0;
+	float AutoWeaveRollKickDegS = 0.0f;
+
+	/** Any side: what the F7a events last reported (seeded at BeginPlay; one-shots also need a fresh server stamp, so a
+	 *  late joiner replays no old cough or relight). bShownCoughActive: a cough was reported and its catch not yet. */
+	FShipFlyDamageState ShownFlyDamage;
+	bool bShownCoughActive = false;
+
+	/** Server: AUTO's path changes (+1 each new path; the asteroid field re-aims the crossers ahead on a change). */
+	uint16 AutoWeavePathSerial = 0;
+
+public:
+	/** Server: the serial of AUTO's current path (changes on every new weave or return path). */
+	uint16 GetAutoWeavePathSerial() const { return AutoWeavePathSerial; }
+
+	/** Server: AUTO's path with what the re-aim needs to time the crossers (speed model, the next cough). */
+	FShipAutoWeaveAim BuildAutoWeaveAim() const;
 };

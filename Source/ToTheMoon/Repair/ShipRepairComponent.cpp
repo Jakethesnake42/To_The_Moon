@@ -23,6 +23,8 @@
 #include "Preflight/ShipMotionBridge.h"
 #include "Cargo/HoldVolume.h"
 #include "Flight/ShipPASubsystem.h"
+#include "Flight/ShipNavComponent.h"
+#include "Flight/ShipFlyDamageTypes.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/GrabberComponent.h"
 #include "ToTheMoonGameMode.h"
@@ -1957,8 +1959,16 @@ FString UShipRepairComponent::BuildNextStepHint(const UObject* WorldContextObjec
 	}
 	if (Damage->GetZoneState(EShipDamageZone::EngineBay).State == EShipZoneState::Holed)
 	{
-		return Repair && Repair->GetZoneRepair(EShipDamageZone::EngineBay).bFuseReseated
-			? FString(TEXT("Engine bay: fuse is in, shut the junction box"))
+		// F7a: while the engine is capped and coughing, say so (the box, not the fire, is the engine's problem)
+		const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject);
+		const bool bCoughing = Nav && Nav->GetFlyDamageState().bCapOn;
+		const bool bFuseIn = Repair && Repair->GetZoneRepair(EShipDamageZone::EngineBay).bFuseReseated;
+		if (bCoughing)
+		{
+			return bFuseIn ? FString(TEXT("Engine coughing: the fuse is in, shut the junction box in the engine bay"))
+				: FString(TEXT("Engine coughing: reseat the junction box in the engine bay (wrench, or smack it)"));
+		}
+		return bFuseIn ? FString(TEXT("Engine bay: fuse is in, shut the junction box"))
 			: FString(TEXT("Engine bay: reset the junction box (wrench, or smack it)"));
 	}
 	if (Repair && Repair->GetZoneRepair(EShipDamageZone::CargoHold).bRailPopped)

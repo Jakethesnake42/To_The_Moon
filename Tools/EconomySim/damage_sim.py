@@ -45,7 +45,7 @@ hard dock / miss per attempt (Docking.* rows), three misses = BERTH REFUSED; no 
 F7a (18 Dec 2026, section 4c, rules D29-D31): the engine bay Holed or burning caps the speed (Flight.EngineCapSpeedMs)
 and coughs (Flight.Cough* rows: a speed-target dip, two KickAllLoose kicks, the passengers' Sway or Kick) until the
 junction box is Patched; a Broken pod makes AUTO weave. [--no-f7a] [--engine-cap 105] [--cough-pax sway|kick]
-[--cough-peels] [--weave aimed|built|off] [--dip-on-speed] [--no-catchup]
+[--cough-peels] [--weave built|snapshot|off] [--dip-on-speed] [--no-catchup]
 """
 
 import argparse
@@ -214,7 +214,7 @@ CRAWL_EXTRA_S = 60            # "crawl to buy repair time": a slow leg after the
 # taken as half). All flight numbers are physics-netcode PLACEHOLDERS; the money ones are GUESSES.
 F7A = True
 F7A_OPT = dict(cap_ms=100.0, cough=(8.0, 14.0), cough_red=(4.0, 7.0), dip_ms=20.0, dip_s=0.5, dip_red_s=0.8,
-               pax=None, peel=False, weave="aimed", catchup=True)   # pax None: Flight.CoughPassengerSway (CSV)
+               pax=None, peel=False, weave="built", catchup=True)   # pax None: Flight.CoughPassengerSway (CSV)
 # Time a cough costs: the speed target dips dip_ms for dip_s; a lagged speed (F1 SpeedResponseSeconds) loses the dip's
 # area (20 x 0.5 = 10 m), so about 0.1 s at 100 m/s. A cut of the speed itself (not the target) would lose about
 # 20 m/s x 4 s = 80 m (0.8 s) a cough: physics-netcode must dip the target.
@@ -229,12 +229,14 @@ COUGH_PAX = {"kick": ("Delta.ThrownFromSeat", -20.0), "sway": ("Delta.Stumble", 
 # The red line: a pilot at the yoke with the lever past the cap (every 4-7 s, 0.8 s): PROFILES' redline share (GUESS:
 # clean 10 %, sloppy 40 %, chaotic 70 % of pilots leave the lever up). AUTO never pushes past it.
 # F7a.3 AUTO weave with a Broken pod against the built field (weave_geom.py: the compound hull's frontal section, the
-# crossers' CrosserMissFactor 2 aim, drifters re-rolled 8 m clear of the straight path). "built": the re-aim snapshot
-# (AsteroidField::ApplyReaim) extrapolates the ship's lateral velocity, so a weaving AUTO meets x0.04-0.11 of the crossers
-# re-aimed after the weave began (and x0.29-0.81 of those aimed before it): it dodges. "aimed": the re-aim targets where the
-# weaving ship will really be (its rail plus the weave's offset then): x1. Drifters: a whole field of +-15 m weaving
-# meets 0.052 of them (0.016 S, 0.020 M, 0.016 L); +-7.5 m about 0.
-WEAVE_CROSSER = {"built": {"Holed": {"S": 0.04, "M": 0.06, "L": 0.11}, "Dented": {"S": 0.08, "M": 0.12, "L": 0.23}},
+# crossers' CrosserMissFactor 2 aim, drifters re-rolled 8 m clear of the straight path). "built" (e2e806b, the default):
+# every new AUTO path (weave start, re-anchor, pod fix, jolt) adds a path-change snapshot that re-turns the crossers still
+# ahead at where the weaving ship will really be (exact off the rail and through a known cough); only crossers within 50 m
+# at the change keep their aim (about 0.1 m off at a weave start, 1.2 m at a Heavy jolt): x1. "snapshot" (the re-aim before
+# e2e806b, for reference): AsteroidField::ApplyReaim extrapolated the ship's lateral velocity, so a weaving AUTO met
+# x0.04-0.11 of the crossers re-aimed after the weave began (and x0.29-0.81 of those aimed before it): it dodged.
+# Drifters: a whole field of +-15 m weaving meets 0.052 of them (0.016 S, 0.020 M, 0.016 L); +-7.5 m about 0.
+WEAVE_CROSSER = {"snapshot": {"Holed": {"S": 0.04, "M": 0.06, "L": 0.11}, "Dented": {"S": 0.08, "M": 0.12, "L": 0.23}},
                  "before": {"Holed": {"S": 0.29, "M": 0.48, "L": 0.81}, "Dented": {"S": 0.62, "M": 0.86, "L": 0.97}}}
 WEAVE_DRIFTERS = {"S": 0.016, "M": 0.020, "L": 0.016}
 WEAVE_REAIM_S = 10.0          # crossers met within this long of the weave starting were aimed before it (lead 400-1200 m)
@@ -638,8 +640,8 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 ph = min(ph, 0.95)
             else:
                 ph = (HIT_P_AUTO[size] if isinstance(HIT_P_AUTO, dict) else HIT_P_AUTO) * SHIP_HIT_SCALE["cruise"]
-                if F7A and pod_w and F7A_OPT["weave"] == "built":
-                    tab = WEAVE_CROSSER["before" if tr - weave_since < WEAVE_REAIM_S else "built"][pod_w]
+                if F7A and pod_w and F7A_OPT["weave"] == "snapshot":
+                    tab = WEAVE_CROSSER["before" if tr - weave_since < WEAVE_REAIM_S else "snapshot"][pod_w]
                     r.weave_dodged += ph * (1.0 - tab[size])
                     ph *= tab[size]
             if rng.random(f"dmg.rock{k}.hit") < ph:
@@ -1409,8 +1411,8 @@ def main():
     ap.add_argument("--engine-cap", type=float, default=None, help="F7a engine cap m/s (default: Flight.EngineCapSpeedMs)")
     ap.add_argument("--cough-pax", choices=("kick", "sway"), default=None, help="F7a: a cough's passenger impulse")
     ap.add_argument("--cough-peels", action="store_true", help="F7a: a cough is a felt kick (peels tape, pops plates)")
-    ap.add_argument("--weave", choices=("aimed", "built", "off"), default=None,
-                    help="F7a: crossers re-aimed at the weaving AUTO (aimed), by today's snapshot (built), or no weave")
+    ap.add_argument("--weave", choices=("built", "snapshot", "off"), default=None,
+                    help="F7a: the built path-change re-aim (built), the old velocity snapshot (snapshot), or no weave")
     ap.add_argument("--dip-on-speed", action="store_true", help="F7a: a cough cuts the speed itself (80 m), not the target")
     ap.add_argument("--no-catchup", action="store_true", help="F7a: a pilot does not floor it after the reseat")
     ap.add_argument("--m3", default=os.path.join(HERE, "..", "..", "Data", "Milestone3_Economy.csv"))
@@ -1662,7 +1664,7 @@ def main():
         old_w = F7A_OPT["weave"]
         for kind in ("cargo", "passenger"):
             line = f"    {kind:<9}"
-            for wm in ("off", "aimed", "built", "none"):
+            for wm in ("off", "built", "snapshot", "none"):
                 if wm == "none":
                     F7A = False
                 else:

@@ -453,6 +453,19 @@ public:
 	UFUNCTION(Exec)
 	void NavFuel(const FString& Percent);
 
+	/** NavFlyDamage [server]: F7a, what damage does to the flying right now (pull, turn scales, cap, next cough, AUTO's
+	 *  weave), from the server. Set states with ShipDamage <Zone> <State>. */
+	UFUNCTION(Exec)
+	void NavFlyDamage(const FString& Args);
+
+	/** NavSputter [long]: F7a, the engine coughs now (kicks and all), capped or not. Flight or the docking approach. */
+	UFUNCTION(Exec)
+	void NavSputter(const FString& Args);
+
+	/** NavFlyDamageOff on|off: F7a, turn the flying effects off (today's flying) for A/B tests. No argument toggles. */
+	UFUNCTION(Exec)
+	void NavFlyDamageOff(const FString& OnOff);
+
 	/** NavField on|off|template [seed <n>|seed random]: asteroid field on the next Cruise leg regardless of the contract
 	 *  (sticky until changed; F4). No argument: show the setting. */
 	UFUNCTION(Exec)

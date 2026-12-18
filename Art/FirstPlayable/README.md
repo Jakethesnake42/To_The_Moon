@@ -1857,17 +1857,18 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
   height.
 - The knob is `SM_FlightDeck_RadarKnob` (redrawn: a round grip and one pointer fin at +X) on the plate's `Knob` socket
   (+Z out, +X up); its
-  detents, turning about the socket's +Z: AUTO +60, 1 DOOR +30, 2 TAIL 0, 3 PORT -30, 4 STBD -60 deg (positive turns the
-  pointer to the viewer's left).
+  detents, turning about the socket's +Z: AUTO +60, 1 DOOR +30, 2 TAIL 0, 3 PORT -30, 4 STBD -60 deg, and since F7a
+  5 NOSE -90 (positive turns the pointer to the viewer's left; UE yaw is the negative).
 - Lens positions (HF cm, Unreal axes): 1 DOOR (-104, 0, 515) 65 deg down off the boom; 2 TAIL (141, 0, 601) 15 deg down;
   3 PORT (194, -437, 106) and 4 STBD (194, 437, 106), 8 deg up, 10 deg inboard.
-- `Textures/Icons/T_UI_HullCamLabels.png`: 128 x 80, five 16 px rows (AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD), a 5 x 7 pixel
-  font drawn at 2x in Starlight on transparent. Nearest filter, no mips.
+- `Textures/Icons/T_UI_HullCamLabels.png`: 128 x 128 since F7a, eight 16 px rows, row = `EHullCamChannel` (AUTO, 1 DOOR,
+  2 TAIL, 3 PORT, 4 STBD, 5 NOSE, DOCK, blank), a 5 x 7 pixel font drawn at 2x in Starlight on transparent. Nearest
+  filter, no mips. `HCS_HLSL` divides by the row count (8): change both together (Docs/Gotchas.md).
 - `RT_HullCam` (`Textures/`): 160 x 120 RGBA8, clamp. The capture code (one `SceneCaptureComponent2D`, 10 Hz, only for a
   client whose player is in the cockpit room) is gameplay-coder's.
 - `M_HullCamScreen` (built by `import_to_unreal.py --set F6d`): Unlit, opaque. A Custom node (`HCS_HLSL` in the script;
   checked with fxc ps_5_0) takes the slot's UV, `Feed` (texture object, default RT_HullCam), `Labels` (texture object,
-  T_UI_HullCamLabels), `Channel` (0 AUTO .. 4 STBD), `PowerOn` (0 off = Ink; 0-0.3 a dot grows into a line; 0.3-1 the
+  T_UI_HullCamLabels), `Channel` (0 AUTO .. 5 NOSE, 6 DOCK), `PowerOn` (0 off = Ink; 0-0.3 a dot grows into a line; 0.3-1 the
   line opens into the picture), `Roll` (scrolls the picture up by that fraction for the channel roll) and the three
   palette cells (`InkUV`, `AmberUV`, `StarUV`: Ink, ScopeAmber_Glow, Starlight sampled from T_Palette_BaseColor). It
   does a barrel (k 0.06), the feed's luminance posterized to 5 steps through Ink, Scope Amber and Starlight, scanlines
@@ -1985,6 +1986,74 @@ and the world light off, only the emissive cells, at 35 m offset and 8 m on cent
 
 Rendered headless with the `bpy` 5.2 module (EEVEE on Mesa llvmpipe) in the cloud session, so the sheets are a little
 noisier than the PC renders; the meshes and FBX are the same.
+
+## F7a: damage changes flying (milestone 4F, F7a; built 18 Dec 2026, art-director fixes the same day; F7a set imported headless, the fixes (F7aFix) to import in the editor)
+
+Built by `build_f7a.py` (exec'd as section 17 of `build_first_playable.py`); spec `Docs/ShipFlightDamage_Plan.md` "F7a
+spec" (F7a.3-F7a.5, F7a.8), no separate brief (the F6d Hull-O-Vision art and the DOCKING STN tile are the style). Rebuild
+with `--only F7a` (also re-exports `SM_ShipExt_NoseCone` for its socket and `SM_FlightDeck_HullCamPlate` for its 5 NOSE
+legend; writes `Renders/39_F7a.png` + `_Gray` and `40_F7a_Feeds.png`). The first import was `import_to_unreal.py --set
+F7a` headless (all new then); the art-director fixes go in with `--set F7aFix` IN the editor (the meshes are loaded
+there), which also re-imports `T_UI_HullCamLabels` (8 rows) and rebuilds `M_HullCamScreen` for it.
+
+| Mesh | Tris | Notes |
+| --- | --- | --- |
+| `SM_ShipExt_NoseCam` | 630 | 5 NOSE camera: a chrome chin pod hung 15 cm under the nose cone's `HullCam_Nose` socket, the F6d three-barrel turret, a Hull Cream band with SMILE on each side (like the other four cams) and NOSE on its underside; no keel fin (review). Pivot = the mount on the belly, +X the view (level), +Z up. Sockets `Lens`, `Base`. One UCX box |
+| `SM_ShipExt_NoseCone` (socket only) | 2,741 | socket `HullCam_Nose` at HF (2490, 0, 9.0), level, +X ahead; geometry unchanged |
+| `SM_FlightDeck_ThrottleRedLine` / `_Off` | 84 | the cap bar (below). Lit: `HazardRed_Glow` on `MI_Palette_Lamp` (in `LAMPS`); `_Off`: Panel Slate on `MI_Palette`. Pivot = the quadrant top's arc centre, quadrant (0, 0, -21) cm, built unrotated |
+| `SM_FlightDeck_EngineLimitLamp_Off/_On` | 139 | ENGINE / LIMIT tile 15 x 6.75, bar mark; On = `ShuttleOrange_Glow` (caution, cell 21) with an Ink legend; steady |
+| `SM_FlightDeck_ThrusterLamp_L_Off/_Amber/_Red`, `_R_...` | 173 / 192 | THRUSTER / LEFT and RIGHT tiles, the arrowhead at the pod's end of the tile; Amber = Dented (`ShuttleOrange_Glow`, Ink legend), Red = Broken (`HazardRed_Glow`, Starlight legend); steady |
+| `SM_FX_Puff_Ink` | 120 | the soot puff for `NS_EngineCough`: five Panel Slate icosahedron lobes round an Ink core that shows between them (name kept so nothing else changes) |
+| `SM_FlightDeck_HullCamPlate` (build_f6d.py) | 334 | + the 5 NOSE legend and tick at the knob's -90 deg detent (UE yaw +90, `HullCamSelector` DetentYawDeg[5]) |
+
+**The NOSE pod.** Checked in the build (`F7A NOSEVIEW`): from the lens, the nose tip covers 1.6 % of the 70 deg frame (a
+sliver at the top centre; 8.6 % with a 12 cm drop, 10.7 % 30 cm further aft). `F7A_NC_X` / `F7A_NC_DROP` move it.
+
+**The lamps** (art-director review). Off is a dark Panel Slate lens with a Regolith legend, as every unlit tile; lit
+orange is `ShuttleOrange_Glow` with an Ink legend (Hi-Vis Yellow is "grab me", never a warning); lit red is
+`HazardRed_Glow` with a Starlight legend. Legends and marks are 1 mm proud (Docs/Gotchas.md).
+- Size: at the DOCKING STN tile's 10 x 4.5 the capitals came to about 11 px from PilotEye at 1080p (the player camera's
+  90 deg). At 1.5x (15 x 6.75 cm, cap 1.7; THRUSTER is fitted to 1.5) `F7A LAMPVIEW` measures 16.7-17.7 px, THRUSTER
+  14.5 px, and all sight lines from PilotEye clear. `F7A_LAMP_SCALE` changes it.
+- Place: two 15 cm tiles do not fit side by side in the 28 cm between the course ball housing and the radar, so they
+  stack in one column at deck y 0.29: ENGINE LIMIT, THRUSTER LEFT, THRUSTER RIGHT from the top. Console-local
+  placements (UE cm, `rzx(z, x)` as `Tools/Tests/eva/layout_place.py`; these replace the first F7a spots):
+  - ENGINE LIMIT: `TF((-3.4, -29.0, 97.0), rzx((-0.9806, 0, 0.1961), (0.1961, 0, 0.9806)))`
+  - THRUSTER LEFT: `TF((-5.0, -29.0, 89.0), rzx((-0.9806, 0, 0.1961), (0.1961, 0, 0.9806)))`
+  - THRUSTER RIGHT: `TF((-6.6, -29.0, 81.0), rzx((-0.9806, 0, 0.1961), (0.1961, 0, 0.9806)))`
+- Gaps (`F7A LAMPCLEAR`): 6.5-7.7 cm to the course ball housing and the radar bezel, 1.4 cm between tiles.
+- Grey (`F7A GREY`, the lineup lit like the cockpit): Off 90-102 < Red 116-118 < Orange 150-158 (Rec.709 luma).
+  The preview's `MI_Palette_Lamp` stand-in glows at 0.6, not 1.0: at 1.0 under the preview sun Shuttle Orange clipped to
+  yellow on the sheet (Unreal's `MI_Palette_Lamp` is exposure-compensated and keeps the hue).
+
+**The red line** (art-director review). One bar 1.5 cm deep across the whole gate face: on both chrome rails 6.8 mm
+proud of the arc with a 2 mm Ink outline, and across the slot as a stripe flush on the Ink slot cover (the lever shafts
+rise through the slot, so nothing raised is there: `F7A REDLINE shafts` PASS). It carries on down the +Y side as a
+radial tick over the IDLE / FULL strip, so the tick stays on the bar's line at any pitch. The mesh is built at its
+pivot, unrotated; the code (`AFlightDeckConsole`) attaches it at quadrant (0, 0, -21) cm and pitches it like the lever,
+`Lerp(30, -30, f)`, at the lever that gives 105 m/s: f = (105 - 40) / (200 - 40) = 0.406, 5.6 deg (the printed scale
+agrees within 1 mm). `_Off` is the same shape in dark Panel Slate: swap the mesh when the cap is off, rather than hiding
+it.
+
+**NS_EngineCough** (Niagara, built in the editor like every other `NS_`: `python Tools/Tests/mcp_call.py script
+Tools/Tests/fx/f7a_fx_build.py`, then save). It goes in `/Game/Art/FirstPlayable/FX`. One shot at each engine pod's
+`Exhaust` socket (`SM_ThrusterPod_Tip`, +X aft out of the nozzle), local space:
+- a brief orange flash (0.09 s), the only emissive part;
+- 9 soot puffs (`SM_FX_Puff_Ink`: slate lobes on an Ink core) blown aft (150-320 cm/s, drag 2.5, swell to 2.4 then
+  shrink, about 1.1 s);
+- 2 slate puffs that linger 1.5 s;
+- 4 action lines (Ink and plain Starlight).
+
+`User.Size` (default 1, about 1.4 for a long sputter) scales it. The puff mesh kept its name, so a system built before
+the fix picks the new shape up on re-import.
+
+**Seen on which camera.** The TAIL camera looks forward along the crown from the fin top, so the pod nozzles are behind
+it. The DOOR camera catches the two coughs at its bottom corners (`40_F7a_Feeds.png`).
+
+**Sounds** (`Tools/Audio/synth_sfx.py`, imported headless by `Tools/Audio/import_sfx.py`):
+- `SFX_EngineCough`: 2D, volume 0.8;
+- `SFX_EngineCatch`: 2D, volume 0.6;
+- `SFX_ThrusterRelight`: `ATT_SFX_Large` at the pod, volume 0.9.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 

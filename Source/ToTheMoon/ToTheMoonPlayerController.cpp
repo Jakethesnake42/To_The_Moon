@@ -40,6 +40,7 @@
 #include "Flight/HullCamMonitor.h"
 #include "Docking/DockingControlComponent.h"
 #include "Damage/ShipDamageComponent.h"
+#include "Damage/FlyDamageFeedbackSubsystem.h"
 #include "Physics/GrabberComponent.h"
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
@@ -2284,6 +2285,11 @@ void AToTheMoonPlayerController::NavStatus(const FString& Where)
 	}
 	TArray<FString> Lines;
 	Nav->GetDebugLines(Lines);
+	// F7a: this machine's cough feedback (the light dip and the puffs are local)
+	if (const UFlyDamageFeedbackSubsystem* Feedback = UFlyDamageFeedbackSubsystem::Get(this))
+	{
+		Lines.Add(Feedback->DescribeState());
+	}
 	for (const FString& Line : Lines)
 	{
 		PrintMissionDebug(Line);
@@ -2323,6 +2329,27 @@ void AToTheMoonPlayerController::NavFuel(const FString& Percent)
 {
 #if !UE_BUILD_SHIPPING
 	ServerShipNavCommand(TEXT("Fuel"), Percent.TrimStartAndEnd().Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::NavFlyDamage(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("FlyDamage"), Args.TrimStartAndEnd().Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::NavSputter(const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("Sputter"), Args.TrimStartAndEnd().Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::NavFlyDamageOff(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerShipNavCommand(TEXT("FlyDamageOff"), OnOff.TrimStartAndEnd().Left(16));
 #endif
 }
 

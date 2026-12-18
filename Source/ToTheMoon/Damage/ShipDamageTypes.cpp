@@ -86,6 +86,59 @@ EShipDamageZone ShipDamage::ZoneFromIndex(int32 Index)
 	return static_cast<EShipDamageZone>(FMath::Clamp(Index, 0, ZoneCount - 1));
 }
 
+namespace TTMShipDamageJunkSpots
+{
+	/** The piece's index (tray 0, tape 1, foil 2) for a JunkMask bit, or INDEX_NONE. */
+	int32 JunkPieceIndex(uint8 PieceBit)
+	{
+		switch (PieceBit)
+		{
+		case ShipDamage::JunkTray:	return 0;
+		case ShipDamage::JunkTape:	return 1;
+		case ShipDamage::JunkFoil:	return 2;
+		default:					return INDEX_NONE;
+		}
+	}
+}
+
+int32 ShipDamage::GetJunkSpot(uint8 JunkSpots, uint8 PieceBit)
+{
+	const int32 Piece = TTMShipDamageJunkSpots::JunkPieceIndex(PieceBit);
+	return Piece == INDEX_NONE ? JunkSpotPilotFront : (JunkSpots >> (Piece * 2)) & 0x3;
+}
+
+uint8 ShipDamage::AssignJunkSpots(uint8 OldMask, uint8 OldSpots, uint8 NewMask)
+{
+	const uint8 Pieces[3] = { JunkTray, JunkTape, JunkFoil };
+	uint8 Spots = 0;
+	uint8 Taken = 0;
+	// Pieces that stay keep their spot
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		if ((OldMask & NewMask & Pieces[Index]) != 0)
+		{
+			const int32 Spot = GetJunkSpot(OldSpots, Pieces[Index]);
+			Spots |= static_cast<uint8>(Spot << (Index * 2));
+			Taken |= static_cast<uint8>(1 << Spot);
+		}
+	}
+	// New pieces: the first free spot (the pilot's front pane, then the side pane, then higher on the front pane)
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		if ((NewMask & Pieces[Index]) != 0 && (OldMask & Pieces[Index]) == 0)
+		{
+			int32 Spot = JunkSpotPilotFront;
+			while (Spot < JunkSpotPilotFrontHigh && (Taken & (1 << Spot)) != 0)
+			{
+				++Spot;
+			}
+			Spots |= static_cast<uint8>(Spot << (Index * 2));
+			Taken |= static_cast<uint8>(1 << Spot);
+		}
+	}
+	return Spots;
+}
+
 bool ShipDamage::IsPartZone(EShipDamageZone Zone)
 {
 	return Zone == EShipDamageZone::ThrusterLeft || Zone == EShipDamageZone::ThrusterRight || Zone == EShipDamageZone::Antenna;

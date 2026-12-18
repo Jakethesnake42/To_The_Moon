@@ -98,6 +98,12 @@ struct FShipZoneNetState
 	UPROPERTY(BlueprintReadOnly, Category = "Damage")
 	uint8 JunkMask = 0;
 
+	/** F7a, nose only: where each junk piece sits (ShipDamage::GetJunkSpot), 2 bits a piece (tray bits 0-1, tape 2-3,
+	 *  foil 4-5): 0 the pilot's front pane over the reticle, 1 the pilot's side pane, 2 the pilot's front pane higher up.
+	 *  The server gives each new piece the first free spot (ShipDamage::AssignJunkSpots), so every machine agrees. */
+	UPROPERTY(BlueprintReadOnly, Category = "Damage")
+	uint8 JunkSpots = 0;
+
 	/** Up by one on every hit (wraps, never 0 after the first hit): every machine plays the hit burst on a change. */
 	UPROPERTY(BlueprintReadOnly, Category = "Damage")
 	uint8 HitSerial = 0;
@@ -109,7 +115,7 @@ struct FShipZoneNetState
 	bool operator==(const FShipZoneNetState& Other) const
 	{
 		return State == Other.State && bOnFire == Other.bOnFire && bScorched == Other.bScorched
-			&& WorstState == Other.WorstState && JunkMask == Other.JunkMask && HitSerial == Other.HitSerial
+			&& WorstState == Other.WorstState && JunkMask == Other.JunkMask && JunkSpots == Other.JunkSpots && HitSerial == Other.HitSerial
 			&& FixedBy == Other.FixedBy;
 	}
 	bool operator!=(const FShipZoneNetState& Other) const { return !(*this == Other); }
@@ -275,6 +281,18 @@ namespace ShipDamage
 	constexpr uint8 JunkTape = 2;
 	constexpr uint8 JunkFoil = 4;
 	constexpr uint8 JunkAll = JunkTray | JunkTape | JunkFoil;
+
+	/** F7a junk spots (FShipZoneNetState::JunkSpots): the pilot's front pane, the pilot's side pane, the front pane higher. */
+	constexpr int32 JunkSpotPilotFront = 0;
+	constexpr int32 JunkSpotPilotSide = 1;
+	constexpr int32 JunkSpotPilotFrontHigh = 2;
+
+	/** Any side: the spot of one piece (a JunkMask bit) from JunkSpots. */
+	TOTHEMOON_API int32 GetJunkSpot(uint8 JunkSpots, uint8 PieceBit);
+
+	/** Server: JunkSpots after the mask goes from OldMask to NewMask: pieces that stay keep their spot, each new piece (tray,
+	 *  tape, foil order) takes the first spot no remaining piece holds. */
+	TOTHEMOON_API uint8 AssignJunkSpots(uint8 OldMask, uint8 OldSpots, uint8 NewMask);
 
 	TOTHEMOON_API EShipDamageZone ZoneFromIndex(int32 Index);
 

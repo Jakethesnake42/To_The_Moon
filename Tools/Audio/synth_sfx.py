@@ -1766,6 +1766,68 @@ def s_dock_bonk(rng, n):
     return sat(out, 1.4)
 
 
+def _putt(rng, f0, f1, amp, bright=900.0, dur=0.07):
+    """One small engine 'putt': a low thud gliding down and a dull exhaust puff through a band-pass."""
+    m = ns(dur)
+    t = thump(m, f0, f1, 0.012, dur * 0.35)
+    p = bp(burst(rng, m, dur * 0.2), bright, 1.1)
+    return [amp * (a + 0.45 * b) for a, b in zip(t, p)]
+
+
+def s_engine_cough(rng, n):
+    # F7a: the sick engine cuts out: a stumbling "putt-putt-pff", a wheezy cartoon "ka-HUFF" as it gasps, then the
+    # backfire "BANG" (a deep thud, a sharp crack and a tinny ring of the nozzle bell) and a couple of rattles settling
+    out = zeros(n)
+    for t, a, f in ((0.00, 0.55, 170.0), (0.075, 0.45, 150.0), (0.16, 0.3, 135.0)):
+        add_into(out, _putt(rng, f, 70.0, 1.0, 800.0), t, a)
+    m = ns(0.14)                                                          # the gasp: noise through two formants
+    nz = noise(rng, m)
+    gasp = [0.6 * a + 0.4 * b for a, b in zip(bp(nz, 650, 3.0), bp(nz, 1150, 3.5))]
+    add_into(out, mul(gasp, env_perc(m, 0.012, 0.045)), 0.21, 2.2)
+    add_into(out, thump(n, 130, 42, 0.06, 0.16), 0.33, 1.0)              # the backfire
+    add_into(out, hp(burst(rng, ns(0.09), 0.012), 1500), 0.33, 0.8)
+    add_into(out, lp(burst(rng, ns(0.3), 0.07), 900), 0.335, 0.5)
+    add_into(out, modes(ns(0.5), [612, 1030, 1590], [0.12, 0.08, 0.05], [0.25, 0.15, 0.08], bend=-0.03), 0.335, 1.0)
+    for t in (0.55, 0.63, 0.68):                                          # loose bits rattling
+        add_into(out, click(rng, ns(0.05), 2300 + 400 * rng.random(), 0.5), t, 0.35)
+    return sat(out, 1.6)
+
+
+def s_engine_catch(rng, n):
+    # F7a: the engine catches again after a cough: a soft "pff", then a putter that speeds up ("putt.. putt. putt-putt-
+    # rrrr") and fades as it settles back under the ship's own rumble
+    out = zeros(n)
+    add_into(out, mul(bp(noise(rng, ns(0.1)), 500, 0.8), env_perc(ns(0.1), 0.01, 0.03)), 0.0, 0.4)
+    t, gap, k = 0.08, 0.13, 0
+    while t < 0.78:
+        a = 0.75 * min(1.0, 0.5 + 0.25 * k) * (1.0 - max(0.0, (t - 0.45) / 0.4))
+        add_into(out, _putt(rng, 150.0 + 6 * k, 75.0, 1.0, 950.0 + 40 * k, dur=0.06), t, a)
+        t += gap
+        gap = max(0.038, gap * 0.8)
+        k += 1
+    m = ns(0.45)                                                          # the run-up hum under the last putts
+    hum = osc(sweep(55.0, 72.0, m), m, "saw", max_harm=12)
+    add_into(out, mul(lp(hum, 300), env_gate(m, 0.15, 0.15, 0.15)), 0.38, 0.25)
+    return sat(out, 1.4)
+
+
+def s_thruster_relight(rng, n):
+    # F7a: a mended pod lights again: a deep ignition "THOOMP" with a crack, then a rising "whoosh" that settles into a
+    # steady roar and fades (the pod's own running sound is the ship's rumble)
+    out = zeros(n)
+    add_into(out, thump(n, 110, 38, 0.08, 0.2), 0.0, 1.0)
+    add_into(out, hp(burst(rng, ns(0.08), 0.01), 1200), 0.0, 0.6)
+    add_into(out, lp(burst(rng, ns(0.35), 0.08), 700), 0.005, 0.5)
+    m = ns(0.95)
+    nz = noise(rng, m)
+    fc = lambda tt: 350.0 + 2200.0 * min(1.0, tt / 0.35) ** 1.5 - 900.0 * max(0.0, tt - 0.35)
+    whoosh = filt(nz, 'bp', fc, 0.9)
+    roar = lp(brown(rng, m), 400)
+    env = env_gate(m, 0.18, 0.35, 0.42)
+    add_into(out, [e * (0.7 * w + 0.9 * r) for e, w, r in zip(env, whoosh, roar)], 0.08, 0.9)
+    return sat(out, 1.5)
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -2141,6 +2203,16 @@ SOUNDS = [
     ("DockBonk", s_dock_bonk, 0.6, False, 0.12,
      "A bump on the collar: a hollow cartoon 'BONK', a rubber squeak and a little crunch",
      "`ADockingStation::BumpSound` (/Game/Audio/SFX/SFX_DockBonk): PlaySound2D on every machine for a bump or hard dock, no attenuation"),
+    # F7a: damage changes flying (Docs/ShipFlightDamage_Plan.md F7a.3, F7a.4)
+    ("EngineCough", s_engine_cough, 0.9, False, 0.1,
+     "The sick engine cuts out: a stumbling 'putt-putt-pff', a wheezy 'ka-HUFF', then a cartoon backfire BANG and rattles",
+     "F7a sputter start (/Game/Audio/SFX/SFX_EngineCough): PlaySound2D on every machine when a sputter begins (the whole ship coughs), no attenuation"),
+    ("EngineCatch", s_engine_catch, 0.9, False, 0.12,
+     "The engine catches again: a soft 'pff' and a putter that speeds up and settles",
+     "F7a sputter end (/Game/Audio/SFX/SFX_EngineCatch): PlaySound2D on every machine when the sputter ends, no attenuation"),
+    ("ThrusterRelight", s_thruster_relight, 1.1, False, 0.15,
+     "A mended pod lights again: a deep ignition 'THOOMP' with a crack and a rising whoosh that settles and fades",
+     "F7a pod fixed (/Game/Audio/SFX/SFX_ThrusterRelight): at the mended pod's Exhaust socket (a bang from that side). ATT_SFX_Large"),
 ]
 
 
@@ -2244,9 +2316,10 @@ def write_readme():
         "    F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide).",
         "    PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.",
         "  - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;",
-        "    F6: CycleOut, CycleIn, HatchOpen, HatchClose).",
+        "    F6: CycleOut, CycleIn, HatchOpen, HatchClose; F7a: ThrusterRelight).",
         "  - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds);",
-        "    F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D); F7: DockBonk (PlaySound2D).",
+        "    F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D); F7: DockBonk (PlaySound2D);",
+        "    F7a: EngineCough, EngineCatch (PlaySound2D: the whole ship coughs).",
         "- **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in",
         "  Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue",
         "  to DamageSound instead of the wave. Add a Sound Concurrency of max 4 (stop quietest) so a toppled stack",
@@ -2260,7 +2333,7 @@ def write_readme():
         "  WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7;",
         "  F6: CycleOut and CycleIn 0.7, ReelRatchet 0.4, ReelPayout 0.3, SelfReel 0.4, RailHands 0.3, SuitBreath 0.25, AdriftBuzzer 0.4;",
         "  F6b: RivetGun 0.6, Scrape 0.5, PryCreak 0.5, LanyardBonk 0.6; F6c: TugHonk 0.6 (dense saturated reeds, heard 2D);",
-        "  F7: DockBeep 0.4 (it repeats), DockWaveOff 0.6;",
+        "  F7: DockBeep 0.4 (it repeats), DockWaveOff 0.6; F7a: EngineCough 0.8, EngineCatch 0.6 (they repeat every 4-14 s), ThrusterRelight 0.9;",
         "  everything else 1.0.",
         "  Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the",
         "  zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.",

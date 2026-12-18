@@ -226,18 +226,21 @@ def _f6d_monitor():
     mo.col((MON_D0 + MON_D1 + 0.012, MON_W + 0.06, MON_H), mat=MON_CAB @ T((MON_D0 + 0.012 - MON_D1) / 2, 0, 0))
 
     # the channel selector plate (the F4 radar range plate's frame: back centre, +Z out, +X up; HB_F drawing frame)
-    pl = Asset('SM_FlightDeck_HullCamPlate', 'Hull camera selector plate, F6d: Hull Cream 14 x 9, corner r 1.5, 0.4 thick; five Ink legends on an arc above the knob at its 30 deg detents, AUTO / 1 DOOR / 2 TAIL / 3 PORT / 4 STBD from the viewer\'s left (cap 0.65), an Ink tick at each detent. SOCKET_Knob 2.5 below the plate centre on its face (+Z out, +X up) for SM_FlightDeck_RadarKnob (the F4 range knob, Hi-Vis): knob rotation about its local Z, AUTO = +60 deg, 1 DOOR = +30, 2 TAIL = 0, 3 PORT = -30, 4 STBD = -60 (positive turns the pointer to the viewer\'s left). Pivot at the plate back centre, +Z out, +X up; mount at the console\'s HullCamSelector socket. SFX_HullCamChannel plays from the knob. No collision.', nocol=True)
+    pl = Asset('SM_FlightDeck_HullCamPlate', 'Hull camera selector plate, F6d: Hull Cream 14 x 9, corner r 1.5, 0.4 thick; six Ink legends round the knob at its 30 deg detents, AUTO / 1 DOOR / 2 TAIL / 3 PORT / 4 STBD over it from the viewer\'s left and 5 NOSE (F7a) level with it on the right (cap 0.65), an Ink tick at each detent. SOCKET_Knob 2.5 below the plate centre on its face (+Z out, +X up) for SM_FlightDeck_RadarKnob (the F4 range knob, Hi-Vis): knob rotation about its local Z, AUTO = +60 deg, 1 DOOR = +30, 2 TAIL = 0, 3 PORT = -30, 4 STBD = -60, 5 NOSE = -90 (positive turns the pointer to the viewer\'s left; UE yaw is the negative: HullCamSelector DetentYawDeg -60 .. 90). Pivot at the plate back centre, +Z out, +X up; mount at the console\'s HullCamSelector socket. SFX_HullCamChannel plays from the knob. No collision.', nocol=True)
     pl.section = 'F6d'
     pl.add(bm_extrude(rrect(0.14, 0.09, 0.015, 3), 0.0, 0.004, back=False), 'HullCream', mat=HB_F)
     kn_y = -0.025
-    for k, lbl in enumerate(('AUTO', '1 DOOR', '2 TAIL', '3 PORT', '4 STBD')):
+    for k, lbl in enumerate(('AUTO', '1 DOOR', '2 TAIL', '3 PORT', '4 STBD', '5 NOSE')):
         a_ = math.radians(60 - 30 * k)
         dx, dy = -math.sin(a_), math.cos(a_)
-        text(pl, lbl, 0.0065, 'Ink', HB_F, dx * 0.055, kn_y + dy * 0.055, 0.0045, max_w=0.03, res=1)
-        pl.add(bm_flat_polys([poly_beam((dx * 0.031, kn_y + dy * 0.031), (dx * 0.038, kn_y + dy * 0.038), 0.0022)],
-                             0.0045), 'Ink', mat=HB_F)
+        # F7a: 5 NOSE at -90 lies along its tick, level with the knob: 5 mm past the pointer's tip (r 5.4) and 2.6 wide so it
+        # keeps 3 mm off the plate's right edge
+        rr, mw = (0.054, 0.026) if k == 5 else (0.055, 0.03)
+        text(pl, lbl, 0.0065, 'Ink', HB_F, dx * rr, kn_y + dy * rr, 0.0045, max_w=mw, res=1)
+        pl.add(bm_flat_polys([poly_beam((dx * 0.031, kn_y + dy * 0.031), (dx * 0.0365, kn_y + dy * 0.0365) if k == 5 else
+                                        (dx * 0.038, kn_y + dy * 0.038), 0.0022)], 0.0045), 'Ink', mat=HB_F)
     pl.socket('Knob', (kn_y, 0, 0.004))
-    F6D['knob_deg'] = {'AUTO': 60, '1 DOOR': 30, '2 TAIL': 0, '3 PORT': -30, '4 STBD': -60}
+    F6D['knob_deg'] = {'AUTO': 60, '1 DOOR': 30, '2 TAIL': 0, '3 PORT': -30, '4 STBD': -60, '5 NOSE': -90}
 
 
 def _f6d_camera():
@@ -471,11 +474,12 @@ SEL_DEG = (60, 30, 0, -30, -60)           # the detents (AUTO .. 4 STBD), local 
 SEL_RING = float(os.environ.get('F6D_SEL_RING', '0.05'))   # clear sight ring round the knob centre (its tip at 3.6)
 
 
-def _sel_points(M):
-    """Deck points of the selector seen from PilotEye: a 5 x 3 grid on the plate face, the five legends and the knob's
-    pointer tip at each detent."""
+def _sel_points(M, degs=SEL_DEG):
+    """Deck points of the selector seen from PilotEye: a 5 x 3 grid on the plate face, the legends and the knob's
+    pointer tip at each detent. (The placement solve keeps the F6d five, so the solved place does not move; the scene
+    check adds F7a's 5 NOSE at -90.)"""
     pts = [M @ Vector((x, y, 0.005)) for x in (-0.035, 0.0, 0.035) for y in (-0.06, -0.03, 0.0, 0.03, 0.06)]
-    for d in SEL_DEG:
+    for d in degs:
         a_ = math.radians(d)
         pts.append(M @ Vector((SEL_KN + 0.055 * math.cos(a_), 0.055 * math.sin(a_), 0.005)))
         pts.append(M @ Vector((SEL_KN + 0.033 * math.cos(a_), 0.033 * math.sin(a_), 0.022)))
@@ -1026,7 +1030,7 @@ def _sel_scene_check(SEL):
         dv += [o.matrix_world @ v.co for v in o.data.vertices]
         dp += [[base + i for i in p_.vertices] for p_ in o.data.polygons]
     bvh = BVHTree.FromPolygons(dv, dp)
-    pts = _sel_points(SEL)
+    pts = _sel_points(SEL, SEL_DEG + (-90,))           # F7a: and 5 NOSE
     bad = []
     for p in pts:
         d = p - Ew

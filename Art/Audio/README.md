@@ -133,6 +133,9 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_DockChime.wav` | A clean latch: the airline's rising vibraphone 'ding-ding-DING' | `ADockingStation::HandOffChime` (/Game/Audio/SFX/SFX_DockChime): at the station's `Screen` socket. ATT_SFX_Medium | one-shot (1 s) | `/Game/Audio/SFX/SFX_DockChime` |
 | `SFX/SFX_DockWaveOff.wav` | The depot's wave-off klaxon: two falling reedy horn blasts, 'BWAAH-bwaah' | `ADockingStation::WaveOffBuzzer` (/Game/Audio/SFX/SFX_DockWaveOff): at the station's `Beeper` socket. ATT_SFX_Medium | one-shot (1.1 s) | `/Game/Audio/SFX/SFX_DockWaveOff` |
 | `SFX/SFX_DockBonk.wav` | A bump on the collar: a hollow cartoon 'BONK', a rubber squeak and a little crunch | `ADockingStation::BumpSound` (/Game/Audio/SFX/SFX_DockBonk): PlaySound2D on every machine for a bump or hard dock, no attenuation | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_DockBonk` |
+| `SFX/SFX_EngineCough.wav` | The sick engine cuts out: a stumbling 'putt-putt-pff', a wheezy 'ka-HUFF', then a cartoon backfire BANG and rattles | F7a sputter start (/Game/Audio/SFX/SFX_EngineCough): PlaySound2D on every machine when a sputter begins (the whole ship coughs), no attenuation | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_EngineCough` |
+| `SFX/SFX_EngineCatch.wav` | The engine catches again: a soft 'pff' and a putter that speeds up and settles | F7a sputter end (/Game/Audio/SFX/SFX_EngineCatch): PlaySound2D on every machine when the sputter ends, no attenuation | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_EngineCatch` |
+| `SFX/SFX_ThrusterRelight.wav` | A mended pod lights again: a deep ignition 'THOOMP' with a crack and a rising whoosh that settles and fades | F7a pod fixed (/Game/Audio/SFX/SFX_ThrusterRelight): at the mended pod's Exhaust socket (a bang from that side). ATT_SFX_Large | one-shot (1.1 s) | `/Game/Audio/SFX/SFX_ThrusterRelight` |
 
 ## Setup suggestions
 
@@ -148,9 +151,10 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
     F6b: MalletClang_01-03, PlateSnap, PlateBlownOff, RivetGun, RivetDone, PryCreak; ship layout: CockpitDoorSlide).
     PumpThrum: same, so the crew hears the pump across the refuel pad but not from inside the far end of the ship.
   - `/Game/Audio/ATT_SFX_Large`: inner radius 1000 cm, falloff 8000 cm (ClampClunk, HoseRip, RockKlaxon, the four rock hits, RockWhoosh; F5: LeakBurst, WeldDone, Zap;
-    F6: CycleOut, CycleIn, HatchOpen, HatchClose).
+    F6: CycleOut, CycleIn, HatchOpen, HatchClose; F7a: ThrusterRelight).
   - No attenuation (2D): StampSlam (UI, PlaySound2D), PAChime, LaunchRumble and DraftWind (ship-wide beds);
-    F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D); F7: DockBonk (PlaySound2D).
+    F6: SuitBreath (the wearer only), RadioCrackle_01-03; F6c: TugHonk (PlaySound2D); F7: DockBonk (PlaySound2D);
+    F7a: EngineCough, EngineCatch (PlaySound2D: the whole ship coughs).
 - **Variation.** Crate dents repeat a lot in a pile-up: wrap SFX_CrateDent / SFX_CrateDentFragile / SFX_CrateBump in
   Sound Cues (`SC_CrateDent` etc.) with a Modulator node (pitch 0.9-1.1, volume 0.85-1.0) and assign the cue
   to DamageSound instead of the wave. Add a Sound Concurrency of max 4 (stop quietest) so a toppled stack
@@ -164,7 +168,7 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
   WeldCrackle 0.6, TapeRip 0.6, TapeFlutter 0.4, WrenchRatchet 0.3, ExtinguisherSpray 0.5, SteamHiss 0.7;
   F6: CycleOut and CycleIn 0.7, ReelRatchet 0.4, ReelPayout 0.3, SelfReel 0.4, RailHands 0.3, SuitBreath 0.25, AdriftBuzzer 0.4;
   F6b: RivetGun 0.6, Scrape 0.5, PryCreak 0.5, LanyardBonk 0.6; F6c: TugHonk 0.6 (dense saturated reeds, heard 2D);
-  F7: DockBeep 0.4 (it repeats), DockWaveOff 0.6;
+  F7: DockBeep 0.4 (it repeats), DockWaveOff 0.6; F7a: EngineCough 0.8, EngineCatch 0.6 (they repeat every 4-14 s), ThrusterRelight 0.9;
   everything else 1.0.
   Then mix by ear in PIE: the klaxon and the heavy hit are the loudest, the ping and the static the quietest; in F5 the
   zap, the weld clank (WeldDone) and LeakBurst are the loudest, the whistles and the ratchet the quietest.

@@ -339,6 +339,9 @@ private:
 	uint8 GeneratedSpecSerial = 0;
 	bool bGenerated = false;
 
+	/** Server, F7a: the nav's AUTO path serial the last aim snapshot saw (a change adds a path-change snapshot). */
+	uint16 SeenWeavePathSerial = 0;
+
 	/** How many of NetState.Aims are applied to Rocks on this machine (re-aim snapshots). */
 	int32 AppliedAimCount = 0;
 	void ApplyNewAims();

@@ -371,6 +371,8 @@ void UShipDamageComponent::SetNoseJunk(uint8 JunkMask, FName Source)
 		return;
 	}
 	UE_LOG(LogShipDamage, Log, TEXT("[Damage] Windshield junk %d -> %d (%s)."), static_cast<int32>(Next.JunkMask), static_cast<int32>(Clamped), *Source.ToString());
+	// F7a: the first piece lands on the pilot's front pane, the second on the pilot's side pane
+	Next.JunkSpots = ShipDamage::AssignJunkSpots(Next.JunkMask, Next.JunkSpots, Clamped);
 	Next.JunkMask = Clamped;
 	CommitZone(EShipDamageZone::Nose, Next, Source);
 }
@@ -411,6 +413,7 @@ void UShipDamageComponent::CommitZone(EShipDamageZone Zone, const FShipZoneNetSt
 	if (Zone != EShipDamageZone::Nose)
 	{
 		Next.JunkMask = 0;
+		Next.JunkSpots = 0;
 	}
 	// F6b: FixedBy is only kept while Fixed (a plain SetZoneState(Fixed) gets the zone's default look)
 	if (Next.State != EShipZoneState::Fixed)
