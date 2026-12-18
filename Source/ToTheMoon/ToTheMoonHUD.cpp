@@ -31,6 +31,7 @@
 #include "Repair/ShipRepairComponent.h"
 #include "EVA/EvaAirlock.h"
 #include "EVA/EvaJobComponent.h"
+#include "EVA/EvaSuitColours.h"
 #include "EVA/EvaSuitComponent.h"
 
 namespace TTMMissionHUDHelpers
@@ -56,12 +57,21 @@ namespace TTMHudDrawLocal
 	/** Hazard Red: danger (F6a: a spacewalker adrift, the tether's last 12 %). */
 	FLinearColor HudHazardRed()					{ return FLinearColor(FColor(0xE6, 0x39, 0x46)); }
 
-	/** A piece of a line: text, or a key drawn as a cap ("[E]" in the line). */
+	/** A piece of a line: text, a key drawn as a cap ("[E]" in the line), or a player's suit colour chip ("[#5]",
+	 *  TTMSuitColours::ChipToken; F6d). */
 	struct FHudSegment
 	{
 		FString Text;
 		bool bKey = false;
+		int32 Chip = INDEX_NONE;
 	};
+
+	/** "#5" (a bracket's inside) to a colour index, else -1. */
+	int32 HudChipIndexOf(const FString& Inside)
+	{
+		return Inside.Len() == 2 && Inside[0] == TEXT('#') && FChar::IsDigit(Inside[1]) && TTMSuitColours::IsValidIndex(Inside[1] - TEXT('0'))
+			? Inside[1] - TEXT('0') : INDEX_NONE;
+	}
 
 	void HudParseSegments(const FString& Line, TArray<FHudSegment>& Out)
 	{
@@ -78,7 +88,9 @@ namespace TTMHudDrawLocal
 					Out.Add({ Pending, false });
 					Pending.Reset();
 				}
-				Out.Add({ Line.Mid(Index + 1, Close - Index - 1), true });
+				const FString Inside = Line.Mid(Index + 1, Close - Index - 1);
+				const int32 Chip = HudChipIndexOf(Inside);
+				Out.Add({ Inside, Chip == INDEX_NONE, Chip });
 				Index = Close + 1;
 				continue;
 			}
@@ -114,11 +126,22 @@ namespace TTMHudDrawLocal
 		return FMath::Max(HudTextWidth(Canvas, Font, Scale, Key) + LineH * 0.6f, LineH * 1.05f);
 	}
 
+	/** A colour chip's side: the brief's 0.018 x screen height, never taller than the line. */
+	float HudChipSize(UCanvas* Canvas, float LineH)
+	{
+		return FMath::Min(Canvas->ClipY * 0.018f, LineH * 0.9f);
+	}
+
 	float HudSegmentsWidth(UCanvas* Canvas, UFont* Font, float Scale, float LineH, const TArray<FHudSegment>& Segments)
 	{
 		float Width = 0.0f;
 		for (const FHudSegment& Segment : Segments)
 		{
+			if (Segment.Chip != INDEX_NONE)
+			{
+				Width += HudChipSize(Canvas, LineH) + LineH * 0.15f;
+				continue;
+			}
 			Width += Segment.bKey ? HudKeyCapWidth(Canvas, Font, Scale, LineH, Segment.Text) + LineH * 0.3f : HudTextWidth(Canvas, Font, Scale, Segment.Text);
 		}
 		return Width;
@@ -181,6 +204,19 @@ namespace TTMHudDrawLocal
 	{
 		for (const FHudSegment& Segment : Segments)
 		{
+			if (Segment.Chip != INDEX_NONE)
+			{
+				// F6d: the player's colour chip, a rounded square in the body colour with a 2 px trim border (so a Jet Black
+				// chip shows on the Ink panel). The name after it stays in the line's colour
+				const float Size = HudChipSize(Canvas, LineH);
+				const FVector2D ChipPos(X, Y + (LineH - Size) * 0.5f);
+				const float Border = FMath::Max(1.0f, FMath::RoundToFloat(2.0f * Canvas->ClipY / 1080.0f));
+				HudDrawRoundedRect(Canvas, ChipPos, FVector2D(Size, Size), Size * 0.25f, TTMSuitColours::GetTrimColor(Segment.Chip));
+				HudDrawRoundedRect(Canvas, ChipPos + FVector2D(Border, Border), FVector2D(Size - Border * 2.0f, Size - Border * 2.0f),
+					FMath::Max(0.0f, Size * 0.25f - Border), TTMSuitColours::GetBodyColor(Segment.Chip));
+				X += Size + LineH * 0.15f;
+				continue;
+			}
 			if (!Segment.bKey)
 			{
 				HudDrawText(Canvas, Font, Scale, Segment.Text, X, Y, Color);
@@ -381,7 +417,8 @@ namespace TTMHudDrawLocal
 			}
 			if (!bInside)
 			{
-				Outside.Add(Pawn == PC->GetPawn() ? FString(TEXT("you")) : PlayerState->GetPlayerName());
+				// F6d: the colour chip before each name (the name itself stays in the panel's colour)
+				Outside.Add(TTMSuitColours::ChipToken(PlayerState) + (Pawn == PC->GetPawn() ? FString(TEXT("you")) : PlayerState->GetPlayerName()));
 			}
 		}
 		return Outside;
@@ -560,6 +597,8 @@ void AToTheMoonHUD::DrawHUD()
 		bool bWristDanger = false;
 		if (!bSeatedPilot && UEvaSuitComponent::BuildWristStrip(GetOwningPawn(), WristLine, bWristDanger))
 		{
+			// F6d: your colour chip at the strip's left end
+			WristLine = TTMSuitColours::ChipToken(PlayerOwner ? PlayerOwner->PlayerState.Get() : nullptr) + WristLine;
 			// Keys parsed: F6b's "[RMB] let go" is a key cap (the strip's own text has no brackets)
 			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { WristLine },
 				{ bWristDanger ? TTMHudDrawLocal::HudHazardRed() : TTMHudDrawLocal::HudStarlight() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.80f,
@@ -764,8 +803,10 @@ void AToTheMoonHUD::DrawHUD()
 	const FString EvaLine = AEvaAirlock::BuildDebugLine(this, EvaColor);
 	if (!EvaLine.IsEmpty())
 	{
-		DrawText(EvaLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
-		DrawText(EvaLine, EvaColor, X, NextY, Font);
+		// F6d: drawn as segments, so each name's colour chip ("[#5]") shows (the line has no key caps)
+		TArray<TTMHudDrawLocal::FHudSegment> EvaSegments;
+		TTMHudDrawLocal::HudParseSegments(EvaLine, EvaSegments);
+		TTMHudDrawLocal::HudDrawSegments(Canvas, Font, 1.0f, TTMHudDrawLocal::HudLineHeight(Canvas, Font, 1.0f), EvaSegments, X, NextY, EvaColor);
 		NextY += 24.0f;
 	}
 #endif

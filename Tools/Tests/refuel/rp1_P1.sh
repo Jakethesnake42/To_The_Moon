@@ -26,7 +26,7 @@ waitlog $M "Phase 8/9: Refuel" 10; sleep 0.5
 mark P1_refuel
 take_nozzle client 1.5
 plug_in client
-$B "@py|import rp; rp.auto_brace('client', 2.0, aim_at=(120,-400,185))"
+$B "@py|import rp; rp.auto_brace('client', 2.0, aim_at=($PX,-400,185))"
 M2=$(wc -l < $LOG)
 pump server 50
 waitlog $M2 "Tank FULL" 70

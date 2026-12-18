@@ -7,7 +7,8 @@ economy-designer.
 F4 asteroid field checked and recalibrated to the measured field (16 Dec 2026, see "Ship damage"); milestone 5 mixed-run
 numbers set and a balance pass over every run type (17 Dec 2026, see "Balance pass and mixed runs"); F5 inside
 repairs priced and the damage sim re-run on the spec's repair times (17 Dec 2026, see "F5: inside repairs"); the 26 m
-ship layout checked (17 Dec 2026, see "Ship layout pass"): no money changes, mixed boarding 210 → 220 s.** Covers one cargo run ("Depot
+ship layout checked (17 Dec 2026, see "Ship layout pass"): no money changes, mixed boarding 210 → 220 s; F7 docking from
+the docking station priced (18 Dec 2026, see "F7: docking from the docking station"): no docking fees, AUTO is a gamble.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -26,7 +27,7 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Tools/EconomySim/run_sim.py` | Monte Carlo of the cargo run. Reads the CSV, prints net profit, Gibby's stamps, strategy comparisons and the design-rule checks. Exit code 1 if a rule fails. |
 | `Data/Milestone4_Passengers.csv` | Every milestone 4 passenger-run money number, mood value and timer, one row each, same columns as the milestone 3 file. Passenger runs also use the shared rows of `Milestone3_Economy.csv` (late fees, fuel, consequences, "By the book", stamps). |
 | `Tools/EconomySim/passenger_sim.py` | Monte Carlo of the passenger run, the cargo run side by side for parity, the outcome ladder and an airlock chain search. Reads both CSVs. Exit code 1 if a rule fails. |
-| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls), and F6b (the outside tools lost overboard). Same columns as the milestone 3 file. |
+| `Data/Milestone4F_Damage.csv` | Milestone 4F (ship flight and damage, F3-F7): repair price per zone and state, hull points per zone and state, fire, tow fee, docking fees, late arrival, and the F4 asteroid field (Cruise length with a field, crossers, Heavy thresholds, invulnerability, junk, hazard pay, the three passenger mood hooks), and F5 (tools lost overboard, the leak / smoke / bag / foam moods, and three zero rows that record "no new fee" calls), and F6b (the outside tools lost overboard), and F7 (the docking station: both docking fees retired, AUTO's back-in odds, the go-around seconds). Same columns as the milestone 3 file. |
 | `Tools/EconomySim/damage_sim.py` | Plays both base runs (the two sims above, same seeds), then layers one F4 asteroid field (AUTO's hits, Heavy share and near misses calibrated to the 2-player editor test; `--auto-uniform 0.5 --pilot-scale 1.0 --near-scale 1.0` runs the old F4.13 model; crossers, pilot skill levels, speed through the field, Light/Heavy, invulnerability, near misses, junk, passenger moods priced in fares), fires, the F5 inside repairs on the spec's job times (plate and welder, tape, extinguisher, junction box, popped rail, the air leak and its moods), outside repairs, docking and the repair bill on top. Reads all three CSVs. Exit code 1 if a damage rule (`D` numbers) fails. `passenger_sim.py` hands it each passenger's mood before Shore Leave so a Cruise mood change can be priced in fare bands. |
 | `Data/Milestone5_Mixed.csv` | Milestone 5 mixed-run numbers (`Docs/MixedRuns_Plan.md`, stage 14): the Combo Saver pay rate, the shared boarding and checks clocks, oversize luggage. Same columns as the milestone 3 file. Everything else on a mixed run uses the rows of the three files above. |
 | `Tools/EconomySim/mixed_sim.py` | Plays the cargo and passenger sims with the same seeds and merges them into one mixed run (one boarding clock, one checklist, the turnaround, one refuel, one bill), with the damage layer on top. Reads all four CSVs. Exit code 1 if a mixed-run rule (`M` numbers) fails. |
@@ -705,12 +706,13 @@ Fixed are always 0.
 ### The business model of damage
 
 - **Damage only costs money.** It never stops a run: every zone state is a line on the bill, the tow is a line, and the
-  crew always reaches Payout.
+  crew always reaches Payout. (F7: the one way a run ends early is AUTO's third miss at the dock, BERTH REFUSED, and it
+  still goes to Payout; see "F7: docking from the docking station".)
 - **The bill reads the Hull Status Board when the docking clamps lock** (after any docking bump), and shows at Payout
   under "Ship repairs", one line per damaged zone ("Cabin, port: patched hole 175"). Repairs after the clamps lock do not
   change it: "the yard has it now". See the decision below.
 - **What a crew pays for:** zones left Dented, Patched or Holed/Broken (a taped hole is still Holed); a fire still
-  burning at the clamps (depot fire crew 300); the docking (AUTO docking 100, or a bump 150 plus the nose hit); the tow
+  burning at the clamps (depot fire crew 300); a docking bump's hit on the engine bay or a pod (F7: no docking fees); the tow
   if the hull reached 0; a repair tool lost overboard (F5: 25-500).
 - **What it never pays for:** a zone fixed from outside (Fixed = 0), a fire put out, foam used (no extinguisher
   recharge, F5), the air that leaks out (no air fee, F5), a planned EVA (no spacewalk report, no airlock recharge fee;
@@ -788,8 +790,8 @@ cannot wait.
 | Number | Value | Why |
 | --- | --- | --- |
 | Tow fee (hull reached 0 before the clamps) | **4,500**, one flat line that **replaces** every zone and fire line | Above the largest possible repair bill (every zone at its worst plus three fires = 4,250, D4), so letting the hull hit 0 is always worse than any state you could dock in. One line ("Recovery tug: tow and yard repairs") reads better than 8 lines plus a tow. Deliveries and fares are still paid (the run never fails); TOWED blocks EXEMPLARY. |
-| Assisted docking fee (AUTO docks the ship) | **100** | Small, like a late fee: worth learning to dock by hand (a clean crew bumps 10% of the time, expected cost about 25), not worth panicking over. |
-| Docking bump fee (manual, too fast) | **150** per bump, plus a hit on the nose and the kick to everything loose | Above the AUTO fee whatever state the nose is in (D5), so ramming the dock never beats paying for AUTO, even with a nose already holed (where the hit itself adds nothing). |
+| Assisted docking fee (AUTO docks the ship) | ~~100~~ **retired (F7, 18 Dec 2026)** | Jake: "No fee but instead it's opportunity to fail the mission or damage the ship". AUTO's price is now its own odds: see "F7: docking from the docking station". |
+| Docking bump fee | ~~150~~ **retired (F7, 18 Dec 2026)**: a bump costs its hit (engine bay or a pod) and the kick | With no AUTO fee, a 150 bump fee made a clumsy docker better off leaving it to AUTO (rule D5); see the F7 section. |
 | Late arrival fee (accepted in the plan's F3 economy calls; **now needed in F4c**, not F7) | **150** once, when Cruise ends more than **20 s** (plus **5 s per damaging field hit**, `LateArrivalGracePerHitSeconds`, built by gameplay-coder) behind the AUTO schedule | **AUTO is never late (D20):** a Heavy hit costs AUTO about 0.27 s (8 m/s off, back over 4 s), and even with a generous 1 s per Heavy hit the sim's worst AUTO leg ends 4.5 s behind, against at least 20 s allowed. The per-hit slack is a safety margin that AUTO never needs. Without the fee a crew can crawl at 40 m/s and buy minutes of free repair time, and crawling through an asteroid field (+40 s) beats flying it at cruise speed in 19-40% of runs on the measured field (35-57% on the F4.13 model; F4 check 3 below). As a nudge (like the launch slot fee), crawling to finish a repair is allowed ("doing the job late beats skipping it") but not free. **Easing off inside the grace to finish a repair is free by design** (D21: worth at most about 15-30 a run, cargo only). Built in F4c: `UPayoutComponent::CheckLateArrival`, only on a leg whose field woke. |
 
 ### Decisions behind the numbers
@@ -1207,7 +1209,10 @@ players). Values are 1 / 2 / 4 players where three are given, otherwise 2 player
   than the welder, the mallet, pry bar and scraper no more than the wrench.
 - **D4/D14** the tow fee (4,500) is above the largest possible bill (4,250); the largest untowed bill the sim saw was
   2,550.
-- **D5/D13** a bump costs more than AUTO docking; ramming the dock every run averages 185-200 less than paying for AUTO.
+- **D5/D5b/D5c/D13/D13b/D28** (F7, replacing the old D5 "a bump costs more than AUTO docking"): a clumsy docker (one
+  bump every dock) is never better off leaving it to AUTO; BERTH REFUSED is worse than TOWED; the refusal odds keep the
+  spec's feel; ramming loses to AUTO; docking by hand beats AUTO clearly (gap >= 75 with a crew; solo 1-250, not
+  ruinous). See "F7: docking from the docking station".
 - **D6** clean crews pay little: mean damage 85 / 69 / 59 (cargo) and 122 / 115 / 97 (passenger); EXEMPLARY down 7.3 /
   6.0 / 5.1 and 5.5 / 3.1 / 2.7 points (limit 10; solo 12).
 - **D7/D15** sloppy crews feel it (cargo 261 / 256 / 225, passenger 409 / 433 / 378; **floor 200, was 250**) but still
@@ -1284,7 +1289,7 @@ Solo pays more per hit (no spotter, the pilot is also the repair crew, solo patc
 | Chase near misses for "What a ride!" | -18 | 0.4% | -29 | 3.6% |
 | Fly the field at full throttle | -41 | 6.6% | -9 | 15.7% |
 | Fly, patch and fight fires, never go outside | -58 | 0.1% | -38 | 4.6% |
-| Always let AUTO dock (pay the fee) | -59 | 8.8% | -60 | 8.8% |
+| Always let AUTO dock (pay the fee; F7: "always leave the back-in to AUTO", -176 / -186, see the F7 section) | -59 | 8.8% | -60 | 8.8% |
 | Crawl after the field to buy repair time when damaged (late fee) | -67 | 2.3% | -83 | 0% |
 | AUTO through the field, fix everything | -92 | 0.9% | -111 | 1.9% |
 | Fly the field, never repair anything | -94 | 0% | -80 | 4.5% |
@@ -1330,8 +1335,8 @@ field (+20 / +44), so the fee stays.
   clipped. Airlock recharge fees: Express Disembarkation lever cycles only.
 - Fire: `FireChance.EngineBay` 0.5, `FireChance.Cabin` 0.2, `FireSpreadSeconds` 20 (confirmed; already the F3
   defaults).
-- F7: `AssistedDockingFee` 100 when AUTO docks (nobody flew the approach), `DockingBumpFee` 150 per bump plus a hit on
-  `Nose`.
+- F7: ~~`AssistedDockingFee` 100, `DockingBumpFee` 150 plus a hit on `Nose`~~ superseded 18 Dec 2026: both retired;
+  see "F7: docking from the docking station".
 - No column or shape change in the milestone 3 or 4 CSVs. The new CSV uses the same seven columns.
 
 **gameplay-coder (F4c, new):**
@@ -1657,6 +1662,162 @@ away (18 Dec 2026).** In short:
 - **Known:** a chaotic crew sits at the floor and never shops the team side (it still earns hats); a clean crew outruns
   the first catalogue by about run 10. Destination licences are the next milestone's big sink.
 
+## F7: docking from the docking station (18 Dec 2026)
+
+`Docs/ShipFlightDamage_Plan.md` sections F7D.1-F7D.12 (game-designer, revised 18 Dec 2026). Arrival becomes three legs:
+the pilot's approach (AUTO is free), Gibby's turnaround (AUTO, about 8 s), and the back-in from the docking station by
+the hold door. **Jake's call (18 Dec 2026): "No fee but instead it's opportunity to fail the mission or damage the
+ship".** The numbers below are **Decided by Claude while Jake was away (18 Dec 2026)**. All sims pass every rule with
+1, 2 and 4 players:
+- damage: 62 / 62 rules (new and changed: D5, D5b, D5c, D13, D13b, D20, D28)
+- cargo: 25 / 25
+- passenger: 28 / 28
+- mixed: 14 / 14 with a crew; solo 7 / 7, with the 6 crew-only rules skipped
+
+### No docking fees
+
+- **`AssistedDockingFee` retired** (100 → 0, CSV status `Retired (F7)`). AUTO's price is its own odds.
+- **`DockingBumpFee` retired too** (150 → 0). A bump costs its hit and the kick, whoever backs in. With AUTO free, a 150
+  fee made a clumsy docker better off leaving it to AUTO: one manual bump cost about 356, a healthy AUTO dock about 112
+  at the spec's odds. "Docking collar scuffed" stays on the results card as flavour, with no money.
+- **The bump** (F7D.5): a Light hit, or Heavy above 1.5 m/s closing. It lands on the **EngineBay** if the offset is 1 m
+  or less, else on the pod on that side (no longer the nose).
+  - A Light bump on an intact ship costs 75-100 (a pod or the engine bay Dented).
+  - A Heavy one costs 350 (a pod Broken) or 550 plus the fire roll (the engine bay Holed).
+  - Plus the kick toward the rear door, 30-60.
+
+### AUTO's back-in: the odds (`Data/Milestone4F_Damage.csv`, `Docking.*`)
+
+| Row | Spec shape | Set | Why |
+| --- | --- | --- | --- |
+| `Docking.AutoMissChance` | 0.15 | **0.20** | Misses carry the refusal risk |
+| `Docking.AutoBumpChance` | 0.35 | **0.40** | A healthy AUTO hard-docks half the time |
+| `Docking.AutoHeavyShare` | 0.2 | **0.5** | Rule D5: a hard dock has to hurt |
+| `Docking.AutoHeavyShareDamaged` (a pod Broken or the engine bay Holed) | 0.5 | **0.75** | |
+| Pod Dented / Broken (each pod, miss and bump) | +5 / +10 | +5 / +10 | As specced |
+| Engine bay Holed or junction box out (bump) | +15 | +15 | As specced |
+| Antenna Dented / Broken (miss) | +5 / +20 | **+5 / +15** | Keeps "antenna Broken alone" under 5 % refused |
+| Cap on miss and on bump | 50 % | 50 % | |
+| `Docking.AutoMaxStrikes` | 3 | 3 | |
+| `Docking.GoAroundSeconds` | 20 | 20 | |
+
+A hard dock lands on the EngineBay 60 % of the time and a pod 40 % (a Broken pod takes every pod hit). It bills no fee,
+and a fire it starts is still burning at the clamps, because the latches catch at once.
+
+| AUTO docking, ship state | Hard dock | Refused | Go-arounds |
+| --- | --- | --- | --- |
+| Healthy | 50 % | 0.8 % | 0.24 |
+| Antenna Broken alone | 59 % | 4.3 % | 0.47 |
+| Antenna and one pod Broken | 83 % | 9.1 % | 0.65 |
+| Wrecked (both pods, antenna Broken, engine bay Holed) | 88 % | 12.5 % | 0.75 |
+
+**Rule D5 (replaces "a bump costs more than the AUTO fee").** A clumsy docker who bumps on every dock (Heavy 1 in 5,
+fire fought in the bounce) must never be better off leaving the back-in to AUTO on a healthy ship.
+
+| Expected cost of one docking | Cargo | Passenger |
+| --- | --- | --- |
+| Clumsy docker, one bump, no fee | 206 | 196 |
+| Clumsy docker, one bump, 150 fee | 356 | 346 |
+| AUTO at the spec's odds (15 / 35, Heavy 1 in 5) | 112 | 106 |
+| **AUTO as set (20 / 40, Heavy 1 in 2)** | **226** | **233** |
+
+AUTO's cost is the hard dock (50 % x about 400), the refusal (0.8 % x about 5,000), and the late fee after two
+go-arounds (3 %).
+
+### BERTH REFUSED (F7D.5b): worse than TOWED
+
+The spec's statement for AUTO's third miss:
+- no contract pay; fares refunded; hazard pay still paid;
+- every crate aboard Undelivered (its forfeit fee x `UndeliveredFeeMultiplier` 1.0);
+- fuel, fees and repairs as usual;
+- no tow fee; SEE ME.
+
+**Rule D5b** checks the money lost against a docked run, with the contract paid in full:
+
+| Run | Lost against a docked run | vs TOWED (4,500) |
+| --- | --- | --- |
+| Cargo | 3,100 pay + 350 bonuses + 1,600 returned crates = **5,050** | worse by 550 |
+| Passenger, as specced | 3,100 fares + 1,400 returned bags = 4,500 | **no worse** (and better for a crew whose fares were already cut by moods) |
+| **Passenger, with each passenger aboard billed `LeftAtGateFee` 500 ("returned to sender")** | **6,500** | worse by 2,000 |
+
+**Proposal for game-designer (F7D.5b):** everything aboard is returned to sender with its existing fine: crates their
+forfeit fee, bags theirs, passengers the left-at-the-gate fee. No new money line. Mixed runs lose more still: pay x0.85
+plus 3 crates, 4 bags and 4 passengers.
+
+### The go-around time hook: adopted
+
+At the contact, each AUTO go-around adds `Docking.GoAroundSeconds` (20) to the time behind the AUTO schedule, and
+`UPayoutComponent::CheckLateArrival` checks the late fee again: 150, once a mission, the same grace (20 s plus 5 s per
+damaging field hit).
+- The check runs on any run with a docking, not only a field leg.
+- Time spent docking by hand never counts.
+- One go-around alone is never late. Two are, and so is one on top of a slow field crossing.
+- AUTO's go-arounds make 3.5 % of AUTO dockings late. A back-in by hand with no bump is never late (D20).
+
+### The longer Arrival
+
+Arrival to the contact:
+
+| Crew | Today (12 s docking) | F7 |
+| --- | --- | --- |
+| Clean | 14 s | about 60 s (approach 12 + turnaround 8 + hand-off 3 + back-in about 35) |
+| Sloppy | 14 s | about 71 s |
+| Chaotic | 14 s | about 86 s |
+| Unmanned AUTO | 14 s | about 59 s |
+
+- **The dock clock, unload, shore leave and the mixed turnaround** start at the contact, so none of them changes.
+- **The leg's late check stops when Arrival starts,** so docking by hand never counts against it (D20). No timer changes.
+- **Passenger wants:** `passenger_sim.py` gives open wants until the dock 90 s after Cruise (was 40), and every P rule
+  still passes. Means move by 0 to -13 (clean -1, sloppy -9, chaotic -13).
+- **Inside repairs** continue through the approach and the back-in. The docker is busy, but an unmanned AUTO dock frees
+  that pair of hands. Spacewalkers are still reeled in from Arrival start.
+- **Pay per minute** (`mixed_sim.py` `RUN_MINUTES`): +0.75 min on every run type (cargo 11.75, passenger 15.75, mixed
+  17.25). Clean pay per minute is now 209 cargo, 167 passenger, 243 mixed (was 224 / 175 / 255); M2 still passes.
+
+### Expected cost of leaving it to AUTO (sim, clean crew, "always leave the back-in to AUTO" against thorough)
+
+| Players | Cargo: gap / AUTO damage (by hand) | Passenger: gap / AUTO damage (by hand) | Refused | Late | Loss share AUTO (by hand) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 162 / 234 (93) | 181 / 286 (129) | 0.8 % | 3.5 % | 0.8-1.0 % (0.1-0.2 %) |
+| 2 | 178 / 230 (77) | 186 / 277 (116) | 0.8-0.9 % | 3.5 % | 0.8-0.9 % (0.1 %) |
+| 4 | 176 / 218 (66) | 186 / 260 (99) | 0.8 % | 3.5 % | 0.8-0.9 % (0.1 %) |
+
+- **For a crew who could dock by hand**, AUTO costs 176-186 more a run (rule D28: at least 75, the old fee).
+- **For a solo player** it costs 162-181 more, about 7 % of a clean run, with a 0.8 % refusal: not ruinous (D28 solo:
+  gap 1-250, refused at most 3 %, loss share within 3 points of docking by hand).
+- **Ramming the dock** still loses to AUTO by 540-560 (D13).
+
+Crew profiles with 2 players, before F7 (fees 100 / 150) → F7:
+
+| Crew | Cargo net | Passenger net | Mixed net |
+| --- | --- | --- | --- |
+| Clean | 2,462 → 2,456 | 2,629 → 2,622 | 4,207 → 4,197 |
+| Sloppy | 1,148 → 1,101 | 579 → 512 | 1,740 → 1,658 |
+| Chaotic | -799 → -941 | -2,287 → -2,442 | -1,823 → -2,014 |
+
+Careless crews leave it to AUTO more often (35-54 %), and AUTO's Heavy hard docks now land on them.
+
+### What has to change in the game
+
+**gameplay-coder:**
+- Stop billing `AssistedDockingFee` and `DockingBumpFee`; set both to 0 or remove the lines. Keep "Docking collar
+  scuffed" as a results-card stat with no money.
+- Read the AUTO odds from the new `Docking.*` rows:
+  - `Docking.AutoMissChance` 0.20
+  - `Docking.AutoBumpChance` 0.40
+  - `Docking.AutoHeavyShare` 0.5
+  - `Docking.AutoHeavyShareDamaged` 0.75
+  - `Docking.AutoMaxStrikes` 3
+  - `Docking.GoAroundSeconds` 20
+  - the antenna Broken miss modifier is +15 (the spec's table says +20)
+- BERTH REFUSED statement: everything aboard returned to sender with its existing fine (crates and bags their
+  `ForfeitFee`, passengers `LeftAtGateFee`); hazard pay kept.
+- The go-around hook in `CheckLateArrival`: re-check at the contact on any run, with `GoAroundSeconds` x AUTO
+  go-arounds added.
+
+**CSV shape:** seven columns, unchanged. There are six new rows. `AssistedDockingFee` and `DockingBumpFee` stay as rows,
+at value 0 with status `Retired (F7)`.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -1701,7 +1862,7 @@ Ship damage (milestone 4F), also decided by Claude while Jake was away (16 Dec 2
     docking bump can't be fixed for free at the dock.
 19. **Tow 4,500, one flat line replacing the repair bill,** above the worst possible bill (4,250). In the sim it never
     happens on the starter field; it is a safety net for rougher destinations.
-20. **AUTO docking 100, a docking bump 150** plus a nose hit, so learning to dock pays and ramming never does.
+20. ~~**AUTO docking 100, a docking bump 150** plus a nose hit~~ superseded by the F7 docking station (items 56-60).
 21. **A planned EVA is free** (no spacewalk report, no airlock recharge); dents can be banged out from outside.
 
 F4 asteroid field (the F4.13 checks), also decided by Claude while Jake was away (16 Dec 2026):
@@ -1783,6 +1944,20 @@ Ship layout pass (17 Dec 2026, `Docs/ShipLayout_Plan.md`), also decided by Claud
 F6b outside jobs (17 Dec 2026), also decided by Claude while Jake was away:
 55. **Outside tools lost overboard:** mallet 50, rivet gun 300 (placeholder 400), scraper 25, pry bar 50, hull plate
     100; lanyard tools only go if never clipped. No other F6b money line: Fixed zones drop off the repair bill.
+
+F7 docking from the docking station (18 Dec 2026; Jake's call: no fee, AUTO risks damage and a failed mission):
+56. **Both docking fees retired:** the assisted-docking fee (100) and the bump fee (150). A bump costs its hit and kick,
+    by hand or AUTO.
+57. **AUTO's odds raised from the spec's shape:** miss 20 % (was 15), hard dock 40 % (was 35), Heavy 1 in 2 (was 1 in 5;
+    3 in 4 when damaged), antenna Broken miss +15 (was +20). Healthy AUTO costs about 226 a docking, not 37, so a clumsy
+    docker is never better off leaving it to AUTO.
+58. **BERTH REFUSED returns everything aboard to sender with its existing fine:** crates their forfeit fee, bags theirs,
+    passengers the left-at-the-gate fee (500). Without the passenger line a refused passenger run (about 4,500) was no
+    worse than TOWED (4,500).
+59. **The go-around time hook: yes.** At the contact each AUTO go-around adds 20 s and the late fee (150, once) is checked
+    again on any run; docking by hand never counts.
+60. **Arrival is about 46 s longer** (about 60 s to the contact for a clean crew); no timer changes, pay per minute
+    re-based (cargo 11.75, passenger 15.75, mixed 17.25 minutes).
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

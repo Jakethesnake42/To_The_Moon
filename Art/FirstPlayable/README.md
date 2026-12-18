@@ -589,7 +589,7 @@ Previews (stand-ins never exported):
 | `SM_FlightDeck_CollisionLamp_Off/_On` | seat centre | 67 each (100) | none |
 | `SM_FlightDeck_ThreatArrow_Off/_On` | seat centre, points local +X | 18 each (40) | none |
 | `SM_FlightDeck_RadarKnobPlate` | plate back centre, +Z out, +X up | 190 (300) | socket `Knob` (1.5 cm left of centre, on the face) |
-| `SM_FlightDeck_RadarKnob` | skirt base centre | 90 (200) | none; FAR = +35 deg about local Z, NEAR = -35 |
+| `SM_FlightDeck_RadarKnob` (redrawn, cockpit walls review 2) | skirt base centre | 122 (200) | none; +X = the pointer; FAR = +35 deg about local Z, NEAR = -35. A round Hi-Vis grip (no taper) and one pointer fin with an Ink line to its arrow tip at r 3.7, past the skirt; the HullCam selector uses it too |
 | `SM_FlightDeck_Klaxon` | bracket wall face, +X out of the wall, +Z up | 420 (500) | none |
 
 Rocks: **scale 1 = the hit radius**; every vertex sits at 0.85-1.10 r (printed per rock as `ROCK ...`: min 0.850-0.904,
@@ -1571,7 +1571,7 @@ before the redesign (10-15, 20-24) are not re-rendered: they show the old layout
 | `SM_Ship_CabinSegment` | 2448 / 3800 | floor, walls, arc in 4 slabs | - |
 | `SM_Ship_CabinSegment_Twin` (x2) | 3600 / 4600 | as above | - |
 | `SM_Ship_BulkheadB` | 987 / 1500 | boxes round the opening | DoorLeaf, Fore_Extinguisher, CrewQuarters |
-| `SM_Ship_CockpitShell` | 3653 / 6000 | floor, wall and roof slabs, a box per pane, kick panel | Glass, Console, BoardMount, Pane_Pilot, Pane_Copilot |
+| `SM_Ship_CockpitShell` | 3626 / 6000 | 232 hulls: floor, lower-wall slabs (2 stations long, 1 forward of HF X 2120), wall and roof patches above the rail (87 a side, mirrored, each split until it sags 2 cm or less into the cabin), a box per pane, kick panel | Glass, Console, BoardMount, Pane_Pilot, Pane_Copilot |
 | `SM_FlightDeck_Console` (rebuilt) | 1186 / 3500 | knee, slope, hood, pedestal | brief section 8 (below) |
 | `SM_FlightDeck_WindshieldGlass` (rebuilt) | 72 / 300 | none (shell UCX) | - |
 | `SM_FlightDeck_DockReticle` (rebuilt) | 369 / 400 | none | - |
@@ -1672,6 +1672,13 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
   `support_physical_material_masks`, whose PostEditChange runs InvalidatePhysicsData + CreatePhysicsMeshes). Check it
   in the editor with `test_ucx_shell_recook.py` (header has the steps; scratch copy only, saves nothing).
 - `LAYOUT HOOD`: 0 of 25 rays from each eye to the upper bezels of the five hood dials hit the console.
+- `LAYOUT UCXWALL` (cockpit walls review 2): per side, rays go sideways from the centre line every 10 cm from HF X
+  1830 to 2260 and Z 5 to 235 to the shell's render mesh (skipping rays through a window); from each hit the check
+  steps back along the ray while any shell UCX holds the point, and reports that depth normal to the face. Result:
+  port 1.9 cm, starboard 1.9 cm (must be 3 or less). The old upper slabs were fixed row ranges, not mirrored, and
+  bridged the wall's curve: starboard stood up to 20 cm in. Now each side's wall and roof above the rail start as 12
+  patches, and a patch whose hull holds a point 2 cm inside its own skin (`CK_UCX_FIT`) is split along its longer side.
+  Starboard is port mirrored.
 - `LAYOUT SEETHROUGH` (dash-gap fix, Jake's playtest): from PilotEye, CopilotEye and three standing eyes (HF (1990, 0,
   165), (2040, +-50, 160)), 25,252 rays each: azimuth -80..+80 and elevation -60..+20 every 2 deg, plus the dash at
   azimuth -60..+60 and elevation -40..+5 every 0.5 deg. Every ray walks through back faces, which Unreal culls. It
@@ -1688,6 +1695,42 @@ each front pane's middle (Y +-50), and the windshield top rail at X 2180, Y +-11
     Three changes in the shell fix it. The cutters are now ±6 cm. Flat Hull Cream frame bands, 15 cm wide, sit 2 mm
     outside the glass plane behind the skin, run 2 cm past the hinge, and stay 5 mm inside the cone. A walnut cove
     closes the slit between the floor edge and the cone-pinched wall foot (HF X 1960-2262).
+- Windshield-post sliver and side-wall folds (Jake's playtest after the dash fix):
+  - The pale crumpled polygon at the foot of each outer hinge strut, seen from both seats, was the skin between the
+    rail and the wall top near the nose (HF X 2230-2260). The radial clamp laid each row's wall-top point on the front
+    glass plane just inboard of the hinge line, so the quad up from the rail cut across the side window's lower
+    corner 6-23 cm inside the glass, and the pane cutter trimmed it into the sliver. The dash fix's rewinding had made
+    it visible. Two changes fix it:
+    - `ck_hinge_foot` slides that point outward along the front plane to the hinge line, so the quad lies on the
+      side pane's plane and the pane cut opens it.
+    - `LAYOUT SKINCULL` drops each skin face whose corners, edge midpoints and centre all lie on a band or its glass.
+      The test covers up to 25 cm in front of a front pane and 6 cm in front of a side pane, with the side bands
+      reaching down to the sill. It applies only where the band clears the cone by 0.5 cm below Z 140 (the strut
+      feet), or by 3 cm above (the hinge tops, where less opens space). About 310 faces are dropped and the bands show
+      there.
+    A few small band and reveal facets remain behind the glass at the copilot's strut foot (HF (2237-2265, 92-111,
+    95-114)), where the boolean left the starboard side slightly different from the port side.
+  - The lower side walls (the walnut dado and the orange rail, floor to Z 75) followed the nose cone point by point,
+    so they creased into four faceted folds. They are now one straight panel per side, from the foot at Z 0 to the
+    rail at Z 75. At each station the panel sits at the tightest cone limit over the whole band, 1.2 cm more than the
+    6 cm the slide wants. Along the ship the panel is fitted concave and non-increasing from bulkhead B, so it runs
+    flat and then only turns in toward the nose. `LAYOUT LOWERWALL` prints the half-width at the foot and at the rail:
+    1.91 / 2.00 m at the bulkhead, 1.83 / 1.99 at X 1995, then tapering in toward the kick panel. The exterior nose is
+    unchanged.
+    - `ck_wall_y` returns the panel, so the floor, the console (now clamped 5 cm off the wall) and the F6d cheek
+      block follow it.
+    - The walnut cove is now a 2 cm 45-degree fillet along the whole floor-wall seam.
+    - The lower band has its own UCX slabs, and the nose chunk of the upper slabs is split in two. The old single
+      hull over the cheek pinch reached 30 cm into the cabin by the console's cheek; now no hull reaches more than
+      2.5 cm past the wall.
+  - `LAYOUT SEETHROUGH` now counts a leaking ray only if one of four rays 0.02 deg off it leaks too. A single ray
+    landing exactly on the shared edge of a front and a back triangle (the hinge foot, HF (2231, 104, 110)) leaked or
+    not depending on the BVH order between builds; Unreal's raster is watertight there. A slit half a pixel wide still
+    fails.
+  - `LAYOUT BENT`: about 50 shell faces bent by the cone slide and the wall taper are triangulated before export, so
+    the check, the FBX and Unreal see the same triangles.
+  - Before/after pictures from Jake's camera (standing behind the seats, culled):
+    `Saved/Shots/ShipLayout/jake_bugs/cockpit_walls_before.png` and `_after.png` (not in git).
 - `Renders/36_DashCulled.png` draws the cockpit with backface culling on every material, as Unreal does: the pilot's
   and copilot's dash at -12 deg, the copilot's hinge corner from the pilot, standing behind the seats, the floor edge by
   the pilot's seat, and the copilot's sill corner. The other sheets draw both sides of each face, so they hid these
@@ -1754,6 +1797,8 @@ py Art/FirstPlayable/build_f6d_textures.py
 "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python Art/FirstPlayable/build_first_playable.py -- <out> --only F6d
 python Tools/Audio/synth_sfx.py HullCamChannel HullCamOn
 ```
+Render numbers clash: master's Pillbox set also writes `Renders/34_Pillbox.png`, next to this set's `34_SuitColours` (and
+35 / 36). The files keep their names; they are different files, but `34_*` in copy-back steps means both.
 `--only F6d` exports the 18 meshes below and renders 34 and 35; copy `FBX/`, `Textures/T_Palette_Player*.png`,
 `Textures/Palette_Player.csv`, `Renders/34_*`, `35_*` and `Source/FirstPlayable.blend` back from `<out>`.
 
@@ -1794,7 +1839,7 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
 
 | Mesh | Tris (budget) | Pivot | Sockets | Collision |
 | --- | --- | --- | --- | --- |
-| `SM_FlightDeck_Console` (rebuilt) | 1310 | unchanged | + `HullCamMonitor`, `HullCamSelector` | + one hull round the cheek block |
+| `SM_FlightDeck_Console` (rebuilt) | 1782 | unchanged | + `HullCamMonitor`, `HullCamSelector` | + one hull round the cheek block, + one round the selector pod |
 | `SM_FlightDeck_HullCamMonitor` | 1038 (1200) | the swivel's base centre, +X to the viewer, +Z up | `Screen` (the screen centre, +X out; the `SFX_HullCamOn` source) | one box round the cabinet |
 | `SM_FlightDeck_HullCamPlate` | 286 | the plate's back centre, +Z out of the face | `Knob` (the knob's axis, +Z out) | none |
 | `SM_ShipExt_HullCam` | 420 (500) | `Base` (the foot) | `Lens` (+X along the view: the scene capture goes here) | one box |
@@ -1802,7 +1847,16 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
 | `SM_ShipExt_Fin` (rebuilt) | 672 | unchanged | + `HullCam_Tail` (tip, 15 deg down), `HullCamBoom` (trailing edge, Z 570) | unchanged |
 | `SM_ShipExt_Wing` (rebuilt) | 168 | unchanged | + `HullCam_Port`, `HullCam_Stbd` (tips, 8 deg up, 10 deg inboard) | unchanged |
 
-- The knob is `SM_FlightDeck_RadarKnob` (the F4 range knob, Hi-Vis) on the plate's `Knob` socket (+Z out, +X up); its
+- The selector (cockpit walls review 2) stands on a Panel Slate pod on the cheek block's top, right of the screen as the
+  pilot sees it: plate centre deck (-14, +141, 81), the pod 28 cm tall, tapering from the plate's back to a 9 x 7 foot.
+  The plate faces PilotEye: 47.5 deg left, 20.2 deg down, 1.20 m away (the grab reach is 2 m). The build picks the
+  place (`_sel_solve`): the nearest to the screen as seen from PilotEye whose plate, legends and pointer tips are all in
+  clear sight past the monitor, the console and the deck instruments, with a clear 5 cm ring round the knob (the
+  launch key stands just below it). The pod stays 5.2 cm inside the skin, the plate 3 cm, and none of it hides the
+  side or front panes or the screen. On the block's aft face (before) the monitor hid the plate and it sat at knee
+  height.
+- The knob is `SM_FlightDeck_RadarKnob` (redrawn: a round grip and one pointer fin at +X) on the plate's `Knob` socket
+  (+Z out, +X up); its
   detents, turning about the socket's +Z: AUTO +60, 1 DOOR +30, 2 TAIL 0, 3 PORT -30, 4 STBD -60 deg (positive turns the
   pointer to the viewer's left).
 - Lens positions (HF cm, Unreal axes): 1 DOOR (-104, 0, 515) 65 deg down off the boom; 2 TAIL (141, 0, 601) 15 deg down;
@@ -1830,6 +1884,8 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
 - The monitor stays 3.0 cm inside the skin, 10 cm clear of the console's slope, its swivel disc on the block top.
 - From PilotEye the cabinet hides none of the side pane and none of the front panes.
 - The screen centre is at deck (-46, +143, 75): 62.6 deg left, 25.9 deg down, 1.06 m from PilotEye.
+- `LAYOUT SELECTOR`: in the placed preview, 0 of 25 sight lines from PilotEye to the plate face, the five legends and
+  the pointer tip at each detent are blocked by the deck (must be 0).
 
 ### Departures from the brief
 
@@ -1837,7 +1893,7 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
   is too narrow: the cabinet came out up to 19 cm through the skin. The build searches outward from the brief's place
   for the nearest one that fits. The result: the block runs X -46 to -5 (brief -40 to -5), its top is at Z 52 (brief
   64), and its outboard face follows the cone 5.5 cm inside. The screen is 62.6 deg left and 25.9 deg down (brief 54 /
-  20). The selector plate is on the block's aft face at Z 47.
+  20). The selector plate is on a pod on the block top beside the screen (cockpit walls review 2; see above).
 - The cabinet is 36 x 30 (brief 34 x 28) so the plate and knobs fit round a full-size 24 x 18 screen; the bezel is 2.5.
 - The uniform collar and cuffs are extra (coordinator's call). In the previews the stand-in's arms are fatter than the
   mannequin's, so the cuff is drawn 1.3x round there (and the collar 1.12x).
@@ -1854,6 +1910,8 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
    - M_HullCamScreen built;
    - the helmet showing 4 slots, the tether 2.
    The console, fin and wing are in `Lvl_CargoRun`: don't save a stale copy over them.
+   After a rebuild of only the shell UCX, the selector pod or the knob, `--set WallsSel` re-imports just
+   `SM_Ship_CockpitShell`, `SM_FlightDeck_Console` and `SM_FlightDeck_RadarKnob`.
 2. Import `SFX_HullCamChannel.wav` and `SFX_HullCamOn.wav` to `/Game/Audio/SFX`.
 3. Hull cameras:
    - attach `SM_ShipExt_HullCam` to the fin's `HullCam_Tail` socket and to the wing's `HullCam_Port` and `HullCam_Stbd` sockets;
@@ -1875,7 +1933,7 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
    - the monitor from the pilot seat, with a feed running.
 ## Pillbox: the roof Rock-Buster turret (milestone 5, P1-P2; built 18 Dec 2026; not yet imported)
 
-Built by `build_pillbox.py` (exec'd as section 14 of `build_first_playable.py`); spec `Docs/Pillbox_Plan.md`, brief
+Built by `build_pillbox.py` (exec'd as section 15 of `build_first_playable.py`); spec `Docs/Pillbox_Plan.md`, brief
 `Docs/Art/Pillbox_Brief.md` (asset table, pivots, sockets, placement). Rebuild and render only this set with
 `--only Pillbox` (writes `Renders/34_Pillbox.png` and `_Gray`); import with `import_to_unreal.py --set Pillbox`.
 

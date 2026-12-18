@@ -826,3 +826,64 @@ out too" is not built.
 
 ## Helmet view (Jake, 17 Dec 2026)
 - Jake asked for an elliptical visor with a soft vignette at the edges, not a square cut. `T_UI_HelmetFrame` is rebuilt that way (Art/FirstPlayable/build_eva_textures.py). The wrist strip stays where the HUD draws it (bottom centre, top at 0.80 of the height), not bottom-left as EVA_Brief section 8 says. The brief's "square rim band" wording is superseded.
+
+## F6d build notes (gameplay-coder, 17 Dec 2026)
+
+**Suit colours.** The colour index 0-7 lives on the new `AToTheMoonPlayerState` (server picks, replicated). A joining player
+gets the first free colour in the order Shuttle Orange, Cobalt Blue, Moon White, Jet Black, then by index (the game mode's
+`GenericPlayerInitialization`, so seamless travel keeps a colour that is still free).
+- **Picking (call made here):** a small **SUIT COLOUR board** (`AEvaSuitColourBoard`) on the wall beside the suit locker:
+  eight swatch tiles, instant Use (E) changes your colour to the next one nobody else wears (index order, wrapping). The
+  prompt says "Suit colour: Shuttle Orange. Change to Harvest Gold". Your tile sticks out, tiles others wear sit flat. Works
+  suited or not; the suit, tether and uniform change at once on every screen. Chosen over a hold on the locker (the locker's
+  hold already means suit up / off) and over a menu (no menu exists yet).
+- **Not built:** the "picked in your profile and saved locally" rule from "The suit" above. The colour is per session for
+  now; a saved preference would be a client RPC at join asking for its colour (the server keeps the uniqueness rule).
+- `UEvaCrewLookComponent` on the character does the look on every machine: suited, the body and first-person arms take the
+  colour's body material and the gloves, boots and knee pads show; unsuited, the body's own materials come back and the
+  uniform collar and cuffs show. Every static mesh on the character with an F6d slot name (PlayerColour, PlayerTrim,
+  TetherPair, UniformBand, UniformPiping) gets that slot's material: the helmet crest, the pack and box stripes and the
+  tether segments follow without their owners doing anything. Missing art and materials are skipped.
+- HUD: a chip (body fill, 2 px trim border) at the wrist strip's left end and before each name in the EVA status line, the
+  pilot panel's CREW OUTSIDE line (now "CREW OUTSIDE: 2 (chip Bob, chip Zib)") and the "still outside" next-step lines.
+  Names keep the line's colour. Lines carry `[#5]` tokens that the HUD draws as chips.
+- Debug: `EvaColour [name|0-7|next]`.
+
+**Hull camera.** `AHullCamSelector` (knob, replicated position, Use cycles AUTO > 1 DOOR > 2 TAIL > 3 PORT > 4 STBD),
+`AHullCamMonitor` (local: on/off, AUTO, the capture, the screen material) and four `AHullCamMount` cameras that snap to
+their hull sockets. The selector and the monitor snap to the console's HullCamSelector / HullCamMonitor sockets. Anyone
+may turn the knob. "In the cockpit" for the capture is the local player within 4.5 m of the monitor (there is no cockpit
+volume). The game designer's three cameras (nose, mid-ship, aft) and the static while the antenna is Broken are replaced
+by the brief's four channels and the clean-image rule; the antenna rule is not built.
+
+**F6d fixes after the 2P test (gameplay-coder, 18 Dec 2026):**
+- The feed has a fixed exposure: manual, `FeedExposureBias` -2 EV, tone curve on, local exposure highlight contrast 0.6,
+  the rest of post processing off. Tune it live with `HullCamExposure <ev>`.
+- AUTO only picks a camera with a clear line: a Visibility trace from the Lens to the walker's chest, then the head. Every
+  pawn and its tether are ignored, Use boxes are stepped past, and a hit within 35 cm of the walker counts as their own kit.
+  If no camera has a clear line to anyone, the cone-only pick is the fallback, then 1 DOOR. Still 2 Hz.
+- First-person gloves are scaled x1.3 (`FirstPersonGloveScale`, on top of the offsets). While suited, the first-person
+  arms' finger bones are hidden (`FirstPersonBonesHiddenWhileSuited`), so no bare fingers poke out of the glove.
+
+## Playtest checklist F6d (reviewer-qa, 18 Dec 2026, reading only, at ebaab88)
+**Solo (host):**
+- [ ] You spawn Shuttle Orange. Use the SUIT COLOUR board: your tile sticks out, the prompt names the next colour. Suit up and the suit, crest, pack stripes and tether take the colour; suit off and the uniform collar and cuffs are back.
+- [ ] First-person: the gloves cover your hands and no bare fingers poke out; take the suit off and the fingers are back.
+- [ ] The Hull-O-Vision screen is off in the cockpit with nobody outside. Turn the selector knob: the screen powers on, rolls, shows the camera, goes off about 20 s after the last turn. Go outside: it powers on by itself with AUTO.
+- [ ] Walk out of the cockpit (past 4.5 m): the picture stops updating on your machine. Come back: it runs again.
+- [ ] `HullCamExposure -1` and `-3`: more negative is brighter (the header comment says the opposite).
+**Two players:**
+- [ ] Join order: host Orange, client Cobalt Blue. Each sees the other's suit in the right colour, and the chips in the EVA line, the CREW OUTSIDE line and the wrist strip match.
+- [ ] Both press the board in the same second: you never end up with the same colour. Cycle until one free colour is left, then until none ("every other colour is worn").
+- [ ] Client turns the knob: the host's knob turns and clunks and the host's screen wakes. Host turns it: same on the client.
+- [ ] Client goes outside while the host sits in the cockpit: the host's AUTO picks a camera that sees the walker.
+- [ ] Two players outside, one adrift: AUTO prefers the adrift one. Walker hidden behind the hull from a camera: AUTO moves to another one, and does not flick more often than the hold time.
+**Lag (`Net PktLag=100 PktLoss=2`):**
+- [ ] Press the board on the client: tile and suit change within about a second on both screens, no stuck wrong colour after 2 s.
+- [ ] Knob turns while lagging: both machines end on the same position.
+**Try to break it:**
+- [ ] A client disconnects, then a new client joins: the new player gets the freed colour (join order). The same player rejoining within a few minutes gets their colour back if it is still free.
+- [ ] Late join while someone is suited and outside: the late joiner sees the right colour, gloves, boots and tether colour on that player, and the knob in the right position, without the screen waking by itself.
+- [ ] Press the board while holding cargo, and while suited.
+- [ ] 4 players, screen on, in the cockpit: frame time stays flat (one capture at 10 Hz, 160 x 120).
+- [ ] Packaged build: colours, screen and chips work with cooked materials (RT_HullCam comes in through the screen material).

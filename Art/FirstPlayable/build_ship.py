@@ -486,6 +486,9 @@ CK_ROOF = [(1815, 3.50), (1950, 3.50), (2050, 2.88), (2120, 2.22), (2191, 1.80),
 CK_XS = [1815, 1850, 1896, 1904, 1950] + list(range(1960, 2262, 10)) + [2262]
 CK_ZC = 0.90
 CK_BAND, CK_BAND_Z, CK_BAND_CONE = 0.15, 0.002, 0.005   # pane frame bands (dash-gap fix): width, outside the glass, cone clearance
+CK_CULL_D = 0.25                                 # skin in front of a band or pane up to this far is dropped (the hinge-foot crumple)
+CK_CULL_CONE = (0.0, 0.025, 1.40)   # ...where the band clears the cone by this past CK_BAND_CONE: 0 below Z 140 (the strut
+#                                      feet), 2.5 cm above (at the hinge tops less opens space past the bands)
 CK_CUT = (-0.06, 0.06)                           # pane hole cutters' depth about the glass planes (was +-0.30: cut across the creases)
 
 
@@ -511,14 +514,117 @@ def ck_rows():
                 lim = cone_y_limit(X, p.z)
                 if abs(p.y) > lim:
                     p.y = math.copysign(max(lim, 0.0), p.y)
+        for k in (0, 1, 2, -1, -2, -3):             # Jake's folds: the lower band is one straight, fold-free panel
+            row[k].y = math.copysign(min(abs(row[k].y), ck_lower_w(X, row[k].z)), row[k].y)
+        if X >= 2150:                               # the windshield-post sliver: see ck_hinge_foot
+            for k3, k2 in ((3, 2), (-4, -3)):
+                ck_hinge_foot(X, row[k3], row[k2], planes)
         rows.append(row)
     return rows
 
 
+def ck_hinge_foot(X, p3, p2, planes):
+    """The windshield-post sliver (Jake): near the nose the radial clamp lays a row's wall-top point (p3) on the front
+    glass plane just inboard of the hinge line, so the quad up from the rail point (p2) cut across the side window's
+    lower corner, 6-23 cm inside the glass: the pane cutter trimmed it into the pale crumpled sliver at the foot of
+    each outer hinge strut. Where p3 is on the front plane, it slides outward along it (same X and height) to the
+    hinge line: as far as the glass planes (2 cm inside) and the cone limit allow. The quad from the rail then lies on
+    the side pane's plane, where the pane cut opens it, and the skin above follows the front plane."""
+    s = 1.0 if p3.y >= 0 else -1.0
+
+    def ok(y):
+        q = Vector((p3.x, s * y, p3.z))
+        return all((q - P).dot(n_) <= 1e-6 for P, n_ in planes) and y <= cone_y_limit(X, p3.z)
+    lo, hi = abs(p3.y), abs(p2.y)
+    if hi <= lo + 0.01 or not ok(lo + 0.01):
+        return
+    for _ in range(24):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if ok(mid) else (lo, mid)
+    p3.y = s * lo
+
+
+CK_RAIL = 0.75                                   # top of the lower band (walnut dado 0-0.60, orange rail 0.60-0.75)
+_CK_LW = []
+
+
+def _ck_concave_fit(xs, f):
+    """A non-increasing concave fit under the samples f: the running minimum of f, its concave hull, then wherever the
+    hull overshoots a sample it is clipped (worst first) by the level or falling line through that sample that loses
+    the least width. Each clip is a min with such a line, so the fit stays concave and never widens toward the nose."""
+    f = [min(f[:i + 1]) for i in range(len(f))]
+    hull = []
+    for pt in zip(xs, f):
+        while len(hull) >= 2 and ((hull[-1][0] - hull[-2][0]) * (pt[1] - hull[-2][1])
+                                  - (hull[-1][1] - hull[-2][1]) * (pt[0] - hull[-2][0])) >= 0:
+            hull.pop()
+        hull.append(pt)
+    g = [lerp_tab(hull, x) for x in xs]
+    n = len(xs)
+    for _ in range(n):
+        i = max(range(n), key=lambda j: g[j] - f[j])
+        if g[i] - f[i] <= 1e-6:
+            break
+        best = None
+        for sl in [k_ * 0.0001 for k_ in range(-150, 1)]:
+            gn = [min(gj, f[i] + sl * (x - xs[i])) for gj, x in zip(g, xs)]
+            lost = sum(a_ - b_ for a_, b_ in zip(g, gn))
+            if best is None or lost < best[0]:
+                best = (lost, gn)
+        g = best[1]
+    return g
+
+
+def ck_lower_w(X, z=0.0):
+    """Half-width of the lower wall band (floor to the rail) at HF X (cm) and height z. Jake's folds fix: the band used
+    to follow the cone at every height (cone_y_limit per point, then the 6 cm slide), so it creased wherever the nose
+    cone's facets pinch in. Now the band is one straight panel per side from its foot A(X) (z 0) to the rail C(X)
+    (z CK_RAIL). Per station, A is the tightest cone limit at the floor (z -0.02 and 0), C the cone limit at the rail,
+    lowered until the straight line A..C clears the cone at every height (all 1.2 cm more than the 6 cm the slide
+    wants; aft of the cone, X < 1850, the cabin's 2.00). Along the ship, from bulkhead B, A and C are each fitted
+    concave and non-increasing (_ck_concave_fit): the wall runs flat, then only ever turns in toward the nose and
+    never folds; across a pinch it is a flat panel inside the tightest point."""
+    if X < 1815:
+        return lerp_tab(CK_HW, X)
+    if not _CK_LW:
+        xs = list(range(1815, 2270, 5))
+        zs = [k * 0.05 for k in range(int(CK_RAIL / 0.05) + 1)]
+        A, C = [], []
+        for x in xs:
+            w = lerp_tab(CK_HW, x)
+            lim = {zz: (cone_y_limit(x, zz) - 0.012 if x >= 1850 else w) for zz in zs + [-0.02]}
+            a_ = min(w, lim[-0.02], lim[0.0])
+            c_ = min(w, lim[zs[-1]])
+            for zz in zs:                           # the straight foot-to-rail line must clear the cone everywhere
+                t = zz / CK_RAIL
+                if t > 0 and a_ + (c_ - a_) * t > lim[zz]:
+                    c_ = a_ + (lim[zz] - a_) / t
+            A.append(a_)
+            C.append(min(c_, w))
+        gA, gC = _ck_concave_fit(xs, A), _ck_concave_fit(xs, C)
+        _CK_LW.extend(zip(xs, gA, gC))
+        print('LAYOUT LOWERWALL half-width foot / rail (HF X: cm): ' + ', '.join(
+            f'{x}: {ga * 100:.1f}/{gc * 100:.1f}' for x, ga, gc in list(zip(xs, gA, gC))[::6]))
+    a_ = lerp_tab([(x, ga) for x, ga, gc in _CK_LW], X)
+    c_ = lerp_tab([(x, gc) for x, ga, gc in _CK_LW], X)
+    return a_ + (c_ - a_) * min(max(z, 0.0), CK_RAIL) / CK_RAIL
+
+
 def ck_wall_y(X, z):
-    """The shell's inner wall half-width at HF X (cm) and height z (the cone clamp included)."""
+    """The shell's inner wall half-width at HF X (cm) and height z: the flat lower band up to the rail, then the
+    straight run from the rail up to the wall top (cone-clamped), as the skin's quads are."""
     w = lerp_tab(CK_HW, X)
-    return min(w, cone_y_limit(X, z)) if X >= 1850 else w
+    if z <= CK_RAIL:
+        return min(w, ck_lower_w(X, z))
+    if X < 1850:
+        return w
+    lw = ck_lower_w(X, CK_RAIL)
+    roof = lerp_tab(CK_ROOF, X)
+    zt = SH_WALL if roof - SH_WALL >= 0.3 else roof - 0.3
+    if z >= zt:
+        return min(w, cone_y_limit(X, z))
+    up = min(w, cone_y_limit(X, zt))
+    return min(lw + (up - lw) * (z - CK_RAIL) / (zt - CK_RAIL), cone_y_limit(X, z))
 
 
 def _sl_cockpit_shell():
@@ -538,7 +644,11 @@ def _sl_cockpit_shell():
     for nm, F, outl in pane_frames():
         c_ = bm_uv(bm_extrude(outl, *CK_CUT), 'Ink')
         cut.append(bm_xf(c_, F))
+    a.bm.faces.ensure_lookup_table()
+    sk0 = len(a.bm.faces)
     a.add(bool_cut_ht(skin, cut), None, mat=L0, keep_uv=True, smooth_angle=30)
+    a.bm.faces.ensure_lookup_table()
+    sk1 = len(a.bm.faces)                       # the skin's faces: a.bm.faces[sk0:sk1] (later parts append after them)
     # reveals (inside skin +0.02 -> the cone skin -0.10), chrome rings, the post, rivets
     for nm, F, outl in pane_frames():
         o = ccw(outl)
@@ -564,20 +674,18 @@ def _sl_cockpit_shell():
     fl = [(X / 100.0, min(r_[0].y, ck_wall_y(X, -0.02))) for X, r_ in zip(CK_XS, rows)]
     fpoly = [(x, y) for x, y in fl] + [(x, -y) for x, y in reversed(fl)]
     a.add(bm_extrude(fpoly, -0.02, 0.0), 'PanelSlate', mat=L0)      # 2 thick: the belly rises under the kick panel
-    # floor cove (dash-gap fix): where the cone pinches the lower walls the wall's foot (the cone limit at z 0) stands
-    # outboard of the floor's edge (the limit at z -0.02), which left a slit to space along the floor from X 1960 to the
-    # kick panel. A walnut strip from 1 cm inboard of the floor's edge (1 mm up, so it laps over the seam) up to the
-    # wall's foot closes it; it shares the wall's points, so the 6 cm cone slide below moves it with the wall.
+    # floor fillet (dash-gap fix, then Jake's folds): the floor's edge is the flat lower wall's foot; a 2 cm walnut
+    # fillet at 45 deg laps the seam (2 cm onto the floor, 2 cm up the wall) so no ray slips between the two parts.
     cove = []
     for sy in (1, -1):
         for (X0, r0), (X1, r1) in zip(zip(CK_XS, rows), zip(CK_XS[1:], rows[1:])):
-            f0 = Vector((X0 / 100.0, sy * (min(r0[0].y, ck_wall_y(X0, -0.02)) - 0.01), 0.001))
-            f1 = Vector((X1 / 100.0, sy * (min(r1[0].y, ck_wall_y(X1, -0.02)) - 0.01), 0.001))
             w0 = r0[0] if sy > 0 else r0[-1]
             w1 = r1[0] if sy > 0 else r1[-1]
-            if abs(w0.y) - abs(f0.y) < 0.012 and abs(w1.y) - abs(f1.y) < 0.012:
-                continue
-            cove.append(face([f0, f1, w1, w0], (0, -sy, 0.3)))
+            f0 = Vector((w0.x, w0.y - sy * 0.02, 0.0005))
+            f1 = Vector((w1.x, w1.y - sy * 0.02, 0.0005))
+            u0 = Vector((w0.x, w0.y, w0.z + 0.02))
+            u1 = Vector((w1.x, w1.y, w1.z + 0.02))
+            cove.append(face([f0, f1, u1, u0], (0, -sy, 1)))
     polys_add(a, cove, 'WalnutVeneer', mat=L0)
     a.add(bm_box(2.15, 0.92, 0.005), 'ShuttleOrange', mat=L0 @ T(18.15 + 1.075, 0, 0.0025))
     for sy in (-1, 1):
@@ -610,15 +718,27 @@ def _sl_cockpit_shell():
     # reads as more cream skin. Each band runs 2 cm past its own hinge line so the bands of two planes overlap, and each
     # outer point is pulled in along the band toward the pane until it is 5 mm inside the cone (the cone's mullion at the
     # hinges is only 1 cm outside the glass planes). Built after the cone slide so it stays flat and faces the cabin.
-    band = []
-    for nm, F, outl in pane_frames():
-        o = ccw(outl)
-        ob = offset_poly(o, CK_BAND)
+    # band footprints (each pane's outline grown by CK_BAND, cut at its hinge as the band is), in each pane's frame
+    def band_outline(nm, F, outl):
+        ob = offset_poly(ccw(outl), CK_BAND)
         if nm in ('Side_Copilot', 'Side_Pilot'):
             hx = (F.inverted() @ (WS_G0 + WS_U * ((1 if nm == 'Side_Copilot' else -1) * WS_HINGE_U))).x
-            ob = [((max(x, hx - 0.02) if hx < 0 else min(x, hx + 0.02)), y) for x, y in ob]
-        else:
-            ob = [(max(-WS_HINGE_U - 0.02, min(WS_HINGE_U + 0.02, x)), y) for x, y in ob]
+            y0 = min(y for x, y in outl)                       # the side pane's bottom; the band's bottom edge goes
+            ys = -SP_A0 - CK_BAND                              # down to the sill line - CK_BAND, like the front band's
+            return [((max(x, hx - 0.02) if hx < 0 else min(x, hx + 0.02)), ys if y < y0 else y) for x, y in ob]
+        return [(max(-WS_HINGE_U - 0.02, min(WS_HINGE_U + 0.02, x)), y) for x, y in ob]
+
+    def in_poly(x, y, P):
+        c = False
+        for i in range(len(P)):
+            (x0, y0), (x1, y1) = P[i - 1], P[i]
+            if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+                c = not c
+        return c
+    band, fps = [], []
+    for nm, F, outl in pane_frames():
+        o = ccw(outl)
+        ob = band_outline(nm, F, outl)
         pi = [F @ Vector((x, y, -CK_BAND_Z)) for x, y in o]
         po = []
         for P0, (x, y) in zip(pi, ob):
@@ -633,11 +753,49 @@ def _sl_cockpit_shell():
                         hi = mid
                 P1 = P0.lerp(P1, lo)
             po.append(P1)
+        Fi_ = F.inverted()
+        fps.append(((L0 @ F).inverted(), [tuple((Fi_ @ P)[:2]) for P in po], F,
+                    0.06 if nm in ('Side_Copilot', 'Side_Pilot') else CK_CULL_D))
         zc = F.to_3x3() @ Vector((0, 0, 1))
         n = len(o)
         band += [face([po[k], po[(k + 1) % n], pi[(k + 1) % n], pi[k]], zc) for k in range(n)
                  if (po[k] - pi[k]).length > 0.002 or (po[(k + 1) % n] - pi[(k + 1) % n]).length > 0.002]
     polys_add(a, band, 'HullCream', mat=L0)
+    # skin cull (Review: the crumpled patch at the hinge struts' feet): where the window frames fold from the front
+    # plane into the side panes, the 6 cm cone slide crumples the skin, and with its faces now wound to the cabin the
+    # crumple shows above the glare shield (big skin triangles from each front pane's outer bottom corner, 6-23 cm in
+    # front of the glass, down to the wall at the sill corner; ck_hinge_foot removes the biggest of them at the source).
+    # A skin face is dropped when its corners, edge midpoints and centre all lie in front of some pane's band or glass
+    # (within CK_CULL_D of a front pane's plane, 6 cm of a side pane's, inside the band's outer edge as built) where that
+    # band clears the cone by CK_BAND_CONE plus CK_CULL_CONE: behind it is the flat band or the window. At the hinge
+    # tops the cone is too close for a band, so the skin stays. LAYOUT SEETHROUGH checks nothing opens.
+    a.bm.faces.ensure_lookup_table()
+    drop = []
+    def on_band(co):
+        for Fi, P, F, dmax in fps:
+            q = Fi @ co
+            if -0.01 <= q.z <= dmax and in_poly(q.x, q.y, P) and \
+                    cone_clearance(F @ Vector((q.x, q.y, -CK_BAND_Z))) >= CK_BAND_CONE + \
+                    CK_CULL_CONE[co.z >= CK_CULL_CONE[2]]:
+                return True
+        return False
+    vok = {}
+    for f in a.bm.faces[sk0:sk1]:
+        for v in f.verts:
+            if v not in vok:
+                vok[v] = on_band(v.co)
+        if all(vok[v] for v in f.verts) and on_band(f.calc_center_median()) and \
+                all(on_band((e.verts[0].co + e.verts[1].co) / 2) for e in f.edges):
+            drop.append(f)
+    bmesh.ops.delete(a.bm, geom=drop, context='FACES_ONLY')
+    print(f'LAYOUT SKINCULL SM_Ship_CockpitShell: {len(drop)} skin faces on the pane frame bands dropped (the bands show there)')
+    # non-planar faces (the cone slide and the wall taper bend some quads) are split here, so LAYOUT SEETHROUGH, the
+    # FBX and Unreal all see the same triangles (Unreal's own split of a bent quad can face the other way)
+    a.bm.faces.ensure_lookup_table()
+    bent = [f for f in a.bm.faces if len(f.verts) > 3 and
+            max(abs((v.co - f.verts[0].co).dot(f.normal)) for v in f.verts) > 0.001]
+    bmesh.ops.triangulate(a.bm, faces=bent, quad_method='BEAUTY', ngon_method='EAR_CLIP')
+    print(f'LAYOUT BENT SM_Ship_CockpitShell: {len(bent)} non-planar faces triangulated before export')
     # sockets
     a.socket('Glass', tuple(WS_G0 - Vector((CK_X0, 0, 0))))
     a.socket('Console', (22.10 - CK_X0, 0, 0))
@@ -646,23 +804,181 @@ def _sl_cockpit_shell():
         a.socket(nm, mat=L0 @ PF_S @ T(u_, 0.5, 0) @ R(0, 0, 90))
     # collision: floor, wall and roof slabs (convex patches of the skin pushed 12 out), panes, kick panel
     a.col(((22.62 - CK_X0), 4.16, 0.15), ((22.62 - CK_X0) / 2, 0, -0.075))
-    secs = [(0, 4), (3, 8), (7, 12), (11, 16), (15, 20), (19, 24), (23, 28)]
-    chunks = [(0, 5), (4, 12), (11, 24), (23, len(rows))]
-    for i0, i1 in chunks:
-        for k0, k1 in secs:
+    # Jake's folds: the lower band (floor to rail) gets its own slabs, 2 stations long aft of X 2120 and one station
+    # (10 cm) long forward of it where the wall turns in (two bulge 12 cm), pushed out sideways, so each hull hugs the wall; the band and roof slabs above start at the rail, the nose chunk split in two
+    # (one hull over the whole pinch bridged 30 cm into the cabin by the console's cheek).
+    i_turn = next(i for i, X in enumerate(CK_XS) if X >= 2120)    # forward of here the wall turns in: one station each
+    starts = list(range(0, i_turn, 2)) + list(range(i_turn, len(rows) - 1))
+    for sy, ks in ((1, (0, 1, 2)), (-1, (-1, -2, -3))):
+        for i0, i1 in zip(starts, starts[1:] + [len(rows) - 1]):
             pts = []
-            for r_ in rows[i0:i1]:
-                for p in r_[k0:min(k1 + 1, len(r_))]:
-                    out = Vector((0, p.y, p.z - CK_ZC)).normalized()
-                    pts += [p - Vector((CK_X0, 0, 0)) + out * 0.01, p - Vector((CK_X0, 0, 0)) + out * 0.13]
-            if len(pts) >= 8:
-                a.col_hull([tuple(q) for q in pts])
+            for r_ in rows[i0:i1 + 1]:
+                for k in ks:
+                    p = r_[k] - Vector((CK_X0, 0, 0))
+                    pts += [p + Vector((0, sy * 0.01, 0)), p + Vector((0, sy * 0.13, 0))]
+            pts += [q - Vector((0, 0, 0.06)) for q in pts if q.z < 0.01]        # down into the floor slab
+            a.col_hull([tuple(q) for q in pts])
+    # wall and roof above the rail (cockpit walls review: the fixed sections sagged up to 28 cm into the cabin over the
+    # curve and were not mirrored): each side's skin from the rail to the crown starts as a few patches; a patch whose
+    # hull holds any point CK_UCX_FIT inside its own surface is split along its longer side, until each hull hugs it.
+    # The starboard patches are the port ones mirrored (row index k <-> len - 1 - k).
+    nk = len(rows[0])
+
+    def pt(i, k):
+        return rows[i][k] - Vector((CK_X0, 0, 0))
+
+    def patch_pts(i0, i1, k0, k1):
+        out_ = []
+        for i in range(i0, i1 + 1):
+            for k in range(k0, k1 + 1):
+                p = rows[i][k]
+                o_ = Vector((0, p.y, p.z - CK_ZC)).normalized()
+                out_ += [pt(i, k) + o_ * 0.005, pt(i, k) + o_ * 0.13]
+        return out_
+
+    def patch_ok(i0, i1, k0, k1):
+        P = hull_planes(patch_pts(i0, i1, k0, k1))
+        for i in range(i0, i1):
+            for k in range(k0, k1):
+                q00, q10, q01, q11 = pt(i, k), pt(i + 1, k), pt(i, k + 1), pt(i + 1, k + 1)
+                n_ = (q11 - q00).cross(q01 - q10)
+                c_ = (q00 + q10 + q01 + q11) / 4
+                ctr = Vector((c_.x, 0, CK_ZC))
+                if n_.length < 1e-9:
+                    continue
+                n_.normalize()
+                if n_.dot(ctr - c_) < 0:
+                    n_ = -n_
+                for s_ in (0.0, 0.5, 1.0):
+                    for t_ in (0.0, 0.5, 1.0):
+                        q = (q00 * (1 - s_) + q10 * s_) * (1 - t_) + (q01 * (1 - s_) + q11 * s_) * t_ + n_ * CK_UCX_FIT
+                        if all((q - c).dot(m) < -0.001 for c, m in P):
+                            return False
+        return True
+
+    def split(i0, i1, k0, k1, out_):
+        if (i1 - i0 == 1 and k1 - k0 == 1) or patch_ok(i0, i1, k0, k1):
+            out_.append((i0, i1, k0, k1))
+            return
+        li = (pt(i1, (k0 + k1) // 2) - pt(i0, (k0 + k1) // 2)).length
+        lk = (pt((i0 + i1) // 2, k1) - pt((i0 + i1) // 2, k0)).length
+        if (li >= lk and i1 - i0 > 1) or k1 - k0 == 1:
+            m = (i0 + i1) // 2
+            split(i0, m, k0, k1, out_); split(m, i1, k0, k1, out_)
+        else:
+            m = (k0 + k1) // 2
+            split(i0, i1, k0, m, out_); split(i0, i1, m, k1, out_)
+    patches = []
+    kc = (nk - 1) // 2                                   # the crown
+    for i0, i1 in ((0, 4), (4, 12), (12, 24), (24, len(rows) - 1)):
+        for k0, k1 in ((2, 3), (3, 9), (9, kc)):
+            split(i0, i1, k0, k1, patches)
+    for i0, i1, k0, k1 in patches:
+        for kk0, kk1 in ((k0, k1), (nk - 1 - k1, nk - 1 - k0)):
+            a.col_hull([tuple(q) for q in patch_pts(i0, i1, kk0, kk1)])
+    print(f'LAYOUT UCX SM_Ship_CockpitShell: {len(patches)} wall/roof patches a side above the rail')
     for nm, F, outl in pane_frames():
         xs_ = [p[0] for p in outl]; ys_ = [p[1] for p in outl]
         a.col((max(xs_) - min(xs_), max(ys_) - min(ys_), 0.02),
               mat=L0 @ F @ T((max(xs_) + min(xs_)) / 2, (max(ys_) + min(ys_)) / 2, -0.01))
     a.col((0.06, 2 * 1.68, 0.95), (22.65 - CK_X0, 0, 0.475))
     SHIPL['ck_rows'] = rows
+    sl_ucx_wall_check(a)
+
+
+def hull_planes(pts):
+    """(point, outward normal) of each face of the convex hull of pts."""
+    b = bmesh.new()
+    vs = [b.verts.new(q) for q in pts]
+    bmesh.ops.convex_hull(b, input=vs)
+    for v in [v for v in b.verts if not v.link_faces]:
+        b.verts.remove(v)
+    g = sum((v.co for v in b.verts), Vector()) / max(len(b.verts), 1)
+    P = []
+    for f in b.faces:
+        c, n_ = f.calc_center_median(), f.normal.copy()
+        if n_.length < 1e-9:
+            continue
+        P.append((c, n_ if (c - g).dot(n_) >= 0 else -n_))     # outward: away from the hull's centroid
+    b.free()
+    return P
+
+
+CK_UCX_FIT = float(os.environ.get('CK_UCX_FIT', '0.02'))    # m: a wall/roof patch hull may sag this far into the cabin
+CK_UCX_MAX = 0.03                 # m: no shell hull may stand further than this in front of the visible wall or roof
+
+
+def sl_ucx_wall_check(a):
+    """LAYOUT UCXWALL (cockpit walls review): per side, rays go sideways from the centre line (HF X 1830-2260 every
+    10, Z 5-235 every 10) to the shell's render mesh (rays through a window, or starting inside a hull, are skipped);
+    from each hit the check steps back along the ray until no UCX hull contains the point, and scales that by the
+    face's slope (the depth normal to the face). That is how far the collision stands in front of what the player sees (a hull sagging across a curved patch, or the wrong side's patch). Must be <= CK_UCX_MAX on each side."""
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromBMesh(a.bm)
+    hulls = []
+    for pts in a.hulls:
+        P = hull_planes(pts)
+        lo = Vector([min(q[i] for q in pts) for i in range(3)])
+        hi = Vector([max(q[i] for q in pts) for i in range(3)])
+        hulls.append((lo, hi, P))
+    for size, mat in a.cols:                                  # boxes too (floor, panes, kick panel)
+        cs = [mat @ Vector((sx * size[0] / 2, sy * size[1] / 2, sz * size[2] / 2))
+              for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+        ctr = sum(cs, Vector()) / 8
+        P = [(mat @ Vector(c * size[i] / 2 if i == j else 0 for j in range(3)),
+              (mat.to_3x3() @ Vector(c if i == j else 0 for j in range(3))).normalized())
+             for i in range(3) for c in (-1, 1)]
+        hulls.append((Vector([min(q[i] for q in cs) for i in range(3)]), Vector([max(q[i] for q in cs) for i in range(3)]), P))
+
+    def inside(q):
+        for lo, hi, P in hulls:
+            if all(lo[i] - 1e-4 <= q[i] <= hi[i] + 1e-4 for i in range(3)) and \
+                    all((q - c).dot(n_) < -0.001 for c, n_ in P):
+                return True
+        return False
+    panes = [((T(-CK_X0, 0, 0) @ F).inverted(), ccw(outl)) for nm_, F, outl in pane_frames()]
+
+    def through_window(o, q):
+        """True when o -> q crosses a pane's glass plane inside its outline (the hit is the reveal behind the glass)."""
+        for Fi, ol in panes:
+            a_, b_ = Fi @ o, Fi @ q
+            if (a_.z > 0) != (b_.z > 0):
+                t = a_.z / (a_.z - b_.z)
+                c = a_.lerp(b_, t)
+                n = len(ol)
+                if all((ol[(i + 1) % n][0] - ol[i][0]) * (c.y - ol[i][1]) - (ol[(i + 1) % n][1] - ol[i][1]) * (c.x - ol[i][0]) >= 0
+                       for i in range(n)):
+                    return True
+        return False
+    res = {}
+    for sy, nm in ((1, 'port'), (-1, 'starboard')):
+        worst, where, n_bad = 0.0, None, 0
+        for X in range(1830, 2261, 10):
+            for zz in range(5, 236, 10):
+                o = Vector((X / 100.0 - CK_X0, 0.0, zz / 100.0))
+                loc, nrm, idx, dist = tree.ray_cast(o, Vector((0, sy, 0)), 3.0)
+                if loc is None or nrm.y * sy > 0 or through_window(o, loc) or inside(o):    # back face: o is inside a part
+                    continue
+                back = lambda t: loc - Vector((0, sy, 0)) * t
+                k, kmax = 0, min(80, int(dist / 0.005))
+                while k < kmax and inside(back(0.005 * k + 0.001)):
+                    k += 1
+                if k == 0:
+                    continue
+                lo_, hi_ = 0.005 * (k - 1) + 0.001, 0.005 * k + 0.001        # refine the last step
+                for _ in range(6):
+                    mid = (lo_ + hi_) / 2
+                    lo_, hi_ = (mid, hi_) if inside(back(mid)) else (lo_, mid)
+                d = lo_ * abs(nrm.y)                               # back along the ray, as depth normal to the face
+                if d > CK_UCX_MAX:
+                    n_bad += 1
+                if d > worst:
+                    worst, where = d, (X, round(-loc.y * 100), round(loc.z * 100))
+        res[nm] = worst
+        print(f'LAYOUT UCXWALL SM_Ship_CockpitShell {nm}: the collision stands at most {worst * 100:.1f} cm in front of '
+              f'the visible wall/roof (must be <= {CK_UCX_MAX * 100:.0f})' + (f' at HF {where}' if where else '') +
+              (f'; {n_bad} samples over: FAIL' if n_bad else ': PASS'))
+    return res
 
 
 def rib_only(a, x_local):
@@ -798,7 +1114,7 @@ def _sl_console():
     # Review 1 fix 2: the lower outer corners stay 2 cm inside the shell's tapered walls (so 5+ cm inside the cone)
     for v in cn.bm.verts:
         X = (v.co.x + 22.10) * 100.0
-        lim = ck_wall_y(X, v.co.z) - 0.02
+        lim = ck_wall_y(X, v.co.z) - 0.05              # 5 cm off the (flat, since Jake's folds) walls
         if abs(v.co.y) > lim:
             v.co.y = math.copysign(lim, v.co.y)
     # sockets (deck frame)
@@ -2365,6 +2681,7 @@ def sl_hood_check():
               + (f': {sorted(set(bad))}' if bad else ''))
 
 
+SEE_NUDGE = ((0.02, 0), (-0.02, 0), (0, 0.02), (0, -0.02))   # deg: a leak must survive one of these to count
 SEE_EYES = {'pilot': None, 'copilot': None, 'standing': (1990, 0, 165), 'standing_pilot': (2040, -50, 160),
             'standing_copilot': (2040, 50, 160)}
 
@@ -2375,7 +2692,8 @@ def sl_seethrough_check(verbose=True):
     elevation -60..+20, every 2 deg) and, finer, over the dash (azimuth -60..+60, elevation -40..+5, every 0.5 deg).
     Each ray walks through back faces (invisible in Unreal) until it meets a front face (solid: fine) or the windshield
     glass (a window: fine, unless the ray crossed a back face first); a ray that meets nothing, or the glass behind a
-    back face, shows space where a wall should be (FAIL). Rays whose first hit is a back face (they
+    back face, shows space where a wall should be (FAIL), unless none of four rays 0.02 deg off it leaks too (it hit a
+    shared edge exactly; Unreal's raster is watertight there). Rays whose first hit is a back face (they
     look through a wall at something behind it) are counted too, for information. Uses the placed ship layout (SLC),
     preview cards excluded. Returns {eye: leaks}."""
     from mathutils.bvhtree import BVHTree
@@ -2402,6 +2720,27 @@ def sl_seethrough_check(verbose=True):
     tree = BVHTree.FromPolygons(verts, polys)
     fans = [(range(-80, 81, 2), range(-60, 21, 2), 1.0), (range(-120, 121), range(-80, 11), 0.5)]
     res = {}
+    E = None
+
+    def walk(az, el):
+        """(leaks, first back face crossed, the face it ends on) for one ray from E."""
+        a_, e_ = math.radians(az), math.radians(el)
+        d = Vector((math.cos(e_) * math.cos(a_), math.sin(a_) * math.cos(e_), math.sin(e_)))   # +Y port
+        p0, first_back = E.copy(), None
+        for _ in range(12):
+            loc, nrm, idx, dist = tree.ray_cast(p0, d, 12.0)
+            if idx is None:
+                return True, first_back, None
+            nm, gl = owner[idx]
+            if gl and first_back:                       # through a culled face, then out of a window
+                return True, first_back, nm
+            if gl or nrm.dot(d) < 0:
+                return False, first_back, nm
+            if first_back is None:
+                q = loc - SLM.translation
+                first_back = (nm, round(q.x * 100), round(-q.y * 100), round(q.z * 100))
+            p0 = loc + d * 0.0005
+        return False, first_back, None
     for en, hfp in SEE_EYES.items():
         E = SL_EYES[en].translation if hfp is None else SLM @ hf(*hfp)
         leaks, thru, n = [], {}, 0
@@ -2409,29 +2748,16 @@ def sl_seethrough_check(verbose=True):
             for az_ in azs:
                 for el_ in els:
                     az, el = az_ * st, el_ * st
-                    a_, e_ = math.radians(az), math.radians(el)
-                    d = Vector((math.cos(e_) * math.cos(a_), math.sin(a_) * math.cos(e_), math.sin(e_)))   # +Y port
                     n += 1
-                    p0, first_back = E.copy(), None
-                    for _ in range(12):
-                        loc, nrm, idx, dist = tree.ray_cast(p0, d, 12.0)
-                        if idx is None:
-                            leaks.append((az, el, first_back))
-                            break
-                        nm, gl = owner[idx]
-                        if gl and first_back:                   # through a culled face, then out of a window
-                            leaks.append((az, el, first_back))
-                            break
-                        if gl or nrm.dot(d) < 0:
-                            if first_back:
-                                thru[first_back[0]] = thru.get(first_back[0], 0) + 1
-                                if os.environ.get('SEE_DBG'):
-                                    print('SEE_THRU', en, az, el, first_back, nm)
-                            break
-                        if first_back is None:
-                            q = loc - SLM.translation
-                            first_back = (nm, round(q.x * 100), round(-q.y * 100), round(q.z * 100))
-                        p0 = loc + d * 0.0005
+                    leak, first_back, nm = walk(az, el)
+                    if leak and not any(walk(az + da, el + de)[0] for da, de in SEE_NUDGE):
+                        leak = False                            # an exact hit on a shared edge, not a gap
+                    if leak:
+                        leaks.append((az, el, first_back))
+                    elif first_back:
+                        thru[first_back[0]] = thru.get(first_back[0], 0) + 1
+                        if os.environ.get('SEE_DBG'):
+                            print('SEE_THRU', en, az, el, first_back, nm)
         res[en] = len(leaks)
         msg = f'LAYOUT SEETHROUGH {en}: {len(leaks)} of {n} rays reach space (must be 0)'
         if leaks and verbose:

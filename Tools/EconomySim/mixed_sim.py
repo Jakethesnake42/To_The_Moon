@@ -45,7 +45,9 @@ SOLO_ROUNDUP_MULT = 0.5
 # Run length (GUESSES, minutes, clean 2-player crew, for pay per minute only): boarding, checks, launch, flight, dock,
 # unload/shore leave, refuel, payout. Cargo Cruise 90 s with a field; passenger and mixed fly 120 s + 30 s events; mixed
 # boards for up to 240 s and its turnaround replaces the unload and shore leave.
-RUN_MINUTES = {"cargo": 11.0, "passenger": 15.0, "mixed": 16.5}
+# F7 docking station (18 Dec 2026): Arrival to the contact grows from about 14 s to about 60 s (clean crew), +0.75 min
+# on every run type (was cargo 11, passenger 15, mixed 16.5).
+RUN_MINUTES = {"cargo": 11.75, "passenger": 15.75, "mixed": 17.25}
 
 # The contract (Docs/MixedRuns_Plan.md, capacity): 4 passengers and 3 crates in the aft hold; solo 2 and 2.
 CRATES = {"crew": ["Small", "Fragile", "Heavy"], "solo": ["Small", "Fragile"]}
@@ -231,6 +233,9 @@ def mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
     b.pay += hazard
     b.base_net += hazard
     b.net = b.base_net - total_dmg
+    if b.dmg is not None and b.dmg.failed:            # F7: waved off at the station: no pay, no fares, no bonuses
+        b.net -= b.pay - hazard + b.bonuses           # hazard pay for the field leg is still paid
+        towed = True                                   # blocks EXEMPLARY like a tow
     best = best_possible_net(cfg, players) + hazard
     b.ratio = b.net / best
     b.stamp = stamp_of(cfg, b.net, best, b.blocked or towed)

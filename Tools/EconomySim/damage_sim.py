@@ -39,6 +39,9 @@ and replace them with playtest numbers (the zone shares with the F4.9 soak histo
 Usage:  python damage_sim.py [--runs 10000] [--seed 1] [--players 2] [--field-chance 1.0] [--no-late-fee]
                              [--no-ride] [--windshield-fee 0] [--zone-shares Nose=0.25,Antenna=0.15,...]
                              [--auto-uniform 0.5] [--pilot-scale 1.0] [--near-scale 1.0]   (the F4.13 model)
+                             [--old-ship] (the 15 m capsule) [--old-docking] (the F3 12 s automatic docking)
+F7 (18 Dec 2026): Arrival = approach + turnaround + the back-in from the docking station; unmanned AUTO rolls clean /
+hard dock / miss per attempt (Docking.* rows), three misses = BERTH REFUSED; no docking fees.
 """
 
 import argparse
@@ -131,7 +134,64 @@ SCRAPE_S = 10                 # F6 windshield scrape, one piece (only done when 
 CRUISE_S = {"cargo": 90, "passenger": 120, "mixed": 120}   # cargo: 45 with no field (template default); 90 with a field (F4.1)
 EVENTS_S = {"cargo": 1, "passenger": 30, "mixed": 30}
 PAX_KINDS, CARGO_KINDS = ("passenger", "mixed"), ("cargo", "mixed")
-ARRIVAL_S = 14
+ARRIVAL_S = 14                # the F3 arrival: 12 s automatic docking to the clamps (--old-docking)
+# F7 docking from the docking station (Docs/ShipFlightDamage_Plan.md "F7 spec", 18 Dec 2026). Arrival = the approach
+# (AUTO free, or the pilot) + Gibby's turnaround (AUTO) + the back-in (by hand at the docking station, or AUTO for the
+# fee). The late-arrival clock stops when Arrival starts (UPayoutComponent::CheckLateArrival runs only while the leg is
+# active), so none of this counts against the AUTO schedule. Seconds, GUESSES until playtest.
+F7_DOCKING = True
+APPROACH_S = 12               # AUTO approach (today's docking flight); a hand-flown one is about the same (60 s cap)
+TURN_S = 8                    # Gibby's Patented Turnaround (spec PLACEHOLDER)
+STATION_WAIT_S = 15           # nobody mans the station: the countdown, then AUTO backs in
+AUTO_BACKIN_S = 15
+HANDOFF_S = 3                 # the docker takes the controls
+BUMP_RETRY_S = 20             # bounced back to 8 m, the second try
+RETRY_BUMP_MULT = 0.6         # the next try is more careful
+MANUAL_WINDOW_S = 90          # no clean contact 90 s after the hand-off: AUTO docks it and the fee is billed too
+BUMP_ENGINE_P = 0.6           # offset 1 m or less at a bump: the engine bay; else the pod on the side of the offset
+EVA_AFTER_ARRIVAL_S = 14      # spacewalkers are reeled in from Arrival start (EVA_Plan); in by about this long after
+# Unmanned AUTO back-in (F7D.5a/5b, Jake 18 Dec 2026: "No fee but instead it's opportunity to fail the mission or damage
+# the ship"). No assisted-docking fee. Each AUTO attempt is rolled from the zone states when it starts: clean, a hard
+# dock (the bump's hit and kick, no fee, then it latches: the docking ends) or a miss (a go-around, a strike). The third
+# strike closes the berth: BERTH REFUSED (no contract pay, fares refunded; every crate, bag and passenger aboard is
+# returned to sender with its existing fine; hazard pay, fuel, fees and repairs as usual; no tow fee). The odds come
+# from the CSV (Docking.*); these are the fallbacks. Go-around time hook (F7D.5a, adopted): at the contact each AUTO
+# go-around adds Docking.GoAroundSeconds to "behind the AUTO schedule" and the late fee is checked again, on any run.
+AUTO_ODDS = dict(miss=0.20, bump=0.40, cap=0.50, heavy=0.5, heavy_damaged=0.75, strikes=3, goaround_s=20)
+AUTO_MODS = dict(pod_dented=0.05, pod_broken=0.10, bay_holed_bump=0.15, antenna_dented_miss=0.05,
+                 antenna_broken_miss=0.15)
+
+
+def auto_odds(cfg, st):
+    """F7D.5a / F7D.6: (miss, bump, heavy share) for one AUTO attempt from the zone states (sim 'Holed' = Broken for a
+    part). Each pod: Dented +5 / +5, Broken +10 / +10; engine bay Holed: bump +15; antenna Dented / Broken: miss +5 / +15;
+    each capped at 50 %."""
+    g = lambda k: cfg.get("Docking.Auto" + k, None)  # noqa: E731
+    miss = g("MissChance") if g("MissChance") is not None else AUTO_ODDS["miss"]
+    bump = g("BumpChance") if g("BumpChance") is not None else AUTO_ODDS["bump"]
+    for z in ("ThrusterLeft", "ThrusterRight"):
+        add = {"Dented": AUTO_MODS["pod_dented"], "Holed": AUTO_MODS["pod_broken"]}.get(st[z], 0.0)
+        miss, bump = miss + add, bump + add
+    if st["EngineBay"] == "Holed":
+        bump += AUTO_MODS["bay_holed_bump"]
+    miss += {"Dented": AUTO_MODS["antenna_dented_miss"], "Holed": AUTO_MODS["antenna_broken_miss"]}.get(st["Antenna"], 0.0)
+    cap = AUTO_ODDS["cap"]
+    damaged = st["EngineBay"] == "Holed" or "Holed" in (st["ThrusterLeft"], st["ThrusterRight"])
+    heavy = (g("HeavyShareDamaged") or AUTO_ODDS["heavy_damaged"]) if damaged else (g("HeavyShare") or AUTO_ODDS["heavy"])
+    return min(miss, cap), min(bump, cap), heavy
+
+
+def refusal_odds(miss, bump, strikes=3):
+    """Exact: chance the berth is refused, chance of a hard dock, expected go-arounds, for fixed odds."""
+    clean = 1 - miss - bump
+    reach, hd, go = 1.0, 0.0, 0.0
+    for _ in range(strikes):
+        hd += reach * bump
+        go += reach * miss
+        reach *= miss
+    return reach, hd, go - reach * 0     # the last miss is the refusal, not a go-around flown to a contact
+
+
 BLOWOUT_BUSY = (5, 25)        # seconds into In-flight Events with no repair work on a blowout run
 CRAWL_EXTRA_S = 60            # "crawl to buy repair time": a slow leg after the field adds this much
 
@@ -177,11 +237,11 @@ SERVICE_COST_PER_PS = 1.0     # passenger: each person-second spent repairing in
 # ---------------------------------------------------------------------------------------------------------------------
 PROFILES = {
     "clean": dict(fly_field=0.95, pilot="decent", pilot_helps=0.9, do_job=0.97, do_fire=1.0, delay=5, eva=0.9,
-                  eva_judgement=1.0, manual_dock=0.85, bump=0.10, service=0.35, loose=0.03),
+                  eva_judgement=1.0, manual_dock=0.85, bump=0.10, service=0.35, loose=0.03, backin_s=35, bump_heavy=0.10),
     "sloppy": dict(fly_field=0.70, pilot="learner", pilot_helps=0.6, do_job=0.65, do_fire=0.85, delay=15, eva=0.45,
-                   eva_judgement=0.5, manual_dock=0.65, bump=0.30, service=0.25, loose=0.10),
+                   eva_judgement=0.5, manual_dock=0.65, bump=0.30, service=0.25, loose=0.10, backin_s=45, bump_heavy=0.25),
     "chaotic": dict(fly_field=0.50, pilot="rookie", pilot_helps=0.4, do_job=0.35, do_fire=0.6, delay=30, eva=0.15,
-                    eva_judgement=0.2, manual_dock=0.60, bump=0.55, service=0.15, loose=0.20),
+                    eva_judgement=0.2, manual_dock=0.60, bump=0.55, service=0.15, loose=0.20, backin_s=55, bump_heavy=0.40),
 }
 
 THOROUGH = "thorough (fly the field, fix everything, dock by hand)"
@@ -199,8 +259,8 @@ STRATEGIES = {
     "fly, patch and put out fires, never go outside": {"eva": 0.0},
     "AUTO through the field, never repair": {"fly_field": 0.0, "do_job": 0.0, "do_fire": 0.0, "eva": 0.0},
     "let fires burn (repair the rest)": {"do_fire": 0.0},
-    "always let AUTO dock (pay the fee)": {"manual_dock": 0.0},
-    "ram the dock every time": {"manual_dock": 1.0, "bump": 1.0},
+    "always leave the back-in to AUTO (no fee, its risks)": {"manual_dock": 0.0},
+    "ram the dock every time": {"manual_dock": 1.0, "bump": 1.0, "bump_heavy": 1.0},
     "fly into rocks, then fix everything (damage farm)": {"pilot_skill": 0.8},
     "crawl after the field to buy repair time when damaged": {"crawl": True},
     GRACE_SLOW: {"grace_crawl": True},
@@ -295,7 +355,7 @@ class DamageResult:
                  "states", "fires", "flying", "total", "behind_s", "allowed_s",
                  "welds", "plate_short", "tapes", "leak_s", "fires_out", "relights", "smack_s", "box_s", "pops",
                  "rail_pops", "freed", "freed_dmg", "rails_fixed", "mood_leak", "mood_fire", "ext_fee", "f5_all", "f5_pax",
-                 "mood_f5")
+                 "mood_f5", "bumps", "dock_auto", "arrival_s", "failed", "goarounds", "late_dock", "refuse_fine")
 
 
 def mood_cfg(cfg):
@@ -315,7 +375,10 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     r = DamageResult()
     r.field_hits = r.hits = r.heavy = r.glance = r.near = r.near_mood = r.junk = r.junk_left = 0
     r.welds = r.tapes = r.leak_s = r.fires_out = r.relights = r.pops = r.rail_pops = r.rails_fixed = 0
-    r.towed = r.bump = r.ride = r.plate_short = False
+    r.towed = r.bump = r.ride = r.plate_short = r.dock_auto = False
+    r.bumps, r.arrival_s, r.goarounds = 0, 0.0, 0
+    r.failed = r.late_dock = False
+    r.refuse_fine = 0.0
     r.dock_fee = r.late_arrival = r.effects = r.mood_all = r.mood_cost = r.mood_leak = r.mood_fire = r.ext_fee = 0.0
     r.smack_s = r.box_s = 0.0
     r.mood_pax = [0.0] * n_pax
@@ -456,7 +519,14 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
         behind += leg_delta_s(mode)
     grace_per_hit = cfg.get("LateArrivalGracePerHitSeconds", 0.0)
     crawl_checked = False
-    clamp = cruise_end + EVENTS_S[kind] + ARRIVAL_S
+    arrive = cruise_end + EVENTS_S[kind]
+    manual = rng.random("dmg.manualdock") < p["manual_dock"]      # the back-in by hand (F7) / fly the docking (F3)
+    if F7_DOCKING:
+        backin_start = arrive + APPROACH_S + TURN_S               # the docker walks aft in the turnaround (AUTO flies)
+        clamp = backin_start + (HANDOFF_S + p["backin_s"] if manual else STATION_WAIT_S + AUTO_BACKIN_S)
+        eva_clamp = arrive + EVA_AFTER_ARRIVAL_S
+    else:
+        backin_start = clamp = eva_clamp = arrive + ARRIVAL_S
     outside = None                # [phase, remaining, job_zone]
     ri = 0
     t = 0
@@ -571,10 +641,12 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
         # 4. who can work this second
         in_field = flying and t < field_end
         pilot_busy = in_field or (flying and not pilot_helps)
-        manual_arrival = t >= cruise_end + EVENTS_S[kind]       # the docking approach: someone at the yoke if manual
+        manual_arrival = arrive <= t < backin_start             # the docking approach: someone at the yoke if manual
         workers = players - (1 if pilot_busy else 0) - (1 if spotter and in_field else 0)
         if manual_arrival and not pilot_busy:
             workers -= 0.5                                     # half the time someone is flying the approach
+        if F7_DOCKING and manual and t >= backin_start - TURN_S:
+            workers -= 1                                       # the docker: walks aft in the turnaround, then backs in
         if outside is not None:
             workers -= 1
         workers = max(workers, 0.0)
@@ -715,7 +787,7 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 best = (3, "Junk", SCRAPE_S)
             return best
 
-        left = clamp - t
+        left = eva_clamp - t
         if outside is None and eva_will and t >= field_end and not fire and players - (1 if pilot_busy else 0) >= 1:
             job = next_out_job()
             if job is not None and (eva_misjudge or left >= EVA_OUT_S + job[2] + EVA_IN_S):
@@ -777,10 +849,8 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     # Late arrival (UPayoutComponent::CheckLateArrival): only on a leg whose field woke; the AUTO schedule plus the
     # grace plus LateArrivalGracePerHitSeconds per damaging field hit (HitsLight + HitsHeavy; glancing blows, fire spread
     # and the docking bump do not count)
-    r.behind_s = behind
+    r.behind_s = behind                                        # behind the AUTO schedule when the leg ends (D20)
     r.allowed_s = cfg["LateArrivalGraceSeconds"] + grace_per_hit * r.field_hits
-    if field_on and behind > r.allowed_s and OPT["late_fee"] and not p.get("no_late_fee"):
-        r.late_arrival = cfg["LateArrivalFee"]
 
     # Near misses and "What a ride!" (passenger moods; cargo has nobody to scare)
     near_times.sort()
@@ -796,10 +866,41 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     if kind in PAX_KINDS:
         r.mood_all += cfg["Delta.NearMiss"] * r.near_mood + (cfg["Delta.ThrillRide"] if r.ride else 0.0)
 
+    def auto_backin(key):
+        """Unmanned AUTO back-in (F7D.5a): attempts until clean, a hard dock or the third strike (BERTH REFUSED).
+        Returns the seconds it took. Each attempt's odds come from the zone states at its start."""
+        r.dock_auto = True
+        took = AUTO_BACKIN_S
+        for k in range(int(cfg.get("Docking.AutoMaxStrikes", AUTO_ODDS["strikes"]))):
+            miss, bump, heavy = auto_odds(cfg, st)
+            u = rng.random(f"{key}.try{k}")
+            if u >= miss + bump:
+                return took                                    # clean contact
+            if u < bump:                                       # a hard dock: the bump's hit and kick, no fee, latched
+                r.bumps += 1
+                r.bump = True
+                hk = f"{key}.bump{k}"
+                sev = "Heavy" if rng.random(hk + ".sev") < heavy else "Light"
+                broken = [z for z in ("ThrusterLeft", "ThrusterRight") if st[z] == "Holed"]
+                if rng.random(hk + ".zone") < BUMP_ENGINE_P:
+                    z = "EngineBay"
+                elif broken:
+                    z = broken[0]                              # a Broken pod takes every pod hit (the ship sags)
+                else:
+                    z = "ThrusterLeft" if rng.random(hk + ".side") < 0.5 else "ThrusterRight"
+                hit(z, clamp, hk, sev)                         # a fire it starts burns at the clamps: no time to fight
+                r.effects += KICK_COST[kind]
+                return took
+            r.goarounds += 1                                   # a miss: wave-off, a strike, go around
+            took += cfg.get("Docking.GoAroundSeconds", AUTO_ODDS["goaround_s"]) + AUTO_BACKIN_S
+        r.failed = True                                        # the third strike: BERTH REFUSED
+        r.goarounds -= 1                                       # the last miss is not flown round
+        return took
+
     # Docking (F7)
     if not r.towed:
-        manual = rng.random("dmg.manualdock") < p["manual_dock"]
-        if manual:
+        r.arrival_s = clamp - arrive
+        if manual and not F7_DOCKING:
             pb = p["bump"]
             if st["Nose"] == "Holed":
                 pb *= 1.5
@@ -807,11 +908,41 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
                 pb *= 1.3
             if rng.random("dmg.bump") < min(pb, 1.0):
                 r.bump = True
+                r.bumps = 1
                 hit("Nose", clamp, "dmg.bumphit")
                 r.dock_fee += cfg["DockingBumpFee"]
                 r.effects += KICK_COST[kind]
+        elif manual:
+            # F7D.6: a broken pod drifts the back-in, a broken engine bay (or the junction box) coughs the RCS, a broken
+            # antenna kills the RANGE and CLOSING dials. Thruster / antenna "Holed" = Broken in this sim. GUESSES.
+            pb = p["bump"]
+            pb *= max({"Holed": 1.5, "Dented": 1.2}.get(st[z], 1.0) for z in ("ThrusterLeft", "ThrusterRight"))
+            pb *= 1.3 if st["EngineBay"] == "Holed" else 1.0
+            pb *= {"Holed": 1.3, "Dented": 1.1}.get(st["Antenna"], 1.0)
+            spent = HANDOFF_S + p["backin_s"]
+            while rng.random("dmg.bump" if r.bumps == 0 else f"dmg.bump{r.bumps}") < min(
+                    pb * RETRY_BUMP_MULT ** r.bumps, 1.0):
+                r.bumps += 1
+                r.bump = True
+                key = "dmg.bumphit" if r.bumps == 1 else f"dmg.bumphit{r.bumps}"
+                sev = "Heavy" if rng.random(key + ".sev") < p.get("bump_heavy", 0.0) else "Light"
+                if rng.random(key + ".zone") < BUMP_ENGINE_P:
+                    z = "EngineBay"
+                else:
+                    z = "ThrusterLeft" if rng.random(key + ".side") < 0.5 else "ThrusterRight"
+                burning = z in fire
+                hit(z, clamp, key, sev)
+                if z in fire and not burning and rng.random(key + ".putout") < p["do_fire"]:
+                    del fire[z]                                # put out in the bounce and the second try
+                r.dock_fee += cfg["DockingBumpFee"]
+                r.effects += KICK_COST[kind]
+                spent += BUMP_RETRY_S
+                if spent > MANUAL_WINDOW_S:                    # no clean contact in 90 s: AUTO takes over (its tries)
+                    spent += auto_backin("dmg.fallback")
+                    break
+            r.arrival_s += spent - (HANDOFF_S + p["backin_s"])
         else:
-            r.dock_fee += cfg["AssistedDockingFee"]
+            r.arrival_s += auto_backin("dmg.auto") - AUTO_BACKIN_S
         # F5.7: a crate freed by a popped tie-down and not strapped again meets the docking brake loose
         freed_kick("dmg.brake", FREED_BUMP_DMG_P if r.bump else FREED_BRAKE_DMG_P)
         r.repair = sum(price(cfg, z, st[z]) for z in ZONES) + sum(cfg[f"RepairPrice.{z}.OnFire"] for z in fire)
@@ -820,6 +951,17 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     else:
         r.repair = cfg["TowFee"]
         r.dock_fee = 0.0
+    # Late arrival (UPayoutComponent::CheckLateArrival): the leg's check (a field leg) as built, then F7's go-around
+    # hook: at the contact each AUTO go-around adds Docking.GoAroundSeconds to the time behind the AUTO schedule and the
+    # fee (once a mission) is checked again on any run. Time spent docking by hand never counts. The grace is the same
+    # 20 s + 5 s per damaging field hit (glancing blows, fire spread and docking bumps do not count).
+    late = field_on and behind > r.allowed_s
+    if F7_DOCKING and not r.towed and not r.failed and r.goarounds:
+        over = (behind if field_on else 0.0) + r.goarounds * cfg.get("Docking.GoAroundSeconds", AUTO_ODDS["goaround_s"])
+        r.late_dock = over > r.allowed_s and not late
+        late = late or over > r.allowed_s
+    if late and OPT["late_fee"] and not p.get("no_late_fee"):
+        r.late_arrival = cfg["LateArrivalFee"]
     r.hull = max(0.0, hull())
     r.states = dict(st)
     r.fires = len(fire)
@@ -831,7 +973,17 @@ def damage_run(cfg, p, players, rng, kind, crates=None, field_on=True, n_pax=0):
     r.freed_dmg = len(freed_dmg)
     if kind in PAX_KINDS:
         r.effects += used["ps"] * SERVICE_COST_PER_PS
-    r.total = r.repair + r.dock_fee + r.late_arrival + r.effects + r.ext_fee
+    if r.failed:
+        # BERTH REFUSED (F7D.5b): everything aboard is returned to sender with its existing fine: each crate aboard its
+        # ForfeitFee x UndeliveredFeeMultiplier, each bag its ForfeitFee, each passenger LeftAtGateFee (proposal: the
+        # spec refunds fares only; without it a refused passenger run can beat a TOWED one, rule D5b)
+        um = cfg["UndeliveredFeeMultiplier"]
+        if kind in CARGO_KINDS and crates:
+            r.refuse_fine += sum(cfg["ForfeitFee." + c.type] * um for c in crates if c.outcome == "delivered")
+        if kind in PAX_KINDS:
+            r.refuse_fine += sum(cfg["ForfeitFee." + b] for b in pax.BAGS[:n_pax])
+            r.refuse_fine += n_pax * cfg.get("Docking.RefusedPassengerFee", cfg["LeftAtGateFee"])
+    r.total = r.repair + r.dock_fee + r.late_arrival + r.effects + r.ext_fee + r.refuse_fine
     return r
 
 
@@ -863,9 +1015,12 @@ def restamp(cfg, base, dmg, best, hazard=0.0):
     stays blocked; a TOWED run can never be EXEMPLARY. Hazard pay (a leg with a field) is contract pay: it is in the
     run's best possible net too."""
     net = base.net + hazard - dmg.total
+    if dmg.failed:                                             # waved off at the station: no delivery pay, no fares
+        bon = sum(base.bonuses.values()) if isinstance(base.bonuses, dict) else base.bonuses
+        net = base.net - base.pay - bon + hazard - dmg.total        # hazard pay for the field leg is still paid
     ratio = net / (best + hazard)
     blocked = base.net >= 0 and base.ratio >= cfg["RatingExemplaryRatio"] and base.stamp != "EXEMPLARY"
-    if net >= 0 and ratio >= cfg["RatingExemplaryRatio"] and not blocked and not dmg.towed:
+    if net >= 0 and ratio >= cfg["RatingExemplaryRatio"] and not blocked and not dmg.towed and not dmg.failed:
         s = "EXEMPLARY"
     elif net >= 0 and ratio >= cfg["RatingAdequateRatio"]:
         s = "ADEQUATE"
@@ -936,7 +1091,12 @@ def summ(rows):
         leak_s=m(lambda d: d.leak_s), mood_leak=m(lambda d: d.mood_leak), mood_fire=m(lambda d: d.mood_fire),
         mood_f5=m(lambda d: d.mood_f5), fires_out=m(lambda d: d.fires_out), relights=m(lambda d: d.relights),
         pops=m(lambda d: d.pops), rail_pops=m(lambda d: d.rail_pops), freed=m(lambda d: d.freed),
-        freed_dmg=m(lambda d: d.freed_dmg), rails_fixed=m(lambda d: d.rails_fixed), ext_fee=m(lambda d: d.ext_fee))
+        freed_dmg=m(lambda d: d.freed_dmg), rails_fixed=m(lambda d: d.rails_fixed), ext_fee=m(lambda d: d.ext_fee),
+        bumps=m(lambda d: d.bumps), dock_auto=sum(r.dmg.dock_auto for r in rows) / n,
+        failed=sum(r.dmg.failed for r in rows) / n, goarounds=m(lambda d: d.goarounds),
+        late_dock=sum(r.dmg.late_dock for r in rows) / n,
+        late_hand_clean=sum(r.dmg.late_arrival > 0 and not r.dmg.dock_auto and r.dmg.bumps == 0 for r in rows) / n,
+        arrival=statistics.mean([r.dmg.arrival_s for r in rows if not r.dmg.towed] or [0.0]))
 
 
 def base_stamps(cfg, kind, prof, players, runs, seed):
@@ -996,9 +1156,54 @@ def static_rules(cfg, ck):
     mb = max_repair_bill(cfg)
     ck.check("D4 tow fee above the largest possible repair bill (every zone worst + every fire)", cfg["TowFee"] > mb,
              f"tow {cfg['TowFee']:.0f} vs max bill {mb:.0f}")
-    ck.check("D5 a docking bump costs more than paying for AUTO docking, whatever the nose state",
-             cfg["DockingBumpFee"] > cfg["AssistedDockingFee"],
-             f"bump {cfg['DockingBumpFee']:.0f} (+ nose hit + kick) vs AUTO {cfg['AssistedDockingFee']:.0f}")
+    # D5 (F7, replaces "a bump costs more than the AUTO fee"): a clumsy docker (one bump every dock, Heavy 1 in 5, the
+    # fire fought in the bounce) must never be better off leaving the back-in to AUTO on a healthy ship.
+    healthy = {z: "Intact" for z in ZONES}
+    miss, bump, heavy = auto_odds(cfg, healthy)
+    ref, hd, go = refusal_odds(miss, bump, int(cfg.get("Docking.AutoMaxStrikes", AUTO_ODDS["strikes"])))
+    late_p = sum(miss ** k * (1 - miss) for k in range(2, 3)) if 2 * cfg.get("Docking.GoAroundSeconds", 20) > \
+        cfg["LateArrivalGraceSeconds"] else 0.0                 # two go-arounds then a contact: late
+    light_d = BUMP_ENGINE_P * price(cfg, "EngineBay", "Dented") + (1 - BUMP_ENGINE_P) * price(cfg, "ThrusterLeft", "Dented")
+    heavy_d = BUMP_ENGINE_P * price(cfg, "EngineBay", "Holed") + (1 - BUMP_ENGINE_P) * price(cfg, "ThrusterLeft", "Holed")
+    heavy_fire = BUMP_ENGINE_P * cfg["FireChance.EngineBay"] * cfg["RepairPrice.EngineBay.OnFire"]
+    pay_c = sum(cargo.pay_of(cfg, t) for t in cargo.CRATES)
+    swing = {"cargo": pay_c + cfg["ByTheBookBonus"] + cfg["QuickTurnaroundBonus"]
+             + sum(cfg["ForfeitFee." + t] for t in cargo.CRATES) * cfg["UndeliveredFeeMultiplier"],
+             "passenger": len(pax.BAGS) * cfg["Fare"] + sum(cfg["ForfeitFee." + b] for b in pax.BAGS)
+             + len(pax.BAGS) * cfg.get("Docking.RefusedPassengerFee", cfg["LeftAtGateFee"])}
+    if F7_DOCKING:
+        rows5 = []
+        ok5 = True
+        for kd in ("cargo", "passenger"):
+            auto_c = hd * ((1 - heavy) * light_d + heavy * (heavy_d + heavy_fire) + KICK_COST[kd]) + ref * swing[kd] \
+                + late_p * cfg["LateArrivalFee"]
+            man_c = cfg["DockingBumpFee"] + 0.8 * light_d + 0.2 * heavy_d + KICK_COST[kd]
+            ok5 = ok5 and auto_c >= man_c
+            rows5.append(f"{kd}: AUTO {auto_c:.0f} vs one manual bump {man_c:.0f}")
+        ck.check("D5 a clumsy docker (one bump every dock, Heavy 1 in 5) is never better off leaving the back-in to AUTO "
+                 "(healthy ship, expected cost)", ok5,
+                 f"AUTO: miss {miss:.2f}, bump {bump:.2f}, Heavy {heavy:.2f} -> hard dock {hd*100:.0f}%, refused "
+                 f"{ref*100:.1f}%; bump fee {cfg['DockingBumpFee']:.0f}; " + "; ".join(rows5))
+        # D5b: a refused berth is worse than a TOWED run (the contract's pay and the fines vs the tow fee)
+        ck.check("D5b BERTH REFUSED is worse than TOWED (lost pay + returned-to-sender fines > tow fee) on every run "
+                 "type, with the contract paid in full", min(swing.values()) > cfg["TowFee"],
+                 ", ".join(f"{k} {v:.0f}" for k, v in swing.items()) + f" vs tow {cfg['TowFee']:.0f}")
+        # D5c: the refusal odds keep the spec's feel (F7D.5a): healthy < 2 %, antenna Broken alone < 5 %, wrecked <= 1 in 8
+        cases = {"healthy": {}, "antenna Broken": {"Antenna": "Holed"},
+                 "antenna + one pod Broken": {"Antenna": "Holed", "ThrusterLeft": "Holed"},
+                 "wrecked": {"Antenna": "Holed", "ThrusterLeft": "Holed", "ThrusterRight": "Holed", "EngineBay": "Holed"}}
+        rr = {}
+        for name, ch in cases.items():
+            stt = dict(healthy, **ch)
+            m_, b_, _ = auto_odds(cfg, stt)
+            rr[name] = refusal_odds(m_, b_)[0]
+        ck.check("D5c refusal odds: healthy < 2%, antenna Broken alone < 5%, wrecked <= 12.5% (solo is never ruined by "
+                 "a healthy AUTO dock)", rr["healthy"] < 0.02 and rr["antenna Broken"] < 0.05 and rr["wrecked"] <= 0.125,
+                 ", ".join(f"{k} {v*100:.1f}%" for k, v in rr.items()))
+    else:
+        ck.check("D5 a docking bump costs more than paying for AUTO docking, whatever the nose state",
+                 cfg["DockingBumpFee"] > cfg["AssistedDockingFee"] or cfg["AssistedDockingFee"] == 0,
+                 f"bump {cfg['DockingBumpFee']:.0f} vs AUTO {cfg['AssistedDockingFee']:.0f}")
     ck.check("D5b late arrival is a nudge (<= launch slot fee x1, < any patch saving)",
              cfg["LateArrivalFee"] <= cfg["PreflightChecksLateFee"] and cfg["LateArrivalFee"] < min(save.values()),
              f"{cfg['LateArrivalFee']:.0f}")
@@ -1019,7 +1224,7 @@ def static_rules(cfg, ck):
 
 
 def main():
-    global CROSSER_MULT, HIT_P_AUTO, PILOT_THREAT_SCALE, NEAR_SCALE, RAIL_MAX_POPS
+    global CROSSER_MULT, HIT_P_AUTO, PILOT_THREAT_SCALE, NEAR_SCALE, RAIL_MAX_POPS, F7_DOCKING
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", type=int, default=10000)
     ap.add_argument("--seed", type=int, default=1)
@@ -1039,6 +1244,8 @@ def main():
     ap.add_argument("--near-scale", type=float, default=None,
                     help=f"x every near-miss chance (default {NEAR_SCALE}; 1.0 = the F4.13 geometry)")
     ap.add_argument("--rail-pops", type=int, default=None, help="tie-down points a run can pop (1 Must, 3 Should)")
+    ap.add_argument("--old-docking", action="store_true",
+                    help="the F3 arrival (12 s automatic docking, the bump hits the nose) instead of the F7 docking station")
     ap.add_argument("--old-ship", action="store_true",
                     help="the 15 m capsule (hit chances x1, the F4.3 zone shares) instead of the 26 m ship")
     ap.add_argument("--zone-shares", default="", help="e.g. Nose=0.25,Antenna=0.15,... (the F4.9 soak histogram)")
@@ -1061,6 +1268,8 @@ def main():
     CROSSER_SIZES["solo"] = CROSSER_SIZES["solo"][:int(cfg["Field.CrosserCountSolo"])]
     OPT.update(late_fee=not args.no_late_fee, ride=not args.no_ride, windshield_fee=args.windshield_fee,
                loose_mult=args.loose_mult)
+    if args.old_docking:
+        F7_DOCKING = False
     if args.old_ship:
         SHIP_HIT_SCALE.update(cruise=1.0, full=1.0, crawl=1.0)
         ZONE_WEIGHTS.clear()
@@ -1140,7 +1349,8 @@ def main():
         for name in PROFILES:
             s = prof[(kind, name)]
             print(f"    {name}: mean repair {s['repair']:.0f}, docking {s['dock']:.0f}, effects {s['eff']:.0f} "
-                  f"(field moods {s['mood']:.0f}), p90 damage {s['dmg_p90']:.0f}, bump {s['bump']*100:.0f}%, "
+                  f"(field moods {s['mood']:.0f}), p90 damage {s['dmg_p90']:.0f}, bump {s['bump']*100:.0f}% "
+                  f"({s['bumps']:.2f} a run), AUTO docks {s['dock_auto']*100:.0f}%, arrival {s['arrival']:.0f} s, "
                   f"EXEMPLARY {s['base_stamps']['EXEMPLARY']*100:.1f}% -> {s['stamps']['EXEMPLARY']*100:.1f}%")
 
     print("\n3b. Crew size (prices do not scale with players)")
@@ -1345,10 +1555,30 @@ def main():
                  strat[(kind, THOROUGH)]["mean"] > strat[(kind, 'fly, patch and put out fires, never go outside')]["mean"],
                  f"{strat[(kind, THOROUGH)]['mean']:.0f} vs "
                  f"{strat[(kind, 'fly, patch and put out fires, never go outside')]['mean']:.0f}")
-        ck.check(f"D13 {kind}: ramming the dock loses to paying for AUTO docking",
-                 strat[(kind, 'ram the dock every time')]["mean"] < strat[(kind, 'always let AUTO dock (pay the fee)')]["mean"],
+        ck.check(f"D13 {kind}: ramming the dock loses to leaving it to AUTO",
+                 strat[(kind, 'ram the dock every time')]["mean"] < strat[(kind, 'always leave the back-in to AUTO (no fee, its risks)')]["mean"],
                  f"{strat[(kind, 'ram the dock every time')]['mean']:.0f} vs "
-                 f"{strat[(kind, 'always let AUTO dock (pay the fee)')]['mean']:.0f}")
+                 f"{strat[(kind, 'always leave the back-in to AUTO (no fee, its risks)')]['mean']:.0f}")
+        ad = "always leave the back-in to AUTO (no fee, its risks)"
+        ck.check(f"D13b {kind}: docking by hand beats leaving it to AUTO (thorough > always AUTO, mean)",
+                 strat[(kind, THOROUGH)]["mean"] > strat[(kind, ad)]["mean"],
+                 f"gap {strat[(kind, THOROUGH)]['mean'] - strat[(kind, ad)]['mean']:.0f}; thorough bumps "
+                 f"{strat[(kind, THOROUGH)]['bumps']:.2f} a run, arrival {strat[(kind, THOROUGH)]['arrival']:.0f} s vs "
+                 f"AUTO {strat[(kind, ad)]['arrival']:.0f} s")
+        th, au = strat[(kind, THOROUGH)], strat[(kind, ad)]
+        gap = th["mean"] - au["mean"]
+        if P >= 2:
+            ok27 = gap >= 75
+            txt27 = "clearly costs more than a clean back-in by hand (mean gap >= 75, the old fee)"
+        else:
+            ok27 = 0 < gap <= 250 and au["failed"] <= 0.03 and au["loss"] <= th["loss"] + 0.03
+            txt27 = ("solo: costs more than docking by hand but is not ruinous (gap 1-250, refused <= 3%, loss share "
+                     "<= by-hand + 3 pts)")
+        ck.check(f"D28 {kind}: leaving the back-in to AUTO {txt27}", ok27,
+                 f"gap {gap:.0f}; AUTO: damage {au['dmg']:.0f} (by hand {th['dmg']:.0f}), "
+                 f"{au['bumps']:.2f} hard docks, {au['goarounds']:.2f} go-arounds, late {au['late_share']*100:.1f}% "
+                 f"(by hand {th['late_share']*100:.1f}%), refused {au['failed']*100:.1f}%, loss {au['loss']*100:.1f}% "
+                 f"(by hand {th['loss']*100:.1f}%)")
         ck.check(f"D14 {kind}: every towed run costs more than every untowed run's repair bill",
                  all(cfg["TowFee"] > prof[(kind, n)]["max_untowed_repair"] for n in PROFILES),
                  f"largest untowed bill seen {max(prof[(kind, n)]['max_untowed_repair'] for n in PROFILES):.0f}")
@@ -1379,9 +1609,11 @@ def main():
     autos = [fstat[("AUTO", "cruise", pl)] for pl in (1, 2, 4)] + [
         strat[(k, n)] for k in ("cargo", "passenger")
         for n in ("AUTO through the field, fix everything", "AUTO through the field, never repair")]
-    ck.check("D20 the late arrival fee never hits AUTO (1, 2, 4 players, both runs; every run inside the grace)",
-             all(x["late_share"] == 0 and x["late_margin"] > 0 for x in autos),
-             f"AUTO late on {max(x['late_share'] for x in autos)*100:.2f}% of runs; most behind the schedule "
+    ck.check("D20 the late arrival fee never hits AUTO through the field, nor a back-in by hand with no bump (1, 2, 4 "
+             "players, both runs; only AUTO's go-arounds and bumps at the dock can make it late)",
+             all(x["late_hand_clean"] == 0 and x["late_margin"] > 0 for x in autos),
+             f"late after a clean back-in by hand {max(x['late_hand_clean'] for x in autos)*100:.2f}%; late at all "
+             f"{max(x['late_share'] for x in autos)*100:.2f}% (AUTO's docking tries); most behind the leg schedule "
              f"{max(x['behind_max'] for x in autos):.1f} s, allowed {cfg['LateArrivalGraceSeconds']:.0f} s + "
              f"{cfg.get('LateArrivalGracePerHitSeconds', 0):.0f} s a damaging hit")
     if OPT["ride"]:

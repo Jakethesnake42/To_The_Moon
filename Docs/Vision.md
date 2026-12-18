@@ -142,7 +142,8 @@ Damage is visible: hits dent, hole, scorch and set fire to zones of the ship, sh
 outer hull and on the Hull Status Board. Some damage is fixed inside (wiring, fires, patching a hole), some only
 outside on an EVA (thrusters, antenna, windshield junk, riveting a new plate over a patched hole). Damage changes
 the flying (a broken thruster pulls to one side). Unrepaired damage is a repair bill at payout; the mission never
-fails from damage, the tug tows you in instead. Full spec: `Docs/ShipFlightDamage_Plan.md`.
+fails from damage, the tug tows you in instead (damage does make AUTO docking riskier, and AUTO can get the berth
+refused: F7). Full spec: `Docs/ShipFlightDamage_Plan.md`.
 
 ## NPC passengers
 
@@ -298,7 +299,10 @@ The next slice adds four passengers and one attraction with a shore-leave round-
 4. ~~**Piloting:**~~ Answered 16 Dec 2026: real manual flying (lane, hazards, throttle, manual docking) with an
    AUTO button for solo play and for leaving the seat.
 5. **Failure rules:** can a mission fail outright (ship destroyed, all passengers lost), or does it always end and
-   just pay less? What happens if a passenger is lost?
+   just pay less? What happens if a passenger is lost? *Partly answered 18 Dec 2026:* docking can fail a mission (Jake:
+   "No fee but instead it's opportunity to fail the mission or damage the ship"). If AUTO is left to back the ship in and
+   is waved off three times, the depot refuses the berth: no pay, the cargo is returned, but the run still ends at the
+   results screen (`Docs/ShipFlightDamage_Plan.md`, F7D.5b). Ship destroyed and passengers lost are still open.
 6. **Mission length:** roughly how long should a flight be (5 minutes? 20?) and should later destinations be much
    longer?
 7. **Real places vs invented:** after Mars, is it all invented planets, or do real ones (Jupiter's moons, Saturn)

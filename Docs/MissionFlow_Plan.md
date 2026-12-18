@@ -50,7 +50,9 @@ fun. The phase list is what the mission director (server) steps through; events 
 
 **Timers are soft (Jake's call).** No timer and no missed criterion ends the mission. When a timer runs out or a
 mission criterion isn't met, the crew is docked a fee and the results get worse; the mission always carries on to
-the payout. In this doc a "mission failure" means a fee and a worse result, never a game over.
+the payout. In this doc a "mission failure" means a fee and a worse result, never a game over. (18 Dec 2026, Jake: docking
+can fail the mission. A refused berth, after AUTO is waved off three times, ends the run early with no pay; it still
+goes to the payout, so it is a failed contract, not a game over. `Docs/ShipFlightDamage_Plan.md`, F7D.5b.)
 
 **No played return flight (Jake's call).** Once the arrival work is done (cargo unloaded, or passengers rounded up
 and loaded back aboard) and the ship is refuelled, the mission cuts straight to the payout. There is no hose

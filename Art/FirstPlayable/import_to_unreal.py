@@ -230,6 +230,9 @@ SETS = {
     # Jake's dash gaps: the console's hood and glare shield (the exact boolean had dropped them), the shell's skin winding
     # under the windshield, its pane frame bands and floor cove. Same sockets and slots as before.
     'DashFix': ['SM_Ship_CockpitShell', 'SM_FlightDeck_Console'],
+    # cockpit walls review 2: mirrored shell UCX within 2 cm of the walls; the selector pod on the cheek block; the
+    # pointer knob redrawn (the radar RANGE knob and the HullCam selector share it)
+    'WallsSel': ['SM_Ship_CockpitShell', 'SM_FlightDeck_Console', 'SM_FlightDeck_RadarKnob'],
     # Docs/Art/Pillbox_Brief.md (build_pillbox.py): the roof Rock-Buster turret (milestone 5, P1-P2)
     'Pillbox': [
         'SM_Pillbox_Collar', 'SM_Pillbox_Bubble', 'SM_Pillbox_Barrel', 'SM_Pillbox_HeatNeedle',

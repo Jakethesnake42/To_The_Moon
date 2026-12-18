@@ -63,7 +63,7 @@ the depot berth, the fuel hose and the dock-side placements are untouched. The s
 | 2 | **Cockpit** | 1,815 to about 2,250 (the console front) | about 430 x 400 at the door, narrowing to about 280 at the console x 260 under the glass | Its own room: pilot seat (port) and copilot seat (starboard), the widened console, the Hull Status Board overhead, the cockpit door aft |
 | 3 | **Bulkhead B** (the cockpit door) | 1,800 to 1,815 | door 100 W x 200 H clear, on the centre line | A plain sliding door with a round porthole; not a pressure door |
 | 4 | **Cabin** | 1,230 to 1,800 | 570 x 400 x 340 (bays 1,300, 1,500, 1,700) | Passenger seats (passenger level), luggage rack, repair locker, FORE extinguisher, the EVA station and the reel on its aft wall, crew spawn point. On cargo runs it is the empty crew cabin |
-| 5 | **Bulkhead A** (the inner door) | 1,200 to 1,230, where the F1 nose wall stands today (world y -1,600) | inner wheel door 110 W x 200 H clear (round-ended), on the centre line | The pressure bulkhead between cabin and hold. Its cabin face carries the EVA station, the CYCLE twin, a viewing window into the hold and the stage 9 lever spot |
+| 5 | **Bulkhead A** (the inner door) | 1,200 to 1,230, where the F1 nose wall stands today (world y -1,600) | inner wheel door 110 W x 200 H clear (round-ended), on the centre line | The pressure bulkhead between cabin and hold. Its cabin face carries the EVA station, the CYCLE twin, the docking station (F7), a viewing window into the hold and (place to be re-picked) the stage 9 lever |
 | 6 | **Hold = the airlock** | 15 to 1,200 (today's whole tube) | 1,185 x 400 x 340 (bays 100 to 1,100, as built) | Cargo, tie-downs, cart bay, READY button, the plate rack and outside tool board, the D-rings, the CYCLE panel by the door |
 | 7 | **Aft bulkhead and rear door** | 0 to 15 | door opening 180 x 230 (as today) | The cargo door and the outer hatch, one sliding leaf (`AHoldDoor`) |
 
@@ -104,8 +104,10 @@ may raise the straight wall to 1.5 m for the bigger portholes (section 4).
 - The inner wheel door on the centre line, seal lamps above it on both faces.
 - **Port of the door: the EVA station** (suit locker with suits 1 and 2, reel 1 and reel 2 on its ends). The reels must
   be on the pressurised side: whoever minds the reel stays in the cabin while the hold is vacuum.
-- **Starboard of the door:** the CYCLE twin, and the reserved spot for the stage 9 Express Disembarkation lever, its air
-  gauge and sign.
+- **Starboard of the door:** the CYCLE twin, and outboard of it the **docking station** (Jake, 18 Dec 2026: the rear
+  camera monitor, dials, stick and lever that back the ship into the station; `Docs/ShipFlightDamage_Plan.md`, "F7 spec:
+  docking from the docking station"). It takes the spot reserved here for the stage 9 Express Disembarkation lever; stage
+  9's spec re-picks the lever's place.
 - **A viewing window** (round, about 70 cm) above the EVA station, so the reel operator sees down the hold to the door.
   The door's own porthole is the second view.
 
@@ -211,11 +213,11 @@ class and a panel line.
   HOLD (air / cycling / vacuum), LOOSE CARGO (lit while anything loose is in the hold). Lamps only, from replicated state.
   It makes the hold-as-airlock readable from the front of the ship.
 - **Shared throttle:** the seated copilot may move the throttle lever too (it is on the pedestal). Pilot steers, copilot
-  works the speed: the docking two-step.
+  works the speed in the docking approach.
 
 **Later (after 4F, each its own small spec):**
-- **F7 docking callouts:** an approach speed readout on the copilot's half ("too fast!"), so manual docking is pilot lines
-  up, copilot calls the speed.
+- **F7 docking callouts:** the copilot calls the speed into the approach gate ("too fast!"). The final back-in is flown
+  from the docking station by the airlock, not the cockpit (F7 spec, 18 Dec 2026).
 - **The PA microphone:** the copilot makes announcements to the cabin (a mood lever for economy-designer).
 - **Hull camera monitor** for EVA (the EVA_Plan open question; still "no" for now: the shouting is the game).
 - **Dual controls (Could):** a second yoke on the copilot's side and an "I have control" handover, so the seats can swap
@@ -237,13 +239,14 @@ matter more. **Could:** a LOCK button on the console ("Pilot can lock doors from
   (about 60 x 50). The pilot looks out of the port front pane, the copilot out of the starboard one. Each side pane gives
   its seat a view sideways and down at the cone.
 - The glass keeps `M_Windshield_Glass` and its cartoon glints. Each pane has a thin collision box at the glass.
-- **The F7 docking reticle** is painted on the pilot's front pane (it was the centre pane).
+- **The F7 reticle** is painted on the pilot's front pane (it was the centre pane). Since 18 Dec 2026 it lines up the
+  approach gate; the docking itself is backed in from the docking station.
 - **Damage (Nose zone):** cracked, shattered, patched and taped overlays are remade for the slanted panes. The F3 "holed
   right pane" becomes the **copilot's front pane** **[Claude, 17 Dec 2026]**: the pilot keeps a clear view, the copilot
   gets the draught in the face. Junk can stick to any front pane. The F5 plate seat (seat cone 55 degrees today) is
   checked again on the slanted glass; the outside rivet seat moves with the pane.
 - **Sightline rule:** from each seat's eye point, looking level, the glass fills the upper view; the cone's sides and the
-  centre post may frame it but never hide the middle 60 cm of the pilot's pane (where rocks and the docking ring are).
+  centre post may frame it but never hide the middle 60 cm of the pilot's pane (where rocks and the approach gate are).
 
 ## 4. Windows you can see out of [Jake, 17 Dec 2026]
 
@@ -379,7 +382,7 @@ the throttle), Space to get up. Cockpit door: Use. Pillbox: section 11.
 | **F1 pilot seat and console** | One seat on the centre line ("the yoke, course ball and reticle need the pilot in the middle", F1 call) | **Superseded:** pilot seat to port, copilot seat to starboard, a centre pedestal. The `PilotEye` socket, seated look limits and the default -8 degree pitch are re-checked from the port seat | gameplay-coder (copilot seat class or flag, panel line), pipeline-artist (console, seat), editor-operator |
 | **F4c radar, threat bar, RANGE knob** | On the pilot's hood row and glare shield | On the centre pedestal and glare shield, same components and sockets on the new console | pipeline-artist (sockets), editor-operator |
 | **Passengers stage 7 boarding** | Through the rear door into the front of the hold | Through the rear door, the hold and the inner door into the cabin. NavMesh must pass the 110 cm inner door. The walk to the seats is about 8-9 m longer (the full hold, then the cabin): economy-designer checks the boarding timer | editor-operator, economy-designer |
-| **Passengers stage 9 lever** | In the small airlock room (reserved spot on its aft wall) | On the cabin face of bulkhead A, starboard of the inner door. A lever cycle vents the **whole hold** with a burst (no pump-down): everyone and everything loose in the hold goes out. The faulty interlock (inner door not sealed) blows the cabin out through the hold. Stage 9's no-farming rules stand; lost cargo is billed, so the lever is a big, expensive hammer | game-designer (stage 9 spec), economy-designer |
+| **Passengers stage 9 lever** | In the small airlock room (reserved spot on its aft wall) | On the cabin face of bulkhead A (its exact place re-picked in the stage 9 spec: the docking station took the starboard spot). A lever cycle vents the **whole hold** with a burst (no pump-down): everyone and everything loose in the hold goes out. The faulty interlock (inner door not sealed) blows the cabin out through the hold. Stage 9's no-farming rules stand; lost cargo is billed, so the lever is a big, expensive hammer | game-designer (stage 9 spec), economy-designer |
 | **Passengers stage 11 blowout** | "Cabin door blowout": the cargo door's seal fails, the draft pulls people in the cabin to the door | Now the **rear door blowout**. With the inner door open, the burst reaches the cabin through the hold, as before. New co-op save: **seal the inner door during the 3 s warning** (a 2 s wheel) and the cabin is safe. economy-designer: fewer ejections when the crew is quick, check the rescue sims | game-designer (stage 11 spec), economy-designer |
 | **Mixed runs** | A cargo net between cabin and hold | Bulkhead A with the inner door replaces the net (crates can't cross it; walkers use the door). The net-bulge gag goes; the "rigid bulkhead" upgrade is moot. The hold is now as long as a cargo run's, so the mixed-run cap of 3 crates (set because the cabin took the front of the hold) can go back up: economy-designer's call, not needed for this pass | game-designer (MixedRuns note), economy-designer |
 | **Pre-flight CARGO DOOR** | Door button, latch, check on the aft bulkhead, port side | Unchanged, no longer blocked. In Flight the button only closes and the latch only latches (section 5) | gameplay-coder |

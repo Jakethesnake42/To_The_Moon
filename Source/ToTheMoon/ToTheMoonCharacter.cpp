@@ -13,6 +13,7 @@
 #include "InputMappingContext.h"
 #include "Engine/LocalPlayer.h"
 #include "EVA/EvaSuitComponent.h"
+#include "EVA/EvaCrewLook.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaToolBelt.h"
@@ -197,6 +198,9 @@ AToTheMoonCharacter::AToTheMoonCharacter(const FObjectInitializer& ObjectInitial
 
 	// The EVA tether (F6a, physics-netcode): server-owned line state, replicated; found with UEvaTetherComponent::Get
 	CreateDefaultSubobject<UEvaTetherComponent>(TEXT("EvaTether"));
+
+	// F6d: the player's suit colour on the body, suit parts, tether and uniform bands (every machine, cosmetic)
+	CreateDefaultSubobject<UEvaCrewLookComponent>(TEXT("EvaCrewLook"));
 
 	// The suit belt's tool lanyards (F6b, physics-netcode): the clipped tools, replicated; found with UEvaToolBeltComponent::Get
 	CreateDefaultSubobject<UEvaToolBeltComponent>(TEXT("EvaToolBelt"));

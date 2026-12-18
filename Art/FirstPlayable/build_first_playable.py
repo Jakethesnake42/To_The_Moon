@@ -3484,11 +3484,13 @@ for _lbl, _sg in (('FAR', -1), ('NEAR', 1)):      # drawing frame: the knob cent
     kp.add(bm_flat_polys([poly_beam((_tk[0] * 0.033, KN_AT + _tk[1] * 0.033), (_tk[0] * 0.039, KN_AT + _tk[1] * 0.039),
                                     0.0025)], 0.0045), 'Ink', mat=HB_F)
 kp.socket('Knob', (KN_AT, 0, 0.004))
-kb = Asset('SM_FlightDeck_RadarKnob', 'Radar range knob: a 60s chicken-head pointer at 1.5x, chrome skirt r 2.6 x 0.8 and a Hi-Vis pointer body 6 long x 2.2 wide x 2.6 tall tapering to a blunt point at local +X, with an Ink line along its top to the point. Pivot = the skirt base centre (plate SOCKET_Knob). Rotation about local Z: FAR = +35 deg (the pilot\'s upper left), NEAR = -35 deg. No collision.', nocol=True)
+kb = Asset('SM_FlightDeck_RadarKnob', 'Pointer knob (the radar RANGE knob and the HullCam channel selector; redrawn in the cockpit walls review so the pointer cannot be misread): chrome skirt r 2.6 x 0.8; a round Hi-Vis grip r 1.7 x 1.8 on it (no taper, so the body points nowhere); one Hi-Vis pointer fin 0.8 wide x 1.4 tall from the centre out along local +X to an arrow tip at r 3.7, past the skirt, lower than the grip; an Ink pointer line 0.4 wide from the grip centre along the grip top and the fin top to the arrow tip. Pivot = the skirt base centre (plate SOCKET_Knob). Rotation about local Z, +X = the pointer: radar FAR = +35 deg (the pilot\'s upper left), NEAR = -35 deg; HullCam AUTO +60 .. 4 STBD -60. No collision.', nocol=True)
 kb.add(bm_cyl(0.026, 0.008, 16), 'ChromeTrim', (0, 0, 0.004))
-KN_PTR = [(-0.024, -0.011), (0.020, -0.008), (0.036, -0.003), (0.036, 0.003), (0.020, 0.008), (-0.024, 0.011)]
-kb.add(bm_extrude(KN_PTR, 0.008, 0.034, cham=0.002, back=False), 'HiVisYellow')
-kb.add(bm_flat_polys([rect(0.0, -0.002, 0.033, 0.002)], 0.0342), 'Ink')
+kb.add(bm_cyl(0.017, 0.018, 12), 'HiVisYellow', (0, 0, 0.017))
+KN_PTR = [(0.0, -0.004), (0.029, -0.004), (0.037, 0.0), (0.029, 0.004), (0.0, 0.004)]
+kb.add(bm_extrude(KN_PTR, 0.008, 0.022, back=False), 'HiVisYellow')
+kb.add(bm_flat_polys([rect(-0.002, -0.002, 0.0165, 0.002)], 0.0262), 'Ink')
+kb.add(bm_flat_polys([[(0.0165, -0.002), (0.030, -0.002), (0.0355, 0.0), (0.030, 0.002), (0.0165, 0.002)]], 0.0222), 'Ink')
 
 # ---------------------------------------------------------------- 7. klaxon horn (pivot = bracket wall face, +X out)
 kx = Asset('SM_FlightDeck_Klaxon', 'Klaxon horn (60s "ah-oo-gah"): Panel Slate wall plate and L-bracket shelf, Panel Slate motor can r 4 x 8, chrome flared bell 20 long to a mouth r 7 with an Ink throat. Pivot at the bracket\'s wall face, +X out of the wall, +Z up. Place on the nose bulkhead\'s cabin face at about deck (+0.50, -1.50, 1.75), bell toward the cabin, turned 20 deg inward. SFX_RockKlaxon plays from it. No collision.', nocol=True)
