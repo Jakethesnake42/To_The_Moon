@@ -2128,12 +2128,12 @@ FloatSqueal BubblePop TugScoop`, then `Tools/Audio/import_sfx.py` with the same 
 | `SM_SealWarn_DoorHousing` | 504 (500) | `Face` |
 | `SM_SealWarn_DoorFace_Off` / `_On` (`_On` on `MI_Palette_Sign`) | 283 (400) | - |
 | `SM_SealWarn_Tile_Off` / `_On` (`_On` on `MI_Palette_Lamp`) | 163 (250) | - |
-| `SM_SealWarn_TileBracket` | 110 (80) | `Tile` |
+| `SM_SealWarn_TileBracket` | 122 (80) | `Tile` |
 | `SM_Airlock_Lens_Red_OffInk` | 67 (100) | - |
 | `SM_GrabHandle` (x 24) | 344 (360) | `UsePoint`, `Hand_R`, `Anchor` (UCX box) |
 | `SM_LifeRing_Board` | 684 (900) | `Hook`, `UsePoint` (UCX box) |
 | `SM_LifeRing` | 832 (1,100) | `HookPoint`, `RopePoint`, `Hand_R`, `Hand_L`, `Catch` (UCX 16-sided disc r 35 x 18) |
-| `SM_LifeRing_RopeDrum` / `_ReelPlate` / `_RopeSegment` | 106 (300) / 41 (40) / 80 (80) | - |
+| `SM_LifeRing_RopeDrum` / `_ReelPlate` / `_RopeSegment` | 106 (300) / 42 (40) / 80 (80) | - |
 | `SM_Float_Bubble` (glass slot 1) | 872 (900) | - |
 | `SM_FloatRing_Full` / `_Half` / `_Low` / `_Flat` | 734 (900) | `Whip`, `Valve`, `Hand_L` |
 | `SM_FloatRing_Whip` | 40 (60) | `Beacon` (carries the existing `SM_Suit_Beacon_Off` / `_On`) |
@@ -2153,8 +2153,16 @@ Placement (HF cm -> UE world = (HF Y, -400 - HF X, 35 + HF Z)):
 Departures from the brief: the hook bar sits at board Z +5.2 (not +28) and reaches 22 out (not 14) so the hung ring
 (centre Z -10) clears the header and its 18 cm tube fits in the J; the board's standoffs follow the wall arc (the flat
 board touches the wall at its ends and stands 8 cm off in the middle); the ring's wraps are at 0/90/180/270 so the
-sockets sit on them; the float ring keeps an inner r 25 at every stage (Full is 103 across, tube r 13); RING on the
-reel plate is cap 1.3 (cap 4 does not fit a 5 cm plate); the tile bracket is 110 tris (80) and the housing 504 (500).
+sockets sit on them; the float ring keeps an inner r 25 at every stage (Full is 103 across, tube r 13); the tile
+bracket is 122 tris (80) and the housing 504 (500).
+
+Review 1 fixes (`--set BlowoutFix1`, re-imported headless): Low is round in plan, its front third drops 6 and slims to
+r 6 with one two-facet crease (30 deg right of the badge); Flat is round in plan, tilted front-down (front 15 below the
+back), a 14 x 3 tube with its outer edge drooping 15 deg and a 4-crest wave 2 high; the reel plate is an Ink ring
+pictogram (outer r 1.8, stroke 0.6, four ticks); the bracket's tabs hook over the back plate's top corners (12.5 from
+the centre) on a cross bar; the door card is 48 x 14, 6 off the housing (cap 4.5 condensed 0.61 / cap 2.4 condensed
+0.81: line 1 needs 71 cm at full width); the tug's net bag tapers to a rounded cone. The card is on the reader's right
+seen from the hold, which is the PORT side (HF Y -42 to -90, world X -42 to -90): facing aft, starboard is on the left.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 

@@ -102,19 +102,20 @@ def _bo_asset(name, note, nocol=False):
 
 # ================================================================ 2a. the rear door lamp
 def _bo_door_lamp():
-    a = _bo_asset('SM_SealWarn_DoorHousing', 'SEAL WARNING door lamp housing (stage 11 brief 2a): a Panel Slate rounded box 72 W x 28 H x 8 deep (corner r 5, 1 cm chamfer) with a 1.5 chrome lip round the front and four chrome screw heads on it; a taped Hull Cream card 30 x 9 to the reader\'s right of it on the wall (two Regolith tape tabs): IF FLASHING, HOLD ON / (TO ANYTHING BOLTED DOWN). Pivot = the housing\'s back centre on the wall, +X out of the wall into the hold, +Z up. Socket Face (the face pair\'s seat, 0.5 proud of the housing front, +X out). No collision (above head height).', nocol=True)
+    a = _bo_asset('SM_SealWarn_DoorHousing', 'SEAL WARNING door lamp housing (stage 11 brief 2a): a Panel Slate rounded box 72 W x 28 H x 8 deep (corner r 5, 1 cm chamfer) with a 1.5 chrome lip round the front and four chrome screw heads on it; a taped Hull Cream card 48 x 14 to the reader\'s right of it on the wall, 6 cm off the housing (two Regolith tape tabs): IF FLASHING, HOLD ON / (TO ANYTHING BOLTED DOWN) (cap 4.5 / 2.4, condensed to fit). Pivot = the housing\'s back centre on the wall, +X out of the wall into the hold, +Z up. Socket Face (the face pair\'s seat, 0.5 proud of the housing front, +X out). No collision (above head height).', nocol=True)
     a.add(bm_extrude(rrect(0.72, 0.28, 0.05, 3), 0.0, 0.08, cham=0.01, back=False), 'PanelSlate', mat=_wall_df())
     a.add(bm_rim(rrect(0.70, 0.26, 0.04, 3), rrect(0.67, 0.23, 0.025, 3), 0.076, 0.086), 'ChromeTrim', mat=_wall_df(),
           smooth_angle=50)
     for su in (-1, 1):
         for sv in (-1, 1):
             a.add(rivet(0.007, 4), 'ChromeTrim', mat=_wall_df() @ T(su * 0.3425, sv * 0.1175, 0.086))
-    CC = _wall_df() @ T(0.55, 0.0, 0.001) @ R(0, 0, -2)
-    a.add(bm_flat_polys([rect(-0.15, -0.045, 0.15, 0.045)], 0.0), 'HullCream', mat=CC)
-    text(a, 'IF FLASHING, HOLD ON', 0.024, 'Ink', CC, 0, 0.012, 0.0015, max_w=0.27, res=1)
-    text(a, '(TO ANYTHING BOLTED DOWN)', 0.014, 'Ink', CC, 0, -0.022, 0.0015, max_w=0.27, res=1)
-    for cx_, g in ((-0.15, 25), (0.15, -25)):
-        a.add(bm_flat_polys([rot2(rect(-0.009, -0.022, 0.009, 0.022), g, cx_, 0.0)], 0.0025), 'Regolith', mat=CC)
+    # Review 1 (E): the card 48 x 14, its near edge 6 cm off the housing (centre 66 out), cap 4.5 / 2.4 condensed to fit
+    CC = _wall_df() @ T(0.66, 0.0, 0.001) @ R(0, 0, -2)
+    a.add(bm_flat_polys([rect(-0.24, -0.07, 0.24, 0.07)], 0.0), 'HullCream', mat=CC)
+    _bo_label(a, 'IF FLASHING, HOLD ON', 0.045, 'Ink', CC, 0, 0.018, 0.0015, 0.44, kmin=0.6)
+    _bo_label(a, '(TO ANYTHING BOLTED DOWN)', 0.024, 'Ink', CC, 0, -0.045, 0.0015, 0.44, kmin=0.6)
+    for cx_, g in ((-0.24, 25), (0.24, -25)):
+        a.add(bm_flat_polys([rot2(rect(-0.011, -0.03, 0.011, 0.03), g, cx_, 0.0)], 0.0025), 'Regolith', mat=CC)
     a.socket('Face', (0.0805, 0, 0))
 
     # the face pair: a slate inset 66 x 22 carrying the triangle lens (side 16, an Ink "!" 3 mm proud) and the legend face
@@ -158,15 +159,19 @@ def _bo_tile():
     top = max(v.co.z for v in cp.bm.verts)
     TZ = top + 0.07
     BO['tile_z'] = (top, TZ)
-    b = _bo_asset('SM_SealWarn_TileBracket', f'SEAL WARNING tile bracket (stage 11 brief 2b): a Panel Slate frame 22 x 10.5 x 2 with a chrome lip round the tile seat, on two slate straps that hook over the CYCLE panel\'s back plate top edge (bolted on later, cut-corner kit), clear of the taped PATIENCE card (the straps at 9.5 cm either side of centre). Built in the CYCLE panel\'s frame: pivot = the panel\'s back plate centre on the wall, +X out of the wall, +Z up: place it at the SM_Airlock_CyclePanel actor\'s own transform (both panels). The tile centre is {TZ * 100:.1f} cm above that pivot, 7 cm over the panel\'s highest point (the card, {top * 100:.1f}). Socket Tile (the tile seat: +Z out, +X up). No collision.', nocol=True)
+    b = _bo_asset('SM_SealWarn_TileBracket', f'SEAL WARNING tile bracket (stage 11 brief 2b): a Panel Slate frame 22 x 10.5 x 2 with a chrome lip round the tile seat, on two slate straps that hook over the CYCLE panel\'s back plate top edge (bolted on later, cut-corner kit), clear of the taped PATIENCE card: the straps hook over the plate\'s top corners, 12.5 cm either side of centre, on a cross bar under the frame. Built in the CYCLE panel\'s frame: pivot = the panel\'s back plate centre on the wall, +X out of the wall, +Z up: place it at the SM_Airlock_CyclePanel actor\'s own transform (both panels). The tile centre is {TZ * 100:.1f} cm above that pivot, 7 cm over the panel\'s highest point (the card, {top * 100:.1f}). Socket Tile (the tile seat: +Z out, +X up). No collision.', nocol=True)
     fz0, fz1 = 0.012, 0.026
     b.add(bm_extrude(rrect(0.22, 0.105, 0.012, 1, 0, TZ), fz0, fz1, back=False), 'PanelSlate', mat=_wall_df())
     b.add(bm_rim(rrect(0.215, 0.10, 0.01, 1, 0, TZ), rrect(0.200, 0.085, 0.006, 1, 0, TZ), fz1 - 0.002, fz1 + 0.003),
           'ChromeTrim', mat=_wall_df())
+    # Review 1 (D): the tabs hook over the back plate's top corners (12.5 cm out, clear of the taped card's ends at
+    # 8.5), on a slate cross bar under the frame
+    zb = TZ - 0.0525
+    b.add(bm_box(0.008, 0.268, 0.018), 'PanelSlate', (0.016, 0, zb + 0.009))
     for su in (-1, 1):
-        prof = [(0.012, TZ - 0.0525), (0.020, TZ - 0.0525), (0.020, 0.188), (0.037, 0.188), (0.037, 0.165),
+        prof = [(0.012, zb + 0.018), (0.020, zb + 0.018), (0.020, 0.188), (0.037, 0.188), (0.037, 0.165),
                 (0.032, 0.165), (0.032, 0.183), (0.012, 0.183)]
-        b.add(bm_profile_y(prof, su * 0.095 - 0.009, su * 0.095 + 0.009), 'PanelSlate')
+        b.add(bm_profile_y(prof, su * 0.125 - 0.009, su * 0.125 + 0.009), 'PanelSlate')
     b.socket('Tile', mat=sock_xz((fz1 + 0.004, 0, TZ), (0, 0, 1), (1, 0, 0)))
 
 
@@ -286,9 +291,12 @@ def _bo_reel_parts():
         dr.add(orient(bm_tris(q), lambda c: Vector((0, c.y, c.z))), 'HullCream' if (k // 4) % 2 == 0 else 'PanelSlate',
                mat=Matrix.Identity(4))
     dr.add(bm_disc(0.05, 12), 'Ink', mat=T(0.2215, 0, 0) @ R(0, 90, 0))
-    pl = _bo_asset('SM_LifeRing_ReelPlate', 'LIFE RING reel plate (stage 11 brief 4c): RING in Ink on a Hull Cream plate 5 x 6, at the reel body\'s Number socket (the tether reels\' number plate seat). RING is set at the cap that fits the 5 cm plate (about 1.6; cap 4 is 13 cm wide). Pivot = the plate centre, +X out of the face, +Z up. No collision.', nocol=True)
+    pl = _bo_asset('SM_LifeRing_ReelPlate', 'LIFE RING reel plate (stage 11 brief 4c): an Ink life-ring pictogram (ring outline outer r 1.8, stroke 0.6, four wrap ticks) on a Hull Cream plate 5 x 6, at the reel body\'s Number socket (the tether reels\' number plate seat). Pivot = the plate centre, +X out of the face, +Z up. No collision.', nocol=True)
     pl.add(bm_flat_polys([rect(-0.025, -0.03, 0.025, 0.03)], 0.0), 'HullCream', mat=FACE['+X'])
-    text(pl, 'RING', 0.04, 'Ink', FACE['+X'], 0, 0, 0.0015, max_w=0.044, res=1)
+    # Review 1 (C): an Ink ring outline (outer r 1.8, stroke 0.6) with four short wrap ticks, no text
+    pl.add(strip_flat(arc_pts(0, 0, 0.018, 0, 360, 16), arc_pts(0, 0, 0.012, 0, 360, 16), 0.0015), 'Ink', mat=FACE['+X'])
+    for g in (45, 135, 225, 315):
+        pl.add(bm_flat_polys([rot2(rect(0.009, -0.0015, 0.021, 0.0015), g, 0.0, 0.0)], 0.0016), 'Ink', mat=FACE['+X'])
     sg = _bo_asset('SM_LifeRing_RopeSegment', 'LIFE RING rope segment (stage 11 brief 4d): SM_Tether_Segment\'s build exactly (one metre along +X, 10-sided tube r 2.0, the two-tone twist as stepped halves turning 72 deg every 25 cm) in Hull Cream and Panel Slate on one MI_Palette slot (never orange: orange-and-cream is the suit tether). Pivot at the start (the hose tether pattern, EHoseMeshAxis::X). Open ends. No collision.', nocol=True)
     for i in range(4):
         rows = [[Vector((x_, 0.02 * math.cos(2 * math.pi * k / 10), 0.02 * math.sin(2 * math.pi * k / 10))) for k in range(10)]
@@ -348,23 +356,30 @@ def _fl_shape(stage):
         return FL_IN + 0.10, -0.04 * max(0.0, c) ** 2, r * 1.05, r * 0.95, 6.0 * max(0.0, c)
 
     def low(phi):
+        # Review 1 (A): round in plan; the front third drops 6 and slims to r 6, the back rides up 3 at r 7; one soft
+        # crease across the tube at the front (one row pinched, so it is two facets wide; 30 deg right of the badge)
         c = math.cos(phi)
-        fold = math.exp(-(phi / 0.22) ** 2)
-        r = 0.07
-        return (FL_IN + 0.07, -0.02 * max(0.0, c) ** 2 + 0.03 * max(0.0, -c) ** 2 - 0.025 * fold,
-                r * (1.1 + 0.15 * fold), r * (0.85 - 0.45 * fold), 12.0 * max(0.0, c) + 35.0 * fold)
+        w = min(1.0, max(0.0, (c - 0.5) / 0.5))
+        w = w * w * (3 - 2 * w)
+        crease = 1.0 if abs(((phi + math.pi) % (2 * math.pi)) - math.pi + math.radians(30)) < 1e-3 else 0.0   # right of the badge
+        r = 0.07 - 0.01 * w
+        return (FL_IN + 0.07, -0.06 * w + 0.03 * max(0.0, -c) ** 2, r * (1.0 + 0.12 * crease), r * (1.0 - 0.30 * crease),
+                8.0 * w)
 
     def flat(phi):
+        # Review 1 (B): no twist. Round in plan, the whole hoop tilted front-down (front 15 below the back), the tube
+        # flattened to 14 x 3 with its outer edge drooping 15 deg, and a slow wave along the outer edge (4 crests, 2 high)
         c = math.cos(phi)
-        return (FL_IN + 0.07, -0.15 * max(0.0, c) ** 1.5 - 0.02, 0.07, 0.015,
-                55.0 + 20.0 * max(0.0, c))
+        return (FL_IN + 0.07, -0.02 - 0.075 * c, 0.07, 0.015, 15.0, 0.01 * (1.0 + math.sin(4 * phi)))
     return {'Full': full, 'Half': half, 'Low': low, 'Flat': flat}[stage]
 
 
 def _fl_point(stage, phi, th, grow=0.0):
-    rc, z, ra, rb, tilt = _fl_shape(stage)(phi)
-    # the section in its own (radial, up) frame, tilted about the tangent
+    rc, z, ra, rb, tilt, *wave = _fl_shape(stage)(phi)
+    # the section in its own (radial, up) frame, tilted about the tangent; an optional wave lifts the outer edge
     u, w = (ra + grow) * math.cos(th), (rb + grow) * math.sin(th)
+    if wave:
+        w += wave[0] * max(0.0, math.cos(th)) ** 2
     t = math.radians(tilt)
     u, w = u * math.cos(t) + w * math.sin(t), -u * math.sin(t) + w * math.cos(t)
     return Vector(((rc + u) * math.cos(phi), (rc + u) * math.sin(phi), z + w))
@@ -406,8 +421,8 @@ def _fl_out(stage):
 def _bo_float_rings():
     notes = {'Full': 'plump: tube r 13, inner r 25 (the brief\'s "outer r 38" is the tube\'s centre line: the inner r 25 it asks for to clear the hips)',
              'Half': 'tube r 10, the front sagging 4 down, two soft dents',
-             'Low': 'tube r 7, a fold at the front, the back riding up 3',
-             'Flat': 'the tube flattened to 14 x 3, hanging like a limp skirt, the front 15 down'}
+             'Low': 'tube r 7, round in plan; the front third dropping 6 and slimming to r 6 with one soft crease, the back riding up 3',
+             'Flat': 'round in plan, the hoop tilted front-down (front 15 below the back), the tube flattened to 14 x 3 with a slow 4-crest wave along its outer edge: deflated on the hips'}
     shown = {'Full': '45 to 30 s left', 'Half': '30 to 15 s left', 'Low': '15 to 5 s left', 'Flat': '5 to 0 s left and the 10 s tug wait'}
     for st, lean in FL_STAGES.items():
         a = _bo_asset(f'SM_FloatRing_{st}', f'The worn float ring, stage {st} ({shown[st]}; stage 11 brief 5b): a kid\'s swim ring at the waist, {notes[st]}; Shuttle Orange (smooth, 24 x 10) with four Hull Cream bands 8 wide at 45 / 135 / 225 / 315 deg, the G badge placeholder on a cream disc r 6 at the front, a chrome valve stub r 1.5 at the back-left. Sibling of the other three stages at one pivot (the ring\'s centre, +Z = the wearer\'s up, +X forward). Sockets Whip (the back, on top of the tube; +Z along the whip, leaning back {lean:.0f} deg), Valve (the stub, +X out), Hand_L (the top of the tube at the left front). No collision.', nocol=True)
@@ -556,8 +571,8 @@ def _bo_tug():
     # the net: 8 ribs from the hoop to the tail, 3 rings, as flat two-sided ribbons 3 cm wide
     def bag(i8, ring):
         g = 2 * math.pi * i8 / 8
-        rr = HR * (1.0, 0.72, 0.42, 0.10)[ring]
-        dx = (0.0, -0.55, -0.95, -1.15)[ring]
+        rr = HR * (1.0, 0.62, 0.28, 0.04)[ring]           # Review 1 (optional): a rounded cone, not a cage
+        dx = (0.0, -0.55, -1.00, -1.18)[ring]
         return hc + Vector((dx, rr * math.cos(g), rr * math.sin(g) - 0.12 * ring))
     rib_polys = []
     for i8 in range(8):
@@ -709,7 +724,7 @@ def blowout_previews():
     W0 = S0 @ R(0, 0, 0)
     # door faces: Off (left) and On (right) on two housings
     for k, st in enumerate(('Off', 'On')):
-        Hm = W0 @ T(0, 3.4 - 1.25 * k, 2.35)
+        Hm = W0 @ T(0, 3.6 - 1.55 * k, 2.35)          # 1.55 apart: the 48 cm card sits between them
         inst('SM_SealWarn_DoorHousing', Hm)
         o = inst(f'SM_SealWarn_DoorFace_{st}', Hm @ sk('SM_SealWarn_DoorHousing', 'Face'))
         if st == 'On':
@@ -743,6 +758,7 @@ def blowout_previews():
     inst('SM_TetherReel_Lever', RB2 @ sk(nm, 'Lever') @ R(0, -40, 0))
     inst('SM_TetherReel_Needle', RB2 @ sk(nm, 'Needle') @ R(0, 0, dial_angle(0.6)))
     inst('SM_LifeRing_ReelPlate', RB2 @ sk(nm, 'Number'))
+    BO['reel2_m'] = RB2
     inst('SM_LifeRing_RopeSegment', W0 @ T(0.6, -1.6, 0.02) @ R(0, 0, 90))
     # the float stages and the bubble, bare, on stands
     for k, st in enumerate(FL_STAGES):
@@ -886,12 +902,17 @@ def blowout_renders():
     mood(1.0, 1.0)
     # ---- the studio lineup
     W0 = BO['studio']
+    nm_reel = 'SM_TetherReel_Body_Aft'
     mood(0.35, 0.6)
     st_l = [lamp(tuple((W0 @ Vector((2.6, y, 2.8)))), 160, 'FFF6D8', 1.0) for y in (2.4, 0.0, -2.4)]
     ts(tuple(W0 @ Vector((2.4, 2.25, 1.85))), tuple(W0 @ Vector((0, 2.25, 1.8))), 28)
     ts(tuple(W0 @ Vector((3.6, -1.0, 1.35))), tuple(W0 @ Vector((0.6, -1.0, 1.05))), 26)
     st_l.append(lamp(tuple((W0 @ Vector((3.2, -4.0, 2.4)))), 160, 'FFF6D8', 1.0))
     ts(tuple(W0 @ Vector((4.4, -4.0, 1.55))), tuple(W0 @ Vector((1.2, -4.0, 0.95))), 28)
+    # the reel plate's pictogram up close (arm's length) and the bracket tabs clear of the PATIENCE card
+    RB2 = BO['reel2_m']
+    pp = (RB2 @ sk(nm_reel, 'Number')).translation
+    ts(tuple(pp + (W0.to_3x3() @ Vector((0.75, 0.25, 0.15)))), tuple(pp), 40)
     for o in st_l:
         o.hide_render = True
     # ---- space: the floaters and the tug, lit by one sun from the upper front

@@ -23,6 +23,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Lounge   (stage 13 shore leave, + T_Pax_Asleep_Zzz)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set LoungeFix1   (review 1: board, window card, post)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Blowout   (passenger stage 11 and the Recovery Tug)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set BlowoutFix1   (stage 11 review 1 fixes)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -318,6 +319,10 @@ SETS = {
         'SM_Float_Bubble', 'SM_FloatRing_Full', 'SM_FloatRing_Half', 'SM_FloatRing_Low', 'SM_FloatRing_Flat',
         'SM_FloatRing_Whip', 'SM_RecoveryTug',
     ],
+    # Stage 11 art-director review 1: the Low and Flat float stages, the RING plate pictogram, the tile bracket's tabs,
+    # the door card 48 x 14, the tug's net bag tapered
+    'BlowoutFix1': ['SM_FloatRing_Low', 'SM_FloatRing_Flat', 'SM_LifeRing_ReelPlate', 'SM_SealWarn_TileBracket',
+                    'SM_SealWarn_DoorHousing', 'SM_RecoveryTug'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
