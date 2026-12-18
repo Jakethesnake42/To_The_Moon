@@ -1,6 +1,7 @@
 #!/bin/bash
 # Stage 13 cargo regression (PIE 2P, Lvl_CargoRun): a clean cargo run as repairs/t14_regress.sh; at the depot checks
-# the lounge shutter (shown, solid), the post hidden, no Shore Leave phase, then shots and the payout (expect NET 2,850).
+# the lounge shutter (shown, solid), the post and repeater hidden, no Shore Leave phase, then both crew back aboard
+# before Depart, shots and the payout (expect NET 2,850 when the AUTO dock is soft).
 source /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests/shore/s13_lib.sh
 M=$(mark); echo "MARK $M"
 $B "server|NavField template"; sleep 0.5
@@ -21,6 +22,9 @@ since $MV "VIS crd" | grep -ao "VIS crd [a-z]*\|LoungeShutter[^ ]*\|ShoreLeavePo
 py "d._lookers.clear(); d.teleport('client',-300,-20,180); d.teleport('server',-120,250,-160); d.look_at('server',(-420,-20,170),keep=True)"; sleep 1.5
 wk client -700 -20 6; sleep 0.5
 capl s13_cargo_shutter
+py "[s13.log('POSTD %s %s hidden %s' % (w, a.get_actor_label(), a.get_editor_property('hidden'))) for w in ('server','client') for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc(w), unreal.ShoreLeavePost)]"; sleep 1
+since $MV "POSTD" | grep -v Bridge | cut -c40-200
+py "d._lookers.clear(); d.teleport('server',60,-1380,-90); d.teleport('client',-60,-1300,-90)"; sleep 1
 $B "server|CargoToZone All"; sleep 2; $B "server|SignDelivery"; sleep 3
 $B "server|RefuelFill 100"; sleep 3; $B "server|Depart"; sleep 4
 $B "server|PayoutStatus"; sleep 1.5

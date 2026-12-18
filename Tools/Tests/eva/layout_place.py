@@ -668,7 +668,7 @@ if rail:
 
 # 10b. clear my previous lounge run (static meshes, lights, sounds, nav modifiers, approach copies); game actors are moved
 gone = [l for l, a in acts().items() if (l.startswith('LG_') and not isinstance(a, (unreal.PassengerAttractionPoint,
-        unreal.LoungeShutter, unreal.LoungeCorridorLamp))) or l.startswith('DK_Lounge_')]
+        unreal.LoungeShutter, unreal.LoungeCorridorLamp, unreal.PostProcessVolume))) or l.startswith('DK_Lounge_')]
 if len(gone) > 50:
     raise RuntimeError('lounge: would delete %d actors: stop and report' % len(gone))
 for l in gone:
@@ -692,8 +692,11 @@ def lounge(name, world, label, tags=(DEPOT,), visible=True):
 # glass are static depot meshes (only seen from inside).
 lounge('SM_Lounge_Shell_Interior', HF, 'LG_Shell_Interior')
 lounge('SM_Lounge_WindowCard', HF, 'LG_WindowCard')
-lounge('SM_Lounge_WindowGlass', HF, 'LG_WindowGlass')
-arch = lounge('SM_Lounge_Archway', HF, 'LG_Archway_Collision', (DEPOT, 'ShoreLeaveHornSpeaker'), visible=False)
+GLASS_VISIBLE = False  # Review 3: the glass reflects the lit room over the card (sky 140 with it, 41 without); hidden
+# until pipeline-artist makes a lounge-only low-reflection glass
+lounge('SM_Lounge_WindowGlass', HF, 'LG_WindowGlass', visible=GLASS_VISIBLE)
+# the horn plays from the two LG_HornSpeaker_* only (the archway's tag doubled LG_HornSpeaker_Out 45 cm away)
+arch = lounge('SM_Lounge_Archway', HF, 'LG_Archway_Collision', visible=False)
 corr = lounge('SM_Lounge_Corridor', HF, 'LG_Corridor_Collision', visible=False)
 for n, l in (('SM_Lounge_Shell_Exterior', 'DK_Lounge_ShellExterior'), ('SM_Lounge_Archway', 'DK_Lounge_Archway'),
              ('SM_Lounge_Corridor', 'DK_Lounge_Corridor')):
@@ -796,7 +799,9 @@ for i, (n, t) in enumerate(VEND):
 # carries its own). Tagged depot: hidden (dark) with the set.
 # measured 18 Dec under auto exposure: the levels barely change the picture (it re-exposes); wall-hugging wash lights
 # lift the walls over the carpet: walls 227, carpet 163 at 60 / 300 (the carpet can't reach 130 without recolouring)
-LIGHT = dict(sput=(60.0, 700.0), wash=(300.0, 650.0))
+# Review 3 (18 Dec, glass hidden, washes on the side walls): walls 230, carpet 170, card sky 41-57, planet 198; sputniks
+# 60 -> 45 changed nothing measurable (auto exposure), kept at 45 as the review asked
+LIGHT = dict(sput=(45.0, 700.0), wash=(300.0, 650.0))
 
 
 def plight(label, loc, intensity, radius, color=(255, 212, 160)):
@@ -815,8 +820,38 @@ def plight(label, loc, intensity, radius, color=(255, 212, 160)):
 for i, t in enumerate(SPUT):
     l = on('SM_Lounge_SputnikLamp', 'Light', t).translation
     plight('LG_Light_Sputnik_%d' % (i + 1), (l.x, l.y, l.z), LIGHT['sput'][0], LIGHT['sput'][1])
-for i, (x, y) in enumerate(((-1330, 100), (-1330, 600), (-900, -290), (-900, 810))):
+# Review 3: the washes hug the ship-end (Y -340) and aft (Y 860) walls, none on the window wall (X -1410). Near-wall
+# washes (X -500) were tried: walls fell to 190 against a carpet of 170 from the archway view
+WASH = ((-650, -290), (-1050, -290), (-650, 810), (-1050, 810))
+for i, (x, y) in enumerate(WASH):
     plight('LG_Light_Wash_%d' % (i + 1), (x, y, 300), LIGHT['wash'][0], LIGHT['wash'][1])
+
+# 10h2. Review 3: the corridor keeps the lounge's exposure (auto exposure lifted its near wall to 230 from inside). A bound
+# PostProcessVolume over the corridor, X -610..-420, Y 870..1470, Z 35..280, priority 1, blend radius 80: auto exposure
+# min = max = the lounge's settled EV100 (PPV_EV), or exposure compensation PPV_COMP if PPV_EV is None.
+# the lounge's settled EV100 mid-room (ShowFlag.VisualizeHDR: 2.7 facing the window, 4.7 the vending row, 5.6 the
+# ship-end wall); 4.7 gives near wall 141, far end 41 from inside
+PPV_EV = 4.7
+PPV_COMP = -1.5
+ppv = get_or_spawn(unreal.PostProcessVolume, 'LG_PPV_Corridor', LG + '/Lights', TF((-515, 1170, 157.5), None, (0.95, 3.0, 1.225)))
+ppv.set_editor_property('unbound', False)
+ppv.set_editor_property('priority', 1.0)
+ppv.set_editor_property('blend_radius', 80.0)
+ppv.set_editor_property('blend_weight', 1.0)
+pps = ppv.get_editor_property('settings')
+for k in ('auto_exposure_min_brightness', 'auto_exposure_max_brightness', 'auto_exposure_bias'):
+    pps.set_editor_property('override_' + k, False)
+if PPV_EV is not None:
+    for k in ('auto_exposure_min_brightness', 'auto_exposure_max_brightness'):
+        pps.set_editor_property('override_' + k, True)
+        pps.set_editor_property(k, float(PPV_EV))
+else:
+    pps.set_editor_property('override_auto_exposure_bias', True)
+    pps.set_editor_property('auto_exposure_bias', float(PPV_COMP))
+ppv.set_editor_property('settings', pps)
+_o, _e = ppv.get_actor_bounds(False)
+LOG.append('LG_PPV_Corridor X %.0f..%.0f Y %.0f..%.0f Z %.0f..%.0f | EV %s comp %s' % (_o.x - _e.x, _o.x + _e.x, _o.y - _e.y,
+           _o.y + _e.y, _o.z - _e.z, _o.z + _e.z, PPV_EV, None if PPV_EV is not None else PPV_COMP))
 
 # 10i. NavMesh: bounds over the berth, the lounge and the corridor; no passengers on the DELIVERIES pad, behind the pump
 # or in the F7 arm pockets
@@ -858,6 +893,19 @@ if cb and 'PX_Seat_1A' in acts():
     cb.set_actor_location(V(o.x, -910, o.z), False, False)
     o, e = cb.get_actor_bounds(False)
     LOG.append('PX_NavMeshBounds (cabin to row 3) Y %.0f..%.0f' % (o.y - e.y, o.y + e.y))
+# Row 3 sits against bulkhead B, so its stand points (Y -2240) are in the cockpit, past the cockpit doorway. The doorway
+# (X -55..+45, about 100 cm) is eroded off the NavMesh by the 35 cm agent (cabin nav ends at Y -2160, cockpit nav starts
+# at Y -2250), so a row-3 passenger who stood up could not path out to shore leave (stuck, re-pathing every 8 s). A
+# two-way nav link through the doorway joins the two islands.
+if 'PX_Seat_3A' in acts():
+    lk = get_or_spawn(unreal.NavLinkProxy, 'PX_NavLink_CockpitDoor', 'Nav', TF((-5, -2200, 35)))
+    nl = unreal.NavigationLink()
+    nl.set_editor_property('left', V(0, 65, 0))
+    nl.set_editor_property('right', V(0, -65, 0))
+    nl.set_editor_property('direction', unreal.NavLinkDirection.BOTH_WAYS)
+    lk.set_editor_property('point_links', [nl])
+    pl = lk.get_editor_property('point_links')[0]
+    LOG.append('PX_NavLink_CockpitDoor (-5,-2200): %s <-> %s %s' % (pl.get_editor_property('left'), pl.get_editor_property('right'), pl.get_editor_property('direction')))
 o, e = nb.get_actor_bounds(False)
 LOG.append('PX_NavMeshBounds_Lounge X %.0f..%.0f Y %.0f..%.0f Z %.0f..%.0f' % (o.x - e.x, o.x + e.x, o.y - e.y, o.y + e.y, o.z - e.z, o.z + e.z))
 

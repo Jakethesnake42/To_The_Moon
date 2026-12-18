@@ -163,3 +163,91 @@ def paxtrack(seconds=10.0, period=0.5, tag='pt'):
     _pt.clear()
     _pt.update(dict(until=time.time() + seconds, period=period, next=0.0, tag=tag, t0=time.time()))
     _pt['h'] = unreal.register_slate_post_tick_callback(_pt_tick)
+
+
+def mesh_vis(mesh_name, visible, tag=''):
+    """PIE only, both machines: show or hide every StaticMeshActor drawing mesh_name (e.g. SM_Lounge_WindowGlass)."""
+    n = 0
+    for w in ('server', 'client'):
+        for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc(w), unreal.StaticMeshActor):
+            m = a.static_mesh_component.static_mesh
+            if m and m.get_name() == mesh_name:
+                a.static_mesh_component.set_visibility(bool(visible)); n += 1
+    log('MESHVIS %s %s %s on %d actor(s)' % (tag, mesh_name, visible, n))
+
+
+def wash_pos(spots, z=300, intensity=None, radius=None, tag=''):
+    """PIE only, both machines: move LG_Light_Wash_1..n to spots [(x, y), ...] (and set intensity / radius)."""
+    for w in ('server', 'client'):
+        for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc(w), unreal.PointLight):
+            l = a.get_actor_label()
+            if l.startswith('LG_Light_Wash_'):
+                i = int(l.rsplit('_', 1)[1]) - 1
+                if i < len(spots):
+                    a.set_actor_location(unreal.Vector(spots[i][0], spots[i][1], z), False, True)
+                c = a.point_light_component
+                if intensity is not None:
+                    c.set_intensity(intensity)
+                if radius is not None:
+                    c.set_attenuation_radius(radius)
+    log('WASHPOS %s %s z %s int %s rad %s' % (tag, spots, z, intensity, radius))
+
+
+def ppv(ev=None, comp=None, tag=''):
+    """PIE only, both machines: set LG_PPV_Corridor to auto exposure min = max = ev (EV100), or exposure compensation comp."""
+    for w in ('server', 'client'):
+        for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc(w), unreal.PostProcessVolume):
+            if a.get_actor_label() != 'LG_PPV_Corridor':
+                continue
+            s = a.get_editor_property('settings')
+            for k in ('auto_exposure_min_brightness', 'auto_exposure_max_brightness', 'auto_exposure_bias'):
+                s.set_editor_property('override_' + k, False)
+            if ev is not None:
+                for k in ('auto_exposure_min_brightness', 'auto_exposure_max_brightness'):
+                    s.set_editor_property('override_' + k, True)
+                    s.set_editor_property(k, float(ev))
+            if comp is not None:
+                s.set_editor_property('override_auto_exposure_bias', True)
+                s.set_editor_property('auto_exposure_bias', float(comp))
+            a.set_editor_property('settings', s)
+    log('PPV %s ev %s comp %s' % (tag, ev, comp))
+
+
+_lt = {}
+
+
+def _lt_tick(dt):
+    import time
+    if not _lt:
+        return
+    now = time.time()
+    if now < _lt['next']:
+        return
+    _lt['next'] = now + _lt['period']
+    for w in ('server', 'client'):
+        try:
+            for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc(w), unreal.LoungeCorridorLamp):
+                on = any(c.static_mesh and c.static_mesh.get_name().endswith('_On')
+                         for c in a.get_components_by_class(unreal.StaticMeshComponent))
+                _lt['data'].setdefault('%s %s' % (w, a.get_actor_label()), []).append(1 if on else 0)
+        except Exception:
+            pass
+    if now >= _lt['until']:
+        lines = ['LAMPTRACK %s done (%.2f s period)' % (_lt['tag'], _lt['period'])]
+        for k, v in sorted(_lt['data'].items()):
+            flips = sum(1 for i in range(1, len(v)) if v[i] != v[i - 1])
+            lines.append('  %s: lit %d/%d samples (%.0f%%), %d changes | %s' % (k, sum(v), len(v), 100.0 * sum(v) / max(1, len(v)), flips, ''.join(str(x) for x in v)))
+        log('\n'.join(lines))
+        unreal.unregister_slate_post_tick_callback(_lt['h'])
+        _lt.clear()
+
+
+def lamptrack(seconds=20.0, period=0.05, tag='lamp'):
+    """PIE: sample every LoungeCorridorLamp's lit state (On mesh) on both machines; logs lit share and changes."""
+    import time
+    if _lt.get('h') is not None:
+        unreal.unregister_slate_post_tick_callback(_lt['h'])
+    _lt.clear()
+    _lt.update(dict(until=time.time() + seconds, period=period, next=0.0, tag=tag, data={}))
+    _lt['h'] = unreal.register_slate_post_tick_callback(_lt_tick)
+    log('LAMPTRACK %s start %.0f s' % (tag, seconds))
