@@ -2023,7 +2023,7 @@ that it looks like what was rolled (it drifts, over-corrects, comes in hot):
 | Outcome | What happens |
 | --- | --- |
 | **Clean** | The latches catch, exactly as a clean manual contact. |
-| **Hard dock (bump)** | Contact too fast or off-centre: **the same bump as a manual one** (F7D.5: the Light or Heavy hit on EngineBay or a pod, `DockingBumpFee` 150, the kick toward the rear door, every screen jolts), but AUTO shoves straight back in and the latches catch on the rebound. PA: "Docked! Firmly." A hard dock ends the docking: no second bump. |
+| **Hard dock (bump)** | Contact too fast or off-centre: **the same bump as a manual one** (F7D.5: the Light or Heavy hit on EngineBay or a pod, the kick toward the rear door, every screen jolts) **but no bump fee** [Decided by Claude, following Jake's "no fee", 18 Dec 2026]: AUTO costs only the damage, the time and the refusal risk. AUTO shoves straight back in and the latches catch on the rebound. PA: "Docked! Firmly." A hard dock ends the docking: no second bump. |
 | **Miss (wave-off)** | AUTO drifts wide, the depot waves it off (lamps **WAVE-OFF**, a buzzer, PA: "Gopher shuttle, wave off, go around"), and AUTO brakes and backs out to 35 m for another try: a **go-around of about 20 s** PLACEHOLDER. The brake is a mild kick toward the nose (about 60 cm/s PLACEHOLDER, under the Light hit's 90; loose cups and crates shuffle). No damage. A strike lamp lights (1, 2, 3). |
 
 **Odds per attempt** (PLACEHOLDER; economy-designer owns the numbers, these are the shape):
@@ -2056,8 +2056,9 @@ What the numbers need to feel like (for economy-designer):
   about 4 runs in 10.
 - **A solo player who leaves it to AUTO still mostly gets in, with some damage.** Refusal stays under 5 % unless the
   antenna is Broken and a pod is too (about 9 %), and reaches about 1 in 8 only on a ship nobody repaired at all.
-- **AUTO's expected cost on a healthy ship lands near the old 100 fee** (0.41 bumps x (150 + a Dented engine bay or pod,
-  about 90) = about 100), but as a gamble, not a charge, and it rises steeply with damage. So "fix the pods and the antenna before
+- **AUTO's expected money cost on a healthy ship is small** (0.41 hard docks x a Dented engine bay or pod, about 90 =
+  about 37; no fee), but it is a gamble, not a charge, and it rises steeply with damage (Heavy hits, Broken pods, and the
+  refusal, which loses the whole contract). So "fix the pods and the antenna before
   arrival" is the second reason (after the manual drift in F7D.6) to repair before docking.
 - **The misses cost time.** Today the late arrival fee only checks the Cruise of a field leg, so a go-around would cost
   nothing but seconds. Proposal (economy-designer to set or reject): at contact, each AUTO go-around adds its 20 s to the
@@ -2155,7 +2156,8 @@ moment is a risk, not a free pass). Nobody joining or leaving resets AUTO's stri
 - if economy-designer keeps it: the late arrival check again at contact, with AUTO's go-around seconds added
 - the cockpit DOCKING STN lamp and pilot panel line
 - the hull camera's AUTO channel showing DOCK during the back-in
-- `DockingBumpFee` on the statement (manual bumps and AUTO hard docks alike); no AUTO docking fee
+- `DockingBumpFee` on the statement for manual bumps only; an AUTO hard dock bills no fee (only the hit's repair), and
+  there is no AUTO docking fee
 - the arrival sequence running the clunk, depot swap and unload from the contact instead of T+8
 - PA, Next step and results lines
 - debug commands (not in Shipping): `DockStatus [server]` (also prints AUTO's current odds and strikes), `DockAuto
@@ -2177,8 +2179,11 @@ moment is a risk, not a free pass). Nobody joining or leaving resets AUTO's stri
 - move the bump's hit in the CSV note from Nose to EngineBay / Thruster, and drop "must stay above AssistedDockingFee"
 - add AUTO's odds as data (base miss and bump, the per-zone additions, the 50 % caps, the Heavy shares, the engine bay /
   pod split, the 3-strike limit, the go-around time) and set them; the shape to keep is in F7D.5a
-- replace D5 with: a manned dock's expected cost is below AUTO's on every ship state, AUTO's healthy-ship refusal stays
-  well under 1 %, and solo AUTO refusals stay under about 5 % unless the ship is badly broken
+- replace D5 with: AUTO's healthy-ship refusal stays well under 1 %, solo AUTO refusals stay under about 5 % unless the
+  ship is badly broken, and a manned dock stays the better bet once AUTO's refusal risk and go-around time are counted.
+  Note: a manual bump (150 + the hit) now costs more than an AUTO hard dock (the hit only, no fee), so check that a
+  clumsy docker is never better off walking away from the station; if they are, flag it (the bump fee or the odds move,
+  not the "no fee" rule)
 - check a refused berth (F7D.5b) is clearly worse than a TOWED run and than a hard dock on any ship, and whether it needs
   a "contract lost" line on top of zero pay and the undelivered fines
 - decide the go-around time hook (F7D.5a: each go-around adds 20 s to the late check at contact) and its grace
@@ -2218,7 +2223,7 @@ moment is a risk, not a free pass). Nobody joining or leaving resets AUTO's stri
   the door, the ship 8 m out; then a clean dock.
 - [ ] 1.5 m off to port: the port pod takes the hit.
 - [ ] Nobody at the station: a 15 s countdown, AUTO HAS CONTROL, AUTO backs in; no docking fee on the statement.
-- [ ] `DockAuto bump`: a hard dock: the hit, the bump fee, the kick toward the door, then the latches catch without a
+- [ ] `DockAuto bump`: a hard dock: the hit, **no bump fee** on the statement, the kick toward the door, then the latches catch without a
   second contact; clunk, depot, unload.
 - [ ] `DockAuto miss` twice: WAVE-OFF, the mild kick toward the nose, the go-around to 35 m, strike lamps 1 and 2 on both
   screens; the client mans the station during the second go-around and docks clean; strikes stay lit, no refusal.
@@ -2251,7 +2256,7 @@ moment is a risk, not a free pass). Nobody joining or leaving resets AUTO's stri
 3. **Fallbacks (Jake's call, 18 Dec 2026: "No fee but instead it's opportunity to fail the mission or damage the
    ship").** No AUTO docking fee. AUTO takes the back-in if nobody mans the station for 15 s, the operator leaves for
    15 s, or there is no clean contact 90 s after the hand-off, and each AUTO attempt is a roll: clean, a hard dock (the
-   bump's damage, fee and kick, then it latches) or a miss and a 20 s go-around. The odds, the damage modifiers, the hard
+   bump's damage and kick, no fee, then it latches) or a miss and a 20 s go-around. The odds, the damage modifiers, the hard
    dock that still latches and the 3-strike limit are Claude's (F7D.5a), PLACEHOLDER for economy-designer. A person can
    take over at any moment. An AUTO approach is free, and so is AUTO braking an overspeed at the gate.
 4. Clean contact is at most 0.6 m/s and 0.6 m off. A bump bounces the ship back and costs the 150 fee, a hit on the
@@ -2262,8 +2267,9 @@ moment is a risk, not a free pass). Nobody joining or leaving resets AUTO's stri
 6. **What "fail the mission" means (Jake's call that docking can fail it; the details are Claude's, F7D.5b).** AUTO's
    third miss closes the berth: the run ends early with no contract pay, fares refunded, every crate aboard Undelivered
    with the existing fine, no tow fee, a BERTH REFUSED stamp and SEE ME. It is a failed contract, not a game over: the
-   run still goes to Payout. TOWED overrides it (the tug always docks). An AUTO hard dock pays the same 150 bump fee as a
-   manual bump (the station bills a scuffed collar whoever was driving).
+   run still goes to Payout. TOWED overrides it (the tug always docks).
+7. **An AUTO hard dock bills no bump fee [Decided by Claude, following Jake's "no fee", 18 Dec 2026].** AUTO costs only
+   the damage, plus the time and the refusal risk. A manual bump keeps the 150 fee.
 
 ### F7D.12 Open questions for Jake
 
@@ -2272,7 +2278,6 @@ None blocking. To react to in play:
    the hand-off has a clear moment and a solo player has time to walk aft.
 2. Is a refused berth the right weight for "fail the mission": no pay and the cargo returned, but still a results screen
    and the next mission? Or should it be harsher (a reputation hit once reputation exists, a fine for the wasted berth)?
-3. Should an AUTO hard dock also bill the 150 bump fee (the spec says yes: one rule for any bump), or should AUTO's only
-   cost be the damage, as the strictest reading of "no fee"?
+3. ~~Should an AUTO hard dock also bill the 150 bump fee?~~ Decided (F7D.11 call 7): no fee; AUTO costs only the damage.
 4. Is 1 in 8 refusals on a ship nobody repaired the right sting for solo players, or should a solo crew get gentler
    odds (for example 4 strikes)?
