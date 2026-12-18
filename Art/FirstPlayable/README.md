@@ -2105,6 +2105,16 @@ XZ profiles in other sections change (for the better) on their next rebuild.
 `SFX_VendingHum`, `SFX_VendingUse`, `SFX_TelescopeCoin`, `SFX_TelescopeTick`, `SFX_PhotoBooth`, `SFX_CorridorTube`,
 `SFX_CorridorCrackle`; slots in `Art/Audio/README.md`.
 
+**Review 1 fixes** (art-director, `Docs/Art/Brief_Stage13_Lounge.md`; re-import `--set LoungeFix1`):
+- `SM_Lounge_GibbyBoard`: the Panel Slate pilot cap is now the top of the silhouette (crown flaring to 92 wide, Z 172-212,
+  Ink visor and band, chrome badge); the ears are r 6, low at the cap band (Z 181, u +-38), half behind the cap; the face
+  hole stays at Z 160; the header strip moved up to Z 217-237 (board 238 tall). The "buck teeth" under the face hole was
+  the rear strut's top poking 2 cm through the painted face: the strut now ends 3 mm behind it.
+- `SM_Lounge_WindowCard`: the Regolith tape seam (6 cm, full height, HF X -540) has ragged ends and two short cross tapes.
+- `SM_ShoreLeavePost`: ABOARD (cap 7) and FREE TIME (cap 6) are bold Ink on both faces (ABOARD condensed sideways to fit);
+  the ABOARD cards moved 6.4 cm right and the ALL ABOARD lamp moved to the free right end of the clock row (sockets
+  `A_/B_Aboard_1..5` and `A_/B_Lamp` moved with them).
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

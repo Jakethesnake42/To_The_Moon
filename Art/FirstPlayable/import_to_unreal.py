@@ -21,6 +21,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F7a
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F7aFix   (in the editor: loaded assets)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Lounge   (stage 13 shore leave, + T_Pax_Asleep_Zzz)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set LoungeFix1   (review 1: board, window card, post)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -304,6 +305,9 @@ SETS = {
         'SM_Flip_Card_Slash', 'SM_Flip_Word_Aboard', 'SM_Flip_Word_SoulsAboard', 'SM_Flip_Word_Recall',
         'SM_Flip_Word_Blank', 'SM_Flip_FlapTop', 'SM_Cabin_AboardRepeater',
     ],
+    # Stage 13 art-director review 1: the BE GIBBY head (cap on top, small low ears), the window's tape seam, the post's
+    # bigger bold labels (and its lamp moved to the clock row)
+    'LoungeFix1': ['SM_Lounge_GibbyBoard', 'SM_Lounge_WindowCard', 'SM_ShoreLeavePost'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {

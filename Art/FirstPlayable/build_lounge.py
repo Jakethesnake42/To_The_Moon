@@ -468,7 +468,15 @@ def _lg_window():
     a.add(bm_flat_polys([cmp(ngon(r_, 8, mx + dx, mz + dz)) for dx, dz, r_ in ((-6, 5, 4.5), (6, -4, 3.5), (3, 9, 2.5))], 0.004),
           'RockDust', mat=F, **FLAT)
     # the tape seam (6 wide, full height, 2 mm proud)
-    a.add(bm_flat_polys([cmp(rect(-543.0, z0, -537.0, z1))], 0.002), 'Regolith', mat=F, **FLAT)
+    rag = [(-543.0, z0), (-541.0, z0 + 1.5), (-539.5, z0), (-537.0, z0 + 1.0)]
+    seam = rag + [(-537.0 + 0.4 * math.sin(k * 1.7), z0 + (z1 - z0) * k / 8) for k in range(1, 8)] + \
+        [(-537.0, z1 - 1.0), (-539.0, z1), (-541.0, z1 - 1.5), (-543.0, z1)] + \
+        [(-543.0 + 0.4 * math.sin(k * 2.3), z0 + (z1 - z0) * k / 8) for k in range(7, 0, -1)]
+    a.add(bm_flat_tri([cmp(seam)], 0.002), 'Regolith', mat=F, **FLAT)
+    for zc_, ang_ in ((118.0, 28.0), (262.0, -24.0)):          # two short cross tapes holding the halves together
+        a.add(bm_flat_polys([[rot2([(x, y)], ang_)[0] for x, y in cmp(rect(-11, -3, 11, 3))]], 0.0026), 'Regolith',
+              mat=F @ T(-5.40, zc_ / 100, 0), **FLAT)
+    LG['seam_x'] = -540.0
     # the plaque on the sill front (the sill's front face at HF Y -1368, Z 63-72)
     hbox(a, PLANET[0] + 20, PLANET[0] - 20, -1368.0, -1367.4, 63.5, 71.5, 'ChromeTrim')
     text(a, 'ACTUAL VIEW MAY VARY', 0.025, 'Ink', HF_('+Y', PLANET[0], -1367.4, 67.5), 0, 0, 0.0005, max_w=0.37, res=1)
@@ -650,40 +658,56 @@ def _lg_booth():
 
 
 def _lg_gibby_board():
-    a = lg_asset('SM_Lounge_GibbyBoard', "BE GIBBY! face-in-hole board (brief section 6; a placeholder until Gibby's final design, open question 2): a 3 cm walnut cut-out of Gibby in the pilot uniform (orange jacket with chrome buttons, teal trousers, a walnut mitten raised in a thumbs-up, round walnut ears, a Panel Slate pilot cap), the head a plain walnut ring round the face hole (r 14 at Z 160) with an Ink outline: no face, no teeth, no muzzle; a cream BE GIBBY! strip above the cap (board 228 tall: the 190 of the brief can't fit the header over a head at 160); back plain walnut with PROP. DO NOT LEAN., a rear strut and a walnut foot. Pivot: the foot's floor centre, +X the painted face. Socket Attract (+20, -90, 0 UE = beside it on the window side, facing +X). UCX: one thin box.")
+    a = lg_asset('SM_Lounge_GibbyBoard', "BE GIBBY! face-in-hole board (brief section 6; a placeholder until Gibby's final design, open question 2): a 3 cm walnut cut-out of Gibby in the pilot uniform (orange jacket with chrome buttons, teal trousers, a walnut mitten raised in a thumbs-up), the head a plain walnut ring round the face hole (r 14 at Z 160) with an Ink outline: no face, no teeth, no muzzle; the Panel Slate pilot cap is the top of the silhouette (a crown flaring wider than the head to Z 212, an Ink visor, a chrome badge), two small ears r 6 low on the sides at the cap band, half behind it (review 1: no round ears on top); a cream BE GIBBY! strip above the cap (board 238 tall); back plain walnut with PROP. DO NOT LEAN., a rear strut and a walnut foot. Pivot: the foot's floor centre, +X the painted face. Socket Attract (+20, -90, 0 UE = beside it on the window side, facing +X). UCX: one thin box.")
     BF = M((0, 0, 0), (90, 0, 90))                 # drawing (u right, v up) in metres on the +X face
-    wal = [rect(-26, 0, 26, 64), [(-38, 62), (38, 62), (44, 112), (34, 124), (-34, 124), (-44, 112)], rect(-12, 120, 12, 132),
-           [(-36, 176), (36, 176), (30, 196), (12, 206), (-12, 206), (-30, 196)], rect(-50, 206, 50, 228)]
+    CAP = [(-36, 172), (36, 172), (36, 186), (46, 204), (40, 212), (-40, 212), (-46, 204), (-36, 186)]   # visor + band + crown
+    wal = [rect(-26, 0, 26, 64), [(-38, 62), (38, 62), (44, 112), (34, 124), (-34, 124), (-44, 112)], CAP, rect(-50, 216, 50, 238)]
     for p in wal:
         a.add(bm_prism(cmp(p), -0.03, 0.0), 'WalnutVeneer', mat=BF, **FLAT)
+    a.add(bm_prism(cmp(rect(-10, 118, 10, 130)), -0.03, -0.006), 'WalnutVeneer', mat=BF, **FLAT)   # neck, behind the ring
+    a.add(bm_prism(cmp(rect(-1.5, 212, 1.5, 216)), -0.03, -0.006), 'WalnutVeneer', mat=BF, **FLAT)  # header tab
     a.add(bm_lathe([(0.14, -0.03), (0.34, -0.03), (0.34, 0.0), (0.14, 0.0)], 18), 'WalnutVeneer', mat=BF @ T(0, 1.60, 0), smooth_angle=50)
-    for su in (-1, 1):
-        a.add(bm_prism(cmp(ngon(10, 10, su * 33, 189)), -0.03, 0.0), 'WalnutVeneer', mat=BF, **FLAT)
+    EARS = [(-38.0, 181.0), (38.0, 181.0)]                       # r 6, at the cap band, half behind the cap
+    for eu, ev in EARS:
+        a.add(bm_prism(cmp(ngon(6, 10, eu, ev)), -0.03, -0.004), 'WalnutVeneer', mat=BF, **FLAT)
     a.add(bm_prism(cmp(poly_beam((40, 110), (60, 148), 15)), -0.03, 0.0), 'WalnutVeneer', mat=BF, **FLAT)
     a.add(bm_prism(cmp(ngon(11, 10, 62, 157)), -0.03, 0.0), 'WalnutVeneer', mat=BF, **FLAT)
     a.add(bm_prism(cmp(rect(58, 164, 66, 176)), -0.03, 0.0), 'WalnutVeneer', mat=BF, **FLAT)
     # the painted front (2 mm)
     paint = [('CabinTeal', [rect(-24, 6, -2, 62), rect(2, 6, 24, 62)]), ('Ink', [rect(-26, 0, -1, 7), rect(1, 0, 26, 7)]),
              ('ShuttleOrange', [[(-38, 62), (38, 62), (44, 112), (34, 124), (-34, 124), (-44, 112)], poly_beam((40, 110), (59, 146), 13)]),
-             ('PanelSlate', [[(-35, 177), (35, 177), (29, 196), (12, 205), (-12, 205), (-29, 196)], rect(-40, 175, 44, 181)]),
-             ('HullCream', [rect(-49, 207, 49, 227)])]
+             ('PanelSlate', [[(-36, 178), (36, 178), (36, 186), (46, 204), (40, 212), (-40, 212), (-46, 204), (-36, 186)]]),
+             ('Ink', [[(-36, 172), (36, 172), (36, 178), (-36, 178)], rect(-36, 185, 36, 186.5)]),
+             ('HullCream', [rect(-49, 217, 49, 237)])]
     for sw, polys in paint:
         a.add(bm_flat_polys([cmp(p) for p in polys], 0.002), sw, mat=BF, **FLAT)
     a.add(bm_flat_polys([cmp(ngon(2.2, 8, 0, v)) for v in (78, 94, 110)], 0.003), 'ChromeTrim', mat=BF, **FLAT)
-    o_, i_ = cmp(arc_pts(0, 160, 34, 0, 360, 20)), cmp(arc_pts(0, 160, 31.5, 0, 360, 20))
+    a.add(bm_flat_polys([cmp(ngon(4.0, 10, 0, 197))], 0.003), 'ChromeTrim', mat=BF, **FLAT)            # the cap badge
+    a.add(bm_flat_polys([cmp(ngon(2.2, 8, 0, 197))], 0.0035), 'PanelSlate', mat=BF, **FLAT)
+    # head outline below the visor only (the cap covers the top: the ring meets Z 172 at 20.7 deg)
+    o_, i_ = cmp(arc_pts(0, 160, 34, 159.3, 380.7, 18)), cmp(arc_pts(0, 160, 31.5, 159.3, 380.7, 18))
     a.add(strip_flat(o_, i_, 0.0025), 'Ink', mat=BF, **FLAT)
-    for su in (-1, 1):
-        o_, i_ = cmp(arc_pts(su * 33, 189, 10, 0, 360, 10)), cmp(arc_pts(su * 33, 189, 8.2, 0, 360, 10))
-        a.add(strip_flat(o_, i_, 0.0025), 'Ink', mat=BF, **FLAT)
+    for eu, ev in EARS:                                         # ear outlines on the half outside the cap
+        a0 = -90 if eu > 0 else 90
+        o_, i_ = cmp(arc_pts(eu, ev, 6, a0, a0 + 180, 6)), cmp(arc_pts(eu, ev, 4.6, a0, a0 + 180, 6))
+        a.add(strip_flat(o_, i_, -0.0025), 'Ink', mat=BF, **FLAT)
+    o_, i_ = cmp([(-36, 172), (-36, 186), (-46, 204), (-40, 212), (40, 212), (46, 204), (36, 186), (36, 172)]), \
+        cmp([(-34.6, 173.4), (-34.6, 186.4), (-44.4, 203.8), (-39.2, 210.6), (39.2, 210.6), (44.4, 203.8), (34.6, 186.4), (34.6, 173.4)])
+    a.add(strip_flat(o_, i_, 0.0028), 'Ink', mat=BF, **FLAT)        # the cap's Ink outline (open at the visor's foot)
+    LG['gibby_face_z'] = 160.0
     o_, i_ = cmp(arc_pts(62, 157, 11, 0, 360, 10)), cmp(arc_pts(62, 157, 9.2, 0, 360, 10))
     a.add(strip_flat(o_, i_, 0.0025), 'Ink', mat=BF, **FLAT)
-    text(a, 'BE GIBBY!', 0.10, 'Ink', BF, 0, 2.17, 0.003, max_w=0.94)
+    text(a, 'BE GIBBY!', 0.10, 'Ink', BF, 0, 2.27, 0.003, max_w=0.94)
     text(a, 'PROP. DO NOT LEAN.', 0.03, 'Ink', M((-0.0305, 0, 0.0), (90, 0, -90)), 0, 0.95, 0.0, max_w=0.60, res=1)
     # rear strut and the foot
-    a.add(lbox(0.04, 0.10, 1.50), 'WalnutVeneer', mat=T(-0.28, 0, 0.70) @ R(0, 22, 0))
+    # review 1: the old 150 cm strut's top poked 2 cm through the painted face under the face hole (the "buck teeth"); it now
+    # runs from the foot's back (-50, 3) to the board's back face at Z 120 and stops 3 mm behind the painted face
+    s0, s1 = Vector((-0.50, 0.0, 0.03)), Vector((-0.052, 0.0, 1.20))
+    sd = s1 - s0
+    a.add(lbox(0.04, 0.10, sd.length), 'WalnutVeneer', mat=T(*((s0 + s1) / 2)) @ R(0, math.degrees(math.atan2(sd.x, sd.z)), 0))
     a.add(lbox(0.60, 0.50, 0.03), 'WalnutVeneer', (-0.25, 0, 0.015))
     a.socket('Attract', (0.20, 0.90, 0))
-    a.col((0.04, 1.26, 2.28), (-0.015, 0.11, 1.14))
+    a.col((0.04, 1.26, 2.38), (-0.015, 0.11, 1.19))
 
 
 def _lg_bench():
@@ -859,8 +883,9 @@ POST_HX = -0.20                    # the head's centre (over the mast at the con
 POST_HZ = 1.71
 HEAD_D = 0.22
 ROW1_V, ROW2_V = 0.12, -0.15       # rows' centres above / below the head centre (m)
-ABOARD_U = [-0.305 + 0.07 + 0.148 * k for k in range(5)]          # card centres (drawing x, m), scale 1.4: 14 W + 0.8 gap
-LAMP_U = 0.505
+ABOARD_U = [-0.171 + 0.148 * k for k in range(5)]          # card centres (drawing x, m), scale 1.4: 14 W + 0.8 gap (review 1:
+# moved 6.4 cm right for the cap 7 ABOARD label; the ALL ABOARD lamp moved to the clock row's free right end)
+LAMP_U, LAMP_V = 0.42, -0.15
 CLOCK_U = [-0.01, 0.13, 0.234]
 COLON_U = 0.06
 WORD_U = (CLOCK_U[0] - 0.05 + CLOCK_U[2] + 0.05) / 2
@@ -871,8 +896,22 @@ def _post_face(n):
     return T(POST_HX + n * (HEAD_D / 2 + 0.001), 0, POST_HZ) @ (R(90, 0, 90) if n > 0 else R(90, 0, -90))
 
 
+def _post_label(a, s, cap, Fc, u0, u1, v):
+    """A bold Ink label at cap height `cap`, centred between u0 and u1 (drawing x, m) on row v, condensed sideways only
+    if it would not fit (cap height is kept: review 1)."""
+    bold = 0.06 * cap
+    b = bm_text(s, cap, None, 2, bold)
+    xs = [v_.co.x for v_ in b.verts]
+    w = max(xs) - min(xs)
+    k = min(1.0, (u1 - u0) / w)
+    cx = (min(xs) + max(xs)) / 2
+    # 2 mm proud: at 0.5 mm the face A labels z-fought the cream face in the 5 m lineup render
+    a.add(b, 'Ink', mat=Fc @ T((u0 + u1) / 2, v, 0.002) @ Matrix.Diagonal((k, 1, 1, 1)) @ T(-cx, 0, 0))
+    LG.setdefault('labels', []).append((s, cap, w, k, u1 - u0))
+
+
 def _lg_post():
-    a = lg_asset('SM_ShoreLeavePost', "The shore leave post (brief section 10): a 60s parking-meter pillar; Panel Slate plinth r 30 x 8 with four chrome bolts, a Shuttle Orange tapered pillar (r 18 -> 12 at Z 96) with a chrome ring, the Panel Slate console disc r 26 (Z 96-104, top tilted 12 deg toward face A) with the Hi-Vis horn collar and the RECALL HORN / PRESS TO END THE FUN plate, a chrome mast (r 3) from the console's rear to Z 205, the two-faced Hull Cream stadium head 130 x 62 x 22 (Z 140-202, chrome rim 2) over the mast; on both faces: ABOARD (Ink) + five card seats at scale 1.4 + the ALL ABOARD lamp ring at the right; FREE TIME + three card seats (M : S S, the colon printed); a brass-look (chrome) trumpet horn on the crown, bell r 12, toward face B, 30 deg up. Pivot: floor centre, +X = face A (toward the rear door). Sockets A_/B_Aboard_1..5, A_/B_Clock_1..3, A_/B_ClockWord, A_/B_Lamp (card centre-back poses, +X out of the face; the Aboard seats carry no scale: set the cards' relative scale 1.4), HornCap (the cap's rest pose, press along -Z), UsePoint (the cap top), HornSpeaker (the bell mouth). UCX: a 12-sided hull r 20 to Z 104, the console, the mast, the head.")
+    a = lg_asset('SM_ShoreLeavePost', "The shore leave post (brief section 10): a 60s parking-meter pillar; Panel Slate plinth r 30 x 8 with four chrome bolts, a Shuttle Orange tapered pillar (r 18 -> 12 at Z 96) with a chrome ring, the Panel Slate console disc r 26 (Z 96-104, top tilted 12 deg toward face A) with the Hi-Vis horn collar and the RECALL HORN / PRESS TO END THE FUN plate, a chrome mast (r 3) from the console's rear to Z 205, the two-faced Hull Cream stadium head 130 x 62 x 22 (Z 140-202, chrome rim 2) over the mast; on both faces: ABOARD (Ink, bold, cap 7) + five card seats at scale 1.4; FREE TIME (Ink, bold, cap 6) + three card seats (M : S S, the colon printed) + the ALL ABOARD lamp ring at the clock row's right end; a brass-look (chrome) trumpet horn on the crown, bell r 12, toward face B, 30 deg up. Pivot: floor centre, +X = face A (toward the rear door). Sockets A_/B_Aboard_1..5, A_/B_Clock_1..3, A_/B_ClockWord, A_/B_Lamp (card centre-back poses, +X out of the face; the Aboard seats carry no scale: set the cards' relative scale 1.4), HornCap (the cap's rest pose, press along -Z), UsePoint (the cap top), HornSpeaker (the bell mouth). UCX: a 12-sided hull r 20 to Z 104, the console, the mast, the head.")
     a.add(bm_cyl(0.30, 0.08, 16), 'PanelSlate', (0, 0, 0.04))
     for k in range(4):
         g = math.radians(45 + 90 * k)
@@ -897,10 +936,10 @@ def _lg_post():
         a.add(bm_flat_polys([rrect(0.75, 0.215, 0.01, 1, (ABOARD_U[0] + ABOARD_U[-1]) / 2, ROW1_V),
                              rrect(0.115, 0.155, 0.008, 1, CLOCK_U[0], ROW2_V),
                              rrect(0.215, 0.155, 0.008, 1, (CLOCK_U[1] + CLOCK_U[2]) / 2, ROW2_V)], 0.0005), 'Ink', mat=Fc, **FLAT)
-        text(a, 'ABOARD', 0.05, 'Ink', Fc, -0.455, ROW1_V, 0.0005, max_w=0.24, res=1)
-        text(a, 'FREE TIME', 0.04, 'Ink', Fc, -0.225, ROW2_V, 0.0005, max_w=0.30, res=1)
+        _post_label(a, 'ABOARD', 0.07, Fc, -0.570, ABOARD_U[0] - 0.077 - 0.02, ROW1_V)
+        _post_label(a, 'FREE TIME', 0.06, Fc, -0.547, CLOCK_U[0] - 0.0575 - 0.02, ROW2_V)
         a.add(bm_flat_polys([cmp(ngon(1.1, 8, COLON_U * 100, ROW2_V * 100 + dv)) for dv in (-3.0, 3.0)], 0.0005), 'Ink', mat=Fc, **FLAT)
-        a.add(lathe_wind([(0.058, 0.0), (0.058, 0.006), (0.045, 0.006), (0.045, 0.0)], 12), 'ChromeTrim', mat=Fc @ T(LAMP_U, ROW1_V, 0), smooth_angle=50)
+        a.add(lathe_wind([(0.058, 0.0), (0.058, 0.006), (0.045, 0.006), (0.045, 0.0)], 12), 'ChromeTrim', mat=Fc @ T(LAMP_U, LAMP_V, 0), smooth_angle=50)
         side = 'A' if n > 0 else 'B'
         rot = Matrix.Identity(4) if n > 0 else R(0, 0, 180)
         for k, u in enumerate(ABOARD_U):
@@ -908,7 +947,7 @@ def _lg_post():
         for k, u in enumerate(CLOCK_U):
             a.socket(f'{side}_Clock_{k + 1}', mat=T(POST_HX + n * (HEAD_D / 2 + 0.0015), n * u, POST_HZ + ROW2_V) @ rot)
         a.socket(f'{side}_ClockWord', mat=T(POST_HX + n * (HEAD_D / 2 + 0.0015 + 0.013), n * WORD_U, POST_HZ + ROW2_V) @ rot)
-        a.socket(f'{side}_Lamp', mat=T(POST_HX + n * (HEAD_D / 2 + 0.001), n * LAMP_U, POST_HZ + ROW1_V) @ rot)
+        a.socket(f'{side}_Lamp', mat=T(POST_HX + n * (HEAD_D / 2 + 0.001), n * LAMP_U, POST_HZ + LAMP_V) @ rot)
     # the horn on the crown, toward face B, 30 deg up
     top = Vector((POST_HX, 0, POST_HZ + 0.31))
     a.add(bm_cyl(0.025, 0.08, 8), 'ChromeTrim', mat=T(*(top + Vector((0, 0, 0.03)))))
@@ -1096,6 +1135,10 @@ def lounge_post_build():
         bv = [v.co for v in bm_.vertices if v.co.z > BLADE_Z0 / 100 - 0.01 and -v.co.y > -415 / 100]
         dmin = min((a_ - b_).length for a_ in bv[::3] for b_ in bl[::7])
         print(f'LOUNGE BLADE clearance to the berth (pylons, beam): {dmin * 100:.0f} cm')
+    for s_, cap_, w_, k_, av_ in LG.get('labels', []):
+        print(f'LOUNGE LABEL {s_!r} cap {cap_ * 100:.0f} bold: natural width {w_ * 100:.1f} cm, room {av_ * 100:.1f} cm, '
+              f'sideways scale {k_:.2f}')
+    print(f'LOUNGE GIBBY face hole centre Z {LG["gibby_face_z"]:.0f} (brief 160 +-5); board top Z 238')
     print(f'LOUNGE STAFFDOOR leaf free edge at local ({(LG["leaf_m"] @ Vector((0, -1.05, 0))).x * 100:.0f}, '
           f'{(LG["leaf_m"] @ Vector((0, -1.05, 0))).y * 100:.0f}) cm (Blender), hinge at (-20, 53)')
 
@@ -1201,7 +1244,8 @@ def lounge_previews():
                               (bm_sphere(0.11, 12, 8), 'Regolith', L1 @ T(0.72, 0, 0.16))])
     S2 = props['Bench_B2'][1] @ sk('SM_Lounge_Bench', 'Sit_1')
     standin('pv_lg_p6', S2 @ T(-0.13, 0, -0.56 + 0.10), 'SunsetHaze', 'SM_Pax_Hat_Pillbox', seated=True)
-    standin('pv_lg_p7', SLM @ HT(-1000, -1300) @ R(0, 0, 180), 'WalnutVeneer', 'SM_Pax_Hat_Fedora')
+    # review 1: this walnut stand-in stood in front of telescope T1's post and read as a walnut post; now Regolith, beside it
+    standin('pv_lg_p7', SLM @ HT(-1080, -1290) @ R(0, 0, 180), 'Regolith', 'SM_Pax_Hat_Fedora')
     # the repeater on bulkhead A (cabin face HF X 1225), ABOARD 9 / 12
     RM = SLM @ T(12.0, 0, 0) @ T(sk('SM_Ship_BulkheadA', 'Stage9').translation.x, 0, 2.65)
     LG['rep_m'] = RM
