@@ -434,8 +434,8 @@ Round body, so it reads as friendly, not as cargo.
 - the mast as a thin box;
 - the head as a box.
 
-**Placement:** world (-170, -220, 35), yaw -45 (face A toward the rear door; face B is then within 5 degrees of the
-archway).
+**Placement:** world (-140, -140, 35), yaw -60 (moved in Review 3 so the head clears the door-to-archway sightline; it
+was (-170, -220), yaw -45). Face A looks at the rear door; face B is 36 degrees off the archway, still read from 3 m.
 
 **Readability:**
 - The ABOARD digits are 14 cm tall: readable from the rear door (2.4 m) and from the archway (3.1 m) at a glance.
@@ -525,7 +525,7 @@ exterior transform. HF given for the record.
 | Corridor lamps | (-515, 1120, 273) / (-515, 1360, 273) | - | (-1,520 / -1,760, -515, 238) |
 | Supply crate stacks | (-570, 1010) / (-570, 1110) / (-570, 1210) | 90 | (-1,410 / -1,510 / -1,610, -570) |
 | Mop bucket | (-470, 910) | 0 | (-1,310, -470) |
-| Shore leave post | (-170, -220) | -45 | (-180, -170) |
+| Shore leave post | (-140, -140) (was (-170, -220); moved in Review 3) | -60 | (-260, -140) |
 | Repeater | (0, -1625, 300) | -90 | (1,225, 0, 265) |
 
 ## Attraction points (`APassengerAttractionPoint`)
@@ -773,3 +773,64 @@ for the editor round.
 - the corridor the darkest space;
 - some of the archway's opening visible on both sides of the post's head from the rear door (in the archway close-up
   the head covers most of the opening; judge it at real eye height in level).
+
+## Review 3: in-level lighting (art-director, 18 Dec 2026)
+
+Reviewed `Saved/Shots/Stage13/s13_art_a1..a4_both.png`, `s13_shot_archway_post_both.png`,
+`s13_shot_post_allaboard_both.png`, `s13_shot_corridor_lost_both.png` and editor-operator's measurements.
+**Verdict: no swatch change. Three light changes and one move for editor-operator, then a re-shoot.**
+
+**Passes:**
+- The lounge reads warm and 60s. Passengers (tan, white and grey mannequins) read on the carpet and against the walls in
+  every shot, and their mood stickers float clear.
+- The vending row, the booth, BE GIBBY, the benches and telescopes, the archway with its blade sign and lintel from the
+  berth.
+- The post's ALL ABOARD state (green lamp with RECALL).
+- The repeater ABOARD 4/4 over the AIRLOCK sign, read from the cabin.
+- The corridor from the doorway: wall 151 and floor 108 against the lounge wall at 224. The leaf's STAFF ONLY / PLEASE KEEP
+  CLOSED plate reads, and the lost passenger shows against the dark end with NO EXIT.
+
+**Carpet 137-163 against walls 207-227 (a gap of about 64): accepted, no swatch change.** The point of the target (people
+read against floor and wall) holds in every shot.
+- Optional, if editor-operator is in there anyway: sputnik point lights 60 -> 45, washes unchanged. Keep it only if the
+  walls stay at 205 or above.
+
+**Light change 1, the window card (must):** the painted sky reads as a pale beige-grey, not near-black. The planet no
+longer has the strongest contrast in the room, and the stars fade. The likely causes are the glass reflecting the bright
+room and a wall wash landing on the window wall.
+- Aim the four washes at the near, ship-end and aft walls only; none on the window wall.
+- Then test with `SM_Lounge_WindowGlass` hidden.
+- **Target:** card sky mean grey 60 or less, planet 180 or more.
+- If hiding the glass is what fixes it, pipeline-artist makes a lounge-only glass instance (low specular and reflection;
+  the shared `M_Windshield_Glass` stays as it is for the ship) or moves the glint strokes onto the card and drops the
+  glass. Tell me which.
+
+**Light change 2, the corridor from inside (must):** auto exposure lifts the near wall to 230, brighter than the lounge.
+Add a **PostProcessVolume** over the corridor:
+- box: world X -420 to -610, Y 870 to 1,470, Z 35 to 280;
+- Unbound off, Priority 1, Blend Radius 80 (no pop at the door);
+- Auto Exposure **Min EV100 = Max EV100 =** the lounge's settled EV100 (read it in the lounge's middle), so the eye does
+  not adapt up inside;
+- if that EV can't be read, use **Exposure Compensation -1.5** in the volume instead.
+- **Targets from inside:** the near wall 160 or less, the far end 120 or less, the lit lamp still visibly on, the NO EXIT
+  sign readable. The corridor must stay at least 60 below the lounge wall from wherever you stand.
+- Keep the corridor lamp at 8 cd, range 450. Check that the random flicker is visible in motion (record a short clip).
+
+**Move, the post (must):** from just inside the rear door the post's head covers the archway's opening; only its starboard
+leg shows. The post stood on the door-to-archway sightline (and on the passengers' walk).
+- **Move it to world (-140, -140, 35), yaw -60** (HF (-260, -140)).
+- That puts the head about 1.2 m aft of the sightline: the whole archway shows from the door, and the counter is still
+  2.9 m from the door and 2.9 m from the archway.
+- Clearances: the crate lane on the centre line 1.1 m, the hose 1.15 m, the port arm pocket and pylon well clear.
+- Re-check the NavMesh round it.
+- The placement table and section 10 are updated. **The plan note in `Docs/PassengerExtras_Plan.md` section 3 still says
+  (-170, -220): game-designer or the coordinator should update it.**
+
+**Face hole at 160: not confirmed by these shots** (no one stands behind the board). editor-operator: read the hole's
+centre in the editor. It should be world Z 195 (HF Z 160) +-5. Or take one shot with a mannequin behind the board.
+
+**Re-shoot after the changes:**
+- the lounge from the archway (the window);
+- the corridor from inside, near end and far end;
+- the archway from the rear door with the post in its new place;
+- the face hole.
