@@ -28,6 +28,20 @@ has S && { has A || sleep 4; echo "S_SEAT $(mark)"
   # From above: from the side the mast blocks the server's line of sight to the job point (Bolt step, Use box off)
   for i in 1 2; do py "f6b.stand('client','Antenna',${BOLTOUT:-110},0,-20); d.look_at('client', f6b._t(f6b.dish_centre()), keep=True)"; sleep 0.7; py "f6b.aim_report('client')"; sleep 0.2; py "d.key('client','E',1.2)"; sleep 1.8; done
   $B "server|ShipDamageStatus server"; sleep 0.8; py "f6b.log('SEAT bolted ' + f6b.dish_seat_line())"; }
+# T (PARTS=T, round 3): side bolts and the pull-out notice. The client seats the dish, takes the wrench and sets bolt 1
+# from the side (SIDEOUT cm, default 110, level with the dish); the host (empty hands) pulls the dish out at 1/2 bolts:
+# "Not bolted!" should show on the host's screen only. The host lines it up again; the client sets both bolts from the side.
+has T && { has A || sleep 4; echo "T_SEAT $(mark)"
+  lineup() { local w=${1:-client} m=$(mark); for i in 1 2 3 4 5 6 7 8; do py "f6b.dish_nudge('$w', 1.0)"; sleep 0.5; since $m "plugged it back" | grep -q . && break; done; sleep 0.6; }
+  sidebolt() { py "f6b.stand('client','Antenna',15,0,${SIDEOUT:-110}); d.look_at('client', f6b._t(f6b.dish_centre()), keep=True)"; sleep 0.7; py "f6b.aim_report('client')"; sleep 0.2; py "d.key('client','E',1.2)"; sleep 1.8; }
+  py "f6b.float_near('client', f6b.dish_centre(), 110, 30)"; sleep 0.4; py "f6b.float_near('client', f6b.dish_centre(), 110, 30)"
+  py "d.key('client','LeftMouseButton',0.2)"; sleep 0.8; lineup client
+  echo "T_BOLT1 $(mark)"; $B "client|RepairGive Wrench"; sleep 1.0; sidebolt; capl f6b_dish_sidebolt
+  echo "T_PULL $(mark)"; py "f6b.float_near('server', f6b.dish_centre(), 110, 30)"; sleep 0.4; py "f6b.float_near('server', f6b.dish_centre(), 110, 30)"; sleep 0.3
+  py "f6b.aim_report('server'); d.key('server','LeftMouseButton',0.2)"; sleep 0.4; capl f6b_dish_notbolted; sleep 0.6
+  py "f6b.log('T after pull ' + f6b.dish_seat_line())"; lineup server; py "f6b.log('T reseated ' + f6b.dish_seat_line())"
+  echo "T_BOLT2 $(mark)"; sidebolt; sidebolt
+  $B "server|ShipDamageStatus server"; sleep 0.8; py "f6b.log('T bolted ' + f6b.dish_seat_line())"; }
 has B && { has A || sleep 5; echo "B_GRAB $(mark)"; py "f6b.float_near('client', f6b.dish_centre(), 110, 30)"; sleep 0.8; py "f6b.float_near('client', f6b.dish_centre(), 110, 30)"; sleep 0.3
 py "f6b.aim_report('client')"; py "d.key('client','LeftMouseButton',1.5)"; sleep 2.0; capl f6b_dish_grab; $B "server|EvaStatus"; sleep 0.5
 py "d.key('client','LeftMouseButton',0.1)"; sleep 0.6; }

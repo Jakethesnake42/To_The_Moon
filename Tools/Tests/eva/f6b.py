@@ -450,3 +450,47 @@ def pod_tip_world(side='Port'):
         rr = tip.get_editor_property('relative_rotation')
         r.append('%s tip %s rel P %.1f Y %.1f R %.1f' % (who, _v(o), rr.pitch, rr.yaw, rr.roll))
     return ' | '.join(r)
+
+
+def look_pod(who, side='Port'):
+    """Point who's view at the pod tip's bounds centre (the pod body, not the job point)."""
+    pod = p.actor(d.pc(who), 'EVA_Pod_' + side)
+    tip = [c for c in pod.get_components_by_class(unreal.StaticMeshComponent) if c.get_name() == 'Tip'][0]
+    o = unreal.SystemLibrary.get_component_bounds(tip)[0]
+    d.look_at(who, (o.x, o.y, o.z), keep=True)
+
+
+def put_tool(cls_part, point, who='client'):
+    """Server: move who's nearest tool of a class to a world point and stop it (a dangling lanyard tool into a job box)."""
+    pl = d.server_pawn(who).get_actor_location()
+    t = min(tools(cls_part, 'server'), key=lambda a: dist(a.get_actor_location(), pl))
+    t.set_actor_location(point, False, True)
+    for c in t.get_components_by_class(unreal.PrimitiveComponent):
+        try:
+            c.set_physics_linear_velocity(unreal.Vector(0, 0, 0))
+            c.set_physics_angular_velocity_in_degrees(unreal.Vector(0, 0, 0))
+        except Exception:
+            pass
+    log('PUT %s at %s (%.0f cm from %s)' % (t.get_name(), _v(point), dist(point, pl), who))
+
+
+def handle_point(zone='CabinStarboard', who='client', side=1):
+    """World point of a hull plate's handle (local (8.5, +-30, 0), side +1/-1), for the plate nearest the zone's job."""
+    j = job(zone, who)
+    t = min(tools('HullPlate', who), key=lambda a: dist(a.get_actor_location(), j.translation))
+    return t.get_actor_transform().transform_location(unreal.Vector(8.5, 30.0 * side, 0.0))
+
+
+def look_handle(zone='CabinStarboard', who='client', side=1):
+    h = handle_point(zone, who, side)
+    d.look_at(who, (h.x, h.y, h.z), keep=True)
+    log('%s looks at the plate handle %+d at %s' % (who, side, _v(h)))
+
+
+def gun_line(who='server'):
+    """The rivet gun's battery: charge / max (server copy, and who's copy)."""
+    out = []
+    for w in ('server', who):
+        g = tools('RivetGun', w)
+        out.append('%s %s' % (w, ' '.join('%s %.0f/%.0f' % (t.get_name(), t.get_editor_property('charge'), t.get_editor_property('max_charge')) for t in g) or 'none'))
+    return ' | '.join(out)

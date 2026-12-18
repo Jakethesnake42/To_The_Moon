@@ -127,6 +127,11 @@ for i, x in enumerate((1400, 1600)):
 bB = place_mesh('SM_Ship_BulkheadB', at_hf(1800, 0, 0), 'SL_BulkheadB', 'Ship/Cabin').get_actor_transform()
 place_mesh('SM_Cabin_CeilingHatch', at_hf(1500, 0, 342, R(roll=180)), 'SL_CeilingHatch', 'Ship/Cabin')
 shell_a = place_mesh('SM_Ship_CockpitShell', at_hf(1815, 0, 0), 'SL_CockpitShell', 'Ship/Cockpit')
+# Cockpit door sill (Jake, 18 Dec): the cabin floor ends at HF 1800, the cockpit shell's at 1815 and bulkhead B's doorway
+# has no floor, so a 15 cm slot showed through to space. A 16 cm slice of the cabin segment (same palette floor, strip and
+# teal edges; its walls and ceiling sit inside bulkhead B, its skin under EVA_ShipExt_Hull) fills HF 1799.5-1815.5, 1 mm low
+# so it never z-fights the floors it overlaps.
+place_mesh('SM_Ship_CabinSegment_Twin', at_hf(1799.5, 0, -0.1, None, (0.08, 1, 1)), 'SL_CockpitDoorSill', 'Ship/Cabin')
 shell = shell_a.get_actor_transform()
 mount_a = place_mesh('SM_HullBoard_RoofMount', on('SM_Ship_CockpitShell', 'BoardMount', shell), 'SL_BoardRoofMount', 'Ship/Cockpit')
 glass = on('SM_Ship_CockpitShell', 'Glass', shell)
@@ -187,7 +192,22 @@ lamp = get_or_spawn(unreal.EvaCrewOutsideLamp, 'EVA_CrewOutsideLamp', 'Airlock',
 if lamp:
     lamp.call_method('SnapToConsole')
     LOG.append('moved   EVA_CrewOutsideLamp (SnapToConsole) -> %s' % lamp.get_actor_location())
-move('FD_Klaxon', TF((150, -2330, 230), R(yaw=110)), 'Ship/Cockpit')
+# The PA horn (Jake, 18 Dec: it floated 44 cm off the curved cockpit wall at its pre-redesign spot): its backplate (mesh
+# +X out of the plate) goes flush on the shell's starboard wall at world y -2330, z 230, the horn along the wall's normal
+# into the room. The wall is found by a trace against SL_CockpitShell; the fallback is the measured hit (194.5 cm, normal
+# (-0.98, 0, -0.2)).
+def wall_mount(start, end, actor, fallback):
+    h = unreal.SystemLibrary.line_trace_single(actor.get_world(), V(*start), V(*end), unreal.TraceTypeQuery.TRACE_TYPE_QUERY1,
+                                               True, [], unreal.DrawDebugTrace.NONE, True)
+    t = h.to_tuple() if h else (False,)
+    if t[0] and t[9] and t[9].get_owner() == actor:
+        p, n = t[4], t[7]
+    else:
+        p, n = V(*fallback[0]), V(*fallback[1])
+        LOG.append('wall_mount: no hit on %s, fallback' % actor.get_actor_label())
+    n = n.normal()
+    return TF((p.x + n.x * 0.3, p.y + n.y * 0.3, p.z + n.z * 0.3), ML.make_rot_from_xz(n, V(0, 0, 1)))
+move('FD_Klaxon', wall_mount((0, -2330, 230), (400, -2330, 230), shell_a, ((194.5, -2330, 230), (-0.98, 0, -0.2))), 'Ship/Cockpit')
 pp = move('FD_CockpitExposure', TF((0, -2445, 205), None, (2.0, 2.35, 1.7)), 'Ship/Cockpit')
 nose = acts().get('DZ_Nose')
 if nose:
