@@ -454,6 +454,8 @@ blurs the gunner's view.
 - **P2:** shots, heat, the server shot test, rock shatter and split, replicated hit records. [physics-netcode,
   gameplay-coder]
 - **P3:** the upgrade in the shop, its price and unlock. [economy-designer, gameplay-coder]
+  **Set 18 Dec 2026** (`Docs/RewardLoop_Plan.md` section 6, stage R3): 7,500 credits, unlocked after 3 runs through
+  an asteroid field; fitted in the Hangar by Gibby's Fit-Out Crew; `bHasPillbox` becomes "the company owns `UPG_Pillbox`".
 
 **Smallest version worth playtesting:** P1 + P2 with small rocks only, AUTO through the starter field, one gunner.
 
