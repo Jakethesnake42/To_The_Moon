@@ -141,7 +141,7 @@ def _s8_board(punch):
                   'PURSER (Hull Cream), three chrome hooks (A punch, B ticket book, C card), the punch\'s Hull Cream halo, '
                   'the TICKET CHECK card on hook C; hung 10 cm off bulkhead B on two drop rods with L-bracket tabs that stop 6.5 short of it (the door leaf parks between). Pivot: '
                   'the board\'s back face, bottom centre; +X out (aft), UE +Y the door side (port), +Z up. Sockets '
-                  'Home_Punch (the punch\'s own pivot pose on hook A: its Hang meets the hook), Home_TicketBook, Card (the hang points of hooks B, C). One box collision (the board).')
+                  'Home_Punch (the punch\'s own pivot pose on hook A: its Hang meets the hook), Home_TicketBook (stage 9: the ticket book\'s own pivot pose on hook B, its Hang ring on the hook, its back 1 cm off the board; build_stage9.py sets it), Card (the hang point of hook C). One box collision (the board).')
     a.add(bm_extrude(rrect(0.40, 0.60, 0.03, 3, 0.0, 0.30), 0.0, PB_FRONT, cham=0.005), 'PanelSlate', mat=PB_F)
     a.add(bm_rim(rrect(0.395, 0.595, 0.0275, 3, 0.0, 0.30), rrect(0.375, 0.575, 0.0175, 3, 0.0, 0.30),
                  PB_FRONT - 0.0005, PB_FRONT + 0.0025), 'ChromeTrim', mat=PB_F)

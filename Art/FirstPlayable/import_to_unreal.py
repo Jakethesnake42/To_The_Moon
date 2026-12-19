@@ -32,6 +32,8 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8   (passenger stage 8: all new assets, MI_Pax_RockDust; headless is fine)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Coat   (stage 8 Review 1: the coat top, skirt, collar, snap-brim)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Board   (stage 8: the hook board's short bracket tabs; in the editor)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9   (passenger stage 9: all new assets + T_Pax_Thinking_1..3; headless is fine)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9Board   (stage 9: Home_TicketBook = the book's pivot pose, + the stage 8 bracket tabs; in the editor)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -363,6 +365,14 @@ SETS = {
     # Stage 8: the hook board's L-bracket tabs stop 6.5 short of bulkhead B (the open door leaf parks there). Loaded in
     # the editor: run there, then save there
     'Stage8Board': ['SM_Cabin_PurserHooks'],
+    # Passenger stage 9 (Brief_Stage9_Lever.md, build_stage9.py): the Express Disembarkation lever panel, guard, lever and
+    # INTERLOCK tiles, the ticket book and its halo, the cash wad, T_Pax_Thinking_1..3 (SET_ICONS). All new assets
+    'Stage9': ['SM_Cabin_ExpressPanel', 'SM_Cabin_ExpressGuard', 'SM_Cabin_ExpressLever', 'SM_Express_Interlock_Sealed',
+               'SM_Express_Interlock_Open', 'SM_Express_Interlock_Off', 'SM_Tool_TicketBook', 'SM_Cabin_PurserHooks_BookHalo',
+               'SM_Stowaway_CashWad'],
+    # Stage 9: the hook board's Home_TicketBook = the book's pivot pose (4a); also carries Stage8Board's short bracket tabs.
+    # Loaded in the editor: run there, then save there (supersedes Stage8Board)
+    'Stage9Board': ['SM_Cabin_PurserHooks'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -377,6 +387,7 @@ SET_ICONS = {
     'Stage8': ['T_UI_BoardingPass', 'T_UI_BoardingPass_Punched', 'T_UI_PassChad', 'T_Pass_Doodle_Pillbox',
                'T_Pass_Doodle_Fedora', 'T_Pass_Doodle_SunHat', 'T_Pass_Doodle_Bowler',
                'T_Pax_Verified'],             # stage 8, from build_stage8_textures.py
+    'Stage9': ['T_Pax_Thinking_1', 'T_Pax_Thinking_2', 'T_Pax_Thinking_3'],   # stage 9, from build_thinking_icons.py
 }
 PIXEL_ICONS = {'T_UI_HullCamLabels'}          # sampled texel-exact by M_HullCamScreen: nearest filter, no mips
 NOMIP_ICONS = {'T_UI_HelmetFrame',            # stage 8: the pass card, its chad and doodles are HUD art drawn at 1:1 (or 0.5x)
@@ -408,6 +419,7 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          'SM_Airlock_Lens_Green_On', 'SM_Airlock_Lens_Orange_On', 'SM_Airlock_Lens_Red_On', 'SM_Airlock_HomeLamp_On',
          'SM_SealWarn_Tile_On',                                  # stage 11: the lit SEAL WARNING tile
          'SM_SealWarn_DoorFace_On',                              # stage 11 Review 3: a reserved-colour lit face is a lamp
+         'SM_Express_Interlock_Sealed', 'SM_Express_Interlock_Open',   # stage 9: the lit INTERLOCK tile (_Off stays MI_Palette)
          'SM_Suit_ChestLamp_On', 'SM_Suit_Beacon_On', 'SM_FlightDeck_CrewLamp_On', 'SM_FlightDeck_AdriftLamp_On',
          # Pillbox: the lit lamps and the zap-ring bolt
          'SM_Pillbox_Lamp_Safe_On', 'SM_Pillbox_Lamp_Hot_On', 'SM_Pillbox_Bolt',

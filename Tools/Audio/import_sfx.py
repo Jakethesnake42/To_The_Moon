@@ -54,6 +54,14 @@ SETTINGS = {
     'CaseStandUp': ('M', 0.7, False),
     'StowawayPant': ('S', 0.5, True),
     'StowawayScamper': ('M', 0.4, True),
+    # Stage 9 ticket offer and Express Disembarkation (Docs/Art/Brief_Stage9_Lever.md section 7): the jingle is the PA (2D)
+    'ExpressAlarm': ('M', 0.6, False),
+    'InterlockAlarm': ('L', 0.8, False),
+    'GuardFlip': ('S', 0.6, False),
+    'ExpressFwoomp': ('L', 0.9, False),
+    'ExpressJingle': (None, 0.7, False),
+    'WalkUpFare': ('M', 0.7, False),
+    'PocketPat': ('S', 0.4, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
 

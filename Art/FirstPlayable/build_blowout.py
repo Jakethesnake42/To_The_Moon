@@ -309,7 +309,7 @@ def _bo_reel_parts():
 
 # ================================================================ 5a. the bubble
 def _bo_bubble():
-    a = _bo_asset('SM_Float_Bubble', 'The complimentary bubble (stage 11 brief 5a): a sphere r 22 (24 x 12) on MATERIAL SLOT 1 (M_Windshield_Glass: vertex alpha 0, two curved glint strips upper left at vertex alpha 1, as the suit helmet); a Shuttle Orange collar at the base (r 12-20, 7 tall) with a Hull Cream band 2 wide round its middle; a lumpy Hull Cream party-balloon knot r 3, 3 tall, with two little tails at the crown. A round ball, never the crew helmet\'s egg: no ear discs, no tanks. Pivot = the bubble\'s centre on the head (attach at HelmetSocket on head), +X forward, +Z up. No sockets, no collision; owner-no-see.', nocol=True)
+    a = _bo_asset('SM_Float_Bubble', 'The complimentary bubble (stage 11 brief 5a): a sphere r 22 (24 x 12) on MATERIAL SLOT 1 (M_Windshield_Glass: vertex alpha 0, two curved glint strips upper left at vertex alpha 1, as the suit helmet); a Shuttle Orange collar at the base (r 12-20, 7 tall) with a Hull Cream band 2 wide round its middle; a lumpy Hull Cream party-balloon knot r 3, 3 tall, with two little tails at the crown. A round ball, never the crew helmet\'s egg: no ear discs, no tanks. Pivot = the bubble\'s centre on the head (attach at HelmetSocket on head), +X forward, +Z up. Socket HatTop (stage 9 brief 6: the top centre, Z +20, +X forward, level: a hat rides there while the bubble is on). No collision; owner-no-see.', nocol=True)
     a.mats = [MAT, MAT_GLASS]
     r = 0.22
     a.add(bm_sphere(r, 24, 12), None, mat_index=1, smooth_angle=80)
@@ -339,6 +339,7 @@ def _bo_bubble():
         p0 = Vector((0, 0, r + 0.03))
         d = Vector((math.cos(math.radians(g)), math.sin(math.radians(g)), 0.6)).normalized()
         a.add(tube3d([p0, p0 + d * 0.025, p0 + d * 0.045 + Vector((0, 0, -0.01))], 0.004, 4), 'HullCream', smooth_angle=60)
+    a.socket('HatTop', (0, 0, 0.20))              # stage 9 (Brief_Stage9_Lever.md 6): the hat rides on the glass, its knot in the crown
 
 
 # ================================================================ 5b, 5c. the float ring stages and the whip
