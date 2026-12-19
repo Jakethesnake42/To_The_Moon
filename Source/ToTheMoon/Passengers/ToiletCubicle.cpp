@@ -305,6 +305,18 @@ void AToiletCubicle::PoseDoor(double ServerNow)
 		ShakeDeg = ToiletRattleDeg * FMath::Sin(static_cast<float>(SinceRattle) * ToiletRattleHz * UE_TWO_PI);
 	}
 
+	// An open door is off the NavMesh but would still block a walking pawn (the stowaway runs straight into the swung
+	// fore leaf): open leaves let pawns through, shut ones block them. Same call on every machine, from NetState.
+	const ECollisionResponse PawnResponse = NetState.bOpen ? ECR_Ignore : ECR_Block;
+	if (DoorLeaf->GetCollisionResponseToChannel(ECC_Pawn) != PawnResponse)
+	{
+		DoorLeaf->SetCollisionResponseToChannel(ECC_Pawn, PawnResponse);
+	}
+	if (DoorLeafFore && DoorLeafFore->GetCollisionResponseToChannel(ECC_Pawn) != PawnResponse)
+	{
+		DoorLeafFore->SetCollisionResponseToChannel(ECC_Pawn, PawnResponse);
+	}
+
 	const float AftYaw = DoorOpenYawDeg * Open + ShakeDeg;
 	DoorLeaf->SetRelativeLocationAndRotation(DoorLeafBaseLocation, DoorLeafBaseRotation + FRotator(0.0f, AftYaw, 0.0f));
 	if (DoorLeafFore)
@@ -466,6 +478,8 @@ AStowawayRackSpot::AStowawayRackSpot()
 	OpenCase = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("OpenCase"));
 	OpenCase->SetupAttachment(Root);
 	OpenCase->SetCollisionProfileName(TEXT("BlockAllDynamic"));
+	// It is shed where the stowaway stands: pawns pass through it (the stowaway was bumped round it on the way out)
+	OpenCase->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	OpenCase->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	OpenCase->SetCanEverAffectNavigation(false);
 	OpenCase->SetVisibility(false);

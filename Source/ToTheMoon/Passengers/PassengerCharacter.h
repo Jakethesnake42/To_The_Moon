@@ -309,8 +309,9 @@ public:
 	void InitStowaway(const FPassengerRosterEntry& InLook, const FPassengerRunTuning& InTuning, EStowawaySpot Spot, const FTransform& HideAt);
 
 	/** Server: found: out at At (a floor point, facing its yaw), and it runs after RunDelaySeconds (the burst / stand-up
-	 *  beat) for StowawayFirstBoltSeconds. Line is said as it goes. */
-	void StowawayReveal(const FTransform& At, float RunDelaySeconds, const TCHAR* Line);
+	 *  beat) for StowawayFirstBoltSeconds. Line is said as it goes. StepOutDir (not zero): its run starts with a straight
+	 *  step along it (out of the rack, into the aisle) before the flee pathing. */
+	void StowawayReveal(const FTransform& At, float RunDelaySeconds, const TCHAR* Line, const FVector& StepOutDir = FVector::ZeroVector);
 
 	/** Debug (server): tired now (catchable). */
 	void StowawayDebugTire();
@@ -602,8 +603,14 @@ private:
 	void ResumeStowawayGoal();
 	/** A NavMesh point inside the ship away from the crew (never the cockpit side, never across a sealed inner door). */
 	bool PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew) const;
-	/** A crew member within StowawayCornerRadiusCm and another one ahead on the far side. */
+	/** A crew member within StowawayCornerRadiusCm and another one ahead on the far side; or pinched: two crew members in
+	 *  its room within StowawayPinchRadiusCm on opposite sides of it. */
 	bool IsCornered(const TArray<APawn*>& Crew) const;
+	/** A crew member within StowawayFleeBlockedAheadCm, ahead of it toward its committed flee target. */
+	bool IsFleeBlocked(const TArray<APawn*>& Crew) const;
+	/** Led: 0 = plain follow; else the leader is across the hold/cabin inner door and OutGoal is the line-up point on
+	 *  this side (1, pathed) or the straight step through the door's centre (2). */
+	uint8 PickLeadDoorWaypoint(const APawn* Leader, FVector& OutGoal) const;
 	/** The crew pawns inside the ship. */
 	void GetCrewInShip(TArray<APawn*>& OutCrew) const;
 	float GetStowawayRunSpeed() const;
@@ -613,6 +620,12 @@ private:
 	void ApplyStowawayProps();
 	/** The pant / scamper loops from the replicated state. */
 	void UpdateStowawayLoops();
+	/** Tick: the loop restarted if its wave ended (a wave imported without Looping still keeps going). */
+	void KeepStowawayLoopPlaying();
+	/** The tired stowaway stands panting (the procedural pant pose and its tick). */
+	bool IsStowawayPanting() const;
+	/** The mesh's pose from the replicated state (reaction, asleep, seated drop, the stowaway's pant). Every machine. */
+	void ApplyMeshPose();
 	/** The boarding pass in hand from the replicated state. */
 	void UpdatePassProp();
 	/** Server: the pass goes back in the pocket. */
@@ -722,6 +735,15 @@ private:
 	double BoltStartTime = 0.0;
 	double NextFleePlanTime = 0.0;
 	bool bStowawayMoodSet = false;
+	/** The flee target it is committed to until FleeCommitUntil (re-planned sooner only when blocked or there). */
+	FVector FleeTarget = FVector::ZeroVector;
+	bool bHasFleeTarget = false;
+	double FleeCommitUntil = 0.0;
+	/** Rack reveal: first a straight step out of the rack along this (not zero), then normal flee pathing. */
+	FVector BoltStepOutDir = FVector::ZeroVector;
+	/** Led with the leader on the other side of the hold/cabin doorway: 0 = plain follow, 1 = walking to the line-up point
+	 *  on its own side of the inner door, 2 = stepping straight through the door's centre. */
+	uint8 LeadDoorPhase = 0;
 
 	// ---- Stage 8, every machine ----
 	/** The pass card was started for this verification (seeded at BeginPlay: a late joiner sees no old card). */

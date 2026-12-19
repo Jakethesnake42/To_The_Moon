@@ -140,6 +140,29 @@ namespace TTMPassengerCharLocal
 	/** Stage 8: the way ahead counts as blocked by a crew member this far round from straight away (cos). */
 	constexpr float PaxCornerAheadDot = 0.2f;
 
+	/** Stage 8 (2P test fixes): the committed flee target counts as reached this close (2D); a crew member counts as
+	 *  "ahead" within this cone of the run (cos); a blocked run re-plans no sooner than this after the last plan (s). */
+	constexpr float PaxFleeReachedCm = 80.0f;
+	constexpr float PaxFleeAheadDot = 0.5f;
+	constexpr double PaxFleeBlockedReplanGapSeconds = 0.3;
+	/** Pinched: the two crew members are on opposite sides of it at least this far round (cos, about 107 degrees). */
+	constexpr float PaxPinchDot = -0.3f;
+	/** Rack reveal: the straight step out of the rack along the spot's +X, and how long it may take at most. */
+	constexpr float PaxRackStepOutCm = 110.0f;
+	constexpr double PaxRackStepOutMaxSeconds = 1.5;
+
+	/** Led through the inner door: the line-up point this far from the door's centre on each side, its accept radius,
+	 *  and how far off the door's axis still counts as lined up (cm). */
+	constexpr float PaxLeadDoorApproachCm = 80.0f;
+	constexpr float PaxLeadDoorAcceptCm = 20.0f;
+	constexpr float PaxLeadDoorLineUpCm = 30.0f;
+
+	/** The tired stowaway's pant (every machine, procedural): the body bobs this much at this rate, leaning forward. */
+	constexpr float PaxPantBobCm = 2.0f;
+	constexpr float PaxPantHz = 2.4f;
+	constexpr float PaxPantLeanDeg = 8.0f;
+	constexpr float PaxPantRockDeg = 2.0f;
+
 	/** Player-facing band names and the ArtStyle mood colours. */
 	const TCHAR* PaxMoodBandLabel(EPassengerMoodBand Band)
 	{
@@ -534,6 +557,16 @@ void APassengerCharacter::Tick(float DeltaSeconds)
 	FaceCamera(MoodText);
 	FaceCamera(SpeechText);
 
+	// Stage 8 (every machine, cosmetic): the tired stowaway's pant bob, and its pant / scamper loop kept going
+	if (NetState.bStowaway)
+	{
+		if (IsStowawayPanting())
+		{
+			ApplyMeshPose();
+		}
+		KeepStowawayLoopPlaying();
+	}
+
 	// The want bubble sits beside the face, on the reader's right
 	if (bHaveCamera && WantIcon && WantIcon->IsVisible() && MoodIcon)
 	{
@@ -573,6 +606,60 @@ void APassengerCharacter::OnRep_NetState()
 {
 	PlayStateSounds();
 	RefreshBody();
+}
+
+bool APassengerCharacter::IsStowawayPanting() const
+{
+	return NetState.bStowaway && !NetState.bRemoved && NetState.StowawayState == EStowawayState::Tired
+		&& NetState.Reaction == EPassengerReaction::None && !NetState.CarriedBy && !NetState.Seat;
+}
+
+void APassengerCharacter::ApplyMeshPose()
+{
+	if (!bPoseMeshForReactions || !GetMesh() || !bMeshBaseCaptured)
+	{
+		return;
+	}
+	FQuat Pose = MeshBaseRotation.Quaternion();
+	FVector Offset = MeshBaseLocation;
+	switch (NetState.Reaction)
+	{
+	case EPassengerReaction::KnockedDown:
+	case EPassengerReaction::Thrown:
+		Pose = FQuat(FVector::ForwardVector, UE_HALF_PI) * Pose;
+		break;
+	case EPassengerReaction::GettingUp:
+		Pose = FQuat(FVector::ForwardVector, UE_HALF_PI * 0.5f) * Pose;
+		break;
+	case EPassengerReaction::Stumble:
+		Pose = FQuat(FVector::RightVector, FMath::DegreesToRadians(15.0f)) * Pose;
+		break;
+	default:
+		if (NetState.bAsleep && !NetState.CarriedBy)
+		{
+			// Stage 13: lying down asleep (placeholder pose until an AnimBP plays the bench lie)
+			Pose = FQuat(FVector::ForwardVector, UE_HALF_PI) * Pose;
+		}
+		else if (NetState.Seat)
+		{
+			Offset.Z -= SeatedMeshDropCm;
+		}
+		else if (IsStowawayPanting())
+		{
+			// Stage 8 (2P test): the tired stowaway pants: bent forward from the feet, the body bobbing with each breath
+			// (procedural, local clock: cosmetic only; Tick re-poses it every frame while it pants)
+			using namespace TTMPassengerCharLocal;
+			const double LocalNow = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+			const float Breath = FMath::Sin(static_cast<float>(FMath::Fmod(LocalNow * PaxPantHz, 1.0)) * UE_TWO_PI);
+			Offset.Z -= PaxPantBobCm * (0.5f + 0.5f * Breath);
+			Pose = FQuat(FVector::RightVector, FMath::DegreesToRadians(PaxPantLeanDeg + PaxPantRockDeg * Breath)) * Pose;
+		}
+		break;
+	}
+	// Simulated proxies (every client) re-place the mesh each frame from the cached base offset (network smoothing):
+	// cache the pose there too, or clients see a seated passenger standing on the seat (Docs/Gotchas.md)
+	CacheInitialMeshOffset(Offset, Pose.Rotator());
+	GetMesh()->SetRelativeLocationAndRotation(Offset, Pose.Rotator());
 }
 
 void APassengerCharacter::RefreshBody()
@@ -644,39 +731,7 @@ void APassengerCharacter::RefreshBody()
 		}
 	}
 
-	if (bPoseMeshForReactions && GetMesh() && bMeshBaseCaptured)
-	{
-		FQuat Pose = MeshBaseRotation.Quaternion();
-		FVector Offset = MeshBaseLocation;
-		switch (NetState.Reaction)
-		{
-		case EPassengerReaction::KnockedDown:
-		case EPassengerReaction::Thrown:
-			Pose = FQuat(FVector::ForwardVector, UE_HALF_PI) * Pose;
-			break;
-		case EPassengerReaction::GettingUp:
-			Pose = FQuat(FVector::ForwardVector, UE_HALF_PI * 0.5f) * Pose;
-			break;
-		case EPassengerReaction::Stumble:
-			Pose = FQuat(FVector::RightVector, FMath::DegreesToRadians(15.0f)) * Pose;
-			break;
-		default:
-			if (NetState.bAsleep && !NetState.CarriedBy)
-			{
-				// Stage 13: lying down asleep (placeholder pose until an AnimBP plays the bench lie)
-				Pose = FQuat(FVector::ForwardVector, UE_HALF_PI) * Pose;
-			}
-			else if (NetState.Seat)
-			{
-				Offset.Z -= SeatedMeshDropCm;
-			}
-			break;
-		}
-		// Simulated proxies (every client) re-place the mesh each frame from the cached base offset (network smoothing):
-		// cache the pose there too, or clients see a seated passenger standing on the seat (Docs/Gotchas.md)
-		CacheInitialMeshOffset(Offset, Pose.Rotator());
-		GetMesh()->SetRelativeLocationAndRotation(Offset, Pose.Rotator());
-	}
+	ApplyMeshPose();
 
 	// The over-head rows drop with the seated pose
 	const float RowDrop = (NetState.Seat && NetState.Reaction == EPassengerReaction::None) ? SeatedMeshDropCm : 0.0f;
@@ -2423,11 +2478,84 @@ void APassengerCharacter::ThinkFollow(double Now)
 	}
 
 	APassengerAIController* AI = GetPassengerController();
-	if (AI && Dist > Tuning.LeadFollowDistanceCm + 15.0f && (!AI->IsWalking() || Now >= NextRepathTime))
+	if (!AI)
+	{
+		return;
+	}
+
+	// Leader on the other side of the hold/cabin doorway: line up on the door's axis on this side, then step straight
+	// through its centre. A plain follow path hugs the door frame and the capsule snagged on it ~3.5 s (2P test).
+	FVector DoorGoal = FVector::ZeroVector;
+	const uint8 DoorPhase = Dist > Tuning.LeadFollowDistanceCm + 15.0f ? PickLeadDoorWaypoint(Leader, DoorGoal) : 0;
+	if (DoorPhase != 0)
+	{
+		if (DoorPhase != LeadDoorPhase || !AI->IsWalking() || Now >= NextRepathTime)
+		{
+			if (DoorPhase == 1)
+			{
+				AI->WalkTo(DoorGoal, TTMPassengerCharLocal::PaxLeadDoorAcceptCm);
+			}
+			else
+			{
+				AI->StepTo(DoorGoal, TTMPassengerCharLocal::PaxLeadDoorAcceptCm);
+			}
+			NextRepathTime = Now + 0.5;
+		}
+		LeadDoorPhase = DoorPhase;
+		return;
+	}
+	if (LeadDoorPhase != 0)
+	{
+		// Through: back to following the leader now
+		LeadDoorPhase = 0;
+		NextRepathTime = 0.0;
+	}
+
+	if (Dist > Tuning.LeadFollowDistanceCm + 15.0f && (!AI->IsWalking() || Now >= NextRepathTime))
 	{
 		AI->FollowActor(Leader, Tuning.LeadFollowDistanceCm);
 		NextRepathTime = Now + 0.5;
 	}
+}
+
+uint8 APassengerCharacter::PickLeadDoorWaypoint(const APawn* Leader, FVector& OutGoal) const
+{
+	using namespace TTMPassengerCharLocal;
+
+	const AEvaAirlock* Airlock = AEvaAirlock::Get(this);
+	if (!Airlock || !Leader || Airlock->IsInnerSealed())
+	{
+		return 0;
+	}
+	const FVector Here = GetActorLocation();
+	const bool bHereInHold = Airlock->ContainsPoint(Here);
+	if (bHereInHold == Airlock->ContainsPoint(Leader->GetActorLocation()))
+	{
+		return 0;
+	}
+
+	// The door's axis is the airlock's X (+X aft, from the cabin into the hold)
+	FVector Centre = Airlock->GetInnerDoorCentre();
+	Centre.Z = Here.Z;
+	const FVector Axis = Airlock->GetActorForwardVector().GetSafeNormal2D();
+	if (Axis.IsNearlyZero())
+	{
+		return 0;
+	}
+	const FVector MySide = bHereInHold ? Axis : -Axis;
+
+	const FVector FromCentre = Here - Centre;
+	const float Along = FVector::DotProduct(FromCentre, MySide);
+	const float Lateral = (FromCentre - MySide * Along).Size2D();
+	if (Along > PaxLeadDoorApproachCm + PaxLeadDoorAcceptCm || Lateral > PaxLeadDoorLineUpCm)
+	{
+		// Far from the door or off its axis: path to the line-up point on this side
+		OutGoal = Centre + MySide * PaxLeadDoorApproachCm;
+		return 1;
+	}
+	// Lined up: straight through to the matching point on the leader's side (it switches back to following once across)
+	OutGoal = Centre - MySide * PaxLeadDoorApproachCm;
+	return 2;
 }
 
 void APassengerCharacter::ThinkReaction(double Now)
@@ -4204,7 +4332,7 @@ void APassengerCharacter::InitStowaway(const FPassengerRosterEntry& InLook, cons
 	CommitNetState();
 }
 
-void APassengerCharacter::StowawayReveal(const FTransform& At, float RunDelaySeconds, const TCHAR* Line)
+void APassengerCharacter::StowawayReveal(const FTransform& At, float RunDelaySeconds, const TCHAR* Line, const FVector& StepOutDir)
 {
 	if (!HasAuthority() || !IsStowawayHidden() || NetState.bRemoved)
 	{
@@ -4216,6 +4344,9 @@ void APassengerCharacter::StowawayReveal(const FTransform& At, float RunDelaySec
 	BoltStartTime = Now + FMath::Max(0.0f, RunDelaySeconds);
 	GoalUntil = BoltStartTime + Tuning.StowawayFirstBoltSeconds;
 	NextFleePlanTime = 0.0;
+	bHasFleeTarget = false;
+	FleeCommitUntil = 0.0;
+	BoltStepOutDir = StepOutDir.GetSafeNormal2D();
 
 	// Back to full size (RefreshBody reads the state), then out where it was found, landing on the floor
 	RefreshBody();
@@ -4252,6 +4383,9 @@ void APassengerCharacter::StowawayStartBolt(float Seconds, const TCHAR* Line)
 	BoltStartTime = Now;
 	GoalUntil = Now + Seconds;
 	NextFleePlanTime = 0.0;
+	bHasFleeTarget = false;
+	FleeCommitUntil = 0.0;
+	BoltStepOutDir = FVector::ZeroVector;
 	EnsureCanMove();
 	SetWalkSpeed(GetStowawayRunSpeed());
 	if (Line)
@@ -4368,6 +4502,50 @@ bool APassengerCharacter::IsCornered(const TArray<APawn*>& Crew) const
 			}
 		}
 	}
+
+	// Pinched (2P test): one crew member each side of it in the same room (hold or cabin): no way past, it gives up
+	const AEvaAirlock* Airlock = AEvaAirlock::Get(this);
+	const bool bHereInHold = Airlock && Airlock->ContainsPoint(Here);
+	for (int32 First = 0; First < Crew.Num(); ++First)
+	{
+		const FVector ToFirst = Crew[First]->GetActorLocation() - Here;
+		if (ToFirst.Size2D() > Tuning.StowawayPinchRadiusCm || (Airlock && Airlock->ContainsPoint(Crew[First]->GetActorLocation()) != bHereInHold))
+		{
+			continue;
+		}
+		for (int32 Second = First + 1; Second < Crew.Num(); ++Second)
+		{
+			const FVector ToSecond = Crew[Second]->GetActorLocation() - Here;
+			if (ToSecond.Size2D() > Tuning.StowawayPinchRadiusCm || (Airlock && Airlock->ContainsPoint(Crew[Second]->GetActorLocation()) != bHereInHold))
+			{
+				continue;
+			}
+			if (FVector::DotProduct(ToFirst.GetSafeNormal2D(), ToSecond.GetSafeNormal2D()) < TTMPassengerCharLocal::PaxPinchDot)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool APassengerCharacter::IsFleeBlocked(const TArray<APawn*>& Crew) const
+{
+	const FVector Here = GetActorLocation();
+	const FVector RunDir = (FleeTarget - Here).GetSafeNormal2D();
+	if (!bHasFleeTarget || RunDir.IsNearlyZero())
+	{
+		return false;
+	}
+	for (const APawn* Member : Crew)
+	{
+		const FVector ToMember = Member->GetActorLocation() - Here;
+		if (ToMember.Size2D() <= Tuning.StowawayFleeBlockedAheadCm
+			&& FVector::DotProduct(ToMember.GetSafeNormal2D(), RunDir) > TTMPassengerCharLocal::PaxFleeAheadDot)
+		{
+			return true;
+		}
+	}
 	return false;
 }
 
@@ -4468,15 +4646,57 @@ void APassengerCharacter::ThinkBolt(double Now)
 	}
 
 	APassengerAIController* AI = GetPassengerController();
-	if (AI && (Now >= NextFleePlanTime || !AI->IsWalking()))
+	if (!AI)
 	{
-		NextFleePlanTime = Now + Tuning.StowawayRepathSeconds;
-		SetWalkSpeed(GetStowawayRunSpeed());
-		FVector Target;
-		if (PickFleeTarget(Target, Crew))
+		return;
+	}
+	const FVector Here = GetActorLocation();
+
+	// Out of the rack first: a straight step along the spot's +X into the aisle (it bumped round the rack bags when it
+	// pathed from inside the rack), then the normal flee
+	if (!BoltStepOutDir.IsNearlyZero())
+	{
+		if (!bHasFleeTarget)
 		{
-			AI->WalkTo(Target, 50.0f);
+			SetWalkSpeed(GetStowawayRunSpeed());
+			FleeTarget = Here + BoltStepOutDir * TTMPassengerCharLocal::PaxRackStepOutCm;
+			bHasFleeTarget = true;
+			FleeCommitUntil = Now + TTMPassengerCharLocal::PaxRackStepOutMaxSeconds;
+			AI->StepTo(FleeTarget, TTMPassengerCharLocal::PaxLeadDoorAcceptCm);
+			return;
 		}
+		if (AI->IsWalking() && Now < FleeCommitUntil && FVector::Dist2D(Here, FleeTarget) > TTMPassengerCharLocal::PaxLeadDoorAcceptCm)
+		{
+			return;
+		}
+		BoltStepOutDir = FVector::ZeroVector;
+		bHasFleeTarget = false;
+	}
+
+	// Commit to a flee target for StowawayFleeCommitSeconds (2P test: re-planning every 0.8 s with one crew member at
+	// each end shuttled it back and forth through the inner door). A new plan comes sooner only when the walk ended,
+	// the target is reached, or a crew member steps into its way.
+	const bool bWalkOver = !bHasFleeTarget || !AI->IsWalking() || FVector::Dist2D(Here, FleeTarget) <= TTMPassengerCharLocal::PaxFleeReachedCm;
+	const bool bCommitOver = Now >= FleeCommitUntil && Now >= NextFleePlanTime;
+	const double LastPlanTime = NextFleePlanTime - Tuning.StowawayRepathSeconds;
+	const bool bBlocked = Now - LastPlanTime >= TTMPassengerCharLocal::PaxFleeBlockedReplanGapSeconds && IsFleeBlocked(Crew);
+	if (!bWalkOver && !bCommitOver && !bBlocked)
+	{
+		return;
+	}
+
+	NextFleePlanTime = Now + Tuning.StowawayRepathSeconds;
+	SetWalkSpeed(GetStowawayRunSpeed());
+	FVector Target;
+	if (PickFleeTarget(Target, Crew) && AI->WalkTo(Target, 50.0f))
+	{
+		FleeTarget = Target;
+		bHasFleeTarget = true;
+		FleeCommitUntil = Now + Tuning.StowawayFleeCommitSeconds;
+	}
+	else
+	{
+		bHasFleeTarget = false;
 	}
 }
 
@@ -4516,5 +4736,21 @@ void APassengerCharacter::UpdateStowawayLoops()
 	if (Wanted)
 	{
 		StowawayLoopAudio = UGameplayStatics::SpawnSoundAttached(Wanted, GetCapsuleComponent());
+	}
+	else if (NetState.bStowaway && !NetState.bRemoved && NetState.StowawayState == EStowawayState::Tired && !PantSound
+		&& GetNetMode() != NM_DedicatedServer)
+	{
+		UE_LOG(LogPassengers, Warning, TEXT("[Stowaway] %s is tired but /Game/Audio/SFX/SFX_StowawayPant did not load: no pant sound."),
+			*NetState.DisplayName);
+	}
+	UE_LOG(LogPassengers, Verbose, TEXT("[Stowaway] %s loop: %s."), *NetState.DisplayName, *GetNameSafe(Wanted));
+}
+
+void APassengerCharacter::KeepStowawayLoopPlaying()
+{
+	// The wave may have been imported without Looping (the 2P test heard no pant): start it again when it ends
+	if (StowawayLoopSound && (!IsValid(StowawayLoopAudio) || !StowawayLoopAudio->IsPlaying()))
+	{
+		StowawayLoopAudio = UGameplayStatics::SpawnSoundAttached(StowawayLoopSound, GetCapsuleComponent());
 	}
 }

@@ -48,8 +48,9 @@ namespace TTMTicketCheckLocal
 	constexpr float TicketChadSizePx = 24.0f;
 	const FVector2D TicketDoodleAt(20.0f, 56.0f);
 	constexpr float TicketDoodleSize = 72.0f;
-	const FVector2D TicketNameAt(110.0f, 66.0f);
-	const FVector2D TicketDestinationAt(110.0f, 112.0f);
+	// 2P test: 4 px lower than first drawn (the name and the destination sat 2-3 px into their PASSENGER / TO labels)
+	const FVector2D TicketNameAt(110.0f, 70.0f);
+	const FVector2D TicketDestinationAt(110.0f, 116.0f);
 	const FVector2D TicketSeatAt(415.0f, 88.0f);
 	const FVector2D TicketTargetAt(415.0f, 146.0f);
 	constexpr float TicketValueMaxWidth = 230.0f;
@@ -419,13 +420,18 @@ void UTicketCheckComponent::RevealStowaway(APassengerCharacter* Stowaway, APlaye
 		return;
 	}
 
-	// The rack: it stands up where the case stood, sheds the case (left lying open) and runs
+	// The rack: it stands up where the case stood, sheds the case (left lying open) and runs: first straight out along
+	// the spot's +X arrow (toward the aisle), facing that way, then the normal flee pathing
+	FRotator Facing = Stowaway->GetActorRotation();
+	FVector StepOut = FVector::ZeroVector;
 	if (AStowawayRackSpot* Rack = FindRackSpot())
 	{
 		Rack->SetCaseShed(true);
+		Facing = FRotator(0.0f, Rack->GetActorRotation().Yaw, 0.0f);
+		StepOut = Rack->GetActorForwardVector();
 	}
 	const FVector Floor = Stowaway->GetActorLocation() - FVector(0.0f, 0.0f, Stowaway->GetSimpleCollisionHalfHeight());
-	Stowaway->StowawayReveal(FTransform(Stowaway->GetActorRotation(), Floor), TicketRackRunDelay, TEXT("Hey! That's MINE!"));
+	Stowaway->StowawayReveal(FTransform(Facing, Floor), TicketRackRunDelay, TEXT("Hey! That's MINE!"), StepOut);
 }
 
 void UTicketCheckComponent::PunchTicket(APassengerCharacter* Passenger, APlayerController* By)
@@ -672,6 +678,16 @@ FString UTicketCheckComponent::BuildDebugLine(const UObject* WorldContextObject,
 		const FStowawayManifestEntry& Entry = State.Stowaways[Index];
 		Line += FString::Printf(TEXT("%s%s (%s%s)"), Index > 0 ? TEXT(", ") : TEXT(""), *GetStowawaySpotName(Entry.Spot),
 			*GetStowawayStateName(Entry.State), Entry.bFined ? TEXT(", fined") : TEXT(""));
+	}
+	// The boarding line's "unknown bag" stays on in flight (the suitcase with legs is not on the bag manifest)
+	int32 UnknownBags = 0;
+	for (const FStowawayManifestEntry& Entry : State.Stowaways)
+	{
+		UnknownBags += (Entry.Spot == EStowawaySpot::Rack && Entry.State == EStowawayState::Hidden) ? 1 : 0;
+	}
+	if (UnknownBags > 0)
+	{
+		Line += FString::Printf(TEXT(" | %d unknown bag%s"), UnknownBags, UnknownBags == 1 ? TEXT("") : TEXT("s"));
 	}
 	const bool bLoose = State.Stowaways.ContainsByPredicate([](const FStowawayManifestEntry& Entry)
 	{

@@ -807,6 +807,20 @@ struct FPassengerRunTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0.1", Units = "Seconds"))
 	float StowawayRepathSeconds = 0.8f;
 
+	/** Once it picks a flee target it keeps running for it at least this long (no shuttling back and forth between two
+	 *  crew), unless a crew member steps into its way (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float StowawayFleeCommitSeconds = 3.0f;
+
+	/** "In its way": a crew member within this (2D) ahead of it, toward its flee target, breaks the commitment (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayFleeBlockedAheadCm = 200.0f;
+
+	/** Pinched: two crew members in its room (hold or cabin), both within this (2D) and on opposite sides of it: it
+	 *  gives up as if cornered (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayPinchRadiusCm = 600.0f;
+
 	/** The toilet door rattles this long before it bursts open (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
 	float CubicleRattleSeconds = 1.0f;

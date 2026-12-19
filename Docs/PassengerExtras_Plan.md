@@ -937,8 +937,25 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
   the fine marked "(fees)"); the fine itself is the ledger line.
 - **The outside state:** `SetStowaway(true)` at the spawn; a caught stowaway keeps it (stage 9 clears it on a sale).
 - **Debug:** `StowawaySpawn [Toilet|Rack]`, `StowawayReveal`, `StowawayTire` (added), `PaxVerify <Id|All>` (punches as
-  you, so your machine shows the card), `TicketStatus`; HUD line `Tickets 3/4 verified | souls 5 | stowaway: Rack (hidden)`.
+  you, so your machine shows the card), `TicketStatus`; HUD line `Tickets 3/4 verified | souls 5 | stowaway: Rack (hidden)`,
+  plus `| 1 unknown bag` while the rack stowaway is hidden (in flight too).
 - **Physics:** nothing new for physics-netcode. The lead and the carry are the built ones; there is no struggle.
+- **2P test fixes (18 Dec 2026):**
+  - The cubicle's door leaves ignore pawns while the door is open (they block while shut); the shed open case never
+    blocks pawns. Every machine sets it from the replicated state.
+  - The bolt commits to a flee target for `StowawayFleeCommitSeconds` (3 s). It re-plans sooner only when the walk
+    ends, the target is reached (80 cm) or a crew member is within `StowawayFleeBlockedAheadCm` (2 m) ahead toward it.
+  - **Pinched** counts as cornered: two crew in its room (hold or cabin), both within `StowawayPinchRadiusCm` (6 m),
+    on opposite sides of it. It gives up and pants.
+  - **Led through the inner door** (every led passenger, not only the stowaway): with the leader across the
+    hold/cabin doorway, it paths to a line-up point 80 cm from the door's centre on its own side, then steps straight
+    through to the matching point on the far side, then follows again.
+  - **The pant (every machine, cosmetic):** the tired stowaway leans 8 degrees forward from the feet and bobs 2 cm at
+    2.4 breaths a second. The pant / scamper loop restarts when its wave ends, so a wave imported without Looping
+    still keeps going. A warning is logged if `SFX_StowawayPant` did not load.
+  - **Rack reveal:** it stands facing the spot's +X and first steps 110 cm straight along it (at most 1.5 s). Then it
+    flees as normal.
+  - **Pass card:** the name and the destination are drawn 4 px lower.
 
 ---
 
