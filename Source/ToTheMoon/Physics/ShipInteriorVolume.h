@@ -157,14 +157,14 @@ struct FShipDraftParams
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", ClampMax="1"))
 	float FarScale = 0.25f;
 
-	/** Burst with the inner door sealed (the Express Disembarkation lever, or a pop or blowout with bulkhead A shut): the
-	 *  hold is a small sealed room emptying through the door, so the pull keeps this share of full strength at RangeCm
-	 *  instead of FarScale. 1 = the whole hold gets the full burst (design: everything loose in the hold goes out). */
+	/** Jettison burst (the Express Disembarkation lever, sealed or with the interlock open; not a pop or an event
+	 *  blowout): bodies in the hold keep this share of full strength at RangeCm instead of FarScale. 1 = the whole hold
+	 *  gets the full burst (design: everything loose in the hold goes out). Bags in the luggage rack are never pulled. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="0", ClampMax="1"))
 	float HoldBurstFarScale = 1.f;
 
-	/** Same hold-only burst: this share of each body's own floor friction is cancelled at its base (like the launch
-	 *  rumble's FloorGripRelief), so a crate far from the door slides instead of sticking or tipping. 0 = off. */
+	/** Same jettison burst, bodies in the hold: this share of each body's own floor friction is cancelled at its base
+	 *  (like the launch rumble's FloorGripRelief), so a crate far from the door slides instead of sticking or tipping. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="0", UIMax="1.5"))
 	float HoldBurstGripRelief = 1.f;
 
@@ -539,6 +539,12 @@ private:
 	double NextJoltTime = 0.0;
 	/** Last draft state logged: quiet because the hold is vented by the airlock cycle (ship layout pass). */
 	bool bLoggedDraftVented = false;
+
+	/** Server: the current draft has logged its jettison (whole-hold) burst line. */
+	bool bLoggedDraftJettison = false;
+
+	/** Server: a jettison burst is running now (the lever's burst phase, UInFlightEventComponent::IsJettisonSource). */
+	bool IsJettisonBurstNow() const;
 	bool bLoggedBodyCap = false;
 
 	/** Server: most bodies pushed in one frame during the current shake/draft (for the stop log). */

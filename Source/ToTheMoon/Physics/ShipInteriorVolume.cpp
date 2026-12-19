@@ -8,6 +8,7 @@
 #include "Physics/ShipRumbleCameraShake.h"
 #include "Flight/ShipNavComponent.h"
 #include "EVA/EvaGameplayAccess.h"
+#include "Passengers/InFlightEventComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/ArrowComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -431,12 +432,23 @@ void AShipInteriorVolume::StartDraft(const FVector& DoorwayCentre, const FVector
 	NextBodyRefreshTime = 0.0;
 	RefreshBodies();
 	ForceNetUpdate();
-	const bool bHoldBurstAtStart = bBurst && !NetState.bDraftStartVented && TTMEvaAccess::IsHoldSealedOff(this);
-	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft started (%s) at %s, outward %s, %d body candidate(s)%s%s"),
+	bLoggedDraftJettison = false;
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft started (%s) at %s, outward %s, %d body candidate(s)%s"),
 		bBurst ? TEXT("burst, then steady") : TEXT("steady"), *DoorwayCentre.ToCompactString(), *Outward.ToCompactString(), CachedBodies.Num(),
-		NetState.bDraftStartVented ? TEXT(", the hold already vented (quiet)") : TEXT(""),
-		bHoldBurstAtStart ? *FString::Printf(TEXT(", inner door sealed: hold burst at x%.2f to %.0f cm, grip relief %.2f"),
-			DraftTuning.HoldBurstFarScale, DraftTuning.RangeCm, DraftTuning.HoldBurstGripRelief) : TEXT(""));
+		NetState.bDraftStartVented ? TEXT(", the hold already vented (quiet)") : TEXT(""));
+}
+
+bool AShipInteriorVolume::IsJettisonBurstNow() const
+{
+	// The burst's cause lives with the in-flight events (the lever path sets it the same frame it pops the door, after
+	// StartDraft): asked here each tick instead of passed through the door pop
+	const UInFlightEventComponent* Events = UInFlightEventComponent::Get(this);
+	if (!Events)
+	{
+		return false;
+	}
+	const FBlowoutNetState& State = Events->GetBlowoutState();
+	return State.Phase == EBlowoutPhase::Burst && UInFlightEventComponent::IsJettisonSource(State.Source);
 }
 
 bool AShipInteriorVolume::IsDraftQuietByVent(double Now) const
@@ -908,15 +920,22 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 	float DraftAccelG = 0.f;
 	const bool bDraftVented = IsDraftQuietByVent(Now);
 	const bool bDraftHoldOnly = NetState.bDrafting && !bDraftVented && TTMEvaAccess::IsHoldSealedOff(this);
-	bool bDraftHoldBurst = false;
+	bool bDraftJettisonBurst = false;
 	if (NetState.bDrafting && !bDraftVented)
 	{
 		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
 		DraftAccelG = bInBurst ? DraftTuning.BurstAccelG : DraftTuning.SteadyAccelG;
-		// The sealed hold empties through the door (the lever): the whole hold gets the burst, not only the first metres.
-		// With the plain distance fade a crate 6 m in (Lvl_PassengerRun's hold centre) felt 0.8 g against floor friction
-		// 0.8 and never moved.
-		bDraftHoldBurst = bInBurst && bDraftHoldOnly;
+		// A jettison (the lever) empties the hold through the door: the whole hold gets the burst, not only the first
+		// metres. With the plain distance fade a crate 6 m in (Lvl_PassengerRun's hold centre) felt 0.8 g against floor
+		// friction 0.8 and never moved. Design call [19 Dec 2026]: lever and interlock only; a pop or an event blowout
+		// keeps the fade, sealed hold or not.
+		bDraftJettisonBurst = bInBurst && IsJettisonBurstNow();
+		if (bDraftJettisonBurst && !bLoggedDraftJettison)
+		{
+			bLoggedDraftJettison = true;
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft: jettison burst, the whole hold at x%.2f to %.0f cm, grip relief %.2f (racked bags stay)"),
+				DraftTuning.HoldBurstFarScale, DraftTuning.RangeCm, DraftTuning.HoldBurstGripRelief);
+		}
 	}
 	if (!NetState.bDrafting)
 	{
@@ -988,12 +1007,14 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 			if (!Direction.IsNearlyZero())
 			{
 				const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, Direction), DraftTuning.MaxSpeedCmS);
-				const float FarScale = bDraftHoldBurst ? DraftTuning.HoldBurstFarScale : DraftTuning.FarScale;
+				// The jettison's whole-hold pull is for the hold only (with the interlock open the cabin keeps the fade)
+				const bool bWholeHold = bDraftJettisonBurst && (bDraftHoldOnly || TTMEvaAccess::IsInAirlockRoom(this, Centre));
+				const float FarScale = bWholeHold ? DraftTuning.HoldBurstFarScale : DraftTuning.FarScale;
 				const float Falloff = FMath::Lerp(1.f, FarScale, FMath::Clamp(Distance / DraftTuning.RangeCm, 0.f, 1.f));
 				Accel += Direction * (DraftAccelG * Gravity * Falloff * SpeedScale);
 				// Hold burst: cancel the floor friction at the base (where it acts), so the burst slides a crate toward the
 				// door instead of only tipping it over its bottom edge (see the launch rumble's FloorGripRelief)
-				if (bDraftHoldBurst && DraftTuning.HoldBurstGripRelief > 0.f)
+				if (bWholeHold && DraftTuning.HoldBurstGripRelief > 0.f)
 				{
 					const FVector Flat = Direction.GetSafeNormal2D();
 					BaseAccel += Flat * (DraftTuning.HoldBurstGripRelief * ShipVolumeBodyFriction(Body) * Gravity * SpeedScale);
