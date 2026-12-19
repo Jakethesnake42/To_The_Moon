@@ -24,6 +24,10 @@ come out the same in both), then merges them under the mixed-run rules:
 
 Solo mixed contracts carry 2 passengers (Carry-on, Suitcase) and 2 crates (Small, Fragile); "CREW OF 2+ RECOMMENDED".
 
+14c (19 Dec 2026): the passenger with freight. Mr. Vandersnoot (P-02) owns the Fragile crate: its dents cost him mood,
+the CheckCrate want sends him to the hold to worry, and the receipt sets his mood (+10 intact, 0 on a bad receipt).
+See freight_hook(); --no-fretter plays the run without him (an ordinary Fragile crate).
+
 Run from the repo root:  python Tools/EconomySim/mixed_sim.py [--players 2] [--runs 10000] [--no-damage]
 Exit code 1 if a mixed-run rule (M numbers) fails.
 """
@@ -157,9 +161,141 @@ def turnaround(cfg, players, plan, unload_s, refuel_s_by, speed):
     return unb, plan_of, tl
 
 
+# --- 14c: the passenger with freight (Docs/MixedRuns_Plan.md, the mixed-run twists 1; economy item 5) ---------------
+# Mr. Vandersnoot (P-02, seat 1B, index 1) owns the Fragile crate. The numbers are the Freight.* rows in
+# Data/Milestone5_Mixed.csv plus the built Delta.WantServed (+15, Reassure), Delta.OwnBagDented (-8) and
+# Delta.OwnBagLost (-25). The crate's state comes from the cargo sim (Crate.loose / shifted / dent_at / outcome). The
+# CheckCrate want opens on a dent, on a loose crate's slide, or on the once-a-flight roll (sign off, Cruise); at most
+# one at a time; the dent and slide triggers wait out the cooldown. Answered within Freight.IgnoreSeconds and the crate
+# strapped and undented: served (+15). Otherwise he walks to it (at once if the crew is there, else after the ignore
+# time) and worries until someone gets him back. GUESSES (playtest):
+FRETTER = True                                      # --no-fretter: before 14c (an ordinary Fragile crate)
+FRET_CRATE = "Fragile"                              # C-03
+FRET_PAX = 1                                        # P-02 in the roster order
+FRET_WALK_S = (pax.SEAT_TO_INNER_M + 5) / pax.PAX_MS   # seat 1B, the inner door, about 5 m of hold to his crate
+FRET_LEAD_S = (pax.SEAT_TO_INNER_M + 5) / pax.LEAD_MS  # led back to a seat
+FRET_FIX_S = cargo.STRAP_S_PER_CRATE + 1            # strap it in front of him, then hold Use 1 s ("That's better.")
+FRET_NOTICE_S = (10, 40)                            # nobody answered: until someone sees him gone and walks aft (x speed)
+FRET_SLIDE_AGAIN_P = 0.5                            # a crate left loose slides 30 cm again after the cooldown
+FRET_DAMAGED_DELTA = None                           # None = the spec (a dented crate sets him to BadReceiptMood); a number
+                                                    # = the softer option priced for Jake (a mood hit instead)
+FRET_SHOULD_WAIT_AT_PAD = False                     # the Should: he waits at the pad, so a bad receipt keeps his lounge gain
+
+
+def freight_hook(cfg, cp, pp, players, crate_of, tl):
+    """The fretter for one mixed run. crate_of(final) gives his crate's Crate (the in-flight state, or the outcome the
+    receipt reads). Returns (hook for passenger_sim.simulate, the stats dict it fills)."""
+    st = dict(trips=0, served=0, worry=0.0, receipt="", in_hold_burst=False, opened=0, band="gone")
+    sp = pp["speed"]
+    serve = pp["serve"] * (pax.SOLO_SERVE_MULT if players == 1 else 1.0)
+    strap_p = 0.5 + 0.5 * pp["serve"]                # a crew that answers mostly straps the loose crate in front of him
+    T = cfg["CruiseSeconds.Passenger"]
+    E = cfg.get("InFlightEventsSeconds.Passenger", 30)
+    burst = T + cfg.get("BlowoutWarningStartSeconds", 10) + cfg.get("BlowoutWarningSeconds", 3)
+
+    def flight(x, rng, D):
+        c = crate_of(False)
+        if c is None or c.outcome == "forfeited":
+            if c is not None:
+                x.mood += D("OwnBagLost")              # "My crate! It's still on the dock!" (at lift-off)
+            return
+        if c.dent_at == "board":
+            x.mood += D("OwnBagDented")
+        t_slide = rng.uniform("fret.slide_t", 0.0, T) if c.shifted else None
+        trig = []
+        if t_slide is not None:
+            trig.append((t_slide, "slide"))
+        if not pp.get("sign_on") and rng.random("fret.roll") < cfg["Freight.CheckRollChance"]:
+            lo = max(pax.SIGN_OFF_AFTER_S, cfg.get("Freight.RollMinSeconds", 10))
+            trig.append((rng.uniform("fret.roll_t", lo, max(lo, cfg.get("Freight.RollMaxSeconds", 60))), "roll"))
+        trig.sort()
+        loose = c.loose and c.outcome != "lost"
+        dented = c.dent_at == "board"
+        free_at, next_dent_slide, k = 0.0, 0.0, 0
+        while trig:
+            t, why = trig.pop(0)
+            k += 1
+            if why == "slide":
+                if not loose:
+                    continue
+                if c.dent_at == "flight" and not dented:
+                    dented = True
+                    x.mood += D("OwnBagDented")
+                t = max(t, next_dent_slide)
+            t = max(t, free_at)                       # at most one want at a time
+            if t >= T + E or pax.clamp(x.mood) < cfg["BandMin.Upset"] or x.status != "aboard":
+                continue                              # past Arrival, Furious (no wants) or gone
+            st["opened"] += 1
+            answered = rng.random(f"fret.answer.{k}") < serve
+            d = rng.uniform(f"fret.delay.{k}", *pax.SERVE_DELAY_S) * sp
+            if answered and d < cfg["Freight.IgnoreSeconds"] and not loose and not dented:
+                x.mood += D("WantServed")             # "Oh, good. Thank you."
+                st["served"] += 1
+                free_at = t + d
+                next_dent_slide = free_at + cfg["Freight.CooldownSeconds"]
+                continue
+            with_him = answered and d < cfg["Freight.IgnoreSeconds"]
+            go = t + (d if with_him else cfg["Freight.IgnoreSeconds"])
+            arrive = go + FRET_WALK_S
+            fix_t = arrive if with_him else arrive + rng.uniform(f"fret.notice.{k}", *FRET_NOTICE_S) * sp
+            if loose and rng.random(f"fret.strap.{k}") < strap_p:
+                loose = False                         # strapped in front of him
+                back = fix_t + FRET_FIX_S * sp
+            elif dented or loose:
+                back = fix_t + FRET_LEAD_S * sp       # "It's DENTED!": led back by the hand
+            else:
+                back = fix_t + 1.0 * sp               # strapped and fine: hold Use 1 s and he walks back
+            dur = back - arrive
+            worry = max(cfg["Freight.WorryCapPerTrip"],
+                        cfg["Freight.WorryDelta"] * int(dur // cfg["Freight.WorryTickSeconds"]))
+            x.mood += worry
+            st["trips"] += 1
+            st["worry"] += worry
+            if arrive <= burst <= back:
+                x.in_hold_at_burst = True
+                st["in_hold_burst"] = True
+            free_at = back + FRET_WALK_S
+            next_dent_slide = free_at + cfg["Freight.CooldownSeconds"]
+            if loose and c.shifted and rng.random(f"fret.again.{k}") < FRET_SLIDE_AGAIN_P:
+                trig.append((next_dent_slide + rng.uniform(f"fret.again_t.{k}", 0, 20), "slide"))
+                trig.sort()
+
+    def receipt(x, r, D):
+        if x.status != "aboard":
+            return
+        c = crate_of(True)
+        if c is None:
+            return
+        if c.outcome == "delivered" and not c.damaged:
+            x.mood += cfg["Freight.IntactDelta"]       # "Splendid!"
+            st["receipt"] = "intact"
+            return
+        st["receipt"] = "bad"
+        if FRET_DAMAGED_DELTA is not None and c.outcome == "delivered":
+            x.mood += FRET_DAMAGED_DELTA               # the softer option for a dented crate (not the spec)
+            return
+        gain = 0.0
+        sh = r.shore
+        if sh is not None and sh.gains and FRET_PAX < len(sh.gains):
+            before = FRET_SHOULD_WAIT_AT_PAD or tl.get("u", 0.0) <= sh.free_start
+            gain = sh.gains[FRET_PAX] if before else 0.0
+        x.mood = cfg["Freight.BadReceiptMood"] + gain  # "Look at it! LOOK at it!"
+
+    def hook(stage, plist, rng, D, r):
+        if len(plist) <= FRET_PAX:
+            return
+        x = plist[FRET_PAX]
+        if stage == "flight":
+            flight(x, rng, D)
+        else:
+            receipt(x, r, D)
+            st["band"] = pax.band_of(cfg, pax.clamp(x.mood)) if x.status == "aboard" else "gone"
+    return hook, st
+
+
 class MixedBill:
     __slots__ = ("pay", "bonuses", "fees", "net", "ratio", "stamp", "blocked", "late", "dmg", "base_net",
-                 "turnaround_s")
+                 "turnaround_s", "fret")
 
 
 def stamp_of(cfg, net, best, blocked):
@@ -215,6 +351,13 @@ def _mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
 
     speed = pp.get("speed", 1.0)
     unb, plan_of, tl = turnaround(cfg, players, plan, unload_s, refuel_s_by, speed)
+    fret = None
+    if FRETTER and FRET_CRATE in CRATES[k] and PAX_N[k] > FRET_PAX:
+        def crate_of(final):
+            o_ = hold_run(used["u"], used["r"]) if final and "u" in used and "r" in used else hold_run(players, players)
+            return next((c for c in o_.crates if c.type == FRET_CRATE), None)
+        hook, fret = freight_hook(cfg, cp, pp, players, crate_of, tl)
+        pp = dict(pp, freight_hook=hook)
 
     # --- the cabin (its shore leave timeline asks the turnaround plan for the door, the herders and the hold's jobs) ---
     saved_bags, saved_n = pax.BAGS, cfg["PassengerCount"]
@@ -306,6 +449,7 @@ def _mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
     b.late = dict(boarding=boarding_late, preflight=preflight_late, unload=o.unload_late, shore=r.shore_late,
                   pump=pump_late)
     b.turnaround_s = max(t_end, f_end)
+    b.fret = fret
     b.dmg = None
     total_dmg = 0.0
     towed = False
@@ -394,12 +538,14 @@ def main():
     ap.add_argument("--old-layout", action="store_true", help="the 15 m ship's walks (before the 26 m layout)")
     ap.add_argument("--cabin-rack", action="store_true", help="bags to the cabin's luggage rack (17 Dec timing; the "
                     "rack is in the hold since 14a)")
+    ap.add_argument("--no-fretter", action="store_true", help="before 14c: the Fragile crate has no owner aboard")
     ap.add_argument("--solo-full", action="store_true", help="a solo player gets the full contract (3 crates, 4 "
                     "passengers) at the Combo Saver rate, as built until the solo contract (Should) exists")
     a = ap.parse_args()
     pax.set_layout(old=a.old_layout, rack="cabin" if a.cabin_rack else "hold")
-    global SOLO_FULL
+    global SOLO_FULL, FRETTER
     SOLO_FULL = a.solo_full
+    FRETTER = not a.no_fretter
     cfg = load(a.m3, a.m4, a.m4f, a.csv)
     N, S, P = a.runs, a.seed, a.players
     damage = not a.no_damage
@@ -493,6 +639,30 @@ def main():
         print(fmt(f"split x{pl}", sp) + f" {beats:>7.1%} {sp['turn']:>7.0f}")
         print(fmt(f"together x{pl}", tg) + f" {'':>7} {tg['turn']:>7.0f}")
 
+    fret = {}
+    if FRETTER:
+        print(f"\n5b. The passenger with freight (14c, Mr. Vandersnoot and the Fragile crate), {P} players: per run; "
+              f"'cost' = mean net without him minus with him (same dice)\n  {'profile':<10} {'opened':>7} {'served':>7} "
+              f"{'trips':>6} {'worry':>6} {'burst':>6} {'bad rcpt':>8} {'his band (H/F/Un/Up/Fu)':>26} {'cost':>6}")
+        for name in ("clean", "sloppy", "chaotic"):
+            dp = dmg.PROFILES[name] if damage else None
+            on = run_many(cfg, cargo.PROFILES[name], pax.PROFILES[name], P, N // 2, S, dp)
+            FRETTER = False
+            off = run_many(cfg, cargo.PROFILES[name], pax.PROFILES[name], P, N // 2, S, dp)
+            FRETTER = True
+            n = len(on)
+            f = lambda key: sum(b.fret[key] for b in on) / n  # noqa: E731
+            bad = sum(b.fret["receipt"] == "bad" for b in on) / n
+            bands = "/".join(f"{sum(b.fret['band'] == bn for b in on) / n:.0%}"
+                             for bn in ("Happy", "Fine", "Uneasy", "Upset", "Furious"))
+            cost = statistics.mean(b.net for b in off) - statistics.mean(b.net for b in on)
+            fret[name] = dict(cost=cost, mean_on=statistics.mean(b.net for b in on),
+                              mean_off=statistics.mean(b.net for b in off), bad=bad)
+            print(f"  {name:<10} {f('opened'):>7.2f} {f('served'):>7.2f} {f('trips'):>6.2f} {f('worry'):>6.1f} "
+                  f"{f('in_hold_burst'):>6.1%} {bad:>8.1%} {bands:>26} {cost:>6.0f}")
+        print("  (opened / served / trips: CheckCrate wants a run; worry: his mood a run; burst: runs he is by his crate "
+              "when a blowout would burst; bad rcpt: his crate Damaged, Undelivered, Lost or Forfeited)")
+
     print("\n6. Mixed-run rules")
     c, sl, ch = prof["clean"], prof["sloppy"], prof["chaotic"]
     check("M1", best >= 1.5 * 2500, f"a perfect mixed run pays at least 1.5x a perfect single run ({best:.0f} vs 2500)")
@@ -529,6 +699,13 @@ def main():
     check("M14", all(m < t_mean and q < tp for q, m, _ in ts),
           f"no Turnaround shortcut pays, per run or per minute (best per minute: '{bp[2]}' {bp[0]:.0f}/min, "
           f"{bp[1]:.0f} a run, vs thorough {tp:.0f}/min, {t_mean:.0f})")
+    if fret:
+        fare = cfg["Fare"] * pay_mult(cfg, P)
+        worst = max((v["cost"], k) for k, v in fret.items())
+        check("M15", worst[0] < fare,
+              f"the crate owner is a mood swing, not a money trap: on average he never costs a crew more than his own "
+              f"fare ({fare:.0f}; most: {worst[1]} {worst[0]:+.0f}; clean {fret['clean']['cost']:+.0f}, "
+              f"sloppy {fret['sloppy']['cost']:+.0f})")
     two, four = size[("clean", 2)], size[("clean", 4)]
     check("M11", abs(four["mean"] - two["mean"]) <= 0.05 * two["mean"],
           f"pay does not scale with crew size: 4 players earn within 5% of 2 ({four['mean']:.0f} vs {two['mean']:.0f})")

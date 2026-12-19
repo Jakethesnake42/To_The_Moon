@@ -302,6 +302,7 @@ class Pax:
     beh: str = ""                        # stage 13 round-up behaviour (Back / Engrossed / Stubborn / Asleep / Lost)
     reported: bool = False               # stage 11: spacewalk report filed (once per person per mission)
     bonused: bool = False                # stage 11: rescue bonus paid (Event only, once per person per mission)
+    in_hold_at_burst: bool = False       # 14c: the fretter is by his crate in the hold when the blowout bursts
 
 
 @dataclass
@@ -862,6 +863,9 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
     # --- Cruise: wants, smooth flight ---------------------------------------------------------------------------------
     if moods:
         cruise(cfg, p, pax, rng, D)
+    hook = p.get("freight_hook")      # mixed runs 14c: the passenger with freight (mixed_sim.py prices his trips)
+    if hook is not None and moods:
+        hook("flight", pax, rng, D, r)
 
     # --- In-flight Events: the blowout (stage 11, the 26 m ship) ------------------------------------------------------
     chance = BLOWOUT_CHANCE if BLOWOUT_CHANCE is not None else cfg.get("BlowoutChance", 0.5)
@@ -879,6 +883,10 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
             if x is farm:
                 x.belted = False
                 pulled.append((x, 1.0))           # stood in the hold at the burst on purpose
+                continue
+            if x.in_hold_at_burst:
+                pulled.append((x, EJECT_P_HOLD))  # 14c: by his crate in the hold; a sealed inner door does not help
+                x.belted = False
                 continue
             if x.stretching_at_events:
                 # still in the aisle from a Stretch when Cruise ended: the lit sign walks them back to their seat, and
@@ -1017,6 +1025,9 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
             if x.status == "fetched":
                 r.fee("Airlock and recovery", cfg["TugFetchFee"])
                 r.stamp_blockers += 1
+
+    if hook is not None and moods and not stage7:
+        hook("receipt", pax, rng, D, r)  # 14c: the receipt freezes at the signature; his crate's outcome sets his mood
 
     # --- Refuel (the cargo model, simplified) ---------------------------------------------------------------------
     need = cargo.full_fill_litres(cfg)

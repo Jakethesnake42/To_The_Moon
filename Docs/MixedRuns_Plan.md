@@ -483,6 +483,12 @@ third card row. Nothing for 14a.
 5. **The fretter (14c):** add CSV rows for the worry (-1 per 5 s, cap -15 a trip), the intact delivery (+10), the
    Furious set to 0 on a bad receipt, the 50% once-a-flight roll, the 20 s ignore time and the 30 s cooldown. Price the
    fret trips (served want +15 or the worry) in the sim and check M3 and M4.
+   **Done [economy, 19 Dec 2026]:** twelve `Freight.*` rows in `Data/Milestone5_Mixed.csv` (they match the
+   `FPassengerRunTuning` fields, the 10-60 s roll window included). In the sim his trips cost almost nothing; the bad
+   receipt is the price (the Fragile crate is dented in about a quarter of clean runs). He costs a clean pair about
+   121 a run and a sloppy pair 190. M3 holds (69% EXEMPLARY), M4 holds (sloppy pair 9% losses, solo sloppy 29%), and
+   new rule M15 (he never costs more than his own fare) passes. Softer option if playtests find it harsh: Damaged = -30
+   instead of 0 (costs a clean pair 26). See `Docs/Economy.md` "Mixed runs 14c".
 6. **Two freight owners (14d):** with the oversize owner fretting too, check M4 (sloppy crews). If it fails, the
    oversize owner keeps the bag rules only (dents -8, lost -25) and no Furious on the receipt.
 7. **Shortcut: the horn with nobody ashore.** A crew can leave everyone belted and sound the horn early, skipping the
