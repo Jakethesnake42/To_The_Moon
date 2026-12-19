@@ -1,7 +1,8 @@
 """Adds the passenger stage 8 attach sockets to the passenger mannequin SKM_Manny_Simple (Brief_Stage8_Stowaway.md 4b, 5).
 
   CoatSocket    on pelvis    SM_Stowaway_CoatSkirt   the coat's waist centre at its belt top
-  CollarSocket  on neck_01   SM_Stowaway_Collar      the collar's base ring centre
+  CoatTopSocket on spine_03  SM_Stowaway_CoatTop     spine_03's own position, upright (the shell is built round it)
+  CollarSocket  on neck_01   SM_Stowaway_Collar      the collar's base ring centre (on the coat top's neck ring)
   ShadesSocket  on head      SM_Stowaway_Shades      the frame's back, 1 cm in front of the face
   PassHand      on hand_r    SM_Pax_BoardingPass(_Punched)   the card's Grip in the fingers
 
@@ -27,7 +28,8 @@ import unreal
 MESH = '/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple'
 UPRIGHT = {   # name: (bone, component-space location cm); rotation: +X forward (component +Y), +Z up
     'CoatSocket': ('pelvis', (0.0, 2.5, 104.0)),
-    'CollarSocket': ('neck_01', (0.0, -0.5, 154.0)),
+    'CoatTopSocket': ('spine_03', (0.0, 4.25, 113.42)),
+    'CollarSocket': ('neck_01', (0.0, -0.5, 157.0)),
     'ShadesSocket': ('head', (0.0, 15.0, 166.5)),
 }
 RELATIVE = {   # name: (bone, relative location cm, relative rotator (pitch, yaw, roll))

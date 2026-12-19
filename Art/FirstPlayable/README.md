@@ -2230,6 +2230,13 @@ StowawayScamper).
   floor at the centre of its +X edge (the case's back bottom edge), the halves reach to X -80; spawn at pitch -90 and
   tip to 0. Two UCX boxes. `SM_Stowaway_Newspaper`: pivot the fold centre, +X the masthead side; eyeholes cut through.
 - Import: `--set Stage8` (headless; all new assets).
+- **Review 1 (coat):** new `SM_Stowaway_CoatTop` on `CoatTopSocket` (spine_03, at the bone): a 16-sided shell lofted 2 cm
+  off the mannequin's torso from Z 101 to the neck (`COAT_TOP_PROFILE`, measured by `measure_manny_torso.py` from the
+  exported FBX), lapels, 2 x 3 buttons, epaulettes and a storm flap placed by ray casts onto the shell. The skirt is 60
+  long, vents only in the lower 25 (front, 8 wide) and 20 (back, 6 wide). The collar is 11 tall, flared to r 15, 0.5
+  bevel, smooth, and `CollarSocket` moved up to component Z 157 (on the coat top's neck ring). The snap-brim's crown is
+  r 11 -> 9.5, 14 tall, so the head stays inside when it is pulled low. The stowaway previews show Review 1 D (the
+  HatMesh 3 cm forward, 2 lower, pitch -6: `HAT_STOW_*`). Import `--set Stage8Coat`.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 

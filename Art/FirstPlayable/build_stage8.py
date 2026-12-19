@@ -27,7 +27,7 @@ S8 = {}
 S8C = None
 S8_BUDGET = {'SM_Cabin_PurserHooks': 700, 'SM_Cabin_PurserHooks_OnOrder': 80, 'SM_Tool_TicketPunch': 900,
              'SM_Tool_TicketPunch_Body': 900, 'SM_Tool_TicketPunch_Lever': 250, 'SM_Pax_BoardingPass': 60,
-             'SM_Pax_BoardingPass_Punched': 120, 'SM_Stowaway_CoatSkirt': 400, 'SM_Stowaway_Collar': 220,
+             'SM_Pax_BoardingPass_Punched': 120, 'SM_Stowaway_CoatSkirt': 400, 'SM_Stowaway_CoatTop': 500, 'SM_Stowaway_Collar': 220,
              'SM_Pax_Hat_SnapBrim': 350, 'SM_Stowaway_Shades': 200, 'SM_Stowaway_Newspaper': 150,
              'SM_Stowaway_Case': 1100, 'SM_Stowaway_Case_Open': 900}
 SX8 = -640.0                                   # the stage 8 studio (Blender X, m): near the origin, clear of the refit studio
@@ -39,15 +39,22 @@ MANNY_BONES = {   # bone: (location, X axis, Y axis, Z axis), component space
     'pelvis': ((0.0, 2.28, 95.90), (0.0, -0.063, 0.998), (0.0, 0.998, 0.063), (-1.0, 0.0, 0.0)),
     'neck_01': ((0.0, -1.57, 152.80), (0.0, 0.238, 0.971), (0.0, 0.971, -0.238), (-1.0, 0.0, 0.0)),
     'head': ((0.0, 0.66, 162.58), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0)),
+    'spine_03': ((0.0, 4.25, 113.42), (0.0, -0.063, 0.998), (0.0, 0.998, 0.063), (-1.0, 0.0, 0.0)),
     'hand_r': ((-47.77, 15.70, 104.47), (0.458, -0.622, 0.635), (0.646, -0.258, -0.719), (0.611, 0.739, 0.284)),
 }
 S8_SOCKETS = {   # name: (bone, component-space location cm) for the upright sockets
     'CoatSocket': ('pelvis', (0.0, 2.5, 104.0)),     # the coat's waist centre at its belt top (the torso narrows here)
-    'CollarSocket': ('neck_01', (0.0, -0.5, 154.0)),  # the collar's base ring centre, on the shoulders
+    'CoatTopSocket': ('spine_03', (0.0, 4.25, 113.42)),  # the coat top's frame: spine_03's position, upright (Review 1 A)
+    'CollarSocket': ('neck_01', (0.0, -0.5, 157.0)),  # the collar's base ring centre, on the coat top's neck ring
     'ShadesSocket': ('head', (0.0, 15.0, 166.5)),     # the frame's back, 1 cm in front of the face (face front y 14)
 }
 PASSHAND_REL = ((-14.0, 2.0, 0.0), 180.0)       # on hand_r: in the fingers (bone -X runs to the fingertips), yaw 180
 HAT_REL = ((12.0, -1.3, -0.3), (-4.2, 76.7, -91.0))   # BP_PassengerCharacter's HatMesh on `head`: loc, (pitch, yaw, roll)
+# Review 1 D (gameplay-coder / editor-operator: the stowaway's HatMesh transform): on top of HAT_REL, 3.5 cm lower along
+# the hat's up, 3 cm forward and 6 deg further forward (UE pitch -6 in the hat's frame; the brief's 3-4 cm and 12 deg put the brim over
+# the lenses and the head through the crown). Shown in the previews; the mesh is unchanged
+HAT_STOW_FWD, HAT_STOW_DROP, HAT_STOW_PITCH = 3.0, 2.0, -6.0   # the head sits 3 cm ahead of the fedora's crown axis
+HAT_STOW_ADJ = T(HAT_STOW_FWD / 100, 0, -HAT_STOW_DROP / 100) @ R(0, -HAT_STOW_PITCH, 0)
 
 
 def _s8_asset(name, note, nocol=False, tool=False):
@@ -291,156 +298,246 @@ def _s8_pass(name, punched):
 
 
 # ================================================================ 5. the stowaway's props
+COAT_N = 12                                      # the skirt's sides
+COAT_D = 0.8                                     # its depth (X) = 0.8 x its width radius (Y)
+COAT_ROWS = ((0.0, 0.210), (-0.35, 0.2333), (-0.40, 0.2367), (-0.60, 0.250))   # (z, width radius): 60 long (Review 1 B)
+COAT_VENTS = {0: (-0.35, 0.040), COAT_N // 2: (-0.40, 0.030)}   # column: (apex z, half width at the hem): front 25 up, 8
+                                                                # wide; back 20 up, 6 wide (Review 1 B)
+
+
+def _coat_ring(z, r, inset):
+    """One skirt ring: {column: {side: (x, y, z)}}; a vent column below its apex has two vertices (side -1, +1), the
+    gap between them opening linearly to the hem."""
+    out = {}
+    for k in range(COAT_N):
+        th = 2 * math.pi * k / COAT_N
+        pt = lambda t: ((COAT_D * r - inset) * math.cos(t), (r - inset) * math.sin(t), z)
+        v = COAT_VENTS.get(k)
+        if v and z < v[0] - 1e-6:
+            hw = v[1] * (v[0] - z) / (v[0] - COAT_ROWS[-1][0])
+            out[k] = {s: pt(th + s * hw / r) for s in (-1, 1)}
+        else:
+            out[k] = {-1: pt(th), 1: pt(th)}
+    return out
+
+
 def _s8_coat():
     a = _s8_asset('SM_Stowaway_CoatSkirt', 'The stowaway\'s trench skirt (Rock Dust, Rock Shadow lining): a 12-sided tube '
-                  'from the waist (r 21 wide, 16.8 deep) to the hem (r 25 / 20) 52 below, front and back vents 8 wide in '
-                  'the lower half, a 5 cm Rock Shadow belt with a chrome buckle and two tie ends. Pivot: the waist centre '
-                  'at the belt top; +X forward, +Z up. Mount: CoatSocket (pelvis). No collision.', nocol=True)
-    N, D = 12, 0.8                                       # sides; depth (X) = 0.8 x the width radius (Y)
-    rows = ((0.0, 0.21), (-0.26, 0.23), (-0.52, 0.25))
-    VENT = 0.04                                          # half width of the vents at the hem
-
-    def ring(z, r, inset, split):
-        out = []
-        for k in range(N):
-            th = 2 * math.pi * k / N
-            if split and k in (0, N // 2):
-                dth = VENT / r
-                for s_ in ((-1, 1) if k == 0 else (-1, 1)):
-                    t2 = th + s_ * dth
-                    out.append(((D * r - inset) * math.cos(t2), (r - inset) * math.sin(t2), z, k, s_))
-            else:
-                out.append(((D * r - inset) * math.cos(th), (r - inset) * math.sin(th), z, k, 0))
-        return out
-
-    def shell(inset, flip):
+                  'from the waist (r 21 wide, 16.8 deep) to the hem (r 25 / 20) 60 below (just under the knee), a front '
+                  'vent in the lower 25 (8 wide at the hem) and a back vent in the lower 20 (6 wide), a 5 cm Rock Shadow '
+                  'belt with a chrome buckle and two tie ends. Pivot: the waist centre at the belt top; +X forward, +Z '
+                  'up. Mount: CoatSocket (pelvis). No collision.', nocol=True)
+    N = COAT_N
+    for inset, sw, outward in ((0.0, 'RockDust', True), (0.008, 'RockShadow', False)):
         bm = bmesh.new()
-        R0 = [bm.verts.new(p[:3]) for p in ring(*rows[0], inset, False)]
-        R1 = [bm.verts.new(p[:3]) for p in ring(*rows[1], inset, False)]
-        hem = ring(*rows[2], inset, True)
-        R2v = [bm.verts.new(p[:3]) for p in hem]
-        # per segment k -> k+1 the hem vertex on each side: the split vertices pick the side facing the segment
-        def hv(k, side):                                 # side +1: the vertex used by segment k (start), -1 by k-1 (end)
-            k %= N
-            for i, p in enumerate(hem):
-                if p[3] == k and (p[4] == 0 or p[4] == side):
-                    return R2v[i]
-
-        def face(vs):
-            bm.faces.new(list(reversed(vs)) if flip else vs)
-        for k in range(N):
-            j = (k + 1) % N
-            face((R0[k], R0[j], R1[j], R1[k]))
-            face((R1[k], R1[j], hv(j, -1), hv(k, 1)))
-        return bm, R2v, hem
-
-    out_bm, _, _ = shell(0.0, False)
-    bmesh.ops.recalc_face_normals(out_bm, faces=out_bm.faces)
-    out_bm.normal_update()
-    for f in out_bm.faces:                               # outward (from the tube's axis)
-        c = f.calc_center_median()
-        if f.normal.dot(Vector((c.x, c.y, 0))) < 0:
-            f.normal_flip()
-    a.add(out_bm, 'RockDust')
-    in_bm, _, _ = shell(0.008, True)
-    for f in in_bm.faces:                                # inward (the lining)
-        c = f.calc_center_median()
-        if f.normal.dot(Vector((c.x, c.y, 0))) > 0:
-            f.normal_flip()
-    a.add(in_bm, 'RockShadow')
-    # the hem lip and the vent edges: quads from the outer to the inner surface
-    lip = bmesh.new()
-    ho = ring(*rows[2], 0.0, True)
-    hi = ring(*rows[2], 0.008, True)
-    mo = ring(*rows[1], 0.0, False)
-    mi = ring(*rows[1], 0.008, False)
-    n2 = len(ho)
-    for i in range(n2):
-        j = (i + 1) % n2
-        if ho[i][3] == ho[j][3]:                          # the vent gap: no lip across it
-            continue
-        lip.faces.new([lip.verts.new(p[:3]) for p in (ho[i], ho[j], hi[j], hi[i])])
-    for k in (0, N // 2):
-        for s_ in (-1, 1):
-            po = next(p for p in ho if p[3] == k and p[4] == s_)
-            pi_ = next(p for p in hi if p[3] == k and p[4] == s_)
-            lip.faces.new([lip.verts.new(p[:3]) for p in (po, mo[k], mi[k], pi_)])
-    lip.normal_update()
-    for f in lip.faces:                                  # face down and out of the gaps (seen from below / the vent)
-        c = f.calc_center_median()
-        if abs(f.normal.z) > 0.5:
-            if f.normal.z > 0:
+        rings = []
+        for z, r in COAT_ROWS:
+            ring = {}
+            for k, sides in _coat_ring(z, r, inset).items():
+                if sides[-1] == sides[1]:
+                    v = bm.verts.new(sides[1])
+                    ring[k] = {-1: v, 1: v}
+                else:
+                    ring[k] = {sd: bm.verts.new(p) for sd, p in sides.items()}
+            rings.append(ring)
+        for A, B in zip(rings, rings[1:]):
+            for k in range(N):
+                j = (k + 1) % N
+                vs = [A[k][1], A[j][-1], B[j][-1], B[k][1]]
+                uniq = [v for i, v in enumerate(vs) if v not in vs[:i]]
+                bm.faces.new(uniq if outward else list(reversed(uniq)))
+        bm.normal_update()
+        for f in bm.faces:
+            c = f.calc_center_median()
+            if (f.normal.dot(Vector((c.x / COAT_D, c.y, 0))) > 0) != outward:
                 f.normal_flip()
-        elif f.normal.y * c.y > 0:                       # the vent edges face into the gap (toward y = 0)
+        a.add(bm, sw)
+    # the hem lip and the vent edges: outer to inner, facing down / into the gap
+    lip = bmesh.new()
+    O = [_coat_ring(z, r, 0.0) for z, r in COAT_ROWS]
+    I = [_coat_ring(z, r, 0.008) for z, r in COAT_ROWS]
+    quads = []
+    for k in range(N):
+        j = (k + 1) % N
+        quads.append(((O[-1][k][1], O[-1][j][-1], I[-1][j][-1], I[-1][k][1]), Vector((0, 0, -1))))
+    for k, (zap, hw) in COAT_VENTS.items():
+        th = 2 * math.pi * k / N
+        rows = [i for i, (z, _) in enumerate(COAT_ROWS) if z <= zap + 1e-6]
+        for s in (-1, 1):
+            for i0, i1 in zip(rows, rows[1:]):
+                    quads.append(((O[i0][k][s], O[i1][k][s], I[i1][k][s], I[i0][k][s]), None))
+    for q, want in quads:
+        f = lip.faces.new([lip.verts.new(p) for p in q])
+        f.normal_update()
+        c = f.calc_center_median()
+        if want is None:                                   # a vent edge: face the gap's centre line
+            k = min(COAT_VENTS, key=lambda kk: abs(math.atan2(math.sin(math.atan2(c.y, c.x / COAT_D) - 2 * math.pi * kk / N),
+                                                               math.cos(math.atan2(c.y, c.x / COAT_D) - 2 * math.pi * kk / N))))
+            th = 2 * math.pi * k / N
+            r = math.hypot(c.x / COAT_D, c.y)
+            want = Vector((COAT_D * r * math.cos(th), r * math.sin(th), c.z)) - c
+        if f.normal.dot(want) < 0:
             f.normal_flip()
     a.add(lip, 'RockDust')
     # the belt (5 cm, its top closes the gap to the body) and the buckle, the two tie ends
-    belt = _s8_ell(D * 0.216, 0.216, N)
+    belt = _s8_ell(COAT_D * 0.216, 0.216, N)
     a.add(bm_rim(belt, _s8_ell(0.115, 0.15, N), -0.05, 0.002), 'RockShadow')
-    a.add(bm_box(0.008, 0.06, 0.05, 0.004, 1), 'ChromeTrim', (D * 0.216 + 0.002, 0, -0.025))
-    a.add(bm_box(0.006, 0.036, 0.03), 'RockShadow', (D * 0.216 + 0.004, 0, -0.025))
+    a.add(bm_box(0.008, 0.06, 0.05, 0.004, 1), 'ChromeTrim', (COAT_D * 0.216 + 0.002, 0, -0.025))
+    a.add(bm_box(0.006, 0.036, 0.03), 'RockShadow', (COAT_D * 0.216 + 0.004, 0, -0.025))
     for sy, rx in ((-1, 6), (1, -5)):
-        a.add(bm_box(0.005, 0.03, 0.15), 'RockShadow', mat=T(D * 0.222 + 0.004, sy * 0.022, -0.105) @ R(rx, -4, 0))
+        a.add(bm_box(0.005, 0.03, 0.15), 'RockShadow', mat=T(COAT_D * 0.222 + 0.004, sy * 0.022, -0.105) @ R(rx, -4, 0))
 
 
 def _s8_collar():
     a = _s8_asset('SM_Stowaway_Collar', 'The stowaway\'s turned-up collar: an open ring of 10 segments (70 deg gap at '
-                  'the front), r 10 at the base to r 14 at the top, 14 tall, 1.5 thick, rounded tips; Rock Dust outside, '
-                  'Rock Shadow inside. Pivot: the base ring centre; +X forward, +Z up. Mount: CollarSocket (neck_01). '
-                  'No collision.', nocol=True)
+                  'the front), 11 tall, r 10 at the base flaring to r 15 at the top, 1.5 thick, every edge rounded '
+                  '(0.5 bevel, smooth), the tips lower and rounded; Rock Dust outside, Rock Shadow inside. Pivot: the '
+                  'base ring centre; +X forward, +Z up. Mount: CollarSocket (neck_01). No collision.', nocol=True)
     NS, GAP, TH = 10, 70.0, 0.015
     angs = [math.radians(GAP / 2 + (360 - GAP) * k / NS) for k in range(NS + 1)]
-    prof = [(0.0, 0.10), (0.075, 0.122), (0.14, 0.14)]                       # (z, r): a slight outward curve
-    def top_z(k):                                                            # the rounded tips: the last columns drop
-        return {0: 0.112, 1: 0.133, NS - 1: 0.133, NS: 0.112}.get(k, 0.14)
+    OUT_PROF = ((0.0, 0.100), (0.065, 0.110), (0.110, 0.150))   # (z, outer radius): the flare (Review 1 C)
+    tipdrop = {0: 0.030, 1: 0.008, NS - 1: 0.008, NS: 0.030}
 
-    def col(k, inset):
-        t = angs[k]
-        out = []
-        for z, r in prof:
-            z_ = z if z < 0.1 else top_z(k)
-            out.append(((r - inset) * math.cos(t), (r - inset) * math.sin(t), z_))
-        return out
-    o, i_ = bmesh.new(), bmesh.new()
-    CO = [[o.verts.new(p) for p in col(k, 0.0)] for k in range(NS + 1)]
-    CI = [[i_.verts.new(p) for p in col(k, TH)] for k in range(NS + 1)]
-    CIo = [[o.verts.new(p) for p in col(k, TH)] for k in range(NS + 1)]     # inner copies for the top rim / caps (outer swatch)
-    COi = [[i_.verts.new(p) for p in col(k, 0.0)] for k in range(NS + 1)]   # outer copies for the bottom rim (inner swatch)
+    def section(k):
+        """The cross-section at column k: outer bottom..top, then inner top..bottom, (r, z), offset along the normal."""
+        drop = tipdrop.get(k, 0.0)
+        prof = [(r, z * (1 - drop / 0.110)) for z, r in OUT_PROF]
+        inner = []
+        for i, (r, z) in enumerate(prof):
+            p0 = prof[max(i - 1, 0)]
+            p1 = prof[min(i + 1, len(prof) - 1)]
+            t = Vector((p1[0] - p0[0], p1[1] - p0[1])).normalized()
+            n = Vector((t.y, -t.x))                          # outward (+r)
+            inner.append((r - TH * n.x, z - TH * n.y))
+        return prof + list(reversed(inner))
+    bm = bmesh.new()
+    cols = []
+    for k in range(NS + 1):
+        c, s = math.cos(angs[k]), math.sin(angs[k])
+        cols.append([bm.verts.new((r * c, r * s, z)) for r, z in section(k)])
+    m = len(cols[0])
     for k in range(NS):
-        for r in range(len(prof) - 1):
-            o.faces.new((CO[k][r], CO[k + 1][r], CO[k + 1][r + 1], CO[k][r + 1]))
-            i_.faces.new((CI[k][r], CI[k][r + 1], CI[k + 1][r + 1], CI[k + 1][r]))
-        o.faces.new((CO[k][-1], CO[k + 1][-1], CIo[k + 1][-1], CIo[k][-1]))      # top rim
-        i_.faces.new((COi[k][0], CI[k][0], CI[k + 1][0], COi[k + 1][0]))         # bottom rim
-    for k, s_ in ((0, 1), (NS, -1)):                                              # the end caps (the tips)
-        for r in range(len(prof) - 1):
-            q = (CO[k][r], CO[k][r + 1], CIo[k][r + 1], CIo[k][r])
-            o.faces.new(q if s_ > 0 else tuple(reversed(q)))
-    for bm_, outward in ((o, True), (i_, False)):
-        bm_.normal_update()
-        for f in bm_.faces:
-            c = f.calc_center_median()
-            radial = Vector((c.x, c.y, 0)).normalized()
-            if abs(f.normal.z) > 0.7:                      # rims: top up, bottom down
-                if (f.normal.z > 0) != (c.z > 0.05):
-                    f.normal_flip()
-            elif abs(f.normal.dot(radial)) > 0.5:          # walls: outer out, inner in
-                if (f.normal.dot(radial) > 0) != outward:
-                    f.normal_flip()
-            elif f.normal.dot(Vector((1, 0, 0))) < 0:      # the tip caps face the front gap
-                f.normal_flip()
-    a.add(o, 'RockDust')
-    a.add(i_, 'RockShadow')
+        for i in range(m):
+            j = (i + 1) % m
+            bm.faces.new((cols[k][i], cols[k + 1][i], cols[k + 1][j], cols[k][j]))
+    bm.faces.new(cols[0])
+    bm.faces.new(list(reversed(cols[NS])))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bevel_sharp(bm, 0.005, 1)
+    # swatch by side: faces looking out of the ring (and the rims, tips) Rock Dust, faces looking in Rock Shadow
+    bm.normal_update()
+    inner = bmesh.new()
+    outer = bmesh.new()
+    for f in bm.faces:
+        c = f.calc_center_median()
+        radial = Vector((c.x, c.y, 0)).normalized()
+        dst = inner if f.normal.dot(radial) < -0.5 else outer
+        vs = [dst.verts.new(v.co) for v in f.verts]
+        dst.faces.new(vs)
+    bm.free()
+    for b_ in (outer, inner):
+        bmesh.ops.remove_doubles(b_, verts=b_.verts, dist=1e-6)
+        a.add(b_, 'RockDust' if b_ is outer else 'RockShadow', smooth_angle=50)
+
+
+# ---- the coat's top (Review 1 A): a shell 2 cm off the mannequin's torso, lofted from its measured cross-sections
+COAT_TOP_PROFILE = (   # (z, depth centre x, extent along 16 directions from +X, CCW), m; measure_manny_torso.py
+    (1.010, 0.0190, (0.1168, 0.1224, 0.1458, 0.1558, 0.1630, 0.1611, 0.1515, 0.1382, 0.1168, 0.1382, 0.1515, 0.1611, 0.1630, 0.1558, 0.1458, 0.1224)),
+    (1.170, 0.0382, (0.1094, 0.1113, 0.1225, 0.1317, 0.1406, 0.1368, 0.1283, 0.1200, 0.1094, 0.1200, 0.1283, 0.1368, 0.1406, 0.1317, 0.1225, 0.1113)),
+    (1.250, 0.0243, (0.1326, 0.1397, 0.1433, 0.1503, 0.1645, 0.1662, 0.1677, 0.1458, 0.1326, 0.1458, 0.1677, 0.1662, 0.1645, 0.1503, 0.1433, 0.1397)),
+    (1.330, 0.0132, (0.1501, 0.1585, 0.1627, 0.1694, 0.1850, 0.1991, 0.1927, 0.1690, 0.1501, 0.1690, 0.1927, 0.1991, 0.1850, 0.1694, 0.1627, 0.1585)),
+    (1.400, 0.0061, (0.1421, 0.1531, 0.1602, 0.1694, 0.1681, 0.1948, 0.1950, 0.1686, 0.1421, 0.1686, 0.1950, 0.1948, 0.1681, 0.1694, 0.1602, 0.1531)),
+    (1.455, -0.0027, (0.1255, 0.1347, 0.1531, 0.1687, 0.1657, 0.1812, 0.1804, 0.1547, 0.1255, 0.1547, 0.1804, 0.1812, 0.1657, 0.1687, 0.1531, 0.1347)),
+    (1.495, -0.0112, (0.1015, 0.1138, 0.1441, 0.1690, 0.1695, 0.1752, 0.1633, 0.1357, 0.1015, 0.1357, 0.1633, 0.1752, 0.1695, 0.1690, 0.1441, 0.1138)),
+    (1.525, -0.0179, (0.0835, 0.0855, 0.1138, 0.1401, 0.1557, 0.1577, 0.1447, 0.1158, 0.0835, 0.1158, 0.1447, 0.1577, 0.1557, 0.1401, 0.1138, 0.0855)),
+    (1.550, -0.0103, (0.0761, 0.0756, 0.0786, 0.1107, 0.1258, 0.1322, 0.1239, 0.1019, 0.0761, 0.1019, 0.1239, 0.1322, 0.1258, 0.1107, 0.0786, 0.0756)),
+)
+COAT_TOP_GAP = 0.02                               # off the body everywhere
+COAT_TOP_NECK = (1.565, -0.005, 0.090)            # the last ring closes in round the neck under the collar: z, x, r
+
+
+def _coat_top_rings():
+    """The shell's rings in character-local metres (the character faces +X, +Y its left)."""
+    rings = []
+    for z, cx, h in COAT_TOP_PROFILE:
+        rings.append([(cx + (e + COAT_TOP_GAP) * math.cos(2 * math.pi * k / 16),
+                       (e + COAT_TOP_GAP) * math.sin(2 * math.pi * k / 16), z) for k, e in enumerate(h)])
+    z, cx, r = COAT_TOP_NECK
+    rings.append([(cx + r * math.cos(2 * math.pi * k / 16), r * math.sin(2 * math.pi * k / 16), z) for k in range(16)])
+    return rings
+
+
+def _s8_coat_top():
+    from mathutils.bvhtree import BVHTree
+    a = _s8_asset('SM_Stowaway_CoatTop', 'The trench coat\'s top (Rock Dust): a 16-sided shell lofted 2 cm off the '
+                  'mannequin\'s torso from 3 cm under the belt to the neck, notched lapels (Rock Shadow undersides), '
+                  'double-breasted 2 x 3 Rock Shadow buttons, an epaulette with a button on each shoulder and a storm '
+                  'flap on the wearer\'s right chest. Pivot: CoatTopSocket (spine_03, component (0, 4.25, 113.42)); +X '
+                  'forward, +Z up. No collision.', nocol=True)
+    S = Vector((0.0425, 0.0, 1.1342))              # the socket in character-local metres: every part is built there
+    P = T(*(-S))
+    rings = _coat_top_rings()
+    bm = bmesh.new()
+    R_ = [[bm.verts.new(p) for p in ring] for ring in rings]
+    for A, B in zip(R_, R_[1:]):
+        for k in range(16):
+            j = (k + 1) % 16
+            bm.faces.new((A[k], A[j], B[j], B[k]))
+    bm.normal_update()                             # lower ring -> upper ring, CCW: the winding faces out
+    tree = BVHTree.FromBMesh(bm)
+
+    def surf(y, z, d=Vector((-1, 0, 0)), o=None):
+        hit = tree.ray_cast(o if o is not None else Vector((0.6, y, z)), d)
+        return hit[0], hit[1]
+    a.add(bm, 'RockDust', mat=P)
+
+    def conform(b, lift):
+        """b in (u = y, v = z, w) -> character-local, w measured off the shell's front."""
+        for v in b.verts:
+            u, vv, w = v.co
+            loc, _ = surf(u, vv)
+            v.co = Vector(((loc.x if loc else 0.1) + w + lift, u, vv))
+        return b
+    # the notched lapels: from the collar's base down to the second button row, crossing toward the centre
+    LAP = [(0.050, 1.490), (0.010, 1.235), (0.135, 1.420), (0.110, 1.440), (0.115, 1.470)]
+    for sy in (1, -1):
+        pts = [(sy * u, v) for u, v in LAP]
+        a.add(conform(bm_extrude(pts, -0.004, 0.012), 0.0), 'RockShadow', mat=P)
+        a.add(conform(bm_flat_tri([pts], 0.0122), 0.0), 'RockDust', mat=P)
+    # the storm flap on the wearer's right chest (Blender -Y), under the lapel
+    FLAP = [(-0.045, 1.470), (-0.175, 1.465), (-0.180, 1.375), (-0.060, 1.355)]
+    a.add(conform(bm_extrude(FLAP, -0.004, 0.008), 0.0), 'RockDust', mat=P)
+    # the buttons: double-breasted, 2 columns x 3 rows
+    for z in (1.28, 1.19, 1.10):
+        for y in (-0.065, 0.065):
+            loc, n = surf(y, z)
+            if loc is None:
+                continue
+            q = n.to_track_quat('Z', 'Y').to_matrix().to_4x4()
+            a.add(bm_cyl(0.012, 0.006, 6), 'RockShadow', mat=P @ T(*(loc + n * 0.002)) @ q)
+    # the epaulettes: 12 (across) x 5 x 1 lying along each shoulder top, a button at the neck end
+    for sy in (1, -1):
+        hits = [surf(0, 0, Vector((0, 0, -1)), Vector((-0.01, sy * yy, 1.8)))[0] for yy in (0.095, 0.195)]
+        if None in hits:
+            continue
+        along_ = (hits[1] - hits[0]).normalized()                # out along the shoulder
+        n = Vector((1, 0, 0)).cross(along_).normalized() * sy    # up, square to the shoulder line
+        Y_ = along_ * sy                                         # +Y (the character's left) along the shoulder
+        m = Matrix((Y_.cross(n), Y_, n)).transposed().to_4x4()
+        m.translation = (hits[0] + hits[1]) / 2 + n * 0.007
+        a.add(bm_box(0.05, 0.12, 0.01, 0.003, 1), 'RockDust', mat=P @ m)
+        a.add(bm_cyl(0.01, 0.004, 6), 'RockShadow', mat=P @ m @ T(0, -sy * 0.045, 0.006))
+    S8['coat_top_rings'] = len(rings)
 
 
 def _s8_hat():
-    a = _s8_asset('SM_Pax_Hat_SnapBrim', 'The stowaway\'s snap-brim: the fedora recipe in Ink (crown 10 sides r 10.5 -> 9, '
-                  '12 tall, front pinch), a Panel Slate band 2.8, brim r 19 (0.9 wide) snapped down 3 cm at the front '
+    a = _s8_asset('SM_Pax_Hat_SnapBrim', 'The stowaway\'s snap-brim: the fedora recipe in Ink (crown 10 sides r 11 -> 9.5, '
+                  '14 tall so it stays over the head when pulled low, front pinch), a Panel Slate band 2.8, brim r 19 (0.9 wide) snapped down 3 cm at the front '
                   'and up 1 at the back; the 12 degree forward tilt is built in. Pivot at the inner rim centre, front +X '
                   '(the passenger HatMesh transform on `head`, like every SM_Pax_Hat_*). No collision.', nocol=True)
     TILT = R(0, 12, 0)                                    # front down
     NB = 20
-    radii = (0.104, 0.15, 0.19)
+    radii = (0.109, 0.152, 0.19)
 
     def bz(r, th):
         t = (r - radii[0]) / (radii[-1] - radii[0])
@@ -459,13 +556,13 @@ def _s8_hat():
         b.faces.new((top[0][k], top[0][j], bot[0][j], bot[0][k]))
     bmesh.ops.recalc_face_normals(b, faces=b.faces)
     a.add(b, 'Ink', mat=TILT)
-    crown = bm_cyl(0.105, 0.12, 10, r2=0.09)
+    crown = bm_cyl(0.110, 0.14, 10, r2=0.095)
     for v in crown.verts:
         if v.co.z > 0 and v.co.x > 0:
-            v.co.z -= 0.02 * v.co.x / 0.09              # the front pinch
+            v.co.z -= 0.015 * v.co.x / 0.095            # the front pinch
     bmesh.ops.triangulate(crown, faces=[f for f in crown.faces if len(f.verts) > 4])
-    a.add(crown, 'Ink', mat=TILT @ T(0, 0, 0.06))
-    a.add(bm_cyl(0.108, 0.028, 10, r2=0.1045), 'PanelSlate', mat=TILT @ T(0, 0, 0.026))
+    a.add(crown, 'Ink', mat=TILT @ T(0, 0, 0.07))
+    a.add(bm_cyl(0.113, 0.028, 10, r2=0.1095), 'PanelSlate', mat=TILT @ T(0, 0, 0.026))
 
 
 def _s8_shades():
@@ -591,6 +688,7 @@ def stage8_meshes():
     _s8_pass('SM_Pax_BoardingPass', False)
     _s8_pass('SM_Pax_BoardingPass_Punched', True)
     _s8_coat()
+    _s8_coat_top()
     _s8_collar()
     _s8_hat()
     _s8_shades()
@@ -686,7 +784,7 @@ def stage8_post_build():
           f'{max(vs) * 100:.1f} cm, w {min(ws) * 100:.1f}..{max(ws) * 100:.1f} cm off the back face; halo polys '
           f'{S8["halo_polys"]}')
     for nm in ('SM_Tool_TicketPunch', 'SM_Pax_BoardingPass', 'SM_Stowaway_Case', 'SM_Stowaway_Case_Open',
-               'SM_Stowaway_Newspaper', 'SM_Stowaway_CoatSkirt', 'SM_Stowaway_Collar', 'SM_Pax_Hat_SnapBrim',
+               'SM_Stowaway_Newspaper', 'SM_Stowaway_CoatSkirt', 'SM_Stowaway_CoatTop', 'SM_Stowaway_Collar', 'SM_Pax_Hat_SnapBrim',
                'SM_Stowaway_Shades', 'SM_Cabin_PurserHooks'):
         vs_ = [v.co for v in ASSETS[nm].obj.data.vertices]
         lo = [min(v[i] for v in vs_) * 100 for i in range(3)]
@@ -699,6 +797,17 @@ def stage8_post_build():
               f'yaw {rr[1]:.2f}, roll {rr[2]:.2f}); component {S8_SOCKETS[nm][1]}')
     print(f'S8 SOCKET PassHand on hand_r: rel loc {PASSHAND_REL[0]} rot (pitch 0, yaw {PASSHAND_REL[1]}, roll 0)')
     L, X, Y, Z = _comp_frame_rel('head', HAT_REL[0], HAT_REL[1])
+    hx, hy, hz = _ue_rot_axes(*HAT_REL[1])
+    loc = Vector(HAT_REL[0]) + hz * -HAT_STOW_DROP + hx * HAT_STOW_FWD
+    ax_ = _ue_rot_axes(HAT_STOW_PITCH, 0.0, 0.0)
+    to_b = lambda v: hx * v[0] + hy * v[1] + hz * v[2]
+    nX, nY, nZ = (to_b(v) for v in ax_)
+    pitch = math.degrees(math.atan2(nX.z, math.hypot(nX.x, nX.y)))
+    yaw = math.degrees(math.atan2(nX.y, nX.x))
+    SY = _ue_rot_axes(pitch, yaw, 0.0)[1]
+    roll = math.degrees(math.atan2(nZ.dot(SY), nY.dot(SY)))
+    print(f'S8 HAT stowaway HatMesh (Review 1 D): rel loc ({loc.x:.2f}, {loc.y:.2f}, {loc.z:.2f}) rot (pitch {pitch:.2f}, '
+          f'yaw {yaw:.2f}, roll {roll:.2f}) on head')
     print(f'S8 HAT frame (BP HatMesh on head): component loc ({L.x:.2f}, {L.y:.2f}, {L.z:.2f}) X ({X.x:.3f}, {X.y:.3f}, '
           f'{X.z:.3f}) Z ({Z.x:.3f}, {Z.y:.3f}, {Z.z:.3f})')
     print('S8 PLACE SM_Cabin_PurserHooks (+ _OnOrder at the same transform): world (85, -2390, 125) yaw 90 (brief)')
@@ -746,9 +855,10 @@ def _s8_person(name, base, tint, hat, manny, stowaway):
             ob = bpy.data.objects.new(name, cache[tint])
             PREVIEW.objects.link(ob)
             ob.matrix_world = base
-        inst(hat, base @ s8_attach('Hat'))
+        inst(hat, base @ s8_attach('Hat') @ (HAT_STOW_ADJ if stowaway else Matrix.Identity(4)))
         if stowaway:
             inst('SM_Stowaway_CoatSkirt', base @ s8_attach('CoatSocket'))
+            inst('SM_Stowaway_CoatTop', base @ s8_attach('CoatTopSocket'))
             inst('SM_Stowaway_Collar', base @ s8_attach('CollarSocket'))
             inst('SM_Stowaway_Shades', base @ s8_attach('ShadesSocket'))
     return [o for o in PREVIEW.objects if o.name not in before]
@@ -878,7 +988,7 @@ def stage8_renders():
     ts((X0 + 3.0, CY + 3.05, 1.0), (X0, CY + 3.05, 0.92), 35)                       # 10 solid black beside P-02
     ts((X0 + 0.7, CY + 0.15, 1.62), (X0 + 0.05, CY, 1.58), 40)                      # 11 the stowaway's head, close
     RY = 14.0
-    ts((X0 + 3.4, RY - 1.6, 1.7), (X0 + 0.8, RY - 0.2, 0.55), 30)                   # 12 the case in the rack
+    ts((X0 + 3.6, RY - 0.9, 1.45), (X0 + 0.7, RY - 0.25, 0.5), 30)                  # 12 the case in the rack, from the aisle
     ts((X0 + 3.6, RY + 3.0, 0.8), (X0 + 0.6, RY + 3.0, 0.5), 35)                   # 13 black: case w/ legs vs suitcase
     OY = 19.0
     ts((X0 + 1.2, OY + 0.9, 1.25), (X0 + 0.1, OY, 0.05), 30)                         # 14 the open case
