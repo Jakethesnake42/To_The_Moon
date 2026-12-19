@@ -44,6 +44,10 @@ money and reputation, which buy a better shuttle and unlock the next, more dange
    leave every flight with something to laugh about.
 5. **Stylized and readable.** Chunky shapes, bold colours, clear silhouettes. In chaos you can always tell what is
    broken, who is upset and what to grab.
+6. **Mostly co-op, a little bit treacherous (Jake, 19 Dec 2026).** The job is shared, but anyone can bean a friend
+   with a suitcase or unhook their tether, some players carry a secret dossier (a smuggled bomb, gun or alien, a
+   Saboteur, a Foil), and space can kill you. Death is short and funny: you spectate until the payout and are back for
+   the next flight.
 
 ## Player fantasy
 
@@ -91,8 +95,11 @@ Cargo runs skip the passenger phases; passenger runs skip the cargo unload; mixe
    mission cuts straight to the payout. Timers are soft: running late or missing a criterion docks a fee, it
    never ends the mission. Pay is based on passengers delivered, their mood on arrival, luggage and cargo intact,
    speed, and any special requests met. Damage and losses cost money. A short results screen with funny stats
-   ("passengers who left via airlock: 0, nearly 1"). If side gigs are on, each player's secret side gig and
-   pranks are revealed here; the crew always wins or loses together (see `Docs/MissionFlow_Plan.md`).
+   ("passengers who left via airlock: 0, nearly 1"). If side gigs are on, each player's secret dossier (a smuggled
+   bomb, gun or alien, a Saboteur or a Foil) and every death are revealed here. Since 19 Dec 2026 the crew no longer
+   always wins or loses together: crew members can die and spectate, a gig gone wrong can wreck the ship, and the
+   Saboteur is paid for empty seats (`Docs/MissionFlow_Plan.md` section 11, `Docs/Vitals_Plan.md`,
+   `Docs/SideGigs_Plan.md`).
 9. **Upgrade.** Mission rewards unlock cosmetics and ship upgrades; money buys repairs, upgrades, new rooms
    and crew tools. Reputation unlocks new
    destinations and bigger contracts. Back to step 1.
@@ -303,7 +310,9 @@ The next slice adds four passengers and one attraction with a shore-leave round-
    just pay less? What happens if a passenger is lost? *Partly answered 18 Dec 2026:* docking can fail a mission (Jake:
    "No fee but instead it's opportunity to fail the mission or damage the ship"). If AUTO is left to back the ship in and
    is waved off three times, the depot refuses the berth: no pay, the cargo is returned, but the run still ends at the
-   results screen (`Docs/ShipFlightDamage_Plan.md`, F7D.5b). Ship destroyed and passengers lost are still open.
+   results screen (`Docs/ShipFlightDamage_Plan.md`, F7D.5b). *19 Dec 2026:* players can die (vitals); if the whole crew
+   dies the mission ends at once, towed home with a TOTAL LOSS stamp. Passengers can die from the side gig threats
+   (`Docs/Vitals_Plan.md`, open questions in `Docs/MissionFlow_Plan.md`). Ship destroyed is still open.
 6. **Mission length:** roughly how long should a flight be (5 minutes? 20?) and should later destinations be much
    longer?
 7. **Real places vs invented:** after Mars, is it all invented planets, or do real ones (Jupiter's moons, Saturn)
