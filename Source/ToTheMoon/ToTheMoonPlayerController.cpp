@@ -2460,7 +2460,7 @@ void AToTheMoonPlayerController::ClientMessage_Implementation(const FString& S, 
 	Super::ClientMessage_Implementation(S, Type, MsgLifeTime);
 
 	// Player notices (refusals, "you were shuttled aboard", command replies) also show on screen for a few seconds
-	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]"), TEXT("[Depot]"), TEXT("[Cabin]") };
+	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]"), TEXT("[Depot]"), TEXT("[Cabin]"), TEXT("[Company]") };
 	for (const TCHAR* Prefix : NoticePrefixes)
 	{
 		if (S.StartsWith(Prefix))
