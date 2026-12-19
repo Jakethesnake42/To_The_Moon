@@ -908,6 +908,35 @@ the editor closed. The server owns every rule below; clients draw from replicate
   hold, strap it. Clock: leave it standing unstrapped and launch: it topples and bongs (dent). Tuba: Kowalski frets when
   it rolls. Deliver each to the pad: the oversize pay line on both screens.
 
+#### Playtest checklist (stage 14c, reviewer-qa, 19 Dec 2026)
+
+Solo:
+- [ ] Mixed run: C-03 reads "C-03 Vandersnoot's Fragile crate" in the manifest and on the post. `PaxFret P-02` in Cruise: "Is my crate all right back there?"; wait 20 s with the sign off: he unbuckles, walks aft through the inner door and stands by the crate ("Oh, my poor crate...").
+- [ ] Reassure at his seat with C-03 strapped and clean: "Oh, good. Thank you.", mood up, want closes. With it loose: "I'll see for myself!" and he goes. On the trip with it dented or loose he refuses; strap it, Reassure: "That's better." and he walks back.
+- [ ] Sign lit while the want is open: the count pauses, he lights the call button. Sign lit while he is on the trip: he heads back and the want closes.
+- [ ] Shove the loose crate 30 cm or more in Cruise: "Was that my crate?!". Strap it: no trigger. Launch shake and docking brake: no trigger.
+- [ ] Deliver C-03 intact: "Splendid!", results "Crate arrived intact.". Dent it (or leave it undelivered): mood 0, "Saw his crate. Furious.".
+- [ ] Turnaround: before the crate is signed he stands outside the pad's side edge, then 3 s after the signature he goes to the lounge. Horn while he waits: he goes anyway.
+- [ ] Lever with C-03 loose in the hold and other crates, the cart and strapped C-01: each body finds its way out; check the log lines "Jettison path" (plans, ms, no way out).
+
+2 players:
+- [ ] One player holds Use on him while the other straps the crate. Both players see the label on C-03 and the same want text; a client sees "Reassure Vandersnoot" only while the want is open.
+- [ ] Join late (or reconnect) while he is by the crate: the label, the want icon and the manifest name show on the late client.
+- [ ] Lead or carry him mid-trip (hold Use / carry): the trip ends, he is not left standing in the hold.
+
+With lag (100 ms / 2 percent, then 200 ms):
+- [ ] Reassure hold completes on the client but the server decides: no double mood gain; refused at the seat if the crate became loose in the meantime.
+- [ ] A client pushing the crate sees the want open without a stutter in his walk. Jettison burst: crates leave the door once, no ricochet or rubber-banding.
+
+Try to break it:
+- [ ] Toggle the sign on and off every second while he walks; hold him in a doorway; close the inner door on him (he knocks), open it.
+- [ ] Throw C-03 out of the rear door or lever it overboard while he is on the way: the want closes and he walks back; no stuck "walking to his crate".
+- [ ] Blow the hold (event blowout, bulkhead A shut) while he is by the crate; get him blown out while fretting, then tug-rescue him: he sits and the trip is over.
+- [ ] Farm it: unstrap, shove, strap, Reassure, repeat. Note the mood gain per cycle (30 s cooldown).
+- [ ] `PaxOwnCrate P-03 C-03` while he frets, `PaxOwnCrate P-02 None`, `PaxFret` twice: no stuck state or duplicate labels.
+- [ ] Skip the unload (depart without signing): his mood and the results line.
+- [ ] Stand in the hold lane during a lever burst: a body hits you, then replans after a stall; frame time stays smooth with 8 or more loose bodies.
+
 ## Design calls
 
 **Kept from 17 Dec 2026 [Claude]:**
