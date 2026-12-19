@@ -26,9 +26,10 @@ FACE['+X']: x = u (the reader's right, toward the door = Blender +Y = UE -Y), y 
 
 S9 = {}
 S9C = None
-S9_BUDGET = {'SM_Cabin_ExpressPanel': 1400, 'SM_Cabin_ExpressGuard': 300, 'SM_Cabin_ExpressLever': 400,
+S9_BUDGET = {'SM_Cabin_ExpressPanel': 2600,      # Review 1: panel 2,600 and book 950 (keep all the text)
+             'SM_Cabin_ExpressGuard': 300, 'SM_Cabin_ExpressLever': 400,
              'SM_Express_Interlock_Sealed': 250, 'SM_Express_Interlock_Open': 250, 'SM_Express_Interlock_Off': 250,
-             'SM_Tool_TicketBook': 500, 'SM_Cabin_PurserHooks_BookHalo': 40, 'SM_Stowaway_CashWad': 120}
+             'SM_Tool_TicketBook': 950, 'SM_Cabin_PurserHooks_BookHalo': 40, 'SM_Stowaway_CashWad': 120}
 SX9 = -700.0                                   # the stage 9 studio (Blender X, m), clear of stage 8's at -640
 
 EP_F = FACE['+X']                              # panel drawing frame: x = u, y = v, z = out
@@ -348,8 +349,11 @@ def _s9_wad():
                   'centre; +X along the wad (to the fold), +Z up, faces +-Y: attach on PassHand like the pass. No collision.',
                   nocol=True)
     r = 0.0125
-    prof = [(-0.06, -r)] + [(0.0475, -r)] + arc_pts(0.0475, 0.0, r, -90, 90, 4)[1:-1] + [(0.0475, r), (-0.06, r)]
-    a.add(bm_extrude(prof, -0.03, 0.03, cham=0.002), 'StationPanel')
+    # Review 1 C: the face outline (X, Z) rounds into a U at the fold, r 2.5 on both +X corners; the loose end stays square
+    ru = 0.025
+    prof = ([(-0.06, -0.03)] + arc_pts(0.06 - ru, -0.03 + ru, ru, -90, 0, 4) + arc_pts(0.06 - ru, 0.03 - ru, ru, 0, 90, 4)
+            + [(-0.06, 0.03)])
+    a.add(bm_extrude(prof, -r, r), 'StationPanel', mat=R(90, 0, 0))     # profile z -> UE up, depth -> +-Y
     a.add(bm_extrude(rect(-0.011, -0.0135, 0.011, 0.0135), -0.0305, 0.0305), 'ShuttleOrange')
     for s_ in (-1, 1):
         Fw = T(0, s_ * (r + 0.0003), 0) @ (R(90, 0, 180) if s_ > 0 else R(90, 0, 0))
@@ -357,7 +361,8 @@ def _s9_wad():
         bars = [rect(min(sx * -0.052, sx * -0.022), y_ - 0.0016, max(sx * -0.052, sx * -0.022), y_ + 0.0016)
                 for y_ in (0.014, 0.0, -0.014)]
         a.add(bm_flat_polys(bars), 'Ink', mat=Fw)
-        a.add(_ring_flat(_ell(0.012, 0.019, 10, sx * 0.029), _ell(0.009, 0.016, 10, sx * 0.029)), 'Ink', mat=Fw)
+        # Review 1 C: the portrait oval is wider than tall (3.4 x 2.6, 0.3 rule), so it can't read as a 0
+        a.add(_ring_flat(_ell(0.017, 0.013, 10, sx * 0.031), _ell(0.014, 0.010, 10, sx * 0.031)), 'Ink', mat=Fw)
 
 
 def stage9_meshes():
@@ -591,6 +596,10 @@ def stage9_previews():
         S9C.objects.link(o)
 
 
+S9_LAMP_BULK = float(os.environ.get('S9_LAMP_BULK', 200))
+S9_LAMP_WALL = float(os.environ.get('S9_LAMP_WALL', 110))
+
+
 def stage9_renders():
     if os.environ.get('STAGE9_NORENDER'):
         return
@@ -603,9 +612,14 @@ def stage9_renders():
         pl.shadow_soft_size = size
         po = bpy.data.objects.new(pl.name, pl); scene.collection.objects.link(po); po.location = loc
         lights.append(po)
+    # Review 1 A/B: the first lamps sat 1.6-2 m from the panel at 220-300 W and clipped it (HazardRed read pink and
+    # ShuttleOrange yellow). The wall lamps now stand farther out at panel height, so the panel gets about the light
+    # the dado stripe gets and the swatches render true.
     for y_ in (-1.0, 1.0, 7.0, 9.0):
-        lamp((X0 + 2.2, y_, 3.0), 300)
-    for y_ in (16.0, 18.0, 20.0, 22.0, 26.0, 31.0, 35.5, 40.5, 44.0, 47.0):
+        lamp((X0 + 3.2, y_, 1.8), S9_LAMP_BULK)
+    for y_ in (16.0, 18.0, 20.0, 22.0):
+        lamp((X0 + 2.6, y_, 2.2), S9_LAMP_WALL)
+    for y_ in (26.0, 31.0, 35.5, 40.5, 44.0, 47.0):
         lamp((X0 + 1.6, y_, 2.8), 220)
     blk = bpy.data.materials.new('S9_SolidBlack')
     blk.use_nodes = True

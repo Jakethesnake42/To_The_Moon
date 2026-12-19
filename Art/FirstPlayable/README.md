@@ -2267,12 +2267,16 @@ render `47_Stage9.png` (+ `_Gray`): `blender -b --factory-startup --python build
   B's rod top, its back 1 cm off the board), as `Home_Punch` is the punch's. `SM_Cabin_PurserHooks_BookHalo` shares the
   board's pivot. Import the board in the editor: `--set Stage9Board` (supersedes `Stage8Board`).
 - **Cash wad** `SM_Stowaway_CashWad`: pivot the band centre, +X to the fold, faces +-Y; on `PassHand`. No collision.
+  Review 1 C: the face outline rounds into a U at the fold (r 2.5, both corners) and the portrait oval is 3.4 W x 2.6 H.
 - **Sockets on loaded meshes:** `ExpressLever` on `SM_Ship_BulkheadA` (25, 110, 238) and `HatTop` on `SM_Float_Bubble`
   (0, 0, 20), both rot 0: `add_stage9_sockets.py` in the editor (no re-import). They are also in `build_ship.py`,
   `build_blowout.py` and the re-exported FBX.
 - Import: `--set Stage9` (headless; all new assets and the three stickers).
-- Tris over the brief: the panel 2,533 (brief 1,400; its text alone is about 1,700, and the round O's need curve
-  resolution 2-3), the book 905 (brief 500; its five text lines are 539).
+- Tris: the panel 2,533 and the book 905, against Review 1's raised budgets of 2,600 and 950 (all the text stays).
+- Review 1 A/B (the guard read pink, the sign's orange read yellow): the meshes were already on `MI_Palette`
+  `HazardRed` / `ShuttleOrange`; the preview lamps sat too close to the panel and clipped it. The panel tiles now use
+  `S9_LAMP_BULK` / `S9_LAMP_WALL` lamps at panel height: the guard samples about (234-239, 92-97, 97-101), the swoosh
+  (240, 134, 75) beside the dado's (239, 130, 67).
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
