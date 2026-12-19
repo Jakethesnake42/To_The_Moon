@@ -71,6 +71,14 @@ protected:
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Express Lever")
 	TObjectPtr<AEvaAirlock> Airlock;
 
+	/** At BeginPlay (every machine) the panel attaches to the nearest static mesh socket of this name within 5 m:
+	 *  SM_Ship_BulkheadA's ExpressLever, world (110, -1625, 273) yaw -90. None: stay where placed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Express Lever")
+	FName MountSocket = TEXT("ExpressLever");
+
+	/** Every machine: attach to MountSocket if a mesh near the panel has it. */
+	void AttachToMountSocket();
+
 	/** The guard's hinge (socket GuardHinge): +Y along the axis; the guard mesh hangs below it. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Express Lever")
 	TObjectPtr<USceneComponent> GuardHinge;
@@ -120,8 +128,9 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Express Lever|Motion")
 	float LeverFiredDeg = 90.0f;
 
+	/** +1: the LeverPivot frame is yaw 180 (the art's socket and the fallback alike), so pitch + fires the arm out. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Express Lever|Motion")
-	float LeverPitchSign = -1.0f;
+	float LeverPitchSign = 1.0f;
 
 	/** The gauge needle angle at empty and full (degrees about the face normal; the dock dials' 135 - 270 v). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Express Lever|Motion")

@@ -107,15 +107,35 @@ APursersHookBoard::APursersHookBoard()
 	PunchHook.ArtRotation = FRotator(81.0f, -90.0f, 180.0f);
 	PunchHook.Socket = TEXT("Home_Punch");
 	Hooks.Add(PunchHook);
-	// Stage 9: the walk-up fare ticket book on hook B (Docs/Art/Brief_Stage9_Lever.md 4a: its Hang on Home_TicketBook,
-	// board local Y -10, Z 48; the book's centre hangs about 13 below the hook, its back 1 cm off the board)
+	// Stage 9: the walk-up fare ticket book on hook B (Docs/Art/Brief_Stage9_Lever.md 4a). Home_TicketBook is the book's
+	// own pivot pose (its Hang on hook B's rod top, its back 1 cm off the board): the fallback is the same pose
 	FRepairToolHook BookHook;
 	BookHook.ToolClass = AWalkUpTicketBook::StaticClass();
-	BookHook.Transform = FTransform(FRotator::ZeroRotator, FVector(2.6f, -10.0f, 35.0f));
+	BookHook.Transform = FTransform(FRotator::ZeroRotator, FVector(4.6f, -10.0f, 35.35f));
 	BookHook.ArtRotation = FRotator::ZeroRotator;
 	BookHook.Socket = TEXT("Home_TicketBook");
 	Hooks.Add(BookHook);
 	ArtBodyMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Cabin_PurserHooks")));
+
+	BookHalo = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BookHalo"));
+	BookHalo->SetupAttachment(Body);
+	BookHalo->SetCollisionProfileName(TEXT("NoCollision"));
+	BookHalo->SetCanEverAffectNavigation(false);
+	BookHalo->SetVisibility(false);
+}
+
+void APursersHookBoard::OnHomeArtApplied()
+{
+	Super::OnHomeArtApplied();
+	UStaticMesh* Halo = TTMFlightDeckAssets::LoadMeshIfPresent(
+		TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Cabin_PurserHooks_BookHalo"))));
+	if (BookHalo && Halo)
+	{
+		// Same pivot as the board (the body is at identity once the art is on)
+		BookHalo->SetStaticMesh(Halo);
+		BookHalo->SetRelativeTransform(FTransform::Identity);
+		BookHalo->SetVisibility(true);
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

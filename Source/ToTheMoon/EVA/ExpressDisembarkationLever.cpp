@@ -6,9 +6,11 @@
 #include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
@@ -31,8 +33,14 @@ namespace TTMExpressLeverLocal
 	 *  brief's u is -Y). */
 	const FVector ExpressLeverGuardAt(7.0f, -24.0f, 21.0f);
 	const FVector ExpressLeverPivotAt(8.2f, -24.0f, -24.0f);
-	const FVector ExpressLeverNeedleAt(1.6f, 26.0f, -15.0f);
-	const FVector ExpressLeverLampAt(0.6f, 4.0f, -14.0f);
+	const FVector ExpressLeverNeedleAt(4.7f, 26.0f, -15.0f);
+	const FVector ExpressLeverLampAt(3.6f, 4.0f, -14.0f);
+	/** The art's LeverPivot frame is turned yaw 180 (its +X into the wall), so pitch + fires the arm out toward the player. */
+	const FRotator ExpressLeverPivotRot(0.0f, 180.0f, 0.0f);
+	/** The face sockets' frame (GaugeNeedle, Lamp_Interlock): P 90 Y 180, so local +X up, +Z out of the face. */
+	const FRotator ExpressLeverFaceRot(90.0f, 180.0f, 0.0f);
+	/** The mount snaps only to a socket this close (cm), so a far-off copy of the bulkhead is never taken. */
+	constexpr float ExpressLeverMountReachCm = 500.0f;
 	const FVector ExpressLeverUseAt(22.0f, -24.0f, 9.0f);
 
 	/** Motion (brief 3f): guard up in 0.25 s, down in 0.2 s; the lever's fire 0.1 s, its return 0.3 s (0.6 s from fired). */
@@ -172,12 +180,10 @@ void AExpressDisembarkationLever::ApplyArt()
 	// The frames on the art's sockets (else the brief's spots; with the placeholder plate scaled, they hang off the root)
 	USceneComponent* FrameParent = bPanelArt ? static_cast<USceneComponent*>(BaseMesh.Get()) : static_cast<USceneComponent*>(Root.Get());
 	TTMEva::AttachEvaArt(GuardHinge, FrameParent, ExpressLeverSocketGuard, FTransform(ExpressLeverGuardAt));
-	TTMEva::AttachEvaArt(LeverPivot, FrameParent, ExpressLeverSocketLever, FTransform(ExpressLeverPivotAt));
-	// The needle frame: +Z out of the face (actor +X), +X up (actor +Z)
-	TTMEva::AttachEvaArt(NeedleFrame, FrameParent, ExpressLeverSocketNeedle,
-		FTransform(FRotationMatrix::MakeFromXZ(FVector::UpVector, FVector::ForwardVector).Rotator(), ExpressLeverNeedleAt));
-	TTMEva::AttachEvaArt(InterlockMesh, FrameParent, ExpressLeverSocketLamp,
-		FTransform(FRotationMatrix::MakeFromXZ(FVector::UpVector, FVector::ForwardVector).Rotator(), ExpressLeverLampAt));
+	TTMEva::AttachEvaArt(LeverPivot, FrameParent, ExpressLeverSocketLever, FTransform(ExpressLeverPivotRot, ExpressLeverPivotAt));
+	// The needle frame: +Z out of the face (actor +X), +X up (actor +Z), as the art's sockets
+	TTMEva::AttachEvaArt(NeedleFrame, FrameParent, ExpressLeverSocketNeedle, FTransform(ExpressLeverFaceRot, ExpressLeverNeedleAt));
+	TTMEva::AttachEvaArt(InterlockMesh, FrameParent, ExpressLeverSocketLamp, FTransform(ExpressLeverFaceRot, ExpressLeverLampAt));
 
 	if (UStaticMesh* Guard = TTMEva::LoadEvaArt(TEXT("SM_Cabin_ExpressGuard")))
 	{
@@ -209,8 +215,54 @@ AEvaAirlock* AExpressDisembarkationLever::GetAirlock() const
 	return Airlock ? Airlock.Get() : AEvaAirlock::Get(this);
 }
 
+void AExpressDisembarkationLever::AttachToMountSocket()
+{
+	using namespace TTMExpressLeverLocal;
+
+	UWorld* World = GetWorld();
+	if (MountSocket.IsNone() || !World || GetAttachParentActor())
+	{
+		return;
+	}
+	// The nearest plain static mesh (not instanced) that carries the socket: SM_Ship_BulkheadA's ExpressLever
+	UStaticMeshComponent* Best = nullptr;
+	float BestDistSq = FMath::Square(ExpressLeverMountReachCm);
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (*It == this)
+		{
+			continue;
+		}
+		TInlineComponentArray<UStaticMeshComponent*> Meshes(*It);
+		for (UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (!Mesh || Mesh->IsA<UInstancedStaticMeshComponent>() || !Mesh->DoesSocketExist(MountSocket))
+			{
+				continue;
+			}
+			const float DistSq = FVector::DistSquared(Mesh->GetSocketLocation(MountSocket), GetActorLocation());
+			if (DistSq < BestDistSq)
+			{
+				BestDistSq = DistSq;
+				Best = Mesh;
+			}
+		}
+	}
+	if (!Best)
+	{
+		return;	// no bulkhead with the socket nearby: the panel stays where it was placed
+	}
+	const FVector Was = GetActorLocation();
+	AttachToComponent(Best, FAttachmentTransformRules(EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget,
+		EAttachmentRule::KeepWorld, false), MountSocket);
+	UE_LOG(LogEVA, Log, TEXT("[EVA] %s on %s.%s (moved %.1f cm)."), *GetName(), *GetNameSafe(Best->GetOwner()),
+		*MountSocket.ToString(), FVector::Dist(Was, GetActorLocation()));
+}
+
 void AExpressDisembarkationLever::BeginPlay()
 {
+	// Every machine, the same result: the panel on the bulkhead's ExpressLever socket (if the art has it)
+	AttachToMountSocket();
 	ApplyArt();
 	if (!AlarmSound) { AlarmSound = TTMEva::LoadEvaSfx(TEXT("SFX_ExpressAlarm"), TEXT("SFX_AirlockBuzz")); }
 	if (!InterlockAlarmSound) { InterlockAlarmSound = TTMEva::LoadEvaSfx(TEXT("SFX_InterlockAlarm"), TEXT("SFX_AirlockBuzz")); }

@@ -1090,7 +1090,10 @@ void APassengerCharacter::SetHatOnBubble(UStaticMeshComponent* Bubble)
 			bHatRestCaptured = true;
 		}
 		HatMesh->AttachToComponent(Bubble, FAttachmentTransformRules::KeepRelativeTransform, PaxBubbleHatSocket);
-		HatMesh->SetRelativeTransform(FTransform(FRotator(0.0f, 0.0f, NetState.bStowaway ? PaxBubbleHatRollDeg : 0.0f)));
+		// The snap-brim's roll by the hat itself, so a stowaway who bought a fare keeps it
+		const UStaticMesh* HatShape = HatMesh->GetStaticMesh();
+		const bool bSnapBrim = NetState.bStowaway || (HatShape && HatShape->GetName().Contains(TEXT("SnapBrim")));
+		HatMesh->SetRelativeTransform(FTransform(FRotator(0.0f, 0.0f, bSnapBrim ? PaxBubbleHatRollDeg : 0.0f)));
 	}
 	else
 	{
