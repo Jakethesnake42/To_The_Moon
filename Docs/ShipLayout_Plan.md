@@ -980,6 +980,28 @@ galley and the repair kit. The jump seats can follow as their own small PR.
 - **Repair strings:** "repair locker (cabin, starboard)" now reads "repair kit (port, by the cockpit door)" in the Next
   step line and the hull hole refusal.
 
+## Playtest checklist for Jake: the cabin refit (reviewer-qa, 18 Dec 2026)
+
+**Solo**
+- [ ] Walk the new cabin nose to tail: six seats in three rows, the aisle wide enough to walk without snagging, the service bay (Gibby Fizz, toilet, galley), the repair kit on the port wall by the cockpit door. The Fizz cabinet no longer blocks the docking controls.
+- [ ] Both EVA reels: stand at each and read the needle from 1.5 m. Both look the same. Reel 1's crank clears the suit locker.
+- [ ] Suit locker: the prompt names your colour and says the board is above; change colour at the board and look again. Put on the suit: the helmet view has a soft edge and no rivets or cream band.
+- [ ] Jump seat: sit in each, try Use on a console, the Fizz cabinet and a door (all refused), get up with Space. Try with a crate in hand, and leading a passenger (both refused).
+- [ ] Hull breach: the Next step line and the refusal say "repair kit (port, by the cockpit door)". Fix a hole with the welder from the new spot, including the windshield pane.
+- [ ] Spacewalk to the nose and the windshield job: the 32 m line is enough, and the tether wraps round the new nose cone without cutting through it.
+
+**Two players, with lag (100 ms / 2 % and 200 ms / 2 %)**
+- [ ] Blowout with the inner door open: stand in the hold, row 1 and row 3, and the service bay. Hold and rows 1-2 go out, row 3 stays aboard, the bay and cockpit door only stumble. Nobody pins on the door frame, and nobody slides out a second after the burst. No rubber banding on the client.
+- [ ] Someone strapped into a jump seat (and into the docking station) during a blowout and a hard bank: not pulled, not shoved. The other player sees them seated and the belt lamp lit; late join shows the same.
+- [ ] Client sits in a jump seat and disconnects: the seat frees, the lamp goes off.
+- [ ] Rocks: hit the nose; the zone matches where you aimed.
+
+**Try to break it**
+- [ ] Stand a passenger in each row and in the service bay for three blowouts; note who goes out and any who go out late (sliding after the burst). Row 3 should never go.
+- [ ] Spam Space and Use on the seat during the warning and the burst.
+- [ ] Take the second jump seat while the first is taken; two players press Use on the same seat together.
+- [ ] Throw a crate at someone strapped in.
+
 ## Review and playtest checklist for Jake (reviewer-qa, 17 Dec 2026, reading only)
 
 Reviewed `git diff 92472d8..HEAD -- Source`. No must-fix found. Known limits (accepted): the drawn tether line clips the fin root, mast and wing in rare spots; the engine bell is not a wrap obstacle; `NavRock` pod aim to check; the reel actors tick about 0.7 ms.
