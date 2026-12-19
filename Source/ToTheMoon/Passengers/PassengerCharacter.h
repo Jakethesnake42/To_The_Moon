@@ -593,6 +593,16 @@ private:
 
 	/** Every machine: the leader and the led passenger never block each other (from the replicated LedBy). */
 	void UpdateLeaderCollisionIgnore();
+	/** Every machine: while the replicated bSlipPastCrew holds, the stowaway and every crew pawn ignore each other. */
+	void UpdateSlipPastCollision();
+	/** Every machine: the slip-past collision ignore is wanted now (the flag, and loose: not hidden, led, carried or removed). */
+	bool WantsSlipPastCollision() const;
+	/** Server: the reveal's slip-past run is on (the flag set and the reveal's second wind not over). */
+	bool IsSlipPastRunning() const;
+	/** Server: its capsule overlaps a crew member's (the slip-past ignore must hold until it is clear). */
+	bool OverlapsCrewCapsule() const;
+	/** Server: ends the slip past once the reveal's second wind is over (or it stops running) and it overlaps nobody. */
+	void ThinkSlipPast(double Now);
 
 	// ---- Stage 8, server: the stowaway's run ----
 	void ThinkBolt(double Now);
@@ -787,6 +797,11 @@ private:
 	double LastDoorCrossTime = -1000.0;
 	/** Second wind: until then cornering and the pinch cannot tire it. */
 	double SecondWindUntil = 0.0;
+	/** The reveal's second wind only (round 7): until then it slips past the crew (NetState.bSlipPastCrew). */
+	double SlipPastUntil = 0.0;
+	/** It said "Pardon me! Coming through!" on this slip past; not before SlipBarkNotBefore (the reveal line is read first). */
+	bool bSlipPastBarked = false;
+	double SlipBarkNotBefore = 0.0;
 	/** Headway: where it was and when (the stall guard and the step-out's cut-off). */
 	FVector BoltProgressAnchor = FVector::ZeroVector;
 	double BoltProgressTime = 0.0;
@@ -857,6 +872,8 @@ private:
 
 	/** The pawn this passenger's capsule currently ignores (its leader). */
 	TWeakObjectPtr<APawn> IgnoredLeader;
+	/** The crew pawns this stowaway's capsule ignores while it slips past them (round 7). */
+	TArray<TWeakObjectPtr<APawn>> SlipIgnoredCrew;
 
 	FVector MeshBaseLocation = FVector::ZeroVector;
 	FRotator MeshBaseRotation = FRotator::ZeroRotator;

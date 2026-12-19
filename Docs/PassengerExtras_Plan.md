@@ -1046,6 +1046,19 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
     nearest crew member and logs "is boxed in (why); it cowers". While cowering, a crew member within 1.5 m
     corners it after the second wind, and a crew member moving 1 m lets it try again.
   - **Duck spots:** the NavMesh path there must not pass within 90 cm of any crew member.
+- **Round 7 (19 Dec 2026), "It slips past at the reveal":**
+  - At a toilet or rack reveal the server sets the replicated `bSlipPastCrew` until the reveal's second wind ends
+    (4 s after the run starts). Every machine then makes the stowaway's capsule and each crew pawn's capsule
+    ignore each other (`UpdateSlipPastCollision`, the same way as the leader ignore), so it runs through a crew
+    member and a client's predicted walk never snags on it.
+  - When the second wind ends (or it stops running), the server clears the flag only once its capsule overlaps
+    no crew capsule. Led, carried or removed clears it at once.
+  - While slipping: flee routes may pass crew (no path-past-crew check, no past-crew score penalty), no
+    "crew ahead" re-plan, never boxed in, no reversal duck or cower, no waiting when the unstick ladder runs out
+    (it starts again), and the step-out and step-clear ignore crew in their way.
+  - One bark, "Pardon me! Coming through!", on the first crew member within 1 m, no sooner than 1 s after the
+    reveal, so the reveal line is read first. Log: "slips past a crew member" and "stops slipping past the crew".
+  - The tired spell's second wind (the rebolt) never slips past.
 
 ### Playtest checklist (stage 8, reviewer-qa, 19 Dec 2026)
 

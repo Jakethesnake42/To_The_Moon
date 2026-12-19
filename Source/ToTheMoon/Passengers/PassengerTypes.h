@@ -975,6 +975,12 @@ struct FPassengerNetState
 	 *  out of its seat it walks back to it (or any free seat). */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bStowawayCaught = false;
+
+	/** Stage 8 (round 7): just revealed, it slips past the crew: its capsule and the crew's ignore each other on every
+	 *  machine (so a client's predicted walk does not snag on it). Set at the reveal, cleared by the server once the
+	 *  reveal's second wind is over and it overlaps nobody. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bSlipPastCrew = false;
 };
 
 /** One passenger on the mission's passenger manifest (replicated on the game state as one struct). */

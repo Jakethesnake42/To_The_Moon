@@ -209,6 +209,12 @@ namespace TTMPassengerCharLocal
 	 *  once a crew member has moved this far from where they were (cm). */
 	constexpr float PaxLadderCornerCrewCm = 150.0f;
 	constexpr float PaxLadderCrewMovedCm = 100.0f;
+	// Round 7, the reveal's slip past: the bark comes on the first crew member within PaxSlipBarkCm, no sooner than
+	// PaxSlipBarkAfterRevealSeconds after the reveal (its reveal line is read first); capsules within PaxSlipOverlapSlackCm
+	// of touching still count as overlapping when the slip ends
+	constexpr float PaxSlipBarkCm = 100.0f;
+	constexpr float PaxSlipBarkAfterRevealSeconds = 1.0f;
+	constexpr float PaxSlipOverlapSlackCm = 5.0f;
 	/** Round 6: stalls within this of one another in the last this-many seconds are one stuck spot (cm, s). */
 	constexpr float PaxStallClusterCm = 100.0f;
 	constexpr double PaxStallWindowSeconds = 4.0;
@@ -482,6 +488,16 @@ void APassengerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		}
 	}
 	IgnoredLeader.Reset();
+	// And the crew it slipped past stop ignoring us
+	for (const TWeakObjectPtr<APawn>& Member : SlipIgnoredCrew)
+	{
+		UPrimitiveComponent* MemberRoot = Member.IsValid() ? Cast<UPrimitiveComponent>(Member->GetRootComponent()) : nullptr;
+		if (MemberRoot)
+		{
+			MemberRoot->IgnoreActorWhenMoving(this, false);
+		}
+	}
+	SlipIgnoredCrew.Reset();
 	GetWorldTimerManager().ClearTimer(PassAwayTimer);
 	if (StowawayLoopAudio)
 	{
@@ -661,6 +677,11 @@ void APassengerCharacter::Tick(float DeltaSeconds)
 			ApplyMeshPose();
 		}
 		KeepStowawayLoopPlaying();
+		// Round 7: a crew pawn that turns up mid slip-past (late replication, a respawn) is ignored too
+		if (NetState.bSlipPastCrew || SlipIgnoredCrew.Num() > 0)
+		{
+			UpdateSlipPastCollision();
+		}
 	}
 
 	// The want bubble sits beside the face, on the reader's right
@@ -808,11 +829,13 @@ void APassengerCharacter::RefreshBody()
 		}
 		UpdateMoodDisplay();
 		UpdateLeaderCollisionIgnore();
+		UpdateSlipPastCollision();
 		return;
 	}
 
 	SetActorHiddenInGame(false);
 	UpdateLeaderCollisionIgnore();
+	UpdateSlipPastCollision();
 	SetActorEnableCollision(true);
 
 	// Collision is not replicated: every machine sets it from the state. Carried = no collision (on the shoulder);
@@ -1168,6 +1191,130 @@ void APassengerCharacter::UpdateLeaderCollisionIgnore()
 		}
 	}
 	IgnoredLeader = Wanted;
+}
+
+bool APassengerCharacter::WantsSlipPastCollision() const
+{
+	return NetState.bSlipPastCrew && NetState.bStowaway && !NetState.bRemoved && NetState.StowawayState != EStowawayState::Hidden
+		&& !NetState.LedBy && !NetState.CarriedBy;
+}
+
+void APassengerCharacter::UpdateSlipPastCollision()
+{
+	// Every machine, from the replicated bSlipPastCrew: the revealed stowaway and every crew pawn ignore each other both
+	// ways, so it runs straight past (and through) a crew member and no client's predicted walk snags on it (round 7)
+	TArray<APawn*, TInlineAllocator<4>> Wanted;
+	const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	if (GameState && WantsSlipPastCollision())
+	{
+		for (const APlayerState* CrewState : GameState->PlayerArray)
+		{
+			APawn* Member = CrewState ? CrewState->GetPawn() : nullptr;
+			if (Member && Member != this)
+			{
+				Wanted.Add(Member);
+			}
+		}
+	}
+	if (Wanted.Num() == 0 && SlipIgnoredCrew.Num() == 0)
+	{
+		return;
+	}
+
+	UCapsuleComponent* Capsule = GetCapsuleComponent();
+	const APawn* Leader = IgnoredLeader.Get();
+	for (int32 Index = SlipIgnoredCrew.Num() - 1; Index >= 0; --Index)
+	{
+		APawn* Old = SlipIgnoredCrew[Index].Get();
+		if (Old && Wanted.Contains(Old))
+		{
+			continue;
+		}
+		SlipIgnoredCrew.RemoveAt(Index);
+		// The leader keeps its own ignore (UpdateLeaderCollisionIgnore); the carrier's side belongs to its movement
+		if (!Old || Old == Leader)
+		{
+			continue;
+		}
+		if (Capsule)
+		{
+			Capsule->IgnoreActorWhenMoving(Old, false);
+		}
+		UPrimitiveComponent* OldRoot = Cast<UPrimitiveComponent>(Old->GetRootComponent());
+		if (OldRoot && GetAttachParentActor() != Old)
+		{
+			OldRoot->IgnoreActorWhenMoving(this, false);
+		}
+	}
+	for (APawn* Member : Wanted)
+	{
+		if (SlipIgnoredCrew.Contains(Member))
+		{
+			continue;
+		}
+		if (Capsule)
+		{
+			Capsule->IgnoreActorWhenMoving(Member, true);
+		}
+		if (UPrimitiveComponent* MemberRoot = Cast<UPrimitiveComponent>(Member->GetRootComponent()))
+		{
+			MemberRoot->IgnoreActorWhenMoving(this, true);
+		}
+		SlipIgnoredCrew.Add(Member);
+	}
+}
+
+bool APassengerCharacter::IsSlipPastRunning() const
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	return NetState.bSlipPastCrew && Now < SlipPastUntil;
+}
+
+bool APassengerCharacter::OverlapsCrewCapsule() const
+{
+	const UCapsuleComponent* Capsule = GetCapsuleComponent();
+	const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	if (!Capsule || !GameState)
+	{
+		return false;
+	}
+	const FVector Here = Capsule->GetComponentLocation();
+	for (const APlayerState* CrewState : GameState->PlayerArray)
+	{
+		const APawn* Member = CrewState ? CrewState->GetPawn() : nullptr;
+		const UCapsuleComponent* MemberCapsule = Member ? Cast<UCapsuleComponent>(Member->GetRootComponent()) : nullptr;
+		if (!MemberCapsule)
+		{
+			continue;
+		}
+		const FVector There = MemberCapsule->GetComponentLocation();
+		if (FMath::Abs(There.Z - Here.Z) < Capsule->GetScaledCapsuleHalfHeight() + MemberCapsule->GetScaledCapsuleHalfHeight()
+			&& FVector::Dist2D(Here, There) < Capsule->GetScaledCapsuleRadius() + MemberCapsule->GetScaledCapsuleRadius() + TTMPassengerCharLocal::PaxSlipOverlapSlackCm)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void APassengerCharacter::ThinkSlipPast(double Now)
+{
+	// Server. Led, carried or removed: over at once (the leader has its own ignore). Else once the reveal's second wind is
+	// over (or it stopped running), as soon as it overlaps no crew member, so crew collision never comes back inside one
+	if (!HasAuthority() || !NetState.bSlipPastCrew)
+	{
+		return;
+	}
+	const bool bLoose = !NetState.bRemoved && !NetState.LedBy && !NetState.CarriedBy;
+	const bool bRunOver = Now >= SlipPastUntil || NetState.StowawayState != EStowawayState::Bolting;
+	if (bLoose && (!bRunOver || OverlapsCrewCapsule()))
+	{
+		return;
+	}
+	NetState.bSlipPastCrew = false;
+	SlipPastUntil = 0.0;
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stops slipping past the crew (crew collision back on)."), *NetState.DisplayName);
+	CommitNetState();
 }
 
 void APassengerCharacter::UpdateLabel()
@@ -1856,6 +2003,9 @@ bool APassengerCharacter::IsInsideShip() const
 void APassengerCharacter::Think()
 {
 	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+
+	// Stage 8 (round 7): the reveal's slip past ends when its second wind is over and it overlaps no crew member
+	ThinkSlipPast(Now);
 
 	// Stage 11: outside the ship the people pull's drift and the outside state run them; no walking, no goals
 	const UToTheMoonCharacterMovementComponent* OwnMove = Cast<UToTheMoonCharacterMovementComponent>(GetCharacterMovement());
@@ -4479,6 +4629,12 @@ void APassengerCharacter::StowawayReveal(const FTransform& At, float RunDelaySec
 	// Just found, it gets the second wind too: a crew member standing right beside the rack or the toilet door cannot
 	// tire it on its first step (retest 3); it has to be caught on the run
 	SecondWindUntil = BoltStartTime + Tuning.StowawaySecondWindSeconds;
+	// And for that second wind it slips past the crew (round 7, the plan's call "It slips past at the reveal"): no
+	// collision with them on any machine, routes may pass them, never boxed in. The tired spell's second wind has none.
+	SlipPastUntil = SecondWindUntil;
+	NetState.bSlipPastCrew = true;
+	bSlipPastBarked = false;
+	SlipBarkNotBefore = Now + TTMPassengerCharLocal::PaxSlipBarkAfterRevealSeconds;
 	BoltStepOutDir = StepOutDir.GetSafeNormal2D();
 
 	// Back to full size (RefreshBody reads the state), then out where it was found, landing on the floor
@@ -4537,6 +4693,8 @@ void APassengerCharacter::StowawayStartBolt(float Seconds, const TCHAR* Line)
 	BoltStartTime = Now;
 	GoalUntil = Now + Seconds;
 	BoltEndTime = GoalUntil;
+	// A rebolt after a tired spell never slips past the crew (only the reveal's second wind does)
+	SlipPastUntil = 0.0;
 	ResetBoltPlan(Now);
 	EnsureCanMove();
 	SetWalkSpeed(GetStowawayRunSpeed());
@@ -4845,6 +5003,8 @@ bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*
 
 	int32 TooClose = 0, Outside = 0, Cockpit = 0, OtherRoom = 0, SeatRow = 0;
 	TArray<TPair<float, FVector>> Scored;
+	// Slipping past at the reveal (round 7): a run past a crew member is fine, it goes straight through them
+	const bool bSlipping = IsSlipPastRunning();
 	bool bFound = false;
 	for (const FVector& Point : Candidates)
 	{
@@ -4885,7 +5045,7 @@ bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*
 			const FVector At = Member->GetActorLocation();
 			Score = FMath::Min(Score, FVector::Dist2D(Point, At));
 			const float PathGap = FMath::PointDistToSegment(FVector(At.X, At.Y, 0.0f), FVector(Here.X, Here.Y, 0.0f), FVector(Point.X, Point.Y, 0.0f));
-			if (PathGap < Tuning.StowawayFleePathClearCm && FVector::Dist2D(Here, At) > Tuning.StowawayCornerRadiusCm * 0.5f)
+			if (!bSlipping && PathGap < Tuning.StowawayFleePathClearCm && FVector::Dist2D(Here, At) > Tuning.StowawayCornerRadiusCm * 0.5f)
 			{
 				Score -= PaxFleePastCrewPenalty;
 			}
@@ -4903,7 +5063,7 @@ bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*
 	TArray<FVector> CloseCrew;
 	for (const APawn* Member : Crew)
 	{
-		if (FVector::Dist2D(Here, Member->GetActorLocation()) <= Tuning.StowawayFleeBlockedAheadCm)
+		if (!bSlipping && FVector::Dist2D(Here, Member->GetActorLocation()) <= Tuning.StowawayFleeBlockedAheadCm)
 		{
 			CloseCrew.Add(Member->GetActorLocation());
 		}
@@ -4948,7 +5108,7 @@ bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*
 			RandomCount, Candidates.Num() - RandomCount, TooClose, Outside, Cockpit, OtherRoom, SeatRow, PastCrew);
 	}
 	// Boxed in: there were places to go, but every one ran past a crew member (or none was far enough), with crew about
-	if (!bFound && bOutBoxedIn && Crew.Num() > 0)
+	if (!bFound && bOutBoxedIn && Crew.Num() > 0 && !bSlipping)
 	{
 		*bOutBoxedIn = PastCrew > 0 || (Scored.Num() == 0 && TooClose > 0);
 	}
@@ -5246,6 +5406,20 @@ void APassengerCharacter::ThinkBolt(double Now)
 		NearestCrew = FMath::Min(NearestCrew, FVector::Dist2D(Here, Member->GetActorLocation()));
 	}
 
+	// The reveal's slip past (round 7): one bark on the first crew member it passes within PaxSlipBarkCm; it never waits
+	// or cowers meanwhile
+	const bool bSlipping = IsSlipPastRunning();
+	if (bSlipping && !bSlipPastBarked && Now >= SlipBarkNotBefore && NearestCrew <= PaxSlipBarkCm)
+	{
+		bSlipPastBarked = true;
+		Say(TEXT("Pardon me! Coming through!"), EPassengerSpeechTone::Grumble);
+		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s slips past a crew member (%.0f cm)."), *NetState.DisplayName, NearestCrew);
+	}
+	if (bSlipping && bStallWaiting)
+	{
+		ResetStallLadder();
+	}
+
 	// Waiting after the unstick ladder ran out: a crew member coming close corners it (after the second wind); a crew
 	// member moving away (or anywhere) starts the ladder again
 	if (bStallWaiting)
@@ -5373,7 +5547,7 @@ void APassengerCharacter::ThinkBolt(double Now)
 	const bool bWalkOver = !bHasFleeTarget || !AI->IsWalking() || FVector::Dist2D(Here, FleeTarget) <= PaxFleeReachedCm;
 	const double SinceLastPlan = Now - LastFleePlanTime;
 	const bool bCommitOver = Now >= FleeCommitUntil && SinceLastPlan >= Tuning.StowawayRepathSeconds;
-	const bool bBlocked = SinceLastPlan >= PaxFleeBlockedReplanGapSeconds && IsFleeBlocked(Crew);
+	const bool bBlocked = !bSlipping && SinceLastPlan >= PaxFleeBlockedReplanGapSeconds && IsFleeBlocked(Crew);
 	if (SinceLastPlan < PaxFleeMinPlanGapSeconds || (!bWalkOver && !bCommitOver && !bBlocked))
 	{
 		return;
@@ -5407,7 +5581,7 @@ void APassengerCharacter::ThinkBolt(double Now)
 	// cowers (round 6: it paced the cabin aisle between two crew, 20 reversals in 10 s). One, with nobody close: duck
 	// off the aisle instead of running back through the crew (retest 2: ping-pong through the inner door).
 	const FVector NewDir = (Target - Here).GetSafeNormal2D();
-	const bool bReversal = Crew.Num() > 0 && !LastRunDir.IsNearlyZero() && FVector::DotProduct(NewDir, LastRunDir) < PaxReverseDot;
+	const bool bReversal = !bSlipping && Crew.Num() > 0 && !LastRunDir.IsNearlyZero() && FVector::DotProduct(NewDir, LastRunDir) < PaxReverseDot;
 	if (bReversal)
 	{
 		ReversalTimes.RemoveAll([Now](double When) { return Now - When > PaxReversalWindowSeconds; });
@@ -5459,6 +5633,16 @@ float APassengerCharacter::GetClearStepLength(const FVector& Dir, float Length) 
 		return 0.0f;
 	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TTMPaxBoltStep), false, this);
+	// Slipping past at the reveal (round 7): the crew are no obstacle (it goes through them)
+	TArray<APawn*> SlipCrew;
+	if (IsSlipPastRunning())
+	{
+		GetCrewInShip(SlipCrew);
+		for (APawn* Member : SlipCrew)
+		{
+			Params.AddIgnoredActor(Member);
+		}
+	}
 	const FCollisionShape Shape = FCollisionShape::MakeCapsule(FMath::Max(1.0f, Capsule->GetScaledCapsuleRadius() - 2.0f),
 		FMath::Max(1.0f, Capsule->GetScaledCapsuleHalfHeight() - 4.0f));
 	FHitResult Hit;
@@ -5477,7 +5661,7 @@ float APassengerCharacter::GetClearStepLength(const FVector& Dir, float Length) 
 	{
 		const APawn* Other = *It;
 		const UCapsuleComponent* OtherCapsule = Other && Other != this ? Cast<UCapsuleComponent>(Other->GetRootComponent()) : nullptr;
-		if (!OtherCapsule || !OtherCapsule->IsCollisionEnabled() || Other->IsHidden())
+		if (!OtherCapsule || !OtherCapsule->IsCollisionEnabled() || Other->IsHidden() || SlipCrew.Contains(Other))
 		{
 			continue;
 		}
@@ -5630,6 +5814,14 @@ void APassengerCharacter::UnstickBolt(double Now, const TArray<APawn*>& Crew, fl
 		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s: no way out with the crew %.0f cm away: cornered."), *NetState.DisplayName,
 			*Here.ToCompactString(), NearestCrew);
 		StowawayStartTired(TEXT("Alright, alright! You got me!"));
+		return;
+	}
+	if (IsSlipPastRunning())
+	{
+		// Slipping past at the reveal (round 7): it never waits; the ladder starts again at the next stall
+		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s (stall %d here): no way out left; slipping past, it tries again."),
+			*NetState.DisplayName, *Here.ToCompactString(), BoltStallStreak);
+		ResetStallLadder();
 		return;
 	}
 	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s (stall %d here): no way out left; it waits."), *NetState.DisplayName,
