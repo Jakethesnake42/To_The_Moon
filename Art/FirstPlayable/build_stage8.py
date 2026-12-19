@@ -467,6 +467,30 @@ def _coat_top_rings():
     return rings
 
 
+def _fillet(pts, r, n=2, max_deg=120):
+    """Rounds every corner sharper than max_deg with an arc of radius r (n segments; clipped on short edges)."""
+    out = []
+    m = len(pts)
+    for i in range(m):
+        A, B, C = Vector(pts[i - 1]), Vector(pts[i]), Vector(pts[(i + 1) % m])
+        u1, u2 = (A - B).normalized(), (C - B).normalized()
+        th = math.acos(max(-1.0, min(1.0, u1.dot(u2))))
+        if math.degrees(th) >= max_deg:
+            out.append(tuple(B))
+            continue
+        d = min(r / math.tan(th / 2), 0.4 * (A - B).length, 0.4 * (C - B).length)
+        rr = d * math.tan(th / 2)
+        P1, P2 = B + u1 * d, B + u2 * d
+        O = B + (u1 + u2).normalized() * (rr / math.sin(th / 2))
+        a1 = math.atan2(P1.y - O.y, P1.x - O.x)
+        a2 = math.atan2(P2.y - O.y, P2.x - O.x)
+        da = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi
+        for k in range(n + 1):
+            a = a1 + da * k / n
+            out.append((O.x + rr * math.cos(a), O.y + rr * math.sin(a)))
+    return out
+
+
 def _s8_coat_top():
     from mathutils.bvhtree import BVHTree
     a = _s8_asset('SM_Stowaway_CoatTop', 'The trench coat\'s top (Rock Dust): a 16-sided shell lofted 2 cm off the '
@@ -501,9 +525,11 @@ def _s8_coat_top():
     # the notched lapels: from the collar's base down to the second button row, crossing toward the centre
     LAP = [(0.050, 1.490), (0.010, 1.235), (0.135, 1.420), (0.110, 1.440), (0.115, 1.470)]
     for sy in (1, -1):
-        pts = [(sy * u, v) for u, v in LAP]
-        a.add(conform(bm_extrude(pts, -0.004, 0.012), 0.0), 'RockShadow', mat=P)
-        a.add(conform(bm_flat_tri([pts], 0.0122), 0.0), 'RockDust', mat=P)
+        pts = _fillet([(sy * u, v) for u, v in LAP], 0.01, max_deg=80)   # the points rounded r 1 (Review 2, optional)
+        lb = bm_extrude(pts, -0.004, 0.012)
+        bmesh.ops.delete(lb, geom=[f for f in lb.faces if all(v.co.z > 0.0119 for v in f.verts)], context='FACES_ONLY')
+        a.add(conform(lb, 0.0), 'RockShadow', mat=P)        # back and edges; the Rock Dust face below is its front
+        a.add(conform(bm_flat_tri([pts], 0.012), 0.0), 'RockDust', mat=P)
     # the storm flap on the wearer's right chest (Blender -Y), under the lapel
     FLAP = [(-0.045, 1.470), (-0.175, 1.465), (-0.180, 1.375), (-0.060, 1.355)]
     a.add(conform(bm_extrude(FLAP, -0.004, 0.008), 0.0), 'RockDust', mat=P)
@@ -530,14 +556,60 @@ def _s8_coat_top():
     S8['coat_top_rings'] = len(rings)
 
 
+HAT_CROWN = ((-0.020, 0.1063), (0.0, 0.105), (0.112, 0.090), (0.130, 0.074))   # (z, r): 2 below the brim (inside the
+# head), 11.8 above it, tapering 10.5 to 9 and rounding over at the top
+HAT_CREASE, HAT_PINCH = 0.015, 0.015
+
+
+def _snapbrim_crown():
+    """The fedora crown (Review 2 F): 10 sides with vertices front and back, the front pinch, a lengthwise top crease."""
+    N = 10
+    bm = bmesh.new()
+    pinch = lambda x: HAT_PINCH * max(x, 0.0) / HAT_CROWN[-1][1]
+    rings = []
+    for z, r in HAT_CROWN:
+        ring = []
+        for k in range(N):
+            t = 2 * math.pi * k / N
+            x, y = r * math.cos(t), r * math.sin(t)
+            top_ = z >= HAT_CROWN[-2][0]                   # the two top rings: the front pinch (lower, and narrower)
+            if top_:
+                y *= 1.0 - 0.22 * max(x, 0.0) / r
+            ring.append(bm.verts.new((x, y, z - (pinch(x) if top_ else 0.0))))
+        rings.append(ring)
+    side = []
+    for A, B in zip(rings, rings[1:]):
+        for k in range(N):
+            j = (k + 1) % N
+            side.append(bm.faces.new((A[k], A[j], B[j], B[k])))
+    ztop = HAT_CROWN[-1][0]
+    val = [bm.verts.new((x, 0.0, ztop - pinch(x) - HAT_CREASE)) for x in (0.045, 0.0, -0.045)]   # Vf, Vc, Vb
+    top = rings[-1]
+    for half in (range(0, 6), [0, 9, 8, 7, 6, 5]):                 # the +Y side p0..p5, then the -Y side
+        p = [top[k] for k in half]
+        Vf, Vc, Vb = val
+        for q in ((p[0], p[1], Vf), (p[1], p[2], Vc, Vf), (p[2], p[3], Vc), (p[3], p[4], Vb, Vc), (p[4], p[5], Vb)):
+            f = bm.faces.new(q)
+            f.normal_update()
+            if f.normal.z < 0:
+                f.normal_flip()
+    for f in side:
+        f.normal_update()
+        c = f.calc_center_median()
+        if f.normal.dot(Vector((c.x, c.y, 0))) < 0:
+            f.normal_flip()
+    return bm
+
+
 def _s8_hat():
-    a = _s8_asset('SM_Pax_Hat_SnapBrim', 'The stowaway\'s snap-brim: the fedora recipe in Ink (crown 10 sides r 11 -> 9.5, '
-                  '14 tall so it stays over the head when pulled low, front pinch), a Panel Slate band 2.8, brim r 19 (0.9 wide) snapped down 3 cm at the front '
+    a = _s8_asset('SM_Pax_Hat_SnapBrim', 'The stowaway\'s snap-brim: the fedora recipe in Ink (crown 10 sides r 10.5 -> 9, '
+                  '12.3 above the brim and 2 below it inside the head, a lengthwise top crease 1.5 deep, front pinch), '
+                  'a Panel Slate band 2.8, brim r 19 (0.9 wide) snapped down 3 cm at the front '
                   'and up 1 at the back; the 12 degree forward tilt is built in. Pivot at the inner rim centre, front +X '
                   '(the passenger HatMesh transform on `head`, like every SM_Pax_Hat_*). No collision.', nocol=True)
     TILT = R(0, 12, 0)                                    # front down
     NB = 20
-    radii = (0.109, 0.152, 0.19)
+    radii = (0.105, 0.152, 0.19)
 
     def bz(r, th):
         t = (r - radii[0]) / (radii[-1] - radii[0])
@@ -556,13 +628,8 @@ def _s8_hat():
         b.faces.new((top[0][k], top[0][j], bot[0][j], bot[0][k]))
     bmesh.ops.recalc_face_normals(b, faces=b.faces)
     a.add(b, 'Ink', mat=TILT)
-    crown = bm_cyl(0.110, 0.14, 10, r2=0.095)
-    for v in crown.verts:
-        if v.co.z > 0 and v.co.x > 0:
-            v.co.z -= 0.015 * v.co.x / 0.095            # the front pinch
-    bmesh.ops.triangulate(crown, faces=[f for f in crown.faces if len(f.verts) > 4])
-    a.add(crown, 'Ink', mat=TILT @ T(0, 0, 0.07))
-    a.add(bm_cyl(0.113, 0.028, 10, r2=0.1095), 'PanelSlate', mat=TILT @ T(0, 0, 0.026))
+    a.add(_snapbrim_crown(), 'Ink', mat=TILT)
+    a.add(bm_cyl(0.108, 0.028, 10, r2=0.1045), 'PanelSlate', mat=TILT @ T(0, 0, 0.026))
 
 
 def _s8_shades():

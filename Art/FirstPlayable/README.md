@@ -2234,8 +2234,10 @@ StowawayScamper).
   off the mannequin's torso from Z 101 to the neck (`COAT_TOP_PROFILE`, measured by `measure_manny_torso.py` from the
   exported FBX), lapels, 2 x 3 buttons, epaulettes and a storm flap placed by ray casts onto the shell. The skirt is 60
   long, vents only in the lower 25 (front, 8 wide) and 20 (back, 6 wide). The collar is 11 tall, flared to r 15, 0.5
-  bevel, smooth, and `CollarSocket` moved up to component Z 157 (on the coat top's neck ring). The snap-brim's crown is
-  r 11 -> 9.5, 14 tall, so the head stays inside when it is pulled low. The stowaway previews show Review 1 D (the
+  bevel, smooth, and `CollarSocket` moved up to component Z 157 (on the coat top's neck ring). Review 2 F: the snap-brim's
+  crown is 11.8 above the brim (and 2 below it, inside the head), r 10.5 -> 9 rounding over to 7.4 at the top, with
+  the front pinch (lower and narrower) and a lengthwise top crease 1.5 deep (`_snapbrim_crown`); the lapel points are
+  rounded r 1 (`_fillet`). The stowaway previews show Review 1 D (the
   HatMesh 3 cm forward, 2 lower, pitch -6: `HAT_STOW_*`). Import `--set Stage8Coat`.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)

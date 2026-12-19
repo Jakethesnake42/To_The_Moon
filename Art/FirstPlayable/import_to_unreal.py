@@ -357,7 +357,7 @@ SETS = {
                'SM_Stowaway_CoatSkirt', 'SM_Stowaway_CoatTop', 'SM_Stowaway_Collar', 'SM_Pax_Hat_SnapBrim',
                'SM_Stowaway_Shades', 'SM_Stowaway_Newspaper', 'SM_Stowaway_Case', 'SM_Stowaway_Case_Open'],
     # Stage 8 Review 1 (art-director): the new coat top, the skirt 60 long with short vents, the flared 11 cm collar with
-    # rounded edges, the snap-brim's taller crown (so the head stays inside when the hat is pulled low)
+    # rounded edges; Review 2: the snap-brim's fedora crown (crease, pinch, 11.8 above the brim), the lapels' round points
     'Stage8Coat': ['SM_Stowaway_CoatSkirt', 'SM_Stowaway_CoatTop', 'SM_Stowaway_Collar', 'SM_Pax_Hat_SnapBrim'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
