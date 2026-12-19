@@ -175,3 +175,135 @@ def place(cid, x, y, z, yaw=0.0):
     except Exception:
         pass
     log('PLACE %s at (%.0f, %.0f, %.0f) yaw %.0f' % (cid, x, y, z, yaw))
+
+
+def sweep(tag='', who='client', zmin=-5000.0):
+    """Fall sweep: on that machine, every actor that is hidden with a root that simulates physics, and every actor below
+    zmin. Logs SWEEP <tag> lines, then a count."""
+    world = d.pc(who).get_world()
+    n = 0
+    total = 0
+    for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        total += 1
+        try:
+            root = a.get_editor_property('RootComponent')
+        except Exception:
+            root = None
+        sim = False
+        try:
+            sim = bool(root and isinstance(root, unreal.PrimitiveComponent) and root.is_simulating_physics())
+        except Exception:
+            pass
+        hid = a.get_editor_property('bHidden')
+        z = a.get_actor_location().z
+        if (hid and sim) or z < zmin:
+            n += 1
+            tags = ','.join(str(t) for t in a.tags)
+            log('SWEEP %s %s %s (%s) hid=%s sim=%s at %s tags=[%s]' % (tag, who, a.get_name(), a.get_class().get_name(), hid, sim, _f(a.get_actor_location()), tags))
+    log('SWEEP %s %s: %d offender(s) of %d actors' % (tag, who, n, total))
+
+
+def find(tag, words, who='server'):
+    """Log every actor on that machine whose name contains one of the words: name, class, location, hidden, simulating."""
+    world = d.pc(who).get_world()
+    for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        n = a.get_name()
+        if any(w in n for w in words):
+            i = _info(a)
+            log('FIND %s %s %s (%s) at %s hid=%s sim=%s' % (tag, who, n, a.get_class().get_name(), _f(i['loc']), i['hid'], i['sim']))
+
+
+def hose(tag=''):
+    """For each machine: the pump station's hose tether (tethered actor) and every instanced mesh component on the station
+    (instance count, visible) - the drawn hose segments."""
+    for who in ('server', 'client'):
+        world = d.pc(who).get_world()
+        for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+            if 'FuelPumpStation' not in a.get_name():
+                continue
+            parts = []
+            for c in a.get_components_by_class(unreal.ActorComponent):
+                cn = c.get_class().get_name()
+                if 'Hose' in cn or 'Instanced' in cn:
+                    s = '%s(%s)' % (c.get_name(), cn)
+                    try:
+                        s += ' tethered=%s' % (c.get_editor_property('TetheredActor').get_name() if c.get_editor_property('TetheredActor') else None)
+                    except Exception:
+                        pass
+                    try:
+                        s += ' n=%d vis=%s' % (c.get_instance_count(), c.is_visible())
+                    except Exception:
+                        pass
+                    parts.append(s)
+            log('HOSE %s %s %s hid=%s: %s' % (tag, who, a.get_name(), a.get_editor_property('bHidden'), ' | '.join(parts)))
+
+
+def hosepts(tag=''):
+    """The drawn hose segments' world positions (first, middle, last) and scale on each machine."""
+    for who in ('server', 'client'):
+        world = d.pc(who).get_world()
+        for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+            if 'FuelPumpStation' not in a.get_name():
+                continue
+            for c in a.get_components_by_class(unreal.InstancedStaticMeshComponent):
+                n = c.get_instance_count()
+                pts = []
+                for i in sorted(set([0, n // 2, n - 1])):
+                    t = c.get_instance_transform(i, True)
+                    if isinstance(t, (tuple, list)):
+                        t = [x for x in t if isinstance(x, unreal.Transform)][0]
+                    pts.append('%d:%s s%s' % (i, _f(t.translation), _f(t.scale3d)))
+                log('HOSEPTS %s %s n=%d hidingame=%s mesh=%s %s' % (tag, who, n, c.get_editor_property('bHiddenInGame'), c.get_editor_property('StaticMesh').get_name() if c.get_editor_property('StaticMesh') else None, ' '.join(pts)))
+
+
+def place_actor(name, x, y, z, who='server'):
+    """Server: move the actor with this name to (x, y, z), velocities zeroed."""
+    world = d.pc(who).get_world()
+    for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        if a.get_name() == name:
+            a.set_actor_location(unreal.Vector(x, y, z), False, True)
+            root = a.get_editor_property('RootComponent')
+            try:
+                root.set_physics_linear_velocity(unreal.Vector(0, 0, 0))
+                root.set_physics_angular_velocity_in_degrees(unreal.Vector(0, 0, 0))
+            except Exception:
+                pass
+            log('PLACEACTOR %s at %s' % (name, _f(a.get_actor_location())))
+            return
+    log('PLACEACTOR %s not found' % name)
+
+
+def track(tag, names):
+    """Both machines: each named actor's hidden, collision, simulating, location and the gap; MISSING if gone."""
+    for n in names:
+        parts = []
+        locs = []
+        for who in ('server', 'client'):
+            world = d.pc(who).get_world()
+            hit = [a for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor) if a.get_name() == n]
+            if not hit:
+                parts.append('%s MISSING' % who[0].upper())
+                continue
+            i = _info(hit[0])
+            locs.append(i['loc'])
+            parts.append('%s hid=%d col=%d/%s sim=%s at %s' % (who[0].upper(), i['hid'], i['col'], i['qc'], i['sim'], _f(i['loc'])))
+        gap = (locs[0] - locs[1]).length() if len(locs) == 2 else -1
+        log('TRACK %s %s: %s | gap %.2f cm' % (tag, n, ' || '.join(parts), gap))
+
+
+def track_cls(tag, cls):
+    """Both machines: every actor whose class name contains cls (use a class with one instance), as track() does."""
+    locs = []
+    parts = []
+    for who in ('server', 'client'):
+        world = d.pc(who).get_world()
+        hit = [a for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor) if cls in a.get_class().get_name()]
+        if not hit:
+            parts.append('%s MISSING' % who[0].upper())
+            continue
+        for a in hit:
+            i = _info(a)
+            locs.append(i['loc'])
+            parts.append('%s %s hid=%d col=%d/%s sim=%s awake=%s at %s' % (who[0].upper(), i['name'], i['hid'], i['col'], i['qc'], i['sim'], i['awake'], _f(i['loc'])))
+    gap = (locs[0] - locs[-1]).length() if len(locs) >= 2 else -1
+    log('TRACKC %s %s: %s | gap %.2f cm' % (tag, cls, ' || '.join(parts), gap))

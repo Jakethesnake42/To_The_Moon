@@ -622,6 +622,18 @@ What changed, and which machine runs it:
 7. Optional: `MissionStart Cargo` in `Lvl_PassengerRun`: the bags are held out (log names L-01 to L-04), no SEAT BELTS,
    CARGO STRAPS listed.
 
+**14a result (19 Dec 2026, Claude):** all six tests and physics-netcode's checks a-g pass in 2P, at 0 lag and at
+100 ms / 2%. The fix round also passed: tie-downs never strap bags, `CargoToHold` skips the rack, and the client's
+depot nozzle no longer falls (hidden crates stay net relevant). Open after 14a, for the playtest or a later fix:
+- A tie-down with only a bag in reach still says "Strap crate (hold)"; Use refuses with "No crate close enough".
+  Left as is: the prompt is generic for every empty tie-down.
+- The depot hose sags about 2.6 m below the berth deck on both machines, so it can't be seen (not a desync). For
+  physics-netcode.
+- In `Lvl_PassengerRun` a lever burst pushes nothing out of the hold ("Burst 3 over: 0 out", loose C-03 stays); the
+  same setup ejects the crate in `Lvl_CargoRun`. On a mixed run the lever should still be able to lose loose cargo.
+  For physics-netcode, before 14b's editor round.
+- In flight the home nozzle lies on the dock floor rather than at its port or holster (the same on both machines).
+
 ### 14b. The Turnaround (Must)
 
 - **gameplay-coder:** the Turnaround rules 1-7, the helper and the audit above, the Next step and mission lines, the
