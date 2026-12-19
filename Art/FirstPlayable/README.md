@@ -2290,11 +2290,12 @@ Rebuild and render `48_Stage14c.png` (+ `_Gray`): `blender -b --factory-startup 
   the +-Y faces in crate()'s icon frames (the +Y copy at R(90, 0, 180), not mirrored), back on the face (Y 35), front
   2 mm off (35.2), rolled 2 degrees; bounds Z 53.3..65.7, clear of the band top (53.2) and the top bevel (66). A
   Starlight card 42 x 11 (r 0.8) with an Ink rule, a Shuttle Orange top stripe, the Ink arrow at u -16.5 (its tip
-  sits on the stripe), PROPERTY OF MR. VANDERSNOOT. (cap 1.0), THIS SIDE UP. (cap 2.2, a touch bold), PLEASE. (cap 1.8,
-  slanted, 5 degrees up, baseline 3.5 below centre so its two underlines stay inside the rule). All the kit font
-  (`bm_text`): the brief's typewriter / sign / hand-lettered faces are done with size, weight and slant. No collision.
-- **Want** `T_Want_CheckCrate` (`sym_checkcrate`): the square +-105 with the Sunset Haze band and the stroke 40 up-arrow;
-  `clearance()` 73.
+  sits on the stripe), PROPERTY OF (cap 0.9), MR. VANDERSNOOT (cap 1.8, bold 0.5 mm: the editor round found the
+  one-line cap 1.0 owner a blur at 0.8 m), THIS SIDE UP. (cap 2.0, a touch bold) and on its row PLEASE. (cap 1.6,
+  slanted, 5 degrees up, two underlines inside the rule). All the kit font (`bm_text`): the brief's typewriter / sign /
+  hand-lettered faces are done with size, weight and slant. No collision.
+- **Want** `T_Want_CheckCrate` (`sym_checkcrate`, Review 1): the isometric cargo box, Ink hexagon (stroke 64), inner Y
+  (32), a Sunset Haze band on both side faces ruled in Ink (12); `clearance()` 70.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 

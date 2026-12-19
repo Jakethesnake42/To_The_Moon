@@ -39,7 +39,7 @@ def _s14_freight_label():
     a = Asset('SM_Decal_FreightLabel', 'Mixed runs 14c (Brief_Stage14c_Freight.md section 1): Mr. Vandersnoot\'s freight '
               'label on both +-Y faces of C-03 (SM_Crate_Fragile) in the strip above the Sunset Haze band. A Starlight card '
               '42 x 11 x 0.2 (corner r 0.8, rolled 2 deg) with an Ink rule, a Shuttle Orange top stripe, the Ink THIS SIDE UP '
-              'arrow, PROPERTY OF MR. VANDERSNOOT. / THIS SIDE UP. / PLEASE. (underlined twice). Pivot = the crate\'s pivot '
+              'arrow, PROPERTY OF / MR. VANDERSNOOT (big, bold) / THIS SIDE UP. with PLEASE. (underlined twice) on its row. Pivot = the crate\'s pivot '
               '(bottom centre), so it attaches at the identity; labels centred at Z 59.5 on Y +-35.2. No collision, '
               'no navigation.', nocol=True)
     a.section = 'Stage14c'
@@ -59,16 +59,18 @@ def _s14_freight_label():
                              rect(au - 0.012, -0.036, au + 0.012, 0.0095),
                              rect(au - 0.03, -0.044, au + 0.03, -0.0355)]), 'Ink', mat=F @ T(0, 0, z2))
         room = FL_W / 2 - 0.012 + 0.115
-        _s14_text(a, 'PROPERTY OF MR. VANDERSNOOT.', 0.010, F, -0.115, 0.026, z2, room)       # typewriter line
-        _s14_text(a, 'THIS SIDE UP.', 0.022, F, -0.115, -0.006, z2, room, bold=0.0004)       # sign line
-        # PLEASE.: hand-lettered, right edge at u +19, baseline v -3.5, tilted 5 deg up to the right about the word's
-        # middle, slanted; two Ink underlines 0.3 thick, the second shorter (all inside the rule)
-        G = F @ T(0.19, -0.035, 0)
-        wd = _s14_text(a, 'PLEASE.', 0.018, G @ T(-0.05, 0, 0) @ R(0, 0, 5) @ T(0.05, 0, 0), 0.0, 0.0, z2, 0.15,
-                       align='right', shear=0.18)
-        UL = G @ T(-0.05, 0, 0) @ R(0, 0, 5) @ T(0.05, 0, 0)
+        # Editor round fix (19 Dec 2026): the one-line owner at cap 1.0 blurred at 0.8 m in game. Now two lines: a small
+        # PROPERTY OF, then the name big and bold; THIS SIDE UP. drops a little and shares its row with PLEASE.
+        _s14_text(a, 'PROPERTY OF', 0.009, F, -0.115, 0.029, z2, room, bold=0.0002)               # v 2.9..3.8
+        _s14_text(a, 'MR. VANDERSNOOT', 0.018, F, -0.115, 0.004, z2, room, bold=0.0005)           # v 0.4..2.2, the name
+        _s14_text(a, 'THIS SIDE UP.', 0.020, F, -0.115, -0.030, z2, room, bold=0.0004)            # v -3.0..-1.0
+        # PLEASE.: hand-lettered, right edge at u +19, baseline v -3.2 (the THIS SIDE UP. row), tilted 5 deg up to the
+        # right about the word's middle, slanted; two Ink underlines 0.3 thick, the second shorter (all inside the rule)
+        G = F @ T(0.19, -0.032, 0)
+        PIV = G @ T(-0.04, 0, 0) @ R(0, 0, 5) @ T(0.04, 0, 0)
+        wd = _s14_text(a, 'PLEASE.', 0.016, PIV, 0.0, 0.0, z2, 0.12, align='right', shear=0.18)
         a.add(bm_flat_polys([rect(-wd, -0.0042, 0.001, -0.0012), rect(-0.8 * wd, -0.0078, -0.08 * wd, -0.0048)]),
-              'Ink', mat=UL @ T(0, 0, z2))
+              'Ink', mat=PIV @ T(0, 0, z2))
     S14['label'] = a
     return a
 
@@ -161,6 +163,7 @@ def stage14c_renders():
     ts((X0 + 1.4, -FL_D - 1.5, 1.45), (X0, 0, 0.42), 35)            # 3 three-quarter
     ts((X0, FL_D + 0.8, 1.20), (X0, FL_D, 0.50), 35)                # 4 the other face's copy at 0.8 m (not mirrored)
     ts((X0, -FL_D - 0.62, FL_Z), c, 40)                              # 5 close: the label head-on
+    ts((X0, -FL_D - 0.8, 1.20), c, 35)                               # 7 the in-game check: 0.8 m, eye 120, at 960 x 540
     ts((X0, 6.0 - 3.0, 0.45), (X0, 6.0, 0.40), 35)                   # 6 black: C-03 without / with the label
     contact_sheet(tiles, 3, '48_Stage14c.png', '48_Stage14c_Gray.png')
     for o in lights:
