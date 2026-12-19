@@ -342,6 +342,37 @@ public:
 	UFUNCTION(Exec)
 	void NextRun();
 
+	// ---- The company and its bank (Docs/RewardLoop_Plan.md stage R1). The debug company menu until there is a main
+	// menu: all run on the server (the host's save); replies come back as [Company]. Any player, not in Shipping. ----
+
+	/** CompanyList: the active company (bank, record, this run's ledger) and the three slots. */
+	UFUNCTION(Exec)
+	void CompanyList();
+
+	/** CompanyNew <slot 1-3> [name]: a new company (bank 1,000) in an empty slot; you fly for it from now on. */
+	UFUNCTION(Exec)
+	void CompanyNew(const FString& SlotAndName);
+
+	/** CompanyLoad <slot 1-3>: fly for that company from now on (also the next session's company). */
+	UFUNCTION(Exec)
+	void CompanyLoad(const FString& Slot);
+
+	/** CompanyRename <name>: renames the active company. */
+	UFUNCTION(Exec)
+	void CompanyRename(const FString& Name);
+
+	/** CompanyDelete <slot 1-3>: deletes a company that is not the active one. */
+	UFUNCTION(Exec)
+	void CompanyDelete(const FString& Slot);
+
+	/** CompanyBank <credits> (also TTM.CompanyBank): sets the active company's bank and saves it, for tests. */
+	UFUNCTION(Exec)
+	void CompanyBank(const FString& Credits);
+
+	/** CompanyTestFee <credits>: a fee line on this run's statement ("Test fee"), to force a loss for the debt tests. */
+	UFUNCTION(Exec)
+	void CompanyTestFee(const FString& Credits);
+
 	// ---- Passengers (Docs/PassengerRuns_Plan.md, stage 7). All run on the server; replies come back as [Cabin]. ----
 
 	/** PaxStatus: the passenger line and every passenger's status, seat, belt, goal and tumbles. */
@@ -777,6 +808,10 @@ protected:
 	/** Server: a stage 8 ticket check / stowaway debug command (UTicketCheckComponent::RunDebugCommand). */
 	UFUNCTION(Server, Reliable)
 	void ServerTicketCommand(const FString& Command, const FString& Args);
+
+	/** Server: a company debug command (UCompanyComponent::RunDebugCommand). */
+	UFUNCTION(Server, Reliable)
+	void ServerCompanyCommand(const FString& Command, const FString& Args);
 
 	/** Server: a stage 11 in-flight event debug command ("Blowout", "Roll", "PaxEject", "CrewEject", "RingTimer",
 	 *  "OutsideStatus"). */

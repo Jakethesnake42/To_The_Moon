@@ -84,6 +84,12 @@ private:
 	/** The details page: the full statement, every line. */
 	void RefreshDetailsPage(const FRunSummary& Summary);
 
+	/** R1: the company ledger strip on the summary page, from the replicated company (hidden until the run is banked). */
+	void RefreshLedgerStrip();
+
+	/** R1: the company ledger section at the end of the details page. */
+	void AddLedgerSection();
+
 	/** Shows the summary (false) or the details page (true); local only. */
 	void SetDetailsShown(bool bShow);
 
@@ -184,6 +190,22 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> WaitingText;
+
+	/** R1 (Docs/RewardLoop_Plan.md section 10): the ledger strip under the money line, its closing balance, CREDIT HOLD. */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> LedgerStrip;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> LedgerText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> LedgerClosingText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> CreditHoldStamp;
+
+	/** The company's ChangeSerial the content shows (the ledger can land after the statement). */
+	int32 ShownCompanySerial = -1;
 
 	/** What the content shows now (refresh on a change). */
 	int32 ShownBuildSerial = -1;
