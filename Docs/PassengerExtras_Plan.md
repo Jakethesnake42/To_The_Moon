@@ -1011,6 +1011,20 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
     lying flat, with no tip and no sound.
   - The stall streak and the bag ignores are reset at every new run. The bag ignores are also cleared on caught
     (led, carried, seated) and on removal.
+- **Retest 4 fixes (19 Dec 2026):**
+  - **Trapped in a seat row:** in a seat gap (in the cabin, by a seat, more than 70 cm off the aisle) with a crew
+    member in the aisle (within 80 cm of its line) within 1.5 m of the gap's mouth, it goes tired, as if cornered.
+    Logged as "is trapped in a seat row". The second wind still blocks it.
+  - **Unstick ladder:** each stall at the same spot tries the next way out, and never re-issues a goal tried from
+    that spot. The order is: a straight step toward the aisle (first stall only); a path to the aisle beside it;
+    the aisle 1 m fore, then aft; another flee target; a step clear of the crew. Steps under 10 cm are skipped, and
+    "no way out left; it waits" is logged when nothing is left.
+  - **Flee targets:** random NavMesh samples plus points down the aisle every 1.5 m. Never in the seat rows more
+    than 70 cm off the aisle. "No flee target" now logs why: counts too close, outside the ship, cockpit side, other
+    room, and in the seat rows.
+  - **Second wind holds:** a bolting stowaway is never knocked down by cargo (it shoves through the bags). Knocked
+    over mid-run by anything else (a jolt), it gets up and keeps running until its own bolt timer ends. Only that
+    timer tires it inside the second wind. A Grab during a bolt still slips.
 
 ### Playtest checklist (stage 8, reviewer-qa, 19 Dec 2026)
 

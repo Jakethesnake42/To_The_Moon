@@ -603,7 +603,12 @@ private:
 	void ResumeStowawayGoal();
 	/** A NavMesh point inside the ship away from the crew (never the cockpit side, never across a sealed inner door; not
 	 *  across the open one unless bAllowOtherRoom). */
-	bool PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom) const;
+	bool PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom, FString* OutWhyNot = nullptr) const;
+	/** In a seat gap off the aisle with a crew member in the aisle at its mouth: no way out (counts as cornered). */
+	bool IsTrappedInSeatRow(const TArray<APawn*>& Crew) const;
+	/** Stalled: the next way out not yet tried from this spot (a step to the aisle, a path to it, the aisle fore and
+	 *  aft, a flee target, a step clear of the crew). */
+	void UnstickBolt(double Now, const TArray<APawn*>& Crew, float NearestCrew);
 	/** After a reversal: a NavMesh point in its own room off the aisle, farthest from the crew, outside the flush radius. */
 	bool PickDuckSpot(FVector& OutSpot, const TArray<APawn*>& Crew) const;
 	/** The NavMesh point under it (searched in a box round it). */
@@ -623,7 +628,7 @@ private:
 	bool GetAislePointNear(const FVector& Point, FVector& OutAislePoint) const;
 	void GetSeatSpots(TArray<FVector>& OutSpots) const;
 	/** A window-side gap inside the seat rows (never a flee or duck target). */
-	bool IsWindowSeatGap(const FVector& Point, const TArray<FVector>& SeatSpots) const;
+	bool IsWindowSeatGap(const FVector& Point, const TArray<FVector>& SeatSpots, float OffAisleLimitCm) const;
 	/** Within PaxDuckDoorClearCm of the inner door, the cockpit door or a toilet cubicle's door. */
 	bool IsNearShipDoor(const FVector& Point) const;
 	/** A crew member within StowawayCornerRadiusCm and another one ahead on the far side; or pinched: two crew members in
@@ -782,6 +787,10 @@ private:
 	/** Stalls in a row at about the same spot (the second one paths to the aisle). */
 	int32 BoltStallStreak = 0;
 	FVector LastBoltStallLocation = FVector(BIG_NUMBER);
+	/** Goals already tried from the current stuck spot (never re-issued). */
+	TArray<FVector> TriedStallGoals;
+	/** When the current bolt runs out (a knock-down mid-run resumes it until then). */
+	double BoltEndTime = 0.0;
 	/** "No flee target" logged once per failing spell. */
 	bool bFleePlanFailing = false;
 	/** Loose bags its capsule ignores while it bolts. */

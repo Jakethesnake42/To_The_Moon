@@ -186,6 +186,20 @@ namespace TTMPassengerCharLocal
 	 *  aisle (seats sit at x +-110, the aisle is 86 cm) (cm). */
 	constexpr float PaxSeatRowRadiusCm = 130.0f;
 	constexpr float PaxWindowGapOffAisleCm = 100.0f;
+	/** Retest 4: flee targets keep out of the seat rows altogether past this off the aisle (the aisle is 43 cm each side)
+	 *  (cm); the aisle line is sampled every this for flee candidates (cm). */
+	constexpr float PaxFleeSeatRowOffAisleCm = 70.0f;
+	constexpr float PaxFleeAisleStepCm = 150.0f;
+	/** Retest 4: in a seat gap (past this off the aisle, by a seat) with a crew member in the aisle (within the aisle
+	 *  half-width + a capsule) this close to the gap's mouth: trapped, as if cornered (cm). */
+	constexpr float PaxSeatGapOffAisleCm = 70.0f;
+	constexpr float PaxAisleCrewOffAisleCm = 80.0f;
+	constexpr float PaxSeatGapCrewCm = 150.0f;
+	/** Unstick: steps shorter than this are skipped for the next way out; a goal within this of one already tried
+	 *  from the same stuck spot is not tried again; the aisle is also tried this far fore and aft (cm). */
+	constexpr float PaxUnstickMinStepCm = 10.0f;
+	constexpr float PaxUnstickSameGoalCm = 30.0f;
+	constexpr float PaxUnstickAisleShiftCm = 100.0f;
 	/** Stalled off the aisle: it heads for the aisle when at least this far from it; the path there runs this long before
 	 *  the next plan (cm, s). The aisle point is looked for on the NavMesh within this box. */
 	constexpr float PaxBoltAisleNearCm = 25.0f;
@@ -4317,6 +4331,12 @@ void APassengerCharacter::OnStruckByCargo(AActor* Cargo, const FVector& CargoVel
 	{
 		return;
 	}
+	// Stage 8: a bolting stowaway shoves through the bags (it ignores them while it runs): the bag it pushed is not a
+	// knock-down (retest 4: that knock-down tired it inside its second wind)
+	if (NetState.bStowaway && NetState.StowawayState == EStowawayState::Bolting)
+	{
+		return;
+	}
 	const float Speed = CargoVelocity.Size();
 	if (Speed < Tuning.CrateKnockMinSpeedCmS)
 	{
@@ -4419,6 +4439,7 @@ void APassengerCharacter::StowawayReveal(const FTransform& At, float RunDelaySec
 	Goal = EPassengerGoal::Bolt;
 	BoltStartTime = Now + FMath::Max(0.0f, RunDelaySeconds);
 	GoalUntil = BoltStartTime + Tuning.StowawayFirstBoltSeconds;
+	BoltEndTime = GoalUntil;
 	ResetBoltPlan(BoltStartTime);
 	// Just found, it gets the second wind too: a crew member standing right beside the rack or the toilet door cannot
 	// tire it on its first step (retest 3); it has to be caught on the run
@@ -4459,6 +4480,7 @@ void APassengerCharacter::ResetBoltPlan(double StartTime)
 	BoltProgressTime = StartTime;
 	BoltStallStreak = 0;
 	LastBoltStallLocation = FVector(BIG_NUMBER);
+	TriedStallGoals.Reset();
 	ClearBoltBagIgnores();
 }
 
@@ -4477,6 +4499,7 @@ void APassengerCharacter::StowawayStartBolt(float Seconds, const TCHAR* Line)
 	Goal = EPassengerGoal::Bolt;
 	BoltStartTime = Now;
 	GoalUntil = Now + Seconds;
+	BoltEndTime = GoalUntil;
 	ResetBoltPlan(Now);
 	EnsureCanMove();
 	SetWalkSpeed(GetStowawayRunSpeed());
@@ -4520,6 +4543,21 @@ void APassengerCharacter::ResumeStowawayGoal()
 	{
 		Goal = EPassengerGoal::Seated;
 		NetState.StowawayState = EStowawayState::Seated;
+		CommitNetState();
+		return;
+	}
+	const double ResumeNow = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (!NetState.bStowawayCaught && NetState.StowawayState == EStowawayState::Bolting && !NetState.LedBy && !NetState.CarriedBy
+		&& ResumeNow < BoltEndTime)
+	{
+		// Knocked over mid-run (a bag it shoved, a jolt): back up and running for what is left of the bolt. Only its own
+		// bolt timer tires it (retest 4: a bag knock tired it 1 s after the rack reveal, inside its second wind).
+		Goal = EPassengerGoal::Bolt;
+		GoalUntil = BoltEndTime;
+		BoltStartTime = ResumeNow;
+		ResetBoltPlan(ResumeNow);
+		SetWalkSpeed(GetStowawayRunSpeed());
+		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s is back on its feet and running (%.0f s left)."), *NetState.DisplayName, BoltEndTime - ResumeNow);
 		CommitNetState();
 		return;
 	}
@@ -4708,13 +4746,18 @@ bool APassengerCharacter::GetBoltNavOrigin(FVector& OutOrigin) const
 	return true;
 }
 
-bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom) const
+bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom, FString* OutWhyNot) const
 {
+	using namespace TTMPassengerCharLocal;
 	UWorld* World = GetWorld();
 	UNavigationSystemV1* Nav = World ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World) : nullptr;
 	FVector Origin;
 	if (!Nav || !GetBoltNavOrigin(Origin))
 	{
+		if (OutWhyNot)
+		{
+			*OutWhyNot = Nav ? TEXT("no NavMesh under it") : TEXT("no navigation system");
+		}
 		return false;
 	}
 	const FVector Here = GetActorLocation();
@@ -4733,36 +4776,63 @@ bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*
 	TArray<FVector> SeatSpots;
 	GetSeatSpots(SeatSpots);
 
-	float BestScore = -BIG_NUMBER;
-	bool bFound = false;
-	for (int32 Sample = 0; Sample < TTMPassengerCharLocal::PaxFleeSamples; ++Sample)
+	// Candidates: random reachable NavMesh points, plus points down the aisle line every PaxFleeAisleStepCm (retest 4:
+	// 14 random samples could all land outside the ship or by the cockpit, and it stood with "no flee target")
+	TArray<FVector> Candidates;
+	for (int32 Sample = 0; Sample < PaxFleeSamples; ++Sample)
 	{
 		FNavLocation Candidate;
-		if (!Nav->GetRandomReachablePointInRadius(Origin, Tuning.StowawayFleeSearchRadiusCm, Candidate))
+		if (Nav->GetRandomReachablePointInRadius(Origin, Tuning.StowawayFleeSearchRadiusCm, Candidate))
 		{
-			continue;
+			Candidates.Add(Candidate.Location);
 		}
-		const FVector Point = Candidate.Location;
+	}
+	const int32 RandomCount = Candidates.Num();
+	const FVector AisleDir = Airlock ? Airlock->GetActorForwardVector().GetSafeNormal2D() : FVector::ZeroVector;
+	FVector AisleHere;
+	if (!AisleDir.IsNearlyZero() && GetAislePointNear(Here, AisleHere))
+	{
+		for (float Offset = -Tuning.StowawayFleeSearchRadiusCm; Offset <= Tuning.StowawayFleeSearchRadiusCm; Offset += PaxFleeAisleStepCm)
+		{
+			FVector OnAisle;
+			if (GetAislePointNear(AisleHere + AisleDir * Offset, OnAisle))
+			{
+				Candidates.Add(OnAisle);
+			}
+		}
+	}
+
+	int32 TooClose = 0, Outside = 0, Cockpit = 0, OtherRoom = 0, SeatRow = 0;
+	float BestScore = -BIG_NUMBER;
+	bool bFound = false;
+	for (const FVector& Point : Candidates)
+	{
 		if (FVector::Dist2D(Point, Here) < Tuning.StowawayFleeMinDistanceCm)
 		{
+			++TooClose;
 			continue;
 		}
 		bool bKnown = false;
 		if (!TTMShipMotionBridge::IsPointInShip(this, Point + FVector(0.0f, 0.0f, 50.0f), bKnown) || !bKnown)
 		{
+			++Outside;
 			continue;
 		}
 		if (CockpitDoor && FVector::DotProduct(Point - CockpitDoor->GetActorLocation(), CockpitDoor->GetActorForwardVector()) > 0.0f)
 		{
+			++Cockpit;
 			continue;
 		}
 		const bool bPointInHold = Airlock && Airlock->ContainsPoint(Point + FVector(0.0f, 0.0f, 50.0f));
 		if (bStayInRoom && bPointInHold != bHereInHold)
 		{
+			++OtherRoom;
 			continue;
 		}
-		if (IsWindowSeatGap(Point, SeatSpots))
+		// Not in among the seats at all (the gaps there are a capsule wide: it stalled in them, retest 3 and 4)
+		if (IsWindowSeatGap(Point, SeatSpots, PaxFleeSeatRowOffAisleCm))
 		{
+			++SeatRow;
 			continue;
 		}
 
@@ -4776,7 +4846,7 @@ bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*
 			const float PathGap = FMath::PointDistToSegment(FVector(At.X, At.Y, 0.0f), FVector(Here.X, Here.Y, 0.0f), FVector(Point.X, Point.Y, 0.0f));
 			if (PathGap < Tuning.StowawayFleePathClearCm && FVector::Dist2D(Here, At) > Tuning.StowawayCornerRadiusCm * 0.5f)
 			{
-				Score -= TTMPassengerCharLocal::PaxFleePastCrewPenalty;
+				Score -= PaxFleePastCrewPenalty;
 			}
 		}
 		if (Airlock && !bPointInHold)
@@ -4789,6 +4859,11 @@ bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*
 			OutTarget = Point;
 			bFound = true;
 		}
+	}
+	if (!bFound && OutWhyNot)
+	{
+		*OutWhyNot = FString::Printf(TEXT("%d random + %d aisle points: %d too close, %d outside the ship, %d cockpit side, %d other room, %d in the seat rows"),
+			RandomCount, Candidates.Num() - RandomCount, TooClose, Outside, Cockpit, OtherRoom, SeatRow);
 	}
 	return bFound;
 }
@@ -4838,7 +4913,7 @@ void APassengerCharacter::GetSeatSpots(TArray<FVector>& OutSpots) const
 	}
 }
 
-bool APassengerCharacter::IsWindowSeatGap(const FVector& Point, const TArray<FVector>& SeatSpots) const
+bool APassengerCharacter::IsWindowSeatGap(const FVector& Point, const TArray<FVector>& SeatSpots, float OffAisleLimitCm) const
 {
 	// Inside the seat rows (in the cabin, by a seat) and out by the windows: the gaps there are a capsule wide and it
 	// stalled in them over and over (retest 3)
@@ -4848,7 +4923,7 @@ bool APassengerCharacter::IsWindowSeatGap(const FVector& Point, const TArray<FVe
 	{
 		return false;
 	}
-	if (GetOffAisleCm(Point) <= PaxWindowGapOffAisleCm)
+	if (GetOffAisleCm(Point) <= OffAisleLimitCm)
 	{
 		return false;
 	}
@@ -4940,7 +5015,7 @@ bool APassengerCharacter::PickDuckSpot(FVector& OutSpot, const TArray<APawn*>& C
 			continue;
 		}
 		const float OffAisle = GetOffAisleCm(Point);
-		if (OffAisle - PaxDuckStopCm < PaxDuckMinOffAisleCm || IsNearShipDoor(Point) || IsWindowSeatGap(Point, SeatSpots))
+		if (OffAisle - PaxDuckStopCm < PaxDuckMinOffAisleCm || IsNearShipDoor(Point) || IsWindowSeatGap(Point, SeatSpots, PaxWindowGapOffAisleCm))
 		{
 			continue;
 		}
@@ -5041,9 +5116,16 @@ void APassengerCharacter::ThinkBolt(double Now)
 	}
 	IgnoreBagsWhileBolting();
 
-	// Second wind: just up from a tired spell, cornering and the pinch cannot tire it again yet
+	// Second wind: just up from a tired spell (or just found), cornering, the pinch and the seat-row trap cannot tire it
 	if (Now >= SecondWindUntil && IsCornered(Crew))
 	{
+		StowawayStartTired(TEXT("Alright, alright! You got me!"));
+		return;
+	}
+	if (Now >= SecondWindUntil && IsTrappedInSeatRow(Crew))
+	{
+		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s is trapped in a seat row at %s (crew in the aisle by it)."), *NetState.DisplayName,
+			*Here.ToCompactString());
 		StowawayStartTired(TEXT("Alright, alright! You got me!"));
 		return;
 	}
@@ -5098,8 +5180,8 @@ void APassengerCharacter::ThinkBolt(double Now)
 		bHasFleeTarget = false;
 	}
 
-	// Stalled mid-run (no headway for PaxBoltStallSeconds while it means to move): a short straight step away from the
-	// nearest crew member, then plan again. Logged, so a test can see where and why.
+	// Stalled mid-run (no headway for PaxBoltStallSeconds while it means to move): a ladder of ways out, each goal tried
+	// once per stuck spot (retest 4: the same failed aisle path was re-issued four times). Logged, so a test can see it.
 	const bool bMeansToMove = !(bDucking && FVector::Dist2D(Here, DuckSpot) <= PaxDuckArrivedCm);
 	if (!bMeansToMove || FVector::Dist2D(Here, BoltProgressAnchor) >= PaxBoltStallCm)
 	{
@@ -5110,59 +5192,17 @@ void APassengerCharacter::ThinkBolt(double Now)
 	{
 		BoltProgressAnchor = Here;
 		BoltProgressTime = Now;
-		BoltStallStreak = FVector::Dist2D(Here, LastBoltStallLocation) < PaxBoltStallCm ? BoltStallStreak + 1 : 1;
+		const bool bSameSpot = FVector::Dist2D(Here, LastBoltStallLocation) < PaxBoltStallCm;
+		BoltStallStreak = bSameSpot ? BoltStallStreak + 1 : 1;
+		if (!bSameSpot)
+		{
+			TriedStallGoals.Reset();
+		}
 		LastBoltStallLocation = Here;
 		bHasFleeTarget = false;
 		bDucking = false;
-
-		// Off the aisle (a seat gap, a corner): back toward the aisle, straight; after two stalls in a row that got
-		// nowhere, a NavMesh path to the aisle (retest 3: it stepped "away from the crew" into the window-side gap again)
-		FVector AislePoint;
-		if (GetAislePointNear(Here, AislePoint) && FVector::Dist2D(Here, AislePoint) >= PaxBoltAisleNearCm)
-		{
-			if (BoltStallStreak >= 2)
-			{
-				const bool bPathed = AI->WalkTo(AislePoint, PaxLeadDoorAcceptCm, /*bStopOnOverlap*/ false);
-				UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s (stall %d in a row); pathing to the aisle at %s%s."), *NetState.DisplayName,
-					*Here.ToCompactString(), BoltStallStreak, *AislePoint.ToCompactString(), bPathed ? TEXT("") : TEXT(" (no path)"));
-				NextFleePlanTime = Now + PaxBoltAislePathSeconds;
-			}
-			else
-			{
-				const FVector ToAisle = (AislePoint - Here).GetSafeNormal2D();
-				const float StepLength = GetClearStepLength(ToAisle, FMath::Min(PaxBoltUnstickStepCm, FVector::Dist2D(Here, AislePoint)));
-				UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s; stepping %.0f cm toward the aisle."), *NetState.DisplayName,
-					*Here.ToCompactString(), StepLength);
-				if (StepLength >= PaxRackStepOutMinCm)
-				{
-					AI->StepTo(Here + ToAisle * StepLength, PaxLeadDoorAcceptCm, /*bStopOnOverlap*/ false);
-				}
-				NextFleePlanTime = Now + PaxBoltUnstickSeconds;
-			}
-			return;
-		}
-
-		// In the aisle: a step away from the nearest crew member
-		FVector Away = FVector::ZeroVector;
-		for (const APawn* Member : Crew)
-		{
-			if (FVector::Dist2D(Here, Member->GetActorLocation()) <= NearestCrew + 1.0f)
-			{
-				Away = (Here - Member->GetActorLocation()).GetSafeNormal2D();
-			}
-		}
-		if (Away.IsNearlyZero())
-		{
-			Away = -GetActorForwardVector().GetSafeNormal2D();
-		}
-		const float StepLength = GetClearStepLength(Away, PaxBoltUnstickStepCm);
-		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s in the aisle; stepping %.0f cm clear of the crew."), *NetState.DisplayName,
-			*Here.ToCompactString(), StepLength);
-		if (StepLength >= PaxRackStepOutMinCm)
-		{
-			AI->StepTo(Here + Away * StepLength, PaxLeadDoorAcceptCm, /*bStopOnOverlap*/ false);
-		}
 		NextFleePlanTime = Now + PaxBoltUnstickSeconds;
+		UnstickBolt(Now, Crew, NearestCrew);
 		return;
 	}
 	if (Now < NextFleePlanTime)
@@ -5206,11 +5246,12 @@ void APassengerCharacter::ThinkBolt(double Now)
 	SetWalkSpeed(GetStowawayRunSpeed());
 	const bool bAllowOtherRoom = Now - LastDoorCrossTime >= Tuning.StowawayDoorCrossGapSeconds;
 	FVector Target;
-	if (!PickFleeTarget(Target, Crew, bAllowOtherRoom))
+	FString WhyNot;
+	if (!PickFleeTarget(Target, Crew, bAllowOtherRoom, &WhyNot))
 	{
 		if (!bFleePlanFailing)
 		{
-			UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s: no flee target from %s (NavMesh)."), *NetState.DisplayName, *Here.ToCompactString());
+			UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s: no flee target from %s (%s)."), *NetState.DisplayName, *Here.ToCompactString(), *WhyNot);
 		}
 		bFleePlanFailing = true;
 		bHasFleeTarget = false;
@@ -5300,6 +5341,130 @@ float APassengerCharacter::GetClearStepLength(const FVector& Dir, float Length) 
 		Clear = FMath::Clamp(TouchAlong - TTMPassengerCharLocal::PaxBoltStepClearanceCm, 0.0f, Clear);
 	}
 	return Clear;
+}
+
+bool APassengerCharacter::IsTrappedInSeatRow(const TArray<APawn*>& Crew) const
+{
+	// In a seat gap (off the aisle, by a seat) with a crew member standing in the aisle at the gap's mouth: the gap's
+	// only way out is past them (the plan's call after retest 4: it counts as cornered)
+	using namespace TTMPassengerCharLocal;
+	const FVector Here = GetActorLocation();
+	TArray<FVector> SeatSpots;
+	GetSeatSpots(SeatSpots);
+	FVector Mouth;
+	if (!IsWindowSeatGap(Here, SeatSpots, PaxSeatGapOffAisleCm) || !GetAislePointNear(Here, Mouth))
+	{
+		return false;
+	}
+	for (const APawn* Member : Crew)
+	{
+		const FVector At = Member->GetActorLocation();
+		if (GetOffAisleCm(At) <= PaxAisleCrewOffAisleCm && FVector::Dist2D(At, Mouth) <= PaxSeatGapCrewCm)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void APassengerCharacter::UnstickBolt(double Now, const TArray<APawn*>& Crew, float NearestCrew)
+{
+	using namespace TTMPassengerCharLocal;
+	APassengerAIController* AI = GetPassengerController();
+	if (!AI)
+	{
+		return;
+	}
+	const FVector Here = GetActorLocation();
+	const auto AlreadyTried = [this](const FVector& Candidate)
+	{
+		return TriedStallGoals.ContainsByPredicate([&Candidate](const FVector& Tried) { return FVector::Dist2D(Tried, Candidate) < PaxUnstickSameGoalCm; });
+	};
+
+	FVector AislePoint;
+	if (GetAislePointNear(Here, AislePoint) && FVector::Dist2D(Here, AislePoint) >= PaxBoltAisleNearCm)
+	{
+		// 1. First stall here: straight toward the aisle (a step under PaxUnstickMinStepCm is no step: next way out)
+		if (BoltStallStreak <= 1)
+		{
+			const FVector ToAisle = (AislePoint - Here).GetSafeNormal2D();
+			const float StepLength = GetClearStepLength(ToAisle, FMath::Min(PaxBoltUnstickStepCm, FVector::Dist2D(Here, AislePoint)));
+			if (StepLength >= PaxUnstickMinStepCm)
+			{
+				UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s; stepping %.0f cm toward the aisle."), *NetState.DisplayName,
+					*Here.ToCompactString(), StepLength);
+				AI->StepTo(Here + ToAisle * StepLength, PaxLeadDoorAcceptCm, /*bStopOnOverlap*/ false);
+				return;
+			}
+		}
+
+		// 2. A NavMesh path to the aisle beside it, then the aisle a little fore and aft: each goal once from this spot
+		const AEvaAirlock* Airlock = AEvaAirlock::Get(this);
+		const FVector AisleDir = Airlock ? Airlock->GetActorForwardVector().GetSafeNormal2D() : FVector::ZeroVector;
+		TArray<FVector> AisleGoals;
+		AisleGoals.Add(AislePoint);
+		FVector Shifted;
+		if (!AisleDir.IsNearlyZero() && GetAislePointNear(AislePoint + AisleDir * PaxUnstickAisleShiftCm, Shifted))
+		{
+			AisleGoals.Add(Shifted);
+		}
+		if (!AisleDir.IsNearlyZero() && GetAislePointNear(AislePoint - AisleDir * PaxUnstickAisleShiftCm, Shifted))
+		{
+			AisleGoals.Add(Shifted);
+		}
+		for (const FVector& AisleGoal : AisleGoals)
+		{
+			if (AlreadyTried(AisleGoal))
+			{
+				continue;
+			}
+			TriedStallGoals.Add(AisleGoal);
+			if (AI->WalkTo(AisleGoal, PaxLeadDoorAcceptCm, /*bStopOnOverlap*/ false))
+			{
+				UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s (stall %d here); pathing to the aisle at %s."), *NetState.DisplayName,
+					*Here.ToCompactString(), BoltStallStreak, *AisleGoal.ToCompactString());
+				NextFleePlanTime = Now + PaxBoltAislePathSeconds;
+				return;
+			}
+		}
+	}
+
+	// 3. Any flee target not tried from here
+	FVector Target;
+	if (PickFleeTarget(Target, Crew, Now - LastDoorCrossTime >= Tuning.StowawayDoorCrossGapSeconds) && !AlreadyTried(Target))
+	{
+		TriedStallGoals.Add(Target);
+		if (AI->WalkTo(Target, 50.0f))
+		{
+			UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s (stall %d here); running for %s instead."), *NetState.DisplayName,
+				*Here.ToCompactString(), BoltStallStreak, *Target.ToCompactString());
+			return;
+		}
+	}
+
+	// 4. A step away from the nearest crew member
+	FVector Away = FVector::ZeroVector;
+	for (const APawn* Member : Crew)
+	{
+		if (FVector::Dist2D(Here, Member->GetActorLocation()) <= NearestCrew + 1.0f)
+		{
+			Away = (Here - Member->GetActorLocation()).GetSafeNormal2D();
+		}
+	}
+	if (Away.IsNearlyZero())
+	{
+		Away = -GetActorForwardVector().GetSafeNormal2D();
+	}
+	const float StepLength = GetClearStepLength(Away, PaxBoltUnstickStepCm);
+	if (StepLength >= PaxUnstickMinStepCm)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s (stall %d here); stepping %.0f cm clear of the crew."), *NetState.DisplayName,
+			*Here.ToCompactString(), BoltStallStreak, StepLength);
+		AI->StepTo(Here + Away * StepLength, PaxLeadDoorAcceptCm, /*bStopOnOverlap*/ false);
+		return;
+	}
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s stalled at %s (stall %d here): no way out left; it waits."), *NetState.DisplayName,
+		*Here.ToCompactString(), BoltStallStreak);
 }
 
 void APassengerCharacter::ThinkTired(double Now)
