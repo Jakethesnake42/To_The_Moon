@@ -157,6 +157,17 @@ struct FShipDraftParams
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", ClampMax="1"))
 	float FarScale = 0.25f;
 
+	/** Burst with the inner door sealed (the Express Disembarkation lever, or a pop or blowout with bulkhead A shut): the
+	 *  hold is a small sealed room emptying through the door, so the pull keeps this share of full strength at RangeCm
+	 *  instead of FarScale. 1 = the whole hold gets the full burst (design: everything loose in the hold goes out). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="0", ClampMax="1"))
+	float HoldBurstFarScale = 1.f;
+
+	/** Same hold-only burst: this share of each body's own floor friction is cancelled at its base (like the launch
+	 *  rumble's FloorGripRelief), so a crate far from the door slides instead of sticking or tipping. 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="0", UIMax="1.5"))
+	float HoldBurstGripRelief = 1.f;
+
 	/** How much the pull leans out through the door rather than at its centre (0 = at the centre point). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", UIMax="3"))
 	float OutwardBias = 0.6f;

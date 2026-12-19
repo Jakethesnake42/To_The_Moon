@@ -431,9 +431,12 @@ void AShipInteriorVolume::StartDraft(const FVector& DoorwayCentre, const FVector
 	NextBodyRefreshTime = 0.0;
 	RefreshBodies();
 	ForceNetUpdate();
-	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft started (%s) at %s, outward %s, %d body candidate(s)%s"),
+	const bool bHoldBurstAtStart = bBurst && !NetState.bDraftStartVented && TTMEvaAccess::IsHoldSealedOff(this);
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft started (%s) at %s, outward %s, %d body candidate(s)%s%s"),
 		bBurst ? TEXT("burst, then steady") : TEXT("steady"), *DoorwayCentre.ToCompactString(), *Outward.ToCompactString(), CachedBodies.Num(),
-		NetState.bDraftStartVented ? TEXT(", the hold already vented (quiet)") : TEXT(""));
+		NetState.bDraftStartVented ? TEXT(", the hold already vented (quiet)") : TEXT(""),
+		bHoldBurstAtStart ? *FString::Printf(TEXT(", inner door sealed: hold burst at x%.2f to %.0f cm, grip relief %.2f"),
+			DraftTuning.HoldBurstFarScale, DraftTuning.RangeCm, DraftTuning.HoldBurstGripRelief) : TEXT(""));
 }
 
 bool AShipInteriorVolume::IsDraftQuietByVent(double Now) const
@@ -905,10 +908,15 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 	float DraftAccelG = 0.f;
 	const bool bDraftVented = IsDraftQuietByVent(Now);
 	const bool bDraftHoldOnly = NetState.bDrafting && !bDraftVented && TTMEvaAccess::IsHoldSealedOff(this);
+	bool bDraftHoldBurst = false;
 	if (NetState.bDrafting && !bDraftVented)
 	{
 		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
 		DraftAccelG = bInBurst ? DraftTuning.BurstAccelG : DraftTuning.SteadyAccelG;
+		// The sealed hold empties through the door (the lever): the whole hold gets the burst, not only the first metres.
+		// With the plain distance fade a crate 6 m in (Lvl_PassengerRun's hold centre) felt 0.8 g against floor friction
+		// 0.8 and never moved.
+		bDraftHoldBurst = bInBurst && bDraftHoldOnly;
 	}
 	if (!NetState.bDrafting)
 	{
@@ -980,8 +988,16 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 			if (!Direction.IsNearlyZero())
 			{
 				const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, Direction), DraftTuning.MaxSpeedCmS);
-				const float Falloff = FMath::Lerp(1.f, DraftTuning.FarScale, FMath::Clamp(Distance / DraftTuning.RangeCm, 0.f, 1.f));
+				const float FarScale = bDraftHoldBurst ? DraftTuning.HoldBurstFarScale : DraftTuning.FarScale;
+				const float Falloff = FMath::Lerp(1.f, FarScale, FMath::Clamp(Distance / DraftTuning.RangeCm, 0.f, 1.f));
 				Accel += Direction * (DraftAccelG * Gravity * Falloff * SpeedScale);
+				// Hold burst: cancel the floor friction at the base (where it acts), so the burst slides a crate toward the
+				// door instead of only tipping it over its bottom edge (see the launch rumble's FloorGripRelief)
+				if (bDraftHoldBurst && DraftTuning.HoldBurstGripRelief > 0.f)
+				{
+					const FVector Flat = Direction.GetSafeNormal2D();
+					BaseAccel += Flat * (DraftTuning.HoldBurstGripRelief * ShipVolumeBodyFriction(Body) * Gravity * SpeedScale);
+				}
 			}
 		}
 
