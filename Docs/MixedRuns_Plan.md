@@ -523,7 +523,7 @@ What changed, and which machine runs it:
   BeginPlay for a late joiner). One engine trap needed a fix: a replicated actor that is hidden with its collision off is
   not net relevant, so the flag never reached a late joiner, who kept the level's copy standing on the dock (and a
   present client's copy was destroyed 5 s later). `UCargoItemComponent` now sets `bAlwaysRelevant` on the server while
-  an item is removed (back to the class value when it returns). This covers every ground-crew removal (delivered,
+  an item is removed (back to its own earlier value when it returns). This covers every ground-crew removal (delivered,
   forfeited, lost overboard, held out), not only the new one, so present clients now keep a hidden copy instead of
   destroying it, and get it back by OnRep at the next MissionStart [Claude, 19 Dec 2026]. `Docs/Gotchas.md` has the
   rule.
@@ -532,6 +532,10 @@ What changed, and which machine runs it:
 - **Bags are not strapped (server)** [Claude, 19 Dec 2026]. STRAPS' truth (`AreAllAboardCratesStrapped`), its debug
   make-true (`PreflightAllDone`) and its lift-off consequence (`RecordLooseCrates`, "Load shifted in launch") skip
   luggage entries. Bags have the rack; a loose bag sliding in the launch costs nothing, as on a passenger run.
+  Fix round (19 Dec 2026, after the editor round): the tie-down's own candidate search (`FindStrapCandidate`, which
+  also drives the Use prompt) skips bags too, so a tie-down never offers "Strap" for a bag or straps one (a racked L-03
+  next to R2 was strapped in the test). `CargoToHold` (debug) drops crates in a hold volume that is not the LUGGAGE
+  rack (the rack only when it is the level's only hold volume).
 - **A Mixed run without `DA_Mission_Mixed` plays as the planned asset (server).** `MakeDefaultPhases(Mixed)`: Boarding
   220 s / 250 and Cruise 120 s (was 180 s and 45 s); the rest was already right (Pre-flight 90 / 150, Ticket Check 60 s
   auto, In-flight Events 30 s auto, Cargo Unload 240 / 250, Shore Leave 300 / 200, Refuel 120 / 100). Without an asset
@@ -553,7 +557,7 @@ What changed, and which machine runs it:
 | Run Type | Mixed | Without this the game mode finds the passenger asset twice and never this one |
 | Contract Name | Depot Combo 001 | |
 | Contract Pay Multiplier | 0.85 | Gibby's Combo Saver (`Mixed.ContractPayMultiplier`) |
-| Stowaway Count | **0** | The passenger asset has 1 (Depot Shuttle 002); mixed runs carry no stowaway |
+| Stowaway Count | **0** | The passenger asset ("Depot Shuttle 001") has 1; mixed runs carry no stowaway |
 | Stowaway Chance | leave | Unused with a count of 0 |
 | Blowout Chance | 0.5 | |
 | Phases[0] Boarding | timer 220, late fee 250, auto 0 | `Mixed.BoardingSeconds` / `BoardingLateFee` |

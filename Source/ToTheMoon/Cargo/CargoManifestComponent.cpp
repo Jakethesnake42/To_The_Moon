@@ -551,8 +551,15 @@ bool UCargoManifestComponent::DebugMoveCrateToHold(const FString& IdOrAll, FStri
 		return false;
 	}
 
-	const TArray<TWeakObjectPtr<AHoldVolume>>& Holds = GetHoldVolumes();
-	const AHoldVolume* Hold = Holds.Num() > 0 ? Holds[0].Get() : nullptr;
+	// The cargo hold, not the LUGGAGE rack (both are hold volumes in Lvl_PassengerRun); the rack only if it is all there is
+	const AHoldVolume* Hold = nullptr;
+	for (const TWeakObjectPtr<AHoldVolume>& Candidate : GetHoldVolumes())
+	{
+		if (Candidate.IsValid() && (!Hold || (Hold->IsLuggageRack() && !Candidate->IsLuggageRack())))
+		{
+			Hold = Candidate.Get();
+		}
+	}
 	if (!Hold)
 	{
 		OutMessage = TEXT("the level has no Hold Volume.");

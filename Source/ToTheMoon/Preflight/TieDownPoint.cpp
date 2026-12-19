@@ -282,8 +282,9 @@ AActor* ATieDownPoint::FindStrapCandidate(FText& OutRefusal) const
 	const float SettleSpeedCmS = GetCurrentMaxStrapSpeedCmS();
 	for (const FCargoManifestEntry& Entry : Manifest->GetManifest().Entries)
 	{
+		// Bags are never strapped (they go in the LUGGAGE rack): a racked bag near a tie-down is not a candidate
 		const UCargoItemComponent* Item = Entry.Crate ? Entry.Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
-		if (!Item || Item->IsRemovedByGroundCrew() || Entry.bRemoved)
+		if (!Item || Item->IsRemovedByGroundCrew() || Entry.bRemoved || UCargoManifestComponent::IsLuggageEntry(Entry))
 		{
 			continue;
 		}

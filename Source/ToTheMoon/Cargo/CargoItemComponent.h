@@ -143,5 +143,8 @@ private:
 	/** Whether the root was simulating physics when the crate was removed (restored when it comes back). */
 	bool bRootWasSimulating = false;
 
+	/** Server: the actor's own bAlwaysRelevant before the ground crew took it (it is forced on while removed). */
+	bool bWasAlwaysRelevantBeforeRemoval = false;
+
 	FTransform PlacedTransform = FTransform::Identity;
 };

@@ -190,11 +190,18 @@ void UCargoItemComponent::ApplyRemovedState()
 	// Server: a hidden actor with its collision off is not net relevant (AActor::IsNetRelevantFor). Its channel would
 	// close after RelevantTimeout, and a late joiner would never get one and keep the level's copy standing where it was
 	// placed (stage 14a: three crates on the dock of a passenger run). Keep a removed item relevant so every client gets
-	// the removal flag; back to the class setting when it returns.
+	// the removal flag; back to the actor's own earlier setting when it returns.
 	if (Owner->HasAuthority())
 	{
-		const AActor* OwnerArchetype = Cast<AActor>(Owner->GetArchetype());
-		Owner->bAlwaysRelevant = bRemovedByGroundCrew || (OwnerArchetype && OwnerArchetype->bAlwaysRelevant);
+		if (bRemovedByGroundCrew)
+		{
+			bWasAlwaysRelevantBeforeRemoval = Owner->bAlwaysRelevant;
+			Owner->bAlwaysRelevant = true;
+		}
+		else
+		{
+			Owner->bAlwaysRelevant = bWasAlwaysRelevantBeforeRemoval;
+		}
 		Owner->ForceNetUpdate();
 	}
 
