@@ -66,14 +66,22 @@ FETCH_DAWDLER_S = 12
 # each bag about 8.5 m further to the cabin's luggage rack and walks back (GUESS: about 3.5 m/s carrying, 2 m/s with
 # the Trunk, 6 m/s back) and leads a dawdler the extra 8.5 m. set_layout(old=True) (--old-layout) restores the 15 m ship.
 LAYOUT_EXTRA = dict(walk=4, bag={"CarryOn": 4, "Suitcase": 4, "Trunk": 6}, fetch=3)
+# Mixed runs 14a (19 Dec 2026, Docs/ShipLayout_Plan.md "Luggage rack moves to the hold"): the LUGGAGE rack moved out
+# of the cabin to the starboard wall at the forward end of the hold (about x 1,000-1,200 cm; the cabin rack was at bay
+# 1,300, past the inner door). A bag is carried about 6 m further than on the 15 m ship instead of 8.5 m, and never
+# through the 110 cm inner door against the boarding queue (GUESS: 6 / 3.5 + 6 / 6 = 2.7 s, Trunk 6 / 2 + 1 = 4 s,
+# less about 1 s for the door). The default; --cabin-rack restores the 17 Dec cabin-rack timing. Passengers still walk
+# to the cabin (+4 s).
+HOLD_RACK_BAG_EXTRA = {"CarryOn": 2, "Suitcase": 2, "Trunk": 3}
 
 
-def set_layout(old=False):
+def set_layout(old=False, rack="hold"):
     global PAX_WALK_S, BAG_CARRY_S, FETCH_DAWDLER_S
     x = LAYOUT_EXTRA
     sign = 0 if old else 1
+    bag = HOLD_RACK_BAG_EXTRA if rack == "hold" else x["bag"]
     PAX_WALK_S = 30 + sign * x["walk"]
-    BAG_CARRY_S = {k: v + sign * x["bag"][k] for k, v in {"CarryOn": 10, "Suitcase": 16, "Trunk": 26}.items()}
+    BAG_CARRY_S = {k: v + sign * bag[k] for k, v in {"CarryOn": 10, "Suitcase": 16, "Trunk": 26}.items()}
     FETCH_DAWDLER_S = 12 + sign * x["fetch"]
 
 
@@ -197,6 +205,7 @@ STRATEGIES = {
     "crew wait by the door at the blowout (crew farm)": {"crew_no_handle": 1.0, "rescue": 1.0},
     "never throw the life ring (let the tug collect)": {"rescue": 0.0, "stand_at_blowout": 0.25},
     "sound the recall horn at once": {"recall_early": 1.0, "recall_gain": 0},
+    "keep everyone belted, horn at once (nobody ashore)": {"no_shore": True},
     "depart with one passenger still ashore": {"fetch_n": 1},
     "slow, and leave the last passenger at the gate": {"speed": 2.0, "leave_pax": 1, "shore_late": 1.0,
                                                        "pump_late": 1.0},
@@ -447,6 +456,25 @@ def shore_leave(cfg, p, players, rng, live, D, plan_of, unbucklers, early=None, 
     tm = cfg["SoloTimerMultiplier"] if players == 1 else 1.0
     sh.timer = cfg["ShoreLeaveSeconds"] * tm
     n = len(live)
+    if p.get("no_shore"):
+        # MixedRuns_Plan economy item 7 (19 Dec 2026): nobody is unbuckled, the horn sounds at once, shore leave is
+        # done with nobody ashore (Turnaround rule 5). No free-time gain, no round-up, no shut door, no late back, no
+        # fetch; the crew that would have unbuckled goes straight to the hold or the pump. As built nobody minds
+        # (no mood for being denied shore leave).
+        plan = plan_of(list(unbucklers))
+        sh.door_open = plan["door"]
+        sh.free_start = sh.horn = sh.end = min(unbucklers) if unbucklers else 0.0
+        sh.gains = [0.0] * n
+        denied = cfg.get("Delta.DeniedShoreLeave", 0.0)   # not built; the fix game-designer would add if it paid
+        for x in live:
+            x.pre_shore = x.mood
+            if denied:
+                x.mood = clamp(x.mood) + denied
+        rf = plan.get("refuel_end")
+        if rf is None and plan.get("refuel_after") is not None:
+            rf = sh.end + plan["refuel_after"]
+        sh.depart = max(sh.end, rf or 0.0)
+        return sh
     # --- unbuckle (belted passengers round-robin over the unbucklers, in seat order) -----------------------------------
     release = [0.0] * n
     ends = list(unbucklers)
@@ -1414,12 +1442,14 @@ def main():
     ap.add_argument("--blowout-chance", type=float, default=None,
                     help="share of runs with the stage 11 blowout (the plan's decision log says about half)")
     ap.add_argument("--old-layout", action="store_true", help="the 15 m ship's walks (before the 26 m layout)")
+    ap.add_argument("--cabin-rack", action="store_true", help="bags to the cabin's luggage rack (17 Dec timing; the "
+                    "rack is in the hold since 14a)")
     ap.add_argument("--old-arrival", action="store_true", help="the 12 s automatic docking (before the F7 docking station)")
     args = ap.parse_args()
     if args.old_arrival:
         global POST_CRUISE_S
         POST_CRUISE_S = 40
-    set_layout(old=args.old_layout)
+    set_layout(old=args.old_layout, rack="cabin" if args.cabin_rack else "hold")
     cfg = load_all(args.m3, args.csv)
     global BLOWOUT_CHANCE, STOWAWAY_MODE
     BLOWOUT_CHANCE = args.blowout_chance

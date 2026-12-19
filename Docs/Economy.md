@@ -17,7 +17,9 @@ door blowout and the rescue"): every deliberate route loses, no money change, th
 ticket check and stowaway checked as built (18 Dec 2026, see "Stage 8: the ticket check and the stowaway"): fine 400
 confirmed, Ticket Check +1 min on passenger and mixed runs, M2 still holds; stage 9 ticket offer and Express
 Disembarkation checked as built (19 Dec 2026, see "Stage 9: the ticket offer and Express Disembarkation"): every
-number matches, no money change, the P1 no-farming rules and M2 hold.** Covers one cargo run ("Depot
+number matches, no money change, the P1 no-farming rules and M2 hold; mixed runs 14b, the Turnaround, checked
+(19 Dec 2026, see "Mixed runs 14b: the Turnaround"): no default changes, mixed boarding stays 220 s, no Turnaround
+shortcut pays for 2-4 players, a solo player on the full contract is for internal playtests only.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -1507,7 +1509,8 @@ every crate and bag" (3,690 against 4,127; beats it in 0.1% of runs); leaving th
 crew; M3 clean crews mostly EXEMPLARY; M4 sloppy crews profit, loss in under a third of runs (solo included); M5-M6
 chaotic crews lose more on a mixed run than on cargo; M7 the shared clocks are tight but fair; M8-M10 no shortcut pays;
 M11 pay does not scale with crew size; M12 solo is possible, never optimal; M13 splitting gives 3-4 players the
-shortest turnaround at no money cost. All pass with 1, 2 and 4 players.
+shortest turnaround at no money cost; M14 (19 Dec 2026) no Turnaround shortcut pays, per run or per minute. All pass
+with 1, 2 and 4 players.
 
 ### The split at the turnaround (the plan's money target 3)
 
@@ -2581,6 +2584,186 @@ is back (the Arrival sweep settles it); the offer only on a caught stowaway.
 
 editor-operator: nothing for the economy.
 
+## Mixed runs 14b: the Turnaround (19 Dec 2026)
+
+`Docs/MixedRuns_Plan.md` "Economy-designer: add or check" items 1, 2, 4, 7, 8 and 9, on branch `claude/mixed-runs-14b`
+(14a merged as PR 50). **Decided by Claude (19 Dec 2026)** unless it says otherwise. **No template default changes.**
+
+### Item 1: `DA_Mission_Mixed` against the CSV (14a as built)
+
+| Field | Built (14a) | CSV row | |
+| --- | --- | --- | --- |
+| Boarding | 220 s / 250 | `Mixed.BoardingSeconds`, `Mixed.BoardingLateFee` | match |
+| Pre-flight | 90 s / 150 | `Mixed.PreflightChecksSeconds`, `Mixed.PreflightChecksLateFee` | match |
+| Cargo Unload (the dock clock) | 240 s / 250 | `Mixed.DockClockSeconds`, `Mixed.DockClockLateFee` (new rows) | match |
+| Shore Leave (the shore clock) | 300 s / 200 | `Mixed.ShoreClockSeconds`, `Mixed.ShoreClockLateFee` (new rows; `UMissionTemplate::ShoreClockSeconds` / `ShoreClockLateFee` in 14b) | match |
+| Refuel (the pump slot) | 120 s / 100 | `Mixed.PumpSlotSeconds`, `Mixed.PumpSlotLateFee` (new rows) | match |
+| `ContractPayMultiplier` | 0.85 | `Mixed.ContractPayMultiplier` | match |
+| Ticket Check / Cruise / In-flight Events | 60 / 120 / 30 s | `TicketCheckSeconds.Passenger`, `CruiseSeconds.Passenger`, `InFlightEventsSeconds.Passenger` (passenger and mixed runs) | match |
+| `BlowoutChance` / stowaways | 0.5 / 0 | `BlowoutChance`, `StowawayCount.Mixed` | match |
+| `FreightId` on P-02 | not yet | (14c) | no money until 14c |
+
+The measured 2-player run agrees with the sim's pricing: crate lines 298 / 808 / 1,020 are 350 / 950 / 1,200 x 0.85,
+each fare 659 is 775 x 0.85 at Fine, and NET 4,362 = pay 4,762 - a full fill 600 + one 200 bonus. The sim's best
+possible net (no bonuses, no field) is 4,160. The six new rows make `Data/Milestone5_Mixed.csv` the whole clock sheet
+for the mixed template, and `mixed_sim.py` now reads them (`MIXED_CLOCKS`) instead of the single-run rows.
+
+### Item 2: boarding 220 s with the luggage rack in the hold
+
+The LUGGAGE rack moved from the cabin to the starboard wall at the forward end of the hold (`Docs/ShipLayout_Plan.md`).
+A bag is now carried about 6 m further than on the 15 m ship instead of 8.5 m, and never through the inner door against
+the boarding queue. `passenger_sim.py` now uses carry times of CarryOn 12, Suitcase 18 and Trunk 29 person-seconds
+(were 14 / 20 / 32; GUESS). `--cabin-rack` restores the 17 Dec timing.
+
+| Mixed boarding late, 3,000 runs (1 / 2 / 4 players) | Clean | Sloppy | Chaotic |
+| --- | --- | --- | --- |
+| Cabin rack, 220 s (17 Dec) | 0 / 0.1 / 0% | 0.3 / 4.6 / 0.3% | 2.1 / 18.4 / 4.7% |
+| **Hold rack, 220 s** | 0 / 0.1 / 0% | 0.2 / 4.2 / 0.3% | 2.0 / 16.6 / 4.5% |
+| Hold rack, 210 s | 0 / 0.1 / 0% | 0.6 / 5.9 / 0.6% | 2.4 / 20.8 / 6.2% |
+| For reference: 15 m ship, 210 s (the feel 220 was set to keep) | 0 / 0.2 / 0% | 0.1 / 4.3 / 0.5% | 2.0 / 17.7 / 5.1% |
+
+**Keep 220 s.** The shorter carry saves about 2 s a bag, so a pair is late less than at 220 s with the cabin rack:
+4.2% for a sloppy pair and 16.6% for a chaotic pair. That is the 210 s feel from the 15 m ship. Back at 210 s it would
+be a little tighter than that feel (5.9% and 20.8%). Passenger runs (180 s) move by less than a point; their nets do not
+move (2,784 / 1,046 / -1,463 at 2 players).
+
+### Item 4: the Turnaround in the sim
+
+`mixed_sim.py` has played the Turnaround since 17 Dec: the unload and shore leave run together and the pump is open.
+Checked against the 14b rules:
+- **Both clocks start at the docking.** The sim times everything from the clamp. The shore clock (300 s) reads the
+  last passenger aboard; that is how stage 13 built it, so it is right for 14b.
+- **A signature stops the dock clock.** The fee applies only if the receipt is signed after 240 s or still unsigned
+  when the clock runs out. New: the dock fee and Quick turnaround now read the signature time from the docking,
+  including the unbuckler's late start. Before, they read the unload's own length.
+- **The pump slot (120 s) starts when both halves are done**, at the later of the signature and "All aboard!".
+
+The change is small. A chaotic pair is late at the dock clock 4% of the time (was 3%); nothing else moves. **M7
+holds:** a pair is late at boarding 0 / 4 / 17% (clean / sloppy / chaotic) and at the checks 1 / 13 / 33%. At the
+shore clock a clean or sloppy pair is late 0% of the time and a chaotic pair 3%.
+
+### Item 7: the horn with nobody ashore
+
+A crew can leave everyone belted, sound the horn at once and skip the round-up. The new strategy "keep everyone
+belted, horn at once (nobody ashore)" plays this with a clean crew. Nobody is unbuckled and nobody goes out. Shore
+leave is done at once (Turnaround rule 5). The unbuckler goes straight to the hold or the pump. As built, nothing
+penalises it: the passengers simply get none of the free-time mood.
+
+| Clean crew (mixed: 10,000 runs, damage on) | Thorough: net, per minute | Nobody ashore: net, per minute | Beats thorough |
+| --- | --- | --- | --- |
+| Mixed, 2 players | 4,215, 230 | 4,123 (-92), 229 (turnaround 182 s vs 198 s) | 4% of runs |
+| Mixed, 4 players | 4,226, 231 | 4,140 (-86), 228 (119 s vs 127 s) | 4% |
+| Mixed, solo on the 2 + 2 solo contract | 2,575, 141 | 2,496 (-79), 139 | 2% |
+| Passenger, 2 players (3,000 runs, no stowaway) | 2,664, 158.6 | 2,578 (-86), 154.6 | 3% |
+| Passenger, 4 players | 2,656, 158.1 | 2,570 (-86), 158.4 (84 s vs 118 s) | 3% |
+| **Mixed, solo on the full contract (item 9)** | 3,596, 196 | **3,724 (+128), 209** | **77%** |
+
+**For crews of 2-4 it does not pay:** they lose about 90 a run, about +14.6 of free-time mood on each of four
+passengers. Per minute it is close: -1 to -3 a minute on mixed runs. On a 4-player passenger run it is a tie (+0.3 a
+minute, inside the noise of the guessed run lengths). That is because four players refuel from the docking, so shore
+leave is all that is left of the turnaround.
+
+**It pays only for a solo player on the full contract.** A lone player is late at the shore clock in 76% of runs, so
+skipping shore leave saves the 200 fee and the -10 late-back hit. The fix there is the solo contract (item 9), not a
+rule.
+
+**No change now.** If playtests show full crews skipping shore leave, game-designer's fix is ready: a mood hit for
+passengers denied shore leave. The sim has the hook (`Delta.DeniedShoreLeave`, not in the CSV, 0 = as built). At -5
+the shortcut loses clearly: mixed at 2 players drops to 4,046 (-173 a run, 224 vs 231 a minute), and a 4-player
+passenger run to 153.3 vs 158.1 a minute. Even -10 does not rescue the solo full contract (200 vs 197 a minute).
+
+### Item 8: depart from the Turnaround without signing
+
+The Depart rules say crates on the pad count as Delivered, there is no Quick turnaround, and the Refuel phase never
+starts. Two new strategies play it. The first waits for a full tank and both halves, then departs instead of signing
+(about 3 s saved). The second departs the moment both halves are done; the fuel still short is billed at the emergency
+price plus the 250 call-out.
+
+| Clean crew | Thorough | Unsigned, tank full | Unsigned, before the pump is done |
+| --- | --- | --- | --- |
+| 2 players | 4,215, 230 a minute | 4,082 (-133), 224 | 2,976 (-1,239), 172 |
+| 4 players | 4,226, 231 | 4,094 (-132), 224 | 4,073 (-153), 224 |
+| Solo, full contract | 3,596, 196 | 3,339 (-257), 183 | 3,333 (-263), 183 |
+
+**It never pays.** With a full tank, the departure only gives up the Quick turnaround (200 on the runs that earn it).
+Leaving early also buys fuel at 2.5x. A crew still unsigned when the dock clock runs out also pays the 250 dock fee.
+The rule that matters: **an unsigned departure must never pay the Quick turnaround bonus.** It is the only thing
+keeping a tank-full departure from a dead heat with signing.
+
+### Item 9: a solo player on the full contract (until the solo contract is built)
+
+`mixed_sim.py --players 1 --solo-full`: 3 crates and 4 passengers x 0.85, the timers x1.25 (boarding 275 s, dock
+clock 300 s, shore clock 375 s).
+
+| Solo, 10,000 runs, damage on | Net | Loss | EXEMPLARY | Late: boarding / checks / dock / shore / pump |
+| --- | --- | --- | --- | --- |
+| Clean, full contract | 3,599 | 0.1% | 55% | 99 / 4 / 0 / 76 / 0% |
+| Sloppy, full contract | 1,338 | 12% | 0.5% | 82 / 18 / 4 / 65 / 1% |
+| Chaotic, full contract | -2,037 | 92% | 0% | 81 / 38 / 22 / 64 / 6% |
+| Clean, 2 + 2 solo contract (x1.1) | 2,579 | 0.1% | 77% | 0 / 2 / 0 / 0 / 0% |
+| Clean pair, full contract | 4,217 | 0.1% | 83% | 0 / 1 / 0 / 0 / 0% |
+
+**Acceptable for internal playtests, not beyond.**
+- It is possible and frantic, as the plan wants: a lone player pays the boarding fee in almost every run and the
+  shore clock fee in three runs out of four.
+- It is not "never optimal". A clean solo nets 85% of a pair (M12 wants under two thirds). At 197 a minute it is the
+  best solo run per minute (solo cargo 189, solo passenger 160).
+- Skipping shore leave pays +128 a run (item 7).
+
+With `--solo-full` the sim exits 1 on M3 (55% EXEMPLARY), M8, M9, M12 and M14. That is the finding, not a bug. Build
+the solo contract (the 14b Should) before anyone outside the team plays a mixed run alone. Until then, nobody should
+balance from solo mixed numbers.
+
+### Sim changes
+
+- `passenger_sim.py`:
+  - `set_layout(rack="hold")` is the new default (`HOLD_RACK_BAG_EXTRA`); `--cabin-rack` restores the old timing.
+  - The `no_shore` profile flag, the strategy "keep everyone belted, horn at once (nobody ashore)", and the
+    `Delta.DeniedShoreLeave` hook (default 0).
+- `mixed_sim.py`:
+  - `MIXED_CLOCKS`: the mixed template's own clocks, read from the CSV.
+  - The dock clock and Quick turnaround read from the docking.
+  - The strategies "keep everyone belted", "depart from the Turnaround without signing (tank full)" and "depart
+    unsigned when both halves are done"; `depart_unsigned` with `SIGN_S` 3 s (GUESS).
+  - Section 4 shows each strategy's turnaround seconds and pay per minute.
+  - New rule **M14**: no Turnaround shortcut pays, per run or per minute.
+  - `--solo-full` (item 9) and `--cabin-rack`.
+
+### Results
+
+Mean net, clean / sloppy / chaotic (mixed: 10,000 runs, damage on). Before → after:
+
+| | 1 player | 2 players | 4 players |
+| --- | --- | --- | --- |
+| Mixed | 2,579 / 778 / -1,633 → 2,579 / 778 / -1,633 | 4,217 / 1,808 / -1,696 → 4,217 / 1,808 / -1,695 | 4,228 / 1,836 / -1,716 → same |
+| Passenger (20,000 runs) | 2,714 / 912 / -1,583 → 2,714 / 914 / -1,578 | 2,784 / 1,045 / -1,464 → 2,784 / 1,046 / -1,463 | 2,778 / 1,004 / -1,609 → same |
+
+**M2 holds:** mixed 230 a minute, cargo 208, passenger 164 (4 players 231 / 208 / 165).
+
+**Every rule passes:**
+- passenger: 39/39 at 1, 2 and 4 players, 38/38 `--must-only`, 15/15 `--stage7`;
+- mixed: 15/15 at 2 and 4 players (M14 new), 7/7 solo on the 2 + 2 contract;
+- damage: 65/65 at 1, 2 and 4 players;
+- reward loop: 9/9.
+
+The cargo sim is unchanged. `--solo-full` fails five rules by design (item 9).
+
+### What has to change (14b)
+
+gameplay-coder:
+- **No template default changes.** `UMissionTemplate::ShoreClockSeconds` 300 and `ShoreClockLateFee` 200 are right.
+- **No column changes.** Six new rows in `Data/Milestone5_Mixed.csv` (`Mixed.DockClockSeconds` / `LateFee`,
+  `Mixed.ShoreClockSeconds` / `LateFee`, `Mixed.PumpSlotSeconds` / `LateFee`) name the fields they live in; the
+  `Mixed.BoardingSeconds` note now says the rack is in the hold.
+- Two behaviours the numbers rely on:
+  1. An unsigned departure from the Turnaround never pays Quick turnaround (rule 6 freezes the receipt "as on any
+     route"; keep the bonus tied to a signature).
+  2. Quick turnaround and the dock fee read the dock clock that started at the docking.
+- **Should:** the solo contract (item 9) before outside playtests.
+
+editor-operator: on `DA_Mission_Mixed`, drop the Shore Leave phase and leave `ShoreClockSeconds` 300 and
+`ShoreClockLateFee` 200 (the defaults). No other number changes.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -2789,6 +2972,17 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
 81. **Neither known limit is exploitable:** a passenger outside at an early mission end skips the 500 penalty, but the
     fare, report and recharge are already lost; an offer can only start on a caught stowaway, and the lapse route loses
     about 640.
+82. **Mixed 14b, the Turnaround: no default changes** (19 Dec 2026). Every 14a number on `DA_Mission_Mixed` matches the
+    CSV; the shore clock moves to `ShoreClockSeconds` 300 / `ShoreClockLateFee` 200 unchanged. Mixed boarding stays
+    220 s with the rack in the hold (a pair late 0.1 / 4.2 / 16.6%).
+83. **Skipping shore leave (everyone belted, horn at once) is allowed and does not pay for 2-4 players:** -86 to -92 a
+    run, -1 to -3 a minute (a tie on 4-player passenger runs). No "denied shore leave" mood now; -5 is the ready fix
+    if playtests show crews doing it.
+84. **Departing from the Turnaround unsigned never pays** (-133 with a full tank, up to -1,239 before the pump is done)
+    as long as Quick turnaround needs a signature.
+85. **A solo player on the full mixed contract is for internal playtests only.** It nets 3,599 (85% of a pair, the
+    best solo pay per minute), is late at boarding 99% and at the shore clock 76%, and skipping shore leave pays +128
+    for it. The solo contract (2 + 2 at x1.1, the 14b Should) fixes all three; build it before outside playtests.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).
