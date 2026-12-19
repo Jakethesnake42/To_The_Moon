@@ -1,0 +1,1 @@
+T_UI_HelmetFrame: 1920 x 1080, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_NO_MIPMAPS: 13>, never stream True

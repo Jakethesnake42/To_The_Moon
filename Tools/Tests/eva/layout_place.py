@@ -341,14 +341,21 @@ get_or_spawn(unreal.EvaHullPlateRack, 'EVA_HullPlateRack', 'Airlock', TF((-200, 
 get_or_spawn(unreal.EvaToolBoard, 'EVA_ToolBoard', 'Airlock', TF((-187, -801.0, 105), R(yaw=0)))
 # refit (plan 19, calls after C1): 5 cm forward, HF 1330, so reel 1's crank clears the locker by 4.5 cm
 locker = get_or_spawn(unreal.EvaSuitLocker, 'EVA_SuitLocker', 'Airlock', at_hf(1330, -200, 0, R(yaw=90)))   # world yaw 0, +X out of the port wall
-# F6d: the suit colour board (pivot on the wall, +X out). The locker stands in the cabin's port bay just forward of bulkhead
-# A, and the cabin wall beside it is all rib and portholes (the porthole recesses run Y -1820..-1880 and -1920..-1980,
-# Z 105-195), so the board goes on the hold side of the same bulkhead: the flat port wall Y -1530..-1595 between the hold's
-# last porthole and bulkhead A, centre Y -1563, Z 168 (133 above the deck, the top 2 cm under the HOLD panel line), 8 cm clear of the porthole ring and the
-# bulkhead, 1.2 m from the tool board and outside the locker's Use box. Flush on the traced wall.
-hold3 = acts().get('SL_HoldSegment_3')
+# F6d: the suit colour board (pivot on the wall, +X out, 50 x 36 cm about the pivot). Round 4 (Jake, 18 Dec 2026): on the
+# cabin port wall above EVA_SuitLocker (was on the hold side of bulkhead A), at locker-local (2, 0, 172): world about
+# (-198, -1730, 207). The wall there leans in 7.5 deg (traced normal (0.99, 0, -0.13)), so the board is mounted flush on
+# the traced wall rather than at the locker's upright rotation (upright, its top would sit 4.5 cm inside the wall). Its
+# bottom edge (about Z 187) is 10 cm over the cabinet's top by the wall (Z 174-177 at Y -1755..-1705) and 16 cm over the
+# locker's Use box (Z 171), so the two prompts never fight. Wall clear: no porthole ring or rib between Y -1760 and -1700.
+lt = locker.get_actor_transform()
+bp = ML.transform_location(lt, V(2, 0, 172))
+bo = ML.transform_location(lt, V(-400, 0, 172))
+cab = acts().get('SL_CabinSegment')
+old_board = acts().get('EVA_SuitColourBoard')
+if old_board:   # out of the trace's way on a re-run (the trace must hit the cabin wall, not the board itself)
+    old_board.set_actor_location(V(0, 0, -5000), False, False)
 get_or_spawn(unreal.EvaSuitColourBoard, 'EVA_SuitColourBoard', 'Airlock',
-             wall_mount((0, -1563, 168), (-400, -1563, 168), hold3, ((-199.5, -1563, 168), (1, 0, 0))))
+             wall_mount((bp.x + 198, bp.y, bp.z), (bo.x, bo.y, bo.z), cab, ((bp.x, bp.y, bp.z), (1, 0, 0))))
 for n, x, yaw in ((1, -88, 0), (2, 88, 180)):
     clip = get_or_spawn(unreal.EvaTetherClipPoint, 'EVA_DRing_%d' % n, 'Airlock', TF((x, -430, 170), R(yaw=yaw)))
     mw = on('SM_Ship_BulkheadA', 'Reel_%d' % n, bA)
