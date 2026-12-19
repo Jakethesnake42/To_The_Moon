@@ -601,8 +601,20 @@ private:
 	void StowawayStartTired(const TCHAR* Line);
 	/** The stowaway's own goal (ResumeOwnGoal's branch): seated stays seated, hidden stays hidden, anything else tires. */
 	void ResumeStowawayGoal();
-	/** A NavMesh point inside the ship away from the crew (never the cockpit side, never across a sealed inner door). */
-	bool PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew) const;
+	/** A NavMesh point inside the ship away from the crew (never the cockpit side, never across a sealed inner door; not
+	 *  across the open one unless bAllowOtherRoom). */
+	bool PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom) const;
+	/** After a reversal: a NavMesh point in its own room off the aisle, farthest from the crew, outside the flush radius. */
+	bool PickDuckSpot(FVector& OutSpot, const TArray<APawn*>& Crew) const;
+	/** The NavMesh point under it (searched in a box round it). */
+	bool GetBoltNavOrigin(FVector& OutOrigin) const;
+	/** How far a straight step along Dir (up to Length) is clear of pawns. */
+	float GetClearStepLength(const FVector& Dir, float Length) const;
+	/** Bolting: the capsule's moves ignore loose bags near it (it shoves through them); cleared when it tires. */
+	void IgnoreBagsWhileBolting();
+	void ClearBoltBagIgnores();
+	/** A fresh run: no target, no duck, no stall history. */
+	void ResetBoltPlan(double StartTime);
 	/** A crew member within StowawayCornerRadiusCm and another one ahead on the far side; or pinched: two crew members in
 	 *  its room within StowawayPinchRadiusCm on opposite sides of it. */
 	bool IsCornered(const TArray<APawn*>& Crew) const;
@@ -741,6 +753,25 @@ private:
 	double FleeCommitUntil = 0.0;
 	/** Rack reveal: first a straight step out of the rack along this (not zero), then normal flee pathing. */
 	FVector BoltStepOutDir = FVector::ZeroVector;
+	double LastFleePlanTime = -1000.0;
+	/** The run's direction at the last plan (a new one pointing back is a reversal); zero = none yet. */
+	FVector LastRunDir = FVector::ZeroVector;
+	/** Ducking off the aisle after a reversal, at DuckSpot, until the crew come within StowawayDuckFlushRadiusCm. */
+	bool bDucking = false;
+	FVector DuckSpot = FVector::ZeroVector;
+	/** The room it was in at the last think (hold or cabin) and when it last crossed the inner door. */
+	bool bBoltRoomKnown = false;
+	bool bBoltInHold = false;
+	double LastDoorCrossTime = -1000.0;
+	/** Second wind: until then cornering and the pinch cannot tire it. */
+	double SecondWindUntil = 0.0;
+	/** Headway: where it was and when (the stall guard and the step-out's cut-off). */
+	FVector BoltProgressAnchor = FVector::ZeroVector;
+	double BoltProgressTime = 0.0;
+	/** "No flee target" logged once per failing spell. */
+	bool bFleePlanFailing = false;
+	/** Loose bags its capsule ignores while it bolts. */
+	TArray<TWeakObjectPtr<AActor>> BoltIgnoredBags;
 	/** Led with the leader on the other side of the hold/cabin doorway: 0 = plain follow, 1 = walking to the line-up point
 	 *  on its own side of the inner door, 2 = stepping straight through the door's centre. */
 	uint8 LeadDoorPhase = 0;

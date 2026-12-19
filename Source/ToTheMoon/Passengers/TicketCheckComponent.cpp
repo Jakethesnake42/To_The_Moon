@@ -3,6 +3,7 @@
 #include "Passengers/TicketCheckComponent.h"
 #include "Passengers/PassengerCharacter.h"
 #include "Passengers/PassengerManifestComponent.h"
+#include "Passengers/PassengerSeat.h"
 #include "Passengers/TicketPunch.h"
 #include "Passengers/ToiletCubicle.h"
 #include "Arrival/ArrivalSequenceComponent.h"
@@ -623,9 +624,24 @@ void UTicketCheckComponent::RunDebugCommand(const FString& Command, const FStrin
 		}
 		for (const FStowawayManifestEntry& Entry : State.Stowaways)
 		{
-			OutLines.Add(FString::Printf(TEXT("  %s %s: %s in the %s, %s%s"), *Entry.PassengerId.ToString(), *Entry.DisplayName,
-				*GetStowawayStateName(Entry.State), *GetStowawaySpotName(Entry.Spot), Entry.bInside ? TEXT("inside") : TEXT("not inside"),
-				Entry.bFined ? TEXT(", fined") : TEXT("")));
+			// Hidden: where it hides. Found: where it is now (its seat once caught and seated), and where it was found
+			const APassengerSeat* Seat = Entry.Passenger ? Entry.Passenger->GetNetState().Seat.Get() : nullptr;
+			FString Where;
+			if (Entry.State == EStowawayState::Hidden)
+			{
+				Where = FString::Printf(TEXT("hidden in the %s"), *GetStowawaySpotName(Entry.Spot));
+			}
+			else if (Seat)
+			{
+				Where = FString::Printf(TEXT("%s in %s (found in the %s)"), *GetStowawayStateName(Entry.State), *Seat->GetSeatId().ToString(),
+					*GetStowawaySpotName(Entry.Spot));
+			}
+			else
+			{
+				Where = FString::Printf(TEXT("%s (found in the %s)"), *GetStowawayStateName(Entry.State), *GetStowawaySpotName(Entry.Spot));
+			}
+			OutLines.Add(FString::Printf(TEXT("  %s %s: %s, %s%s"), *Entry.PassengerId.ToString(), *Entry.DisplayName, *Where,
+				Entry.bInside ? TEXT("inside") : TEXT("not inside"), Entry.bFined ? TEXT(", fined") : TEXT("")));
 		}
 		return;
 	}

@@ -816,10 +816,27 @@ struct FPassengerRunTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
 	float StowawayFleeBlockedAheadCm = 200.0f;
 
-	/** Pinched: two crew members in its room (hold or cabin), both within this (2D) and on opposite sides of it: it
-	 *  gives up as if cornered (cm). */
+	/** Pinched: two crew members in its room (hold or cabin), both within this (2D) and on opposite sides of it, one of
+	 *  them closing in: it gives up as if cornered (cm). Standing guard at two doors is not a pinch. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
-	float StowawayPinchRadiusCm = 600.0f;
+	float StowawayPinchRadiusCm = 300.0f;
+
+	/** "Closing in" for the pinch: a crew member walking toward it at least this fast (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float StowawayPinchClosingSpeedCmS = 50.0f;
+
+	/** Second wind: for this long after a tired spell ends, cornering and the pinch cannot tire it again (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float StowawaySecondWindSeconds = 4.0f;
+
+	/** It crosses the hold/cabin inner door at most once in this long (no ping-pong through the door) (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float StowawayDoorCrossGapSeconds = 5.0f;
+
+	/** After a reversal it ducks off the aisle (a seat row or a corner, farthest from the crew) until a crew member
+	 *  comes within this (2D), then bolts past (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayDuckFlushRadiusCm = 300.0f;
 
 	/** The toilet door rattles this long before it bursts open (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))

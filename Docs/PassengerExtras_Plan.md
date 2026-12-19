@@ -945,8 +945,8 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
     blocks pawns. Every machine sets it from the replicated state.
   - The bolt commits to a flee target for `StowawayFleeCommitSeconds` (3 s). It re-plans sooner only when the walk
     ends, the target is reached (80 cm) or a crew member is within `StowawayFleeBlockedAheadCm` (2 m) ahead toward it.
-  - **Pinched** counts as cornered: two crew in its room (hold or cabin), both within `StowawayPinchRadiusCm` (6 m),
-    on opposite sides of it. It gives up and pants.
+  - **Pinched** counts as cornered: two crew in its room (hold or cabin), both within `StowawayPinchRadiusCm`,
+    on opposite sides of it. It gives up and pants. (Retest 2 tightened this; see below.)
   - **Led through the inner door** (every led passenger, not only the stowaway): with the leader across the
     hold/cabin doorway, it paths to a line-up point 80 cm from the door's centre on its own side, then steps straight
     through to the matching point on the far side, then follows again.
@@ -956,6 +956,32 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
   - **Rack reveal:** it stands facing the spot's +X and first steps 110 cm straight along it (at most 1.5 s). Then it
     flees as normal.
   - **Pass card:** the name and the destination are drawn 4 px lower.
+- **Retest 2 fixes (19 Dec 2026):**
+  - **Led through the inner door:** the walk to the line-up point now stops only when the follower's centre is
+    within 20 cm (not on capsule overlap). Phase 2, the straight step through, starts within 80 + 20 cm + a capsule
+    radius of the door along its axis and 50 cm off it.
+  - **"Stuck while led"** counts only while the follower is walking and the leader is more than the follow distance
+    + 90 cm away. A follower standing because it arrived is not stuck.
+  - **Pinch:** both crew within 3 m (`StowawayPinchRadiusCm`), on opposite sides, in its room, and at least one
+    closing in at 50 cm/s or more (`StowawayPinchClosingSpeedCmS`, from the crew pawn's velocity on the server).
+  - **Second wind:** for `StowawaySecondWindSeconds` (4 s) after a tired spell ends, cornering and the pinch can't
+    tire it.
+  - **The inner door:** it crosses at most once per `StowawayDoorCrossGapSeconds` (5 s); flee targets in the other
+    room are skipped until then.
+  - **Reversal:** a new flee run pointing back the way it came (cos < -0.3), with no crew within
+    `StowawayDuckFlushRadiusCm` (3 m), makes it duck instead. It picks a NavMesh spot in its own room, scored by
+    distance from the crew + 2 x distance off the aisle (the line through the inner door's centre along the
+    airlock's X). It waits there until a crew member comes within 3 m, then plans a normal run. Its state stays
+    Bolting (the scamper loop plays) and the bolt timer keeps running.
+  - **Stall guard:** under 30 cm of headway in 1 s while it means to move, it logs `[Stowaway] ... stalled at`,
+    steps 120 cm straight away from the nearest crew member (shortened to the first pawn on the line), and plans
+    again 0.6 s later. Flee and duck searches start from the NavMesh point under it, so standing just off the mesh
+    between seat rows no longer fails every plan. A failing plan logs `no flee target` once.
+  - **Rack step-out:** shortened to clear the first pawn on its line, skipped under 30 cm, and cut off after 0.4 s
+    with under 30 cm of headway.
+  - **Bags:** while it bolts, its capsule's moves ignore every luggage actor (crate type `bIsLuggage`) within 2 m.
+    It walks through and its kinematic body shoves the bag. Cleared when it tires.
+  - **`TicketStatus`** prints a found stowaway's state, its seat if it has one, and where it was found.
 
 ---
 

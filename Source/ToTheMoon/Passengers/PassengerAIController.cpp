@@ -90,7 +90,7 @@ bool APassengerAIController::HasNavigationData() const
 	return NavSys && NavSys->GetDefaultNavDataInstance(FNavigationSystem::DontCreate) != nullptr;
 }
 
-bool APassengerAIController::WalkTo(const FVector& Goal, float AcceptanceRadiusCm)
+bool APassengerAIController::WalkTo(const FVector& Goal, float AcceptanceRadiusCm, bool bStopOnOverlap)
 {
 	if (!GetPawn())
 	{
@@ -99,7 +99,7 @@ bool APassengerAIController::WalkTo(const FVector& Goal, float AcceptanceRadiusC
 
 	if (!bNoNavigation)
 	{
-		const EPathFollowingRequestResult::Type Result = MoveToLocation(Goal, AcceptanceRadiusCm, /*bStopOnOverlap*/ true,
+		const EPathFollowingRequestResult::Type Result = MoveToLocation(Goal, AcceptanceRadiusCm, bStopOnOverlap,
 			/*bUsePathfinding*/ true, /*bProjectDestinationToNavigation*/ true, /*bCanStrafe*/ false, nullptr, /*bAllowPartialPath*/ true);
 		if (Result != EPathFollowingRequestResult::Failed)
 		{
@@ -121,16 +121,16 @@ bool APassengerAIController::WalkTo(const FVector& Goal, float AcceptanceRadiusC
 		}
 	}
 
-	return StepTo(Goal, AcceptanceRadiusCm);
+	return StepTo(Goal, AcceptanceRadiusCm, bStopOnOverlap);
 }
 
-bool APassengerAIController::StepTo(const FVector& Goal, float AcceptanceRadiusCm)
+bool APassengerAIController::StepTo(const FVector& Goal, float AcceptanceRadiusCm, bool bStopOnOverlap)
 {
 	if (!GetPawn())
 	{
 		return false;
 	}
-	return MoveToLocation(Goal, AcceptanceRadiusCm, /*bStopOnOverlap*/ true, /*bUsePathfinding*/ false, /*bProject*/ false, /*bCanStrafe*/ false, nullptr, true)
+	return MoveToLocation(Goal, AcceptanceRadiusCm, bStopOnOverlap, /*bUsePathfinding*/ false, /*bProject*/ false, /*bCanStrafe*/ false, nullptr, true)
 		!= EPathFollowingRequestResult::Failed;
 }
 
