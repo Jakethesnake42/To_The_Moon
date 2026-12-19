@@ -209,6 +209,32 @@ namespace TTMPassengerCharLocal
 	 *  once a crew member has moved this far from where they were (cm). */
 	constexpr float PaxLadderCornerCrewCm = 150.0f;
 	constexpr float PaxLadderCrewMovedCm = 100.0f;
+	/** Round 6: stalls within this of one another in the last this-many seconds are one stuck spot (cm, s). */
+	constexpr float PaxStallClusterCm = 100.0f;
+	constexpr double PaxStallWindowSeconds = 4.0;
+	/** Round 6: this many reversals within the window: boxed in (it ducks or cowers) (s). */
+	constexpr int32 PaxReversalsBoxedIn = 2;
+	constexpr double PaxReversalWindowSeconds = 4.0;
+
+	/** Does the route (2D), over its first MaxLengthCm, pass within PaxFleePathCrewClearCm of any of the crew spots? */
+	bool PaxRoutePassesCrew(const TArray<FVector>& Route, const TArray<FVector>& CrewSpots, float MaxLengthCm)
+	{
+		float Walked = 0.0f;
+		for (int32 Leg = 1; Leg < Route.Num() && Walked < MaxLengthCm; ++Leg)
+		{
+			const FVector From(Route[Leg - 1].X, Route[Leg - 1].Y, 0.0f);
+			const FVector To(Route[Leg].X, Route[Leg].Y, 0.0f);
+			for (const FVector& At : CrewSpots)
+			{
+				if (FMath::PointDistToSegment(FVector(At.X, At.Y, 0.0f), From, To) < PaxFleePathCrewClearCm)
+				{
+					return true;
+				}
+			}
+			Walked += FVector::Dist(From, To);
+		}
+		return false;
+	}
 	/** Stalled off the aisle: it heads for the aisle when at least this far from it; the path there runs this long before
 	 *  the next plan (cm, s). The aisle point is looked for on the NavMesh within this box. */
 	constexpr float PaxBoltAisleNearCm = 25.0f;
@@ -4490,6 +4516,8 @@ void APassengerCharacter::ResetBoltPlan(double StartTime)
 	BoltStallStreak = 0;
 	LastBoltStallLocation = FVector(BIG_NUMBER);
 	ResetStallLadder();
+	RecentStalls.Reset();
+	ReversalTimes.Reset();
 	ClearBoltBagIgnores();
 }
 
@@ -4755,8 +4783,12 @@ bool APassengerCharacter::GetBoltNavOrigin(FVector& OutOrigin) const
 	return true;
 }
 
-bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom, FString* OutWhyNot) const
+bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom, FString* OutWhyNot, bool* bOutBoxedIn) const
 {
+	if (bOutBoxedIn)
+	{
+		*bOutBoxedIn = false;
+	}
 	using namespace TTMPassengerCharLocal;
 	UWorld* World = GetWorld();
 	UNavigationSystemV1* Nav = World ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World) : nullptr;
@@ -4902,23 +4934,7 @@ bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*
 		{
 			Route.Add(Point);
 		}
-		bool bPastCrew = false;
-		float Walked = 0.0f;
-		for (int32 Leg = 1; Leg < Route.Num() && !bPastCrew && Walked < PaxFleePathCheckCm; ++Leg)
-		{
-			const FVector From(Route[Leg - 1].X, Route[Leg - 1].Y, 0.0f);
-			const FVector To(Route[Leg].X, Route[Leg].Y, 0.0f);
-			for (const FVector& At : CloseCrew)
-			{
-				if (FMath::PointDistToSegment(FVector(At.X, At.Y, 0.0f), From, To) < PaxFleePathCrewClearCm)
-				{
-					bPastCrew = true;
-					break;
-				}
-			}
-			Walked += FVector::Dist(From, To);
-		}
-		if (!bPastCrew)
+		if (!PaxRoutePassesCrew(Route, CloseCrew, PaxFleePathCheckCm))
 		{
 			OutTarget = Point;
 			bFound = true;
@@ -4930,6 +4946,11 @@ bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*
 	{
 		*OutWhyNot = FString::Printf(TEXT("%d random + %d aisle points: %d too close, %d outside the ship, %d cockpit side, %d other room, %d in the seat rows, %d past a crew member"),
 			RandomCount, Candidates.Num() - RandomCount, TooClose, Outside, Cockpit, OtherRoom, SeatRow, PastCrew);
+	}
+	// Boxed in: there were places to go, but every one ran past a crew member (or none was far enough), with crew about
+	if (!bFound && bOutBoxedIn && Crew.Num() > 0)
+	{
+		*bOutBoxedIn = PastCrew > 0 || (Scored.Num() == 0 && TooClose > 0);
 	}
 	return bFound;
 }
@@ -5057,6 +5078,11 @@ bool APassengerCharacter::PickDuckSpot(FVector& OutSpot, const TArray<APawn*>& C
 	}
 	TArray<FVector> SeatSpots;
 	GetSeatSpots(SeatSpots);
+	TArray<FVector> CrewSpots;
+	for (const APawn* Member : Crew)
+	{
+		CrewSpots.Add(Member->GetActorLocation());
+	}
 
 	TArray<TPair<float, FVector>> Candidates;
 	for (int32 Sample = 0; Sample < PaxDuckSamples; ++Sample)
@@ -5106,6 +5132,14 @@ bool APassengerCharacter::PickDuckSpot(FVector& OutSpot, const TArray<APawn*>& C
 		const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(World, Origin, Point, MutableSelf);
 		if (!Path || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.Num() == 0
 			|| FVector::Dist2D(Path->PathPoints.Last(), Point) > PaxDuckStopCm)
+		{
+			continue;
+		}
+		// Never past a crew member on the way (round 6: duck spots beyond the host got it flushed on the way, twice)
+		TArray<FVector> Route;
+		Route.Add(Here);
+		Route.Append(Path->PathPoints);
+		if (PaxRoutePassesCrew(Route, CrewSpots, BIG_NUMBER))
 		{
 			continue;
 		}
@@ -5229,8 +5263,10 @@ void APassengerCharacter::ThinkBolt(double Now)
 		}
 		if (!bCrewMoved)
 		{
+			// Cowering (or waiting): it stands facing the nearest crew member
 			BoltProgressAnchor = Here;
 			BoltProgressTime = Now;
+			FaceNearestCrew(Crew);
 			return;
 		}
 		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s: the crew moved; it tries again."), *NetState.DisplayName);
@@ -5288,7 +5324,12 @@ void APassengerCharacter::ThinkBolt(double Now)
 	{
 		BoltProgressAnchor = Here;
 		BoltProgressTime = Now;
-		const bool bSameSpot = FVector::Dist2D(Here, LastBoltStallLocation) < PaxBoltStallCm;
+		// One spot = every stall within PaxStallClusterCm of another in the last PaxStallWindowSeconds (round 6: by the
+		// rear wall each step moved it 20-60 cm, so the per-spot ladder restarted and never ran out)
+		RecentStalls.RemoveAll([Now](const TPair<double, FVector>& Stall) { return Now - Stall.Key > PaxStallWindowSeconds; });
+		const bool bSameSpot = FVector::Dist2D(Here, LastBoltStallLocation) < PaxBoltStallCm
+			|| RecentStalls.ContainsByPredicate([&Here](const TPair<double, FVector>& Stall) { return FVector::Dist2D(Stall.Value, Here) <= PaxStallClusterCm; });
+		RecentStalls.Emplace(Now, Here);
 		BoltStallStreak = bSameSpot ? BoltStallStreak + 1 : 1;
 		if (!bSameSpot)
 		{
@@ -5343,8 +5384,15 @@ void APassengerCharacter::ThinkBolt(double Now)
 	const bool bAllowOtherRoom = Now - LastDoorCrossTime >= Tuning.StowawayDoorCrossGapSeconds;
 	FVector Target;
 	FString WhyNot;
-	if (!PickFleeTarget(Target, Crew, bAllowOtherRoom, &WhyNot))
+	bool bBoxedIn = false;
+	if (!PickFleeTarget(Target, Crew, bAllowOtherRoom, &WhyNot, &bBoxedIn))
 	{
+		if (bBoxedIn)
+		{
+			// Every run would pass a crew member (or none is far enough): duck if a spot passes, else cower
+			DuckOrCower(Now, Crew, *WhyNot);
+			return;
+		}
 		if (!bFleePlanFailing)
 		{
 			UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s: no flee target from %s (%s)."), *NetState.DisplayName, *Here.ToCompactString(), *WhyNot);
@@ -5355,11 +5403,23 @@ void APassengerCharacter::ThinkBolt(double Now)
 	}
 	bFleePlanFailing = false;
 
-	// A reversal (the new run points back the way it came) with nobody close: duck off the aisle instead of running
-	// back through the crew (retest 2: ping-pong through the inner door with one crew member at each end)
+	// A reversal (the new run points back the way it came). Two within PaxReversalWindowSeconds: boxed in, it ducks or
+	// cowers (round 6: it paced the cabin aisle between two crew, 20 reversals in 10 s). One, with nobody close: duck
+	// off the aisle instead of running back through the crew (retest 2: ping-pong through the inner door).
 	const FVector NewDir = (Target - Here).GetSafeNormal2D();
-	if (Crew.Num() > 0 && !LastRunDir.IsNearlyZero() && FVector::DotProduct(NewDir, LastRunDir) < PaxReverseDot
-		&& NearestCrew > Tuning.StowawayDuckFlushRadiusCm)
+	const bool bReversal = Crew.Num() > 0 && !LastRunDir.IsNearlyZero() && FVector::DotProduct(NewDir, LastRunDir) < PaxReverseDot;
+	if (bReversal)
+	{
+		ReversalTimes.RemoveAll([Now](double When) { return Now - When > PaxReversalWindowSeconds; });
+		ReversalTimes.Add(Now);
+		if (ReversalTimes.Num() >= PaxReversalsBoxedIn)
+		{
+			ReversalTimes.Reset();
+			DuckOrCower(Now, Crew, TEXT("it keeps turning back"));
+			return;
+		}
+	}
+	if (bReversal && NearestCrew > Tuning.StowawayDuckFlushRadiusCm)
 	{
 		FVector Spot;
 		if (PickDuckSpot(Spot, Crew) && AI->WalkTo(Spot, PaxDuckStopCm, /*bStopOnOverlap*/ false))
@@ -5580,6 +5640,63 @@ void APassengerCharacter::UnstickBolt(double Now, const TArray<APawn*>& Crew, fl
 	for (const APawn* Member : Crew)
 	{
 		StallWaitCrewSpots.Add(Member->GetActorLocation());
+	}
+}
+
+void APassengerCharacter::DuckOrCower(double Now, const TArray<APawn*>& Crew, const TCHAR* Why)
+{
+	// Boxed in (the plan's call): duck if a duck spot passes; else stand still and cower facing the nearest crew member
+	// (the waiting state: a crew member within 1.5 m corners it after the second wind, one moving 1 m lets it try again)
+	APassengerAIController* AI = GetPassengerController();
+	FVector Spot;
+	if (AI && PickDuckSpot(Spot, Crew) && AI->WalkTo(Spot, TTMPassengerCharLocal::PaxDuckStopCm, /*bStopOnOverlap*/ false))
+	{
+		bDucking = true;
+		DuckSpot = Spot;
+		bHasFleeTarget = false;
+		LastRunDir = FVector::ZeroVector;
+		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s is boxed in (%s): ducks at %s until the crew come within %.0f cm."), *NetState.DisplayName,
+			Why, *Spot.ToCompactString(), Tuning.StowawayDuckFlushRadiusCm);
+		return;
+	}
+	if (AI)
+	{
+		AI->StopWalking();
+	}
+	bHasFleeTarget = false;
+	bDucking = false;
+	LastRunDir = FVector::ZeroVector;
+	bStallWaiting = true;
+	StallWaitCrewSpots.Reset();
+	for (const APawn* Member : Crew)
+	{
+		StallWaitCrewSpots.Add(Member->GetActorLocation());
+	}
+	FaceNearestCrew(Crew);
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s is boxed in (%s); it cowers at %s."), *NetState.DisplayName, Why, *GetActorLocation().ToCompactString());
+}
+
+void APassengerCharacter::FaceNearestCrew(const TArray<APawn*>& Crew)
+{
+	const FVector Here = GetActorLocation();
+	const APawn* Nearest = nullptr;
+	float NearestDist = BIG_NUMBER;
+	for (const APawn* Member : Crew)
+	{
+		const float Dist = FVector::Dist2D(Here, Member->GetActorLocation());
+		if (Dist < NearestDist)
+		{
+			NearestDist = Dist;
+			Nearest = Member;
+		}
+	}
+	if (Nearest)
+	{
+		const float Yaw = (Nearest->GetActorLocation() - Here).Rotation().Yaw;
+		if (FMath::Abs(FRotator::NormalizeAxis(Yaw - GetActorRotation().Yaw)) > 2.0f)
+		{
+			SetActorRotation(FRotator(0.0f, Yaw, 0.0f));
+		}
 	}
 }
 

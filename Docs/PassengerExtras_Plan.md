@@ -1036,6 +1036,16 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
     (logged as "past a crew member" in "no flee target"). The old straight-line penalty skipped crew under 75 cm
     away, so a run straight past the client beside it scored as clear.
   - Duck spots keep 1.75 m from the doors.
+- **Round 6 fixes (19 Dec 2026):**
+  - **One stuck spot:** every stall within 1 m of another stall in the last 4 s counts as the same spot, so the
+    unstick ladder runs out when it shuffles along a wall. With a crew member within 1.5 m it is then cornered.
+    The corner rule never saw a wall: both crew in front of it are neither "ahead on the far side" nor "on
+    opposite sides".
+  - **Boxed in** (the call): two reversals within 4 s, or every flee candidate rejected for running past a crew
+    member (or none far enough), make it duck if a duck spot passes. Otherwise it cowers: it stands facing the
+    nearest crew member and logs "is boxed in (why); it cowers". While cowering, a crew member within 1.5 m
+    corners it after the second wind, and a crew member moving 1 m lets it try again.
+  - **Duck spots:** the NavMesh path there must not pass within 90 cm of any crew member.
 
 ### Playtest checklist (stage 8, reviewer-qa, 19 Dec 2026)
 

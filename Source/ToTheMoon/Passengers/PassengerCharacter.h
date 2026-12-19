@@ -603,7 +603,11 @@ private:
 	void ResumeStowawayGoal();
 	/** A NavMesh point inside the ship away from the crew (never the cockpit side, never across a sealed inner door; not
 	 *  across the open one unless bAllowOtherRoom). */
-	bool PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom, FString* OutWhyNot = nullptr) const;
+	bool PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom, FString* OutWhyNot = nullptr,
+		bool* bOutBoxedIn = nullptr) const;
+	/** Boxed in: duck if a duck spot passes, else cower (stand facing the nearest crew member, the waiting state). */
+	void DuckOrCower(double Now, const TArray<APawn*>& Crew, const TCHAR* Why);
+	void FaceNearestCrew(const TArray<APawn*>& Crew);
 	/** In a seat gap off the aisle with a crew member in the aisle at its mouth: no way out (counts as cornered). */
 	bool IsTrappedInSeatRow(const TArray<APawn*>& Crew) const;
 	/** Stalled: the next way out not yet tried from this spot (a step to the aisle, a path to it, the aisle fore and
@@ -796,6 +800,9 @@ private:
 	/** The ladder ran out: it waits until a crew member moves from where they were (StallWaitCrewSpots). */
 	bool bStallWaiting = false;
 	TArray<FVector> StallWaitCrewSpots;
+	/** Recent stalls (time, where) and reversals (times), for the rolling windows. */
+	TArray<TPair<double, FVector>> RecentStalls;
+	TArray<double> ReversalTimes;
 	/** When the current bolt runs out (a knock-down mid-run resumes it until then). */
 	double BoltEndTime = 0.0;
 	/** "No flee target" logged once per failing spell. */
