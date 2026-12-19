@@ -415,3 +415,94 @@ The grab simply ends (the case is not a held prop).
 **Calls [Claude, 19 Dec 2026]:**
 - The TICKET CHECK card keeps "3. COUNT THE HEADS (HEADS MAY VARY)". It's a light nudge toward the souls counter, which suits a co-op party game, and finding the stowaway is still the crew's work.
 - The hook board hangs on drop rods so the open cockpit door slides behind it, as above.
+
+## Review 1: renders 45 and 46 (art-director, 18 Dec 2026)
+
+Sheets: `Art/FirstPlayable/Renders/46_Stage8.png` and `45_Stage8_HUD.png` (with `_Gray`).
+
+**Verdict: pass with fixes. Every fix is on the stowaway's coat (A to C). Hat and case placement (D, E) are notes for
+editor-operator.**
+
+### What passes
+- **Hook board:**
+  - The PURSER header, both cards and the hooks are all readable.
+  - The punch hangs from hook A on its loop over the cream halo; with it gone, the empty cream shape says "punch here".
+  - The drop rods are there.
+  - In grey the board (82), the halo (about 230) and the cards read apart.
+- **Ticket punch:**
+  - It reads as pliers with the orange cup and the throat; the solid-black view is a tool nothing else in the ship
+    looks like.
+  - Hi-Vis is on the grips only.
+  - ChromeTrim renders a little steel-blue under this sky, like the rack rails: consistent, no change.
+- **Pass props:** the teal header, the dotted stub and the target ring; the punched hole is a clean 8-sided hole with
+  its Ink ring.
+- **Shades:** big, black, with the two glint slashes. This is the face read at any distance.
+- **Suitcase with legs:** the teal case on end on two RockDust legs with Ink shoes. In solid black it is "a suitcase with
+  legs" at once; the MINE tag hangs from the handle down the front.
+- **Open case:** the HOME SWEET HOME card is in the lid. The little cream pillow wasn't briefed, but it's in the
+  palette and funny: keep it.
+- **Newspaper:** THE DAILY CRATER, the two eyeholes and the headline all read; the dropped copy lies flat.
+- **HUD textures (45):**
+  - the cards match the layout;
+  - the hole is cut through the card and its shadow, with the rim;
+  - the chad, the four doodles (each hat in its own swatch) and the tick at 256 / 90 / 41 px all read;
+  - everything reads on cream and on slate, and in grey.
+
+### Text over budget: keep it, don't cut
+The extra triangles are the letters. On this set the letters *are* the content: the hint card, ON ORDER, the
+newspaper gag, and the pass faces that make the hole read. These are static wall and hand props: 1,243 tris for a
+board, 200 for a card and 523 for a newspaper cost nothing next to one passenger. Don't decimate the text either:
+broken letters at cap 1.4-1.6 would stop reading at arm's length.
+
+The new budgets are what was built:
+
+| Asset | Tris |
+| --- | --- |
+| Hook board | 1,250 |
+| `_OnOrder` | 200 |
+| Passes | 100 / 140 |
+| Newspaper | 525 |
+
+The rule for later briefs: **budget sign text apart from the mesh** (about 25 tris per letter at the sign font's
+resolution).
+
+### Fixes (pipeline-artist)
+
+**A. The coat reads as a kilt on a bare, muscled body.**
+- From the front and the back, the RockDust mannequin torso shows every muscle above the belt; with only a skirt below,
+  it reads as a man in a kilt or an apron, not a trench coat.
+- Add **`SM_Stowaway_CoatTop`** (about 500 tris, no collision, on `CoatTopSocket` on `spine_03`):
+  - a shell over chest and back from 3 cm under the belt up to the shoulders, standing 2 cm off the mannequin
+    everywhere, so no muscle shows. 16-segment loft, smooth shading;
+  - notched lapels: two flat plates 1 thick, 12 long, from the collar's base to the second button row;
+  - double-breasted: 2 x 3 buttons r 1.2 (`RockShadow`);
+  - an epaulette 12 x 5 x 1 on each shoulder with a button;
+  - a storm flap on the wearer's right chest: a plate 1 proud.
+- Swatches: `RockDust`, buttons and the lapel undersides `RockShadow`.
+- **Could:** `SM_Stowaway_Cuff`, a RockShadow strap at each wrist (`lowerarm_l` / `_r`), 60 tris each.
+
+**B. The skirt splits into shorts from behind and an apron from the front.**
+- The front vent runs from the buckle to the hem, and the back vent splits the skirt into two legs.
+- Make the vents: front **only the lower 25 cm**; back **only the lower 20 cm, 6 wide**.
+- Lengthen the skirt by 8 cm so the hem sits just under the knee (60 below the waist).
+
+**C. The collar is a box.**
+- It rises as flat, hard-edged panels to eye level, like a neck brace.
+- Make it **11 tall**, flare the top to **r 15** so it opens like a turned-up collar, and give it smooth shading with a
+  0.5 bevel on the edges (fabric is manufactured: smooth bevels, not facets).
+- It should still hide the neck and the jaw.
+
+### Notes for the other agents
+- **D. The snap-brim is not pulled low** (editor-operator / gameplay-coder: the stowaway's hat transform).
+  - In the render it sits high on the crown like P-02's, with a gap above the shades.
+  - On the stowaway only: hat **3-4 cm lower** on `HatSocket` and pitched **12 degrees forward**, so the brim's front
+    touches the top of the shades.
+- **E. The case faced sideways in the rack render** (editor-operator, and the next preview).
+  - Its legs and MINE tag pointed at the trunk, not at the open LUGGAGE side.
+  - Place it with +X toward the rack's open (aisle) side, per section 6, so the legs and the tag are what the crew sees.
+- **The pass in P-02's hand points down** because of the A-pose. That is the pose, not the mesh; the held-out pose in
+  section 4b fixes it.
+
+### Re-render after the fixes
+The stowaway front, side, back and solid black beside P-02, with the hat lowered (or a note that D is left to the
+editor), and the case in the rack facing the aisle. Everything else is accepted as built.
