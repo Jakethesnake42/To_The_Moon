@@ -1222,7 +1222,12 @@ void UOutsideStateComponent::ServerTugPickupPassenger(APassengerCharacter* Passe
 	ServerEnterState(Derived, TEXT("tug pickup (passenger)"));
 
 	const FEvaAirlockTuning Tuning = AEvaAirlock::GetTuningFor(this);
-	if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this); Director && Director->GetCurrentPhase() != EMissionPhase::None)
+	// Stage 8: never for a stowaway (no ticket, no fare to refund), like the report and the rescue bonus
+	if (bStowaway)
+	{
+		UE_LOG(LogEVA, Log, TEXT("[EVA] %s towed back: a stowaway, no tow fee."), *Who);
+	}
+	else if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this); Director && Director->GetCurrentPhase() != EMissionPhase::None)
 	{
 		Director->RecordFee(Director->GetCurrentPhase(),
 			FText::Format(LOCTEXT("FeePassengerTow", "Gopher Recovery Tug #7: towed {0} back to the ship (fare refunded)"), FText::FromString(Who)),

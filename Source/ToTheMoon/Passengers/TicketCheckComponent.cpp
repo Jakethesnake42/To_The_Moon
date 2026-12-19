@@ -281,6 +281,20 @@ void UTicketCheckComponent::SpawnRunStowaways()
 	// The template's count; with no template asset the built-in passenger run plays as "Depot Shuttle 002" (one)
 	const UMissionTemplate* Template = Manifest->GetRunTemplate();
 	const int32 Count = Template ? FMath::Clamp(Template->StowawayCount, 0, 1) : (RunType == EMissionRunType::Passenger ? 1 : 0);
+	if (Count <= 0)
+	{
+		return;
+	}
+	// One roll for the run: the stowaway is aboard about half the time (the template's chance; the CDO's with no asset)
+	const float Chance = FMath::Clamp(Template ? Template->StowawayChance : GetDefault<UMissionTemplate>()->StowawayChance, 0.0f, 1.0f);
+	const float ChanceRoll = FMath::FRand();
+	const bool bAboard = ChanceRoll < Chance;
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] Run roll %.2f against chance %.2f: %s."), ChanceRoll, Chance,
+		bAboard ? *FString::Printf(TEXT("%d stowaway(s) aboard"), Count) : TEXT("no stowaway this run"));
+	if (!bAboard)
+	{
+		return;
+	}
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		const EStowawaySpot Roll = FMath::RandBool() ? EStowawaySpot::Toilet : EStowawaySpot::Rack;

@@ -888,8 +888,10 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
   is an `APassengerCharacter` with `bStowaway`, kept in the passenger manifest's own `Stowaways` list: no manifest
   entry, no fare, never on the clipboard. The hands (Grab, lead, carry, seat, belt), the ship's jolts and the souls count
   include it; the moods, wants, shore leave and gate rules do not.
-- **Count:** the template's `StowawayCount` (0 or 1). With no template asset (today) a Passenger run plays as "Depot
-  Shuttle 002" and gets 1; a Mixed run gets 0. The roll falls back to the other spot if one is missing in the level.
+- **Count:** the template's `StowawayCount` (0 or 1), aboard only if the run's one `StowawayChance` roll passes
+  (default 0.5, logged). With no template asset (today) a Passenger run plays as "Depot Shuttle 002" (1, chance 0.5);
+  a Mixed run gets 0. The spot roll falls back to the other spot if one is missing in the level. `StowawaySpawn`
+  ignores the chance. A stowaway towed back by the tug is never billed the tow fee.
 - **Ticket Check** auto-advances after 60 s (was 1 s), so passenger runs fly about 59 s longer.
 - **The punch** is an `ARepairTool` (`ATicketPunch`, kind TicketPunch, 0.3 kg, no lost fee) on `APursersHookBoard`
   (an `ARepairToolHome`, reset at MissionStart like the lockers). Holding it, Use on a passenger is the punch (it wins
