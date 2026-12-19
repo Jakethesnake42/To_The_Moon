@@ -122,6 +122,13 @@ _b = {}
 _bh = [None]
 
 
+def _pass_loc(a):
+    for c in a.get_components_by_class(unreal.StaticMeshComponent):
+        if c.get_name() == 'PassProp' and c.is_visible() and c.static_mesh:
+            return c.get_world_location()
+    return None
+
+
 def _props(a):
     """The stowaway's beat props: (wad visible, wad world loc, pass mesh or '-', hat world Z, mood icon texture)."""
     wad, wl, pas, hz = False, None, '-', 0.0
@@ -157,15 +164,24 @@ def _beats_tick(dt):
             wad, wl, pas, hz = _props(a)
             h0 = _b['hat0'].setdefault(m, hz)
             lift = hz - h0 > 3.0
-            st = (wad, pas, lift)
+            pl = _pass_loc(a)
+            # where the wad / pass sit in the stowaway's own frame (fwd, right, up from the actor), to 10 cm
+            rel = ''
+            for nm, wloc, vis in (('wad', wl, wad), ('pass', pl, pas != '-')):
+                if vis and wloc is not None:
+                    dv = wloc - a.get_actor_location()
+                    f, r = a.get_actor_forward_vector(), a.get_actor_right_vector()
+                    rel += ' %s fwd %+.0f right %+.0f up %+.0f' % (nm, round(dv.dot(f) / 10) * 10, round(dv.dot(r) / 10) * 10,
+                                                                   round(dv.z / 10) * 10)
+            st = (wad, pas, lift, rel)
             if _b['last'].get(m) != st:
                 _b['last'][m] = st
                 hand = ''
                 if wl is not None:
                     hand = ' wad at %s (%.0f cm from the actor, Z %+.0f)' % (_f(wl), (wl - a.get_actor_location()).length(),
                                                                              wl.z - a.get_actor_location().z)
-                log('BEAT %s %.2f %s: wad %s pass %s hat lifted %s (%+.1f)%s' % (_b['tag'], now - _b['t0'], m, wad, pas, lift,
-                                                                                hz - h0, hand))
+                log('BEAT %s %.2f %s: wad %s pass %s hat lifted %s (%+.1f)%s |%s' % (_b['tag'], now - _b['t0'], m, wad, pas, lift,
+                                                                                   hz - h0, hand, rel))
         except Exception as e:
             log('BEAT err %s' % e)
     if now > _b['until']:
@@ -249,3 +265,53 @@ def goto_item(who, cid, dist=95.0, from_y=None):
     d.teleport(who, x, y, math.degrees(math.atan2(l.y - y, l.x - x)))
     d.look_at(who, cid, True)
     log('GOTO %s -> %s at %s from (%.0f,%.0f)' % (who, cid, _f(l), x, y))
+
+
+_cw = {}
+_cwh = [None]
+
+
+def cwatch(cid, secs=6.0, tag='CW'):
+    """Every frame for secs: crate cid on the server and the client. Logs both positions every 0.25 s, then the summary:
+    the largest server-client gap, and the largest one-frame jump of the client copy against the server's at that frame
+    (a snap shows as a client jump much bigger than the server's own move)."""
+    _cw.clear()
+    _cw.update(dict(cid=cid, until=time.time() + secs, t0=time.time(), tag=tag, last=None, next=0.0, gap=0.0, jump=(0.0, 0.0, 0.0),
+                    gone=None))
+    if _cwh[0] is None:
+        _cwh[0] = s8._reg(_cw_tick)
+    log('CWATCH %s %s sampling %.1fs' % (tag, cid, secs))
+
+
+def _cw_tick(dt):
+    if not _cw:
+        return
+    now = time.time()
+    try:
+        s = d.crates(d.pc('server')).get(_cw['cid'])
+        c = d.crates(d.pc('client')).get(_cw['cid'])
+        if s is None or c is None:
+            if _cw['gone'] is None:
+                _cw['gone'] = now - _cw['t0']
+                log('CW %s %.2f %s gone (server %s client %s)' % (_cw['tag'], _cw['gone'], _cw['cid'], s is not None, c is not None))
+        else:
+            sl, cl = s.get_actor_location(), c.get_actor_location()
+            gap = (sl - cl).length()
+            _cw['gap'] = max(_cw['gap'], gap)
+            if _cw['last'] is not None:
+                ps, pc_ = _cw['last']
+                sj, cj = (sl - ps).length(), (cl - pc_).length()
+                if cj - sj > _cw['jump'][0] - _cw['jump'][1] or cj > _cw['jump'][0]:
+                    if cj > _cw['jump'][0]:
+                        _cw['jump'] = (cj, sj, now - _cw['t0'])
+            _cw['last'] = (sl, cl)
+            if now >= _cw['next']:
+                _cw['next'] = now + 0.25
+                log('CW %s %.2f server %s client %s gap %.0f' % (_cw['tag'], now - _cw['t0'], _f(sl), _f(cl), gap))
+    except Exception as e:
+        log('CW err %s' % e)
+    if now > _cw['until']:
+        j = _cw['jump']
+        log('CWATCH %s done: max gap %.0f cm | biggest client one-frame move %.0f cm (server moved %.0f that frame) at %.2f s | gone at %s'
+            % (_cw['tag'], _cw['gap'], j[0], j[1], j[2], ('%.2f s' % _cw['gone']) if _cw['gone'] is not None else 'never'))
+        _cw.clear()

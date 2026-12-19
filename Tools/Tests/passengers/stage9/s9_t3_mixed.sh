@@ -40,7 +40,8 @@ $B "server|CrateStatus"; sleep 0.8
 py "d.teleport('client', 0, -1730, 90)"; sleep 0.6; py "p.use('client','EVA_Wheel_Hold', 2.4)"; sleep 3.4
 py "d.teleport('client', -90, -1900, 60)"; sleep 0.4
 py "d._lookers.clear(); d.teleport('server', 110, -1745, 90)"; sleep 1; py "d.look_at('server', (86,-1647,282), True)"; sleep 0.8
+py "s9.cwatch('$C2', 9.0, 'PULL')"   # the loose one on both machines (client follows, no snap)
 L=$(mark); py "f5.press('server','E',2.4,0.25)"; waitlog $L "Express Disembarkation lever by" 6 >/dev/null; echo "PULLED"
 sleep 8; py "s9.items('POST')"; sleep 0.5
 $B "server|ManifestStatus" "server|CrateStatus" "server|PayoutStatus"; sleep 1.5
-tail -n +$M $LOG | grep -a "CRATES\|\[S9\] ITEM\|\[S9\] GOTO\|Lost\|lost overboard\|Draft\|Burst\|Lost luggage\|strap\|Strap\|Fee recorded\|\[Lever\]\|Express Disembarkation lever by\|out of the rear door\|ejected\|Cruise leg\|refused" | grep -av "Bridge\]" | cut -c40-300 | head -80
+tail -n +$M $LOG | grep -a "CRATES\|\[S9\] ITEM\|\[S9\] GOTO\|Lost\|lost overboard\|Draft\|Burst\|CWATCH\|CW PULL\|Lost luggage\|strap\|Strap\|Fee recorded\|\[Lever\]\|Express Disembarkation lever by\|out of the rear door\|ejected\|Cruise leg\|refused" | grep -av "Bridge\]" | cut -c12-24,40-300 | head -120
