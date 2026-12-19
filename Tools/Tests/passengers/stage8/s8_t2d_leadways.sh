@@ -28,7 +28,7 @@ for g in 1 2 3 4; do
   [ "$WHO" != stow ] && { $B "server|SeatBeltSign Off" "server|PaxStand $WHO"; sleep 0.3; py "a=s8.ids('server')['$WHO']; a.set_actor_location(unreal.Vector(0,$SY,125), False, True)"; }
   sleep ${AIMWAIT:-1.2}; aim; sleep 0.8
   G=$(mark); py "d._lookers.clear(); f5.press('client','LeftMouseButton',0.15,0.0)"; sleep 1.2
-  tail -n +$G $LOG | grep -aq "takes .*'s hand\|takes .* hand" && { echo "GRAB ok on try $g"; break; }
+  tail -n +$G $LOG | grep -aq -- "-> Leading" && { echo "GRAB ok on try $g"; break; }
   tail -n +$G $LOG | grep -a "Can't reach\|refused" | cut -c40-160
 done
 py "s8.leadwatch(18, 0.25, 'LW$TAG', $PAXARG)"
