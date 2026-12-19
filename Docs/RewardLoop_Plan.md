@@ -411,11 +411,18 @@ pillbox in the shop needs P1 and P2 first.
     - Host only: `CompanyNew`, `CompanyLoad`, `CompanyRename`, `CompanyDelete`, `CompanyBank` and `TTM.CompanyBank`.
       A client gets "Only the host can change the company."
     - Open to everyone: `CompanyList`, and `CompanyTestFee`, which is a run fee, not a company edit.
-12. **A failed save is shown to the host:** "[Company] Company save failed: the bank (N) is NOT saved (disk?)", on its
-    `ClientMessage`. If the host's controller does not exist yet, it retries every 0.5 s, up to 20 times.
-    - The bank stays in memory, and every later change tries the save again.
-    - A `CompanyNew` whose first write fails keeps the new company active and says so in the reply.
-    - Neither a company loaded nor a default one made at start: the host is told that runs are not banked.
+12. **A failed save is shown on three paths** (editor retest, 19 Dec 2026). A HUD notice alone was lost twice: the HUD
+    keeps only the newest notice, and notices draw behind the results card.
+    - **A replicated `bSaveFailed`** on `FCompanyNetState`, which everyone sees. It is set when a write fails and
+      cleared by the next successful write. The bank stays in memory, and every later change tries the save again.
+    - **The ledger strip** shows a red NOT SAVED tag under BANK. The full statement's COMPANY LEDGER adds "The company
+      save failed: this bank is not on disk." `CompanyList` adds "NOT SAVED".
+    - **A command whose save fails** appends " (NOT SAVED: the save failed)" to its own reply, and sends no separate
+      notice. A `CompanyNew` whose first write fails keeps the new company active.
+    - **A save with no command reply** (start-up, Payout banking) sends the host "[Company] Company save failed: the
+      bank (N) is NOT saved (disk?)". It retries every 0.5 s, up to 20 times, until the host's controller exists.
+    - **When no company could be loaded or made at start**, the host gets the same retrying notice: runs are not banked
+      this session.
 13. **A company switch clears the shown ledger.** `CompanyLoad` or `CompanyNew` mid-Payout takes the old run's ledger off
     the results screen. That run stays banked in the old company.
 

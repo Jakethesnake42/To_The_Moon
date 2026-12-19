@@ -125,6 +125,12 @@ private:
 	bool bDirectorBound = false;
 	bool bPayoutBound = false;
 
+	/** Server: a debug command is running (its own reply reports a failed save, so WriteSave sends no separate notice). */
+	bool bInDebugCommand = false;
+
+	/** Server: failed writes this session (a command compares it before and after to mark its reply NOT SAVED). */
+	int32 SaveFailures = 0;
+
 	/** Server: this mission's statement went into the bank (cleared by MissionStart). */
 	bool bRunBanked = false;
 

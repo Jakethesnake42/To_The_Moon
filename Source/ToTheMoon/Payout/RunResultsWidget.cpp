@@ -433,10 +433,19 @@ void URunResultsWidget::BuildLayout()
 	UHorizontalBoxSlot* LedgerTextSlot = LedgerRow->AddChildToHorizontalBox(LedgerText);
 	LedgerTextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	LedgerTextSlot->SetVerticalAlignment(VAlign_Center);
-	LedgerClosingText = MakeText(FText::GetEmpty(), TEXT("Black"), 22, ResultsInk());
-	UHorizontalBoxSlot* ClosingSlot = LedgerRow->AddChildToHorizontalBox(LedgerClosingText);
+	// BANK <closing>, with a red NOT SAVED tag under it when the company save failed
+	UVerticalBox* ClosingBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("LedgerClosingBox"));
+	UHorizontalBoxSlot* ClosingSlot = LedgerRow->AddChildToHorizontalBox(ClosingBox);
 	ClosingSlot->SetVerticalAlignment(VAlign_Center);
 	ClosingSlot->SetPadding(FMargin(16.0f, 0.0f, 0.0f, 0.0f));
+	LedgerClosingText = MakeText(FText::GetEmpty(), TEXT("Black"), 22, ResultsInk());
+	ClosingBox->AddChildToVerticalBox(LedgerClosingText)->SetHorizontalAlignment(HAlign_Right);
+	UTextBlock* NotSavedTag = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("LedgerNotSaved"));
+	NotSavedTag->SetText(LOCTEXT("LedgerNotSaved", "NOT SAVED"));
+	NotSavedTag->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Black"), 14));
+	NotSavedTag->SetColorAndOpacity(FSlateColor(ResultsRed()));
+	NotSavedTag->SetVisibility(ESlateVisibility::Collapsed);
+	ClosingBox->AddChildToVerticalBox(NotSavedTag)->SetHorizontalAlignment(HAlign_Right);
 	CreditHoldStamp = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("CreditHoldStamp"));
 	CreditHoldStamp->SetBrushColor(ResultsRed());
 	CreditHoldStamp->SetPadding(FMargin(3.0f));
@@ -1084,6 +1093,10 @@ void URunResultsWidget::RefreshLedgerStrip()
 		LedgerClosingText->SetText(FText::Format(LOCTEXT("LedgerClosing", "BANK {0}"), UPayoutComponent::FormatMoney(Ledger->Closing)));
 		LedgerClosingText->SetColorAndOpacity(FSlateColor(Ledger->Closing < 0 ? ResultsRed() : ResultsInk()));
 	}
+	if (UWidget* NotSavedTag = WidgetTree ? WidgetTree->FindWidget(TEXT("LedgerNotSaved")) : nullptr)
+	{
+		NotSavedTag->SetVisibility(Company->GetNetState().bSaveFailed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	if (CreditHoldStamp)
 	{
 		CreditHoldStamp->SetVisibility(Ledger->bCreditHold ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -1117,6 +1130,12 @@ void URunResultsWidget::AddLedgerSection()
 	}
 	AddRule();
 	AddMoneyRow(LOCTEXT("LedgerClosingRow", "Closing balance"), Ledger.Closing, TEXT("Black"), 18, Ledger.Closing < 0 ? ResultsRed() : ResultsInk(), 0.0f);
+	if (Company->GetNetState().bSaveFailed)
+	{
+		UTextBlock* NotSaved = MakeText(LOCTEXT("LedgerSaveFailed", "The company save failed: this bank is not on disk."), TEXT("Bold"), 15, ResultsRed());
+		NotSaved->SetAutoWrapText(true);
+		AddRow({ { NotSaved, 1.0f } }, FMargin(0.0f, 2.0f));
+	}
 	if (Ledger.bCreditHold)
 	{
 		UTextBlock* Hold = MakeText(LOCTEXT("LedgerCreditHold", "CREDIT HOLD: the team side of Gibby's Wish Book is closed until the bank is out of debt."),

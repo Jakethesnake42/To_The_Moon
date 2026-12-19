@@ -251,7 +251,12 @@ Code: `Company/CompanyTypes.h` (`FCompanyTuning`, `FCompanyData`, `FCompanyRunLe
 
 ### R1 known limits (reviewer-qa, 19 Dec 2026)
 - **A corrupt slot file is skipped, never repaired.** `DoesSlotExist` is true but the load fails, so `LoadActiveCompany` treats it as not loadable and makes the new default in the next free slot; the corrupt file stays (CompanyDelete removes it) and counts as a used slot. With all 3 corrupt or full there is no company and the bank is not saved (error log; runs are not banked).
-- **A failed write is not undone.** The host sees "[Company] Company save failed: the bank (N) is NOT saved (disk?)" (its ClientMessage), and every later change tries the save again. If none succeeds, quitting loses the unsaved runs. A `CompanyNew` whose write fails keeps the new company active, and the reply says it is not saved.
+- **A failed write is not undone; it is shown.**
+  - `bSaveFailed` (replicated, cleared by the next good write) puts a red NOT SAVED tag under BANK on the ledger strip, a "The company save failed: this bank is not on disk." line in the full statement and "NOT SAVED" in `CompanyList`.
+  - A command whose save fails ends its reply with " (NOT SAVED: the save failed)".
+  - Start-up and Payout saves send the host a "[Company] Company save failed ..." notice.
+  - Every later change tries the save again; if none succeeds, quitting loses the unsaved runs.
+  - A `CompanyNew` whose write fails keeps the new company active.
 - **The widget reads the client's own `FCompanyTuning` defaults** (`GetTuning()`) for the Easy Credit wording, so a server-side change to the tuning shows wrong numbers on clients. The numbers on the rows come from the replicated ledger.
 - **The save has `SaveVersion = 1` but nothing migrates it yet.**
 

@@ -200,6 +200,11 @@ struct FCompanyNetState
 	UPROPERTY(BlueprintReadOnly, Category = "Company")
 	bool bCreditHold = false;
 
+	/** The last write of the company save failed (set on a failure, cleared by the next successful write): the bank on
+	 *  screen is not on disk. The ledger strip shows NOT SAVED; only the host can do anything about it. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	bool bSaveFailed = false;
+
 	UPROPERTY(BlueprintReadOnly, Category = "Company")
 	FCompanyRunLedger Ledger;
 

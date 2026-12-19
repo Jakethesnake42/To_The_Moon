@@ -12,6 +12,7 @@
 #include "GameFramework/PlayerState.h"
 #include "HAL/IConsoleManager.h"
 #include "Net/UnrealNetwork.h"
+#include "Misc/ScopeExit.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY(LogCompany);
@@ -329,6 +330,12 @@ bool UCompanyComponent::WriteSave(const TCHAR* Why)
 	UTTMCompanySave* Save = NewObject<UTTMCompanySave>(GetTransientPackage());
 	Save->Company = NetState.Company;
 	const bool bOk = Save->WriteSlot(NetState.Slot);
+	// Everyone sees whether the bank on screen is on disk (the strip's NOT SAVED tag)
+	if (NetState.bSaveFailed == bOk)
+	{
+		NetState.bSaveFailed = !bOk;
+		CommitNetState();
+	}
 	if (bOk)
 	{
 		UE_LOG(LogCompany, Log, TEXT("[Company] Saved %s to %s (%s): bank %d."), *NetState.Company.CompanyName,
@@ -338,8 +345,14 @@ bool UCompanyComponent::WriteSave(const TCHAR* Why)
 	{
 		UE_LOG(LogCompany, Error, TEXT("[Company] Could not save %s to %s (%s)."), *NetState.Company.CompanyName,
 			*UTTMCompanySave::GetSlotName(NetState.Slot), Why);
-		TTMCompanyLocal::CompanyTellHost(GetWorld(), FString::Printf(TEXT("[Company] Company save failed: the bank (%s) is NOT saved (disk?)."),
-			*TTMCompanyLocal::CompanyMoney(NetState.Company.Bank)), TTMCompanyLocal::CompanyTellHostTries);
+		++SaveFailures;
+		// A command's own reply says it (the HUD keeps only the newest notice); a save with no reply (start-up, Payout:
+		// the strip shows NOT SAVED too, as notices draw behind the results card) gets the notice
+		if (!bInDebugCommand)
+		{
+			TTMCompanyLocal::CompanyTellHost(GetWorld(), FString::Printf(TEXT("[Company] Company save failed: the bank (%s) is NOT saved (disk?)."),
+				*TTMCompanyLocal::CompanyMoney(NetState.Company.Bank)), TTMCompanyLocal::CompanyTellHostTries);
+		}
 	}
 	return bOk;
 }
@@ -420,13 +433,9 @@ bool UCompanyComponent::MakeNewCompany(int32 Slot, const FString& Name, FString&
 	CommitNetState();
 	UE_LOG(LogCompany, Log, TEXT("[Company] New company %s in slot %d: Gibby's start-up float %d."), *NetState.Company.CompanyName, Slot,
 		NetState.Company.Bank);
-	// A failed write keeps the new company active (in memory) and warns the host; every later change tries the save again
-	// [Claude, 19 Dec 2026]
-	OutWhy.Reset();
-	if (!WriteSave(TEXT("new company")))
-	{
-		OutWhy = FString::Printf(TEXT("the save to slot %d FAILED: it is active but NOT saved"), Slot);
-	}
+	// A failed write keeps the new company active (in memory) and warns (bSaveFailed, the notice or the command's reply);
+	// every later change tries the save again [Claude, 19 Dec 2026]
+	WriteSave(TEXT("new company"));
 	return true;
 }
 
@@ -439,8 +448,8 @@ void UCompanyComponent::GetDebugLines(TArray<FString>& OutLines) const
 	using namespace TTMCompanyLocal;
 
 	const FCompanyData& Company = NetState.Company;
-	OutLines.Add(FString::Printf(TEXT("%s (slot %d) | bank %s%s"), *Company.CompanyName, NetState.Slot, *CompanyMoney(Company.Bank),
-		NetState.bCreditHold ? TEXT(" | CREDIT HOLD") : TEXT("")));
+	OutLines.Add(FString::Printf(TEXT("%s (slot %d) | bank %s%s%s"), *Company.CompanyName, NetState.Slot, *CompanyMoney(Company.Bank),
+		NetState.bCreditHold ? TEXT(" | CREDIT HOLD") : TEXT(""), NetState.bSaveFailed ? TEXT(" | NOT SAVED (the last save failed)") : TEXT("")));
 	OutLines.Add(FString::Printf(TEXT("Record: %d runs, %d passenger, %d field, %d EXEMPLARY | Easy Credit: %d statements in debt, %s paid, %s written off"),
 		Company.Record.RunsCompleted, Company.Record.PassengerRunsCompleted, Company.Record.FieldRunsCompleted, Company.Record.ExemplaryStamps,
 		Company.EasyCredit.StatementsInDebt, *CompanyMoney(Company.EasyCredit.InterestPaid), *CompanyMoney(Company.EasyCredit.WrittenOff)));
@@ -473,6 +482,16 @@ void UCompanyComponent::RunDebugCommand(const FString& Command, const FString& A
 		OutLines.Add(TEXT("Only the host can change the company."));
 		return;
 	}
+	// A save that fails inside this command is reported on the command's own reply (the line the host sees)
+	TGuardValue<bool> InCommandGuard(bInDebugCommand, true);
+	const int32 FailuresBefore = SaveFailures;
+	ON_SCOPE_EXIT
+	{
+		if (SaveFailures != FailuresBefore && OutLines.Num() > 0)
+		{
+			OutLines[0] += TEXT(" (NOT SAVED: the save failed)");
+		}
+	};
 	FString Why;
 	if (Command.Equals(TEXT("List"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Status"), ESearchCase::IgnoreCase))
 	{
@@ -508,8 +527,8 @@ void UCompanyComponent::RunDebugCommand(const FString& Command, const FString& A
 		}
 		else
 		{
-			OutLines.Add(FString::Printf(TEXT("New company %s in slot %d, bank %s. Now flying for it%s."), *NetState.Company.CompanyName, Slot,
-				*CompanyMoney(NetState.Company.Bank), Why.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(", but %s"), *Why)));
+			OutLines.Add(FString::Printf(TEXT("New company %s in slot %d, bank %s. Now flying for it."), *NetState.Company.CompanyName, Slot,
+				*CompanyMoney(NetState.Company.Bank)));
 		}
 		return;
 	}
