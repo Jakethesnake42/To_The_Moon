@@ -215,12 +215,21 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxSlipBarkCm = 100.0f;
 	constexpr float PaxSlipBarkAfterRevealSeconds = 1.0f;
 	constexpr float PaxSlipOverlapSlackCm = 5.0f;
+
+	// Round 8: is Actor in Component's move-ignore list (someone else may have taken it out)
+	bool PaxSlipIgnores(const UPrimitiveComponent* Component, const AActor* Actor)
+	{
+		return Component && Component->GetMoveIgnoreActors().ContainsByPredicate([Actor](const TObjectPtr<AActor>& Ignored) { return Ignored.Get() == Actor; });
+	}
 	/** Round 6: stalls within this of one another in the last this-many seconds are one stuck spot (cm, s). */
 	constexpr float PaxStallClusterCm = 100.0f;
 	constexpr double PaxStallWindowSeconds = 4.0;
 	/** Round 6: this many reversals within the window: boxed in (it ducks or cowers) (s). */
 	constexpr int32 PaxReversalsBoxedIn = 2;
 	constexpr double PaxReversalWindowSeconds = 4.0;
+	// Round 8: a reversal counts toward boxed in only with a crew member within this distance (at the cabin end with
+	// the crew still in the hold it ducks or just runs on)
+	constexpr float PaxReversalCrewNearCm = 500.0f;
 
 	/** Does the route (2D), over its first MaxLengthCm, pass within PaxFleePathCrewClearCm of any of the crew spots? */
 	bool PaxRoutePassesCrew(const TArray<FVector>& Route, const TArray<FVector>& CrewSpots, float MaxLengthCm)
@@ -314,6 +323,8 @@ APassengerCharacter::APassengerCharacter(const FObjectInitializer& ObjectInitial
 	CreateDefaultSubobject<UOutsideStateComponent>(TEXT("OutsideState"));
 
 	GetCapsuleComponent()->InitCapsuleSize(34.0f, 88.0f);
+	// Never something a crew member steps up on or stands on (round 8: a client rode up on the stowaway's capsule)
+	GetCapsuleComponent()->CanCharacterStepUpOn = ECB_No;
 	// Grab and Use traces (Visibility) find passengers: Grab takes their hand, Use on a seated one buckles their seat
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 
@@ -1248,19 +1259,35 @@ void APassengerCharacter::UpdateSlipPastCollision()
 	}
 	for (APawn* Member : Wanted)
 	{
-		if (SlipIgnoredCrew.Contains(Member))
+		UPrimitiveComponent* MemberRoot = Cast<UPrimitiveComponent>(Member->GetRootComponent());
+		const bool bTracked = SlipIgnoredCrew.Contains(Member);
+		const bool bMine = !Capsule || TTMPassengerCharLocal::PaxSlipIgnores(Capsule, Member);
+		const bool bTheirs = !MemberRoot || TTMPassengerCharLocal::PaxSlipIgnores(MemberRoot, this);
+		if (bTracked && bMine && bTheirs)
 		{
 			continue;
 		}
-		if (Capsule)
+		// Both sides, checked every call: other code (a put-down, a grab release) can take an actor out of a move-ignore
+		// list it shares with us (round 8)
+		if (Capsule && !bMine)
 		{
 			Capsule->IgnoreActorWhenMoving(Member, true);
 		}
-		if (UPrimitiveComponent* MemberRoot = Cast<UPrimitiveComponent>(Member->GetRootComponent()))
+		if (MemberRoot && !bTheirs)
 		{
 			MemberRoot->IgnoreActorWhenMoving(this, true);
 		}
-		SlipIgnoredCrew.Add(Member);
+		if (bTracked)
+		{
+			UE_LOG(LogPassengers, Warning, TEXT("[Stowaway] %s slip-past: the ignore with %s was gone (%s%s); applied again (%s)."), *NetState.DisplayName,
+				*GetNameSafe(Member), bMine ? TEXT("") : TEXT("ours "), bTheirs ? TEXT("") : TEXT("theirs"), HasAuthority() ? TEXT("server") : TEXT("client"));
+		}
+		else
+		{
+			SlipIgnoredCrew.Add(Member);
+			UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s slip-past: ignoring %s both ways (%s)."), *NetState.DisplayName, *GetNameSafe(Member),
+				HasAuthority() ? TEXT("server") : TEXT("client"));
+		}
 	}
 }
 
@@ -4633,6 +4660,8 @@ void APassengerCharacter::StowawayReveal(const FTransform& At, float RunDelaySec
 	// collision with them on any machine, routes may pass them, never boxed in. The tired spell's second wind has none.
 	SlipPastUntil = SecondWindUntil;
 	NetState.bSlipPastCrew = true;
+	// The server's ignore is in place now, before the teleport out and before the step-out's first move (round 8)
+	UpdateSlipPastCollision();
 	bSlipPastBarked = false;
 	SlipBarkNotBefore = Now + TTMPassengerCharLocal::PaxSlipBarkAfterRevealSeconds;
 	BoltStepOutDir = StepOutDir.GetSafeNormal2D();
@@ -5582,7 +5611,9 @@ void APassengerCharacter::ThinkBolt(double Now)
 	// off the aisle instead of running back through the crew (retest 2: ping-pong through the inner door).
 	const FVector NewDir = (Target - Here).GetSafeNormal2D();
 	const bool bReversal = !bSlipping && Crew.Num() > 0 && !LastRunDir.IsNearlyZero() && FVector::DotProduct(NewDir, LastRunDir) < PaxReverseDot;
-	if (bReversal)
+	// Only with a crew member within PaxReversalCrewNearCm does it count toward boxed in (round 8: it cowered at the
+	// cabin end with both crew 8-10 m away in the hold); farther, it ducks below or just runs for the new target
+	if (bReversal && NearestCrew <= PaxReversalCrewNearCm)
 	{
 		ReversalTimes.RemoveAll([Now](double When) { return Now - When > PaxReversalWindowSeconds; });
 		ReversalTimes.Add(Now);

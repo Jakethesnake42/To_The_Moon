@@ -1059,6 +1059,17 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
   - One bark, "Pardon me! Coming through!", on the first crew member within 1 m, no sooner than 1 s after the
     reveal, so the reveal line is read first. Log: "slips past a crew member" and "stops slipping past the crew".
   - The tired spell's second wind (the rebolt) never slips past.
+- **Round 8 fixes (19 Dec 2026):**
+  - **Client shoved at the rack step-out:** the server now applies the slip-past ignore inside StowawayReveal,
+    before the teleport out and the step-out. Every machine checks both sides of the ignore every tick while the
+    flag is set, puts back one that other code removed, and logs it ("the ignore with X was gone"). Each machine
+    logs "slip-past: ignoring X both ways (server/client)" when it applies the ignore.
+  - **Never a base:** the passenger capsule has CanCharacterStepUpOn = No, and the movement component never treats
+    a non-player pawn as walkable floor, so nobody stands or rides up on a passenger.
+  - The server's passenger-contact trust check skips pawns the client's capsule ignores, so a client overlapping
+    the stowaway on purpose is not refused.
+  - **Reversals:** a reversal counts toward boxed in only with a crew member within 5 m. Farther away it ducks
+    (if a spot passes) or runs for the new target.
 
 ### Playtest checklist (stage 8, reviewer-qa, 19 Dec 2026)
 
