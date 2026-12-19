@@ -47,6 +47,13 @@ SETTINGS = {
     'FloatSqueal': ('M', 0.4, False),
     'BubblePop': ('M', 0.6, False),
     'TugScoop': ('L', 0.8, False),
+    # Stage 8 ticket check and stowaway (Docs/Art/Brief_Stage8_Stowaway.md section 8)
+    'TicketPunch': ('S', 0.6, False),
+    'WCDoorRattle': ('M', 0.7, False),
+    'WCDoorBurst': ('M', 0.8, False),
+    'CaseStandUp': ('M', 0.7, False),
+    'StowawayPant': ('S', 0.5, True),
+    'StowawayScamper': ('M', 0.4, True),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
 

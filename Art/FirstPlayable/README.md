@@ -2202,6 +2202,35 @@ after `build_blowout.py`) plus the ship changes in `build_ship.py` (`NOSE_DX = 2
   --python check_reel_eye.py -- <FBX dir> <out dir> 95) renders the reel from the operator eye and measures the bezel's
   on-screen ellipse: `Renders/44_ReelDial_OperatorEye.png`.
 
+## Stage 8: the ticket check and one stowaway (passenger stage 8; built 19 Dec 2026; imported headless, all new)
+
+Brief `Docs/Art/Brief_Stage8_Stowaway.md`. Code: `build_stage8.py` (section 21, exec'd after `build_refit.py`). Rebuild and
+render `46_Stage8.png` (+ `_Gray`): `blender -b --factory-startup --python build_first_playable.py -- <out> --only Stage8`
+(`STAGE8_NORENDER=1` skips the sheet). The previews use the real passenger mannequin when `<out>/Source/Manny_Simple.fbx`
+exists: export it with `export_manny_fbx.py` (read-only commandlet, needs `-AllowCommandletRendering`; Epic content,
+keep it out of git). HUD textures: `python build_stage8_textures.py` (Pillow; also `Renders/45_Stage8_HUD.png`).
+Sounds: `Tools/Audio/synth_sfx.py` / `import_sfx.py` (TicketPunch, WCDoorRattle, WCDoorBurst, CaseStandUp, StowawayPant,
+StowawayScamper).
+
+- **Hook board** `SM_Cabin_PurserHooks`: pivot the board's back face, bottom centre, +X out, UE +Y the door side. Drop
+  rods and L-brackets reach 10 cm back to bulkhead B (the rods' top at Z 103.5). Sockets `Home_Punch` (6, 10, 47.4),
+  `Home_TicketBook` (6, -10, 47.3), `Card` (6, 0, 21.3), identity rotation. One UCX box (the board). The punch halo is
+  traced from the punch hanging with its `Hang` socket on `Home_Punch`. `_OnOrder` (no collision) shares the pivot.
+- **Punch** `SM_Tool_TicketPunch`: pivot the boss, +X along the handles (jaw at -X), +Z the throat side. Sockets `Grip`
+  (9, 0, 0), `Hang` (the loop), `Die` (+X across the throat). Two UCX boxes. `_Body` (same sockets plus `Lever` at the
+  origin) + `_Lever` (the loop handle, its upper jaw and die pin; no UCX) for the squeeze: the lever closes at UE
+  pitch +12 relative to `Lever`.
+- **Pass** `SM_Pax_BoardingPass` / `_Punched`: 20 x 9 x 0.4, pivot `Grip` at the body end, +X to the stub, `Hole`
+  (17, 0, -2.2). One UCX box. The punched one has a real hole (r 1.2, 8 sides).
+- **Stowaway props** (no collision, +X forward, +Z up): `SM_Stowaway_CoatSkirt` on `CoatSocket`, `_Collar` on
+  `CollarSocket`, `_Shades` on `ShadesSocket`, `SM_Pax_Hat_SnapBrim` on the passenger `HatMesh` (12 deg tilt built in).
+  The sockets go on `SKM_Manny_Simple` with `add_stage8_sockets.py` (in the editor; `--dry-run` logs only).
+  `MI_Pax_RockDust` is the body tint. The coat's "Y scaled 0.8" is read as depth: 42 wide x 34 deep at the waist.
+- **Case** `SM_Stowaway_Case`: pivot the floor between the shoes, +X the front; no collision. `_Case_Open`: pivot the
+  floor at the centre of its +X edge (the case's back bottom edge), the halves reach to X -80; spawn at pitch -90 and
+  tip to 0. Two UCX boxes. `SM_Stowaway_Newspaper`: pivot the fold centre, +X the masthead side; eyeholes cut through.
+- Import: `--set Stage8` (headless; all new assets).
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
