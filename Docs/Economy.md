@@ -1551,7 +1551,7 @@ cannot make that true, and should not try:**
    cargo, 175 on passenger runs and 250 on mixed runs. When playtests time the runs, price the passenger contracts on
    the board so a clean crew earns about what cargo pays per minute (today that would be `ContractPayMultiplier` about
    1.2 on passenger contracts), so all three contracts are worth taking.
-6. **Side gigs (`Docs/SideGigs_Plan.md`): checked against the run economy only.** Gibby Bucks are a separate personal
+6. **Side gigs (`Docs/SideGigs_Plan.md`): checked against the run economy only.** *Out of date since the 19 Dec 2026 redesign (smugglers, Saboteur, Foil, death fees in `Docs/Vitals_Plan.md`, no hotline, no team cost cap): needs a new pass by economy-designer.* Gibby Bucks are a separate personal
    currency, so the gig rewards (100-200 GB), fines (50 / 25) and the owned-cosmetic refund (100 GB) cannot move team
    money. The team-side costs are what matter: the two fixed lines ("Fuel: unexplained burn" 100, "Depot: missing
    property" 100) sit at the size of the pump slot fee, a nuisance, and the team cost cap (10% of the contract's best

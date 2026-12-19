@@ -52,7 +52,7 @@ Two pockets, two kinds of fun:
 3. **Ledger** (new, a strip under the statement): opening balance, this run's net, Easy Credit interest if any, closing
    balance; new unlocks and commendations ("NEW IN THE CATALOGUE: Rock-Buster Pillbox!"); each player's Gibby Bucks
    (owner-only: you see your own).
-4. **Incentive Report** (side gigs, stage 20, already specced).
+4. **The Inside Story** (side gigs reveal, stage 21 after the 19 Dec 2026 redesign, `Docs/SideGigs_Plan.md`).
 5. **CONTINUE** (host, built) now leads to **the Hangar**, not straight to the boarding gate.
 6. **The Hangar** (new, untimed): the crew stands on the pad by their ship. The catalogue kiosk, the paint booth and
    each player's locker mirror are here. Buy, fit, admire, argue.
@@ -289,8 +289,9 @@ prop that wobbles with felt motion (it may fall off; it costs nothing and goes b
 - **Gibby's Crew Allowance (new):** at Payout every player gets GB by the stamp: **EXEMPLARY 60, ADEQUATE 40, SEE ME
   20** (never zero). Solo crews get **x1.5** (they have no paying awards and half gig cash). It is personal money, it
   never touches the bank, and it is what makes cosmetics reachable for players who don't do side gigs.
-- **Side gigs, awards and catches** as SideGigs specs them (gig cash 100-200, awards 25, fines move GB between players
-  and create none).
+- **Side gigs and awards** as SideGigs specs them (19 Dec 2026 redesign: smuggler pay 400-600, Saboteur and Foil pay
+  by deaths and survivors, awards 25; the hotline fines and catcher bonus are gone, and gigs no longer pay cosmetics or
+  vouchers, so the voucher rows wait for a new source).
 - **Commendations** (Rock Hound 100 GB).
 - An owned cosmetic given again turns into 100 GB (SideGigs).
 - **Target (W7, W8):** a 250 GB cosmetic every 3-4 missions for a clean or sloppy player (every 2-3 in a crew of 3-4,
