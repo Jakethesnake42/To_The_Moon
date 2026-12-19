@@ -999,6 +999,37 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
     on the run. If the step out of the rack is blocked, it skips the step and paths round instead (the other way is
     into the rack).
 
+### Playtest checklist (stage 8, reviewer-qa, 19 Dec 2026)
+
+Solo (run with `StowawaySpawn Toilet` and `StowawaySpawn Rack` as well as the natural roll; the roll is only 50%):
+- Take the punch off the hook, punch all four passengers in flight; try punching on the ground in Boarding ("Tickets are punched in flight").
+- Punch the same passenger twice ("Already punched"). Punch a led or fallen passenger (refused).
+- Read the clipboard (MANIFEST 4) against the plate (SOULS ABOARD 5). Try an EVA CYCLE with the stowaway in the rack: refused, and the debug line says `1 unknown bag`.
+- Open the toilet door when it reads OCCUPIED: 1 s rattle, burst, run. Open it when it reads VACANT: just a door.
+- Grab the suitcase with legs: it stands up and runs. Chase it alone: it should tire after 15 s; take its hand while it pants; lead it through the inner door to a seat; belt it. No fine at the clamp.
+- Let it go and run out the clock: 400 at the clamp, results show "Found by depot security".
+
+Two players:
+- One at each end of the room walking in on it: it should give up (pinch). Two standing guard at the two doors should not catch it.
+- Seal the inner door with it in the hold, then corner it. Shut the cockpit door: it never goes in.
+- Both hold Use on the toilet door at once, or one punches while the other grabs the stowaway: nothing doubles.
+- Watch the chase from the client: the bolt, pant, the case tipping and the door burst look the same on both screens; the pass card shows only for the puncher.
+- Lead it while the other player walks past: it follows through the inner door without snagging.
+
+With lag (100 ms / 2% and 200 ms / 2%):
+- Grab it from the client while it pants (should work or say "slips out of your hands", never a ghost grab). Punch from the client.
+- The rattle and the burst should start together on both machines. Join a client late (after the reveal): the toilet reads VACANT and open, the open case lies flat, the stowaway is visible and the tick marks are right.
+
+Try to break it:
+- Throw bags at the stowaway while it runs; throw the punch overboard (a spare hangs at the next MissionStart).
+- Leave a seated stowaway unbelted through the docking clunk: is it fined at the clamp? (open issue)
+- Lead it across the clamp, then let go: it should not be fined twice, and it should not wander out of the rear door.
+- `EventBlowout` with the stowaway hidden in the rack: it should stay hidden and not be announced.
+- `MissionStart` while it is hiding, mid-rattle, mid-chase and while being led: the next run starts clean, no leftover stowaway, the cubicle reads VACANT, the case is gone.
+- Disconnect the player who is leading it, or who is carrying it: it should be let go or put down.
+- Jump past Arrival with `MissionJump` with it still loose: one fine only.
+- Play a cargo run and a mixed run straight after: no stowaway, no SOULS ABOARD plate on cargo.
+
 ---
 
 ## 6. Stage 9: the ticket offer and Express Disembarkation
@@ -1484,3 +1515,7 @@ None block the build; each has a default above.
 - **Pinch is tighter.** Two crew pinch the stowaway only when both are within 3 m of it, on opposite sides, and at least one of them is closing in. Standing guard at two doors is not a catch; the crew have to walk in on it.
 - **Second wind.** For 4 s after a tired spell ends, the stowaway can't be tired again by cornering or a pinch. Grab it while it pants, or it gets away for a moment.
 - **No ping-pong through the inner door.** With crew at both ends, a bolting stowaway that has just reversed picks a spot off the aisle (a seat row or a corner, farthest from the crew) and ducks there until someone comes within about 3 m. It then bolts past them. It crosses the inner door at most once every 5 s.
+
+**Stage 8 calls after the review [Claude, 19 Dec 2026]:**
+- **Caught once is caught.** A stowaway that crew have seated counts as caught for the rest of the run, belted or not. If a jolt throws it out of its seat, it gets up and sits back down in the same seat, grumbling. It doesn't bolt again and isn't fined.
+- **A hidden stowaway is never pulled by a blowout.** The rack stowaway is wedged in among the bags until it is found.
