@@ -47,6 +47,8 @@ namespace TTMResultsStyle
 	constexpr float ResultsMeterWidth = 460.0f;
 	constexpr float ResultsThunkSeconds = 0.12f;
 	constexpr float ResultsContinueCooldownSeconds = 2.0f;
+	/** R1: the card grows by this much while the company ledger strip has its own row above the footer. */
+	constexpr float ResultsLedgerStripHeight = 78.0f;
 
 	/** "+2,500" / "-4,000". */
 	FText ResultsSignedMoney(int32 Amount)
@@ -414,17 +416,20 @@ void URunResultsWidget::BuildLayout()
 	UVerticalBoxSlot* BiggestSlot = SummaryBox->AddChildToVerticalBox(BiggestFeesText);
 	BiggestSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 
-	// R1: the company ledger strip (opening, this run, Easy Credit, written off; the closing balance; CREDIT HOLD)
+	// R1: the company ledger strip (opening, this run, Easy Credit, written off; the closing balance; CREDIT HOLD). Its own
+	// row on the card between the pages and the footer (the card grows by ResultsLedgerStripHeight while it shows), so it
+	// never lies over the buttons; shown with the summary page only (the full statement has its own ledger section)
 	LedgerStrip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("LedgerStrip"));
 	LedgerStrip->SetBrushColor(ResultsTile());
 	LedgerStrip->SetPadding(FMargin(14.0f, 6.0f));
 	LedgerStrip->SetVisibility(ESlateVisibility::Collapsed);
-	UVerticalBoxSlot* LedgerSlot = SummaryBox->AddChildToVerticalBox(LedgerStrip);
-	LedgerSlot->SetPadding(FMargin(0.0f, 12.0f, 0.0f, 0.0f));
+	UVerticalBoxSlot* LedgerSlot = PaperBox->AddChildToVerticalBox(LedgerStrip);
+	LedgerSlot->SetPadding(FMargin(28.0f, 0.0f, 28.0f, 10.0f));
+	LedgerSlot->SetHorizontalAlignment(HAlign_Fill);
 	UHorizontalBox* LedgerRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("LedgerRow"));
 	LedgerStrip->SetContent(LedgerRow);
+	// Two fixed lines, never wrapped: the company, then the sum
 	LedgerText = MakeText(FText::GetEmpty(), TEXT("Bold"), 15, ResultsInk());
-	LedgerText->SetAutoWrapText(true);
 	UHorizontalBoxSlot* LedgerTextSlot = LedgerRow->AddChildToHorizontalBox(LedgerText);
 	LedgerTextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	LedgerTextSlot->SetVerticalAlignment(VAlign_Center);
@@ -437,9 +442,13 @@ void URunResultsWidget::BuildLayout()
 	CreditHoldStamp->SetPadding(FMargin(3.0f));
 	CreditHoldStamp->SetRenderTransformAngle(-6.0f);
 	CreditHoldStamp->SetVisibility(ESlateVisibility::Collapsed);
-	UHorizontalBoxSlot* HoldSlot = LedgerRow->AddChildToHorizontalBox(CreditHoldStamp);
-	HoldSlot->SetVerticalAlignment(VAlign_Center);
-	HoldSlot->SetPadding(FMargin(20.0f, 0.0f, 6.0f, 0.0f));
+	// Between the sum and the closing balance, inside the strip's own row
+	UHorizontalBoxSlot* HoldSlot = LedgerRow->InsertChildAt(1, CreditHoldStamp) ? Cast<UHorizontalBoxSlot>(CreditHoldStamp->Slot) : nullptr;
+	if (HoldSlot)
+	{
+		HoldSlot->SetVerticalAlignment(VAlign_Center);
+		HoldSlot->SetPadding(FMargin(12.0f, 0.0f, 4.0f, 0.0f));
+	}
 	UBorder* HoldInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	HoldInner->SetBrushColor(ResultsCream());
 	HoldInner->SetPadding(FMargin(10.0f, 2.0f));
@@ -1043,25 +1052,31 @@ void URunResultsWidget::RefreshLedgerStrip()
 	{
 		return;
 	}
-	LedgerStrip->SetVisibility(Ledger ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	// The card keeps one height while the run is banked, whichever page shows
+	if (USizeBox* PaperSizeBox = WidgetTree ? Cast<USizeBox>(WidgetTree->FindWidget(TEXT("PaperSize"))) : nullptr)
+	{
+		PaperSizeBox->SetHeightOverride(ResultsPaperHeight + (Ledger ? ResultsLedgerStripHeight : 0.0f));
+	}
+	LedgerStrip->SetVisibility((Ledger && !bDetailsShown) ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (!Ledger)
 	{
 		return;
 	}
+	// Short labels so the worst case (in debt and written off) stays on one line
 	TArray<FText> Parts;
 	Parts.Add(FText::Format(LOCTEXT("LedgerOpening", "Opening {0}"), UPayoutComponent::FormatMoney(Ledger->Opening)));
-	Parts.Add(FText::Format(LOCTEXT("LedgerRun", "This run {0}"), ResultsSignedMoney(Ledger->Net)));
+	Parts.Add(FText::Format(LOCTEXT("LedgerRun", "Run {0}"), ResultsSignedMoney(Ledger->Net)));
 	if (Ledger->EasyCredit > 0)
 	{
 		Parts.Add(FText::Format(LOCTEXT("LedgerEasyCredit", "Easy Credit {0}"), ResultsSignedMoney(-Ledger->EasyCredit)));
 	}
 	if (Ledger->WrittenOff > 0)
 	{
-		Parts.Add(FText::Format(LOCTEXT("LedgerWrittenOff", "Gibby forgives {0}"), ResultsSignedMoney(Ledger->WrittenOff)));
+		Parts.Add(FText::Format(LOCTEXT("LedgerWrittenOff", "Forgiven {0}"), ResultsSignedMoney(Ledger->WrittenOff)));
 	}
 	if (LedgerText)
 	{
-		LedgerText->SetText(FText::Format(LOCTEXT("LedgerStripLine", "{0}\n{1}"),
+		LedgerText->SetText(FText::Format(LOCTEXT("LedgerStripLine", "LEDGER: {0}\n{1}"),
 			FText::FromString(Company->GetNetState().Company.CompanyName.ToUpper()), FText::Join(FText::FromString(TEXT("   ")), Parts)));
 	}
 	if (LedgerClosingText)
@@ -1114,6 +1129,8 @@ void URunResultsWidget::AddLedgerSection()
 void URunResultsWidget::SetDetailsShown(bool bShow)
 {
 	bDetailsShown = bShow;
+	// The ledger strip goes with the summary page (the full statement has its own ledger section)
+	RefreshLedgerStrip();
 	if (PageSwitcher)
 	{
 		PageSwitcher->SetActiveWidgetIndex(bShow ? 1 : 0);

@@ -248,12 +248,18 @@ void UCompanyComponent::BankRun(const FRunSummary& Summary)
 	{
 		return;	// a rebuild that changed nothing the bank sees
 	}
+	const bool bClosingChanged = !NetState.Ledger.bValid || NetState.Ledger.Closing != Ledger.Closing;
 	NetState.Ledger = Ledger;
 	NetState.Company.Bank = Ledger.Closing;
 	NetState.Company.Record = Record;
 	NetState.Company.EasyCredit = EasyCredit;
 	CommitNetState();
 	WriteSave(TEXT("payout"));
+	if (!bClosingChanged)
+	{
+		UE_LOG(LogCompany, Verbose, TEXT("[Company] Statement rebuilt: the record changed, the closing did not (%d)."), Ledger.Closing);
+		return;
+	}
 	UE_LOG(LogCompany, Log, TEXT("[Company] %s: opening %d + net %d - Easy Credit %d + written off %d = closing %d%s%s (runs %d)."),
 		*NetState.Company.CompanyName, Ledger.Opening, Ledger.Net, Ledger.EasyCredit, Ledger.WrittenOff, Ledger.Closing,
 		Ledger.bSolo ? TEXT(", solo floor") : TEXT(""), Ledger.bCreditHold ? TEXT(", CREDIT HOLD") : TEXT(""), Record.RunsCompleted);
