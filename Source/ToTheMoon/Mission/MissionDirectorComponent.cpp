@@ -284,8 +284,10 @@ bool UMissionDirectorComponent::StopPhaseTimer(const TCHAR* Why)
 	}
 	PhaseState.TimerStoppedSecondsLeft = GetTimeLeftSeconds();
 	PhaseState.bTimerStopped = true;
-	UE_LOG(LogMission, Log, TEXT("%s timer stopped (%s) with %.0f s left: no late fee from here on."),
-		*GetPhaseNameForRun(PhaseState.Phase).ToString(), Why ? Why : TEXT("?"), PhaseState.TimerStoppedSecondsLeft);
+	const float StoppedLeft = PhaseState.TimerStoppedSecondsLeft;
+	UE_LOG(LogMission, Log, TEXT("%s timer stopped (%s) %s: no late fee from here on."),
+		*GetPhaseNameForRun(PhaseState.Phase).ToString(), Why ? Why : TEXT("?"),
+		StoppedLeft >= 0.0f ? *FString::Printf(TEXT("with %.0f s left"), StoppedLeft) : *FString::Printf(TEXT("after running over by %.0f s"), -StoppedLeft));
 	if (AActor* Owner = GetOwner())
 	{
 		Owner->ForceNetUpdate();

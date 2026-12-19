@@ -1040,7 +1040,9 @@ void UShoreLeaveComponent::StopShoreClock(const TCHAR* Why)
 	ShoreState.ClockStoppedSecondsLeft = GetShoreClockSecondsLeft();
 	ShoreState.bClockStopped = true;
 	MarkChanged();
-	UE_LOG(LogPassengers, Log, TEXT("Turnaround: the shore clock stopped (%s) with %.0f s left."), Why, ShoreState.ClockStoppedSecondsLeft);
+	const float Left = ShoreState.ClockStoppedSecondsLeft;
+	UE_LOG(LogPassengers, Log, TEXT("Turnaround: the shore clock stopped (%s) %s."), Why,
+		Left >= 0.0f ? *FString::Printf(TEXT("with %.0f s left"), Left) : *FString::Printf(TEXT("after running over by %.0f s"), -Left));
 }
 
 void UShoreLeaveComponent::HandleTimerExpired(EMissionPhase Phase)
