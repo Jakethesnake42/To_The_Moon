@@ -345,7 +345,7 @@ round yellow shape. An uneasy passenger does want crew attention, so the "go dea
 
 | Thing | Look | Why |
 | --- | --- | --- |
-| Want bubble (Drink, Calm, Stretch) | Hull Cream round thought bubble, Ink symbol, a small Signal Blue diamond at the top right | A want is a job for the crew: Signal Blue + diamond = objective |
+| Want bubble (Drink, Calm, Stretch, CheckCrate) | Hull Cream round thought bubble, Ink symbol, a small Signal Blue diamond at the top right | A want is a job for the crew: Signal Blue + diamond = objective |
 | Call-button lamp | Diamond lens on a stalk over the seat back: Panel Slate off, `SignalBlue_Glow` on, lit lens on `MI_Palette_Sign` (1.5x, see "Two emissive strengths") | Same meaning ("go here"), same shape. At 6x it washes out to the same pale cyan as the Go Green belt lamp on the same seat |
 | Cockpit repeater lamps | Small dome: Panel Slate off, `Starlight_Glow` on | Same as the lit seat belt sign face |
 
