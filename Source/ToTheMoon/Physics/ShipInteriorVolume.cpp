@@ -68,6 +68,95 @@ namespace ShipInteriorVolumeLocal
 		return FMath::Clamp((MaxSpeed - SpeedAlong) / (ShipVolumeSpeedTaperBand * MaxSpeed), 0.f, 1.f);
 	}
 
+	/** Jettison steering (flat): aim at the hold's open lane LookAheadCm ahead of the body, the lane running inward from
+	 *  the doorway, LaneOffsetCm sideways along Outward x Up. Past the door plane: straight out. */
+	FVector ShipVolumeJettisonDirection(const FVector& Centre, const FVector& Doorway, const FVector& Outward, float LaneOffsetCm,
+		float LookAheadCm)
+	{
+		const FVector Out2D = FVector(Outward.X, Outward.Y, 0.0).GetSafeNormal();
+		if (Out2D.IsNearlyZero())
+		{
+			return Outward;
+		}
+		const double Inside = FVector::DotProduct(Doorway - Centre, Out2D);
+		if (Inside <= 0.0)
+		{
+			return Out2D;
+		}
+		const FVector Lateral = FVector::CrossProduct(Out2D, FVector::UpVector).GetSafeNormal();
+		const FVector Target = Doorway + Lateral * LaneOffsetCm - Out2D * FMath::Max(Inside - static_cast<double>(LookAheadCm), 0.0);
+		const FVector Flat(Target.X - Centre.X, Target.Y - Centre.Y, 0.0);
+		const FVector Direction = Flat.GetSafeNormal();
+		return Direction.IsNearlyZero() ? Out2D : Direction;
+	}
+
+	/** Jettison steering: how far ahead a body looks for something it can't push (cm), and the turns it tries (deg). */
+	constexpr float ShipVolumeJettisonProbeCm = 50.f;
+	constexpr float ShipVolumeJettisonTurnsDeg[] = { 40.f, 75.f };
+
+	/** True if a sweep of Body's lower box along Direction hits something that will not move: the hull, the rack, a
+	 *  strapped crate (not the floor, not other loose bodies). OutHitSide: which side of Lateral the first such hit is. */
+	bool ShipVolumeJettisonBlocked(const UWorld* World, const UPrimitiveComponent* Body, const FVector& Direction,
+		const FVector& Lateral, float& OutHitSide)
+	{
+		const FVector Extent = Body->Bounds.BoxExtent;
+		// Lifted off the floor and a little narrower than the body, so resting contacts don't count
+		const FVector Half(Extent.X * 0.9, Extent.Y * 0.9, Extent.Z * 0.5);
+		const FVector Start = Body->Bounds.Origin + FVector(0.0, 0.0, Extent.Z * 0.3);
+		FCollisionObjectQueryParams Objects;
+		Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+		Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+		Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeJettisonProbe), false, Body->GetOwner());
+		TArray<FHitResult> Hits;
+		World->SweepMultiByObjectType(Hits, Start, Start + Direction * ShipVolumeJettisonProbeCm, FQuat::Identity, Objects,
+			FCollisionShape::MakeBox(Half), Params);
+		for (const FHitResult& Hit : Hits)
+		{
+			const UPrimitiveComponent* Other = Hit.GetComponent();
+			if (!Other || Other->IsSimulatingPhysics() || Hit.ImpactNormal.Z > 0.7 || Hit.ImpactNormal.Z < -0.7
+				|| !CollisionEnabledHasPhysics(Other->GetCollisionEnabled())
+				|| Other->GetCollisionResponseToChannel(Body->GetCollisionObjectType()) != ECR_Block)
+			{
+				continue;	// another loose body (it moves too), the floor or the ceiling, or nothing that stops it (the pawn wall)
+			}
+			OutHitSide = FVector::DotProduct(Hit.ImpactPoint - Body->Bounds.Origin, Lateral) >= 0.0 ? 1.f : -1.f;
+			return true;
+		}
+		return false;
+	}
+
+	/** Jettison steering: Desired, or the first of a few turns that clears whatever blocks it (away from the hit first). */
+	FVector ShipVolumeJettisonClearDirection(const UWorld* World, const UPrimitiveComponent* Body, const FVector& Desired)
+	{
+		if (!World || !Body)
+		{
+			return Desired;
+		}
+		const FVector Lateral = FVector::CrossProduct(Desired, FVector::UpVector).GetSafeNormal();
+		float HitSide = 0.f;
+		if (!ShipVolumeJettisonBlocked(World, Body, Desired, Lateral, HitSide))
+		{
+			return Desired;
+		}
+		const float FirstSide = -HitSide;
+		for (const float TurnDeg : ShipVolumeJettisonTurnsDeg)
+		{
+			for (const float Side : { FirstSide, -FirstSide })
+			{
+				// RotateAngleAxis by +angle about +Z turns Desired toward -Lateral (Lateral = Desired x Up), so -Side x angle
+				// turns it toward the Side side
+				const FVector Candidate = Desired.RotateAngleAxis(-Side * TurnDeg, FVector::UpVector);
+				float Unused = 0.f;
+				if (!ShipVolumeJettisonBlocked(World, Body, Candidate, Lateral, Unused))
+				{
+					return Candidate;
+				}
+			}
+		}
+		return Desired;
+	}
+
 	/** True if Body's actor is a crate (or prop) that is secured: strapped, clamped, plugged in. */
 	/** Strapped crates and passenger bags on the hold's luggage rack: felt motion, kicks and the draft leave them alone. */
 	bool ShipVolumeIsSecured(const UPrimitiveComponent* Body)
@@ -933,8 +1022,9 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 		if (bDraftJettisonBurst && !bLoggedDraftJettison)
 		{
 			bLoggedDraftJettison = true;
-			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft: jettison burst, the whole hold at x%.2f to %.0f cm, grip relief %.2f (racked bags stay)"),
-				DraftTuning.HoldBurstFarScale, DraftTuning.RangeCm, DraftTuning.HoldBurstGripRelief);
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft: jettison burst, the whole hold at x%.2f to %.0f cm, grip relief %.2f, lane %.0f cm (look-ahead %.0f), cap %.0f cm/s (racked bags stay)"),
+				DraftTuning.HoldBurstFarScale, DraftTuning.RangeCm, DraftTuning.HoldBurstGripRelief, DraftTuning.JettisonLaneOffsetCm,
+				DraftTuning.JettisonLookAheadCm, DraftTuning.JettisonMaxSpeedCmS);
 		}
 	}
 	if (!NetState.bDrafting)
@@ -1003,17 +1093,26 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 		{
 			const FVector ToDoor = Doorway - Centre;
 			const float Distance = ToDoor.Size();
-			const FVector Direction = (ToDoor.GetSafeNormal() + Outward * DraftTuning.OutwardBias).GetSafeNormal();
+			// The jettison's whole-hold pull is for the hold only (with the interlock open the cabin keeps the fade). It
+			// steers along the hold's open lane: straight at the door, a crate behind the luggage rack's aft end (C-03 at
+			// x 22-64) or the cart (x 140) jammed against the rack and stayed aboard.
+			const bool bWholeHold = bDraftJettisonBurst && (bDraftHoldOnly || TTMEvaAccess::IsInAirlockRoom(this, Centre));
+			// Then around anything it can't push (a strapped crate on the lane's tie-downs, the hull, the rack's corner)
+			const FVector Direction = bWholeHold
+				? ShipVolumeJettisonClearDirection(GetWorld(), Body,
+					ShipVolumeJettisonDirection(Centre, Doorway, Outward, DraftTuning.JettisonLaneOffsetCm, DraftTuning.JettisonLookAheadCm))
+				: (ToDoor.GetSafeNormal() + Outward * DraftTuning.OutwardBias).GetSafeNormal();
 			if (!Direction.IsNearlyZero())
 			{
-				const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, Direction), DraftTuning.MaxSpeedCmS);
-				// The jettison's whole-hold pull is for the hold only (with the interlock open the cabin keeps the fade)
-				const bool bWholeHold = bDraftJettisonBurst && (bDraftHoldOnly || TTMEvaAccess::IsInAirlockRoom(this, Centre));
+				const float MaxSpeed = bWholeHold ? DraftTuning.JettisonMaxSpeedCmS : DraftTuning.MaxSpeedCmS;
+				const float SpeedScale = ShipVolumeSpeedTaper(FVector::DotProduct(Velocity, Direction), MaxSpeed);
 				const float FarScale = bWholeHold ? DraftTuning.HoldBurstFarScale : DraftTuning.FarScale;
 				const float Falloff = FMath::Lerp(1.f, FarScale, FMath::Clamp(Distance / DraftTuning.RangeCm, 0.f, 1.f));
+				// An acceleration (AddForce with bAccelChange below): a 120 kg crate goes like a 10 kg one
 				Accel += Direction * (DraftAccelG * Gravity * Falloff * SpeedScale);
 				// Hold burst: cancel the floor friction at the base (where it acts), so the burst slides a crate toward the
-				// door instead of only tipping it over its bottom edge (see the launch rumble's FloorGripRelief)
+				// door instead of only tipping it over its bottom edge (see the launch rumble's FloorGripRelief). Applied as
+				// a force x mass below, so it is mass independent too.
 				if (bWholeHold && DraftTuning.HoldBurstGripRelief > 0.f)
 				{
 					const FVector Flat = Direction.GetSafeNormal2D();

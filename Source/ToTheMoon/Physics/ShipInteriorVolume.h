@@ -168,6 +168,21 @@ struct FShipDraftParams
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="0", UIMax="1.5"))
 	float HoldBurstGripRelief = 1.f;
 
+	/** Jettison burst, bodies in the hold: they steer for the hold's open lane before the door, so nothing snags on the
+	 *  aft end of the luggage rack. The lane runs from the door inward, this far sideways from the doorway centre along
+	 *  Outward x Up (+X in our levels: -40 = x -40, port of the rack at x 24..180). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst")
+	float JettisonLaneOffsetCm = -40.f;
+
+	/** Jettison steering: each body aims at the lane this far ahead of itself (toward the door). Shorter = it moves
+	 *  sideways onto the lane more steeply (60 slides a crate off the rack's end face; 150 pressed it into the face). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="10", UIMax="300"))
+	float JettisonLookAheadCm = 60.f;
+
+	/** Jettison burst: the pull fades out toward this speed along its direction (cm/s). Bodies still hit crew on the way. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="100", UIMax="1200"))
+	float JettisonMaxSpeedCmS = 700.f;
+
 	/** How much the pull leans out through the door rather than at its centre (0 = at the centre point). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", UIMax="3"))
 	float OutwardBias = 0.6f;
