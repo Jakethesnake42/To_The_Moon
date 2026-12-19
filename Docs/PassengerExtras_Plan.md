@@ -1437,3 +1437,8 @@ None block the build; each has a default above.
 - **Ticket Check stays 60 s,** on mixed runs too. M2 still holds at 230 / 208 / 153. If passenger runs feel underpaid in playtests, shorten the check to 30-40 s rather than raising fares (item 78).
 - **Punching tickets carries no money in stage 8** (item 77). Stage 9 may give it a role.
 - **A stowaway is never billed the tug tow fee,** the same as the report and the rescue bonus.
+
+**Stage 8 calls after the 2P retest [Claude, 19 Dec 2026]:**
+- **Pinch is tighter.** Two crew pinch the stowaway only when both are within 3 m of it, on opposite sides, and at least one of them is closing in. Standing guard at two doors is not a catch; the crew have to walk in on it.
+- **Second wind.** For 4 s after a tired spell ends, the stowaway can't be tired again by cornering or a pinch. Grab it while it pants, or it gets away for a moment.
+- **No ping-pong through the inner door.** With crew at both ends, a bolting stowaway that has just reversed picks a spot off the aisle (a seat row or a corner, farthest from the crew) and ducks there until someone comes within about 3 m. It then bolts past them. It crosses the inner door at most once every 5 s.
