@@ -29,6 +29,17 @@ if [ "${PART:-snag}" = "snag" ]; then
   $B "server|ttm.Ring.Reel on"; for i in $(seq 1 20); do sleep 3; tail -n +$R $LOG | grep -aq "rescued\|back aboard" && break; done; sleep 4
   $B "server|ttm.Ring.Status"; sleep 1
   tail -n +$R $LOG | grep -a "\[Ring\]\|\[JS\] LINE\|rescued\|back aboard\|bonus\|Bonus\|125" | grep -av "Bridge" | cut -c40-260 | head -30
+elif [ "$PART" = "late" ]; then
+  # Witness counting with a late ejection: the host strapped into the jump seat, P-03 put at (-120,-700) (out early in
+  # the burst), the client at (0, LY, default -2080) on LAG/LOSS (default 200/2): out at or after the burst end. Expect one
+  # "witness(es) saw" line, a "went out late in the same burst" line, and -5 once per passenger still aboard.
+  bash /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests/net_lag.sh ${LAG:-200} ${LOSS:-2} >/dev/null
+  py "d._lookers.clear(); d.teleport('server', -120, -2490, 90)"; sleep 1; py "p.use('server','JS_JumpSeat_Port')"; sleep 1.8
+  $B "server|SeatBeltSign off"; sleep 0.5; $B "server|PaxUnbelt P-03"; sleep 0.3; $B "server|PaxStand P-03"; sleep 2
+  py "d.teleport('client', 0, ${LY:--2080}, -90)"; sleep 2
+  $B "server|EventBlowout"; sleep 2.4; py "px.place('P-03', -120, -700, 125, 90)"; sleep 12
+  bash /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests/net_lag.sh 0 0 >/dev/null
+  tail -n +$M $LOG | grep -a "\[Pull\] Burst\|out of the rear door (Blowout)\|witness\|went out late\|saw someone go out\|stays aboard: 0 cm" | grep -av "Bridge" | cut -c40-230
 elif [ "$PART" = "funnelshot" ]; then
   # The host watches from the cabin's aft end (X 60, Y -2400, looking aft at the rear door), HUD off. The client stands
   # at (-100,-900) in the hold and P-03 is put at (-120,-700): both snag-line spots, so the funnel to X 0 shows.
