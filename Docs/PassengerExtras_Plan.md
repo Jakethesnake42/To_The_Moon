@@ -927,9 +927,9 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
 - **The pass prop (Should, built):** the passenger holds `SM_Pax_BoardingPass` out on `PassHand` (hand_r until the
   socket is added) while the punch is held, it swaps to `_Punched` when verified and goes away after the card's 2 s
   (replicated `bPassOut`).
-- **The stowaway's look:** `MI_Pax_RockDust`, `SM_Pax_Hat_SnapBrim` on the passenger hat, pulled 3.5 cm lower and
-  tipped 12 degrees forward (`StowawayHatDropCm`, `StowawayHatPitchDeg` on the character: the run tuning is server-only
-  and every machine poses the hat), the coat skirt, coat top, collar and shades on `CoatSocket`, `CoatTopSocket`,
+- **The stowaway's look:** `MI_Pax_RockDust`, `SM_Pax_Hat_SnapBrim` on the passenger hat, posed low by its own
+  `StowawayHatTransform` on the head bone (loc 10.74, 2.07, -0.48; rot P -4.07, Y 82.71, R -91.43; on the character,
+  since the run tuning is server-only and every machine poses the hat), the coat skirt, coat top, collar and shades on `CoatSocket`, `CoatTopSocket`,
   `CollarSocket`, `ShadesSocket` (pelvis, spine_03, neck_01, head until the sockets exist).
 - **SOULS ABOARD** comes from the manifest's replicated `SoulsAboard`: passengers inside the ship (not left behind,
   removed or outside) plus stowaways inside. The repeater shows on every passenger and mixed run and hides on cargo.

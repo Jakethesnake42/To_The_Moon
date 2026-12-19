@@ -946,11 +946,10 @@ void APassengerCharacter::ApplyStowawayProps()
 	}
 	bStowawayPropsApplied = true;
 
-	// The hat pulled low: down along its own up and tipped forward (nose down about its side axis), once
+	// The hat pulled low: its own pose on the head bone
 	if (HatMesh)
 	{
-		HatMesh->AddLocalOffset(FVector(0.0f, 0.0f, -StowawayHatDropCm));
-		HatMesh->AddLocalRotation(FRotator(-StowawayHatPitchDeg, 0.0f, 0.0f));
+		HatMesh->SetRelativeTransform(StowawayHatTransform);
 	}
 	struct FPaxStowawayProp
 	{
