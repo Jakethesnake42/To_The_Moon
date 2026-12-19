@@ -127,6 +127,9 @@ namespace TTMPassengerCharLocal
 	/** Stage 14c (Should): signed for, he stays by the pad this long (his verdict line shows), then the lounge (s). */
 	constexpr double PaxFreightVerdictSeconds = 3.0;
 
+	/** Stage 14c: a once-per-flight roll that hit while the want could not open retries this often (s). */
+	constexpr double PaxFreightRollRetrySeconds = 2.0;
+
 	/** Stage 13: a shut door is looked for this often on a shore walk (s). */
 	constexpr double PaxDoorCheckSeconds = 0.3;
 
@@ -1732,8 +1735,11 @@ void APassengerCharacter::InitPassenger(const FPassengerRosterEntry& InRoster, c
 	NetState.FreightId = InRoster.FreightId;
 	NetState.bFretting = false;
 	bFreightRolled = false;
+	bFreightRollHitPending = false;
 	FreightRollTime = -1.0;
 	bFreightSampleValid = false;
+	bCheckCrateServedPaid = false;
+	bWaitingAtFreightPad = false;
 	CheckCrateClosedTime = -1000.0;
 
 	// The look: the roster's own, else the brief's fixed look for this id (P-01..P-06)
@@ -3450,6 +3456,22 @@ void APassengerCharacter::TickMood(double Now, float DeltaSeconds, bool bSignLit
 	// Stage 11: outside the ship the sign rules and wants wait (the ejection already cost them)
 	if (IsOutsideShip())
 	{
+		// Stage 14c: blown out (or put out) mid-trip: the trip and the crate want are over; the goal is the outside
+		// state's (no walk back from out there)
+		if (NetState.bFretting || NetState.Want == EPassengerWant::CheckCrate)
+		{
+			if (NetState.Want == EPassengerWant::CheckCrate)
+			{
+				SetWant(EPassengerWant::None, TEXT("outside the ship"));
+				CheckCrateClosedTime = Now;
+			}
+			NetState.bFretting = false;
+			FreightIgnoredSeconds = 0.0f;
+			FreightWorrySeconds = 0.0f;
+			FreightWorryTaken = 0.0f;
+			UE_LOG(LogPassengers, Log, TEXT("%s: outside the ship; the trip to his crate is over."), *NetState.DisplayName);
+			CommitNetState();
+		}
 		return;
 	}
 
@@ -3526,7 +3548,11 @@ void APassengerCharacter::TickWants(double Now, bool bSignLit, bool bInFlight, b
 		{
 			SetWant(EPassengerWant::None, TEXT("docked"));
 		}
-		NetState.bFretting = false;
+		if (NetState.bFretting)
+		{
+			NetState.bFretting = false;
+			CommitNetState();
+		}
 		NextWantRollTime = -1.0;
 		return;
 	}
@@ -3872,12 +3898,20 @@ void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSign
 		}
 		else if (Now >= FreightRollTime && !bSignLit && NetState.MoodBand != EPassengerMoodBand::Furious)
 		{
-			bFreightRolled = true;
-			const bool bHit = FMath::FRand() < Tuning.FreightCheckRollChance;
-			UE_LOG(LogPassengers, Log, TEXT("%s: the once-per-flight crate roll %s."), *NetState.DisplayName, bHit ? TEXT("hits") : TEXT("misses"));
-			if (bHit)
+			// Rolled once; a hit the want refused (a Calm want open) tries again every PaxFreightRollRetrySeconds until it opens
+			bool bHit = bFreightRollHitPending;
+			if (!bHit)
 			{
-				OpenCheckCrateWant(TEXT("the once-per-flight roll"), true, TEXT("Is my crate all right back there?"));
+				bHit = FMath::FRand() < Tuning.FreightCheckRollChance;
+				UE_LOG(LogPassengers, Log, TEXT("%s: the once-per-flight crate roll %s."), *NetState.DisplayName, bHit ? TEXT("hits") : TEXT("misses"));
+			}
+			const bool bOpened = bHit && (NetState.Want == EPassengerWant::CheckCrate
+				|| OpenCheckCrateWant(TEXT("the once-per-flight roll"), true, TEXT("Is my crate all right back there?")));
+			bFreightRollHitPending = bHit && !bOpened;
+			bFreightRolled = !bFreightRollHitPending;
+			if (bFreightRollHitPending)
+			{
+				FreightRollTime = Now + TTMPassengerCharLocal::PaxFreightRollRetrySeconds;
 			}
 		}
 	}
@@ -4086,7 +4120,12 @@ void APassengerCharacter::Reassure(APlayerController* By)
 		// it is true
 		if (bStrapped && Dents == 0)
 		{
-			AddMood(Tuning.MoodWantServed, TEXT("reassured about his crate (want served)"));
+			// The served want's +15 is paid once a flight; later serves only close it (no strap-shove-strap farming)
+			if (!bCheckCrateServedPaid)
+			{
+				bCheckCrateServedPaid = true;
+				AddMood(Tuning.MoodWantServed, TEXT("reassured about his crate (want served)"));
+			}
 			EndFretTrip(TEXT("served"));
 			Say(TEXT("Oh, good. Thank you."), EPassengerSpeechTone::Happy);
 			UE_LOG(LogPassengers, Log, TEXT("%s reassured %s at his seat (crate strapped, no dents)."), *ByName, *NetState.DisplayName);

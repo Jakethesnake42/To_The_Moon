@@ -818,9 +818,13 @@ private:
 	double CheckCrateClosedTime = -1000.0;
 	/** Seconds the open CheckCrate want went unanswered with the sign off. */
 	float FreightIgnoredSeconds = 0.0f;
-	/** The once-per-flight roll: rolled, and when (-1 = not picked yet). */
+	/** The once-per-flight roll: rolled, and when (-1 = not picked yet). bFreightRollHitPending: the roll hit but the
+	 *  want was refused (a Calm want open): it opens at the next chance instead of rolling again. */
 	bool bFreightRolled = false;
+	bool bFreightRollHitPending = false;
 	double FreightRollTime = -1.0;
+	/** The served CheckCrate's +15 was paid this flight (later serves only close the want: no farming). */
+	bool bCheckCrateServedPaid = false;
 	/** The slide check (physics-netcode's rules): next sample time, the rest anchor (bFreightSampleValid false = none
 	 *  yet), the crate's secured state and reset count at the last sample, and the quiet time after a shake or draft. */
 	double NextFreightSampleTime = 0.0;
