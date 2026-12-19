@@ -2213,7 +2213,8 @@ Sounds: `Tools/Audio/synth_sfx.py` / `import_sfx.py` (TicketPunch, WCDoorRattle,
 StowawayScamper).
 
 - **Hook board** `SM_Cabin_PurserHooks`: pivot the board's back face, bottom centre, +X out, UE +Y the door side. Drop
-  rods and L-brackets reach 10 cm back to bulkhead B (the rods' top at Z 103.5). Sockets `Home_Punch` (6, 10, 47.4),
+  rods to L-bracket tabs that stop at X -3.5, 6.5 short of bulkhead B, so the open door leaf parks between (`--set
+  Stage8Board`, in the editor). Sockets `Home_Punch` (6, 10, 47.4),
   `Home_TicketBook` (6, -10, 47.3), `Card` (6, 0, 21.3), identity rotation. One UCX box (the board). The punch halo is
   traced from the punch hanging with its `Hang` socket on `Home_Punch`. `_OnOrder` (no collision) shares the pivot.
 - **Punch** `SM_Tool_TicketPunch`: pivot the boss, +X along the handles (jaw at -X), +Z the throat side. Sockets `Grip`

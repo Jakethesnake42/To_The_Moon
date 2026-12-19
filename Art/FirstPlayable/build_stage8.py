@@ -139,7 +139,7 @@ def _pb_card_cord(a, u, v_top, half_w, key):
 def _s8_board(punch):
     a = _s8_asset('SM_Cabin_PurserHooks', "The purser's hook board: Panel Slate 40 x 60 board, chrome rim and screws, "
                   'PURSER (Hull Cream), three chrome hooks (A punch, B ticket book, C card), the punch\'s Hull Cream halo, '
-                  'the TICKET CHECK card on hook C; hung 10 cm off bulkhead B on two drop rods with L-brackets. Pivot: '
+                  'the TICKET CHECK card on hook C; hung 10 cm off bulkhead B on two drop rods with L-bracket tabs that stop 6.5 short of it (the door leaf parks between). Pivot: '
                   'the board\'s back face, bottom centre; +X out (aft), UE +Y the door side (port), +Z up. Sockets '
                   'Home_Punch (the punch\'s own pivot pose on hook A: its Hang meets the hook), Home_TicketBook, Card (the hang points of hooks B, C). One box collision (the board).')
     a.add(bm_extrude(rrect(0.40, 0.60, 0.03, 3, 0.0, 0.30), 0.0, PB_FRONT, cham=0.005), 'PanelSlate', mat=PB_F)
@@ -169,11 +169,12 @@ def _s8_board(punch):
     _s8_label(a, '2. SMILE', 0.016, 'Ink', PB_F, 0.0, 0.113, CZ, 0.18)
     _s8_label(a, '3. COUNT THE HEADS', 0.016, 'Ink', PB_F, 0.0, 0.090, CZ, 0.18)
     _s8_label(a, '(HEADS MAY VARY)', 0.014, 'Ink', PB_F, 0.0, 0.063, CZ, 0.17)
-    # drop rods r 1 at u +-15, w 1, from the top edge up 41 to L-brackets reaching 11 back to the bulkhead
+    # drop rods r 1 at u +-15, w 1, from the top edge up 41 to L-bracket tabs. The tabs stop 3.5 behind the board's back
+    # face (X -3.5), 6.5 short of bulkhead B: the open cockpit door leaf parks 1-6 cm off the bulkhead, between them
     for su in (-1, 1):
         a.add(bm_cyl(0.01, 0.42, 6), 'ChromeTrim', mat=PB_F @ T(su * 0.15, 0.80, 0.01) @ R(90, 0, 0))
-        a.add(bm_box(0.022, 0.022, 0.12), 'ChromeTrim', mat=PB_F @ T(su * 0.15, 1.01, -0.045))
-        a.add(bm_box(0.05, 0.07, 0.005), 'ChromeTrim', mat=PB_F @ T(su * 0.15, 1.00, -0.0975))
+        a.add(bm_box(0.022, 0.022, 0.05), 'ChromeTrim', mat=PB_F @ T(su * 0.15, 1.01, -0.01))
+        a.add(bm_box(0.034, 0.034, 0.004), 'ChromeTrim', mat=PB_F @ T(su * 0.15, 1.01, -0.033))
     # Home_Punch is the punch's own pose on its hook (its pivot, as ARepairToolHome puts the tool actor on the socket):
     # the punch's Hang socket then meets hook A's hang point. Home_TicketBook and Card are the hang points of hooks B, C
     a.socket('Home_Punch', mat=H)

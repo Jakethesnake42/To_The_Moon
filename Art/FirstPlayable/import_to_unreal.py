@@ -31,6 +31,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set HelmetView   (helmet view v3: T_UI_HelmetFrame only; in the editor)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8   (passenger stage 8: all new assets, MI_Pax_RockDust; headless is fine)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Coat   (stage 8 Review 1: the coat top, skirt, collar, snap-brim)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Board   (stage 8: the hook board's short bracket tabs; in the editor)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -359,6 +360,9 @@ SETS = {
     # Stage 8 Review 1 (art-director): the new coat top, the skirt 60 long with short vents, the flared 11 cm collar with
     # rounded edges; Review 2: the snap-brim's fedora crown (crease, pinch, 11.8 above the brim), the lapels' round points
     'Stage8Coat': ['SM_Stowaway_CoatSkirt', 'SM_Stowaway_CoatTop', 'SM_Stowaway_Collar', 'SM_Pax_Hat_SnapBrim'],
+    # Stage 8: the hook board's L-bracket tabs stop 6.5 short of bulkhead B (the open door leaf parks there). Loaded in
+    # the editor: run there, then save there
+    'Stage8Board': ['SM_Cabin_PurserHooks'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
