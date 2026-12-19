@@ -754,8 +754,8 @@ struct FPassengerRunTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0"))
 	int32 MissedStowawayFine = 400;
 
-	/** Who the stowaway is and how it looks (no seat, no bag). Body material and hat: the art brief's MI_Pax_Stowaway and
-	 *  SM_Pax_Hat_Stowaway when they are imported, else these. */
+	/** Who the stowaway is and how it looks (no seat, no bag). Empty body material and hat: MI_Pax_RockDust and
+	 *  SM_Pax_Hat_SnapBrim (the tilt is in the mesh), resolved at the spawn by UTicketCheckComponent. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway")
 	FPassengerRosterEntry StowawayLook;
 
@@ -925,6 +925,10 @@ struct FPassengerNetState
 
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	TObjectPtr<APlayerState> VerifiedBy = nullptr;
+
+	/** Stage 8 (Should): holding their boarding pass out to the punch (during the hold, and for the card's 2 s after). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bPassOut = false;
 
 	/** Stage 8: a stowaway (no manifest entry, no fare), its state and its hiding spot. */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")

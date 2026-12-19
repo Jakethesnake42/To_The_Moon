@@ -483,6 +483,27 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
 	TObjectPtr<UStaticMeshComponent> StowawayCase;
 
+	/** Stage 8: the stowaway's hat sits lower and tipped forward, so the brim's front meets the top of the shades (the
+	 *  art review). Applied once in the hat's own frame (+Z its up, +X its front) on top of the passenger default. Here,
+	 *  not in FPassengerRunTuning next to StowawayLook: the run tuning lives on the server, and every machine poses the
+	 *  hat. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Passenger|Stowaway", meta = (Units = "Centimeters"))
+	float StowawayHatDropCm = 3.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Passenger|Stowaway", meta = (Units = "Degrees"))
+	float StowawayHatPitchDeg = 12.0f;
+
+	/** Stage 8 (Should): the boarding pass held out to the punch, on the body's PassHand socket (hand_r until it is
+	 *  added); SM_Pax_BoardingPass, then _Punched once verified. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UStaticMeshComponent> PassProp;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Passenger|Art")
+	TSoftObjectPtr<UStaticMesh> PassMesh;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Passenger|Art")
+	TSoftObjectPtr<UStaticMesh> PassPunchedMesh;
+
 	/** The stowaway's sounds: panting while tired, scampering while running (loops; every machine). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
 	TObjectPtr<class USoundBase> PantSound;
@@ -595,6 +616,10 @@ private:
 	void ApplyStowawayProps();
 	/** The pant / scamper loops from the replicated state. */
 	void UpdateStowawayLoops();
+	/** The boarding pass in hand from the replicated state. */
+	void UpdatePassProp();
+	/** Server: the pass goes back in the pocket. */
+	void PutPassAway();
 
 	UPROPERTY(ReplicatedUsing = OnRep_NetState)
 	FPassengerNetState NetState;
@@ -696,6 +721,7 @@ private:
 	double LastCargoKnockTime = -1000.0;
 
 	// ---- Stage 8, server ----
+	FTimerHandle PassAwayTimer;
 	double BoltStartTime = 0.0;
 	double NextFleePlanTime = 0.0;
 	bool bStowawayMoodSet = false;

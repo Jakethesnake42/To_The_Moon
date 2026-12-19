@@ -12,7 +12,8 @@
  *  on the purser's hook board (a repair tool of kind TicketPunch, so it gets the tool code's hook, snap-back, overboard
  *  loss and MissionStart reset). Lost value 0: a spare hangs on the board at the next MissionStart, no fee.
  *  Holding it, hold Use TicketPunchHoldSeconds on a passenger to punch their ticket (APassengerCharacter's Punch action).
- *  Art: SM_Tool_TicketPunch (sockets Grip, Hang, Die) when imported; a small grey block until then. The punch sound
+ *  Art: SM_Tool_TicketPunch_Body (sockets Grip, Hang, Die, Lever) with SM_Tool_TicketPunch_Lever on Lever (it squeezes
+ *  shut, pitch +12, at each punch); a small grey block until then. The punch sound
  *  (SFX_TicketPunch) plays on the puncher's machine with the pass card (UTicketCheckComponent).
  */
 UCLASS()
@@ -29,6 +30,35 @@ public:
 
 	/** Any side: where the punch clicks (the art's Die socket, else the actor). */
 	FVector GetDieLocation() const;
+
+	/** Local, every machine: the lever squeezes shut and springs back (a ticket was just punched with it). */
+	void PlaySqueeze();
+
+protected:
+
+	virtual void OnToolArtApplied() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** The moving lever on the body's Lever socket. */
+	UPROPERTY(VisibleAnywhere, Category = "Ticket Punch")
+	TObjectPtr<UStaticMeshComponent> Lever;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Ticket Punch|Art")
+	TSoftObjectPtr<UStaticMesh> LeverMesh;
+
+	/** The squeeze: shut at this pitch about the Lever socket, over SqueezeSeconds there and back. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ticket Punch|Art", meta = (Units = "Degrees"))
+	float SqueezePitchDeg = 12.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Ticket Punch|Art", meta = (ClampMin = "0.05", Units = "Seconds"))
+	float SqueezeSeconds = 0.25f;
+
+private:
+
+	void TickSqueeze();
+
+	FTimerHandle SqueezeTimer;
+	double SqueezeStartTime = -1.0;
 };
 
 /**

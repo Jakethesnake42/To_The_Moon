@@ -129,6 +129,10 @@ namespace TTMPassengerCharLocal
 	const TCHAR* const PaxCaseMeshName = TEXT("SM_Stowaway_Case");
 	const TCHAR* const PaxCaseStandInName = TEXT("SM_Bag_Suitcase");
 
+	/** Stage 8: the boarding pass's hand socket (editor-operator adds it on the mannequin), else the bone. */
+	const FName PaxPassHandSocket(TEXT("PassHand"));
+	const FName PaxPassHandBone(TEXT("hand_r"));
+
 	/** Stage 8: the bolt's flee search: NavMesh samples tried per plan, and the penalty for a run past a crew member. */
 	constexpr int32 PaxFleeSamples = 14;
 	constexpr float PaxFleePastCrewPenalty = 2000.0f;
@@ -271,6 +275,14 @@ APassengerCharacter::APassengerCharacter(const FObjectInitializer& ObjectInitial
 	StowawayCase->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	StowawayCase->SetCanEverAffectNavigation(false);
 	StowawayCase->SetVisibility(false);
+
+	PassProp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PassProp"));
+	PassProp->SetupAttachment(GetMesh());
+	PassProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PassProp->SetCanEverAffectNavigation(false);
+	PassProp->SetVisibility(false);
+	PassMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Pax_BoardingPass")));
+	PassPunchedMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Pax_BoardingPass_Punched")));
 }
 
 void APassengerCharacter::PostInitializeComponents()
@@ -351,6 +363,7 @@ void APassengerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		}
 	}
 	IgnoredLeader.Reset();
+	GetWorldTimerManager().ClearTimer(PassAwayTimer);
 	if (StowawayLoopAudio)
 	{
 		StowawayLoopAudio->Stop();
@@ -408,6 +421,13 @@ void APassengerCharacter::PlayStateSounds()
 	if (NetState.bVerified != bShownVerified)
 	{
 		bShownVerified = NetState.bVerified;
+		if (NetState.bVerified && NetState.VerifiedBy)
+		{
+			if (ATicketPunch* Punch = ATicketPunch::GetHeldPunch(NetState.VerifiedBy->GetPawn()))
+			{
+				Punch->PlaySqueeze();
+			}
+		}
 		UTicketCheckComponent* TicketCheck = NetState.bVerified ? UTicketCheckComponent::Get(this) : nullptr;
 		if (TicketCheck && GetNetMode() != NM_DedicatedServer)
 		{
@@ -679,6 +699,7 @@ void APassengerCharacter::RefreshBody()
 
 	UpdateMoodDisplay();
 	UpdateLabel();
+	UpdatePassProp();
 }
 
 UMaterialInterface* APassengerCharacter::ResolveIconMaterial(bool bWant, uint8 Key)
@@ -924,6 +945,13 @@ void APassengerCharacter::ApplyStowawayProps()
 		return;
 	}
 	bStowawayPropsApplied = true;
+
+	// The hat pulled low: down along its own up and tipped forward (nose down about its side axis), once
+	if (HatMesh)
+	{
+		HatMesh->AddLocalOffset(FVector(0.0f, 0.0f, -StowawayHatDropCm));
+		HatMesh->AddLocalRotation(FRotator(-StowawayHatPitchDeg, 0.0f, 0.0f));
+	}
 	struct FPaxStowawayProp
 	{
 		const TCHAR* Mesh;
@@ -932,6 +960,7 @@ void APassengerCharacter::ApplyStowawayProps()
 	};
 	static const FPaxStowawayProp PaxStowawayProps[] = {
 		{ TEXT("SM_Stowaway_CoatSkirt"), TEXT("CoatSocket"), TEXT("pelvis") },
+		{ TEXT("SM_Stowaway_CoatTop"), TEXT("CoatTopSocket"), TEXT("spine_03") },
 		{ TEXT("SM_Stowaway_Collar"), TEXT("CollarSocket"), TEXT("neck_01") },
 		{ TEXT("SM_Stowaway_Shades"), TEXT("ShadesSocket"), TEXT("head") },
 	};
@@ -3080,6 +3109,13 @@ void APassengerCharacter::OnUseStarted(APlayerController* User)
 	{
 		LockedCalmSeconds.Add(Key, NetState.MoodBand == EPassengerMoodBand::Furious ? CalmFuriousHoldSeconds : CalmHoldSeconds);
 	}
+	// Stage 8 (Should): they hold their pass out to the punch
+	if (Action == EPassengerUseAction::Punch && HasAuthority() && !NetState.bPassOut)
+	{
+		GetWorldTimerManager().ClearTimer(PassAwayTimer);
+		NetState.bPassOut = true;
+		CommitNetState();
+	}
 }
 
 void APassengerCharacter::OnUseStopped(APlayerController* User, bool bCompleted)
@@ -3091,7 +3127,48 @@ void APassengerCharacter::OnUseStopped(APlayerController* User, bool bCompleted)
 		const TWeakObjectPtr<const APlayerController> Key(User);
 		LockedUseActions.Remove(Key);
 		LockedCalmSeconds.Remove(Key);
+		// Stage 8: the punch stopped short: the pass goes away (unless another crew member is still punching)
+		bool bOtherPunch = false;
+		for (const TPair<TWeakObjectPtr<const APlayerController>, EPassengerUseAction>& Lock : LockedUseActions)
+		{
+			bOtherPunch |= Lock.Value == EPassengerUseAction::Punch;
+		}
+		if (HasAuthority() && NetState.bPassOut && !bOtherPunch)
+		{
+			PutPassAway();
+		}
 	}
+}
+
+void APassengerCharacter::PutPassAway()
+{
+	GetWorldTimerManager().ClearTimer(PassAwayTimer);
+	if (NetState.bPassOut)
+	{
+		NetState.bPassOut = false;
+		CommitNetState();
+	}
+}
+
+void APassengerCharacter::UpdatePassProp()
+{
+	// Every machine: the pass in hand while it is out (punched once verified); hidden with the passenger or the case
+	if (!PassProp)
+	{
+		return;
+	}
+	const bool bShow = NetState.bPassOut && !NetState.bRemoved && !IsStowawayHidden() && !NetState.CarriedBy;
+	UStaticMesh* Wanted = bShow ? TTMFlightDeckAssets::LoadMeshIfPresent(NetState.bVerified ? PassPunchedMesh : PassMesh) : nullptr;
+	if (Wanted && PassProp->GetStaticMesh() != Wanted)
+	{
+		PassProp->SetStaticMesh(Wanted);
+		USkeletalMeshComponent* BodyMesh = GetMesh();
+		const FName Socket = (BodyMesh && BodyMesh->DoesSocketExist(TTMPassengerCharLocal::PaxPassHandSocket))
+			? TTMPassengerCharLocal::PaxPassHandSocket : TTMPassengerCharLocal::PaxPassHandBone;
+		PassProp->AttachToComponent(BodyMesh, FAttachmentTransformRules::KeepRelativeTransform, Socket);
+		PassProp->SetRelativeTransform(FTransform::Identity);
+	}
+	PassProp->SetVisibility(Wanted != nullptr);
 }
 
 void APassengerCharacter::OnUseCompleted(APlayerController* User)
@@ -3108,6 +3185,10 @@ void APassengerCharacter::OnUseCompleted(APlayerController* User)
 
 	if (!HasAuthority() || !bStillValid)
 	{
+		if (HasAuthority() && Action == EPassengerUseAction::Punch)
+		{
+			PutPassAway();
+		}
 		if (HasAuthority())
 		{
 			UE_LOG(LogPassengers, Log, TEXT("%s: use by %s completed but refused (no longer possible)."), *NetState.DisplayName,
@@ -3133,6 +3214,8 @@ void APassengerCharacter::OnUseCompleted(APlayerController* User)
 		{
 			TicketCheck->PunchTicket(this, User);
 		}
+		// The punched pass stays out for the card's time, then goes back in the pocket
+		GetWorldTimerManager().SetTimer(PassAwayTimer, this, &APassengerCharacter::PutPassAway, FMath::Max(0.1f, Tuning.PassCloseUpSeconds), false);
 	}
 }
 

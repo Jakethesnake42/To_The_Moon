@@ -31,6 +31,9 @@ namespace TTMTicketCheckLocal
 	/** The pass card (Docs/Art/Brief_Stage8_Stowaway.md 4a): px at 1080p, the card's top left is 0,0. */
 	constexpr float TicketCardWidth = 480.0f;
 	constexpr float TicketCardHeight = 200.0f;
+	/** The pass textures are 2x of 504 x 224: the 480 x 200 card sits 4 px in, the margin is its drop shadow. */
+	const FVector2D TicketTextureOffset(-4.0f, -4.0f);
+	const FVector2D TicketTextureSize(504.0f, 224.0f);
 	constexpr float TicketCardBottomFraction = 0.94f;
 	constexpr float TicketCardMinScale = 0.75f;
 	constexpr float TicketCardTiltDeg = -2.0f;	// stub end (right) up
@@ -786,7 +789,7 @@ void UTicketCheckComponent::DrawPassCard(UCanvas* Canvas, const UObject* WorldCo
 	UTexture2D* CardTexture = (bPunched && Self->PassPunchedTexture) ? Self->PassPunchedTexture.Get() : Self->PassTexture.Get();
 	if (CardTexture)
 	{
-		CardTile(CardTexture, FVector2D::ZeroVector, FVector2D(TicketCardWidth, TicketCardHeight), FLinearColor(1.0f, 1.0f, 1.0f, Alpha));
+		CardTile(CardTexture, TicketTextureOffset, TicketTextureSize, FLinearColor(1.0f, 1.0f, 1.0f, Alpha));
 	}
 	else
 	{

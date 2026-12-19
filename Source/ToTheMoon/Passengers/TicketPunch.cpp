@@ -5,6 +5,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 
 #define LOCTEXT_NAMESPACE "TicketPunch"
@@ -12,6 +14,8 @@
 namespace TTMTicketPunchLocal
 {
 	const TCHAR* const TicketPunchCubePath = TEXT("/Engine/BasicShapes/Cube.Cube");
+	const FName TicketPunchLeverSocket(TEXT("Lever"));
+	constexpr float TicketPunchSqueezeTickSeconds = 1.0f / 60.0f;
 }
 
 ATicketPunch::ATicketPunch()
@@ -21,7 +25,56 @@ ATicketPunch::ATicketPunch()
 	// Placeholder: a 22 x 3 x 6 cm block (the brief's 1.5x conductor's punch), carried upright
 	static ConstructorHelpers::FObjectFinderOptional<UStaticMesh> PunchShape(TTMTicketPunchLocal::TicketPunchCubePath);
 	SetPlaceholderMesh(PunchShape.Get(), FVector(0.22f, 0.03f, 0.06f));
-	ArtMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Tool_TicketPunch")));
+	// The body (sockets Grip, Hang, Die, Lever) and its lever as a part, so the punch can squeeze
+	ArtMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Tool_TicketPunch_Body")));
+	LeverMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Tool_TicketPunch_Lever")));
+	Lever = MakeToolPart(TEXT("Lever"));
+}
+
+void ATicketPunch::OnToolArtApplied()
+{
+	PlaceToolPart(Lever, LeverMesh, TTMTicketPunchLocal::TicketPunchLeverSocket);
+}
+
+void ATicketPunch::PlaySqueeze()
+{
+	UWorld* World = GetWorld();
+	if (!World || !Lever || !Lever->IsVisible() || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	SqueezeStartTime = World->GetTimeSeconds();
+	World->GetTimerManager().SetTimer(SqueezeTimer, this, &ATicketPunch::TickSqueeze, TTMTicketPunchLocal::TicketPunchSqueezeTickSeconds, true);
+}
+
+void ATicketPunch::TickSqueeze()
+{
+	UWorld* World = GetWorld();
+	const float T = World ? static_cast<float>((World->GetTimeSeconds() - SqueezeStartTime) / FMath::Max(0.05f, SqueezeSeconds)) : 1.0f;
+	if (T >= 1.0f || !Lever)
+	{
+		if (Lever)
+		{
+			Lever->SetRelativeRotation(FRotator::ZeroRotator);
+		}
+		if (World)
+		{
+			World->GetTimerManager().ClearTimer(SqueezeTimer);
+		}
+		return;
+	}
+	// Shut fast, back slower: up to SqueezePitchDeg at 30 %, home at 100 %
+	const float Shut = T < 0.3f ? T / 0.3f : 1.0f - (T - 0.3f) / 0.7f;
+	Lever->SetRelativeRotation(FRotator(SqueezePitchDeg * FMath::Clamp(Shut, 0.0f, 1.0f), 0.0f, 0.0f));
+}
+
+void ATicketPunch::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(SqueezeTimer);
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 ATicketPunch* ATicketPunch::GetHeldPunch(const APawn* Pawn)
@@ -48,7 +101,9 @@ APursersHookBoard::APursersHookBoard()
 
 	FRepairToolHook PunchHook;
 	PunchHook.ToolClass = ATicketPunch::StaticClass();
-	PunchHook.Transform = FTransform(FRotator::ZeroRotator, FVector(7.0f, 10.0f, 42.0f));
+	// Home_Punch is the punch's own pivot pose on the board (not the hook point): the fallback is the same pose
+	PunchHook.Transform = FTransform(FRotator(81.0f, -90.0f, 180.0f), FVector(6.0f, 10.0f, 30.8f));
+	PunchHook.ArtRotation = FRotator(81.0f, -90.0f, 180.0f);
 	PunchHook.Socket = TEXT("Home_Punch");
 	Hooks.Add(PunchHook);
 	// Stage 9 adds the ticket book on Home_TicketBook

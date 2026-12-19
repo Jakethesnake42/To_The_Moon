@@ -242,10 +242,26 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Stowaway|Art")
 	TSoftObjectPtr<UStaticMesh> OpenCaseMesh;
 
+	/** Where the open case lies, from this spot (its pivot is the floor at the centre of its +X back bottom edge, the
+	 *  hinge it tips back about). Check it in the rack: turn it (yaw 180) if it lies into the rack's back wall. */
+	UPROPERTY(EditAnywhere, Category = "Stowaway|Art")
+	FTransform OpenCaseOffset;
+
+	/** The open case appears standing (pitch -90) and tips back flat over this long (every machine, cosmetic). */
+	UPROPERTY(EditAnywhere, Category = "Stowaway|Art", meta = (ClampMin = "0", Units = "Seconds"))
+	float OpenCaseTipSeconds = 0.3f;
+
 	UPROPERTY(EditAnywhere, Category = "Stowaway|Sound")
 	TObjectPtr<USoundBase> StandUpSound;
 
+	virtual void Tick(float DeltaSeconds) override;
+
 private:
+
+	/** Every machine: the open case's pose, Tip01 = 0 standing, 1 flat. */
+	void PoseOpenCase(float Tip01);
+
+	double TipStartTime = -1.0;
 
 	UFUNCTION()
 	void OnRep_CaseShed();

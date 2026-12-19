@@ -916,8 +916,19 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
   the body hides, `SM_Stowaway_Case` shows (`SM_Bag_Suitcase` until imported) and the capsule is 34 x 52, so the
   hold's CYCLE room check sees it and a Grab finds it. Both count in SOULS ABOARD.
 - **Reveal beats (simplified):** the toilet rattles 1 s (`CubicleRattleSeconds`), bursts, the stowaway appears at the
-  shell's `ExitPoint` and runs 0.3 s later. The rack case: the open case appears at once and it runs 0.6 s later (no
-  hop animation, no tip-back).
+  shell's `ExitPoint` and runs 0.3 s later. The rack case: `SM_Stowaway_Case_Open` appears standing (pitch -90) and
+  tips back flat over 0.3 s about its back bottom edge (`OpenCaseOffset` on the spot places it); it runs 0.6 s later
+  (no hop animation).
+- **The punch's art** is `SM_Tool_TicketPunch_Body` with `SM_Tool_TicketPunch_Lever` on its `Lever` socket; the lever
+  squeezes to pitch +12 and back (0.25 s) on every machine at each punch. The hook fallback is the `Home_Punch` pose
+  (6, 10, 30.8), P 81 Y -90 R 180. The pass card textures carry a 4 px shadow margin (drawn 504 x 224 at -4, -4).
+- **The pass prop (Should, built):** the passenger holds `SM_Pax_BoardingPass` out on `PassHand` (hand_r until the
+  socket is added) while the punch is held, it swaps to `_Punched` when verified and goes away after the card's 2 s
+  (replicated `bPassOut`).
+- **The stowaway's look:** `MI_Pax_RockDust`, `SM_Pax_Hat_SnapBrim` on the passenger hat, pulled 3.5 cm lower and
+  tipped 12 degrees forward (`StowawayHatDropCm`, `StowawayHatPitchDeg` on the character: the run tuning is server-only
+  and every machine poses the hat), the coat skirt, coat top, collar and shades on `CoatSocket`, `CoatTopSocket`,
+  `CollarSocket`, `ShadesSocket` (pelvis, spine_03, neck_01, head until the sockets exist).
 - **SOULS ABOARD** comes from the manifest's replicated `SoulsAboard`: passengers inside the ship (not left behind,
   removed or outside) plus stowaways inside. The repeater shows on every passenger and mixed run and hides on cargo.
 - **Results:** a STOWAWAYS section after the passenger manifest ("Caught and seated" / "Found by depot security" with

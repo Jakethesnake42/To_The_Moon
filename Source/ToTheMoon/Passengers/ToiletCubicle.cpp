@@ -455,7 +455,8 @@ FTransform AToiletCubicle::GetExitTransform() const
 
 AStowawayRackSpot::AStowawayRackSpot()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	bReplicates = true;
 	bAlwaysRelevant = true;
 
@@ -513,12 +514,45 @@ void AStowawayRackSpot::OnRep_CaseShed()
 	ApplyCase(true);
 }
 
+void AStowawayRackSpot::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const UWorld* World = GetWorld();
+	const float T = (World && TipStartTime >= 0.0) ? static_cast<float>((World->GetTimeSeconds() - TipStartTime) / FMath::Max(0.01f, OpenCaseTipSeconds)) : 1.0f;
+	PoseOpenCase(FMath::Clamp(T, 0.0f, 1.0f));
+	if (T >= 1.0f)
+	{
+		SetActorTickEnabled(false);
+	}
+}
+
+void AStowawayRackSpot::PoseOpenCase(float Tip01)
+{
+	// About its own pivot (the back bottom edge): pitch -90 standing to 0 flat, eased in like a fall
+	const float Eased = Tip01 * Tip01;
+	const FTransform Tip(FRotator(-90.0f * (1.0f - Eased), 0.0f, 0.0f));
+	OpenCase->SetRelativeTransform(Tip * OpenCaseOffset);
+}
+
 void AStowawayRackSpot::ApplyCase(bool bPlaySound)
 {
 	UStaticMesh* Art = bCaseShed ? TTMFlightDeckAssets::LoadMeshIfPresent(OpenCaseMesh) : nullptr;
 	OpenCase->SetStaticMesh(Art);
 	OpenCase->SetVisibility(Art != nullptr);
 	OpenCase->SetCollisionEnabled(Art ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+	// Just shed on this machine: it stands, then tips back flat; a late joiner (no sound) sees it lying flat
+	const UWorld* World = GetWorld();
+	if (Art && bPlaySound && World && OpenCaseTipSeconds > 0.0f)
+	{
+		TipStartTime = World->GetTimeSeconds();
+		PoseOpenCase(0.0f);
+		SetActorTickEnabled(true);
+	}
+	else
+	{
+		PoseOpenCase(1.0f);
+		SetActorTickEnabled(false);
+	}
 	if (bPlaySound && bCaseShed && StandUpSound && GetNetMode() != NM_DedicatedServer)
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, StandUpSound, GetActorLocation());
