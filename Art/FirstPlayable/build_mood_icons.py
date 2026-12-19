@@ -5,8 +5,8 @@ Brief: Docs/Art/PassengerMoods_Brief.md ("1-2. Icons"). Plain system Python with
 
 Writes into the output folder (default: this script's folder):
   Textures/Icons/T_Mood_{Happy,Fine,Uneasy,Upset,Furious}.png   RGBA 256, straight alpha, transparent background
-  Textures/Icons/T_Want_{Drink,Calm,Stretch}.png
-  Renders/08_PassengerMoods_Icons.png (+ _Gray.png)             preview sheet: 256 px, 32 px and 32 px shown 4x,
+  Textures/Icons/T_Want_{Drink,Calm,Stretch,CheckCrate}.png     (CheckCrate: mixed runs 14c, Brief_Stage14c_Freight.md)
+  Renders/08_PassengerMoods_Icons.png (+ _Gray.png)             preview sheet: 256 px, 32 px shown 4x, 64 px and 32 px,
                                                                 on a Hull Cream strip and a Deep Space strip
 
 Every icon is drawn at 1024 x 1024 and resized to 256 with LANCZOS. Colours come from Textures/Palette.csv by swatch
@@ -228,6 +228,16 @@ def sym_stretch(d):
     stroke(d, [A(-122, -84), A(0, 0), A(122, -84)], C('Ink'))           # arms up in a Y
 
 
+def sym_checkcrate(d):
+    """Mixed runs 14c (Brief_Stage14c_Freight.md section 2): the Fragile crate's front, a square with its Sunset Haze
+    band and the freight label's THIS SIDE UP arrow. No question mark, no text."""
+    h = 105                                                             # square centre line +/-105 (corners clear ~73)
+    d.rectangle([A(-h, -20), A(h, 20)], fill=C('SunsetHaze'))           # the band, under the outline
+    stroke(d, [A(-h, -h), A(h, -h), A(h, h), A(-h, h)], C('Ink'), closed=True)
+    stroke(d, [A(0, 50), A(0, -35)], C('Ink'), 40)                      # the arrow's shaft (Calm's tremble weight)
+    stroke(d, [A(-38, 2), A(0, -36), A(38, 2)], C('Ink'), 40)           # and its chevron, pointing up
+
+
 def want(sym):
     def fn(d):
         bubble(d)
@@ -238,10 +248,12 @@ def want(sym):
 
 
 want_drink, want_calm, want_stretch = want(sym_drink), want(sym_calm), want(sym_stretch)
+want_checkcrate = want(sym_checkcrate)
 
 ICONS = [('T_Mood_Happy', mood_happy), ('T_Mood_Fine', mood_fine), ('T_Mood_Uneasy', mood_uneasy),
          ('T_Mood_Upset', mood_upset), ('T_Mood_Furious', mood_furious),
-         ('T_Want_Drink', want_drink), ('T_Want_Calm', want_calm), ('T_Want_Stretch', want_stretch)]
+         ('T_Want_Drink', want_drink), ('T_Want_Calm', want_calm), ('T_Want_Stretch', want_stretch),
+         ('T_Want_CheckCrate', want_checkcrate)]
 
 
 def build_icon(fn):
@@ -308,9 +320,10 @@ def strip(bg, fg):
         y += FINAL + GAP
         small = im.resize((32, 32), Image.LANCZOS)
         st.alpha_composite(small.resize((128, 128), Image.NEAREST), (x, y))   # 32 px shown 4x (nearest)
-        st.alpha_composite(small, (x + 128 + GAP, y + 48))              # 32 px at true size
+        st.alpha_composite(im.resize((64, 64), Image.LANCZOS), (x + 144, y + 32))   # 64 px at true size (14c)
+        st.alpha_composite(small, (x + 224, y + 48))                    # 32 px at true size
         y += 128 + GAP
-    d.text((PAD, STRIP_H - PAD - 4), '256 px  /  32 px shown 4x (nearest)  /  32 px actual', fill=C(fg), font=font(16))
+    d.text((PAD, STRIP_H - PAD - 4), '256 px  /  32 px shown 4x (nearest)  /  64 px actual  /  32 px actual', fill=C(fg), font=font(16))
     return st
 
 

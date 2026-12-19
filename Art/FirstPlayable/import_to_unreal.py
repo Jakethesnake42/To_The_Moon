@@ -33,6 +33,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Coat   (stage 8 Review 1: the coat top, skirt, collar, snap-brim)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Board   (stage 8: the hook board's short bracket tabs; in the editor)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9   (passenger stage 9: all new assets + T_Pax_Thinking_1..3; headless is fine)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage14c   (mixed runs 14c: the freight label + T_Want_CheckCrate; both new)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9Board   (stage 9: Home_TicketBook = the book's pivot pose, + the stage 8 bracket tabs; in the editor)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
@@ -373,11 +374,14 @@ SETS = {
     # Stage 9: the hook board's Home_TicketBook = the book's pivot pose (4a); also carries Stage8Board's short bracket tabs.
     # Loaded in the editor: run there, then save there (supersedes Stage8Board)
     'Stage9Board': ['SM_Cabin_PurserHooks'],
+    # Mixed runs 14c (Brief_Stage14c_Freight.md, build_stage14c.py): Mr. Vandersnoot's freight label for C-03, plus the
+    # CheckCrate want bubble (SET_ICONS). Both new packages: safe headless or in the editor
+    'Stage14c': ['SM_Decal_FreightLabel'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
     'PassengerMoods': ['T_Mood_Happy', 'T_Mood_Fine', 'T_Mood_Uneasy', 'T_Mood_Upset', 'T_Mood_Furious',
-                       'T_Want_Drink', 'T_Want_Calm', 'T_Want_Stretch'],
+                       'T_Want_Drink', 'T_Want_Calm', 'T_Want_Stretch', 'T_Want_CheckCrate'],
     'InsideRepairs': ['T_UI_FoamSplat'],      # from build_repair_textures.py
     'EVA': ['T_UI_HelmetFrame'],              # from build_eva_textures.py
     'F6d': ['T_UI_HullCamLabels'],            # from build_f6d_textures.py (pixel font: nearest, no mips, below)
@@ -388,6 +392,7 @@ SET_ICONS = {
                'T_Pass_Doodle_Fedora', 'T_Pass_Doodle_SunHat', 'T_Pass_Doodle_Bowler',
                'T_Pax_Verified'],             # stage 8, from build_stage8_textures.py
     'Stage9': ['T_Pax_Thinking_1', 'T_Pax_Thinking_2', 'T_Pax_Thinking_3'],   # stage 9, from build_thinking_icons.py
+    'Stage14c': ['T_Want_CheckCrate'],        # mixed runs 14c, from build_mood_icons.py
 }
 PIXEL_ICONS = {'T_UI_HullCamLabels'}          # sampled texel-exact by M_HullCamScreen: nearest filter, no mips
 NOMIP_ICONS = {'T_UI_HelmetFrame',            # stage 8: the pass card, its chad and doodles are HUD art drawn at 1:1 (or 0.5x)

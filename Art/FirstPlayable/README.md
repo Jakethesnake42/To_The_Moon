@@ -2278,6 +2278,24 @@ render `47_Stage9.png` (+ `_Gray`): `blender -b --factory-startup --python build
   `S9_LAMP_BULK` / `S9_LAMP_WALL` lamps at panel height: the guard samples about (234-239, 92-97, 97-101), the swoosh
   (240, 134, 75) beside the dado's (239, 130, 67).
 
+## Mixed runs 14c: the passenger with freight (built 19 Dec 2026; import `--set Stage14c`, both new)
+
+Brief `Docs/Art/Brief_Stage14c_Freight.md`. Code: `build_stage14c.py` (section 23, exec'd after `build_stage9.py`).
+Rebuild and render `48_Stage14c.png` (+ `_Gray`): `blender -b --factory-startup --python build_first_playable.py -- <out>
+--only Stage14c` (`STAGE14C_NORENDER=1` skips the sheet). The want icon: `python build_mood_icons.py` (also rebuilds
+`Renders/08_PassengerMoods_Icons.png`, which now shows 256, 64 and 32 px).
+
+- **Freight label** `SM_Decal_FreightLabel` (1,196 tris, budget 1,200): both labels in one mesh, pivot = C-03's
+  (`SM_Crate_Fragile`) pivot, the bottom centre, so it attaches at the identity. Each label is centred at Z 59.5 on
+  the +-Y faces in crate()'s icon frames (the +Y copy at R(90, 0, 180), not mirrored), back on the face (Y 35), front
+  2 mm off (35.2), rolled 2 degrees; bounds Z 53.3..65.7, clear of the band top (53.2) and the top bevel (66). A
+  Starlight card 42 x 11 (r 0.8) with an Ink rule, a Shuttle Orange top stripe, the Ink arrow at u -16.5 (its tip
+  sits on the stripe), PROPERTY OF MR. VANDERSNOOT. (cap 1.0), THIS SIDE UP. (cap 2.2, a touch bold), PLEASE. (cap 1.8,
+  slanted, 5 degrees up, baseline 3.5 below centre so its two underlines stay inside the rule). All the kit font
+  (`bm_text`): the brief's typewriter / sign / hand-lettered faces are done with size, weight and slant. No collision.
+- **Want** `T_Want_CheckCrate` (`sym_checkcrate`): the square +-105 with the Sunset Haze band and the stroke 40 up-arrow;
+  `clearance()` 73.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
