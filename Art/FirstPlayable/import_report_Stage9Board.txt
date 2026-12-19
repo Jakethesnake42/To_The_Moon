@@ -1,0 +1,1 @@
+SM_Cabin_PurserHooks: size 11 x 40 x 103 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Card @(6.0, -0.0, 21.3) rot(P 0, Y 0, R -0) scale 1->1', 'Home_Punch @(6.0, 10.0, 30.8) rot(P 81, Y -90, R 180) scale 1->1', 'Home_TicketBook @(4.6, -10.0, 35.3) rot(P 0, Y 0, R -0) scale 1->1']

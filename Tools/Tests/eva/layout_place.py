@@ -1091,6 +1091,16 @@ wc.set_actor_transform(WC, False, False)
 # door, hung on drop rods so the open door leaf slides behind it. Pivot = the board's back face, bottom centre; +X aft.
 get_or_spawn(unreal.PursersHookBoard, 'PX_PursersHookBoard', 'Ship/Cabin', TF((85, -2390, 125), R(yaw=90)))
 place_mesh('SM_Cabin_GalleyFascia', TF((108, -2302, 262), R(yaw=180)), 'SL_GalleyFascia', 'Ship/Cabin')
+# Stage 9 (Docs/PassengerExtras_Plan.md section 6, Docs/Art/Brief_Stage9_Lever.md section 2): the Express Disembarkation
+# lever panel above the CYCLE twin on bulkhead A's cabin face, on its ExpressLever socket = world (110, -1625, 273), yaw -90
+# (+X into the cabin). It snaps to the socket again at play start ([EVA] ... ExpressLever (moved X cm), X about 0).
+get_or_spawn(unreal.ExpressDisembarkationLever, 'EVA_ExpressLever', 'Airlock', on('SM_Ship_BulkheadA', 'ExpressLever', bA))
+# Stage 9: the hook board shows its own book halo and hides the ON ORDER card, so a separately placed card mesh goes.
+for l, a in list(acts().items()):
+    if isinstance(a, unreal.StaticMeshActor) and a.static_mesh_component.static_mesh is not None and \
+            a.static_mesh_component.static_mesh.get_name() == 'SM_Cabin_PurserHooks_OnOrder':
+        eas.destroy_actor(a)
+        LOG.append('deleted %s (SM_Cabin_PurserHooks_OnOrder card)' % l)
 
 for l in LOG:
     out(l)
