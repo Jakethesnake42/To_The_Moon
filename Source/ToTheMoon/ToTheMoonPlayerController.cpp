@@ -36,6 +36,7 @@
 #include "Passengers/PassengerSeat.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/PilotSeat.h"
+#include "Flight/CrewJumpSeat.h"
 #include "Hazards/AsteroidFieldComponent.h"
 #include "Flight/RadarScopeComponent.h"
 #include "Flight/HullCamMonitor.h"
@@ -315,6 +316,11 @@ AActor* AToTheMoonPlayerController::TraceForUsable() const
 	APilotSeat* const OwnSeat = APilotSeat::FindSeatOccupiedBy(GetPawn());
 	if (OwnSeat)
 	{
+		// Cabin refit: strapped into a jump seat, nothing is in reach: Use always gets up
+		if (Cast<ACrewJumpSeat>(OwnSeat))
+		{
+			return OwnSeat;
+		}
 		Params.AddIgnoredActor(OwnSeat);
 	}
 	// A tool carried along the view (the welder's torch) is never in the way of what it is pointed at
@@ -482,6 +488,15 @@ void AToTheMoonPlayerController::ServerBeginUse_Implementation(AActor* Target, u
 	if (!Usable)
 	{
 		UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s refused: not usable."), HoldId, *GetNameSafe(Target), *User);
+		ClientUseEnded(HoldId, false);
+		return;
+	}
+
+	// Cabin refit: a crew member strapped into a jump seat can only get up (no controls from it)
+	if (const ACrewJumpSeat* JumpSeat = ACrewJumpSeat::FindJumpSeatOccupiedBy(GetPawn()); JumpSeat && JumpSeat != Target)
+	{
+		UE_LOG(LogCargo, Log, TEXT("Use begin #%d on %s by %s refused: strapped into %s."), HoldId, *GetNameSafe(Target), *User, *JumpSeat->GetName());
+		ClientMessage(ACrewJumpSeat::GetNoControlsRefusal().ToString());
 		ClientUseEnded(HoldId, false);
 		return;
 	}

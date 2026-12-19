@@ -1095,9 +1095,71 @@ One piece, used by the blowout (stage 11), the pre-flight door pop (stage 11, Co
 - **The door funnel:** anyone floating in toward the open rear door within 250 cm of the plane and 260 cm of its axis is
   steered onto the axis (up to 150 cm/s sideways) and comes in at 40 cm/s at most while still more than 25 cm off it
   within 80 cm of the plane (`FEvaPhysicsTuning` `DoorFunnel*`). Crew in the predicted float move, passengers on the server.
-- **Not tuned yet (wait for the cabin refit):** people at the cabin's aft end travel 1317-1356 cm in the burst but end
-  12-50 cm inside the door, short of the "aft two thirds of the cabin goes out" target. Retune `PullMaxSpeedCmS` /
-  `PullAccelCmS2` / `BurstSeconds` after the cabin is lengthened.
+- **Retuned for the cabin refit (Docs/ShipLayout_Plan.md 19.1, cabin to HF X 2,000):** `PullAccelCmS2` 800 (was 600),
+  `PullMaxSpeedCmS` 880 (was 700), `BurstSeconds` 3 (unchanged). The old cabin's aft end travelled 1,317-1,356 cm and
+  stopped 12-50 cm short of the door. The new numbers aim the out/aboard line at about HF X 1,700, the gap between rows 2
+  and 3, so rows 1 and 2 go out and row 3, the service bay and the cockpit doorway (HF 2,000) stay aboard. Each 10 cm/s
+  of `PullMaxSpeedCmS` moves that line about 15 cm. To be confirmed in the C4 retest.
+- **C4 retest: the pull reached too far; now shaped by distance.** At 800 / 880 the line sat at about HF X 1,830-1,880
+  (row 3 out in 2.9 s, HF 1,900 and 2,000 stopped 36-46 cm short): about 0.8 of the speed turns into straight-line
+  progress, not the 0.92 the first estimate used. The cap now fades with the distance from the rear door plane:
+  `PullMaxSpeedCmS` 1,000 up to `PullFullSpeedDepthCm` 1,300, falling linearly to `PullFarMaxSpeedCmS` 100 at
+  `PullFarDepthCm` 1,700; `PullAccelCmS2` 1,000. Simulated at 0.74-0.86 efficiency: the hold and rows 1-2 are out by
+  1.9-2.6 s, HF 1,680 by 2.6-3.0 s, row 3 (1,750) ends 2-6 m inside, HF 1,900 and 2,000 are dragged only 2-4 m. The
+  line sits at about `PullFarDepthCm` and moves with it about one for one; `PullFarMaxSpeedCmS` above about 200 lets
+  row 3 slide out again (the cap rises as they move aft). A flat cap cannot give both: with any one speed, everyone
+  ends the same distance further aft, so 40 cm short at the door means 1.5 m short at row 3.
+- **200 ms client lag (C4):** the server does not clip the client's pull. It accepts the client's Pull flag within
+  0.3 s + RTT of the window and only forces it deep inside the burst. The client starts pulling about one one-way
+  latency late (the burst state reaches it late; with lag on the client alone, its server clock estimate also runs
+  ahead by about RTT/2), so it pulls about 0.1-0.2 s less than the host, about 1-1.5 m less reach near the line, plus
+  tumble noise. The shaped pull gets row 2 out 0.4-0.7 s before the burst ends (0.2-0.5 s with that loss), so no start
+  lead was added; if row 2 stays aboard on a lagged client, raise `PullMaxSpeedCmS` before adding one.
+- **Round 2 (shaped pull retest):**
+  - **Door funnel.** People who stopped about 40 cm inside were pinned about 100 cm to port, on the port jamb, the
+    open leaf and the inside door button. The opening is X -85..+85, and a crew capsule (r 55) passes only within
+    about 30 cm of the centre line. Within `DoorFunnelDepthCm` 500 of the door plane, the pull now steers onto the
+    centre line: a sideways speed of 4/s times the offset, up to 400 cm/s, reached at 4,000 cm/s^2. Until someone is
+    centred (within 85 - capsule radius - 8 cm: 22 for crew, 43 for passengers), the speed toward the door is held
+    to 150 + 6/s times the distance left. This is position-based in `ApplyPeoplePullVelocity`, so client and server
+    agree.
+  - **Nobody leaves silently.** After the burst, people who were pulled and stayed within 8 m of the door are
+    watched for 3 s. Anyone whose leftover speed carries them over the plane is ejected like the burst's own (log
+    "sliding on after the burst"; `OnPersonEjected` with the burst's source).
+  - **No outward stumble by the door.** Within 4 m of the door the after-burst tumble pushes no one along the path:
+    crew get no stumble shove, passengers are knocked down in place. The old 150 cm/s stumble along the path carried
+    people out after the burst.
+  - **Line pulled back.** `PullMaxSpeedCmS` is now 1,100 and `PullFarDepthCm` 1,650 (simulated at 0.82-0.9):
+    - rows 1-2 are out by 2.0-2.3 s;
+    - HF 1,680 is out at 2.7-2.9 s;
+    - row 3 ends 3.7-6 m inside;
+    - HF 1,900 and 2,000 are dragged 2.5-3 m before the tumble.
+  - **LIFE RING rope.** It now starts at the reel body's `LineExit` socket (the fairlead), falling back to (12, 0, -20)
+    under the drum.
+- **Round 3 (after-burst phase):**
+  - **The settle.** For `PullSettleSeconds` 0.6 after the burst's end (the replicated start + `BurstSeconds`, on
+    each machine's own clock, the same one that ends the pull), anyone on the path and not anchored brakes their flat
+    speed at `PullSettleDecelCmS2` 5,000 and cannot walk. 1,200 cm/s stops in about 1.4 m, 800 in about 0.6 m. It is
+    a third move flag (`TTMPeopleMoveFlag::Settle`, 3 bits per move), so the owner's prediction and the server brake
+    on the same moves. Passengers get it from the server's clock. It also brakes over a stumble-shove slide.
+  - **Why lagged clients were corrected after the burst.** The server judged the owner's Pull flag by its own clock
+    at processing time. That trails the owner's clock by the upstream lag plus the error in the owner's estimate of
+    server time, so a lagged owner's last Pull moves were refused: the owner kept pulling and funnelling, the server
+    stopped, and corrections of up to 185 cm followed. Now:
+    - the server accepts Pull and Settle within the grace plus `ClockSlackSeconds` 1.0 of the window;
+    - an owner is bounded by length: at most `BurstSeconds` + `PullClaimToleranceSeconds` 0.25 of Pull moves per
+      burst;
+    - Pull is forced only within the grace plus 0.5 s of the window's middle.
+  - **Late moves are still the burst.** A lagged owner's last Pull moves reach the server after its "Burst over". A
+    crossing on those moves logs "at the end of their burst (late moves)"; a crossing after them logs "sliding on
+    after the burst". Both count.
+  - **Line.** `PullMaxSpeedCmS` 1,200, `PullFarDepthCm` 1,600. Simulated at the host's measured 0.94 efficiency:
+    - row 2 (HF 1,600) is out at 2.07 s;
+    - HF 1,680 is out at 2.9 s (on the line);
+    - row 3 ends 6+ m inside (4-6 m after the settle and tumble);
+    - HF 1,900 and 2,000 are dragged about 2.9 m.
+- **Seats that anchor:** any `APilotSeat` occupant (pilot, copilot, docking station, the crew jump seats) is anchored
+  against the pull, felt motion and shoves (`UToTheMoonCharacterMovementComponent::IsSeatAnchored`).
 
 ### The outside state (from F6c)
 

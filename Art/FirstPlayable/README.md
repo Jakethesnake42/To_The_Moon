@@ -2164,6 +2164,44 @@ the centre) on a cross bar; the door card is 48 x 14, 6 off the housing (cap 4.5
 0.81: line 1 needs 71 cm at full width); the tug's net bag tapers to a rounded cone. The card is on the reader's right
 seen from the hold, which is the PORT side (HF Y -42 to -90, world X -42 to -90): facing aft, starboard is on the left.
 
+## Cabin refit C1: the service bay, jump seats, roundel, ship map, fascia and toilet cubicle (built 18 Dec 2026; new meshes imported headless, the hull and the repair board to import in the editor)
+
+Spec `Docs/ShipLayout_Plan.md` section 19; brief `Docs/Art/Brief_CabinRefit.md`. Code: `build_refit.py` (section 20, exec'd
+after `build_blowout.py`) plus the ship changes in `build_ship.py` (`NOSE_DX = 2.00`). Rebuild and render
+`43_CabinRefit.png` (+ `_Gray`): `blender -b --factory-startup --python build_first_playable.py -- <out> --only Refit`
+(`REFIT_NORENDER=1` skips the sheet). `--only ShipLayout` re-renders 30-33 and 36 with the preview moved.
+
+- **Longer ship.** `SM_ShipExt_Hull` runs to HF X 2050 (bay 1900 has no portholes; sockets `Roundel_Port` / `Roundel_Stbd`
+  at HF (1900, +-220, 108), +X out of the hull). The nose cone, cockpit shell and everything on them keep their meshes
+  (old frame); they are placed 200 further forward (cone actor at `at_hf(200)`, cockpit at `at_hf(2015)`, bulkhead B at
+  `at_hf(2000)`). New `SM_Ship_CabinSegment_Solid` (no portholes, no glass slot) goes at `at_hf(1800)`.
+- **Rails** (`ShipLayout_Rails.csv`): the flank lines gain a point at 1800 and end at the cone ring, now 2040; the cone
+  ring, spurs and windshield top are the old ones moved +200 exactly. The spine still ends at 1390 (the pillbox cap at
+  1500 does not move, so it cannot run on). Rail path worst case 28.87 m (copilot pane), inside the 29 m rule.
+- **Reels:** both reels in the Fore pose (`place_reel_at(..., num=k)` keeps the number plates 1 and 2).
+- **Jump seat:** `SM_Cockpit_JumpSeat` (back, belt halves, lamp ring, sign housing) + `_Pan` on `PanHinge` (6, 0, 47):
+  the hinge is the pan's top back edge, so UE pitch +90 folds it up in front of the back (6-11 from the wall). Lamp
+  `_Lamp_Off/_On` on `Lamp`, mini sign `_Fasten_Off/_On` on `Fasten`.
+- **Cubicle:** `SM_Cabin_WC_Shell` and `_Loo` share the pivot; `_DoorLeaf` (aft leaf, knob, `Slider`, `Leaf2`) on the
+  shell's `DoorHinge`, `_DoorLeaf_Fore` on `Leaf2`; `_Slider_Vacant/_Occupied` on the leaf's `Slider`. Two leaf meshes
+  (not one placed twice) so only the aft leaf has the knob.
+- **Repair board:** the porthole cut-out is filled and a SHIP MAP plate r 28 sits there (no new sockets).
+- Import: `--set CabinRefitNew` (new meshes, headless) and `--set CabinRefit` (`SM_ShipExt_Hull`, `SM_RepairLocker`;
+  loaded in the editor, so run it there). `_Lamp_On` uses MI_Palette_Lamp, `_Fasten_On` MI_Palette_Sign.
+- **Review 1 fixes** (`--set CabinRefitFix`, in the editor): `_Lamp_On` on `GoGreen_Lamp` (cell 23); the FASTEN legend
+  (both faces) Ink at cap 2.0; the sliders in a Panel Slate bezel 1.2 wide (17.4 x 6.4); the map plate's screws sunk
+  0.5 mm so no cap lies on the plate face. The SHIP MAP "streaks" were not geometry (no coplanar faces between the board
+  front and the plate, which has no back face): the same FBX renders clean at the origin and streaked at X 9 km and
+  14 km, so the refit studio moved to X -600 and the map close-up is shot there.
+- **Review 2, the reel dials** (`--set ReelDial`, in the editor: `SM_TetherReel_Body`, `_Body_Aft`, `SM_TetherReel_Needle`;
+  built by `build_eva.py`, `--only EVA`): the dial plate (32 W x 24 H) now leans toward the operator (+X), 50 deg up from
+  horizontal, the face 40 deg above horizontal (`REEL_DIAL_TILT`, `REEL_DIAL_PC`); its top edge is 6.8 off the wall. Face
+  r 9, bezel r 10.5, bands 2.0 deep, five ticks 0.8 x 2.5, LINE cap 2.0, no numerals (`_reel_dial`); needle 7 long, hub
+  r 1.2. The fairlead and `LineExit` moved out to Y +-20 on a slate arm so the line clears the plate. The `Needle`
+  socket keeps its axes (+Z out of the face, +X = 12 o'clock). Check: `check_reel_eye.py` (blender -b --factory-startup
+  --python check_reel_eye.py -- <FBX dir> <out dir> 95) renders the reel from the operator eye and measures the bezel's
+  on-screen ellipse: `Renders/44_ReelDial_OperatorEye.png`.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

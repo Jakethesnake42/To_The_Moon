@@ -38,6 +38,9 @@ namespace TTMLifeRingLocal
 	const FName LifeRingReelSocketLever(TEXT("Lever"));
 	const FName LifeRingReelSocketNeedle(TEXT("Needle"));
 	const FName LifeRingReelSocketNumber(TEXT("Number"));
+	/** The body's fairlead: where the rope leaves the reel (without it, the fixed spot under the drum). */
+	const FName LifeRingReelSocketLineExit(TEXT("LineExit"));
+	const FVector LifeRingReelRopeFallback(12.0f, 0.0f, -20.0f);
 	const FName LifeRingReelSocketUseCrank(TEXT("UsePoint_Crank"));
 
 	/** The ring's centre is this far below its HookPoint when it hangs (cm; the art's HookPoint is (+17, 0, 0)). */
@@ -608,7 +611,7 @@ ALifeRingReel::ALifeRingReel()
 
 	Rope = CreateDefaultSubobject<UHoseTetherComponent>(TEXT("Rope"));
 	Rope->SetupAttachment(Root);
-	Rope->SetRelativeLocation(FVector(12.0f, 0.0f, -20.0f));
+	Rope->SetRelativeLocation(LifeRingReelRopeFallback);
 	Rope->ApplyFeel(LifeRingRopeFeel());
 
 	WallMountArt = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_TetherReel_WallMount")));
@@ -652,11 +655,21 @@ void ALifeRingReel::ApplyArt()
 	bArtLook = BodyMesh != nullptr;
 	if (!bArtLook)
 	{
+		if (Rope)
+		{
+			Rope->SetRelativeLocation(LifeRingReelRopeFallback);
+		}
 		return;
 	}
 	Body->SetStaticMesh(BodyMesh);
 	Body->SetRelativeTransform(FTransform::Identity);
 	Body->SetCollisionProfileName(TEXT("BlockAll"));
+	// The rope leaves from the fairlead (the anchor the reel's pull and the drawn rope both use)
+	if (Rope)
+	{
+		Rope->SetRelativeLocation(Body->DoesSocketExist(LifeRingReelSocketLineExit)
+			? LifeRingSocketOnRoot(Body, LifeRingReelSocketLineExit).GetLocation() : LifeRingReelRopeFallback);
+	}
 	CrankSocket = LifeRingSocketOnRoot(Body, LifeRingReelSocketCrank);
 	LeverSocket = LifeRingSocketOnRoot(Body, LifeRingReelSocketLever);
 	NeedleSocket = LifeRingSocketOnRoot(Body, LifeRingReelSocketNeedle);

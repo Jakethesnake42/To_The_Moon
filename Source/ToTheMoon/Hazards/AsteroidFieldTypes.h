@@ -82,8 +82,8 @@ enum class EAsteroidFieldMoodEvent : uint8
 };
 
 /**
- *  The rock hit shape of the 26 m ship (Docs/ShipLayout_Plan.md section 8, Docs/Art/ShipLayout_Brief.md "The ship, nose
- *  to tail"). Hull frame (HF) metres: origin at the aft bulkhead's outer face on the centre line at floor level, +X to the
+ *  The rock hit shape of the 28 m ship (Docs/ShipLayout_Plan.md section 8, Docs/Art/ShipLayout_Brief.md "The ship, nose
+ *  to tail"; the cabin refit, section 19.1, moved the cone joint and everything forward of it +2 m). Hull frame (HF) metres: origin at the aft bulkhead's outer face on the centre line at floor level, +X to the
  *  nose, +Y starboard, +Z up. Parts: the fuselage (a cylinder from the aft face to the cone), the nose (two tapered
  *  capsules through a mid station to the rounded tip), two engine pods (capsules under the wings at the tail) and two wings
  *  (thin plates, swept leading edge). Slightly generous on purpose: a rock that visibly touches the hull must count.
@@ -102,7 +102,7 @@ struct FAsteroidHullShape
 	float FuselageAftXM = 0.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Fuselage")
-	float FuselageForeXM = 18.5f;
+	float FuselageForeXM = 20.5f;
 
 	/** The tube's centre height (belly -0.2, crown 3.7) and radius (half-width 2.2). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Fuselage")
@@ -113,13 +113,13 @@ struct FAsteroidHullShape
 
 	/** The cone narrows from the fuselage's fore end through this station (the windshield) to the tip. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose")
-	FVector NoseMidM = FVector(21.5, 0.0, 0.85);
+	FVector NoseMidM = FVector(23.5, 0.0, 0.85);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose", meta = (ClampMin = "0.05"))
 	float NoseMidRadiusM = 1.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose")
-	FVector NoseTipM = FVector(25.2, 0.0, 0.3);
+	FVector NoseTipM = FVector(27.2, 0.0, 0.3);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull|Nose", meta = (ClampMin = "0.05"))
 	float NoseTipRadiusM = 0.25f;
@@ -341,7 +341,7 @@ struct FAsteroidFieldSpec
 
 	// ---- Hull ----
 
-	/** Hit the compound 26 m hull (HullShape; zone from the contact point and its normal, the Compound knobs under Hits).
+	/** Hit the compound 28 m hull (HullShape; zone from the contact point and its normal, the Compound knobs under Hits).
 	 *  Off: the old capsule below and its angle-round-the-axis zone rule. The capsule numbers stay the crossers' aim scale
 	 *  (miss distance), the drifters' clearance and the debug rocks' fallback either way. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull")

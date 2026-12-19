@@ -85,7 +85,7 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	int16 EvaFeltY = 0;
 	uint16 EvaLimitCm = 0;
 	uint8 EvaRailIndex = 255;
-	/** Stage 11 people pull: TTMPeopleMoveFlag (2 bits). The server validates them (ServerResolveClientPeople). */
+	/** Stage 11 people pull: TTMPeopleMoveFlag (3 bits). The server validates them (ServerResolveClientPeople). */
 	uint8 PeopleFlags = 0;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
@@ -355,6 +355,11 @@ public:
 	//      the replicated pull state and anchor, validated by the server within a grace window (ServerResolveClientPeople).
 	//      Pull: CalcVelocity carries the character along the flow path (PullAccelCmS2 up to PullMaxSpeedCmS, its own
 	//      walking at most OwnMaxSpeedCmS). Anchored: no walking, no jump, no pull. ----
+
+	/** Any side: is this pawn strapped into a seat that anchors it: seated in any APilotSeat (the pilot, the copilot, the
+	 *  docking station, the cabin refit's crew jump seats, ACrewJumpSeat : APilotSeat), or held at MOVE_None by one. Such a
+	 *  pawn feels no felt motion (the move skips MOVE_None), no shove (ShoveCharacter), and no people pull. */
+	static bool IsSeatAnchored(const APawn* Pawn);
 
 	/** Any side (replicated): the grab handle (AGrabHandle) this crew member holds, or null. */
 	AActor* GetAnchorHandle() const { return AnchorHandle; }
@@ -852,14 +857,21 @@ private:
 	/** Server: throttle for the people flag clamp log. */
 	double LastPeopleClampLogTime = -1000.0;
 
+	/** Server, remote owner: the Pull moves it has claimed in burst ServerPullClaimSerial (s of move time). */
+	uint8 ServerPullClaimSerial = 0;
+	float ServerPullClaimedSeconds = 0.f;
+
 	/** Locally controlled: the people flags for a new move. */
 	void PullLocalPeopleState();
 
-	/** Server, remote client's move: the client's people flags, validated. */
-	void ServerResolveClientPeople(uint8 ClientFlags);
+	/** Server, remote client's move (DeltaTime long): the client's people flags, validated. */
+	void ServerResolveClientPeople(uint8 ClientFlags, float DeltaTime);
 
 	/** The pull's velocity for this move (walking or falling, normal gravity, on the path). False = not applied. */
 	bool ApplyPeoplePullVelocity(float DeltaTime);
+
+	/** The settle after the burst: hard braking of the flat speed, no walking (walking or falling). False = not applied. */
+	bool ApplyPeopleSettleVelocity(float DeltaTime);
 
 	/** Server: the remote owner's round trip (s, clamped to 0.5), from its player state. */
 	float GetServerRoundTripSeconds() const;

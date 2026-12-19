@@ -11,7 +11,7 @@ py "f7.man('client')"; sleep 3; ds client
 toarrive $M 120; echo "ARRIVE $(mark)"
 [ "${AUTOAPP:-0}" = "0" ] && { $B "server|NavAuto off" "server|NavInput 0 0 0 0"; }
 py "f7.track(200, 2.0, ('server',), 'A')"
-py "p.use('server','FD_PilotSeat')"; sleep 2
+py "d.teleport('server', -58, -2620, -90)"; sleep 0.5; py "p.use('server','FD_PilotSeat')"; sleep 2   # cabin refit: the cockpit is 200 further forward
 waitlog $M "gate at 80 m off it" 20
 # the gate from the cockpit: wait until the gate is about 300 m out
 for i in $(seq 1 200); do tail -n +$M $LOG | grep -a "F7T. A server phase APPROACH" | tail -1 | grep -aq "gate [0-2][0-9][0-9]$\|gate [0-9][0-9]$" && break; sleep 0.25; done

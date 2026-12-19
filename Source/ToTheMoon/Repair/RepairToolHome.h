@@ -112,7 +112,8 @@ protected:
 };
 
 /**
- *  The repair locker (F5.2), starboard mid-ship: 3 patch plates on a rack, the welder on a hook with its 9 m cable from
+ *  The repair locker (F5.2), "the repair kit": the cabin's port wall in the service bay by the cockpit door (cabin refit,
+ *  Docs/ShipLayout_Plan.md 19.3; it was starboard mid-ship): 3 patch plates on a rack, the welder on a hook with its 9 m cable from
  *  the SHIP POWER outlet (a UHoseTetherComponent: the leash, the slip out of your hands past the end, the drawn cable),
  *  a roll of duct tape and a wrench.
  */

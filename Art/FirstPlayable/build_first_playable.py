@@ -3903,8 +3903,8 @@ LK_TAPE = T(-0.74, 0.077, 1.22) @ SOCK['+Y']             # on its peg, badge sid
 LK_OUTLET = (0.79, 0.74)                # (x, z) of the SHIP POWER socket
 LK_REEL = (0.60, 0.38)
 lk = Asset('SM_RepairLocker', 'Repair locker (a 60s workshop shadow board), 1.80 x 1.33 Panel Slate board (z 0.10-1.43, 1-4 cm off the wall, r 6, 1 cm chamfer, 1.5 cm chrome edge strip) sawn round the hold\'s porthole (cut r 31 at z 1.10); Hull Cream REPAIR KIT header with the G badge on the first arc facet (z 1.45-1.67) and TOOLS ARE COUNTED. (BY GIBBY.); a Hull Cream plate rack (x +-35, z 14-74) over a slate tray (y 4-26) with a chrome lip, four chrome divider rods and PATCH PLATES; a Hull Cream SHIP POWER outlet at the nose end (x +79, z 62-80); two chrome J-hooks for the welder, two pegs for the wrench, a peg for the tape; Hull Cream halos 1.2 larger than each tool (welder, wrench, tape r 8.2) 1 mm proud; a spare welder halo with a taped SPARE WELDER / ON ORDER card; a GIBBY-GRIP card under the tape; PROPERTY OF / GOPHER SPACELINES stencil. Pivot at floor level on the wall face at the bay centre (the porthole axis): +X along the ship, +Y into the cabin, +Z up; place yaw -90 on the starboard wall at bay y -900 so +X points to the nose (the viewer\'s left). Sockets (+X out of the board unless stated): Home_Plate_1/2/3 (rack slots front to back, plates leaning back 6 deg), Home_Welder, Home_Wrench, Home_Tape, CableOutlet, Reel. Two UCX: the board slab and the tray floor; every tool at home is at least 1 cm clear of both.')
-_board = bool_cut(bm_uv(bm_extrude(LK_OUT, 0.01, LK_FRONT, cham=0.01), 'PanelSlate'),
-                  [bm_uv(bm_xf(bm_cyl(0.31, 0.2, 16), T(0, 1.10, 0.025)), 'PanelSlate')])
+_board = bm_uv(bm_extrude(LK_OUT, 0.01, LK_FRONT, cham=0.01), 'PanelSlate')    # cabin refit: the porthole cut-out filled
+# (build_refit.py adds the SHIP MAP plate there)
 lk.add(_board, None, mat=WF, keep_uv=True, smooth_angle=30)
 _li = rrect(1.77, LK_Z1 - LK_Z0 - 0.03, 0.045, 3, 0, (LK_Z0 + LK_Z1) / 2)
 lk.add(bm_rim(LK_OUT, _li, LK_FRONT - 0.002, LK_FRONT + 0.005), 'ChromeTrim', mat=WF)
@@ -4529,6 +4529,10 @@ lounge_meshes()
 BLOWOUT_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_blowout.py')
 exec(compile(open(BLOWOUT_PY, encoding='utf-8').read(), BLOWOUT_PY, 'exec'))
 blowout_meshes()
+# ================================================================ 20. CABIN REFIT (C1: jump seats, roundel, ship map, fascia, cubicle): Art/FirstPlayable/build_refit.py
+REFIT_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_refit.py')
+exec(compile(open(REFIT_PY, encoding='utf-8').read(), REFIT_PY, 'exec'))
+refit_meshes()
 
 SECTION = 'Kit'
 
@@ -4550,6 +4554,7 @@ docking_post_build()                            # docking: tris against the brie
 f7a_post_build()                                # F7a: tris, the NOSE view, the lamp spots, the red line's pitch
 lounge_post_build()                             # lounge: tris against the brief, attraction points, clearances
 blowout_post_build()                            # stage 11: tris against the brief, labels, the tile and board numbers, placements
+refit_post_build()                              # cabin refit: tris against the brief, labels, placements
 
 # ================================================================ preview layouts
 
@@ -5709,6 +5714,7 @@ docking_previews()                              # docking: the depot, the dockin
 f7a_previews()                                  # F7a: the NOSE pod, the hood lamps, the red line, a frozen cough (render-hidden)
 lounge_previews()                               # lounge: the set on the berth, the post states, the repeater (render-hidden)
 blowout_previews()                              # stage 11: the kit in the hold, a lineup studio, floaters and the tug in space (render-hidden)
+refit_previews()                                # cabin refit: the service bay, the jump seats, the crank check, a studio (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6302,6 +6308,8 @@ if not ONLY or ONLY == 'Lounge':
     lounge_renders()                        # lounge: 41_Lounge
 if not ONLY or ONLY == 'Blowout':
     blowout_renders()                       # stage 11: 42_Blowout
+if not ONLY or ONLY == 'Refit':
+    refit_renders()                         # cabin refit: 43_CabinRefit
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

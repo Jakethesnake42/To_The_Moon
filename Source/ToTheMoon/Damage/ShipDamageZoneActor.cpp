@@ -840,7 +840,7 @@ bool AShipDamageZoneActor::CanStartUse(APlayerController* User, FText& OutRefusa
 	}
 	else
 	{
-		OutRefusal = LOCTEXT("RefuseNeedKit", "[Ship] Hull breach: get a patch plate and the welder (or the tape) from the repair locker (cabin, starboard).");
+		OutRefusal = LOCTEXT("RefuseNeedKit", "[Ship] Hull breach: get a patch plate and the welder (or the tape) from the repair kit (port, by the cockpit door).");
 	}
 	return false;
 }

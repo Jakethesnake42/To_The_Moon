@@ -8,6 +8,7 @@
 #include "Mission/MissionTypes.h"
 #include "EvaSuitLocker.generated.h"
 
+class AEvaSuitColourBoard;
 class UAudioComponent;
 class UBoxComponent;
 class UEvaSuitComponent;
@@ -155,6 +156,12 @@ private:
 	/** Every machine: the hold sound playing at the locker. */
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> HoldAudio;
+
+	/** Every machine: the colour board the prompt points to (found once; looked for again at most every few seconds
+	 *  while the level has none). */
+	const AEvaSuitColourBoard* FindColourBoard(bool& bOutAbove) const;
+	mutable TWeakObjectPtr<const AEvaSuitColourBoard> CachedColourBoard;
+	mutable double NextColourBoardLookup = -1.0;
 
 	/** Server: the hold time locked for each player at OnUseStarted (Docs/Gotchas.md, per-player hold times). */
 	TMap<TWeakObjectPtr<const APlayerController>, float> LockedHoldSeconds;

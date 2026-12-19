@@ -368,11 +368,19 @@ def _sl_bulkhead_a():
 
 # ================================================================ L1 4. cabin segments
 def _sl_cabin_segment(twin):
-    nm = 'SM_Ship_CabinSegment' + ('_Twin' if twin else '')
-    xs = (0.5, 1.5) if twin else (1.0,)
-    a = Asset(nm, f'Cabin segment (ship layout, 2 m, one bay): the tube profile in Hull Cream, cream ribs 8 wide / 12 proud with a 2 cm chrome cap strip at each end (4 wide halves: two tiles make one rib), walnut dado 0-60, orange stripe 60-75, slate floor with a Shuttle Orange aisle runner 100 wide (4 cm Cabin Teal edge stripes, 0.5 proud), {"two portholes each side at X 50 and 150 (seat rows at 1 m pitch, bay centre +-50)" if twin else "one porthole each side at X 100 (the bay centre)"} (the shared spec: glass on MATERIAL SLOT 1), dome lights r 20 on the crown at X 28 and 172 (the bay centre stays free for the pillbox hatch, r 50). Pivot: floor centre of the -X end. UCX: floor slab, walls, the arc in four slabs.')
-    a.mats = [MAT, MAT_GLASS]
-    cells = [(0, 1, 0.5), (1, 2, 1.5)] if twin else [(0, 2, 1.0)]
+    solid = twin == 'solid'                      # cabin refit (plan 19.2): bay 1900, the windowless service bay
+    twin = twin is True
+    nm = 'SM_Ship_CabinSegment' + ('_Twin' if twin else '_Solid' if solid else '')
+    xs = (0.5, 1.5) if twin else () if solid else (1.0,)
+    ports = ("two portholes each side at X 50 and 150 (seat rows at 1 m pitch, bay centre +-50)" if twin else
+             "no portholes (cabin refit: bay 1900, the service bay: repair kit to port, galley and toilet to starboard; placed at HF 1800)" if solid else
+             "one porthole each side at X 100 (the bay centre)")
+    a = Asset(nm, f'Cabin segment (ship layout, 2 m, one bay): the tube profile in Hull Cream, cream ribs 8 wide / 12 proud with a 2 cm chrome cap strip at each end (4 wide halves: two tiles make one rib), walnut dado 0-60, orange stripe 60-75, slate floor with a Shuttle Orange aisle runner 100 wide (4 cm Cabin Teal edge stripes, 0.5 proud), {ports}{"" if solid else " (the shared spec: glass on MATERIAL SLOT 1)"}, dome lights r 20 on the crown at X 28 and 172 (the bay centre stays free for the pillbox hatch, r 50). Pivot: floor centre of the -X end. UCX: floor slab, walls, the arc in four slabs.')
+    if solid:
+        a.also = ('Refit',)
+    else:
+        a.mats = [MAT, MAT_GLASS]
+    cells = [(0, 1, 0.5), (1, 2, 1.5)] if twin else [(0, 2, None)] if solid else [(0, 2, 1.0)]
     tube_inner(a, 0, 2.0, 'WalnutVeneer', cells, ribs=(0.0, 2.0), rib_w=0.08, rib_sw='HullCream', cap=True)
     a.add(bm_box(2.0, 2 * SH_IR + 0.16, 0.15), 'PanelSlate', (1.0, 0, -0.075))
     a.add(bm_box(2.0, 0.92, 0.005), 'ShuttleOrange', (1.0, 0, 0.0025))
@@ -1427,7 +1435,10 @@ def hull_sec():
 
 
 HULL_PH = [1.0, 3.0, 5.0, 7.0, 9.0, 11.0, 13.0, 14.5, 15.5, 16.5, 17.5]   # porthole X (both sides)
-HULL_X0, HULL_X1 = -0.10, 18.50
+HULL_X0, HULL_X1 = -0.10, 20.50                    # cabin refit (plan 19.1): the tube runs 2 m further, to the cone at 2050
+NOSE_DX = 2.00                                     # cabin refit: everything from bulkhead B forward sits 2 m further forward.
+#   The cockpit shell, the nose cone and their parts keep their meshes (built in the old frame, cone joint at 1850) and
+#   are placed 2 m forward; the rails and the checks that mix hull and nose points shift the nose part by NOSE_DX.
 
 
 def wrap_arc_text(a, s, cap, xc, zc, side, sw='Ink', max_w=None):
@@ -1444,7 +1455,7 @@ def wrap_arc_text(a, s, cap, xc, zc, side, sw='Ink', max_w=None):
 
 
 def _sl_hull():
-    a = rebuild('SM_ShipExt_Hull', 'Exterior fuselage (ship layout rebuild, HF): the tube outside (Y +-220 straight from Z 10 to 150, a belly chine r 30 down to the flat belly at Z -20, the arc r 220 round (0, 150) to the crown at 370) from the tail lip (X -10) to X 1850, where SM_ShipExt_NoseCone joins it; the aft face flat with the 180 x 230 cargo door opening and a slate frame; chrome porthole rings r 32-38 (2 proud) round open cuts at every bay both sides (hold X 100-1100, cabin 1300 and the twins 1450 / 1550 / 1650 / 1750: the inside glass is seen through the reveal); Ink panel seams (0.6, 2 mm proud) at every rib; the Shuttle Orange stripe Z 185-215 on both flanks; GOPHER SPACELINES (Ink, cap 22) over the hold, X 300-900, Z 235, reading right on both sides. Pivot = HF origin (actor ShipExt at world (0, -400, 35), yaw -90). Sockets Zone_Hold_Out, Zone_CabinPort_Out, Zone_CabinStarboard_Out (+Z out of the hull, +X toward the nose). UCX: slabs in the 20 cm skin, the aft face round the door.')
+    a = rebuild('SM_ShipExt_Hull', 'Exterior fuselage (ship layout rebuild, HF): the tube outside (Y +-220 straight from Z 10 to 150, a belly chine r 30 down to the flat belly at Z -20, the arc r 220 round (0, 150) to the crown at 370) from the tail lip (X -10) to X 2050 (cabin refit: was 1850), where SM_ShipExt_NoseCone joins it (the cone actor sits 200 forward of the hull since the refit); the aft face flat with the 180 x 230 cargo door opening and a slate frame; chrome porthole rings r 32-38 (2 proud) round open cuts at every bay both sides (hold X 100-1100, cabin 1300 and the twins 1450 / 1550 / 1650 / 1750: the inside glass is seen through the reveal); the service bay 1800-2000 has none (sockets Roundel_Port / Roundel_Stbd at HF (1900, +-220, 108) carry SM_ShipExt_Roundel); Ink panel seams (0.6, 2 mm proud) at every rib; the Shuttle Orange stripe Z 185-215 on both flanks; GOPHER SPACELINES (Ink, cap 22) over the hold, X 300-900, Z 235, reading right on both sides. Pivot = HF origin (actor ShipExt at world (0, -400, 35), yaw -90). Sockets Zone_Hold_Out, Zone_CabinPort_Out, Zone_CabinStarboard_Out (+Z out of the hull, +X toward the nose), Roundel_Port, Roundel_Stbd (+X out of the hull, +Z up). UCX: slabs in the 20 cm skin, the aft face round the door.')
     pts = hull_sec()
     n = len(pts)
     i_w0 = 5                                          # (2.20, 0.10) -> next (2.20, 1.50): the port wall
@@ -1460,7 +1471,8 @@ def _sl_hull():
                           axis(Vector((0, (y0 + y1) / 2, (z0 + z1) / 2)))))
     polys_add(a, quads, 'HullCream')
     cells = [(HULL_X0, 0.0, None)] + [(x - 1, x + 1, x) for x in HULL_PH[:7]] + [(14.0, 15.0, 14.5), (15.0, 16.0, 15.5),
-                                                                                  (16.0, 17.0, 16.5), (17.0, 18.0, 17.5), (18.0, HULL_X1, None)]
+                                                                                  (16.0, 17.0, 16.5), (17.0, 18.0, 17.5), (18.0, 20.0, None),
+                                                                                  (20.0, HULL_X1, None)]
     wq = []
     for side in (1, -1):
         y = side * 2.20
@@ -1483,8 +1495,8 @@ def _sl_hull():
             a.add(bm_prism(pc, 0.0, 0.10), 'HullCream', mat=T(HULL_X0, 0, 0) @ YZ_TO_XYZ)
     for y_, w_, h_, zc in ((dw + 0.075, 0.15, 2.45, 1.225), (-dw - 0.075, 0.15, 2.45, 1.225), (0, 2 * dw + 0.30, 0.15, 2.375)):
         a.add(bm_box(0.03, w_, h_, 0.008, 1), 'PanelSlate', (HULL_X0 - 0.015, y_, zc))
-    # seams at every rib (hold 0-1200 every 2 m, cabin 1200-1800)
-    for xs in (0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0):
+    # seams at every rib (hold 0-1200 every 2 m, cabin 1200-2000)
+    for xs in (0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0):
         rws = []
         for d in (-0.003, 0.003):
             row = []
@@ -1505,6 +1517,10 @@ def _sl_hull():
     ga = math.asin(0.50 / SH_OR)
     for nm, x_, side in (('Hold', 11.0, 1), ('CabinPort', 15.0, 1), ('CabinStarboard', 17.0, -1)):
         a.socket(f'Zone_{nm}_Out', mat=m_on((x_, side * SH_OR * math.cos(ga), SH_WALL + 0.50), (1, 0, 0), (0, side * math.cos(ga), math.sin(ga))))
+    # cabin refit: the windowless service bay 1900 carries a Gibby roundel each side on the porthole line (+X out of the
+    # hull, +Z up; port = Blender +Y)
+    for nm, side in (('Roundel_Port', 1), ('Roundel_Stbd', -1)):
+        a.socket(nm, mat=sock_xz(Vector((19.0, side * (SH_OR + 0.001), PH_Z)), (0, side, 0), (0, 0, 1)))
     # collision
     a.col((HULL_X1 - HULL_X0, 3.80, 0.20), ((HULL_X0 + HULL_X1) / 2, 0, -0.10))
     for side in (1, -1):
@@ -2096,6 +2112,7 @@ def ship_meshes():
     _sl_bulkhead_a()
     _sl_cabin_segment(False)
     _sl_cabin_segment(True)
+    _sl_cabin_segment('solid')
     _sl_bulkhead_b()
     _sl_inner_door()
     _sl_hull()                     # first: the cone surface (the shell and console clamp to it) blends from its section
@@ -2126,7 +2143,7 @@ def ship_meshes():
 
 # ================================================================ post build: budgets and the static checks
 SL_BUDGET = {'SM_Ship_HoldSegment': 7000, 'SM_Ship_AftBulkhead': 1500, 'SM_Ship_BulkheadA': 2000, 'SM_Ship_CabinSegment': 3800,
-             'SM_Ship_CabinSegment_Twin': 4600, 'SM_Ship_BulkheadB': 1500, 'SM_Ship_CockpitShell': 6000,
+             'SM_Ship_CabinSegment_Twin': 4600, 'SM_Ship_CabinSegment_Solid': 3000, 'SM_Ship_BulkheadB': 1500, 'SM_Ship_CockpitShell': 6000,
              'SM_FlightDeck_WindshieldGlass': 300, 'SM_FlightDeck_DockReticle': 400, 'SM_FlightDeck_Console': 3500,
              'SM_HullBoard_RoofMount': 200, 'SM_Zone_Windshield_Cracked': 300, 'SM_Zone_Windshield_Shattered': 800,
              'SM_Zone_Windshield_Patched': 1300, 'SM_Zone_Windshield_Taped': 600, 'SM_ShipExt_Hull': 6000,
@@ -2144,7 +2161,7 @@ def ship_post_build():
         flag = '' if b is None or a.tris <= b else '  OVER'
         print(f'LAYOUT TRIS {nm}: {a.tris}' + (f' / {b}{flag}' if b else ' (no budget line)'))
     inside = [('SM_Ship_HoldSegment', 3), ('SM_Ship_AftBulkhead', 1), ('SM_Ship_BulkheadA', 1), ('SM_Ship_CabinSegment', 1),
-              ('SM_Ship_CabinSegment_Twin', 2), ('SM_Ship_BulkheadB', 1), ('SM_Ship_CockpitShell', 1), ('SM_FlightDeck_Console', 1),
+              ('SM_Ship_CabinSegment_Twin', 2), ('SM_Ship_CabinSegment_Solid', 1), ('SM_Ship_BulkheadB', 1), ('SM_Ship_CockpitShell', 1), ('SM_FlightDeck_Console', 1),
               ('SM_FlightDeck_PilotSeat', 1), ('SM_FlightDeck_CopilotSeat', 1), ('SM_HullBoard', 1), ('SM_HullBoard_RoofMount', 1),
               ('SM_FlightDeck_WindshieldGlass', 1), ('SM_CockpitDoor_Leaf', 1), ('SM_Airlock_InnerDoor_Frame', 1),
               ('SM_Airlock_InnerDoor_Leaf', 1)]
@@ -2263,14 +2280,14 @@ SLV = {}                                       # render toggles
 SL_EYES = {}
 
 
-def place_reel_at(B, side, line=0.0, lock=False):
+def place_reel_at(B, side, line=0.0, lock=False, num=None):
     nm = 'SM_TetherReel_Body' if side == 'Fore' else 'SM_TetherReel_Body_Aft'
     inst(nm, B)
     inst('SM_TetherReel_Drum', B @ R(360 * line * 2500 / 107, 0, 0))
     inst('SM_TetherReel_Crank', B @ esk(nm, 'Crank') @ R(-60 * line * 23, 0, 0))
     inst('SM_TetherReel_Lever', B @ esk(nm, 'Lever') @ R(0, 40 if lock else -40, 0))
     inst('SM_TetherReel_Needle', B @ esk(nm, 'Needle') @ R(0, 0, dial_angle(1.0 - line)))
-    inst('SM_TetherReel_Number_' + ('2' if side == 'Fore' else '1'), B @ esk(nm, 'Number'))
+    inst('SM_TetherReel_Number_' + (str(num) if num else ('2' if side == 'Fore' else '1')), B @ esk(nm, 'Number'))
 
 
 def sl_deck(CN):
@@ -2325,21 +2342,24 @@ def place_interior(B):
     inst('SM_Ship_BulkheadA', BA)
     AF = BA @ sk('SM_Ship_BulkheadA', 'InnerDoor')
     place_door(AF, 0.0, 0, True)
-    for k, side in ((1, 'Aft'), (2, 'Fore')):
+    for k, side in ((1, 'Fore'), (2, 'Fore')):          # cabin refit (plan 19.4): both reels in the same pose, dial to the cabin
         WM = BA @ sk('SM_Ship_BulkheadA', f'Reel_{k}')
         inst('SM_TetherReel_WallMount', WM)
-        place_reel_at(WM @ sk('SM_TetherReel_WallMount', 'Reel'), side)
+        place_reel_at(WM @ sk('SM_TetherReel_WallMount', 'Reel'), side, num=k)
+        SHIPL[f'reel_{k}'] = WM @ sk('SM_TetherReel_WallMount', 'Reel')
     CP = BA @ sk('SM_Ship_BulkheadA', 'CyclePanel')
     place_panel(CP, 'Lamp_Sealed')
     ev_lens('SM_Airlock_Lens_Orange', CP @ esk('SM_Airlock_CyclePanel', 'Lamp_Loose'), True)
     inst('SM_Ship_CabinSegment', B @ T(12.0, 0, 0))
     inst('SM_Ship_CabinSegment_Twin', B @ T(14.0, 0, 0))
     inst('SM_Ship_CabinSegment_Twin', B @ T(16.0, 0, 0))
-    BB = B @ T(18.0, 0, 0)
+    inst('SM_Ship_CabinSegment_Solid', B @ T(18.0, 0, 0))          # cabin refit: the service bay
+    BB = B @ T(18.0 + NOSE_DX, 0, 0)
+    SHIPL['bulkhead_b'] = BB
     inst('SM_Ship_BulkheadB', BB)
     SLV['door_open'] = inst('SM_CockpitDoor_Leaf', BB @ sk('SM_Ship_BulkheadB', 'DoorLeaf') @ T(0, -1.05, 0))
     inst('SM_Cabin_CeilingHatch', B @ T(15.0, 0, HATCH_Z) @ R(180, 0, 0))
-    CK = B @ T(CK_X0, 0, 0)
+    CK = B @ T(CK_X0 + NOSE_DX, 0, 0)
     inst('SM_Ship_CockpitShell', CK)
     E, C = sl_deck(CK @ sk('SM_Ship_CockpitShell', 'Console'))
     RM = CK @ sk('SM_Ship_CockpitShell', 'BoardMount')
@@ -2368,8 +2388,12 @@ def place_interior(B):
 
 
 def place_exterior(B):
-    for nm in ('SM_ShipExt_Hull', 'SM_ShipExt_NoseCone', 'SM_ShipExt_Wing', 'SM_ShipExt_RearDoorRing'):
+    for nm in ('SM_ShipExt_Hull', 'SM_ShipExt_Wing', 'SM_ShipExt_RearDoorRing'):
         inst(nm, B)
+    inst('SM_ShipExt_NoseCone', B @ T(NOSE_DX, 0, 0))             # cabin refit: the cone actor 200 forward
+    if 'SM_ShipExt_Roundel' in ASSETS:
+        for sk_ in ('Roundel_Port', 'Roundel_Stbd'):
+            inst('SM_ShipExt_Roundel', B @ sk('SM_ShipExt_Hull', sk_))
     inst('SM_ShipExt_Fin', B @ T(0, 0, 0.10))
     MS = B @ T(4.50, 0, SH_WALL + SH_OR)
     inst('SM_ShipExt_AntennaMast', MS)
@@ -2431,21 +2455,23 @@ def sl_write_rails():
 
 
 def cone_surf(X, y):
-    if X <= 18.50:
+    if X <= 18.50 + NOSE_DX:
         a = math.degrees(math.acos(max(-1.0, min(1.0, y / SH_OR))))
         return arcS(X, a)
-    ph = cone_at_y(X * 100, y)
-    return (cone_pt(X * 100, ph), cone_norm(X * 100, ph))
+    Xc = X - NOSE_DX                               # the cone is built in the old frame and placed NOSE_DX forward
+    ph = cone_at_y(Xc * 100, y)
+    return (cone_pt(Xc * 100, ph) + Vector((NOSE_DX, 0, 0)), cone_norm(Xc * 100, ph))
 
 
-SL_TX, SL_XS = 21.80, 18.40                       # windshield top rail X; where the spurs leave the flanks (the cone ring)
+SL_REACH = 29.0                                   # the rail path rule, m (plan 19.7: TetherLengthCm 3200; was 27)
+SL_TX, SL_XS = 21.80 + NOSE_DX, 18.40 + NOSE_DX   # windshield top rail X; where the spurs leave the flanks (the cone ring)
 
 
 def surf_proj(q):
     """(point, normal) on the hull or cone straight out from the section centre through q (Blender metres, HF origin):
     a chord projected this way is close to the shortest line over the skin."""
-    X = q.x * 100.0
-    if q.x <= 18.50:
+    X = (q.x - NOSE_DX) * 100.0
+    if q.x <= 18.50 + NOSE_DX:
         return arcS(q.x, math.degrees(math.atan2(q.z - SH_WALL, q.y)))
     zc = cone_free(X, 0.0)[1].z
     tgt = math.degrees(math.atan2(q.z - zc, q.y))
@@ -2453,7 +2479,7 @@ def surf_proj(q):
     for _ in range(8):
         v = cone_pt(X, ph)
         ph += tgt - math.degrees(math.atan2(v.z - zc, v.y))
-    return (cone_pt(X, ph), cone_norm(X, ph))
+    return (cone_pt(X, ph) + Vector((NOSE_DX, 0, 0)), cone_norm(X, ph))
 
 
 def sl_rails():
@@ -2480,11 +2506,11 @@ def sl_rails():
         top_, bot_ = Vector((XA, sd * LY1, TOPZ)), Vector((XA, sd * LY0, 1.15 + (TOPZ - 1.15) * LY0 / LY1))
         sl_run(f'arch leg {"port" if sd > 0 else "starboard"}', [(top_, NX), (bot_, NX)], hoop_end=True)
         tjunction(top_, NX, Vector((0, 1, 0)), bot_ - top_)
-    XC = 18.40
+    XC = 18.40 + NOSE_DX                         # cabin refit: the flank lines run 2 m further to the moved cone ring
     for a_, nm in ((30, 'flank port'), (150, 'flank starboard')):
         e_, n0 = arcS(XA, a_)
         sl_run(nm, [(Vector((XA, e_.y * 2.13 / SH_OR, e_.z - (SH_OR - 2.13) * n0.z)), NX)]
-               + wrap_edge(e_, NX, n0) + [arcS(x, a_) for x in (0.10, 2.0, 4.20, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, XC)])
+               + wrap_edge(e_, NX, n0) + [arcS(x, a_) for x in (0.10, 2.0, 4.20, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, XC)])
         tjunction(Vector((XA, e_.y * 2.13 / SH_OR, e_.z - (SH_OR - 2.13) * n0.z)), NX, Vector((0, -n0.z, n0.y)), Vector((0, n0.y, n0.z)))
     XO = 4.20
     sl_run('cross-over', [arcS(XO, a_) for a_ in range(30, 151, 10)])
@@ -2555,7 +2581,7 @@ def sl_rail_checks():
                 if j not in dist:
                     heapq.heappush(h, (d + w, j))
         return dist
-    cs = dict(ASSETS['SM_ShipExt_NoseCone'].sockets)
+    cs = {k_: T(NOSE_DX, 0, 0) @ m_ for k_, m_ in ASSETS['SM_ShipExt_NoseCone'].sockets}     # the cone placed NOSE_DX forward
     jobs = {'EngineBay plate': hf(-10, 158, 120), 'Pod port JobPoint': Vector((0.40 + POD_DX, POD_Y - POD_R - 0.005, POD_Z)),
             'Pod starboard JobPoint': Vector((0.40 + POD_DX, -(POD_Y - POD_R - 0.005), POD_Z)),
             'Pod port Dent': Vector((0.40 + POD_DX, POD_Y, POD_Z + POD_R)),
@@ -2563,10 +2589,10 @@ def sl_rail_checks():
             'CabinStarboard plate': Vector((17.0, -2.142, 2.0)), 'Mast base': Vector((4.50, 0, SH_WALL + SH_OR + 0.04)),
             'Mast DishSeat': Vector((4.50, 0, SH_WALL + SH_OR + 1.06)), 'Nose Dent': cs['Dent'].translation,
             'Nose JobPoint / PlateSeat_Out (copilot pane hole)': cs['JobPoint'].translation,
-            'Pilot pane middle (junk tray)': PF_S @ Vector((-0.50, 0.50, -0.002)),
-            'Copilot pane middle': PF_S @ Vector((0.50, 0.50, -0.002))}
+            'Pilot pane middle (junk tray)': PF_S @ Vector((-0.50, 0.50, -0.002)) + Vector((NOSE_DX, 0, 0)),
+            'Copilot pane middle': PF_S @ Vector((0.50, 0.50, -0.002)) + Vector((NOSE_DX, 0, 0))}
     hole_ = cs['JobPoint'].translation                # LAYOUT NOSEJOB: a 60 x 60 plate on the seat must clear the rails
-    cl = min(seg_dist(hole_ + WS_U * a_ * 0.30 + WS_V * b_ * 0.30 - WS_N * 0.02, Q[k], Q[k + 1])
+    cl = min(seg_dist(hole_ + WS_U * a_ * 0.30 + WS_V * b_ * 0.30 - WS_N * 0.02, Q[k], Q[k + 1])     # hole_: already moved
              for a_ in (-1, 0, 1) for b_ in (-1, 0, 1) for Q in SL_AX.values() for k in range(len(Q) - 1))
     print(f'LAYOUT NOSEJOB seat on the copilot pane HF ({hole_.x * 100:.0f}, {-hole_.y * 100:.0f}, {hole_.z * 100:.0f}): a 60 x 60 plate on it clears every rail by {cl * 100:.0f} cm (>= 8)')
     dists = {k: dijkstra(v) for k, v in DRINGS.items()}
@@ -2575,10 +2601,11 @@ def sl_rail_checks():
         ni = min(range(len(nodes)), key=lambda i: (nodes[i][1] - p).length)
         pl = sorted((dd.get(ni, 999.0), dn) for dn, dd in dists.items())
         print(f'LAYOUT REACH {jn}: {best[0] * 100:.0f} cm from the rail ({best[1]}) {"ok" if best[0] <= 0.80 else "FAR"}; '
-              f'LAYOUT RAIL path {pl[0][0]:.1f} m from the {pl[0][1]} ({pl[1][0]:.1f} m from the other) {"ok" if pl[0][0] <= 27.0 else "OVER"}')
+              f'LAYOUT RAIL path {pl[0][0]:.1f} m from the {pl[0][1]} ({pl[1][0]:.1f} m from the other) {"ok" if pl[0][0] <= SL_REACH else "OVER"}')
     # LAYOUT PATH: Tools/Tests/eva/eva_reach.py's metric (the level check): D-ring -> the rear door's DoorPlane centre ->
     # any rail sample within 2 m -> along the rails (samples every 10 cm, hops under 35 cm between runs) to the rail
-    # sample nearest the job, + the straight reach from there. Rule 27 m (plan section 18's nose target is 27 m too).
+    # sample nearest the job, + the straight reach from there. Rule SL_REACH (29 m since the cabin refit, plan 19.7: the
+    # 32 m line; it was 27 m on the 30 m line).
     dp = Vector((HULL_X0, 0, 1.15))                # SM_ShipExt_RearDoorRing DoorPlane
     smp, sadj, runs_ = [], {}, []
     for nm, Q in SL_AX.items():
@@ -2615,7 +2642,7 @@ def sl_rail_checks():
         i = min(sd_, key=lambda i: (smp[i] - p).length)
         r_ = (smp[i] - p).length
         worst = max(worst, (sd_[i] + r_, jn))
-        print(f'LAYOUT PATH {jn}: {sd_[i] + r_:.2f} m (last reach {r_ * 100:.0f} cm) {"ok" if sd_[i] + r_ <= 27.0 else "OVER 27"}')
+        print(f'LAYOUT PATH {jn}: {sd_[i] + r_:.2f} m (last reach {r_ * 100:.0f} cm) {"ok" if sd_[i] + r_ <= SL_REACH else f"OVER {SL_REACH:.0f}"}')
     print(f'LAYOUT PATH worst {worst[0]:.2f} m ({worst[1]}); D-ring -> DoorPlane {base * 100:.0f} cm')
     tot = 0.0
     for nm, Q in SL_AX.items():
@@ -2651,8 +2678,8 @@ def sl_eye_checks():
                     if el > -10.0:
                         bad_cone += 1
                         bad_x.append(round(p.x * 100))
-        rails = sum(through_front(E, Q[k].lerp(Q[k + 1], t)) for Q in SL_AX.values() for k in range(len(Q) - 1)
-                    for t in (0.0, 0.25, 0.5, 0.75))
+        rails = sum(through_front(E, Q[k].lerp(Q[k + 1], t) - Vector((NOSE_DX, 0, 0))) for Q in SL_AX.values() for k in range(len(Q) - 1)
+                    for t in (0.0, 0.25, 0.5, 0.75))           # the rails back into the cockpit's own (old) frame
         B = SHIPL['board']
         brd = sum(through_front(E, B @ Vector((x, y, 0.08))) for x in (-0.175, 0.0, 0.175) for y in (-0.6, 0.0, 0.6))
         print(f'LAYOUT {en}: {bad_cone} cone samples forward of the outer sill frame in the middle zone above -10 deg (highest {worst:.1f} deg); '
@@ -2698,7 +2725,7 @@ def sl_seethrough_check(verbose=True):
     preview cards excluded. Returns {eye: leaks}."""
     from mathutils.bvhtree import BVHTree
     dg = bpy.context.evaluated_depsgraph_get()
-    C0 = SLM @ hf(2150, 0, 100)
+    C0 = SLM @ (hf(2150, 0, 100) + Vector((NOSE_DX, 0, 0)))
     verts, polys, owner = [], [], []
     for o in SLC.all_objects:
         if o.type != 'MESH' or o.name.startswith('pv_'):
@@ -2742,7 +2769,7 @@ def sl_seethrough_check(verbose=True):
             p0 = loc + d * 0.0005
         return False, first_back, None
     for en, hfp in SEE_EYES.items():
-        E = SL_EYES[en].translation if hfp is None else SLM @ hf(*hfp)
+        E = SL_EYES[en].translation if hfp is None else SLM @ (hf(*hfp) + Vector((NOSE_DX, 0, 0)))
         leaks, thru, n = [], {}, 0
         for azs, els, st in fans:
             for az_ in azs:
@@ -2779,7 +2806,7 @@ def ship_previews():
     start = {o.name for o in PREVIEW.objects}
     E, C, G, HBm = place_interior(SLM)
     SL_EYES.update({'pilot': E, 'copilot': C, 'glass': G, 'board': HBm,
-                    'console': SLM @ T(CK_X0, 0, 0) @ sk('SM_Ship_CockpitShell', 'Console')})
+                    'console': SLM @ T(CK_X0 + NOSE_DX, 0, 0) @ sk('SM_Ship_CockpitShell', 'Console')})
     place_exterior(SLM)
     keep = SHIP
     SHIP = SLM
@@ -2824,8 +2851,9 @@ def ship_renders():
         lamp((x, 0, 2.7), 150)
     for x in (13.0, 16.0):
         lamp((x, 0, 2.6), 110)
-    lamp((18.8, 0, 2.7), 70)
-    lamp((20.4, 0.0, 1.9), 25)
+    lamp((19.0, 0, 2.6), 110)                    # cabin refit: the service bay
+    lamp((18.8 + NOSE_DX, 0, 2.7), 70)
+    lamp((20.4 + NOSE_DX, 0.0, 1.9), 25)
     W = lambda v: tuple(SLM @ Vector(v))
 
     def view(fname, E, fwd, hfov=90.0, pitch=0.0):
@@ -2859,11 +2887,11 @@ def ship_renders():
     if depot:
         depot.hide_render = True                           # the seat-eye views' depot card: kept out of the exterior tiles
     # ---- 30: exterior
-    ts((32.0, 14.0, 7.0), (12.0, 0, 1.2), 30)              # front three-quarter, port
-    ts((9.0, 30.0, 2.0), (9.0, 0, 1.4), 24)                 # port side
+    ts((34.0, 14.0, 7.0), (13.0, 0, 1.2), 30)              # front three-quarter, port
+    ts((10.0, 32.0, 2.0), (10.0, 0, 1.4), 24)               # port side
     ts((-9.0, -9.0, 3.5), (2.0, 0, 1.4), 26)                # rear three-quarter: the door ring and the arch
-    ts((9.5, 0.01, 46.0), (9.5, 0, 0), 30)                  # top down: the rails
-    ts((27.0, -3.0, 2.2), (22.0, 0, 1.4), 30)               # the nose and the windshield
+    ts((10.5, 0.01, 48.0), (10.5, 0, 0), 30)                # top down: the rails
+    ts((27.0 + NOSE_DX, -3.0, 2.2), (22.0 + NOSE_DX, 0, 1.4), 30)   # the nose and the windshield
     ts((-1.9, 6.2, 0.6), (1.0, 3.0, 0.1), 28)               # the port pod (78 forward) and the edge drop
     contact_sheet(tiles, 3, '30_ShipExterior.png', '30_ShipExterior_Gray.png')
     tiles.clear()
@@ -2872,10 +2900,10 @@ def ship_renders():
     # ---- 31: interior
     ts((0.6, -0.4, 1.65), (11.0, 0.3, 1.2), 18)             # the hold from the rear door
     ts((15.2, -0.9, 1.65), (12.2, 0.9, 1.3), 18)            # bulkhead A from the cabin: the EVA corner
-    ts((12.6, -0.6, 1.65), (18.0, 0.2, 1.3), 18)            # the cabin forward to bulkhead B
-    ts((17.3, 0.0, 1.62), (21.8, 0.0, 1.3), 18)             # the cockpit from the door
+    ts((12.6, -0.6, 1.65), (20.0, 0.2, 1.3), 18)            # the cabin forward to bulkhead B
+    ts((17.3 + NOSE_DX, 0.0, 1.62), (21.8 + NOSE_DX, 0.0, 1.3), 18)   # the cockpit from the door
     ts((15.0, -0.35, 1.7), (15.0, 0.0, 3.5), 30)            # the pillbox ceiling hatch, from below
-    ts((20.4, -0.95, 1.55), (21.4, -0.62, 0.95), 26)        # the copilot's side: seat, card, DOORS & AIR
+    ts((20.4 + NOSE_DX, -0.95, 1.55), (21.4 + NOSE_DX, -0.62, 0.95), 26)   # the copilot's side: seat, card, DOORS & AIR
     contact_sheet(tiles, 3, '31_ShipInterior.png', '31_ShipInterior_Gray.png')
     tiles.clear()
     # ---- 32: seat eyes (90 deg horizontal FOV, 16:9), level and at -8
@@ -2899,7 +2927,7 @@ def ship_renders():
         tv(C, hole - C, 60.0)
         show([st], False)
     show(['Shattered', 'Junk'], True)
-    ts((24.2, -1.6, 2.9), (22.1, -0.1, 1.3), 30)            # outside: the shattered copy and the junk
+    ts((24.2 + NOSE_DX, -1.6, 2.9), (22.1 + NOSE_DX, -0.1, 1.3), 30)   # outside: the shattered copy and the junk
     show(['Shattered', 'Junk'], False)
     tv(C, bd - C, 50.0)                                       # the board, lamps lit, from the copilot
     ts((11.0, -0.6, 1.5), (11.0, 2.0, 1.6), 22)               # Hold panel (port 1100), Holed
@@ -2932,10 +2960,10 @@ def dash_culled_sheet():
                 mats[sl.material] = sl.material.use_backface_culling
                 sl.material.use_backface_culling = True
     lights = []
-    for x, e in ((13.0, 110), (16.0, 110), (18.8, 70), (20.4, 25)):
+    for x, e in ((13.0, 110), (16.0, 110), (18.8 + NOSE_DX, 70), (20.4 + NOSE_DX, 25)):
         pl = bpy.data.lights.new(f'DCLamp{len(lights)}', 'POINT'); pl.energy = e; pl.color = lin('FFF6D8')[:3]; pl.shadow_soft_size = 0.3
         po = bpy.data.objects.new(pl.name, pl); scene.collection.objects.link(po)
-        po.location = tuple(SLM @ Vector((x, 0, 1.9 if x > 20 else 2.6)))
+        po.location = tuple(SLM @ Vector((x, 0, 1.9 if x > 20 + NOSE_DX else 2.6)))
         lights.append(po)
     scene.render.resolution_x, scene.render.resolution_y = 800, 450
     tiles = []
@@ -2956,9 +2984,10 @@ def dash_culled_sheet():
     tv(E, 0, -12, 90)                                   # the pilot's dash (Jake's view)
     tv(C, 0, -12, 90)                                   # the copilot's dash
     tv(E, -40, 4, 70)                                   # the pilot across to the copilot's hinge corner and side pane
-    tv(SLM @ hf(*SEE_EYES['standing']), 0, -14, 70)     # standing behind the seats
-    tv(SLM @ hf(*SEE_EYES['standing_pilot']), 70, -40, 80)   # the floor edge by the pilot's seat
-    tv(SLM @ hf(*SEE_EYES['standing_copilot']), 25, -14, 60)  # the sill corner, copilot side
+    ND_ = Vector((NOSE_DX, 0, 0))
+    tv(SLM @ (hf(*SEE_EYES['standing']) + ND_), 0, -14, 70)     # standing behind the seats
+    tv(SLM @ (hf(*SEE_EYES['standing_pilot']) + ND_), 70, -40, 80)   # the floor edge by the pilot's seat
+    tv(SLM @ (hf(*SEE_EYES['standing_copilot']) + ND_), 25, -14, 60)  # the sill corner, copilot side
     contact_sheet(tiles, 2, '36_DashCulled.png', '36_DashCulled_Gray.png')
     for m, v in mats.items():
         m.use_backface_culling = v

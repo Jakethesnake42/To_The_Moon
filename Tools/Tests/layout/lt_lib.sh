@@ -1,6 +1,7 @@
 #!/bin/bash
 # Ship layout (L1-L4) test helpers (source me). Builds on eva_lib.sh. New ship (Docs/ShipLayout_Plan.md): the hold is the
-# airlock, world Y -400 (rear door) .. -1600 (bulkhead A, inner door), cabin -1600 .. -2200, cockpit forward of -2200.
+# airlock, world Y -400 (rear door) .. -1600 (bulkhead A, inner door), cabin -1600 .. -2400, cockpit forward of -2415
+# (cabin refit, ShipLayout_Plan section 19: was cabin to -2200, cockpit from -2215).
 # Outside is Y > -400. Shots go to Saved/Shots/ShipLayout/tests/<name>_{server,client1,both}.png.
 source /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests/eva/eva_lib.sh
 SH=/c/Users/Mulli/Projects/To_the_Moon/Saved/Shots/ShipLayout/tests

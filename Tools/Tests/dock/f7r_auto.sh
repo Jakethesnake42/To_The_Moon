@@ -7,7 +7,7 @@ cd /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests/dock; source f7_lib.sh
 loadf7; M=$(mark); M0=$M; echo "MARK $M"; T=${TAG:-r}
 $B "server|EvaSuit off" "client|EvaSuit off"; sleep 0.5
 FIELD=off lcruise
-py "d.teleport('server', -58, -2420, -90)"; sleep 0.5; py "p.use('server','FD_PilotSeat')"; sleep 2
+py "d.teleport('server', -58, -2620, -90)"; sleep 0.5; py "p.use('server','FD_PilotSeat')"; sleep 2
 py "d.teleport('client', 152, -1830, 90)"; sleep 0.5; py "d.look_at('client', (152,-1644,190), keep=True)"
 toarrive $M 120; echo "ARRIVE $(mark)"
 $B "server|DockAuto ${OUTCOME:-clean}"; py "f7.crate_watch(30, 1.0, 'AP'); f7.gate_at(300)"

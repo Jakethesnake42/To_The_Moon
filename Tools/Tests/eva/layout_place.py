@@ -8,6 +8,8 @@
 # F6b: thruster pods are AEvaThrusterPod actors, the dish an AEvaAntennaMount, the tool board an AEvaToolBoard; every zone
 # actor's OuterJob is snapped onto its exterior socket (DZ_ThrusterLeft / _Right / DZ_Antenna are AShipPartZoneActor).
 # HF (hull frame, cm, +X nose, +Y starboard, floor = 0) -> world: (HF Y, -400 - HF X, HF Z + 35), yaw -90.
+# Cabin refit C3 (Docs/ShipLayout_Plan.md section 19, 18 Dec): the cabin runs HF 1230..2000 (new windowless service bay
+# 1900, SM_Ship_CabinSegment_Solid at 1800); bulkhead B, the cockpit and the nose cone are 200 further forward (NOSE_DX).
 import csv, math
 import unreal
 
@@ -36,6 +38,7 @@ def rzx(z, x):
 
 
 HF = TF((0, -400, 35), R(yaw=-90))
+NOSE_DX = 200.0   # cabin refit: everything from bulkhead B forward (the cone and cockpit meshes keep their old frame)
 
 
 def at_hf(x, y, z, rot=None, scale=(1, 1, 1)):
@@ -124,22 +127,28 @@ bA = place_mesh('SM_Ship_BulkheadA', at_hf(1200, 0, 0), 'SL_BulkheadA', 'Ship/Ca
 place_mesh('SM_Ship_CabinSegment', at_hf(1200, 0, 0), 'SL_CabinSegment', 'Ship/Cabin')
 for i, x in enumerate((1400, 1600)):
     place_mesh('SM_Ship_CabinSegment_Twin', at_hf(x, 0, 0), 'SL_CabinTwin_%d' % (i + 1), 'Ship/Cabin')
-bB = place_mesh('SM_Ship_BulkheadB', at_hf(1800, 0, 0), 'SL_BulkheadB', 'Ship/Cabin').get_actor_transform()
+place_mesh('SM_Ship_CabinSegment_Solid', at_hf(1800, 0, 0), 'SL_CabinSolid', 'Ship/Cabin')   # refit: bay 1900, the service bay
+bB = place_mesh('SM_Ship_BulkheadB', at_hf(1800 + NOSE_DX, 0, 0), 'SL_BulkheadB', 'Ship/Cabin').get_actor_transform()
 place_mesh('SM_Cabin_CeilingHatch', at_hf(1500, 0, 342, R(roll=180)), 'SL_CeilingHatch', 'Ship/Cabin')
-shell_a = place_mesh('SM_Ship_CockpitShell', at_hf(1815, 0, 0), 'SL_CockpitShell', 'Ship/Cockpit')
+shell_a = place_mesh('SM_Ship_CockpitShell', at_hf(1815 + NOSE_DX, 0, 0), 'SL_CockpitShell', 'Ship/Cockpit')
 # Cockpit door sill (Jake, 18 Dec): the cabin floor ends at HF 1800, the cockpit shell's at 1815 and bulkhead B's doorway
 # has no floor, so a 15 cm slot showed through to space. A 16 cm slice of the cabin segment (same palette floor, strip and
 # teal edges; its walls and ceiling sit inside bulkhead B, its skin under EVA_ShipExt_Hull) fills HF 1799.5-1815.5, 1 mm low
 # so it never z-fights the floors it overlaps.
-place_mesh('SM_Ship_CabinSegment_Twin', at_hf(1799.5, 0, -0.1, None, (0.08, 1, 1)), 'SL_CockpitDoorSill', 'Ship/Cabin')
+place_mesh('SM_Ship_CabinSegment_Twin', at_hf(1799.5 + NOSE_DX, 0, -0.1, None, (0.08, 1, 1)), 'SL_CockpitDoorSill', 'Ship/Cabin')
 shell = shell_a.get_actor_transform()
 mount_a = place_mesh('SM_HullBoard_RoofMount', on('SM_Ship_CockpitShell', 'BoardMount', shell), 'SL_BoardRoofMount', 'Ship/Cockpit')
 glass = on('SM_Ship_CockpitShell', 'Glass', shell)
 console_w = on('SM_Ship_CockpitShell', 'Console', shell)
 
 # ---- 3. the exterior (EVA_ labels: eva_reach.py reads them)
-for n in ('SM_ShipExt_Hull', 'SM_ShipExt_NoseCone', 'SM_ShipExt_Wing', 'SM_ShipExt_RearDoorRing'):
+for n in ('SM_ShipExt_Hull', 'SM_ShipExt_Wing', 'SM_ShipExt_RearDoorRing'):
     place_mesh(n, HF, 'EVA_' + n[3:], 'Exterior')
+CONE = at_hf(NOSE_DX, 0, 0)   # refit: the cone actor 200 forward; its socket children (5 NOSE, job point, plate seat) follow
+place_mesh('SM_ShipExt_NoseCone', CONE, 'EVA_ShipExt_NoseCone', 'Exterior')
+# refit: a Gibby roundel on each flank of the windowless bay 1900 (SL_: not an EVA_ reach obstacle; no collision)
+for sk_ in ('Roundel_Port', 'Roundel_Stbd'):
+    place_mesh('SM_ShipExt_Roundel', on('SM_ShipExt_Hull', sk_, HF), 'SL_' + sk_, 'Exterior')
 ring = acts()['EVA_ShipExt_RearDoorRing']
 place_mesh('SM_ShipExt_Fin', at_hf(0, 0, 10), 'EVA_ShipExt_Fin', 'Exterior')
 mast_a = place_mesh('SM_ShipExt_AntennaMast', at_hf(450, 0, 370), 'EVA_ShipExt_AntennaMast', 'Exterior')
@@ -205,7 +214,7 @@ console.call_method('SnapLinkedActors')
 move('PF_LaunchKey', on('SM_FlightDeck_Console', 'LaunchKey', console_w), 'Preflight')
 move('PF_GyroToggle', on('SM_FlightDeck_Console', 'GyroToggle', console_w), 'Preflight')
 move('PF_Check_Gyro', compose(TF((-41.2, -106, 40), R(pitch=-90, yaw=180)), console_w), 'Preflight')
-lamp = get_or_spawn(unreal.EvaCrewOutsideLamp, 'EVA_CrewOutsideLamp', 'Airlock', TF((0, -2500, 150)))
+lamp = get_or_spawn(unreal.EvaCrewOutsideLamp, 'EVA_CrewOutsideLamp', 'Airlock', TF((0, -2500 - NOSE_DX, 150)))
 if lamp:
     lamp.call_method('SnapToConsole')
     LOG.append('moved   EVA_CrewOutsideLamp (SnapToConsole) -> %s' % lamp.get_actor_location())
@@ -230,8 +239,8 @@ def wall_mount(start, end, actor, fallback):
         LOG.append('wall_mount: no hit on %s, fallback' % actor.get_actor_label())
     n = n.normal()
     return TF((p.x + n.x * 0.3, p.y + n.y * 0.3, p.z + n.z * 0.3), ML.make_rot_from_xz(n, V(0, 0, 1)))
-move('FD_Klaxon', wall_mount((0, -2330, 230), (400, -2330, 230), shell_a, ((194.5, -2330, 230), (-0.98, 0, -0.2))), 'Ship/Cockpit')
-pp = move('FD_CockpitExposure', TF((0, -2445, 205), None, (2.0, 2.35, 1.7)), 'Ship/Cockpit')
+move('FD_Klaxon', wall_mount((0, -2330 - NOSE_DX, 230), (400, -2330 - NOSE_DX, 230), shell_a, ((194.5, -2330 - NOSE_DX, 230), (-0.98, 0, -0.2))), 'Ship/Cockpit')
+pp = move('FD_CockpitExposure', TF((0, -2445 - NOSE_DX, 205), None, (2.0, 2.35, 1.7)), 'Ship/Cockpit')
 nose = acts().get('DZ_Nose')
 if nose:
     nose.set_editor_property('mount_actor', shell_a)
@@ -252,7 +261,9 @@ cq = on('SM_Ship_BulkheadB', 'CrewQuarters', bB)
 move('PF_CrewQuarters', TF((cq.translation.x, cq.translation.y, 135), R(yaw=90)), 'Preflight')
 
 # ---- 6. cabin walls: repair locker, suit locker, damage zones
-move('F5_RepairLocker', at_hf(1500, 200, 0), 'Ship/Cabin')              # world (200, -1900, 35) yaw -90: the shadow board is built round the porthole
+# refit (plan 19.3): the port wall of the windowless bay 1900, world (-200, -2300, 35) yaw 90, facing the cabin; the
+# welder and the SHIP POWER outlet on its aft end
+move('F5_RepairLocker', at_hf(1900, -200, 0, R(yaw=180)), 'Ship/Cabin')
 for label, x, y, yaw in (('DZ_Hold', 1100, -200, 180), ('DZ_CabinPort', 1500, -200, 180), ('DZ_CabinStarboard', 1700, 200, 0)):
     move(label, at_hf(x, y, 10, R(yaw=yaw)), 'Ship/Zones')
 # F6b: the zone actors with no inside art (thrusters, antenna), then every zone's outside job point on its exterior socket
@@ -328,15 +339,23 @@ get_or_spawn(unreal.EvaHullPlateRack, 'EVA_HullPlateRack', 'Airlock', TF((-200, 
 # Y -801: a straight-on shot showed the 120.4 cm board 2.2 cm clear of the bay-300 ring and 0.6 cm into the bay-500 ring
 # at -802.5; -801 leaves about 0.8 cm each side (all the room there is; a visible gap needs a narrower board)
 get_or_spawn(unreal.EvaToolBoard, 'EVA_ToolBoard', 'Airlock', TF((-187, -801.0, 105), R(yaw=0)))
-locker = get_or_spawn(unreal.EvaSuitLocker, 'EVA_SuitLocker', 'Airlock', at_hf(1325, -200, 0, R(yaw=90)))   # world yaw 0, +X out of the port wall
-# F6d: the suit colour board (pivot on the wall, +X out). The locker stands in the cabin's port bay just forward of bulkhead
-# A, and the cabin wall beside it is all rib and portholes (the porthole recesses run Y -1820..-1880 and -1920..-1980,
-# Z 105-195), so the board goes on the hold side of the same bulkhead: the flat port wall Y -1530..-1595 between the hold's
-# last porthole and bulkhead A, centre Y -1563, Z 168 (133 above the deck, the top 2 cm under the HOLD panel line), 8 cm clear of the porthole ring and the
-# bulkhead, 1.2 m from the tool board and outside the locker's Use box. Flush on the traced wall.
-hold3 = acts().get('SL_HoldSegment_3')
+# refit (plan 19, calls after C1): 5 cm forward, HF 1330, so reel 1's crank clears the locker by 4.5 cm
+locker = get_or_spawn(unreal.EvaSuitLocker, 'EVA_SuitLocker', 'Airlock', at_hf(1330, -200, 0, R(yaw=90)))   # world yaw 0, +X out of the port wall
+# F6d: the suit colour board (pivot on the wall, +X out, 50 x 36 cm about the pivot). Round 4 (Jake, 18 Dec 2026): on the
+# cabin port wall above EVA_SuitLocker (was on the hold side of bulkhead A), at locker-local (2, 0, 172): world about
+# (-198, -1730, 207). The wall there leans in 7.5 deg (traced normal (0.99, 0, -0.13)), so the board is mounted flush on
+# the traced wall rather than at the locker's upright rotation (upright, its top would sit 4.5 cm inside the wall). Its
+# bottom edge (about Z 187) is 10 cm over the cabinet's top by the wall (Z 174-177 at Y -1755..-1705) and 16 cm over the
+# locker's Use box (Z 171), so the two prompts never fight. Wall clear: no porthole ring or rib between Y -1760 and -1700.
+lt = locker.get_actor_transform()
+bp = ML.transform_location(lt, V(2, 0, 172))
+bo = ML.transform_location(lt, V(-400, 0, 172))
+cab = acts().get('SL_CabinSegment')
+old_board = acts().get('EVA_SuitColourBoard')
+if old_board:   # out of the trace's way on a re-run (the trace must hit the cabin wall, not the board itself)
+    old_board.set_actor_location(V(0, 0, -5000), False, False)
 get_or_spawn(unreal.EvaSuitColourBoard, 'EVA_SuitColourBoard', 'Airlock',
-             wall_mount((0, -1563, 168), (-400, -1563, 168), hold3, ((-199.5, -1563, 168), (1, 0, 0))))
+             wall_mount((bp.x + 198, bp.y, bp.z), (bo.x, bo.y, bo.z), cab, ((bp.x, bp.y, bp.z), (1, 0, 0))))
 for n, x, yaw in ((1, -88, 0), (2, 88, 180)):
     clip = get_or_spawn(unreal.EvaTetherClipPoint, 'EVA_DRing_%d' % n, 'Airlock', TF((x, -430, 170), R(yaw=yaw)))
     mw = on('SM_Ship_BulkheadA', 'Reel_%d' % n, bA)
@@ -345,6 +364,8 @@ for n, x, yaw in ((1, -88, 0), (2, 88, 180)):
     reel.set_editor_property('reel_number', n)
     reel.set_editor_property('mount_locker', None)
     reel.set_editor_property('clip_point', clip)
+    # refit (plan 19.4): both reels in the Fore pose, dial tilted to the cabin (reel 1's class default is the mirrored Aft body)
+    reel.set_editor_property('body_aft_mesh_asset', mesh('SM_TetherReel_Body'))
     clip.set_editor_property('reel', reel)
     reel.set_actor_transform(reel.get_actor_transform(), False, False)
 
@@ -365,16 +386,25 @@ move('PF_FuelNozzle', TF((FP_X, -340.0, FP_Z - 11.0), R(yaw=-90)))
 # ---- 8. volumes and roots
 iv = acts().get('PF_ShipInteriorVolume')
 if iv:
-    iv.set_actor_transform(TF((0, -1550, 200), R(yaw=90)), False, False)   # top Z 365, under the 372-385 ceiling: the
+    iv.set_actor_transform(TF((0, -1650, 200), R(yaw=90)), False, False)   # top Z 365, under the 372-385 ceiling: the
     # loose body guard's 'cabin floor' rescue traces down from the top, and from above the ceiling it lands on the roof
     for c in iv.get_components_by_class(unreal.BoxComponent):
-        c.set_box_extent(V(1150, 215, 165))
-    LOG.append('   PF_ShipInteriorVolume (0,-1550,200) extent (1150,215,165): world Y -400..-2700')
+        c.set_box_extent(V(1250, 215, 165))
+    LOG.append('   PF_ShipInteriorVolume (0,-1650,200) extent (1250,215,165): world Y -400..-2900')
 move('NAV_ExteriorRoot', at_hf(1500, 0, 185), None)   # HF (1500, 0, 185), X arrow to the nose
 ev = acts().get('PF_ShipExteriorVolume')
 if ev:
     ev.set_editor_property('door', door)
     LOG.append('   PF_ShipExteriorVolume +X %s door %s' % (ev.get_actor_forward_vector(), door.get_actor_label()))
+
+# refit: the galley, starboard bay 1900 aft half. Both levels (the same ship; the cargo level had none until round 2)
+fz = get_or_spawn(unreal.GibbyFizzDispenser, 'PX_GibbyFizz', 'Ship/Cabin', TF((165, -2245, 35), R(yaw=180)))
+fz.modify()
+if not fz.get_editor_property('cup_class'):
+    fz.set_editor_property('cup_class', unreal.BlueprintEditorLibrary.generated_class(unreal.load_asset('/Game/Passengers/BP_PaperCup')))
+fzb = fz.get_editor_property('body_mesh')
+if not fzb.static_mesh:
+    fzb.set_static_mesh(mesh('SM_Galley_FizzDispenser'))
 
 # ---- 8b. passenger level only (Docs/ShipLayout_Plan.md section 1 "Cabin", section 17): the cabin props
 if 'PX_Seat_1A' in acts():
@@ -384,9 +414,16 @@ if 'PX_Seat_1A' in acts():
     # the HF 400/600 ribs (ribs reach x 181 at the frame top, so x 102 is as near the wall as it goes). The forward end
     # (HF 950-1150) is the cart bay and the Cart check button. It cannot clear the x 80 tie-down rail (wall to rail is
     # 120 cm, the rack is 156 deep), so it stands 3.5 cm up and its floor plate bridges the 3 cm rail.
-    for label, x, hx in (('PX_Seat_1A', -100, 1550), ('PX_Seat_1B', 100, 1550), ('PX_Seat_2A', -100, 1650),
-                         ('PX_Seat_2B', 100, 1650), ('PX_Seat_3A', -100, 1750), ('PX_Seat_3B', 100, 1750)):
-        move(label, TF((x, -400 - hx, 35), R(yaw=-90)), 'Ship/Cabin/Seats')
+    # refit (plan 19.2): 150 cm pitch, rows at HF 1450 / 1600 / 1750, x +-110 (86 cm aisle); stand points on the aisle
+    # centre line 25 cm nose-ward of the seat: A (port) seats (25, +110, 0), B seats (25, -110, 0) (seat local, yaw -90)
+    for label, x, hx in (('PX_Seat_1A', -110, 1450), ('PX_Seat_1B', 110, 1450), ('PX_Seat_2A', -110, 1600),
+                         ('PX_Seat_2B', 110, 1600), ('PX_Seat_3A', -110, 1750), ('PX_Seat_3B', 110, 1750)):
+        st = move(label, TF((x, -400 - hx, 35), R(yaw=-90)), 'Ship/Cabin/Seats')
+        if st:
+            st.modify()
+            st.set_editor_property('stand_offset', V(25, 110 if x < 0 else -110, 0))
+            sw_ = compose(TF((25, 110 if x < 0 else -110, 0)), st.get_actor_transform()).translation
+            LOG.append('   %s stand point world (%.0f, %.0f)' % (label, sw_.x, sw_.y))
     for label in ('PX_LuggageRack_Floor', 'PX_LuggageRack_Frame'):
         move(label, TF((102, -900, 38.5), R(yaw=90)), 'Ship/Hold')
     move('PX_LuggageRack_Hold', TF((102, -900, 139.5)), 'Ship/Hold')
@@ -396,19 +433,19 @@ if 'PX_Seat_1A' in acts():
         rh.set_editor_property('luggage_rack', True)
         o, e = rh.get_actor_bounds(False)
         LOG.append('   PX_LuggageRack_Hold luggage_rack %s box (%.0f,%.0f,%.0f) +- (%.0f,%.0f,%.0f)' % (rh.get_editor_property('luggage_rack'), o.x, o.y, o.z, e.x, e.y, e.z))
-    move('PX_GibbyFizz', TF((165, -1680, 35), R(yaw=180)), 'Ship/Cabin')       # starboard bay 1300
     move('PX_Dawdle_Porthole', TF((130, -1765, 125)), 'Ship/Cabin')             # starboard bay 1300 porthole
-    move('PX_Dawdle_CockpitDoor', TF((-50, -2165, 125)), 'Ship/Cabin')          # at the cockpit door, cabin side
-    move('PX_CockpitPoint', TF((0, -2154, 125), R(yaw=90)), 'Ship/Cabin')       # 45 cm aft of the cockpit door, as built
-    move('PX_SeatBeltSign', TF((0, -2170, 300)), 'Ship/Cabin')
+    move('PX_Dawdle_CockpitDoor', TF((-50, -2165 - NOSE_DX, 125)), 'Ship/Cabin')          # at the cockpit door, cabin side
+    move('PX_CockpitPoint', TF((0, -2154 - NOSE_DX, 125), R(yaw=90)), 'Ship/Cabin')       # 45 cm aft of the cockpit door, as built
+    move('PX_SeatBeltSign', TF((0, -2170 - NOSE_DX, 300)), 'Ship/Cabin')
     move('PX_SeatBeltSwitch', on('SM_FlightDeck_Console', 'SeatBeltPlate', console_w), 'Ship/Cockpit')
-    move('PF_Check_SeatBelts', TF((-199, -2100, 150), R(pitch=-90)), 'Ship/Cabin')
+    # refit: the port wall there is the repair board now; on bulkhead B's cabin face above the FORE extinguisher, facing aft
+    move('PF_Check_SeatBelts', TF((-110, -2385, 150), R(pitch=-90, yaw=90)), 'Ship/Cabin')
     nb = acts().get('PX_NavMeshBounds')
     if nb:
         sc = nb.get_actor_scale3d()
         o, e = nb.get_actor_bounds(False)
-        nb.set_actor_location(V(0, -860, 150), False, False)
-        nb.set_actor_scale3d(V(sc.x, sc.y * 1390.0 / e.y, sc.z))
+        nb.set_actor_location(V(0, -960, 150), False, False)          # refit: to Y -2450 (bulkhead B)
+        nb.set_actor_scale3d(V(sc.x, sc.y * 1490.0 / e.y, sc.z))
         o, e = nb.get_actor_bounds(False)
         LOG.append('   PX_NavMeshBounds Y %.0f..%.0f' % (o.y - e.y, o.y + e.y))
 
@@ -614,12 +651,12 @@ if star and xroot:
 # ---- 9. F7a (Docs/ShipFlightDamage_Plan.md "F7a build notes: gameplay-coder side")
 # 9a. the fifth hull camera, 5 NOSE, in its chrome pod under the nose cone: spawned on SM_ShipExt_NoseCone's HullCam_Nose
 # socket (added by Tools/Tests/eva/f7a_nose_socket.py), then Snap To Hull (again at BeginPlay).
-ncam = get_or_spawn(unreal.HullCamMount, 'HC_Cam_5_NOSE', 'Exterior', on('SM_ShipExt_NoseCone', 'HullCam_Nose', HF))
+ncam = get_or_spawn(unreal.HullCamMount, 'HC_Cam_5_NOSE', 'Exterior', on('SM_ShipExt_NoseCone', 'HullCam_Nose', CONE))
 ncam.set_editor_property('channel', unreal.HullCamChannel.NOSE)
 ncam.call_method('SnapToHull')
 LOG.append('   HC_Cam_5_NOSE (SnapToHull) -> %s' % ncam.get_actor_location())
 # 9b. the cough's light dip (UFlyDamageFeedbackSubsystem) dims the lights tagged CabinLight: tag every non-static point,
-# spot or rect light inside the hull's box (world X -220..220, Y -2700..-380, Z 0..450) that is not on a pawn, the depot,
+# spot or rect light inside the hull's box (world X -220..220, Y -2900..-380 since the refit, Z 0..450) that is not on a pawn, the depot,
 # the berth, the airlock or a belt sign. (18 Dec: neither test level has any such light; the dome lights are mesh only.)
 SKIP = ('DK_', 'EVA_Airlock', 'Belt', 'Depot', 'Berth')
 ntag = 0
@@ -630,7 +667,7 @@ for l, a in acts().items():
         if not isinstance(c, (unreal.PointLightComponent, unreal.SpotLightComponent, unreal.RectLightComponent)):
             continue
         p = c.get_world_location()
-        if c.mobility != unreal.ComponentMobility.STATIC and -220 <= p.x <= 220 and -2700 <= p.y <= -380 and 0 <= p.z <= 450:
+        if c.mobility != unreal.ComponentMobility.STATIC and -220 <= p.x <= 220 and -2900 <= p.y <= -380 and 0 <= p.z <= 450:
             if 'CabinLight' not in [str(t) for t in a.tags]:
                 a.tags = list(a.tags) + [unreal.Name('CabinLight')]
             ntag += 1
@@ -874,6 +911,10 @@ for l, c, h in MODS:
     m.set_editor_property('area_class', unreal.NavArea_Null)
     o, e = m.get_actor_bounds(False)
     LOG.append('navnull %-22s X %.0f..%.0f Y %.0f..%.0f' % (l, o.x - e.x, o.x + e.x, o.y - e.y, o.y + e.y))
+# The 4th gate queue spot (px_build_level.py: X -150, Y 0/90/180/270) sat on the DELIVERIES pad's null box (Y 200..400,
+# added in stage 13), so P-04 spawned off the NavMesh and never walked aboard. It stands beside the 3rd instead.
+# (A 5th passenger would queue 100 cm behind the last point, on the pad again: rosters are 4.)
+move('PX_PassengerSpawn_3', TF((-245, 180, 125), R(yaw=-90)), 'Gate')
 # The walk back from the lounge targets each seat's stand point (in the aisle in front of the seat); the NavMesh must
 # reach it or the passenger walks a straight line into the lounge walls. The seats' collision (x +-67 from x +-100)
 # leaves a 66 cm aisle for the 70 cm agent, so the NavMesh ended at row 1: the seat meshes stay solid but no longer
@@ -889,16 +930,22 @@ cb = acts().get('PX_NavMeshBounds')
 if cb and 'PX_Seat_1A' in acts():
     o, e = cb.get_actor_bounds(False)
     sc = cb.get_actor_scale3d()
-    cb.set_actor_scale3d(V(sc.x, sc.y * 1440.0 / e.y, sc.z))
-    cb.set_actor_location(V(o.x, -910, o.z), False, False)
+    cb.set_actor_scale3d(V(sc.x, sc.y * 1490.0 / e.y, sc.z))          # refit: the cabin to bulkhead B (Y -2450)
+    cb.set_actor_location(V(o.x, -960, o.z), False, False)
     o, e = cb.get_actor_bounds(False)
     LOG.append('PX_NavMeshBounds (cabin to row 3) Y %.0f..%.0f' % (o.y - e.y, o.y + e.y))
 # Row 3 sits against bulkhead B, so its stand points (Y -2240) are in the cockpit, past the cockpit doorway. The doorway
 # (X -55..+45, about 100 cm) is eroded off the NavMesh by the 35 cm agent (cabin nav ends at Y -2160, cockpit nav starts
 # at Y -2250), so a row-3 passenger who stood up could not path out to shore leave (stuck, re-pathing every 8 s). A
 # two-way nav link through the doorway joins the two islands.
-if 'PX_Seat_3A' in acts():
-    lk = get_or_spawn(unreal.NavLinkProxy, 'PX_NavLink_CockpitDoor', 'Nav', TF((-5, -2200, 35)))
+# Refit (plan 19.9 call 3): the stand points are in the aisle now, so the link is not needed; KEEP_COCKPIT_NAVLINK puts it
+# back at the new doorway (-5, -2400) if a test shows something forward still needs it.
+KEEP_COCKPIT_NAVLINK = False
+if not KEEP_COCKPIT_NAVLINK and 'PX_NavLink_CockpitDoor' in acts():
+    eas.destroy_actor(acts()['PX_NavLink_CockpitDoor'])
+    LOG.append('deleted PX_NavLink_CockpitDoor (refit: row 3 stands in the aisle)')
+if KEEP_COCKPIT_NAVLINK and 'PX_Seat_3A' in acts():
+    lk = get_or_spawn(unreal.NavLinkProxy, 'PX_NavLink_CockpitDoor', 'Nav', TF((-5, -2200 - NOSE_DX, 35)))
     nl = unreal.NavigationLink()
     nl.set_editor_property('left', V(0, 65, 0))
     nl.set_editor_property('right', V(0, -65, 0))
@@ -962,8 +1009,14 @@ for c in rr.get_components_by_class(unreal.StaticMeshComponent):
 #  CabinAft_P  Y -1650 -> -1634 (16 cm): the suit locker starts at Y -1643.7 (the handle was inside it).
 #  CabinAft_S  Y -1650 -> -1634 (16 cm): the Gibby Fizz dispenser starts at Y -1642.4.
 #  Bay1100_P   (on bulkhead A) X -160, not -170: the Hold zone wall panel reaches X -170.3 down to Z 184.6.
+#  Rib1400_P   Y -1800 -> -1806 (refit): the suit locker moved 5 cm forward (HF 1330) and reaches Y -1800.4; the handle
+#              sits just forward of the rib face, 0.6 cm clear of the locker, and Z 175 -> 160 to clear the DZ_CabinPort
+#              wall panel (from Y -1810, down to Z 184.6).
+#  BhdBCabin_P X -180 -> -165 (refit): the repair board (X -199..-174) reaches Y -2390 and the handle stands 10.6 cm off
+#              bulkhead B, so it goes inboard of the board's edge (3.8 cm clear), still outboard of PF_Check_SeatBelts (X -115).
 #  BhdACabin_P Z 175 -> 190 (15 cm): reel 2's body and lever reach X -72 / -65.4 up to Z 165; the door surround ends
-#              at X -65, so the handle sits just over the reel.
+#              at X -65, so the handle sits just over the reel. Z 190 -> 197 (round 2): the ReelDial body's tilted
+#              dial plate overlapped it by 5.4 cm.
 HANDLES = [('RearDoor_P', -146, -415, -90), ('RearDoor_S', 109, -415, -90),
            ('Rib200_P', -188, -600, 0), ('Rib200_S', 188, -600, 180),
            ('Rib400_P', -176, -748.5, 90), ('Bay300_S', 200, -785, 180),
@@ -972,10 +1025,12 @@ HANDLES = [('RearDoor_P', -146, -415, -90), ('RearDoor_S', 109, -415, -90),
            ('Rib1000_P', -188, -1400, 0), ('Rib1000_S', 188, -1400, 180),
            ('Bay1100_P', -160, -1600, 90), ('Bay1100_S', 200, -1570, 180),
            ('BhdAHold_P', -70, -1600, 90), ('BhdAHold_S', 70, -1600, 90),
-           ('BhdACabin_P', -70, -1625, -90, 190), ('BhdACabin_S', 88, -1625, -90, 125),
+           ('BhdACabin_P', -70, -1625, -90, 197), ('BhdACabin_S', 88, -1625, -90, 125),
            ('CabinAft_P', -200, -1634, 0), ('CabinAft_S', 200, -1634, 180),
-           ('Rib1400_P', -188, -1800, 0), ('Rib1400_S', 188, -1800, 180),
-           ('Rib1600_P', -188, -2000, 0), ('Rib1600_S', 188, -2000, 180)]
+           ('Rib1400_P', -188, -1806, 0, 160), ('Rib1400_S', 188, -1800, 180),
+           ('Rib1600_P', -188, -2000, 0), ('Rib1600_S', 188, -2000, 180),
+           # refit (plan 19.7): the new rib 1800 and bulkhead B's cabin face, port (outboard of PF_Check_SeatBelts)
+           ('Rib1800_P', -188, -2200, 0), ('Rib1800_S', 188, -2200, 180), ('BhdBCabin_P', -165, -2400, 90)]
 world = unreal.EditorLevelLibrary.get_editor_world()
 SKIPO = ('SL_', 'EVA_ShipExt', 'LG_', 'PX_NavMesh', 'BO_Handle_', 'Nav', 'PPV', 'Sky', 'Light', 'Fog', 'PF_Starfield', 'AR_Depot_Starfield', 'EVA_Rail_')
 others = [(a.get_actor_label(), c) for a in eas.get_all_level_actors() if not a.get_actor_label().startswith(SKIPO)
@@ -1005,6 +1060,22 @@ for hd in HANDLES:
               min(ho.z + he.z, o.z + e.z) - max(ho.z - he.z, o.z - e.z)]
         if min(ov) > 0.5:
             LOG.append('    BOX OVERLAP %s with %s.%s (%s) by %.1f/%.1f/%.1f cm' % (name, lbl, c.get_name(), c.static_mesh.get_name(), ov[0], ov[1], ov[2]))
+
+# ---- 12. Cabin refit C3 (Docs/ShipLayout_Plan.md 19.2 and 19.5, Art/FirstPlayable/README.md "Cabin refit C1"): the
+# cockpit jump seats on bulkhead B's cockpit face (yaw -90, facing the nose), the toilet cubicle in the service bay's
+# starboard forward corner (shell + loo share the pivot; the aft leaf on DoorHinge, the fore leaf on its Leaf2, the
+# VACANT slider on the leaf's Slider) and the galley fascia over the Gibby Fizz. Both levels.
+for lbl, x in (('JS_JumpSeat_Port', -120), ('JS_JumpSeat_Stbd', 120)):
+    js = get_or_spawn(unreal.CrewJumpSeat, lbl, 'Ship/Cockpit', TF((x, -2415, 35), R(yaw=-90)))
+    js.set_actor_transform(js.get_actor_transform(), False, False)
+WC = TF((110, -2305, 35), R(yaw=-90))
+place_mesh('SM_Cabin_WC_Shell', WC, 'SL_WC_Shell', 'Ship/Cabin/WC')
+place_mesh('SM_Cabin_WC_Loo', WC, 'SL_WC_Loo', 'Ship/Cabin/WC')
+leaf = on('SM_Cabin_WC_Shell', 'DoorHinge', WC)
+place_mesh('SM_Cabin_WC_DoorLeaf', leaf, 'SL_WC_DoorLeaf', 'Ship/Cabin/WC')
+place_mesh('SM_Cabin_WC_DoorLeaf_Fore', on('SM_Cabin_WC_DoorLeaf', 'Leaf2', leaf), 'SL_WC_DoorLeafFore', 'Ship/Cabin/WC')
+place_mesh('SM_Cabin_WC_Slider_Vacant', on('SM_Cabin_WC_DoorLeaf', 'Slider', leaf), 'SL_WC_Slider', 'Ship/Cabin/WC')
+place_mesh('SM_Cabin_GalleyFascia', TF((108, -2302, 262), R(yaw=180)), 'SL_GalleyFascia', 'Ship/Cabin')
 
 for l in LOG:
     out(l)

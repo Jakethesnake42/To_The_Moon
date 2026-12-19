@@ -956,6 +956,52 @@ galley and the repair kit. The jump seats can follow as their own small PR.
 8. The tether goes to 32 m and the reach rule to 29 m.
 9. Outside, bay 1,900 carries a Gibby roundel on each flank in place of windows.
 
+### 19.10 C2 build notes (gameplay-coder) [Decided by Claude, 18 Dec 2026]
+
+- **`ACrewJumpSeat : APilotSeat`** (`Source/ToTheMoon/Flight/CrewJumpSeat.h`). It uses the copilot's rules: it never
+  takes the nav controls and has no flying keys. The anchoring predicate is the pilot seat's own:
+  `APilotSeat::FindSeatOccupiedBy(Pawn) != nullptr` (the seated pawn is in movement mode None). Nothing jump-seat specific
+  is needed.
+- **No controls from it:** while seated, Use always targets the seat (gets up), and the server refuses any other Use
+  target: "[Ship] You're strapped into the jump seat: nothing in reach. [Space] to get up."
+- **Crew only:**
+  - Leading or carrying a passenger: "[Ship] CREW ONLY: passengers ride in the cabin seats. Let go of them first."
+  - Holding something: "[Ship] Put down what you're holding before you strap in."
+  - Seat taken: "[Ship] <name> is strapped into that jump seat."
+  - Prompts: "Pull down the jump seat and strap in", "Unbuckle and get up".
+- **Look and sound:**
+  - The pan's fold is +90 degrees pitch about `PanHinge` (`PanFoldedPitchDeg`; flip the sign in the level if it folds
+    the wrong way). It flips in 0.3 s.
+  - Placeholder sounds: `SFX_SeatClunk` for the pan, `SFX_FuseClick` for the buckle (no belt WAV exists).
+- **Seated panel:**
+  - "JUMP SEAT | belted in | hull 82% | AUTO ON | 120 m/s"
+  - "[Space] or [E]: unbuckle and get up"
+  - "Strapped in: bumps, rocks and the draft can't throw you. Nothing in reach: call out what you see."
+- **Repair strings:** "repair locker (cabin, starboard)" now reads "repair kit (port, by the cockpit door)" in the Next
+  step line and the hull hole refusal.
+
+## Playtest checklist for Jake: the cabin refit (reviewer-qa, 18 Dec 2026)
+
+**Solo**
+- [ ] Walk the new cabin nose to tail: six seats in three rows, the aisle wide enough to walk without snagging, the service bay (Gibby Fizz, toilet, galley), the repair kit on the port wall by the cockpit door. The Fizz cabinet no longer blocks the docking controls.
+- [ ] Both EVA reels: stand at each and read the needle from 1.5 m. Both look the same. Reel 1's crank clears the suit locker.
+- [ ] Suit locker: the prompt names your colour and says the board is above; change colour at the board and look again. Put on the suit: the helmet view has a soft edge and no rivets or cream band.
+- [ ] Jump seat: sit in each, try Use on a console, the Fizz cabinet and a door (all refused), get up with Space. Try with a crate in hand, and leading a passenger (both refused).
+- [ ] Hull breach: the Next step line and the refusal say "repair kit (port, by the cockpit door)". Fix a hole with the welder from the new spot, including the windshield pane.
+- [ ] Spacewalk to the nose and the windshield job: the 32 m line is enough, and the tether wraps round the new nose cone without cutting through it.
+
+**Two players, with lag (100 ms / 2 % and 200 ms / 2 %)**
+- [ ] Blowout with the inner door open: stand in the hold, row 1 and row 3, and the service bay. Hold and rows 1-2 go out, row 3 stays aboard, the bay and cockpit door only stumble. Nobody pins on the door frame, and nobody slides out a second after the burst. No rubber banding on the client.
+- [ ] Someone strapped into a jump seat (and into the docking station) during a blowout and a hard bank: not pulled, not shoved. The other player sees them seated and the belt lamp lit; late join shows the same.
+- [ ] Client sits in a jump seat and disconnects: the seat frees, the lamp goes off.
+- [ ] Rocks: hit the nose; the zone matches where you aimed.
+
+**Try to break it**
+- [ ] Stand a passenger in each row and in the service bay for three blowouts; note who goes out and any who go out late (sliding after the burst). Row 3 should never go.
+- [ ] Spam Space and Use on the seat during the warning and the burst.
+- [ ] Take the second jump seat while the first is taken; two players press Use on the same seat together.
+- [ ] Throw a crate at someone strapped in.
+
 ## Review and playtest checklist for Jake (reviewer-qa, 17 Dec 2026, reading only)
 
 Reviewed `git diff 92472d8..HEAD -- Source`. No must-fix found. Known limits (accepted): the drawn tether line clips the fin root, mast and wing in rare spots; the engine bell is not a wrap obstacle; `NavRock` pod aim to check; the reel actors tick about 0.7 ms.
@@ -980,3 +1026,10 @@ Reviewed `git diff 92472d8..HEAD -- Source`. No must-fix found. Known limits (ac
 - [ ] Dock with someone outside: reeled in, set down in the hold clear of the cart. Start a new mission (debug) with someone outside and suited: they are set down, the suit goes back in the locker, no one is stuck or on top of the cart.
 - [ ] Drop the client while outside, while seated in the copilot seat, and while holding the locker: the suit returns, the seat frees, the line frees, the hatch can shut. Late-join into a cycled-out hold: the door and lamps show the right state.
 - [ ] Two players suit up for the last suit at once; two players press CYCLE together; one presses the door button while the other presses CYCLE.
+
+**Call [Claude, 18 Dec 2026]:** the docking station operator also counts as anchored, because `ADockingStation` is an `APilotSeat` and its operator is in movement mode None. They are holding the station's grips, so the blowout and the bumps don't move them, the same as a seated pilot. This is deliberate.
+
+**Calls after C1 [Claude, 18 Dec 2026]:**
+- **Suit locker moves 5 cm forward, to `at_hf(1330,-200,0)`.** The plan's fix (reel 1 10 cm inboard) still left 0 cm between reel 1's crank and the locker's old reel bracket. The 5 cm move gives 4.5 cm and keeps the row 1 seat backs clear.
+- **The nose cone moves too:** `EVA_ShipExt_NoseCone` goes to `at_hf(200,0,0)`. Its socket children follow it +200: `HC_Cam_5_NOSE`, the nose job point and the plate seat. The 19.7 table left the cone out.
+- **The spine rail still ends at HF 1,390,** because the pillbox cap at HF 1,500 doesn't move.

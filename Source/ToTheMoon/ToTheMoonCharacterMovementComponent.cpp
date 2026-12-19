@@ -13,6 +13,7 @@
 #include "EVA/EvaMovement.h"
 #include "EVA/EvaPhysicsTypes.h"
 #include "Physics/PeoplePullComponent.h"
+#include "Flight/PilotSeat.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
@@ -233,10 +234,31 @@ void UToTheMoonCharacterMovementComponent::ControlledCharacterMove(const FVector
 // ---------------------------------------------------------------------------------------------------------------------
 // F5d: predicted server shove (the junction box zap)
 
+bool UToTheMoonCharacterMovementComponent::IsSeatAnchored(const APawn* Pawn)
+{
+	const ACharacter* Character = Cast<ACharacter>(Pawn);
+	if (!Character)
+	{
+		return false;
+	}
+	const UCharacterMovementComponent* Move = Character->GetCharacterMovement();
+	if (Move && Move->MovementMode == MOVE_None)
+	{
+		return true;	// held by a seat (APilotSeat keeps its occupant at MOVE_None)
+	}
+	return APilotSeat::FindSeatOccupiedBy(Pawn) != nullptr;
+}
+
 void UToTheMoonCharacterMovementComponent::ShoveCharacter(const FVector& VelocityCmS, const TCHAR* Why)
 {
 	if (!CharacterOwner || !CharacterOwner->HasAuthority())
 	{
+		return;
+	}
+	// Strapped in (pilot, copilot, jump seat, docking station): the seat holds them; a launch would pull them out of it
+	if (CharacterOwner->IsPlayerControlled() && IsSeatAnchored(CharacterOwner))
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Move] %s not shoved (%s): strapped into a seat."), *GetNameSafe(CharacterOwner), Why);
 		return;
 	}
 	// The exact numbers the owning client will get (FVector_NetQuantize10: 0.1 cm/s), so both simulate the same move
@@ -339,6 +361,12 @@ void UToTheMoonCharacterMovementComponent::CalcVelocity(float DeltaTime, float F
 	}
 	else if ((PeopleMoveFlags & TTMPeopleMoveFlag::Pull) != 0 && ApplyPeoplePullVelocity(DeltaTime))
 	{
+		return;
+	}
+	else if ((PeopleMoveFlags & TTMPeopleMoveFlag::Settle) != 0 && ApplyPeopleSettleVelocity(DeltaTime))
+	{
+		// (Over a shove slide too: the after-burst stumble shove can land on a lagged owner's last Pull moves, and its low
+		// slide friction let the pull's speed run on to the door)
 		return;
 	}
 	if (IsShoveSliding())
@@ -723,7 +751,7 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 		// clipped-on spacewalker is never pulled)
 		if (CarryData)
 		{
-			ServerResolveClientPeople(CarryData->PeopleFlags);
+			ServerResolveClientPeople(CarryData->PeopleFlags, DeltaTime);
 		}
 		else
 		{
@@ -1973,9 +2001,9 @@ bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& 
 	// F6a EVA: one bit when there is nothing (inside, no suit, no tether), else the flags and what they need
 	FEvaMovementSim::SerializeMoveData(Ar, EvaFlags, EvaFeltX, EvaFeltY, EvaLimitCm, EvaRailIndex);
 
-	// Stage 11 people pull: 2 bits
+	// Stage 11 people pull: 3 bits
 	uint8 PeopleBits = PeopleFlags & TTMPeopleMoveFlag::All;
-	Ar.SerializeBits(&PeopleBits, 2);
+	Ar.SerializeBits(&PeopleBits, TTMPeopleMoveFlag::NumBits);
 	PeopleFlags = PeopleBits & TTMPeopleMoveFlag::All;
 
 	return bSuperOk && !Ar.IsError();
@@ -2111,9 +2139,17 @@ void UToTheMoonCharacterMovementComponent::PullLocalPeopleState()
 	// Pulled: the burst runs on the server clock and nothing anchors us (handle, seat, clipped on); outside, the float
 	// move has its own rules
 	const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
-	if (Pull && Pull->IsPullActive() && !IsOutside() && !UPeoplePullComponent::IsAnchored(CharacterOwner))
+	if (Pull && !IsOutside() && !UPeoplePullComponent::IsAnchored(CharacterOwner))
 	{
-		PeopleMoveFlags |= TTMPeopleMoveFlag::Pull;
+		if (Pull->IsPullActive())
+		{
+			PeopleMoveFlags |= TTMPeopleMoveFlag::Pull;
+		}
+		else if (UpdatedComponent && Pull->IsSettlingNow(UpdatedComponent->GetComponentLocation()))
+		{
+			// The settle: the burst's leftover speed dies here, by the same clock that ended the pull
+			PeopleMoveFlags |= TTMPeopleMoveFlag::Settle;
+		}
 	}
 }
 
@@ -2123,7 +2159,7 @@ float UToTheMoonCharacterMovementComponent::GetServerRoundTripSeconds() const
 	return State ? FMath::Clamp(State->GetPingInMilliseconds() * 0.001f, 0.f, 0.5f) : 0.f;
 }
 
-void UToTheMoonCharacterMovementComponent::ServerResolveClientPeople(uint8 ClientFlags)
+void UToTheMoonCharacterMovementComponent::ServerResolveClientPeople(uint8 ClientFlags, float DeltaTime)
 {
 	const UWorld* World = GetWorld();
 	const double Now = World ? World->GetTimeSeconds() : 0.0;
@@ -2139,28 +2175,53 @@ void UToTheMoonCharacterMovementComponent::ServerResolveClientPeople(uint8 Clien
 		Used &= ~TTMPeopleMoveFlag::Anchored;
 	}
 
-	// Pulled only around the burst; and never left out of it well inside the burst unless something anchors us
+	// Pulled only around the burst; and never left out of it well inside the burst unless something anchors us. The
+	// owner's flags are the owner's clock (its estimate of the server's): this moves' processing time here trails it by
+	// the upstream lag and the estimate's own error, so the window is wide (ClockSlackSeconds) and what bounds an owner is
+	// the length it claims (BurstSeconds of Pull moves per burst, plus a tolerance). Round 3: refusing a lagged owner's
+	// last Pull moves on this clock corrected it up to 185 cm after the burst.
 	if (Pull)
 	{
 		const FPeoplePullState& State = Pull->GetState();
+		const FPeoplePullTuning& Tuning = Pull->GetTuning();
 		const double ServerNow = Pull->GetServerTimeNow();
-		const bool bNearBurst = State.bActive && ServerNow >= State.ServerStartTime - Grace
-			&& ServerNow < State.ServerStartTime + State.BurstSeconds + Grace;
-		const bool bDeepInBurst = State.IsBurstRunningAt(ServerNow - Grace) && State.IsBurstRunningAt(ServerNow + Grace);
-		if ((Used & TTMPeopleMoveFlag::Pull) != 0 && !bNearBurst)
+		const double Wide = Grace + static_cast<double>(Tuning.ClockSlackSeconds);
+		if (ServerPullClaimSerial != State.Serial)
+		{
+			ServerPullClaimSerial = State.Serial;
+			ServerPullClaimedSeconds = 0.f;
+		}
+		const bool bNearBurst = State.bActive && ServerNow >= State.ServerStartTime - Wide && ServerNow < State.GetEndTime() + Wide;
+		const bool bOverClaim = ServerPullClaimedSeconds + DeltaTime > State.BurstSeconds + Tuning.PullClaimToleranceSeconds;
+		if ((Used & TTMPeopleMoveFlag::Pull) != 0 && (!bNearBurst || bOverClaim))
 		{
 			Used &= ~TTMPeopleMoveFlag::Pull;
 		}
+		// Settle: around the burst's end and its settle only, never with Pull (never forced: it only brakes)
+		const bool bNearSettle = State.bActive && ServerNow >= State.GetEndTime() - Wide
+			&& ServerNow < State.GetEndTime() + Tuning.PullSettleSeconds + Wide;
+		if ((Used & TTMPeopleMoveFlag::Settle) != 0 && (!bNearSettle || (Used & TTMPeopleMoveFlag::Pull) != 0))
+		{
+			Used &= ~TTMPeopleMoveFlag::Settle;
+		}
+		// Forced only well inside the burst (an owner that never heard of it)
+		const double Deep = Grace + 0.5 * static_cast<double>(Tuning.ClockSlackSeconds);
+		const bool bDeepInBurst = State.IsBurstRunningAt(ServerNow - Deep) && State.IsBurstRunningAt(ServerNow + Deep);
 		const bool bExempt = (Used & TTMPeopleMoveFlag::Anchored) != 0 || bServerAnchorRecent || IsOutside()
 			|| (EvaMoveFlags & TTMEvaMoveFlag::Clipped) != 0 || MovementMode == MOVE_None || UPeoplePullComponent::IsAnchored(CharacterOwner);
-		if ((Used & TTMPeopleMoveFlag::Pull) == 0 && bDeepInBurst && !bExempt)
+		if ((Used & TTMPeopleMoveFlag::Pull) == 0 && bDeepInBurst && !bExempt && !bOverClaim)
 		{
 			Used |= TTMPeopleMoveFlag::Pull;
+			Used &= ~TTMPeopleMoveFlag::Settle;
+		}
+		if ((Used & TTMPeopleMoveFlag::Pull) != 0)
+		{
+			ServerPullClaimedSeconds += DeltaTime;
 		}
 	}
 	else
 	{
-		Used &= ~TTMPeopleMoveFlag::Pull;
+		Used &= ~(TTMPeopleMoveFlag::Pull | TTMPeopleMoveFlag::Settle);
 	}
 
 	if (Used != Asked && Now - LastPeopleClampLogTime > 1.0)
@@ -2170,6 +2231,29 @@ void UToTheMoonCharacterMovementComponent::ServerResolveClientPeople(uint8 Clien
 			Asked, Used, IsAnchoredToHandle() ? TEXT("held") : TEXT("none"), (Pull && Pull->IsPullActive()) ? TEXT("running") : TEXT("off"));
 	}
 	PeopleMoveFlags = Used;
+}
+
+bool UToTheMoonCharacterMovementComponent::ApplyPeopleSettleVelocity(float DeltaTime)
+{
+	if ((MovementMode != MOVE_Walking && MovementMode != MOVE_NavWalking && MovementMode != MOVE_Falling) || !UpdatedComponent
+		|| FMath::Abs(GetGravityDirection().Z) < 0.99f)
+	{
+		return false;
+	}
+	const UPeoplePullComponent* Pull = UPeoplePullComponent::Get(this);
+	if (!Pull)
+	{
+		return false;
+	}
+	// Tumbling to a stop: no walking, the flat speed brakes hard (the fall's own speed is gravity's)
+	Acceleration = FVector::ZeroVector;
+	const FVector Flat(Velocity.X, Velocity.Y, 0.f);
+	const float Speed = static_cast<float>(Flat.Size());
+	const float NewSpeed = FMath::Max(Speed - Pull->GetTuning().PullSettleDecelCmS2 * DeltaTime, 0.f);
+	const FVector NewFlat = Speed > KINDA_SMALL_NUMBER ? Flat * (NewSpeed / Speed) : FVector::ZeroVector;
+	Velocity.X = NewFlat.X;
+	Velocity.Y = NewFlat.Y;
+	return true;
 }
 
 bool UToTheMoonCharacterMovementComponent::ApplyPeoplePullVelocity(float DeltaTime)
@@ -2198,15 +2282,50 @@ bool UToTheMoonCharacterMovementComponent::ApplyPeoplePullVelocity(float DeltaTi
 	const float OwnAlong = static_cast<float>(FVector::DotProduct(Own, Direction));
 	const FVector OwnSide = (Own - Direction * OwnAlong) * Tuning.OwnMaxSpeedCmS;
 
-	// Along: the rough start up to the cap (a corner's extra speed bleeds off at the same rate)
-	const float Cap = Tuning.PullMaxSpeedCmS + OwnAlong * Tuning.OwnMaxSpeedCmS;
+	// Along: the rough start up to the cap (a corner's extra speed bleeds off at the same rate). The cap fades with
+	// distance from the rear door, so the aft end empties and the front of the cabin only stumbles (deterministic from
+	// the position: the owner's prediction and the server agree)
+	float InsideCm = 0.f;
+	if (Pull->GetRearDoorDepth(UpdatedComponent->GetComponentLocation(), InsideCm))
+	{
+		InsideCm = -InsideCm;
+	}
+	const float Cap = Tuning.GetPullCapAtDistance(InsideCm) + OwnAlong * Tuning.OwnMaxSpeedCmS;
 	const float Step = Tuning.PullAccelCmS2 * DeltaTime;
 	Along = Along < Cap ? FMath::Min(Along + Step, Cap) : FMath::Max(Along - Step, Cap);
 
 	// Sideways: only their own wish survives (the flow funnels them)
 	Side += (OwnSide - Side).GetClampedToMaxSize(Tuning.SideBrakeCmS2 * DeltaTime);
 
-	const FVector NewFlat = Direction * Along + Side;
+	FVector NewFlat = Direction * Along + Side;
+
+	// The door funnel: the last few metres steer onto the opening's centre line, and anyone not centred yet near the plane
+	// is slowed, so nobody pins on a jamb (position and velocity only: the owner's prediction and the server agree)
+	FVector DoorCentre, DoorOut;
+	if (InsideCm > 0.f && InsideCm < Tuning.DoorFunnelDepthCm && Pull->GetRearDoorFrame(DoorCentre, DoorOut))
+	{
+		const FVector OutFlat = FVector(DoorOut.X, DoorOut.Y, 0.f).GetSafeNormal();
+		FVector FromDoor = UpdatedComponent->GetComponentLocation() - DoorCentre;
+		FromDoor.Z = 0.f;
+		const FVector Offset = FromDoor - OutFlat * FVector::DotProduct(FromDoor, OutFlat);
+		const float OffsetCm = static_cast<float>(Offset.Size());
+		if (!OutFlat.IsNearlyZero() && OffsetCm > 0.5f)
+		{
+			const FVector OffsetDir = Offset / OffsetCm;
+			float VOut = static_cast<float>(FVector::DotProduct(NewFlat, OutFlat));
+			float VOff = static_cast<float>(FVector::DotProduct(NewFlat, OffsetDir));
+			const float WantOff = -FMath::Min(OffsetCm * Tuning.DoorFunnelSteerPerSecond, Tuning.DoorFunnelMaxLateralCmS);
+			VOff += FMath::Clamp(WantOff - VOff, -Tuning.DoorFunnelLateralAccelCmS2 * DeltaTime, Tuning.DoorFunnelLateralAccelCmS2 * DeltaTime);
+			const float Radius = CharacterOwner ? CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.f;
+			const float PassCm = FMath::Max(Tuning.DoorOpeningHalfWidthCm - Radius - Tuning.DoorFunnelMarginCm, 5.f);
+			if (OffsetCm > PassCm)
+			{
+				VOut = FMath::Min(VOut, Tuning.DoorFunnelSlowSpeedCmS + InsideCm * Tuning.DoorFunnelBrakePerSecond);
+			}
+			NewFlat = OutFlat * VOut + OffsetDir * VOff;
+		}
+	}
+
 	Velocity.X = NewFlat.X;
 	Velocity.Y = NewFlat.Y;
 	return true;

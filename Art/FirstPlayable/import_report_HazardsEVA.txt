@@ -1,0 +1,5 @@
+MI_Crew_Suit: SwatchUV (0.3125, 0.8750) = ShuttleOrange
+SM_EVA_HelmetBand_1: size 38 x 38 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_EVA_HelmetBand_2: size 38 x 38 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_EVA_HelmetBand_3: size 38 x 38 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_EVA_HelmetBand_4: size 38 x 38 x 1 cm, slots 1 (MI_Palette), collision prims 0

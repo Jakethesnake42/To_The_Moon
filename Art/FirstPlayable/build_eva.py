@@ -703,6 +703,28 @@ def suit_on_hook_frames():
     return T(0, -0.24, 0.24) @ R(0, 0, -90), T(0, -0.02, -0.29) @ R(0, 0, 90)
 
 
+REEL_DIAL_TILT = 40.0                     # the dial face's elevation above horizontal (the plate is 90 - this from horizontal)
+REEL_DIAL_PC = Vector((0.15, 0.0, 0.33))  # the dial plate's centre (mid-thickness) in the reel body frame
+
+
+def _reel_dial(a, F):
+    """The reel LINE dial (Review 2) on frame F (z out of the face, x = 12 o'clock): a chrome bezel r 10.5 sunk 0.6 into
+    the plate, a cream face r 9, the green (0-20 % line out) and red (88-100 %) bands 2.0 deep with their Ink dot /
+    triangle, five Ink ticks 0.8 x 2.5 at quarters, LINE cap 2.0 under the hub. No numerals. Returns the needle frame."""
+    rb_, rf = 0.105, 0.09
+    a.add(lathe_wind([(rb_, -0.006), (rb_, 0.010), (rf, 0.010), (rf, 0.008)], 20), 'ChromeTrim', mat=F, sil='dial', smooth_angle=50)
+    a.add(bm_disc(rf, 20), 'HullCream', mat=F @ T(0, 0, 0.008))
+    r0, r1 = 0.066, 0.086                                      # the bands, 2.0 deep
+    for v0, v1, sw, shape in ((0.8, 1.0, 'GoGreen', 'dot'), (0.0, 0.12, 'HazardRed', 'tri')):
+        a.add(bm_flat_tri([flat_sector(r0, r1, dial_angle(v0), dial_angle(v1), max(2, int(round(14 * (v1 - v0)))))], 0.0083), sw, mat=F)
+        am = math.radians(dial_angle((v0 + v1) / 2))
+        poly = ngon(0.0055, 8) if shape == 'dot' else ngon(0.008, 3, rot=math.degrees(am))
+        a.add(bm_flat_polys([poly]), 'Ink', mat=F @ T(0.076 * math.cos(am), 0.076 * math.sin(am), 0.0088))
+    a.add(bm_flat_polys([rot2(rect(0.0385, -0.004, 0.0635, 0.004), dial_angle(k / 4)) for k in range(5)], 0.0084), 'Ink', mat=F)
+    text(a, 'LINE', 0.020, 'Ink', F @ T(0, 0, 0.0084) @ R(0, 0, -90), 0, -0.058, 0.0, max_w=0.075, res=1)
+    return F @ T(0, 0, 0.0095)
+
+
 def _eva_locker_and_reels():
     hs = Tool('SM_SuitLocker_Suit', 'A suit at home in its bay: the real SM_Suit_Helmet (glass on MATERIAL SLOT 1, glints) facing out on a chrome hook, above the real SM_Suit_Backpack hung with its tanks out (merged). Pivot at the bay\'s Home_Suit_n socket (locker axes). Shown while the suit is in the locker, hidden while worn. No collision.', nocol=True)
     hs.mats = [MAT, MAT_GLASS]
@@ -764,30 +786,33 @@ def _eva_locker_and_reels():
     # ---- reels: two bodies (the dial, lever and labels face the hold from both ends; a mirrored placement would mirror
     # their text), one drum, crank, lever, needle and number plate set
     for nm, Hs, rk in (('SM_TetherReel_Body', -1, 2), ('SM_TetherReel_Body_Aft', 1, 1)):
-        rb = Tool(nm, f'Tether reel body ({"fore end of the locker: reel 2" if rk == 2 else "aft end of the locker: reel 1"}; the two bodies are mirror twins so the dial, lever and labels face the hold from both ends): slate mount bracket, slate axle housing, two chrome flanges r 22 x 1.5 at X 2 and X 22, slate bridge over the top with the dial plate tilted 30 deg toward the hold (LINE dial r 5.8 / bezel r 7: green 0-20 % line out with an Ink dot, red 88-100 % with an Ink triangle, five ticks), a cream REEL label with the number plate seat, a chrome fairlead ring r 3 at the top back, the LOCK lever block with its FREE (top) / LOCK (bottom) plate. Pivot = the axle centre at the mount face (locker socket {"Reel_Fore" if rk == 2 else "Reel_Aft"}), +X along the axle away from the locker, +Z up. Sockets Needle (+Z out of the dial, +X = 12 o\'clock), Crank (the hub, +X along the axle), Lever (the lever pivot: lever +X at rest, pitch +40 = FREE, -40 = LOCK), LineExit (the fairlead, +X up the line), UsePoint_Crank, UsePoint_Lever, Number (SM_TetherReel_Number_{rk}). The drum attaches at the pivot. One UCX box round the flanges.')
+        rb = Tool(nm, f'Tether reel body ({"fore end of the locker: reel 2" if rk == 2 else "aft end of the locker: reel 1"}; the two bodies are mirror twins so the dial, lever and labels face the hold from both ends): slate mount bracket, slate axle housing, two chrome flanges r 22 x 1.5 at X 2 and X 22, slate bridge over the top with the dial plate 32 W x 24 H x 1.2 tilted toward the operator (+X): 50 deg up from horizontal, top edge toward the wall (at least 6.8 off it), face pointing 40 deg above horizontal (cabin refit Review 2; was a 30 deg sideways lean). LINE dial r 9 / chrome bezel r 10.5 (no numerals: a fraction gauge): green 0-20 % line out with an Ink dot, red 88-100 % with an Ink triangle, both 2.0 deep, five Ink ticks 0.8 x 2.5 at quarters, LINE cap 2.0; a cream REEL label with the number plate seat on the reader\'s left of the dial; a chrome fairlead ring r 3 at the top back, out at Y +-20 on a slate arm so the line clears the plate, the LOCK lever block with its FREE (top) / LOCK (bottom) plate. Pivot = the axle centre at the mount face (locker socket {"Reel_Fore" if rk == 2 else "Reel_Aft"}), +X along the axle away from the locker, +Z up. Sockets Needle (+Z out of the dial, +X = 12 o\'clock), Crank (the hub, +X along the axle), Lever (the lever pivot: lever +X at rest, pitch +40 = FREE, -40 = LOCK), LineExit (the fairlead, +X up the line), UsePoint_Crank, UsePoint_Lever, Number (SM_TetherReel_Number_{rk}). The drum attaches at the pivot. One UCX box round the flanges.')
         rb.add(bm_box(0.015, 0.24, 0.39, 0.004, 1), 'PanelSlate', (0.0075, 0, 0.075))
         rb.add(bm_cyl(0.04, 0.22, 12), 'PanelSlate', mat=T(0.125, 0, 0) @ R(0, 90, 0))
         for x_ in (0.0275, 0.2125):
             rb.add(bm_cyl(0.22, 0.015, 20), 'ChromeTrim', mat=T(x_, 0, 0) @ R(0, 90, 0))
         rb.add(bm_box(0.24, 0.10, 0.03, 0.005, 1), 'PanelSlate', (0.12, 0, 0.25))
-        nz = Vector((0, Hs * 0.5, 0.866))           # the dial plate leans 30 deg toward the hold
-        xd = Vector((0, -Hs * 0.866, 0.5))          # up the plate
-        yd = nz.cross(xd)                           # = Hs * X: the reader's left
-        pc = Vector((0.12, 0.0, 0.295))
+        # Review 2: the plate leans toward the operator standing out along +X (eye 165, 70 out; the dial centre Z +33
+        # over the axle, about 15 out): 50 deg up from horizontal, the face 40 deg above horizontal, straight at the eye
+        tl = math.radians(REEL_DIAL_TILT)
+        nz = Vector((math.cos(tl), 0, math.sin(tl)))   # out of the face: toward +X and up
+        xd = Vector((-math.sin(tl), 0, math.cos(tl)))  # up the plate (12 o'clock), its top edge toward the wall
+        yd = nz.cross(xd)                              # = -Y: the reader's left
+        pc = REEL_DIAL_PC
         PL = sock_xz(pc, xd, nz)
-        rb.add(bm_box(0.24, 0.16, 0.012, 0.003, 1), 'PanelSlate', mat=PL @ R(0, 0, 90))
-        rb.add(bm_box(0.03, 0.06, 0.06), 'PanelSlate', (0.12, 0, 0.27))
-        Fd = sock_xz(pc + nz * 0.006 - yd * 0.045, xd, nz)
-        ndl = tool_dial(rb, Fd, 0.07, 0.058, [(0.8, 1.0, 'GoGreen', 'dot'), (0.0, 0.12, 'HazardRed', 'tri')], 'LINE', 0.011,
-                        depth=0.006, n=14)
+        rb.add(bm_box(0.24, 0.32, 0.012, 0.003, 1), 'PanelSlate', mat=PL)          # 24 up the plate x 32 across
+        rb.add(bm_box(0.03, 0.06, 0.07), 'PanelSlate', (pc.x, 0, 0.295))          # the stem from the bridge
+        Fd = sock_xz(pc + nz * 0.006 - yd * 0.04, xd, nz)
+        ndl = _reel_dial(rb, Fd)
         rb.socket('Needle', mat=ndl)
         TXT = Matrix((-yd, xd, nz)).transposed().to_4x4()        # reader's right, up the face, out
-        TXT.translation = pc + nz * 0.0065 + yd * 0.07
+        TXT.translation = pc + nz * 0.0065 + yd * 0.115
         rb.add(bm_flat_polys([rect(-0.03, -0.055, 0.03, 0.035)], 0.0), 'HullCream', mat=TXT)
         text(rb, 'REEL', 0.015, 'Ink', TXT, 0, 0.018, 0.0005, max_w=0.05, res=1)
         rb.socket('Number', mat=sock_xz(TXT @ Vector((0, -0.022, 0.0012)), nz, xd))
-        rb.add(bm_torus(0.03, 0.006, 12, 4), 'ChromeTrim', (0.12, -Hs * 0.12, 0.24))
-        rb.socket('LineExit', mat=m_on((0.12, -Hs * 0.12, 0.245), (0, 0, 1), (0, -Hs, 0)))
+        rb.add(bm_torus(0.03, 0.006, 12, 4), 'ChromeTrim', (0.12, -Hs * 0.20, 0.24))      # out past the plate's edge (Y 16)
+        rb.add(bm_box(0.03, 0.13, 0.02, 0.003, 1), 'PanelSlate', (0.12, -Hs * 0.115, 0.25))   # its arm from the bridge
+        rb.socket('LineExit', mat=m_on((0.12, -Hs * 0.20, 0.245), (0, 0, 1), (0, -Hs, 0)))
         rb.add(bm_box(0.10, 0.04, 0.065), 'PanelSlate', (0.12, Hs * 0.07, 0.2025))
         LF = T(0.12, Hs * 0.0905, 0.205) @ (FACE['-Y'] if Hs < 0 else FACE['+Y'])
         rb.add(bm_flat_polys([rect(-0.048, -0.03, 0.016, 0.03)], 0.0), 'HullCream', mat=LF)
@@ -819,7 +844,9 @@ def _eva_locker_and_reels():
     lv.add(bm_cyl(0.008, 0.16, 6), 'PanelSlate', mat=T(0.08, 0, 0) @ R(0, 90, 0))
     lv.add(bm_cyl(0.013, 0.02, 10), 'PanelSlate', mat=R(90, 0, 0))
     lv.add(bm_sphere(0.03, 8, 6), 'HiVisYellow', (0.16, 0, 0))
-    needle('SM_TetherReel_Needle', 0.045, 'Reel LINE dial: angle = 135 - 270 x (1 - line out / 2,500 cm), i.e. value = 1 - line out / 2,500 (green at home, red at the end of the line).')
+    nd = Asset('SM_TetherReel_Needle', 'Reel LINE dial needle (cabin refit Review 2): tapered Ink blade 7 cm along local +X (12 o\'clock at rotation 0), a Chrome hub cap r 1.2. Pivot at the hub (the body\'s Needle socket); angle = 135 - 270 x value, value = 1 - line out / line length (UE yaw -135 + 270 x value: green at home, red at the end of the line; the tether reels and the LIFE RING reel). No collision.', nocol=True)
+    nd.add(bm_prism([(0.0, -0.0035), (0.07, -0.0009), (0.07, 0.0009), (0.0, 0.0035)], 0.0, 0.0015), 'Ink')
+    nd.add(bm_outward(bm_lathe_open([(0.012, 0.0), (0.012, 0.0025), (0.006, 0.0038), (0.0, 0.004)], 10), (0, 0, 0.0005)), 'ChromeTrim')
     for k in (1, 2):
         np_ = Asset(f'SM_TetherReel_Number_{k}', f'Number plate {k} (Ink on cream, cap 4): reels and D-rings. Pivot = the plate centre, +X out of the face, +Z up. No collision.', nocol=True)
         np_.add(bm_flat_polys([rect(-0.025, -0.03, 0.025, 0.03)], 0.0), 'HullCream', mat=FACE['+X'])

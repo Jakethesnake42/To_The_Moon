@@ -1,0 +1,33 @@
+T_Palette_BaseColor: 128 x 64, sRGB True, nearest, no mips
+T_Palette_RMA: 128 x 64, sRGB False, nearest, no mips
+M_Toon_Master: RimLight switch already in place
+MI_Palette_Rock: RimLight True, RimStrength 0.6000000238418579
+T_RadarScope_Graticule: 512 x 512, sRGB False, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, filter <TextureFilter.TF_DEFAULT: 3>, no mips
+T_RadarScope_Noise: 64 x 64, sRGB False, <TextureCompressionSettings.TC_MASKS: 2>, filter <TextureFilter.TF_NEAREST: 0>, no mips
+T_RadarScope_Blip: 32 x 32, sRGB False, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, filter <TextureFilter.TF_DEFAULT: 3>, no mips
+T_RadarScope_Ring: 32 x 32, sRGB False, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, filter <TextureFilter.TF_DEFAULT: 3>, no mips
+T_RadarScope_Bracket: 64 x 64, sRGB False, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, filter <TextureFilter.TF_DEFAULT: 3>, no mips
+SM_Asteroid_Large_01: size 1993 x 1884 x 1941 cm, slots 1 (MI_Palette_Rock), collision prims 0
+SM_Asteroid_Large_02: size 1953 x 1980 x 1993 cm, slots 1 (MI_Palette_Rock), collision prims 0
+SM_Asteroid_Large_03: size 1931 x 1866 x 2054 cm, slots 1 (MI_Palette_Rock), collision prims 0
+SM_Asteroid_Medium_01: size 809 x 745 x 757 cm, slots 1 (MI_Palette_Rock), collision prims 0
+SM_Asteroid_Medium_02: size 813 x 775 x 756 cm, slots 1 (MI_Palette_Rock), collision prims 0
+SM_Asteroid_Medium_03: size 674 x 712 x 767 cm, slots 1 (MI_Palette_Rock), collision prims 0
+SM_Asteroid_Small_01: size 267 x 228 x 273 cm, slots 1 (MI_Palette_Rock), collision prims 0
+SM_Asteroid_Small_02: size 278 x 298 x 217 cm, slots 1 (MI_Palette_Rock), collision prims 0
+SM_Asteroid_Small_03: size 238 x 260 x 288 cm, slots 1 (MI_Palette_Rock), collision prims 0
+SM_FX_RockChunk: size 26 x 26 x 19 cm, slots 1 (MI_Palette), collision prims 0
+SM_FX_RockChunk_Dark: size 26 x 26 x 19 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_CollisionLamp_Off: size 5 x 5 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_CollisionLamp_On: size 5 x 5 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_Console: size 82 x 200 x 106 cm, slots 1 (MI_Palette), collision prims 3, sockets ['Auto @(-24.4, -34.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'CourseBall @(6.0, -0.0, 89.0) rot(P 0, Y 0, R -0) scale 1->1', 'Dial_Fuel @(-3.5, 82.0, 88.7) rot(P 79, Y -0, R -0) scale 1->1', 'Dial_Speed @(-3.5, -42.0, 88.7) rot(P 79, Y -0, R -0) scale 1->1', 'GyroToggle @(-17.1, -72.0, 71.1) rot(P 24, Y -0, R -0) scale 1->1', 'LaunchKey @(-24.4, -88.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'PilotSeat @(-108.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'RadarKnob @(-4.6, 22.0, 91.0) rot(P 79, Y -0, R -0) scale 1->1', 'SeatBeltPlate @(-29.0, -58.0, 65.9) rot(P 24, Y -0, R -0) scale 1->1', 'Slot_HullDial @(-3.5, -82.0, 88.7) rot(P 79, Y -0, R -0) scale 1->1', 'Slot_Radar @(-3.5, 44.0, 88.7) rot(P 79, Y -0, R -0) scale 1->1', 'Spare_1 @(-24.4, 66.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'Spare_2 @(-24.4, 88.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'ThreatBar @(-8.0, 27.0, 106.0) rot(P 0, Y 0, R -0) scale 1->1', 'Throttle @(-24.4, 36.0, 67.9) rot(P 24, Y -0, R -0) scale 1->1', 'YokePivot @(-55.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_FlightDeck_Klaxon: size 30 x 14 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_RadarKnob: size 6 x 5 x 3 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_RadarKnobPlate: size 11 x 11 x 0 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Knob @(-1.5, -0.0, 0.4) rot(P 0, Y 0, R -0) scale 1->1']
+SM_FlightDeck_RadarScope: size 30 x 41 x 4 cm, slots 2 (MI_Palette), collision prims 0
+SM_FlightDeck_RockLamp_Off: size 5 x 8 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_RockLamp_On: size 5 x 8 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_ThreatArrow_Off: size 3 x 3 x 1 cm, slots 1 (MI_Palette), collision prims 0
+SM_FlightDeck_ThreatArrow_On: size 3 x 3 x 1 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_FlightDeck_ThreatBar: size 6 x 36 x 7 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Arrow_High @(3.9, 9.5, 4.7) rot(P -50, Y 180, R 0) scale 1->1', 'Arrow_Left @(2.7, -14.5, 3.2) rot(P 0, Y 90, R 50) scale 1->1', 'Arrow_Low @(1.4, 9.5, 1.8) rot(P 50, Y -0, R -0) scale 1->1', 'Arrow_Right @(2.7, 14.5, 3.2) rot(P -0, Y -90, R -50) scale 1->1', 'Lamp_Collision @(2.7, 1.5, 3.2) rot(P 50, Y -0, R -0) scale 1->1', 'Lamp_Rock @(2.7, -7.5, 3.2) rot(P 50, Y -0, R -0) scale 1->1']
+SM_FlightDeck_ThrottleLever: size 5 x 16 x 18 cm, slots 1 (MI_Palette), collision prims 0

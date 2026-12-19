@@ -72,9 +72,6 @@ namespace TTMEvaSuitLocal
 		return Asset.LoadSynchronous();
 	}
 
-	/** Rivets on the helmet frame's top band. */
-	constexpr int32 EvaSuitRivetCount = 9;
-
 	/** The suit art's sockets (Art/FirstPlayable/README.md "EVA"). */
 	const FName EvaSuitSocketBeacon(TEXT("Beacon"));
 	const FName EvaSuitSocketLamp(TEXT("Lamp"));
@@ -687,8 +684,8 @@ void UEvaSuitComponent::DrawHelmetFrame(UCanvas* Canvas, const APawn* Pawn)
 		return;
 	}
 
-	// The art: T_UI_HelmetFrame stretched over the whole view (its middle is empty: the rim, the neck ring with its
-	// rivets, the ear discs and two glints; Docs/Art/EVA_Brief.md section 8)
+	// The art: T_UI_HelmetFrame stretched over the whole view (its middle is empty: the glass edge, the neck ring and two
+	// glints; Docs/Art/EVA_Brief.md "Helmet view v3")
 	const UWorld* World = Pawn->GetWorld();
 	if (UTexture2D* Frame = EvaSuitGetHelmetFrame(World ? World->GetRealTimeSeconds() : 0.0))
 	{
@@ -701,7 +698,7 @@ void UEvaSuitComponent::DrawHelmetFrame(UCanvas* Canvas, const APawn* Pawn)
 		}
 	}
 
-	// Until it is imported: the drawn frame (edge darkness and a band of rivets)
+	// Until it is imported: the drawn frame (edge darkness only)
 	const FEvaAirlockTuning Tuning = AEvaAirlock::GetTuningFor(Pawn);
 	const float Strength = FMath::Clamp(Tuning.HelmetVignetteStrength, 0.0f, 1.0f);
 	const float Width = FMath::Clamp(Tuning.HelmetVignetteWidth, 0.0f, 0.4f);
@@ -731,16 +728,5 @@ void UEvaSuitComponent::DrawHelmetFrame(UCanvas* Canvas, const APawn* Pawn)
 		Tile(Inset, H - Inset - Thick, W - 2.0f * Inset, Thick);		// bottom
 		Tile(Inset, Inset + Thick, Thick, H - 2.0f * (Inset + Thick));	// left
 		Tile(W - Inset - Thick, Inset + Thick, Thick, H - 2.0f * (Inset + Thick));	// right
-	}
-
-	// A row of rivets on the top band: brass dots (1960s porthole look)
-	const float Rivet = FMath::Max(3.0f, Band * 0.08f);
-	const FLinearColor Brass(0.85f, 0.62f, 0.25f, FMath::Clamp(Strength + 0.2f, 0.0f, 1.0f));
-	for (int32 Index = 0; Index < EvaSuitRivetCount; ++Index)
-	{
-		const float X = W * (Index + 1) / (EvaSuitRivetCount + 1) - Rivet * 0.5f;
-		FCanvasTileItem Item(FVector2D(X, Band * 0.35f), FVector2D(Rivet, Rivet), Brass);
-		Item.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(Item);
 	}
 }
