@@ -1038,8 +1038,9 @@ void ULaunchSequenceComponent::RecordLooseCrates()
 	{
 		AActor* Crate = Entry.Crate;
 		const UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		// Bags are not strapped (they go in the rack), so a mixed run's bags are never "Load shifted" under CARGO STRAPS
 		if (!Item || !Entry.bAboard || Entry.bForfeited || Entry.bRemoved || Entry.bLost || Item->IsRemovedByGroundCrew()
-			|| TTMShipMotionBridge::IsPropSecured(Crate))
+			|| TTMShipMotionBridge::IsPropSecured(Crate) || UCargoManifestComponent::IsLuggageEntry(Entry))
 		{
 			continue;
 		}

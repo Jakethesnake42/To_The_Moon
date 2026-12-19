@@ -115,7 +115,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Refuel")
 	FFuelPrices FuelPrices;
 
-	/** Contract pay per crate = the crate type's DeliveryPay x this (a per-contract knob for later destinations). */
+	/** Contract pay per crate = the crate type's DeliveryPay x this (a per-contract knob for later destinations); fares
+	 *  too. Read it through GetContractPayMultiplier (a Mixed run without an asset pays x0.85). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Payout", meta = (ClampMin = "0"))
 	float ContractPayMultiplier = 1.0f;
 
@@ -149,6 +150,14 @@ public:
 	/** Built-in fallback phase list for a run type, used when no template asset is assigned. Numbers: Docs/Economy.md
 	 *  (Data/Milestone3_Economy.csv). */
 	static TArray<FMissionPhaseEntry> MakeDefaultPhases(EMissionRunType InRunType);
+
+	/** The run's pay multiplier: the template's ContractPayMultiplier, or without an asset the run type's default (1.0;
+	 *  Mixed 0.85, Gibby's Combo Saver, Data/Milestone5_Mixed.csv). */
+	static float GetContractPayMultiplier(const UMissionTemplate* Template, EMissionRunType InRunType);
+
+	/** The contract's name: the template's ContractName, or without an asset the run type's default ("Depot Run 001";
+	 *  Mixed "Depot Combo 001"). */
+	static FText GetContractName(const UMissionTemplate* Template, EMissionRunType InRunType);
 
 	/** Without a template asset: the default destination name (the same as a new template's). */
 	static FText GetDefaultDestinationName();

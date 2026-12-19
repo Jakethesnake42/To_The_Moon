@@ -164,6 +164,9 @@ void ACargoCrate::Tick(float DeltaSeconds)
 	// Every machine: a lock glide (the seated plate pulled onto its hole) plays frame by frame
 	UpdateLockGlide();
 
+	// Every machine: never simulate without physics collision (hidden with an exterior: it would fall forever)
+	UpdateNoCollisionHold();
+
 	if (!HasAuthority())
 	{
 		UpdateClientRestCheck();
@@ -854,6 +857,8 @@ void ACargoCrate::ApplySecuredState()
 			CrateMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 			CrateMesh->SetSimulatePhysics(false);
 		}
+		// The lock owns the body now: nothing to resume when collision comes back
+		bHeldStillNoCollision = false;
 		if (!HasAuthority())
 		{
 			if (Replication)
@@ -866,6 +871,16 @@ void ACargoCrate::ApplySecuredState()
 			{
 				SetActorLocationAndRotation(SecuredState.Location, SecuredState.Rotation, false, nullptr, ETeleportType::TeleportPhysics);
 			}
+		}
+	}
+	else if (!CrateMesh->IsSimulatingPhysics() && !HasPhysicsCollision())
+	{
+		// Released while it has no collision (a mission reset of the hidden depot nozzle, the frame before it is holstered
+		// again): simulating would only drop it. UpdateNoCollisionHold lets it go once its collision is back.
+		bHeldStillNoCollision = true;
+		if (!HasAuthority() && Replication)
+		{
+			Replication->RemoveReplicatedTarget(CrateMesh);
 		}
 	}
 	else if (!CrateMesh->IsSimulatingPhysics())
@@ -924,6 +939,140 @@ void ACargoCrate::PostNetReceiveLocationAndRotation()
 		return;
 	}
 	Super::PostNetReceiveLocationAndRotation();
+}
+
+bool ACargoCrate::IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const
+{
+	// The engine drops a hidden actor whose collision is off (AActor::IsNetRelevantFor). Its channel closes after
+	// RelevantTimeout and a late joiner never gets one, so that client never hears the crate is locked: its level copy
+	// keeps simulating with no collision and falls forever (the depot nozzle at the home dock). A hidden crate sits still
+	// and sends nothing, so keeping it relevant costs next to nothing.
+	if (IsHidden())
+	{
+		return true;
+	}
+	return Super::IsNetRelevantFor(RealViewer, ViewTarget, SrcLocation);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// No collision, no simulation
+
+bool ACargoCrate::HasPhysicsCollision() const
+{
+	return CrateMesh && CollisionEnabledHasPhysics(CrateMesh->GetCollisionEnabled());
+}
+
+void ACargoCrate::UpdateNoCollisionHold()
+{
+	if (!CrateMesh)
+	{
+		return;
+	}
+	if (!HasPhysicsCollision())
+	{
+		// Something switched collision off under a loose body (an exterior set hiding, the engine turning a client copy's
+		// simulation on from bRepPhysics while it is hidden): stop it before it drops through the world
+		if (CrateMesh->IsSimulatingPhysics())
+		{
+			HoldStillWithoutCollision(TEXT("simulating with its collision off"));
+		}
+		return;
+	}
+	if (bHeldStillNoCollision)
+	{
+		ReleaseNoCollisionHold();
+	}
+}
+
+void ACargoCrate::HoldStillWithoutCollision(const TCHAR* Why)
+{
+	if (!CrateMesh)
+	{
+		return;
+	}
+	const FVector From = GetActorLocation();
+	float Speed = 0.f;
+	if (CrateMesh->IsSimulatingPhysics())
+	{
+		Speed = CrateMesh->GetPhysicsLinearVelocity().Size();
+		CrateMesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+		CrateMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		CrateMesh->SetSimulatePhysics(false);
+	}
+	bHeldStillNoCollision = true;
+
+	if (!HasAuthority())
+	{
+		if (UWorld* World = GetWorld())
+		{
+			FPhysScene* Scene = World->GetPhysicsScene();
+			if (IPhysicsReplication* Replication = Scene ? Scene->GetPhysicsReplication() : nullptr)
+			{
+				Replication->RemoveReplicatedTarget(CrateMesh);
+			}
+		}
+		// Back onto the server's spot: the lock's exact transform, else the last replicated one, else where the level put it
+		if (SecuredState.bSecured)
+		{
+			if (!IsLockGliding())
+			{
+				SetActorLocationAndRotation(SecuredState.Location, SecuredState.Rotation, false, nullptr, ETeleportType::ResetPhysics);
+			}
+		}
+		else if (LastRepMovementTime > 0.0)
+		{
+			const FRepMovement& Rep = GetReplicatedMovement();
+			SetActorLocationAndRotation(FRepMovement::RebaseOntoLocalOrigin(Rep.Location, this), Rep.Rotation, false, nullptr, ETeleportType::ResetPhysics);
+		}
+		else
+		{
+			SetActorTransform(SpawnTransform, false, nullptr, ETeleportType::ResetPhysics);
+		}
+	}
+
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s (%s) %s: held still at %s (moved %.0f cm back, was falling at %.0f cm/s)"),
+		*GetName(), HasAuthority() ? TEXT("server") : TEXT("client"), Why, *GetActorLocation().ToCompactString(),
+		FVector::Dist(From, GetActorLocation()), Speed);
+}
+
+void ACargoCrate::ReleaseNoCollisionHold()
+{
+	bHeldStillNoCollision = false;
+	if (!CrateMesh || SecuredState.bSecured || CrateMesh->IsSimulatingPhysics())
+	{
+		// Locked (stays kinematic), or something already turned it back on (a ground-crew restore)
+		return;
+	}
+
+	if (!HasAuthority() && LastRepMovementTime > 0.0)
+	{
+		const FRepMovement& Rep = GetReplicatedMovement();
+		if (!Rep.bRepPhysics)
+		{
+			// The server's copy does not simulate either: stay put. The engine switches the copy on when the server's
+			// does (a bRepPhysics change, AActor::OnRep_ReplicatedMovement).
+			return;
+		}
+		SetActorLocationAndRotation(FRepMovement::RebaseOntoLocalOrigin(Rep.Location, this), Rep.Rotation, false, nullptr, ETeleportType::ResetPhysics);
+	}
+
+	CrateMesh->SetSimulatePhysics(true);
+	CrateMesh->SetPhysicsLinearVelocity(FVector::ZeroVector);
+	CrateMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	CrateMesh->WakeAllRigidBodies();
+	if (!HasAuthority())
+	{
+		if (UWorld* World = GetWorld())
+		{
+			FPhysScene* Scene = World->GetPhysicsScene();
+			if (IPhysicsReplication* Replication = Scene ? Scene->GetPhysicsReplication() : nullptr)
+			{
+				Replication->RemoveReplicatedTarget(CrateMesh);
+			}
+		}
+	}
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s (%s) collision is back: simulating again at %s"),
+		*GetName(), HasAuthority() ? TEXT("server") : TEXT("client"), *GetActorLocation().ToCompactString());
 }
 
 void ACargoCrate::OnRep_ResetCount()

@@ -226,6 +226,10 @@ public:
 	/** Client: a secured crate snaps to the exact secured transform instead of the rounded replicated one. */
 	virtual void PostNetReceiveLocationAndRotation() override;
 
+	/** Server: a hidden crate stays relevant (the engine drops a hidden, collision-off actor), so every client, late
+	 *  joiners included, keeps its lock and simulation state. Otherwise the engine's rules. */
+	virtual bool IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const override;
+
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
@@ -418,6 +422,22 @@ private:
 
 	/** Client tick: converge a copy that disagrees with a resting server crate (see RestMismatchToleranceCm). */
 	void UpdateClientRestCheck();
+
+	/** Every machine, every tick: a body with no physics collision (hidden with an exterior, parked) must not simulate, or
+	 *  it falls forever. Holds it still, and lets it go again once its collision is back (unless it is locked). */
+	void UpdateNoCollisionHold();
+
+	/** Every machine: stop simulating where the crate should be (a client goes back onto the server's spot). */
+	void HoldStillWithoutCollision(const TCHAR* Why);
+
+	/** Every machine: collision is back; simulate again if the server's copy does (never while locked). */
+	void ReleaseNoCollisionHold();
+
+	/** True when the body has physics collision (the actor's collision switch included). */
+	bool HasPhysicsCollision() const;
+
+	/** Every machine: held still by UpdateNoCollisionHold or ApplySecuredState; simulate again when collision returns. */
+	bool bHeldStillNoCollision = false;
 
 	/** Every machine: start playing LockGlide now (local clock), or skip it if it is long over (late join). */
 	void BeginLocalLockGlide();

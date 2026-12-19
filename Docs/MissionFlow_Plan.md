@@ -835,8 +835,9 @@ Each stage is small enough to test on its own. Owners in brackets. editor-operat
 **Milestone 5: mixed runs and the reward loop**
 14. **Mixed run template.** Mission director runs both 8a and 8b in parallel; boarding has both passengers and
     cargo. Test: 4-player PIE, crew splits at arrival. [gameplay-coder; economy-designer for mixed pay]
-    **Build spec: `Docs/MixedRuns_Plan.md`** (unload and shore leave at the same time in one Turnaround phase, the
-    merged `Lvl_Shuttle`, the cargo net, the passenger with freight, oversize luggage).
+    **Build spec: `Docs/MixedRuns_Plan.md`** (refreshed 19 Dec 2026: unload and shore leave at the same time in one
+    Turnaround, `Lvl_PassengerRun` with the cargo kit copied in (no `Lvl_Shuttle`, no cargo net), the passenger with
+    freight, oversize luggage; stages 14a-14d).
 15. **Asteroid avoidance.** (Moved to milestone 4F, stage F4 in `Docs/ShipFlightDamage_Plan.md`.) Spawned asteroid paths, radar scope, hits cause damage and leaks. [physics-netcode for
     ship hits; gameplay-coder for scope and damage]
 16. **EVA.** (Moved to milestone 4F, stage F6 in `Docs/ShipFlightDamage_Plan.md`.) Suit up, tether, grab rails, windshield scraping. [physics-netcode for tether and zero-g movement;
