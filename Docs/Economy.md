@@ -13,7 +13,9 @@ F7a damage-changes-flying checked (18 Dec 2026, see "F7a: damage changes flying"
 engine's cough pushes passengers with a Sway, no new money line; stage 13 shore leave on the 26 m ship modelled as a
 timeline (18 Dec 2026, see "Stage 13: shore leave and the round-up"): late fee 200 confirmed, no new money line; stage
 11 rear door blowout on the 26 m ship checked against Jake's three rescue rules (18 Dec 2026, see "Stage 11: the rear
-door blowout and the rescue"): every deliberate route loses, no money change, the event rows added to the CSV.** Covers one cargo run ("Depot
+door blowout and the rescue"): every deliberate route loses, no money change, the event rows added to the CSV; stage 8
+ticket check and stowaway checked as built (18 Dec 2026, see "Stage 8: the ticket check and the stowaway"): fine 400
+confirmed, Ticket Check +1 min on passenger and mixed runs, M2 still holds.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -256,6 +258,7 @@ python Tools/EconomySim/run_sim.py --players 1     # or 4
 python Tools/EconomySim/run_sim.py --must-only     # without the Should bonuses and fees
 python Tools/EconomySim/passenger_sim.py           # passenger run, 2 players (also --players, --must-only, --blowout-chance)
 python Tools/EconomySim/passenger_sim.py --stage7  # only what stage 7 builds: no moods, blowout, shore leave, stowaway
+python Tools/EconomySim/passenger_sim.py --stowaway stage9   # every run's stowaway with the stage 9 offer (default stage8; none = before stage 8)
 python Tools/EconomySim/damage_sim.py              # ship damage + the F4 field on both runs, 2 players, 10,000 runs (~8 min)
 python Tools/EconomySim/damage_sim.py --cargo-cruise 45   # a field in a 45 s cargo Cruise (fails D6, D9b, D12, D12b)
 python Tools/EconomySim/damage_sim.py --players 1 --runs 4000   # or 4; --field-chance 0.5 for a field on half the runs
@@ -588,6 +591,9 @@ Stowaways get no report, no tow fee and no rescue bonus: they were never on the 
    a person out on purpose (Event, Self, Consequence, or two in a row on the same person) is negative on its money lines
    alone and loses to a thorough crew in the sim; a blown run with one passenger rescued keeps about 95% of a calm run.
    See "Stage 11: the rear door blowout and the rescue".
+10. **The stowaway is worth hunting, and holding its hand is no trick** (P22-P22c, 18 Dec 2026): taking the security
+    fine loses about 320 a run to hunting it; leading a caught stowaway to the clamp instead of seating it loses 55-157.
+    See "Stage 8: the ticket check and the stowaway".
 
 ### Sim results (2 players, 20,000 runs, seed 1, Must and Should)
 
@@ -2376,6 +2382,110 @@ fields already on `claude/passenger-stage11` with these values):
 
 editor-operator: nothing for the economy; the CSV rows match the C++ defaults, so no asset needs a value typed in.
 
+## Stage 8: the ticket check and the stowaway (18 Dec 2026)
+
+`Docs/PassengerExtras_Plan.md` section 5 and gameplay-coder's build notes (`claude/passenger-stage8`). What touches the
+money, as built: Ticket Check is **60 s of flight** before the Cruise leg (was 1 s) on passenger **and mixed** runs
+(`MakeDefaultPhases` adds it for every run type but cargo); **one stowaway on every passenger run** (no template asset
+yet, so every passenger run plays as "Depot Shuttle 002"; mixed runs 0), hidden 50/50 in the cabin toilet or the hold
+rack; missed at the clamp = **400** (Passengers); caught (led, carried or seated) = nothing, no fare, its mood pays
+nothing; unpunched tickets cost nothing. Stage 9 (offer, walk-up fare 500, bounty) is not built. **No money number
+changes.**
+
+### The numbers (`Data/Milestone4_Passengers.csv`, new rows, no column changes)
+
+| Row | Value | Status |
+| --- | --- | --- |
+| **`Flight,TicketCheckSeconds.Passenger`** (new) | **60 s** (was 1; passenger and mixed runs; cargo skips the phase) | Built |
+| **`Stowaway,StowawayCount.Passenger`** / **`.Mixed`** (new) | **1 / 0** | Built |
+| `Stowaway,MissedStowawayFine` | 400, at the first phase change out of Arrival, for a stowaway still Hidden, Bolting or Tired | Should → **Built** |
+| **`Stowaway,BoltSeconds`** / **`TiredSeconds`** / **`ReboltSeconds`** (new) | **15 / 8 / 10 s** (the sim's catch clock) | Built |
+
+### What the sim plays (`passenger_sim.py` `stowaway_hunt`, `--stowaway stage8`, the new default; guesses unless noted)
+
+Punch off the hook 5 s, then 4 s a passenger; someone reads SOULS ABOARD 5 against MANIFEST 4 (clean 80%, sloppy 50%,
+chaotic 30%, the old `stow_found`) 0-40 s after the last punch; the spot 3-8 s (toilet) or 10-25 s (rack); it bolts 15 s;
+each 8 s tired window a Grab lands 50% solo, 75% with 2, 85% with 3-4 (x0.85 sloppy, x0.7 chaotic); else it runs 10 s
+more; leading it to a seat 8 s. A chase that runs past Ticket Check into Cruise keeps the chaser from serving: a want
+opened before the catch waits until 5 s after it (conservative: with 2+ the corner job takes both).
+
+| Crew (2 players) | Found | Caught before the clamp | Caught inside Ticket Check | Median catch | Cruise the chase takes | Mean fine |
+| --- | --- | --- | --- | --- | --- | --- |
+| clean | 81% | 81% | 4% | 85 s (25 s into Cruise) | 21 s | **76** |
+| sloppy | 51% | 51% | 2% | 92 s | 17 s | 196 |
+| chaotic | 31% | 31% | 0% | 106 s | 15 s | 277 |
+
+Solo the median catch is 93 s (30 s of Cruise taken); 4 players 83 s. A found stowaway is always caught before the clamp
+(the 270 s from Ticket Check to the clamp holds a dozen tired windows). The 60 s window is plenty for the punching
+(21 s), not for the hunt: the hunt runs into Cruise most of the time, as the spec allows ("the check can carry on").
+
+### The nets (blowout on half the runs, the stowaway on every passenger run)
+
+| | Before (stage 11, no stowaway) | After (stage 8 alone) |
+| --- | --- | --- |
+| Passenger, 2 players: clean / sloppy / chaotic | 2,659 / 1,086 / -1,317 | **2,580 / 881 / -1,603** |
+| Passenger, solo | 2,594 / 958 / -1,434 | 2,507 / 744 / -1,724 |
+| Passenger, 4 players | 2,652 / 1,044 / -1,462 | 2,573 / 842 / -1,747 |
+| Clean EXEMPLARY / sloppy ADEQUATE / chaotic SEE ME (2 players) | 88% / 61% / 95% | 86% / 58% / 97% |
+| Solo sloppy: mean, ADEQUATE (P12 floor 40%), loss | 958, 59%, 16% | 744, 54%, 21% |
+| Clean vs cargo (P5c): solo / 2 / 4 players | +16% / +9% / +9% | +13% / +6% / +6% |
+| Damage sim, passenger after the field (2 players) | 2,641 / 663 / -2,123 | 2,563 / 459 / -2,407 |
+
+The cost is almost all the fine: clean -79 (fine 76, the chase 3 in late service), sloppy -205, chaotic -286. Every
+band holds (P11-P13 at 1, 2 and 4 players and with `--must-only`). P5c is back inside 15% solo (+13%) and with Must
+only (+12%, solo +14%), so the 20% band from stage 11 is no longer needed while the stowaway rides every run; it stays
+(a run without one is still possible from a template).
+
+### Pay per minute (M2, `mixed_sim.py` section 3, `RUN_MINUTES` passenger 15.8 → 16.8, mixed 17.3 → 18.3)
+
+| Clean crew, per minute | Before | After |
+| --- | --- | --- |
+| 2 players: mixed / cargo / passenger | 244 / 208 / 167 | **230 / 208 / 153** |
+| 4 players | 244 / 208 / 168 | 231 / 208 / 153 |
+| Solo: cargo / passenger / mixed | 189 / 163 / 149 | 189 / 148 / 141 |
+
+**M2 holds** (mixed first by 22 a minute, was 36). Mixed would fall to cargo's 208 at a 20.3-minute run (2.0 more
+minutes of anything). Mixed carries no stowaway, so it pays only the minute. Passenger runs now earn 74% of cargo's
+rate per minute (was 80%); per run they are still 6% above. That is a design choice to watch, not a broken rule: the
+passenger run is the longer, chattier one.
+
+### Exploits checked
+
+- **Never look (take the fine):** 2,259 against 2,580 for a clean pair (-321; solo -313, 4 players -321), beats hunting
+  in 0.0-0.2% of runs. Rule **P22**.
+- **Lead it to the clamp instead of seating it** ("led at the clamp is not fined"): the money is the same as seated (0),
+  but the hand is busy all Cruise: 2,467 against 2,580 (-113; solo -157, 4 players -55). Leading it the whole flight is
+  never a trick, only a lost pair of hands. Rule **P22b**. In the code, letting go of a caught stowaway sends it back to
+  Tired, then bolting, and so loose again (`ResumeStowawayGoal`); grabbing it just before the clamp is the same as
+  seating it, and catching earlier is cheaper. A caught one let go **after** the clamp is never fined (the fine runs once,
+  on leaving Arrival): no money in that either.
+- **Skip the punching, only hunt:** 2,581 against 2,580: the punch is worth nothing in money (unpunched tickets cost
+  nothing), so it ties. Not a shortcut that wins, but the punch has no money reason to exist in stage 8 (decision for
+  Jake below).
+- **A stowaway outside:** stowaways get no report and no rescue bonus (built). **Code mismatch:** the tug's tow
+  (`OutsideStateComponent.cpp`, the passenger tow branch) bills the 200 passenger tow fee without checking `bStowaway`.
+  This doc says stowaways get no tow fee ("nothing to file"). A rack stowaway is visible with collision while hidden, so
+  the people pull can blow it out of the hold in a blowout; with the tow fee it then costs 200 on top of the fine.
+  Not an exploit (it only costs), but it breaks the rule: skip the fee for a stowaway.
+- **Rule P22c:** a clean crew that finds it catches it before the clamp (100% of those found), half of them within the
+  first half of Cruise (median 25 s into it).
+
+All runs pass: passenger 37/37 at 1, 2 and 4 players, 36/36 with `--must-only` (1 and 2 players), 14/14 with
+`--stage7`, 34/34 with `--stowaway none`; mixed 14/14 at 2 and 4 players (solo 7/7); damage 65/65 at 1, 2 and 4
+players; the reward loop 9/9.
+
+### What has to change (stage 8)
+
+gameplay-coder (new CSV rows only; the C++ already has these values):
+- `TTMMissionTemplateDefaults::TicketCheckAutoAdvanceSeconds` 60 (built; it applies to mixed runs too, which is fine
+  for the money: M2 holds).
+- **Fix:** no passenger tow fee for a stowaway (`OutsideStateComponent`, the passenger tug pickup: skip the
+  `PassengerTowFee` line when `bStowaway`, as the report and the bonus already do).
+- Keep: the fine only for Hidden, Bolting or Tired at the first phase change out of Arrival; led, carried or seated is
+  caught.
+
+editor-operator: nothing for the economy.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -2558,6 +2668,20 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     blown out on purpose ticks them for 100 instead of the 150 the gig was priced at.
 74. **The stage 11 mood rows are Must now** (`Delta.Ejected`, `Rescued`, `WitnessEjection`), because they are built.
     The no-farming rules do not depend on them (the money alone holds).
+75. **Stage 8: the 400 fine stays, no money change** (18 Dec 2026). With a stowaway on every passenger run a clean pair
+    loses about 79 a run (the fine on the 19% it misses), sloppy 205, chaotic 286; every band holds. Ticket Check adds a
+    minute to passenger and mixed runs: M2 is now 230 / 208 / 153 (was 244 / 208 / 167) and still holds.
+76. **A stowaway on every passenger run makes the clue moot after one run.** Crews will learn to check the toilet and
+    the rack at once; the sim's "notice it" odds (80 / 50 / 30%) then go to nearly 100% and the fine nearly vanishes
+    for a good crew (it costs them only the chase, a few credits). Consider a `StowawayChance` (say 0.5) on the
+    template, so the SOULS ABOARD check stays a check. The money is fine either way.
+77. **The ticket punch has no money reason in stage 8** (unpunched tickets cost nothing; punching or not nets the
+    same, 2,580 vs 2,581). It is flavour and the walk that shows the clue. If it should matter, stage 9 could make the
+    offer need a punched manifest, or a fake ticket (the plan's Should) could be the only way to find a second stowaway.
+    No bonus recommended: it would raise the best possible net.
+78. **Passenger runs earn 74% of cargo's rate per minute** (153 vs 208; was 80%), because of the extra minute and the
+    fine. Per run they are 6% above. Watch it in playtests; if passenger runs feel underpaid, the fix is the run length
+    (a shorter Ticket Check, 30-40 s, is enough for the punching), not a fare raise.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

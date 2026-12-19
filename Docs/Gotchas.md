@@ -412,3 +412,5 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 
 - **C4458 is an error in actor code too:** inside an `APawn`/`ACharacter` method a local named `PlayerState`, `Mesh` or `Controller` shadows the member and fails the build (it compiles in a component or a free function). Use `CrewState`, `PropMesh`. (gameplay-coder, 18 Dec 2026)
 - **Exporting a skeletal mesh to FBX in a commandlet needs `-AllowCommandletRendering`.** Without it `Exporter.run_asset_export_task` on a SkeletalMesh asserts (`MeshObject`, SkinnedMeshComponent.cpp) and the commandlet exits 3. `Art/FirstPlayable/export_manny_fbx.py` carries the flag in its usage line.
+- **Ticket Check (60 s) runs on mixed runs too,** not only on passenger runs (`MakeDefaultPhases` adds it to every run type but cargo). Mixed runs carry no stowaway.
+- **Economy sims:** `passenger_sim.run_many` now carries a stage 8 stowaway by default. Call `simulate` directly for a run without one.

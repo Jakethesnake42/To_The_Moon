@@ -16,6 +16,11 @@ horn rolls each passenger's round-up behaviour (RoundUpChance.*), the herders th
 Engrossed, Stubborn, Asleep and Lost ones, a Back passenger may forget a hat, and the soft timer charges the late fee
 and Delta.LateBack. Section 7 prints it at 1-4 players, with forced worst cases (passenger_run_plan says who does what).
 
+Stage 8 (Docs/PassengerExtras_Plan.md section 5): Ticket Check is 60 s of flight before Cruise, and every passenger
+run carries one stowaway (--stowaway stage8, the default: caught = seated free, missed = the security fine; stage9 adds
+the offer). stowaway_hunt plays the punching, noticing, finding and the bolt-and-tire catch; a chase that runs into
+Cruise keeps the chaser from serving wants. Section 7b prints it.
+
 The stage 11 blowout (Docs/PassengerExtras_Plan.md section 4) is the 26 m ship's: the inner door save (seal_inner per
 crew profile), the front row never goes out, the long hold lowers the eject odds, the pilot is anchored, loose bags in
 the hold go out either way; the pre-flight door pop also pulls people (cause Consequence, no bonus). Section 8 prints
@@ -79,6 +84,17 @@ PREFLIGHT_WALK_S = 20
 CHECKS = ["hose", "gyro", "cart", "door", "belts"]           # STRAPS drops off in the passenger level
 
 # Physics odds (guesses)
+# Stage 8 (Docs/PassengerExtras_Plan.md section 5, built 18 Dec 2026): Ticket Check is 60 s of flight before the Cruise
+# leg; one stowaway on every passenger run (none on mixed runs), hidden 50/50 in the cabin toilet or the hold rack. The
+# crew punches four tickets, may notice SOULS ABOARD 5 against MANIFEST 4, finds it, and catches it when it tires.
+# Bolt / tired / rebolt seconds come from the CSV. GUESSES (playtest):
+PUNCH_FETCH_S, PUNCH_EACH_S = 5, 4        # the punch off the hook; walk to the next seat + the 1 s hold (x crew speed)
+STOW_NOTICE_S = (0, 40)                   # after the last punch, until someone reads the counter against the clipboard
+STOW_FIND_S = {"Toilet": (3, 8), "Rack": (10, 25)}   # to the spot and open it (the hold is 12 m away)
+STOW_CATCH_P = {1: 0.5, 2: 0.75, 3: 0.85, 4: 0.85}  # a Grab lands in one 8 s tired window (two can corner it)
+STOW_SEAT_S = 8                           # lead it to a free seat and buckle it
+STOWAWAY_MODE = "stage8"                  # every passenger run in run_many (--stowaway none / stage8 / stage9)
+
 # Stage 11 on the 26 m ship (Docs/PassengerExtras_Plan.md section 4, 18 Dec 2026). The rear door is 12 m of hold behind
 # the cabin: the burst (3 s) has to carry a cabin passenger the length of the hold, the front row stays aboard, and a
 # crew member who seals the inner door inside the 3 s warning saves the whole cabin. GUESSES (playtest):
@@ -147,21 +163,21 @@ PROFILES = {
                   bag_left=0.01, pax_left=0.003, carry=0.10, unbelted_wait_s=15, serve=0.85, stand_at_blowout=0.05, seal_inner=0.5,
                   crew_no_handle=0.10, rescue=0.85, door_open_share=0.35, fix_in_flight=0.5, loose_bag=0.03,
                   recall_early=0.2, fetch=0.005, door_forget=0.03, inner_sealed=0.02,
-                  lost_search_s=15, stow_found=0.8, jettison_refuser=0.5,
+                  lost_search_s=15, stow_found=0.8, stow_catch=1.0, jettison_refuser=0.5,
                   offer=1.0, wrongful=0.0, leave_short=0.02, drive_off=0.01, hose_left_out=0.05, brace=0.9,
                   shuttle=0.01, pump_late=0.03, unasked_drink=0.3),
     "sloppy": dict(speed=1.05, chaos_s=25, skip_check=0.20, forget_buckle=0.20, rebuckle=0.6, throw_bags=0.40,
                    bag_left=0.06, pax_left=0.03, carry=0.25, unbelted_wait_s=40, serve=0.55, stand_at_blowout=0.25, seal_inner=0.2,
                    crew_no_handle=0.35, rescue=0.6, door_open_share=0.35, fix_in_flight=0.3, loose_bag=0.20,
                    recall_early=0.4, fetch=0.03, door_forget=0.15, inner_sealed=0.08,
-                   lost_search_s=30, stow_found=0.5, jettison_refuser=0.5,
+                   lost_search_s=30, stow_found=0.5, stow_catch=0.85, jettison_refuser=0.5,
                    offer=0.8, wrongful=0.0, leave_short=0.10, drive_off=0.04, hose_left_out=0.30, brace=0.6,
                    shuttle=0.04, pump_late=0.15, unasked_drink=0.1),
     "chaotic": dict(speed=1.2, chaos_s=45, skip_check=0.45, forget_buckle=0.45, rebuckle=0.3, throw_bags=0.60,
                     bag_left=0.15, pax_left=0.08, carry=0.45, unbelted_wait_s=70, serve=0.3, stand_at_blowout=0.5, seal_inner=0.05,
                     crew_no_handle=0.6, rescue=0.35, door_open_share=0.35, fix_in_flight=0.1, loose_bag=0.40,
                     recall_early=0.5, fetch=0.08, door_forget=0.30, inner_sealed=0.15,
-                    lost_search_s=50, stow_found=0.3, jettison_refuser=0.7,
+                    lost_search_s=50, stow_found=0.3, stow_catch=0.7, jettison_refuser=0.7,
                     offer=0.5, wrongful=0.03, leave_short=0.25, drive_off=0.12, hose_left_out=0.60, brace=0.3,
                     shuttle=0.10, pump_late=0.3, unasked_drink=0.0),
 }
@@ -189,6 +205,9 @@ STRATEGIES = {
     "thorough, plus five unasked drinks each (drink farm)": {"unasked_drinks_n": 5},
     "never unbuckle a stretcher (let the call button ring)": {"serve_stretch": 0.0},
     "keep the seat belt sign on all Cruise (no wants)": {"sign_on": True},
+    "never look for the stowaway (take the security fine)": {"stow_found": 0.0},
+    "catch the stowaway but lead it to the clamp (never seat it)": {"stow_lead_all": True},
+    "skip the ticket punching, only hunt the stowaway": {"skip_punch": True},
 }
 
 # Stage 11: every deliberate way to put a person outside and bring them back (Jake: jettisoning people must never turn a
@@ -292,6 +311,7 @@ class Run:
     thrown_fees: float = 0.0     # the cabin's own consequence (SEAT BELTS); the rest are the shared checks
     shore_late: bool = False
     shore: object = None         # ShoreResult (stage 13 timeline)
+    stow: dict = field(default_factory=dict)  # stage 8: spot, found, caught, caught_t (s from Ticket Check start)
     blowout: bool = False        # stage 11: the blowout fired this run
     sealed: bool = False         # the inner door was sealed inside the warning
     out: dict = field(default_factory=dict)   # (who, cause) -> count outside; who = pax / crew
@@ -560,6 +580,39 @@ def shore_leave(cfg, p, players, rng, live, D, plan_of, unbucklers, early=None, 
     return sh
 
 
+def stowaway_hunt(cfg, p, players, rng):
+    """Stage 8: the ticket check and the hunt. Returns spot, found, caught, caught_t (seconds from the start of Ticket
+    Check; inf if never caught) and busy (seconds of Cruise the chase still takes a crew member's hands)."""
+    sp = p["speed"]
+    spot = "Toilet" if rng.random("stow8.spot") < 0.5 else "Rack"
+    punched = PUNCH_FETCH_S + PUNCH_EACH_S * int(cfg["PassengerCount"])
+    t = (0 if p.get("skip_punch") else punched) * sp
+    out = dict(spot=spot, found=False, caught=False, caught_t=float("inf"), busy=0.0)
+    if rng.random("stow8.notice") >= p["stow_found"]:
+        return out                                            # nobody reads the counter against the clipboard
+    t += rng.uniform("stow8.notice_s", *STOW_NOTICE_S) * sp
+    t += rng.uniform("stow8.find_s", *STOW_FIND_S[spot]) * sp
+    out["found"] = True
+    tc, T = cfg["TicketCheckSeconds.Passenger"], cfg["CruiseSeconds.Passenger"]
+    clamp_t = tc + T + POST_CRUISE_S
+    t += cfg["BoltSeconds"]                                   # it runs first
+    pc = min(0.98, STOW_CATCH_P[min(players, 4)] * p.get("stow_catch", 1.0))
+    k = 0
+    while t < clamp_t:
+        tired = rng.uniform(f"stow8.grab.{k}", 1.0, cfg["TiredSeconds"]) * sp
+        if rng.random(f"stow8.catch.{k}") < pc:
+            t += tired + STOW_SEAT_S * sp
+            out.update(caught=True, caught_t=t)
+            break
+        t += cfg["TiredSeconds"] + cfg["ReboltSeconds"]
+        k += 1
+    end = out["caught_t"] if out["caught"] else clamp_t
+    out["busy"] = max(0.0, min(T, end - tc))                  # the chase spills into Cruise: wants wait
+    if p.get("stow_lead_all") and out["caught"]:
+        out["busy"] = T                                       # one pair of hands holds it all Cruise
+    return out
+
+
 def _farm_target(aboard):
     """The passenger a farming crew picks: the last one still aboard (a back-row seat)."""
     live = [x for x in aboard if x.status == "aboard"]
@@ -627,6 +680,9 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
     pax = [Pax(cfg["MoodStart"]) for _ in range(n)]
     r = Run(pax)
     D = lambda k: cfg["Delta." + k] if moods else 0.0  # noqa: E731
+    stow_mode = {True: "stage9", False: "none", None: "none"}.get(stowaway, stowaway)
+    if stage7:
+        stow_mode = "none"
 
     def chaos(phase):
         return rng.expo("chaos." + phase, p["chaos_s"])
@@ -758,6 +814,17 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
                     and rng.random(f"pop_crew_eject.{c}") < EJECT_P_CREW_NO_HANDLE:
                 _crew_outside(cfg, p, r, c, "Consequence", rng, must_only, "pop")
 
+    # --- Ticket Check (stage 8): punching and the stowaway hunt, 60 s of flight before Cruise ---------------------
+    if stow_mode != "none":
+        r.stow = stowaway_hunt(cfg, p, players, rng)
+        busy = r.stow["busy"]
+        if busy > 0:
+            p = dict(p)
+            if players == 1 or not p.get("stow_lead_all"):
+                p["busy_until"] = busy        # the chaser (with 2+, the corner job takes both) serves nobody until then
+            else:
+                p["serve"] *= (players - 1) / players   # one of the crew holds its hand all Cruise
+
     # --- Cruise: wants, smooth flight ---------------------------------------------------------------------------------
     if moods:
         cruise(cfg, p, pax, rng, D)
@@ -835,8 +902,11 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
             if x.stretching_at_events and x.status == "aboard":
                 x.belted = rng.random(f"rebuckle_stretch.{id_of(pax, x)}") < p["rebuckle"]
 
-    # --- Stowaway (stages 8-9, "Depot Shuttle 002") -----------------------------------------------------------------
-    if stowaway and not stage7:
+    # --- Stowaway (stage 8 alone: caught = seated free, missed = the security fine; stage 9 adds the offer) ---------
+    if stow_mode == "stage8":
+        if not r.stow["caught"]:
+            r.fee("Passengers", cfg["MissedStowawayFine"])   # led at the clamp counts as caught: no fine
+    elif stow_mode == "stage9":
         if rng.random("stow.found") < p["stow_found"]:
             bought = False
             offered = rng.random("stow.offer") < p["offer"]
@@ -952,9 +1022,12 @@ def cruise(cfg, p, pax, rng, D):
     def roll_gap(key):
         return rng.uniform(key, cfg["WantRollMinSeconds"], cfg["WantRollMaxSeconds"])
 
-    def serve_delay(key, chance):
+    busy = p.get("busy_until", 0.0)
+
+    def serve_delay(key, chance, t0=0.0):
         if rng.random("serve." + key) < chance:
-            return rng.uniform("serve_delay." + key, *SERVE_DELAY_S) * p["speed"]
+            d = rng.uniform("serve_delay." + key, *SERVE_DELAY_S) * p["speed"]
+            return max(d, busy - t0 + 5.0) if t0 < busy else d   # stage 8: still chasing the stowaway
         return None
 
     for i, x in enumerate(pax):
@@ -976,7 +1049,7 @@ def cruise(cfg, p, pax, rng, D):
             paused.append((t0, close))
             return close
 
-        free = drink_or_calm(0.0, serve_delay(f"{i}.calm", p["serve"])) if x.tumbles else 0.0
+        free = drink_or_calm(0.0, serve_delay(f"{i}.calm", p["serve"], 0.0)) if x.tumbles else 0.0
         t = max(off, free) + roll_gap(f"gap.{i}.0")
         k = 0
         while t < T:
@@ -986,9 +1059,9 @@ def cruise(cfg, p, pax, rng, D):
                 continue
             stretch = belted and rng.random(f"stretch.{i}.{k}") < cfg["StretchShare"]
             if not stretch:
-                t = drink_or_calm(t, serve_delay(f"{i}.{k}", p["serve"])) + roll_gap(f"gap.{i}.{k}")
+                t = drink_or_calm(t, serve_delay(f"{i}.{k}", p["serve"], t)) + roll_gap(f"gap.{i}.{k}")
                 continue
-            d = serve_delay(f"{i}.{k}", p.get("serve_stretch", p["serve"]))
+            d = serve_delay(f"{i}.{k}", p.get("serve_stretch", p["serve"]), t)
             if d is not None and d < ign and t + d < T:
                 lamp_s = d                                    # the lamp (if lit) goes off when someone comes
                 ts = t + d
@@ -1097,7 +1170,9 @@ def bill(cfg, r, stage7=False):
     return Bill(pay, bon, dict(r.fees), net, ratio, stamp, bands, moods)
 
 
-def run_many(cfg, p, players, runs, seed, stage7, stowaway=False, must_only=False):
+def run_many(cfg, p, players, runs, seed, stage7, stowaway=None, must_only=False):
+    """stowaway None = STOWAWAY_MODE (every passenger run carries one since stage 8); True = the stage 9 policies."""
+    stowaway = STOWAWAY_MODE if stowaway is None else stowaway
     out = []
     for i in range(runs):
         BAG_LOOSE.clear()
@@ -1206,6 +1281,24 @@ def shore_stats(cfg, p, players, runs, seed, extra=None):
                 needy=statistics.mean(sum(b in NEEDY for b in s.behs) for s in S))
 
 
+def stow_stats(cfg, p, players, runs, seed):
+    """Stage 8 alone on every passenger run: how often the stowaway is found and caught, when, and how much of
+    Cruise the chase takes."""
+    tc = cfg["TicketCheckSeconds.Passenger"]
+    rows = []
+    for i in range(runs):
+        BAG_LOOSE.clear()
+        r = simulate(cfg, p, players, cargo.Dice(seed * 1_000_003 + i), stowaway="stage8")
+        rows.append(r.stow)
+    caught = [x for x in rows if x["caught"]]
+    ct = sorted(x["caught_t"] for x in caught)
+    return dict(found=statistics.mean(x["found"] for x in rows), caught=len(caught) / len(rows),
+                in_tc=statistics.mean(x["caught"] and x["caught_t"] <= tc for x in rows),
+                t50=ct[len(ct) // 2] if ct else 0.0, t90=ct[int(len(ct) * 0.9)] if ct else 0.0,
+                busy=statistics.mean(x["busy"] for x in rows),
+                fine=(1 - len(caught) / len(rows)) * cfg["MissedStowawayFine"])
+
+
 def route_money(cfg):
     """The money lines alone of each deliberate route, the farmer's most lenient reading (no mood, no luggage, every
     fee once per person). Returns {route: net}."""
@@ -1285,6 +1378,9 @@ def main():
     ap.add_argument("--csv", default=os.path.join(here, "..", "..", "Data", "Milestone4_Passengers.csv"))
     ap.add_argument("--stage7", action="store_true", help="stage 7 only: no moods, blowout, shore leave or stowaway")
     ap.add_argument("--must-only", action="store_true")
+    ap.add_argument("--stowaway", choices=("none", "stage8", "stage9"), default="stage8",
+                    help="the stowaway on every passenger run: stage 8 alone (built: caught = seated free, missed = the "
+                         "fine; default), stage 9 (the offer, walk-up fare and bounty) or none (before stage 8)")
     ap.add_argument("--blowout-chance", type=float, default=None,
                     help="share of runs with the stage 11 blowout (the plan's decision log says about half)")
     ap.add_argument("--old-layout", action="store_true", help="the 15 m ship's walks (before the 26 m layout)")
@@ -1295,8 +1391,9 @@ def main():
         POST_CRUISE_S = 40
     set_layout(old=args.old_layout)
     cfg = load_all(args.m3, args.csv)
-    global BLOWOUT_CHANCE
+    global BLOWOUT_CHANCE, STOWAWAY_MODE
     BLOWOUT_CHANCE = args.blowout_chance
+    STOWAWAY_MODE = args.stowaway
     s7, mo, P = args.stage7, args.must_only, args.players
     ck = cargo.Checker()
     W = 52
@@ -1413,6 +1510,24 @@ def main():
         print(f"\n  Free time vs late back: the full free time gives {full['gain']:+.1f} mood per passenger (clean, {P}"
               f" players, no early horn), against {cfg['Delta.LateBack']:+.0f} for each passenger still ashore at the"
               f" timer and the {cfg['ShoreLeaveLateFee']:.0f} fee once.")
+
+    s8 = {}
+    if not s7 and STOWAWAY_MODE != "none":
+        n8 = max(1000, args.runs // 4)
+        print(f"\n7b. Stage 8: the ticket check and the stowaway, alone ({n8} runs; Ticket Check "
+              f"{cfg['TicketCheckSeconds.Passenger']:.0f} s before Cruise; seconds from its start)")
+        print(f"  {'crew':<14} {'found':>6} {'caught':>7} {'in TC':>6} {'median':>7} {'p90':>5} {'Cruise busy':>12}"
+              f" {'mean fine':>10}")
+        for name in PROFILES:
+            for pl in (1, 2, 4):
+                d = s8[(name, pl)] = stow_stats(cfg, PROFILES[name], pl, n8, args.seed)
+                print(f"  {name + ' x' + str(pl):<14} {d['found'] * 100:>5.0f}% {d['caught'] * 100:>6.0f}%"
+                      f" {d['in_tc'] * 100:>5.0f}% {d['t50']:>6.0f}s {d['t90']:>4.0f}s {d['busy']:>11.1f}s"
+                      f" {d['fine']:>10.0f}")
+        lead = strat.get("catch the stowaway but lead it to the clamp (never seat it)")
+        print(f"  Caught and seated = 0; missed = {cfg['MissedStowawayFine']:.0f}; led at the clamp = 0 (as caught). "
+              f"Leading it all Cruise instead of seating it: {lead['mean']:.0f} against thorough "
+              f"{strat['thorough (do every job)']['mean']:.0f}." if lead else "")
 
     s11 = {}
     if not s7:
@@ -1552,6 +1667,21 @@ def main():
         ck.check("P19 the full free time outweighs the late back hit (enjoy it, then hurry)",
                  shore["full_gain"] > -cfg["Delta.LateBack"],
                  f"{shore['full_gain']:+.1f} vs {cfg['Delta.LateBack']:+.0f} per passenger")
+        if STOWAWAY_MODE == "stage8":
+            th = strat["thorough (do every job)"]["mean"]
+            nl = strat["never look for the stowaway (take the security fine)"]["mean"]
+            la = strat["catch the stowaway but lead it to the clamp (never seat it)"]["mean"]
+            ck.check("P22 stage 8: hunting the stowaway beats taking the fine by at least half the fine",
+                     th - nl >= 0.5 * cfg["MissedStowawayFine"], f"thorough {th:.0f} vs never look {nl:.0f} ({nl - th:+.0f})")
+            ck.check("P22b stage 8: leading a caught stowaway to the clamp never beats seating it", la < th,
+                     f"{la:.0f} vs {th:.0f} ({la - th:+.0f})")
+            c8 = s8[("clean", P)]
+            tc8 = cfg["TicketCheckSeconds.Passenger"]
+            ck.check("P22c stage 8: a clean crew that finds it catches it before the clamp (>= 95%), half of them "
+                     "inside the first half of Cruise", c8["caught"] >= 0.95 * c8["found"]
+                     and c8["t50"] <= tc8 + cfg["CruiseSeconds.Passenger"] / 2,
+                     f"caught {c8['caught'] * 100:.0f}% of {c8['found'] * 100:.0f}% found, median {c8['t50']:.0f} s "
+                     f"({c8['t50'] - tc8:.0f} s into Cruise), inside Ticket Check {c8['in_tc'] * 100:.0f}%")
         ck.check("P20 every deliberate route outside loses on its money lines alone",
                  all(v < 0 for v in s11["money"].values()),
                  "best " + f"{max(s11['money'].values()):+.0f}")

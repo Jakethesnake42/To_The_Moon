@@ -1412,3 +1412,9 @@ None block the build; each has a default above.
    bounce house? Default: the lounge at the depot (no new destination needed).
 3. **Should the stowaway ever get off the ship by itself** (sneak out at the depot during shore leave)? Default: no in
    milestone 4; a Could for the side gigs ("Stowaway's Friend").
+
+**Stage 8 calls after the economy check [Claude, 19 Dec 2026]:**
+- **The stowaway shows up on about half of passenger runs.** The template gets `StowawayChance`, default 0.5 on passenger runs, so the SOULS ABOARD clue stays a puzzle and crews don't just check the toilet and the rack every run. The money passes either way (Economy.md item 76).
+- **Ticket Check stays 60 s,** on mixed runs too. M2 still holds at 230 / 208 / 153. If passenger runs feel underpaid in playtests, shorten the check to 30-40 s rather than raising fares (item 78).
+- **Punching tickets carries no money in stage 8** (item 77). Stage 9 may give it a role.
+- **A stowaway is never billed the tug tow fee,** the same as the report and the rescue bonus.
