@@ -152,9 +152,14 @@ namespace TTMTicketCheckLocal
 	/** Depot security fines a stowaway that is still hidden or loose (a caught one, led or seated, is not fined). */
 	bool TicketIsStowawayLoose(const FPassengerNetState& State)
 	{
-		return !State.bRemoved && (State.StowawayState == EStowawayState::Hidden || State.StowawayState == EStowawayState::Bolting
-			|| State.StowawayState == EStowawayState::Tired);
+		// Caught once is caught: seated by the crew earlier this run, it is never loose again (thrown out of its seat it
+		// walks back)
+		return !State.bRemoved && !State.bStowawayCaught && (State.StowawayState == EStowawayState::Hidden
+			|| State.StowawayState == EStowawayState::Bolting || State.StowawayState == EStowawayState::Tired);
 	}
+
+	/** A fined stowaway is parked this far below where it was (cm). */
+	constexpr float TicketFinedParkDropCm = 20000.0f;
 }
 
 UTicketCheckComponent::UTicketCheckComponent()
@@ -494,8 +499,10 @@ void UTicketCheckComponent::FineMissedStowaways()
 				Cubicle->SetOccupant(nullptr);
 			}
 		}
-		// Depot security walks it off the ship
+		// Depot security walks it off the ship: parked well below it (hidden, no collision), so nothing aboard counts it
+		// any more (the hold's room check saw an unsuited person in the hold)
 		Stowaway->RemoveFromPlay();
+		Stowaway->SetActorLocation(Stowaway->GetActorLocation() - FVector(0.0f, 0.0f, TTMTicketCheckLocal::TicketFinedParkDropCm), false, nullptr, ETeleportType::TeleportPhysics);
 	}
 }
 

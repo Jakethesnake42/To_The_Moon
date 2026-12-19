@@ -970,6 +970,11 @@ struct FPassengerNetState
 
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	EStowawaySpot StowawaySpot = EStowawaySpot::None;
+
+	/** Stage 8: the crew seated it once this run. Caught once is caught: it never bolts again and is never fined; thrown
+	 *  out of its seat it walks back to it (or any free seat). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bStowawayCaught = false;
 };
 
 /** One passenger on the mission's passenger manifest (replicated on the game state as one struct). */

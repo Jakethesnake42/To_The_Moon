@@ -359,9 +359,9 @@ bool UPeoplePullComponent::IsPassengerAnchoredServer(const APawn* Person)
 		return false;
 	}
 	const FPassengerNetState& State = Passenger->GetNetState();
-	if (State.bRemoved || Passenger->IsBelted())
+	if (State.bRemoved || Passenger->IsBelted() || Passenger->IsStowawayHidden())
 	{
-		return true;
+		return true;	// a hidden stowaway (stage 8) counts as anchored: it is never pulled or ejected
 	}
 	// Led or carried by someone anchored (the spec's "Should": a handle holder keeps hold of the passenger they lead)
 	const APawn* Holder = State.CarriedBy ? State.CarriedBy.Get() : State.LedBy.Get();
@@ -439,7 +439,9 @@ void UPeoplePullComponent::BeginBurst()
 		{
 			continue;
 		}
-		if (Passenger && (Passenger->GetNetState().bRemoved || IsPassengerOutside(Passenger)))
+		// Stage 8: a hidden stowaway (in the cubicle, or wedged in the rack among the bags: only its mesh is hidden) is
+		// never pulled until it is found
+		if (Passenger && (Passenger->GetNetState().bRemoved || IsPassengerOutside(Passenger) || Passenger->IsStowawayHidden()))
 		{
 			continue;
 		}

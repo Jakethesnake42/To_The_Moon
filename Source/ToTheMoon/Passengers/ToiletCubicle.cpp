@@ -45,6 +45,9 @@ namespace TTMToiletLocal
 	/** The newspaper lies on the loo lid, this far above the StowawaySpot floor point (cm). */
 	constexpr float ToiletNewspaperLidZ = 45.0f;
 
+	/** A shed newer than this (s) still plays its tip and sound on a client; older (a late joiner) snaps flat. */
+	constexpr double RackShedFreshSeconds = 0.5;
+
 	double ToiletServerNow(const UWorld* World)
 	{
 		const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
@@ -500,6 +503,7 @@ void AStowawayRackSpot::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AStowawayRackSpot, bCaseShed);
+	DOREPLIFETIME(AStowawayRackSpot, CaseShedServerTime);
 }
 
 void AStowawayRackSpot::BeginPlay()
@@ -519,13 +523,16 @@ void AStowawayRackSpot::SetCaseShed(bool bInShed)
 		return;
 	}
 	bCaseShed = bInShed;
+	CaseShedServerTime = bInShed ? TTMToiletLocal::ToiletServerNow(GetWorld()) : -1.0;
 	ForceNetUpdate();
 	ApplyCase(true);
 }
 
 void AStowawayRackSpot::OnRep_CaseShed()
 {
-	ApplyCase(true);
+	// Just shed: the tip and the sound. Shed a while ago (a late joiner): lying flat, silent
+	const double Since = TTMToiletLocal::ToiletServerNow(GetWorld()) - CaseShedServerTime;
+	ApplyCase(bCaseShed && CaseShedServerTime >= 0.0 && Since <= TTMToiletLocal::RackShedFreshSeconds);
 }
 
 void AStowawayRackSpot::Tick(float DeltaSeconds)

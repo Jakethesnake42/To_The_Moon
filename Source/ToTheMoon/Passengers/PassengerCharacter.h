@@ -615,6 +615,8 @@ private:
 	void ClearBoltBagIgnores();
 	/** A fresh run: no target, no duck, no stall history. */
 	void ResetBoltPlan(double StartTime);
+	/** Caught stowaway: its seat (AssignedSeat) if free, else any free seat becomes its seat. False: none free. */
+	bool ReclaimStowawaySeat();
 	/** 2D distance from the aisle line (through the inner door's centre along the airlock's X); 0 without an airlock. */
 	float GetOffAisleCm(const FVector& Point) const;
 	/** The aisle line's point level with Point, projected to the NavMesh. */

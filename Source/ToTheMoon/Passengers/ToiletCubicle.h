@@ -270,4 +270,9 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_CaseShed)
 	bool bCaseShed = false;
+
+	/** Server time of the shed (-1 = none): a late joiner more than RackShedFreshSeconds after it sees the case lying
+	 *  flat, with no tip and no sound. Changes with bCaseShed, so both arrive together. */
+	UPROPERTY(Replicated)
+	double CaseShedServerTime = -1.0;
 };

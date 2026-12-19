@@ -174,6 +174,8 @@ namespace TTMPassengerCharLocal
 	constexpr int32 PaxDuckSamples = 20;
 	constexpr float PaxDuckOffAisleWeight = 2.0f;
 	constexpr float PaxDuckArrivedCm = 60.0f;
+	/** A caught stowaway whose seat is taken looks for any free seat within this (the whole ship) (cm). */
+	constexpr float PaxStowawayReseatRadiusCm = 5000.0f;
 	/** Retest 3: duck spots: at least this far off the aisle where it stops (the walk ends within PaxDuckStopCm), at
 	 *  least this far from a door (inner, cockpit, toilet), and the best this many get a NavMesh path check (cm). */
 	constexpr float PaxDuckMinOffAisleCm = 80.0f;
@@ -1337,6 +1339,7 @@ void APassengerCharacter::RemoveFromPlay()
 		AI->StopWalking();
 	}
 	DetachFromSeatOrCarrier();
+	ClearBoltBagIgnores();
 	NetState.LedBy = nullptr;
 	NetState.CarriedBy = nullptr;
 	NetState.bRemoved = true;
@@ -1408,7 +1411,11 @@ bool APassengerCharacter::SitIn(APassengerSeat* Seat)
 	// Stage 8: a caught stowaway sits sulking (its mood shows but pays nothing: it is not on the manifest)
 	if (NetState.bStowaway)
 	{
+		// Caught once is caught (review call): this seat is its seat now; thrown out of it, it walks back
 		NetState.StowawayState = EStowawayState::Seated;
+		NetState.bStowawayCaught = true;
+		NetState.AssignedSeat = Seat->GetSeatId();
+		ClearBoltBagIgnores();
 		if (!bStowawayMoodSet)
 		{
 			bStowawayMoodSet = true;
@@ -1496,6 +1503,7 @@ void APassengerCharacter::StartFollow(APawn* Leader)
 	{
 		// Stage 8: caught (a Grab takes its hand only while it is tired)
 		NetState.StowawayState = EStowawayState::Caught;
+		ClearBoltBagIgnores();
 	}
 	EnsureCanMove();
 	Goal = EPassengerGoal::Follow;
@@ -1550,6 +1558,7 @@ void APassengerCharacter::StartCarry(APawn* Carrier)
 	if (NetState.bStowaway)
 	{
 		NetState.StowawayState = EStowawayState::Caught;
+		ClearBoltBagIgnores();
 	}
 	NetState.bComplaining = false;
 	Goal = EPassengerGoal::Carried;
@@ -2380,6 +2389,18 @@ void APassengerCharacter::ThinkToSeat(double Now)
 		if (OwnSeat->IsFree())
 		{
 			SitIn(OwnSeat);
+			return;
+		}
+
+		// Stage 8: a caught stowaway does not argue: any other free seat
+		if (NetState.bStowaway)
+		{
+			if (ReclaimStowawaySeat())
+			{
+				NextRepathTime = 0.0;
+				SeatStraightSteps = 0;
+				CommitNetState();
+			}
 			return;
 		}
 
@@ -4436,6 +4457,9 @@ void APassengerCharacter::ResetBoltPlan(double StartTime)
 	bFleePlanFailing = false;
 	BoltProgressAnchor = GetActorLocation();
 	BoltProgressTime = StartTime;
+	BoltStallStreak = 0;
+	LastBoltStallLocation = FVector(BIG_NUMBER);
+	ClearBoltBagIgnores();
 }
 
 void APassengerCharacter::StowawayDebugTire()
@@ -4499,8 +4523,48 @@ void APassengerCharacter::ResumeStowawayGoal()
 		CommitNetState();
 		return;
 	}
+	if (NetState.bStowawayCaught)
+	{
+		// Seated by the crew before (then thrown, let go or put down): caught once is caught. Back to its seat (or any
+		// free one), grumbling; never Tired, never loose, never fined.
+		ClearBoltBagIgnores();
+		NetState.StowawayState = EStowawayState::Caught;
+		SeatStraightSteps = 0;
+		NextRepathTime = 0.0;
+		if (ReclaimStowawaySeat())
+		{
+			Goal = EPassengerGoal::ToSeat;
+			SetWalkSpeed(Tuning.WalkSpeedCmS);
+			Say(TEXT("Watch the driving! I'm going back to my seat."), EPassengerSpeechTone::Grumble);
+			UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s (caught) walks back to seat %s."), *NetState.DisplayName, *NetState.AssignedSeat.ToString());
+		}
+		else
+		{
+			Goal = EPassengerGoal::StandStill;
+			UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s (caught) has no free seat; it stands and waits."), *NetState.DisplayName);
+		}
+		CommitNetState();
+		return;
+	}
 	// Let go, put down or back on its feet: it catches its breath, then runs again
 	StowawayStartTired(nullptr);
+}
+
+bool APassengerCharacter::ReclaimStowawaySeat()
+{
+	// Its own seat (the one the crew sat it in) if free, else any free seat; that one becomes its seat
+	const APassengerSeat* OwnSeat = APassengerSeat::FindById(this, NetState.AssignedSeat);
+	if (OwnSeat && OwnSeat->IsFree())
+	{
+		return true;
+	}
+	const APassengerSeat* Free = APassengerSeat::FindFreeSeatNear(this, GetActorLocation(), TTMPassengerCharLocal::PaxStowawayReseatRadiusCm, OwnSeat);
+	if (!Free)
+	{
+		return false;
+	}
+	NetState.AssignedSeat = Free->GetSeatId();
+	return true;
 }
 
 float APassengerCharacter::GetStowawayRunSpeed() const
