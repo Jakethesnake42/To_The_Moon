@@ -615,6 +615,15 @@ private:
 	void ClearBoltBagIgnores();
 	/** A fresh run: no target, no duck, no stall history. */
 	void ResetBoltPlan(double StartTime);
+	/** 2D distance from the aisle line (through the inner door's centre along the airlock's X); 0 without an airlock. */
+	float GetOffAisleCm(const FVector& Point) const;
+	/** The aisle line's point level with Point, projected to the NavMesh. */
+	bool GetAislePointNear(const FVector& Point, FVector& OutAislePoint) const;
+	void GetSeatSpots(TArray<FVector>& OutSpots) const;
+	/** A window-side gap inside the seat rows (never a flee or duck target). */
+	bool IsWindowSeatGap(const FVector& Point, const TArray<FVector>& SeatSpots) const;
+	/** Within PaxDuckDoorClearCm of the inner door, the cockpit door or a toilet cubicle's door. */
+	bool IsNearShipDoor(const FVector& Point) const;
 	/** A crew member within StowawayCornerRadiusCm and another one ahead on the far side; or pinched: two crew members in
 	 *  its room within StowawayPinchRadiusCm on opposite sides of it. */
 	bool IsCornered(const TArray<APawn*>& Crew) const;
@@ -768,6 +777,9 @@ private:
 	/** Headway: where it was and when (the stall guard and the step-out's cut-off). */
 	FVector BoltProgressAnchor = FVector::ZeroVector;
 	double BoltProgressTime = 0.0;
+	/** Stalls in a row at about the same spot (the second one paths to the aisle). */
+	int32 BoltStallStreak = 0;
+	FVector LastBoltStallLocation = FVector(BIG_NUMBER);
 	/** "No flee target" logged once per failing spell. */
 	bool bFleePlanFailing = false;
 	/** Loose bags its capsule ignores while it bolts. */

@@ -982,6 +982,22 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
   - **Bags:** while it bolts, its capsule's moves ignore every luggage actor (crate type `bIsLuggage`) within 2 m.
     It walks through and its kinematic body shoves the bag. Cleared when it tires.
   - **`TicketStatus`** prints a found stowaway's state, its seat if it has one, and where it was found.
+- **Retest 3 fixes (19 Dec 2026):**
+  - **Stalls:** stalled off the aisle (25 cm or more from it), it steps straight toward the nearest NavMesh point on
+    the aisle line. If a second stall in a row comes within 30 cm of the last one, it paths there instead and plans
+    again 1.5 s later. In the aisle it still steps away from the nearest crew member.
+  - **Window-side seat gaps** (in the cabin, within 130 cm of a seat and more than 100 cm off the aisle) are never
+    flee or duck targets.
+  - **Duck spots:** at least 80 cm off the aisle where it stops (the walk ends within 10 cm of the spot, so the spot
+    itself is at least 90 cm off). Never within 1.5 m of the inner door's centre, the cockpit door or a toilet cubicle
+    (the cubicle or its exit point). The best 6 candidates get a NavMesh path check; a partial path, or one that
+    ends more than 10 cm short, is rejected.
+  - **Rack step-out:** the clear length now also checks every pawn's capsule by geometry, as well as the sweep, and
+    the clear length is logged.
+  - **Call (Claude):** a just-found stowaway (rack or toilet) gets the 4 s second wind from the moment it runs. A
+    crew member standing beside the rack or the toilet door can't tire it on its first step; it has to be caught
+    on the run. If the step out of the rack is blocked, it skips the step and paths round instead (the other way is
+    into the rack).
 
 ---
 
