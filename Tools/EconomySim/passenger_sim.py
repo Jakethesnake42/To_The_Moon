@@ -93,7 +93,7 @@ STOW_NOTICE_S = (0, 40)                   # after the last punch, until someone 
 STOW_FIND_S = {"Toilet": (3, 8), "Rack": (10, 25)}   # to the spot and open it (the hold is 12 m away)
 STOW_CATCH_P = {1: 0.5, 2: 0.75, 3: 0.85, 4: 0.85}  # a Grab lands in one 8 s tired window (two can corner it)
 STOW_SEAT_S = 8                           # lead it to a free seat and buckle it
-STOWAWAY_MODE = "stage8"                  # passenger runs in run_many roll StowawayChance (0.5) (--stowaway none / stage8 / stage9)
+STOWAWAY_MODE = "stage9"                  # passenger runs in run_many roll StowawayChance (0.5); stage 9 is built (--stowaway none / stage8 / stage9)
 
 # Stage 11 on the 26 m ship (Docs/PassengerExtras_Plan.md section 4, 18 Dec 2026). The rear door is 12 m of hold behind
 # the cabin: the burst (3 s) has to carry a cabin passenger the length of the hold, the front row stays aboard, and a
@@ -235,6 +235,7 @@ STOWAWAY_STRATEGIES = {
     "never look (security fine)": {"stow_found": 0.0},
     "jettison, reel in, jettison x3 (farm)": {"stow_found": 1.0, "offer": 1.0, "jettison_refuser": 1.0,
                                              "stow_cycles": 3},
+    "offer, then lever it out while it thinks (the lapse)": {"stow_found": 1.0, "offer": 1.0, "stow_lapse": True},
 }
 
 
@@ -300,6 +301,7 @@ class Run:
     fees: dict = field(default_factory=dict)
     bonuses: dict = field(default_factory=dict)
     walkup: float = 0.0
+    walkup_mood: float = None    # stage 9: the buyer's mood before shore leave (None = no sale)
     checks_true: bool = True
     preflight_late: bool = False
     boarding_late: bool = False
@@ -681,6 +683,7 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
     r = Run(pax)
     D = lambda k: cfg["Delta." + k] if moods else 0.0  # noqa: E731
     stow_mode = {True: "stage9", False: "none", None: "none"}.get(stowaway, stowaway)
+    stow_forced = stowaway is True or p.get("force_stowaway")   # the stowaway policy table: one aboard every run
     if stage7:
         stow_mode = "none"
 
@@ -815,7 +818,7 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
                 _crew_outside(cfg, p, r, c, "Consequence", rng, must_only, "pop")
 
     # --- Ticket Check (stage 8): punching and the stowaway hunt, 60 s of flight before Cruise ---------------------
-    if stow_mode == "stage8" and not p.get("force_stowaway") \
+    if stow_mode in ("stage8", "stage9") and not stow_forced \
             and rng.random("stow8.present") >= cfg["StowawayChance.Passenger"]:
         stow_mode = "none"                    # the template's StowawayChance roll: nobody hiding this run
     if stow_mode != "none":
@@ -910,21 +913,37 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
         if not r.stow["caught"]:
             r.fee("Passengers", cfg["MissedStowawayFine"])   # led at the clamp counts as caught: no fine
     elif stow_mode == "stage9":
-        if rng.random("stow.found") < p["stow_found"]:
+        # Stage 9 as built (19 Dec 2026): the offer needs a caught stowaway (the stage 8 hunt), and starting it marks
+        # it caught for good; a buyer pays the walk-up fare x its mood band from 60; a refuser (or one never offered)
+        # can be led into the hold and levered out: bounty once, recharge per cycle, -15 to every passenger aboard
+        # (all in the cabin) per cycle, and the loose bags in the hold go too. A lever pull during the 3 s think
+        # lapses the offer: bounty 50, and it stays caught (no fine).
+        if r.stow["caught"]:
             bought = False
             offered = rng.random("stow.offer") < p["offer"]
-            if offered and rng.random("stow.buy") < cfg["BuyChance"]:
+            lapse = offered and p.get("stow_lapse")
+            if offered and not lapse and rng.random("stow.buy") < cfg["BuyChance"]:
                 bought = True
-                r.walkup += cfg["WalkUpFare"] * cfg["ContractPayMultiplier"]
-            if not bought and rng.random("stow.jettison") < p["jettison_refuser"]:
+                left = max(0.0, cfg["CruiseSeconds.Passenger"] - (r.stow["caught_t"] - cfg["TicketCheckSeconds.Passenger"])
+                           - cfg.get("TicketOfferThinkSeconds", 3))
+                smooth = min(D("SmoothFlightCap"), D("SmoothFlightPer30s") * int(left // cfg["MoodTickSeconds"]))
+                witness = D("WitnessEjection") if r.out.get(("pax", "Event")) or r.out.get(("crew", "Event")) else 0.0
+                r.walkup_mood = cfg["WalkUpStartMood"] + smooth + witness
+            if not bought and (lapse or rng.random("stow.jettison") < p["jettison_refuser"]):
                 cycles = p.get("stow_cycles", 1)
                 if not must_only:
-                    r.bonus("Bounty", cfg["Bounty.Refused"] if offered else cfg["Bounty.NoOffer"])
+                    r.bonus("Bounty", cfg["Bounty.Refused"] if (offered and not lapse) else cfg["Bounty.NoOffer"])
                 for k in range(1, cycles + 1):
                     r.fee("Airlock and recovery", recharge(cfg, k))
                     for i, w in enumerate(aboard):
-                        if w.status == "aboard" and rng.random(f"stow.sees.{k}.{i}") < 0.5:
+                        if w.status == "aboard":
                             w.mood += D("WitnessJettison")
+                    if k == 1:
+                        for j, bt in enumerate(BAGS):    # a sealed cycle vents the hold: its loose bags go too
+                            if BAG_LOOSE.get(j) and pax[j % n].status == "aboard" \
+                                    and rng.random(f"stow.bag_in_hold.{j}") < BAG_IN_HOLD_P:
+                                BAG_LOOSE[j] = False
+                                lose_bag(cfg, r, pax[j % n], bt, D)
         else:
             r.fee("Passengers", cfg["MissedStowawayFine"])
 
@@ -998,6 +1017,12 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
 
     if not must_only and r.checks_true and not r.preflight_late:
         r.bonus("By the book", cfg["ByTheBookBonus"])
+    if r.walkup_mood is not None:
+        # the walk-up buyer is an ordinary passenger from the sale: the docking clunk (belted, none) and shore leave's
+        # gain (the roster's mean), then its band multiplies the walk-up fare
+        gain = [x.mood - x.pre_shore for x in aboard if x.status == "aboard" and x.pre_shore is not None]
+        m = clamp(r.walkup_mood + (statistics.mean(gain) if gain else 0.0))
+        r.walkup += round(cfg["WalkUpFare"] * cfg["ContractPayMultiplier"] * mult(cfg, m, moods))
     return r
 
 
@@ -1144,6 +1169,7 @@ class Bill:
     stamp: str
     bands: dict
     moods: list = field(default_factory=list)   # (mood before Shore Leave's clamp or None, final mood) per aboard
+    walkup: float = 0.0                          # stage 9: the walk-up fare in pay (a side job on stowaway runs)
 
 
 def bill(cfg, r, stage7=False):
@@ -1170,7 +1196,7 @@ def bill(cfg, r, stage7=False):
         stamp = "ADEQUATE"
     else:
         stamp = "SEE ME"
-    return Bill(pay, bon, dict(r.fees), net, ratio, stamp, bands, moods)
+    return Bill(pay, bon, dict(r.fees), net, ratio, stamp, bands, moods, r.walkup)
 
 
 def run_many(cfg, p, players, runs, seed, stage7, stowaway=None, must_only=False):
@@ -1358,7 +1384,8 @@ def summarise(bills):
     n = len(bills)
     return dict(mean=statistics.mean(nets), p10=cargo.pct(nets, 0.10), p50=cargo.pct(nets, 0.50),
                 p90=cargo.pct(nets, 0.90), loss=sum(x < 0 for x in nets) / n,
-                stamps={s: sum(b.stamp == s for b in bills) / n for s in ("EXEMPLARY", "ADEQUATE", "SEE ME")})
+                stamps={s: sum(b.stamp == s for b in bills) / n for s in ("EXEMPLARY", "ADEQUATE", "SEE ME")},
+                walkup=statistics.mean(getattr(b, "walkup", 0.0) for b in bills))
 
 
 def band_mix(bills):
@@ -1381,9 +1408,9 @@ def main():
     ap.add_argument("--csv", default=os.path.join(here, "..", "..", "Data", "Milestone4_Passengers.csv"))
     ap.add_argument("--stage7", action="store_true", help="stage 7 only: no moods, blowout, shore leave or stowaway")
     ap.add_argument("--must-only", action="store_true")
-    ap.add_argument("--stowaway", choices=("none", "stage8", "stage9"), default="stage8",
-                    help="the stowaway on every passenger run: stage 8 alone (built: caught = seated free, missed = the "
-                         "fine; default), stage 9 (the offer, walk-up fare and bounty) or none (before stage 8)")
+    ap.add_argument("--stowaway", choices=("none", "stage8", "stage9"), default="stage9",
+                    help="the stowaway on half the passenger runs: stage 9 (built 19 Dec 2026: the offer, walk-up fare, "
+                         "lever and bounty; default), stage 8 alone (caught = seated free, missed = the fine) or none")
     ap.add_argument("--blowout-chance", type=float, default=None,
                     help="share of runs with the stage 11 blowout (the plan's decision log says about half)")
     ap.add_argument("--old-layout", action="store_true", help="the 15 m ship's walks (before the 26 m layout)")
@@ -1588,6 +1615,9 @@ def main():
         ck.check("P1d recharge ladder grows", lad_ok, " / ".join(f"{recharge(cfg, k):.0f}" for k in (1, 2, 3, 4)))
         farm = stow["jettison, reel in, jettison x3 (farm)"]["mean"]
         seat = stow["find, offer a ticket, seat a refuser"]["mean"]
+        lapse = stow["offer, then lever it out while it thinks (the lapse)"]["mean"]
+        ck.check("P1f sim: starting an offer and levering it out during the think (the lapse) loses to waiting for "
+                 "the answer", lapse < seat, f"{lapse:.0f} vs {seat:.0f}")
         ck.check("P1e sim: the reel-and-repeat stowaway farm loses to seating the refuser", farm < seat,
                  f"{farm:.0f} vs {seat:.0f}")
         rf = cfg["RescueBonus.Passenger"] - cfg["SpacewalkReportFee"]
@@ -1635,9 +1665,15 @@ def main():
     # only cuts cargo's Should bonuses but keeps Happy, so the perfect passenger run is already 12% above cargo there
     # (P5b is skipped for that reason). The 26 m ship's milder blowout put both at +16% (were +15%).
     lim5c = 0.20 if (P == 1 or mo) else 0.15
-    ck.check(f"P5c clean crews: passenger mean within {lim5c * 100:.0f}% of cargo mean (20% solo or Must only)",
-             abs(sp["mean"] - sc["mean"]) <= lim5c * sc["mean"],
-             f"{sp['mean']:.0f} vs {sc['mean']:.0f} ({(sp['mean'] / sc['mean'] - 1) * 100:+.0f}%)")
+    # Stage 9 [Claude, 19 Dec 2026]: the walk-up fare is a side job (a stowaway on half the runs, caught, offered, 80%
+    # buy), like a gig: parity is judged on the run without it (P5c), and P5d caps what it adds.
+    base_p = sp["mean"] - sp.get("walkup", 0.0)
+    ck.check(f"P5c clean crews: passenger mean less the walk-up fare within {lim5c * 100:.0f}% of cargo mean "
+             f"(20% solo or Must only)", abs(base_p - sc["mean"]) <= lim5c * sc["mean"],
+             f"{base_p:.0f} vs {sc['mean']:.0f} ({(base_p / sc['mean'] - 1) * 100:+.0f}%; with the walk-up "
+             f"{sp['mean']:.0f}, {(sp['mean'] / sc['mean'] - 1) * 100:+.0f}%)")
+    ck.check("P5d the stowaway's walk-up fare adds at most 10% to a clean run (on average over all runs)",
+             sp.get("walkup", 0.0) <= 0.10 * sc["mean"], f"{sp.get('walkup', 0.0):.0f} a run ({sp.get('walkup', 0.0) / sc['mean'] * 100:.1f}% of cargo's {sc['mean']:.0f})")
     # cargo-style fee rules, passenger side
     ck.check("P6 thrown-from-seat fee > launch slot fee (buckling late beats skipping)",
              cfg["ThrownFromSeatFee"] > cfg["PreflightChecksLateFee"],
@@ -1670,7 +1706,7 @@ def main():
         ck.check("P19 the full free time outweighs the late back hit (enjoy it, then hurry)",
                  shore["full_gain"] > -cfg["Delta.LateBack"],
                  f"{shore['full_gain']:+.1f} vs {cfg['Delta.LateBack']:+.0f} per passenger")
-        if STOWAWAY_MODE == "stage8":
+        if STOWAWAY_MODE in ("stage8", "stage9"):
             th = strat["thorough (do every job)"]["mean"]
             nl = strat["never look for the stowaway (take the security fine)"]["mean"]
             la = strat["catch the stowaway but lead it to the clamp (never seat it)"]["mean"]
