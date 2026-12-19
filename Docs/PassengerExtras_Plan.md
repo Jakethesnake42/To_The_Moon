@@ -998,6 +998,19 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
     crew member standing beside the rack or the toilet door can't tire it on its first step; it has to be caught
     on the run. If the step out of the rack is blocked, it skips the step and paths round instead (the other way is
     into the rack).
+- **Review fixes (19 Dec 2026):**
+  - **Caught once is caught:** seating sets the replicated `bStowawayCaught` and makes that seat its `AssignedSeat`.
+    From then on it is never loose (`TicketIsStowawayLoose`) and never fined. Thrown, let go or put down, it says
+    "Watch the driving! I'm going back to my seat." and walks there (state Caught). If the seat is taken, it takes
+    any free seat; with none free it stands.
+  - **A hidden stowaway** (toilet or rack) is skipped by the blowout pull and counts as anchored, so it is never
+    pulled or ejected.
+  - **Fined stowaway:** after `RemoveFromPlay` it is parked 200 m below where it was (already hidden, no collision),
+    so the hold's room check no longer counts it.
+  - **The open case:** the shed's server time replicates with it. A client more than 0.5 s late sees the case
+    lying flat, with no tip and no sound.
+  - The stall streak and the bag ignores are reset at every new run. The bag ignores are also cleared on caught
+    (led, carried, seated) and on removal.
 
 ### Playtest checklist (stage 8, reviewer-qa, 19 Dec 2026)
 
@@ -1519,3 +1532,4 @@ None block the build; each has a default above.
 **Stage 8 calls after the review [Claude, 19 Dec 2026]:**
 - **Caught once is caught.** A stowaway that crew have seated counts as caught for the rest of the run, belted or not. If a jolt throws it out of its seat, it gets up and sits back down in the same seat, grumbling. It doesn't bolt again and isn't fined.
 - **A hidden stowaway is never pulled by a blowout.** The rack stowaway is wedged in among the bags until it is found.
+- **Trapped in a seat row is cornered.** A stowaway stuck in a window-side seat gap, with a crew member in the aisle within about 1.5 m of the gap, has no way out. It gives up and goes tired, as if cornered. The second wind still applies.
