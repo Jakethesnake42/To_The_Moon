@@ -586,6 +586,27 @@ Brief: `Docs/Art/Brief_Stage11_Blowout.md`. **[art-director, 18 Dec 2026]**
   (blinking red) on a chrome whip beyond 20 m. No glow on the ring; emissive is for signals only.
 - **Tone:** nobody goes limp, panics or chokes; floaters wave, spin slowly and deflate with a squeak. No new palette cells.
 
+### Ticket check and the stowaway (stage 8)
+
+Brief: `Docs/Art/Brief_Stage8_Stowaway.md` (sketch `Docs/Art/Stage8_Stowaway_Sketch.png`). **[art-director, 18 Dec 2026]**
+Jake can overrule any of these (open question 22).
+- **RockDust gets a second role: the stowaway's trench coat.** It is the only clothing in RockDust. No passenger tint
+  uses it, so "the taupe coat" means stowaway on sight. Its rock role is unchanged; rocks are outside and the coat is
+  inside, so the two never meet.
+- **The stowaway is a passenger variant:** the passenger body and tint material plus a coat skirt, a raised collar, an
+  Ink snap-brim pulled low and Ink wayfarers. In silhouette it has no neck and no face. It never gets a verified tick.
+- **Done on a passenger is a Go Green check-shaped sticker** (`T_Pax_Verified`) at the mood face's lower left, never a
+  circle (circles are faces).
+- **Paper keeps the brand off the reserved colours:**
+  - the boarding pass is Hull Cream with a Cabin Teal header and the stub on the right;
+  - the Next step ticket keeps its orange stub and blue diamond;
+  - a punched hole is a clean hole with a thin Ink rim, on the HUD card, the pass prop and the M clipboard alike.
+- **Stationery hangs on a Panel Slate shadow board with cream halos** (the repair rule). Something not issued yet gets
+  an ON ORDER card, never an empty halo.
+- **Safety-neutral gags only:** the jokes are on cards (TICKET CHECK / HEADS MAY VARY, MINE, HOME SWEET HOME, THE DAILY
+  CRATER). The punch, the repeater and the slider carry no joke that could mislead.
+- No new palette cells.
+
 ### Earth launch and the dome terminal (milestone 4E)
 
 Specs: `Docs/EarthLaunch_Plan.md`, `Docs/DomeTerminal_Plan.md`; brief: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`; concept
@@ -793,3 +814,9 @@ station's main terminal is a retro-future glass dome. **Art calls [Claude, 18 De
     float Shuttle Orange; the bubble is a round ball with a balloon knot; the float deflates in four steps with the suit
     beacon on a drooping whip; SEAL WARNING blinks 1 Hz on the door, both CYCLE panels and the cockpit REAR DOOR lens;
     handles are chrome loops with Hi-Vis sleeves on slate plates. All in `Docs/Art/Brief_Stage11_Blowout.md`.
+22. **Ticket check and stowaway art calls (18 Dec 2026, overrule any).** The purser's hook board hangs on drop rods 10 cm
+    off bulkhead B, so the open cockpit door slides behind it (the plan's strip is where the leaf parks). The ticket punch
+    is chrome with an orange chad cup. The boarding pass is teal-headed. The verified tick is a green check sticker. The
+    stowaway wears a RockDust trench, a raised collar, a low Ink snap-brim and wayfarers. The fake suitcase stands on
+    RockDust legs with a scrawled MINE tag. The toilet burst leaves a newspaper with eyeholes. The TICKET CHECK card's
+    "COUNT THE HEADS" line is a light hint, which game-designer may cut. All in `Docs/Art/Brief_Stage8_Stowaway.md`.
