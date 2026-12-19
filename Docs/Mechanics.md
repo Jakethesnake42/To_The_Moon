@@ -402,7 +402,7 @@ Code: `Passengers/TicketCheckComponent` (game state: roll, spawn, reveal, punch,
 - **After the clamp nothing watches a stowaway that was led across it** (and not yet seated). Let go there, it runs again with no second fine (one fine per run).
 - **Shoved rack bags can end up under a client** (noted in the plan's calls).
 - **Slip past stays on while a crew member overlaps the stowaway** (crew standing in it), until they step clear; harmless.
-- **Untested in PIE:** the EVA CYCLE refusal with a hidden rack stowaway, a restart with a stowaway loose or mid-slip, a refused berth with an unfound stowaway, a missing cubicle or rack spot in a level, 200 ms lag on the slip past.
+- **Untested in PIE:** the EVA CYCLE refusal with a hidden rack stowaway, a restart with a stowaway loose or mid-slip, a refused berth with an unfound stowaway, a missing cubicle or rack spot in a level. (The slip past was tested at 200/2 in round 9: 0 corrections in 4 runs.)
 
 Playtest checklist: `Docs/PassengerExtras_Plan.md` section 5, "Playtest checklist (stage 8)".
 
