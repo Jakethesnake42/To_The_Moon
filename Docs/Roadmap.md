@@ -45,7 +45,7 @@ Milestones and what's next. The main session keeps this current with Jake.
    MotionIllusion V4 (climb-out); E5 builds V1's Origin Earth layer if it isn't in yet.
 5. Mixed runs and the reward loop (cosmetics, ship upgrades) — **in progress (19 Dec 2026)**. Order [Claude, 19 Dec 2026]: R1 (company save and bank) first, because it is code only and every later reward stage reads it; then mixed runs 14a-14c; then R2-R5. 4E (Earth launch) and the UI pass stay queued behind it. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
-   `Docs/SideGigs_Plan.md`. The reward loop (bank, the Hangar and Gibby's Wish Book catalogue, ship upgrades, cosmetics, stages R1-R5) is specced in
+   `Docs/SideGigs_Plan.md`. **Stages 17-20 (side gigs, pranks, the Gibby Hotline, the reveal) are on hold (Jake, 19 Dec 2026): he wants to go over their scope first. Build nothing from SideGigs_Plan.md until then; R2-R5 leave out the side gig pieces (Gibby Bucks, vouchers, the Incentive Report).** The reward loop (bank, the Hangar and Gibby's Wish Book catalogue, ship upgrades, cosmetics, stages R1-R5) is specced in
    `Docs/RewardLoop_Plan.md` (18 Dec 2026), numbers in `Data/Milestone5_Rewards.csv` and `Data/Catalogue.csv`. Asteroid avoidance (old stage 15) and
    EVA (old stage 16) moved into milestone 4F. **First ship upgrade planned: the roof pillbox asteroid blaster** (Jake,
    17 Dec 2026; a glass dome on the roof, E to snap in, shoot rocks in the field), stages P1-P3 in
