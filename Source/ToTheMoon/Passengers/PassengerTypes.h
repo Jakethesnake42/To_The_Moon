@@ -171,6 +171,21 @@ enum class EStowawaySpot : uint8
 	Rack
 };
 
+/** Stage 9: the walk-up ticket offer to a caught stowaway (Docs/PassengerExtras_Plan.md section 6). Stored by value in
+ *  replicated state: add new values at the end. */
+UENUM(BlueprintType)
+enum class EStowawayOffer : uint8
+{
+	/** No offer made yet. */
+	None,
+	/** Offered: the 3 s thinking beat (pats its pockets). The roll is server-only and lands at its end. */
+	Thinking,
+	/** Bought a walk-up ticket: an ordinary passenger from then on (its manifest entry pays the walk-up fare). */
+	Bought,
+	/** Said no ("I'll take my chances."). One offer per stowaway: the book refuses a second try. */
+	Refused
+};
+
 /** A short line over a passenger's head ("That's my seat!"), replicated: every machine shows it for a few seconds
  *  when Count changes (a late joiner's first copy is silent and not shown). */
 USTRUCT(BlueprintType)
@@ -845,6 +860,56 @@ struct FPassengerRunTuning
 	/** Caught and seated: its mood (a sulking face; the mood pays nothing). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", ClampMax = "100"))
 	float StowawayCaughtMood = 30.0f;
+
+	// ---- Stage 9: the ticket offer and Express Disembarkation (Docs/PassengerExtras_Plan.md section 6). The money is
+	// economy-designer's (Data/Milestone4_Passengers.csv); the timings are game-designer's PLACEHOLDER tuning ----
+
+	/** A caught stowaway who buys: the pay line "Walk-up fare: stowaway", x ContractPayMultiplier, then x its mood band
+	 *  like any fare (CSV Stowaway.WalkUpFare). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Walk-up Fare", meta = (ClampMin = "0"))
+	int32 WalkUpFare = 500;
+
+	/** The hidden roll after the thinking beat: the chance it buys (CSV Stowaway.BuyChance; never shown to players). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Walk-up Fare", meta = (ClampMin = "0", ClampMax = "1"))
+	float WalkUpBuyChance = 0.8f;
+
+	/** A buyer's mood from the sale on (Fine, the bottom of it; plan section 6). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Walk-up Fare", meta = (ClampMin = "0", ClampMax = "100"))
+	float WalkUpStartMood = 60.0f;
+
+	/** Holding the walk-up ticket book, hold Use this long on a caught stowaway to offer a ticket (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Walk-up Fare", meta = (ClampMin = "0", Units = "Seconds"))
+	float TicketOfferHoldSeconds = 1.0f;
+
+	/** The thinking beat (pats its pockets) before the roll lands (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Walk-up Fare", meta = (ClampMin = "0", Units = "Seconds"))
+	float TicketOfferThinkSeconds = 3.0f;
+
+	/** A refuser let go in the hold stands sulking this long, arms folded, then walks back to the cabin (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Walk-up Fare", meta = (ClampMin = "0", Units = "Seconds"))
+	float RefuserSulkSeconds = 5.0f;
+
+	/** Stowaway bounty (Bonuses), once per stowaway id per mission, one or the other: jettisoned by the lever or the
+	 *  interlock after refusing the offer, or with no offer made (CSV Stowaway.Bounty.Refused / Bounty.NoOffer). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Express Disembarkation", meta = (ClampMin = "0"))
+	int32 StowawayBountyRefused = 200;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Express Disembarkation", meta = (ClampMin = "0"))
+	int32 StowawayBountyNoOffer = 50;
+
+	/** A paying passenger (a walk-up buyer too) out by the lever or the interlock: the fare is refunded and this goes on
+	 *  the ledger (Passengers) when the tug brings them back; WrongfulJettisonPenaltyRescued if the crew rescues them
+	 *  (CSV Airlock.WrongfulJettisonPenalty / WrongfulJettisonPenaltyRescued). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Express Disembarkation", meta = (ClampMin = "0"))
+	int32 WrongfulJettisonPenalty = 500;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Express Disembarkation", meta = (ClampMin = "0"))
+	int32 WrongfulJettisonPenaltyRescued = 150;
+
+	/** Every passenger aboard and not in the hold, for each lever or interlock cycle that puts at least one person out
+	 *  (stacking; in place of the blowout's MoodWitnessEjection; CSV Mood.Delta.WitnessJettison). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Express Disembarkation")
+	float MoodWitnessJettison = -15.0f;
 };
 
 /** One passenger's replicated state (on the passenger pawn). Every machine shows the body from it. */
@@ -981,6 +1046,15 @@ struct FPassengerNetState
 	 *  reveal's second wind is over and it overlaps nobody. */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bSlipPastCrew = false;
+
+	/** Stage 9: the walk-up ticket offer (Thinking during the beat; the roll itself is never replicated before it lands).
+	 *  Bought stays set on the passenger it became. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EStowawayOffer StowawayOffer = EStowawayOffer::None;
+
+	/** Stage 9: a refuser let go in the hold, sulking with its arms folded (then it walks back to the cabin). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bSulking = false;
 };
 
 /** One passenger on the mission's passenger manifest (replicated on the game state as one struct). */
@@ -1085,6 +1159,19 @@ struct FPassengerManifestEntry
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	FString VerifiedByName;
 
+	/** Stage 9: a caught stowaway who bought a walk-up ticket (its fare is the WalkUpFare; the statement says so). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bWalkUp = false;
+
+	/** Stage 9: put out of the ship by the lever or the interlock (a wrongful jettison): the fare is refunded. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bJettisoned = false;
+
+	/** Stage 9: jettisoned and not back yet: the wrongful jettison penalty is billed when they come back (rescued: the
+	 *  lower one; the tug: the full one). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bJettisonPenaltyPending = false;
+
 	bool IsSeated() const { return Status == EPassengerStatus::Seated || Status == EPassengerStatus::Belted; }
 	bool IsOwnSeat() const { return IsSeated() && SeatId == AssignedSeat; }
 };
@@ -1118,6 +1205,18 @@ struct FStowawayManifestEntry
 	/** Depot security found it at the clamp (the fine is on the ledger). */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bFined = false;
+
+	/** Stage 9: the walk-up ticket offer (Bought: it is on the passenger list now and not counted here any more). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EStowawayOffer Offer = EStowawayOffer::None;
+
+	/** Stage 9: put out by the lever or the interlock at least once this mission. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bJettisoned = false;
+
+	/** Stage 9: the bounty paid for it (Bonuses; once per stowaway id per mission; 0 = none). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	int32 Bounty = 0;
 };
 
 /** The passenger manifest, replicated as one struct so clients get the counts and flags together. */

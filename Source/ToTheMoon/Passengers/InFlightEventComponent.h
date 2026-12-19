@@ -41,7 +41,11 @@ enum class EBlowoutSource : uint8
 	/** The scripted in-flight event (cause Event). */
 	Blowout,
 	/** The pre-flight door pop: a door left unlatched at launch (cause Consequence, no warning). */
-	Pop
+	Pop,
+	/** Stage 9: the Express Disembarkation lever with the inner door sealed: the hold-only burst (cause Lever). */
+	Lever,
+	/** Stage 9: the lever with the inner door open, the faulty interlock: the whole ship (cause Interlock). */
+	Interlock
 };
 
 /** The blowout, replicated as one struct on the game state. Times are on the server clock (GameState server time). */
@@ -143,6 +147,14 @@ public:
 	 *  and pull as the blowout, cause Consequence, no warning. False if a burst is already running. */
 	bool ServerStartPopPull(const TCHAR* Why);
 
+	/** Server (AEvaAirlock::ServerLeverCycle, stage 9): the lever's burst now, no warning: the rear door pops open (the
+	 *  built pop's bang, jolt and burst draft) and the people pull runs, the hold only when bInnerSealed (source Lever),
+	 *  else the whole ship (source Interlock). False if a warning or a burst is already running. */
+	bool ServerStartLeverBurst(bool bInnerSealed, const TCHAR* Why);
+
+	/** A lever or interlock burst (stage 9's witness mood and money rules). */
+	static bool IsJettisonSource(EBlowoutSource Source) { return Source == EBlowoutSource::Lever || Source == EBlowoutSource::Interlock; }
+
 	/** Server: Pawn went out of the rear door (the people pull's OnPersonEjected, or a debug eject). Hands them to their
 	 *  outside state with Cause, applies the moods. bFromPull: the pull's ejection (a late one, after the burst, still
 	 *  belongs to that burst: counted, no second witness round). */
@@ -183,6 +195,12 @@ protected:
 	 *  Default SFX_BlowoutRush (none until imported). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Blowout|Sound")
 	TObjectPtr<USoundBase> BurstRushSound;
+
+	/** Stage 9: the Express Disembarkation's rubbery "fwoomp" at the rear door (a door working as designed; no clang), at
+	 *  the burst of every lever and interlock cycle. Inner door sealed: also heard 2D in the cabin, low-passed. Default
+	 *  SFX_ExpressFwoomp, else SFX_HoldDoorBang. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Blowout|Sound")
+	TObjectPtr<USoundBase> ExpressFwoompSound;
 
 	/** The steady draft at the rear door, looped after the burst until the door is shut. Default SFX_DraftWind. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Blowout|Sound")

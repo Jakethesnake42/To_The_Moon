@@ -175,6 +175,37 @@ public:
 	 *  "Hauled in by the tether: <name>" funny stat; cleared at MissionStart). */
 	const TArray<FString>& GetHauledInNames() const { return HauledInNames; }
 
+	// ---- Stage 9: the Express Disembarkation lever (AExpressDisembarkationLever; Docs/PassengerExtras_Plan.md section 6) ----
+
+	/** Any side (replicated): the lever's gauge, cycle count and auto cycle in. */
+	const FEvaLeverNetState& GetLeverState() const { return LeverState; }
+
+	/** Any side: the air gauge, 0 (just emptied) .. 1 (full), and the seconds until it is full again (0 when full). */
+	float GetLeverGauge01() const;
+	float GetLeverRefillSecondsLeft() const;
+
+	/** Any side: would the lever be refused now? Not in Flight ("Docked: please use the door like a normal airline." /
+	 *  "Not during launch."), the hold already open to space (rear door open, cycling, vented, a burst running), the
+	 *  blowout's warning sounding, or (unless bSkipGauge) the gauge still refilling. Refusals start "[Ship]". */
+	bool GetLeverRefusal(FText& OutRefusal, bool bSkipGauge = false) const;
+
+	/** Server: the lever was pulled (its 2 s hold finished; By may be null for debug). Inner door sealed: the hold-only
+	 *  burst (cause Lever), then the hold is left exactly as after a CYCLE out (HatchOpen, vented) with the auto cycle in
+	 *  armed. Inner door open: the stage 11 burst with the cabin open (cause Interlock), then it behaves as a blowout
+	 *  (the airlock stays Pressurised with the rear door open; CYCLE or the door button shuts it). Either way the gauge
+	 *  empties and the recharge fee for this cycle is billed. bSkipGauge: AirlockLever (the other refusals stand). */
+	bool ServerLeverCycle(APlayerController* By, FText& OutRefusal, bool bSkipGauge = false);
+
+	/** Server: the gauge full now (AirlockRefill). */
+	void ServerLeverRefill(const TCHAR* Why);
+
+	/** "Lever: gauge 41/60 s | cycles 1 (next 250) | interlock OPEN" on passenger and mixed runs while in flight or after
+	 *  a lever cycle; empty otherwise (debug HUD). */
+	static FString BuildLeverDebugLine(const UObject* WorldContextObject, FLinearColor& OutColor);
+
+	/** AirlockStatus: the gauge, cycles this mission, the next fee, the interlock, the auto cycle in. */
+	void GetLeverDebugLines(TArray<FString>& OutLines) const;
+
 	// ---- Debug (not in Shipping) ----
 
 	/** "EVA suits 1/2 | inner SEALED | hatch OPEN | Zib: float, tether 12/25 m LOCK off | puffs 4/6 | Kit: adrift" when anything
@@ -192,6 +223,14 @@ protected:
 
 	UFUNCTION()
 	void OnRep_NetState();
+
+	/** Every machine: a new lever cycle (Gibby's "thank you" and the jingle; seeded at BeginPlay, silent at MissionStart). */
+	UFUNCTION()
+	void OnRep_LeverState();
+
+	/** Server: the sealed lever cycle's auto cycle in is due (Tick): CYCLE in now unless the cycle in's own refusals
+	 *  hold (a line out past the door, someone in the doorway): then it waits and tries again. */
+	void ServerTryLeverAutoCycleIn();
 
 	UFUNCTION()
 	void HandleMissionStarted(EMissionRunType RunType);
@@ -419,6 +458,11 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Airlock|Sound")
 	TObjectPtr<USoundBase> BuzzSound;
 
+	/** Stage 9: the Express Disembarkation jingle at the rear door after a lever cycle (with Gibby's PA line). Default
+	 *  SFX_ExpressJingle (none until imported). The burst's bang is the rear door's own pop. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Airlock|Sound")
+	TObjectPtr<USoundBase> ExpressJingleSound;
+
 	// ---- Replicated state ----
 
 	UPROPERTY(ReplicatedUsing = OnRep_NetState)
@@ -433,6 +477,10 @@ protected:
 	/** Server-counted, replicated: loose things in the room (the LOOSE CARGO lamp). */
 	UPROPERTY(Replicated)
 	uint8 LooseCargoCount = 0;
+
+	/** Stage 9: the Express Disembarkation lever's gauge, cycles and auto cycle in. */
+	UPROPERTY(ReplicatedUsing = OnRep_LeverState)
+	FEvaLeverNetState LeverState;
 
 private:
 
@@ -508,4 +556,8 @@ private:
 
 	/** Every machine: the seal sound waits for the leaf to finish shutting. */
 	bool bSealSoundPending = false;
+
+	/** Every machine: the lever cycles the cues last played for (seeded at BeginPlay). */
+	uint8 ShownLeverCycles = 0;
+	bool bShownLeverSeeded = false;
 };

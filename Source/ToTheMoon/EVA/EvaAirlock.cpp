@@ -134,6 +134,21 @@ namespace TTMEvaAirlockLocal
 
 	/** The LOOSE CARGO count's period (s), and where a spot "just outside" the rear door is (cm past its plane). */
 	constexpr float EvaAirlockLooseCargoPeriod = 0.5f;
+
+	/** Stage 9: a due lever auto cycle in that is refused (a line out past the door, someone in the doorway) tries
+	 *  again this often (s). */
+	constexpr float EvaAirlockLeverAutoRetrySeconds = 2.0f;
+
+	/** Stage 9: Gibby's jingle and line come this long after the lever's burst. */
+	constexpr float EvaAirlockJingleDelaySeconds = 0.6f;
+
+	/** Stage 9: the lever's nav mode refusal (plan section 6). */
+	FText EvaAirlockLeverNavRefusal(EShipNavMode Mode)
+	{
+		return Mode == EShipNavMode::Ascent
+			? LOCTEXT("LeverRefuseLaunch", "[Ship] Not during launch.")
+			: LOCTEXT("LeverRefuseDocked", "[Ship] Docked: please use the door like a normal airline.");
+	}
 	constexpr float EvaAirlockOutsideDoorCm = 130.0f;
 	/** Capsule centre height of a set-down above the hold floor (cm). */
 	constexpr float EvaAirlockSetDownHeightCm = 98.0f;
@@ -508,6 +523,7 @@ void AEvaAirlock::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(AEvaAirlock, Tuning);
 	DOREPLIFETIME(AEvaAirlock, HauledInNames);
 	DOREPLIFETIME(AEvaAirlock, LooseCargoCount);
+	DOREPLIFETIME(AEvaAirlock, LeverState);
 }
 
 AEvaAirlock* AEvaAirlock::Get(const UObject* WorldContextObject)
@@ -906,6 +922,12 @@ bool AEvaAirlock::GetCycleRefusal(FText& OutRefusal) const
 
 	case EEvaAirlockCycle::HatchOpen:
 	{
+		// Stage 9: a lever cycle leaves the hold HatchOpen while its burst still blows: the door waits for it
+		if (UInFlightEventComponent::IsBurstRunning(this) || UPeoplePullComponent::IsPullActiveNow(this))
+		{
+			OutRefusal = LOCTEXT("RefuseBurstHatchOpen", "[Ship] The draft holds the door: wait for the burst to pass.");
+			return true;
+		}
 		// Closing: never on a clipped line that runs out past the hatch (an adrift spacewalker doesn't block it)
 		UWorld* World = GetWorld();
 		if (World)
@@ -1177,6 +1199,245 @@ void AEvaAirlock::ServerFinishStep()
 	CommitState(TEXT("step done"));
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Stage 9: the Express Disembarkation lever (Docs/PassengerExtras_Plan.md section 6)
+
+float AEvaAirlock::GetLeverGauge01() const
+{
+	const double Start = LeverState.RefillStartServerTime;
+	const double End = LeverState.RefillEndServerTime;
+	if (End < 0.0 || End <= Start)
+	{
+		return 1.0f;
+	}
+	return FMath::Clamp(static_cast<float>((GetServerNow() - Start) / (End - Start)), 0.0f, 1.0f);
+}
+
+float AEvaAirlock::GetLeverRefillSecondsLeft() const
+{
+	return LeverState.RefillEndServerTime < 0.0 ? 0.0f : FMath::Max(0.0f, static_cast<float>(LeverState.RefillEndServerTime - GetServerNow()));
+}
+
+bool AEvaAirlock::GetLeverRefusal(FText& OutRefusal, bool bSkipGauge) const
+{
+	using namespace TTMEvaAirlockLocal;
+
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	const EShipNavMode Mode = Nav ? Nav->GetNavMode() : EShipNavMode::Parked;
+	if (Mode != EShipNavMode::Flight)
+	{
+		OutRefusal = EvaAirlockLeverNavRefusal(Mode);
+		return true;
+	}
+	// The hold is already open to space: the rear door open (blown, popped or cycled), a cycle running, vented, a burst
+	if ((OuterDoor && !OuterDoor->IsFullyClosed()) || IsCycling() || IsHatchOpen() || IsHoldVented()
+		|| UInFlightEventComponent::IsBurstRunning(this) || UPeoplePullComponent::IsPullActiveNow(this))
+	{
+		OutRefusal = LOCTEXT("LeverRefuseOpen", "[Ship] The hold is already open to space.");
+		return true;
+	}
+	// The blowout's 3 s warning is sounding: its burst is coming anyway [Claude, 19 Dec 2026]
+	if (const UInFlightEventComponent* Events = UInFlightEventComponent::Get(this); Events && Events->IsWarning())
+	{
+		OutRefusal = LOCTEXT("LeverRefuseWarning", "[Ship] The rear door alarm is already sounding. Hang on to something.");
+		return true;
+	}
+	if (!bSkipGauge && GetLeverGauge01() < 1.0f)
+	{
+		OutRefusal = LOCTEXT("LeverRefuseGauge", "[Ship] The air tank is still refilling.");
+		return true;
+	}
+	return false;
+}
+
+bool AEvaAirlock::ServerLeverCycle(APlayerController* By, FText& OutRefusal, bool bSkipGauge)
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+	const FString Who = By ? GetNameSafe(By->PlayerState.Get()) : FString(TEXT("debug"));
+	if (GetLeverRefusal(OutRefusal, bSkipGauge))
+	{
+		UE_LOG(LogEVA, Log, TEXT("[EVA] Express Disembarkation lever by %s refused: %s"), *Who, *OutRefusal.ToString());
+		return false;
+	}
+	UInFlightEventComponent* Events = UInFlightEventComponent::Get(this);
+	const bool bSealed = NetState.bInnerSealed;
+	if (!Events || !Events->ServerStartLeverBurst(bSealed, bSealed ? TEXT("the Express Disembarkation lever") : TEXT("the lever, interlock open")))
+	{
+		OutRefusal = LOCTEXT("LeverRefuseJammed", "[Ship] The lever is jammed: something is already happening back there.");
+		UE_LOG(LogEVA, Warning, TEXT("[EVA] Express Disembarkation lever by %s: the burst could not start (%s)."), *Who,
+			Events ? TEXT("a burst or warning is running") : TEXT("no UInFlightEventComponent on the game state"));
+		return false;
+	}
+
+	// The gauge empties and refills; this cycle's recharge fee (the ladder: 100, 250, 500, 1,000, then 1,000)
+	const double Now = GetServerNow();
+	LeverState.Cycles = static_cast<uint8>(FMath::Min<int32>(LeverState.Cycles + 1, 255));
+	LeverState.RefillStartServerTime = Now;
+	LeverState.RefillEndServerTime = Now + FMath::Max(0.0f, Tuning.LeverRefillSeconds);
+	LeverState.LastFee = Tuning.GetLeverRechargeFee(LeverState.Cycles);
+	LeverState.bLastInterlock = !bSealed;
+	LeverState.bLeverDown = true;
+	if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this); Director && Director->GetCurrentPhase() != EMissionPhase::None
+		&& LeverState.LastFee > 0)
+	{
+		Director->RecordFee(Director->GetCurrentPhase(),
+			FText::Format(LOCTEXT("FeeLeverRecharge", "Airlock recharge: Express Disembarkation cycle {0}{1}"), FText::AsNumber(LeverState.Cycles),
+				bSealed ? FText::GetEmpty() : LOCTEXT("FeeLeverInterlock", " (faulty interlock)")),
+			LeverState.LastFee, EMissionFeeCategory::AirlockRecovery);
+	}
+
+	if (bSealed)
+	{
+		// Exactly as after a CYCLE out: hatch open, the hold vented (the door already banged open with the burst; it is
+		// not slid open again), and the auto cycle in armed. HatchOpenCount is not bumped: Gibby's tether line is for the
+		// first spacewalk, and his "thank you" plays now (OnRep_LeverState)
+		NetState.Cycle = EEvaAirlockCycle::HatchOpen;
+		NetState.bInnerSealed = true;
+		NetState.StepStartServerTime = 0.0;
+		NetState.StepSeconds = 0.0f;
+		if (OuterDoor)
+		{
+			OuterDoor->SetAirlockVented(true);
+		}
+		LeverState.AutoCycleInServerTime = Now + FMath::Max(1.0f, Tuning.LeverAutoCycleInSeconds);
+		CommitState(TEXT("lever: hold vented"));
+	}
+	else
+	{
+		// The faulty interlock: a blowout with the cabin open; the airlock stays Pressurised with the rear door open (the
+		// stage 11 CYCLE on a blown door, or the door button, shuts it). No auto cycle in: the inner door is open.
+		LeverState.AutoCycleInServerTime = -1.0;
+	}
+	ForceNetUpdate();
+	OnRep_LeverState();
+	ServerTellEveryone(bSealed
+		? FString::Printf(TEXT("[Ship] EXPRESS DISEMBARKATION! The hold is open to space (recharge fee %d). It cycles itself in after %.0f s."),
+			LeverState.LastFee, Tuning.LeverAutoCycleInSeconds)
+		: FString::Printf(TEXT("[Ship] EXPRESS DISEMBARKATION with the INTERLOCK OPEN! The whole ship is venting (recharge fee %d)."), LeverState.LastFee));
+	UE_LOG(LogEVA, Log, TEXT("[EVA] Express Disembarkation lever by %s: cycle %d, %s, fee %d, gauge refills over %.0f s%s."), *Who,
+		LeverState.Cycles, bSealed ? TEXT("inner door SEALED (the hold only)") : TEXT("INTERLOCK OPEN (the cabin too)"), LeverState.LastFee,
+		Tuning.LeverRefillSeconds, bSkipGauge ? TEXT(" (AirlockLever: gauge skipped)") : TEXT(""));
+	return true;
+}
+
+void AEvaAirlock::ServerLeverRefill(const TCHAR* Why)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	LeverState.RefillStartServerTime = -1.0;
+	LeverState.RefillEndServerTime = -1.0;
+	ForceNetUpdate();
+	UE_LOG(LogEVA, Log, TEXT("[EVA] Express Disembarkation gauge full (%s)."), Why);
+}
+
+void AEvaAirlock::ServerTryLeverAutoCycleIn()
+{
+	if (!HasAuthority() || LeverState.AutoCycleInServerTime < 0.0)
+	{
+		return;
+	}
+	if (NetState.Cycle != EEvaAirlockCycle::HatchOpen)
+	{
+		// Somebody cycled in already
+		LeverState.AutoCycleInServerTime = -1.0;
+		ForceNetUpdate();
+		return;
+	}
+	FText Refusal;
+	if (GetCycleRefusal(Refusal))
+	{
+		// Somebody clipped out past the door or in the doorway: wait for them
+		LeverState.AutoCycleInServerTime = GetServerNow() + TTMEvaAirlockLocal::EvaAirlockLeverAutoRetrySeconds;
+		ForceNetUpdate();
+		UE_LOG(LogEVA, Verbose, TEXT("[EVA] Lever auto cycle in waits: %s"), *Refusal.ToString());
+		return;
+	}
+	LeverState.AutoCycleInServerTime = -1.0;
+	ForceNetUpdate();
+	if (ServerPressCycle(nullptr, Refusal))
+	{
+		ServerTellEveryone(TEXT("[Ship] The hold cycles itself in: the rear door is shutting."));
+		UE_LOG(LogEVA, Log, TEXT("[EVA] Lever auto cycle in: the hold repressurises."));
+	}
+}
+
+void AEvaAirlock::OnRep_LeverState()
+{
+	if (!bShownLeverSeeded)
+	{
+		return;
+	}
+	const bool bNewCycle = LeverState.Cycles > ShownLeverCycles;
+	ShownLeverCycles = LeverState.Cycles;
+	UWorld* World = GetWorld();
+	if (!bNewCycle || !World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	// Gibby thanks you for flying with us (ArtStyle: cheery; nobody is harmed): the product jingle carries the line on
+	// the PA, 0.6 s after the fwoomp (Docs/Art/Brief_Stage9_Lever.md section 7)
+	FTimerHandle JingleHandle;
+	World->GetTimerManager().SetTimer(JingleHandle, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		if (UShipPASubsystem* PA = UShipPASubsystem::Get(this))
+		{
+			PA->Announce(LOCTEXT("PASpeakerLever", "GIBBY (PA)"), LOCTEXT("PALever", "Gopher Spacelines thanks you for flying with us!"),
+				ExpressJingleSound ? ExpressJingleSound.Get() : TTMEva::LoadEvaSfx(TEXT("SFX_PAChime")), Tuning.PASeconds);
+		}
+	}), TTMEvaAirlockLocal::EvaAirlockJingleDelaySeconds, false);
+}
+
+FString AEvaAirlock::BuildLeverDebugLine(const UObject* WorldContextObject, FLinearColor& OutColor)
+{
+	OutColor = FLinearColor(0.55f, 0.75f, 1.0f);
+	const AEvaAirlock* Airlock = Get(WorldContextObject);
+	const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject);
+	if (!Airlock)
+	{
+		return FString();
+	}
+	const FEvaLeverNetState& Lever = Airlock->LeverState;
+	const bool bInFlight = Nav && Nav->GetNavMode() == EShipNavMode::Flight;
+	if (!bInFlight && Lever.Cycles == 0)
+	{
+		return FString();
+	}
+	const float Refill = FMath::Max(0.0f, Airlock->Tuning.LeverRefillSeconds);
+	FString Line = FString::Printf(TEXT("Lever: gauge %.0f/%.0f s | cycles %d (next %d) | interlock %s"), Airlock->GetLeverGauge01() * Refill, Refill,
+		Lever.Cycles, Airlock->Tuning.GetLeverRechargeFee(Lever.Cycles + 1), Airlock->IsInnerSealed() ? TEXT("sealed") : TEXT("OPEN"));
+	if (Lever.AutoCycleInServerTime >= 0.0)
+	{
+		Line += FString::Printf(TEXT(" | auto cycle in %.0f s"), FMath::Max(0.0, Lever.AutoCycleInServerTime - Airlock->GetServerNow()));
+	}
+	if (Airlock->GetLeverGauge01() < 1.0f)
+	{
+		OutColor = FLinearColor(1.0f, 0.55f, 0.1f);
+	}
+	return Line;
+}
+
+void AEvaAirlock::GetLeverDebugLines(TArray<FString>& OutLines) const
+{
+	const float Refill = FMath::Max(0.0f, Tuning.LeverRefillSeconds);
+	OutLines.Add(FString::Printf(TEXT("[Lever] gauge %.0f/%.0f s (%s) | cycles this mission %d (last fee %d%s) | next fee %d"),
+		GetLeverGauge01() * Refill, Refill, GetLeverGauge01() >= 1.0f ? TEXT("full") : TEXT("refilling"), LeverState.Cycles, LeverState.LastFee,
+		LeverState.bLastInterlock ? TEXT(", interlock") : TEXT(""), Tuning.GetLeverRechargeFee(LeverState.Cycles + 1)));
+	FText Refusal;
+	const bool bRefused = GetLeverRefusal(Refusal);
+	OutLines.Add(FString::Printf(TEXT("[Lever] INTERLOCK lamp %s (inner door %s) | airlock %s | %s"), NetState.bInnerSealed ? TEXT("green") : TEXT("RED"),
+		NetState.bInnerSealed ? TEXT("sealed") : TEXT("open"), TTMEva::CycleWord(NetState.Cycle),
+		bRefused ? *FString::Printf(TEXT("refused now: %s"), *Refusal.ToString()) : TEXT("ready to pull")));
+	if (LeverState.AutoCycleInServerTime >= 0.0)
+	{
+		OutLines.Add(FString::Printf(TEXT("[Lever] auto cycle in due in %.0f s"), FMath::Max(0.0, LeverState.AutoCycleInServerTime - GetServerNow())));
+	}
+}
+
 void AEvaAirlock::ServerBuzz(const FVector& At)
 {
 	if (HasAuthority())
@@ -1196,6 +1457,11 @@ void AEvaAirlock::MulticastBuzz_Implementation(FVector_NetQuantize At)
 
 void AEvaAirlock::CommitState(const TCHAR* Why)
 {
+	// Stage 9: out of HatchOpen by any route (CYCLE in, debug, the arrival): the lever's auto cycle in is off
+	if (HasAuthority() && NetState.Cycle != EEvaAirlockCycle::HatchOpen && LeverState.AutoCycleInServerTime >= 0.0)
+	{
+		LeverState.AutoCycleInServerTime = -1.0;
+	}
 	NetState.ChangeCount = static_cast<uint8>(NetState.ChangeCount + 1);
 	ForceNetUpdate();
 	ApplyState();
@@ -1297,6 +1563,7 @@ void AEvaAirlock::BeginPlay()
 	if (!DoorSealSound) { DoorSealSound = TTMEva::LoadEvaSfx(TEXT("SFX_DoorSeal"), TEXT("SFX_HoldDoorLatch")); }
 	if (!DoorWheelSound) { DoorWheelSound = TTMEva::LoadEvaSfx(TEXT("SFX_DoorWheel")); }
 	if (!BuzzSound) { BuzzSound = TTMEva::LoadEvaSfx(TEXT("SFX_AirlockBuzz"), TEXT("SFX_LaunchKeyBuzzer")); }
+	if (!ExpressJingleSound) { ExpressJingleSound = TTMEva::LoadEvaSfx(TEXT("SFX_ExpressJingle"), TEXT("SFX_PAChime")); }
 
 	FitToOuterDoor();
 	ApplyArt();
@@ -1348,6 +1615,8 @@ void AEvaAirlock::BeginPlay()
 	ShownCycle = NetState.Cycle;
 	bShownInnerSealed = NetState.bInnerSealed;
 	bShownSeeded = true;
+	ShownLeverCycles = LeverState.Cycles;
+	bShownLeverSeeded = true;
 	InnerDoorOpen01 = NetState.bInnerSealed ? 0.0f : 1.0f;
 	OuterHatchOpen01 = IsHatchOpen() ? 1.0f : 0.0f;
 	ApplyState();
@@ -1421,6 +1690,9 @@ void AEvaAirlock::HandleMissionStarted(EMissionRunType RunType)
 	NetState.HatchOpenCount = 0;
 	HauledInNames.Reset();
 	HatchOverboardTracks.Reset();
+	// Stage 9: the gauge full, the recharge ladder from the first rung, no auto cycle in (silent: Cycles goes down)
+	LeverState = FEvaLeverNetState();
+	ShownLeverCycles = 0;
 	if (OuterDoor)
 	{
 		// The door resets itself to open for loading (AHoldDoor::ResetForNewMission); the hold has air
@@ -1437,6 +1709,19 @@ void AEvaAirlock::Tick(float DeltaSeconds)
 	if (HasAuthority() && IsCycling() && GetServerNow() >= NetState.StepStartServerTime + NetState.StepSeconds)
 	{
 		ServerFinishStep();
+	}
+	// Stage 9: the sealed lever cycle's auto cycle in
+	if (HasAuthority() && LeverState.AutoCycleInServerTime >= 0.0 && GetServerNow() >= LeverState.AutoCycleInServerTime)
+	{
+		ServerTryLeverAutoCycleIn();
+	}
+	// Stage 9: the lever goes back up when the hold is back at pressure with the rear door shut
+	if (HasAuthority() && LeverState.bLeverDown && NetState.Cycle == EEvaAirlockCycle::Pressurised && OuterDoor && OuterDoor->IsFullyClosed()
+		&& !UInFlightEventComponent::IsBurstRunning(this))
+	{
+		LeverState.bLeverDown = false;
+		ForceNetUpdate();
+		UE_LOG(LogEVA, Log, TEXT("[EVA] Express Disembarkation lever back up: the hold is at pressure, the rear door shut."));
 	}
 
 	WatchNavMode();

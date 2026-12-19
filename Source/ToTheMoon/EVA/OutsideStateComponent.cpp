@@ -1196,10 +1196,13 @@ void UOutsideStateComponent::ServerTugPickupPassenger(APassengerCharacter* Passe
 		UE_LOG(LogEVA, Warning, TEXT("[EVA] Tug pickup for %s: no AEvaAirlock (the hold's set-down spots), so they are left where they are."), *Who);
 	}
 
-	// Fare refunded on the results (the manifest flag), Furious (OutsideTowedBack)
+	// Fare refunded on the results (the manifest flag), Furious (OutsideTowedBack). Stage 9: a passenger put out by the
+	// lever or the interlock also pays the full wrongful jettison penalty now.
+	int32 JettisonPenalty = 0;
 	if (UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this))
 	{
 		Manifest->MarkTowedFromSpace(Passenger);
+		JettisonPenalty = Manifest->ServerSettleJettison(Passenger, false);
 	}
 
 	NetState.bTugCalled = false;
@@ -1242,10 +1245,15 @@ void UOutsideStateComponent::ServerTugPickupPassenger(APassengerCharacter* Passe
 			Record.bPassenger = true;
 			Record.Cause = TowedCause;
 			Record.Outcome = EOutsideRunOutcome::Towed;
+			Record.bStowaway = bStowaway;
+			Record.JettisonPenalty = JettisonPenalty;
 			Records->AddRunRecord(Record);
 		}
 	}
-	OutsideTellEveryone(World, FString::Printf(TEXT("[Ship] Gopher Recovery Tug #7 returned %s to the hold. Furious. Fare refunded, tow invoiced."), *Who));
+	OutsideTellEveryone(World, bStowaway
+		? FString::Printf(TEXT("[Ship] Gopher Recovery Tug #7 returned %s to the hold. Furious. No ticket, no tow fee."), *Who)
+		: FString::Printf(TEXT("[Ship] Gopher Recovery Tug #7 returned %s to the hold. Furious. Fare refunded, tow invoiced%s."), *Who,
+			JettisonPenalty > 0 ? *FString::Printf(TEXT(", wrongful jettison penalty %d"), JettisonPenalty) : TEXT("")));
 	UE_LOG(LogEVA, Log, TEXT("[EVA] Tug pickup: passenger %s %s."), *Who, bMoved ? TEXT("is back in the hold by the rear door") : TEXT("could NOT be moved"));
 }
 
@@ -1277,6 +1285,16 @@ void UOutsideStateComponent::ServerRescued()
 		}
 		NetState.bRescueBonusPaid = true;
 	}
+	// Stage 9: a passenger put out by the lever or the interlock and rescued: the lower wrongful jettison penalty (the
+	// refund stands; no rescue bonus, cause Lever or Interlock never earns one)
+	int32 JettisonPenalty = 0;
+	if (Passenger && bInMission)
+	{
+		if (UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this))
+		{
+			JettisonPenalty = Manifest->ServerSettleJettison(Passenger, true);
+		}
+	}
 	if (Records && bInMission)
 	{
 		FOutsideRunRecord Record;
@@ -1285,6 +1303,8 @@ void UOutsideStateComponent::ServerRescued()
 		Record.Cause = Cause;
 		Record.Outcome = EOutsideRunOutcome::Rescued;
 		Record.RescueBonus = Bonus;
+		Record.bStowaway = bStowaway;
+		Record.JettisonPenalty = JettisonPenalty;
 		Record.bPlannedUnclip = bAdriftFromPlannedUnclip;
 		Record.bTugTurnedBack = bRescueCancelledTug;
 		Records->AddRunRecord(Record);
@@ -1492,6 +1512,11 @@ void UOutsideStateComponent::UpdateFloatVisuals()
 
 void UOutsideStateComponent::ApplyFloatPartVisibility(bool bShow)
 {
+	// Stage 9 (brief section 6): a passenger's hat rides on top of the bubble (its HatTop socket) while it is on
+	if (APassengerCharacter* HattedPassenger = Cast<APassengerCharacter>(GetOwner()))
+	{
+		HattedPassenger->SetHatOnBubble(bShow && !bHiddenByTug ? HelmetMesh.Get() : nullptr);
+	}
 	for (UStaticMeshComponent* Part : { HelmetMesh.Get(), RingMesh.Get(), WhipMesh.Get(), BeaconMesh.Get() })
 	{
 		if (Part)

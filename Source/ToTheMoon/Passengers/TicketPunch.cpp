@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Passengers/TicketPunch.h"
+#include "Passengers/WalkUpTicketBook.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -106,7 +107,14 @@ APursersHookBoard::APursersHookBoard()
 	PunchHook.ArtRotation = FRotator(81.0f, -90.0f, 180.0f);
 	PunchHook.Socket = TEXT("Home_Punch");
 	Hooks.Add(PunchHook);
-	// Stage 9 adds the ticket book on Home_TicketBook
+	// Stage 9: the walk-up fare ticket book on hook B (Docs/Art/Brief_Stage9_Lever.md 4a: its Hang on Home_TicketBook,
+	// board local Y -10, Z 48; the book's centre hangs about 13 below the hook, its back 1 cm off the board)
+	FRepairToolHook BookHook;
+	BookHook.ToolClass = AWalkUpTicketBook::StaticClass();
+	BookHook.Transform = FTransform(FRotator::ZeroRotator, FVector(2.6f, -10.0f, 35.0f));
+	BookHook.ArtRotation = FRotator::ZeroRotator;
+	BookHook.Socket = TEXT("Home_TicketBook");
+	Hooks.Add(BookHook);
 	ArtBodyMesh = TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Cabin_PurserHooks")));
 }
 

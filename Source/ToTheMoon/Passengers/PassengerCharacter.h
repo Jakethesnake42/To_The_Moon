@@ -33,7 +33,10 @@ enum class EPassengerUseAction : uint8
 	/** Stage 13: Engrossed at a telescope or the photo booth after the horn: hold Use RecallHoldSeconds ("Time to go!"). */
 	Recall,
 	/** Stage 8: holding the ticket punch: hold Use TicketPunchHoldSeconds to punch their ticket (in flight). */
-	Punch
+	Punch,
+	/** Stage 9: holding the walk-up ticket book on a stowaway: hold Use TicketOfferHoldSeconds to offer a ticket (caught:
+	 *  seated, standing or led; once per stowaway). */
+	OfferTicket
 };
 
 /** What the passenger is doing (server only, never replicated: clients see FPassengerNetState). */
@@ -76,7 +79,9 @@ enum class EPassengerGoal : uint8
 	/** Stage 8: found, running from the nearest crew member until GoalUntil. */
 	Bolt,
 	/** Stage 8: out of breath (or cornered), standing until GoalUntil; a Grab takes its hand. */
-	Tired
+	Tired,
+	/** Stage 9: a refuser let go in the hold, arms folded, until GoalUntil; then it walks back to the cabin. */
+	Sulk
 };
 
 /**
@@ -263,8 +268,9 @@ public:
 	/** Went out of the rear door: OutsidePrepareEject, mood MoodEjected (-30) and a line. Once per trip outside. */
 	void OutsideEjected();
 
-	/** Saw someone go out of the rear door: mood MoodWitnessEjection (-5). */
-	void OutsideWitnessedEjection();
+	/** Saw someone go out of the rear door: mood Delta (the blowout's MoodWitnessEjection -5; stage 9's lever and interlock
+	 *  MoodWitnessJettison -15). */
+	void OutsideWitnessedEjection(float Delta, const TCHAR* Why);
 
 	/** Pulled back in by the crew (the life ring, a reel, a push): mood MoodRescued (+15), a line, back to their own goal. */
 	void OutsideRescued();
@@ -318,6 +324,29 @@ public:
 
 	/** Any side: a stowaway still hidden. */
 	bool IsStowawayHidden() const { return NetState.bStowaway && NetState.StowawayState == EStowawayState::Hidden; }
+
+	// ---- Stage 9: the walk-up ticket offer (Docs/PassengerExtras_Plan.md section 6; UPassengerManifestComponent rolls) ----
+
+	/** Any side: a caught stowaway (seated by the crew once, or led or carried now), so the ticket book's offer can be made. */
+	bool IsStowawayCaughtForOffer() const;
+
+	/** Server: the offer was made: the thinking beat (it pats its pockets; replicated Thinking). Caught once is caught. */
+	void StowawayOfferStarted();
+
+	/** Server: the roll said no: arms folded, "I'll take my chances." (replicated Refused; the book refuses a second try). */
+	void StowawayOfferRefused();
+
+	/** Server: the beat ended with it gone (outside, removed): no offer was made after all (None again). */
+	void StowawayOfferLapsed();
+
+	/** Server: the roll said yes: an ordinary passenger from now on (no longer a stowaway, mood StartMood, its ticket
+	 *  verified by SoldBy). Seated: it stays in its seat (the manifest buckles it). Standing: it walks to a seat (its own,
+	 *  else the nearest free one) and buckles itself when it sits. Led: it stays in hand and buckles itself when sat. */
+	void BecomeWalkUpPassenger(float StartMood, APlayerState* SoldBy);
+
+	/** Every machine (UOutsideStateComponent, stage 9 brief section 6): while the bubble helmet is on, the hat rides on
+	 *  its HatTop socket (Bubble); null puts it back on the head. Nothing happens until the bubble has the socket. */
+	void SetHatOnBubble(UStaticMeshComponent* Bubble);
 
 protected:
 
@@ -774,6 +803,12 @@ private:
 	double NextSnoreTime = 0.0;
 	double LastCargoKnockTime = -1000.0;
 
+	// ---- Stage 9, server ----
+	/** A walk-up buyer buckles itself the next time it sits. */
+	bool bBuckleOnSit = false;
+	/** This let-go's sulk is over (reset when it is taken by the hand or picked up again). */
+	bool bSulkSpent = false;
+
 	// ---- Stage 8, server ----
 	FTimerHandle PassAwayTimer;
 	double BoltStartTime = 0.0;
@@ -860,6 +895,31 @@ private:
 	EPassengerMoodBand ShownIconBand = EPassengerMoodBand::Fine;
 	EPassengerWant ShownIconWant = EPassengerWant::None;
 	bool bShownIconAsleep = false;
+
+	// ---- Stage 9, every machine: the offer beats (Docs/Art/Brief_Stage9_Lever.md section 5; procedural) ----
+	/** The offer state last shown and when its beat started (local clock). */
+	EStowawayOffer ShownOffer = EStowawayOffer::None;
+	double OfferBeatStartTime = -1.0;
+	int32 ShownThinkingDots = 0;
+	/** The hat's pose before a lift or the bubble (relative to its parent). */
+	FTransform HatRestTransform = FTransform::Identity;
+	bool bHatRestCaptured = false;
+	bool bHatOnBubble = false;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTexture2D>> ThinkingIconTextures;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> CashWadProp;
+	UPROPERTY(Transient)
+	TObjectPtr<class USoundBase> WalkUpFareSound;
+	UPROPERTY(Transient)
+	TObjectPtr<class USoundBase> PocketPatSound;
+	/** The beats from the replicated offer state: sounds and the start time (RefreshBody). */
+	void UpdateOfferBeats();
+	/** Tick: an offer beat is still moving the body, the hat or the props. */
+	bool IsOfferBeatAnimating() const;
+	/** Tick: the hat lift and the cash wad of a buy. */
+	void TickOfferProps();
+	double GetOfferBeatElapsed() const;
 
 	/** Every machine (stage 11 art Review 3 item 4): outside the ship or the tug is coming: the HUD's float pill is the one
 	 *  label, so the seat tag, the mood face, the want bubble and the mood text hide. Read each tick from the outside state. */

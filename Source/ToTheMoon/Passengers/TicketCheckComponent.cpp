@@ -619,6 +619,21 @@ void UTicketCheckComponent::RunDebugCommand(const FString& Command, const FStrin
 		return;
 	}
 
+	// Stage 9: OfferRoll <Buy|Refuse>: the next walk-up ticket offer's hidden roll
+	if (Command.Equals(TEXT("OfferRoll"), ESearchCase::IgnoreCase))
+	{
+		const FString Arg = Args.TrimStartAndEnd();
+		if (!Arg.Equals(TEXT("Buy"), ESearchCase::IgnoreCase) && !Arg.Equals(TEXT("Refuse"), ESearchCase::IgnoreCase))
+		{
+			OutLines.Add(TEXT("[Stowaway] OfferRoll <Buy|Refuse>"));
+			return;
+		}
+		const bool bBuy = Arg.Equals(TEXT("Buy"), ESearchCase::IgnoreCase);
+		Manifest->ServerForceNextOfferRoll(bBuy);
+		OutLines.Add(FString::Printf(TEXT("[Stowaway] The next walk-up ticket offer will %s."), bBuy ? TEXT("be bought") : TEXT("be refused")));
+		return;
+	}
+
 	if (Command.Equals(TEXT("TicketStatus"), ESearchCase::IgnoreCase))
 	{
 		FLinearColor Color;
@@ -647,8 +662,10 @@ void UTicketCheckComponent::RunDebugCommand(const FString& Command, const FStrin
 			{
 				Where = FString::Printf(TEXT("%s (found in the %s)"), *GetStowawayStateName(Entry.State), *GetStowawaySpotName(Entry.Spot));
 			}
-			OutLines.Add(FString::Printf(TEXT("  %s %s: %s, %s%s"), *Entry.PassengerId.ToString(), *Entry.DisplayName, *Where,
-				Entry.bInside ? TEXT("inside") : TEXT("not inside"), Entry.bFined ? TEXT(", fined") : TEXT("")));
+			OutLines.Add(FString::Printf(TEXT("  %s %s: %s, %s%s | offer %s%s"), *Entry.PassengerId.ToString(), *Entry.DisplayName,
+				Entry.Offer == EStowawayOffer::Bought ? TEXT("bought a walk-up ticket (on the passenger list)") : *Where,
+				Entry.bInside ? TEXT("inside") : TEXT("not inside"), Entry.bFined ? TEXT(", fined") : TEXT(""), *GetStowawayOfferName(Entry.Offer),
+				Entry.bJettisoned ? *FString::Printf(TEXT(" | jettisoned, bounty %d"), Entry.Bounty) : TEXT("")));
 		}
 		return;
 	}
@@ -669,6 +686,17 @@ FString UTicketCheckComponent::GetStowawayStateName(EStowawayState State)
 	case EStowawayState::Caught:	return TEXT("caught");
 	case EStowawayState::Seated:	return TEXT("seated");
 	default:						return TEXT("none");
+	}
+}
+
+FString UTicketCheckComponent::GetStowawayOfferName(EStowawayOffer Offer)
+{
+	switch (Offer)
+	{
+	case EStowawayOffer::Thinking:	return TEXT("thinking");
+	case EStowawayOffer::Bought:	return TEXT("bought");
+	case EStowawayOffer::Refused:	return TEXT("refused");
+	default:						return TEXT("no offer");
 	}
 }
 
@@ -699,8 +727,10 @@ FString UTicketCheckComponent::BuildDebugLine(const UObject* WorldContextObject,
 	for (int32 Index = 0; Index < State.Stowaways.Num(); ++Index)
 	{
 		const FStowawayManifestEntry& Entry = State.Stowaways[Index];
-		Line += FString::Printf(TEXT("%s%s (%s%s)"), Index > 0 ? TEXT(", ") : TEXT(""), *GetStowawaySpotName(Entry.Spot),
-			*GetStowawayStateName(Entry.State), Entry.bFined ? TEXT(", fined") : TEXT(""));
+		Line += FString::Printf(TEXT("%s%s (%s%s%s)"), Index > 0 ? TEXT(", ") : TEXT(""), *GetStowawaySpotName(Entry.Spot),
+			Entry.Offer == EStowawayOffer::Bought ? TEXT("bought a ticket") : *GetStowawayStateName(Entry.State), Entry.bFined ? TEXT(", fined") : TEXT(""),
+			(Entry.Offer == EStowawayOffer::Thinking || Entry.Offer == EStowawayOffer::Refused)
+				? *FString::Printf(TEXT(", %s"), *GetStowawayOfferName(Entry.Offer)) : TEXT(""));
 	}
 	// The boarding line's "unknown bag" stays on in flight (the suitcase with legs is not on the bag manifest)
 	int32 UnknownBags = 0;

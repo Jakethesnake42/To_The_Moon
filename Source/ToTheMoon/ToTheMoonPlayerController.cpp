@@ -2108,6 +2108,34 @@ void AToTheMoonPlayerController::TicketStatus()
 #endif
 }
 
+void AToTheMoonPlayerController::OfferRoll(const FString& BuyOrRefuse)
+{
+#if !UE_BUILD_SHIPPING
+	ServerTicketCommand(TEXT("OfferRoll"), BuyOrRefuse.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::AirlockLever()
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Lever"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::AirlockRefill()
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Refill"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::AirlockStatus()
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("LeverStatus"), FString());
+#endif
+}
+
 void AToTheMoonPlayerController::SeatBeltSign(const FString& OnOff)
 {
 #if !UE_BUILD_SHIPPING

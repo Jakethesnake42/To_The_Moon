@@ -440,6 +440,22 @@ public:
 	UFUNCTION(Exec)
 	void TicketStatus();
 
+	/** Stage 9. OfferRoll <Buy|Refuse>: the next walk-up ticket offer's hidden roll comes out this way (once). */
+	UFUNCTION(Exec)
+	void OfferRoll(const FString& BuyOrRefuse);
+
+	/** Stage 9. AirlockLever: pulls the Express Disembarkation lever now (skips the 2 s hold and the air gauge; the other
+	 *  refusals stand: Flight only, the hold not already open). AirlockRefill: the air tank full now. AirlockStatus: the
+	 *  gauge, this mission's cycles and the next fee, the interlock. Server. */
+	UFUNCTION(Exec)
+	void AirlockLever();
+
+	UFUNCTION(Exec)
+	void AirlockRefill();
+
+	UFUNCTION(Exec)
+	void AirlockStatus();
+
 	/** SeatBeltSign <on|off>: flips the cockpit seat belt sign switch (no argument: shows it). */
 	UFUNCTION(Exec)
 	void SeatBeltSign(const FString& OnOff);
