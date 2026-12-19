@@ -69,6 +69,9 @@ public:
 	static FString BuildDebugLine(const UObject* WorldContextObject, FLinearColor& OutColor);
 
 	static FString GetStowawayStateName(EStowawayState State);
+
+	/** Stage 9: "no offer", "thinking", "bought", "refused". */
+	static FString GetStowawayOfferName(EStowawayOffer Offer);
 	static FString GetStowawaySpotName(EStowawaySpot Spot);
 
 protected:

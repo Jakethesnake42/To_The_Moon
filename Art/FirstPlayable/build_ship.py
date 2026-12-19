@@ -328,7 +328,7 @@ BA_WIN = (1.21, 1.65)          # viewing window centre (Blender y = port +, z): 
 
 
 def _sl_bulkhead_a():
-    a = Asset('SM_Ship_BulkheadA', 'Bulkhead A (ship layout, the pressure wall between hold and cabin): the tube outline 25 thick (X 0 hold face .. X 25 cabin face) in Hull Cream with the 100 x 200 stadium door cut (Z 5-205) on the centre line and a round viewing window (glass r 35 on MATERIAL SLOT 1, 4 cm from the cabin face, chrome rings r 35-42 both faces with 10 screws, slate reveal) at HF Y -121, Z 165; cabin face: walnut dado 0-60 and orange stripe 60-75, two slate reel mount plates 30 x 30 (HF Y -94 / -150, Z 95), the slate CYCLE twin pad 39 x 42 (HF Y +88, Z 133; widened for the 33 cm CYCLE panel); hold face: slate dado and orange stripe. Pivot: floor centre of the hold face, HF (1200, 0, 0), +X toward the cabin. Sockets InnerDoor (the rebuilt SM_Airlock_InnerDoor_Frame, turned so its old hold face looks at the cabin), Reel_1, Reel_2, CyclePanel, Stage9 (+X out of the cabin face), ViewWindow. UCX: boxes round the door, a thin box in the window.')
+    a = Asset('SM_Ship_BulkheadA', 'Bulkhead A (ship layout, the pressure wall between hold and cabin): the tube outline 25 thick (X 0 hold face .. X 25 cabin face) in Hull Cream with the 100 x 200 stadium door cut (Z 5-205) on the centre line and a round viewing window (glass r 35 on MATERIAL SLOT 1, 4 cm from the cabin face, chrome rings r 35-42 both faces with 10 screws, slate reveal) at HF Y -121, Z 165; cabin face: walnut dado 0-60 and orange stripe 60-75, two slate reel mount plates 30 x 30 (HF Y -94 / -150, Z 95), the slate CYCLE twin pad 39 x 42 (HF Y +88, Z 133; widened for the 33 cm CYCLE panel); hold face: slate dado and orange stripe. Pivot: floor centre of the hold face, HF (1200, 0, 0), +X toward the cabin. Sockets InnerDoor (the rebuilt SM_Airlock_InnerDoor_Frame, turned so its old hold face looks at the cabin), Reel_1, Reel_2, CyclePanel, Stage9, ExpressLever (stage 9: the lever panel, HF Y +110, Z 238) (+X out of the cabin face), ViewWindow. UCX: boxes round the door, a thin box in the window.')
     a.mats = [MAT, MAT_GLASS]
     D = 0.25
     door = bm_xf(bm_prism([(-x, z) for x, z in DOOR_O], -0.1, D + 0.1), YZ_TO_XYZ)
@@ -359,6 +359,7 @@ def _sl_bulkhead_a():
     a.socket('Reel_2', (D + 0.02, 0.94, 0.95))
     a.socket('CyclePanel', (D + 0.01, -0.88, 1.33))
     a.socket('Stage9', (D, -1.52, 0.0))
+    a.socket('ExpressLever', (D, -1.10, 2.38))     # stage 9 (Brief_Stage9_Lever.md 2): the lever panel's back plate centre, HF (1225, +110, 238)
     a.socket('ViewWindow', (D - 0.04, BA_WIN[0], BA_WIN[1]))
     for pc in (clip(SH_REGION, 1, 0, -0.65), clip(SH_REGION, -1, 0, -0.65),
                clip(clip(clip(SH_REGION, -1, 0, 0.65), 1, 0, 0.65), 0, -1, -2.20)):

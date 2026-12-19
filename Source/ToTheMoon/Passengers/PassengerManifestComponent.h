@@ -15,6 +15,7 @@ class APawn;
 class APlayerController;
 class UMissionDirectorComponent;
 class UMissionTemplate;
+enum class EOutsideCause : uint8;
 
 DECLARE_MULTICAST_DELEGATE(FOnPassengerManifestChanged);
 
@@ -180,6 +181,26 @@ public:
 	/** Server: a passenger or stowaway by id ("P-02", "S-01") or name, or null. */
 	APassengerCharacter* FindPerson(const FString& IdOrName) const;
 
+	// ---- Stage 9: the walk-up ticket and the Express Disembarkation (Docs/PassengerExtras_Plan.md section 6) ----
+
+	/** Server (the ticket book's completed hold on a caught stowaway): the thinking beat (TicketOfferThinkSeconds), then
+	 *  the hidden roll (WalkUpBuyChance; the debug OfferRoll forces the next one). A buy moves it onto the passenger list
+	 *  (fare WalkUpFare x ContractPayMultiplier x its mood band, the seller's name on its ticket, buckled in a seat);
+	 *  a refusal is final for this stowaway. */
+	void ServerStartTicketOffer(APassengerCharacter* Stowaway, APlayerController* By);
+
+	/** Server, debug: the next offer's roll is a buy (true) or a refusal (false), once. */
+	void ServerForceNextOfferRoll(bool bBuy) { ForcedOfferRoll = bBuy ? 1 : 0; }
+
+	/** Server (UInFlightEventComponent, when the lever or the interlock puts Person out): a stowaway's bounty (once per
+	 *  stowaway id: StowawayBountyRefused after a refusal, StowawayBountyNoOffer if never asked), or a paying passenger's
+	 *  refund and pending wrongful jettison penalty (billed when they are back: ServerSettleJettison). */
+	void ServerNoteJettisoned(APassengerCharacter* Person, EOutsideCause Cause);
+
+	/** Server (UOutsideStateComponent, a passenger back inside): bills a pending wrongful jettison penalty, the lower
+	 *  WrongfulJettisonPenaltyRescued when the crew rescued them, else WrongfulJettisonPenalty (the tug). Returns it (0: none). */
+	int32 ServerSettleJettison(APassengerCharacter* Person, bool bRescued);
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -270,6 +291,9 @@ private:
 	void SitNearbyOrResume(APassengerCharacter* Passenger);
 	void SetCrewMode(APawn* Crew, uint8 Mode);
 	void ReplyToUser(APlayerController* User, const FString& Message) const;
+	/** Stage 9: the thinking beat is over: roll, then buy or refuse (or lapse if the stowaway left the ship). */
+	void ServerResolveTicketOffer(TWeakObjectPtr<APassengerCharacter> WeakStowaway, TWeakObjectPtr<APlayerController> WeakBy);
+	FStowawayManifestEntry* FindStowawayEntry(const APassengerCharacter* Stowaway);
 	bool IsCarryingPassengers() const;
 	bool IsPassengerInsideShip(const APassengerCharacter* Passenger, bool& bOutKnown) const;
 	const UMissionTemplate* GetTemplate() const;
@@ -318,4 +342,9 @@ private:
 	FRandomStream FieldBarkStream;
 	FTimerHandle TickTimerHandle;
 	FTimerHandle FallbackTimerHandle;
+
+	/** Stage 9: the running thinking beats (cleared at a new mission). */
+	TArray<FTimerHandle> OfferTimerHandles;
+	/** Stage 9, debug OfferRoll: -1 roll, 0 refuse, 1 buy (the next offer only). */
+	int8 ForcedOfferRoll = -1;
 };

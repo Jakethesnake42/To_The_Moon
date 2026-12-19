@@ -10,6 +10,7 @@
 #include "Passengers/ShoreLeaveComponent.h"
 #include "Passengers/TicketCheckComponent.h"
 #include "Passengers/TicketPunch.h"
+#include "Passengers/WalkUpTicketBook.h"
 #include "Passengers/ToiletCubicle.h"
 #include "EVA/EvaAirlock.h"
 #include "Flight/CockpitDoor.h"
@@ -273,6 +274,83 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxPantHz = 2.4f;
 	constexpr float PaxPantLeanDeg = 8.0f;
 	constexpr float PaxPantRockDeg = 2.0f;
+
+	/** Stage 9 offer beats (Docs/Art/Brief_Stage9_Lever.md section 5): the rummage's four pats (s), each a 1.5 cm dip and a
+	 *  4 degree roll; the refusal's 35 degree turn away and 5 degree lean back over 0.3 s; the sulk's 1 degree sway at
+	 *  0.5 Hz; the buy's hat lift (10 cm, tipped back 15 degrees: 0.2 s up, 0.4 held, 0.2 down), then the cash wad until
+	 *  2.0 s, then the punched pass to 3.5 s. */
+	const float PaxOfferPatTimes[] = { 0.4f, 1.0f, 1.6f, 2.2f };
+	constexpr float PaxOfferPatDipCm = 1.5f;
+	constexpr float PaxOfferPatRollDeg = 4.0f;
+	constexpr float PaxOfferPatDownSeconds = 0.1f;
+	constexpr float PaxOfferPatUpSeconds = 0.15f;
+	constexpr float PaxOfferThinkBeatSeconds = 3.0f;
+	constexpr float PaxOfferTurnAwayDeg = 35.0f;
+	constexpr float PaxOfferLeanBackDeg = 5.0f;
+	constexpr float PaxOfferTurnSeconds = 0.3f;
+	constexpr float PaxOfferRefuseHoldSeconds = 3.0f;
+	constexpr float PaxSulkSwayDeg = 1.0f;
+	constexpr float PaxSulkSwayHz = 0.5f;
+	constexpr float PaxBuyHatLiftCm = 10.0f;
+	constexpr float PaxBuyHatTipDeg = 15.0f;
+	constexpr float PaxBuyHatUpSeconds = 0.2f;
+	constexpr float PaxBuyHatHoldSeconds = 0.4f;
+	constexpr float PaxBuyWadUntilSeconds = 2.0f;
+	constexpr float PaxBuyPassUntilSeconds = 3.5f;
+	/** A stowaway's snap-brim rides the bubble at a jaunty roll. */
+	constexpr float PaxBubbleHatRollDeg = 8.0f;
+	const FName PaxBubbleHatSocket(TEXT("HatTop"));
+
+	/** Stage 9: during the buy the wad, then the punched pass, are held up in front of the chest (the hand at the seat
+	 *  hides them behind the armrest): forward of the chest bone, a little toward the aisle side, faces turned between the
+	 *  front and the aisle so both read. No arm pose yet (no AnimBP): the prop is placed, the hand stays. */
+	const FName PaxHoldChestBones[] = { FName(TEXT("spine_05")), FName(TEXT("spine_03")) };
+	constexpr float PaxHoldChestFallbackZ = 35.0f;
+	constexpr float PaxHoldForwardCm = 30.0f;
+	constexpr float PaxHoldAisleCm = 10.0f;
+	constexpr float PaxHoldAisleTurnDeg = 35.0f;
+	constexpr float PaxHoldAisleMinCm = 5.0f;
+	/** The pass's pivot is its grip end (+X to the stub): back by half its 20 cm so the card is centred. */
+	constexpr float PaxHoldPassCentreCm = 10.0f;
+
+	/** Every machine: Prop held up in front of Pax's chest, or back in the hand (its socket at identity). */
+	void PaxPlaceOfferProp(const APassengerCharacter& Pax, UStaticMeshComponent* Prop, bool bHeldUp, float CentreBackCm)
+	{
+		if (!Prop)
+		{
+			return;
+		}
+		if (!bHeldUp)
+		{
+			Prop->SetRelativeTransform(FTransform::Identity);
+			return;
+		}
+		FVector Chest = Pax.GetActorLocation() + FVector(0.0f, 0.0f, PaxHoldChestFallbackZ);
+		if (const USkeletalMeshComponent* Body = Pax.GetMesh())
+		{
+			for (const FName& Bone : PaxHoldChestBones)
+			{
+				if (Body->GetBoneIndex(Bone) != INDEX_NONE)
+				{
+					Chest = Body->GetBoneLocation(Bone);
+					break;
+				}
+			}
+		}
+		const FVector Forward = Pax.GetActorForwardVector();
+		const FVector Right = Pax.GetActorRightVector();
+		// The aisle side: where the seat's stand spot lies across the body (none: straight ahead)
+		float AisleSign = 0.0f;
+		if (const APassengerSeat* Seat = Pax.GetNetState().Seat)
+		{
+			const float Lateral = FVector::DotProduct(Seat->GetStandLocation() - Pax.GetActorLocation(), Right);
+			AisleSign = FMath::Abs(Lateral) > PaxHoldAisleMinCm ? FMath::Sign(Lateral) : 0.0f;
+		}
+		// The props lie along +X with their faces on +-Y: yaw 90 shows a face to the front, more turns it to the aisle
+		const FQuat Facing = Pax.GetActorQuat() * FRotator(0.0f, 90.0f + AisleSign * PaxHoldAisleTurnDeg, 0.0f).Quaternion();
+		const FVector At = Chest + Forward * PaxHoldForwardCm + Right * (AisleSign * PaxHoldAisleCm) - Facing.GetAxisX() * CentreBackCm;
+		Prop->SetWorldLocationAndRotation(At, Facing);
+	}
 
 	/** Player-facing band names and the ArtStyle mood colours. */
 	const TCHAR* PaxMoodBandLabel(EPassengerMoodBand Band)
@@ -695,6 +773,25 @@ void APassengerCharacter::Tick(float DeltaSeconds)
 		}
 	}
 
+	// Stage 9 (every machine, cosmetic): the offer beats (the rummage, the turn away, the sulk's huff, the buy's hat and
+	// wad) and the thinking bubble's dots
+	if (ShownOffer != EStowawayOffer::None || NetState.bSulking)
+	{
+		if (IsOfferBeatAnimating())
+		{
+			ApplyMeshPose();
+			TickOfferProps();
+		}
+		if (ShownOffer == EStowawayOffer::Thinking && IconBaseMaterial)
+		{
+			const int32 Dots = FMath::Clamp(1 + FMath::FloorToInt(static_cast<float>(GetOfferBeatElapsed())), 1, 3);
+			if (Dots != ShownThinkingDots)
+			{
+				UpdateMoodDisplay();
+			}
+		}
+	}
+
 	// The want bubble sits beside the face, on the reader's right
 	if (bHaveCamera && WantIcon && WantIcon->IsVisible() && MoodIcon)
 	{
@@ -784,6 +881,38 @@ void APassengerCharacter::ApplyMeshPose()
 		}
 		break;
 	}
+	// Stage 9: the offer beats on top (standing or seated; not while knocked down, thrown or carried)
+	if (NetState.Reaction == EPassengerReaction::None && !NetState.CarriedBy && (ShownOffer != EStowawayOffer::None || NetState.bSulking))
+	{
+		using namespace TTMPassengerCharLocal;
+		const float Elapsed = static_cast<float>(GetOfferBeatElapsed());
+		if (ShownOffer == EStowawayOffer::Thinking)
+		{
+			// The rummage: four pats, alternating left and right
+			for (int32 Pat = 0; Pat < UE_ARRAY_COUNT(PaxOfferPatTimes); ++Pat)
+			{
+				const float Since = Elapsed - PaxOfferPatTimes[Pat];
+				if (Since >= 0.0f && Since < PaxOfferPatDownSeconds + PaxOfferPatUpSeconds)
+				{
+					const float Depth = Since < PaxOfferPatDownSeconds ? Since / PaxOfferPatDownSeconds
+						: 1.0f - (Since - PaxOfferPatDownSeconds) / PaxOfferPatUpSeconds;
+					Offset.Z -= PaxOfferPatDipCm * Depth;
+					Pose = FQuat(FVector::ForwardVector, FMath::DegreesToRadians((Pat % 2 == 0 ? 1.0f : -1.0f) * PaxOfferPatRollDeg * Depth)) * Pose;
+				}
+			}
+		}
+		else if ((ShownOffer == EStowawayOffer::Refused && Elapsed < PaxOfferRefuseHoldSeconds) || NetState.bSulking)
+		{
+			// Turned away, chin up; the sulk huffs (a 1 degree sway at 0.5 Hz)
+			const float Turn = NetState.bSulking ? 1.0f : FMath::Clamp(Elapsed / PaxOfferTurnSeconds, 0.0f, 1.0f);
+			const double LocalNow = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+			const float Sway = NetState.bSulking ? PaxSulkSwayDeg * FMath::Sin(static_cast<float>(FMath::Fmod(LocalNow * PaxSulkSwayHz, 1.0)) * UE_TWO_PI) : 0.0f;
+			Pose = FQuat(FVector::UpVector, FMath::DegreesToRadians(PaxOfferTurnAwayDeg * Turn))
+				* FQuat(FVector::RightVector, FMath::DegreesToRadians(-PaxOfferLeanBackDeg * Turn))
+				* FQuat(FVector::ForwardVector, FMath::DegreesToRadians(Sway)) * Pose;
+		}
+	}
+
 	// Simulated proxies (every client) re-place the mesh each frame from the cached base offset (network smoothing):
 	// cache the pose there too, or clients see a seated passenger standing on the seat (Docs/Gotchas.md)
 	CacheInitialMeshOffset(Offset, Pose.Rotator());
@@ -882,9 +1011,148 @@ void APassengerCharacter::RefreshBody()
 		DebugLabel->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxDebugRowZ - RowDrop));
 	}
 
+	UpdateOfferBeats();
 	UpdateMoodDisplay();
 	UpdateLabel();
 	UpdatePassProp();
+}
+
+double APassengerCharacter::GetOfferBeatElapsed() const
+{
+	const UWorld* World = GetWorld();
+	return (World && OfferBeatStartTime >= 0.0) ? World->GetTimeSeconds() - OfferBeatStartTime : 1000.0;
+}
+
+void APassengerCharacter::UpdateOfferBeats()
+{
+	// Every machine, from the replicated offer state: a new beat starts its clock and its sound
+	if (NetState.StowawayOffer == ShownOffer)
+	{
+		return;
+	}
+	const EStowawayOffer Previous = ShownOffer;
+	ShownOffer = NetState.StowawayOffer;
+	const UWorld* World = GetWorld();
+	OfferBeatStartTime = World ? World->GetTimeSeconds() : 0.0;
+	ShownThinkingDots = 0;
+	if (!World || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	if (ShownOffer == EStowawayOffer::Thinking)
+	{
+		if (!PocketPatSound) { PocketPatSound = TTMEva::LoadEvaSfx(TEXT("SFX_PocketPat")); }
+		if (PocketPatSound) { UGameplayStatics::PlaySoundAtLocation(this, PocketPatSound, GetActorLocation()); }
+	}
+	else if (ShownOffer == EStowawayOffer::Bought)
+	{
+		if (!WalkUpFareSound) { WalkUpFareSound = TTMEva::LoadEvaSfx(TEXT("SFX_WalkUpFare"), TEXT("SFX_FullDing")); }
+		if (WalkUpFareSound) { UGameplayStatics::PlaySoundAtLocation(this, WalkUpFareSound, GetActorLocation()); }
+	}
+	if (ShownOffer == EStowawayOffer::None || Previous == EStowawayOffer::Thinking)
+	{
+		// The rummage is over: the body back to its plain pose
+		ApplyMeshPose();
+	}
+}
+
+bool APassengerCharacter::IsOfferBeatAnimating() const
+{
+	const double Elapsed = GetOfferBeatElapsed();
+	switch (ShownOffer)
+	{
+	case EStowawayOffer::Thinking:	return Elapsed < TTMPassengerCharLocal::PaxOfferThinkBeatSeconds + 0.5;
+	case EStowawayOffer::Refused:	return NetState.bSulking || Elapsed < TTMPassengerCharLocal::PaxOfferRefuseHoldSeconds + 0.1;
+	case EStowawayOffer::Bought:	return Elapsed < TTMPassengerCharLocal::PaxBuyPassUntilSeconds + 0.1;
+	default:						return NetState.bSulking;
+	}
+}
+
+void APassengerCharacter::TickOfferProps()
+{
+	using namespace TTMPassengerCharLocal;
+
+	if (ShownOffer != EStowawayOffer::Bought)
+	{
+		return;
+	}
+	const float Elapsed = static_cast<float>(GetOfferBeatElapsed());
+
+	// The money was under the hat: it rises 10 cm and tips back, then comes down
+	if (HatMesh && !bHatOnBubble && HatMesh->GetStaticMesh())
+	{
+		if (!bHatRestCaptured)
+		{
+			HatRestTransform = HatMesh->GetRelativeTransform();
+			bHatRestCaptured = true;
+		}
+		const float Down = PaxBuyHatUpSeconds + PaxBuyHatHoldSeconds;
+		const float Lift = Elapsed < PaxBuyHatUpSeconds ? Elapsed / PaxBuyHatUpSeconds
+			: (Elapsed < Down ? 1.0f : FMath::Clamp(1.0f - (Elapsed - Down) / PaxBuyHatUpSeconds, 0.0f, 1.0f));
+		HatMesh->SetRelativeTransform(HatRestTransform);
+		if (Lift > 0.0f)
+		{
+			HatMesh->AddWorldOffset(FVector(0.0f, 0.0f, PaxBuyHatLiftCm * Lift));
+			HatMesh->AddWorldRotation(FQuat(GetActorRightVector(), FMath::DegreesToRadians(-PaxBuyHatTipDeg * Lift)));
+		}
+	}
+
+	// The cash wad in hand as the hat comes down, until the punched pass takes its place
+	const bool bWad = Elapsed >= PaxBuyHatUpSeconds * 2.0f + PaxBuyHatHoldSeconds && Elapsed < PaxBuyWadUntilSeconds;
+	if (bWad && !CashWadProp)
+	{
+		if (UStaticMesh* Wad = TTMFlightDeckAssets::LoadMeshIfPresent(TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TEXT("SM_Stowaway_CashWad")))))
+		{
+			USkeletalMeshComponent* BodyMesh = GetMesh();
+			CashWadProp = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
+			CashWadProp->SetStaticMesh(Wad);
+			CashWadProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			CashWadProp->SetCanEverAffectNavigation(false);
+			CashWadProp->SetupAttachment(BodyMesh, (BodyMesh && BodyMesh->DoesSocketExist(PaxPassHandSocket)) ? PaxPassHandSocket : PaxPassHandBone);
+			CashWadProp->RegisterComponent();
+		}
+	}
+	if (CashWadProp)
+	{
+		CashWadProp->SetVisibility(bWad);
+		PaxPlaceOfferProp(*this, CashWadProp, bWad, 0.0f);
+	}
+	// The pass shows from the wad's end (UpdatePassProp holds it back until then)
+	UpdatePassProp();
+}
+
+void APassengerCharacter::SetHatOnBubble(UStaticMeshComponent* Bubble)
+{
+	using namespace TTMPassengerCharLocal;
+
+	if (!HatMesh)
+	{
+		return;
+	}
+	const bool bWant = Bubble && Bubble->DoesSocketExist(PaxBubbleHatSocket);
+	if (bWant == bHatOnBubble)
+	{
+		return;
+	}
+	if (bWant)
+	{
+		if (!bHatRestCaptured)
+		{
+			HatRestTransform = HatMesh->GetRelativeTransform();
+			bHatRestCaptured = true;
+		}
+		HatMesh->AttachToComponent(Bubble, FAttachmentTransformRules::KeepRelativeTransform, PaxBubbleHatSocket);
+		// The snap-brim's roll by the hat itself, so a stowaway who bought a fare keeps it
+		const UStaticMesh* HatShape = HatMesh->GetStaticMesh();
+		const bool bSnapBrim = NetState.bStowaway || (HatShape && HatShape->GetName().Contains(TEXT("SnapBrim")));
+		HatMesh->SetRelativeTransform(FTransform(FRotator(0.0f, 0.0f, bSnapBrim ? PaxBubbleHatRollDeg : 0.0f)));
+	}
+	else
+	{
+		HatMesh->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, TEXT("head"));
+		HatMesh->SetRelativeTransform(HatRestTransform);
+	}
+	bHatOnBubble = bWant;
 }
 
 UMaterialInterface* APassengerCharacter::ResolveIconMaterial(bool bWant, uint8 Key)
@@ -933,7 +1201,28 @@ void APassengerCharacter::UpdateMoodDisplay()
 	if (bShow)
 	{
 		FaceMaterial = ResolveIconMaterial(false, static_cast<uint8>(Band));
-		if (bAsleepIcon)
+		// Stage 9: thinking it over: one, two, three dots in the bubble where the want sits (one more each second)
+		if (ShownOffer == EStowawayOffer::Thinking && IconBaseMaterial)
+		{
+			if (ThinkingIconTextures.Num() == 0)
+			{
+				for (const TCHAR* IconName : { TEXT("T_Pax_Thinking_1"), TEXT("T_Pax_Thinking_2"), TEXT("T_Pax_Thinking_3") })
+				{
+					ThinkingIconTextures.Add(TTMEva::LoadEvaIcon(IconName));
+				}
+			}
+			ShownThinkingDots = FMath::Clamp(1 + FMath::FloorToInt(static_cast<float>(GetOfferBeatElapsed())), 1, 3);
+			if (UTexture2D* Dots = ThinkingIconTextures[ShownThinkingDots - 1])
+			{
+				if (!WantIconInstance)
+				{
+					WantIconInstance = UMaterialInstanceDynamic::Create(IconBaseMaterial, this);
+				}
+				WantIconInstance->SetTextureParameterValue(IconTextureParameter, Dots);
+				WantMaterial = WantIconInstance;
+			}
+		}
+		else if (bAsleepIcon)
 		{
 			if (IconBaseMaterial && AsleepIconTexture)
 			{
@@ -1649,6 +1938,22 @@ bool APassengerCharacter::SitIn(APassengerSeat* Seat)
 		}
 	}
 
+	// Stage 9: a walk-up buyer buckles itself the first time it sits (next tick: the seat is settled by then)
+	NetState.bSulking = false;
+	if (bBuckleOnSit && !NetState.bStowaway)
+	{
+		bBuckleOnSit = false;
+		GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			UPassengerManifestComponent* BuckleManifest = UPassengerManifestComponent::Get(this);
+			if (BuckleManifest && NetState.Seat && !IsBelted())
+			{
+				BuckleManifest->SetPassengerBelted(this, true, nullptr);
+				UE_LOG(LogPassengers, Log, TEXT("%s (walk-up) buckled up in %s."), *NetState.DisplayName, *NetState.Seat->GetSeatId().ToString());
+			}
+		}));
+	}
+
 	// Stage 13: back from shore leave (a sleeper put in a seat wakes up)
 	if (NetState.bAsleep)
 	{
@@ -1722,6 +2027,9 @@ void APassengerCharacter::StartFollow(APawn* Leader)
 
 	NetState.LedBy = Leader;
 	NetState.bComplaining = false;
+	// Stage 9: taken by the hand again: the next let-go in the hold sulks again
+	NetState.bSulking = false;
+	bSulkSpent = false;
 	if (NetState.bStowaway)
 	{
 		// Stage 8: caught (a Grab takes its hand only while it is tired)
@@ -1778,6 +2086,8 @@ void APassengerCharacter::StartCarry(APawn* Carrier)
 	NetState.LedBy = nullptr;
 	NetState.CarriedBy = Carrier;
 	NetState.Reaction = EPassengerReaction::None;
+	NetState.bSulking = false;
+	bSulkSpent = false;
 	if (NetState.bStowaway)
 	{
 		NetState.StowawayState = EStowawayState::Caught;
@@ -2149,6 +2459,16 @@ void APassengerCharacter::Think()
 		ThinkTired(Now);
 		break;
 
+	case EPassengerGoal::Sulk:
+		// Stage 9: arms folded in the hold until GoalUntil, then back to the cabin
+		if (Now >= GoalUntil)
+		{
+			bSulkSpent = true;
+			NetState.bSulking = false;
+			ResumeOwnGoal(false);
+		}
+		break;
+
 	case EPassengerGoal::Stretching:
 		if (Now >= GoalUntil)
 		{
@@ -2185,6 +2505,7 @@ bool APassengerCharacter::IsIdleStanding() const
 	case EPassengerGoal::Stretching:
 	case EPassengerGoal::AtAttraction:
 	case EPassengerGoal::WaitAtDoor:
+	case EPassengerGoal::Sulk:
 		return true;
 	case EPassengerGoal::ToSeat:
 		// Waiting by their taken seat ("That's my seat!")
@@ -3369,8 +3690,18 @@ bool APassengerCharacter::IsHoldingCup(const APlayerController* User)
 
 EPassengerUseAction APassengerCharacter::GetUseActionFor(const APlayerController* User) const
 {
-	if (!User || NetState.bRemoved || NetState.PassengerId.IsNone() || NetState.CarriedBy || NetState.LedBy
+	if (!User || NetState.bRemoved || NetState.PassengerId.IsNone() || NetState.CarriedBy
 		|| NetState.Status == EPassengerStatus::LeftBehind || NetState.Reaction == EPassengerReaction::Thrown)
+	{
+		return EPassengerUseAction::None;
+	}
+	// Stage 9: the walk-up ticket book on a found stowaway, led by a crew member too (CanStartUse refuses one not caught
+	// yet, one already asked, and outside flight)
+	if (NetState.bStowaway && !IsStowawayHidden() && AWalkUpTicketBook::GetHeldBook(User->GetPawn()))
+	{
+		return EPassengerUseAction::OfferTicket;
+	}
+	if (NetState.LedBy)
 	{
 		return EPassengerUseAction::None;
 	}
@@ -3425,6 +3756,10 @@ FText APassengerCharacter::GetUsePromptFor(const APlayerController* User) const
 	case EPassengerUseAction::Punch:
 		return FText::FromString(NetState.bVerified ? FString::Printf(TEXT("Already punched (%s)"), *NetState.ShortName)
 			: FString::Printf(TEXT("Punch %s's ticket"), *NetState.ShortName));
+	case EPassengerUseAction::OfferTicket:
+		return FText::FromString(NetState.StowawayOffer == EStowawayOffer::Refused ? FString(TEXT("They already said no."))
+			: (NetState.StowawayOffer == EStowawayOffer::Thinking ? FString::Printf(TEXT("%s is thinking it over"), *NetState.ShortName)
+			: FString::Printf(TEXT("Offer %s a walk-up ticket"), *NetState.ShortName)));
 	default:
 		return GetUsePrompt();
 	}
@@ -3447,6 +3782,10 @@ float APassengerCharacter::GetUseHoldSecondsFor(const APlayerController* User) c
 	{
 		return Tuning.TicketPunchHoldSeconds;
 	}
+	if (Action == EPassengerUseAction::OfferTicket)
+	{
+		return Tuning.TicketOfferHoldSeconds;
+	}
 	if (Action == EPassengerUseAction::Calm)
 	{
 		// The hold length is locked at the start (LockedCalmSeconds), so a mood change mid-hold cannot end it early
@@ -3467,6 +3806,30 @@ bool APassengerCharacter::CanUse(const APlayerController* User) const
 bool APassengerCharacter::CanStartUse(APlayerController* User, FText& OutRefusal) const
 {
 	const EPassengerUseAction Action = GetUseActionFor(User);
+	if (Action == EPassengerUseAction::OfferTicket)
+	{
+		if (NetState.StowawayOffer == EStowawayOffer::Refused)
+		{
+			OutRefusal = FText::FromString(TEXT("[Cabin] They already said no."));
+			return false;
+		}
+		if (NetState.StowawayOffer != EStowawayOffer::None)
+		{
+			OutRefusal = FText::FromString(FString::Printf(TEXT("[Cabin] %s is thinking it over."), *NetState.ShortName));
+			return false;
+		}
+		if (!IsStowawayCaughtForOffer())
+		{
+			OutRefusal = FText::FromString(FString::Printf(TEXT("[Cabin] Catch %s first: nobody buys a ticket on the run."), *NetState.ShortName));
+			return false;
+		}
+		if (!TTMPassengerCharLocal::PaxIsInFlightPhase(TTMPassengerCharLocal::PaxCurrentPhase(this)) || IsOutsideShip())
+		{
+			OutRefusal = FText::FromString(TEXT("[Cabin] Walk-up tickets are sold in flight."));
+			return false;
+		}
+		return true;
+	}
 	if (Action == EPassengerUseAction::Punch)
 	{
 		if (NetState.bStowaway)
@@ -3525,6 +3888,13 @@ bool APassengerCharacter::CanContinueUse(const APlayerController* User) const
 	if (*Locked == EPassengerUseAction::Punch)
 	{
 		return bAvailable && !NetState.bVerified && !NetState.bStowaway && !IsOnTheFloor() && ATicketPunch::GetHeldPunch(User->GetPawn());
+	}
+	if (*Locked == EPassengerUseAction::OfferTicket)
+	{
+		// Led is fine (another crew member offers); carried, thrown or gone is not
+		return User && !NetState.bRemoved && !NetState.CarriedBy && NetState.Reaction != EPassengerReaction::Thrown && NetState.bStowaway
+			&& NetState.StowawayOffer == EStowawayOffer::None && IsStowawayCaughtForOffer() && !IsOutsideShip()
+			&& AWalkUpTicketBook::GetHeldBook(User->GetPawn());
 	}
 	return false;
 }
@@ -3586,7 +3956,9 @@ void APassengerCharacter::UpdatePassProp()
 	{
 		return;
 	}
-	const bool bShow = NetState.bPassOut && !NetState.bRemoved && !IsStowawayHidden() && !NetState.CarriedBy;
+	// Stage 9: a buyer shows the cash wad first; the punched pass after it
+	const bool bWadFirst = ShownOffer == EStowawayOffer::Bought && GetOfferBeatElapsed() < TTMPassengerCharLocal::PaxBuyWadUntilSeconds;
+	const bool bShow = NetState.bPassOut && !NetState.bRemoved && !IsStowawayHidden() && !NetState.CarriedBy && !bWadFirst;
 	UStaticMesh* Wanted = bShow ? TTMFlightDeckAssets::LoadMeshIfPresent(NetState.bVerified ? PassPunchedMesh : PassMesh) : nullptr;
 	if (Wanted && PassProp->GetStaticMesh() != Wanted)
 	{
@@ -3598,6 +3970,9 @@ void APassengerCharacter::UpdatePassProp()
 		PassProp->SetRelativeTransform(FTransform::Identity);
 	}
 	PassProp->SetVisibility(Wanted != nullptr);
+	// Stage 9: the bought pass is held up with the wad's beat, then back in the hand as any punched pass
+	const bool bHeldUp = Wanted && ShownOffer == EStowawayOffer::Bought && GetOfferBeatElapsed() < TTMPassengerCharLocal::PaxBuyPassUntilSeconds;
+	TTMPassengerCharLocal::PaxPlaceOfferProp(*this, PassProp, bHeldUp, TTMPassengerCharLocal::PaxHoldPassCentreCm);
 }
 
 void APassengerCharacter::OnUseCompleted(APlayerController* User)
@@ -3646,6 +4021,14 @@ void APassengerCharacter::OnUseCompleted(APlayerController* User)
 		// The punched pass stays out for the card's time, then goes back in the pocket
 		GetWorldTimerManager().SetTimer(PassAwayTimer, this, &APassengerCharacter::PutPassAway, FMath::Max(0.1f, Tuning.PassCloseUpSeconds), false);
 	}
+	else if (Action == EPassengerUseAction::OfferTicket)
+	{
+		// Stage 9: the thinking beat, then the manifest's hidden roll
+		if (UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this))
+		{
+			Manifest->ServerStartTicketOffer(this, User);
+		}
+	}
 }
 
 FString APassengerCharacter::DescribeGoal() const
@@ -3675,6 +4058,7 @@ FString APassengerCharacter::DescribeGoal() const
 	case EPassengerGoal::StowawayHidden:	return FString::Printf(TEXT("hiding in the %s"), NetState.StowawaySpot == EStowawaySpot::Rack ? TEXT("luggage rack") : TEXT("toilet"));
 	case EPassengerGoal::Bolt:			return FString::Printf(TEXT("bolting (%.0f s left)"), FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
 	case EPassengerGoal::Tired:			return FString::Printf(TEXT("tired, panting (%.0f s left)"), FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
+	case EPassengerGoal::Sulk:			return FString::Printf(TEXT("sulking, arms folded (%.0f s left)"), FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
 	default:							return TEXT("?");
 	}
 }
@@ -4467,6 +4851,7 @@ void APassengerCharacter::OutsidePrepareEject()
 	}
 	LeaveCockpit();
 	DetachFromSeatOrCarrier();
+	NetState.bSulking = false;
 	NetState.LedBy = nullptr;
 	NetState.CarriedBy = nullptr;
 	NetState.Reaction = EPassengerReaction::None;
@@ -4494,13 +4879,13 @@ void APassengerCharacter::OutsideEjected()
 	UE_LOG(LogPassengers, Log, TEXT("%s is outside the ship (mood %.0f)."), *NetState.DisplayName, Mood);
 }
 
-void APassengerCharacter::OutsideWitnessedEjection()
+void APassengerCharacter::OutsideWitnessedEjection(float Delta, const TCHAR* Why)
 {
 	if (!HasAuthority() || NetState.bRemoved || IsOutsideShip())
 	{
 		return;
 	}
-	AddMood(Tuning.MoodWitnessEjection, TEXT("saw someone go out of the rear door"));
+	AddMood(Delta, Why);
 }
 
 void APassengerCharacter::OutsideRescued()
@@ -4593,6 +4978,121 @@ void APassengerCharacter::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, 
 
 // ---------------------------------------------------------------------------------------------------------------
 // Stage 8: the ticket check and the stowaway (Docs/PassengerExtras_Plan.md section 5)
+
+// ---------------------------------------------------------------------------------------------------------------
+// Stage 9: the walk-up ticket offer (Docs/PassengerExtras_Plan.md section 6)
+
+bool APassengerCharacter::IsStowawayCaughtForOffer() const
+{
+	return NetState.bStowaway && !IsStowawayHidden() && !NetState.bRemoved
+		&& (NetState.bStowawayCaught || NetState.LedBy || NetState.CarriedBy || NetState.Seat
+			|| NetState.StowawayState == EStowawayState::Caught || NetState.StowawayState == EStowawayState::Seated);
+}
+
+void APassengerCharacter::StowawayOfferStarted()
+{
+	if (!HasAuthority() || !NetState.bStowaway)
+	{
+		return;
+	}
+	// Caught once is caught: it never bolts again and is never fined at the clamp
+	NetState.bStowawayCaught = true;
+	NetState.StowawayOffer = EStowawayOffer::Thinking;
+	Say(TEXT("A ticket? Hmm, let me see what I've got..."), EPassengerSpeechTone::Neutral);
+	CommitNetState();
+}
+
+void APassengerCharacter::StowawayOfferRefused()
+{
+	if (!HasAuthority() || !NetState.bStowaway)
+	{
+		return;
+	}
+	NetState.StowawayOffer = EStowawayOffer::Refused;
+	Say(TEXT("I'll take my chances."), EPassengerSpeechTone::Grumble);
+	CommitNetState();
+}
+
+void APassengerCharacter::StowawayOfferLapsed()
+{
+	if (!HasAuthority() || NetState.StowawayOffer != EStowawayOffer::Thinking)
+	{
+		return;
+	}
+	NetState.StowawayOffer = EStowawayOffer::None;
+	CommitNetState();
+}
+
+void APassengerCharacter::BecomeWalkUpPassenger(float StartMood, APlayerState* SoldBy)
+{
+	if (!HasAuthority() || !NetState.bStowaway)
+	{
+		return;
+	}
+	NetState.bStowaway = false;
+	NetState.StowawayState = EStowawayState::None;
+	NetState.StowawayOffer = EStowawayOffer::Bought;
+	NetState.bSulking = false;
+	NetState.bComplaining = false;
+	bSulkSpent = false;
+	bReleased = true;
+	ClearBoltBagIgnores();
+	// No slip past for a paying passenger: the crew collision is back on every machine
+	NetState.bSlipPastCrew = false;
+	SlipPastUntil = 0.0;
+	UpdateSlipPastCollision();
+
+	// An ordinary passenger: its mood from now on, the band multiplier on its walk-up fare (plan section 6)
+	bStowawayMoodSet = true;
+	Mood = FMath::Clamp(StartMood, 0.0f, 100.0f);
+	NetState.Mood = static_cast<uint8>(FMath::Clamp(FMath::FloorToInt(Mood), 0, 100));
+	NetState.MoodBand = Tuning.GetMoodBand(Mood);
+	// The ticket sold is its ticket: verified by the seller (the punch has nothing to do). The punched pass comes out
+	// after the cash wad (every machine's buy beat), is held up until the beat's end, then shows in the hand for the usual
+	// close-up time before it goes back in the pocket.
+	NetState.bVerified = true;
+	NetState.VerifiedBy = SoldBy;
+	NetState.bPassOut = true;
+	GetWorldTimerManager().SetTimer(PassAwayTimer, this, &APassengerCharacter::PutPassAway, TTMPassengerCharLocal::PaxBuyPassUntilSeconds + FMath::Max(0.1f, Tuning.PassCloseUpSeconds), false);
+	// Spacewalk reports and tow fees apply to it now, like any passenger
+	if (UOutsideStateComponent* OutsideState = UOutsideStateComponent::Get(this))
+	{
+		OutsideState->SetStowaway(false);
+	}
+
+	if (NetState.Seat)
+	{
+		// Seated: this is its seat (the manifest buckles it)
+		NetState.AssignedSeat = NetState.Seat->GetSeatId();
+		Goal = EPassengerGoal::Seated;
+	}
+	else
+	{
+		// Its seat: the one the crew sat it in before if free, else the nearest free one; it buckles itself when it sits
+		bBuckleOnSit = true;
+		const APassengerSeat* OwnSeat = APassengerSeat::FindById(this, NetState.AssignedSeat);
+		if (!OwnSeat || !OwnSeat->IsFree())
+		{
+			if (const APassengerSeat* Free = APassengerSeat::FindFreeSeatNear(this, GetActorLocation(), TTMPassengerCharLocal::PaxStowawayReseatRadiusCm, OwnSeat))
+			{
+				NetState.AssignedSeat = Free->GetSeatId();
+			}
+		}
+		if (!NetState.LedBy && !NetState.CarriedBy)
+		{
+			// Standing: it walks to its seat by itself (led: the leader takes it)
+			EnsureCanMove();
+			Goal = APassengerSeat::FindById(this, NetState.AssignedSeat) ? EPassengerGoal::ToSeat : EPassengerGoal::StandStill;
+			NextRepathTime = 0.0;
+			SeatStraightSteps = 0;
+			SetWalkSpeed(Tuning.WalkSpeedCmS);
+		}
+	}
+	Say(TEXT("Oh, all right. One ticket, please. Window seat?"), EPassengerSpeechTone::Happy);
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s bought a walk-up ticket: a passenger now (mood %.0f, seat %s, %s)."), *NetState.DisplayName, Mood,
+		*NetState.AssignedSeat.ToString(), NetState.Seat ? TEXT("seated") : (NetState.LedBy ? TEXT("led") : TEXT("walking to it")));
+	CommitNetState();
+}
 
 void APassengerCharacter::SetVerified(APlayerState* By)
 {
@@ -4785,10 +5285,33 @@ void APassengerCharacter::ResumeStowawayGoal()
 		CommitNetState();
 		return;
 	}
+	// Stage 9: a refuser let go in the hold sulks first, arms folded (the window to seal the inner door on it), then
+	// walks back to the cabin
+	if (NetState.bStowawayCaught && NetState.StowawayOffer == EStowawayOffer::Refused && !bSulkSpent && !NetState.LedBy && !NetState.CarriedBy)
+	{
+		const AEvaAirlock* SulkAirlock = AEvaAirlock::Get(this);
+		if (SulkAirlock && SulkAirlock->ContainsPoint(GetActorLocation()))
+		{
+			ClearBoltBagIgnores();
+			if (APassengerAIController* SulkAI = GetPassengerController())
+			{
+				SulkAI->StopWalking();
+			}
+			NetState.StowawayState = EStowawayState::Caught;
+			NetState.bSulking = true;
+			Goal = EPassengerGoal::Sulk;
+			GoalUntil = ResumeNow + FMath::Max(0.0f, Tuning.RefuserSulkSeconds);
+			Say(TEXT("Hmph. I'm not moving."), EPassengerSpeechTone::Grumble);
+			UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s (refused) sulks in the hold for %.0f s."), *NetState.DisplayName, Tuning.RefuserSulkSeconds);
+			CommitNetState();
+			return;
+		}
+	}
 	if (NetState.bStowawayCaught)
 	{
 		// Seated by the crew before (then thrown, let go or put down): caught once is caught. Back to its seat (or any
 		// free one), grumbling; never Tired, never loose, never fined.
+		NetState.bSulking = false;
 		ClearBoltBagIgnores();
 		NetState.StowawayState = EStowawayState::Caught;
 		SeatStraightSteps = 0;

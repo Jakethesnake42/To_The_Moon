@@ -2333,6 +2333,112 @@ def s_stowaway_scamper(rng, n):
     return out
 
 
+# --- Stage 9: the ticket offer and Express Disembarkation (Docs/Art/Brief_Stage9_Lever.md section 7) ---------------
+
+def s_express_alarm(rng, n):
+    # the cheery two-tone: the PA chime's two notes (E5 / C5) alternating every 0.125 s for 1.75 s over a soft square an
+    # octave below, then a rising C5 -> G5 "ta-daa" glide (0.25 s) so the fire lands on the beat
+    out = zeros(n)
+    step = 0.125
+    for k in range(14):
+        f = 659.26 if k % 2 == 0 else 523.25
+        add_into(out, vibe_note(ns(0.14), f), k * step, 1.0)
+        m = ns(step)
+        sq = mul(osc(f / 2.0, m, "square"), env_gate(m, 0.004, step - 0.02, 0.012))
+        add_into(out, lp(sq, 2400.0), k * step, 0.25)
+    m = ns(0.25)
+    glide = mul(osc(sweep(523.25, 783.99, m), m, "tri"), env_gate(m, 0.01, 0.20, 0.04))
+    add_into(out, glide, 1.75, 0.9)
+    return sat(out, 1.2)
+
+
+def s_interlock_alarm(rng, n):
+    # the urgent one: two detuned squares (as the airlock buzz) switching F#5 / C5 (a sour tritone) six times a second,
+    # a relay chatter (40 ms dropouts at 0.45, 0.95, 1.45, 1.95 s) and +3 dB on each second's first tone
+    f = [739.99 if int(i / SR * 6.0) % 2 == 0 else 523.25 for i in range(n)]
+    sq = [x + 0.5 * y for x, y in zip(osc(f, n, "square"), osc([v * 1.01 for v in f], n, "square"))]
+    sq = sat(lp(sq, 3000.0), 1.6)
+    g = [1.0] * n
+    ramp = ns(0.003)
+    for t0 in (0.45, 0.95, 1.45, 1.95):
+        a, b = ns(t0), ns(t0 + 0.04)
+        for i in range(max(0, a - ramp), min(n, b + ramp)):
+            d = (a - i) if i < a else (i - b + 1) if i >= b else 0
+            g[i] = min(g[i], d / ramp)
+    acc = [1.413 if int(i / SR * 6.0) in (0, 6) else 1.0 for i in range(n)]
+    k, y = 1.0 / ns(0.003), 1.413
+    for i in range(n):                                                         # no click at the accent's edges
+        y += (acc[i] - y) * k
+        acc[i] = y
+    return [x * y * z for x, y, z in zip(sq, g, acc)]
+
+
+def s_guard_flip(rng, n):
+    # a sprung metal cover snapping up: a tiny hinge squeak, then a bright clack (0.85 pitch for the guard dropping)
+    out = zeros(n)
+    add_into(out, _squeak(ns(0.06), 900.0, 1300.0, rng), 0.0, 0.3)
+    add_into(out, click(rng, ns(0.08), 2200.0), 0.06, 1.0)
+    add_into(out, modes(ns(0.24), [610.0, 1450.0, 2900.0], [0.08, 0.05, 0.03], [0.5, 0.3, 0.15]), 0.06, 1.0)
+    return out
+
+
+def s_express_fwoomp(rng, n):
+    # the product's signature: a breathy rising "fw-" into a deep, round, rubbery "OOMP" and a soft "mp" close (a giant
+    # pneumatic mail tube). No clang, no rattle: a door working as designed
+    out = zeros(n)
+    m = ns(0.15)
+    fw = filt(noise(rng, m), "bp", lambda t: 400.0 * (3.0 ** (t / 0.15)), 1.2)
+    add_into(out, mul(fw, env_gate(m, 0.13, 0.0, 0.02)), 0.0, 0.7)
+    add_into(out, thump(ns(0.6), 140.0, 45.0, 0.08, 0.35), 0.12, 1.0)
+    m = ns(0.3)
+    oo = lp(mul(osc(sweep(220.0, 110.0, m), m), env_gate(m, 0.02, 0.12, 0.15)), 600.0)
+    add_into(out, oo, 0.12, 0.6)
+    add_into(out, thump(ns(0.3), 90.0, 60.0, 0.04, 0.1), 0.34, 0.5)
+    return dc_block(out)
+
+
+def s_express_jingle(rng, n):
+    # the Express Disembarkation product sting on the vibraphone over a plucked bass: G4 C5 E5 G5 up, a held C6 with
+    # the tremolo, then the button: G5, then C6 + E6
+    out = zeros(n)
+    for f, at in ((392.00, 0.0), (523.25, 0.14), (659.26, 0.28), (783.99, 0.42)):
+        add_into(out, vibe_note(ns(0.6), f), at, 0.8)
+    m = ns(1.0)
+    held = modes(m, [1046.50, 4186.0], [3.0, 0.4], [1.0, 0.1])
+    for i in range(m):
+        held[i] *= (0.8 + 0.2 * math.sin(TAU * 6.0 * i / SR)) * min(1.0, i / ns(0.003))
+    add_into(out, mul(held, env_gate(m, 0.003, 0.88, 0.1)), 0.56, 0.8)
+    add_into(out, vibe_note(ns(0.4), 783.99), 1.62, 0.8)
+    add_into(out, vibe_note(ns(0.6), 1046.50), 1.80, 0.75)
+    add_into(out, vibe_note(ns(0.6), 1318.51), 1.80, 0.6)
+    for f, at in ((130.81, 0.0), (98.00, 0.56), (130.81, 1.80)):
+        m = ns(0.5)
+        add_into(out, mul(lp(osc(f, m, "tri"), 600.0), env_perc(m, 0.004, 0.18)), at, 0.7)
+    return out
+
+
+def s_walk_up_fare(rng, n):
+    # a 60s cash register "ka-CHING": a key clunk, a drawer rumble, a bright bell
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.08), 900.0), 0.0, 0.8)
+    add_into(out, thump(ns(0.15), 200.0, 120.0, 0.02, 0.05), 0.0, 0.8)
+    m = ns(0.15)
+    add_into(out, mul(lp(brown(rng, m), 300.0), env_gate(m, 0.02, 0.09, 0.04)), 0.05, 2.5)
+    add_into(out, modes(ns(0.78), [2093.0, 4186.0, 6279.0], [0.6, 0.35, 0.2], [1.0, 0.35, 0.12]), 0.12, 0.9)
+    return out
+
+
+def s_pocket_pat(rng, n):
+    # four soft cloth pats (0.4, 1.0, 1.6, 2.2 s) and a faint coin "tink" on the third
+    out = zeros(n)
+    for k, at in enumerate((0.4, 1.0, 1.6, 2.2)):
+        m = ns(0.25)
+        add_into(out, lp(mul(noise(rng, m), env_perc(m, 0.002, 0.05)), 900.0), at, 1.0)
+        if k == 2:
+            add_into(out, ping(ns(0.3), 3100.0, 0.08, 0.15), at + 0.02, 1.0)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -2797,6 +2903,28 @@ SOUNDS = [
     ("StowawayScamper", s_stowaway_scamper, 1.0, True, 0.0,
      "Quick tiptoe pitter-patter on a metal floor, cartoon fast (10 steps a second)",
      "On the stowaway while Bolting (volume 0.4; Should). ATT_SFX_Medium"),
+    # Stage 9: the ticket offer and Express Disembarkation (Docs/Art/Brief_Stage9_Lever.md section 7)
+    ("ExpressAlarm", s_express_alarm, 2.0, False, 0.03,
+     "The cheery two-tone: the PA chime's E5 / C5 alternating every 0.125 s for 1.75 s, then a rising C5 to G5 'ta-daa' (the fire lands on the beat)",
+     "At the lever panel's `UsePoint` at the hold's start, stopped on release (volume 0.6). ATT_SFX_Medium"),
+    ("InterlockAlarm", s_interlock_alarm, 2.0, False, 0.03,
+     "The urgent INTERLOCK OPEN two-tone: buzzy squares F#5 / C5 six times a second, a relay chatter every 0.5 s, each second's first tone +3 dB",
+     "At `UsePoint`, replaces ExpressAlarm while the inner door is open; stopped on release (volume 0.8). ATT_SFX_Large"),
+    ("GuardFlip", s_guard_flip, 0.3, False, 0.03,
+     "A sprung metal cover snapping up: a tiny hinge squeak, then a bright clack (0.85 pitch for the guard dropping)",
+     "At the panel's `GuardHinge` (volume 0.6). ATT_SFX_Small"),
+    ("ExpressFwoomp", s_express_fwoomp, 0.8, False, 0.1,
+     "The fwoomp: a breathy rising 'fw-' into a deep, round, rubbery 'OOMP' and a soft 'mp'. No clang, no rattle",
+     "At the rear door at every lever cycle's burst (volume 0.9), ATT_SFX_Large; inner door sealed: also 2D in the cabin, low-passed 800 Hz at 0.5"),
+    ("ExpressJingle", s_express_jingle, 2.4, False, 0.15,
+     "The Express Disembarkation jingle: vibraphone G4 C5 E5 G5 up, a held C6 with tremolo, the button G5 then C6 + E6, over a plucked bass",
+     "2D (the PA) 0.6 s after the fwoomp; carries Gibby's line (volume 0.7)"),
+    ("WalkUpFare", s_walk_up_fare, 0.9, False, 0.1,
+     "A 60s cash register 'ka-CHING': a key clunk, a drawer rumble, a bright bell",
+     "At the stowaway at the buy (volume 0.7). ATT_SFX_Medium"),
+    ("PocketPat", s_pocket_pat, 2.6, False, 0.1,
+     "Four soft cloth pats at 0.4, 1.0, 1.6 and 2.2 s, a faint coin 'tink' on the third",
+     "At the stowaway at the start of Thinking (volume 0.4; Should). ATT_SFX_Small"),
 ]
 
 

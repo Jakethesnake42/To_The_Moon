@@ -131,6 +131,18 @@ namespace TTMInFlightEventLocal
 		return Outside ? Outside->GetPersonName() : GetNameSafe(Person);
 	}
 
+	/** Stage 9: the run's blowout may still come: nothing has happened yet, or only a lever cycle (a lever or interlock
+	 *  burst never uses up the scheduled blowout; its checks wait for the rear door to be shut again). */
+	bool InFlightBlowoutSlotFree(const FBlowoutNetState& State)
+	{
+		return State.Phase == EBlowoutPhase::None || (UInFlightEventComponent::IsJettisonSource(State.Source)
+			&& (State.Phase == EBlowoutPhase::After || State.Phase == EBlowoutPhase::Over));
+	}
+
+	/** Stage 9: the lever's fwoomp as the sealed cabin hears it (brief section 7). */
+	constexpr float InFlightFwoompCabinVolume = 0.5f;
+	constexpr float InFlightFwoompCabinLowPassHz = 800.0f;
+
 	bool InFlightParseCause(const FString& Word, EOutsideCause& OutCause)
 	{
 		static const TPair<const TCHAR*, EOutsideCause> Causes[] = {
@@ -176,11 +188,15 @@ namespace TTMInFlightEventLocal
 	}
 
 	template <typename TComp, typename TSource>
-	bool InFlightStartPull(TComp* Comp, bool bPop, bool bInnerSealed)
+	bool InFlightStartPull(TComp* Comp, EBlowoutSource Source, bool bInnerSealed)
 	{
-		if constexpr (requires(TComp* C) { C->StartPull(TSource::Blowout, true); TSource::Pop; })
+		if constexpr (requires(TComp* C) { C->StartPull(TSource::Blowout, true); TSource::Pop; TSource::Lever; TSource::Interlock; })
 		{
-			Comp->StartPull(bPop ? TSource::Pop : TSource::Blowout, bInnerSealed);
+			// Stage 9: the lever's sealed burst is the pull's hold-only burst (bInnerSealed), source Lever; the interlock's
+			// is the whole ship, source Interlock (Docs/PassengerExtras_Plan.md section 7; the pull is physics-netcode's)
+			const TSource PullSource = Source == EBlowoutSource::Pop ? TSource::Pop
+				: (Source == EBlowoutSource::Lever ? TSource::Lever : (Source == EBlowoutSource::Interlock ? TSource::Interlock : TSource::Blowout));
+			Comp->StartPull(PullSource, bInnerSealed);
 			return true;
 		}
 		else
@@ -292,6 +308,10 @@ void UInFlightEventComponent::BeginPlay()
 	{
 		BurstRushSound = TTMEva::LoadEvaSfx(TEXT("SFX_BlowoutRush"));
 	}
+	if (!ExpressFwoompSound)
+	{
+		ExpressFwoompSound = TTMEva::LoadEvaSfx(TEXT("SFX_ExpressFwoomp"), TEXT("SFX_HoldDoorBang"));
+	}
 	if (!DraftWindSound)
 	{
 		DraftWindSound = TTMEva::LoadEvaSfx(TEXT("SFX_DraftWind"));
@@ -386,7 +406,7 @@ bool UInFlightEventComponent::ServerStartPull(EBlowoutSource Source, bool bInner
 {
 #if TTM_INFLIGHT_HAS_PULL
 	UPeoplePullComponent* Pull = GetOwner() ? GetOwner()->FindComponentByClass<UPeoplePullComponent>() : nullptr;
-	if (Pull && TTMInFlightEventLocal::InFlightStartPull<UPeoplePullComponent, ETTMPullSource>(Pull, Source == EBlowoutSource::Pop, bInnerSealed))
+	if (Pull && TTMInFlightEventLocal::InFlightStartPull<UPeoplePullComponent, ETTMPullSource>(Pull, Source, bInnerSealed))
 	{
 		return true;
 	}
@@ -483,6 +503,22 @@ void UInFlightEventComponent::PlayCues()
 			{
 				UGameplayStatics::PlaySoundAtLocation(this, BurstPopSound, Door->GetDoorwayCentre());
 			}
+			// Stage 9: the lever's fwoomp (and the witnesses' cue in the sealed cabin, 2D and muffled)
+			if (ExpressFwoompSound && IsJettisonSource(BlowoutState.Source))
+			{
+				if (Door)
+				{
+					UGameplayStatics::PlaySoundAtLocation(this, ExpressFwoompSound, Door->GetDoorwayCentre());
+				}
+				if (BlowoutState.Source == EBlowoutSource::Lever)
+				{
+					if (UAudioComponent* CabinFwoomp = UGameplayStatics::SpawnSound2D(this, ExpressFwoompSound, TTMInFlightEventLocal::InFlightFwoompCabinVolume))
+					{
+						CabinFwoomp->SetLowPassFilterEnabled(true);
+						CabinFwoomp->SetLowPassFilterFrequency(TTMInFlightEventLocal::InFlightFwoompCabinLowPassHz);
+					}
+				}
+			}
 			if (BurstRushSound)
 			{
 				const APlayerController* LocalPC = World->GetFirstPlayerController();
@@ -541,7 +577,7 @@ void UInFlightEventComponent::RefreshDraftWind()
 		return;
 	}
 	// Brief section 8: SFX_DraftWind loops at the rear door while the steady draft blows after the burst
-	const bool bWant = BlowoutState.Phase == EBlowoutPhase::After;
+	const bool bWant = BlowoutState.Phase == EBlowoutPhase::After && BlowoutState.Source != EBlowoutSource::Lever;
 	const bool bPlaying = DraftWindAudio && DraftWindAudio->IsPlaying();
 	if (bWant && !bPlaying)
 	{
@@ -620,7 +656,7 @@ void UInFlightEventComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissio
 		bInFlightEventsOpen = true;
 		const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
 		InFlightEventsStartServerTime = Director ? Director->GetPhaseState().PhaseStartServerTime : GetServerNow();
-		if (bBlowoutDue && BlowoutState.Phase == EBlowoutPhase::None)
+		if (bBlowoutDue && TTMInFlightEventLocal::InFlightBlowoutSlotFree(BlowoutState))
 		{
 			const float Delay = FMath::Max(0.05f, CachedTuning.BlowoutWarningStartSeconds - static_cast<float>(GetServerNow() - InFlightEventsStartServerTime));
 			World->GetTimerManager().SetTimer(TryTimerHandle, this, &UInFlightEventComponent::ServerTryStartWarning, Delay, false);
@@ -633,7 +669,13 @@ void UInFlightEventComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissio
 		// follows cannot skip the next run's fresh roll
 		bInFlightEventsOpen = false;
 		World->GetTimerManager().ClearTimer(TryTimerHandle);
-		if (bBlowoutDue && BlowoutState.Phase == EBlowoutPhase::None)
+		if (bBlowoutDue && BlowoutState.Phase != EBlowoutPhase::None && TTMInFlightEventLocal::InFlightBlowoutSlotFree(BlowoutState))
+		{
+			// Stage 9: after a lever cycle the state stays the lever's (its after-burst watch may still run)
+			bBlowoutDue = false;
+			UE_LOG(LogPassengers, Log, TEXT("[Blowout] skipped: In-flight Events ended before the checks passed (after a lever cycle)."));
+		}
+		else if (bBlowoutDue && BlowoutState.Phase == EBlowoutPhase::None)
 		{
 			bBlowoutDue = false;
 			BlowoutState.Phase = EBlowoutPhase::Skipped;
@@ -715,7 +757,11 @@ bool UInFlightEventComponent::ServerCheckConditions(FString& OutWhy) const
 
 void UInFlightEventComponent::ServerTryStartWarning()
 {
-	if (!HasServerAuthority() || !bBlowoutDue || BlowoutState.Phase != EBlowoutPhase::None)
+	// Stage 9: a lever or interlock burst still running holds the slot for a few seconds; it waits like a failed check
+	// (retried below) instead of dropping the run's blowout
+	const bool bLeverBusy = BlowoutState.Phase != EBlowoutPhase::None && IsJettisonSource(BlowoutState.Source)
+		&& !TTMInFlightEventLocal::InFlightBlowoutSlotFree(BlowoutState);
+	if (!HasServerAuthority() || !bBlowoutDue || (!bLeverBusy && !TTMInFlightEventLocal::InFlightBlowoutSlotFree(BlowoutState)))
 	{
 		return;
 	}
@@ -726,7 +772,11 @@ void UInFlightEventComponent::ServerTryStartWarning()
 	}
 	const float Elapsed = static_cast<float>(GetServerNow() - InFlightEventsStartServerTime);
 	FString Why;
-	if (ServerCheckConditions(Why))
+	if (bLeverBusy)
+	{
+		Why = TEXT("a lever cycle's burst is still running");
+	}
+	if (!bLeverBusy && ServerCheckConditions(Why))
 	{
 		ServerStartWarning(*FString::Printf(TEXT("In-flight Events T+%.0f s"), Elapsed));
 		return;
@@ -734,8 +784,12 @@ void UInFlightEventComponent::ServerTryStartWarning()
 	if (Elapsed + 0.05f >= CachedTuning.BlowoutLastTrySeconds)
 	{
 		bBlowoutDue = false;
-		BlowoutState.Phase = EBlowoutPhase::Skipped;
-		CommitState(TEXT("checks failed"));
+		// Stage 9: a lever cycle (its burst, or its After) keeps its own state (its watch shuts it when the rear door is shut)
+		if (!bLeverBusy && BlowoutState.Phase != EBlowoutPhase::After)
+		{
+			BlowoutState.Phase = EBlowoutPhase::Skipped;
+			CommitState(TEXT("checks failed"));
+		}
 		UE_LOG(LogPassengers, Log, TEXT("[Blowout] skipped: %s (still failing at T+%.0f s)."), *Why, Elapsed);
 		return;
 	}
@@ -792,12 +846,13 @@ void UInFlightEventComponent::ServerStartBurst(EBlowoutSource Source, const TCHA
 	const bool bSealed = Airlock && Airlock->IsInnerSealed();
 	ServerTearWheels();
 
-	// The blowout opens the door itself (the built pop: the bang, the jolt, the burst draft). The pre-flight pop already did.
-	if (Source == EBlowoutSource::Blowout)
+	// The blowout and the lever open the door themselves (the built pop: the bang, the jolt, the burst draft). The
+	// pre-flight pop already did.
+	if (Source != EBlowoutSource::Pop)
 	{
 		if (ULaunchSequenceComponent* Launch = GetOwner()->FindComponentByClass<ULaunchSequenceComponent>())
 		{
-			Launch->ServerPopDoorForEvent(TEXT("the blowout"));
+			Launch->ServerPopDoorForEvent(Source == EBlowoutSource::Blowout ? TEXT("the blowout") : TEXT("the Express Disembarkation lever"));
 		}
 	}
 
@@ -815,7 +870,9 @@ void UInFlightEventComponent::ServerStartBurst(EBlowoutSource Source, const TCHA
 	const bool bPulled = ServerStartPull(Source, bSealed);
 	World->GetTimerManager().SetTimer(BurstTimerHandle, this, &UInFlightEventComponent::ServerEndBurst, BlowoutState.BurstSeconds, false);
 	UE_LOG(LogPassengers, Log, TEXT("[Blowout] BURST (%s, %s): inner door %s; people pull %s; %.1f s."),
-		Source == EBlowoutSource::Pop ? TEXT("pre-flight door pop, cause Consequence") : TEXT("blowout, cause Event"), Why,
+		Source == EBlowoutSource::Pop ? TEXT("pre-flight door pop, cause Consequence")
+			: (Source == EBlowoutSource::Lever ? TEXT("Express Disembarkation lever, cause Lever")
+			: (Source == EBlowoutSource::Interlock ? TEXT("lever with the interlock open, cause Interlock") : TEXT("blowout, cause Event"))), Why,
 		bSealed ? TEXT("SEALED (only the hold is pulled)") : TEXT("OPEN (the cabin is pulled too)"),
 		bPulled ? TEXT("started") : TEXT("NOT available"), BlowoutState.BurstSeconds);
 }
@@ -894,6 +951,16 @@ bool UInFlightEventComponent::ServerStartPopPull(const TCHAR* Why)
 	return true;
 }
 
+bool UInFlightEventComponent::ServerStartLeverBurst(bool bInnerSealed, const TCHAR* Why)
+{
+	if (!HasServerAuthority() || BlowoutState.Phase == EBlowoutPhase::Warning || BlowoutState.Phase == EBlowoutPhase::Burst)
+	{
+		return false;
+	}
+	ServerStartBurst(bInnerSealed ? EBlowoutSource::Lever : EBlowoutSource::Interlock, Why);
+	return BlowoutState.Phase == EBlowoutPhase::Burst;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Server: ejections and moods
 
@@ -925,6 +992,15 @@ void UInFlightEventComponent::ServerHandleEjected(APawn* Pawn, EOutsideCause Cau
 		if (!bAlreadyCounted)
 		{
 			Passenger->OutsideEjected();
+		}
+		// Stage 9: the lever or the interlock: a stowaway's bounty (once per id), a paying passenger's refund and pending
+		// wrongful jettison penalty (Docs/PassengerExtras_Plan.md section 6, "The no-farming rules")
+		if (Cause == EOutsideCause::Lever || Cause == EOutsideCause::Interlock)
+		{
+			if (UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this))
+			{
+				Manifest->ServerNoteJettisoned(Passenger, Cause);
+			}
 		}
 	}
 	Outside->ServerNotifyEjected(Cause, Why);
@@ -966,6 +1042,11 @@ void UInFlightEventComponent::ServerApplyWitnesses()
 		return;
 	}
 	int32 Witnesses = 0;
+	// Stage 9: a lever or interlock cycle that put someone out: -15 (in place of -5) for every passenger aboard and not
+	// in the hold, once per cycle, stacking over cycles (Docs/PassengerExtras_Plan.md section 6, rule 5)
+	const bool bJettisonRound = IsJettisonSource(BlowoutState.Source)
+		&& (BlowoutState.Phase == EBlowoutPhase::Burst || BlowoutState.Phase == EBlowoutPhase::After);
+	const AEvaAirlock* HoldAirlock = bJettisonRound ? AEvaAirlock::Get(this) : nullptr;
 	if (UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this))
 	{
 		for (const FPassengerManifestEntry& Entry : Manifest->GetManifest().Entries)
@@ -981,11 +1062,23 @@ void UInFlightEventComponent::ServerApplyWitnesses()
 			{
 				continue;
 			}
-			Passenger->OutsideWitnessedEjection();
+			if (bJettisonRound)
+			{
+				if (HoldAirlock && HoldAirlock->ContainsPoint(Passenger->GetActorLocation()))
+				{
+					continue;
+				}
+				Passenger->OutsideWitnessedEjection(CachedTuning.MoodWitnessJettison, TEXT("saw someone take the Express Disembarkation"));
+			}
+			else
+			{
+				Passenger->OutsideWitnessedEjection(CachedTuning.MoodWitnessEjection, TEXT("saw someone go out of the rear door"));
+			}
 			++Witnesses;
 		}
 	}
-	UE_LOG(LogPassengers, Log, TEXT("[Blowout] %d witness(es) saw %d go out: witness mood applied."), Witnesses, EjectedThisBurst.Num());
+	UE_LOG(LogPassengers, Log, TEXT("[Blowout] %d witness(es) saw %d go out: witness mood %.0f applied."), Witnesses, EjectedThisBurst.Num(),
+		bJettisonRound ? CachedTuning.MoodWitnessJettison : CachedTuning.MoodWitnessEjection);
 	EjectedThisBurst.Reset();
 }
 
@@ -1046,7 +1139,8 @@ FString UInFlightEventComponent::BuildDebugLine(const UObject* WorldContextObjec
 		break;
 	case EBlowoutPhase::Burst:
 		Line += FString::Printf(TEXT("BURST %.1f s (%s, %d out)"), Events->GetBurstSecondsLeft(),
-			State.Source == EBlowoutSource::Pop ? TEXT("pop") : TEXT("event"), State.EjectedCount);
+			State.Source == EBlowoutSource::Pop ? TEXT("pop") : (State.Source == EBlowoutSource::Lever ? TEXT("lever")
+				: (State.Source == EBlowoutSource::Interlock ? TEXT("interlock") : TEXT("event"))), State.EjectedCount);
 		OutColor = FLinearColor(1.0f, 0.25f, 0.2f);
 		break;
 	case EBlowoutPhase::After:

@@ -195,6 +195,11 @@ struct FShipMotionNetState
 	UPROPERTY()
 	bool bDraftBurst = false;
 
+	/** The hold was already vented (no air) when this draft started. Stage 9 fix: the Express Disembarkation lever marks the
+	 *  hold vented the moment its own burst starts; that vent must not quiet the burst it caused (see IsDraftQuietByVent). */
+	UPROPERTY()
+	bool bDraftStartVented = false;
+
 	UPROPERTY()
 	double DraftStartServerTime = 0.0;
 
@@ -512,6 +517,10 @@ private:
 
 	/** Camera shake strength the replicated state asks for right now (rumble + draft, no jolt kick). */
 	float ComputeCameraScale(double Now) const;
+
+	/** Every machine: the draft is quiet because the hold has no air: vented before the draft started, or vented and past
+	 *  the draft's burst (a vent that came with the burst itself, the lever's, keeps the burst blowing). */
+	bool IsDraftQuietByVent(double Now) const;
 
 	/** Server: cached loose-body candidates (refreshed at 10 Hz while anything is active). */
 	TArray<TWeakObjectPtr<UPrimitiveComponent>> CachedBodies;

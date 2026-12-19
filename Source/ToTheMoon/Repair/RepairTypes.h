@@ -31,7 +31,9 @@ enum class ERepairToolKind : uint8
 	/** F6b: the 1 m hull plate from the airlock's rack (no lanyard: let go outside, it drifts off). */
 	HullPlate,
 	/** Stage 8: the purser's ticket punch (cheap stationery: lost value 0, a spare at the next MissionStart). */
-	TicketPunch
+	TicketPunch,
+	/** Stage 9: the walk-up fare ticket book on the purser's hooks (stationery too: lost value 0). */
+	TicketBook
 };
 
 /** How a tool was lost (the bill line's wording). */

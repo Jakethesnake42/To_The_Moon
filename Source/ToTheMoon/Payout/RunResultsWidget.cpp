@@ -802,8 +802,11 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 		AddSectionHeading(LOCTEXT("PassengersHeading", "PASSENGER MANIFEST"));
 		for (const FRunPassengerLine& Line : Summary.Passengers)
 		{
-			const FLinearColor RowColor = (Line.bFlew && !Line.bFetchedByTug && !Line.bTowedFromSpace) ? ResultsInk() : ResultsRed();
-			const FText Outcome = Line.bFetchedByTug ? LOCTEXT("PaxFetchedByTug", "Arrived home by tug. Furious.")
+			const FLinearColor RowColor = (Line.bFlew && !Line.bFetchedByTug && !Line.bTowedFromSpace && !Line.bJettisoned) ? ResultsInk() : ResultsRed();
+			const FText Outcome = Line.bJettisoned
+				? (Line.bTowedFromSpace ? LOCTEXT("PaxJettisonedTowed", "Collected by the tug, unharmed. Disembarked early. Very early.")
+					: LOCTEXT("PaxJettisonedRescued", "Reeled back in, unharmed. Disembarked early. Very early."))
+				: Line.bFetchedByTug ? LOCTEXT("PaxFetchedByTug", "Arrived home by tug. Furious.")
 				: Line.bTowedFromSpace ? LOCTEXT("PaxTowedFromSpace", "Towed back by the tug. Furious.")
 				: (Line.bFlew ? LOCTEXT("PaxFlew", "Flew")
 				: (Line.bLeftBehind ? LOCTEXT("PaxLeftBehind", "Left at the gate (rebooked)") : LOCTEXT("PaxNoShow", "Did not fly")));
@@ -850,9 +853,15 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 			const bool bCaught = Line.State == EStowawayState::Seated || Line.State == EStowawayState::Caught;
 			const FText Where = Line.Spot == EStowawaySpot::Rack ? LOCTEXT("StowawayRack", "Hid in the luggage rack")
 				: LOCTEXT("StowawayToilet", "Hid in the toilet");
-			const FText Outcome = Line.bFined ? LOCTEXT("StowawayFined", "Found by depot security")
-				: (bCaught ? LOCTEXT("StowawayCaught", "Caught and seated") : LOCTEXT("StowawayLoose", "Not found"));
-			UTextBlock* FineText = MakeText(Line.bFined ? FText::Format(LOCTEXT("StowawayFineInFees", "{0} (fees)"), UPayoutComponent::FormatMoney(Line.Fine))
+			const FText Outcome = Line.bJettisoned
+				? (Line.Offer == EStowawayOffer::Refused ? LOCTEXT("StowawayJettisonedRefused", "Declined our fare. Collected outside, unharmed.")
+					: LOCTEXT("StowawayJettisoned", "Collected outside, unharmed. Disembarked early. Very early."))
+				: Line.bFined ? LOCTEXT("StowawayFined", "Found by depot security")
+				: (Line.Offer == EStowawayOffer::Refused ? LOCTEXT("StowawayRefused", "Caught. Refused a ticket.")
+				: (bCaught ? LOCTEXT("StowawayCaught", "Caught and seated") : LOCTEXT("StowawayLoose", "Not found")));
+			UTextBlock* FineText = Line.Bounty > 0
+				? MakeText(FText::Format(LOCTEXT("StowawayBountyInBonuses", "+{0} (bonus)"), UPayoutComponent::FormatMoney(Line.Bounty)), TEXT("Bold"), 15, ResultsInk())
+				: MakeText(Line.bFined ? FText::Format(LOCTEXT("StowawayFineInFees", "{0} (fees)"), UPayoutComponent::FormatMoney(Line.Fine))
 				: FText::GetEmpty(), TEXT("Bold"), 15, ResultsRed());
 			FineText->SetJustification(ETextJustify::Right);
 			AddRow({

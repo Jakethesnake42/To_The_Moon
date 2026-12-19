@@ -75,6 +75,13 @@ struct TOTHEMOON_API FOutsideRunRecord
 	/** Rescued during the tug's 10 s wait: the tug turned back (no tow, no refund; the results' gag). */
 	bool bTugTurnedBack = false;
 
+	/** Stage 9: a stowaway (no fare to refund; the results' gag line says so). */
+	bool bStowaway = false;
+
+	/** Stage 9: the wrongful jettison penalty billed when this spell ended (a paying passenger put out by the lever or
+	 *  the interlock), 0 for none. */
+	int32 JettisonPenalty = 0;
+
 	/** "Vandersnoot (passenger, Event): rescued, bonus 125". */
 	FString Describe() const;
 };

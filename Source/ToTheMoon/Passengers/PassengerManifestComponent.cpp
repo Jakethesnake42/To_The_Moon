@@ -10,6 +10,7 @@
 #include "Passengers/ShoreLeaveComponent.h"
 #include "Passengers/TicketCheckComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
+#include "EVA/OutsideStateComponent.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoManifestComponent.h"
@@ -361,6 +362,13 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	}
 
 	World->GetTimerManager().ClearTimer(TickTimerHandle);
+	// Stage 9: no thinking beat carries over
+	for (FTimerHandle& OfferHandle : OfferTimerHandles)
+	{
+		World->GetTimerManager().ClearTimer(OfferHandle);
+	}
+	OfferTimerHandles.Reset();
+	ForcedOfferRoll = -1;
 	DestroyPassengers();
 	DestroyLooseCups();
 
@@ -573,6 +581,180 @@ APassengerCharacter* UPassengerManifestComponent::FindPerson(const FString& IdOr
 		}
 	}
 	return nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Stage 9: the walk-up ticket and the Express Disembarkation's money (Docs/PassengerExtras_Plan.md section 6)
+
+FStowawayManifestEntry* UPassengerManifestComponent::FindStowawayEntry(const APassengerCharacter* Stowaway)
+{
+	return Stowaway ? Manifest.Stowaways.FindByPredicate([Stowaway](const FStowawayManifestEntry& Entry) { return Entry.Passenger == Stowaway; }) : nullptr;
+}
+
+void UPassengerManifestComponent::ServerStartTicketOffer(APassengerCharacter* Stowaway, APlayerController* By)
+{
+	UWorld* World = GetWorld();
+	FStowawayManifestEntry* Entry = FindStowawayEntry(Stowaway);
+	if (!World || !HasServerAuthority() || !IsValid(Stowaway) || !Entry || !Stowaway->GetNetState().bStowaway)
+	{
+		return;
+	}
+	if (Stowaway->GetNetState().StowawayOffer != EStowawayOffer::None)
+	{
+		ReplyToUser(By, Stowaway->GetNetState().StowawayOffer == EStowawayOffer::Refused ? FString(TEXT("They already said no."))
+			: FString::Printf(TEXT("%s is thinking it over."), *Stowaway->GetNetState().DisplayName));
+		return;
+	}
+	Stowaway->StowawayOfferStarted();
+	Entry->Offer = EStowawayOffer::Thinking;
+	ReplyToUser(By, FString::Printf(TEXT("You offer %s a walk-up ticket. They pat their pockets..."), *Stowaway->GetNetState().DisplayName));
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s offered a walk-up ticket by %s: thinking for %.1f s."), *Stowaway->GetNetState().DisplayName,
+		*GetNameSafe(By ? By->PlayerState.Get() : nullptr), Tuning.TicketOfferThinkSeconds);
+
+	FTimerHandle& Handle = OfferTimerHandles.AddDefaulted_GetRef();
+	const TWeakObjectPtr<APassengerCharacter> WeakStowaway(Stowaway);
+	const TWeakObjectPtr<APlayerController> WeakBy(By);
+	World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, WeakStowaway, WeakBy]()
+	{
+		ServerResolveTicketOffer(WeakStowaway, WeakBy);
+	}), FMath::Max(0.05f, Tuning.TicketOfferThinkSeconds), false);
+	RebuildEntries();
+	MarkManifestChanged();
+}
+
+void UPassengerManifestComponent::ServerResolveTicketOffer(TWeakObjectPtr<APassengerCharacter> WeakStowaway, TWeakObjectPtr<APlayerController> WeakBy)
+{
+	APassengerCharacter* Stowaway = WeakStowaway.Get();
+	APlayerController* By = WeakBy.Get();
+	FStowawayManifestEntry* Entry = FindStowawayEntry(Stowaway);
+	if (!HasServerAuthority() || !IsValid(Stowaway) || !Entry || !Stowaway->GetNetState().bStowaway
+		|| Stowaway->GetNetState().StowawayOffer != EStowawayOffer::Thinking)
+	{
+		return;
+	}
+	const FString Name = Stowaway->GetNetState().DisplayName;
+	if (Stowaway->GetNetState().bRemoved || Stowaway->IsOutsideShip())
+	{
+		// Out of the rear door (or gone) mid-thought: no answer, no offer made
+		Entry->Offer = EStowawayOffer::None;
+		Stowaway->StowawayOfferLapsed();
+		UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s's offer lapsed: no longer aboard when the thinking was done."), *Name);
+		RebuildEntries();
+		MarkManifestChanged();
+		return;
+	}
+
+	const bool bForced = ForcedOfferRoll >= 0;
+	const bool bBuy = bForced ? ForcedOfferRoll == 1 : FMath::FRand() < Tuning.WalkUpBuyChance;
+	ForcedOfferRoll = -1;
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] OfferRoll %s for %s (%s, buy chance %.0f%%)."), bBuy ? TEXT("Buy") : TEXT("Refuse"), *Name,
+		bForced ? TEXT("forced by OfferRoll") : TEXT("rolled"), Tuning.WalkUpBuyChance * 100.0f);
+
+	if (!bBuy)
+	{
+		Entry->Offer = EStowawayOffer::Refused;
+		Stowaway->StowawayOfferRefused();
+		ReplyToUser(By, FString::Printf(TEXT("%s: \"I'll take my chances.\""), *Name));
+		RebuildEntries();
+		MarkManifestChanged();
+		return;
+	}
+
+	// The buy: off the stowaway list and onto the passenger list, a paying passenger from now on
+	Entry->Offer = EStowawayOffer::Bought;
+	Stowaways.Remove(Stowaway);
+	const FPassengerNetState& Before = Stowaway->GetNetState();
+	FPassengerManifestEntry NewEntry;
+	NewEntry.PassengerId = Before.PassengerId;
+	NewEntry.DisplayName = Before.DisplayName;
+	NewEntry.ShortName = Before.ShortName;
+	NewEntry.Passenger = Stowaway;
+	NewEntry.bReleased = true;
+	NewEntry.bAboard = true;
+	NewEntry.bAboardAtLiftoff = Manifest.bLiftedOff;
+	NewEntry.bWalkUp = true;
+	const int32 NewIndex = Manifest.Entries.Add(NewEntry);
+	Passengers.SetNum(FMath::Max(Passengers.Num(), NewIndex));
+	Passengers.Insert(Stowaway, NewIndex);
+	Passengers.SetNum(Manifest.Entries.Num());
+
+	Stowaway->BecomeWalkUpPassenger(Tuning.WalkUpStartMood, By ? By->PlayerState.Get() : nullptr);
+	if (Manifest.Entries.IsValidIndex(NewIndex))
+	{
+		Manifest.Entries[NewIndex].AssignedSeat = Stowaway->GetNetState().AssignedSeat;
+	}
+	// Seated: buckled now (standing or led: it buckles itself when it sits)
+	if (Stowaway->GetNetState().Seat && !Stowaway->IsBelted())
+	{
+		SetPassengerBelted(Stowaway, true, By);
+	}
+	ReplyToUser(By, FString::Printf(TEXT("%s bought a walk-up ticket. Fare on the manifest (walk-up fare: stowaway)."), *Name));
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s is passenger %d of %d now (walk-up, fare %d x pay multiplier x mood band)."), *Name, NewIndex + 1,
+		Manifest.Entries.Num(), Tuning.WalkUpFare);
+	RebuildEntries();
+	MarkManifestChanged();
+}
+
+void UPassengerManifestComponent::ServerNoteJettisoned(APassengerCharacter* Person, EOutsideCause Cause)
+{
+	if (!HasServerAuthority() || !Person)
+	{
+		return;
+	}
+	const TCHAR* CauseWord = Cause == EOutsideCause::Interlock ? TEXT("the interlock") : TEXT("the lever");
+	const int32 Index = Passengers.IndexOfByKey(Person);
+	if (Manifest.Entries.IsValidIndex(Index))
+	{
+		// A paying passenger: the fare is refunded on the results, the penalty billed when they are back (one per jettison)
+		FPassengerManifestEntry& Entry = Manifest.Entries[Index];
+		if (!Entry.bJettisonPenaltyPending)
+		{
+			Entry.bJettisoned = true;
+			Entry.bJettisonPenaltyPending = true;
+			UE_LOG(LogPassengers, Log, TEXT("[Lever] %s %s jettisoned by %s: fare refunded; wrongful jettison penalty %d (%d if the crew rescue them) when they are back."),
+				*Entry.PassengerId.ToString(), *Entry.DisplayName, CauseWord, Tuning.WrongfulJettisonPenalty, Tuning.WrongfulJettisonPenaltyRescued);
+			MarkManifestChanged();
+		}
+		return;
+	}
+	if (FStowawayManifestEntry* Stowaway = FindStowawayEntry(Person))
+	{
+		if (Stowaway->bJettisoned)
+		{
+			UE_LOG(LogPassengers, Log, TEXT("[Lever] %s jettisoned again by %s: the bounty was paid once already."), *Stowaway->DisplayName, CauseWord);
+			return;
+		}
+		Stowaway->bJettisoned = true;
+		Stowaway->Offer = Person->GetNetState().StowawayOffer;
+		Stowaway->Bounty = Stowaway->Offer == EStowawayOffer::Refused ? Tuning.StowawayBountyRefused
+			: (Stowaway->Offer == EStowawayOffer::Bought ? 0 : Tuning.StowawayBountyNoOffer);
+		UE_LOG(LogPassengers, Log, TEXT("[Lever] stowaway %s jettisoned by %s: bounty %d (%s)."), *Stowaway->DisplayName, CauseWord, Stowaway->Bounty,
+			Stowaway->Offer == EStowawayOffer::Refused ? TEXT("it refused a ticket") : TEXT("no ticket was offered"));
+		MarkManifestChanged();
+	}
+}
+
+int32 UPassengerManifestComponent::ServerSettleJettison(APassengerCharacter* Person, bool bRescued)
+{
+	const int32 Index = Passengers.IndexOfByKey(Person);
+	if (!HasServerAuthority() || !Manifest.Entries.IsValidIndex(Index) || !Manifest.Entries[Index].bJettisonPenaltyPending)
+	{
+		return 0;
+	}
+	FPassengerManifestEntry& Entry = Manifest.Entries[Index];
+	Entry.bJettisonPenaltyPending = false;
+	const int32 Penalty = FMath::Max(0, bRescued ? Tuning.WrongfulJettisonPenaltyRescued : Tuning.WrongfulJettisonPenalty);
+	if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this); Director && Director->GetCurrentPhase() != EMissionPhase::None && Penalty > 0)
+	{
+		Director->RecordFee(Director->GetCurrentPhase(),
+			FText::Format(NSLOCTEXT("PassengerManifest", "FeeWrongfulJettison", "Wrongful jettison: {0} {1} ({2}, fare refunded)"),
+				FText::FromName(Entry.PassengerId), FText::FromString(Entry.DisplayName),
+				bRescued ? NSLOCTEXT("PassengerManifest", "JettisonRescued", "rescued") : NSLOCTEXT("PassengerManifest", "JettisonTowed", "towed")),
+			Penalty, EMissionFeeCategory::Passengers);
+	}
+	UE_LOG(LogPassengers, Log, TEXT("[Lever] wrongful jettison of %s settled: %s, penalty %d."), *Entry.DisplayName, bRescued ? TEXT("rescued") : TEXT("towed"), Penalty);
+	MarkManifestChanged();
+	return Penalty;
 }
 
 void UPassengerManifestComponent::SpawnRoster()
@@ -1183,7 +1365,8 @@ void UPassengerManifestComponent::RebuildEntries()
 	{
 		FStowawayManifestEntry& Entry = Manifest.Stowaways[Index];
 		APassengerCharacter* Stowaway = Entry.Passenger;
-		if (!IsValid(Stowaway))
+		// Stage 9: a walk-up buyer is on the passenger list now (counted there)
+		if (!IsValid(Stowaway) || Entry.Offer == EStowawayOffer::Bought)
 		{
 			continue;
 		}
@@ -1193,6 +1376,7 @@ void UPassengerManifestComponent::RebuildEntries()
 		Entry.bInside = !State.bRemoved && IsPassengerInsideShip(Stowaway, bKnown) && bKnown && !Stowaway->IsOutsideShip();
 		Entry.State = State.StowawayState;
 		Entry.DisplayName = State.DisplayName;
+		Entry.Offer = State.StowawayOffer;
 		Souls += Entry.bInside ? 1 : 0;
 		bChanged |= TTMPaxManifestLocal::PaxStowawaysDiffer(Old, Entry);
 	}

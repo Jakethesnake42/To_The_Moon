@@ -691,11 +691,17 @@ void UPayoutComponent::BuildSummary()
 	{
 		const FPassengerRunTuning& PaxTuning = Template->PassengerTuning;
 		const bool bFaresRefunded = bNoContractPay;
-		const int32 BaseFare = FMath::RoundToInt(PaxTuning.Fare * ContractPayMultiplier);
+		const int32 RosterBaseFare = FMath::RoundToInt(PaxTuning.Fare * ContractPayMultiplier);
+		// Stage 9: a stowaway who bought a walk-up ticket pays the walk-up fare (x the pay multiplier and its mood band)
+		const int32 WalkUpBaseFare = FMath::RoundToInt(PaxTuning.WalkUpFare * ContractPayMultiplier);
 		for (const FPassengerManifestEntry& Entry : PassengerManifest->GetManifest().Entries)
 		{
+			const int32 BaseFare = Entry.bWalkUp ? WalkUpBaseFare : RosterBaseFare;
 			FRunPassengerLine& Line = Summary.Passengers.AddDefaulted_GetRef();
-			Line.Label = FString::Printf(TEXT("%s %s"), *Entry.PassengerId.ToString(), *Entry.DisplayName);
+			Line.Label = Entry.bWalkUp ? FString::Printf(TEXT("%s %s (walk-up fare: stowaway)"), *Entry.PassengerId.ToString(), *Entry.DisplayName)
+				: FString::Printf(TEXT("%s %s"), *Entry.PassengerId.ToString(), *Entry.DisplayName);
+			Line.bWalkUp = Entry.bWalkUp;
+			Line.bJettisoned = Entry.bJettisoned;
 			Line.bFlew = Entry.bAboardAtLiftoff;
 			Line.bLeftBehind = Entry.bLeftBehind;
 			Line.bFetchedByTug = Entry.bFetchedByTug;
@@ -706,8 +712,9 @@ void UPayoutComponent::BuildSummary()
 			Line.MoodBand = Entry.MoodBand;
 			Line.MoodMultiplier = PaxTuning.GetFareMultiplier(Line.MoodBand);
 			// F7D.5b: berth refused, every fare refunded. Stage 13: fetched from the depot by the tug, that fare refunded.
-			// Stage 11: towed back from space by the tug, that fare refunded too.
-			Line.Fare = (Entry.bAboardAtLiftoff && !bFaresRefunded && !Entry.bFetchedByTug && !Entry.bTowedFromSpace)
+			// Stage 11: towed back from space by the tug, that fare refunded too. Stage 9: jettisoned by the lever or the
+			// interlock, refunded whether rescued or towed.
+			Line.Fare = (Entry.bAboardAtLiftoff && !bFaresRefunded && !Entry.bFetchedByTug && !Entry.bTowedFromSpace && !Entry.bJettisoned)
 				? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
 			Line.bVerified = Entry.bVerified;
 			Summary.PassengerFares += Line.Fare;
@@ -719,12 +726,20 @@ void UPayoutComponent::BuildSummary()
 		// Stage 8: stowaways, listed apart (no fare; a missed one's fine is already on the ledger)
 		for (const FStowawayManifestEntry& Entry : PassengerManifest->GetManifest().Stowaways)
 		{
+			// Stage 9: a walk-up buyer is on the passenger list (with its fare) instead
+			if (Entry.Offer == EStowawayOffer::Bought)
+			{
+				continue;
+			}
 			FRunStowawayLine& Line = Summary.Stowaways.AddDefaulted_GetRef();
 			Line.Label = FString::Printf(TEXT("%s %s"), *Entry.PassengerId.ToString(), *Entry.DisplayName);
 			Line.Spot = Entry.Spot;
 			Line.State = Entry.State;
 			Line.bFined = Entry.bFined;
 			Line.Fine = Entry.bFined ? PaxTuning.MissedStowawayFine : 0;
+			Line.Offer = Entry.Offer;
+			Line.bJettisoned = Entry.bJettisoned;
+			Line.Bounty = Entry.Bounty;
 		}
 	}
 	if (const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this))
@@ -782,6 +797,25 @@ void UPayoutComponent::BuildSummary()
 		}
 	}
 
+	// ---- Stage 9: the stowaway bounty (Bonuses; the lever or the interlock put it out, once per stowaway id) ----
+	if (const UPassengerManifestComponent* BountyManifest = UPassengerManifestComponent::Get(this))
+	{
+		for (const FStowawayManifestEntry& Entry : BountyManifest->GetManifest().Stowaways)
+		{
+			if (Entry.Bounty > 0)
+			{
+				FRunMoneyLine& Bonus = Summary.Bonuses.AddDefaulted_GetRef();
+				Bonus.Category = EMissionFeeCategory::Bonuses;
+				Bonus.Phase = EMissionPhase::InFlightEvents;
+				Bonus.Reason = FText::Format(Entry.Offer == EStowawayOffer::Refused
+					? LOCTEXT("BonusBountyRefused", "Stowaway bounty: {0} {1} (refused a ticket, took the Express Disembarkation)")
+					: LOCTEXT("BonusBountyNoOffer", "Stowaway bounty: {0} {1} (took the Express Disembarkation)"),
+					FText::FromName(Entry.PassengerId), FText::FromString(Entry.DisplayName));
+				Bonus.Amount = Entry.Bounty;
+			}
+		}
+	}
+
 	// ---- Stage 11: out of the rear door. A rescue from a blowout (cause Event) pays a bonus (once per person, set when
 	// they came back in); every trip outside gets a gag line ----
 	if (const UOutsideStateRecords* OutsideRecords = UOutsideStateRecords::Get(this))
@@ -791,12 +825,32 @@ void UPayoutComponent::BuildSummary()
 			const FString Why = Record.Cause == EOutsideCause::Event ? FString(TEXT("the blowout"))
 				: (Record.Cause == EOutsideCause::Consequence ? FString(TEXT("the popped door"))
 				: FString(UOutsideStateComponent::GetCauseName(Record.Cause)).ToLower());
-			FString Line = Record.Outcome == EOutsideRunOutcome::Rescued
-				? FString::Printf(TEXT("%s went for a float (%s): hauled back in by the crew%s"), *Record.Who, *Why,
-					Record.bTugTurnedBack ? TEXT(" just as the tug arrived. The tug turned around, disappointed.") : TEXT("."))
-				: (Record.bPassenger
-					? FString::Printf(TEXT("%s went for a float (%s): towed home by Gopher Recovery Tug #7. Furious. Fare refunded."), *Record.Who, *Why)
-					: FString::Printf(TEXT("%s went for a float (%s): towed home by Gopher Recovery Tug #7. Invoiced."), *Record.Who, *Why));
+			// Stage 9: the lever and the interlock have their own gag. "Disembarked early. Very early." only ever follows
+			// the line that says they are safe (Docs/Art/Brief_Stage9_Lever.md section 8)
+			const bool bExpress = Record.Cause == EOutsideCause::Lever || Record.Cause == EOutsideCause::Interlock;
+			const FString Safe = Record.Outcome == EOutsideRunOutcome::Rescued
+				? FString(Record.bTugTurnedBack ? TEXT("reeled back in by the crew, unharmed, just as the tug arrived. The tug turned around, disappointed.")
+					: TEXT("reeled back in by the crew, unharmed."))
+				: FString(TEXT("picked up by Gopher Recovery Tug #7, unharmed."));
+			const TCHAR* Tail = Record.Outcome == EOutsideRunOutcome::Rescued ? TEXT("")
+				: (Record.bStowaway ? TEXT(" Declined our fare. Accepted our tug.") : (Record.bPassenger ? TEXT(" Fare refunded.") : TEXT(" Invoiced for the tow.")));
+			FString Line = FString::Printf(TEXT("%s took the Express Disembarkation%s: %s Disembarked early. Very early.%s"), *Record.Who,
+				Record.Cause == EOutsideCause::Interlock ? TEXT(" during an interlock hiccup") : TEXT(""), *Safe, Tail);
+			if (!bExpress)
+			{
+				// The built wording for everything else (stage 11)
+				Line = Record.Outcome == EOutsideRunOutcome::Rescued
+					? FString::Printf(TEXT("%s went for a float (%s): hauled back in by the crew%s"), *Record.Who, *Why,
+						Record.bTugTurnedBack ? TEXT(" just as the tug arrived. The tug turned around, disappointed.") : TEXT("."))
+					: (Record.bPassenger
+						? FString::Printf(TEXT("%s went for a float (%s): towed home by Gopher Recovery Tug #7. %s"), *Record.Who, *Why,
+							Record.bStowaway ? TEXT("Furious. No ticket, nothing to refund.") : TEXT("Furious. Fare refunded."))
+						: FString::Printf(TEXT("%s went for a float (%s): towed home by Gopher Recovery Tug #7. Invoiced."), *Record.Who, *Why));
+			}
+			if (Record.JettisonPenalty > 0)
+			{
+				Line += FString::Printf(TEXT(" Wrongful jettison penalty $%d."), Record.JettisonPenalty);
+			}
 			if (Record.RescueBonus > 0)
 			{
 				FRunMoneyLine& Bonus = Summary.Bonuses.AddDefaulted_GetRef();
@@ -1102,7 +1156,7 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 		for (const FRunPassengerLine& Line : Summary.Passengers)
 		{
 			OutLines.Add(FString::Printf(TEXT("  %s: %s | tumbles %d | mood %d %s x%.2f | fare %s"), *Line.Label,
-				Line.bFetchedByTug ? TEXT("fetched by tug (fare refunded)") : Line.bTowedFromSpace ? TEXT("towed back from space (fare refunded)") : (Line.bFlew ? TEXT("flew") : (Line.bLeftBehind ? TEXT("left at the gate") : TEXT("did not fly"))),
+				Line.bJettisoned ? TEXT("jettisoned by the lever (fare refunded)") : Line.bFetchedByTug ? TEXT("fetched by tug (fare refunded)") : Line.bTowedFromSpace ? TEXT("towed back from space (fare refunded)") : (Line.bFlew ? TEXT("flew") : (Line.bLeftBehind ? TEXT("left at the gate") : TEXT("did not fly"))),
 				Line.Tumbles, Line.Mood, *UPassengerManifestComponent::GetMoodBandName(Line.MoodBand), Line.MoodMultiplier,
 				*TTMPayoutHelpers::PayoutMoney(Line.Fare)));
 		}
@@ -1110,9 +1164,11 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 	// Stage 8: stowaways, apart from the passengers
 	for (const FRunStowawayLine& Line : Summary.Stowaways)
 	{
-		OutLines.Add(FString::Printf(TEXT("Stowaway %s (%s): %s%s"), *Line.Label, *UTicketCheckComponent::GetStowawaySpotName(Line.Spot),
+		OutLines.Add(FString::Printf(TEXT("Stowaway %s (%s): %s%s%s"), *Line.Label, *UTicketCheckComponent::GetStowawaySpotName(Line.Spot),
 			*UTicketCheckComponent::GetStowawayStateName(Line.State),
-			Line.bFined ? *FString::Printf(TEXT(" | found by depot security, fine %s"), *TTMPayoutHelpers::PayoutMoney(Line.Fine)) : TEXT(" | caught, no fine")));
+			Line.bFined ? *FString::Printf(TEXT(" | found by depot security, fine %s"), *TTMPayoutHelpers::PayoutMoney(Line.Fine)) : TEXT(" | caught, no fine"),
+			Line.bJettisoned ? *FString::Printf(TEXT(" | jettisoned (%s), bounty %s"), Line.Offer == EStowawayOffer::Refused ? TEXT("refused a ticket") : TEXT("no offer"),
+				*TTMPayoutHelpers::PayoutMoney(Line.Bounty)) : (Line.Offer == EStowawayOffer::Refused ? TEXT(" | refused a ticket") : TEXT(""))));
 	}
 	if (Summary.HazardPay > 0)
 	{

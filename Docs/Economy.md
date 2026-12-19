@@ -15,7 +15,9 @@ timeline (18 Dec 2026, see "Stage 13: shore leave and the round-up"): late fee 2
 11 rear door blowout on the 26 m ship checked against Jake's three rescue rules (18 Dec 2026, see "Stage 11: the rear
 door blowout and the rescue"): every deliberate route loses, no money change, the event rows added to the CSV; stage 8
 ticket check and stowaway checked as built (18 Dec 2026, see "Stage 8: the ticket check and the stowaway"): fine 400
-confirmed, Ticket Check +1 min on passenger and mixed runs, M2 still holds.** Covers one cargo run ("Depot
+confirmed, Ticket Check +1 min on passenger and mixed runs, M2 still holds; stage 9 ticket offer and Express
+Disembarkation checked as built (19 Dec 2026, see "Stage 9: the ticket offer and Express Disembarkation"): every
+number matches, no money change, the P1 no-farming rules and M2 hold.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -578,8 +580,9 @@ Stowaways get no report, no tow fee and no rescue bonus: they were never on the 
 4. **Outcome order** (P4, P4b), money one passenger brings to the run: belted and Happy **853** > unbelted but Fine
    **775** > thrown from the seat **459** (typical, Uneasy; 653 even if the mood fully recovers, 32 if Furious) > towed
    **-350** / fetched **-400** > left at the gate **-500**.
-5. **Parity with cargo** (P5-P5c): best possible net 2,500 on both; perfect run 2,960 vs 2,850 (+4%); clean crews
-   average 2,641 vs 2,436 (+8%) with 2 players.
+5. **Parity with cargo** (P5-P5d): best possible net 2,500 on both; perfect run 2,960 vs 2,850 (+4%); clean crews
+   average 2,641 vs 2,436 (+8%) with 2 players. Since stage 9 (19 Dec 2026) P5c leaves out the stowaway's walk-up fare
+   (a side job on half the runs, like a gig) and P5d caps it at 10% of a clean run (168, 6.9%).
 6. **Cargo-style fee rules** (P6-P10): thrown 200 > launch slot fee 150; every lost-luggage fee > boarding late fee 250;
    left at the gate > boarding late fee; overboard > gate per bag type; the tug fetch (400) > the shore leave fee (200),
    so waiting for a straggler always beats leaving them.
@@ -594,6 +597,9 @@ Stowaways get no report, no tow fee and no rescue bonus: they were never on the 
 10. **The stowaway is worth hunting, and holding its hand is no trick** (P22-P22c, 18 Dec 2026): taking the security
     fine loses about 320 a run to hunting it; leading a caught stowaway to the clamp instead of seating it loses 55-157.
     See "Stage 8: the ticket check and the stowaway".
+11. **The ticket offer is no loophole** (P1f, 19 Dec 2026): starting an offer and levering the stowaway out while it
+    thinks (bounty 50, never fined) loses about 640 to waiting for the answer. See "Stage 9: the ticket offer and
+    Express Disembarkation".
 
 ### Sim results (2 players, 20,000 runs, seed 1, Must and Should)
 
@@ -2487,6 +2493,94 @@ gameplay-coder (new CSV rows only; the C++ already has these values):
 
 editor-operator: nothing for the economy.
 
+## Stage 9: the ticket offer and Express Disembarkation (19 Dec 2026)
+
+`Docs/PassengerExtras_Plan.md` section 6 and gameplay-coder's build notes (`claude/passenger-stage9`, commit 333f680).
+**No money number changes.** The CSV rows now name the built fields and are marked Built.
+
+### The built numbers against the CSV and the sim
+
+| Line | CSV | Built (C++) | Sim | Match |
+| --- | --- | --- | --- | --- |
+| Walk-up fare | 500 x `ContractPayMultiplier` x the buyer's band | `WalkUpFare` 500; `PayoutComponent`: `WalkUpFare x ContractPayMultiplier`, then x the band (`bWalkUp` entry) | the same, from mood 60 (+ smooth flight left, + shore leave, - witness) | yes |
+| Buyer's start mood | **60** (new row `WalkUpStartMood`) | `WalkUpStartMood` 60 | 60 | yes |
+| Buy chance | 0.8 | `WalkUpBuyChance` 0.8 | 0.8 | yes |
+| Bounty | 200 refused / 50 no offer (or still thinking) / 0 after a buy | `ServerNoteJettisoned` | the same | yes |
+| Recharge per lever cycle | 100 / 250 / 500 / 1,000, then 1,000 | `LeverRechargeFee1-4` | `recharge()` | yes |
+| Wrongful jettison | 500, 150 if rescued; the fare refunded; one per jettison | `ServerSettleJettison` (billed on return) | P1 chain search | yes |
+| Witness | -15 per cycle that puts someone out, every passenger aboard and not in the hold | `InFlightEventComponent`: skips passengers inside the hold, replaces the blowout's -5 | **was 50% of the cabin; now all of it** | fixed in the sim |
+| Thinking beat | 3 s (new row `TicketOfferThinkSeconds`) | 3 s | the lapse route | yes |
+
+**`Bounty.NoOffer`:** the value is 50; the 100 is in `placeholder_before` (the plan's old value, cut on 16 Dec so a
+no-offer jettison nets -50 against the 100 recharge). That column is right; its `lives_in` now says so.
+
+**What changed in the sim (`passenger_sim.py`, `--stowaway stage9`, now the default):** the stage 9 offer follows the
+stage 8 hunt (it needs a caught stowaway; was a flat `stow_found` roll) and the `StowawayChance` 0.5 roll; the buyer pays
+x its band; every cabin passenger takes -15 a lever cycle; a sealed cycle vents the hold's loose bags (half the loose
+bags lie there). New strategy "offer, then lever it out while it thinks (the lapse)", rule **P1f**.
+
+### The money calls
+
+- **Refund at the ejection, penalty on return, one penalty per jettison:** a paying passenger out by the lever costs
+  the fare (775 x band), the report 150, the recharge (100+), -15 to every witness, then 500 (towed, plus the 200 tow) or
+  150 (rescued): well below zero in every case (P1's chain search). A second pull on the same passenger before
+  the first penalty is settled adds no second penalty (`bJettisonPenaltyPending`), but it adds a recharge (250+), a
+  report is not refiled, and it is never a gain.
+- **"A paying passenger still outside at mission end is never billed the penalty, the refund stands": not
+  exploitable.** The lever is refused outside Flight, and from Arrival on the tug collects anyone adrift at once
+  (`OutsideStateComponent`: "arrival: collected at once"), which settles the penalty. Only a mission that ends early (a
+  host quit or abort) skips it, and even then the crew has lost the fare, the report and the recharge: the missing 500
+  only shrinks a loss. Leave it as a known limit.
+- **"Starting an offer marks it caught, so it is never fined": no dodge.** The offer can only start on a stowaway that is
+  already caught (led, carried, seated, or Caught/Seated), and a caught one is not fined in stage 8 either. What the
+  offer adds is that it never bolts again, so a refuser let go walks to a seat instead of running. The only "lapse" is a
+  lever pull inside the 3 s think: it pays the no-offer bounty 50 against the 100 recharge and loses the walk-up's
+  80% chance. In the sim (stowaway forced): **2,424 against 3,068** for waiting and seating a refuser (-644; solo -677,
+  4 players -640). Rule **P1f**. A stowaway jettisoned **without** an offer and towed back loose can still be fined 400
+  (known limit 3); the sim leaves that out (the farmer's best case), so the no-offer routes are even worse in the game.
+
+### Results (blowout on half the runs, a stowaway on half the passenger runs)
+
+| | Stage 8 alone | **Stage 9 (as built)** |
+| --- | --- | --- |
+| Passenger, 2 players: clean / sloppy / chaotic | 2,619 / 982 / -1,462 | **2,784 / 1,045 / -1,464** |
+| Passenger, solo | 2,550 / 850 / -1,581 | 2,714 / 912 / -1,583 |
+| Passenger, 4 players | 2,611 / 941 / -1,606 | 2,778 / 1,004 / -1,609 |
+| Clean EXEMPLARY / sloppy ADEQUATE / chaotic SEE ME (2 players) | 87% / 59% / 96% | 88% / 58% / 96% |
+| Walk-up fare, a clean crew's average over all runs | - | 168 (167 solo) |
+| Clean vs cargo per run: solo / 2 / 4 players (with the walk-up) | +15% / +8% / +7% | +22% / +14% / +14% |
+| The same without the walk-up (P5c) | | +14% / +7% / +7% (Must only +14%, solo +15%) |
+| M2 per minute, clean pair: mixed / cargo / passenger | 230 / 208 / 155 | **230 / 208 / 164** (4 players 231 / 208 / 165; solo passenger 160) |
+| Damage sim, passenger after the field (2 players) | 2,602 / 560 / -2,265 | 2,765 / 621 / -2,260 |
+| Stowaway policies (forced, clean pair): offer and seat a refuser / offer and jettison a refuser / jettison with no offer / seat with no offer / never look / reel-and-repeat x3 | | 3,068 / 3,046 / 2,425 / 2,664 / 2,265 / 2,764 |
+
+On a run with a stowaway a clean crew now gains about 250 against a run without one (caught 81%, buys 80%, about 530 a
+sale, less the fine on the 19% it misses), where stage 8 alone cost them 80. Sloppy and chaotic crews gain less (they catch it less), so the stowaway widens
+the gap between a good crew and a bad one, which is what a job should do.
+
+**P1 holds** (the chain search is unchanged: the only chain above zero is the sanctioned one, +100, less than the 500
+walk-up fare; the best other -50; reel-and-repeat 2,764 against 3,068). **M2 holds** (230 against cargo 208; passenger
+runs are still the slowest earners per minute, now 79% of cargo's rate).
+
+**P5c, the call [Claude, 19 Dec 2026]:** with the walk-up fare in, a clean solo crew's passenger run is 22% above solo
+cargo per run (Must only +21%, solo +23%), past the 20% band. The walk-up is the pay for a side job on half the runs
+(find, catch, sell), like a gig, so parity is now judged on the run without it (P5c: +7% to +15%, all inside), and a new
+**P5d** caps what the job adds at 10% of a clean run (168, 6.9-7.9%). Per minute passenger runs stay well under cargo,
+so no run type dominates. The alternative was a walk-up fare of about 300 (+100 a stowaway run less; P1b and P10 would
+still hold), which would make catching a stowaway feel much less worth it.
+
+All runs pass: passenger 39/39 at 1, 2 and 4 players, 38/38 with `--must-only` (1 and 2 players), 15/15 with
+`--stage7`, 39/39 with `--stowaway stage8`; mixed 14/14 at 2 and 4 players (solo 7/7); damage 65/65 at 1, 2 and 4
+players; the reward loop 9/9.
+
+### What has to change (stage 9)
+
+gameplay-coder: nothing; the CSV rows match the C++ (two new rows, `WalkUpStartMood` 60 and `TicketOfferThinkSeconds`
+3, are the built defaults). Keep: the bounty set once per stowaway when it goes out; the penalty settled when the person
+is back (the Arrival sweep settles it); the offer only on a caught stowaway.
+
+editor-operator: nothing for the economy.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -2684,7 +2778,17 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     No bonus recommended: it would raise the best possible net.
 78. **Passenger runs earn 75% of cargo's rate per minute** (155 vs 208 with the 0.5 chance; was 80%), mostly
     because of the extra minute, a little the fine. Per run they are 6% above. Watch it in playtests; if passenger runs feel underpaid, the fix is the run length
-    (a shorter Ticket Check, 30-40 s, is enough for the punching), not a fare raise.
+    (a shorter Ticket Check, 30-40 s, is enough for the punching), not a fare raise. Since stage 9 (19 Dec 2026): 164
+    vs 208 (79%), the walk-up fare helps.
+79. **Stage 9: every built number matches, no money change** (19 Dec 2026). Walk-up 500 x pay multiplier x band from
+    60, buy 80%, bounty 200 / 50 / 0, recharge 100 / 250 / 500 / 1,000, wrongful jettison 500 / 150, witness -15 a cycle.
+    P1 and M2 hold. `Bounty.NoOffer`'s 100 is its `placeholder_before`, not a second value.
+80. **The walk-up fare is a side job, judged apart (P5c/P5d).** With it, clean solo passenger runs are 22% above solo
+    cargo per run; without it 14%. It adds 168 a run on average (7%). Keep 500 (recommended) or cut to about 300 if
+    passenger runs should match cargo per run with the stowaway in.
+81. **Neither known limit is exploitable:** a passenger outside at an early mission end skips the 500 penalty, but the
+    fare, report and recharge are already lost; an offer can only start on a caught stowaway, and the lapse route loses
+    about 640.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

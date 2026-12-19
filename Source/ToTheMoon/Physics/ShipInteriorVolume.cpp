@@ -424,14 +424,28 @@ void AShipInteriorVolume::StartDraft(const FVector& DoorwayCentre, const FVector
 	}
 	NetState.bDrafting = true;
 	NetState.bDraftBurst = bBurst;
+	NetState.bDraftStartVented = TTMEvaAccess::IsHoldVented(this);
 	NetState.DraftStartServerTime = GetMotionTime();
 	NetState.DraftDoorwayCentre = DoorwayCentre;
 	NetState.DraftOutwardDir = Outward;
 	NextBodyRefreshTime = 0.0;
 	RefreshBodies();
 	ForceNetUpdate();
-	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft started (%s) at %s, outward %s, %d body candidate(s)"),
-		bBurst ? TEXT("burst, then steady") : TEXT("steady"), *DoorwayCentre.ToCompactString(), *Outward.ToCompactString(), CachedBodies.Num());
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft started (%s) at %s, outward %s, %d body candidate(s)%s"),
+		bBurst ? TEXT("burst, then steady") : TEXT("steady"), *DoorwayCentre.ToCompactString(), *Outward.ToCompactString(), CachedBodies.Num(),
+		NetState.bDraftStartVented ? TEXT(", the hold already vented (quiet)") : TEXT(""));
+}
+
+bool AShipInteriorVolume::IsDraftQuietByVent(double Now) const
+{
+	if (!NetState.bDrafting || !TTMEvaAccess::IsHoldVented(this))
+	{
+		return false;
+	}
+	// The lever vents the hold in the same frame its burst starts the draft: that burst is the air leaving, so it blows for
+	// its BurstSeconds; the steady draft after it is quiet. A hold vented before the draft (the cycle) is quiet at once.
+	const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
+	return NetState.bDraftStartVented || !bInBurst;
 }
 
 void AShipInteriorVolume::StopDraft()
@@ -889,7 +903,7 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 	// Ship layout pass (the hold is the airlock): the CYCLE pumps the hold down before the rear door opens, so while it is
 	// vented there is no air to blow anything out; with the inner door sealed a pop drafts only the hold.
 	float DraftAccelG = 0.f;
-	const bool bDraftVented = NetState.bDrafting && TTMEvaAccess::IsHoldVented(this);
+	const bool bDraftVented = IsDraftQuietByVent(Now);
 	const bool bDraftHoldOnly = NetState.bDrafting && !bDraftVented && TTMEvaAccess::IsHoldSealedOff(this);
 	if (NetState.bDrafting && !bDraftVented)
 	{
@@ -1458,7 +1472,7 @@ float AShipInteriorVolume::ComputeCameraScale(double Now) const
 		const FShipShakeParams& Shake = NetState.Shake;
 		Scale += ComputeShakeEnvelope(Shake, Now - NetState.ShakeStartServerTime) * Shake.Intensity * Shake.CameraShakeScale;
 	}
-	if (NetState.bDrafting && !TTMEvaAccess::IsHoldVented(this))
+	if (NetState.bDrafting && !IsDraftQuietByVent(Now))
 	{
 		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
 		Scale += bInBurst ? DraftTuning.CameraBurstScale : DraftTuning.CameraSteadyScale;

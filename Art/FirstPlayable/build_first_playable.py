@@ -4537,6 +4537,10 @@ refit_meshes()
 STAGE8_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_stage8.py')
 exec(compile(open(STAGE8_PY, encoding='utf-8').read(), STAGE8_PY, 'exec'))
 stage8_meshes()
+# ================================================================ 22. PASSENGER STAGE 9 (ticket offer, Express Disembarkation): Art/FirstPlayable/build_stage9.py
+STAGE9_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_stage9.py')
+exec(compile(open(STAGE9_PY, encoding='utf-8').read(), STAGE9_PY, 'exec'))
+stage9_meshes()
 
 SECTION = 'Kit'
 
@@ -4560,6 +4564,7 @@ lounge_post_build()                             # lounge: tris against the brief
 blowout_post_build()                            # stage 11: tris against the brief, labels, the tile and board numbers, placements
 refit_post_build()                              # cabin refit: tris against the brief, labels, placements
 stage8_post_build()                             # stage 8: tris against the brief, labels, the punch on its hook, sockets
+stage9_post_build()                             # stage 9: tris against the brief, labels, sockets, the lever's travel, the book on its hook
 
 # ================================================================ preview layouts
 
@@ -5721,6 +5726,7 @@ lounge_previews()                               # lounge: the set on the berth, 
 blowout_previews()                              # stage 11: the kit in the hold, a lineup studio, floaters and the tug in space (render-hidden)
 refit_previews()                                # cabin refit: the service bay, the jump seats, the crank check, a studio (render-hidden)
 stage8_previews()                               # stage 8: the board, punch, passes, the stowaway on the mannequin, the case (render-hidden)
+stage9_previews()                               # stage 9: bulkhead A with the lever panel, the panel states, the book, the stowaway's beats (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6318,6 +6324,8 @@ if not ONLY or ONLY == 'Refit':
     refit_renders()                         # cabin refit: 43_CabinRefit
 if not ONLY or ONLY == 'Stage8':
     stage8_renders()                        # stage 8: 46_Stage8
+if not ONLY or ONLY == 'Stage9':
+    stage9_renders()                        # stage 9: 47_Stage9
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

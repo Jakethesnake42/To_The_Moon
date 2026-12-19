@@ -1227,6 +1227,100 @@ state, the burst state (stage 11's struct with a `Lever` or `Interlock` source).
 `AirlockRefill`, `AirlockStatus` (gauge, cycles this mission, next fee). HUD debug line:
 `Lever: gauge 41/60 s | cycles 1 (next 250) | interlock OPEN`.
 
+### Build notes and calls (gameplay-coder) [Decided by Claude, 19 Dec 2026]
+
+**Where the code is**
+- `Passengers/WalkUpTicketBook` (new): a repair tool of kind `TicketBook` (0.4 kg, lost value 0) on hook B of the
+  purser's board (`Home_TicketBook`). Without the art, the placeholder book hangs at board local (2.6, -10, 35).
+- `EVA/ExpressDisembarkationLever` (new): an `APreflightControlBase` with the guard, the lever, the gauge needle, the
+  INTERLOCK tile and placeholder words. The look is in the art brief's panel frame (+X out of the wall, +Z up).
+- `AEvaAirlock`: `GetLeverRefusal`, `ServerLeverCycle`, `ServerLeverRefill`, the replicated `FEvaLeverNetState`
+  (refill times, cycles, last fee, auto cycle-in time, lever down) and the HUD and debug lines.
+- `UInFlightEventComponent`:
+  - `EBlowoutSource` gains `Lever` and `Interlock`, started by `ServerStartLeverBurst`;
+  - the people pull gets the matching `ETTMPullSource`;
+  - the rear door pops for every source except the pre-flight pop.
+- `UPassengerManifestComponent`: `ServerStartTicketOffer` (the thinking timer, then the roll), `ServerNoteJettisoned`
+  (bounty or refund plus a pending penalty) and `ServerSettleJettison` (bills the penalty when they are back).
+
+**Calls**
+1. **Placement:** the panel goes above the CYCLE twin, per `Docs/Art/Brief_Stage9_Lever.md` section 2: world (110, -1625,
+   273), yaw -90, or bulkhead A's `ExpressLever` socket. The spot "beside the CYCLE twin" in this section went to the
+   docking station on 18 Dec.
+2. **Refusal order:** nav mode first, then "the hold is already open to space" (door open, cycling, hatch open, vented, a
+   burst running), then the blowout warning ("The rear door alarm is already sounding. Hang on to something."), then the
+   gauge. The warning check is new: the blowout's burst is coming anyway.
+3. **Sealed cycle:**
+   - the door pops (the built pop: bang, jolt, burst draft), then the airlock goes to HatchOpen, the hold is vented, and
+     the door is not slid open again;
+   - the stage 11 steady draft wind does not loop afterwards (the hold is as after a CYCLE out);
+   - the auto cycle-in is due 30 s later; while a CYCLE refusal holds (a line out past the door, someone in the
+     doorway), it tries again every 2 s;
+   - any CYCLE in cancels it. CYCLE in is refused while the burst still blows ("The draft holds the door").
+4. **Interlock cycle:** the airlock stays Pressurised with the rear door open, as after a blowout: there is no auto
+   cycle-in, and CYCLE or the door button shuts it.
+5. **The lever's down state** (`bLeverDown`) lasts until the hold is back at pressure with the rear door shut; then the
+   lever returns. A lever cycle never uses up the run's scheduled blowout: its checks wait for the door to be shut.
+6. **Witnesses:** in a lever or interlock round, -15 (`MoodWitnessJettison`) replaces the blowout's -5 for each
+   passenger aboard and not inside the hold, once per cycle that put someone out.
+7. **Bounty:** set when the stowaway goes out, once per stowaway: 200 after a refusal, 50 with no offer or one still
+   being thought over, 0 after a buy (it is a passenger then). It is listed under Bonuses.
+8. **Wrongful jettison:**
+   - the fare is refunded when they go out, and the penalty is billed when they are back (150 rescued, 500 towed);
+   - each jettison bills one penalty;
+   - category Passengers, "Wrongful jettison: P-02 Mrs. Ploom (rescued, fare refunded)".
+9. **Buy:**
+   - the stowaway pawn moves off the stowaway list onto the passenger list (a new entry, `bWalkUp`). Its stowaway entry
+     stays as `Bought` and is skipped for souls and on the results;
+   - its ticket is verified by the seller, and it shows the punched pass after the cash wad;
+   - mood 60, and it is no longer a stowaway (spacewalk report and tow fee apply);
+   - seated: buckled at once. Standing: it walks to its seat (else the nearest free one) and buckles when it sits. Led:
+     it buckles when it is sat down;
+   - it is never fined at the clamp.
+10. **Offer:**
+    - allowed on a stowaway that is caught: seated once, led, carried, seated now, or state Caught or Seated;
+    - starting the offer marks it caught (it never bolts again);
+    - in flight only (Launch to Arrival);
+    - if it is outside or removed when the 3 s end, the offer lapses (None, no answer).
+11. **Sulk:** a refuser let go inside the hold sulks 5 s (`Sulk` goal, replicated `bSulking`), then walks to its seat. It
+    sulks again only after it is taken by the hand or picked up again.
+12. **Beats:** all procedural, every machine, from the replicated offer state:
+    - Thinking: the 1-2-3 dot bubble, the four pats and `SFX_PocketPat`;
+    - Bought: the hat lift, `SM_Stowaway_CashWad` on PassHand to 2.0 s, then the punched pass to 3.5 s, `SFX_WalkUpFare`;
+    - Refused: a 35 degree turn and a 5 degree lean back for 3 s;
+    - Sulk: the turn plus a 1 degree sway;
+    - no arms-folded pose yet (a Should).
+13. **Hats on the bubble:** while the bubble is on, every passenger's hat moves to the bubble's `HatTop` socket (the
+    stowaway's rolled 8 degrees). Nothing moves until the bubble mesh has the socket.
+14. **Sounds** (soft, with fallbacks):
+    - `SFX_ExpressAlarm` / `SFX_InterlockAlarm` (fall back to `SFX_AirlockBuzz`), stopped on release;
+    - `SFX_GuardFlip` (falls back to `SFX_ButtonPress`; 0.85 pitch on the drop);
+    - `SFX_ClampClunk` at the fire, `SFX_FullDing` when the tank is full;
+    - `SFX_ExpressFwoomp` (falls back to `SFX_HoldDoorBang`) at the door, plus muffled 2D in the sealed cabin;
+    - `SFX_ExpressJingle` (falls back to `SFX_PAChime`) 0.6 s later carries Gibby's line, "Gopher Spacelines thanks you
+      for flying with us!".
+15. **Results:** "Disembarked early. Very early." only follows the line that says they are safe: "Vandersnoot took the
+    Express Disembarkation: picked up by Gopher Recovery Tug #7, unharmed. Disembarked early. Very early. Fare refunded."
+    A towed stowaway's line ends "Declined our fare. Accepted our tug."
+16. **The bought wad and pass are held up** [Decided by Claude, 19 Dec 2026, from the 2P editor round]. In the seat the
+    right hand rests inside the armrest, so a prop on `PassHand` cannot be seen from the aisle or the front. During the
+    buy beats (the wad from 0.8 to 2.0 s, then the punched pass to 3.5 s) each one is placed 30 cm in front of the chest
+    bone (`spine_05`, else `spine_03`) and 10 cm toward the seat's stand side. It turns 35 degrees from facing front
+    toward that side, so a face reads from the front and from the aisle. After the beat the pass goes back to the hand at
+    identity, as any punched pass. This runs on every machine from the replicated offer state, the same clock as the
+    other beats. It places the prop only: the hand doesn't move (no AnimBP), so the prop floats at chest height.
+17. **Stowaway ids:** each stowaway gets the next id from the run's stowaway manifest (S-01, S-02, ...). A buyer keeps
+    its line, so a later `StowawaySpawn` never reuses S-01.
+18. **The Express gauge needle** runs -135 (empty) to +135 (full) about the `GaugeNeedle` socket's face normal. That is
+    the opposite way to the dock dials, because the socket frame is turned.
+
+**Known limits**
+- A paying passenger still outside when the mission ends (no tug pickup, no rescue) is never billed the penalty. The
+  refund stands.
+- The offer's "faces the offerer" turn is not built: offerer is not replicated.
+- A stowaway with no offer, bolting when it goes out and towed back uncaught, can still be fined at the clamp (stage 8's
+  rule).
+
 ### Tests (2-player PIE)
 
 1. Force a buy: walk-up fare on the results, the new passenger has a mood face.
@@ -1245,6 +1339,35 @@ The lever with its guard, the air gauge, the INTERLOCK lamp, the EXPRESS DISEMBA
 "thinking" and pay / refuse animations, the Express Disembarkation jingle and *fwoomp*, Gibby's "Thank you for flying
 with us!".
 
+
+### Playtest checklist (stage 9, reviewer-qa, 19 Dec 2026)
+
+Solo (a passenger run with a stowaway; `StowawaySpawn` if the roll misses):
+- Catch the stowaway, take the walk-up ticket book from the hook board, hold Use on it for 1 s: it pats its pockets for 3 s with dots in the bubble, then buys (hat, wad, punched pass, "One ticket, please") or refuses (turns away). Use `OfferRoll Buy` and `OfferRoll Refuse` to see both. Check the buyer buckles itself, shows on SOULS ABOARD and the clipboard, and the results show "Walk-up fare" near 425 at Content.
+- Offer to one still hidden or running, one already asked, in Launch, and outside the ship: each is refused with a message.
+- Refuser let go in the hold: sulks 5 s, seal the inner door, pull the lever (2 s hold). Bounty 200 and recharge fee 100 on the results. Pull again later in the run: fee 250, no second bounty.
+- Lever while docked, in launch, with the rear door open, during the blowout warning, and within 60 s of the last pull: each refused with a buzz and a line, the 2 s hold does not start.
+- Wait 30 s after a sealed pull: the hold cycles itself in and the lever goes back up. Stand clipped out past the door: it waits and retries.
+- A paying passenger in the hold when the lever goes: fare refunded, penalty 150 if you rescue, 500 if you tow, nothing extra for a rescue bonus. Check the loose cargo billing.
+
+Two players:
+- One offers, the other watches from across the cabin: the pocket pats, dots, hat and wad show on both screens at the same time; the lever's needle, lamp and fwoomp match on the client.
+- The client pulls the lever while the host holds the stowaway or stands in the hold. Both see the burst, the client gets the buzz when refused.
+- Lever with the inner door open (red lamp): the whole ship vents, passengers in the cabin go out, witness mood -15 shows on the rest.
+- Join late (after a pull): the gauge, lamp and cycle count are right; check Gibby's jingle does not play on join.
+
+With lag (200 ms, 2 percent loss):
+- The 2 s hold with a client far from the host: no double pull, no free pull on a refused lever. The bounty and the fee appear once.
+- Offer beats on a client when the buy lands: the passenger is not left in a half-turned pose, the pass is not stuck in the hand.
+
+Try to break it:
+- Offer a ticket and yank the stowaway out of the hold and pull the lever inside the 3 s think: no answer, bounty 50 not 200.
+- Throw the stowaway out of the rear door repeatedly: one bounty only, and each lever cycle still costs a fee.
+- Pull the lever at the moment the scheduled blowout is due (about 20 s into In-flight Events): does the blowout still come? (Known risk: it can be dropped.)
+- Pull the lever while someone is carrying cargo or a passenger through the doorway, while a crew member is on a clipped line out the door, or with someone mid-CYCLE.
+- Disconnect the client who is mid-hold on the lever, or the one who offered the ticket during the 3 s think: no stuck think state, no stuck lever.
+- Jettison a walk-up buyer and a normal passenger, rescue them, re-seat them: the fare stays refunded, no rescue bonus.
+- Spend money (the shop) at the same moment as a pull: the balance matches the ledger.
 ---
 
 ## 7. Shared pieces
@@ -1596,3 +1719,9 @@ None block the build; each has a default above.
 - **It slips past at the reveal.** For the 4 s second wind right after a reveal (toilet or rack), the stowaway can slip past crew: it ignores crew collision, and its routes may pass close to them ("Pardon me! Coming through!"). One crew member at the hiding spot can't catch it there. The chase starts at the reveal, and boxed in or cowering only counts once the second wind is over. It rewards a second crew member waiting down the aisle.
 
 **Stage 8 status [19 Dec 2026]: built and tested in 2P PIE (0 lag and 200/2), retest rounds 1-9.** Known limit, left for the playtest: bags the stowaway shoves out of the rack can land under a crew member who is standing at the rack. That causes 30-60 cm client corrections at 0 lag (4 of 10 runs in rounds 8-9; none at 200/2). This is physics-netcode's area: loose bag contact with predicted players.
+
+**Stage 9 call after the economy check [Claude, 19 Dec 2026]:** the walk-up fare is a side job, like a gig. It stays at 500. The passenger vs cargo per-run band (P5c) is judged without it, and a new rule (P5d) caps what it adds at 10% of a clean run (it adds 7-8%). Cutting the fare to about 300 would keep P5c as it was, but catching a stowaway would feel much less worth it (Economy.md items 79-81).
+
+**Stage 9 calls after the review [Claude, 19 Dec 2026]:**
+- A lever or interlock burst that is still running when the run's blowout check comes due no longer drops the blowout. The check waits and retries like a failed condition, until its last try (`ServerTryStartWarning`). Built, compiled, not yet run in the editor; it's on the playtest checklist ("a pull at the scheduled blowout time").
+- The interlock pull keeps no auto cycle-in, as the spec says: the door button or the stage 11 CYCLE shuts it. A crew that leaves the rear door open can't pull again until they shut it. That is the punishment for pulling with the inner door open.

@@ -197,6 +197,14 @@ struct FRunPassengerLine
 	/** Stage 8: their ticket was punched in flight (no money either way). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	bool bVerified = false;
+
+	/** Stage 9: a caught stowaway who bought a walk-up ticket (BaseFare is the walk-up fare). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bWalkUp = false;
+
+	/** Stage 9: put out by the Express Disembarkation lever or the interlock (fare refunded; the penalty is on the ledger). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bJettisoned = false;
 };
 
 /** Stage 8: one stowaway on the results, listed apart from the passengers (no fare; the fine is on the ledger). */
@@ -223,6 +231,17 @@ struct FRunStowawayLine
 
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 Fine = 0;
+
+	/** Stage 9: the walk-up ticket offer (None, Thinking, Refused; Bought ones are on the passenger list instead). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EStowawayOffer Offer = EStowawayOffer::None;
+
+	/** Stage 9: put out by the lever or the interlock, and the bounty it paid (Bonuses). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bJettisoned = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 Bounty = 0;
 };
 
 /**

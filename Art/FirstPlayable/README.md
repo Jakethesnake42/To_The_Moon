@@ -2241,6 +2241,43 @@ StowawayScamper).
   rounded r 1 (`_fillet`). The stowaway previews show Review 1 D (the
   HatMesh 3 cm forward, 2 lower, pitch -6: `HAT_STOW_*`). Import `--set Stage8Coat`.
 
+## Stage 9: the ticket offer and Express Disembarkation (passenger stage 9; built 19 Dec 2026; new assets imported headless, the board and two sockets in the editor)
+
+Brief `Docs/Art/Brief_Stage9_Lever.md`. Code: `build_stage9.py` (section 22, exec'd after `build_stage8.py`). Rebuild and
+render `47_Stage9.png` (+ `_Gray`): `blender -b --factory-startup --python build_first_playable.py -- <out> --only Stage9`
+(`STAGE9_NORENDER=1` skips the sheet; the stowaway previews use `Manny_Simple.fbx` as stage 8). Thinking stickers:
+`python build_thinking_icons.py` (Pillow; also `Renders/47_Stage9_Thinking.png`). Sounds: `Tools/Audio/synth_sfx.py` /
+`import_sfx.py` (ExpressAlarm, InterlockAlarm, GuardFlip, ExpressFwoomp, ExpressJingle, WalkUpFare, PocketPat).
+
+- **Lever panel** `SM_Cabin_ExpressPanel` (80 x 64): pivot the back plate centre on the wall, +X out, +Z up; on bulkhead
+  A's `ExpressLever` socket = world (110, -1625, 273) yaw -90. UE-local sockets (cm): `GuardHinge` (7, -24, 21) rot 0
+  (the guard opens at pitch +95); `LeverPivot` (8.2, -24, -24) yaw 180 (its +X into the wall, +Y toward the door, so
+  pitch +90 fires the lever out toward the reader); `GaugeNeedle` (4.7, 26, -15) and `Lamp_Interlock` (3.6, 4, -14) in
+  the kit's lens convention (imported as P 90, Y 180, as the CYCLE panel's lamps); `UsePoint` (22, -24, 9). The brief's
+  X +1.6 / +0.6 for the needle and the lamp are read from the back plate's front (X 3). Two UCX boxes (the plate, the gate).
+  The needle is `SM_DockStation_DialNeedle` at scale 1.5, angle = 135 - 270 v about its +Z.
+- **Guard** `SM_Cabin_ExpressGuard`, **lever** `SM_Cabin_ExpressLever` (no collision): measured travel, panel frame: guard
+  shut X 4.5-21.6, v -3..21; open (95) X 5.8-31.1, HF Z 256.5-275.5; lever fired (90) out to X 44.7 at HF Z 212.4-215.6.
+- **INTERLOCK** `SM_Express_Interlock_Sealed` / `_Open` (MI_Palette_Lamp) / `_Off` (MI_Palette): 19.5 x 8.25 at the seat.
+- **Ticket book** `SM_Tool_TicketBook` (12 x 20 x 3.2): pivot the centre, +X out of the front, +Z up; `Grip` (1.25, 2, -5),
+  `Hang` (0, 0, 13.25); one UCX box. The pencil follows the brief's "tip 3 past the inboard edge" (the book's -Y side,
+  toward the board centre) at 30 degrees from horizontal (the text's "25 off vertical" can't put a 9 cm stub under the
+  band with its tip 3 out; the sketch draws it at about 35).
+- **Board** `SM_Cabin_PurserHooks`: `Home_TicketBook` is now the book's own pivot pose (4.6, -10, 35.35) (its `Hang` on hook
+  B's rod top, its back 1 cm off the board), as `Home_Punch` is the punch's. `SM_Cabin_PurserHooks_BookHalo` shares the
+  board's pivot. Import the board in the editor: `--set Stage9Board` (supersedes `Stage8Board`).
+- **Cash wad** `SM_Stowaway_CashWad`: pivot the band centre, +X to the fold, faces +-Y; on `PassHand`. No collision.
+  Review 1 C: the face outline rounds into a U at the fold (r 2.5, both corners) and the portrait oval is 3.4 W x 2.6 H.
+- **Sockets on loaded meshes:** `ExpressLever` on `SM_Ship_BulkheadA` (25, 110, 238) and `HatTop` on `SM_Float_Bubble`
+  (0, 0, 20), both rot 0: `add_stage9_sockets.py` in the editor (no re-import). They are also in `build_ship.py`,
+  `build_blowout.py` and the re-exported FBX.
+- Import: `--set Stage9` (headless; all new assets and the three stickers).
+- Tris: the panel 2,533 and the book 905, against Review 1's raised budgets of 2,600 and 950 (all the text stays).
+- Review 1 A/B (the guard read pink, the sign's orange read yellow): the meshes were already on `MI_Palette`
+  `HazardRed` / `ShuttleOrange`; the preview lamps sat too close to the panel and clipped it. The panel tiles now use
+  `S9_LAMP_BULK` / `S9_LAMP_WALL` lamps at panel height: the guard samples about (234-239, 92-97, 97-101), the swoosh
+  (240, 134, 75) beside the dado's (239, 130, 67).
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

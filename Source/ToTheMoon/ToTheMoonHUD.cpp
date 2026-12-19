@@ -990,6 +990,16 @@ void AToTheMoonHUD::DrawHUD()
 		DrawText(BlowoutLine, BlowoutColor, X, NextY, Font);
 		NextY += 24.0f;
 	}
+
+	// Stage 9: "Lever: gauge 41/60 s | cycles 1 (next 250) | interlock OPEN" (in flight, or once it has been pulled)
+	FLinearColor LeverColor = FLinearColor::White;
+	const FString LeverLine = AEvaAirlock::BuildLeverDebugLine(this, LeverColor);
+	if (!LeverLine.IsEmpty())
+	{
+		DrawText(LeverLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(LeverLine, LeverColor, X, NextY, Font);
+		NextY += 24.0f;
+	}
 #endif
 }
 

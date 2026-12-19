@@ -174,6 +174,77 @@ struct FEvaAirlockTuning
 	 *  pop; plan section 4 "The inner door save"). InnerSealSeconds otherwise. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Inner door", meta = (ClampMin = "0.1", Units = "Seconds"))
 	float InnerSealAgainstDraftSeconds = 4.0f;
+
+	// ---- Stage 9: the Express Disembarkation lever (Docs/PassengerExtras_Plan.md section 6; Data/Milestone4_Passengers.csv
+	// "Airlock") ----
+
+	/** Hold Use on the lever this long to pull it (the guard flips up at the start, the alarm plays through it) (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Lever", meta = (ClampMin = "0", Units = "Seconds"))
+	float LeverHoldSeconds = 2.0f;
+
+	/** After every lever cycle the air gauge empties and refills over this long; the lever is refused until it is full
+	 *  (CSV Airlock.RefillSeconds). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Lever", meta = (ClampMin = "0", Units = "Seconds"))
+	float LeverRefillSeconds = 60.0f;
+
+	/** A sealed lever cycle leaves the hold vented with the rear door open; it cycles itself in this long after, once
+	 *  nobody is clipped out past the door or standing in the doorway (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Lever", meta = (ClampMin = "1", Units = "Seconds"))
+	float LeverAutoCycleInSeconds = 30.0f;
+
+	/** "Airlock and recovery": the recharge fee for the Nth lever cycle in a mission (CSV Airlock.RechargeFee.1-4); every
+	 *  cycle after the fourth costs the fourth again. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Lever", meta = (ClampMin = "0"))
+	int32 LeverRechargeFee1 = 100;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Lever", meta = (ClampMin = "0"))
+	int32 LeverRechargeFee2 = 250;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Lever", meta = (ClampMin = "0"))
+	int32 LeverRechargeFee3 = 500;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Lever", meta = (ClampMin = "0"))
+	int32 LeverRechargeFee4 = 1000;
+
+	/** The recharge fee of the Nth lever cycle this mission (1-based; 4 and up: LeverRechargeFee4). */
+	int32 GetLeverRechargeFee(int32 CycleNumber) const
+	{
+		return CycleNumber <= 1 ? LeverRechargeFee1 : (CycleNumber == 2 ? LeverRechargeFee2 : (CycleNumber == 3 ? LeverRechargeFee3 : LeverRechargeFee4));
+	}
+};
+
+/** Stage 9: the Express Disembarkation lever's state, kept by the airlock (server-owned, replicated). The gauge is the
+ *  refill end time on the server clock, so every machine draws the same needle. */
+USTRUCT(BlueprintType)
+struct FEvaLeverNetState
+{
+	GENERATED_BODY()
+
+	/** The air gauge refills from RefillStartServerTime to RefillEndServerTime (both < 0: full since MissionStart). */
+	UPROPERTY(BlueprintReadOnly, Category = "EVA")
+	double RefillStartServerTime = -1.0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "EVA")
+	double RefillEndServerTime = -1.0;
+
+	/** Lever cycles this mission (the recharge fee ladder) and the last one's fee. */
+	UPROPERTY(BlueprintReadOnly, Category = "EVA")
+	uint8 Cycles = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "EVA")
+	int32 LastFee = 0;
+
+	/** The last cycle fired with the inner door open (the faulty interlock). */
+	UPROPERTY(BlueprintReadOnly, Category = "EVA")
+	bool bLastInterlock = false;
+
+	/** A sealed cycle's automatic cycle in is due at this server time (< 0: none armed). */
+	UPROPERTY(BlueprintReadOnly, Category = "EVA")
+	double AutoCycleInServerTime = -1.0;
+
+	/** The lever stays down (fired) from a cycle until the hold is back at pressure with the rear door shut. */
+	UPROPERTY(BlueprintReadOnly, Category = "EVA")
+	bool bLeverDown = false;
 };
 
 /** The airlock's replicated state (server-owned). */

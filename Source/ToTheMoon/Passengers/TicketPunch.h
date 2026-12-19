@@ -77,4 +77,13 @@ class TOTHEMOON_API APursersHookBoard : public ARepairToolHome
 public:
 
 	APursersHookBoard();
+
+protected:
+
+	/** Stage 9: the book's halo on with the board art (the stage 8 ON ORDER card is gone from the level). */
+	virtual void OnHomeArtApplied() override;
+
+	/** SM_Cabin_PurserHooks_BookHalo at the board's pivot: the book hangs over it; with the book gone it says "book here". */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Repair Tool Home")
+	TObjectPtr<UStaticMeshComponent> BookHalo;
 };

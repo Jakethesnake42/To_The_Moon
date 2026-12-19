@@ -65,6 +65,31 @@ bool TTMEvaDebug::RunServerCommand(APlayerController* PC, const FString& Command
 	Args.TrimStartAndEnd().ParseIntoArrayWS(Words);
 	const FString First = Words.Num() > 0 ? Words[0] : FString();
 
+	// Stage 9: AirlockLever (pull the Express Disembarkation lever now: no hold, no gauge; every other refusal stands),
+	// AirlockRefill (the air tank full now), AirlockStatus (the gauge, the cycles and fees, the interlock)
+	if (Command == TEXT("Lever") || Command == TEXT("Refill") || Command == TEXT("LeverStatus"))
+	{
+		if (!Airlock)
+		{
+			OutLines.Add(TEXT("no AEvaAirlock in the level."));
+			return true;
+		}
+		if (Command == TEXT("Lever"))
+		{
+			FText Refusal;
+			OutLines.Add(Airlock->ServerLeverCycle(PC, Refusal, true)
+				? FString::Printf(TEXT("Express Disembarkation: cycle %d fired (fee %d)."), Airlock->GetLeverState().Cycles, Airlock->GetLeverState().LastFee)
+				: FString::Printf(TEXT("refused: %s"), *Refusal.ToString()));
+		}
+		else if (Command == TEXT("Refill"))
+		{
+			Airlock->ServerLeverRefill(TEXT("AirlockRefill"));
+			OutLines.Add(TEXT("The Express Disembarkation air tank is full."));
+		}
+		Airlock->GetLeverDebugLines(OutLines);
+		return true;
+	}
+
 	if (Command == TEXT("Status"))
 	{
 		AEvaAirlock::GetDebugLines(PC, OutLines);

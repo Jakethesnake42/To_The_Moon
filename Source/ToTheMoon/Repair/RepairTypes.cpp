@@ -52,6 +52,7 @@ namespace ShipRepair
 		case ERepairToolKind::PryBar:		return LOCTEXT("ToolPryBar", "Pry bar");
 		case ERepairToolKind::HullPlate:	return LOCTEXT("ToolHullPlate", "Hull plate");
 		case ERepairToolKind::TicketPunch:	return LOCTEXT("ToolTicketPunch", "Ticket punch");
+		case ERepairToolKind::TicketBook:	return LOCTEXT("ToolTicketBook", "Walk-up ticket book");
 		default:							return LOCTEXT("ToolUnknown", "Tool");
 		}
 	}
@@ -71,6 +72,7 @@ namespace ShipRepair
 		case ERepairToolKind::PryBar:		return TEXT("PryBar");
 		case ERepairToolKind::HullPlate:	return TEXT("HullPlate");
 		case ERepairToolKind::TicketPunch:	return TEXT("TicketPunch");
+		case ERepairToolKind::TicketBook:	return TEXT("TicketBook");
 		default:							return TEXT("Tool");
 		}
 	}
@@ -80,7 +82,7 @@ namespace ShipRepair
 		const FString Trimmed = Text.TrimStartAndEnd();
 		for (const ERepairToolKind Kind : { ERepairToolKind::PatchPlate, ERepairToolKind::Welder, ERepairToolKind::DuctTape,
 			ERepairToolKind::Wrench, ERepairToolKind::Extinguisher, ERepairToolKind::Mallet, ERepairToolKind::RivetGun,
-			ERepairToolKind::Scraper, ERepairToolKind::PryBar, ERepairToolKind::HullPlate, ERepairToolKind::TicketPunch })
+			ERepairToolKind::Scraper, ERepairToolKind::PryBar, ERepairToolKind::HullPlate, ERepairToolKind::TicketPunch, ERepairToolKind::TicketBook })
 		{
 			if (Trimmed.Equals(GetToolId(Kind), ESearchCase::IgnoreCase))
 			{
