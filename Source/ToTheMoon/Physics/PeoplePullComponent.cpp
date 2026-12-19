@@ -155,6 +155,12 @@ bool UPeoplePullComponent::IsPullActiveNow(const UObject* WorldContextObject)
 	return Pull && Pull->IsPullActive();
 }
 
+bool UPeoplePullComponent::IsSettlingNow(const FVector& Location) const
+{
+	FVector Direction;
+	return PullState.IsSettlingAt(GetServerTimeNow(), Tuning.PullSettleSeconds) && GetPullDirection(Location, Direction);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The flow path (any side)
 
@@ -368,11 +374,15 @@ bool UPeoplePullComponent::IsPassengerAnchoredServer(const APawn* Person)
 
 uint8 UPeoplePullComponent::GetNpcMoveFlags(const ACharacter* Character) const
 {
-	if (!Character || !IsPullActive() || IsPassengerOutside(Character) || IsPassengerAnchoredServer(Character))
+	if (!Character || IsPassengerOutside(Character) || IsPassengerAnchoredServer(Character))
 	{
 		return 0;
 	}
-	return TTMPeopleMoveFlag::Pull;
+	if (IsPullActive())
+	{
+		return TTMPeopleMoveFlag::Pull;
+	}
+	return IsSettlingNow(Character->GetActorLocation()) ? TTMPeopleMoveFlag::Settle : 0;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -557,7 +567,10 @@ void UPeoplePullComponent::TickAfterBurst()
 		Track.LastDepthCm = Depth;
 		if (bCrossed && !IsAnchored(Person) && !(Track.bPassenger && IsPassengerOutside(Person)))
 		{
-			EjectTrack(Track, TEXT(" sliding on after the burst"));
+			// A lagged owner's last Pull moves arrive after this clock's end: still the burst (their 3 s, their clock)
+			const UToTheMoonCharacterMovementComponent* Move = PeoplePullMove(Person);
+			const bool bStillPulled = Move && (Move->PeopleMoveFlags & TTMPeopleMoveFlag::Pull) != 0;
+			EjectTrack(Track, bStillPulled ? TEXT(" at the end of their burst (late moves)") : TEXT(" sliding on after the burst"));
 			AfterTracks.RemoveAtSwap(Index);
 		}
 		else if (bExpired)

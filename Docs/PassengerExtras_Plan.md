@@ -1136,6 +1136,28 @@ One piece, used by the blowout (stage 11), the pre-flight door pop (stage 11, Co
     - HF 1,900 and 2,000 are dragged 2.5-3 m before the tumble.
   - **LIFE RING rope.** It now starts at the reel body's `LineExit` socket (the fairlead), falling back to (12, 0, -20)
     under the drum.
+- **Round 3 (after-burst phase):**
+  - **The settle.** For `PullSettleSeconds` 0.6 after the burst's end (the replicated start + `BurstSeconds`, on
+    each machine's own clock, the same one that ends the pull), anyone on the path and not anchored brakes their flat
+    speed at `PullSettleDecelCmS2` 5,000 and cannot walk. 1,200 cm/s stops in about 1.4 m, 800 in about 0.6 m. It is
+    a third move flag (`TTMPeopleMoveFlag::Settle`, 3 bits per move), so the owner's prediction and the server brake
+    on the same moves. Passengers get it from the server's clock. It also brakes over a stumble-shove slide.
+  - **Why lagged clients were corrected after the burst.** The server judged the owner's Pull flag by its own clock
+    at processing time. That trails the owner's clock by the upstream lag plus the error in the owner's estimate of
+    server time, so a lagged owner's last Pull moves were refused: the owner kept pulling and funnelling, the server
+    stopped, and corrections of up to 185 cm followed. Now:
+    - the server accepts Pull and Settle within the grace plus `ClockSlackSeconds` 1.0 of the window;
+    - an owner is bounded by length: at most `BurstSeconds` + `PullClaimToleranceSeconds` 0.25 of Pull moves per
+      burst;
+    - Pull is forced only within the grace plus 0.5 s of the window's middle.
+  - **Late moves are still the burst.** A lagged owner's last Pull moves reach the server after its "Burst over". A
+    crossing on those moves logs "at the end of their burst (late moves)"; a crossing after them logs "sliding on
+    after the burst". Both count.
+  - **Line.** `PullMaxSpeedCmS` 1,200, `PullFarDepthCm` 1,600. Simulated at the host's measured 0.94 efficiency:
+    - row 2 (HF 1,600) is out at 2.07 s;
+    - HF 1,680 is out at 2.9 s (on the line);
+    - row 3 ends 6+ m inside (4-6 m after the settle and tumble);
+    - HF 1,900 and 2,000 are dragged about 2.9 m.
 - **Seats that anchor:** any `APilotSeat` occupant (pilot, copilot, docking station, the crew jump seats) is anchored
   against the pull, felt motion and shoves (`UToTheMoonCharacterMovementComponent::IsSeatAnchored`).
 

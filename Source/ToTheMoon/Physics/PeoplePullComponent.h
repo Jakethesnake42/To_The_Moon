@@ -93,6 +93,10 @@ public:
 	/** As IsPullActive, for any world context (false without the component). */
 	static bool IsPullActiveNow(const UObject* WorldContextObject);
 
+	/** In the settle after a burst (this machine's clock, PullSettleSeconds from the burst's end) and on the pull's path at
+	 *  Location: the leftover speed brakes hard (TTMPeopleMoveFlag::Settle). */
+	bool IsSettlingNow(const FVector& Location) const;
+
 	const FPeoplePullState& GetState() const { return PullState; }
 	const FPeoplePullTuning& GetTuning() const { return Tuning; }
 

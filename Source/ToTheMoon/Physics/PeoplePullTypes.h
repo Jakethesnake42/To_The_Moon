@@ -61,6 +61,18 @@ struct FPeoplePullState
 	{
 		return bActive && ServerTime >= ServerStartTime && ServerTime < ServerStartTime + BurstSeconds;
 	}
+
+	/** The burst's end (server time). */
+	double GetEndTime() const
+	{
+		return ServerStartTime + BurstSeconds;
+	}
+
+	/** Is this server time in the settle after the burst (SettleSeconds long)? */
+	bool IsSettlingAt(double ServerTime, float SettleSeconds) const
+	{
+		return bActive && ServerTime >= GetEndTime() && ServerTime < GetEndTime() + SettleSeconds;
+	}
 };
 
 /**
@@ -87,7 +99,7 @@ struct FPeoplePullTuning
 	/** ... up to this speed (cm/s) near the door (closer than PullFullSpeedDepthCm). How hard the aft end is emptied. The
 	 *  C4 test showed about 0.8 of the speed becomes straight-line progress (the aisle, doorways, tumbling). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "100", ClampMax = "2000"))
-	float PullMaxSpeedCmS = 1100.0f;
+	float PullMaxSpeedCmS = 1200.0f;
 
 	/** The speed cap (cm/s) far from the door (from PullFarDepthCm on). Forward people only stumble a couple of metres aft.
 	 *  Raising it past about 200 lets row 3 (HF X 1,750) slide out again: the cap rises as they move aft. */
@@ -99,10 +111,20 @@ struct FPeoplePullTuning
 	float PullFullSpeedDepthCm = 1300.0f;
 
 	/** Distance from the rear door plane (cm) where the cap has faded to PullFarMaxSpeedCmS. THE knob for where the line
-	 *  between "out" and "aboard" falls: it sits about this far from the door (1,650: just aft of the middle of rows 2 and
-	 *  3, so row 3 keeps 3 m or more). Moving it moves the line about as far. */
+	 *  between "out" and "aboard" falls: it sits a little aft of this (1,600, row 2 itself: they still go out, the cap rises
+	 *  as they move aft; HF X 1,680 is about on the line and row 3 keeps 3 m or more). Moving it moves the line about as
+	 *  far. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "1", ClampMax = "5000"))
-	float PullFarDepthCm = 1650.0f;
+	float PullFarDepthCm = 1600.0f;
+
+	/** The settle: for this long (s) after the burst's end (the same server time on every machine), anyone on the path
+	 *  who is not anchored brakes hard and cannot walk, so the pull's leftover speed dies within about a metre ... */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0", ClampMax = "3"))
+	float PullSettleSeconds = 0.6f;
+
+	/** ... at this deceleration (cm/s^2 of flat speed: 1,200 cm/s stops in 0.24 s and 1.4 m, 800 in 0.6 m). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull", meta = (ClampMin = "0", ClampMax = "20000"))
+	float PullSettleDecelCmS2 = 5000.0f;
 
 	/** The door funnel: within this distance of the rear door's plane (cm), the pull steers people onto the opening's
 	 *  centre line, so they come through the door instead of pinning on a jamb (C4 retest: people 100 cm to port stuck on
@@ -203,14 +225,27 @@ struct FPeoplePullTuning
 	 *  long (s) plus its round trip around each edge, without a correction. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Network", meta = (ClampMin = "0", ClampMax = "2"))
 	float GraceSeconds = 0.3f;
+
+	/** Server: on top of the grace, how far (s) an owner's clock (its estimate of the server's) may be off before its Pull
+	 *  or Settle flag is refused. Refusing on the server's own clock corrected lagged clients whose estimate ran behind
+	 *  (round 3: up to 185 cm). What keeps an owner honest instead is the length: at most BurstSeconds +
+	 *  PullClaimToleranceSeconds of Pull moves per burst. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Network", meta = (ClampMin = "0", ClampMax = "5"))
+	float ClockSlackSeconds = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "People Pull|Network", meta = (ClampMin = "0", ClampMax = "2"))
+	float PullClaimToleranceSeconds = 0.25f;
 };
 
-/** Bits of UToTheMoonCharacterMovementComponent::PeopleMoveFlags (2 bits in every move). */
+/** Bits of UToTheMoonCharacterMovementComponent::PeopleMoveFlags (3 bits in every move). */
 namespace TTMPeopleMoveFlag
 {
 	/** The burst runs for this move (the owner's clock; the server checks it within the grace). */
 	constexpr uint8 Pull = 1 << 0;
 	/** Anchored: holding a grab handle (AGrabHandle) or clipped on in a suit. No walking, no pull. */
 	constexpr uint8 Anchored = 1 << 1;
-	constexpr uint8 All = Pull | Anchored;
+	/** The settle after the burst (the owner's clock): hard braking, no walking. Never with Pull. */
+	constexpr uint8 Settle = 1 << 2;
+	constexpr uint8 All = Pull | Anchored | Settle;
+	constexpr int32 NumBits = 3;
 }

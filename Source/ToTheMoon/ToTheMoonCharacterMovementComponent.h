@@ -85,7 +85,7 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	int16 EvaFeltY = 0;
 	uint16 EvaLimitCm = 0;
 	uint8 EvaRailIndex = 255;
-	/** Stage 11 people pull: TTMPeopleMoveFlag (2 bits). The server validates them (ServerResolveClientPeople). */
+	/** Stage 11 people pull: TTMPeopleMoveFlag (3 bits). The server validates them (ServerResolveClientPeople). */
 	uint8 PeopleFlags = 0;
 
 	virtual void ClientFillNetworkMoveData(const FSavedMove_Character& ClientMove, ENetworkMoveType MoveType) override;
@@ -857,14 +857,21 @@ private:
 	/** Server: throttle for the people flag clamp log. */
 	double LastPeopleClampLogTime = -1000.0;
 
+	/** Server, remote owner: the Pull moves it has claimed in burst ServerPullClaimSerial (s of move time). */
+	uint8 ServerPullClaimSerial = 0;
+	float ServerPullClaimedSeconds = 0.f;
+
 	/** Locally controlled: the people flags for a new move. */
 	void PullLocalPeopleState();
 
-	/** Server, remote client's move: the client's people flags, validated. */
-	void ServerResolveClientPeople(uint8 ClientFlags);
+	/** Server, remote client's move (DeltaTime long): the client's people flags, validated. */
+	void ServerResolveClientPeople(uint8 ClientFlags, float DeltaTime);
 
 	/** The pull's velocity for this move (walking or falling, normal gravity, on the path). False = not applied. */
 	bool ApplyPeoplePullVelocity(float DeltaTime);
+
+	/** The settle after the burst: hard braking of the flat speed, no walking (walking or falling). False = not applied. */
+	bool ApplyPeopleSettleVelocity(float DeltaTime);
 
 	/** Server: the remote owner's round trip (s, clamped to 0.5), from its player state. */
 	float GetServerRoundTripSeconds() const;
