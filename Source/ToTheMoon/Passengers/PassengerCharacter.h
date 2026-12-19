@@ -36,7 +36,9 @@ enum class EPassengerUseAction : uint8
 	Punch,
 	/** Stage 9: holding the walk-up ticket book on a stowaway: hold Use TicketOfferHoldSeconds to offer a ticket (caught:
 	 *  seated, standing or led; once per stowaway). */
-	OfferTicket
+	OfferTicket,
+	/** Stage 14c: a CheckCrate want, at the seat or at the crate: hold Use FreightReassureHoldSeconds ("Reassure"). */
+	Reassure
 };
 
 /** What the passenger is doing (server only, never replicated: clients see FPassengerNetState). */
@@ -81,7 +83,11 @@ enum class EPassengerGoal : uint8
 	/** Stage 8: out of breath (or cornered), standing until GoalUntil; a Grab takes its hand. */
 	Tired,
 	/** Stage 9: a refuser let go in the hold, arms folded, until GoalUntil; then it walks back to the cabin. */
-	Sulk
+	Sulk,
+	/** Stage 14c: walking aft to their crate in the hold (a CheckCrate want ignored or not believed). */
+	ToCrate,
+	/** Stage 14c: standing by their crate, wringing their hands (the worry tick), until reassured, led or the sign. */
+	AtCrate
 };
 
 /**
@@ -230,6 +236,26 @@ public:
 	/** Debug: make them Furious now (and march if unbelted). */
 	void DebugMakeFurious();
 
+	// ---- Stage 14c: the passenger with freight (server; Docs/MixedRuns_Plan.md, "The passenger with freight") ----
+
+	/** Their crate this run (the cargo manifest entry named by FreightId, still aboard: not lost, delivered or held by the
+	 *  ground crew), or null. Any side (the manifests replicate). */
+	AActor* FindFreightCrate() const;
+
+	/** Server: opens the CheckCrate want (Why for the log). bIgnoreCooldown: the once-per-flight roll and PaxFret. Refused
+	 *  outside flight, Furious, with a Calm want, on a trip to the crate, or in the cooldown. Replaces Drink or Stretch.
+	 *  Line: what he says (null: nothing, e.g. the dent line was just said). */
+	bool OpenCheckCrateWant(const TCHAR* Why, bool bIgnoreCooldown, const TCHAR* Line = nullptr);
+
+	/** Server: the crate link for this run (roster FreightId at spawn; PaxOwnCrate). */
+	void SetFreightId(FName InFreightId);
+
+	/** Server, at the receipt freeze: +FreightIntactDelta ("Splendid!") or mood set to FreightBadReceiptMood. */
+	void SettleFreightAtReceipt(bool bIntact);
+
+	/** Server: mood set to a value with a reason (the receipt's Furious). */
+	void SetMoodTo(float NewMood, const TCHAR* Why);
+
 	/** Any side: the cockpit point exists and they are heading for or standing in it. */
 	bool IsAtCockpit() const { return NetState.bAtCockpit; }
 
@@ -240,6 +266,13 @@ public:
 
 	/** Sets off for Point (null: out onto the berth), standing up first; Line is said as they go ("Finally!"). */
 	void ShoreGoTo(APassengerAttractionPoint* Point, const TCHAR* Line);
+
+	/** Stage 14c (Should): in the Turnaround his crate is still to be signed for (on the receipt to deliver, not frozen). */
+	bool IsWaitingForFreightSignature() const;
+
+	/** Stage 14c (Should): instead of the lounge, out to stand by the DELIVERIES pad (beside it, off the crate lane) until
+	 *  his crate is signed for; then the lounge. */
+	void ShoreWaitForFreight();
 
 	/** Walks back to their own seat by themselves (sits unbelted). */
 	void ShoreHeadHome(const TCHAR* Line);
@@ -565,6 +598,17 @@ private:
 
 	/** Server: helpers of TickMood. */
 	void TickWants(double Now, bool bSignLit, bool bInFlight, bool bCruise);
+	/** Stage 14c: the roll, the slide check, the ignore count and lamp, the worry tick. */
+	void TickFreight(double Now, float DeltaSeconds, bool bSignLit, bool bInFlight, bool bCruise);
+	/** Stage 14c: up out of the seat and off to the crate. */
+	void StartFretWalk(const TCHAR* Why);
+	/** Stage 14c: the trip is over (sat down, led, carried, sent back): the open CheckCrate want closes quietly. */
+	void EndFretTrip(const TCHAR* Why);
+	void ThinkToCrate(double Now);
+	void ThinkAtCrate(double Now);
+	void Reassure(APlayerController* By);
+	/** The call button's ding-ding-ding: everyone seated near the lamp loses MoodCallButtonNeighbour. */
+	void DingCallButtonNeighbours(double Now);
 	void TickFurious(double Now, bool bSignLit, bool bInFlight);
 	void ClearWant(bool bIgnored);
 	void SetCallLamp(bool bOn);
@@ -769,6 +813,26 @@ private:
 	double MarchStuckSince = -1.0;
 	TWeakObjectPtr<APassengerSeat> CallLampSeat;
 
+	// ---- Stage 14c, server ----
+	/** When the last CheckCrate want closed (the dent and slide triggers' cooldown). */
+	double CheckCrateClosedTime = -1000.0;
+	/** Seconds the open CheckCrate want went unanswered with the sign off. */
+	float FreightIgnoredSeconds = 0.0f;
+	/** The once-per-flight roll: rolled, and when (-1 = not picked yet). */
+	bool bFreightRolled = false;
+	double FreightRollTime = -1.0;
+	/** The slide check (physics-netcode's rules): next sample time, the rest anchor (bFreightSampleValid false = none
+	 *  yet), the crate's secured state and reset count at the last sample, and the quiet time after a shake or draft. */
+	double NextFreightSampleTime = 0.0;
+	FVector LastFreightSample = FVector::ZeroVector;
+	bool bFreightSampleValid = false;
+	bool bFreightWasSecured = false;
+	uint8 FreightResetCount = 0;
+	double FreightQuietUntil = 0.0;
+	/** The worry tick on this trip: time banked and mood taken (capped per trip). */
+	float FreightWorrySeconds = 0.0f;
+	float FreightWorryTaken = 0.0f;
+
 	// ---- Stage 13, server ----
 	TWeakObjectPtr<APassengerAttractionPoint> AttractionPoint;
 	/** The last attraction they were at or heading for (the hat is left there). */
@@ -779,6 +843,8 @@ private:
 	bool bSecondAttractionDecided = false;
 	/** Walks back to the seat by themselves (came back, recalled, put down or let go inside after the horn). */
 	bool bShoreHeadingHome = false;
+	/** Stage 14c: out by the DELIVERIES pad, waiting for his crate to be signed for. */
+	bool bWaitingAtFreightPad = false;
 
 	/** Stage 11: OutsideEjected already ran for this trip outside (cleared when they are back in). */
 	bool bOutsideEjectedThisTrip = false;

@@ -807,7 +807,89 @@ route above). What changed, and which machine runs it:
   back. Run 3: seal the inner door before he gets there: he knocks. Run 4: drop C-03 at the unload (a dent): he is
   Furious on the results; deliver it intact: +10. Run 5: the 50% roll with C-03 strapped: Reassure at the seat serves it.
 
-### 14d. Oversize luggage (Should)
+#### 14c code, as built (gameplay-coder, 19 Dec 2026; DebugGame builds, the Editor target is next)
+
+Headers changed (`PassengerTypes.h`, `PassengerCharacter.h`, `PassengerManifestComponent.h`, `CargoTypes.h`,
+`CargoManifestComponent.h`, `PayoutTypes.h`, `ToTheMoonPlayerController.h`), so the Editor target needs a full build with
+the editor closed. The server owns every rule below; clients draw from replicated state. Which machine runs what:
+- **The link (server, replicated).** `FPassengerRosterEntry::FreightId` (the C++ default roster gives P-02 Vandersnoot
+  `C-03`). It is copied to the passenger's net state (`FPassengerNetState::FreightId`, with `bFretting` while he is on a
+  trip) and to his manifest entry. It counts only when that crate is on this run's cargo manifest, so passenger and
+  cargo runs are untouched. On a mixed run the crate's cargo entry names him (`LuggageOwnerName`, reused):
+  `C-03 Vandersnoot's Fragile crate`.
+- **The label (every machine).** On every cargo manifest change (server) and replication (clients), a crate with an
+  owner gets `SM_Decal_FreightLabel` from `/Game/Art/FirstPlayable/Meshes/` (always cooked), attached to its root at the
+  identity transform, world scale 1, no collision, no navigation. If the mesh is not imported yet there is no label and
+  one log line per run. If he is left at the gate the label stays.
+- **Dents and loss (server, `CheckOwnFreight` next to `CheckOwnBags`).** -8 per dent ("Careful with that, it's
+  mine!"); forfeited at the gate or lost overboard, -25 once ("My crate! It's still on the dock!" / "My crate! Where is
+  my crate?!"). Skipped if he is left at the gate.
+- **The CheckCrate want (server; `EPassengerWant::CheckCrate`, replicated).** It opens from lift-off to Arrival on:
+  - a dent;
+  - the slide check, with physics-netcode's rules: every 0.5 s, the crate's flat move from its rest anchor of 30 cm or
+    more while loose. The anchor follows the crate every check. It re-anchors without triggering while the interior
+    shakes or drafts (and 1 s after), while the crate is secured or held, when it changes secured state, after a reset,
+    and on a jump over 300 cm. Banks count. Line: "Was that my crate?!";
+  - the once-per-flight roll: 50%, at a random 10-60 s into Cruise, waiting for the sign to go off and for him to be
+    no longer Furious. Line: "Is my crate all right back there?".
+
+  The dent and slide triggers have a 30 s cooldown after the want closes. It replaces Drink or Stretch with no penalty.
+  It never opens over Calm, while he is Furious, led, carried, outside, or already on a trip. It has no generic 60 s
+  ignore.
+- **Ignored (server).** With the sign off, 20 s unanswered and he unbuckles himself and walks to a spot 90 cm from his
+  crate, on his side of it. With the sign lit the count pauses; if seated he lights the call button (the Stretch
+  want's lamp and the 20 s neighbour ding).
+- **Doors (server, the stage 13 rules reused).** On the way there and back, a sealed inner door stops him 90 cm short
+  and he knocks every 4 s: "Hello? I just want to see my crate!" on the way out, "Hello? Let me back to my seat!" on the
+  way back. The door wait costs -2 per 20 s. Single file through the doorway.
+- **At the crate (server; goal `AtCrate`, "Oh, my poor crate...").** -1 per 5 s, at most -15 a trip. If the crate
+  slides more than 250 cm away he follows it. He counts as standing about (nudges, step-aside).
+- **Reassure (new use action, hold 1 s, "Reassure Vandersnoot").** Its priority is after Serve-on-a-Drink-want and
+  Calm/Furious, and before the unasked drink.
+  - **At his seat (or standing, not on a trip):** strapped with no dents → served (+15, "Oh, good. Thank you.").
+    Otherwise "I'll see for myself!" and he goes at once. With the sign lit he says "I'll see for myself, the moment
+    that sign is off!" and goes when it is off.
+  - **On a trip:** dented → "It's DENTED!" (no change); loose → "It's not even strapped down!"; strapped and clean →
+    "That's better.", the want closes (no +15) and he walks back to his seat.
+- **Other ways back (server).** Leading or carrying him ends the trip (carrying costs -10 as built). The seat belt sign
+  sends him back from the way there, the crate or the door, and closes the want. When he sits in any seat the trip is
+  over. A tumble on the way does not end the trip: he gets up and carries on. Docked, or his crate is gone: the want
+  closes and he walks back.
+- **The receipt (server, `UCargoDeliveryComponent::FreezeReceipt` → `UPassengerManifestComponent::SettleFreightAtReceipt`).**
+  Delivered and not damaged (late counts): +10 "Splendid!". Damaged, Undelivered, Lost or Forfeited: mood set to 0
+  ("Look at it! LOOK at it!"). This happens once a run; not if he was left at the gate or removed.
+- **Results (every machine, from the replicated summary).** `FRunPassengerLine::FreightNote`: his Outcome column reads
+  "Crate arrived intact." or "Saw his crate. Furious." in place of "Flew".
+- **The Turnaround (Should, server).** While C-03 is still to be signed for, shore leave sends him (in his turn, once
+  unbelted) to stand 80 cm outside the side edge of the DELIVERIES pad (`ADeliveryZone`), on his side of the door-to-pad
+  lane: "I'll wait for my crate, thank you.". Once signed he waits 3 s (his verdict line), then goes to the lounge ("Now,
+  the lounge."). The horn overrides the wait. With no pad or airlock in the level he goes ashore as usual.
+- **HUD and labels (every machine).** Over his head the text stand-in is "WORRIED ABOUT HIS CRATE". The icon is
+  `T_Want_CheckCrate`, loaded in C++ from the icon folder when the Blueprint's `WantIconTextures` has no CheckCrate
+  entry. The next-step line reads "Passengers want: Vandersnoot a word about his crate"; PaxStatus and the mood line
+  show "CheckCrate".
+- **The post's CARGO line (14b leftover, every machine).** It moved from under the head (Z 130, where the HUD's use
+  prompt covered it from 150 cm) to the head's crown on face A (X 14, Z 211). The HUD prompt is screen-fixed, so the
+  line had to move, not the prompt.
+- **Debug (not in Shipping, host or client through the pax RPC).**
+  - `PaxFret <Id>`: the want now, no cooldown. The usual rules still refuse, and a refusal is logged.
+  - `PaxOwnCrate <Id> <CrateId|None>`: the link for this run. The cargo entry's name and the label follow.
+- **Built rules, checked in code, no new code:** CYCLE refused for any unsuited character in the hold (passengers
+  included), the stage 9 lever, the blowout pull, and the crate knock (physics-netcode: in-flight slides stay under its
+  300 cm/s threshold, so a sliding crate won't knock him; "Ow! My own crate!" stays a Could).
+
+**Editor steps for editor-operator (14c):**
+1. Close the editor and build `ToTheMoonEditor Win64 Development` (header changes).
+2. `DA_Mission_Mixed` → Passenger Tuning → Roster[1] (P-02 Vandersnoot) → **Freight Id = `C-03`**. Saved rosters keep
+   their own values, so the C++ default does not reach the asset. The Freight tuning fields keep their C++ defaults
+   (the CSV values); check that they show under Passengers|Freight.
+3. `DA_Mission_Passenger` (and any cargo template with a roster): leave Freight Id empty. It is harmless if it is set,
+   because C-03 is not on those manifests.
+4. Once pipeline-artist imports them: `SM_Decal_FreightLabel` into `/Game/Art/FirstPlayable/Meshes/` and
+   `T_Want_CheckCrate` into `/Game/Art/FirstPlayable/Textures/Icons/`. Code finds both by those names. Optionally add
+   CheckCrate → `T_Want_CheckCrate` to `BP_PassengerCharacter`'s Want Icon Textures (code fills it if empty).
+5. Nothing to place: the label attaches at MissionStart on a mixed run (check C-03 in `Lvl_PassengerRun` shows it).
+
 
 - **gameplay-coder:** the three `DA_CrateType_Oversize*` assets' rules (crate, not luggage, OVERSIZE tag, the pay line),
   the MissionStart roll and the ground crew hold for the two not rolled, P-03's freight link, `Oversize <...>`.

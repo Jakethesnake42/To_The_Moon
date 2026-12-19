@@ -56,7 +56,9 @@ struct FCargoManifestEntry
 	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
 	bool bDelivered = false;
 
-	/** Bags only (passenger runs): the owner's short name from the roster ("Fitch"), for "L-04 Fitch's trunk". */
+	/** Bags (passenger runs): the owner's short name from the roster ("Fitch"), for "L-04 Fitch's trunk". Stage 14c: also a
+	 *  crate a passenger travels with on a mixed run (the roster's FreightId: "C-03 Vandersnoot's fragile"); on a crate
+	 *  it also puts the freight label on it (every machine). */
 	UPROPERTY(BlueprintReadOnly, Category = "Cargo")
 	FString LuggageOwnerName;
 };

@@ -426,6 +426,14 @@ public:
 	UFUNCTION(Exec)
 	void PaxFurious(const FString& IdOrAll);
 
+	/** Stage 14c. PaxFret <Id>: the CheckCrate want now (in flight; no cooldown). */
+	UFUNCTION(Exec)
+	void PaxFret(const FString& IdOrAll);
+
+	/** Stage 14c. PaxOwnCrate <Id> <CrateId|None>: the passenger's freight link for this run (label and manifest follow). */
+	UFUNCTION(Exec)
+	void PaxOwnCrate(const FString& IdAndCrate);
+
 	/** Stage 13. ShoreFree: free time starts now (shore leave must be running). */
 	UFUNCTION(Exec)
 	void ShoreFree();

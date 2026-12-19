@@ -78,7 +78,21 @@ enum class EPassengerWant : uint8
 	/** Hold Use on them ("There, there"). After a tumble in flight. */
 	Calm,
 	/** Belted and restless with the sign off: unbuckle them ("Unbuckle to stretch"). */
-	Stretch
+	Stretch,
+	/** Stage 14c (Docs/MixedRuns_Plan.md, the passenger with freight): "Is my crate all right back there?" Hold Use on
+	 *  them ("Reassure"); works only on a strapped, undented crate. Ignored, they walk to it. */
+	CheckCrate
+};
+
+/** Stage 14c: what the receipt did to a freight owner (the results note). Replicated on the manifest entry. */
+UENUM(BlueprintType)
+enum class EPassengerFreightNote : uint8
+{
+	None,
+	/** Delivered and not damaged (late still counts): "Crate arrived intact." */
+	Intact,
+	/** Damaged, undelivered, lost or forfeited: mood set to Furious ("Saw his crate. Furious."). */
+	Ruined
 };
 
 /** How a speech line sounds (every machine plays the matching sound with the line). */
@@ -229,6 +243,11 @@ struct FPassengerRosterEntry
 	/** The bag they own (the placed bag's manifest id, L-01..). None = no bag. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers")
 	FName BagId;
+
+	/** Stage 14c: the crate they travel with (a placed crate's manifest id, C-03 for Mr. Vandersnoot on a mixed run).
+	 *  None = no freight. Only on runs that carry both: the crate must be on this run's cargo manifest. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers")
+	FName FreightId;
 
 	/** Chance to stop at one dawdle point on the way aboard (rolled at release). PLACEHOLDER (game-designer). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers", meta = (ClampMin = "0", ClampMax = "1"))
@@ -612,6 +631,69 @@ struct FPassengerRunTuning
 	/** A Furious passenger who was calmed, led or carried waits this long before marching to the cockpit again (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Wants", meta = (ClampMin = "0", Units = "Seconds"))
 	float FuriousCooldownSeconds = 45.0f;
+
+	// ---- Stage 14c: the passenger with freight (Docs/MixedRuns_Plan.md; Data/Milestone5_Mixed.csv Freight.*). His
+	// crate's dents and loss reuse MoodOwnBagDented and MoodOwnBagLost ----
+
+	/** Standing by his crate in the hold: this much mood each FreightWorryTickSeconds (CSV Freight.WorryDelta). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight")
+	float FreightWorryDelta = -1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "0.5", Units = "Seconds"))
+	float FreightWorryTickSeconds = 5.0f;
+
+	/** The most the worry takes on one trip to the crate (negative; CSV Freight.WorryCapPerTrip). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight")
+	float FreightWorryCapPerTrip = -15.0f;
+
+	/** At the receipt freeze: his crate Delivered and not Damaged (late counts as intact): "Splendid!" */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight")
+	float FreightIntactDelta = 10.0f;
+
+	/** At the receipt freeze: Damaged, Undelivered, Lost or Forfeited: his mood is SET to this (Furious). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "0", ClampMax = "100"))
+	float FreightBadReceiptMood = 0.0f;
+
+	/** Once per flight, at a random time in Cruise with the sign off, strapped or not: the CheckCrate want. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "0", ClampMax = "1"))
+	float FreightCheckRollChance = 0.5f;
+
+	/** The roll's time, this long after Cruise starts (random in the range; waits for the sign to go off). Not in the CSV
+	 *  (game-designer timing). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "0", Units = "Seconds"))
+	float FreightRollMinSeconds = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "0", Units = "Seconds"))
+	float FreightRollMaxSeconds = 60.0f;
+
+	/** An open CheckCrate want unanswered this long with the sign off: he walks to his crate. Paused while the sign is
+	 *  lit (he presses the call button instead). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "0", Units = "Seconds"))
+	float FreightIgnoreSeconds = 20.0f;
+
+	/** After a CheckCrate want closes, the dent and slide triggers can open it again after this long. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "0", Units = "Seconds"))
+	float FreightCooldownSeconds = 30.0f;
+
+	/** His crate unstrapped and moved at least this far since the last check opens the want. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "1", Units = "Centimeters"))
+	float FreightSlideCm = 30.0f;
+
+	/** The slide check's interval (server, his crate only). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float FreightSlideCheckSeconds = 0.5f;
+
+	/** Hold Use this long on him to Reassure (at his seat or at the crate). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "0", Units = "Seconds"))
+	float FreightReassureHoldSeconds = 1.0f;
+
+	/** He counts as at his crate within this distance of its centre (cm), and walks again if it slides further than
+	 *  FreightFollowCm from him. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "50", Units = "Centimeters"))
+	float FreightAtCrateCm = 150.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "50", Units = "Centimeters"))
+	float FreightFollowCm = 250.0f;
 
 	// ---- Shore leave and the round-up (stage 13, Docs/PassengerExtras_Plan.md section 3). Money and the mood rows are
 	// Data/Milestone4_Passengers.csv (economy-designer); the rest are game-designer placeholders. ----
@@ -1055,6 +1137,14 @@ struct FPassengerNetState
 	/** Stage 9: a refuser let go in the hold, sulking with its arms folded (then it walks back to the cabin). */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bSulking = false;
+
+	/** Stage 14c: the crate they travel with (cargo manifest id; None = no freight). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	FName FreightId;
+
+	/** Stage 14c: on a trip to their crate (walking there, standing by it wringing their hands, or walking back). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bFretting = false;
 };
 
 /** One passenger on the mission's passenger manifest (replicated on the game state as one struct). */
@@ -1077,6 +1167,14 @@ struct FPassengerManifestEntry
 
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	FName BagId;
+
+	/** Stage 14c: the crate they travel with (the roster's FreightId; PaxOwnCrate can change it for the run). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	FName FreightId;
+
+	/** Stage 14c: what the receipt freeze did to them (the results note). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EPassengerFreightNote FreightNote = EPassengerFreightNote::None;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	TObjectPtr<APassengerCharacter> Passenger = nullptr;

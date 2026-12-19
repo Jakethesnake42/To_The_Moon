@@ -10,6 +10,8 @@
 #include "Passengers/ShoreLeaveComponent.h"
 #include "Passengers/TicketCheckComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
+#include "Arrival/ArrivalTypes.h"
+#include "Arrival/CargoDeliveryComponent.h"
 #include "EVA/OutsideStateComponent.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoItemComponent.h"
@@ -51,7 +53,8 @@ namespace TTMPaxManifestLocal
 			|| A.Mood != B.Mood || A.MoodBand != B.MoodBand || A.Want != B.Want
 			|| A.ShoreState != B.ShoreState || A.RoundUp != B.RoundUp || A.AttractionType != B.AttractionType || A.bAsleep != B.bAsleep
 			|| A.bFetchedByTug != B.bFetchedByTug || A.bTowedFromSpace != B.bTowedFromSpace
-			|| A.bVerified != B.bVerified || A.VerifiedByName != B.VerifiedByName;
+			|| A.bVerified != B.bVerified || A.VerifiedByName != B.VerifiedByName
+			|| A.FreightId != B.FreightId || A.FreightNote != B.FreightNote;
 	}
 
 	bool PaxStowawaysDiffer(const FStowawayManifestEntry& A, const FStowawayManifestEntry& B)
@@ -776,6 +779,7 @@ void UPassengerManifestComponent::SpawnRoster()
 		Entry.ShortName = Roster.ShortName;
 		Entry.AssignedSeat = Roster.AssignedSeat;
 		Entry.BagId = Roster.BagId;
+		Entry.FreightId = Roster.FreightId;
 	}
 	Passengers.SetNum(Tuning.Roster.Num());
 
@@ -1115,6 +1119,7 @@ void UPassengerManifestComponent::TickMoods()
 	}
 
 	CheckOwnBags();
+	CheckOwnFreight();
 
 	for (const FPassengerManifestEntry& Entry : Manifest.Entries)
 	{
@@ -1168,6 +1173,95 @@ void UPassengerManifestComponent::CheckOwnBags()
 			Passenger->Say(TEXT("Careful with that, it's mine!"), EPassengerSpeechTone::Grumble);
 			Seen = Dents;
 		}
+	}
+}
+
+void UPassengerManifestComponent::CheckOwnFreight()
+{
+	const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(this);
+	if (!Cargo)
+	{
+		return;
+	}
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const uint8 Phase = static_cast<uint8>(Director ? Director->GetCurrentPhase() : EMissionPhase::None);
+	const bool bInFlight = Manifest.bLiftedOff && Phase >= static_cast<uint8>(EMissionPhase::Launch) && Phase <= static_cast<uint8>(EMissionPhase::Arrival);
+	for (const FPassengerManifestEntry& Owner : Manifest.Entries)
+	{
+		APassengerCharacter* Passenger = Owner.Passenger.Get();
+		if (Owner.FreightId.IsNone() || !Passenger || Owner.bLeftBehind || Passenger->GetNetState().bRemoved)
+		{
+			// Left at the gate: his crate is an ordinary crate
+			continue;
+		}
+		const FCargoManifestEntry* Crate = Cargo->FindEntry(Owner.FreightId);
+		if (!Crate || UCargoManifestComponent::IsLuggageEntry(*Crate))
+		{
+			continue;
+		}
+
+		// Forfeited at the gate or lost overboard: the own-bag loss, once; no dents on top
+		if (Crate->bForfeited || Crate->bLost)
+		{
+			if (!BagLossSeen.Contains(Crate->ManifestId))
+			{
+				BagLossSeen.Add(Crate->ManifestId);
+				Passenger->AddMood(Tuning.MoodOwnBagLost, Crate->bLost ? TEXT("own crate lost overboard") : TEXT("own crate left at the gate"));
+				Passenger->Say(Crate->bLost ? TEXT("My crate! Where is my crate?!") : TEXT("My crate! It's still on the dock!"), EPassengerSpeechTone::Grumble);
+			}
+			continue;
+		}
+
+		const UCargoItemComponent* Item = Crate->Crate ? Crate->Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+		const int32 Dents = Item ? Item->GetDentCount() : 0;
+		int32& Seen = BagDentsSeen.FindOrAdd(Crate->ManifestId);
+		if (Dents > Seen)
+		{
+			Passenger->AddMood(Tuning.MoodOwnBagDented * static_cast<float>(Dents - Seen), TEXT("own crate dented"));
+			Passenger->Say(TEXT("Careful with that, it's mine!"), EPassengerSpeechTone::Grumble);
+			Seen = Dents;
+			// Trigger 1 of the CheckCrate want (Docs/MixedRuns_Plan.md): a dent in flight
+			if (bInFlight)
+			{
+				Passenger->OpenCheckCrateWant(TEXT("his crate was dented"), false);
+			}
+		}
+	}
+}
+
+void UPassengerManifestComponent::SettleFreightAtReceipt(const FDeliveryReceiptState& Receipt)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	bool bChanged = false;
+	for (FPassengerManifestEntry& Owner : Manifest.Entries)
+	{
+		APassengerCharacter* Passenger = Owner.Passenger.Get();
+		if (Owner.FreightId.IsNone() || Owner.FreightNote != EPassengerFreightNote::None || !Passenger || Owner.bLeftBehind
+			|| Passenger->GetNetState().bRemoved)
+		{
+			continue;
+		}
+		const FDeliveryReceiptEntry* Line = Receipt.Entries.FindByPredicate([&Owner](const FDeliveryReceiptEntry& E) { return E.ManifestId == Owner.FreightId; });
+		if (!Line)
+		{
+			// Not on this run's receipt (a passenger run, or no such crate): nothing to settle
+			continue;
+		}
+		// Late still counts as intact (CSV Freight.IntactDelta); Damaged, Undelivered, Lost and Forfeited do not
+		const bool bIntact = Line->Outcome == EDeliveryOutcome::Delivered && Line->Condition == ECargoCondition::Intact;
+		Owner.FreightNote = bIntact ? EPassengerFreightNote::Intact : EPassengerFreightNote::Ruined;
+		UE_LOG(LogPassengers, Log, TEXT("%s's crate %s on the receipt: %s%s."), *Owner.DisplayName, *Owner.FreightId.ToString(),
+			*UCargoDeliveryComponent::GetOutcomeName(Line->Outcome), Line->Condition == ECargoCondition::Intact ? TEXT("") : TEXT(", damaged"));
+		Passenger->SettleFreightAtReceipt(bIntact);
+		bChanged = true;
+	}
+	if (bChanged)
+	{
+		RebuildEntries();
+		MarkManifestChanged();
 	}
 }
 
@@ -1349,6 +1443,7 @@ void UPassengerManifestComponent::RebuildEntries()
 		Entry.Want = State.Want;
 		Entry.bVerified = State.bVerified;
 		Entry.VerifiedByName = State.VerifiedBy ? State.VerifiedBy->GetPlayerName() : FString();
+		Entry.FreightId = State.FreightId;
 		Passenger->SetStatus(Status);
 
 		bChanged |= TTMPaxManifestLocal::PaxEntriesDiffer(Old, Entry);
@@ -2190,6 +2285,7 @@ FString UPassengerManifestComponent::GetWantName(EPassengerWant Want)
 	case EPassengerWant::Drink:		return TEXT("Drink");
 	case EPassengerWant::Calm:		return TEXT("Calm");
 	case EPassengerWant::Stretch:	return TEXT("Stretch");
+	case EPassengerWant::CheckCrate:	return TEXT("CheckCrate");
 	default:						return FString();
 	}
 }
@@ -2238,6 +2334,25 @@ FString UPassengerManifestComponent::FindRosterShortName(const UObject* WorldCon
 	for (const FPassengerRosterEntry& Roster : Template->PassengerTuning.Roster)
 	{
 		if (Roster.PassengerId == PassengerId)
+		{
+			return Roster.ShortName;
+		}
+	}
+	return FString();
+}
+
+FString UPassengerManifestComponent::FindFreightOwnerShortName(const UObject* WorldContextObject, EMissionRunType RunType, FName CrateId)
+{
+	if (CrateId.IsNone())
+	{
+		return FString();
+	}
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AToTheMoonGameMode* GameMode = World ? World->GetAuthGameMode<AToTheMoonGameMode>() : nullptr;
+	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(RunType) : nullptr);
+	for (const FPassengerRosterEntry& Roster : Template->PassengerTuning.Roster)
+	{
+		if (Roster.FreightId == CrateId)
 		{
 			return Roster.ShortName;
 		}
@@ -2668,7 +2783,7 @@ void UPassengerManifestComponent::RunDebugCommand(const FString& Command, const 
 			else if (Kind.Equals(TEXT("Stretch"), ESearchCase::IgnoreCase)) { Want = EPassengerWant::Stretch; }
 			else if (!Kind.Equals(TEXT("None"), ESearchCase::IgnoreCase))
 			{
-				OutLines.Add(TEXT("PaxWant <Id|All> <Drink|Calm|Stretch|None>"));
+				OutLines.Add(TEXT("PaxWant <Id|All> <Drink|Calm|Stretch|None> (CheckCrate: PaxFret)"));
 				return;
 			}
 			if (Want == EPassengerWant::Stretch && !Passenger->IsBelted())
@@ -2680,6 +2795,50 @@ void UPassengerManifestComponent::RunDebugCommand(const FString& Command, const 
 			Passenger->SetWant(Want, TEXT("debug"));
 			OutLines.Add(FString::Printf(TEXT("%s wants: %s (ignored after %.0f s)."), *Name, Want == EPassengerWant::None ? TEXT("nothing") : *GetWantName(Want),
 				Tuning.WantIgnoredSeconds));
+		}
+		else if (Command.Equals(TEXT("Fret"), ESearchCase::IgnoreCase))
+		{
+			// Stage 14c: PaxFret <Id>: the CheckCrate want now (no cooldown); the usual rules still refuse (see the log)
+			if (State.FreightId.IsNone())
+			{
+				OutLines.Add(FString::Printf(TEXT("%s has no freight (PaxOwnCrate %s C-03 first)."), *Name, *State.PassengerId.ToString()));
+				continue;
+			}
+			const bool bOpened = Passenger->OpenCheckCrateWant(TEXT("debug"), true, TEXT("Is my crate all right back there?"));
+			OutLines.Add(bOpened
+				? FString::Printf(TEXT("%s wants to know %s is all right (walks to it after %.0f s ignored with the sign off)."), *Name,
+					*State.FreightId.ToString(), Tuning.FreightIgnoreSeconds)
+				: FString::Printf(TEXT("%s: refused (needs flight after lift-off, %s aboard, no open CheckCrate or Calm want, not Furious, not led, carried or outside; see the log)."),
+					*Name, *State.FreightId.ToString()));
+		}
+		else if (Command.Equals(TEXT("OwnCrate"), ESearchCase::IgnoreCase))
+		{
+			// Stage 14c: PaxOwnCrate <Id> <CrateId|None>: the freight link for this run (the label and manifest name follow)
+			const FString CrateArg = SecondArg.TrimStartAndEnd();
+			if (CrateArg.IsEmpty())
+			{
+				OutLines.Add(TEXT("PaxOwnCrate <Id> <CrateId|None>"));
+				return;
+			}
+			const FName NewId = CrateArg.Equals(TEXT("None"), ESearchCase::IgnoreCase) ? NAME_None : FName(*CrateArg.ToUpper());
+			UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(this);
+			const FCargoManifestEntry* CrateEntry = (Cargo && !NewId.IsNone()) ? Cargo->FindEntry(NewId) : nullptr;
+			if (!NewId.IsNone() && (!CrateEntry || UCargoManifestComponent::IsLuggageEntry(*CrateEntry)))
+			{
+				OutLines.Add(FString::Printf(TEXT("%s: %s is not a crate on this run's cargo manifest."), *Name, *NewId.ToString()));
+				continue;
+			}
+			const FName OldId = State.FreightId;
+			if (Cargo && !OldId.IsNone())
+			{
+				Cargo->SetFreightOwnerName(OldId, FString());
+			}
+			Passenger->SetFreightId(NewId);
+			if (Cargo && !NewId.IsNone())
+			{
+				Cargo->SetFreightOwnerName(NewId, State.ShortName);
+			}
+			OutLines.Add(FString::Printf(TEXT("%s now travels with %s."), *Name, NewId.IsNone() ? TEXT("no freight") : *NewId.ToString()));
 		}
 		else if (Command.Equals(TEXT("Furious"), ESearchCase::IgnoreCase))
 		{

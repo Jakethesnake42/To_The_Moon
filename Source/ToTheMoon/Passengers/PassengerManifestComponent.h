@@ -15,6 +15,7 @@ class APawn;
 class APlayerController;
 class UMissionDirectorComponent;
 class UMissionTemplate;
+struct FDeliveryReceiptState;
 enum class EOutsideCause : uint8;
 
 DECLARE_MULTICAST_DELEGATE(FOnPassengerManifestChanged);
@@ -92,6 +93,13 @@ public:
 	/** Server: a roster passenger's short name ("Fitch") for the run type's template, or empty. */
 	static FString FindRosterShortName(const UObject* WorldContextObject, EMissionRunType RunType, FName PassengerId);
 
+	/** Server, stage 14c: the short name of the roster passenger whose FreightId names this crate, or empty. */
+	static FString FindFreightOwnerShortName(const UObject* WorldContextObject, EMissionRunType RunType, FName CrateId);
+
+	/** Server, stage 14c (the cargo delivery's receipt freeze): each freight owner aboard gets his crate's verdict
+	 *  (Delivered and not damaged: +FreightIntactDelta; anything else: mood set to FreightBadReceiptMood). Once a run. */
+	void SettleFreightAtReceipt(const FDeliveryReceiptState& Receipt);
+
 	/**
 	 *  The HUD's passenger line (empty on runs without passengers). bOutAmber: closed with someone left behind or
 	 *  luggage lost.
@@ -109,7 +117,7 @@ public:
 	/** The ArtStyle mood colour of a band (Happy #2EC4B6, Fine #F4EAD5, Uneasy #FFC93C, Upset #FF7A2F, Furious #E63946). */
 	static FLinearColor GetMoodBandColor(EPassengerMoodBand Band);
 
-	/** "Drink" / "Calm" / "Stretch" (empty for None). */
+	/** "Drink" / "Calm" / "Stretch" / "CheckCrate" (empty for None). */
 	static FString GetWantName(EPassengerWant Want);
 
 	/** The HUD's mood line (empty with no passengers): "Moods: Ploom Happy 84 | Vandersnoot Upset 31 (wants: Drink)". */
@@ -264,6 +272,8 @@ private:
 	/** Server, stage 12: mood ticks, wants and the Furious march for everyone aboard; rough ride; bag losses and dents. */
 	void TickMoods();
 	void CheckOwnBags();
+	/** Stage 14c: the freight owner's crate, the bag rules (dent, forfeit, loss); in flight a dent opens CheckCrate. */
+	void CheckOwnFreight();
 	void DestroyLooseCups();
 
 	/** Server (F4c): binds the asteroid field's server events (once). */
@@ -331,7 +341,8 @@ private:
 	// ---- Server, stage 12 ----
 	double LastMoodTickTime = -1.0;
 	bool bRoughRideApplied = false;
-	/** Per bag (cargo ManifestId): dents already charged to the owner's mood, and bags whose loss was charged. */
+	/** Per bag or freight crate (cargo ManifestId): dents already charged to the owner's mood, and those whose loss was
+	 *  charged. */
 	TMap<FName, int32> BagDentsSeen;
 	TSet<FName> BagLossSeen;
 

@@ -590,6 +590,14 @@ void UShoreLeaveComponent::SendOutNext(double Now)
 		{
 			continue;
 		}
+		// Stage 14c (Should): in the Turnaround a passenger travelling with a crate waits by the DELIVERIES pad until it
+		// is signed for, then goes on to the lounge by himself
+		if (Passenger->IsWaitingForFreightSignature())
+		{
+			Passenger->ShoreWaitForFreight();
+			NextSendTime = Now + GetTuning().ShoreSendIntervalSeconds;
+			return;
+		}
 		APassengerAttractionPoint* Point = PickAttraction(Passenger, nullptr);
 		Passenger->ShoreGoTo(Point, TEXT("Finally!"));
 		NextSendTime = Now + GetTuning().ShoreSendIntervalSeconds;

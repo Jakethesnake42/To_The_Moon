@@ -133,6 +133,10 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
   "shore leave is on": use `UMissionDirectorComponent::IsShoreLeaveWindow()` (Shore Leave or the Turnaround),
   `IsTurnaround()`, or `RunHasShoreLeave()` for "this run has one". Player-facing phase names go through
   `GetPhaseNameForRun` ("Turnaround"), not the static `GetPhaseDisplayName`. (gameplay-coder, 19 Dec)
+- **New C++ defaults on roster entries never reach a saved mission asset.** `FPassengerRunTuning::Roster` is an array of
+  structs: a `DA_Mission_*` that saved its roster keeps each element's own values, and a new field (like `FreightId`)
+  reads the struct default (None), not the constructor's roster. Set new per-passenger fields in the asset too
+  (editor-operator), or the feature silently does nothing in that mission. (gameplay-coder, 19 Dec)
 
 ## Physics and co-op
 - A state flag that one system sets as part of an event can silence another system that checks the same flag in the same frame. The Express Disembarkation lever marks the hold vented (`AHoldDoor::IsAirlockVented`) right after its burst starts the draft, so `AShipInteriorVolume` read "vented, no air" 14 ms later and dropped the draft to 0: no loose crate moved. When a check means "already true before this event", record the flag when the event starts (`FShipMotionNetState::bDraftStartVented`), not each tick. (physics-netcode)

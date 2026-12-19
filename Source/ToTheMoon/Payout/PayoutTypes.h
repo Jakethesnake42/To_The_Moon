@@ -205,6 +205,10 @@ struct FRunPassengerLine
 	/** Stage 9: put out by the Express Disembarkation lever or the interlock (fare refunded; the penalty is on the ledger). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	bool bJettisoned = false;
+
+	/** Stage 14c: travelled with a crate, and what the receipt said about it (the results note). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EPassengerFreightNote FreightNote = EPassengerFreightNote::None;
 };
 
 /** Stage 8: one stowaway on the results, listed apart from the passengers (no fare; the fine is on the ledger). */

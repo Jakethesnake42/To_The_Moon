@@ -2102,6 +2102,20 @@ void AToTheMoonPlayerController::PaxFurious(const FString& IdOrAll)
 #endif
 }
 
+void AToTheMoonPlayerController::PaxFret(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("Fret"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::PaxOwnCrate(const FString& IdAndCrate)
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("OwnCrate"), IdAndCrate.Left(64));
+#endif
+}
+
 void AToTheMoonPlayerController::ShoreFree()
 {
 #if !UE_BUILD_SHIPPING

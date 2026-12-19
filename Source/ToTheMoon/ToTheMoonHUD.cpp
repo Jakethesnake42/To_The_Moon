@@ -1332,7 +1332,8 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 			PaxBelted += (Entry.bAboard && Entry.Status == EPassengerStatus::Belted) ? 1 : 0;
 			if (Entry.bAboard && Entry.Want != EPassengerWant::None)
 			{
-				const TCHAR* What = Entry.Want == EPassengerWant::Drink ? TEXT("a drink") : (Entry.Want == EPassengerWant::Calm ? TEXT("calming down") : TEXT("a stretch"));
+				const TCHAR* What = Entry.Want == EPassengerWant::Drink ? TEXT("a drink") : Entry.Want == EPassengerWant::Calm ? TEXT("calming down")
+					: Entry.Want == EPassengerWant::CheckCrate ? TEXT("a word about his crate") : TEXT("a stretch");
 				Wants.Add(FString::Printf(TEXT("%s %s"), Entry.ShortName.IsEmpty() ? *Entry.DisplayName : *Entry.ShortName, What));
 			}
 		}
