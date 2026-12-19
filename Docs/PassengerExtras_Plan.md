@@ -1302,6 +1302,17 @@ state, the burst state (stage 11's struct with a `Lever` or `Interlock` source).
 15. **Results:** "Disembarked early. Very early." only follows the line that says they are safe: "Vandersnoot took the
     Express Disembarkation: picked up by Gopher Recovery Tug #7, unharmed. Disembarked early. Very early. Fare refunded."
     A towed stowaway's line ends "Declined our fare. Accepted our tug."
+16. **The bought wad and pass are held up** [Decided by Claude, 19 Dec 2026, from the 2P editor round]. In the seat the
+    right hand rests inside the armrest, so a prop on `PassHand` cannot be seen from the aisle or the front. During the
+    buy beats (the wad from 0.8 to 2.0 s, then the punched pass to 3.5 s) each one is placed 30 cm in front of the chest
+    bone (`spine_05`, else `spine_03`) and 10 cm toward the seat's stand side. It turns 35 degrees from facing front
+    toward that side, so a face reads from the front and from the aisle. After the beat the pass goes back to the hand at
+    identity, as any punched pass. This runs on every machine from the replicated offer state, the same clock as the
+    other beats. It places the prop only: the hand doesn't move (no AnimBP), so the prop floats at chest height.
+17. **Stowaway ids:** each stowaway gets the next id from the run's stowaway manifest (S-01, S-02, ...). A buyer keeps
+    its line, so a later `StowawaySpawn` never reuses S-01.
+18. **The Express gauge needle** runs -135 (empty) to +135 (full) about the `GaugeNeedle` socket's face normal. That is
+    the opposite way to the dock dials, because the socket frame is turned.
 
 **Known limits**
 - A paying passenger still outside when the mission ends (no tug pickup, no rescue) is never billed the penalty. The

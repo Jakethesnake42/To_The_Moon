@@ -132,12 +132,13 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Express Lever|Motion")
 	float LeverPitchSign = 1.0f;
 
-	/** The gauge needle angle at empty and full (degrees about the face normal; the dock dials' 135 - 270 v). */
+	/** The gauge needle angle at empty and full (degrees about the face normal). On the GaugeNeedle socket's frame this
+	 *  runs the other way from the dock dials' 135 - 270 v: -135 empty, +135 full (2P editor round). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Express Lever|Motion")
-	float NeedleEmptyDeg = 135.0f;
+	float NeedleEmptyDeg = -135.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Express Lever|Motion")
-	float NeedleFullDeg = -135.0f;
+	float NeedleFullDeg = 135.0f;
 
 	/** Sounds (local on every machine; defaults soft-loaded from /Game/Audio/SFX with built fallbacks). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Express Lever|Sound")

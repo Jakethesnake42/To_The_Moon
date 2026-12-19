@@ -349,7 +349,8 @@ APassengerCharacter* UTicketCheckComponent::SpawnStowawayAt(EStowawaySpot Spot, 
 		OutWhy = TEXT("no passenger manifest");
 		return nullptr;
 	}
-	const int32 Index = Manifest->GetStowawayPawns().Num();
+	// Every stowaway this run keeps its manifest line (a buyer leaves the pawn list, not the line): S-01, S-02, ...
+	const int32 Index = Manifest->GetManifest().Stowaways.Num();
 	if (Spot == EStowawaySpot::Toilet)
 	{
 		AToiletCubicle* Cubicle = FindCubicle();

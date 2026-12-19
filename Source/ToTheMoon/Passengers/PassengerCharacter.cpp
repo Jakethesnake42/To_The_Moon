@@ -301,6 +301,57 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxBubbleHatRollDeg = 8.0f;
 	const FName PaxBubbleHatSocket(TEXT("HatTop"));
 
+	/** Stage 9: during the buy the wad, then the punched pass, are held up in front of the chest (the hand at the seat
+	 *  hides them behind the armrest): forward of the chest bone, a little toward the aisle side, faces turned between the
+	 *  front and the aisle so both read. No arm pose yet (no AnimBP): the prop is placed, the hand stays. */
+	const FName PaxHoldChestBones[] = { FName(TEXT("spine_05")), FName(TEXT("spine_03")) };
+	constexpr float PaxHoldChestFallbackZ = 35.0f;
+	constexpr float PaxHoldForwardCm = 30.0f;
+	constexpr float PaxHoldAisleCm = 10.0f;
+	constexpr float PaxHoldAisleTurnDeg = 35.0f;
+	constexpr float PaxHoldAisleMinCm = 5.0f;
+	/** The pass's pivot is its grip end (+X to the stub): back by half its 20 cm so the card is centred. */
+	constexpr float PaxHoldPassCentreCm = 10.0f;
+
+	/** Every machine: Prop held up in front of Pax's chest, or back in the hand (its socket at identity). */
+	void PaxPlaceOfferProp(const APassengerCharacter& Pax, UStaticMeshComponent* Prop, bool bHeldUp, float CentreBackCm)
+	{
+		if (!Prop)
+		{
+			return;
+		}
+		if (!bHeldUp)
+		{
+			Prop->SetRelativeTransform(FTransform::Identity);
+			return;
+		}
+		FVector Chest = Pax.GetActorLocation() + FVector(0.0f, 0.0f, PaxHoldChestFallbackZ);
+		if (const USkeletalMeshComponent* Body = Pax.GetMesh())
+		{
+			for (const FName& Bone : PaxHoldChestBones)
+			{
+				if (Body->GetBoneIndex(Bone) != INDEX_NONE)
+				{
+					Chest = Body->GetBoneLocation(Bone);
+					break;
+				}
+			}
+		}
+		const FVector Forward = Pax.GetActorForwardVector();
+		const FVector Right = Pax.GetActorRightVector();
+		// The aisle side: where the seat's stand spot lies across the body (none: straight ahead)
+		float AisleSign = 0.0f;
+		if (const APassengerSeat* Seat = Pax.GetNetState().Seat)
+		{
+			const float Lateral = FVector::DotProduct(Seat->GetStandLocation() - Pax.GetActorLocation(), Right);
+			AisleSign = FMath::Abs(Lateral) > PaxHoldAisleMinCm ? FMath::Sign(Lateral) : 0.0f;
+		}
+		// The props lie along +X with their faces on +-Y: yaw 90 shows a face to the front, more turns it to the aisle
+		const FQuat Facing = Pax.GetActorQuat() * FRotator(0.0f, 90.0f + AisleSign * PaxHoldAisleTurnDeg, 0.0f).Quaternion();
+		const FVector At = Chest + Forward * PaxHoldForwardCm + Right * (AisleSign * PaxHoldAisleCm) - Facing.GetAxisX() * CentreBackCm;
+		Prop->SetWorldLocationAndRotation(At, Facing);
+	}
+
 	/** Player-facing band names and the ArtStyle mood colours. */
 	const TCHAR* PaxMoodBandLabel(EPassengerMoodBand Band)
 	{
@@ -1064,6 +1115,7 @@ void APassengerCharacter::TickOfferProps()
 	if (CashWadProp)
 	{
 		CashWadProp->SetVisibility(bWad);
+		PaxPlaceOfferProp(*this, CashWadProp, bWad, 0.0f);
 	}
 	// The pass shows from the wad's end (UpdatePassProp holds it back until then)
 	UpdatePassProp();
@@ -3918,6 +3970,9 @@ void APassengerCharacter::UpdatePassProp()
 		PassProp->SetRelativeTransform(FTransform::Identity);
 	}
 	PassProp->SetVisibility(Wanted != nullptr);
+	// Stage 9: the bought pass is held up with the wad's beat, then back in the hand as any punched pass
+	const bool bHeldUp = Wanted && ShownOffer == EStowawayOffer::Bought && GetOfferBeatElapsed() < TTMPassengerCharLocal::PaxBuyPassUntilSeconds;
+	TTMPassengerCharLocal::PaxPlaceOfferProp(*this, PassProp, bHeldUp, TTMPassengerCharLocal::PaxHoldPassCentreCm);
 }
 
 void APassengerCharacter::OnUseCompleted(APlayerController* User)
