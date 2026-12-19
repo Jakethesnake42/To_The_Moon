@@ -216,6 +216,18 @@ namespace TTMInFlightEventLocal
 		}
 	}
 
+	/** Server: the people pull's burst serial (up by one on every StartPull), or -1 without the pull. */
+	int32 InFlightPullSerial(const AActor* Owner)
+	{
+#if TTM_INFLIGHT_HAS_PULL
+		if (const UPeoplePullComponent* Pull = Owner ? Owner->FindComponentByClass<UPeoplePullComponent>() : nullptr)
+		{
+			return static_cast<int32>(Pull->GetState().Serial);
+		}
+#endif
+		return -1;
+	}
+
 	// The people pull has landed: a later API change must break the build here, not fall back quietly at run time
 	static_assert(requires(UPeoplePullComponent* C) { C->StartPull(ETTMPullSource::Blowout, true); ETTMPullSource::Pop; },
 		"UPeoplePullComponent::StartPull(ETTMPullSource, bool) changed: update InFlightStartPull");
@@ -351,7 +363,7 @@ void UInFlightEventComponent::ServerBindPull()
 	}
 	bPullBound = TTMInFlightEventLocal::InFlightBindEjected(Pull, this, [this](APawn* Pawn, auto Source)
 	{
-		ServerHandleEjected(Pawn, TTMInFlightEventLocal::InFlightCauseFromPull(Source), TEXT("the people pull"));
+		ServerHandleEjected(Pawn, TTMInFlightEventLocal::InFlightCauseFromPull(Source), TEXT("the people pull"), true);
 	});
 	if (!bPullBound)
 	{
@@ -561,6 +573,8 @@ void UInFlightEventComponent::HandleMissionStarted(EMissionRunType RunType)
 {
 	ServerClearTimers();
 	EjectedThisBurst.Reset();
+	bBurstWitnessesDone = false;
+	WitnessedPullSerial = -1;
 	CurrentRunType = RunType;
 	InFlightEventsStartServerTime = -1.0;
 	bInFlightEventsOpen = false;
@@ -794,6 +808,8 @@ void UInFlightEventComponent::ServerStartBurst(EBlowoutSource Source, const TCHA
 	BlowoutState.bInnerSealedAtBurst = bSealed;
 	BlowoutState.EjectedCount = 0;
 	EjectedThisBurst.Reset();
+	bBurstWitnessesDone = false;
+	WitnessedPullSerial = -1;
 	CommitState(TEXT("burst"));
 
 	const bool bPulled = ServerStartPull(Source, bSealed);
@@ -814,7 +830,14 @@ void UInFlightEventComponent::ServerEndBurst()
 	BlowoutState.Phase = EBlowoutPhase::After;
 	CommitState(TEXT("burst over"));
 	World->GetTimerManager().ClearTimer(WitnessTimerHandle);
+	// The round clears the list: keep who went out, so a second ejection report of the same person in this burst is not
+	// counted (or moaned about) twice
+	const TArray<TWeakObjectPtr<APawn>> OutThisBurst = EjectedThisBurst;
 	ServerApplyWitnesses();
+	EjectedThisBurst = OutThisBurst;
+	// Late ejections from this burst (the pull's after-burst watch, late moves) count toward it, without a second round
+	bBurstWitnessesDone = true;
+	WitnessedPullSerial = TTMInFlightEventLocal::InFlightPullSerial(GetOwner());
 	World->GetTimerManager().SetTimer(AfterTimerHandle, this, &UInFlightEventComponent::ServerWatchAfter,
 		TTMInFlightEventLocal::InFlightAfterWatchSeconds, true);
 	UE_LOG(LogPassengers, Log, TEXT("[Blowout] Burst over (%d ejected): the steady draft blows until the rear door is shut."), BlowoutState.EjectedCount);
@@ -874,7 +897,7 @@ bool UInFlightEventComponent::ServerStartPopPull(const TCHAR* Why)
 // ---------------------------------------------------------------------------------------------------------------------
 // Server: ejections and moods
 
-void UInFlightEventComponent::ServerHandleEjected(APawn* Pawn, EOutsideCause Cause, const TCHAR* Why)
+void UInFlightEventComponent::ServerHandleEjected(APawn* Pawn, EOutsideCause Cause, const TCHAR* Why, bool bFromPull)
 {
 	UWorld* World = GetWorld();
 	if (!World || !HasServerAuthority() || !IsValid(Pawn))
@@ -906,13 +929,24 @@ void UInFlightEventComponent::ServerHandleEjected(APawn* Pawn, EOutsideCause Cau
 	}
 	Outside->ServerNotifyEjected(Cause, Why);
 
+	// A late pull ejection from the burst whose witness round already ran (keyed on the pull's burst serial; without the
+	// pull, while the after-burst watch runs)
+	const int32 PullSerial = bFromPull ? TTMInFlightEventLocal::InFlightPullSerial(GetOwner()) : -1;
+	const bool bLateFromBurst = bFromPull && bBurstWitnessesDone && BlowoutState.Phase != EBlowoutPhase::Burst
+		&& (PullSerial >= 0 ? PullSerial == WitnessedPullSerial : BlowoutState.Phase == EBlowoutPhase::After);
+
 	if (!bAlreadyCounted)
 	{
 		EjectedThisBurst.Add(Pawn);
-		if (BlowoutState.Phase == EBlowoutPhase::Burst)
+		if (BlowoutState.Phase == EBlowoutPhase::Burst || bLateFromBurst)
 		{
 			BlowoutState.EjectedCount = static_cast<uint8>(FMath::Min<int32>(BlowoutState.EjectedCount + 1, 255));
-			CommitState(TEXT("ejected"));
+			CommitState(bLateFromBurst ? TEXT("ejected late") : TEXT("ejected"));
+			if (bLateFromBurst)
+			{
+				UE_LOG(LogPassengers, Log, TEXT("[Blowout] %s went out late in the same burst (pull serial %d): counted (%d), no second witness round."),
+					*Outside->GetPersonName(), PullSerial, BlowoutState.EjectedCount);
+			}
 		}
 		else if (!World->GetTimerManager().IsTimerActive(WitnessTimerHandle))
 		{

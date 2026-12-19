@@ -12,6 +12,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/PackageName.h"
+#include "UObject/SoftObjectPtr.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -23,9 +25,34 @@ namespace TTMColourBoardLocal
 	const TCHAR* const ColourBoardClickPath = TEXT("/Game/Audio/SFX/SFX_ButtonPress.SFX_ButtonPress");
 	const FColor ColourBoardLabelCream(0xF4, 0xEA, 0xD5);
 
-	/** The swatches: 8 x 8 cm tiles in two rows of four on the card's face (cm, +X out of the wall). */
-	constexpr float ColourBoardTile = 8.0f;
+	/** The swatches in two rows of four on the card's face (cm, +X out of the wall), 11 cm apart. Art review (EVA_Brief,
+	 *  "Review: helmet view v3 and the suit colour board"): size tells them apart head-on, the stand-off from the side:
+	 *  yours 10 x 10 on a 12 x 12 mat, free 8 x 8, worn by someone else 6 x 6 (the others on 10 x 10 mats). */
 	constexpr float ColourBoardPitch = 11.0f;
+	constexpr float ColourBoardTileMine = 10.0f;
+	constexpr float ColourBoardTileFree = 8.0f;
+	constexpr float ColourBoardTileTaken = 6.0f;
+	constexpr float ColourBoardMatMine = 12.0f;
+	constexpr float ColourBoardMat = 10.0f;
+	/** The swatch cube's depth (cm; its centre stands 2 + the stand-off out) and the mats: 0.5 thick, on the card face. */
+	constexpr float ColourBoardTileDepth = 3.0f;
+	constexpr float ColourBoardMatDepth = 0.5f;
+	constexpr float ColourBoardCardFace = 2.0f;
+
+	/** Kit palette materials (/Game/Art/FirstPlayable/Materials, cooked), loaded only if imported. */
+	const TCHAR* const ColourBoardInkPath = TEXT("/Game/Art/FirstPlayable/Materials/MI_SuitTrim_Ink.MI_SuitTrim_Ink");
+	const TCHAR* const ColourBoardCreamPath = TEXT("/Game/Art/FirstPlayable/Materials/MI_SuitTrim_HullCream.MI_SuitTrim_HullCream");
+
+	UMaterialInterface* ColourBoardLoadMaterial(const TCHAR* Path)
+	{
+		const TSoftObjectPtr<UMaterialInterface> Soft{ FSoftObjectPath(Path) };
+		if (UMaterialInterface* Loaded = Soft.Get())
+		{
+			return Loaded;
+		}
+		const FString Package = Soft.ToSoftObjectPath().GetLongPackageName();
+		return !Package.IsEmpty() && FPackageName::DoesPackageExist(Package) ? Soft.LoadSynchronous() : nullptr;
+	}
 	/** How far a tile stands off the card: yours, free, worn by someone else. */
 	constexpr float ColourBoardOutMine = 3.0f;
 	constexpr float ColourBoardOutFree = 1.5f;
@@ -62,11 +89,20 @@ AEvaSuitColourBoard::AEvaSuitColourBoard()
 		UStaticMeshComponent* Tile = CreateDefaultSubobject<UStaticMeshComponent>(*FString::Printf(TEXT("Swatch%d"), Index));
 		Tile->SetupAttachment(Root);
 		Tile->SetStaticMesh(BoardCube.Get());
-		Tile->SetRelativeScale3D(FVector(0.03f, ColourBoardTile / 100.0f, ColourBoardTile / 100.0f));
+		Tile->SetRelativeScale3D(FVector(ColourBoardTileDepth, ColourBoardTileFree, ColourBoardTileFree) / 100.0f);
 		Tile->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Tile->SetCanEverAffectNavigation(false);
 		Tile->SetCastShadow(false);
 		Swatches.Add(Tile);
+
+		UStaticMeshComponent* Mat = CreateDefaultSubobject<UStaticMeshComponent>(*FString::Printf(TEXT("SwatchMat%d"), Index));
+		Mat->SetupAttachment(Root);
+		Mat->SetStaticMesh(BoardCube.Get());
+		Mat->SetRelativeScale3D(FVector(ColourBoardMatDepth, ColourBoardMat, ColourBoardMat) / 100.0f);
+		Mat->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mat->SetCanEverAffectNavigation(false);
+		Mat->SetCastShadow(false);
+		SwatchMats.Add(Mat);
 	}
 
 	UseZone = CreateDefaultSubobject<UBoxComponent>(TEXT("UseZone"));
@@ -100,7 +136,31 @@ void AEvaSuitColourBoard::BeginPlay()
 		SetActorTickEnabled(false);
 		return;
 	}
+	ApplyBoardMaterials();
 	RefreshSwatches();
+}
+
+void AEvaSuitColourBoard::ApplyBoardMaterials()
+{
+	using namespace TTMColourBoardLocal;
+
+	if (UMaterialInterface* Ink = ColourBoardLoadMaterial(ColourBoardInkPath))
+	{
+		if (Card && Card->GetMaterial(0) != Ink)
+		{
+			Card->SetMaterial(0, Ink);
+		}
+	}
+	if (UMaterialInterface* Cream = ColourBoardLoadMaterial(ColourBoardCreamPath))
+	{
+		for (UStaticMeshComponent* Mat : SwatchMats)
+		{
+			if (Mat && Mat->GetMaterial(0) != Cream)
+			{
+				Mat->SetMaterial(0, Cream);
+			}
+		}
+	}
 }
 
 void AEvaSuitColourBoard::Tick(float DeltaSeconds)
@@ -131,14 +191,38 @@ void AEvaSuitColourBoard::RefreshSwatches()
 				Tile->SetMaterial(0, Material);
 			}
 		}
-		const bool bTaken = Mine ? Mine->IsColourTakenByOther(Index) : false;
-		const float Out = Index == MyColour ? ColourBoardOutMine : (bTaken ? ColourBoardOutTaken : ColourBoardOutFree);
+		const bool bMine = Index == MyColour;
+		const bool bTaken = !bMine && Mine && Mine->IsColourTakenByOther(Index);
+		const float Out = bMine ? ColourBoardOutMine : (bTaken ? ColourBoardOutTaken : ColourBoardOutFree);
+		const float Size = bMine ? ColourBoardTileMine : (bTaken ? ColourBoardTileTaken : ColourBoardTileFree);
 		const int32 Column = Index % 4;
 		const int32 Row = Index / 4;
-		const FVector Where(2.0f + Out, (Column - 1.5f) * ColourBoardPitch, (0.5f - Row) * ColourBoardPitch - 3.0f);
+		const float Y = (Column - 1.5f) * ColourBoardPitch;
+		const float Z = (0.5f - Row) * ColourBoardPitch - 3.0f;
+		const FVector Where(2.0f + Out, Y, Z);
 		if (!Tile->GetRelativeLocation().Equals(Where, 0.01f))
 		{
 			Tile->SetRelativeLocation(Where);
+		}
+		const FVector TileScale = FVector(ColourBoardTileDepth, Size, Size) / 100.0f;
+		if (!Tile->GetRelativeScale3D().Equals(TileScale, 0.0001f))
+		{
+			Tile->SetRelativeScale3D(TileScale);
+		}
+		// The cream mat behind it, 0.5 cm proud of the card
+		if (UStaticMeshComponent* Mat = SwatchMats.IsValidIndex(Index) ? SwatchMats[Index].Get() : nullptr)
+		{
+			const float MatSize = bMine ? ColourBoardMatMine : ColourBoardMat;
+			const FVector MatWhere(ColourBoardCardFace + ColourBoardMatDepth * 0.5f, Y, Z);
+			const FVector MatScale = FVector(ColourBoardMatDepth, MatSize, MatSize) / 100.0f;
+			if (!Mat->GetRelativeLocation().Equals(MatWhere, 0.01f))
+			{
+				Mat->SetRelativeLocation(MatWhere);
+			}
+			if (!Mat->GetRelativeScale3D().Equals(MatScale, 0.0001f))
+			{
+				Mat->SetRelativeScale3D(MatScale);
+			}
 		}
 	}
 }

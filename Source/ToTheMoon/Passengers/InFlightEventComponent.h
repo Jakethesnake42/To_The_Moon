@@ -144,8 +144,9 @@ public:
 	bool ServerStartPopPull(const TCHAR* Why);
 
 	/** Server: Pawn went out of the rear door (the people pull's OnPersonEjected, or a debug eject). Hands them to their
-	 *  outside state with Cause, applies the moods. */
-	void ServerHandleEjected(APawn* Pawn, EOutsideCause Cause, const TCHAR* Why);
+	 *  outside state with Cause, applies the moods. bFromPull: the pull's ejection (a late one, after the burst, still
+	 *  belongs to that burst: counted, no second witness round). */
+	void ServerHandleEjected(APawn* Pawn, EOutsideCause Cause, const TCHAR* Why, bool bFromPull = false);
 
 	/** Event* / PaxEject / CrewEject / RingTimer / OutsideStatus debug commands (server). Reply lines in OutLines. */
 	void RunDebugCommand(APlayerController* By, const FString& Command, const FString& Args, TArray<FString>& OutLines);
@@ -228,6 +229,11 @@ private:
 
 	/** Who went out in the current burst window (the witnesses are everyone else aboard). */
 	TArray<TWeakObjectPtr<APawn>> EjectedThisBurst;
+
+	/** Server: the last burst's witness round has run (at the burst's end), and the people pull's serial for that burst
+	 *  (-1 without the pull). A late pull ejection from the same burst counts toward it with no second round. */
+	bool bBurstWitnessesDone = false;
+	int32 WitnessedPullSerial = -1;
 
 	FTimerHandle TryTimerHandle;
 	FTimerHandle WarningTimerHandle;

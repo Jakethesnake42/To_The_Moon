@@ -55,33 +55,43 @@ namespace TTMEvaLockerLocal
 	constexpr float EvaLockerBoardNearCm = 300.0f;
 	constexpr float EvaLockerBoardAboveCm = 100.0f;
 
-	/** Any side: the colour board nearest Locker (the prompt names where it is), or null when the level has none. */
-	const AEvaSuitColourBoard* EvaLockerFindColourBoard(const AActor* Locker, bool& bOutAbove)
+	/** With no colour board in the level, look again at most this often (s; the prompt asks every frame). */
+	constexpr double EvaLockerBoardRetrySeconds = 3.0;
+}
+
+const AEvaSuitColourBoard* AEvaSuitLocker::FindColourBoard(bool& bOutAbove) const
+{
+	using namespace TTMEvaLockerLocal;
+
+	bOutAbove = false;
+	UWorld* World = GetWorld();
+	if (!World)
 	{
-		bOutAbove = false;
-		UWorld* World = Locker ? Locker->GetWorld() : nullptr;
-		if (!World)
-		{
-			return nullptr;
-		}
-		const AEvaSuitColourBoard* Best = nullptr;
+		return nullptr;
+	}
+	const AEvaSuitColourBoard* Board = CachedColourBoard.Get();
+	if (!Board && World->GetRealTimeSeconds() >= NextColourBoardLookup)
+	{
+		// The nearest board in the level
+		NextColourBoardLookup = World->GetRealTimeSeconds() + EvaLockerBoardRetrySeconds;
 		double BestDistSq = TNumericLimits<double>::Max();
 		for (TActorIterator<AEvaSuitColourBoard> It(World); It; ++It)
 		{
-			const double DistSq = FVector::DistSquared(It->GetActorLocation(), Locker->GetActorLocation());
+			const double DistSq = FVector::DistSquared(It->GetActorLocation(), GetActorLocation());
 			if (DistSq < BestDistSq)
 			{
 				BestDistSq = DistSq;
-				Best = *It;
+				Board = *It;
 			}
 		}
-		if (Best)
-		{
-			const FVector Offset = Best->GetActorLocation() - Locker->GetActorLocation();
-			bOutAbove = Offset.Size2D() <= EvaLockerBoardNearCm && Offset.Z >= EvaLockerBoardAboveCm;
-		}
-		return Best;
+		CachedColourBoard = Board;
 	}
+	if (Board)
+	{
+		const FVector Offset = Board->GetActorLocation() - GetActorLocation();
+		bOutAbove = Offset.Size2D() <= EvaLockerBoardNearCm && Offset.Z >= EvaLockerBoardAboveCm;
+	}
+	return Board;
 }
 
 AEvaSuitLocker::AEvaSuitLocker()
@@ -455,7 +465,7 @@ FText AEvaSuitLocker::GetUsePromptFor(const APlayerController* User) const
 		return FText::Format(LOCTEXT("PromptOn", "Put on a space suit ({0} left)"), SuitsAvailable);
 	}
 	bool bAbove = false;
-	const AEvaSuitColourBoard* Board = TTMEvaLockerLocal::EvaLockerFindColourBoard(this, bAbove);
+	const AEvaSuitColourBoard* Board = FindColourBoard(bAbove);
 	const FText ColourName = TTMSuitColours::GetDisplayName(Colour);
 	if (!Board)
 	{

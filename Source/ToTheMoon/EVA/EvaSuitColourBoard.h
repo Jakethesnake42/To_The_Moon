@@ -67,6 +67,14 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Colour Board")
 	TArray<TObjectPtr<UStaticMeshComponent>> Swatches;
 
+	/** A Hull Cream mat behind each swatch (art review: every colour reads on the Ink card in grey; yours gets a bigger one). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Colour Board")
+	TArray<TObjectPtr<UStaticMeshComponent>> SwatchMats;
+
+	/** Every machine: MI_SuitTrim_Ink on the card and MI_SuitTrim_HullCream on the mats, once imported (soft; the cube's
+	 *  own material stays until then). */
+	void ApplyBoardMaterials();
+
 	/** Click on a change (every machine). Default /Game/Audio/SFX/SFX_ButtonPress. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Colour Board|Sound")
 	TObjectPtr<USoundBase> ClickSound;
