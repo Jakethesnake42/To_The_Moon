@@ -1,0 +1,214 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "CompanyTypes.generated.h"
+
+DECLARE_LOG_CATEGORY_EXTERN(LogCompany, Log, All);
+
+namespace TTMCompany
+{
+	/** The host's company slots (Docs/RewardLoop_Plan.md section 1): 1 to CompanySlotCount. */
+	constexpr int32 CompanySlotCount = 3;
+
+	/** The longest company name the rename takes (characters). */
+	constexpr int32 CompanyNameMaxLength = 48;
+}
+
+/**
+ *  The bank's tuning (Docs/RewardLoop_Plan.md section 1, Docs/Economy.md "Other decisions in this pass" 4). The
+ *  defaults ARE the Bank rows of Data/Milestone5_Rewards.csv (economy-designer owns them; keep the two in step). On
+ *  UCompanyComponent (EditDefaultsOnly).
+ */
+USTRUCT(BlueprintType)
+struct FCompanyTuning
+{
+	GENERATED_BODY()
+
+	/** Bank.StartingBalance: Gibby's start-up float on a new company (credits). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company")
+	int32 StartingBalance = 1000;
+
+	/** Bank.DebtFloor: a statement never closes below this (credits); the rest is written off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company")
+	int32 DebtFloor = -2500;
+
+	/** Bank.DebtFloorSolo: the floor for a crew of one (credits). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company")
+	int32 DebtFloorSolo = -2000;
+
+	/** Bank.EasyCreditRate: Gibby's Easy Credit interest, percent of the debt, on each statement that ends in debt. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company", meta = (ClampMin = "0"))
+	float EasyCreditRatePercent = 10.0f;
+
+	/** Bank.EasyCreditMinimum: the smallest Easy Credit line (credits). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company", meta = (ClampMin = "0"))
+	int32 EasyCreditMinimum = 50;
+
+	/** Bank.ShopClosedBelow: CREDIT HOLD (team purchases refused, R2) while the bank is below this (credits). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company")
+	int32 ShopClosedBelow = 0;
+};
+
+/**
+ *  The company record (Docs/RewardLoop_Plan.md section 4): every finished run counts, whatever the stamp. R1 counts the
+ *  four the run summary gives; PlatesWelded, SpacewalksCompleted and RocksBusted stay 0 until their stage (R2) counts
+ *  them. Saved and replicated.
+ */
+USTRUCT(BlueprintType)
+struct FCompanyRecord
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 RunsCompleted = 0;
+
+	/** Passenger and mixed runs. */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 PassengerRunsCompleted = 0;
+
+	/** Runs that went through an asteroid field (the statement paid hazard pay). */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 FieldRunsCompleted = 0;
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 ExemplaryStamps = 0;
+
+	/** R2. */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 PlatesWelded = 0;
+
+	/** R2. */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 SpacewalksCompleted = 0;
+
+	/** R2. */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 RocksBusted = 0;
+};
+
+/** Gibby's Easy Credit, over the company's life (saved; the per-statement lines are on FCompanyRunLedger). */
+USTRUCT(BlueprintType)
+struct FCompanyEasyCredit
+{
+	GENERATED_BODY()
+
+	/** Statements that ended in debt (each one billed interest). */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 StatementsInDebt = 0;
+
+	/** Every Easy Credit line ever billed (credits). */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 InterestPaid = 0;
+
+	/** Every credit Gibby wrote off at the floor ("Gibby forgives. Gibby never forgets."). */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 WrittenOff = 0;
+};
+
+/** One company: what UTTMCompanySave holds and UCompanyComponent replicates. */
+USTRUCT(BlueprintType)
+struct FCompanyData
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	FString CompanyName;
+
+	/** Credits. Can be below zero (never below the debt floor after a statement). */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 Bank = 0;
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	FCompanyRecord Record;
+
+	/** R2-R5: owned upgrades, decor and liveries (catalogue ids). Empty in R1. */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	TArray<FName> OwnedIds;
+
+	/** R5: the chosen livery (None = the house paint). */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	FName PaintId;
+
+	/** R2: upgrade vouchers held (SideGigs, at most 3). */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 Vouchers = 0;
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	FCompanyEasyCredit EasyCredit;
+};
+
+/**
+ *  The ledger strip for this run's statement (Docs/RewardLoop_Plan.md section 10): opening + net - Easy Credit +
+ *  written off = closing. Built on the server when Payout starts, kept in step with any rebuild of the statement while in
+ *  Payout, cleared by MissionStart.
+ */
+USTRUCT(BlueprintType)
+struct FCompanyRunLedger
+{
+	GENERATED_BODY()
+
+	/** False until this mission's statement was banked (the strip stays hidden). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	bool bValid = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 Opening = 0;
+
+	/** The statement's NetProfit, as built (never recomputed here). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 Net = 0;
+
+	/** Gibby's Easy Credit interest taken (a positive amount; 0 when the statement does not end in debt). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 EasyCredit = 0;
+
+	/** Credits written off at the floor (a positive amount). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 WrittenOff = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 Closing = 0;
+
+	/** The floor this statement used (solo or crew). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 Floor = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	bool bSolo = false;
+
+	/** The closing balance is below ShopClosedBelow. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	bool bCreditHold = false;
+};
+
+/** UCompanyComponent's replicated state: everyone sees the company (late joiners too). */
+USTRUCT(BlueprintType)
+struct FCompanyNetState
+{
+	GENERATED_BODY()
+
+	/** The host's slot (1-3); 0 before the company is loaded. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 Slot = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	FCompanyData Company;
+
+	/** CREDIT HOLD: the bank is below ShopClosedBelow. R2's catalogue reads it; nothing else uses it yet. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	bool bCreditHold = false;
+
+	/** The last write of the company save failed (set on a failure, cleared by the next successful write): the bank on
+	 *  screen is not on disk. The ledger strip shows NOT SAVED; only the host can do anything about it. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	bool bSaveFailed = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	FCompanyRunLedger Ledger;
+
+	/** Goes up on every change (UI refreshes on it). */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	int32 ChangeSerial = 0;
+};

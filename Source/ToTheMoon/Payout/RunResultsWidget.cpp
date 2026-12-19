@@ -2,6 +2,7 @@
 
 #include "Payout/RunResultsWidget.h"
 #include "Payout/PayoutComponent.h"
+#include "Company/CompanyComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "ToTheMoonPlayerController.h"
@@ -46,6 +47,15 @@ namespace TTMResultsStyle
 	constexpr float ResultsMeterWidth = 460.0f;
 	constexpr float ResultsThunkSeconds = 0.12f;
 	constexpr float ResultsContinueCooldownSeconds = 2.0f;
+	/** R1: the card grows by this much while the company ledger strip has its own row above the footer. */
+	constexpr float ResultsLedgerStripHeight = 78.0f;
+
+	/** "+2,500" / "-4,000". */
+	FText ResultsSignedMoney(int32 Amount)
+	{
+		return Amount >= 0 ? FText::Format(NSLOCTEXT("RunResults", "LedgerPlus", "+{0}"), UPayoutComponent::FormatMoney(Amount))
+			: UPayoutComponent::FormatMoney(Amount);
+	}
 }
 
 URunResultsWidget::URunResultsWidget(const FObjectInitializer& ObjectInitializer)
@@ -85,7 +95,9 @@ void URunResultsWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 	const int32 Serial = Payout ? Payout->GetRunSummary().BuildSerial : -1;
 	const EMissionPhase Phase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
 	const bool bHost = UPayoutComponent::IsLocalPlayerTheHost(GetOwningPlayer());
-	if (Serial != ShownBuildSerial || Phase != ShownPhase || bHost != bShownAsHost)
+	const UCompanyComponent* Company = UCompanyComponent::Get(this);
+	const int32 CompanySerial = Company ? Company->GetNetState().ChangeSerial : -1;
+	if (Serial != ShownBuildSerial || Phase != ShownPhase || bHost != bShownAsHost || CompanySerial != ShownCompanySerial)
 	{
 		RefreshContent();
 	}
@@ -404,6 +416,54 @@ void URunResultsWidget::BuildLayout()
 	UVerticalBoxSlot* BiggestSlot = SummaryBox->AddChildToVerticalBox(BiggestFeesText);
 	BiggestSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 
+	// R1: the company ledger strip (opening, this run, Easy Credit, written off; the closing balance; CREDIT HOLD). Its own
+	// row on the card between the pages and the footer (the card grows by ResultsLedgerStripHeight while it shows), so it
+	// never lies over the buttons; shown with the summary page only (the full statement has its own ledger section)
+	LedgerStrip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("LedgerStrip"));
+	LedgerStrip->SetBrushColor(ResultsTile());
+	LedgerStrip->SetPadding(FMargin(14.0f, 6.0f));
+	LedgerStrip->SetVisibility(ESlateVisibility::Collapsed);
+	UVerticalBoxSlot* LedgerSlot = PaperBox->AddChildToVerticalBox(LedgerStrip);
+	LedgerSlot->SetPadding(FMargin(28.0f, 0.0f, 28.0f, 10.0f));
+	LedgerSlot->SetHorizontalAlignment(HAlign_Fill);
+	UHorizontalBox* LedgerRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("LedgerRow"));
+	LedgerStrip->SetContent(LedgerRow);
+	// Two fixed lines, never wrapped: the company, then the sum
+	LedgerText = MakeText(FText::GetEmpty(), TEXT("Bold"), 15, ResultsInk());
+	UHorizontalBoxSlot* LedgerTextSlot = LedgerRow->AddChildToHorizontalBox(LedgerText);
+	LedgerTextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	LedgerTextSlot->SetVerticalAlignment(VAlign_Center);
+	// BANK <closing>, with a red NOT SAVED tag under it when the company save failed
+	UVerticalBox* ClosingBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("LedgerClosingBox"));
+	UHorizontalBoxSlot* ClosingSlot = LedgerRow->AddChildToHorizontalBox(ClosingBox);
+	ClosingSlot->SetVerticalAlignment(VAlign_Center);
+	ClosingSlot->SetPadding(FMargin(16.0f, 0.0f, 0.0f, 0.0f));
+	LedgerClosingText = MakeText(FText::GetEmpty(), TEXT("Black"), 22, ResultsInk());
+	ClosingBox->AddChildToVerticalBox(LedgerClosingText)->SetHorizontalAlignment(HAlign_Right);
+	UTextBlock* NotSavedTag = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("LedgerNotSaved"));
+	NotSavedTag->SetText(LOCTEXT("LedgerNotSaved", "NOT SAVED"));
+	NotSavedTag->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Black"), 14));
+	NotSavedTag->SetColorAndOpacity(FSlateColor(ResultsRed()));
+	NotSavedTag->SetVisibility(ESlateVisibility::Collapsed);
+	ClosingBox->AddChildToVerticalBox(NotSavedTag)->SetHorizontalAlignment(HAlign_Right);
+	CreditHoldStamp = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("CreditHoldStamp"));
+	CreditHoldStamp->SetBrushColor(ResultsRed());
+	CreditHoldStamp->SetPadding(FMargin(3.0f));
+	CreditHoldStamp->SetRenderTransformAngle(-6.0f);
+	CreditHoldStamp->SetVisibility(ESlateVisibility::Collapsed);
+	// Between the sum and the closing balance, inside the strip's own row
+	UHorizontalBoxSlot* HoldSlot = LedgerRow->InsertChildAt(1, CreditHoldStamp) ? Cast<UHorizontalBoxSlot>(CreditHoldStamp->Slot) : nullptr;
+	if (HoldSlot)
+	{
+		HoldSlot->SetVerticalAlignment(VAlign_Center);
+		HoldSlot->SetPadding(FMargin(12.0f, 0.0f, 4.0f, 0.0f));
+	}
+	UBorder* HoldInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	HoldInner->SetBrushColor(ResultsCream());
+	HoldInner->SetPadding(FMargin(10.0f, 2.0f));
+	CreditHoldStamp->SetContent(HoldInner);
+	HoldInner->SetContent(MakeText(LOCTEXT("CreditHoldStamp", "CREDIT HOLD"), TEXT("Black"), 18, ResultsRed()));
+
 	// ---- Details page: the full statement, scrolls when the bill is long ----
 	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("BodyScroll"));
 	PageSwitcher->AddChild(Scroll);
@@ -466,6 +526,8 @@ void URunResultsWidget::RefreshContent()
 	ShownBuildSerial = Payout ? Payout->GetRunSummary().BuildSerial : -1;
 	ShownPhase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
 	bShownAsHost = UPayoutComponent::IsLocalPlayerTheHost(GetOwningPlayer());
+	const UCompanyComponent* ShownCompany = UCompanyComponent::Get(this);
+	ShownCompanySerial = ShownCompany ? ShownCompany->GetNetState().ChangeSerial : -1;
 
 	// A Blueprint restyle with its own tree: nothing of ours to fill
 	if (!Payout || !BodyBox)
@@ -489,6 +551,7 @@ void URunResultsWidget::RefreshContent()
 
 	RefreshSummaryPage(Summary);
 	RefreshDetailsPage(Summary);
+	RefreshLedgerStrip();
 
 	if (TowedStamp)
 	{
@@ -983,11 +1046,110 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 	AddMoneyRow(FText::Format(LOCTEXT("NetSum", "Net: pay {0} + bonuses {1} - fees {2}"), UPayoutComponent::FormatMoney(Summary.GrossPay),
 		UPayoutComponent::FormatMoney(Summary.BonusTotal), UPayoutComponent::FormatMoney(Summary.FeeTotal)),
 		Summary.NetProfit, TEXT("Black"), 18, Summary.NetProfit < 0 ? ResultsRed() : ResultsInk(), 0.0f);
+
+	AddLedgerSection();
+}
+
+void URunResultsWidget::RefreshLedgerStrip()
+{
+	using namespace TTMResultsStyle;
+
+	const UCompanyComponent* Company = UCompanyComponent::Get(this);
+	ShownCompanySerial = Company ? Company->GetNetState().ChangeSerial : -1;
+	const FCompanyRunLedger* Ledger = (Company && Company->GetNetState().Ledger.bValid) ? &Company->GetNetState().Ledger : nullptr;
+	if (!LedgerStrip)
+	{
+		return;
+	}
+	// The card keeps one height while the run is banked, whichever page shows
+	if (USizeBox* PaperSizeBox = WidgetTree ? Cast<USizeBox>(WidgetTree->FindWidget(TEXT("PaperSize"))) : nullptr)
+	{
+		PaperSizeBox->SetHeightOverride(ResultsPaperHeight + (Ledger ? ResultsLedgerStripHeight : 0.0f));
+	}
+	LedgerStrip->SetVisibility((Ledger && !bDetailsShown) ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (!Ledger)
+	{
+		return;
+	}
+	// Short labels so the worst case (in debt and written off) stays on one line
+	TArray<FText> Parts;
+	Parts.Add(FText::Format(LOCTEXT("LedgerOpening", "Opening {0}"), UPayoutComponent::FormatMoney(Ledger->Opening)));
+	Parts.Add(FText::Format(LOCTEXT("LedgerRun", "Run {0}"), ResultsSignedMoney(Ledger->Net)));
+	if (Ledger->EasyCredit > 0)
+	{
+		Parts.Add(FText::Format(LOCTEXT("LedgerEasyCredit", "Easy Credit {0}"), ResultsSignedMoney(-Ledger->EasyCredit)));
+	}
+	if (Ledger->WrittenOff > 0)
+	{
+		Parts.Add(FText::Format(LOCTEXT("LedgerWrittenOff", "Forgiven {0}"), ResultsSignedMoney(Ledger->WrittenOff)));
+	}
+	if (LedgerText)
+	{
+		LedgerText->SetText(FText::Format(LOCTEXT("LedgerStripLine", "LEDGER: {0}\n{1}"),
+			FText::FromString(Company->GetNetState().Company.CompanyName.ToUpper()), FText::Join(FText::FromString(TEXT("   ")), Parts)));
+	}
+	if (LedgerClosingText)
+	{
+		LedgerClosingText->SetText(FText::Format(LOCTEXT("LedgerClosing", "BANK {0}"), UPayoutComponent::FormatMoney(Ledger->Closing)));
+		LedgerClosingText->SetColorAndOpacity(FSlateColor(Ledger->Closing < 0 ? ResultsRed() : ResultsInk()));
+	}
+	if (UWidget* NotSavedTag = WidgetTree ? WidgetTree->FindWidget(TEXT("LedgerNotSaved")) : nullptr)
+	{
+		NotSavedTag->SetVisibility(Company->GetNetState().bSaveFailed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (CreditHoldStamp)
+	{
+		CreditHoldStamp->SetVisibility(Ledger->bCreditHold ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+}
+
+void URunResultsWidget::AddLedgerSection()
+{
+	using namespace TTMResultsStyle;
+
+	const UCompanyComponent* Company = UCompanyComponent::Get(this);
+	if (!Company || !Company->GetNetState().Ledger.bValid)
+	{
+		return;
+	}
+	const FCompanyRunLedger& Ledger = Company->GetNetState().Ledger;
+	const FCompanyTuning& Tuning = Company->GetTuning();
+	AddSectionHeading(FText::Format(LOCTEXT("LedgerHeading", "COMPANY LEDGER: {0}"), FText::FromString(Company->GetNetState().Company.CompanyName.ToUpper())));
+	AddMoneyRow(LOCTEXT("LedgerOpeningRow", "Opening balance"), Ledger.Opening, TEXT("Regular"), 15, ResultsInk(), 0.0f);
+	AddMoneyRow(LOCTEXT("LedgerNetRow", "This run's net"), Ledger.Net, TEXT("Regular"), 15, Ledger.Net < 0 ? ResultsRed() : ResultsInk(), 0.0f, Ledger.Net >= 0);
+	if (Ledger.EasyCredit > 0)
+	{
+		AddMoneyRow(FText::Format(LOCTEXT("LedgerEasyCreditRow", "Gibby's Easy Credit interest ({0}% of the debt, at least {1})"),
+			FText::AsNumber(Tuning.EasyCreditRatePercent), UPayoutComponent::FormatMoney(Tuning.EasyCreditMinimum)),
+			-Ledger.EasyCredit, TEXT("Regular"), 15, ResultsRed(), 0.0f);
+	}
+	if (Ledger.WrittenOff > 0)
+	{
+		AddMoneyRow(FText::Format(LOCTEXT("LedgerWrittenOffRow", "Written off at the {0} floor. \"Gibby forgives. Gibby never forgets.\""),
+			UPayoutComponent::FormatMoney(Ledger.Floor)), Ledger.WrittenOff, TEXT("Italic"), 15, ResultsTeal(), 0.0f, true);
+	}
+	AddRule();
+	AddMoneyRow(LOCTEXT("LedgerClosingRow", "Closing balance"), Ledger.Closing, TEXT("Black"), 18, Ledger.Closing < 0 ? ResultsRed() : ResultsInk(), 0.0f);
+	if (Company->GetNetState().bSaveFailed)
+	{
+		UTextBlock* NotSaved = MakeText(LOCTEXT("LedgerSaveFailed", "The company save failed: this bank is not on disk."), TEXT("Bold"), 15, ResultsRed());
+		NotSaved->SetAutoWrapText(true);
+		AddRow({ { NotSaved, 1.0f } }, FMargin(0.0f, 2.0f));
+	}
+	if (Ledger.bCreditHold)
+	{
+		UTextBlock* Hold = MakeText(LOCTEXT("LedgerCreditHold", "CREDIT HOLD: the team side of Gibby's Wish Book is closed until the bank is out of debt."),
+			TEXT("Bold"), 15, ResultsRed());
+		Hold->SetAutoWrapText(true);
+		AddRow({ { Hold, 1.0f } }, FMargin(0.0f, 2.0f));
+	}
 }
 
 void URunResultsWidget::SetDetailsShown(bool bShow)
 {
 	bDetailsShown = bShow;
+	// The ledger strip goes with the summary page (the full statement has its own ledger section)
+	RefreshLedgerStrip();
 	if (PageSwitcher)
 	{
 		PageSwitcher->SetActiveWidgetIndex(bShow ? 1 : 0);

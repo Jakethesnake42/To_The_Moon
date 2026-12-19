@@ -353,6 +353,108 @@ going in after a run and a lamp appearing on the dash after two people signed fo
 vouchers mean anything (stage 17 can ship first; vouchers sit in the host's profile until R1, as SideGigs says). The
 pillbox in the shop needs P1 and P2 first.
 
+### R1 build notes (gameplay-coder, 19 Dec 2026)
+
+**What is built** (code in `Source/ToTheMoon/Company/`; numbers in `FCompanyTuning`, whose defaults are the Bank rows of
+`Data/Milestone5_Rewards.csv`):
+- **`UTTMCompanySave`** (server only). Slots `TTM_Company_1` to `_3`, user index 0. It holds the name, the bank, the
+  record, `OwnedIds`, `PaintId`, `Vouchers` (empty until R2-R5) and the Easy Credit totals (statements in debt, interest
+  paid, written off).
+- **`UCompanyComponent`** on the game state, found with `Get`. Its `FCompanyNetState` replicates to everyone, late
+  joiners included: slot, company, `bCreditHold`, this run's ledger and a change serial.
+  - At BeginPlay the server loads the host's active company. With none on disk, it makes the default one in the first
+    free slot and saves it.
+- **Banking** (server):
+  - The first build of this mission's run summary is "Payout starts". The component snapshots the opening bank and
+    applies `ComputeLedger(opening, NetProfit, solo)`. It writes the save at once.
+  - A later rebuild in Payout (a late fee) is applied again against the same opening. The bank moves once and the run
+    is never paid twice. A rebuild that changes nothing writes nothing.
+  - MissionStart clears the ledger and opens the next run.
+  - It reads `FRunSummary::NetProfit` as built and never recomputes it.
+- **The record:** R1 counts runs completed, passenger runs (passenger and mixed), field runs and EXEMPLARY stamps. Plates
+  welded, spacewalks and rocks busted are saved as 0 until R2 counts them.
+- **The ledger strip** (`URunResultsWidget`, local UI from the replicated state):
+  - On the summary page, under the money line: the company name, then opening, this run, Easy Credit and "Gibby
+    forgives", then BANK <closing> (red below zero) and a red CREDIT HOLD stamp.
+  - The full statement ends with a COMPANY LEDGER section: every line, the write-off with "Gibby forgives. Gibby never
+    forgets." and a CREDIT HOLD note.
+  - The strip stays hidden until the ledger arrives, and refreshes on the company's change serial.
+- **The company menu:** there is no main menu yet, so it is debug console commands on `AToTheMoonPlayerController`.
+  They run on the server through `ServerCompanyCommand` and reply as `[Company]`. They are not in Shipping. Only the
+  host may change the company (call 11); `CompanyList` and `CompanyTestFee` are open to everyone.
+  - `CompanyList`, `CompanyNew <slot> [name]`, `CompanyLoad <slot>`, `CompanyRename <name>`, `CompanyDelete <slot>`.
+  - `CompanyBank <n>`, also `TTM.CompanyBank <n>`.
+  - `CompanyTestFee <n>`: a "Test fee (CompanyTestFee)" line on the statement, to force a loss.
+- **Not built:** the HUD bank readout (optional; the strip and `CompanyList` show the bank).
+
+**Calls where the spec is silent [Claude, 19 Dec 2026]:**
+1. **The active company** is the slot saved most recently. Loading a company writes it, so the next session starts with
+   it, and no separate index file is needed.
+2. **"Payout starts"** means the first build of the statement in a mission: entering Payout, or Complete when a jump
+   skips Payout.
+3. **Rebuilds in Payout** apply against the opening snapshot, so the closing always equals opening + the shown net -
+   Easy Credit + written off.
+4. **Solo floor:** the crew on the statement (`CrewNames`) is one player.
+5. **Rounding:** the interest is rounded to the nearest whole credit, then raised to the minimum. A tuned positive floor
+   is treated as 0.
+6. **CREDIT HOLD** = the bank is below `ShopClosedBelow` (0). It is replicated and set after every change, including
+   `CompanyBank`. Nothing reads it until R2.
+7. **Switching company mid-run** (`CompanyLoad` or `CompanyNew`):
+   - The new company is not touched by a run already banked into the old one.
+   - A run not yet banked pays into the company active at Payout.
+   - `CompanyBank` likewise stops later rebuilds of the current statement from moving the bank.
+8. **Deleting the active company is refused:** load another first.
+9. **Names** are trimmed and capped at 48 characters. An empty name gets the default.
+10. **Every new company** starts with the default name "Gopher Spacelines Franchise #0042", as the spec says, so two
+    slots can share a name.
+11. **Only the listen-server host changes the company** (review, 19 Dec 2026): the server checks `IsLocalController()`.
+    - Host only: `CompanyNew`, `CompanyLoad`, `CompanyRename`, `CompanyDelete`, `CompanyBank` and `TTM.CompanyBank`.
+      A client gets "Only the host can change the company."
+    - Open to everyone: `CompanyList`, and `CompanyTestFee`, which is a run fee, not a company edit.
+12. **A failed save is shown on three paths** (editor retest, 19 Dec 2026). A HUD notice alone was lost twice: the HUD
+    keeps only the newest notice, and notices draw behind the results card.
+    - **A replicated `bSaveFailed`** on `FCompanyNetState`, which everyone sees. It is set when a write fails and
+      cleared by the next successful write. The bank stays in memory, and every later change tries the save again.
+    - **The ledger strip** shows a red NOT SAVED tag under BANK. The full statement's COMPANY LEDGER adds "The company
+      save failed: this bank is not on disk." `CompanyList` adds "NOT SAVED".
+    - **A command whose save fails** appends " (NOT SAVED: the save failed)" to its own reply, and sends no separate
+      notice. A `CompanyNew` whose first write fails keeps the new company active.
+    - **A save with no command reply** (start-up, Payout banking) sends the host "[Company] Company save failed: the
+      bank (N) is NOT saved (disk?)". It retries every 0.5 s, up to 20 times, until the host's controller exists.
+    - **When no company could be loaded or made at start**, the host gets the same retrying notice: runs are not banked
+      this session.
+13. **A company switch clears the shown ledger.** `CompanyLoad` or `CompanyNew` mid-Payout takes the old run's ledger off
+    the results screen. That run stays banked in the old company.
+
+**Server and client:**
+- Server: the save, loading, banking, the ledger math, CREDIT HOLD and the debug menu.
+- Every machine: the strip and the section on the results screen, from the replicated state.
+- A client never reads or writes a company save.
+
+### R1 playtest checklist (reviewer-qa, 19 Dec 2026)
+
+Solo:
+- [ ] `CompanyList` on a clean machine: one company in slot 1, bank 1,000. Fly a cargo run: results strip reads opening 1,000, run +net, BANK 1,000+net; quit on the results screen, restart: the same bank.
+- [ ] Quit mid-run (before Payout) and restart: the bank is unchanged.
+- [ ] `CompanyTestFee 4000` early in a run: strip shows Easy Credit and Forgiven, closing -2,000 (solo floor), CREDIT HOLD stamp. Fly a profitable run from there: interest is still taken while the bank stays negative.
+- [ ] `CompanyNew 2 Test Co`, `CompanyLoad 1`, `CompanyDelete 2`, `CompanyDelete 1` (refused: active). `CompanyRename`.
+- [ ] Delete the save files by hand with the game closed, start: a new default company; with a hand-corrupted `TTM_Company_1.sav`: a new company in slot 2 and a warning, no crash.
+
+Two players:
+- [ ] The client sees the same strip and BANK on the results screen as the host; the ledger adds up on both.
+- [ ] The client runs `CompanyBank 5000`: the host's bank changes and saves (non-Shipping only). Confirm a Shipping build ignores it.
+- [ ] A late joiner at the results screen sees the ledger and bank.
+- [ ] Crew of two with a loss to -4,000: floor -2,500, not -2,000. Drop one player before Payout: floor -2,000.
+
+With lag:
+- [ ] Continue at the results while the client's ledger is still arriving: no stale ledger shows in the next run.
+
+Try to break it:
+- [ ] Trigger a late fee after Payout starts (late arrival fee, `CompanyTestFee`): the bank moves once to the new closing, and the save has the new value.
+- [ ] `MissionJump Payout` twice, `NextRun` twice quickly, `MissionStart` mid-run: each run banks once.
+- [ ] `CompanyLoad 2` while on the results screen, then end the run: the new company is not charged for the old run.
+- [ ] Kill the process during the results screen: the bank is the closing, not the opening (saved at Payout start).
+
 ## 13. Numbers and the sim
 
 `Tools/EconomySim/reward_sim.py` draws each run's net from the existing sims (ship damage on, the measured starter field

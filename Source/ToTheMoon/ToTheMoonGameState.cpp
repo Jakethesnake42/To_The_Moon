@@ -22,6 +22,7 @@
 #include "Passengers/InFlightEventComponent.h"
 #include "Passengers/TicketCheckComponent.h"
 #include "Physics/PeoplePullComponent.h"
+#include "Company/CompanyComponent.h"
 
 AToTheMoonGameState::AToTheMoonGameState()
 {
@@ -54,6 +55,8 @@ AToTheMoonGameState::AToTheMoonGameState()
 	CreateDefaultSubobject<UPeoplePullComponent>(TEXT("PeoplePull"));
 	// Stage 8 ticket check and stowaway: found through UTicketCheckComponent::Get, so it needs no member here
 	CreateDefaultSubobject<UTicketCheckComponent>(TEXT("TicketCheck"));
+	// Milestone 5 R1 the company and its bank (the host's save): found through UCompanyComponent::Get, so it needs no member here
+	CreateDefaultSubobject<UCompanyComponent>(TEXT("Company"));
 
 	// The nav state is one compact snapshot per 30 Hz sim step (Docs/ShipFlightDamage_Plan.md F1); AInfo's default is
 	// 10 Hz. Unchanged properties cost nothing on the wire, so the rest of the game state is not resent more often.

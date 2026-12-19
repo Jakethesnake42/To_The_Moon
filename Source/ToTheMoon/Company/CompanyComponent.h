@@ -1,0 +1,144 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Company/CompanyTypes.h"
+#include "Mission/MissionTypes.h"
+#include "CompanyComponent.generated.h"
+
+class APlayerController;
+class UTTMCompanySave;
+struct FRunSummary;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCompanyStateChangedSignature);
+
+/**
+ *  The company and its bank (Docs/RewardLoop_Plan.md sections 1, 9 and 10; stage R1). On the game state (found with
+ *  Get). Replicated to everyone, late joiners included.
+ *
+ *  Server (the listen-server host):
+ *  - BeginPlay loads the host's active company (the slot saved most recently, UTTMCompanySave). With none on disk it
+ *    makes a new one in slot 1 ("Gopher Spacelines Franchise #0042", Bank.StartingBalance) and saves it.
+ *  - Payout starts (the first build of this mission's run summary): opening = the bank; the statement's net goes in,
+ *    then Gibby's Easy Credit and the floor (ComputeLedger). The bank, the record and the Easy Credit totals are written
+ *    to the save at once. Any rebuild of the statement in Payout is applied against the same opening, so a late fee
+ *    moves the bank once and the run is never paid twice. MissionStart clears the ledger and opens the next run.
+ *  - A host who quits mid-run never reached Payout: the bank is as the last save left it.
+ *  - The debug company menu (RunDebugCommand) until there is a main menu.
+ *  Clients: read the replicated FCompanyNetState (the ledger strip, CREDIT HOLD).
+ */
+UCLASS(ClassGroup = (Company), meta = (BlueprintSpawnableComponent))
+class TOTHEMOON_API UCompanyComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+
+	UCompanyComponent();
+
+	/** Finds the company on the world's game state. Works on server and clients. */
+	static UCompanyComponent* Get(const UObject* WorldContextObject);
+
+	// ---- Any side ----
+
+	UFUNCTION(BlueprintPure, Category = "Company")
+	const FCompanyNetState& GetNetState() const { return NetState; }
+
+	UFUNCTION(BlueprintPure, Category = "Company")
+	int32 GetBank() const { return NetState.Company.Bank; }
+
+	/** CREDIT HOLD: the bank is below Bank.ShopClosedBelow (R2's catalogue refuses team purchases). */
+	UFUNCTION(BlueprintPure, Category = "Company")
+	bool IsCreditHold() const { return NetState.bCreditHold; }
+
+	const FCompanyTuning& GetTuning() const { return Tuning; }
+
+	/**
+	 *  The statement's bank math (Economy decision 4, Tools/EconomySim/reward_sim.py career()): closing = opening + net;
+	 *  if that is below zero, Easy Credit takes EasyCreditRatePercent of the debt (rounded to whole credits, at least
+	 *  EasyCreditMinimum); anything below the floor (DebtFloorSolo for a crew of one) is written off.
+	 */
+	static FCompanyRunLedger ComputeLedger(int32 Opening, int32 Net, bool bSolo, const FCompanyTuning& InTuning);
+
+	/** Lines for CompanyStatus (the company as this machine sees it). */
+	void GetDebugLines(TArray<FString>& OutLines) const;
+
+	/** Fires when the company changes (server on commit, clients on replication). */
+	UPROPERTY(BlueprintAssignable, Category = "Company")
+	FCompanyStateChangedSignature OnCompanyChanged;
+
+	// ---- Server only ----
+
+	/**
+	 *  The debug company menu (not in Shipping; any player may run it, as NextRun): "List", "New <slot> [name]",
+	 *  "Load <slot>", "Rename <name>", "Delete <slot>", "Bank <credits>", "TestFee <credits>". Reply lines in OutLines.
+	 */
+	void RunDebugCommand(const FString& Command, const FString& Args, APlayerController* By, TArray<FString>& OutLines);
+
+protected:
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	bool HasServerAuthority() const;
+
+	UFUNCTION()
+	void OnRep_NetState();
+
+	UPROPERTY(ReplicatedUsing = OnRep_NetState)
+	FCompanyNetState NetState;
+
+	/** The bank's numbers (defaults = Data/Milestone5_Rewards.csv). */
+	UPROPERTY(EditDefaultsOnly, Category = "Company")
+	FCompanyTuning Tuning;
+
+private:
+
+	UFUNCTION()
+	void HandleMissionStarted(EMissionRunType RunType);
+
+	/** The run summary was built or rebuilt (or cleared). */
+	UFUNCTION()
+	void HandleRunSummaryChanged();
+
+	/** Server: the host's active company, or a new default one. */
+	void LoadActiveCompany();
+
+	/** Server: Slot's company becomes the active one (and is written, so it stays active). */
+	bool LoadCompany(int32 Slot, FString& OutWhy);
+
+	/** Server: a new company in an empty Slot becomes the active one. */
+	bool MakeNewCompany(int32 Slot, const FString& Name, FString& OutWhy);
+
+	/** Server: the statement into the bank (first build: the opening snapshot; rebuilds: against the same opening). */
+	void BankRun(const FRunSummary& Summary);
+
+	/** Server: writes the active company to its slot. */
+	bool WriteSave(const TCHAR* Why);
+
+	/** Server: CREDIT HOLD from the bank, the serial, the broadcast. */
+	void CommitNetState();
+
+	bool bDirectorBound = false;
+	bool bPayoutBound = false;
+
+	/** Server: a debug command is running (its own reply reports a failed save, so WriteSave sends no separate notice). */
+	bool bInDebugCommand = false;
+
+	/** Server: failed writes this session (a command compares it before and after to mark its reply NOT SAVED). */
+	int32 SaveFailures = 0;
+
+	/** Server: this mission's statement went into the bank (cleared by MissionStart). */
+	bool bRunBanked = false;
+
+	/** Server: rebuilds of this mission's statement still move the bank (closed by a company switch or CompanyBank). */
+	bool bLedgerOpen = false;
+
+	/** Server: the company as it was when Payout started (rebuilds apply against it). */
+	int32 OpeningBank = 0;
+	FCompanyRecord OpeningRecord;
+	FCompanyEasyCredit OpeningEasyCredit;
+};

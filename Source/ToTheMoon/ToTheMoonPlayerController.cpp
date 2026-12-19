@@ -59,6 +59,7 @@
 #include "EVA/EvaJobComponent.h"
 #include "EVA/EvaOuterJobPoint.h"
 #include "EVA/OutsideStateComponent.h"
+#include "Company/CompanyComponent.h"
 #include "GameFramework/PawnMovementComponent.h"
 
 namespace TTMPaxTraceHelpers
@@ -1886,6 +1887,76 @@ void AToTheMoonPlayerController::RequestNextRun()
 	ServerRequestNextRun(false);
 }
 
+void AToTheMoonPlayerController::CompanyList()
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("List"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::CompanyNew(const FString& SlotAndName)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("New"), SlotAndName.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::CompanyLoad(const FString& Slot)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("Load"), Slot.Left(8));
+#endif
+}
+
+void AToTheMoonPlayerController::CompanyRename(const FString& Name)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("Rename"), Name.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::CompanyDelete(const FString& Slot)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("Delete"), Slot.Left(8));
+#endif
+}
+
+void AToTheMoonPlayerController::CompanyBank(const FString& Credits)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("Bank"), Credits.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::CompanyTestFee(const FString& Credits)
+{
+#if !UE_BUILD_SHIPPING
+	ServerCompanyCommand(TEXT("TestFee"), Credits.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::ServerCompanyCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	if (UCompanyComponent* Company = UCompanyComponent::Get(this))
+	{
+		Company->RunDebugCommand(Command.Left(16), Args.Left(64), this, Lines);
+	}
+	else
+	{
+		Lines.Add(TEXT("no company (game state is not AToTheMoonGameState)."));
+	}
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogCompany, Log, TEXT("Company%s: %s (requested by %s)"), *Command, *Lines[Index], *GetNameSafe(PlayerState));
+		// Only the first line goes on screen; the rest are console lines
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Company] %s: %s"), *Command, *Lines[Index]) : Lines[Index]);
+	}
+#endif
+}
+
 void AToTheMoonPlayerController::ServerNozzleToPort_Implementation()
 {
 #if !UE_BUILD_SHIPPING
@@ -2389,7 +2460,7 @@ void AToTheMoonPlayerController::ClientMessage_Implementation(const FString& S, 
 	Super::ClientMessage_Implementation(S, Type, MsgLifeTime);
 
 	// Player notices (refusals, "you were shuttled aboard", command replies) also show on screen for a few seconds
-	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]"), TEXT("[Depot]"), TEXT("[Cabin]") };
+	static const TCHAR* const NoticePrefixes[] = { TEXT("[Ship]"), TEXT("[Mission]"), TEXT("[Checklist]"), TEXT("[Cargo]"), TEXT("[Depot]"), TEXT("[Cabin]"), TEXT("[Company]") };
 	for (const TCHAR* Prefix : NoticePrefixes)
 	{
 		if (S.StartsWith(Prefix))

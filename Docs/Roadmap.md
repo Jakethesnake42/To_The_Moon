@@ -5,7 +5,7 @@ Milestones and what's next. The main session keeps this current with Jake.
 1. Vision and art direction: `Docs/Vision.md`, `Docs/ArtStyle.md` (game-designer, art-director) — draft, Jake reviewing
 2. Project setup: UE 5.8 C++ project, unreal-mcp plugin, git — done: UE 5.8 C++ First Person project ToTheMoon, Unreal MCP server (Auto Start on, port 8000) with the editor toolsets, connection verified
 3. First playable (cargo run): load and strap down crates, launch, survive two events, dock at the orbital station (Gibby's Orbital Depot), unload under the dock clock, refuel with the hose, get paid — built (stages 1-6, see `Docs/Mechanics.md`)
-4. Passenger runs: boarding, moods, one destination attraction with a shore-leave round-up — in progress: stage 7
+4. Passenger runs: boarding, moods, one destination attraction with a shore-leave round-up — **built (19 Dec 2026)**: stage 9 (the walk-up ticket and Express Disembarkation) merged as PR 48, the last of the four; playtest checklists in `Docs/PassengerExtras_Plan.md`. History: stage 7
    (boarding) and stage 12 (moods) built (PRs 14 and 16). **Resumed 18 Dec 2026** after milestone 4F, with
    stages 13, 11, 8, 9 (see `Docs/PassengerRuns_Plan.md`). Build specs for those four on the new ship (shore leave,
    the rear door blowout, the ticket check and stowaway, Express Disembarkation through the hold): `Docs/PassengerExtras_Plan.md`
@@ -43,7 +43,7 @@ Milestones and what's next. The main session keeps this current with Jake.
    the main terminal, a retro-future geodesic glass dome: stages T1-T4 in `Docs/DomeTerminal_Plan.md` (T1 can run beside
    E1). Art brief and concept renders: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`, `Docs/Art/*_Concept.png`. Replaces
    MotionIllusion V4 (climb-out); E5 builds V1's Origin Earth layer if it isn't in yet.
-5. Mixed runs and the reward loop (cosmetics, ship upgrades) — not started. Build specs written 17 Dec 2026: mixed runs
+5. Mixed runs and the reward loop (cosmetics, ship upgrades) — **in progress (19 Dec 2026)**. Order [Claude, 19 Dec 2026]: R1 (company save and bank) first, because it is code only and every later reward stage reads it; then mixed runs 14a-14c; then R2-R5. 4E (Earth launch) and the UI pass stay queued behind it. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
    `Docs/SideGigs_Plan.md`. The reward loop (bank, the Hangar and Gibby's Wish Book catalogue, ship upgrades, cosmetics, stages R1-R5) is specced in
    `Docs/RewardLoop_Plan.md` (18 Dec 2026), numbers in `Data/Milestone5_Rewards.csv` and `Data/Catalogue.csv`. Asteroid avoidance (old stage 15) and
