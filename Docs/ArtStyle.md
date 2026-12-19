@@ -607,6 +607,36 @@ Jake can overrule any of these (open question 22).
   CRATER). The punch, the repeater and the slider carry no joke that could mislead.
 - No new palette cells.
 
+### Express Disembarkation and the ticket offer (stage 9)
+
+Brief: `Docs/Art/Brief_Stage9_Lever.md` (sketch `Docs/Art/Stage9_Lever_Sketch.png`). **[art-director, 19 Dec 2026]**
+Jake can overrule any of these (open question 23).
+- **The lever panel sits high on bulkhead A, above the CYCLE twin and the docking station** (the docking station took
+  the reserved spot). The lever column stacks on the CYCLE twin; the sign sits over the docking station.
+- **Red on Panel Slate fails the grey test, so a red guard sits on an Ink gate in a hazard-striped frame.** The guard
+  carries a cream triangle with an Ink "!" (red is always paired with the triangle). The handle under it is a Hi-Vis
+  D-handle, never the docking lever's T or the docking stick's ball.
+- **A tank that is refilling is a wait, not a danger:** the air gauge has one Go Green FULL band with an Ink dot and no
+  red band.
+- **INTERLOCK is one annunciator tile:** a green circle SEALED and a red triangle OPEN, both steady. It blinks at 1 Hz
+  (off to Ink) only while someone holds the lever with the inner door open.
+- **The promise and the cut corner side by side, both honest:** a cheery enamel sign (EXPRESS DISEMBARKATION, a NEW!
+  burst, 1. LIFT 2. PULL 3. WAVE GOODBYE) over true safety marks, and a taped card that tells the truth: LAMP WORKS.
+  INTERLOCK ON ORDER.
+- **Moving controls show their count:** the guard flips up at once, the lever ratchets through the 2 s hold and snaps
+  to fire, and it stays down while the hold is vented.
+- **Offer beats are procedural, not animation assets:**
+  - a 1-2-3 dot thought bubble (cream, no diamond: a state, not a job);
+  - a rummage bob;
+  - the hat lift (the money was under the hat);
+  - a turn-away on refusal;
+  - arms folded is one shared procedural pose.
+- **Outside, hats ride on top of the complimentary bubble** (a `HatTop` socket), never through the glass.
+- **The fwoomp is rubbery, with no clang:** the clang and rattle belong to a door that failed.
+- **Results lines:** a person's fate line always says they were collected or rescued, unharmed; the gag comes after it,
+  never alone.
+- No new palette cells.
+
 ### Earth launch and the dome terminal (milestone 4E)
 
 Specs: `Docs/EarthLaunch_Plan.md`, `Docs/DomeTerminal_Plan.md`; brief: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`; concept
@@ -820,3 +850,11 @@ station's main terminal is a retro-future glass dome. **Art calls [Claude, 18 De
     stowaway wears a RockDust trench, a raised collar, a low Ink snap-brim and wayfarers. The fake suitcase stands on
     RockDust legs with a scrawled MINE tag. The toilet burst leaves a newspaper with eyeholes. The TICKET CHECK card's
     "COUNT THE HEADS" line is a light hint, which game-designer may cut. All in `Docs/Art/Brief_Stage8_Stowaway.md`.
+23. **Express Disembarkation art calls (19 Dec 2026, overrule any).** The lever panel goes above the CYCLE twin and the
+    docking station (Y +70 to +150, Z 206 to 270), because the docking station took the reserved spot; the lever is
+    therefore a reach up, out of passengers' reach. The red guard sits on an Ink gate in a hazard frame; the handle is
+    a Hi-Vis D-handle. The gauge has no red band. INTERLOCK is one tile, steady, blinking only during a pull with the
+    door open. The lever stays down while the hold is vented. A bought stowaway gets the punched pass and the verified
+    tick and keeps the coat. Outside, hats ride on top of the bubble. "Disembarked early. Very early." only ever
+    follows a safe-fate line. Gibby's "Thank you for flying with us!" rides on a new jingle with a subtitle until his
+    voice is decided (question 14). All in `Docs/Art/Brief_Stage9_Lever.md`.
