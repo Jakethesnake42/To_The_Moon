@@ -232,7 +232,7 @@ def _cttick(dt):
             p = _pawn_in(m, _ct['walker'])
             if p:
                 l = p.get_actor_location(); v = p.get_velocity()
-                s.append('%s Y %.0f v %.0f' % (m, l.y, v.length()))
+                s.append('%s (%.0f,%.0f) v %.0f' % (m, l.x, l.y, v.length()))
         log('CT %s %.2f | %s' % (_ct['tag'], now - _ct['t0'], ' | '.join(s)))
     except Exception as e:
         log('CT err %s' % e)
