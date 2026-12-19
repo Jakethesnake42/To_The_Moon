@@ -100,3 +100,45 @@ edit `ArtStyle.md`.
   label must not change the outline);
 - the 08 icon sheet with `T_Want_CheckCrate` beside the other wants at 256, 64 and 32 px;
 - every render also in `_Gray`.
+
+## Review 1: renders 48 and 08 (art-director, 19 Dec 2026)
+
+**The label passes. The icon needs one fix (A).**
+
+### The label (`48_Stage14c`, all six tiles and the grey copy): pass
+
+- **Placement:** above the band on both faces. The band and the wine glass still read first from across the hold.
+- **Reading:** line 1 reads at 0.8 m, and THIS SIDE UP and the arrow read at 2 m.
+- **Grey:** the Ink border holds the card's edge on the cream crate.
+- **Silhouette:** unchanged.
+- **Departures, all accepted:**
+  - One font, with size, bold and slant doing the three voices. The slanted, double-underlined PLEASE. still reads as
+    the owner's added plea.
+  - PLEASE. sits 1 mm higher. That is fine.
+  - The arrow tip over the orange stripe is fine: the arrow is a stamp over a printed label.
+
+### Fix A (pipeline-artist): the icon reads as an "upload" button, not a crate
+
+- **What the renders show:**
+  - At 64 px a square with an up-arrow reads as a computer upload button.
+  - At 32 px it reads as a framed plus or a window.
+  - The Sunset Haze band shows only as two pink specks, because it is pale on the cream fill (as pipeline-artist
+    noted).
+  - This is my brief's fault, not the build's.
+- **The new symbol: the game's own cargo box**, the Standard crate icon's isometric box, drawn as an Ink outline.
+  - At any size a hexagon with a Y inside reads as "a box".
+  - It is a different shape from the cup, the heart and the figure.
+  - It speaks the cargo labels' language.
+- **Drop the arrow.**
+- **Coordinates** (`A()`, relative to the bubble body centre, 1024 space):
+  - **Outline:** the hexagon (0, -150), (130, -75), (130, 75), (0, 150), (-130, 75), (-130, -75), closed, `STROKE`
+    (64), round joins. The corners clear the outline by about 70, which passes `clearance()`.
+  - **The inner Y:** (0, 0) to (0, 150), (0, 0) to (-130, -75) and (0, 0) to (130, -75), at stroke 48.
+  - **The band:** a Sunset Haze strip across both side faces, drawn before the strokes:
+    - left face polygon (-130, -45), (0, 30), (0, 80), (-130, 5);
+    - right face, mirrored: (0, 30), (130, -45), (130, 5), (0, 80).
+  - **Band edges:** an Ink rule at stroke 20 on both long edges of each strip, so the band reads in grey and on cream
+    and is not just a tint.
+- **Checks:** `clearance()` must report 64 or more. At 32 px the hexagon and Y must read as a box. In the grey copy the
+  band shows as a ruled strip.
+- Re-render the 08 sheet. No other icon changes.

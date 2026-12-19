@@ -229,13 +229,15 @@ def sym_stretch(d):
 
 
 def sym_checkcrate(d):
-    """Mixed runs 14c (Brief_Stage14c_Freight.md section 2): the Fragile crate's front, a square with its Sunset Haze
-    band and the freight label's THIS SIDE UP arrow. No question mark, no text."""
-    h = 105                                                             # square centre line +/-105 (corners clear ~73)
-    d.rectangle([A(-h, -20), A(h, 20)], fill=C('SunsetHaze'))           # the band, under the outline
-    stroke(d, [A(-h, -h), A(h, -h), A(h, h), A(-h, h)], C('Ink'), closed=True)
-    stroke(d, [A(0, 50), A(0, -35)], C('Ink'), 40)                      # the arrow's shaft (Calm's tremble weight)
-    stroke(d, [A(-38, 2), A(0, -36), A(38, 2)], C('Ink'), 40)           # and its chevron, pointing up
+    """Mixed runs 14c (Brief_Stage14c_Freight.md, Review 1 fix A): the game's own cargo box, the Standard crate icon's
+    isometric box in Ink outline, a Sunset Haze band ruled in Ink across both side faces. No arrow, no text."""
+    for poly in ([(-130, -45), (0, 30), (0, 80), (-130, 5)], [(0, 30), (130, -45), (130, 5), (0, 80)]):
+        d.polygon([A(x, y) for x, y in poly], fill=C('SunsetHaze'))     # the band, under every stroke
+    for a_, b_ in (((-130, -45), (0, 30)), ((-130, 5), (0, 80)), ((0, 30), (130, -45)), ((0, 80), (130, 5))):
+        stroke(d, [A(*a_), A(*b_)], C('Ink'), 20)                       # its long edges, so it reads in grey
+    stroke(d, [A(0, -150), A(130, -75), A(130, 75), A(0, 150), A(-130, 75), A(-130, -75)], C('Ink'), closed=True)
+    for e in ((0, 150), (-130, -75), (130, -75)):
+        stroke(d, [A(0, 0), A(*e)], C('Ink'), 48)                       # the inner Y
 
 
 def want(sym):
