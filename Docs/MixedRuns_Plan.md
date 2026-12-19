@@ -842,14 +842,17 @@ the editor closed. The server owns every rule below; clients draw from replicate
   The dent and slide triggers have a 30 s cooldown after the want closes. It replaces Drink or Stretch with no penalty.
   It never opens over Calm, while he is Furious, led, carried, outside, or already on a trip. It has no generic 60 s
   ignore.
-- **Ignored (server).** With the sign off, 20 s unanswered and he unbuckles himself and walks to a spot 90 cm from his
-  crate, on his side of it. With the sign lit the count pauses; if seated he lights the call button (the Stretch
+- **Ignored (server).** With the sign off, 20 s unanswered and he unbuckles himself and walks to a spot beside his
+  crate. **Editor round fix:** the spot is the nearest of 24 tries around it (90 and 120 cm, every 30 degrees) that is on
+  the NavMesh, inside the hold (not the luggage rack) and has no wall between it and the crate. If none qualifies, or
+  his walk sticks 3 times, he gives up: "I can't get near it!", -1, and back to his seat. With the sign lit the count pauses; if seated he lights the call button (the Stretch
   want's lamp and the 20 s neighbour ding).
 - **Doors (server, the stage 13 rules reused).** On the way there and back, a sealed inner door stops him 90 cm short
   and he knocks every 4 s: "Hello? I just want to see my crate!" on the way out, "Hello? Let me back to my seat!" on the
   way back. The door wait costs -2 per 20 s. Single file through the doorway.
-- **At the crate (server; goal `AtCrate`, "Oh, my poor crate...").** -1 per 5 s, at most -15 a trip. If the crate
-  slides more than 250 cm away he follows it. He counts as standing about (nudges, step-aside).
+- **At the crate (server; goal `AtCrate`, "Oh, my poor crate...").** He counts as there only within 150 cm (or 250 cm
+  when his walk ends), in the hold, with no wall between them. -1 per 5 s, at most -15 a trip. If the crate slides more
+  than 250 cm away, or a wall comes between them, he follows it. He counts as standing about (nudges, step-aside).
 - **Reassure (new use action, hold 1 s, "Reassure Vandersnoot").** Its priority is after Serve-on-a-Drink-want and
   Calm/Furious, and before the unasked drink.
   - **At his seat (or standing, not on a trip):** strapped with no dents → served (+15, "Oh, good. Thank you.").
@@ -860,7 +863,10 @@ the editor closed. The server owns every rule below; clients draw from replicate
 - **Other ways back (server).** Leading or carrying him ends the trip (carrying costs -10 as built). The seat belt sign
   sends him back from the way there, the crate or the door, and closes the want. When he sits in any seat the trip is
   over. A tumble on the way does not end the trip: he gets up and carries on. Docked, or his crate is gone: the want
-  closes and he walks back.
+  closes and he walks back. Blown or put out of the ship mid-trip: the want and the trip close (no walk back from
+  outside). **In practice the sign closes the trip first [Claude, 19 Dec 2026]:** every draft (blowout, lever) lights
+  the sign, which sends him back before anyone is pulled out, so the outside path is only a safety net.
+- **The Turnaround pad wait:** lounge mood (+2 a tick) starts only after he leaves the pad for the lounge.
 - **The receipt (server, `UCargoDeliveryComponent::FreezeReceipt` → `UPassengerManifestComponent::SettleFreightAtReceipt`).**
   Delivered and not damaged (late counts): +10 "Splendid!". Damaged, Undelivered, Lost or Forfeited: mood set to 0
   ("Look at it! LOOK at it!"). This happens once a run; not if he was left at the gate or removed.

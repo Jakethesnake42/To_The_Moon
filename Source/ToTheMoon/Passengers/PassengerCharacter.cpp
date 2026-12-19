@@ -20,6 +20,7 @@
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoManifestComponent.h"
+#include "Cargo/HoldVolume.h"
 #include "Arrival/CargoDeliveryComponent.h"
 #include "Arrival/DeliveryZone.h"
 #include "Components/BoxComponent.h"
@@ -112,9 +113,6 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxAttractionArriveCm = 50.0f;
 	constexpr float PaxAttractionEndedCm = 160.0f;
 	constexpr float PaxAttractionDriftCm = 140.0f;
-
-	/** Stage 14c: he walks to a spot this far from his crate's centre, on his side of it (cm; the crate is 70 across). */
-	constexpr float PaxFreightStandOffCm = 90.0f;
 
 	/** Stage 14c slide check (physics-netcode): a jump this far in one sample is a teleport, not a slide (cm); the check
 	 *  stays quiet this long after the ship's shake or draft ends (s). */
@@ -3740,6 +3738,45 @@ void APassengerCharacter::DebugMakeFurious()
 // ---------------------------------------------------------------------------------------------------------------
 // Stage 14c: the passenger with freight (server unless marked; Docs/MixedRuns_Plan.md, "The passenger with freight")
 
+namespace TTMPaxFreightLocal
+{
+	/** Stand spots tried around the crate: these radii (cm), this many angles each, nearest to him first. */
+	constexpr float FreightSpotRadii[] = { 90.0f, 120.0f };
+	constexpr int32 FreightSpotAngles = 12;
+
+	/** A walk to the crate stuck this many times (re-paths): he gives up ("I can't get near it!"). */
+	constexpr int32 FreightGiveUpRepaths = 3;
+
+	/** Inside the hold: any hold volume that is not the luggage rack (true if the level has none: nothing to test). */
+	bool FreightIsInHold(const UWorld* World, const FVector& Point)
+	{
+		bool bAnyHold = false;
+		for (TActorIterator<AHoldVolume> It(World); It; ++It)
+		{
+			if (It->IsLuggageRack())
+			{
+				continue;
+			}
+			bAnyHold = true;
+			if (It->ContainsPoint(Point))
+			{
+				return true;
+			}
+		}
+		return !bAnyHold;
+	}
+
+	/** No wall (world static) between From and the crate's middle. */
+	bool FreightHasClearLine(const UWorld* World, const FVector& From, const AActor* Crate, const AActor* Self)
+	{
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PaxFreightLine), false, Self);
+		Params.AddIgnoredActor(Crate);
+		FHitResult Hit;
+		const FVector To = Crate->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f);
+		return !World->LineTraceSingleByObjectType(Hit, From, To, FCollisionObjectQueryParams(ECC_WorldStatic), Params);
+	}
+}
+
 AActor* APassengerCharacter::FindFreightCrate() const
 {
 	if (NetState.FreightId.IsNone())
@@ -3814,8 +3851,8 @@ bool APassengerCharacter::OpenCheckCrateWant(const TCHAR* Why, bool bIgnoreCoold
 	}
 	if (Refusal)
 	{
-		// The slide and dent triggers refuse often (cooldown, already open): quiet; the roll and PaxFret say why
-		if (bIgnoreCooldown)
+		// The triggers and the roll's retries refuse often (cooldown, already open, a Calm want): quiet; PaxFret says why
+		if (FCString::Strcmp(Why, TEXT("debug")) == 0)
 		{
 			UE_LOG(LogPassengers, Log, TEXT("%s: no CheckCrate want (%s; %s)."), *NetState.DisplayName, Why, Refusal);
 		}
@@ -3881,10 +3918,11 @@ void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSign
 		bFreightSampleValid = true;
 		bFreightWasSecured = bSecured;
 		FreightResetCount = Resets;
-		if (!bReanchorOnly && Moved >= Tuning.FreightSlideCm)
+		if (!bReanchorOnly && Moved >= Tuning.FreightSlideCm
+			&& OpenCheckCrateWant(TEXT("his loose crate slid"), false, TEXT("Was that my crate?!")))
 		{
+			// Logged only when it opens the want (a bank slides it every check while the want is already open)
 			UE_LOG(LogPassengers, Log, TEXT("%s: his loose crate %s slid %.0f cm in one check."), *NetState.DisplayName, *NetState.FreightId.ToString(), Moved);
-			OpenCheckCrateWant(TEXT("his loose crate slid"), false, TEXT("Was that my crate?!"));
 		}
 	}
 
@@ -3907,6 +3945,12 @@ void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSign
 			}
 			const bool bOpened = bHit && (NetState.Want == EPassengerWant::CheckCrate
 				|| OpenCheckCrateWant(TEXT("the once-per-flight roll"), true, TEXT("Is my crate all right back there?")));
+			if (bHit && !bOpened && !bFreightRollHitPending)
+			{
+				UE_LOG(LogPassengers, Log, TEXT("%s: the roll's CheckCrate want can't open yet (want %s%s); it tries again every %.0f s."),
+					*NetState.DisplayName, *UPassengerManifestComponent::GetWantName(NetState.Want),
+					NetState.bFretting ? TEXT(", on a trip to his crate") : TEXT(""), TTMPassengerCharLocal::PaxFreightRollRetrySeconds);
+			}
 			bFreightRollHitPending = bHit && !bOpened;
 			bFreightRolled = !bFreightRollHitPending;
 			if (bFreightRollHitPending)
@@ -4049,17 +4093,30 @@ void APassengerCharacter::ThinkToCrate(double Now)
 		return;
 	}
 	const AActor* Crate = FindFreightCrate();
-	FVector Spot;
-	if (!Crate || !GetShoreWalkTarget(EPassengerGoal::ToCrate, Spot))
+	if (!Crate)
 	{
 		EndFretTrip(TEXT("his crate is gone"));
+		return;
+	}
+	FVector Spot;
+	if (!GetShoreWalkTarget(EPassengerGoal::ToCrate, Spot) || StuckRepaths >= TTMPaxFreightLocal::FreightGiveUpRepaths)
+	{
+		// No spot by it he can reach (wedged against a bulkhead, boxed in by cargo), or the walk keeps sticking
+		UE_LOG(LogPassengers, Log, TEXT("%s can't get near his crate %s (%s); back to his seat."), *NetState.DisplayName,
+			*NetState.FreightId.ToString(), StuckRepaths >= TTMPaxFreightLocal::FreightGiveUpRepaths ? TEXT("stuck") : TEXT("no reachable spot"));
+		AddMood(Tuning.FreightWorryDelta, TEXT("can't get near his crate"));
+		Say(TEXT("I can't get near it!"), EPassengerSpeechTone::Grumble);
+		EndFretTrip(TEXT("can't get near his crate"));
 		return;
 	}
 	APassengerAIController* AI = GetPassengerController();
 	const FVector Location = GetActorLocation();
 	const float Dist = FVector::Dist2D(Location, Crate->GetActorLocation());
 	const bool bWalkEnded = AI && !AI->IsWalking() && Now >= NextRepathTime;
-	if (Dist <= Tuning.FreightAtCrateCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= Tuning.FreightFollowCm))
+	// By it: close, in the hold, with nothing (a bulkhead) between them
+	const bool bClose = Dist <= Tuning.FreightAtCrateCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= Tuning.FreightFollowCm);
+	if (bClose && TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
+		&& TTMPaxFreightLocal::FreightHasClearLine(GetWorld(), Location, Crate, this))
 	{
 		if (AI)
 		{
@@ -4091,8 +4148,10 @@ void APassengerCharacter::ThinkAtCrate(double Now)
 		EndFretTrip(TEXT("his crate is gone"));
 		return;
 	}
-	// It slid off (or he was nudged away): after it
-	if (FVector::Dist2D(GetActorLocation(), Crate->GetActorLocation()) > Tuning.FreightFollowCm)
+	// It slid off (or he was nudged away, or out of the hold, or something is now between them): after it
+	const FVector Location = GetActorLocation();
+	if (FVector::Dist2D(Location, Crate->GetActorLocation()) > Tuning.FreightFollowCm || !TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
+		|| !TTMPaxFreightLocal::FreightHasClearLine(GetWorld(), Location, Crate, this))
 	{
 		Goal = EPassengerGoal::ToCrate;
 		NextRepathTime = 0.0;
@@ -5142,15 +5201,46 @@ bool APassengerCharacter::GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& Ou
 		{
 			return false;
 		}
+		// Stage 14c retest: the spot toward him can be behind the bulkhead (C-03 parked by the inner door). Try spots all
+		// round the crate, nearest to him first, and keep the first on the NavMesh, inside the hold, with a clear line
+		// to the crate. None: no spot (ThinkToCrate gives up).
+		using namespace TTMPaxFreightLocal;
+		const UWorld* World = GetWorld();
+		const UNavigationSystemV1* Nav = World ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World) : nullptr;
 		const FVector CrateLocation = Crate->GetActorLocation();
-		FVector Away = (GetActorLocation() - CrateLocation).GetSafeNormal2D();
-		if (Away.IsNearlyZero())
+		const FVector MyLocation = GetActorLocation();
+		FVector Toward = (MyLocation - CrateLocation).GetSafeNormal2D();
+		if (Toward.IsNearlyZero())
 		{
-			Away = -TTMShipMotionBridge::GetShipAftDirection(this).GetSafeNormal2D();
+			Toward = -TTMShipMotionBridge::GetShipAftDirection(this).GetSafeNormal2D();
 		}
-		OutTarget = CrateLocation + Away * TTMPassengerCharLocal::PaxFreightStandOffCm;
-		OutTarget.Z = GetActorLocation().Z;
-		return true;
+		TArray<FVector> Candidates;
+		for (const float Radius : FreightSpotRadii)
+		{
+			for (int32 Step = 0; Step < FreightSpotAngles; ++Step)
+			{
+				const FVector Dir = Toward.RotateAngleAxis(360.0f * Step / FreightSpotAngles, FVector::UpVector);
+				Candidates.Add(CrateLocation + Dir * Radius);
+			}
+		}
+		Candidates.Sort([&MyLocation](const FVector& A, const FVector& B) { return FVector::DistSquared2D(A, MyLocation) < FVector::DistSquared2D(B, MyLocation); });
+		for (const FVector& Candidate : Candidates)
+		{
+			FNavLocation OnMesh;
+			if (Nav && !Nav->ProjectPointToNavigation(Candidate + FVector(0.0f, 0.0f, 50.0f), OnMesh, FVector(30.0f, 30.0f, 150.0f)))
+			{
+				continue;
+			}
+			const FVector Spot = Nav ? OnMesh.Location : FVector(Candidate.X, Candidate.Y, MyLocation.Z);
+			const FVector Eye = Spot + FVector(0.0f, 0.0f, 60.0f);
+			if (!FreightIsInHold(World, Eye) || !FreightHasClearLine(World, Eye, Crate, this))
+			{
+				continue;
+			}
+			OutTarget = FVector(Spot.X, Spot.Y, MyLocation.Z);
+			return true;
+		}
+		return false;
 	}
 	if (ForGoal == EPassengerGoal::ToSeat && (IsShoreLeaveRunning() || NetState.bFretting))
 	{
@@ -5469,7 +5559,7 @@ void APassengerCharacter::TickShoreLeave(double Now, float DeltaSeconds, bool bF
 
 	// Enjoying an attraction during free time: +MoodShoreLeave per tick, up to the cap (the horn stops it; an early
 	// horn costs what they would still have gained)
-	if (bFreeTimeRunning && Goal == EPassengerGoal::AtAttraction && ShoreMoodGained < Tuning.MoodShoreLeaveCap)
+	if (bFreeTimeRunning && Goal == EPassengerGoal::AtAttraction && !bWaitingAtFreightPad && ShoreMoodGained < Tuning.MoodShoreLeaveCap)
 	{
 		const float TickSeconds = FMath::Max(1.0f, Tuning.ShoreLeaveMoodTickSeconds);
 		ShoreMoodSeconds += DeltaSeconds;
