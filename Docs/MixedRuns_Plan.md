@@ -532,6 +532,31 @@ Try to break it:
 - [ ] Hold a crate in hand and run `MissionStart Passenger`: the crate is released and held out, the player's hands are empty, no stuck carry.
 - [ ] A client disconnects holding a crate during a mixed run: no crash, the crate comes back at the next MissionStart.
 
+#### Playtest checklist (stage 14b, reviewer-qa, 19 Dec 2026)
+
+Solo:
+- [ ] Mixed run to the depot: the phase reads Turnaround, HUD `dock ... | shore ...`. Sign first: dock reads SIGNED and stays frozen, shore carries on; the run waits. Then horn and round-up: "Freight signed, folks aboard. Refuel and go!" (not "All aboard!") and the phase goes to Refuel once.
+- [ ] Round-up first, sign last: "All aboard!", the shore clock stops, the signature moves on.
+- [ ] Let the dock clock run out, then sign: the dock fee is charged once and nothing more after the signature. Let the shore clock run out: "Shore leave ran over" once.
+- [ ] A mixed run with no passengers aboard (all left at the gate): the signature alone moves the run on.
+- [ ] Depart (key) from the Turnaround unsigned and with a passenger ashore: the prompt names the reason, the tug fetches them, the statement has the crates on the pad as delivered and the rest as undelivered.
+- [ ] Passenger run and Cargo run still run as before (Shore Leave phase and Cargo Unload phase, no Turnaround).
+
+Two players:
+- [ ] One signs while the other sounds the horn in the same second: one move to Refuel, no skipped phase.
+- [ ] A late joiner in the Turnaround sees both clocks and SIGNED with the right values.
+
+With lag:
+- [ ] Sign and "All aboard!" at the same instant from two machines: one advance.
+- [ ] The client's depart prompt names the same reason as the host's.
+
+Try to break it:
+- [ ] Sign, then drag a crate off the pad: no change to the pay.
+- [ ] Sign twice, hold the key during the finish tick, `MissionJump Payout` right after signing.
+- [ ] Sound the horn with nobody ashore, depart with a stowaway-free empty ship.
+- [ ] Lever with the inner door sealed and strapped crates, a clamped nozzle and racked bags: strapped and clamped stay, loose ones go. A blowout with bulkhead A shut on a mixed run: what the rack loses is what you expect to pay.
+- [ ] The depot hose with the nozzle plugged and a slack hose: it lies on the deck on both machines.
+
 #### 14a code, as built (gameplay-coder, 19 Dec 2026; DebugGame builds, the Editor target is next)
 
 What changed, and which machine runs it:
