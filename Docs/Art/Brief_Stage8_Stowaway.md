@@ -506,3 +506,36 @@ resolution).
 ### Re-render after the fixes
 The stowaway front, side, back and solid black beside P-02, with the hat lowered (or a note that D is left to the
 editor), and the case in the rack facing the aisle. Everything else is accepted as built.
+
+## Review 2: the stowaway and the rack, after fixes A-C and E (art-director, 18 Dec 2026)
+
+Sheet: `Art/FirstPlayable/Renders/46_Stage8.png` (+ `_Gray`), the stowaway tiles and the rack shot.
+
+**Verdict: pass. One small fix on the hat, plus one optional fix.**
+
+### What passes
+- **A. Coat top:** pass.
+  - From the front it now reads as a trench: double-breasted buttons, lapels, the belt and buckle.
+  - From behind, the smooth shell covers the whole back: no muscle shows above the belt.
+  - The 27 cm lapels follow the brief's wording and read well at a distance.
+- **B. Skirt:** pass. At 60 cm the hem sits just under the knee, and the short vents keep it one coat from the front,
+  the side and the back (no more kilt or shorts).
+- **C. Collar:** pass. It is flared and opens like a turned-up collar. The chin showing in the front gap is the briefed
+  70-degree opening; leave it.
+- **Hat transform:** pass. The brim sits on the shades, as the "pulled low" read needs.
+- **Silhouette (grey, solid):** pass. The hat-collar block, the coat to the knee and the double row of buttons are
+  apart from P-02 at a glance.
+- **E. Rack:** pass. The case faces the LUGGAGE side, and the RockDust legs, Ink shoes and the MINE tag are what you see
+  first. It sits among the real bags without looking like one of them.
+
+### Fix (pipeline-artist)
+- **F. The hat reads as a top hat.** The taller crown sticks up from the brim as a straight stovepipe, most clearly from
+  the front and the back.
+  - Keep the extra height *below* the brim, inside the head, if the low fit needs it.
+  - **Above the brim, show at most 12-13 cm of crown**, tapering r 10.5 to 9 as briefed.
+  - Add a lengthwise **top crease** 1.5 cm deep and keep the front pinch, so the top reads as a fedora.
+  - The brim stays as built.
+- **Optional:** round the lapel points with r 1 corners. In the close-up they are sharp shards, and spikes mean danger
+  in the shape language; at play distance they read fine.
+
+No re-render is needed for the optional item; F needs one front and back tile of the stowaway.
