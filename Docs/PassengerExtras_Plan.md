@@ -1339,6 +1339,35 @@ The lever with its guard, the air gauge, the INTERLOCK lamp, the EXPRESS DISEMBA
 "thinking" and pay / refuse animations, the Express Disembarkation jingle and *fwoomp*, Gibby's "Thank you for flying
 with us!".
 
+
+### Playtest checklist (stage 9, reviewer-qa, 19 Dec 2026)
+
+Solo (a passenger run with a stowaway; `StowawaySpawn` if the roll misses):
+- Catch the stowaway, take the walk-up ticket book from the hook board, hold Use on it for 1 s: it pats its pockets for 3 s with dots in the bubble, then buys (hat, wad, punched pass, "One ticket, please") or refuses (turns away). Use `OfferRoll Buy` and `OfferRoll Refuse` to see both. Check the buyer buckles itself, shows on SOULS ABOARD and the clipboard, and the results show "Walk-up fare" near 425 at Content.
+- Offer to one still hidden or running, one already asked, in Launch, and outside the ship: each is refused with a message.
+- Refuser let go in the hold: sulks 5 s, seal the inner door, pull the lever (2 s hold). Bounty 200 and recharge fee 100 on the results. Pull again later in the run: fee 250, no second bounty.
+- Lever while docked, in launch, with the rear door open, during the blowout warning, and within 60 s of the last pull: each refused with a buzz and a line, the 2 s hold does not start.
+- Wait 30 s after a sealed pull: the hold cycles itself in and the lever goes back up. Stand clipped out past the door: it waits and retries.
+- A paying passenger in the hold when the lever goes: fare refunded, penalty 150 if you rescue, 500 if you tow, nothing extra for a rescue bonus. Check the loose cargo billing.
+
+Two players:
+- One offers, the other watches from across the cabin: the pocket pats, dots, hat and wad show on both screens at the same time; the lever's needle, lamp and fwoomp match on the client.
+- The client pulls the lever while the host holds the stowaway or stands in the hold. Both see the burst, the client gets the buzz when refused.
+- Lever with the inner door open (red lamp): the whole ship vents, passengers in the cabin go out, witness mood -15 shows on the rest.
+- Join late (after a pull): the gauge, lamp and cycle count are right; check Gibby's jingle does not play on join.
+
+With lag (200 ms, 2 percent loss):
+- The 2 s hold with a client far from the host: no double pull, no free pull on a refused lever. The bounty and the fee appear once.
+- Offer beats on a client when the buy lands: the passenger is not left in a half-turned pose, the pass is not stuck in the hand.
+
+Try to break it:
+- Offer a ticket and yank the stowaway out of the hold and pull the lever inside the 3 s think: no answer, bounty 50 not 200.
+- Throw the stowaway out of the rear door repeatedly: one bounty only, and each lever cycle still costs a fee.
+- Pull the lever at the moment the scheduled blowout is due (about 20 s into In-flight Events): does the blowout still come? (Known risk: it can be dropped.)
+- Pull the lever while someone is carrying cargo or a passenger through the doorway, while a crew member is on a clipped line out the door, or with someone mid-CYCLE.
+- Disconnect the client who is mid-hold on the lever, or the one who offered the ticket during the 3 s think: no stuck think state, no stuck lever.
+- Jettison a walk-up buyer and a normal passenger, rescue them, re-seat them: the fare stays refunded, no rescue bonus.
+- Spend money (the shop) at the same moment as a pull: the balance matches the ledger.
 ---
 
 ## 7. Shared pieces
