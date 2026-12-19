@@ -3,6 +3,8 @@
 #include "Passengers/ShoreLeavePost.h"
 #include "Passengers/ShoreLeaveComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
+#include "Arrival/ArrivalTypes.h"
+#include "Arrival/CargoDeliveryComponent.h"
 #include "EVA/EvaTypes.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
@@ -88,6 +90,17 @@ AShoreLeavePost::AShoreLeavePost()
 	ClockText->SetTextRenderColor(FColor(27, 27, 27));
 	ClockText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ClockText->SetCanEverAffectNavigation(false);
+
+	CargoText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("CargoText"));
+	CargoText->SetupAttachment(Root);
+	CargoText->SetRelativeLocation(FVector(14.0f, 0.0f, 140.0f));
+	CargoText->SetHorizontalAlignment(EHTA_Center);
+	CargoText->SetVerticalAlignment(EVRTA_TextCenter);
+	CargoText->SetWorldSize(10.0f);
+	CargoText->SetTextRenderColor(FColor(27, 27, 27));
+	CargoText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CargoText->SetCanEverAffectNavigation(false);
+	CargoText->SetVisibility(false);
 }
 
 void AShoreLeavePost::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -274,12 +287,12 @@ void AShoreLeavePost::SetCard(int32 Index, FName MeshName, bool bSilent)
 
 namespace TTMShorePostLocal
 {
-	/** The current run has a Shore Leave phase (replicated phase list: any side). */
+	/** The current run has a shore leave: a Shore Leave phase, or the Turnaround (stage 14b; replicated phase list: any
+	 *  side). */
 	bool PostRunHasShoreLeave(const UObject* WorldContextObject)
 	{
 		const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
-		return Director
-			&& Director->GetActivePhases().ContainsByPredicate([](const FMissionPhaseEntry& Entry) { return Entry.Phase == EMissionPhase::ShoreLeave; });
+		return Director && Director->RunHasShoreLeave();
 	}
 
 	/** Stage 8: a run with passengers (passenger or mixed: the replicated manifest has entries; any side). */
@@ -433,6 +446,27 @@ void AShoreLeavePost::Refresh(bool bSilent)
 		ClockText->SetText(FText::FromString(Line));
 		ClockText->SetTextRenderColor(State && State->bHornSounded ? FColor(190, 40, 30) : FColor(27, 27, 27));
 		ClockText->SetVisibility(!Line.IsEmpty());
+	}
+	if (CargoText && !bIsRepeater)
+	{
+		// Stage 14b (Should): the dock half of the Turnaround, text until a card row exists
+		FString Line;
+		const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+		const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(this);
+		if (Director && Director->IsTurnaroundRun() && Delivery)
+		{
+			const FDeliveryReceiptState& Receipt = Delivery->GetReceipt();
+			if (Receipt.bFrozen)
+			{
+				Line = TEXT("SIGNED");
+			}
+			else if (Receipt.bOpen)
+			{
+				Line = FString::Printf(TEXT("CARGO %d/%d"), Receipt.CountOnPad(), Receipt.CountToDeliver());
+			}
+		}
+		CargoText->SetText(FText::FromString(Line));
+		CargoText->SetVisibility(!Line.IsEmpty());
 	}
 }
 

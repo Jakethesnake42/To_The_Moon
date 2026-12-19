@@ -128,6 +128,11 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - **PIE shares the company saves.** They live in `Saved/SaveGames/TTM_Company_<n>.sav` on the editor's machine, and PIE
   sessions and test scripts share them: the bank carries over from the last test. Start a bank test with `CompanyBank
   <n>` or `CompanyNew <slot>`. Only the server touches them, so a PIE client never writes its own. (gameplay-coder)
+- **Shore leave also runs inside Cargo Unload (the Turnaround, stage 14b).** On a mixed run the phase list has no
+  `ShoreLeave`; shore leave, its own clock and the pump run during `CargoUnload`. Don't test `Phase == ShoreLeave` for
+  "shore leave is on": use `UMissionDirectorComponent::IsShoreLeaveWindow()` (Shore Leave or the Turnaround),
+  `IsTurnaround()`, or `RunHasShoreLeave()` for "this run has one". Player-facing phase names go through
+  `GetPhaseNameForRun` ("Turnaround"), not the static `GetPhaseDisplayName`. (gameplay-coder, 19 Dec)
 
 ## Physics and co-op
 - A state flag that one system sets as part of an event can silence another system that checks the same flag in the same frame. The Express Disembarkation lever marks the hold vented (`AHoldDoor::IsAirlockVented`) right after its burst starts the draft, so `AShipInteriorVolume` read "vented, no air" 14 ms later and dropped the draft to 0: no loose crate moved. When a check means "already true before this event", record the flag when the event starts (`FShipMotionNetState::bDraftStartVented`), not each tick. (physics-netcode)

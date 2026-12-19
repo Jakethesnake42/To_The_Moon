@@ -2434,7 +2434,8 @@ void UPassengerManifestComponent::RunDebugCommand(const FString& Command, const 
 	// Stage 13: the shore leave commands live on UShoreLeaveComponent
 	if (Command.Equals(TEXT("ShoreFree"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("ShoreHorn"), ESearchCase::IgnoreCase)
 		|| Command.Equals(TEXT("ShoreStatus"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Behaviour"), ESearchCase::IgnoreCase)
-		|| Command.Equals(TEXT("Ashore"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("ToShip"), ESearchCase::IgnoreCase))
+		|| Command.Equals(TEXT("Ashore"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("ToShip"), ESearchCase::IgnoreCase)
+		|| Command.Equals(TEXT("TurnaroundStatus"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("ShoreClockExpire"), ESearchCase::IgnoreCase))
 	{
 		if (UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(this))
 		{

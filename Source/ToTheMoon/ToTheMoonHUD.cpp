@@ -49,6 +49,44 @@ namespace TTMMissionHUDHelpers
 		const int32 TotalSeconds = FMath::Max(0, FMath::FloorToInt(Seconds));
 		return FString::Printf(TEXT("%d:%02d"), TotalSeconds / 60, TotalSeconds % 60);
 	}
+
+	/** Stage 14b: the Turnaround's dock clock ("dock 1:42", "dock SIGNED", "dock OVERTIME +0:12"), any side. */
+	FString FormatTurnaroundDock(const UMissionDirectorComponent* Director, const UCargoDeliveryComponent* Delivery)
+	{
+		const FMissionPhaseState& State = Director->GetPhaseState();
+		if ((Delivery && Delivery->GetReceipt().bFrozen) || State.bTimerStopped)
+		{
+			return TEXT("SIGNED");
+		}
+		if (State.bTimerExpired)
+		{
+			return FString::Printf(TEXT("OVERTIME +%s"), *FormatMissionClock(-Director->GetTimeLeftSeconds()));
+		}
+		return FormatMissionClock(Director->GetTimeLeftSeconds());
+	}
+
+	/** Stage 14b: the Turnaround's shore clock ("shore 3:12", "shore DONE", "shore OVER +0:20"), any side. */
+	FString FormatTurnaroundShore(const UShoreLeaveComponent* Shore)
+	{
+		if (!Shore)
+		{
+			return TEXT("-");
+		}
+		const FShoreLeaveNetState& ShoreNet = Shore->GetShoreState();
+		if (Shore->IsShoreHalfDone())
+		{
+			return TEXT("DONE");
+		}
+		if (!ShoreNet.bOwnClock)
+		{
+			return TEXT("-");
+		}
+		if (ShoreNet.bClockExpired)
+		{
+			return FString::Printf(TEXT("OVER +%s"), *FormatMissionClock(-Shore->GetShoreClockSecondsLeft()));
+		}
+		return FormatMissionClock(Shore->GetShoreClockSecondsLeft());
+	}
 }
 
 /** The player-facing HUD style (Docs/ArtStyle.md colour bible): dark rounded panels, cream text, Hi-Vis key caps. */
@@ -516,7 +554,7 @@ FString AToTheMoonHUD::BuildMissionLine(const UObject* WorldContextObject)
 	}
 
 	const FMissionPhaseState& State = Director->GetPhaseState();
-	const FString PhaseName = UMissionDirectorComponent::GetPhaseDisplayName(State.Phase).ToString();
+	const FString PhaseName = Director->GetPhaseNameForRun(State.Phase).ToString();
 	const FString FeeText = FString::Printf(TEXT("Fees: %d"), Director->GetTotalFees());
 
 	if (State.Phase == EMissionPhase::None)
@@ -532,7 +570,14 @@ FString AToTheMoonHUD::BuildMissionLine(const UObject* WorldContextObject)
 	}
 
 	FString TimeText;
-	if (!Director->IsCurrentPhaseTimed())
+	if (Director->IsTurnaround())
+	{
+		// Stage 14b: both halves' clocks ("dock 1:42 | shore 3:12"), from the replicated phase and shore states
+		TimeText = FString::Printf(TEXT("dock %s | shore %s"),
+			*TTMMissionHUDHelpers::FormatTurnaroundDock(Director, UCargoDeliveryComponent::Get(WorldContextObject)),
+			*TTMMissionHUDHelpers::FormatTurnaroundShore(UShoreLeaveComponent::Get(WorldContextObject)));
+	}
+	else if (!Director->IsCurrentPhaseTimed())
 	{
 		TimeText = TEXT("untimed");
 	}
@@ -1486,6 +1531,76 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 	{
 		const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(PC);
 		const int32 Still = Delivery ? Delivery->CountStillToDeliver() : 0;
+		if (Director && Director->IsTurnaround())
+		{
+			// Stage 14b: both halves for every player (Docs/MixedRuns_Plan.md, "Showing both halves")
+			const UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(PC);
+			const FString DockClock = TTMMissionHUDHelpers::FormatTurnaroundDock(Director, Delivery);
+			const bool bSigned = Delivery && Delivery->GetReceipt().bFrozen;
+			const bool bShoreDone = Shore && Shore->IsShoreHalfDone();
+			if (bSigned)
+			{
+				OutLines.Add(bShoreDone ? FString(TEXT("Turnaround: freight signed and everyone aboard. On to Refuel"))
+					: FString(TEXT("Turnaround: freight signed. Help with the round-up")));
+			}
+			else if (Still > 0)
+			{
+				OutLines.Add(FString::Printf(TEXT("Turnaround: %d crate%s to the DELIVERIES pad, then hold %s on SIGN FOR DELIVERY at the depot desk (%s)"),
+					Still, Still == 1 ? TEXT("") : TEXT("s"), *Key, *DockClock));
+			}
+			else
+			{
+				OutLines.Add(FString::Printf(TEXT("Turnaround: all crates on the pad. Hold %s on SIGN FOR DELIVERY at the depot desk (%s)"), *Key, *DockClock));
+			}
+
+			const FShoreLeaveNetState* ShoreNet = Shore ? &Shore->GetShoreState() : nullptr;
+			const FString ShoreClockText = TTMMissionHUDHelpers::FormatTurnaroundShore(Shore);
+			if (ShoreNet && ShoreNet->bSkipped)
+			{
+				// Nobody to send ashore: the signature alone moves the run on
+			}
+			else if (!ShoreNet || !ShoreNet->bActive)
+			{
+				OutLines.Add(TEXT("Shore leave: starting"));
+			}
+			else if (bShoreDone)
+			{
+				OutLines.Add(FString::Printf(TEXT("Shore leave: all aboard (%d/%d)"), ShoreNet->AboardCount, ShoreNet->PassengerCount));
+			}
+			else if (!ShoreNet->bHornSounded)
+			{
+				TArray<FString> Parts;
+				if (PaxBelted > 0)
+				{
+					Parts.Add(FString::Printf(TEXT("unbuckle %d passenger%s (hold %s on their seat)"), PaxBelted, PaxBelted == 1 ? TEXT("") : TEXT("s"), *Key));
+				}
+				Parts.Add(ShoreNet->bFreeTimeStarted
+					? FString::Printf(TEXT("free time %s"), *TTMMissionHUDHelpers::FormatMissionClock(Shore->GetFreeTimeLeftSeconds()))
+					: FString(TEXT("open the doors")));
+				Parts.Add(FString::Printf(TEXT("%d ashore"), FMath::Max(0, ShoreNet->PassengerCount - ShoreNet->AboardCount)));
+				OutLines.Add(FString::Printf(TEXT("Shore leave: %s (%s)"), *FString::Join(Parts, TEXT(" | ")), *ShoreClockText));
+			}
+			else
+			{
+				OutLines.Add(FString::Printf(TEXT("Round-up: get everyone back aboard (%d/%d, %s). Engrossed: hold %s on them. Stubborn or lost: lead them. Asleep: carry them"),
+					ShoreNet->AboardCount, ShoreNet->PassengerCount, *ShoreClockText, *Key));
+			}
+
+			if (const URefuelComponent* Refuel = URefuelComponent::Get(PC))
+			{
+				const FRefuelState& Pump = Refuel->GetRefuelState();
+				if (Pump.bOpen && !Pump.IsTankFull())
+				{
+					OutLines.Add(FString::Printf(TEXT("The pump is open (tank %d%%): nozzle into the fuel port, hold %s on the pump handle"),
+						FMath::RoundToInt(Pump.GetTankPercent()), *Key));
+				}
+				else if (Pump.bOpen && !Pump.bNozzleHolstered)
+				{
+					OutLines.Add(TEXT("Tank full: hang the nozzle back in the pump's holster"));
+				}
+			}
+			break;
+		}
 		if (Still > 0)
 		{
 			OutLines.Add(FString::Printf(TEXT("Unload: carry the crates onto the delivery pad (%d to go), then hold %s on SIGN FOR DELIVERY at the depot desk"), Still, *Key));

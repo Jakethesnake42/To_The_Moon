@@ -82,7 +82,9 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 		Result.Emplace(EMissionPhase::CargoUnload, CargoUnloadSeconds, CargoUnloadLateFee);
 	}
 
-	if (InRunType != EMissionRunType::Cargo)
+	// Stage 14b: a mixed run's shore leave runs inside Cargo Unload (the Turnaround) on its own clock
+	// (UMissionTemplate::ShoreClockSeconds / ShoreClockLateFee), so only passenger runs list Shore Leave
+	if (InRunType == EMissionRunType::Passenger)
 	{
 		Result.Emplace(EMissionPhase::ShoreLeave, ShoreLeaveSeconds, ShoreLeaveLateFee, ShoreLeaveAutoAdvanceSeconds);
 	}

@@ -135,6 +135,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers", meta = (ClampMin = "0", ClampMax = "1"))
 	float BlowoutChance = 0.5f;
 
+	/** Stage 14b (Docs/MixedRuns_Plan.md, the Turnaround): on a run that runs shore leave inside Cargo Unload (no Shore
+	 *  Leave phase in Phases), shore leave's own soft clock (s), started with the Turnaround (solo x SoloTimerMultiplier,
+	 *  read once). Runs with a Shore Leave phase use that phase's timer instead. CSV Shore.ShoreLeaveSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers", meta = (ClampMin = "1", Units = "Seconds"))
+	float ShoreClockSeconds = 300.0f;
+
+	/** Stage 14b: charged once when the shore clock runs out ("Shore leave ran over", Late fees); everyone still ashore
+	 *  takes the Late back mood hit. CSV Shore.ShoreLeaveLateFee. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers", meta = (ClampMin = "0"))
+	int32 ShoreClockLateFee = 200;
+
 	/** Stage 8 (Docs/PassengerExtras_Plan.md section 5): stowaways hidden aboard at MissionStart (0 or 1), on Passenger and
 	 *  Mixed runs, when the StowawayChance roll passes. "Depot Shuttle 002" has 1. With no template asset the built-in
 	 *  passenger run plays as Depot Shuttle 002 (UTicketCheckComponent: 1 on Passenger runs, 0 on Mixed). */
