@@ -142,3 +142,5 @@ edit `ArtStyle.md`.
 - **Checks:** `clearance()` must report 64 or more. At 32 px the hexagon and Y must read as a box. In the grey copy the
   band shows as a ruled strip.
 - Re-render the 08 sheet. No other icon changes.
+- [Claude, 19 Dec 2026] thinner Y and rules so the faces stay open: the inner Y is at stroke 32 and the band rules at
+  stroke 12; the hexagon stays at 64.

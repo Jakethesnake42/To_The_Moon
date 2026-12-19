@@ -234,10 +234,10 @@ def sym_checkcrate(d):
     for poly in ([(-130, -45), (0, 30), (0, 80), (-130, 5)], [(0, 30), (130, -45), (130, 5), (0, 80)]):
         d.polygon([A(x, y) for x, y in poly], fill=C('SunsetHaze'))     # the band, under every stroke
     for a_, b_ in (((-130, -45), (0, 30)), ((-130, 5), (0, 80)), ((0, 30), (130, -45)), ((0, 80), (130, 5))):
-        stroke(d, [A(*a_), A(*b_)], C('Ink'), 20)                       # its long edges, so it reads in grey
+        stroke(d, [A(*a_), A(*b_)], C('Ink'), 12)                       # its long edges, so it reads in grey (12: faces stay open)
     stroke(d, [A(0, -150), A(130, -75), A(130, 75), A(0, 150), A(-130, 75), A(-130, -75)], C('Ink'), closed=True)
     for e in ((0, 150), (-130, -75), (130, -75)):
-        stroke(d, [A(0, 0), A(*e)], C('Ink'), 48)                       # the inner Y
+        stroke(d, [A(0, 0), A(*e)], C('Ink'), 32)                       # the inner Y (32: faces stay open)
 
 
 def want(sym):
