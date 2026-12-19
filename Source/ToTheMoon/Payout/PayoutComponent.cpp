@@ -571,12 +571,15 @@ void UPayoutComponent::BuildSummary()
 		return;
 	}
 
-	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(FindCurrentTemplate());
+	const UMissionTemplate* FoundTemplate = FindCurrentTemplate();
+	const UMissionTemplate* Template = UMissionTemplate::OrDefaults(FoundTemplate);
+	const EMissionRunType SummaryRunType = Director->GetPhaseState().RunType;
 	const FDeliveryFees& DeliveryFees = Template->DeliveryFees;
 	const FPayoutTuning& Tuning = Template->PayoutTuning;
 	const FRefuelTuning& RefuelTuning = Template->RefuelTuning;
 	const FFuelPrices& FuelPrices = Template->FuelPrices;
-	const float ContractPayMultiplier = FMath::Max(0.0f, Template->ContractPayMultiplier);
+	// Without an asset a Mixed run still pays Gibby's Combo Saver x0.85 (stage 14a)
+	const float ContractPayMultiplier = UMissionTemplate::GetContractPayMultiplier(FoundTemplate, SummaryRunType);
 
 	FRunSummary Summary;
 	Summary.bBuilt = true;
@@ -584,8 +587,8 @@ void UPayoutComponent::BuildSummary()
 	Summary.BuildSerial = RunSummary.BuildSerial + 1;
 
 	// ---- Header (run time and crew are taken at the first build and kept: a player who drops stays on the bill) ----
-	Summary.RunType = Director->GetPhaseState().RunType;
-	Summary.ContractName = Template->ContractName;
+	Summary.RunType = SummaryRunType;
+	Summary.ContractName = UMissionTemplate::GetContractName(FoundTemplate, SummaryRunType);
 	Summary.DestinationName = Template->DestinationName.IsEmpty() ? UMissionTemplate::GetDefaultDestinationName() : Template->DestinationName;
 	if (RunSummary.bBuilt)
 	{

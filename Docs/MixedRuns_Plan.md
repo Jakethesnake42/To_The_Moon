@@ -1,6 +1,7 @@
 # Mixed Runs Plan (milestone 5, stage 14: cargo and passengers on one flight)
 
-**Status (19 Dec 2026): build spec refreshed against the ship and code as built; stages 14a-14d not started.** Owner:
+**Status (19 Dec 2026): build spec refreshed against the ship and code as built; 14a code built (DebugGame), its level
+kit, `DA_Mission_Mixed` and 2-player test are next (editor-operator); 14b-14d not started.** Owner:
 game-designer. Build spec for stage 14 of `Docs/MissionFlow_Plan.md` ("Mixed run template"). First written 17 Dec 2026,
 before the ship layout pass, the cabin refit, F7 docking, EVA and passenger stages 7-13; this version replaces it.
 Money numbers belong to economy-designer (`Docs/Economy.md` "Balance pass and mixed runs", `Data/Milestone5_Mixed.csv`);
@@ -74,6 +75,10 @@ site), in `Docs/Mechanics.md` and in the two test levels.
    (`Docs/ShipLayout_Plan.md` section 18), a shorter walk. Economy to re-check 220 s (below).
 8. `Docs/Gotchas.md` says a level never has both crates and passengers. True today; 14a changes it (editor-operator
    updates that line).
+9. Found while building 14a: "the checks: the union ... This already works once both kits are in one level" was not
+   true. `ATieDownPoint` counted every manifest entry aboard, bags included, so on a mixed run CARGO STRAPS stayed false
+   until all four racked bags were strapped too (seven items, six tie-downs), and a loose bag could be billed "Load
+   shifted" under STRAPS. Fixed in 14a (below). Items 6 and the "No `DA_Mission_Mixed`" numbers are fixed in code too.
 
 ## Goal and player fantasy
 
@@ -504,6 +509,92 @@ after 14b (it touches the passenger code, not the turnaround). 14d is Should.
      checklist six items; a bag on the hold floor does not count as racked; fly, dock, unload and sign, shore leave,
      refuel, depart; one statement with the crate table and the passenger manifest at x0.85 on both screens.
   3. `MissionStart Cargo` in `Lvl_CargoRun`: the cargo regression (net 2,850 with both bonuses).
+
+#### 14a code, as built (gameplay-coder, 19 Dec 2026; DebugGame builds, the Editor target is next)
+
+What changed, and which machine runs it:
+- **Items a run doesn't carry go to the ground crew (server)** [Claude, 19 Dec 2026]. `UCargoManifestComponent::
+  ResetForNewMission` (MissionStart) still puts every cargo item back on its placed spot, then calls
+  `SetRemovedByGroundCrew(true)` on each manifest item (`bCountsOnManifest`) the run does not carry: crates on a
+  Passenger run, bags on a Cargo run. They are hidden, without collision or physics, and not on the manifest, until a
+  MissionStart that carries them. Ship props (cart, nozzles: `bCountsOnManifest` off) are never held out. Log line:
+  `Not on this Passenger run, held by the ground crew: C-01 (...), C-03 (...), C-04 (...).`
+- **Clients and late joiners (every machine)** see it through the item's replicated `bRemovedByGroundCrew` (OnRep, and
+  BeginPlay for a late joiner). One engine trap needed a fix: a replicated actor that is hidden with its collision off is
+  not net relevant, so the flag never reached a late joiner, who kept the level's copy standing on the dock (and a
+  present client's copy was destroyed 5 s later). `UCargoItemComponent` now sets `bAlwaysRelevant` on the server while
+  an item is removed (back to the class value when it returns). This covers every ground-crew removal (delivered,
+  forfeited, lost overboard, held out), not only the new one, so present clients now keep a hidden copy instead of
+  destroying it, and get it back by OnRep at the next MissionStart [Claude, 19 Dec 2026]. `Docs/Gotchas.md` has the
+  rule.
+- **CARGO STRAPS only on runs that carry cargo (every machine, from the replicated run type).**
+  `ATieDownPoint::GetPreflightTruth` reports nothing on a Passenger run, as `APassengerSeat` does on a Cargo run.
+- **Bags are not strapped (server)** [Claude, 19 Dec 2026]. STRAPS' truth (`AreAllAboardCratesStrapped`), its debug
+  make-true (`PreflightAllDone`) and its lift-off consequence (`RecordLooseCrates`, "Load shifted in launch") skip
+  luggage entries. Bags have the rack; a loose bag sliding in the launch costs nothing, as on a passenger run.
+- **A Mixed run without `DA_Mission_Mixed` plays as the planned asset (server).** `MakeDefaultPhases(Mixed)`: Boarding
+  220 s / 250 and Cruise 120 s (was 180 s and 45 s); the rest was already right (Pre-flight 90 / 150, Ticket Check 60 s
+  auto, In-flight Events 30 s auto, Cargo Unload 240 / 250, Shore Leave 300 / 200, Refuel 120 / 100). Without an asset
+  the statement uses `UMissionTemplate::GetContractPayMultiplier` (Mixed x0.85, the others x1.0) and `GetContractName`
+  (Mixed "Depot Combo 001"). The stowaway count is already 0 on Mixed runs and `BlowoutChance` 0.5 is the class default.
+  Numbers in `TTMMissionTemplateDefaults` (`MissionTemplate.cpp`), from `Data/Milestone5_Mixed.csv` and
+  `Data/Milestone4_Passengers.csv`.
+- **What code defaults can't hold** (so a Mixed run without the asset still differs from the planned one):
+  `PassengerTuning.PassengerClass` (empty in code: each spawn point's class, else the native placeholder; the asset
+  points at `BP_PassengerCharacter`), and any other value that was edited on `DA_Mission_Passenger` over stages 7-13
+  (the duplicate carries them; the class defaults don't).
+
+**`DA_Mission_Mixed`, field by field** (duplicate `/Game/Passengers/DA_Mission_Passenger`, save it next to it as
+`/Game/Passengers/DA_Mission_Mixed`, add it to `BP_FirstPersonGameMode`'s `MissionTemplates`; do not remove
+`DA_Mission_Passenger`):
+
+| Field | Value | Note |
+| --- | --- | --- |
+| Run Type | Mixed | Without this the game mode finds the passenger asset twice and never this one |
+| Contract Name | Depot Combo 001 | |
+| Contract Pay Multiplier | 0.85 | Gibby's Combo Saver (`Mixed.ContractPayMultiplier`) |
+| Stowaway Count | **0** | The passenger asset has 1 (Depot Shuttle 002); mixed runs carry no stowaway |
+| Stowaway Chance | leave | Unused with a count of 0 |
+| Blowout Chance | 0.5 | |
+| Phases[0] Boarding | timer 220, late fee 250, auto 0 | `Mixed.BoardingSeconds` / `BoardingLateFee` |
+| Phases[1] Pre-flight Checks | 90, 150, auto 0 | |
+| Phases[2] Launch | 0, 0, 0 | |
+| Phases[3] Ticket Check | 0, 0, auto **60** | Check it is 60: the passenger asset's list was first made with 1 |
+| Phases[4] Cruise | 0, 0, auto 120 | |
+| Phases[5] In-flight Events | 0, 0, auto 30 | The blowout's window (Gotchas: it was once 1 on the passenger asset) |
+| Phases[6] Arrival | 0, 0, 0 | |
+| Phases[7] **Cargo Unload** | 240, 250, auto 0 | **Add it**: the passenger asset has none. It goes before Shore Leave |
+| Phases[8] Shore Leave | 300, 200, auto 0 | Until 14b removes it |
+| Phases[9] Refuel | 120, 100, auto 0 | |
+| Phases[10] Payout | 0, 0, 0 | 11 phases in all |
+| Passenger Tuning | as duplicated | `PassengerClass` = `BP_PassengerCharacter`, the 4-passenger roster P-01 to P-04 in 1A, 1B, 2A, 2B with bags L-01 to L-04. `FreightId` comes with 14c |
+| Everything else (Flight, Damage, Asteroid Field, Repair, EVA, Docking, Dock Station, Delivery Fees, Refuel, Fuel Prices, Payout Tuning, Consequence Fees, Solo Timer Multiplier 1.25, Destination) | as duplicated | Same ship, same depot; economy item 1 reads the asset against the CSV |
+
+**2-player test for the 14a code (listen server + 1 client, `Lvl_PassengerRun` with the cargo kit copied in):**
+1. **Code defaults first** (before `DA_Mission_Mixed` is in `MissionTemplates`, or with it taken out for this step):
+   `MissionStart Mixed`. Log: `built-in fallback`; Boarding 220 s on the HUD (solo 275 s); Cruise lasts 120 s;
+   `MissionJump Payout`: the statement's contract reads `Depot Combo 001`, each crate line's base pay is its
+   `DeliveryPay` x0.85 (rounded), and the `LogPayout` best-possible line is x0.85 too.
+2. **Passenger run:** `MissionStart Passenger`. Server log: `Not on this Passenger run, held by the ground crew:` with
+   C-01, C-03 and C-04. Neither machine sees the three crates; the client walks through their spots. The checklist has
+   five items (CARGO DOOR, CART CLAMP, GYRO, FUEL HOSE, SEAT BELTS), no CARGO STRAPS, and in Pre-flight Checks
+   `PF_Check_Straps` shows no prompt and refuses ("not on this ship's checklist"). Play it to Payout: the result matches a passenger run before 14a.
+3. **Late joiner:** with the host in Boarding of a passenger run, join a second client (or reconnect the client). The
+   crates are not on the dock for it either. (Before this change it saw all three.)
+4. **Mixed run:** `MissionStart Mixed` (asset in the list now). The three crates are back on both machines, solid (the
+   client can bump one). Log: `New manifest: 7 crate(s)` (C-01, C-03, C-04, L-01 to L-04) and no held-out line. One
+   220 s window for crates, passengers and bags. Checklist six items. Rack the four bags, strap the three crates: CARGO
+   STRAPS reads true without strapping any bag. Leave one bag on the hold floor: it shows as loose (not racked), STRAPS
+   is still true, and if STRAPS is left unsigned that bag is never billed "Load shifted in launch". Fly, dock, unload and
+   sign, shore leave, refuel, depart; one statement with the crate table and the passenger manifest at x0.85 on both
+   screens.
+5. **Back and forth:** `MissionStart Passenger` then `MissionStart Mixed` again: the crates vanish and come back on the
+   client each time, solid when back (this is the restore path for a client that kept its hidden copy).
+6. **Cargo regression in `Lvl_CargoRun`:** `MissionStart Cargo`: four crates, CARGO STRAPS listed, net 2,850 with both
+   bonuses. Deliver, let the depot crew take the crates at Refuel (they vanish on the client too), CONTINUE: they are
+   back on the client's dock, solid.
+7. Optional: `MissionStart Cargo` in `Lvl_PassengerRun`: the bags are held out (log names L-01 to L-04), no SEAT BELTS,
+   CARGO STRAPS listed.
 
 ### 14b. The Turnaround (Must)
 

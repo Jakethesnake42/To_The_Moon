@@ -7,6 +7,7 @@
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoManifestComponent.h"
+#include "Mission/MissionDirectorComponent.h"
 #include "Repair/ShipRepairComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -38,6 +39,11 @@ namespace TTMTieDownHelpers
 	/** A crate that counts for the straps item: aboard on the manifest and not taken away. */
 	bool IsTieDownEntryAboard(const FCargoManifestEntry& Entry)
 	{
+		// Bags go in the LUGGAGE rack, not on the straps (a mixed run racks four bags in the same hold: stage 14a)
+		if (UCargoManifestComponent::IsLuggageEntry(Entry))
+		{
+			return false;
+		}
 		const UCargoItemComponent* Item = Entry.Crate ? Entry.Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
 		return Entry.bAboard && !Entry.bForfeited && !Entry.bRemoved && Item && !Item->IsRemovedByGroundCrew();
 	}
@@ -435,6 +441,15 @@ bool ATieDownPoint::AreAllAboardCratesStrapped(const UObject* WorldContextObject
 
 bool ATieDownPoint::GetPreflightTruth(EPreflightItem& OutItem, bool& bOutTrue) const
 {
+	// Stage 14a: CARGO STRAPS is on the checklist on runs that carry cargo only, as SEAT BELTS is on runs that carry
+	// passengers (APassengerSeat). The run type is set before MissionStart's listeners run, and it replicates, so the
+	// checklist's reset and every client's status read agree.
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (!Director || Director->GetPhaseState().RunType == EMissionRunType::Passenger)
+	{
+		return false;
+	}
+
 	OutItem = EPreflightItem::Straps;
 	bOutTrue = AreAllAboardCratesStrapped(this);
 	return true;

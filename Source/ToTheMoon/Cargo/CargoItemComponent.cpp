@@ -187,6 +187,17 @@ void UCargoItemComponent::ApplyRemovedState()
 
 	UPrimitiveComponent* RootPrimitive = Cast<UPrimitiveComponent>(Owner->GetRootComponent());
 
+	// Server: a hidden actor with its collision off is not net relevant (AActor::IsNetRelevantFor). Its channel would
+	// close after RelevantTimeout, and a late joiner would never get one and keep the level's copy standing where it was
+	// placed (stage 14a: three crates on the dock of a passenger run). Keep a removed item relevant so every client gets
+	// the removal flag; back to the class setting when it returns.
+	if (Owner->HasAuthority())
+	{
+		const AActor* OwnerArchetype = Cast<AActor>(Owner->GetArchetype());
+		Owner->bAlwaysRelevant = bRemovedByGroundCrew || (OwnerArchetype && OwnerArchetype->bAlwaysRelevant);
+		Owner->ForceNetUpdate();
+	}
+
 	if (bRemovedByGroundCrew)
 	{
 		// Stop simulating first so the crate doesn't fall through the floor once its collision is off

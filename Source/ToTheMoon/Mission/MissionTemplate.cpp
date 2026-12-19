@@ -38,6 +38,15 @@ namespace TTMMissionTemplateDefaults
 	// recall horn moves it on to Refuel (UShoreLeaveComponent), or the launch key departs from it.
 	constexpr float TicketCheckAutoAdvanceSeconds = 60.0f;
 	constexpr float ShoreLeaveAutoAdvanceSeconds = 0.0f;
+
+	// Mixed runs (stage 14a, Docs/MixedRuns_Plan.md; Data/Milestone5_Mixed.csv) without a DA_Mission_Mixed asset play as
+	// the planned asset: one 220 s boarding window for crates and passengers (late fee 250, the boarding fee), Cruise
+	// 120 s as the passenger template (Data/Milestone4_Passengers.csv CruiseSeconds.Passenger), Gibby's Combo Saver
+	// x0.85 on delivery pay and fares, contract "Depot Combo 001". Every other number is the shared default above.
+	constexpr float MixedBoardingSeconds = 220.0f;
+	constexpr int32 MixedBoardingLateFee = 250;
+	constexpr float MixedCruiseAutoAdvanceSeconds = 120.0f;
+	constexpr float MixedContractPayMultiplier = 0.85f;
 }
 
 TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType InRunType)
@@ -46,8 +55,10 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 
 	TArray<FMissionPhaseEntry> Result;
 
-	// Pre-launch and flight, shared by every run type
-	Result.Emplace(EMissionPhase::Boarding, BoardingSeconds, BoardingLateFee);
+	const bool bMixed = InRunType == EMissionRunType::Mixed;
+
+	// Pre-launch and flight, shared by every run type (a mixed run's one window is longer: crates and passengers)
+	Result.Emplace(EMissionPhase::Boarding, bMixed ? MixedBoardingSeconds : BoardingSeconds, bMixed ? MixedBoardingLateFee : BoardingLateFee);
 	Result.Emplace(EMissionPhase::PreflightChecks, PreflightChecksSeconds, PreflightChecksLateFee);
 	Result.Emplace(EMissionPhase::Launch, 0.0f, 0);
 
@@ -57,9 +68,9 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 		Result.Emplace(EMissionPhase::TicketCheck, 0.0f, 0, TicketCheckAutoAdvanceSeconds);
 	}
 
-	// Cruise: services and moods on passenger runs (stage 10), the quiet re-strapping stretch on cargo runs. Until the
-	// passenger content exists every run type flies on the same auto-advances.
-	Result.Emplace(EMissionPhase::Cruise, 0.0f, 0, CruiseAutoAdvanceSeconds);
+	// Cruise: services and moods on passenger runs (stage 10), the quiet re-strapping stretch on cargo runs. Passenger
+	// runs get their 120 s from DA_Mission_Passenger; a mixed run without its asset gets it here.
+	Result.Emplace(EMissionPhase::Cruise, 0.0f, 0, bMixed ? MixedCruiseAutoAdvanceSeconds : CruiseAutoAdvanceSeconds);
 	Result.Emplace(EMissionPhase::InFlightEvents, 0.0f, 0,
 		InRunType == EMissionRunType::Cargo ? InFlightEventsAutoAdvanceSeconds : InFlightEventsPassengerAutoAdvanceSeconds);
 
@@ -81,6 +92,26 @@ TArray<FMissionPhaseEntry> UMissionTemplate::MakeDefaultPhases(EMissionRunType I
 	Result.Emplace(EMissionPhase::Payout, 0.0f, 0);
 
 	return Result;
+}
+
+float UMissionTemplate::GetContractPayMultiplier(const UMissionTemplate* Template, EMissionRunType InRunType)
+{
+	if (Template)
+	{
+		return FMath::Max(0.0f, Template->ContractPayMultiplier);
+	}
+	return InRunType == EMissionRunType::Mixed ? TTMMissionTemplateDefaults::MixedContractPayMultiplier
+		: GetDefault<UMissionTemplate>()->ContractPayMultiplier;
+}
+
+FText UMissionTemplate::GetContractName(const UMissionTemplate* Template, EMissionRunType InRunType)
+{
+	if (Template)
+	{
+		return Template->ContractName;
+	}
+	return InRunType == EMissionRunType::Mixed ? NSLOCTEXT("MissionTemplate", "DefaultMixedContractName", "Depot Combo 001")
+		: GetDefault<UMissionTemplate>()->ContractName;
 }
 
 FText UMissionTemplate::GetDefaultDestinationName()

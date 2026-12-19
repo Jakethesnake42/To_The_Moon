@@ -143,9 +143,10 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	bWarnedNoHold = false;
 
 	// Passenger runs carry only bags, cargo runs only crates, mixed runs both (Docs/PassengerRuns_Plan.md). Everything
-	// still goes back to its placed spot.
+	// still goes back to its placed spot; what the run does not carry then sits the run out with the ground crew.
 	const bool bCarriesCargo = RunType != EMissionRunType::Passenger;
 	const bool bCarriesLuggage = RunType != EMissionRunType::Cargo;
+	TArray<FString> HeldOutLabels;
 
 	FCargoManifestState NewManifest;
 	for (TActorIterator<AActor> It(World); It; ++It)
@@ -172,8 +173,19 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 
 		// Ship props (the cart, the fuel nozzle) reset with the crates but are never on the manifest
 		const bool bLuggage = Item->CrateType && Item->CrateType->bIsLuggage;
-		if (!Item->bCountsOnManifest || (bLuggage ? !bCarriesLuggage : !bCarriesCargo))
+		if (!Item->bCountsOnManifest)
 		{
+			continue;
+		}
+
+		// Stage 14a (Docs/MixedRuns_Plan.md, "The level"): one level holds both kits, so a manifest item this run does not
+		// carry (crates on a passenger run, bags on a cargo run) goes to the ground crew: hidden, no collision, on its
+		// placed spot, until a MissionStart that carries it. Clients and late joiners see it gone through the item's
+		// replicated removal flag.
+		if (bLuggage ? !bCarriesLuggage : !bCarriesCargo)
+		{
+			Item->SetRemovedByGroundCrew(true);
+			HeldOutLabels.Add(FString::Printf(TEXT("%s (%s)"), *Item->ManifestId.ToString(), *Crate->GetName()));
 			continue;
 		}
 
@@ -213,6 +225,11 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	}
 	UE_LOG(LogCargo, Log, TEXT("New manifest: %d crate(s)%s%s"), Manifest.Entries.Num(),
 		Labels.Num() > 0 ? TEXT(": ") : TEXT(""), *FString::Join(Labels, TEXT(", ")));
+	if (HeldOutLabels.Num() > 0)
+	{
+		UE_LOG(LogCargo, Log, TEXT("Not on this %s run, held by the ground crew: %s."),
+			*UMissionDirectorComponent::GetRunTypeDisplayName(RunType).ToString(), *FString::Join(HeldOutLabels, TEXT(", ")));
+	}
 
 	MarkManifestChanged();
 }
