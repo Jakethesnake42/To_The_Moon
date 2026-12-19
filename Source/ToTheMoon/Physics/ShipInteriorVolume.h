@@ -168,20 +168,31 @@ struct FShipDraftParams
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="0", UIMax="1.5"))
 	float HoldBurstGripRelief = 1.f;
 
-	/** Jettison burst, bodies in the hold: they steer for the hold's open lane before the door, so nothing snags on the
-	 *  aft end of the luggage rack. The lane runs from the door inward, this far sideways from the doorway centre along
-	 *  Outward x Up (+X in our levels: -40 = x -40, port of the rack at x 24..180). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst")
-	float JettisonLaneOffsetCm = -40.f;
+	/** Jettison burst, bodies in the hold: each one plans its own way to the door on a grid of this cell size (cm) over
+	 *  the hold floor, around whatever won't move (the hull, the luggage rack, strapped crates), sized to its own
+	 *  footprint, then follows it. Smaller = finer gaps found, more overlap queries at the start of the burst. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="10", UIMax="50"))
+	float JettisonCellCm = 25.f;
 
-	/** Jettison steering: each body aims at the lane this far ahead of itself (toward the door). Shorter = it moves
-	 *  sideways onto the lane more steeply (60 slides a crate off the rack's end face; 150 pressed it into the face). */
+	/** Jettison steering: each body aims at its path this far ahead of itself. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="10", UIMax="300"))
-	float JettisonLookAheadCm = 60.f;
+	float JettisonLookAheadCm = 80.f;
 
-	/** Jettison burst: the pull fades out toward this speed along its direction (cm/s). Bodies still hit crew on the way. */
+	/** Jettison burst: the speed bodies are driven to along their path (cm/s). Bodies still hit crew on the way. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="100", UIMax="1200"))
 	float JettisonMaxSpeedCmS = 700.f;
+
+	/** Jettison burst: the speed a body slows to for a bend in its path (cm/s), so it turns instead of ricocheting. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="50", UIMax="700"))
+	float JettisonCornerSpeedCmS = 200.f;
+
+	/** Jettison burst: how fast a body's velocity is brought onto its path (s). The pull is capped at BurstAccelG. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="0.02", UIMax="0.5"))
+	float JettisonSteerSeconds = 0.12f;
+
+	/** Jettison burst: damping of spin about the vertical (1/s), so a long crate keeps the footprint it planned with. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="0", UIMax="20"))
+	float JettisonYawDamping = 6.f;
 
 	/** How much the pull leans out through the door rather than at its centre (0 = at the centre point). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", UIMax="3"))
@@ -560,6 +571,44 @@ private:
 
 	/** Server: a jettison burst is running now (the lever's burst phase, UInFlightEventComponent::IsJettisonSource). */
 	bool IsJettisonBurstNow() const;
+
+	/** Server, jettison burst: one body's planned way out (flat world points, the first its centre when planned, the last
+	 *  outside the door), and how it is following it. */
+	struct FJettisonPath
+	{
+		TArray<FVector> Points;
+		/** The segment it is on (Points[Segment] to Points[Segment + 1]). */
+		int32 Segment = 0;
+		double PlannedAt = -1000.0;
+		double SlowSince = -1.0;
+		int32 Plans = 0;
+		/** The heading (deg) the path was planned for; the steering holds it (the footprint fits the gaps at that yaw). */
+		float PlanYaw = 0.f;
+		bool bHoldYaw = false;
+		bool bNoPath = false;
+	};
+	TMap<TWeakObjectPtr<UPrimitiveComponent>, FJettisonPath> JettisonPaths;
+
+	/** Server: grid search (A*) from Body's centre to past the door plane, each cell tested with Body's own footprint
+	 *  against what won't move. Tries its current heading, then turned lengthwise to the door, then a little narrower.
+	 *  False if there is no way out. */
+	bool PlanJettisonPath(const UPrimitiveComponent* Body, const FVector& Doorway, const FVector& Outward, FJettisonPath& Path);
+
+	/** Server: Body's jettison pull this frame: follow its path at a speed it can turn at, its velocity brought onto the
+	 *  path (no ricochet). Adds to Accel (centre of mass), BaseAccel (floor friction relief) and TorqueAccel (holds the
+	 *  planned heading), all accelerations. MaxAccel = the burst's strength (cm/s2). */
+	void SteerJettison(UPrimitiveComponent* Body, const FVector& Centre, const FVector& Velocity, const FVector& Doorway,
+		const FVector& Outward, float MaxAccel, double Now, FVector& Accel, FVector& BaseAccel, FVector& TorqueAccel);
+
+	/** Server: end of a jettison burst: one summary line, paths dropped. */
+	void EndJettisonPaths(const TCHAR* Why);
+
+	/** Server, jettison stats for the summary line, and the per-frame plan budget (a plan is up to ~1500 overlaps). */
+	int32 JettisonPlansThisFrame = 0;
+	int32 JettisonPlanTotal = 0;
+	int32 JettisonNoPathTotal = 0;
+	double JettisonPlanMaxMs = 0.0;
+	double JettisonPlanTotalMs = 0.0;
 	bool bLoggedBodyCap = false;
 
 	/** Server: most bodies pushed in one frame during the current shake/draft (for the stop log). */
