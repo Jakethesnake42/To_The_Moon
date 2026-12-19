@@ -510,6 +510,28 @@ after 14b (it touches the passenger code, not the turnaround). 14d is Should.
      refuel, depart; one statement with the crate table and the passenger manifest at x0.85 on both screens.
   3. `MissionStart Cargo` in `Lvl_CargoRun`: the cargo regression (net 2,850 with both bonuses).
 
+#### Playtest checklist (stage 14a, reviewer-qa, 19 Dec 2026)
+
+Solo:
+- [ ] `MissionStart Mixed` in Lvl_PassengerRun: three crates and four bags and four passengers, one 220 s window (275 s solo), six checklist items. Rack the bags, strap the crates: CARGO STRAPS true without strapping a bag.
+- [ ] Walk a strap-less bag next to a tie-down: no "Strap" prompt for it.
+- [ ] `MissionStart Passenger`: no crates anywhere on the dock, five items, no STRAPS; the passenger result as before. `MissionStart Cargo` in the same level: no bags, no SEAT BELTS.
+- [ ] Finish a mixed run: contract "Depot Combo 001", crate pay and fares both x0.85, one statement.
+
+Two players:
+- [ ] Every swap (Mixed, Passenger, Mixed) shows the same crates on both machines, solid when back (the client can bump one).
+- [ ] A client who joins during a Passenger run sees no crates; joining during a Mixed run sees them.
+
+With lag:
+- [ ] `MissionStart Mixed` right after a Passenger run: the client's crates are solid and in the right place, not floating or sunk.
+
+Try to break it:
+- [ ] Throw a crate into the LUGGAGE rack, and a bag onto the cargo straps area: counts and fees stay sane.
+- [ ] Restart `MissionStart Passenger` ten times in a row: no crate ever reappears; held-out log line each time.
+- [ ] Leave a bag on the hold floor and the straps unsigned: no "Load shifted" fee for the bag.
+- [ ] Hold a crate in hand and run `MissionStart Passenger`: the crate is released and held out, the player's hands are empty, no stuck carry.
+- [ ] A client disconnects holding a crate during a mixed run: no crash, the crate comes back at the next MissionStart.
+
 #### 14a code, as built (gameplay-coder, 19 Dec 2026; DebugGame builds, the Editor target is next)
 
 What changed, and which machine runs it:

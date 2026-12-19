@@ -19,7 +19,7 @@ Rules:
 - Starting a mission while one is running drops the old one and clears its fees.
 - Solo timer multiplier: a timed phase reads the crew size (x1.25 with one player, x1 otherwise) when it starts. Boarding alone is re-read when a player joins or leaves while nothing is loaded (`RescaleTimerForCrewSize`, called by the game mode the tick after PostLogin / Logout, see "Auto-start and the crew-size timer" below). It keeps the start time, so the time already run stays run. Edge cases (fixed after the 17 Dec review): a join never shortens the timer below the time already run plus 30 s (`RescaleMinRemainingSeconds`), so a friend joining late cannot end it on the spot; a leave gives the solo x1.25 back only in the first half of the timer, so leave-and-rejoin late in Boarding cannot dodge the late fee; once a crate, bag or passenger is aboard the timer is frozen at whatever it was.
 
-Placeholder numbers (built-in fallback, `MakeDefaultPhases`): Boarding 180 s / fee 500, Cargo Unload 240 s / fee 750, Shore Leave 300 s / fee 500. All other phases are untimed. A `UMissionTemplate` data asset per run type, listed on the game mode (`MissionTemplates`), overrides these.
+Placeholder numbers (built-in fallback, `MakeDefaultPhases`): Boarding 180 s / fee 250, Cargo Unload 240 s / fee 250, Shore Leave 300 s / fee 200 (the code and `Data/Milestone3_Economy.csv`; the older 500 / 750 / 500 was wrong). A Mixed run without an asset gets Boarding 220 s / 250 and Cruise 120 s. Pre-flight Checks 90 s / 150. Other phases are untimed unless a template auto-advances them. A `UMissionTemplate` data asset per run type, listed on the game mode (`MissionTemplates`), overrides these.
 
 Debug console commands (any player, forwarded to the server; the five Mission* gameplay commands are compiled out of Shipping):
 - `MissionStart [Cargo|Passenger|Mixed]` start or restart (default Cargo)
@@ -82,7 +82,7 @@ What the player sees: a second debug line under the mission line, `Manifest 3/4 
 Rules:
 - A crate is aboard when the centre of its bounds is inside a hold volume, even while moving or held. The server checks 4 times a second while Boarding is open.
 - The manifest opens on Boarding. When Boarding ends by any route (Ready button, `MissionNext`, `MissionJump`, Complete) it counts once more, freezes, and charges one fee per crate not aboard (`Forfeited cargo: C-04 Heavy (left on dock)`), at most once per crate per mission. Jumping back to Boarding does not reopen it or charge again.
-- Entering Launch removes forfeited crates (physics, collision, visibility off for everyone). `MissionStart` puts every crate back on its placed spot, releases holders and opens a fresh manifest. Cargo runs carry crates only, Passenger runs carry only passengers' bags (`bIsLuggage` crate types), Mixed runs both. Bags are never delivered cargo: no delivery pay, no receipt line, no undelivered fee, no Quick turnaround; a bag left at the gate is a "Lost luggage" line under Passengers (see "Passenger boarding").
+- Entering Launch removes forfeited crates (physics, collision, visibility off for everyone). `MissionStart` puts every crate back on its placed spot, releases holders and opens a fresh manifest. Cargo runs carry crates only, Passenger runs carry only passengers' bags (`bIsLuggage` crate types), Mixed runs both. What a run does not carry (crates on a Passenger run, bags on a Cargo run) is held by the ground crew at MissionStart: hidden, no collision, not on the manifest, until a run that carries it (stage 14a, see "Mixed runs"). Bags are never delivered cargo: no delivery pay, no receipt line, no undelivered fee, no Quick turnaround; a bag left at the gate is a "Lost luggage" line under Passengers (see "Passenger boarding").
 - Crate data (`UCargoCrateType`: name, declared value, forfeit fee, two-person flag) and the placed id (C-01..C-04) are set in the level. PLACEHOLDER forfeit fees: Small 150, Standard 300, Fragile 500, Heavy 600 (late fee 500).
 - Debug (server, not in Shipping): `CargoToHold <Id|All>`, `CargoToDock <Id|All>`; a closed manifest stays unchanged.
 
@@ -108,7 +108,7 @@ Fixed in the lag pass: D (Ready under loss: 30/30 completed) and H (prompt after
 
 Status: **Built, needs playtest** (stage 3a-3d, 16 Dec 2026; code reviewed, editor-operator test pending). All numbers are PLACEHOLDERS (fees for economy-designer, forces for physics-netcode). Spec: `Docs/PreflightChecks_Plan.md`.
 
-What the player does: after Ready to Launch the phase is Pre-flight Checks with a 90 s soft "launch slot" (late fee 300, once). The HUD shows `Checklist 2/5 signed | DOOR ok | STRAPS - ...`. Five jobs, each with a check button (Hi-Vis cap, hold Use to sign; turns green for everyone):
+What the player does: after Ready to Launch the phase is Pre-flight Checks with a 90 s soft "launch slot" (late fee 150, once). The HUD shows `Checklist 2/5 signed | DOOR ok | STRAPS - ...`. Five jobs, each with a check button (Hi-Vis cap, hold Use to sign; turns green for everyone):
 - CARGO DOOR: door button (instant, the leaf slides shut in 1.5 s) and a latch lever (hold 1.5 s; only on a shut door; the door button is refused while latched).
 - CARGO STRAPS: push a crate next to a tie-down point (within 160 cm, moving under 20 cm/s, not held) and hold Use 1.5 s to strap it; hold 1 s to unstrap. A strapped crate is locked in place and cannot be grabbed.
 - CART CLAMP: push the hold cart into its bay and hold Use on the lever for 1 s. Clamped with the cart in the bay locks it; clamped on nothing locks nothing.
@@ -513,6 +513,35 @@ Status: **Built and tested in 2-player PIE (18 Dec 2026): the pull and anchors, 
 - **Spacewalk reward gate counts every clip and unclip.** `bPlannedUnclip` is true for any suited, deliberate unclip from a tether; whoever builds the counter must also cap it so a spacewalker cannot clip and unclip to farm it.
 - **Cosmetic and art:** `SFX_BlowoutPop` and the others are imported; a missing mesh falls back to engine shapes; the cockpit door's open or shut state must match on server and client for the pull direction of anyone in the cockpit area.
 
+
+## Mixed runs: one level, both kits (milestone 5, stage 14a)
+
+Status: **Built. Editor round passed (2P: code defaults, Passenger run NET 1,100, late joiner, full mixed run NET 4,362, Passenger and Mixed swapped back and forth, cargo regression NET 2,850; physics-netcode checks a-g). The fix commit e814e3d (tie-downs skip bags, `CargoToHold` skips the rack, items keep their own `bAlwaysRelevant`) had not been run in PIE when this was reviewed. Code reviewed by reading (19 Dec 2026): no must-fix. Needs playtest.** Plan: `Docs/MixedRuns_Plan.md` (stage 14a and "14a code, as built"). Numbers: `Data/Milestone5_Mixed.csv`.
+
+What the player sees: `Lvl_PassengerRun` now holds both kits (four passengers and bags, and three crates C-01, C-03, C-04 on the dock). On a Mixed run everything is there, one boarding window of 220 s, a six-item checklist (DOOR, CART, GYRO, HOSE, SEAT BELTS, CARGO STRAPS), one statement with the crate table and the passenger manifest, all paid at x0.85 (contract "Depot Combo 001", Gibby's Combo Saver). On a Passenger run the three crates are simply not there, and CARGO STRAPS is not on the checklist.
+
+Rules:
+- **Items a run does not carry go to the ground crew.** At MissionStart the server puts every cargo item back on its placed spot, then calls `SetRemovedByGroundCrew(true)` on each manifest item the run does not carry (crates on a Passenger run, bags on a Cargo run): hidden, no collision, no physics, off the manifest (log `Not on this Passenger run, held by the ground crew: ...`). Ship props (cart, nozzles) are never held out. A later run that carries them brings them back.
+- **CARGO STRAPS only on runs that carry cargo.** `ATieDownPoint::GetPreflightTruth` reports nothing on a Passenger run (as SEAT BELTS is not listed on a Cargo run). It reads the replicated run type on every machine.
+- **Bags are never strapped.** The straps truth, its debug make-true, its "Load shifted in launch" consequence and the tie-down's own candidate search (the Use prompt) skip luggage entries. Bags go in the LUGGAGE rack; a loose bag costs nothing under STRAPS.
+- **A Mixed run without `DA_Mission_Mixed`** plays as the planned asset: Boarding 220 s / late fee 250, Cruise 120 s, pay and fares x0.85, contract "Depot Combo 001" (`MakeDefaultPhases`, `UMissionTemplate::GetContractPayMultiplier` and `GetContractName`, read by `BuildSummary`). With the asset (`/Game/Passengers/DA_Mission_Mixed`, in the game mode's list; stowaway count 0, Cargo Unload 240 / 250, Shore Leave 300 / 200) the asset wins. Code defaults cannot hold edits made on `DA_Mission_Passenger` or its passenger class.
+- **Late joiners.** A removed item stays net relevant: the server sets the actor's `bAlwaysRelevant` while it is removed (a hidden actor with no collision is otherwise not relevant, so a late joiner never got the removal flag and saw the level's copy) and puts its earlier value back when it returns. This covers every ground-crew removal (delivered, forfeited, lost, held out); present clients now keep a hidden copy instead of destroying it.
+- **`CargoToHold` (debug)** drops crates in the cargo hold, not the LUGGAGE rack (the rack only if it is the only hold volume).
+
+Fees (the mismatch the plan listed): the code defaults are **Boarding 250, Cargo Unload 250, Shore Leave 200** (`MissionTemplate.cpp`, the CSVs). The old Mechanics line said 500 / 750 / 500; it is corrected in "Mission director".
+
+Co-op: the server does the holding out and restoring. Clients see it through `UCargoItemComponent::bRemovedByGroundCrew` (OnRep, and the late joiner's BeginPlay). The run type (set before MissionStart listeners run) replicates, so the checklist's STRAPS entry is the same on every machine.
+
+Code: `Cargo/CargoManifestComponent` (`ResetForNewMission`, `DebugMoveCrateToHold`), `Cargo/CargoItemComponent` (`ApplyRemovedState`, `bWasAlwaysRelevantBeforeRemoval`), `Preflight/TieDownPoint` (`GetPreflightTruth`, `IsTieDownEntryAboard`, `FindStrapCandidate`), `Preflight/LaunchSequenceComponent` (`RecordLooseCrates`), `Mission/MissionTemplate` (mixed defaults), `Payout/PayoutComponent` (`BuildSummary`). The mission asset loads through the game mode blueprint's hard reference, so no cook path change.
+
+### Stage 14a known limits (reviewer-qa, 19 Dec 2026)
+- **Removed items stay always relevant** for the whole run, to every client, even ones near nothing. Seven actors; negligible.
+- **A held-out item is toggled false then true in one frame** at each MissionStart (restore, put on the placed spot, remove again). Clients see no change (the flag stays true), the server logs nothing extra. Harmless, but a held-out crate's physics state (`bRootWasSimulating`) is captured again each time.
+- **A mixed run is still one seven-item hold:** crates and bags share the hold volume list; a crate left in the LUGGAGE rack volume counts as in a hold. Not tested.
+- **Not yet in PIE at review:** e814e3d (tie-downs skip bags, `CargoToHold`), and the depot nozzle fix physics-netcode has in progress.
+- Stages 14b to 14d (the depot split, freight, the contract) are not built.
+
+Playtest checklist: `Docs/MixedRuns_Plan.md`, "Playtest checklist (stage 14a)".
 
 ## Cabin refit: the longer cabin, jump seats, service bay and the pull changes (milestone 4F, ShipLayout section 19)
 Status: **Built; passed Jake's brief for 2-player PIE at 0, 100 ms / 2 % and 200 ms / 2 % (editor-operator). Needs playtest by Jake. Code reviewed by reading only (18 Dec 2026, `git diff 80a6670..HEAD -- Source` on claude/cabin-refit, to 64da5d5); no must-fix.** Plan: `Docs/ShipLayout_Plan.md` section 19 (19.10 and "Calls after C1"). Art: `Docs/Art/Brief_CabinRefit.md`, `Docs/Art/EVA_Brief.md` "Helmet view v3".
