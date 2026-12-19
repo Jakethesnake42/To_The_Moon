@@ -413,6 +413,30 @@ pillbox in the shop needs P1 and P2 first.
 - Every machine: the strip and the section on the results screen, from the replicated state.
 - A client never reads or writes a company save.
 
+### R1 playtest checklist (reviewer-qa, 19 Dec 2026)
+
+Solo:
+- [ ] `CompanyList` on a clean machine: one company in slot 1, bank 1,000. Fly a cargo run: results strip reads opening 1,000, run +net, BANK 1,000+net; quit on the results screen, restart: the same bank.
+- [ ] Quit mid-run (before Payout) and restart: the bank is unchanged.
+- [ ] `CompanyTestFee 4000` early in a run: strip shows Easy Credit and Forgiven, closing -2,000 (solo floor), CREDIT HOLD stamp. Fly a profitable run from there: interest is still taken while the bank stays negative.
+- [ ] `CompanyNew 2 Test Co`, `CompanyLoad 1`, `CompanyDelete 2`, `CompanyDelete 1` (refused: active). `CompanyRename`.
+- [ ] Delete the save files by hand with the game closed, start: a new default company; with a hand-corrupted `TTM_Company_1.sav`: a new company in slot 2 and a warning, no crash.
+
+Two players:
+- [ ] The client sees the same strip and BANK on the results screen as the host; the ledger adds up on both.
+- [ ] The client runs `CompanyBank 5000`: the host's bank changes and saves (non-Shipping only). Confirm a Shipping build ignores it.
+- [ ] A late joiner at the results screen sees the ledger and bank.
+- [ ] Crew of two with a loss to -4,000: floor -2,500, not -2,000. Drop one player before Payout: floor -2,000.
+
+With lag:
+- [ ] Continue at the results while the client's ledger is still arriving: no stale ledger shows in the next run.
+
+Try to break it:
+- [ ] Trigger a late fee after Payout starts (late arrival fee, `CompanyTestFee`): the bank moves once to the new closing, and the save has the new value.
+- [ ] `MissionJump Payout` twice, `NextRun` twice quickly, `MissionStart` mid-run: each run banks once.
+- [ ] `CompanyLoad 2` while on the results screen, then end the run: the new company is not charged for the old run.
+- [ ] Kill the process during the results screen: the bank is the closing, not the opening (saved at Payout start).
+
 ## 13. Numbers and the sim
 
 `Tools/EconomySim/reward_sim.py` draws each run's net from the existing sims (ship damage on, the measured starter field

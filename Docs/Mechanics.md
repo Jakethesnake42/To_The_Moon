@@ -222,11 +222,42 @@ Status: Built, needs playtest. Plan: `Docs/RefuelPayout_Plan.md`. Numbers: `Docs
 
 Known issues (from code review, not yet tested):
 - With launch shake x10 the Fragile crate dents on nearly every launch: its pay halves (-475), net 2025 of 2500 = 0.81, under the EXEMPLARY line (0.85) unless By the book (+150) or a clean launch. Economy-designer to look at this.
-- No persistent money yet: net profit is only shown, nothing is banked (milestone 4).
+- Net profit is now banked into the company save (milestone 5 R1, see "The company save and the bank").
 - The whole summary (strings, FText, arrays) is replicated again on every rebuild; fine for 3 to 6 crates, watch if runs get bigger.
 - Debug RPC `ServerRequestNextRun(true)` is reachable from any client in non-Shipping builds (any player can start the next run); Shipping forces host-only.
 
 Playtest checklist: `Docs/RefuelPayout_Plan.md`, "Review and playtest checklist".
+
+## The company save and the bank (milestone 5, stage R1)
+
+Status: **Built and tested in 2-player editor rounds (the ledger matches the statement on both machines, 1,000 + 2,850 = 3,850; quit at results then reload keeps the bank; quit mid-run leaves it; NET -4,000 gives Easy Credit -300 and written off +800, closing -2,500 with CREDIT HOLD, solo floors at -2,000; a late fee in Payout moves the bank once; the menu commands work, including from the client; cargo 2,850 and the passenger results still draw). Code reviewed by reading (19 Dec 2026): no must-fix; see the limits below. Needs playtest by Jake.** Plan: `Docs/RewardLoop_Plan.md` sections 1, 9, 10 and "R1 build notes". Numbers: `Data/Milestone5_Rewards.csv` (Bank rows), `Docs/Economy.md`. Tuning is `FCompanyTuning` on the component (not read from the CSV at run time), PLACEHOLDER.
+
+What the player sees: the money from each run now carries over. The results screen has a ledger strip between the pages and the footer (`LEDGER: <COMPANY>   Opening 1,000   Run +2,850` and `BANK 3,850`, a red CREDIT HOLD stamp when the bank is below 0) and, on the full statement, a COMPANY LEDGER section (opening, this run's net, Easy Credit line, Forgiven line, closing). There is no menu yet: the company is picked with debug commands.
+
+Rules:
+- **One company per host.** The server loads the most recently saved company slot (3 slots, `TTM_Company_1` to `_3`) when the game state starts. With none on disk it makes "Gopher Spacelines Franchise #0042" in the first free slot with a bank of 1,000 (`StartingBalance`). Clients never read or write a save: they play on the host's company and see it through replication. A client who hosts later uses their own saves.
+- **Paid once per run.** When the run summary is first built (Payout starts) the server records the opening bank and applies the statement: closing = opening + net - Easy Credit + written off. The save is written at once. A later rebuild of the same summary (a late fee, `MissionJump`, a second build) is applied against the same opening, so the bank moves to the new closing and never pays twice; a rebuild that changes nothing writes nothing. MissionStart (next run, restart, jump) closes the statement and clears the ledger. A run quit before Payout banks nothing.
+- **Gibby's Easy Credit.** If opening + net is below 0, interest of 10% of the debt (at least 50) is taken, on every statement while in debt, even a profitable one that leaves the bank negative.
+- **The floor.** A statement never closes below -2,500 (a crew) or -2,000 (a crew of one: the statement lists 1 name). The rest is "Forgiven" (written off, counted on the company's Easy Credit totals).
+- **CREDIT HOLD** (`bCreditHold`) while the bank is below 0. R1 only shows it; team purchases (R2) will read it.
+- **Record.** Each banked run adds 1 to runs completed, +1 passenger runs if not cargo, +1 field runs if hazard pay was earned, +1 EXEMPLARY stamps for an Exemplary rating.
+- **Company switch mid-run.** `CompanyLoad` or `CompanyBank` after a run was banked stops that run's rebuilds moving the bank (the ledger is closed for the new company).
+
+Co-op: server only does everything (load, bank, save, commands). `FCompanyNetState` on the game state's `UCompanyComponent` replicates to everyone (slot, company with name, bank, record and Easy Credit totals, `bCreditHold`, this run's `FCompanyRunLedger`, `ChangeSerial`), late joiners included; the results widget redraws when `ChangeSerial` changes. The component binds to the mission director and payout on the server only.
+
+Debug (server, any player, **not in Shipping**): `CompanyList`, `CompanyNew <slot> [name]`, `CompanyLoad <slot>`, `CompanyRename <name>`, `CompanyDelete <slot>` (not the active slot), `CompanyBank <credits>` (also console `TTM.CompanyBank`; saves at once), `CompanyTestFee <credits>` (a fee line on the open run, refused in Complete). They go through `ServerCompanyCommand`, whose body is compiled out in Shipping, so a Shipping client's call does nothing. Any player in a non-Shipping build, a client included, can set the bank and delete or switch the host's company: fine for tests, do not give a Development build to people who should not.
+
+Code: `Company/CompanyTypes.h` (`FCompanyTuning`, `FCompanyData`, `FCompanyRunLedger`, `FCompanyNetState`, `LogCompany`), `Company/TTMCompanySave` (`UTTMCompanySave`, slots, `FindMostRecentSlot`), `Company/CompanyComponent` (`ComputeLedger`, `BankRun`, `WriteSave`, `LoadCompany`, `MakeNewCompany`, `RunDebugCommand`), `ToTheMoonGameState.cpp` (creates the component), `ToTheMoonPlayerController` (Exec commands), `Payout/RunResultsWidget` (ledger strip and section). Saves live in the project's `Saved/SaveGames` (packaged: the user's app data). No new content paths to cook.
+
+### R1 known limits (reviewer-qa, 19 Dec 2026)
+- **A corrupt slot file is skipped, never repaired.** `DoesSlotExist` is true but the load fails, so `LoadActiveCompany` treats it as not loadable and makes the new default in the next free slot; the corrupt file stays (CompanyDelete removes it) and counts as a used slot. With all 3 corrupt or full there is no company and the bank is not saved (error log; runs are not banked).
+- **A failed write is only logged.** The in-memory bank moves on; a disk-full or locked file loses the run at the next quit. `CompanyNew` and a failed write leave the new company active although the command says Refused.
+- **After `CompanyLoad` mid-Payout the old run's ledger stays on screen** under the new company's name until the next MissionStart (the load closes the ledger but does not clear it).
+- **The widget reads the client's own `FCompanyTuning` defaults** (`GetTuning()`) for the Easy Credit wording, so a server-side change to the tuning shows wrong numbers on clients. The numbers on the rows come from the replicated ledger.
+- **The save has `SaveVersion = 1` but nothing migrates it yet.**
+- **Debug command bodies are not wrapped in `#if !UE_BUILD_SHIPPING`** (`RunDebugCommand` and `GetDebugLines` build in Shipping but nothing calls them there). The console alias `TTM.CompanyBank` and the controller commands are guarded.
+
+Playtest checklist: `Docs/RewardLoop_Plan.md`, "R1 playtest checklist".
 
 ## Sounds (placeholder)
 
