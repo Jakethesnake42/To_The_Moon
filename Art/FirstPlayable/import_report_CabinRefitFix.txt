@@ -1,0 +1,6 @@
+SM_Cabin_WC_Slider_Occupied: size 0 x 17 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cabin_WC_Slider_Vacant: size 0 x 17 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cockpit_JumpSeat_Fasten_Off: size 0 x 14 x 5 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cockpit_JumpSeat_Fasten_On: size 0 x 14 x 5 cm, slots 1 (MI_Palette_Sign), collision prims 0
+SM_Cockpit_JumpSeat_Lamp_On: size 10 x 10 x 5 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_RepairLocker: size 180 x 26 x 157 cm, slots 1 (MI_Palette), collision prims 2, sockets ['CableOutlet @(79.0, -5.2, 74.0) rot(P -0, Y -90, R -0) scale 1->1', 'Home_Plate_1 @(0.0, -17.6, 42.2) rot(P 6, Y -90, R 0) scale 1->1', 'Home_Plate_2 @(0.0, -12.8, 42.2) rot(P 6, Y -90, R 0) scale 1->1', 'Home_Plate_3 @(0.0, -8.0, 42.2) rot(P 6, Y -90, R 0) scale 1->1', 'Home_Tape @(-74.0, -7.7, 122.0) rot(P -0, Y -90, R -0) scale 1->1', 'Home_Welder @(70.0, -11.0, 104.0) rot(P 0, Y 180, R 0) scale 1->1', 'Home_Wrench @(-52.0, -6.6, 117.2) rot(P 90, Y 90, R 0) scale 1->1', 'Reel @(60.0, -4.0, 38.0) rot(P -0, Y -90, R -0) scale 1->1']

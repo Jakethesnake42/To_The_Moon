@@ -19,6 +19,8 @@ class UMaterialBillboardComponent;
 class UMaterialInterface;
 class UTexture2D;
 class UMaterialInstanceDynamic;
+class UAudioComponent;
+class APlayerState;
 
 /** What a crew member's Use on a passenger does (stage 12). Seated passengers with no action stand for their seat. */
 enum class EPassengerUseAction : uint8
@@ -29,7 +31,9 @@ enum class EPassengerUseAction : uint8
 	/** A Calm want, or Furious: hold Use CalmHoldSeconds (CalmFuriousHoldSeconds when Furious). */
 	Calm,
 	/** Stage 13: Engrossed at a telescope or the photo booth after the horn: hold Use RecallHoldSeconds ("Time to go!"). */
-	Recall
+	Recall,
+	/** Stage 8: holding the ticket punch: hold Use TicketPunchHoldSeconds to punch their ticket (in flight). */
+	Punch
 };
 
 /** What the passenger is doing (server only, never replicated: clients see FPassengerNetState). */
@@ -66,7 +70,13 @@ enum class EPassengerGoal : uint8
 	/** Stage 13: in front of a shut door on the way out or back, knocking; then back to GoalBeforeDoor. */
 	WaitAtDoor,
 	/** Stage 13: asleep (on a bench, or where they were put down outside). Carry only. */
-	Asleep
+	Asleep,
+	/** Stage 8, a stowaway: hidden in the toilet cubicle or the luggage rack (no movement, no AI). */
+	StowawayHidden,
+	/** Stage 8: found, running from the nearest crew member until GoalUntil. */
+	Bolt,
+	/** Stage 8: out of breath (or cornered), standing until GoalUntil; a Grab takes its hand. */
+	Tired
 };
 
 /**
@@ -288,6 +298,27 @@ public:
 	virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation,
 		FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
 
+	// ---- Stage 8: the ticket check and the stowaway (Docs/PassengerExtras_Plan.md section 5) ----
+
+	/** Server: ticket punched by By (replicated; By's machine shows the pass card, every machine the tick). */
+	void SetVerified(APlayerState* By);
+
+	/** Server (UPassengerManifestComponent::SpawnStowaway): this is the stowaway, hidden at HideAt (the floor point of
+	 *  the cubicle's StowawaySpot or the rack spot). No movement, no AI; hidden in the cubicle, a suitcase with legs in the
+	 *  rack (capsule sized to the case). Marks its outside state as a stowaway (no spacewalk report, no rescue bonus). */
+	void InitStowaway(const FPassengerRosterEntry& InLook, const FPassengerRunTuning& InTuning, EStowawaySpot Spot, const FTransform& HideAt);
+
+	/** Server: found: out at At (a floor point, facing its yaw), and it runs after RunDelaySeconds (the burst / stand-up
+	 *  beat) for StowawayFirstBoltSeconds. Line is said as it goes. StepOutDir (not zero): its run starts with a straight
+	 *  step along it (out of the rack, into the aisle) before the flee pathing. */
+	void StowawayReveal(const FTransform& At, float RunDelaySeconds, const TCHAR* Line, const FVector& StepOutDir = FVector::ZeroVector);
+
+	/** Debug (server): tired now (catchable). */
+	void StowawayDebugTire();
+
+	/** Any side: a stowaway still hidden. */
+	bool IsStowawayHidden() const { return NetState.bStowaway && NetState.StowawayState == EStowawayState::Hidden; }
+
 protected:
 
 	/** Fallback hats by roster HatIndex, for roster entries with no Hat and no default look (P-01..P-06 have one). */
@@ -433,6 +464,51 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
 	TObjectPtr<UTextRenderComponent> SpeechText;
 
+	// ---- Stage 8 (every machine) ----
+
+	/** The verified tick (T_Pax_Verified, 16 cm) at the mood face's lower left (the reader's left). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UMaterialBillboardComponent> VerifiedIcon;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	TObjectPtr<UTexture2D> VerifiedIconTexture;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons", meta = (ClampMin = "1"))
+	float VerifiedIconSizeCm = 16.0f;
+
+	/** The tick's offset from the face: to the reader's left and down (cm; the brief: 22 and 10). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	FVector2D VerifiedIconOffsetCm = FVector2D(22.0f, 10.0f);
+
+	/** The stowaway hidden in the rack: the suitcase with legs (SM_Stowaway_Case; SM_Bag_Suitcase until it is imported). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UStaticMeshComponent> StowawayCase;
+
+	/** Stage 8: the stowaway's hat pulled low (brim to the top of the shades), HatMesh's whole transform relative to the
+	 *  head bone, in place of the passenger default (loc 12, -1.3, -0.3; rot P -4.2, Y 76.7, R -91). Measured by
+	 *  pipeline-artist on the mannequin with SM_Pax_Hat_SnapBrim. On the character, not in FPassengerRunTuning next to
+	 *  StowawayLook: the run tuning lives on the server, and every machine poses the hat. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Passenger|Stowaway")
+	FTransform StowawayHatTransform = FTransform(FRotator(-4.07f, 82.71f, -91.43f), FVector(10.74f, 2.07f, -0.48f));
+
+	/** Stage 8 (Should): the boarding pass held out to the punch, on the body's PassHand socket (hand_r until it is
+	 *  added); SM_Pax_BoardingPass, then _Punched once verified. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UStaticMeshComponent> PassProp;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Passenger|Art")
+	TSoftObjectPtr<UStaticMesh> PassMesh;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Passenger|Art")
+	TSoftObjectPtr<UStaticMesh> PassPunchedMesh;
+
+	/** The stowaway's sounds: panting while tired, scampering while running (loops; every machine). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
+	TObjectPtr<class USoundBase> PantSound;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
+	TObjectPtr<class USoundBase> ScamperSound;
+
 private:
 
 	UFUNCTION()
@@ -517,6 +593,87 @@ private:
 
 	/** Every machine: the leader and the led passenger never block each other (from the replicated LedBy). */
 	void UpdateLeaderCollisionIgnore();
+	/** Every machine: while the replicated bSlipPastCrew holds, the stowaway and every crew pawn ignore each other. */
+	void UpdateSlipPastCollision();
+	/** Every machine: the slip-past collision ignore is wanted now (the flag, and loose: not hidden, led, carried or removed). */
+	bool WantsSlipPastCollision() const;
+	/** Server: the reveal's slip-past run is on (the flag set and the reveal's second wind not over). */
+	bool IsSlipPastRunning() const;
+	/** Server: its capsule overlaps a crew member's (the slip-past ignore must hold until it is clear). */
+	bool OverlapsCrewCapsule() const;
+	/** Server: ends the slip past once the reveal's second wind is over (or it stops running) and it overlaps nobody. */
+	void ThinkSlipPast(double Now);
+
+	// ---- Stage 8, server: the stowaway's run ----
+	void ThinkBolt(double Now);
+	void ThinkTired(double Now);
+	void StowawayStartBolt(float Seconds, const TCHAR* Line);
+	void StowawayStartTired(const TCHAR* Line);
+	/** The stowaway's own goal (ResumeOwnGoal's branch): seated stays seated, hidden stays hidden, anything else tires. */
+	void ResumeStowawayGoal();
+	/** A NavMesh point inside the ship away from the crew (never the cockpit side, never across a sealed inner door; not
+	 *  across the open one unless bAllowOtherRoom). */
+	bool PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew, bool bAllowOtherRoom, FString* OutWhyNot = nullptr,
+		bool* bOutBoxedIn = nullptr) const;
+	/** Boxed in: duck if a duck spot passes, else cower (stand facing the nearest crew member, the waiting state). */
+	void DuckOrCower(double Now, const TArray<APawn*>& Crew, const TCHAR* Why);
+	void FaceNearestCrew(const TArray<APawn*>& Crew);
+	/** In a seat gap off the aisle with a crew member in the aisle at its mouth: no way out (counts as cornered). */
+	bool IsTrappedInSeatRow(const TArray<APawn*>& Crew) const;
+	/** Stalled: the next way out not yet tried from this spot (a step to the aisle, a path to it, the aisle fore and
+	 *  aft, a flee target, a step clear of the crew). */
+	void UnstickBolt(double Now, const TArray<APawn*>& Crew, float NearestCrew);
+	/** A new stuck spot (or the crew moved): every rung of the unstick ladder is open again. */
+	void ResetStallLadder();
+	/** After a reversal: a NavMesh point in its own room off the aisle, farthest from the crew, outside the flush radius. */
+	bool PickDuckSpot(FVector& OutSpot, const TArray<APawn*>& Crew) const;
+	/** The NavMesh point under it (searched in a box round it). */
+	bool GetBoltNavOrigin(FVector& OutOrigin) const;
+	/** How far a straight step along Dir (up to Length) is clear of pawns. */
+	float GetClearStepLength(const FVector& Dir, float Length) const;
+	/** Bolting: the capsule's moves ignore loose bags near it (it shoves through them); cleared when it tires. */
+	void IgnoreBagsWhileBolting();
+	void ClearBoltBagIgnores();
+	/** A fresh run: no target, no duck, no stall history. */
+	void ResetBoltPlan(double StartTime);
+	/** Caught stowaway: its seat (AssignedSeat) if free, else any free seat becomes its seat. False: none free. */
+	bool ReclaimStowawaySeat();
+	/** 2D distance from the aisle line (through the inner door's centre along the airlock's X); 0 without an airlock. */
+	float GetOffAisleCm(const FVector& Point) const;
+	/** The aisle line's point level with Point, projected to the NavMesh. */
+	bool GetAislePointNear(const FVector& Point, FVector& OutAislePoint) const;
+	void GetSeatSpots(TArray<FVector>& OutSpots) const;
+	/** A window-side gap inside the seat rows (never a flee or duck target). */
+	bool IsWindowSeatGap(const FVector& Point, const TArray<FVector>& SeatSpots, float OffAisleLimitCm) const;
+	/** Within PaxDuckDoorClearCm of the inner door, the cockpit door or a toilet cubicle's door. */
+	bool IsNearShipDoor(const FVector& Point) const;
+	/** A crew member within StowawayCornerRadiusCm and another one ahead on the far side; or pinched: two crew members in
+	 *  its room within StowawayPinchRadiusCm on opposite sides of it. */
+	bool IsCornered(const TArray<APawn*>& Crew) const;
+	/** A crew member within StowawayFleeBlockedAheadCm, ahead of it toward its committed flee target. */
+	bool IsFleeBlocked(const TArray<APawn*>& Crew) const;
+	/** Led: 0 = plain follow; else the leader is across the hold/cabin inner door and OutGoal is the line-up point on
+	 *  this side (1, pathed) or the straight step through the door's centre (2). */
+	uint8 PickLeadDoorWaypoint(const APawn* Leader, FVector& OutGoal) const;
+	/** The crew pawns inside the ship. */
+	void GetCrewInShip(TArray<APawn*>& OutCrew) const;
+	float GetStowawayRunSpeed() const;
+
+	// ---- Stage 8, every machine ----
+	/** The stowaway's coat, collar and shades on the body (once, with the look). */
+	void ApplyStowawayProps();
+	/** The pant / scamper loops from the replicated state. */
+	void UpdateStowawayLoops();
+	/** Tick: the loop restarted if its wave ended (a wave imported without Looping still keeps going). */
+	void KeepStowawayLoopPlaying();
+	/** The tired stowaway stands panting (the procedural pant pose and its tick). */
+	bool IsStowawayPanting() const;
+	/** The mesh's pose from the replicated state (reaction, asleep, seated drop, the stowaway's pant). Every machine. */
+	void ApplyMeshPose();
+	/** The boarding pass in hand from the replicated state. */
+	void UpdatePassProp();
+	/** Server: the pass goes back in the pocket. */
+	void PutPassAway();
 
 	UPROPERTY(ReplicatedUsing = OnRep_NetState)
 	FPassengerNetState NetState;
@@ -617,6 +774,75 @@ private:
 	double NextSnoreTime = 0.0;
 	double LastCargoKnockTime = -1000.0;
 
+	// ---- Stage 8, server ----
+	FTimerHandle PassAwayTimer;
+	double BoltStartTime = 0.0;
+	double NextFleePlanTime = 0.0;
+	bool bStowawayMoodSet = false;
+	/** The flee target it is committed to until FleeCommitUntil (re-planned sooner only when blocked or there). */
+	FVector FleeTarget = FVector::ZeroVector;
+	bool bHasFleeTarget = false;
+	double FleeCommitUntil = 0.0;
+	/** Rack reveal: first a straight step out of the rack along this (not zero), then normal flee pathing. */
+	FVector BoltStepOutDir = FVector::ZeroVector;
+	double LastFleePlanTime = -1000.0;
+	/** The run's direction at the last plan (a new one pointing back is a reversal); zero = none yet. */
+	FVector LastRunDir = FVector::ZeroVector;
+	/** Ducking off the aisle after a reversal, at DuckSpot, until the crew come within StowawayDuckFlushRadiusCm. */
+	bool bDucking = false;
+	FVector DuckSpot = FVector::ZeroVector;
+	/** The room it was in at the last think (hold or cabin) and when it last crossed the inner door. */
+	bool bBoltRoomKnown = false;
+	bool bBoltInHold = false;
+	double LastDoorCrossTime = -1000.0;
+	/** Second wind: until then cornering and the pinch cannot tire it. */
+	double SecondWindUntil = 0.0;
+	/** The reveal's second wind only (round 7): until then it slips past the crew (NetState.bSlipPastCrew). */
+	double SlipPastUntil = 0.0;
+	/** It said "Pardon me! Coming through!" on this slip past; not before SlipBarkNotBefore (the reveal line is read first). */
+	bool bSlipPastBarked = false;
+	double SlipBarkNotBefore = 0.0;
+	/** Headway: where it was and when (the stall guard and the step-out's cut-off). */
+	FVector BoltProgressAnchor = FVector::ZeroVector;
+	double BoltProgressTime = 0.0;
+	/** Stalls in a row at about the same spot (the second one paths to the aisle). */
+	int32 BoltStallStreak = 0;
+	FVector LastBoltStallLocation = FVector(BIG_NUMBER);
+	/** Goals already tried from the current stuck spot (never re-issued); the flee and step-clear rungs, once each. */
+	TArray<FVector> TriedStallGoals;
+	bool bStallFleeTried = false;
+	bool bStallStepClearTried = false;
+	/** The ladder ran out: it waits until a crew member moves from where they were (StallWaitCrewSpots). */
+	bool bStallWaiting = false;
+	TArray<FVector> StallWaitCrewSpots;
+	/** Recent stalls (time, where) and reversals (times), for the rolling windows. */
+	TArray<TPair<double, FVector>> RecentStalls;
+	TArray<double> ReversalTimes;
+	/** When the current bolt runs out (a knock-down mid-run resumes it until then). */
+	double BoltEndTime = 0.0;
+	/** "No flee target" logged once per failing spell. */
+	bool bFleePlanFailing = false;
+	/** Loose bags its capsule ignores while it bolts. */
+	TArray<TWeakObjectPtr<AActor>> BoltIgnoredBags;
+	/** Led with the leader on the other side of the hold/cabin doorway: 0 = plain follow, 1 = walking to the line-up point
+	 *  on its own side of the inner door, 2 = stepping straight through the door's centre. */
+	uint8 LeadDoorPhase = 0;
+
+	// ---- Stage 8, every machine ----
+	/** The pass card was started for this verification (seeded at BeginPlay: a late joiner sees no old card). */
+	bool bShownVerified = false;
+	bool bStowawayPropsApplied = false;
+	bool bStowawayCaseShape = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> StowawayLoopAudio;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> StowawayLoopSound;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> VerifiedIconInstance;
+
 	/** Locked Use action per crew member while they hold Use on this passenger. */
 	TMap<TWeakObjectPtr<const APlayerController>, EPassengerUseAction> LockedUseActions;
 	TMap<TWeakObjectPtr<const APlayerController>, float> LockedCalmSeconds;
@@ -646,6 +872,8 @@ private:
 
 	/** The pawn this passenger's capsule currently ignores (its leader). */
 	TWeakObjectPtr<APawn> IgnoredLeader;
+	/** The crew pawns this stowaway's capsule ignores while it slips past them (round 7). */
+	TArray<TWeakObjectPtr<APawn>> SlipIgnoredCrew;
 
 	FVector MeshBaseLocation = FVector::ZeroVector;
 	FRotator MeshBaseRotation = FRotator::ZeroRotator;

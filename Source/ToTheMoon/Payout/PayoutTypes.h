@@ -193,6 +193,36 @@ struct FRunPassengerLine
 	/** Paid: BaseFare x MoodMultiplier if they flew (and were not fetched or towed by the tug), else 0. */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 Fare = 0;
+
+	/** Stage 8: their ticket was punched in flight (no money either way). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bVerified = false;
+};
+
+/** Stage 8: one stowaway on the results, listed apart from the passengers (no fare; the fine is on the ledger). */
+USTRUCT(BlueprintType)
+struct FRunStowawayLine
+{
+	GENERATED_BODY()
+
+	/** "S-01 Mr. Nobody". */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FString Label;
+
+	/** Where it hid. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EStowawaySpot Spot = EStowawaySpot::None;
+
+	/** How the run ended for it (Seated or Caught: caught; Hidden, Bolting or Tired: missed). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	EStowawayState State = EStowawayState::None;
+
+	/** Found by depot security at the clamp: Fine is on the ledger (Passengers). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bFined = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	int32 Fine = 0;
 };
 
 /**
@@ -308,6 +338,10 @@ struct FRunSummary
 
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	int32 LuggageLost = 0;
+
+	/** Stage 8: the run's stowaways (caught or missed), apart from the passengers. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TArray<FRunStowawayLine> Stowaways;
 
 	/** NetProfit / BestPossibleNet (0 when the best is not positive). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")

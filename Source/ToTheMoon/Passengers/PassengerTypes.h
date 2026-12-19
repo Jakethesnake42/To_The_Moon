@@ -9,6 +9,7 @@
 class APassengerCharacter;
 class APassengerSeat;
 class APawn;
+class APlayerState;
 class UMaterialInterface;
 class UStaticMesh;
 
@@ -140,6 +141,34 @@ enum class EPassengerAttractionType : uint8
 	Bench,
 	/** The STAFF ONLY corridor: never picked for free time; where Lost passengers go. */
 	StaffOnly
+};
+
+/** Stage 8: where a stowaway is in its run (Docs/PassengerExtras_Plan.md section 5). None = not a stowaway. */
+UENUM(BlueprintType)
+enum class EStowawayState : uint8
+{
+	None,
+	/** In the toilet cubicle or standing in the hold's luggage rack as a suitcase with legs. */
+	Hidden,
+	/** Found: running from the crew (a Grab cannot take its hand). */
+	Bolting,
+	/** Out of breath (or cornered): standing still; a Grab takes its hand. */
+	Tired,
+	/** Led by a crew member. */
+	Caught,
+	/** In a seat (buckled or not): not fined at the clamp. */
+	Seated
+};
+
+/** Stage 8: the stowaway's hiding spot (the server rolls 50/50 at MissionStart). */
+UENUM(BlueprintType)
+enum class EStowawaySpot : uint8
+{
+	None,
+	/** The cabin toilet cubicle (AToiletCubicle): OCCUPIED, Use rattles the door and it bursts out. */
+	Toilet,
+	/** The hold's luggage rack (AStowawayRackSpot): a suitcase with legs; Grab and it stands up and runs. */
+	Rack
 };
 
 /** A short line over a passenger's head ("That's my seat!"), replicated: every machine shows it for a few seconds
@@ -706,6 +735,116 @@ struct FPassengerRunTuning
 	/** Every passenger aboard who saw someone go out (once per burst; CSV Mood.Delta.WitnessEjection). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Blowout")
 	float MoodWitnessEjection = -5.0f;
+
+	// ---- Stage 8: the ticket check (Docs/PassengerExtras_Plan.md section 5). PLACEHOLDER timings (game-designer) ----
+
+	/** Holding the ticket punch, hold Use this long on a passenger to punch their ticket (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Ticket Check", meta = (ClampMin = "0", Units = "Seconds"))
+	float TicketPunchHoldSeconds = 1.0f;
+
+	/** The boarding pass close-up stays on the puncher's screen this long (s; it never blocks movement). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Ticket Check", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float PassCloseUpSeconds = 2.0f;
+
+	// ---- Stage 8: the stowaway. The fine is economy-designer's (CSV Stowaway.MissedStowawayFine); the rest is
+	// game-designer's PLACEHOLDER tuning ----
+
+	/** A stowaway still hidden or loose (bolting or tired) at the docking clamp: depot security's ledger line, category
+	 *  Passengers (CSV Stowaway.MissedStowawayFine). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0"))
+	int32 MissedStowawayFine = 400;
+
+	/** Who the stowaway is and how it looks (no seat, no bag). Empty body material and hat: MI_Pax_RockDust and
+	 *  SM_Pax_Hat_SnapBrim (the tilt is in the mesh), resolved at the spawn by UTicketCheckComponent. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway")
+	FPassengerRosterEntry StowawayLook;
+
+	/** Running speed: this times the crew's walk speed (the crew pawn's MaxWalkSpeed). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0.1", ClampMax = "2"))
+	float StowawayBoltSpeedMultiplier = 0.9f;
+
+	/** The crew walk speed used when no crew pawn is found (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "1", Units = "CentimetersPerSecond"))
+	float StowawayFallbackCrewWalkSpeedCmS = 500.0f;
+
+	/** Found: it runs this long before it tires (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float StowawayFirstBoltSeconds = 15.0f;
+
+	/** Tired (or cornered, or let go without a seat): stands panting this long, when a Grab takes its hand (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float StowawayTiredSeconds = 8.0f;
+
+	/** Not caught while tired: it runs again this long, then tires again (repeats) (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float StowawayReboltSeconds = 10.0f;
+
+	/** Cornered: a crew member within this (2D) and another crew member ahead blocking the way: it gives up and stands
+	 *  (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayCornerRadiusCm = 150.0f;
+
+	/** The other crew member counts as "ahead" within this (2D) on the far side from the near one (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayCornerAheadCm = 500.0f;
+
+	/** Flee targets: NavMesh points inside the ship within this radius (cm), at least the min distance away. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "100", Units = "Centimeters"))
+	float StowawayFleeSearchRadiusCm = 1500.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayFleeMinDistanceCm = 300.0f;
+
+	/** A flee line passing within this of a crew member (2D) runs past them: taken only when nothing else is left (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayFleePathClearCm = 120.0f;
+
+	/** "Prefers the longer room": a flee target in the cabin (not the hold) scores this much extra (cm of distance). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayLongRoomBonusCm = 300.0f;
+
+	/** While running it picks a new flee target this often, or sooner when the walk ends (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float StowawayRepathSeconds = 0.8f;
+
+	/** Once it picks a flee target it keeps running for it at least this long (no shuttling back and forth between two
+	 *  crew), unless a crew member steps into its way (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float StowawayFleeCommitSeconds = 3.0f;
+
+	/** "In its way": a crew member within this (2D) ahead of it, toward its flee target, breaks the commitment (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayFleeBlockedAheadCm = 200.0f;
+
+	/** Pinched: two crew members in its room (hold or cabin), both within this (2D) and on opposite sides of it, one of
+	 *  them closing in: it gives up as if cornered (cm). Standing guard at two doors is not a pinch. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayPinchRadiusCm = 300.0f;
+
+	/** "Closing in" for the pinch: a crew member walking toward it at least this fast (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float StowawayPinchClosingSpeedCmS = 50.0f;
+
+	/** Second wind: for this long after a tired spell ends, cornering and the pinch cannot tire it again (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float StowawaySecondWindSeconds = 4.0f;
+
+	/** It crosses the hold/cabin inner door at most once in this long (no ping-pong through the door) (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float StowawayDoorCrossGapSeconds = 5.0f;
+
+	/** After a reversal it ducks off the aisle (a seat row or a corner, farthest from the crew) until a crew member
+	 *  comes within this (2D), then bolts past (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Centimeters"))
+	float StowawayDuckFlushRadiusCm = 300.0f;
+
+	/** The toilet door rattles this long before it bursts open (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", Units = "Seconds"))
+	float CubicleRattleSeconds = 1.0f;
+
+	/** Caught and seated: its mood (a sulking face; the mood pays nothing). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Stowaway", meta = (ClampMin = "0", ClampMax = "100"))
+	float StowawayCaughtMood = 30.0f;
 };
 
 /** One passenger's replicated state (on the passenger pawn). Every machine shows the body from it. */
@@ -810,6 +949,38 @@ struct FPassengerNetState
 
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bAsleep = false;
+
+	/** Stage 8: ticket punched this run, and by whom (the puncher's machine shows the pass close-up from it). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bVerified = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	TObjectPtr<APlayerState> VerifiedBy = nullptr;
+
+	/** Stage 8 (Should): holding their boarding pass out to the punch (during the hold, and for the card's 2 s after). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bPassOut = false;
+
+	/** Stage 8: a stowaway (no manifest entry, no fare), its state and its hiding spot. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bStowaway = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EStowawayState StowawayState = EStowawayState::None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EStowawaySpot StowawaySpot = EStowawaySpot::None;
+
+	/** Stage 8: the crew seated it once this run. Caught once is caught: it never bolts again and is never fined; thrown
+	 *  out of its seat it walks back to it (or any free seat). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bStowawayCaught = false;
+
+	/** Stage 8 (round 7): just revealed, it slips past the crew: its capsule and the crew's ignore each other on every
+	 *  machine (so a client's predicted walk does not snag on it). Set at the reveal, cleared by the server once the
+	 *  reveal's second wind is over and it overlaps nobody. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bSlipPastCrew = false;
 };
 
 /** One passenger on the mission's passenger manifest (replicated on the game state as one struct). */
@@ -907,8 +1078,46 @@ struct FPassengerManifestEntry
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bTowedFromSpace = false;
 
+	/** Stage 8: ticket punched (the M clipboard's punched hole) and who punched it. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bVerified = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	FString VerifiedByName;
+
 	bool IsSeated() const { return Status == EPassengerStatus::Seated || Status == EPassengerStatus::Belted; }
 	bool IsOwnSeat() const { return IsSeated() && SeatId == AssignedSeat; }
+};
+
+/** Stage 8: one stowaway this run. Never on the passenger list (the clipboard says MANIFEST 4); the results list them
+ *  apart, and the debug line shows them. */
+USTRUCT(BlueprintType)
+struct FStowawayManifestEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	FName PassengerId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	FString DisplayName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	TObjectPtr<APassengerCharacter> Passenger = nullptr;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EStowawaySpot Spot = EStowawaySpot::None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	EStowawayState State = EStowawayState::None;
+
+	/** Inside the ship now (counts toward SOULS ABOARD). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bInside = false;
+
+	/** Depot security found it at the clamp (the fine is on the ledger). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	bool bFined = false;
 };
 
 /** The passenger manifest, replicated as one struct so clients get the counts and flags together. */
@@ -941,6 +1150,25 @@ struct FPassengerManifestState
 	 *  Cruise, In-flight Events); Boarding to Launch and Arrival light it whatever the switch says. On at MissionStart. */
 	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
 	bool bSignSwitchOn = true;
+
+	/** Stage 8: everyone inside the ship who is not crew: passengers (not left behind or removed) and stowaways. The
+	 *  cabin repeater's SOULS ABOARD in flight. */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	int32 SoulsAboard = 0;
+
+	/** Stage 8: this run's stowaways (0 or 1). */
+	UPROPERTY(BlueprintReadOnly, Category = "Passengers")
+	TArray<FStowawayManifestEntry> Stowaways;
+
+	int32 CountVerified() const
+	{
+		int32 Count = 0;
+		for (const FPassengerManifestEntry& Entry : Entries)
+		{
+			Count += Entry.bVerified ? 1 : 0;
+		}
+		return Count;
+	}
 
 	int32 CountAboard() const
 	{

@@ -153,6 +153,33 @@ public:
 	/** Pax* debug commands (server). Returns the reply lines. */
 	void RunDebugCommand(const FString& Command, const FString& Args, TArray<FString>& OutLines);
 
+	// ---- Stage 8: the ticket check and the stowaway (Docs/PassengerExtras_Plan.md section 5) ----
+
+	/** Server: this run's passenger tuning, template and run type. */
+	const FPassengerRunTuning& GetTuning() const { return Tuning; }
+	const UMissionTemplate* GetRunTemplate() const { return GetTemplate(); }
+	EMissionRunType GetRunType() const { return CurrentRunType; }
+
+	/** Server (UTicketCheckComponent): spawns a stowaway hidden at HideAt (the passenger class, the tuning's StowawayLook
+	 *  with the resolved body and hat). It is kept apart from the passengers: no manifest entry, no fare, never on the
+	 *  clipboard; the hands (Grab, lead, seat), the ship's jolts and the souls count include it. Null on failure. */
+	APassengerCharacter* SpawnStowaway(const FTransform& HideAt, EStowawaySpot Spot, const FPassengerRosterEntry& Look);
+
+	/** Server: this run's stowaway pawns. */
+	const TArray<TObjectPtr<APassengerCharacter>>& GetStowawayPawns() const { return Stowaways; }
+
+	/** Server: one of this run's passengers or stowaways. */
+	bool IsManagedPerson(const APassengerCharacter* Person) const;
+
+	/** Server: punches Passenger's ticket (By's player state shows the pass card). False if not a passenger here. */
+	bool SetPassengerVerified(APassengerCharacter* Passenger, APlayerController* By);
+
+	/** Server: depot security found this stowaway at the clamp (the ticket check records the fee). */
+	void MarkStowawayFined(APassengerCharacter* Stowaway);
+
+	/** Server: a passenger or stowaway by id ("P-02", "S-01") or name, or null. */
+	APassengerCharacter* FindPerson(const FString& IdOrName) const;
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -255,6 +282,14 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<APassengerCharacter>> Passengers;
+
+	/** Stage 8: this run's stowaways (no manifest entries; Manifest.Stowaways mirrors them). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<APassengerCharacter>> Stowaways;
+
+	/** Passengers and stowaways (a copy: the loops below may change the lists). */
+	TArray<APassengerCharacter*> GetManagedPeople() const;
+	void DestroyStowaways();
 
 	FPassengerRunTuning Tuning;
 	EMissionRunType CurrentRunType = EMissionRunType::Cargo;

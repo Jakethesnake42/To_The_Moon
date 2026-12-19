@@ -29,6 +29,9 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefitFix   (cabin refit Review 1 fixes; in the editor: loaded assets)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ReelDial   (cabin refit Review 2: the reel dials; in the editor: loaded assets)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set HelmetView   (helmet view v3: T_UI_HelmetFrame only; in the editor)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8   (passenger stage 8: all new assets, MI_Pax_RockDust; headless is fine)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Coat   (stage 8 Review 1: the coat top, skirt, collar, snap-brim)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Board   (stage 8: the hook board's short bracket tabs; in the editor)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -348,6 +351,18 @@ SETS = {
     'ReelDial': ['SM_TetherReel_Body', 'SM_TetherReel_Body_Aft', 'SM_TetherReel_Needle'],
     # Helmet view v3 (EVA_Brief.md, last section): the helmet frame texture only, no meshes (see SET_ICONS)
     'HelmetView': [],
+    # Passenger stage 8 (Brief_Stage8_Stowaway.md, build_stage8.py): the purser's hook board, the ticket punch (complete,
+    # and body + lever), the pass prop, the stowaway's props, the suitcase with legs and the open case. All new assets
+    'Stage8': ['SM_Cabin_PurserHooks', 'SM_Cabin_PurserHooks_OnOrder', 'SM_Tool_TicketPunch', 'SM_Tool_TicketPunch_Body',
+               'SM_Tool_TicketPunch_Lever', 'SM_Pax_BoardingPass', 'SM_Pax_BoardingPass_Punched',
+               'SM_Stowaway_CoatSkirt', 'SM_Stowaway_CoatTop', 'SM_Stowaway_Collar', 'SM_Pax_Hat_SnapBrim',
+               'SM_Stowaway_Shades', 'SM_Stowaway_Newspaper', 'SM_Stowaway_Case', 'SM_Stowaway_Case_Open'],
+    # Stage 8 Review 1 (art-director): the new coat top, the skirt 60 long with short vents, the flared 11 cm collar with
+    # rounded edges; Review 2: the snap-brim's fedora crown (crease, pinch, 11.8 above the brim), the lapels' round points
+    'Stage8Coat': ['SM_Stowaway_CoatSkirt', 'SM_Stowaway_CoatTop', 'SM_Stowaway_Collar', 'SM_Pax_Hat_SnapBrim'],
+    # Stage 8: the hook board's L-bracket tabs stop 6.5 short of bulkhead B (the open door leaf parks there). Loaded in
+    # the editor: run there, then save there
+    'Stage8Board': ['SM_Cabin_PurserHooks'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -359,9 +374,14 @@ SET_ICONS = {
     'F7aFix': ['T_UI_HullCamLabels'],         # F7a: 8 rows (5 NOSE, DOCK)
     'Lounge': ['T_Pax_Asleep_Zzz'],           # stage 13: the asleep sticker, from build_zzz_icon.py
     'HelmetView': ['T_UI_HelmetFrame'],       # helmet view v3, from build_eva_textures.py
+    'Stage8': ['T_UI_BoardingPass', 'T_UI_BoardingPass_Punched', 'T_UI_PassChad', 'T_Pass_Doodle_Pillbox',
+               'T_Pass_Doodle_Fedora', 'T_Pass_Doodle_SunHat', 'T_Pass_Doodle_Bowler',
+               'T_Pax_Verified'],             # stage 8, from build_stage8_textures.py
 }
 PIXEL_ICONS = {'T_UI_HullCamLabels'}          # sampled texel-exact by M_HullCamScreen: nearest filter, no mips
-NOMIP_ICONS = {'T_UI_HelmetFrame'}            # drawn full screen at 1:1: no mips (EVA_Brief "Helmet view v3"), default filter
+NOMIP_ICONS = {'T_UI_HelmetFrame',            # stage 8: the pass card, its chad and doodles are HUD art drawn at 1:1 (or 0.5x)
+               'T_UI_BoardingPass', 'T_UI_BoardingPass_Punched', 'T_UI_PassChad', 'T_Pass_Doodle_Pillbox',
+               'T_Pass_Doodle_Fedora', 'T_Pass_Doodle_SunHat', 'T_Pass_Doodle_Bowler'}            # drawn full screen at 1:1: no mips (EVA_Brief "Helmet view v3"), default filter
 ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
 ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
 PAX_MATS = ONLY_SET in (None, 'PassengerBoarding')     # only these runs rebuild the stage 7 materials
@@ -709,6 +729,20 @@ if ONLY_SET in (None, 'HazardsEVA'):
         log.append(f'MI_Crew_Suit: SwatchUV ({_uv[0]:.4f}, {1.0 - _uv[1]:.4f}) = ShuttleOrange')
     else:
         log.append('NOTE M_Pax_Placeholder missing: MI_Crew_Suit not made (run --set PassengerBoarding first)')
+
+if ONLY_SET in (None, 'Stage8'):
+    # Passenger stage 8: the stowaway's body tint (child of M_Pax_Placeholder, SwatchUV = RockDust; only the stowaway)
+    _pax = MAT_DIR + '/M_Pax_Placeholder'
+    if eal.does_asset_exist(_pax):
+        with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
+            _uv = {r['Name']: (float(r['U']), float(r['V'])) for r in csv.DictReader(f)}['RockDust']
+        _mi = get_or_create('MI_Pax_RockDust', MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        mel.set_material_instance_parent(_mi, unreal.load_asset(_pax))
+        mel.set_material_instance_vector_parameter_value(_mi, 'SwatchUV', unreal.LinearColor(_uv[0], 1.0 - _uv[1], 0, 0))
+        eal.save_loaded_asset(_mi)
+        log.append(f'MI_Pax_RockDust: SwatchUV ({_uv[0]:.4f}, {1.0 - _uv[1]:.4f}) = RockDust')
+    else:
+        log.append('NOTE M_Pax_Placeholder missing: MI_Pax_RockDust not made (run --set PassengerBoarding first)')
 
 if ONLY_SET in (None, 'DamageZones', 'InsideRepairs', 'EVAJobs'):
     # F3 / F5: the particle shapes (SM_FX_*) are Niagara mesh particles. The usage flag must be saved on the parent material

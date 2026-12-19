@@ -420,6 +420,26 @@ public:
 	UFUNCTION(Exec)
 	void PaxToShip(const FString& IdOrAll);
 
+	/** Stage 8. StowawaySpawn [Toilet|Rack]: hides a stowaway there now (no argument: the 50/50 roll). */
+	UFUNCTION(Exec)
+	void StowawaySpawn(const FString& Spot);
+
+	/** Stage 8. StowawayReveal: every hidden stowaway is found (the toilet door rattles and bursts; the case stands up). */
+	UFUNCTION(Exec)
+	void StowawayReveal();
+
+	/** Stage 8. StowawayTire: a running stowaway tires now (Grab takes its hand). */
+	UFUNCTION(Exec)
+	void StowawayTire();
+
+	/** Stage 8. PaxVerify <Id|All>: punches tickets as you (your machine shows the pass card). */
+	UFUNCTION(Exec)
+	void PaxVerify(const FString& IdOrAll);
+
+	/** Stage 8. TicketStatus: tickets punched, souls aboard, each stowaway. */
+	UFUNCTION(Exec)
+	void TicketStatus();
+
 	/** SeatBeltSign <on|off>: flips the cockpit seat belt sign switch (no argument: shows it). */
 	UFUNCTION(Exec)
 	void SeatBeltSign(const FString& OnOff);
@@ -737,6 +757,10 @@ protected:
 	/** Server: a Pax* debug command ("Status", "Release", ...). */
 	UFUNCTION(Server, Reliable)
 	void ServerPaxCommand(const FString& Command, const FString& Args);
+
+	/** Server: a stage 8 ticket check / stowaway debug command (UTicketCheckComponent::RunDebugCommand). */
+	UFUNCTION(Server, Reliable)
+	void ServerTicketCommand(const FString& Command, const FString& Args);
 
 	/** Server: a stage 11 in-flight event debug command ("Blowout", "Roll", "PaxEject", "CrewEject", "RingTimer",
 	 *  "OutsideStatus"). */

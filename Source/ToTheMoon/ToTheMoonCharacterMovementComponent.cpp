@@ -912,6 +912,12 @@ bool UToTheMoonCharacterMovementComponent::IsWalkable(const FHitResult& Hit) con
 	{
 		return false;
 	}
+	// Nobody stands on a passenger (or other NPC pawn): never a base, so a crew member never rides up on one (stage 8
+	// round 8: a client rode up on the stowaway's capsule)
+	if (IsNonPlayerPawn(Hit.GetActor()))
+	{
+		return false;
+	}
 	// Cheap filter first: only simulating bodies can be crates
 	const UPrimitiveComponent* HitComponent = Hit.GetComponent();
 	if (!HitComponent || !HitComponent->IsSimulatingPhysics(Hit.BoneName))
@@ -1163,6 +1169,8 @@ bool UToTheMoonCharacterMovementComponent::OverlapsNonPlayerPawnDeeply(const FVe
 		FMath::Max(Capsule->GetScaledCapsuleRadius() - NpcTrustMaxOverlapCm, 1.f),
 		FMath::Max(Capsule->GetScaledCapsuleHalfHeight() - NpcTrustMaxOverlapCm, 1.f));
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ToTheMoonNpcOverlapCheck), false, CharacterOwner);
+	// A pawn our moves ignore (the stowaway slipping past at its reveal) is overlapped on purpose: not a reason to refuse
+	Params.AddIgnoredActors(Capsule->GetMoveIgnoreActors());
 	TArray<FOverlapResult> Overlaps;
 	World->OverlapMultiByObjectType(Overlaps, ClientWorldLocation, UpdatedComponent->GetComponentQuat(), FCollisionObjectQueryParams(ECC_Pawn), Shape, Params);
 	for (const FOverlapResult& Overlap : Overlaps)

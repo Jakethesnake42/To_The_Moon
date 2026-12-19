@@ -40,6 +40,7 @@
 #include "EVA/EvaTypes.h"
 #include "GameFramework/Character.h"
 #include "Passengers/InFlightEventComponent.h"
+#include "Passengers/TicketCheckComponent.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -655,11 +656,17 @@ void AToTheMoonHUD::DrawHUD()
 		// F5 held-tool strip, bottom centre: "Extinguisher 9.5 s", "Welder: cable 6/9 m" (amber near the end), "Tape 3/4"
 		FString ToolLine;
 		bool bToolAmber = false;
-		if (!bSeatedPilot && UShipRepairComponent::BuildHeldToolLine(GetOwningPawn(), ToolLine, bToolAmber))
+		if (!bSeatedPilot && !UTicketCheckComponent::IsPassCardShowing(this) && UShipRepairComponent::BuildHeldToolLine(GetOwningPawn(), ToolLine, bToolAmber))
 		{
 			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { ToolLine },
 				{ bToolAmber ? TTMHudDrawLocal::HudShuttleOrange() : TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.86f,
 				-1.0f, false, false);
+		}
+
+		// Stage 8: the boarding pass close-up after you punch a ticket (2 s, bottom centre, clear of the prompt)
+		if (!bSeatedPilot)
+		{
+			UTicketCheckComponent::DrawPassCard(Canvas, this, GetTextScale() / FMath::Max(0.01f, PromptScaleAt1080));
 		}
 
 		// F6a wrist strip while suited, above the tool strip: "TETHER 12/25 m  |  PUFFS 4/6  |  LOCKED" in Starlight, Hazard
@@ -961,6 +968,16 @@ void AToTheMoonHUD::DrawHUD()
 		TArray<TTMHudDrawLocal::FHudSegment> EvaSegments;
 		TTMHudDrawLocal::HudParseSegments(EvaLine, EvaSegments);
 		TTMHudDrawLocal::HudDrawSegments(Canvas, Font, 1.0f, TTMHudDrawLocal::HudLineHeight(Canvas, Font, 1.0f), EvaSegments, X, NextY, EvaColor);
+		NextY += 24.0f;
+	}
+
+	// Stage 8: "Tickets 3/4 verified | souls 5 | stowaway: Rack (hidden)" on passenger runs
+	FLinearColor TicketColor = FLinearColor::White;
+	const FString TicketLine = UTicketCheckComponent::BuildDebugLine(this, TicketColor);
+	if (!TicketLine.IsEmpty())
+	{
+		DrawText(TicketLine, FLinearColor::Black, X + 1.0f, NextY + 1.0f, Font);
+		DrawText(TicketLine, TicketColor, X, NextY, Font);
 		NextY += 24.0f;
 	}
 

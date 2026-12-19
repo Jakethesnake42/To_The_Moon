@@ -47,7 +47,9 @@ PUMP_TAIL_S = cargo.REFUEL_UNPLUG_HANG + cargo.REFUEL_DEPART_WALK
 # boards for up to 240 s and its turnaround replaces the unload and shore leave.
 # F7 docking station (18 Dec 2026): Arrival to the contact grows from about 14 s to about 64 s (clean crew by hand;
 # AUTO's 18 s braking approach, 1d3c3f7), +0.8 min on every run type (was cargo 11, passenger 15, mixed 16.5).
-RUN_MINUTES = {"cargo": 11.8, "passenger": 15.8, "mixed": 17.3}
+# Stage 8 (18 Dec 2026): Ticket Check is 60 s of flight before the Cruise leg on passenger and mixed runs (was 1 s), +1.0
+# min on both (was passenger 15.8, mixed 17.3).
+RUN_MINUTES = {"cargo": 11.8, "passenger": 16.8, "mixed": 18.3}
 
 # The contract (Docs/MixedRuns_Plan.md, capacity): 4 passengers and 3 crates in the aft hold; solo 2 and 2.
 CRATES = {"crew": ["Small", "Fragile", "Heavy"], "solo": ["Small", "Fragile"]}

@@ -34,6 +34,7 @@
 #include "Passengers/PassengerCharacter.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Passengers/PassengerSeat.h"
+#include "Passengers/TicketCheckComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/PilotSeat.h"
 #include "Flight/CrewJumpSeat.h"
@@ -2072,6 +2073,41 @@ void AToTheMoonPlayerController::PaxToShip(const FString& IdOrAll)
 #endif
 }
 
+void AToTheMoonPlayerController::StowawaySpawn(const FString& Spot)
+{
+#if !UE_BUILD_SHIPPING
+	ServerTicketCommand(TEXT("StowawaySpawn"), Spot.Left(16));
+#endif
+}
+
+void AToTheMoonPlayerController::StowawayReveal()
+{
+#if !UE_BUILD_SHIPPING
+	ServerTicketCommand(TEXT("StowawayReveal"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::StowawayTire()
+{
+#if !UE_BUILD_SHIPPING
+	ServerTicketCommand(TEXT("StowawayTire"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::PaxVerify(const FString& IdOrAll)
+{
+#if !UE_BUILD_SHIPPING
+	ServerTicketCommand(TEXT("PaxVerify"), IdOrAll.Left(64));
+#endif
+}
+
+void AToTheMoonPlayerController::TicketStatus()
+{
+#if !UE_BUILD_SHIPPING
+	ServerTicketCommand(TEXT("TicketStatus"), FString());
+#endif
+}
+
 void AToTheMoonPlayerController::SeatBeltSign(const FString& OnOff)
 {
 #if !UE_BUILD_SHIPPING
@@ -2160,6 +2196,27 @@ void AToTheMoonPlayerController::ServerPaxCommand_Implementation(const FString& 
 		UE_LOG(LogPassengers, Log, TEXT("Pax%s: %s (requested by %s)"), *Command, *Lines[Index], *GetNameSafe(PlayerState));
 		// Only the first line goes on screen; the rest are console lines
 		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Cabin] Pax%s: %s"), *Command, *Lines[Index]) : Lines[Index]);
+	}
+#endif
+}
+
+void AToTheMoonPlayerController::ServerTicketCommand_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	TArray<FString> Lines;
+	if (UTicketCheckComponent* TicketCheck = UTicketCheckComponent::Get(this))
+	{
+		TicketCheck->RunDebugCommand(Command.Left(16), Args.Left(64), this, Lines);
+	}
+	else
+	{
+		Lines.Add(TEXT("no ticket check (game state is not AToTheMoonGameState)."));
+	}
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("%s: %s (requested by %s)"), *Command, *Lines[Index], *GetNameSafe(PlayerState));
+		// Only the first line goes on screen; the rest are console lines
+		ClientMessage(Index == 0 ? FString::Printf(TEXT("[Cabin] %s: %s"), *Command, *Lines[Index]) : Lines[Index]);
 	}
 #endif
 }

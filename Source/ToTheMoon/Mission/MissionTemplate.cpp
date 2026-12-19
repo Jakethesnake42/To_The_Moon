@@ -33,10 +33,10 @@ namespace TTMMissionTemplateDefaults
 	constexpr float InFlightEventsAutoAdvanceSeconds = 1.0f;
 	constexpr float InFlightEventsPassengerAutoAdvanceSeconds = 30.0f;
 
-	// Passenger runs (Docs/PassengerRuns_Plan.md, stage 7): the ticket check is a placeholder that blips past until
-	// stage 8 gives it content. Shore leave (stage 13) never auto-advances: "All aboard!" after the recall horn moves it
-	// on to Refuel (UShoreLeaveComponent), or the launch key departs from it.
-	constexpr float TicketCheckAutoAdvanceSeconds = 1.0f;
+	// Passenger runs: the ticket check (stage 8, Docs/PassengerExtras_Plan.md section 5) is 60 s of flight, then moves on
+	// by itself (punching works in any flight phase). Shore leave (stage 13) never auto-advances: "All aboard!" after the
+	// recall horn moves it on to Refuel (UShoreLeaveComponent), or the launch key departs from it.
+	constexpr float TicketCheckAutoAdvanceSeconds = 60.0f;
 	constexpr float ShoreLeaveAutoAdvanceSeconds = 0.0f;
 }
 

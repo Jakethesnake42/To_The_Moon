@@ -155,6 +155,12 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_FloatSqueal.wav` | A balloon neck squealing 'pfweee': short and a little sad | Slot to add: at the float ring's `Valve` at each stage swap, 3 per float (volume 0.4). ATT_SFX_Medium | one-shot (0.7 s) | `/Game/Audio/SFX/SFX_FloatSqueal` |
 | `SFX/SFX_BubblePop.wav` | A bubblegum 'plip' as the bubble and float ring appear (play it at 0.8 pitch when they go) | Slot to add: at the person when the bubble and ring appear or go. ATT_SFX_Medium | one-shot (0.3 s) | `/Game/Audio/SFX/SFX_BubblePop` |
 | `SFX/SFX_TugScoop.wav` | The Recovery Tug's net: a swish, a 'boing' and a little motor puttering away | Slot to add: at the tug's `Net` socket at the swing (F6c and stage 11). ATT_SFX_Large | one-shot (2 s) | `/Game/Audio/SFX/SFX_TugScoop` |
+| `SFX/SFX_TicketPunch.wav` | The conductor's punch: a crisp chrome 'chk-tik' (a sharp 2 kHz click), a tiny paper snip, a spring 'tink' tail | At the punch's `Die` socket at the punch (volume 0.6; the puncher hears it local, the others at ATT_SFX_Small) | one-shot (0.25 s) | `/Game/Audio/SFX/SFX_TicketPunch` |
+| `SFX/SFX_WCDoorRattle.wav` | Two thin plastic bifold leaves rattled hard in their track (about 11 Hz), a hinge squeak at 0.4 s, a last thump | At the cubicle's `UsePoint` on Use while the stowaway hides there (volume 0.7). ATT_SFX_Medium | one-shot (1 s) | `/Game/Audio/SFX/SFX_WCDoorRattle` |
+| `SFX/SFX_WCDoorBurst.wav` | The bifold banging open (a hollow plastic clatter), then a comic toilet-flush gurgle tail | At `UsePoint` when the stowaway bursts out (volume 0.8). ATT_SFX_Medium | one-shot (1.2 s) | `/Game/Audio/SFX/SFX_WCDoorBurst` |
+| `SFX/SFX_CaseStandUp.wav` | Two latch clacks, a scuffle of shoes on the rack floor, the empty case clattering onto its back (a hollow thunk at 0.6 s) | At the suitcase with legs on the reveal (volume 0.7). ATT_SFX_Medium | one-shot (1 s) | `/Game/Audio/SFX/SFX_CaseStandUp` |
+| `SFX/SFX_StowawayPant.wav` | Breathy cartoon panting, 2.5 breaths a second: in/out pairs of filtered noise, the out breath lower. No voice | On the stowaway while Tired (volume 0.5). ATT_SFX_Small | **loop** (2 s) | `/Game/Audio/SFX/SFX_StowawayPant` |
+| `SFX/SFX_StowawayScamper.wav` | Quick tiptoe pitter-patter on a metal floor, cartoon fast (10 steps a second) | On the stowaway while Bolting (volume 0.4; Should). ATT_SFX_Medium | **loop** (1 s) | `/Game/Audio/SFX/SFX_StowawayScamper` |
 
 ## Setup suggestions
 

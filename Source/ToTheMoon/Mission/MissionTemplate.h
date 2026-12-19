@@ -134,6 +134,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers", meta = (ClampMin = "0", ClampMax = "1"))
 	float BlowoutChance = 0.5f;
 
+	/** Stage 8 (Docs/PassengerExtras_Plan.md section 5): stowaways hidden aboard at MissionStart (0 or 1), on Passenger and
+	 *  Mixed runs, when the StowawayChance roll passes. "Depot Shuttle 002" has 1. With no template asset the built-in
+	 *  passenger run plays as Depot Shuttle 002 (UTicketCheckComponent: 1 on Passenger runs, 0 on Mixed). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers", meta = (ClampMin = "0", ClampMax = "1"))
+	int32 StowawayCount = 0;
+
+	/** Stage 8: the chance the run's StowawayCount stowaway(s) are aboard at all, rolled once by the server at MissionStart
+	 *  (about half of passenger runs, so SOULS ABOARD stays a puzzle; Docs/Economy.md item 76). The run with no template
+	 *  asset uses the same 0.5. The StowawaySpawn debug command ignores it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Mission|Passengers", meta = (ClampMin = "0", ClampMax = "1"))
+	float StowawayChance = 0.5f;
+
 	/** Built-in fallback phase list for a run type, used when no template asset is assigned. Numbers: Docs/Economy.md
 	 *  (Data/Milestone3_Economy.csv). */
 	static TArray<FMissionPhaseEntry> MakeDefaultPhases(EMissionRunType InRunType);

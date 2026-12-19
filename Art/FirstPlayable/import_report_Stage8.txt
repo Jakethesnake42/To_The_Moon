@@ -1,0 +1,23 @@
+MI_Pax_RockDust: SwatchUV (0.0625, 0.1250) = RockDust
+T_UI_BoardingPass: 1008 x 448, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_NO_MIPMAPS: 13>, never stream True
+T_UI_BoardingPass_Punched: 1008 x 448, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_NO_MIPMAPS: 13>, never stream True
+T_UI_PassChad: 48 x 48, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_NO_MIPMAPS: 13>, never stream True
+T_Pass_Doodle_Pillbox: 160 x 160, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_NO_MIPMAPS: 13>, never stream True
+T_Pass_Doodle_Fedora: 160 x 160, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_NO_MIPMAPS: 13>, never stream True
+T_Pass_Doodle_SunHat: 160 x 160, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_NO_MIPMAPS: 13>, never stream True
+T_Pass_Doodle_Bowler: 160 x 160, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_NO_MIPMAPS: 13>, never stream True
+T_Pax_Verified: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+SM_Cabin_PurserHooks: size 18 x 40 x 104 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Card @(6.0, -0.0, 21.3) rot(P 0, Y 0, R -0) scale 1->1', 'Home_Punch @(6.0, 10.0, 30.8) rot(P 81, Y -90, R 180) scale 1->1', 'Home_TicketBook @(6.0, -10.0, 47.3) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Cabin_PurserHooks_OnOrder: size 3 x 12 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Pax_BoardingPass: size 20 x 1 x 9 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Grip @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Hole @(17.0, 0.0, -2.2) rot(P -0, Y -90, R -0) scale 1->1']
+SM_Pax_BoardingPass_Punched: size 20 x 1 x 9 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Grip @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Hole @(17.0, 0.0, -2.2) rot(P -0, Y -90, R -0) scale 1->1']
+SM_Pax_Hat_SnapBrim: size 37 x 34 x 20 cm, slots 1 (MI_Palette), collision prims 0
+SM_Stowaway_Case: size 33 x 56 x 110 cm, slots 1 (MI_Palette), collision prims 0
+SM_Stowaway_Case_Open: size 80 x 112 x 16 cm, slots 1 (MI_Palette), collision prims 2
+SM_Stowaway_CoatSkirt: size 39 x 50 x 52 cm, slots 1 (MI_Palette), collision prims 0
+SM_Stowaway_Collar: size 25 x 28 x 14 cm, slots 1 (MI_Palette), collision prims 0
+SM_Stowaway_Newspaper: size 4 x 39 x 30 cm, slots 1 (MI_Palette), collision prims 0
+SM_Stowaway_Shades: size 13 x 16 x 6 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tool_TicketPunch: size 27 x 3 x 10 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Die @(-2.8, -0.0, 3.4) rot(P 0, Y 180, R 0) scale 1->1', 'Grip @(9.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Hang @(16.3, 0.0, -2.7) rot(P -0, Y -90, R 99) scale 1->1']
+SM_Tool_TicketPunch_Body: size 24 x 3 x 7 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Die @(-2.8, -0.0, 3.4) rot(P 0, Y 180, R 0) scale 1->1', 'Grip @(9.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Hang @(16.3, 0.0, -2.7) rot(P -0, Y -90, R 99) scale 1->1', 'Lever @(0.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Tool_TicketPunch_Lever: size 21 x 3 x 9 cm, slots 1 (MI_Palette), collision prims 0

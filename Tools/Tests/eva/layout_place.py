@@ -38,6 +38,9 @@ def rzx(z, x):
 
 
 HF = TF((0, -400, 35), R(yaw=-90))
+WC_DOOR_YAW = -80.0          # stage 8: AToiletCubicle DoorOpenYawDeg (the sign that swings the bifold into the aisle)
+RACK_SPOT = (133, -950, 40)   # stage 8: PX_StowawayRackSpot: the nav point nearest the rack's back forward corner (agent radius)
+RACK_CASE_YAW = 180.0        # stage 8: OpenCaseOffset yaw: 180, at 0 the open case lay X 133..213, through the rack's back wall (X 177)
 NOSE_DX = 200.0   # cabin refit: everything from bulkhead B forward (the cone and cockpit meshes keep their old frame)
 
 
@@ -433,6 +436,13 @@ if 'PX_Seat_1A' in acts():
         rh.set_editor_property('luggage_rack', True)
         o, e = rh.get_actor_bounds(False)
         LOG.append('   PX_LuggageRack_Hold luggage_rack %s box (%.0f,%.0f,%.0f) +- (%.0f,%.0f,%.0f)' % (rh.get_editor_property('luggage_rack'), o.x, o.y, o.z, e.x, e.y, e.z))
+    # Stage 8: the stowaway's rack hiding spot (AStowawayRackSpot): the rack floor (Z 40) at its back forward corner, +X
+    # toward the aisle (world -X), on the NavMesh (the nav edge is 15 cm in from the corner); the stowaway's 34 cm capsule
+    # is 10 cm clear of the frame's back (X 177) and 16 cm clear of its forward end (Y -1000).
+    # Inside EVA_Airlock's RoomBox (X +-200, Y -1600..-413), so an EVA CYCLE out sees it.
+    rs = get_or_spawn(unreal.StowawayRackSpot, 'PX_StowawayRackSpot', 'Ship/Hold', TF(RACK_SPOT, R(yaw=180)))
+    rs.set_editor_property('open_case_offset', TF((0, 0, 0), R(yaw=RACK_CASE_YAW)))
+    rs.set_actor_transform(TF(RACK_SPOT, R(yaw=180)), False, False)
     move('PX_Dawdle_Porthole', TF((130, -1765, 125)), 'Ship/Cabin')             # starboard bay 1300 porthole
     move('PX_Dawdle_CockpitDoor', TF((-50, -2165 - NOSE_DX, 125)), 'Ship/Cabin')          # at the cockpit door, cabin side
     move('PX_CockpitPoint', TF((0, -2154 - NOSE_DX, 125), R(yaw=90)), 'Ship/Cabin')       # 45 cm aft of the cockpit door, as built
@@ -1068,13 +1078,18 @@ for hd in HANDLES:
 for lbl, x in (('JS_JumpSeat_Port', -120), ('JS_JumpSeat_Stbd', 120)):
     js = get_or_spawn(unreal.CrewJumpSeat, lbl, 'Ship/Cockpit', TF((x, -2415, 35), R(yaw=-90)))
     js.set_actor_transform(js.get_actor_transform(), False, False)
-WC = TF((110, -2305, 35), R(yaw=-90))
-place_mesh('SM_Cabin_WC_Shell', WC, 'SL_WC_Shell', 'Ship/Cabin/WC')
-place_mesh('SM_Cabin_WC_Loo', WC, 'SL_WC_Loo', 'Ship/Cabin/WC')
-leaf = on('SM_Cabin_WC_Shell', 'DoorHinge', WC)
-place_mesh('SM_Cabin_WC_DoorLeaf', leaf, 'SL_WC_DoorLeaf', 'Ship/Cabin/WC')
-place_mesh('SM_Cabin_WC_DoorLeaf_Fore', on('SM_Cabin_WC_DoorLeaf', 'Leaf2', leaf), 'SL_WC_DoorLeafFore', 'Ship/Cabin/WC')
-place_mesh('SM_Cabin_WC_Slider_Vacant', on('SM_Cabin_WC_DoorLeaf', 'Slider', leaf), 'SL_WC_Slider', 'Ship/Cabin/WC')
+# Stage 8 (Docs/PassengerExtras_Plan.md section 5): the loose SM_Cabin_WC_* meshes became one AToiletCubicle (shell, loo,
+# both leaves and the slider are its components; the stowaway's toilet hiding spot). Same pivot and yaw. The old SL_WC_*
+# meshes go with the SL_ sweep at the top. WC_Y: 4 cm aft of the C3 spot (-2305): the open cockpit door leaf (X 53..157,
+# front face Y -2396.9) ran 2.6 cm into the shell's inboard wall and forward end (Y -2399.5) there; now 0.9 cm clear.
+WC_Y = -2301
+WC = TF((110, WC_Y, 35), R(yaw=-90))
+wc = get_or_spawn(unreal.ToiletCubicle, 'PX_WC_Cubicle', 'Ship/Cabin/WC', WC)
+wc.set_editor_property('door_open_yaw_deg', WC_DOOR_YAW)
+wc.set_actor_transform(WC, False, False)
+# Stage 8: the purser's hook board (Brief_Stage8_Stowaway.md section 2): bulkhead B's cabin face, starboard of the cockpit
+# door, hung on drop rods so the open door leaf slides behind it. Pivot = the board's back face, bottom centre; +X aft.
+get_or_spawn(unreal.PursersHookBoard, 'PX_PursersHookBoard', 'Ship/Cabin', TF((85, -2390, 125), R(yaw=90)))
 place_mesh('SM_Cabin_GalleyFascia', TF((108, -2302, 262), R(yaw=180)), 'SL_GalleyFascia', 'Ship/Cabin')
 
 for l in LOG:

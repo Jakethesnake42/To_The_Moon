@@ -12,6 +12,7 @@
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "Passengers/PassengerManifestComponent.h"
+#include "Passengers/TicketCheckComponent.h"
 #include "EVA/OutsideStateComponent.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Refuel/RefuelComponent.h"
@@ -708,11 +709,23 @@ void UPayoutComponent::BuildSummary()
 			// Stage 11: towed back from space by the tug, that fare refunded too.
 			Line.Fare = (Entry.bAboardAtLiftoff && !bFaresRefunded && !Entry.bFetchedByTug && !Entry.bTowedFromSpace)
 				? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
+			Line.bVerified = Entry.bVerified;
 			Summary.PassengerFares += Line.Fare;
 			Summary.PassengersLeftBehind += Entry.bLeftBehind ? 1 : 0;
 			BestPay += FMath::RoundToInt(BaseFare * PaxTuning.FareMultiplierFine);
 		}
 		Summary.GrossPay += Summary.PassengerFares;
+
+		// Stage 8: stowaways, listed apart (no fare; a missed one's fine is already on the ledger)
+		for (const FStowawayManifestEntry& Entry : PassengerManifest->GetManifest().Stowaways)
+		{
+			FRunStowawayLine& Line = Summary.Stowaways.AddDefaulted_GetRef();
+			Line.Label = FString::Printf(TEXT("%s %s"), *Entry.PassengerId.ToString(), *Entry.DisplayName);
+			Line.Spot = Entry.Spot;
+			Line.State = Entry.State;
+			Line.bFined = Entry.bFined;
+			Line.Fine = Entry.bFined ? PaxTuning.MissedStowawayFine : 0;
+		}
 	}
 	if (const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this))
 	{
@@ -1093,6 +1106,13 @@ void UPayoutComponent::GetDebugLines(TArray<FString>& OutLines) const
 				Line.Tumbles, Line.Mood, *UPassengerManifestComponent::GetMoodBandName(Line.MoodBand), Line.MoodMultiplier,
 				*TTMPayoutHelpers::PayoutMoney(Line.Fare)));
 		}
+	}
+	// Stage 8: stowaways, apart from the passengers
+	for (const FRunStowawayLine& Line : Summary.Stowaways)
+	{
+		OutLines.Add(FString::Printf(TEXT("Stowaway %s (%s): %s%s"), *Line.Label, *UTicketCheckComponent::GetStowawaySpotName(Line.Spot),
+			*UTicketCheckComponent::GetStowawayStateName(Line.State),
+			Line.bFined ? *FString::Printf(TEXT(" | found by depot security, fine %s"), *TTMPayoutHelpers::PayoutMoney(Line.Fine)) : TEXT(" | caught, no fine")));
 	}
 	if (Summary.HazardPay > 0)
 	{

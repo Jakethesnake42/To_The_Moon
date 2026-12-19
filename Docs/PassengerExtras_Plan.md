@@ -881,6 +881,227 @@ Ticket punch, clipboard and the held card, boarding pass close-up, verified tick
 slider, rattle), the suitcase with legs, the stowaway (a 60s trench coat, sunglasses, hat low; art-director brief), its
 bolt and panting animations, the punch click, the toilet door rattle, the souls counter plate.
 
+### Build notes and calls (gameplay-coder) [Decided by Claude, 18 Dec 2026]
+
+- **Where it lives:** `UTicketCheckComponent` on the game state (server: the spawn at MissionStart, the 50/50 spot roll,
+  the reveal, the punches, the clamp fine, the debug commands; local: the pass card and the HUD debug line). The stowaway
+  is an `APassengerCharacter` with `bStowaway`, kept in the passenger manifest's own `Stowaways` list: no manifest
+  entry, no fare, never on the clipboard. The hands (Grab, lead, carry, seat, belt), the ship's jolts and the souls count
+  include it; the moods, wants, shore leave and gate rules do not.
+- **Count:** the template's `StowawayCount` (0 or 1), aboard only if the run's one `StowawayChance` roll passes
+  (default 0.5, logged). With no template asset (today) a Passenger run plays as "Depot Shuttle 002" (1, chance 0.5);
+  a Mixed run gets 0. The spot roll falls back to the other spot if one is missing in the level. `StowawaySpawn`
+  ignores the chance. A stowaway towed back by the tug is never billed the tow fee.
+- **Ticket Check** auto-advances after 60 s (was 1 s), so passenger runs fly about 59 s longer.
+- **The punch** is an `ARepairTool` (`ATicketPunch`, kind TicketPunch, 0.3 kg, no lost fee) on `APursersHookBoard`
+  (an `ARepairToolHome`, reset at MissionStart like the lockers). Holding it, Use on a passenger is the punch (it wins
+  over Serve and Calm while held). Refusals: "Already punched.", "{name} has no ticket!" (a stowaway), "Tickets are
+  punched in flight." (Launch to Arrival), "Let {name} get back up first." (on the floor). Led or carried passengers are
+  not in the Use trace. The hold length on the client is the default tuning (1 s): the run tuning is server-only.
+- **The pass card** shows on the puncher's machine when the replicated `bVerified` arrives with `VerifiedBy` = its
+  player (a late joiner sees no old card). Its click plays 2D at 0.35 s; the other machines hear it at the punch's
+  `Die` socket. The held-tool strip under it waits while it shows. Text stands in until the textures are imported.
+  The 2-degree tilt turns the tiles and moves the text anchors; the glyphs themselves are not tilted.
+- **The bolt AI:** NavMesh samples (14 in 15 m) inside the ship, at least 3 m away, never on the cockpit side of its
+  door (open or shut: the console hide is a Should, not built), never across a sealed inner door. Scored by the nearest
+  crew member's distance from the spot, minus a big penalty for a run past a crew member (within 1.2 m of the line),
+  plus 3 m for a spot in the cabin (the longer room). Re-planned every 0.8 s. Speed 0.9 x the first crew pawn's
+  MaxWalkSpeed (500 fallback). Cornered = a crew member within 1.5 m and another within 5 m on the far side: it gives
+  up and is Tired (8 s). Knocked down by a jolt, let go or put down, it is Tired too; then it bolts again for 10 s.
+- **Caught:** taking its hand (Tired only; a running one "slips out of your hands") or a pick-up makes it Caught; sat
+  in any free seat it is Seated, mood 30 once ("Fine. I'll sit. But I'm not paying."). Its face shows from Caught on;
+  no tick, ever.
+- **The fine:** on the first phase change out of Arrival (the clamp), each stowaway still Hidden, Bolting or Tired is
+  fined 400 (`MissedStowawayFine`, Passengers) and walked off by depot security (removed from play). A Caught one being
+  led at the clamp is not fined (in hand counts as caught).
+- **Hidden:** in the toilet it is out of the world (hidden, no collision) and the cubicle reads OCCUPIED; in the rack
+  the body hides, `SM_Stowaway_Case` shows (`SM_Bag_Suitcase` until imported) and the capsule is 34 x 52, so the
+  hold's CYCLE room check sees it and a Grab finds it. Both count in SOULS ABOARD.
+- **Reveal beats (simplified):** the toilet rattles 1 s (`CubicleRattleSeconds`), bursts, the stowaway appears at the
+  shell's `ExitPoint` and runs 0.3 s later. The rack case: `SM_Stowaway_Case_Open` appears standing (pitch -90) and
+  tips back flat over 0.3 s about its back bottom edge (`OpenCaseOffset` on the spot places it); it runs 0.6 s later
+  (no hop animation).
+- **The punch's art** is `SM_Tool_TicketPunch_Body` with `SM_Tool_TicketPunch_Lever` on its `Lever` socket; the lever
+  squeezes to pitch +12 and back (0.25 s) on every machine at each punch. The hook fallback is the `Home_Punch` pose
+  (6, 10, 30.8), P 81 Y -90 R 180. The pass card textures carry a 4 px shadow margin (drawn 504 x 224 at -4, -4).
+- **The pass prop (Should, built):** the passenger holds `SM_Pax_BoardingPass` out on `PassHand` (hand_r until the
+  socket is added) while the punch is held, it swaps to `_Punched` when verified and goes away after the card's 2 s
+  (replicated `bPassOut`).
+- **The stowaway's look:** `MI_Pax_RockDust`, `SM_Pax_Hat_SnapBrim` on the passenger hat, posed low by its own
+  `StowawayHatTransform` on the head bone (loc 10.74, 2.07, -0.48; rot P -4.07, Y 82.71, R -91.43; on the character,
+  since the run tuning is server-only and every machine poses the hat), the coat skirt, coat top, collar and shades on `CoatSocket`, `CoatTopSocket`,
+  `CollarSocket`, `ShadesSocket` (pelvis, spine_03, neck_01, head until the sockets exist).
+- **SOULS ABOARD** comes from the manifest's replicated `SoulsAboard`: passengers inside the ship (not left behind,
+  removed or outside) plus stowaways inside. The repeater shows on every passenger and mixed run and hides on cargo.
+- **Results:** a STOWAWAYS section after the passenger manifest ("Caught and seated" / "Found by depot security" with
+  the fine marked "(fees)"); the fine itself is the ledger line.
+- **The outside state:** `SetStowaway(true)` at the spawn; a caught stowaway keeps it (stage 9 clears it on a sale).
+- **Debug:** `StowawaySpawn [Toilet|Rack]`, `StowawayReveal`, `StowawayTire` (added), `PaxVerify <Id|All>` (punches as
+  you, so your machine shows the card), `TicketStatus`; HUD line `Tickets 3/4 verified | souls 5 | stowaway: Rack (hidden)`,
+  plus `| 1 unknown bag` while the rack stowaway is hidden (in flight too).
+- **Physics:** nothing new for physics-netcode. The lead and the carry are the built ones; there is no struggle.
+- **2P test fixes (18 Dec 2026):**
+  - The cubicle's door leaves ignore pawns while the door is open (they block while shut); the shed open case never
+    blocks pawns. Every machine sets it from the replicated state.
+  - The bolt commits to a flee target for `StowawayFleeCommitSeconds` (3 s). It re-plans sooner only when the walk
+    ends, the target is reached (80 cm) or a crew member is within `StowawayFleeBlockedAheadCm` (2 m) ahead toward it.
+  - **Pinched** counts as cornered: two crew in its room (hold or cabin), both within `StowawayPinchRadiusCm`,
+    on opposite sides of it. It gives up and pants. (Retest 2 tightened this; see below.)
+  - **Led through the inner door** (every led passenger, not only the stowaway): with the leader across the
+    hold/cabin doorway, it paths to a line-up point 80 cm from the door's centre on its own side, then steps straight
+    through to the matching point on the far side, then follows again.
+  - **The pant (every machine, cosmetic):** the tired stowaway leans 8 degrees forward from the feet and bobs 2 cm at
+    2.4 breaths a second. The pant / scamper loop restarts when its wave ends, so a wave imported without Looping
+    still keeps going. A warning is logged if `SFX_StowawayPant` did not load.
+  - **Rack reveal:** it stands facing the spot's +X and first steps 110 cm straight along it (at most 1.5 s). Then it
+    flees as normal.
+  - **Pass card:** the name and the destination are drawn 4 px lower.
+- **Retest 2 fixes (19 Dec 2026):**
+  - **Led through the inner door:** the walk to the line-up point now stops only when the follower's centre is
+    within 20 cm (not on capsule overlap). Phase 2, the straight step through, starts within 80 + 20 cm + a capsule
+    radius of the door along its axis and 50 cm off it.
+  - **"Stuck while led"** counts only while the follower is walking and the leader is more than the follow distance
+    + 90 cm away. A follower standing because it arrived is not stuck.
+  - **Pinch:** both crew within 3 m (`StowawayPinchRadiusCm`), on opposite sides, in its room, and at least one
+    closing in at 50 cm/s or more (`StowawayPinchClosingSpeedCmS`, from the crew pawn's velocity on the server).
+  - **Second wind:** for `StowawaySecondWindSeconds` (4 s) after a tired spell ends, cornering and the pinch can't
+    tire it.
+  - **The inner door:** it crosses at most once per `StowawayDoorCrossGapSeconds` (5 s); flee targets in the other
+    room are skipped until then.
+  - **Reversal:** a new flee run pointing back the way it came (cos < -0.3), with no crew within
+    `StowawayDuckFlushRadiusCm` (3 m), makes it duck instead. It picks a NavMesh spot in its own room, scored by
+    distance from the crew + 2 x distance off the aisle (the line through the inner door's centre along the
+    airlock's X). It waits there until a crew member comes within 3 m, then plans a normal run. Its state stays
+    Bolting (the scamper loop plays) and the bolt timer keeps running.
+  - **Stall guard:** under 30 cm of headway in 1 s while it means to move, it logs `[Stowaway] ... stalled at`,
+    steps 120 cm straight away from the nearest crew member (shortened to the first pawn on the line), and plans
+    again 0.6 s later. Flee and duck searches start from the NavMesh point under it, so standing just off the mesh
+    between seat rows no longer fails every plan. A failing plan logs `no flee target` once.
+  - **Rack step-out:** shortened to clear the first pawn on its line, skipped under 30 cm, and cut off after 0.4 s
+    with under 30 cm of headway.
+  - **Bags:** while it bolts, its capsule's moves ignore every luggage actor (crate type `bIsLuggage`) within 2 m.
+    It walks through and its kinematic body shoves the bag. Cleared when it tires.
+  - **`TicketStatus`** prints a found stowaway's state, its seat if it has one, and where it was found.
+- **Retest 3 fixes (19 Dec 2026):**
+  - **Stalls:** stalled off the aisle (25 cm or more from it), it steps straight toward the nearest NavMesh point on
+    the aisle line. If a second stall in a row comes within 30 cm of the last one, it paths there instead and plans
+    again 1.5 s later. In the aisle it still steps away from the nearest crew member.
+  - **Window-side seat gaps** (in the cabin, within 130 cm of a seat and more than 100 cm off the aisle) are never
+    flee or duck targets.
+  - **Duck spots:** at least 80 cm off the aisle where it stops (the walk ends within 10 cm of the spot, so the spot
+    itself is at least 90 cm off). Never within 1.5 m of the inner door's centre, the cockpit door or a toilet cubicle
+    (the cubicle or its exit point). The best 6 candidates get a NavMesh path check; a partial path, or one that
+    ends more than 10 cm short, is rejected.
+  - **Rack step-out:** the clear length now also checks every pawn's capsule by geometry, as well as the sweep, and
+    the clear length is logged.
+  - **Call (Claude):** a just-found stowaway (rack or toilet) gets the 4 s second wind from the moment it runs. A
+    crew member standing beside the rack or the toilet door can't tire it on its first step; it has to be caught
+    on the run. If the step out of the rack is blocked, it skips the step and paths round instead (the other way is
+    into the rack).
+- **Review fixes (19 Dec 2026):**
+  - **Caught once is caught:** seating sets the replicated `bStowawayCaught` and makes that seat its `AssignedSeat`.
+    From then on it is never loose (`TicketIsStowawayLoose`) and never fined. Thrown, let go or put down, it says
+    "Watch the driving! I'm going back to my seat." and walks there (state Caught). If the seat is taken, it takes
+    any free seat; with none free it stands.
+  - **A hidden stowaway** (toilet or rack) is skipped by the blowout pull and counts as anchored, so it is never
+    pulled or ejected.
+  - **Fined stowaway:** after `RemoveFromPlay` it is parked 200 m below where it was (already hidden, no collision),
+    so the hold's room check no longer counts it.
+  - **The open case:** the shed's server time replicates with it. A client more than 0.5 s late sees the case
+    lying flat, with no tip and no sound.
+  - The stall streak and the bag ignores are reset at every new run. The bag ignores are also cleared on caught
+    (led, carried, seated) and on removal.
+- **Retest 4 fixes (19 Dec 2026):**
+  - **Trapped in a seat row:** in a seat gap (in the cabin, by a seat, more than 70 cm off the aisle) with a crew
+    member in the aisle (within 80 cm of its line) within 1.5 m of the gap's mouth, it goes tired, as if cornered.
+    Logged as "is trapped in a seat row". The second wind still blocks it.
+  - **Unstick ladder:** each stall at the same spot tries the next way out, and never re-issues a goal tried from
+    that spot. The order is: a straight step toward the aisle (first stall only); a path to the aisle beside it;
+    the aisle 1 m fore, then aft; another flee target; a step clear of the crew. Steps under 10 cm are skipped, and
+    "no way out left; it waits" is logged when nothing is left.
+  - **Flee targets:** random NavMesh samples plus points down the aisle every 1.5 m. Never in the seat rows more
+    than 70 cm off the aisle. "No flee target" now logs why: counts too close, outside the ship, cockpit side, other
+    room, and in the seat rows.
+  - **Second wind holds:** a bolting stowaway is never knocked down by cargo (it shoves through the bags). Knocked
+    over mid-run by anything else (a jolt), it gets up and keeps running until its own bolt timer ends. Only that
+    timer tires it inside the second wind. A Grab during a bolt still slips.
+- **Round 5 fixes (19 Dec 2026):**
+  - **Each rung once per stuck spot:** the flee target and the step clear of the crew are each tried once per
+    stuck spot, like the aisle goals.
+  - **Ladder used up:** with a crew member within 1.5 m, it is cornered and goes tired (not inside the second
+    wind). Otherwise it logs "no way out left; it waits" and stands. When a crew member moves 1 m from where they
+    were, the ladder starts again. A crew member coming within 1.5 m while it waits corners it.
+  - **Runs past a crew member:** with a crew member within 2 m (`StowawayFleeBlockedAheadCm`), the best 6 flee
+    targets get a NavMesh path check. A path whose first 4 m passes within 90 cm of that crew member is rejected
+    (logged as "past a crew member" in "no flee target"). The old straight-line penalty skipped crew under 75 cm
+    away, so a run straight past the client beside it scored as clear.
+  - Duck spots keep 1.75 m from the doors.
+- **Round 6 fixes (19 Dec 2026):**
+  - **One stuck spot:** every stall within 1 m of another stall in the last 4 s counts as the same spot, so the
+    unstick ladder runs out when it shuffles along a wall. With a crew member within 1.5 m it is then cornered.
+    The corner rule never saw a wall: both crew in front of it are neither "ahead on the far side" nor "on
+    opposite sides".
+  - **Boxed in** (the call): two reversals within 4 s, or every flee candidate rejected for running past a crew
+    member (or none far enough), make it duck if a duck spot passes. Otherwise it cowers: it stands facing the
+    nearest crew member and logs "is boxed in (why); it cowers". While cowering, a crew member within 1.5 m
+    corners it after the second wind, and a crew member moving 1 m lets it try again.
+  - **Duck spots:** the NavMesh path there must not pass within 90 cm of any crew member.
+- **Round 7 (19 Dec 2026), "It slips past at the reveal":**
+  - At a toilet or rack reveal the server sets the replicated `bSlipPastCrew` until the reveal's second wind ends
+    (4 s after the run starts). Every machine then makes the stowaway's capsule and each crew pawn's capsule
+    ignore each other (`UpdateSlipPastCollision`, the same way as the leader ignore), so it runs through a crew
+    member and a client's predicted walk never snags on it.
+  - When the second wind ends (or it stops running), the server clears the flag only once its capsule overlaps
+    no crew capsule. Led, carried or removed clears it at once.
+  - While slipping: flee routes may pass crew (no path-past-crew check, no past-crew score penalty), no
+    "crew ahead" re-plan, never boxed in, no reversal duck or cower, no waiting when the unstick ladder runs out
+    (it starts again), and the step-out and step-clear ignore crew in their way.
+  - One bark, "Pardon me! Coming through!", on the first crew member within 1 m, no sooner than 1 s after the
+    reveal, so the reveal line is read first. Log: "slips past a crew member" and "stops slipping past the crew".
+  - The tired spell's second wind (the rebolt) never slips past.
+- **Round 8 fixes (19 Dec 2026):**
+  - **Client shoved at the rack step-out:** the server now applies the slip-past ignore inside StowawayReveal,
+    before the teleport out and the step-out. Every machine checks both sides of the ignore every tick while the
+    flag is set, puts back one that other code removed, and logs it ("the ignore with X was gone"). Each machine
+    logs "slip-past: ignoring X both ways (server/client)" when it applies the ignore.
+  - **Never a base:** the passenger capsule has CanCharacterStepUpOn = No, and the movement component never treats
+    a non-player pawn as walkable floor, so nobody stands or rides up on a passenger.
+  - The server's passenger-contact trust check skips pawns the client's capsule ignores, so a client overlapping
+    the stowaway on purpose is not refused.
+  - **Reversals:** a reversal counts toward boxed in only with a crew member within 5 m. Farther away it ducks
+    (if a spot passes) or runs for the new target.
+
+### Playtest checklist (stage 8, reviewer-qa, 19 Dec 2026)
+
+Solo (run with `StowawaySpawn Toilet` and `StowawaySpawn Rack` as well as the natural roll; the roll is only 50%):
+- Take the punch off the hook, punch all four passengers in flight; try punching on the ground in Boarding ("Tickets are punched in flight").
+- Punch the same passenger twice ("Already punched"). Punch a led or fallen passenger (refused).
+- Read the clipboard (MANIFEST 4) against the plate (SOULS ABOARD 5). Try an EVA CYCLE with the stowaway in the rack: refused, and the debug line says `1 unknown bag`.
+- Open the toilet door when it reads OCCUPIED: 1 s rattle, burst, run. Open it when it reads VACANT: just a door.
+- Grab the suitcase with legs: it stands up and runs. Chase it alone: it should tire after 15 s; take its hand while it pants; lead it through the inner door to a seat; belt it. No fine at the clamp.
+- Let it go and run out the clock: 400 at the clamp, results show "Found by depot security".
+
+Two players:
+- One at each end of the room walking in on it: it should give up (pinch). Two standing guard at the two doors should not catch it.
+- Seal the inner door with it in the hold, then corner it. Shut the cockpit door: it never goes in.
+- Both hold Use on the toilet door at once, or one punches while the other grabs the stowaway: nothing doubles.
+- Watch the chase from the client: the bolt, pant, the case tipping and the door burst look the same on both screens; the pass card shows only for the puncher.
+- Lead it while the other player walks past: it follows through the inner door without snagging.
+
+With lag (100 ms / 2% and 200 ms / 2%):
+- Grab it from the client while it pants (should work or say "slips out of your hands", never a ghost grab). Punch from the client.
+- The rattle and the burst should start together on both machines. Join a client late (after the reveal): the toilet reads VACANT and open, the open case lies flat, the stowaway is visible and the tick marks are right.
+
+Try to break it:
+- Throw bags at the stowaway while it runs; throw the punch overboard (a spare hangs at the next MissionStart).
+- Leave a seated stowaway unbelted through the docking clunk: is it fined at the clamp? (open issue)
+- Lead it across the clamp, then let go: it should not be fined twice, and it should not wander out of the rear door.
+- `EventBlowout` with the stowaway hidden in the rack: it should stay hidden and not be announced.
+- `MissionStart` while it is hiding, mid-rattle, mid-chase and while being led: the next run starts clean, no leftover stowaway, the cubicle reads VACANT, the case is gone.
+- Disconnect the player who is leading it, or who is carrying it: it should be let go or put down.
+- Jump past Arrival with `MissionJump` with it still loose: one fine only.
+- Play a cargo run and a mixed run straight after: no stowaway, no SOULS ABOARD plate on cargo.
+
 ---
 
 ## 6. Stage 9: the ticket offer and Express Disembarkation
@@ -1355,3 +1576,23 @@ None block the build; each has a default above.
    bounce house? Default: the lounge at the depot (no new destination needed).
 3. **Should the stowaway ever get off the ship by itself** (sneak out at the depot during shore leave)? Default: no in
    milestone 4; a Could for the side gigs ("Stowaway's Friend").
+
+**Stage 8 calls after the economy check [Claude, 19 Dec 2026]:**
+- **The stowaway shows up on about half of passenger runs.** The template gets `StowawayChance`, default 0.5 on passenger runs, so the SOULS ABOARD clue stays a puzzle and crews don't just check the toilet and the rack every run. The money passes either way (Economy.md item 76).
+- **Ticket Check stays 60 s,** on mixed runs too. M2 still holds at 230 / 208 / 153. If passenger runs feel underpaid in playtests, shorten the check to 30-40 s rather than raising fares (item 78).
+- **Punching tickets carries no money in stage 8** (item 77). Stage 9 may give it a role.
+- **A stowaway is never billed the tug tow fee,** the same as the report and the rescue bonus.
+
+**Stage 8 calls after the 2P retest [Claude, 19 Dec 2026]:**
+- **Pinch is tighter.** Two crew pinch the stowaway only when both are within 3 m of it, on opposite sides, and at least one of them is closing in. Standing guard at two doors is not a catch; the crew have to walk in on it.
+- **Second wind.** For 4 s after a tired spell ends, the stowaway can't be tired again by cornering or a pinch. Grab it while it pants, or it gets away for a moment.
+- **No ping-pong through the inner door.** With crew at both ends, a bolting stowaway that has just reversed picks a spot off the aisle (a seat row or a corner, farthest from the crew) and ducks there until someone comes within about 3 m. It then bolts past them. It crosses the inner door at most once every 5 s.
+
+**Stage 8 calls after the review [Claude, 19 Dec 2026]:**
+- **Caught once is caught.** A stowaway that crew have seated counts as caught for the rest of the run, belted or not. If a jolt throws it out of its seat, it gets up and sits back down in the same seat, grumbling. It doesn't bolt again and isn't fined.
+- **A hidden stowaway is never pulled by a blowout.** The rack stowaway is wedged in among the bags until it is found.
+- **Trapped in a seat row is cornered.** A stowaway stuck in a window-side seat gap, with a crew member in the aisle within about 1.5 m of the gap, has no way out. It gives up and goes tired, as if cornered. The second wind still applies.
+- **Boxed in means it cowers.** When a bolting stowaway has nowhere to run (every run would pass a crew member, or it keeps turning back), it ducks if a duck spot is free. If none is free, it stands still and cowers, facing the nearest crew member. A crew member within 1.5 m of a cowering stowaway corners it once the second wind is over. It never paces back and forth.
+- **It slips past at the reveal.** For the 4 s second wind right after a reveal (toilet or rack), the stowaway can slip past crew: it ignores crew collision, and its routes may pass close to them ("Pardon me! Coming through!"). One crew member at the hiding spot can't catch it there. The chase starts at the reveal, and boxed in or cowering only counts once the second wind is over. It rewards a second crew member waiting down the aisle.
+
+**Stage 8 status [19 Dec 2026]: built and tested in 2P PIE (0 lag and 200/2), retest rounds 1-9.** Known limit, left for the playtest: bags the stowaway shoves out of the rack can land under a crew member who is standing at the rack. That causes 30-60 cm client corrections at 0 lag (4 of 10 runs in rounds 8-9; none at 200/2). This is physics-netcode's area: loose bag contact with predicted players.

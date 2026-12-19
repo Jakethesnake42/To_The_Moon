@@ -2222,6 +2222,117 @@ def s_tug_scoop(rng, n):
     return out
 
 
+# --- Stage 8: the ticket check and one stowaway (Docs/Art/Brief_Stage8_Stowaway.md section 8) ---------------------
+
+def s_ticket_punch(rng, n):
+    # the conductor's punch: a crisp chrome "chk" (a sharp 2 kHz click), a tiny paper snip, a spring "tink" tail
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.06), 2000.0, 1.0, 0.010, 3200.0), 0.0, 1.0)
+    add_into(out, modes(ns(0.05), [2000.0, 3460.0, 5100.0], [0.012, 0.007, 0.004], [0.5, 0.3, 0.15]), 0.0, 0.7)
+    add_into(out, hp(burst(rng, ns(0.03), 0.004), 4500.0), 0.012, 0.55)          # the snip through the card
+    add_into(out, bp(burst(rng, ns(0.02), 0.003), 2600.0, 1.4), 0.030, 0.35)
+    add_into(out, ping(ns(0.20), 3150.0, 0.05, 0.35), 0.045, 1.0)                # the spring's "tink"
+    return out
+
+
+def s_wc_door_rattle(rng, n):
+    # two thin plastic leaves rattled hard in their track (about 11 Hz), a hinge squeak at 0.4 s, a last thump
+    out = zeros(n)
+    t, k = 0.0, 0
+    while t < 0.86:
+        g = 0.75 + 0.25 * rng.random()
+        for leaf, (f0, nf) in enumerate(((620.0, 1500.0), (540.0, 1300.0))):     # each leaf knocks in its track
+            at = t + leaf * 0.018 + rng.uniform(-0.004, 0.004)
+            m = ns(0.05)
+            hollow = modes(m, [f0, f0 * 1.9, f0 * 3.1], [0.018, 0.010, 0.006], [0.6, 0.3, 0.15])
+            add_into(out, [a + b for a, b in zip(hollow, bp(burst(rng, m, 0.006), nf, 1.0))], at, g * (0.8 if leaf else 1.0))
+        add_into(out, bp(burst(rng, ns(0.03), 0.008), 3800.0, 1.2), t + 0.01, 0.25 * g)   # the track's rattle
+        t += 1.0 / 11.0 + rng.uniform(-0.006, 0.006)
+        k += 1
+    m = ns(0.22)                                                                # the hinge squeak
+    f = [1150.0 + 380.0 * math.sin(math.pi * i / m) + 40.0 * math.sin(TAU * 31.0 * i / SR) for i in range(m)]
+    add_into(out, mul(lp(osc(f, m, "saw", max_harm=8), 3500.0), env_gate(m, 0.02, 0.12, 0.08)), 0.40, 0.35)
+    add_into(out, thump(ns(0.16), 150.0, 85.0, 0.02, 0.05), 0.88, 0.9)          # the last shove: a thump
+    add_into(out, modes(ns(0.12), [480.0, 910.0], [0.03, 0.02], [0.5, 0.3]), 0.88, 0.6)
+    return out
+
+
+def s_wc_door_burst(rng, n):
+    # the bifold banging open (a hollow plastic clatter), then a comic toilet-flush gurgle tail (the airline's loo)
+    out = zeros(n)
+    add_into(out, thump(ns(0.2), 190.0, 95.0, 0.02, 0.06), 0.0, 1.0)            # the leaves slam open
+    add_into(out, modes(ns(0.18), [410.0, 780.0, 1270.0], [0.05, 0.03, 0.02], [0.6, 0.4, 0.2]), 0.0, 0.8)
+    for k_, at in enumerate((0.07, 0.13, 0.17, 0.22, 0.25)):                    # the bounce and clatter
+        f0 = rng.uniform(500.0, 900.0)
+        add_into(out, modes(ns(0.05), [f0, f0 * 2.2], [0.012, 0.008], [0.5, 0.25]), at, 0.7 * (1.0 - k_ / 6.0))
+        add_into(out, bp(burst(rng, ns(0.03), 0.005), 1800.0, 1.2), at, 0.3 * (1.0 - k_ / 6.0))
+    m = ns(0.85)                                                                # the flush: a rushing swirl that drains
+    rush = filt(noise(rng, m), "bp", lambda t: 900.0 - 500.0 * t / 0.85, 0.8)
+    env = env_gate(m, 0.08, 0.45, 0.32)
+    add_into(out, mul(rush, env), 0.30, 0.55)
+    k = ns(0.6)                                                                 # the gurgle: bubbles sliding down
+    gl = [0.0] * k
+    t = 0.0
+    while t < 0.55:
+        b = ns(0.05)
+        f = rng.uniform(260.0, 520.0) * (1.0 - 0.45 * t / 0.55)
+        add_into(gl, mul(osc(sweep(f, f * 1.6, b, 0.02), b), env_perc(b, 0.003, 0.018)), t, 1.0)
+        t += rng.uniform(0.035, 0.07)
+    add_into(out, gl, 0.50, 0.45)
+    return out
+
+
+def s_case_stand_up(rng, n):
+    # two latch clacks, a scuffle of shoes on the rack floor, the empty case clattering onto its back (thunk at 0.6 s)
+    out = zeros(n)
+    for at in (0.02, 0.13):                                                     # the latches
+        add_into(out, click(rng, ns(0.06), 1650.0, 1.0, 0.012, 2400.0), at, 0.8)
+        add_into(out, modes(ns(0.06), [1650.0, 2700.0], [0.014, 0.008], [0.4, 0.2]), at, 0.6)
+    t = 0.24                                                                    # the scuffle: shoes on the floor plate
+    while t < 0.54:
+        m = ns(0.07)
+        add_into(out, mul(bp(noise(rng, m), rng.uniform(700.0, 1400.0), 1.1), env_gate(m, 0.01, 0.02, 0.04)), t, 0.45)
+        add_into(out, thump(ns(0.05), 140.0, 90.0, 0.01, 0.015), t, 0.25)
+        t += rng.uniform(0.05, 0.09)
+    add_into(out, thump(ns(0.3), 120.0, 70.0, 0.03, 0.09), 0.60, 1.0)          # the hollow thunk onto its back
+    add_into(out, modes(ns(0.3), [230.0, 470.0, 820.0], [0.07, 0.04, 0.025], [0.6, 0.35, 0.2]), 0.60, 0.8)
+    for k_, at in enumerate((0.70, 0.76, 0.80)):                                # a little rattle as it settles
+        add_into(out, modes(ns(0.05), [900.0 - 80 * k_, 1500.0], [0.01, 0.006], [0.4, 0.2]), at, 0.4 - 0.1 * k_)
+    return out
+
+
+def s_stowaway_pant(rng, n):
+    # breathy cartoon panting (loop 2.0 s), 2.5 breaths a second: in/out pairs of filtered noise, the out breath a
+    # little lower; no voice. Every breath starts on a 0.4 s grid, so the loop repeats exactly
+    out = zeros(n)
+    P = 0.4
+    for rep in range(int(n / SR / P) + 1):
+        b = rep * P
+        m_in = ns(0.13)                                                         # in: higher, quick
+        nz = noise(rng, m_in)
+        add_into(out, mul([0.6 * a + 0.4 * c for a, c in zip(bp(nz, 1700.0, 1.6), bp(nz, 2900.0, 2.5))],
+                          env_gate(m_in, 0.03, 0.05, 0.05)), b + 0.01, 0.55)
+        m_out = ns(0.19)                                                        # out: lower, a little longer
+        nz = noise(rng, m_out)
+        add_into(out, mul([0.7 * a + 0.3 * c for a, c in zip(bp(nz, 1050.0, 1.4), bp(nz, 2100.0, 2.2))],
+                          env_gate(m_out, 0.02, 0.08, 0.09)), b + 0.17, 0.8)
+    return out
+
+
+def s_stowaway_scamper(rng, n):
+    # quick tiptoe pitter-patter on a metal floor (loop 1.0 s), cartoon fast: 10 light steps, alternating feet
+    out = zeros(n)
+    P = 0.1
+    for rep in range(int(n / SR / P) + 1):
+        b = rep * P
+        foot = rep % 2
+        f0 = 980.0 if foot else 1120.0
+        add_into(out, modes(ns(0.05), [f0, f0 * 2.3, f0 * 3.7], [0.012, 0.007, 0.004], [0.5, 0.25, 0.12]), b, 0.8)
+        add_into(out, hp(burst(rng, ns(0.02), 0.003), 2500.0), b, 0.35)
+        add_into(out, thump(ns(0.04), 220.0, 140.0, 0.006, 0.012), b, 0.3)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -2667,6 +2778,25 @@ SOUNDS = [
     ("TugScoop", s_tug_scoop, 2.0, False, 0.15,
      "The Recovery Tug's net: a swish, a 'boing' and a little motor puttering away",
      "Slot to add: at the tug's `Net` socket at the swing (F6c and stage 11). ATT_SFX_Large"),
+    # Stage 8: the ticket check and one stowaway (Docs/Art/Brief_Stage8_Stowaway.md section 8)
+    ("TicketPunch", s_ticket_punch, 0.25, False, 0.04,
+     "The conductor's punch: a crisp chrome 'chk-tik' (a sharp 2 kHz click), a tiny paper snip, a spring 'tink' tail",
+     "At the punch's `Die` socket at the punch (volume 0.6; the puncher hears it local, the others at ATT_SFX_Small)"),
+    ("WCDoorRattle", s_wc_door_rattle, 1.0, False, 0.05,
+     "Two thin plastic bifold leaves rattled hard in their track (about 11 Hz), a hinge squeak at 0.4 s, a last thump",
+     "At the cubicle's `UsePoint` on Use while the stowaway hides there (volume 0.7). ATT_SFX_Medium"),
+    ("WCDoorBurst", s_wc_door_burst, 1.2, False, 0.1,
+     "The bifold banging open (a hollow plastic clatter), then a comic toilet-flush gurgle tail",
+     "At `UsePoint` when the stowaway bursts out (volume 0.8). ATT_SFX_Medium"),
+    ("CaseStandUp", s_case_stand_up, 1.0, False, 0.08,
+     "Two latch clacks, a scuffle of shoes on the rack floor, the empty case clattering onto its back (a hollow thunk at 0.6 s)",
+     "At the suitcase with legs on the reveal (volume 0.7). ATT_SFX_Medium"),
+    ("StowawayPant", s_stowaway_pant, 2.0, True, 0.0,
+     "Breathy cartoon panting, 2.5 breaths a second: in/out pairs of filtered noise, the out breath lower. No voice",
+     "On the stowaway while Tired (volume 0.5). ATT_SFX_Small"),
+    ("StowawayScamper", s_stowaway_scamper, 1.0, True, 0.0,
+     "Quick tiptoe pitter-patter on a metal floor, cartoon fast (10 steps a second)",
+     "On the stowaway while Bolting (volume 0.4; Should). ATT_SFX_Medium"),
 ]
 
 

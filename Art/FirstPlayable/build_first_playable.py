@@ -4533,6 +4533,10 @@ blowout_meshes()
 REFIT_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_refit.py')
 exec(compile(open(REFIT_PY, encoding='utf-8').read(), REFIT_PY, 'exec'))
 refit_meshes()
+# ================================================================ 21. PASSENGER STAGE 8 (ticket check, one stowaway): Art/FirstPlayable/build_stage8.py
+STAGE8_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_stage8.py')
+exec(compile(open(STAGE8_PY, encoding='utf-8').read(), STAGE8_PY, 'exec'))
+stage8_meshes()
 
 SECTION = 'Kit'
 
@@ -4555,6 +4559,7 @@ f7a_post_build()                                # F7a: tris, the NOSE view, the 
 lounge_post_build()                             # lounge: tris against the brief, attraction points, clearances
 blowout_post_build()                            # stage 11: tris against the brief, labels, the tile and board numbers, placements
 refit_post_build()                              # cabin refit: tris against the brief, labels, placements
+stage8_post_build()                             # stage 8: tris against the brief, labels, the punch on its hook, sockets
 
 # ================================================================ preview layouts
 
@@ -5715,6 +5720,7 @@ f7a_previews()                                  # F7a: the NOSE pod, the hood la
 lounge_previews()                               # lounge: the set on the berth, the post states, the repeater (render-hidden)
 blowout_previews()                              # stage 11: the kit in the hold, a lineup studio, floaters and the tug in space (render-hidden)
 refit_previews()                                # cabin refit: the service bay, the jump seats, the crank check, a studio (render-hidden)
+stage8_previews()                               # stage 8: the board, punch, passes, the stowaway on the mannequin, the case (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6310,6 +6316,8 @@ if not ONLY or ONLY == 'Blowout':
     blowout_renders()                       # stage 11: 42_Blowout
 if not ONLY or ONLY == 'Refit':
     refit_renders()                         # cabin refit: 43_CabinRefit
+if not ONLY or ONLY == 'Stage8':
+    stage8_renders()                        # stage 8: 46_Stage8
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue
