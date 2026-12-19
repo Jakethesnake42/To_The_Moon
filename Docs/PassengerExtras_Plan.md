@@ -1025,6 +1025,17 @@ bolt and panting animations, the punch click, the toilet door rattle, the souls 
   - **Second wind holds:** a bolting stowaway is never knocked down by cargo (it shoves through the bags). Knocked
     over mid-run by anything else (a jolt), it gets up and keeps running until its own bolt timer ends. Only that
     timer tires it inside the second wind. A Grab during a bolt still slips.
+- **Round 5 fixes (19 Dec 2026):**
+  - **Each rung once per stuck spot:** the flee target and the step clear of the crew are each tried once per
+    stuck spot, like the aisle goals.
+  - **Ladder used up:** with a crew member within 1.5 m, it is cornered and goes tired (not inside the second
+    wind). Otherwise it logs "no way out left; it waits" and stands. When a crew member moves 1 m from where they
+    were, the ladder starts again. A crew member coming within 1.5 m while it waits corners it.
+  - **Runs past a crew member:** with a crew member within 2 m (`StowawayFleeBlockedAheadCm`), the best 6 flee
+    targets get a NavMesh path check. A path whose first 4 m passes within 90 cm of that crew member is rejected
+    (logged as "past a crew member" in "no flee target"). The old straight-line penalty skipped crew under 75 cm
+    away, so a run straight past the client beside it scored as clear.
+  - Duck spots keep 1.75 m from the doors.
 
 ### Playtest checklist (stage 8, reviewer-qa, 19 Dec 2026)
 

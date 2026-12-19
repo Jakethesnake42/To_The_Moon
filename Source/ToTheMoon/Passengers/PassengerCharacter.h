@@ -609,6 +609,8 @@ private:
 	/** Stalled: the next way out not yet tried from this spot (a step to the aisle, a path to it, the aisle fore and
 	 *  aft, a flee target, a step clear of the crew). */
 	void UnstickBolt(double Now, const TArray<APawn*>& Crew, float NearestCrew);
+	/** A new stuck spot (or the crew moved): every rung of the unstick ladder is open again. */
+	void ResetStallLadder();
 	/** After a reversal: a NavMesh point in its own room off the aisle, farthest from the crew, outside the flush radius. */
 	bool PickDuckSpot(FVector& OutSpot, const TArray<APawn*>& Crew) const;
 	/** The NavMesh point under it (searched in a box round it). */
@@ -787,8 +789,13 @@ private:
 	/** Stalls in a row at about the same spot (the second one paths to the aisle). */
 	int32 BoltStallStreak = 0;
 	FVector LastBoltStallLocation = FVector(BIG_NUMBER);
-	/** Goals already tried from the current stuck spot (never re-issued). */
+	/** Goals already tried from the current stuck spot (never re-issued); the flee and step-clear rungs, once each. */
 	TArray<FVector> TriedStallGoals;
+	bool bStallFleeTried = false;
+	bool bStallStepClearTried = false;
+	/** The ladder ran out: it waits until a crew member moves from where they were (StallWaitCrewSpots). */
+	bool bStallWaiting = false;
+	TArray<FVector> StallWaitCrewSpots;
 	/** When the current bolt runs out (a knock-down mid-run resumes it until then). */
 	double BoltEndTime = 0.0;
 	/** "No flee target" logged once per failing spell. */
