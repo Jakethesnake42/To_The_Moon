@@ -76,17 +76,16 @@ for name, (bone, loc, rot) in want.items():
         f'roll {rot.roll:.2f}) [{action}{" (dry run)" if DRY else ""}]')
     if DRY:
         continue
+    # UE 5.8: SocketName and BoneName are read-only to Python, so a new socket is added unnamed, renamed with
+    # rename_socket, and parented with set_socket_parent (editor-operator, 19 Dec 2026)
     if s_ is None:
         s_ = unreal.SkeletalMeshSocket(outer=sk)
-        s_.set_editor_property('socket_name', name)
-        s_.set_editor_property('bone_name', bone)
-        s_.set_editor_property('relative_location', loc)
-        s_.set_editor_property('relative_rotation', rot)
         sk.add_socket(s_, False)
-    else:
-        s_.set_editor_property('bone_name', bone)
-        s_.set_editor_property('relative_location', loc)
-        s_.set_editor_property('relative_rotation', rot)
+        sk.rename_socket(s_.get_editor_property('socket_name'), name)
+        s_ = find(name)
+    s_.set_socket_parent(sk, bone)
+    s_.set_editor_property('relative_location', loc)
+    s_.set_editor_property('relative_rotation', rot)
     changed = True
 if changed:
     sk.modify()
