@@ -473,3 +473,96 @@ about the airline, the bill or the passenger's dignity. It never hints at harm.
 12. **The fwoomp is rubbery, with no clang:** a door working as designed, unlike the blowout's broken one. The jingle
     carries Gibby's line until his voice is decided.
 13. **"Disembarked early. Very early." is only ever the second half of a safe-fate line.**
+
+## Review 1: renders 47 (art-director, 19 Dec 2026)
+
+**Verdict: pass, with two fixes (A, B) and one small optional fix (C).** Reviewed `Art/FirstPlayable/Renders/47_Stage9.png`
+(18 tiles), `47_Stage9_Thinking.png` and both `_Gray` copies.
+
+### What passes
+
+- **Placement:** the panel sits over the docking station with the lever column on the CYCLE twin, as in sketch A, and
+  clears the docking header, the AIRLOCK sign and the arc.
+- **The lever:**
+  - In grey, the cream "!" triangle on the red guard, against the Ink gate inside the stripe frame, is the panel's
+    strongest contrast.
+  - Open, the guard sits above the panel with its Ink inside showing.
+  - The fired lever sticks straight out, and the Hi-Vis D-handle reads as its own shape.
+  - The side view matches sketch C.
+- **Gauge:** E is at the lower left and FULL at the lower right. The needle reads at FULL, at half and just after
+  firing. There is one teal FULL band with its Ink dot and no red band.
+- **INTERLOCK:**
+  - SEALED renders mint, not white.
+  - OPEN renders coral (255, 129, 137), which passes.
+  - The off state is an Ink lens with the slate triangle and its "!".
+  - In grey the three are told apart by the circle or triangle and by the word.
+- **Card:** LAMP WORKS. / INTERLOCK ON ORDER. reads head-on.
+- **Ticket book:** teal back, cream pad, scalloped stubs, chrome bar and ring, Hi-Vis band, pencil. Its silhouette
+  differs from the punch, the pass and the wad.
+  - **The pencil at 30 degrees from horizontal with its tip inboard is accepted.** It gives the same notch, and the
+    sketch was only indicative.
+- **Purser board:** the book hangs on hook B with its halo, and the halo with the book gone shows a clear "book goes
+  here" outline, pencil notch included.
+- **The stowaway:**
+  - The hat lift (the bald head under the raised snap-brim) is the gag as briefed.
+  - The thinking bubble sits at the want spot.
+  - `T_Pax_Thinking_1..3` read at both sizes on cream and on space.
+- **Outside:** the snap-brim rides on top of the bubble on `HatTop`, the shades and collar show through the glass, and
+  the coat sits inside the float ring. Nothing clips.
+- **Accepted as built:**
+  - **Only 3 screws:** it reads as the airline saving on screws, and the panel is bolted on all the same.
+  - **The gauge and lamp X positions are measured from the back plate's front face.** That is fine: nothing stands
+    proud wrongly in the side views.
+
+### Text over budget: keep it all, don't cut
+
+The panel is 2,533 tris against a 1,400 budget, and the book is 905 against 500. **Drop no text line.** The sign, the
+three steps, the ON ORDER card and the ticket's lines are the joke, as stage 8's stationery was. There is only one
+panel in the ship and one book, so about 1,500 extra tris cost nothing that matters.
+- **New budgets:** panel 2,600, book 950.
+- **Optional, no need to redo:** if either is rebuilt for another reason, lower the curve resolution on lines at cap
+  1.2 or under (REFILL 60 SEC, the steps line, the card, the ticket's body lines). A diamond-shaped O doesn't show at
+  that size from the operator's spot.
+
+### Fixes (pipeline-artist)
+
+**A. The red guard renders too pale: it looks pink, not Hazard Red.**
+- **What the renders show:**
+  - The guard face samples (255, 146-165, 146-159) in tiles 1 and 5.
+  - That is paler than the lit OPEN lamp beside it (255, 129, 137), yet the guard is unlit paint and should be the
+    darker of the two.
+  - In the same render the dado's orange stripe is close to its swatch (255, 135, 66) and Ink is (42, 48, 50), so
+    the exposure is not the cause.
+- **Likely cause:** the guard is on the `HazardRed_Glow` cell (16), on `MI_Palette_Lamp` or on `MI_Palette_Sign`.
+- **Fix:** put the guard body on **`MI_Palette`, cell 7 `HazardRed`, roughness 0.5**. Keep the triangle `HullCream`
+  and the "!" `Ink`, both on `MI_Palette`.
+- **Target:** in the same lighting the face should come out near (235-255, 60-100, 70-105): clearly red, and darker
+  than the lit OPEN lens. Re-render tiles 1 and 5.
+
+**B. The sign's orange renders as yellow, so it reads as Hi-Vis.**
+- **What the renders show:**
+  - The three speed lines sample (255, 208-221, 112-130).
+  - The NEW! burst and the G badge's ring come out the same pale yellow-orange.
+  - The Hi-Vis stripes beside them are (255, 255, 124), so the swoosh reads as Hi-Vis Yellow. Yellow means "use
+    this" (a reserved colour), and on a sign that is wrong.
+- **Fix:** the speed lines, the burst and the badge ring go on **`MI_Palette`, cell 2 `ShuttleOrange`**.
+  `MI_Palette_Sign` is for neutral Starlight lit faces only, and this sign is not lit. Keep the sign plate
+  `HullCream` on `MI_Palette`.
+- **Target:** they should match the dado stripe in the same render, about (255, 135, 66).
+- **Grey check after the fix:** the swoosh goes from near-invisible to a mid-grey bar under the title. That is right:
+  it stays below the title's Ink in contrast.
+
+**C (optional, small). The cash wad reads as a brick with a zero on it.**
+- In the silhouette tile it is a smaller copy of the pass, a sharp-cornered block.
+- The tall, narrow oval reads as the figure 0. The brief says "no number".
+- **Fix:**
+  - round the folded end into a U (r 2.5 at the fold, both corners) so the outline says "folded notes";
+  - make the portrait oval wider than tall (3.4 W x 2.6 H, 0.3 rule) so it can't be read as a digit.
+- It is seen for 1.2 s in a hand, so this can wait for the next touch.
+
+### Notes for the other agents
+
+- **editor-operator:** in level, check the guard and the swoosh at the cabin's exposure after A and B. Run the brief's
+  section 9 in-level list: the 1.2 m view, the cockpit door view, head clearance under the fired lever, and the
+  2-player pull.
+- **gameplay-coder:** nothing new. The motion table (3f) and the lines (section 7) stand.
