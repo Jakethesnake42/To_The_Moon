@@ -2,6 +2,7 @@
 # Stage 8 round 8: the rack reveal's slip-past (PIE 2P, Lvl_PassengerRun, flying, no loose stowaway).
 # Spawns a rack stowaway, puts the client at (30,-950) and the host at (-130,-1180), and the client grabs the case (real LMB).
 # WALKIN=1: WALKAT s after the grab (default 0.4) the client walks into the rack step-out (110,-950) (real movement).
+# SAMPLE=1: sample the client pawn (both machines) as WALKIN does, without walking.
 # HX/HY/HLX/HLY: the host's spot and look point (default (-130,-1180) looking at (100,-950)); move it only for shots.
 # SHOT=name: a cap8 shot SHOTAT s after the grab (default 1.0). TAG names the log lines.
 # Client corrections are logged with p.NetShowCorrections 1 ("Error for" lines); the client pawn is sampled on both machines.
@@ -25,13 +26,16 @@ for g in 2 3 4; do
 done
 T0=$(date +%s.%N)
 if [ -n "$SHOT" ]; then sleep $SHOTAT; cap8 $SHOT >/dev/null; fi
-if [ "$WALKIN" = 1 ]; then
+if [ "$WALKIN" = 1 ] || [ "${SAMPLE:-0}" = 1 ]; then
   sleep $WALKAT
-  py "d.walk('client', 110, -950, look='forward', speed=1.0)"
+  [ "$WALKIN" = 1 ] && py "d.walk('client', 110, -950, look='forward', speed=1.0)"
   for i in $(seq 1 12); do py "import unreal; c=d.pawn('client'); h=d.pawn('server'); w=[p for p in s8._all('server', unreal.Character) if p.get_name().startswith('BP_FirstPerson') and p != h]; d.log('[S8] $TAG CLIENTPAWN client %s server %s' % (s8._f(c.get_actor_location()), s8._f(w[0].get_actor_location()) if w else '-'))"; sleep 0.15; done
 fi
 sleep 8
 $B "client|p.NetShowCorrections 0" >/dev/null
 tail -n +$M $LOG | grep -a "Stowaway\]\|Nobody:\|is stuck\|slips\|Error for\|CLIENTPAWN" | grep -av "Bridge\]" | sed 's/Location.*Actor:/Actor:/' | cut -c12-25,40-260
+F=$(tail -n +$M $LOG | grep -a "Error for" | grep -aoE "is [0-9.]+ LocDiff" | awk '{n++; if ($2>m) m=$2} END{printf "corrections %d, largest %.1f cm", n, m}')
+Z=$(tail -n +$M $LOG | grep -a "Error for" | grep -aoE "ClientLoc\(X=[-0-9.]+ Y=[-0-9.]+ Z=[-0-9.]+" | sed 's/.*Z=//' | sort -g | tail -1)
+echo "SUMMARY $TAG: $F; highest client Z in a correction ${Z:-none}"
 echo "--- stowaway (every 2nd sample)"
 tail -n +$M $LOG | grep -a "\[S8\] ST $TAG " | awk 'NR%2==1' | cut -c55-130
