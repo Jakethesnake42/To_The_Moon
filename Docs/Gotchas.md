@@ -441,3 +441,8 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
   - If the log shows `[Drive] ... key down` lines but no `key up`, the driver's tick is not registered (`cargo_driver._handle` is None after a reload). The key then stays held, so each player's first Use works and every later one is silently dropped (no `Use begin` line). It looks like a game bug, but it isn't. Run `d.install()`; `s9_lib.sh` now does it when loaded.
   - After an editor restart, the test folders are not on the editor's Python path: every `py` call fails with "No module named 'pf_driver'". Run `loads11` from `blowout/s11_lib.sh` once, and add `Tools/Tests/payout` to the path for `rc.press`.
   - Shots of beats under a second long: each `cap9` takes about a second. Send `slomo 0.3` to the server (both machines follow) only after the Use has been accepted, because a held Use counts game time. Send `slomo 1` afterwards. `s9_t1_buy.sh` has `SLOMO=`.
+- **R1 company tests (`Tools/Tests/company/`, editor-operator):**
+  - Company saves (`Saved/SaveGames/TTM_Company_<n>.sav`) persist across PIE sessions and editor restarts. Reset slot 1 when you finish (see the R1 report), so the next test starts at 1,000.
+  - A NET you need exactly: `MissionStart Cargo` then `MissionJump Payout` on Lvl_CargoRun gives NET -3,350 (4 crates forfeited, the fuel top-up). Add `CompanyTestFee` to reach the target.
+  - `capl` needs both PIE windows: in a solo (Standalone) PIE it finds no client shot and fails. Use the log for solo checks.
+  - The full statement is a scroll box: `r1.scroll(name, 'end')` (in `company/r1.py`) brings the COMPANY LEDGER into view. Old results widgets stay in memory, hidden, so text dumps include their lines marked (hidden).
