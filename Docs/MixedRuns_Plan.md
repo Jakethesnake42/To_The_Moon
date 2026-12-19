@@ -782,6 +782,13 @@ route above). What changed, and which machine runs it:
 | Shore Clock Late Fee (Mission, Passengers) | 200 | New field; CSV `Shore.ShoreLeaveLateFee` |
 | Cargo Unload | 240, 250, auto 0 | Unchanged: it is the dock clock |
 
+**14b result (19 Dec 2026, Claude):** 2-4 player editor rounds pass: Turnaround runs 1-5 (split pair 219 s against 264 s together), clocks within 1 s at 200 ms / 2%, late join, 4 players, cargo NET 2,850 and the Passenger run's Shore Leave phase unchanged. The depot hose lies on the berth deck. The Lvl_PassengerRun cargo `HoldVolume` now reaches the inner door (y -413 to -1600). The lever jettison now clears the whole hold for light items (C-03 from every spot by the rack, the floor bag), racked bags and strapped crates stay, and events and pops keep the old faded pull. **Merged with these open, for a physics follow-up [Claude, 19 Dec 2026]:**
+- Heavy items still can stay aboard on a lever pull: C-04 (120 kg) jams 33-75 cm aft of strapped C-01, and the unclamped cart ricochets to the port hull at (-137,-891).
+- The Lvl_CargoRun lever now loses C-02 in 1.38 s (0.7 s before steering), still inside the 3 s burst.
+- Client in-flight snaps of 18-20 cm on two jettison runs (C-03 at x 64; at 100 ms lag).
+- The post's use prompt ("Sound the recall horn") covers the CARGO / SIGNED line at 150 cm head-on.
+- Lvl_CargoRun's `HoldVolume` has the same inner-door gap (y -450 to -1360); stretch it like Lvl_PassengerRun's.
+
 ### 14c. The passenger with freight (Must)
 
 - **gameplay-coder:** `FreightId` on the roster and manifest entry; freight dents and loss in `CheckOwnBags`; the

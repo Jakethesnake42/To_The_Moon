@@ -12,6 +12,7 @@
 #   4  C-01 and C-03 to the pad, C-04 dropped on the berth; only P-04 unbuckled (goes ashore); pump to 100; the host
 #      holds the launch key in the Turnaround: reason "Depart with ... ashore", tug 400, C-04 Undelivered, refuel billed,
 #      results header "MIXED · GIBBY'S COMBO SAVER x0.85".
+#   6  POSTSHOT shots, ShoreClockExpire, sign, SIGNED post shots, round-up (the "after running over" log), depart.
 #   5  SPLIT=1: the client unbuckles at T+0 while the host unloads; SPLIT=0: both unload first (3 carries of 15 s), then
 #      the unbuckle; then the pump; horn FREE s (35) after free time starts; sign. Logs "Turnaround done after N s".
 #      The carries are scripted (15 s each), so the times compare the order of the halves, not real carrying.
@@ -23,7 +24,7 @@ source /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests/company/r1_lib.sh >/dev/n
 M14SHOTS=/c/Users/Mulli/Projects/To_the_Moon/Saved/Shots/Mixed14b
 source /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests/mixed/m14_lib.sh
 S=/c/Users/Mulli/Projects/To_the_Moon/Tools/Tests
-MODE=${MODE:-1}; R=m14b_r$MODE${SPLIT:+s$SPLIT}${LAG:+_lag}${JOIN:+_join}
+MODE=${MODE:-1}; R=${PREFIX:-m14b_r}$MODE${SPLIT:+s$SPLIT}${LAG:+_lag}${JOIN:+_join}
 M=$(mark); echo "MARK $M MODE $MODE SPLIT ${SPLIT:-} LAG ${LAG:-0} JOIN ${JOIN:-0}"
 PQ="import importlib, m14probe, cargo_driver as d; importlib.reload(m14probe)"
 q() { $B "@py|$PQ; $1" >/dev/null; sleep ${2:-0.6}; }
@@ -62,11 +63,11 @@ inside() { q "d._lookers.clear(); d.teleport('server', -20, -560, 90); d.telepor
 unbuckle() { $B "client|SeatBeltSign off"; sleep 1; $B "client|PaxUnbelt ${1:-All}"; sleep 1; echo "UNBUCKLED ${1:-All} $(el)"; }
 unload() { for c in C-01 C-03 C-04; do $B "server|CargoToZone $c"; sleep ${1:-1}; done; echo "UNLOADED $(el)"; }
 case "$MODE" in
-1|2|3) unload 1; unbuckle All ;;
+1|2|3|6) unload 1; unbuckle All ;;
 4) $B "server|CargoToZone C-01"; sleep 1; $B "server|CargoToZone C-03"; sleep 1; q "m14probe.place('C-04', -215, 250, 45)" 2; echo "C-04 on the berth"; unbuckle P-04 ;;
 5) if [ "${SPLIT:-1}" = "1" ]; then unbuckle All; unload 15 & UPID=$!; else unload 15; unbuckle All; fi ;;   # split: the unload runs alongside
 esac
-if [ "${POSTSHOT:-0}" = "1" ]; then sleep 2; post server 150 0; post client 150 70; sleep 1; cap14 ${R}_post_cargo_close; q "m14probe.look_post('server', 90, 0)" 1.5; cap14 ${R}_post_cargo_closer; inside; fi
+if [ "${POSTSHOT:-0}" = "1" ]; then sleep 2; post server 150 0; post client 150 70; sleep 1; cap14 ${R}_post_cargo_side; q "m14probe.look_post('server', 90, 0); m14probe.look_post('client', 130, 0)" 1.5; cap14 ${R}_post_cargo_headon; inside; fi
 F=$(mark); waitlog $T "Shore leave: free time starts" 120 >/dev/null; echo "FREE TIME $(el)"; since $T "free time starts" | tail -1
 if [ "${JOIN:-0}" = "1" ]; then
   J=$(mark); $B "client|reconnect"; waitlog $J "Join succeeded" 30 >/dev/null; sleep 8; [ -n "$LAG" ] && bash $S/net_lag.sh $LAG 2 >/dev/null
@@ -101,6 +102,11 @@ case "$MODE" in
   K=$(mark); pd "p.use('server','PF_LaunchKey',4.0)" 1.5; cap14 ${R}_key_hold; sleep 5; echo "KEY $(el)"
   since $K "Depart with\|not ready\|Depart\|depart\|tug\|Tug\|Undelivered\|Phase \|Shore leave:\|HUD server" | head -14
   waitlog $K "Run summary built" 30 >/dev/null; since $K "Fee recorded\|Run summary" | sed 's/ Total fees.*//' | head -12 ;;
+6)
+  sleep 10; X=$(mark); $B "server|ShoreClockExpire"; sleep 2; echo "EXPIRE $(el)"; since $X "ran out\|Fee recorded" | head -3
+  S1=$(mark); $B "server|SignDelivery"; sleep 3; echo "SIGNED $(el)"; since $S1 "signed\|stopped" | head -3
+  post server 150 0; post client 150 70; sleep 1; cap14 ${R}_post_signed_side; q "m14probe.look_post('server', 90, 0); m14probe.look_post('client', 130, 0)" 1.5; cap14 ${R}_post_signed_headon; inside
+  roundup 75; since $T "running over\|shore clock stopped\|Turnaround done" | head -4 ;;
 5)
   sleep ${FREE:-35}; roundup 75; [ -n "$UPID" ] && wait $UPID
   $B "server|SignDelivery"; waitlog $T "Turnaround done after" 20 >/dev/null; since $T "Turnaround done after" ;;

@@ -8,7 +8,7 @@
 #   WATCH=<id>        the crate s9.cwatch follows (default LOOSE)
 #   BAGS=1            (b08caf3) L-01..L-03 in the luggage rack, L-04 on the hold floor at FLOORBAG (default -40 -1150 40);
 #                     racked bags are checked on both machines 10 s after the pull
-#   PLACE="<id> x y z"  move a manifest item there once in Cruise (after the launch shift)
+#   PLACE="<id> x y z" (or <id>_x_y_z)  move a manifest item there once in Cruise (after the launch shift)
 #   ACTION=lever|event|pop  what vents the hold: the lever (default), EventBlowout, or DoorPop (the rear door pops)
 #   INTERLOCK=1       leave the inner door open (the faulty interlock: the whole ship); default: the client seals it
 # Prints the Draft/Pull/Lost lines, CWATCH summary, ITEM POST lines.
@@ -31,7 +31,7 @@ if [ "${BAGS:-0}" = "1" ]; then FB=(${FLOORBAG:--40 -1150 40}); PB="import impor
 $B "server|ReadyToLaunch"; sleep 2
 $B "server|CheckSign All"; sleep 1; $B "server|LaunchNow"
 waitlog $M "Cruise (untimed" 200 >/dev/null; echo "CRUISE"; $B "server|NavFuel 100"; sleep 1
-if [ -n "$PLACE" ]; then set -- $PLACE; $B "@py|import importlib, m14probe; importlib.reload(m14probe); m14probe.place('$1', $2, $3, $4)"; sleep 2; echo "PLACED $PLACE"; fi   # PLACE="<id> x y z": moved after launch
+if [ -n "$PLACE" ]; then set -- ${PLACE//_/ }; $B "@py|import importlib, m14probe; importlib.reload(m14probe); m14probe.place('$1', $2, $3, $4)"; sleep 2; echo "PLACED $PLACE"; fi   # PLACE="<id> x y z": moved after launch
 if [ "${UNCLAMP:-0}" = "1" ]; then py "d.stop('server'); p.go('server','PF_CartBay')"; sleep 1.2; py "p.use('server','PF_CartBay',1.4)"; sleep 2.5; fi
 py "s9.items('PRE')"; sleep 0.5
 if [ "${INTERLOCK:-0}" != "1" ]; then py "d.teleport('client', 0, -1730, 90)"; sleep 0.6; py "p.use('client','EVA_Wheel_Hold', 2.4)"; sleep 3.4; else echo "INNER DOOR LEFT OPEN"; fi
