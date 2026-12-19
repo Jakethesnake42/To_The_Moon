@@ -380,8 +380,8 @@ pillbox in the shop needs P1 and P2 first.
     forgets." and a CREDIT HOLD note.
   - The strip stays hidden until the ledger arrives, and refreshes on the company's change serial.
 - **The company menu:** there is no main menu yet, so it is debug console commands on `AToTheMoonPlayerController`.
-  They run on the server through `ServerCompanyCommand` and reply as `[Company]`. Any player may use them; they are not
-  in Shipping.
+  They run on the server through `ServerCompanyCommand` and reply as `[Company]`. They are not in Shipping. Only the
+  host may change the company (call 11); `CompanyList` and `CompanyTestFee` are open to everyone.
   - `CompanyList`, `CompanyNew <slot> [name]`, `CompanyLoad <slot>`, `CompanyRename <name>`, `CompanyDelete <slot>`.
   - `CompanyBank <n>`, also `TTM.CompanyBank <n>`.
   - `CompanyTestFee <n>`: a "Test fee (CompanyTestFee)" line on the statement, to force a loss.
@@ -407,6 +407,17 @@ pillbox in the shop needs P1 and P2 first.
 9. **Names** are trimmed and capped at 48 characters. An empty name gets the default.
 10. **Every new company** starts with the default name "Gopher Spacelines Franchise #0042", as the spec says, so two
     slots can share a name.
+11. **Only the listen-server host changes the company** (review, 19 Dec 2026): the server checks `IsLocalController()`.
+    - Host only: `CompanyNew`, `CompanyLoad`, `CompanyRename`, `CompanyDelete`, `CompanyBank` and `TTM.CompanyBank`.
+      A client gets "Only the host can change the company."
+    - Open to everyone: `CompanyList`, and `CompanyTestFee`, which is a run fee, not a company edit.
+12. **A failed save is shown to the host:** "[Company] Company save failed: the bank (N) is NOT saved (disk?)", on its
+    `ClientMessage`. If the host's controller does not exist yet, it retries every 0.5 s, up to 20 times.
+    - The bank stays in memory, and every later change tries the save again.
+    - A `CompanyNew` whose first write fails keeps the new company active and says so in the reply.
+    - Neither a company loaded nor a default one made at start: the host is told that runs are not banked.
+13. **A company switch clears the shown ledger.** `CompanyLoad` or `CompanyNew` mid-Payout takes the old run's ledger off
+    the results screen. That run stays banked in the old company.
 
 **Server and client:**
 - Server: the save, loading, banking, the ledger math, CREDIT HOLD and the debug menu.

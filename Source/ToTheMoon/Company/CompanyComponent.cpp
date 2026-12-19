@@ -12,6 +12,7 @@
 #include "GameFramework/PlayerState.h"
 #include "HAL/IConsoleManager.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY(LogCompany);
 
@@ -56,6 +57,45 @@ namespace TTMCompanyLocal
 	FString CompanyMoney(int32 Amount)
 	{
 		return FText::AsNumber(Amount).ToString();
+	}
+
+	/** How often, and how many times, a host warning waits for the host's controller (BeginPlay can run before it). */
+	constexpr float CompanyTellHostRetrySeconds = 0.5f;
+	constexpr int32 CompanyTellHostTries = 20;
+
+	/** Server: Line on the listen-server host's screen (its ClientMessage, the HUD message path). Waits for the host's
+	 *  controller if it has not logged in yet. */
+	void CompanyTellHost(UWorld* World, const FString& Line, int32 TriesLeft)
+	{
+		if (!World)
+		{
+			return;
+		}
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			APlayerController* PC = It->Get();
+			if (PC && PC->IsLocalController())
+			{
+				PC->ClientMessage(Line);
+				return;
+			}
+		}
+		if (TriesLeft > 0)
+		{
+			FTimerHandle RetryHandle;
+			World->GetTimerManager().SetTimer(RetryHandle, FTimerDelegate::CreateWeakLambda(World, [World, Line, TriesLeft]()
+			{
+				CompanyTellHost(World, Line, TriesLeft - 1);
+			}), CompanyTellHostRetrySeconds, false);
+		}
+	}
+
+	/** The debug commands that change the company: the listen-server host's only [Claude, 19 Dec 2026]. */
+	bool CompanyIsHostOnlyCommand(const FString& Command)
+	{
+		return Command.Equals(TEXT("New"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Load"), ESearchCase::IgnoreCase)
+			|| Command.Equals(TEXT("Rename"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Delete"), ESearchCase::IgnoreCase)
+			|| Command.Equals(TEXT("Bank"), ESearchCase::IgnoreCase);
 	}
 }
 
@@ -298,6 +338,8 @@ bool UCompanyComponent::WriteSave(const TCHAR* Why)
 	{
 		UE_LOG(LogCompany, Error, TEXT("[Company] Could not save %s to %s (%s)."), *NetState.Company.CompanyName,
 			*UTTMCompanySave::GetSlotName(NetState.Slot), Why);
+		TTMCompanyLocal::CompanyTellHost(GetWorld(), FString::Printf(TEXT("[Company] Company save failed: the bank (%s) is NOT saved (disk?)."),
+			*TTMCompanyLocal::CompanyMoney(NetState.Company.Bank)), TTMCompanyLocal::CompanyTellHostTries);
 	}
 	return bOk;
 }
@@ -327,6 +369,8 @@ void UCompanyComponent::LoadActiveCompany()
 		}
 	}
 	UE_LOG(LogCompany, Error, TEXT("[Company] No company could be loaded or made (%s): the bank is not saved this session."), *Why);
+	TTMCompanyLocal::CompanyTellHost(GetWorld(), TEXT("[Company] No company could be loaded or made: runs are NOT banked or saved this session."),
+		TTMCompanyLocal::CompanyTellHostTries);
 }
 
 bool UCompanyComponent::LoadCompany(int32 Slot, FString& OutWhy)
@@ -343,8 +387,10 @@ bool UCompanyComponent::LoadCompany(int32 Slot, FString& OutWhy)
 	{
 		NetState.Company.CompanyName = UTTMCompanySave::GetDefaultCompanyName();
 	}
-	// A run already banked into the old company stays there: rebuilds no longer move this one
+	// A run already banked into the old company stays there: rebuilds no longer move this one, and its ledger leaves the
+	// screen (it was the old company's)
 	bLedgerOpen = false;
+	NetState.Ledger = FCompanyRunLedger();
 	CommitNetState();
 	WriteSave(TEXT("load: now the active company"));
 	UE_LOG(LogCompany, Log, TEXT("[Company] Flying for %s (slot %d): bank %d, %d runs."), *NetState.Company.CompanyName, Slot,
@@ -370,14 +416,17 @@ bool UCompanyComponent::MakeNewCompany(int32 Slot, const FString& Name, FString&
 	NetState.Company.CompanyName = Trimmed.IsEmpty() ? UTTMCompanySave::GetDefaultCompanyName() : Trimmed;
 	NetState.Company.Bank = Tuning.StartingBalance;
 	bLedgerOpen = false;
+	NetState.Ledger = FCompanyRunLedger();
 	CommitNetState();
-	if (!WriteSave(TEXT("new company")))
-	{
-		OutWhy = FString::Printf(TEXT("could not write slot %d"), Slot);
-		return false;
-	}
 	UE_LOG(LogCompany, Log, TEXT("[Company] New company %s in slot %d: Gibby's start-up float %d."), *NetState.Company.CompanyName, Slot,
 		NetState.Company.Bank);
+	// A failed write keeps the new company active (in memory) and warns the host; every later change tries the save again
+	// [Claude, 19 Dec 2026]
+	OutWhy.Reset();
+	if (!WriteSave(TEXT("new company")))
+	{
+		OutWhy = FString::Printf(TEXT("the save to slot %d FAILED: it is active but NOT saved"), Slot);
+	}
 	return true;
 }
 
@@ -386,6 +435,7 @@ bool UCompanyComponent::MakeNewCompany(int32 Slot, const FString& Name, FString&
 
 void UCompanyComponent::GetDebugLines(TArray<FString>& OutLines) const
 {
+#if !UE_BUILD_SHIPPING
 	using namespace TTMCompanyLocal;
 
 	const FCompanyData& Company = NetState.Company;
@@ -405,14 +455,22 @@ void UCompanyComponent::GetDebugLines(TArray<FString>& OutLines) const
 	{
 		OutLines.Add(TEXT("Ledger: this run is not banked yet (Payout banks it)."));
 	}
+#endif
 }
 
 void UCompanyComponent::RunDebugCommand(const FString& Command, const FString& Args, APlayerController* By, TArray<FString>& OutLines)
 {
 	using namespace TTMCompanyLocal;
 
+#if !UE_BUILD_SHIPPING
 	if (!HasServerAuthority())
 	{
+		return;
+	}
+	// Changing the company is the listen-server host's call; the list and a run's test fee are open to everyone
+	if (CompanyIsHostOnlyCommand(Command) && !(By && By->IsLocalController()))
+	{
+		OutLines.Add(TEXT("Only the host can change the company."));
 		return;
 	}
 	FString Why;
@@ -444,9 +502,15 @@ void UCompanyComponent::RunDebugCommand(const FString& Command, const FString& A
 			OutLines.Add(TEXT("CompanyNew <slot 1-3> [name]"));
 			return;
 		}
-		OutLines.Add(MakeNewCompany(Slot, Name, Why)
-			? FString::Printf(TEXT("New company %s in slot %d, bank %s. Now flying for it."), *NetState.Company.CompanyName, Slot, *CompanyMoney(NetState.Company.Bank))
-			: FString::Printf(TEXT("Refused: %s."), *Why));
+		if (!MakeNewCompany(Slot, Name, Why))
+		{
+			OutLines.Add(FString::Printf(TEXT("Refused: %s."), *Why));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("New company %s in slot %d, bank %s. Now flying for it%s."), *NetState.Company.CompanyName, Slot,
+				*CompanyMoney(NetState.Company.Bank), Why.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(", but %s"), *Why)));
+		}
 		return;
 	}
 	if (Command.Equals(TEXT("Load"), ESearchCase::IgnoreCase))
@@ -528,7 +592,8 @@ void UCompanyComponent::RunDebugCommand(const FString& Command, const FString& A
 		OutLines.Add(FString::Printf(TEXT("Fee of %s on this run's statement."), *CompanyMoney(Credits)));
 		return;
 	}
-	OutLines.Add(TEXT("Company commands: CompanyList, CompanyNew <slot> [name], CompanyLoad <slot>, CompanyRename <name>, CompanyDelete <slot>, CompanyBank <n>, CompanyTestFee <n>"));
+	OutLines.Add(TEXT("Company commands: CompanyList, CompanyNew <slot> [name], CompanyLoad <slot>, CompanyRename <name>, CompanyDelete <slot>, CompanyBank <n> (host only), CompanyTestFee <n>"));
+#endif
 }
 
 #if !UE_BUILD_SHIPPING
