@@ -8,6 +8,7 @@
 #include "Passengers/PaperCup.h"
 #include "Passengers/InFlightEventComponent.h"
 #include "Passengers/ShoreLeaveComponent.h"
+#include "Passengers/TicketCheckComponent.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoItemComponent.h"
@@ -48,7 +49,14 @@ namespace TTMPaxManifestLocal
 			|| A.bAboardAtLiftoff != B.bAboardAtLiftoff || A.bThrownFeeCharged != B.bThrownFeeCharged
 			|| A.Mood != B.Mood || A.MoodBand != B.MoodBand || A.Want != B.Want
 			|| A.ShoreState != B.ShoreState || A.RoundUp != B.RoundUp || A.AttractionType != B.AttractionType || A.bAsleep != B.bAsleep
-			|| A.bFetchedByTug != B.bFetchedByTug || A.bTowedFromSpace != B.bTowedFromSpace;
+			|| A.bFetchedByTug != B.bFetchedByTug || A.bTowedFromSpace != B.bTowedFromSpace
+			|| A.bVerified != B.bVerified || A.VerifiedByName != B.VerifiedByName;
+	}
+
+	bool PaxStowawaysDiffer(const FStowawayManifestEntry& A, const FStowawayManifestEntry& B)
+	{
+		return A.Passenger != B.Passenger || A.Spot != B.Spot || A.State != B.State || A.bInside != B.bInside || A.bFined != B.bFined
+			|| A.DisplayName != B.DisplayName;
 	}
 
 	FString PaxCrewName(const APawn* Crew)
@@ -423,6 +431,148 @@ void UPassengerManifestComponent::DestroyPassengers()
 		Passenger->Destroy();
 	}
 	Passengers.Reset();
+	DestroyStowaways();
+}
+
+void UPassengerManifestComponent::DestroyStowaways()
+{
+	for (APassengerCharacter* Stowaway : Stowaways)
+	{
+		if (!IsValid(Stowaway))
+		{
+			continue;
+		}
+		if (APassengerSeat* Seat = Stowaway->GetNetState().Seat)
+		{
+			if (Seat->GetOccupant() == Stowaway)
+			{
+				Seat->SetOccupant(nullptr);
+			}
+		}
+		if (APawn* Leader = Stowaway->GetNetState().LedBy)
+		{
+			SetCrewMode(Leader, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+		}
+		if (APawn* Carrier = Stowaway->GetNetState().CarriedBy)
+		{
+			SetCrewMode(Carrier, static_cast<uint8>(TTMPaxManifestLocal::EPaxCarryMode::None));
+		}
+		if (AController* AI = Stowaway->GetController())
+		{
+			AI->UnPossess();
+			AI->Destroy();
+		}
+		Stowaway->Destroy();
+	}
+	Stowaways.Reset();
+	Manifest.Stowaways.Reset();
+}
+
+TArray<APassengerCharacter*> UPassengerManifestComponent::GetManagedPeople() const
+{
+	TArray<APassengerCharacter*> People;
+	People.Reserve(Passengers.Num() + Stowaways.Num());
+	for (APassengerCharacter* Passenger : Passengers)
+	{
+		People.Add(Passenger);
+	}
+	for (APassengerCharacter* Stowaway : Stowaways)
+	{
+		People.Add(Stowaway);
+	}
+	return People;
+}
+
+bool UPassengerManifestComponent::IsManagedPerson(const APassengerCharacter* Person) const
+{
+	return Person && (Passengers.Contains(Person) || Stowaways.Contains(Person));
+}
+
+APassengerCharacter* UPassengerManifestComponent::SpawnStowaway(const FTransform& HideAt, EStowawaySpot Spot, const FPassengerRosterEntry& Look)
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasServerAuthority())
+	{
+		return nullptr;
+	}
+	TSubclassOf<APassengerCharacter> Class = Tuning.PassengerClass;
+	if (!Class)
+	{
+		Class = DefaultPassengerClass;
+	}
+	if (!Class)
+	{
+		Class = APassengerCharacter::StaticClass();
+	}
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	Params.Name = MakeUniqueObjectName(World, Class, *FString::Printf(TEXT("Stowaway_%s"), *Look.PassengerId.ToString()));
+	APassengerCharacter* Stowaway = World->SpawnActor<APassengerCharacter>(Class, HideAt.GetLocation() + FVector(0.0f, 0.0f, 92.0f),
+		FRotator(0.0f, HideAt.Rotator().Yaw, 0.0f), Params);
+	if (!Stowaway)
+	{
+		UE_LOG(LogPassengers, Error, TEXT("[Stowaway] Could not spawn the stowaway %s."), *Look.PassengerId.ToString());
+		return nullptr;
+	}
+	if (!Stowaway->GetController())
+	{
+		Stowaway->SpawnDefaultController();
+	}
+	Stowaways.Add(Stowaway);
+	FStowawayManifestEntry& Entry = Manifest.Stowaways.AddDefaulted_GetRef();
+	Entry.PassengerId = Look.PassengerId;
+	Entry.DisplayName = Look.DisplayName;
+	Entry.Passenger = Stowaway;
+	Entry.Spot = Spot;
+	Entry.State = EStowawayState::Hidden;
+	Stowaway->InitStowaway(Look, Tuning, Spot, HideAt);
+	RebuildEntries();
+	MarkManifestChanged();
+	return Stowaway;
+}
+
+bool UPassengerManifestComponent::SetPassengerVerified(APassengerCharacter* Passenger, APlayerController* By)
+{
+	if (!HasServerAuthority() || !Passenger || !Passengers.Contains(Passenger))
+	{
+		return false;
+	}
+	Passenger->SetVerified(By ? By->PlayerState.Get() : nullptr);
+	RebuildEntries();
+	MarkManifestChanged();
+	return true;
+}
+
+void UPassengerManifestComponent::MarkStowawayFined(APassengerCharacter* Stowaway)
+{
+	for (FStowawayManifestEntry& Entry : Manifest.Stowaways)
+	{
+		if (Entry.Passenger == Stowaway)
+		{
+			Entry.bFined = true;
+		}
+	}
+	MarkManifestChanged();
+}
+
+APassengerCharacter* UPassengerManifestComponent::FindPerson(const FString& IdOrName) const
+{
+	if (APassengerCharacter* Passenger = FindPassenger(IdOrName))
+	{
+		return Passenger;
+	}
+	const FString Wanted = IdOrName.TrimStartAndEnd();
+	for (APassengerCharacter* Stowaway : Stowaways)
+	{
+		if (Stowaway && (Stowaway->GetNetState().PassengerId.ToString().Equals(Wanted, ESearchCase::IgnoreCase)
+			|| Stowaway->GetNetState().ShortName.Equals(Wanted, ESearchCase::IgnoreCase)
+			|| Wanted.Equals(TEXT("Stowaway"), ESearchCase::IgnoreCase)))
+		{
+			return Stowaway;
+		}
+	}
+	return nullptr;
 }
 
 void UPassengerManifestComponent::SpawnRoster()
@@ -955,6 +1105,7 @@ void UPassengerManifestComponent::RebuildEntries()
 	}
 
 	bool bChanged = false;
+	int32 Souls = 0;
 	for (int32 Index = 0; Index < Manifest.Entries.Num(); ++Index)
 	{
 		FPassengerManifestEntry& Entry = Manifest.Entries[Index];
@@ -1014,9 +1165,41 @@ void UPassengerManifestComponent::RebuildEntries()
 		Entry.Mood = State.Mood;
 		Entry.MoodBand = State.MoodBand;
 		Entry.Want = State.Want;
+		Entry.bVerified = State.bVerified;
+		Entry.VerifiedByName = State.VerifiedBy ? State.VerifiedBy->GetPlayerName() : FString();
 		Passenger->SetStatus(Status);
 
 		bChanged |= TTMPaxManifestLocal::PaxEntriesDiffer(Old, Entry);
+
+		// Stage 8: SOULS ABOARD counts every passenger inside the ship (not left behind, removed or out of the rear door)
+		if (bInsideNow && !Entry.bLeftBehind && !State.bRemoved && !Passenger->IsOutsideShip())
+		{
+			++Souls;
+		}
+	}
+
+	// Stage 8: the stowaways (never on the passenger list) and the souls count
+	for (int32 Index = 0; Index < Manifest.Stowaways.Num(); ++Index)
+	{
+		FStowawayManifestEntry& Entry = Manifest.Stowaways[Index];
+		APassengerCharacter* Stowaway = Entry.Passenger;
+		if (!IsValid(Stowaway))
+		{
+			continue;
+		}
+		const FStowawayManifestEntry Old = Entry;
+		const FPassengerNetState& State = Stowaway->GetNetState();
+		bool bKnown = false;
+		Entry.bInside = !State.bRemoved && IsPassengerInsideShip(Stowaway, bKnown) && bKnown && !Stowaway->IsOutsideShip();
+		Entry.State = State.StowawayState;
+		Entry.DisplayName = State.DisplayName;
+		Souls += Entry.bInside ? 1 : 0;
+		bChanged |= TTMPaxManifestLocal::PaxStowawaysDiffer(Old, Entry);
+	}
+	if (Manifest.SoulsAboard != Souls)
+	{
+		Manifest.SoulsAboard = Souls;
+		bChanged = true;
 	}
 
 	if (bChanged)
@@ -1065,12 +1248,26 @@ APassengerCharacter* UPassengerManifestComponent::FindLedBy(const APawn* Crew) c
 			return Entry.Passenger;
 		}
 	}
+	for (const FStowawayManifestEntry& Entry : Manifest.Stowaways)
+	{
+		if (Crew && Entry.Passenger && Entry.Passenger->GetNetState().LedBy == Crew && !Entry.Passenger->GetNetState().bRemoved)
+		{
+			return Entry.Passenger;
+		}
+	}
 	return nullptr;
 }
 
 APassengerCharacter* UPassengerManifestComponent::FindCarriedBy(const APawn* Crew) const
 {
 	for (const FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		if (Crew && Entry.Passenger && Entry.Passenger->GetNetState().CarriedBy == Crew && !Entry.Passenger->GetNetState().bRemoved)
+		{
+			return Entry.Passenger;
+		}
+	}
+	for (const FStowawayManifestEntry& Entry : Manifest.Stowaways)
 	{
 		if (Crew && Entry.Passenger && Entry.Passenger->GetNetState().CarriedBy == Crew && !Entry.Passenger->GetNetState().bRemoved)
 		{
@@ -1109,7 +1306,7 @@ void UPassengerManifestComponent::HandleCrewDestroyed(AActor* DestroyedActor)
 		return;
 	}
 
-	for (APassengerCharacter* Passenger : Passengers)
+	for (APassengerCharacter* Passenger : GetManagedPeople())
 	{
 		if (!IsValid(Passenger) || Passenger->GetNetState().bRemoved)
 		{
@@ -1145,13 +1342,37 @@ void UPassengerManifestComponent::HandlePassengerAction(APlayerController* User,
 	using namespace TTMPaxManifestLocal;
 
 	APawn* Crew = User ? User->GetPawn() : nullptr;
-	if (!Crew || !IsValid(Passenger) || Passenger->GetNetState().bRemoved || !Passengers.Contains(Passenger))
+	if (!Crew || !IsValid(Passenger) || Passenger->GetNetState().bRemoved || !IsManagedPerson(Passenger))
 	{
 		return;
 	}
 
 	const FPassengerNetState& State = Passenger->GetNetState();
 	const FString Name = State.DisplayName;
+
+	// Stage 8: the stowaway. Hidden in the rack, a Grab on the suitcase with legs finds it (it stands up and runs);
+	// running, nobody gets hold of it; tired, caught or seated, it is handled like a passenger
+	if (State.bStowaway && (Action == EPassengerHandAction::TakeHand || Action == EPassengerHandAction::PickUp))
+	{
+		if (State.StowawayState == EStowawayState::Hidden)
+		{
+			const UGrabberComponent* FinderGrabber = Crew->FindComponentByClass<UGrabberComponent>();
+			const float FindReach = (FinderGrabber ? FinderGrabber->ReachCm + FinderGrabber->ServerReachToleranceCm : 260.0f) + 60.0f;
+			if (State.StowawaySpot == EStowawaySpot::Rack && FVector::Dist(Crew->GetPawnViewLocation(), Passenger->GetActorLocation()) <= FindReach)
+			{
+				if (UTicketCheckComponent* TicketCheck = UTicketCheckComponent::Get(this))
+				{
+					TicketCheck->RevealStowaway(Passenger, User, TEXT("grabbed in the luggage rack"));
+				}
+			}
+			return;
+		}
+		if (State.StowawayState == EStowawayState::Bolting && State.LedBy != Crew)
+		{
+			ReplyToUser(User, FString::Printf(TEXT("%s slips out of your hands! Wait till it tires, or corner it."), *State.ShortName));
+			return;
+		}
+	}
 
 	// Stage 11: both hands on a grab handle (physics-netcode's anchor): no taking a hand, no lifting anyone
 	if (Action == EPassengerHandAction::TakeHand || Action == EPassengerHandAction::PickUp)
@@ -1495,7 +1716,7 @@ void UPassengerManifestComponent::SitNearbyOrResume(APassengerCharacter* Passeng
 
 void UPassengerManifestComponent::CheckHandlers()
 {
-	for (APassengerCharacter* Passenger : Passengers)
+	for (APassengerCharacter* Passenger : GetManagedPeople())
 	{
 		if (!Passenger || Passenger->GetNetState().bRemoved)
 		{
@@ -1560,14 +1781,15 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 	const float LaunchElapsed = (Launch && Launch->IsLaunchRunning()) ? Launch->GetLaunchElapsedSeconds() : 1000.0f;
 	const FVector Push = Direction.GetSafeNormal2D();
 
-	for (APassengerCharacter* Passenger : Passengers)
+	for (APassengerCharacter* Passenger : GetManagedPeople())
 	{
 		if (!Passenger)
 		{
 			continue;
 		}
 		const FPassengerNetState& State = Passenger->GetNetState();
-		if (State.bRemoved || State.CarriedBy || State.Status == EPassengerStatus::LeftBehind)
+		if (State.bRemoved || State.CarriedBy || State.Status == EPassengerStatus::LeftBehind
+			|| (State.bStowaway && State.StowawayState == EStowawayState::Hidden))
 		{
 			continue;
 		}
@@ -1940,6 +2162,16 @@ FString UPassengerManifestComponent::BuildPassengerLine(const UObject* WorldCont
 			{
 				Line += FString::Printf(TEXT(" (%d loose aboard)"), BagsLoose);
 			}
+		}
+		// Stage 8: the suitcase with legs is not on the bag manifest
+		int32 UnknownBags = 0;
+		for (const FStowawayManifestEntry& Stowaway : State.Stowaways)
+		{
+			UnknownBags += (Stowaway.Spot == EStowawaySpot::Rack && Stowaway.State == EStowawayState::Hidden) ? 1 : 0;
+		}
+		if (UnknownBags > 0)
+		{
+			Line += FString::Printf(TEXT(" | %d unknown bag%s"), UnknownBags, UnknownBags == 1 ? TEXT("") : TEXT("s"));
 		}
 		return Line;
 	}

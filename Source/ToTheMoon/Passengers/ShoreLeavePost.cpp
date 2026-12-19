@@ -2,6 +2,7 @@
 
 #include "Passengers/ShoreLeavePost.h"
 #include "Passengers/ShoreLeaveComponent.h"
+#include "Passengers/PassengerManifestComponent.h"
 #include "EVA/EvaTypes.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
@@ -43,6 +44,7 @@ namespace TTMShorePostLocal
 	const FName PostWordAboard(TEXT("SM_Flip_Word_Aboard"));
 	const FName PostWordRecall(TEXT("SM_Flip_Word_Recall"));
 	const FName PostWordBlank(TEXT("SM_Flip_Word_Blank"));
+	const FName PostWordSoulsAboard(TEXT("SM_Flip_Word_SoulsAboard"));
 	const FName PostLampOn(TEXT("SM_ShoreLeavePost_Lamp_On"));
 	const FName PostLampOff(TEXT("SM_ShoreLeavePost_Lamp_Off"));
 
@@ -279,6 +281,22 @@ namespace TTMShorePostLocal
 		return Director
 			&& Director->GetActivePhases().ContainsByPredicate([](const FMissionPhaseEntry& Entry) { return Entry.Phase == EMissionPhase::ShoreLeave; });
 	}
+
+	/** Stage 8: a run with passengers (passenger or mixed: the replicated manifest has entries; any side). */
+	bool PostRunHasPassengers(const UObject* WorldContextObject)
+	{
+		const UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(WorldContextObject);
+		return Manifest && Manifest->GetManifest().Entries.Num() > 0;
+	}
+
+	/** Stage 8: in flight, Launch until the docking clamp ends Arrival (any side). */
+	bool PostIsInFlight(const UObject* WorldContextObject)
+	{
+		const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+		const uint8 Phase = Director ? static_cast<uint8>(Director->GetCurrentPhase()) : 0;
+		return Director && Director->IsMissionActive() && Phase >= static_cast<uint8>(EMissionPhase::Launch)
+			&& Phase <= static_cast<uint8>(EMissionPhase::Arrival);
+	}
 }
 
 bool AShoreLeavePost::IsLoungeOpen(const UObject* WorldContextObject)
@@ -294,7 +312,8 @@ void AShoreLeavePost::Refresh(bool bSilent)
 	// The post is part of the open lounge (hidden, no collision, otherwise). The cabin repeater shows on any run with a
 	// Shore Leave phase, in flight too, and hides on the others (visibility only: it has no collision)
 	{
-		const bool bShow = bIsRepeater ? PostRunHasShoreLeave(this) : IsLoungeOpen(this);
+		// Stage 8: the repeater shows on every passenger and mixed run (SOULS ABOARD in flight), cargo runs hide it
+		const bool bShow = bIsRepeater ? (PostRunHasShoreLeave(this) || PostRunHasPassengers(this)) : IsLoungeOpen(this);
 		if (!bVisibilityApplied || bShow != bShownLast)
 		{
 			bVisibilityApplied = true;
@@ -315,10 +334,22 @@ void AShoreLeavePost::Refresh(bool bSilent)
 	const int32 Aboard = State ? State->AboardCount : 0;
 	const int32 Total = State ? State->PassengerCount : 0;
 
+	// Stage 8 (Docs/Art/Brief_Stage8_Stowaway.md section 7): in flight the repeater reads SOULS ABOARD n, every passenger
+	// and stowaway inside the ship (the manifest's replicated count); the clipboard says 4, the plate says 5
+	const UPassengerManifestComponent* PaxManifest = bIsRepeater ? UPassengerManifestComponent::Get(this) : nullptr;
+	const bool bSouls = bIsRepeater && !State && PaxManifest && PaxManifest->GetManifest().Entries.Num() > 0 && PostIsInFlight(this);
+	const int32 Souls = bSouls ? FMath::Clamp(PaxManifest->GetManifest().SoulsAboard, 0, 99) : 0;
+
 	FName Counter[5];
 	if (State)
 	{
 		PostCounterCards(Aboard, Total, Counter);
+	}
+	else if (bSouls)
+	{
+		Counter[0] = Souls >= 10 ? PostDigitCard(Souls / 10) : PostBlankCard;
+		Counter[1] = PostDigitCard(Souls % 10);
+		Counter[2] = Counter[3] = Counter[4] = PostBlankCard;
 	}
 	else
 	{
@@ -364,7 +395,7 @@ void AShoreLeavePost::Refresh(bool bSilent)
 	{
 		if (bIsRepeater)
 		{
-			SetCard(0, State ? PostWordAboard : PostWordBlank, bSilent);
+			SetCard(0, State ? PostWordAboard : (bSouls ? PostWordSoulsAboard : PostWordBlank), bSilent);
 			for (int32 Card = 0; Card < 5; ++Card)
 			{
 				SetCard(1 + Card, Counter[Card], bSilent);
@@ -391,7 +422,8 @@ void AShoreLeavePost::Refresh(bool bSilent)
 
 	if (CounterText)
 	{
-		const FString Line = (!bCards && State) ? FString::Printf(TEXT("ABOARD %d/%d%s"), Aboard, Total, bLampOn ? TEXT(" *") : TEXT("")) : FString();
+		const FString Line = (!bCards && State) ? FString::Printf(TEXT("ABOARD %d/%d%s"), Aboard, Total, bLampOn ? TEXT(" *") : TEXT(""))
+			: ((!bCards && bSouls) ? FString::Printf(TEXT("SOULS ABOARD %d"), Souls) : FString());
 		CounterText->SetText(FText::FromString(Line));
 		CounterText->SetVisibility(!Line.IsEmpty());
 	}

@@ -19,6 +19,8 @@ class UMaterialBillboardComponent;
 class UMaterialInterface;
 class UTexture2D;
 class UMaterialInstanceDynamic;
+class UAudioComponent;
+class APlayerState;
 
 /** What a crew member's Use on a passenger does (stage 12). Seated passengers with no action stand for their seat. */
 enum class EPassengerUseAction : uint8
@@ -29,7 +31,9 @@ enum class EPassengerUseAction : uint8
 	/** A Calm want, or Furious: hold Use CalmHoldSeconds (CalmFuriousHoldSeconds when Furious). */
 	Calm,
 	/** Stage 13: Engrossed at a telescope or the photo booth after the horn: hold Use RecallHoldSeconds ("Time to go!"). */
-	Recall
+	Recall,
+	/** Stage 8: holding the ticket punch: hold Use TicketPunchHoldSeconds to punch their ticket (in flight). */
+	Punch
 };
 
 /** What the passenger is doing (server only, never replicated: clients see FPassengerNetState). */
@@ -66,7 +70,13 @@ enum class EPassengerGoal : uint8
 	/** Stage 13: in front of a shut door on the way out or back, knocking; then back to GoalBeforeDoor. */
 	WaitAtDoor,
 	/** Stage 13: asleep (on a bench, or where they were put down outside). Carry only. */
-	Asleep
+	Asleep,
+	/** Stage 8, a stowaway: hidden in the toilet cubicle or the luggage rack (no movement, no AI). */
+	StowawayHidden,
+	/** Stage 8: found, running from the nearest crew member until GoalUntil. */
+	Bolt,
+	/** Stage 8: out of breath (or cornered), standing until GoalUntil; a Grab takes its hand. */
+	Tired
 };
 
 /**
@@ -288,6 +298,26 @@ public:
 	virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation,
 		FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
 
+	// ---- Stage 8: the ticket check and the stowaway (Docs/PassengerExtras_Plan.md section 5) ----
+
+	/** Server: ticket punched by By (replicated; By's machine shows the pass card, every machine the tick). */
+	void SetVerified(APlayerState* By);
+
+	/** Server (UPassengerManifestComponent::SpawnStowaway): this is the stowaway, hidden at HideAt (the floor point of
+	 *  the cubicle's StowawaySpot or the rack spot). No movement, no AI; hidden in the cubicle, a suitcase with legs in the
+	 *  rack (capsule sized to the case). Marks its outside state as a stowaway (no spacewalk report, no rescue bonus). */
+	void InitStowaway(const FPassengerRosterEntry& InLook, const FPassengerRunTuning& InTuning, EStowawaySpot Spot, const FTransform& HideAt);
+
+	/** Server: found: out at At (a floor point, facing its yaw), and it runs after RunDelaySeconds (the burst / stand-up
+	 *  beat) for StowawayFirstBoltSeconds. Line is said as it goes. */
+	void StowawayReveal(const FTransform& At, float RunDelaySeconds, const TCHAR* Line);
+
+	/** Debug (server): tired now (catchable). */
+	void StowawayDebugTire();
+
+	/** Any side: a stowaway still hidden. */
+	bool IsStowawayHidden() const { return NetState.bStowaway && NetState.StowawayState == EStowawayState::Hidden; }
+
 protected:
 
 	/** Fallback hats by roster HatIndex, for roster entries with no Hat and no default look (P-01..P-06 have one). */
@@ -433,6 +463,33 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
 	TObjectPtr<UTextRenderComponent> SpeechText;
 
+	// ---- Stage 8 (every machine) ----
+
+	/** The verified tick (T_Pax_Verified, 16 cm) at the mood face's lower left (the reader's left). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UMaterialBillboardComponent> VerifiedIcon;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	TObjectPtr<UTexture2D> VerifiedIconTexture;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons", meta = (ClampMin = "1"))
+	float VerifiedIconSizeCm = 16.0f;
+
+	/** The tick's offset from the face: to the reader's left and down (cm; the brief: 22 and 10). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Mood Icons")
+	FVector2D VerifiedIconOffsetCm = FVector2D(22.0f, 10.0f);
+
+	/** The stowaway hidden in the rack: the suitcase with legs (SM_Stowaway_Case; SM_Bag_Suitcase until it is imported). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Passenger")
+	TObjectPtr<UStaticMeshComponent> StowawayCase;
+
+	/** The stowaway's sounds: panting while tired, scampering while running (loops; every machine). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
+	TObjectPtr<class USoundBase> PantSound;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passenger|Sound")
+	TObjectPtr<class USoundBase> ScamperSound;
+
 private:
 
 	UFUNCTION()
@@ -517,6 +574,27 @@ private:
 
 	/** Every machine: the leader and the led passenger never block each other (from the replicated LedBy). */
 	void UpdateLeaderCollisionIgnore();
+
+	// ---- Stage 8, server: the stowaway's run ----
+	void ThinkBolt(double Now);
+	void ThinkTired(double Now);
+	void StowawayStartBolt(float Seconds, const TCHAR* Line);
+	void StowawayStartTired(const TCHAR* Line);
+	/** The stowaway's own goal (ResumeOwnGoal's branch): seated stays seated, hidden stays hidden, anything else tires. */
+	void ResumeStowawayGoal();
+	/** A NavMesh point inside the ship away from the crew (never the cockpit side, never across a sealed inner door). */
+	bool PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew) const;
+	/** A crew member within StowawayCornerRadiusCm and another one ahead on the far side. */
+	bool IsCornered(const TArray<APawn*>& Crew) const;
+	/** The crew pawns inside the ship. */
+	void GetCrewInShip(TArray<APawn*>& OutCrew) const;
+	float GetStowawayRunSpeed() const;
+
+	// ---- Stage 8, every machine ----
+	/** The stowaway's coat, collar and shades on the body (once, with the look). */
+	void ApplyStowawayProps();
+	/** The pant / scamper loops from the replicated state. */
+	void UpdateStowawayLoops();
 
 	UPROPERTY(ReplicatedUsing = OnRep_NetState)
 	FPassengerNetState NetState;
@@ -616,6 +694,26 @@ private:
 	double DoorYieldUntil = 0.0;
 	double NextSnoreTime = 0.0;
 	double LastCargoKnockTime = -1000.0;
+
+	// ---- Stage 8, server ----
+	double BoltStartTime = 0.0;
+	double NextFleePlanTime = 0.0;
+	bool bStowawayMoodSet = false;
+
+	// ---- Stage 8, every machine ----
+	/** The pass card was started for this verification (seeded at BeginPlay: a late joiner sees no old card). */
+	bool bShownVerified = false;
+	bool bStowawayPropsApplied = false;
+	bool bStowawayCaseShape = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> StowawayLoopAudio;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> StowawayLoopSound;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> VerifiedIconInstance;
 
 	/** Locked Use action per crew member while they hold Use on this passenger. */
 	TMap<TWeakObjectPtr<const APlayerController>, EPassengerUseAction> LockedUseActions;

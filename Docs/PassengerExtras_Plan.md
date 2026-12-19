@@ -881,6 +881,52 @@ Ticket punch, clipboard and the held card, boarding pass close-up, verified tick
 slider, rattle), the suitcase with legs, the stowaway (a 60s trench coat, sunglasses, hat low; art-director brief), its
 bolt and panting animations, the punch click, the toilet door rattle, the souls counter plate.
 
+### Build notes and calls (gameplay-coder) [Decided by Claude, 18 Dec 2026]
+
+- **Where it lives:** `UTicketCheckComponent` on the game state (server: the spawn at MissionStart, the 50/50 spot roll,
+  the reveal, the punches, the clamp fine, the debug commands; local: the pass card and the HUD debug line). The stowaway
+  is an `APassengerCharacter` with `bStowaway`, kept in the passenger manifest's own `Stowaways` list: no manifest
+  entry, no fare, never on the clipboard. The hands (Grab, lead, carry, seat, belt), the ship's jolts and the souls count
+  include it; the moods, wants, shore leave and gate rules do not.
+- **Count:** the template's `StowawayCount` (0 or 1). With no template asset (today) a Passenger run plays as "Depot
+  Shuttle 002" and gets 1; a Mixed run gets 0. The roll falls back to the other spot if one is missing in the level.
+- **Ticket Check** auto-advances after 60 s (was 1 s), so passenger runs fly about 59 s longer.
+- **The punch** is an `ARepairTool` (`ATicketPunch`, kind TicketPunch, 0.3 kg, no lost fee) on `APursersHookBoard`
+  (an `ARepairToolHome`, reset at MissionStart like the lockers). Holding it, Use on a passenger is the punch (it wins
+  over Serve and Calm while held). Refusals: "Already punched.", "{name} has no ticket!" (a stowaway), "Tickets are
+  punched in flight." (Launch to Arrival), "Let {name} get back up first." (on the floor). Led or carried passengers are
+  not in the Use trace. The hold length on the client is the default tuning (1 s): the run tuning is server-only.
+- **The pass card** shows on the puncher's machine when the replicated `bVerified` arrives with `VerifiedBy` = its
+  player (a late joiner sees no old card). Its click plays 2D at 0.35 s; the other machines hear it at the punch's
+  `Die` socket. The held-tool strip under it waits while it shows. Text stands in until the textures are imported.
+  The 2-degree tilt turns the tiles and moves the text anchors; the glyphs themselves are not tilted.
+- **The bolt AI:** NavMesh samples (14 in 15 m) inside the ship, at least 3 m away, never on the cockpit side of its
+  door (open or shut: the console hide is a Should, not built), never across a sealed inner door. Scored by the nearest
+  crew member's distance from the spot, minus a big penalty for a run past a crew member (within 1.2 m of the line),
+  plus 3 m for a spot in the cabin (the longer room). Re-planned every 0.8 s. Speed 0.9 x the first crew pawn's
+  MaxWalkSpeed (500 fallback). Cornered = a crew member within 1.5 m and another within 5 m on the far side: it gives
+  up and is Tired (8 s). Knocked down by a jolt, let go or put down, it is Tired too; then it bolts again for 10 s.
+- **Caught:** taking its hand (Tired only; a running one "slips out of your hands") or a pick-up makes it Caught; sat
+  in any free seat it is Seated, mood 30 once ("Fine. I'll sit. But I'm not paying."). Its face shows from Caught on;
+  no tick, ever.
+- **The fine:** on the first phase change out of Arrival (the clamp), each stowaway still Hidden, Bolting or Tired is
+  fined 400 (`MissedStowawayFine`, Passengers) and walked off by depot security (removed from play). A Caught one being
+  led at the clamp is not fined (in hand counts as caught).
+- **Hidden:** in the toilet it is out of the world (hidden, no collision) and the cubicle reads OCCUPIED; in the rack
+  the body hides, `SM_Stowaway_Case` shows (`SM_Bag_Suitcase` until imported) and the capsule is 34 x 52, so the
+  hold's CYCLE room check sees it and a Grab finds it. Both count in SOULS ABOARD.
+- **Reveal beats (simplified):** the toilet rattles 1 s (`CubicleRattleSeconds`), bursts, the stowaway appears at the
+  shell's `ExitPoint` and runs 0.3 s later. The rack case: the open case appears at once and it runs 0.6 s later (no
+  hop animation, no tip-back).
+- **SOULS ABOARD** comes from the manifest's replicated `SoulsAboard`: passengers inside the ship (not left behind,
+  removed or outside) plus stowaways inside. The repeater shows on every passenger and mixed run and hides on cargo.
+- **Results:** a STOWAWAYS section after the passenger manifest ("Caught and seated" / "Found by depot security" with
+  the fine marked "(fees)"); the fine itself is the ledger line.
+- **The outside state:** `SetStowaway(true)` at the spawn; a caught stowaway keeps it (stage 9 clears it on a sale).
+- **Debug:** `StowawaySpawn [Toilet|Rack]`, `StowawayReveal`, `StowawayTire` (added), `PaxVerify <Id|All>` (punches as
+  you, so your machine shows the card), `TicketStatus`; HUD line `Tickets 3/4 verified | souls 5 | stowaway: Rack (hidden)`.
+- **Physics:** nothing new for physics-netcode. The lead and the carry are the built ones; there is no struggle.
+
 ---
 
 ## 6. Stage 9: the ticket offer and Express Disembarkation

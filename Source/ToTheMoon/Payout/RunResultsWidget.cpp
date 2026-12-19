@@ -841,6 +841,29 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 		}
 	}
 
+	// Stage 8: stowaways, listed apart from the passengers (no fare; a missed one's fine is on the fee ledger)
+	if (Summary.Stowaways.Num() > 0)
+	{
+		AddSectionHeading(LOCTEXT("StowawaysHeading", "STOWAWAYS"));
+		for (const FRunStowawayLine& Line : Summary.Stowaways)
+		{
+			const bool bCaught = Line.State == EStowawayState::Seated || Line.State == EStowawayState::Caught;
+			const FText Where = Line.Spot == EStowawaySpot::Rack ? LOCTEXT("StowawayRack", "Hid in the luggage rack")
+				: LOCTEXT("StowawayToilet", "Hid in the toilet");
+			const FText Outcome = Line.bFined ? LOCTEXT("StowawayFined", "Found by depot security")
+				: (bCaught ? LOCTEXT("StowawayCaught", "Caught and seated") : LOCTEXT("StowawayLoose", "Not found"));
+			UTextBlock* FineText = MakeText(Line.bFined ? FText::Format(LOCTEXT("StowawayFineInFees", "{0} (fees)"), UPayoutComponent::FormatMoney(Line.Fine))
+				: FText::GetEmpty(), TEXT("Bold"), 15, ResultsRed());
+			FineText->SetJustification(ETextJustify::Right);
+			AddRow({
+				{ MakeText(FText::FromString(Line.Label), TEXT("Bold"), 15, ResultsInk()), 0.30f },
+				{ MakeText(Where, TEXT("Regular"), 15, ResultsInk()), 0.30f },
+				{ MakeText(Outcome, TEXT("Regular"), 15, Line.bFined ? ResultsRed() : ResultsInk()), 0.28f },
+				{ FineText, 0.12f }
+			}, FMargin(0.0f, 1.0f));
+		}
+	}
+
 	if (Summary.HazardPay > 0)
 	{
 		AddMoneyRow(LOCTEXT("HazardPay", "Asteroid zone hazard pay"), Summary.HazardPay, TEXT("Regular"), 15, ResultsInk(), 0.0f);

@@ -8,7 +8,11 @@
 #include "Passengers/PassengerSeat.h"
 #include "Passengers/PaperCup.h"
 #include "Passengers/ShoreLeaveComponent.h"
+#include "Passengers/TicketCheckComponent.h"
+#include "Passengers/TicketPunch.h"
 #include "EVA/EvaAirlock.h"
+#include "Flight/CockpitDoor.h"
+#include "Flight/FlightDeckAssets.h"
 #include "EVA/EvaTypes.h"
 #include "EVA/OutsideStateComponent.h"
 #include "Cargo/CargoItemComponent.h"
@@ -21,6 +25,7 @@
 #include "Preflight/ShipMotionBridge.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/MaterialBillboardComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -38,6 +43,7 @@
 #include "Engine/Texture2D.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "NavigationSystem.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -115,6 +121,20 @@ namespace TTMPassengerCharLocal
 	/** A Furious march that makes no progress for this long (path blocked) is given up: they stand and shout, and the
 	 *  march cooldown (FuriousCooldownSeconds) restarts (s). */
 	constexpr double PaxCockpitMarchGiveUpSeconds = 8.0;
+
+	/** Stage 8: the stowaway hidden in the rack is the size of its suitcase (the brief: 55 x 32 x 80 on legs), so it
+	 *  blocks the CYCLE room check and takes a Grab; the stand-in case is the bags' suitcase (cm). */
+	constexpr float PaxCaseHalfHeight = 52.0f;
+	constexpr float PaxStandHalfHeight = 88.0f;
+	const TCHAR* const PaxCaseMeshName = TEXT("SM_Stowaway_Case");
+	const TCHAR* const PaxCaseStandInName = TEXT("SM_Bag_Suitcase");
+
+	/** Stage 8: the bolt's flee search: NavMesh samples tried per plan, and the penalty for a run past a crew member. */
+	constexpr int32 PaxFleeSamples = 14;
+	constexpr float PaxFleePastCrewPenalty = 2000.0f;
+
+	/** Stage 8: the way ahead counts as blocked by a crew member this far round from straight away (cos). */
+	constexpr float PaxCornerAheadDot = 0.2f;
 
 	/** Player-facing band names and the ArtStyle mood colours. */
 	const TCHAR* PaxMoodBandLabel(EPassengerMoodBand Band)
@@ -236,6 +256,21 @@ APassengerCharacter::APassengerCharacter(const FObjectInitializer& ObjectInitial
 	SpeechText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SpeechText->SetCanEverAffectNavigation(false);
 	SpeechText->SetVisibility(false);
+
+	// Stage 8: the verified tick by the face (placed in Tick, beside the face on the reader's left) and the suitcase with
+	// legs (shown only while a stowaway hides in the rack)
+	VerifiedIcon = CreateDefaultSubobject<UMaterialBillboardComponent>(TEXT("VerifiedIcon"));
+	VerifiedIcon->SetupAttachment(GetCapsuleComponent());
+	VerifiedIcon->SetRelativeLocation(FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxMoodRowZ));
+	VerifiedIcon->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	VerifiedIcon->SetVisibility(false);
+
+	StowawayCase = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("StowawayCase"));
+	StowawayCase->SetupAttachment(GetCapsuleComponent());
+	StowawayCase->SetRelativeLocation(FVector(0.0f, 0.0f, -TTMPassengerCharLocal::PaxCaseHalfHeight));
+	StowawayCase->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	StowawayCase->SetCanEverAffectNavigation(false);
+	StowawayCase->SetVisibility(false);
 }
 
 void APassengerCharacter::PostInitializeComponents()
@@ -287,6 +322,21 @@ void APassengerCharacter::BeginPlay()
 	{
 		AsleepIconTexture = TTMEva::LoadEvaIcon(TEXT("T_Pax_Asleep_Zzz"));
 	}
+	// Stage 8 (soft, like the above)
+	if (!VerifiedIconTexture)
+	{
+		VerifiedIconTexture = TTMEva::LoadEvaIcon(TEXT("T_Pax_Verified"));
+	}
+	if (!PantSound)
+	{
+		PantSound = TTMEva::LoadEvaSfx(TEXT("SFX_StowawayPant"));
+	}
+	if (!ScamperSound)
+	{
+		ScamperSound = TTMEva::LoadEvaSfx(TEXT("SFX_StowawayScamper"));
+	}
+	// A late joiner sees no old pass card and hears no old punch
+	bShownVerified = NetState.bVerified;
 	RefreshBody();
 }
 
@@ -301,6 +351,11 @@ void APassengerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		}
 	}
 	IgnoredLeader.Reset();
+	if (StowawayLoopAudio)
+	{
+		StowawayLoopAudio->Stop();
+		StowawayLoopAudio = nullptr;
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -347,6 +402,35 @@ void APassengerCharacter::PlayStateSounds()
 			PlaySpeechSound(NetState.Speech.Tone);
 		}
 	}
+
+	// Stage 8: a ticket just punched: the puncher's machine shows the pass card (it plays the click 0.35 s in); everyone
+	// else hears the click at the punch
+	if (NetState.bVerified != bShownVerified)
+	{
+		bShownVerified = NetState.bVerified;
+		UTicketCheckComponent* TicketCheck = NetState.bVerified ? UTicketCheckComponent::Get(this) : nullptr;
+		if (TicketCheck && GetNetMode() != NM_DedicatedServer)
+		{
+			const APlayerController* LocalPC = nullptr;
+			for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+			{
+				if (It->Get() && It->Get()->IsLocalController())
+				{
+					LocalPC = It->Get();
+					break;
+				}
+			}
+			if (LocalPC && NetState.VerifiedBy && LocalPC->PlayerState == NetState.VerifiedBy)
+			{
+				TicketCheck->ShowPassCard(this, LocalPC);
+			}
+			else
+			{
+				TicketCheck->PlayRemotePunchSound(this, NetState.VerifiedBy ? NetState.VerifiedBy->GetPawn() : nullptr);
+			}
+		}
+	}
+	UpdateStowawayLoops();
 }
 
 void APassengerCharacter::PlaySpeechSound(EPassengerSpeechTone Tone)
@@ -438,6 +522,13 @@ void APassengerCharacter::Tick(float DeltaSeconds)
 		const float Side = (MoodIcon->IsVisible() ? 0.5f * (MoodIconSizeCm + WantIconSizeCm) + 2.0f : 0.0f);
 		WantIcon->SetWorldLocation(MoodIcon->GetComponentLocation() + ReaderRight * Side);
 	}
+	// Stage 8: the verified tick on the face's lower left (the reader's left, a little down)
+	if (bHaveCamera && VerifiedIcon && VerifiedIcon->IsVisible() && MoodIcon)
+	{
+		const FVector ToCamera = (CameraLocation - MoodIcon->GetComponentLocation()).GetSafeNormal2D();
+		const FVector ReaderRight(ToCamera.Y, -ToCamera.X, 0.0f);
+		VerifiedIcon->SetWorldLocation(MoodIcon->GetComponentLocation() - ReaderRight * VerifiedIconOffsetCm.X - FVector(0.0f, 0.0f, VerifiedIconOffsetCm.Y));
+	}
 
 	if (SpeechText && SpeechShownUntil >= 0.0 && GetWorld() && GetWorld()->GetTimeSeconds() >= SpeechShownUntil)
 	{
@@ -471,7 +562,39 @@ void APassengerCharacter::RefreshBody()
 		ApplyLook();
 	}
 
-	if (NetState.bRemoved)
+	// Stage 8: the stowaway hidden in the rack is a suitcase with legs (the body hidden, the capsule the case's size);
+	// collision and capsule size are not replicated, so every machine sets them from the state
+	const bool bCaseShape = NetState.bStowaway && !NetState.bRemoved && NetState.StowawayState == EStowawayState::Hidden
+		&& NetState.StowawaySpot == EStowawaySpot::Rack;
+	if (bCaseShape != bStowawayCaseShape)
+	{
+		bStowawayCaseShape = bCaseShape;
+		if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+		{
+			Capsule->SetCapsuleHalfHeight(bCaseShape ? TTMPassengerCharLocal::PaxCaseHalfHeight : TTMPassengerCharLocal::PaxStandHalfHeight);
+		}
+		if (GetMesh())
+		{
+			GetMesh()->SetVisibility(!bCaseShape, true);
+		}
+		if (StowawayCase)
+		{
+			if (bCaseShape && !StowawayCase->GetStaticMesh())
+			{
+				UStaticMesh* Case = TTMFlightDeckAssets::LoadMeshIfPresent(TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TTMPassengerCharLocal::PaxCaseMeshName)));
+				if (!Case)
+				{
+					Case = TTMFlightDeckAssets::LoadMeshIfPresent(TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(TTMPassengerCharLocal::PaxCaseStandInName)));
+				}
+				StowawayCase->SetStaticMesh(Case);
+			}
+			StowawayCase->SetVisibility(bCaseShape);
+		}
+	}
+
+	// Stage 8: the stowaway hidden in the toilet is out of the world like a removed passenger
+	const bool bHiddenInToilet = NetState.bStowaway && NetState.StowawayState == EStowawayState::Hidden && !bCaseShape;
+	if (NetState.bRemoved || bHiddenInToilet)
 	{
 		// Walked off by the ground crew: gone for everyone until MissionStart destroys it
 		SetActorHiddenInGame(true);
@@ -591,7 +714,9 @@ UMaterialInterface* APassengerCharacter::ResolveIconMaterial(bool bWant, uint8 K
 void APassengerCharacter::UpdateMoodDisplay()
 {
 	// Every machine, from the replicated state: the face (band), the want bubble, or their text fallback
-	const bool bShow = !NetState.bRemoved && !NetState.PassengerId.IsNone() && NetState.Status != EPassengerStatus::LeftBehind;
+	// Stage 8: a stowaway shows no face until it is caught (then it sulks like a passenger)
+	const bool bShow = !NetState.bRemoved && !NetState.PassengerId.IsNone() && NetState.Status != EPassengerStatus::LeftBehind
+		&& (!NetState.bStowaway || NetState.StowawayState == EStowawayState::Caught || NetState.StowawayState == EStowawayState::Seated);
 	const EPassengerMoodBand Band = NetState.MoodBand;
 	const EPassengerWant Want = NetState.Want;
 	// Stage 13: asleep shows the Zzz sticker where the want bubble sits (wants are forgotten once docked)
@@ -689,6 +814,11 @@ void APassengerCharacter::UpdateMoodDisplay()
 				: (Want == EPassengerWant::Calm ? TEXT("NEEDS CALMING") : TEXT("WANTS TO STRETCH"));
 			Text = Text.IsEmpty() ? FString(WantLabel) : FString::Printf(TEXT("%s<br>%s"), WantLabel, *Text);
 		}
+		// Stage 8: the tick's stand-in until T_Pax_Verified is imported
+		if (bShow && NetState.bVerified && !NetState.bStowaway && !(IconBaseMaterial && VerifiedIconTexture))
+		{
+			Text = Text.IsEmpty() ? FString(TEXT("PUNCHED")) : FString::Printf(TEXT("%s<br>PUNCHED"), *Text);
+		}
 		if (Text != ShownMoodText)
 		{
 			ShownMoodText = Text;
@@ -707,6 +837,34 @@ void APassengerCharacter::UpdateMoodDisplay()
 	{
 		SpeechText->SetVisibility(false);
 		SpeechShownUntil = -1.0;
+	}
+
+	// Stage 8: the verified tick, beside the face whenever the face shows (never on a stowaway)
+	if (VerifiedIcon)
+	{
+		const bool bTick = bShow && !bLabelsHiddenOutside && NetState.bVerified && !NetState.bStowaway && MoodIcon && MoodIcon->IsVisible();
+		UMaterialInterface* TickMaterial = nullptr;
+		if (bTick && IconBaseMaterial && VerifiedIconTexture)
+		{
+			if (!VerifiedIconInstance)
+			{
+				VerifiedIconInstance = UMaterialInstanceDynamic::Create(IconBaseMaterial, this);
+				VerifiedIconInstance->SetTextureParameterValue(IconTextureParameter, VerifiedIconTexture);
+			}
+			TickMaterial = VerifiedIconInstance;
+		}
+		const UMaterialInterface* Shown = VerifiedIcon->Elements.Num() > 0 ? VerifiedIcon->Elements[0].Material.Get() : nullptr;
+		if (Shown != TickMaterial && TickMaterial)
+		{
+			TArray<FMaterialSpriteElement> Elements;
+			FMaterialSpriteElement& Element = Elements.AddDefaulted_GetRef();
+			Element.Material = TickMaterial;
+			Element.bSizeIsInScreenSpace = false;
+			Element.BaseSizeX = 0.5f * VerifiedIconSizeCm;
+			Element.BaseSizeY = 0.5f * VerifiedIconSizeCm;
+			VerifiedIcon->SetElements(Elements);
+		}
+		VerifiedIcon->SetVisibility(bTick && TickMaterial != nullptr);
 	}
 }
 
@@ -747,6 +905,50 @@ void APassengerCharacter::ApplyLook()
 			Hat = HatMeshes[NetState.HatIndex];
 		}
 		HatMesh->SetStaticMesh(Hat);
+	}
+
+	if (NetState.bStowaway)
+	{
+		ApplyStowawayProps();
+	}
+}
+
+void APassengerCharacter::ApplyStowawayProps()
+{
+	// Every machine, once: the brief's stowaway variant (Docs/Art/Brief_Stage8_Stowaway.md section 5): the trench skirt,
+	// the raised collar and the wayfarers on the body's sockets (the bone if the socket is not there yet). Skipped quietly
+	// until pipeline-artist imports them.
+	USkeletalMeshComponent* BodyMesh = GetMesh();
+	if (bStowawayPropsApplied || !BodyMesh)
+	{
+		return;
+	}
+	bStowawayPropsApplied = true;
+	struct FPaxStowawayProp
+	{
+		const TCHAR* Mesh;
+		const TCHAR* Socket;
+		const TCHAR* Bone;
+	};
+	static const FPaxStowawayProp PaxStowawayProps[] = {
+		{ TEXT("SM_Stowaway_CoatSkirt"), TEXT("CoatSocket"), TEXT("pelvis") },
+		{ TEXT("SM_Stowaway_Collar"), TEXT("CollarSocket"), TEXT("neck_01") },
+		{ TEXT("SM_Stowaway_Shades"), TEXT("ShadesSocket"), TEXT("head") },
+	};
+	for (const FPaxStowawayProp& Prop : PaxStowawayProps)
+	{
+		UStaticMesh* PropMesh = TTMFlightDeckAssets::LoadMeshIfPresent(TSoftObjectPtr<UStaticMesh>(TTMFlightDeckAssets::KitMeshPath(Prop.Mesh)));
+		if (!PropMesh)
+		{
+			continue;
+		}
+		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
+		Part->SetStaticMesh(PropMesh);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetCanEverAffectNavigation(false);
+		const FName Socket = BodyMesh->DoesSocketExist(FName(Prop.Socket)) ? FName(Prop.Socket) : FName(Prop.Bone);
+		Part->SetupAttachment(BodyMesh, Socket);
+		Part->RegisterComponent();
 	}
 }
 
@@ -805,7 +1007,11 @@ void APassengerCharacter::UpdateLabel()
 	}
 
 	FString Where;
-	if (NetState.Seat)
+	if (NetState.bStowaway && !NetState.Seat)
+	{
+		Where = FString::Printf(TEXT("STOWAWAY  %s"), *UTicketCheckComponent::GetStowawayStateName(NetState.StowawayState).ToUpper());
+	}
+	else if (NetState.Seat)
 	{
 		Where = FString::Printf(TEXT("%s  %s"), *NetState.Seat->GetSeatId().ToString(), IsBelted() ? TEXT("BELT") : TEXT("NO BELT"));
 	}
@@ -1071,6 +1277,20 @@ bool APassengerCharacter::SitIn(APassengerSeat* Seat)
 	UE_LOG(LogPassengers, Log, TEXT("%s sat in %s%s."), *NetState.DisplayName, *Seat->GetSeatId().ToString(),
 		Seat->GetSeatId() == NetState.AssignedSeat ? TEXT(" (own seat)") : TEXT(" (NOT their seat)"));
 
+	// Stage 8: a caught stowaway sits sulking (its mood shows but pays nothing: it is not on the manifest)
+	if (NetState.bStowaway)
+	{
+		NetState.StowawayState = EStowawayState::Seated;
+		if (!bStowawayMoodSet)
+		{
+			bStowawayMoodSet = true;
+			Mood = FMath::Clamp(Tuning.StowawayCaughtMood, 0.0f, 100.0f);
+			NetState.Mood = static_cast<uint8>(FMath::Clamp(FMath::FloorToInt(Mood), 0, 100));
+			NetState.MoodBand = Tuning.GetMoodBand(Mood);
+			Say(TEXT("Fine. I'll sit. But I'm not paying."), EPassengerSpeechTone::Grumble);
+		}
+	}
+
 	// Stage 13: back from shore leave (a sleeper put in a seat wakes up)
 	if (NetState.bAsleep)
 	{
@@ -1144,6 +1364,11 @@ void APassengerCharacter::StartFollow(APawn* Leader)
 
 	NetState.LedBy = Leader;
 	NetState.bComplaining = false;
+	if (NetState.bStowaway)
+	{
+		// Stage 8: caught (a Grab takes its hand only while it is tired)
+		NetState.StowawayState = EStowawayState::Caught;
+	}
 	EnsureCanMove();
 	Goal = EPassengerGoal::Follow;
 	LostGripSince = -1.0;
@@ -1194,6 +1419,10 @@ void APassengerCharacter::StartCarry(APawn* Carrier)
 	NetState.LedBy = nullptr;
 	NetState.CarriedBy = Carrier;
 	NetState.Reaction = EPassengerReaction::None;
+	if (NetState.bStowaway)
+	{
+		NetState.StowawayState = EStowawayState::Caught;
+	}
 	NetState.bComplaining = false;
 	Goal = EPassengerGoal::Carried;
 	bWantsWrongSeat = false;
@@ -1264,7 +1493,7 @@ bool APassengerCharacter::IsCapsuleClearAt(const FVector& Location, const AActor
 void APassengerCharacter::EnsureCanMove()
 {
 	UCharacterMovementComponent* Move = GetCharacterMovement();
-	if (Move && Move->MovementMode == MOVE_None && !NetState.Seat && !NetState.CarriedBy && !NetState.bRemoved)
+	if (Move && Move->MovementMode == MOVE_None && !NetState.Seat && !NetState.CarriedBy && !NetState.bRemoved && !IsStowawayHidden())
 	{
 		Move->SetMovementMode(MOVE_Falling);
 		UPassengerPhysics::EnsureOnPassengerFloor(this);
@@ -1296,7 +1525,7 @@ void APassengerCharacter::DebugPlaceAt(const FVector& Location)
 
 void APassengerCharacter::React(EPassengerReaction Reaction, const FVector& Velocity)
 {
-	if (NetState.bRemoved || NetState.CarriedBy || Reaction == EPassengerReaction::None)
+	if (NetState.bRemoved || NetState.CarriedBy || Reaction == EPassengerReaction::None || IsStowawayHidden())
 	{
 		return;
 	}
@@ -1369,6 +1598,11 @@ void APassengerCharacter::ResumeOwnGoal(bool bComplain)
 {
 	if (NetState.bRemoved)
 	{
+		return;
+	}
+	if (NetState.bStowaway)
+	{
+		ResumeStowawayGoal();
 		return;
 	}
 
@@ -1445,8 +1679,17 @@ void APassengerCharacter::Think()
 	}
 	bOutsideEjectedThisTrip = false;
 
-	// Stage 13: the replicated shore state follows where they are
-	RefreshShoreState();
+	// Stage 8: a hidden stowaway waits to be found
+	if (IsStowawayHidden())
+	{
+		return;
+	}
+
+	// Stage 13: the replicated shore state follows where they are (a stowaway never goes ashore)
+	if (!NetState.bStowaway)
+	{
+		RefreshShoreState();
+	}
 
 	if (NetState.Reaction != EPassengerReaction::None)
 	{
@@ -1454,7 +1697,10 @@ void APassengerCharacter::Think()
 		return;
 	}
 
-	ThinkNudge(Now);
+	if (!NetState.bStowaway)
+	{
+		ThinkNudge(Now);
+	}
 
 	APassengerAIController* AI = GetPassengerController();
 	switch (Goal)
@@ -1530,6 +1776,14 @@ void APassengerCharacter::Think()
 	case EPassengerGoal::ToCockpit:
 	case EPassengerGoal::BlockCockpit:
 		ThinkCockpit(Now);
+		break;
+
+	case EPassengerGoal::Bolt:
+		ThinkBolt(Now);
+		break;
+
+	case EPassengerGoal::Tired:
+		ThinkTired(Now);
 		break;
 
 	case EPassengerGoal::Stretching:
@@ -2245,7 +2499,7 @@ void APassengerCharacter::Say(const FString& Text, EPassengerSpeechTone Tone)
 
 void APassengerCharacter::SetWant(EPassengerWant NewWant, const TCHAR* Why)
 {
-	if (!HasAuthority() || NetState.Want == NewWant)
+	if (!HasAuthority() || NetState.Want == NewWant || NetState.bStowaway)
 	{
 		return;
 	}
@@ -2662,6 +2916,11 @@ EPassengerUseAction APassengerCharacter::GetUseActionFor(const APlayerController
 	{
 		return EPassengerUseAction::None;
 	}
+	// Stage 8: holding the ticket punch, Use punches (CanStartUse refuses a done ticket, a stowaway, and outside flight)
+	if (!IsStowawayHidden() && ATicketPunch::GetHeldPunch(User->GetPawn()))
+	{
+		return EPassengerUseAction::Punch;
+	}
 	// Stage 13: an Engrossed passenger ashore after the horn needs a word ("Time to go!")
 	if (NetState.RoundUpBehaviour == EPassengerRoundUp::Engrossed && !NetState.bAsleep
 		&& (NetState.ShoreState == EPassengerShoreState::AtAttraction || NetState.ShoreState == EPassengerShoreState::Ashore))
@@ -2705,6 +2964,9 @@ FText APassengerCharacter::GetUsePromptFor(const APlayerController* User) const
 			? FString::Printf(TEXT("Calm %s down"), *NetState.ShortName) : FString::Printf(TEXT("There, there (%s)"), *NetState.ShortName));
 	case EPassengerUseAction::Recall:
 		return FText::FromString(FString::Printf(TEXT("Time to go! (%s)"), *NetState.ShortName));
+	case EPassengerUseAction::Punch:
+		return FText::FromString(NetState.bVerified ? FString::Printf(TEXT("Already punched (%s)"), *NetState.ShortName)
+			: FString::Printf(TEXT("Punch %s's ticket"), *NetState.ShortName));
 	default:
 		return GetUsePrompt();
 	}
@@ -2722,6 +2984,10 @@ float APassengerCharacter::GetUseHoldSecondsFor(const APlayerController* User) c
 	if (Action == EPassengerUseAction::Recall)
 	{
 		return RecallHoldSeconds;
+	}
+	if (Action == EPassengerUseAction::Punch)
+	{
+		return Tuning.TicketPunchHoldSeconds;
 	}
 	if (Action == EPassengerUseAction::Calm)
 	{
@@ -2742,7 +3008,32 @@ bool APassengerCharacter::CanUse(const APlayerController* User) const
 
 bool APassengerCharacter::CanStartUse(APlayerController* User, FText& OutRefusal) const
 {
-	if (GetUseActionFor(User) == EPassengerUseAction::None)
+	const EPassengerUseAction Action = GetUseActionFor(User);
+	if (Action == EPassengerUseAction::Punch)
+	{
+		if (NetState.bStowaway)
+		{
+			OutRefusal = FText::FromString(FString::Printf(TEXT("[Cabin] %s has no ticket!"), *NetState.ShortName));
+			return false;
+		}
+		if (NetState.bVerified)
+		{
+			OutRefusal = FText::FromString(TEXT("[Cabin] Already punched."));
+			return false;
+		}
+		if (!TTMPassengerCharLocal::PaxIsInFlightPhase(TTMPassengerCharLocal::PaxCurrentPhase(this)))
+		{
+			OutRefusal = FText::FromString(TEXT("[Cabin] Tickets are punched in flight."));
+			return false;
+		}
+		if (IsOnTheFloor())
+		{
+			OutRefusal = FText::FromString(FString::Printf(TEXT("[Cabin] Let %s get back up first."), *NetState.ShortName));
+			return false;
+		}
+		return true;
+	}
+	if (Action == EPassengerUseAction::None)
 	{
 		OutRefusal = FText::FromString(FString::Printf(TEXT("[Cabin] %s doesn't need anything right now."), *NetState.DisplayName));
 		return false;
@@ -2772,6 +3063,10 @@ bool APassengerCharacter::CanContinueUse(const APlayerController* User) const
 	if (*Locked == EPassengerUseAction::Recall)
 	{
 		return bAvailable && NetState.RoundUpBehaviour == EPassengerRoundUp::Engrossed;
+	}
+	if (*Locked == EPassengerUseAction::Punch)
+	{
+		return bAvailable && !NetState.bVerified && !NetState.bStowaway && !IsOnTheFloor() && ATicketPunch::GetHeldPunch(User->GetPawn());
 	}
 	return false;
 }
@@ -2832,6 +3127,13 @@ void APassengerCharacter::OnUseCompleted(APlayerController* User)
 	{
 		ShoreRecall(User);
 	}
+	else if (Action == EPassengerUseAction::Punch)
+	{
+		if (UTicketCheckComponent* TicketCheck = UTicketCheckComponent::Get(this))
+		{
+			TicketCheck->PunchTicket(this, User);
+		}
+	}
 }
 
 FString APassengerCharacter::DescribeGoal() const
@@ -2858,6 +3160,9 @@ FString APassengerCharacter::DescribeGoal() const
 											? *APassengerAttractionPoint::GetTypeName(AttractionPoint->Type) : TEXT("berth"));
 	case EPassengerGoal::WaitAtDoor:	return FString::Printf(TEXT("waiting at a shut door (%s)"), bDoorWaitGoingOut ? TEXT("going out") : TEXT("coming back"));
 	case EPassengerGoal::Asleep:		return TEXT("asleep");
+	case EPassengerGoal::StowawayHidden:	return FString::Printf(TEXT("hiding in the %s"), NetState.StowawaySpot == EStowawaySpot::Rack ? TEXT("luggage rack") : TEXT("toilet"));
+	case EPassengerGoal::Bolt:			return FString::Printf(TEXT("bolting (%.0f s left)"), FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
+	case EPassengerGoal::Tired:			return FString::Printf(TEXT("tired, panting (%.0f s left)"), FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
 	default:							return TEXT("?");
 	}
 }
@@ -3766,4 +4071,368 @@ void APassengerCharacter::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, 
 	}
 	const FVector Velocity = (OtherComp && OtherComp->IsSimulatingPhysics()) ? OtherComp->GetPhysicsLinearVelocity() : Other->GetVelocity();
 	OnStruckByCargo(Other, Velocity);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Stage 8: the ticket check and the stowaway (Docs/PassengerExtras_Plan.md section 5)
+
+void APassengerCharacter::SetVerified(APlayerState* By)
+{
+	if (!HasAuthority() || NetState.bVerified || NetState.bStowaway)
+	{
+		return;
+	}
+	NetState.bVerified = true;
+	NetState.VerifiedBy = By;
+	CommitNetState();
+}
+
+void APassengerCharacter::InitStowaway(const FPassengerRosterEntry& InLook, const FPassengerRunTuning& InTuning, EStowawaySpot Spot, const FTransform& HideAt)
+{
+	InitPassenger(InLook, InTuning);
+	NetState.bStowaway = true;
+	NetState.StowawaySpot = Spot;
+	NetState.StowawayState = EStowawayState::Hidden;
+	NetState.AssignedSeat = NAME_None;
+	Goal = EPassengerGoal::StowawayHidden;
+	bReleased = true;
+	if (APassengerAIController* AI = GetPassengerController())
+	{
+		AI->StopWalking();
+	}
+	if (UCharacterMovementComponent* Move = GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+		Move->DisableMovement();
+	}
+	// Never a spacewalk report or a rescue bonus (Docs/PassengerExtras_Plan.md section 10); stage 9 clears it on a sale
+	if (UOutsideStateComponent* OutsideState = UOutsideStateComponent::Get(this))
+	{
+		OutsideState->SetStowaway(true);
+	}
+
+	// InitPassenger applied the look before this was a stowaway: the coat, collar and shades now (clients get them with
+	// their first copy of the state). Then the shape (the rack's case-sized capsule, which hides them with the body), then
+	// onto the floor point standing on the capsule's bottom
+	ApplyStowawayProps();
+	RefreshBody();
+	const float HalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : TTMPassengerCharLocal::PaxStandHalfHeight;
+	SetActorLocationAndRotation(HideAt.GetLocation() + FVector(0.0f, 0.0f, HalfHeight), FRotator(0.0f, HideAt.Rotator().Yaw, 0.0f), false, nullptr,
+		ETeleportType::TeleportPhysics);
+	CommitNetState();
+}
+
+void APassengerCharacter::StowawayReveal(const FTransform& At, float RunDelaySeconds, const TCHAR* Line)
+{
+	if (!HasAuthority() || !IsStowawayHidden() || NetState.bRemoved)
+	{
+		return;
+	}
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	NetState.StowawayState = EStowawayState::Bolting;
+	Goal = EPassengerGoal::Bolt;
+	BoltStartTime = Now + FMath::Max(0.0f, RunDelaySeconds);
+	GoalUntil = BoltStartTime + Tuning.StowawayFirstBoltSeconds;
+	NextFleePlanTime = 0.0;
+
+	// Back to full size (RefreshBody reads the state), then out where it was found, landing on the floor
+	RefreshBody();
+	SetActorLocationAndRotation(At.GetLocation() + FVector(0.0f, 0.0f, TTMPassengerCharLocal::PaxStandHalfHeight), FRotator(0.0f, At.Rotator().Yaw, 0.0f),
+		false, nullptr, ETeleportType::TeleportPhysics);
+	if (UCharacterMovementComponent* Move = GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+		Move->SetMovementMode(MOVE_Falling);
+		UPassengerPhysics::EnsureOnPassengerFloor(this);
+	}
+	SetWalkSpeed(GetStowawayRunSpeed());
+	if (Line)
+	{
+		Say(Line, EPassengerSpeechTone::Grumble);
+	}
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s bolts in %.1f s, for %.0f s."), *NetState.DisplayName, RunDelaySeconds, Tuning.StowawayFirstBoltSeconds);
+	CommitNetState();
+}
+
+void APassengerCharacter::StowawayDebugTire()
+{
+	if (HasAuthority() && NetState.bStowaway && NetState.StowawayState == EStowawayState::Bolting)
+	{
+		StowawayStartTired(TEXT("*pant* *pant*"));
+	}
+}
+
+void APassengerCharacter::StowawayStartBolt(float Seconds, const TCHAR* Line)
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	NetState.StowawayState = EStowawayState::Bolting;
+	Goal = EPassengerGoal::Bolt;
+	BoltStartTime = Now;
+	GoalUntil = Now + Seconds;
+	NextFleePlanTime = 0.0;
+	EnsureCanMove();
+	SetWalkSpeed(GetStowawayRunSpeed());
+	if (Line)
+	{
+		Say(Line, EPassengerSpeechTone::Grumble);
+	}
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s bolts again (%.0f s)."), *NetState.DisplayName, Seconds);
+	CommitNetState();
+}
+
+void APassengerCharacter::StowawayStartTired(const TCHAR* Line)
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (APassengerAIController* AI = GetPassengerController())
+	{
+		AI->StopWalking();
+	}
+	NetState.StowawayState = EStowawayState::Tired;
+	Goal = EPassengerGoal::Tired;
+	GoalUntil = Now + Tuning.StowawayTiredSeconds;
+	if (Line)
+	{
+		Say(Line, EPassengerSpeechTone::Neutral);
+	}
+	UE_LOG(LogPassengers, Log, TEXT("[Stowaway] %s is tired for %.0f s: Grab takes its hand."), *NetState.DisplayName, Tuning.StowawayTiredSeconds);
+	CommitNetState();
+}
+
+void APassengerCharacter::ResumeStowawayGoal()
+{
+	if (IsStowawayHidden())
+	{
+		return;
+	}
+	EnsureCanMove();
+	ProgressAnchorTime = -1.0;
+	StuckRepaths = 0;
+	if (NetState.Seat)
+	{
+		Goal = EPassengerGoal::Seated;
+		NetState.StowawayState = EStowawayState::Seated;
+		CommitNetState();
+		return;
+	}
+	// Let go, put down or back on its feet: it catches its breath, then runs again
+	StowawayStartTired(nullptr);
+}
+
+float APassengerCharacter::GetStowawayRunSpeed() const
+{
+	// x0.9 the crew's walk speed (the first crew pawn's movement; the tuning's fallback with nobody aboard)
+	float CrewSpeed = Tuning.StowawayFallbackCrewWalkSpeedCmS;
+	const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	if (GameState)
+	{
+		for (const APlayerState* CrewState : GameState->PlayerArray)
+		{
+			const ACharacter* Crew = CrewState ? Cast<ACharacter>(CrewState->GetPawn()) : nullptr;
+			if (Crew && Crew->GetCharacterMovement())
+			{
+				CrewSpeed = Crew->GetCharacterMovement()->MaxWalkSpeed;
+				break;
+			}
+		}
+	}
+	return CrewSpeed * Tuning.StowawayBoltSpeedMultiplier;
+}
+
+void APassengerCharacter::GetCrewInShip(TArray<APawn*>& OutCrew) const
+{
+	OutCrew.Reset();
+	const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	if (!GameState)
+	{
+		return;
+	}
+	for (const APlayerState* CrewState : GameState->PlayerArray)
+	{
+		APawn* Crew = CrewState ? CrewState->GetPawn() : nullptr;
+		if (!Crew)
+		{
+			continue;
+		}
+		bool bKnown = false;
+		const bool bInside = TTMShipMotionBridge::IsPointInShip(this, Crew->GetActorLocation(), bKnown);
+		if (!bKnown || bInside)
+		{
+			OutCrew.Add(Crew);
+		}
+	}
+}
+
+bool APassengerCharacter::IsCornered(const TArray<APawn*>& Crew) const
+{
+	// A crew member within StowawayCornerRadiusCm, and another one ahead (on the far side, the way it would run)
+	const FVector Here = GetActorLocation();
+	for (const APawn* Near : Crew)
+	{
+		if (FVector::Dist2D(Here, Near->GetActorLocation()) > Tuning.StowawayCornerRadiusCm)
+		{
+			continue;
+		}
+		const FVector Away = (Here - Near->GetActorLocation()).GetSafeNormal2D();
+		for (const APawn* Ahead : Crew)
+		{
+			if (Ahead == Near)
+			{
+				continue;
+			}
+			const FVector ToAhead = Ahead->GetActorLocation() - Here;
+			if (ToAhead.Size2D() <= Tuning.StowawayCornerAheadCm && FVector::DotProduct(ToAhead.GetSafeNormal2D(), Away) > TTMPassengerCharLocal::PaxCornerAheadDot)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool APassengerCharacter::PickFleeTarget(FVector& OutTarget, const TArray<APawn*>& Crew) const
+{
+	UWorld* World = GetWorld();
+	UNavigationSystemV1* Nav = World ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World) : nullptr;
+	if (!Nav)
+	{
+		return false;
+	}
+	const FVector Here = GetActorLocation();
+
+	// Never the cockpit side of its door (shut or open; the console hide is a Should), never across a sealed inner door
+	const ACockpitDoor* CockpitDoor = nullptr;
+	for (TActorIterator<ACockpitDoor> It(World); It; ++It)
+	{
+		CockpitDoor = *It;
+		break;
+	}
+	const AEvaAirlock* Airlock = AEvaAirlock::Get(this);
+	const bool bInnerSealed = Airlock && Airlock->IsInnerSealed();
+	const bool bHereInHold = Airlock && Airlock->ContainsPoint(Here);
+
+	float BestScore = -BIG_NUMBER;
+	bool bFound = false;
+	for (int32 Sample = 0; Sample < TTMPassengerCharLocal::PaxFleeSamples; ++Sample)
+	{
+		FNavLocation Candidate;
+		if (!Nav->GetRandomReachablePointInRadius(Here, Tuning.StowawayFleeSearchRadiusCm, Candidate))
+		{
+			continue;
+		}
+		const FVector Point = Candidate.Location;
+		if (FVector::Dist2D(Point, Here) < Tuning.StowawayFleeMinDistanceCm)
+		{
+			continue;
+		}
+		bool bKnown = false;
+		if (!TTMShipMotionBridge::IsPointInShip(this, Point + FVector(0.0f, 0.0f, 50.0f), bKnown) || !bKnown)
+		{
+			continue;
+		}
+		if (CockpitDoor && FVector::DotProduct(Point - CockpitDoor->GetActorLocation(), CockpitDoor->GetActorForwardVector()) > 0.0f)
+		{
+			continue;
+		}
+		const bool bPointInHold = Airlock && Airlock->ContainsPoint(Point + FVector(0.0f, 0.0f, 50.0f));
+		if (bInnerSealed && bPointInHold != bHereInHold)
+		{
+			continue;
+		}
+
+		// Away from the crew: the nearest crew member's distance from the spot; a run past one of them is poor; the
+		// longer room (the cabin) is preferred, so it laps the ship
+		float Score = Crew.Num() > 0 ? BIG_NUMBER : FVector::Dist2D(Point, Here);
+		for (const APawn* Member : Crew)
+		{
+			const FVector At = Member->GetActorLocation();
+			Score = FMath::Min(Score, FVector::Dist2D(Point, At));
+			const float PathGap = FMath::PointDistToSegment(FVector(At.X, At.Y, 0.0f), FVector(Here.X, Here.Y, 0.0f), FVector(Point.X, Point.Y, 0.0f));
+			if (PathGap < Tuning.StowawayFleePathClearCm && FVector::Dist2D(Here, At) > Tuning.StowawayCornerRadiusCm * 0.5f)
+			{
+				Score -= TTMPassengerCharLocal::PaxFleePastCrewPenalty;
+			}
+		}
+		if (Airlock && !bPointInHold)
+		{
+			Score += Tuning.StowawayLongRoomBonusCm;
+		}
+		if (Score > BestScore)
+		{
+			BestScore = Score;
+			OutTarget = Point;
+			bFound = true;
+		}
+	}
+	return bFound;
+}
+
+void APassengerCharacter::ThinkBolt(double Now)
+{
+	if (Now < BoltStartTime)
+	{
+		return;
+	}
+	TArray<APawn*> Crew;
+	GetCrewInShip(Crew);
+	if (IsCornered(Crew))
+	{
+		StowawayStartTired(TEXT("Alright, alright! You got me!"));
+		return;
+	}
+	if (Now >= GoalUntil)
+	{
+		StowawayStartTired(TEXT("*pant* *pant*"));
+		return;
+	}
+
+	APassengerAIController* AI = GetPassengerController();
+	if (AI && (Now >= NextFleePlanTime || !AI->IsWalking()))
+	{
+		NextFleePlanTime = Now + Tuning.StowawayRepathSeconds;
+		SetWalkSpeed(GetStowawayRunSpeed());
+		FVector Target;
+		if (PickFleeTarget(Target, Crew))
+		{
+			AI->WalkTo(Target, 50.0f);
+		}
+	}
+}
+
+void APassengerCharacter::ThinkTired(double Now)
+{
+	if (Now >= GoalUntil)
+	{
+		StowawayStartBolt(Tuning.StowawayReboltSeconds, TEXT("Ha! Too slow!"));
+	}
+}
+
+void APassengerCharacter::UpdateStowawayLoops()
+{
+	// Every machine, from the replicated state: panting while tired, scampering while running
+	USoundBase* Wanted = nullptr;
+	if (NetState.bStowaway && !NetState.bRemoved && GetNetMode() != NM_DedicatedServer)
+	{
+		if (NetState.StowawayState == EStowawayState::Tired)
+		{
+			Wanted = PantSound;
+		}
+		else if (NetState.StowawayState == EStowawayState::Bolting)
+		{
+			Wanted = ScamperSound;
+		}
+	}
+	if (Wanted == StowawayLoopSound)
+	{
+		return;
+	}
+	StowawayLoopSound = Wanted;
+	if (StowawayLoopAudio)
+	{
+		StowawayLoopAudio->Stop();
+		StowawayLoopAudio = nullptr;
+	}
+	if (Wanted)
+	{
+		StowawayLoopAudio = UGameplayStatics::SpawnSoundAttached(Wanted, GetCapsuleComponent());
+	}
 }

@@ -19,6 +19,14 @@ FPassengerRunTuning::FPassengerRunTuning()
 	// More names for bigger contracts later: P-05 Gladys Okafor, P-06 Hank Pemberton (their looks are in GetDefaultLook)
 	// Body material and hat stay empty here: GetDefaultLook fills them by id, which also covers templates saved before
 	// these fields existed
+
+	// Stage 8: the stowaway (no seat, no bag). Its look is resolved at spawn (UTicketCheckComponent, Docs/Art/
+	// Brief_Stage8_Stowaway.md): MI_Pax_RockDust and SM_Pax_Hat_SnapBrim once imported, else MI_Pax_PanelSlate and
+	// SM_Pax_Hat_Fedora; the coat, collar and shades are added by APassengerCharacter
+	StowawayLook = FPassengerRosterEntry(TEXT("S-01"), TEXT("Mr. Nobody"), TEXT("Nobody"), TEXT(""), TEXT(""),
+		FLinearColor(FColor::FromHex(TEXT("3B3F47"))), -1);
+	StowawayLook.DawdleChance = 0.0f;
+	StowawayLook.WrongSeatChance = 0.0f;
 }
 
 EPassengerMoodBand FPassengerRunTuning::GetMoodBand(float Mood) const

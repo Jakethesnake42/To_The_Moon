@@ -19,12 +19,13 @@ class USoundBase;
  *  ALL ABOARD lamp (lit only after the horn with everyone aboard). The red mushroom on top is the recall horn: Use,
  *  instant, any crew member, once per shore leave.
  *  With bIsRepeater it is the small plate over the inner door on the cabin side of bulkhead A instead: no button, the
- *  word card (ABOARD during shore leave, blank otherwise; stage 8 adds SOULS ABOARD) and the same five counter cards.
+ *  word card (ABOARD during shore leave; stage 8: SOULS ABOARD n in flight, from the manifest's SoulsAboard; blank
+ *  otherwise) and the same five counter cards. It shows on every passenger and mixed run and hides on cargo runs.
  *
  *  Every machine: draws itself from UShoreLeaveComponent's replicated state four times a second (cards swap meshes on
  *  the brief's sockets, a clack per changed card). Before the art is imported, two text lines stand in for the cards.
  *  The post is shown (with collision) only while the depot exterior is showing on a run with a Shore Leave phase; do not
- *  tag it ShipExterior_Depot (the exterior switch would fight this rule). The repeater is always shown.
+ *  tag it ShipExterior_Depot (the exterior switch would fight this rule).
  *  Server: Use sounds the horn (UShoreLeaveComponent::SoundHorn); the cap press replicates as a counter.
  *  Meshes: empty components fall back to the kit (/Game/Art/FirstPlayable/Meshes): SM_ShoreLeavePost,
  *  SM_ShoreLeavePost_HornCap, SM_ShoreLeavePost_Lamp_Off/_On, SM_Flip_Card_*, SM_Flip_Word_*, SM_Cabin_AboardRepeater.

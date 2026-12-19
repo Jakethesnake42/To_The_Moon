@@ -279,9 +279,9 @@ public:
 	 *  updates now (Inside: the rescue, its mood and bonus) instead of at the next 0.1 s tick. */
 	void ServerNotifyReturned();
 
-	/** Server (stage 8): a stowaway never gets the spacewalk report billed or a rescue bonus.
-	 *  TODO stage 8: nothing calls SetStowaway yet. The stowaway's spawn (Docs/PassengerExtras_Plan.md section 5) must call
-	 *  SetStowaway(true) on their UOutsideStateComponent, and SetStowaway(false) if they are caught and become a passenger. */
+	/** Server (stage 8): a stowaway never gets the spacewalk report billed or a rescue bonus. APassengerCharacter::
+	 *  InitStowaway sets it at the spawn; a caught (seated) stowaway keeps it (no ticket). Stage 9 clears it when one
+	 *  buys a walk-up fare and becomes a paying passenger. */
 	void SetStowaway(bool bInStowaway) { bStowaway = bInStowaway; }
 	bool IsStowaway() const { return bStowaway; }
 
