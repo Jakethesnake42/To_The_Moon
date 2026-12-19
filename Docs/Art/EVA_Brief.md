@@ -1552,7 +1552,8 @@ straight alpha, UserInterface2D, no mips; screen fractions u and v run from -1 t
      `h(u) = 0.070 - 0.035 u^2`.
    - Fill it opaque, then Gaussian-blur only its alpha, **sigma 14 px** (about 36 px from 10 % to 90 %).
    - Colour: `Ink`. The top 40 % of the band shades toward `PanelSlate` by up to 60 %, for the ring's inner face.
-   - Measured at the centre: 5 % alpha at 0.905 of the height, 50 % at 0.925, solid from 0.96.
+   - Measured at the centre (reference `HelmetView_v3_Frame.png`, x 960): 5 % alpha at 0.908 of the height, 50 % at
+     0.929, 98 % from 0.956. At 0.905 it is 3 %, at 0.925 it is 40 % (corrected 18 Dec; the first text rounded wrong).
 4. **Lip:** a `ChromeTrim` seam 6 px thick, 10 px under the ring's top edge.
    - 45 % alpha at the centre, smoothstepped to nothing by |u| 0.65.
    - Gaussian sigma 7 px.
@@ -1590,3 +1591,63 @@ straight alpha, UserInterface2D, no mips; screen fractions u and v run from -1 t
 - The glint is visible only against dark space.
 - In grayscale, the TETHER strip and the crosshair keep the strongest contrast on screen.
 - Jake's call is the real test: it should read as "I'm in a helmet", not "there is a frame".
+
+## Review: helmet view v3 and the suit colour board, in level (art-director, 18 Dec 2026)
+
+Shots in `Saved/Shots/CabinRefit/`: `r4_helmet_hold_1080`, `r4_helmet_out_1080`, `r4_helmet_out2_1080` (1920 x 1080),
+`r4_board_wide_client1`, `r4_board_prompt_both`.
+
+### Helmet view v3: pass
+- **No edge shows a line: pass.**
+  - Over the sunlit hull (`out2`, x 1100), the luma falls 250, 241, 208, 155, 101, 46, 27 from y 978 to y 1038. That
+    is a 60 px ramp with no step.
+  - The Chrome Trim lip shows only as a slightly lighter middle in the ramp, as it should.
+  - The corners and sides are smooth gradients in all three shots.
+- **The ring's top edge can't be pinned within 20 px: pass.** The 10 % to 90 % fall spans about 45 px on the bright hull.
+- **The glint only shows against dark: pass.**
+  - On the starfield (`out`, `out2`) it is a soft double arc in the upper left that reads as glass.
+  - On the cream hold wall (`hold`) it can't be seen.
+- **The strongest contrast: pass.**
+  - The TETHER strip (and SUIT ON in the hold) is the crispest dark-on-light edge on screen in grayscale.
+  - The ring is just as dark, but soft, so the eye goes to the strip.
+  - The middle is empty (frame alpha 0).
+  - The HUD draws no crosshair today: the use prompt under the centre is the aim cue, and it stays clear.
+- **Style checklist:**
+  - only Ink, Panel Slate, Chrome Trim and Starlight;
+  - no rivets, no cream band, no straight line;
+  - it reads as the inside of a helmet, not a frame.
+- **Nothing to change.** Optional, only if Jake finds the bottom heavy over a bright hull: drop `RING_MID` to 0.060 and
+  `RING_END` to 0.030 (pipeline-artist).
+
+### Suit colour board (`AEvaSuitColourBoard`): fix (2 items)
+Placement passes: above the SPACE SUITS cabinet and flush on the leaning wall, where the cabinet's prompt ("change it
+on the board above") points.
+- Board size and label pass: 50 x 36 cm, SUIT COLOUR in Hull Cream.
+- The eight swatches match ArtStyle "Player suit colours" (sampled from the shot: Grape, Cobalt, Cherry, Jet Black,
+  Moon White, Harvest Gold, Shuttle Orange, Avocado). Cherry is clearly darker than Hazard Red.
+- The prompt "Suit colour: Grape. Change to Avocado" names the colour, which covers colour-blind players.
+
+**A. The card shows the engine's grey checker grid, not a palette surface** (the engine cube's default material).
+It reads as a missing asset. Owner: **gameplay-coder.**
+- Load `MI_SuitTrim_Ink` onto `Card`. It is a flat palette colour that already exists; load it by soft path and keep
+  the cube if it is missing.
+- Add one Hull Cream mat behind each tile: the same cube, 10 x 10 cm, 0.5 cm proud of the card, on
+  `MI_SuitTrim_HullCream`.
+- Why: in grayscale, Jet Black (39) would vanish on an Ink card, and Cobalt (87) on Panel Slate. A cream mat on an Ink
+  card separates all eight.
+- Later, if Jake wants it dressed: pipeline-artist makes `SM_Cabin_SuitColourBoard` (beveled card, mats, letters) on
+  `MI_Palette`. Not needed now.
+
+**B. "Yours" can't be read from the front.** Standing 3 cm out versus 1.5 cm doesn't show head-on, so you can't tell
+which tile is you. Owner: **gameplay-coder.** Keep the stand-off depths, and add size:
+
+| Tile | Size | Stand-off |
+| --- | --- | --- |
+| Yours | 10 x 10 cm | 3.0 cm (mat 12 x 12 cm) |
+| Free | 8 x 8 cm | 1.5 cm |
+| Worn by someone else | 6 x 6 cm | 0.3 cm |
+
+- Size is shape, not a signal, so the colour rule holds: no lamp, no blink, no triangle, circle or diamond.
+- The tile pitch stays 11 cm (12 cm mats on the 11 cm pitch just touch the neighbours; fine).
+
+Re-shot needed: `r4_board_wide` with two players on different colours, so one tile is yours and one is taken.
