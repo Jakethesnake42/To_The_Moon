@@ -36,6 +36,27 @@ namespace CargoCrateLocal
 	/** Debug log floor for cargo.Crate.ImpactDebug (cm/s). */
 	constexpr float CargoCrateImpactDebugMinCmS = 100.f;
 
+	/** The teleport grace never hides a clean fall: this long after the teleport (s), past any depenetration pop. */
+	constexpr double CargoCrateCleanFallMinSeconds = 0.3;
+
+	/** Inside the after-teleport grace: true if this knock is a plain fall since the teleport (mostly downward, and no
+	 *  faster than gravity alone could make it in that time), so it counts. A depenetration pop is sideways or upward, or
+	 *  faster than the fall time explains. The berth drop test (m14c_fret: placed 5 m up) landed at 0.97 s, inside the
+	 *  1 s grace, and was never counted. */
+	bool CargoCrateIsCleanFall(const FVector& PreStepVelocity, double SecondsSinceTeleport, float Gravity)
+	{
+		if (SecondsSinceTeleport < CargoCrateCleanFallMinSeconds)
+		{
+			return false;
+		}
+		const double Down = -PreStepVelocity.Z;
+		if (Down <= 0.0 || PreStepVelocity.Size2D() > 0.5 * Down)
+		{
+			return false;
+		}
+		return PreStepVelocity.Size() <= Gravity * SecondsSinceTeleport * 1.1 + 50.0;
+	}
+
 	/** A pair reported again within this many frames is the same contact (resting, sliding, pushed), not a new knock. */
 	constexpr uint64 CargoCrateContactMemoryFrames = 3;
 
@@ -400,7 +421,7 @@ void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, c
 		return;
 	}
 
-	if (Now < HardImpactIgnoreUntil || Now - LastHardImpactTime < HardImpactCooldownSeconds)
+	if (Now - LastHardImpactTime < HardImpactCooldownSeconds)
 	{
 		return;
 	}
@@ -410,6 +431,22 @@ void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, c
 	if (PreStepFrame != GFrameCounter)
 	{
 		return;
+	}
+
+	// The grace after a teleport or a grab (settling, depenetration, the grab spring's yank), except a clean fall since
+	// the teleport: a crate put down high up and let go still dents where it lands
+	if (Now < HardImpactIgnoreUntil)
+	{
+		const double SinceTeleport = Now - (HardImpactIgnoreUntil - HardImpactIgnoreAfterTeleportSeconds);
+		if (IsHeld() || !CargoCrateIsCleanFall(PreStepLinearVelocity, SinceTeleport, FMath::Abs(World->GetGravityZ())))
+		{
+			return;
+		}
+		if (PreStepLinearVelocity.SizeSquared() >= FMath::Square(ActiveHardImpactThresholdCmS))
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s lands at %.0f cm/s %.2f s after a teleport: a clean fall, it counts"),
+				*GetName(), PreStepLinearVelocity.Size(), SinceTeleport);
+		}
 	}
 	const FVector MyCentre = CrateMesh->GetCenterOfMass();
 	const float MyMass = FMath::Max(CrateMesh->GetMass(), 0.1f);
