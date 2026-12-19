@@ -84,7 +84,8 @@ may raise the straight wall to 1.5 m for the bigger portholes (section 4).
 - **Cockpit about 4 m of floor:** two seats side by side, a standing crew member between and behind them, the door.
 - **The same shell in both test levels:** `Lvl_CargoRun` gets the cabin too (empty, the crew's space) and
   `Lvl_PassengerRun` gets the full hold. This replaces the "cargo-only ship" idea (flight deck straight into the hold) so
-  the cabin damage zones stay in a real cabin and mixed runs (`Lvl_Shuttle`) are a copy, not a merge.
+  the cabin damage zones stay in a real cabin and mixed runs (`Lvl_Shuttle`) are a copy, not a merge. (19 Dec 2026:
+  no `Lvl_Shuttle`; mixed runs play in `Lvl_PassengerRun` with the cargo kit copied in, `Docs/MixedRuns_Plan.md`.)
 
 ### Inside, room by room (placement guide for editor-operator; move items along a wall if they clash, never between rooms)
 
