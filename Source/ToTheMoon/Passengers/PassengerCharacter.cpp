@@ -5048,11 +5048,12 @@ void APassengerCharacter::BecomeWalkUpPassenger(float StartMood, APlayerState* S
 	NetState.Mood = static_cast<uint8>(FMath::Clamp(FMath::FloorToInt(Mood), 0, 100));
 	NetState.MoodBand = Tuning.GetMoodBand(Mood);
 	// The ticket sold is its ticket: verified by the seller (the punch has nothing to do). The punched pass comes out
-	// after the cash wad (every machine's buy beat) and goes back in the pocket at the beat's end.
+	// after the cash wad (every machine's buy beat), is held up until the beat's end, then shows in the hand for the usual
+	// close-up time before it goes back in the pocket.
 	NetState.bVerified = true;
 	NetState.VerifiedBy = SoldBy;
 	NetState.bPassOut = true;
-	GetWorldTimerManager().SetTimer(PassAwayTimer, this, &APassengerCharacter::PutPassAway, TTMPassengerCharLocal::PaxBuyPassUntilSeconds, false);
+	GetWorldTimerManager().SetTimer(PassAwayTimer, this, &APassengerCharacter::PutPassAway, TTMPassengerCharLocal::PaxBuyPassUntilSeconds + FMath::Max(0.1f, Tuning.PassCloseUpSeconds), false);
 	// Spacewalk reports and tow fees apply to it now, like any passenger
 	if (UOutsideStateComponent* OutsideState = UOutsideStateComponent::Get(this))
 	{
