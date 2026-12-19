@@ -757,7 +757,11 @@ bool UInFlightEventComponent::ServerCheckConditions(FString& OutWhy) const
 
 void UInFlightEventComponent::ServerTryStartWarning()
 {
-	if (!HasServerAuthority() || !bBlowoutDue || !TTMInFlightEventLocal::InFlightBlowoutSlotFree(BlowoutState))
+	// Stage 9: a lever or interlock burst still running holds the slot for a few seconds; it waits like a failed check
+	// (retried below) instead of dropping the run's blowout
+	const bool bLeverBusy = BlowoutState.Phase != EBlowoutPhase::None && IsJettisonSource(BlowoutState.Source)
+		&& !TTMInFlightEventLocal::InFlightBlowoutSlotFree(BlowoutState);
+	if (!HasServerAuthority() || !bBlowoutDue || (!bLeverBusy && !TTMInFlightEventLocal::InFlightBlowoutSlotFree(BlowoutState)))
 	{
 		return;
 	}
@@ -768,7 +772,11 @@ void UInFlightEventComponent::ServerTryStartWarning()
 	}
 	const float Elapsed = static_cast<float>(GetServerNow() - InFlightEventsStartServerTime);
 	FString Why;
-	if (ServerCheckConditions(Why))
+	if (bLeverBusy)
+	{
+		Why = TEXT("a lever cycle's burst is still running");
+	}
+	if (!bLeverBusy && ServerCheckConditions(Why))
 	{
 		ServerStartWarning(*FString::Printf(TEXT("In-flight Events T+%.0f s"), Elapsed));
 		return;
@@ -776,8 +784,8 @@ void UInFlightEventComponent::ServerTryStartWarning()
 	if (Elapsed + 0.05f >= CachedTuning.BlowoutLastTrySeconds)
 	{
 		bBlowoutDue = false;
-		// Stage 9: a lever cycle's After keeps its own state (its watch shuts it when the rear door is shut)
-		if (BlowoutState.Phase != EBlowoutPhase::After)
+		// Stage 9: a lever cycle (its burst, or its After) keeps its own state (its watch shuts it when the rear door is shut)
+		if (!bLeverBusy && BlowoutState.Phase != EBlowoutPhase::After)
 		{
 			BlowoutState.Phase = EBlowoutPhase::Skipped;
 			CommitState(TEXT("checks failed"));

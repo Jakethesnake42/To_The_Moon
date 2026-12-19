@@ -1721,3 +1721,7 @@ None block the build; each has a default above.
 **Stage 8 status [19 Dec 2026]: built and tested in 2P PIE (0 lag and 200/2), retest rounds 1-9.** Known limit, left for the playtest: bags the stowaway shoves out of the rack can land under a crew member who is standing at the rack. That causes 30-60 cm client corrections at 0 lag (4 of 10 runs in rounds 8-9; none at 200/2). This is physics-netcode's area: loose bag contact with predicted players.
 
 **Stage 9 call after the economy check [Claude, 19 Dec 2026]:** the walk-up fare is a side job, like a gig. It stays at 500. The passenger vs cargo per-run band (P5c) is judged without it, and a new rule (P5d) caps what it adds at 10% of a clean run (it adds 7-8%). Cutting the fare to about 300 would keep P5c as it was, but catching a stowaway would feel much less worth it (Economy.md items 79-81).
+
+**Stage 9 calls after the review [Claude, 19 Dec 2026]:**
+- A lever or interlock burst that is still running when the run's blowout check comes due no longer drops the blowout. The check waits and retries like a failed condition, until its last try (`ServerTryStartWarning`). Built, compiled, not yet run in the editor; it's on the playtest checklist ("a pull at the scheduled blowout time").
+- The interlock pull keeps no auto cycle-in, as the spec says: the door button or the stage 11 CYCLE shuts it. A crew that leaves the rear door open can't pull again until they shut it. That is the punishment for pulling with the inner door open.
