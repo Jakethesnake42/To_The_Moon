@@ -3,7 +3,7 @@
 # company/r1_lib.sh (which installs the cargo driver and the payout/r1 helpers).
 # cap14 <name>: shots of both PIE windows to Saved/Shots/Mixed14 (waits for the files).
 # m14 <py>: run Python in the editor with mixed/ on the path (module m14probe is reloaded each call).
-M14SHOTS=/c/Users/Mulli/Projects/To_the_Moon/Saved/Shots/Mixed14; mkdir -p $M14SHOTS
+M14SHOTS=${M14SHOTS:-/c/Users/Mulli/Projects/To_the_Moon/Saved/Shots/Mixed14}; mkdir -p $M14SHOTS   # M14SHOTS=.../Mixed14b for stage 14b
 M14SRC=/c/Users/Mulli/Projects/To_the_Moon/Saved/Shots/ShipLayout/tests
 cap14() {
   rm -f "$M14SRC/${1}_both.png"; capl "$1" >/dev/null

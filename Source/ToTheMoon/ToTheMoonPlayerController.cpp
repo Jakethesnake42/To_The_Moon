@@ -2123,6 +2123,20 @@ void AToTheMoonPlayerController::ShoreStatus()
 #endif
 }
 
+void AToTheMoonPlayerController::TurnaroundStatus()
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("TurnaroundStatus"), FString());
+#endif
+}
+
+void AToTheMoonPlayerController::ShoreClockExpire()
+{
+#if !UE_BUILD_SHIPPING
+	ServerPaxCommand(TEXT("ShoreClockExpire"), FString());
+#endif
+}
+
 void AToTheMoonPlayerController::PaxBehaviour(const FString& IdAndBehaviour)
 {
 #if !UE_BUILD_SHIPPING
@@ -2281,7 +2295,12 @@ void AToTheMoonPlayerController::ServerPaxCommand_Implementation(const FString& 
 {
 #if !UE_BUILD_SHIPPING
 	TArray<FString> Lines;
-	if (UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
+	if (Command.Equals(TEXT("ShoreClockExpire"), ESearchCase::IgnoreCase) && !IsLocalController())
+	{
+		// Stage 14b: charges a fee, so the host only (a listen server's own controller is the local one)
+		Lines.Add(TEXT("host only."));
+	}
+	else if (UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
 	{
 		Passengers->RunDebugCommand(Command.Left(16), Args.Left(64), Lines);
 	}

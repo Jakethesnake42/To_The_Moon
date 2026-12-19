@@ -307,3 +307,57 @@ def track_cls(tag, cls):
             parts.append('%s %s hid=%d col=%d/%s sim=%s awake=%s at %s' % (who[0].upper(), i['name'], i['hid'], i['col'], i['qc'], i['sim'], i['awake'], _f(i['loc'])))
     gap = (locs[0] - locs[-1]).length() if len(locs) >= 2 else -1
     log('TRACKC %s %s: %s | gap %.2f cm' % (tag, cls, ' || '.join(parts), gap))
+
+
+def _hose_points(who):
+    world = d.pc(who).get_world()
+    for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor):
+        if 'FuelPumpStation' not in a.get_name():
+            continue
+        for c in a.get_components_by_class(unreal.InstancedStaticMeshComponent):
+            pts = []
+            for i in range(c.get_instance_count()):
+                t = c.get_instance_transform(i, True)
+                if isinstance(t, (tuple, list)):
+                    t = [x for x in t if isinstance(x, unreal.Transform)][0]
+                pts.append(t.translation)
+            return pts, c.is_visible() and not c.get_editor_property('bHiddenInGame') and not a.get_editor_property('bHidden')
+    return [], False
+
+
+def hosez(tag=''):
+    """The drawn depot hose on both machines: segment count, every segment's z, the lowest z, visible, and the largest
+    server-client segment gap."""
+    got = {}
+    for who in ('server', 'client'):
+        pts, vis = _hose_points(who)
+        got[who] = pts
+        zs = ' '.join('%.0f' % p.z for p in pts)
+        log('HOSEZ %s %s n=%d vis=%s minz=%.1f maxz=%.1f z: %s' % (tag, who, len(pts), vis, min([p.z for p in pts] or [0]), max([p.z for p in pts] or [0]), zs))
+    s, c = got.get('server', []), got.get('client', [])
+    if s and len(s) == len(c):
+        g = max((a - b).length() for a, b in zip(s, c))
+        log('HOSEZ %s gap max %.2f cm (first %s last %s)' % (tag, g, _f(s[0]), _f(s[-1])))
+
+
+def look_post(who='server', dist=260.0, side=0.0):
+    """Stand player who dist cm in front of the shore leave post (the lounge post, not the cabin repeater) and look at its
+    text (140 cm up), kept. Logs the post's location and its text lines."""
+    world = d.pc(who).get_world()
+    posts = [a for a in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Actor)
+             if 'ShoreLeavePost' in a.get_class().get_name() and 'Repeater' not in a.get_class().get_name()]
+    if not posts:
+        log('POST none in %s' % who)
+        return
+    a = posts[0]
+    l, f, r = a.get_actor_location(), a.get_actor_forward_vector(), a.get_actor_right_vector()
+    texts = []
+    for c in a.get_components_by_class(unreal.TextRenderComponent):
+        try:
+            texts.append('%s="%s"@%.0f vis=%s' % (c.get_name(), c.get_editor_property('text'), c.get_editor_property('relative_location').z, c.is_visible()))
+        except Exception as ex:
+            texts.append('%s ?%s' % (c.get_name(), ex))
+    log('POST %s %s at %s fwd %s | %s' % (who, a.get_name(), _f(l), _f(f), ' | '.join(texts)))
+    p = l + f * dist + r * side
+    d.teleport(who, p.x, p.y, 0.0)
+    d.look_at(who, (l.x, l.y, l.z + 140.0), True)

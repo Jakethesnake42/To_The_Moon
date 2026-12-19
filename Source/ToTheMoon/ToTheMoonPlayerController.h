@@ -438,6 +438,14 @@ public:
 	UFUNCTION(Exec)
 	void ShoreStatus();
 
+	/** Stage 14b. TurnaroundStatus: both clocks, signed or not, aboard count, the pump and the done flags (any player). */
+	UFUNCTION(Exec)
+	void TurnaroundStatus();
+
+	/** Stage 14b. ShoreClockExpire: runs out the Turnaround's shore clock now (fee once, Late back). Host only. */
+	UFUNCTION(Exec)
+	void ShoreClockExpire();
+
 	/** Stage 13. PaxBehaviour <Id|All> <Back|Engrossed|Stubborn|Asleep|Lost>: forces the roll at the horn (after the
 	 *  horn: applied now to anyone ashore). */
 	UFUNCTION(Exec)

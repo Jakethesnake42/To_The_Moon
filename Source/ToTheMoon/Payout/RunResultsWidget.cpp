@@ -544,9 +544,19 @@ void URunResultsWidget::RefreshContent()
 	}
 	if (HeaderText)
 	{
-		HeaderText->SetText(FText::Format(LOCTEXT("HeaderLine", "{0}  |  {1} run to {2}  |  Run time {3}"),
+		const FText HeaderLine = FText::Format(LOCTEXT("HeaderLine", "{0}  |  {1} run to {2}  |  Run time {3}"),
 			Summary.ContractName, UMissionDirectorComponent::GetRunTypeDisplayName(Summary.RunType), Summary.DestinationName,
-			FText::FromString(UPayoutComponent::FormatRunTime(Summary.RunTimeSeconds))));
+			FText::FromString(UPayoutComponent::FormatRunTime(Summary.RunTimeSeconds)));
+		if (Summary.RunType == EMissionRunType::Mixed)
+		{
+			// Stage 14b (Docs/MixedRuns_Plan.md, Payout): "MIXED · GIBBY'S COMBO SAVER x0.85" leads the line
+			HeaderText->SetText(FText::Format(LOCTEXT("HeaderLineMixed", "MIXED {0} GIBBY'S COMBO SAVER x{1}  |  {2}"),
+				FText::FromString(FString(TEXT("\u00B7"))), FText::FromString(FString::Printf(TEXT("%.2f"), Summary.ContractPayMultiplier)), HeaderLine));
+		}
+		else
+		{
+			HeaderText->SetText(HeaderLine);
+		}
 	}
 
 	RefreshSummaryPage(Summary);

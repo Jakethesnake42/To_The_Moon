@@ -23,7 +23,9 @@ enum class EShoreLeavePA : uint8
 	/** "All Gopher Spacelines passengers, please return to your shuttle. Now. Please." (with the horn) */
 	Recall,
 	/** "All aboard!" */
-	AllAboard
+	AllAboard,
+	/** Stage 14b: "Freight signed, folks aboard. Refuel and go!" (the Turnaround's signature came after the round-up) */
+	FreightSigned
 };
 
 /** The shore leave, replicated as one struct on the game state (every machine draws the post, the repeater and the HUD
@@ -78,6 +80,35 @@ struct FShoreLeaveNetState
 
 	UPROPERTY(BlueprintReadOnly, Category = "Shore Leave")
 	EShoreLeavePA LastPA = EShoreLeavePA::None;
+
+	// ---- Stage 14b, the Turnaround (Docs/MixedRuns_Plan.md rule 4): shore leave inside Cargo Unload owns its soft clock ----
+
+	/** Shore leave runs inside the Turnaround on its own clock (false: the Shore Leave phase timer is the clock). */
+	UPROPERTY(BlueprintReadOnly, Category = "Shore Leave")
+	bool bOwnClock = false;
+
+	/** Server world time the own clock runs out. */
+	UPROPERTY(BlueprintReadOnly, Category = "Shore Leave")
+	double ClockEndServerTime = 0.0;
+
+	/** The own clock's length (s, solo multiplier included). */
+	UPROPERTY(BlueprintReadOnly, Category = "Shore Leave")
+	float ClockSeconds = 0.0f;
+
+	/** The own clock ran out (fee charged once, Late back hit). */
+	UPROPERTY(BlueprintReadOnly, Category = "Shore Leave")
+	bool bClockExpired = false;
+
+	/** The own clock stopped ("All aboard!"): it shows ClockStoppedSecondsLeft, frozen. */
+	UPROPERTY(BlueprintReadOnly, Category = "Shore Leave")
+	bool bClockStopped = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Shore Leave")
+	float ClockStoppedSecondsLeft = 0.0f;
+
+	/** The Turnaround had nobody to send ashore: the shore half is done from the start. */
+	UPROPERTY(BlueprintReadOnly, Category = "Shore Leave")
+	bool bSkipped = false;
 };
 
 /**
@@ -117,6 +148,20 @@ public:
 	/** Any side: seconds of free time left (0 when over or not started). */
 	float GetFreeTimeLeftSeconds() const;
 
+	/** Any side, stage 14b: seconds left on shore leave's own clock in the Turnaround (negative = over; frozen once
+	 *  stopped; 0 without an own clock). */
+	float GetShoreClockSecondsLeft() const;
+
+	/** Any side, stage 14b: the Turnaround's shore half is done ("All aboard!" after the horn, or nobody to send). */
+	bool IsShoreHalfDone() const { return ShoreState.bAllAboard || ShoreState.bSkipped; }
+
+	/**
+	 *  Server, stage 14b (rule 5): in the Turnaround, moves the run on to Refuel (next tick) once both halves are done:
+	 *  the delivery receipt is frozen (signed) and the shore half is done. Called by the signature (bBySignature: the
+	 *  Gibby "Freight signed" PA when it completes the pair) and by shore leave's own "All aboard!".
+	 */
+	void TryFinishTurnaround(bool bBySignature);
+
 	/** Server: sounds the recall horn now (By null = by itself or debug). False (with OutMessage) if it cannot. */
 	bool SoundHorn(APlayerController* By, const TCHAR* Why, FString& OutMessage);
 
@@ -149,7 +194,7 @@ public:
 	static FString BuildShoreLine(const UObject* WorldContextObject);
 
 	/** Server: ShoreFree, ShoreHorn, ShoreStatus, Behaviour <Id> <Back|Engrossed|Stubborn|Asleep|Lost>, Ashore <Id|All>,
-	 *  ToShip <Id|All>. */
+	 *  ToShip <Id|All>; stage 14b TurnaroundStatus, ShoreClockExpire (the caller keeps that one to the host). */
 	void RunDebugCommand(const FString& Command, const FString& Args, TArray<FString>& OutLines);
 
 	/** Player-facing names. */
@@ -206,6 +251,15 @@ private:
 	EPassengerRoundUp RollOne(bool bAllowAsleep, bool bFetchOnly) const;
 	void CheckAllAboard();
 	void FetchAshoreByTug();
+
+	/** Server: everyone still ashore takes the Late back mood hit (a run-out shore timer or own clock). */
+	void ApplyLateBack(const TCHAR* Why);
+
+	/** Server, stage 14b: the own clock ran out (fee once, Late back). */
+	void HandleShoreClockExpired();
+
+	/** Server, stage 14b: stops the own clock with no fee (all aboard, departure). */
+	void StopShoreClock(const TCHAR* Why);
 	void PlayPA(EShoreLeavePA Line);
 
 	/** Every machine: the horn and PA lines for counter steps this machine has not played yet. */
@@ -224,8 +278,14 @@ private:
 	double NextSendTime = 0.0;
 	double LastTickTime = -1.0;
 	bool bEnded = false;
-	/** The director is in Shore Leave (set on every phase change): the tug only fetches on a departure from it. */
+	/** The director is in Shore Leave or the Turnaround (set on every phase change): the tug only fetches on a departure
+	 *  from it. */
 	bool bInShoreLeavePhase = false;
+
+	/** Stage 14b: the own clock's timer, its fee, and a queued move on to Refuel. */
+	FTimerHandle ShoreClockHandle;
+	int32 ShoreClockLateFee = 0;
+	bool bTurnaroundFinishQueued = false;
 	UPROPERTY()
 	FPassengerRunTuning CachedTuning;
 

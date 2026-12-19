@@ -433,7 +433,7 @@ void UHoseTetherComponent::EnsureHoseMesh()
 	HoseInstances = Instances;
 }
 
-float UHoseTetherComponent::TraceFloorZ(const FVector& At) const
+float UHoseTetherComponent::TraceFloorZ(const FVector& Top, float BottomZ) const
 {
 	using namespace HoseTetherLocal;
 	const UWorld* World = GetWorld();
@@ -447,8 +447,8 @@ float UHoseTetherComponent::TraceFloorZ(const FVector& At) const
 		Params.AddIgnoredActor(TetheredActor);
 	}
 	FHitResult Hit;
-	const FVector Start = At + FVector(0.f, 0.f, HoseTetherFloorTraceUpCm);
-	const FVector End = At - FVector(0.f, 0.f, HoseTetherFloorTraceDownCm);
+	const FVector Start = Top + FVector(0.f, 0.f, HoseTetherFloorTraceUpCm);
+	const FVector End(Top.X, Top.Y, FMath::Min(static_cast<double>(BottomZ), Top.Z) - HoseTetherFloorTraceDownCm);
 	if (World->LineTraceSingleByObjectType(Hit, Start, End, FCollisionObjectQueryParams(ECC_WorldStatic), Params))
 	{
 		return Hit.ImpactPoint.Z;
@@ -481,13 +481,16 @@ void UHoseTetherComponent::UpdateHoseMesh()
 	const float Slack = FMath::Max(MaxLengthCm - Distance, 0.f);
 	const float Sag = FMath::Min(FMath::Sqrt(3.f * FMath::Max(Distance, 1.f) * Slack / 8.f), 0.5f * MaxLengthCm);
 
-	// The hose lies on the floor rather than through it: a few cheap traces under the sag
+	// The hose lies on the floor rather than through it: a few cheap traces under the sag. Each goes down from the straight
+	// line between the ends, not from the sagged point: a slack 12 m hose sags up to 6 m, and a trace starting under the
+	// berth deck missed it (the depot hose hung 2.6 m below the deck, out of sight, on both machines).
 	float FloorZ[UE_ARRAY_COUNT(HoseTetherFloorSamples)];
 	const bool bTraceFloor = Sag > HoseFloorClearanceCm;
 	for (int32 Sample = 0; Sample < UE_ARRAY_COUNT(HoseTetherFloorSamples); ++Sample)
 	{
 		const float T = HoseTetherFloorSamples[Sample];
-		FloorZ[Sample] = bTraceFloor ? TraceFloorZ(Anchor + Chord * T - FVector(0.f, 0.f, 4.f * Sag * T * (1.f - T))) : -UE_BIG_NUMBER;
+		const FVector OnChord = Anchor + Chord * T;
+		FloorZ[Sample] = bTraceFloor ? TraceFloorZ(OnChord, static_cast<float>(OnChord.Z) - 4.f * Sag * T * (1.f - T)) : -UE_BIG_NUMBER;
 	}
 	auto FloorAt = [&FloorZ](float T)
 	{

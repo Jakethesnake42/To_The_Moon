@@ -68,6 +68,17 @@ public:
 	 */
 	bool RescaleTimerForCrewSize();
 
+	/**
+	 *  Stage 14b: stops the current phase's soft timer with no fee and no overtime (a signature in the Turnaround stops
+	 *  the dock clock, Docs/MixedRuns_Plan.md rule 3). The phase carries on; the clock freezes. Fails on untimed or
+	 *  already stopped phases. A timer that already ran out (fee charged) can still be stopped (its overtime freezes).
+	 */
+	bool StopPhaseTimer(const TCHAR* Why);
+
+	/** Server: the solo timer scale a timed phase starting now gets (the template's SoloTimerMultiplier with exactly one
+	 *  player, else 1). Shore leave's own clock reads it once when the Turnaround starts. */
+	float GetSoloTimerScaleNow() const { return GetTimerScaleForPhaseStart(); }
+
 	/** Runs out the current phase's timer now (debug). Fails on untimed or already expired phases. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
 	bool ForceExpireTimer();
@@ -120,6 +131,25 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Mission")
 	static FText GetPhaseDisplayName(EMissionPhase Phase);
+
+	/** The phase's name on this run: "Turnaround" for Cargo Unload on a turnaround run (rule 7), else GetPhaseDisplayName. */
+	FText GetPhaseNameForRun(EMissionPhase Phase) const;
+
+	// ---- Stage 14b, the Turnaround (Docs/MixedRuns_Plan.md): any side, from the replicated run type and phase list ----
+
+	/** The run carries passengers and runs Cargo Unload as the Turnaround: its phase list has Cargo Unload and no Shore
+	 *  Leave (shore leave runs inside Cargo Unload, with its own clock). */
+	bool IsTurnaroundRun() const;
+
+	/** IsTurnaroundRun and the current phase is Cargo Unload. */
+	bool IsTurnaround() const;
+
+	/** The run has a shore leave: a Shore Leave phase, or a turnaround run. */
+	bool RunHasShoreLeave() const;
+
+	/** Shore leave's window is the current phase: Shore Leave, or the Turnaround. The launch key departs from it, the
+	 *  pump opens with it and the tug fetches anyone left ashore when the ship departs from it. */
+	bool IsShoreLeaveWindow() const;
 
 	UFUNCTION(BlueprintPure, Category = "Mission")
 	static FText GetRunTypeDisplayName(EMissionRunType RunType);

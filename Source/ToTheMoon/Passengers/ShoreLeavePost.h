@@ -94,6 +94,11 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shore Leave Post")
 	TObjectPtr<UTextRenderComponent> ClockText;
 
+	/** Stage 14b (Should, text first): the Turnaround's dock half on mixed runs ("CARGO 2/3", then "SIGNED"), drawn on
+	 *  every machine from the replicated delivery receipt. Unused on the repeater and on runs that are not turnaround runs. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shore Leave Post")
+	TObjectPtr<UTextRenderComponent> CargoText;
+
 private:
 
 	UFUNCTION()

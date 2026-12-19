@@ -52,6 +52,9 @@ PUMP_TAIL_S = cargo.REFUEL_UNPLUG_HANG + cargo.REFUEL_DEPART_WALK
 RUN_MINUTES = {"cargo": 11.8, "passenger": 16.8, "mixed": 18.3}
 
 # The contract (Docs/MixedRuns_Plan.md, capacity): 4 passengers and 3 crates in the aft hold; solo 2 and 2.
+# --solo-full (MixedRuns_Plan economy item 9, 19 Dec 2026): until the solo contract (Should) is built, a solo player
+# gets the full contract at the Combo Saver rate with the x1.25 timers.
+SOLO_FULL = False
 CRATES = {"crew": ["Small", "Fragile", "Heavy"], "solo": ["Small", "Fragile"]}
 PAX_N = {"crew": 4, "solo": 2}
 BAGS = {"crew": ["CarryOn", "Suitcase", "Suitcase", "Trunk"], "solo": ["CarryOn", "Suitcase"]}
@@ -72,9 +75,18 @@ STRATEGIES = {
     "never buckle anyone": ({}, {"forget_buckle": 1.0, "rebuckle": 0.0}),
     "skip the straps (save boarding time)": ({"force_skip": {"straps"}}, {}),
     "depart with one passenger still ashore": ({}, {"fetch_n": 1}),
+    "keep everyone belted, horn at once (nobody ashore)": ({}, {"no_shore": True}),
+    "depart from the Turnaround without signing (tank full)": ({"depart_unsigned": "full"}, {}),
+    "depart unsigned when both halves are done (skip the pump)": ({"depart_unsigned": "now"}, {}),
     "slow and thorough (late on every clock)": ({"speed": 2.0}, {"speed": 2.0, "shore_late": 1.0}),
     "slow, and sign the unload early": ({"speed": 2.0, "sign_early_if_late": True}, {"speed": 2.0}),
 }
+# The Turnaround shortcuts (MixedRuns_Plan economy items 7 and 8): they save turnaround time, so M14 also judges them
+# per minute (the run length moves by the turnaround seconds saved against the thorough crew).
+TURNAROUND_SHORTCUTS = ("depart with one passenger still ashore", "keep everyone belted, horn at once (nobody ashore)",
+                        "depart from the Turnaround without signing (tank full)",
+                        "depart unsigned when both halves are done (skip the pump)")
+SIGN_S = 3.0          # GUESS: the walk to SIGN FOR DELIVERY on the berth and the 1 s hold, saved by not signing
 
 
 def load(m3, m4, m4f, m5):
@@ -85,11 +97,13 @@ def load(m3, m4, m4f, m5):
 
 
 def contract(players):
-    return "solo" if players == 1 else "crew"
+    return "solo" if players == 1 and not SOLO_FULL else "crew"
 
 
 def pay_mult(cfg, players):
-    return cfg["Mixed.SoloContractPayMultiplier"] if players == 1 else cfg["Mixed.ContractPayMultiplier"]
+    if players == 1 and not SOLO_FULL:
+        return cfg["Mixed.SoloContractPayMultiplier"]
+    return cfg["Mixed.ContractPayMultiplier"]
 
 
 def best_possible_net(cfg, players=2):
@@ -157,7 +171,25 @@ def stamp_of(cfg, net, best, blocked):
     return "SEE ME"
 
 
+# 14b (19 Dec 2026): the mixed template's own clocks (Data/Milestone5_Mixed.csv), read in place of the single-run rows
+# while a mixed run is played: the dock clock (Phases[CargoUnload]), the shore clock (new template fields; shore leave
+# owns it inside the Turnaround) and the pump slot (Phases[Refuel]).
+MIXED_CLOCKS = {"CargoUnloadSeconds": "Mixed.DockClockSeconds", "CargoUnloadLateFee": "Mixed.DockClockLateFee",
+                "ShoreLeaveSeconds": "Mixed.ShoreClockSeconds", "ShoreLeaveLateFee": "Mixed.ShoreClockLateFee",
+                "PumpSlotSeconds": "Mixed.PumpSlotSeconds", "PumpSlotLateFee": "Mixed.PumpSlotLateFee"}
+
+
 def mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
+    saved = {k: cfg[k] for k in MIXED_CLOCKS}
+    for k, m in MIXED_CLOCKS.items():
+        cfg[k] = cfg.get(m, cfg[k])
+    try:
+        return _mixed_run(cfg, cp, pp, players, seed_i, damage_p, plan)
+    finally:
+        cfg.update(saved)
+
+
+def _mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
     tm = cargo.timer_mult(cfg, players)
     neff = cargo.n_eff(players)
     k = contract(players)
@@ -197,7 +229,6 @@ def mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
     if "u" not in tl:                          # nobody aboard reached Shore Leave: the hold still turns round
         plan_of(list(unb))
     o = hold_run(used["u"], used["r"])         # the outcome with the hands that did the jobs
-    cb = cargo.bill(cfg, o)
     r_end = r.shore.end if r.shore else 0.0
     t_end = max(tl["u"], r_end)
     f_end = t_end + tl["refuel"] if tl["after"] else tl["f"]
@@ -210,6 +241,39 @@ def mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
         if left > 0:
             f_end = join + left * cfg["ClippedFlowLitresPerSecond"] / cfg["FullFlowLitresPerSecond"] + PUMP_TAIL_S
 
+    # --- 14b (MixedRuns_Plan, the Turnaround rules 1-3): the dock clock starts at the docking, like the shore clock, so
+    # the signature time tl["u"] (the unbuckler's late start included) is what the dock fee and Quick turnaround read;
+    # the cargo sim alone times the unload from the first hand in the hold. A signature stops the dock clock. ----------
+    slot = cfg["CargoUnloadSeconds"] * tm
+    du = cp.get("depart_unsigned")
+    pump_skip = False
+    if du:
+        # Economy item 8: depart from the Turnaround with the receipt unsigned. Crates on the pad count as Delivered,
+        # no Quick turnaround; the receipt freezes at the departure; the Refuel phase never starts (no pump slot).
+        # "full": wait for the tank and both halves; "now": go when both halves are done and bill the fuel short.
+        leave = max(t_end, f_end) if du == "full" else t_end
+        if du == "now" and f_end > t_end:
+            short = min(cargo.full_fill_litres(cfg),
+                        max(0.0, f_end - t_end - PUMP_TAIL_S) * cfg["FullFlowLitresPerSecond"])
+            if short > 0:
+                o.pumped_l = max(0.0, o.pumped_l - short)
+                o.shortfall_l += short
+            f_end = t_end
+        leave -= SIGN_S
+        o.quick_turnaround = False
+        if leave > slot and not o.unload_late:  # unsigned when the dock clock ran out: the fee, once
+            o.unload_late = True
+        t_end, f_end = leave, leave
+        pump_skip = True
+    elif tl["u"] > slot and not o.unload_late and not cp.get("sign_early_if_late"):
+        o.unload_late = True                   # signed after the dock clock ran out, counting from the docking
+        late_c = [c for c in o.crates if c.outcome == "delivered"]
+        if late_c:
+            late_c[-1].late = True             # the last crate down (approximation: one crate late)
+    if o.quick_turnaround and tl["u"] > slot - cfg["QuickTurnaroundMinSecondsLeft"]:
+        o.quick_turnaround = False
+    cb = cargo.bill(cfg, o)
+
     # --- shared phases on one clock ----------------------------------------------------------------------------------
     board_t = max(r.last_seated, (o.board_work + r.board_work) / neff) + o.board_fixed
     boarding_late = board_t > cfg["Mixed.BoardingSeconds"] * tm
@@ -217,7 +281,7 @@ def mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
     pf_t = (o.preflight_work + belts_s) / neff + o.preflight_fixed
     preflight_late = pf_t > cfg["Mixed.PreflightChecksSeconds"] * tm
     # the pump slot starts with the Refuel phase (after the turnaround); fuel pumped during the turnaround is free time
-    pump_late = f_end > t_end + cfg["PumpSlotSeconds"] * tm
+    pump_late = f_end > t_end + cfg["PumpSlotSeconds"] * tm and not pump_skip
 
     pay = (cb.pay + pb.pay) * pay_mult(cfg, players)
     bonuses = cfg["QuickTurnaroundBonus"] if o.quick_turnaround else 0.0
@@ -328,15 +392,21 @@ def main():
     ap.add_argument("--m4f", default=os.path.join(HERE, "..", "..", "Data", "Milestone4F_Damage.csv"))
     ap.add_argument("--csv", default=os.path.join(HERE, "..", "..", "Data", "Milestone5_Mixed.csv"))
     ap.add_argument("--old-layout", action="store_true", help="the 15 m ship's walks (before the 26 m layout)")
+    ap.add_argument("--cabin-rack", action="store_true", help="bags to the cabin's luggage rack (17 Dec timing; the "
+                    "rack is in the hold since 14a)")
+    ap.add_argument("--solo-full", action="store_true", help="a solo player gets the full contract (3 crates, 4 "
+                    "passengers) at the Combo Saver rate, as built until the solo contract (Should) exists")
     a = ap.parse_args()
-    pax.set_layout(old=a.old_layout)
+    pax.set_layout(old=a.old_layout, rack="cabin" if a.cabin_rack else "hold")
+    global SOLO_FULL
+    SOLO_FULL = a.solo_full
     cfg = load(a.m3, a.m4, a.m4f, a.csv)
     N, S, P = a.runs, a.seed, a.players
     damage = not a.no_damage
     best = best_possible_net(cfg, P)
     fails = []
 
-    crew_only = {"M1", "M2", "M6", "M8", "M9", "M10"}
+    crew_only = set() if SOLO_FULL else {"M1", "M2", "M6", "M8", "M9", "M10", "M14"}
 
     def check(code, ok, text):
         if P == 1 and code in crew_only:
@@ -351,6 +421,8 @@ def main():
     print(f"To the Moon - mixed run sim (milestone 5) | {N} runs | seed {S} | {P} players | damage layer "
           f"{'on' if damage else 'off'}")
     k = contract(P)
+    if P == 1 and SOLO_FULL:
+        print("Solo on the FULL contract (--solo-full): as built until the solo contract (Should) exists")
     print(f"Contract: {len(CRATES[k])} crates + {PAX_N[k]} passengers x {pay_mult(cfg, P)} | best possible net {best:.0f}{hp_txt} | "
           f"boarding {cfg['Mixed.BoardingSeconds']:.0f} s / {cfg['Mixed.BoardingLateFee']:.0f}, checks "
           f"{cfg['Mixed.PreflightChecksSeconds']:.0f} s / {cfg['Mixed.PreflightChecksLateFee']:.0f}")
@@ -390,8 +462,9 @@ def main():
               f"{single['passenger']:>6.0f} ({ppm[name]['passenger']:>4.0f}/min) | mixed {m:>6.0f} "
               f"({ppm[name]['mixed']:>4.0f}/min) | cargo + passenger {ppm[name]['sum']:>6.0f}")
 
-    print(f"\n4. Strategies: a clean {P}-player crew that always takes one shortcut\n  {'strategy':<58} {HDR}"
-          f" {'beats':>7}")
+    print(f"\n4. Strategies: a clean {P}-player crew that always takes one shortcut (per minute: the mixed run length "
+          f"{RUN_MINUTES['mixed']} min moved by the turnaround seconds saved)\n  {'strategy':<58} {HDR}"
+          f" {'beats':>7} {'turn s':>7} {'/min':>6}")
     dp = dmg.PROFILES["clean"] if damage else None
     base_rows = None
     strat = {}
@@ -403,8 +476,10 @@ def main():
             base_rows = rows
         beats = sum(b.net > a0.net for a0, b in zip(base_rows, rows)) / len(rows)
         s = summ(rows)
+        t0 = strat["thorough (do every job)"][0]["turn"] if strat else s["turn"]
+        s["ppm"] = s["mean"] / (RUN_MINUTES["mixed"] + (s["turn"] - t0) / 60.0)
         strat[name] = (s, beats)
-        print(fmt(name, s) + f" {beats:>7.1%}")
+        print(fmt(name, s) + f" {beats:>7.1%} {s['turn']:>7.0f} {s['ppm']:>6.0f}")
 
     print(f"\n5. The turnaround: split (the plan's natural split) vs together (unload, round up, refuel in turn), "
           f"clean crew\n  {'plan / players':<58} {HDR} {'beats':>7} {'turn s':>7}")
@@ -448,6 +523,12 @@ def main():
     lighten = strat["leave the Heavy AND the last passenger (lighten the load)"][0]["mean"]
     check("M10", lighten < t_mean - 1000, f"lightening the load to beat the clocks never pays ({lighten:.0f} vs "
           f"{t_mean:.0f})")
+    tp = strat["thorough (do every job)"][0]["ppm"]
+    ts = [(strat[k][0]["ppm"], strat[k][0]["mean"], k) for k in TURNAROUND_SHORTCUTS]
+    bp = max(ts)
+    check("M14", all(m < t_mean and q < tp for q, m, _ in ts),
+          f"no Turnaround shortcut pays, per run or per minute (best per minute: '{bp[2]}' {bp[0]:.0f}/min, "
+          f"{bp[1]:.0f} a run, vs thorough {tp:.0f}/min, {t_mean:.0f})")
     two, four = size[("clean", 2)], size[("clean", 4)]
     check("M11", abs(four["mean"] - two["mean"]) <= 0.05 * two["mean"],
           f"pay does not scale with crew size: 4 players earn within 5% of 2 ({four['mean']:.0f} vs {two['mean']:.0f})")

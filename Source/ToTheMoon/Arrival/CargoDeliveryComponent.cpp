@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Arrival/CargoDeliveryComponent.h"
+#include "Passengers/ShoreLeaveComponent.h"
 #include "Arrival/DeliveryZone.h"
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoCrateType.h"
@@ -645,8 +646,10 @@ bool UCargoDeliveryComponent::TrySignDelivery(APlayerController* User, const UOb
 	}
 	if (Director->GetCurrentPhase() != EMissionPhase::CargoUnload || !Delivery->Receipt.bOpen)
 	{
-		OutMessage = FString::Printf(TEXT("[Mission] Nothing to sign for: deliveries are signed during Cargo Unload (now %s)."),
-			*TTMDeliveryHelpers::DeliveryPhaseName(Director->GetCurrentPhase()));
+		OutMessage = (Director->IsTurnaround() && Delivery->Receipt.bFrozen)
+			? FString(TEXT("[Cargo] The freight is already signed for."))
+			: FString::Printf(TEXT("[Mission] Nothing to sign for: deliveries are signed during %s (now %s)."),
+				*Director->GetPhaseNameForRun(EMissionPhase::CargoUnload).ToString(), *Director->GetPhaseNameForRun(Director->GetCurrentPhase()).ToString());
 		return false;
 	}
 
@@ -654,6 +657,30 @@ bool UCargoDeliveryComponent::TrySignDelivery(APlayerController* User, const UOb
 	const int32 Undelivered = Delivery->CountStillToDeliver();
 	const APlayerState* PlayerState = User ? User->PlayerState : nullptr;
 	const FString Signer = PlayerState ? PlayerState->GetPlayerName() : FString(TEXT("the crew"));
+
+	// Stage 14b (Docs/MixedRuns_Plan.md rule 3): in the Turnaround the signature freezes the receipt and stops the dock
+	// clock (no dock fee after it) but does not end the phase: the run moves on when shore leave is done too (rule 5).
+	// The depot crew takes the delivered crates at once (Should), so the berth is clear for the round-up.
+	if (Director->IsTurnaround())
+	{
+		Delivery->PendingSignerName = Signer;
+		Delivery->FreezeReceipt(FString::Printf(TEXT("signed by %s in the Turnaround"), *Signer));
+		Delivery->PendingSignerName.Reset();
+		Director->StopPhaseTimer(TEXT("freight signed"));
+		Delivery->RemoveDeliveredCrates();
+		UE_LOG(LogArrival, Log, TEXT("%s signed for delivery in the Turnaround (%s)%s."), *Signer, Source ? Source : TEXT("?"),
+			Undelivered > 0 ? *FString::Printf(TEXT(" with %d undelivered"), Undelivered) : TEXT(""));
+		UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(WorldContextObject);
+		if (Shore)
+		{
+			Shore->TryFinishTurnaround(true);
+		}
+		const bool bShoreDone = Shore && Shore->IsShoreHalfDone();
+		OutMessage = Undelivered > 0
+			? FString::Printf(TEXT("[Cargo] Signed with %d undelivered: returned to sender.%s"), Undelivered, bShoreDone ? TEXT("") : TEXT(" Now the round-up."))
+			: FString::Printf(TEXT("[Cargo] Freight signed. %s"), bShoreDone ? TEXT("Refuel and go!") : TEXT("Now get the passengers back aboard."));
+		return true;
+	}
 
 	// The freeze reads the signer when the director leaves Cargo Unload
 	Delivery->PendingSignerName = Signer;

@@ -312,8 +312,9 @@ private:
 	void UpdateHoseMesh();
 	void EnsureHoseMesh();
 
-	/** Floor height under a point for the drawn hose (cosmetic trace; -inf if none within reach). */
-	float TraceFloorZ(const FVector& At) const;
+	/** Floor height for the drawn hose: the first static surface going down from Top to BottomZ (cosmetic trace; -inf if
+	 *  none). Top is on the straight line between the hose ends, so a deep sag below the deck still finds the deck. */
+	float TraceFloorZ(const FVector& Top, float BottomZ) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> HoseInstances;

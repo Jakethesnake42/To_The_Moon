@@ -589,6 +589,7 @@ void UPayoutComponent::BuildSummary()
 	// ---- Header (run time and crew are taken at the first build and kept: a player who drops stays on the bill) ----
 	Summary.RunType = SummaryRunType;
 	Summary.ContractName = UMissionTemplate::GetContractName(FoundTemplate, SummaryRunType);
+	Summary.ContractPayMultiplier = ContractPayMultiplier;
 	Summary.DestinationName = Template->DestinationName.IsEmpty() ? UMissionTemplate::GetDefaultDestinationName() : Template->DestinationName;
 	if (RunSummary.bBuilt)
 	{

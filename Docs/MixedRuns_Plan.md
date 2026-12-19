@@ -465,12 +465,21 @@ third card row. Nothing for 14a.
    240 / 250, Refuel 120 / 100, `ContractPayMultiplier` 0.85, Ticket Check 60 s, Cruise 120 s, In-flight Events 30 s,
    `BlowoutChance` 0.5, `StowawayCount` 0, the 4-passenger roster with `FreightId` on P-02. After 14b: the shore clock
    300 / 200 as template fields, no ShoreLeave phase. Confirm against `Data/Milestone5_Mixed.csv`.
+   **Checked [economy, 19 Dec 2026]:** every 14a number matches. The CSV now holds the whole clock set
+   (`Mixed.DockClock*`, `Mixed.ShoreClock*` = `UMissionTemplate::ShoreClockSeconds` 300 / `ShoreClockLateFee` 200,
+   `Mixed.PumpSlot*`). The measured NET 4,362 is the sim's best possible net (4,162) plus one 200 bonus. `FreightId`
+   waits for 14c.
 2. **Boarding 220 s with the rack in the hold.** The CSV note assumes the cabin rack; the bag walk is shorter now. Re-run
    and keep 220 or go back to 210.
+   **Kept 220 s [economy, 19 Dec 2026]:** the hold rack saves about 2 s a bag. A pair is late 0.1% / 4.2% / 16.6%
+   (clean / sloppy / chaotic) at 220 s, the 15 m ship's 210 s feel; at 210 s it would be 0.1% / 5.9% / 20.8%.
 3. **The crate cap: 3 for the first playable** (decided here, your recommendation). No change.
 4. **The Turnaround as specced:** the shore clock starts at the Turnaround start (not at the first passenger out), the
    dock fee stops at the signature, the Refuel slot starts after both halves. Check `mixed_sim.py` models these and M7
    still holds.
+   **Checked [economy, 19 Dec 2026]:** the sim plays all three. The dock fee and Quick turnaround now read the
+   signature time from the docking (a chaotic pair is late at the dock clock 4%, was 3%; nothing else moves). M7
+   holds: a pair is late at boarding 0 / 4 / 17% and at the checks 1 / 13 / 33%.
 5. **The fretter (14c):** add CSV rows for the worry (-1 per 5 s, cap -15 a trip), the intact delivery (+10), the
    Furious set to 0 on a bad receipt, the 50% once-a-flight roll, the 20 s ignore time and the 30 s cooldown. Price the
    fret trips (served want +15 or the worry) in the sim and check M3 and M4.
@@ -479,10 +488,30 @@ third card row. Nothing for 14a.
 7. **Shortcut: the horn with nobody ashore.** A crew can leave everyone belted and sound the horn early, skipping the
    round-up and the free-time mood. Check it never beats doing shore leave (M8-M10). If it does, tell game-designer; the
    fix would be a mood hit for passengers denied shore leave, not a fee.
+   **Checked [economy, 19 Dec 2026]: it never pays for 2-4 players.**
+   - Per run: -92 at 2 players, -86 at 4.
+   - Per minute: 229 against 230 at 2 players, 228 against 231 at 4. On a 4-player passenger run it is a tie (+0.3 a
+     minute).
+   - It also loses on the 2 + 2 solo contract.
+   - It pays only for a solo player on the full contract (+128; see item 9).
+
+   No fix needed now. If playtests show full crews skipping shore leave, a -5 "denied shore leave" mood makes it lose
+   clearly (-173 a run, -7 a minute). New rule M14.
 8. **Shortcut: depart from the Turnaround without signing** (crates on the pad count as Delivered, no Quick turnaround).
    Check it never pays.
+   **Checked [economy, 19 Dec 2026]: it never pays.**
+   - With the tank full: -133 a run, the Quick turnaround it can't earn.
+   - Before the pump is done: -1,239 at 2 players (emergency fuel), -153 at 4.
+
+   Keep Quick turnaround tied to a signature.
 9. **Solo:** until the solo contract (Should) is built, a solo player gets the full contract at x0.85 with x1.25 timers.
    Sim that case and say whether it is acceptable for playtests.
+   **Checked [economy, 19 Dec 2026]: acceptable for internal playtests only.**
+   - A clean solo nets 3,599: 85% of a pair, and the best solo pay per minute (197).
+   - It is late at boarding in 99% of runs and at the shore clock in 76%.
+   - Keeping everyone belted pays +128 (beats doing shore leave in 77% of runs).
+
+   Build the solo contract (Should) before outside playtests.
 10. **CSV wording:** `OversizeBagFee` "paid when it reaches the pick-up pallet" reads "the DELIVERIES pad" for 14d.
 
 ## Build stages (milestone 5, one PR each)
@@ -531,6 +560,31 @@ Try to break it:
 - [ ] Leave a bag on the hold floor and the straps unsigned: no "Load shifted" fee for the bag.
 - [ ] Hold a crate in hand and run `MissionStart Passenger`: the crate is released and held out, the player's hands are empty, no stuck carry.
 - [ ] A client disconnects holding a crate during a mixed run: no crash, the crate comes back at the next MissionStart.
+
+#### Playtest checklist (stage 14b, reviewer-qa, 19 Dec 2026)
+
+Solo:
+- [ ] Mixed run to the depot: the phase reads Turnaround, HUD `dock ... | shore ...`. Sign first: dock reads SIGNED and stays frozen, shore carries on; the run waits. Then horn and round-up: "Freight signed, folks aboard. Refuel and go!" (not "All aboard!") and the phase goes to Refuel once.
+- [ ] Round-up first, sign last: "All aboard!", the shore clock stops, the signature moves on.
+- [ ] Let the dock clock run out, then sign: the dock fee is charged once and nothing more after the signature. Let the shore clock run out: "Shore leave ran over" once.
+- [ ] A mixed run with no passengers aboard (all left at the gate): the signature alone moves the run on.
+- [ ] Depart (key) from the Turnaround unsigned and with a passenger ashore: the prompt names the reason, the tug fetches them, the statement has the crates on the pad as delivered and the rest as undelivered.
+- [ ] Passenger run and Cargo run still run as before (Shore Leave phase and Cargo Unload phase, no Turnaround).
+
+Two players:
+- [ ] One signs while the other sounds the horn in the same second: one move to Refuel, no skipped phase.
+- [ ] A late joiner in the Turnaround sees both clocks and SIGNED with the right values.
+
+With lag:
+- [ ] Sign and "All aboard!" at the same instant from two machines: one advance.
+- [ ] The client's depart prompt names the same reason as the host's.
+
+Try to break it:
+- [ ] Sign, then drag a crate off the pad: no change to the pay.
+- [ ] Sign twice, hold the key during the finish tick, `MissionJump Payout` right after signing.
+- [ ] Sound the horn with nobody ashore, depart with a stowaway-free empty ship.
+- [ ] Lever with the inner door sealed and strapped crates, a clamped nozzle and racked bags: strapped and clamped stay, loose ones go. A blowout with bulkhead A shut on a mixed run: what the rack loses is what you expect to pay.
+- [ ] The depot hose with the nozzle plugged and a slack hose: it lies on the deck on both machines.
 
 #### 14a code, as built (gameplay-coder, 19 Dec 2026; DebugGame builds, the Editor target is next)
 
@@ -651,6 +705,89 @@ depot nozzle no longer falls (hidden crates stay net relevant). Open after 14a, 
   sticks together against one that splits (log both Turnaround times). Lag 200 ms / 2%: both clocks agree on both screens
   within a second. Late join mid-Turnaround: the joiner sees both clocks and the post. 4-player PIE once (two unload, one
   rounds up, one refuels) if the machine runs it.
+
+#### 14b code, as built (gameplay-coder, 19 Dec 2026; DebugGame builds, the Editor target is next)
+
+No new `EMissionPhase`: a mixed run runs `CargoUnload` as the Turnaround and lists no `ShoreLeave` (the recommended
+route above). What changed, and which machine runs it:
+- **The helper (any machine, from the replicated run type, phase and phase list)** on `UMissionDirectorComponent`:
+  `IsTurnaroundRun()` (not a Cargo run, the list has Cargo Unload and no Shore Leave), `IsTurnaround()` (that, and the
+  phase is Cargo Unload), `RunHasShoreLeave()` (a Shore Leave phase or a turnaround run), `IsShoreLeaveWindow()` (Shore
+  Leave or the Turnaround: where the pump opens, the key departs and the tug fetches), `GetPhaseNameForRun()`
+  ("Turnaround" for Cargo Unload on a turnaround run, rule 7). "Both halves done" lives in shore leave
+  (`UShoreLeaveComponent::TryFinishTurnaround`, server), called by the signature and by "All aboard!".
+- **The director's stop hook (server, replicated)** `StopPhaseTimer(Why)`: clears the soft timer with no fee and no
+  overtime; `FMissionPhaseState` gains `bTimerStopped` and `TimerStoppedSecondsLeft` (the clock shows the frozen value;
+  cleared on every phase entry). `ForceExpireTimer` (MissionExpire) refuses a stopped timer. The late fee's reason uses
+  the run's name ("Late: Turnaround").
+- **Rule 1, start (server).** Shore leave starts when the Turnaround starts, exactly as stage 13 (belt sign, Welcome PA,
+  sends, free time). Its own clock starts with it: `UMissionTemplate::ShoreClockSeconds` (300) x the solo multiplier,
+  read once (`GetSoloTimerScaleNow`, the value the director gave the dock clock). The pump opens (`RefuelComponent`, the
+  same rule as Shore Leave: only on runs whose list has Refuel). With nobody to send ashore, the shore half is done at
+  once (`bSkipped`) and the signature alone moves the run on.
+- **Rule 3, signing in the Turnaround (server).** `TrySignDelivery` freezes the receipt at once (the signer's name, "signed
+  by Pat in the Turnaround"), stops the dock clock (`StopPhaseTimer`: no dock fee after it), and the depot crew takes the
+  delivered crates at the signature (Should; `RemoveDeliveredCrates`, through `RemoveDeliveredCrate` and so `ResetCrate`,
+  once per mission as before). The phase does not end. Signing again says "The freight is already signed for." (button
+  refusal and message).
+- **Rule 4, the shore clock (server, replicated in `FShoreLeaveNetState`:** `bOwnClock`, `ClockEndServerTime`,
+  `ClockSeconds`, `bClockExpired`, `bClockStopped`, `ClockStoppedSecondsLeft`, `bSkipped`). Runs out: one fee of
+  `ShoreClockLateFee` (200, "Shore leave ran over", Late fees; never twice a mission) and the Late back hit to everyone
+  ashore (the stage 13 code, now `ApplyLateBack`). It stops at "All aboard!", on leaving the Turnaround by any route
+  and on departure.
+- **Rule 5, the end (server).** When the receipt is frozen and the shore half is done (all aboard after the horn, or
+  nobody to send), the director advances to Refuel on the next tick (guarded by the phase serial). If the signature came
+  second, Gibby's PA says "Freight signed, folks aboard. Refuel and go!" (new `EShoreLeavePA::FreightSigned`); if the
+  round-up came second, the usual "All aboard!". The pump stays open into Refuel.
+- **Rule 6, departing (server).** The launch key departs in the Turnaround (`IsShoreLeaveWindow`): a jump to Payout, the
+  receipt freezes on the phase change (anything not on the pad is Undelivered), the tug fetches anyone ashore (400 each,
+  recorded under Shore Leave as before), the refuel closes and bills. In the Turnaround the not-ready reasons go crew
+  outside, passengers ashore, delivery not signed, tank, hose (Shore Leave and Refuel keep their stage 13 order).
+- **Rule 7, names (every machine).** Mission line, Next step, the sign button's refusal, the launch key's refusal and the
+  depart refusal say Turnaround.
+- **The HUD (every machine, from replicated state).** Mission line: `Mixed run | Phase 8/10: Turnaround | dock 1:42 |
+  shore 3:12 | Fees: 0`; dock reads `SIGNED` or `OVERTIME +0:12`, shore `DONE` or `OVER +0:20`. Next step lines: the dock
+  half ("Turnaround: 2 crates to the DELIVERIES pad, then hold E on SIGN FOR DELIVERY at the depot desk (1:42)", then
+  "Turnaround: freight signed. Help with the round-up"), the shore half ("Shore leave: unbuckle 2 passengers (hold E on
+  their seat) | free time 0:41 | 2 ashore (3:12)", then the round-up line with the shore clock, then "Shore leave: all
+  aboard (4/4)"), and the pump ("The pump is open (tank 40%): nozzle into the fuel port, hold E on the pump handle").
+- **The post's CARGO line (Should, every machine).** A third text line on the lounge post (`CargoText`, under the clock
+  line, 140 cm up): `CARGO 2/3` while the receipt is open, `SIGNED` after. Only on turnaround runs; never on the cabin
+  repeater. Text only (no card row yet). The post now shows on any run with a shore leave (`RunHasShoreLeave`).
+- **The results header (every machine, from the replicated summary).** `FRunSummary::ContractPayMultiplier` (new, set by
+  the payout); on a Mixed run the header leads with `MIXED · GIBBY'S COMBO SAVER x0.85  |  Depot Combo 001  |  Mixed run
+  to ...`.
+- **`MakeDefaultPhases(Mixed)`** drops Shore Leave: 10 phases (Boarding, Pre-flight, Launch, Ticket Check, Cruise,
+  In-flight Events, Arrival, Cargo Unload, Refuel, Payout). Passenger runs keep Shore Leave as its own phase; Cargo runs
+  are unchanged.
+- **Debug (not in Shipping).** `TurnaroundStatus` (any player): `Turnaround | dock 2/3 1:42 | aboard 1/4 free 0:41 |
+  shore 3:12 | pump open 64% | done: freight no, shore no`. `ShoreClockExpire` (host only): runs the shore clock out now
+  (fee once; a second call says it already ran out). Both print with the `[Cabin] Pax...` prefix (they ride the pax
+  command RPC). `MissionJump CargoUnload` on a Mixed run starts the Turnaround.
+- **Not built:** the solo contract (skipped by request). The shore clock does not rescale when a player joins or leaves
+  mid-Turnaround (the plan says read once); the dock clock does (the director's existing crew-size rescale).
+- **The lever burst (physics-netcode, server) [Claude, 19 Dec 2026]:** the whole-hold pull (`HoldBurstFarScale` 1.0,
+  `HoldBurstGripRelief` 1.0 on `AShipInteriorVolume`'s Draft Tuning) runs only during a jettison burst (the Express
+  Disembarkation lever, `UInFlightEventComponent::IsJettisonSource`) and only on bodies in the hold. A pre-flight pop or
+  an event blowout keeps the old distance fade, bulkhead A shut or not.
+- **Racked bags (physics-netcode, server) [Claude, 19 Dec 2026]:** a bag in the LUGGAGE rack (`AHoldVolume::IsRackedBag`)
+  is never pulled by any burst; a bag on the hold floor goes with the lever like a loose crate.
+
+**`DA_Mission_Mixed` changes for editor-operator (14b):**
+
+| Field | Value | Note |
+| --- | --- | --- |
+| Phases[8] Shore Leave | **remove it** | 10 phases: ... Arrival, Cargo Unload, Refuel, Payout. With it left in, the run plays as two phases one after the other (no Turnaround) |
+| Shore Clock Seconds (Mission, Passengers) | 300 | New field; CSV `Shore.ShoreLeaveSeconds` |
+| Shore Clock Late Fee (Mission, Passengers) | 200 | New field; CSV `Shore.ShoreLeaveLateFee` |
+| Cargo Unload | 240, 250, auto 0 | Unchanged: it is the dock clock |
+
+**14b result (19 Dec 2026, Claude):** 2-4 player editor rounds pass: Turnaround runs 1-5 (split pair 219 s against 264 s together), clocks within 1 s at 200 ms / 2%, late join, 4 players, cargo NET 2,850 and the Passenger run's Shore Leave phase unchanged. The depot hose lies on the berth deck. The Lvl_PassengerRun cargo `HoldVolume` now reaches the inner door (y -413 to -1600). The lever jettison now clears the whole hold for light items (C-03 from every spot by the rack, the floor bag), racked bags and strapped crates stay, and events and pops keep the old faded pull. **Merged with these open, for a physics follow-up [Claude, 19 Dec 2026]:**
+- Heavy items still can stay aboard on a lever pull: C-04 (120 kg) jams 33-75 cm aft of strapped C-01, and the unclamped cart ricochets to the port hull at (-137,-891).
+- The Lvl_CargoRun lever now loses C-02 in 1.38 s (0.7 s before steering), still inside the 3 s burst.
+- Client in-flight snaps of 18-20 cm on two jettison runs (C-03 at x 64; at 100 ms lag).
+- The post's use prompt ("Sound the recall horn") covers the CARGO / SIGNED line at 150 cm head-on.
+- Lvl_CargoRun's `HoldVolume` has the same inner-door gap (y -450 to -1360); stretch it like Lvl_PassengerRun's.
 
 ### 14c. The passenger with freight (Must)
 

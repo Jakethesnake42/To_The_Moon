@@ -275,6 +275,11 @@ struct FRunSummary
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	FText ContractName;
 
+	/** Stage 14b: the contract pay multiplier this run paid (0.85 on a Mixed run, Gibby's Combo Saver; 1 otherwise). The
+	 *  results header shows it on Mixed runs. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	float ContractPayMultiplier = 1.0f;
+
 	/** "Gibby's Orbital Depot". */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	FText DestinationName;

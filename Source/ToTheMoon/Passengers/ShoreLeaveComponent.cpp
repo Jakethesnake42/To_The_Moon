@@ -6,6 +6,8 @@
 #include "Passengers/PassengerPoints.h"
 #include "Passengers/PassengerSeat.h"
 #include "Passengers/ShoreLeavePost.h"
+#include "Arrival/ArrivalTypes.h"
+#include "Arrival/CargoDeliveryComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Docking/DockingControlComponent.h"
 #include "EVA/EvaAirlock.h"
@@ -15,6 +17,8 @@
 #include "Mission/MissionTemplate.h"
 #include "Preflight/HoldDoor.h"
 #include "Preflight/ShipMotionBridge.h"
+#include "Refuel/RefuelComponent.h"
+#include "Refuel/RefuelTypes.h"
 #include "ToTheMoonGameMode.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -267,6 +271,9 @@ void UShoreLeaveComponent::PlayCues()
 			case EShoreLeavePA::AllAboard:
 				Line = LOCTEXT("PAAllAboard", "All aboard!");
 				break;
+			case EShoreLeavePA::FreightSigned:
+				Line = LOCTEXT("PAFreightSigned", "Freight signed, folks aboard. Refuel and go!");
+				break;
 			default:
 				break;
 			}
@@ -299,6 +306,19 @@ float UShoreLeaveComponent::GetFreeTimeLeftSeconds() const
 	return static_cast<float>(FMath::Max(0.0, ShoreState.FreeTimeEndServerTime - Now));
 }
 
+float UShoreLeaveComponent::GetShoreClockSecondsLeft() const
+{
+	if (!ShoreState.bOwnClock)
+	{
+		return 0.0f;
+	}
+	if (ShoreState.bClockStopped)
+	{
+		return ShoreState.ClockStoppedSecondsLeft;
+	}
+	return static_cast<float>(ShoreState.ClockEndServerTime - TTMShoreLeaveLocal::ShoreServerNow(this));
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Server: mission flow
 
@@ -312,9 +332,12 @@ void UShoreLeaveComponent::ResetShoreLeave(const TCHAR* Why)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(TickTimerHandle);
+		World->GetTimerManager().ClearTimer(ShoreClockHandle);
 	}
 	const bool bWasActive = ShoreState.bActive;
 	ShoreState = FShoreLeaveNetState();
+	ShoreClockLateFee = 0;
+	bTurnaroundFinishQueued = false;
 	ShownHornCount = 0;
 	ShownPACount = 0;
 	NextSendTime = 0.0;
@@ -336,11 +359,13 @@ void UShoreLeaveComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPh
 		return;
 	}
 
-	// Own flag, never OldPhase (Docs/Gotchas.md): departing from Shore Leave is the only route that leaves anyone ashore
+	// Own flag, never OldPhase (Docs/Gotchas.md): departing from Shore Leave (or the Turnaround, stage 14b, where shore
+	// leave runs inside Cargo Unload) is the only route that leaves anyone ashore
+	const UMissionDirectorComponent* PhaseDirector = UMissionDirectorComponent::Get(this);
 	const bool bWasShoreLeavePhase = bInShoreLeavePhase;
-	bInShoreLeavePhase = NewPhase == EMissionPhase::ShoreLeave;
+	bInShoreLeavePhase = PhaseDirector && PhaseDirector->IsShoreLeaveWindow();
 
-	if (NewPhase == EMissionPhase::ShoreLeave && !ShoreState.bActive && !bEnded)
+	if (bInShoreLeavePhase && !ShoreState.bActive && !ShoreState.bSkipped && !bEnded)
 	{
 		// F7: a refused berth jumps to Payout and never gets here; a debug jump onto a refused berth is refused too
 		if (UDockingControlComponent::IsBerthRefused(this))
@@ -350,6 +375,13 @@ void UShoreLeaveComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPh
 		}
 		StartShoreLeave();
 		return;
+	}
+
+	// Stage 14b: the shore clock belongs to the Turnaround, as the phase timer belongs to Shore Leave; leaving it by any
+	// route (a debug advance included) stops it with no fee
+	if (bWasShoreLeavePhase && !bInShoreLeavePhase)
+	{
+		StopShoreClock(TEXT("left the Turnaround"));
 	}
 
 	// Departure: the tug fetches anyone still ashore, but only when the ship departs from Shore Leave itself. After
@@ -364,9 +396,11 @@ void UShoreLeaveComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPh
 		{
 			UE_LOG(LogPassengers, Log, TEXT("Shore leave: departed from a later phase; no tug fetch."));
 		}
+		StopShoreClock(TEXT("departure"));
 		if (UWorld* World = GetWorld())
 		{
 			World->GetTimerManager().ClearTimer(TickTimerHandle);
+			World->GetTimerManager().ClearTimer(ShoreClockHandle);
 		}
 		ShoreState.bActive = false;
 		bEnded = true;
@@ -380,6 +414,16 @@ void UShoreLeaveComponent::StartShoreLeave()
 	UWorld* World = GetWorld();
 	TArray<APassengerCharacter*> ShorePassengers;
 	GetShorePassengers(ShorePassengers);
+	const UMissionDirectorComponent* StartDirector = UMissionDirectorComponent::Get(this);
+	if (World && ShorePassengers.Num() == 0 && StartDirector && StartDirector->IsTurnaround())
+	{
+		// Stage 14b: the shore half of the Turnaround is done from the start; the signature alone moves the run on
+		ShoreState.bSkipped = true;
+		MarkChanged();
+		UE_LOG(LogPassengers, Log, TEXT("Shore leave (Turnaround): nobody to send ashore; the freight signature moves the run on."));
+		TryFinishTurnaround(false);
+		return;
+	}
 	if (!World || ShorePassengers.Num() == 0)
 	{
 		// Nobody to send ashore: on to Refuel (next tick, not inside the director's phase broadcast)
@@ -408,6 +452,20 @@ void UShoreLeaveComponent::StartShoreLeave()
 	ShoreState.FreeTimeSeconds = GetTuning().FreeTimeSeconds;
 	NextSendTime = 0.0;
 	LastTickTime = -1.0;
+
+	// Stage 14b (rule 1 and 4): in the Turnaround shore leave owns its soft clock, started with the dock clock; the solo
+	// multiplier is read once, here, as the director reads it for the dock clock
+	if (Director && Director->IsTurnaround() && Template)
+	{
+		const float Scale = Director->GetSoloTimerScaleNow();
+		ShoreState.bOwnClock = true;
+		ShoreState.ClockSeconds = FMath::Max(1.0f, Template->ShoreClockSeconds * Scale);
+		ShoreState.ClockEndServerTime = TTMShoreLeaveLocal::ShoreServerNow(this) + ShoreState.ClockSeconds;
+		ShoreClockLateFee = FMath::Max(0, Template->ShoreClockLateFee);
+		World->GetTimerManager().SetTimer(ShoreClockHandle, this, &UShoreLeaveComponent::HandleShoreClockExpired, ShoreState.ClockSeconds, false);
+		UE_LOG(LogPassengers, Log, TEXT("Turnaround: the shore clock runs %.0f s%s (fee %d when it runs out)."), ShoreState.ClockSeconds,
+			FMath::IsNearlyEqual(Scale, 1.0f) ? TEXT("") : *FString::Printf(TEXT(", solo x%.2f"), Scale), ShoreClockLateFee);
+	}
 
 	ShoreState.PassengerCount = static_cast<uint8>(FMath::Min(ShorePassengers.Num(), 255));
 
@@ -881,12 +939,110 @@ void UShoreLeaveComponent::CheckAllAboard()
 	MarkChanged();
 	PlayPA(EShoreLeavePA::AllAboard);
 	UE_LOG(LogPassengers, Log, TEXT("Shore leave: all aboard (%d/%d)."), ShoreState.AboardCount, ShoreState.PassengerCount);
+	StopShoreClock(TEXT("all aboard"));
 
 	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
 	if (Director && Director->GetCurrentPhase() == EMissionPhase::ShoreLeave)
 	{
 		Director->AdvancePhase();
 	}
+	else if (Director && Director->IsTurnaround())
+	{
+		// Stage 14b: the shore half is done; the run moves on once the freight is signed too
+		TryFinishTurnaround(false);
+	}
+}
+
+void UShoreLeaveComponent::TryFinishTurnaround(bool bBySignature)
+{
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	UWorld* World = GetWorld();
+	if (!HasServerAuthority() || !World || !Director || !Director->IsTurnaround())
+	{
+		return;
+	}
+
+	const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(this);
+	const bool bSigned = Delivery && Delivery->GetReceipt().bFrozen;
+	const bool bShoreDone = IsShoreHalfDone();
+	if (!bSigned || !bShoreDone)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("Turnaround: %s; waiting for %s."), bSigned ? TEXT("freight signed") : TEXT("shore leave done"),
+			bSigned ? TEXT("shore leave (all aboard after the horn)") : TEXT("the freight signature"));
+		return;
+	}
+	if (bTurnaroundFinishQueued)
+	{
+		return;
+	}
+	bTurnaroundFinishQueued = true;
+
+	// Rule 5: the signature came second, so Gibby says so instead of a second "All aboard!"
+	if (bBySignature)
+	{
+		PlayPA(EShoreLeavePA::FreightSigned);
+	}
+	const double Elapsed = TTMShoreLeaveLocal::ShoreServerNow(this) - Director->GetPhaseState().PhaseStartServerTime;
+	UE_LOG(LogPassengers, Log, TEXT("Turnaround done after %.0f s (freight signed and everyone aboard; %s came last): on to Refuel."),
+		Elapsed, bBySignature ? TEXT("the signature") : TEXT("the round-up"));
+
+	// Next tick: never inside a sign or phase broadcast; a stale call never moves a later phase on
+	const int32 Serial = Director->GetPhaseState().PhaseSerial;
+	World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this, Serial]()
+	{
+		bTurnaroundFinishQueued = false;
+		UMissionDirectorComponent* QueuedDirector = UMissionDirectorComponent::Get(this);
+		if (QueuedDirector && QueuedDirector->GetPhaseState().PhaseSerial == Serial && QueuedDirector->IsTurnaround())
+		{
+			QueuedDirector->AdvancePhase();
+		}
+	}));
+}
+
+void UShoreLeaveComponent::HandleShoreClockExpired()
+{
+	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (!HasServerAuthority() || !ShoreState.bActive || !ShoreState.bOwnClock || ShoreState.bClockExpired || ShoreState.bClockStopped)
+	{
+		return;
+	}
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(ShoreClockHandle);
+	}
+	ShoreState.bClockExpired = true;
+	MarkChanged();
+
+	// Rule 4: one fee, once a mission (the ledger is the record, as for the director's late fees)
+	const FText Reason = LOCTEXT("FeeShoreRanOver", "Shore leave ran over");
+	const bool bAlreadyFined = Director && Director->GetFeeLedger().ContainsByPredicate([&Reason](const FMissionFeeEntry& Fee)
+	{
+		return Fee.Category == EMissionFeeCategory::LateFees && Fee.Reason.EqualTo(Reason);
+	});
+	if (Director && ShoreClockLateFee > 0 && !bAlreadyFined)
+	{
+		Director->RecordFee(EMissionPhase::ShoreLeave, Reason, ShoreClockLateFee, EMissionFeeCategory::LateFees);
+	}
+	UE_LOG(LogPassengers, Log, TEXT("Turnaround: the shore clock ran out (fee %d%s)."), ShoreClockLateFee, bAlreadyFined ? TEXT(", already charged") : TEXT(""));
+	ApplyLateBack(TEXT("shore clock"));
+}
+
+void UShoreLeaveComponent::StopShoreClock(const TCHAR* Why)
+{
+	if (!ShoreState.bOwnClock || ShoreState.bClockStopped)
+	{
+		return;
+	}
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(ShoreClockHandle);
+	}
+	ShoreState.ClockStoppedSecondsLeft = GetShoreClockSecondsLeft();
+	ShoreState.bClockStopped = true;
+	MarkChanged();
+	const float Left = ShoreState.ClockStoppedSecondsLeft;
+	UE_LOG(LogPassengers, Log, TEXT("Turnaround: the shore clock stopped (%s) %s."), Why,
+		Left >= 0.0f ? *FString::Printf(TEXT("with %.0f s left"), Left) : *FString::Printf(TEXT("after running over by %.0f s"), -Left));
 }
 
 void UShoreLeaveComponent::HandleTimerExpired(EMissionPhase Phase)
@@ -897,6 +1053,11 @@ void UShoreLeaveComponent::HandleTimerExpired(EMissionPhase Phase)
 	}
 
 	// The director charges the one-off late fee; everyone still ashore takes the Late back hit
+	ApplyLateBack(TEXT("Shore Leave timer"));
+}
+
+void UShoreLeaveComponent::ApplyLateBack(const TCHAR* Why)
+{
 	TArray<APassengerCharacter*> ShorePassengers;
 	GetShorePassengers(ShorePassengers);
 	TArray<FString> Names;
@@ -909,7 +1070,7 @@ void UShoreLeaveComponent::HandleTimerExpired(EMissionPhase Phase)
 			Names.Add(Passenger->GetNetState().ShortName);
 		}
 	}
-	UE_LOG(LogPassengers, Log, TEXT("Shore leave timer ran out: late back %s."), Names.Num() > 0 ? *FString::Join(Names, TEXT(", ")) : TEXT("nobody"));
+	UE_LOG(LogPassengers, Log, TEXT("%s ran out: late back %s."), Why, Names.Num() > 0 ? *FString::Join(Names, TEXT(", ")) : TEXT("nobody"));
 }
 
 void UShoreLeaveComponent::FetchAshoreByTug()
@@ -1011,8 +1172,8 @@ FString UShoreLeaveComponent::GetFirstPassengerAshoreName(const UObject* WorldCo
 	const UShoreLeaveComponent* Shore = Get(WorldContextObject);
 	const UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(WorldContextObject);
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
-	// Only while departing would leave them for the tug (the Shore Leave phase)
-	if (!Shore || !Shore->IsActive() || !Manifest || !Director || Director->GetCurrentPhase() != EMissionPhase::ShoreLeave)
+	// Only while departing would leave them for the tug (the Shore Leave phase, or the Turnaround: stage 14b)
+	if (!Shore || !Shore->IsActive() || !Manifest || !Director || !Director->IsShoreLeaveWindow())
 	{
 		return FString();
 	}
@@ -1085,9 +1246,17 @@ FString UShoreLeaveComponent::BuildShoreLine(const UObject* WorldContextObject)
 		}
 	}
 
-	return FString::Printf(TEXT("Shore: %s | ashore %d%s | aboard %d/%d%s"), *Free, Ashore.Num(),
+	// Stage 14b: the Turnaround's own shore clock
+	FString Clock;
+	if (State.bOwnClock)
+	{
+		const float Left = Shore->GetShoreClockSecondsLeft();
+		Clock = State.bClockExpired ? FString(TEXT(" | clock RAN OVER")) : FString::Printf(TEXT(" | clock %s%s"), *ShoreClock(Left), State.bClockStopped ? TEXT(" (stopped)") : TEXT(""));
+	}
+
+	return FString::Printf(TEXT("Shore: %s | ashore %d%s | aboard %d/%d%s%s"), *Free, Ashore.Num(),
 		Ashore.Num() > 0 ? *FString::Printf(TEXT(" (%s)"), *FString::Join(Ashore, TEXT(", "))) : TEXT(""),
-		State.AboardCount, State.PassengerCount, State.bAllAboard ? TEXT(" ALL ABOARD") : TEXT(""));
+		State.AboardCount, State.PassengerCount, State.bAllAboard ? TEXT(" ALL ABOARD") : TEXT(""), *Clock);
 }
 
 FString UShoreLeaveComponent::GetRoundUpName(EPassengerRoundUp Behaviour)
@@ -1127,7 +1296,7 @@ void UShoreLeaveComponent::RunDebugCommand(const FString& Command, const FString
 	}
 
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
-	const FString PhaseName = Director ? UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()).ToString() : FString(TEXT("none"));
+	const FString PhaseName = Director ? Director->GetPhaseNameForRun(Director->GetCurrentPhase()).ToString() : FString(TEXT("none"));
 
 	if (Command.Equals(TEXT("ShoreStatus"), ESearchCase::IgnoreCase))
 	{
@@ -1146,9 +1315,71 @@ void UShoreLeaveComponent::RunDebugCommand(const FString& Command, const FString
 		return;
 	}
 
+	if (Command.Equals(TEXT("TurnaroundStatus"), ESearchCase::IgnoreCase))
+	{
+		// Stage 14b: both halves, the pump and the done flags, on one line
+		if (!Director || !Director->IsTurnaroundRun())
+		{
+			OutLines.Add(FString::Printf(TEXT("Not a turnaround run (phase %s): the run needs Cargo Unload, no Shore Leave phase, and passengers."), *PhaseName));
+			return;
+		}
+		const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(this);
+		const FDeliveryReceiptState* Receipt = Delivery ? &Delivery->GetReceipt() : nullptr;
+		FString Dock = TEXT("dock -");
+		if (Receipt && Receipt->bFrozen)
+		{
+			Dock = FString::Printf(TEXT("dock SIGNED%s"), Receipt->SignedBy.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" by %s"), *Receipt->SignedBy));
+		}
+		else if (Receipt && Receipt->bOpen)
+		{
+			const FMissionPhaseState& PhaseNow = Director->GetPhaseState();
+			Dock = FString::Printf(TEXT("dock %d/%d %s%s"), Receipt->CountOnPad(), Receipt->CountToDeliver(),
+				*TTMShoreLeaveLocal::ShoreClock(Director->GetTimeLeftSeconds()), PhaseNow.bTimerExpired ? TEXT(" (ran out)") : TEXT(""));
+		}
+		FString ShorePart = TEXT("shore -");
+		if (ShoreState.bSkipped)
+		{
+			ShorePart = TEXT("shore: nobody to send");
+		}
+		else if (ShoreState.bActive)
+		{
+			ShorePart = FString::Printf(TEXT("aboard %d/%d %s | shore %s%s%s"), ShoreState.AboardCount, ShoreState.PassengerCount,
+				ShoreState.bHornSounded ? TEXT("RECALL") : (ShoreState.bFreeTimeStarted ? *FString::Printf(TEXT("free %s"), *TTMShoreLeaveLocal::ShoreClock(GetFreeTimeLeftSeconds())) : TEXT("free not started")),
+				*TTMShoreLeaveLocal::ShoreClock(GetShoreClockSecondsLeft()), ShoreState.bClockExpired ? TEXT(" RAN OVER") : TEXT(""),
+				ShoreState.bClockStopped ? TEXT(" (stopped)") : TEXT(""));
+		}
+		const URefuelComponent* Refuel = URefuelComponent::Get(this);
+		const FString Pump = (Refuel && Refuel->GetRefuelState().bOpen)
+			? FString::Printf(TEXT("pump open %d%%"), FMath::RoundToInt(Refuel->GetRefuelState().GetTankPercent()))
+			: FString(Refuel && Refuel->GetRefuelState().bClosed ? TEXT("pump closed") : TEXT("pump not open"));
+		OutLines.Add(FString::Printf(TEXT("%s | %s | %s | %s | done: freight %s, shore %s"),
+			*Director->GetPhaseNameForRun(Director->GetCurrentPhase()).ToString(), *Dock, *ShorePart, *Pump,
+			(Receipt && Receipt->bFrozen) ? TEXT("yes") : TEXT("no"), IsShoreHalfDone() ? TEXT("yes") : TEXT("no")));
+		return;
+	}
+
 	if (!ShoreState.bActive)
 	{
 		OutLines.Add(FString::Printf(TEXT("No shore leave running (phase %s). Dock at the depot on a passenger run, or MissionJump ShoreLeave."), *PhaseName));
+		return;
+	}
+
+	if (Command.Equals(TEXT("ShoreClockExpire"), ESearchCase::IgnoreCase))
+	{
+		if (!ShoreState.bOwnClock)
+		{
+			OutLines.Add(TEXT("No shore clock of its own: only the Turnaround has one (on a passenger run use MissionExpire in Shore Leave)."));
+			return;
+		}
+		if (ShoreState.bClockExpired || ShoreState.bClockStopped)
+		{
+			OutLines.Add(ShoreState.bClockExpired ? TEXT("The shore clock already ran out (no second fee).") : TEXT("The shore clock is stopped (all aboard)."));
+			return;
+		}
+		// Overtime counts from now
+		ShoreState.ClockEndServerTime = TTMShoreLeaveLocal::ShoreServerNow(this);
+		HandleShoreClockExpired();
+		OutLines.Add(FString::Printf(TEXT("The shore clock ran out now (fee %d, Late back for anyone ashore)."), ShoreClockLateFee));
 		return;
 	}
 

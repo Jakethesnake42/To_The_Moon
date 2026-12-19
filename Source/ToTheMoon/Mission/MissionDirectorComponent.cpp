@@ -262,7 +262,37 @@ bool UMissionDirectorComponent::ForceExpireTimer()
 		return false;
 	}
 
+	if (PhaseState.bTimerStopped)
+	{
+		UE_LOG(LogMission, Warning, TEXT("%s timer was stopped; nothing to expire."), *GetPhaseNameForRun(PhaseState.Phase).ToString());
+		return false;
+	}
+
 	return ExpireCurrentTimer(true);
+}
+
+bool UMissionDirectorComponent::StopPhaseTimer(const TCHAR* Why)
+{
+	if (!HasServerAuthority() || !IsMissionActive() || PhaseState.PhaseDuration <= 0.0f || PhaseState.bTimerStopped)
+	{
+		return false;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(PhaseTimerHandle);
+	}
+	PhaseState.TimerStoppedSecondsLeft = GetTimeLeftSeconds();
+	PhaseState.bTimerStopped = true;
+	const float StoppedLeft = PhaseState.TimerStoppedSecondsLeft;
+	UE_LOG(LogMission, Log, TEXT("%s timer stopped (%s) %s: no late fee from here on."),
+		*GetPhaseNameForRun(PhaseState.Phase).ToString(), Why ? Why : TEXT("?"),
+		StoppedLeft >= 0.0f ? *FString::Printf(TEXT("with %.0f s left"), StoppedLeft) : *FString::Printf(TEXT("after running over by %.0f s"), -StoppedLeft));
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
+	return true;
 }
 
 float UMissionDirectorComponent::GetTimerScaleForPhaseStart() const
@@ -276,7 +306,7 @@ float UMissionDirectorComponent::GetTimerScaleForPhaseStart() const
 
 bool UMissionDirectorComponent::RescaleTimerForCrewSize()
 {
-	if (!HasServerAuthority() || !IsMissionActive() || PhaseState.bTimerExpired || PhaseState.PhaseDuration <= 0.0f
+	if (!HasServerAuthority() || !IsMissionActive() || PhaseState.bTimerExpired || PhaseState.bTimerStopped || PhaseState.PhaseDuration <= 0.0f
 		|| !ActivePhases.IsValidIndex(PhaseState.PhaseIndex))
 	{
 		return false;
@@ -374,6 +404,8 @@ void UMissionDirectorComponent::EnterPhaseAtIndex(int32 Index)
 	PhaseState.PhaseDuration = Entry.TimerSeconds > 0.0f ? Entry.TimerSeconds * GetTimerScaleForPhaseStart() : 0.0f;
 	PhaseState.bTimerExpired = false;
 	PhaseState.bAutoAdvanceSuspended = false;
+	PhaseState.bTimerStopped = false;
+	PhaseState.TimerStoppedSecondsLeft = 0.0f;
 	++PhaseState.PhaseSerial;
 
 	if (World && PhaseState.PhaseDuration > 0.0f)
@@ -422,6 +454,8 @@ void UMissionDirectorComponent::CompleteMission()
 	PhaseState.PhaseDuration = 0.0f;
 	PhaseState.bTimerExpired = false;
 	PhaseState.bAutoAdvanceSuspended = false;
+	PhaseState.bTimerStopped = false;
+	PhaseState.TimerStoppedSecondsLeft = 0.0f;
 	++PhaseState.PhaseSerial;
 
 	UE_LOG(LogMission, Log, TEXT("Mission complete (%s run). Fees: %d across %d line(s)."),
@@ -483,11 +517,11 @@ bool UMissionDirectorComponent::ExpireCurrentTimer(bool bForced)
 
 	const FMissionPhaseEntry& Entry = ActivePhases[PhaseState.PhaseIndex];
 	UE_LOG(LogMission, Warning, TEXT("%s timer ran out%s. The phase carries on (soft timer)."),
-		*GetPhaseDisplayName(Entry.Phase).ToString(), bForced ? TEXT(" (forced by debug command)") : TEXT(""));
+		*GetPhaseNameForRun(Entry.Phase).ToString(), bForced ? TEXT(" (forced by debug command)") : TEXT(""));
 
 	// A phase's late fee is charged at most once per mission, even if the phase is re-entered (debug jumps).
 	// The ledger is cleared by StartMission, so it doubles as the "already fined" record.
-	const FText LateFeeReason = FText::Format(LOCTEXT("LateFeeReason", "Late: {0}"), GetPhaseDisplayName(Entry.Phase));
+	const FText LateFeeReason = FText::Format(LOCTEXT("LateFeeReason", "Late: {0}"), GetPhaseNameForRun(Entry.Phase));
 	const bool bAlreadyFined = FeeLedger.ContainsByPredicate([&Entry, &LateFeeReason](const FMissionFeeEntry& Fee)
 	{
 		return Fee.Phase == Entry.Phase && Fee.Reason.EqualTo(LateFeeReason);
@@ -593,6 +627,10 @@ float UMissionDirectorComponent::GetTimeLeftSeconds() const
 	{
 		return 0.0f;
 	}
+	if (PhaseState.bTimerStopped)
+	{
+		return PhaseState.TimerStoppedSecondsLeft;
+	}
 
 	const double Elapsed = GetServerWorldTime() - PhaseState.PhaseStartServerTime;
 	return static_cast<float>(static_cast<double>(PhaseState.PhaseDuration) - Elapsed);
@@ -613,6 +651,49 @@ float UMissionDirectorComponent::GetAutoAdvanceSecondsLeft() const
 
 	const double Elapsed = GetServerWorldTime() - PhaseState.PhaseStartServerTime;
 	return FMath::Max(0.0f, static_cast<float>(static_cast<double>(AutoSeconds) - Elapsed));
+}
+
+bool UMissionDirectorComponent::IsTurnaroundRun() const
+{
+	if (PhaseState.RunType == EMissionRunType::Cargo)
+	{
+		return false;
+	}
+	bool bHasUnload = false;
+	for (const FMissionPhaseEntry& Entry : ActivePhases)
+	{
+		if (Entry.Phase == EMissionPhase::ShoreLeave)
+		{
+			return false;
+		}
+		bHasUnload |= Entry.Phase == EMissionPhase::CargoUnload;
+	}
+	return bHasUnload;
+}
+
+bool UMissionDirectorComponent::IsTurnaround() const
+{
+	return PhaseState.Phase == EMissionPhase::CargoUnload && IsTurnaroundRun();
+}
+
+bool UMissionDirectorComponent::RunHasShoreLeave() const
+{
+	return ActivePhases.ContainsByPredicate([](const FMissionPhaseEntry& Entry) { return Entry.Phase == EMissionPhase::ShoreLeave; })
+		|| IsTurnaroundRun();
+}
+
+bool UMissionDirectorComponent::IsShoreLeaveWindow() const
+{
+	return PhaseState.Phase == EMissionPhase::ShoreLeave || IsTurnaround();
+}
+
+FText UMissionDirectorComponent::GetPhaseNameForRun(EMissionPhase Phase) const
+{
+	if (Phase == EMissionPhase::CargoUnload && IsTurnaroundRun())
+	{
+		return LOCTEXT("PhaseTurnaround", "Turnaround");
+	}
+	return GetPhaseDisplayName(Phase);
 }
 
 FText UMissionDirectorComponent::GetPhaseDisplayName(EMissionPhase Phase)

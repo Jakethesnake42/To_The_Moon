@@ -155,4 +155,13 @@ struct FMissionPhaseState
 	 *  Docs/ShipFlightDamage_Plan.md F1). Cleared on every phase entry. */
 	UPROPERTY(BlueprintReadOnly, Category = "Mission")
 	bool bAutoAdvanceSuspended = false;
+
+	/** Stage 14b: the soft timer was stopped with no fee (a signature in the Turnaround stops the dock clock). The phase
+	 *  carries on; the clock shows TimerStoppedSecondsLeft, frozen. Cleared on every phase entry. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	bool bTimerStopped = false;
+
+	/** Seconds that were left when the timer stopped (negative = it was already in overtime). */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	float TimerStoppedSecondsLeft = 0.0f;
 };

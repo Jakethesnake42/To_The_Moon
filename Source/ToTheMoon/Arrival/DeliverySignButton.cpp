@@ -24,10 +24,15 @@ namespace TTMSignButtonHelpers
 		}
 		if (Director->GetCurrentPhase() != EMissionPhase::CargoUnload)
 		{
-			return FText::Format(LOCTEXT("RefuseNotUnload", "Nothing to sign for: deliveries are signed during Cargo Unload (phase: {0})."),
-				UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()));
+			return FText::Format(LOCTEXT("RefuseNotUnload", "Nothing to sign for: deliveries are signed during {0} (phase: {1})."),
+				Director->GetPhaseNameForRun(EMissionPhase::CargoUnload), Director->GetPhaseNameForRun(Director->GetCurrentPhase()));
 		}
 		const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(WorldContextObject);
+		if (Delivery && !Delivery->IsUnloadOpen() && Delivery->GetReceipt().bFrozen)
+		{
+			// Stage 14b: signed in the Turnaround, which carries on until shore leave is done too
+			return LOCTEXT("RefuseSigned", "The freight is already signed for.");
+		}
 		if (!Delivery || !Delivery->IsUnloadOpen())
 		{
 			return LOCTEXT("RefuseNotOpen", "Nothing to sign for: the delivery receipt is not open.");
