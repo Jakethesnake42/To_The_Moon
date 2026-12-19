@@ -17,7 +17,7 @@ Engrossed, Stubborn, Asleep and Lost ones, a Back passenger may forget a hat, an
 and Delta.LateBack. Section 7 prints it at 1-4 players, with forced worst cases (passenger_run_plan says who does what).
 
 Stage 8 (Docs/PassengerExtras_Plan.md section 5): Ticket Check is 60 s of flight before Cruise, and every passenger
-run carries one stowaway (--stowaway stage8, the default: caught = seated free, missed = the security fine; stage9 adds
+run rolls StowawayChance (0.5) for one stowaway (--stowaway stage8, the default: caught = seated free, missed = the security fine; stage9 adds
 the offer). stowaway_hunt plays the punching, noticing, finding and the bolt-and-tire catch; a chase that runs into
 Cruise keeps the chaser from serving wants. Section 7b prints it.
 
@@ -93,7 +93,7 @@ STOW_NOTICE_S = (0, 40)                   # after the last punch, until someone 
 STOW_FIND_S = {"Toilet": (3, 8), "Rack": (10, 25)}   # to the spot and open it (the hold is 12 m away)
 STOW_CATCH_P = {1: 0.5, 2: 0.75, 3: 0.85, 4: 0.85}  # a Grab lands in one 8 s tired window (two can corner it)
 STOW_SEAT_S = 8                           # lead it to a free seat and buckle it
-STOWAWAY_MODE = "stage8"                  # every passenger run in run_many (--stowaway none / stage8 / stage9)
+STOWAWAY_MODE = "stage8"                  # passenger runs in run_many roll StowawayChance (0.5) (--stowaway none / stage8 / stage9)
 
 # Stage 11 on the 26 m ship (Docs/PassengerExtras_Plan.md section 4, 18 Dec 2026). The rear door is 12 m of hold behind
 # the cabin: the burst (3 s) has to carry a cabin passenger the length of the hold, the front row stays aboard, and a
@@ -815,6 +815,9 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
                 _crew_outside(cfg, p, r, c, "Consequence", rng, must_only, "pop")
 
     # --- Ticket Check (stage 8): punching and the stowaway hunt, 60 s of flight before Cruise ---------------------
+    if stow_mode == "stage8" and not p.get("force_stowaway") \
+            and rng.random("stow8.present") >= cfg["StowawayChance.Passenger"]:
+        stow_mode = "none"                    # the template's StowawayChance roll: nobody hiding this run
     if stow_mode != "none":
         r.stow = stowaway_hunt(cfg, p, players, rng)
         busy = r.stow["busy"]
@@ -1288,7 +1291,7 @@ def stow_stats(cfg, p, players, runs, seed):
     rows = []
     for i in range(runs):
         BAG_LOOSE.clear()
-        r = simulate(cfg, p, players, cargo.Dice(seed * 1_000_003 + i), stowaway="stage8")
+        r = simulate(cfg, dict(p, force_stowaway=True), players, cargo.Dice(seed * 1_000_003 + i), stowaway="stage8")
         rows.append(r.stow)
     caught = [x for x in rows if x["caught"]]
     ct = sorted(x["caught_t"] for x in caught)
@@ -1514,7 +1517,7 @@ def main():
     s8 = {}
     if not s7 and STOWAWAY_MODE != "none":
         n8 = max(1000, args.runs // 4)
-        print(f"\n7b. Stage 8: the ticket check and the stowaway, alone ({n8} runs; Ticket Check "
+        print(f"\n7b. Stage 8: the ticket check and the stowaway, alone ({n8} runs with a stowaway aboard; Ticket Check "
               f"{cfg['TicketCheckSeconds.Passenger']:.0f} s before Cruise; seconds from its start)")
         print(f"  {'crew':<14} {'found':>6} {'caught':>7} {'in TC':>6} {'median':>7} {'p90':>5} {'Cruise busy':>12}"
               f" {'mean fine':>10}")
@@ -1671,8 +1674,10 @@ def main():
             th = strat["thorough (do every job)"]["mean"]
             nl = strat["never look for the stowaway (take the security fine)"]["mean"]
             la = strat["catch the stowaway but lead it to the clamp (never seat it)"]["mean"]
-            ck.check("P22 stage 8: hunting the stowaway beats taking the fine by at least half the fine",
-                     th - nl >= 0.5 * cfg["MissedStowawayFine"], f"thorough {th:.0f} vs never look {nl:.0f} ({nl - th:+.0f})")
+            sc = cfg["StowawayChance.Passenger"]
+            ck.check("P22 stage 8: hunting the stowaway beats taking the fine by at least half the fine (per stowaway)",
+                     th - nl >= 0.5 * cfg["MissedStowawayFine"] * sc,
+                     f"thorough {th:.0f} vs never look {nl:.0f} ({nl - th:+.0f} a run, a stowaway on {sc * 100:.0f}% of runs)")
             ck.check("P22b stage 8: leading a caught stowaway to the clamp never beats seating it", la < th,
                      f"{la:.0f} vs {th:.0f} ({la - th:+.0f})")
             c8 = s8[("clean", P)]
