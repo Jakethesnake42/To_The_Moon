@@ -1,406 +1,355 @@
-# Side Gigs, Pranks and the Gibby Hotline Plan (milestone 5, stages 17-20)
+# Side Gigs and Rough-Housing Plan (milestone 5, stages 18-21)
 
-**Status (17 Dec 2026): spec only, nothing built.** Owner: game-designer. Build spec for stages 17 (side gigs), 18
-(pranks), 19 (the Gibby Hotline) and 20 (reveal and awards) of `Docs/MissionFlow_Plan.md`. Section 11 of that plan
-("Side gigs and pranks") holds Jake's decisions and stays the summary; this doc is the detail the coders build from.
-Money numbers belong to economy-designer; values here marked PLACEHOLDER are starting points for their pass. Every new
-design call is marked **[Claude, 17 Dec 2026]**, made while Jake was away; change any.
+**Status (19 Dec 2026): spec only, nothing built. Rewritten from Jake's new direction; replaces the 17 Dec version
+(Gibby's Employee Incentive Program, the Gibby Hotline, catches, prank charges).** Owner: game-designer. Build spec for
+stages 18 (rough-housing), 19 (side gig framework and the first smuggler gig), 20 (the other smuggler gigs, the
+Saboteur and the Foil) and 21 (the reveal) of `Docs/MissionFlow_Plan.md`. Stage 17 (vitals and death, which these
+need) is `Docs/Vitals_Plan.md`. Section 11 of MissionFlow is the short version. Numbers marked PLACEHOLDER are for
+economy-designer and playtest. Every design call made while Jake was away is marked **[Claude, 19 Dec 2026]**; change
+any.
 
-Jake's decisions this builds on (15 Dec 2026, MissionFlow section 11): side gigs from the start of each mission and
-from the first mission; three reward kinds (cosmetic, personal cash into a personal wallet, ship upgrade); a personal
-wallet of Gibby Bucks that only buys personal cosmetics; catching a crewmate mid-mission with a quick report that never
-takes anyone out of play; the crew wins or loses together.
+## Jake's direction (19 Dec 2026)
+
+- **Pranks are not a catch-and-reward system.** Just silly things you can do to troll your friends on the journey:
+  throw luggage or objects at another player or an NPC to ragdoll and knock them out for a second; unhook their
+  tethers.
+- **Smuggling gigs.** Each player can get a secret mission brief from a **dossier in their locker before launch**. The
+  package looks **special to its smuggler** (a sticker or a faint aura) and ordinary to everyone else. Smuggled items
+  are weapons or dangers: a **bomb**, a **gun**, a **dangerous alien animal**. Each needs **snoozing** (feed the alien,
+  delay or defuse the bomb). If the alien gets out it can eventually **open the airlock**; the crew can stop it by
+  **cycling it out of the airlock**, which fails the smuggler's gig. If the bomb goes off the gig fails and the ship
+  takes **great damage**.
+- **Saboteur gig:** more money the fewer survive, best as the **sole survivor or with one other**, NPCs included.
+- **Foil gig:** the opposite: more money the more survive.
+- **Players can die** (vitals) and **spectate** the living: `Docs/Vitals_Plan.md`.
+
+**Dropped:** "the crew wins or loses together; nothing secret can fail the mission or lose anyone for good", the
+Gibby Hotline (reports, catch windows, witnesses, fines, catcher bonus, Trainee hat), prank charges and the mischief
+kit, guess-the-gig, the team cost cap, the old stunt gigs (Joyride, Docking Photo, The Package's space chicken, Plushie
+Quota and the rest; they can come back later as light gigs if Jake wants, see "Parked").
+
+**Kept from the 17 Dec spec:** gigs handed out at the start of every mission from the very first one; a personal
+wallet of Gibby Bucks (GB) that only buys personal cosmetics (`Docs/RewardLoop_Plan.md`); owner-only replication so
+nobody's machine knows another player's gig; a reveal after the payout; the host's switch.
 
 ## Goal and player fantasy
 
-"Gibby pays you a little extra to do something a little stupid, and your crewmates are paid to snitch." Every
-mission, each player may get one secret task on a slip in their locker. It is never sabotage that can sink the run: it
-is a stunt, a favour for a shady client or a dare, with a small cost to the team at most. The others can catch you in
-the act with the Gibby Hotline. After the payout everything is revealed, with awards. Trust resets every mission.
+Everyone is on the same shuttle doing the same job, and *some* of them have a second job. The smuggler is nursing a
+ticking crate through a bumpy flight. The saboteur is quietly hoping the spacewalk goes badly. The foil is
+over-protective for reasons they can't explain. And everyone, gig or not, can bean a friend with a suitcase. The run
+is the shared job; the gigs and the rough-housing are the stories you tell after.
 
-What it adds: a private reason to do something odd in the middle of the job, a reason to watch your friends, and a
-results-screen story ("So THAT'S why you kept flying at full throttle").
+## Stage 18: rough-housing (the new pranks) [Claude, 19 Dec 2026]
 
-## Build stages (one PR each, in order)
+No kit, no charges, no catching, no rewards. These are verbs every crew member always has. The host can turn them off.
 
-| Stage | What | Scope |
-| --- | --- | --- |
-| **17. Side gigs** | The crew locker and gig slip, the wrist card, assignment rules, the gig data table, 3 starter gigs (one per reward kind), progress, the team cost line and its cap, rewards into the personal profile, the host's GIGS switch | Must (milestone 5) |
-| **18. Pranks** | The mischief kit, 2 starter pranks, charges, server validation of the anti-grief rules, one-action fixes | Should |
-| **19. The Gibby Hotline** | Wrist-card button and wall phone, catchable windows with witnesses, in-the-act catches, then evidence catches, the PA line, fines and catcher bonus, false reports and cooldown, the Trainee hat | Must if 17 ships (without catches, gigs are just objectives) |
-| **20. Reveal and awards** | The reveal page after the statement, five awards, then guess-the-gig (Could) | Must (the reveal), Should (awards), Could (guessing) |
+### Knock-outs from thrown things
 
-Smallest version worth playtesting (MissionFlow): stages 17-20 with 3 gigs, 2 pranks, in-the-act catches, the reveal.
-Evidence catches and guess-the-gig come after.
+- A thrown or flying object that hits a **crew member, passenger or stowaway** at or above a speed knocks them out.
+  Uses the built crate-knock path for passengers (`ACargoCrate::EvaluatePassengerKnock`, 300 cm/s) and extends it to
+  every grabbable prop (bags, tools, cups, the parcel, a body) and to crew.
+- **Knock-out:** a short **ragdoll**: the person goes limp, drops what they hold, flops over, and gets up after a time
+  by hit speed: **1 s** at 300-500 cm/s, **2 s** at 500-800, **3 s** above 800 PLACEHOLDER. Light things (a cup, a
+  pillow) never knock out, they just bonk (a sound and a flinch). Weight threshold: 2 kg PLACEHOLDER.
+- **No stun-lock:** after getting up, 4 s of immunity to new knock-outs (bonks still play).
+- **Passengers** knocked out lose mood as the built knock-down (-10) and complain. A stowaway knocked out is "tired"
+  (easy to catch), which is a real use.
+- **The pilot:** a seated pilot hit hard slumps for the knock-out time: hands off the yoke and throttle (the ship
+  coasts; AUTO, if on, keeps flying). They stay in the seat. Belted passengers are bonked, not knocked out.
+- **Outside:** a thrown thing that hits a spacewalker pushes them like the asteroid near miss (unbraced rail holders let
+  go). Throwing a wrench at a friend on the hull is a legitimate way to get them adrift.
+- **Never deadly by itself:** a knock-out never lowers Health. What happens to a limp body next (the open airlock, the
+  vented hold) is the physics' business.
 
-**Prerequisite [Claude, 17 Dec 2026]:** stage 17 needs a custom `AToTheMoonPlayerState` (none exists yet) and a local
-player profile save (below). Both are small and gameplay-coder adds them in stage 17.
+### Unhooking a crewmate's tether
 
-## The host switch: the Crew Notice Board
+- Outside: look at a clipped crewmate within reach and hold Use **1.5 s** (the same time as unclipping yourself):
+  "Unhook Zib's tether". Inside: hold Use on their D-ring clip point at the reel for 1.5 s: "Unclip the line on
+  reel 2".
+- The victim sees UNHOOKING on their wrist strip with who is doing it and can **struggle**: holding Brace stops it.
+  So it works on someone busy with both hands (a rivet gun, a patch) or not paying attention.
+- They are adrift with cause **Shoved** (new cause tag, like Self: no rescue bonus, the spacewalk report bills as usual).
+  The F6c beacon, tow and tug all apply; with vitals, their tank keeps draining.
 
-There is no lobby screen yet, so the setting lives in the world **[Claude, 17 Dec 2026]**: a cork **Crew Notice Board**
-in the crew quarters with a three-position rotary knob: **OFF / GIGS / GIGS + PRANKS**. Default **GIGS** (Jake: on by
-default, pranks are the host's choice). Only the host can turn it (Use; a client gets "Only the captain can change
-this. (The captain is whoever is hosting.)"). It is read at each MissionStart.
+### The rest of the rough-housing kit (each a Could, built when its system is ready)
 
-- Turning it to OFF mid-mission voids every gig in progress with no cost and empties the prank kits (anti-grief rule 7).
-  Turning it on mid-mission does nothing until the next mission.
-- When an online lobby exists, the same setting moves there; the board stays as the in-world mirror.
-- Console: `SideGigs Off|On|Pranks`.
-
-## Getting a gig
-
-- **When:** at MissionStart, before Boarding opens, the server rolls a gig for each player (rules below). Each player's
-  **crew locker** (one per player slot, in the crew quarters, name stencilled on) has a paper **gig slip** taped inside
-  the door when they have one, or a "No incentives this flight. Gibby believes in you." slip when they don't. Opening
-  the locker is a Use; the slip is readable only on the owner's screen (other players see a blank slip from behind).
-- **The wrist card:** after reading, the gig shows on the owner's **wrist card** (hold Tab to raise your wrist: a 60s
-  punch card with the gig name, the reward, and progress like `FIZZ SERVED 2/3`). Only the owner's machine draws its
-  contents; others see a crew member glancing at their watch. **[Claude, 17 Dec 2026]**
-- **Not reading the slip** doesn't matter: the gig is active from MissionStart; the slip is the reveal moment.
-
-**Assignment rules [Claude, 17 Dec 2026]:**
-1. One gig per player per mission, never more (rule 4 of MissionFlow).
-2. **Chance to get one:** solo 100% (shown openly, see Solo), 2 players **60%** each, 3-4 players **85%** each
-   (PLACEHOLDER). So in a pair "they're acting weird" is never proof.
-3. **Eligible gigs** match the run type and what is built (each gig row lists the run types and the systems it needs),
-   and the crew size (some need 2+ crew).
-4. **No repeats:** a player doesn't get the same gig twice in a row; two players don't get the same gig in one
-   mission.
-5. **Mix:** in one mission at most one gig with a team cost line per two players (so a 4-crew has at most two costly
-   gigs).
-
-## The gig data table
-
-Gigs are rows in a data table (`Data/SideGigs.csv`, imported as `DT_SideGigs`) so new gigs need no new code when they
-reuse an existing **condition type**. Columns:
-
-| Column | Meaning |
+| Verb | What it does |
 | --- | --- |
-| `Id`, `Name`, `SlipText` | `GIG_Joyride`, "Joyride", the slip's wording |
-| `Source` | `GibbyHQ`, `ShadyClient`, `Dare` (sets the slip's look: Gibby letterhead, a greasy note under the door, a scrawl) |
-| `RewardKind`, `RewardValue` | `Cosmetic` + cosmetic id, `Cash` + Gibby Bucks, `UpgradeVoucher` + count |
-| `ConditionType` | One of the condition types below |
-| `ConditionParams` | e.g. `Seconds=10;Throttle=0.95` |
-| `CatchableActions` | Which actions open a catch window (see the Hotline) |
-| `EvidenceClass` | Optional prop class that points to the owner |
-| `TeamCostLine`, `TeamCostCategory` | Optional fixed statement line added when the gig **completes** ("Fuel: unexplained burn", 100) |
-| `RunTypes`, `MinCrew`, `RequiresSystems` | Eligibility |
-| `Tone` | `Helpful`, `Neutral`, `Costly` (for the mix rule and the reveal wording) |
+| **Whoopee cushion** (from the old list) | A prop in the crew quarters: place it on any seat; the next sitter gets a noise and a camera jolt |
+| **Lamp test** (from the old list) | Flip LAMP TEST on the console: every warning lamp flashes for up to 60 s |
+| **Lock out** | Hold the inner airlock door wheel shut against a spacewalker trying to come in (they can still CYCLE from outside after 10 s) |
+| **Shove** | Push a standing crew member or passenger (a stumble, not a knock-out; reuses the built `ShoveCharacter` path from F5d); a shove into the open rear door is as bad as it sounds |
+| **Strap slacker** | Loosen a crate's tie-down one notch |
+| **Prank announcement** | Grab the PA handset and say anything (voice), or pick a silly canned line |
 
-**Condition types for the first gigs:** `PilotThrottleHeld` (seated pilot, AUTO off, throttle at or above a value for N
-cumulative seconds in Flight), `SeatedAtEvent` (seated in a given seat when an event fires, e.g. the docking clamps),
-`DeliverProp` (a given prop dropped in a given drop zone during the arrival phases, never opened), `ServeWant` (answer
-N passenger wants of a kind), `PassengerArrivesBand` (a named passenger arrives at or above a mood band), `PhotoZones`
-(photograph N distinct damaged zones), `GoAdrift` (be adrift outside once), `BringAboardProp` (a destination prop is
-aboard at departure).
+### Host switch
 
-## The gigs
+On the Crew Notice Board in the crew quarters (the rotary knob from the old spec), three settings: **GIGS OFF**,
+**GIGS**, **GIGS + ROUGH-HOUSING**. Default **GIGS + ROUGH-HOUSING** [Claude, 19 Dec 2026] (Jake wants trolling).
+With rough-housing off: thrown props still knock passengers down as built, but never knock out crew, and unhooking
+others' tethers is refused.
 
-**Stage 17 builds the first three** (one per reward kind, all on systems that exist today) **[Claude, 17 Dec 2026]**:
+### What rough-housing never does [Claude, 19 Dec 2026]
 
-| Gig | Source | Slip says | Done when | Catchable actions | Evidence | Team cost (on completion) | Reward | Runs |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Joyride** | Dare | "Bet you can't hold her at full throttle for ten whole seconds." | Seated pilot, AUTO off, throttle ≥ 95% for 10 s total in Flight | Each second it is happening | none | "Fuel: unexplained burn" 100 PLACEHOLDER | Cash 150 GB | All |
-| **Docking Photo** | Gibby HQ | "Gibby's newsletter needs a photo of YOU at the controls when we dock. Smile!" | Seated in the pilot seat when the docking clamps lock | Sitting down in the pilot seat in the last 60 s of Cruise or in In-flight Events (the hotline is off during Arrival, so the catch has to come before) | none | none (unless you fight the pilot for it) | Cosmetic: the Gibby aviator cap | All |
-| **The Package** | Shady client | "Deliver this to the Lost & Found chute at the depot. Don't open it. Don't let anyone open it. It squawks. Ignore that." | The parcel goes into the depot's LOST & FOUND chute during Cargo Unload, Shore Leave or Turnaround, unopened | Picking the parcel up or dropping it in the chute | the parcel | none fixed (its squawks cost moods: -2 to passengers within 4 m every 20 s) | Upgrade voucher x1 | All (needs the depot berth) |
+The old "anti-grief rules" are gone; only two limits stay, so the game itself doesn't break:
+- No knock-outs while someone is **loading in** (the first 5 s after spawning or rejoining).
+- No rough-housing touches the **mission director, the launch key or the Depart hold**: you can knock out the person
+  holding the key, but you can't trigger a launch by throwing a chair at it.
 
-**The Package in detail:** a 2 kg parcel (string, stamps, holes) appears in the owner's locker. It squawks every 20 s
-PLACEHOLDER (heard within 8 m). It is a normal grabbable prop: hide it in the hold, a luggage rack, the airlock room.
-Anyone can **open** it (hold Use 2 s): a small, very angry space chicken bursts out and runs round the cabin for 30 s
-(passengers -5 mood as it passes) before it can be grabbed and stuffed back. Opening it fails the gig but is not a
-catch (the owner isn't fined; nobody is rewarded unless they use the hotline on it). **[Claude, 17 Dec 2026]**
+## Stage 19: the side gig framework and the first smuggler gig [Claude, 19 Dec 2026]
 
-**Later gigs** (each switches on when the system it needs is built; rows in the same table):
+### The dossier in the locker
 
-| Gig | Source | Done when | Needs | Cost | Reward |
-| --- | --- | --- | --- | --- | --- |
-| **Fizz Pusher** | Gibby HQ | You answer 3 Drink wants with Gibby Fizz | Stage 12 (built) | none (helpful) | Cash 100 GB |
-| **Secret Shopper** | Gibby HQ | Named passenger arrives Happy | Stage 12 (built) | none (helpful) | Cosmetic: Gibby lapel pin |
-| **Insurance Photo** | Shady client | Photograph 2 different damaged zones (Dented or worse) with the Gibby camera before they are repaired | F3 (built), a camera prop | none fixed (you're not repairing) | Cash 150 GB |
-| **Human Cannonball** | Dare | Be adrift outside for 15 s in one go (unclip on an EVA) | F6c (`Docs/EVA_Plan.md`) | the existing spacewalk report (150), which any unclip outside always bills; the one gig whose cost is an existing line, not a Crew Incentives line | Cash 200 GB |
-| **Souvenir Hunter** | Shady client | A lounge prop (a coin telescope's lens cap, the photo booth's Gibby cut-out) is aboard at departure | Stage 13 | "Depot: missing property" 100 | Cosmetic: souvenir shelf for your locker |
-| **Stowaway's Friend** | The stowaway | The stowaway stays hidden until arrival | Stage 8 | the lost fare or bounty is the cost | Upgrade voucher x1 |
-| **Mascot Duty** | Gibby HQ | Wear the Gibby mascot head for the whole round-up | Stage 13, mascot head prop | you can't see well | Cosmetic: mini Gibby head |
-| **Crate Whisperer** | Shady client | The passenger-with-freight's crate arrives intact and you were the one to sign it | Mixed runs 14c | none (helpful) | Upgrade voucher x1 |
+- At `MissionStart` the server rolls each player's gig. Before Boarding opens, each player's crew locker holds a
+  manila **dossier** (folder, rubber stamp, a paper clip photo of the package). Only its owner can open it: others see
+  a closed folder. Opening it (Use) shows the brief full screen: who's paying, what to carry, how to keep it quiet, where
+  to deliver, the pay.
+- After that, the brief is on the owner's **wrist card** (raise your wrist, Tab), with the snooze meter (smuggler) or the
+  current survivor count (saboteur and foil).
+- **Not every player gets one:** 2 players **50%** each, 3-4 players **70%** each PLACEHOLDER, so "they're acting weird"
+  is never proof. Solo: always, shown openly as a bonus objective.
+- **Mix:** at most **one Saboteur** per mission, and the Saboteur only in a crew of 3+ (in a pair it's just murder).
+  At most **one live threat on board** (bomb, alien or gun) per 2 players, so a 4-crew can have two. The Foil only
+  in a mission that also has a Saboteur or a smuggled threat (otherwise it's free money); it doesn't know which.
+- **No repeats:** a player doesn't get the same gig twice in a row.
 
-Gig wording, PA lines and names go to art-director for a tone pass before they ship.
+### The package looks special only to its smuggler
 
-## Team cost and its cap
+- The smuggled thing spawns **in the cargo** at Boarding as one of the ordinary pieces: a crate on the dock pallet, a
+  bag in the passenger queue (on passenger runs, a passenger "checks it in"), or a pet carrier. Everyone loads it as
+  normal cargo. It is on the manifest under a dull name ("Machine parts, 40 kg").
+- On the **smuggler's machine only**, it wears a **faint gold aura** and a small Gibby-shaped sticker (an owner-only
+  material parameter set from the owner-only gig component). On every other machine it is a plain crate.
+- It behaves like a crate for everyone (it can be dented, thrown, strapped, lost overboard), with one difference: the
+  snooze job.
 
-- A gig's team cost is **a fixed statement line added when it completes**, not a guess at what its chaos cost. The
-  physical chaos (a squawk, a whoopee cushion, a crew member at full throttle) is just chaos, like physics, and costs
-  whatever it costs through the normal systems. **[Claude, 17 Dec 2026]**
-- On the statement (before the reveal) these lines show **without a name** under a new category **Crew Incentives**:
-  "Fuel: unexplained burn 100". The reveal says who.
-- **The cap:** the sum of all gig team-cost lines in one mission is capped at **10% PLACEHOLDER of the contract's best
-  possible net** (250 on a 2,500 run). Anything above it is waived with one line, "Covered by Gibby's Employee
-  Incentive Fund". So gigs can never turn a good run bad.
-- **A voided gig's cost line is removed** (a catch before Payout, a drop, the board turned OFF): the team only pays for
-  gigs that pay out.
-- Catches, fines and rewards never touch the team bank (Jake's rule: only personal wallets move).
+### The snooze job
 
-## Rewards and where they go
+Each smuggled thing has a **threat meter** (0 calm to 100 loose) that rises over time and with rough handling.
+The smuggler keeps it down with the thing's own snooze action. At 100, the threat **goes off**: the gig fails and the
+threat is now everyone's problem. Only the smuggler sees the meter (wrist card), but every threat gives **tells**
+everyone can notice as it climbs (sounds, a shake, a smell), so the crew can work out something is wrong.
 
-**Persistence [Claude, 17 Dec 2026]:**
-- **Personal things live on each player's own machine:** a local profile save (`UTTMProfileSave`: Gibby Bucks, owned
-  cosmetic ids, award ribbons). The server sends each player their own changes at the reveal (owner-only), and that
-  player's machine saves them. This matches "personal": it follows the player to any host. It can be cheated; this is a
-  co-op game among friends, and the wallet only buys cosmetics.
-- **Team things live with the host's company save** (when the reward loop adds one): ship upgrades, the bank, and
-  **upgrade vouchers**. Until the company save exists, vouchers are shown on the results and kept in the host's profile
-  save under `CompanyVouchers`.
-- **Reward kinds:**
-  - **Cash:** Gibby Bucks into the personal wallet. Starter values 100-200 GB per gig (PLACEHOLDER; economy-designer
-    sets these against cosmetic prices so a gig-earner buys a cosmetic every 3-4 missions).
-  - **Cosmetic:** the item is added to the player's profile directly.
-  - **Upgrade voucher:** 15% off one ship upgrade (PLACEHOLDER), at most 3 held by the company. It helps the whole
-    crew, so a caught voucher gig is a small loss for everyone (that is the point of catching helpful gigs: a funny
-    moment).
-- **When rewards are paid:** for gigs that completed and were not caught; a catch any time before Payout voids the
-  gig, even one already completed. Each player's deltas are sent owner-only **when Payout starts** and saved at once,
-  so a drop or a host quit during the reveal loses nothing; the reveal is display only.
-- **A cosmetic you already own** turns into 100 GB PLACEHOLDER.
-- **The wallet the server can see:** each player's machine reports its Gibby Bucks to the server on joining (and after
-  each save). Fines are capped at that balance, and the **catcher bonus is the fine actually collected** (up to 50), so
-  catching a friend on purpose moves Bucks between friends and creates none. Only gig rewards and awards create
-  Bucks.
-- **Solo gig rewards are halved** PLACEHOLDER (always given, never caught, no cost), so solo play can't farm Bucks.
-- The cosmetics shop (spending Gibby Bucks) comes with the reward loop; stage 17 only earns and saves.
+### Smuggler gig 1 (stage 19): the Critter
 
-## Pranks (stage 18)
+| | |
+| --- | --- |
+| **Dossier** | "Dr. Vashti's Exotic Pets. A Lunar Gnasher, juvenile, very sleepy. Feed it, keep it in the dark, deliver it to the man in the plaid coat at the depot. Do not let it out. Do NOT let it near the airlock." |
+| **Disguise** | A pet carrier with a blanket over it, among the passenger bags, or a crate with holes on cargo runs |
+| **Meter** | +1 per 3 s PLACEHOLDER (hungry), +15 per dent (rough handling), +10 when a whoopee cushion or a PA goes off nearby (startled) |
+| **Snooze** | **Feed it**: carry a meal tray or a snack from the galley to the carrier and hold Use 2 s: -40. The galley has plenty; walking off with a tray mid-service is the suspicious part |
+| **Tells** | Rattling over 50, growling over 70, a tentacle poking out over 90 |
+| **Goes off** | The Gnasher breaks out (the carrier pops open). Gig failed |
+| **Delivery** | At the depot: hand it to the **plaid-coat contact** standing by the lounge (Cargo Unload, Shore Leave or Turnaround). Hold Use with the carrier held. Done |
+| **Pay** | 400 GB PLACEHOLDER into the personal wallet |
 
-Available only with the board on GIGS + PRANKS. Each player's locker has a **mischief kit** (a little tin box) with
-**2 charges** (1 in a 2-player crew; 0 solo) PLACEHOLDER. Taking a prank prop from the kit uses a charge; the prop works
-once.
+**The loose Gnasher (an NPC, server-driven):**
+- Dog-sized, fast, low poly, comic. It runs through the ship, knocks over light props, and **bites** anyone who
+  corners it (Health -25, a 1 s knock-out) PLACEHOLDER. Passengers panic near it (mood -10).
+- **It goes for the airlock.** After 60 s loose PLACEHOLDER it heads for the airlock room, spins the inner door wheel
+  open (10 s) and then pulls the CYCLE lever or the rear door button, which opens the outer door: a real
+  decompression (the built people pull, the hood and the ring). With vitals, anyone unsuited near the door is in danger.
+- **Stopping it:**
+  - **Catch it**: tired after a chase like the stowaway (cornered by two crew), then grab and carry it (it squirms:
+    -30% walk speed). Put it back in the carrier and latch it: it's snoozed again at 50, and the **gig is back on**
+    (the smuggler can still deliver it, if they dare).
+  - **Feed it**: a meal tray thrown near it distracts it for 15 s.
+  - **Cycle it out**: get it into the airlock with the inner door sealed and CYCLE: it's gone into space. The **gig
+    fails** for good. This is the crew's safe answer, as Jake described.
+  - **Knock it out**: a hard enough thrown thing (rough-housing) knocks it out for 3 s, same as a person.
+- A loose Gnasher at Arrival is caught by depot animal control: a "Depot: animal control callout" fee of 300.
 
-**Stage 18 builds two [Claude, 17 Dec 2026]** (both work on any run, on systems that exist):
+## Stage 20: the bomb, the gun, the Saboteur and the Foil [Claude, 19 Dec 2026]
 
-| Prank | Set it | What happens | Fix (one action, or it times out) |
-| --- | --- | --- | --- |
-| **Whoopee cushion** | Place it on any seat (crew jump seat, passenger seat, the pilot seat) | The next person to sit: a loud noise, the camera jolts, whatever they hold is bumped out of their hand. Passengers giggle (+2 mood for those within 3 m) and the sitter's mood -5 | Take it off the seat (Grab), or it is spent after one sit |
-| **Lamp test** | Flip the LAMP TEST toggle on the flight console (a new toggle, added in this stage) | Every warning lamp on the console flashes and buzzes for up to 60 s (the real ones are hard to read through it) | Flip it back (Use), or it ends after 60 s |
+### Smuggler gig 2: the Bomb
 
-**Later pranks** (from MissionFlow's table, each when its system exists): butter on the floor (a slippery patch, mop
-or walk round), label swap (swap two crates' destination labels; read and swap back), strap slacker (one tie-down
-one notch loose: the crate wobbles, never falls), tool hide (a repair tool into an overhead bin), prank announcement (a
-fake PA), **locked out** (EVA: hold the inner airlock door shut on a spacewalker for up to 10 s; it unlocks itself).
+| | |
+| --- | --- |
+| **Dossier** | "A gift for a friend on the Moon. It ticks. That's normal. Wind the timer back now and then. Never let it reach zero. Deliver to locker 13 at the depot." |
+| **Disguise** | A wooden crate stencilled CLOCKWORK PARTS on the cargo pallet |
+| **Meter** | The **timer**: a clock face hidden under a hatch on the crate (only the smuggler knows it's there). It starts at 4:00 PLACEHOLDER and runs down. Each dent takes 20 s off it |
+| **Snooze** | **Delay:** open the hatch and **wind the key**: hold Use, +30 s per 2 s held, up to 4:00. Anyone *can* do it if they know about the hatch, but the hatch is only highlighted for the smuggler. **Defuse (a one-time choice):** cut the red or the blue wire (Use on each, 50/50 per mission): the right one stops it for good and **fails the gig** (no bomb to deliver), the wrong one takes the timer to 10 s |
+| **Tells** | Ticking anyone hears within 3 m; faster ticking under 60 s; a little bell at 10 s |
+| **Goes off** | At 0:00, a **blast**: every hull zone within 6 m goes to Holed (the F3 damage model, so decompression, leaks and a big repair bill), everyone within 4 m takes Health -100 (dead) and 4-8 m takes -50 and a 3 s knock-out, props fly. The crew can also simply **throw it out** of the rear door or the airlock: lost overboard (its cargo value billed) and the gig fails |
+| **Delivery** | At the depot: put it in **locker 13** of a row of lockers by the gangway. The timer must be above 0 |
+| **Pay** | 600 GB PLACEHOLDER |
 
-**Server validation (the anti-grief rules, enforced on every prank, MissionFlow rules 1-7):**
-- Refused during Launch, Arrival (docking), and while any **emergency** is active: a zone on fire, a blowout, anyone
-  adrift outside. Refused targets: the launch key, the throttle and yoke, AUTO, the Express Disembarkation lever,
-  airlock outer doors and the CYCLE button, fuel valves and the pump, passengers' belts, anything during docking.
-- **Placed pranks are inert** during Launch, Arrival and emergencies: a whoopee cushion on a seat doesn't fire, and a
-  running Lamp test ends at once when one starts. The pilot seat's cushion only fires in Cruise and In-flight Events.
-- Refusal is silent to others: the prankster's wrist card says "Not now. Gibby is watching." and the charge is kept.
-- A person-targeted prank never hits the same player twice in a row (the server remembers the last victim per prank
-  kind; if they would be the victim, the cushion simply doesn't fire for them and stays for the next sitter).
-- Every prank is undone in one action or times out.
-- Setting a prank opens a **catch window** for the prankster (see the Hotline).
+### Smuggler gig 3: the Gun
 
-## The Gibby Hotline (stage 19)
+| | |
+| --- | --- |
+| **Dossier** | "One prototype Zap-O-Matic ray pistol, in a violin case. It's a bit trigger-happy. Keep it cool, keep it still. Deliver to the gentleman with the violin at the depot lounge." |
+| **Disguise** | A violin case in the passenger bags (on cargo runs, strapped in a crate) |
+| **Meter** | Charge: +1 per 2 s, +20 per dent |
+| **Snooze** | **Vent the charge**: open the case and flick the vent switch (hold Use 2 s): -50. Opening the case shows the pistol to anyone looking (a visible risk) |
+| **Tells** | A rising whine; sparks over 70 |
+| **Goes off** | It **fires on its own** at 100 (and every 20 s after, until vented): a ray in a random direction from the case. A ray hits a hull zone (Holed) or a person (Health -60, 3 s knock-out) PLACEHOLDER. The meter drops to 60 after each shot. Gig fails on the first shot |
+| **Using it** | Anyone can take the pistol out of an open case and **fire** it (3 shots before it needs 30 s to recharge). Firing it fails the gig. It's the Saboteur's best friend, and the reason the crew might want to throw the case out |
+| **Delivery** | Hand the case to the violinist at the depot, closed |
+| **Pay** | 500 GB PLACEHOLDER |
 
-Every crew member can **report a crewmate to Gibby**, two ways **[Claude, 17 Dec 2026]**:
-- **Wrist card:** raise your wrist (Tab) and hold Use on the red HOTLINE button 1 s (held, so nobody reports by
-  accident).
-- **Wall phone:** a red 60s wall phone in the cabin and one on the flight deck: hold Use 1 s. Same report, but the
-  ring is loud enough for everyone to hear ("somebody's snitching").
+### The Saboteur
 
-### What counts as a catch
+| | |
+| --- | --- |
+| **Dossier** | From **Lunar Lines**, Gopher Spacelines' bitter rival: "We'd love to read about another Gopher Spacelines 'incident'. You will be well compensated for every empty seat when that ship docks. Survive it yourself." |
+| **Counts** | Everyone aboard the mission at Payout, **crew and NPCs** (passengers and stowaways): alive or dead |
+| **Pay** | Must be **alive at Payout**, or nothing. **150 GB per dead crew member, 75 per dead passenger or stowaway**, plus a **jackpot**: **+1,000** if the saboteur is the **sole survivor**, **+500** if exactly **one other** person survives (a crewmate or an NPC) PLACEHOLDER |
+| **How** | No special tools. Everything is already in the ship: rough-housing (unhook a tether, throw a wrench at a spacewalker, shove someone toward the open rear door), not reeling in the life ring, "forgetting" to top up someone's air, opening the Gnasher's carrier, cutting the wrong wire, firing the Zap-O-Matic |
+| **Tells** | None built in. The saboteur gives themselves away |
 
-**In the act.** When a player does a **catchable action** (their gig's `CatchableActions`, or setting a prank), the
-server records it with a time and the **witnesses**: every other crew member who, at that moment, is within **8 m
-PLACEHOLDER** and has line of sight from their eyes to the actor's body (one trace each, server side). The record stays
-open for **6 s PLACEHOLDER** (time to raise your wrist and dial). A report by one of those witnesses inside the window
-against that player is a **correct catch**. Doing it in the dark of a cargo hold behind a crate is how you get away with
-it. **[Claude, 17 Dec 2026]**
+Reading of Jake's "the sole survivor or one other player, this could include NPCs" **[Claude, 19 Dec 2026]**: the
+count is everyone on the mission, NPCs included, so on a passenger run with eight passengers the jackpot is very hard
+(it needs a bomb or the Gnasher) and the per-death pay is the usual reward. Change in open question 2.
 
-Why witnesses at the time of the action, not line of sight at the time of the report: the report takes a second, the
-culprit is walking away by then, and the server's own record means lag can't decide a catch.
+### The Foil
 
-**With evidence (after in-the-act works).** Holding an evidence prop (The Package's parcel, a souvenir, a whoopee
-cushion already placed) or looking at one within 2 m and reporting names its owner. Correct if that owner's gig (or
-prank) is live and uncaught. No witness needed: the evidence is the proof.
+| | |
+| --- | --- |
+| **Dossier** | From **Gibby's Insurance Department**: "Somebody on this flight may be up to no good. You don't know who. You get a bonus for every soul that makes it home." |
+| **Counts** | Everyone alive at Payout, crew and NPCs |
+| **Pay** | **100 GB per living crew member** (themselves included) **and 25 per living passenger or stowaway**, plus **+300** if **nobody** died. Paid even if the Foil died ("Paid to your next of kin"), at half |
+| **Tools** | None special. Every rescue tool already in the game (life ring, tow, air canisters, catching the Gnasher). The Foil is the player who rushes to cycle the alien out |
 
-### How a report plays
+The Foil is only dealt when a Saboteur or a live threat is on board (it doesn't know which), so a Foil card means
+"something's coming".
 
-1. **Who:** if you are looking at a crewmate (within 15° of your view and 8 m), the report is about them. Otherwise a
-   small **pick-from-the-crew card** opens listing the other crew members by name and colour; pick one (or cancel). With
-   evidence in hand or in view, no card: the evidence names the owner.
-2. **"Ring ring... Gibby here!"** on the reporter's machine (and the wall phone's ring for everyone near it), a 1.5 s
-   beat. The server checks.
-3. **Correct catch:**
-   - PA for everyone: "Attention passengers: crew member Zib has been selected for additional training!" (with a sting).
-   - The caught player's gig is **voided** (no reward) and they pay a **personal fine of 50 GB** PLACEHOLDER from their
-     wallet (never below 0). A caught prank: the prank is undone at once, the prankster's remaining charges stay.
-   - The catcher earns **the fine collected** (up to 50 GB PLACEHOLDER; see "The wallet the server can see").
-   - The caught player wears the **Trainee hat** (a paper cap with a big L) for 90 s PLACEHOLDER: cosmetic, a little bit
-     of view blocked at most. No jail, no time-out, they keep working.
-   - **What stays secret:** the PA says who, not what. The gig itself is shown to everyone only at the reveal.
-4. **False report:**
-   - Gibby sighs over the PA: "Thank you for your vigilance, crew member Kit."
-   - The reporter pays **25 GB** PLACEHOLDER (capped at their reported balance).
-   - The reporter's hotline goes quiet: **60 s** cooldown (**90 s** in a 2-player crew) PLACEHOLDER. The wrist button
-     and the phones show OUT OF ORDER for them.
+### Gigs and death
 
-### Limits that keep it co-op
+- A dead smuggler's gig fails (nobody delivers it); the threat keeps going.
+- A dead saboteur earns nothing.
+- A dead Foil is paid at half.
 
-- Reports never cost team money and never stop the mission.
-- The hotline is **off** during Launch, Arrival (docking) and any emergency (a fire, a blowout, anyone adrift): the
-  phone plays hold music. Catch windows that open during those times are not recorded.
-- A player can be caught **once per mission** for their gig (it's voided after) and once per prank.
-- Helpful gigs can be caught too; it's a funny moment, not a fight.
-- Reporting yourself is not possible. Reporting a passenger: "Gibby is not responsible for passengers."
+## Stage 21: the reveal [Claude, 19 Dec 2026]
 
-### 2 vs 3-4 players
+After the statement page of the results screen, **"Lunar Lines and Friends: The Inside Story"** (a 60s tabloid
+front page):
+1. **The gigs:** one card per player, flipped one at a time (2 s each, the host can skip): the dossier, what
+   happened, the pay. ("Zib smuggled a Lunar Gnasher. It ate a pilot. Zib earned: nothing. Kit cycled it out.")
+   A player with no gig: "Kit was just here to do the job. Gibby is moved."
+2. **Deaths:** who died, how, and who was near ("Kit: unhooked by Zib. Ran out of air at 4:12.") The server records
+   the last person to touch each victim (a throw, an unhook, a shove) in the 30 s before death.
+3. **Awards** (ribbons on your locker, 25 GB each PLACEHOLDER):
+   - **Last One Standing:** alive with the fewest others alive (not given if nobody died).
+   - **Guardian Angel:** most revives and rescues.
+   - **Butterfingers:** most props dropped, thrown or knocked loose.
+   - **Bowling Champion:** most knock-outs with thrown things (crew, passengers and the Gnasher).
+   - **Employee of the Flight:** most work points (the old server tally: crates signed, passengers belted, repairs,
+     seconds on the pump, seconds piloting off AUTO).
+   Awards with no qualifier are skipped.
 
-- **2 players:** there is only one suspect, so the hotline skips the pick card; catches are about timing and evidence.
-  Gigs come only 60% of the time, so a report can be false. The longer cooldown (90 s) stops a staring contest.
-- **3-4 players:** the pick card matters, and you can be wrong about who. Eagle Eye becomes a real award.
-- **Solo:** no hotline (the phone plays a Gibby "tip of the day" instead).
+## Rewards and the wallet
 
-## The reveal and awards (stage 20)
-
-After the statement page of the results screen (stage 6), a second page, **"Gibby's Employee Incentive Report"**,
-for every player at once:
-
-1. **The gigs**, one card per player, flipped one at a time (2 s each, the host can skip): the gig, done or not, caught
-   or not, its team cost line, and the reward. The wording is a line per outcome ("Zib secretly smuggled a squawking
-   parcel to the depot. Cost to the team: four grumpy passengers. Zib earned: an upgrade voucher.").
-   A player with no gig: "Kit had no incentive this flight and did it anyway. Gibby is moved."
-2. **The pranks:** a list of every prank set, by whom, and on whom ("Kit's whoopee cushion got the pilot. Twice? No.
-   Once.").
-3. **Catches:** correct catches and false reports, with the fines and bonuses.
-4. **Awards** (each a ribbon on your locker; Employee of the Flight, Best Hustle and Eagle Eye also pay 25 GB
-   PLACEHOLDER; Most Suspicious and Butterfingers are ribbons only, so nobody is paid for being reported or for
-   dropping things) **[Claude, 17 Dec 2026]**:
-   - **Employee of the Flight:** the most **work points** (server tally per player: crates signed for, passengers
-     belted and seated, repairs finished, seconds on the pump, seconds piloting off AUTO; weights PLACEHOLDER). Never
-     goes to a caught player.
-   - **Best Hustle:** completed a gig and was not caught (ties: the bigger reward).
-   - **Eagle Eye:** most correct catches (at least 1).
-   - **Most Suspicious:** most reports against you, correct or not (at least 2).
-   - **Butterfingers:** most props dropped, thrown or knocked loose while you were the last to hold them (crates
-     damaged count double).
-   Awards with no qualifier are skipped. In a 2-player crew only Employee of the Flight and Butterfingers are given.
-5. **Guess the gig (Could):** before the gig cards flip, each player whose crewmates have uncaught gigs picks one
-   crewmate and one of three gig names (the real one and two decoys from the eligible pool). A right guess earns 25 GB
-   PLACEHOLDER. It doesn't void the gig. Skipped in 2-player crews (too easy).
+- Gig pay is **personal cash only** (Gibby Bucks into the personal wallet, which only buys personal cosmetics). The
+  old cosmetic and upgrade-voucher reward kinds are parked; vouchers in `Docs/RewardLoop_Plan.md` and
+  `Data/Milestone5_Rewards.csv` stay for a later use or come out with the reward loop pass [Claude, 19 Dec 2026].
+- **Team money is never paid by a gig, but gigs can cost the team plenty through the normal systems** (repair bills,
+  the tow, death fees, animal control, lost cargo). There is no cap any more: that's the jeopardy Jake asked for.
+- Wallet deltas are sent owner-only when Payout starts and saved by that player's machine (`UTTMProfileSave`), as in
+  the old spec. Solo gig pay is halved.
+- economy-designer: set smuggler pay against the risk so a smuggled run is worth trying, and check the Saboteur's best
+  case never beats doing a clean run *and* the Foil pay by so much that saboteurs are the only fun choice.
 
 ## Solo, join and drop
 
-- **Solo:** the gig is shown openly as a **bonus objective** (on the wrist card and a small HUD line), always given,
-  rewards as normal, no team cost line, no pranks, no hotline, no reveal page (the bonus shows on the statement).
-- **Join late** (the one exception to "gigs are rolled at MissionStart"): the newcomer gets a gig at the next phase
-  start if any eligible gig is left that can still be done. They take a free locker; any slip left in it by a dropped
-  player is removed first.
-- **Drop:** the gig is voided with no cost; their pranks stay where they were set (and can still be undone).
-- **Rejoin in the same mission:** the server keeps each player's assignment for the mission keyed by their unique net
-  id, so a rejoining player gets back the same (voided) gig, never a fresh roll. "No repeats" across missions reads
-  `LastGigId` from the player's profile save.
+- **Solo:** always a smuggler gig (never Saboteur or Foil), shown openly as a bonus objective; no reveal page.
+- **Join late:** no gig for the rest of the mission (the dossiers were handed out before launch).
+- **Drop:** the gig is voided; a smuggled threat keeps going (it's on the ship). The plaid-coat contact shrugs.
+- **Rejoin in the same mission:** gets back the same gig (keyed by unique net id), dead or alive.
 
 ## Server and client split
 
 | Piece | Runs on | Replicated as |
 | --- | --- | --- |
-| Board setting | Server (host) | GameState, everyone |
-| Gig assignment, progress, completion | Server | `UCrewGigComponent` on `AToTheMoonPlayerState`, **owner-only** (`COND_OwnerOnly`): nobody else's machine ever receives another player's gig until the reveal |
-| Prank kits, charges, prank validation | Server | Charges owner-only; placed prank props replicate as ordinary props (they look like props) |
-| Catch windows and witnesses | Server only | Never replicated |
-| Evidence prop owner ids | Server only | Never replicated (the parcel replicates as a plain prop) |
-| Reports | Owner -> server (reliable RPC: target id or evidence actor) | Result as a PA multicast with the caught or reporting player's name only; the Trainee hat as a replicated flag |
-| Wallet changes | Server decides, sent owner-only at the reveal | The owner's machine saves its own profile |
-| Reveal | Server builds it at Payout | One multicast with every card |
-| Work-point tally | Server | Only in the reveal |
-
-Clients never learn another player's gig, prank charges or catch windows. The reveal is the first time any of it
-leaves the server.
+| Host switch | Server | GameState, everyone |
+| Gig roll, progress, pay | Server | `UCrewGigComponent` on the player state, **owner-only** |
+| The aura on the package | Owning client only | The gig component (owner-only) names the actor; the actor replicates as a plain crate |
+| Threat meter | Server | Owner-only on the gig component; the tells (ticking, rattling, whine) as a coarse 0-3 level on the actor for everyone |
+| Bomb timer, wires, blast | Server | Tell level, the blast as a multicast; hull zones as built |
+| The loose Gnasher | Server-driven NPC (like the stowaway) | Standard character replication |
+| Zap-O-Matic shots | Server (trace and hits) | Multicast for the beam and sound |
+| Knock-outs and ragdolls | Server owns the state and timer; each machine runs the ragdoll pose | A `FKnockOutState` (until time, impulse) on the character; the capsule stays put on the server and is moved to where the body settles at get-up |
+| Tether unhook | Server | The F6c outside state with cause Shoved |
+| Saboteur and Foil counts | Server | Owner-only (the wrist card shows a survivor count to its owner) |
+| Last-toucher record | Server only | Only in the reveal |
+| Reveal | Server builds it at Payout | One multicast |
 
 ## Debug (not in Shipping)
 
-- `SideGigs Off|On|Pranks` (the board), `GigAssign <player> <GigId>`, `GigProgress <player> <value>`, `GigComplete
-  <player>`, `GigStatus [server]` (server only: lists every gig, never on clients), `PrankCharges <player> <n>`,
-  `CatchWindow <player>` (open a window with every crew member as witness), `Hotline <reporter> <target>`,
-  `HotlineCooldown 0`, `RevealNow`, `ProfileShow`, `ProfileReset`.
-- HUD debug line on the owner only: `Gig: Joyride 6.2/10 s | catch window open (2 witnesses) | pranks 1 | hotline ready`.
-- Log category `LogSideGigs` (`[Gigs]`). Never log a gig on a client.
+`SideGigs Off|On|Rough`, `GigAssign <player> <Critter|Bomb|Gun|Saboteur|Foil>`, `GigStatus [server]` (never shows
+others' gigs on a client), `Threat <0-100>`, `ThreatGoOff`, `BombTimer <s>`, `GnasherLoose`, `GnasherToAirlock`,
+`ZapFire`, `KnockOut <player|pax id> [s]`, `Unhook <player>`, `RevealNow`, `ProfileShow`, `ProfileReset`. Log category
+`LogSideGigs`. Never log a gig on a client.
 
-## Tests (3-player PIE: listen server + 2 clients; again with 2)
-
-**Stage 17**
-- [ ] Board on GIGS. `GigAssign` the three starter gigs, one each. Each player opens their locker: their own slip is
-  readable, the others' are blank from behind. The wrist card shows only on the owner.
-- [ ] `GigStatus` on a client shows nothing about the other players.
-- [ ] Joyride: the client pilots at full throttle 10 s off AUTO: progress on their wrist only; completion adds
-  "Fuel: unexplained burn" under Crew Incentives at Payout, no name.
-- [ ] Docking Photo: sit in the pilot seat as the clamps lock. The Package: hide it, deliver it to the chute; again,
-  another player opens it (the space chicken): gig failed, no fine.
-- [ ] Rewards land in each player's profile (`ProfileShow`) and survive a restart.
-- [ ] Cap: force three costly completions on a run so the sum passes 10%: the waiver line appears.
-- [ ] Host turns the board OFF mid-mission: gigs voided, no cost lines. A client tries to turn it: refused.
+## Tests (3-player PIE, again with 2)
 
 **Stage 18**
-- [ ] GIGS + PRANKS: whoopee cushion on a passenger seat; a passenger sits: noise, giggles. On the pilot seat: the pilot
-  jolts, nothing in the flight state changes.
-- [ ] Lamp test flipped: every lamp flashes 60 s or until flipped back.
-- [ ] Try each prank during Launch, during docking and with a fire burning: refused, charge kept.
+- [ ] Throw a suitcase at a crewmate at 600 cm/s: 2 s ragdoll, items dropped, both machines see the same fall. Again
+  within 4 s: a bonk only. A cup: a bonk only.
+- [ ] Knock out a standing passenger and a seated pilot (ship coasts, AUTO flies on).
+- [ ] Unhook a busy spacewalker: adrift with cause Shoved, beacon, tug. Victim holds Brace: refused.
+- [ ] Rough-housing OFF: crew can't be knocked out or unhooked; passengers still knock down.
 
 **Stage 19**
-- [ ] A client sets the cushion in view of the host (within 8 m): the host reports within 6 s: correct catch, PA, fine
-  and bonus in the reveal, the Trainee hat on both screens, the gig itself still secret.
-- [ ] The same behind a crate (no line of sight): report = false report, fine, cooldown, OUT OF ORDER on the phone.
-- [ ] Evidence: pick up The Package and report: its owner is caught.
-- [ ] 2-player crew: no pick card, 90 s cooldown.
-- [ ] Hotline during a fire: hold music, no report.
-- [ ] Lag 200 ms: the catch window and witness check still decide correctly (the window is server time).
+- [ ] `GigAssign` the Critter: only its owner can open the dossier; the aura shows only on the owner's machine (check
+  the two clients side by side).
+- [ ] Feed it through a flight; deliver it to the plaid coat: 400 GB in the profile.
+- [ ] Let it go off: it runs, bites, heads for the airlock and opens it; the crew cycles it out: gig failed.
+- [ ] Catch it and put it back: gig back on.
 
 **Stage 20**
-- [ ] The reveal page shows every gig, prank and catch; awards follow the rules; a caught player can't win Employee of
-  the Flight.
+- [ ] Bomb: wind it through a flight and deliver; let it go off: hull zones Holed, deaths and knock-outs by distance;
+  cut each wire.
+- [ ] Gun: vent it; let it fire; take it out and fire it.
+- [ ] Saboteur in a 3-crew: one crewmate dies: 150 GB; both die: sole survivor jackpot. Saboteur dies: nothing.
+- [ ] Foil: paid per survivor, half when dead.
+
+**Stage 21**
+- [ ] The reveal shows every gig, every death with the last toucher, and the awards.
 
 ## Content needed
 
 art-director brief and tone pass; pipeline-artist builds:
-- Crew lockers (one per player slot, names stencilled), gig slips (three looks: Gibby letterhead, greasy note, scrawl),
-  the wrist card (punch-card style, raised-wrist pose), the Crew Notice Board with the rotary knob.
-- The squawking parcel and the space chicken (small, angry, low poly), the LOST & FOUND chute at the depot berth.
-- The mischief kit tin, whoopee cushion, a new LAMP TEST toggle on the flight console (the console has none yet), the
-  Gibby aviator cap (Docking Photo reward).
-- The red hotline wall phone (cabin and flight deck), the Trainee hat, award ribbons.
-- Results: the Incentive Report page layout (60s corporate memo), the five award badges.
-- Sounds: phone ring, "Ring ring, Gibby here!", the training PA sting, Gibby's sigh, hold music, squawk, whoopee
-  cushion, lamp buzzer.
-- Text: slip wording per gig, reveal lines per outcome, PA lines (art-director tone pass).
+- Crew lockers, the dossier (four looks: shady pet shop, unmarked, violin society, Lunar Lines letterhead, plus Gibby
+  Insurance), the wrist card.
+- The owner-only gold aura material and the Gibby sticker decal.
+- The pet carrier, the Lunar Gnasher (an original creature: dog-sized, round, too many teeth, low poly, three
+  animations: run, bite, spin the wheel), the CLOCKWORK PARTS crate with the hidden clock hatch, key and two wires, the
+  violin case and the Zap-O-Matic (a 60s toy-like ray gun), depot locker row with locker 13, the plaid-coat contact and
+  the violinist (reuse passenger bodies with new outfits).
+- The blast VFX (cartoon, a big puff and flying rivets, never gory), the ray beam.
+- Sounds: ticking, the bell, rattling, growls, the whine, the zap, bonks, the knock-out thud.
+- Text: dossier wording, reveal lines, award names (art-director tone pass: dark, but cheery 1960s corporate).
 
 ## Owners
 
-- **gameplay-coder:** `AToTheMoonPlayerState`, `UCrewGigComponent` (owner-only), the data table and condition types,
-  assignment, progress hooks into the nav, damage, passenger and delivery systems, team cost lines and the cap, the
-  profile save, the board, prank kits and validation, the hotline (windows, witnesses, reports, fines, cooldown, hat),
-  the reveal and awards, the work-point tally, debug.
-- **physics-netcode:** the space chicken's run, the whoopee cushion bump-out-of-hand (reuses the existing drop).
-- **economy-designer:** reward sizes, fines, bonus, the 10% cap, voucher value, cosmetic prices (with the reward loop),
-  the "Fuel: unexplained burn" and "missing property" lines, a sim check that gigs never out-earn doing the job well.
-- **art-director:** tone of every slip and PA line; the briefs.
-- **pipeline-artist:** the content list.
-- **editor-operator:** lockers, board, phones, the chute in the levels; the 3-player tests.
-- **reviewer-qa:** check no gig data reaches a non-owner (packet log or a client `GigStatus`), update `Docs/Mechanics.md`.
+- **gameplay-coder:** the gig component, dossiers, the roll, the snooze meters, the bomb and gun logic, the Gnasher's
+  brain (on the stowaway's), the Saboteur and Foil counts, pay, the reveal, debug.
+- **physics-netcode:** knock-outs and the replicated ragdoll, thrown-object hits on crew, the unhook, the blast impulse,
+  the Gnasher's movement and being carried.
+- **economy-designer:** gig pay, the fees (animal control), award pay, the balance check.
+- **art-director / pipeline-artist:** the content list.
+- **editor-operator:** lockers, the depot contacts and locker row, tests.
+- **reviewer-qa:** check no gig data reaches a non-owner, ragdoll sync with lag, `Docs/Mechanics.md`.
 
-## Design calls made (17 Dec 2026, Claude while Jake was away; change any)
+## Parked (from the 17 Dec spec; can come back as light gigs)
 
-1. The host setting is a knob on a Crew Notice Board in the crew quarters (no lobby yet). Default GIGS.
-2. Gig chance: 60% each in a pair, 85% in 3-4, always (and open) solo.
-3. Gigs are data rows with reusable condition types; three starters: Joyride (cash), Docking Photo (cosmetic), The
-   Package (upgrade voucher).
-4. A gig's team cost is a fixed, anonymous "Crew Incentives" line on completion, capped at 10% of the best net; the
-   rest is waived by Gibby's Incentive Fund.
-5. Personal wallet and cosmetics save on each player's machine; vouchers and upgrades belong to the host's company save.
-6. Upgrade reward = a voucher for 15% off one ship upgrade (max 3 held).
-7. Starter pranks: whoopee cushion and lamp test. Pranks are refused during launch, docking and emergencies, and never
-   touch flight, airlock, fuel or belt controls.
-8. In-the-act catches use the server's witness list at the moment of the action (8 m, line of sight), open for 6 s.
-9. Reporting is a 1 s hold on the wrist card or a red wall phone; the phone rings for everyone nearby.
-10. Fines and bonuses in Gibby Bucks: caught -50, the catcher gets what was collected, false report -25, cooldown 60 s
-    (90 s in pairs), Trainee hat 90 s. Rewards are saved when Payout starts; solo rewards are halved.
-11. Five awards with fixed rules; Employee of the Flight is counted from server work points and never goes to a caught
-    player.
+Joyride, Docking Photo, Fizz Pusher, Secret Shopper, Insurance Photo, Human Cannonball, Souvenir Hunter, Stowaway's
+Friend, Mascot Duty, Crate Whisperer. They fit the new framework as "light" dossiers with small pay if Jake wants
+variety between the dangerous ones.
+
+## Design calls made (19 Dec 2026, Claude while Jake was away; change any)
+
+1. Rough-housing is always on (host can switch it off): knock-outs of 1-3 s by hit speed, 4 s immunity after, light
+   things only bonk, never lowers Health.
+2. Unhooking a tether takes a 1.5 s hold and the victim can stop it by bracing.
+3. Gig chance 50% in a pair, 70% in 3-4; at most one Saboteur (3+ crew only), at most one live threat per two players,
+   the Foil only when there is something to foil.
+4. Smuggled things are ordinary cargo with a gold aura only the smuggler sees, and tells that anyone can notice.
+5. The Critter (stage 19) goes first because it reuses the stowaway brain and the built airlock and blowout.
+6. Bomb: a wind-up timer, a one-shot wire choice that fails the gig either way, a blast that holes hull zones and kills
+   within 4 m. Gun: fires on its own when overcharged, and anyone can use it once the case is open.
+7. Saboteur counts everyone including NPCs, must survive, per-death pay plus a jackpot for 0 or 1 other survivors.
+   Foil is paid per survivor, half if dead.
+8. Gig pay is personal Gibby Bucks only; the team pays through the normal bills, with no cap.
+9. The reveal stays, with deaths and a last-toucher line; new awards replace the hotline ones.

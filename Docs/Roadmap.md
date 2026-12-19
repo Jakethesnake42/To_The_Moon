@@ -43,9 +43,12 @@ Milestones and what's next. The main session keeps this current with Jake.
    the main terminal, a retro-future geodesic glass dome: stages T1-T4 in `Docs/DomeTerminal_Plan.md` (T1 can run beside
    E1). Art brief and concept renders: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`, `Docs/Art/*_Concept.png`. Replaces
    MotionIllusion V4 (climb-out); E5 builds V1's Origin Earth layer if it isn't in yet.
-5. Mixed runs and the reward loop (cosmetics, ship upgrades) — **in progress (19 Dec 2026)**. Order [Claude, 19 Dec 2026]: R1 (company save and bank) first, because it is code only and every later reward stage reads it; then mixed runs 14a-14c; then R2-R5. 4E (Earth launch) and the UI pass stay queued behind it. Build specs written 17 Dec 2026: mixed runs
+5. Mixed runs and the reward loop (cosmetics, ship upgrades) — **in progress (19 Dec 2026)**. Order [Claude, 19 Dec 2026]: R1 (company save and bank) first, because it is code only and every later reward stage reads it; then mixed runs 14a-14c (14a merged as PR 50; 14b the Turnaround is in its PR); then R2-R5. 4E (Earth launch) and the UI pass stay queued behind it. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
-   `Docs/SideGigs_Plan.md`. **Stages 17-20 (side gigs, pranks, the Gibby Hotline, the reveal) are on hold (Jake, 19 Dec 2026): he wants to go over their scope first. Build nothing from SideGigs_Plan.md until then; R2-R5 leave out the side gig pieces (Gibby Bucks, vouchers, the Incentive Report).** The reward loop (bank, the Hangar and Gibby's Wish Book catalogue, ship upgrades, cosmetics, stages R1-R5) is specced in
+   `Docs/SideGigs_Plan.md`. **Redesigned 19 Dec 2026 (Jake):** stage 17 is now vitals, death and spectating
+   (`Docs/Vitals_Plan.md`), 18 rough-housing (knock-outs, unhooking tethers), 19 the dossier framework and the
+   smuggled Critter, 20 the Bomb, the Gun, the Saboteur and the Foil, 21 the reveal (`Docs/SideGigs_Plan.md`); the
+   hotline is dropped. Jake approved the redesign as written (PR 51, 19 Dec 2026); the build follows it, starting with stage 17 (vitals and death). The reward loop (bank, the Hangar and Gibby's Wish Book catalogue, ship upgrades, cosmetics, stages R1-R5) is specced in
    `Docs/RewardLoop_Plan.md` (18 Dec 2026), numbers in `Data/Milestone5_Rewards.csv` and `Data/Catalogue.csv`. Asteroid avoidance (old stage 15) and
    EVA (old stage 16) moved into milestone 4F. **First ship upgrade planned: the roof pillbox asteroid blaster** (Jake,
    17 Dec 2026; a glass dome on the roof, E to snap in, shoot rocks in the field), stages P1-P3 in

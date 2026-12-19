@@ -485,6 +485,8 @@ Code: `EVA/ExpressDisembarkationLever` (the lever actor), `EVA/EvaAirlock` (`Get
 Playtest checklist: `Docs/PassengerExtras_Plan.md` section 6, "Playtest checklist (stage 9)".
 
 ## The rear door blowout and the rescue (milestone 4, stage 11)
+> **Planned change (19 Dec 2026):** with vitals (stage 17, `Docs/Vitals_Plan.md`) an unsuited crew member blown out gets a 30 s economy hood and can die before the tug; passengers are unchanged. See "Planned: vitals, death, rough-housing and side gigs" at the end.
+
 Status: **Built and tested in 2-player PIE (18 Dec 2026): the pull and anchors, the inner door save and torn wheel, CYCLE on a blown door, ring rescues (passenger 125, crew 50) at 0/100/200 ms with no sill pin, tug timeout and the visible tug with turn-back, Consequence and Lever with no bonus, the eject fan, late join, mission-start reset, cargo regression (no blowout). Review fixes after 09e1ed8 are in the plan's build notes.** Plan: `Docs/PassengerExtras_Plan.md` sections 4 and 7 ("Build notes and calls"). Economy: `Docs/Economy.md` "Stage 11". Art brief: `Docs/Art/Brief_Stage11_Blowout.md`.
 
 - **When it runs.** Passenger and Mixed runs only (never cargo). The server rolls once at MissionStart (`UMissionTemplate::BlowoutChance` 0.5). In-flight Events lasts 30 s on passenger runs (1 s on cargo). At T+10 s the server checks: nav mode Flight, rear door shut and latched, hold pressurised (not cycling, not vented), nobody outside, no pull running. A failed check is retried every 2 s up to T+25 s, then the blowout is skipped (logged). A debug `EventBlowout` skips the checks.
@@ -959,6 +961,8 @@ Status: **Built; editor-operator's 2-player tests passed (clean and with lag 100
 - **The chip token is plain text:** a player named "[#5]" is drawn as a chip. Harmless.
 
 ## EVA: adrift, the suit beacon, the recovery tug and the tow (milestone 4F, stage F6c)
+> **Planned change (19 Dec 2026):** with vitals (stage 17) the suit tank keeps draining while adrift, so a spacewalker can black out or die before the tug arrives; crewmates can unhook each other's tethers (stage 18, cause Shoved). See "Planned: vitals, death, rough-housing and side gigs" at the end.
+
 Status: **Built; editor-operator's 2-player tests passed (clean and lag 100/2: unclip, tug, far drift, arrival, shake-offs, tow in both roles, drops, late join; perf 0.05 ms; regression NET 2,850). Needs playtest by Jake. Reviewed by reading only (18 Dec 2026, branch claude/f6c-adrift-tug, code 369a7e6).** Plan: `Docs/EVA_Plan.md` ("Adrift (F6c)", "F6c build split and interface", "Playtest checklist F6c"). Money: `Data/Milestone4_Passengers.csv` (`SpacewalkReportFee` 150, `TowFee.Crew` 100). All times and distances are PLACEHOLDERS in `FEvaAirlockTuning` and `FEvaPhysicsTuning`.
 
 - **Three states.** Every crew member is Inside, OutsideTethered (outside and clipped) or Adrift (outside and not clipped). The server works it out ten times a second from the EVA state and replicates it (`UOutsideStateComponent` on the character); every machine reads it for the HUD, the wrist strip, the CREW OUT lamp and the pilot line.
@@ -1034,3 +1038,19 @@ Status: **Built; needs playtest (editor testing comes next). Reviewed by reading
 - **Late joiner.** `ShownFlyDamage` is read in `BeginPlay`; if the first replication ever arrives after it a joiner would replay one cough, one catch and one relight PA. Test a late join after both.
 - **The NOSE art.** The screen material's Channel input and the selector plate legend need a 5 NOSE entry; the knob detent for position 5 is 90 degrees. A selector instance with a saved 5-entry `DetentYawDeg` array points NOSE at 0 degrees. `NS_EngineCough` does not exist yet (`f7a_fx_build.py` makes it); the cough uses `NS_SmokeWisp` until then.
 - **Numbers.** Defaults in `FShipFlyDamageTuning` are copies of the CSV rows (cap 105, cough 8 to 14 s, dip 20, Sway on). They are not read from Data/ at run time, so a CSV edit needs the same edit in code.
+
+## Planned: vitals, death, rough-housing and side gigs (milestone 5, stages 17-21)
+Status: **Planned (19 Dec 2026), nothing built; waiting on Jake's go-ahead.** Replaces the old stages 17-20 (side gigs with catches, prank charges, the Gibby Hotline). Specs: `Docs/Vitals_Plan.md` (17), `Docs/SideGigs_Plan.md` (18-21), summary in `Docs/MissionFlow_Plan.md` section 11.
+
+- **Vitals (17):** Air, Warmth, Health per crew member (server, values owner-only). Outside unsuited, a vented hold and a holed room drain them; the suit tank lasts 4 min. Air or Warmth at 0: a 15 s blackout a crewmate can revive (carry to air, reel, tow, spare air canister); then death. Health 0 kills at once. Dead players spectate the living until the mission ends; all crew dead ends the mission (towed, TOTAL LOSS).
+- **Rough-housing (18):** thrown props knock out crew, passengers and stowaways for 1-3 s (ragdoll, 4 s immunity); a crewmate's tether can be unhooked (1.5 s, the victim can brace).
+- **Side gigs (19-20):** dossiers in the lockers; smuggled Critter, Bomb and Gun with snooze jobs and an owner-only gold aura; Saboteur (paid per death, jackpot for 0-1 other survivors) and Foil (paid per survivor). Personal Gibby Bucks only.
+- **Reveal (21):** gigs, deaths with the last toucher, five awards.
+
+**Built mechanics this will change:**
+- The old rule "the mission never ends early" gets one exception (all crew dead). Players leaving still never fail a mission.
+- F6c: the tug still picks up adrift crew, but air can run out first; new adrift cause Shoved.
+- Stage 11: unsuited crew blown out can die (30 s hood); passengers keep the hood, ring and tug.
+- Crew quarters respawn stays for moves (lift-off shuttle, tug pickup, out of the world), not for deaths; a dead player who rejoins stays dead.
+- The rear door draft (vented hold) and leaking holes (`UAirLeakComponent`) start to drain Air and Warmth.
+- The passenger crate knock (300 cm/s) extends to every heavy prop and to crew.
