@@ -21,8 +21,10 @@ class UTextRenderComponent;
  *  Server: OnUseCompleted asks the user's AToTheMoonPlayerState to cycle (the colour lives there, replicated).
  *  Every machine: the swatches (your colour sticks out, colours others wear sit flat), the click (multicast).
  *  Placeholder look until it has art: an Ink card with eight small swatch tiles (MI_Suit_<colour> once F6d is imported)
- *  and a SUIT COLOUR label. Placing: pivot on the wall at chest height, +X out of the wall (toward the player). Beside the
- *  locker in the hold (Lvl_CargoRun, Lvl_PassengerRun).
+ *  and a SUIT COLOUR label. Placing: pivot on the wall, +X out of the wall (toward the player), 50 x 36 cm about the pivot.
+ *  Above the cabin suit locker (Jake, 18 Dec 2026; was on the hold side of bulkhead A), its bottom edge clear of the
+ *  locker's Use box (the art cabinet's, up to 136 cm), so the two never fight; the locker's prompt names your colour and
+ *  points here (Lvl_CargoRun, Lvl_PassengerRun).
  */
 UCLASS()
 class TOTHEMOON_API AEvaSuitColourBoard : public AActor, public IUseInteractable

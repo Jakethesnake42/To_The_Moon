@@ -476,7 +476,8 @@ Ink: the 1 Hz flip, not its value, is the read (the "red blinks go off to Ink" r
 twin tanks and the handle all read; a passenger in a bubble helmet (stage 11) has no tanks, so the two never read alike.
 
 **`T_UI_HelmetFrame`** (Pillow, 1920 x 1080 RGBA, UserInterface2D, shown full-screen to the wearer while suited; the
-plan's "vignette with rivets, not a hard mask"):
+plan's "vignette with rivets, not a hard mask"). **Superseded by "Helmet view v3" at the end of this brief: no rivets,
+no cream band, no ear discs.**
 - The helmet's neck ring along the bottom: a `HullCream` arc rising to 9 % of the height at the corners and 3 % at the
   middle, a 6 px `Ink` inner edge, eight `ChromeTrim` rivets (r 9 px with a 3 px Ink rim) spaced along it.
 - The ear discs: a `HullCream` half-disc on each side edge at mid-height, 4 % of the width deep, `ChromeTrim` rim.
@@ -1512,3 +1513,80 @@ Renders `Art/FirstPlayable/Renders/20_EVA_Airlock`, `21_EVA_Suit`, `22_EVA_Exter
    blue-highest); the CREW OUT lamp test; the suit on the real mannequin.
 10. **PilotEye re-render after F4 merges:** render 22's deck still shows the ON ORDER plates and a blank threat bar
     (this branch has no F4 scope). Check the crew bar beside the real threat bar and the seated HUD placement then.
+
+## Helmet view v3 (art-director, 18 Dec 2026)
+
+Jake: the helmet frame "looks too cartoonish. either remove it or make it look like the actual rim of the helmet". The
+fix is to make it the real rim. The cream band, the rivets and the ear discs were graphics drawn on the screen, so the
+frame read as a sticker. v3 is what an eye actually sees from inside a bubble helmet: the glass edge darkening in the
+corners, the neck ring as a soft dark shape just under the chin, and one faint glint on the glass. All of it is out of
+focus, because it sits a few centimetres from the eye.
+
+**Mock-up:** `Docs/Art/HelmetView_v3_Mock.png` (and `_Gray`): the current frame on the left and v3 on the right, over a
+bright hold and the open-door starfield. `HelmetView_v3_Mock_Crop.png` is the bottom-left corner at full size.
+`HelmetView_v3_Frame.png` is the v3 texture itself, built by `Docs/Art/helmet_view_v3_mock.py`; all the numbers below
+are at the top of that script.
+
+**Approach: a better texture, not a mesh on the camera.** Reasons:
+- **No parallax to gain.** The helmet moves with the head, and the camera is the eye inside the helmet, so a real rim
+  mesh would stay fixed on screen exactly as a texture does.
+- **The blur is the look, and a mesh can't do it cheaply.** A mesh 5-15 cm from the eye renders sharp unless
+  depth of field is turned on, which also blurs the hands and the tools. A soft-edged mesh needs an opacity texture
+  anyway.
+- **Real lighting would undo the fix.** In sunlight a lit cream or chrome ring flashes bright, which is the "band on
+  the screen" look again, and it would fight the HUD for value contrast.
+- **The near plane and the FOV.** The ring sits at or inside the 10 cm near clip, and its screen size would change
+  with the FOV and the aspect ratio. The texture is set in screen fractions and holds at 16:9, 16:10 and 21:9.
+- **Owner-no-see stays simple.** `SM_Suit_Helmet` stays hidden from its wearer, and there is no second helmet
+  to keep in sync with the suit colour.
+
+**Pipeline-artist: `T_UI_HelmetFrame` v3** (edit `Art/FirstPlayable/build_eva_textures.py`; still 1920 x 1080 RGBA,
+straight alpha, UserInterface2D, no mips; screen fractions u and v run from -1 to 1 with the centre at 0):
+1. **Delete** the Hull Cream neck-ring band, its Ink edge line, the eight rivets and both ear discs.
+2. **Glass edge (the vignette):** `Ink`, on the same ellipse as now (semi-axes 1.04 x 1.10). Clear inside r 0.80;
+   smoothstep (eased, exponent 1.3) to full strength at r 1.22. Full strength is **92 % alpha, never solid.**
+   Measured: top middle 7 %, side middles 18 %, corners 92 %.
+3. **Neck ring:** a soft dark hump along the bottom. It is **highest in the middle**, because the front of the ring is
+   in front of the chin, and it falls toward the sides.
+   - The top edge sits 7.0 % of the height up at the centre and 3.5 % at the side edges:
+     `h(u) = 0.070 - 0.035 u^2`.
+   - Fill it opaque, then Gaussian-blur only its alpha, **sigma 14 px** (about 36 px from 10 % to 90 %).
+   - Colour: `Ink`. The top 40 % of the band shades toward `PanelSlate` by up to 60 %, for the ring's inner face.
+   - Measured at the centre: 5 % alpha at 0.905 of the height, 50 % at 0.925, solid from 0.96.
+4. **Lip:** a `ChromeTrim` seam 6 px thick, 10 px under the ring's top edge.
+   - 45 % alpha at the centre, smoothstepped to nothing by |u| 0.65.
+   - Gaussian sigma 7 px.
+   - It is the chrome rim of the ring catching light, out of focus. It must stay a soft lift, never a line.
+5. **Glints:** two `Starlight` arcs on the visor ellipse, upper left (the two the helmet mesh shows outside).
+   - Arc 1: r 0.875, 0.016 wide, from 204 to 232 deg, peak 22 % alpha, sigma 5 px.
+   - Arc 2: r 0.905, 0.007 wide, from 210 to 226 deg, peak 14 % alpha, sigma 3 px.
+   - Both taper to zero at the ends (sine along the arc).
+   - Angles are measured as in the current builder: x = cos, y = sin, with y running down.
+6. **Draw order:** ring, lip, vignette, glints. Blur the alpha only (colour fields stay flat) so no fringes come in from
+   the transparent middle.
+7. **Checks** (replace the current asserts):
+   - Alpha is 0 in the middle 60 % x 60 % (kept).
+   - Alpha is 0 inside the r 0.80 ellipse above 0.88 of the height. The ring's soft top is the only thing allowed in
+     the clear ellipse.
+   - Alpha is 0 under the wrist strip: 0.38 to 0.62 of the width, 0.80 to 0.875 of the height.
+   - Keep the HUD READ printout.
+8. **Palette:** `Ink`, `PanelSlate`, `ChromeTrim` and `Starlight` only. No Hull Cream anywhere, no rivets, no hard
+   edge, no straight line.
+
+**Gameplay-coder: `UEvaSuitComponent::DrawHelmetFrame`** (`Source/ToTheMoon/EVA/EvaSuitComponent.cpp`):
+- Delete the fallback rivet row (the "brass dots" loop, which is off-palette anyway) and `EvaSuitRivetCount`.
+- Keep the fallback edge bands. They only show until the texture loads.
+- Fix the comment to "the glass edge, the neck ring and two glints".
+- The full-screen tile draw is unchanged.
+
+**Editor-operator:** reimport `T_UI_HelmetFrame` (`import_to_unreal.py --set EVA`). Then take two suited shots at
+1920 x 1080 for review:
+- one inside the bright hold;
+- one outside with the hull's sunlit cream filling the lower half.
+
+**Pass test (art-director):**
+- No edge shows a line.
+- The ring's top edge can't be pointed to within 20 px.
+- The glint is visible only against dark space.
+- In grayscale, the TETHER strip and the crosshair keep the strongest contrast on screen.
+- Jake's call is the real test: it should read as "I'm in a helmet", not "there is a frame".

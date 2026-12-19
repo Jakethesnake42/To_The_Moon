@@ -2,10 +2,13 @@
 
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaAirlock.h"
+#include "EVA/EvaSuitColourBoard.h"
+#include "EVA/EvaSuitColours.h"
 #include "EVA/EvaSuitComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "ToTheMoonGameMode.h"
+#include "ToTheMoonPlayerState.h"
 #include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -45,6 +48,39 @@ namespace TTMEvaLockerLocal
 	UEvaSuitComponent* EvaLockerSuitOf(const APlayerController* User)
 	{
 		return User ? UEvaSuitComponent::Get(User->GetPawn()) : nullptr;
+	}
+
+	/** The colour board counts as "above the locker" within this far sideways (cm) and at least this high above its
+	 *  pivot (cm); any other board in the level is "the SUIT COLOUR board". */
+	constexpr float EvaLockerBoardNearCm = 300.0f;
+	constexpr float EvaLockerBoardAboveCm = 100.0f;
+
+	/** Any side: the colour board nearest Locker (the prompt names where it is), or null when the level has none. */
+	const AEvaSuitColourBoard* EvaLockerFindColourBoard(const AActor* Locker, bool& bOutAbove)
+	{
+		bOutAbove = false;
+		UWorld* World = Locker ? Locker->GetWorld() : nullptr;
+		if (!World)
+		{
+			return nullptr;
+		}
+		const AEvaSuitColourBoard* Best = nullptr;
+		double BestDistSq = TNumericLimits<double>::Max();
+		for (TActorIterator<AEvaSuitColourBoard> It(World); It; ++It)
+		{
+			const double DistSq = FVector::DistSquared(It->GetActorLocation(), Locker->GetActorLocation());
+			if (DistSq < BestDistSq)
+			{
+				BestDistSq = DistSq;
+				Best = *It;
+			}
+		}
+		if (Best)
+		{
+			const FVector Offset = Best->GetActorLocation() - Locker->GetActorLocation();
+			bOutAbove = Offset.Size2D() <= EvaLockerBoardNearCm && Offset.Z >= EvaLockerBoardAboveCm;
+		}
+		return Best;
 	}
 }
 
@@ -411,7 +447,23 @@ FText AEvaSuitLocker::GetUsePromptFor(const APlayerController* User) const
 	{
 		return LOCTEXT("PromptOff", "Take off the space suit");
 	}
-	return FText::Format(LOCTEXT("PromptOn", "Put on a space suit ({0} left)"), SuitsAvailable);
+	// The suit comes out in your colour: say which, and where to change it (Jake, 18 Dec 2026)
+	const AToTheMoonPlayerState* State = User->GetPlayerState<AToTheMoonPlayerState>();
+	const int32 Colour = State ? State->GetSuitColour() : INDEX_NONE;
+	if (Colour == INDEX_NONE)
+	{
+		return FText::Format(LOCTEXT("PromptOn", "Put on a space suit ({0} left)"), SuitsAvailable);
+	}
+	bool bAbove = false;
+	const AEvaSuitColourBoard* Board = TTMEvaLockerLocal::EvaLockerFindColourBoard(this, bAbove);
+	const FText ColourName = TTMSuitColours::GetDisplayName(Colour);
+	if (!Board)
+	{
+		return FText::Format(LOCTEXT("PromptOnColour", "Put on a space suit ({0} left), your colour: {1}"), SuitsAvailable, ColourName);
+	}
+	return bAbove
+		? FText::Format(LOCTEXT("PromptOnColourAbove", "Put on a space suit ({0} left), your colour: {1} (change it on the board above)"), SuitsAvailable, ColourName)
+		: FText::Format(LOCTEXT("PromptOnColourBoard", "Put on a space suit ({0} left), your colour: {1} (change it on the SUIT COLOUR board)"), SuitsAvailable, ColourName);
 }
 
 float AEvaSuitLocker::GetUseHoldSecondsFor(const APlayerController* User) const

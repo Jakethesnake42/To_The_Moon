@@ -28,6 +28,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefit   (cabin refit C1: the hull and the repair board; in the editor: loaded assets)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set CabinRefitFix   (cabin refit Review 1 fixes; in the editor: loaded assets)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set ReelDial   (cabin refit Review 2: the reel dials; in the editor: loaded assets)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set HelmetView   (helmet view v3: T_UI_HelmetFrame only; in the editor)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -345,6 +346,8 @@ SETS = {
     # Cabin refit Review 2: the reel dial plate turned toward the operator (+X, face 40 deg up), a bigger face (r 9) and
     # needle (7), the fairlead out past the plate. Both bodies (reel 1 = _Aft, reel 2 and the LIFE RING reel = Body)
     'ReelDial': ['SM_TetherReel_Body', 'SM_TetherReel_Body_Aft', 'SM_TetherReel_Needle'],
+    # Helmet view v3 (EVA_Brief.md, last section): the helmet frame texture only, no meshes (see SET_ICONS)
+    'HelmetView': [],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -355,8 +358,10 @@ SET_ICONS = {
     'F6d': ['T_UI_HullCamLabels'],            # from build_f6d_textures.py (pixel font: nearest, no mips, below)
     'F7aFix': ['T_UI_HullCamLabels'],         # F7a: 8 rows (5 NOSE, DOCK)
     'Lounge': ['T_Pax_Asleep_Zzz'],           # stage 13: the asleep sticker, from build_zzz_icon.py
+    'HelmetView': ['T_UI_HelmetFrame'],       # helmet view v3, from build_eva_textures.py
 }
 PIXEL_ICONS = {'T_UI_HullCamLabels'}          # sampled texel-exact by M_HullCamScreen: nearest filter, no mips
+NOMIP_ICONS = {'T_UI_HelmetFrame'}            # drawn full screen at 1:1: no mips (EVA_Brief "Helmet view v3"), default filter
 ONLY_SET = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
 ONLY = set(SETS[ONLY_SET]) if ONLY_SET else None
 PAX_MATS = ONLY_SET in (None, 'PassengerBoarding')     # only these runs rebuild the stage 7 materials
@@ -858,6 +863,8 @@ for n in ICON_NAMES:
     if n in PIXEL_ICONS:
         tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
         tex.set_editor_property('filter', unreal.TextureFilter.TF_NEAREST)
+    elif n in NOMIP_ICONS:
+        tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
     else:
         tex.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE)
     tex.set_editor_property('never_stream', True)
