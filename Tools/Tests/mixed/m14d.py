@@ -71,10 +71,10 @@ def look(key, dist=120.0, h=0.0):
         d.look_at(who, (t.x, t.y, t.z + h), True)
 
 
-def place(key, x, y, z, yaw=0.0):
-    """Server: teleport the item to (x, y, z) with yaw, velocities zeroed."""
+def place(key, x, y, z, yaw=0.0, roll=0.0):
+    """Server: teleport the item to (x, y, z) with yaw (and roll, to stand it leaning), velocities zeroed."""
     a = item('server', key)
-    a.set_actor_location_and_rotation(unreal.Vector(x, y, z), unreal.Rotator(0.0, 0.0, yaw), False, True)
+    a.set_actor_location_and_rotation(unreal.Vector(x, y, z), unreal.Rotator(roll, 0.0, yaw), False, True)
     m = a.get_editor_property('crate_mesh')
     m.set_physics_linear_velocity(unreal.Vector(0, 0, 0))
     m.set_physics_angular_velocity_in_degrees(unreal.Vector(0, 0, 0))
@@ -101,6 +101,7 @@ def aim(who, key, name, dist=75.0, dz=0.0):
 # kept across importlib.reload (the scripts reload this module on every call)
 _w = globals().get('_w', {})
 _wh = globals().get('_wh', [None])
+_last_trace = globals().get('_last_trace', [None])
 
 
 def watch(key, secs=6.0, tag='W', every=0.25):
@@ -129,6 +130,7 @@ def _wtick(dt):
         s, c = item('server', _w['key']), item('client', _w['key'])
         ts, tc = _tilt(s), _tilt(c)
         _w['maxtilt'] = max(_w['maxtilt'], ts)
+        _w['maxtc'] = max(_w.get('maxtc', 0.0), tc)
         if _w['t45'] is None and ts >= 45.0:
             _w['t45'] = now
         for who in ('server', 'client'):
@@ -136,6 +138,7 @@ def _wtick(dt):
             z = p.get_actor_location().z
             _w['pz0'].setdefault(who, z)
             _w['rise'][who] = max(_w['rise'][who], z - _w['pz0'][who])
+        _w.setdefault('trace', []).append((now, ts, tc, d.server_pawn('server').get_velocity().length(), d.server_pawn('server').get_actor_rotation().yaw))
         if now >= _w['next']:
             _w['next'] = now + _w['every']
             ls, lc = s.get_actor_location(), c.get_actor_location()
@@ -145,8 +148,9 @@ def _wtick(dt):
     except Exception as e:
         log('W err %s' % e)
     if time.time() - _w['t0'] > _w['until'] - _w['t0']:
-        log('WATCH %s done: max tilt %.0f deg, passed 45 deg at %s, pawn rise S %.0f C %.0f cm' % (
-            _w['tag'], _w['maxtilt'], ('%.2f s' % _w['t45']) if _w['t45'] is not None else 'never', _w['rise']['server'], _w['rise']['client']))
+        log('WATCH %s done: max tilt %.0f deg (client %.0f), passed 45 deg at %s, pawn rise S %.0f C %.0f cm' % (
+            _w['tag'], _w['maxtilt'], _w.get('maxtc', 0.0), ('%.2f s' % _w['t45']) if _w['t45'] is not None else 'never', _w['rise']['server'], _w['rise']['client']))
+        _last_trace[0] = _w.get('trace')
         _w.clear()
 
 
@@ -267,3 +271,40 @@ def side_of_crate(cid, pid, tag=''):
         side_of(cid, pid, tag)
     finally:
         item = _orig
+
+
+def tilt_report(tag='carry'):
+    """From the last watch's per-frame trace (kept in _last_trace): tilt S/C 2 s after t_stop, the largest steady lean
+    (mean over any 1 s window with spread under 5 deg), and the peak S/C from t_turn to t_turn+1.5 s."""
+    tr = _last_trace[0] or []
+    # the first stop: the carrier moved (over 100 cm/s) and then slowed under 10 cm/s; the turn: the first frame his yaw
+    # changes by more than 3 deg from the previous frame after the stop
+    moved = False
+    t_stop = t_turn = None
+    for i, r in enumerate(tr):
+        if r[3] > 100:
+            moved = True
+        if moved and t_stop is None and r[3] < 10:
+            t_stop = r[0]
+        if t_stop is not None and t_turn is None and i > 0:
+            dy = abs((r[4] - tr[i - 1][4] + 180) % 360 - 180)
+            if dy > 3:
+                t_turn = r[0]
+    t_stop = t_stop or 0.0
+    t_turn = t_turn or 0.0
+    def at(t):
+        best = min(tr, key=lambda r: abs(r[0] - t))
+        return best
+    a = at(t_stop + 2.0)
+    win = [r for r in tr if t_turn <= r[0] <= t_turn + 1.5]
+    ps = max((r[1] for r in win), default=0)
+    pc = max((r[2] for r in win), default=0)
+    steady = 0.0
+    for i, r in enumerate(tr):
+        w = [q for q in tr if r[0] <= q[0] <= r[0] + 1.0]
+        if len(w) > 10 and w[-1][0] - r[0] > 0.9:
+            vals = [q[1] for q in w]
+            if max(vals) - min(vals) < 5.0:
+                steady = max(steady, sum(vals) / len(vals))
+    log('TILTREP %s: stop at %.2f s, turn at %.2f s | 2 s after the stop (%.2f s) S %.0f C %.0f | steady lean max %.0f | turn peak S %.0f C %.0f (diff %.0f)' % (
+        tag, t_stop, t_turn, a[0], a[1], a[2], steady, ps, pc, abs(ps - pc)))

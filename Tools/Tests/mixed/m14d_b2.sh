@@ -11,7 +11,7 @@ since() { tail -n +$1 $LOG | grep -a "$2" | grep -av "Bridge\]" | cut -c12-24,30
 TAG=${TAG:-loose}; X=${X:--130}; Y=${Y:--650}
 M=$(mark)
 $B "server|EventBlowoutRoll off" "server|NavField off"; sleep 0.3
-$B "server|MissionStart Mixed"; sleep 2
+$B "server|MissionStart Mixed"; sleep 2; $B "server|Oversize Clock"; sleep 1.5   # the clock, whatever was forced before
 $B "server|CargoToHold C-01" ; sleep 1; $B "server|CargoToHold C-03"; sleep 1; $B "server|CargoToHold C-04"; sleep 1.5
 $B "server|PreflightAllDone"; sleep 1.5
 $B "server|CargoToHold O-01"; sleep 1.5
