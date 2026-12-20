@@ -312,6 +312,11 @@ public:
 	UFUNCTION(Exec)
 	void CrateStatus();
 
+	/** Stage 14d. Oversize <Tuba|Clock|Canoe|Random>: the mixed run's oversize item from the next MissionStart Mixed, and
+	 *  now if this mixed run is still in Boarding (no argument: what the level has). */
+	UFUNCTION(Exec)
+	void Oversize(const FString& Which);
+
 	// ---- Refuel and payout debug console commands (stages 5 and 6; forwarded to the server; disabled in Shipping) ----
 
 	/** RefuelStatus: prints this machine's view of the refuel (tank, pump, nozzle, surges, bracers, spill). */
@@ -810,6 +815,9 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerCrateDamage(const FString& Id);
+
+	UFUNCTION(Server, Reliable)
+	void ServerOversize(const FString& Which);
 
 	UFUNCTION(Server, Reliable)
 	void ServerNozzleToPort();

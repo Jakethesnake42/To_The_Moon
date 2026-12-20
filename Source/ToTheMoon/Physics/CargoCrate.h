@@ -223,6 +223,11 @@ public:
 	/** Client: notes when the server last sent a movement update (rest check). */
 	virtual void OnRep_ReplicatedMovement() override;
 
+	/** Stage 14d, any side: may it be strapped lying as it is now? HoldAxis is the hold's length (any sign). False (with the
+	 *  player-facing reason) when StrapAlongHoldMaxDeg is set and its long side is further than that off the hold's
+	 *  length, or it is standing on end. Crates without StrapAlongHoldMaxDeg: always true. */
+	bool CanStrapInPose(const FVector& HoldAxis, FText& OutReason) const;
+
 	/** Client: a secured crate snaps to the exact secured transform instead of the rounded replicated one. */
 	virtual void PostNetReceiveLocationAndRotation() override;
 
@@ -314,6 +319,23 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Physics")
 	TObjectPtr<UPhysicalMaterial> PhysicalMaterial;
 
+	/** Stage 14d: put the centre of mass at CenterOfMassCm instead of the collision's own centre (every machine, at
+	 *  BeginPlay). The grandfather clock is top-heavy (Z 125), the tuba case heavy at the bell (X -15). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Physics")
+	bool bOverrideCenterOfMass = false;
+
+	/** The centre of mass in the mesh's own space (cm from the pivot, before the actor's scale). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Physics", meta=(EditCondition="bOverrideCenterOfMass"))
+	FVector CenterOfMassCm = FVector::ZeroVector;
+
+	/** Stage 14d: a tie-down straps it only lying with its long side within this many degrees of the hold's length
+	 *  ("Lay it along the hold to strap it"). 0 = any pose. The canoe: 30. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Secured", meta=(ClampMin="0", ClampMax="90"))
+	float StrapAlongHoldMaxDeg = 0.f;
+
+	/** Every machine: CenterOfMassCm onto the body (bOverrideCenterOfMass), once the body exists. */
+	void ApplyCenterOfMass();
+
 	/** Stability: max speed an interpenetrating crate is pushed apart at (cm/s), e.g. two crates placed overlapping. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Safety", meta=(ClampMin="0"))
 	float MaxDepenetrationSpeedCmS = 250.f;
@@ -373,6 +395,13 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Damage", meta=(ClampMin="0"))
 	float HardImpactIgnoreAfterGrabSeconds = 0.3f;
 
+	/** Stage 14d: falling over is a dent of its own (the grandfather clock's "bong"): standing upright (within 20 degrees),
+	 *  then past 60 degrees while loose, counts one hard impact at its top's speed (at least the threshold), unless a knock
+	 *  on the way down already dented it. A topple lands on the floor it already stands on, which the contact rule never
+	 *  counts. Server. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Damage")
+	bool bDentWhenToppled = false;
+
 	/** While held, a contact whose normal points up into the crate at least this much (cos of the angle from vertical)
 	 *  is the holder setting it down, never a dent. Walls and ceilings still count. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Crate|Damage", meta=(ClampMin="0", ClampMax="1"))
@@ -387,6 +416,17 @@ private:
 	 *  step) goes to APassengerCharacter::OnStruckByCargo, which knocks a standing passenger down from 300 cm/s. */
 	void EvaluatePassengerKnock(const FRigidBodyCollisionInfo& OtherInfo, const FCollisionImpactData& RigidCollisionData);
 	void SnapshotPreStepVelocity();
+
+	/** Server, every tick: bDentWhenToppled. */
+	void UpdateToppleDent();
+	bool bToppleArmed = false;
+
+	/** Server: after a topple, knocks are its landing until this world time (or it settles first); -1 = none. */
+	double ToppleLandingUntil = -1.0;
+	float ToppleSettledSeconds = 0.f;
+	/** Server, bDentWhenToppled: dented in this shove (one shove, one dent) until it stands still a while or is picked up. */
+	bool bShoveDented = false;
+	float ShoveStillSeconds = 0.f;
 	void OnCrateTransformUpdated(USceneComponent* Component, EUpdateTransformFlags Flags, ETeleportType Teleport);
 
 	UFUNCTION()

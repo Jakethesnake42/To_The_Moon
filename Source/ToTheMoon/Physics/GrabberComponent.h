@@ -141,6 +141,32 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0.05", ClampMax="3"))
 	float HoldAngularDampingRatio = 0.5f;
 
+	/** Camera hold of a soft carry (the body's HoldAngularStiffnessScale under 1, the tuba case): its angular damping ratio
+	 *  never goes below this, whatever its HoldAngularDampingScale. It hangs from its grip, and the hold's damping only
+	 *  acts on the body's own inertia (a third of its swing's about the grip), so it needs a high ratio to come to rest:
+	 *  at 0.3 the tuba still swung 17-25 degrees two seconds after the holder stopped (headless carry test); at 1.0 it
+	 *  rests under 12 degrees and still wobbles 20-25 degrees on the move. Other bodies keep their own ratio. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0.05", ClampMax="3"))
+	float SoftCarryMinAngularDampingRatio = 1.0f;
+
+	/** Camera hold, the wobble cone: inside CarryWobbleConeDeg of upright a held body sways on its own (soft) hold spring;
+	 *  past it the hold's angular spring stiffens in, reaching CarryWobbleStiffness (angular acceleration per radian, the
+	 *  hold spring's units) and CarryWobbleDampingRatio at CarryWobbleLimitDeg, so a soft carry (the tuba case) wobbles
+	 *  15-30 degrees and never swings over. It swung to 83-98 degrees on every start, stop and turn (14d editor round).
+	 *  Never softer than the body's own hold spring. 0 stiffness = off. 15 / 30 / 1500: the tuba peaks at 25 degrees
+	 *  headless through a 180 degree turn in 0.4 s (18 / 32 / 1000 gave 31 headless and 34-40 in 2P). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0", ClampMax="80"))
+	float CarryWobbleConeDeg = 15.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="1", ClampMax="90"))
+	float CarryWobbleLimitDeg = 30.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0"))
+	float CarryWobbleStiffness = 1500.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0.05", ClampMax="3"))
+	float CarryWobbleDampingRatio = 0.8f;
+
 	/** The crate drops ("it slipped") when its grab point stays farther than this from the hold point (cm). Higher = more forgiving. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="20"))
 	float AutoDropDistanceCm = 150.f;
@@ -319,6 +345,15 @@ public:
 	UFUNCTION(BlueprintPure, Category="Grab")
 	bool IsHolding() const { return GetHeldGrabbable() != nullptr; }
 
+#if !UE_BUILD_SHIPPING
+	/** Headless tests (Physics/CarryTest.cpp), server: the grab request a client would send, at HitLocation. True if held. */
+	bool DebugServerGrab(UGrabbableComponent* Target, const FVector& HitLocation)
+	{
+		ServerGrab_Implementation(Target, HitLocation, 1);
+		return IsHolding();
+	}
+#endif
+
 	/** Jumping is blocked while holding something heavier than this player's own lift capacity. */
 	UFUNCTION(BlueprintPure, Category="Grab")
 	bool IsJumpBlocked() const { return GetEffectiveState().bBlockJump; }
@@ -414,6 +449,10 @@ private:
 	/** Roll / pitch drive that keeps the crate upright, yaw free (the lead holder applies it). Co-lift and drag. */
 	void ApplyUprightDrive(UGrabbableComponent* Grabbable, float Stiffness, float DampingRatio);
 
+	/** Camera hold, the wobble cone (CarryWobbleConeDeg): the handle's angular spring stiffens in past the cone. Runs
+	 *  wherever the handle runs (server, and the owning client's predicted solo hold). */
+	void ApplyCarryWobbleLimit(UGrabbableComponent* Grabbable);
+
 	/** Drag (no physics handle): horizontal force at the held point that tows the crate behind the holder at their speed,
 	 *  with floor friction fed forward and the total capped (DragMaxPullG). Server, and the owning client's solo hold. */
 	void ApplyDragForce(UGrabbableComponent* Grabbable, const FVector& DesiredPoint, const FVector& HeldPoint);
@@ -484,6 +523,11 @@ private:
 	float HandleYawOffsetDeg = 0.f;
 	/** The handle drives the grabbable's aim frame to the view (UGrabbableComponent::IsAimAlongView, camera hold). */
 	bool bHandleAims = false;
+	/** Camera hold: the held body's own angular spring (stiffness, damping ratio) and the share of the wobble cone's
+	 *  stiffening last given to the handle (ApplyCarryWobbleLimit). */
+	float HandleBaseAngularStiffness = 0.f;
+	float HandleBaseAngularDampingRatio = 0.f;
+	float HandleWobbleShare = 0.f;
 	/** Point the handle holds, in the body's local space. */
 	FVector HandleLocalPoint = FVector::ZeroVector;
 	/** Last target given to the handle (speed-limited, see HoldTargetMaxSpeedCmS). */

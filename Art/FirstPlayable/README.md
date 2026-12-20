@@ -2300,25 +2300,32 @@ Rebuild and render `48_Stage14c.png` (+ `_Gray`): `blender -b --factory-startup 
 ## Mixed runs 14d: oversize luggage (built 19 Dec 2026; import `--set Stage14d`, all new)
 
 Brief `Docs/Art/Brief_Stage14d_Oversize.md`. Code: `build_stage14d.py` (section 24, exec'd after `build_stage14c.py`).
-Rebuild and render `49_Stage14d_Items.png` / `49_Stage14d_Tag.png` (+ `_Gray`): `blender -b --factory-startup --python
+Rebuild and render `49_Stage14d_Items.png` / `49_Stage14d_Tag.png` / `49_Stage14d_Fixes.png` (+ `_Gray`; Fixes = Review
+1: the tuba from 4 m at eye height, six views, and the damaged canoe's tag): `blender -b --factory-startup --python
 build_first_playable.py -- <out> --only Stage14d` (`STAGE14D_NORENDER=1` skips them). Sounds: `Tools/Audio/synth_sfx.py`
 (OversizeTubaParp, OversizeClockBong, OversizeCanoeThunk); `--set Stage14d` also imports them through `import_sfx.py`.
 
 All items: pivot at the bottom centre, +X along the length, +Z up. Each `_Damaged` sibling has the same pivot, sockets
 and UCX; its crumples are split off and flat-shaded. UE socket positions (cm):
-- **Tuba** `SM_Oversize_Tuba` (712 tris; `_Damaged` 898): bell end at -X, the front (clasps, tag) faces UE +Y. `Grip`
+- **Tuba** `SM_Oversize_Tuba` (712 tris; `_Damaged` 924): bell end at -X, the front (clasps, tag) faces UE +Y. `Grip`
   (-15, 0, 77.5); `Tag` (-15, 32.2, 33) under the middle clasp, not on the handle's foot (a tag hanging there sinks 24
-  cm into the lid). One convex UCX, 10 sides round, no flat faces. Damaged: a belly crumple (7 verts, up to 4.5 cm),
-  the bell-end clasp flipped open, the lid ramping up to 3 cm open at the bell end over Ink insides, a chrome bell rim.
+  cm into the lid). One convex UCX, 10 sides round, no flat faces. Damaged (Review 1 fix A, reads at 4 m): a crater on
+  each upper flank of the bell, about 40 x 25 cm and 7 cm deep, 8 to 9 quads cut and refilled by `_crater()` as a
+  28-tri pit (a centre pushed in 7 cm, 7 crease verts, 7 big inner facets); on the upper flank because the Ink belly
+  faces the floor and stays dark. The bell-end clasp flipped open, the lid ramping from X -15 to a 6 cm gap from X -45
+  over Ink insides and a chrome bell rim (R 22), the handle riding up with the lid and bent 15 degrees toward UE +Y.
+  The lid pokes up to 6 cm above the shared UCX at the bell end. Clay check: `49_Stage14d_TubaDamaged_Clay.png`.
 - **Clock** `SM_Oversize_Clock` (519; `_Damaged` 627): the face looks UE +Y. `Grip_L` (-23.6, 0, 105) and `Grip_R`
   (23.6, 0, 105), each with its +Y out of its side; `Tag` (23.6, 0, 106.1) on the right loop's top, turned so the tag
   hangs along the side. Two UCX boxes (plinth + trunk 44 x 36 x 145; hood 50 x 40 x 55). Damaged: an Ink zigzag
   crack, 6:30, the pendulum door open 30 degrees, the disc stuck 6 degrees over, a crumpled front-top-right hood corner.
 - **Canoe** `SM_Oversize_Canoe` (1,292; `_Damaged` 1,284): 14 stations plus two at X +-10.7 for the crumple, 12
-  segments round. `Grip_Bow` (145, 0, 40.8), `Grip_Stern` (-145, 0, 40.8); `Tag` (145, 9, 40.8) at the bow toggle's
-  end, turned so the tag hangs clear of the stem. Three convex UCX hulls (thirds). Damaged: a 40 cm crumple in the
-  UE +Y side, the stripe bitten out there, the bow kinked 10 degrees past X 115 (the bow toggle moves about 5 cm off
-  `Grip_Bow`).
+  segments round. `Grip_Bow` (145, 0, 40.8), `Grip_Stern` (-145, 0, 40.8); `Tag` (147, 11.5, 40.8), rotation 0 (Review
+  1 fix B): the card hangs plumb, parallel to the UE +Y side, text level, running forward past the bow tip, at least
+  1.2 cm clear of the hull; 2 cm ahead of and 2.5 cm outboard of the toggle's end, the closest pivot that clears the
+  hull's 12 cm half-beam at X 142. Three convex UCX hulls (thirds). Damaged: a 40 cm crumple 6 cm deep in the UE +Y
+  side, the stripe bitten out there, the bow kinked 10 degrees past X 115. The toggles go on after the kink and stay
+  put (only the bow cord's stem end follows it), so the T-bar sits on `Grip_Bow` and by the `Tag` socket on both.
 - **Tag** `SM_Decal_OversizeTag` (1,304 tris): pivot = the cord loop's top; the 32 x 18 card hangs 6 to 24 cm below
   it in the XZ plane, running +X from the eyelet; both faces printed. Text at curve resolution 2 except GOPHER
   SPACELINES (1). No collision.

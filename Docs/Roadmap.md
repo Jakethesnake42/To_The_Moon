@@ -32,8 +32,9 @@ Milestones and what's next. The main session keeps this current with Jake.
    - **F7a damage changes flying (spec 18 Dec 2026):** a broken pod pulls the ship and leans the cabin, a holed engine
      bay caps the speed and coughs, junk blinds the pilot's side of the glass (a fifth hull camera, 5 NOSE). Stages
      F7a-1 to F7a-3 in `Docs/ShipFlightDamage_Plan.md`, "F7a spec: damage changes flying".
-4E. **Earth launch and the glass dome terminal (Jake, 18 Dec 2026)** — spec written, not started. **Queued for the build
-   thread after the current ship work and the cabin refit (stages C1-C5 in `Docs/ShipLayout_Plan.md` section 19).**
+4E. **Earth launch and the glass dome terminal (Jake, 18 Dec 2026)** — spec written, not started. **Moved up (Jake,
+   20 Dec 2026): it starts right after mixed runs stage 14d (oversize luggage) merges, ahead of vitals and death and the
+   rest of milestone 5.** The cabin refit it waited on is merged (PR 46).
    Every mission starts at Gibby Field, a simple low-poly Earth airfield on a sunny day with trees in the distance: cargo
    and passengers board at Gate 3, the pilot taxis along a blue line to the runway, waits for clearance, takes off and
    climbs; a cloud white-out hides the switch to space (no loading screen, one persistent level), the sky fades to Deep
@@ -43,7 +44,7 @@ Milestones and what's next. The main session keeps this current with Jake.
    the main terminal, a retro-future geodesic glass dome: stages T1-T4 in `Docs/DomeTerminal_Plan.md` (T1 can run beside
    E1). Art brief and concept renders: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`, `Docs/Art/*_Concept.png`. Replaces
    MotionIllusion V4 (climb-out); E5 builds V1's Origin Earth layer if it isn't in yet.
-5. Mixed runs and the reward loop (cosmetics, ship upgrades) — **in progress (19 Dec 2026)**. Order [Claude, 19 Dec 2026]: R1 (company save and bank) first, because it is code only and every later reward stage reads it; then mixed runs 14a-14c (14a merged as PR 50; 14b the Turnaround is in its PR); then R2-R5. 4E (Earth launch) and the UI pass stay queued behind it. Build specs written 17 Dec 2026: mixed runs
+5. Mixed runs and the reward loop (cosmetics, ship upgrades) — **in progress (19 Dec 2026)**. Order [Claude, 19 Dec 2026]: R1 (company save and bank) first, because it is code only and every later reward stage reads it; then mixed runs 14a-14c (14a merged as PR 50; 14b the Turnaround is in its PR); then R2-R5. **Paused after 14d (Jake, 20 Dec 2026): 4E (Earth launch and the dome terminal) goes next, then milestone 5 resumes with stage 17 (vitals and death).** The UI pass stays queued behind milestone 5. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
    `Docs/SideGigs_Plan.md`. **Redesigned 19 Dec 2026 (Jake):** stage 17 is now vitals, death and spectating
    (`Docs/Vitals_Plan.md`), 18 rough-housing (knock-outs, unhooking tethers), 19 the dossier framework and the

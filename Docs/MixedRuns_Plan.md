@@ -296,9 +296,10 @@ is rolled once at MissionStart from three (one per contract, logged; `Oversize <
 are placed on the bag drop in the level; the two not rolled are held by the ground crew (hidden), the same gate as 14a.
 
 It is a crate in every rule (`bIsLuggage` off): it goes in the hold, is aboard by the hold volume, needs a tie-down,
-dents, can be forfeited, lost overboard, unloaded and paid (economy: pay line 150, forfeit 400, declared value 500). The
-LUGGAGE rack does not secure it (the rack only secures bags). It carries an OVERSIZE tag. Its owner is a freight owner by
-the twist 1 rules (`FreightId`), so Kowalski frets about her tuba too [Claude, 19 Dec 2026].
+dents, can be forfeited, lost overboard, unloaded and paid (economy: pay line 400 [economy, 19 Dec 2026; was 150],
+forfeit 400, declared value 500). The LUGGAGE rack does not secure it (the rack only secures bags). It carries an
+OVERSIZE tag. Its owner is a freight owner by the twist 1 rules (`FreightId`), so Kowalski frets about her tuba too
+[Claude, 19 Dec 2026].
 
 | Item | Size, mass (rough; physics-netcode tunes) | Why it is funny on this ship |
 | --- | --- | --- |
@@ -491,6 +492,13 @@ third card row. Nothing for 14a.
    instead of 0 (costs a clean pair 26). See `Docs/Economy.md` "Mixed runs 14c".
 6. **Two freight owners (14d):** with the oversize owner fretting too, check M4 (sloppy crews). If it fails, the
    oversize owner keeps the bag rules only (dents -8, lost -25) and no Furious on the receipt.
+   **Checked [economy, 19 Dec 2026]:** M4 holds with both owners: a sloppy pair makes 1,770 on average and loses
+   money in 8% of runs (limit 33%). Kowalski keeps the full freight rules; the fallback is not needed (it would save
+   about 43 a run). Both owners together cost a clean pair 166 a run and a sloppy pair 244, under one fare (M15). With
+   the item in: the oversize pay line 150 → 400 (the item adds about 80 s), mixed boarding 220 → 250 s (the clock and
+   the canoe are two-person carries; a clean pair was late 19% at 220 s), and a new Should row
+   `Delta.DeniedShoreLeave` -5 (the horn with nobody ashore tied a clean pair per minute). See `Docs/Economy.md`,
+   "Mixed runs 14d: oversize luggage".
 7. **Shortcut: the horn with nobody ashore.** A crew can leave everyone belted and sound the horn early, skipping the
    round-up and the free-time mood. Check it never beats doing shore leave (M8-M10). If it does, tell game-designer; the
    fix would be a mood hit for passengers denied shore leave, not a fee.
@@ -519,6 +527,7 @@ third card row. Nothing for 14a.
 
    Build the solo contract (Should) before outside playtests.
 10. **CSV wording:** `OversizeBagFee` "paid when it reaches the pick-up pallet" reads "the DELIVERIES pad" for 14d.
+    **Done [economy, 19 Dec 2026]:** the row reads "paid when it reaches the DELIVERIES pad" (and the value is 400).
 
 ## Build stages (milestone 5, one PR each)
 
@@ -961,6 +970,178 @@ Try to break it:
 - **2-player test:** force each item in turn. Canoe: two players carry it end-first through the rear door, turn it in the
   hold, strap it. Clock: leave it standing unstrapped and launch: it topples and bongs (dent). Tuba: Kowalski frets when
   it rolls. Deliver each to the pad: the oversize pay line on both screens.
+
+#### 14d code, as built (gameplay-coder, 20 Dec 2026; DebugGame builds, the Editor target is next)
+
+Headers changed (`CargoCrateType.h`, `CargoItemComponent.h`, `CargoManifestComponent.h`, `PassengerTypes.h`,
+`PassengerCharacter.h`, `PayoutTypes.h`, `ToTheMoonPlayerController.h`): the Editor target needs a full build with the
+editor closed. The server owns every rule; clients draw from replicated state and level data.
+- **The crate type (data).** `UCargoCrateType::bIsOversize` (keep `bIsLuggage` off: a crate in every rule, so the LUGGAGE
+  rack never secures it) and `DamagedMesh` (the `_Damaged` sibling). Money is the usual DeliveryPay, ForfeitFee and
+  DeclaredValue (economy: 400 / 400 / 500), the dent sound the usual DamageSound.
+- **One id for all three.** The three placed items share the manifest id **`O-01`** (not `C-04`: the cargo level's Heavy
+  crate has that). A mixed run carries one, so the id is unique on its manifest, and P-03 Kowalski's roster
+  `FreightId` is `O-01` (C++ default roster; set it in each saved `DA_Mission_*` roster too, see Gotchas). Everything else
+  of 14c then works unchanged: her label name, `CheckOwnFreight`, the want, the walk, the pad wait and the receipt.
+- **The roll (server, `UCargoManifestComponent::ResetForNewMission`).** On a mixed run it picks one oversize item: the
+  `Oversize` pick if one matches, else at random, and logs `Oversize luggage this run: O-01 Kowalski's tuba case (rolled
+  from 3: ...)`. The others, and all three on cargo and passenger runs, go to the ground crew (the 14a gate: hidden, no
+  collision, replicated flag). A level with no oversize item rolls nothing; her link then points at nothing and does
+  nothing.
+- **Names.** Manifest and fees: `O-01 Kowalski's tuba case` (like a bag). Pay line on the results: `O-01 Oversize
+  luggage: tuba case`. Her lines name the item ("Was that my tuba case?!", "My tuba case! Where is my tuba case?!",
+  "I'll wait for my tuba case, thank you."); the HUD wants line "Kowalski a word about the tuba case"; her results note
+  "Tuba case arrived intact." or "Saw the tuba case. Furious." (`FRunPassengerLine::FreightItemName`). Vandersnoot's
+  crate lines are unchanged.
+- **The OVERSIZE tag (every machine, `UCargoItemComponent::BeginPlay`).** An oversize type gets `SM_Decal_OversizeTag`
+  (soft, from the always-cooked kit folder) on the crate mesh's `Tag` socket, identity, world scale 1, no collision. No
+  socket: it hangs from the pivot with a warning. Not imported yet: no tag, one log line. The 14c freight label is
+  skipped for oversize items.
+- **The damaged look (every machine, from the replicated condition).** A type with `DamagedMesh` shows it as a
+  no-collision child at the identity transform and hides only the crate mesh itself (`SetVisibility(false, false)`): the
+  physics body, collision, straps and holders are untouched, and the tag stays visible. Back to intact at MissionStart.
+  Types without it keep the `DamagedMaterial` swap.
+- **Economy item 6 (settled 19 Dec 2026: she frets by the full rules).** `FPassengerRunTuning::bOversizeOwnerFrets`
+  (default on) keeps the fallback a data switch: off, an oversize owner has the bag rules only (dents -8, loss -25), no
+  CheckCrate want, no walk, no pad wait and no receipt verdict.
+- **Debug (server, through `ServerOversize`).** `Oversize <Tuba|Clock|Canoe|Random>` matches the type's asset or
+  display name. It sets the item for every following `MissionStart Mixed` (Random: the roll again). In this mixed run's
+  Boarding it also swaps now: the old item goes back to its spot and to the ground crew, the new one onto its spot on the
+  bag drop (refused while the old one is strapped). With no argument it lists the level's items.
+- **14c fix (reviewer-qa).** "I can't get near it!" costs `FreightWorryDelta` once a flight, not on every give-up.
+- **Stand spots for long items (reviewer-qa).** The fretter's stand spots are 55 and 85 cm out from the crate's own box
+  (16 directions), not 90 and 120 cm from its centre, and "by it" / "it slid away" measure the gap to the box + 35 cm.
+  The 0.7 m crate reads as in 14c; the canoe and the clock (standing or toppled) get spots beside them.
+- **Editor round fixes (fail D, E).** She stopped 1.56 m off the item's end: the walk used stop-on-overlap (40 cm +
+  her capsule) and "by it" fired by range on the way in. Now she walks to the spot with 20 cm acceptance and no
+  stop-on-overlap, is "by it" within 30 cm of the spot (or, if the walk ends short, within the old range), spots on a
+  long side beat an end (2 cm of walk per cm of extra reach), and she faces the nearest point of its side. The arrival
+  log names the gap and the box size. Results: the crate label column is wider (0.28) and wraps, as does the outcome.
+- **Confirm round fix (the tuba off its end, 102 cm out).** Two causes: the 85 cm ring was nearer to her than the 55 cm
+  one and so always won, plus the 20 cm acceptance; and the end penalty was too small for a 121 x 62 box. Now each spot
+  sits exactly its ring's distance from the nearest face of the rotated box (70 cm, the middle of the 55-85 band;
+  100 cm only as a fallback ring), the walk accepts 10 cm and "at the spot" means within 15 cm, a direction reaching the
+  box more than 1.3x its shortest reach (an end, a corner) is only a fallback, and the target is the spot itself, not
+  the NavMesh point up to 30 cm from it.
+- **Economy follow-ups (server).** `FPassengerRunTuning::MoodDeniedShoreLeave` -5 (CSV `Delta.DeniedShoreLeave`): when the
+  recall horn sounds (shore leave runs only), each passenger still belted in a seat loses it once and grumbles "But I
+  wanted to see the sights!". The C++ mixed boarding default is 250 s; `DA_Mission_Mixed` saves its own Phases, so its
+  Boarding timer must be set to 250 in the asset too.
+
+#### 14d physics fixes (physics-netcode, 20 Dec 2026: editor round fails B, D and G)
+
+- **One topple, one dent (design call, fail B).** A `bDentWhenToppled` item's topple dent opens a window: knocks while it
+  is still falling and landing are part of the topple and don't count (the clock's floor landing 0.67 s later, its
+  slide into the rear door). The window lasts at least 1.5 s, then closes once it has lain still for 0.3 s (under
+  40 cm/s and 30 deg/s), at 2.5 s at the latest, or when it is picked up or strapped. A knock after that is a new
+  dent: a loose crate sliding into it as it lies there counts. A knock that tips it over (a dent up to 1 s before it lies past 60 degrees, and any knock while it is
+  tipping in that second) is the topple's one dent; an earlier knock (sliding into a seat in the shove) counts on its
+  own.
+- **Held items and scenery (fail D).** A held item's knock counts only its own motion in the hands: the holders' walk is
+  taken off its closing speed (players never dent crates). Its swing or a drop still counts.
+- **The carry wobble cone (fail D).** Camera holds sway on the body's own soft spring within `CarryWobbleConeDeg` (18) of
+  upright; past it the hold's angular spring stiffens in to `CarryWobbleStiffness` (1000) and `CarryWobbleDampingRatio`
+  (0.8) by `CarryWobbleLimitDeg` (32). Angular damping never drops below `HoldMinAngularDampingRatio` (0.3). The tuba
+  case (BP scales 0.3 / 0.4 unchanged) now wobbles up to 30-31 degrees on start, stop and a 180 degree turn in half a
+  second (it went to 83-98), at 30, 60 and 120 Hz. Not changed: the clock's two-person lift height and lean.
+- **The canoe at the door (fail G).** The lengthwise attempt only turns where it has room for the whole turn. Otherwise a
+  long body gets a manoeuvre: a search over cells and headings (10 degrees apart) that can back off, swing an end into
+  the doorway and go out at an angle (about 7-12 ms, once per burst). It follows each waypoint's heading, at 1.5x the
+  corner speed while turning. The canoe across the doorway's mouth now leaves in 1.5-2.2 s, mid-hold in 2.5-2.75 s.
+  A body with no way out that has not moved for 0.5 s (the launch once slid the canoe into the luggage rack, tipped)
+  backs out the freest way and plans again, as a stuck path-follower already did.
+- **Floor joints.** Long bodies (150 cm and twice as long as wide: the canoe) slide with Chaos smooth edge collisions.
+  Without them the canoe's corner caught the joint between two hull floor meshes at y -800 at 120 Hz.
+
+#### 14d physics fixes, confirm round (physics-netcode, 20 Dec 2026: the clock by the rear door, the tuba carry)
+
+- **One shove, one dent (design call, replaces the 1 s rule above).** Once a `bDentWhenToppled` item (the clock) has a
+  dent, its own slide or fall into anything (a wall, the door latch, the plate rack and its tool, the floor) is the same
+  crash and doesn't count, and its topple adds no second dent. This lasts until it has stood upright and still for 1 s,
+  or is picked up, strapped or teleported. Something else driven into it faster than it moves itself (a loose crate
+  sliding into it) is still a dent of its own. The 2P fails it fixes: the clock by the rear door dented on the door
+  latch 2.8 s into the launch, then again on toppling more than 1 s later (outside the old 1 s rule, and too upright for
+  the tipping rule); or it toppled, its landing window closed once it lay still for 0.3 s, and the launch slid it on
+  into the plate rack's tool (771 cm/s with the launch's x10). Headless case `clockdoor` (the real clock at (-130,-650))
+  reproduced both (772 cm/s on `EvaHullPlateTool_0` 4.8 s after the topple; 470 cm/s on `EvaHullPlateRack_0` 1 s before
+  it) and now gives one dent in every run.
+- **The tuba's lean (2P: a steady 31-34 degrees).** A camera hold baked the body's lean at the grab into the physics
+  handle's joint (it grabbed with an upright rotation as the joint frame), so a tuba picked up while leaning was held at
+  that lean for the whole carry. A body picked up within 45 degrees of upright now has its own frame as the joint's and
+  is stood up by the hold; past 45 degrees (a crate on its side, a plate on its edge) it is held as picked up, as before.
+- **The tuba's swing and turn.** The hold's angular damping acts on the body's own inertia, a third of its swing's
+  about the grip, so the tuba (ratio 0.3) kept swinging 17-25 degrees two seconds after the holder stopped. Soft carries
+  (`HoldAngularStiffnessScale` under 1) now get a damping ratio of at least `SoftCarryMinAngularDampingRatio` (1.0; it
+  replaces `HoldMinAngularDampingRatio` 0.3; other bodies keep their own ratio). The wobble cone is now 15 degrees to
+  30 degrees, stiffening to 1500 (was 18 / 32 / 1000). Headless (`carrytuba`, the real BP: 25 kg, centre of mass
+  (-15,0,32), grip (-15,0,77.5), scales 0.3 / 0.4, grabbed looking down as in the 2P check, a 180 degree turn in 0.4 s):
+  it leans at most 25-26 degrees (turn, start, stop; 20-23 degrees on a walk) and rests at 9-12 degrees one second
+  after the lift and 3-7 degrees two seconds after the last stop, at 30, 60 and 120 Hz. Before: 30-33 degrees peak and
+  17-25 degrees still swinging. `carrytubalean` (picked up leaning 25 degrees) now gives the same numbers.
+- **Tests.** `lever_headless.sh` runs `clockdoor` and `carrytubalean` by default. The clock cases pass on one dent in
+  all (the old window check missed a dent from a fixture 1.5 s before the fall). The carry cases also fail on a rest
+  lean over 15 degrees. `canoeslide` at 120 Hz failed 2 of 5 runs here; fixed in the next section.
+
+#### 14d physics: the canoe wedged by the launch (physics-netcode, 20 Dec 2026, `canoeslide` at 120 Hz)
+
+What failed: the launch slides the loose canoe aft until it lies across the hold just aft of the luggage rack, one end
+on the rack's 2 cm base plate or tucked under its bottom shelf. Under the lever's full pull (1.2 g) it then did not move
+for the whole 3.5 s burst in about 1 run in 5. Not a wall: friction from the pinch held it. Every planned move from
+that spot touched the rack, so the planner found no way out, and a straight back-out could not move it either. When it
+did get free, C-03 (blown up the hold behind it) rammed the canoe's swinging end and pinned it across the hold, or
+reached the door too late. Fixes, all in `AShipInteriorVolume` (server):
+- **Planning out of an overlapping start.** When the canoe's start pose already overlaps something (the rack, the hull's
+  curve), states within 3 cells and 3 heading steps of the start may overlap the same things, as long as they go no
+  deeper in. Depth is the box-against-box separation for solid boxes, and Chaos's penetration depth for meshes. The
+  search then backs it out instead of finding nothing.
+- **Turning on the spot.** The manoeuvre search can turn 10 degrees without moving a cell. Before, every turn was also a
+  25 cm step, and the canoe shuffled back and forth for 2-3 s. The follower holds the body on the spot and turns it at
+  up to 115 degrees/s, braking into the heading, then moves on within 12 degrees. The heading spring alone took 0.6 s
+  per 30 degrees.
+- **Slippery while wedged.** A jettison body that has not moved for 0.5 s under the pull, or is turning on the spot,
+  slides on friction 0.05 (an override material, the lower friction wins) until it has moved 40 cm. Its own material
+  comes back then, or at the end of the burst. Logged as "wedged at ... it slides on friction 0.05" and "has its grip
+  back".
+- **Waiting for a long body to turn.** A body farther from the door than a long body that is still turning (more than 12
+  degrees off its way-out heading) waits outside that body's turning circle (both bounding radii plus 20 cm), backing
+  straight away from the door if it is inside. It does not count as stuck while it waits.
+- **Tipped and upside-down long bodies** plan with their heading (a long body within 45 degrees of upright or upside
+  down). Upside down at 30 Hz, the canoe was planned as a world box, never turned lengthwise for the doorway, and wedged
+  across it.
+
+Headless, after the fix: `canoeslide` passed 10 of 10 at 120 Hz (worst 2.74 s; canoe out 1.49-2.49 s), 20 of 20 in an
+earlier batch with the same planner, 5 of 5 at 60 Hz (worst 2.98 s) and 5 of 5 at 30 Hz (2.47 s). The 24-case table
+passes at 30, 60 and 120 Hz. Before: 8 of 10 at 120 Hz, with several passes at 2.99 s.
+New on-demand case `clockhit`: as `clockr`, then in Cruise the Heavy (C-04, 120 kg) is driven at 500 cm/s into the
+lying, dented clock. It gives the second dent (497 cm/s, "against BP_Crate_Heavy_C_0") whenever the Heavy reaches the
+clock. The Fragile is too light to dent the 70 kg clock at 500 cm/s: a lighter body counts 2 x other / (mine + other).
+Placing the Heavy beside the clock failed in 4 of 10 runs (no free side, or it caught something on the way). A sweep-
+checked placement fixes that; it compiles but has not had a run yet, so `clockhit` is not in the default set.
+
+#### Playtest checklist (stage 14d, reviewer-qa, 20 Dec 2026)
+
+Solo:
+- [ ] Mixed run, several starts: the log says "Oversize luggage this run: O-01 Kowalski's ... (rolled from 3 ...)" and the picks vary. The other two are gone from the bag drop. On a cargo run and a passenger run all three are gone.
+- [ ] `Oversize Canoe`, then start a mixed run: the canoe is the one on the bag drop. In Boarding `Oversize Clock` swaps it; refused while the canoe is strapped.
+- [ ] The manifest reads "O-01 Kowalski's <item>"; the OVERSIZE tag hangs on it. Carry it to the hold and strap it. Dent it: the damaged look shows, the tag stays, physics and straps are unchanged.
+- [ ] `PaxFret P-03` in Cruise: her line names the item; she walks aft and stands by it, Reassure works the same as Vandersnoot's (strapped and clean).
+- [ ] Deliver it intact: pay line "O-01 Oversize luggage: <item>" 400, "<Item> arrived intact.". Deliver it damaged: pay x0.5, "Saw the <item>. Furious.".
+- [ ] Horn at once at the start of shore leave: everyone still seated loses 5 once. Horn after all are out: no loss.
+
+2 players:
+- [ ] Clock and canoe are two-person carries: through the rear door, turn it in the hold, strap it. Both players see the same item, tag and damaged look.
+- [ ] Late join in Boarding and in Cruise: the right item is shown, the other two are not, the tag and any damaged look are right, the manifest line is right.
+
+With lag (100 ms / 2 percent, then 200 ms):
+- [ ] A dent on the host shows the damaged look on the client within a moment, and back to intact after a restart. No double dent sound.
+
+Try to break it:
+- [ ] Leave it at the bag drop and launch: forfeit 400 once. Throw it out of the rear door: lost overboard 500 once, Kowalski's "My <item>! Where is my <item>?!" once.
+- [ ] Swap with `Oversize` while a player holds the old item or stands on it; strap the old item, then try.
+- [ ] Set `bOversizeOwnerFrets` off on `DA_Mission_Mixed`: no want, walk, wait or verdict for her; dent -8 and loss -25 still apply.
+- [ ] Canoe stand spot: with the canoe against the aft wall or the rack, does she reach a spot or give up cleanly ("I can't get near it!", once a flight)?
+- [ ] Press the horn with a passenger asleep or Furious and one waiting at the pad: only the belted ones lose the 5.
+- [ ] A level with no oversize items, or a saved roster without `O-01` on P-03: no crash, no stuck want.
 
 ## Design calls
 

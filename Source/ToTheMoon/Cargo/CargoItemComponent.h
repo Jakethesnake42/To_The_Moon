@@ -9,6 +9,7 @@
 
 class UCargoCrateType;
 class UMaterialInterface;
+class UStaticMeshComponent;
 
 /**
  *  Marks an actor as a manifest crate: its manifest id (C-01...) and its crate type.
@@ -25,7 +26,9 @@ class UMaterialInterface;
  *              damages the crate.
  *              Only while a mission is running and the crate is not removed. Reset to Intact by MissionStart.
  *  Every machine: the condition and dent count replicate; OnRep swaps the mesh to the type's DamagedMaterial (and back)
- *              and plays the type's DamageSound when the dent count goes up.
+ *              and plays the type's DamageSound when the dent count goes up. Stage 14d: a type with a DamagedMesh shows
+ *              that mesh instead (a no-collision child over the hidden crate mesh: the physics body is untouched), and an
+ *              oversize type wears the OVERSIZE hang tag on the mesh's Tag socket from BeginPlay.
  */
 UCLASS(ClassGroup = (Cargo), meta = (BlueprintSpawnableComponent))
 class UCargoItemComponent : public UActorComponent
@@ -112,6 +115,9 @@ private:
 	/** Every machine: damaged material on or off from ConditionState; bAllowSound plays the dent sound if the count rose. */
 	void ApplyConditionVisuals(bool bAllowSound);
 
+	/** Stage 14d, every machine (BeginPlay): an oversize type's OVERSIZE hang tag on the crate mesh's Tag socket. */
+	void AttachOversizeTag();
+
 	/** Server: the crate's own seconds clock (world time). */
 	double GetServerSeconds() const;
 
@@ -123,6 +129,12 @@ private:
 	TArray<TObjectPtr<UMaterialInterface>> SavedMaterials;
 
 	bool bDamagedLookApplied = false;
+
+	/** Stage 14d, every machine: the type's DamagedMesh, made the first time the crate is damaged on this machine. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> DamagedMeshComponent;
+
+	bool bDamagedMeshShown = false;
 
 	/** Every machine: the dent count last shown (-1 = nothing shown yet: no sound for a late joiner's first update). */
 	int32 ShownDentCount = -1;

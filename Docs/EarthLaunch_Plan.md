@@ -1,7 +1,7 @@
 # Earth Launch Plan: board on Earth, taxi to the runway, climb to space with no loading screen (stages E1-E6)
 
-**Status (18 Dec 2026): spec only, nothing built.** Owner: game-designer. Queued on the roadmap after the current ship
-work and the cabin refit (`Docs/ShipLayout_Plan.md` section 19, stages C1-C5); see `Docs/Roadmap.md`, milestone 4E.
+**Status (18 Dec 2026): spec only, nothing built.** Owner: game-designer. Moved up by Jake (20 Dec 2026): next for the
+build thread right after mixed runs stage 14d merges (the cabin refit it waited on is merged, PR 46); see `Docs/Roadmap.md`, milestone 4E.
 The space station end of the trip (the glass dome terminal) is its own plan: `Docs/DomeTerminal_Plan.md`.
 
 Decisions are marked **[Jake, 18 Dec 2026]**. Every other call was made by Claude while Jake was away and is marked

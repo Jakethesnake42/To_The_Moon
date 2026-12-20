@@ -460,13 +460,13 @@ def shore_leave(cfg, p, players, rng, live, D, plan_of, unbucklers, early=None, 
     if p.get("no_shore"):
         # MixedRuns_Plan economy item 7 (19 Dec 2026): nobody is unbuckled, the horn sounds at once, shore leave is
         # done with nobody ashore (Turnaround rule 5). No free-time gain, no round-up, no shut door, no late back, no
-        # fetch; the crew that would have unbuckled goes straight to the hold or the pump. As built nobody minds
-        # (no mood for being denied shore leave).
+        # fetch; the crew that would have unbuckled goes straight to the hold or the pump. Delta.DeniedShoreLeave
+        # (14d economy, 19 Dec 2026, a Should; 0 before): each passenger still belted at the horn minds.
         plan = plan_of(list(unbucklers))
         sh.door_open = plan["door"]
         sh.free_start = sh.horn = sh.end = min(unbucklers) if unbucklers else 0.0
         sh.gains = [0.0] * n
-        denied = cfg.get("Delta.DeniedShoreLeave", 0.0)   # not built; the fix game-designer would add if it paid
+        denied = cfg.get("Delta.DeniedShoreLeave", 0.0)   # Data/Milestone4_Passengers.csv (-5, not built yet)
         for x in live:
             x.pre_shore = x.mood
             if denied:

@@ -34,6 +34,27 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab")
 	TArray<FVector> GrabPoints;
 
+	/** Stage 14d: grab points from the body mesh's sockets (e.g. Grip_Bow, Grip_Stern). Set = GrabPoints is filled from
+	 *  these at BeginPlay on every machine (a missing socket is skipped with a warning), so a re-import that moves a grip
+	 *  moves the grab point too. Empty = GrabPoints as set. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab")
+	TArray<FName> GrabPointSockets;
+
+	/** Stage 14d: it is only lifted with at least this many holders, whatever their capacity: fewer drag it along the floor
+	 *  (the 35 kg canoe, one person per end). 1 = capacity alone decides. A crate type with bTwoPersonLift raises it to 2
+	 *  (ACargoCrate::BeginPlay). Read on every machine (the owning client predicts its carry): set it in data only. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Carry", meta=(ClampMin="1", UIMax="4"))
+	int32 MinHoldersToLift = 1;
+
+	/** Stage 14d: the carry's angular spring for this body, x the holder's HoldAngularStiffness (the tuba case wobbles
+	 *  when carried at 0.3). Every machine. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Carry", meta=(ClampMin="0.05", UIMax="2"))
+	float HoldAngularStiffnessScale = 1.f;
+
+	/** Stage 14d: x the holder's HoldAngularDampingRatio (under 1: it keeps swinging after a turn). Every machine. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Carry", meta=(ClampMin="0.05", UIMax="2"))
+	float HoldAngularDampingScale = 1.f;
+
 	/** Fires on server and clients whenever a holder grabs or lets go. */
 	UPROPERTY(BlueprintAssignable, Category="Grab")
 	FOnGrabHoldersChanged OnHoldersChanged;
@@ -123,6 +144,15 @@ public:
 
 	/** Lift rule: capacity reaches mass (with 0.5 kg slack, so 2 x 60 kg lifts a 120 kg crate despite float rounding). */
 	static bool CanLift(float TotalCapacityKg, float MassKg) { return TotalCapacityKg + 0.5f >= MassKg; }
+
+	/** Lift rule for this body: CanLift, and at least MinHoldersToLift holders. */
+	bool CanLiftWith(int32 NumHolders, float TotalCapacityKg) const
+	{
+		return NumHolders >= FMath::Max(MinHoldersToLift, 1) && CanLift(TotalCapacityKg, GetMassKg());
+	}
+
+	/** Raise MinHoldersToLift to at least Count (crate types with bTwoPersonLift). Call at BeginPlay on every machine. */
+	void RequireHoldersToLift(int32 Count) { MinHoldersToLift = FMath::Max(MinHoldersToLift, Count); }
 
 	/** Free grab point closest to NearWorld, or INDEX_NONE if every point is taken. */
 	int32 FindFreeGrabPoint(const FVector& NearWorld) const;

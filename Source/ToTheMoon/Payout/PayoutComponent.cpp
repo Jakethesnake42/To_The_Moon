@@ -80,6 +80,11 @@ namespace TTMPayoutHelpers
 	FString PayoutCrateLabel(FName ManifestId, const UCargoCrateType* CrateType)
 	{
 		const FString TypeName = CrateType ? CrateType->GetDisplayNameOrAssetName().ToString() : FString(TEXT("(no type)"));
+		// Stage 14d: the oversize item's pay line, "O-01 Oversize luggage: tuba case"
+		if (CrateType && CrateType->bIsOversize)
+		{
+			return FString::Printf(TEXT("%s Oversize luggage: %s"), *ManifestId.ToString(), *TypeName.ToLower());
+		}
 		return FString::Printf(TEXT("%s %s"), *ManifestId.ToString(), *TypeName);
 	}
 
@@ -722,6 +727,16 @@ void UPayoutComponent::BuildSummary()
 				? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
 			Line.bVerified = Entry.bVerified;
 			Line.FreightNote = Entry.FreightNote;
+			// Stage 14d: an oversize owner's note names the item ("Tuba case arrived intact.")
+			if (Entry.FreightNote != EPassengerFreightNote::None)
+			{
+				const UCargoManifestComponent* CargoForNote = UCargoManifestComponent::Get(this);
+				const FCargoManifestEntry* FreightForNote = CargoForNote ? CargoForNote->FindEntry(Entry.FreightId) : nullptr;
+				if (FreightForNote && UCargoManifestComponent::IsOversizeEntry(*FreightForNote))
+				{
+					Line.FreightItemName = UCargoManifestComponent::GetOwnedItemNoun(FreightForNote);
+				}
+			}
 			Summary.PassengerFares += Line.Fare;
 			Summary.PassengersLeftBehind += Entry.bLeftBehind ? 1 : 0;
 			BestPay += FMath::RoundToInt(BaseFare * PaxTuning.FareMultiplierFine);

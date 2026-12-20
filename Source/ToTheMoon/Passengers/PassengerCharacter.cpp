@@ -1737,6 +1737,7 @@ void APassengerCharacter::InitPassenger(const FPassengerRosterEntry& InRoster, c
 	FreightRollTime = -1.0;
 	bFreightSampleValid = false;
 	bCheckCrateServedPaid = false;
+	bFreightGiveUpPaid = false;
 	bWaitingAtFreightPad = false;
 	CheckCrateClosedTime = -1000.0;
 
@@ -3740,9 +3741,82 @@ void APassengerCharacter::DebugMakeFurious()
 
 namespace TTMPaxFreightLocal
 {
-	/** Stand spots tried around the crate: these radii (cm), this many angles each, nearest to him first. */
-	constexpr float FreightSpotRadii[] = { 90.0f, 120.0f };
-	constexpr int32 FreightSpotAngles = 12;
+	/** Stand spots tried around the crate, this far (cm, flat) from the nearest face of its own box, in this many
+	 *  directions. Stage 14d confirm round: the first ring aims at the middle of the 55-85 cm band (with the 10 cm
+	 *  acceptance she lands inside it); the second ring is only a fallback when no first-ring spot works (nearest to
+	 *  her first inside each ring, so the outer ring never wins just by being nearer). */
+	constexpr float FreightSpotMargins[] = { 70.0f, 100.0f };
+	constexpr int32 FreightSpotAngles = 16;
+
+	/** A direction is a side when it reaches the box no further than this x the shortest reach; others (the ends of a
+	 *  long item, a crate's corners) are only a fallback. Long items (tuba 121 x 62) then always get a long side. */
+	constexpr float FreightSideReachRatio = 1.3f;
+	constexpr float FreightEndSpotFallback = 10000.0f;
+	constexpr float FreightOuterRingFallback = 5000.0f;
+
+	/** The 14c distances (FreightAtCrateCm, FreightFollowCm) are from a 0.7 m crate's centre: gap to the edge + this. */
+	constexpr float FreightNominalHalfCm = 35.0f;
+
+	/** The crate's box: centre, rotation and half extent (world cm) from its root body's local bounds. */
+	bool FreightBox(const AActor* Crate, FVector& OutCentre, FQuat& OutRotation, FVector& OutExtent)
+	{
+		const UPrimitiveComponent* Root = Crate ? Cast<UPrimitiveComponent>(Crate->GetRootComponent()) : nullptr;
+		if (!Root)
+		{
+			return false;
+		}
+		const FBoxSphereBounds Local = Root->CalcBounds(FTransform::Identity);
+		const FTransform& World = Root->GetComponentTransform();
+		OutCentre = World.TransformPosition(Local.Origin);
+		OutRotation = World.GetRotation();
+		OutExtent = Local.BoxExtent * World.GetScale3D().GetAbs();
+		return true;
+	}
+
+	/** From the box centre along a flat direction to the box's side (cm): the footprint at the centre's height. */
+	float FreightBoxReach(const FQuat& Rotation, const FVector& Extent, const FVector& FlatDir)
+	{
+		const FVector LocalDir = Rotation.UnrotateVector(FlatDir);
+		float Reach = TNumericLimits<float>::Max();
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			const float Component = FMath::Abs(LocalDir[Axis]);
+			if (Component > KINDA_SMALL_NUMBER)
+			{
+				Reach = FMath::Min(Reach, Extent[Axis] / Component);
+			}
+		}
+		return Reach == TNumericLimits<float>::Max() ? 0.0f : Reach;
+	}
+
+	/** The point of the crate's box nearest to Point, at the box centre's height (the actor location without a box). */
+	FVector FreightClosestPoint(const AActor* Crate, const FVector& Point)
+	{
+		FVector Centre;
+		FQuat Rotation;
+		FVector Extent;
+		if (!FreightBox(Crate, Centre, Rotation, Extent))
+		{
+			return Crate ? Crate->GetActorLocation() : Point;
+		}
+		const FVector Local = Rotation.UnrotateVector(FVector(Point.X, Point.Y, Centre.Z) - Centre);
+		const FVector Clamped(FMath::Clamp(Local.X, -Extent.X, Extent.X), FMath::Clamp(Local.Y, -Extent.Y, Extent.Y),
+			FMath::Clamp(Local.Z, -Extent.Z, Extent.Z));
+		return Centre + Rotation.RotateVector(Clamped);
+	}
+
+	/** How far he is from his crate on the 14c scale: the flat gap to its box + FreightNominalHalfCm (a 0.7 m crate reads
+	 *  as before; a canoe counts from its side, not its middle). */
+	float FreightDistCm(const AActor* Crate, const FVector& Point)
+	{
+		return FVector::Dist2D(Point, FreightClosestPoint(Crate, Point)) + FreightNominalHalfCm;
+	}
+
+	/** Stage 14d editor round: he is at his stand spot within this (cm, flat); the walk there accepts this much (without
+	 *  stop-on-overlap). Arriving by range on the way in (gap 115 cm) with a 40 cm + capsule acceptance stopped her
+	 *  1.5 m off the item's end, short of the spot. */
+	constexpr float FreightAtSpotCm = 15.0f;
+	constexpr float FreightSpotAcceptCm = 10.0f;
 
 	/** A walk to the crate stuck this many times (re-paths): he gives up ("I can't get near it!"). */
 	constexpr int32 FreightGiveUpRepaths = 3;
@@ -3774,6 +3848,26 @@ namespace TTMPaxFreightLocal
 		FHitResult Hit;
 		const FVector To = Crate->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f);
 		return !World->LineTraceSingleByObjectType(Hit, From, To, FCollisionObjectQueryParams(ECC_WorldStatic), Params);
+	}
+
+	/** Stage 14d: what the owner calls the freight in speech: "crate", or an oversize item's name ("tuba case"). */
+	FString FreightNoun(const UObject* Context, FName FreightId)
+	{
+		const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(Context);
+		return UCargoManifestComponent::GetOwnedItemNoun(Cargo ? Cargo->FindEntry(FreightId) : nullptr);
+	}
+
+	/** Stage 14d, economy item 6: false when the freight is an oversize item and its owner keeps the bag rules only
+	 *  (FPassengerRunTuning::bOversizeOwnerFrets off): no want, no walk, no pad wait. */
+	bool FreightFrets(const UObject* Context, FName FreightId, const FPassengerRunTuning& RunTuning)
+	{
+		if (RunTuning.bOversizeOwnerFrets)
+		{
+			return true;
+		}
+		const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(Context);
+		const FCargoManifestEntry* Entry = Cargo ? Cargo->FindEntry(FreightId) : nullptr;
+		return !(Entry && UCargoManifestComponent::IsOversizeEntry(*Entry));
 	}
 }
 
@@ -3829,6 +3923,10 @@ bool APassengerCharacter::OpenCheckCrateWant(const TCHAR* Why, bool bIgnoreCoold
 	{
 		Refusal = TEXT("his crate is not aboard");
 	}
+	else if (!TTMPaxFreightLocal::FreightFrets(this, NetState.FreightId, Tuning))
+	{
+		Refusal = TEXT("an oversize item's owner keeps the bag rules only");
+	}
 	else if (NetState.Want == EPassengerWant::CheckCrate || NetState.bFretting)
 	{
 		Refusal = TEXT("already worried about it");
@@ -3880,7 +3978,8 @@ void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSign
 		return;
 	}
 
-	AActor* Crate = bInFlight ? FindFreightCrate() : nullptr;
+	// Stage 14d: an oversize owner on the bag rules only never frets (as if it were not aboard)
+	AActor* Crate = (bInFlight && TTMPaxFreightLocal::FreightFrets(this, NetState.FreightId, Tuning)) ? FindFreightCrate() : nullptr;
 	if (!Crate)
 	{
 		// Docked, or the crate is gone (lost overboard, jettisoned): nothing to fret about; a trip turns back
@@ -3919,7 +4018,8 @@ void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSign
 		bFreightWasSecured = bSecured;
 		FreightResetCount = Resets;
 		if (!bReanchorOnly && Moved >= Tuning.FreightSlideCm
-			&& OpenCheckCrateWant(TEXT("his loose crate slid"), false, TEXT("Was that my crate?!")))
+			&& OpenCheckCrateWant(TEXT("his loose crate slid"), false,
+				*FString::Printf(TEXT("Was that my %s?!"), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId))))
 		{
 			// Logged only when it opens the want (a bank slides it every check while the want is already open)
 			UE_LOG(LogPassengers, Log, TEXT("%s: his loose crate %s slid %.0f cm in one check."), *NetState.DisplayName, *NetState.FreightId.ToString(), Moved);
@@ -3944,7 +4044,8 @@ void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSign
 				UE_LOG(LogPassengers, Log, TEXT("%s: the once-per-flight crate roll %s."), *NetState.DisplayName, bHit ? TEXT("hits") : TEXT("misses"));
 			}
 			const bool bOpened = bHit && (NetState.Want == EPassengerWant::CheckCrate
-				|| OpenCheckCrateWant(TEXT("the once-per-flight roll"), true, TEXT("Is my crate all right back there?")));
+				|| OpenCheckCrateWant(TEXT("the once-per-flight roll"), true,
+					*FString::Printf(TEXT("Is my %s all right back there?"), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId))));
 			if (bHit && !bOpened && !bFreightRollHitPending)
 			{
 				UE_LOG(LogPassengers, Log, TEXT("%s: the roll's CheckCrate want can't open yet (want %s%s); it tries again every %.0f s."),
@@ -4104,17 +4205,24 @@ void APassengerCharacter::ThinkToCrate(double Now)
 		// No spot by it he can reach (wedged against a bulkhead, boxed in by cargo), or the walk keeps sticking
 		UE_LOG(LogPassengers, Log, TEXT("%s can't get near his crate %s (%s); back to his seat."), *NetState.DisplayName,
 			*NetState.FreightId.ToString(), StuckRepaths >= TTMPaxFreightLocal::FreightGiveUpRepaths ? TEXT("stuck") : TEXT("no reachable spot"));
-		AddMood(Tuning.FreightWorryDelta, TEXT("can't get near his crate"));
+		// Once a flight: a crate wedged out of reach that keeps sliding would otherwise drain it every cooldown
+		if (!bFreightGiveUpPaid)
+		{
+			bFreightGiveUpPaid = true;
+			AddMood(Tuning.FreightWorryDelta, TEXT("can't get near his crate"));
+		}
 		Say(TEXT("I can't get near it!"), EPassengerSpeechTone::Grumble);
 		EndFretTrip(TEXT("can't get near his crate"));
 		return;
 	}
 	APassengerAIController* AI = GetPassengerController();
 	const FVector Location = GetActorLocation();
-	const float Dist = FVector::Dist2D(Location, Crate->GetActorLocation());
+	const float Dist = TTMPaxFreightLocal::FreightDistCm(Crate, Location);
 	const bool bWalkEnded = AI && !AI->IsWalking() && Now >= NextRepathTime;
-	// By it: close, in the hold, with nothing (a bulkhead) between them
-	const bool bClose = Dist <= Tuning.FreightAtCrateCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= Tuning.FreightFollowCm);
+	// By it: at the stand spot beside it (stage 14d: not by range on the way in, which stopped him off a long item's end),
+	// or his walk ended near it (something in the way of the spot); in the hold, with nothing (a bulkhead) between them
+	const bool bClose = FVector::Dist2D(Location, Spot) <= TTMPaxFreightLocal::FreightAtSpotCm
+		|| (bWalkEnded && NextRepathTime > 0.0 && Dist <= Tuning.FreightAtCrateCm);
 	if (bClose && TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
 		&& TTMPaxFreightLocal::FreightHasClearLine(GetWorld(), Location, Crate, this))
 	{
@@ -4124,18 +4232,28 @@ void APassengerCharacter::ThinkToCrate(double Now)
 		}
 		Goal = EPassengerGoal::AtCrate;
 		FreightWorrySeconds = 0.0f;
-		const FVector ToCrate = (Crate->GetActorLocation() - Location).GetSafeNormal2D();
+		// Faces the nearest point of its side (a canoe's middle, not its far end)
+		const FVector Nearest = TTMPaxFreightLocal::FreightClosestPoint(Crate, Location);
+		const FVector ToCrate = (Nearest - Location).GetSafeNormal2D();
 		if (!ToCrate.IsNearlyZero())
 		{
 			SetActorRotation(FRotator(0.0f, ToCrate.Rotation().Yaw, 0.0f));
 		}
-		UE_LOG(LogPassengers, Log, TEXT("%s is by his crate %s, wringing his hands."), *NetState.DisplayName, *NetState.FreightId.ToString());
-		Say(TEXT("Oh, my poor crate..."), EPassengerSpeechTone::Grumble);
+		FVector BoxCentre;
+		FQuat BoxRotation;
+		FVector BoxExtent;
+		const bool bHasBox = TTMPaxFreightLocal::FreightBox(Crate, BoxCentre, BoxRotation, BoxExtent);
+		UE_LOG(LogPassengers, Log, TEXT("%s is by his crate %s, wringing his hands (%.0f cm from its side%s; box %.0f x %.0f x %.0f cm)."),
+			*NetState.DisplayName, *NetState.FreightId.ToString(), FVector::Dist2D(Location, Nearest),
+			FVector::Dist2D(Location, Spot) <= TTMPaxFreightLocal::FreightAtSpotCm ? TEXT(", at the spot") : TEXT(", the walk ended short"),
+			bHasBox ? BoxExtent.X * 2.0f : 0.0f, bHasBox ? BoxExtent.Y * 2.0f : 0.0f, bHasBox ? BoxExtent.Z * 2.0f : 0.0f);
+		Say(FString::Printf(TEXT("Oh, my poor %s..."), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId)), EPassengerSpeechTone::Grumble);
 		return;
 	}
 	if (bWalkEnded && AI)
 	{
-		AI->WalkTo(Spot, 40.0f);
+		// No stop-on-overlap: that adds his capsule radius to the acceptance and leaves him short of the spot
+		AI->WalkTo(Spot, TTMPaxFreightLocal::FreightSpotAcceptCm, false);
 		NextRepathTime = Now + TTMPassengerCharLocal::PaxRepathSeconds;
 	}
 }
@@ -4150,7 +4268,7 @@ void APassengerCharacter::ThinkAtCrate(double Now)
 	}
 	// It slid off (or he was nudged away, or out of the hold, or something is now between them): after it
 	const FVector Location = GetActorLocation();
-	if (FVector::Dist2D(Location, Crate->GetActorLocation()) > Tuning.FreightFollowCm || !TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
+	if (TTMPaxFreightLocal::FreightDistCm(Crate, Location) > Tuning.FreightFollowCm || !TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
 		|| !TTMPaxFreightLocal::FreightHasClearLine(GetWorld(), Location, Crate, this))
 	{
 		Goal = EPassengerGoal::ToCrate;
@@ -4223,7 +4341,7 @@ void APassengerCharacter::Reassure(APlayerController* By)
 
 bool APassengerCharacter::IsWaitingForFreightSignature() const
 {
-	if (NetState.FreightId.IsNone())
+	if (NetState.FreightId.IsNone() || !TTMPaxFreightLocal::FreightFrets(this, NetState.FreightId, Tuning))
 	{
 		return false;
 	}
@@ -4272,7 +4390,7 @@ void APassengerCharacter::ShoreWaitForFreight()
 	const float HalfAcross = FMath::Abs(FVector::DotProduct(Side, BoxTransform.GetUnitAxis(EAxis::X))) * Extent.X
 		+ FMath::Abs(FVector::DotProduct(Side, BoxTransform.GetUnitAxis(EAxis::Y))) * Extent.Y;
 
-	ShoreGoTo(nullptr, TEXT("I'll wait for my crate, thank you."));
+	ShoreGoTo(nullptr, *FString::Printf(TEXT("I'll wait for my %s, thank you."), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId)));
 	AttractionSpot = PadCentre + Side * (HalfAcross + TTMPassengerCharLocal::PaxFreightPadClearCm);
 	AttractionSpot.Z = GetActorLocation().Z;
 	bWaitingAtFreightPad = true;
@@ -5207,31 +5325,61 @@ bool APassengerCharacter::GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& Ou
 		using namespace TTMPaxFreightLocal;
 		const UWorld* World = GetWorld();
 		const UNavigationSystemV1* Nav = World ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World) : nullptr;
-		const FVector CrateLocation = Crate->GetActorLocation();
+		FVector CrateLocation = Crate->GetActorLocation();
+		FQuat BoxRotation = FQuat::Identity;
+		FVector BoxExtent(FreightNominalHalfCm);
+		if (FreightBox(Crate, CrateLocation, BoxRotation, BoxExtent))
+		{
+			CrateLocation.Z = Crate->GetActorLocation().Z;
+		}
 		const FVector MyLocation = GetActorLocation();
 		FVector Toward = (MyLocation - CrateLocation).GetSafeNormal2D();
 		if (Toward.IsNearlyZero())
 		{
 			Toward = -TTMShipMotionBridge::GetShipAftDirection(this).GetSafeNormal2D();
 		}
-		TArray<FVector> Candidates;
-		for (const float Radius : FreightSpotRadii)
+		float Reaches[FreightSpotAngles];
+		float MinReach = TNumericLimits<float>::Max();
+		for (int32 Step = 0; Step < FreightSpotAngles; ++Step)
 		{
+			const FVector Dir = Toward.RotateAngleAxis(360.0f * Step / FreightSpotAngles, FVector::UpVector);
+			Reaches[Step] = FreightBoxReach(BoxRotation, BoxExtent, Dir);
+			MinReach = FMath::Min(MinReach, Reaches[Step]);
+		}
+		// First ring before the fallback ring, a side before an end, then nearest to him. Each spot sits exactly its
+		// ring's margin out from the nearest face of the rotated box (not along the ray from the centre, which puts a
+		// slanted direction's spot closer to the side than the margin)
+		TArray<TPair<float, FVector>> Scored;
+		for (int32 Ring = 0; Ring < static_cast<int32>(UE_ARRAY_COUNT(FreightSpotMargins)); ++Ring)
+		{
+			const float Margin = FreightSpotMargins[Ring];
 			for (int32 Step = 0; Step < FreightSpotAngles; ++Step)
 			{
 				const FVector Dir = Toward.RotateAngleAxis(360.0f * Step / FreightSpotAngles, FVector::UpVector);
-				Candidates.Add(CrateLocation + Dir * Radius);
+				const FVector Rough = CrateLocation + Dir * (Reaches[Step] + Margin);
+				const FVector Face = FreightClosestPoint(Crate, Rough);
+				FVector Out = FVector(Rough.X - Face.X, Rough.Y - Face.Y, 0.0f).GetSafeNormal();
+				if (Out.IsNearlyZero())
+				{
+					Out = Dir;
+				}
+				const FVector Point = FVector(Face.X, Face.Y, CrateLocation.Z) + Out * Margin;
+				const bool bSide = Reaches[Step] <= MinReach * FreightSideReachRatio;
+				Scored.Emplace(FVector::Dist2D(Point, MyLocation) + (bSide ? 0.0f : FreightEndSpotFallback) + Ring * FreightOuterRingFallback, Point);
 			}
 		}
-		Candidates.Sort([&MyLocation](const FVector& A, const FVector& B) { return FVector::DistSquared2D(A, MyLocation) < FVector::DistSquared2D(B, MyLocation); });
-		for (const FVector& Candidate : Candidates)
+		Scored.Sort([](const TPair<float, FVector>& A, const TPair<float, FVector>& B) { return A.Key < B.Key; });
+		for (const TPair<float, FVector>& ScoredSpot : Scored)
 		{
+			const FVector& Candidate = ScoredSpot.Value;
 			FNavLocation OnMesh;
 			if (Nav && !Nav->ProjectPointToNavigation(Candidate + FVector(0.0f, 0.0f, 50.0f), OnMesh, FVector(30.0f, 30.0f, 150.0f)))
 			{
 				continue;
 			}
-			const FVector Spot = Nav ? OnMesh.Location : FVector(Candidate.X, Candidate.Y, MyLocation.Z);
+			// The spot itself, not the NavMesh point near it (up to 30 cm off, out of the band): the walk does the last
+			// bit straight
+			const FVector Spot(Candidate.X, Candidate.Y, Nav ? OnMesh.Location.Z : MyLocation.Z);
 			const FVector Eye = Spot + FVector(0.0f, 0.0f, 60.0f);
 			if (!FreightIsInHold(World, Eye) || !FreightHasClearLine(World, Eye, Crate, this))
 			{
@@ -5532,9 +5680,10 @@ void APassengerCharacter::ThinkWaitAtDoor(double Now)
 	{
 		NextKnockTime = Now + FMath::Max(0.5f, Tuning.DoorKnockSeconds);
 		// Stage 14c: on a trip to his crate, his own lines
-		const TCHAR* KnockLine = GoalBeforeDoor == EPassengerGoal::ToCrate ? TEXT("Hello? I just want to see my crate!")
-			: NetState.bFretting ? TEXT("Hello? Let me back to my seat!")
-			: bDoorWaitGoingOut ? TEXT("Hello? Is this the way out?") : TEXT("Hello? Let us back in!");
+		const FString KnockLine = GoalBeforeDoor == EPassengerGoal::ToCrate
+			? FString::Printf(TEXT("Hello? I just want to see my %s!"), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId))
+			: FString(NetState.bFretting ? TEXT("Hello? Let me back to my seat!")
+				: bDoorWaitGoingOut ? TEXT("Hello? Is this the way out?") : TEXT("Hello? Let us back in!"));
 		Say(KnockLine, EPassengerSpeechTone::Knock);
 	}
 	const double PenaltyTick = FMath::Max(1.0f, Tuning.ShutDoorWaitTickSeconds);
