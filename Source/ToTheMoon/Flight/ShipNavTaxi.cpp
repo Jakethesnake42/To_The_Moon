@@ -121,6 +121,22 @@ namespace TTMShipNavTaxiLocal
 	/** E3: under this (m/s) within HoldShortStopWindowM of the bar counts as stopped there. */
 	constexpr float TaxiHoldShortStoppedMs = 0.3f;
 
+	/** E4 fix (AUTO overran the bar after a late takeover): uncleared, AUTO checks every step whether its gentle brake
+	 *  (TaxiAutoBrakeMargin x AutoDecelMs2) still stops the nose wheel this far short of the bar (m). Needing more than
+	 *  TaxiHardStopShare of it, it brakes as hard as it must, up to the full brake (BrakeDecelMs2), with this margin. */
+	constexpr float TaxiHardStopShortM = 0.2f;
+	constexpr float TaxiHardStopShare = 1.5f;	// AUTO's own approach touches about 1.2 (its profile lags)
+	/** AUTO braking over this share of its gentle limit counts as a hard stop (the cabin feels it, AUTO may kick). */
+	constexpr float TaxiHardStopFeltShare = 1.3f;
+	constexpr float TaxiHardStopBrakeMargin = 1.2f;
+	/** Under this (m/s) the gentle brake always does (AUTO's own approach ends slow). */
+	constexpr float TaxiHardStopMinSpeedMs = 1.0f;
+	/** Hard braking within this (s) of the last counts as the same hard stop. */
+	constexpr double TaxiHardStopEpisodeSeconds = 1.0;
+
+	/** An AUTO overrun: stopped past the bar, it waits this long (s; or the clearance) and then lines up. */
+	constexpr double TaxiOverrunWaitSeconds = 3.0;
+
 	/** E3: the hard turn / hard stop kick is at least this (cm/s): over half of the volume's MotionImpulseKickReferenceCmS
 	 *  (80), so it is a Kick of strength 0.5+ and throws unbelted passengers (ThrowMinJoltStrength 0.5). Grass bumps
 	 *  (vertical, strength 0) and seam ticks (camera only) stay under it: they only rattle. */
@@ -408,6 +424,28 @@ void UShipNavComponent::ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float&
 
 	OutLever = 0.0f;
 	OutBrake = 0.0f;
+	// E4 fix: an AUTO overrun stops as soon as it can past the bar and waits a moment (UpdateTaxiGround lets it go)
+	if (TaxiStats.bAutoOverrun && !TaxiStats.bOverrunReleased && !bTakeoffCleared)
+	{
+		OutBrake = 1.0f;
+		return;
+	}
+	// E4 fix: too fast for the gentle stop (AUTO back on late, the throttle still spooled up): brake as hard as it takes,
+	// up to the full brake. Closed loop, every step, so it also catches the engine winding down.
+	if (bHoldShort)
+	{
+		// Can the gentle brake still stop her at AUTO's own stop point (HoldShortAutoGapM before the bar)? If not, brake
+		// for the bar itself (TaxiHardStopShortM short of it), as hard as that takes
+		const float GentleMs2 = TaxiAutoBrakeMargin * Decel;
+		const float NeedGentleMs2 = Speed * Speed / (2.0f * FMath::Max(ToBar, 0.05f));
+		if (Speed > TaxiHardStopMinSpeedMs && NeedGentleMs2 > TaxiHardStopShare * GentleMs2)
+		{
+			const float RoomM = FMath::Max(Route.HoldShortAlongM - TaxiHardStopShortM - Along, 0.05f);
+			const float NeedMs2 = Speed * Speed / (2.0f * RoomM);
+			OutBrake = FMath::Clamp(NeedMs2 * TaxiHardStopBrakeMargin / T.BrakeDecelMs2, GentleMs2 / T.BrakeDecelMs2, 1.0f);
+			return;
+		}
+	}
 	if (bHoldShort && ToBar <= 0.05f)
 	{
 		// At the bar: hold her there until the clearance
@@ -610,6 +648,21 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 	Sim.ThrottleLever = FMath::Clamp(Lever, 0.0f, 1.0f);
 	Sim.Throttle = FMath::FInterpConstantTo(Sim.Throttle, Sim.ThrottleLever, Dt, T.ThrottleSlewPerSecond);
 	Sim.TaxiBrake = Brake;
+
+	// E4 fix: AUTO braking past its gentle limit (a late takeover at the bar, an overrun): the cabin feels it
+	const bool bHardBraking = Sim.bAutopilot && Brake * T.BrakeDecelMs2 > TaxiHardStopFeltShare * TaxiAutoBrakeMargin * T.AutoDecelMs2;
+	if (bHardBraking && !TaxiStats.bAutoHardBraking && Now - TaxiStats.LastAutoHardBrakeAt > TaxiHardStopEpisodeSeconds)
+	{
+		++TaxiStats.AutoHardStops;
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: AUTO brakes hard (%.1f m/s^2) at %.1f m/s, %.1f m before the bar."),
+			Brake * T.BrakeDecelMs2, Sim.Speed, Route ? Route->HoldShortAlongM - TaxiStats.LastAlongM : -1.0f);
+	}
+	TaxiStats.bAutoHardBraking = bHardBraking;
+	if (bHardBraking)
+	{
+		TaxiStats.LastAutoHardBrakeAt = Now;
+		TaxiStats.MaxAutoBrakeMs2 = FMath::Max(TaxiStats.MaxAutoBrakeMs2, Brake * T.BrakeDecelMs2);
+	}
 
 	// ---- Speed ----
 	const float SpeedBefore = Sim.Speed;
@@ -852,9 +905,13 @@ void UShipNavComponent::UpdateTaxiGround(const FShipTaxiRoute& Route, float Alon
 		if (Along >= Bar)
 		{
 			TaxiStats.bCrossedHoldShort = true;
-			TaxiStats.bCrossedUncleared = !bTakeoffCleared;
-			BroadcastTaxiEvent(ETaxiEvent::CrossedHoldShort, bTakeoffCleared ? 1 : 0, *FString::Printf(TEXT("the nose wheel passed the bar (from %.1f m), %s"),
-				AlongBefore, bTakeoffCleared ? TEXT("cleared") : TEXT("NOT cleared: a runway incursion")));
+			// E4 fix: uncleared under AUTO = AUTO could not stop (it always stops when it can): an overrun, not an incursion
+			TaxiStats.bAutoOverrun = !bTakeoffCleared && Sim.bAutopilot;
+			TaxiStats.bCrossedUncleared = !bTakeoffCleared && !Sim.bAutopilot;
+			const int32 CrossIndex = bTakeoffCleared ? 1 : (Sim.bAutopilot ? 2 : 0);
+			BroadcastTaxiEvent(ETaxiEvent::CrossedHoldShort, CrossIndex, *FString::Printf(TEXT("the nose wheel passed the bar (from %.1f m) at %.1f m/s, %s"),
+				AlongBefore, Sim.Speed, CrossIndex == 1 ? TEXT("cleared") : CrossIndex == 2 ? TEXT("NOT cleared: AUTO overran it (took over too late to stop)")
+				: TEXT("NOT cleared: a runway incursion")));
 			if (Launch)
 			{
 				Launch->SetLaunchStep(ELaunchStep::LineUp, TEXT("the nose wheel passed the hold-short bar"));
@@ -869,6 +926,25 @@ void UShipNavComponent::UpdateTaxiGround(const FShipTaxiRoute& Route, float Alon
 			{
 				Launch->SetLaunchStep(ELaunchStep::HoldShort, TEXT("stopped at the hold-short bar"));
 			}
+		}
+	}
+
+	// E4 fix: an AUTO overrun stops past the bar, waits a moment, then lines up (the pilot taking the yoke lets it go too)
+	if (TaxiStats.bAutoOverrun && !TaxiStats.bOverrunReleased)
+	{
+		if (!Sim.bAutopilot || bTakeoffCleared)
+		{
+			TaxiStats.bOverrunReleased = true;
+		}
+		else if (Sim.Speed <= TaxiHoldShortStoppedMs && TaxiStats.OverrunStoppedAt < 0.0)
+		{
+			TaxiStats.OverrunStoppedAt = Now;
+			TaxiStats.OverrunStopAlongM = Along;
+			UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: AUTO overran the bar and stopped %.1f m past it; lining up in %.0f s."), Along - Bar, TaxiOverrunWaitSeconds);
+		}
+		else if (TaxiStats.OverrunStoppedAt >= 0.0 && Now - TaxiStats.OverrunStoppedAt >= TaxiOverrunWaitSeconds)
+		{
+			TaxiStats.bOverrunReleased = true;
 		}
 	}
 
@@ -895,7 +971,7 @@ void UShipNavComponent::UpdateTaxiFelt(float Dt, double Now)
 	// The cabin feels the opposite of the ground's acceleration: braking throws things forward, a right turn to the left.
 	// The same path as flight (the volume lets everything sleep under CalmG: AUTO's gentle taxi moves nothing).
 	FeltPushShip = FVector(-TaxiStats.LastLongitudinalMs2, -TaxiStats.LastLateralMs2, 0.0f) * (100.0f * T.GroundFeltScale);
-	if (Sim.bAutopilot)
+	if (Sim.bAutopilot && !TaxiStats.bAutoHardBraking)
 	{
 		// AUTO is gentle by design (AutoLateralG, AutoDecelMs2 under CalmG): its push never wakes the hold, even where a
 		// turn and its braking add up or the brake margin peeks over
@@ -914,12 +990,13 @@ void UShipNavComponent::UpdateTaxiFelt(float Dt, double Now)
 	const float HorizontalG = Horizontal / TaxiFeltGravityCmS2;
 	TaxiStats.MaxFeltG = FMath::Max(TaxiStats.MaxFeltG, HorizontalG);
 
-	// A hard turn or a hard stop: one kick along the push (re-armed under 70 %). AUTO never kicks.
+	// A hard turn or a hard stop: one kick along the push (re-armed under 70 %). AUTO kicks only when it must brake hard
+	// at the bar (a late takeover).
 	if (HorizontalG < 0.7f * T.TurnKickG)
 	{
 		bTaxiTurnKickArmed = true;
 	}
-	if (bTaxiTurnKickArmed && HorizontalG > T.TurnKickG && !Sim.bAutopilot && Now - LastKickTime >= NT.KickCooldownSeconds && Volume && bBasis)
+	if (bTaxiTurnKickArmed && HorizontalG > T.TurnKickG && (!Sim.bAutopilot || TaxiStats.bAutoHardBraking) && Now - LastKickTime >= NT.KickCooldownSeconds && Volume && bBasis)
 	{
 		bTaxiTurnKickArmed = false;
 		LastKickTime = Now;

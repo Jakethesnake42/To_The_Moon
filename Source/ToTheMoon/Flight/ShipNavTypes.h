@@ -379,7 +379,8 @@ enum class ETaxiEvent : uint8
 	/** Stopped with the nose wheel just before the hold-short bar (HoldShortStopWindowM) without clearance (Index -1).
 	 *  Once per taxi. */
 	StoppedAtHoldShort,
-	/** The nose wheel passed the bar: Index 1 = cleared (SetTakeoffClearance), 0 = not cleared (a runway incursion).
+	/** The nose wheel passed the bar: Index 1 = cleared (SetTakeoffClearance), 0 = not cleared by the pilot (a runway
+	 *  incursion), 2 = not cleared under AUTO (an overrun: AUTO took over too late to stop, even at full brake; no fee).
 	 *  Once per taxi. */
 	CrossedHoldShort,
 	/** Lined up on the runway, stopped: the taxi ends now (Index -1); the THROTTLE UP lamp. */

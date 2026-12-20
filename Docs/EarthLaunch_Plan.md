@@ -433,6 +433,11 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   - **Hold short.** Uncleared, AUTO stops the nose wheel `HoldShortAutoGapM` (1 m) before the bar (it lands about 0.5 m
     short) and waits. Stopped (under 0.3 m/s) within `HoldShortStopWindowM` (15 m) of the bar uncleared = StoppedAtHoldShort,
     once per taxi. No tower (no `UGibbyGroundComponent` on the game state): the nav clears itself 3 s later; the backstop clears it too.
+    **[Claude, 20 Dec 2026] AUTO always stops at the bar if it physically can:** back on late (the 2P overrun: off the
+    grass at full throttle, AUTO on about 13-18 m short), it brakes as hard as it takes, up to the full brake (3 m/s^2;
+    the cabin feels it and loose things get the hard-stop kick). If even that can't stop it, the crossing is
+    `CrossedHoldShort` **2 (AUTO overrun: no incursion fee, a mild Gibby line)**; AUTO stops as soon as it can past the
+    bar, waits 3 s (or the clearance, or the pilot's yoke), then lines up.
   - **Grass.** Any wheel (nose, either main at +-1.95 m) off `AShipExteriorRoot::TarmacRectsM` (E2 apron, taxiway A,
     runway 27). Speed bogs to `GrassMaxSpeedMs` 5 at `GrassDecelMs2` 2; LeftGrass after 0.5 s all on the tarmac. The
     `bOnGrass` bit rides in the nav snapshot.
@@ -491,9 +496,15 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     GearUp, Stall (1 starts, 0 ends). `SetLaunchRoughness(float)` (server; before or at RollStarted). Any side:
     `IsGroundLaunch`, `GetAltitudeM`, `IsThrottleUpLampOn`, `IsRotateLampOn`, `GetClimbBandState` (-1/0/1/2),
     `GetGearRetract`, `GetTakeoffTuning`; server `GetTakeoffStats`.
-  - **Timeline on AUTO, worked out, not yet measured** (R = the pull at rotate speed): lift-off R+2.3, gear up about R+5, Punch (1,200 m) R+13.3, Ascent
-    (1,500 m) R+14.9. E5 should key the white-out to the altitude (from Punch to the top: about 1.6 s on AUTO), not to a
-    clock, so a slow climb by hand still peaks at the swap.
+  - **Timeline on AUTO, measured headless 20 Dec** (R = the pull at rotate speed, 17.0 s after the throttle up): lift-off
+    R+2.3 (91.9 m/s, 846 m rolled, 582 m of runway left), gear up R+4.5, Punch (1,200 m) R+13.0, Ascent (1,500 m) R+14.6
+    (climb 12.3 s, 83 % in the band, felt max 0.42 g). Same at 30/60/120 Hz. E5 keys the white-out to the altitude (Punch to
+    the top is 1.6 s on AUTO), not to a clock, so a slow climb by hand still peaks at the swap.
+  - **Where she punches the clouds** (the mains over the field, m): AUTO (3667, -323) at Punch, (4319, -323) at the top;
+    the runway heading is +X along y = -322.5, so the cloud deck belongs about 3.7 km down the runway's line, 1.2 km up.
+    By hand it varies with the pitch: (3315, -323) after a stall, (4033, -323) after a late rotate.
+  - **Gear fold, checked headless:** the leg bounds move from hull Y -199/+199 to -132/+132 (mains inward) and the nose
+    from Y 0 to +47 (starboard), z -101 to -42 (up into the hull).
   **E4 gameplay side, as built (gameplay-coder, 20 Dec 2026).** All of it is on the server unless marked.
   - **The roll consequences.** `ULaunchSequenceComponent` binds the nav's `OnTaxiEvent`. At RollStarted it resolves the gyro, the door and the cart, once (`ResolveRollConsequences`):
     - **Gyro off:** "Rough ride" fee and `SetLaunchRoughness(2)`.

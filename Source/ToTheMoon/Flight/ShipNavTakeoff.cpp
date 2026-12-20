@@ -229,7 +229,8 @@ void UShipNavComponent::UpdateLandingGear(double Now)
 	}
 
 	const float Retract = GetGearRetract();
-	if (FMath::Abs(Retract - AppliedGearRetract) < 0.001f)
+	const bool bEnd = Retract <= 0.0f || Retract >= 1.0f;	// always land exactly on down and up
+	if (Retract == AppliedGearRetract || (!bEnd && FMath::Abs(Retract - AppliedGearRetract) < 0.001f))
 	{
 		return;
 	}
@@ -241,6 +242,16 @@ void UShipNavComponent::UpdateLandingGear(double Now)
 		{
 			const FQuat Fold = FRotator(0.0f, 0.0f, Sign * Entry.FoldDeg * Retract).Quaternion();
 			Leg->SetActorRelativeRotation(Fold * Entry.RestRotation);
+			// Once fully up (or down again): where the leg's bounds sit in the hull's frame (Y toward 0 = folded inward)
+			const AActor* Hull = Leg->GetAttachParentActor();
+			if (Hull && (Retract >= 1.0f || Retract <= 0.0f))
+			{
+				FVector Origin, Extent;
+				Leg->GetActorBounds(false, Origin, Extent, true);
+				const FVector Local = Hull->GetActorTransform().InverseTransformPosition(Origin);
+				UE_LOG(LogShipNav, Log, TEXT("[Nav] Landing gear %s: leg at hull Y %+.0f cm, %s: its bounds' centre at hull (%.0f, %+.0f, %.0f) cm."),
+					*GetNameSafe(Leg), Leg->GetRootComponent()->GetRelativeLocation().Y, Retract >= 1.0f ? TEXT("UP") : TEXT("down"), Local.X, Local.Y, Local.Z);
+			}
 		}
 	}
 }
@@ -597,6 +608,9 @@ void UShipNavComponent::StepClimb(float Dt, double Now)
 	if (TakeoffStats.PunchAt < 0.0 && AltitudeBefore < K.ClimbPunchAltitudeM && Sim.AltitudeM >= K.ClimbPunchAltitudeM)
 	{
 		TakeoffStats.PunchAt = Now;
+		TakeoffStats.PunchFieldM = FVector2D(Sim.GroundX, Sim.GroundY);
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Takeoff: the cloud deck (Punch) at %.0f m up, the mains over field (%.0f, %.0f) m, %.0f m/s, nose up %.1f deg."),
+			Sim.AltitudeM, Sim.GroundX, Sim.GroundY, Sim.Speed, Sim.Attitude.Pitch);
 		SetTakeoffStep(ELaunchStep::Punch, TEXT("the cloud deck"));
 	}
 	if (Sim.AltitudeM >= K.ClimbTopAltitudeM)
@@ -609,6 +623,7 @@ void UShipNavComponent::FinishGroundLaunch(const TCHAR* Why)
 {
 	const double Now = GetServerNow();
 	TakeoffStats.TopAt = Now;
+	TakeoffStats.TopFieldM = FVector2D(Sim.GroundX, Sim.GroundY);
 	TakeoffStats.EndReason = Why;
 	if (TakeoffStats.bStalling)
 	{

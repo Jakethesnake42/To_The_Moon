@@ -548,6 +548,8 @@ public:
 		float MaxFeltG = 0.0f;
 		float SecondsInBand = 0.0f;
 		float SecondsClimbing = 0.0f;
+		FVector2D PunchFieldM = FVector2D::ZeroVector;	// the mains over the field at the Punch (the cloud deck)
+		FVector2D TopFieldM = FVector2D::ZeroVector;	// and at the top (Ascent)
 		FString EndReason;
 	};
 	const FShipTakeoffStats& GetTakeoffStats() const { return TakeoffStats; }
@@ -594,7 +596,18 @@ public:
 		bool bHeldShort = false;
 		double HeldShortAt = -1.0;
 		bool bCrossedHoldShort = false;
-		bool bCrossedUncleared = false;
+		bool bCrossedUncleared = false;	// a pilot's runway incursion (CrossedHoldShort 0)
+		/** E4 fix: AUTO's stop at the bar: steps braking past its gentle limit (a late takeover; the cabin feels it),
+		 *  how many hard stops, and an overrun (AUTO could not stop: CrossedHoldShort 2, no incursion) with where it then
+		 *  stopped (m along) and when it carried on. */
+		bool bAutoHardBraking = false;
+		int32 AutoHardStops = 0;
+		double LastAutoHardBrakeAt = -100.0;
+		float MaxAutoBrakeMs2 = 0.0f;
+		bool bAutoOverrun = false;
+		double OverrunStoppedAt = -1.0;
+		float OverrunStopAlongM = 0.0f;
+		bool bOverrunReleased = false;
 		/** E3: felt motion on the ground: seam ticks, grass bumps, turn kicks, and the peak felt push (g). */
 		int32 SeamTicks = 0;
 		int32 GrassBumps = 0;
