@@ -66,7 +66,9 @@ SW = [
     ('ScopeAmber_Glow', 'FFA530', 0.5, 0, 1),  # 26: radar scope phosphor (M_RadarScope reads its hex; never a mesh lamp)
     ('SignalBlue_Lamp', '3A86FF', 0.5, 0, 1),  # 27: held for the CREW OUT lens (ArtStyle); no mesh uses it yet. Written
                                                # now only so 28-30 land on their ArtStyle indices; retune if that test asks
-    ('Tarmac', '5B6170', 0.8, 0, 0),           # 28: Earth launch E2, runways, taxiways, the apron (matte band, Review 1 M1)
+    ('Tarmac', '2F323B', 0.8, 0, 0),           # 28: Earth launch E2, runways, taxiways, the apron (matte band, Review 1 M1).
+                                               # Was 5B6170: read 202-212 grey from the pilot seat in game (target
+                                               # 95-130); 2F323B is 0.27x its linear albedo, same hue (Review 2 follow-up)
     ('Fir', '3E6B48', 0.8, 0, 0),              # 29: fir trees
     ('Canopy', '5C8F4E', 0.8, 0, 0),           # 30: lollipop trees, the hills
     ('Grass', '7FB069', 0.8, 0, 0),            # 31: the field's grass (Launch base ground; E2 Review 1 flag a)
