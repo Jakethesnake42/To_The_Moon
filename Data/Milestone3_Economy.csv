@@ -10,9 +10,13 @@ Preflight,RunawayCartFee,200,credits,"Preflight/LaunchSequenceTypes.h FPreflight
 Preflight,LoadShiftedFeePerCrate,200,credits per crate,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::LoadShiftedFeePerCrate",100,Built
 Preflight,DoorOpenInFlightFee,300,credits,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::DoorOpenInFlightFee",150,Built
 Preflight,DoorPoppedFee,300,credits,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::DoorPoppedFee",150,Built
-Preflight,GroundCrewShuttleFee,200,credits per player,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::GroundCrewShuttleFee (also billed by the depot crew shuttle in Refuel)",100,Built
+Preflight,GroundCrewShuttleFee,200,credits per player,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::GroundCrewShuttleFee (also billed by the depot crew shuttle in Refuel, and since Earth launch E1 by the baggage tug at off-block: crew outside when the engines start, ledger line 'Baggage tug ride: <name>'; 20 Dec 2026: stays 200, the EarthLaunch_Plan's 100 was the old placeholder)",100,Built
 Preflight,LostPropFee.CART,500,credits,"Preflight/LaunchSequenceTypes.h FPreflightConsequenceFees::LostPropFees[CART]",500,Built
 Preflight,ByTheBookBonus,150,credits,"New: Payout/PayoutTypes.h FPayoutTuning::ByTheBookBonus (stage 6d)",none,Should
+Taxi,MowedInfieldFee,50,credits,"New (Earth launch E3, EarthLaunch_Plan 'Taxi'): ledger line 'Mowed the infield', once per run when the gear leaves the tarmac; category Other. The grass caps speed at 5 m/s, so a mow never saves time",none,Must (stage E3)
+Taxi,RunwayFurnitureFeePerPost,40,credits per post,"New (Earth launch E3): ledger line 'Runway furniture' x posts knocked (edge posts and signs, the 2D footprint check); category Other",none,Must (stage E3)
+Taxi,RunwayFurnitureMaxPosts,3,posts,"New (Earth launch E3): the furniture fee counts at most this many posts a run (120 at most)",none,Must (stage E3)
+Taxi,RunwayIncursionFee,150,credits,"New (Earth launch E3): ledger line 'Runway incursion', once per run when the ship crosses the red stop bar before Gibby Ground's clearance; category Other. 20 Dec 2026: the plan's 200 -> 150, below every pre-flight consequence (200) so the checks stay the lesson; it still costs far more than the 3-8 s wait it skips",none,Must (stage E3)
 Cargo,DeliveryPay.Small,350,credits,"New field UCargoCrateType::DeliveryPay; asset /Game/Cargo/Types/DA_CrateType_Small",300 (declared value),Must (stage 5a)
 Cargo,DeliveryPay.Standard,600,credits,"New field UCargoCrateType::DeliveryPay; asset DA_CrateType_Standard",600 (declared value),Must (stage 5a)
 Cargo,DeliveryPay.Fragile,950,credits,"New field UCargoCrateType::DeliveryPay; asset DA_CrateType_Fragile",1000 (declared value),Must (stage 5a)

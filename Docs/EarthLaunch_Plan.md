@@ -396,6 +396,20 @@ New fees (all PLACEHOLDER, small and silly; none should beat a pre-flight conseq
 3, "Runway incursion" 200 once. No new pay. Check the longer Launch against Boarding and Pre-flight timers and the
 dock-slot pacing, and whether "By the book" should also need a clean taxi (my call: no, keep it about the checklist).
 
+**Done [economy, 20 Dec 2026]** (`Docs/Economy.md`, "Earth launch: the taxi fees and the longer launch"; rows in
+`Data/Milestone3_Economy.csv`):
+- **Fees:** `MowedInfieldFee` 50 once, `RunwayFurnitureFeePerPost` 40 with `RunwayFurnitureMaxPosts` 3, and
+  `RunwayIncursionFee` **150** once (not 200, so every taxi fee stays under the cheapest consequence, 200). Category
+  Other. The worst possible taxi (320) is under the hose rip (400).
+- **Baggage tug ride:** `GroundCrewShuttleFee` stays **200 per player**. That is the built value; 100 was the old
+  placeholder.
+- **Timing:** a run gets about 1.9 min longer (68 s AUTO taxi plus hold, line-up, roll, climb and punch). No timer
+  spans the taxi, so Boarding, Pre-flight, the dock clock and the leg's lateness do not move. Pay a minute drops for
+  every run type alike, and M2 holds (clean pair: mixed 200, cargo 179, passenger 147).
+- **"By the book":** no clean-taxi condition. AUTO always taxis clean, so a condition would pay crews to stop flying.
+- **Sims:** racing the taxi (flat out, jumping the clearance) loses 249 a run and 9 a minute (new rule M16). AUTO ties a
+  pilot (about 4 s slower, no fees). Every sim passes.
+
 ## Open questions for Jake (defaults chosen; change any)
 
 1. **The field's name.** Default: Gibby Field, "on Earth (or somewhere very like it)".

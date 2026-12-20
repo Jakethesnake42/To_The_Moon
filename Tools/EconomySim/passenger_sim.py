@@ -173,21 +173,21 @@ PROFILES = {
                   recall_early=0.2, fetch=0.005, door_forget=0.03, inner_sealed=0.02,
                   lost_search_s=15, stow_found=0.8, stow_catch=1.0, jettison_refuser=0.5,
                   offer=1.0, wrongful=0.0, leave_short=0.02, drive_off=0.01, hose_left_out=0.05, brace=0.9,
-                  shuttle=0.01, pump_late=0.03, unasked_drink=0.3),
+                  shuttle=0.01, pump_late=0.03, unasked_drink=0.3, taxi_drive=cargo.TAXI_DRIVE["clean"]),
     "sloppy": dict(speed=1.05, chaos_s=25, skip_check=0.20, forget_buckle=0.20, rebuckle=0.6, throw_bags=0.40,
                    bag_left=0.06, pax_left=0.03, carry=0.25, unbelted_wait_s=40, serve=0.55, stand_at_blowout=0.25, seal_inner=0.2,
                    crew_no_handle=0.35, rescue=0.6, door_open_share=0.35, fix_in_flight=0.3, loose_bag=0.20,
                    recall_early=0.4, fetch=0.03, door_forget=0.15, inner_sealed=0.08,
                    lost_search_s=30, stow_found=0.5, stow_catch=0.85, jettison_refuser=0.5,
                    offer=0.8, wrongful=0.0, leave_short=0.10, drive_off=0.04, hose_left_out=0.30, brace=0.6,
-                   shuttle=0.04, pump_late=0.15, unasked_drink=0.1),
+                   shuttle=0.04, pump_late=0.15, unasked_drink=0.1, taxi_drive=cargo.TAXI_DRIVE["sloppy"]),
     "chaotic": dict(speed=1.2, chaos_s=45, skip_check=0.45, forget_buckle=0.45, rebuckle=0.3, throw_bags=0.60,
                     bag_left=0.15, pax_left=0.08, carry=0.45, unbelted_wait_s=70, serve=0.3, stand_at_blowout=0.5, seal_inner=0.05,
                     crew_no_handle=0.6, rescue=0.35, door_open_share=0.35, fix_in_flight=0.1, loose_bag=0.40,
                     recall_early=0.5, fetch=0.08, door_forget=0.30, inner_sealed=0.15,
                     lost_search_s=50, stow_found=0.3, stow_catch=0.7, jettison_refuser=0.7,
                     offer=0.5, wrongful=0.03, leave_short=0.25, drive_off=0.12, hose_left_out=0.60, brace=0.3,
-                    shuttle=0.10, pump_late=0.3, unasked_drink=0.0),
+                    shuttle=0.10, pump_late=0.3, unasked_drink=0.0, taxi_drive=cargo.TAXI_DRIVE["chaotic"]),
 }
 
 # A competent (clean) crew that always takes one shortcut or tries one trick.
@@ -321,6 +321,7 @@ class Run:
     board_work: float = 0.0      # crew person-seconds x speed
     last_seated: float = 0.0
     thrown_fees: float = 0.0     # the cabin's own consequence (SEAT BELTS); the rest are the shared checks
+    launch_s: float = 0.0        # Earth launch: seconds it adds against the old 12 s launch (run_sim.taxi)
     shore_late: bool = False
     shore: object = None         # ShoreResult (stage 13 timeline)
     stow: dict = field(default_factory=dict)  # stage 8: spot, found, caught, caught_t (s from Ticket Check start)
@@ -785,6 +786,11 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
         r.fee("Late fees", cfg["PreflightChecksLateFee"])
     r.checks_true = not skipped and belts_true
     shuttles = sum(rng.random(f"shuttle.launch.{i}") < p["shuttle"] for i in range(players))
+    # Earth launch (EarthLaunch_Plan; run_sim.taxi): the taxi fees, and the seat belt sign stays lit from off-block to
+    # the end of Launch, so a passenger left unbelted ticks Delta.UnbeltedUnderSignPer30s through the taxi too.
+    taxi_fee, r.launch_s, _ = cargo.taxi(cfg, p, rng)
+    if taxi_fee:
+        r.fee("Taxi", taxi_fee)
 
     # --- Launch -------------------------------------------------------------------------------------------------------
     cons = 0.0
@@ -796,6 +802,10 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
             x.mood += D("RoughRide")
     if "cart" in skipped:
         cons += cfg["RunawayCartFee"]
+    taxi_ticks = int(r.launch_s // cfg.get("MoodTickSeconds", 30)) if moods else 0
+    for x in aboard:
+        if not x.belted and taxi_ticks:
+            x.mood += D("UnbeltedUnderSignPer30s") * taxi_ticks    # unbelted under the sign through the taxi
     for x in aboard:
         if not x.belted:
             x.mood += D("ThrownFromSeat")
@@ -1455,8 +1465,10 @@ def main():
     ap.add_argument("--old-layout", action="store_true", help="the 15 m ship's walks (before the 26 m layout)")
     ap.add_argument("--cabin-rack", action="store_true", help="bags to the cabin's luggage rack (17 Dec timing; the "
                     "rack is in the hold since 14a)")
+    ap.add_argument("--no-earth-launch", action="store_true", help="the old 12 s launch from the pad (no taxi)")
     ap.add_argument("--old-arrival", action="store_true", help="the 12 s automatic docking (before the F7 docking station)")
     args = ap.parse_args()
+    cargo.EARTH_LAUNCH = not args.no_earth_launch
     if args.old_arrival:
         global POST_CRUISE_S
         POST_CRUISE_S = 40

@@ -80,18 +80,71 @@ RUSHED_DAMAGE_P.update({"Tuba": 0.40, "Clock": 0.15, "Canoe": 0.15})
 CO_LIFT = {"Heavy", "Clock", "Canoe"}                      # two-person carries; never thrown; a solo drags them
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Earth launch (Docs/EarthLaunch_Plan.md; E1 taxi built 20 Dec 2026, the E3 taxi fees priced 20 Dec 2026). Launch now
+# starts with off-block at Gate 3: the pilot (or AUTO) taxis about 413 m to the hold-short bar, waits for Gibby Ground's
+# clearance, lines up, rolls, climbs and punches the cloud; the old 12 s Launch timer starts at the takeoff. No phase
+# timer spans the taxi (Pre-flight ends at the launch key, the Launch timer starts at the takeoff, the leg's lateness
+# is Cruise's), so it costs only minutes, and the taxi fees (Milestone3_Economy.csv, Taxi rows; category Other).
+# --no-earth-launch: the old 12 s launch from the pad.
+# ---------------------------------------------------------------------------------------------------------------------
+EARTH_LAUNCH = True
+TAXI_AUTO_S = 68.0             # E1 headless test: 65-70 s on AUTO (413 m at 8 m/s, the turns and the stop)
+TAXI_PILOT_S = 64.0            # a pilot at up to 15 m/s with a hard stop at the bar
+TAXI_RACE_S = 50.0             # GUESS: flat out, corners cut across the grass and through the posts (5 m/s on grass)
+TAXI_MOW_S = 8.0               # GUESS: off the tarmac the gear is capped at 5 m/s, so a mow costs time, never saves it
+HOLD_SHORT_S = 5.5             # Gibby Ground clears 3-8 s after the stop; an incursion skips the wait
+LAUNCH_AFTER_TAXI_S = HOLD_SHORT_S + 8 + 16 + 12 + 2   # hold, line-up, roll, climb, punch to Ascent (plan placeholders)
+TAXI_POSTS_IN_REACH = 6        # GUESS: edge posts a sloppy line can clip (the two turns and the bar)
+# Per profile, GUESSES: how often a pilot drives (else AUTO, which never mows, knocks or crosses the bar), and per run
+# the chance of a mow, each post's chance of a knock, and the chance of crossing the bar before the clearance.
+TAXI_DRIVE = {
+    "clean": dict(pilot=0.80, mow=0.05, post=0.03, incursion=0.03),
+    "sloppy": dict(pilot=0.90, mow=0.20, post=0.12, incursion=0.15),
+    "chaotic": dict(pilot=0.95, mow=0.45, post=0.30, incursion=0.35),
+}
+TAXI_RACE = dict(pilot=1.0, mow=0.5, post=0.4, incursion=1.0)   # the "race the taxi" strategy
+
+
+def launch_extra_s(taxi_s):
+    """Seconds the Earth launch adds to a run against the old 12 s pad launch (whose timer now starts at takeoff)."""
+    return taxi_s + LAUNCH_AFTER_TAXI_S if EARTH_LAUNCH else 0.0
+
+
+def taxi(cfg, p, rng):
+    """One taxi: (fee, seconds from off-block to takeoff beyond the old launch, fee parts). AUTO on no-one-flying."""
+    t = p.get("taxi_drive")
+    if not EARTH_LAUNCH or t is None:
+        return 0.0, 0.0, {}
+    if p.get("taxi_race"):
+        t = TAXI_RACE
+    if p.get("taxi_auto") or rng.random("taxi.pilot") >= t["pilot"]:
+        return 0.0, launch_extra_s(TAXI_AUTO_S), dict(auto=True)
+    secs = TAXI_RACE_S if p.get("taxi_race") else TAXI_PILOT_S
+    mow = rng.random("taxi.mow") < t["mow"]
+    posts = sum(rng.random(f"taxi.post.{i}") < t["post"] for i in range(TAXI_POSTS_IN_REACH))
+    inc = rng.random("taxi.incursion") < t["incursion"]
+    billed = min(posts, int(cfg["RunwayFurnitureMaxPosts"]))
+    fee = (cfg["MowedInfieldFee"] * mow + cfg["RunwayFurnitureFeePerPost"] * billed
+           + cfg["RunwayIncursionFee"] * inc)
+    secs += TAXI_MOW_S * mow - HOLD_SHORT_S * inc
+    return float(fee), launch_extra_s(secs), dict(auto=False, mow=mow, posts=billed, incursion=inc)
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Crew profiles (2-player defaults). Probabilities are per crate, per check or per event.
 # ---------------------------------------------------------------------------------------------------------------------
 PROFILES = {
     "clean": dict(speed=1.00, chaos_s=10, skip_check=0.03, loose_if_straps_skipped=0.7, rush=0.10, damage_mult=1.0,
                   forfeit=0.00, undelivered=0.00, fix_in_flight=0.5, brace=0.90, leave_short=0.02, drive_off=0.01,
-                  shuttle=0.01, hose_left_out=0.05, door_open_share=0.35, sign_early_if_late=False),
+                  shuttle=0.01, hose_left_out=0.05, door_open_share=0.35, sign_early_if_late=False,
+                  taxi_drive=TAXI_DRIVE["clean"]),
     "sloppy": dict(speed=0.95, chaos_s=25, skip_check=0.20, loose_if_straps_skipped=0.7, rush=0.40, damage_mult=1.3,
                    forfeit=0.02, undelivered=0.02, fix_in_flight=0.3, brace=0.60, leave_short=0.10, drive_off=0.04,
-                   shuttle=0.04, hose_left_out=0.30, door_open_share=0.35, sign_early_if_late=False),
+                   shuttle=0.04, hose_left_out=0.30, door_open_share=0.35, sign_early_if_late=False,
+                   taxi_drive=TAXI_DRIVE["sloppy"]),
     "chaotic": dict(speed=1.15, chaos_s=45, skip_check=0.45, loose_if_straps_skipped=0.8, rush=0.60, damage_mult=2.0,
                     forfeit=0.08, undelivered=0.06, fix_in_flight=0.1, brace=0.30, leave_short=0.25, drive_off=0.12,
-                    shuttle=0.10, hose_left_out=0.60, door_open_share=0.35, sign_early_if_late=False),
+                    shuttle=0.10, hose_left_out=0.60, door_open_share=0.35, sign_early_if_late=False,
+                    taxi_drive=TAXI_DRIVE["chaotic"]),
 }
 
 CHECKS = ["hose", "gyro", "cart", "straps", "door"]
@@ -172,6 +225,8 @@ class Outcome:
     all_checks_true: bool = True
     shuttles_launch: int = 0
     shuttles_depot: int = 0
+    taxi_fee: float = 0.0        # Earth launch: mowed, posts, incursion (category Other in the game)
+    launch_s: float = 0.0        # seconds the Earth launch adds against the old 12 s launch
     pumped_l: float = 0.0
     shortfall_l: float = 0.0
     spills_l: list = field(default_factory=list)
@@ -242,6 +297,7 @@ def bill(cfg, o, must_only=False):
         cons += cfg["DoorPoppedFee"]
     fees["Checklist consequences"] = cons
     fees["Crew"] = cfg["GroundCrewShuttleFee"] * (o.shuttles_launch + o.shuttles_depot)
+    fees["Taxi"] = o.taxi_fee
     fuel = o.pumped_l * cfg["DepotFuelPricePerLitre"]
     fuel += sum(s * cfg["DepotFuelPricePerLitre"] + cfg["SpillCleaningFee"] for s in o.spills_l)
     if o.shortfall_l > 0:
@@ -353,6 +409,7 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
     o.preflight_late = t > cfg["PreflightChecksSeconds"] * tm
     o.all_checks_true = not skipped
     o.shuttles_launch = sum(rng.random(f"shuttle.launch.{i}") < p["shuttle"] for i in range(players))
+    o.taxi_fee, o.launch_s, _ = taxi(cfg, p, rng)
 
     # --- Launch and flight consequences ----------------------------------------------------------------------------
     o.hose_rip = "hose" in skipped
@@ -629,6 +686,20 @@ def static_rules(cfg, ck):
     clean_pay = sum(pay_of(cfg, t) for t in CRATES)
     share = full_fill_litres(cfg) * cfg["DepotFuelPricePerLitre"] / clean_pay
     ck.check("R10 fuel bill is 15-30% of clean pay", 0.15 <= share <= 0.30, f"{share*100:.0f}%")
+    # Earth launch taxi fees (EarthLaunch_Plan, "For economy-designer"): small and silly, so the checks stay the lesson.
+    taxi_fees = {"MowedInfieldFee": cfg["MowedInfieldFee"],
+                 "Runway furniture (capped)": cfg["RunwayFurnitureFeePerPost"] * cfg["RunwayFurnitureMaxPosts"],
+                 "RunwayIncursionFee": cfg["RunwayIncursionFee"]}
+    ck.check("R22 every taxi fee < cheapest pre-flight consequence", max(taxi_fees.values()) < min(cons.values()),
+             f"dearest {max(taxi_fees, key=taxi_fees.get)} {max(taxi_fees.values()):.0f} vs "
+             f"{min(cons, key=cons.get)} {min(cons.values()):.0f}")
+    worst_taxi = sum(taxi_fees.values())
+    ck.check("R22b the worst possible taxi < the dearest consequence", worst_taxi < max(cons.values()),
+             f"{worst_taxi:.0f} (mowed + {cfg['RunwayFurnitureMaxPosts']:.0f} posts + incursion) vs "
+             f"{max(cons, key=cons.get)} {max(cons.values()):.0f}")
+    hold_worth = 8.0 / 60.0 * 300.0       # the longest clearance wait at 300 a minute (above any run's best rate)
+    ck.check("R22c jumping the clearance never pays", cfg["RunwayIncursionFee"] > hold_worth,
+             f"{cfg['RunwayIncursionFee']:.0f} vs the 8 s wait's worth {hold_worth:.0f}")
 
 
 def example_rules(cfg, ck, ex_bills):
@@ -676,7 +747,10 @@ def main():
     ap.add_argument("--players", type=int, default=2)
     ap.add_argument("--csv", default=os.path.join(here, "..", "..", "Data", "Milestone3_Economy.csv"))
     ap.add_argument("--must-only", action="store_true", help="leave out the Should bonuses and fees")
+    ap.add_argument("--no-earth-launch", action="store_true", help="the old 12 s launch from the pad (no taxi)")
     args = ap.parse_args()
+    global EARTH_LAUNCH
+    EARTH_LAUNCH = not args.no_earth_launch
     cfg = load_config(args.csv)
     ck = Checker()
 
