@@ -353,3 +353,84 @@ middle beats and the Earth seen from orbit need fixing.
 
 **Re-render after the fixes:** the keyframe sheet, frames 5, 6 and 8, and their `_Gray` versions.
 
+## Review 4 (in game): E5 sky, white-out and Origin Earth, `Saved/Shots/EarthE3/` (art-director, 20 Dec 2026)
+
+**Verdict: the white-out and the field sky pass. There is one must-fix: space reads cream, not Deep Space.** The washed-out
+Earth is most likely the same fault, so it is judged again after M1.
+
+### What passes
+
+- **White-out (`whiteout2`, `whiteout2_cabin`, `whiteout_off`):**
+  - the windshield goes a warm cloud white;
+  - the cabin, the Hull Status Board and the crew seats stay untouched;
+  - it switches off clean.
+  This is the plan's "only the glass and the open-door view". Flag (b) holds in game.
+- **Cockpit greys (mid-taxi, now):**
+
+  | Surface | Now | Target | Verdict |
+  | --- | --- | --- | --- |
+  | Tarmac | 131 | 95-130 | On the edge, accepted |
+  | Horizon sky | 194 | 190-220 | Pass |
+  | Overhead sky | 180 | under 190 | Pass: a deeper blue overhead is right |
+  | Grass | 205 | 150-200 | 5 over, accepted as the sunny mood |
+
+  No change. The Review 2 exposure work holds.
+- **The Hull Status Board from the pilot seat (`cockpit_gate`, `cockpit_taxi`):** it sits above the pilot's pane, and
+  the middle of the glass, the blue line and the tower are clear. Review 2's check is closed; no move.
+- **Field sky from the gate:** Earth Sky with white puffs and a pale horizon, on-style. Only the cloud count is wrong
+  (below).
+
+### Cloud deck over the gate: agreed
+
+Move the deck to where the ship punches it on the climb (physics-netcode's point). Over the field keep **6-10 high puffs
+at the top of the scale range (2.5-3.6)**, spread round the horizon so any gate view shows 3-6 of them. They should be
+a few big fair-weather clouds, not overhead popcorn. Owner: editor-operator. No art change.
+
+### Must-fix
+
+**M1. Space reads cream (about 149, 131, 97), not Deep Space, in Cruise and docked.**
+
+The fault is in the level, not in E5's art, but it is a must-fix for E5: the swap is meant to leave the field behind,
+and every space rule (the rock rim bands, the Earth disc, the stars) assumes a Deep Space background. It shows in the
+E1 T+4 shot and with the field exposure volume off, so it came in with E1. That points at the field's lighting
+actors staying on in space.
+
+- **Prime suspect: the field's `ExponentialHeightFog`.**
+  - Its sun inscattering is warm Starlight. At the cabin's space exposure (about EV100 -4), it lifts a dark starfield
+    to tan.
+  - This is the same fault as the old Gotcha, where the fog tinted the starfield blue. The old fog was tagged to hide
+    in space; the field's fog is new.
+  - `FogCutoffDistance` doesn't help, because the starfield is only 75 m away.
+- **Test, in order (editor-operator, in Cruise, from the pilot seat):**
+  1. `ShowFlag.Fog 0`. If the background turns dark navy, the fog is the fault.
+  2. If not, hide `M_Windshield_Glass` for one shot. If that clears it, the glass sheen is being lifted by the space
+     exposure: pipeline-artist multiplies the glass's lit colour by `EyeAdaptationInverse`, as the lamps do.
+  3. If neither clears it, read the EV with `ShowFlag.VisualizeHDR 1` and send it to me.
+- **Fix for the fog case (editor-operator):** tag the field's `ExponentialHeightFog`, and the field's `SkyLight` and
+  field sun if they are field-only, `ShipExterior_Ground`, so the swap at R+12.75 hides them with the rest of the
+  field.
+  - If the swap only hides static meshes, physics-netcode extends it to fog and light components (set visibility off
+    and back on with the layer).
+  - Check the depot level too (`space_ppvoff` was docked there).
+- **Target:** the background through the windshield at most 40 grey with a navy hue. `M_Starfield`'s
+  `SpaceColour x EyeAdaptationInverse` puts it on `#14172E` (about 20, 23, 46) when nothing sits in front of it.
+
+### Origin Earth: judge again after M1
+
+At RimStrength 1.0 and 0.5 the disc reads almost the same (centre 252, 250, 245, clipped). A rim change that does
+nothing means something else is washing the disc, most likely the same fog and exposure. Keep **RimStrength 0.5** for
+now (Review 3, N1). After M1:
+
+- re-shoot `earth_rim05` and `earth_rim10` from the same seat;
+- target: the ocean facets 90-140 grey, the clouds 220-245, the rim a band on the limb only.
+
+If the disc still clips with the fog gone, pipeline-artist tunes `MI_Palette_Planet` against those targets.
+
+### Nits
+
+- **N1.** Give the gate puffs the same fixed exposure the field sky gets, so they don't bloom when the meter swings. No
+  action unless they flicker in the move.
+
+**Re-shoot after M1:** `earth_rim05`, `earth_rim10`, a Cruise windshield shot without the Earth, and one docked at the
+depot.
+
