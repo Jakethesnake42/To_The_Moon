@@ -29,6 +29,9 @@ Kowalski (P-03) owns the item. It is rolled from three at MissionStart, and it i
 
 ## 1. The items
 
+The tuba's 1.2 x 0.7 x 0.6 is read as length x height x width: the bell end stands 0.70 tall, so it sits on its belly
+and rolls sideways.
+
 All three: pivot at the bottom centre of the bounding box, +X along the length, +Z up. Hi-Vis grips at 1.5x real size,
 roughness by swatch. Paths: `/Game/Art/FirstPlayable/Meshes/`.
 
@@ -36,7 +39,7 @@ roughness by swatch. Paths: `/Game/Art/FirstPlayable/Meshes/`.
 
 | Part | Build | Swatch |
 | --- | --- | --- |
-| Case | A pear lying on its side: an elliptical section (0.70 tall x 0.60 wide) at the bell end, X -0.60 to -0.05, rounding off at the end. It tapers in a straight line to a 0.26 x 0.22 section at the mouthpiece end (X +0.60), with a rounded cap. 16 segments round, smooth bevels (a manufactured leatherette case) | `Ink` (0.5) |
+| Case | A pear lying on its side: an elliptical section (0.70 tall x 0.60 wide) at the bell end, X -0.60 to -0.05, rounding off at the end. It tapers in a straight line to a 0.26 x 0.22 section at the mouthpiece end (X +0.60), with a rounded cap. 16 segments round, smooth bevels (a manufactured leatherette case) | `Ink` (0.8, matte leatherette) |
 | Seam piping | A 2 cm band round the case's mid-height seam, end to end | `HullCream` |
 | Latches | Three chunky clasps on the seam, 6 x 4 cm | `ChromeTrim` (0.2) |
 | Handle | On top at the balance point (X -0.15): an arch 0.22 wide, 0.07 up, grip r 0.024 | `HiVisYellow` |
@@ -57,7 +60,7 @@ roughness by swatch. Paths: `/Game/Art/FirstPlayable/Meshes/`.
 
 | Part | Build | Swatch |
 | --- | --- | --- |
-| Plinth | 0.44 W x 0.36 D x 0.22, a 2 cm chamfer round the top | `WalnutVeneer` (0.5) |
+| Plinth | 0.44 W x 0.36 D x 0.22, a 2 cm chamfer round the top | `WalnutVeneer` (0.5, varnished) |
 | Trunk | 0.36 W x 0.30 D, Z 0.22 to 1.45. A round-topped pendulum window 0.18 W x 0.60 H, centred at Z 0.85, with an `Ink` back and a `ChromeTrim` frame. Inside: a chrome rod and disc, r 0.08, hanging at Z 0.65 | `WalnutVeneer`; `Ink`; `ChromeTrim` |
 | Hood | **0.50 W x 0.40 D**, Z 1.45 to 1.95, with a round-arch top. It is wider than the trunk, so the clock looks top-heavy | `WalnutVeneer` |
 | Face | A disc r 0.17 at Z 1.68: 12 Ink tick bars (the 12, 3, 6 and 9 longer) and two Ink hands at 10:10. A chrome bezel 1.5 wide. **No numerals** (they cost tris and can't be read at a distance) | `HullCream`; `Ink`; `ChromeTrim` |
@@ -82,9 +85,9 @@ roughness by swatch. Paths: `/Game/Art/FirstPlayable/Meshes/`.
 
 | Part | Build | Swatch |
 | --- | --- | --- |
-| Hull | A 60s aluminium canoe: a rounded-V section 0.8 wide, 0.32 deep at the middle. The sheer rises to 0.40 at both pointed ends. 12 segments round the section, 14 along the length. A riveted keel line and two rib lines of Ink rivet dots each side (painted dots, not geometry) | `Regolith` (0.5), rivets `Ink` |
+| Hull | A 60s aluminium canoe: a rounded-V section 0.8 wide, 0.32 deep at the middle. The sheer rises to 0.40 at both pointed ends. 12 segments round the section, 14 along the length. A riveted keel line and two rib lines of Ink rivet dots each side (painted dots, not geometry) | `Regolith` (0.8, matte painted aluminium; not Chrome, which would glare over 3 m), rivets `Ink` |
 | Stripe | A 6 cm band along both sides, 5 cm under the gunwale, tapering off into each end | `CabinTeal` |
-| Gunwales, thwarts | Wooden rails along both edges, 4 x 3 cm; three thwarts across (at X -0.9, 0, +0.9) and two seats | `WalnutVeneer` (0.8) |
+| Gunwales, thwarts | Wooden rails along both edges, 4 x 3 cm; three thwarts across (at X -0.9, 0, +0.9) and two seats | `WalnutVeneer` (0.5) |
 | End grips | A carry toggle at each tip: a T-bar 0.18 wide on a cord through the stem | `HiVisYellow` |
 
 - **Sockets:** `Grip_Bow` (X +1.45), `Grip_Stern` (X -1.45), the toggle centres, +Z up; `Tag` (on the bow toggle).
@@ -111,9 +114,10 @@ printed the same on both faces. The cord and card hang straight down from the so
 | Border | A 0.4 printed rule all round | `Ink` |
 
 - **Reading:**
-  - OVERSIZE reads at 2 m (about 23 px of cap at 1080p) and is the colour read beyond that: a teal-over-orange
-    label.
-  - The owner line reads at 0.8 m (about 27 px) and is still legible at 2 m.
+  - OVERSIZE reads at 2 m (about 18 px of cap at 1080p, 90 degree FOV) and is the colour read beyond that: a
+    teal-over-orange label.
+  - The owner line reads at 0.8 m (about 22 px; 14c's 1.0 cap gave 12 px and blurred). At 2 m it is only a texture,
+    which is fine.
   - Ink on orange (27 on 153) holds in grey. Starlight letters on teal (245 on 97) hold too.
 - **Pivot and socket:** the cord loop's top is the pivot (+Z up). It attaches to `Tag` on each item at the identity
   transform. No collision.
