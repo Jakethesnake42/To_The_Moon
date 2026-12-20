@@ -345,8 +345,8 @@ a replicated "shaken" serial; the owner applies the same change on receipt and t
 | Reel, R (hold) | - | Self-reel the tether |
 | Mouse | Look | Look; while prying, pull back |
 
-(Planned F6e, Jake 20 Dec 2026: floating and clipped on, W / S / A / D thrust, Space up, C down, Left Shift toggles the
-station hold. See "F6e: Suit thrusters, the Gibby Jets".)
+(Planned F6e, Jake 20 Dec 2026: floating and clipped on, W / S / A / D thrust, Left Shift up, Left Ctrl down (Jake's
+binding), Space toggles the station hold. See "F6e: Suit thrusters, the Gibby Jets".)
 
 ## Debug (not in Shipping)
 
@@ -1078,8 +1078,9 @@ are off (no gas used). Unsuited people (stage 11 hood and ring) never have jets:
 **1. Thrust on all axes (Must).**
 - **W / S:** forward and back along where you look (pitch included, so look at the dent and press W).
 - **A / D:** strafe left and right (along the view's level right).
-- **Space / C:** up and down along the **ship's** up, whatever your pitch ("rise along the hull"). C is free outside
-  (there is no crouch in a suit); if a later binding takes it, Q is the fallback.
+- **Left Shift / Left Ctrl:** up and down along the **ship's** up, whatever your pitch ("rise along the hull").
+  **Jake's default binding, 20 Dec 2026.** Left Ctrl is also Brace, with no clash: Brace only works on a rail, and the
+  jets are off on a rail, so Ctrl means brace on a rail and down while floating.
 - Each held direction adds `JetThrustCmS2` 120 cm/s²; combined inputs are normalised so a diagonal is no faster. The
   speed cap stays 300 cm/s relative to the ship; past it thrust does nothing.
 - **The wobble (the comedy, deterministic):** jets take `JetSpoolUpSeconds` 0.2 s to come to full and
@@ -1088,7 +1089,9 @@ are off (no gas used). Unsuited people (stage 11 hood and ring) never have jets:
   moves the body, so prediction stays exact.
 - Holding a heavy thing (a hull plate, the antenna dish) thrusts at x0.8; towing an adrift crewmate (F6c) at x0.6.
 
-**2. The station hold (Must).** **Left Shift toggles STATION HOLD** (wrist strip `HOLD`, a two-note "ding-ding").
+**2. The station hold (Must).** **Space (Jump) toggles STATION HOLD** while the jets are live; when they are out
+(unclipped or an empty tank) Space is the emergency puff, as today [Claude, 20 Dec 2026, after Jake moved up/down to
+Shift/Ctrl]. (wrist strip `HOLD`, a two-note "ding-ding").
 - On: the jets brake you relative to the hull at up to `HoldBrakeCmS2` 180 cm/s² until you are under 3 cm/s, then pin
   you to that spot (the anchor) with a soft spring (back within 15 cm). The hull is the frame: the felt push is what it
   fights.
@@ -1260,8 +1263,9 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
 ### Design calls (20 Dec 2026, Claude; change any)
 
 1. Jets only while suited, floating and clipped on; never on a rail, never for the unsuited.
-2. W / S along the view, A / D strafe, Space / C along the ship's up; Left Shift toggles the station hold. Grab, Throw,
-   Use, Brace and Reel keep their keys.
+2. W / S along the view, A / D strafe, Left Shift / Left Ctrl along the ship's up (Jake's binding); Space toggles the
+   station hold while the jets are live, otherwise it is the emergency puff. Grab, Throw, Use, Brace (Ctrl on a rail) and
+   Reel keep their keys.
 3. The station hold counts as braced for tool work but loses to any felt push over its 180 cm/s²; only a rail brace is
    "never shaken off".
 4. One tank, 40 s of full thrust, free refills at the suit locker and a new JET TOP-UP valve in the hold.
