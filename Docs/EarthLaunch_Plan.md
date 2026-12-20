@@ -347,7 +347,7 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   - **[Claude, 20 Dec 2026] The Launch timer starts at the takeoff, not at off-block.** Started at off-block, it would end the phase mid-taxi.
   - **[Claude, 20 Dec 2026] The straps start points are taken at off-block**, so the taxi turns count toward "Load shifted". They are still measured when Launch ends by any route.
   - **[Claude, 20 Dec 2026] The door shuts at off-block but is never latched.** The Door check still bites: a shut but unlatched door pops 8 s into Cruise.
-  - **[Claude, 20 Dec 2026] The baggage tug reuses the ground crew shuttle fee** (`GroundCrewShuttleFee` on the template). The ledger line is "Baggage tug ride: <name>". There is no new data field, because the plan's 100 matches the shipped value. economy-designer can split it later.
+  - **[Claude, 20 Dec 2026] The baggage tug reuses the ground crew shuttle fee** (`GroundCrewShuttleFee` on the template). The ledger line is "Baggage tug ride: <name>". There is no new data field. The fee is **200 per player**, the built value (economy a2493c7; the plan's 100 was the old placeholder). economy-designer can split it later.
   - **[Claude, 20 Dec 2026] Exterior Ground.**
     - Actors tagged `ShipExterior_Ground` are shown with collision at HomeDock, so the gate deck stays walkable.
     - At Ground they are shown with no collision; at Space and Depot they are hidden.
@@ -376,6 +376,9 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
 - **E3. Taxi gameplay.** The line offset on the course ball, grass and fees, edge posts, the hold-short bar and Gibby
   Ground's clearance, the incursion, felt motion on the ground (pushes, seam ticks, turn kicks), passengers reacting.
   [physics-netcode: felt motion; gameplay-coder: clearance, fees, lamps, PA lines; economy-designer: fees]
+  **Fee numbers for the E3 build (economy, 20 Dec 2026; rows in `Data/Milestone3_Economy.csv`):** `MowedInfieldFee` 50
+  once, `RunwayFurnitureFeePerPost` 40 with `RunwayFurnitureMaxPosts` 3, `RunwayIncursionFee` 150 once; category Other.
+  Not built yet.
 - **E4. Takeoff roll, rotate and climb.** Nav modes TakeoffRoll and Climb, the roll push (the old Launch push moved
   here), rotate, late rotate, the floor tilt, the climb band, altitude driving the Ground root, consequences re-timed.
   [physics-netcode; gameplay-coder for the consequence timing]

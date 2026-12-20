@@ -19,6 +19,7 @@
 #include "Mission/MissionTemplate.h"
 #include "ToTheMoonGameMode.h"
 #include "Engine/World.h"
+#include "Engine/PostProcessVolume.h"
 #include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
@@ -1927,6 +1928,103 @@ FVector ULaunchSequenceComponent::GetAftDirection() const
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Field exposure (every machine, cosmetic): the art review's fixed-EV volume for the sunny field
+
+namespace TTMFieldExposureLocal
+{
+	/** The unbound post-process volume(s) with a fixed EV for the field (art Review 2): the cockpit's auto exposure must
+	 *  not meter the dark cockpit while the sunny field is outside. */
+	const FName FieldExposureVolumeTag(TEXT("PPV_FieldExposure"));
+
+	/** Blend weight change per second (0 to 1 in about 1 s). */
+	constexpr float FieldExposureBlendPerSecond = 1.0f;
+
+	/** Components whose ease is running (one next-tick chain each). */
+	TSet<TWeakObjectPtr<const ULaunchSequenceComponent>> FieldExposureEasing;
+
+	/**
+	 *  The weight the field volume heads for, and how fast. 1 at the gate and on the ground (HomeDock, Ground), 0 in space
+	 *  and at the depot.
+	 *  TODO(E5): ramp it down inside the cloud white-out (from the replicated white-out start time) instead of easing
+	 *  over 1 s when the exterior turns Space: return the white-out's weight and a rate to match here.
+	 */
+	void FieldExposureTarget(const ULaunchSequenceComponent* Sequence, float& OutWeight, float& OutPerSecond)
+	{
+		const EShipExterior Exterior = Sequence ? Sequence->GetExterior() : EShipExterior::HomeDock;
+		OutWeight = (Exterior == EShipExterior::HomeDock || Exterior == EShipExterior::Ground) ? 1.0f : 0.0f;
+		OutPerSecond = FieldExposureBlendPerSecond;
+	}
+
+	/** Moves every tagged volume toward the target (bSnap: at once). True when all are there (or there are none). */
+	bool FieldExposureStep(const ULaunchSequenceComponent* Sequence, float DeltaSeconds, bool bSnap)
+	{
+		UWorld* World = Sequence ? Sequence->GetWorld() : nullptr;
+		if (!World)
+		{
+			return true;
+		}
+
+		float Target = 1.0f;
+		float PerSecond = FieldExposureBlendPerSecond;
+		FieldExposureTarget(Sequence, Target, PerSecond);
+		const float MaxStep = bSnap ? 1.0f : FMath::Max(0.0f, PerSecond * DeltaSeconds);
+
+		bool bAllThere = true;
+		for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		{
+			APostProcessVolume* Volume = *It;
+			if (!Volume->ActorHasTag(FieldExposureVolumeTag))
+			{
+				continue;
+			}
+			Volume->BlendWeight = FMath::Clamp(FMath::FInterpConstantTo(Volume->BlendWeight, Target, 1.0f, MaxStep), 0.0f, 1.0f);
+			bAllThere = bAllThere && FMath::IsNearlyEqual(Volume->BlendWeight, Target, KINDA_SMALL_NUMBER);
+		}
+		return bAllThere;
+	}
+
+	void FieldExposureScheduleNext(const ULaunchSequenceComponent* Sequence)
+	{
+		UWorld* World = Sequence ? Sequence->GetWorld() : nullptr;
+		if (!World)
+		{
+			FieldExposureEasing.Remove(Sequence);
+			return;
+		}
+
+		World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Sequence, [Sequence]()
+		{
+			const UWorld* StepWorld = Sequence->GetWorld();
+			if (StepWorld && !FieldExposureStep(Sequence, StepWorld->GetDeltaSeconds(), false))
+			{
+				FieldExposureScheduleNext(Sequence);
+			}
+			else
+			{
+				FieldExposureEasing.Remove(Sequence);
+			}
+		}));
+	}
+
+	/** Every machine, from the replicated exterior: start (or snap) the field volume's weight toward its target. */
+	void FieldExposureKick(const ULaunchSequenceComponent* Sequence, bool bSnap)
+	{
+		const UWorld* World = Sequence ? Sequence->GetWorld() : nullptr;
+		if (!World || World->GetNetMode() == NM_DedicatedServer)
+		{
+			return;
+		}
+
+		if (FieldExposureStep(Sequence, 0.0f, bSnap) || FieldExposureEasing.Contains(Sequence))
+		{
+			return;
+		}
+		FieldExposureEasing.Add(Sequence);
+		FieldExposureScheduleNext(Sequence);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Exterior switch (every machine)
 
 void ULaunchSequenceComponent::UpdateExteriorAndReplicate()
@@ -2033,6 +2131,9 @@ void ULaunchSequenceComponent::ApplyExteriorSwitch(EShipExterior InExterior, boo
 	{
 		UE_LOG(LogPreflight, Warning, TEXT("Exterior is Depot but no actor is tagged %s: nothing outside the cargo door."), *ExteriorDepotTag.ToString());
 	}
+
+	// Art Review 2: the field's fixed-EV volume follows the exterior (a forced apply, BeginPlay or MissionStart, snaps)
+	TTMFieldExposureLocal::FieldExposureKick(this, bForce);
 }
 
 #undef LOCTEXT_NAMESPACE
