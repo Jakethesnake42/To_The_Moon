@@ -2462,7 +2462,7 @@ sea. The sky in the renders is the M_SkyGradient formula below, built as a Blend
 2. Run `build_sky_materials.py` in the editor (`py "<repo>/Art/FirstPlayable/build_sky_materials.py"`) and read its
    `SKY MATERIALS` log: every `links ok` must be True (a False names the pair to wire by hand from the formulas above).
 3. Turn on Custom Depth-Stencil Pass = Enabled with Stencil (Project Settings > Rendering > Postprocessing).
-4. In Lvl_CargoRun's E2 field: a sphere (engine `Sphere`, scale about 120, so 6 km) with `MI_Sky_Field`, tagged
+4. In Lvl_CargoRun's E2 field: a sphere (engine `Sphere`, scale 12000, so a 6 km radius: the engine Sphere is 100 cm across; also set the height fog FogCutoffDistance to 5,500 m or the fog darkens its lower band) with `MI_Sky_Field`, tagged
    `ShipExterior_Ground`, NoCollision, Cast Shadow off; check that no fog tints it (Gotchas: the fog and the starfield).
    Scatter the cloud deck: about 130 puffs between 1,200 and 1,600 m over the climb line (scale 1.2-3.6, random yaw),
    plus 6-10 at 1,500 m in view of the gate, tagged `ShipExterior_Ground`, NoCollision, Cast Shadow off.
