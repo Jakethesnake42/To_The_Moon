@@ -1053,6 +1053,37 @@ editor closed. The server owns every rule; clients draw from replicated state an
 - **Floor joints.** Long bodies (150 cm and twice as long as wide: the canoe) slide with Chaos smooth edge collisions.
   Without them the canoe's corner caught the joint between two hull floor meshes at y -800 at 120 Hz.
 
+#### 14d physics fixes, confirm round (physics-netcode, 20 Dec 2026: the clock by the rear door, the tuba carry)
+
+- **One shove, one dent (design call, replaces the 1 s rule above).** Once a `bDentWhenToppled` item (the clock) has a
+  dent, its own slide or fall into anything (a wall, the door latch, the plate rack and its tool, the floor) is the same
+  crash and doesn't count, and its topple adds no second dent. This lasts until it has stood upright and still for 1 s,
+  or is picked up, strapped or teleported. Something else driven into it faster than it moves itself (a loose crate
+  sliding into it) is still a dent of its own. The 2P fails it fixes: the clock by the rear door dented on the door
+  latch 2.8 s into the launch, then again on toppling more than 1 s later (outside the old 1 s rule, and too upright for
+  the tipping rule); or it toppled, its landing window closed once it lay still for 0.3 s, and the launch slid it on
+  into the plate rack's tool (771 cm/s with the launch's x10). Headless case `clockdoor` (the real clock at (-130,-650))
+  reproduced both (772 cm/s on `EvaHullPlateTool_0` 4.8 s after the topple; 470 cm/s on `EvaHullPlateRack_0` 1 s before
+  it) and now gives one dent in every run.
+- **The tuba's lean (2P: a steady 31-34 degrees).** A camera hold baked the body's lean at the grab into the physics
+  handle's joint (it grabbed with an upright rotation as the joint frame), so a tuba picked up while leaning was held at
+  that lean for the whole carry. A body picked up within 45 degrees of upright now has its own frame as the joint's and
+  is stood up by the hold; past 45 degrees (a crate on its side, a plate on its edge) it is held as picked up, as before.
+- **The tuba's swing and turn.** The hold's angular damping acts on the body's own inertia, a third of its swing's
+  about the grip, so the tuba (ratio 0.3) kept swinging 17-25 degrees two seconds after the holder stopped. Soft carries
+  (`HoldAngularStiffnessScale` under 1) now get a damping ratio of at least `SoftCarryMinAngularDampingRatio` (1.0; it
+  replaces `HoldMinAngularDampingRatio` 0.3; other bodies keep their own ratio). The wobble cone is now 15 degrees to
+  30 degrees, stiffening to 1500 (was 18 / 32 / 1000). Headless (`carrytuba`, the real BP: 25 kg, centre of mass
+  (-15,0,32), grip (-15,0,77.5), scales 0.3 / 0.4, grabbed looking down as in the 2P check, a 180 degree turn in 0.4 s):
+  it leans at most 25-26 degrees (turn, start, stop; 20-23 degrees on a walk) and rests at 9-12 degrees one second
+  after the lift and 3-7 degrees two seconds after the last stop, at 30, 60 and 120 Hz. Before: 30-33 degrees peak and
+  17-25 degrees still swinging. `carrytubalean` (picked up leaning 25 degrees) now gives the same numbers.
+- **Tests.** `lever_headless.sh` runs `clockdoor` and `carrytubalean` by default. The clock cases pass on one dent in
+  all (the old window check missed a dent from a fixture 1.5 s before the fall). The carry cases also fail on a rest
+  lean over 15 degrees. Known flake, not from this change: `canoeslide` at 120 Hz failed 2 of 5 runs (the launch slid the
+  canoe diagonally between the hull side and the luggage rack, where no straight back-out is free; or C-03 stuck behind
+  it at the door). It passed at 30 and 60 Hz.
+
 #### Playtest checklist (stage 14d, reviewer-qa, 20 Dec 2026)
 
 Solo:
