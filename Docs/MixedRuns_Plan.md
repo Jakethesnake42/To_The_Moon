@@ -1017,6 +1017,12 @@ editor closed. The server owns every rule; clients draw from replicated state an
   stop-on-overlap, is "by it" within 30 cm of the spot (or, if the walk ends short, within the old range), spots on a
   long side beat an end (2 cm of walk per cm of extra reach), and she faces the nearest point of its side. The arrival
   log names the gap and the box size. Results: the crate label column is wider (0.28) and wraps, as does the outcome.
+- **Confirm round fix (the tuba off its end, 102 cm out).** Two causes: the 85 cm ring was nearer to her than the 55 cm
+  one and so always won, plus the 20 cm acceptance; and the end penalty was too small for a 121 x 62 box. Now each spot
+  sits exactly its ring's distance from the nearest face of the rotated box (70 cm, the middle of the 55-85 band;
+  100 cm only as a fallback ring), the walk accepts 10 cm and "at the spot" means within 15 cm, a direction reaching the
+  box more than 1.3x its shortest reach (an end, a corner) is only a fallback, and the target is the spot itself, not
+  the NavMesh point up to 30 cm from it.
 - **Economy follow-ups (server).** `FPassengerRunTuning::MoodDeniedShoreLeave` -5 (CSV `Delta.DeniedShoreLeave`): when the
   recall horn sounds (shore leave runs only), each passenger still belted in a seat loses it once and grumbles "But I
   wanted to see the sights!". The C++ mixed boarding default is 250 s; `DA_Mission_Mixed` saves its own Phases, so its

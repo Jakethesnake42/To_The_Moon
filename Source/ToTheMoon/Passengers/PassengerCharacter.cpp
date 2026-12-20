@@ -3741,11 +3741,18 @@ void APassengerCharacter::DebugMakeFurious()
 
 namespace TTMPaxFreightLocal
 {
-	/** Stand spots tried around the crate: this far out from its edge (cm), this many directions each, nearest to him
-	 *  first. Stage 14d: measured from the crate's own box, so the 3 m canoe and the 2 m clock get spots beside them
-	 *  (55 and 85 cm off the edge of the 0.7 m crate are the 14c radii, 90 and 120 cm from its centre). */
-	constexpr float FreightSpotMargins[] = { 55.0f, 85.0f };
+	/** Stand spots tried around the crate, this far (cm, flat) from the nearest face of its own box, in this many
+	 *  directions. Stage 14d confirm round: the first ring aims at the middle of the 55-85 cm band (with the 10 cm
+	 *  acceptance she lands inside it); the second ring is only a fallback when no first-ring spot works (nearest to
+	 *  her first inside each ring, so the outer ring never wins just by being nearer). */
+	constexpr float FreightSpotMargins[] = { 70.0f, 100.0f };
 	constexpr int32 FreightSpotAngles = 16;
+
+	/** A direction is a side when it reaches the box no further than this x the shortest reach; others (the ends of a
+	 *  long item, a crate's corners) are only a fallback. Long items (tuba 121 x 62) then always get a long side. */
+	constexpr float FreightSideReachRatio = 1.3f;
+	constexpr float FreightEndSpotFallback = 10000.0f;
+	constexpr float FreightOuterRingFallback = 5000.0f;
 
 	/** The 14c distances (FreightAtCrateCm, FreightFollowCm) are from a 0.7 m crate's centre: gap to the edge + this. */
 	constexpr float FreightNominalHalfCm = 35.0f;
@@ -3808,12 +3815,8 @@ namespace TTMPaxFreightLocal
 	/** Stage 14d editor round: he is at his stand spot within this (cm, flat); the walk there accepts this much (without
 	 *  stop-on-overlap). Arriving by range on the way in (gap 115 cm) with a 40 cm + capsule acceptance stopped her
 	 *  1.5 m off the item's end, short of the spot. */
-	constexpr float FreightAtSpotCm = 30.0f;
-	constexpr float FreightSpotAcceptCm = 20.0f;
-
-	/** Each cm a spot's direction reaches further to the box side than the shortest reach costs this many cm of walk:
-	 *  he picks a long side over an end (a 0.7 m crate's faces over its corners). */
-	constexpr float FreightEndSpotPenalty = 2.0f;
+	constexpr float FreightAtSpotCm = 15.0f;
+	constexpr float FreightSpotAcceptCm = 10.0f;
 
 	/** A walk to the crate stuck this many times (re-paths): he gives up ("I can't get near it!"). */
 	constexpr int32 FreightGiveUpRepaths = 3;
@@ -5343,15 +5346,26 @@ bool APassengerCharacter::GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& Ou
 			Reaches[Step] = FreightBoxReach(BoxRotation, BoxExtent, Dir);
 			MinReach = FMath::Min(MinReach, Reaches[Step]);
 		}
-		// Nearest to him first, a long side before an end
+		// First ring before the fallback ring, a side before an end, then nearest to him. Each spot sits exactly its
+		// ring's margin out from the nearest face of the rotated box (not along the ray from the centre, which puts a
+		// slanted direction's spot closer to the side than the margin)
 		TArray<TPair<float, FVector>> Scored;
-		for (const float Margin : FreightSpotMargins)
+		for (int32 Ring = 0; Ring < static_cast<int32>(UE_ARRAY_COUNT(FreightSpotMargins)); ++Ring)
 		{
+			const float Margin = FreightSpotMargins[Ring];
 			for (int32 Step = 0; Step < FreightSpotAngles; ++Step)
 			{
 				const FVector Dir = Toward.RotateAngleAxis(360.0f * Step / FreightSpotAngles, FVector::UpVector);
-				const FVector Point = CrateLocation + Dir * (Reaches[Step] + Margin);
-				Scored.Emplace(FVector::Dist2D(Point, MyLocation) + FreightEndSpotPenalty * (Reaches[Step] - MinReach), Point);
+				const FVector Rough = CrateLocation + Dir * (Reaches[Step] + Margin);
+				const FVector Face = FreightClosestPoint(Crate, Rough);
+				FVector Out = FVector(Rough.X - Face.X, Rough.Y - Face.Y, 0.0f).GetSafeNormal();
+				if (Out.IsNearlyZero())
+				{
+					Out = Dir;
+				}
+				const FVector Point = FVector(Face.X, Face.Y, CrateLocation.Z) + Out * Margin;
+				const bool bSide = Reaches[Step] <= MinReach * FreightSideReachRatio;
+				Scored.Emplace(FVector::Dist2D(Point, MyLocation) + (bSide ? 0.0f : FreightEndSpotFallback) + Ring * FreightOuterRingFallback, Point);
 			}
 		}
 		Scored.Sort([](const TPair<float, FVector>& A, const TPair<float, FVector>& B) { return A.Key < B.Key; });
@@ -5363,7 +5377,9 @@ bool APassengerCharacter::GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& Ou
 			{
 				continue;
 			}
-			const FVector Spot = Nav ? OnMesh.Location : FVector(Candidate.X, Candidate.Y, MyLocation.Z);
+			// The spot itself, not the NavMesh point near it (up to 30 cm off, out of the band): the walk does the last
+			// bit straight
+			const FVector Spot(Candidate.X, Candidate.Y, Nav ? OnMesh.Location.Z : MyLocation.Z);
 			const FVector Eye = Spot + FVector(0.0f, 0.0f, 60.0f);
 			if (!FreightIsInHold(World, Eye) || !FreightHasClearLine(World, Eye, Crate, this))
 			{
