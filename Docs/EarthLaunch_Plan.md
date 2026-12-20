@@ -626,6 +626,14 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     - Nothing is billed for the abandoned flight.
     - The nav parks itself on the pad in its own phase handler.
     - The passenger manifest resets as at MissionStart, in its own phase handler. The roster respawns and the per-flight state (lift-off, rough ride, moods seen) clears. On a jump into Boarding, boarding opens again for the new roster.
+  - **E6 round fix, nav side (physics-netcode, 20 Dec 2026).**
+    - The nav's jump back to None, Boarding or Pre-flight now runs the full MissionStart reset (`ResetForNewMission`), keeping only the fuel (a jump is not a refuel). Nothing of the abandoned flight carries over: the leg, the Ascent clock, the takeoff clearance, the taxi and takeoff stats, the knocked edge posts, and the gyro-off run's roughness 2.
+    - It resets only when something from a flight is left over. A new mission's Boarding (MissionStart has already reset everything) is not reset twice, so the drift bias is not rolled again.
+    - The headless case `cruise0` checks the jump: the nav is parked, fresh and has the same fuel.
+  - **E6 follow-up: "Cruise always ends at 45 s at throttle 0" (physics-netcode, 20 Dec 2026).** This was not the E4 throttle rework.
+    - The test seated the server pawn in the pilot seat, then sent `NavAuto off` and `NavInput 0 0 0 0`. The seat sends its own lever every frame, and that lever was still at AUTO's 50 % (120 m/s), so it overwrote the debug throttle 0. The ship held AUTO speed and reached the leg's distance on time.
+    - A real pilot who pulls the lever to 0 always slowed down. Fix: a held `NavInput` now wins over the seated pilot's packets until `NavInput off` or the pilot leaves the seat. After `NavInput off` the seat's own lever takes over again.
+    - Headless case `cruise0`: LaunchNow, AUTO off and `NavInput 0 0 0 0` one second into the leg, and seat packets at AUTO's lever every frame. 55 s in, the leg is still running at 40 m/s with 2,653 of 5,400 m flown. Without the fix it ends at 44 s at 120 m/s.
 
   **E6 sign-off (reviewer-qa, 20 Dec 2026).** E1 to E5 passed their 2-player editor rounds; the 4-player run of the whole launch passed on 4 machines (crates within 0.6 cm, gear hides at about 69 m everywhere, NET 2,850). The break-it cases pass except C5 (a jump back to Boarding after the gate), fixed in 0c987b8; recheck pending. Code review of the E6 commits found no blockers. Open before the PR is called finished: the C5 recheck; check the 388 ms (first swap) and 400 ms (depot) hitches in a packaged build; the jump-back nav reset (knocked posts, launch roughness). Mechanics.md has the E1 to E6 sections and known limits.
 

@@ -290,19 +290,21 @@ void UShipNavComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase
 	case EMissionPhase::None:
 	case EMissionPhase::Boarding:
 	case EMissionPhase::PreflightChecks:
-		if (Sim.Mode != EShipNavMode::Parked)
+		// Anything left of a flight (MissionStart has just reset all of this when a new mission's Boarding comes here, so a
+		// fresh mission is not reset twice: that would roll the drift bias again)
+		if (Sim.Mode != EShipNavMode::Parked || Sim.HasGroundPose() || Sim.Distance != 0.0f || LegInfo.AscentStartServerTime > 0.0
+			|| bTakeoffCleared || LaunchRoughness != 1.0f || KnockedEdgePosts.Num() > 0 || TaxiStats.StartServerTime >= 0.0
+			|| TakeoffStats.StartServerTime >= 0.0)
 		{
-			// Only a debug jump backwards gets here: back on the pad
-			const uint8 Snap = Sim.SnapCount + 1;
+			// Only a debug jump backwards gets here (MissionJump Boarding after Cruise): back on the pad as at MissionStart,
+			// so nothing of the abandoned flight carries into the next one (the Ascent clock, the takeoff clearance, the
+			// taxi and takeoff stats, a gyro-off run's rough roll, the knocked edge posts). The fuel is kept: a jump is not
+			// a refuel.
+			UE_LOG(LogShipNav, Log, TEXT("[Nav] %s -> Parked (jumped back to phase %d): the full mission-start reset, fuel kept at %.0f%%."),
+				TTMShipNavLocal::NavModeName(Sim.Mode), static_cast<int32>(NewPhase), Sim.FuelPercent);
 			const float Fuel = Sim.FuelPercent;
-			const uint8 Bumps = Sim.WallBumpCount;
-			Sim = FShipNavNetState();
-			Sim.SnapCount = Snap;
-			Sim.WallBumpCount = Bumps;
+			ResetForNewMission();
 			Sim.FuelPercent = Fuel;
-			LegInfo.bLegActive = false;
-			LegInfo.DockDistance = 0.0f; // no leg: the exterior hides the destination again
-			EnterMode(EShipNavMode::Parked, TEXT("back on the pad"));
 		}
 		break;
 
@@ -694,6 +696,13 @@ void UShipNavComponent::ReceivePilotInput(APlayerController* From, const FShipPi
 	if (!Pawn || Pawn != PilotPawn)
 	{
 		UE_LOG(LogShipNav, Verbose, TEXT("[Nav] Pilot input from %s ignored: not the seated pilot."), *GetNameSafe(From->PlayerState));
+		return;
+	}
+	if (bDebugInputHeld)
+	{
+		// NavInput holds the controls until NavInput off (or the pilot leaves): a seated pilot's own packets (the seat sends
+		// its lever every frame, still at AUTO's 50 % after AUTO off) must not take them back, or "NavInput 0 0 0 0" in Cruise
+		// kept the ship at AUTO speed and the leg ended on time (E6 EVA test)
 		return;
 	}
 
@@ -1993,6 +2002,7 @@ void UShipNavComponent::RunDebugCommand(APlayerController* From, const FString& 
 			{
 				SetPilot(From->GetPawn());
 			}
+			bDebugInputHeld = false;	// a held input is replaced by the new one (ReceivePilotInput skips packets while held)
 			ReceivePilotInput(From, Input);
 			bDebugInputHeld = PilotPawn != nullptr && From && PilotPawn == From->GetPawn();
 			OutLines.Add(bDebugInputHeld ? FString::Printf(TEXT("holding yoke P %.2f Y %.2f R %.2f, throttle %.2f (AUTO %s)."),
