@@ -37,6 +37,9 @@ const FName ULaunchSequenceComponent::ExteriorDepotTag(TEXT("ShipExterior_Depot"
 const FName ULaunchSequenceComponent::CrewQuartersTag(TEXT("CrewQuarters"));
 const FName ULaunchSequenceComponent::ExteriorGroundTag(TEXT("ShipExterior_Ground"));
 
+/** E4: above this height (m) a loss on the ground exterior is "in the climb", even if the LiftOff event was missed. */
+static constexpr float TTMLaunchSeqLostInClimbAltitudeM = 5.0f;
+
 namespace TTMLaunchSeqHelpers
 {
 	constexpr EPreflightItem LaunchSeqAllItems[] = {
@@ -407,6 +410,7 @@ void ULaunchSequenceComponent::ResetForNewMission()
 	bSkipGroundRequested = false;
 	bStrapsMeasurePending = false;
 	bRollResolved = false;
+	bWheelsUp = false;
 
 	// The checklist's reset already stops ship motion; the draft flag and the door's "against the wind" go here
 	if (bDraftOn)
@@ -728,6 +732,9 @@ void ULaunchSequenceComponent::HandleTaxiEvent(ETaxiEvent Event, int32 Index)
 	{
 	case ETaxiEvent::RollStarted:
 		ResolveRollConsequences(TEXT("the takeoff roll started"));
+		break;
+	case ETaxiEvent::LiftOff:
+		bWheelsUp = true;
 		break;
 	case ETaxiEvent::Rotated:
 		if (Index == 0)
@@ -1775,21 +1782,33 @@ void ULaunchSequenceComponent::LoseOverboard(AActor* Actor, UCargoItemComponent*
 		Manifest->MarkCrateLost(Actor);
 	}
 
-	// Earth launch: out of the door on the ground (the taxi, the roll, the climb) is lost on the runway
-	const bool bOnRunway = ComputeExterior() == EShipExterior::Ground;
-	UE_LOG(LogPreflight, Warning, TEXT("Lost %s: %s%s."), bOnRunway ? TEXT("on the runway") : TEXT("overboard"), *Label,
-		Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
+	// Earth launch: out of the door on the ground (the taxi, the roll) is lost on the runway; after the wheels leave
+	// it (the nav's LiftOff, or the altitude as a backstop) it is lost in the climb. The same price either way.
+	bool bOnRunway = false;
+	bool bInClimb = false;
+	if (ComputeExterior() == EShipExterior::Ground)
+	{
+		const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+		bInClimb = bWheelsUp || (Nav && Nav->GetAltitudeM() > TTMLaunchSeqLostInClimbAltitudeM);
+		bOnRunway = !bInClimb;
+	}
+	UE_LOG(LogPreflight, Warning, TEXT("Lost %s: %s%s."), bOnRunway ? TEXT("on the runway") : bInClimb ? TEXT("in the climb") : TEXT("overboard"),
+		*Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
 	if (bLuggage)
 	{
 		// A passenger's bag (stage 7): its declared value, under Passengers
 		ChargeFee(bOnRunway
 			? FText::Format(LOCTEXT("FeeLuggageRunway", "Lost luggage: {0} (on the runway)"), FText::FromString(Label))
+			: bInClimb
+			? FText::Format(LOCTEXT("FeeLuggageClimb", "Lost luggage: {0} (in the climb)"), FText::FromString(Label))
 			: FText::Format(LOCTEXT("FeeLuggageOverboard", "Lost luggage: {0} (overboard)"), FText::FromString(Label)), Fee, EMissionFeeCategory::Passengers);
 	}
 	else
 	{
 		ChargeFee(bOnRunway
 			? FText::Format(LOCTEXT("FeeLostRunway", "Lost on the runway: {0}"), FText::FromString(Label))
+			: bInClimb
+			? FText::Format(LOCTEXT("FeeLostClimb", "Lost in the climb: {0}"), FText::FromString(Label))
 			: FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
 	}
 

@@ -427,7 +427,7 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     the launch step HoldShort (stopped at the bar) and LineUp (past it).
   - **Hold short.** Uncleared, AUTO stops the nose wheel `HoldShortAutoGapM` (1 m) before the bar (it lands about 0.5 m
     short) and waits. Stopped (under 0.3 m/s) within `HoldShortStopWindowM` (15 m) of the bar uncleared = StoppedAtHoldShort,
-    once per taxi. Nothing bound to `OnTaxiEvent`: the nav clears itself 3 s later; the backstop clears it too.
+    once per taxi. No tower (no `UGibbyGroundComponent` on the game state): the nav clears itself 3 s later; the backstop clears it too.
   - **Grass.** Any wheel (nose, either main at +-1.95 m) off `AShipExteriorRoot::TarmacRectsM` (E2 apron, taxiway A,
     runway 27). Speed bogs to `GrassMaxSpeedMs` 5 at `GrassDecelMs2` 2; LeftGrass after 0.5 s all on the tarmac. The
     `bOnGrass` bit rides in the nav snapshot.
@@ -498,7 +498,7 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
 
     Without a roll, the takeoff resolves them instead: LaunchNow, a level without a ground layer, or a jump.
   - **Kept at the takeoff (Ascent):** exterior Space, step Ascent, the Launch timer, and the booster shake (doubled with the gyro off). An open door gets the draft from here: "open to space".
-  - **Lost on the runway.** From off-block to the takeoff, anything that leaves the hull is billed "Lost on the runway: X" ("Lost luggage: X (on the runway)"), at the same price as overboard.
+  - **Lost on the runway, lost in the climb.** From off-block to lift-off, anything that leaves the hull is billed "Lost on the runway: X" ("Lost luggage: X (on the runway)"). From lift-off to the takeoff at Ascent, it is "Lost in the climb: X" ("Lost luggage: X (in the climb)"). Lift-off is the nav's LiftOff event, or above 5 m as a backstop. Both cost the same as overboard.
   - **Late rotate** (Rotated 0): `MoodRoughRotation` -10 to everyone aboard, once, no fee.
   - **[Claude, 20 Dec 2026] Passengers on the roll and in the climb.** With the gyro on, the nav's launch shake (LaunchJolt) between off-block and the takeoff throws nobody from a seat, and standing passengers only stumble. With the gyro off (the rough ride) it throws and knocks down as the old launch did. The booster's shake after the takeoff is unchanged. Weak kicks still do nothing on the ground; the late-rotate kick (strength 1.5) throws the unbelted.
   - **[Claude, 20 Dec 2026] The cargo door controls.** In the climb they count as in space (the EVA airlock owns the door at 1 km up); on the takeoff roll they do not. The EVA airlock has its own refusals: "No cycling on the taxiway", "on the takeoff roll", "in the climb". The lever says "Not during launch".

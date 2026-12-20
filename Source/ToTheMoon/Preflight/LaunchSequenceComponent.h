@@ -381,6 +381,9 @@ private:
 	/** E4: the roll consequences were resolved this mission (ResolveRollConsequences). */
 	bool bRollResolved = false;
 
+	/** E4: the wheels left the runway this mission (the nav's LiftOff): losses from then on are "in the climb". */
+	bool bWheelsUp = false;
+
 	/** Bound to the nav's OnTaxiEvent. */
 	bool bTaxiEventBound = false;
 
