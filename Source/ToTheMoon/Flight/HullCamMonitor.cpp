@@ -39,9 +39,6 @@ namespace TTMHullCamMonitorLocal
 	const FName HullCamParamFeed(TEXT("Feed"));
 	const TCHAR* const HullCamFeedPackage = TEXT("/Game/Art/FirstPlayable/Textures/RT_HullCam");
 
-	/** The feed's size when RT_HullCam is not there (the brief's). */
-	constexpr int32 HullCamFeedWidth = 160;
-	constexpr int32 HullCamFeedHeight = 120;
 
 	/** A sight trace blocked this close to the walker's chest or head counts as clear: their own kit (a held plate or
 	 *  tool, the rail under their hand) is not hull between them and the camera (cm). */
@@ -403,6 +400,7 @@ void AHullCamMonitor::CaptureFrom(EHullCamChannel Camera)
 	const FTransform Lens = Mount->GetLensTransform();
 	Capture->SetWorldLocationAndRotation(Lens.GetLocation(), Lens.GetRotation());
 	Capture->FOVAngle = Mount->GetFieldOfView();
+	TTMHullCam::PrepareFeedCapture(Capture);
 	Capture->CaptureScene();
 }
 
