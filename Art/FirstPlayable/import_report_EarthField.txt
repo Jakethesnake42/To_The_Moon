@@ -1,0 +1,27 @@
+T_Palette_BaseColor: 128 x 64, sRGB True, nearest, no mips
+T_Palette_RMA: 128 x 64, sRGB False, nearest, no mips
+SM_Field_Apron: size 9000 x 14000 x 31 cm, slots 1 (MI_Palette), collision prims 1
+SM_Field_EdgePost: size 25 x 24 x 120 cm, slots 1 (MI_Palette), collision prims 0
+SM_Field_EdgePost_Down: size 122 x 41 x 24 cm, slots 1 (MI_Palette), collision prims 0
+SM_Field_FuelTruck: size 953 x 260 x 348 cm, slots 1 (MI_Palette), collision prims 3, sockets ['Holster @(-478.0, -60.0, 110.0) rot(P 0, Y 180, R 0) scale 1->1', 'HoseReel @(-478.0, 45.0, 105.0) rot(P 0, Y 180, R 0) scale 1->1', 'PressureLamp @(-472.0, -62.0, 150.0) rot(P 0, Y 180, R 0) scale 1->1', 'PumpReadout @(-467.0, -5.0, 152.0) rot(P 0, Y 180, R 0) scale 1->1', 'PumpRoot @(-460.0, -0.0, 0.0) rot(P 0, Y 180, R 0) scale 1->1', 'TankReadout @(-467.0, -5.0, 170.0) rot(P 0, Y 180, R 0) scale 1->1']
+SM_Field_GateDeck: size 1470 x 2233 x 810 cm, slots 1 (MI_Palette), collision prims 14, sockets ['ApronLost @(-600.0, -1490.0, -220.0) rot(P 0, Y 0, R -0) scale 1->1', 'BagDrop @(-650.0, -660.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Board @(-1260.0, 550.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Pallet_1 @(-350.0, 400.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Pallet_2 @(-350.0, 700.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Pallet_3 @(-700.0, 400.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Pallet_4 @(-700.0, 700.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Poster @(-900.0, -760.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Queue @(-250.0, -360.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'StairsFoot @(-1150.0, -1310.0, -220.0) rot(P -0, Y -90, R -0) scale 1->1', 'StairsTop @(-1150.0, -890.0, -0.0) rot(P -0, Y -90, R -0) scale 1->1']
+SM_Field_Hill_01: size 103262 x 105006 x 17196 cm, slots 1 (MI_Palette), collision prims 0
+SM_Field_Hill_02: size 155303 x 149129 x 21344 cm, slots 1 (MI_Palette), collision prims 0
+SM_Field_Hill_03: size 195242 x 197201 x 23986 cm, slots 1 (MI_Palette), collision prims 0
+SM_Field_Hill_04: size 248596 x 249444 x 24612 cm, slots 1 (MI_Palette), collision prims 0
+SM_Field_Pylon: size 340 x 1200 x 2593 cm, slots 1 (MI_Palette_Sign), collision prims 3
+SM_Field_Runway: size 160000 x 4500 x 32 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Threshold27 @(-76000.0, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Field_StopBar: size 64 x 2332 x 262 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Field_StopBar_Clear: size 64 x 2332 x 262 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Field_StopBar_SignLamps: size 6 x 126 x 109 cm, slots 1 (MI_Palette_Lamp), collision prims 0
+SM_Field_TaxiLine: size 2673 x 226 x 0 cm, slots 1 (MI_Palette), collision prims 0
+SM_Field_Taxiway: size 10000 x 2300 x 31 cm, slots 1 (MI_Palette), collision prims 1
+SM_Field_Taxiway_Corner: size 3500 x 3500 x 30 cm, slots 1 (MI_Palette), collision prims 2
+SM_Field_Terminal: size 2630 x 7351 x 1253 cm, slots 1 (MI_Palette), collision prims 3, sockets ['GateDeck @(0.0, -2000.0, -0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Pylon @(300.0, 3700.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Field_Tower: size 1800 x 1800 x 4135 cm, slots 1 (MI_Palette), collision prims 2
+SM_ShipExt_GearMain: size 130 x 39 x 160 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Axle_Aft @(-60.0, 0.0, -137.0) rot(P 0, Y 0, R -0) scale 1->1', 'Axle_Fwd @(60.0, 0.0, -137.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_ShipExt_GearNose: size 59 x 56 x 169 cm, slots 1 (MI_Palette), collision prims 0, sockets ['Axle_L @(0.0, -20.0, -127.0) rot(P 0, Y 0, R -0) scale 1->1', 'Axle_R @(0.0, 20.0, -127.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_ShipExt_GearWheel: size 90 x 26 x 90 cm, slots 1 (MI_Palette), collision prims 0
+SM_ShipExt_GearWheel_Whitewall: size 86 x 26 x 86 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tree_Fir: size 520 x 600 x 1380 cm, slots 1 (MI_Palette), collision prims 0
+SM_Tree_Lollipop: size 751 x 715 x 1163 cm, slots 1 (MI_Palette), collision prims 0
