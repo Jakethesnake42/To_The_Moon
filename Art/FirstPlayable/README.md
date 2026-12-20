@@ -2445,10 +2445,10 @@ sea. The sky in the renders is the M_SkyGradient formula below, built as a Blend
   `MI_Sky_Field` (Ground key) on a sky dome round Gibby Field (Ground layer, real scale: past the hills, about 6 km);
   `MI_Sky_Space` (Swap key) replaces M_Starfield on PF_Starfield from R+12.75. Code drives a MID of each from the CSV,
   blending the colours in linear: Ground 0 s, Climb 10, Swap 12.75, Booster 14, Dusk 19, StarsOn 20, Space 24, Cruise
-  34 (seconds from rotate). ZenithHeight per key: 1.0, 0.9, 0.9, 0.8, 0.6, 0.5, 0.25, 0.25. Booster (R+14) is blue sky
+  34 (seconds from rotate). ZenithHeight per key: 1.0, 0.9, 0.9, 0.8, 0.6, 0.5, 0.42, 0.42. Booster (R+14) is blue sky
   over a Sunset Haze glow on the horizon (horizon #FFB4A2, band #B0D8EA, zenith #8ECAE6, BandHeight 0.18; Review 3
   M1). The zenith goes dark first (Dusk), the Sunset Haze band thins as BandHeight falls, the stars come in from R+20
-  to R+24, and at R+24 Deep Space fills everything above ZenithHeight 0.25 (sine of the elevation, about 15 degrees)
+  to R+24, and at R+24 Deep Space fills everything above ZenithHeight 0.42 (sine of the elevation: 25 degrees)
   over a thin violet and pink band.
 - `M_PP_WhiteOut` (post process, before tonemapping) + `MI_PP_WhiteOut`: lerp(scene, WhiteColour (Starlight x 0.85) x
   EyeAdaptationInverse, WhiteAlpha x shell), shell = CustomStencil = 1 and SceneDepth >= CustomDepth - 10 cm. The cabin
