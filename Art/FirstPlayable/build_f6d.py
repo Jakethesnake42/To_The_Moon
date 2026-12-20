@@ -29,6 +29,7 @@ MON_TARGET = (-0.22, 1.51)                # the screen centre in plan (brief: ab
 
 # ---- monitor (cabinet frame: +X out of the screen, +Z up the face, origin the cabinet centre)
 MON_TILT = 20.0
+MON_SCALE = float(os.environ.get('F6D_MON_SCALE', '1.25'))                        # Jake, 20 Dec 2026: "just a little bit bigger": the whole set scaled about its base
 MON_W, MON_H = 0.36, 0.30                 # brief 34 x 28: +2 each so the 3 cm plate and the knobs fit round the bezel
 MON_D0, MON_D1 = 0.13, 0.13               # full-section front block, tapered tube housing behind it
 SCR_W, SCR_H, SCR_R, SCR_BZ = 0.24, 0.18, 0.03, 0.025
@@ -224,6 +225,17 @@ def _f6d_monitor():
         mo.add(bm_cyl(0.014, 0.012, 10), 'ChromeTrim', mat=MON_CAB @ T(0.0, sy * (MON_W / 2 + 0.022), -0.02) @ R(90, 0, 0))
     mo.socket('Screen', mat=MON_CAB @ T(MON_D0 + 0.012, SCR_C[0], SCR_C[1]))
     mo.col((MON_D0 + MON_D1 + 0.012, MON_W + 0.06, MON_H), mat=MON_CAB @ T((MON_D0 + 0.012 - MON_D1) / 2, 0, 0))
+    if MON_SCALE != 1.0:                       # scale everything about the base pivot (the swivel disc stays on the block)
+        bmesh.ops.scale(mo.bm, vec=(MON_SCALE,) * 3, verts=list(mo.bm.verts))
+
+        def _sc(m_):
+            m2 = m_.copy()
+            m2.translation = m_.translation * MON_SCALE
+            return m2
+        mo.sockets = [(n_, _sc(m_)) for n_, m_ in mo.sockets]
+        mo.cols = [(tuple(c * MON_SCALE for c in sz), _sc(m_)) for sz, m_ in mo.cols]
+        mo.note += (f' Scaled x{MON_SCALE:g} about the base (Jake, 20 Dec 2026): cabinet {MON_W * MON_SCALE * 100:.0f} W x '
+                    f'{MON_H * MON_SCALE * 100:.0f} H, screen {SCR_W * MON_SCALE * 100:.0f} x {SCR_H * MON_SCALE * 100:.0f}.')
 
     # the channel selector plate (the F4 radar range plate's frame: back centre, +Z out, +X up; HB_F drawing frame)
     pl = Asset('SM_FlightDeck_HullCamPlate', 'Hull camera selector plate, F6d: Hull Cream 14 x 9, corner r 1.5, 0.4 thick; six Ink legends round the knob at its 30 deg detents, AUTO / 1 DOOR / 2 TAIL / 3 PORT / 4 STBD over it from the viewer\'s left and 5 NOSE (F7a) level with it on the right (cap 0.65), an Ink tick at each detent. SOCKET_Knob 2.5 below the plate centre on its face (+Z out, +X up) for SM_FlightDeck_RadarKnob (the F4 range knob, Hi-Vis): knob rotation about its local Z, AUTO = +60 deg, 1 DOOR = +30, 2 TAIL = 0, 3 PORT = -30, 4 STBD = -60, 5 NOSE = -90 (positive turns the pointer to the viewer\'s left; UE yaw is the negative: HullCamSelector DetentYawDeg -60 .. 90). Pivot at the plate back centre, +Z out, +X up; mount at the console\'s HullCamSelector socket. SFX_HullCamChannel plays from the knob. No collision.', nocol=True)
@@ -416,9 +428,11 @@ def _mon_solve():
         d = p - E
         return math.degrees(math.atan2(d.y, d.x)), math.degrees(math.atan2(d.z, d.xy.length))
     cands = []
-    for x0, px in ((-0.40, 0.0), (-0.46, 0.03), (-0.52, 0.06)):
-        for top, pen in ((0.64, 0.0), (0.58, 0.02), (0.52, 0.05)):
-            for i in range(-15, 9):
+    # Jake's bigger set (20 Dec 2026) only fits lower and further aft, where the cone is wider: blocks down to Z 40 and
+    # aft faces back to X -64 (still 9 cm forward of the yoke's pivot and 1 m outboard of it)
+    for x0, px in ((-0.40, 0.0), (-0.46, 0.03), (-0.52, 0.06), (-0.58, 0.09), (-0.64, 0.12)):
+        for top, pen in ((0.64, 0.0), (0.58, 0.02), (0.52, 0.05), (0.46, 0.08), (0.40, 0.11)):
+            for i in range(-22, 9):
                 for j in range(-45, 6):
                     tx, ty = MON_TARGET[0] + 0.02 * i, MON_TARGET[1] + 0.01 * j
                     cands.append((math.hypot(0.02 * i, 0.01 * j) + pen + px, tx, ty, top, x0))
@@ -442,7 +456,8 @@ def _mon_solve():
         M, psi = _mon_place(tx, ty, top)
         b = M.translation
         why = None
-        if not (CB_X0 + 0.07 <= b.x <= CB_X1 - 0.07 and CB_Y0 + 0.07 <= b.y <= _cb_out(b.x, top) - 0.07):
+        mr = 0.07 * MON_SCALE                                         # the swivel disc's radius
+        if not (CB_X0 + mr <= b.x <= CB_X1 - mr and CB_Y0 + mr <= b.y <= _cb_out(b.x, top) - mr):
             why = 'base'
         else:
             P = [M @ v for v in mv]
@@ -504,6 +519,39 @@ def _sel_pedestal(M, top):
     return pts + foot, foot
 
 
+SEL_AIM = float(os.environ.get('F6D_SEL_AIM', '0.90'))   # share of the selector's UseZone fan aimable from PilotEye
+ZONE_SOCKETS = ('LaunchKey', 'GyroToggle', 'SeatBeltPlate')   # PreflightControlBase UseZones: 24 x 24 x 16, 3 cm up +Z
+
+
+def _box_polys(M, hx, hy, z0, z1, base=0):
+    """A box (local X +-hx, Y +-hy, Z z0..z1) under matrix M: (vertices, quads) for a BVH."""
+    vs = [M @ Vector((x, y, z)) for x in (-hx, hx) for y in (-hy, hy) for z in (z0, z1)]
+    fs = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return vs, [tuple(base + i for i in f) for f in fs]
+
+
+def _zone_fan(M, hx, hy, z0, z1):
+    """5 x 5 x 5 points through a UseZone box (the coordinator's 125-ray seat fan)."""
+    return [M @ Vector((hx * u / 2, hy * v / 2, z0 + (z1 - z0) * w / 4)) for u in range(-2, 3) for v in range(-2, 3)
+            for w in range(5)]
+
+
+def _aim_share(E, pts, own_t, blockers, skin=True):
+    """Share of rays from E to pts that reach own_t (the control's own UseZone) before any blocker or the skin."""
+    ok = 0
+    for p in pts:
+        d = p - E
+        n_ = d.normalized()
+        hit = own_t.ray_cast(E, n_, d.length + 0.2)
+        reach = hit[3] if hit[0] is not None else d.length
+        if any(t_.ray_cast(E, n_, reach - 0.002)[0] is not None for t_ in blockers):
+            continue
+        if skin and any(_skin_clear(E + n_ * (reach * k / 12)) < 0.0 for k in range(6, 12)):
+            continue
+        ok += 1
+    return ok / max(len(pts), 1)
+
+
 def _sel_solve(cn, HCM):
     """Cockpit walls review, item 2: the HullCam selector plate goes on a pedestal on the cheek block's top, beside the
     monitor screen, facing PilotEye (the plate's +Z points at the eye, +X up the plate). Candidates on a 1 cm grid over
@@ -552,13 +600,30 @@ def _sel_solve(cn, HCM):
         n_occ += 1
     deck_t = BVHTree.FromPolygons(dv, dp) if dp else None
     occ = [t_ for t_ in (mon_t, cn_t, deck_t) if t_ is not None]
+    # the preflight controls' UseZones block the pilot's interaction trace (Visibility) like walls: the 1.25x round's
+    # selector passed every sight line to its meshes, yet from the seat 93 of 125 rays hit the launch key's zone first
+    zv, zp = [], []
+    for sn in ZONE_SOCKETS:
+        if sn in cs_:
+            v_, f_ = _box_polys(cs_[sn], 0.12, 0.12, -0.05, 0.11, len(zv))
+            zv += v_
+            zp += f_
+    zone_t = BVHTree.FromPolygons(zv, zp) if zp else None
+    occ_aim = occ + ([zone_t] if zone_t else [])
+    key_M = cs_.get('LaunchKey')
+    key_fan = _zone_fan(key_M, 0.12, 0.12, -0.05, 0.11) if key_M else []
+    key_t = BVHTree.FromPolygons(*_box_polys(key_M, 0.12, 0.12, -0.05, 0.11)) if key_M else None
+    key_base = _aim_share(E, key_fan, key_t, [t_ for t_ in occ if t_ is not cn_t], skin=False) if key_M else 1.0
     scr = HCM @ dict(ASSETS['SM_FlightDeck_HullCamMonitor'].sockets)['Screen'].translation
     DS = Vector((22.10, 0, 0))
     side = [p - DS for p in f6_pane_samples(SF_S[-1][0], SP_OUT, 0.012)]
     front = [p - DS for k_ in ('Pilot', 'Copilot') for p in f6_pane_samples(PF_S, WS_PANES[k_], 0.03)]
     ds = (scr - E).normalized()
     SCRm = HCM @ dict(ASSETS['SM_FlightDeck_HullCamMonitor'].sockets)['Screen']
-    screen = [SCRm @ Vector((0.0, SCR_W * u / 8, SCR_H * w / 6)) for u in range(-4, 5) for w in range(-3, 4)]
+    screen = [SCRm @ Vector((0.0, SCR_W * MON_SCALE * u / 8, SCR_H * MON_SCALE * w / 6)) for u in range(-4, 5) for w in range(-3, 4)]
+    if os.environ.get('F6D_SEL_FACE', '1') == '1':       # keep the pod off the whole cabinet face (knobs, plate), not just the screen
+        screen += [SCRm @ Vector((-0.01, 0.95 * MON_W * MON_SCALE * u / 8, 0.95 * MON_H * MON_SCALE * w / 6))
+                   for u in range(-4, 5) for w in range(-3, 4)]
 
     def frame(c):
         n_ = (E - c).normalized()
@@ -567,7 +632,7 @@ def _sel_solve(cn, HCM):
     cands = []
     for i in range(int(round((CB_X1 - CB_X0) / 0.01)) + 1):
         for j in range(0, 31):
-            for k in range(5, int(os.environ.get('F6D_SEL_KMAX', '36'))):
+            for k in range(5, int(os.environ.get('F6D_SEL_KMAX', '50'))):
                 c = Vector((CB_X0 + 0.01 * i, CB_Y0 + 0.01 * j, top + 0.01 * k))
                 if (c - E).length > 1.5:
                     continue
@@ -575,6 +640,7 @@ def _sel_solve(cn, HCM):
                 cands.append((ang + 40.0 * (c.z - top), c))
     cands.sort(key=lambda t: t[0])
     fails = {}
+    best_aim = [0.0, None]
     for sc, c in cands:
         M = frame(c)
         ped, foot = _sel_pedestal(M, top)
@@ -611,6 +677,13 @@ def _sel_solve(cn, HCM):
                     blocked += 1
             if blocked:
                 why = 'view'
+            else:
+                sel_t = BVHTree.FromPolygons(*_box_polys(M, 0.07, 0.07, 0.0, 0.06))
+                aim = _aim_share(E, _zone_fan(M, 0.07, 0.07, 0.0, 0.06), sel_t, occ_aim)
+                if aim < SEL_AIM:
+                    why = 'aim'
+                    if aim > best_aim[0]:
+                        best_aim[:] = [aim, c.copy()]
         if why is None:
             b = bmesh.new()
             bmesh.ops.convex_hull(b, input=[b.verts.new(p) for p in ped])
@@ -626,10 +699,19 @@ def _sel_solve(cn, HCM):
             if hid:
                 why = 'panes'
                 b.free()
+            elif key_M is not None:
+                key_aim = _aim_share(E, key_fan, key_t, [pb, pl] + [t_ for t_ in occ if t_ is not cn_t], skin=False)
+                if key_aim < key_base - 0.02:
+                    why = 'key'
+                    b.free()
         if why is None:
             v = c - E
             F6D['sel_view'] = (math.degrees(math.atan2(v.y, v.x)), math.degrees(math.atan2(v.z, v.xy.length)), v.length,
                                math.degrees(v.normalized().angle(ds)), c.z - top)
+            F6D['sel_aim'] = (aim, key_aim if key_M is not None else None, key_base)
+            print(f'F6D SELECTOR aim from PilotEye: {aim * 100:.0f} % of its UseZone fan (need {SEL_AIM * 100:.0f}; the '
+                  f'UseZones of {", ".join(ZONE_SOCKETS)} block), the launch key\'s fan {key_aim * 100 if key_M else 0:.0f} % '
+                  f'(without the selector {key_base * 100:.0f} %)')
             print(f'F6D SELECTOR placed: plate centre deck ({c.x * 100:.0f}, {c.y * 100:.0f}, {c.z * 100:.0f}), pedestal '
                   f'{(c.z - top) * 100:.0f} cm over the block top; from PilotEye {F6D["sel_view"][0]:.1f} deg left, '
                   f'{F6D["sel_view"][1]:.1f} deg, {v.length:.2f} m, {F6D["sel_view"][3]:.1f} deg from the screen centre; '
@@ -637,7 +719,7 @@ def _sel_solve(cn, HCM):
                   f'deck meshes')
             return M, b
         fails[why] = fails.get(why, 0) + 1
-    raise RuntimeError(f'F6D SELECTOR: no place passes ({fails})')
+    raise RuntimeError(f'F6D SELECTOR: no place passes ({fails}); best aim {best_aim[0] * 100:.0f} % at {best_aim[1]}')
 
 
 def _f6d_console():
@@ -723,6 +805,8 @@ def f6d_meshes():
     _f6d_camera()
     _f6d_console()
     _f6d_hull_sockets()
+    for n_ in ('SM_FlightDeck_Console', 'SM_FlightDeck_HullCamMonitor'):    # --only HullVision re-exports just these two
+        ASSETS[n_].also = tuple(getattr(ASSETS[n_], 'also', ())) + ('HullVision',)
     SECTION = 'Kit'
 
 
@@ -803,8 +887,9 @@ def f6d_post_build():
           f'{wp.y * 100:.0f}, {wp.z * 100:.0f})')
     # the swivel's base disc on the block top
     b = HCM.translation
-    inside = (CB_X0 + 0.07 <= b.x <= CB_X1 - 0.07) and (CB_Y0 + 0.07 <= b.y <= _cb_out(b.x, CB_TOP) - 0.07)
-    print(f'LAYOUT HULLCAM monitor base deck ({b.x * 100:.1f}, {b.y * 100:.1f}, {b.z * 100:.1f}): the r 7 disc '
+    mr = 0.07 * MON_SCALE
+    inside = (CB_X0 + mr <= b.x <= CB_X1 - mr) and (CB_Y0 + mr <= b.y <= _cb_out(b.x, CB_TOP) - mr)
+    print(f'LAYOUT HULLCAM monitor base deck ({b.x * 100:.1f}, {b.y * 100:.1f}, {b.z * 100:.1f}): the r {mr * 100:.1f} disc '
           f'{"sits on" if inside else "OVERHANGS"} the block top')
     # the cameras: lens positions in HF (Unreal-handed) for the report
     fnm = T(0, 0, 0.10)

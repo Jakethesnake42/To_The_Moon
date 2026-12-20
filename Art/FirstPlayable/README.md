@@ -287,12 +287,44 @@ when engaged), OFF COURSE lamp `_Off` / `_On`.
 
 **Materials:** `SM_FlightDeck_AutoCap_On` and `SM_FlightDeck_OffCourseLamp_On` use `MI_Palette_Lamp` (child of
 `M_Toon_Master` with `ExposureCompensate` on, EmissiveStrength 1.0: emissive x EyeAdaptationInverse, so the lamp keeps
-its swatch's hue at any exposure). `SM_FlightDeck_WindshieldGlass` uses `M_Windshield_Glass` (translucent, Surface
-ForwardShading, Starlight, opacity lerp(`OpacityBase` 0.0, `OpacityGlint` 0.30, vertex alpha), roughness 0.2, specular
-0.5, no refraction). Everything else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow and the glass
+its swatch's hue at any exposure). `SM_FlightDeck_WindshieldGlass` uses `M_Windshield_Glass` (UNLIT
+translucent since art Review 4 M1, built by `build_glass_material.py`; see "Glass: unlit" below). Everything else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow and the glass
 with the same opacity rule (the previews were rendered with the old 0.06 body).
 
-**`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026).** The PIE check settled it:
+**Glass: unlit (art Review 4 M1, 20 Dec 2026).** Space still read tan through the windshield in E4 Cruise (181,163,126;
+navy 10,12,42 with `FD_WindshieldGlass` hidden or the DirectionalLight off) with `OpacityBase` already 0.0: a Default Lit
+translucent in Surface ForwardShading keeps its lit specular at any opacity, so the sun lit the glass into a veil at
+the cabin exposure. `M_Windshield_Glass` is now Translucent + **Unlit**, single-sided, built headless by
+`build_glass_material.py` (`import_to_unreal.py` calls the same function for FlightDeck):
+Emissive = lerp(`BodyColour` Earth Sky (0.2705, 0.5906, 0.7913) x `BodyGlow` 0.15, `GlassColor` Starlight (1.0, 0.922,
+0.686), vertex alpha) x EyeAdaptationInverse; Opacity = saturate(lerp(`OpacityBase` 0.03, `OpacityGlint` 0.30, vertex
+alpha) + Fresnel(exp 5) x `EdgeOpacity` 0.10). Before: Default Lit, Surface ForwardShading, GlassColor Starlight,
+OpacityBase 0.0, OpacityGlint 0.30, roughness 0.2, specular 0.5. Expected: Cruise space through the centre pane within
+about 10 grey of the glass-hidden navy (grey 21 -> about 30, target at most 40), the field 3% darker and a touch cooler,
+the glint strips Starlight white. Tuning, one value at a time: a tint visible on space -> `OpacityBase` 0.015; no glass
+read at all -> `EdgeOpacity` 0.2. Every slot on `M_Windshield_Glass` changes with it (windshield, hold portholes, the
+airlock door, helmet, bubble, tug, lounge window, vending, moon rock dome, pillbox).
+**The glints veiled space (art Review 4, second round).** In game the unlit glass still read 165,161,145 over space:
+every pane drew at `OpacityGlint`. The FBX vertex alpha was right (panes 0, glints 1), but the legacy FBX importer's
+`VertexColorImportOption` defaults to Ignore, so the meshes had no colour buffer and VertexColor read alpha 1.
+Fixes: `import_to_unreal.py` sets Replace (on the import and on each asset's import data); the build also writes the
+glint flag into the glass faces' UV0 (`glass_uv_mask` in `build_first_playable.py`: glint U 0.75, body U 0.25, V 0.5);
+the material's glint mask is min(vertex alpha, saturate((U - 0.5) x 20)), so missing colours can't veil again and old
+UVs only lose the glints. The 17 glass meshes are set `GlassVC`; `blender ... build_first_playable.py -- <out> --only
+GlassUV` re-exports just them. In the open editor: `py "<repo>/Art/FirstPlayable/fix_glass_glints.py"` rebuilds the
+material, re-imports the set and logs a `GLASSFIX` line per mesh.
+**Glints down to 0.07 (art Review 5 G1, 20 Dec 2026).** Unlit, the glints at `OpacityGlint` 0.30 read as solid cream
+planks over space (about 153 grey); the rule is at most 60 grey over space with the clear glass at 25-27. `OpacityGlint`
+is now 0.03 (0.07 measured 83-88 grey in game, 0.04 63-72; nothing else changes). Headless or in the open editor:
+`build_glass_material.py` (logs `GLASS before/after`, saves the material). Tune that one value: 0.02 if a strip still
+reads over 60, 0.04 if the strips vanish over the bright sky. **UE 5.8's `delete_all_material_expressions` leaves part
+of a graph** (21 of 40 deleted in one pass; M_Windshield_Glass kept stale OpacityGlint / BodyGlow / EdgeOpacity nodes
+and used them), so the glass, planet and Hull-O-Vision builders wipe with `_wipe_expressions` (delete_all, then each
+of `get_material_expressions` one by one) and check after the build that the count equals what they made, one
+parameter per name and each scalar at its built value (`expressions clean: True`; the glass and planet builders don't
+save otherwise).
+
+**`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026; superseded by the unlit glass above).** The PIE check settled it:
 with the glass shown, empty space read (55,43,22)-(60,48,26); with `SM_FlightDeck_WindshieldGlass` hidden it read
 (0,0,0). The lit translucent body (GlassColor (1.0, 0.92, 0.69) at 0.06, lit by the cabin) was the brown veil, so the
 body is 0.0 for good: the import script's default (`g_o0` in `import_to_unreal.py`) stays 0.0 and the editor asset is set
@@ -1837,10 +1869,37 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
 
 ### The Hull-O-Vision (section 23)
 
+**Jake's call (20 Dec 2026): a clear feed, slightly bigger; the glare shield flush.**
+- `M_HullCamScreen` is built by `build_hullcam_screen.py` (the importer's F6d and F7aFix runs call it): the feed in full
+  colour, `pow(saturate(Feed), FeedGamma 2.2)` (the capture is FinalColorLDR), no barrel, posterize, amber or
+  scanlines; the channel label, the rounded edge (now a 3 % fade), `PowerOn` and `Roll` as before; x `Brightness` 1.0 x
+  `EyeAdaptationInverse`. Parameters Feed, Labels, Channel, PowerOn, Roll, Brightness, FeedGamma, InkUV, StarUV (AmberUV
+  is gone; nothing in code set it). `RT_HullCam` is 512 x 384. The docking station's screen slot uses the same material.
+  In the open editor: `py "<repo>/Art/FirstPlayable/build_hullcam_screen.py"` (logs `HULLCAM` lines), then save.
+- The monitor is 1.25x (`MON_SCALE` in `build_f6d.py`, env `F6D_MON_SCALE`), scaled about its base pivot with its
+  `Screen` socket and UCX: cabinet 45 W x 38 H x 33 D, screen 30 x 23, 1038 tris (unchanged). To fit the cone the solver
+  now also tries blocks down to Z 40 and aft faces back to X -58 / -64: it placed the screen target at deck (-56, +144),
+  the block from X -58 to -5 with its top at Z 40 (was -46 and 52), the base disc (r 8.8) on the block, 3.4 cm inside the
+  skin at its nearest; the selector pod re-solved to plate centre (-17, +147, 66), 25 cm over the block top.
+- Round 2 (the same day): from the seat the selector was about 12 % aimable, because the launch key's UseZone (24 x 24 x
+  16, `PreflightControlBase`) sat on the sight line and E started the launch key. `_sel_solve` now counts the UseZones of
+  LaunchKey, GyroToggle and SeatBeltPlate as blockers and fires a 5 x 5 x 5 fan from PilotEye through the selector's
+  own UseZone (14 x 14 x 6): at least `SEL_AIM` 90 % must reach it first (past the zones, the monitor, the console, the
+  deck meshes and the skin), the pod may not hide any of the cabinet face (`F6D_SEL_FACE`), and it may not cut the
+  launch key's own fan (94 % with or without it). Pods up to 50 cm are tried (`F6D_SEL_KMAX`). Result: plate centre
+  deck (-20, +143, 84), a 43 cm pod right of the cabinet, 92 % aimable, 1.17 m from the eye, 19 deg from the screen
+  centre. Glints 0.07 -> 0.04. In the open editor: `py "<repo>/Art/FirstPlayable/apply_selector_aim.py"` (set
+  `SelectorAim`, the console only), then SnapToConsole on FD_HullCamSelector in both levels.
+- The glare shield's ends (build_ship.py `_sl_console`): the overhang aft of the hood face (the 2 cm lip and its chrome
+  strip) took the cone wall's width at its own X (127 cm at HF X 2200.5) while the hood face's top, 7.5 cm forward,
+  stops at 92 (the wall narrows fast there), so each end stuck out as a fin into the side panes. The overhang is now
+  clamped to the hood top's width: one flush end face. Re-import set `HullVision` (console + monitor);
+  `blender ... build_first_playable.py -- <out> --only HullVision` re-exports just those two.
+
 | Mesh | Tris (budget) | Pivot | Sockets | Collision |
 | --- | --- | --- | --- | --- |
 | `SM_FlightDeck_Console` (rebuilt) | 1782 | unchanged | + `HullCamMonitor`, `HullCamSelector` | + one hull round the cheek block, + one round the selector pod |
-| `SM_FlightDeck_HullCamMonitor` | 1038 (1200) | the swivel's base centre, +X to the viewer, +Z up | `Screen` (the screen centre, +X out; the `SFX_HullCamOn` source) | one box round the cabinet |
+| `SM_FlightDeck_HullCamMonitor` | 1038 (1200) | the swivel's base centre, +X to the viewer, +Z up | `Screen` (the screen centre, +X out; the `SFX_HullCamOn` source) | one box round the cabinet (all 1.25x since 20 Dec 2026) |
 | `SM_FlightDeck_HullCamPlate` | 286 | the plate's back centre, +Z out of the face | `Knob` (the knob's axis, +Z out) | none |
 | `SM_ShipExt_HullCam` | 420 (500) | `Base` (the foot) | `Lens` (+X along the view: the scene capture goes here) | one box |
 | `SM_ShipExt_HullCamBoom` | 156 (200) | the root on the fin's trailing edge | `CamMount` (65 deg down, picture-up forward) | one box |
@@ -1864,9 +1923,10 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
 - `Textures/Icons/T_UI_HullCamLabels.png`: 128 x 128 since F7a, eight 16 px rows, row = `EHullCamChannel` (AUTO, 1 DOOR,
   2 TAIL, 3 PORT, 4 STBD, 5 NOSE, DOCK, blank), a 5 x 7 pixel font drawn at 2x in Starlight on transparent. Nearest
   filter, no mips. `HCS_HLSL` divides by the row count (8): change both together (Docs/Gotchas.md).
-- `RT_HullCam` (`Textures/`): 160 x 120 RGBA8, clamp. The capture code (one `SceneCaptureComponent2D`, 10 Hz, only for a
+- `RT_HullCam` (`Textures/`): 512 x 384 RGBA8, clamp (160 x 120 before Jake's clear-feed call). The capture code (one `SceneCaptureComponent2D`, 10 Hz, only for a
   client whose player is in the cockpit room) is gameplay-coder's.
-- `M_HullCamScreen` (built by `import_to_unreal.py --set F6d`): Unlit, opaque. A Custom node (`HCS_HLSL` in the script;
+- `M_HullCamScreen` (built by `import_to_unreal.py --set F6d`; the original amber look below, replaced by the clear feed
+  above on 20 Dec 2026): Unlit, opaque. A Custom node (`HCS_HLSL` in the script;
   checked with fxc ps_5_0) takes the slot's UV, `Feed` (texture object, default RT_HullCam), `Labels` (texture object,
   T_UI_HullCamLabels), `Channel` (0 AUTO .. 5 NOSE, 6 DOCK), `PowerOn` (0 off = Ink; 0-0.3 a dot grows into a line; 0.3-1 the
   line opens into the picture), `Roll` (scrolls the picture up by that fraction for the channel roll) and the three
@@ -2391,6 +2451,95 @@ Pivots and UE sockets (cm; UE = Blender (x, -y, z) x 100):
   centreline (the nose leg to starboard): the wheels lie flat under the belly, the doors close under or beside them.
   `gear_check()` prints the clearances: stowed, the highest point is HF -23 (3 cm under the hull); down, the mount
   blocks stop 1 cm short of the belly.
+
+## Earth launch E5: clouds, the sky and the Origin Earth (built 20 Dec 2026, art Review 3 fixes the same day; not imported yet, import `--set EarthSky`, all new)
+
+Brief `Docs/Art/EarthLaunch_DomeTerminal_Brief.md` (Part A cloud rows, Part B the climb), plan `Docs/EarthLaunch_Plan.md`
+("The transition", stage E5), `Docs/MotionIllusion_Plan.md` 4.4 (the Origin layer). Code: `build_earthsky.py`
+(section 26, exec'd after `build_earthfield.py`). Rebuild and render `52_EarthSky.png` (+ `_Gray`) and
+`52_EarthSky_Keyframes.png`: `blender -b --factory-startup --python build_first_playable.py -- <out> --only EarthSky`
+(`EARTHSKY_NORENDER=1` skips them); the build also writes `<out>/EarthSky_Keys.csv` (a copy is `EarthSky_Keys.csv` here).
+Existing palette cells only (no palette re-import). No mesh has collision.
+
+Sheet `52_EarthSky.png`, left to right, top then bottom: the four puffs; climbing into the cloud deck over Gibby Field
+(R+10 sky); fair-weather puffs from the field; the punch shell round the ship (white-out, gear stowed); R+13.5 above
+the cloud sea with the Origin Earth big below (R+14 sky: Earth Sky, Sunset Haze band); R+24 the Earth falling away
+(Deep Space, Nebula Violet, the thin Sunset Haze band, stars); the Origin Earth from orbit; its launch side and cloud
+sea. The sky in the renders is the M_SkyGradient formula below, built as a Blender world.
+
+- **Cumulus puffs** `SM_CloudPuff_01..04` (264 / 292 / 176 / 172 tris): 2-4 lumpy icosahedra squashed to 0.6 tall, cut
+  flat, flat-shaded; Starlight tops, a Station Panel base. 45-67 m across, 12-23 m tall: real scale for the cloud deck
+  at 1,200-1,600 m (scatter 120-2,700 m round the climb line, scale 1.2-3.6, random yaw: the preview deck is 130 of
+  them) and a few high puffs over the field. Pivot = the base under the biggest lump (not the bounds' middle).
+  MI_Palette, lit (never emissive: the brief's white comes from the sun).
+- **Punch shell** `SM_Cloud_PunchShell` (320): the cloud card round the ship for R+12 to R+13.5, a lumpy Starlight
+  ellipsoid 34 x 22 x 20 m with its normals facing in, centred at HF (12.7, 0, 2) m. Pivot = the HF origin (the
+  SM_ShipExt_Hull pivot): attach at (0, 0, 0) to the ship exterior. The ship reaches 0.88 of its inner ellipsoid
+  (gear stowed, fin, wings and pods included). Actor: Cast Shadow off, Render CustomDepth on, CustomDepth Stencil
+  Value 1 (M_PP_WhiteOut whitens only it).
+- **Origin Earth** `SM_Origin_Earth` (1,280): a faceted sphere r 10 m, pivot = the centre: Cabin Teal ocean (815
+  faces), Earth Sky coastal shallows (100), land mostly Grass (174), some Canopy (76), Fir only on the highlands (15;
+  Review 3 N2), Starlight polar caps (100). There is no ocean swatch (the palette's 32 cells are full): Cabin Teal
+  stands in (agreed in Review 3). The launch continent faces +Z, so unrotated the ship is over land. Material
+  `MI_Planet_Earth` (see "Planet material" below; `MI_Palette_Planet`, the lit M_Toon_Master + RimLight version, is
+  retired: at the cabin exposure the sun lit the ocean to 166,231,232 even at RimStrength 0.5).
+- **Cloud sea** `SM_Origin_CloudSea` (2,440): thin Starlight rafts that follow the sphere, at most 0.08 m proud with
+  sloped sides (Review 3 M3): a dense sea within 30 degrees of the +Z launch point (all the R+13.5 camera sees) and
+  loose bands elsewhere. The build prints the visible disc from the two orbit frames (`E5 DISC`): side view ocean 65%,
+  land 17%, ice 2%, cloud 17%; launch side ocean 57%, land 17%, ice 3%, cloud 22% (target about 55 / 20 / at most 30).
+  Same pivot and transform as the Earth (attach at 0, 0, 0). `MI_Planet_Clouds`. Cast Shadow off on the Origin actor: the
+  thin rafts' shadows draw dark cracks across the cloud cap.
+- **Scale in game:** the starfield sphere is 75 m in radius, and the Earth must stay inside it (centre distance +
+  radius under 75 m). The renders use scale 3.5 (r 35 m) with the centre 39.5 m under the hold floor at R+13.5, and
+  scale 1 at 35 m at R+24. If AShipExteriorRoot's Origin numbers want more, scale the starfield sphere up first.
+- **Planet material (art Review 4, 20 Dec 2026).** `M_Planet_Unlit` (opaque, UNLIT, built headless by
+  `build_planet_material.py`, which `import_to_unreal.py --set EarthSky` also calls): Emissive = (T_Palette_BaseColor(UV)
+  x `Brightness` x lerp(`ShadeMin`, 1, saturate(dot(VertexNormalWS, normalize(`LightDir`)))) + Fresnel(`RimExponent`) x
+  `RimColour` Earth Sky x `RimStrength`) x EyeAdaptationInverse. No sun or exposure reaches it: each swatch lands near
+  its own value (Cabin Teal ocean about 100 grey lit, 55% of that on the far side; Starlight clouds near white). A fixed
+  day side, `LightDir` (0.45, -0.35, 0.82) in world. `MI_Planet_Earth`: Brightness 1.0, ShadeMin 0.55, RimStrength
+  0.35, RimExponent 4. `MI_Planet_Clouds`: Brightness 1.0, ShadeMin 0.70, RimStrength 0. Tuning, one value at a time:
+  ocean under 90 -> Brightness 1.2; over 140 -> 0.85; rim too wide -> RimExponent 6.
+
+**The sky** (editor-built: `build_sky_materials.py`, run in the open editor; keyframes `EarthSky_Keys.csv`, preview
+`52_EarthSky_Keyframes.png`, one column per key from Ground to Cruise, elevation -0.15 at the bottom to 1 at the top):
+- `M_SkyGradient` (unlit, two-sided, Is Sky): e = |dot(normalize(WorldPosition - ObjectPositionWS), the object's +Z)|;
+  sky = lerp(lerp(Horizon, Band, smoothstep(0, BandHeight, e)), Zenith, smoothstep(BandHeight, ZenithHeight, e));
+  Emissive = sky x SkyStrength x EyeAdaptationInverse + T_Sky_Stars (UV x8 x4) x StarStrength (4) x StarAlpha.
+  Parameters ZenithColour, BandColour, HorizonColour, BandHeight, ZenithHeight (Review 3 M2), StarAlpha,
+  StarStrength, SkyStrength (1). The in-between colours in the CSV are gradient stops only: never on a mesh, a light
+  or the UI.
+  `MI_Sky_Field` (Ground key) on a sky dome round Gibby Field (Ground layer, real scale: past the hills, about 6 km);
+  `MI_Sky_Space` (Swap key) replaces M_Starfield on PF_Starfield from R+12.75. Code drives a MID of each from the CSV,
+  blending the colours in linear: Ground 0 s, Climb 10, Swap 12.75, Booster 14, Dusk 19, StarsOn 20, Space 24, Cruise
+  34 (seconds from rotate). ZenithHeight per key: 1.0, 0.9, 0.9, 0.8, 0.6, 0.5, 0.42, 0.42. Booster (R+14) is blue sky
+  over a Sunset Haze glow on the horizon (horizon #FFB4A2, band #B0D8EA, zenith #8ECAE6, BandHeight 0.18; Review 3
+  M1). The zenith goes dark first (Dusk), the Sunset Haze band thins as BandHeight falls, the stars come in from R+20
+  to R+24, and at R+24 Deep Space fills everything above ZenithHeight 0.42 (sine of the elevation: 25 degrees)
+  over a thin violet and pink band.
+- `M_PP_WhiteOut` (post process, before tonemapping) + `MI_PP_WhiteOut`: lerp(scene, WhiteColour (Starlight x 0.85) x
+  EyeAdaptationInverse, WhiteAlpha x shell), shell = CustomStencil = 1 and SceneDepth >= CustomDepth - 10 cm. The cabin
+  hides the shell, so it never whitens (the brief's rule; the plan's full-screen blend would). Needs Project Settings
+  > Rendering > Custom Depth-Stencil Pass = Enabled with Stencil. Code runs WhiteAlpha 0 -> 0.85 -> 0 over R+12 to
+  R+13.5 (never pure white, never black).
+
+### Import and placement (editor-operator, in order)
+1. Run `import_to_unreal.py --set EarthSky` (the usual way). It makes `M_Planet_Unlit`, `MI_Planet_Earth` and
+   `MI_Planet_Clouds` and assigns them to SM_Origin_Earth and SM_Origin_CloudSea; everything else gets MI_Palette. Check that the report lists no collision on any of the 7 meshes.
+2. Run `build_sky_materials.py` in the editor (`py "<repo>/Art/FirstPlayable/build_sky_materials.py"`) and read its
+   `SKY MATERIALS` log: every `links ok` must be True (a False names the pair to wire by hand from the formulas above).
+3. Turn on Custom Depth-Stencil Pass = Enabled with Stencil (Project Settings > Rendering > Postprocessing).
+4. In Lvl_CargoRun's E2 field: a sphere (engine `Sphere`, scale 12000, so a 6 km radius: the engine Sphere is 100 cm across; also set the height fog FogCutoffDistance to 5,500 m or the fog darkens its lower band) with `MI_Sky_Field`, tagged
+   `ShipExterior_Ground`, NoCollision, Cast Shadow off; check that no fog tints it (Gotchas: the fog and the starfield).
+   Scatter the cloud deck: about 130 puffs between 1,200 and 1,600 m over the climb line (scale 1.2-3.6, random yaw),
+   plus 6-10 at 1,500 m in view of the gate, tagged `ShipExterior_Ground`, NoCollision, Cast Shadow off.
+5. Attach SM_Cloud_PunchShell to the ship exterior at (0, 0, 0), hidden, NoCollision, Cast Shadow off, Render
+   CustomDepth on, Stencil 1. Put `MI_PP_WhiteOut` in a new unbound PostProcessVolume's blendables (weight 1,
+   WhiteAlpha 0).
+6. Place SM_Origin_Earth and SM_Origin_CloudSea as one actor (the cloud sea attached at 0, 0, 0), tagged
+   `ShipExterior_Origin`, NoCollision, Movable, Cast Shadow off, hidden. physics-netcode wires the show/hide, the scale and the MIDs.
+7. Test shot: set WhiteAlpha 0.85 by hand with the shell shown: the view through the windows is white, the cockpit is
+   not. Screenshots of the field sky, the white-out and the Earth to art-director.
 
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 

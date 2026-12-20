@@ -14,6 +14,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace TTMShipExteriorGroundLocal
 {
@@ -24,6 +25,11 @@ namespace TTMShipExteriorGroundLocal
 
 	/** The gray box's tarmac slabs are this thick (cm); their tops sit on the apron. */
 	constexpr float GroundGrayTarmacThickCm = 30.0f;
+
+	/** E3: the standing edge post's mesh name (the level's posts), and the gray box's knocked colour. */
+	const TCHAR* const GroundEdgePostMeshName = TEXT("SM_Field_EdgePost");
+	const FLinearColor GroundGrayPostKnocked(0.85f, 0.05f, 0.03f);
+	const FLinearColor GroundGrayPostStanding(0.93f, 0.88f, 0.74f);
 }
 
 const FName AShipExteriorRoot::FarTag(TEXT("ShipExterior_Far"));
@@ -31,6 +37,7 @@ const FName AShipExteriorRoot::NearTag(TEXT("ShipExterior_Near"));
 const FName AShipExteriorRoot::DestinationTag(TEXT("ShipExterior_Destination"));
 const FName AShipExteriorRoot::GateTag(TEXT("ShipExterior_Gate"));
 const FName AShipExteriorRoot::GroundTag(TEXT("ShipExterior_Ground"));
+const FName AShipExteriorRoot::EdgePostTag(TEXT("EdgePost"));
 
 AShipExteriorRoot::AShipExteriorRoot()
 {
@@ -42,6 +49,19 @@ AShipExteriorRoot::AShipExteriorRoot()
 	Pivot = CreateDefaultSubobject<USceneComponent>(TEXT("Pivot"));
 	Pivot->SetMobility(EComponentMobility::Static);
 	RootComponent = Pivot;
+
+	// Earth launch E3: the tarmac of the E2 layout (field m): the apron (90 x 140 by the terminal), taxiway A (23 m wide,
+	// from the apron to the runway), runway 27 (1600 x 45)
+	TarmacRectsM.Add(FBox2D(FVector2D(-23.12, -50.0), FVector2D(66.88, 90.0)));
+	TarmacRectsM.Add(FBox2D(FVector2D(39.5, -300.0), FVector2D(62.5, -50.0)));
+	TarmacRectsM.Add(FBox2D(FVector2D(-69.0, -345.0), FVector2D(1531.0, -300.0)));
+
+	// A hard reference, so the cook takes the knocked-over post along (the levels only place standing ones)
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> PostDown(TEXT("/Game/Art/FirstPlayable/Meshes/SM_Field_EdgePost_Down.SM_Field_EdgePost_Down"));
+	if (PostDown.Succeeded())
+	{
+		EdgePostDownMesh = PostDown.Object;
+	}
 
 #if WITH_EDITORONLY_DATA
 	NoseArrow = CreateEditorOnlyDefaultSubobject<UArrowComponent>(TEXT("NoseArrow"));
@@ -84,8 +104,8 @@ void AShipExteriorRoot::BeginPlay()
 
 	BuildTaxiRoute();
 
-	UE_LOG(LogShipNav, Log, TEXT("[Exterior] %s: %d far, %d near, %d destination, %d gate, %d ground actor(s); %.0f cm per nav metre; docked yaw %.0f; taxi line %s, %.0f m."),
-		*GetName(), FarLayer.Num(), NearLayer.Num(), DestinationLayer.Num(), GateLayer.Num(), GroundLayer.Num(), NavToWorldScale, DestinationDockedYawDeg,
+	UE_LOG(LogShipNav, Log, TEXT("[Exterior] %s: %d far, %d near, %d destination, %d gate, %d ground, %d origin actor(s); %.0f cm per nav metre; docked yaw %.0f; taxi line %s, %.0f m."),
+		*GetName(), FarLayer.Num(), NearLayer.Num(), DestinationLayer.Num(), GateLayer.Num(), GroundLayer.Num(), OriginLayer.Num(), NavToWorldScale, DestinationDockedYawDeg,
 		*TaxiRoute.Source, TaxiRoute.GetLength());
 }
 
@@ -115,6 +135,10 @@ void AShipExteriorRoot::GatherLayers()
 	{
 		AddToLayer(GroundLayer, Actor, TEXT("ground"), Seen, false);
 	}
+	for (AActor* Actor : OriginActors)
+	{
+		AddToLayer(OriginLayer, Actor, TEXT("origin"), Seen);
+	}
 
 	if (bGatherTaggedActors)
 	{
@@ -140,6 +164,10 @@ void AShipExteriorRoot::GatherLayers()
 			else if (Actor->ActorHasTag(GroundTag))
 			{
 				AddToLayer(GroundLayer, Actor, TEXT("ground"), Seen, false);
+			}
+			else if (Actor->ActorHasTag(OriginTag))
+			{
+				AddToLayer(OriginLayer, Actor, TEXT("origin"), Seen);
 			}
 		}
 	}
@@ -268,7 +296,7 @@ void AShipExteriorRoot::Tick(float DeltaSeconds)
 	ApplyGateLayer(FTransform(DockedFrameRotation, ToDockedPivot), bShowDestination);
 
 	// Earth launch E1: the airfield, by the inverse of the 2D ground pose (at the gate: identity, nothing moves)
-	const FTransform Ground = ComputeGroundLayerTransform(State.GroundX, State.GroundY, State.GroundHeadingDeg);
+	const FTransform Ground = ComputeGroundLayerTransform(State.GroundX, State.GroundY, State.GroundHeadingDeg, State.AltitudeM, GetGroundLayerPitchDeg(State));
 	if (!bAppliedOnce || !Ground.Equals(LastGround, 1.e-4))
 	{
 		ApplyLayer(GroundLayer, Ground);
@@ -289,6 +317,12 @@ void AShipExteriorRoot::Tick(float DeltaSeconds)
 		{
 			Actor->SetActorHiddenInGame(!bShowDestination);
 		}
+	}
+
+	// Earth launch E5: the white-out, the sky keys and the Origin Earth (Flight/ShipExteriorSky.cpp; cosmetic)
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		TickSky(*Nav, Inverse);
 	}
 	bAppliedOnce = true;
 }
@@ -341,19 +375,26 @@ void AShipExteriorRoot::ApplyGateLayer(const FTransform& DockedFrame, bool bShow
 // ---------------------------------------------------------------------------------------------------------------
 // Earth launch E1: the ground layer
 
-FTransform AShipExteriorRoot::ComputeGroundLayerTransform(float GroundXM, float GroundYM, float GroundHeadingDeg) const
+FTransform AShipExteriorRoot::ComputeGroundLayerTransform(float GroundXM, float GroundYM, float GroundHeadingDeg, float AltitudeM, float PitchDeg) const
 {
-	if (GroundXM == 0.0f && GroundYM == 0.0f && GroundHeadingDeg == 0.0f)
+	if (GroundXM == 0.0f && GroundYM == 0.0f && GroundHeadingDeg == 0.0f && AltitudeM == 0.0f && PitchDeg == 0.0f)
 	{
 		return FTransform::Identity;
 	}
-	// A field point p (pivot frame, at rest) is drawn at R(-H) (p - C - T) + C: C the contact point, T the mains' move
+	// A field point p (pivot frame, at rest) is drawn at R^-1 (p - C - T) + C: C the contact point, T the mains' move (and,
+	// E4, their height), R the ship's heading and nose-up on the field (yaw H, then pitch P)
 	const FVector Contact = GroundContactPointCm;
-	const FVector Move(GroundXM * 100.0, GroundYM * 100.0, 0.0);
+	const FVector Move(GroundXM * 100.0, GroundYM * 100.0, AltitudeM * 100.0);
 	const FTransform ToContact(FQuat::Identity, -(Contact + Move));
-	const FTransform Turn(FRotator(0.0, -GroundHeadingDeg, 0.0).Quaternion());
+	const FTransform Turn(FRotator(PitchDeg, GroundHeadingDeg, 0.0).Quaternion().Inverse());
 	const FTransform Back(FQuat::Identity, Contact);
 	return ToContact * Turn * Back;
+}
+
+float AShipExteriorRoot::GetGroundLayerPitchDeg(const FShipNavNetState& State)
+{
+	const bool bPitched = State.Mode == EShipNavMode::TakeoffRoll || State.Mode == EShipNavMode::Climb || State.Mode == EShipNavMode::Ascent;
+	return bPitched ? static_cast<float>(State.Attitude.Pitch) : 0.0f;
 }
 
 FVector AShipExteriorRoot::FieldToRestWorld(const FVector2D& FieldM, float HeightCm) const
@@ -448,7 +489,7 @@ int32 AShipExteriorRoot::SpawnGrayBoxField()
 	}
 
 	// One box: centre (m, field frame), size (m), yaw (deg, field frame), its top at TopCm above the apron
-	auto Box = [&](const TCHAR* /*Name*/, const FVector2D& CentreM, const FVector& SizeM, float YawDeg, float TopCm, const FLinearColor& Color)
+	auto Box = [&](const TCHAR* /*Name*/, const FVector2D& CentreM, const FVector& SizeM, float YawDeg, float TopCm, const FLinearColor& Color) -> AStaticMeshActor*
 	{
 		const FVector Location = FieldToRestWorld(CentreM, TopCm - SizeM.Z * 50.0f);
 		const FRotator Rotation = (RestFrame.GetRotation() * FRotator(0.0, YawDeg, 0.0).Quaternion()).Rotator();
@@ -457,7 +498,7 @@ int32 AShipExteriorRoot::SpawnGrayBoxField()
 		AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(Location, Rotation, Params);
 		if (!Actor)
 		{
-			return;
+			return nullptr;
 		}
 		UStaticMeshComponent* Mesh = Actor->GetStaticMeshComponent();
 		Mesh->SetMobility(EComponentMobility::Movable);
@@ -477,6 +518,7 @@ int32 AShipExteriorRoot::SpawnGrayBoxField()
 		Actor->Tags.Add(GroundTag);
 		AddToLayer(GroundLayer, Actor, TEXT("ground"), Seen, false);
 		++Count;
+		return Actor;
 	};
 
 	const FLinearColor Grass(0.20f, 0.42f, 0.12f);
@@ -488,7 +530,7 @@ int32 AShipExteriorRoot::SpawnGrayBoxField()
 
 	// Grass 4 x 4 km, 5 cm under the tarmac tops; the apron round the gate, taxiway A, runway 27 (E2 layout, field m)
 	Box(TEXT("Grass"), FVector2D(500.0, -300.0), FVector(4000.0, 4000.0, 0.2), 0.0f, -5.0f, Grass);
-	Box(TEXT("Apron"), FVector2D(20.0, 10.0), FVector(100.0, 120.0, GroundGrayTarmacThickCm / 100.0f), 0.0f, 0.0f, Tarmac);
+	Box(TEXT("Apron"), FVector2D(21.88, 20.0), FVector(90.0, 140.0, GroundGrayTarmacThickCm / 100.0f), 0.0f, 0.0f, Tarmac);
 	Box(TEXT("TaxiwayA"), FVector2D(51.0, -175.0), FVector(23.0, 250.0, GroundGrayTarmacThickCm / 100.0f), 0.0f, 0.0f, Tarmac);
 	Box(TEXT("Runway27"), FVector2D(731.0, -322.5), FVector(1600.0, 45.0, GroundGrayTarmacThickCm / 100.0f), 0.0f, 0.0f, Tarmac);
 
@@ -512,6 +554,22 @@ int32 AShipExteriorRoot::SpawnGrayBoxField()
 			Box(TEXT("StopBar"), Bar, FVector(0.6, 23.0, 0.3), BarHeading, 30.0f, StopRed);
 		}
 	}
+
+	// E3: the edge posts along taxiway A (E2: both sides, 1.5 m outside the edge, every 25 m from 65 to 240 m), unless the
+	// level has its own (E2_EdgePost_*: two posts in one place would both go down under one wheel)
+	bEdgePostsBuilt = false;
+	const int32 LevelPosts = GetEdgePostCount();
+	for (int32 Y = 65; LevelPosts == 0 && Y < 265; Y += 25)
+	{
+		for (const double Side : { -1.0, 1.0 })
+		{
+			if (AStaticMeshActor* Post = Box(TEXT("EdgePost"), FVector2D(51.0 + Side * 13.0, -Y), FVector(0.26, 0.26, 1.2), 0.0f, 120.0f, GroundGrayPostStanding))
+			{
+				Post->Tags.Add(EdgePostTag);
+			}
+		}
+	}
+	bEdgePostsBuilt = false;
 
 	// The tower (E2: 41 m, HF (190, 150) m) and a ring of tree cubes 300 m - 1.5 km out, never on the runway line
 	Box(TEXT("Tower"), FVector2D(181.0, 150.0), FVector(6.0, 6.0, 41.0), 0.0f, 4100.0f, Concrete);
@@ -572,4 +630,106 @@ void AShipExteriorRoot::DrawGroundDebug(const FTransform& LayerMove) const
 	DrawDebugSphere(World, Nose, 60.0f, 8, FColor(255, 140, 20));
 	DrawDebugLine(World, Mains, Nose, FColor(255, 140, 20), false, -1.0f, 0, 8.0f);
 #endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Earth launch E3: edge posts and the tarmac
+
+void AShipExteriorRoot::BuildEdgePosts() const
+{
+	using namespace TTMShipExteriorGroundLocal;
+	if (bEdgePostsBuilt || !HasActorBegunPlay())
+	{
+		// Not before BeginPlay gathered the ground layer (a client's first replication can come earlier)
+		return;
+	}
+	bEdgePostsBuilt = true;
+	EdgePosts.Reset();
+	const FTransform RestFrame = GetShipPivotTransform();
+	for (const FExteriorLayerActor& Entry : GroundLayer)
+	{
+		AActor* Actor = Entry.Actor.Get();
+		if (!Actor)
+		{
+			continue;
+		}
+		UStaticMeshComponent* Mesh = Actor->FindComponentByClass<UStaticMeshComponent>();
+		UStaticMesh* Shown = Mesh ? Mesh->GetStaticMesh() : nullptr;
+		const bool bLevelPost = Shown && Shown->GetFName() == FName(GroundEdgePostMeshName);
+		if (!bLevelPost && !Actor->ActorHasTag(EdgePostTag))
+		{
+			continue;
+		}
+		FEdgePost& Post = EdgePosts.AddDefaulted_GetRef();
+		Post.Actor = Actor;
+		Post.FieldM = RestWorldToField((Entry.RestRelative * RestFrame).GetLocation());
+		Post.StandingMesh = Shown;
+	}
+	// The same order on every machine: by field position (rounded to the centimetre)
+	EdgePosts.Sort([](const FEdgePost& A, const FEdgePost& B)
+	{
+		const int64 AX = FMath::RoundToInt64(A.FieldM.X * 100.0), BX = FMath::RoundToInt64(B.FieldM.X * 100.0);
+		return AX != BX ? AX < BX : FMath::RoundToInt64(A.FieldM.Y * 100.0) < FMath::RoundToInt64(B.FieldM.Y * 100.0);
+	});
+	if (EdgePosts.Num() > 0)
+	{
+		UE_LOG(LogShipNav, Log, TEXT("[Exterior] %d edge post(s) in the ground layer."), EdgePosts.Num());
+	}
+}
+
+int32 AShipExteriorRoot::GetEdgePostCount() const
+{
+	BuildEdgePosts();
+	return EdgePosts.Num();
+}
+
+FVector2D AShipExteriorRoot::GetEdgePostFieldM(int32 Index) const
+{
+	BuildEdgePosts();
+	return EdgePosts.IsValidIndex(Index) ? EdgePosts[Index].FieldM : FVector2D::ZeroVector;
+}
+
+void AShipExteriorRoot::SetEdgePostKnocked(int32 Index, bool bKnocked)
+{
+	using namespace TTMShipExteriorGroundLocal;
+	BuildEdgePosts();
+	if (!EdgePosts.IsValidIndex(Index) || EdgePosts[Index].bKnocked == bKnocked)
+	{
+		return;
+	}
+	FEdgePost& Post = EdgePosts[Index];
+	Post.bKnocked = bKnocked;
+	AActor* Actor = Post.Actor.Get();
+	UStaticMeshComponent* Mesh = Actor ? Actor->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	UStaticMesh* Standing = Post.StandingMesh.Get();
+	if (Standing && Standing->GetFName() == FName(GroundEdgePostMeshName) && EdgePostDownMesh)
+	{
+		// The level's post: the knocked-over sibling (same pivot, lying along +X); the layer keeps moving the actor
+		Mesh->SetStaticMesh(bKnocked ? EdgePostDownMesh.Get() : Standing);
+	}
+	else if (UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)))
+	{
+		// The gray box's post: red when knocked (its transform belongs to the ground layer)
+		Material->SetVectorParameterValue(TEXT("Color"), bKnocked ? GroundGrayPostKnocked : GroundGrayPostStanding);
+	}
+}
+
+bool AShipExteriorRoot::IsOnTarmac(const FVector2D& FieldM) const
+{
+	if (TarmacRectsM.Num() == 0)
+	{
+		return true;	// no tarmac given: no grass anywhere
+	}
+	for (const FBox2D& Rect : TarmacRectsM)
+	{
+		if (Rect.bIsValid && Rect.IsInsideOrOn(FieldM))
+		{
+			return true;
+		}
+	}
+	return false;
 }

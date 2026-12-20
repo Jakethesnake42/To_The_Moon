@@ -69,6 +69,10 @@ public:
 	 *  many were aboard. */
 	int32 ApplyCabinMood(float Delta, const TCHAR* Why, const TCHAR* Bark, EPassengerSpeechTone BarkTone);
 
+	/** Server (launch sequence, Earth launch E4): a late rotate yanked the nose up. MoodRoughRotation to everyone aboard,
+	 *  once per mission. No fee. */
+	void ServerApplyRoughRotation();
+
 	/** Any side: Passenger is aboard this run (on the manifest, aboard, not left behind, not removed): the same test as
 	 *  ApplyCabinMood (F5 foam moods). */
 	bool IsPassengerAboard(const APassengerCharacter* Passenger) const;
@@ -341,6 +345,9 @@ private:
 	// ---- Server, stage 12 ----
 	double LastMoodTickTime = -1.0;
 	bool bRoughRideApplied = false;
+	bool bRoughRotationApplied = false;
+	/** Earth launch: each standing passenger's last stumble on the ground (GroundStumbleCooldownSeconds). */
+	TMap<TWeakObjectPtr<APassengerCharacter>, double> LastGroundStumbleTime;
 	/** Per bag or freight crate (cargo ManifestId): dents already charged to the owner's mood, and those whose loss was
 	 *  charged. */
 	TMap<FName, int32> BagDentsSeen;

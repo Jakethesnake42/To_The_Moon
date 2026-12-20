@@ -31,8 +31,16 @@ enum class EShipNavMode : uint8
 	Docked,
 	/** Earth launch E1 (Docs/EarthLaunch_Plan.md, "Taxi"): from off-block the ship taxis from the gate along the taxi line
 	 *  to the line-up point (the pilot drives, or AUTO). Still no motion of the ship: the airfield moves around it
-	 *  (AShipExteriorRoot's Ground layer, from the 2D ground pose GroundX/GroundY/GroundHeadingDeg). Ends in Ascent. */
-	Taxi
+	 *  (AShipExteriorRoot's Ground layer, from the 2D ground pose GroundX/GroundY/GroundHeadingDeg). Ends in TakeoffRoll
+	 *  (lined up) or Ascent (skipped). */
+	Taxi,
+	/** Earth launch E4 ("Takeoff roll and rotate"): lined up, the throttle up, the roll down the runway centreline (the nose
+	 *  wheel holds it), rotate at RotateSpeedMs (the pilot pulls back, or AUTO; late rotate near the runway's end).
+	 *  Nose up on the ground (Attitude.Pitch, at most GroundMaxPitchDeg: the tail) until lift-off. Ends in Climb. */
+	TakeoffRoll,
+	/** Earth launch E4 ("Climb"): off the runway, the nose held in the climb band, AltitudeM rising; the field drops away
+	 *  under the ship. Ends in Ascent at ClimbTopAltitudeM (E5 puts the cloud white-out over that moment). */
+	Climb
 };
 
 /**
@@ -308,6 +316,241 @@ struct FShipTaxiTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Line Up", meta = (ClampMin = "10", Units = "Seconds"))
 	float BackstopSeconds = 240.0f;
 
+	// ---- Earth launch E3: the hold short, grass, edge posts, felt motion on the ground ----
+
+	/** The hold-short bar: stopped (under LineUpMaxSpeedMs) with the nose wheel within this before the bar (m) counts as
+	 *  holding short (ETaxiEvent::StoppedAtHoldShort, launch step HoldShort). AUTO stops HoldShortAutoGapM before it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Hold Short", meta = (ClampMin = "1", Units = "Meters"))
+	float HoldShortStopWindowM = 15.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Hold Short", meta = (ClampMin = "0", Units = "Meters"))
+	float HoldShortAutoGapM = 1.0f;
+
+	/** Off the tarmac: the top speed on grass (m/s; the throttle above it only rumbles), the drag that slows her to it, and
+	 *  the bumps (a small random kick on every loose body every GrassBumpSeconds, KickAllLoose, cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0.5", Units = "MetersPerSecond"))
+	float GrassMaxSpeedMs = 5.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0.1", Units = "MetersPerSecondSquared"))
+	float GrassDecelMs2 = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float GrassBumpSeconds = 0.7f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0"))
+	float GrassBumpKickCmS = 25.0f;
+
+	/** An edge post is knocked over when a wheel passes within this of it (m, 2D in the field frame). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0.1", Units = "Meters"))
+	float EdgePostHitRadiusM = 1.2f;
+
+	/** Felt motion on the ground: the ground's fore/aft and sideways acceleration pushes loose bodies (x this, through the
+	 *  same path as flight: the volume lets everything sleep under FeltMotion.CalmG, so AUTO's gentle taxi moves nothing). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "0"))
+	float GroundFeltScale = 1.0f;
+
+	/** Tarmac seams: a tiny camera tick on every screen (AShipInteriorVolume::PlayCameraJolt, 1 = a full launch jolt) every
+	 *  SeamSpacingM driven on the tarmac, so speed reads in the cabin. Loose bodies are not touched (they stay asleep).
+	 *  0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "1", Units = "Meters"))
+	float SeamSpacingM = 12.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "0"))
+	float SeamJolt = 0.12f;
+
+	/** A turn taken hard (sideways push over this, g) is a hard manoeuvre: one KickAllLoose outward (FeltKickSeconds, capped
+	 *  at FeltKickMaxCmS), re-armed under 70 % of it. AUTO never kicks. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "0.01"))
+	float TurnKickG = 0.22f;
+
+	void Sanitize();
+};
+
+/** Earth launch E3: what happened on the taxi (server; UShipNavComponent::OnTaxiEvent). New values go at the end. */
+UENUM(BlueprintType)
+enum class ETaxiEvent : uint8
+{
+	/** A wheel left the tarmac (Index -1). Once per excursion; LeftGrass when all wheels are back on it. */
+	EnteredGrass,
+	LeftGrass,
+	/** A wheel ran over an edge post: Index = the post (AShipExteriorRoot's edge post order, the same on every machine).
+	 *  Once per post per mission. */
+	HitEdgePost,
+	/** Stopped with the nose wheel just before the hold-short bar (HoldShortStopWindowM) without clearance (Index -1).
+	 *  Once per taxi. */
+	StoppedAtHoldShort,
+	/** The nose wheel passed the bar: Index 1 = cleared (SetTakeoffClearance), 0 = not cleared by the pilot (a runway
+	 *  incursion), 2 = not cleared under AUTO (an overrun: AUTO took over too late to stop, even at full brake; no fee).
+	 *  Once per taxi. */
+	CrossedHoldShort,
+	/** Lined up on the runway, stopped: the taxi ends now (Index -1); the THROTTLE UP lamp. */
+	LinedUp,
+
+	// ---- Earth launch E4: the takeoff roll and the climb (same delegate; Index -1 unless said) ----
+
+	/** The throttle went up on the runway: the roll starts (the engines spool). Re-timed consequences hang off this: the
+	 *  cart kick at +2 s, the open door sliding things out. Once per launch. */
+	RollStarted,
+	/** Rotate speed reached: the ROTATE lamp. Once. */
+	RotateSpeed,
+	/** The nose came up. Index 1 = in time (the pilot or AUTO), 0 = the late rotate (AUTO yanked her off near the runway's
+	 *  end: the big jolt, "Rough rotation"). Once. */
+	Rotated,
+	/** The wheels left the runway: the climb starts. Once. */
+	LiftOff,
+	/** The landing gear is up (the clunk). Once. */
+	GearUp,
+	/** Too steep in the climb: Index 1 = the stall starts (buzzer, shudder, the nose drops), 0 = it is over. */
+	Stall
+};
+
+/**
+ *  Earth launch E4: the takeoff roll, rotate and the climb (Docs/EarthLaunch_Plan.md). The runway is real scale; the climb
+ *  is scenery, so its numbers are tuned for the look (the field drops 1.5 km in about 12 s on AUTO), and the felt push is
+ *  its own design value (not the kinematic acceleration, which would throw everything). PLACEHOLDERS until playtest.
+ */
+USTRUCT(BlueprintType)
+struct FShipTakeoffTuning
+{
+	GENERATED_BODY()
+
+	/** The roll: the engines spool to full over about 1 / ThrottleSlewPerSecond s, then she accelerates at RollAccelMs2 x
+	 *  throttle (m/s^2). With the lever down she coasts at CoastDecelMs2. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Roll", meta = (ClampMin = "0.1", Units = "MetersPerSecondSquared"))
+	float RollAccelMs2 = 5.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Roll", meta = (ClampMin = "0.05"))
+	float ThrottleSlewPerSecond = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Roll", meta = (ClampMin = "0.1", Units = "MetersPerSecondSquared"))
+	float CoastDecelMs2 = 1.5f;
+
+	/** AUTO pushes the throttle up this long after lining up (s). A pilot who never does: AUTO takes the roll after
+	 *  RollWaitSeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Roll", meta = (ClampMin = "0", Units = "Seconds"))
+	float AutoRollDelaySeconds = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Roll", meta = (ClampMin = "5", Units = "Seconds"))
+	float RollWaitSeconds = 30.0f;
+
+	/** The felt push aft on the roll (g, x throttle): the old Launch push (the shake's AftAccelG 0.35). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Roll", meta = (ClampMin = "0", UIMax = "1"))
+	float RollFeltAftG = 0.35f;
+
+	/** The cabin shake on the roll and in the climb (x the volume's LaunchShakeTuning intensity, its jolts and camera; its
+	 *  own aft push is off: RollFeltAftG is the push). x SetLaunchRoughness (the gyro). The booster's shake replaces it at
+	 *  Ascent. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Roll", meta = (ClampMin = "0", UIMax = "2"))
+	float RollShakeIntensity = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "0", UIMax = "2"))
+	float ClimbShakeIntensity = 0.4f;
+
+	/** Rotate: the ROTATE lamp at RotateSpeedMs; pulling back lifts the nose at up to RotatePitchRateDegS (AUTO at
+	 *  AutoRotatePitchRateDegS), at most GroundMaxPitchDeg on the wheels (the tail strikes at about 12); she lifts off at
+	 *  LiftOffPitchDeg. Pulling back slower than RotateSpeedMs x 0.9 does nothing. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Rotate", meta = (ClampMin = "10", Units = "MetersPerSecond"))
+	float RotateSpeedMs = 80.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Rotate", meta = (ClampMin = "0.5"))
+	float RotatePitchRateDegS = 4.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Rotate", meta = (ClampMin = "0.5"))
+	float AutoRotatePitchRateDegS = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Rotate", meta = (ClampMin = "1", ClampMax = "11.5"))
+	float GroundMaxPitchDeg = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Rotate", meta = (ClampMin = "1", ClampMax = "11"))
+	float LiftOffPitchDeg = 7.0f;
+
+	/** Late rotate: not off the ground with this much runway left (m): AUTO takes the controls for good and yanks the
+	 *  nose up at LateRotatePitchRateDegS, with one big KickAllLoose (aft and up, cm/s) and a camera jolt. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Rotate", meta = (ClampMin = "50", Units = "Meters"))
+	float LateRotateRunwayM = 300.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Rotate", meta = (ClampMin = "1"))
+	float LateRotatePitchRateDegS = 12.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Rotate", meta = (ClampMin = "0"))
+	float LateRotateKickCmS = 120.0f;
+
+	/** The climb: the nose in the band (deg) climbs best; AUTO flies ClimbAutoPitchDeg. Over the band the speed bleeds
+	 *  (ClimbSteepDecelMs2) and the cabin shudders; over it by StallMarginDeg she stalls: the nose drops by itself at
+	 *  StallDropDegS until back in the band. The pilot moves the nose at up to ClimbPitchRateDegS; it never goes under
+	 *  ClimbMinPitchDeg. Roll and yaw are locked (the field is scenery). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "5", ClampMax = "60"))
+	float ClimbBandMinDeg = 20.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "5", ClampMax = "60"))
+	float ClimbBandMaxDeg = 30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "5", ClampMax = "60"))
+	float ClimbAutoPitchDeg = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "0.5"))
+	float ClimbPitchRateDegS = 6.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "0", ClampMax = "30"))
+	float ClimbMinPitchDeg = 5.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "1"))
+	float StallMarginDeg = 6.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "1"))
+	float StallDropDegS = 8.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "0", Units = "MetersPerSecondSquared"))
+	float ClimbSteepDecelMs2 = 20.0f;
+
+	/** The climb's speed: + ClimbAccelMs2 x throttle (scenery numbers: 1.5 km in about 12 s), at most ClimbMaxSpeedMs.
+	 *  The altitude rises at speed x sin(pitch); the field slides back at speed x cos(pitch). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "0", Units = "MetersPerSecondSquared"))
+	float ClimbAccelMs2 = 35.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "50", Units = "MetersPerSecond"))
+	float ClimbMaxSpeedMs = 450.0f;
+
+	/** The launch step Punch from this altitude (m: the cloud deck, E5's white-out), and Ascent at ClimbTopAltitudeM. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "50", Units = "Meters"))
+	float ClimbPunchAltitudeM = 1200.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "100", Units = "Meters"))
+	float ClimbTopAltitudeM = 1500.0f;
+
+	/** Earth launch E5: the booster's kick (gameplay's Launch shake) comes this long after Ascent (s): the white-out peaks
+	 *  at Ascent and clears in about 1.25 s, so the bang lands as the window clears (the sky's Booster key, R+14). Gameplay
+	 *  reads it (ULaunchSequenceComponent) to delay StartLaunchShake after a climb (UShipNavComponent::GetLegInfo()
+	 *  .bAscentFromClimb); without a climb the shake starts at once, as before. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "0", UIMax = "5", Units = "Seconds"))
+	float BoosterDelaySeconds = 1.25f;
+
+	/** Not at the top this long after lift-off (s): AUTO takes the climb for good. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "5", Units = "Seconds"))
+	float ClimbBackstopSeconds = 40.0f;
+
+	/** The cabin in the climb: a steady push aft (g, x throttle) and the floor tilt (pitch x FloorTiltShare, at most
+	 *  MaxFloorTiltDeg; crates and bags slide aft). The roll's nose-up on the wheels tilts it the same way. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Felt Motion", meta = (ClampMin = "0", UIMax = "1"))
+	float ClimbFeltAftG = 0.15f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Felt Motion", meta = (ClampMin = "0", ClampMax = "1"))
+	float FloorTiltShare = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Felt Motion", meta = (ClampMin = "0", ClampMax = "30"))
+	float MaxFloorTiltDeg = 15.0f;
+
+	/** The gear folds up between these altitudes (m; every machine draws it from the replicated altitude); the clunk at
+	 *  the top (a camera jolt, a small vertical rattle: under Kick strength 0.5). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Gear", meta = (ClampMin = "0", Units = "Meters"))
+	float GearUpStartAltitudeM = 15.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Gear", meta = (ClampMin = "1", Units = "Meters"))
+	float GearUpEndAltitudeM = 70.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Gear", meta = (ClampMin = "0"))
+	float GearClunkJolt = 0.6f;
+
 	void Sanitize();
 };
 
@@ -540,6 +783,10 @@ struct FShipNavTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi")
 	FShipTaxiTuning Taxi;
 
+	/** Earth launch E4: the takeoff roll, rotate and the climb. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff")
+	FShipTakeoffTuning Takeoff;
+
 	/** Clamps every axis to a sane range (bad asset values). */
 	void Sanitize();
 };
@@ -747,7 +994,19 @@ struct FShipNavNetState
 	UPROPERTY()
 	float TaxiBrake = 0.0f;
 
-	bool HasGroundPose() const { return GroundX != 0.0f || GroundY != 0.0f || GroundHeadingDeg != 0.0f; }
+	/** Earth launch E3: a wheel is on the grass (rumble, the course ball). Rides in the flags byte. */
+	UPROPERTY()
+	bool bOnGrass = false;
+
+	/** Earth launch E4: the main gear's height over the runway (m; the climb). In the ground block (0.05 m steps, to 3.2 km).
+	 *  The nose-up is Attitude.Pitch. */
+	UPROPERTY()
+	float AltitudeM = 0.0f;
+
+	bool HasGroundPose() const { return GroundX != 0.0f || GroundY != 0.0f || GroundHeadingDeg != 0.0f || AltitudeM != 0.0f; }
+
+	/** Earth launch: on the ground or climbing off it (the field is drawn around the ship). */
+	bool IsGroundLaunchMode() const { return Mode == EShipNavMode::Taxi || Mode == EShipNavMode::TakeoffRoll || Mode == EShipNavMode::Climb; }
 
 	bool NetSerialize(FArchive& Ar, class UPackageMap* Map, bool& bOutSuccess);
 
@@ -803,6 +1062,15 @@ struct FShipNavLegInfo
 	/** Route distance where the ship stops at the destination (m): the destination model sits here. */
 	UPROPERTY(BlueprintReadOnly, Category = "Nav")
 	float DockDistance = 0.0f;
+
+	/** Earth launch E5: when the nav entered Ascent this mission (server world time; 0 before), and whether it came off the
+	 *  climb (the ground launch, under the cloud white-out) rather than off the pad (LaunchNow, a level without a field).
+	 *  The sky keys after the swap and the booster delay count from it on every machine. */
+	UPROPERTY(BlueprintReadOnly, Category = "Nav")
+	double AscentStartServerTime = 0.0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Nav")
+	bool bAscentFromClimb = false;
 
 	/** From the tuning, for the dials. */
 	UPROPERTY(BlueprintReadOnly, Category = "Nav")

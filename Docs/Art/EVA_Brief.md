@@ -1024,6 +1024,14 @@ slots on that character. One table maps index to body MI, trim MI and tether pai
 
 ### 23. The hull-camera monitor
 
+**Jake's call (20 Dec 2026): a clear feed, slightly bigger.** "I want the hull-o-monitor to be just a little bit bigger
+and I want you to remove the visual filter so the picture is more clear." The screen now shows the feed in full colour
+with no amber, posterize, scanlines or barrel (it keeps the channel label, the rounded edge, `PowerOn` and `Roll`);
+`RT_HullCam` is 512 x 384; the whole set is 1.25x (cabinet 45 W x 38 H, screen 30 x 23) on a cheek block lowered to
+Z 40 and run back to deck X -58 so it fits the cone. The docking station's screen shares the material. Where the text
+below says amber, posterized, scanlined or 160 x 120, this call overrides it (the capture size and rate are code:
+`TTMHullCam::FeedWidth / FeedHeight` and `CaptureHz`).
+
 **Purpose:** the pilot (and only the pilot) can glance at a small 60s TV to see where the spacewalkers are and who is in
 trouble. It is a help, not a replacement for the shouting: low resolution, amber, 10 frames a second, and the pilot has to
 turn their head to see it.
@@ -1123,7 +1131,8 @@ one-shot at the monitor. Both `ATT_SFX_Small`.
    half has the F7 approach readout slot and the door and air panel). The copilot repeater is a Could.
 7. Four fixed cameras with a selector and an AUTO setting, rather than a camera that flies after a walker: fixed cameras are
    cheaper, read as 60s TV, and let the pilot lose a walker behind the hull (more shouting).
-8. Amber, 160 x 120, 10 fps, posterized and scanlined: the CRT rule (amber screens) and the cost rule.
+8. Amber, 160 x 120, 10 fps, posterized and scanlined: the CRT rule (amber screens) and the cost rule. **Overruled by
+   Jake (20 Dec 2026): clear full colour, 512 x 384, 1.25x set (see the top of this section).**
 
 ### Review 1: F6d renders 34-35 (art-director, 17 Dec 2026, build cc990e7)
 

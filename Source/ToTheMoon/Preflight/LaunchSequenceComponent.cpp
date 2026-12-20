@@ -8,6 +8,9 @@
 #include "Preflight/ShipExteriorVolume.h"
 #include "Preflight/ShipMotionBridge.h"
 #include "Passengers/InFlightEventComponent.h"
+#include "Passengers/PassengerManifestComponent.h"
+#include "Preflight/GibbyGroundComponent.h"
+#include "Flight/ShipExteriorRoot.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
 #include "Cargo/CargoCrateBridge.h"
@@ -35,6 +38,13 @@ const FName ULaunchSequenceComponent::ExteriorSpaceTag(TEXT("ShipExterior_Space"
 const FName ULaunchSequenceComponent::ExteriorDepotTag(TEXT("ShipExterior_Depot"));
 const FName ULaunchSequenceComponent::CrewQuartersTag(TEXT("CrewQuarters"));
 const FName ULaunchSequenceComponent::ExteriorGroundTag(TEXT("ShipExterior_Ground"));
+
+/** E4: above this height (m) a loss on the ground exterior is "in the climb", even if the LiftOff event was missed. */
+static constexpr float TTMLaunchSeqLostInClimbAltitudeM = 5.0f;
+
+/** E5 2P round: set (scoped, synchronous) while a jump out of Launch on the ground resolves the door, so an open door is
+ *  billed with the takeoff-roll label although the exterior has already turned Space. */
+static bool GTTMLaunchSeqDoorOnRollLabel = false;
 
 namespace TTMLaunchSeqHelpers
 {
@@ -152,6 +162,13 @@ void ULaunchSequenceComponent::BeginPlay()
 	Director->OnMissionStarted.AddDynamic(this, &ULaunchSequenceComponent::HandleMissionStarted);
 	Director->OnPhaseChanged.AddDynamic(this, &ULaunchSequenceComponent::HandlePhaseChanged);
 
+	// Earth launch E4: the takeoff roll and the rotate (server events)
+	if (UShipNavComponent* Nav = GetOwner()->FindComponentByClass<UShipNavComponent>())
+	{
+		Nav->OnTaxiEvent.AddDynamic(this, &ULaunchSequenceComponent::HandleTaxiEvent);
+		bTaxiEventBound = true;
+	}
+
 	UE_LOG(LogPreflight, Log, TEXT("Launch sequence ready (exterior volume: %s, crew quarters: %s)."),
 		AShipExteriorVolume::FindFirst(this) ? TEXT("found") : TEXT("none, nothing can be lost overboard and no pawn wall"),
 		FindCrewQuarters(this) ? TEXT("found") : TEXT("none, tag a target point CrewQuarters"));
@@ -171,6 +188,14 @@ void ULaunchSequenceComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		Director->OnMissionStarted.RemoveDynamic(this, &ULaunchSequenceComponent::HandleMissionStarted);
 		Director->OnPhaseChanged.RemoveDynamic(this, &ULaunchSequenceComponent::HandlePhaseChanged);
+	}
+	if (bTaxiEventBound)
+	{
+		if (UShipNavComponent* Nav = GetOwner() ? GetOwner()->FindComponentByClass<UShipNavComponent>() : nullptr)
+		{
+			Nav->OnTaxiEvent.RemoveDynamic(this, &ULaunchSequenceComponent::HandleTaxiEvent);
+		}
+		bTaxiEventBound = false;
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -390,6 +415,8 @@ void ULaunchSequenceComponent::ResetForNewMission()
 	bDockedAtDepot = false;
 	bSkipGroundRequested = false;
 	bStrapsMeasurePending = false;
+	bRollResolved = false;
+	bWheelsUp = false;
 
 	// The checklist's reset already stops ship motion; the draft flag and the door's "against the wind" go here
 	if (bDraftOn)
@@ -419,6 +446,22 @@ void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissi
 	}
 
 	const FString PhaseName = TTMLaunchSeqHelpers::LaunchSeqPhaseName(NewPhase);
+
+	// E6: a debug jump back to before the Launch (MissionJump Boarding after Cruise): back at the gate as at MissionStart.
+	// The exterior goes back to HomeDock (replicated: every machine's field, sky and exposure follow it), the nav parks
+	// itself on the pad (its own phase handler), Gibby Ground forgets the taxi. No fees for the abandoned flight.
+	const bool bBeforeLaunch = NewPhase == EMissionPhase::None || NewPhase == EMissionPhase::Boarding || NewPhase == EMissionPhase::PreflightChecks;
+	if (bBeforeLaunch && (NetState.bLiftedOff || ComputeExterior() != EShipExterior::HomeDock))
+	{
+		UE_LOG(LogPreflight, Log, TEXT("Jumped back to %s after the gate: the launch sequence resets as at MissionStart."), *PhaseName);
+		TTMShipMotionBridge::StopShake(this);
+		ResetForNewMission();
+		if (UGibbyGroundComponent* Ground = GetOwner() ? GetOwner()->FindComponentByClass<UGibbyGroundComponent>() : nullptr)
+		{
+			Ground->ServerResetRun();
+		}
+		return;
+	}
 
 	// Leaving Launch by any route (timer, MissionNext, MissionJump, Complete): stop the shake, count shifted crates (also
 	// when the Launch ends before the takeoff: the start points were taken at off-block)
@@ -454,7 +497,8 @@ void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissi
 		{
 			// Out of Launch while still on the ground (MissionNext, MissionJump, the Launch timer): off the ground now.
 			// Takeoff does the cruising, the flight check, the exterior and the draft itself.
-			Takeoff(TEXT("left Launch before the nav took off"));
+			// [Claude, 20 Dec 2026]: the roll consequences bill as with LaunchNow (once each), not "no Launch"
+			Takeoff(TEXT("left Launch before the nav took off"), true);
 			return;
 		}
 
@@ -612,7 +656,7 @@ void ULaunchSequenceComponent::Liftoff()
 	}
 }
 
-void ULaunchSequenceComponent::Takeoff(const TCHAR* Why)
+void ULaunchSequenceComponent::Takeoff(const TCHAR* Why, bool bLeftLaunch)
 {
 	if (!NetState.bLiftedOff || NetState.bTookOff)
 	{
@@ -621,24 +665,51 @@ void ULaunchSequenceComponent::Takeoff(const TCHAR* Why)
 
 	const EMissionPhase Phase = GetCurrentPhase();
 	const bool bWithLaunch = Phase == EMissionPhase::Launch;
-	const FPreflightConsequenceFees Fees = GetFees();
-	const FLaunchSequenceTuning Tuning = GetTuning();
 
 	NetState.bTookOff = true;
 	NetState.LaunchStep = ELaunchStep::Ascent;
 	UE_LOG(LogPreflight, Log, TEXT("Takeoff in %s (%s)%s."), *TTMLaunchSeqHelpers::LaunchSeqPhaseName(Phase), Why,
 		bWithLaunch ? TEXT("") : TEXT(": no Launch shake"));
 
-	// TODO(E4): the roll consequences (rough ride, door open on the roll, cart kick at roll + 2 s) move to the start of
-	// the takeoff roll (ELaunchStep::TakeoffRoll); the shake below becomes the booster kick at the punch (E5).
+	// 1-3. Gyro, door, cart: done at the start of the takeoff roll (E4) if there was one, else now
+	ResolveRollConsequences(Why, bLeftLaunch);
 
-	// 1. Gyro: rough ride for the whole Launch
+	// 4. The booster's shake and the Launch timer (from the takeoff, never from off-block: the phase must not end
+	// mid-taxi); double with the gyro off
+	if (bWithLaunch)
+	{
+		StartLaunch(NetState.bRoughRide);
+	}
+
+	EnterCruisingIfNeeded(Phase);
+	StartFlightTick();
+
+	// 5. Field gone, stars out (the pawn wall has been on since off-block), then the draft if the door is open
+	UpdateExteriorAndReplicate();
+	UpdateDraft();
+}
+
+void ULaunchSequenceComponent::ResolveRollConsequences(const TCHAR* Why, bool bLeftLaunch)
+{
+	if (bRollResolved || !NetState.bLiftedOff)
+	{
+		return;
+	}
+	bRollResolved = true;
+
+	// bLeftLaunch: off-block was in Launch, but the phase moved on (MissionNext) before the roll: still billed
+	const bool bWithLaunch = bLeftLaunch || GetCurrentPhase() == EMissionPhase::Launch;
+	const FPreflightConsequenceFees Fees = GetFees();
+	const FLaunchSequenceTuning Tuning = GetTuning();
+	UE_LOG(LogPreflight, Log, TEXT("Roll consequences (%s)."), Why);
+
+	// 1. Gyro: rough ride for the roll, the climb (the nav's roughness) and the booster
 	bool bRoughRide = false;
 	if (IsArmed(EPreflightItem::Gyro))
 	{
 		if (ReadTruth(EPreflightItem::Gyro))
 		{
-			SettleQuietly(EPreflightItem::Gyro, TEXT("switched on before lift-off"));
+			SettleQuietly(EPreflightItem::Gyro, TEXT("switched on before the takeoff roll"));
 		}
 		else if (bWithLaunch)
 		{
@@ -650,28 +721,63 @@ void ULaunchSequenceComponent::Takeoff(const TCHAR* Why)
 			SettleQuietly(EPreflightItem::Gyro, TEXT("no Launch (debug jump)"));
 		}
 	}
+	NetState.bRoughRide = bRoughRide;
+	if (bRoughRide)
+	{
+		if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+		{
+			Nav->SetLaunchRoughness(2.0f);
+		}
+	}
 
-	// 2. Door: open now = fires now; shut but unlatched = pops in Cruise
-	ResolveDoorAtLiftoff();
+	// 2. Door: open now = fires now (on the roll: things slide out onto the runway); shut but unlatched = pops in Cruise.
+	// A jump out of Launch on the ground is still "on the takeoff roll" (the exterior is already Space by now)
+	{
+		TGuardValue<bool> DoorLabelGuard(GTTMLaunchSeqDoorOnRollLabel, bLeftLaunch);
+		ResolveDoorAtLiftoff();
+	}
 
-	// 3. Cart: the runaway kick at T+2 s
+	// 3. Cart: the runaway kick 2 s into the roll (or the Launch)
 	if (IsArmed(EPreflightItem::CartClamp) && bWithLaunch)
 	{
 		CartKickAtTime = GetNow() + Tuning.CartKickDelaySeconds;
 	}
 
-	// 4. The shake and the Launch timer (from the takeoff, never from off-block: the phase must not end mid-taxi)
-	if (bWithLaunch)
+	if (AActor* Owner = GetOwner())
 	{
-		StartLaunch(bRoughRide);
+		Owner->ForceNetUpdate();
+	}
+}
+
+void ULaunchSequenceComponent::HandleTaxiEvent(ETaxiEvent Event, int32 Index)
+{
+	if (!HasServerAuthority() || !NetState.bLiftedOff)
+	{
+		return;
 	}
 
-	EnterCruisingIfNeeded(Phase);
-	StartFlightTick();
-
-	// 5. Field gone, stars out (the pawn wall has been on since off-block), then the draft if the door is open
-	UpdateExteriorAndReplicate();
-	UpdateDraft();
+	switch (Event)
+	{
+	case ETaxiEvent::RollStarted:
+		ResolveRollConsequences(TEXT("the takeoff roll started"));
+		break;
+	case ETaxiEvent::LiftOff:
+		bWheelsUp = true;
+		break;
+	case ETaxiEvent::Rotated:
+		if (Index == 0)
+		{
+			// Late rotate: AUTO yanked the nose up. No fee: the lesson is the jolt (the nav's kick throws the unbelted)
+			UE_LOG(LogPreflight, Log, TEXT("Late rotate: rough rotation mood for everyone aboard."));
+			if (UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
+			{
+				Passengers->ServerApplyRoughRotation();
+			}
+		}
+		break;
+	default:
+		break;
+	}
 }
 
 void ULaunchSequenceComponent::CheckForTakeoff()
@@ -786,19 +892,48 @@ void ULaunchSequenceComponent::StartLaunch(bool bRoughRide)
 	const float Seconds = FMath::Max(0.5f, TunedSeconds + (bRoughRide ? Tuning.GyroOffExtraSeconds : 0.0f));
 	const float Intensity = bRoughRide ? Tuning.GyroOffIntensity : 1.0f;
 
-	TTMShipMotionBridge::StartLaunchShake(this, Intensity, Seconds);
+	// Earth launch E5: after a climb the booster lights BoosterDelaySeconds after the swap (in the white-out); the Launch
+	// phase runs that much longer so it never cuts the shake short. No climb (LaunchNow, jumps): at once, as before.
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	float BoosterDelay = (Nav && Nav->GetLegInfo().bAscentFromClimb) ? FMath::Max(0.0f, Nav->GetTakeoffTuning().BoosterDelaySeconds) : 0.0f;
+	if (BoosterDelay > 0.0f && Nav->GetLegInfo().AscentStartServerTime > 0.0)
+	{
+		// Count from the nav's Ascent (the sky's Booster key), not from this 4 Hz poll seeing it (up to 0.25 s later)
+		BoosterDelay = FMath::Max(0.0f, BoosterDelay - static_cast<float>(GetNow() - Nav->GetLegInfo().AscentStartServerTime));
+	}
+	UWorld* World = GetWorld();
 
 	NetState.bLaunchRunning = true;
 	NetState.bRoughRide = bRoughRide;
 	NetState.LaunchStartServerTime = GetNow();
-	NetState.LaunchSeconds = Seconds;
+	NetState.LaunchSeconds = Seconds + BoosterDelay;
 
-	if (UWorld* World = GetWorld())
+	if (BoosterDelay > 0.0f && World)
 	{
-		World->GetTimerManager().SetTimer(LaunchTimerHandle, this, &ULaunchSequenceComponent::OnLaunchTimerElapsed, Seconds, false);
+		const double LaunchStartedAt = NetState.LaunchStartServerTime;
+		FTimerHandle BoosterHandle;
+		World->GetTimerManager().SetTimer(BoosterHandle, FTimerDelegate::CreateWeakLambda(this, [this, Intensity, Seconds, LaunchStartedAt]()
+		{
+			// Only this Launch's booster (not after a finish or a mission reset)
+			if (NetState.bLaunchRunning && NetState.LaunchStartServerTime == LaunchStartedAt)
+			{
+				UE_LOG(LogPreflight, Log, TEXT("Launch: the booster lights (%.1f s shake at intensity %.1f)."), Seconds, Intensity);
+				TTMShipMotionBridge::StartLaunchShake(this, Intensity, Seconds);
+			}
+		}), BoosterDelay, false);
+	}
+	else
+	{
+		TTMShipMotionBridge::StartLaunchShake(this, Intensity, Seconds);
 	}
 
-	UE_LOG(LogPreflight, Log, TEXT("Launch: %.1f s shake at intensity %.1f%s."), Seconds, Intensity, bRoughRide ? TEXT(" (gyro off: rough ride)") : TEXT(""));
+	if (World)
+	{
+		World->GetTimerManager().SetTimer(LaunchTimerHandle, this, &ULaunchSequenceComponent::OnLaunchTimerElapsed, Seconds + BoosterDelay, false);
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("Launch: %.1f s shake at intensity %.1f%s%s."), Seconds, Intensity, bRoughRide ? TEXT(" (gyro off: rough ride)") : TEXT(""),
+		BoosterDelay > 0.0f ? *FString::Printf(TEXT(", the booster %.2f s after the climb"), BoosterDelay) : TEXT(""));
 	if (AActor* Owner = GetOwner())
 	{
 		Owner->ForceNetUpdate();
@@ -999,6 +1134,15 @@ void ULaunchSequenceComponent::FlightTick()
 		CheckForTakeoff();
 		if (ComputeExterior() == EShipExterior::Ground)
 		{
+			// E4: the runaway cart's kick 2 s into the takeoff roll
+			if (CartKickAtTime >= 0.0 && GetNow() >= CartKickAtTime)
+			{
+				CartKickAtTime = -1.0;
+				if (Phase == EMissionPhase::Launch && IsArmed(EPreflightItem::CartClamp))
+				{
+					KickCart(GetTuning().CartKickSpeedCmS, 1.0f, TEXT("takeoff roll + 2 s"));
+				}
+			}
 			CheckOverboard();
 			return;
 		}
@@ -1025,9 +1169,11 @@ void ULaunchSequenceComponent::FlightTick()
 	if (CartKickAtTime >= 0.0 && Now >= CartKickAtTime)
 	{
 		CartKickAtTime = -1.0;
-		if (Phase == EMissionPhase::Launch && IsArmed(EPreflightItem::CartClamp))
+		// Any flight phase: FinishLaunch clears the timer when the Launch ends, so a timer still set here was armed by a
+		// jump out of Launch before the takeoff (the roll consequences billed as with LaunchNow)
+		if (IsArmed(EPreflightItem::CartClamp))
 		{
-			KickCart(Tuning.CartKickSpeedCmS, 1.0f, TEXT("launch T+2 s"));
+			KickCart(Tuning.CartKickSpeedCmS, 1.0f, Phase == EMissionPhase::Launch ? TEXT("launch T+2 s") : TEXT("takeoff + 2 s (left Launch on the ground)"));
 		}
 	}
 
@@ -1128,6 +1274,13 @@ void ULaunchSequenceComponent::ResolveDoorAtLiftoff()
 		return;
 	}
 
+	if (ComputeExterior() == EShipExterior::Ground || GTTMLaunchSeqDoorOnRollLabel)
+	{
+		// E4: on the takeoff roll; loose things slide out onto the runway (lost on the runway), then open to space
+		UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open on the takeoff roll: anything loose slides out onto the runway."));
+		FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorOpenRoll", "Cargo door open on the takeoff roll"), GetFees().DoorOpenInFlightFee);
+		return;
+	}
 	UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open at takeoff: the hold is open to space."));
 	FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorOpen", "Cargo door open in flight"), GetFees().DoorOpenInFlightFee);
 }
@@ -1688,15 +1841,34 @@ void ULaunchSequenceComponent::LoseOverboard(AActor* Actor, UCargoItemComponent*
 		Manifest->MarkCrateLost(Actor);
 	}
 
-	UE_LOG(LogPreflight, Warning, TEXT("Lost overboard: %s%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
+	// Earth launch: out of the door on the ground (the taxi, the roll) is lost on the runway; after the wheels leave
+	// it (the nav's LiftOff, or the altitude as a backstop) it is lost in the climb. The same price either way.
+	bool bOnRunway = false;
+	bool bInClimb = false;
+	if (ComputeExterior() == EShipExterior::Ground)
+	{
+		const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+		bInClimb = bWheelsUp || (Nav && Nav->GetAltitudeM() > TTMLaunchSeqLostInClimbAltitudeM);
+		bOnRunway = !bInClimb;
+	}
+	UE_LOG(LogPreflight, Warning, TEXT("Lost %s: %s%s."), bOnRunway ? TEXT("on the runway") : bInClimb ? TEXT("in the climb") : TEXT("overboard"),
+		*Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
 	if (bLuggage)
 	{
 		// A passenger's bag (stage 7): its declared value, under Passengers
-		ChargeFee(FText::Format(LOCTEXT("FeeLuggageOverboard", "Lost luggage: {0} (overboard)"), FText::FromString(Label)), Fee, EMissionFeeCategory::Passengers);
+		ChargeFee(bOnRunway
+			? FText::Format(LOCTEXT("FeeLuggageRunway", "Lost luggage: {0} (on the runway)"), FText::FromString(Label))
+			: bInClimb
+			? FText::Format(LOCTEXT("FeeLuggageClimb", "Lost luggage: {0} (in the climb)"), FText::FromString(Label))
+			: FText::Format(LOCTEXT("FeeLuggageOverboard", "Lost luggage: {0} (overboard)"), FText::FromString(Label)), Fee, EMissionFeeCategory::Passengers);
 	}
 	else
 	{
-		ChargeFee(FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
+		ChargeFee(bOnRunway
+			? FText::Format(LOCTEXT("FeeLostRunway", "Lost on the runway: {0}"), FText::FromString(Label))
+			: bInClimb
+			? FText::Format(LOCTEXT("FeeLostClimb", "Lost in the climb: {0}"), FText::FromString(Label))
+			: FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
 	}
 
 	// The loose cart rolling out of the door is the runaway cart's consequence
@@ -1951,12 +2123,20 @@ namespace TTMFieldExposureLocal
 
 	/**
 	 *  The weight the field volume heads for, and how fast. 1 at the gate and on the ground (HomeDock, Ground), 0 in space
-	 *  and at the depot.
-	 *  TODO(E5): ramp it down inside the cloud white-out (from the replicated white-out start time) instead of easing
-	 *  over 1 s when the exterior turns Space: return the white-out's weight and a rate to match here.
+	 *  and at the depot. E5: inside the cloud white-out the sky code owns it (AShipExteriorRoot::GetFieldExposureOverride:
+	 *  1 at the swap to 0 as the white clears), followed at once.
 	 */
 	void FieldExposureTarget(const ULaunchSequenceComponent* Sequence, float& OutWeight, float& OutPerSecond)
 	{
+		const AShipExteriorRoot* Root = Sequence ? AShipExteriorRoot::Get(Sequence) : nullptr;
+		float SkyWeight = 1.0f;
+		if (Root && Root->GetFieldExposureOverride(SkyWeight))
+		{
+			OutWeight = SkyWeight;
+			OutPerSecond = 100.0f;
+			return;
+		}
+
 		const EShipExterior Exterior = Sequence ? Sequence->GetExterior() : EShipExterior::HomeDock;
 		OutWeight = (Exterior == EShipExterior::HomeDock || Exterior == EShipExterior::Ground) ? 1.0f : 0.0f;
 		OutPerSecond = FieldExposureBlendPerSecond;
@@ -1987,7 +2167,9 @@ namespace TTMFieldExposureLocal
 			Volume->BlendWeight = FMath::Clamp(FMath::FInterpConstantTo(Volume->BlendWeight, Target, 1.0f, MaxStep), 0.0f, 1.0f);
 			bAllThere = bAllThere && FMath::IsNearlyEqual(Volume->BlendWeight, Target, KINDA_SMALL_NUMBER);
 		}
-		return bAllThere;
+		// E5: keep the chain running through the white-out (its weight moves every frame)
+		const AShipExteriorRoot* Root = AShipExteriorRoot::Get(Sequence);
+		return bAllThere && !(Root && Root->IsWhiteOutActive());
 	}
 
 	void FieldExposureScheduleNext(const ULaunchSequenceComponent* Sequence)

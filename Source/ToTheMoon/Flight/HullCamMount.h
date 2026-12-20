@@ -39,16 +39,20 @@ namespace TTMHullCam
 	/** Every camera mount, DOCK included (array size for lookups by channel). */
 	constexpr int32 MountCount = 7;
 
-	/** The feed's size (the brief's 160 x 120). */
-	constexpr int32 FeedWidth = 160;
-	constexpr int32 FeedHeight = 120;
+	/** The feed's size (4:3; 512 x 384 since the clear full-colour feed, 20 Dec 2026; RT_HullCam matches). */
+	constexpr int32 FeedWidth = 512;
+	constexpr int32 FeedHeight = 384;
 
 	/** "AUTO", "1 DOOR", ..., "5 NOSE", "DOCK" */
 	TOTHEMOON_API const TCHAR* ChannelLabel(EHullCamChannel Channel);
 
-	/** The Hull-O-Vision capture set-up shared by every monitor (F6d, F7): captured by hand, final colour LDR, no shadows,
-	 *  fog, motion blur or bloom, a fixed manual exposure with the highlight contrast kept. Local, cosmetic. */
+	/** The Hull-O-Vision capture set-up shared by every monitor (F6d, F7): captured by hand, final colour LDR, dynamic
+	 *  shadows on (ttm.HullCam.Shadows), no fog, motion blur or bloom, a fixed manual exposure with the highlight contrast
+	 *  kept. Local, cosmetic. */
 	TOTHEMOON_API void SetUpFeedCapture(USceneCaptureComponent2D* Capture, float ExposureBias, float HighlightContrast);
+
+	/** Just before each CaptureScene: applies ttm.HullCam.Shadows (1 = dynamic shadows in the feed, 0 = off; live). */
+	TOTHEMOON_API void PrepareFeedCapture(USceneCaptureComponent2D* Capture);
 
 	/** Re-applies the exposure numbers (an edit in the editor, the debug command). */
 	TOTHEMOON_API void ApplyFeedExposure(USceneCaptureComponent2D* Capture, float ExposureBias, float HighlightContrast);

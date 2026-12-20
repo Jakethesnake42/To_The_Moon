@@ -12,11 +12,14 @@ struct FShipTaxiRoute;
 
 class APawn;
 class APlayerController;
+enum class ELaunchStep : uint8;
 class AShipInteriorVolume;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipNavAutopilotChangedSignature, bool, bAutopilotOn);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipNavPilotChangedSignature, APawn*, NewPilot);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipNavLaneWallBumpSignature, float, SidewaysSpeedMs);
+/** Earth launch E3 (server only): a taxi event (ETaxiEvent says what Index means). */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FShipTaxiEventSignature, ETaxiEvent, Event, int32, Index);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FShipDockPhaseChangedSignature, EShipDockPhase, NewPhase, EShipDockPhase, OldPhase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FShipDockControllerChangedSignature, EShipDockController, NewController, EShipDockController, OldController);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipDockContactSignature, const FShipDockContact&, Contact);
@@ -442,6 +445,118 @@ public:
 	/** The taxi knobs in use. */
 	const FShipTaxiTuning& GetTaxiTuning() const { return GetTuningAnySide().Taxi; }
 
+	/** Any side: the takeoff and climb knobs (E4). */
+	const FShipTakeoffTuning& GetTakeoffTuning() const { return GetTuningAnySide().Takeoff; }
+
+	// ---- Earth launch E3: the taxi gameplay interface (gameplay -> nav calls, nav -> OnTaxiEvent; Flight/ShipNavTaxi.cpp) ----
+	// The nav sets the launch step itself (ULaunchSequenceComponent::SetLaunchStep): Taxi at off-block, HoldShort when it
+	// stops at the bar, LineUp once past it (TakeoffRoll from E4).
+
+	/** Server only: a taxi event happened (grass, an edge post, the hold short, lined up). Bind on the server (the
+	 *  clearance timer, Gibby Ground's PA lines, the fees). Clients see the results through replicated state. */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Taxi")
+	FShipTaxiEventSignature OnTaxiEvent;
+
+	/** Any side: how far the nose wheel is along the taxi line (m; the server's track, clients from the render state).
+	 *  0 outside Taxi or without a line. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	float GetTaxiAlongM() const;
+
+	/** Any side: where the hold-short bar is along the taxi line (m, the nose wheel's distance at the bar), or -1 without
+	 *  one. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	float GetHoldShortAlongM() const;
+
+	/** Any side: a wheel is on the grass (replicated in the nav snapshot). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	bool IsOnGrass() const { return RenderState.Mode == EShipNavMode::Taxi && RenderState.bOnGrass; }
+
+	/** Server: Gibby Ground clears (true) or un-clears the takeoff. AUTO waits at the hold-short bar until it is true;
+	 *  crossing the bar without it is an incursion (ETaxiEvent::CrossedHoldShort, Index 0). Reset at each new taxi. */
+	UFUNCTION(BlueprintCallable, Category = "Flight|Taxi")
+	void SetTakeoffClearance(bool bCleared);
+
+	/** Server: the takeoff is cleared (this taxi). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	bool HasTakeoffClearance() const { return bTakeoffCleared; }
+
+	/** Server: stopped at the hold-short bar now, waiting (fired StoppedAtHoldShort and not past the bar yet). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	bool IsHoldingShort() const { return TaxiStats.bHeldShort && !TaxiStats.bCrossedHoldShort && Sim.Mode == EShipNavMode::Taxi; }
+
+	/** Any side: the edge posts knocked over this mission (indices into AShipExteriorRoot's edge posts; replicated). */
+	const TArray<uint16>& GetKnockedEdgePosts() const { return KnockedEdgePosts; }
+
+	// ---- Earth launch E4: the takeoff roll, rotate and the climb (Flight/ShipNavTakeoff.cpp). Events on OnTaxiEvent:
+	// RollStarted, RotateSpeed, Rotated (1 in time / 0 late), LiftOff, GearUp, Stall (1 / 0). The nav sets the launch
+	// steps TakeoffRoll (the throttle up), Climb (lift-off) and Punch (ClimbPunchAltitudeM); Ascent comes at
+	// ClimbTopAltitudeM, where gameplay's takeoff (exterior Space, the booster shake) fires as before. ----
+
+	/** Any side: on the ground or climbing off it (Taxi, TakeoffRoll, Climb). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Takeoff")
+	bool IsGroundLaunch() const { return (HasServerAuthority() ? Sim : RenderState).IsGroundLaunchMode(); }
+
+	/** Any side: the height of the mains over the runway (m). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Takeoff")
+	float GetAltitudeM() const { return RenderState.AltitudeM; }
+
+	/** Any side: lined up, waiting for the throttle (the THROTTLE UP lamp). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Takeoff")
+	bool IsThrottleUpLampOn() const;
+
+	/** Any side: on the runway at rotate speed, still on the wheels (the ROTATE lamp). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Takeoff")
+	bool IsRotateLampOn() const;
+
+	/** Any side, the climb: -1 too shallow, 0 in the green band, 1 too steep (shudder), 2 stalling; 0 outside the climb.
+	 *  From the replicated pitch (the server's stall has hysteresis: GetTakeoffStats().bStalling). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Takeoff")
+	int32 GetClimbBandState() const;
+
+	/** Any side: the landing gear, 0 = down, 1 = up (from the mode and the altitude: the same on every machine). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Takeoff")
+	float GetGearRetract() const;
+
+	/** Server: the roll's push and shake x this (1 = normal, 2 = the gyro-off rough ride). Set it before the roll
+	 *  (off-block); back to 1 at the mission reset. */
+	UFUNCTION(BlueprintCallable, Category = "Flight|Takeoff")
+	void SetLaunchRoughness(float Scale);
+
+	/** Server: what happened on the roll and in the climb (logs, tests). */
+	struct FShipTakeoffStats
+	{
+		double StartServerTime = -1.0;	// lined up (TakeoffRoll)
+		double RollStartedAt = -1.0;
+		double RotateSpeedAt = -1.0;
+		double RotatedAt = -1.0;
+		double LiftOffAt = -1.0;
+		double GearUpAt = -1.0;
+		double PunchAt = -1.0;
+		double TopAt = -1.0;			// Ascent
+		bool bLateRotate = false;
+		bool bRollBackstop = false;		// AUTO took the roll (nobody threw the throttle up)
+		bool bClimbBackstop = false;	// AUTO took the climb
+		bool bStalling = false;
+		int32 StallCount = 0;
+		float RunwayLeftAtRollM = 0.0f;	// tarmac ahead of the nose wheel when the roll started
+		float RolledM = 0.0f;
+		float LiftOffSpeedMs = 0.0f;
+		float LiftOffRunwayLeftM = 0.0f;
+		float MaxGroundPitchDeg = 0.0f;
+		float MaxCrossM = 0.0f;			// off the runway centreline on the roll
+		float MaxClimbPitchDeg = 0.0f;
+		float MaxFeltG = 0.0f;
+		float SecondsInBand = 0.0f;
+		float SecondsClimbing = 0.0f;
+		FVector2D PunchFieldM = FVector2D::ZeroVector;	// the mains over the field at the Punch (the cloud deck)
+		FVector2D TopFieldM = FVector2D::ZeroVector;	// and at the top (Ascent)
+		FString EndReason;
+	};
+	const FShipTakeoffStats& GetTakeoffStats() const { return TakeoffStats; }
+
+	/** Any side: the landing gear legs found on the hull (0 in a level without the E2G_ gear). */
+	int32 GetLandingGearLegCount() const { return GearLegs.Num(); }
+
 	/** Server: what the current (or last) taxi did, for the logs and the headless test. */
 	struct FShipTaxiStats
 	{
@@ -473,6 +588,33 @@ public:
 		/** The hands-off stray hold is on (StrayHoldCrossM), and how often it engaged. */
 		bool bStrayHold = false;
 		int32 StrayHoldCount = 0;
+		/** E3: on the grass now, how often she went onto it, and the edge posts hit this taxi. */
+		bool bOnGrass = false;
+		int32 GrassCount = 0;
+		int32 PostHits = 0;
+		/** E3: stopped at the hold-short bar (once), when, and crossed it (cleared or not). */
+		bool bHeldShort = false;
+		double HeldShortAt = -1.0;
+		bool bCrossedHoldShort = false;
+		bool bCrossedUncleared = false;	// a pilot's runway incursion (CrossedHoldShort 0)
+		/** E4 fix: AUTO's stop at the bar: steps braking past its gentle limit (a late takeover; the cabin feels it),
+		 *  how many hard stops, and an overrun (AUTO could not stop: CrossedHoldShort 2, no incursion) with where it then
+		 *  stopped (m along) and when it carried on. */
+		bool bAutoHardBraking = false;
+		int32 AutoHardStops = 0;
+		double LastAutoHardBrakeAt = -100.0;
+		float MaxAutoBrakeMs2 = 0.0f;
+		bool bAutoOverrun = false;
+		double OverrunStoppedAt = -1.0;
+		float OverrunStopAlongM = 0.0f;
+		bool bOverrunReleased = false;
+		/** E3: felt motion on the ground: seam ticks, grass bumps, turn kicks, and the peak felt push (g). */
+		int32 SeamTicks = 0;
+		int32 GrassBumps = 0;
+		int32 TurnKicks = 0;
+		float MaxFeltG = 0.0f;
+		/** E3: the taxi events fired this taxi, in order ("EnteredGrass, HitEdgePost 3, ..."), for the logs and tests. */
+		FString EventLog;
 		FString EndReason;
 	};
 	const FShipTaxiStats& GetTaxiStats() const { return TaxiStats; }
@@ -612,6 +754,13 @@ private:
 
 	UFUNCTION()
 	void OnRep_FlyDamage();
+
+	/** Earth launch E3: the edge posts knocked over this mission (AShipExteriorRoot's order); every machine swaps them. */
+	UPROPERTY(ReplicatedUsing = OnRep_KnockedEdgePosts)
+	TArray<uint16> KnockedEdgePosts;
+
+	UFUNCTION()
+	void OnRep_KnockedEdgePosts();
 
 	/** The server's tuning (changes once per mission): clients work out the felt motion and camera from it. */
 	UPROPERTY(Replicated)
@@ -769,7 +918,8 @@ private:
 	bool CanGroundLaunch() const;
 	void StartTaxi(const TCHAR* Why);
 	void StepTaxi(float Dt, double Now);
-	void FinishTaxi(const TCHAR* Why);
+	/** bToRoll: lined up, on to the takeoff roll (else Ascent: the ground skipped). */
+	void FinishTaxi(const TCHAR* Why, bool bToRoll = false);
 	/** Where the nose wheel is on the line (fills TaxiStats' Last* fields). */
 	void UpdateTaxiTrack(const FShipTaxiRoute& Route);
 	/** AUTO's nose wheel command (-1..1 of the lock allowed now), throttle lever and brake (0..1). */
@@ -789,6 +939,62 @@ private:
 	float TaxiTakeoverWheelDeg = 0.0f;
 	/** Any side: the projection hint for GetTaxiLineOffset. */
 	mutable int32 RenderTaxiRouteHint = -1;
+
+	// ---- Earth launch E3 (server; Flight/ShipNavTaxi.cpp) ----
+	void BroadcastTaxiEvent(ETaxiEvent Event, int32 Index, const TCHAR* Why);
+	/** Grass, edge posts, the hold-short bar and the launch step, after the move (AlongBefore: the nose wheel's track
+	 *  before it). */
+	void UpdateTaxiGround(const FShipTaxiRoute& Route, float AlongBefore, double Now);
+	/** Felt motion on the ground: the push, seam ticks, grass bumps, the turn kick. */
+	void UpdateTaxiFelt(float Dt, double Now);
+	/** The wheel contact points on the field (m): nose, left main, right main. */
+	void GetTaxiWheelPoints(const FShipNavNetState& State, TArray<FVector2D, TInlineAllocator<4>>& OutPoints) const;
+	/** Every machine: the knocked posts drawn down (AShipExteriorRoot). */
+	void ApplyKnockedEdgePosts();
+
+	bool bTakeoffCleared = false;
+	/** All wheels back on the tarmac since (grass hysteresis), -1 while a wheel is off it. */
+	double TaxiOnTarmacSince = -1.0;
+	double TaxiNextGrassBumpAt = 0.0;
+	float TaxiNextSeamOdometerM = 0.0f;
+	bool bTaxiTurnKickArmed = true;
+	int32 AppliedKnockedEdgePosts = 0;
+
+	// ---- Earth launch E4 (server; Flight/ShipNavTakeoff.cpp) ----
+	void StartTakeoffRoll(const TCHAR* Why);
+	void StepTakeoffRoll(float Dt, double Now);
+	void StepClimb(float Dt, double Now);
+	/** The climb's top (or a skip from the roll or the climb): Ascent. */
+	void FinishGroundLaunch(const TCHAR* Why);
+	/** The cabin on the roll and in the climb: the push and tilt, the seams, the shake, the sway. */
+	void UpdateLaunchFelt(float Dt, double Now);
+	/** The pilot's yoke pitch and lever now (AUTO: the caller's), and whether the pilot acts. */
+	bool ReadLaunchPilot(double Now, float& OutPitch, float& OutLever) const;
+	void SetTakeoffStep(ELaunchStep Step, const TCHAR* Why);
+
+	FShipTakeoffStats TakeoffStats;
+	float LaunchRoughness = 1.0f;
+	/** The runway centreline the roll holds (field m): through the line-up point along RunwayHeadingDeg. */
+	FVector2D RunwayOriginM = FVector2D::ZeroVector;
+	float RunwayHeadingDeg = 0.0f;
+	float TakeoffNextSeamM = 0.0f;
+	double TakeoffNextSeamAt = 0.0;
+	double TakeoffNextShudderAt = 0.0;
+	double TakeoffShakeRenewAt = 0.0;
+	float RunwayEndAlongM = 0.0f;
+
+	/** Any side: the landing gear legs (the E2G_ actors on the hull, found by mesh), folded from GetGearRetract. */
+	void UpdateLandingGear(double Now);
+	struct FTakeoffGearLeg
+	{
+		TWeakObjectPtr<AActor> Actor;
+		FQuat RestRotation = FQuat::Identity;
+		float FoldDeg = 0.0f;	// the relative roll at fully up (toward the centreline; the nose to starboard)
+	};
+	TArray<FTakeoffGearLeg> GearLegs;
+	float AppliedGearRetract = -1.0f;
+	double NextGearSearchAt = 0.0;
+	int32 GearSearches = 0;
 
 public:
 	/** Debug lines for ttm.Taxi status (any side; server adds the stats). */

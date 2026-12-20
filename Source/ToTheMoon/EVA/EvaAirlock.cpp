@@ -145,7 +145,9 @@ namespace TTMEvaAirlockLocal
 	/** Stage 9: the lever's nav mode refusal (plan section 6). */
 	FText EvaAirlockLeverNavRefusal(EShipNavMode Mode)
 	{
-		return Mode == EShipNavMode::Ascent
+		const bool bLaunching = Mode == EShipNavMode::Ascent || Mode == EShipNavMode::Taxi || Mode == EShipNavMode::TakeoffRoll
+			|| Mode == EShipNavMode::Climb;
+		return bLaunching
 			? LOCTEXT("LeverRefuseLaunch", "[Ship] Not during launch.")
 			: LOCTEXT("LeverRefuseDocked", "[Ship] Docked: please use the door like a normal airline.");
 	}
@@ -203,6 +205,12 @@ namespace TTMEvaAirlockLocal
 			return LOCTEXT("RefuseDocking", "[Ship] No cycling while we dock. Everybody in, please.");
 		case EShipNavMode::Ascent:
 			return LOCTEXT("RefuseAscent", "[Ship] No cycling while we climb. Wait for cruise.");
+		case EShipNavMode::Taxi:
+			return LOCTEXT("RefuseTaxi", "[Ship] No cycling on the taxiway: there's air out there. Use the door button like a normal person.");
+		case EShipNavMode::TakeoffRoll:
+			return LOCTEXT("RefuseTakeoffRoll", "[Ship] No cycling on the takeoff roll. Hold on to something!");
+		case EShipNavMode::Climb:
+			return LOCTEXT("RefuseClimb", "[Ship] No cycling in the climb. Wait for cruise.");
 		case EShipNavMode::Parked:
 		default:
 			return LOCTEXT("RefuseParked", "[Ship] No cycling on the pad: there's air out there. Use the door button like a normal person.");

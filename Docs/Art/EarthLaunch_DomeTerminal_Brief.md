@@ -264,3 +264,210 @@ the grass. If the deck reads too dark, the fallback is `#414550` (grey 69).
 **Re-shoot after M1:** `cockpit_taxi`, `hold_short` and `lined_up`, from the pilot seat and standing, plus the
 VisualizeHDR shot that gives E.
 
+## Review 3: E5 clouds, white-out, sky and Origin Earth (art-director, 20 Dec 2026)
+
+Renders `52_EarthSky.png` (+ `_Gray`) and `52_EarthSky_Keyframes.png`; commit a72b29b; spec in the README's "Earth launch
+E5" and `EarthSky_Keys.csv`.
+
+**Verdict: pass with three must-fixes (M1 to M3).** The puffs, the punch shell and the white-out are right. The sky's
+middle beats and the Earth seen from orbit need fixing.
+
+### What passes
+
+- **Cumulus puffs:** lumpy, flat-shaded, Starlight tops on Station Panel bases. They are lit, not emissive, and read as
+  fair-weather cumulus from the field and in the deck.
+  - Nit: in grey, the field-sky puffs sit close to the pale sky (about 230 against 215). Judge it again in game at the
+    field exposure; no change now.
+- **Punch shell:** the ship inside a lumpy white card, with every part of the ship inside it. It works as built.
+- **The R+13.5 frame:** the ship over a lumpy white cloud sea with Earth Sky edges. This is the "we're above the
+  weather" beat.
+
+### The flags
+
+- **(a) Cabin Teal for the ocean: agreed.** A teal 1960s globe is on-period, and Cabin Teal (grey 97) sits well below
+  the white clouds and the Grass land. No new cell, and the palette texture is not grown for one sphere.
+  - Nit: draw most of the land in `Grass`, some in `Canopy`, and `Fir` only in small mountain patches. `Fir` (grey 90)
+    is too close to the ocean in grey.
+- **(b) White-out only where the shell is visible (custom stencil): agreed.** This is not really a conflict. The plan's
+  own reason says "the ship's own interior never goes white (only the glass and the open-door view)". "On every
+  machine" means every player sees it, not that it covers the whole screen.
+  - The stencil does exactly that: windows, the windshield and the open rear door go white, the cabin and the crates
+    don't, and the wing through a window stays visible inside the cloud.
+  - Keep the white multiplied by `EyeAdaptationInverse` (as built), so it is the same white in the cabin and on the
+    deck.
+- **(c) Sky keys and star fade:**
+  - **The key times are agreed**: Ground 0, Climb 10, Swap 12.75, Booster 14, Dusk 19, StarsOn 20, Space 24, Cruise 34.
+  - **The star fade from R+20 to R+24 is agreed**: the plan's R+20, and "stars last".
+  - **The in-between sky colours are agreed as gradient stops, not palette colours.** These are the pale Earth Sky
+    tints, the deeper Climb zenith, the Dusk navy and lilac.
+    - They live only in the sky material and `EarthSky_Keys.csv`.
+    - They are never used on a mesh, a light or the UI.
+    - Each one sits between two palette colours in the brief's sequence: Earth Sky, Sunset Haze, Nebula Violet,
+      Deep Space.
+  - Two key fixes, M1 and M2, follow.
+
+### Must-fix (pipeline-artist: `build_sky_materials.py`, `EarthSky_Keys.csv`, re-render the keyframe sheet)
+
+- **M1. The Booster key paints a striped flag.**
+  - Today the key is horizon Earth Sky, band Sunset Haze at 0.18, zenith Earth Sky. That gives a thin blue stripe on
+    the horizon under a thick pink band (keyframe column 4; frame 5 is mostly pink). At R+13.5 to R+14 the plan wants
+    "bright blue sky above a sea of cloud".
+  - **Change the Booster key to horizon `#FFB4A2` (Sunset Haze), band `#B0D8EA`, zenith `#8ECAE6`, BandHeight 0.18.**
+    The sunset then starts as a glow on the horizon and grows into Dusk, which already has Sunset Haze at the horizon.
+- **M2. At R+24 the sky is still mostly violet, not space.**
+  - The zenith blend runs from BandHeight all the way to 1, so in the Space key Nebula Violet fills most of the sky and
+    Deep Space shows only at the very top. It reads as a nebula or a dusk, not "we're in space".
+  - **Add a `ZenithHeight` parameter**: sky = lerp(lerp(Horizon, Band, smoothstep(0, BandHeight, e)), Zenith,
+    smoothstep(BandHeight, ZenithHeight, e)).
+  - Add a `zenith_height` column with these keys:
+
+    | Key | ZenithHeight |
+    | --- | --- |
+    | Ground | 1.0 (today's look) |
+    | Climb, Swap | 0.9 |
+    | Booster | 0.8 |
+    | Dusk | 0.6 |
+    | StarsOn | 0.5 |
+    | Space, Cruise | 0.25 |
+
+  - Target at R+24: Deep Space above about 25 degrees of elevation, and a thin violet and pink band on the curve of
+    the Earth.
+- **M3. From orbit, the cloud sea reads as cracked plates, not clouds.**
+  - The rafts are thick, with steep dark sides. In grey they read as broken crust or ice floes, and they hide the
+    launch continent (frame 8).
+  - Fixes:
+    - **Thin the rafts** to at most 0.08 m proud on the r 10 m sphere.
+    - **Slope the raft sides** (no vertical walls).
+    - **Keep the dense sea only within 30 degrees of the launch point.** That is all the R+13.5 camera sees: 4.5 m
+      above an r 35 m Earth, its horizon is 28 degrees out. Elsewhere, use loose bands.
+  - Target from orbit: about 55% ocean, 20% land and at most 30% cloud on the visible disc. The green coast of the
+    launch continent should show beside its cloud cap.
+
+### Nits
+
+- **N1.** The Earth Sky rim light washes the whole disc (the ocean reads about 170-190 in grey). Try RimStrength 0.5,
+  so the rim is a glow on the limb and the clouds pop against the ocean. Tune in game (editor-operator), since the
+  cabin exposure changes it.
+- **N2.** The stars are not multiplied by `EyeAdaptationInverse`. They are white dots either way, so leave them unless
+  they bloom in the cabin.
+
+**Re-render after the fixes:** the keyframe sheet, frames 5, 6 and 8, and their `_Gray` versions.
+
+## Review 4 (in game): E5 sky, white-out and Origin Earth, `Saved/Shots/EarthE3/` (art-director, 20 Dec 2026)
+
+**Verdict: the white-out and the field sky pass. There is one must-fix: space reads cream, not Deep Space.** The washed-out
+Earth is most likely the same fault, so it is judged again after M1.
+
+### What passes
+
+- **White-out (`whiteout2`, `whiteout2_cabin`, `whiteout_off`):**
+  - the windshield goes a warm cloud white;
+  - the cabin, the Hull Status Board and the crew seats stay untouched;
+  - it switches off clean.
+  This is the plan's "only the glass and the open-door view". Flag (b) holds in game.
+- **Cockpit greys (mid-taxi, now):**
+
+  | Surface | Now | Target | Verdict |
+  | --- | --- | --- | --- |
+  | Tarmac | 131 | 95-130 | On the edge, accepted |
+  | Horizon sky | 194 | 190-220 | Pass |
+  | Overhead sky | 180 | under 190 | Pass: a deeper blue overhead is right |
+  | Grass | 205 | 150-200 | 5 over, accepted as the sunny mood |
+
+  No change. The Review 2 exposure work holds.
+- **The Hull Status Board from the pilot seat (`cockpit_gate`, `cockpit_taxi`):** it sits above the pilot's pane, and
+  the middle of the glass, the blue line and the tower are clear. Review 2's check is closed; no move.
+- **Field sky from the gate:** Earth Sky with white puffs and a pale horizon, on-style. Only the cloud count is wrong
+  (below).
+
+### Cloud deck over the gate: agreed
+
+Move the deck to where the ship punches it on the climb (physics-netcode's point). Over the field keep **6-10 high puffs
+at the top of the scale range (2.5-3.6)**, spread round the horizon so any gate view shows 3-6 of them. They should be
+a few big fair-weather clouds, not overhead popcorn. Owner: editor-operator. No art change.
+
+### Must-fix
+
+**M1. Space reads cream (about 149, 131, 97), not Deep Space, in Cruise and docked.**
+
+The fault is in the level, not in E5's art, but it is a must-fix for E5: the swap is meant to leave the field behind,
+and every space rule (the rock rim bands, the Earth disc, the stars) assumes a Deep Space background. It shows in the
+E1 T+4 shot and with the field exposure volume off, so it came in with E1. That points at the field's lighting
+actors staying on in space.
+
+- **Prime suspect: the field's `ExponentialHeightFog`.**
+  - Its sun inscattering is warm Starlight. At the cabin's space exposure (about EV100 -4), it lifts a dark starfield
+    to tan.
+  - This is the same fault as the old Gotcha, where the fog tinted the starfield blue. The old fog was tagged to hide
+    in space; the field's fog is new.
+  - `FogCutoffDistance` doesn't help, because the starfield is only 75 m away.
+- **Test, in order (editor-operator, in Cruise, from the pilot seat):**
+  1. `ShowFlag.Fog 0`. If the background turns dark navy, the fog is the fault.
+  2. If not, hide `M_Windshield_Glass` for one shot. If that clears it, the glass sheen is being lifted by the space
+     exposure: pipeline-artist multiplies the glass's lit colour by `EyeAdaptationInverse`, as the lamps do.
+  3. If neither clears it, read the EV with `ShowFlag.VisualizeHDR 1` and send it to me.
+- **Fix for the fog case (editor-operator):** tag the field's `ExponentialHeightFog`, and the field's `SkyLight` and
+  field sun if they are field-only, `ShipExterior_Ground`, so the swap at R+12.75 hides them with the rest of the
+  field.
+  - If the swap only hides static meshes, physics-netcode extends it to fog and light components (set visibility off
+    and back on with the layer).
+  - Check the depot level too (`space_ppvoff` was docked there).
+- **Target:** the background through the windshield at most 40 grey with a navy hue. `M_Starfield`'s
+  `SpaceColour x EyeAdaptationInverse` puts it on `#14172E` (about 20, 23, 46) when nothing sits in front of it.
+
+### Origin Earth: judge again after M1
+
+At RimStrength 1.0 and 0.5 the disc reads almost the same (centre 252, 250, 245, clipped). A rim change that does
+nothing means something else is washing the disc, most likely the same fog and exposure. Keep **RimStrength 0.5** for
+now (Review 3, N1). After M1:
+
+- re-shoot `earth_rim05` and `earth_rim10` from the same seat;
+- target: the ocean facets 90-140 grey, the clouds 220-245, the rim a band on the limb only.
+
+If the disc still clips with the fog gone, pipeline-artist tunes `MI_Palette_Planet` against those targets.
+
+### Nits
+
+- **N1.** Give the gate puffs the same fixed exposure the field sky gets, so they don't bloom when the meter swings. No
+  action unless they flicker in the move.
+
+**Re-shoot after M1:** `earth_rim05`, `earth_rim10`, a Cruise windshield shot without the Earth, and one docked at the
+depot.
+
+## Review 5 (in game, for E6): `Saved/Shots/EarthE5/` and `EarthE4/` at c9c0b9b (art-director, 20 Dec 2026)
+
+**Verdict: pass for E6, with one small must-fix.**
+
+What passes:
+- **Space through the glass:** navy, grey 25 in Cruise and 27 docked. Review 4's M1 is closed.
+- **The Origin Earth from Cruise:** reads as Earth, with teal ocean, green land and white cloud.
+- **The gear down at the gate:** twin nose wheels and mains, sturdy and 60s.
+- **The pilot-seat taxi and gate views:** in band.
+
+**Must-fix (pipeline-artist, `M_Windshield_Glass`):**
+- **G1. The glint strips are too strong now that the glass is unlit.** The two diagonal strips on the port pane read as
+  solid cream planks over space (about 153 grey, `e5_1P_space_glass`). Keep the 60s glint motif, but scale the strips
+  to at most 60 grey over space (about 15% strength). The clear glass must stay at space's 25-27.
+
+**Nice-to-have (E6 if time, else later):**
+- **Gear up: no wheel wells.** Don't cut wells into the hull. When the retract finishes, hide the legs and wheels and
+  close the slate gear doors flush. The owner of the retract code adds the hide; pipeline-artist adds door-closed
+  poses if the doors don't already close. The nose wheel sitting sideways (`e4_D_gear_up_r2`) only shows in the
+  gear-up pose, so hiding it settles that too. Gear down is correct; don't touch it.
+- **High puffs over the field: keep 6-10, not more.**
+  - Reading small at 3-4 km is right for fair-weather cloud from the ground.
+  - 0-1 on the terminal side is fine (it's the sunny side).
+  - The deck down the runway reads as one tight popcorn clump from the gate. If it's cheap, spread it wider across the
+    climb line (about +-1.5 km sideways) at scale 3.0-3.6, so it reads as a layer (editor-operator).
+- **Tarmac sheen: no longer wanted.**
+  - The far runway's lift to about 150 grey at a grazing angle reads as distance haze, and it helps depth.
+  - The near tarmac and the taxiway are in band, and the blue line reads.
+  - Tarmac stays at 0.8, inside the roughness bands. The overhead sky at 162 from the seat stays too: a deeper blue
+    framed by the roof is fine.
+- **R+13.5 Earth:** at that range the cloud cap is flat cream cut-outs. That's fine for a two-second view under the
+  booster shake; no change.
+
+**Decided by Jake: a bigger Hull-O-Vision monitor with a clear feed (no amber, no scanlines) and a glare-shield trim**
+(pipeline-artist). This overrides ArtStyle's "CRT screens are amber" for the Hull-O-Vision feed only; the radar
+scope stays amber. ArtStyle needs that one line (art-director, next ArtStyle commit). I'll review it when the renders come.
+

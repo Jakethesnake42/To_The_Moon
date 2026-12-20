@@ -1,0 +1,9 @@
+M_Toon_Master: RimLight switch already in place
+MI_Palette_Planet: RimLight True, RimStrength 1.0
+SM_CloudPuff_01: size 6679 x 4578 x 1863 cm, slots 1 (MI_Palette), collision prims 0
+SM_CloudPuff_02: size 5556 x 4199 x 1475 cm, slots 1 (MI_Palette), collision prims 0
+SM_CloudPuff_03: size 6046 x 5420 x 2293 cm, slots 1 (MI_Palette), collision prims 0
+SM_CloudPuff_04: size 5250 x 2941 x 1198 cm, slots 1 (MI_Palette), collision prims 0
+SM_Cloud_PunchShell: size 3423 x 2206 x 2228 cm, slots 1 (MI_Palette), collision prims 0
+SM_Origin_CloudSea: size 1933 x 1955 x 2006 cm, slots 1 (MI_Palette), collision prims 0
+SM_Origin_Earth: size 2000 x 2000 x 2000 cm, slots 1 (MI_Palette_Planet), collision prims 0

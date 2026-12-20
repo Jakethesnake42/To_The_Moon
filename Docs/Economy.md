@@ -3008,7 +3008,7 @@ rather than C++ defaults.
 (20 Dec 2026).** No new pay. Every run type launches from Gate 3 on Gibby Field, so every run type gets the fees and
 the extra minutes.
 
-### The fees (`Data/Milestone3_Economy.csv`, new Taxi rows; category Other)
+### The fees (`Data/Milestone3_Economy.csv`, new Taxi rows; category Consequences, "Checklist consequences" on the statement)
 
 | Row | Plan | Set | Why |
 | --- | --- | --- | --- |
@@ -3117,7 +3117,7 @@ gameplay-coder (E3):
 - Four new values, read from these rows: `MowedInfieldFee` 50 (once a run), `RunwayFurnitureFeePerPost` 40 and
   `RunwayFurnitureMaxPosts` 3, `RunwayIncursionFee` 150 (once a run). They sit naturally on `FPreflightConsequenceFees`
   (the launch sequence's fee struct) or a new taxi struct; the row names are what the CSV keeps.
-- Ledger lines "Mowed the infield", "Runway furniture" (x posts, capped), "Runway incursion". Use category **Other**
+- Ledger lines "Mowed the infield", "Runway furniture" (x posts, capped), "Runway incursion". Use category **Consequences** (shown as "Checklist consequences"; was Other, changed 20 Dec 2026 to clear the "recorded without a category" warning)
   (no enum change). Server side, like every fee.
 - `GroundCrewShuttleFee` stays 200 per player. The E1 note in the plan says the shipped value is 100; it is 200
   (`LaunchSequenceTypes.h`).

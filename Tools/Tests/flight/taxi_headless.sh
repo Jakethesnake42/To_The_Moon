@@ -2,7 +2,7 @@
 # Headless Earth launch taxi test, physics-netcode (E1): runs ttm.TaxiTest (Source/ToTheMoon/Flight/TaxiTest.cpp) for each
 # case at each fixed step rate in its own -game -nullrhi listen-server process on Lvl_CargoRun and prints a table.
 # The editor must be CLOSED (the Editor DLLs). Usage:
-#   bash Tools/Tests/flight/taxi_headless.sh [cases...]     default: auto drive swerve skip launch launchnow stray uturn tap end90 idle
+#   bash Tools/Tests/flight/taxi_headless.sh [cases...]     default: auto drive swerve skip launch launchnow stray uturn tap end90 idle hold incursion grass
 #   RATES="30 60 120"  the fixed step rates (default all three)
 #   JOBS=3  processes at once
 #   OUT=<dir>  where the logs go (default Saved/TaxiTest); each process logs to $OUT/taxi_<case>_<rate>.log
@@ -13,7 +13,7 @@ EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.e
 OUT="${OUT:-$ROOT/Saved/TaxiTest}"
 JOBS="${JOBS:-3}"
 RATES="${RATES:-30 60 120}"
-CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(auto drive swerve skip launch launchnow stray uturn tap end90 idle)
+CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(auto drive swerve skip launch launchnow stray uturn tap end90 idle hold incursion grass laterotate stall lateauto latehard overrun fast83 fast87 cruise0)
 mkdir -p "$OUT"
 
 run_case() {

@@ -29,7 +29,7 @@ class UTextureRenderTarget2D;
  *    5 NOSE in Flight while junk blinds the pilot's glass (F7a; the monitor stays on then too); else 1 DOOR. Re-picked AutoPickHz times a second, each pick held at least AutoHoldSeconds. A camera sees someone inside
  *    its view and nearer than SeeRangeCm. A channel change (or a knob turn) rolls the picture (Roll 0 to 1 in RollSeconds).
  *  - The feed: one SceneCaptureComponent2D, moved to the chosen camera's Lens before each capture, into RT_HullCam
- *    (160 x 120, from the screen material's Feed parameter), by hand at CaptureHz, only while the screen is on and the
+ *    (512 x 384, from the screen material's Feed parameter), by hand at CaptureHz, only while the screen is on and the
  *    local player is within CockpitRangeCm of the monitor (so in practice one or two machines capture).
  *  - M_HullCamScreen (material slot 1 of SM_FlightDeck_HullCamMonitor) gets Channel (the knob: 0 AUTO .. 5 NOSE),
  *    PowerOn and Roll through a dynamic instance.
@@ -141,7 +141,7 @@ protected:
 	float SeeRangeCm = 3000.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hull Camera|Tuning", meta = (ClampMin = "1", ClampMax = "60"))
-	float CaptureHz = 10.0f;
+	float CaptureHz = 24.0f;
 
 	/** The feed's fixed exposure (EV). Measured in PIE: with this manual setup a MORE NEGATIVE value gives a BRIGHTER feed (the levels use -1). No physical camera. The sunlit
 	 *  cream hull should keep its shading and a walker read against it; tune with HullCamExposure <ev> in PIE. */

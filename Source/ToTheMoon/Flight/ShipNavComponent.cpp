@@ -60,6 +60,8 @@ namespace TTMShipNavLocal
 		case EShipNavMode::Docking:	return TEXT("Docking");
 		case EShipNavMode::Docked:	return TEXT("Docked");
 		case EShipNavMode::Taxi:	return TEXT("Taxi");
+		case EShipNavMode::TakeoffRoll:	return TEXT("TakeoffRoll");
+		case EShipNavMode::Climb:	return TEXT("Climb");
 		default:					return TEXT("?");
 		}
 	}
@@ -78,7 +80,8 @@ namespace TTMShipNavLocal
 			&& A.Attitude.Equals(B.Attitude, 0.0) && A.Throttle == B.Throttle && A.ThrottleLever == B.ThrottleLever
 			&& A.YokePitch == B.YokePitch && A.YokeYaw == B.YokeYaw && A.YokeRoll == B.YokeRoll && A.FuelPercent == B.FuelPercent
 			&& A.GroundX == B.GroundX && A.GroundY == B.GroundY && A.GroundHeadingDeg == B.GroundHeadingDeg
-			&& A.NoseWheelDeg == B.NoseWheelDeg && A.TaxiBrake == B.TaxiBrake;
+			&& A.NoseWheelDeg == B.NoseWheelDeg && A.TaxiBrake == B.TaxiBrake && A.bOnGrass == B.bOnGrass
+			&& A.AltitudeM == B.AltitudeM;
 	}
 }
 
@@ -109,6 +112,7 @@ void UShipNavComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(UShipNavComponent, DockOperatorPawn);
 	DOREPLIFETIME(UShipNavComponent, LastDockContact);
 	DOREPLIFETIME(UShipNavComponent, FlyDamage);
+	DOREPLIFETIME(UShipNavComponent, KnockedEdgePosts);
 }
 
 void UShipNavComponent::BeginPlay()
@@ -231,6 +235,8 @@ void UShipNavComponent::ResetForNewMission()
 	LegInfo.LegSeconds = 0.0f;
 	LegInfo.LegEndServerTime = 0.0;
 	LegInfo.DockDistance = 0.0f;
+	LegInfo.AscentStartServerTime = 0.0;
+	LegInfo.bAscentFromClimb = false;
 
 	PilotInput = FShipPilotInput();
 	PilotInputServerTime = -1.0;
@@ -250,6 +256,15 @@ void UShipNavComponent::ResetForNewMission()
 	bTaxiTakeoverHold = false;
 	TaxiTakeoverAt = -1.0;
 	TaxiTakeoverWheelDeg = 0.0f;
+	bTakeoffCleared = false;
+	TakeoffStats = FShipTakeoffStats();
+	LaunchRoughness = 1.0f;
+	if (KnockedEdgePosts.Num() > 0)
+	{
+		// A new mission: the ground crew stand the posts up again
+		KnockedEdgePosts.Reset();
+		ApplyKnockedEdgePosts();
+	}
 	StopScriptedRoll(TEXT("mission reset"));
 	ResetDockingState();
 	ResetFlyDamageState();
@@ -275,19 +290,21 @@ void UShipNavComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase
 	case EMissionPhase::None:
 	case EMissionPhase::Boarding:
 	case EMissionPhase::PreflightChecks:
-		if (Sim.Mode != EShipNavMode::Parked)
+		// Anything left of a flight (MissionStart has just reset all of this when a new mission's Boarding comes here, so a
+		// fresh mission is not reset twice: that would roll the drift bias again)
+		if (Sim.Mode != EShipNavMode::Parked || Sim.HasGroundPose() || Sim.Distance != 0.0f || LegInfo.AscentStartServerTime > 0.0
+			|| bTakeoffCleared || LaunchRoughness != 1.0f || KnockedEdgePosts.Num() > 0 || TaxiStats.StartServerTime >= 0.0
+			|| TakeoffStats.StartServerTime >= 0.0)
 		{
-			// Only a debug jump backwards gets here: back on the pad
-			const uint8 Snap = Sim.SnapCount + 1;
+			// Only a debug jump backwards gets here (MissionJump Boarding after Cruise): back on the pad as at MissionStart,
+			// so nothing of the abandoned flight carries into the next one (the Ascent clock, the takeoff clearance, the
+			// taxi and takeoff stats, a gyro-off run's rough roll, the knocked edge posts). The fuel is kept: a jump is not
+			// a refuel.
+			UE_LOG(LogShipNav, Log, TEXT("[Nav] %s -> Parked (jumped back to phase %d): the full mission-start reset, fuel kept at %.0f%%."),
+				TTMShipNavLocal::NavModeName(Sim.Mode), static_cast<int32>(NewPhase), Sim.FuelPercent);
 			const float Fuel = Sim.FuelPercent;
-			const uint8 Bumps = Sim.WallBumpCount;
-			Sim = FShipNavNetState();
-			Sim.SnapCount = Snap;
-			Sim.WallBumpCount = Bumps;
+			ResetForNewMission();
 			Sim.FuelPercent = Fuel;
-			LegInfo.bLegActive = false;
-			LegInfo.DockDistance = 0.0f; // no leg: the exterior hides the destination again
-			EnterMode(EShipNavMode::Parked, TEXT("back on the pad"));
 		}
 		break;
 
@@ -298,7 +315,7 @@ void UShipNavComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase
 		{
 			StartTaxi(TEXT("Launch: off-block"));
 		}
-		else if (Sim.Mode != EShipNavMode::Taxi)
+		else if (!Sim.IsGroundLaunchMode())
 		{
 			EnterMode(EShipNavMode::Ascent, bSkipGroundPending ? TEXT("Launch, ground skipped") : TEXT("Launch"));
 		}
@@ -347,11 +364,20 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 			TTMShipNavLocal::NavModeName(Sim.Mode), TTMShipNavLocal::NavModeName(NewMode), Why, Sim.Distance, Sim.Speed);
 	}
 
-	// A debug jump into flight skips the climb: start at AUTO speed
-	if ((NewMode == EShipNavMode::Flight) && (Sim.Mode == EShipNavMode::Parked || Sim.Mode == EShipNavMode::Docked || Sim.Mode == EShipNavMode::Taxi))
+	// A debug jump into flight skips the climb: start at AUTO speed (E4: from the roll or the climb too, level, not at the
+	// climb's 450 m/s with the nose 25 deg up)
+	if ((NewMode == EShipNavMode::Flight) && (Sim.Mode == EShipNavMode::Parked || Sim.Mode == EShipNavMode::Docked || Sim.Mode == EShipNavMode::Taxi
+		|| Sim.Mode == EShipNavMode::TakeoffRoll || Sim.Mode == EShipNavMode::Climb))
 	{
 		Sim.Speed = ActiveTuning.AutoCruiseSpeedMs;
 		Sim.Throttle = Sim.ThrottleLever = GetAutoThrottle();
+		if (Sim.Mode == EShipNavMode::TakeoffRoll || Sim.Mode == EShipNavMode::Climb)
+		{
+			Sim.Attitude = FRotator::ZeroRotator;
+			Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
+			Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
+			TakeoffStats.bStalling = false;
+		}
 	}
 	// F7: a debug jump back into flight from the docking or the dock (tail-first): nose forward again, at once
 	if (NewMode == EShipNavMode::Flight && (Sim.Mode == EShipNavMode::Docking || Sim.Mode == EShipNavMode::Docked)
@@ -377,6 +403,12 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 	{
 		Sim.Throttle = GetAutoThrottle();
 	}
+	// Earth launch E5: the sky after the swap and the booster's delay count from here (replicated with the leg info)
+	if (NewMode == EShipNavMode::Ascent && Sim.Mode != EShipNavMode::Ascent)
+	{
+		LegInfo.AscentStartServerTime = GetServerNow();
+		LegInfo.bAscentFromClimb = Sim.Mode == EShipNavMode::Climb;
+	}
 	// The scripted roll only runs in Flight
 	if (NewMode != EShipNavMode::Flight)
 	{
@@ -386,7 +418,9 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 	// AUTO can only be off in Flight, (F7) the docking approach and (E1) the taxi: every other mode (the climb, the pad, the
 	// dock) puts it back on. Entering Docking keeps the pilot's choice: if AUTO is off the pilot flies the approach. The taxi
 	// starts on AUTO (the pilot takes over with the yoke).
-	if (NewMode != EShipNavMode::Flight && NewMode != EShipNavMode::Docking && !bAutoWanted)
+	// E4: the roll and the climb keep the pilot's choice too (whoever taxied her flies her off)
+	if (NewMode != EShipNavMode::Flight && NewMode != EShipNavMode::Docking && NewMode != EShipNavMode::TakeoffRoll
+		&& NewMode != EShipNavMode::Climb && !bAutoWanted)
 	{
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] AUTO back on for %s."), TTMShipNavLocal::NavModeName(NewMode));
 		bAutoWanted = true;
@@ -640,6 +674,11 @@ FText UShipNavComponent::GetAutopilotLockedMessage() const
 		return NSLOCTEXT("ShipNav", "AutoLockedDocking", "[Ship] AUTO has the turnaround. The docking station backs her in.");
 	case EShipNavMode::Docked:
 		return NSLOCTEXT("ShipNav", "AutoLockedDocked", "[Ship] AUTO stays on while we're docked.");
+	case EShipNavMode::Taxi:
+	case EShipNavMode::TakeoffRoll:
+	case EShipNavMode::Climb:
+		// Earth launch: AUTO took the ground or the climb for good (a backstop, the late rotate)
+		return NSLOCTEXT("ShipNav", "AutoLockedTakeoff", "[Ship] AUTO has her now. Sit back and enjoy the takeoff.");
 	case EShipNavMode::Parked:
 	default:
 		return NSLOCTEXT("ShipNav", "AutoLockedParked", "[Ship] AUTO stays on until we're in flight.");
@@ -657,6 +696,13 @@ void UShipNavComponent::ReceivePilotInput(APlayerController* From, const FShipPi
 	if (!Pawn || Pawn != PilotPawn)
 	{
 		UE_LOG(LogShipNav, Verbose, TEXT("[Nav] Pilot input from %s ignored: not the seated pilot."), *GetNameSafe(From->PlayerState));
+		return;
+	}
+	if (bDebugInputHeld)
+	{
+		// NavInput holds the controls until NavInput off (or the pilot leaves): a seated pilot's own packets (the seat sends
+		// its lever every frame, still at AUTO's 50 % after AUTO off) must not take them back, or "NavInput 0 0 0 0" in Cruise
+		// kept the ship at AUTO speed and the leg ended on time (E6 EVA test)
 		return;
 	}
 
@@ -723,6 +769,15 @@ void UShipNavComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 
 	UpdateRenderState(DeltaTime);
 	UpdateRenderFelt();
+
+	// Earth launch E3: knocked edge posts that came before the field was gathered
+	if (AppliedKnockedEdgePosts != KnockedEdgePosts.Num())
+	{
+		ApplyKnockedEdgePosts();
+	}
+
+	// Earth launch E4: the landing gear folds with the replicated altitude (every machine)
+	UpdateLandingGear(GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0);
 }
 
 float UShipNavComponent::GetAutoThrottle() const
@@ -759,6 +814,12 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 		break;
 	case EShipNavMode::Taxi:
 		StepTaxi(Dt, Now);
+		break;
+	case EShipNavMode::TakeoffRoll:
+		StepTakeoffRoll(Dt, Now);
+		break;
+	case EShipNavMode::Climb:
+		StepClimb(Dt, Now);
 		break;
 	case EShipNavMode::Parked:
 	case EShipNavMode::Docked:
@@ -841,8 +902,11 @@ void UShipNavComponent::StepAscent(float Dt)
 	Sim.Speed += (T.AutoCruiseSpeedMs - Sim.Speed) * TTMShipNavLocal::ApproachExp(Dt, T.LaunchSpeedResponseSeconds);
 	Sim.Distance += Sim.Speed * Dt;
 	Sim.Lateral = Sim.Vertical = 0.0f;
-	Sim.Attitude = FRotator::ZeroRotator;
-	Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
+	// Earth launch E4: the climb's nose-up eases off (about 2 s) instead of snapping level; otherwise level
+	const float Pitch = static_cast<float>(Sim.Attitude.Pitch) * (1.0f - TTMShipNavLocal::ApproachExp(Dt, 2.0f));
+	Sim.PitchRate = FMath::Abs(Pitch) > 0.01f ? (Pitch - static_cast<float>(Sim.Attitude.Pitch)) / FMath::Max(Dt, KINDA_SMALL_NUMBER) : 0.0f;
+	Sim.Attitude = FRotator(FMath::Abs(Pitch) > 0.01f ? Pitch : 0.0f, 0.0f, 0.0f);
+	Sim.YawRate = Sim.RollRate = 0.0f;
 	Sim.Throttle = Sim.ThrottleLever = 1.0f;
 	Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
 
@@ -1288,6 +1352,11 @@ bool UShipNavComponent::IsFeltAllowedAnySide(const FShipNavNetState& State) cons
 	// turnaround and the back-in are gentle (only a bump is felt, as a kick).
 	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
 	const bool bFlying = State.Mode == EShipNavMode::Flight || (State.Mode == EShipNavMode::Docking && State.DockPhase == EShipDockPhase::Approach);
+	// Earth launch E4: the roll and the climb (exterior Ground): the launch push and the nose-up tilt
+	if (State.Mode == EShipNavMode::TakeoffRoll || State.Mode == EShipNavMode::Climb)
+	{
+		return true;
+	}
 	return bFlying && !ScriptedRoll.bActive && (!Launch || Launch->IsExteriorSpace());
 }
 
@@ -1299,6 +1368,10 @@ void UShipNavComponent::UpdateFeltMotion(double Now)
 
 	// The same felt push every machine works out from its render state (bank tilt downhill, throttle fore/aft); the
 	// attitude and speed model are smooth already, so no extra filtering
+	if (Sim.IsGroundLaunchMode())
+	{
+		return;	// Earth launch E3/E4: the ground launch feels its own (UpdateTaxiFelt, UpdateLaunchFelt, in their steps)
+	}
 	const bool bAllowed = IsKickAllowed() && IsFeltAllowedAnySide(Sim);
 	const FShipFeltSample Sample = bAllowed ? ComputeShipFeltSample(Sim, T) : FShipFeltSample();
 	FeltPushShip = Sample.PushShipCmS2;
@@ -1929,6 +2002,7 @@ void UShipNavComponent::RunDebugCommand(APlayerController* From, const FString& 
 			{
 				SetPilot(From->GetPawn());
 			}
+			bDebugInputHeld = false;	// a held input is replaced by the new one (ReceivePilotInput skips packets while held)
 			ReceivePilotInput(From, Input);
 			bDebugInputHeld = PilotPawn != nullptr && From && PilotPawn == From->GetPawn();
 			OutLines.Add(bDebugInputHeld ? FString::Printf(TEXT("holding yoke P %.2f Y %.2f R %.2f, throttle %.2f (AUTO %s)."),

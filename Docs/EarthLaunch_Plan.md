@@ -386,16 +386,263 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   [physics-netcode: felt motion; gameplay-coder: clearance, fees, lamps, PA lines; economy-designer: fees]
   **Fee numbers for the E3 build (economy, 20 Dec 2026; rows in `Data/Milestone3_Economy.csv`):** `MowedInfieldFee` 50
   once, `RunwayFurnitureFeePerPost` 40 with `RunwayFurnitureMaxPosts` 3, `RunwayIncursionFee` 150 once; category Other.
-  Not built yet.
+  The four fees are fields on `FPreflightConsequenceFees`, set on the run's template.
+  **E3 gameplay code, as built (gameplay-coder, 20 Dec 2026).** `UGibbyGroundComponent` on the game state
+  (`Preflight/GibbyGroundComponent.h/.cpp`).
+  - **Server.** It listens to the nav's `OnTaxiEvent`.
+    - **Stopped at the bar:** it clears the ship 3-8 s later (`SetTakeoffClearance(true)` plus the radio line).
+    - **Crossed the bar uncleared:** "Runway incursion" (150) once, and the scolding.
+    - **First wheel on the grass:** "Mowed the infield" (50) once a run.
+    - **Each edge post:** "Runway furniture: edge post N" (40), at most 3 billed; every hit gets a line.
+    - **Fees:** all are billed in phase Launch, category Other.
+    - **Stray hold:** it polls `GetTaxiStats().StrayHoldCount` at 2 Hz. No nav event was needed.
+  - **Replicated.** The `bCleared` and `bIncursion` flags, plus a PA counter and the last line, so every machine plays each line once. Late joiners hear nothing old.
+  - **Every machine.** The stop bar meshes are found by mesh name or by actor tag:
+    - `SM_Field_StopBar` (tag `StopBarRed`) is shown until cleared;
+    - `SM_Field_StopBar_Clear` (tag `StopBarGreen`) is shown after;
+    - `SM_Field_StopBar_SignLamps` (tag `StopBarBlink`) blinks at 0.8 s while red.
+
+    This sets component visibility, so the exterior switch's actor hiding still wins in space.
+  - **Debug.** `ttm.GibbyGround [status|clear]`; `clear` is the plan's `TaxiClear`.
+  - **Review fixes (20 Dec 2026).**
+    - **The nav's backstop clearance.** It is mirrored from `HasTakeoffClearance()`: the bar goes green and the whole crew hears "Oh, go on then: cleared for takeoff".
+    - **PA lines.** They replicate as a ring of the last 4 lines with a sequence number. Each machine shows every line it missed, oldest first, 3.2 s apart.
+    - **Late joiners.** A joiner takes its first update as the baseline and never hears old lines.
+    - **The stray-hold line.** It plays at most once per 30 s (`StrayHoldPACooldownSeconds`).
+  - **[Claude, 20 Dec 2026] AUTO can pay taxi fees.** If AUTO, after a pilot's swerve, drives back across grass or posts on its way to the line, the fees stand: the pilot caused them.
+  - **E3 editor round fixes (gameplay-coder, 20 Dec 2026).**
+    - **The cockpit radio** skips the docking station and the crew jump seats (they are APilotSeats too), so only the pilot's and copilot's seats count.
+    - **[Claude, 20 Dec 2026] Standing passengers on the ground.** From off-block to the takeoff, grass bumps, seam ticks and the roll and climb rattle (gyro on) never make anyone stumble. Only a hard brake or turn does: a Sway at the hard-stop level (`GroundStumbleMinSwayStrength` 1), or a Kick of 0.5 or more. Each passenger stumbles at most once per `GroundStumbleCooldownSeconds` (3 s). Before this, the grass drained 4 passengers from Uneasy 47 to Furious 0 in 60 s.
+    - **AUTO overrun** (CrossedHoldShort index 2, provisional until physics-netcode confirms): no incursion fee. Gibby says "Bit of a skid past the bar there. We'll let that one slide."
+    - **Edge posts:** the log and the fee now give the same 1-based number.
+  - **[Claude, 20 Dec 2026] The clearance radio line is heard only in the cockpit.** That means the seated pilot, and anyone within 6 m of a flight-deck seat (`CockpitRadioRadiusCm`). Everyone sees the bar turn green. On a solo run the Next step line says "CLEARED"; in co-op it does not, so the copilot gets to call it. Every other line plays for the whole crew.
+  - **[Claude, 20 Dec 2026] Passengers on the ground.** From off-block to the takeoff, a `Kick` impulse weaker than `ThrowMinJoltStrength` (0.5) is ignored: grass bumps and seam ticks are only a rattle. A stronger kick (a hard turn kick) throws unbelted seated passengers and may knock standing ones over. A throw counts for SEAT BELTS ("Passenger thrown from seat") as a launch throw does. A hard brake or turn push (`Sway`) makes standing passengers stumble, as in flight.
+  - **[Claude, 20 Dec 2026] Next step lines.** HoldShort:
+    - for the pilot: "Hold short at the red bar until Gibby Ground clears you...";
+    - for the others: "Holding short for Gibby Ground's clearance: listen to the cockpit radio and call it out".
+
+    LineUp:
+    - for the pilot, flying by hand: "Line up on the runway centreline and stop...";
+    - otherwise: "Lining up on runway 27. Hold on to anything loose!"
+
+  **E3 nav side, as built (physics-netcode, 20 Dec 2026).** Server sim in `Flight/ShipNavTaxi.cpp`; knobs in `FShipTaxiTuning`.
+  - **Interface.** `OnTaxiEvent(ETaxiEvent, Index)` (server): EnteredGrass, LeftGrass, HitEdgePost(post), StoppedAtHoldShort,
+    CrossedHoldShort(1 cleared, 0 incursion), LinedUp. `GetTaxiAlongM`, `GetHoldShortAlongM`, `IsOnGrass` (any side);
+    `SetTakeoffClearance`, `HasTakeoffClearance`, `IsHoldingShort` (server); `GetKnockedEdgePosts` (replicated). The nav sets
+    the launch step HoldShort (stopped at the bar) and LineUp (past it).
+  - **Hold short.** Uncleared, AUTO stops the nose wheel `HoldShortAutoGapM` (1 m) before the bar (it lands about 0.5 m
+    short) and waits. Stopped (under 0.3 m/s) within `HoldShortStopWindowM` (15 m) of the bar uncleared = StoppedAtHoldShort,
+    once per taxi. No tower (no `UGibbyGroundComponent` on the game state): the nav clears itself 3 s later; the backstop clears it too.
+    **[Claude, 20 Dec 2026] AUTO always stops at the bar if it physically can:** back on late (the 2P overrun: off the
+    grass at full throttle, AUTO on about 13-18 m short), it brakes as hard as it takes, up to the full brake (3 m/s^2;
+    the cabin feels it and loose things get the hard-stop kick). If even that can't stop it, the crossing is
+    `CrossedHoldShort` **2 (AUTO overrun: no incursion fee, a mild Gibby line)**; AUTO stops as soon as it can past the
+    bar, waits 3 s (or the clearance, or the pilot's yoke), then lines up.
+    **[Claude, 20 Dec 2026, E4 2P fix]** Between the two, AUTO brakes firmly (up to 1.26 m/s^2, under the line the cabin
+    feels) as soon as the gentle profile can't make its stop point, so an early takeover reaches the bar slowly. The hard
+    stop stays at the pilot's own full brake (3 m/s^2): AUTO never out-brakes the pilot. On at 8.3-8.7 m/s 10 m out
+    (v^2/6 = 11.5-12.6 m), no brake stops her: index 2, stopped 1.5-2.6 m past the bar (headless fast83 / fast87).
+    **[Coordinator design call, 20 Dec 2026]** Keep the 3 m/s^2 cap: a takeover at top speed about 10 m out may end as
+    an index 2 overrun under 3 m, with no fee.
+  - **Grass.** Any wheel (nose, either main at +-1.95 m) off `AShipExteriorRoot::TarmacRectsM` (E2 apron, taxiway A,
+    runway 27). Speed bogs to `GrassMaxSpeedMs` 5 at `GrassDecelMs2` 2; LeftGrass after 0.5 s all on the tarmac. The
+    `bOnGrass` bit rides in the nav snapshot.
+  - **Edge posts.** A wheel within `EdgePostHitRadiusM` 1.2 m: once per post per mission, replicated `KnockedEdgePosts`,
+    every machine swaps to `SM_Field_EdgePost_Down` (gray box: the post turns red). Stood up again at the mission reset.
+  - **Felt motion on the ground.** The ground's acceleration (braking, turns) through `SetNavFeltMotion` x
+    `GroundFeltScale` 1 (AUTO capped under CalmG: it moves nothing). A hard turn or stop over `TurnKickG` 0.22 by the
+    pilot: one `KickAllLoose` (45-60 cm/s, Kick strength 0.56-0.75: throws the unbelted). Seam camera ticks every
+    `SeamSpacingM` 12 (`SeamJolt` 0.12); grass bumps every ~`GrassBumpSeconds` 0.7 (vertical `GrassBumpKickCmS` 25,
+    strength 0). Standing passengers sway over `PassengerSwayG`. Players are not pushed on the ground (limit).
+
+  **E3 playtest checklist (reviewer-qa, 20 Dec 2026; after the editor round).**
+  - Solo: AUTO stops at the bar, the lamps blink red, 3 to 8 s later the bar goes green and AUTO lines up; no fee. Drive by hand: stop 5 m short, wait, then cross. Cross without waiting: one "Runway incursion" 150 and no green bar. Put a wheel on the grass: speed drops to 5 m/s, one "Mowed the infield" 50 however often you return. Knock 4 edge posts: three bills of 40, four PA lines, all four lie down.
+  - 2 players: the copilot sits in the cockpit and hears the clearance, the other in the hold does not, both see the bar turn green. The client pilots and knocks a post: both screens show it down. A late join after a knocked post sees it down and hears no old line. Hard turn with an unbelted passenger and a loose crate: both are thrown once.
+  - Lag (`Net PktLag=100` and 200 with loss): the lamp change and the post swap arrive within a ping, no line plays twice.
+  - Break it: `LaunchNow` and `MissionNext` while holding short (no late clearance PA, nothing billed); disconnect the pilot at the bar; wait 120 s at the bar with a silent tower; stop 20 m short of the bar (outside the window) and cross; spam the AUTO button at the bar; start a second mission and check the posts stand and the fees can bill again.
 - **E4. Takeoff roll, rotate and climb.** Nav modes TakeoffRoll and Climb, the roll push (the old Launch push moved
   here), rotate, late rotate, the floor tilt, the climb band, altitude driving the Ground root, consequences re-timed.
   [physics-netcode; gameplay-coder for the consequence timing]
+
+  **E4 nav side, as built (physics-netcode, 20 Dec 2026).** Server sim in `Flight/ShipNavTakeoff.cpp`; knobs in
+  `FShipTakeoffTuning` (`FShipNavTuning::Takeoff`, per mission template).
+  - **Flow.** Taxi LinedUp -> nav `TakeoffRoll` (THROTTLE UP lamp) -> lift-off -> nav `Climb` -> `ClimbTopAltitudeM`
+    (1,500 m) -> nav `Ascent`. **[Claude, 20 Dec 2026] Ascent comes at the top of the climb**, so gameplay's takeoff
+    (exterior Space, the booster shake, the Launch timer) still fires on the first Ascent, now the moment E5's white-out
+    peaks. LaunchNow / `ServerSkipGround` from the roll or the climb goes straight to Ascent. The nav sets the launch
+    steps TakeoffRoll (throttle up), Climb (lift-off) and Punch (`ClimbPunchAltitudeM` 1,200 m, the cloud deck).
+  - **Roll.** The lever spools the engines (`ThrottleSlewPerSecond` 0.5: 2 s to full), then `RollAccelMs2` 5 x throttle;
+    idle coasts at 1.5. The nose wheel holds the runway centreline (the taxi line's end, its last heading). AUTO throws
+    the throttle up `AutoRollDelaySeconds` 1.5 after lining up; nobody does it for `RollWaitSeconds` 30 s (or the roll goes
+    nowhere for 60 s): AUTO for good.
+  - **Rotate.** ROTATE lamp at `RotateSpeedMs` 80. Pulling back (from 72 m/s) lifts the nose about the mains at up to
+    `RotatePitchRateDegS` 4 (AUTO 3), at most `GroundMaxPitchDeg` 10 on the wheels (tail strike about 12); lift-off at
+    `LiftOffPitchDeg` 7. AUTO: off about 840 m down the runway at about 92 m/s, 21 s after the throttle up.
+  - **Late rotate.** Rolling with `LateRotateRunwayM` 300 m of runway left (the centreline walked to the tarmac's end:
+    about 1,425 m from the line-up point; 1,400 without tarmac rects): AUTO takes over for good and yanks the nose up at
+    12 deg/s, one `KickAllLoose` of `LateRotateKickCmS` 120 aft-and-up (strength 1.5: throws the unbelted), camera 2.5.
+  - **Climb.** Speed + `ClimbAccelMs2` 35 x throttle to `ClimbMaxSpeedMs` 450 (scenery numbers); altitude rises at speed x
+    sin(pitch), the field slides back at speed x cos(pitch). The band `ClimbBandMinDeg` 20 to `ClimbBandMaxDeg` 30, AUTO
+    holds `ClimbAutoPitchDeg` 25 (lift-off to 1,500 m in about 12.6 s). Over 30: the speed bleeds and the cabin shudders
+    (small rattles, strength 0.3); over 36 (`StallMarginDeg` 6): the stall, the nose drops by itself at 8 deg/s until back
+    in the band. Never under 5 deg or 40 m/s; roll and yaw locked. Not at the top 40 s after lift-off: AUTO for good.
+  - **The field.** `AShipExteriorRoot::ComputeGroundLayerTransform` takes the altitude and the nose-up: the field turns
+    about the mains' contact point (the tail goes down on the rotate) and drops by the altitude. Every machine draws it
+    from the replicated state (`AltitudeM` rides in the ground block, 5 cm steps; the pitch is the attitude).
+  - **The cabin.** The push aft `RollFeltAftG` 0.35 x throttle on the roll, `ClimbFeltAftG` 0.15 in the climb, plus the
+    floor tilt (pitch x `FloorTiltShare` 0.6, at most `MaxFloorTiltDeg` 15, so 6 deg on the wheels): about 0.45 g on the
+    roll, 0.41 g in the climb, on AUTO too (crates and bags slide aft; standing passengers sway). Clients get the same
+    sample for the player drift. The volume's launch shake (jolts and camera, its own push off) runs from the throttle up,
+    renewed every 3.5 s, at `RollShakeIntensity` 0.5 / `ClimbShakeIntensity` 0.4 x `SetLaunchRoughness` (gyro off = 2);
+    the booster's shake at Ascent replaces it. Seam camera ticks on the roll speed up with the speed (at most every 0.15 s).
+  - **The gear.** The E2G_ legs on the hull (found by mesh) fold 90 degrees from `GearUpStartAltitudeM` 15 to
+    `GearUpEndAltitudeM` 70 (mains inward, nose to starboard; every machine from the altitude), up from then until the
+    mission reset. The clunk at the top: camera `GearClunkJolt` 0.6 and a 20 cm/s hop (strength 0.25).
+  - **Interface for gameplay.** `OnTaxiEvent` gains RollStarted, RotateSpeed, Rotated (1 in time, 0 late), LiftOff,
+    GearUp, Stall (1 starts, 0 ends). `SetLaunchRoughness(float)` (server; before or at RollStarted). Any side:
+    `IsGroundLaunch`, `GetAltitudeM`, `IsThrottleUpLampOn`, `IsRotateLampOn`, `GetClimbBandState` (-1/0/1/2),
+    `GetGearRetract`, `GetTakeoffTuning`; server `GetTakeoffStats`.
+  - **Timeline on AUTO, measured headless 20 Dec** (R = the pull at rotate speed, 17.0 s after the throttle up): lift-off
+    R+2.3 (91.9 m/s, 846 m rolled, 582 m of runway left), gear up R+4.5, Punch (1,200 m) R+13.0, Ascent (1,500 m) R+14.6
+    (climb 12.3 s, 83 % in the band, felt max 0.42 g). Same at 30/60/120 Hz. E5 keys the white-out to the altitude (Punch to
+    the top is 1.6 s on AUTO), not to a clock, so a slow climb by hand still peaks at the swap.
+  - **Where she punches the clouds** (the mains over the field, m): AUTO (3667, -323) at Punch, (4319, -323) at the top;
+    the runway heading is +X along y = -322.5, so the cloud deck belongs about 3.7 km down the runway's line, 1.2 km up.
+    By hand it varies with the pitch: (3315, -323) after a stall, (4033, -323) after a late rotate.
+  - **Gear fold, checked headless:** the leg bounds move from hull Y -199/+199 to -132/+132 (mains inward) and the nose
+    from Y 0 to +47 (starboard), z -101 to -42 (up into the hull).
+  - **[Art Review 5, E6] Gear up = hidden.** No wheel wells and no gear-door meshes: once the retract reaches fully up, the
+    legs and their wheels are hidden on every machine; the moment it is under fully up (lowering, or the reset to the gate)
+    they show again. Derived from `GetGearRetract()` (the replicated mode and altitude), so a late joiner gets it too.
+    Headless: every climbing case checks all gear parts shown at the taxi's start and all hidden at the end.
+  **E4 gameplay side, as built (gameplay-coder, 20 Dec 2026).** All of it is on the server unless marked.
+  - **The roll consequences.** `ULaunchSequenceComponent` binds the nav's `OnTaxiEvent`. At RollStarted it resolves the gyro, the door and the cart, once (`ResolveRollConsequences`):
+    - **Gyro off:** "Rough ride" fee and `SetLaunchRoughness(2)`.
+    - **Door open:** "Cargo door open on the takeoff roll" (the door-open fee).
+    - **Shut but unlatched door:** pops in Cruise as before.
+    - **Cart:** the kick comes 2 s into the roll, from the ground flight check.
+
+    Without a roll, the takeoff resolves them instead: LaunchNow, a level without a ground layer, or a jump.
+  - **Kept at the takeoff (Ascent):** exterior Space, step Ascent, the Launch timer, and the booster shake (doubled with the gyro off). An open door gets the draft from here: "open to space".
+  - **Lost on the runway, lost in the climb.** From off-block to lift-off, anything that leaves the hull is billed "Lost on the runway: X" ("Lost luggage: X (on the runway)"). From lift-off to the takeoff at Ascent, it is "Lost in the climb: X" ("Lost luggage: X (in the climb)"). Lift-off is the nav's LiftOff event, or above 5 m as a backstop. Both cost the same as overboard.
+  - **Late rotate** (Rotated 0): `MoodRoughRotation` -10 to everyone aboard, once, no fee.
+  - **[Claude, 20 Dec 2026] Passengers on the roll and in the climb.** With the gyro on, the nav's launch shake (LaunchJolt) between off-block and the takeoff throws nobody from a seat and makes nobody stumble (superseded by the E3 editor round fix: standing passengers stumble only on a hard brake or turn). With the gyro off (the rough ride) it throws and knocks down as the old launch did. The booster's shake after the takeoff is unchanged. Weak kicks still do nothing on the ground; the late-rotate kick (strength 1.5) throws the unbelted.
+  - **E4 2P round fixes (gameplay-coder, 20 Dec 2026).**
+    - **The roll's and the climb's steady push** is the nav's felt-motion Sway, about every 3 s. With the gyro on, it no longer makes standing passengers stumble during the TakeoffRoll, Climb and Punch steps. With the gyro off, it still does. Hard events are unchanged: the late rotate, the stall, the booster.
+    - **[Claude, 20 Dec 2026] A jump out of Launch before RollStarted** (MissionNext during the taxi) resolves the roll consequences as LaunchNow does, once each:
+      - gyro off: the rough ride, 200;
+      - cart unclamped: the kick at the takeoff + 2 s, then 200 if it runs away;
+      - door open: 300.
+      
+      Before, it read as "no Launch" and settled everything quietly. A jump from before off-block (the pre-flight straight to Cruise) still bills nothing.
+    - **The taxi fees** (mowed, edge posts, incursion) are recorded under the Consequences category ("Checklist consequences"), not Other, which logged a missing-category warning. `Docs/Economy.md` says Other; economy-designer should update it.
+  - **[Claude, 20 Dec 2026] The cargo door controls.** In the climb they count as in space (the EVA airlock owns the door at 1 km up); on the takeoff roll they do not. The EVA airlock has its own refusals: "No cycling on the taxiway", "on the takeoff roll", "in the climb". The lever says "Not during launch".
+  - **Lines.** Each plays for the whole crew unless marked; the stall horn is cockpit only, at most once per 10 s.
+    - Gibby Ground at RollStarted: "Rolling! Have a lovely flight, and do write."
+    - Gibby PA at LiftOff and at GearUp.
+    - The stall horn: "STALL! STALL! Nose down into the green band!"
+  - **Next step lines (each player's HUD).**
+    - **TakeoffRoll:** "THROTTLE UP" / "ROTATE" from the nav's lamps.
+    - **Climb:** the climb band state ("too steep", "too shallow", "STALL").
+    - **Punch:** "Into the clouds! Hold on!"
+    - **Not the pilot, or AUTO flying:** a hold-on line.
+
+  **E4 playtest checklist (reviewer-qa, 20 Dec 2026; after the headless and editor rounds).**
+  - Solo: AUTO lines up, the THROTTLE UP lamp is lit, 1.5 s later she rolls; ROTATE lights at 80 m/s; AUTO rotates, lifts off, holds the band, the gear folds from 15 to 70 m with one clunk, Ascent at 1,500 m. Fly it by hand: throttle up, pull at the lamp, hold 20 to 30 deg; pull to 40 deg and hear the horn, let go and see the nose drop. Never touch the throttle for 30 s (AUTO takes the roll). Pull back too early (under 72 m/s): nothing happens.
+  - Late rotate: roll but never pull; at 300 m left AUTO yanks her off, unbelted passengers are thrown and every passenger aboard loses 10 mood, no fee.
+  - Consequences: gyro off, door open, cart unclamped, one at a time: each bills once, at the throttle up (cart 2 s later), not twice at the takeoff. `LaunchNow` with each armed: billed once at the takeoff. `MissionNext` during the taxi, the roll and the climb: each bills once; the nav lands in Cruise (see the known limit for the roll and climb).
+  - 2 players: the client pilots the roll; both screens see the field drop and tilt smoothly, the gear fold and the stall horn only in the cockpit. A late join mid-climb sees the gear in the right state and the field at the right height, and hears no old PA.
+  - Lag (`Net PktLag=100` and 200): no jump of the field on lift-off or at Ascent that shows on screen; the pitch matches the floor tilt within a ping.
+  - Break it: open the cargo door and throw cargo out on the roll (billed "Lost on the runway"); unbuckle everyone before the late rotate; spam the AUTO button on the roll; disconnect the pilot on the roll and in the climb; try EVA cycling on the taxi, roll and climb (refused with a line); a crate on the floor at the rotate (slides aft).
 - **E5. The sky transition.** Cloud layer, the white-out, the swap at peak white, the sky gradient and star fade, the
   booster kick, the Origin Earth hand-off (builds the Origin layer if V1 hasn't), streaming rules (destination loaded in
   Boarding, field unloaded in Cruise). [physics-netcode: timeline and layers; pipeline-artist: clouds, sky material,
   Origin Earth with cloud sea; editor-operator: the hitch test]
+
+  **E5 sky side, as built (physics-netcode, 20 Dec 2026; code written with the editor open, headless checks not run
+  yet).** `AShipExteriorRoot` (`Flight/ShipExteriorSky.cpp`; knobs in `FShipSkyTuning`, the root's `Sky`). Every
+  machine draws it from the replicated state only: the nav's `AltitudeM` and mode, `FShipNavLegInfo::AscentStartServerTime`
+  (new, replicated with the leg info) and the launch sequence's exterior. No RPCs; a dedicated server skips it.
+  - **Found in the level, not wired by hand:** the field dome (a ground layer mesh in `M_SkyGradient`), the starfield (tag
+    `ShipSky_Starfield`, else the mesh in `M_Starfield`; it wears a MID of `Sky.SpaceSkyMaterial`, else of the dome's
+    material, from BeginPlay: it is hidden until the swap anyway), the white-out (the post-process volume whose
+    blendables hold an `M_PP_WhiteOut` instance; swapped for a MID), the punch shell (tag `ShipSky_PunchShell`, else the
+    actor showing `SM_Cloud_PunchShell`), the Origin Earth (tag `ShipExterior_Origin` or `OriginActors`). The log line
+    `[Sky] E5 pieces:` lists what was found, and every fog or light not tagged `ShipExterior_Ground` (those stay on in space).
+  - **The white-out.** `WhiteAlpha` 0 at the Punch (`ClimbPunchAltitudeM` 1,200 m) rising with the altitude to
+    `WhitePeakAlpha` 0.85 at the top (`ClimbTopAltitudeM`), never falling in the climb; held at the peak in Ascent until
+    this machine's exterior turns Space; the frame it does, the white is set to the peak (so a skip off the runway or
+    LaunchNow at the gate flashes white instead of popping), then eased out (smoothstep) over `WhiteFadeOutSeconds`
+    1.25. The shell shows while the white is above 0. A late joiner picks the fade up from the server clock (usually
+    over by then).
+  - **The sky keys** (`EarthSky_Keys.csv`, baked into the code so the cook needs no data file; change both together).
+    The field dome runs Ground, Climb, Swap **by altitude**; the starfield runs Swap, Booster, Dusk, StarsOn, Space,
+    Cruise **by the time since Ascent** (server clock: art seconds = 12.75 + that, so Booster lands at Ascent + 1.25,
+    Space at + 11.25, Cruise at + 21.25; no Ascent this mission, e.g. a debug jump: the Cruise key). The altitude
+    mapping: the art's 0 s is lift-off (0 m; the taxi and the roll stay on the Ground key), its 12 s is the Punch (1,200
+    m, the white-out starts), its 12.75 s the top (1,500 m, the swap); below the Punch the art's seconds follow AUTO's
+    measured time since lift-off scaled by 12 / 10.76, so the Climb key (10 s) lands at about 870 m. A slow climb by
+    hand walks the same colours at the same heights, and always peaks at the swap. SkyStrength 1, StarStrength 4.
+  - **The Origin Earth.** Shown from the swap until the docking (Docking, Docked, the depot: hidden). It is sized by
+    the sine of its angular radius: `OriginStartRadiusShare` 0.886 at the swap (the art's r 35 m at 39.5 m), shrinking
+    as share / (1 + km x `OriginShrinkPerKm` 2.1) with the route distance (about 0.29 at 1 km, the art's R+24 frame;
+    never under `OriginMinRadiusShare` 0.02), straight below in the route frame at the swap and swinging to
+    `OriginCruiseAftDeg` 60 toward the tail as it shrinks; turned with the universe like the stars, its launch continent
+    (+Z) facing the ship. It is always fitted: centre distance (`OriginStartDistanceCm` 3,950, less if needed) + radius
+    <= the starfield's radius (read from its bounds, else `StarfieldRadiusCm` 7,500) - `OriginFitMarginCm` 100. So the
+    starfield needs no rescale.
+  - **The field's fog and lights.** The launch sequence's switch hides whole actors, and the engine adds no fog, light,
+    sky light or sky atmosphere to the scene for a hidden actor (checked in the 5.8 source: `ShouldRender` reads the
+    owner's hidden flag, and hiding re-creates the render state). So tagging the field's `ExponentialHeightFog`, sun and
+    sky light `ShipExterior_Ground` is enough; no code change. Tagged Ground they also join the ground layer: they move
+    with the field (the sun turns with it, the fog drops away) and the root makes them Movable at BeginPlay (logged; set
+    it in the level). The test counts frames where one is still shown in space.
+  - **The booster's kick** moves to Ascent + `FShipTakeoffTuning::BoosterDelaySeconds` 1.25 after a climb
+    (`GetLegInfo().bAscentFromClimb`); gameplay delays `StartLaunchShake` by it (their file).
+  - **The field exposure** (gameplay's `FieldExposureTarget`): `AShipExteriorRoot::GetFieldExposureOverride(Weight)` is
+    true from the swap until the white has cleared, with the weight going 1 -> 0 on the white's own curve; and
+    `IsWhiteOutActive()`.
+  - **Headless (TaxiTest, `taxi_headless.sh`):** every climbing case checks the pieces were found, the white never fell
+    in the climb and peaked at >= 0.8; launch and launchnow also check the swap under a white of >= 0.8, the white gone 3
+    s after the ground, the Origin shown and inside the starfield sphere, and no Ground fog or light left on in space.
+  - **Not done here:** the field fog thickening with the altitude, the space sun taking the field sun's direction at the
+    swap, and streaming the field out in Cruise.
+  - **E5 gameplay hooks (gameplay-coder, 20 Dec 2026).**
+    - **The booster shake.** After a climb, `ULaunchSequenceComponent::StartLaunch` lights it `BoosterDelaySeconds` (1.25 s) after the takeoff. The delay is a server timer, and the shake starts only if the same Launch is still running. The Launch timer and `LaunchSeconds` grow by the same delay. `LaunchStartServerTime` stays at the takeoff, and the gyro-off doubling still applies. Without a climb (LaunchNow, debug jumps) the shake starts at once.
+    - **The field exposure.** `FieldExposureTarget` follows `GetFieldExposureOverride` at once while it is true. The ease chain keeps running while `IsWhiteOutActive()`. Every machine runs it (local, cosmetic).
+
+  **E5 playtest checklist (reviewer-qa, 20 Dec 2026; the 2P round).**
+  - Solo: fly the climb by hand and by AUTO. The sky bluer at 870 m, the white creeps in from 1,200 m, peaks at 1,500 m, and clears in about a second with the stars and the Origin Earth below the ship. Nothing white inside the cabin, only through the windows. Hold the nose low (slow climb): the white still peaks at the swap, not before. The booster's bang lands as the window clears. Then Cruise: the sky goes orange, dusk, stars, space.
+  - 2 players: both screens swap within a ping of each other; the client pilots the climb. A third joins mid-climb, in Ascent, and in Cruise: no white flash in Cruise, the right sky, the Origin Earth in place. The field's fog and sun are gone in space on every machine; the exposure does not pop.
+  - Lag (`Net PktLag=100` and 200 with loss): the white never drops back during the ramp, the swap is under the white, no frame with field and stars together, no hitch over 50 ms (`stat unit`) at the swap and at the first frame of PIE.
+  - Jumps: `LaunchNow` (one white flash, no climb, the shake at once), `MissionNext` during the taxi, the roll and the climb (white flash, Cruise sky straight away, nothing left white), a jump back to Boarding after Cruise (the gate, the field dome back to the day sky, the Origin hidden, exposure snapped).
+  - Break it: `MissionNext` the instant the climb ends (the booster must not light after the Launch has ended); disconnect the pilot at the swap; pause (listen host) in the white-out and unpause; start a second mission straight after a first and check the white is 0 and the dome is blue; look for untagged fog or lights in the startup log.
 - **E6. Review and polish.** 2-player and 4-player test, art review against the brief, the Mechanics entry, the
   Gotchas. [reviewer-qa, art-director]
+  - **E6 round fix (gameplay-coder, 20 Dec 2026).** A debug jump back to Boarding, Pre-flight or None after the gate (for example `MissionJump Boarding` from Cruise) now resets the launch sequence as MissionStart does. This runs on the server; the reset exterior replicates, so every machine's field, sky, white-out, Origin and exposure follow it.
+    - The exterior goes back to HomeDock, and `bLiftedOff`/`bTookOff` clear.
+    - The shake stops and the timers clear.
+    - Gibby Ground forgets the taxi: the clearance, the incursion and the fee flags reset (`ServerResetRun`).
+    - Nothing is billed for the abandoned flight.
+    - The nav parks itself on the pad in its own phase handler.
+    - The passenger manifest resets as at MissionStart, in its own phase handler. The roster respawns and the per-flight state (lift-off, rough ride, moods seen) clears. On a jump into Boarding, boarding opens again for the new roster.
+    - **[Claude, 20 Dec 2026] A debug jump back to Boarding or Pre-flight after the gate restarts the mission.** `MissionJump Boarding` or `MissionJump PreflightChecks` after off-block takes the exact `MissionStart` path for the current run type, in `ServerMissionJump`. That path does everything a MissionStart does:
+      - the door opens for boarding;
+      - the luggage and bags are respawned;
+      - the fees and the checklist are cleared;
+      - every component runs its own reset.
+      
+      A jump to Pre-flight then moves on to Pre-flight. The per-component resets above stay as backstops for other `JumpToPhase` callers. The 2P recheck found what they missed: the door shut, the old bags, the closed luggage manifest and the 370 of old fees.
+  - **E6 round fix, nav side (physics-netcode, 20 Dec 2026).**
+    - The nav's jump back to None, Boarding or Pre-flight now runs the full MissionStart reset (`ResetForNewMission`), keeping only the fuel (a jump is not a refuel). Nothing of the abandoned flight carries over: the leg, the Ascent clock, the takeoff clearance, the taxi and takeoff stats, the knocked edge posts, and the gyro-off run's roughness 2.
+    - It resets only when something from a flight is left over. A new mission's Boarding (MissionStart has already reset everything) is not reset twice, so the drift bias is not rolled again.
+    - The headless case `cruise0` checks the jump: the nav is parked, fresh and has the same fuel.
+  - **E6 follow-up: "Cruise always ends at 45 s at throttle 0" (physics-netcode, 20 Dec 2026).** This was not the E4 throttle rework.
+    - The test seated the server pawn in the pilot seat, then sent `NavAuto off` and `NavInput 0 0 0 0`. The seat sends its own lever every frame, and that lever was still at AUTO's 50 % (120 m/s), so it overwrote the debug throttle 0. The ship held AUTO speed and reached the leg's distance on time.
+    - A real pilot who pulls the lever to 0 always slowed down. Fix: a held `NavInput` now wins over the seated pilot's packets until `NavInput off` or the pilot leaves the seat. After `NavInput off` the seat's own lever takes over again.
+    - Headless case `cruise0`: LaunchNow, AUTO off and `NavInput 0 0 0 0` one second into the leg, and seat packets at AUTO's lever every frame. 55 s in, the leg is still running at 40 m/s with 2,653 of 5,400 m flown. Without the fix it ends at 44 s at 120 m/s.
+
+  **E6 sign-off (reviewer-qa, 20 Dec 2026).** E1 to E5 passed their 2-player editor rounds; the 4-player run of the whole launch passed on 4 machines (crates within 0.6 cm, gear hides at about 69 m everywhere, NET 2,850). The break-it cases pass except C5 (a jump back to Boarding after the gate), fixed in 0c987b8; recheck pending. Code review of the E6 commits found no blockers. Open before the PR is called finished: the C5 recheck; check the 388 ms (first swap) and 400 ms (depot) hitches in a packaged build; the jump-back nav reset (knocked posts, launch roughness). Mechanics.md has the E1 to E6 sections and known limits.
 
 Order: E1 then E2 and E3 in parallel (different files), then E4, then E5, then E6. E5 can start its art (clouds, sky
 material) during E3.

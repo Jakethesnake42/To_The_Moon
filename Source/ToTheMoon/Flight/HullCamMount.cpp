@@ -9,6 +9,7 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace TTMHullCamMountLocal
@@ -29,8 +30,14 @@ namespace TTMHullCamMountLocal
 	/** F7: the DOCK camera's narrower lens (Docking_Brief section 3). */
 	constexpr float HullCamDockFov = 40.0f;
 
-	/** The feed's aspect (160 x 120): the vertical view from the horizontal one. */
-	constexpr float HullCamAspect = 160.0f / 120.0f;
+	/** The feed's aspect (FeedWidth x FeedHeight, 4:3): the vertical view from the horizontal one. */
+	constexpr float HullCamAspect = static_cast<float>(TTMHullCam::FeedWidth) / static_cast<float>(TTMHullCam::FeedHeight);
+
+	/** Dynamic shadows in the feed (local, cosmetic; read before every capture so it can be measured live). */
+	TAutoConsoleVariable<int32> CVarHullCamShadows(
+		TEXT("ttm.HullCam.Shadows"), 1,
+		TEXT("Hull-O-Vision feed: 1 = dynamic shadows in the capture (default), 0 = off (the old cheap feed)."),
+		ECVF_Default);
 }
 
 const TCHAR* TTMHullCam::ChannelLabel(EHullCamChannel Channel)
@@ -47,6 +54,14 @@ const TCHAR* TTMHullCam::ChannelLabel(EHullCamChannel Channel)
 	}
 }
 
+void TTMHullCam::PrepareFeedCapture(USceneCaptureComponent2D* Capture)
+{
+	if (Capture)
+	{
+		Capture->ShowFlags.SetDynamicShadows(TTMHullCamMountLocal::CVarHullCamShadows.GetValueOnGameThread() != 0);
+	}
+}
+
 void TTMHullCam::SetUpFeedCapture(USceneCaptureComponent2D* Capture, float ExposureBias, float HighlightContrast)
 {
 	if (!Capture)
@@ -59,9 +74,11 @@ void TTMHullCam::SetUpFeedCapture(USceneCaptureComponent2D* Capture, float Expos
 	Capture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
 	Capture->FOVAngle = 70.0f;
 	Capture->MaxViewDistanceOverride = 1000000.0f;
-	// The brief's cost rule: no dynamic shadows, fog, motion blur or bloom. Post processing stays on for one thing only, a
-	// fixed exposure and the tone curve (without it the sunlit hull clipped to flat white); the rest of it is off
-	Capture->ShowFlags.SetDynamicShadows(false);
+	// Cost rule: no fog, motion blur or bloom. Dynamic shadows are on since the clear 512 x 384 feed (20 Dec 2026: a walker's
+	// shadow on the hull reads; the capture only runs while someone is outside and a viewer is near a monitor, at most
+	// two captures); ttm.HullCam.Shadows 0 turns them off. Post processing stays on for one thing only, a fixed exposure
+	// and the tone curve (without it the sunlit hull clipped to flat white); the rest of it is off
+	Capture->ShowFlags.SetDynamicShadows(TTMHullCamMountLocal::CVarHullCamShadows.GetValueOnGameThread() != 0);
 	Capture->ShowFlags.SetFog(false);
 	Capture->ShowFlags.SetMotionBlur(false);
 	Capture->ShowFlags.SetBloom(false);

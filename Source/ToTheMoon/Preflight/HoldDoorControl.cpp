@@ -25,7 +25,9 @@ namespace TTMHoldDoorControlLocal
 		}
 		const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContext);
 		const EShipNavMode Mode = Nav ? Nav->GetNavMode() : EShipNavMode::Parked;
-		const bool bInSpace = Mode == EShipNavMode::Ascent || Mode == EShipNavMode::Flight || Mode == EShipNavMode::Docking;
+		// Earth launch E4: the climb counts (the door at a kilometre up); the takeoff roll does not (still on the runway)
+		const bool bInSpace = Mode == EShipNavMode::Ascent || Mode == EShipNavMode::Climb || Mode == EShipNavMode::Flight
+			|| Mode == EShipNavMode::Docking;
 		return bInSpace ? Airlock : nullptr;
 	}
 }

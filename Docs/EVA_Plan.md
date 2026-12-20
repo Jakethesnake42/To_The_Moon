@@ -161,6 +161,9 @@ tether** **[Claude, 17 Dec 2026]**:
   better jets). A puff gauge on the wrist strip.
 - Pass within 80 cm of a rail while holding Grab and you catch it (a clunk and a lurch).
 - You can bump off the hull (soft bounce, no damage).
+- **Planned (Jake, 20 Dec 2026): F6e "Suit thrusters", the Gibby Jets.** Clipped-on spacewalkers get continuous thrust
+  on all axes, a station hold and a propellant tank; the puffs above stay as the emergency mode (unclipped or an empty
+  tank). See "F6e: Suit thrusters, the Gibby Jets" at the end of this doc.
 
 ### The tether
 
@@ -341,6 +344,9 @@ a replicated "shaken" serial; the owner applies the same change on receipt and t
 | Use | Use | Use the tool in hand on the job point |
 | Reel, R (hold) | - | Self-reel the tether |
 | Mouse | Look | Look; while prying, pull back |
+
+(Planned F6e, Jake 20 Dec 2026: floating and clipped on, W / S / A / D thrust, Left Shift up, Left Ctrl down (Jake's
+binding), Space toggles the station hold. See "F6e: Suit thrusters, the Gibby Jets".)
 
 ## Debug (not in Shipping)
 
@@ -885,7 +891,7 @@ by the brief's four channels and the clean-image rule; the antenna rule is not b
 - [ ] A client disconnects, then a new client joins: the new player gets the freed colour (join order). The same player rejoining within a few minutes gets their colour back if it is still free.
 - [ ] Late join while someone is suited and outside: the late joiner sees the right colour, gloves, boots and tether colour on that player, and the knob in the right position, without the screen waking by itself.
 - [ ] Press the board while holding cargo, and while suited.
-- [ ] 4 players, screen on, in the cockpit: frame time stays flat (one capture at 10 Hz, 160 x 120).
+- [ ] 4 players, screen on, in the cockpit: frame time stays flat (one capture at 24 Hz, 512 x 384, shadows on; about 1.3 ms GPU, 0.7 ms with `ttm.HullCam.Shadows 0`).
 - [ ] Packaged build: colours, screen and chips work with cooked materials (RT_HullCam comes in through the screen material).
 
 ## Playtest checklist F6c (reviewer-qa, 18 Dec 2026, reading only, branch claude/f6c-adrift-tug, code 369a7e6)
@@ -1030,3 +1036,263 @@ full build):**
   the first spacewalker on a rail (default 2; no damage, same code path as a real hit); `ttm.Eva.TestNearMiss` fakes a
   near-miss shove. Real rocks: F4's `NavRock`.
 - All numbers are in `FEvaPhysicsTuning` (`UEvaPhysicsSettings`, Project Settings), PLACEHOLDER.
+
+## F6e: Suit thrusters, the Gibby Jets (Jake, 20 Dec 2026)
+
+**Status (20 Dec 2026): spec only, nothing built.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
+dome terminal (T1-T4); the main session slots it in `Docs/Roadmap.md`. Every number is a PLACEHOLDER for playtest.
+Design calls are marked **[Claude, 20 Dec 2026]**; change any.
+
+### What Jake asked for [Jake, 20 Dec 2026]
+
+"For the space walk there needs to be some Omnidirectional thrust on the EVA suit to control your float when doing
+repair work."
+
+### What is built today (F6a-F6d)
+
+- Off a rail a spacewalker floats in `EVA_Float`: no gravity, the felt push as acceleration, a 300 cm/s cap relative to
+  the ship (`FloatMaxSpeedCmS`). **Jump = a puff** of 80 cm/s toward where you look (`PuffSpeedCmS`), 6 per 10 s suited
+  (3 unsuited, 35 % while towed). The wrist strip shows `PUFFS 4/6`.
+- On a rail (`EVA_Rail`): W / S along it, A / D lean, Jump pushes off at 250 cm/s, Left Ctrl braces (never shaken off).
+- Tether 32 m with a yo-yo at the end; crank 150 cm/s, self-reel (R) 60 cm/s; LOCK.
+- Adrift (unclipped): the beacon (60 s), the tug (beacon out or 60 m from the hull, `TugCallRangeCm`), the drift brake
+  past 65 m soft / 90 m hard (`AdriftDriftSoftCm` 6,500, `AdriftDriftHardCm` 9,000; `Docs/Mechanics.md` says 6.5 m and
+  9 m, a units slip in that doc).
+
+**The problem:** puffs are a hop, not control. You can't hover beside a dent, you overshoot a job and have to wait for
+the cooldown, and every job wants a rail within 1.5 m. Repair work floating is a chore instead of a skill.
+
+### Goal and player fantasy
+
+"Strap on the Gibby Jets and fly like a 60s comic-book hero. Mostly." A clipped-on spacewalker flies freely round the
+hull on a cheery chrome backpack of cold-gas jets, parks beside the job with the station hold, and works with both hands.
+The jets are wobbly enough to overshoot, the tank is small enough to watch, and the rail stays the free, safe way. The
+co-op moments: "Hold still, I'm riveting!", "You're drifting off the nose!", and the pilot's hard turn that blows the
+hold and sends a spacewalker sailing off with a yelp.
+
+### How it works
+
+**Who gets jets [Claude, 20 Dec 2026]:** a suited crew member who is **floating and clipped on**. On a rail the jets
+are off (no gas used). Unsuited people (stage 11 hood and ring) never have jets: they keep today's 3 puffs.
+
+**1. Thrust on all axes (Must).**
+- **W / S:** forward and back along where you look (pitch included, so look at the dent and press W).
+- **A / D:** strafe left and right (along the view's level right).
+- **Left Shift / Left Ctrl:** up and down along the **ship's** up, whatever your pitch ("rise along the hull").
+  **Jake's default binding, 20 Dec 2026.** Left Ctrl is also Brace, with no clash: Brace only works on a rail, and the
+  jets are off on a rail, so Ctrl means brace on a rail and down while floating.
+- Each held direction adds `JetThrustCmS2` 120 cm/s²; combined inputs are normalised so a diagonal is no faster. The
+  speed cap stays 300 cm/s relative to the ship; past it thrust does nothing.
+- **The wobble (the comedy, deterministic):** jets take `JetSpoolUpSeconds` 0.2 s to come to full and
+  `JetSpoolDownSeconds` 0.4 s to die away after you let go, so you always glide a little past where you meant to stop
+  (about 25 to 60 cm at working speeds). The camera gets a small cosmetic shudder while any nozzle fires; it never
+  moves the body, so prediction stays exact.
+- Holding a heavy thing (a hull plate, the antenna dish) thrusts at x0.8; towing an adrift crewmate (F6c) at x0.6.
+
+**2. The station hold (Must).** **Space (Jump) toggles STATION HOLD** while the jets are live; when they are out
+(unclipped or an empty tank) Space is the emergency puff, as today [Claude, 20 Dec 2026, after Jake moved up/down to
+Shift/Ctrl]. (wrist strip `HOLD`, a two-note "ding-ding").
+- On: the jets brake you relative to the hull at up to `HoldBrakeCmS2` 180 cm/s² until you are under 3 cm/s, then pin
+  you to that spot (the anchor) with a soft spring (back within 15 cm). The hull is the frame: the felt push is what it
+  fights.
+- While it is on, thrust still moves you; when you let go the hold brakes you and re-anchors where you stop (after the
+  0.4 s spool-down: so you still overshoot a little, then settle back).
+- **It counts as braced for tool work** [Claude, 20 Dec 2026]: you can pry, hammer, rivet and bolt without a rail. Each
+  mallet hit and each pry pull kicks you back 20 cm/s (`ToolRecoilCmS`); the hold soaks it (gas), so with the hold off
+  every swing pushes you away from the dent. Before F6e the pry needed a rail or a brace; now the hold is the third way.
+- **It is not a rail brace.** A felt push stronger than 180 cm/s² (any hard turn that breaks grip, 300+) overpowers it:
+  you slide, the hold re-anchors where you end up, and it burns gas the whole time. An asteroid shake-off is applied as
+  today (a velocity), then the hold brakes it. Only Left Ctrl on a rail is "never shaken off". So "Rocks! Brace!" still
+  means "grab a rail".
+- The hold switches off by itself on a rail, on the arrival reel-in, when the tank is empty, and when you unclip.
+
+**3. The propellant tank (Must).** Wrist strip `JETS 72%`, replacing `PUFFS 4/6` while the jets work.
+- A suit comes out of the locker with a full tank (100 %). The tank belongs to the suit you are wearing; MissionStart
+  puts every suit back full.
+- Full thrust burns `JetBurnPerSecond` 2.5 % a second (40 s of thrust in a tank; about 4,800 cm/s of speed change in
+  all). The station hold costs `HoldIdlePerSecond` 0.3 % a second while holding still, plus the thrust rate for the
+  braking it does. Coasting is free. A typical job trip (out, one or two jobs, back) should use about half a tank with
+  the hold on (playtest target).
+- **Low (25 %):** the gauge turns amber and the backpack beeps every 2 s. **Under 10 %:** the jets sputter (thrust
+  comes in 0.3 s on / 0.2 s off pulses from when you press; deterministic). **Empty:** a dry "click-click"; you are in
+  the emergency mode below.
+- Free to refill (no money line) [Claude, 20 Dec 2026]: the cost is the trip back.
+
+**4. Refilling (Must).**
+- **The suit locker** (cabin, bulkhead A): suited, hold Use 4 s, "Refill your Gibby Jets": full. When vitals (stage 17,
+  `Docs/Vitals_Plan.md`) are built its "Top up your air" hold refills both in the one hold (10 s).
+- **The JET TOP-UP valve** (new, on the hold's port wall by the rear-door CYCLE panel, within reach of both D-rings): a
+  60s brass hose bib with a dial. Hold Use: 0 to 100 % in 6 s (any fraction counts). It works in a vented hold, so a
+  spacewalker refuels without cycling in. You must be inside the hold (behind the rear door plane): pull yourself in on
+  the door ring, top up, go back out. A pit stop.
+
+**5. The old puffs: kept as the emergency mode (Must) [Claude, 20 Dec 2026].** The suit's puffs are not removed; they
+are what you have when the jets don't work:
+- **Unclipped (adrift, or a Human Cannonball dare): the jets cut out at once.** A cough, a sad descending whistle, the
+  wrist strip `JETS: TETHERED USE ONLY`, and the backpack's stencil says the same. You get today's suited puffs (Jump,
+  80 cm/s toward the view, 6 per 10 s). Clip back on (or grab a rail and get back on a line) and the jets come back.
+- **Empty tank:** the same puffs, clipped or not.
+- Why: the adrift game (beacon, tug, tow, life ring, spacewalk report) is built, tested and priced on puffs. Jets for
+  adrift people would let anyone fly home from 60 m in seconds and make the tug a formality. With the cut-out, F6e
+  changes nothing about being adrift: **never worse than today, never a way round the tug.** It also keeps the
+  "unclipping is a choice" rule meaningful.
+
+### How it fits the built rules
+
+| Built rule | With the Gibby Jets |
+| --- | --- |
+| Felt push (F2) | Still applies to every floater; the jets add to it; the station hold fights it up to 180 cm/s². A gentle pilot (or AUTO) means a cheap hold; hard flying burns your gas |
+| Grip break on a rail | Unchanged. Thrown off, you are floating: thrust or the hold can stop you (gas), the line catches you if you don't |
+| Asteroid shake-off and near miss (F6c) | Unchanged push; then the hold brakes it if it is on |
+| Tether, 32 m, yo-yo | Unchanged: thrust never stretches the line; jetting into the end yo-yos as today. Self-reel and the crank need no gas |
+| LOCK, crank, self-reel | Unchanged. Out of gas and clipped = self-reel home (60 cm/s) or shout for the crank |
+| Arrival reel-in | Jets and hold off for the limp tow, as today ("Hauled in by the tether") |
+| Adrift, beacon, tug, drift brake | Unchanged: unclipped means puffs only (above) |
+| The tow (F6c) | A clipped rescuer with jets can fly an adrift crewmate home (thrust x0.6): the best rescue in the game, and it costs the rescuer's gas |
+| 300 cm/s cap | Unchanged, relative to the ship |
+| Outside jobs (F6b) | Reach and times unchanged. The hold counts as braced for the pry; tool recoil 20 cm/s per hit or pull. Two-person speed-ups unchanged |
+| Vitals (stage 17, planned) | A separate tank: jetting never uses your air. Refilled in the same locker hold |
+
+### Co-op roles and player counts
+
+| Crew | How it plays |
+| --- | --- |
+| **1** | The station hold is the solo player's second pair of hands: park at the dent, hammer, go. AUTO on keeps the hold cheap. Out of gas: self-reel |
+| **2** | The pilot flies gently because a hard turn now costs the spacewalker gas as well as their grip. "I'm holding, don't turn!" |
+| **3** | The reel minder watches the JETS figure on the pilot's CREW OUTSIDE line and calls the pit stop: "You're on 20, come and top up" |
+| **4** | Two spacewalkers: one hovers holding the plate on station hold, the other rivets; or one flies a shaken-off friend back on the tow |
+
+**Join late:** take the free suit; its tank is full. **Drop:** the suit goes back to the locker as today (full again
+next time it is put on).
+
+### Physics objects and failure states (exact tuning to physics-netcode)
+
+| What | Rough numbers | What goes wrong (the comedy) |
+| --- | --- | --- |
+| The spacewalker with Gibby Jets | 120 cm/s² thrust, 0.2 s spool up, 0.4 s down | Overshoots the job and glides past the nose; spins round to look back and flies the wrong way (thrust follows the view) |
+| The station hold | 180 cm/s² brake, 15 cm spring | Holds until the pilot banks hard, then lets go and you sail off yelling, dragging the tether |
+| The tank | 40 s of thrust | Sputters in the middle of the windshield scrape; dies with a click halfway back to the door |
+| Mallet and pry recoil | 20 cm/s a hit | With the hold off, five mallet hits walk you away from the dent ("hit, drift, swear, jet back") |
+| Unclipping | jets cut out at once | Human Cannonball dares: the jets cough the moment you unclip |
+
+### UI needed
+
+- Wrist strip: `TETHER 12/32 m | JETS 72% | HOLD | BRACED`; `JETS` amber at 25 %, red and blinking at 10 %; `JETS: TETHERED
+  USE ONLY | PUFFS 4/6` unclipped; `JETS EMPTY | PUFFS 4/6` empty. (Gameplay-coder.)
+- Prompts: "Refill your Gibby Jets" (locker, valve), the valve's fill percent.
+- Pilot panel CREW OUTSIDE line: each spacewalker's jets percent after the name ("Zib 32 m, jets 40%").
+- Debug line: `EVA jets 72% | hold on (anchor 4 cm) | thrust F+U | spool 0.6`.
+
+### Content needed (art-director brief first: `Docs/Art/Brief_F6e_GibbyJets.md`)
+
+- **The Gibby Jets backpack** (pipeline-artist): replaces or bolts onto the suit's backpack. Twin chrome bottles with
+  little tail fins, a curved orange-and-teal housing, **eight nozzles** at the corners (two each forward, aft, up,
+  down; strafe uses a pair from the sides), each a named socket for the VFX. A decal: "GIBBY JETS: Go Further, Faster,
+  Free-er!" with Gibby riding a rocket, and a small red "TETHERED USE ONLY" stencil. Low poly, readable from across the
+  hull.
+- **Nozzle VFX** (pipeline-artist): short white cold-gas puffs per nozzle (Niagara, cheap, one emitter per socket), a
+  thin sputter version, a cough and grey wisp at the cut-out. Every machine plays them from the replicated firing bits,
+  so friends can see which way you are about to overshoot.
+- **Sounds:** a soft "fwip" per firing nozzle (looped while held), sputter, cut-out cough and whistle, empty
+  click-click, the hold's "ding-ding", the low beep, the valve's hiss and dial tick.
+- **The JET TOP-UP valve** prop: brass hose bib on a hazard-striped plate, a round dial, a short hose with a bayonet end.
+
+### Server and client split
+
+| Piece | Runs on | Replicated as |
+| --- | --- | --- |
+| Thrust, spool, station hold, anchor, tool recoil, sputter | Owning client predicts, server authoritative (`EVA_Float`) | The thrust input (three axes, a few levels each) and the HOLD flag ride in the saved move; the anchor is set by both from the same moves |
+| The tank level | Simulated on the owner and the server from the moves (as the puff budget is today); the server's value wins | A refill or reset sends a "tank serial" plus level (owner-only), so the owner's simulation jumps with it |
+| Jets cut-out on unclip, emergency puffs | Both, from the replicated Clipped flag already in the move | Nothing new |
+| Refill at the locker and the valve | Server (Use hold) | Tank serial and level as above |
+| Nozzle VFX and sounds for other players | Every machine | A 6-bit "firing" mask on the movement component, sent for simulated proxies |
+| Wrist strip, pilot line | Every machine from the above | Jets percent to everyone in 5 % steps (for the pilot line) |
+
+The server keeps today's checks: it accepts a client position only if its own simulation agrees within the budget, and
+a client claiming thrust with an empty server tank is corrected.
+
+### Debug (not in Shipping)
+
+`EvaJets <0-100>` (set your tank), `EvaJetsInfinite [on|off]`, `EvaHold [on|off]`, `EvaStatus` prints thrust, tank,
+hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
+
+### Economy hooks (economy-designer: checks, no new money)
+
+- No new fee or price: refills are free, the jets are standard kit (a better backpack is a later upgrade idea, Could:
+  "Gibby Jets Deluxe", a bigger tank, in the Wish Book).
+- Check: job trips get shorter. Re-time the EVA trip in `damage_sim.py` (today 45-70 s) and say whether the 90 s field
+  Cruise still fits; nothing should get easier to the point of a free EXEMPLARY.
+- Check: tug and tow rates unchanged (adrift play is unchanged by design); spacewalk report unchanged.
+
+### Build stages (one PR each, after the Earth launch and the dome terminal)
+
+- **F6e-1. Jets, hold and tank (Must; the smallest playtestable stage).** physics-netcode: the thrust, spool, station
+  hold, recoil and tank inside `EVA_Float` with prediction and server authority, the cut-out to emergency puffs, the
+  firing mask, all numbers in `FEvaPhysicsTuning`. gameplay-coder: the input actions (`IA_EvaUp`, `IA_EvaDown`,
+  `IA_EvaHold`, with the same runtime fallback mapping as Brace and Reel), the wrist strip, the debug commands.
+  Test with `EvaJets` (no refill yet; MissionStart refills).
+- **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
+  the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
+  bind the input assets, run the tests.
+- **F6e-3. The look and sound (Should).** art-director brief, pipeline-artist backpack, VFX and sounds; editor-operator
+  hooks them up. Until then the nozzles are invisible and the HUD carries it.
+
+### Test checklist (2-player PIE, listen server + 1 client; the client is the spacewalker unless it says otherwise)
+
+- [ ] Client clipped on, floating: thrust in all six directions, then diagonals; speed never passes 300 cm/s; the host
+      sees the client move smoothly; count corrections at 0 ms, 100 ms / 2 % and 200 ms / 2 % (target: none in steady
+      thrust, at most one when a thrust starts or stops).
+- [ ] Let go of W at speed: the glide-past is the same on both screens (within 5 cm).
+- [ ] Station hold beside a dent on AUTO: the client hammers it out without a rail; the hold soaks the recoil; tank
+      use is about the playtest target.
+- [ ] Same with the hold off: each mallet hit pushes the client away.
+- [ ] Host flies a gentle turn: the hold holds. Host flies a hard turn (300+): the client slides, the hold re-anchors,
+      the tank drops faster; no rubber-band at 200 ms.
+- [ ] Asteroid shake-off (`ttm.Eva.TestRockHit`) with the hold on: pushed, then braked; on a braced rail: not moved.
+- [ ] Jet into the end of the tether: the yo-yo as today; thrust never stretches the line.
+- [ ] Run the tank dry (`EvaJets 5`): sputter, click, then Jump puffs work; self-reel home.
+- [ ] Unclip outside: jets cut out at once ("TETHERED USE ONLY"), puffs only; beacon and tug exactly as F6c; clip back on
+      at the door ring: jets back.
+- [ ] Clipped rescuer tows an adrift host home with jets (x0.6); tug not called.
+- [ ] Refill at the JET TOP-UP valve in a vented hold (inside the door plane only; refused outside it); refill at the
+      locker suited.
+- [ ] Arrival with the hold on: reel-in is the limp tow, jets off.
+- [ ] Late joiner sees the other spacewalker's nozzle puffs and the pilot line; a drop mid-thrust returns the suit.
+- [ ] Cargo run regression unchanged (no one outside): NET 2,850.
+
+### Design calls (20 Dec 2026, Claude; change any)
+
+1. Jets only while suited, floating and clipped on; never on a rail, never for the unsuited.
+2. W / S along the view, A / D strafe, Left Shift / Left Ctrl along the ship's up (Jake's binding); Space toggles the
+   station hold while the jets are live, otherwise it is the emergency puff. Grab, Throw, Use, Brace (Ctrl on a rail) and
+   Reel keep their keys.
+3. The station hold counts as braced for tool work but loses to any felt push over its 180 cm/s²; only a rail brace is
+   "never shaken off".
+4. One tank, 40 s of full thrust, free refills at the suit locker and a new JET TOP-UP valve in the hold.
+5. The old puffs stay as the emergency mode: unclipped (the jets cut out) or an empty tank. Adrift play, the beacon
+   and the tug are unchanged.
+6. Deterministic wobble (spool times, sputter pulses) so it predicts; the shudder is camera-only.
+7. Separate from the planned vitals air tank; one locker hold refills both once vitals exist.
+
+### Open questions for Jake
+
+None blocking. One he may want to change: unclipped, the jets cut out entirely (to keep the tug and the rescues
+meaningful). A softer option is weak jets (25 %) for 5 s after unclipping, enough to catch a nearby rail.
+
+### Numbers (all PLACEHOLDER, `FEvaPhysicsTuning` unless noted)
+
+| Name | Value | What it is |
+| --- | --- | --- |
+| `JetThrustCmS2` | 120 cm/s² | Thrust per input, combined inputs normalised |
+| `JetSpoolUpSeconds` / `JetSpoolDownSeconds` | 0.2 s / 0.4 s | Ramp to full and back to zero (the overshoot) |
+| `FloatMaxSpeedCmS` | 300 cm/s (unchanged) | Cap relative to the ship |
+| `JetCarryScale` / `JetTowScale` | 0.8 / 0.6 | Thrust while holding a plate or the dish / towing a person |
+| `HoldBrakeCmS2` | 180 cm/s² | Station hold's strongest brake and the felt push it can resist |
+| `HoldSettleCmS` / `HoldSpringCm` | 3 cm/s / 15 cm | Under this speed it anchors; pulled back within this distance |
+| `ToolRecoilCmS` | 20 cm/s | Kick per mallet hit or pry pull (soaked by the hold) |
+| `JetBurnPerSecond` | 2.5 % | Full-thrust burn (40 s a tank) |
+| `HoldIdlePerSecond` | 0.3 % | Holding still; braking costs the thrust rate on top |
+| `JetLowPercent` / `JetSputterPercent` | 25 % / 10 % | Amber and beeps / sputter (0.3 s on, 0.2 s off) |
+| `LockerRefillSeconds` (`FEvaAirlockTuning`) | 4 s | Suit locker, full |
+| `ValveRefillSeconds` (`FEvaAirlockTuning`) | 6 s | JET TOP-UP valve, empty to full |
+| Emergency puffs | 80 cm/s, 6 per 10 s (unchanged) | Unclipped or empty tank |

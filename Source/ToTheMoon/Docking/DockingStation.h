@@ -155,7 +155,7 @@ protected:
 	float FeedHighlightContrast = 0.6f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking Station|Monitor", meta = (ClampMin = "1", ClampMax = "60"))
-	float CaptureHz = 10.0f;
+	float CaptureHz = 24.0f;
 
 	/** Sounds (optional; defaults load /Game/Audio/SFX/SFX_DockBeep, SFX_DockChime, SFX_DockWaveOff, SFX_DockBonk when they exist). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Docking Station|Sound")

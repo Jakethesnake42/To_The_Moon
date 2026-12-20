@@ -689,6 +689,7 @@ void ADockingStation::UpdateMonitor(float DeltaSeconds, bool bNear)
 		const FTransform Lens = Mount->GetLensTransform();
 		Capture->SetWorldLocationAndRotation(Lens.GetLocation(), Lens.GetRotation());
 		Capture->FOVAngle = Mount->GetFieldOfView();
+		TTMHullCam::PrepareFeedCapture(Capture);
 		Capture->CaptureScene();
 	}
 }

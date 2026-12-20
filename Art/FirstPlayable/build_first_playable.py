@@ -4562,6 +4562,11 @@ EARTHFIELD_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_
 if os.path.isfile(EARTHFIELD_PY):
     exec(compile(open(EARTHFIELD_PY, encoding='utf-8').read(), EARTHFIELD_PY, 'exec'))
     earthfield_meshes()
+# ================================================================ 26. EARTH LAUNCH E5 (clouds, sky, Origin Earth): build_earthsky.py
+EARTHSKY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_earthsky.py')
+if os.path.isfile(EARTHSKY_PY) and 'earthfield_meshes' in globals():
+    exec(compile(open(EARTHSKY_PY, encoding='utf-8').read(), EARTHSKY_PY, 'exec'))
+    earthsky_meshes()
 
 SECTION = 'Kit'
 
@@ -4590,6 +4595,8 @@ stage14c_post_build()                           # mixed runs 14c: the freight la
 stage14d_post_build()                           # mixed runs 14d: oversize items and tag: tris, bounds, sockets, dents
 if 'earthfield_post_build' in globals():
     earthfield_post_build()                     # Earth launch E2: tris, bounds, sockets (UE), the ship's extents
+if 'earthsky_post_build' in globals():
+    earthsky_post_build()                       # Earth launch E5: tris, bounds, the Earth's facet colours
 
 # ================================================================ preview layouts
 
@@ -5756,6 +5763,8 @@ stage14c_previews()                             # mixed runs 14c: C-03 with its 
 stage14d_previews()                             # mixed runs 14d: the oversize items intact / damaged, tags, a hold stand-in (render-hidden)
 if 'earthfield_previews' in globals():
     earthfield_previews()                       # Earth launch E2: Gibby Field assembled at X -20 km (render-hidden)
+if 'earthsky_previews' in globals():
+    earthsky_previews()                         # Earth launch E5: puffs, the punch shell, the Origin Earth, the cloud deck
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -5798,10 +5807,40 @@ for k in range(4):
     pv_mesh(f'pv_helmet_stand{k}', [(bm_cyl(0.05, 1.0, 10), 'PanelSlate', T(VX + 0.55 * k, 0, 0.5))])
 
 
-# ================================================================ export FBX
+# ================================================================ glass glint mask in UV (art Review 4, 20 Dec 2026)
+# Unreal's legacy FBX import ignores vertex colours by default (VertexColorImportOption Ignore): the mesh then has no
+# colour buffer, VertexColor reads white, alpha 1, and every pane drew as a glint strip (a veil over space). So the
+# glint flag is also written into the glass faces' UV0: U 0.75 = glint, U 0.25 = body (V 0.5). M_Windshield_Glass
+# takes min(vertex alpha, UV mask): with the colours missing the UVs still decide; with old UVs (0.5) no glints, no veil.
+def glass_uv_mask():
+    n_assets = 0
+    for a in ASSETS.values():
+        me = a.obj.data
+        gi = {i for i, m in enumerate(me.materials) if m is not None and m.name == 'M_Windshield_Glass'}
+        if not gi or not me.uv_layers:
+            continue
+        ca = me.color_attributes.active_color
+        uv = me.uv_layers[0].data
+        cnt = [0, 0]
+        for p in me.polygons:
+            if p.material_index not in gi:
+                continue
+            g = ca is not None and ca.data[p.loop_indices[0]].color[3] > 0.5
+            cnt[g] += 1
+            for li in p.loop_indices:
+                uv[li].uv = (0.75 if g else 0.25, 0.5)
+        n_assets += 1
+        print(f'GLASS UV {a.name}: {cnt[0]} body faces, {cnt[1]} glint faces')
+    print(f'GLASS UV: {n_assets} meshes')
+
+
+glass_uv_mask()
 
 for a in ASSETS.values():
-    if ONLY and a.section != ONLY and ONLY not in getattr(a, 'also', ()):     # also: F6b sockets on F3 junk
+    if ONLY == 'GlassUV':           # re-export just the meshes with a glass slot
+        if not any(m is not None and m.name == 'M_Windshield_Glass' for m in a.obj.data.materials):
+            continue
+    elif ONLY and a.section != ONLY and ONLY not in getattr(a, 'also', ()):     # also: F6b sockets on F3 junk
         continue
     for o in scene.objects:
         o.select_set(False)
@@ -6361,6 +6400,8 @@ if not ONLY or ONLY == 'Stage14d':
     stage14d_renders()                      # mixed runs 14d: 49_Stage14d_Items, 49_Stage14d_Tag
 if (not ONLY or ONLY == 'EarthField') and 'earthfield_renders' in globals():
     earthfield_renders()                    # Earth launch E2: 50_EarthField_Assets, 50_EarthField_Layout
+if (not ONLY or ONLY == 'EarthSky') and 'earthsky_renders' in globals():
+    earthsky_renders()                      # Earth launch E5: 52_EarthSky, 52_EarthSky_Keyframes
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

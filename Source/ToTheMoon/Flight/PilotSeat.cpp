@@ -163,6 +163,8 @@ namespace TTMPilotSeatLocal
 		case EShipNavMode::Docking: return TEXT("docking");
 		case EShipNavMode::Docked:  return TEXT("docked");
 		case EShipNavMode::Taxi:    return TEXT("taxi");
+		case EShipNavMode::TakeoffRoll: return TEXT("takeoff");
+		case EShipNavMode::Climb:   return TEXT("climb");
 		default:                    return TEXT("?");
 		}
 	}
@@ -1343,6 +1345,31 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 				: TEXT("Throttle: speed (she creeps at idle). Yoke left/right: steer. Throttle to zero and pull back: brake. Stop lined up at the end of the blue line."));
 		}
 		bOutHintAmber = bLine && FMath::Abs(Cross) > 5.0f;
+		break;
+	}
+	case EShipNavMode::TakeoffRoll:
+	{
+		// Earth launch E4: the takeoff roll (the lamps, the speed, the nose)
+		const FShipTakeoffTuning& K = Nav->GetTakeoffTuning();
+		const bool bThrottleUp = Nav->IsThrottleUpLampOn();
+		const bool bRotate = Nav->IsRotateLampOn();
+		OutLines.Add(FString::Printf(TEXT("TAKEOFF %.0f m/s (rotate %.0f) | nose up %.1f deg%s%s"), Nav->GetSpeedMs(), K.RotateSpeedMs,
+			Nav->GetRenderState().Attitude.Pitch, bThrottleUp ? TEXT(" | THROTTLE UP") : TEXT(""), bRotate ? TEXT(" | ROTATE") : TEXT("")));
+		OutLines.Add(bAuto ? TEXT("AUTO takes her off. Move the yoke to fly her yourself.")
+			: bRotate ? TEXT("ROTATE: pull back gently. Not too far: the tail scrapes past 12 degrees.")
+			: TEXT("Throttle full to roll. Pull back when the ROTATE lamp lights."));
+		bOutHintAmber = bThrottleUp || bRotate;
+		break;
+	}
+	case EShipNavMode::Climb:
+	{
+		// Earth launch E4: the climb band
+		const FShipTakeoffTuning& K = Nav->GetTakeoffTuning();
+		const int32 Band = Nav->GetClimbBandState();
+		OutLines.Add(FString::Printf(TEXT("CLIMB %.0f m | nose up %.0f deg (band %.0f-%.0f)%s"), Nav->GetAltitudeM(), Nav->GetRenderState().Attitude.Pitch,
+			K.ClimbBandMinDeg, K.ClimbBandMaxDeg, Band >= 2 ? TEXT(" | STALL") : Band == 1 ? TEXT(" | TOO STEEP") : Band < 0 ? TEXT(" | shallow") : TEXT("")));
+		OutLines.Add(bAuto ? TEXT("AUTO climbs her through the clouds.") : TEXT("Hold the nose in the band: pull back to climb steeper, push to ease off."));
+		bOutHintAmber = Band >= 1;
 		break;
 	}
 	case EShipNavMode::Docking:

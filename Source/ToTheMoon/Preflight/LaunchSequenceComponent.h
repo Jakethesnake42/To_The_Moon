@@ -8,6 +8,7 @@
 #include "Preflight/PreflightTypes.h"
 #include "Preflight/LaunchSequenceTypes.h"
 #include "Arrival/ArrivalTypes.h"
+#include "Flight/ShipNavTypes.h"
 #include "LaunchSequenceComponent.generated.h"
 
 class AActor;
@@ -256,7 +257,15 @@ private:
 	void Liftoff();
 
 	/** Earth launch E1: the ship leaves the ground (see the class comment). Why is for the log. */
-	void Takeoff(const TCHAR* Why);
+	void Takeoff(const TCHAR* Why, bool bLeftLaunch = false);
+
+	/** Earth launch E4: the roll consequences (gyro rough ride, the door open on the roll, the cart kick at + 2 s), once:
+	 *  at the nav's RollStarted, or at the takeoff when there was no roll (LaunchNow, no ground layer, a jump). */
+	void ResolveRollConsequences(const TCHAR* Why, bool bLeftLaunch = false);
+
+	/** Server: the nav's taxi and takeoff events (E4: RollStarted, Rotated). */
+	UFUNCTION()
+	void HandleTaxiEvent(ETaxiEvent Event, int32 Index);
 
 	/** Server, while on the ground after off-block: takes off once the nav has left the ground modes. */
 	void CheckForTakeoff();
@@ -368,6 +377,15 @@ private:
 
 	/** The loose crates' start points were recorded at off-block: leaving Launch by any route counts the shifted ones. */
 	bool bStrapsMeasurePending = false;
+
+	/** E4: the roll consequences were resolved this mission (ResolveRollConsequences). */
+	bool bRollResolved = false;
+
+	/** E4: the wheels left the runway this mission (the nav's LiftOff): losses from then on are "in the climb". */
+	bool bWheelsUp = false;
+
+	/** Bound to the nav's OnTaxiEvent. */
+	bool bTaxiEventBound = false;
 
 	/** Lift-off went into a flight phase (Launch, Cruise...), not straight into Arrival or later by a debug jump. */
 	bool bFlewThisMission = false;

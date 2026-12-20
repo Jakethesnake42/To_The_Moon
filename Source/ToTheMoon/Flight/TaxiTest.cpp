@@ -2,7 +2,7 @@
 
 // Headless taxi test, physics-netcode (Earth launch E1). Not in shipping builds.
 //
-//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle> [quit]
+//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87|cruise0> [quit]
 //
 // On the server of Lvl_CargoRun (listen, -game -nullrhi): spawns the gray-box field (AShipExteriorRoot::SpawnGrayBoxField)
 // and taxis the default line, logging the pose, speed, nose wheel, line offset and the ground root's move once a second:
@@ -15,6 +15,11 @@
 //   launch     the real flow: MissionStart Cargo, MissionJump Launch (off-block), AUTO taxis, Ascent, the launch
 //              sequence's takeoff (exterior Space)
 //   launchnow  MissionStart Cargo, LaunchNow: no taxi, takeoff at once
+//   cruise0    E6 follow-up: LaunchNow, then at the Cruise leg's start AUTO off and NavInput 0 0 0 0 while the "seat" keeps
+//              sending its lever at AUTO's 50 % every frame (a seated pilot who never touched it). The debug hold must win:
+//              the ship slows to the minimum speed (40 m/s) and the leg is still running TaxiTestCruiseHoldSeconds in (the AUTO leg
+//              is 45 s), with Cruise still the phase. Then MissionJump Boarding: the nav must be parked and fresh as at
+//              MissionStart (no leg, no Ascent clock, no taxi or takeoff stats, no knocked posts), the fuel kept
 //   stray      the pilot drives straight on past the taxiway turn, swings right and away until 65+ m off the line, lets
 //              go (the stray hold must stop her), then AUTO: it must turn round, rejoin the line ahead of where she got
 //              to (never behind the progress or back past the gate) and line up without the backstop
@@ -27,6 +32,39 @@
 //              the hard limit (sized from the backstop: the rest of the line at AutoSpeedMs, with slack, plus a minute)
 //   end90      AUTO to 25 m short of the line's end, the pilot swings her 90 deg off at full lock and stops, then AUTO:
 //              it must turn round onto the runway and line up (not circle; not the hard limit) without the backstop
+//   hold       (E3) AUTO: it must stop with the nose wheel just before the hold-short bar and sit there, not moving, until
+//              the clearance: Gibby Ground's (3-8 s) when the game state has it, else the test's 10 s after the stop (the
+//              nav's own no-tower clearance is off: ttm.Taxi.TowerlessClearSeconds -1); then line up
+//   incursion  (E3) the drive pilot, never stopping at the bar: crossing it uncleared fires CrossedHoldShort 0
+//   grass      (E3) AUTO to 110 m, then the pilot steers the nose wheel down the right-hand edge posts at full throttle:
+//              EnteredGrass, the speed held to GrassMaxSpeedMs, each post hit once (HitEdgePost, knocked), then AUTO
+//   lateauto   (E4 fix) AUTO taxis to 60 m before the bar, the pilot holds 5 m/s, then full throttle from 24 m (the 2P
+//              run: off the grass at full throttle), AUTO back on 18 m before the bar at about 5.4 m/s with the engine
+//              spooled up: AUTO must stop before the bar (braking hard if it must), wait, cross cleared
+//   fast83, fast87 (E4 2P fix) AUTO taxis to 60 m before the bar, the pilot drives on at 8.3 / 8.7 m/s (the engine
+//              spooled up), AUTO back on 10 m before the bar: it stops before the bar if the full brake can (v^2 / 6 m),
+//              else it overruns (CrossedHoldShort 2) and stops under 3 m past it
+//   latehard   the same, AUTO back on 11 m before the bar (about 6.5 m/s, the engine spooled up): only a hard stop (over
+//              1.5 m/s^2, up to the full brake) makes it; it must stop before the bar
+//   overrun    the same, AUTO back on 3 m before the bar: it cannot stop; CrossedHoldShort 2 (no incursion), it stops
+//              as soon as it can past the bar, waits, lines up
+//   laterotate (E4) AUTO taxis; on the runway the pilot takes the controls, throttles up and never pulls back: AUTO must
+//              yank her off (Rotated 0) with runway to spare
+//   stall      (E4) AUTO taxis; the pilot flies the roll, then holds the yoke full back for 8 s in the climb: the stall
+//              (the nose drops by itself), then flies the band to the top
+// Every AUTO case that reaches the bar also checks (E3) the stop at the bar, CrossedHoldShort 1, LinedUp, and that AUTO
+// never went on the grass, hit a post or kicked the cabin.
+// E4: every case that lines up goes on through the takeoff roll and the climb to Ascent (the evaluation waits for it) and
+// checks: the roll started, lift-off on the runway, the nose under the tail-strike angle on the wheels, the gear up, the
+// top reached, the felt push in bounds; the AUTO cases also no late rotate, no stall, the climb in the band and on time.
+// drive and incursion fly the roll and the climb as the pilot (pull back at the ROTATE lamp, hold 25 deg).
+// E6 (art Review 5): every case that climbs also checks the gear's legs and wheels were all shown at the taxi's start and
+// are all hidden at the end (fully up: no wheel wells).
+// E5 (the sky): every case that climbs checks the level's sky pieces were found (the field dome, the white-out volume,
+// the punch shell) and that the white-out never fell while it ramped up to its peak at the top. launch and launchnow
+// (the cases whose exterior swaps to Space) also check: the swap came under a white-out of at least 0.8, the white had
+// cleared by the end (the evaluation waits 3 s after the ground), the Origin Earth showed and stayed inside the
+// starfield sphere, and no fog or light tagged ShipExterior_Ground was left on in space.
 // Checks every frame that the ground layer is where the render state says: the field point under the mains is drawn at
 // the contact point, and a gray-box actor sits at its rest place moved by the ground transform (cm error). One line:
 //   LEVERTEST taxi<case> PASS|FAIL <time> s, <m> driven, max <m/s>, line max <m> (end <m>, <deg>), <g> sideways, <g> braking,
@@ -42,7 +80,10 @@
 #include "Flight/TaxiRoute.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Containers/Ticker.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -52,8 +93,46 @@
 
 namespace TaxiTestLocal
 {
-	/** A taxi that has not lined up by then fails (s): AUTO needs about 75. */
-	constexpr double TaxiTestTimeoutSeconds = 200.0;
+	/** A taxi that has not reached the air by then fails (s): AUTO needs about 75 to line up, 35 more to the climb's top. */
+	constexpr double TaxiTestTimeoutSeconds = 260.0;
+	/** E4: the scripted pilot's pull at the ROTATE lamp, its climb pitch and gain, the stall case's full-back time (s). */
+	constexpr float TaxiTestRotatePull = 0.7f;
+	constexpr float TaxiTestClimbPitchDeg = 25.0f;
+	constexpr float TaxiTestClimbGain = 0.3f;
+	constexpr double TaxiTestStallPullSeconds = 8.0;
+	/** E4: AUTO's climb takes about 12.5 s (accepted 9-17), in the band at least this share; the felt push at most (g). */
+	constexpr double TaxiTestClimbMinSeconds = 9.0;
+	constexpr double TaxiTestClimbMaxSeconds = 17.0;
+	constexpr float TaxiTestClimbMinBandShare = 0.7f;
+	constexpr float TaxiTestMaxLaunchFeltG = 0.6f;
+
+	/** E5: the white-out at the swap at least this; the launch cases wait this long after leaving the ground (s). */
+	constexpr float TaxiTestSwapMinWhite = 0.8f;
+	constexpr double TaxiTestLaunchAfterSeconds = 3.0;
+	/** E6 follow-up, cruise0: the leg must still be running this long after it started (s; the AUTO leg is 45 s), with the
+	 *  speed at most this share of AUTO's (the minimum is 40 of 120 m/s). The Cruise leg must start within
+	 *  TaxiTestCruiseWaitSeconds of the Ascent. */
+	constexpr double TaxiTestCruiseHoldSeconds = 55.0;
+	constexpr float TaxiTestCruiseSlowShare = 0.4f;
+	constexpr double TaxiTestCruiseWaitSeconds = 40.0;
+	/** E4 fix: lateauto / overrun: the pilot takes over this far before the bar (m), holds this speed (m/s), and AUTO comes
+	 *  back on this far before it (m). The overrun must stop within the full-brake distance past the bar plus this (m). */
+	constexpr float TaxiTestLateTakeM = 60.0f;
+	constexpr float TaxiTestLateSpeedMs = 5.4f;
+	constexpr float TaxiTestLateHoldMs = 5.0f;
+	constexpr float TaxiTestLateFullThrottleM = 6.0f;
+	constexpr float TaxiTestLateAutoM = 18.0f;
+	constexpr float TaxiTestOverrunAutoM = 3.0f;
+	constexpr float TaxiTestLateHardAutoM = 11.0f;
+	constexpr float TaxiTestOverrunSlackM = 2.0f;
+	/** E4 2P fix: fast83 / fast87 hold these speeds (m/s), AUTO back on this far before the bar (m), and an overrun stops
+	 *  under this past it (m). */
+	constexpr float TaxiTestFast83Ms = 8.3f;
+	constexpr float TaxiTestFast87Ms = 8.7f;
+	constexpr float TaxiTestFastAutoM = 10.0f;
+	constexpr float TaxiTestFastMaxPastM = 3.0f;
+	/** The tail strikes at about 12 deg nose up on the wheels. */
+	constexpr float TaxiTestTailStrikeDeg = 12.0f;
 	/** AUTO: the nose wheel may stray at most this far from the line (m), and line up within these. */
 	constexpr float TaxiTestAutoMaxCrossM = 1.0f;
 	constexpr float TaxiTestEndCrossM = 1.0f;
@@ -77,6 +156,20 @@ namespace TaxiTestLocal
 	constexpr double TaxiTestEndMaxSeconds = 120.0;
 	constexpr float TaxiTestIdleBackstopSeconds = 20.0f;
 	constexpr double TaxiTestTapWatchSeconds = 5.0;
+	/** E3: hold: the test clears the takeoff this long after the stop at the bar if nobody has (s); the nose wheel may
+	 *  creep at most this (m) while uncleared, and stops at most this far before the bar (m, HoldShortAutoGapM 1 plus
+	 *  the stop); the wait before the clearance is at least this (s). */
+	constexpr double TaxiTestHoldSeconds = 10.0;
+	constexpr float TaxiTestHoldCreepM = 0.05f;
+	constexpr float TaxiTestHoldMaxGapM = 2.0f;
+	constexpr double TaxiTestHoldMinWaitSeconds = 2.5;
+	/** E3: grass: where the pilot takes over (m along), the post line it steers down (field X, m), where it gives
+	 *  AUTO the controls back (field Y, m), and how long on the grass before the speed must be down to the cap (s). */
+	constexpr float TaxiTestGrassAlongM = 110.0f;
+	constexpr float TaxiTestGrassPostX = 64.0f;
+	constexpr float TaxiTestGrassEndY = -250.0f;
+	constexpr double TaxiTestGrassSettleSeconds = 8.0;
+	constexpr int32 TaxiTestGrassMinPosts = 3;
 	constexpr float TaxiTestTapMaxHeadingDeg = 1.5f;
 	/** After AUTO comes back on: the track may sit at most this far behind the progress at that moment (m; the slack is
 	 *  10), the mains never go back past the gate (field X, m), and it must line up within this (s). */
@@ -153,9 +246,42 @@ namespace TaxiTestLocal
 		float TapHeadingBefore = 0.0f;
 		float TapMaxHeadingDeg = 0.0f;
 		FString ScriptFail;
+		// E3: the hold short, grass, launch steps
+		double HoldAt = -1.0;
+		float HoldAlong = 0.0f;
+		float HoldMaxCreepM = 0.0f;
+		double ClearSeenAt = -1.0;
+		bool bHoldClearSent = false;
+		double GrassSince = -1.0;
+		float GrassSettledMaxMs = 0.0f;
+		bool bGrassAtCap = false;
+		FString StepsSeen;
+		FString LastStepName;
+		// E4 fix: lateauto / overrun
+		float LateAutoSpeedMs = 0.0f;
+		float LateAutoToBarM = 0.0f;
+		// E4: the takeoff roll and the climb
+		bool bSawRoll = false;
+		bool bLaunchAutoOffSent = false;
+		double ClimbSeenAt = -1.0;
+		float MaxRenderPitchDeg = 0.0f;
+		float MaxRenderAltitudeM = 0.0f;
+		/** E6: the gear parts (legs and wheels, by mesh) shown at the taxi's start. */
+		int32 GearPartsAtTaxi = 0;
+		int32 GearShownAtTaxi = 0;
 		// skip / launch
 		bool bSkipSent = false;
 		double SkipAt = -1.0;
+		/** cruise0: when the Cruise leg started (the AUTO off and the debug hold), the slowest speed seen after it. */
+		double CruiseHoldAt = -1.0;
+		float CruiseMinSpeedMs = 1.0e6f;
+		float CruiseSeatLever = 0.0f;
+		double CruiseSeenAt = -1.0;
+		/** cruise0, then MissionJump Boarding: when, the hold's result line and pass, the fuel before the jump. */
+		double CruiseJumpAt = -1.0;
+		FString CruiseHoldLine;
+		bool bCruiseHoldPass = false;
+		float CruiseFuelBeforeJump = 0.0f;
 		FString AfterLine;
 
 		APlayerController* GetPC(UWorld* InWorld) const { return InWorld ? InWorld->GetFirstPlayerController() : nullptr; }
@@ -188,6 +314,10 @@ namespace TaxiTestLocal
 			{
 				Backstop->Set(0.0f, ECVF_SetByConsole);
 			}
+			if (IConsoleVariable* Towerless = IConsoleManager::Get().FindConsoleVariable(TEXT("ttm.Taxi.TowerlessClearSeconds")))
+			{
+				Towerless->Set(3.0f, ECVF_SetByConsole);
+			}
 			if (bQuit)
 			{
 				GLog->Flush();
@@ -199,12 +329,16 @@ namespace TaxiTestLocal
 		void CheckRoot(const AShipExteriorRoot& Root, const FShipNavNetState& Render)
 		{
 			// 1. The layer the root applied this frame is the one for this frame's render state
-			const FTransform Expected = Root.ComputeGroundLayerTransform(Render.GroundX, Render.GroundY, Render.GroundHeadingDeg);
+			const float PitchDeg = AShipExteriorRoot::GetGroundLayerPitchDeg(Render);
+			const FTransform Expected = Root.ComputeGroundLayerTransform(Render.GroundX, Render.GroundY, Render.GroundHeadingDeg, Render.AltitudeM, PitchDeg);
 			const FTransform& Applied = Root.GetAppliedGroundLayerTransform();
 			const FVector Contact = Root.GetGroundContactPointCm();
-			// 2. Geometry: the field point under the mains is drawn at the contact point (independent of the formula's form)
+			// 2. Geometry: the field point under the mains is drawn at the contact point (independent of the formula's form);
+			// E4: in the climb, AltitudeM straight down the field's up axis (as the ship sees it)
+			const FQuat ShipOnField = FRotator(PitchDeg, Render.GroundHeadingDeg, 0.0f).Quaternion();
+			const FVector MainsDrawn = Contact + ShipOnField.UnrotateVector(FVector(0.0, 0.0, -Render.AltitudeM * 100.0));
 			const FVector UnderMains = Applied.TransformPosition(Contact + FVector(Render.GroundX * 100.0, Render.GroundY * 100.0, 0.0));
-			const double Error = FMath::Max((Applied.GetLocation() - Expected.GetLocation()).Size(), (UnderMains - Contact).Size());
+			const double Error = FMath::Max((Applied.GetLocation() - Expected.GetLocation()).Size(), (UnderMains - MainsDrawn).Size());
 			MaxRootErrorCm = FMath::Max(MaxRootErrorCm, Error);
 			// 3. A real gray-box actor where its rest place moved by the layer says
 			if (const AActor* Actor = Probe.Get())
@@ -271,6 +405,53 @@ namespace TaxiTestLocal
 					StopLine = FString::Printf(TEXT("hard stop from %.1f m/s in %.1f m, %.1f s"), StopFromSpeed, St.LastAlongM - StopFromAlong, Now - StopFromTime);
 					UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s"), *StopLine);
 				}
+			}
+			return Input;
+		}
+
+		/** E4 fix: the cases where the pilot drives toward the bar and AUTO comes back on late. */
+		bool IsFastCase() const { return Case == TEXT("fast83") || Case == TEXT("fast87"); }
+		float GetFastSpeedMs() const { return Case == TEXT("fast87") ? TaxiTestFast87Ms : TaxiTestFast83Ms; }
+		bool IsLateAutoCase() const { return Case == TEXT("lateauto") || Case == TEXT("latehard") || Case == TEXT("overrun") || IsFastCase(); }
+
+		/** E6: the landing gear's legs and wheels (static mesh actors attached to the hull, by mesh): how many, and shown. */
+		static void CountGearParts(UWorld* InWorld, int32& OutParts, int32& OutShown)
+		{
+			OutParts = OutShown = 0;
+			for (TActorIterator<AStaticMeshActor> It(InWorld); It; ++It)
+			{
+				const UStaticMeshComponent* Mesh = It->GetStaticMeshComponent();
+				const UStaticMesh* Asset = Mesh ? Mesh->GetStaticMesh() : nullptr;
+				if (Asset && It->GetAttachParentActor() && Asset->GetName().StartsWith(TEXT("SM_ShipExt_Gear")))
+				{
+					++OutParts;
+					OutShown += It->IsHidden() ? 0 : 1;
+				}
+			}
+		}
+
+		bool IsLaunchPilotCase() const
+		{
+			return Case == TEXT("drive") || Case == TEXT("incursion") || Case == TEXT("laterotate") || Case == TEXT("stall");
+		}
+
+		/** E4: the scripted pilot on the runway and in the climb: full throttle, pull back at the ROTATE lamp (not in
+		 *  laterotate), then the nose held at 25 deg (stall: full back for the first 8 s of the climb). */
+		FShipPilotInput LaunchInput(const UShipNavComponent& Nav, const FShipNavNetState& S, double Now) const
+		{
+			FShipPilotInput Input;
+			Input.Throttle = 1.0f;
+			if (S.Mode == EShipNavMode::TakeoffRoll)
+			{
+				Input.Pitch = Case != TEXT("laterotate") && (Nav.IsRotateLampOn() || S.Attitude.Pitch > 0.5) ? TaxiTestRotatePull : 0.0f;
+			}
+			else if (Case == TEXT("stall") && ClimbSeenAt >= 0.0 && Now - ClimbSeenAt < TaxiTestStallPullSeconds)
+			{
+				Input.Pitch = 1.0f;
+			}
+			else
+			{
+				Input.Pitch = FMath::Clamp((TaxiTestClimbPitchDeg - static_cast<float>(S.Attitude.Pitch)) * TaxiTestClimbGain, -1.0f, 1.0f);
 			}
 			return Input;
 		}
@@ -435,6 +616,28 @@ namespace TaxiTestLocal
 					break;
 				}
 			}
+			else if (Case == TEXT("grass"))
+			{
+				switch (Phase)
+				{
+				case 0:
+					if (St.LastAlongM >= TaxiTestGrassAlongM) { Nav.SetAutopilot(false, PC); NextPhase(1); }
+					break;
+				case 1:	// the nose wheel down the right-hand post line at full throttle
+				{
+					const float Rad = FMath::DegreesToRadians(S.GroundHeadingDeg);
+					const FVector2D Nose = FVector2D(S.GroundX, S.GroundY) + FVector2D(FMath::Cos(Rad), FMath::Sin(Rad)) * 10.0;
+					const FVector2D To = FVector2D(TaxiTestGrassPostX, Nose.Y - 25.0) - Nose;
+					const float AimHeading = FMath::RadiansToDegrees(FMath::Atan2(To.Y, To.X));
+					Send(FMath::Clamp(FMath::FindDeltaAngleDegrees(S.GroundHeadingDeg, AimHeading) / 15.0f, -1.0f, 1.0f), 1.0f);
+					if (Nose.Y < TaxiTestGrassEndY) { AutoOn(Nav, PC, S, St, Now); NextPhase(2); }
+					else if (InPhase > 90.0) { ScriptFail = TEXT("never got down the post line"); }
+					break;
+				}
+				default:
+					break;
+				}
+			}
 			else if (Case == TEXT("tap"))
 			{
 				switch (Phase)
@@ -475,7 +678,8 @@ namespace TaxiTestLocal
 			UShipNavComponent* Nav = UShipNavComponent::Get(InWorld);
 			AShipExteriorRoot* Root = AShipExteriorRoot::Get(InWorld);
 			ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(InWorld);
-			const bool bLaunchCase = Case == TEXT("launch") || Case == TEXT("launchnow");
+			const bool bLaunchNowFlow = Case == TEXT("launchnow") || Case == TEXT("cruise0");
+			const bool bLaunchCase = Case == TEXT("launch") || bLaunchNowFlow;
 
 			switch (Step)
 			{
@@ -487,6 +691,10 @@ namespace TaxiTestLocal
 					if (Case == TEXT("idle"))
 					{
 						Exec(InWorld, *FString::Printf(TEXT("ttm.Taxi.BackstopOverride %.0f"), TaxiTestIdleBackstopSeconds));
+					}
+					if (Case == TEXT("hold") || Case == TEXT("incursion"))
+					{
+						Exec(InWorld, TEXT("ttm.Taxi.TowerlessClearSeconds -1"));
 					}
 					const int32 Spawned = Root->SpawnGrayBoxField();
 					UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: gray box %d actor(s), ground layer %d, line %s %.1f m (hold short %.1f m), contact %s, pivot %s"),
@@ -522,7 +730,7 @@ namespace TaxiTestLocal
 					{
 						Exec(InWorld, TEXT("MissionJump Launch"));
 					}
-					else if (Case == TEXT("launchnow"))
+					else if (bLaunchNowFlow)
 					{
 						// The key only works in Pre-flight Checks: end Boarding first, LaunchNow a second later (Go)
 						Exec(InWorld, TEXT("ReadyToLaunch"));
@@ -532,7 +740,9 @@ namespace TaxiTestLocal
 						Finish(FString::Printf(TEXT("LEVERTEST taxi%s FAIL the taxi would not start (mode %d)"), *Case, static_cast<int32>(Nav->GetServerSimState().Mode)), false);
 						break;
 					}
-					if (Case == TEXT("drive") || Case == TEXT("swerve") || Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap") || Case == TEXT("end90") || Case == TEXT("idle"))
+					if (Case == TEXT("drive") || Case == TEXT("swerve") || Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap") || Case == TEXT("end90") || Case == TEXT("idle")
+						|| Case == TEXT("incursion") || Case == TEXT("grass") || Case == TEXT("laterotate") || Case == TEXT("stall")
+						|| Case == TEXT("lateauto") || Case == TEXT("latehard") || Case == TEXT("overrun") || Case == TEXT("fast83") || Case == TEXT("fast87"))
 					{
 						Nav->SetPilot(PC->GetPawn());
 					}
@@ -550,7 +760,7 @@ namespace TaxiTestLocal
 				const FShipTaxiRoute& Route = Root->GetTaxiRoute();
 				CheckRoot(*Root, R);
 
-				if (Case == TEXT("launchnow") && !bSkipSent && InStep > 1.0)
+				if (bLaunchNowFlow && !bSkipSent && InStep > 1.0)
 				{
 					bSkipSent = true;
 					Exec(InWorld, TEXT("LaunchNow"));
@@ -560,11 +770,12 @@ namespace TaxiTestLocal
 				{
 					bSawTaxi = true;
 					TaxiStartAt = Now;
+					CountGearParts(InWorld, GearPartsAtTaxi, GearShownAtTaxi);
 					Next(ETaxiTestStep::Run, Now);
 				}
 
 				// The pilot's inputs (as a client's packets through ReceivePilotInput)
-				if (S.Mode == EShipNavMode::Taxi && Case == TEXT("drive"))
+				if (S.Mode == EShipNavMode::Taxi && (Case == TEXT("drive") || Case == TEXT("incursion")))
 				{
 					if (!bAutoOffSent)
 					{
@@ -599,7 +810,7 @@ namespace TaxiTestLocal
 						}
 					}
 				}
-				if (S.Mode == EShipNavMode::Taxi && (Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap") || Case == TEXT("end90") || Case == TEXT("idle")))
+				if (S.Mode == EShipNavMode::Taxi && (Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap") || Case == TEXT("end90") || Case == TEXT("idle") || Case == TEXT("grass")))
 				{
 					RunScript(*Nav, PC, S, St, Now);
 					if (!ScriptFail.IsEmpty())
@@ -607,6 +818,135 @@ namespace TaxiTestLocal
 						Finish(FString::Printf(TEXT("LEVERTEST taxi%s FAIL %s"), *Case, *ScriptFail), false);
 						break;
 					}
+				}
+				// E3: the hold short (every case; who clears: Gibby Ground, else the test in hold), the speed on the grass, the
+				// launch steps
+				if (S.Mode == EShipNavMode::Taxi)
+				{
+					if (Nav->IsHoldingShort() || (HoldAt >= 0.0 && !St.bCrossedHoldShort))
+					{
+						if (HoldAt < 0.0)
+						{
+							HoldAt = Now;
+							HoldAlong = St.LastAlongM;
+							UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: holding short %.2f m before the bar (%.1f m along), %s"), *Case,
+								Route.HoldShortAlongM - St.LastAlongM, St.LastAlongM, S.bAutopilot ? TEXT("AUTO") : TEXT("manual"));
+						}
+						if (!Nav->HasTakeoffClearance())
+						{
+							HoldMaxCreepM = FMath::Max(HoldMaxCreepM, FMath::Abs(St.LastAlongM - HoldAlong));
+						}
+						else if (ClearSeenAt < 0.0)
+						{
+							ClearSeenAt = Now;
+							UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: cleared %.1f s after the stop at the bar (%s)"), *Case, Now - HoldAt,
+								bHoldClearSent ? TEXT("by the test") : TEXT("Gibby Ground or the nav"));
+						}
+						if (Case == TEXT("hold") && !bHoldClearSent && !Nav->HasTakeoffClearance() && Now - HoldAt >= TaxiTestHoldSeconds)
+						{
+							bHoldClearSent = true;
+							Nav->SetTakeoffClearance(true);
+						}
+					}
+					// On the grass: once she is down to the cap (or after the settle time), she must stay under it
+					if (St.bOnGrass)
+					{
+						GrassSince = GrassSince < 0.0 ? Now : GrassSince;
+						bGrassAtCap |= S.Speed <= Nav->GetTaxiTuning().GrassMaxSpeedMs + 0.01f || Now - GrassSince >= TaxiTestGrassSettleSeconds;
+						if (bGrassAtCap)
+						{
+							GrassSettledMaxMs = FMath::Max(GrassSettledMaxMs, S.Speed);
+						}
+					}
+					else
+					{
+						GrassSince = -1.0;
+						bGrassAtCap = false;
+					}
+				}
+				if (Launch)
+				{
+					const FString StepName = ULaunchSequenceComponent::GetLaunchStepName(Launch->GetLaunchStep());
+					if (StepName != LastStepName)
+					{
+						LastStepName = StepName;
+						StepsSeen += StepName + TEXT(" ");
+					}
+				}
+				// E4 fix: lateauto / overrun: the pilot takes over before the bar at a steady 5.4 m/s, AUTO back on late
+				if (S.Mode == EShipNavMode::Taxi && IsLateAutoCase() && Route.HoldShortAlongM > 0.0f)
+				{
+					const float ToBar = Route.HoldShortAlongM - St.LastAlongM;
+					if (Phase == 0 && ToBar <= TaxiTestLateTakeM)
+					{
+						Phase = 1;
+						PhaseAt = Now;
+						Nav->SetAutopilot(false, PC);
+						UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: the pilot takes over %.1f m before the bar at %.1f m/s"), *Case, ToBar, S.Speed);
+					}
+					if (Phase == 1)
+					{
+						FShipPilotInput Input;
+						float LineHeading = 0.0f;
+						const FVector2D Aim = Route.GetPointAt(St.LastAlongM + 20.0f, &LineHeading);
+						const float Rad = FMath::DegreesToRadians(S.GroundHeadingDeg);
+						const FVector2D Nose = FVector2D(S.GroundX, S.GroundY) + FVector2D(FMath::Cos(Rad), FMath::Sin(Rad)) * 10.0;
+						const FVector2D To = Aim - Nose;
+						Input.Roll = FMath::Clamp(FMath::FindDeltaAngleDegrees(S.GroundHeadingDeg, FMath::RadiansToDegrees(FMath::Atan2(To.Y, To.X))) / 15.0f, -1.0f, 1.0f);
+						const FShipTaxiTuning& TT = Nav->GetTaxiTuning();
+						const bool bFast = IsFastCase();
+						const float AutoAt = Case == TEXT("lateauto") ? TaxiTestLateAutoM : Case == TEXT("latehard") ? TaxiTestLateHardAutoM
+							: bFast ? TaxiTestFastAutoM : TaxiTestOverrunAutoM;
+						const float HoldMs = bFast ? GetFastSpeedMs() : TaxiTestLateHoldMs;
+						const float TopMs = bFast ? HoldMs : TaxiTestLateSpeedMs;
+						Input.Throttle = FMath::Clamp((HoldMs - TT.IdleCreepMs) / (TT.MaxSpeedMs - TT.IdleCreepMs) + 0.5f * (HoldMs - S.Speed), 0.0f, 1.0f);
+						if (S.Speed > TopMs + 0.5f && (bFast || ToBar > AutoAt + TaxiTestLateFullThrottleM))
+						{
+							Input.Throttle = 0.0f;
+							Input.Pitch = 0.8f;
+						}
+						else if (!bFast && ToBar <= AutoAt + TaxiTestLateFullThrottleM)
+						{
+							Input.Throttle = 1.0f;	// off the grass at full throttle, as in the 2P run
+						}
+						Nav->ReceivePilotInput(PC, Input);
+						if (ToBar <= AutoAt)
+						{
+							Phase = 2;
+							LateAutoSpeedMs = S.Speed;
+							LateAutoToBarM = ToBar;
+							Nav->SetAutopilot(true, PC);
+							UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: AUTO back on %.1f m before the bar at %.2f m/s, throttle %.2f"), *Case, ToBar, S.Speed, S.Throttle);
+						}
+					}
+				}
+				// E4: the roll and the climb (the pilot cases fly them; the rest stay on AUTO)
+				if (S.Mode == EShipNavMode::TakeoffRoll || S.Mode == EShipNavMode::Climb)
+				{
+					if (!bSawRoll)
+					{
+						bSawRoll = true;
+						UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: lined up, the takeoff roll (AUTO %s, %d gear leg(s))"), *Case,
+							S.bAutopilot ? TEXT("on") : TEXT("off"), Nav->GetLandingGearLegCount());
+					}
+					if (S.Mode == EShipNavMode::Climb && ClimbSeenAt < 0.0)
+					{
+						ClimbSeenAt = Now;
+					}
+					if (IsLaunchPilotCase())
+					{
+						if (!bLaunchAutoOffSent)
+						{
+							bLaunchAutoOffSent = true;
+							Nav->SetAutopilot(false, PC);
+						}
+						Nav->ReceivePilotInput(PC, LaunchInput(*Nav, S, Now));
+					}
+				}
+				if (R.IsGroundLaunchMode())
+				{
+					MaxRenderPitchDeg = FMath::Max(MaxRenderPitchDeg, static_cast<float>(R.Attitude.Pitch));
+					MaxRenderAltitudeM = FMath::Max(MaxRenderAltitudeM, R.AltitudeM);
 				}
 				if (S.Mode == EShipNavMode::Taxi && Case == TEXT("skip") && !bSkipSent && St.LastAlongM >= TaxiTestSkipAlongM)
 				{
@@ -627,18 +967,29 @@ namespace TaxiTestLocal
 						FVector2D(S.GroundX - R.GroundX, S.GroundY - R.GroundY).Size(), MaxRootErrorCm, MaxActorErrorCm,
 						Launch ? *FString::Printf(TEXT(" | step %s ext %s"), *ULaunchSequenceComponent::GetLaunchStepName(Launch->GetLaunchStep()),
 							*ULaunchSequenceComponent::GetExteriorName(Launch->GetExterior())) : TEXT(""));
+					if (S.Mode == EShipNavMode::TakeoffRoll || S.Mode == EShipNavMode::Climb)
+					{
+						UE_LOG(LogShipNav, Display, TEXT("TAXITEST    E4 %s | %5.1f m/s thr %.2f | nose %+5.1f deg | alt %6.1f m | gear %.2f | yoke %+.2f | felt %.2f g"),
+							*UEnum::GetValueAsString(S.Mode).RightChop(14), S.Speed, S.Throttle, S.Attitude.Pitch, S.AltitudeM, Nav->GetGearRetract(), S.YokePitch,
+							Nav->GetTakeoffStats().MaxFeltG);
+					}
 				}
 
-				// The end: the nav left Taxi (or never entered it, for launchnow)
-				const bool bLeftTaxi = bSawTaxi && S.Mode != EShipNavMode::Taxi;
-				const bool bNeverTaxied = !bSawTaxi && InStep > 1.0 && S.Mode != EShipNavMode::Parked && (Case != TEXT("launchnow") || bSkipSent);
+				// The end: the nav left the ground (E4: the taxi, the roll and the climb; or never entered it, for launchnow)
+				const bool bLeftTaxi = bSawTaxi && !S.IsGroundLaunchMode();
+				const bool bNeverTaxied = !bSawTaxi && InStep > 1.0 && S.Mode != EShipNavMode::Parked && (!bLaunchNowFlow || bSkipSent);
 				if (Step != ETaxiTestStep::After && (bLeftTaxi || bNeverTaxied))
 				{
 					TaxiEndAt = Now;
 					Next(ETaxiTestStep::After, Now);
 					break;
 				}
-				if (Step == ETaxiTestStep::After && InStep > 2.0)
+				if (Step == ETaxiTestStep::After && Case == TEXT("cruise0"))
+				{
+					RunCruiseHold(InWorld, *Nav, PC, S, Now, InStep);
+					break;
+				}
+				if (Step == ETaxiTestStep::After && InStep > (bLaunchCase ? TaxiTestLaunchAfterSeconds : 2.0))
 				{
 					Evaluate(*Nav, Launch, S, St);
 					break;
@@ -656,6 +1007,80 @@ namespace TaxiTestLocal
 			return true;
 		}
 
+		/** cruise0 (E6 follow-up): AUTO off and NavInput 0 0 0 0 at the Cruise leg's start, the seat's packets at AUTO's lever
+		 *  every frame after it; the leg must not end on AUTO's schedule. */
+		void RunCruiseHold(UWorld* InWorld, UShipNavComponent& Nav, APlayerController* PC, const FShipNavNetState& S, double Now, double InStep)
+		{
+			const FShipNavLegInfo& Leg = Nav.GetLegInfo();
+			const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(InWorld);
+			const EMissionPhase MissionPhase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
+			// Item 2 of the E6 follow-up: then a debug jump back to Boarding must park her as at MissionStart (fuel kept)
+			if (CruiseJumpAt >= 0.0)
+			{
+				if (Now - CruiseJumpAt >= 1.0)
+				{
+					const UShipNavComponent::FShipTakeoffStats& Tk = Nav.GetTakeoffStats();
+					const bool bFresh = S.Mode == EShipNavMode::Parked && S.Distance == 0.0f && S.bAutopilot && !Leg.bLegActive
+						&& Leg.AscentStartServerTime == 0.0 && !Leg.bAscentFromClimb && Tk.StartServerTime < 0.0 && Nav.GetTaxiStats().StartServerTime < 0.0
+						&& Nav.GetKnockedEdgePosts().Num() == 0 && FMath::IsNearlyEqual(S.FuelPercent, CruiseFuelBeforeJump, 0.01f);
+					Finish(FString::Printf(TEXT("%s | jump back to Boarding: %s, mode %s, distance %.0f m, %s, Ascent clock %.1f (from climb %s), fuel %.1f%% (was %.1f%%)"),
+						*CruiseHoldLine, bFresh ? TEXT("fresh") : TEXT("NOT FRESH"), *UEnum::GetValueAsString(S.Mode).RightChop(14), S.Distance,
+						S.bAutopilot ? TEXT("AUTO on") : TEXT("AUTO off"), Leg.AscentStartServerTime, Leg.bAscentFromClimb ? TEXT("yes") : TEXT("no"),
+						S.FuelPercent, CruiseFuelBeforeJump), bCruiseHoldPass && bFresh);
+				}
+				return;
+			}
+			if (CruiseHoldAt < 0.0)
+			{
+				const bool bInLeg = S.Mode == EShipNavMode::Flight && Leg.bLegActive && MissionPhase == EMissionPhase::Cruise;
+				if (bInLeg && CruiseSeenAt < 0.0)
+				{
+					CruiseSeenAt = Now;
+				}
+				// A second into the leg: the rail has set AUTO's lever (the first frame still has the climb's full lever)
+				if (bInLeg && Now - CruiseSeenAt >= 1.0)
+				{
+					CruiseHoldAt = Now;
+					// On the rail the lever is AUTO's: where a seated pilot's lever sits when AUTO goes off
+					CruiseSeatLever = S.ThrottleLever;
+					Nav.SetAutopilot(false, PC);
+					Exec(InWorld, TEXT("NavInput 0 0 0 0"));
+					UE_LOG(LogShipNav, Display, TEXT("TAXITEST cruise0: Cruise leg %.0f m over %.0f s; AUTO off, NavInput 0 0 0 0, the seat keeps sending lever %.2f"),
+						Leg.LegLength, Leg.LegSeconds, CruiseSeatLever);
+				}
+				else if (InStep > TaxiTestCruiseWaitSeconds)
+				{
+					Finish(FString::Printf(TEXT("LEVERTEST taxi%s FAIL no Cruise leg %.0f s after the Ascent (mode %s, phase %d)"), *Case,
+						TaxiTestCruiseWaitSeconds, *UEnum::GetValueAsString(S.Mode), static_cast<int32>(MissionPhase)), false);
+				}
+				return;
+			}
+
+			// A seated pilot who never touched the lever: the seat sends AUTO's lever every frame (APilotSeat::Tick)
+			FShipPilotInput SeatInput;
+			SeatInput.Throttle = CruiseSeatLever;
+			Nav.ReceivePilotInput(PC, SeatInput);
+
+			const double Held = Now - CruiseHoldAt;
+			if (Held > 10.0)
+			{
+				CruiseMinSpeedMs = FMath::Min(CruiseMinSpeedMs, S.Speed);
+			}
+			const bool bLegOver = !Leg.bLegActive || MissionPhase != EMissionPhase::Cruise;
+			if (bLegOver || Held >= TaxiTestCruiseHoldSeconds)
+			{
+				const float Travelled = S.Distance - Leg.LegStartDistance;
+				bCruiseHoldPass = !bLegOver && CruiseSeatLever > 0.1f && S.Speed <= TaxiTestCruiseSlowShare * Leg.AutoCruiseSpeedMs && !S.bAutopilot && S.Throttle <= 0.01f;
+				CruiseHoldLine = FString::Printf(TEXT("LEVERTEST taxi%s %s held %.1f s in Cruise at throttle 0 (the seat at lever %.2f): leg %s, phase %d, speed %.1f m/s (min %.1f, AUTO %.0f), real throttle %.2f, lever %.2f, %s, %.0f of %.0f m flown (AUTO leg %.0f s)"),
+					*Case, bCruiseHoldPass ? TEXT("PASS") : TEXT("FAIL"), Held, CruiseSeatLever, Leg.bLegActive ? TEXT("still running") : TEXT("ENDED"),
+					static_cast<int32>(MissionPhase), S.Speed, CruiseMinSpeedMs, Leg.AutoCruiseSpeedMs, S.Throttle, S.ThrottleLever, S.bAutopilot ? TEXT("AUTO on") : TEXT("AUTO off"),
+					Travelled, Leg.LegLength, Leg.LegSeconds);
+				CruiseFuelBeforeJump = S.FuelPercent;
+				CruiseJumpAt = Now;
+				Exec(InWorld, TEXT("MissionJump Boarding"));
+			}
+		}
+
 		void Evaluate(const UShipNavComponent& Nav, const ULaunchSequenceComponent* Launch, const FShipNavNetState& S, const UShipNavComponent::FShipTaxiStats& St)
 		{
 			const double TaxiSeconds = bSawTaxi ? St.EndServerTime - St.StartServerTime : 0.0;
@@ -665,6 +1090,96 @@ namespace TaxiTestLocal
 			const bool bTookOff = Launch && Launch->HasTakenOff() && Launch->GetExterior() == EShipExterior::Space;
 			bool bPass = bAir && bRootOk;
 			FString Extra;
+
+			// E3, every AUTO run that reached the bar: it stopped there, waited for the clearance, crossed cleared, lined up,
+			// kept off the grass and the posts, and never kicked the cabin
+			const AShipExteriorRoot* E3Root = AShipExteriorRoot::Get(Nav.GetWorld());
+			const float Bar = E3Root ? E3Root->GetTaxiRoute().HoldShortAlongM : -1.0f;
+			const float HoldGap = Bar - HoldAlong;
+			const double Waited = ClearSeenAt >= 0.0 && HoldAt >= 0.0 ? ClearSeenAt - HoldAt : -1.0;
+			const bool bHoldOk = St.bHeldShort && HoldAt >= 0.0 && HoldGap > 0.0f && HoldGap <= TaxiTestHoldMaxGapM && HoldMaxCreepM <= TaxiTestHoldCreepM
+				&& Waited >= TaxiTestHoldMinWaitSeconds;
+			const bool bEventsOk = St.EventLog.Contains(TEXT("StoppedAtHoldShort")) && St.EventLog.Contains(TEXT("CrossedHoldShort 1"))
+				&& St.EventLog.Contains(TEXT("LinedUp"));
+			const bool bCleanAuto = St.GrassCount == 0 && St.PostHits == 0 && St.TurnKicks == 0 && St.SeamTicks > 0
+				&& St.MaxFeltG < Nav.GetFeltTuning().CalmG;
+			if (Case == TEXT("auto") || Case == TEXT("hold") || Case == TEXT("launch"))
+			{
+				bPass &= bHoldOk && bEventsOk && bCleanAuto && !St.bCrossedUncleared;
+			}
+			const FString E3Line = FString::Printf(TEXT(" | E3: held %s %.2f m before the bar (crept %.3f m), cleared %.1f s after the stop%s, crossed %s; grass %d (settled max %.2f m/s), posts %d (knocked %d), seams %d, bumps %d, kicks %d, felt max %.2f g; events: %s"),
+				St.bHeldShort ? TEXT("yes") : TEXT("no"), HoldAt >= 0.0 ? HoldGap : -1.0f, HoldMaxCreepM, Waited, bHoldClearSent ? TEXT(" (by the test)") : TEXT(""),
+				!St.bCrossedHoldShort ? TEXT("no") : St.bCrossedUncleared ? TEXT("UNCLEARED") : TEXT("cleared"),
+				St.GrassCount, GrassSettledMaxMs, St.PostHits, Nav.GetKnockedEdgePosts().Num(), St.SeamTicks, St.GrassBumps, St.TurnKicks, St.MaxFeltG, *St.EventLog);
+			// E4: every case that lined up flew off: the roll, lift-off on the runway, no tail strike, the gear up, the top
+			const UShipNavComponent::FShipTakeoffStats& TS = Nav.GetTakeoffStats();
+			const FShipTakeoffTuning& K = Nav.GetTakeoffTuning();
+			const bool bFlewOff = St.EventLog.Contains(TEXT("LinedUp"));
+			const double ClimbSeconds = TS.LiftOffAt >= 0.0 && TS.TopAt >= 0.0 ? TS.TopAt - TS.LiftOffAt : -1.0;
+			const float BandShare = TS.SecondsClimbing > 0.0f ? TS.SecondsInBand / TS.SecondsClimbing : 0.0f;
+			const FString& Ev = St.EventLog;
+			if (bFlewOff)
+			{
+				bPass &= bSawRoll && TS.RollStartedAt >= 0.0 && TS.LiftOffAt >= 0.0 && TS.TopAt >= 0.0 && TS.GearUpAt >= 0.0 && TS.LiftOffRunwayLeftM > 0.0f
+					&& TS.MaxGroundPitchDeg < TaxiTestTailStrikeDeg && TS.MaxFeltG <= TaxiTestMaxLaunchFeltG && !TS.bClimbBackstop
+					&& TS.EndReason.Contains(TEXT("top of the climb")) && MaxRenderAltitudeM >= K.ClimbTopAltitudeM - 50.0f
+					&& Ev.Contains(TEXT("RollStarted")) && Ev.Contains(TEXT("RotateSpeed")) && Ev.Contains(TEXT("LiftOff")) && Ev.Contains(TEXT("GearUp"));
+				const bool bPilotFlies = IsLaunchPilotCase();
+				if (!bPilotFlies)
+				{
+					// AUTO: on time, in the band, nothing rough
+					bPass &= !TS.bLateRotate && TS.StallCount == 0 && Ev.Contains(TEXT("Rotated 1")) && BandShare >= TaxiTestClimbMinBandShare
+						&& ClimbSeconds >= TaxiTestClimbMinSeconds && ClimbSeconds <= TaxiTestClimbMaxSeconds && TS.LiftOffSpeedMs >= K.RotateSpeedMs * 0.9f
+						&& TS.LiftOffRunwayLeftM > K.LateRotateRunwayM;
+				}
+				else if (Case == TEXT("drive") || Case == TEXT("incursion"))
+				{
+					bPass &= !TS.bLateRotate && TS.StallCount == 0 && Ev.Contains(TEXT("Rotated 1")) && !TS.bRollBackstop;
+				}
+			}
+			// E6: the gear shown at the gate (the taxi's start), every part hidden once up (art Review 5: no wheel wells)
+			int32 GearPartsNow = 0;
+			int32 GearShownNow = 0;
+			CountGearParts(Nav.GetWorld(), GearPartsNow, GearShownNow);
+			if (bFlewOff && GearPartsAtTaxi > 0)
+			{
+				bPass &= GearShownAtTaxi == GearPartsAtTaxi && GearPartsNow == GearPartsAtTaxi && GearShownNow == 0;
+			}
+			const FString GearLine = FString::Printf(TEXT(" | E6 gear: %d of %d parts shown at the gate, %d of %d shown now (%s)"),
+				GearShownAtTaxi, GearPartsAtTaxi, GearShownNow, GearPartsNow, *UEnum::GetValueAsString(S.Mode).RightChop(14));
+			const FString E4Line = !bFlewOff ? FString(TEXT(" | E4: no takeoff roll")) : FString::Printf(
+				TEXT(" | E4: roll %.1f s %.0f m, rotate at %.1f s, lift-off %.1f m/s with %.0f m left (late %s), nose on the wheels max %.1f deg; climb %.1f s, %.0f %% in the band, steepest %.1f deg, %d stall(s); top %.0f m (render max %.0f m, nose %.1f deg); felt max %.2f g; gear legs %d%s%s; punch over field (%.0f, %.0f) m, top over (%.0f, %.0f) m; steps: %s"),
+				TS.RollStartedAt >= 0.0 && TS.LiftOffAt >= 0.0 ? TS.LiftOffAt - TS.RollStartedAt : -1.0, TS.RolledM,
+				TS.RotatedAt >= 0.0 && TS.RollStartedAt >= 0.0 ? TS.RotatedAt - TS.RollStartedAt : -1.0, TS.LiftOffSpeedMs, TS.LiftOffRunwayLeftM,
+				TS.bLateRotate ? TEXT("YES") : TEXT("no"), TS.MaxGroundPitchDeg, ClimbSeconds, 100.0f * BandShare, TS.MaxClimbPitchDeg, TS.StallCount,
+				S.AltitudeM, MaxRenderAltitudeM, MaxRenderPitchDeg, TS.MaxFeltG, Nav.GetLandingGearLegCount(),
+				TS.bRollBackstop ? TEXT(", ROLL BACKSTOP") : TEXT(""), TS.bClimbBackstop ? TEXT(", CLIMB BACKSTOP") : TEXT(""),
+				TS.PunchFieldM.X, TS.PunchFieldM.Y, TS.TopFieldM.X, TS.TopFieldM.Y, *StepsSeen);
+
+			// E5: the sky transition (AShipExteriorRoot's sky half; this test runs on the listen server, which draws it too)
+			FString E5Line = TEXT(" | E5: no exterior root");
+			if (E3Root)
+			{
+				const AShipExteriorRoot::FShipSkyStats& Sky = E3Root->GetSkyStats();
+				const bool bSwapCase = Case == TEXT("launch") || Case == TEXT("launchnow");
+				const bool bPieces = Sky.bFieldSky && Sky.bWhiteOutVolume && Sky.bPunchShell;
+				if (bFlewOff)
+				{
+					bPass &= bPieces && Sky.ClimbSamples > 0 && Sky.MaxClimbDrop <= 0.001f && Sky.PeakAlpha >= TaxiTestSwapMinWhite;
+				}
+				if (bSwapCase)
+				{
+					bPass &= bPieces && Sky.bStarfield && Sky.Swaps >= 1 && Sky.SwapMinAlpha >= TaxiTestSwapMinWhite && E3Root->GetWhiteOutAlpha() <= 0.0f
+						&& Sky.OriginActors > 0 && Sky.MaxOriginExtentCm > 0.0f && Sky.MaxOriginExtentCm <= Sky.StarfieldRadiusCm
+						&& Sky.FieldFogAndLightsShownInSpace == 0;
+				}
+				E5Line = FString::Printf(TEXT(" | E5: pieces dome %s, starfield %s (r %.0f cm), white-out %s, shell %s, origin %d; white peak %.2f, climb drop %.3f (%d samples), swaps %d at white %.2f, white now %.2f; sky field %.2f s, space %.2f s; origin max %.0f cm; field fog and lights %d (shown in space %d frames), other fog and lights %d"),
+					Sky.bFieldSky ? TEXT("yes") : TEXT("NO"), Sky.bStarfield ? TEXT("yes") : TEXT("NO"), Sky.StarfieldRadiusCm, Sky.bWhiteOutVolume ? TEXT("yes") : TEXT("NO"),
+					Sky.bPunchShell ? TEXT("yes") : TEXT("NO"), Sky.OriginActors, Sky.PeakAlpha, Sky.MaxClimbDrop, Sky.ClimbSamples, Sky.Swaps,
+					Sky.Swaps > 0 ? Sky.SwapMinAlpha : -1.0f, E3Root->GetWhiteOutAlpha(), E3Root->GetFieldSkySeconds(), E3Root->GetSpaceSkySeconds(), Sky.MaxOriginExtentCm,
+					Sky.FieldFogAndLights, Sky.FieldFogAndLightsShownInSpace, Sky.UntaggedFogAndLights);
+			}
+
 			if (Case == TEXT("auto"))
 			{
 				bPass &= bSawTaxi && bLinedUp && St.MaxCrossM <= TaxiTestAutoMaxCrossM && !St.bBackstop;
@@ -707,6 +1222,38 @@ namespace TaxiTestLocal
 				Extra = FString::Printf(TEXT(", AUTO on at %.0f m along %+.1f m off %+.0f deg: lined up %.1f s later at %.0f m along, %d rejoin(s), ended by \"%s\""),
 					AutoOnAlong, AutoOnCross, AutoOnHeadingErr, AutoSeconds, St.LastAlongM, St.RejoinCount, *St.EndReason);
 			}
+			else if (Case == TEXT("hold"))
+			{
+				bPass &= bSawTaxi && bLinedUp && !St.bBackstop && Waited <= TaxiTestHoldSeconds + 0.5;
+			}
+			else if (Case == TEXT("incursion"))
+			{
+				bPass &= bSawTaxi && !St.bBackstop && St.bCrossedHoldShort && St.bCrossedUncleared && !St.bHeldShort
+					&& St.EventLog.Contains(TEXT("CrossedHoldShort 0")) && St.EventLog.Contains(TEXT("LinedUp"));
+			}
+			else if (Case == TEXT("grass"))
+			{
+				// Every knocked post once, on the right-hand line, and the events match
+				bool bPostsOk = Nav.GetKnockedEdgePosts().Num() == St.PostHits && St.PostHits >= TaxiTestGrassMinPosts;
+				TSet<uint16> Unique;
+				for (const uint16 Index : Nav.GetKnockedEdgePosts())
+				{
+					bool bAlready = false;
+					Unique.Add(Index, &bAlready);
+					bPostsOk &= !bAlready && E3Root && FMath::Abs(E3Root->GetEdgePostFieldM(Index).X - TaxiTestGrassPostX) < 0.5;
+				}
+				int32 HitEvents = 0;
+				for (int32 From = St.EventLog.Find(TEXT("HitEdgePost")); From != INDEX_NONE;
+					From = St.EventLog.Find(TEXT("HitEdgePost"), ESearchCase::CaseSensitive, ESearchDir::FromStart, From + 1))
+				{
+					++HitEvents;
+				}
+				const float Cap = Nav.GetTaxiTuning().GrassMaxSpeedMs;
+				bPass &= bSawTaxi && bLinedUp && !St.bBackstop && Phase >= 2 && St.GrassCount > 0 && bPostsOk && HitEvents == St.PostHits
+					&& GrassSettledMaxMs > 0.0f && GrassSettledMaxMs <= Cap + 0.01f && St.EventLog.Contains(TEXT("EnteredGrass"))
+					&& St.EventLog.Contains(TEXT("LeftGrass")) && St.GrassBumps > 0;
+				Extra = FString::Printf(TEXT(", %d post event(s), posts %s"), HitEvents, bPostsOk ? TEXT("ok") : TEXT("WRONG"));
+			}
 			else if (Case == TEXT("tap"))
 			{
 				bPass &= bSawTaxi && bLinedUp && !St.bBackstop && Phase >= 3 && TapMaxHeadingDeg <= TaxiTestTapMaxHeadingDeg;
@@ -718,12 +1265,58 @@ namespace TaxiTestLocal
 				bPass &= bSkipSent && TaxiEndAt >= 0.0 && TaxiEndAt - SkipAt < 0.1;
 				Extra = FString::Printf(TEXT(", skipped %.2f s after the call"), TaxiEndAt - SkipAt);
 			}
+			else if (IsLateAutoCase())
+			{
+				const float FullBrake = Nav.GetTaxiTuning().BrakeDecelMs2;
+				const bool bSetupOk = Phase >= 2 && LateAutoSpeedMs >= (IsFastCase() ? GetFastSpeedMs() : TaxiTestLateSpeedMs) - 0.5f;
+				const float BarM = E3Root ? E3Root->GetTaxiRoute().HoldShortAlongM : 0.0f;
+				if (IsFastCase())
+				{
+					// Stop before the bar when the full brake can (from where AUTO came on), else overrun and stop under 3 m past
+					const bool bCanStop = LateAutoSpeedMs * LateAutoSpeedMs / (2.0f * FullBrake) <= LateAutoToBarM - 0.1f;
+					const float PastM = St.bAutoOverrun ? St.OverrunStopAlongM - BarM : -1.0f;
+					bPass &= bSawTaxi && bLinedUp && bSetupOk && !St.bCrossedUncleared && !St.EventLog.Contains(TEXT("CrossedHoldShort 0"))
+						&& (bCanStop ? (St.bHeldShort && !St.bAutoOverrun)
+							: (St.bAutoOverrun && St.bOverrunReleased && St.EventLog.Contains(TEXT("CrossedHoldShort 2")) && PastM >= 0.0f && PastM <= TaxiTestFastMaxPastM));
+					Extra = FString::Printf(TEXT(", the full brake %s (needs %.1f m), %s"), bCanStop ? TEXT("can stop her") : TEXT("cannot stop her"),
+						LateAutoSpeedMs * LateAutoSpeedMs / (2.0f * FullBrake),
+						St.bAutoOverrun ? *FString::Printf(TEXT("stopped %.1f m past the bar (at most %.1f)"), PastM, TaxiTestFastMaxPastM)
+						: *FString::Printf(TEXT("held %s"), St.bHeldShort ? TEXT("short") : TEXT("NO")));
+				}
+				else if (Case == TEXT("lateauto") || Case == TEXT("latehard"))
+				{
+					bPass &= bSawTaxi && bLinedUp && bSetupOk && St.bHeldShort && (Case != TEXT("latehard") || St.AutoHardStops >= 1) && !St.bAutoOverrun && !St.bCrossedUncleared
+						&& St.EventLog.Contains(TEXT("CrossedHoldShort 1")) && St.EventLog.Contains(TEXT("StoppedAtHoldShort"));
+				}
+				else
+				{
+					const float PastM = St.OverrunStopAlongM - (E3Root ? E3Root->GetTaxiRoute().HoldShortAlongM : 0.0f);
+					const float MaxPastM = LateAutoSpeedMs * LateAutoSpeedMs / (2.0f * FullBrake) + TaxiTestOverrunSlackM;
+					bPass &= bSawTaxi && bLinedUp && bSetupOk && St.bAutoOverrun && !St.bCrossedUncleared && St.bOverrunReleased
+						&& St.EventLog.Contains(TEXT("CrossedHoldShort 2")) && !St.EventLog.Contains(TEXT("CrossedHoldShort 0"))
+						&& St.OverrunStoppedAt >= 0.0 && PastM >= 0.0f && PastM <= MaxPastM;
+					Extra = FString::Printf(TEXT(", stopped %.1f m past the bar (at most %.1f)"), PastM, MaxPastM);
+				}
+				Extra += FString::Printf(TEXT(", AUTO back on %.1f m before the bar at %.2f m/s: %d hard stop(s), brake max %.2f m/s^2, felt max %.2f g, kicks %d, crossed %s"),
+					LateAutoToBarM, LateAutoSpeedMs, St.AutoHardStops, St.MaxAutoBrakeMs2, St.MaxFeltG, St.TurnKicks,
+					St.bAutoOverrun ? TEXT("OVERRUN (2)") : St.bCrossedUncleared ? TEXT("UNCLEARED (0)") : TEXT("cleared"));
+			}
+			else if (Case == TEXT("laterotate"))
+			{
+				bPass &= bSawTaxi && bLinedUp && TS.bLateRotate && Ev.Contains(TEXT("Rotated 0")) && !Ev.Contains(TEXT("Rotated 1")) && TS.StallCount == 0;
+			}
+			else if (Case == TEXT("stall"))
+			{
+				bPass &= bSawTaxi && bLinedUp && !TS.bLateRotate && TS.StallCount >= 1 && Ev.Contains(TEXT("Stall 1")) && Ev.Contains(TEXT("Stall 0"))
+					&& TS.MaxClimbPitchDeg <= K.ClimbBandMaxDeg + K.StallMarginDeg + 1.0f;
+			}
 			else if (Case == TEXT("launch"))
 			{
-				bPass &= bSawTaxi && bLinedUp && bTookOff;
-				Extra = FString::Printf(TEXT(", takeoff %s, exterior %s, step %s"), bTookOff ? TEXT("yes") : TEXT("NO"),
+				const bool bStepsOk = StepsSeen.Contains(TEXT("Taxi HoldShort LineUp TakeoffRoll Climb Punch"));
+				bPass &= bSawTaxi && bLinedUp && bTookOff && bStepsOk;
+				Extra = FString::Printf(TEXT(", takeoff %s, exterior %s, step %s, steps seen: %s"), bTookOff ? TEXT("yes") : TEXT("NO"),
 					Launch ? *ULaunchSequenceComponent::GetExteriorName(Launch->GetExterior()) : TEXT("?"),
-					Launch ? *ULaunchSequenceComponent::GetLaunchStepName(Launch->GetLaunchStep()) : TEXT("?"));
+					Launch ? *ULaunchSequenceComponent::GetLaunchStepName(Launch->GetLaunchStep()) : TEXT("?"), *StepsSeen);
 			}
 			else if (Case == TEXT("launchnow"))
 			{
@@ -733,7 +1326,7 @@ namespace TaxiTestLocal
 			Finish(FString::Printf(TEXT("LEVERTEST taxi%s %s %.1f s, %.0f m driven, max %.1f m/s, line max %.2f m (end %+.2f m, %+.1f deg, %.1f m along), %.3f g sideways, %.3f g braking, root error %.2f/%.2f cm, now %s%s%s"),
 				*Case, bPass ? TEXT("PASS") : TEXT("FAIL"), TaxiSeconds, St.OdometerM, St.MaxSpeedMs, St.MaxCrossM, St.LastCrossM, St.LastHeadingErrDeg,
 				St.LastAlongM, St.MaxLateralMs2 / 9.81f, St.MaxBrakeMs2 / 9.81f, MaxRootErrorCm, MaxActorErrorCm, *UEnum::GetValueAsString(S.Mode).RightChop(14),
-				St.bBackstop ? TEXT(", BACKSTOP") : TEXT(""), *Extra), bPass);
+				St.bBackstop ? TEXT(", BACKSTOP") : TEXT(""), *(Extra + E3Line + E4Line + E5Line + GearLine)), bPass);
 		}
 	};
 
@@ -741,7 +1334,7 @@ namespace TaxiTestLocal
 	{
 		if (!World || Args.Num() == 0)
 		{
-			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle> [quit]"));
+			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87|cruise0> [quit]"));
 			return;
 		}
 		const bool bQuit = Args.Num() > 1 && Args[1].Equals(TEXT("quit"), ESearchCase::IgnoreCase);
@@ -750,7 +1343,7 @@ namespace TaxiTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GTaxiTestCommand(
 		TEXT("ttm.TaxiTest"),
-		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle> [quit]. Logs TAXITEST lines."),
+		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87|cruise0> [quit]. Logs TAXITEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TaxiTestCommand));
 }
 
