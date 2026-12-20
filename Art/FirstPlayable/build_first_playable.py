@@ -4545,6 +4545,10 @@ stage9_meshes()
 STAGE14C_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_stage14c.py')
 exec(compile(open(STAGE14C_PY, encoding='utf-8').read(), STAGE14C_PY, 'exec'))
 stage14c_meshes()
+# ================================================================ 24. MIXED RUNS 14d (oversize luggage): Art/FirstPlayable/build_stage14d.py
+STAGE14D_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_stage14d.py')
+exec(compile(open(STAGE14D_PY, encoding='utf-8').read(), STAGE14D_PY, 'exec'))
+stage14d_meshes()
 
 SECTION = 'Kit'
 
@@ -4570,6 +4574,7 @@ refit_post_build()                              # cabin refit: tris against the 
 stage8_post_build()                             # stage 8: tris against the brief, labels, the punch on its hook, sockets
 stage9_post_build()                             # stage 9: tris against the brief, labels, sockets, the lever's travel, the book on its hook
 stage14c_post_build()                           # mixed runs 14c: the freight label's tris, lines and bounds
+stage14d_post_build()                           # mixed runs 14d: oversize items and tag: tris, bounds, sockets, dents
 
 # ================================================================ preview layouts
 
@@ -5733,6 +5738,7 @@ refit_previews()                                # cabin refit: the service bay, 
 stage8_previews()                               # stage 8: the board, punch, passes, the stowaway on the mannequin, the case (render-hidden)
 stage9_previews()                               # stage 9: bulkhead A with the lever panel, the panel states, the book, the stowaway's beats (render-hidden)
 stage14c_previews()                             # mixed runs 14c: C-03 with its freight labels, the silhouette pair (render-hidden)
+stage14d_previews()                             # mixed runs 14d: the oversize items intact / damaged, tags, a hold stand-in (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6334,6 +6340,8 @@ if not ONLY or ONLY == 'Stage9':
     stage9_renders()                        # stage 9: 47_Stage9
 if not ONLY or ONLY == 'Stage14c':
     stage14c_renders()                      # mixed runs 14c: 48_Stage14c
+if not ONLY or ONLY == 'Stage14d':
+    stage14d_renders()                      # mixed runs 14d: 49_Stage14d_Items, 49_Stage14d_Tag
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

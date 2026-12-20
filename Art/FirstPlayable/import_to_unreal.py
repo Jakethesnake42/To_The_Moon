@@ -33,6 +33,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Coat   (stage 8 Review 1: the coat top, skirt, collar, snap-brim)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage8Board   (stage 8: the hook board's short bracket tabs; in the editor)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9   (passenger stage 9: all new assets + T_Pax_Thinking_1..3; headless is fine)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage14d   (mixed runs 14d: the oversize items + tag + 3 dent sounds; all new)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage14c   (mixed runs 14c: the freight label + T_Want_CheckCrate; both new)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9Board   (stage 9: Home_TicketBook = the book's pivot pose, + the stage 8 bracket tabs; in the editor)
 Headless (editor closed, or the assets not loaded in it):
@@ -377,6 +378,14 @@ SETS = {
     # Mixed runs 14c (Brief_Stage14c_Freight.md, build_stage14c.py): Mr. Vandersnoot's freight label for C-03, plus the
     # CheckCrate want bubble (SET_ICONS). Both new packages: safe headless or in the editor
     'Stage14c': ['SM_Decal_FreightLabel'],
+    # Mixed runs 14d (Brief_Stage14d_Oversize.md, build_stage14d.py): the oversize items (+ _Damaged), the OVERSIZE tag,
+    # and the three dent sounds (SET_SOUNDS, through Tools/Audio/import_sfx.py). All new packages
+    'Stage14d': ['SM_Oversize_Tuba', 'SM_Oversize_Tuba_Damaged', 'SM_Oversize_Clock', 'SM_Oversize_Clock_Damaged',
+                 'SM_Oversize_Canoe', 'SM_Oversize_Canoe_Damaged', 'SM_Decal_OversizeTag'],
+}
+# Sound waves per set: Art/Audio/SFX/SFX_<name>.wav into /Game/Audio/SFX with the settings in Tools/Audio/import_sfx.py
+SET_SOUNDS = {
+    'Stage14d': ['OversizeTubaParp', 'OversizeClockBong', 'OversizeCanoeThunk'],
 }
 # UI icon textures per set (PNG in Textures/Icons, from build_mood_icons.py). A full run imports every icon there.
 SET_ICONS = {
@@ -1254,6 +1263,15 @@ for p in eal.list_assets(MESH_DIR, recursive=False):
         log.append(f'deleted stray {p}')
 
 eal.save_directory(ROOT, only_if_is_dirty=ONLY is not None, recursive=True)   # a set run saves only what it touched
+if ONLY_SET in SET_SOUNDS:                      # the set's sounds: import_sfx.py imports, sets up and saves each wave
+    _sfx_py = os.path.join(os.path.dirname(os.path.dirname(SRC)), 'Tools', 'Audio', 'import_sfx.py')
+    _argv = sys.argv
+    sys.argv = [_sfx_py] + SET_SOUNDS[ONLY_SET]
+    try:
+        exec(compile(open(_sfx_py, encoding='utf-8').read(), _sfx_py, 'exec'), {'__name__': '__main__'})
+        log.append('sounds via import_sfx.py: ' + ', '.join('SFX_' + n for n in SET_SOUNDS[ONLY_SET]))
+    finally:
+        sys.argv = _argv
 out = '\n'.join(log)
 unreal.log('FirstPlayable import:\n' + out)
 with open(f'{SRC}/import_report{"_" + ONLY_SET if ONLY_SET else ""}.txt', 'w') as f:
