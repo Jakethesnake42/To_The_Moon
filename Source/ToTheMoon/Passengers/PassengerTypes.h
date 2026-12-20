@@ -719,6 +719,11 @@ struct FPassengerRunTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave", meta = (ClampMin = "0"))
 	float MoodShoreLeaveCap = 20.0f;
 
+	/** Stage 14d (economy, MixedRuns_Plan economy item 7): once, to each passenger still belted in their seat when the
+	 *  recall horn sounds: the crew never let them off (CSV Mood.Delta.DeniedShoreLeave). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave")
+	float MoodDeniedShoreLeave = -5.0f;
+
 	/** Still ashore when the Shore Leave timer runs out (CSV Mood.Delta.LateBack). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Shore Leave")
 	float MoodLateBack = -10.0f;

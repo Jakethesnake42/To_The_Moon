@@ -741,6 +741,23 @@ bool UShoreLeaveComponent::SoundHorn(APlayerController* By, const TCHAR* Why, FS
 	UE_LOG(LogPassengers, Log, TEXT("Shore leave: RECALL HORN (%s, by %s)%s."), Why, *Who, ShoreState.bEarlyRecall ? TEXT(", early") : TEXT(""));
 	PlayPA(EShoreLeavePA::Recall);
 
+	// Stage 14d: anyone still belted in their seat never got off (the horn-at-once shortcut costs mood, once a run: the
+	// horn sounds once per shore leave)
+	const float DeniedDelta = GetTuning().MoodDeniedShoreLeave;
+	if (DeniedDelta != 0.0f)
+	{
+		TArray<APassengerCharacter*> SeatedPassengers;
+		GetShorePassengers(SeatedPassengers);
+		for (APassengerCharacter* Passenger : SeatedPassengers)
+		{
+			if (Passenger->IsBelted())
+			{
+				Passenger->AddMood(DeniedDelta, TEXT("denied shore leave (belted in at the horn)"));
+				Passenger->Say(TEXT("But I wanted to see the sights!"), EPassengerSpeechTone::Grumble);
+			}
+		}
+	}
+
 	RollRoundUps();
 	OutMessage = FString::Printf(TEXT("[Depot] Recall horn sounded%s."), ShoreState.bEarlyRecall ? TEXT(" early") : TEXT(""));
 	return true;

@@ -40,10 +40,10 @@ namespace TTMMissionTemplateDefaults
 	constexpr float ShoreLeaveAutoAdvanceSeconds = 0.0f;
 
 	// Mixed runs (stage 14a, Docs/MixedRuns_Plan.md; Data/Milestone5_Mixed.csv) without a DA_Mission_Mixed asset play as
-	// the planned asset: one 220 s boarding window for crates and passengers (late fee 250, the boarding fee), Cruise
+	// the planned asset: one 250 s boarding window for crates, passengers and the oversize item (late fee 250, the boarding fee), Cruise
 	// 120 s as the passenger template (Data/Milestone4_Passengers.csv CruiseSeconds.Passenger), Gibby's Combo Saver
 	// x0.85 on delivery pay and fares, contract "Depot Combo 001". Every other number is the shared default above.
-	constexpr float MixedBoardingSeconds = 220.0f;
+	constexpr float MixedBoardingSeconds = 250.0f;
 	constexpr int32 MixedBoardingLateFee = 250;
 	constexpr float MixedCruiseAutoAdvanceSeconds = 120.0f;
 	constexpr float MixedContractPayMultiplier = 0.85f;

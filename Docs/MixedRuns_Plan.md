@@ -1009,6 +1009,10 @@ editor closed. The server owns every rule; clients draw from replicated state an
   Boarding it also swaps now: the old item goes back to its spot and to the ground crew, the new one onto its spot on the
   bag drop (refused while the old one is strapped). With no argument it lists the level's items.
 - **14c fix (reviewer-qa).** "I can't get near it!" costs `FreightWorryDelta` once a flight, not on every give-up.
+- **Economy follow-ups (server).** `FPassengerRunTuning::MoodDeniedShoreLeave` -5 (CSV `Delta.DeniedShoreLeave`): when the
+  recall horn sounds (shore leave runs only), each passenger still belted in a seat loses it once and grumbles "But I
+  wanted to see the sights!". The C++ mixed boarding default is 250 s; `DA_Mission_Mixed` saves its own Phases, so its
+  Boarding timer must be set to 250 in the asset too.
 
 ## Design calls
 
