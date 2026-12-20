@@ -31,6 +31,7 @@
 #include "CollisionQueryParams.h"
 #include "Algo/Reverse.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/IConsoleManager.h"
 
 namespace ShipInteriorVolumeLocal
 {
@@ -96,6 +97,42 @@ namespace ShipInteriorVolumeLocal
 	constexpr double ShipVolumeJettisonStuckSpeedCmS = 40.0;
 	constexpr double ShipVolumeJettisonStuckSeconds = 0.5;
 	constexpr int32 ShipVolumeJettisonMaxPlans = 8;
+	/** Jettison following: a body this much longer than wide turns lengthwise within ShipVolumeJettisonDoorAlignCm of the
+	 *  door plane (cm). */
+	constexpr double ShipVolumeJettisonLongAspect = 1.2;
+	constexpr double ShipVolumeJettisonDoorAlignCm = 220.0;
+	/** Jettison tuning overrides for the headless lever test (0 = the volume's DraftTuning). */
+	static float GShipVolumeJettisonMaxSpeedOverride = 0.f;
+	static float GShipVolumeJettisonCornerSpeedOverride = 0.f;
+	static float GShipVolumeJettisonSteerSecondsOverride = 0.f;
+	static float GShipVolumeJettisonCornerSlackOverride = 0.f;
+	static FAutoConsoleVariableRef CVarShipVolumeJettisonCornerSlack(TEXT("ttm.Jettison.CornerSlackCm"), GShipVolumeJettisonCornerSlackOverride,
+		TEXT("Jettison following: overrides how wide of its path a body may run at a bend (cm) when above 0 (tuning tests)."), ECVF_Cheat);
+	static float GShipVolumeJettisonApproachOverride = 0.f;
+	static FAutoConsoleVariableRef CVarShipVolumeJettisonApproach(TEXT("ttm.Jettison.ApproachCm"), GShipVolumeJettisonApproachOverride,
+		TEXT("Jettison planning: overrides the doorway centre-line approach distance (cm) when not 0; below 0 turns it off (tuning tests)."), ECVF_Cheat);
+	static FAutoConsoleVariableRef CVarShipVolumeJettisonMaxSpeed(TEXT("ttm.Jettison.MaxSpeed"), GShipVolumeJettisonMaxSpeedOverride,
+		TEXT("Jettison burst: overrides DraftTuning.JettisonMaxSpeedCmS (cm/s) when above 0 (tuning tests)."), ECVF_Cheat);
+	static FAutoConsoleVariableRef CVarShipVolumeJettisonCornerSpeed(TEXT("ttm.Jettison.CornerSpeed"), GShipVolumeJettisonCornerSpeedOverride,
+		TEXT("Jettison burst: overrides DraftTuning.JettisonCornerSpeedCmS (cm/s) when above 0 (tuning tests)."), ECVF_Cheat);
+	static FAutoConsoleVariableRef CVarShipVolumeJettisonSteerSeconds(TEXT("ttm.Jettison.SteerSeconds"), GShipVolumeJettisonSteerSecondsOverride,
+		TEXT("Jettison burst: overrides DraftTuning.JettisonSteerSeconds (s) when above 0 (tuning tests)."), ECVF_Cheat);
+
+	/** Jettison planning: the last stretch runs straight along the doorway's centre line from this far (cm, plus the
+	 *  body's longest half) before the door plane, when that is clear. */
+	constexpr double ShipVolumeJettisonApproachCm = 60.0;
+	/** Jettison following: the share of the full pull (v^2 = c^2 + 2ad) it plans to brake with before a bend. Half (the old
+	 *  a x d) braked from 300 cm out and the Heavy, on a zigzag round C-01 and the rack, missed the 3 s burst (headless test, 14c). */
+	constexpr double ShipVolumeJettisonBrakeShare = 0.75;
+	/** Jettison planning: a close or narrow plan's step costs this many times more where the first attempt's grown
+	 *  footprint would touch (it keeps its clearance where there is room). */
+	constexpr double ShipVolumeJettisonTightCost = 3.0;
+	/** Jettison following: how wide of its path it may run at a bend (cm); sets the bend speed. */
+	constexpr float ShipVolumeJettisonCornerSlackCm = 25.f;
+	/** Jettison following: the heading hold's cap (rad/s2). */
+	constexpr float ShipVolumeJettisonMaxYawAccel = 60.f;
+	/** Jettison planning: the footprint box reaches this far above the body's top (cm). */
+	constexpr double ShipVolumeJettisonHeadroomCm = 20.0;
 	/** Jettison following: a stuck body first backs out this far (cm) the freest way, then plans again from there. */
 	constexpr double ShipVolumeJettisonEscapeCm = 35.0;
 	/** Jettison following: the segment changes this close to its end (cm), so it turns at the corner, not before. */
@@ -122,15 +159,80 @@ namespace ShipInteriorVolumeLocal
 	/** Jettison following: a bend sharper than this (deg) slows the body to JettisonCornerSpeedCmS (fully at 90). */
 	constexpr float ShipVolumeJettisonBendDeg = 25.f;
 
-	/** Jettison planning: true if Body's footprint box at Centre would overlap something that will not get out of its
-	 *  way: the hull, the luggage rack, a strapped crate. Other loose bodies don't count (the burst moves them too), nor
-	 *  anything Body passes through (pawn-only walls, triggers). */
-	bool ShipVolumeJettisonCellBlocked(const UWorld* World, const UPrimitiveComponent* Body, const FVector& Centre,
-		const FQuat& Rotation, const FVector& Half)
+	/** Jettison planning: Other stops Body and won't get out of its way: the hull, the luggage rack, a strapped crate.
+	 *  Other loose bodies don't (the burst moves them too), nor anything Body passes through (pawn-only walls, triggers),
+	 *  nor the rear door's leaf (at the burst's first frame it is still shut, PopOpenSeconds 0.3, and every first plan
+	 *  found no way out; it is out of the opening before anything gets there). */
+	bool ShipVolumeJettisonIsObstacle(const UPrimitiveComponent* Body, const UPrimitiveComponent* Other)
 	{
-		// The rear door's leaf: at the burst's first frame it is still shut (PopOpenSeconds 0.3), so every first plan
-		// found no way out (14c retest); it is out of the opening before anything gets there
 		static const FName ShipVolumeDoorLeafName(TEXT("LeafMesh"));
+		if (!Other || !CollisionEnabledHasPhysics(Other->GetCollisionEnabled())
+			|| Other->GetCollisionResponseToChannel(Body->GetCollisionObjectType()) != ECR_Block
+			|| Body->GetCollisionResponseToChannel(Other->GetCollisionObjectType()) != ECR_Block)
+		{
+			return false;
+		}
+		if (Other->IsSimulatingPhysics() && !ShipVolumeIsSecured(Other))
+		{
+			return false;
+		}
+		return !(Other->GetFName() == ShipVolumeDoorLeafName && Other->GetOwner() && Other->GetOwner()->IsA<AHoldDoor>());
+	}
+
+	/** Jettison planning: furniture-sized obstacles count as solid boxes (their bounds), not only their triangles. The
+	 *  luggage rack's collision is its mesh: a footprint box between its shelves touched no triangle, so C-03 and the
+	 *  cart planned their way through the rack and wedged in it (14c). The hull is far bigger and stays triangles. */
+	constexpr double ShipVolumeJettisonSolidMaxHalfCm = 150.0;
+
+	void ShipVolumeJettisonGatherSolids(const UWorld* World, const UPrimitiveComponent* Body, const FBox& Region, TArray<FBox>& OutSolids)
+	{
+		OutSolids.Reset();
+		if (!World || !Body || !Region.IsValid)
+		{
+			return;
+		}
+		FCollisionObjectQueryParams Objects;
+		Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+		Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+		Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeJettisonSolids), false, Body->GetOwner());
+		TArray<FOverlapResult> Overlaps;
+		World->OverlapMultiByObjectType(Overlaps, Region.GetCenter(), FQuat::Identity, Objects, FCollisionShape::MakeBox(Region.GetExtent()), Params);
+		for (const FOverlapResult& Overlap : Overlaps)
+		{
+			const UPrimitiveComponent* Other = Overlap.GetComponent();
+			if (!ShipVolumeJettisonIsObstacle(Body, Other))
+			{
+				continue;
+			}
+			const FVector Extent = Other->Bounds.BoxExtent;
+			if (FMath::Max(Extent.X, Extent.Y) <= ShipVolumeJettisonSolidMaxHalfCm && Extent.Z > 5.0)
+			{
+				OutSolids.AddUnique(Other->Bounds.GetBox());
+			}
+		}
+	}
+
+	/** Jettison planning: true if Body's footprint box at Centre would overlap an obstacle (ShipVolumeJettisonIsObstacle),
+	 *  or one of Solids (world boxes). */
+	bool ShipVolumeJettisonCellBlocked(const UWorld* World, const UPrimitiveComponent* Body, const FVector& Centre,
+		const FQuat& Rotation, const FVector& Half, const TArray<FBox>* Solids = nullptr)
+	{
+		if (Solids && Solids->Num() > 0)
+		{
+			const FVector AxisX = Rotation.GetAxisX();
+			const FVector AxisY = Rotation.GetAxisY();
+			const FVector Extent(FMath::Abs(AxisX.X) * Half.X + FMath::Abs(AxisY.X) * Half.Y,
+				FMath::Abs(AxisX.Y) * Half.X + FMath::Abs(AxisY.Y) * Half.Y, Half.Z);
+			const FBox Query = FBox::BuildAABB(Centre, Extent);
+			for (const FBox& Solid : *Solids)
+			{
+				if (Query.Intersect(Solid))
+				{
+					return true;
+				}
+			}
+		}
 		FCollisionObjectQueryParams Objects;
 		Objects.AddObjectTypesToQuery(ECC_WorldStatic);
 		Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
@@ -138,25 +240,12 @@ namespace ShipInteriorVolumeLocal
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeJettisonCell), false, Body->GetOwner());
 		TArray<FOverlapResult> Overlaps;
 		World->OverlapMultiByObjectType(Overlaps, Centre, Rotation, Objects, FCollisionShape::MakeBox(Half), Params);
-		const ECollisionChannel BodyChannel = Body->GetCollisionObjectType();
 		for (const FOverlapResult& Overlap : Overlaps)
 		{
-			const UPrimitiveComponent* Other = Overlap.GetComponent();
-			if (!Other || !CollisionEnabledHasPhysics(Other->GetCollisionEnabled())
-				|| Other->GetCollisionResponseToChannel(BodyChannel) != ECR_Block
-				|| Body->GetCollisionResponseToChannel(Other->GetCollisionObjectType()) != ECR_Block)
+			if (ShipVolumeJettisonIsObstacle(Body, Overlap.GetComponent()))
 			{
-				continue;
+				return true;
 			}
-			if (Other->IsSimulatingPhysics() && !ShipVolumeIsSecured(Other))
-			{
-				continue;
-			}
-			if (Other->GetFName() == ShipVolumeDoorLeafName && Other->GetOwner() && Other->GetOwner()->IsA<AHoldDoor>())
-			{
-				continue;
-			}
-			return true;
 		}
 		return false;
 	}
@@ -553,16 +642,20 @@ namespace ShipInteriorVolumeLocal
 			BoxCentre = Transform.GetLocation() + Transform.GetRotation().RotateVector(LocalBox.GetCenter());
 			Footprint.Yaw = Transform.Rotator().Yaw;
 		}
+		// The bottom lifted off the floor (the deck, tie-down rings, the rack's 2 cm base plate), the top raised by
+		// ShipVolumeJettisonHeadroomCm: a crate rides up a step as it is pushed, and the gap under the luggage rack's
+		// bottom shelf looked free to a box exactly its height (C-03 and the cart planned under the rack and wedged, 14c)
 		const double Lift = FMath::Clamp(Half.Z * 0.4, 5.0, 15.0);
 		Footprint.Half = Half;
-		Footprint.QueryHalfZ = FMath::Max(Half.Z - Lift * 0.5, 2.0);
-		Footprint.Centre = FVector(BoxCentre.X, BoxCentre.Y, BoxCentre.Z + Lift * 0.5);
+		Footprint.QueryHalfZ = FMath::Max(Half.Z + (ShipVolumeJettisonHeadroomCm - Lift) * 0.5, 2.0);
+		Footprint.Centre = FVector(BoxCentre.X, BoxCentre.Y, BoxCentre.Z + (Lift + ShipVolumeJettisonHeadroomCm) * 0.5);
 		return Footprint;
 	}
 
 	/** Jettison, a stuck body: the freest short way out of where it is (its footprint as it stands, a little narrower,
 	 *  tested ShipVolumeJettisonEscapeCm away in 16 directions), the one closest to Preferred. Zero if none is free. */
-	FVector ShipVolumeJettisonEscapeDirection(const UWorld* World, const UPrimitiveComponent* Body, const FVector& Preferred)
+	FVector ShipVolumeJettisonEscapeDirection(const UWorld* World, const UPrimitiveComponent* Body, const FVector& Preferred,
+		const TArray<FBox>& Solids)
 	{
 		const FShipVolumeFootprint Footprint = ShipVolumeJettisonFootprint(Body);
 		const FQuat Rotation = Footprint.bOriented ? FRotator(0.f, Footprint.Yaw, 0.f).Quaternion() : FQuat::Identity;
@@ -578,8 +671,8 @@ namespace ShipInteriorVolumeLocal
 			{
 				continue;
 			}
-			if (!ShipVolumeJettisonCellBlocked(World, Body, Footprint.Centre + Direction * (ShipVolumeJettisonEscapeCm * 0.5), Rotation, Half)
-				&& !ShipVolumeJettisonCellBlocked(World, Body, Footprint.Centre + Direction * ShipVolumeJettisonEscapeCm, Rotation, Half))
+			if (!ShipVolumeJettisonCellBlocked(World, Body, Footprint.Centre + Direction * (ShipVolumeJettisonEscapeCm * 0.5), Rotation, Half, &Solids)
+				&& !ShipVolumeJettisonCellBlocked(World, Body, Footprint.Centre + Direction * ShipVolumeJettisonEscapeCm, Rotation, Half, &Solids))
 			{
 				Best = Direction;
 				BestScore = Score;
@@ -630,8 +723,8 @@ bool AShipInteriorVolume::PlanJettisonPath(const UPrimitiveComponent* Body, cons
 	const float LengthwiseYaw = Half.X >= Half.Y ? OutYaw : OutYaw + 90.f;
 	const bool bTryLengthwise = bUpright && FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentYaw, LengthwiseYaw)) > 15.f
 		&& FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentYaw, LengthwiseYaw + 180.f)) > 15.f;
-	struct FAttempt { float Yaw; double Grow; double Shrink; const TCHAR* Label; };
-	TArray<FAttempt, TInlineAllocator<4>> Attempts;
+	struct FAttempt { float Yaw; double Grow; double Shrink; const TCHAR* Label; double ShiftI = 0.0; double ShiftJ = 0.0; };
+	TArray<FAttempt, TInlineAllocator<6>> Attempts;
 	// 10 cm clearance first: the body follows its path to within a few cm, and a path grazing the rack's corner caught
 	// the heavy crate (14c retest)
 	Attempts.Add({ CurrentYaw, 10.0, 1.0, TEXT("as it stands") });
@@ -641,22 +734,30 @@ bool AShipInteriorVolume::PlanJettisonPath(const UPrimitiveComponent* Body, cons
 	}
 	Attempts.Add({ CurrentYaw, 2.0, 1.0, TEXT("as it stands, close") });
 	Attempts.Add({ CurrentYaw, 0.0, 0.85, TEXT("as it stands, narrow") });
+	// The same on a grid shifted half a cell: the Heavy against strapped C-01 had a 21 cm gap to the clamped cart that
+	// no 25 cm grid line through its own centre fitted (no path in 2 of 6 runs of case a, headless test, 14c)
+	Attempts.Add({ CurrentYaw, 0.0, 0.85, TEXT("as it stands, narrow, shifted grid"), 0.5, 0.0 });
+	Attempts.Add({ CurrentYaw, 0.0, 0.85, TEXT("as it stands, narrow, shifted grid"), 0.5, 0.5 });
 
 	const int32 IMin = FMath::Min(FMath::FloorToInt32((DoorLateral - ShipVolumeJettisonGridSideCm) / Cell), -2);
 	const int32 IMax = FMath::Max(FMath::CeilToInt32((DoorLateral + ShipVolumeJettisonGridSideCm) / Cell), 2);
 	const int32 JMin = -FMath::CeilToInt32(ShipVolumeJettisonGridBackCm / Cell);
-	const int32 IDoor = FMath::RoundToInt32(DoorLateral / Cell);
 	int32 TotalQueries = 0;
+	TArray<FBox> Solids;
+	ShipVolumeJettisonGatherSolids(World, Body, this->Box ? this->Box->Bounds.GetBox() : FBox(ForceInit), Solids);
 
 	for (const FAttempt& Attempt : Attempts)
 	{
 		const FQuat Rotation = bUpright ? FRotator(0.f, Attempt.Yaw, 0.f).Quaternion() : FQuat::Identity;
+		// Cell (0, 0) is where the body is now; the rest sit on a grid shifted by Shift (cells) for the shifted attempts
+		const FVector Shift = Lateral * (Attempt.ShiftI * Cell) + Out2D * (Attempt.ShiftJ * Cell);
+		const int32 IDoor = FMath::RoundToInt32(DoorLateral / Cell - Attempt.ShiftI);
 		const FVector QueryHalf(Half.X * Attempt.Shrink + Attempt.Grow, Half.Y * Attempt.Shrink + Attempt.Grow, QueryHalfZ);
 		// Out past the door plane by the footprint's depth along the way out, then straight on
 		const FVector AxisX = Rotation.GetAxisX();
 		const FVector AxisY = Rotation.GetAxisY();
 		const double Depth = FMath::Abs(FVector::DotProduct(AxisX, Out2D)) * QueryHalf.X + FMath::Abs(FVector::DotProduct(AxisY, Out2D)) * QueryHalf.Y;
-		const int32 JGoal = FMath::CeilToInt32((Inside0 + Depth + 20.0) / Cell);
+		const int32 JGoal = FMath::CeilToInt32((Inside0 + Depth + 20.0) / Cell - Attempt.ShiftJ);
 		const int32 Width = IMax - IMin + 1;
 		const int32 Height = JGoal - JMin + 1;
 		if (Height < 2 || Width * Height > 20000)
@@ -673,7 +774,7 @@ bool AShipInteriorVolume::PlanJettisonPath(const UPrimitiveComponent* Body, cons
 		Occupied.Init(-1, Count);
 		int32 Queries = 0;
 		auto IndexOf = [&](int32 I, int32 J) { return (J - JMin) * Width + (I - IMin); };
-		auto CellPoint = [&](int32 I, int32 J) { return Origin + Lateral * (I * Cell) + Out2D * (J * Cell); };
+		auto CellPoint = [&](int32 I, int32 J) { return (I == 0 && J == 0) ? Origin : Origin + Shift + Lateral * (I * Cell) + Out2D * (J * Cell); };
 		auto IsFree = [&](int32 I, int32 J) -> bool
 		{
 			if (I < IMin || I > IMax || J < JMin || J > JGoal)
@@ -692,7 +793,43 @@ bool AShipInteriorVolume::PlanJettisonPath(const UPrimitiveComponent* Body, cons
 					return false;
 				}
 				++Queries;
-				State = ShipVolumeJettisonCellBlocked(World, Body, CellPoint(I, J), Rotation, QueryHalf) ? 1 : 0;
+				State = ShipVolumeJettisonCellBlocked(World, Body, CellPoint(I, J), Rotation, QueryHalf, &Solids) ? 1 : 0;
+			}
+			return State == 0;
+		};
+		// A close or narrow attempt still keeps the first attempt's clearance where it can: a cell where the grown
+		// footprint would touch costs extra, and the straightening keeps to lines that are clear grown. The narrow path
+		// hugged the rack's corner and the Heavy, cutting the bend, caught it at speed (a116, headless test, 14c).
+		const bool bClearance = Attempt.Grow < Attempts[0].Grow || Attempt.Shrink < 1.0;
+		const FVector WideHalf(Half.X + Attempts[0].Grow, Half.Y + Attempts[0].Grow, QueryHalfZ);
+		TArray<int8> Wide;
+		if (bClearance)
+		{
+			Wide.Init(-1, Count);
+		}
+		auto IsWideFree = [&](int32 I, int32 J) -> bool
+		{
+			if (!bClearance)
+			{
+				return IsFree(I, J);
+			}
+			if (!IsFree(I, J))
+			{
+				return false;
+			}
+			if (I == 0 && J == 0)
+			{
+				return true;
+			}
+			int8& State = Wide[IndexOf(I, J)];
+			if (State < 0)
+			{
+				if (Queries >= QueryCap)
+				{
+					return false;
+				}
+				++Queries;
+				State = ShipVolumeJettisonCellBlocked(World, Body, CellPoint(I, J), Rotation, WideHalf, &Solids) ? 1 : 0;
 			}
 			return State == 0;
 		};
@@ -748,7 +885,8 @@ bool AShipInteriorVolume::PlanJettisonPath(const UPrimitiveComponent* Body, cons
 					continue;
 				}
 				const int32 Next = IndexOf(NI, NJ);
-				const float NewCost = Cost[Index] + static_cast<float>(Cell * (bDiagonal ? UE_SQRT_2 : 1.0));
+				const float NewCost = Cost[Index] + static_cast<float>(Cell * (bDiagonal ? UE_SQRT_2 : 1.0)
+					* (bClearance && !IsWideFree(NI, NJ) ? ShipVolumeJettisonTightCost : 1.0));
 				if (!Closed[Next] && NewCost < Cost[Next])
 				{
 					Cost[Next] = NewCost;
@@ -763,14 +901,14 @@ bool AShipInteriorVolume::PlanJettisonPath(const UPrimitiveComponent* Body, cons
 			continue;
 		}
 
-		// The cells back to the start, then straightened: from each kept cell, the farthest later one in a clear line
+		// The cells back to the start
 		TArray<FIntPoint> Cells;
 		for (int32 Index = GoalIndex; Index != INDEX_NONE; Index = Parent[Index])
 		{
 			Cells.Add(FIntPoint(Index % Width + IMin, Index / Width + JMin));
 		}
 		Algo::Reverse(Cells);
-		auto LineClear = [&](const FIntPoint& A, const FIntPoint& B)
+		auto LineClearBy = [&](const FIntPoint& A, const FIntPoint& B, bool bWideLine)
 		{
 			const FVector2D From(A.X, A.Y);
 			const FVector2D To(B.X, B.Y);
@@ -782,17 +920,79 @@ bool AShipInteriorVolume::PlanJettisonPath(const UPrimitiveComponent* Body, cons
 				const int32 J0 = FMath::FloorToInt32(Sample.Y);
 				const int32 I1 = FMath::CeilToInt32(Sample.X);
 				const int32 J1 = FMath::CeilToInt32(Sample.Y);
-				if (!IsFree(I0, J0) || !IsFree(I1, J0) || !IsFree(I0, J1) || !IsFree(I1, J1))
+				auto Free = [&](int32 I, int32 J) { return bWideLine ? IsWideFree(I, J) : IsFree(I, J); };
+				if (!Free(I0, J0) || !Free(I1, J0) || !Free(I0, J1) || !Free(I1, J1))
 				{
 					return false;
 				}
 			}
 			return true;
 		};
+		auto LineClear = [&](const FIntPoint& A, const FIntPoint& B) { return LineClearBy(A, B, false); };
+		// The approach: on the doorway's centre line ShipVolumeJettisonApproachCm before its plane (plus the body's
+		// longest half), then straight out, if that is clear. The shortest path hugged the bulkhead and jogged into the
+		// opening 30 cm before it; at speed the Heavy hit the frame and wedged (headless test, 14c).
+		const double LongHalf = FMath::Max(QueryHalf.X, QueryHalf.Y);
+		const double ApproachCm = GShipVolumeJettisonApproachOverride != 0.f ? GShipVolumeJettisonApproachOverride : ShipVolumeJettisonApproachCm;
+		const FIntPoint Approach(IDoor, FMath::FloorToInt32((Inside0 - LongHalf - ApproachCm) / Cell - Attempt.ShiftJ));
+		const FIntPoint Exit(IDoor, JGoal);
+		int32 Pin = INDEX_NONE;
+		if (ApproachCm >= 0.0 && Approach.Y > 0 && IsFree(Approach.X, Approach.Y) && IsFree(Exit.X, Exit.Y) && LineClear(Approach, Exit))
+		{
+			// Joined from the earliest cell of the last run that sees the approach point: a long shallow diagonal onto
+			// the centre line, not a sideways jog with two right-angle bends
+			int32 Join = INDEX_NONE;
+			for (int32 Index = Cells.Num() - 1; Index >= 0; --Index)
+			{
+				if (Cells[Index].Y > Approach.Y)
+				{
+					continue;
+				}
+				if (LineClear(Cells[Index], Approach))
+				{
+					Join = Index;
+				}
+				else if (Join != INDEX_NONE)
+				{
+					break;
+				}
+			}
+			if (Join != INDEX_NONE)
+			{
+				Cells.SetNum(Join + 1);
+				if (Cells.Last() != Approach)
+				{
+					Cells.Add(Approach);
+				}
+				Pin = Cells.Num() - 1;
+				Cells.Add(Exit);
+			}
+		}
+
+		// Straightened: from each kept cell, the farthest later one in a clear line (never past the approach)
 		TArray<int32> Kept = { 0 };
 		for (int32 From = 0; From < Cells.Num() - 1;)
 		{
-			int32 To = Cells.Num() - 1;
+			const int32 Farthest = (Pin != INDEX_NONE && From < Pin) ? Pin : Cells.Num() - 1;
+			int32 To = Farthest;
+			if (bClearance)
+			{
+				// Clear grown first; where nothing is (a tight spot), clear as planned
+				while (To > From + 1 && !LineClearBy(Cells[From], Cells[To], true))
+				{
+					--To;
+				}
+				if (To == From + 1)
+				{
+					To = Farthest;
+				}
+				else
+				{
+					Kept.Add(To);
+					From = To;
+					continue;
+				}
+			}
 			while (To > From + 1 && !LineClear(Cells[From], Cells[To]))
 			{
 				--To;
@@ -800,10 +1000,16 @@ bool AShipInteriorVolume::PlanJettisonPath(const UPrimitiveComponent* Body, cons
 			Kept.Add(To);
 			From = To;
 		}
-		double Length = 0.0;
+		TArray<FIntPoint> Final;
 		for (const int32 Keep : Kept)
 		{
-			const FIntPoint& C = Cells[Keep];
+			Final.Add(Cells[Keep]);
+		}
+		const bool bApproach = Pin != INDEX_NONE;
+
+		double Length = 0.0;
+		for (const FIntPoint& C : Final)
+		{
 			const FVector Point = CellPoint(C.X, C.Y);
 			const FVector Flat(Point.X, Point.Y, 0.0);
 			if (Path.Points.Num() > 0)
@@ -820,8 +1026,18 @@ bool AShipInteriorVolume::PlanJettisonPath(const UPrimitiveComponent* Body, cons
 		++JettisonPlanTotal;
 		JettisonPlanTotalMs += Ms;
 		JettisonPlanMaxMs = FMath::Max(JettisonPlanMaxMs, Ms);
-		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Jettison path: %s from %s, %s, %d waypoint(s), %.0f cm to the door plane and out (plan %d, %d cell(s) tested, %.2f ms)"),
-			*GetNameSafe(Body->GetOwner()), *OriginFlat.ToCompactString(), Attempt.Label, Kept.Num(), Length, Path.Plans, TotalQueries, Ms);
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Jettison path: %s from %s, %s, %d waypoint(s)%s, %.0f cm to the door plane and out (plan %d, %d cell(s) tested, %.2f ms)"),
+			*GetNameSafe(Body->GetOwner()), *OriginFlat.ToCompactString(), Attempt.Label, Final.Num(), bApproach ? TEXT(" on the door's centre line") : TEXT(""),
+			Length, Path.Plans, TotalQueries, Ms);
+		{
+			FString Waypoints;
+			for (const FVector& Point : Path.Points)
+			{
+				Waypoints += FString::Printf(TEXT(" (%.0f,%.0f)"), Point.X, Point.Y);
+			}
+			UE_LOG(LogCargoPhysics, Verbose, TEXT("[Ship] Jettison path: %s waypoints%s, footprint half (%.0f, %.0f, %.0f) at yaw %.0f, z %.0f"),
+				*GetNameSafe(Body->GetOwner()), *Waypoints, Half.X, Half.Y, QueryHalfZ, Attempt.Yaw, Origin.Z);
+		}
 		return true;
 	}
 
@@ -851,7 +1067,9 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 	const FVector Flat(Centre.X, Centre.Y, 0.0);
 	const FVector Velocity2D(Velocity.X, Velocity.Y, 0.0);
 	const double Inside = FVector::DotProduct(Doorway - Centre, Out2D);
-	const float MaxSpeed = DraftTuning.JettisonMaxSpeedCmS;
+	const float MaxSpeed = GShipVolumeJettisonMaxSpeedOverride > 0.f ? GShipVolumeJettisonMaxSpeedOverride : DraftTuning.JettisonMaxSpeedCmS;
+	const float CornerSpeedTuning = GShipVolumeJettisonCornerSpeedOverride > 0.f ? GShipVolumeJettisonCornerSpeedOverride : DraftTuning.JettisonCornerSpeedCmS;
+	const float SteerSeconds = GShipVolumeJettisonSteerSecondsOverride > 0.f ? GShipVolumeJettisonSteerSecondsOverride : DraftTuning.JettisonSteerSeconds;
 
 	const TWeakObjectPtr<UPrimitiveComponent> Key(Body);
 	FJettisonPath* Path = JettisonPaths.Find(Key);
@@ -916,9 +1134,14 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 			const float TurnDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(SegmentDir, OutDir), -1.0, 1.0)));
 			if (TurnDeg > ShipVolumeJettisonBendDeg)
 			{
-				const float CornerSpeed = FMath::Lerp(MaxSpeed, FMath::Min(DraftTuning.JettisonCornerSpeedCmS, MaxSpeed),
-					FMath::Clamp((TurnDeg - ShipVolumeJettisonBendDeg) / (90.f - ShipVolumeJettisonBendDeg), 0.f, 1.f));
-				Speed = FMath::Min(Speed, static_cast<float>(FMath::Sqrt(FMath::Square(CornerSpeed) + MaxAccel * ToSegmentEnd)));
+				// The speed it can turn at without running wide by more than ShipVolumeJettisonCornerSlackCm: the sideways
+				// part of its velocity (v sin turn) is braked at MaxAccel over (v sin turn)^2 / 2a. At the old straight-line
+				// blend (546 cm/s at 45 deg) the Heavy ran 55 cm wide off a diagonal into the rack's corner (a116, 14c).
+				const float Sin = FMath::Sin(FMath::DegreesToRadians(FMath::Min(TurnDeg, 90.f)));
+				const float Slack = GShipVolumeJettisonCornerSlackOverride > 0.f ? GShipVolumeJettisonCornerSlackOverride : ShipVolumeJettisonCornerSlackCm;
+				const float CornerSpeed = FMath::Clamp(FMath::Sqrt(2.f * MaxAccel * Slack) / FMath::Max(Sin, 0.05f),
+					FMath::Min(CornerSpeedTuning, MaxSpeed), MaxSpeed);
+				Speed = FMath::Min(Speed, static_cast<float>(FMath::Sqrt(FMath::Square(CornerSpeed) + ShipVolumeJettisonBrakeShare * 2.0 * MaxAccel * ToSegmentEnd)));
 			}
 		}
 		// A path that ends inside (a stuck body's back-out): stop at its end, then plan from there
@@ -926,7 +1149,7 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 		bool bAtInsideEnd = false;
 		if (bEndsInside && Path->Segment == Last - 1)
 		{
-			const float StopSpeed = DraftTuning.JettisonCornerSpeedCmS * 0.5f;
+			const float StopSpeed = CornerSpeedTuning * 0.5f;
 			Speed = FMath::Min(Speed, static_cast<float>(FMath::Sqrt(FMath::Square(StopSpeed) + MaxAccel * ToSegmentEnd)));
 			bAtInsideEnd = ToSegmentEnd < ShipVolumeJettisonVertexCm;
 		}
@@ -950,7 +1173,30 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 			&& JettisonPlansThisFrame < ShipVolumeJettisonPlansPerFrame)
 		{
 			++JettisonPlansThisFrame;
-			const FVector Escape = bStuck ? ShipVolumeJettisonEscapeDirection(World, Body, Direction) : FVector::ZeroVector;
+			if (bStuck && UE_LOG_ACTIVE(LogCargoPhysics, Verbose))
+			{
+				// What it is pressed against (its own box grown 3 cm): for tuning the planner's obstacles
+				FCollisionQueryParams Params(SCENE_QUERY_STAT(ShipVolumeJettisonStuckProbe), false, Body->GetOwner());
+				TArray<FOverlapResult> Overlaps;
+				World->OverlapMultiByChannel(Overlaps, Body->Bounds.Origin, FQuat::Identity, Body->GetCollisionObjectType(),
+					FCollisionShape::MakeBox(Body->Bounds.BoxExtent + FVector(3.0)), Params);
+				for (const FOverlapResult& Overlap : Overlaps)
+				{
+					const UPrimitiveComponent* Other = Overlap.GetComponent();
+					UE_LOG(LogCargoPhysics, Verbose, TEXT("[Ship] Jettison stuck probe: %s touches %s.%s (bounds %s +- %s, simulating %d)"),
+						*GetNameSafe(Body->GetOwner()), *GetNameSafe(Overlap.GetActor()), *GetNameSafe(Other),
+						Other ? *Other->Bounds.Origin.ToCompactString() : TEXT("-"), Other ? *Other->Bounds.BoxExtent.ToCompactString() : TEXT("-"),
+						Other && Other->IsSimulatingPhysics() ? 1 : 0);
+				}
+				UE_LOG(LogCargoPhysics, Verbose, TEXT("[Ship] Jettison stuck probe: %s bounds %s +- %s"), *GetNameSafe(Body->GetOwner()),
+					*Body->Bounds.Origin.ToCompactString(), *Body->Bounds.BoxExtent.ToCompactString());
+			}
+			TArray<FBox> Solids;
+			if (bStuck)
+			{
+				ShipVolumeJettisonGatherSolids(World, Body, Box ? Box->Bounds.GetBox() : FBox(ForceInit), Solids);
+			}
+			const FVector Escape = bStuck ? ShipVolumeJettisonEscapeDirection(World, Body, Direction, Solids) : FVector::ZeroVector;
 			if (!Escape.IsNearlyZero())
 			{
 				UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Jettison path: %s stuck at %s, backing out %.0f cm toward %s, then planning again"),
@@ -970,12 +1216,20 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 				PlanJettisonPath(Body, Doorway, Outward, *Path);	// takes effect next frame
 			}
 		}
+		else if ((bStuck || bAtInsideEnd) && Path->Plans >= ShipVolumeJettisonMaxPlans)
+		{
+			// Out of plans while stuck, or at the end of a back-out: the straight pull at the door from here on (following a
+			// dead-end back-out for the rest of the burst left it stuck for good; reviewer-qa, 14c)
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Jettison path: %s out of plans at %s, pulled straight at the door"),
+				*GetNameSafe(Body->GetOwner()), *Flat.ToCompactString());
+			Path->bNoPath = true;
+		}
 	}
 	else if (Inside > 0.0)
 	{
 		// No path (yet, or none found): straight at the door, leaning out through it, at the corner speed
 		Direction = (FVector(Doorway.X - Centre.X, Doorway.Y - Centre.Y, 0.0).GetSafeNormal() + Out2D * DraftTuning.OutwardBias).GetSafeNormal2D();
-		Speed = FMath::Min(DraftTuning.JettisonCornerSpeedCmS * 2.f, MaxSpeed);
+		Speed = FMath::Min(CornerSpeedTuning * 2.f, MaxSpeed);
 		if (Path && Path->bNoPath)
 		{
 			// Things move during the burst: try again now and then
@@ -994,7 +1248,7 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 	// Velocity tracking (flat): bring its velocity onto Direction x Speed within JettisonSteerSeconds, capped at the burst's
 	// strength. A sideways bounce is braked out instead of carried across the hold (the cart ricocheted hull to hull).
 	const FVector Desired = Direction * Speed;
-	const FVector Command = ((Desired - Velocity2D) / FMath::Max(DraftTuning.JettisonSteerSeconds, 0.02f)).GetClampedToMaxSize(MaxAccel);
+	const FVector Command = ((Desired - Velocity2D) / FMath::Max(SteerSeconds, 0.02f)).GetClampedToMaxSize(MaxAccel);
 	Accel += Command;
 
 	// Floor friction relief at the base, along its motion (or the way it should start), so it slides instead of tipping
@@ -1006,16 +1260,43 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 		BaseAccel += ReliefDir * (DraftTuning.HoldBurstGripRelief * ShipVolumeBodyFriction(Body) * Gravity * Share);
 	}
 
-	// Hold the heading the path was planned for (a long crate turning across the hold no longer fits the gap it planned)
-	if (bFollowing && Path->bHoldYaw && DraftTuning.JettisonYawDamping > 0.f)
+	// Hold the heading the path was planned for (a long crate turning across the hold no longer fits the gap it planned).
+	// The last ShipVolumeJettisonDoorAlignCm before the door: a long body turns lengthwise to the way out. The Heavy
+	// (140 x 100) went at the 178 cm doorway sideways, caught the frame, yawed 37 deg and wedged (headless test, 14c).
+	float TargetYaw = 0.f;
+	bool bHoldYaw = false;
+	if (Inside > 0.0 && Inside < ShipVolumeJettisonDoorAlignCm)
 	{
-		float ErrorDeg = FMath::FindDeltaAngleDegrees(Body->GetComponentRotation().Yaw, Path->PlanYaw);
+		const FShipVolumeFootprint Footprint = ShipVolumeJettisonFootprint(Body);
+		const double Long = FMath::Max(Footprint.Half.X, Footprint.Half.Y);
+		const double Short = FMath::Max(FMath::Min(Footprint.Half.X, Footprint.Half.Y), 1.0);
+		if (Footprint.bOriented && Long / Short >= ShipVolumeJettisonLongAspect)
+		{
+			const float OutYaw = FMath::RadiansToDegrees(FMath::Atan2(Out2D.Y, Out2D.X));
+			TargetYaw = Footprint.Half.X >= Footprint.Half.Y ? OutYaw : OutYaw + 90.f;
+			bHoldYaw = true;
+		}
+	}
+	if (!bHoldYaw && bFollowing && Path->bHoldYaw)
+	{
+		TargetYaw = Path->PlanYaw;
+		bHoldYaw = true;
+	}
+	if (bHoldYaw && DraftTuning.JettisonYawDamping > 0.f)
+	{
+		float ErrorDeg = FMath::FindDeltaAngleDegrees(Body->GetComponentRotation().Yaw, TargetYaw);
 		ErrorDeg = ErrorDeg > 90.f ? ErrorDeg - 180.f : (ErrorDeg < -90.f ? ErrorDeg + 180.f : ErrorDeg);	// boxes look the same turned 180
 		const float Damping = DraftTuning.JettisonYawDamping;
 		const float YawRate = Body->GetPhysicsAngularVelocityInRadians().Z;
-		const float Alpha = FMath::Clamp(0.25f * Damping * Damping * FMath::DegreesToRadians(ErrorDeg) - Damping * YawRate, -25.f, 25.f);
+		// Stiff enough to beat the floor's friction against turning (about mu x g x r / k^2, ~17 rad/s2 for the Heavy): at
+		// a quarter of that the Heavy took 2.5 s to turn 60 deg and planned lengthwise for nothing (headless test, 14c)
+		const float Alpha = FMath::Clamp(Damping * Damping * FMath::DegreesToRadians(ErrorDeg) - Damping * YawRate,
+			-ShipVolumeJettisonMaxYawAccel, ShipVolumeJettisonMaxYawAccel);
 		TorqueAccel.Z += Alpha;
 	}
+	UE_LOG(LogCargoPhysics, VeryVerbose, TEXT("[Ship] Jettison steer: %s at (%.0f,%.0f) inside %.0f seg %d dir (%.2f,%.2f) speed %.0f vel (%.0f,%.0f) cmd (%.0f,%.0f) max %.0f follow %d"),
+		*GetNameSafe(Body->GetOwner()), Flat.X, Flat.Y, Inside, Path ? Path->Segment : -1, Direction.X, Direction.Y, Speed, Velocity2D.X, Velocity2D.Y,
+		Command.X, Command.Y, MaxAccel, bFollowing ? 1 : 0);
 }
 
 void AShipInteriorVolume::EndJettisonPaths(const TCHAR* Why)
