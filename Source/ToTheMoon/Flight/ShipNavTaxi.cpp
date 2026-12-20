@@ -41,8 +41,34 @@ namespace TTMShipNavTaxiLocal
 	/** AUTO never brakes harder than this share over AutoDecelMs2. */
 	constexpr float TaxiAutoBrakeMargin = 1.25f;
 
-	/** A pilot may stop anywhere from LineUpToleranceM short of the line's end to this far past it (on the runway). */
-	constexpr float TaxiLineUpPastEndM = 40.0f;
+	/** A pilot (or AUTO back from a rejoin) may line up anywhere from LineUpToleranceM short of the line's end to this
+	 *  far past it, on the runway. */
+	constexpr float TaxiLineUpPastEndM = 150.0f;
+
+	/** The windowed projection is trusted this close to the line (m); further off, or behind the progress, the whole line
+	 *  ahead of the progress is searched. */
+	constexpr float TaxiTrackLocalMaxCrossM = 15.0f;
+
+	/** The track may fall this far behind the ship's furthest progress (m): the nose wheel swinging through a corner. */
+	constexpr float TaxiTrackBackSlackM = 10.0f;
+
+	/** AUTO rejoins when facing more than this off the line (deg; a normal corner peaks near 24), and follows the line
+	 *  again once within half AutoRejoinCrossM and this. */
+	constexpr float TaxiRejoinHeadingDeg = 60.0f;
+	constexpr float TaxiRejoinDoneHeadingDeg = 30.0f;
+
+	/** The rejoin aims this far along the line past the nearest point ahead (m). Over twice the mains' tightest turn
+	 *  (about 12.5 m), so the aim point is never inside the turning circle and AUTO cannot orbit it. */
+	constexpr float TaxiRejoinLeadM = 40.0f;
+
+	/** The yoke takeover: AUTO's nose wheel is held this long (s), so a tap that takes the controls does not steer. */
+	constexpr float TaxiTakeoverGraceSeconds = 0.6f;
+
+	/** The stray hold's brake (share of BrakeDecelMs2): about 1 m/s^2, a gentle stop. */
+	constexpr float TaxiStrayHoldBrake = 0.35f;
+
+	/** A pilot input under this on the yoke's steering and the lever counts as hands off (the stray hold). */
+	constexpr float TaxiIdleInput = 0.05f;
 
 	const TCHAR* TaxiOnOff(bool b) { return b ? TEXT("on") : TEXT("off"); }
 
@@ -111,11 +137,16 @@ void UShipNavComponent::StartTaxi(const TCHAR* Why)
 	TaxiStats = FShipTaxiStats();
 	TaxiStats.StartServerTime = GetServerNow();
 	TaxiRouteHint = -1;
+	bTaxiAutoLastStep = Sim.bAutopilot;
+	bTaxiTakeoverHold = false;
+	TaxiTakeoverAt = -1.0;
+	TaxiTakeoverWheelDeg = 0.0f;
 
 	const FShipTaxiRoute* Route = GetTaxiRoute();
 	if (Route)
 	{
 		UpdateTaxiTrack(*Route);
+		TaxiStats.MinAlongSinceAutoM = TaxiStats.LastAlongM;
 	}
 	UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi starts (%s): line %s, %.0f m, hold short at %.0f m; nose wheel %.1f m along, %+.1f m off the line; AUTO %s."),
 		Why, Route ? *Route->Source : TEXT("none"), Route ? Route->GetLength() : 0.0f, Route ? Route->HoldShortAlongM : -1.0f,
@@ -180,16 +211,33 @@ void UShipNavComponent::FinishTaxi(const TCHAR* Why)
 
 void UShipNavComponent::UpdateTaxiTrack(const FShipTaxiRoute& Route)
 {
+	using namespace TTMShipNavTaxiLocal;
 	const FShipTaxiTuning& T = ActiveTuning.Taxi;
-	const FVector2D Nose = TTMShipNavTaxiLocal::TaxiNoseWheel(Sim, T.WheelbaseM);
+	const FVector2D Nose = TaxiNoseWheel(Sim, T.WheelbaseM);
+
+	// Near the line and not behind the progress: the cheap windowed projection. Anything else (far off, the first step,
+	// wandered back): the nearest point of the line ahead of the progress, never the extension before the line's start.
+	const float Floor = FMath::Max(TaxiStats.ProgressM - TaxiTrackBackSlackM, 0.0f);
 	float Along = 0.0f;
 	float Cross = 0.0f;
-	TaxiRouteHint = Route.Project(Nose, TaxiRouteHint, Along, Cross);
+	int32 Hint = TaxiRouteHint >= 0 ? Route.Project(Nose, TaxiRouteHint, Along, Cross) : -1;
+	if (Hint < 0 || Along < Floor || FMath::Abs(Cross) > TaxiTrackLocalMaxCrossM)
+	{
+		Hint = Route.ProjectAhead(Nose, Floor, Along, Cross);
+	}
+	TaxiRouteHint = Hint;
+
 	float LineHeading = 0.0f;
 	Route.GetPointAt(Along, &LineHeading);
 	TaxiStats.LastAlongM = Along;
 	TaxiStats.LastCrossM = Cross;
 	TaxiStats.LastHeadingErrDeg = FMath::FindDeltaAngleDegrees(LineHeading, Sim.GroundHeadingDeg);
+	TaxiStats.MinAlongSinceAutoM = FMath::Min(TaxiStats.MinAlongSinceAutoM, Along);
+	// Progress only counts on the line, facing along it
+	if (FMath::Abs(Cross) <= T.AutoRejoinCrossM && FMath::Abs(TaxiStats.LastHeadingErrDeg) <= TaxiRejoinHeadingDeg)
+	{
+		TaxiStats.ProgressM = FMath::Max(TaxiStats.ProgressM, Along);
+	}
 }
 
 void UShipNavComponent::ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float& OutSteer, float& OutLever, float& OutBrake) const
@@ -200,12 +248,27 @@ void UShipNavComponent::ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float&
 	const float Along = TaxiStats.LastAlongM;
 	const float Length = Route.GetLength();
 
-	// Steering: the nose wheel to the line's heading a little ahead, plus the cross-track pull back (Stanley)
-	float LineHeading = 0.0f;
-	Route.GetPointAt(Along + Speed * TaxiAutoLeadSeconds, &LineHeading);
-	const float HeadingTerm = FMath::FindDeltaAngleDegrees(Sim.GroundHeadingDeg, LineHeading);
-	const float CrossTerm = FMath::RadiansToDegrees(FMath::Atan2(-T.AutoLineGain * TaxiStats.LastCrossM, Speed + TaxiStanleySoftMs));
-	const float WantWheel = HeadingTerm + CrossTerm;
+	float WantWheel = 0.0f;
+	if (TaxiStats.bRejoining)
+	{
+		// Rejoin: pure pursuit from the mains to a point on the line ahead (TaxiStats.RejoinAimAlongM); aim behind the
+		// ship's side (facing away): full lock toward it, the turn-around
+		const FVector2D Aim = Route.GetPointAt(TaxiStats.RejoinAimAlongM);
+		const FVector2D ToAim = Aim - FVector2D(Sim.GroundX, Sim.GroundY);
+		const float AimDistance = FMath::Max(static_cast<float>(ToAim.Size()), 1.0f);
+		const float Alpha = FMath::FindDeltaAngleDegrees(Sim.GroundHeadingDeg, FMath::RadiansToDegrees(FMath::Atan2(ToAim.Y, ToAim.X)));
+		WantWheel = FMath::Abs(Alpha) >= 90.0f ? FMath::Sign(Alpha) * 90.0f
+			: FMath::RadiansToDegrees(FMath::Atan(2.0f * T.WheelbaseM * FMath::Sin(FMath::DegreesToRadians(Alpha)) / AimDistance));
+	}
+	else
+	{
+		// Steering: the nose wheel to the line's heading a little ahead, plus the cross-track pull back (Stanley)
+		float LineHeading = 0.0f;
+		Route.GetPointAt(Along + Speed * TaxiAutoLeadSeconds, &LineHeading);
+		const float HeadingTerm = FMath::FindDeltaAngleDegrees(Sim.GroundHeadingDeg, LineHeading);
+		const float CrossTerm = FMath::RadiansToDegrees(FMath::Atan2(-T.AutoLineGain * TaxiStats.LastCrossM, Speed + TaxiStanleySoftMs));
+		WantWheel = HeadingTerm + CrossTerm;
+	}
 	const float MaxWheel = FMath::Max(TaxiMaxWheelDeg(T, Speed), 1.0f);
 	OutSteer = FMath::Clamp(WantWheel / MaxWheel, -1.0f, 1.0f);
 
@@ -231,13 +294,27 @@ void UShipNavComponent::ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float&
 	}
 	const float ToStop = Length - TaxiAutoStopShortM - Along;
 	Want = FMath::Min(Want, FMath::Sqrt(2.0f * Decel * FMath::Max(ToStop, 0.0f)));
+	if (TaxiStats.bRejoining)
+	{
+		// Rejoining: slow, and slower in the turn (the mains' radius for the lock it has or wants, AutoLateralG)
+		const float TurnWheelDeg = FMath::Min(FMath::Max(FMath::Abs(Sim.NoseWheelDeg), FMath::Abs(OutSteer) * MaxWheel), 89.0f);
+		const float TurnTan = FMath::Tan(FMath::DegreesToRadians(TurnWheelDeg));
+		const float TurnSpeed = TurnTan > 1.e-3f ? FMath::Sqrt(LateralMs2 * T.WheelbaseM / TurnTan) : T.AutoRejoinSpeedMs;
+		Want = FMath::Min(Want, FMath::Min(T.AutoRejoinSpeedMs, FMath::Max(TurnSpeed, 1.5f)));
+	}
 
 	OutLever = 0.0f;
 	OutBrake = 0.0f;
 	if (ToStop <= 0.05f)
 	{
-		// At the end: hold it there
-		OutBrake = FMath::Min(1.0f, TaxiAutoBrakeMargin * Decel / T.BrakeDecelMs2);
+		// At (or past) the end: hold it there once lined up; not lined up yet (back from a rejoin), creep on along the
+		// runway at idle and straighten up
+		const bool bLinedUp = !TaxiStats.bRejoining && FMath::Abs(TaxiStats.LastCrossM) <= 0.5f * T.LineUpToleranceM
+			&& FMath::Abs(TaxiStats.LastHeadingErrDeg) <= 0.5f * T.LineUpToleranceDeg;
+		if (bLinedUp || Speed > T.IdleCreepMs + 0.5f)
+		{
+			OutBrake = FMath::Min(1.0f, TaxiAutoBrakeMargin * Decel / T.BrakeDecelMs2);
+		}
 		return;
 	}
 	if (Want >= Speed - 0.2f)
@@ -286,6 +363,48 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 		UpdateTaxiTrack(*Route);
 	}
 
+	// AUTO handed over by the yoke: hold its nose wheel for a moment (the takeover tap does not steer)
+	if (bTaxiAutoLastStep && !Sim.bAutopilot)
+	{
+		bTaxiTakeoverHold = true;
+		TaxiTakeoverAt = Now;
+		TaxiTakeoverWheelDeg = Sim.NoseWheelDeg;
+	}
+	else if (!bTaxiAutoLastStep && Sim.bAutopilot)
+	{
+		bTaxiTakeoverHold = false;
+		TaxiStats.MinAlongSinceAutoM = TaxiStats.LastAlongM;
+	}
+	bTaxiAutoLastStep = Sim.bAutopilot;
+
+	// AUTO far off the line (or facing away): drive back to it, to a point ahead of the progress
+	if (Route && Sim.bAutopilot)
+	{
+		const float AbsCross = FMath::Abs(TaxiStats.LastCrossM);
+		const float AbsHeading = FMath::Abs(TaxiStats.LastHeadingErrDeg);
+		if (!TaxiStats.bRejoining && (AbsCross > T.AutoRejoinCrossM || AbsHeading > TaxiRejoinHeadingDeg))
+		{
+			TaxiStats.bRejoining = true;
+			++TaxiStats.RejoinCount;
+			UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: AUTO rejoins the line (%+.1f m off, %+.0f deg; nearest point ahead %.0f m along, progress %.0f m)."),
+				TaxiStats.LastCrossM, TaxiStats.LastHeadingErrDeg, TaxiStats.LastAlongM, TaxiStats.ProgressM);
+		}
+		else if (TaxiStats.bRejoining && AbsCross < 0.5f * T.AutoRejoinCrossM && AbsHeading < TaxiRejoinDoneHeadingDeg)
+		{
+			TaxiStats.bRejoining = false;
+			UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: AUTO back on the line at %.0f m along (%+.1f m, %+.0f deg)."),
+				TaxiStats.LastAlongM, TaxiStats.LastCrossM, TaxiStats.LastHeadingErrDeg);
+		}
+		if (TaxiStats.bRejoining)
+		{
+			TaxiStats.RejoinAimAlongM = TaxiStats.LastAlongM + TaxiRejoinLeadM;
+		}
+	}
+	else
+	{
+		TaxiStats.bRejoining = false;
+	}
+
 	// ---- Controls ----
 	float Steer = 0.0f;
 	float Lever = Sim.ThrottleLever;
@@ -303,22 +422,57 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 		Lever = 0.0f;
 		Brake = 1.0f;
 	}
-	else if (HasFreshPilotInput(Now))
-	{
-		Steer = FMath::Abs(PilotInput.Roll) >= FMath::Abs(PilotInput.Yaw) ? PilotInput.Roll : PilotInput.Yaw;
-		Lever = PilotInput.Throttle;
-		if (Lever < 0.05f && PilotInput.Pitch > T.BrakeYokePull)
-		{
-			Brake = FMath::Clamp((PilotInput.Pitch - T.BrakeYokePull) / FMath::Max(1.0f - T.BrakeYokePull, 0.05f), 0.0f, 1.0f);
-		}
-		Sim.YokePitch = PilotInput.Pitch;
-		Sim.YokeYaw = PilotInput.Yaw;
-		Sim.YokeRoll = PilotInput.Roll;
-	}
 	else
 	{
-		// Hands off (stale input): the yoke centres, the lever stays where it was
-		Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
+		bool bActing = false;
+		if (HasFreshPilotInput(Now))
+		{
+			Steer = FMath::Abs(PilotInput.Roll) >= FMath::Abs(PilotInput.Yaw) ? PilotInput.Roll : PilotInput.Yaw;
+			Lever = PilotInput.Throttle;
+			if (Lever < 0.05f && PilotInput.Pitch > T.BrakeYokePull)
+			{
+				Brake = FMath::Clamp((PilotInput.Pitch - T.BrakeYokePull) / FMath::Max(1.0f - T.BrakeYokePull, 0.05f), 0.0f, 1.0f);
+			}
+			Sim.YokePitch = PilotInput.Pitch;
+			Sim.YokeYaw = PilotInput.Yaw;
+			Sim.YokeRoll = PilotInput.Roll;
+			bActing = FMath::Abs(Steer) >= TaxiIdleInput || Lever >= TaxiIdleInput || Brake > 0.0f;
+		}
+		else
+		{
+			// Hands off (stale input): the yoke centres, the lever stays where it was
+			Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
+		}
+
+		// The takeover tap: AUTO's nose wheel stays put for a moment
+		if (bTaxiTakeoverHold && Now - TaxiTakeoverAt <= TaxiTakeoverGraceSeconds)
+		{
+			Steer = TaxiTakeoverWheelDeg / FMath::Max(TaxiMaxWheelDeg(T, Sim.Speed), 1.0f);
+		}
+		else
+		{
+			bTaxiTakeoverHold = false;
+		}
+
+		// Nobody steering, far off the line: the nose wheel centres and she stops, until someone acts
+		const bool bStray = Route && T.StrayHoldCrossM > 0.0f && !bActing && FMath::Abs(TaxiStats.LastCrossM) > T.StrayHoldCrossM;
+		if (bStray != TaxiStats.bStrayHold)
+		{
+			TaxiStats.bStrayHold = bStray;
+			TaxiStats.StrayHoldCount += bStray ? 1 : 0;
+			UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: %s (%+.1f m off the line, %.0f m along, %.1f m/s)."),
+				bStray ? TEXT("nobody steering far off the line, she stops and waits") : TEXT("the stray hold lets go"),
+				TaxiStats.LastCrossM, TaxiStats.LastAlongM, Sim.Speed);
+		}
+		if (bStray)
+		{
+			Steer = 0.0f;
+			Brake = FMath::Max(Brake, TaxiStrayHoldBrake);
+		}
+	}
+	if (Sim.bAutopilot)
+	{
+		TaxiStats.bStrayHold = false;
 	}
 	Sim.ThrottleLever = FMath::Clamp(Lever, 0.0f, 1.0f);
 	Sim.Throttle = FMath::FInterpConstantTo(Sim.Throttle, Sim.ThrottleLever, Dt, T.ThrottleSlewPerSecond);
@@ -375,7 +529,7 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 	// Lined up: the nose wheel at (or a little past) the line's end, on it, the heading with the runway, stopped
 	const float Length = Route->GetLength();
 	const bool bAtEnd = TaxiStats.LastAlongM >= Length - T.LineUpToleranceM && TaxiStats.LastAlongM <= Length + TaxiLineUpPastEndM;
-	if (bAtEnd && FMath::Abs(TaxiStats.LastCrossM) <= T.LineUpToleranceM && FMath::Abs(TaxiStats.LastHeadingErrDeg) <= T.LineUpToleranceDeg
+	if (bAtEnd && !TaxiStats.bRejoining && FMath::Abs(TaxiStats.LastCrossM) <= T.LineUpToleranceM && FMath::Abs(TaxiStats.LastHeadingErrDeg) <= T.LineUpToleranceDeg
 		&& Speed <= T.LineUpMaxSpeedMs)
 	{
 		FinishTaxi(Sim.bAutopilot ? TEXT("AUTO lined up on the runway") : TEXT("lined up on the runway"));
@@ -396,6 +550,11 @@ bool UShipNavComponent::GetTaxiLineOffset(float& OutCrossM, float& OutAlongM) co
 	}
 	const FVector2D Nose = TTMShipNavTaxiLocal::TaxiNoseWheel(RenderState, GetTuningAnySide().Taxi.WheelbaseM);
 	RenderTaxiRouteHint = Route->Project(Nose, RenderTaxiRouteHint, OutAlongM, OutCrossM);
+	if (FMath::Abs(OutCrossM) > TTMShipNavTaxiLocal::TaxiTrackLocalMaxCrossM)
+	{
+		// Far off: the nearest point of the whole line (no extension before its start), as the server tracks it
+		RenderTaxiRouteHint = Route->ProjectAhead(Nose, 0.0f, OutAlongM, OutCrossM);
+	}
 	return true;
 }
 
@@ -413,6 +572,9 @@ void UShipNavComponent::GetTaxiDebugLines(TArray<FString>& OutLines) const
 			St.LastAlongM, St.LastCrossM, St.LastHeadingErrDeg, St.OdometerM, St.MaxSpeedMs, St.MaxCrossM,
 			St.MaxLateralMs2 / TTMShipNavTaxiLocal::TaxiGravityMs2, St.MaxBrakeMs2 / TTMShipNavTaxiLocal::TaxiGravityMs2,
 			St.bBackstop ? TEXT(" | BACKSTOP") : TEXT(""), St.EndReason.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" | done: %s"), *St.EndReason)));
+		OutLines.Add(FString::Printf(TEXT("  Taxi server: progress %.0f m | rejoin %s (%d, aim %.0f m) | stray hold %s (%d) | takeover hold %s"),
+			St.ProgressM, TTMShipNavTaxiLocal::TaxiOnOff(St.bRejoining), St.RejoinCount, St.RejoinAimAlongM,
+			TTMShipNavTaxiLocal::TaxiOnOff(St.bStrayHold), St.StrayHoldCount, TTMShipNavTaxiLocal::TaxiOnOff(bTaxiTakeoverHold)));
 	}
 }
 

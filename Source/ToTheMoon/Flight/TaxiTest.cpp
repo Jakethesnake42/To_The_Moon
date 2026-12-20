@@ -2,7 +2,7 @@
 
 // Headless taxi test, physics-netcode (Earth launch E1). Not in shipping builds.
 //
-//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow> [quit]
+//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap> [quit]
 //
 // On the server of Lvl_CargoRun (listen, -game -nullrhi): spawns the gray-box field (AShipExteriorRoot::SpawnGrayBoxField)
 // and taxis the default line, logging the pose, speed, nose wheel, line offset and the ground root's move once a second:
@@ -15,6 +15,12 @@
 //   launch     the real flow: MissionStart Cargo, MissionJump Launch (off-block), AUTO taxis, Ascent, the launch
 //              sequence's takeoff (exterior Space)
 //   launchnow  MissionStart Cargo, LaunchNow: no taxi, takeoff at once
+//   stray      the pilot drives straight on past the taxiway turn, swings right and away until 65+ m off the line, lets
+//              go (the stray hold must stop her), then AUTO: it must turn round, rejoin the line ahead of where she got
+//              to (never behind the progress or back past the gate) and line up without the backstop
+//   uturn      AUTO to 150 m, the pilot turns her round and drives 60 m back down taxiway A, then AUTO: the same checks
+//   tap        AUTO to 150 m, a 0.3 s yoke tap takes the controls, then the yoke is held centred for 5 s: the heading may
+//              move at most 1.5 deg off the line (the takeover hold), then AUTO lines up
 // Checks every frame that the ground layer is where the render state says: the field point under the mains is drawn at
 // the contact point, and a gray-box actor sits at its rest place moved by the ground transform (cm error). One line:
 //   LEVERTEST taxi<case> PASS|FAIL <time> s, <m> driven, max <m/s>, line max <m> (end <m>, <deg>), <g> sideways, <g> braking,
@@ -55,6 +61,18 @@ namespace TaxiTestLocal
 	constexpr float TaxiTestSwerveAlongM = 120.0f;
 	constexpr double TaxiTestSwerveSeconds = 4.0;
 	constexpr float TaxiTestSkipAlongM = 60.0f;
+	/** stray: how far off the line the pilot drives before letting go (m). uturn/tap: where the pilot takes over (m along). */
+	constexpr float TaxiTestStrayCrossM = 65.0f;
+	constexpr float TaxiTestTakeoverAlongM = 150.0f;
+	constexpr float TaxiTestUturnBackM = 60.0f;
+	constexpr double TaxiTestTapSeconds = 0.3;
+	constexpr double TaxiTestTapWatchSeconds = 5.0;
+	constexpr float TaxiTestTapMaxHeadingDeg = 1.5f;
+	/** After AUTO comes back on: the track may sit at most this far behind the progress at that moment (m; the slack is
+	 *  10), the mains never go back past the gate (field X, m), and it must line up within this (s). */
+	constexpr float TaxiTestRejoinBackMaxM = 10.5f;
+	constexpr float TaxiTestRejoinMinFieldXM = -10.0f;
+	constexpr double TaxiTestRejoinMaxSeconds = 150.0;
 
 	enum class ETaxiTestStep : uint8 { WaitWorld, Setup, Go, Run, After, Done };
 
@@ -108,6 +126,23 @@ namespace TaxiTestLocal
 		double SwerveAt = -1.0;
 		bool bSwerveDone = false;
 		float CrossAfterSwerve = 0.0f;
+		// stray / uturn / tap
+		int32 Phase = 0;
+		double PhaseAt = 0.0;
+		float PhaseHeading = 0.0f;
+		FVector2D PhaseFrom = FVector2D::ZeroVector;
+		double AutoOnAt = -1.0;
+		float AutoOnAlong = 0.0f;
+		float AutoOnProgress = 0.0f;
+		float AutoOnCross = 0.0f;
+		float AutoOnHeadingErr = 0.0f;
+		float MinFieldXAfterAuto = 1.e9f;
+		bool bStrayStopped = false;
+		float StrayStopCross = 0.0f;
+		float StrayHoldFromSpeed = 0.0f;
+		float TapHeadingBefore = 0.0f;
+		float TapMaxHeadingDeg = 0.0f;
+		FString ScriptFail;
 		// skip / launch
 		bool bSkipSent = false;
 		double SkipAt = -1.0;
@@ -226,6 +261,129 @@ namespace TaxiTestLocal
 			return Input;
 		}
 
+		void AutoOn(UShipNavComponent& Nav, APlayerController* PC, const FShipNavNetState& S, const UShipNavComponent::FShipTaxiStats& St, double Now)
+		{
+			AutoOnAt = Now;
+			AutoOnAlong = St.LastAlongM;
+			AutoOnProgress = St.ProgressM;
+			AutoOnCross = St.LastCrossM;
+			AutoOnHeadingErr = St.LastHeadingErrDeg;
+			Nav.SetAutopilot(true, PC);
+			UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: AUTO on at field (%.1f, %.1f) hdg %+.0f, %.0f m along, %+.1f m off, %+.0f deg, progress %.0f m"),
+				*Case, S.GroundX, S.GroundY, S.GroundHeadingDeg, St.LastAlongM, St.LastCrossM, St.LastHeadingErrDeg, St.ProgressM);
+		}
+
+		/** stray / uturn / tap: the scripted pilot (ReceivePilotInput, as a client's packets) and AUTO back on. */
+		void RunScript(UShipNavComponent& Nav, APlayerController* PC, const FShipNavNetState& S, const UShipNavComponent::FShipTaxiStats& St, double Now)
+		{
+			const double InPhase = Now - PhaseAt;
+			auto Send = [&](float Roll, float Throttle)
+			{
+				FShipPilotInput Input;
+				Input.Roll = Roll;
+				Input.Throttle = Throttle;
+				Nav.ReceivePilotInput(PC, Input);
+			};
+			auto NextPhase = [&](int32 InPhaseIndex)
+			{
+				Phase = InPhaseIndex;
+				PhaseAt = Now;
+				PhaseHeading = S.GroundHeadingDeg;
+				PhaseFrom = FVector2D(S.GroundX, S.GroundY);
+				UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: phase %d at field (%.1f, %.1f) hdg %+.0f, %.1f m/s, %.0f m along, %+.1f m off"),
+					*Case, Phase, S.GroundX, S.GroundY, S.GroundHeadingDeg, S.Speed, St.LastAlongM, St.LastCrossM);
+			};
+			if (AutoOnAt >= 0.0)
+			{
+				MinFieldXAfterAuto = FMath::Min(MinFieldXAfterAuto, static_cast<float>(S.GroundX));
+			}
+
+			if (Case == TEXT("stray"))
+			{
+				switch (Phase)
+				{
+				case 0:
+					Nav.SetAutopilot(false, PC);
+					NextPhase(1);
+					break;
+				case 1:	// straight on past the taxiway turn
+					Send(0.0f, 0.4f);
+					if (S.GroundX > 60.0f) { NextPhase(2); }
+					break;
+				case 2:	// swing right, away from taxiway A
+					Send(0.5f, 0.4f);
+					if (InPhase > 3.0) { NextPhase(3); }
+					break;
+				case 3:	// on and away until far off the line
+					Send(0.0f, 0.4f);
+					if (FMath::Abs(St.LastCrossM) > TaxiTestStrayCrossM) { StrayHoldFromSpeed = S.Speed; NextPhase(4); }
+					else if (InPhase > 60.0) { ScriptFail = TEXT("never got 65 m off the line"); }
+					break;
+				case 4:	// hands off: the stray hold must stop her
+					if (St.bStrayHold && S.Speed < 0.05f)
+					{
+						bStrayStopped = true;
+						StrayStopCross = St.LastCrossM;
+						NextPhase(5);
+					}
+					else if (InPhase > 30.0)
+					{
+						ScriptFail = FString::Printf(TEXT("hands off %+.0f m off the line: still %.1f m/s after 30 s (stray hold %s)"),
+							St.LastCrossM, S.Speed, St.bStrayHold ? TEXT("on") : TEXT("off"));
+					}
+					break;
+				case 5:
+					if (InPhase > 2.0) { AutoOn(Nav, PC, S, St, Now); NextPhase(6); }
+					break;
+				default:
+					break;
+				}
+			}
+			else if (Case == TEXT("uturn"))
+			{
+				switch (Phase)
+				{
+				case 0:
+					if (St.LastAlongM >= TaxiTestTakeoverAlongM) { NextPhase(1); }
+					break;
+				case 1:	// full right lock round
+					Send(1.0f, 0.25f);
+					if (FMath::Abs(FMath::FindDeltaAngleDegrees(PhaseHeading, S.GroundHeadingDeg)) > 170.0f) { NextPhase(2); }
+					else if (InPhase > 60.0) { ScriptFail = TEXT("never turned round"); }
+					break;
+				case 2:	// back down taxiway A, holding the reversed heading
+				{
+					const float Back = FMath::FindDeltaAngleDegrees(S.GroundHeadingDeg, PhaseHeading);
+					Send(FMath::Clamp(Back / 15.0f, -1.0f, 1.0f), 0.4f);
+					if (FVector2D::Distance(PhaseFrom, FVector2D(S.GroundX, S.GroundY)) > TaxiTestUturnBackM) { AutoOn(Nav, PC, S, St, Now); NextPhase(3); }
+					break;
+				}
+				default:
+					break;
+				}
+			}
+			else if (Case == TEXT("tap"))
+			{
+				switch (Phase)
+				{
+				case 0:
+					if (St.LastAlongM >= TaxiTestTakeoverAlongM) { TapHeadingBefore = St.LastHeadingErrDeg; NextPhase(1); }
+					break;
+				case 1:	// the tap
+					Send(0.6f, S.ThrottleLever);
+					if (InPhase >= TaxiTestTapSeconds) { NextPhase(2); }
+					break;
+				case 2:	// hands on, yoke centred, the lever where AUTO had it
+					Send(0.0f, S.ThrottleLever);
+					TapMaxHeadingDeg = FMath::Max(TapMaxHeadingDeg, FMath::Abs(St.LastHeadingErrDeg));
+					if (InPhase >= TaxiTestTapWatchSeconds) { AutoOn(Nav, PC, S, St, Now); NextPhase(3); }
+					break;
+				default:
+					break;
+				}
+			}
+		}
+
 		bool Tick(float)
 		{
 			UWorld* InWorld = World.Get();
@@ -297,7 +455,7 @@ namespace TaxiTestLocal
 						Finish(FString::Printf(TEXT("LEVERTEST taxi%s FAIL the taxi would not start (mode %d)"), *Case, static_cast<int32>(Nav->GetServerSimState().Mode)), false);
 						break;
 					}
-					if (Case == TEXT("drive") || Case == TEXT("swerve"))
+					if (Case == TEXT("drive") || Case == TEXT("swerve") || Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap"))
 					{
 						Nav->SetPilot(PC->GetPawn());
 					}
@@ -362,6 +520,15 @@ namespace TaxiTestLocal
 							UE_LOG(LogShipNav, Display, TEXT("TAXITEST swerve: let go at %.1f m off the line, %.1f m/s, heading %+.0f deg off it; AUTO on"),
 								St.LastCrossM, S.Speed, St.LastHeadingErrDeg);
 						}
+					}
+				}
+				if (S.Mode == EShipNavMode::Taxi && (Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap")))
+				{
+					RunScript(*Nav, PC, S, St, Now);
+					if (!ScriptFail.IsEmpty())
+					{
+						Finish(FString::Printf(TEXT("LEVERTEST taxi%s FAIL %s"), *Case, *ScriptFail), false);
+						break;
 					}
 				}
 				if (S.Mode == EShipNavMode::Taxi && Case == TEXT("skip") && !bSkipSent && St.LastAlongM >= TaxiTestSkipAlongM)
@@ -435,6 +602,24 @@ namespace TaxiTestLocal
 				bPass &= bSawTaxi && bSwerveDone && bLinedUp && !St.bBackstop;
 				Extra = FString::Printf(TEXT(", let go %.1f m off the line"), CrossAfterSwerve);
 			}
+			else if (Case == TEXT("stray") || Case == TEXT("uturn"))
+			{
+				const float BackM = AutoOnProgress - St.MinAlongSinceAutoM;
+				const double AutoSeconds = St.EndServerTime - AutoOnAt;
+				const bool bStrayOk = Case != TEXT("stray") || (bStrayStopped && St.StrayHoldCount > 0);
+				bPass &= bSawTaxi && bLinedUp && !St.bBackstop && AutoOnAt >= 0.0 && St.RejoinCount > 0 && bStrayOk
+					&& BackM <= TaxiTestRejoinBackMaxM && MinFieldXAfterAuto >= TaxiTestRejoinMinFieldXM && AutoSeconds <= TaxiTestRejoinMaxSeconds;
+				Extra = FString::Printf(TEXT(", AUTO on at %.0f m along %+.1f m off %+.0f deg (progress %.0f m): lined up %.1f s later, track min %.1f m along (%.1f m behind the progress), mains min field X %.1f m, %d rejoin(s)%s"),
+					AutoOnAlong, AutoOnCross, AutoOnHeadingErr, AutoOnProgress, AutoSeconds, St.MinAlongSinceAutoM, BackM, MinFieldXAfterAuto, St.RejoinCount,
+					Case == TEXT("stray") ? *FString::Printf(TEXT(", stray hold %s from %.1f m/s at %+.1f m off (%d)"), bStrayStopped ? TEXT("stopped her") : TEXT("NEVER stopped her"),
+						StrayHoldFromSpeed, StrayStopCross, St.StrayHoldCount) : TEXT(""));
+			}
+			else if (Case == TEXT("tap"))
+			{
+				bPass &= bSawTaxi && bLinedUp && !St.bBackstop && Phase >= 3 && TapMaxHeadingDeg <= TaxiTestTapMaxHeadingDeg;
+				Extra = FString::Printf(TEXT(", tap at %.0f m: heading %+.2f deg before, at most %.2f deg off the line in the %.0f s after"),
+					TaxiTestTakeoverAlongM, TapHeadingBefore, TapMaxHeadingDeg, TaxiTestTapWatchSeconds);
+			}
 			else if (Case == TEXT("skip"))
 			{
 				bPass &= bSkipSent && TaxiEndAt >= 0.0 && TaxiEndAt - SkipAt < 0.1;
@@ -463,7 +648,7 @@ namespace TaxiTestLocal
 	{
 		if (!World || Args.Num() == 0)
 		{
-			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow> [quit]"));
+			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap> [quit]"));
 			return;
 		}
 		const bool bQuit = Args.Num() > 1 && Args[1].Equals(TEXT("quit"), ESearchCase::IgnoreCase);
@@ -472,7 +657,7 @@ namespace TaxiTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GTaxiTestCommand(
 		TEXT("ttm.TaxiTest"),
-		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow> [quit]. Logs TAXITEST lines."),
+		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap> [quit]. Logs TAXITEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TaxiTestCommand));
 }
 

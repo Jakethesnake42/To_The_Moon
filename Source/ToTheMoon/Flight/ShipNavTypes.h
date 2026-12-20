@@ -264,9 +264,10 @@ struct FShipTaxiTuning
 
 	/** AUTO taxi: cruising speed on the straights (m/s), the sideways push it allows in turns (g, under FeltMotion.CalmG
 	 *  so AUTO never wakes the hold), its gentle braking (m/s^2) for turns and the stop, and how hard it pulls the nose wheel
-	 *  back onto the line (Stanley gain, 1/s). */
+	 *  back onto the line (Stanley gain, 1/s). AutoSpeedMs 6 (about 85 s for the E2 line) leaves a human pilot at full
+	 *  throttle something to win (Docs/Economy.md item 96). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Auto", meta = (ClampMin = "0.5", Units = "MetersPerSecond"))
-	float AutoSpeedMs = 8.0f;
+	float AutoSpeedMs = 6.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Auto", meta = (ClampMin = "0.01", ClampMax = "0.5"))
 	float AutoLateralG = 0.08f;
@@ -276,6 +277,21 @@ struct FShipTaxiTuning
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Auto", meta = (ClampMin = "0"))
 	float AutoLineGain = 1.2f;
+
+	/** AUTO rejoin: further than this off the line (m), or facing more than 60 deg off it, AUTO drives (at most
+	 *  AutoRejoinSpeedMs) to a point on the line ahead of the ship's furthest progress, turning around if it must, then
+	 *  follows the line again. It never heads for a point behind that progress. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Auto", meta = (ClampMin = "1", Units = "Meters"))
+	float AutoRejoinCrossM = 6.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Auto", meta = (ClampMin = "0.5", Units = "MetersPerSecond"))
+	float AutoRejoinSpeedMs = 4.0f;
+
+	/** Nobody steering (AUTO off, the yoke centred and the lever at idle, or no pilot input) this far off the line (m): the
+	 *  nose wheel centres and the idle creep stops, so a ship left alone does not wander off across the field. Touching
+	 *  the yoke or the lever lets her roll again. 0 = never. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Steering", meta = (ClampMin = "0", Units = "Meters"))
+	float StrayHoldCrossM = 30.0f;
 
 	/** Lined up (taxi done, on to Ascent): the nose wheel within this of the line's end (m, along and across) and the
 	 *  heading within this (deg) of the runway, stopped (under LineUpMaxSpeedMs). */

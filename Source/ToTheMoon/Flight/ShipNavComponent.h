@@ -458,6 +458,17 @@ public:
 		float LastLateralMs2 = 0.0f;
 		float LastLongitudinalMs2 = 0.0f;
 		bool bBackstop = false;
+		/** The furthest the nose wheel has been along the line while on it (m): AUTO never heads back behind it. */
+		float ProgressM = 0.0f;
+		/** The lowest along-the-line distance tracked since the last AUTO on (m), for the test. */
+		float MinAlongSinceAutoM = 0.0f;
+		/** AUTO is driving back to the line (rejoin), how often it started, and the last rejoin aim point (m along). */
+		bool bRejoining = false;
+		int32 RejoinCount = 0;
+		float RejoinAimAlongM = 0.0f;
+		/** The hands-off stray hold is on (StrayHoldCrossM), and how often it engaged. */
+		bool bStrayHold = false;
+		int32 StrayHoldCount = 0;
 		FString EndReason;
 	};
 	const FShipTaxiStats& GetTaxiStats() const { return TaxiStats; }
@@ -766,6 +777,12 @@ private:
 	FShipTaxiStats TaxiStats;
 	int32 TaxiRouteHint = -1;
 	bool bSkipGroundPending = false;
+	/** The yoke takeover: AUTO's nose wheel is held until the pilot's yoke comes back to centre or a short grace runs
+	 *  out, so the tap that takes the controls does not swing the nose. */
+	bool bTaxiAutoLastStep = false;
+	bool bTaxiTakeoverHold = false;
+	double TaxiTakeoverAt = -1.0;
+	float TaxiTakeoverWheelDeg = 0.0f;
 	/** Any side: the projection hint for GetTaxiLineOffset. */
 	mutable int32 RenderTaxiRouteHint = -1;
 

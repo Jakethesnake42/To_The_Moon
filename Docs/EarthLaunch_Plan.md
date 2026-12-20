@@ -165,9 +165,10 @@ The pilot sits at the existing flight deck; no new controls. **[Claude, 18 Dec 2
   full speed is a hard manoeuvre: one `KickAllLoose` outward, like a full-yoke turn in flight.
 - **Who stands:** the seat belt sign is lit from Boarding to the end of Launch, as today. Passengers standing in the
   aisle stumble on hard braking and fall in fast turns (the existing reactions to motion impulses).
-- **AUTO taxi:** on by default when nobody sits in the pilot seat, as AUTO is in flight. It follows the line at 8 m/s,
+- **AUTO taxi:** on by default when nobody sits in the pilot seat, as AUTO is in flight. It follows the line at 6 m/s
+  (was 8; see the decision under E1),
   stops at the bar, waits for clearance, and lines up. It never mows the infield but it is slow, so a crew that leaves
-  it to AUTO spends about 15 s more. The pilot takes over by moving the yoke past 0.35, as in flight.
+  it to AUTO spends about 13 s more (77 s, against 64 s for a scripted pilot at full throttle). The pilot takes over by moving the yoke past 0.35, as in flight.
 
 ### Hold short and the clearance (the co-op beat)
 
@@ -358,6 +359,12 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   - **[Claude, 20 Dec 2026] `ELaunchStep`** (None, Taxi, HoldShort, LineUp, TakeoffRoll, Climb, Punch, Ascent) lives in `Preflight/LaunchSequenceTypes.h`. E1 sets only Taxi and Ascent. From E3 the nav calls `ULaunchSequenceComponent::SetLaunchStep(ELaunchStep, const TCHAR* Why)`, which never sets or passes Ascent.
   - **Wording.** The launch key reads "Start engines" ("Start engines with N unsigned (3 s)"). In Launch, the Next step line says who is taxiing (you, a crew member, AUTO or nobody) until the takeoff, then "Hold on! Lift-off."
   - **Open hook (closed by 57a69fc: `ServerSkipGround` exists) (physics-netcode):** `LaunchNow` takes off at once on the gameplay side, but the nav still taxis. Wanted: `UShipNavComponent::ServerSkipGround(const TCHAR* Why)` to jump Taxi to Ascent. The call site has a TODO in `ULaunchSequenceComponent::Liftoff`.
+  - **[Claude, 20 Dec 2026] AUTO taxi speed 6 m/s** (`FShipTaxiTuning::AutoSpeedMs`, was 8; Economy.md item 96). At 8 m/s AUTO's 67 s tied a human pilot, so flying the taxi earned nothing. At 6 m/s AUTO takes 77 s in the headless test; a scripted pilot at full throttle (15 m/s, with a hard stop on the way) takes 64 s. The economy sims already pass at 6.
+  - **[Claude, 20 Dec 2026] AUTO rejoin and the stray hold (physics-netcode, editor round fix).**
+    - AUTO more than `AutoRejoinCrossM` (6 m) off the line, or facing more than 60 deg off it, drives back at most `AutoRejoinSpeedMs` (4 m/s). It aims 40 m along the line past the nearest point ahead of the ship's furthest progress, turning round at full lock if she faces away. It never heads for a point behind that progress (10 m slack) or before the line's start. Before this, AUTO once followed the line's backward extension 223 m behind the gate and drove back through the terminal area.
+    - Nobody steering (AUTO off, the yoke centred and the lever at idle, or no pilot input) more than `StrayHoldCrossM` (30 m) off the line: the nose wheel centres and she brakes to a stop until someone touches the yoke or the lever. The panel says so.
+    - Taking the yoke from AUTO holds AUTO's nose wheel for 0.6 s, so the tap that takes the controls does not swing the nose.
+    - Lined up now counts anywhere from 3 m short of the line's end to 150 m past it (was 40), so AUTO back from a rejoin can straighten up on the runway.
 
   **E1 playtest checklist (reviewer-qa, 20 Dec 2026; run after the editor round).**
   - Solo: start engines with everything signed. The gate door shuts, the field stays, the ship taxis on AUTO to the red stop bar and the climb follows. Take the yoke at the start: you steer and brake; let go and press AUTO: it carries on. Leave the seat: AUTO takes over. Do nothing for two minutes: the backstop ends the taxi.

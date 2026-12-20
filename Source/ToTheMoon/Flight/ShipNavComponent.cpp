@@ -246,6 +246,10 @@ void UShipNavComponent::ResetForNewMission()
 	TaxiStats = FShipTaxiStats();
 	TaxiRouteHint = -1;
 	bSkipGroundPending = false;
+	bTaxiAutoLastStep = false;
+	bTaxiTakeoverHold = false;
+	TaxiTakeoverAt = -1.0;
+	TaxiTakeoverWheelDeg = 0.0f;
 	StopScriptedRoll(TEXT("mission reset"));
 	ResetDockingState();
 	ResetFlyDamageState();

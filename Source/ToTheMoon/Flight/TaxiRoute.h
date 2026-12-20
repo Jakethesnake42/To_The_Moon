@@ -42,6 +42,13 @@ struct TOTHEMOON_API FShipTaxiRoute
 	 */
 	int32 Project(const FVector2D& P, int32 Hint, float& OutAlongM, float& OutCrossM) const;
 
+	/**
+	 *  The nearest point of the whole line at or after MinAlongM (no extension before it; past the end: extended straight).
+	 *  For a ship far off the line, or behind where it got to: it never answers with a point behind MinAlongM. OutCrossM is
+	 *  the distance to that point, signed by the line's side (+ = right). Returns the sample index (a hint for Project).
+	 */
+	int32 ProjectAhead(const FVector2D& P, float MinAlongM, float& OutAlongM, float& OutCrossM) const;
+
 	/** Builds the samples from corner points (metres, field frame) with each inner corner rounded by a circular arc. */
 	static FShipTaxiRoute FromPolyline(const TArray<FVector2D>& Corners, float FilletRadiusM, float StepM = 0.5f);
 

@@ -149,6 +149,9 @@ void FShipTaxiTuning::Sanitize()
 	AutoLateralG = FMath::Max(SanitizeNavAxis(AutoLateralG, 0.01f, 0.5f), 0.01f);
 	AutoDecelMs2 = FMath::Max(SanitizeNavAxis(AutoDecelMs2, 0.1f, 10.0f), 0.1f);
 	AutoLineGain = SanitizeNavAxis(AutoLineGain, 0.0f, 20.0f);
+	AutoRejoinCrossM = FMath::Max(SanitizeNavAxis(AutoRejoinCrossM, 1.0f, 100.0f), 1.0f);
+	AutoRejoinSpeedMs = FMath::Clamp(SanitizeNavAxis(AutoRejoinSpeedMs, 0.5f, 100.0f), 0.5f, MaxSpeedMs);
+	StrayHoldCrossM = SanitizeNavAxis(StrayHoldCrossM, 0.0f, 10000.0f);
 	LineUpToleranceM = FMath::Max(SanitizeNavAxis(LineUpToleranceM, 0.5f, 100.0f), 0.5f);
 	LineUpToleranceDeg = FMath::Max(SanitizeNavAxis(LineUpToleranceDeg, 0.5f, 45.0f), 0.5f);
 	LineUpMaxSpeedMs = FMath::Max(SanitizeNavAxis(LineUpMaxSpeedMs, 0.1f, 100.0f), 0.1f);

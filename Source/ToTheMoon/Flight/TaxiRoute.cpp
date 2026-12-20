@@ -132,6 +132,54 @@ int32 FShipTaxiRoute::Project(const FVector2D& P, int32 Hint, float& OutAlongM, 
 	return BestT > 0.5 ? BestIndex + 1 : BestIndex;
 }
 
+int32 FShipTaxiRoute::ProjectAhead(const FVector2D& P, float MinAlongM, float& OutAlongM, float& OutCrossM) const
+{
+	OutAlongM = 0.0f;
+	OutCrossM = 0.0f;
+	if (!IsValid())
+	{
+		return 0;
+	}
+
+	const int32 Last = Points.Num() - 1;
+	const double MinAlong = FMath::Clamp(static_cast<double>(MinAlongM), 0.0, static_cast<double>(Distances[Last]));
+	double BestDistSq = TNumericLimits<double>::Max();
+	int32 BestIndex = Last - 1;
+	double BestT = 1.0;
+	for (int32 Index = 0; Index < Last; ++Index)
+	{
+		if (Distances[Index + 1] < MinAlong)
+		{
+			continue;
+		}
+		const FVector2D A = Points[Index];
+		const FVector2D Segment = Points[Index + 1] - A;
+		const double LengthSq = FMath::Max(Segment.SizeSquared(), 1.e-8);
+		const double SegmentLength = FMath::Sqrt(LengthSq);
+		// The segment's part at or after MinAlong; only the line's end extends (straight on along the runway)
+		const double MinT = FMath::Clamp((MinAlong - Distances[Index]) / SegmentLength, 0.0, 1.0);
+		const double MaxT = Index == Last - 1 ? 1.e6 : 1.0;
+		const double T = FMath::Clamp(FVector2D::DotProduct(P - A, Segment) / LengthSq, MinT, MaxT);
+		const double DistSq = FVector2D::DistSquared(P, A + Segment * T);
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			BestIndex = Index;
+			BestT = T;
+		}
+	}
+
+	const FVector2D A = Points[BestIndex];
+	const FVector2D Segment = Points[BestIndex + 1] - A;
+	const double SegmentLength = FMath::Max(Segment.Size(), 1.e-4);
+	const FVector2D Direction = Segment / SegmentLength;
+	const FVector2D ToP = P - (A + Segment * BestT);
+	const double Side = Direction.X * ToP.Y - Direction.Y * ToP.X;
+	OutAlongM = static_cast<float>(Distances[BestIndex] + BestT * SegmentLength);
+	OutCrossM = static_cast<float>(Side >= 0.0 ? ToP.Size() : -ToP.Size());
+	return FMath::Min(BestT > 0.5 ? BestIndex + 1 : BestIndex, Last);
+}
+
 FShipTaxiRoute FShipTaxiRoute::FromPolyline(const TArray<FVector2D>& Corners, float FilletRadiusM, float StepM)
 {
 	using namespace TTMTaxiRouteLocal;
