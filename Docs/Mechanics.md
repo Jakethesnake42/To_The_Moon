@@ -622,6 +622,15 @@ Status: **Built (a7550ab, 2f73c34; DebugGame builds; the Editor round and physic
 - **Denied shore leave** (server, `UShoreLeaveComponent::SoundHorn`). When the recall horn sounds, each passenger still belted in a seat loses 5 mood once ("But I wanted to see the sights!"), on every run with shore leave. This is the cost of the horn-at-once shortcut. It also hits a passenger who was never sent out (asleep, Furious, waiting their turn in the send-out queue).
 - **Debug (not in Shipping).** `Oversize <Tuba|Clock|Canoe|Random>`: sets the item for the following mixed MissionStart. In this run's Boarding it also swaps now (refused while the old item is strapped). No argument lists the level's items.
 - **Code:** `Cargo/CargoManifestComponent.cpp` (the roll, `DebugForceOversize`, `GetOwnedItemNoun`), `Cargo/CargoItemComponent.cpp` (`AttachOversizeTag`, `ApplyConditionVisuals`), `Cargo/CargoCrateType.h`, `Passengers/PassengerCharacter.cpp`, `Passengers/PassengerManifestComponent.cpp`, `Passengers/ShoreLeaveComponent.cpp`, `Payout/` (pay line and results note).
+- **Editor-round fixes** [Claude, 20 Dec 2026] (8e5e70c, 3fecf0a; reviewed by reading, no blocker):
+  - **The fretter's stand spot.** Her walk to the item has stop-on-overlap off and a 20 cm acceptance; she counts as by it within 30 cm of the spot (or when the walk ends within 150 cm of its box). Spots are scored by walk distance plus 2 cm per cm of reach beyond the shortest, so she picks a long side before an end. She faces the nearest point of its box.
+  - **One topple, one dent** (`ACargoCrate`, server). A standing item (clock, tuba) that tips past 60 degrees dents once. After that, knocks are part of the same crash until it settles (under 40 cm/s and 30 deg/s for 0.3 s, at least 1.5 s, at most 2.5 s), or it is picked up or strapped. A knock within 1 s of a dent while it is tipping does not count either. The hard-impact cooldown is now at least 1 s for every crate.
+  - **Held knocks.** A held item ignores the holders' own walking velocity (their average actor velocity), so brushing a wall while carrying it does not dent it. Its swing in the hands still counts.
+  - **Smooth-edge collision** is switched on for long items (long side at least 150 cm and 2x the short): the canoe stops catching on floor joints.
+  - **The wobble cone** (`UGrabberComponent::ApplyCarryWobbleLimit`, camera hold; the server and the owning client's predicted hold). Inside 18 degrees of upright a held body sways on its soft hold spring; past that the hold's angular spring stiffens, full at 32 degrees, so the tuba wobbles 15 to 30 degrees and never swings over. Knobs `CarryWobbleConeDeg`, `CarryWobbleLimitDeg`, `CarryWobbleStiffness`, `CarryWobbleDampingRatio`, `HoldMinAngularDampingRatio` (0.3) on the grabber.
+  - **Canoe manoeuvres** (`AShipInteriorVolume`, jettison burst). A long upright body with no straight way out searches cells x headings (10 degree steps) and may back off, swing an end into the doorway and go out at an angle. A wedged body backs out the freest way; a body with no path replans every 0.3 s (at most 8 plans). The search can cost 7 to 11 ms on the server, about once per burst.
+  - **The results crate label column** is wider and wraps ("O-01 Oversize luggage: grandfather clock" goes to two lines).
+  - **Tests (not in Shipping):** `ttm.CarryTest <tuba|small>`, `ttm.LeverTest <case>` (`Tools/Tests/mixed/lever_headless.sh`), `UGrabberComponent::DebugServerGrab`.
 
 ### Stage 14d known limits (reviewer-qa, 20 Dec 2026)
 - **No oversize assets are in Content yet** (type assets, meshes, the tag): until the Editor round imports them the roll finds nothing and Kowalski has no freight.
@@ -629,6 +638,10 @@ Status: **Built (a7550ab, 2f73c34; DebugGame builds; the Editor round and physic
 - **The grab highlight may not show on the damaged look**, if it is drawn on the crate's own mesh (hidden while damaged).
 - **Denied shore leave also hits anyone not yet sent out when an early horn sounds**, including those who could not leave (asleep, Furious).
 - **The Oversize swap debug command is for Boarding only**; later it waits for the next MissionStart.
+- **A canoe with no way out can hitch the host.** Each replan of a long body with no path runs the manoeuvre search (7 to 11 ms, up to about 30 ms with its three clearances), every 0.3 s, up to 8 plans a body, two plans a frame. There is no millisecond budget. It only happens when the canoe is really stuck.
+- **The wobble cone is computed on both machines from their own body tilt and frame time**, so a client's predicted hold can differ a little from the server's; the server's wins.
+- **The topple landing window can absorb a real hit.** For up to 2.5 s after a topple every knock on that item is part of the topple. At most one dent per topple, and it needs the item to stand up again first.
+- **The 1 s cooldown between dents now applies to every crate**, so two hard hits within a second on a Fragile crate give one dent.
 
 Playtest checklist: `Docs/MixedRuns_Plan.md`, "Playtest checklist (stage 14d)".
 
