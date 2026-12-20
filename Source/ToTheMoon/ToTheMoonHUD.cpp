@@ -13,6 +13,7 @@
 #include "Cargo/UseInteractable.h"
 #include "Preflight/PreflightChecklistComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
+#include "Preflight/GibbyGroundComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Docking/DockingControlComponent.h"
 #include "Damage/ShipDamageComponent.h"
@@ -1445,7 +1446,35 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 		const UShipNavComponent* TaxiNav = UShipNavComponent::Get(PC);
 		const APawn* TaxiPilot = TaxiNav ? TaxiNav->GetPilotPawn() : nullptr;
 		const bool bTaxiAuto = TaxiNav && TaxiNav->IsAutopilotOn();
-		if (TaxiPilot && TaxiPilot == PC->GetPawn())
+		const ELaunchStep TaxiStep = LaunchSeq->GetLaunchStep();
+		const bool bMeFlying = TaxiPilot && TaxiPilot == PC->GetPawn();
+		if (TaxiStep == ELaunchStep::HoldShort)
+		{
+			// E3: the co-op beat. The clearance is on the cockpit radio; the bar turns green. Solo, the HUD says it too.
+			const UGibbyGroundComponent* Ground = UGibbyGroundComponent::Get(PC);
+			const UWorld* HudWorld = PC->GetWorld();
+			const AGameStateBase* HudGameState = HudWorld ? HudWorld->GetGameState() : nullptr;
+			const bool bSolo = HudGameState && HudGameState->PlayerArray.Num() <= 1;
+			if (bSolo && Ground && Ground->IsCleared())
+			{
+				OutLines.Add(bTaxiAuto ? FString(TEXT("Gibby Ground: CLEARED for takeoff. AUTO lines her up"))
+					: FString(TEXT("Gibby Ground: CLEARED for takeoff. Cross the bar and line up on the runway")));
+			}
+			else if (bMeFlying)
+			{
+				OutLines.Add(TEXT("Hold short at the red bar until Gibby Ground clears you (on the cockpit radio; the bar turns green)"));
+			}
+			else
+			{
+				OutLines.Add(TEXT("Holding short for Gibby Ground's clearance: listen to the cockpit radio and call it out"));
+			}
+		}
+		else if (TaxiStep == ELaunchStep::LineUp)
+		{
+			OutLines.Add(bMeFlying && !bTaxiAuto ? FString(TEXT("Line up on the runway centreline and stop: the takeoff comes next"))
+				: FString(TEXT("Lining up on runway 27. Hold on to anything loose!")));
+		}
+		else if (bMeFlying)
 		{
 			OutLines.Add(bTaxiAuto ? FString(TEXT("AUTO is taxiing. Move the yoke to drive her yourself"))
 				: FString(TEXT("Taxi: throttle up and steer with the yoke. Follow the blue line to the red stop bar")));

@@ -83,6 +83,22 @@ struct FPreflightConsequenceFees
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
 	int32 PassengerThrownFee = 200;
 
+	/** Earth launch E3 (Data/Milestone3_Economy.csv, Taxi rows; charged by UGibbyGroundComponent, category Other):
+	 *  "Mowed the infield", once a run when a wheel first leaves the tarmac. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees|Taxi", meta = (ClampMin = "0"))
+	int32 MowedInfieldFee = 50;
+
+	/** "Runway furniture: edge post N", per edge post knocked over, for at most RunwayFurnitureMaxPosts posts a run. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees|Taxi", meta = (ClampMin = "0"))
+	int32 RunwayFurnitureFeePerPost = 40;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees|Taxi", meta = (ClampMin = "0"))
+	int32 RunwayFurnitureMaxPosts = 3;
+
+	/** "Runway incursion", once a run when the ship crosses the hold-short bar before Gibby Ground's clearance. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees|Taxi", meta = (ClampMin = "0"))
+	int32 RunwayIncursionFee = 150;
+
 	/** Ship props (cargo items not on the manifest) lost overboard or left on the dock, by cargo item id. Missing = no fee. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees")
 	TMap<FName, int32> LostPropFees;

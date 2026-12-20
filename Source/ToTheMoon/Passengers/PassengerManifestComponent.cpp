@@ -2068,6 +2068,15 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 	const float LaunchElapsed = (Launch && Launch->IsLaunchRunning()) ? Launch->GetLaunchElapsedSeconds() : 1000.0f;
 	const FVector Push = Direction.GetSafeNormal2D();
 
+	// Earth launch E3, on the ground (off-block to the takeoff): grass bumps and tarmac seams are a rattle; only a hard
+	// kick (a fast turn, a hard brake: Strength over the launch-jolt threshold) throws the unbelted and knocks people over,
+	// and it counts as a launch throw for SEAT BELTS (Docs/EarthLaunch_Plan.md, the consequences re-timed)
+	const bool bOnGround = Launch && Launch->HasLiftedOff() && !Launch->HasTakenOff();
+	if (bOnGround && Kind == EPaxImpulseKind::Kick && Strength < Tuning.ThrowMinJoltStrength)
+	{
+		return;
+	}
+
 	for (APassengerCharacter* Passenger : GetManagedPeople())
 	{
 		if (!Passenger)
@@ -2104,7 +2113,7 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 			{
 				const FVector Fallback = Push * Tuning.ThrownSpeedCmS + FVector(0.0f, 0.0f, Tuning.ThrownUpSpeedCmS);
 				Passenger->React(EPassengerReaction::Thrown, TTMPassengerMotionBridge::SuggestReactionVelocity(Kind, Push, Strength, true, Fallback));
-				if (Kind == EPaxImpulseKind::LaunchJolt)
+				if (Kind == EPaxImpulseKind::LaunchJolt || (bOnGround && Kind == EPaxImpulseKind::Kick))
 				{
 					ChargeThrownFee(Passenger);
 				}

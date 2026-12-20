@@ -386,7 +386,33 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   [physics-netcode: felt motion; gameplay-coder: clearance, fees, lamps, PA lines; economy-designer: fees]
   **Fee numbers for the E3 build (economy, 20 Dec 2026; rows in `Data/Milestone3_Economy.csv`):** `MowedInfieldFee` 50
   once, `RunwayFurnitureFeePerPost` 40 with `RunwayFurnitureMaxPosts` 3, `RunwayIncursionFee` 150 once; category Other.
-  Not built yet.
+  The four fees are fields on `FPreflightConsequenceFees`, set on the run's template.
+  **E3 gameplay code, as built (gameplay-coder, 20 Dec 2026).** `UGibbyGroundComponent` on the game state
+  (`Preflight/GibbyGroundComponent.h/.cpp`).
+  - **Server.** It listens to the nav's `OnTaxiEvent`.
+    - **Stopped at the bar:** it clears the ship 3-8 s later (`SetTakeoffClearance(true)` plus the radio line).
+    - **Crossed the bar uncleared:** "Runway incursion" (150) once, and the scolding.
+    - **First wheel on the grass:** "Mowed the infield" (50) once a run.
+    - **Each edge post:** "Runway furniture: edge post N" (40), at most 3 billed; every hit gets a line.
+    - **Fees:** all are billed in phase Launch, category Other.
+    - **Stray hold:** it polls `GetTaxiStats().StrayHoldCount` at 2 Hz. No nav event was needed.
+  - **Replicated.** The `bCleared` and `bIncursion` flags, plus a PA counter and the last line, so every machine plays each line once. Late joiners hear nothing old.
+  - **Every machine.** The stop bar meshes are found by mesh name or by actor tag:
+    - `SM_Field_StopBar` (tag `StopBarRed`) is shown until cleared;
+    - `SM_Field_StopBar_Clear` (tag `StopBarGreen`) is shown after;
+    - `SM_Field_StopBar_SignLamps` (tag `StopBarBlink`) blinks at 0.8 s while red.
+
+    This sets component visibility, so the exterior switch's actor hiding still wins in space.
+  - **Debug.** `ttm.GibbyGround [status|clear]`; `clear` is the plan's `TaxiClear`.
+  - **[Claude, 20 Dec 2026] The clearance radio line is heard only in the cockpit.** That means the seated pilot, and anyone within 6 m of a flight-deck seat (`CockpitRadioRadiusCm`). Everyone sees the bar turn green. On a solo run the Next step line says "CLEARED"; in co-op it does not, so the copilot gets to call it. Every other line plays for the whole crew.
+  - **[Claude, 20 Dec 2026] Passengers on the ground.** From off-block to the takeoff, a `Kick` impulse weaker than `ThrowMinJoltStrength` (0.5) is ignored: grass bumps and seam ticks are only a rattle. A stronger kick (a hard turn kick) throws unbelted seated passengers and may knock standing ones over. A throw counts for SEAT BELTS ("Passenger thrown from seat") as a launch throw does. A hard brake or turn push (`Sway`) makes standing passengers stumble, as in flight.
+  - **[Claude, 20 Dec 2026] Next step lines.** HoldShort:
+    - for the pilot: "Hold short at the red bar until Gibby Ground clears you...";
+    - for the others: "Holding short for Gibby Ground's clearance: listen to the cockpit radio and call it out".
+
+    LineUp:
+    - for the pilot, flying by hand: "Line up on the runway centreline and stop...";
+    - otherwise: "Lining up on runway 27. Hold on to anything loose!"
 - **E4. Takeoff roll, rotate and climb.** Nav modes TakeoffRoll and Climb, the roll push (the old Launch push moved
   here), rotate, late rotate, the floor tilt, the climb band, altitude driving the Ground root, consequences re-timed.
   [physics-netcode; gameplay-coder for the consequence timing]
