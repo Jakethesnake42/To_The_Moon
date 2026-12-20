@@ -885,7 +885,7 @@ by the brief's four channels and the clean-image rule; the antenna rule is not b
 - [ ] A client disconnects, then a new client joins: the new player gets the freed colour (join order). The same player rejoining within a few minutes gets their colour back if it is still free.
 - [ ] Late join while someone is suited and outside: the late joiner sees the right colour, gloves, boots and tether colour on that player, and the knob in the right position, without the screen waking by itself.
 - [ ] Press the board while holding cargo, and while suited.
-- [ ] 4 players, screen on, in the cockpit: frame time stays flat (one capture at 10 Hz, 160 x 120).
+- [ ] 4 players, screen on, in the cockpit: frame time stays flat (one capture at 24 Hz, 512 x 384, shadows on; about 1.3 ms GPU, 0.7 ms with `ttm.HullCam.Shadows 0`).
 - [ ] Packaged build: colours, screen and chips work with cooked materials (RT_HullCam comes in through the screen material).
 
 ## Playtest checklist F6c (reviewer-qa, 18 Dec 2026, reading only, branch claude/f6c-adrift-tug, code 369a7e6)
