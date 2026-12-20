@@ -8,6 +8,7 @@
 
 class UMaterialInterface;
 class USoundBase;
+class UStaticMesh;
 
 /**
  *  One kind of cargo crate (Small, Standard, Fragile, Heavy...). One data asset per type, made in the editor
@@ -56,9 +57,27 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
 	bool bIsLuggage = false;
 
+	/**
+	 *  Stage 14d (Docs/MixedRuns_Plan.md, "Oversized luggage"): a passenger's item too big for the rack (tuba case,
+	 *  grandfather clock, canoe). Keep bIsLuggage off: it is a crate in every rule (hold, tie-down, dents, forfeit, lost,
+	 *  unloaded and paid). Only on mixed runs: MissionStart rolls one of the level's oversize items and the ground crew
+	 *  holds the others. It wears the OVERSIZE hang tag (SM_Decal_OversizeTag on the mesh's Tag socket) and its pay line
+	 *  reads "Oversize luggage: <display name>".
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo")
+	bool bIsOversize = false;
+
 	/** Put on every material slot of the crate's mesh while it is damaged (a red "DAMAGED" stencil look). Empty = no swap. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo|Condition")
 	TObjectPtr<UMaterialInterface> DamagedMaterial;
+
+	/**
+	 *  Stage 14d: shown in place of the crate's mesh while it is damaged (the art kit's _Damaged sibling: same pivot,
+	 *  sockets and collision). Visual only: the crate's own mesh keeps its physics body and is just hidden. Set = used
+	 *  instead of DamagedMaterial. Empty = DamagedMaterial (or no damaged look).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo|Condition")
+	TObjectPtr<UStaticMesh> DamagedMesh;
 
 	/** Played at the crate on every machine when it gets a dent (crunch; Fragile: crunch and glass tinkle). Optional. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cargo|Condition")

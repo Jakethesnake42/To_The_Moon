@@ -21,6 +21,44 @@
 
 DEFINE_LOG_CATEGORY(LogCargo);
 
+namespace TTMCargoOversizeLocal
+{
+	/** Stage 14d: the level's oversize items (manifest items whose crate type has bIsOversize), in iterator order. */
+	void GatherOversizeItems(UWorld* World, TArray<UCargoItemComponent*>& OutItems)
+	{
+		if (!World)
+		{
+			return;
+		}
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			UCargoItemComponent* Item = *It ? It->FindComponentByClass<UCargoItemComponent>() : nullptr;
+			if (Item && Item->bCountsOnManifest && Item->CrateType && Item->CrateType->bIsOversize)
+			{
+				OutItems.Add(Item);
+			}
+		}
+	}
+
+	/** "Tuba" matches DA_CrateType_OversizeTuba or the display name "Tuba case" (case-insensitive, part of the name). */
+	bool OversizeItemMatches(const UCargoItemComponent* Item, const FString& Which)
+	{
+		return Item && Item->CrateType && !Which.IsEmpty()
+			&& (Item->CrateType->GetName().Contains(Which, ESearchCase::IgnoreCase)
+				|| Item->CrateType->GetDisplayNameOrAssetName().ToString().Contains(Which, ESearchCase::IgnoreCase));
+	}
+
+	FString OversizeItemNames(const TArray<UCargoItemComponent*>& Items)
+	{
+		TArray<FString> Names;
+		for (const UCargoItemComponent* Item : Items)
+		{
+			Names.Add(Item->CrateType->GetDisplayNameOrAssetName().ToString());
+		}
+		return Names.Num() > 0 ? FString::Join(Names, TEXT(", ")) : FString(TEXT("none placed"));
+	}
+}
+
 UCargoManifestComponent::UCargoManifestComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
@@ -151,6 +189,27 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	const bool bCarriesLuggage = RunType != EMissionRunType::Cargo;
 	TArray<FString> HeldOutLabels;
 
+	// Stage 14d (Docs/MixedRuns_Plan.md, "Oversized luggage"): a mixed run carries one of the level's oversize items, the
+	// Oversize debug command's pick or a roll; the others (and all of them on other runs) sit out with the ground crew
+	const AActor* OversizeChoice = nullptr;
+	FString OversizeWhy;
+	if (RunType == EMissionRunType::Mixed)
+	{
+		using namespace TTMCargoOversizeLocal;
+		TArray<UCargoItemComponent*> OversizeItems;
+		GatherOversizeItems(World, OversizeItems);
+		if (OversizeItems.Num() > 0)
+		{
+			UCargoItemComponent* const* Forced = ForcedOversize.IsEmpty() ? nullptr
+				: OversizeItems.FindByPredicate([this](const UCargoItemComponent* Item) { return OversizeItemMatches(Item, ForcedOversize); });
+			const UCargoItemComponent* Chosen = Forced ? *Forced : OversizeItems[FMath::RandRange(0, OversizeItems.Num() - 1)];
+			OversizeChoice = Chosen->GetOwner();
+			OversizeWhy = Forced ? FString::Printf(TEXT("forced by Oversize %s"), *ForcedOversize)
+				: FString::Printf(TEXT("rolled from %d: %s%s"), OversizeItems.Num(), *OversizeItemNames(OversizeItems),
+					ForcedOversize.IsEmpty() ? TEXT("") : *FString::Printf(TEXT("; Oversize %s matches none"), *ForcedOversize));
+		}
+	}
+
 	FCargoManifestState NewManifest;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
@@ -189,6 +248,12 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		{
 			Item->SetRemovedByGroundCrew(true);
 			HeldOutLabels.Add(FString::Printf(TEXT("%s (%s)"), *Item->ManifestId.ToString(), *Crate->GetName()));
+			continue;
+		}
+		if (Item->CrateType && Item->CrateType->bIsOversize && Crate != OversizeChoice)
+		{
+			Item->SetRemovedByGroundCrew(true);
+			HeldOutLabels.Add(FString::Printf(TEXT("%s (%s, oversize, not this run's)"), *Item->ManifestId.ToString(), *Crate->GetName()));
 			continue;
 		}
 
@@ -234,6 +299,10 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	}
 	UE_LOG(LogCargo, Log, TEXT("New manifest: %d crate(s)%s%s"), Manifest.Entries.Num(),
 		Labels.Num() > 0 ? TEXT(": ") : TEXT(""), *FString::Join(Labels, TEXT(", ")));
+	if (const FCargoManifestEntry* Oversize = Manifest.Entries.FindByPredicate([](const FCargoManifestEntry& Entry) { return IsOversizeEntry(Entry); }))
+	{
+		UE_LOG(LogCargo, Log, TEXT("Oversize luggage this run: %s (%s)."), *GetEntryLabel(*Oversize), *OversizeWhy);
+	}
 	if (HeldOutLabels.Num() > 0)
 	{
 		UE_LOG(LogCargo, Log, TEXT("Not on this %s run, held by the ground crew: %s."),
@@ -648,6 +717,93 @@ bool UCargoManifestComponent::DebugMoveCrateToDock(const FString& IdOrAll, FStri
 	return Moved.Num() > 0;
 }
 
+bool UCargoManifestComponent::DebugForceOversize(const FString& Which, FString& OutMessage)
+{
+	using namespace TTMCargoOversizeLocal;
+
+	if (!HasServerAuthority())
+	{
+		OutMessage = TEXT("server only.");
+		return false;
+	}
+	TArray<UCargoItemComponent*> OversizeItems;
+	GatherOversizeItems(GetWorld(), OversizeItems);
+	const FString Arg = Which.TrimStartAndEnd();
+	if (Arg.IsEmpty())
+	{
+		OutMessage = FString::Printf(TEXT("Oversize <Tuba|Clock|Canoe|Random>: in this level %s; now %s."), *OversizeItemNames(OversizeItems),
+			ForcedOversize.IsEmpty() ? TEXT("rolled") : *FString::Printf(TEXT("forced to %s"), *ForcedOversize));
+		return false;
+	}
+	if (Arg.Equals(TEXT("Random"), ESearchCase::IgnoreCase))
+	{
+		ForcedOversize.Reset();
+		OutMessage = TEXT("Oversize: rolled again from the next MissionStart Mixed.");
+		return true;
+	}
+	UCargoItemComponent* const* Found = OversizeItems.FindByPredicate([&Arg](const UCargoItemComponent* Item) { return OversizeItemMatches(Item, Arg); });
+	if (!Found)
+	{
+		OutMessage = FString::Printf(TEXT("Oversize: no oversize item matches %s (in this level: %s)."), *Arg, *OversizeItemNames(OversizeItems));
+		return false;
+	}
+	UCargoItemComponent* NewItem = *Found;
+	AActor* NewCrate = NewItem->GetOwner();
+	ForcedOversize = Arg;
+	const FString NewName = NewItem->CrateType->GetDisplayNameOrAssetName().ToString();
+
+	// This run: only a mixed run's Boarding (the manifest open) swaps the item now; later it waits for the next MissionStart
+	FCargoManifestEntry* Entry = Manifest.Entries.FindByPredicate([](const FCargoManifestEntry& Candidate) { return IsOversizeEntry(Candidate); });
+	if (!Entry)
+	{
+		OutMessage = FString::Printf(TEXT("Oversize: %s from the next MissionStart Mixed (none on this run's manifest)."), *NewName);
+		return true;
+	}
+	if (Entry->Crate == NewCrate)
+	{
+		OutMessage = FString::Printf(TEXT("Oversize: %s is already this run's item (%s), and stays for the next MissionStart Mixed."), *NewName, *Entry->ManifestId.ToString());
+		return true;
+	}
+	if (!Manifest.bOpen)
+	{
+		OutMessage = FString::Printf(TEXT("Oversize: %s from the next MissionStart Mixed (this run is past Boarding)."), *NewName);
+		return true;
+	}
+	AActor* OldCrate = Entry->Crate;
+	UCargoItemComponent* OldItem = OldCrate ? OldCrate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+	if (OldCrate && TTMShipMotionBridge::IsPropSecured(OldCrate))
+	{
+		OutMessage = FString::Printf(TEXT("Oversize: %s from the next MissionStart Mixed (unstrap %s to swap it now)."), *NewName, *GetEntryLabel(*Entry));
+		return true;
+	}
+	if (OldItem)
+	{
+		// Out of any hands onto its own spot, then the ground crew takes it
+		TTMCargoCrateBridge::ResetCrate(OldCrate, OldItem->GetPlacedTransform());
+		OldItem->ResetCondition();
+		OldItem->SetRemovedByGroundCrew(true);
+	}
+	NewItem->SetRemovedByGroundCrew(false);
+	TTMCargoCrateBridge::ResetCrate(NewCrate, NewItem->GetPlacedTransform());
+	NewItem->ResetCondition();
+
+	const FString OldLabel = GetEntryLabel(*Entry);
+	if (Entry->ManifestId != NewItem->ManifestId)
+	{
+		UE_LOG(LogCargo, Warning, TEXT("Oversize items %s and %s have different manifest ids: give all of them the same id (O-01), or the owner's freight link breaks."),
+			*Entry->ManifestId.ToString(), *NewItem->ManifestId.ToString());
+		Entry->ManifestId = NewItem->ManifestId;
+		Entry->LuggageOwnerName = UPassengerManifestComponent::FindFreightOwnerShortName(this, EMissionRunType::Mixed, NewItem->ManifestId);
+	}
+	Entry->Crate = NewCrate;
+	Entry->CrateType = NewItem->CrateType;
+	UpdateAboardFlags();
+	MarkManifestChanged();
+	OutMessage = FString::Printf(TEXT("Oversize: %s is now %s, on the bag drop (and for the next MissionStart Mixed)."), *OldLabel, *GetEntryLabel(*Entry));
+	UE_LOG(LogCargo, Log, TEXT("%s"), *OutMessage);
+	return true;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Queries and clients
 
@@ -719,7 +875,8 @@ FString UCargoManifestComponent::GetEntryLabel(const FCargoManifestEntry& Entry)
 	// crate")
 	if (!Entry.LuggageOwnerName.IsEmpty())
 	{
-		return IsLuggageEntry(Entry)
+		// Stage 14d: an oversize item reads like a bag ("O-01 Kowalski's tuba case")
+		return (IsLuggageEntry(Entry) || IsOversizeEntry(Entry))
 			? FString::Printf(TEXT("%s %s's %s"), *Entry.ManifestId.ToString(), *Entry.LuggageOwnerName, *TypeName.ToLower())
 			: FString::Printf(TEXT("%s %s's %s crate"), *Entry.ManifestId.ToString(), *Entry.LuggageOwnerName, *TypeName);
 	}
@@ -729,6 +886,16 @@ FString UCargoManifestComponent::GetEntryLabel(const FCargoManifestEntry& Entry)
 bool UCargoManifestComponent::IsLuggageEntry(const FCargoManifestEntry& Entry)
 {
 	return Entry.CrateType && Entry.CrateType->bIsLuggage;
+}
+
+bool UCargoManifestComponent::IsOversizeEntry(const FCargoManifestEntry& Entry)
+{
+	return Entry.CrateType && Entry.CrateType->bIsOversize;
+}
+
+FString UCargoManifestComponent::GetOwnedItemNoun(const FCargoManifestEntry* Entry)
+{
+	return (Entry && IsOversizeEntry(*Entry)) ? Entry->CrateType->GetDisplayNameOrAssetName().ToString().ToLower() : FString(TEXT("crate"));
 }
 
 void UCargoManifestComponent::OnRep_Manifest()
@@ -768,7 +935,8 @@ void UCargoManifestComponent::RefreshFreightLabels()
 	{
 		AActor* Crate = Entry.Crate;
 		USceneComponent* Root = Crate ? Crate->GetRootComponent() : nullptr;
-		if (!Root || IsLuggageEntry(Entry))
+		// Stage 14d: an oversize item wears its own OVERSIZE hang tag (UCargoItemComponent), not the freight label
+		if (!Root || IsLuggageEntry(Entry) || IsOversizeEntry(Entry))
 		{
 			continue;
 		}

@@ -825,6 +825,8 @@ private:
 	double FreightRollTime = -1.0;
 	/** The served CheckCrate's +15 was paid this flight (later serves only close the want: no farming). */
 	bool bCheckCrateServedPaid = false;
+	/** "I can't get near it!" cost its mood this flight (a crate wedged out of reach that keeps sliding: once a flight). */
+	bool bFreightGiveUpPaid = false;
 	/** The slide check (physics-netcode's rules): next sample time, the rest anchor (bFreightSampleValid false = none
 	 *  yet), the crate's secured state and reset count at the last sample, and the quiet time after a shake or draft. */
 	double NextFreightSampleTime = 0.0;

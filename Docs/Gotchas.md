@@ -141,6 +141,10 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
   structs: a `DA_Mission_*` that saved its roster keeps each element's own values, and a new field (like `FreightId`)
   reads the struct default (None), not the constructor's roster. Set new per-passenger fields in the asset too
   (editor-operator), or the feature silently does nothing in that mission. (gameplay-coder, 19 Dec)
+- **The three oversize items share one manifest id, `O-01`, on purpose.** A mixed run carries one of them (the others sit
+  out with the ground crew before the duplicate-id check), and Kowalski's `FreightId` names `O-01` whichever is rolled.
+  Don't renumber them apart, and don't look a crate up by `ManifestId` over all actors: use the manifest entry's `Crate`.
+  (gameplay-coder, 20 Dec)
 
 ## Physics and co-op
 - A state flag that one system sets as part of an event can silence another system that checks the same flag in the same frame. The Express Disembarkation lever marks the hold vented (`AHoldDoor::IsAirlockVented`) right after its burst starts the draft, so `AShipInteriorVolume` read "vented, no air" 14 ms later and dropped the draft to 0: no loose crate moved. When a check means "already true before this event", record the flag when the event starts (`FShipMotionNetState::bDraftStartVented`), not each tick. (physics-netcode)

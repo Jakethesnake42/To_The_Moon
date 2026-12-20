@@ -962,6 +962,45 @@ Try to break it:
   hold, strap it. Clock: leave it standing unstrapped and launch: it topples and bongs (dent). Tuba: Kowalski frets when
   it rolls. Deliver each to the pad: the oversize pay line on both screens.
 
+#### 14d code, as built (gameplay-coder, 20 Dec 2026; DebugGame builds, the Editor target is next)
+
+Headers changed (`CargoCrateType.h`, `CargoItemComponent.h`, `CargoManifestComponent.h`, `PassengerTypes.h`,
+`PassengerCharacter.h`, `PayoutTypes.h`, `ToTheMoonPlayerController.h`): the Editor target needs a full build with the
+editor closed. The server owns every rule; clients draw from replicated state and level data.
+- **The crate type (data).** `UCargoCrateType::bIsOversize` (keep `bIsLuggage` off: a crate in every rule, so the LUGGAGE
+  rack never secures it) and `DamagedMesh` (the `_Damaged` sibling). Money is the usual DeliveryPay, ForfeitFee and
+  DeclaredValue (economy: 400 / 400 / 500), the dent sound the usual DamageSound.
+- **One id for all three.** The three placed items share the manifest id **`O-01`** (not `C-04`: the cargo level's Heavy
+  crate has that). A mixed run carries one, so the id is unique on its manifest, and P-03 Kowalski's roster
+  `FreightId` is `O-01` (C++ default roster; set it in each saved `DA_Mission_*` roster too, see Gotchas). Everything else
+  of 14c then works unchanged: her label name, `CheckOwnFreight`, the want, the walk, the pad wait and the receipt.
+- **The roll (server, `UCargoManifestComponent::ResetForNewMission`).** On a mixed run it picks one oversize item: the
+  `Oversize` pick if one matches, else at random, and logs `Oversize luggage this run: O-01 Kowalski's tuba case (rolled
+  from 3: ...)`. The others, and all three on cargo and passenger runs, go to the ground crew (the 14a gate: hidden, no
+  collision, replicated flag). A level with no oversize item rolls nothing; her link then points at nothing and does
+  nothing.
+- **Names.** Manifest and fees: `O-01 Kowalski's tuba case` (like a bag). Pay line on the results: `O-01 Oversize
+  luggage: tuba case`. Her lines name the item ("Was that my tuba case?!", "My tuba case! Where is my tuba case?!",
+  "I'll wait for my tuba case, thank you."); the HUD wants line "Kowalski a word about the tuba case"; her results note
+  "Tuba case arrived intact." or "Saw the tuba case. Furious." (`FRunPassengerLine::FreightItemName`). Vandersnoot's
+  crate lines are unchanged.
+- **The OVERSIZE tag (every machine, `UCargoItemComponent::BeginPlay`).** An oversize type gets `SM_Decal_OversizeTag`
+  (soft, from the always-cooked kit folder) on the crate mesh's `Tag` socket, identity, world scale 1, no collision. No
+  socket: it hangs from the pivot with a warning. Not imported yet: no tag, one log line. The 14c freight label is
+  skipped for oversize items.
+- **The damaged look (every machine, from the replicated condition).** A type with `DamagedMesh` shows it as a
+  no-collision child at the identity transform and hides only the crate mesh itself (`SetVisibility(false, false)`): the
+  physics body, collision, straps and holders are untouched, and the tag stays visible. Back to intact at MissionStart.
+  Types without it keep the `DamagedMaterial` swap.
+- **Economy item 6 (settled 19 Dec 2026: she frets by the full rules).** `FPassengerRunTuning::bOversizeOwnerFrets`
+  (default on) keeps the fallback a data switch: off, an oversize owner has the bag rules only (dents -8, loss -25), no
+  CheckCrate want, no walk, no pad wait and no receipt verdict.
+- **Debug (server, through `ServerOversize`).** `Oversize <Tuba|Clock|Canoe|Random>` matches the type's asset or
+  display name. It sets the item for every following `MissionStart Mixed` (Random: the roll again). In this mixed run's
+  Boarding it also swaps now: the old item goes back to its spot and to the ground crew, the new one onto its spot on the
+  bag drop (refused while the old one is strapped). With no argument it lists the level's items.
+- **14c fix (reviewer-qa).** "I can't get near it!" costs `FreightWorryDelta` once a flight, not on every give-up.
+
 ## Design calls
 
 **Kept from 17 Dec 2026 [Claude]:**

@@ -209,6 +209,10 @@ struct FRunPassengerLine
 	/** Stage 14c: travelled with a crate, and what the receipt said about it (the results note). */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	EPassengerFreightNote FreightNote = EPassengerFreightNote::None;
+
+	/** Stage 14d: the freight is an oversize item, by name ("tuba case"); empty = a crate. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FString FreightItemName;
 };
 
 /** Stage 8: one stowaway on the results, listed apart from the passengers (no fare; the fine is on the ledger). */

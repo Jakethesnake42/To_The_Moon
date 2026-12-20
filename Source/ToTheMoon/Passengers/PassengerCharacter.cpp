@@ -1737,6 +1737,7 @@ void APassengerCharacter::InitPassenger(const FPassengerRosterEntry& InRoster, c
 	FreightRollTime = -1.0;
 	bFreightSampleValid = false;
 	bCheckCrateServedPaid = false;
+	bFreightGiveUpPaid = false;
 	bWaitingAtFreightPad = false;
 	CheckCrateClosedTime = -1000.0;
 
@@ -3775,6 +3776,26 @@ namespace TTMPaxFreightLocal
 		const FVector To = Crate->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f);
 		return !World->LineTraceSingleByObjectType(Hit, From, To, FCollisionObjectQueryParams(ECC_WorldStatic), Params);
 	}
+
+	/** Stage 14d: what the owner calls the freight in speech: "crate", or an oversize item's name ("tuba case"). */
+	FString FreightNoun(const UObject* Context, FName FreightId)
+	{
+		const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(Context);
+		return UCargoManifestComponent::GetOwnedItemNoun(Cargo ? Cargo->FindEntry(FreightId) : nullptr);
+	}
+
+	/** Stage 14d, economy item 6: false when the freight is an oversize item and its owner keeps the bag rules only
+	 *  (FPassengerRunTuning::bOversizeOwnerFrets off): no want, no walk, no pad wait. */
+	bool FreightFrets(const UObject* Context, FName FreightId, const FPassengerRunTuning& RunTuning)
+	{
+		if (RunTuning.bOversizeOwnerFrets)
+		{
+			return true;
+		}
+		const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(Context);
+		const FCargoManifestEntry* Entry = Cargo ? Cargo->FindEntry(FreightId) : nullptr;
+		return !(Entry && UCargoManifestComponent::IsOversizeEntry(*Entry));
+	}
 }
 
 AActor* APassengerCharacter::FindFreightCrate() const
@@ -3829,6 +3850,10 @@ bool APassengerCharacter::OpenCheckCrateWant(const TCHAR* Why, bool bIgnoreCoold
 	{
 		Refusal = TEXT("his crate is not aboard");
 	}
+	else if (!TTMPaxFreightLocal::FreightFrets(this, NetState.FreightId, Tuning))
+	{
+		Refusal = TEXT("an oversize item's owner keeps the bag rules only");
+	}
 	else if (NetState.Want == EPassengerWant::CheckCrate || NetState.bFretting)
 	{
 		Refusal = TEXT("already worried about it");
@@ -3880,7 +3905,8 @@ void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSign
 		return;
 	}
 
-	AActor* Crate = bInFlight ? FindFreightCrate() : nullptr;
+	// Stage 14d: an oversize owner on the bag rules only never frets (as if it were not aboard)
+	AActor* Crate = (bInFlight && TTMPaxFreightLocal::FreightFrets(this, NetState.FreightId, Tuning)) ? FindFreightCrate() : nullptr;
 	if (!Crate)
 	{
 		// Docked, or the crate is gone (lost overboard, jettisoned): nothing to fret about; a trip turns back
@@ -3919,7 +3945,8 @@ void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSign
 		bFreightWasSecured = bSecured;
 		FreightResetCount = Resets;
 		if (!bReanchorOnly && Moved >= Tuning.FreightSlideCm
-			&& OpenCheckCrateWant(TEXT("his loose crate slid"), false, TEXT("Was that my crate?!")))
+			&& OpenCheckCrateWant(TEXT("his loose crate slid"), false,
+				*FString::Printf(TEXT("Was that my %s?!"), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId))))
 		{
 			// Logged only when it opens the want (a bank slides it every check while the want is already open)
 			UE_LOG(LogPassengers, Log, TEXT("%s: his loose crate %s slid %.0f cm in one check."), *NetState.DisplayName, *NetState.FreightId.ToString(), Moved);
@@ -3944,7 +3971,8 @@ void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSign
 				UE_LOG(LogPassengers, Log, TEXT("%s: the once-per-flight crate roll %s."), *NetState.DisplayName, bHit ? TEXT("hits") : TEXT("misses"));
 			}
 			const bool bOpened = bHit && (NetState.Want == EPassengerWant::CheckCrate
-				|| OpenCheckCrateWant(TEXT("the once-per-flight roll"), true, TEXT("Is my crate all right back there?")));
+				|| OpenCheckCrateWant(TEXT("the once-per-flight roll"), true,
+					*FString::Printf(TEXT("Is my %s all right back there?"), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId))));
 			if (bHit && !bOpened && !bFreightRollHitPending)
 			{
 				UE_LOG(LogPassengers, Log, TEXT("%s: the roll's CheckCrate want can't open yet (want %s%s); it tries again every %.0f s."),
@@ -4104,7 +4132,12 @@ void APassengerCharacter::ThinkToCrate(double Now)
 		// No spot by it he can reach (wedged against a bulkhead, boxed in by cargo), or the walk keeps sticking
 		UE_LOG(LogPassengers, Log, TEXT("%s can't get near his crate %s (%s); back to his seat."), *NetState.DisplayName,
 			*NetState.FreightId.ToString(), StuckRepaths >= TTMPaxFreightLocal::FreightGiveUpRepaths ? TEXT("stuck") : TEXT("no reachable spot"));
-		AddMood(Tuning.FreightWorryDelta, TEXT("can't get near his crate"));
+		// Once a flight: a crate wedged out of reach that keeps sliding would otherwise drain it every cooldown
+		if (!bFreightGiveUpPaid)
+		{
+			bFreightGiveUpPaid = true;
+			AddMood(Tuning.FreightWorryDelta, TEXT("can't get near his crate"));
+		}
 		Say(TEXT("I can't get near it!"), EPassengerSpeechTone::Grumble);
 		EndFretTrip(TEXT("can't get near his crate"));
 		return;
@@ -4130,7 +4163,7 @@ void APassengerCharacter::ThinkToCrate(double Now)
 			SetActorRotation(FRotator(0.0f, ToCrate.Rotation().Yaw, 0.0f));
 		}
 		UE_LOG(LogPassengers, Log, TEXT("%s is by his crate %s, wringing his hands."), *NetState.DisplayName, *NetState.FreightId.ToString());
-		Say(TEXT("Oh, my poor crate..."), EPassengerSpeechTone::Grumble);
+		Say(FString::Printf(TEXT("Oh, my poor %s..."), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId)), EPassengerSpeechTone::Grumble);
 		return;
 	}
 	if (bWalkEnded && AI)
@@ -4223,7 +4256,7 @@ void APassengerCharacter::Reassure(APlayerController* By)
 
 bool APassengerCharacter::IsWaitingForFreightSignature() const
 {
-	if (NetState.FreightId.IsNone())
+	if (NetState.FreightId.IsNone() || !TTMPaxFreightLocal::FreightFrets(this, NetState.FreightId, Tuning))
 	{
 		return false;
 	}
@@ -4272,7 +4305,7 @@ void APassengerCharacter::ShoreWaitForFreight()
 	const float HalfAcross = FMath::Abs(FVector::DotProduct(Side, BoxTransform.GetUnitAxis(EAxis::X))) * Extent.X
 		+ FMath::Abs(FVector::DotProduct(Side, BoxTransform.GetUnitAxis(EAxis::Y))) * Extent.Y;
 
-	ShoreGoTo(nullptr, TEXT("I'll wait for my crate, thank you."));
+	ShoreGoTo(nullptr, *FString::Printf(TEXT("I'll wait for my %s, thank you."), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId)));
 	AttractionSpot = PadCentre + Side * (HalfAcross + TTMPassengerCharLocal::PaxFreightPadClearCm);
 	AttractionSpot.Z = GetActorLocation().Z;
 	bWaitingAtFreightPad = true;
@@ -5532,9 +5565,10 @@ void APassengerCharacter::ThinkWaitAtDoor(double Now)
 	{
 		NextKnockTime = Now + FMath::Max(0.5f, Tuning.DoorKnockSeconds);
 		// Stage 14c: on a trip to his crate, his own lines
-		const TCHAR* KnockLine = GoalBeforeDoor == EPassengerGoal::ToCrate ? TEXT("Hello? I just want to see my crate!")
-			: NetState.bFretting ? TEXT("Hello? Let me back to my seat!")
-			: bDoorWaitGoingOut ? TEXT("Hello? Is this the way out?") : TEXT("Hello? Let us back in!");
+		const FString KnockLine = GoalBeforeDoor == EPassengerGoal::ToCrate
+			? FString::Printf(TEXT("Hello? I just want to see my %s!"), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId))
+			: FString(NetState.bFretting ? TEXT("Hello? Let me back to my seat!")
+				: bDoorWaitGoingOut ? TEXT("Hello? Is this the way out?") : TEXT("Hello? Let us back in!"));
 		Say(KnockLine, EPassengerSpeechTone::Knock);
 	}
 	const double PenaltyTick = FMath::Max(1.0f, Tuning.ShutDoorWaitTickSeconds);

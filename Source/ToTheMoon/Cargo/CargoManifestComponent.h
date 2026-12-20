@@ -60,6 +60,12 @@ public:
 	/** A passenger's bag (its crate type has bIsLuggage): fees go under Passengers, no delivery pay. */
 	static bool IsLuggageEntry(const FCargoManifestEntry& Entry);
 
+	/** Stage 14d: an oversize item (its crate type has bIsOversize): a crate in every rule, on mixed runs only. */
+	static bool IsOversizeEntry(const FCargoManifestEntry& Entry);
+
+	/** What its owner calls a crate in speech and on the results: "crate", or an oversize item's name ("tuba case"). */
+	static FString GetOwnedItemNoun(const FCargoManifestEntry* Entry);
+
 	/**
 	 *  Server (launch sequence, stage 3d): the crate is gone in flight (lost overboard, or left on the dock at lift-off).
 	 *  Flags the entry Lost (the manifest line shows "Lost: C-02"); the caller removes the crate and charges the fee.
@@ -88,6 +94,13 @@ public:
 
 	/** Teleports a crate back to its placed spot on the dock (all crates for "All"). */
 	bool DebugMoveCrateToDock(const FString& IdOrAll, FString& OutMessage);
+
+	/**
+	 *  Stage 14d, Oversize <Tuba|Clock|Canoe|Random>: the oversize item every following mixed MissionStart puts on the
+	 *  manifest (Random: back to the roll). During this mixed run's Boarding it also swaps the item now: the old one goes
+	 *  to the ground crew, the new one onto its placed spot on the bag drop (refused while the old one is strapped).
+	 */
+	bool DebugForceOversize(const FString& Which, FString& OutMessage);
 
 protected:
 
@@ -171,4 +184,7 @@ private:
 
 	/** Server: warn only once per mission when the level has no hold. */
 	bool bWarnedNoHold = false;
+
+	/** Server, stage 14d: the Oversize debug command's pick (matched against the oversize types' names); empty = roll. */
+	FString ForcedOversize;
 };

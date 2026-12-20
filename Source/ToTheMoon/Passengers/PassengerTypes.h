@@ -695,6 +695,12 @@ struct FPassengerRunTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight", meta = (ClampMin = "50", Units = "Centimeters"))
 	float FreightFollowCm = 250.0f;
 
+	/** Stage 14d (Docs/MixedRuns_Plan.md, economy item 6): on, an oversize item's owner frets like any freight owner (the
+	 *  CheckCrate want, the walk aft, the receipt verdict). Off, the fallback: she keeps the bag rules only (dents
+	 *  MoodOwnBagDented, loss MoodOwnBagLost), with no want and nothing at the receipt. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Freight")
+	bool bOversizeOwnerFrets = true;
+
 	// ---- Shore leave and the round-up (stage 13, Docs/PassengerExtras_Plan.md section 3). Money and the mood rows are
 	// Data/Milestone4_Passengers.csv (economy-designer); the rest are game-designer placeholders. ----
 

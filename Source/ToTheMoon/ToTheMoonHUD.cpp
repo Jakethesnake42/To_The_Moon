@@ -1332,9 +1332,15 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 			PaxBelted += (Entry.bAboard && Entry.Status == EPassengerStatus::Belted) ? 1 : 0;
 			if (Entry.bAboard && Entry.Want != EPassengerWant::None)
 			{
-				const TCHAR* What = Entry.Want == EPassengerWant::Drink ? TEXT("a drink") : Entry.Want == EPassengerWant::Calm ? TEXT("calming down")
-					: Entry.Want == EPassengerWant::CheckCrate ? TEXT("a word about his crate") : TEXT("a stretch");
-				Wants.Add(FString::Printf(TEXT("%s %s"), Entry.ShortName.IsEmpty() ? *Entry.DisplayName : *Entry.ShortName, What));
+				// Stage 14d: an oversize owner's want names the item ("Kowalski a word about the tuba case")
+				const UCargoManifestComponent* WantCargo = Entry.Want == EPassengerWant::CheckCrate ? UCargoManifestComponent::Get(PC) : nullptr;
+				const FCargoManifestEntry* WantFreight = WantCargo ? WantCargo->FindEntry(Entry.FreightId) : nullptr;
+				const FString What = Entry.Want == EPassengerWant::Drink ? FString(TEXT("a drink")) : Entry.Want == EPassengerWant::Calm ? FString(TEXT("calming down"))
+					: Entry.Want == EPassengerWant::CheckCrate
+						? ((WantFreight && UCargoManifestComponent::IsOversizeEntry(*WantFreight))
+							? FString::Printf(TEXT("a word about the %s"), *UCargoManifestComponent::GetOwnedItemNoun(WantFreight)) : FString(TEXT("a word about his crate")))
+					: FString(TEXT("a stretch"));
+				Wants.Add(FString::Printf(TEXT("%s %s"), Entry.ShortName.IsEmpty() ? *Entry.DisplayName : *Entry.ShortName, *What));
 			}
 		}
 	}

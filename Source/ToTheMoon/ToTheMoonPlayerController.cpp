@@ -1686,6 +1686,13 @@ void AToTheMoonPlayerController::CrateDamage(const FString& Id)
 #endif
 }
 
+void AToTheMoonPlayerController::Oversize(const FString& Which)
+{
+#if !UE_BUILD_SHIPPING
+	ServerOversize(Which.Left(32));
+#endif
+}
+
 void AToTheMoonPlayerController::CrateStatus()
 {
 #if !UE_BUILD_SHIPPING
@@ -1775,6 +1782,21 @@ void AToTheMoonPlayerController::ServerCrateDamage_Implementation(const FString&
 
 	TTMArrivalCmdHelpers::ReplyArrivalCommand(this, FString::Printf(TEXT("[Cargo] CrateDamage: %s is now %s."), *Item->ManifestId.ToString(),
 		*UCargoItemComponent::DescribeCondition(Item->GetCondition(), Item->GetDentCount())));
+#endif
+}
+
+void AToTheMoonPlayerController::ServerOversize_Implementation(const FString& Which)
+{
+#if !UE_BUILD_SHIPPING
+	UCargoManifestComponent* ManifestComponent = UCargoManifestComponent::Get(this);
+	if (!ManifestComponent)
+	{
+		TTMArrivalCmdHelpers::ReplyArrivalCommand(this, TEXT("[Cargo] Oversize rejected: no cargo manifest."));
+		return;
+	}
+	FString Message;
+	ManifestComponent->DebugForceOversize(Which.Left(32), Message);
+	TTMArrivalCmdHelpers::ReplyArrivalCommand(this, FString::Printf(TEXT("[Cargo] %s"), *Message));
 #endif
 }
 

@@ -1207,7 +1207,10 @@ void UPassengerManifestComponent::CheckOwnFreight()
 			{
 				BagLossSeen.Add(Crate->ManifestId);
 				Passenger->AddMood(Tuning.MoodOwnBagLost, Crate->bLost ? TEXT("own crate lost overboard") : TEXT("own crate left at the gate"));
-				Passenger->Say(Crate->bLost ? TEXT("My crate! Where is my crate?!") : TEXT("My crate! It's still on the dock!"), EPassengerSpeechTone::Grumble);
+				// Stage 14d: an oversize owner names the item ("My tuba case! Where is my tuba case?!")
+				const FString Noun = UCargoManifestComponent::GetOwnedItemNoun(Crate);
+				Passenger->Say(Crate->bLost ? FString::Printf(TEXT("My %s! Where is my %s?!"), *Noun, *Noun)
+					: FString::Printf(TEXT("My %s! It's still on the dock!"), *Noun), EPassengerSpeechTone::Grumble);
 			}
 			continue;
 		}
@@ -1248,6 +1251,11 @@ void UPassengerManifestComponent::SettleFreightAtReceipt(const FDeliveryReceiptS
 		if (!Line)
 		{
 			// Not on this run's receipt (a passenger run, or no such crate): nothing to settle
+			continue;
+		}
+		// Stage 14d, economy item 6's fallback: an oversize item's owner on the bag rules only has no receipt verdict
+		if (!Tuning.bOversizeOwnerFrets && Line->CrateType && Line->CrateType->bIsOversize)
+		{
 			continue;
 		}
 		// Late still counts as intact (CSV Freight.IntactDelta); Damaged, Undelivered, Lost and Forfeited do not
@@ -2804,7 +2812,9 @@ void UPassengerManifestComponent::RunDebugCommand(const FString& Command, const 
 				OutLines.Add(FString::Printf(TEXT("%s has no freight (PaxOwnCrate %s C-03 first)."), *Name, *State.PassengerId.ToString()));
 				continue;
 			}
-			const bool bOpened = Passenger->OpenCheckCrateWant(TEXT("debug"), true, TEXT("Is my crate all right back there?"));
+			const UCargoManifestComponent* FretCargo = UCargoManifestComponent::Get(this);
+			const FString FretNoun = UCargoManifestComponent::GetOwnedItemNoun(FretCargo ? FretCargo->FindEntry(State.FreightId) : nullptr);
+			const bool bOpened = Passenger->OpenCheckCrateWant(TEXT("debug"), true, *FString::Printf(TEXT("Is my %s all right back there?"), *FretNoun));
 			OutLines.Add(bOpened
 				? FString::Printf(TEXT("%s wants to know %s is all right (walks to it after %.0f s ignored with the sign off)."), *Name,
 					*State.FreightId.ToString(), Tuning.FreightIgnoreSeconds)

@@ -4,8 +4,11 @@
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoTypes.h"
 #include "Arrival/ArrivalMotionBridge.h"
+#include "EVA/EvaTypes.h"
 #include "Components/MeshComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameStateBase.h"
@@ -60,6 +63,12 @@ namespace TTMCargoItemCondition
 			return FallbackDamageThresholdCmS;
 		}
 	}
+
+	/** Stage 14d: the OVERSIZE hang tag's component tag, its socket on the item mesh and its mesh (Docs/Art/
+	 *  Brief_Stage14d_Oversize.md section 2; /Game/Art/FirstPlayable/Meshes is always cooked). */
+	const FName OversizeTagComponentTag(TEXT("TTMOversizeTag"));
+	const FName OversizeTagSocketName(TEXT("Tag"));
+	const TCHAR* const OversizeTagMeshName = TEXT("SM_Decal_OversizeTag");
 
 	/** The crate's visible mesh: the root if it is a mesh, else the first mesh component. */
 	UMeshComponent* FindCrateMesh(AActor* Owner)
@@ -124,6 +133,9 @@ void UCargoItemComponent::BeginPlay()
 	// Condition: a late joiner may get the crate already damaged (no sound for that first look). Intact (the default)
 	// never fires OnRep, so the "shown" dent count starts here.
 	ApplyConditionVisuals(false);
+
+	// Stage 14d: an oversize item wears its OVERSIZE tag on every machine (level data, nothing replicates)
+	AttachOversizeTag();
 
 	// Server: dents come from the crate's own hard impact event (physics-netcode), through the arrival motion bridge
 	if (bCountsOnManifest && GetOwner() && GetOwner()->HasAuthority())
@@ -351,7 +363,37 @@ void UCargoItemComponent::ApplyConditionVisuals(bool bAllowSound)
 
 	const bool bDamaged = ConditionState.Condition != ECargoCondition::Intact;
 	UMaterialInterface* DamagedMaterial = CrateType ? CrateType->DamagedMaterial.Get() : nullptr;
-	if (UMeshComponent* Mesh = TTMCargoItemCondition::FindCrateMesh(Owner))
+	UStaticMesh* DamagedMesh = CrateType ? CrateType->DamagedMesh.Get() : nullptr;
+	UMeshComponent* Mesh = TTMCargoItemCondition::FindCrateMesh(Owner);
+	if (Mesh && DamagedMesh)
+	{
+		// Stage 14d: the _Damaged sibling (same pivot and sockets) shown over the crate mesh, which is hidden but keeps
+		// its physics body, collision, straps and holders: nothing about the simulation changes
+		if (bDamaged != bDamagedMeshShown)
+		{
+			if (bDamaged && !DamagedMeshComponent)
+			{
+				DamagedMeshComponent = NewObject<UStaticMeshComponent>(Owner, MakeUniqueObjectName(Owner, UStaticMeshComponent::StaticClass(), TEXT("DamagedLook")));
+				DamagedMeshComponent->SetStaticMesh(DamagedMesh);
+				DamagedMeshComponent->SetMobility(EComponentMobility::Movable);
+				DamagedMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				DamagedMeshComponent->SetGenerateOverlapEvents(false);
+				DamagedMeshComponent->SetCanEverAffectNavigation(false);
+				DamagedMeshComponent->SetupAttachment(Mesh);
+				DamagedMeshComponent->SetRelativeTransform(FTransform::Identity);
+				DamagedMeshComponent->RegisterComponent();
+				Owner->AddInstanceComponent(DamagedMeshComponent);
+			}
+			if (DamagedMeshComponent)
+			{
+				DamagedMeshComponent->SetVisibility(bDamaged);
+			}
+			// Only the crate mesh itself: its children (the OVERSIZE tag, the damaged look) keep their own visibility
+			Mesh->SetVisibility(!bDamaged, false);
+			bDamagedMeshShown = bDamaged;
+		}
+	}
+	else if (Mesh)
 	{
 		if (bDamaged && DamagedMaterial && !bDamagedLookApplied)
 		{
@@ -386,4 +428,43 @@ void UCargoItemComponent::ApplyConditionVisuals(bool bAllowSound)
 		UGameplayStatics::PlaySoundAtLocation(this, CrateType->DamageSound, GetCargoCentre());
 	}
 	ShownDentCount = Dents;
+}
+
+void UCargoItemComponent::AttachOversizeTag()
+{
+	using namespace TTMCargoItemCondition;
+
+	AActor* Owner = GetOwner();
+	UMeshComponent* Mesh = FindCrateMesh(Owner);
+	if (!Mesh || !CrateType || !CrateType->bIsOversize || Owner->GetComponentsByTag(UStaticMeshComponent::StaticClass(), OversizeTagComponentTag).Num() > 0)
+	{
+		return;
+	}
+	// Soft: no tag until pipeline-artist's mesh is imported
+	UStaticMesh* TagMesh = TTMEva::LoadEvaArt(OversizeTagMeshName);
+	if (!TagMesh)
+	{
+		UE_LOG(LogCargo, Log, TEXT("%s (%s) is oversize; %s is not imported yet, so no OVERSIZE tag."), *ManifestId.ToString(),
+			*Owner->GetName(), OversizeTagMeshName);
+		return;
+	}
+	const bool bHasSocket = Mesh->DoesSocketExist(OversizeTagSocketName);
+	if (!bHasSocket)
+	{
+		UE_LOG(LogCargo, Warning, TEXT("%s (%s): the mesh has no %s socket; the OVERSIZE tag hangs from the pivot."), *ManifestId.ToString(),
+			*Owner->GetName(), *OversizeTagSocketName.ToString());
+	}
+	UStaticMeshComponent* Tag = NewObject<UStaticMeshComponent>(Owner, MakeUniqueObjectName(Owner, UStaticMeshComponent::StaticClass(), TEXT("OversizeTag")));
+	Tag->ComponentTags.Add(OversizeTagComponentTag);
+	Tag->SetStaticMesh(TagMesh);
+	Tag->SetMobility(EComponentMobility::Movable);
+	Tag->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Tag->SetGenerateOverlapEvents(false);
+	Tag->SetCanEverAffectNavigation(false);
+	Tag->SetupAttachment(Mesh, bHasSocket ? OversizeTagSocketName : NAME_None);
+	// Built in metres: world scale 1 whatever the item mesh's scale; the brief's identity transform on the socket
+	Tag->SetUsingAbsoluteScale(true);
+	Tag->SetRelativeTransform(FTransform::Identity);
+	Tag->RegisterComponent();
+	Owner->AddInstanceComponent(Tag);
 }
