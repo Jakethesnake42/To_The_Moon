@@ -41,6 +41,10 @@ const FName ULaunchSequenceComponent::ExteriorGroundTag(TEXT("ShipExterior_Groun
 /** E4: above this height (m) a loss on the ground exterior is "in the climb", even if the LiftOff event was missed. */
 static constexpr float TTMLaunchSeqLostInClimbAltitudeM = 5.0f;
 
+/** E5 2P round: set (scoped, synchronous) while a jump out of Launch on the ground resolves the door, so an open door is
+ *  billed with the takeoff-roll label although the exterior has already turned Space. */
+static bool GTTMLaunchSeqDoorOnRollLabel = false;
+
 namespace TTMLaunchSeqHelpers
 {
 	constexpr EPreflightItem LaunchSeqAllItems[] = {
@@ -709,8 +713,12 @@ void ULaunchSequenceComponent::ResolveRollConsequences(const TCHAR* Why, bool bL
 		}
 	}
 
-	// 2. Door: open now = fires now (on the roll: things slide out onto the runway); shut but unlatched = pops in Cruise
-	ResolveDoorAtLiftoff();
+	// 2. Door: open now = fires now (on the roll: things slide out onto the runway); shut but unlatched = pops in Cruise.
+	// A jump out of Launch on the ground is still "on the takeoff roll" (the exterior is already Space by now)
+	{
+		TGuardValue<bool> DoorLabelGuard(GTTMLaunchSeqDoorOnRollLabel, bLeftLaunch);
+		ResolveDoorAtLiftoff();
+	}
 
 	// 3. Cart: the runaway kick 2 s into the roll (or the Launch)
 	if (IsArmed(EPreflightItem::CartClamp) && bWithLaunch)
@@ -1249,7 +1257,7 @@ void ULaunchSequenceComponent::ResolveDoorAtLiftoff()
 		return;
 	}
 
-	if (ComputeExterior() == EShipExterior::Ground)
+	if (ComputeExterior() == EShipExterior::Ground || GTTMLaunchSeqDoorOnRollLabel)
 	{
 		// E4: on the takeoff roll; loose things slide out onto the runway (lost on the runway), then open to space
 		UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open on the takeoff roll: anything loose slides out onto the runway."));
