@@ -1014,6 +1014,31 @@ editor closed. The server owns every rule; clients draw from replicated state an
   wanted to see the sights!". The C++ mixed boarding default is 250 s; `DA_Mission_Mixed` saves its own Phases, so its
   Boarding timer must be set to 250 in the asset too.
 
+#### Playtest checklist (stage 14d, reviewer-qa, 20 Dec 2026)
+
+Solo:
+- [ ] Mixed run, several starts: the log says "Oversize luggage this run: O-01 Kowalski's ... (rolled from 3 ...)" and the picks vary. The other two are gone from the bag drop. On a cargo run and a passenger run all three are gone.
+- [ ] `Oversize Canoe`, then start a mixed run: the canoe is the one on the bag drop. In Boarding `Oversize Clock` swaps it; refused while the canoe is strapped.
+- [ ] The manifest reads "O-01 Kowalski's <item>"; the OVERSIZE tag hangs on it. Carry it to the hold and strap it. Dent it: the damaged look shows, the tag stays, physics and straps are unchanged.
+- [ ] `PaxFret P-03` in Cruise: her line names the item; she walks aft and stands by it, Reassure works the same as Vandersnoot's (strapped and clean).
+- [ ] Deliver it intact: pay line "O-01 Oversize luggage: <item>" 400, "<Item> arrived intact.". Deliver it damaged: pay x0.5, "Saw the <item>. Furious.".
+- [ ] Horn at once at the start of shore leave: everyone still seated loses 5 once. Horn after all are out: no loss.
+
+2 players:
+- [ ] Clock and canoe are two-person carries: through the rear door, turn it in the hold, strap it. Both players see the same item, tag and damaged look.
+- [ ] Late join in Boarding and in Cruise: the right item is shown, the other two are not, the tag and any damaged look are right, the manifest line is right.
+
+With lag (100 ms / 2 percent, then 200 ms):
+- [ ] A dent on the host shows the damaged look on the client within a moment, and back to intact after a restart. No double dent sound.
+
+Try to break it:
+- [ ] Leave it at the bag drop and launch: forfeit 400 once. Throw it out of the rear door: lost overboard 500 once, Kowalski's "My <item>! Where is my <item>?!" once.
+- [ ] Swap with `Oversize` while a player holds the old item or stands on it; strap the old item, then try.
+- [ ] Set `bOversizeOwnerFrets` off on `DA_Mission_Mixed`: no want, walk, wait or verdict for her; dent -8 and loss -25 still apply.
+- [ ] Canoe stand spot: with the canoe against the aft wall or the rack, does she reach a spot or give up cleanly ("I can't get near it!", once a flight)?
+- [ ] Press the horn with a passenger asleep or Furious and one waiting at the pad: only the belted ones lose the 5.
+- [ ] A level with no oversize items, or a saved roster without `O-01` on P-03: no crash, no stuck want.
+
 ## Design calls
 
 **Kept from 17 Dec 2026 [Claude]:**

@@ -608,6 +608,30 @@ Status: **Built (7d030ba, 9a82e70; DebugGame builds; the Editor round is running
 
 Playtest checklist: `Docs/MixedRuns_Plan.md`, "Playtest checklist (stage 14c)".
 
+## Mixed runs: oversize luggage (milestone 5, stage 14d)
+Status: **Built (a7550ab, 2f73c34; DebugGame builds; the Editor round and physics-netcode's mass and topple pass are next). Reviewed by reading (20 Dec 2026); no must-fix. Needs playtest.** Plan: `Docs/MixedRuns_Plan.md` ("Oversized luggage", "14d code, as built"). Numbers: `Data/Milestone5_Mixed.csv` (Oversize.*, Mixed.BoardingSeconds), `Data/Milestone4_Passengers.csv` (Mood.Delta.DeniedShoreLeave). Art: `Docs/Art/Brief_Stage14d_Oversize.md`.
+
+- **What it is** [Claude, 20 Dec 2026]. A passenger's item too big for the rack: Kowalski's tuba case, a grandfather clock or a canoe. It is a crate in every rule (`UCargoCrateType::bIsOversize`, `bIsLuggage` off): it goes in the hold, is strapped, dents, is forfeited if left, lost overboard, unloaded and paid. Mixed runs only.
+- **The roll** (server, `UCargoManifestComponent::ResetForNewMission`). Each mixed MissionStart carries one of the level's three oversize items, picked at random (or by the `Oversize` debug command). The other two, and all three on cargo and passenger runs, go to the ground crew (hidden, no collision, replicated flag, same as the 14a gate). A level with none rolls nothing and Kowalski's link points at nothing.
+- **One id for three actors.** All three items share manifest id `O-01`; only one is ever on a manifest, so the id is unique there. Kowalski's roster freight link is `O-01` (C++ default; saved `DA_Mission_*` rosters need it set by hand). Anything that looks an item up by id must go through the manifest, not an actor search.
+- **Money.** Pay line "O-01 Oversize luggage: tuba case" 400 credits at the DELIVERIES pad (x0.5 Damaged, x0.8 Late); left at the bag drop or not unloaded costs 400; lost overboard 500. All from the crate type asset (CSV Oversize.*). Mixed boarding is 250 s in the C++ default (`DA_Mission_Mixed` saves its own Phases: set its Boarding timer to 250).
+- **Names.** The manifest reads "O-01 Kowalski's tuba case". Kowalski's lines, the HUD wants line and the results note name the item ("Was that my tuba case?!", "Tuba case arrived intact.", "Saw the tuba case. Furious."). Vandersnoot's crate lines are unchanged.
+- **Kowalski frets by the 14c rules** (`bOversizeOwnerFrets`, on by default): the CheckCrate want, the walk aft, Reassure, the Turnaround pad wait and the receipt verdict all work on her item. Off, she keeps the bag rules only (dent -8, loss -25) and has no want, walk or verdict.
+- **The OVERSIZE tag** (every machine, from level data at BeginPlay). `SM_Decal_OversizeTag` on the item mesh's `Tag` socket, no collision, world scale 1. Missing mesh: no tag, one log line. No socket: it hangs from the pivot with a warning. The 14c freight label is not used on oversize items.
+- **The damaged look** (every machine, from the replicated condition). A type with `DamagedMesh` shows it as a no-collision child and hides only the item's own mesh (physics, collision, straps untouched, tag stays). Back to intact at MissionStart. Types without it keep the material swap.
+- **Denied shore leave** (server, `UShoreLeaveComponent::SoundHorn`). When the recall horn sounds, each passenger still belted in a seat loses 5 mood once ("But I wanted to see the sights!"), on every run with shore leave. This is the cost of the horn-at-once shortcut. It also hits a passenger who was never sent out (asleep, Furious, waiting their turn in the send-out queue).
+- **Debug (not in Shipping).** `Oversize <Tuba|Clock|Canoe|Random>`: sets the item for the following mixed MissionStart. In this run's Boarding it also swaps now (refused while the old item is strapped). No argument lists the level's items.
+- **Code:** `Cargo/CargoManifestComponent.cpp` (the roll, `DebugForceOversize`, `GetOwnedItemNoun`), `Cargo/CargoItemComponent.cpp` (`AttachOversizeTag`, `ApplyConditionVisuals`), `Cargo/CargoCrateType.h`, `Passengers/PassengerCharacter.cpp`, `Passengers/PassengerManifestComponent.cpp`, `Passengers/ShoreLeaveComponent.cpp`, `Payout/` (pay line and results note).
+
+### Stage 14d known limits (reviewer-qa, 20 Dec 2026)
+- **No oversize assets are in Content yet** (type assets, meshes, the tag): until the Editor round imports them the roll finds nothing and Kowalski has no freight.
+- **The stand spot assumes a crate about 70 cm across** (90 and 120 cm radii from its centre). The canoe is long; a spot may fall under its ends. The walk then gives up with "I can't get near it!" (once a flight, -1). Check it in the canoe playtest.
+- **The grab highlight may not show on the damaged look**, if it is drawn on the crate's own mesh (hidden while damaged).
+- **Denied shore leave also hits anyone not yet sent out when an early horn sounds**, including those who could not leave (asleep, Furious).
+- **The Oversize swap debug command is for Boarding only**; later it waits for the next MissionStart.
+
+Playtest checklist: `Docs/MixedRuns_Plan.md`, "Playtest checklist (stage 14d)".
+
 ## Cabin refit: the longer cabin, jump seats, service bay and the pull changes (milestone 4F, ShipLayout section 19)
 Status: **Built; passed Jake's brief for 2-player PIE at 0, 100 ms / 2 % and 200 ms / 2 % (editor-operator). Needs playtest by Jake. Code reviewed by reading only (18 Dec 2026, `git diff 80a6670..HEAD -- Source` on claude/cabin-refit, to 64da5d5); no must-fix.** Plan: `Docs/ShipLayout_Plan.md` section 19 (19.10 and "Calls after C1"). Art: `Docs/Art/Brief_CabinRefit.md`, `Docs/Art/EVA_Brief.md` "Helmet view v3".
 
