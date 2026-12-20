@@ -2,7 +2,7 @@
 Idempotent: deletes every actor labelled E5_* first. Run with bridge_runpy.sh in the editor (not in PIE). Prints E5 lines.
 
 - E5_SkyDome: engine Sphere round the field (6 km radius), MI_Sky_Field, ground layer.
-- E5_CloudDeck: 130 puffs where the climb punches it (Review 4: x 3,300-4,300 m down the runway, +-700 m about its line,
+- E5_CloudDeck: 130 puffs where the climb punches it (Review 4: x 3,300-4,300 m down the runway, +-1,500 m about its line (E6),
   base 1,200-1,600 m; 14 straddle the AUTO climb line, 6 sit on the line at the 1,200 m base for hand-flown climbs),
   and E5_CloudHigh: 10 big puffs (scale 2.5-3.6) round the gate's open horizon. One actor each, an ISM per puff mesh
   (the ground layer moves every tagged actor every frame, so 2 actors, not 140), instances in the field frame.
@@ -93,11 +93,13 @@ for k in range(6):
     n = 1 + len(deck) % 4
     sc = rnd.uniform(2.6, 3.6)
     deck.append((n, 3330.0 + k * 140.0 + rnd.uniform(-30, 30), RUNWAY_Y + rnd.uniform(-40, 40), PUNCH_H - rnd.uniform(0.4, 0.7) * PUFF_H[n] * sc, rnd.random() * 360, sc))
-# the rest of the deck: x 3,300-4,300, y +-700 m about the runway line, base 1,200-1,600 m
+# the rest of the deck: x 3,300-4,300, y +-1,500 m about the runway line (E6: was +-700, so it reads as a layer from
+# the gate), base 1,200-1,600 m, scale 3.0-3.6 (E6: was 1.2-3.6). Same draws per puff, so E5_CloudHigh is unchanged.
+# e6_cloud_spread.py rebuilds only E5_CloudDeck's instances with this list.
 while len(deck) < 130:
     n = 1 + len(deck) % 4
-    deck.append((n, rnd.uniform(3300.0, 4300.0), RUNWAY_Y + rnd.uniform(-700.0, 700.0), rnd.uniform(1200.0, 1600.0) - 0.4 * PUFF_H[n] * 2.4,
-                 rnd.random() * 360, rnd.uniform(1.2, 3.6)))
+    deck.append((n, rnd.uniform(3300.0, 4300.0), RUNWAY_Y + rnd.uniform(-1500.0, 1500.0), rnd.uniform(1200.0, 1600.0) - 0.4 * PUFF_H[n] * 2.4,
+                 rnd.random() * 360, rnd.uniform(3.0, 3.6)))
 # 10 big fair-weather puffs round the gate's horizon, spread over the 240 deg the terminal doesn't hide (world yaw
 # 150-390; the terminal fills world yaw 30-150 from the gate deck), 2.8-4.2 km out, 1,350-1,650 m up, scale 2.5-3.6
 for i in range(10):
