@@ -11,10 +11,79 @@ class USceneComponent;
 class UArrowComponent;
 class UShipNavComponent;
 class UStaticMesh;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
+class UPrimitiveComponent;
+class APostProcessVolume;
 struct FShipNavNetState;
 
 /**
+ *  Earth launch E5: the sky transition and the Origin Earth (Docs/EarthLaunch_Plan.md, "The transition" and E5;
+ *  Art/FirstPlayable/README.md "Earth launch E5"). Every machine draws it from the replicated state: the nav's altitude
+ *  and mode, its AscentStartServerTime, and the launch sequence's exterior. Cosmetic, no RPCs.
+ */
+USTRUCT(BlueprintType)
+struct FShipSkyTuning
+{
+	GENERATED_BODY()
+
+	/** The white-out (MI_PP_WhiteOut's WhiteAlpha, only where the punch shell shows): 0 at the Punch altitude, this at the
+	 *  top of the climb (Ascent), held until the exterior swaps, then eased out over WhiteFadeOutSeconds. Never 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|White-out", meta = (ClampMin = "0", ClampMax = "0.95"))
+	float WhitePeakAlpha = 0.85f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|White-out", meta = (ClampMin = "0.2", UIMax = "3", Units = "Seconds"))
+	float WhiteFadeOutSeconds = 1.25f;
+
+	/** The sky material's SkyStrength and StarStrength (M_SkyGradient; the stars' alpha comes from the keys). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Keys", meta = (ClampMin = "0"))
+	float SkyStrength = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Keys", meta = (ClampMin = "0"))
+	float StarStrength = 4.0f;
+
+	/** What the starfield wears from the swap (MI_Sky_Space). Empty: a copy of the field dome's sky material (the same
+	 *  M_SkyGradient parent; every parameter comes from the keys anyway). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Keys")
+	TObjectPtr<UMaterialInterface> SpaceSkyMaterial;
+
+	/** The Origin Earth (tag ShipExterior_Origin): at the swap its centre is OriginStartDistanceCm from the ship's pivot,
+	 *  straight below in the route frame, its radius OriginStartRadiusShare of that (the art's R+13.5 frame: r 35 m at
+	 *  39.5 m). It shrinks with the route distance: share / (1 + km x OriginShrinkPerKm) (R+24, about 1 km: r 10 m at 35 m),
+	 *  never under OriginMinRadiusShare, and swings from straight below to OriginCruiseAftDeg toward the tail. It is
+	 *  always fitted inside the starfield sphere: centre distance + radius <= the sphere's radius - OriginFitMarginCm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Origin", meta = (ClampMin = "500", Units = "Centimeters"))
+	float OriginStartDistanceCm = 3950.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Origin", meta = (ClampMin = "0.01", ClampMax = "0.99"))
+	float OriginStartRadiusShare = 0.886f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Origin", meta = (ClampMin = "0"))
+	float OriginShrinkPerKm = 2.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Origin", meta = (ClampMin = "0.001", ClampMax = "0.5"))
+	float OriginMinRadiusShare = 0.02f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Origin", meta = (ClampMin = "0", ClampMax = "90", Units = "Degrees"))
+	float OriginCruiseAftDeg = 60.0f;
+
+	/** SM_Origin_Earth's radius at scale 1 (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Origin", meta = (ClampMin = "1", Units = "Centimeters"))
+	float OriginMeshRadiusCm = 1000.0f;
+
+	/** The starfield sphere's radius (cm) when no starfield is found (else read from its bounds), and the gap kept. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Origin", meta = (ClampMin = "500", Units = "Centimeters"))
+	float StarfieldRadiusCm = 7500.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sky|Origin", meta = (ClampMin = "0", Units = "Centimeters"))
+	float OriginFitMarginCm = 100.0f;
+};
+
+/**
  *  "The outside moves, the ship doesn't" (Docs/ShipFlightDamage_Plan.md, "The key decision", point 2; stage F1).
+ *  Earth launch E5 adds the Origin layer (tag ShipExterior_Origin, or OriginActors: the Earth you left, shown in space
+ *  until the docking, fitted inside the starfield sphere) and the sky transition (the white-out, the sky keys; see
+ *  FShipSkyTuning and Flight/ShipExteriorSky.cpp).
  *  Place one per level at the ship's pivot (the middle of the cabin), X axis (the arrow) toward the nose, Z up.
  *  It never moves itself. Every frame, on every machine, it re-places the exterior actors around the still ship from the
  *  replicated nav state (UShipNavComponent::GetRenderState), in three layers:
@@ -63,6 +132,45 @@ public:
 	static const FName DestinationTag;
 	static const FName GateTag;
 	static const FName GroundTag;
+	static const FName OriginTag;
+
+	// ---- Earth launch E5: the sky transition (any side; cosmetic, from the replicated state) ----
+
+	/** The white-out's WhiteAlpha this frame (0 .. WhitePeakAlpha). */
+	float GetWhiteOutAlpha() const { return SkyWhiteAlpha; }
+
+	/** The white-out is on (ramping up in the climb, held, or fading out after the swap). */
+	bool IsWhiteOutActive() const { return SkyWhiteAlpha > 0.0f || bSkyFading; }
+
+	/** For the field exposure volume (gameplay's TTMFieldExposureLocal): true from the swap until the white has cleared,
+	 *  with the weight the volume should have this frame (1 at the swap, 0 as the white clears). False otherwise: use the
+	 *  exterior (1 on the ground, 0 in space). */
+	bool GetFieldExposureOverride(float& OutWeight) const;
+
+	/** Where the sky is on the art's timeline (seconds from rotate, EarthSky_Keys.csv): the field dome, and the starfield. */
+	float GetFieldSkySeconds() const { return SkyFieldSeconds; }
+	float GetSpaceSkySeconds() const { return SkySpaceSeconds; }
+
+	/** What the sky found in the level and did, for the logs and the headless test. */
+	struct FShipSkyStats
+	{
+		bool bFieldSky = false;			// a ground layer mesh in M_SkyGradient (the field dome)
+		bool bStarfield = false;		// the starfield (M_Starfield or tagged ShipSky_Starfield), given the space sky
+		bool bWhiteOutVolume = false;	// a post-process volume with M_PP_WhiteOut in its blendables
+		bool bPunchShell = false;		// SM_Cloud_PunchShell (or tagged ShipSky_PunchShell)
+		int32 OriginActors = 0;
+		int32 FieldFogAndLights = 0;	// ground layer actors with a fog, light or sky light
+		int32 UntaggedFogAndLights = 0;	// fog and lights not in any exterior layer (they stay on in space)
+		int32 Swaps = 0;				// Ground or HomeDock -> Space seen here
+		float SwapMinAlpha = 1.0f;		// the white-out at those swaps (the lowest)
+		float PeakAlpha = 0.0f;
+		float MaxClimbDrop = 0.0f;		// the white-out falling while it ramps up in the climb (must stay 0)
+		int32 ClimbSamples = 0;
+		float MaxOriginExtentCm = 0.0f;	// the Origin's centre distance + radius from the starfield's centre, at most
+		float StarfieldRadiusCm = 0.0f;
+		int32 FieldFogAndLightsShownInSpace = 0;	// frames with a ground fog or light still shown in space (must stay 0)
+	};
+	const FShipSkyStats& GetSkyStats() const { return SkyStats; }
 
 	// ---- Earth launch E1: the ground layer (any side) ----
 
@@ -158,6 +266,14 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior|Ground")
 	TArray<TObjectPtr<AActor>> GroundActors;
 
+	/** Earth launch E5: the Origin Earth (besides ShipExterior_Origin tagged actors). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior|Sky")
+	TArray<TObjectPtr<AActor>> OriginActors;
+
+	/** Earth launch E5: the sky transition's knobs. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior|Sky")
+	FShipSkyTuning Sky;
+
 	/** Earth launch E1: where the main gear touches the apron with the ship parked at the gate, in this pivot's frame (cm).
 	 *  The ground pose turns the field about this point. Default: the mains at HF X 9 m (E2 gear), the apron 2.2 m under
 	 *  the hold floor (GD_H), with the pivot at its default HF (15, 0, 1.85) m: (-600, 0, -405). Move the pivot, change it. */
@@ -207,6 +323,40 @@ private:
 	TArray<FExteriorLayerActor> DestinationLayer;
 	TArray<FExteriorLayerActor> GateLayer;
 	TArray<FExteriorLayerActor> GroundLayer;
+	TArray<FExteriorLayerActor> OriginLayer;
+
+	/** Earth launch E5 (Flight/ShipExteriorSky.cpp): finds the sky pieces once, then drives them every frame. */
+	void GatherSky();
+	void TickSky(const UShipNavComponent& Nav, const FQuat& InverseAttitude);
+	void ApplyOrigin(const FShipNavNetState& State, const FQuat& InverseAttitude, bool bShow);
+	bool bSkyGathered = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FieldSkyMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> SpaceSkyMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> WhiteOutMID;
+
+	TWeakObjectPtr<UPrimitiveComponent> StarfieldComponent;
+	TWeakObjectPtr<AActor> PunchShellActor;
+	TArray<TWeakObjectPtr<AActor>> FieldFogAndLightActors;
+
+	/** The white-out: this frame's alpha, the climb's ramp so far, the exterior last frame (255 = none seen yet), and when
+	 *  the swap happened here (world seconds, -1 = not in space). */
+	float SkyWhiteAlpha = 0.0f;
+	float SkyClimbWhite = 0.0f;
+	bool bSkyFading = false;
+	uint8 SkyLastExterior = 255;
+	double SkySwapAt = -1.0;
+	float SkyFieldSeconds = -1.0f;
+	float SkySpaceSeconds = -1.0f;
+	float SkyAppliedWhite = -1.0f;
+	bool bShellShown = false;
+	bool bOriginShown = true;
+	FShipSkyStats SkyStats;
 
 	/** Earth launch E1: the taxi line (built lazily from the level) and the ground layer's last move. */
 	void BuildTaxiRoute() const;

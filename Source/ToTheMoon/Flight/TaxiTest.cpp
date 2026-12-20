@@ -50,6 +50,11 @@
 // checks: the roll started, lift-off on the runway, the nose under the tail-strike angle on the wheels, the gear up, the
 // top reached, the felt push in bounds; the AUTO cases also no late rotate, no stall, the climb in the band and on time.
 // drive and incursion fly the roll and the climb as the pilot (pull back at the ROTATE lamp, hold 25 deg).
+// E5 (the sky): every case that climbs checks the level's sky pieces were found (the field dome, the white-out volume,
+// the punch shell) and that the white-out never fell while it ramped up to its peak at the top. launch and launchnow
+// (the cases whose exterior swaps to Space) also check: the swap came under a white-out of at least 0.8, the white had
+// cleared by the end (the evaluation waits 3 s after the ground), the Origin Earth showed and stayed inside the
+// starfield sphere, and no fog or light tagged ShipExterior_Ground was left on in space.
 // Checks every frame that the ground layer is where the render state says: the field point under the mains is drawn at
 // the contact point, and a gray-box actor sits at its rest place moved by the ground transform (cm error). One line:
 //   LEVERTEST taxi<case> PASS|FAIL <time> s, <m> driven, max <m/s>, line max <m> (end <m>, <deg>), <g> sideways, <g> braking,
@@ -87,6 +92,10 @@ namespace TaxiTestLocal
 	constexpr double TaxiTestClimbMaxSeconds = 17.0;
 	constexpr float TaxiTestClimbMinBandShare = 0.7f;
 	constexpr float TaxiTestMaxLaunchFeltG = 0.6f;
+
+	/** E5: the white-out at the swap at least this; the launch cases wait this long after leaving the ground (s). */
+	constexpr float TaxiTestSwapMinWhite = 0.8f;
+	constexpr double TaxiTestLaunchAfterSeconds = 3.0;
 	/** E4 fix: lateauto / overrun: the pilot takes over this far before the bar (m), holds this speed (m/s), and AUTO comes
 	 *  back on this far before it (m). The overrun must stop within the full-brake distance past the bar plus this (m). */
 	constexpr float TaxiTestLateTakeM = 60.0f;
@@ -910,7 +919,7 @@ namespace TaxiTestLocal
 					Next(ETaxiTestStep::After, Now);
 					break;
 				}
-				if (Step == ETaxiTestStep::After && InStep > 2.0)
+				if (Step == ETaxiTestStep::After && InStep > (bLaunchCase ? TaxiTestLaunchAfterSeconds : 2.0))
 				{
 					Evaluate(*Nav, Launch, S, St);
 					break;
@@ -992,6 +1001,30 @@ namespace TaxiTestLocal
 				S.AltitudeM, MaxRenderAltitudeM, MaxRenderPitchDeg, TS.MaxFeltG, Nav.GetLandingGearLegCount(),
 				TS.bRollBackstop ? TEXT(", ROLL BACKSTOP") : TEXT(""), TS.bClimbBackstop ? TEXT(", CLIMB BACKSTOP") : TEXT(""),
 				TS.PunchFieldM.X, TS.PunchFieldM.Y, TS.TopFieldM.X, TS.TopFieldM.Y, *StepsSeen);
+
+			// E5: the sky transition (AShipExteriorRoot's sky half; this test runs on the listen server, which draws it too)
+			FString E5Line = TEXT(" | E5: no exterior root");
+			if (E3Root)
+			{
+				const AShipExteriorRoot::FShipSkyStats& Sky = E3Root->GetSkyStats();
+				const bool bSwapCase = Case == TEXT("launch") || Case == TEXT("launchnow");
+				const bool bPieces = Sky.bFieldSky && Sky.bWhiteOutVolume && Sky.bPunchShell;
+				if (bFlewOff)
+				{
+					bPass &= bPieces && Sky.ClimbSamples > 0 && Sky.MaxClimbDrop <= 0.001f && Sky.PeakAlpha >= TaxiTestSwapMinWhite;
+				}
+				if (bSwapCase)
+				{
+					bPass &= bPieces && Sky.bStarfield && Sky.Swaps >= 1 && Sky.SwapMinAlpha >= TaxiTestSwapMinWhite && E3Root->GetWhiteOutAlpha() <= 0.0f
+						&& Sky.OriginActors > 0 && Sky.MaxOriginExtentCm > 0.0f && Sky.MaxOriginExtentCm <= Sky.StarfieldRadiusCm
+						&& Sky.FieldFogAndLightsShownInSpace == 0;
+				}
+				E5Line = FString::Printf(TEXT(" | E5: pieces dome %s, starfield %s (r %.0f cm), white-out %s, shell %s, origin %d; white peak %.2f, climb drop %.3f (%d samples), swaps %d at white %.2f, white now %.2f; sky field %.2f s, space %.2f s; origin max %.0f cm; field fog and lights %d (shown in space %d frames), other fog and lights %d"),
+					Sky.bFieldSky ? TEXT("yes") : TEXT("NO"), Sky.bStarfield ? TEXT("yes") : TEXT("NO"), Sky.StarfieldRadiusCm, Sky.bWhiteOutVolume ? TEXT("yes") : TEXT("NO"),
+					Sky.bPunchShell ? TEXT("yes") : TEXT("NO"), Sky.OriginActors, Sky.PeakAlpha, Sky.MaxClimbDrop, Sky.ClimbSamples, Sky.Swaps,
+					Sky.Swaps > 0 ? Sky.SwapMinAlpha : -1.0f, E3Root->GetWhiteOutAlpha(), E3Root->GetFieldSkySeconds(), E3Root->GetSpaceSkySeconds(), Sky.MaxOriginExtentCm,
+					Sky.FieldFogAndLights, Sky.FieldFogAndLightsShownInSpace, Sky.UntaggedFogAndLights);
+			}
 
 			if (Case == TEXT("auto"))
 			{
@@ -1125,7 +1158,7 @@ namespace TaxiTestLocal
 			Finish(FString::Printf(TEXT("LEVERTEST taxi%s %s %.1f s, %.0f m driven, max %.1f m/s, line max %.2f m (end %+.2f m, %+.1f deg, %.1f m along), %.3f g sideways, %.3f g braking, root error %.2f/%.2f cm, now %s%s%s"),
 				*Case, bPass ? TEXT("PASS") : TEXT("FAIL"), TaxiSeconds, St.OdometerM, St.MaxSpeedMs, St.MaxCrossM, St.LastCrossM, St.LastHeadingErrDeg,
 				St.LastAlongM, St.MaxLateralMs2 / 9.81f, St.MaxBrakeMs2 / 9.81f, MaxRootErrorCm, MaxActorErrorCm, *UEnum::GetValueAsString(S.Mode).RightChop(14),
-				St.bBackstop ? TEXT(", BACKSTOP") : TEXT(""), *(Extra + E3Line + E4Line)), bPass);
+				St.bBackstop ? TEXT(", BACKSTOP") : TEXT(""), *(Extra + E3Line + E4Line + E5Line)), bPass);
 		}
 	};
 

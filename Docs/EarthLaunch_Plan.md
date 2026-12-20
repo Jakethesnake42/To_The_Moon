@@ -539,6 +539,55 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   booster kick, the Origin Earth hand-off (builds the Origin layer if V1 hasn't), streaming rules (destination loaded in
   Boarding, field unloaded in Cruise). [physics-netcode: timeline and layers; pipeline-artist: clouds, sky material,
   Origin Earth with cloud sea; editor-operator: the hitch test]
+
+  **E5 sky side, as built (physics-netcode, 20 Dec 2026; code written with the editor open, headless checks not run
+  yet).** `AShipExteriorRoot` (`Flight/ShipExteriorSky.cpp`; knobs in `FShipSkyTuning`, the root's `Sky`). Every
+  machine draws it from the replicated state only: the nav's `AltitudeM` and mode, `FShipNavLegInfo::AscentStartServerTime`
+  (new, replicated with the leg info) and the launch sequence's exterior. No RPCs; a dedicated server skips it.
+  - **Found in the level, not wired by hand:** the field dome (a ground layer mesh in `M_SkyGradient`), the starfield (tag
+    `ShipSky_Starfield`, else the mesh in `M_Starfield`; it wears a MID of `Sky.SpaceSkyMaterial`, else of the dome's
+    material, from BeginPlay: it is hidden until the swap anyway), the white-out (the post-process volume whose
+    blendables hold an `M_PP_WhiteOut` instance; swapped for a MID), the punch shell (tag `ShipSky_PunchShell`, else the
+    actor showing `SM_Cloud_PunchShell`), the Origin Earth (tag `ShipExterior_Origin` or `OriginActors`). The log line
+    `[Sky] E5 pieces:` lists what was found, and every fog or light not tagged `ShipExterior_Ground` (those stay on in space).
+  - **The white-out.** `WhiteAlpha` 0 at the Punch (`ClimbPunchAltitudeM` 1,200 m) rising with the altitude to
+    `WhitePeakAlpha` 0.85 at the top (`ClimbTopAltitudeM`), never falling in the climb; held at the peak in Ascent until
+    this machine's exterior turns Space; the frame it does, the white is set to the peak (so a skip off the runway or
+    LaunchNow at the gate flashes white instead of popping), then eased out (smoothstep) over `WhiteFadeOutSeconds`
+    1.25. The shell shows while the white is above 0. A late joiner picks the fade up from the server clock (usually
+    over by then).
+  - **The sky keys** (`EarthSky_Keys.csv`, baked into the code so the cook needs no data file; change both together).
+    The field dome runs Ground, Climb, Swap **by altitude**; the starfield runs Swap, Booster, Dusk, StarsOn, Space,
+    Cruise **by the time since Ascent** (server clock: art seconds = 12.75 + that, so Booster lands at Ascent + 1.25,
+    Space at + 11.25, Cruise at + 21.25; no Ascent this mission, e.g. a debug jump: the Cruise key). The altitude
+    mapping: the art's 0 s is lift-off (0 m; the taxi and the roll stay on the Ground key), its 12 s is the Punch (1,200
+    m, the white-out starts), its 12.75 s the top (1,500 m, the swap); below the Punch the art's seconds follow AUTO's
+    measured time since lift-off scaled by 12 / 10.76, so the Climb key (10 s) lands at about 870 m. A slow climb by
+    hand walks the same colours at the same heights, and always peaks at the swap. SkyStrength 1, StarStrength 4.
+  - **The Origin Earth.** Shown from the swap until the docking (Docking, Docked, the depot: hidden). It is sized by
+    the sine of its angular radius: `OriginStartRadiusShare` 0.886 at the swap (the art's r 35 m at 39.5 m), shrinking
+    as share / (1 + km x `OriginShrinkPerKm` 2.1) with the route distance (about 0.29 at 1 km, the art's R+24 frame;
+    never under `OriginMinRadiusShare` 0.02), straight below in the route frame at the swap and swinging to
+    `OriginCruiseAftDeg` 60 toward the tail as it shrinks; turned with the universe like the stars, its launch continent
+    (+Z) facing the ship. It is always fitted: centre distance (`OriginStartDistanceCm` 3,950, less if needed) + radius
+    <= the starfield's radius (read from its bounds, else `StarfieldRadiusCm` 7,500) - `OriginFitMarginCm` 100. So the
+    starfield needs no rescale.
+  - **The field's fog and lights.** The launch sequence's switch hides whole actors, and the engine adds no fog, light,
+    sky light or sky atmosphere to the scene for a hidden actor (checked in the 5.8 source: `ShouldRender` reads the
+    owner's hidden flag, and hiding re-creates the render state). So tagging the field's `ExponentialHeightFog`, sun and
+    sky light `ShipExterior_Ground` is enough; no code change. Tagged Ground they also join the ground layer: they move
+    with the field (the sun turns with it, the fog drops away) and the root makes them Movable at BeginPlay (logged; set
+    it in the level). The test counts frames where one is still shown in space.
+  - **The booster's kick** moves to Ascent + `FShipTakeoffTuning::BoosterDelaySeconds` 1.25 after a climb
+    (`GetLegInfo().bAscentFromClimb`); gameplay delays `StartLaunchShake` by it (their file).
+  - **The field exposure** (gameplay's `FieldExposureTarget`): `AShipExteriorRoot::GetFieldExposureOverride(Weight)` is
+    true from the swap until the white has cleared, with the weight going 1 -> 0 on the white's own curve; and
+    `IsWhiteOutActive()`.
+  - **Headless (TaxiTest, `taxi_headless.sh`):** every climbing case checks the pieces were found, the white never fell
+    in the climb and peaked at >= 0.8; launch and launchnow also check the swap under a white of >= 0.8, the white gone 3
+    s after the ground, the Origin shown and inside the starfield sphere, and no Ground fog or light left on in space.
+  - **Not done here:** the field fog thickening with the altitude, the space sun taking the field sun's direction at the
+    swap, and streaming the field out in Cruise.
 - **E6. Review and polish.** 2-player and 4-player test, art review against the brief, the Mechanics entry, the
   Gotchas. [reviewer-qa, art-director]
 

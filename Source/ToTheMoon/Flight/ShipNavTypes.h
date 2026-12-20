@@ -518,6 +518,13 @@ struct FShipTakeoffTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "100", Units = "Meters"))
 	float ClimbTopAltitudeM = 1500.0f;
 
+	/** Earth launch E5: the booster's kick (gameplay's Launch shake) comes this long after Ascent (s): the white-out peaks
+	 *  at Ascent and clears in about 1.25 s, so the bang lands as the window clears (the sky's Booster key, R+14). Gameplay
+	 *  reads it (ULaunchSequenceComponent) to delay StartLaunchShake after a climb (UShipNavComponent::GetLegInfo()
+	 *  .bAscentFromClimb); without a climb the shake starts at once, as before. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "0", UIMax = "5", Units = "Seconds"))
+	float BoosterDelaySeconds = 1.25f;
+
 	/** Not at the top this long after lift-off (s): AUTO takes the climb for good. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Takeoff|Climb", meta = (ClampMin = "5", Units = "Seconds"))
 	float ClimbBackstopSeconds = 40.0f;
@@ -1055,6 +1062,15 @@ struct FShipNavLegInfo
 	/** Route distance where the ship stops at the destination (m): the destination model sits here. */
 	UPROPERTY(BlueprintReadOnly, Category = "Nav")
 	float DockDistance = 0.0f;
+
+	/** Earth launch E5: when the nav entered Ascent this mission (server world time; 0 before), and whether it came off the
+	 *  climb (the ground launch, under the cloud white-out) rather than off the pad (LaunchNow, a level without a field).
+	 *  The sky keys after the swap and the booster delay count from it on every machine. */
+	UPROPERTY(BlueprintReadOnly, Category = "Nav")
+	double AscentStartServerTime = 0.0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Nav")
+	bool bAscentFromClimb = false;
 
 	/** From the tuning, for the dials. */
 	UPROPERTY(BlueprintReadOnly, Category = "Nav")

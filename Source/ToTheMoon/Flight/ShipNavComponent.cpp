@@ -235,6 +235,8 @@ void UShipNavComponent::ResetForNewMission()
 	LegInfo.LegSeconds = 0.0f;
 	LegInfo.LegEndServerTime = 0.0;
 	LegInfo.DockDistance = 0.0f;
+	LegInfo.AscentStartServerTime = 0.0;
+	LegInfo.bAscentFromClimb = false;
 
 	PilotInput = FShipPilotInput();
 	PilotInputServerTime = -1.0;
@@ -398,6 +400,12 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 	if (NewMode == EShipNavMode::Flight && Sim.Mode == EShipNavMode::Ascent)
 	{
 		Sim.Throttle = GetAutoThrottle();
+	}
+	// Earth launch E5: the sky after the swap and the booster's delay count from here (replicated with the leg info)
+	if (NewMode == EShipNavMode::Ascent && Sim.Mode != EShipNavMode::Ascent)
+	{
+		LegInfo.AscentStartServerTime = GetServerNow();
+		LegInfo.bAscentFromClimb = Sim.Mode == EShipNavMode::Climb;
 	}
 	// The scripted roll only runs in Flight
 	if (NewMode != EShipNavMode::Flight)

@@ -104,8 +104,8 @@ void AShipExteriorRoot::BeginPlay()
 
 	BuildTaxiRoute();
 
-	UE_LOG(LogShipNav, Log, TEXT("[Exterior] %s: %d far, %d near, %d destination, %d gate, %d ground actor(s); %.0f cm per nav metre; docked yaw %.0f; taxi line %s, %.0f m."),
-		*GetName(), FarLayer.Num(), NearLayer.Num(), DestinationLayer.Num(), GateLayer.Num(), GroundLayer.Num(), NavToWorldScale, DestinationDockedYawDeg,
+	UE_LOG(LogShipNav, Log, TEXT("[Exterior] %s: %d far, %d near, %d destination, %d gate, %d ground, %d origin actor(s); %.0f cm per nav metre; docked yaw %.0f; taxi line %s, %.0f m."),
+		*GetName(), FarLayer.Num(), NearLayer.Num(), DestinationLayer.Num(), GateLayer.Num(), GroundLayer.Num(), OriginLayer.Num(), NavToWorldScale, DestinationDockedYawDeg,
 		*TaxiRoute.Source, TaxiRoute.GetLength());
 }
 
@@ -135,6 +135,10 @@ void AShipExteriorRoot::GatherLayers()
 	{
 		AddToLayer(GroundLayer, Actor, TEXT("ground"), Seen, false);
 	}
+	for (AActor* Actor : OriginActors)
+	{
+		AddToLayer(OriginLayer, Actor, TEXT("origin"), Seen);
+	}
 
 	if (bGatherTaggedActors)
 	{
@@ -160,6 +164,10 @@ void AShipExteriorRoot::GatherLayers()
 			else if (Actor->ActorHasTag(GroundTag))
 			{
 				AddToLayer(GroundLayer, Actor, TEXT("ground"), Seen, false);
+			}
+			else if (Actor->ActorHasTag(OriginTag))
+			{
+				AddToLayer(OriginLayer, Actor, TEXT("origin"), Seen);
 			}
 		}
 	}
@@ -309,6 +317,12 @@ void AShipExteriorRoot::Tick(float DeltaSeconds)
 		{
 			Actor->SetActorHiddenInGame(!bShowDestination);
 		}
+	}
+
+	// Earth launch E5: the white-out, the sky keys and the Origin Earth (Flight/ShipExteriorSky.cpp; cosmetic)
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		TickSky(*Nav, Inverse);
 	}
 	bAppliedOnce = true;
 }

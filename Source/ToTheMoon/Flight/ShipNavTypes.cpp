@@ -161,6 +161,7 @@ void FShipTakeoffTuning::Sanitize()
 	ClimbAccelMs2 = SanitizeNavAxis(ClimbAccelMs2, 0.0f, 200.0f);
 	ClimbMaxSpeedMs = FMath::Max(SanitizeNavAxis(ClimbMaxSpeedMs, 50.0f, 3000.0f), RotateSpeedMs);
 	ClimbTopAltitudeM = FMath::Max(SanitizeNavAxis(ClimbTopAltitudeM, 100.0f, 3000.0f), 100.0f);
+	BoosterDelaySeconds = SanitizeNavAxis(BoosterDelaySeconds, 0.0f, 5.0f);
 	ClimbPunchAltitudeM = FMath::Clamp(SanitizeNavAxis(ClimbPunchAltitudeM, 50.0f, 3000.0f), 50.0f, ClimbTopAltitudeM);
 	ClimbBackstopSeconds = FMath::Max(SanitizeNavAxis(ClimbBackstopSeconds, 5.0f, 600.0f), 5.0f);
 	ClimbFeltAftG = SanitizeNavAxis(ClimbFeltAftG, 0.0f, 1.0f);
