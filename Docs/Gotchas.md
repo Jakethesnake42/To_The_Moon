@@ -479,3 +479,5 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - Don't stretch Cruise with AUTO off at zero throttle (`NavInput 0 0 0 0`): the ship drifts into the lane walls and the bumps (kicks up to 90 cm/s) knock and throw passengers. Keep AUTO on and fit the test into the 120 s leg. (editor-operator, 19 Dec)
 - The rear door's leaf is still shut at the burst's first frame (PopOpenSeconds 0.3): any query at t0 sees the doorway closed. (physics-netcode, 19 Dec)
 - A crate teleport turns off dents for 1 s; a test that places a crate up to ~5 m high landed inside that window. Clean falls now count. (physics-netcode, 19 Dec)
+- A test that parks players in front of a walking passenger (px.face, the rear doorway, a crate CargoToHold drops in the aisle) boxes him in: 3 stuck re-paths and a ToCrate trip gives up ("I can't get near it!"). Move players and loose crates clear before he walks. (editor-operator, 19 Dec)
+- `m14probe.place` on a strapped crate in flight leaves it frozen (sim off, client copy unmoved), so the loose-body guard never sees it. Unstrap or CargoToHold first for physics tests. (editor-operator, 19 Dec)

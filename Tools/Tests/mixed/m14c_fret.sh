@@ -20,7 +20,7 @@ loads12 >/dev/null 2>&1
 M14SHOTS=/c/Users/Mulli/Projects/To_the_Moon/Saved/Shots/Mixed14c
 source /c/Users/Mulli/Projects/To_the_Moon/Tools/Tests/mixed/m14_lib.sh
 S=/c/Users/Mulli/Projects/To_the_Moon/Tools/Tests
-F=${FLIGHT:-A}; R=m14c_$F
+F=${FLIGHT:-A}; R=${PREFIX:-m14c}_$F
 M=$(mark); echo "MARK $M FLIGHT $F"
 PQ="import importlib, m14probe, cargo_driver as d; importlib.reload(m14probe)"
 q() { $B "@py|$PQ; $1" >/dev/null; sleep ${2:-0.6}; }
@@ -72,6 +72,8 @@ A)
   $B "server|NavAuto on"; sleep 1
   since $B0 "SLIDEWATCH\|slid \|Felt motion: hard" | cut -c30-200; vl $B0 8
   pz "px.face('server', 'P-02', 120); px.face('client', 'P-02', 170)" 1.5; moodshot A_want; cap14 ${R}_checkcrate_bubble
+  # Out of his way again (parked in front of his seat, the players box him in: 3 stuck re-paths and he gives up)
+  q "d._lookers.clear(); d.teleport('server', 60, -2100, -90); d.teleport('client', -60, -2000, -90)" 0.5
   W0=$(mark); waitlog $B0 "Oh, my poor crate" 75 >/dev/null && echo "AT CRATE $(el)" || echo "NOT AT CRATE $(el)"
   vl $B0 14; pax; q "m14probe.where('server', 'A at crate')" 0.5; pz "px.face('server', 'P-02', 150)" 1.2; cap14 ${R}_at_crate
   # the client suits up in the hold and presses the hold CYCLE panel (by the rear door)
@@ -90,8 +92,11 @@ A)
   # arrival: the Turnaround
   $B "server|NavInput off"; sleep 0.5; T=$(mark); $B "server|DockNow"; waitlog $T "Turnaround: the shore clock runs" 40 >/dev/null; echo "TURNAROUND $(el)"
   pz "p.go('server','PF_DoorLatch')"; pz "p.use('server','PF_DoorLatch',1.8)" 2.6; pz "p.go('server','PF_DoorButton_Inside')"; pz "p.use('server','PF_DoorButton_Inside',0.2)" 4
-  $B "server|CargoToZone All"; sleep 2; $B "client|SeatBeltSign off"; sleep 1; $B "client|PaxUnbelt All"; sleep 1
-  waitlog $T "wait for my crate" 90 >/dev/null && echo "AT PAD $(el)" || echo "NOT AT PAD $(el)"; sleep 4
+  $B "server|CargoToZone All"; sleep 2
+  # Both players in the cabin while he walks out to the pad (in the doorway or the aisle they block him)
+  q "d._lookers.clear(); d.teleport('server', 60, -2100, -90); d.teleport('client', -60, -2000, -90)" 0.5
+  $B "client|SeatBeltSign off"; sleep 1; $B "client|PaxUnbelt All"; sleep 1
+  waitlog $T "wait for my crate" 90 >/dev/null && echo "PAD WALK $(el)" || echo "NO PAD WALK $(el)"; sleep 14
   vl $T 12
   q "m14probe.where('server', 'A pad')" 0.5; pz "d._lookers.clear(); px.face('server', 'P-02', 220); px.face('client', 'P-02', 300)" 1.5; cap14 ${R}_by_the_pad
   q "m14probe.look_post('server', 150, 0)" 1.0; q "d.teleport('client', 0, -330, 90); d.look_at('client', (-140, -140, 246), True)" 1.5; cap14 ${R}_post_cargo_headon150_ramp
