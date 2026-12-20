@@ -36,6 +36,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage14d   (mixed runs 14d: the oversize items + tag + 3 dent sounds; all new)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage14c   (mixed runs 14c: the freight label + T_Want_CheckCrate; both new)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Stage9Board   (stage 9: Home_TicketBook = the book's pivot pose, + the stage 8 bracket tabs; in the editor)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DomeTerminal   (dome terminal T2: all new meshes; headless is fine)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -407,6 +408,14 @@ SETS = {
                 'SM_RecoveryTug'],
     'EarthSky': ['SM_CloudPuff_01', 'SM_CloudPuff_02', 'SM_CloudPuff_03', 'SM_CloudPuff_04', 'SM_Cloud_PunchShell',
                  'SM_Origin_Earth', 'SM_Origin_CloudSea'],
+    # Dome terminal T2 (build_dome.py): the dome, its furniture and arch kit, the gangway, GATE 1, the DOCK camera's
+    # backboard and the depot's new far model. All new meshes.
+    'DomeTerminal': ['SM_Dome_Glass', 'SM_Dome_Ribs', 'SM_Dome_Cupola', 'SM_Dome_Floor', 'SM_Dome_Pane14',
+                     'SM_Dome_InfoPylon', 'SM_Dome_EggChair_Orange', 'SM_Dome_EggChair_Teal', 'SM_Dome_SputnikLamp',
+                     'SM_Dome_Arch', 'SM_Dome_ArchSign_Gate', 'SM_Dome_ArchSign_Lounge', 'SM_Dome_ArchSign_Concourse',
+                     'SM_Dome_ArchSign_Cargo', 'SM_Dome_Shutter_OpeningSoon', 'SM_Dome_Shutter_Customs',
+                     'SM_Dome_ArchBack_Lounge', 'SM_Gangway_Vault', 'SM_Gangway_Tube', 'SM_Gangway_Gate1',
+                     'SM_Dock_Backboard', 'SM_Depot_FarModel'],
 }
 # Sound waves per set: Art/Audio/SFX/SFX_<name>.wav into /Game/Audio/SFX with the settings in Tools/Audio/import_sfx.py
 SET_SOUNDS = {
@@ -541,6 +550,12 @@ def recook_collision(sm):
 # a lit sign face (its Ink letters sit on non-glow cells).
 LAMPS |= {'SM_Field_StopBar', 'SM_Field_StopBar_Clear', 'SM_Field_StopBar_SignLamps'}
 SIGN_FACES |= {'SM_Field_Pylon'}
+
+# Dome terminal T2: the dome glass is glass-only (one slot); the gangway's glass is its second slot (by name); the
+# cupola's starburst, the sputnik globes and the far model's windows are glow cells on MI_Palette_Lamp.
+GLASS |= {'SM_Dome_Glass'}
+GLASS_SLOTS |= {'SM_Gangway_Vault', 'SM_Gangway_Tube'}
+LAMPS |= {'SM_Dome_Cupola', 'SM_Dome_SputnikLamp', 'SM_Depot_FarModel'}
 
 # ---------------------------------------------------------------- textures
 # A set-only run keeps the existing palette textures and M_Toon_Master (they are shared by every kit mesh).

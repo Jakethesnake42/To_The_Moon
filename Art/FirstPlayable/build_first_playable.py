@@ -4567,6 +4567,11 @@ EARTHSKY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_ea
 if os.path.isfile(EARTHSKY_PY) and 'earthfield_meshes' in globals():
     exec(compile(open(EARTHSKY_PY, encoding='utf-8').read(), EARTHSKY_PY, 'exec'))
     earthsky_meshes()
+# ================================================================ 27. DOME TERMINAL T2 (the art kit): build_dome.py
+DOME_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_dome.py')
+if os.path.isfile(DOME_PY) and 'earthsky_meshes' in globals():
+    exec(compile(open(DOME_PY, encoding='utf-8').read(), DOME_PY, 'exec'))
+    dome_meshes()
 
 SECTION = 'Kit'
 
@@ -4597,6 +4602,8 @@ if 'earthfield_post_build' in globals():
     earthfield_post_build()                     # Earth launch E2: tris, bounds, sockets (UE), the ship's extents
 if 'earthsky_post_build' in globals():
     earthsky_post_build()                       # Earth launch E5: tris, bounds, the Earth's facet colours
+if 'dome_post_build' in globals():
+    dome_post_build()                           # dome terminal T2: tris, bounds, sockets (UE), arch fit, tube end
 
 # ================================================================ preview layouts
 
@@ -5763,6 +5770,8 @@ stage14c_previews()                             # mixed runs 14c: C-03 with its 
 stage14d_previews()                             # mixed runs 14d: the oversize items intact / damaged, tags, a hold stand-in (render-hidden)
 if 'earthfield_previews' in globals():
     earthfield_previews()                       # Earth launch E2: Gibby Field assembled at X -20 km (render-hidden)
+if 'dome_previews' in globals():
+    dome_previews()                             # dome terminal T2: the berth, gangway and dome at Y +20 km (render-hidden)
 if 'earthsky_previews' in globals():
     earthsky_previews()                         # Earth launch E5: puffs, the punch shell, the Origin Earth, the cloud deck
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
@@ -6402,6 +6411,8 @@ if (not ONLY or ONLY == 'EarthField') and 'earthfield_renders' in globals():
     earthfield_renders()                    # Earth launch E2: 50_EarthField_Assets, 50_EarthField_Layout
 if (not ONLY or ONLY == 'EarthSky') and 'earthsky_renders' in globals():
     earthsky_renders()                      # Earth launch E5: 52_EarthSky, 52_EarthSky_Keyframes
+if (not ONLY or ONLY == 'Dome') and 'dome_renders' in globals():
+    dome_renders()                          # dome terminal T2: 53_Dome_Assets, 54_Dome_Layout
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue
