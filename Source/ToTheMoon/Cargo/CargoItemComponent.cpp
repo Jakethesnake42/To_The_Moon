@@ -387,6 +387,12 @@ void UCargoItemComponent::ApplyConditionVisuals(bool bAllowSound)
 			if (DamagedMeshComponent)
 			{
 				DamagedMeshComponent->SetVisibility(bDamaged);
+				// Any look drawn on the crate mesh (custom depth outline, overlay material) shows on the dented one too.
+				// The game has no such highlight yet (the use prompt comes from a trace on collision, which the hidden
+				// mesh keeps); a later highlight should set both meshes while the damaged look is up.
+				DamagedMeshComponent->SetRenderCustomDepth(Mesh->bRenderCustomDepth);
+				DamagedMeshComponent->SetCustomDepthStencilValue(Mesh->CustomDepthStencilValue);
+				DamagedMeshComponent->SetOverlayMaterial(Mesh->GetOverlayMaterial());
 			}
 			// Only the crate mesh itself: its children (the OVERSIZE tag, the damaged look) keep their own visibility
 			Mesh->SetVisibility(!bDamaged, false);

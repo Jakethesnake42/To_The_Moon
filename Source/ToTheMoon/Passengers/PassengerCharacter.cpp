@@ -3741,9 +3741,63 @@ void APassengerCharacter::DebugMakeFurious()
 
 namespace TTMPaxFreightLocal
 {
-	/** Stand spots tried around the crate: these radii (cm), this many angles each, nearest to him first. */
-	constexpr float FreightSpotRadii[] = { 90.0f, 120.0f };
-	constexpr int32 FreightSpotAngles = 12;
+	/** Stand spots tried around the crate: this far out from its edge (cm), this many directions each, nearest to him
+	 *  first. Stage 14d: measured from the crate's own box, so the 3 m canoe and the 2 m clock get spots beside them
+	 *  (55 and 85 cm off the edge of the 0.7 m crate are the 14c radii, 90 and 120 cm from its centre). */
+	constexpr float FreightSpotMargins[] = { 55.0f, 85.0f };
+	constexpr int32 FreightSpotAngles = 16;
+
+	/** The 14c distances (FreightAtCrateCm, FreightFollowCm) are from a 0.7 m crate's centre: gap to the edge + this. */
+	constexpr float FreightNominalHalfCm = 35.0f;
+
+	/** The crate's box: centre, rotation and half extent (world cm) from its root body's local bounds. */
+	bool FreightBox(const AActor* Crate, FVector& OutCentre, FQuat& OutRotation, FVector& OutExtent)
+	{
+		const UPrimitiveComponent* Root = Crate ? Cast<UPrimitiveComponent>(Crate->GetRootComponent()) : nullptr;
+		if (!Root)
+		{
+			return false;
+		}
+		const FBoxSphereBounds Local = Root->CalcBounds(FTransform::Identity);
+		const FTransform& World = Root->GetComponentTransform();
+		OutCentre = World.TransformPosition(Local.Origin);
+		OutRotation = World.GetRotation();
+		OutExtent = Local.BoxExtent * World.GetScale3D().GetAbs();
+		return true;
+	}
+
+	/** From the box centre along a flat direction to the box's side (cm): the footprint at the centre's height. */
+	float FreightBoxReach(const FQuat& Rotation, const FVector& Extent, const FVector& FlatDir)
+	{
+		const FVector LocalDir = Rotation.UnrotateVector(FlatDir);
+		float Reach = TNumericLimits<float>::Max();
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			const float Component = FMath::Abs(LocalDir[Axis]);
+			if (Component > KINDA_SMALL_NUMBER)
+			{
+				Reach = FMath::Min(Reach, Extent[Axis] / Component);
+			}
+		}
+		return Reach == TNumericLimits<float>::Max() ? 0.0f : Reach;
+	}
+
+	/** How far he is from his crate on the 14c scale: the flat gap to its box + FreightNominalHalfCm (a 0.7 m crate reads
+	 *  as before; a canoe counts from its side, not its middle). */
+	float FreightDistCm(const AActor* Crate, const FVector& Point)
+	{
+		FVector Centre;
+		FQuat Rotation;
+		FVector Extent;
+		if (!FreightBox(Crate, Centre, Rotation, Extent))
+		{
+			return Crate ? FVector::Dist2D(Point, Crate->GetActorLocation()) : 0.0f;
+		}
+		const FVector Local = Rotation.UnrotateVector(FVector(Point.X, Point.Y, Centre.Z) - Centre);
+		const FVector Clamped(FMath::Clamp(Local.X, -Extent.X, Extent.X), FMath::Clamp(Local.Y, -Extent.Y, Extent.Y),
+			FMath::Clamp(Local.Z, -Extent.Z, Extent.Z));
+		return FVector::Dist2D(Point, Centre + Rotation.RotateVector(Clamped)) + FreightNominalHalfCm;
+	}
 
 	/** A walk to the crate stuck this many times (re-paths): he gives up ("I can't get near it!"). */
 	constexpr int32 FreightGiveUpRepaths = 3;
@@ -4144,7 +4198,7 @@ void APassengerCharacter::ThinkToCrate(double Now)
 	}
 	APassengerAIController* AI = GetPassengerController();
 	const FVector Location = GetActorLocation();
-	const float Dist = FVector::Dist2D(Location, Crate->GetActorLocation());
+	const float Dist = TTMPaxFreightLocal::FreightDistCm(Crate, Location);
 	const bool bWalkEnded = AI && !AI->IsWalking() && Now >= NextRepathTime;
 	// By it: close, in the hold, with nothing (a bulkhead) between them
 	const bool bClose = Dist <= Tuning.FreightAtCrateCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= Tuning.FreightFollowCm);
@@ -4183,7 +4237,7 @@ void APassengerCharacter::ThinkAtCrate(double Now)
 	}
 	// It slid off (or he was nudged away, or out of the hold, or something is now between them): after it
 	const FVector Location = GetActorLocation();
-	if (FVector::Dist2D(Location, Crate->GetActorLocation()) > Tuning.FreightFollowCm || !TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
+	if (TTMPaxFreightLocal::FreightDistCm(Crate, Location) > Tuning.FreightFollowCm || !TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
 		|| !TTMPaxFreightLocal::FreightHasClearLine(GetWorld(), Location, Crate, this))
 	{
 		Goal = EPassengerGoal::ToCrate;
@@ -5240,7 +5294,13 @@ bool APassengerCharacter::GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& Ou
 		using namespace TTMPaxFreightLocal;
 		const UWorld* World = GetWorld();
 		const UNavigationSystemV1* Nav = World ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World) : nullptr;
-		const FVector CrateLocation = Crate->GetActorLocation();
+		FVector CrateLocation = Crate->GetActorLocation();
+		FQuat BoxRotation = FQuat::Identity;
+		FVector BoxExtent(FreightNominalHalfCm);
+		if (FreightBox(Crate, CrateLocation, BoxRotation, BoxExtent))
+		{
+			CrateLocation.Z = Crate->GetActorLocation().Z;
+		}
 		const FVector MyLocation = GetActorLocation();
 		FVector Toward = (MyLocation - CrateLocation).GetSafeNormal2D();
 		if (Toward.IsNearlyZero())
@@ -5248,12 +5308,12 @@ bool APassengerCharacter::GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& Ou
 			Toward = -TTMShipMotionBridge::GetShipAftDirection(this).GetSafeNormal2D();
 		}
 		TArray<FVector> Candidates;
-		for (const float Radius : FreightSpotRadii)
+		for (const float Margin : FreightSpotMargins)
 		{
 			for (int32 Step = 0; Step < FreightSpotAngles; ++Step)
 			{
 				const FVector Dir = Toward.RotateAngleAxis(360.0f * Step / FreightSpotAngles, FVector::UpVector);
-				Candidates.Add(CrateLocation + Dir * Radius);
+				Candidates.Add(CrateLocation + Dir * (FreightBoxReach(BoxRotation, BoxExtent, Dir) + Margin));
 			}
 		}
 		Candidates.Sort([&MyLocation](const FVector& A, const FVector& B) { return FVector::DistSquared2D(A, MyLocation) < FVector::DistSquared2D(B, MyLocation); });
