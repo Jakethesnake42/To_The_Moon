@@ -104,6 +104,12 @@ namespace TTMLaunchSeqHelpers
 	}
 }
 
+namespace TTMFieldExposureLocal
+{
+	/** EndPlay: drop this component's ease guard (defined with the field exposure code below). */
+	void FieldExposureForget(const ULaunchSequenceComponent* Sequence);
+}
+
 ULaunchSequenceComponent::ULaunchSequenceComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
@@ -159,6 +165,7 @@ void ULaunchSequenceComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		World->GetTimerManager().ClearTimer(FlightTickHandle);
 		World->GetTimerManager().ClearTimer(LiftoffTimerHandle);
 	}
+	TTMFieldExposureLocal::FieldExposureForget(this);
 
 	if (UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr)
 	{
@@ -2004,6 +2011,11 @@ namespace TTMFieldExposureLocal
 				FieldExposureEasing.Remove(Sequence);
 			}
 		}));
+	}
+
+	void FieldExposureForget(const ULaunchSequenceComponent* Sequence)
+	{
+		FieldExposureEasing.Remove(Sequence);
 	}
 
 	/** Every machine, from the replicated exterior: start (or snap) the field volume's weight toward its target. */
