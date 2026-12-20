@@ -18,6 +18,10 @@
 // Cases: a (C-04 by the inner door before launch: the launch shift moves it), b (a, then C-04 at (-80,-1500) in Cruise),
 // a62 / a116 (C-04 against strapped C-01 at x -62 / -116 in Cruise), c (the hold cart unclamped in Cruise), d22 / d43 / d64 (C-03 at x 22 / 43 / 64, y -1035 in Cruise), dil (d43 with the
 // inner door left open), e (bags L-01..L-03 racked, L-04 on the floor), f (Lvl_CargoRun: C-02 loose).
+// Stage 14d oversize stand-ins (the engine cube at the item's size, mass and knobs, until the real Blueprints are placed):
+// clock / clock90 (the grandfather clock standing unstrapped on open floor through the launch, two ways round: it must
+// stand, then topple and dent; no lever), canoe /
+// canoel (the canoe loose in Cruise across the hold / along it beside strapped C-01, then the lever: out end-first).
 
 #include "CoreMinimal.h"
 
@@ -35,6 +39,8 @@
 #include "Preflight/HoldDoor.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
+#include "Engine/StaticMesh.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/OverlapResult.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -59,9 +65,21 @@ namespace LeverTestLocal
 		FVector Location = FVector::ZeroVector;
 	};
 
+	/** Stage 14d: a stand-in for an oversize item (the engine cube at the item's size, mass, centre of mass and knobs),
+	 *  spawned by the test until the real Blueprints are in the level. */
+	struct FLeverTestProxy
+	{
+		FString Kind;			// Clock or Canoe
+		FVector Location = FVector::ZeroVector;	// on the floor (the bottom centre)
+		float Yaw = 0.f;
+	};
+
 	struct FLeverTestCase
 	{
 		FString Name;
+		TArray<FLeverTestProxy> ProxiesBeforeLaunch;
+		TArray<FLeverTestProxy> ProxiesInCruise;
+		bool bShoveOnly = false;	// no lever: judge the proxies in Cruise (the launch shove)
 		FString RunType = TEXT("Mixed");
 		TArray<FLeverTestPlace> BeforeLaunch;
 		TArray<FLeverTestPlace> InCruise;
@@ -95,6 +113,30 @@ namespace LeverTestLocal
 			Out.ToHoldBeforeLaunch.Add(TEXT("C-04"));
 			Out.BeforeLaunch.Add({ TEXT("C-04"), FVector(-80.0, -1500.0, 40.0) });
 			Out.InCruise.Add({ TEXT("C-04"), FVector(-FCString::Atod(*Lower.RightChop(1)), -1327.0, 40.0) });
+		}
+		else if (Lower == TEXT("clock") || Lower == TEXT("clock90"))
+		{
+			// Stage 14d: the grandfather clock standing unstrapped on open floor through the launch: it must stand, then
+			// topple and dent. clock: its 36 cm depth along the hold, clock90: turned (its 44 cm width along the hold)
+			Out.bShoveOnly = true;
+			Out.ProxiesBeforeLaunch.Add({ TEXT("Clock"), FVector(0.0, -1900.0, 40.0),
+				Lower == TEXT("clock90") ? 90.f : 0.f });
+		}
+		else if (Lower == TEXT("canoe") || Lower == TEXT("canoel"))
+		{
+			// Stage 14d: the canoe loose in the hold in Cruise, then the lever: it must turn end-first for the 178 cm
+			// doorway and go. canoe: lying across the hold, canoel: along it beside strapped C-01
+			if (Lower == TEXT("canoe"))
+			{
+				// C-03 out of its way, by the door (the launch shift can leave it just ahead of the canoe, against the bench at
+				// (100,-900): the canoe then has no room to turn and the two jam)
+				Out.InCruise.Add({ TEXT("C-03"), FVector(0.0, -650.0, 40.0) });
+				Out.ProxiesInCruise.Add({ TEXT("Canoe"), FVector(0.0, -1150.0, 40.0), 0.f });
+			}
+			else
+			{
+				Out.ProxiesInCruise.Add({ TEXT("Canoe"), FVector(10.0, -1300.0, 40.0), 90.f });
+			}
 		}
 		else if (Lower == TEXT("c"))
 		{
@@ -163,10 +205,97 @@ namespace LeverTestLocal
 		UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST place %s at %s"), *Place.Id, *Place.Location.ToCompactString());
 	}
 
+	/** Stage 14d: spawns a proxy (see FLeverTestProxy). Server. Returns the crate, or null. */
+	template <typename TValue, typename TProperty>
+	void LeverTestSetProperty(UObject* Object, const TCHAR* Name, const TValue& Value)
+	{
+		if (TProperty* Property = FindFProperty<TProperty>(Object->GetClass(), Name))
+		{
+			Property->SetPropertyValue_InContainer(Object, Value);
+		}
+		else
+		{
+			UE_LOG(LogCargoPhysics, Warning, TEXT("LEVERTEST proxy: no property %s"), Name);
+		}
+	}
+
+	ACargoCrate* LeverTestSpawnProxy(UWorld* World, const FLeverTestProxy& Proxy)
+	{
+		UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+		if (!World || !Cube)
+		{
+			UE_LOG(LogCargoPhysics, Warning, TEXT("LEVERTEST proxy: no world or no engine cube"));
+			return nullptr;
+		}
+		// The Docs/MixedRuns_Plan.md sizes; the item values editor-operator sets on the real Blueprints
+		const bool bClock = Proxy.Kind.StartsWith(TEXT("Clock"));
+		// The clock is two boxes like its mesh's two UCX hulls (trunk 44 x 36 x 145, hood 50 x 40 x 55 on top): one box
+		// toppling onto the floor reports one contact point per shape pair, at the pivot edge, and never dents (14d)
+		const FVector Size = bClock ? FVector(44.0, 36.0, 145.0) : FVector(300.0, 80.0, 40.0);
+		const FVector HoodSize(50.0, 40.0, 55.0);
+		const float Mass = bClock ? 70.f : 35.f;
+		const float Threshold = bClock ? 350.f : 450.f;
+		// The cube's pivot is its middle: the clock's centre of mass 125 cm up is 25 cm above the middle, in unscaled cube cm
+		const FVector Com = bClock ? FVector(0.0, 0.0, (125.0 - Size.Z * 0.5) * 100.0 / Size.Z) : FVector::ZeroVector;
+		const FVector BottomCentre = Proxy.Location + FVector(0.0, 0.0, 2.0);
+		const FTransform Transform(FRotator(0.f, Proxy.Yaw, 0.f), Proxy.Location + FVector(0.0, 0.0, Size.Z * 0.5 + 2.0), Size / 100.0);
+		ACargoCrate* Crate = World->SpawnActorDeferred<ACargoCrate>(ACargoCrate::StaticClass(), Transform, nullptr, nullptr,
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!Crate)
+		{
+			return nullptr;
+		}
+		if (UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Crate->GetRootComponent()))
+		{
+			Mesh->SetStaticMesh(Cube);
+			if (bClock)
+			{
+				// Welded into the crate's one body (components are registered before FinishSpawning; BeginPlay then puts
+				// the mass and the centre of mass on the welded body)
+				UStaticMeshComponent* Hood = NewObject<UStaticMeshComponent>(Crate, TEXT("ProxyHood"));
+				Hood->SetStaticMesh(Cube);
+				Hood->SetCollisionProfileName(Mesh->GetCollisionProfileName());
+				Hood->SetWorldTransform(FTransform(Transform.GetRotation(), BottomCentre + FVector(0.0, 0.0, Size.Z + HoodSize.Z * 0.5), HoodSize / 100.0));
+				Crate->AddInstanceComponent(Hood);
+				Hood->RegisterComponent();
+				Hood->AttachToComponent(Mesh, FAttachmentTransformRules(EAttachmentRule::KeepWorld, true));
+			}
+		}
+		LeverTestSetProperty<float, FFloatProperty>(Crate, TEXT("MassKg"), Mass);
+		LeverTestSetProperty<float, FFloatProperty>(Crate, TEXT("HardImpactThresholdOverrideCmS"), Threshold);
+		LeverTestSetProperty<bool, FBoolProperty>(Crate, TEXT("bOverrideCenterOfMass"), bClock);
+		LeverTestSetProperty<bool, FBoolProperty>(Crate, TEXT("bDentWhenToppled"), bClock);
+		LeverTestSetProperty<float, FFloatProperty>(Crate, TEXT("StrapAlongHoldMaxDeg"), bClock ? 0.f : 30.f);
+		if (FStructProperty* ComProperty = FindFProperty<FStructProperty>(ACargoCrate::StaticClass(), TEXT("CenterOfMassCm")))
+		{
+			*ComProperty->ContainerPtrToValuePtr<FVector>(Crate) = Com;
+		}
+		Crate->FinishSpawning(Transform);
+		if (!bClock)
+		{
+			// The jettison pulls cargo only: a cargo item that is on no manifest
+			UCargoItemComponent* Item = NewObject<UCargoItemComponent>(Crate, TEXT("ProxyCargoItem"));
+			Item->bCountsOnManifest = false;
+			Item->ManifestId = FName(*FString::Printf(TEXT("P-%s"), *Proxy.Kind));
+			Crate->AddInstanceComponent(Item);
+			Item->RegisterComponent();
+		}
+		UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST proxy %s at %s yaw %.0f: %.0f x %.0f x %.0f cm, %.0f kg, dent %.0f cm/s"),
+			*Proxy.Kind, *Proxy.Location.ToCompactString(), Proxy.Yaw, Size.X, Size.Y, Size.Z, Mass, Threshold);
+		return Crate;
+	}
+
+	/** Degrees from upright (the body's +Z from world up). */
+	double LeverTestTiltDeg(const AActor* Actor)
+	{
+		return Actor ? FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Actor->GetActorUpVector().Z, -1.0, 1.0))) : 0.0;
+	}
+
 	struct FLeverTestTracked
 	{
 		TWeakObjectPtr<AActor> Actor;
 		FString Id;
+		bool bProxy = false;	// on no manifest: OUT is its centre 150 cm past the door plane
 		double OutAt = -1.0;
 		double PlaneAt = -1.0;	// its centre of mass crossed the door plane (the OUT time waits for the game's own check)
 		FVector Start = FVector::ZeroVector;
@@ -227,6 +356,104 @@ namespace LeverTestLocal
 		bool bFinished = false;
 		FString StrapId;
 		FString LooseId;
+
+		/** Stage 14d: the proxies of this case and what happened to them. */
+		struct FProxyWatch
+		{
+			TWeakObjectPtr<ACargoCrate> Crate;
+			FString Kind;
+			double StandingTilt = -1.0;	// tilt just before the launch
+			double MaxTilt = 0.0;
+			double ToppledAt = -1.0;	// game s after LaunchNow, tilt over 60
+			int32 TiltMarks = 0;		// how many of the 10 / 30 / 60 / 85 degree marks it has passed (logged)
+			int32 Dents = 0;
+			float FirstDentCmS = 0.f;
+		};
+		TArray<FProxyWatch> Proxies;
+		double LaunchedAt = -1.0;
+
+		void SpawnProxies(UWorld* InWorld, const TArray<FLeverTestProxy>& List)
+		{
+			for (const FLeverTestProxy& Proxy : List)
+			{
+				ACargoCrate* Crate = LeverTestSpawnProxy(InWorld, Proxy);
+				if (!Crate)
+				{
+					continue;
+				}
+				const int32 Index = Proxies.Num();
+				FProxyWatch& Watch = Proxies.AddDefaulted_GetRef();
+				Watch.Crate = Crate;
+				Watch.Kind = Proxy.Kind;
+				// The tie-down's pose rule as it stands (the canoe: StrapAlongHoldMaxDeg 30)
+				const AShipInteriorVolume* PoseShip = AShipInteriorVolume::Get(InWorld);
+				FText PoseReason;
+				const bool bPoseOk = Crate->CanStrapInPose(PoseShip ? PoseShip->GetAftDirection() : FVector::ZeroVector, PoseReason);
+				UE_LOG(LogCargoPhysics, Display, TEXT("LEVERTEST proxy %s strap pose at yaw %.0f: %s"), *Proxy.Kind, Proxy.Yaw,
+					bPoseOk ? TEXT("strappable") : *PoseReason.ToString());
+				Crate->OnHardImpact.AddLambda([this, Index](ACargoCrate*, float Speed)
+				{
+					if (Proxies.IsValidIndex(Index))
+					{
+						FProxyWatch& Hit = Proxies[Index];
+						if (Hit.Dents++ == 0)
+						{
+							Hit.FirstDentCmS = Speed;
+						}
+						UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST proxy %s dent at %.0f cm/s"), *Hit.Kind, Speed);
+					}
+				});
+			}
+		}
+
+		void UpdateProxyTilts(double Now)
+		{
+			for (FProxyWatch& Watch : Proxies)
+			{
+				const double Tilt = LeverTestTiltDeg(Watch.Crate.Get());
+				Watch.MaxTilt = FMath::Max(Watch.MaxTilt, Tilt);
+				static const double Marks[4] = { 10.0, 30.0, 60.0, 85.0 };
+				while (Watch.TiltMarks < 4 && Tilt >= Marks[Watch.TiltMarks] && LaunchedAt >= 0.0)
+				{
+					const ACargoCrate* Tilting = Watch.Crate.Get();
+					const UPrimitiveComponent* TiltBody = Tilting ? Cast<UPrimitiveComponent>(Tilting->GetRootComponent()) : nullptr;
+					UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST proxy %s tilt %.0f deg at %.2f s after LaunchNow (spin %.0f deg/s, speed %.0f cm/s)"),
+						*Watch.Kind, Marks[Watch.TiltMarks], Now - LaunchedAt, TiltBody ? TiltBody->GetPhysicsAngularVelocityInDegrees().Size() : 0.0,
+						TiltBody ? TiltBody->GetPhysicsLinearVelocity().Size() : 0.0);
+					++Watch.TiltMarks;
+				}
+				if (Watch.ToppledAt < 0.0 && Tilt > 60.0 && LaunchedAt >= 0.0)
+				{
+					Watch.ToppledAt = Now - LaunchedAt;
+					UE_LOG(LogCargoPhysics, Display, TEXT("LEVERTEST proxy %s toppled %.2f s after LaunchNow"), *Watch.Kind, Watch.ToppledAt);
+				}
+			}
+		}
+
+		void FinishShove(double Now)
+		{
+			bool bPass = Proxies.Num() > 0;
+			FString Detail;
+			for (const FProxyWatch& Watch : Proxies)
+			{
+				const ACargoCrate* Crate = Watch.Crate.Get();
+				const double Tilt = LeverTestTiltDeg(Crate);
+				const FVector At = Crate ? Crate->GetActorLocation() : FVector::ZeroVector;
+				// The clock must stand on its own and topple in the shove (with a dent)
+				const bool bExpectTopple = Watch.Kind == TEXT("Clock");
+				const bool bStood = Watch.StandingTilt >= 0.0 && Watch.StandingTilt < 5.0;
+				const bool bToppled = Watch.ToppledAt >= 0.0;	// past 60 degrees at some point (it may end leaning on a seat)
+				if (bExpectTopple)
+				{
+					bPass &= bStood && bToppled && Watch.Dents > 0;
+				}
+				Detail += FString::Printf(TEXT(" %s: stood %.0f deg before launch, %s (now %.0f deg, max %.0f), %d dent(s)%s, at (%.0f,%.0f)"),
+					*Watch.Kind, Watch.StandingTilt, bToppled ? *FString::Printf(TEXT("TOPPLED %.2f s after LaunchNow"), Watch.ToppledAt) : TEXT("upright"),
+					Tilt, Watch.MaxTilt, Watch.Dents, Watch.Dents > 0 ? *FString::Printf(TEXT(" (first %.0f cm/s)"), Watch.FirstDentCmS) : TEXT(""),
+					At.X, At.Y);
+			}
+			Finish(FString::Printf(TEXT("LEVERTEST %s %s%s"), *Case.Name, bPass ? TEXT("PASS") : TEXT("FAIL"), *Detail), bPass);
+		}
 
 		APlayerController* GetPC(UWorld* InWorld) const
 		{
@@ -302,6 +529,7 @@ namespace LeverTestLocal
 				FLeverTestTracked& Entry = Tracked.AddDefaulted_GetRef();
 				Entry.Actor = Actor;
 				Entry.Id = Item->ManifestId.ToString();
+				Entry.bProxy = !Item->bCountsOnManifest;
 				Entry.Start = Centre;
 				UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST tracks: %s at %s (%.0f kg)"), *Entry.Id, *Centre.ToCompactString(), Body->GetMass());
 			}
@@ -391,6 +619,7 @@ namespace LeverTestLocal
 					{
 						LeverTestPlaceItem(InWorld, Place);
 					}
+					SpawnProxies(InWorld, Case.ProxiesBeforeLaunch);
 					Exec(InWorld, TEXT("ReadyToLaunch"));
 					Next(ELeverTestStep::Launch, Now);
 				}
@@ -399,13 +628,19 @@ namespace LeverTestLocal
 				if (InStep > 2.0)
 				{
 					TeleportCrewToCabin(InWorld);
+					for (FProxyWatch& Watch : Proxies)
+					{
+						Watch.StandingTilt = LeverTestTiltDeg(Watch.Crate.Get());
+					}
 					Exec(InWorld, TEXT("CheckSign All"));
 					Exec(InWorld, TEXT("LaunchNow"));
+					LaunchedAt = Now;
 					Next(ELeverTestStep::WaitCruise, Now);
 				}
 				break;
 			case ELeverTestStep::WaitCruise:
 			{
+				UpdateProxyTilts(Now);
 				const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(InWorld);
 				if (Director && Director->GetCurrentPhase() == EMissionPhase::Cruise)
 				{
@@ -420,12 +655,18 @@ namespace LeverTestLocal
 				break;
 			}
 			case ELeverTestStep::InCruise:
-				if (InStep > 1.0)
+				UpdateProxyTilts(Now);
+				if (Case.bShoveOnly && InStep > 2.0)
+				{
+					FinishShove(Now);
+				}
+				else if (!Case.bShoveOnly && InStep > 1.0)
 				{
 					for (const FLeverTestPlace& Place : Case.InCruise)
 					{
 						LeverTestPlaceItem(InWorld, Place);
 					}
+					SpawnProxies(InWorld, Case.ProxiesInCruise);
 					if (Case.bUnclampCart)
 					{
 						for (TActorIterator<ACartBay> It(InWorld); It; ++It)
@@ -535,7 +776,22 @@ namespace LeverTestLocal
 					if (FVector::DotProduct(Com - DoorPlanePoint, DoorOutward) > 0.0)
 					{
 						Entry.PlaneAt = Since;
-						UE_LOG(LogCargoPhysics, Display, TEXT("LEVERTEST_BODY %s %s PLANE %.2f s"), *Case.Name, *Entry.Id, Since);
+						// The heading against the way out (0 = its local X along it: the canoe end-first)
+						const double Across = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(
+							FMath::Abs(FVector::DotProduct(Actor->GetActorForwardVector().GetSafeNormal2D(), DoorOutward)), 0.0, 1.0)));
+						UE_LOG(LogCargoPhysics, Display, TEXT("LEVERTEST_BODY %s %s PLANE %.2f s, its X %.0f deg off the way out"), *Case.Name,
+							*Entry.Id, Since, Across);
+					}
+				}
+				if (Entry.bProxy && !DoorOutward.IsNearlyZero())
+				{
+					const UPrimitiveComponent* ProxyBody = LeverTestBody(Actor);
+					const FVector ProxyAt = ProxyBody ? ProxyBody->GetCenterOfMass() : Actor->GetActorLocation();
+					if (FVector::DotProduct(ProxyAt - DoorPlanePoint, DoorOutward) > 150.0)
+					{
+						Entry.OutAt = Since;
+						UE_LOG(LogCargoPhysics, Display, TEXT("LEVERTEST_BODY %s %s OUT %.2f s (proxy: 150 cm past the door plane)"), *Case.Name, *Entry.Id, Since);
+						continue;
 					}
 				}
 				if (bTrace)
@@ -637,7 +893,7 @@ namespace LeverTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GLeverTestCommand(
 		TEXT("ttm.LeverTest"),
-		TEXT("Headless lever (jettison) test on the server: ttm.LeverTest <a|b|c|d22|d43|d64|dil|e|f> [quit]. Logs LEVERTEST lines."),
+		TEXT("Headless lever (jettison) test on the server: ttm.LeverTest <a|a62|a116|b|c|d22|d43|d64|dil|e|f|clock|clock90|canoe|canoel> [quit]. Logs LEVERTEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LeverTestCommand));
 }
 

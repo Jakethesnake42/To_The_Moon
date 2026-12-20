@@ -33,6 +33,11 @@ namespace CargoCrateLocal
 		TEXT("impact (dent) thresholds. 0 = only hard impacts are logged (default)."),
 		ECVF_Default);
 
+
+	/** bDentWhenToppled: standing means its up axis within 20 degrees of vertical; fallen over means past 60 degrees. */
+	constexpr double CargoCrateToppleArmUpZ = 0.94;
+	constexpr double CargoCrateToppleFallenUpZ = 0.5;
+
 	/** Debug log floor for cargo.Crate.ImpactDebug (cm/s). */
 	constexpr float CargoCrateImpactDebugMinCmS = 100.f;
 
@@ -137,12 +142,89 @@ void ACargoCrate::ApplyPhysicsSettings()
 	CrateMesh->CanCharacterStepUpOn = ECB_No;
 }
 
+void ACargoCrate::ApplyCenterOfMass()
+{
+	if (!bOverrideCenterOfMass || !CrateMesh || !CrateMesh->BodyInstance.IsValidBodyInstance())
+	{
+		return;
+	}
+	// COMNudge moves the shapes' own centre in the mesh's unscaled space (the engine scales it with the component):
+	// measure where it is now, take off the nudge already in, and nudge from there to the target
+	const FTransform& Transform = CrateMesh->GetComponentTransform();
+	const FVector Scale = Transform.GetScale3D();
+	const FVector NowLocal = Transform.GetRotation().UnrotateVector(CrateMesh->GetCenterOfMass() - Transform.GetLocation());
+	const FVector ShapesLocal = NowLocal - FVector(CrateMesh->BodyInstance.COMNudge) * Scale;
+	const FVector TargetLocal = CenterOfMassCm * Scale;
+	FVector Nudge = (TargetLocal - ShapesLocal) / Scale.ComponentMax(FVector(UE_KINDA_SMALL_NUMBER));
+	CrateMesh->SetCenterOfMass(Nudge);
+	FVector AfterLocal = Transform.GetRotation().UnrotateVector(CrateMesh->GetCenterOfMass() - Transform.GetLocation());
+	// The engine's nudge space is not always the scaled mesh space (welded shapes: about unscaled), but it is linear per
+	// axis: correct by the measured gain once
+	FVector Corrected = Nudge;
+	bool bCorrect = false;
+	for (int32 Axis = 0; Axis < 3; ++Axis)
+	{
+		const double Moved = AfterLocal[Axis] - ShapesLocal[Axis];
+		if (FMath::Abs(Nudge[Axis]) > 0.1 && FMath::Abs(Moved) > 0.01 && FMath::Abs(AfterLocal[Axis] - TargetLocal[Axis]) > 0.25)
+		{
+			Corrected[Axis] = Nudge[Axis] * (TargetLocal[Axis] - ShapesLocal[Axis]) / Moved;
+			bCorrect = true;
+		}
+	}
+	if (bCorrect)
+	{
+		Nudge = Corrected;
+		CrateMesh->SetCenterOfMass(Nudge);
+		AfterLocal = Transform.GetRotation().UnrotateVector(CrateMesh->GetCenterOfMass() - Transform.GetLocation());
+	}
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s: centre of mass %s (the shapes' own %s, nudge %s)%s"), *GetName(),
+		*AfterLocal.ToCompactString(), *ShapesLocal.ToCompactString(), *Nudge.ToCompactString(),
+		FVector::Dist(AfterLocal, TargetLocal) > 1.0 ? TEXT(" NOT AT TARGET") : TEXT(""));
+}
+
+bool ACargoCrate::CanStrapInPose(const FVector& HoldAxis, FText& OutReason) const
+{
+	if (StrapAlongHoldMaxDeg <= 0.f || !CrateMesh)
+	{
+		return true;
+	}
+	// Its long side: the mesh's longest local axis (the canoe's X)
+	const FBoxSphereBounds Local = CrateMesh->CalcLocalBounds();
+	const FVector Extent = Local.BoxExtent * GetActorScale3D().GetAbs();
+	const FQuat Rotation = CrateMesh->GetComponentQuat();
+	const FVector LongAxis = Extent.X >= Extent.Y && Extent.X >= Extent.Z ? Rotation.GetAxisX()
+		: (Extent.Y >= Extent.Z ? Rotation.GetAxisY() : Rotation.GetAxisZ());
+	const FVector Flat = FVector(LongAxis.X, LongAxis.Y, 0.0);
+	const FVector Hold = FVector(HoldAxis.X, HoldAxis.Y, 0.0).GetSafeNormal();
+	// Lying: the long side within 30 degrees of level (on end it is never "along" anything)
+	const bool bLying = Flat.Size() >= FMath::Cos(FMath::DegreesToRadians(30.0));
+	const double Along = Hold.IsNearlyZero() ? 1.0 : FMath::Abs(FVector::DotProduct(Flat.GetSafeNormal(), Hold));
+	if (bLying && Along >= FMath::Cos(FMath::DegreesToRadians(StrapAlongHoldMaxDeg)))
+	{
+		return true;
+	}
+	OutReason = NSLOCTEXT("CargoCrate", "StrapAlongHold", "[Ship] Lay it along the hold to strap it.");
+	return false;
+}
+
 void ACargoCrate::BeginPlay()
 {
 	Super::BeginPlay();
 
 	ApplyPhysicsSettings();
+	ApplyCenterOfMass();
 	SpawnTransform = GetActorTransform();
+
+	// Stage 14d: a two-person lift (crate type bTwoPersonLift) needs two holders to lift, whatever it weighs (every
+	// machine: the owning client predicts its carry)
+	if (Grabbable)
+	{
+		const UCargoItemComponent* LiftItem = FindComponentByClass<UCargoItemComponent>();
+		if (LiftItem && LiftItem->CrateType && LiftItem->CrateType->bTwoPersonLift)
+		{
+			Grabbable->RequireHoldersToLift(2);
+		}
+	}
 
 	// Server: safety clamps. Clients: rest check against the server's copy (UpdateClientRestCheck).
 	SetActorTickEnabled(true);
@@ -222,6 +304,49 @@ void ACargoCrate::Tick(float DeltaSeconds)
 
 	// After the clamp: what this frame's physics step starts from (hard impacts)
 	SnapshotPreStepVelocity();
+
+	UpdateToppleDent();
+}
+
+void ACargoCrate::UpdateToppleDent()
+{
+	using namespace CargoCrateLocal;
+
+	if (!bDentWhenToppled || ActiveHardImpactThresholdCmS <= 0.f || !CrateMesh || !CrateMesh->IsSimulatingPhysics()
+		|| SecuredState.bSecured || IsHeld())
+	{
+		bToppleArmed = false;	// carried or strapped: it is never "falling over"
+		return;
+	}
+	const double UpZ = GetActorUpVector().Z;
+	if (UpZ >= CargoCrateToppleArmUpZ)
+	{
+		bToppleArmed = true;
+		return;
+	}
+	if (!bToppleArmed || UpZ >= CargoCrateToppleFallenUpZ)
+	{
+		return;
+	}
+	// It stood and now lies past 60 degrees: one dent, unless a knock on the way down already made one (cooldown) or it
+	// was just teleported or grabbed
+	bToppleArmed = false;
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (Now < HardImpactIgnoreUntil || Now - LastHardImpactTime < HardImpactCooldownSeconds)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s toppled over (already dented on the way down, or in its grace time)"), *GetName());
+		return;
+	}
+	// How hard: its top's speed (spin x height), at least the threshold
+	const float Height = 2.f * CrateMesh->Bounds.BoxExtent.Z;
+	const float TopSpeed = CrateMesh->GetPhysicsAngularVelocityInRadians().Size() * Height;
+	const float Counted = FMath::Max(TopSpeed, ActiveHardImpactThresholdCmS);
+	LastHardImpactTime = Now;
+	const UCargoItemComponent* Item = FindComponentByClass<UCargoItemComponent>();
+	const FString Label = (Item && !Item->ManifestId.IsNone()) ? FString::Printf(TEXT("%s (%s)"), *Item->ManifestId.ToString(), *GetName()) : GetName();
+	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s HARD IMPACT %.0f cm/s: toppled over (top %.0f cm/s), threshold %.0f"), *Label, Counted,
+		TopSpeed, ActiveHardImpactThresholdCmS);
+	OnHardImpact.Broadcast(this, Counted);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

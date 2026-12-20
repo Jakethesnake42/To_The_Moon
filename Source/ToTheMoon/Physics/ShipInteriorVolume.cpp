@@ -302,12 +302,17 @@ namespace ShipInteriorVolumeLocal
 			return false;
 		}
 		const FKAggregateGeom& Geom = Setup->AggGeom;
+		// Unscaled, then scaled per axis: CalcAABB with a non-uniform scale gave a 300 x 80 x 40 box (the engine cube
+		// scaled 3 x 0.8 x 0.4) as 40 x 40 x 52 (the canoe stand-in planned as a small crate, 14d)
 		const FVector Scale = Body->GetComponentTransform().GetScale3D();
-		OutBox = Geom.CalcAABB(FTransform(FQuat::Identity, FVector::ZeroVector, Scale));
-		if (!OutBox.IsValid)
+		const FBox Unscaled = Geom.CalcAABB(FTransform::Identity);
+		if (!Unscaled.IsValid)
 		{
 			return false;
 		}
+		const FVector A = Unscaled.Min * Scale;
+		const FVector B = Unscaled.Max * Scale;
+		OutBox = FBox(A.ComponentMin(B), A.ComponentMax(B));
 		if (Geom.GetElementCount() != 1)
 		{
 			return true;

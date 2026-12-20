@@ -85,6 +85,29 @@ void UGrabbableComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Stage 14d: grab points from the mesh's grip sockets (every machine: the grabber's prediction reads them too)
+	if (GrabPointSockets.Num() > 0)
+	{
+		const UPrimitiveComponent* Body = GetPhysicsBody();
+		TArray<FVector> FromSockets;
+		for (const FName Socket : GrabPointSockets)
+		{
+			if (Body && Body->DoesSocketExist(Socket))
+			{
+				// Component space: the same space as GrabPoints (TransformPosition with the body's transform)
+				FromSockets.Add(Body->GetSocketTransform(Socket, RTS_Component).GetLocation());
+			}
+			else
+			{
+				UE_LOG(LogCargoPhysics, Warning, TEXT("[Grab] %s: no socket %s on its body for a grab point"), *GetNameSafe(GetOwner()), *Socket.ToString());
+			}
+		}
+		if (FromSockets.Num() > 0)
+		{
+			GrabPoints = MoveTemp(FromSockets);
+		}
+	}
+
 	if (GetOwner() && GetOwner()->HasAuthority())
 	{
 		Holders.SetNum(GetNumGrabPoints());
@@ -154,7 +177,7 @@ float UGrabbableComponent::GetTotalLiftCapacityKg() const
 
 bool UGrabbableComponent::IsLifted() const
 {
-	return IsHeld() && CanLift(GetTotalLiftCapacityKg(), GetMassKg());
+	return IsHeld() && CanLiftWith(GetNumHolders(), GetTotalLiftCapacityKg());
 }
 
 int32 UGrabbableComponent::FindFreeGrabPoint(const FVector& NearWorld) const

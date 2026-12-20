@@ -8,6 +8,8 @@
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoManifestComponent.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Physics/CargoCrate.h"
+#include "Physics/ShipInteriorVolume.h"
 #include "Repair/ShipRepairComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -305,9 +307,12 @@ AActor* ATieDownPoint::FindStrapCandidate(FText& OutRefusal) const
 	InRange.Sort([](const FTieDownInRange& A, const FTieDownInRange& B) { return A.DistanceSquared < B.DistanceSquared; });
 
 	// The nearest crate that can be strapped; otherwise say why the nearest one can't
+	const AShipInteriorVolume* StrapShip = AShipInteriorVolume::Get(this);
+	const FVector HoldAxis = StrapShip ? StrapShip->GetAftDirection() : FVector::ZeroVector;
 	for (const FTieDownInRange& Candidate : InRange)
 	{
 		AActor* Crate = Candidate.Entry->Crate;
+		const ACargoCrate* PoseCrate = Cast<ACargoCrate>(Crate);
 		FText Reason;
 		if (FindPointStrapping(Crate))
 		{
@@ -324,6 +329,10 @@ AActor* ATieDownPoint::FindStrapCandidate(FText& OutRefusal) const
 		else if (TTMTieDownHelpers::GetTieDownCrateSpeed(Crate) > SettleSpeedCmS)
 		{
 			Reason = LOCTEXT("RefuseMoving", "[Ship] Let it settle.");
+		}
+		else if (PoseCrate && !PoseCrate->CanStrapInPose(HoldAxis, Reason))
+		{
+			// Stage 14d (physics-netcode): the canoe straps lying along the hold (Reason set)
 		}
 		else
 		{

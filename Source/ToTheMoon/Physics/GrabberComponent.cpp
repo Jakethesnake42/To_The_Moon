@@ -746,9 +746,9 @@ bool UGrabberComponent::ServerGiveToHands(UGrabbableComponent* Target)
 	{
 		Refusal = TEXT("not simulating");
 	}
-	else if (!UGrabbableComponent::CanLift(LiftCapacityKg, Target->GetMassKg()))
+	else if (!Target->CanLiftWith(1, LiftCapacityKg))
 	{
-		Refusal = TEXT("too heavy to lift alone");
+		Refusal = UGrabbableComponent::CanLift(LiftCapacityKg, Target->GetMassKg()) ? TEXT("a two-person lift") : TEXT("too heavy to lift alone");
 	}
 	else
 	{
@@ -805,8 +805,9 @@ void UGrabberComponent::ComputeCarry(const UGrabbableComponent* Grabbable, int32
 
 	const float Mass = Grabbable->GetMassKg();
 	InOut.NumHolders = static_cast<uint8>(FMath::Clamp(NumHolders, 0, 255));
-	InOut.bLifted = UGrabbableComponent::CanLift(TotalCapacityKg, Mass);
-	InOut.bBlockJump = Mass > LiftCapacityKg;
+	InOut.bLifted = Grabbable->CanLiftWith(NumHolders, TotalCapacityKg);
+	// Stage 14d: a two-person lift (the canoe, 35 kg) blocks jumping like a crate over one player's capacity
+	InOut.bBlockJump = Mass > LiftCapacityKg || Grabbable->MinHoldersToLift > 1;
 	InOut.SpeedMultiplier = InOut.bLifted
 		? FMath::Clamp(1.f - CarrySlowdownAtCapacity * Mass / FMath::Max(TotalCapacityKg, 1.f), MinLiftedSpeedMultiplier, 1.f)
 		: DragSpeedMultiplier;
@@ -1097,8 +1098,10 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 	PhysicsHandle->bSoftAngularConstraint = true;
 	PhysicsHandle->SetLinearStiffness(HoldLinearStiffness);
 	PhysicsHandle->SetLinearDamping(GrabberDampingFromRatio(HoldLinearStiffness, HoldLinearDampingRatio));
-	PhysicsHandle->SetAngularStiffness(HoldAngularStiffness);
-	PhysicsHandle->SetAngularDamping(GrabberDampingFromRatio(HoldAngularStiffness, HoldAngularDampingRatio));
+	// Stage 14d: the body's own carry feel (the tuba case wobbles: a softer, less damped angular spring)
+	const float AngularStiffness = HoldAngularStiffness * Grabbable->HoldAngularStiffnessScale;
+	PhysicsHandle->SetAngularStiffness(AngularStiffness);
+	PhysicsHandle->SetAngularDamping(GrabberDampingFromRatio(AngularStiffness, HoldAngularDampingRatio * Grabbable->HoldAngularDampingScale));
 
 	if (bAims)
 	{

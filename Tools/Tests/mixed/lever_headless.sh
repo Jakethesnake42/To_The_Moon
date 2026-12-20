@@ -2,7 +2,8 @@
 # Headless lever (jettison) test, physics-netcode: runs ttm.LeverTest (Source/ToTheMoon/Physics/LeverTest.cpp) for each
 # case in its own -game -nullrhi listen-server process (fixed 60 Hz steps, faster than real time) and prints a table.
 # The editor must be CLOSED (the build and the Editor DLLs). Usage:
-#   bash Tools/Tests/mixed/lever_headless.sh [cases...]     default: a a62 a116 b c d22 d43 d64 dil e f
+#   bash Tools/Tests/mixed/lever_headless.sh [cases...]     default: a a62 a116 b c d22 d43 d64 dil e f clock clock90 canoe
+#   (canoel, the canoe boxed in beside strapped C-01, is a measurement, not in the default set)
 #   JOBS=3  how many processes at once (default 3)
 #   OUT=<dir>  where the logs go (default Saved/LeverTest)
 #   EXEC="cmd,cmd"  console commands run before the test (cvars, for tuning experiments)
@@ -13,7 +14,7 @@ ROOT="C:/Users/Mulli/Projects/To_the_Moon"
 EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 OUT="${OUT:-$ROOT/Saved/LeverTest}"
 JOBS="${JOBS:-3}"
-CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(a a62 a116 b c d22 d43 d64 dil e f)
+CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(a a62 a116 b c d22 d43 d64 dil e f clock clock90 canoe)
 mkdir -p "$OUT"
 
 run_case() {
