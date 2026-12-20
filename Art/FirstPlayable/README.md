@@ -304,6 +304,15 @@ about 10 grey of the glass-hidden navy (grey 21 -> about 30, target at most 40),
 the glint strips Starlight white. Tuning, one value at a time: a tint visible on space -> `OpacityBase` 0.015; no glass
 read at all -> `EdgeOpacity` 0.2. Every slot on `M_Windshield_Glass` changes with it (windshield, hold portholes, the
 airlock door, helmet, bubble, tug, lounge window, vending, moon rock dome, pillbox).
+**The glints veiled space (art Review 4, second round).** In game the unlit glass still read 165,161,145 over space:
+every pane drew at `OpacityGlint`. The FBX vertex alpha was right (panes 0, glints 1), but the legacy FBX importer's
+`VertexColorImportOption` defaults to Ignore, so the meshes had no colour buffer and VertexColor read alpha 1.
+Fixes: `import_to_unreal.py` sets Replace (on the import and on each asset's import data); the build also writes the
+glint flag into the glass faces' UV0 (`glass_uv_mask` in `build_first_playable.py`: glint U 0.75, body U 0.25, V 0.5);
+the material's glint mask is min(vertex alpha, saturate((U - 0.5) x 20)), so missing colours can't veil again and old
+UVs only lose the glints. The 17 glass meshes are set `GlassVC`; `blender ... build_first_playable.py -- <out> --only
+GlassUV` re-exports just them. In the open editor: `py "<repo>/Art/FirstPlayable/fix_glass_glints.py"` rebuilds the
+material, re-imports the set and logs a `GLASSFIX` line per mesh.
 
 **`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026; superseded by the unlit glass above).** The PIE check settled it:
 with the glass shown, empty space read (55,43,22)-(60,48,26); with `SM_FlightDeck_WindshieldGlass` hidden it read

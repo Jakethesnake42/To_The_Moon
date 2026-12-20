@@ -6,8 +6,12 @@ cabin exposure and veiled everything behind it: Cruise space read (181,163,126) 
 leaks (the specular of a Surface ForwardShading translucent is not scaled by its opacity).
 
 Now: Translucent, UNLIT (no light can veil it), single-sided as before:
-    Emissive = lerp(BodyColour x BodyGlow, GlassColor, VertexColor.A) x EyeAdaptationInverse
-    Opacity  = saturate(lerp(OpacityBase, OpacityGlint, VertexColor.A) + Fresnel(exp 5) x EdgeOpacity)
+    glint    = min(VertexColor.A, saturate((TexCoord0.U - 0.5) x 20))
+    Emissive = lerp(BodyColour x BodyGlow, GlassColor, glint) x EyeAdaptationInverse
+    Opacity  = saturate(lerp(OpacityBase, OpacityGlint, glint) + Fresnel(exp 5) x EdgeOpacity)
+  The glint flag is in two places (art Review 4): vertex alpha AND UV0 (glint faces U 0.75, body U 0.25; Blender's
+  glass_uv_mask). A mesh imported without vertex colours reads alpha 1 and the UVs still decide; a mesh with the old UVs
+  (all 0.5) shows no glints, never a veil.
   BodyColour Earth Sky (linear 0.2705, 0.5906, 0.7913) x BodyGlow 0.15 at OpacityBase 0.03: a faint cool tint (about
   +0.004 linear over black space; the bright field loses 3%). GlassColor Starlight at OpacityGlint 0.30 on the glint
   strips (vertex alpha 1) and EdgeOpacity 0.10 toward grazing angles: the hint that says "glass". The exposure
@@ -78,6 +82,14 @@ def build_windshield_glass(log=None):
     lc = node(unreal.MaterialExpressionLinearInterpolate, -600, -150)
     eai = node(unreal.MaterialExpressionEyeAdaptationInverse, -600, 0)
     em = node(unreal.MaterialExpressionMultiply, -400, -100)
+    tc = node(unreal.MaterialExpressionTextureCoordinate, -1400, 280)
+    tu = node(unreal.MaterialExpressionComponentMask, -1300, 280, r=True, g=False, b=False, a=False)
+    half = node(unreal.MaterialExpressionConstant, -1300, 360, r=0.5)
+    tsub = node(unreal.MaterialExpressionSubtract, -1200, 300)
+    k20 = node(unreal.MaterialExpressionConstant, -1200, 380, r=20.0)
+    tmul = node(unreal.MaterialExpressionMultiply, -1100, 300)
+    tsat = node(unreal.MaterialExpressionSaturate, -1000, 300)
+    gmin = node(unreal.MaterialExpressionMin, -850, 250)
     o0 = sp('OpacityBase', -1000, 320)
     o1 = sp('OpacityGlint', -1000, 400)
     lo = node(unreal.MaterialExpressionLinearInterpolate, -700, 340)
@@ -86,9 +98,11 @@ def build_windshield_glass(log=None):
     fm = node(unreal.MaterialExpressionMultiply, -700, 520)
     ad = node(unreal.MaterialExpressionAdd, -500, 420)
     sat = node(unreal.MaterialExpressionSaturate, -350, 420)
-    for a, ao, b, bi in ((body, '', bm, 'A'), (glow, '', bm, 'B'), (bm, '', lc, 'A'), (glint, '', lc, 'B'), (vc, 'A', lc, 'Alpha'),
+    for a, ao, b, bi in ((body, '', bm, 'A'), (glow, '', bm, 'B'), (bm, '', lc, 'A'), (glint, '', lc, 'B'), (gmin, '', lc, 'Alpha'),
+                         (tc, '', tu, ''), (tu, '', tsub, 'A'), (half, '', tsub, 'B'), (tsub, '', tmul, 'A'), (k20, '', tmul, 'B'),
+                         (tmul, '', tsat, ''), (vc, 'A', gmin, 'A'), (tsat, '', gmin, 'B'),
                          (lc, '', em, 'A'), (eai, '', em, 'B'),
-                         (o0, '', lo, 'A'), (o1, '', lo, 'B'), (vc, 'A', lo, 'Alpha'),
+                         (o0, '', lo, 'A'), (o1, '', lo, 'B'), (gmin, '', lo, 'Alpha'),
                          (fr, '', fm, 'A'), (eo, '', fm, 'B'), (lo, '', ad, 'A'), (fm, '', ad, 'B'), (ad, '', sat, '')):
         link(a, ao, b, bi)
     if not mel.connect_material_property(em, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):

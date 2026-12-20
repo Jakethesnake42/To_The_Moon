@@ -393,6 +393,13 @@ SETS = {
                    'SM_ShipExt_GearNose', 'SM_ShipExt_GearMain', 'SM_ShipExt_GearWheel', 'SM_ShipExt_GearWheel_Whitewall'],
     # Earth launch E5 (EarthLaunch_DomeTerminal_Brief, build_earthsky.py): the cloud puffs, the punch shell, the Origin
     # Earth and its cloud sea (M_Planet_Unlit MIs, below). Existing palette cells only. All new packages, no collision
+    # Art Review 4 (20 Dec 2026): every mesh with an M_Windshield_Glass slot, re-imported with vertex colours (Replace)
+    # and the glint mask in UV0 (build_first_playable.py glass_uv_mask). In the editor: fix_glass_glints.py
+    'GlassVC': ['SM_FlightDeck_WindshieldGlass', 'SM_Airlock_InnerDoor_Leaf', 'SM_Suit_Helmet', 'SM_SuitLocker_Suit',
+                'SM_Ship_HoldSegment', 'SM_Ship_BulkheadA', 'SM_Ship_CabinSegment', 'SM_Ship_CabinSegment_Twin',
+                'SM_CockpitDoor_Leaf', 'SM_Pillbox_Bubble', 'SM_Lounge_WindowGlass', 'SM_Lounge_Vending_Fizz',
+                'SM_Lounge_Vending_Snax', 'SM_Lounge_Vending_Sundae', 'SM_Lounge_MoonRock', 'SM_Float_Bubble',
+                'SM_RecoveryTug'],
     'EarthSky': ['SM_CloudPuff_01', 'SM_CloudPuff_02', 'SM_CloudPuff_03', 'SM_CloudPuff_04', 'SM_Cloud_PunchShell',
                  'SM_Origin_Earth', 'SM_Origin_CloudSea'],
 }
@@ -1153,6 +1160,9 @@ for fn in [n + '.fbx' for n in FBX_NAMES]:
     sd.set_editor_property('one_convex_hull_per_ucx', True)
     # FBX is written in metres (UnitScaleFactor 100); without this the legacy importer reads 1 m as 1 cm.
     sd.set_editor_property('convert_scene_unit', True)
+    # Keep the FBX vertex colours (the glass glints live in vertex alpha). The engine default (BaseEditorPerProject
+    # UserSettings.ini) is Ignore: no colour buffer, VertexColor reads white, every glass pane a glint (art Review 4).
+    sd.set_editor_property('vertex_color_import_option', unreal.VertexColorImportOption.REPLACE)
     tasks.append(task(f'{fbx_dir}/{fn}', MESH_DIR, ui))
     # Re-runs: the legacy factory reimports an existing mesh with the asset's stored import data, not `ui`.
     old = f'{MESH_DIR}/{fn[:-4]}'
@@ -1160,6 +1170,7 @@ for fn in [n + '.fbx' for n in FBX_NAMES]:
         aid = unreal.load_asset(old).get_editor_property('asset_import_data')
         if isinstance(aid, unreal.FbxStaticMeshImportData):
             aid.set_editor_property('convert_scene_unit', True)
+            aid.set_editor_property('vertex_color_import_option', unreal.VertexColorImportOption.REPLACE)
         if fn[:-4] in UCX_SHELL:       # before the import, so the import cooks the UCX shell (see ucx_default_flag)
             try:
                 was = ucx_default_flag(unreal.load_asset(old))

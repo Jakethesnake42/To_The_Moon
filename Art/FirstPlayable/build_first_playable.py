@@ -5807,10 +5807,40 @@ for k in range(4):
     pv_mesh(f'pv_helmet_stand{k}', [(bm_cyl(0.05, 1.0, 10), 'PanelSlate', T(VX + 0.55 * k, 0, 0.5))])
 
 
-# ================================================================ export FBX
+# ================================================================ glass glint mask in UV (art Review 4, 20 Dec 2026)
+# Unreal's legacy FBX import ignores vertex colours by default (VertexColorImportOption Ignore): the mesh then has no
+# colour buffer, VertexColor reads white, alpha 1, and every pane drew as a glint strip (a veil over space). So the
+# glint flag is also written into the glass faces' UV0: U 0.75 = glint, U 0.25 = body (V 0.5). M_Windshield_Glass
+# takes min(vertex alpha, UV mask): with the colours missing the UVs still decide; with old UVs (0.5) no glints, no veil.
+def glass_uv_mask():
+    n_assets = 0
+    for a in ASSETS.values():
+        me = a.obj.data
+        gi = {i for i, m in enumerate(me.materials) if m is not None and m.name == 'M_Windshield_Glass'}
+        if not gi or not me.uv_layers:
+            continue
+        ca = me.color_attributes.active_color
+        uv = me.uv_layers[0].data
+        cnt = [0, 0]
+        for p in me.polygons:
+            if p.material_index not in gi:
+                continue
+            g = ca is not None and ca.data[p.loop_indices[0]].color[3] > 0.5
+            cnt[g] += 1
+            for li in p.loop_indices:
+                uv[li].uv = (0.75 if g else 0.25, 0.5)
+        n_assets += 1
+        print(f'GLASS UV {a.name}: {cnt[0]} body faces, {cnt[1]} glint faces')
+    print(f'GLASS UV: {n_assets} meshes')
+
+
+glass_uv_mask()
 
 for a in ASSETS.values():
-    if ONLY and a.section != ONLY and ONLY not in getattr(a, 'also', ()):     # also: F6b sockets on F3 junk
+    if ONLY == 'GlassUV':           # re-export just the meshes with a glass slot
+        if not any(m is not None and m.name == 'M_Windshield_Glass' for m in a.obj.data.materials):
+            continue
+    elif ONLY and a.section != ONLY and ONLY not in getattr(a, 'also', ()):     # also: F6b sockets on F3 junk
         continue
     for o in scene.objects:
         o.select_set(False)
