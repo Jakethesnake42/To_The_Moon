@@ -511,6 +511,10 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     By hand it varies with the pitch: (3315, -323) after a stall, (4033, -323) after a late rotate.
   - **Gear fold, checked headless:** the leg bounds move from hull Y -199/+199 to -132/+132 (mains inward) and the nose
     from Y 0 to +47 (starboard), z -101 to -42 (up into the hull).
+  - **[Art Review 5, E6] Gear up = hidden.** No wheel wells and no gear-door meshes: once the retract reaches fully up, the
+    legs and their wheels are hidden on every machine; the moment it is under fully up (lowering, or the reset to the gate)
+    they show again. Derived from `GetGearRetract()` (the replicated mode and altitude), so a late joiner gets it too.
+    Headless: every climbing case checks all gear parts shown at the taxi's start and all hidden at the end.
   **E4 gameplay side, as built (gameplay-coder, 20 Dec 2026).** All of it is on the server unless marked.
   - **The roll consequences.** `ULaunchSequenceComponent` binds the nav's `OnTaxiEvent`. At RollStarted it resolves the gyro, the door and the cart, once (`ResolveRollConsequences`):
     - **Gyro off:** "Rough ride" fee and `SetLaunchRoughness(2)`.

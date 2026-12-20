@@ -53,6 +53,8 @@
 // checks: the roll started, lift-off on the runway, the nose under the tail-strike angle on the wheels, the gear up, the
 // top reached, the felt push in bounds; the AUTO cases also no late rotate, no stall, the climb in the band and on time.
 // drive and incursion fly the roll and the climb as the pilot (pull back at the ROTATE lamp, hold 25 deg).
+// E6 (art Review 5): every case that climbs also checks the gear's legs and wheels were all shown at the taxi's start and
+// are all hidden at the end (fully up: no wheel wells).
 // E5 (the sky): every case that climbs checks the level's sky pieces were found (the field dome, the white-out volume,
 // the punch shell) and that the white-out never fell while it ramped up to its peak at the top. launch and launchnow
 // (the cases whose exterior swaps to Space) also check: the swap came under a white-out of at least 0.8, the white had
@@ -73,7 +75,10 @@
 #include "Flight/TaxiRoute.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Containers/Ticker.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -250,6 +255,9 @@ namespace TaxiTestLocal
 		double ClimbSeenAt = -1.0;
 		float MaxRenderPitchDeg = 0.0f;
 		float MaxRenderAltitudeM = 0.0f;
+		/** E6: the gear parts (legs and wheels, by mesh) shown at the taxi's start. */
+		int32 GearPartsAtTaxi = 0;
+		int32 GearShownAtTaxi = 0;
 		// skip / launch
 		bool bSkipSent = false;
 		double SkipAt = -1.0;
@@ -384,6 +392,22 @@ namespace TaxiTestLocal
 		bool IsFastCase() const { return Case == TEXT("fast83") || Case == TEXT("fast87"); }
 		float GetFastSpeedMs() const { return Case == TEXT("fast87") ? TaxiTestFast87Ms : TaxiTestFast83Ms; }
 		bool IsLateAutoCase() const { return Case == TEXT("lateauto") || Case == TEXT("latehard") || Case == TEXT("overrun") || IsFastCase(); }
+
+		/** E6: the landing gear's legs and wheels (static mesh actors attached to the hull, by mesh): how many, and shown. */
+		static void CountGearParts(UWorld* InWorld, int32& OutParts, int32& OutShown)
+		{
+			OutParts = OutShown = 0;
+			for (TActorIterator<AStaticMeshActor> It(InWorld); It; ++It)
+			{
+				const UStaticMeshComponent* Mesh = It->GetStaticMeshComponent();
+				const UStaticMesh* Asset = Mesh ? Mesh->GetStaticMesh() : nullptr;
+				if (Asset && It->GetAttachParentActor() && Asset->GetName().StartsWith(TEXT("SM_ShipExt_Gear")))
+				{
+					++OutParts;
+					OutShown += It->IsHidden() ? 0 : 1;
+				}
+			}
+		}
 
 		bool IsLaunchPilotCase() const
 		{
@@ -724,6 +748,7 @@ namespace TaxiTestLocal
 				{
 					bSawTaxi = true;
 					TaxiStartAt = Now;
+					CountGearParts(InWorld, GearPartsAtTaxi, GearShownAtTaxi);
 					Next(ETaxiTestStep::Run, Now);
 				}
 
@@ -1011,6 +1036,16 @@ namespace TaxiTestLocal
 					bPass &= !TS.bLateRotate && TS.StallCount == 0 && Ev.Contains(TEXT("Rotated 1")) && !TS.bRollBackstop;
 				}
 			}
+			// E6: the gear shown at the gate (the taxi's start), every part hidden once up (art Review 5: no wheel wells)
+			int32 GearPartsNow = 0;
+			int32 GearShownNow = 0;
+			CountGearParts(Nav.GetWorld(), GearPartsNow, GearShownNow);
+			if (bFlewOff && GearPartsAtTaxi > 0)
+			{
+				bPass &= GearShownAtTaxi == GearPartsAtTaxi && GearPartsNow == GearPartsAtTaxi && GearShownNow == 0;
+			}
+			const FString GearLine = FString::Printf(TEXT(" | E6 gear: %d of %d parts shown at the gate, %d of %d shown now (%s)"),
+				GearShownAtTaxi, GearPartsAtTaxi, GearShownNow, GearPartsNow, *UEnum::GetValueAsString(S.Mode).RightChop(14));
 			const FString E4Line = !bFlewOff ? FString(TEXT(" | E4: no takeoff roll")) : FString::Printf(
 				TEXT(" | E4: roll %.1f s %.0f m, rotate at %.1f s, lift-off %.1f m/s with %.0f m left (late %s), nose on the wheels max %.1f deg; climb %.1f s, %.0f %% in the band, steepest %.1f deg, %d stall(s); top %.0f m (render max %.0f m, nose %.1f deg); felt max %.2f g; gear legs %d%s%s; punch over field (%.0f, %.0f) m, top over (%.0f, %.0f) m; steps: %s"),
 				TS.RollStartedAt >= 0.0 && TS.LiftOffAt >= 0.0 ? TS.LiftOffAt - TS.RollStartedAt : -1.0, TS.RolledM,
@@ -1190,7 +1225,7 @@ namespace TaxiTestLocal
 			Finish(FString::Printf(TEXT("LEVERTEST taxi%s %s %.1f s, %.0f m driven, max %.1f m/s, line max %.2f m (end %+.2f m, %+.1f deg, %.1f m along), %.3f g sideways, %.3f g braking, root error %.2f/%.2f cm, now %s%s%s"),
 				*Case, bPass ? TEXT("PASS") : TEXT("FAIL"), TaxiSeconds, St.OdometerM, St.MaxSpeedMs, St.MaxCrossM, St.LastCrossM, St.LastHeadingErrDeg,
 				St.LastAlongM, St.MaxLateralMs2 / 9.81f, St.MaxBrakeMs2 / 9.81f, MaxRootErrorCm, MaxActorErrorCm, *UEnum::GetValueAsString(S.Mode).RightChop(14),
-				St.bBackstop ? TEXT(", BACKSTOP") : TEXT(""), *(Extra + E3Line + E4Line + E5Line)), bPass);
+				St.bBackstop ? TEXT(", BACKSTOP") : TEXT(""), *(Extra + E3Line + E4Line + E5Line + GearLine)), bPass);
 		}
 	};
 

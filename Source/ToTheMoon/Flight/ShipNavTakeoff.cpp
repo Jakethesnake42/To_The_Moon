@@ -236,10 +236,24 @@ void UShipNavComponent::UpdateLandingGear(double Now)
 	}
 	AppliedGearRetract = Retract;
 	const float Sign = CVarTakeoffGearFoldSign.GetValueOnGameThread() < 0 ? -1.0f : 1.0f;
+	// E6 (art Review 5): no wheel wells, so the gear is hidden once fully up (legs and wheels; there are no door meshes),
+	// and shown again the moment it starts down or at the reset to the gate. From the retract, which every machine (and a
+	// late joiner) derives from the replicated mode and altitude: no event to miss
+	const bool bStowed = Retract >= 1.0f;
 	for (const FTakeoffGearLeg& Entry : GearLegs)
 	{
 		if (AActor* Leg = Entry.Actor.Get())
 		{
+			TArray<AActor*> Parts;
+			Leg->GetAttachedActors(Parts, true, true);
+			Parts.Add(Leg);
+			for (AActor* Part : Parts)
+			{
+				if (Part && Part->IsHidden() != bStowed)
+				{
+					Part->SetActorHiddenInGame(bStowed);
+				}
+			}
 			const FQuat Fold = FRotator(0.0f, 0.0f, Sign * Entry.FoldDeg * Retract).Quaternion();
 			Leg->SetActorRelativeRotation(Fold * Entry.RestRotation);
 			// Once fully up (or down again): where the leg's bounds sit in the hull's frame (Y toward 0 = folded inward)
