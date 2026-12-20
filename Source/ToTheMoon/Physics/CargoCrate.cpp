@@ -2,6 +2,7 @@
 
 #include "Physics/CargoCrate.h"
 #include "Physics/GrabbableComponent.h"
+#include "Physics/GrabberComponent.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "Cargo/CargoItemComponent.h"
@@ -37,6 +38,27 @@ namespace CargoCrateLocal
 	/** bDentWhenToppled: standing means its up axis within 20 degrees of vertical; fallen over means past 60 degrees. */
 	constexpr double CargoCrateToppleArmUpZ = 0.94;
 	constexpr double CargoCrateToppleFallenUpZ = 0.5;
+
+	/** After a topple (dent or not), knocks are part of it for at least CargoCrateToppleLandingMinSeconds, then until it
+	 *  settles (under 40 cm/s and 30 deg/s for 0.3 s), for at most CargoCrateToppleLandingMaxSeconds. A loose clock still
+	 *  sliding in the launch shove counts again after it. The minimum: the clock "settled" against a passenger seat 0.4 s
+	 *  after its topple and the cruise jolts knocked it on the seat again at once (472 cm/s with the x10, headless). */
+	constexpr double CargoCrateToppleLandingMinSeconds = 1.5;
+	/** A dent this soon (s) before it lies past 60 degrees is the knock that tipped it over: no second dent for the topple
+	 *  (the clock hit a seat at 491 cm/s and toppled 0.8 s later, headless at 120 Hz). */
+	constexpr double CargoCrateToppleFallSeconds = 1.0;
+	/** Tipping: its up axis this far over (cos 20 degrees). */
+	constexpr double CargoCrateToppleTippingUpZ = 0.94;
+	constexpr double CargoCrateToppleLandingMaxSeconds = 2.5;
+	constexpr float CargoCrateToppleSettledCmS = 40.f;
+	constexpr float CargoCrateToppleSettledDegS = 30.f;
+	constexpr float CargoCrateToppleSettleSeconds = 0.3f;
+	/** A long body (lying flat, its long side at least CargoCrateSmoothEdgeMinCm and this many times its short) slides
+	 *  with smooth edge collisions: the canoe's corner caught the joint between two hull floor meshes at y -800 and
+	 *  stopped dead from 250 cm/s (jettison headless tests at 120 Hz, 14d). Chaos calls it expensive, so only big ones
+	 *  (the canoe), not the tools. */
+	constexpr double CargoCrateSmoothEdgeAspect = 2.0;
+	constexpr double CargoCrateSmoothEdgeMinCm = 150.0;
 
 	/** Debug log floor for cargo.Crate.ImpactDebug (cm/s). */
 	constexpr float CargoCrateImpactDebugMinCmS = 100.f;
@@ -214,6 +236,18 @@ void ACargoCrate::BeginPlay()
 	ApplyPhysicsSettings();
 	ApplyCenterOfMass();
 	SpawnTransform = GetActorTransform();
+	if (CrateMesh)
+	{
+		const FVector Extent = CrateMesh->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, CrateMesh->GetComponentScale())).BoxExtent;
+		const double Long = FMath::Max3(Extent.X, Extent.Y, Extent.Z);
+		const double Short = FMath::Max(FMath::Min(Extent.X, Extent.Y), 1.0);
+		if (FMath::Max(Extent.X, Extent.Y) == Long && Long / Short >= CargoCrateLocal::CargoCrateSmoothEdgeAspect
+			&& Long * 2.0 >= CargoCrateLocal::CargoCrateSmoothEdgeMinCm)
+		{
+			CrateMesh->BodyInstance.SetSmoothEdgeCollisionsEnabled(true);
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s: long (%.0f x %.0f cm), smooth edge collisions on"), *GetName(), Long * 2.0, Short * 2.0);
+		}
+	}
 
 	// Stage 14d: a two-person lift (crate type bTwoPersonLift) needs two holders to lift, whatever it weighs (every
 	// machine: the owning client predicts its carry)
@@ -312,6 +346,24 @@ void ACargoCrate::UpdateToppleDent()
 {
 	using namespace CargoCrateLocal;
 
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (ToppleLandingUntil > 0.0)
+	{
+		// After a topple dent its landing (and the bounce, the roll onto its face) is the same crash: absorbed until it
+		// settles or CargoCrateToppleLandingMaxSeconds have passed (14d editor round: the clock dented again 0.67 s
+		// later, 1,136 cm/s against the floor with the launch's x10)
+		const bool bSettled = CrateMesh && CrateMesh->GetPhysicsLinearVelocity().SizeSquared() < FMath::Square(CargoCrateToppleSettledCmS)
+			&& CrateMesh->GetPhysicsAngularVelocityInDegrees().SizeSquared() < FMath::Square(CargoCrateToppleSettledDegS);
+		ToppleSettledSeconds = bSettled ? ToppleSettledSeconds + GetWorld()->GetDeltaSeconds() : 0.f;
+		const bool bSettledLongEnough = ToppleSettledSeconds >= CargoCrateToppleSettleSeconds
+			&& Now >= ToppleLandingUntil - (CargoCrateToppleLandingMaxSeconds - CargoCrateToppleLandingMinSeconds);
+		if (Now >= ToppleLandingUntil || bSettledLongEnough || IsHeld() || SecuredState.bSecured)
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s: its topple is over (%s); knocks count again"), *GetName(),
+				Now >= ToppleLandingUntil ? TEXT("time") : (bSettledLongEnough ? TEXT("settled") : TEXT("picked up or strapped")));
+			ToppleLandingUntil = -1.0;
+		}
+	}
 	if (!bDentWhenToppled || ActiveHardImpactThresholdCmS <= 0.f || !CrateMesh || !CrateMesh->IsSimulatingPhysics()
 		|| SecuredState.bSecured || IsHeld())
 	{
@@ -331,8 +383,9 @@ void ACargoCrate::UpdateToppleDent()
 	// It stood and now lies past 60 degrees: one dent, unless a knock on the way down already made one (cooldown) or it
 	// was just teleported or grabbed
 	bToppleArmed = false;
-	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
-	if (Now < HardImpactIgnoreUntil || Now - LastHardImpactTime < HardImpactCooldownSeconds)
+	ToppleLandingUntil = Now + CargoCrateToppleLandingMaxSeconds;
+	ToppleSettledSeconds = 0.f;
+	if (Now < HardImpactIgnoreUntil || Now - LastHardImpactTime < FMath::Max(static_cast<double>(HardImpactCooldownSeconds), CargoCrateToppleFallSeconds))
 	{
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s toppled over (already dented on the way down, or in its grace time)"), *GetName());
 		return;
@@ -550,6 +603,21 @@ void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, c
 		return;
 	}
 
+	// Its topple's own landing (bDentWhenToppled): one topple, one dent. Also a knock while it is already tipping (past
+	// CargoCrateToppleTippingUpZ) within CargoCrateToppleFallSeconds of a dent: the clock hit a seat at 30 degrees, then
+	// the same seat again 0.77 s later on its way down (headless, 60 Hz)
+	const UWorld* KnockWorld = GetWorld();
+	const bool bTippingAfterDent = bDentWhenToppled && GetActorUpVector().Z < CargoCrateToppleTippingUpZ && KnockWorld
+		&& KnockWorld->GetTimeSeconds() - LastHardImpactTime < CargoCrateToppleFallSeconds;
+	if (ToppleLandingUntil > 0.0 || bTippingAfterDent)
+	{
+		if (bDebug)
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s knock against %s: part of its topple, not counted"), *GetName(), *GetNameSafe(OtherActor));
+		}
+		return;
+	}
+
 	if (Now - LastHardImpactTime < HardImpactCooldownSeconds)
 	{
 		return;
@@ -614,6 +682,24 @@ void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, c
 	// Per contact point of this pair this step: closing speed along the normal at the point (spin included), plus the
 	// ship bonus on its linear part. The hardest point counts.
 	const bool bHeld = IsHeld();
+	// Held: only its own motion in the hands counts, not the walk carrying it (players never dent crates, and brushing a
+	// wall or the hanging fuel nozzle while walking with it is the player's walk; 14d editor round: the tuba dented at
+	// 572 cm/s while carried). Its swing still counts.
+	FVector CarryVelocity = FVector::ZeroVector;
+	if (bHeld && Grabbable)
+	{
+		int32 Carriers = 0;
+		for (const UGrabberComponent* Holder : Grabbable->GetHolders())
+		{
+			if (const AActor* HolderActor = Holder ? Holder->GetOwner() : nullptr)
+			{
+				CarryVelocity += HolderActor->GetVelocity();
+				++Carriers;
+			}
+		}
+		CarryVelocity = Carriers > 0 ? CarryVelocity / Carriers : FVector::ZeroVector;
+	}
+	const FVector MyLinear = PreStepLinearVelocity - CarryVelocity;
 	float Closing = 0.f;		// raw closing speed of the hardest point (for the log)
 	float LinearClosing = 0.f;	// its centre-of-mass part
 	float Scaled = 0.f;			// closing + ship bonus, the hardest point
@@ -640,7 +726,7 @@ void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, c
 			bSetDownSkipped = true;
 			continue;
 		}
-		const FVector MyPointVelocity = PreStepLinearVelocity + FVector::CrossProduct(PreStepAngularVelocityRad, Contact.ContactPosition - MyCentre);
+		const FVector MyPointVelocity = MyLinear + FVector::CrossProduct(PreStepAngularVelocityRad, Contact.ContactPosition - MyCentre);
 		const FVector OtherPointVelocity = OtherMass > 0.f
 			? OtherLinear + FVector::CrossProduct(OtherAngular, Contact.ContactPosition - OtherCentre)
 			: FVector::ZeroVector;
@@ -649,7 +735,7 @@ void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, c
 		{
 			continue;
 		}
-		const float PointLinear = -FVector::DotProduct(PreStepLinearVelocity - (OtherMass > 0.f ? OtherLinear : FVector::ZeroVector), Normal);
+		const float PointLinear = -FVector::DotProduct(MyLinear - (OtherMass > 0.f ? OtherLinear : FVector::ZeroVector), Normal);
 		const float PointScaled = PointClosing + (ShipScale - 1.f) * FMath::Clamp(PointLinear, 0.f, ScaleCap);
 		if (PointScaled > Scaled)
 		{

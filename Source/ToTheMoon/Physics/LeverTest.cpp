@@ -52,6 +52,9 @@ namespace LeverTestLocal
 {
 	/** How long after the draft starts a body may take (s): the target. */
 	constexpr double LeverTestPassSeconds = 3.0;
+	/** The clock: dents up to this long after it passes 60 degrees (s) count as its topple (the landing came 0.67 s after,
+	 *  14d editor round). */
+	constexpr double LeverTestToppleDentSeconds = 1.25;
 	/** How long the test watches after the draft starts (s); still aboard then = STUCK. */
 	constexpr double LeverTestWatchSeconds = 4.5;
 	/** Trace lines (each tracked body's position and speed) this often during the burst (s). */
@@ -72,6 +75,7 @@ namespace LeverTestLocal
 		FString Kind;			// Clock or Canoe
 		FVector Location = FVector::ZeroVector;	// on the floor (the bottom centre)
 		float Yaw = 0.f;
+		bool bReal = false;		// the level's BP_Crate_Oversize<Kind> (rolled with "Oversize <Kind>"), not a stand-in
 	};
 
 	struct FLeverTestCase
@@ -122,16 +126,45 @@ namespace LeverTestLocal
 			Out.ProxiesBeforeLaunch.Add({ TEXT("Clock"), FVector(0.0, -1900.0, 40.0),
 				Lower == TEXT("clock90") ? 90.f : 0.f });
 		}
-		else if (Lower == TEXT("canoe") || Lower == TEXT("canoel"))
+		else if (Lower == TEXT("clockr"))
+		{
+			// The real BP_Crate_OversizeClock standing unstrapped on open floor (inside the hold volume, or it is left on the
+			// dock) through the launch: one topple, one dent
+			Out.bShoveOnly = true;
+			Out.ProxiesBeforeLaunch.Add({ TEXT("Clock"), FVector(0.0, -1530.0, 40.0), 0.f, true });
+		}
+		else if (Lower == TEXT("canoedoor") || Lower == TEXT("canoedoor90") || Lower == TEXT("canoemid") || Lower == TEXT("canoeslide"))
+		{
+			// The real BP_Crate_OversizeCanoe and the lever. canoedoor / canoedoor90: across / along the doorway's mouth in
+			// Cruise (where a loose canoe ends after the launch slide, 14d editor round, fail G). canoemid: across the
+			// middle of the hold, just aft of the luggage rack. canoeslide: loose mid-hold before the launch, wherever the launch puts it.
+			// C-03 at the far end of the hold, out of the canoe's way
+			Out.InCruise.Add({ TEXT("C-03"), FVector(-120.0, -1500.0, 40.0) });
+			if (Lower == TEXT("canoeslide"))
+			{
+				Out.ProxiesBeforeLaunch.Add({ TEXT("Canoe"), FVector(0.0, -1100.0, 40.0), 0.f, true });	// clear of the rack (y > -1003)
+			}
+			else
+			{
+				// Along the mouth: its near end at y -420 (centred at -470 its end went through the shut door and the overlap
+				// shoved it 1,868 cm/s)
+				const FVector CanoeAt = Lower == TEXT("canoemid") ? FVector(0.0, -1080.0, 40.0)
+					: (Lower == TEXT("canoedoor90") ? FVector(0.0, -570.0, 40.0) : FVector(0.0, -470.0, 40.0));
+				Out.ProxiesInCruise.Add({ TEXT("Canoe"), CanoeAt, Lower == TEXT("canoedoor90") ? 90.f : 0.f, true });
+			}
+		}
+		else if (Lower == TEXT("canoe") || Lower == TEXT("canoebox") || Lower == TEXT("canoel"))
 		{
 			// Stage 14d: the canoe loose in the hold in Cruise, then the lever: it must turn end-first for the 178 cm
-			// doorway and go. canoe: lying across the hold, canoel: along it beside strapped C-01
-			if (Lower == TEXT("canoe"))
+			// doorway and go. canoe: the level's canoe lying across the hold, canoebox: the same with the box proxy,
+			// canoel: the proxy along the hold beside strapped C-01
+			if (Lower != TEXT("canoel"))
 			{
 				// C-03 out of its way, by the door (the launch shift can leave it just ahead of the canoe, against the bench at
-				// (100,-900): the canoe then has no room to turn and the two jam)
+				// (100,-900): the canoe then has no room to turn and the two jam). The box proxy's sharp corner can catch
+				// the hull's floor joint at y -800 at 120 Hz (Docs/Gotchas.md); the level's canoe doesn't.
 				Out.InCruise.Add({ TEXT("C-03"), FVector(0.0, -650.0, 40.0) });
-				Out.ProxiesInCruise.Add({ TEXT("Canoe"), FVector(0.0, -1150.0, 40.0), 0.f });
+				Out.ProxiesInCruise.Add({ TEXT("Canoe"), FVector(0.0, -1150.0, 40.0), 0.f, Lower == TEXT("canoe") });
 			}
 			else
 			{
@@ -285,6 +318,51 @@ namespace LeverTestLocal
 		return Crate;
 	}
 
+	/** The level's oversize item of this kind (rolled at the start with "Oversize <Kind>"), moved to the floor at
+	 *  Proxy.Location facing Proxy.Yaw, at rest. Server. */
+	ACargoCrate* LeverTestPlaceReal(UWorld* World, const FLeverTestProxy& Proxy, bool bSecure = false)
+	{
+		const FString Prefix = TEXT("BP_Crate_Oversize") + Proxy.Kind;
+		for (TActorIterator<ACargoCrate> It(World); It; ++It)
+		{
+			if (!It->GetClass()->GetName().StartsWith(Prefix) || It->IsHidden())
+			{
+				continue;
+			}
+			ACargoCrate* Crate = *It;
+			if (Crate->IsSecured())
+			{
+				Crate->SetSecured(false);
+			}
+			Crate->SetActorLocationAndRotation(Proxy.Location + FVector(0.0, 0.0, 2.0), FRotator(0.f, Proxy.Yaw, 0.f), false, nullptr,
+				ETeleportType::TeleportPhysics);
+			if (UPrimitiveComponent* Body = LeverTestBody(Crate); Body && Body->IsSimulatingPhysics())
+			{
+				Body->SetPhysicsLinearVelocity(FVector::ZeroVector);
+				Body->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+				Body->WakeAllRigidBodies();
+				bool bInHold = false;
+				FString Holds;
+				for (TActorIterator<AHoldVolume> HoldIt(World); HoldIt; ++HoldIt)
+				{
+					bInHold |= HoldIt->ContainsPoint(Body->GetCenterOfMass());
+					const FBox HoldBox = HoldIt->GetComponentsBoundingBox(true);
+					Holds += FString::Printf(TEXT(" %s (%.0f..%.0f, %.0f..%.0f)"), *HoldIt->GetName(), HoldBox.Min.X, HoldBox.Max.X, HoldBox.Min.Y, HoldBox.Max.Y);
+				}
+				UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST real %s (%s) at %s yaw %.0f: %.0f kg, centre of mass %s, %s a hold volume:%s"), *Proxy.Kind,
+					*Crate->GetName(), *Proxy.Location.ToCompactString(), Proxy.Yaw, Body->GetMass(), *Body->GetCenterOfMass().ToCompactString(),
+					bInHold ? TEXT("in") : TEXT("NOT in"), *Holds);
+			}
+			if (bSecure)
+			{
+				Crate->SetSecured(true);
+			}
+			return Crate;
+		}
+		UE_LOG(LogCargoPhysics, Warning, TEXT("LEVERTEST real %s: no visible %s in the level"), *Proxy.Kind, *Prefix);
+		return nullptr;
+	}
+
 	/** Degrees from upright (the body's +Z from world up). */
 	double LeverTestTiltDeg(const AActor* Actor)
 	{
@@ -368,6 +446,7 @@ namespace LeverTestLocal
 			int32 TiltMarks = 0;		// how many of the 10 / 30 / 60 / 85 degree marks it has passed (logged)
 			int32 Dents = 0;
 			float FirstDentCmS = 0.f;
+			TArray<double> DentTimes;	// world s
 		};
 		TArray<FProxyWatch> Proxies;
 		double LaunchedAt = -1.0;
@@ -376,7 +455,7 @@ namespace LeverTestLocal
 		{
 			for (const FLeverTestProxy& Proxy : List)
 			{
-				ACargoCrate* Crate = LeverTestSpawnProxy(InWorld, Proxy);
+				ACargoCrate* Crate = Proxy.bReal ? LeverTestPlaceReal(InWorld, Proxy) : LeverTestSpawnProxy(InWorld, Proxy);
 				if (!Crate)
 				{
 					continue;
@@ -396,6 +475,8 @@ namespace LeverTestLocal
 					if (Proxies.IsValidIndex(Index))
 					{
 						FProxyWatch& Hit = Proxies[Index];
+						const UWorld* HitWorld = Hit.Crate.IsValid() ? Hit.Crate->GetWorld() : nullptr;
+						Hit.DentTimes.Add(HitWorld ? HitWorld->GetTimeSeconds() : 0.0);
 						if (Hit.Dents++ == 0)
 						{
 							Hit.FirstDentCmS = Speed;
@@ -443,13 +524,23 @@ namespace LeverTestLocal
 				const bool bExpectTopple = Watch.Kind == TEXT("Clock");
 				const bool bStood = Watch.StandingTilt >= 0.0 && Watch.StandingTilt < 5.0;
 				const bool bToppled = Watch.ToppledAt >= 0.0;	// past 60 degrees at some point (it may end leaning on a seat)
+				// Its topple's dents: from a second before it passed 60 degrees (the topple dent comes at the tipping point)
+				// to LeverTestToppleDentSeconds after (the landing came 0.67 s after, 14d editor round)
+				int32 ToppleDents = 0;
+				for (const double DentAt : Watch.DentTimes)
+				{
+					const double SinceTopple = DentAt - (LaunchedAt + Watch.ToppledAt);
+					ToppleDents += bToppled && SinceTopple >= -1.0 && SinceTopple <= LeverTestToppleDentSeconds ? 1 : 0;
+				}
 				if (bExpectTopple)
 				{
-					bPass &= bStood && bToppled && Watch.Dents > 0;
+					// One topple, one dent: its landing is part of it. A knock before or after (sliding into a seat in the shove,
+					// a loose crate sliding into it as it lies there) is a dent of its own and doesn't fail the case.
+					bPass &= bStood && bToppled && ToppleDents == 1;
 				}
-				Detail += FString::Printf(TEXT(" %s: stood %.0f deg before launch, %s (now %.0f deg, max %.0f), %d dent(s)%s, at (%.0f,%.0f)"),
+				Detail += FString::Printf(TEXT(" %s: stood %.0f deg before launch, %s (now %.0f deg, max %.0f), %d dent(s)%s, %d in its topple, at (%.0f,%.0f)"),
 					*Watch.Kind, Watch.StandingTilt, bToppled ? *FString::Printf(TEXT("TOPPLED %.2f s after LaunchNow"), Watch.ToppledAt) : TEXT("upright"),
-					Tilt, Watch.MaxTilt, Watch.Dents, Watch.Dents > 0 ? *FString::Printf(TEXT(" (first %.0f cm/s)"), Watch.FirstDentCmS) : TEXT(""),
+					Tilt, Watch.MaxTilt, Watch.Dents, Watch.Dents > 0 ? *FString::Printf(TEXT(" (first %.0f cm/s)"), Watch.FirstDentCmS) : TEXT(""), ToppleDents,
 					At.X, At.Y);
 			}
 			Finish(FString::Printf(TEXT("LEVERTEST %s %s%s"), *Case.Name, bPass ? TEXT("PASS") : TEXT("FAIL"), *Detail), bPass);
@@ -583,6 +674,14 @@ namespace LeverTestLocal
 					StrapId = CrateIds.Num() > 0 ? CrateIds[0] : FString(TEXT("C-01"));
 					LooseId = CrateIds.Num() > 1 ? CrateIds[1] : FString(TEXT("C-02"));
 					UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST crates: strapped %s, loose %s"), *StrapId, *LooseId);
+					for (const FLeverTestProxy& Proxy : Case.ProxiesBeforeLaunch.Num() > 0 ? Case.ProxiesBeforeLaunch : Case.ProxiesInCruise)
+					{
+						if (Proxy.bReal)
+						{
+							Exec(InWorld, *FString::Printf(TEXT("Oversize %s"), *Proxy.Kind));
+							break;
+						}
+					}
 					TeleportCrewToCabin(InWorld);
 					Exec(InWorld, *FString::Printf(TEXT("CargoToHold %s"), *StrapId));
 					Next(ELeverTestStep::Strap, Now);
@@ -620,6 +719,14 @@ namespace LeverTestLocal
 						LeverTestPlaceItem(InWorld, Place);
 					}
 					SpawnProxies(InWorld, Case.ProxiesBeforeLaunch);
+					// A real item placed in Cruise goes up aboard (in the hold, or it is left on the dock), locked where it will start
+					for (const FLeverTestProxy& Proxy : Case.ProxiesInCruise)
+					{
+						if (Proxy.bReal)
+						{
+							LeverTestPlaceReal(InWorld, Proxy, true);
+						}
+					}
 					Exec(InWorld, TEXT("ReadyToLaunch"));
 					Next(ELeverTestStep::Launch, Now);
 				}
@@ -893,7 +1000,7 @@ namespace LeverTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GLeverTestCommand(
 		TEXT("ttm.LeverTest"),
-		TEXT("Headless lever (jettison) test on the server: ttm.LeverTest <a|a62|a116|b|c|d22|d43|d64|dil|e|f|clock|clock90|canoe|canoel> [quit]. Logs LEVERTEST lines."),
+		TEXT("Headless lever (jettison) test on the server: ttm.LeverTest <a|a62|a116|b|c|d22|d43|d64|dil|e|f|clock|clock90|clockr|canoe|canoebox|canoel|canoedoor|canoedoor90|canoemid|canoeslide> [quit]. Logs LEVERTEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LeverTestCommand));
 }
 

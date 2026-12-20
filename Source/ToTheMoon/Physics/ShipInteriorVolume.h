@@ -598,6 +598,8 @@ private:
 		/** The heading (deg) the path was planned for; the steering holds it (the footprint fits the gaps at that yaw). */
 		float PlanYaw = 0.f;
 		bool bHoldYaw = false;
+		/** A manoeuvre (cells x headings): a heading (deg, unwrapped) for each of Points; empty for one-heading paths. */
+		TArray<float> PointYaws;
 		bool bNoPath = false;
 	};
 	TMap<TWeakObjectPtr<UPrimitiveComponent>, FJettisonPath> JettisonPaths;

@@ -2,7 +2,8 @@
 # Headless lever (jettison) test, physics-netcode: runs ttm.LeverTest (Source/ToTheMoon/Physics/LeverTest.cpp) for each
 # case in its own -game -nullrhi listen-server process (fixed 60 Hz steps, faster than real time) and prints a table.
 # The editor must be CLOSED (the build and the Editor DLLs). Usage:
-#   bash Tools/Tests/mixed/lever_headless.sh [cases...]     default: a a62 a116 b c d22 d43 d64 dil e f clock clock90 canoe
+#   bash Tools/Tests/mixed/lever_headless.sh [cases...]     default: a a62 a116 b c d22 d43 d64 dil e f clock clock90 clockr
+#     canoe canoedoor canoedoor90 canoemid canoeslide carrytuba carrysmall (carry<item> runs ttm.CarryTest <item>)
 #   (canoel, the canoe boxed in beside strapped C-01, is a measurement, not in the default set)
 #   JOBS=3  how many processes at once (default 3)
 #   OUT=<dir>  where the logs go (default Saved/LeverTest)
@@ -14,17 +15,19 @@ ROOT="C:/Users/Mulli/Projects/To_the_Moon"
 EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 OUT="${OUT:-$ROOT/Saved/LeverTest}"
 JOBS="${JOBS:-3}"
-CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(a a62 a116 b c d22 d43 d64 dil e f clock clock90 canoe)
+CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(a a62 a116 b c d22 d43 d64 dil e f clock clock90 clockr canoe canoedoor canoedoor90 canoemid canoeslide carrytuba carrysmall)
 mkdir -p "$OUT"
 
 run_case() {
   local c="$1" map="/Game/Maps/Test/Lvl_PassengerRun"
   [ "$c" = "f" ] && map="/Game/Maps/Test/Lvl_CargoRun"
+  # carry<item>: the headless carry test (Source/ToTheMoon/Physics/CarryTest.cpp), same table
+  local cmd="ttm.LeverTest $c"; case "$c" in carry*) cmd="ttm.CarryTest ${c#carry}";; esac
   local log="$OUT/lever_$c.log"
   rm -f "$log"
   timeout 600 "$EXE" "$ROOT/ToTheMoon.uproject" "$map?listen" -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
     -UseFixedTimeStep -FPS="${FPS:-60}" -log -abslog="$(cygpath -w "$log" 2>/dev/null || echo "$log")" \
-    -ExecCmds="${EXEC:+$EXEC,}ttm.LeverTest $c quit" ${LOGCMDS:+-LogCmds="$LOGCMDS"} >/dev/null 2>&1
+    -ExecCmds="${EXEC:+$EXEC,}$cmd quit" ${LOGCMDS:+-LogCmds="$LOGCMDS"} >/dev/null 2>&1
   echo "$c exit $?" >> "$OUT/exits.txt"
 }
 

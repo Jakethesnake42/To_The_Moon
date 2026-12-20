@@ -100,6 +100,8 @@ namespace GrabberComponentLocal
 
 	/** Two-person lift upright drive: cap on the angular acceleration it may add (rad/s^2). */
 	constexpr float GrabberMaxUprightAccel = 200.f;
+	/** The wobble cone: the handle's drive is set again only when its share moves by this much (not every frame). */
+	constexpr float GrabberWobbleShareStep = 0.05f;
 
 	float GrabberDampingFromRatio(float Stiffness, float Ratio)
 	{
@@ -1100,8 +1102,11 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 	PhysicsHandle->SetLinearDamping(GrabberDampingFromRatio(HoldLinearStiffness, HoldLinearDampingRatio));
 	// Stage 14d: the body's own carry feel (the tuba case wobbles: a softer, less damped angular spring)
 	const float AngularStiffness = HoldAngularStiffness * Grabbable->HoldAngularStiffnessScale;
+	HandleBaseAngularStiffness = AngularStiffness;
+	HandleBaseAngularDampingRatio = FMath::Max(HoldAngularDampingRatio * Grabbable->HoldAngularDampingScale, HoldMinAngularDampingRatio);
+	HandleWobbleShare = 0.f;
 	PhysicsHandle->SetAngularStiffness(AngularStiffness);
-	PhysicsHandle->SetAngularDamping(GrabberDampingFromRatio(AngularStiffness, HoldAngularDampingRatio * Grabbable->HoldAngularDampingScale));
+	PhysicsHandle->SetAngularDamping(GrabberDampingFromRatio(AngularStiffness, HandleBaseAngularDampingRatio));
 
 	if (bAims)
 	{
@@ -1290,6 +1295,10 @@ void UGrabberComponent::UpdateHandleTarget(float DeltaTime)
 	else if (HandleMode == EHoldMode::Tether && NetState.bLifted && NetState.NumHolders >= 2)
 	{
 		ApplyUprightDrive(Grabbable, CoLiftUprightStiffness, CoLiftUprightDampingRatio);
+	}
+	else if (HandleMode == EHoldMode::Camera && !bHandleAims)
+	{
+		ApplyCarryWobbleLimit(Grabbable);
 	}
 	LimitHeldRelativeSpeed(Grabbable);
 
@@ -1498,10 +1507,39 @@ void UGrabberComponent::ApplyUprightDrive(UGrabbableComponent* Grabbable, float 
 	FVector AngularVelocity = Body->GetPhysicsAngularVelocityInRadians();
 	AngularVelocity.Z = 0.f;
 
-	const float Damping = GrabberDampingFromRatio(Stiffness, DampingRatio);
+	// Damping kept under what one frame can take (past 1/dt it would flip the spin's sign each frame: a stiff drive at 30 Hz)
+	const UWorld* World = GetWorld();
+	const float Dt = World ? World->GetDeltaSeconds() : 0.f;
+	const float Damping = FMath::Min(GrabberDampingFromRatio(Stiffness, DampingRatio), Dt > 0.f ? 0.9f / Dt : TNumericLimits<float>::Max());
 	const FVector AngularAccel = (Axis * (Stiffness * Angle) - AngularVelocity * Damping).GetClampedToMaxSize(GrabberMaxUprightAccel);
 	// Acceleration change: mass and inertia independent, like the hold spring
 	Body->AddTorqueInRadians(AngularAccel, NAME_None, true);
+}
+
+void UGrabberComponent::ApplyCarryWobbleLimit(UGrabbableComponent* Grabbable)
+{
+	using namespace GrabberComponentLocal;
+
+	const UPrimitiveComponent* Body = Grabbable ? Grabbable->GetPhysicsBody() : nullptr;
+	if (!Body || !Handle || CarryWobbleStiffness <= HandleBaseAngularStiffness)
+	{
+		return;
+	}
+	// The handle's own (implicit) angular drive stiffens in past the cone: an explicit upright torque strong enough to
+	// hold the tuba through a 180 degree turn in half a second (about 4 g at its grip) was unstable at 30 Hz, and capped
+	// it still swung to 72 degrees (headless carry test)
+	const float TiltDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Body->GetUpVector().Z, -1.0, 1.0)));
+	const float Cone = FMath::Min(CarryWobbleConeDeg, CarryWobbleLimitDeg - 1.f);
+	const float Share = FMath::SmoothStep(Cone, CarryWobbleLimitDeg, TiltDeg);
+	if (FMath::Abs(Share - HandleWobbleShare) < GrabberWobbleShareStep && !(Share == 0.f && HandleWobbleShare > 0.f) && !(Share == 1.f && HandleWobbleShare < 1.f))
+	{
+		return;
+	}
+	HandleWobbleShare = Share;
+	const float Stiffness = FMath::Lerp(HandleBaseAngularStiffness, CarryWobbleStiffness, Share);
+	const float Ratio = FMath::Lerp(HandleBaseAngularDampingRatio, FMath::Max(CarryWobbleDampingRatio, HandleBaseAngularDampingRatio), Share);
+	Handle->SetAngularStiffness(Stiffness);
+	Handle->SetAngularDamping(GrabberDampingFromRatio(Stiffness, Ratio));
 }
 
 float UGrabberComponent::GetDragFrictionCoefficient(const UPrimitiveComponent* Body)

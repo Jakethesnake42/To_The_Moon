@@ -420,6 +420,10 @@ private:
 	/** Server, every tick: bDentWhenToppled. */
 	void UpdateToppleDent();
 	bool bToppleArmed = false;
+
+	/** Server: after a topple, knocks are its landing until this world time (or it settles first); -1 = none. */
+	double ToppleLandingUntil = -1.0;
+	float ToppleSettledSeconds = 0.f;
 	void OnCrateTransformUpdated(USceneComponent* Component, EUpdateTransformFlags Flags, ETeleportType Teleport);
 
 	UFUNCTION()
