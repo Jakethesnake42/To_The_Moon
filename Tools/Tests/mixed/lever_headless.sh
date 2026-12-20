@@ -5,7 +5,8 @@
 #   bash Tools/Tests/mixed/lever_headless.sh [cases...]     default: a a62 a116 b c d22 d43 d64 dil e f clock clock90 clockr
 #     clockdoor canoe canoedoor canoedoor90 canoemid canoeslide carrytuba carrytubalean carrysmall (carry<item> runs
 #     ttm.CarryTest <item>)
-#   (canoel, the canoe boxed in beside strapped C-01, is a measurement, not in the default set)
+#   (canoel, the canoe boxed in beside strapped C-01, is a measurement, not in the default set; so is clockhit, the Heavy
+#   driven into the lying clock after the shove, until its placement has a clean run of passes)
 #   JOBS=3  how many processes at once (default 3)
 #   OUT=<dir>  where the logs go (default Saved/LeverTest)
 #   EXEC="cmd,cmd"  console commands run before the test (cvars, for tuning experiments)

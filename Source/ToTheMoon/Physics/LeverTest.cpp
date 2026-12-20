@@ -59,6 +59,17 @@ namespace LeverTestLocal
 	constexpr double LeverTestWatchSeconds = 4.5;
 	/** Trace lines (each tracked body's position and speed) this often during the burst (s). */
 	constexpr double LeverTestTraceSeconds = 0.25;
+	/** clockhit: the loose crate's speed at the lying clock (cm/s; the clock dents from 350), the gap it starts at (cm) and
+	 *  how high (cm): just off the floor, so it meets the clock still at speed (along the floor it caught a tie-down ring
+	 *  and arrived at 50 cm/s). */
+	constexpr double LeverTestHitSpeedCmS = 500.0;
+	constexpr double LeverTestHitGapCm = 20.0;
+	constexpr double LeverTestHitLiftCm = 6.0;
+	/** clockhit: the crate driven into the clock: the Heavy (a lighter body counts less on the 70 kg clock: 2 x other /
+	 *  (mine + other), so the 20 kg Fragile at 500 cm/s is under the clock's 350). */
+	const TCHAR* const LeverTestHitterId = TEXT("C-04");
+	/** clockhit: judged this long after the hit (s). */
+	constexpr double LeverTestHitWatchSeconds = 2.5;
 	/** Give up waiting for Cruise after this long (game s). */
 	constexpr double LeverTestCruiseTimeoutSeconds = 240.0;
 
@@ -84,6 +95,7 @@ namespace LeverTestLocal
 		TArray<FLeverTestProxy> ProxiesBeforeLaunch;
 		TArray<FLeverTestProxy> ProxiesInCruise;
 		bool bShoveOnly = false;	// no lever: judge the proxies in Cruise (the launch shove)
+		bool bHitAfterShove = false;	// then the loose crate driven into the lying clock (a separate hit: a second dent)
 		FString RunType = TEXT("Mixed");
 		TArray<FLeverTestPlace> BeforeLaunch;
 		TArray<FLeverTestPlace> InCruise;
@@ -132,6 +144,18 @@ namespace LeverTestLocal
 			// dock) through the launch: one topple, one dent
 			Out.bShoveOnly = true;
 			Out.ProxiesBeforeLaunch.Add({ TEXT("Clock"), FVector(0.0, -1530.0, 40.0), 0.f, true });
+		}
+		else if (Lower == TEXT("clockhit"))
+		{
+			// As clockr (one topple, one dent), then in Cruise the loose crate is driven into the lying clock at
+			// LeverTestHitSpeedCmS: something else hitting it is a separate hit, so a second dent (one shove, one dent only
+			// covers its own slide)
+			Out.bShoveOnly = true;
+			Out.bHitAfterShove = true;
+			Out.ProxiesBeforeLaunch.Add({ TEXT("Clock"), FVector(0.0, -1530.0, 40.0), 0.f, true });
+			// The hitter aboard, well aft of the clock (the launch slides both aft; it stays clear of the clock's fall)
+			Out.ToHoldBeforeLaunch.Add(LeverTestHitterId);
+			Out.BeforeLaunch.Add({ LeverTestHitterId, FVector(0.0, -700.0, 40.0) });
 		}
 		else if (Lower == TEXT("clockdoor"))
 		{
@@ -397,6 +421,7 @@ namespace LeverTestLocal
 		Launch,
 		WaitCruise,
 		InCruise,
+		Hit,
 		Seal,
 		Pull,
 		Watch,
@@ -452,11 +477,14 @@ namespace LeverTestLocal
 			double ToppledAt = -1.0;	// game s after LaunchNow, tilt over 60
 			int32 TiltMarks = 0;		// how many of the 10 / 30 / 60 / 85 degree marks it has passed (logged)
 			int32 Dents = 0;
+			int32 DentsBeforeHit = -1;	// clockhit: its dents when the crate was driven into it
 			float FirstDentCmS = 0.f;
 			TArray<double> DentTimes;	// world s
 		};
 		TArray<FProxyWatch> Proxies;
 		double LaunchedAt = -1.0;
+		TWeakObjectPtr<UPrimitiveComponent> HitBody;	// clockhit: the crate driven into the clock
+		double HitTraceAt = -1.0;
 
 		void SpawnProxies(UWorld* InWorld, const TArray<FLeverTestProxy>& List)
 		{
@@ -539,7 +567,14 @@ namespace LeverTestLocal
 					const double SinceTopple = DentAt - (LaunchedAt + Watch.ToppledAt);
 					ToppleDents += bToppled && SinceTopple >= -1.0 && SinceTopple <= LeverTestToppleDentSeconds ? 1 : 0;
 				}
-				if (bExpectTopple)
+				if (bExpectTopple && Case.bHitAfterShove)
+				{
+					// One dent in the shove, then the crate driven into it is a separate hit: exactly one more
+					bPass &= bStood && bToppled && Watch.DentsBeforeHit == 1 && Watch.Dents == 2;
+					Detail += FString::Printf(TEXT(" %d dent(s) in the shove, %d from %s driven in at %.0f cm/s;"), Watch.DentsBeforeHit,
+						Watch.Dents - FMath::Max(Watch.DentsBeforeHit, 0), LeverTestHitterId, LeverTestHitSpeedCmS);
+				}
+				else if (bExpectTopple)
 				{
 					// One topple, one dent: its landing, and its slide into fixtures on the way there or after it, are part of it
 					// (one shove, one dent). The dent may come from a fixture seconds before it falls (the door latch, 2P), so
@@ -552,6 +587,70 @@ namespace LeverTestLocal
 					At.X, At.Y);
 			}
 			Finish(FString::Printf(TEXT("LEVERTEST %s %s%s"), *Case.Name, bPass ? TEXT("PASS") : TEXT("FAIL"), *Detail), bPass);
+		}
+
+		/** clockhit: the loose crate put LeverTestHitGapCm aft of the lying clock and sent into it. False if it can't. */
+		bool StartHit(UWorld* InWorld)
+		{
+			const FProxyWatch* Clock = Proxies.FindByPredicate([](const FProxyWatch& Watch) { return Watch.Kind == TEXT("Clock") && Watch.Crate.IsValid(); });
+			AActor* Hitter = LeverTestFindItem(InWorld, LeverTestHitterId);
+			UPrimitiveComponent* HitterBody = LeverTestBody(Hitter);
+			const UPrimitiveComponent* ClockBody = Clock ? Cast<UPrimitiveComponent>(Clock->Crate->GetRootComponent()) : nullptr;
+			if (!ClockBody || !HitterBody || !HitterBody->IsSimulatingPhysics())
+			{
+				return false;
+			}
+			for (FProxyWatch& Watch : Proxies)
+			{
+				Watch.DentsBeforeHit = Watch.Dents;
+			}
+			// Unturned first (its bounds are then its own size), out of the way above the hold
+			Hitter->SetActorLocationAndRotation(FVector(0.0, -1000.0, 2000.0), FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			const FVector HitterHalf = HitterBody->Bounds.BoxExtent;
+			// Beside it, on the first side (forward, aft, port, starboard; centred, then 30 cm either way) where it is free
+			// LeverTestHitGapCm past the clock's bounds and the first thing a sweep toward the clock meets is the clock: the
+			// launch leaves the clock in different places (against the luggage rack, beside strapped C-01)
+			const FBox ClockBox = ClockBody->Bounds.GetBox();
+			const FVector Middle = ClockBox.GetCenter();
+			const FVector Sides[4] = { FVector(0.0, -1.0, 0.0), FVector(0.0, 1.0, 0.0), FVector(-1.0, 0.0, 0.0), FVector(1.0, 0.0, 0.0) };
+			FVector From = FVector::ZeroVector;
+			FVector Toward = FVector::ZeroVector;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(LeverTestHitSpot), false, Hitter);
+			const FCollisionShape HitterShape = FCollisionShape::MakeBox(HitterHalf + FVector(1.0));
+			for (int32 Candidate = 0; Candidate < 12 && Toward.IsZero(); ++Candidate)
+			{
+				const FVector& Side = Sides[Candidate / 3];
+				const double Offset = (Candidate % 3 == 0) ? 0.0 : (Candidate % 3 == 1 ? -30.0 : 30.0);
+				const FVector Across(-Side.Y, Side.X, 0.0);
+				const double Reach = FMath::Abs(Side.X) * (ClockBox.GetExtent().X + HitterHalf.X) + FMath::Abs(Side.Y) * (ClockBox.GetExtent().Y + HitterHalf.Y);
+				const double Height = 40.0 + LeverTestHitLiftCm + HitterHalf.Z;
+				const FVector Spot(Middle.X + Side.X * (Reach + LeverTestHitGapCm) + Across.X * Offset,
+					Middle.Y + Side.Y * (Reach + LeverTestHitGapCm) + Across.Y * Offset, Height);
+				const FVector Aim(Middle.X + Across.X * Offset, Middle.Y + Across.Y * Offset, Height);
+				FHitResult First;
+				if (InWorld->SweepSingleByChannel(First, Spot, Aim, FQuat::Identity, ECC_PhysicsBody, HitterShape, Params)
+					&& !First.bStartPenetrating && First.GetActor() == Clock->Crate.Get())
+				{
+					From = FVector(Spot.X, Spot.Y, 40.0 + LeverTestHitLiftCm);
+					Toward = -Side;
+				}
+			}
+			if (Toward.IsZero())
+			{
+				UE_LOG(LogCargoPhysics, Warning, TEXT("LEVERTEST hit: no free side beside the clock at %s"), *Middle.ToCompactString());
+				return false;
+			}
+			Hitter->SetActorLocationAndRotation(From, FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+			HitterBody->WakeAllRigidBodies();
+			HitterBody->SetPhysicsLinearVelocity(FVector::ZeroVector);
+			HitterBody->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+			HitterBody->SetPhysicsLinearVelocity(Toward * LeverTestHitSpeedCmS);
+			HitBody = HitterBody;
+			HitTraceAt = -1.0;
+			UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST hit: %s (%.0f kg) from %s at %.0f cm/s toward %s into the clock at %s (bounds %s), %d dent(s) so far"),
+				LeverTestHitterId, HitterBody->GetMass(), *From.ToCompactString(), LeverTestHitSpeedCmS, *Toward.ToCompactString(), *Middle.ToCompactString(),
+				*ClockBox.GetExtent().ToCompactString(), Clock->Dents);
+			return true;
 		}
 
 		APlayerController* GetPC(UWorld* InWorld) const
@@ -773,7 +872,18 @@ namespace LeverTestLocal
 				UpdateProxyTilts(Now);
 				if (Case.bShoveOnly && InStep > 2.0)
 				{
-					FinishShove(Now);
+					if (!Case.bHitAfterShove)
+					{
+						FinishShove(Now);
+					}
+					else if (StartHit(InWorld))
+					{
+						Next(ELeverTestStep::Hit, Now);
+					}
+					else
+					{
+						Finish(FString::Printf(TEXT("LEVERTEST %s FAIL no clock, or no free %s to drive into it"), *Case.Name, LeverTestHitterId), false);
+					}
 				}
 				else if (!Case.bShoveOnly && InStep > 1.0)
 				{
@@ -793,6 +903,19 @@ namespace LeverTestLocal
 					}
 					TeleportCrewToCabin(InWorld);
 					Next(ELeverTestStep::Seal, Now);
+				}
+				break;
+			case ELeverTestStep::Hit:
+				UpdateProxyTilts(Now);
+				if (const UPrimitiveComponent* Body = HitBody.Get(); Body && Now - HitTraceAt >= 0.1 && InStep < 1.0)
+				{
+					HitTraceAt = Now;
+					UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST hit trace t %.2f %s at %s v %s"), InStep, LeverTestHitterId,
+						*Body->GetComponentLocation().ToCompactString(), *Body->GetPhysicsLinearVelocity().ToCompactString());
+				}
+				if (InStep > LeverTestHitWatchSeconds)
+				{
+					FinishShove(Now);
 				}
 				break;
 			case ELeverTestStep::Seal:
@@ -914,8 +1037,8 @@ namespace LeverTestLocal
 					const UPrimitiveComponent* Body = LeverTestBody(Actor);
 					const FVector At = Body ? Body->GetCenterOfMass() : Actor->GetActorLocation();
 					const FVector Velocity = Body ? Body->GetPhysicsLinearVelocity() : FVector::ZeroVector;
-					UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST_TRACE %s %s t %.2f at (%.0f,%.0f,%.0f) v (%.0f,%.0f) yaw %.0f"), *Case.Name, *Entry.Id,
-						Since, At.X, At.Y, At.Z, Velocity.X, Velocity.Y, Actor->GetActorRotation().Yaw);
+					UE_LOG(LogCargoPhysics, Log, TEXT("LEVERTEST_TRACE %s %s t %.2f at (%.0f,%.0f,%.0f) v (%.0f,%.0f) yaw %.0f tilt %.0f"), *Case.Name, *Entry.Id,
+						Since, At.X, At.Y, At.Z, Velocity.X, Velocity.Y, Actor->GetActorRotation().Yaw, LeverTestTiltDeg(Actor));
 				}
 			}
 			if (!bAllOut && Since < LeverTestWatchSeconds)
@@ -1008,7 +1131,7 @@ namespace LeverTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GLeverTestCommand(
 		TEXT("ttm.LeverTest"),
-		TEXT("Headless lever (jettison) test on the server: ttm.LeverTest <a|a62|a116|b|c|d22|d43|d64|dil|e|f|clock|clock90|clockr|clockdoor|canoe|canoebox|canoel|canoedoor|canoedoor90|canoemid|canoeslide> [quit]. Logs LEVERTEST lines."),
+		TEXT("Headless lever (jettison) test on the server: ttm.LeverTest <a|a62|a116|b|c|d22|d43|d64|dil|e|f|clock|clock90|clockr|clockdoor|clockhit|canoe|canoebox|canoel|canoedoor|canoedoor90|canoemid|canoeslide> [quit]. Logs LEVERTEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LeverTestCommand));
 }
 

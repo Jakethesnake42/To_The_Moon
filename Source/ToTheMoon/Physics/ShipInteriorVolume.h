@@ -12,6 +12,7 @@
 class UBoxComponent;
 class UArrowComponent;
 class UPrimitiveComponent;
+class UPhysicalMaterial;
 class UCameraShakeBase;
 class APlayerController;
 
@@ -601,6 +602,11 @@ private:
 		/** A manoeuvre (cells x headings): a heading (deg, unwrapped) for each of Points; empty for one-heading paths. */
 		TArray<float> PointYaws;
 		bool bNoPath = false;
+		/** Wedged (no motion under the full pull): it slides on JettisonSlipperyMaterial until it has moved
+		 *  ShipVolumeJettisonSlipperyFreeCm from SlipperyFrom; PreviousMaterial is its own override, put back then. */
+		bool bSlippery = false;
+		FVector SlipperyFrom = FVector::ZeroVector;
+		TWeakObjectPtr<UPhysicalMaterial> PreviousMaterial;
 	};
 	TMap<TWeakObjectPtr<UPrimitiveComponent>, FJettisonPath> JettisonPaths;
 
@@ -617,6 +623,14 @@ private:
 
 	/** Server: end of a jettison burst: one summary line, paths dropped. */
 	void EndJettisonPaths(const TCHAR* Why);
+
+	/** Server: Body is wedged under the jettison pull (pinched between the hull floor and the luggage rack's base, 120 Hz):
+	 *  it slides on a nearly frictionless material until it has moved clear. SetJettisonSlippery(false) puts its own back. */
+	void SetJettisonSlippery(UPrimitiveComponent* Body, FJettisonPath& Path, bool bSlippery, const TCHAR* Why);
+
+	/** Server: the nearly frictionless material for wedged jettison bodies (made on first use). */
+	UPROPERTY(Transient)
+	TObjectPtr<UPhysicalMaterial> JettisonSlipperyMaterial;
 
 	/** Server, jettison stats for the summary line, and the per-frame plan budget (a plan is up to ~1500 overlaps). */
 	int32 JettisonPlansThisFrame = 0;
