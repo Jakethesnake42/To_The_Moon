@@ -288,7 +288,7 @@ void AShipExteriorRoot::Tick(float DeltaSeconds)
 	ApplyGateLayer(FTransform(DockedFrameRotation, ToDockedPivot), bShowDestination);
 
 	// Earth launch E1: the airfield, by the inverse of the 2D ground pose (at the gate: identity, nothing moves)
-	const FTransform Ground = ComputeGroundLayerTransform(State.GroundX, State.GroundY, State.GroundHeadingDeg);
+	const FTransform Ground = ComputeGroundLayerTransform(State.GroundX, State.GroundY, State.GroundHeadingDeg, State.AltitudeM, GetGroundLayerPitchDeg(State));
 	if (!bAppliedOnce || !Ground.Equals(LastGround, 1.e-4))
 	{
 		ApplyLayer(GroundLayer, Ground);
@@ -361,19 +361,26 @@ void AShipExteriorRoot::ApplyGateLayer(const FTransform& DockedFrame, bool bShow
 // ---------------------------------------------------------------------------------------------------------------
 // Earth launch E1: the ground layer
 
-FTransform AShipExteriorRoot::ComputeGroundLayerTransform(float GroundXM, float GroundYM, float GroundHeadingDeg) const
+FTransform AShipExteriorRoot::ComputeGroundLayerTransform(float GroundXM, float GroundYM, float GroundHeadingDeg, float AltitudeM, float PitchDeg) const
 {
-	if (GroundXM == 0.0f && GroundYM == 0.0f && GroundHeadingDeg == 0.0f)
+	if (GroundXM == 0.0f && GroundYM == 0.0f && GroundHeadingDeg == 0.0f && AltitudeM == 0.0f && PitchDeg == 0.0f)
 	{
 		return FTransform::Identity;
 	}
-	// A field point p (pivot frame, at rest) is drawn at R(-H) (p - C - T) + C: C the contact point, T the mains' move
+	// A field point p (pivot frame, at rest) is drawn at R^-1 (p - C - T) + C: C the contact point, T the mains' move (and,
+	// E4, their height), R the ship's heading and nose-up on the field (yaw H, then pitch P)
 	const FVector Contact = GroundContactPointCm;
-	const FVector Move(GroundXM * 100.0, GroundYM * 100.0, 0.0);
+	const FVector Move(GroundXM * 100.0, GroundYM * 100.0, AltitudeM * 100.0);
 	const FTransform ToContact(FQuat::Identity, -(Contact + Move));
-	const FTransform Turn(FRotator(0.0, -GroundHeadingDeg, 0.0).Quaternion());
+	const FTransform Turn(FRotator(PitchDeg, GroundHeadingDeg, 0.0).Quaternion().Inverse());
 	const FTransform Back(FQuat::Identity, Contact);
 	return ToContact * Turn * Back;
+}
+
+float AShipExteriorRoot::GetGroundLayerPitchDeg(const FShipNavNetState& State)
+{
+	const bool bPitched = State.Mode == EShipNavMode::TakeoffRoll || State.Mode == EShipNavMode::Climb || State.Mode == EShipNavMode::Ascent;
+	return bPitched ? static_cast<float>(State.Attitude.Pitch) : 0.0f;
 }
 
 FVector AShipExteriorRoot::FieldToRestWorld(const FVector2D& FieldM, float HeightCm) const

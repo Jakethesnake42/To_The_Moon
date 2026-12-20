@@ -128,6 +128,47 @@ void FShipNavTuning::Sanitize()
 	Docking.Sanitize();
 	FlyDamage.Sanitize();
 	Taxi.Sanitize();
+	Takeoff.Sanitize();
+}
+
+void FShipTakeoffTuning::Sanitize()
+{
+	using namespace TTMShipNavWire;
+	RollAccelMs2 = FMath::Max(SanitizeNavAxis(RollAccelMs2, 0.1f, 50.0f), 0.1f);
+	ThrottleSlewPerSecond = FMath::Max(SanitizeNavAxis(ThrottleSlewPerSecond, 0.05f, 10.0f), 0.05f);
+	CoastDecelMs2 = FMath::Max(SanitizeNavAxis(CoastDecelMs2, 0.1f, 20.0f), 0.1f);
+	AutoRollDelaySeconds = SanitizeNavAxis(AutoRollDelaySeconds, 0.0f, 30.0f);
+	RollWaitSeconds = FMath::Max(SanitizeNavAxis(RollWaitSeconds, 5.0f, 600.0f), 5.0f);
+	RollFeltAftG = SanitizeNavAxis(RollFeltAftG, 0.0f, 1.0f);
+	RollShakeIntensity = SanitizeNavAxis(RollShakeIntensity, 0.0f, 3.0f);
+	ClimbShakeIntensity = SanitizeNavAxis(ClimbShakeIntensity, 0.0f, 3.0f);
+	RotateSpeedMs = FMath::Max(SanitizeNavAxis(RotateSpeedMs, 10.0f, 300.0f), 10.0f);
+	RotatePitchRateDegS = FMath::Max(SanitizeNavAxis(RotatePitchRateDegS, 0.5f, 30.0f), 0.5f);
+	AutoRotatePitchRateDegS = FMath::Max(SanitizeNavAxis(AutoRotatePitchRateDegS, 0.5f, 30.0f), 0.5f);
+	GroundMaxPitchDeg = FMath::Clamp(SanitizeNavAxis(GroundMaxPitchDeg, 1.0f, 11.5f), 1.0f, 11.5f);
+	LiftOffPitchDeg = FMath::Clamp(SanitizeNavAxis(LiftOffPitchDeg, 1.0f, 11.0f), 1.0f, GroundMaxPitchDeg);
+	LateRotateRunwayM = FMath::Max(SanitizeNavAxis(LateRotateRunwayM, 50.0f, 3000.0f), 50.0f);
+	LateRotatePitchRateDegS = FMath::Max(SanitizeNavAxis(LateRotatePitchRateDegS, 1.0f, 60.0f), 1.0f);
+	LateRotateKickCmS = SanitizeNavAxis(LateRotateKickCmS, 0.0f, 400.0f);
+	ClimbBandMinDeg = FMath::Clamp(SanitizeNavAxis(ClimbBandMinDeg, 5.0f, 60.0f), 5.0f, 60.0f);
+	ClimbBandMaxDeg = FMath::Clamp(SanitizeNavAxis(ClimbBandMaxDeg, 5.0f, 60.0f), ClimbBandMinDeg, 60.0f);
+	ClimbAutoPitchDeg = FMath::Clamp(SanitizeNavAxis(ClimbAutoPitchDeg, 5.0f, 60.0f), ClimbBandMinDeg, ClimbBandMaxDeg);
+	ClimbPitchRateDegS = FMath::Max(SanitizeNavAxis(ClimbPitchRateDegS, 0.5f, 60.0f), 0.5f);
+	ClimbMinPitchDeg = FMath::Clamp(SanitizeNavAxis(ClimbMinPitchDeg, 0.0f, 30.0f), 0.0f, ClimbBandMinDeg);
+	StallMarginDeg = FMath::Max(SanitizeNavAxis(StallMarginDeg, 1.0f, 30.0f), 1.0f);
+	StallDropDegS = FMath::Max(SanitizeNavAxis(StallDropDegS, 1.0f, 60.0f), 1.0f);
+	ClimbSteepDecelMs2 = SanitizeNavAxis(ClimbSteepDecelMs2, 0.0f, 200.0f);
+	ClimbAccelMs2 = SanitizeNavAxis(ClimbAccelMs2, 0.0f, 200.0f);
+	ClimbMaxSpeedMs = FMath::Max(SanitizeNavAxis(ClimbMaxSpeedMs, 50.0f, 3000.0f), RotateSpeedMs);
+	ClimbTopAltitudeM = FMath::Max(SanitizeNavAxis(ClimbTopAltitudeM, 100.0f, 3000.0f), 100.0f);
+	ClimbPunchAltitudeM = FMath::Clamp(SanitizeNavAxis(ClimbPunchAltitudeM, 50.0f, 3000.0f), 50.0f, ClimbTopAltitudeM);
+	ClimbBackstopSeconds = FMath::Max(SanitizeNavAxis(ClimbBackstopSeconds, 5.0f, 600.0f), 5.0f);
+	ClimbFeltAftG = SanitizeNavAxis(ClimbFeltAftG, 0.0f, 1.0f);
+	FloorTiltShare = SanitizeNavAxis(FloorTiltShare, 0.0f, 1.0f);
+	MaxFloorTiltDeg = SanitizeNavAxis(MaxFloorTiltDeg, 0.0f, 30.0f);
+	GearUpStartAltitudeM = SanitizeNavAxis(GearUpStartAltitudeM, 0.0f, 1000.0f);
+	GearUpEndAltitudeM = FMath::Clamp(SanitizeNavAxis(GearUpEndAltitudeM, 1.0f, 2000.0f), GearUpStartAltitudeM + 1.0f, ClimbTopAltitudeM);
+	GearClunkJolt = SanitizeNavAxis(GearClunkJolt, 0.0f, 3.0f);
 }
 
 void FShipTaxiTuning::Sanitize()
@@ -213,6 +254,21 @@ void FShipFeltMotionTuning::Sanitize()
 FShipFeltSample ComputeShipFeltSample(const FShipNavNetState& State, const FShipNavTuning& Tuning)
 {
 	FShipFeltSample Out;
+
+	// Earth launch E4: the roll and the climb: the launch push aft (x throttle; the old Launch push on the roll) and the
+	// nose-up floor tilt (crates and bags slide aft). On AUTO too: the launch is the show.
+	if (State.Mode == EShipNavMode::TakeoffRoll || State.Mode == EShipNavMode::Climb)
+	{
+		constexpr float TakeoffGravityCmS2 = 980.0f;
+		const FShipTakeoffTuning& K = Tuning.Takeoff;
+		const float Throttle = FMath::Clamp(State.Throttle, 0.0f, 1.0f);
+		const float AftG = (State.Mode == EShipNavMode::TakeoffRoll ? K.RollFeltAftG : K.ClimbFeltAftG) * Throttle;
+		Out.PitchTiltDeg = FMath::Clamp(static_cast<float>(State.Attitude.Pitch) * K.FloorTiltShare, 0.0f, K.MaxFloorTiltDeg);
+		Out.PushShipCmS2.X = -AftG * TakeoffGravityCmS2 - TakeoffGravityCmS2 * FMath::Sin(FMath::DegreesToRadians(Out.PitchTiltDeg));
+		Out.ManoeuvreLevel = FMath::Abs(State.PitchRate) / FMath::Max(Tuning.FeltMotion.ShakeFullTurnRateDegS, 1.0f);
+		return Out;
+	}
+
 	const bool bDockApproach = State.Mode == EShipNavMode::Docking && State.DockPhase == EShipDockPhase::Approach;
 	if (State.Mode != EShipNavMode::Flight && !bDockApproach)
 	{
@@ -318,7 +374,7 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 	uint8 ModeByte = static_cast<uint8>(Mode);
 	// Earth launch E1: bit 8 = the ground block follows (any non-zero ground pose, so the field stays put after the taxi)
 	// Earth launch E3: bit 16 = a wheel is on the grass
-	uint8 Flags = (bAutopilot ? 1 : 0) | (bOnSchedule ? 2 : 0) | (bInLaneWall ? 4 : 0) | (HasGroundPose() || Mode == EShipNavMode::Taxi ? 8 : 0)
+	uint8 Flags = (bAutopilot ? 1 : 0) | (bOnSchedule ? 2 : 0) | (bInLaneWall ? 4 : 0) | (HasGroundPose() || IsGroundLaunchMode() ? 8 : 0)
 		| (bOnGrass ? 16 : 0);
 	Ar << ModeByte;
 	Ar << Flags;
@@ -326,14 +382,15 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 	Ar << SnapCount;
 	if (Ar.IsLoading())
 	{
-		Mode = ModeByte <= static_cast<uint8>(EShipNavMode::Taxi) ? static_cast<EShipNavMode>(ModeByte) : EShipNavMode::Parked;
+		Mode = ModeByte <= static_cast<uint8>(EShipNavMode::Climb) ? static_cast<EShipNavMode>(ModeByte) : EShipNavMode::Parked;
 		bAutopilot = (Flags & 1) != 0;
 		bOnSchedule = (Flags & 2) != 0;
 		bInLaneWall = (Flags & 4) != 0;
 		bOnGrass = (Flags & 16) != 0;
 	}
 
-	// Earth launch E1 ground block (11 bytes): position as full floats, heading in 0.01 deg, nose wheel and brake in bytes
+	// Earth launch E1 ground block (13 bytes): position as full floats, heading in 0.01 deg, nose wheel and brake in bytes,
+	// (E4) the altitude in 5 cm steps
 	if ((Flags & 8) != 0)
 	{
 		Ar << GroundX;
@@ -346,6 +403,7 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 		float NoseWheelUnit = NoseWheelDeg / 90.0f;
 		SerializeNavSignedByte(Ar, NoseWheelUnit);			// 0.7 deg steps
 		SerializeNavUnitByte(Ar, TaxiBrake);
+		SerializeNavU16(Ar, AltitudeM, 0.05f);				// E4: 0..3276 m
 		if (Ar.IsLoading())
 		{
 			NoseWheelDeg = NoseWheelUnit * 90.0f;
@@ -357,7 +415,7 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 	}
 	else if (Ar.IsLoading())
 	{
-		GroundX = GroundY = GroundHeadingDeg = NoseWheelDeg = TaxiBrake = 0.0f;
+		GroundX = GroundY = GroundHeadingDeg = NoseWheelDeg = TaxiBrake = AltitudeM = 0.0f;
 	}
 
 	// F7 docking block (about 20 bytes, only while docking). The back-in needs better than the 5 cm lane steps (the berth is
@@ -436,6 +494,7 @@ FShipNavNetState FShipNavNetState::Interpolate(const FShipNavNetState& A, const 
 	Out.NoseWheelDeg = FMath::Lerp(A.NoseWheelDeg, B.NoseWheelDeg, T);
 	Out.TaxiBrake = FMath::Lerp(A.TaxiBrake, B.TaxiBrake, T);
 	Out.bOnGrass = T < 0.5f ? A.bOnGrass : B.bOnGrass;
+	Out.AltitudeM = FMath::Lerp(A.AltitudeM, B.AltitudeM, T);
 	return Out;
 }
 
@@ -453,6 +512,21 @@ FShipNavNetState FShipNavNetState::Extrapolated(float Seconds) const
 	}
 
 	FShipNavNetState Out = *this;
+	if (Mode == EShipNavMode::TakeoffRoll || Mode == EShipNavMode::Climb)
+	{
+		// E4: straight down the runway (the heading is held), nose up at the pitch rate, climbing at speed x sin(pitch)
+		const float PitchRad = FMath::DegreesToRadians(static_cast<float>(Attitude.Pitch) + PitchRate * Seconds * 0.5f);
+		const float Rad = FMath::DegreesToRadians(GroundHeadingDeg);
+		Out.ServerTime += Seconds;
+		Out.GroundX += FMath::Cos(Rad) * Speed * FMath::Cos(PitchRad) * Seconds;
+		Out.GroundY += FMath::Sin(Rad) * Speed * FMath::Cos(PitchRad) * Seconds;
+		if (Mode == EShipNavMode::Climb)
+		{
+			Out.AltitudeM = AltitudeM + Speed * FMath::Sin(PitchRad) * Seconds;
+		}
+		Out.Attitude.Pitch = Attitude.Pitch + PitchRate * Seconds;
+		return Out;
+	}
 	if (Mode == EShipNavMode::Taxi)
 	{
 		// On the field: along the heading, turning at the yaw rate (the route frame does not move)

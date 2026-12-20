@@ -11,6 +11,7 @@ class USceneComponent;
 class UArrowComponent;
 class UShipNavComponent;
 class UStaticMesh;
+struct FShipNavNetState;
 
 /**
  *  "The outside moves, the ship doesn't" (Docs/ShipFlightDamage_Plan.md, "The key decision", point 2; stage F1).
@@ -77,8 +78,13 @@ public:
 	FVector GetGroundContactPointCm() const { return GroundContactPointCm; }
 
 	/** The ground layer's move (pivot frame -> pivot frame) for a ground pose (m, m, deg): the field turned and slid the
-	 *  other way about the contact point. Identity at the gate. */
-	FTransform ComputeGroundLayerTransform(float GroundXM, float GroundYM, float GroundHeadingDeg) const;
+	 *  other way about the contact point. Identity at the gate. Earth launch E4: AltitudeM lifts the mains off the field and
+	 *  PitchDeg (nose up) tips it about the contact point (the mains: the tail goes down on the rotate). */
+	FTransform ComputeGroundLayerTransform(float GroundXM, float GroundYM, float GroundHeadingDeg, float AltitudeM = 0.0f, float PitchDeg = 0.0f) const;
+
+	/** The ship's nose-up the ground layer is drawn with for this state (deg): the pitch on the roll, in the climb and in
+	 *  the ascent that follows; 0 otherwise. */
+	static float GetGroundLayerPitchDeg(const FShipNavNetState& State);
 
 	/** The last ground layer move applied this frame (for the tests and the debug draw). */
 	const FTransform& GetAppliedGroundLayerTransform() const { return LastGround; }

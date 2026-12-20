@@ -447,6 +447,48 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
 - **E4. Takeoff roll, rotate and climb.** Nav modes TakeoffRoll and Climb, the roll push (the old Launch push moved
   here), rotate, late rotate, the floor tilt, the climb band, altitude driving the Ground root, consequences re-timed.
   [physics-netcode; gameplay-coder for the consequence timing]
+
+  **E4 nav side, as built (physics-netcode, 20 Dec 2026).** Server sim in `Flight/ShipNavTakeoff.cpp`; knobs in
+  `FShipTakeoffTuning` (`FShipNavTuning::Takeoff`, per mission template).
+  - **Flow.** Taxi LinedUp -> nav `TakeoffRoll` (THROTTLE UP lamp) -> lift-off -> nav `Climb` -> `ClimbTopAltitudeM`
+    (1,500 m) -> nav `Ascent`. **[Claude, 20 Dec 2026] Ascent comes at the top of the climb**, so gameplay's takeoff
+    (exterior Space, the booster shake, the Launch timer) still fires on the first Ascent, now the moment E5's white-out
+    peaks. LaunchNow / `ServerSkipGround` from the roll or the climb goes straight to Ascent. The nav sets the launch
+    steps TakeoffRoll (throttle up), Climb (lift-off) and Punch (`ClimbPunchAltitudeM` 1,200 m, the cloud deck).
+  - **Roll.** The lever spools the engines (`ThrottleSlewPerSecond` 0.5: 2 s to full), then `RollAccelMs2` 5 x throttle;
+    idle coasts at 1.5. The nose wheel holds the runway centreline (the taxi line's end, its last heading). AUTO throws
+    the throttle up `AutoRollDelaySeconds` 1.5 after lining up; nobody does it for `RollWaitSeconds` 30 s (or the roll goes
+    nowhere for 60 s): AUTO for good.
+  - **Rotate.** ROTATE lamp at `RotateSpeedMs` 80. Pulling back (from 72 m/s) lifts the nose about the mains at up to
+    `RotatePitchRateDegS` 4 (AUTO 3), at most `GroundMaxPitchDeg` 10 on the wheels (tail strike about 12); lift-off at
+    `LiftOffPitchDeg` 7. AUTO: off about 840 m down the runway at about 92 m/s, 21 s after the throttle up.
+  - **Late rotate.** Rolling with `LateRotateRunwayM` 300 m of runway left (the centreline walked to the tarmac's end:
+    about 1,425 m from the line-up point; 1,400 without tarmac rects): AUTO takes over for good and yanks the nose up at
+    12 deg/s, one `KickAllLoose` of `LateRotateKickCmS` 120 aft-and-up (strength 1.5: throws the unbelted), camera 2.5.
+  - **Climb.** Speed + `ClimbAccelMs2` 35 x throttle to `ClimbMaxSpeedMs` 450 (scenery numbers); altitude rises at speed x
+    sin(pitch), the field slides back at speed x cos(pitch). The band `ClimbBandMinDeg` 20 to `ClimbBandMaxDeg` 30, AUTO
+    holds `ClimbAutoPitchDeg` 25 (lift-off to 1,500 m in about 12.6 s). Over 30: the speed bleeds and the cabin shudders
+    (small rattles, strength 0.3); over 36 (`StallMarginDeg` 6): the stall, the nose drops by itself at 8 deg/s until back
+    in the band. Never under 5 deg or 40 m/s; roll and yaw locked. Not at the top 40 s after lift-off: AUTO for good.
+  - **The field.** `AShipExteriorRoot::ComputeGroundLayerTransform` takes the altitude and the nose-up: the field turns
+    about the mains' contact point (the tail goes down on the rotate) and drops by the altitude. Every machine draws it
+    from the replicated state (`AltitudeM` rides in the ground block, 5 cm steps; the pitch is the attitude).
+  - **The cabin.** The push aft `RollFeltAftG` 0.35 x throttle on the roll, `ClimbFeltAftG` 0.15 in the climb, plus the
+    floor tilt (pitch x `FloorTiltShare` 0.6, at most `MaxFloorTiltDeg` 15, so 6 deg on the wheels): about 0.45 g on the
+    roll, 0.41 g in the climb, on AUTO too (crates and bags slide aft; standing passengers sway). Clients get the same
+    sample for the player drift. The volume's launch shake (jolts and camera, its own push off) runs from the throttle up,
+    renewed every 3.5 s, at `RollShakeIntensity` 0.5 / `ClimbShakeIntensity` 0.4 x `SetLaunchRoughness` (gyro off = 2);
+    the booster's shake at Ascent replaces it. Seam camera ticks on the roll speed up with the speed (at most every 0.15 s).
+  - **The gear.** The E2G_ legs on the hull (found by mesh) fold 90 degrees from `GearUpStartAltitudeM` 15 to
+    `GearUpEndAltitudeM` 70 (mains inward, nose to starboard; every machine from the altitude), up from then until the
+    mission reset. The clunk at the top: camera `GearClunkJolt` 0.6 and a 20 cm/s hop (strength 0.25).
+  - **Interface for gameplay.** `OnTaxiEvent` gains RollStarted, RotateSpeed, Rotated (1 in time, 0 late), LiftOff,
+    GearUp, Stall (1 starts, 0 ends). `SetLaunchRoughness(float)` (server; before or at RollStarted). Any side:
+    `IsGroundLaunch`, `GetAltitudeM`, `IsThrottleUpLampOn`, `IsRotateLampOn`, `GetClimbBandState` (-1/0/1/2),
+    `GetGearRetract`, `GetTakeoffTuning`; server `GetTakeoffStats`.
+  - **Timeline on AUTO, worked out, not yet measured** (R = the pull at rotate speed): lift-off R+2.3, gear up about R+5, Punch (1,200 m) R+13.3, Ascent
+    (1,500 m) R+14.9. E5 should key the white-out to the altitude (from Punch to the top: about 1.6 s on AUTO), not to a
+    clock, so a slow climb by hand still peaks at the swap.
 - **E5. The sky transition.** Cloud layer, the white-out, the swap at peak white, the sky gradient and star fade, the
   booster kick, the Origin Earth hand-off (builds the Origin layer if V1 hasn't), streaming rules (destination loaded in
   Boarding, field unloaded in Cruise). [physics-netcode: timeline and layers; pipeline-artist: clouds, sky material,

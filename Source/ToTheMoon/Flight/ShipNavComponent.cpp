@@ -60,6 +60,8 @@ namespace TTMShipNavLocal
 		case EShipNavMode::Docking:	return TEXT("Docking");
 		case EShipNavMode::Docked:	return TEXT("Docked");
 		case EShipNavMode::Taxi:	return TEXT("Taxi");
+		case EShipNavMode::TakeoffRoll:	return TEXT("TakeoffRoll");
+		case EShipNavMode::Climb:	return TEXT("Climb");
 		default:					return TEXT("?");
 		}
 	}
@@ -78,7 +80,8 @@ namespace TTMShipNavLocal
 			&& A.Attitude.Equals(B.Attitude, 0.0) && A.Throttle == B.Throttle && A.ThrottleLever == B.ThrottleLever
 			&& A.YokePitch == B.YokePitch && A.YokeYaw == B.YokeYaw && A.YokeRoll == B.YokeRoll && A.FuelPercent == B.FuelPercent
 			&& A.GroundX == B.GroundX && A.GroundY == B.GroundY && A.GroundHeadingDeg == B.GroundHeadingDeg
-			&& A.NoseWheelDeg == B.NoseWheelDeg && A.TaxiBrake == B.TaxiBrake && A.bOnGrass == B.bOnGrass;
+			&& A.NoseWheelDeg == B.NoseWheelDeg && A.TaxiBrake == B.TaxiBrake && A.bOnGrass == B.bOnGrass
+			&& A.AltitudeM == B.AltitudeM;
 	}
 }
 
@@ -252,6 +255,8 @@ void UShipNavComponent::ResetForNewMission()
 	TaxiTakeoverAt = -1.0;
 	TaxiTakeoverWheelDeg = 0.0f;
 	bTakeoffCleared = false;
+	TakeoffStats = FShipTakeoffStats();
+	LaunchRoughness = 1.0f;
 	if (KnockedEdgePosts.Num() > 0)
 	{
 		// A new mission: the ground crew stand the posts up again
@@ -306,7 +311,7 @@ void UShipNavComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase
 		{
 			StartTaxi(TEXT("Launch: off-block"));
 		}
-		else if (Sim.Mode != EShipNavMode::Taxi)
+		else if (!Sim.IsGroundLaunchMode())
 		{
 			EnterMode(EShipNavMode::Ascent, bSkipGroundPending ? TEXT("Launch, ground skipped") : TEXT("Launch"));
 		}
@@ -394,7 +399,9 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 	// AUTO can only be off in Flight, (F7) the docking approach and (E1) the taxi: every other mode (the climb, the pad, the
 	// dock) puts it back on. Entering Docking keeps the pilot's choice: if AUTO is off the pilot flies the approach. The taxi
 	// starts on AUTO (the pilot takes over with the yoke).
-	if (NewMode != EShipNavMode::Flight && NewMode != EShipNavMode::Docking && !bAutoWanted)
+	// E4: the roll and the climb keep the pilot's choice too (whoever taxied her flies her off)
+	if (NewMode != EShipNavMode::Flight && NewMode != EShipNavMode::Docking && NewMode != EShipNavMode::TakeoffRoll
+		&& NewMode != EShipNavMode::Climb && !bAutoWanted)
 	{
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] AUTO back on for %s."), TTMShipNavLocal::NavModeName(NewMode));
 		bAutoWanted = true;
@@ -648,6 +655,11 @@ FText UShipNavComponent::GetAutopilotLockedMessage() const
 		return NSLOCTEXT("ShipNav", "AutoLockedDocking", "[Ship] AUTO has the turnaround. The docking station backs her in.");
 	case EShipNavMode::Docked:
 		return NSLOCTEXT("ShipNav", "AutoLockedDocked", "[Ship] AUTO stays on while we're docked.");
+	case EShipNavMode::Taxi:
+	case EShipNavMode::TakeoffRoll:
+	case EShipNavMode::Climb:
+		// Earth launch: AUTO took the ground or the climb for good (a backstop, the late rotate)
+		return NSLOCTEXT("ShipNav", "AutoLockedTakeoff", "[Ship] AUTO has her now. Sit back and enjoy the takeoff.");
 	case EShipNavMode::Parked:
 	default:
 		return NSLOCTEXT("ShipNav", "AutoLockedParked", "[Ship] AUTO stays on until we're in flight.");
@@ -737,6 +749,9 @@ void UShipNavComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 	{
 		ApplyKnockedEdgePosts();
 	}
+
+	// Earth launch E4: the landing gear folds with the replicated altitude (every machine)
+	UpdateLandingGear(GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0);
 }
 
 float UShipNavComponent::GetAutoThrottle() const
@@ -773,6 +788,12 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 		break;
 	case EShipNavMode::Taxi:
 		StepTaxi(Dt, Now);
+		break;
+	case EShipNavMode::TakeoffRoll:
+		StepTakeoffRoll(Dt, Now);
+		break;
+	case EShipNavMode::Climb:
+		StepClimb(Dt, Now);
 		break;
 	case EShipNavMode::Parked:
 	case EShipNavMode::Docked:
@@ -855,8 +876,11 @@ void UShipNavComponent::StepAscent(float Dt)
 	Sim.Speed += (T.AutoCruiseSpeedMs - Sim.Speed) * TTMShipNavLocal::ApproachExp(Dt, T.LaunchSpeedResponseSeconds);
 	Sim.Distance += Sim.Speed * Dt;
 	Sim.Lateral = Sim.Vertical = 0.0f;
-	Sim.Attitude = FRotator::ZeroRotator;
-	Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
+	// Earth launch E4: the climb's nose-up eases off (about 2 s) instead of snapping level; otherwise level
+	const float Pitch = static_cast<float>(Sim.Attitude.Pitch) * (1.0f - TTMShipNavLocal::ApproachExp(Dt, 2.0f));
+	Sim.PitchRate = FMath::Abs(Pitch) > 0.01f ? (Pitch - static_cast<float>(Sim.Attitude.Pitch)) / FMath::Max(Dt, KINDA_SMALL_NUMBER) : 0.0f;
+	Sim.Attitude = FRotator(FMath::Abs(Pitch) > 0.01f ? Pitch : 0.0f, 0.0f, 0.0f);
+	Sim.YawRate = Sim.RollRate = 0.0f;
 	Sim.Throttle = Sim.ThrottleLever = 1.0f;
 	Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
 
@@ -1302,6 +1326,11 @@ bool UShipNavComponent::IsFeltAllowedAnySide(const FShipNavNetState& State) cons
 	// turnaround and the back-in are gentle (only a bump is felt, as a kick).
 	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
 	const bool bFlying = State.Mode == EShipNavMode::Flight || (State.Mode == EShipNavMode::Docking && State.DockPhase == EShipDockPhase::Approach);
+	// Earth launch E4: the roll and the climb (exterior Ground): the launch push and the nose-up tilt
+	if (State.Mode == EShipNavMode::TakeoffRoll || State.Mode == EShipNavMode::Climb)
+	{
+		return true;
+	}
 	return bFlying && !ScriptedRoll.bActive && (!Launch || Launch->IsExteriorSpace());
 }
 
@@ -1313,9 +1342,9 @@ void UShipNavComponent::UpdateFeltMotion(double Now)
 
 	// The same felt push every machine works out from its render state (bank tilt downhill, throttle fore/aft); the
 	// attitude and speed model are smooth already, so no extra filtering
-	if (Sim.Mode == EShipNavMode::Taxi)
+	if (Sim.IsGroundLaunchMode())
 	{
-		return;	// Earth launch E3: the taxi feels its own (UpdateTaxiFelt, in StepTaxi)
+		return;	// Earth launch E3/E4: the ground launch feels its own (UpdateTaxiFelt, UpdateLaunchFelt, in their steps)
 	}
 	const bool bAllowed = IsKickAllowed() && IsFeltAllowedAnySide(Sim);
 	const FShipFeltSample Sample = bAllowed ? ComputeShipFeltSample(Sim, T) : FShipFeltSample();

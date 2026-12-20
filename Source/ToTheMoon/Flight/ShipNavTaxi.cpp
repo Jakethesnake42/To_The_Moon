@@ -247,6 +247,11 @@ void UShipNavComponent::ServerSkipGround(const TCHAR* Why)
 	{
 		FinishTaxi(Why);
 	}
+	else if (Sim.Mode == EShipNavMode::TakeoffRoll || Sim.Mode == EShipNavMode::Climb)
+	{
+		// E4: LaunchNow (or a test) during the roll or the climb: straight on to Ascent
+		FinishGroundLaunch(Why);
+	}
 	else if (Sim.Mode == EShipNavMode::Parked)
 	{
 		// The Launch phase change has not reached the nav yet: it goes straight to the climb then
@@ -265,7 +270,7 @@ bool UShipNavComponent::DebugStartTaxi(const TCHAR* Why)
 	return true;
 }
 
-void UShipNavComponent::FinishTaxi(const TCHAR* Why)
+void UShipNavComponent::FinishTaxi(const TCHAR* Why, bool bToRoll)
 {
 	TaxiStats.EndServerTime = GetServerNow();
 	TaxiStats.EndReason = Why;
@@ -275,11 +280,16 @@ void UShipNavComponent::FinishTaxi(const TCHAR* Why)
 		Sim.GroundX, Sim.GroundY, Sim.GroundHeadingDeg, TaxiStats.LastAlongM, TaxiStats.LastCrossM, TaxiStats.LastHeadingErrDeg,
 		TaxiStats.bBackstop ? TEXT(" (AUTO took over at the backstop)") : TEXT(""));
 
-	// The field stays where the ship stopped (the ground pose is kept); the climb starts from a standstill
+	// The field stays where the ship stopped (the ground pose is kept); the roll (or the climb) starts from a standstill
 	Sim.bOnGrass = false;
 	Sim.Speed = 0.0f;
 	Sim.YawRate = 0.0f;
 	Sim.TaxiBrake = 0.0f;
+	if (bToRoll)
+	{
+		StartTakeoffRoll(Why);
+		return;
+	}
 	EnterMode(EShipNavMode::Ascent, Why);
 	if (AActor* Owner = GetOwner())
 	{
@@ -668,7 +678,7 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 		&& Speed <= T.LineUpMaxSpeedMs)
 	{
 		BroadcastTaxiEvent(ETaxiEvent::LinedUp, -1, Sim.bAutopilot ? TEXT("AUTO lined up") : TEXT("lined up"));
-		FinishTaxi(Sim.bAutopilot ? TEXT("AUTO lined up on the runway") : TEXT("lined up on the runway"));
+		FinishTaxi(Sim.bAutopilot ? TEXT("AUTO lined up on the runway") : TEXT("lined up on the runway"), true);
 	}
 }
 

@@ -251,6 +251,11 @@ bool UShipNavComponent::IsAutoForcedNow() const
 	{
 		return TaxiStats.bBackstop;
 	}
+	// Earth launch E4: the roll and the climb too, until AUTO takes them for good (a backstop or the late rotate)
+	if (Sim.Mode == EShipNavMode::TakeoffRoll || Sim.Mode == EShipNavMode::Climb)
+	{
+		return TaxiStats.bBackstop || TakeoffStats.bRollBackstop || TakeoffStats.bClimbBackstop || TakeoffStats.bLateRotate;
+	}
 	return !(Sim.Mode == EShipNavMode::Docking && (Sim.DockPhase == EShipDockPhase::Approach || Sim.DockPhase == EShipDockPhase::None));
 }
 
