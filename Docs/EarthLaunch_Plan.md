@@ -591,6 +591,13 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   - **E5 gameplay hooks (gameplay-coder, 20 Dec 2026).**
     - **The booster shake.** After a climb, `ULaunchSequenceComponent::StartLaunch` lights it `BoosterDelaySeconds` (1.25 s) after the takeoff. The delay is a server timer, and the shake starts only if the same Launch is still running. The Launch timer and `LaunchSeconds` grow by the same delay. `LaunchStartServerTime` stays at the takeoff, and the gyro-off doubling still applies. Without a climb (LaunchNow, debug jumps) the shake starts at once.
     - **The field exposure.** `FieldExposureTarget` follows `GetFieldExposureOverride` at once while it is true. The ease chain keeps running while `IsWhiteOutActive()`. Every machine runs it (local, cosmetic).
+
+  **E5 playtest checklist (reviewer-qa, 20 Dec 2026; the 2P round).**
+  - Solo: fly the climb by hand and by AUTO. The sky bluer at 870 m, the white creeps in from 1,200 m, peaks at 1,500 m, and clears in about a second with the stars and the Origin Earth below the ship. Nothing white inside the cabin, only through the windows. Hold the nose low (slow climb): the white still peaks at the swap, not before. The booster's bang lands as the window clears. Then Cruise: the sky goes orange, dusk, stars, space.
+  - 2 players: both screens swap within a ping of each other; the client pilots the climb. A third joins mid-climb, in Ascent, and in Cruise: no white flash in Cruise, the right sky, the Origin Earth in place. The field's fog and sun are gone in space on every machine; the exposure does not pop.
+  - Lag (`Net PktLag=100` and 200 with loss): the white never drops back during the ramp, the swap is under the white, no frame with field and stars together, no hitch over 50 ms (`stat unit`) at the swap and at the first frame of PIE.
+  - Jumps: `LaunchNow` (one white flash, no climb, the shake at once), `MissionNext` during the taxi, the roll and the climb (white flash, Cruise sky straight away, nothing left white), a jump back to Boarding after Cruise (the gate, the field dome back to the day sky, the Origin hidden, exposure snapped).
+  - Break it: `MissionNext` the instant the climb ends (the booster must not light after the Launch has ended); disconnect the pilot at the swap; pause (listen host) in the white-out and unpause; start a second mission straight after a first and check the white is 0 and the dome is blue; look for untagged fog or lights in the startup log.
 - **E6. Review and polish.** 2-player and 4-player test, art review against the brief, the Mechanics entry, the
   Gotchas. [reviewer-qa, art-director]
 
