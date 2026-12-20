@@ -600,6 +600,7 @@ Status: **Built (7d030ba, 9a82e70; DebugGame builds; the Editor round is running
 
 ### Stage 14c known limits (reviewer-qa, 19 Dec 2026)
 - **Reassure can be farmed for mood.** Unstrap the crate, shove it 30 cm, strap it, Reassure at the seat: +15, once per 30 s cooldown. Mood caps at 100, so it only matters after a bad ride.
+- **The stand spot gives up** (98dfa89): he tries spots round the crate (90 and 120 cm, nearest to him first, on the NavMesh, in the hold, clear line to the crate); with none, or after 3 re-paths, he says "I can't get near it!" (-1 mood) and walks back. A crate parked in the aft bulkhead corner can't be reached, so he never fusses over it.
 - **A skipped unload leaves him unsettled.** `FreezeSkippedUnload` does not call the freight settle, so there is no Splendid or Furious.
 - **Blown out while fretting.** Mood ticks (and so the trip logic) do not run outside the ship, so the want and the trip stay open until he sits down or the ship docks.
 - **The once-per-flight roll is spent even when the want is refused** (a Calm want open at that moment).
