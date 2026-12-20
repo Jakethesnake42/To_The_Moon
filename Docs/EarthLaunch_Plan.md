@@ -588,6 +588,9 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     s after the ground, the Origin shown and inside the starfield sphere, and no Ground fog or light left on in space.
   - **Not done here:** the field fog thickening with the altitude, the space sun taking the field sun's direction at the
     swap, and streaming the field out in Cruise.
+  - **E5 gameplay hooks (gameplay-coder, 20 Dec 2026).**
+    - **The booster shake.** After a climb, `ULaunchSequenceComponent::StartLaunch` lights it `BoosterDelaySeconds` (1.25 s) after the takeoff. The delay is a server timer, and the shake starts only if the same Launch is still running. The Launch timer and `LaunchSeconds` grow by the same delay. `LaunchStartServerTime` stays at the takeoff, and the gyro-off doubling still applies. Without a climb (LaunchNow, debug jumps) the shake starts at once.
+    - **The field exposure.** `FieldExposureTarget` follows `GetFieldExposureOverride` at once while it is true. The ease chain keeps running while `IsWhiteOutActive()`. Every machine runs it (local, cosmetic).
 - **E6. Review and polish.** 2-player and 4-player test, art review against the brief, the Mechanics entry, the
   Gotchas. [reviewer-qa, art-director]
 

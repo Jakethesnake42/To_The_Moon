@@ -9,6 +9,7 @@
 #include "Preflight/ShipMotionBridge.h"
 #include "Passengers/InFlightEventComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
+#include "Flight/ShipExteriorRoot.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
 #include "Cargo/CargoCrateBridge.h"
@@ -864,19 +865,43 @@ void ULaunchSequenceComponent::StartLaunch(bool bRoughRide)
 	const float Seconds = FMath::Max(0.5f, TunedSeconds + (bRoughRide ? Tuning.GyroOffExtraSeconds : 0.0f));
 	const float Intensity = bRoughRide ? Tuning.GyroOffIntensity : 1.0f;
 
-	TTMShipMotionBridge::StartLaunchShake(this, Intensity, Seconds);
+	// Earth launch E5: after a climb the booster lights BoosterDelaySeconds after the swap (in the white-out); the Launch
+	// phase runs that much longer so it never cuts the shake short. No climb (LaunchNow, jumps): at once, as before.
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	const float BoosterDelay = (Nav && Nav->GetLegInfo().bAscentFromClimb) ? FMath::Max(0.0f, Nav->GetTakeoffTuning().BoosterDelaySeconds) : 0.0f;
+	UWorld* World = GetWorld();
 
 	NetState.bLaunchRunning = true;
 	NetState.bRoughRide = bRoughRide;
 	NetState.LaunchStartServerTime = GetNow();
-	NetState.LaunchSeconds = Seconds;
+	NetState.LaunchSeconds = Seconds + BoosterDelay;
 
-	if (UWorld* World = GetWorld())
+	if (BoosterDelay > 0.0f && World)
 	{
-		World->GetTimerManager().SetTimer(LaunchTimerHandle, this, &ULaunchSequenceComponent::OnLaunchTimerElapsed, Seconds, false);
+		const double LaunchStartedAt = NetState.LaunchStartServerTime;
+		FTimerHandle BoosterHandle;
+		World->GetTimerManager().SetTimer(BoosterHandle, FTimerDelegate::CreateWeakLambda(this, [this, Intensity, Seconds, LaunchStartedAt]()
+		{
+			// Only this Launch's booster (not after a finish or a mission reset)
+			if (NetState.bLaunchRunning && NetState.LaunchStartServerTime == LaunchStartedAt)
+			{
+				UE_LOG(LogPreflight, Log, TEXT("Launch: the booster lights (%.1f s shake at intensity %.1f)."), Seconds, Intensity);
+				TTMShipMotionBridge::StartLaunchShake(this, Intensity, Seconds);
+			}
+		}), BoosterDelay, false);
+	}
+	else
+	{
+		TTMShipMotionBridge::StartLaunchShake(this, Intensity, Seconds);
 	}
 
-	UE_LOG(LogPreflight, Log, TEXT("Launch: %.1f s shake at intensity %.1f%s."), Seconds, Intensity, bRoughRide ? TEXT(" (gyro off: rough ride)") : TEXT(""));
+	if (World)
+	{
+		World->GetTimerManager().SetTimer(LaunchTimerHandle, this, &ULaunchSequenceComponent::OnLaunchTimerElapsed, Seconds + BoosterDelay, false);
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("Launch: %.1f s shake at intensity %.1f%s%s."), Seconds, Intensity, bRoughRide ? TEXT(" (gyro off: rough ride)") : TEXT(""),
+		BoosterDelay > 0.0f ? *FString::Printf(TEXT(", the booster %.2f s after the climb"), BoosterDelay) : TEXT(""));
 	if (AActor* Owner = GetOwner())
 	{
 		Owner->ForceNetUpdate();
@@ -2064,12 +2089,20 @@ namespace TTMFieldExposureLocal
 
 	/**
 	 *  The weight the field volume heads for, and how fast. 1 at the gate and on the ground (HomeDock, Ground), 0 in space
-	 *  and at the depot.
-	 *  TODO(E5): ramp it down inside the cloud white-out (from the replicated white-out start time) instead of easing
-	 *  over 1 s when the exterior turns Space: return the white-out's weight and a rate to match here.
+	 *  and at the depot. E5: inside the cloud white-out the sky code owns it (AShipExteriorRoot::GetFieldExposureOverride:
+	 *  1 at the swap to 0 as the white clears), followed at once.
 	 */
 	void FieldExposureTarget(const ULaunchSequenceComponent* Sequence, float& OutWeight, float& OutPerSecond)
 	{
+		const AShipExteriorRoot* Root = Sequence ? AShipExteriorRoot::Get(Sequence) : nullptr;
+		float SkyWeight = 1.0f;
+		if (Root && Root->GetFieldExposureOverride(SkyWeight))
+		{
+			OutWeight = SkyWeight;
+			OutPerSecond = 100.0f;
+			return;
+		}
+
 		const EShipExterior Exterior = Sequence ? Sequence->GetExterior() : EShipExterior::HomeDock;
 		OutWeight = (Exterior == EShipExterior::HomeDock || Exterior == EShipExterior::Ground) ? 1.0f : 0.0f;
 		OutPerSecond = FieldExposureBlendPerSecond;
@@ -2100,7 +2133,9 @@ namespace TTMFieldExposureLocal
 			Volume->BlendWeight = FMath::Clamp(FMath::FInterpConstantTo(Volume->BlendWeight, Target, 1.0f, MaxStep), 0.0f, 1.0f);
 			bAllThere = bAllThere && FMath::IsNearlyEqual(Volume->BlendWeight, Target, KINDA_SMALL_NUMBER);
 		}
-		return bAllThere;
+		// E5: keep the chain running through the white-out (its weight moves every frame)
+		const AShipExteriorRoot* Root = AShipExteriorRoot::Get(Sequence);
+		return bAllThere && !(Root && Root->IsWhiteOutActive());
 	}
 
 	void FieldExposureScheduleNext(const ULaunchSequenceComponent* Sequence)
