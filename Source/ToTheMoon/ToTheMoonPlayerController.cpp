@@ -1053,6 +1053,29 @@ void AToTheMoonPlayerController::ServerMissionJump_Implementation(EMissionPhase 
 		return;
 	}
 
+	// [Claude, 20 Dec 2026] (Earth launch E6): a jump back to Boarding or Pre-flight after the ship left the gate is a restart
+	// of the current run type: the exact MissionStart path (door open for boarding, luggage and bags respawned, fees and
+	// checklist cleared, every component's own reset), then on to Pre-flight if that was the target
+	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
+	const bool bBackToGate = (Phase == EMissionPhase::Boarding || Phase == EMissionPhase::PreflightChecks) && Launch && Launch->HasLiftedOff();
+	if (bBackToGate)
+	{
+		AToTheMoonGameMode* GameMode = GetWorld()->GetAuthGameMode<AToTheMoonGameMode>();
+		const EMissionRunType RunType = Director->GetPhaseState().RunType;
+		UE_LOG(LogMission, Log, TEXT("MissionJump %s after the gate: restarting the %s run (MissionStart), then on to %s."),
+			*UMissionDirectorComponent::GetPhaseDisplayName(Phase).ToString(), *UMissionDirectorComponent::GetRunTypeDisplayName(RunType).ToString(),
+			*UMissionDirectorComponent::GetPhaseDisplayName(Phase).ToString());
+		if (!GameMode || !GameMode->StartMission(RunType))
+		{
+			TTMMissionCmdHelpers::ReplyMissionRejected(this, TEXT("MissionJump rejected: the restart failed (see the server log)."));
+			return;
+		}
+		if (Director->GetCurrentPhase() == Phase)
+		{
+			return;
+		}
+	}
+
 	if (!Director->JumpToPhase(Phase))
 	{
 		TTMMissionCmdHelpers::ReplyMissionRejected(this, TEXT("MissionJump rejected (see the server log)."));

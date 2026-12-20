@@ -626,6 +626,13 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     - Nothing is billed for the abandoned flight.
     - The nav parks itself on the pad in its own phase handler.
     - The passenger manifest resets as at MissionStart, in its own phase handler. The roster respawns and the per-flight state (lift-off, rough ride, moods seen) clears. On a jump into Boarding, boarding opens again for the new roster.
+    - **[Claude, 20 Dec 2026] A debug jump back to Boarding or Pre-flight after the gate restarts the mission.** `MissionJump Boarding` or `MissionJump PreflightChecks` after off-block takes the exact `MissionStart` path for the current run type, in `ServerMissionJump`. That path does everything a MissionStart does:
+      - the door opens for boarding;
+      - the luggage and bags are respawned;
+      - the fees and the checklist are cleared;
+      - every component runs its own reset.
+      
+      A jump to Pre-flight then moves on to Pre-flight. The per-component resets above stay as backstops for other `JumpToPhase` callers. The 2P recheck found what they missed: the door shut, the old bags, the closed luggage manifest and the 370 of old fees.
   - **E6 round fix, nav side (physics-netcode, 20 Dec 2026).**
     - The nav's jump back to None, Boarding or Pre-flight now runs the full MissionStart reset (`ResetForNewMission`), keeping only the fuel (a jump is not a refuel). Nothing of the abandoned flight carries over: the leg, the Ascent clock, the takeoff clearance, the taxi and takeoff stats, the knocked edge posts, and the gyro-off run's roughness 2.
     - It resets only when something from a flight is left over. A new mission's Boarding (MissionStart has already reset everything) is not reset twice, so the drift bias is not rolled again.
