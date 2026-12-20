@@ -56,6 +56,38 @@ return o;
 """
 
 
+def _wipe_expressions(m, mel):
+    """Delete every expression. In UE 5.8 delete_all_material_expressions leaves part of the graph (M_Windshield_Glass
+    kept 3 stale ScalarParameters and the material used their old values), so delete the rest one by one until none
+    are left. Returns how many are left (0)."""
+    for _ in range(4):
+        mel.delete_all_material_expressions(m)
+        if mel.get_num_material_expressions(m) == 0:
+            return 0
+        # UE 5.8: delete_all removed 21 of 40 nodes in one pass; get_material_expressions lists the rest
+        for e in list(mel.get_material_expressions(m)):
+            mel.delete_material_expression(m, e)
+    return mel.get_num_material_expressions(m)
+
+
+def _check_expressions(m, mel, made, defaults=None):
+    """After a rebuild: the expression count is what the build made, one parameter per name, and each scalar's
+    default is the build's. Returns a list of problems (empty = clean)."""
+    bad = []
+    n = mel.get_num_material_expressions(m)
+    if n != made:
+        bad.append(f'{n} expressions, built {made} (stale nodes)')
+    names = list(mel.get_scalar_parameter_names(m)) + list(mel.get_vector_parameter_names(m))
+    dup = sorted({str(x) for x in names if names.count(x) > 1})
+    if dup:
+        bad.append(f'duplicate parameters {dup}')
+    for k, v in (defaults or {}).items():
+        got = mel.get_material_default_scalar_parameter_value(m, k)
+        if abs(got - v) > 1e-5:
+            bad.append(f'{k} reads {got}, built {v}')
+    return bad
+
+
 def build_feed_target(log):
     eal = unreal.EditorAssetLibrary
     p = TEX_DIR + '/RT_HullCam'
@@ -87,7 +119,12 @@ def build_hullcam_screen_material(log, rt=None):
     p = MAT_DIR + '/M_HullCamScreen'
     mat = unreal.load_asset(p) if eal.does_asset_exist(p) else at.create_asset('M_HullCamScreen', MAT_DIR, unreal.Material,
                                                                                 unreal.MaterialFactoryNew())
-    mel.delete_all_material_expressions(mat)
+    left = _wipe_expressions(mat, mel)
+    made = []
+
+    def _mk(*a_):
+        made.append(a_[1])
+        return mel.create_material_expression(*a_)
     mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
     mat.set_editor_property('blend_mode', unreal.BlendMode.BLEND_OPAQUE)
     with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
@@ -99,32 +136,32 @@ def build_hullcam_screen_material(log, rt=None):
             bad.append(f'{a.get_name()}.{ao} -> {b.get_name()}.{bi}')
     cells = []
     for k, (pn, sw) in enumerate((('InkUV', 'Ink'), ('StarUV', 'Starlight'))):
-        vp = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -1300, -200 + 220 * k)
+        vp = _mk(mat, unreal.MaterialExpressionVectorParameter, -1300, -200 + 220 * k)
         vp.set_editor_property('parameter_name', pn)
         vp.set_editor_property('default_value', unreal.LinearColor(uv[sw][0], 1.0 - uv[sw][1], 0, 0))
-        mk = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -1100, -200 + 220 * k)
+        mk = _mk(mat, unreal.MaterialExpressionComponentMask, -1100, -200 + 220 * k)
         mk.set_editor_property('r', True); mk.set_editor_property('g', True)
         mk.set_editor_property('b', False); mk.set_editor_property('a', False)
-        ts = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -900, -200 + 220 * k)
+        ts = _mk(mat, unreal.MaterialExpressionTextureSample, -900, -200 + 220 * k)
         ts.set_editor_property('texture', tex_col)
         ts.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
         link(vp, '', mk, '')
         link(mk, '', ts, 'UVs')
         cells.append(ts)
-    uvn = mel.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -900, -500)
-    feed = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, -900, 500)
+    uvn = _mk(mat, unreal.MaterialExpressionTextureCoordinate, -900, -500)
+    feed = _mk(mat, unreal.MaterialExpressionTextureObjectParameter, -900, 500)
     feed.set_editor_property('parameter_name', 'Feed')
     feed.set_editor_property('texture', rt)
-    lab = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, -900, 650)
+    lab = _mk(mat, unreal.MaterialExpressionTextureObjectParameter, -900, 650)
     lab.set_editor_property('parameter_name', 'Labels')
     lab.set_editor_property('texture', labels)
     scal = {}
     for k, (pn, dv) in enumerate((('Channel', 1.0), ('PowerOn', 1.0), ('Roll', 0.0), ('Brightness', 1.0), ('FeedGamma', 2.2))):
-        sp = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -900, 800 + 120 * k)
+        sp = _mk(mat, unreal.MaterialExpressionScalarParameter, -900, 800 + 120 * k)
         sp.set_editor_property('parameter_name', pn)
         sp.set_editor_property('default_value', dv)
         scal[pn] = sp
-    cu = mel.create_material_expression(mat, unreal.MaterialExpressionCustom, -400, 200)
+    cu = _mk(mat, unreal.MaterialExpressionCustom, -400, 200)
     cu.set_editor_property('code', HCS_HLSL)
     cu.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
     cu.set_editor_property('description', 'HullCamScreen (clear)')
@@ -140,17 +177,19 @@ def build_hullcam_screen_material(log, rt=None):
         link(src_, '', cu, n_)
     for ts, n_ in zip(cells, ('InkC', 'StarC')):
         link(ts, 'RGB', cu, n_)
-    m1 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -150, 200)
+    m1 = _mk(mat, unreal.MaterialExpressionMultiply, -150, 200)
     link(cu, '', m1, 'A')
     link(scal['Brightness'], '', m1, 'B')
-    eai = mel.create_material_expression(mat, unreal.MaterialExpressionEyeAdaptationInverse, -150, 400)
-    m2 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, 50, 200)
+    eai = _mk(mat, unreal.MaterialExpressionEyeAdaptationInverse, -150, 400)
+    m2 = _mk(mat, unreal.MaterialExpressionMultiply, 50, 200)
     link(m1, '', m2, 'A')
     link(eai, '', m2, 'B')
     if not mel.connect_material_property(m2, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
         bad.append('Emissive')
     mel.recompile_material(mat)
     mat.modify()
+    stale = _check_expressions(mat, mel, len(made)) + ([f'{left} survived the wipe'] if left else [])
+    log.append(f'HULLCAM M_HullCamScreen expressions clean: {not stale} {stale}')
     log.append(f'HULLCAM M_HullCamScreen: clear full colour (no posterize, amber or scanlines, no barrel), pow(feed, '
                f'FeedGamma 2.2) x Brightness 1.0 x EyeAdaptationInverse, labels, 3 % edge, PowerOn, Roll; links ok: {not bad} {bad}')
     return mat

@@ -315,9 +315,14 @@ GlassUV` re-exports just them. In the open editor: `py "<repo>/Art/FirstPlayable
 material, re-imports the set and logs a `GLASSFIX` line per mesh.
 **Glints down to 0.07 (art Review 5 G1, 20 Dec 2026).** Unlit, the glints at `OpacityGlint` 0.30 read as solid cream
 planks over space (about 153 grey); the rule is at most 60 grey over space with the clear glass at 25-27. `OpacityGlint`
-is now 0.04 (0.07 measured 83-88 grey in game; nothing else changes). In the open editor:
-`py "<repo>/Art/FirstPlayable/build_glass_material.py"` (logs `GLASS before/after`, saves the material). Tune that one
-value: 0.03 if a strip still reads over 60, 0.05 if the strips vanish over the bright sky.
+is now 0.03 (0.07 measured 83-88 grey in game, 0.04 63-72; nothing else changes). Headless or in the open editor:
+`build_glass_material.py` (logs `GLASS before/after`, saves the material). Tune that one value: 0.02 if a strip still
+reads over 60, 0.04 if the strips vanish over the bright sky. **UE 5.8's `delete_all_material_expressions` leaves part
+of a graph** (21 of 40 deleted in one pass; M_Windshield_Glass kept stale OpacityGlint / BodyGlow / EdgeOpacity nodes
+and used them), so the glass, planet and Hull-O-Vision builders wipe with `_wipe_expressions` (delete_all, then each
+of `get_material_expressions` one by one) and check after the build that the count equals what they made, one
+parameter per name and each scalar at its built value (`expressions clean: True`; the glass and planet builders don't
+save otherwise).
 
 **`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026; superseded by the unlit glass above).** The PIE check settled it:
 with the glass shown, empty space read (55,43,22)-(60,48,26); with `SM_FlightDeck_WindshieldGlass` hidden it read

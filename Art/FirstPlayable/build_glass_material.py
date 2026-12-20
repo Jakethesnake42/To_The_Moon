@@ -13,13 +13,13 @@ Now: Translucent, UNLIT (no light can veil it), single-sided as before:
   glass_uv_mask). A mesh imported without vertex colours reads alpha 1 and the UVs still decide; a mesh with the old UVs
   (all 0.5) shows no glints, never a veil.
   BodyColour Earth Sky (linear 0.2705, 0.5906, 0.7913) x BodyGlow 0.15 at OpacityBase 0.03: a faint cool tint (about
-  +0.004 linear over black space; the bright field loses 3%). GlassColor Starlight at OpacityGlint 0.04 on the glint
+  +0.004 linear over black space; the bright field loses 3%). GlassColor Starlight at OpacityGlint 0.03 on the glint
   strips (vertex alpha 1) and EdgeOpacity 0.10 toward grazing angles: the hint that says "glass". The exposure
   compensation keeps the glints the same strength in the cabin, on the deck and in space.
   Art Review 5 G1 (20 Dec 2026): at OpacityGlint 0.30 the unlit glints read as solid cream planks over space (about
   153 grey); the rule is <= 60 grey over space with the clear glass at 25-27. 0.07 measured 83-88 grey in game, so
-  0.04 (about 55 by the same curve). Tune OpacityGlint alone (0.03 if it still reads over 60, 0.05 if the strips vanish
-  over the bright sky); nothing else changes.
+  0.04 (about 55 by the same curve); a real 0.04 read 63-72, so 0.03. Tune OpacityGlint alone (0.02 if it still reads
+  over 60, 0.04 if the strips vanish over the bright sky); nothing else changes.
 Every mesh slot that uses M_Windshield_Glass gets it (windshield, portholes, airlock door, helmet, bubble, tug, lounge,
 vending, moon rock dome, pillbox).
 
@@ -32,9 +32,41 @@ Logs 'GLASS before:' and 'GLASS after:' lines.
 import unreal
 
 GLASS_PATH = '/Game/Art/FirstPlayable/Materials/M_Windshield_Glass'
-DEFAULTS = {'OpacityBase': 0.03, 'OpacityGlint': 0.04, 'EdgeOpacity': 0.10, 'BodyGlow': 0.15}
+DEFAULTS = {'OpacityBase': 0.03, 'OpacityGlint': 0.03, 'EdgeOpacity': 0.10, 'BodyGlow': 0.15}
 BODY = unreal.LinearColor(0.2705, 0.5906, 0.7913, 1)        # Earth Sky #8ECAE6, linear
 GLINT = unreal.LinearColor(1.0, 0.922, 0.686, 1)            # Starlight #FFF6D8, linear
+
+
+def _wipe_expressions(m, mel):
+    """Delete every expression. In UE 5.8 delete_all_material_expressions leaves part of the graph (M_Windshield_Glass
+    kept 3 stale ScalarParameters and the material used their old values), so delete the rest one by one until none
+    are left. Returns how many are left (0)."""
+    for _ in range(4):
+        mel.delete_all_material_expressions(m)
+        if mel.get_num_material_expressions(m) == 0:
+            return 0
+        # UE 5.8: delete_all removed 21 of 40 nodes in one pass; get_material_expressions lists the rest
+        for e in list(mel.get_material_expressions(m)):
+            mel.delete_material_expression(m, e)
+    return mel.get_num_material_expressions(m)
+
+
+def _check_expressions(m, mel, made, defaults=None):
+    """After a rebuild: the expression count is what the build made, one parameter per name, and each scalar's
+    default is the build's. Returns a list of problems (empty = clean)."""
+    bad = []
+    n = mel.get_num_material_expressions(m)
+    if n != made:
+        bad.append(f'{n} expressions, built {made} (stale nodes)')
+    names = list(mel.get_scalar_parameter_names(m)) + list(mel.get_vector_parameter_names(m))
+    dup = sorted({str(x) for x in names if names.count(x) > 1})
+    if dup:
+        bad.append(f'duplicate parameters {dup}')
+    for k, v in (defaults or {}).items():
+        got = mel.get_material_default_scalar_parameter_value(m, k)
+        if abs(got - v) > 1e-5:
+            bad.append(f'{k} reads {got}, built {v}')
+    return bad
 
 
 def _describe(m, mel):
@@ -62,10 +94,12 @@ def build_windshield_glass(log=None):
     m.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
     m.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
     m.set_editor_property('two_sided', False)
-    mel.delete_all_material_expressions(m)
-    bad = []
+    left = _wipe_expressions(m, mel)
+    bad = [f'{left} expressions survived the wipe'] if left else []
+    made = []
 
     def node(cls, x, y, **p):
+        made.append(cls)
         e = mel.create_material_expression(m, cls, x, y)
         for k, v in p.items():
             e.set_editor_property(k, v)
@@ -114,8 +148,10 @@ def build_windshield_glass(log=None):
     if not mel.connect_material_property(sat, '', unreal.MaterialProperty.MP_OPACITY):
         bad.append('Opacity')
     mel.recompile_material(m)
-    saved = eal.save_loaded_asset(m, False)
-    log.append('GLASS after: ' + _describe(m, mel) + f'; links ok: {not bad} {bad}; saved: {saved}')
+    stale = _check_expressions(m, mel, len(made), DEFAULTS)
+    saved = eal.save_loaded_asset(m, False) if not stale else False
+    log.append('GLASS after: ' + _describe(m, mel) + f'; links ok: {not bad} {bad}; '
+               f'expressions clean: {not stale} {stale}; saved: {saved}')
     return m
 
 

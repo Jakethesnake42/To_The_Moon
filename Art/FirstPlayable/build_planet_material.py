@@ -28,6 +28,38 @@ MIS = {'MI_Planet_Earth': ({'Brightness': 1.0, 'ShadeMin': 0.55, 'RimStrength': 
        'MI_Planet_Clouds': ({'Brightness': 1.0, 'ShadeMin': 0.70, 'RimStrength': 0.0, 'RimExponent': 4.0}, 'SM_Origin_CloudSea')}
 
 
+def _wipe_expressions(m, mel):
+    """Delete every expression. In UE 5.8 delete_all_material_expressions leaves part of the graph (M_Windshield_Glass
+    kept 3 stale ScalarParameters and the material used their old values), so delete the rest one by one until none
+    are left. Returns how many are left (0)."""
+    for _ in range(4):
+        mel.delete_all_material_expressions(m)
+        if mel.get_num_material_expressions(m) == 0:
+            return 0
+        # UE 5.8: delete_all removed 21 of 40 nodes in one pass; get_material_expressions lists the rest
+        for e in list(mel.get_material_expressions(m)):
+            mel.delete_material_expression(m, e)
+    return mel.get_num_material_expressions(m)
+
+
+def _check_expressions(m, mel, made, defaults=None):
+    """After a rebuild: the expression count is what the build made, one parameter per name, and each scalar's
+    default is the build's. Returns a list of problems (empty = clean)."""
+    bad = []
+    n = mel.get_num_material_expressions(m)
+    if n != made:
+        bad.append(f'{n} expressions, built {made} (stale nodes)')
+    names = list(mel.get_scalar_parameter_names(m)) + list(mel.get_vector_parameter_names(m))
+    dup = sorted({str(x) for x in names if names.count(x) > 1})
+    if dup:
+        bad.append(f'duplicate parameters {dup}')
+    for k, v in (defaults or {}).items():
+        got = mel.get_material_default_scalar_parameter_value(m, k)
+        if abs(got - v) > 1e-5:
+            bad.append(f'{k} reads {got}, built {v}')
+    return bad
+
+
 def build_planet_materials(log=None):
     log = log if log is not None else []
     mel = unreal.MaterialEditingLibrary
@@ -36,7 +68,7 @@ def build_planet_materials(log=None):
     path = MAT_DIR + '/M_Planet_Unlit'
     if eal.does_asset_exist(path):
         m = unreal.load_asset(path)
-        mel.delete_all_material_expressions(m)
+        _wipe_expressions(m, mel)
     else:
         m = at.create_asset('M_Planet_Unlit', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property('blend_mode', unreal.BlendMode.BLEND_OPAQUE)
@@ -44,7 +76,10 @@ def build_planet_materials(log=None):
     m.set_editor_property('two_sided', False)
     bad = []
 
+    made = []
+
     def node(cls, x, y, **p):
+        made.append(cls)
         e = mel.create_material_expression(m, cls, x, y)
         for k, v in p.items():
             e.set_editor_property(k, v)
@@ -90,8 +125,11 @@ def build_planet_materials(log=None):
     if not mel.connect_material_property(out, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
         bad.append('Emissive')
     mel.recompile_material(m)
-    eal.save_loaded_asset(m, False)
-    log.append(f'PLANET M_Planet_Unlit: unlit opaque, {mel.get_num_material_expressions(m)} expressions, links ok: {not bad} {bad}')
+    stale = _check_expressions(m, mel, len(made))
+    if not stale:
+        eal.save_loaded_asset(m, False)
+    log.append(f'PLANET M_Planet_Unlit: unlit opaque, {mel.get_num_material_expressions(m)} expressions, links ok: {not bad} {bad}, '
+               f'expressions clean: {not stale} {stale}')
     made = {}
     for name, (vals, mesh) in MIS.items():
         p = MAT_DIR + '/' + name
