@@ -71,6 +71,56 @@ def _dent(bm, centre, radius, depth, direction, seed, only=None):
     return moved
 
 
+def _crater(bm, centre, radius, depth, inward, seed, keep=None, n_mid=7):
+    """Cut the faces of bm whose centres lie within radius of centre (keep(face) -> True spares one) and fill the hole
+    with a faceted pit: a centre vertex pushed in by depth along inward, n_mid crease verts about halfway out and in by
+    35 to 65 % of depth, fanned to the hole's rim. Big flat facets that read from across the hold. Returns
+    (patch bmesh, faces cut, patch tris); the patch shares the rim's positions, so the seam is closed."""
+    rnd = random.Random(seed)
+    c, d = Vector(centre), Vector(inward).normalized()
+    hole = [f for f in bm.faces if (f.calc_center_median() - c).length < radius and not (keep and keep(f))]
+    hs = set(hole)
+    nbr = {}
+    for f in hole:
+        for e in f.edges:
+            inside = sum(1 for lf in e.link_faces if lf in hs)
+            if inside == 1:
+                if len(e.link_faces) != 2:
+                    raise RuntimeError('S14D crater touches an open edge of the shell')
+                v0, v1 = e.verts
+                nbr.setdefault(v0, []).append(v1)
+                nbr.setdefault(v1, []).append(v0)
+    if any(len(n) != 2 for n in nbr.values()):
+        raise RuntimeError('S14D crater hole is not one simple loop')
+    start = next(iter(nbr))
+    loop, prev = [start], None
+    while True:
+        nx = [v for v in nbr[loop[-1]] if v is not prev][0]
+        if nx is start:
+            break
+        prev = loop[-1]
+        loop.append(nx)
+    B = [v.co.copy() for v in loop]
+    bmesh.ops.delete(bm, geom=hole, context='FACES')
+    nb = len(B)
+    P0 = c + d * depth
+    js = [round(i * nb / n_mid) % nb for i in range(n_mid)]
+    mids = [c.lerp(B[j], 0.5) + d * depth * (0.35 + 0.30 * rnd.random()) for j in js]
+    pb = bmesh.new()
+    vB = [pb.verts.new(p) for p in B]
+    vM = [pb.verts.new(p) for p in mids]
+    v0 = pb.verts.new(P0)
+    for i in range(n_mid):
+        i1 = (i + 1) % n_mid
+        pb.faces.new((v0, vM[i], vM[i1]))
+        k, k_end = js[i], js[i1] if i1 else nb
+        while k < k_end:
+            pb.faces.new((vM[i], vB[k % nb], vB[(k + 1) % nb]))
+            k += 1
+        pb.faces.new((vM[i], vB[k_end % nb], vM[i1]))
+    return pb, len(hole), len(pb.faces)
+
+
 def _add_dented(a, bm, sw, moved, **kw):
     """Add bm to the asset with the dented faces split off and flat-shaded."""
     flat = _split(bm, moved)
@@ -133,31 +183,48 @@ def _tb_out(c):
     return c - Vector((xc, 0.0, _tb_axis(xc)[2]))
 
 
+def _tb_lift(x):
+    """_Damaged: how far the lid springs up at x (0 from X -0.15, the full 6 cm from X -0.45 to the bell end)."""
+    return 0.06 * min(1.0, max(0.0, (-0.15 - x) / 0.30))
+
+
+def _tb_surf(x, phi):
+    """A point on the full case section at x, angle phi (deg; 270 = the bottom, 180 = the -Y seam)."""
+    H, W, zc = _tb_axis(x)
+    return Vector((x, W * math.cos(math.radians(phi)), zc + H * math.sin(math.radians(phi))))
+
+
 def _tb_build(damaged):
     nm = 'SM_Oversize_Tuba' + ('_Damaged' if damaged else '')
     a = _s14d_asset(nm, 'Mixed runs 14d (Brief_Stage14d_Oversize.md 1a): Mrs. Kowalski\'s tuba case, a black leatherette pear '
                     'on its side, 1.2 x 0.6 x 0.7 m, bell end at -X, Hull Cream seam piping, three chrome clasps on the -Y '
                     '(front) seam, a Hi-Vis handle on top at X -0.15. No feet: it rolls. Pivot = bottom centre, +X to the '
                     'mouthpiece end. One convex UCX (10 sides round). 25 kg, centre of mass 0.15 m toward the bell (physics).'
-                    + (' DAMAGED: a flat-shaded belly crumple, the bell-end clasp sprung, the lid gapping 3 cm there, the '
-                       'chrome bell rim showing.' if damaged else ''))
+                    + (' DAMAGED (Review 1 fix A, reads at 4 m): a faceted belly crater about 40 cm across and 7 cm deep on '
+                       'each side, the bell-end clasp sprung, the lid gapping 6 cm at the bell end over the chrome bell '
+                       'rim, the handle bent 15 deg.' if damaged else ''))
     st = _tb_stations()
     up = [_tb_ring(x, s, TB_N, 0, TB_N // 2) for x, s in st]           # the lid: phi 0..180 (+Y over the top to -Y)
     lo = [_tb_ring(x, s, TB_N, TB_N // 2, TB_N) for x, s in st]        # the base: phi 180..360
     if damaged:                                                         # the lid springs up at the bell end
         for ring in up:
             for p in ring:
-                if p.x < -0.30:
-                    p.z += 0.03 * min(1.0, (-0.30 - p.x) / 0.30)
+                p.z += _tb_lift(p.x)
     bu, bl = _shell(up, closed=False), _shell(lo, closed=False)
     orient(bu, _tb_out)
     orient(bl, _tb_out)
+    if damaged:     # a crater on each upper flank of the bell (~40 cm, in 7 cm): up-facing facets catch the hold lights
+        seam = lambda f: any(v.co.z - _tb_lift(v.co.x) < 0.36 for v in f.verts)   # spare the seam faces (open edge)
+        info = []
+        for x_, phi, seed in ((-0.27, 148.0, 14), (-0.25, 34.0, 15)):    # the front (-Y) and the back (+Y)
+            cc = _tb_surf(x_, phi) + Vector((0, 0, _tb_lift(x_)))
+            pb, cut, tr = _crater(bu, cc, 0.19, 0.07, -_tb_out(cc - Vector((0, 0, _tb_lift(x_)))), seed, keep=seam)
+            orient(pb, lambda c: _tb_out(c - Vector((0, 0, _tb_lift(c.x)))))
+            a.add(pb, 'Ink', mat=Matrix.Identity(4), smooth_angle=FLAT14)
+            info.append((cut, tr))
+        S14D['tuba_dent'] = info
     a.add(bu, 'Ink', mat=Matrix.Identity(4))
-    if damaged:                                                         # the belly crumple: 30 cm across, in up to 4 cm
-        moved = _dent(bl, (-0.30, -0.27, 0.17), 0.16, 0.045, (0, 1, 0.45), 14)
-        S14D['tuba_dent'] = (len(moved), _add_dented(a, bl, 'Ink', moved))
-    else:
-        a.add(bl, 'Ink', mat=Matrix.Identity(4))
+    a.add(bl, 'Ink', mat=Matrix.Identity(4))
     # seam piping: a 2 cm Hull Cream band round the seam, 5 mm proud, end to end
     side_r = [(x, s) for x, s in st]
     path = []
@@ -184,18 +251,21 @@ def _tb_build(damaged):
         a.add(bm_box(0.06, 0.016, 0.02), 'ChromeTrim', mat=F @ T(0, 0, -0.01))
         hasp = F @ T(0, 0, 0.002)
         if damaged and i == 0:
-            hasp = T(0, 0, 0.03 * min(1.0, (-0.30 - x) / 0.30)) @ hasp @ R(70, 0, 0)    # sprung: flipped out
+            hasp = T(0, 0, _tb_lift(x)) @ hasp @ R(70, 0, 0)                    # sprung: flipped out
         a.add(bm_box(0.05, 0.014, 0.022), 'ChromeTrim', mat=hasp @ T(0, 0, 0.011))
         a.add(bm_box(0.014, 0.018, 0.006), 'Ink', mat=hasp @ T(0, -0.001, 0.016))       # the catch slot
     # the handle: an arch 0.22 wide, 0.07 up, grip r 0.024, on chrome feet at X -0.26 and -0.04
+    up_ = (lambda x: _tb_lift(x)) if damaged else (lambda x: 0.0)      # _Damaged: the handle rides up with the lid
     for x in (-0.26, -0.04):
-        a.add(bm_box(0.04, 0.035, 0.03), 'ChromeTrim', (x, 0, 0.705))
+        a.add(bm_box(0.04, 0.035, 0.03), 'ChromeTrim', (x, 0, 0.705 + up_(x)))
     arch = [(-0.26, 0, 0.71), (-0.255, 0, 0.745), (-0.232, 0, 0.768), (-0.15, 0, 0.775), (-0.068, 0, 0.768),
             (-0.045, 0, 0.745), (-0.04, 0, 0.71)]
-    a.add(tube3d(arch, 0.024, 8), 'HiVisYellow', mat=Matrix.Identity(4), smooth_angle=50)
+    arch = [(x, y, z + up_(x)) for x, y, z in arch]
+    bend = T(0, 0, 0.71) @ R(15 if damaged else 0, 0, 0) @ T(0, 0, -0.71)   # _Damaged: bent 15 deg toward the front
+    a.add(tube3d(arch, 0.024, 8), 'HiVisYellow', mat=bend, smooth_angle=50)
     if damaged:
-        lift = lambda x: 0.03 * min(1.0, max(0.0, (-0.30 - x) / 0.30))
-        cap = [Vector((x, _tb_axis(min(max(x, -0.47), 0.55))[1] * s, 0.35)) for x, s in st if x <= -0.20]
+        lift = _tb_lift
+        cap = [Vector((x, _tb_axis(min(max(x, -0.47), 0.55))[1] * s, 0.35)) for x, s in st if x <= -0.14]
         ring = cap + [Vector((p.x, -p.y, p.z)) for p in reversed(cap[1:])]
         cb = bm_tris([ring])
         orient(cb, lambda c: Vector((0, 0, 1)))
@@ -203,7 +273,7 @@ def _tb_build(damaged):
         cu = bm_tris([[Vector((p.x, p.y, p.z + lift(p.x))) for p in ring]])
         orient(cu, lambda c: Vector((0, 0, -1)))
         a.add(cu, 'Ink', mat=T(0, 0, 0.0005))                           # the lid's inside
-        a.add(bm_torus(0.25, 0.012, 20, 4), 'ChromeTrim', mat=T(-0.36, 0, 0.362) @ R(0, 3, 0))   # the bell rim
+        a.add(bm_torus(0.22, 0.015, 20, 4), 'ChromeTrim', mat=T(-0.36, 0, 0.375) @ R(0, 5, 0))   # the bell rim, up into the gap
     # sockets and collision (identical on both)
     a.socket('Grip', (-0.15, 0, 0.775))
     a.socket('Tag', (-0.15, -0.322, 0.33))      # under the middle clasp: a tag hung from the handle's foot would sink into the lid
@@ -358,8 +428,8 @@ def _cn_build(damaged):
     orient(inner, lambda c: Vector((0, -c.y, 0.45 - c.z)))
     dent_c, dent_d = (0.0, -0.37, 0.22), (0, 1, -0.15)
     if damaged:
-        mo = _dent(outer, dent_c, 0.21, 0.05, dent_d, 31)
-        mi = _dent(inner, dent_c, 0.23, 0.05, dent_d, 31)
+        mo = _dent(outer, dent_c, 0.21, 0.06, dent_d, 31)                # Review 1 (optional): 6 cm, breaks the stripe
+        mi = _dent(inner, dent_c, 0.23, 0.06, dent_d, 31)
         S14D['canoe_dent'] = (len(mo), _add_dented(a, outer, 'Regolith', mo))
         _add_dented(a, inner, 'Regolith', mi)
     else:
@@ -417,20 +487,28 @@ def _cn_build(damaged):
         zs = _cn_sheer(x) - 0.11
         w = 2 * (_cn_pt(x, _cn_t_at_z(x, zs)).y - 0.016)
         a.add(bm_box(0.20, w, 0.02), 'WalnutVeneer', (x, 0, zs))
+    # the bow tip kinked 10 deg sideways (past X 1.15) on _Damaged. The toggles go on after it and stay put, so the
+    # T-bar sits on Grip_Bow and the tag's Tag socket on both meshes; only the bow cord's stem end follows the kink.
+    K = T(1.15, 0, 0) @ R(0, 0, 10) @ T(-1.15, 0, 0)
+    if damaged:
+        for v in a.bm.verts:
+            if v.co.x > 1.15:
+                v.co = K @ v.co
     # carry toggles: a Hi-Vis T-bar 0.18 wide on a short cord down to each stem
     for end in (-1, 1):
         x = end * 1.45
         zt = _cn_sheer(x) + 0.016
+        stem = Vector((end * 1.475, 0, _cn_sheer(x) - 0.03))
+        if damaged and end == 1:
+            stem = K @ stem
         a.add(bm_cyl(0.015, 0.18, 8), 'HiVisYellow', (x, 0, zt), (90, 0, 0), smooth_angle=50)
-        a.add(tube3d([(x, 0, zt - 0.01), (end * 1.475, 0, _cn_sheer(x) - 0.03)], 0.004, 4), 'Ink', mat=Matrix.Identity(4))
-    if damaged:                                                         # the bow tip kinked 10 deg sideways (past X 1.15)
-        K = T(1.15, 0, 0) @ R(0, 0, 10) @ T(-1.15, 0, 0)
-        for v in a.bm.verts:
-            if v.co.x > 1.15:
-                v.co = K @ v.co
+        a.add(tube3d([(x, 0, zt - 0.01), tuple(stem)], 0.004, 4), 'Ink', mat=Matrix.Identity(4))
     a.socket('Grip_Bow', (1.45, 0, _cn_sheer(1.45) + 0.016))
     a.socket('Grip_Stern', (-1.45, 0, _cn_sheer(-1.45) + 0.016))
-    a.socket('Tag', (1.45, -0.09, _cn_sheer(1.45) + 0.016), (0, 0, -90))   # the bow toggle's -Y end; the tag hangs off the side
+    # Review 1 fix B: no yaw, so the card hangs plumb parallel to the hull's -Y side, text level, running forward past
+    # the bow tip. 2 cm ahead of and 2.5 cm outboard of the toggle's -Y end: the hull flares to 12 cm half-beam at
+    # X 1.42, so this is the closest pivot that keeps the whole card at least 1.2 cm clear of the hull.
+    a.socket('Tag', (1.47, -0.115, _cn_sheer(1.45) + 0.016))
     for x0, x1 in ((-CN_L, -0.5), (-0.5, 0.5), (0.5, CN_L)):
         pts = []
         for x in [x0, (x0 + x1) / 2, x1] + [x for x in xs if x0 < x < x1]:
@@ -562,6 +640,9 @@ def stage14d_previews():
     inst('SM_Crate_Standard', T(HX - 0.6, HY + 0.9, 0))
     inst('SM_Bag_CarryOn', T(HX + 1.6, HY - 0.6, 0) @ R(0, 0, 20))
     S14D['hold'] = (HX, HY)
+    # Review 1 fixes: the tag on the damaged canoe (its bow kinked away from the card)
+    inst('SM_Oversize_Canoe_Damaged', T(X0 + 26.0, 40.0, 0))
+    inst('SM_Decal_OversizeTag', T(X0 + 26.0, 40.0, 0) @ sk('SM_Oversize_Canoe_Damaged', 'Tag'))
     for o in S14D['black']:
         _black(o)
     for o in [o for o in PREVIEW.objects if o.name not in start]:
@@ -620,11 +701,26 @@ def stage14d_renders():
         y = S14D['spots'][nm]
         tg = sk('SM_Oversize_' + nm, 'Tag').translation
         p = Vector((X0 + 20.0, y, 0)) + tg
-        off = {'Tuba': (0.25, -1.2, 0.2), 'Clock': (1.3, -0.9, 0.3), 'Canoe': (0.6, -1.6, 0.5)}[nm]
-        ts(p + Vector(off), p + Vector((0.05 if nm != 'Canoe' else 0, 0, -0.1)), 35, '_s14t')
+        off = {'Tuba': (0.25, -1.2, 0.2), 'Clock': (1.3, -0.9, 0.3), 'Canoe': (0.05, -1.3, 0.25)}[nm]
+        aim = {'Tuba': (0.05, 0, -0.1), 'Clock': (0.05, 0, -0.1), 'Canoe': (-0.02, 0, -0.12)}[nm]
+        ts(p + Vector(off), p + Vector(aim), 35, '_s14t')
     HX, HY = S14D['hold']
     ts((HX, HY - 10.0, 1.6), (HX, HY + 0.4, 0.7), 35, '_s14t')                              # the hold from 10 m
     contact_sheet(tiles, 3, '49_Stage14d_Tag.png', '49_Stage14d_Tag_Gray.png')
+    tiles.clear()
+    # Review 1 fixes: the tuba from 4 m at eye height (1.6 m), intact then damaged, from six sides; the damaged canoe's tag
+    scene.render.resolution_x, scene.render.resolution_y = 640, 360
+    lamp((X0 + 7.5, 3.0, 2.6), S14D_LAMP * 2.5)                                    # light the back (+Y) side too
+    lamp((X0 + 26.0 - 1.5, 37.0, 2.6), S14D_LAMP)
+    xi, xd, zc = X0, X0 + 6.0, 0.38
+    for x_, (dx, dy) in ((xi, (0.55, -0.83)), (xd, (0.55, -0.83)), (xd, (0.0, -1.0)), (xd, (-0.55, 0.83)),
+                         (xd, (1.0, 0.0)), (xd, (-1.0, 0.0))):
+        ts((x_ + 4.0 * dx, 4.0 * dy, 1.6), (x_, 0.0, zc))
+    tg = Vector((X0 + 26.0, 40.0, 0)) + sk('SM_Oversize_Canoe_Damaged', 'Tag').translation
+    ts(tg + Vector((0.05, -1.3, 0.25)), tg + Vector((-0.02, 0, -0.12)))
+    ts(tg + Vector((0.9, -0.9, 0.6)), tg + Vector((-0.1, 0, -0.15)))
+    ts(tg + Vector((1.2, 0.0, 0.1)), tg + Vector((0.0, 0.0, -0.15)))
+    contact_sheet(tiles, 3, '49_Stage14d_Fixes.png', '49_Stage14d_Fixes_Gray.png')
     for o in lights:
         bpy.data.objects.remove(o, do_unlink=True)
     if keep_samples is not None:
