@@ -434,3 +434,40 @@ If the disc still clips with the fog gone, pipeline-artist tunes `MI_Palette_Pla
 **Re-shoot after M1:** `earth_rim05`, `earth_rim10`, a Cruise windshield shot without the Earth, and one docked at the
 depot.
 
+## Review 5 (in game, for E6): `Saved/Shots/EarthE5/` and `EarthE4/` at c9c0b9b (art-director, 20 Dec 2026)
+
+**Verdict: pass for E6, with one small must-fix.**
+
+What passes:
+- **Space through the glass:** navy, grey 25 in Cruise and 27 docked. Review 4's M1 is closed.
+- **The Origin Earth from Cruise:** reads as Earth, with teal ocean, green land and white cloud.
+- **The gear down at the gate:** twin nose wheels and mains, sturdy and 60s.
+- **The pilot-seat taxi and gate views:** in band.
+
+**Must-fix (pipeline-artist, `M_Windshield_Glass`):**
+- **G1. The glint strips are too strong now that the glass is unlit.** The two diagonal strips on the port pane read as
+  solid cream planks over space (about 153 grey, `e5_1P_space_glass`). Keep the 60s glint motif, but scale the strips
+  to at most 60 grey over space (about 15% strength). The clear glass must stay at space's 25-27.
+
+**Nice-to-have (E6 if time, else later):**
+- **Gear up: no wheel wells.** Don't cut wells into the hull. When the retract finishes, hide the legs and wheels and
+  close the slate gear doors flush. The owner of the retract code adds the hide; pipeline-artist adds door-closed
+  poses if the doors don't already close. The nose wheel sitting sideways (`e4_D_gear_up_r2`) only shows in the
+  gear-up pose, so hiding it settles that too. Gear down is correct; don't touch it.
+- **High puffs over the field: keep 6-10, not more.**
+  - Reading small at 3-4 km is right for fair-weather cloud from the ground.
+  - 0-1 on the terminal side is fine (it's the sunny side).
+  - The deck down the runway reads as one tight popcorn clump from the gate. If it's cheap, spread it wider across the
+    climb line (about +-1.5 km sideways) at scale 3.0-3.6, so it reads as a layer (editor-operator).
+- **Tarmac sheen: no longer wanted.**
+  - The far runway's lift to about 150 grey at a grazing angle reads as distance haze, and it helps depth.
+  - The near tarmac and the taxiway are in band, and the blue line reads.
+  - Tarmac stays at 0.8, inside the roughness bands. The overhead sky at 162 from the seat stays too: a deeper blue
+    framed by the roof is fine.
+- **R+13.5 Earth:** at that range the cloud cap is flat cream cut-outs. That's fine for a two-second view under the
+  booster shake; no change.
+
+**Decided by Jake: a bigger Hull-O-Vision monitor with a clear feed (no amber, no scanlines) and a glare-shield trim**
+(pipeline-artist). This overrides ArtStyle's "CRT screens are amber" for the Hull-O-Vision feed only; the radar
+scope stays amber. ArtStyle needs that one line (art-director, next ArtStyle commit). I'll review it when the renders come.
+
