@@ -488,3 +488,6 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - Lever and jettison changes: test with `bash Tools/Tests/mixed/lever_headless.sh` (editor closed, Editor target built first); the full table takes about a minute. Headless fixed-step runs are not deterministic: run a case 4-6 times before calling it fixed. `OUT=` must be an absolute path. (physics-netcode, 20 Dec)
 - The luggage rack's collision is its mesh: an overlap box between its shelves touches nothing. Queries that must treat furniture as solid use its bounds. (physics-netcode, 20 Dec)
 - The jettison burst is exactly BurstSeconds; after it the hold is vented and nothing moves, so "out in time" is a hard limit. (physics-netcode, 20 Dec)
+- `SetCenterOfMass` nudges are not always in scaled mesh space (welded shapes come out about unscaled). `ApplyCenterOfMass` measures and corrects once; trust its `[Crate] ... centre of mass` log line. (physics-netcode, 20 Dec)
+- A crate toppling onto the floor it already stands on never counts as a hard impact (the new-contact rule). Tall items use `bDentWhenToppled`. (physics-netcode, 20 Dec)
+- `FKAggregateGeom::CalcAABB` with a non-uniform scale gives a wrong box: compute it unscaled and multiply per axis. (physics-netcode, 20 Dec)
