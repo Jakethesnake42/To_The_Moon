@@ -142,3 +142,45 @@ Each item's crate type data asset sets its own `DamageSound` (`UCargoCrateType`)
 - the tag head-on at 0.8 m and 2 m, and hanging on each item;
 - all three on the hold floor from the inner door (about 10 m);
 - every render also in `_Gray`.
+
+## Review 1: renders 49_Stage14d_Items and 49_Stage14d_Tag (art-director, 19 Dec 2026)
+
+**Verdict: pass with two fixes (A and B).** Both matter at gameplay distance; nothing else needs polish.
+
+The checklist:
+
+- **Palette:** pass. Ink tuba, walnut clock, Regolith canoe with a teal stripe. Hi-Vis yellow appears only on the
+  handle, the strap loops and the toggles. The chrome reads bluish from the sky reflection, which is fine.
+- **Grayscale:** pass. Tuba 27 against the floor, the cream clock face on the walnut tower, the pale hull with its dark
+  stripe. On the tag, Ink on orange and Starlight on teal both hold.
+- **Silhouettes:** pass. The three black silhouettes (a pear, a tower with a round head, a long lozenge) share nothing
+  with the crate or the carry-on bag. In the hold shot from about 10 m, all three name themselves at a glance.
+- **Low poly:** pass. Bevels on the cases, facets on the damage. The budgets are under, which is fine.
+- **Tag:** pass head-on. OVERSIZE reads at 2 m and the owner line reads at 0.8 m.
+
+The departures:
+
+- **Accepted:**
+  - the tuba `Tag` moved under the middle clasp;
+  - the clock and canoe `Tag` sockets turned (but see fix B for the canoe);
+  - the damaged canoe's bow toggle 5 cm off `Grip_Bow` (the hand still lands on it).
+- **The tuba damage is too subtle (you were right).** From the front and the side, the `_Damaged` tuba looks the same as
+  the intact one. A dented item must read as dented from across the hold. That becomes fix A.
+
+**Fixes (pipeline-artist):**
+
+- **A. Tuba `_Damaged` must read at 4 m.**
+  - Make the belly crumple about 40 cm across, pushed in about 7 cm, with 6 to 8 big flat facets on the camera side
+    and the far side, so it shows from any yaw.
+  - Spring the lid at the bell end to a 6 cm gap, with the `ChromeTrim` bell rim showing in it.
+  - Tilt the handle 15 degrees off true.
+  - It stays under 1,400 tris.
+- **B. The canoe tag hangs crooked.** In the close-up, the card is rolled about 60 degrees, so OVERSIZE runs
+  diagonally. Roll the canoe `Tag` socket so the card hangs plumb, with the text horizontal when the canoe lies flat,
+  and still clear of the hull. Do the same on `_Damaged`.
+
+**Optional (only if cheap):** the canoe's side crumple barely shows from the side. Make it deeper, up to 6 cm, so that
+it breaks the teal stripe clearly. The kinked bow already sells the damage from the ends.
+
+**Re-shoot after the fixes:** tuba `_Damaged` side and three-quarter views, the canoe tag close-up, and both `_Gray`.
+
