@@ -180,3 +180,81 @@ belly sits about 2.0 m above the apron.
 - **Open question for game-designer, not art:** do the gear retract after takeoff? The hinge pivots allow it, and the
   meshes don't decide it.
 
+## Review 2 (in game): `Saved/Shots/EarthE1/` (art-director, 20 Dec 2026)
+
+**Verdict: the field passes. There is one must-fix, the cockpit exposure.** The editor overview is the concept come true:
+the orange boomerang roof, the starburst pylon, the two tree shapes, faceted hills fading pale in the fog, and the
+Signal Blue line and diamond on dark tarmac.
+
+### What passes
+
+- **Stop bars (`e2_editor_stopbars`):** the lamps read true red and true green in game, not the preview's pink and cyan.
+  The triangle signs read. **Flag (d) is closed.**
+- **Landing gear (`e2_editor_gear`):** chrome legs, black tyres, cream hubs, twin wheels. The ship plainly stands on its
+  legs. The speckle in that shot is editor lighting, not the art.
+- **Gate deck (`e1_E_gate_deck`, `_deck2`):** the ship, the canopy, the tower and the trees all read. The exposure is
+  right here, because the meter sees the sunlit field.
+- **Grass as a flattened `Hill_04` over an invisible collision cube: accepted for now.** Flat facets are the rule for
+  natural ground, and the faint big facet patches read as gentle terrain. The cube is physics, not art (physics-netcode:
+  the gear rolls on the cube, not on the mesh).
+  - Later (nit, pipeline-artist): find why the lit swatch rendered dark (likely the UVs miss cell 31, or the wrong
+    material instance) and make a proper `SM_Field_Ground` on `Grass`.
+
+### Must-fix
+
+**M1. The cockpit view is blown out (editor-operator; gameplay-coder only if a code hook is needed).**
+
+Through the windshield, the tarmac samples **227** grey. Its target is 95 to 130 (as from the deck), so the view is
+about 2 EV hot. The cause is as you thought: auto exposure meters the dark cockpit (the space setting, about EV100 -4)
+and opens up.
+
+- **The sun is not the fix.** Auto exposure renormalises any sun intensity, so the ratio between the cabin and the field
+  stays the same.
+- **The fix is a fixed exposure while the ship is on the ground:**
+  1. **Measure:** on the gate deck, looking at the ship and the field, run `ShowFlag.VisualizeHDR 1` and read "Average
+     Scene EV100". Call it **E**.
+  2. **Add an unbound post-process volume, `PPV_FieldExposure`, at Priority 10,** above `FD_CockpitExposure` and the
+     cabin volumes. Exposure settings:
+     - Metering Mode: Auto Exposure Histogram;
+     - **Min EV100 = Max EV100 = E - 0.5** (in UE, a lower EV100 is a brighter picture; the 0.5 lifts the dim
+       console a little);
+     - Exposure Compensation 0;
+     - Speed Up 3, Speed Down 1.
+     Leave every other post-process setting off in this volume.
+  3. **Blend Weight:**
+     - 1 from MissionStart through taxi, takeoff and rotate;
+     - ramp it to 0 over the cloud punch, where the white-out hides the change;
+     - 0 in space, so the cabin's own exposure is untouched for the flight.
+     If nothing drives Blend Weight by flight phase yet, that one hook is gameplay-coder's. Until then, editor-operator
+     can test with the weight fixed at 1.
+- **Check after (cockpit view, seated and standing):**
+
+  | Surface | Target grey |
+  | --- | --- |
+  | Tarmac | 95 to 130 |
+  | Grass | 150 to 200 |
+  | Sky | 190 to 220, never 255 |
+  | Hull Cream on the wing | 215 to 240 |
+  | Blue line | Reads as blue, not white |
+
+  - The console may read darker than in space; that's fine while every dial face and the HULL STATUS letters still read.
+  - The lamps keep their hue at any EV (`MI_Palette_Lamp` exposure compensation), so no retune.
+- **If the glass still reads milky** at the right EV, hide `M_Windshield_Glass` for one shot. If the view clears, the
+  glass's sheen is too strong on Earth, and that becomes a pipeline-artist ticket.
+
+### Not must-fix
+
+- **The Hull Status Board in the taxi view: OK for now, no layout change.**
+  - The shots are from a standing camera at the centre post. The board hangs there by design (ShipLayout_Plan section 2:
+    readable from both seats and the door).
+  - From that spot it covers the upper glass, the far horizon, but the ground ahead and the blue line show below it.
+  - The rule that counts is the seat sightline rule: never hide the middle 60 cm of the pilot's pane.
+  - editor-operator: take one shot from the pilot seat, looking level, after M1. If the board's lower edge cuts into the
+    middle of the pilot's pane, raise the board 10 cm (or tilt it 10 degrees further down). Otherwise leave it.
+- **Nit, gate deck shade:** the Station Panel deck under the canopy reads cold blue (about 101, 137, 157). If it is
+  cheap, set the sky light intensity to 0.8 so the shade stays a warm grey. Editor-operator, lighting rig only.
+- **Nit:** in shot, the chrome pylon reflects the grass and reads dark green. That's fine for chrome; no change.
+
+**Re-shoot after M1:** `cockpit_taxi`, `hold_short` and `lined_up`, from the pilot seat and standing, plus the
+VisualizeHDR shot that gives E.
+
