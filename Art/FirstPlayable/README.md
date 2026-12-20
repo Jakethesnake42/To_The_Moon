@@ -2392,7 +2392,7 @@ Pivots and UE sockets (cm; UE = Blender (x, -y, z) x 100):
   `gear_check()` prints the clearances: stowed, the highest point is HF -23 (3 cm under the hull); down, the mount
   blocks stop 1 cm short of the belly.
 
-## Earth launch E5: clouds, the sky and the Origin Earth (built 20 Dec 2026; not imported yet, import `--set EarthSky`, all new)
+## Earth launch E5: clouds, the sky and the Origin Earth (built 20 Dec 2026, art Review 3 fixes the same day; not imported yet, import `--set EarthSky`, all new)
 
 Brief `Docs/Art/EarthLaunch_DomeTerminal_Brief.md` (Part A cloud rows, Part B the climb), plan `Docs/EarthLaunch_Plan.md`
 ("The transition", stage E5), `Docs/MotionIllusion_Plan.md` 4.4 (the Origin layer). Code: `build_earthsky.py`
@@ -2417,13 +2417,19 @@ sea. The sky in the renders is the M_SkyGradient formula below, built as a Blend
   SM_ShipExt_Hull pivot): attach at (0, 0, 0) to the ship exterior. The ship reaches 0.88 of its inner ellipsoid
   (gear stowed, fin, wings and pods included). Actor: Cast Shadow off, Render CustomDepth on, CustomDepth Stencil
   Value 1 (M_PP_WhiteOut whitens only it).
-- **Origin Earth** `SM_Origin_Earth` (1,280): a faceted sphere r 10 m, pivot = the centre: Cabin Teal ocean (869
-  faces), Earth Sky coastal shallows (100), land in Canopy / Grass / Fir (121 / 92 / 33), Starlight polar caps (65).
-  There is no ocean swatch (the palette's 32 cells are full): Cabin Teal stands in. The launch continent faces +Z, so
-  unrotated the ship is over land. Material `MI_Palette_Planet` (M_Toon_Master, RimLight on, RimColour Earth Sky
-  (0.2705, 0.5906, 0.7913), RimStrength 1.0), made and assigned by `import_to_unreal.py`.
-- **Cloud sea** `SM_Origin_CloudSea` (2,540): flat chunky Starlight rafts lying on the Earth's surface, a dense sea over
-  the +Z launch side and loose bands elsewhere. Same pivot and transform as the Earth (attach at 0, 0, 0). MI_Palette.
+- **Origin Earth** `SM_Origin_Earth` (1,280): a faceted sphere r 10 m, pivot = the centre: Cabin Teal ocean (815
+  faces), Earth Sky coastal shallows (100), land mostly Grass (174), some Canopy (76), Fir only on the highlands (15;
+  Review 3 N2), Starlight polar caps (100). There is no ocean swatch (the palette's 32 cells are full): Cabin Teal
+  stands in (agreed in Review 3). The launch continent faces +Z, so unrotated the ship is over land. Material
+  `MI_Palette_Planet` (M_Toon_Master, RimLight on, RimColour Earth Sky (0.2705, 0.5906, 0.7913), RimStrength 1.0),
+  made and assigned by `import_to_unreal.py`. Review 3 N1: the rim washes the whole disc at 1.0; try RimStrength 0.5
+  in game (editor-operator, at the cabin exposure) so it is a glow on the limb.
+- **Cloud sea** `SM_Origin_CloudSea` (2,440): thin Starlight rafts that follow the sphere, at most 0.08 m proud with
+  sloped sides (Review 3 M3): a dense sea within 30 degrees of the +Z launch point (all the R+13.5 camera sees) and
+  loose bands elsewhere. The build prints the visible disc from the two orbit frames (`E5 DISC`): side view ocean 65%,
+  land 17%, ice 2%, cloud 17%; launch side ocean 57%, land 17%, ice 3%, cloud 22% (target about 55 / 20 / at most 30).
+  Same pivot and transform as the Earth (attach at 0, 0, 0). MI_Palette. Cast Shadow off on the Origin actor: the
+  thin rafts' shadows draw dark cracks across the cloud cap.
 - **Scale in game:** the starfield sphere is 75 m in radius, and the Earth must stay inside it (centre distance +
   radius under 75 m). The renders use scale 3.5 (r 35 m) with the centre 39.5 m under the hold floor at R+13.5, and
   scale 1 at 35 m at R+24. If AShipExteriorRoot's Origin numbers want more, scale the starfield sphere up first.
@@ -2431,14 +2437,19 @@ sea. The sky in the renders is the M_SkyGradient formula below, built as a Blend
 **The sky** (editor-built: `build_sky_materials.py`, run in the open editor; keyframes `EarthSky_Keys.csv`, preview
 `52_EarthSky_Keyframes.png`, one column per key from Ground to Cruise, elevation -0.15 at the bottom to 1 at the top):
 - `M_SkyGradient` (unlit, two-sided, Is Sky): e = |dot(normalize(WorldPosition - ObjectPositionWS), the object's +Z)|;
-  sky = lerp(lerp(Horizon, Band, smoothstep(0, BandHeight, e)), Zenith, smoothstep(BandHeight, 1, e)); Emissive =
-  sky x SkyStrength x EyeAdaptationInverse + T_Sky_Stars (UV x8 x4) x StarStrength (4) x StarAlpha. Parameters
-  ZenithColour, BandColour, HorizonColour, BandHeight, StarAlpha, StarStrength, SkyStrength (1).
+  sky = lerp(lerp(Horizon, Band, smoothstep(0, BandHeight, e)), Zenith, smoothstep(BandHeight, ZenithHeight, e));
+  Emissive = sky x SkyStrength x EyeAdaptationInverse + T_Sky_Stars (UV x8 x4) x StarStrength (4) x StarAlpha.
+  Parameters ZenithColour, BandColour, HorizonColour, BandHeight, ZenithHeight (Review 3 M2), StarAlpha,
+  StarStrength, SkyStrength (1). The in-between colours in the CSV are gradient stops only: never on a mesh, a light
+  or the UI.
   `MI_Sky_Field` (Ground key) on a sky dome round Gibby Field (Ground layer, real scale: past the hills, about 6 km);
   `MI_Sky_Space` (Swap key) replaces M_Starfield on PF_Starfield from R+12.75. Code drives a MID of each from the CSV,
   blending the colours in linear: Ground 0 s, Climb 10, Swap 12.75, Booster 14, Dusk 19, StarsOn 20, Space 24, Cruise
-  34 (seconds from rotate). The zenith goes dark first (Dusk), the Sunset Haze band thins as BandHeight falls, the
-  stars come in from R+20 to R+24.
+  34 (seconds from rotate). ZenithHeight per key: 1.0, 0.9, 0.9, 0.8, 0.6, 0.5, 0.25, 0.25. Booster (R+14) is blue sky
+  over a Sunset Haze glow on the horizon (horizon #FFB4A2, band #B0D8EA, zenith #8ECAE6, BandHeight 0.18; Review 3
+  M1). The zenith goes dark first (Dusk), the Sunset Haze band thins as BandHeight falls, the stars come in from R+20
+  to R+24, and at R+24 Deep Space fills everything above ZenithHeight 0.25 (sine of the elevation, about 15 degrees)
+  over a thin violet and pink band.
 - `M_PP_WhiteOut` (post process, before tonemapping) + `MI_PP_WhiteOut`: lerp(scene, WhiteColour (Starlight x 0.85) x
   EyeAdaptationInverse, WhiteAlpha x shell), shell = CustomStencil = 1 and SceneDepth >= CustomDepth - 10 cm. The cabin
   hides the shell, so it never whitens (the brief's rule; the plan's full-screen blend would). Needs Project Settings
@@ -2459,7 +2470,7 @@ sea. The sky in the renders is the M_SkyGradient formula below, built as a Blend
    CustomDepth on, Stencil 1. Put `MI_PP_WhiteOut` in a new unbound PostProcessVolume's blendables (weight 1,
    WhiteAlpha 0).
 6. Place SM_Origin_Earth and SM_Origin_CloudSea as one actor (the cloud sea attached at 0, 0, 0), tagged
-   `ShipExterior_Origin`, NoCollision, Movable, hidden. physics-netcode wires the show/hide, the scale and the MIDs.
+   `ShipExterior_Origin`, NoCollision, Movable, Cast Shadow off, hidden. physics-netcode wires the show/hide, the scale and the MIDs.
 7. Test shot: set WhiteAlpha 0.85 by hand with the shell shown: the view through the windows is white, the cockpit is
    not. Screenshots of the field sky, the white-out and the Earth to art-director.
 

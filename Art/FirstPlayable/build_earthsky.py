@@ -17,17 +17,20 @@ ES_BUDGET = {'SM_CloudPuff_01': 300, 'SM_CloudPuff_02': 300, 'SM_CloudPuff_03': 
 
 # The sky keyframes (seconds from rotate, AUTO; the plan's beat table). Colours are sRGB hex, as on screen; the material
 # blends them in linear. Field = MI_Sky_Field on the field dome (Ground layer); Space = MI_Sky_Space on the starfield
-# sphere (Far layer). BandHeight = the sine of the elevation where the band colour peaks (smaller = a thinner band).
+# sphere (Far layer). BandHeight = the sine of the elevation where the band colour peaks (smaller = a thinner band);
+# ZenithHeight = the sine of the elevation where the zenith colour is reached (Review 3 M2: lower = more sky in it).
+# sky = lerp(lerp(Horizon, Band, smoothstep(0, BandHeight, e)), Zenith, smoothstep(BandHeight, ZenithHeight, e))
+# The in-between colours are gradient stops, never palette colours (Review 3 flag c).
 SKY_KEYS = [
-    # name,      t,     sphere,  zenith,   band,     horizon,  band_h, stars
-    ('Ground',   0.0,   'Field', '8ECAE6', 'B0D8EA', 'C4E3EF', 0.30, 0.0),   # Earth Sky over a pale horizon
-    ('Climb',    10.0,  'Field', '6FAFD6', 'A4D2E8', 'C4E3EF', 0.25, 0.0),   # the zenith deepens a little
-    ('Swap',     12.75, 'Space', '8ECAE6', 'B0D8EA', 'C4E3EF', 0.25, 0.0),   # peak white: the space sphere starts here
-    ('Booster',  14.0,  'Space', '8ECAE6', 'FFB4A2', '8ECAE6', 0.18, 0.0),   # Earth Sky, Sunset Haze band, Earth Sky
-    ('Dusk',     19.0,  'Space', '2E3A72', '8E6FB0', 'FFB4A2', 0.14, 0.0),   # zenith first toward Deep Space
-    ('StarsOn',  20.0,  'Space', '27306A', '8467AC', 'FFB4A2', 0.13, 0.0),   # stars start to fade in
-    ('Space',    24.0,  'Space', '14172E', '4B2E83', 'FFB4A2', 0.08, 1.0),   # Deep Space, Nebula Violet, thin Sunset Haze
-    ('Cruise',   34.0,  'Space', '14172E', '14172E', '14172E', 0.08, 1.0),   # Deep Space throughout, as today
+    # name,      t,     sphere,  zenith,   band,     horizon,  band_h, stars, zenith_h
+    ('Ground',   0.0,   'Field', '8ECAE6', 'B0D8EA', 'C4E3EF', 0.30, 0.0, 1.00),   # Earth Sky over a pale horizon
+    ('Climb',    10.0,  'Field', '6FAFD6', 'A4D2E8', 'C4E3EF', 0.25, 0.0, 0.90),   # the zenith deepens a little
+    ('Swap',     12.75, 'Space', '8ECAE6', 'B0D8EA', 'C4E3EF', 0.25, 0.0, 0.90),   # peak white: the space sphere starts here
+    ('Booster',  14.0,  'Space', '8ECAE6', 'B0D8EA', 'FFB4A2', 0.18, 0.0, 0.80),   # blue sky, a Sunset Haze glow on the horizon (M1)
+    ('Dusk',     19.0,  'Space', '2E3A72', '8E6FB0', 'FFB4A2', 0.14, 0.0, 0.60),   # zenith first toward Deep Space
+    ('StarsOn',  20.0,  'Space', '27306A', '8467AC', 'FFB4A2', 0.13, 0.0, 0.50),   # stars start to fade in
+    ('Space',    24.0,  'Space', '14172E', '4B2E83', 'FFB4A2', 0.08, 1.0, 0.25),   # Deep Space above 25 deg, a thin violet-pink band
+    ('Cruise',   34.0,  'Space', '14172E', '14172E', '14172E', 0.08, 1.0, 0.25),   # Deep Space throughout, as today
 ]
 
 
@@ -139,10 +142,11 @@ def _earth():
     b = bmesh.new()
     bmesh.ops.create_icosphere(b, subdivisions=4, radius=EARTH_R)         # 1,280 faces
     b.faces.ensure_lookup_table()
-    kind = {}
+    kind, land_s = {}, {}
     for f in b.faces:
         d = f.calc_center_median().normalized()
-        kind[f.index] = 'land' if _land(d, 0.25 * (rnd.random() - 0.5)) > 0.55 else 'sea'
+        land_s[f.index] = _land(d, 0.25 * (rnd.random() - 0.5))
+        kind[f.index] = 'land' if land_s[f.index] > 0.47 else 'sea'
         if abs(d.z) > 0.93:
             kind[f.index] = 'ice'
     b.edges.ensure_lookup_table()
@@ -150,8 +154,8 @@ def _earth():
     for f in b.faces:
         k = kind[f.index]
         if k == 'land':
-            r = rnd.random()
-            sw[f.index] = 'Canopy' if r < 0.55 else ('Grass' if r < 0.85 else 'Fir')
+            r = rnd.random()                             # Review 3 N2: mostly Grass, some Canopy, Fir only on the highlands
+            sw[f.index] = 'Fir' if (land_s[f.index] > 0.95 and r < 0.6) else ('Grass' if r < 0.68 else 'Canopy')
         elif k == 'ice':
             sw[f.index] = 'Starlight'
         else:
@@ -164,30 +168,35 @@ def _earth():
         a.add(c, s, mat=Matrix.Identity(4), smooth_angle=FLAT)
     b.free()
     # the cloud sea: chunky rafts laid on the surface, dense on the +Z (launch) side, a scatter elsewhere
-    cs = _es('SM_Origin_CloudSea', 'Earth launch E5: the cloud sea on the Origin Earth, chunky flat-shaded Starlight rafts '
-             '(lumpy half-icosahedra squashed flat) lying on the surface, a dense sea over the +Z launch side (the deck the '
-             'ship just punched through) and loose bands elsewhere. Same pivot and transform as SM_Origin_Earth. MI_Palette '
-             '(no rim). No collision.')
+    cs = _es('SM_Origin_CloudSea', 'Earth launch E5: the cloud sea on the Origin Earth, thin flat-shaded Starlight rafts '
+             '(lumpy half-icosahedra flattened to lenses, at most 0.08 m proud, sides sloping down to the surface) that '
+             'follow the sphere: a dense sea within 30 degrees of the +Z launch point (the deck the ship just punched '
+             'through; all the R+13.5 camera sees) and loose bands elsewhere. Same pivot and transform as SM_Origin_Earth. '
+             'MI_Palette (no rim). No collision.')
     rnd = random.Random(72)
     rafts = []
-    for i in range(70):                                  # the launch side: within 45 deg of +Z
-        th, ph = math.radians(45) * math.sqrt(rnd.random()), rnd.random() * 2 * math.pi
-        rafts.append((th, ph, 0.75 + 0.65 * rnd.random(), 1))
-    for i in range(80):                                  # bands elsewhere
-        th = math.radians(50 + 120 * rnd.random())
+    for i in range(56):                                  # the launch side: within 30 deg of +Z (Review 3 M3)
+        th, ph = math.radians(30) * math.sqrt(rnd.random()), rnd.random() * 2 * math.pi
+        rafts.append((th, ph, 0.70 + 0.55 * rnd.random()))
+    for i in range(140):                                 # loose bands elsewhere
+        th = math.radians(36 + 134 * rnd.random())
         ph = rnd.random() * 2 * math.pi
-        if abs(math.sin(2.2 * ph + th * 3.0)) < 0.55:
+        if abs(math.sin(2.2 * ph + th * 3.0)) < 0.70:
             continue
-        rafts.append((th, ph, 0.45 + 0.5 * rnd.random(), 1))
-    for th, ph, s, sub in rafts:
+        rafts.append((th, ph, 0.70 + 0.60 * rnd.random()))
+    for th, ph, s in rafts:
         p = Vector((math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th)))
-        q = Vector((0, 0, 1)).rotation_difference(p)
-        rb = _lumpy_ico(1.0, sub, rnd, 0.2, 1.0)
-        for v in rb.verts:
-            v.co = Vector((v.co.x * s, v.co.y * s * (0.6 + 0.4 * rnd.random()), v.co.z * 0.22 * s))
+        M_ = T(*(p * EARTH_R)) @ Vector((0, 0, 1)).rotation_difference(p).to_matrix().to_4x4() @ R(0, 0, rnd.random() * 360)
+        hmax = 0.05 + 0.03 * rnd.random()               # proud height at the crown, <= 0.08 m
+        ky = 0.6 + 0.4 * rnd.random()
+        rb = _lumpy_ico(1.0, 1, rnd, 0.2, 1.0)
         _bisect_fill(rb, 0.0, cap=False)
-        M_ = T(*(p * (EARTH_R + 0.02))) @ q.to_matrix().to_4x4() @ R(0, 0, rnd.random() * 360)
-        cs.add(rb, 'Starlight', mat=M_, smooth_angle=FLAT)
+        for v in rb.verts:                               # a lens laid on the sphere: the rim on the surface, sloped sides
+            h = max(0.0, min(1.0, v.co.z)) * hmax
+            w = M_ @ Vector((v.co.x * s, v.co.y * s * ky, 0.0))
+            v.co = w.normalized() * (EARTH_R + 0.006 + h)
+        rb.normal_update()
+        cs.add(rb, 'Starlight', mat=Matrix.Identity(4), smooth_angle=FLAT)
 
 
 def earthsky_meshes():
@@ -198,6 +207,41 @@ def earthsky_meshes():
     _shell()
     _earth()
     SECTION = keep
+
+
+def _disc_cover():
+    """Review 3 M3 check: ocean / land / cloud share of the visible disc from the two orbit frames (orthographic rays)."""
+    from mathutils.bvhtree import BVHTree
+    trees = {}
+    for nm in ('SM_Origin_Earth', 'SM_Origin_CloudSea'):
+        me = ASSETS[nm].obj.data
+        trees[nm] = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [list(p.vertices) for p in me.polygons])
+    me = ASSETS['SM_Origin_Earth'].obj.data
+    cell = {k: Vector(cell_uv(k)) for k in ('CabinTeal', 'EarthSky', 'Starlight', 'Grass', 'Canopy', 'Fir')}
+    kind = {'CabinTeal': 'ocean', 'EarthSky': 'ocean', 'Starlight': 'ice', 'Grass': 'land', 'Canopy': 'land', 'Fir': 'land'}
+    def face_kind(i):
+        uv = Vector(me.uv_layers[0].data[me.polygons[i].loop_start].uv)
+        return kind[min(cell, key=lambda k: (cell[k] - uv).length)]
+    for label, vdir in (('frame 7 (side)', Vector((0, -34, 14))), ('frame 8 (launch side)', Vector((0, -20, 26)))):
+        v = vdir.normalized()
+        u = v.cross(Vector((0, 0, 1))).normalized(); w = v.cross(u)
+        tot = {'ocean': 0, 'land': 0, 'ice': 0, 'cloud': 0}
+        n = 90
+        for i in range(n):
+            for j in range(n):
+                a_, b_ = (i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1
+                if a_ * a_ + b_ * b_ > 0.98:
+                    continue
+                o = v * 40.0 + u * a_ * EARTH_R + w * b_ * EARTH_R
+                he = trees['SM_Origin_Earth'].ray_cast(o, -v)
+                hc = trees['SM_Origin_CloudSea'].ray_cast(o, -v)
+                if hc[0] is not None and (he[0] is None or hc[3] <= he[3] + 1e-4):
+                    tot['cloud'] += 1
+                elif he[0] is not None:
+                    tot[face_kind(he[2])] += 1
+        t = sum(tot.values())
+        print(f'E5 DISC {label}: ' + ', '.join(f'{k} {100.0 * c / t:.0f}%' for k, c in tot.items()) +
+              '  (Review 3 target: ocean ~55, land ~20, cloud <= 30)')
 
 
 def earthsky_post_build():
@@ -213,12 +257,13 @@ def earthsky_post_build():
         c = tuple(round(x, 3) for x in me.uv_layers[0].data[p.loop_start].uv)
         cnt[c] = cnt.get(c, 0) + 1
     print('E5 EARTH faces by UV cell:', cnt)
+    _disc_cover()
     # the keyframe table for code (physics-netcode drives MID_Sky from it) and for editor-operator's spot checks
-    rows = ['key,t_from_rotate_s,sphere,zenith_hex,band_hex,horizon_hex,band_height,star_alpha,'
+    rows = ['key,t_from_rotate_s,sphere,zenith_hex,band_hex,horizon_hex,band_height,zenith_height,star_alpha,'
             'zenith_lin_r,zenith_lin_g,zenith_lin_b,band_lin_r,band_lin_g,band_lin_b,horizon_lin_r,horizon_lin_g,horizon_lin_b']
-    for nm, t, sph, zen, band, hor, bh, st in SKY_KEYS:
+    for nm, t, sph, zen, band, hor, bh, st, zh in SKY_KEYS:
         lv = [f'{c:.4f}' for h in (zen, band, hor) for c in _lin(h)[:3]]
-        rows.append(','.join([nm, f'{t:g}', sph, '#' + zen, '#' + band, '#' + hor, f'{bh:g}', f'{st:g}'] + lv))
+        rows.append(','.join([nm, f'{t:g}', sph, '#' + zen, '#' + band, '#' + hor, f'{bh:g}', f'{zh:g}', f'{st:g}'] + lv))
     with open(os.path.join(OUT, 'EarthSky_Keys.csv'), 'w', encoding='utf-8', newline='\n') as f_:
         f_.write('\n'.join(rows) + '\n')
     print('E5 wrote EarthSky_Keys.csv')
@@ -248,8 +293,12 @@ def _sky_world():
     tc = wn.nodes.new('ShaderNodeTexCoord')
     nz = wn.nodes.new('ShaderNodeVectorMath'); nz.operation = 'NORMALIZE'
     sp = wn.nodes.new('ShaderNodeSeparateXYZ')
-    ramp = wn.nodes.new('ShaderNodeValToRGB'); ramp.color_ramp.interpolation = 'EASE'
-    ramp.color_ramp.elements.new(0.3)
+    mr1 = wn.nodes.new('ShaderNodeMapRange'); mr1.interpolation_type = 'SMOOTHSTEP'   # smoothstep(0, BandHeight, e)
+    mr2 = wn.nodes.new('ShaderNodeMapRange'); mr2.interpolation_type = 'SMOOTHSTEP'   # smoothstep(BandHeight, ZenithHeight, e)
+    for mr in (mr1, mr2):
+        mr.clamp = True
+    m1 = wn.nodes.new('ShaderNodeMix'); m1.data_type = 'RGBA'                         # Horizon -> Band
+    m2 = wn.nodes.new('ShaderNodeMix'); m2.data_type = 'RGBA'                         # -> Zenith
     vo = wn.nodes.new('ShaderNodeTexVoronoi'); vo.inputs['Scale'].default_value = 260.0
     lt = wn.nodes.new('ShaderNodeMath'); lt.operation = 'LESS_THAN'; lt.inputs[1].default_value = 0.045
     sa = wn.nodes.new('ShaderNodeMath'); sa.operation = 'MULTIPLY'
@@ -257,19 +306,22 @@ def _sky_world():
     mx.inputs[7].default_value = _lin('FFF6D8')                     # Color B (the Mix node's sockets repeat per type)
     ab = wn.nodes.new('ShaderNodeMath'); ab.operation = 'ABSOLUTE'          # |elevation|: the sky mirrors below the horizon
     wn.links.new(tc.outputs['Generated'], nz.inputs[0]); wn.links.new(nz.outputs['Vector'], sp.inputs[0])
-    wn.links.new(sp.outputs['Z'], ab.inputs[0]); wn.links.new(ab.outputs[0], ramp.inputs['Fac'])
+    wn.links.new(sp.outputs['Z'], ab.inputs[0])
+    wn.links.new(ab.outputs[0], mr1.inputs[0]); wn.links.new(ab.outputs[0], mr2.inputs[0])   # (FLOAT Map Range: 0 Value,
+    wn.links.new(mr1.outputs[0], m1.inputs[0]); wn.links.new(mr2.outputs[0], m2.inputs[0])   #  1 From Min, 2 From Max)
+    wn.links.new(m1.outputs[2], m2.inputs[6])
     wn.links.new(nz.outputs['Vector'], vo.inputs['Vector'])
     wn.links.new(vo.outputs['Distance'], lt.inputs[0]); wn.links.new(lt.outputs[0], sa.inputs[0])
-    wn.links.new(sa.outputs[0], mx.inputs[0]); wn.links.new(ramp.outputs['Color'], mx.inputs[6])
-    return {'ramp': ramp, 'stars': sa, 'out': mx}
+    wn.links.new(sa.outputs[0], mx.inputs[0]); wn.links.new(m2.outputs[2], mx.inputs[6])
+    return {'mr1': mr1, 'mr2': mr2, 'm1': m1, 'm2': m2, 'stars': sa, 'out': mx}
 
 
 def _set_sky(W, key):
-    nm, t, sph, zen, band, hor, bh, st = key
-    els = W['ramp'].color_ramp.elements
-    els[0].position, els[0].color = 0.0, _lin(hor)
-    els[1].position, els[1].color = bh, _lin(band)
-    els[2].position, els[2].color = 1.0, _lin(zen)
+    nm, t, sph, zen, band, hor, bh, st, zh = key
+    W['mr1'].inputs[1].default_value, W['mr1'].inputs[2].default_value = 0.0, bh
+    W['mr2'].inputs[1].default_value, W['mr2'].inputs[2].default_value = bh, zh
+    W['m1'].inputs[6].default_value, W['m1'].inputs[7].default_value = _lin(hor), _lin(band)
+    W['m2'].inputs[7].default_value = _lin(zen)
     W['stars'].inputs[1].default_value = st
     bg_amb.inputs['Color'].default_value = _lin(zen if st < 0.5 else '4B2E83')
 
@@ -319,13 +371,13 @@ def earthsky_previews():
         EM = Bm @ T(*ctr) @ R(10, -8, 0) @ Matrix.Diagonal((sc, sc, sc, 1))
         o = inst('SM_Origin_Earth', EM)
         o.data = o.data.copy(); o.data.materials[0] = rim
-        inst('SM_Origin_CloudSea', EM)
+        inst('SM_Origin_CloudSea', EM).visible_shadow = False    # as in game: the Origin actor casts no shadow
         ES[key] = Bm
     # the whole globe alone
     G = T(X, 3400.0, 0)
     o = inst('SM_Origin_Earth', G)
     o.data = o.data.copy(); o.data.materials[0] = rim
-    inst('SM_Origin_CloudSea', G)
+    inst('SM_Origin_CloudSea', G).visible_shadow = False
     ES['globe'] = G
     for o in [o for o in PREVIEW.objects if o.name not in start]:
         PREVIEW.objects.unlink(o)
@@ -356,14 +408,14 @@ def _keyframe_strip():
     import numpy as np
     W_, H_ = 120, 360
     cols = []
-    for nm, t, sph, zen, band, hor, bh, st in SKY_KEYS:
+    for nm, t, sph, zen, band, hor, bh, st, zh in SKY_KEYS:
         e = np.abs(np.linspace(1.0, -0.15, H_))[:, None]
         def ss(a, b, x):
             u = np.clip((x - a) / max(1e-4, b - a), 0, 1)
             return u * u * (3 - 2 * u)
         Lh, Lb, Lz = (np.array(_lin(h)[:3]) for h in (hor, band, zen))
         c = Lh + (Lb - Lh) * ss(0.0, bh, e)[..., None]
-        c = c + (Lz - c) * ss(bh, 1.0, e)[..., None]
+        c = c + (Lz - c) * ss(bh, zh, e)[..., None]
         c = np.repeat(c, W_, axis=1)
         rng = np.random.default_rng(5)
         stars = (rng.random((H_, W_)) > 0.995) * st
@@ -419,7 +471,7 @@ def earthsky_renders():
     ts(S @ Vector((-2.0, 5.0, 4.0)), S @ Vector((14.0, 0.0, 1.5)), 24)              # the punch shell round the ship
     _set_sky(W, _key('Booster'))
     B = ES['Booster']
-    ts(B @ Vector((-12.0, -17.0, 6.0)), B @ Vector((12.0, 0.0, -1.0)), 28)         # R+13.5: above the cloud sea
+    ts(B @ Vector((-14.0, -18.0, 4.0)), B @ Vector((12.0, 0.0, 1.5)), 28)          # R+13.5: above the cloud sea, level
     _set_sky(W, _key('Space'))
     B = ES['Space']
     ts(B @ Vector((-34.0, 26.0, 14.0)), B @ Vector((2.0, -6.0, -12.0)), 20)        # R+24: Earth falls away, stars

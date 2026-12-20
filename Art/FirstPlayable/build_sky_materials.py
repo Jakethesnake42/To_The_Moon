@@ -9,10 +9,12 @@ Art/FirstPlayable/EarthSky_Keys.csv (written by build_earthsky.py; preview 52_Ea
 M_SkyGradient  unlit, two-sided, Is Sky. For a sphere around the viewer (the field dome, or the starfield sphere).
     e      = |dot(normalize(WorldPosition - ObjectPositionWS), ObjectOrientation)|   (sine of the elevation against the
              sphere's own +Z, mirrored below the horizon, so the Far layer's rotation carries the horizon)
-    sky    = lerp(lerp(HorizonColour, BandColour, smoothstep(0, BandHeight, e)), ZenithColour, smoothstep(BandHeight, 1, e))
+    sky    = lerp(lerp(HorizonColour, BandColour, smoothstep(0, BandHeight, e)), ZenithColour,
+                  smoothstep(BandHeight, ZenithHeight, e))        (ZenithHeight: art Review 3 M2)
     stars  = T_Sky_Stars (engine, UV x8 x4, as M_Starfield) x StarStrength x StarAlpha
     Emissive = sky x SkyStrength x EyeAdaptationInverse + stars
-  Parameters: ZenithColour, BandColour, HorizonColour (linear), BandHeight, StarAlpha, StarStrength (4), SkyStrength (1).
+  Parameters: ZenithColour, BandColour, HorizonColour (linear), BandHeight, ZenithHeight, StarAlpha, StarStrength (4),
+  SkyStrength (1). Keep ZenithHeight above BandHeight (every key in the CSV does).
   EyeAdaptationInverse puts the sky on screen at its swatch whatever the exposure (the M_Starfield Deep Space rule);
   SkyStrength is the one tuning value (target from the cockpit: 190-220 grey on the ground, never 255).
 MI_Sky_Field   the Ground key (field dome)            MI_Sky_Space   the Swap key (the starfield sphere from peak white)
@@ -48,9 +50,9 @@ def lc(r, g, b):
 
 # the keys (linear), from EarthSky_Keys.csv
 GROUND = dict(ZenithColour=lc(0.2705, 0.5906, 0.7913), BandColour=lc(0.4342, 0.6867, 0.8228),
-              HorizonColour=lc(0.5520, 0.7682, 0.8632), BandHeight=0.30, StarAlpha=0.0)
+              HorizonColour=lc(0.5520, 0.7682, 0.8632), BandHeight=0.30, ZenithHeight=1.0, StarAlpha=0.0)
 SWAP = dict(ZenithColour=lc(0.2705, 0.5906, 0.7913), BandColour=lc(0.4342, 0.6867, 0.8228),
-            HorizonColour=lc(0.5520, 0.7682, 0.8632), BandHeight=0.25, StarAlpha=0.0)
+            HorizonColour=lc(0.5520, 0.7682, 0.8632), BandHeight=0.25, ZenithHeight=0.9, StarAlpha=0.0)
 STARLIGHT_085 = lc(0.85, 0.784, 0.583)
 
 
@@ -110,7 +112,7 @@ nrm = node(m, unreal.MaterialExpressionNormalize, -1150, 40)
 dot = node(m, unreal.MaterialExpressionDotProduct, -1000, 120)
 ab = node(m, unreal.MaterialExpressionAbs, -870, 120)
 c0 = node(m, unreal.MaterialExpressionConstant, -870, 260, r=0.0)
-c1 = node(m, unreal.MaterialExpressionConstant, -870, 340, r=1.0)
+zh = sparam(m, 'ZenithHeight', 1.0, -870, 340)
 bh = sparam(m, 'BandHeight', 0.30, -870, 420)
 s1 = node(m, unreal.MaterialExpressionSmoothStep, -650, 200)
 s2 = node(m, unreal.MaterialExpressionSmoothStep, -650, 380)
@@ -133,7 +135,7 @@ add = node(m, unreal.MaterialExpressionAdd, 260, 100)
 for a_, ao, b_, bi in ((wp, '', sub, 'A'), (op, '', sub, 'B'), (sub, '', nrm, ''), (nrm, '', dot, 'A'), (oo, '', dot, 'B'),
                        (dot, '', ab, ''),
                        (c0, '', s1, 'Min'), (bh, '', s1, 'Max'), (ab, '', s1, 'Value'),
-                       (bh, '', s2, 'Min'), (c1, '', s2, 'Max'), (ab, '', s2, 'Value'),
+                       (bh, '', s2, 'Min'), (zh, '', s2, 'Max'), (ab, '', s2, 'Value'),
                        (hz, '', l1, 'A'), (bd, '', l1, 'B'), (s1, '', l1, 'Alpha'),
                        (l1, '', l2, 'A'), (zn, '', l2, 'B'), (s2, '', l2, 'Alpha'),
                        (l2, '', m1, 'A'), (ss, '', m1, 'B'), (m1, '', m2, 'A'), (eai, '', m2, 'B'),
