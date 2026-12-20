@@ -304,9 +304,13 @@ void UShipNavComponent::ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float&
 		Want = FMath::Min(Want, FMath::Sqrt(TurnSpeed * TurnSpeed + 2.0f * Decel * Ahead));
 	}
 	const float ToStop = Length - TaxiAutoStopShortM - Along;
-	Want = FMath::Min(Want, FMath::Sqrt(2.0f * Decel * FMath::Max(ToStop, 0.0f)));
-	if (TaxiStats.bRejoining)
+	if (!TaxiStats.bRejoining)
 	{
+		Want = FMath::Min(Want, FMath::Sqrt(2.0f * Decel * FMath::Max(ToStop, 0.0f)));
+	}
+	else
+	{
+		// No stop at the line's end while rejoining (the rejoin may come back to the line past it, on the runway)
 		// Rejoining: slow, and slower in the turn (the mains' radius for the lock it has or wants, AutoLateralG)
 		const float TurnWheelDeg = FMath::Min(FMath::Max(FMath::Abs(Sim.NoseWheelDeg), FMath::Abs(OutSteer) * MaxWheel), 89.0f);
 		const float TurnTan = FMath::Tan(FMath::DegreesToRadians(TurnWheelDeg));
@@ -316,12 +320,12 @@ void UShipNavComponent::ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float&
 
 	OutLever = 0.0f;
 	OutBrake = 0.0f;
-	if (ToStop <= 0.05f)
+	if (ToStop <= 0.05f && !TaxiStats.bRejoining)
 	{
-		// At (or past) the end: hold it there once lined up; not lined up yet (back from a rejoin), creep on along the
-		// runway at idle and straighten up
-		const bool bLinedUp = !TaxiStats.bRejoining && FMath::Abs(TaxiStats.LastCrossM) <= 0.5f * T.LineUpToleranceM
-			&& FMath::Abs(TaxiStats.LastHeadingErrDeg) <= 0.5f * T.LineUpToleranceDeg;
+		// At (or past) the end: hold it there once lined up (well inside the tolerances, so the stop counts); not lined
+		// up yet (back from a rejoin), creep on along the runway at idle and straighten up
+		const bool bLinedUp = FMath::Abs(TaxiStats.LastCrossM) <= 0.3f * T.LineUpToleranceM
+			&& FMath::Abs(TaxiStats.LastHeadingErrDeg) <= 0.3f * T.LineUpToleranceDeg;
 		if (bLinedUp || Speed > T.IdleCreepMs + 0.5f)
 		{
 			OutBrake = FMath::Min(1.0f, TaxiAutoBrakeMargin * Decel / T.BrakeDecelMs2);
