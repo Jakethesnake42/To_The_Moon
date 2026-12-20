@@ -1469,6 +1469,39 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 				OutLines.Add(TEXT("Holding short for Gibby Ground's clearance: listen to the cockpit radio and call it out"));
 			}
 		}
+		else if (TaxiStep == ELaunchStep::TakeoffRoll)
+		{
+			// E4: the throttle up, the roll, the rotate (the lamps are the nav's, replicated)
+			if (bMeFlying && !bTaxiAuto)
+			{
+				OutLines.Add(TaxiNav && TaxiNav->IsRotateLampOn() ? FString(TEXT("ROTATE: pull back on the yoke now!"))
+					: TaxiNav && TaxiNav->IsThrottleUpLampOn() ? FString(TEXT("THROTTLE UP: full throttle down the runway"))
+					: FString(TEXT("Takeoff roll: full throttle, then pull back when the ROTATE lamp lights")));
+			}
+			else
+			{
+				OutLines.Add(TEXT("Takeoff roll! Everything loose slides aft: hold on"));
+			}
+		}
+		else if (TaxiStep == ELaunchStep::Climb)
+		{
+			if (bMeFlying && !bTaxiAuto)
+			{
+				const int32 Band = TaxiNav ? TaxiNav->GetClimbBandState() : 0;
+				OutLines.Add(Band == 2 ? FString(TEXT("STALL! Nose down into the green band"))
+					: Band == 1 ? FString(TEXT("Too steep: ease the nose down into the green climb band"))
+					: Band == -1 ? FString(TEXT("Too shallow: pull the nose up into the green climb band"))
+					: FString(TEXT("Climb: keep the nose in the green climb band")));
+			}
+			else
+			{
+				OutLines.Add(TEXT("Climbing out: the floor tilts, so hold on to anything loose"));
+			}
+		}
+		else if (TaxiStep == ELaunchStep::Punch)
+		{
+			OutLines.Add(TEXT("Into the clouds! Hold on!"));
+		}
 		else if (TaxiStep == ELaunchStep::LineUp)
 		{
 			OutLines.Add(bMeFlying && !bTaxiAuto ? FString(TEXT("Line up on the runway centreline and stop: the takeoff comes next"))

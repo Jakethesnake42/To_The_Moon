@@ -489,6 +489,28 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   - **Timeline on AUTO, worked out, not yet measured** (R = the pull at rotate speed): lift-off R+2.3, gear up about R+5, Punch (1,200 m) R+13.3, Ascent
     (1,500 m) R+14.9. E5 should key the white-out to the altitude (from Punch to the top: about 1.6 s on AUTO), not to a
     clock, so a slow climb by hand still peaks at the swap.
+  **E4 gameplay side, as built (gameplay-coder, 20 Dec 2026).** All of it is on the server unless marked.
+  - **The roll consequences.** `ULaunchSequenceComponent` binds the nav's `OnTaxiEvent`. At RollStarted it resolves the gyro, the door and the cart, once (`ResolveRollConsequences`):
+    - **Gyro off:** "Rough ride" fee and `SetLaunchRoughness(2)`.
+    - **Door open:** "Cargo door open on the takeoff roll" (the door-open fee).
+    - **Shut but unlatched door:** pops in Cruise as before.
+    - **Cart:** the kick comes 2 s into the roll, from the ground flight check.
+
+    Without a roll, the takeoff resolves them instead: LaunchNow, a level without a ground layer, or a jump.
+  - **Kept at the takeoff (Ascent):** exterior Space, step Ascent, the Launch timer, and the booster shake (doubled with the gyro off). An open door gets the draft from here: "open to space".
+  - **Lost on the runway.** From off-block to the takeoff, anything that leaves the hull is billed "Lost on the runway: X" ("Lost luggage: X (on the runway)"), at the same price as overboard.
+  - **Late rotate** (Rotated 0): `MoodRoughRotation` -10 to everyone aboard, once, no fee.
+  - **[Claude, 20 Dec 2026] Passengers on the roll and in the climb.** With the gyro on, the nav's launch shake (LaunchJolt) between off-block and the takeoff throws nobody from a seat, and standing passengers only stumble. With the gyro off (the rough ride) it throws and knocks down as the old launch did. The booster's shake after the takeoff is unchanged. Weak kicks still do nothing on the ground; the late-rotate kick (strength 1.5) throws the unbelted.
+  - **[Claude, 20 Dec 2026] The cargo door controls.** In the climb they count as in space (the EVA airlock owns the door at 1 km up); on the takeoff roll they do not. The EVA airlock has its own refusals: "No cycling on the taxiway", "on the takeoff roll", "in the climb". The lever says "Not during launch".
+  - **Lines.** Each plays for the whole crew unless marked; the stall horn is cockpit only, at most once per 10 s.
+    - Gibby Ground at RollStarted: "Rolling! Have a lovely flight, and do write."
+    - Gibby PA at LiftOff and at GearUp.
+    - The stall horn: "STALL! STALL! Nose down into the green band!"
+  - **Next step lines (each player's HUD).**
+    - **TakeoffRoll:** "THROTTLE UP" / "ROTATE" from the nav's lamps.
+    - **Climb:** the climb band state ("too steep", "too shallow", "STALL").
+    - **Punch:** "Into the clouds! Hold on!"
+    - **Not the pilot, or AUTO flying:** a hold-on line.
 - **E5. The sky transition.** Cloud layer, the white-out, the swap at peak white, the sky gradient and star fade, the
   booster kick, the Origin Earth hand-off (builds the Origin layer if V1 hasn't), streaming rules (destination loaded in
   Boarding, field unloaded in Cruise). [physics-netcode: timeline and layers; pipeline-artist: clouds, sky material,

@@ -152,6 +152,7 @@ void UGibbyGroundComponent::HandleMissionStarted(EMissionRunType RunType)
 	NetState.bIncursion = false;
 	bMowedCharged = false;
 	LastStrayPATime = -1000.0;
+	LastStallPATime = -1000.0;
 	PostsCharged = 0;
 	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
 	LastStrayHoldCount = Nav ? Nav->GetTaxiStats().StrayHoldCount : 0;
@@ -274,6 +275,22 @@ void UGibbyGroundComponent::HandleTaxiEvent(ETaxiEvent Event, int32 Index)
 			UE_LOG(LogPreflight, Log, TEXT("Gibby Ground: a wheel on the grass (Mowed the infield)."));
 			ChargeTaxiFee(LOCTEXT("FeeMowed", "Mowed the infield"), Fees.MowedInfieldFee);
 			PlayPA(EGibbyGroundPA::Mowed);
+		}
+		break;
+	case ETaxiEvent::RollStarted:
+		PlayPA(EGibbyGroundPA::RollStarted);
+		break;
+	case ETaxiEvent::LiftOff:
+		PlayPA(EGibbyGroundPA::LiftOff);
+		break;
+	case ETaxiEvent::GearUp:
+		PlayPA(EGibbyGroundPA::GearUp);
+		break;
+	case ETaxiEvent::Stall:
+		if (Index == 1 && World && World->GetTimeSeconds() - LastStallPATime >= StallPACooldownSeconds)
+		{
+			LastStallPATime = World->GetTimeSeconds();
+			PlayPA(EGibbyGroundPA::Stall);
 		}
 		break;
 	case ETaxiEvent::HitEdgePost:
@@ -497,6 +514,26 @@ void UGibbyGroundComponent::PlayOneLine(EGibbyGroundPA LineId)
 	case EGibbyGroundPA::StrayHold:
 		Speaker = GibbyGroundSpeakerPA();
 		Line = LOCTEXT("PAStrayHold", "Folks, we've wandered off the taxiway, so we're stopping right here until somebody steers us back. Thank you for your patience!");
+		break;
+	case EGibbyGroundPA::RollStarted:
+		Line = LOCTEXT("PARollStarted", "Gopher shuttle, Gibby Ground. Rolling! Have a lovely flight, and do write.");
+		break;
+	case EGibbyGroundPA::LiftOff:
+		Speaker = GibbyGroundSpeakerPA();
+		Line = LOCTEXT("PALiftOff", "And we're airborne! Gopher Spacelines thanks you for not screaming. Yet.");
+		break;
+	case EGibbyGroundPA::GearUp:
+		Speaker = GibbyGroundSpeakerPA();
+		Line = LOCTEXT("PAGearUp", "That clunk was the landing gear going up. Perfectly normal. Probably.");
+		break;
+	case EGibbyGroundPA::Stall:
+		// The stall horn on the flight deck: the people up front hear it
+		if (!CanHearCockpitRadio())
+		{
+			return;
+		}
+		Speaker = LOCTEXT("SpeakerStall", "STALL WARNING");
+		Line = LOCTEXT("PAStall", "STALL! STALL! Nose down into the green band!");
 		break;
 	case EGibbyGroundPA::ClearanceBackstop:
 		// The whole crew: they have waited long enough

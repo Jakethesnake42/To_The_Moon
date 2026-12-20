@@ -26,7 +26,15 @@ enum class EGibbyGroundPA : uint8
 	/** The nav's stray hold stopped her far off the line (Gibby on the cabin PA). */
 	StrayHold,
 	/** The nav's backstop cleared the takeoff itself (AUTO forced after a long wait): Gibby Ground catches up, whole crew. */
-	ClearanceBackstop
+	ClearanceBackstop,
+	/** E4: the throttle up on the runway (Gibby Ground's send-off). */
+	RollStarted,
+	/** E4: the wheels leave the runway (Gibby on the cabin PA). */
+	LiftOff,
+	/** E4: the gear clunks up (Gibby on the cabin PA). */
+	GearUp,
+	/** E4: the stall warning in the climb (cockpit only). */
+	Stall
 };
 
 /** How many recent PA lines the replicated ring keeps (lines a client missed in one update are played in order). */
@@ -116,6 +124,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gibby Ground", meta = (ClampMin = "0", Units = "Seconds"))
 	float StrayHoldPACooldownSeconds = 30.0f;
 
+	/** The stall warning line plays at most this often (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gibby Ground", meta = (ClampMin = "0", Units = "Seconds"))
+	float StallPACooldownSeconds = 10.0f;
+
 	/** How long each PA line stays up (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gibby Ground", meta = (ClampMin = "1", Units = "Seconds"))
 	float PASeconds = 6.0f;
@@ -173,6 +185,7 @@ private:
 	int32 PostsCharged = 0;
 	int32 LastStrayHoldCount = 0;
 	double LastStrayPATime = -1000.0;
+	double LastStallPATime = -1000.0;
 
 	// ---- Every machine ----
 

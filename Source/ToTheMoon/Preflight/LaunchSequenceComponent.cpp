@@ -8,6 +8,7 @@
 #include "Preflight/ShipExteriorVolume.h"
 #include "Preflight/ShipMotionBridge.h"
 #include "Passengers/InFlightEventComponent.h"
+#include "Passengers/PassengerManifestComponent.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
 #include "Cargo/CargoCrateBridge.h"
@@ -152,6 +153,13 @@ void ULaunchSequenceComponent::BeginPlay()
 	Director->OnMissionStarted.AddDynamic(this, &ULaunchSequenceComponent::HandleMissionStarted);
 	Director->OnPhaseChanged.AddDynamic(this, &ULaunchSequenceComponent::HandlePhaseChanged);
 
+	// Earth launch E4: the takeoff roll and the rotate (server events)
+	if (UShipNavComponent* Nav = GetOwner()->FindComponentByClass<UShipNavComponent>())
+	{
+		Nav->OnTaxiEvent.AddDynamic(this, &ULaunchSequenceComponent::HandleTaxiEvent);
+		bTaxiEventBound = true;
+	}
+
 	UE_LOG(LogPreflight, Log, TEXT("Launch sequence ready (exterior volume: %s, crew quarters: %s)."),
 		AShipExteriorVolume::FindFirst(this) ? TEXT("found") : TEXT("none, nothing can be lost overboard and no pawn wall"),
 		FindCrewQuarters(this) ? TEXT("found") : TEXT("none, tag a target point CrewQuarters"));
@@ -171,6 +179,14 @@ void ULaunchSequenceComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		Director->OnMissionStarted.RemoveDynamic(this, &ULaunchSequenceComponent::HandleMissionStarted);
 		Director->OnPhaseChanged.RemoveDynamic(this, &ULaunchSequenceComponent::HandlePhaseChanged);
+	}
+	if (bTaxiEventBound)
+	{
+		if (UShipNavComponent* Nav = GetOwner() ? GetOwner()->FindComponentByClass<UShipNavComponent>() : nullptr)
+		{
+			Nav->OnTaxiEvent.RemoveDynamic(this, &ULaunchSequenceComponent::HandleTaxiEvent);
+		}
+		bTaxiEventBound = false;
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -390,6 +406,7 @@ void ULaunchSequenceComponent::ResetForNewMission()
 	bDockedAtDepot = false;
 	bSkipGroundRequested = false;
 	bStrapsMeasurePending = false;
+	bRollResolved = false;
 
 	// The checklist's reset already stops ship motion; the draft flag and the door's "against the wind" go here
 	if (bDraftOn)
@@ -621,24 +638,50 @@ void ULaunchSequenceComponent::Takeoff(const TCHAR* Why)
 
 	const EMissionPhase Phase = GetCurrentPhase();
 	const bool bWithLaunch = Phase == EMissionPhase::Launch;
-	const FPreflightConsequenceFees Fees = GetFees();
-	const FLaunchSequenceTuning Tuning = GetTuning();
 
 	NetState.bTookOff = true;
 	NetState.LaunchStep = ELaunchStep::Ascent;
 	UE_LOG(LogPreflight, Log, TEXT("Takeoff in %s (%s)%s."), *TTMLaunchSeqHelpers::LaunchSeqPhaseName(Phase), Why,
 		bWithLaunch ? TEXT("") : TEXT(": no Launch shake"));
 
-	// TODO(E4): the roll consequences (rough ride, door open on the roll, cart kick at roll + 2 s) move to the start of
-	// the takeoff roll (ELaunchStep::TakeoffRoll); the shake below becomes the booster kick at the punch (E5).
+	// 1-3. Gyro, door, cart: done at the start of the takeoff roll (E4) if there was one, else now
+	ResolveRollConsequences(Why);
 
-	// 1. Gyro: rough ride for the whole Launch
+	// 4. The booster's shake and the Launch timer (from the takeoff, never from off-block: the phase must not end
+	// mid-taxi); double with the gyro off
+	if (bWithLaunch)
+	{
+		StartLaunch(NetState.bRoughRide);
+	}
+
+	EnterCruisingIfNeeded(Phase);
+	StartFlightTick();
+
+	// 5. Field gone, stars out (the pawn wall has been on since off-block), then the draft if the door is open
+	UpdateExteriorAndReplicate();
+	UpdateDraft();
+}
+
+void ULaunchSequenceComponent::ResolveRollConsequences(const TCHAR* Why)
+{
+	if (bRollResolved || !NetState.bLiftedOff)
+	{
+		return;
+	}
+	bRollResolved = true;
+
+	const bool bWithLaunch = GetCurrentPhase() == EMissionPhase::Launch;
+	const FPreflightConsequenceFees Fees = GetFees();
+	const FLaunchSequenceTuning Tuning = GetTuning();
+	UE_LOG(LogPreflight, Log, TEXT("Roll consequences (%s)."), Why);
+
+	// 1. Gyro: rough ride for the roll, the climb (the nav's roughness) and the booster
 	bool bRoughRide = false;
 	if (IsArmed(EPreflightItem::Gyro))
 	{
 		if (ReadTruth(EPreflightItem::Gyro))
 		{
-			SettleQuietly(EPreflightItem::Gyro, TEXT("switched on before lift-off"));
+			SettleQuietly(EPreflightItem::Gyro, TEXT("switched on before the takeoff roll"));
 		}
 		else if (bWithLaunch)
 		{
@@ -650,28 +693,56 @@ void ULaunchSequenceComponent::Takeoff(const TCHAR* Why)
 			SettleQuietly(EPreflightItem::Gyro, TEXT("no Launch (debug jump)"));
 		}
 	}
+	NetState.bRoughRide = bRoughRide;
+	if (bRoughRide)
+	{
+		if (UShipNavComponent* Nav = UShipNavComponent::Get(this))
+		{
+			Nav->SetLaunchRoughness(2.0f);
+		}
+	}
 
-	// 2. Door: open now = fires now; shut but unlatched = pops in Cruise
+	// 2. Door: open now = fires now (on the roll: things slide out onto the runway); shut but unlatched = pops in Cruise
 	ResolveDoorAtLiftoff();
 
-	// 3. Cart: the runaway kick at T+2 s
+	// 3. Cart: the runaway kick 2 s into the roll (or the Launch)
 	if (IsArmed(EPreflightItem::CartClamp) && bWithLaunch)
 	{
 		CartKickAtTime = GetNow() + Tuning.CartKickDelaySeconds;
 	}
 
-	// 4. The shake and the Launch timer (from the takeoff, never from off-block: the phase must not end mid-taxi)
-	if (bWithLaunch)
+	if (AActor* Owner = GetOwner())
 	{
-		StartLaunch(bRoughRide);
+		Owner->ForceNetUpdate();
+	}
+}
+
+void ULaunchSequenceComponent::HandleTaxiEvent(ETaxiEvent Event, int32 Index)
+{
+	if (!HasServerAuthority() || !NetState.bLiftedOff)
+	{
+		return;
 	}
 
-	EnterCruisingIfNeeded(Phase);
-	StartFlightTick();
-
-	// 5. Field gone, stars out (the pawn wall has been on since off-block), then the draft if the door is open
-	UpdateExteriorAndReplicate();
-	UpdateDraft();
+	switch (Event)
+	{
+	case ETaxiEvent::RollStarted:
+		ResolveRollConsequences(TEXT("the takeoff roll started"));
+		break;
+	case ETaxiEvent::Rotated:
+		if (Index == 0)
+		{
+			// Late rotate: AUTO yanked the nose up. No fee: the lesson is the jolt (the nav's kick throws the unbelted)
+			UE_LOG(LogPreflight, Log, TEXT("Late rotate: rough rotation mood for everyone aboard."));
+			if (UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
+			{
+				Passengers->ServerApplyRoughRotation();
+			}
+		}
+		break;
+	default:
+		break;
+	}
 }
 
 void ULaunchSequenceComponent::CheckForTakeoff()
@@ -999,6 +1070,15 @@ void ULaunchSequenceComponent::FlightTick()
 		CheckForTakeoff();
 		if (ComputeExterior() == EShipExterior::Ground)
 		{
+			// E4: the runaway cart's kick 2 s into the takeoff roll
+			if (CartKickAtTime >= 0.0 && GetNow() >= CartKickAtTime)
+			{
+				CartKickAtTime = -1.0;
+				if (Phase == EMissionPhase::Launch && IsArmed(EPreflightItem::CartClamp))
+				{
+					KickCart(GetTuning().CartKickSpeedCmS, 1.0f, TEXT("takeoff roll + 2 s"));
+				}
+			}
 			CheckOverboard();
 			return;
 		}
@@ -1128,6 +1208,13 @@ void ULaunchSequenceComponent::ResolveDoorAtLiftoff()
 		return;
 	}
 
+	if (ComputeExterior() == EShipExterior::Ground)
+	{
+		// E4: on the takeoff roll; loose things slide out onto the runway (lost on the runway), then open to space
+		UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open on the takeoff roll: anything loose slides out onto the runway."));
+		FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorOpenRoll", "Cargo door open on the takeoff roll"), GetFees().DoorOpenInFlightFee);
+		return;
+	}
 	UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open at takeoff: the hold is open to space."));
 	FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorOpen", "Cargo door open in flight"), GetFees().DoorOpenInFlightFee);
 }
@@ -1688,15 +1775,22 @@ void ULaunchSequenceComponent::LoseOverboard(AActor* Actor, UCargoItemComponent*
 		Manifest->MarkCrateLost(Actor);
 	}
 
-	UE_LOG(LogPreflight, Warning, TEXT("Lost overboard: %s%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
+	// Earth launch: out of the door on the ground (the taxi, the roll, the climb) is lost on the runway
+	const bool bOnRunway = ComputeExterior() == EShipExterior::Ground;
+	UE_LOG(LogPreflight, Warning, TEXT("Lost %s: %s%s."), bOnRunway ? TEXT("on the runway") : TEXT("overboard"), *Label,
+		Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
 	if (bLuggage)
 	{
 		// A passenger's bag (stage 7): its declared value, under Passengers
-		ChargeFee(FText::Format(LOCTEXT("FeeLuggageOverboard", "Lost luggage: {0} (overboard)"), FText::FromString(Label)), Fee, EMissionFeeCategory::Passengers);
+		ChargeFee(bOnRunway
+			? FText::Format(LOCTEXT("FeeLuggageRunway", "Lost luggage: {0} (on the runway)"), FText::FromString(Label))
+			: FText::Format(LOCTEXT("FeeLuggageOverboard", "Lost luggage: {0} (overboard)"), FText::FromString(Label)), Fee, EMissionFeeCategory::Passengers);
 	}
 	else
 	{
-		ChargeFee(FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
+		ChargeFee(bOnRunway
+			? FText::Format(LOCTEXT("FeeLostRunway", "Lost on the runway: {0}"), FText::FromString(Label))
+			: FText::Format(LOCTEXT("FeeLostOverboard", "Lost overboard: {0}"), FText::FromString(Label)), Fee, EMissionFeeCategory::CargoLosses);
 	}
 
 	// The loose cart rolling out of the door is the runaway cart's consequence

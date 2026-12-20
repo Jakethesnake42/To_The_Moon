@@ -517,6 +517,10 @@ struct FPassengerRunTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
 	float MoodRoughRide = -10.0f;
 
+	/** Everyone aboard, once, when AUTO has to rotate late (Earth launch E4, "Late rotate"). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
+	float MoodRoughRotation = -10.0f;
+
 	/** Once per pick-up. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Mood|Deltas")
 	float MoodCarried = -10.0f;

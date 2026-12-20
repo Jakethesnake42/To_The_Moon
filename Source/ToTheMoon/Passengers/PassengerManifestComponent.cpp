@@ -398,6 +398,7 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	bFallbackClunkDone = false;
 	LastMoodTickTime = -1.0;
 	bRoughRideApplied = false;
+	bRoughRotationApplied = false;
 	FieldNearMissMoods = 0;
 	BagDentsSeen.Reset();
 	BagLossSeen.Reset();
@@ -1007,6 +1008,25 @@ void UPassengerManifestComponent::DoLiftoff()
 		Removed.Num() > 0 ? TEXT(", walked off by the ground crew: ") : TEXT(""), *FString::Join(Removed, TEXT(", ")));
 	RebuildEntries();
 	MarkManifestChanged();
+}
+
+void UPassengerManifestComponent::ServerApplyRoughRotation()
+{
+	if (!HasServerAuthority() || bRoughRotationApplied)
+	{
+		return;
+	}
+	bRoughRotationApplied = true;
+	int32 Count = 0;
+	for (const FPassengerManifestEntry& Entry : Manifest.Entries)
+	{
+		if (Entry.bAboardAtLiftoff && Entry.Passenger && !Entry.Passenger->GetNetState().bRemoved)
+		{
+			Entry.Passenger->AddMood(Tuning.MoodRoughRotation, TEXT("rough rotation (late rotate)"));
+			++Count;
+		}
+	}
+	UE_LOG(LogPassengers, Log, TEXT("Rough rotation: %d passenger(s) aboard lose %.0f mood."), Count, -Tuning.MoodRoughRotation);
 }
 
 void UPassengerManifestComponent::SettleSeatBelts(const TCHAR* Why)
@@ -2077,6 +2097,11 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 		return;
 	}
 
+	// E4: the takeoff roll and the climb shake (LaunchJolt, from the throttle up to the top of the climb) is a rattle with
+	// the gyro on: nobody is thrown from a seat, standing people stumble. The gyro-off rough ride (double shake) throws as
+	// the old launch did; the booster's shake after the takeoff is unchanged.
+	const bool bGentleGroundJolt = bOnGround && Kind == EPaxImpulseKind::LaunchJolt && !Launch->GetNetState().bRoughRide;
+
 	for (APassengerCharacter* Passenger : GetManagedPeople())
 	{
 		if (!Passenger)
@@ -2101,7 +2126,7 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 			bool bThrow = false;
 			if (Kind == EPaxImpulseKind::LaunchJolt)
 			{
-				bThrow = LaunchElapsed >= Tuning.ThrowFromSeatAfterLaunchSeconds && Strength >= Tuning.ThrowMinJoltStrength;
+				bThrow = !bGentleGroundJolt && LaunchElapsed >= Tuning.ThrowFromSeatAfterLaunchSeconds && Strength >= Tuning.ThrowMinJoltStrength;
 			}
 			else if (Kind == EPaxImpulseKind::DockingClunk || Kind == EPaxImpulseKind::Kick || Kind == EPaxImpulseKind::RockHit)
 			{
@@ -2140,6 +2165,11 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 			bKnockDown = true;
 			break;
 		default:
+			if (bGentleGroundJolt)
+			{
+				bStumble = true;
+				break;
+			}
 			bKnockDown = Now - Passenger->GetLastFallTime() >= Tuning.StandingFallCooldownSeconds && FMath::FRand() < Tuning.StandingFallChance;
 			break;
 		}
