@@ -38,6 +38,9 @@ namespace CargoCrateLocal
 
 	/** The teleport grace never hides a clean fall: this long after the teleport (s), past any depenetration pop. */
 	constexpr double CargoCrateCleanFallMinSeconds = 0.3;
+	/** ...and only a real drop: at least this high (cm, judged from the landing speed). The debug CargoToHold /
+	 *  CargoToZone place crates ~92 cm up, and the Fragile C-03 (threshold 300) dented on that settle at 421 cm/s. */
+	constexpr double CargoCrateCleanFallMinDropCm = 200.0;
 
 	/** Inside the after-teleport grace: true if this knock is a plain fall since the teleport (mostly downward, and no
 	 *  faster than gravity alone could make it in that time), so it counts. A depenetration pop is sideways or upward, or
@@ -50,7 +53,8 @@ namespace CargoCrateLocal
 			return false;
 		}
 		const double Down = -PreStepVelocity.Z;
-		if (Down <= 0.0 || PreStepVelocity.Size2D() > 0.5 * Down)
+		if (Down <= 0.0 || PreStepVelocity.Size2D() > 0.5 * Down
+			|| FMath::Square(Down) < 2.0 * Gravity * CargoCrateCleanFallMinDropCm)
 		{
 			return false;
 		}
