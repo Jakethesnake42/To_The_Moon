@@ -324,6 +324,40 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   exterior state Ground; nav mode Taxi with the 2D ground pose (throttle, steering, brake), AUTO taxi along a spline;
   a gray-box field (tarmac boxes, the line, the bar, a few tree cubes) in both test levels. Off-block moves the lift-off
   bookkeeping. [physics-netcode: nav and layer; gameplay-coder: off-block, the launch key's new label; editor-operator]
+  **E1 gameplay code, as built (gameplay-coder, 20 Dec 2026).** All of it runs on the server in `ULaunchSequenceComponent`.
+  Clients see it through its replicated state: `bLiftedOff`, the new `bTookOff`, `LaunchStep` and `Exterior`.
+  - **Off-block** is the old lift-off, still at the start of Launch, in this order:
+    1. the checklist snapshot;
+    2. the hose rip;
+    3. the ground crew sweep (forfeits, loose cargo, bags);
+    4. crew outside ride the baggage tug to the crew quarters;
+    5. the loose crates' start points (STRAPS);
+    6. the rear door shuts by itself;
+    7. exterior **Ground** and step **Taxi**.
+
+    Passengers outside are left behind at off-block, because the passenger manifest follows `HasLiftedOff`.
+  - **Takeoff** happens when the server nav first reaches Ascent, Flight, Docking or Docked. The flight check polls for it at 4 Hz. It brings:
+    - the gyro rough ride;
+    - the door-open consequence (the unlatched pop still waits for Cruise);
+    - the cart kick at +2 s;
+    - the old shake and its Launch timer;
+    - exterior **Space** and step **Ascent**.
+
+    It also comes at once in three cases: there is no nav state; `LaunchNow` was used; a debug jump left Launch first.
+  - **[Claude, 20 Dec 2026] The Launch timer starts at the takeoff, not at off-block.** Started at off-block, it would end the phase mid-taxi.
+  - **[Claude, 20 Dec 2026] The straps start points are taken at off-block**, so the taxi turns count toward "Load shifted". They are still measured when Launch ends by any route.
+  - **[Claude, 20 Dec 2026] The door shuts at off-block but is never latched.** The Door check still bites: a shut but unlatched door pops 8 s into Cruise.
+  - **[Claude, 20 Dec 2026] The baggage tug reuses the ground crew shuttle fee** (`GroundCrewShuttleFee` on the template). The ledger line is "Baggage tug ride: <name>". There is no new data field, because the plan's 100 matches the shipped value. economy-designer can split it later.
+  - **[Claude, 20 Dec 2026] Exterior Ground.**
+    - Actors tagged `ShipExterior_Ground` are shown with collision at HomeDock, so the gate deck stays walkable.
+    - At Ground they are shown with no collision; at Space and Depot they are hidden.
+    - The tag is checked before `ShipExterior_Dock`. A gate deck tagged with both stays in view as the ship pulls away; dock-only actors (the bridge) vanish at off-block.
+    - The pawn wall is on at Ground and in Space.
+    - Lost overboard is checked at Ground ("lost on the runway"). The draft stays space-only.
+    - `Ground` is appended last in `EShipExterior`.
+  - **[Claude, 20 Dec 2026] `ELaunchStep`** (None, Taxi, HoldShort, LineUp, TakeoffRoll, Climb, Punch, Ascent) lives in `Preflight/LaunchSequenceTypes.h`. E1 sets only Taxi and Ascent. From E3 the nav calls `ULaunchSequenceComponent::SetLaunchStep(ELaunchStep, const TCHAR* Why)`, which never sets or passes Ascent.
+  - **Wording.** The launch key reads "Start engines" ("Start engines with N unsigned (3 s)"). In Launch, the Next step line says who is taxiing (you, a crew member, AUTO or nobody) until the takeoff, then "Hold on! Lift-off."
+  - **Open hook (physics-netcode):** `LaunchNow` takes off at once on the gameplay side, but the nav still taxis. Wanted: `UShipNavComponent::ServerSkipGround(const TCHAR* Why)` to jump Taxi to Ascent. The call site has a TODO in `ULaunchSequenceComponent::Liftoff`.
 - **E2. Gibby Field art.** The gate deck and canopy, the terminal, the tower, the fuel truck, trees (two meshes, instanced),
   hills, runway markings, the sunny rig preset. The departure board, bag drop and crates move onto the gate deck.
   [art-director brief exists: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`; pipeline-artist; editor-operator]
