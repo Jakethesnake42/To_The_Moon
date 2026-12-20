@@ -528,6 +528,8 @@ public:
 		int32 GrassBumps = 0;
 		int32 TurnKicks = 0;
 		float MaxFeltG = 0.0f;
+		/** E3: the taxi events fired this taxi, in order ("EnteredGrass, HitEdgePost 3, ..."), for the logs and tests. */
+		FString EventLog;
 		FString EndReason;
 	};
 	const FShipTaxiStats& GetTaxiStats() const { return TaxiStats; }
@@ -854,16 +856,19 @@ private:
 
 	// ---- Earth launch E3 (server; Flight/ShipNavTaxi.cpp) ----
 	void BroadcastTaxiEvent(ETaxiEvent Event, int32 Index, const TCHAR* Why);
-	/** Grass, edge posts, the hold-short bar and the launch step, after the move. */
-	void UpdateTaxiGround(const FShipTaxiRoute& Route, float SpeedBefore, double Now);
+	/** Grass, edge posts, the hold-short bar and the launch step, after the move (AlongBefore: the nose wheel's track
+	 *  before it). */
+	void UpdateTaxiGround(const FShipTaxiRoute& Route, float AlongBefore, double Now);
 	/** Felt motion on the ground: the push, seam ticks, grass bumps, the turn kick. */
 	void UpdateTaxiFelt(float Dt, double Now);
-	/** The four wheel contact points on the field (m): nose, left main, right main (and the mains' centre). */
+	/** The wheel contact points on the field (m): nose, left main, right main. */
 	void GetTaxiWheelPoints(const FShipNavNetState& State, TArray<FVector2D, TInlineAllocator<4>>& OutPoints) const;
 	/** Every machine: the knocked posts drawn down (AShipExteriorRoot). */
 	void ApplyKnockedEdgePosts();
 
 	bool bTakeoffCleared = false;
+	/** All wheels back on the tarmac since (grass hysteresis), -1 while a wheel is off it. */
+	double TaxiOnTarmacSince = -1.0;
 	double TaxiNextGrassBumpAt = 0.0;
 	float TaxiNextSeamOdometerM = 0.0f;
 	bool bTaxiTurnKickArmed = true;

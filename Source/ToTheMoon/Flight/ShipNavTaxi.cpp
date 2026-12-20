@@ -15,6 +15,8 @@
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipExteriorRoot.h"
 #include "Flight/TaxiRoute.h"
+#include "Physics/ShipInteriorVolume.h"
+#include "Preflight/LaunchSequenceComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -94,6 +96,44 @@ namespace TTMShipNavTaxiLocal
 #endif
 		return T.BackstopSeconds;
 	}
+
+#if !UE_BUILD_SHIPPING
+	/** Tests: how long after StoppedAtHoldShort the nav clears itself when nobody listens to OnTaxiEvent (s); < 0 never. */
+	static TAutoConsoleVariable<float> CVarTaxiTowerlessClear(
+		TEXT("ttm.Taxi.TowerlessClearSeconds"), 3.0f,
+		TEXT("Earth launch E3: with nobody bound to OnTaxiEvent (no Gibby Ground), the nav clears the takeoff itself this long (s) after stopping at the hold-short bar; < 0 = never (AUTO waits for SetTakeoffClearance)."));
+#endif
+
+	/** Nobody bound to OnTaxiEvent (no tower): the nav clears itself this long after the stop at the bar (s; < 0 never). */
+	float TaxiTowerlessClearSeconds()
+	{
+#if !UE_BUILD_SHIPPING
+		return CVarTaxiTowerlessClear.GetValueOnGameThread();
+#else
+		return 3.0f;
+#endif
+	}
+
+	/** E3 geometry: the mains sit this far either side of the centreline (m; the gear at +-195 cm). */
+	constexpr float TaxiMainsHalfTrackM = 1.95f;
+
+	/** E3: under this (m/s) within HoldShortStopWindowM of the bar counts as stopped there. */
+	constexpr float TaxiHoldShortStoppedMs = 0.3f;
+
+	/** E3: the hard turn / hard stop kick is at least this (cm/s): over half of the volume's MotionImpulseKickReferenceCmS
+	 *  (80), so it is a Kick of strength 0.5+ and throws unbelted passengers (ThrowMinJoltStrength 0.5). Grass bumps
+	 *  (vertical, strength 0) and seam ticks (camera only) stay under it: they only rattle. */
+	constexpr float TaxiTurnKickMinCmS = 45.0f;
+
+	/** E3: all wheels back on the tarmac this long (s) before LeftGrass (an edge wheel would flicker every step). */
+	constexpr double TaxiGrassLeaveSeconds = 0.5;
+
+	/** E3: camera jolts (1 = a full launch jolt): an edge post going under a wheel, a grass bump at GrassMaxSpeedMs. */
+	constexpr float TaxiPostHitJolt = 0.35f;
+	constexpr float TaxiGrassBumpJolt = 0.2f;
+
+	/** E3: TaxiStats.EventLog stops growing here (characters). */
+	constexpr int32 TaxiEventLogMaxChars = 1500;
 
 	/** The rejoin aim stays at least this far from the mains (m): over twice the mains' tightest turn radius. */
 	constexpr float TaxiRejoinMinAimDistanceM = 30.0f;
@@ -176,9 +216,11 @@ void UShipNavComponent::StartTaxi(const TCHAR* Why)
 	TaxiTakeoverAt = -1.0;
 	TaxiTakeoverWheelDeg = 0.0f;
 	bTakeoffCleared = false;
+	TaxiOnTarmacSince = -1.0;
 	TaxiNextGrassBumpAt = 0.0;
 	TaxiNextSeamOdometerM = ActiveTuning.Taxi.SeamSpacingM;
 	bTaxiTurnKickArmed = true;
+	Sim.bOnGrass = false;
 
 	const FShipTaxiRoute* Route = GetTaxiRoute();
 	if (Route)
@@ -234,6 +276,7 @@ void UShipNavComponent::FinishTaxi(const TCHAR* Why)
 		TaxiStats.bBackstop ? TEXT(" (AUTO took over at the backstop)") : TEXT(""));
 
 	// The field stays where the ship stopped (the ground pose is kept); the climb starts from a standstill
+	Sim.bOnGrass = false;
 	Sim.Speed = 0.0f;
 	Sim.YawRate = 0.0f;
 	Sim.TaxiBrake = 0.0f;
@@ -330,6 +373,13 @@ void UShipNavComponent::ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float&
 		const float TurnSpeed = FMath::Sqrt(LateralMs2 * MainsRadius);
 		Want = FMath::Min(Want, FMath::Sqrt(TurnSpeed * TurnSpeed + 2.0f * Decel * Ahead));
 	}
+	// E3: not cleared, AUTO stops with the nose wheel HoldShortAutoGapM before the hold-short bar and waits there
+	const bool bHoldShort = !bTakeoffCleared && !TaxiStats.bCrossedHoldShort && Route.HoldShortAlongM > 0.0f && Along < Route.HoldShortAlongM;
+	const float ToBar = Route.HoldShortAlongM - T.HoldShortAutoGapM - Along;
+	if (bHoldShort)
+	{
+		Want = FMath::Min(Want, FMath::Sqrt(2.0f * Decel * FMath::Max(ToBar, 0.0f)));
+	}
 	const float ToStop = Length - TaxiAutoStopShortM - Along;
 	if (!TaxiStats.bRejoining)
 	{
@@ -347,6 +397,12 @@ void UShipNavComponent::ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float&
 
 	OutLever = 0.0f;
 	OutBrake = 0.0f;
+	if (bHoldShort && ToBar <= 0.05f)
+	{
+		// At the bar: hold her there until the clearance
+		OutBrake = FMath::Min(1.0f, TaxiAutoBrakeMargin * Decel / T.BrakeDecelMs2);
+		return;
+	}
 	if (ToStop <= 0.05f && !TaxiStats.bRejoining)
 	{
 		// At (or past) the end: hold it there once lined up (well inside the tolerances, so the stop counts); not lined
@@ -404,6 +460,12 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 		bAutoWanted = true;
 		UE_LOG(LogShipNav, Warning, TEXT("[Nav] Taxi: %.0f s and not lined up (%.0f m along, %+.1f m off): AUTO takes over for good (backstop); hard limit in %.0f s."),
 			BackstopSeconds, TaxiStats.LastAlongM, TaxiStats.LastCrossM, TaxiStats.HardLimitSeconds);
+		if (!bTakeoffCleared)
+		{
+			// So AUTO never sits at the bar until the hard limit: the tower is asleep, she goes
+			UE_LOG(LogShipNav, Warning, TEXT("[Nav] Taxi: no takeoff clearance by the backstop: the nav clears itself."));
+			SetTakeoffClearance(true);
+		}
 	}
 	if (TaxiStats.bBackstop && Now - TaxiStats.BackstopAt > TaxiStats.HardLimitSeconds)
 	{
@@ -553,6 +615,12 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 		Speed = FMath::Max(0.0f, Speed + Accel * Dt);
 	}
 
+	// E3: on the grass she bogs down to GrassMaxSpeedMs (the throttle above it only rumbles)
+	if (TaxiStats.bOnGrass && Speed > T.GrassMaxSpeedMs)
+	{
+		Speed = FMath::Max(T.GrassMaxSpeedMs, FMath::Min(Speed, SpeedBefore - T.GrassDecelMs2 * Dt));
+	}
+
 	// ---- Steering: the nose wheel slews toward the yoke's share of the lock allowed at this speed ----
 	const float MaxWheel = TaxiMaxWheelDeg(T, Speed);
 	const float WheelTarget = FMath::Clamp(Steer, -1.0f, 1.0f) * MaxWheel;
@@ -581,10 +649,16 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 
 	if (!Route)
 	{
+		UpdateTaxiFelt(Dt, Now);
 		return;
 	}
+	const float AlongBefore = TaxiStats.LastAlongM;
 	UpdateTaxiTrack(*Route);
 	TaxiStats.MaxCrossM = FMath::Max(TaxiStats.MaxCrossM, FMath::Abs(TaxiStats.LastCrossM));
+
+	// E3: grass, edge posts, the hold-short bar; the felt motion in the cabin
+	UpdateTaxiGround(*Route, AlongBefore, Now);
+	UpdateTaxiFelt(Dt, Now);
 
 	// Lined up: the nose wheel at (or a little past) the line's end, on it, the heading with the runway, stopped
 	const float Length = Route->GetLength();
@@ -593,6 +667,7 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 	if (bAtEnd && !TaxiStats.bRejoining && FMath::Abs(TaxiStats.LastCrossM) <= T.LineUpToleranceM && FMath::Abs(TaxiStats.LastHeadingErrDeg) <= T.LineUpToleranceDeg
 		&& Speed <= T.LineUpMaxSpeedMs)
 	{
+		BroadcastTaxiEvent(ETaxiEvent::LinedUp, -1, Sim.bAutopilot ? TEXT("AUTO lined up") : TEXT("lined up"));
 		FinishTaxi(Sim.bAutopilot ? TEXT("AUTO lined up on the runway") : TEXT("lined up on the runway"));
 	}
 }
@@ -630,8 +705,19 @@ void UShipNavComponent::SetTakeoffClearance(bool bCleared)
 
 void UShipNavComponent::BroadcastTaxiEvent(ETaxiEvent Event, int32 Index, const TCHAR* Why)
 {
-	UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi event %s (%d): %s (%.0f m along, %+.1f m off, %.1f m/s)."),
-		*UEnum::GetValueAsString(Event), Index, Why, TaxiStats.LastAlongM, TaxiStats.LastCrossM, Sim.Speed);
+	using namespace TTMShipNavTaxiLocal;
+	FString Name = UEnum::GetValueAsString(Event);
+	int32 Colons = INDEX_NONE;
+	if (Name.FindLastChar(TEXT(':'), Colons))
+	{
+		Name.RightChopInline(Colons + 1);
+	}
+	UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi event %s (%d): %s (%.0f m along, %+.1f m off, %.1f m/s, AUTO %s)."),
+		*Name, Index, Why, TaxiStats.LastAlongM, TaxiStats.LastCrossM, Sim.Speed, TaxiOnOff(Sim.bAutopilot));
+	if (TaxiStats.EventLog.Len() < TaxiEventLogMaxChars)
+	{
+		TaxiStats.EventLog += Index >= 0 ? FString::Printf(TEXT("%s %d, "), *Name, Index) : Name + TEXT(", ");
+	}
 	OnTaxiEvent.Broadcast(Event, Index);
 }
 
@@ -643,11 +729,11 @@ void UShipNavComponent::OnRep_KnockedEdgePosts()
 void UShipNavComponent::ApplyKnockedEdgePosts()
 {
 	AShipExteriorRoot* Root = AShipExteriorRoot::Get(this);
-	if (!Root)
+	const int32 Count = Root ? Root->GetEdgePostCount() : 0;
+	if (Count == 0 && KnockedEdgePosts.Num() > 0)
 	{
-		return;
+		return;	// the field is not gathered yet (a client's first replication): TickComponent tries again
 	}
-	const int32 Count = Root->GetEdgePostCount();
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		Root->SetEdgePostKnocked(Index, KnockedEdgePosts.Contains(static_cast<uint16>(Index)));
@@ -657,15 +743,214 @@ void UShipNavComponent::ApplyKnockedEdgePosts()
 
 void UShipNavComponent::GetTaxiWheelPoints(const FShipNavNetState& State, TArray<FVector2D, TInlineAllocator<4>>& OutPoints) const
 {
+	using namespace TTMShipNavTaxiLocal;
 	OutPoints.Reset();
+	const float Rad = FMath::DegreesToRadians(State.GroundHeadingDeg);
+	const FVector2D Forward(FMath::Cos(Rad), FMath::Sin(Rad));
+	const FVector2D Right(-Forward.Y, Forward.X);	// field +Y is right of +X
+	const FVector2D Mains(State.GroundX, State.GroundY);
+	OutPoints.Add(Mains + Forward * GetTuningAnySide().Taxi.WheelbaseM);
+	OutPoints.Add(Mains - Right * TaxiMainsHalfTrackM);
+	OutPoints.Add(Mains + Right * TaxiMainsHalfTrackM);
 }
 
-void UShipNavComponent::UpdateTaxiGround(const FShipTaxiRoute& Route, float SpeedBefore, double Now)
+void UShipNavComponent::UpdateTaxiGround(const FShipTaxiRoute& Route, float AlongBefore, double Now)
 {
+	using namespace TTMShipNavTaxiLocal;
+	const FShipTaxiTuning& T = ActiveTuning.Taxi;
+	AShipExteriorRoot* Root = AShipExteriorRoot::Get(this);
+	ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
+	TArray<FVector2D, TInlineAllocator<4>> Wheels;
+	GetTaxiWheelPoints(Sim, Wheels);
+
+	// ---- Grass: any wheel off the tarmac (LeftGrass once all are back on it for a moment) ----
+	bool bOffTarmac = false;
+	if (Root)
+	{
+		for (const FVector2D& Wheel : Wheels)
+		{
+			bOffTarmac |= !Root->IsOnTarmac(Wheel);
+		}
+	}
+	if (bOffTarmac)
+	{
+		TaxiOnTarmacSince = -1.0;
+		if (!TaxiStats.bOnGrass)
+		{
+			TaxiStats.bOnGrass = true;
+			++TaxiStats.GrassCount;
+			TaxiNextGrassBumpAt = Now + 0.2;
+			BroadcastTaxiEvent(ETaxiEvent::EnteredGrass, -1, TEXT("a wheel left the tarmac"));
+		}
+	}
+	else if (TaxiStats.bOnGrass)
+	{
+		if (TaxiOnTarmacSince < 0.0)
+		{
+			TaxiOnTarmacSince = Now;
+		}
+		else if (Now - TaxiOnTarmacSince >= TaxiGrassLeaveSeconds)
+		{
+			TaxiStats.bOnGrass = false;
+			BroadcastTaxiEvent(ETaxiEvent::LeftGrass, -1, TEXT("all wheels back on the tarmac"));
+		}
+	}
+	Sim.bOnGrass = TaxiStats.bOnGrass;
+
+	// ---- Edge posts: a wheel within EdgePostHitRadiusM knocks one over, once per mission ----
+	const int32 PostCount = Root ? FMath::Min(Root->GetEdgePostCount(), static_cast<int32>(MAX_uint16)) : 0;
+	if (PostCount > 0)
+	{
+		const double RadiusSq = FMath::Square(static_cast<double>(T.EdgePostHitRadiusM));
+		const double NearSq = FMath::Square(static_cast<double>(T.WheelbaseM + T.EdgePostHitRadiusM + 5.0f));
+		for (int32 Index = 0; Index < PostCount; ++Index)
+		{
+			const FVector2D Post = Root->GetEdgePostFieldM(Index);
+			if (FVector2D::DistSquared(Post, Wheels[1]) > NearSq || KnockedEdgePosts.Contains(static_cast<uint16>(Index)))
+			{
+				continue;
+			}
+			for (const FVector2D& Wheel : Wheels)
+			{
+				if (FVector2D::DistSquared(Wheel, Post) <= RadiusSq)
+				{
+					KnockedEdgePosts.Add(static_cast<uint16>(Index));
+					++TaxiStats.PostHits;
+					Root->SetEdgePostKnocked(Index, true);	// the host's screen; clients through OnRep_KnockedEdgePosts
+					AppliedKnockedEdgePosts = KnockedEdgePosts.Num();
+					if (AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this))
+					{
+						Volume->PlayCameraJolt(TaxiPostHitJolt);
+					}
+					if (AActor* Owner = GetOwner())
+					{
+						Owner->ForceNetUpdate();
+					}
+					BroadcastTaxiEvent(ETaxiEvent::HitEdgePost, Index, *FString::Printf(TEXT("a wheel ran over the edge post at field (%.1f, %.1f)"), Post.X, Post.Y));
+					break;
+				}
+			}
+		}
+	}
+
+	// ---- The hold-short bar ----
+	const float Bar = Route.HoldShortAlongM;
+	const float Along = TaxiStats.LastAlongM;
+	if (Bar > 0.0f && !TaxiStats.bCrossedHoldShort)
+	{
+		if (Along >= Bar)
+		{
+			TaxiStats.bCrossedHoldShort = true;
+			TaxiStats.bCrossedUncleared = !bTakeoffCleared;
+			BroadcastTaxiEvent(ETaxiEvent::CrossedHoldShort, bTakeoffCleared ? 1 : 0, *FString::Printf(TEXT("the nose wheel passed the bar (from %.1f m), %s"),
+				AlongBefore, bTakeoffCleared ? TEXT("cleared") : TEXT("NOT cleared: a runway incursion")));
+			if (Launch)
+			{
+				Launch->SetLaunchStep(ELaunchStep::LineUp, TEXT("the nose wheel passed the hold-short bar"));
+			}
+		}
+		else if (!TaxiStats.bHeldShort && !bTakeoffCleared && Sim.Speed <= TaxiHoldShortStoppedMs && Bar - Along <= T.HoldShortStopWindowM)
+		{
+			TaxiStats.bHeldShort = true;
+			TaxiStats.HeldShortAt = Now;
+			BroadcastTaxiEvent(ETaxiEvent::StoppedAtHoldShort, -1, *FString::Printf(TEXT("stopped %.1f m before the bar, waiting for the clearance"), Bar - Along));
+			if (Launch)
+			{
+				Launch->SetLaunchStep(ELaunchStep::HoldShort, TEXT("stopped at the hold-short bar"));
+			}
+		}
+	}
+
+	// No tower listening (no Gibby Ground bound to OnTaxiEvent): the nav clears itself after a moment
+	const float Towerless = TaxiTowerlessClearSeconds();
+	if (TaxiStats.bHeldShort && !TaxiStats.bCrossedHoldShort && !bTakeoffCleared && !OnTaxiEvent.IsBound() && Towerless >= 0.0f
+		&& Now - TaxiStats.HeldShortAt >= Towerless)
+	{
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: nobody listens to OnTaxiEvent (no tower): the nav clears the takeoff itself, %.1f s after the stop at the bar."),
+			Now - TaxiStats.HeldShortAt);
+		SetTakeoffClearance(true);
+	}
 }
 
 void UShipNavComponent::UpdateTaxiFelt(float Dt, double Now)
 {
+	using namespace TTMShipNavTaxiLocal;
+	const FShipNavTuning& NT = ActiveTuning;
+	const FShipTaxiTuning& T = NT.Taxi;
+	const FShipFeltMotionTuning& F = NT.FeltMotion;
+	constexpr float TaxiFeltGravityCmS2 = 980.0f;
+
+	// The cabin feels the opposite of the ground's acceleration: braking throws things forward, a right turn to the left.
+	// The same path as flight (the volume lets everything sleep under CalmG: AUTO's gentle taxi moves nothing).
+	FeltPushShip = FVector(-TaxiStats.LastLongitudinalMs2, -TaxiStats.LastLateralMs2, 0.0f) * (100.0f * T.GroundFeltScale);
+	if (Sim.bAutopilot)
+	{
+		// AUTO is gentle by design (AutoLateralG, AutoDecelMs2 under CalmG): its push never wakes the hold, even where a
+		// turn and its braking add up or the brake margin peeks over
+		const float AutoMaxCmS2 = 0.9f * F.CalmG * TaxiFeltGravityCmS2;
+		FeltPushShip = FeltPushShip.GetClampedToMaxSize(AutoMaxCmS2);
+	}
+	AShipInteriorVolume* Volume = AShipInteriorVolume::Get(this);
+	FVector Forward, Right, Up;
+	const bool bBasis = GetShipBasis(Forward, Right, Up);
+	const FVector World = bBasis ? Forward * FeltPushShip.X + Right * FeltPushShip.Y : FVector::ZeroVector;
+	if (Volume)
+	{
+		Volume->SetNavFeltMotion(World, F);
+	}
+	const float Horizontal = static_cast<float>(FVector2D(FeltPushShip.X, FeltPushShip.Y).Size());
+	const float HorizontalG = Horizontal / TaxiFeltGravityCmS2;
+	TaxiStats.MaxFeltG = FMath::Max(TaxiStats.MaxFeltG, HorizontalG);
+
+	// A hard turn or a hard stop: one kick along the push (re-armed under 70 %). AUTO never kicks.
+	if (HorizontalG < 0.7f * T.TurnKickG)
+	{
+		bTaxiTurnKickArmed = true;
+	}
+	if (bTaxiTurnKickArmed && HorizontalG > T.TurnKickG && !Sim.bAutopilot && Now - LastKickTime >= NT.KickCooldownSeconds && Volume && bBasis)
+	{
+		bTaxiTurnKickArmed = false;
+		LastKickTime = Now;
+		++TaxiStats.TurnKicks;
+		const FVector Kick = World.GetSafeNormal() * FMath::Max(FMath::Min(Horizontal * NT.FeltKickSeconds, NT.FeltKickMaxCmS), TaxiTurnKickMinCmS);
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi felt motion: %s at %.2f g, kick %.0f cm/s."),
+			FMath::Abs(FeltPushShip.Y) >= FMath::Abs(FeltPushShip.X) ? TEXT("hard turn") : TEXT("hard stop"), HorizontalG, Kick.Size());
+		Volume->KickAllLoose(Kick, 10.0f);
+	}
+
+	// Standing passengers stumble on a hard push (seated and belted ones hold on)
+	if (Volume && bBasis && F.PassengerSwayG > 0.0f && HorizontalG >= F.PassengerSwayG
+		&& Now - LastSwayTime >= F.PassengerSwayCooldownSeconds && Now - LastKickTime >= 0.5)
+	{
+		LastSwayTime = Now;
+		Volume->NotifyPassengerSway(World, HorizontalG / F.PassengerSwayG);
+	}
+
+	// Tarmac seams: a small tick every SeamSpacingM (none on the grass: it rumbles instead)
+	if (TaxiStats.OdometerM >= TaxiNextSeamOdometerM)
+	{
+		TaxiNextSeamOdometerM = (FMath::FloorToFloat(TaxiStats.OdometerM / T.SeamSpacingM) + 1.0f) * T.SeamSpacingM;
+		if (!TaxiStats.bOnGrass && T.SeamJolt > 0.0f)
+		{
+			++TaxiStats.SeamTicks;
+			if (Volume)
+			{
+				Volume->PlayCameraJolt(T.SeamJolt * FMath::Clamp(Sim.Speed / FMath::Max(T.AutoSpeedMs, 0.5f), 0.3f, 1.5f));
+			}
+		}
+	}
+
+	// Grass bumps: a small hop of every loose body now and then (vertical, a little random sideways)
+	if (TaxiStats.bOnGrass && Sim.Speed > 0.5f && T.GrassBumpKickCmS > 0.0f && Now >= TaxiNextGrassBumpAt)
+	{
+		TaxiNextGrassBumpAt = Now + T.GrassBumpSeconds * Random.FRandRange(0.7f, 1.3f);
+		++TaxiStats.GrassBumps;
+		if (Volume && bBasis)
+		{
+			const float Scale = FMath::Clamp(Sim.Speed / T.GrassMaxSpeedMs, 0.3f, 1.0f);
+			Volume->KickAllLooseAs(EShipMotionImpulseKind::NearMiss, Up * (T.GrassBumpKickCmS * Scale), 0.5f * T.GrassBumpKickCmS * Scale, TaxiGrassBumpJolt * Scale);
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------

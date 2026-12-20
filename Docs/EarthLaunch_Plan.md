@@ -413,6 +413,25 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     LineUp:
     - for the pilot, flying by hand: "Line up on the runway centreline and stop...";
     - otherwise: "Lining up on runway 27. Hold on to anything loose!"
+
+  **E3 nav side, as built (physics-netcode, 20 Dec 2026).** Server sim in `Flight/ShipNavTaxi.cpp`; knobs in `FShipTaxiTuning`.
+  - **Interface.** `OnTaxiEvent(ETaxiEvent, Index)` (server): EnteredGrass, LeftGrass, HitEdgePost(post), StoppedAtHoldShort,
+    CrossedHoldShort(1 cleared, 0 incursion), LinedUp. `GetTaxiAlongM`, `GetHoldShortAlongM`, `IsOnGrass` (any side);
+    `SetTakeoffClearance`, `HasTakeoffClearance`, `IsHoldingShort` (server); `GetKnockedEdgePosts` (replicated). The nav sets
+    the launch step HoldShort (stopped at the bar) and LineUp (past it).
+  - **Hold short.** Uncleared, AUTO stops the nose wheel `HoldShortAutoGapM` (1 m) before the bar (it lands about 0.5 m
+    short) and waits. Stopped (under 0.3 m/s) within `HoldShortStopWindowM` (15 m) of the bar uncleared = StoppedAtHoldShort,
+    once per taxi. Nothing bound to `OnTaxiEvent`: the nav clears itself 3 s later; the backstop clears it too.
+  - **Grass.** Any wheel (nose, either main at +-1.95 m) off `AShipExteriorRoot::TarmacRectsM` (E2 apron, taxiway A,
+    runway 27). Speed bogs to `GrassMaxSpeedMs` 5 at `GrassDecelMs2` 2; LeftGrass after 0.5 s all on the tarmac. The
+    `bOnGrass` bit rides in the nav snapshot.
+  - **Edge posts.** A wheel within `EdgePostHitRadiusM` 1.2 m: once per post per mission, replicated `KnockedEdgePosts`,
+    every machine swaps to `SM_Field_EdgePost_Down` (gray box: the post turns red). Stood up again at the mission reset.
+  - **Felt motion on the ground.** The ground's acceleration (braking, turns) through `SetNavFeltMotion` x
+    `GroundFeltScale` 1 (AUTO capped under CalmG: it moves nothing). A hard turn or stop over `TurnKickG` 0.22 by the
+    pilot: one `KickAllLoose` (45-60 cm/s, Kick strength 0.56-0.75: throws the unbelted). Seam camera ticks every
+    `SeamSpacingM` 12 (`SeamJolt` 0.12); grass bumps every ~`GrassBumpSeconds` 0.7 (vertical `GrassBumpKickCmS` 25,
+    strength 0). Standing passengers sway over `PassengerSwayG`. Players are not pushed on the ground (limit).
 - **E4. Takeoff roll, rotate and climb.** Nav modes TakeoffRoll and Climb, the roll push (the old Launch push moved
   here), rotate, late rotate, the floor tilt, the climb band, altitude driving the Ground root, consequences re-timed.
   [physics-netcode; gameplay-coder for the consequence timing]

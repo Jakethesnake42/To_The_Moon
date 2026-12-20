@@ -341,13 +341,14 @@ struct FShipTaxiTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "0"))
 	float GroundFeltScale = 1.0f;
 
-	/** Tarmac seams: a tiny tick (KickAllLoose, cm/s, straight down-and-up) every SeamSpacingM driven, so speed reads in the
-	 *  cabin. 0 = off. */
+	/** Tarmac seams: a tiny camera tick on every screen (AShipInteriorVolume::PlayCameraJolt, 1 = a full launch jolt) every
+	 *  SeamSpacingM driven on the tarmac, so speed reads in the cabin. Loose bodies are not touched (they stay asleep).
+	 *  0 = off. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "1", Units = "Meters"))
 	float SeamSpacingM = 12.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "0"))
-	float SeamTickCmS = 6.0f;
+	float SeamJolt = 0.12f;
 
 	/** A turn taken hard (sideways push over this, g) is a hard manoeuvre: one KickAllLoose outward (FeltKickSeconds, capped
 	 *  at FeltKickMaxCmS), re-armed under 70 % of it. AUTO never kicks. */

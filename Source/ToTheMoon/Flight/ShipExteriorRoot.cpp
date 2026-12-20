@@ -534,8 +534,11 @@ int32 AShipExteriorRoot::SpawnGrayBoxField()
 		}
 	}
 
-	// E3: the edge posts along taxiway A (E2: both sides, 1.5 m outside the edge, every 25 m from 65 to 240 m)
-	for (int32 Y = 65; Y < 265; Y += 25)
+	// E3: the edge posts along taxiway A (E2: both sides, 1.5 m outside the edge, every 25 m from 65 to 240 m), unless the
+	// level has its own (E2_EdgePost_*: two posts in one place would both go down under one wheel)
+	bEdgePostsBuilt = false;
+	const int32 LevelPosts = GetEdgePostCount();
+	for (int32 Y = 65; LevelPosts == 0 && Y < 265; Y += 25)
 	{
 		for (const double Side : { -1.0, 1.0 })
 		{
@@ -614,8 +617,9 @@ void AShipExteriorRoot::DrawGroundDebug(const FTransform& LayerMove) const
 void AShipExteriorRoot::BuildEdgePosts() const
 {
 	using namespace TTMShipExteriorGroundLocal;
-	if (bEdgePostsBuilt)
+	if (bEdgePostsBuilt || !HasActorBegunPlay())
 	{
+		// Not before BeginPlay gathered the ground layer (a client's first replication can come earlier)
 		return;
 	}
 	bEdgePostsBuilt = true;
@@ -695,6 +699,10 @@ void AShipExteriorRoot::SetEdgePostKnocked(int32 Index, bool bKnocked)
 
 bool AShipExteriorRoot::IsOnTarmac(const FVector2D& FieldM) const
 {
+	if (TarmacRectsM.Num() == 0)
+	{
+		return true;	// no tarmac given: no grass anywhere
+	}
 	for (const FBox2D& Rect : TarmacRectsM)
 	{
 		if (Rect.bIsValid && Rect.IsInsideOrOn(FieldM))

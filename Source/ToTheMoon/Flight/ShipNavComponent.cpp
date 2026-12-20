@@ -731,6 +731,12 @@ void UShipNavComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 
 	UpdateRenderState(DeltaTime);
 	UpdateRenderFelt();
+
+	// Earth launch E3: knocked edge posts that came before the field was gathered
+	if (AppliedKnockedEdgePosts != KnockedEdgePosts.Num())
+	{
+		ApplyKnockedEdgePosts();
+	}
 }
 
 float UShipNavComponent::GetAutoThrottle() const
@@ -1307,6 +1313,10 @@ void UShipNavComponent::UpdateFeltMotion(double Now)
 
 	// The same felt push every machine works out from its render state (bank tilt downhill, throttle fore/aft); the
 	// attitude and speed model are smooth already, so no extra filtering
+	if (Sim.Mode == EShipNavMode::Taxi)
+	{
+		return;	// Earth launch E3: the taxi feels its own (UpdateTaxiFelt, in StepTaxi)
+	}
 	const bool bAllowed = IsKickAllowed() && IsFeltAllowedAnySide(Sim);
 	const FShipFeltSample Sample = bAllowed ? ComputeShipFeltSample(Sim, T) : FShipFeltSample();
 	FeltPushShip = Sample.PushShipCmS2;

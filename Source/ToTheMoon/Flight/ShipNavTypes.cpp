@@ -165,7 +165,7 @@ void FShipTaxiTuning::Sanitize()
 	EdgePostHitRadiusM = FMath::Max(SanitizeNavAxis(EdgePostHitRadiusM, 0.1f, 20.0f), 0.1f);
 	GroundFeltScale = SanitizeNavAxis(GroundFeltScale, 0.0f, 10.0f);
 	SeamSpacingM = FMath::Max(SanitizeNavAxis(SeamSpacingM, 1.0f, 1000.0f), 1.0f);
-	SeamTickCmS = SanitizeNavAxis(SeamTickCmS, 0.0f, 100.0f);
+	SeamJolt = SanitizeNavAxis(SeamJolt, 0.0f, 2.0f);
 	TurnKickG = FMath::Max(SanitizeNavAxis(TurnKickG, 0.01f, 5.0f), 0.01f);
 }
 

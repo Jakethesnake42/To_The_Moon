@@ -109,7 +109,7 @@ public:
 	/** Draws post Index knocked over (SM_Field_EdgePost_Down; a gray-box post turns red) or standing again. */
 	void SetEdgePostKnocked(int32 Index, bool bKnocked);
 
-	/** A field point (m) is on the tarmac (TarmacRectsM). */
+	/** A field point (m) is on the tarmac (TarmacRectsM; with none, everywhere is). */
 	bool IsOnTarmac(const FVector2D& FieldM) const;
 
 	virtual void Tick(float DeltaSeconds) override;
