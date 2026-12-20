@@ -145,6 +145,15 @@ void UGibbyGroundComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void UGibbyGroundComponent::HandleMissionStarted(EMissionRunType RunType)
 {
+	ServerResetRun();
+}
+
+void UGibbyGroundComponent::ServerResetRun()
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority())
+	{
+		return;
+	}
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(ClearanceTimerHandle);

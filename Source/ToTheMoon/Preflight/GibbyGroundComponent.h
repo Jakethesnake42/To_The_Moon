@@ -93,6 +93,10 @@ public:
 	/** The component on the world's game state, or null. Any side. */
 	static UGibbyGroundComponent* Get(const UObject* WorldContextObject);
 
+	/** Server: clearance, incursion, mowed, posts and the PA cooldowns back to a fresh run (MissionStart, and the launch
+	 *  sequence on a debug jump back to Boarding or Pre-flight). The PA ring and its sequence carry on. */
+	void ServerResetRun();
+
 	/** Any side: Gibby Ground cleared the takeoff this taxi. */
 	bool IsCleared() const { return NetState.bCleared; }
 

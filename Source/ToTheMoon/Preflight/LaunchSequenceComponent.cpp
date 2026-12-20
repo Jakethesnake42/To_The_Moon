@@ -9,6 +9,7 @@
 #include "Preflight/ShipMotionBridge.h"
 #include "Passengers/InFlightEventComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
+#include "Preflight/GibbyGroundComponent.h"
 #include "Flight/ShipExteriorRoot.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipNavTypes.h"
@@ -445,6 +446,22 @@ void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissi
 	}
 
 	const FString PhaseName = TTMLaunchSeqHelpers::LaunchSeqPhaseName(NewPhase);
+
+	// E6: a debug jump back to before the Launch (MissionJump Boarding after Cruise): back at the gate as at MissionStart.
+	// The exterior goes back to HomeDock (replicated: every machine's field, sky and exposure follow it), the nav parks
+	// itself on the pad (its own phase handler), Gibby Ground forgets the taxi. No fees for the abandoned flight.
+	const bool bBeforeLaunch = NewPhase == EMissionPhase::None || NewPhase == EMissionPhase::Boarding || NewPhase == EMissionPhase::PreflightChecks;
+	if (bBeforeLaunch && (NetState.bLiftedOff || ComputeExterior() != EShipExterior::HomeDock))
+	{
+		UE_LOG(LogPreflight, Log, TEXT("Jumped back to %s after the gate: the launch sequence resets as at MissionStart."), *PhaseName);
+		TTMShipMotionBridge::StopShake(this);
+		ResetForNewMission();
+		if (UGibbyGroundComponent* Ground = GetOwner() ? GetOwner()->FindComponentByClass<UGibbyGroundComponent>() : nullptr)
+		{
+			Ground->ServerResetRun();
+		}
+		return;
+	}
 
 	// Leaving Launch by any route (timer, MissionNext, MissionJump, Complete): stop the shake, count shifted crates (also
 	// when the Launch ends before the takeoff: the start points were taken at off-block)

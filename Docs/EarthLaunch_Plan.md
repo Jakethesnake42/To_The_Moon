@@ -619,6 +619,12 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   - Break it: `MissionNext` the instant the climb ends (the booster must not light after the Launch has ended); disconnect the pilot at the swap; pause (listen host) in the white-out and unpause; start a second mission straight after a first and check the white is 0 and the dome is blue; look for untagged fog or lights in the startup log.
 - **E6. Review and polish.** 2-player and 4-player test, art review against the brief, the Mechanics entry, the
   Gotchas. [reviewer-qa, art-director]
+  - **E6 round fix (gameplay-coder, 20 Dec 2026).** A debug jump back to Boarding, Pre-flight or None after the gate (for example `MissionJump Boarding` from Cruise) now resets the launch sequence as MissionStart does. This runs on the server; the reset exterior replicates, so every machine's field, sky, white-out, Origin and exposure follow it.
+    - The exterior goes back to HomeDock, and `bLiftedOff`/`bTookOff` clear.
+    - The shake stops and the timers clear.
+    - Gibby Ground forgets the taxi: the clearance, the incursion and the fee flags reset (`ServerResetRun`).
+    - Nothing is billed for the abandoned flight.
+    - The nav parks itself on the pad in its own phase handler.
 
 Order: E1 then E2 and E3 in parallel (different files), then E4, then E5, then E6. E5 can start its art (clouds, sky
 material) during E3.
