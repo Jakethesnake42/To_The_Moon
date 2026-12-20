@@ -1,8 +1,8 @@
 """Earth launch art Review 2, M1: the unbound fixed-EV field volume PPV_FieldExposure (priority 10) in the open level.
-Idempotent (replaces an existing one). EV from the gate-deck VisualizeHDR reading: E = -1.49, so Min = Max = E - 0.5.
+Idempotent (replaces an existing one). EV from the gate-deck VisualizeHDR reading: E = -1.49, Min = Max = E - 0.5 = -1.99 first; the final pass (darker Tarmac #2F323B) moved it to E = -1.49 (closer to the tarmac band from the seat and the deck).
 The blend weight is driven at runtime by ULaunchSequenceComponent (1 at HomeDock/Ground, 0 in Space/Depot)."""
 import unreal
-EV = -1.99
+EV = -1.49
 eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 for a in eas.get_all_level_actors():
     if isinstance(a, unreal.PostProcessVolume) and 'PPV_FieldExposure' in [str(t) for t in a.tags]:
