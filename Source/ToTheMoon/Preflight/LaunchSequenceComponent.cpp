@@ -476,7 +476,8 @@ void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissi
 		{
 			// Out of Launch while still on the ground (MissionNext, MissionJump, the Launch timer): off the ground now.
 			// Takeoff does the cruising, the flight check, the exterior and the draft itself.
-			Takeoff(TEXT("left Launch before the nav took off"));
+			// [Claude, 20 Dec 2026]: the roll consequences bill as with LaunchNow (once each), not "no Launch"
+			Takeoff(TEXT("left Launch before the nav took off"), true);
 			return;
 		}
 
@@ -634,7 +635,7 @@ void ULaunchSequenceComponent::Liftoff()
 	}
 }
 
-void ULaunchSequenceComponent::Takeoff(const TCHAR* Why)
+void ULaunchSequenceComponent::Takeoff(const TCHAR* Why, bool bLeftLaunch)
 {
 	if (!NetState.bLiftedOff || NetState.bTookOff)
 	{
@@ -650,7 +651,7 @@ void ULaunchSequenceComponent::Takeoff(const TCHAR* Why)
 		bWithLaunch ? TEXT("") : TEXT(": no Launch shake"));
 
 	// 1-3. Gyro, door, cart: done at the start of the takeoff roll (E4) if there was one, else now
-	ResolveRollConsequences(Why);
+	ResolveRollConsequences(Why, bLeftLaunch);
 
 	// 4. The booster's shake and the Launch timer (from the takeoff, never from off-block: the phase must not end
 	// mid-taxi); double with the gyro off
@@ -667,7 +668,7 @@ void ULaunchSequenceComponent::Takeoff(const TCHAR* Why)
 	UpdateDraft();
 }
 
-void ULaunchSequenceComponent::ResolveRollConsequences(const TCHAR* Why)
+void ULaunchSequenceComponent::ResolveRollConsequences(const TCHAR* Why, bool bLeftLaunch)
 {
 	if (bRollResolved || !NetState.bLiftedOff)
 	{
@@ -675,7 +676,8 @@ void ULaunchSequenceComponent::ResolveRollConsequences(const TCHAR* Why)
 	}
 	bRollResolved = true;
 
-	const bool bWithLaunch = GetCurrentPhase() == EMissionPhase::Launch;
+	// bLeftLaunch: off-block was in Launch, but the phase moved on (MissionNext) before the roll: still billed
+	const bool bWithLaunch = bLeftLaunch || GetCurrentPhase() == EMissionPhase::Launch;
 	const FPreflightConsequenceFees Fees = GetFees();
 	const FLaunchSequenceTuning Tuning = GetTuning();
 	UE_LOG(LogPreflight, Log, TEXT("Roll consequences (%s)."), Why);
@@ -868,7 +870,12 @@ void ULaunchSequenceComponent::StartLaunch(bool bRoughRide)
 	// Earth launch E5: after a climb the booster lights BoosterDelaySeconds after the swap (in the white-out); the Launch
 	// phase runs that much longer so it never cuts the shake short. No climb (LaunchNow, jumps): at once, as before.
 	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
-	const float BoosterDelay = (Nav && Nav->GetLegInfo().bAscentFromClimb) ? FMath::Max(0.0f, Nav->GetTakeoffTuning().BoosterDelaySeconds) : 0.0f;
+	float BoosterDelay = (Nav && Nav->GetLegInfo().bAscentFromClimb) ? FMath::Max(0.0f, Nav->GetTakeoffTuning().BoosterDelaySeconds) : 0.0f;
+	if (BoosterDelay > 0.0f && Nav->GetLegInfo().AscentStartServerTime > 0.0)
+	{
+		// Count from the nav's Ascent (the sky's Booster key), not from this 4 Hz poll seeing it (up to 0.25 s later)
+		BoosterDelay = FMath::Max(0.0f, BoosterDelay - static_cast<float>(GetNow() - Nav->GetLegInfo().AscentStartServerTime));
+	}
 	UWorld* World = GetWorld();
 
 	NetState.bLaunchRunning = true;
@@ -1137,9 +1144,11 @@ void ULaunchSequenceComponent::FlightTick()
 	if (CartKickAtTime >= 0.0 && Now >= CartKickAtTime)
 	{
 		CartKickAtTime = -1.0;
-		if (Phase == EMissionPhase::Launch && IsArmed(EPreflightItem::CartClamp))
+		// Any flight phase: FinishLaunch clears the timer when the Launch ends, so a timer still set here was armed by a
+		// jump out of Launch before the takeoff (the roll consequences billed as with LaunchNow)
+		if (IsArmed(EPreflightItem::CartClamp))
 		{
-			KickCart(Tuning.CartKickSpeedCmS, 1.0f, TEXT("launch T+2 s"));
+			KickCart(Tuning.CartKickSpeedCmS, 1.0f, Phase == EMissionPhase::Launch ? TEXT("launch T+2 s") : TEXT("takeoff + 2 s (left Launch on the ground)"));
 		}
 	}
 

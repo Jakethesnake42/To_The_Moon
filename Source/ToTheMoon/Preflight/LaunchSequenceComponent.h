@@ -257,11 +257,11 @@ private:
 	void Liftoff();
 
 	/** Earth launch E1: the ship leaves the ground (see the class comment). Why is for the log. */
-	void Takeoff(const TCHAR* Why);
+	void Takeoff(const TCHAR* Why, bool bLeftLaunch = false);
 
 	/** Earth launch E4: the roll consequences (gyro rough ride, the door open on the roll, the cart kick at + 2 s), once:
 	 *  at the nav's RollStarted, or at the takeoff when there was no roll (LaunchNow, no ground layer, a jump). */
-	void ResolveRollConsequences(const TCHAR* Why);
+	void ResolveRollConsequences(const TCHAR* Why, bool bLeftLaunch = false);
 
 	/** Server: the nav's taxi and takeoff events (E4: RollStarted, Rotated). */
 	UFUNCTION()

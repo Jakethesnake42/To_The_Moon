@@ -2103,6 +2103,12 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 	// the old launch did; the booster's shake after the takeoff is unchanged.
 	const bool bGentleGroundJolt = bOnGround && Kind == EPaxImpulseKind::LaunchJolt && !Launch->GetNetState().bRoughRide;
 
+	// E4 2P round: the roll's and the climb's steady push (the nav's felt-motion Sway, about every 3 s) is not a hard
+	// brake or turn: with the gyro on it makes nobody stumble; the gyro-off rough ride keeps it
+	const ELaunchStep GroundStep = bOnGround ? Launch->GetLaunchStep() : ELaunchStep::None;
+	const bool bRollOrClimb = GroundStep == ELaunchStep::TakeoffRoll || GroundStep == ELaunchStep::Climb || GroundStep == ELaunchStep::Punch;
+	const bool bGentleGroundSway = bRollOrClimb && Kind == EPaxImpulseKind::Sway && !Launch->GetNetState().bRoughRide;
+
 	for (APassengerCharacter* Passenger : GetManagedPeople())
 	{
 		if (!Passenger)
@@ -2156,7 +2162,7 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 		// Earth launch, on the ground ([Claude, 20 Dec 2026], E3 editor round): grass bumps (NearMiss) and the roll and
 		// climb rattle (LaunchJolt with the gyro on) never make anyone stumble; only a hard brake or turn (a Sway at the
 		// hard-stop level, a Kick of 0.5 or more) does, at most once per GroundStumbleCooldownSeconds per passenger
-		if (bOnGround && (Kind == EPaxImpulseKind::NearMiss || bGentleGroundJolt
+		if (bOnGround && (Kind == EPaxImpulseKind::NearMiss || bGentleGroundJolt || bGentleGroundSway
 			|| (Kind == EPaxImpulseKind::Sway && Strength < Tuning.GroundStumbleMinSwayStrength)))
 		{
 			continue;

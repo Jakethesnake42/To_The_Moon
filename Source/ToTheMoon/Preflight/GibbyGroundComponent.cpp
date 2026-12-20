@@ -353,7 +353,9 @@ void UGibbyGroundComponent::ChargeTaxiFee(const FText& Reason, int32 Amount)
 	}
 	if (UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
 	{
-		Director->RecordFee(EMissionPhase::Launch, Reason, Amount, EMissionFeeCategory::Other);
+		// The taxi's fees are the crew's mistakes on the way to the runway: under "Checklist consequences" with the launch's
+		// own (Other logs a missing-category warning)
+		Director->RecordFee(EMissionPhase::Launch, Reason, Amount, EMissionFeeCategory::Consequences);
 	}
 }
 

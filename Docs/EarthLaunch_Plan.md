@@ -517,6 +517,15 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   - **Lost on the runway, lost in the climb.** From off-block to lift-off, anything that leaves the hull is billed "Lost on the runway: X" ("Lost luggage: X (on the runway)"). From lift-off to the takeoff at Ascent, it is "Lost in the climb: X" ("Lost luggage: X (in the climb)"). Lift-off is the nav's LiftOff event, or above 5 m as a backstop. Both cost the same as overboard.
   - **Late rotate** (Rotated 0): `MoodRoughRotation` -10 to everyone aboard, once, no fee.
   - **[Claude, 20 Dec 2026] Passengers on the roll and in the climb.** With the gyro on, the nav's launch shake (LaunchJolt) between off-block and the takeoff throws nobody from a seat and makes nobody stumble (superseded by the E3 editor round fix: standing passengers stumble only on a hard brake or turn). With the gyro off (the rough ride) it throws and knocks down as the old launch did. The booster's shake after the takeoff is unchanged. Weak kicks still do nothing on the ground; the late-rotate kick (strength 1.5) throws the unbelted.
+  - **E4 2P round fixes (gameplay-coder, 20 Dec 2026).**
+    - **The roll's and the climb's steady push** is the nav's felt-motion Sway, about every 3 s. With the gyro on, it no longer makes standing passengers stumble during the TakeoffRoll, Climb and Punch steps. With the gyro off, it still does. Hard events are unchanged: the late rotate, the stall, the booster.
+    - **[Claude, 20 Dec 2026] A jump out of Launch before RollStarted** (MissionNext during the taxi) resolves the roll consequences as LaunchNow does, once each:
+      - gyro off: the rough ride, 200;
+      - cart unclamped: the kick at the takeoff + 2 s, then 200 if it runs away;
+      - door open: 300.
+      
+      Before, it read as "no Launch" and settled everything quietly. A jump from before off-block (the pre-flight straight to Cruise) still bills nothing.
+    - **The taxi fees** (mowed, edge posts, incursion) are recorded under the Consequences category ("Checklist consequences"), not Other, which logged a missing-category warning. `Docs/Economy.md` says Other; economy-designer should update it.
   - **[Claude, 20 Dec 2026] The cargo door controls.** In the climb they count as in space (the EVA airlock owns the door at 1 km up); on the takeoff roll they do not. The EVA airlock has its own refusals: "No cycling on the taxiway", "on the takeoff roll", "in the climb". The lever says "Not during launch".
   - **Lines.** Each plays for the whole crew unless marked; the stall horn is cockpit only, at most once per 10 s.
     - Gibby Ground at RollStarted: "Rolling! Have a lovely flight, and do write."
