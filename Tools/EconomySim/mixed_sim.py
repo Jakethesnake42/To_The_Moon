@@ -53,7 +53,13 @@ PUMP_TAIL_S = cargo.REFUEL_UNPLUG_HANG + cargo.REFUEL_DEPART_WALK
 # AUTO's 18 s braking approach, 1d3c3f7), +0.8 min on every run type (was cargo 11, passenger 15, mixed 16.5).
 # Stage 8 (18 Dec 2026): Ticket Check is 60 s of flight before the Cruise leg on passenger and mixed runs (was 1 s), +1.0
 # min on both (was passenger 15.8, mixed 17.3).
-RUN_MINUTES = {"cargo": 11.8, "passenger": 16.8, "mixed": 18.3}
+RUN_MINUTES = {"cargo": 11.8, "passenger": 16.8, "mixed": 18.3}   # with the old 12 s launch from the pad
+
+
+def run_minutes(kind):
+    """The guessed run length with the Earth launch (EarthLaunch_Plan, 20 Dec 2026): off-block to takeoff on AUTO
+    (run_sim.launch_extra_s) on top of the pad-launch guess. A crew's own taxi moves it per strategy (section 4)."""
+    return RUN_MINUTES[kind] + cargo.launch_extra_s(cargo.TAXI_AUTO_S) / 60.0
 
 # The contract (Docs/MixedRuns_Plan.md, capacity): 4 passengers and 3 crates in the aft hold; solo 2 and 2.
 # --solo-full (MixedRuns_Plan economy item 9, 19 Dec 2026): until the solo contract (Should) is built, a solo player
@@ -83,6 +89,8 @@ STRATEGIES = {
     "keep everyone belted, horn at once (nobody ashore)": ({}, {"no_shore": True}),
     "depart from the Turnaround without signing (tank full)": ({"depart_unsigned": "full"}, {}),
     "depart unsigned when both halves are done (skip the pump)": ({"depart_unsigned": "now"}, {}),
+    "leave the taxi to AUTO (nobody flies it)": ({"taxi_auto": True}, {"taxi_auto": True}),
+    "race the taxi (flat out, jump the clearance)": ({"taxi_race": True}, {"taxi_race": True}),
     "slow and thorough (late on every clock)": ({"speed": 2.0}, {"speed": 2.0, "shore_late": 1.0}),
     "slow, and sign the unload early": ({"speed": 2.0, "sign_early_if_late": True}, {"speed": 2.0}),
 }
@@ -91,6 +99,9 @@ STRATEGIES = {
 TURNAROUND_SHORTCUTS = ("depart with one passenger still ashore", "keep everyone belted, horn at once (nobody ashore)",
                         "depart from the Turnaround without signing (tank full)",
                         "depart unsigned when both halves are done (skip the pump)")
+# Earth launch (EarthLaunch_Plan): the taxi choices. Racing is a shortcut (M8, M9, M16); AUTO is not (it skips nothing),
+# so it is left out of M8 and M9 and reported against the pilot's taxi per minute instead.
+TAXI_STRATS = ("leave the taxi to AUTO (nobody flies it)", "race the taxi (flat out, jump the clearance)")
 SIGN_S = 3.0          # GUESS: the walk to SIGN FOR DELIVERY on the berth and the 1 s hold, saved by not signing
 
 
@@ -339,7 +350,7 @@ def freight_hook(cfg, cp, pp, players, crate_of, tl, who=FRET_PAX, tag="fret", m
 
 class MixedBill:
     __slots__ = ("pay", "bonuses", "fees", "net", "ratio", "stamp", "blocked", "late", "dmg", "base_net",
-                 "turnaround_s", "fret", "fret2", "board_s")
+                 "turnaround_s", "fret", "fret2", "board_s", "launch_s")
 
 
 def stamp_of(cfg, net, best, blocked):
@@ -508,6 +519,7 @@ def _mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
                   pump=pump_late)
     b.turnaround_s = max(t_end, f_end)
     b.board_s = board_t
+    b.launch_s = o.launch_s
     b.fret, b.fret2 = fret, fret2
     b.dmg = None
     total_dmg = 0.0
@@ -559,6 +571,7 @@ def summ(bills):
     out["pay"] = statistics.mean(b.pay for b in bills)
     out["bonus"] = statistics.mean(b.bonuses for b in bills)
     out["turn"] = statistics.mean(b.turnaround_s for b in bills)
+    out["launch"] = statistics.mean(b.launch_s for b in bills)
     return out
 
 
@@ -599,6 +612,7 @@ def main():
                     "rack is in the hold since 14a)")
     ap.add_argument("--no-fretter", action="store_true", help="before 14c: the Fragile crate has no owner aboard")
     ap.add_argument("--no-oversize", action="store_true", help="before 14d: no oversize item on the crew contract")
+    ap.add_argument("--no-earth-launch", action="store_true", help="the old 12 s launch from the pad (no taxi)")
     ap.add_argument("--oversize-owner", choices=("fret", "bag"), default="fret",
                     help="Kowalski's rules for her oversize item: fret (the plan) or bag (item 6's fallback)")
     ap.add_argument("--solo-full", action="store_true", help="a solo player gets the full contract (3 crates, 4 "
@@ -609,6 +623,7 @@ def main():
     SOLO_FULL = a.solo_full
     FRETTER = not a.no_fretter
     OVERSIZE = not a.no_oversize
+    cargo.EARTH_LAUNCH = not a.no_earth_launch
     OVERSIZE_OWNER = a.oversize_owner
     cfg = load(a.m3, a.m4, a.m4f, a.csv)
     N, S, P = a.runs, a.seed, a.players
@@ -616,7 +631,7 @@ def main():
     best = best_possible_net(cfg, P)
     fails = []
 
-    crew_only = set() if SOLO_FULL else {"M1", "M2", "M6", "M8", "M9", "M10", "M14"}
+    crew_only = set() if SOLO_FULL else {"M1", "M2", "M6", "M8", "M9", "M10", "M14", "M16"}
 
     def check(code, ok, text):
         if P == 1 and code in crew_only:
@@ -659,7 +674,7 @@ def main():
             size[(name, pl)] = s
             print(fmt(f"{name} x{pl}", s))
 
-    mixed_min = RUN_MINUTES["mixed"]
+    mixed_min = run_minutes("mixed")
     if OVERSIZE and contract(P) == "crew":
         # 14d: the 18.3 min guess is the 3-crate contract. The oversize item adds its boarding and turnaround seconds
         # (a clean crew, the same dice with and without it).
@@ -671,15 +686,17 @@ def main():
                  - statistics.mean(b.board_s + b.turnaround_s for b in withouts))
         mixed_min += extra / 60.0
         print(f"\n  14d: the oversize item adds {extra:.0f} s to a clean crew's boarding and turnaround: mixed run "
-              f"{RUN_MINUTES['mixed']} -> {mixed_min:.1f} min")
+              f"{run_minutes('mixed'):.1f} -> {mixed_min:.1f} min")
     print(f"\n3. Against the single runs, {P} players (mean net; pay per minute uses guessed run lengths "
-          f"{dict(RUN_MINUTES, mixed=round(mixed_min, 1))})")
+          f"{dict({k: round(run_minutes(k), 1) for k in RUN_MINUTES}, mixed=round(mixed_min, 1))}"
+          + (f"; the Earth launch adds {cargo.launch_extra_s(cargo.TAXI_AUTO_S) / 60:.2f} min on AUTO" if cargo.EARTH_LAUNCH
+             else "") + ")")
     ppm = {}
     for name in ("clean", "sloppy", "chaotic"):
         single = single_run_means(cfg, name, P, N // 2, S, damage)
         m = prof[name]["mean"]
-        ppm[name] = dict(cargo=single["cargo"] / RUN_MINUTES["cargo"],
-                         passenger=single["passenger"] / RUN_MINUTES["passenger"],
+        ppm[name] = dict(cargo=single["cargo"] / run_minutes("cargo"),
+                         passenger=single["passenger"] / run_minutes("passenger"),
                          mixed=m / mixed_min, single=single, sum=single["cargo"] + single["passenger"])
         print(f"  {name:<8} cargo {single['cargo']:>6.0f} ({ppm[name]['cargo']:>4.0f}/min) | passenger "
               f"{single['passenger']:>6.0f} ({ppm[name]['passenger']:>4.0f}/min) | mixed {m:>6.0f} "
@@ -694,6 +711,8 @@ def main():
     for name, (cmod, pmod) in STRATEGIES.items():
         if name == "leave the oversize item at the bag drop" and not (OVERSIZE and contract(P) == "crew"):
             continue                                 # no item on this contract: the same run as thorough
+        if name in TAXI_STRATS and not cargo.EARTH_LAUNCH:
+            continue                                 # the pad launch has no taxi: the same run as thorough
         cp = dict(cargo.PROFILES["clean"], **cmod)
         pp = dict(pax.PROFILES["clean"], **pmod)
         rows = run_many(cfg, cp, pp, P, N // 2, S, dp)
@@ -702,7 +721,8 @@ def main():
         beats = sum(b.net > a0.net for a0, b in zip(base_rows, rows)) / len(rows)
         s = summ(rows)
         t0 = strat["thorough (do every job)"][0]["turn"] if strat else s["turn"]
-        s["ppm"] = s["mean"] / (mixed_min + (s["turn"] - t0) / 60.0)
+        l0 = strat["thorough (do every job)"][0]["launch"] if strat else s["launch"]
+        s["ppm"] = s["mean"] / (mixed_min + (s["turn"] - t0 + s["launch"] - l0) / 60.0)
         strat[name] = (s, beats)
         print(fmt(name, s) + f" {beats:>7.1%} {s['turn']:>7.0f} {s['ppm']:>6.0f}")
 
@@ -802,8 +822,9 @@ def main():
               f"{c['late']['boarding']:.0%}, checks {c['late']['preflight']:.0%}; chaotic boarding "
               f"{ch['late']['boarding']:.0%})")
     t_mean = strat["thorough (do every job)"][0]["mean"]
-    worst_beats = max((v[1], k) for k, v in strat.items() if k != "thorough (do every job)")
-    best_other = max((v[0]["mean"], k) for k, v in strat.items() if k != "thorough (do every job)")
+    not_short = ("thorough (do every job)", TAXI_STRATS[0])
+    worst_beats = max((v[1], k) for k, v in strat.items() if k not in not_short)
+    best_other = max((v[0]["mean"], k) for k, v in strat.items() if k not in not_short)
     check("M8", best_other[0] < t_mean, f"no shortcut beats doing every job on average (best: '{best_other[1]}' "
           f"{best_other[0]:.0f} vs {t_mean:.0f})")
     check("M9", worst_beats[0] < 0.25, f"no shortcut beats thorough in a quarter of runs (most: '{worst_beats[1]}' "
@@ -817,6 +838,15 @@ def main():
     check("M14", all(m < t_mean and q < tp for q, m, _ in ts),
           f"no Turnaround shortcut pays, per run or per minute (best per minute: '{bp[2]}' {bp[0]:.0f}/min, "
           f"{bp[1]:.0f} a run, vs thorough {tp:.0f}/min, {t_mean:.0f})")
+    if all(k in strat for k in TAXI_STRATS):
+        race, auto = strat[TAXI_STRATS[1]][0], strat[TAXI_STRATS[0]][0]
+        check("M16", race["mean"] < t_mean and race["ppm"] < tp,
+              f"racing the taxi never pays, per run or per minute ({race['mean']:.0f} a run, {race['ppm']:.0f}/min, "
+              f"{race['launch'] - strat['thorough (do every job)'][0]['launch']:+.0f} s, vs thorough {t_mean:.0f}, "
+              f"{tp:.0f}/min)")
+        print(f"  [INFO] M16  AUTO taxi vs the crew's own (80% a pilot): {auto['mean']:.0f} vs {t_mean:.0f} a run, "
+              f"{auto['ppm']:.1f} vs {tp:.1f} a minute ({auto['launch'] - strat['thorough (do every job)'][0]['launch']:+.0f}"
+              f" s). See Docs/Economy.md, 'Earth launch'.")
     if fret:
         fare = cfg["Fare"] * pay_mult(cfg, P)
         worst = max((v["cost"], k) for k, v in fret.items())

@@ -1404,7 +1404,7 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 		const TArray<FPreflightItemState>* Items = Checklist ? &Checklist->GetChecklist().Items : nullptr;
 		if (!Items || Items->Num() == 0)
 		{
-			OutLines.Add(FString::Printf(TEXT("Pre-flight: hold %s on the LAUNCH KEY in the cockpit"), *Key));
+			OutLines.Add(FString::Printf(TEXT("Pre-flight: hold %s on the LAUNCH KEY in the cockpit to start the engines"), *Key));
 			break;
 		}
 		TArray<FString> Unsigned;
@@ -1419,23 +1419,56 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 		if (Unsigned.Num() > 0)
 		{
 			OutLines.Add(FString::Printf(TEXT("Pre-flight %d/%d: check the %s, then hold %s on each check button"), Signed, Items->Num(), *HudJoinList(Unsigned), *Key));
-			OutLines.Add(FString::Printf(TEXT("Then hold %s on the LAUNCH KEY in the cockpit"), *Key));
+			OutLines.Add(FString::Printf(TEXT("Then hold %s on the LAUNCH KEY in the cockpit to start the engines"), *Key));
 		}
 		else
 		{
-			OutLines.Add(FString::Printf(TEXT("Pre-flight %d/%d signed: hold %s on the LAUNCH KEY in the cockpit"), Signed, Items->Num(), *Key));
+			OutLines.Add(FString::Printf(TEXT("Pre-flight %d/%d signed: hold %s on the LAUNCH KEY in the cockpit to start the engines"), Signed, Items->Num(), *Key));
 		}
-		// Anyone left on the dock at lift-off is shuttled aboard by the ground crew, for a fee
+		// Earth launch E1: the gate closes when the engines start; anyone outside rides the baggage tug aboard, for a fee
 		const TArray<FString> Outside = HudPlayersOutsideShip(PC);
 		if (Outside.Num() > 0)
 		{
-			OutLines.Add(FString::Printf(TEXT("All crew aboard before the launch key: %s still outside (the ground crew charges a fee)"), *HudJoinList(Outside)));
+			OutLines.Add(FString::Printf(TEXT("All crew aboard before the engines start: %s still outside (the gate closes; the baggage tug charges a fee)"), *HudJoinList(Outside)));
 		}
 		break;
 	}
 	case EMissionPhase::Launch:
-		OutLines.Add(TEXT("Hold on! Lift-off."));
+	{
+		// Earth launch E1: off-block until the takeoff the ship taxis (the pilot or AUTO); then the old launch
+		const ULaunchSequenceComponent* LaunchSeq = ULaunchSequenceComponent::Get(PC);
+		if (!LaunchSeq || !LaunchSeq->HasLiftedOff() || LaunchSeq->HasTakenOff())
+		{
+			OutLines.Add(TEXT("Hold on! Lift-off."));
+			break;
+		}
+		const UShipNavComponent* TaxiNav = UShipNavComponent::Get(PC);
+		const APawn* TaxiPilot = TaxiNav ? TaxiNav->GetPilotPawn() : nullptr;
+		const bool bTaxiAuto = TaxiNav && TaxiNav->IsAutopilotOn();
+		if (TaxiPilot && TaxiPilot == PC->GetPawn())
+		{
+			OutLines.Add(bTaxiAuto ? FString(TEXT("AUTO is taxiing. Move the yoke to drive her yourself"))
+				: FString(TEXT("Taxi: throttle up and steer with the yoke. Follow the blue line to the red stop bar")));
+		}
+		else if (TaxiPilot)
+		{
+			const FString TaxiName = TaxiPilot->GetPlayerState() ? TaxiPilot->GetPlayerState()->GetPlayerName() : FString(TEXT("Someone"));
+			OutLines.Add(FString::Printf(TEXT("%s is taxiing to the runway%s. Hold on to anything loose"), *TaxiName, bTaxiAuto ? TEXT(" (AUTO is on)") : TEXT("")));
+		}
+		else if (bTaxiAuto)
+		{
+			OutLines.Add(FString::Printf(TEXT("AUTO is taxiing to the runway. To drive her yourself, sit in the pilot seat (%s on the seat)"), *Key));
+		}
+		else
+		{
+			OutLines.Add(FString::Printf(TEXT("Nobody is driving: get in the pilot seat (%s on the seat)"), *Key));
+		}
+		if (PaxAboard > PaxBelted)
+		{
+			OutLines.Add(FString::Printf(TEXT("Seat belt sign is on: buckle in the passengers before the takeoff (%d/%d belted)"), PaxBelted, PaxAboard));
+		}
 		break;
+	}
 	case EMissionPhase::TicketCheck:
 	case EMissionPhase::Cruise:
 	case EMissionPhase::InFlightEvents:

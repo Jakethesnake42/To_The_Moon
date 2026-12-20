@@ -607,6 +607,9 @@ private:
 		bool bSlippery = false;
 		FVector SlipperyFrom = FVector::ZeroVector;
 		TWeakObjectPtr<UPhysicalMaterial> PreviousMaterial;
+		/** Seconds it has waited for each long body turning ahead of it (capped: ShipVolumeJettisonYieldMaxSeconds). */
+		TMap<TWeakObjectPtr<const UPrimitiveComponent>, float> YieldWaited;
+		double LastYieldAt = -1.0;
 	};
 	TMap<TWeakObjectPtr<UPrimitiveComponent>, FJettisonPath> JettisonPaths;
 

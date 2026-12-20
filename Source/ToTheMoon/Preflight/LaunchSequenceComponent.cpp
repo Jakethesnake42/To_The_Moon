@@ -8,6 +8,8 @@
 #include "Preflight/ShipExteriorVolume.h"
 #include "Preflight/ShipMotionBridge.h"
 #include "Passengers/InFlightEventComponent.h"
+#include "Flight/ShipNavComponent.h"
+#include "Flight/ShipNavTypes.h"
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoItemComponent.h"
@@ -17,6 +19,7 @@
 #include "Mission/MissionTemplate.h"
 #include "ToTheMoonGameMode.h"
 #include "Engine/World.h"
+#include "Engine/PostProcessVolume.h"
 #include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
@@ -31,6 +34,7 @@ const FName ULaunchSequenceComponent::ExteriorDockTag(TEXT("ShipExterior_Dock"))
 const FName ULaunchSequenceComponent::ExteriorSpaceTag(TEXT("ShipExterior_Space"));
 const FName ULaunchSequenceComponent::ExteriorDepotTag(TEXT("ShipExterior_Depot"));
 const FName ULaunchSequenceComponent::CrewQuartersTag(TEXT("CrewQuarters"));
+const FName ULaunchSequenceComponent::ExteriorGroundTag(TEXT("ShipExterior_Ground"));
 
 namespace TTMLaunchSeqHelpers
 {
@@ -100,6 +104,12 @@ namespace TTMLaunchSeqHelpers
 	}
 }
 
+namespace TTMFieldExposureLocal
+{
+	/** EndPlay: drop this component's ease guard (defined with the field exposure code below). */
+	void FieldExposureForget(const ULaunchSequenceComponent* Sequence);
+}
+
 ULaunchSequenceComponent::ULaunchSequenceComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
@@ -155,6 +165,7 @@ void ULaunchSequenceComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		World->GetTimerManager().ClearTimer(FlightTickHandle);
 		World->GetTimerManager().ClearTimer(LiftoffTimerHandle);
 	}
+	TTMFieldExposureLocal::FieldExposureForget(this);
 
 	if (UMissionDirectorComponent* Director = GetOwner() ? GetOwner()->FindComponentByClass<UMissionDirectorComponent>() : nullptr)
 	{
@@ -204,6 +215,23 @@ FString ULaunchSequenceComponent::GetExteriorName(EShipExterior InExterior)
 	case EShipExterior::HomeDock:	return TEXT("HomeDock");
 	case EShipExterior::Space:		return TEXT("Space");
 	case EShipExterior::Depot:		return TEXT("Depot");
+	case EShipExterior::Ground:		return TEXT("Ground");
+	default:						return TEXT("Unknown");
+	}
+}
+
+FString ULaunchSequenceComponent::GetLaunchStepName(ELaunchStep Step)
+{
+	switch (Step)
+	{
+	case ELaunchStep::None:			return TEXT("None");
+	case ELaunchStep::Taxi:			return TEXT("Taxi");
+	case ELaunchStep::HoldShort:	return TEXT("HoldShort");
+	case ELaunchStep::LineUp:		return TEXT("LineUp");
+	case ELaunchStep::TakeoffRoll:	return TEXT("TakeoffRoll");
+	case ELaunchStep::Climb:		return TEXT("Climb");
+	case ELaunchStep::Punch:		return TEXT("Punch");
+	case ELaunchStep::Ascent:		return TEXT("Ascent");
 	default:						return TEXT("Unknown");
 	}
 }
@@ -261,6 +289,10 @@ void ULaunchSequenceComponent::GetDebugStatusLines(TArray<FString>& OutLines) co
 	{
 		Launch = FString::Printf(TEXT("running, T+%.1f s of %.1f s%s"), GetLaunchElapsedSeconds(), NetState.LaunchSeconds, NetState.bRoughRide ? TEXT(", rough ride (gyro off)") : TEXT(""));
 	}
+	else if (NetState.bLiftedOff && !NetState.bTookOff)
+	{
+		Launch = TEXT("waits for the takeoff (on the ground)");
+	}
 	else if (NetState.bLiftedOff)
 	{
 		Launch = NetState.LaunchSeconds > 0.0f
@@ -277,9 +309,14 @@ void ULaunchSequenceComponent::GetDebugStatusLines(TArray<FString>& OutLines) co
 	{
 		ExteriorText = TEXT("DEPOT (docked, no pawn wall)");
 	}
+	else if (NetState.Exterior == EShipExterior::Ground)
+	{
+		ExteriorText = TEXT("GROUND (off-block: field without collision, pawn wall on, lost on the runway checked)");
+	}
 
-	OutLines.Add(FString::Printf(TEXT("Launch sequence: lifted off %s | exterior %s | launch %s"),
-		NetState.bLiftedOff ? TEXT("yes") : TEXT("no"), ExteriorText, *Launch));
+	OutLines.Add(FString::Printf(TEXT("Launch sequence: off-block %s | took off %s | step %s | exterior %s | launch %s"),
+		NetState.bLiftedOff ? TEXT("yes") : TEXT("no"), NetState.bTookOff ? TEXT("yes") : TEXT("no"),
+		*GetLaunchStepName(NetState.LaunchStep), ExteriorText, *Launch));
 
 	if (!HasServerAuthority())
 	{
@@ -351,6 +388,8 @@ void ULaunchSequenceComponent::ResetForNewMission()
 	bLiftoffQueued = false;
 	bFlewThisMission = false;
 	bDockedAtDepot = false;
+	bSkipGroundRequested = false;
+	bStrapsMeasurePending = false;
 
 	// The checklist's reset already stops ship motion; the draft flag and the door's "against the wind" go here
 	if (bDraftOn)
@@ -381,8 +420,9 @@ void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissi
 
 	const FString PhaseName = TTMLaunchSeqHelpers::LaunchSeqPhaseName(NewPhase);
 
-	// Leaving Launch by any route (timer, MissionNext, MissionJump, Complete): stop the shake, count shifted crates
-	if (NetState.bLaunchRunning && NewPhase != EMissionPhase::Launch)
+	// Leaving Launch by any route (timer, MissionNext, MissionJump, Complete): stop the shake, count shifted crates (also
+	// when the Launch ends before the takeoff: the start points were taken at off-block)
+	if ((NetState.bLaunchRunning || bStrapsMeasurePending) && NewPhase != EMissionPhase::Launch)
 	{
 		FinishLaunch(FString::Printf(TEXT("left Launch for %s"), *PhaseName));
 	}
@@ -408,7 +448,14 @@ void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissi
 
 		if (NewPhase == EMissionPhase::Launch)
 		{
-			UE_LOG(LogPreflight, Log, TEXT("Back in Launch: the ship already lifted off this mission (no second launch until MissionStart)."));
+			UE_LOG(LogPreflight, Log, TEXT("Back in Launch: the ship already left the gate this mission (no second launch until MissionStart)."));
+		}
+		else if (!NetState.bTookOff)
+		{
+			// Out of Launch while still on the ground (MissionNext, MissionJump, the Launch timer): off the ground now.
+			// Takeoff does the cruising, the flight check, the exterior and the draft itself.
+			Takeoff(TEXT("left Launch before the nav took off"));
+			return;
 		}
 
 		EnterCruisingIfNeeded(NewPhase);
@@ -423,6 +470,13 @@ void ULaunchSequenceComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissi
 	}
 	else if (NetState.bLiftedOff)
 	{
+		if (!NetState.bTookOff && IsAwayPhase(NewPhase))
+		{
+			// A debug jump from the taxi straight into Arrival or later: off the ground quietly (Land settles the rest)
+			NetState.bTookOff = true;
+			NetState.LaunchStep = ELaunchStep::Ascent;
+			UE_LOG(LogPreflight, Log, TEXT("Jumped into %s from the ground: taken off with no flight events."), *PhaseName);
+		}
 		Land(NewPhase);
 	}
 
@@ -485,8 +539,6 @@ void ULaunchSequenceComponent::Liftoff()
 	const EMissionPhase Phase = GetCurrentPhase();
 	const bool bWithLaunch = Phase == EMissionPhase::Launch;
 	const FString PhaseName = TTMLaunchSeqHelpers::LaunchSeqPhaseName(Phase);
-	const FPreflightConsequenceFees Fees = GetFees();
-	const FLaunchSequenceTuning Tuning = GetTuning();
 
 	NetState.bLiftedOff = true;
 	bLanded = false;
@@ -499,23 +551,88 @@ void ULaunchSequenceComponent::Liftoff()
 	}
 	bFlewThisMission = true;
 
-	UE_LOG(LogPreflight, Log, TEXT("Lift-off into %s%s."), *PhaseName, bWithLaunch ? TEXT("") : TEXT(" (Launch skipped by a debug jump: no shake)"));
+	UE_LOG(LogPreflight, Log, TEXT("Off-block into %s%s: the gate closes."), *PhaseName, bWithLaunch ? TEXT("") : TEXT(" (Launch skipped by a debug jump: no taxi, no shake)"));
 
 	// 1. The truth that counts (no-op if leaving Pre-flight Checks already took it)
 	if (UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(this))
 	{
-		Checklist->TakeSnapshot(FString::Printf(TEXT("lift-off into %s"), *PhaseName));
+		Checklist->TakeSnapshot(FString::Printf(TEXT("off-block into %s"), *PhaseName));
 	}
 
-	// 2. T+0: the fuel hose rips (before the sweep, so the torn-off nozzle goes with the rest)
+	// 2. The fuel hose rips off the truck (before the sweep, so the torn-off nozzle goes with the rest)
 	GatherCargoActors();
 	ResolveHoseAtLiftoff();
 
-	// 3. Ground crew: loose cargo outside the ship is taken away, players outside are shuttled aboard
+	// 3. Ground crew: loose cargo outside the ship is taken away, players outside ride the baggage tug aboard
 	GroundCrewSweep();
 	ShuttlePlayersAboard();
 
-	// 4. Gyro: rough ride for the whole Launch
+	// 4. Straps: where each loose crate starts the Launch (measured when the Launch ends: the taxi turns count too)
+	bStrapsMeasurePending = false;
+	if (IsArmed(EPreflightItem::Straps))
+	{
+		if (bWithLaunch)
+		{
+			RecordLooseCrates();
+			bStrapsMeasurePending = true;
+		}
+		else
+		{
+			SettleQuietly(EPreflightItem::Straps, TEXT("no Launch (debug jump)"));
+		}
+	}
+
+	// 5. The rear door shuts by itself (unlatched stays unlatched); the dock-only actors go with the exterior switch
+	CloseRearDoorAtOffBlock();
+
+	// 6. Exterior Ground (the field stays, no collision, pawn wall on after the tug), the flight check polls the nav
+	NetState.LaunchStep = ELaunchStep::Taxi;
+	StartFlightTick();
+	UpdateExteriorAndReplicate();
+
+	// 7. Off the ground: now for a debug jump past Launch or LaunchNow, else when the nav leaves the ground modes
+	const bool bSkipGround = bSkipGroundRequested;
+	bSkipGroundRequested = false;
+	if (!bWithLaunch)
+	{
+		Takeoff(TEXT("debug jump past Launch"));
+	}
+	else if (bSkipGround)
+	{
+		// The nav skips its taxi too (Taxi -> Ascent now, or straight to Ascent if it has not seen the Launch yet)
+		if (UShipNavComponent* SkipNav = UShipNavComponent::Get(this))
+		{
+			SkipNav->ServerSkipGround(TEXT("LaunchNow skips the taxi"));
+		}
+		Takeoff(TEXT("LaunchNow skips the taxi"));
+	}
+	else
+	{
+		CheckForTakeoff();
+	}
+}
+
+void ULaunchSequenceComponent::Takeoff(const TCHAR* Why)
+{
+	if (!NetState.bLiftedOff || NetState.bTookOff)
+	{
+		return;
+	}
+
+	const EMissionPhase Phase = GetCurrentPhase();
+	const bool bWithLaunch = Phase == EMissionPhase::Launch;
+	const FPreflightConsequenceFees Fees = GetFees();
+	const FLaunchSequenceTuning Tuning = GetTuning();
+
+	NetState.bTookOff = true;
+	NetState.LaunchStep = ELaunchStep::Ascent;
+	UE_LOG(LogPreflight, Log, TEXT("Takeoff in %s (%s)%s."), *TTMLaunchSeqHelpers::LaunchSeqPhaseName(Phase), Why,
+		bWithLaunch ? TEXT("") : TEXT(": no Launch shake"));
+
+	// TODO(E4): the roll consequences (rough ride, door open on the roll, cart kick at roll + 2 s) move to the start of
+	// the takeoff roll (ELaunchStep::TakeoffRoll); the shake below becomes the booster kick at the punch (E5).
+
+	// 1. Gyro: rough ride for the whole Launch
 	bool bRoughRide = false;
 	if (IsArmed(EPreflightItem::Gyro))
 	{
@@ -534,29 +651,16 @@ void ULaunchSequenceComponent::Liftoff()
 		}
 	}
 
-	// 5. Door: open now = fires now; shut but unlatched = pops in Cruise
+	// 2. Door: open now = fires now; shut but unlatched = pops in Cruise
 	ResolveDoorAtLiftoff();
 
-	// 6. Straps: where each loose crate starts the Launch
-	if (IsArmed(EPreflightItem::Straps))
-	{
-		if (bWithLaunch)
-		{
-			RecordLooseCrates();
-		}
-		else
-		{
-			SettleQuietly(EPreflightItem::Straps, TEXT("no Launch (debug jump)"));
-		}
-	}
-
-	// 7. Cart: the runaway kick at T+2 s
+	// 3. Cart: the runaway kick at T+2 s
 	if (IsArmed(EPreflightItem::CartClamp) && bWithLaunch)
 	{
 		CartKickAtTime = GetNow() + Tuning.CartKickDelaySeconds;
 	}
 
-	// 8. The shake and the Launch timer
+	// 4. The shake and the Launch timer (from the takeoff, never from off-block: the phase must not end mid-taxi)
 	if (bWithLaunch)
 	{
 		StartLaunch(bRoughRide);
@@ -565,9 +669,76 @@ void ULaunchSequenceComponent::Liftoff()
 	EnterCruisingIfNeeded(Phase);
 	StartFlightTick();
 
-	// 9. Dock gone, stars out, pawn wall on (after the sweep and the shuttle), then the draft if the door is open
+	// 5. Field gone, stars out (the pawn wall has been on since off-block), then the draft if the door is open
 	UpdateExteriorAndReplicate();
 	UpdateDraft();
+}
+
+void ULaunchSequenceComponent::CheckForTakeoff()
+{
+	if (!NetState.bLiftedOff || NetState.bTookOff || bDockedAtDepot || !IsFlightPhase(GetCurrentPhase()))
+	{
+		return;
+	}
+
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	if (!Nav)
+	{
+		Takeoff(TEXT("no nav state: straight off the ground"));
+		return;
+	}
+
+	// Only the modes after the ground count, so the ground modes (Taxi, later TakeoffRoll and Climb) need no code here.
+	// A level without a ground layer goes straight to Ascent (physics-netcode), so the takeoff follows at once.
+	switch (Nav->GetServerSimState().Mode)
+	{
+	case EShipNavMode::Ascent:
+	case EShipNavMode::Flight:
+	case EShipNavMode::Docking:
+	case EShipNavMode::Docked:
+		Takeoff(TEXT("the nav left the ground"));
+		break;
+	default:
+		break;
+	}
+}
+
+void ULaunchSequenceComponent::CloseRearDoorAtOffBlock()
+{
+	AHoldDoor* Door = FindDoor();
+	if (!Door || Door->IsClosingOrClosed() || Door->IsAirlockVented())
+	{
+		return;
+	}
+
+	// The takeoff follows in the same call (LaunchNow, a debug jump past Launch): shut at once, so the takeoff never finds
+	// it still sliding (no "open in flight" fee, no draft through a closing door). Else the normal travel time.
+	const bool bInstant = bSkipGroundRequested || GetCurrentPhase() != EMissionPhase::Launch;
+	FText Refusal;
+	if (Door->StartClosing(bInstant ? 0.0f : -1.0f, Refusal))
+	{
+		UE_LOG(LogPreflight, Log, TEXT("Off-block: the rear cargo door shuts by itself%s (not latched)."), bInstant ? TEXT(" at once") : TEXT(""));
+	}
+	else
+	{
+		UE_LOG(LogPreflight, Log, TEXT("Off-block: the rear cargo door could not shut by itself (%s)."), *Refusal.ToString());
+	}
+}
+
+void ULaunchSequenceComponent::SetLaunchStep(ELaunchStep NewStep, const TCHAR* Why)
+{
+	if (!HasServerAuthority() || NetState.LaunchStep == NewStep || NetState.bTookOff || NewStep == ELaunchStep::Ascent
+		|| (!NetState.bLiftedOff && NewStep != ELaunchStep::None))
+	{
+		return;
+	}
+
+	UE_LOG(LogPreflight, Log, TEXT("Launch step %s -> %s (%s)."), *GetLaunchStepName(NetState.LaunchStep), *GetLaunchStepName(NewStep), Why);
+	NetState.LaunchStep = NewStep;
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
 }
 
 void ULaunchSequenceComponent::LiftoffWithoutFlight(EMissionPhase Phase)
@@ -589,6 +760,8 @@ void ULaunchSequenceComponent::LiftoffWithoutFlight(EMissionPhase Phase)
 	// No flight happened: no hose rip, no open door, no rough ride, no shifted load, no runaway cart. Land settles every
 	// armed item by what is true now.
 	bDockedAtDepot = true;
+	NetState.bTookOff = true;
+	NetState.LaunchStep = ELaunchStep::Ascent;
 	Land(Phase);
 	UpdateExteriorAndReplicate();
 }
@@ -599,7 +772,11 @@ EShipExterior ULaunchSequenceComponent::ComputeExterior() const
 	{
 		return EShipExterior::HomeDock;
 	}
-	return bDockedAtDepot ? EShipExterior::Depot : EShipExterior::Space;
+	if (bDockedAtDepot)
+	{
+		return EShipExterior::Depot;
+	}
+	return NetState.bTookOff ? EShipExterior::Space : EShipExterior::Ground;
 }
 
 void ULaunchSequenceComponent::StartLaunch(bool bRoughRide)
@@ -702,6 +879,7 @@ void ULaunchSequenceComponent::FinishLaunch(const FString& Why)
 		}
 	}
 	LooseCratesAtLiftoff.Reset();
+	bStrapsMeasurePending = false;
 
 	UE_LOG(LogPreflight, Log, TEXT("Launch over after %.1f s (%s)."), Elapsed, *Why);
 	if (AActor* Owner = GetOwner())
@@ -750,7 +928,8 @@ void ULaunchSequenceComponent::Land(EMissionPhase NewPhase)
 {
 	// Lost overboard keeps being checked while the exterior is still space (Arrival until the clamp); the flight check
 	// stops itself once the ship is docked
-	if (ComputeExterior() != EShipExterior::Space)
+	const EShipExterior LandExterior = ComputeExterior();
+	if (LandExterior != EShipExterior::Space && LandExterior != EShipExterior::Ground)
 	{
 		StopFlightTick();
 	}
@@ -812,6 +991,19 @@ void ULaunchSequenceComponent::StopFlightTick()
 void ULaunchSequenceComponent::FlightTick()
 {
 	const EMissionPhase Phase = GetCurrentPhase();
+
+	// Earth launch E1: on the ground after off-block. Wait for the nav to take off; things through the door are lost
+	// on the runway (no draft: there is air outside)
+	if (NetState.bLiftedOff && ComputeExterior() == EShipExterior::Ground)
+	{
+		CheckForTakeoff();
+		if (ComputeExterior() == EShipExterior::Ground)
+		{
+			CheckOverboard();
+			return;
+		}
+	}
+
 	if (!NetState.bLiftedOff || ComputeExterior() != EShipExterior::Space)
 	{
 		StopFlightTick();
@@ -926,14 +1118,17 @@ void ULaunchSequenceComponent::ResolveDoorAtLiftoff()
 		return;
 	}
 
-	if (Door->IsFullyClosed())
+	// Shutting counts as shut (the off-block auto-close may still be sliding when the takeoff comes: no fee for that). A
+	// door reopened before the pop is billed then, as "open in flight".
+	if (Door->IsClosingOrClosed())
 	{
 		bDoorPopPending = true;
-		UE_LOG(LogPreflight, Log, TEXT("CARGO DOOR is shut but not latched: it will pop %.0f s into Cruise unless someone latches it."), GetTuning().DoorPopDelaySeconds);
+		UE_LOG(LogPreflight, Log, TEXT("CARGO DOOR is %s but not latched: it will pop %.0f s into Cruise unless someone latches it."),
+			Door->IsFullyClosed() ? TEXT("shut") : TEXT("shutting"), GetTuning().DoorPopDelaySeconds);
 		return;
 	}
 
-	UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open at lift-off: the hold is open to space."));
+	UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open at takeoff: the hold is open to space."));
 	FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorOpen", "Cargo door open in flight"), GetFees().DoorOpenInFlightFee);
 }
 
@@ -1174,7 +1369,7 @@ void ULaunchSequenceComponent::GroundCrewSweep()
 		}
 		++Swept;
 
-		UE_LOG(LogPreflight, Log, TEXT("Ground crew took %s off the dock at lift-off%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
+		UE_LOG(LogPreflight, Log, TEXT("Ground crew took %s off the dock at off-block%s."), *Label, Fee > 0 ? *FString::Printf(TEXT(" (fee %d)"), Fee) : TEXT(""));
 		if (Entry && UCargoManifestComponent::IsLuggageEntry(*Entry))
 		{
 			// A passenger's bag (stage 7): a Passengers line
@@ -1249,19 +1444,19 @@ TArray<FString> ULaunchSequenceComponent::ShuttleOutsidePlayers(bool bAtDepot, E
 		const FString PlayerName = PlayerState->GetPlayerName();
 		const bool bMoved = ShuttlePawn(Pawn, Index++, Base, Facing);
 		Shuttled.Add(PlayerName);
-		UE_LOG(LogPreflight, Log, TEXT("%s shuttle: %s was outside at %s, %s."), CrewName, *PlayerName, bAtDepot ? TEXT("departure") : TEXT("lift-off"),
+		UE_LOG(LogPreflight, Log, TEXT("%s shuttle: %s was outside at %s, %s."), CrewName, *PlayerName, bAtDepot ? TEXT("departure") : TEXT("off-block"),
 			bMoved ? TEXT("moved to crew quarters") : TEXT("NO ROOM at crew quarters (left where they are)"));
 
 		if (APlayerController* PlayerController = Cast<APlayerController>(Pawn->GetController()))
 		{
 			PlayerController->ClientMessage(bAtDepot
 				? FString::Printf(TEXT("[Depot] You were left on the berth at departure: the depot crew shuttled you aboard (fee %d)."), Fees.GroundCrewShuttleFee)
-				: FString::Printf(TEXT("[Ship] You were left outside at lift-off: the ground crew shuttled you aboard (fee %d)."), Fees.GroundCrewShuttleFee));
+				: FString::Printf(TEXT("[Ship] You were left outside when the engines started: the ground crew drove you aboard in the baggage tug (fee %d)."), Fees.GroundCrewShuttleFee));
 		}
 
 		const FText Reason = bAtDepot
 			? FText::Format(LOCTEXT("FeeDepotShuttle", "Depot crew shuttle: {0}"), FText::FromString(PlayerName))
-			: FText::Format(LOCTEXT("FeeShuttle", "Ground crew shuttle: {0}"), FText::FromString(PlayerName));
+			: FText::Format(LOCTEXT("FeeBaggageTug", "Baggage tug ride: {0}"), FText::FromString(PlayerName));
 		ChargeFee(Reason, Fees.GroundCrewShuttleFee, EMissionFeeCategory::Crew, FeePhase);
 	}
 	return Shuttled;
@@ -1740,6 +1935,108 @@ FVector ULaunchSequenceComponent::GetAftDirection() const
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Field exposure (every machine, cosmetic): the art review's fixed-EV volume for the sunny field
+
+namespace TTMFieldExposureLocal
+{
+	/** The unbound post-process volume(s) with a fixed EV for the field (art Review 2): the cockpit's auto exposure must
+	 *  not meter the dark cockpit while the sunny field is outside. */
+	const FName FieldExposureVolumeTag(TEXT("PPV_FieldExposure"));
+
+	/** Blend weight change per second (0 to 1 in about 1 s). */
+	constexpr float FieldExposureBlendPerSecond = 1.0f;
+
+	/** Components whose ease is running (one next-tick chain each). */
+	TSet<TWeakObjectPtr<const ULaunchSequenceComponent>> FieldExposureEasing;
+
+	/**
+	 *  The weight the field volume heads for, and how fast. 1 at the gate and on the ground (HomeDock, Ground), 0 in space
+	 *  and at the depot.
+	 *  TODO(E5): ramp it down inside the cloud white-out (from the replicated white-out start time) instead of easing
+	 *  over 1 s when the exterior turns Space: return the white-out's weight and a rate to match here.
+	 */
+	void FieldExposureTarget(const ULaunchSequenceComponent* Sequence, float& OutWeight, float& OutPerSecond)
+	{
+		const EShipExterior Exterior = Sequence ? Sequence->GetExterior() : EShipExterior::HomeDock;
+		OutWeight = (Exterior == EShipExterior::HomeDock || Exterior == EShipExterior::Ground) ? 1.0f : 0.0f;
+		OutPerSecond = FieldExposureBlendPerSecond;
+	}
+
+	/** Moves every tagged volume toward the target (bSnap: at once). True when all are there (or there are none). */
+	bool FieldExposureStep(const ULaunchSequenceComponent* Sequence, float DeltaSeconds, bool bSnap)
+	{
+		UWorld* World = Sequence ? Sequence->GetWorld() : nullptr;
+		if (!World)
+		{
+			return true;
+		}
+
+		float Target = 1.0f;
+		float PerSecond = FieldExposureBlendPerSecond;
+		FieldExposureTarget(Sequence, Target, PerSecond);
+		const float MaxStep = bSnap ? 1.0f : FMath::Max(0.0f, PerSecond * DeltaSeconds);
+
+		bool bAllThere = true;
+		for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		{
+			APostProcessVolume* Volume = *It;
+			if (!Volume->ActorHasTag(FieldExposureVolumeTag))
+			{
+				continue;
+			}
+			Volume->BlendWeight = FMath::Clamp(FMath::FInterpConstantTo(Volume->BlendWeight, Target, 1.0f, MaxStep), 0.0f, 1.0f);
+			bAllThere = bAllThere && FMath::IsNearlyEqual(Volume->BlendWeight, Target, KINDA_SMALL_NUMBER);
+		}
+		return bAllThere;
+	}
+
+	void FieldExposureScheduleNext(const ULaunchSequenceComponent* Sequence)
+	{
+		UWorld* World = Sequence ? Sequence->GetWorld() : nullptr;
+		if (!World)
+		{
+			FieldExposureEasing.Remove(Sequence);
+			return;
+		}
+
+		World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Sequence, [Sequence]()
+		{
+			const UWorld* StepWorld = Sequence->GetWorld();
+			if (StepWorld && !FieldExposureStep(Sequence, StepWorld->GetDeltaSeconds(), false))
+			{
+				FieldExposureScheduleNext(Sequence);
+			}
+			else
+			{
+				FieldExposureEasing.Remove(Sequence);
+			}
+		}));
+	}
+
+	void FieldExposureForget(const ULaunchSequenceComponent* Sequence)
+	{
+		FieldExposureEasing.Remove(Sequence);
+	}
+
+	/** Every machine, from the replicated exterior: start (or snap) the field volume's weight toward its target. */
+	void FieldExposureKick(const ULaunchSequenceComponent* Sequence, bool bSnap)
+	{
+		const UWorld* World = Sequence ? Sequence->GetWorld() : nullptr;
+		if (!World || World->GetNetMode() == NM_DedicatedServer)
+		{
+			return;
+		}
+
+		if (FieldExposureStep(Sequence, 0.0f, bSnap) || FieldExposureEasing.Contains(Sequence))
+		{
+			return;
+		}
+		FieldExposureEasing.Add(Sequence);
+		FieldExposureScheduleNext(Sequence);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Exterior switch (every machine)
 
 void ULaunchSequenceComponent::UpdateExteriorAndReplicate()
@@ -1776,21 +2073,37 @@ void ULaunchSequenceComponent::ApplyExteriorSwitch(EShipExterior InExterior, boo
 		return;
 	}
 
+	// Back at the gate from anywhere else (MissionStart, or a debug jump back): the field exposure snaps on every machine,
+	// not only on the server's forced reset
+	const bool bBackToGate = bExteriorApplied && AppliedExterior != EShipExterior::HomeDock && InExterior == EShipExterior::HomeDock;
+
 	bExteriorApplied = true;
 	AppliedExterior = InExterior;
 
 	const bool bSpace = InExterior == EShipExterior::Space;
 	const bool bHomeDock = InExterior == EShipExterior::HomeDock;
 	const bool bDepot = InExterior == EShipExterior::Depot;
+	const bool bGround = InExterior == EShipExterior::Ground;
+	const bool bPawnWall = bSpace || bGround;
 
 	// The depot berth stands where the home dock stood: only one of the two sets ever has collision on
 	int32 DockCount = 0;
 	int32 SpaceCount = 0;
 	int32 DepotCount = 0;
+	int32 GroundCount = 0;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		AActor* Actor = *It;
-		if (Actor->ActorHasTag(ExteriorDockTag))
+		if (Actor->ActorHasTag(ExteriorGroundTag))
+		{
+			// Earth launch: the field (and the gate deck, tagged Ground too) is walkable at the gate, seen with no
+			// collision once the ship moves (AShipExteriorRoot moves it), gone after the takeoff. Checked before the dock
+			// tag, so a deck tagged both stays in view at off-block.
+			Actor->SetActorHiddenInGame(!(bHomeDock || bGround));
+			Actor->SetActorEnableCollision(bHomeDock);
+			++GroundCount;
+		}
+		else if (Actor->ActorHasTag(ExteriorDockTag))
 		{
 			Actor->SetActorHiddenInGame(!bHomeDock);
 			Actor->SetActorEnableCollision(bHomeDock);
@@ -1811,8 +2124,8 @@ void ULaunchSequenceComponent::ApplyExteriorSwitch(EShipExterior InExterior, boo
 		}
 	}
 
-	// Server, before the wall appears: nobody may be left overlapping it (the capsule would be pushed out into space)
-	if (bSpace && HasServerAuthority())
+	// Server, before the wall appears: nobody may be left overlapping it (the capsule would be pushed out of the ship)
+	if (bPawnWall && HasServerAuthority())
 	{
 		ClearPawnsFromDoorways();
 	}
@@ -1820,19 +2133,24 @@ void ULaunchSequenceComponent::ApplyExteriorSwitch(EShipExterior InExterior, boo
 	int32 VolumeCount = 0;
 	for (TActorIterator<AShipExteriorVolume> It(World); It; ++It)
 	{
-		It->SetPawnBlockerEnabled(bSpace);
+		It->SetPawnBlockerEnabled(bPawnWall);
 		++VolumeCount;
 	}
 
-	UE_LOG(LogPreflight, Log, TEXT("[%s] Exterior: %s (%d dock actor(s) %s, %d space actor(s) %s, %d depot actor(s) %s, pawn wall %s on %d doorway(s))."),
+	UE_LOG(LogPreflight, Log, TEXT("[%s] Exterior: %s (%d ground actor(s) %s, %d dock actor(s) %s, %d space actor(s) %s, %d depot actor(s) %s, pawn wall %s on %d doorway(s))."),
 		GetOwner() && GetOwner()->HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetExteriorName(InExterior),
+		GroundCount, bHomeDock ? TEXT("shown, collision") : (bGround ? TEXT("shown, no collision") : TEXT("hidden")),
 		DockCount, bHomeDock ? TEXT("shown") : TEXT("hidden"), SpaceCount, bSpace ? TEXT("shown") : TEXT("hidden"),
-		DepotCount, bDepot ? TEXT("shown") : TEXT("hidden"), bSpace ? TEXT("on") : TEXT("off"), VolumeCount);
+		DepotCount, bDepot ? TEXT("shown") : TEXT("hidden"), bPawnWall ? TEXT("on") : TEXT("off"), VolumeCount);
 
 	if (bDepot && DepotCount == 0)
 	{
 		UE_LOG(LogPreflight, Warning, TEXT("Exterior is Depot but no actor is tagged %s: nothing outside the cargo door."), *ExteriorDepotTag.ToString());
 	}
+
+	// Art Review 2: the field's fixed-EV volume follows the exterior (a forced apply, BeginPlay or MissionStart on the
+	// server, and any return to the gate on every machine, snaps)
+	TTMFieldExposureLocal::FieldExposureKick(this, bForce || bBackToGate);
 }
 
 #undef LOCTEXT_NAMESPACE

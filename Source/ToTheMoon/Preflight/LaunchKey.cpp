@@ -33,7 +33,7 @@ namespace TTMLaunchKeyHelpers
 
 		if (Director->GetCurrentPhase() != EMissionPhase::PreflightChecks)
 		{
-			return FText::Format(LOCTEXT("RefuseNotPreflight", "Launch refused: the key only turns during Pre-flight Checks (phase: {0})."),
+			return FText::Format(LOCTEXT("RefuseNotPreflight", "Launch refused: the key only starts the engines during Pre-flight Checks (phase: {0})."),
 				UMissionDirectorComponent::GetPhaseDisplayName(Director->GetCurrentPhase()));
 		}
 
@@ -52,7 +52,7 @@ namespace TTMLaunchKeyHelpers
 		const FText LaunchRefusal = GetLaunchRefusal(Director);
 		if (!LaunchRefusal.IsEmpty() && Director && Director->IsMissionActive())
 		{
-			return FText::Format(LOCTEXT("RefuseNotKeyPhase", "The key only turns during Pre-flight Checks (launch), Shore Leave or the Turnaround, and Refuel (depart) (phase: {0})."),
+			return FText::Format(LOCTEXT("RefuseNotKeyPhase", "The key only turns during Pre-flight Checks (start engines), Shore Leave or the Turnaround, and Refuel (depart) (phase: {0})."),
 				Director->GetPhaseNameForRun(Director->GetCurrentPhase()));
 		}
 		return LaunchRefusal;
@@ -106,10 +106,10 @@ FText ALaunchKey::GetUsePrompt() const
 	const int32 Unsigned = Checklist ? Checklist->CountUnsigned() : 0;
 	if (Unsigned <= 0)
 	{
-		return LOCTEXT("PromptAllSigned", "Launch");
+		return LOCTEXT("PromptAllSigned", "Start engines");
 	}
 
-	return FText::Format(LOCTEXT("PromptUnsigned", "Launch with {0} unsigned ({1} s)"),
+	return FText::Format(LOCTEXT("PromptUnsigned", "Start engines with {0} unsigned ({1} s)"),
 		FText::AsNumber(Unsigned), FText::AsNumber(FMath::RoundToInt(UnsignedHoldSeconds)));
 }
 
@@ -245,7 +245,7 @@ bool ALaunchKey::TryLaunch(APlayerController* User, const UObject* WorldContextO
 	}
 
 	const UPreflightChecklistComponent* Checklist = UPreflightChecklistComponent::Get(WorldContextObject);
-	UE_LOG(LogPreflight, Log, TEXT("Launch (%s) by %s with %d unsigned: Pre-flight Checks ends."), Source,
+	UE_LOG(LogPreflight, Log, TEXT("Start engines (%s) by %s with %d unsigned: Pre-flight Checks ends, off-block."), Source,
 		*GetNameSafe(User ? User->PlayerState.Get() : nullptr), Checklist ? Checklist->CountUnsigned() : 0);
 
 	// Leaving the phase takes the checklist snapshot (UPreflightChecklistComponent::HandlePhaseChanged)

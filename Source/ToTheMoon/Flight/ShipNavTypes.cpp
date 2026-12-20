@@ -127,6 +127,35 @@ void FShipNavTuning::Sanitize()
 	FeltMotion.Sanitize();
 	Docking.Sanitize();
 	FlyDamage.Sanitize();
+	Taxi.Sanitize();
+}
+
+void FShipTaxiTuning::Sanitize()
+{
+	using namespace TTMShipNavWire;
+	MaxSpeedMs = SanitizeNavAxis(MaxSpeedMs, 1.0f, 100.0f);
+	IdleCreepMs = SanitizeNavAxis(IdleCreepMs, 0.0f, MaxSpeedMs);
+	SpeedResponseSeconds = FMath::Max(SanitizeNavAxis(SpeedResponseSeconds, 0.1f, 60.0f), 0.1f);
+	MaxAccelMs2 = FMath::Max(SanitizeNavAxis(MaxAccelMs2, 0.1f, 20.0f), 0.1f);
+	CoastDecelMs2 = FMath::Max(SanitizeNavAxis(CoastDecelMs2, 0.1f, 20.0f), 0.1f);
+	BrakeDecelMs2 = FMath::Max(SanitizeNavAxis(BrakeDecelMs2, 0.1f, 20.0f), 0.1f);
+	BrakeYokePull = SanitizeNavAxis(BrakeYokePull, 0.0f, 0.95f);
+	ThrottleSlewPerSecond = FMath::Max(SanitizeNavAxis(ThrottleSlewPerSecond, 0.05f, 20.0f), 0.05f);
+	WheelbaseM = FMath::Max(SanitizeNavAxis(WheelbaseM, 1.0f, 100.0f), 1.0f);
+	MinTurnRadiusM = FMath::Max(SanitizeNavAxis(MinTurnRadiusM, 2.0f, 1000.0f), 2.0f);
+	MaxLateralG = FMath::Max(SanitizeNavAxis(MaxLateralG, 0.02f, 1.0f), 0.02f);
+	NoseWheelRateDegS = FMath::Max(SanitizeNavAxis(NoseWheelRateDegS, 1.0f, 360.0f), 1.0f);
+	AutoSpeedMs = FMath::Clamp(SanitizeNavAxis(AutoSpeedMs, 0.5f, 100.0f), 0.5f, MaxSpeedMs);
+	AutoLateralG = FMath::Max(SanitizeNavAxis(AutoLateralG, 0.01f, 0.5f), 0.01f);
+	AutoDecelMs2 = FMath::Max(SanitizeNavAxis(AutoDecelMs2, 0.1f, 10.0f), 0.1f);
+	AutoLineGain = SanitizeNavAxis(AutoLineGain, 0.0f, 20.0f);
+	AutoRejoinCrossM = FMath::Max(SanitizeNavAxis(AutoRejoinCrossM, 1.0f, 100.0f), 1.0f);
+	AutoRejoinSpeedMs = FMath::Clamp(SanitizeNavAxis(AutoRejoinSpeedMs, 0.5f, 100.0f), 0.5f, MaxSpeedMs);
+	StrayHoldCrossM = SanitizeNavAxis(StrayHoldCrossM, 0.0f, 10000.0f);
+	LineUpToleranceM = FMath::Max(SanitizeNavAxis(LineUpToleranceM, 0.5f, 100.0f), 0.5f);
+	LineUpToleranceDeg = FMath::Max(SanitizeNavAxis(LineUpToleranceDeg, 0.5f, 45.0f), 0.5f);
+	LineUpMaxSpeedMs = FMath::Max(SanitizeNavAxis(LineUpMaxSpeedMs, 0.1f, 100.0f), 0.1f);
+	BackstopSeconds = FMath::Max(SanitizeNavAxis(BackstopSeconds, 10.0f, 3600.0f), 10.0f);
 }
 
 float FShipNavTuning::GetOutOfFuelCoastDecelMs2() const
@@ -276,17 +305,45 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 	SerializeNavU16(Ar, FuelPercent, 0.002f);	// 0..131 %
 
 	uint8 ModeByte = static_cast<uint8>(Mode);
-	uint8 Flags = (bAutopilot ? 1 : 0) | (bOnSchedule ? 2 : 0) | (bInLaneWall ? 4 : 0);
+	// Earth launch E1: bit 8 = the ground block follows (any non-zero ground pose, so the field stays put after the taxi)
+	uint8 Flags = (bAutopilot ? 1 : 0) | (bOnSchedule ? 2 : 0) | (bInLaneWall ? 4 : 0) | (HasGroundPose() || Mode == EShipNavMode::Taxi ? 8 : 0);
 	Ar << ModeByte;
 	Ar << Flags;
 	Ar << WallBumpCount;
 	Ar << SnapCount;
 	if (Ar.IsLoading())
 	{
-		Mode = ModeByte <= static_cast<uint8>(EShipNavMode::Docked) ? static_cast<EShipNavMode>(ModeByte) : EShipNavMode::Parked;
+		Mode = ModeByte <= static_cast<uint8>(EShipNavMode::Taxi) ? static_cast<EShipNavMode>(ModeByte) : EShipNavMode::Parked;
 		bAutopilot = (Flags & 1) != 0;
 		bOnSchedule = (Flags & 2) != 0;
 		bInLaneWall = (Flags & 4) != 0;
+	}
+
+	// Earth launch E1 ground block (11 bytes): position as full floats, heading in 0.01 deg, nose wheel and brake in bytes
+	if ((Flags & 8) != 0)
+	{
+		Ar << GroundX;
+		Ar << GroundY;
+		if (Ar.IsSaving())
+		{
+			GroundHeadingDeg = FRotator::NormalizeAxis(GroundHeadingDeg);
+		}
+		SerializeNavQ16(Ar, GroundHeadingDeg, 0.01f);	// +-327 deg
+		float NoseWheelUnit = NoseWheelDeg / 90.0f;
+		SerializeNavSignedByte(Ar, NoseWheelUnit);			// 0.7 deg steps
+		SerializeNavUnitByte(Ar, TaxiBrake);
+		if (Ar.IsLoading())
+		{
+			NoseWheelDeg = NoseWheelUnit * 90.0f;
+			if (!FMath::IsFinite(GroundX) || !FMath::IsFinite(GroundY))
+			{
+				GroundX = GroundY = 0.0f;
+			}
+		}
+	}
+	else if (Ar.IsLoading())
+	{
+		GroundX = GroundY = GroundHeadingDeg = NoseWheelDeg = TaxiBrake = 0.0f;
 	}
 
 	// F7 docking block (about 20 bytes, only while docking). The back-in needs better than the 5 cm lane steps (the berth is
@@ -359,6 +416,11 @@ FShipNavNetState FShipNavNetState::Interpolate(const FShipNavNetState& A, const 
 	Out.DockLeverMs = FMath::Lerp(A.DockLeverMs, B.DockLeverMs, T);
 	Out.DockLatVelMs = FMath::Lerp(A.DockLatVelMs, B.DockLatVelMs, T);
 	Out.DockVertVelMs = FMath::Lerp(A.DockVertVelMs, B.DockVertVelMs, T);
+	Out.GroundX = FMath::Lerp(A.GroundX, B.GroundX, T);
+	Out.GroundY = FMath::Lerp(A.GroundY, B.GroundY, T);
+	Out.GroundHeadingDeg = FRotator::NormalizeAxis(A.GroundHeadingDeg + FMath::FindDeltaAngleDegrees(A.GroundHeadingDeg, B.GroundHeadingDeg) * T);
+	Out.NoseWheelDeg = FMath::Lerp(A.NoseWheelDeg, B.NoseWheelDeg, T);
+	Out.TaxiBrake = FMath::Lerp(A.TaxiBrake, B.TaxiBrake, T);
 	return Out;
 }
 
@@ -376,6 +438,17 @@ FShipNavNetState FShipNavNetState::Extrapolated(float Seconds) const
 	}
 
 	FShipNavNetState Out = *this;
+	if (Mode == EShipNavMode::Taxi)
+	{
+		// On the field: along the heading, turning at the yaw rate (the route frame does not move)
+		const float MidHeading = GroundHeadingDeg + YawRate * Seconds * 0.5f;
+		const float Rad = FMath::DegreesToRadians(MidHeading);
+		Out.ServerTime += Seconds;
+		Out.GroundX += FMath::Cos(Rad) * Speed * Seconds;
+		Out.GroundY += FMath::Sin(Rad) * Speed * Seconds;
+		Out.GroundHeadingDeg = FRotator::NormalizeAxis(GroundHeadingDeg + YawRate * Seconds);
+		return Out;
+	}
 	const FVector Velocity = GetRouteVelocity();
 	Out.ServerTime += Seconds;
 	Out.Distance += static_cast<float>(Velocity.X) * Seconds;

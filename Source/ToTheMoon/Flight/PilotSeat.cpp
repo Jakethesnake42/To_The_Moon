@@ -162,6 +162,7 @@ namespace TTMPilotSeatLocal
 		case EShipNavMode::Flight:  return TEXT("flight");
 		case EShipNavMode::Docking: return TEXT("docking");
 		case EShipNavMode::Docked:  return TEXT("docked");
+		case EShipNavMode::Taxi:    return TEXT("taxi");
 		default:                    return TEXT("?");
 		}
 	}
@@ -1323,6 +1324,27 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 	case EShipNavMode::Ascent:
 		OutLines.Add(TEXT("Launching: AUTO has the controls."));
 		break;
+	case EShipNavMode::Taxi:
+	{
+		// Earth launch E1: the taxi readout (speed, the line, the brake) and the controls
+		float Cross = 0.0f;
+		float Along = 0.0f;
+		const bool bLine = Nav->GetTaxiLineOffset(Cross, Along);
+		OutLines.Add(FString::Printf(TEXT("TAXI %.0f m/s%s | nose wheel %+.0f deg%s"), Nav->GetSpeedMs(), Nav->IsTaxiBraking() ? TEXT(" | BRAKE") : TEXT(""),
+			Nav->GetNoseWheelDeg(), bLine ? *FString::Printf(TEXT(" | blue line %s %.1f m"), Cross >= 0.0f ? TEXT("R") : TEXT("L"), FMath::Abs(Cross)) : TEXT("")));
+		const float StrayHoldCrossM = Nav->GetTaxiTuning().StrayHoldCrossM;
+		if (!bAuto && bLine && StrayHoldCrossM > 0.0f && FMath::Abs(Cross) > StrayHoldCrossM && Nav->GetSpeedMs() < 0.5f)
+		{
+			OutLines.Add(TEXT("Off the line: she waits here until you steer or open the throttle. AUTO takes her back to the blue line."));
+		}
+		else
+		{
+			OutLines.Add(bAuto ? TEXT("AUTO taxis along the blue line. Move the yoke to drive her yourself.")
+				: TEXT("Throttle: speed (she creeps at idle). Yoke left/right: steer. Throttle to zero and pull back: brake. Stop lined up at the end of the blue line."));
+		}
+		bOutHintAmber = bLine && FMath::Abs(Cross) > 5.0f;
+		break;
+	}
 	case EShipNavMode::Docking:
 	{
 		// F7: the docking station's state (the station has control, AUTO backs in, the tug, berth closed)

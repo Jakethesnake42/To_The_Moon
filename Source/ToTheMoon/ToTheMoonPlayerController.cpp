@@ -1424,8 +1424,17 @@ void AToTheMoonPlayerController::ServerLaunchNow_Implementation()
 #if !UE_BUILD_SHIPPING
 	UE_LOG(LogPreflight, Log, TEXT("LaunchNow requested by %s."), *GetNameSafe(PlayerState));
 
-	// Same server path as finishing the hold on the launch key (refusals arrive as [Mission] messages)
-	ALaunchKey::TryLaunch(this, this, TEXT("LaunchNow command"));
+	// Same server path as finishing the hold on the launch key (refusals arrive as [Mission] messages). Earth launch E1:
+	// LaunchNow skips the taxi, so the old launch (and the tests built on it) still starts at once
+	ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(this);
+	if (LaunchSequence)
+	{
+		LaunchSequence->DebugSkipGroundOnNextOffBlock(true);
+	}
+	if (!ALaunchKey::TryLaunch(this, this, TEXT("LaunchNow command")) && LaunchSequence)
+	{
+		LaunchSequence->DebugSkipGroundOnNextOffBlock(false);
+	}
 #endif
 }
 

@@ -4,13 +4,33 @@
 #include "Flight/ShipNavComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/ArrowComponent.h"
+#include "Components/SplineComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "DrawDebugHelpers.h"
+#include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+
+namespace TTMShipExteriorGroundLocal
+{
+	/** ttm.Ground.Debug 1: draw the taxi line, the mains and the nose wheel (every machine, not in Shipping). */
+	static int32 GShipGroundDebug = 0;
+	static FAutoConsoleVariableRef CVarShipGroundDebug(TEXT("ttm.Ground.Debug"), GShipGroundDebug,
+		TEXT("Earth launch: draw the taxi line (blue), the mains (yellow) and the nose wheel (orange) on the moving field."));
+
+	/** The gray box's tarmac slabs are this thick (cm); their tops sit on the apron. */
+	constexpr float GroundGrayTarmacThickCm = 30.0f;
+}
 
 const FName AShipExteriorRoot::FarTag(TEXT("ShipExterior_Far"));
 const FName AShipExteriorRoot::NearTag(TEXT("ShipExterior_Near"));
 const FName AShipExteriorRoot::DestinationTag(TEXT("ShipExterior_Destination"));
 const FName AShipExteriorRoot::GateTag(TEXT("ShipExterior_Gate"));
+const FName AShipExteriorRoot::GroundTag(TEXT("ShipExterior_Ground"));
 
 AShipExteriorRoot::AShipExteriorRoot()
 {
@@ -62,8 +82,11 @@ void AShipExteriorRoot::BeginPlay()
 	RestPivot.SetScale3D(FVector::OneVector);
 	GatherLayers();
 
-	UE_LOG(LogShipNav, Log, TEXT("[Exterior] %s: %d far, %d near, %d destination, %d gate actor(s); %.0f cm per nav metre; docked yaw %.0f."),
-		*GetName(), FarLayer.Num(), NearLayer.Num(), DestinationLayer.Num(), GateLayer.Num(), NavToWorldScale, DestinationDockedYawDeg);
+	BuildTaxiRoute();
+
+	UE_LOG(LogShipNav, Log, TEXT("[Exterior] %s: %d far, %d near, %d destination, %d gate, %d ground actor(s); %.0f cm per nav metre; docked yaw %.0f; taxi line %s, %.0f m."),
+		*GetName(), FarLayer.Num(), NearLayer.Num(), DestinationLayer.Num(), GateLayer.Num(), GroundLayer.Num(), NavToWorldScale, DestinationDockedYawDeg,
+		*TaxiRoute.Source, TaxiRoute.GetLength());
 }
 
 void AShipExteriorRoot::GatherLayers()
@@ -87,6 +110,11 @@ void AShipExteriorRoot::GatherLayers()
 	{
 		AddToLayer(GateLayer, Actor, TEXT("gate"), Seen);
 	}
+	// The field is walkable at the gate (the exterior switch turns its collision on and off), so no collision warning
+	for (AActor* Actor : GroundActors)
+	{
+		AddToLayer(GroundLayer, Actor, TEXT("ground"), Seen, false);
+	}
 
 	if (bGatherTaggedActors)
 	{
@@ -109,11 +137,15 @@ void AShipExteriorRoot::GatherLayers()
 			{
 				AddToLayer(GateLayer, Actor, TEXT("gate"), Seen);
 			}
+			else if (Actor->ActorHasTag(GroundTag))
+			{
+				AddToLayer(GroundLayer, Actor, TEXT("ground"), Seen, false);
+			}
 		}
 	}
 }
 
-void AShipExteriorRoot::AddToLayer(TArray<FExteriorLayerActor>& Layer, AActor* Actor, const TCHAR* LayerName, TSet<AActor*>& Seen)
+void AShipExteriorRoot::AddToLayer(TArray<FExteriorLayerActor>& Layer, AActor* Actor, const TCHAR* LayerName, TSet<AActor*>& Seen, bool bWarnCollision)
 {
 	if (!Actor || Seen.Contains(Actor))
 	{
@@ -139,7 +171,7 @@ void AShipExteriorRoot::AddToLayer(TArray<FExteriorLayerActor>& Layer, AActor* A
 		Root->SetMobility(EComponentMobility::Movable);
 	}
 
-	if (Actor->GetActorEnableCollision())
+	if (bWarnCollision && Actor->GetActorEnableCollision())
 	{
 		UE_LOG(LogShipNav, Warning, TEXT("[Exterior] %s has collision on; exterior scenery should be NoCollision (it moves through the world)."), *Actor->GetName());
 	}
@@ -235,6 +267,20 @@ void AShipExteriorRoot::Tick(float DeltaSeconds)
 	// F7: the approach gate (each beacon on its own line of sight), shown with the destination
 	ApplyGateLayer(FTransform(DockedFrameRotation, ToDockedPivot), bShowDestination);
 
+	// Earth launch E1: the airfield, by the inverse of the 2D ground pose (at the gate: identity, nothing moves)
+	const FTransform Ground = ComputeGroundLayerTransform(State.GroundX, State.GroundY, State.GroundHeadingDeg);
+	if (!bAppliedOnce || !Ground.Equals(LastGround, 1.e-4))
+	{
+		ApplyLayer(GroundLayer, Ground);
+		LastGround = Ground;
+	}
+#if !UE_BUILD_SHIPPING
+	if (TTMShipExteriorGroundLocal::GShipGroundDebug != 0)
+	{
+		DrawGroundDebug(Ground);
+	}
+#endif
+
 	// After the move, so it never shows a frame at the old spot
 	for (const FExteriorLayerActor& Entry : DestinationLayer)
 	{
@@ -290,4 +336,240 @@ void AShipExteriorRoot::ApplyGateLayer(const FTransform& DockedFrame, bool bShow
 			}
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Earth launch E1: the ground layer
+
+FTransform AShipExteriorRoot::ComputeGroundLayerTransform(float GroundXM, float GroundYM, float GroundHeadingDeg) const
+{
+	if (GroundXM == 0.0f && GroundYM == 0.0f && GroundHeadingDeg == 0.0f)
+	{
+		return FTransform::Identity;
+	}
+	// A field point p (pivot frame, at rest) is drawn at R(-H) (p - C - T) + C: C the contact point, T the mains' move
+	const FVector Contact = GroundContactPointCm;
+	const FVector Move(GroundXM * 100.0, GroundYM * 100.0, 0.0);
+	const FTransform ToContact(FQuat::Identity, -(Contact + Move));
+	const FTransform Turn(FRotator(0.0, -GroundHeadingDeg, 0.0).Quaternion());
+	const FTransform Back(FQuat::Identity, Contact);
+	return ToContact * Turn * Back;
+}
+
+FVector AShipExteriorRoot::FieldToRestWorld(const FVector2D& FieldM, float HeightCm) const
+{
+	const FVector Local = GroundContactPointCm + FVector(FieldM.X * 100.0, FieldM.Y * 100.0, HeightCm);
+	return GetShipPivotTransform().TransformPosition(Local);
+}
+
+FVector2D AShipExteriorRoot::RestWorldToField(const FVector& World) const
+{
+	const FVector Local = GetShipPivotTransform().InverseTransformPosition(World) - GroundContactPointCm;
+	return FVector2D(Local.X / 100.0, Local.Y / 100.0);
+}
+
+const FShipTaxiRoute& AShipExteriorRoot::GetTaxiRoute() const
+{
+	if (!bTaxiRouteBuilt)
+	{
+		BuildTaxiRoute();
+	}
+	return TaxiRoute;
+}
+
+void AShipExteriorRoot::BuildTaxiRoute() const
+{
+	bTaxiRouteBuilt = true;
+
+	const ATaxiRoute* RouteActor = TaxiRouteActor;
+	if (!RouteActor && GetWorld())
+	{
+		for (TActorIterator<ATaxiRoute> It(GetWorld()); It; ++It)
+		{
+			RouteActor = *It;
+			break;
+		}
+	}
+	bHasRouteActor = RouteActor != nullptr;
+
+	const USplineComponent* Spline = RouteActor ? RouteActor->Spline.Get() : nullptr;
+	if (Spline && Spline->GetSplineLength() > 100.0f)
+	{
+		// The spline's world points, read before the layer has moved anything (BeginPlay, ship at the gate)
+		FShipTaxiRoute Route;
+		const float LengthCm = Spline->GetSplineLength();
+		const float StepCm = FMath::Max(RouteActor->SampleStepM, 0.1f) * 100.0f;
+		const int32 Steps = FMath::Max(1, FMath::CeilToInt(LengthCm / StepCm));
+		for (int32 Index = 0; Index <= Steps; ++Index)
+		{
+			const float At = FMath::Min(LengthCm, Index * StepCm);
+			Route.Points.Add(RestWorldToField(Spline->GetLocationAtDistanceAlongSpline(At, ESplineCoordinateSpace::World)));
+		}
+		Route.Finish();
+		Route.HoldShortAlongM = RouteActor->HoldShortAlongM;
+		Route.Source = RouteActor->GetName();
+		TaxiRoute = MoveTemp(Route);
+	}
+	else
+	{
+		if (RouteActor)
+		{
+			UE_LOG(LogShipNav, Warning, TEXT("[Exterior] %s has no spline (or under 1 m): using the default taxi line."), *RouteActor->GetName());
+		}
+		TaxiRoute = FShipTaxiRoute::MakeDefault();
+	}
+}
+
+int32 AShipExteriorRoot::SpawnGrayBoxField()
+{
+	using namespace TTMShipExteriorGroundLocal;
+
+	UWorld* World = GetWorld();
+	if (!World || bGrayBoxSpawned)
+	{
+		return 0;
+	}
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	if (!Cube)
+	{
+		UE_LOG(LogShipNav, Warning, TEXT("[Exterior] Gray-box field: /Engine/BasicShapes/Cube is missing (cooked build?): nothing spawned."));
+		return 0;
+	}
+	bGrayBoxSpawned = true;
+
+	const FShipTaxiRoute& Route = GetTaxiRoute();
+	const FTransform RestFrame = GetShipPivotTransform();
+	int32 Count = 0;
+	TSet<AActor*> Seen;
+	for (const FExteriorLayerActor& Entry : GroundLayer)
+	{
+		Seen.Add(Entry.Actor.Get());
+	}
+
+	// One box: centre (m, field frame), size (m), yaw (deg, field frame), its top at TopCm above the apron
+	auto Box = [&](const TCHAR* /*Name*/, const FVector2D& CentreM, const FVector& SizeM, float YawDeg, float TopCm, const FLinearColor& Color)
+	{
+		const FVector Location = FieldToRestWorld(CentreM, TopCm - SizeM.Z * 50.0f);
+		const FRotator Rotation = (RestFrame.GetRotation() * FRotator(0.0, YawDeg, 0.0).Quaternion()).Rotator();
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(Location, Rotation, Params);
+		if (!Actor)
+		{
+			return;
+		}
+		UStaticMeshComponent* Mesh = Actor->GetStaticMeshComponent();
+		Mesh->SetMobility(EComponentMobility::Movable);
+		Mesh->SetStaticMesh(Cube);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetCastShadow(SizeM.Z > 1.0);
+		if (BaseMaterial)
+		{
+			if (UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, Actor))
+			{
+				Material->SetVectorParameterValue(TEXT("Color"), Color);
+				Mesh->SetMaterial(0, Material);
+			}
+		}
+		Actor->SetActorScale3D(SizeM);	// the engine cube is 1 m
+		Actor->SetActorEnableCollision(false);
+		Actor->Tags.Add(GroundTag);
+		AddToLayer(GroundLayer, Actor, TEXT("ground"), Seen, false);
+		++Count;
+	};
+
+	const FLinearColor Grass(0.20f, 0.42f, 0.12f);
+	const FLinearColor Tarmac(0.12f, 0.12f, 0.13f);
+	const FLinearColor LineBlue(0.05f, 0.25f, 0.85f);
+	const FLinearColor StopRed(0.85f, 0.05f, 0.03f);
+	const FLinearColor TreeGreen(0.08f, 0.28f, 0.10f);
+	const FLinearColor Concrete(0.60f, 0.58f, 0.55f);
+
+	// Grass 4 x 4 km, 5 cm under the tarmac tops; the apron round the gate, taxiway A, runway 27 (E2 layout, field m)
+	Box(TEXT("Grass"), FVector2D(500.0, -300.0), FVector(4000.0, 4000.0, 0.2), 0.0f, -5.0f, Grass);
+	Box(TEXT("Apron"), FVector2D(20.0, 10.0), FVector(100.0, 120.0, GroundGrayTarmacThickCm / 100.0f), 0.0f, 0.0f, Tarmac);
+	Box(TEXT("TaxiwayA"), FVector2D(51.0, -175.0), FVector(23.0, 250.0, GroundGrayTarmacThickCm / 100.0f), 0.0f, 0.0f, Tarmac);
+	Box(TEXT("Runway27"), FVector2D(731.0, -322.5), FVector(1600.0, 45.0, GroundGrayTarmacThickCm / 100.0f), 0.0f, 0.0f, Tarmac);
+
+	// The taxi line: 3 m dashes every 6 m, 3 cm up, and the line-up diamond at its end
+	if (Route.IsValid())
+	{
+		int32 Dash = 0;
+		for (float Along = 1.5f; Along < Route.GetLength() - 1.5f; Along += 6.0f, ++Dash)
+		{
+			float Heading = 0.0f;
+			const FVector2D At = Route.GetPointAt(Along, &Heading);
+			Box(*FString::Printf(TEXT("Line_%02d"), Dash), At, FVector(3.0, 0.3, 0.04), Heading, 3.0f, LineBlue);
+		}
+		float EndHeading = 0.0f;
+		const FVector2D End = Route.GetPointAt(Route.GetLength(), &EndHeading);
+		Box(TEXT("LineUpDiamond"), End, FVector(1.6, 1.6, 0.04), EndHeading + 45.0f, 3.0f, LineBlue);
+		if (Route.HoldShortAlongM > 0.0f)
+		{
+			float BarHeading = 0.0f;
+			const FVector2D Bar = Route.GetPointAt(Route.HoldShortAlongM, &BarHeading);
+			Box(TEXT("StopBar"), Bar, FVector(0.6, 23.0, 0.3), BarHeading, 30.0f, StopRed);
+		}
+	}
+
+	// The tower (E2: 41 m, HF (190, 150) m) and a ring of tree cubes 300 m - 1.5 km out, never on the runway line
+	Box(TEXT("Tower"), FVector2D(181.0, 150.0), FVector(6.0, 6.0, 41.0), 0.0f, 4100.0f, Concrete);
+	FRandomStream Random(7);
+	int32 Trees = 0;
+	for (int32 Try = 0; Try < 400 && Trees < 40; ++Try)
+	{
+		const float Angle = Random.FRandRange(0.0f, 2.0f * PI);
+		const float Range = Random.FRandRange(300.0f, 1500.0f);
+		const FVector2D At = FVector2D(400.0, -150.0) + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Range;
+		if (FMath::Abs(At.Y + 322.5) < 90.0 && At.X > -200.0 && At.X < 1700.0)
+		{
+			continue;
+		}
+		const float Height = Random.FRandRange(8.0f, 16.0f);
+		Box(*FString::Printf(TEXT("Tree_%02d"), Trees), At, FVector(Height * 0.5f, Height * 0.5f, Height), Random.FRandRange(0.0f, 90.0f), Height * 100.0f, TreeGreen);
+		++Trees;
+	}
+
+	UE_LOG(LogShipNav, Log, TEXT("[Exterior] Gray-box field: %d actor(s) spawned in the ground layer (%d in it now); apron at the pivot %+.0f cm, taxi line %s %.0f m."),
+		Count, GroundLayer.Num(), GroundContactPointCm.Z, *Route.Source, Route.GetLength());
+	bAppliedOnce = false;	// re-place everything (the new actors) on the next tick
+	return Count;
+}
+
+void AShipExteriorRoot::DrawGroundDebug(const FTransform& LayerMove) const
+{
+#if ENABLE_DRAW_DEBUG
+	UWorld* World = GetWorld();
+	const FShipTaxiRoute& Route = GetTaxiRoute();
+	if (!World || !Route.IsValid())
+	{
+		return;
+	}
+	const FTransform RestFrame = GetShipPivotTransform();
+	const FTransform Move = LayerMove * RestFrame;
+	auto ToWorld = [&](const FVector2D& FieldM)
+	{
+		return Move.TransformPosition(GroundContactPointCm + FVector(FieldM.X * 100.0, FieldM.Y * 100.0, 10.0));
+	};
+	FVector Previous = ToWorld(Route.GetPointAt(0.0f));
+	for (float Along = 5.0f; Along <= Route.GetLength() + 4.9f; Along += 5.0f)
+	{
+		const FVector Next = ToWorld(Route.GetPointAt(FMath::Min(Along, Route.GetLength())));
+		DrawDebugLine(World, Previous, Next, FColor(30, 90, 255), false, -1.0f, 0, 20.0f);
+		Previous = Next;
+	}
+	if (Route.HoldShortAlongM > 0.0f)
+	{
+		DrawDebugSphere(World, ToWorld(Route.GetPointAt(Route.HoldShortAlongM)), 150.0f, 8, FColor::Red);
+	}
+	// The ship's own points never move: the mains and the nose wheel (wheelbase from the nav's taxi tuning)
+	const FVector Mains = RestFrame.TransformPosition(GroundContactPointCm + FVector(0.0, 0.0, 10.0));
+	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
+	const float WheelbaseCm = Nav ? Nav->GetTaxiTuning().WheelbaseM * 100.0f : 1000.0f;
+	const FVector Nose = RestFrame.TransformPosition(GroundContactPointCm + FVector(WheelbaseCm, 0.0, 10.0));
+	DrawDebugSphere(World, Mains, 60.0f, 8, FColor::Yellow);
+	DrawDebugSphere(World, Nose, 60.0f, 8, FColor(255, 140, 20));
+	DrawDebugLine(World, Mains, Nose, FColor(255, 140, 20), false, -1.0f, 0, 8.0f);
+#endif
 }

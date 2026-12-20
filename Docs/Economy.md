@@ -23,7 +23,8 @@ shortcut pays for 2-4 players, a solo player on the full contract is for interna
 passenger with freight, priced (19 Dec 2026, see "Mixed runs 14c: the passenger with freight"): the Freight rows added,
 he costs a clean pair about 120 a run (mostly a dented crate's receipt), M3 and M4 hold; mixed runs 14d, oversize
 luggage, checked (19 Dec 2026, see "Mixed runs 14d: oversize luggage"): the oversize pay line 150 → 400, mixed boarding
-220 → 250 s, a new Should row `Delta.DeniedShoreLeave` -5, Bev Kowalski frets by the full freight rules.** Covers one cargo run ("Depot
+220 → 250 s, a new Should row `Delta.DeniedShoreLeave` -5, Bev Kowalski frets by the full freight rules; the Earth launch priced (20 Dec 2026, see "Earth launch: the taxi
+fees and the longer launch"): taxi fees 50 / 40 a post / 150, every run about 1.9 min longer, no timer changes.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -3001,6 +3002,129 @@ gameplay-coder:
 editor-operator: set the three oversize crate data assets and the mixed template's boarding timer if they are assets
 rather than C++ defaults.
 
+## Earth launch: the taxi fees and the longer launch (20 Dec 2026)
+
+`Docs/EarthLaunch_Plan.md`, "For economy-designer: numbers to set and check", ahead of stage E3. **Decided by Claude
+(20 Dec 2026).** No new pay. Every run type launches from Gate 3 on Gibby Field, so every run type gets the fees and
+the extra minutes.
+
+### The fees (`Data/Milestone3_Economy.csv`, new Taxi rows; category Other)
+
+| Row | Plan | Set | Why |
+| --- | --- | --- | --- |
+| `MowedInfieldFee` | 50 once | **50** once | The grass caps speed at 5 m/s, so a mow costs time as well as money; it is never a shortcut. |
+| `RunwayFurnitureFeePerPost` / `RunwayFurnitureMaxPosts` | 40 per post, capped at 3 | **40 / 3** (120 at most) | A clipped turn costs a post or two, never a pile of them. |
+| `RunwayIncursionFee` | 200 once | **150** once | 200 would equal the cheapest pre-flight consequences (rough ride, runaway cart, one shifted crate). At 150 every taxi fee sits below every consequence, level with the launch slot late fee. It still costs far more than the 3-8 s wait it skips (worth under 40 at any run's best pay a minute). |
+| `GroundCrewShuttleFee` ("Baggage tug ride") | 100 | **200 per player**, unchanged | The built value is 200 (the 17 Dec balance pass, 100 → 200); the plan's 100 is the old placeholder. It is a consequence of leaving someone outside, like the depot shuttle, not a taxi fee. R1b still holds: it beats the launch slot fee, so nobody starts the engines without the slow one to beat the clock. |
+
+**The checks stay the lesson.** New cargo-sim rules:
+- R22: every taxi fee is below the cheapest consequence (150 vs 200);
+- R22b: the worst possible taxi (mowed, 3 posts and an incursion: 320) is below the dearest consequence (the hose rip,
+  400);
+- R22c: jumping the clearance never pays.
+
+How often crews pay them (GUESSES in `run_sim.py` `TAXI_DRIVE`; AUTO never mows, knocks or crosses the bar):
+
+| Per run | Clean | Sloppy | Chaotic |
+| --- | --- | --- | --- |
+| A pilot drives (else AUTO) | 80% | 90% | 95% |
+| Any taxi fee | 18.5% | 61% | 91% |
+| Mowed / posts / incursion | 4% / 0.14 / 2.4% | 18% / 0.64 / 13% | 43% / 1.63 / 33% |
+| Mean taxi fees | 11 | 55 | 136 |
+
+### The timing
+
+The taxi takes about 68 s on AUTO (E1's headless test: 413 m at 8 m/s, 65-70 s) and about 64 s for a pilot. After it
+come the hold short (3-8 s), line-up (8 s), roll (16 s), climb (12 s) and the punch (2 s). Then the old 12 s Launch
+timer runs from the takeoff. **A run gets about 1.9 minutes longer** (111 s on AUTO, 108 s for a pilot).
+
+**No clock spans the taxi, so no timer changes.**
+- **Boarding (250 / 220 s) and Pre-flight (90 s):** they end at the launch key, before off-block. "Launched on time"
+  for By the book is still the key inside the Pre-flight slot.
+- **The Launch timer** starts at the takeoff (gameplay-coder, E1), so it cannot run out mid-taxi.
+- **The leg and the docking:** the leg's lateness is Cruise's own seconds (F7), and the dock clock starts at the
+  docking. Neither moves.
+- **The cabin:** the seat belt sign stays lit from Boarding to the end of Launch, so a passenger left unbelted ticks
+  `Delta.UnbeltedUnderSignPer30s` (-3) three more times during the taxi. The passenger sim now charges that, which
+  makes SEAT BELTS a little more worth doing. Wants and the call button only start in Cruise, so the taxi costs no
+  other mood.
+
+**Pacing.** A launch longer than the cargo run's 45 s Cruise is fine, as the plan says: the launch is the show. Every
+run type grows by the same ~1.9 min, so the order of pay a minute holds:
+
+| Clean pair, pay a minute | Pad launch | Earth launch |
+| --- | --- | --- |
+| Run length, cargo / passenger / mixed (guesses) | 11.8 / 16.8 / 19.6 min | 13.7 / 18.7 / 21.5 min |
+| Cargo | 208 | 179 |
+| Passenger | 164 | 147 |
+| Mixed (M2: the best) | 220 | 200 |
+
+The cargo run takes the biggest relative cut (-14%), since 1.9 minutes is a sixth of it. Sessions get about 4.4
+cargo runs an hour instead of 5.1. The reward loop counts runs, not minutes, so W1-W9 do not move (first upgrade after
+run 1, the pillbox at about run 6). The first upgrade comes about 2 minutes later in a session.
+
+### The nets (2 players, mean of 20,000 runs; damage layer on for mixed)
+
+| Clean / sloppy / chaotic | Pad launch | Earth launch |
+| --- | --- | --- |
+| Cargo | 2,439 / 1,307 / -425 | 2,427 / 1,252 / -562 |
+| Passenger | 2,784 / 1,046 / -1,463 | 2,768 / 939 / -1,659 |
+| Mixed | 4,318 / 1,770 / -1,756 | 4,304 / 1,687 / -1,910 |
+| Mixed, solo (2 + 2) | 2,428 / 530 / -1,739 | 2,415 / 459 / -1,886 |
+
+Clean EXEMPLARY barely moves: cargo 77% → 76%, passenger 87.5% → 87%, mixed 69% → 69%. The cost lands on sloppy and
+chaotic crews, as it should. Passenger runs lose a little more than cargo: unbelted passengers tick through the taxi
+(a sloppy pair loses money in 16.8% of runs, was 14.3%). **Watch: sloppy solo mixed crews now lose money in 31% of runs** (was 29%; the M4 limit is 33%).
+
+### Strategies (mixed, clean pair; new rule M16)
+
+| Strategy | Net a run | A minute | Launch seconds |
+| --- | --- | --- | --- |
+| Thorough (the crew's own taxi: 80% a pilot) | 4,303 | 200.1 | - |
+| Race the taxi (flat out, jump the clearance) | 4,054 | 191 | -17 s |
+| Leave the taxi to AUTO | 4,315 | 200.2 | +3 s |
+
+**M16: racing the taxi never pays,** per run or per minute (it loses 249 a run and 9 a minute; EXEMPLARY 69% → 57%).
+It passes at 2, 3 and 4 players.
+
+**AUTO ties a pilot.** With AUTO at 8 m/s it is only about 4 s slower than a good pilot, and it never pays a taxi fee.
+So driving yourself earns nothing; it is only the fun. The plan meant AUTO to cost about 15 s. With AUTO at 6 m/s
+(about 85 s) a pilot earns 2 a minute more (197 vs 195), and every rule still passes. **No change now:** neither
+choice dominates, and the pilot's taxi is the fun of the stage. If playtests show crews leaving the taxi to AUTO, the
+lever is AUTO's speed (physics-netcode), not a fee.
+
+**Every sim passes** with the Earth launch:
+- cargo: 28/28 (R22, R22b and R22c are new), Must only too;
+- passenger: 39/39 at 1, 2 and 4 players;
+- mixed: 17/17 at 2, 3 and 4 players, 8/8 solo (8 crew-only skips);
+- damage: 65/65; reward loop: 9/9.
+
+`--no-earth-launch` (cargo, passenger, mixed) plays the old 12 s pad launch: everything passes there too, with the
+taxi strategies left out.
+
+### "By the book" and the taxi: no
+
+"By the book" stays about the checklist (the plan's default). Reasons:
+- **A clean taxi is AUTO's for free.** AUTO never mows, knocks or crosses the bar. A taxi condition would pay crews
+  to stop flying, the opposite of the stage.
+- **It would blame the wrong people.** The crew who signed every check would lose 150 for the pilot's one post. That
+  is the 18.5% of clean runs that pay any taxi fee.
+- **The taxi already bills itself.** Its own fee lines say what went wrong.
+
+### What has to change (Earth launch)
+
+gameplay-coder (E3):
+- Four new values, read from these rows: `MowedInfieldFee` 50 (once a run), `RunwayFurnitureFeePerPost` 40 and
+  `RunwayFurnitureMaxPosts` 3, `RunwayIncursionFee` 150 (once a run). They sit naturally on `FPreflightConsequenceFees`
+  (the launch sequence's fee struct) or a new taxi struct; the row names are what the CSV keeps.
+- Ledger lines "Mowed the infield", "Runway furniture" (x posts, capped), "Runway incursion". Use category **Other**
+  (no enum change). Server side, like every fee.
+- `GroundCrewShuttleFee` stays 200 per player. The E1 note in the plan says the shipped value is 100; it is 200
+  (`LaunchSequenceTypes.h`).
+- Nothing else: no timer moves.
+
+editor-operator: nothing for the economy.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -3237,6 +3361,14 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     sound the horn at once" ties a clean pair per minute. At -5 it loses (217 against 220 a minute).
 93. **At 3 players with a two-person item, all hands on the unload first is the quicker turnaround** (216 s against
     231 s, the same money). The players find that out; nothing to fix.
+94. **Earth launch taxi fees:** mowed 50, runway furniture 40 a post (3 at most), runway incursion **150** (the
+    plan said 200; 150 keeps every taxi fee under every pre-flight consequence). The baggage tug stays 200 per player.
+95. **"By the book" does not need a clean taxi.** AUTO always taxis clean, so it would pay crews to stop flying.
+96. **AUTO taxi ties a pilot** (about 4 s slower, no fees): driving is for fun, not money. If crews stop flying it,
+    slow AUTO to 6 m/s (a pilot then earns 2 a minute more).
+97. **The Earth launch makes every run about 1.9 minutes longer.** No timer changes. Pay a minute drops for all three
+    run types alike (clean pair: cargo 208 → 179, mixed 220 → 200), so M2 holds. Sloppy solo mixed losses 29% → 31%
+    (limit 33%).
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

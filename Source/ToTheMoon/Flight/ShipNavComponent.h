@@ -8,6 +8,8 @@
 #include "Mission/MissionTypes.h"
 #include "ShipNavComponent.generated.h"
 
+struct FShipTaxiRoute;
+
 class APawn;
 class APlayerController;
 class AShipInteriorVolume;
@@ -151,7 +153,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Flight")
 	bool CanToggleAutopilot() const
 	{
-		return RenderState.Mode == EShipNavMode::Flight || (RenderState.Mode == EShipNavMode::Docking && RenderState.DockPhase == EShipDockPhase::Approach);
+		return RenderState.Mode == EShipNavMode::Flight || RenderState.Mode == EShipNavMode::Taxi
+			|| (RenderState.Mode == EShipNavMode::Docking && RenderState.DockPhase == EShipDockPhase::Approach);
 	}
 
 	/** The whole leg so far on AUTO: arrival exactly on today's Cruise time. */
@@ -398,6 +401,81 @@ public:
 	/** Every machine: a lamp field of the block changed (pods, pull side, cap, red line, active, AUTO weave). */
 	UPROPERTY(BlueprintAssignable, Category = "Flight|Damage")
 	FShipFlyDamageChangedSignature OnFlyDamageChanged;
+
+	// ---- Earth launch E1: the taxi (Flight/ShipNavTaxi.cpp; Docs/EarthLaunch_Plan.md, "Taxi") ----
+	// Launch starts with off-block (ULaunchSequenceComponent) and the nav enters Taxi when the level has a ground layer
+	// (else straight to Ascent, as before). The pilot drives with the same controls as in flight (throttle = speed, yoke
+	// left/right = the nose wheel, throttle at zero + yoke pulled back = brake) or AUTO follows the taxi line. Lined up and
+	// stopped at the line's end, the nav enters Ascent: the launch sequence's takeoff follows (it polls the sim's mode).
+
+	/** Server: the sim is taxiing now. */
+	bool IsTaxiing() const { return Sim.Mode == EShipNavMode::Taxi; }
+
+	/** Server: skip the ground (LaunchNow, debug jumps): Taxi goes to Ascent at once; called before the nav has handled
+	 *  the Launch phase, the next Launch goes straight to Ascent. No-op in the air. Why is for the log. */
+	void ServerSkipGround(const TCHAR* Why);
+
+	/** Server (debug, tests): start a taxi from the pad now, with no Launch phase (ttm.Taxi start). False unless Parked with
+	 *  a taxi line. */
+	bool DebugStartTaxi(const TCHAR* Why);
+
+	/** Any side: where the mains are on the field (m, field frame) and the heading (deg, + = right of the gate heading). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	FVector2D GetGroundPositionM() const { return FVector2D(RenderState.GroundX, RenderState.GroundY); }
+
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	float GetGroundHeadingDeg() const { return RenderState.GroundHeadingDeg; }
+
+	/** Any side: the nose wheel's angle (deg, + = right), for the gear and yoke animation. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	float GetNoseWheelDeg() const { return RenderState.NoseWheelDeg; }
+
+	/** Any side: the taxi brake is on (the BRAKE lamp). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	bool IsTaxiBraking() const { return RenderState.Mode == EShipNavMode::Taxi && RenderState.TaxiBrake > 0.05f; }
+
+	/** Any side: the nose wheel's offset from the taxi line (m, + = right of it) and how far along it it is (m), for the
+	 *  course ball in Taxi (E3). False without a taxi line or outside Taxi. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	bool GetTaxiLineOffset(float& OutCrossM, float& OutAlongM) const;
+
+	/** The taxi knobs in use. */
+	const FShipTaxiTuning& GetTaxiTuning() const { return GetTuningAnySide().Taxi; }
+
+	/** Server: what the current (or last) taxi did, for the logs and the headless test. */
+	struct FShipTaxiStats
+	{
+		double StartServerTime = -1.0;
+		double EndServerTime = -1.0;
+		float OdometerM = 0.0f;
+		float MaxSpeedMs = 0.0f;
+		float MaxCrossM = 0.0f;
+		float MaxLateralMs2 = 0.0f;
+		float MaxBrakeMs2 = 0.0f;
+		float LastAlongM = 0.0f;
+		float LastCrossM = 0.0f;
+		float LastHeadingErrDeg = 0.0f;
+		float LastLateralMs2 = 0.0f;
+		float LastLongitudinalMs2 = 0.0f;
+		bool bBackstop = false;
+		/** When the backstop handed the taxi to AUTO for good (server s), and the hard limit after it (s): the time AUTO
+		 *  needs for the rest of the line, with slack, plus a minute. Past it the taxi ends (ServerSkipGround). */
+		double BackstopAt = -1.0;
+		float HardLimitSeconds = 0.0f;
+		/** The furthest the nose wheel has been along the line while on it (m): AUTO never heads back behind it. */
+		float ProgressM = 0.0f;
+		/** The lowest along-the-line distance tracked since the last AUTO on (m), for the test. */
+		float MinAlongSinceAutoM = 0.0f;
+		/** AUTO is driving back to the line (rejoin), how often it started, and the last rejoin aim point (m along). */
+		bool bRejoining = false;
+		int32 RejoinCount = 0;
+		float RejoinAimAlongM = 0.0f;
+		/** The hands-off stray hold is on (StrayHoldCrossM), and how often it engaged. */
+		bool bStrayHold = false;
+		int32 StrayHoldCount = 0;
+		FString EndReason;
+	};
+	const FShipTaxiStats& GetTaxiStats() const { return TaxiStats; }
 
 	/** Fires on every machine when AUTO goes on or off (server at once, clients from the replicated state). */
 	UPROPERTY(BlueprintAssignable, Category = "Flight")
@@ -685,6 +763,38 @@ private:
 	double RenderClock = 0.0;
 	bool bRenderClockValid = false;
 
+	// ---- Earth launch E1: taxi (server unless noted; Flight/ShipNavTaxi.cpp) ----
+
+	/** Launch may start with a taxi: the tuning allows it and the level has a ground layer and a taxi line. */
+	bool CanGroundLaunch() const;
+	void StartTaxi(const TCHAR* Why);
+	void StepTaxi(float Dt, double Now);
+	void FinishTaxi(const TCHAR* Why);
+	/** Where the nose wheel is on the line (fills TaxiStats' Last* fields). */
+	void UpdateTaxiTrack(const FShipTaxiRoute& Route);
+	/** AUTO's nose wheel command (-1..1 of the lock allowed now), throttle lever and brake (0..1). */
+	void ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float& OutSteer, float& OutLever, float& OutBrake) const;
+	/** Any side: the taxi line (AShipExteriorRoot builds it from the level), or null. */
+	const FShipTaxiRoute* GetTaxiRoute() const;
+	void GetTaxiDebugLines(TArray<FString>& OutLines) const;
+
+	FShipTaxiStats TaxiStats;
+	int32 TaxiRouteHint = -1;
+	bool bSkipGroundPending = false;
+	/** The yoke takeover: AUTO's nose wheel is held until the pilot's yoke comes back to centre or a short grace runs
+	 *  out, so the tap that takes the controls does not swing the nose. */
+	bool bTaxiAutoLastStep = false;
+	bool bTaxiTakeoverHold = false;
+	double TaxiTakeoverAt = -1.0;
+	float TaxiTakeoverWheelDeg = 0.0f;
+	/** Any side: the projection hint for GetTaxiLineOffset. */
+	mutable int32 RenderTaxiRouteHint = -1;
+
+public:
+	/** Debug lines for ttm.Taxi status (any side; server adds the stats). */
+	void GetTaxiStatusLines(TArray<FString>& OutLines) const { GetTaxiDebugLines(OutLines); }
+
+private:
 	/** Any side: what OnAutopilotChanged / OnLaneWallBump last reported (seeded at BeginPlay). */
 	bool bShownAutopilot = true;
 	uint8 ShownWallBumpCount = 0;

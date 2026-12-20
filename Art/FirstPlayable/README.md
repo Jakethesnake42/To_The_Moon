@@ -2330,6 +2330,68 @@ and UCX; its crumples are split off and flat-shaded. UE socket positions (cm):
   it in the XZ plane, running +X from the eyelet; both faces printed. Text at curve resolution 2 except GOPHER
   SPACELINES (1). No collision.
 
+## Earth launch E2: Gibby Field (built 20 Dec 2026; not imported yet, import `--set EarthField`, all new)
+
+Brief `Docs/Art/EarthLaunch_DomeTerminal_Brief.md` Part A, plan `Docs/EarthLaunch_Plan.md` (Gibby Field, stage E2).
+Code: `build_earthfield.py` (section 25, exec'd after `build_stage14d.py`). Rebuild and render
+`50_EarthField_Assets.png` / `50_EarthField_Layout.png` / `51_EarthField_Gear.png` (+ `_Gray`): `blender -b --factory-startup --python
+build_first_playable.py -- <out> --only EarthField` (`EARTHFIELD_NORENDER=1` skips them). New palette cells 27
+`SignalBlue_Lamp` (held for the CREW OUT lens: no mesh may use it), 28 `Tarmac`, 29 `Fir`, 30 `Canopy`, 31 `Grass`
+(all matte 0.8; Review 1 M1): `--set EarthField` re-imports the palette textures. The preview field sits at Blender X
+-20 km with the ship at Gate 3 on its gear; the gear studio (a ship on its gear, one 9 m up with it stowed) is beside
+the asset row. Review 1 (art-director, in the brief) fixes: M1 matte cells + Grass, M2 the truck's rear bar is chrome,
+M3 the landing gear, N1 the taxi line ends at a line-up diamond, N2 no hazard strip on the deck (the door is no ramp).
+
+Pivots and UE sockets (cm; UE = Blender (x, -y, z) x 100):
+- **Gate deck** `SM_Field_GateDeck` (1,524 tris): 14 x 18 m, top `GD_H` = 2.2 m over the apron (the hold floor's
+  height: keep it equal to E1's apron-to-hold-floor height). Pivot = the deck top at the middle of the ship-side edge,
+  +X toward the ship's nose; place it 2 cm behind the rear door threshold. Stairs on UE -Y. Canopy underside 4.6 m
+  (back) to 5.4 m (ship edge) over the deck; the ship's fin (Z 3.5-5.8 above the hold floor, X 0-4 m forward of the
+  tail lip) stays ahead of it. Sockets (+X = the way each faces): `Board` (-1260, 550, 0) (SM_Gate_DepartureBoard
+  faces -Y: add yaw -90 in UE), `Queue` (-250, -360, 0), `BagDrop` (-650, -660, 0), `Pallet_1..4` (-350/-700, 400/700,
+  0), `Poster` (-900, -760, 0), `StairsTop` (-1150, -890, 0) and `StairsFoot` (-1150, -1310, -220) yaw -90 (down the
+  stairs), `ApronLost` (-600, -1490, -220). 14 UCX: the slab, 7 rail runs (1.15 m high, the door lane 6.4 m open), the
+  stairs as a wedge ramp, the canopy slab, 4 posts.
+- **Terminal** `SM_Field_Terminal` (397): 70 x 18 x 7 m, not enterable. Pivot = the ground at the middle of the glass
+  front, +X out of it. Sockets `GateDeck` (0, -2000, 0) (the deck's back edge; its pivot goes 1400 cm along +X and 220
+  up), `Pylon` (300, 3700, 0). UCX: body + both roof slabs.
+- **Pylon** `SM_Field_Pylon` (654): 22 m chrome mast leaning 10 degrees toward UE +Y, the sign box 12 x 3.4 x 1.7 m
+  at 14.5 m reading GOPHER / SPACELINES both ways, the Starlight starburst. Slot 0 MI_Palette_Sign. UCX: plinth,
+  mast, sign.
+- **Tower** `SM_Field_Tower` (492): 41 m to the red lamp ball, cab glass at 28-31 m. Pivot = the base. 2 convex UCX.
+- **Fuel truck** `SM_Field_FuelTruck` (1,098): 9.5 x 2.6 x 3.5 m, +X = the cab, pivot = the ground under the middle.
+  The rear pump cabinet faces -X. Sockets: `PumpRoot` (-460, 0, 0) yaw 180; `HoseReel` (-478, 45, 105), `Holster`
+  (-478, -60, 110), `PressureLamp` (-472, -62, 150), `TankReadout` (-467, -5, 170), `PumpReadout` (-467, -5, 152), all
+  yaw 180: the heights of AFuelPumpStation's components (90/110/150/165/150 today). 3 UCX boxes.
+- **Trees** `SM_Tree_Fir` (26), `SM_Tree_Lollipop` (36): pivot = the trunk base, flat-shaded, no collision. Scatter
+  with scale 0.8-1.7 and random yaw.
+- **Hills** `SM_Field_Hill_01..04` (180 each): 1.0 / 1.5 / 1.9 / 2.5 km across, 150-240 m high. No collision.
+- **Tarmac**: `SM_Field_Runway` (186; 1600 x 45 m, pivot top centre, +X = the takeoff direction, 27 at the -X end,
+  socket `Threshold27` (-76000, 0, 0)), `SM_Field_Taxiway` (28; 100 x 23 m, pivot at the -X end, chain or scale X),
+  `SM_Field_Taxiway_Corner` (20; a 23 m square with a 12 m fillet), `SM_Field_Apron` (48; 90 x 140 m). All tops at Z 0,
+  0.3 m deep, one UCX box each (the corner adds a fillet hull). Pieces butt edge to edge, never overlap: coplanar
+  tarmac tops z-fight. Markings 2 cm up, Ink joints every 12 m.
+- **Taxi line** `SM_Field_TaxiLine` (10): a 30 m spline-mesh tile along +X, 3 cm up, Signal Blue, a diamond every 5th
+  dash. No collision.
+- **Stop bar** `SM_Field_StopBar` / `_Clear` (377 each; red / green lamps) and `SM_Field_StopBar_SignLamps` (48, the
+  warning sign's 3 corner lamps, to blink). Pivot = the taxiway centreline at the bar, traffic from -X. All three in
+  LAMPS. No collision.
+- **Edge post** `SM_Field_EdgePost` / `_Down` (43 each): pivot = the base; swap to `_Down` when the ship runs it over.
+  No collision.
+- **Landing gear** (Review 1 M3; retracts, the coordinator's call). No collision (physics-netcode owns the wheels).
+  Pivots at the top hinge, in the hull's HF frame (UE cm, the SM_ShipExt_Hull pivot): `SM_ShipExt_GearNose` (240 tris)
+  at (1900, 0, -58), 1.5 m aft of the nose cone's base; `SM_ShipExt_GearMain` (276) at (900, -195, -38) for port and
+  mirrored (scale Y -1) at (900, 195, -38) for starboard, about 1 m aft of a centre of mass near X 1000 (physics-netcode
+  to confirm). Tyre bottoms exactly 200 below the belly (HF -220). Sockets: nose `Axle_L` (0, -20, -127) and `Axle_R`
+  (0, 20, -127); main `Axle_Fwd` (60, 0, -137) and `Axle_Aft` (-60, 0, -137): the mains carry their two wheels in
+  tandem on a bogie, because side-by-side twins would stand on edge when folded and poke up into the hull. Wheels spin
+  about local Y. `SM_ShipExt_GearWheel` (116): 0.90 m across, 0.25 wide; the nose wheels use it scaled (0.778, 1,
+  0.778). `SM_ShipExt_GearWheel_Whitewall` (164): the joke, a hair smaller with a Hull Cream ring on each sidewall, on
+  the port main's `Axle_Aft`. Retract: each leg turns 90 degrees about its hinge's X axis, the wheel end toward the
+  centreline (the nose leg to starboard): the wheels lie flat under the belly, the doors close under or beside them.
+  `gear_check()` prints the clearances: stowed, the highest point is HF -23 (3 cm under the hull); down, the mount
+  blocks stop 1 cm short of the belly.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

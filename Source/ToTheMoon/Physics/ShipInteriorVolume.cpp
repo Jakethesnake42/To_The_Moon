@@ -175,6 +175,9 @@ namespace ShipInteriorVolumeLocal
 	 *  end pinned it across the hold for the rest of the burst (canoeslide, 120 Hz). */
 	constexpr double ShipVolumeJettisonYieldClearCm = 20.0;
 	constexpr float ShipVolumeJettisonYieldTurnDeg = 12.f;
+	/** It waits at most this long (s, in all) for each long body, then goes on its own plan: a long body that is stuck,
+	 *  or was grabbed mid-turn, would otherwise hold it aboard until the burst ends (reviewer-qa, 14d). */
+	constexpr float ShipVolumeJettisonYieldMaxSeconds = 1.f;
 	/** Jettison, no way out: planned again this often (s), within ShipVolumeJettisonMaxPlans. */
 	constexpr double ShipVolumeJettisonNoPathRetrySeconds = 0.3;
 	/** Jettison manoeuvre search (a long body with no way out at one heading: the canoe across the doorway's mouth, 14d
@@ -1627,7 +1630,7 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 	const UPrimitiveComponent* YieldTo = nullptr;
 	FVector YieldAway = FVector::ZeroVector;
 	double YieldGap = 0.0;
-	if (Inside > 0.0)
+	if (Inside > 0.0 && Path)
 	{
 		for (const TPair<TWeakObjectPtr<UPrimitiveComponent>, FJettisonPath>& Entry : JettisonPaths)
 		{
@@ -1636,6 +1639,11 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 			if (!Other || Other == Body || OtherPath.bNoPath || OtherPath.Points.Num() < 2 || OtherPath.PointYaws.Num() != OtherPath.Points.Num())
 			{
 				continue;
+			}
+			const float* Waited = Path->YieldWaited.Find(TWeakObjectPtr<const UPrimitiveComponent>(Other));
+			if (Waited && *Waited >= ShipVolumeJettisonYieldMaxSeconds)
+			{
+				continue;	// waited its turn for this one already
 			}
 			const FVector OtherCentre = Other->GetCenterOfMass();
 			const double OtherInside = FVector::DotProduct(Doorway - OtherCentre, Out2D);
@@ -1659,7 +1667,24 @@ void AShipInteriorVolume::SteerJettison(UPrimitiveComponent* Body, const FVector
 			}
 		}
 	}
-	if (YieldTo && Path)
+	if (YieldTo)
+	{
+		float& Waited = Path->YieldWaited.FindOrAdd(TWeakObjectPtr<const UPrimitiveComponent>(YieldTo));
+		Waited += Path->LastYieldAt >= 0.0 ? static_cast<float>(FMath::Clamp(Now - Path->LastYieldAt, 0.0, 0.1)) : 0.f;
+		Path->LastYieldAt = Now;
+		if (Waited >= ShipVolumeJettisonYieldMaxSeconds)
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Jettison: %s waited %.1f s for %s to turn, goes on its own plan"), *GetNameSafe(Body->GetOwner()),
+				Waited, *GetNameSafe(YieldTo->GetOwner()));
+			YieldTo = nullptr;
+			Path->LastYieldAt = -1.0;
+		}
+	}
+	else if (Path)
+	{
+		Path->LastYieldAt = -1.0;
+	}
+	if (YieldTo)
 	{
 		Path->SlowSince = -1.0;	// waiting is not stuck
 		UE_LOG(LogCargoPhysics, VeryVerbose, TEXT("[Ship] Jettison: %s waits %.0f cm inside %s's turning circle"), *GetNameSafe(Body->GetOwner()), -YieldGap,

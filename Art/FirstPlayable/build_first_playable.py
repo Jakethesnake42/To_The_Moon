@@ -64,6 +64,14 @@ SW = [
                                             # read p90 223-245 lit in flight; target sunlit 150-215 grey)
     ('RockShadow', '3B332C', 0.8, 0, 0),    # 25: the rocks' craters, clefts and pocks (round 2: was 413830, first 54493F)
     ('ScopeAmber_Glow', 'FFA530', 0.5, 0, 1),  # 26: radar scope phosphor (M_RadarScope reads its hex; never a mesh lamp)
+    ('SignalBlue_Lamp', '3A86FF', 0.5, 0, 1),  # 27: held for the CREW OUT lens (ArtStyle); no mesh uses it yet. Written
+                                               # now only so 28-30 land on their ArtStyle indices; retune if that test asks
+    ('Tarmac', '2F323B', 0.8, 0, 0),           # 28: Earth launch E2, runways, taxiways, the apron (matte band, Review 1 M1).
+                                               # Was 5B6170: read 202-212 grey from the pilot seat in game (target
+                                               # 95-130); 2F323B is 0.27x its linear albedo, same hue (Review 2 follow-up)
+    ('Fir', '3E6B48', 0.8, 0, 0),              # 29: fir trees
+    ('Canopy', '5C8F4E', 0.8, 0, 0),           # 30: lollipop trees, the hills
+    ('Grass', '7FB069', 0.8, 0, 0),            # 31: the field's grass (Launch base ground; E2 Review 1 flag a)
 ]
 # APPEND ONLY: every mesh's UVs point at a cell index, so never reorder or remove a swatch.
 IDX = {s[0]: i for i, s in enumerate(SW)}
@@ -4549,6 +4557,11 @@ stage14c_meshes()
 STAGE14D_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_stage14d.py')
 exec(compile(open(STAGE14D_PY, encoding='utf-8').read(), STAGE14D_PY, 'exec'))
 stage14d_meshes()
+# ================================================================ 25. EARTH LAUNCH E2 (Gibby Field): Art/FirstPlayable/build_earthfield.py
+EARTHFIELD_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_earthfield.py')
+if os.path.isfile(EARTHFIELD_PY):
+    exec(compile(open(EARTHFIELD_PY, encoding='utf-8').read(), EARTHFIELD_PY, 'exec'))
+    earthfield_meshes()
 
 SECTION = 'Kit'
 
@@ -4575,6 +4588,8 @@ stage8_post_build()                             # stage 8: tris against the brie
 stage9_post_build()                             # stage 9: tris against the brief, labels, sockets, the lever's travel, the book on its hook
 stage14c_post_build()                           # mixed runs 14c: the freight label's tris, lines and bounds
 stage14d_post_build()                           # mixed runs 14d: oversize items and tag: tris, bounds, sockets, dents
+if 'earthfield_post_build' in globals():
+    earthfield_post_build()                     # Earth launch E2: tris, bounds, sockets (UE), the ship's extents
 
 # ================================================================ preview layouts
 
@@ -5739,6 +5754,8 @@ stage8_previews()                               # stage 8: the board, punch, pas
 stage9_previews()                               # stage 9: bulkhead A with the lever panel, the panel states, the book, the stowaway's beats (render-hidden)
 stage14c_previews()                             # mixed runs 14c: C-03 with its freight labels, the silhouette pair (render-hidden)
 stage14d_previews()                             # mixed runs 14d: the oversize items intact / damaged, tags, a hold stand-in (render-hidden)
+if 'earthfield_previews' in globals():
+    earthfield_previews()                       # Earth launch E2: Gibby Field assembled at X -20 km (render-hidden)
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6342,6 +6359,8 @@ if not ONLY or ONLY == 'Stage14c':
     stage14c_renders()                      # mixed runs 14c: 48_Stage14c
 if not ONLY or ONLY == 'Stage14d':
     stage14d_renders()                      # mixed runs 14d: 49_Stage14d_Items, 49_Stage14d_Tag
+if (not ONLY or ONLY == 'EarthField') and 'earthfield_renders' in globals():
+    earthfield_renders()                    # Earth launch E2: 50_EarthField_Assets, 50_EarthField_Layout
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

@@ -6,6 +6,32 @@
 #include "LaunchSequenceTypes.generated.h"
 
 /**
+ *  Where the Launch is (Docs/EarthLaunch_Plan.md, "The mission at a glance"). The director keeps one Launch phase; this
+ *  replicated value says which part of it the ship is in. Set by the launch sequence on the server (E1: Taxi at
+ *  off-block, Ascent at the takeoff) and, from E3, by the nav state through ULaunchSequenceComponent::SetLaunchStep.
+ */
+UENUM(BlueprintType)
+enum class ELaunchStep : uint8
+{
+	/** At the gate: no off-block yet this mission. */
+	None,
+	/** Off-block done: the gate is closed and the ship taxis (Ground exterior). */
+	Taxi,
+	/** E3: stopped at the red bar, waiting for Gibby Ground. */
+	HoldShort,
+	/** E3: cleared, rolling onto the runway centreline. */
+	LineUp,
+	/** E4: full throttle down the runway. */
+	TakeoffRoll,
+	/** E4: nose up, the field drops away. */
+	Climb,
+	/** E5: the cloud white-out. */
+	Punch,
+	/** Taken off: the exterior is space (E1: the old Launch shake runs from here). Stays until MissionStart. */
+	Ascent
+};
+
+/**
  *  The fees the launch sequence charges for skipped checks (Docs/PreflightChecks_Plan.md, Decision 6 and "Economy
  *  hooks"). Numbers from economy-designer: Docs/Economy.md, Data/Milestone3_Economy.csv. Lives on UMissionTemplate
  *  (ConsequenceFees), so a designer changes them on the run type's template asset; without a template the defaults
@@ -47,7 +73,8 @@ struct FPreflightConsequenceFees
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
 	int32 DoorPoppedFee = 300;
 
-	/** Per player left outside the ship at lift-off: "Ground crew shuttle: <name>". */
+	/** Per player left outside the ship at off-block (Earth launch E1): "Baggage tug ride: <name>". The depot crew's
+	 *  shuttle at departure (Refuel) charges it too, as "Depot crew shuttle: <name>". */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fees", meta = (ClampMin = "0"))
 	int32 GroundCrewShuttleFee = 200;
 

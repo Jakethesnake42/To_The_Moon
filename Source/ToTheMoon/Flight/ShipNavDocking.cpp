@@ -246,6 +246,11 @@ bool UShipNavComponent::IsAutoForcedNow() const
 	{
 		return false;
 	}
+	// Earth launch E1: the pilot may drive the taxi (AUTO takes it back for good at the taxi backstop)
+	if (Sim.Mode == EShipNavMode::Taxi)
+	{
+		return TaxiStats.bBackstop;
+	}
 	return !(Sim.Mode == EShipNavMode::Docking && (Sim.DockPhase == EShipDockPhase::Approach || Sim.DockPhase == EShipDockPhase::None));
 }
 

@@ -90,3 +90,177 @@ light-value shape. **No plants.** **No Signal Blue** inside the dome (nothing th
 
 **Pass tests:** from GATE 1 the pylon is the first thing the eye lands on, Earth the second; the dome's ribs read as a
 grid against space in the grey copy; the DOCK camera target reads against the backboard at 35 m and 3 m.
+
+## Review 1: E2 Gibby Field, renders 50_EarthField_Assets and 50_EarthField_Layout (art-director, 20 Dec 2026)
+
+**Verdict: pass with three must-fixes (M1 to M3).** The field is right in one look: a sunny Googie airfield, Signal
+Blue line and diamonds, boomerang terminal, saucer tower, starburst pylon, two tree shapes, faceted hills.
+
+The grey pass test:
+
+| Shape | Grey value | Verdict |
+| --- | --- | --- |
+| Ship | 255 | Pass: the brightest big shape |
+| Tarmac | about 123 | Pass: the dark ground |
+| Trees | about 117 | Pass: mid |
+| Hills | about 142 | Pass: mid |
+| Sky | about 207 | Light |
+| Grass | about 192 | Light, close to the sky |
+
+The grass is accepted: the hill band and the tree line separate ground from sky at every eye height, and the bright
+grass is the "first day of school" mood. The blue line and diamonds read in colour from the pilot's eye. In grey they
+are a light dash on the dark tarmac, which is also fine.
+
+### The flags
+
+- **(a) Grass: add a palette cell.** Append **31 `Grass` `#7FB069`**, roughness 0.8, not metallic (owner:
+  pipeline-artist; added to ArtStyle). It is already the Launch base ground colour in ArtStyle. A separate ground
+  material would be a second material to keep for one flat colour, so the kit's one-material rule wins.
+- **(b) Landing gear: needed.** See the "Landing gear" addition below.
+- **(c) Cell 27 held as a placeholder: OK.** Cells are appended, never reordered, so 28 to 30 need 27 to exist. It
+  stays `SignalBlue_Lamp`, and **no mesh may use it** until the CREW OUT lens fails its lamp test.
+- **(d) The "Clear" lamps read cyan: the cell is right; the render is wrong.** `GoGreen_Lamp` is the kit's only lit-go
+  cell.
+  - The preview clips: the clear lamps sample (84, 255, 255) and the red lamps (255, 147, 177), pink, the same clip as
+    the stage 9 guard.
+  - In the game, `MI_Palette_Lamp` keeps hue (ArtStyle, "Emissive lamps keep their hue").
+  - Owner: editor-operator, after import. Check the stop bar in PIE at the hold-short line. The red lamps must read
+    red, not pink. The clear lamps must read green, and must not read as Signal Blue beside the taxi line. If they do,
+    report it; don't recolour them.
+- **(e) Edge post at 43 tris against a 40 budget: OK.**
+
+### Must-fix (pipeline-artist, before import)
+
+- **M1. Roughness bands.** In `Palette.csv`, `Tarmac`, `Fir` and `Canopy` are 0.9. "Matte" is the 0.8 band, so set all
+  three to 0.8 (and `Grass` too).
+- **M2. The fuel truck's rear lamp bar is Hi-Vis.** The yellow bar across the top of the tank's rear face says "grab
+  here" on a truck nobody grabs there. Make it `ShuttleOrange_Glow` (a marker lamp, steady) or `ChromeTrim`.
+  - The Hi-Vis valve handle by the hose coupling stays: that is where the hand goes.
+- **M3. Landing gear meshes,** as below.
+
+### Nits (only if cheap)
+
+- **N1.** The taxi line runs on up the runway past the line-up diamond. End it at the diamond; the runway centreline
+  takes over from there.
+- **N2.** The gate deck's Hi-Vis-and-Ink stripe on the apron-side edge is only right if that is where the ship's door
+  ramp lands (moving machinery). If it is not, drop it.
+- **N3.** No fog in the preview, so the far hills are as saturated as the near ones. The lighting rig's height fog
+  (editor-operator) fixes this; nothing to change in the meshes.
+
+### Addition: landing gear (M3)
+
+**Purpose:** the ship stands on the apron, taxis and rolls (the plan steers the nose wheel and spins the wheels). The
+belly sits about 2.0 m above the apron.
+
+**Look:** a 1960s airliner's gear, sturdy and simple:
+- chrome oleo legs;
+- Ink tyres with chunky tread facets;
+- Hull Cream hubs;
+- Panel Slate gear doors hanging open beside each leg.
+
+| Mesh | Build | Tris |
+| --- | --- | --- |
+| `SM_ShipExt_GearNose` | One leg: a `ChromeTrim` oleo (r 0.07, a thicker r 0.10 upper sleeve), an `Ink` scissor link, a fork for twin wheels, two `PanelSlate` doors 0.9 x 0.4. Under the cockpit, 1.5 m aft of the nose cone's base | 350 |
+| `SM_ShipExt_GearMain` (used mirrored) | The nose leg's parts, sturdier (oleo r 0.10, sleeve r 0.14), a short axle beam for twin wheels, one door 1.2 x 0.6. At Y +-2.0 (inside the thruster pods at +-3.1, so they never clash), about 1 m aft of the ship's centre of mass (physics-netcode confirms), so it sits nose-light and can't tip onto the tail | 400 |
+| `SM_ShipExt_GearWheel` | A 12-sided tyre, 0.70 m diameter on the nose and 0.90 m on the mains (one mesh, scaled), 0.25 wide; an `Ink` tyre and a `HullCream` hub disc with an `Ink` hub nut | 120 |
+
+- **Pivots and sockets:**
+  - Each leg's pivot is at its top hinge, so it can fold aft later.
+  - Sockets `Axle_L` and `Axle_R` on each leg for the wheels, which spin about local Y.
+  - The tyre bottoms sit exactly 2.0 m below the belly (read the belly Z from `SM_ShipExt_Hull`).
+- **Collision:** none on the meshes; physics-netcode owns the wheel physics.
+- **The joke (Should):** the left main's outer tyre is a mismatched whitewall car tyre: a `HullCream` ring on the
+  sidewall, a hair smaller. It is cut-corner maintenance in palette, and visible from the gate deck.
+- **Avoid:**
+  - Hi-Vis (nothing here is grabbed);
+  - hazard stripes on the legs;
+  - greebles (pipes, actuators);
+  - more than two wheels per leg.
+- **Silhouette test:** from the gate deck, the ship reads as standing on three legs, with the nose leg plainly forward.
+- **Open question for game-designer, not art:** do the gear retract after takeoff? The hinge pivots allow it, and the
+  meshes don't decide it.
+
+## Review 2 (in game): `Saved/Shots/EarthE1/` (art-director, 20 Dec 2026)
+
+**Verdict: the field passes. There is one must-fix, the cockpit exposure.** The editor overview is the concept come true:
+the orange boomerang roof, the starburst pylon, the two tree shapes, faceted hills fading pale in the fog, and the
+Signal Blue line and diamond on dark tarmac.
+
+### What passes
+
+- **Stop bars (`e2_editor_stopbars`):** the lamps read true red and true green in game, not the preview's pink and cyan.
+  The triangle signs read. **Flag (d) is closed.**
+- **Landing gear (`e2_editor_gear`):** chrome legs, black tyres, cream hubs, twin wheels. The ship plainly stands on its
+  legs. The speckle in that shot is editor lighting, not the art.
+- **Gate deck (`e1_E_gate_deck`, `_deck2`):** the ship, the canopy, the tower and the trees all read. The exposure is
+  right here, because the meter sees the sunlit field.
+- **Grass as a flattened `Hill_04` over an invisible collision cube: accepted for now.** Flat facets are the rule for
+  natural ground, and the faint big facet patches read as gentle terrain. The cube is physics, not art (physics-netcode:
+  the gear rolls on the cube, not on the mesh).
+  - Later (nit, pipeline-artist): find why the lit swatch rendered dark (likely the UVs miss cell 31, or the wrong
+    material instance) and make a proper `SM_Field_Ground` on `Grass`.
+
+### Must-fix
+
+**M1. The cockpit view is blown out (editor-operator; gameplay-coder only if a code hook is needed).**
+
+Through the windshield, the tarmac samples **227** grey. Its target is 95 to 130 (as from the deck), so the view is
+about 2 EV hot. The cause is as you thought: auto exposure meters the dark cockpit (the space setting, about EV100 -4)
+and opens up.
+
+- **The sun is not the fix.** Auto exposure renormalises any sun intensity, so the ratio between the cabin and the field
+  stays the same.
+- **The fix is a fixed exposure while the ship is on the ground:**
+  1. **Measure:** on the gate deck, looking at the ship and the field, run `ShowFlag.VisualizeHDR 1` and read "Average
+     Scene EV100". Call it **E**.
+  2. **Add an unbound post-process volume, `PPV_FieldExposure`, at Priority 10,** above `FD_CockpitExposure` and the
+     cabin volumes. Exposure settings:
+     - Metering Mode: Auto Exposure Histogram;
+     - **Min EV100 = Max EV100 = E - 0.5** (in UE, a lower EV100 is a brighter picture; the 0.5 lifts the dim
+       console a little);
+     - Exposure Compensation 0;
+     - Speed Up 3, Speed Down 1.
+     Leave every other post-process setting off in this volume.
+  3. **Blend Weight:**
+     - 1 from MissionStart through taxi, takeoff and rotate;
+     - ramp it to 0 over the cloud punch, where the white-out hides the change;
+     - 0 in space, so the cabin's own exposure is untouched for the flight.
+     If nothing drives Blend Weight by flight phase yet, that one hook is gameplay-coder's. Until then, editor-operator
+     can test with the weight fixed at 1.
+- **Check after (cockpit view, seated and standing):**
+
+  | Surface | Target grey |
+  | --- | --- |
+  | Tarmac | 95 to 130 |
+  | Grass | 150 to 200 |
+  | Sky | 190 to 220, never 255 |
+  | Hull Cream on the wing | 215 to 240 |
+  | Blue line | Reads as blue, not white |
+
+  - The console may read darker than in space; that's fine while every dial face and the HULL STATUS letters still read.
+  - The lamps keep their hue at any EV (`MI_Palette_Lamp` exposure compensation), so no retune.
+- **If the glass still reads milky** at the right EV, hide `M_Windshield_Glass` for one shot. If the view clears, the
+  glass's sheen is too strong on Earth, and that becomes a pipeline-artist ticket.
+
+### Not must-fix
+
+- **The Hull Status Board in the taxi view: OK for now, no layout change.**
+  - The shots are from a standing camera at the centre post. The board hangs there by design (ShipLayout_Plan section 2:
+    readable from both seats and the door).
+  - From that spot it covers the upper glass, the far horizon, but the ground ahead and the blue line show below it.
+  - The rule that counts is the seat sightline rule: never hide the middle 60 cm of the pilot's pane.
+  - editor-operator: take one shot from the pilot seat, looking level, after M1. If the board's lower edge cuts into the
+    middle of the pilot's pane, raise the board 10 cm (or tilt it 10 degrees further down). Otherwise leave it.
+- **Nit, gate deck shade:** the Station Panel deck under the canopy reads cold blue (about 101, 137, 157). If it is
+  cheap, set the sky light intensity to 0.8 so the shade stays a warm grey. Editor-operator, lighting rig only.
+- **Nit:** in shot, the chrome pylon reflects the grass and reads dark green. That's fine for chrome; no change.
+
+**Update (20 Dec 2026): M1 also needed a swatch change.** With the fixed exposure in place, the cockpit view still read
+the tarmac at 202-212 grey. pipeline-artist darkened cell 28 `Tarmac` from `#5B6170` to `#2F323B` (503e70f; grey 50,
+between Ink and Panel Slate), and ArtStyle is updated to match. editor-operator measures both views against the targets
+above: tarmac 95-130 from the cockpit, and from the gate deck still clearly lighter than the Ink tyres and darker than
+the grass. If the deck reads too dark, the fallback is `#414550` (grey 69).
+
+**Re-shoot after M1:** `cockpit_taxi`, `hold_short` and `lined_up`, from the pilot seat and standing, plus the
+VisualizeHDR shot that gives E.
+

@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Flight/TaxiRoute.h"
 #include "ShipExteriorRoot.generated.h"
 
 class USceneComponent;
@@ -27,6 +28,12 @@ class UShipNavComponent;
  *     (so it stays inside the starfield sphere). Shown only in the docking approach and turnaround.
  *  F7: the destination and the gate are placed where they stand when the ship is docked TAIL-FIRST (DestinationDockedYawDeg
  *  180: SM_Depot_Berth at the ship exterior transform). During the back-in the destination is always drawn full size.
+ *   - Ground (Earth launch E1, tag ShipExterior_Ground, or GroundActors): the airfield (tarmac, the taxi line, the stop
+ *     bar, trees, the gate deck). Placed where it stands with the ship parked at the gate; drawn by the inverse of the
+ *     nav's 2D ground pose (GroundX/Y/HeadingDeg) about GroundContactPointCm (the mains on the apron). At rest (pose 0)
+ *     nothing moves, so the gate deck can be walkable at the gate. Visibility and collision are ULaunchSequenceComponent's
+ *     exterior switch (HomeDock: shown, collision on; Ground: shown, no collision; Space/Depot: hidden): this root only
+ *     moves them. The taxi line comes from an ATaxiRoute in the level, else FShipTaxiRoute::MakeDefault().
  *  Layer actors keep their other tags: the launch sequence still hides ShipExterior_Space actors on the pad and at the
  *  depot. Moved actors must have no collision (they are scenery) and Movable mobility (set at BeginPlay if not).
  *  Not replicated: each machine computes the same transforms from the same replicated state.
@@ -53,6 +60,39 @@ public:
 	static const FName NearTag;
 	static const FName DestinationTag;
 	static const FName GateTag;
+	static const FName GroundTag;
+
+	// ---- Earth launch E1: the ground layer (any side) ----
+
+	/** The taxi line in the field frame (from the level's ATaxiRoute, else the default E2 layout). Built once. */
+	const FShipTaxiRoute& GetTaxiRoute() const;
+
+	/** The level has an airfield: ground layer actors or an ATaxiRoute. The nav only taxis then. */
+	bool HasGroundField() const { return GroundLayer.Num() > 0 || bHasRouteActor; }
+
+	int32 GetGroundLayerCount() const { return GroundLayer.Num(); }
+
+	/** Where the mains touch the apron with the ship parked at the gate, in the pivot's frame (cm). */
+	FVector GetGroundContactPointCm() const { return GroundContactPointCm; }
+
+	/** The ground layer's move (pivot frame -> pivot frame) for a ground pose (m, m, deg): the field turned and slid the
+	 *  other way about the contact point. Identity at the gate. */
+	FTransform ComputeGroundLayerTransform(float GroundXM, float GroundYM, float GroundHeadingDeg) const;
+
+	/** The last ground layer move applied this frame (for the tests and the debug draw). */
+	const FTransform& GetAppliedGroundLayerTransform() const { return LastGround; }
+
+	/** A field point (m, field frame; Z cm above the apron) in world space with the ship at the gate (rest), and back. */
+	FVector FieldToRestWorld(const FVector2D& FieldM, float HeightCm = 0.0f) const;
+	FVector2D RestWorldToField(const FVector& World) const;
+
+	/**
+	 *  Debug and headless tests (not for shipped levels): spawns a gray-box airfield in the ground layer (grass, apron,
+	 *  taxiway A, runway 27, the taxi line dashes, the red stop bar, the tower and tree cubes; /Engine/BasicShapes cubes,
+	 *  no collision, tagged ShipExterior_Ground) laid out as the E2 art. Returns the number of actors (0 if there already is
+	 *  one, or the engine cube is missing).
+	 */
+	int32 SpawnGrayBoxField();
 
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -91,6 +131,19 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior")
 	TArray<TObjectPtr<AActor>> GateActors;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior|Ground")
+	TArray<TObjectPtr<AActor>> GroundActors;
+
+	/** Earth launch E1: where the main gear touches the apron with the ship parked at the gate, in this pivot's frame (cm).
+	 *  The ground pose turns the field about this point. Default: the mains at HF X 9 m (E2 gear), the apron 2.2 m under
+	 *  the hold floor (GD_H), with the pivot at its default HF (15, 0, 1.85) m: (-600, 0, -405). Move the pivot, change it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior|Ground")
+	FVector GroundContactPointCm = FVector(-600.0, 0.0, -405.0);
+
+	/** The taxi line (optional; else the first ATaxiRoute in the level, else the default E2 line). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior|Ground")
+	TObjectPtr<ATaxiRoute> TaxiRouteActor;
+
 	/** F7: the ship's yaw (deg, route frame) when docked; the destination and gate actors are placed for it. 180 = the ship
 	 *  backs in tail-first (the F7 berth). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior")
@@ -113,13 +166,23 @@ private:
 	};
 
 	void GatherLayers();
-	void AddToLayer(TArray<FExteriorLayerActor>& Layer, AActor* Actor, const TCHAR* LayerName, TSet<AActor*>& Seen);
+	void AddToLayer(TArray<FExteriorLayerActor>& Layer, AActor* Actor, const TCHAR* LayerName, TSet<AActor*>& Seen, bool bWarnCollision = true);
 	void ApplyLayer(const TArray<FExteriorLayerActor>& Layer, const FTransform& LayerTransform) const;
 
 	TArray<FExteriorLayerActor> FarLayer;
 	TArray<FExteriorLayerActor> NearLayer;
 	TArray<FExteriorLayerActor> DestinationLayer;
 	TArray<FExteriorLayerActor> GateLayer;
+	TArray<FExteriorLayerActor> GroundLayer;
+
+	/** Earth launch E1: the taxi line (built lazily from the level) and the ground layer's last move. */
+	void BuildTaxiRoute() const;
+	void DrawGroundDebug(const FTransform& LayerMove) const;
+	mutable FShipTaxiRoute TaxiRoute;
+	mutable bool bTaxiRouteBuilt = false;
+	mutable bool bHasRouteActor = false;
+	bool bGrayBoxSpawned = false;
+	FTransform LastGround;
 
 	/** F7: draws the gate layer (each actor on its own) and shows or hides it. */
 	void ApplyGateLayer(const FTransform& DockedFrame, bool bShow);

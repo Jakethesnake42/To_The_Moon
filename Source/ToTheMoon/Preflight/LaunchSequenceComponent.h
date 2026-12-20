@@ -21,13 +21,23 @@ struct FLaunchSequenceNetState
 {
 	GENERATED_BODY()
 
-	/** The ship has left the dock this mission (once per mission, cleared by MissionStart). */
+	/** The ship has left the dock this mission (once per mission, cleared by MissionStart). Since Earth launch E1 this is
+	 *  off-block (the start of Launch: the gate closes), not the moment the ship leaves the ground (bTookOff). */
 	UPROPERTY()
 	bool bLiftedOff = false;
 
+	/** Earth launch E1: the ship has left the ground this mission (the nav reached Ascent; exterior Space from here). */
+	UPROPERTY()
+	bool bTookOff = false;
+
+	/** Earth launch: which part of the Launch the ship is in (None until off-block, Ascent from the takeoff). */
+	UPROPERTY()
+	ELaunchStep LaunchStep = ELaunchStep::None;
+
 	/**
-	 *  What is outside the cargo door (stage 4: three states). HomeDock until lift-off; Space from lift-off until the
-	 *  ship docks (starfield, pawn wall on, lost overboard checked); Depot once docked (depot berth, no pawn wall).
+	 *  What is outside the cargo door. HomeDock until off-block; Ground from off-block to the takeoff (the field, no
+	 *  collision, pawn wall on, lost overboard checked); Space from the takeoff until the ship docks (starfield, pawn wall
+	 *  on, lost overboard checked); Depot once docked (depot berth, no pawn wall).
 	 *  The home dock stays hidden from lift-off until the next MissionStart.
 	 */
 	UPROPERTY()
@@ -45,7 +55,7 @@ struct FLaunchSequenceNetState
 	UPROPERTY()
 	double LaunchStartServerTime = 0.0;
 
-	/** Length of this Launch (s). 0 if lift-off skipped the Launch phase (debug jump). */
+	/** Length of this Launch's shake (s), from the takeoff. 0 if the takeoff skipped the Launch phase (debug jump). */
 	UPROPERTY()
 	float LaunchSeconds = 0.0f;
 };
@@ -55,10 +65,14 @@ struct FLaunchSequenceNetState
  *  AToTheMoonGameState next to the mission director, the cargo manifest and the checklist.
  *
  *  Server:
- *   - Lift-off: the first time a mission enters a flight phase (Launch; or TicketCheck/Cruise/In-flight Events by a
- *     debug jump). In order: checklist snapshot (if not taken), fuel hose rip, ground crew sweep (cargo items outside
- *     the ship are taken away), ground crew shuttle (players outside are moved to the CrewQuarters point, one fee
- *     each), gyro, door, straps and cart consequences armed, then (Launch only) the shake and the Launch timer.
+ *   - Lift-off, which is off-block since Earth launch E1 (Docs/EarthLaunch_Plan.md, "Off-block"): the first time a
+ *     mission enters a flight phase (Launch; or TicketCheck/Cruise/In-flight Events by a debug jump). In order:
+ *     checklist snapshot (if not taken), fuel hose rip, ground crew sweep (cargo items outside the ship are taken
+ *     away), the baggage tug (players outside are moved to the CrewQuarters point, one fee each), the loose crates'
+ *     start points (CARGO STRAPS), the rear door shuts by itself (not latched), exterior Ground, step Taxi.
+ *   - Takeoff: when the server nav first reaches Ascent (or Flight, Docking, Docked; at once without a nav state, with
+ *     LaunchNow, or by a debug jump out of Launch). Gyro, door and cart consequences armed, then (Launch only) the shake
+ *     and the Launch timer; exterior Space, step Ascent. Polled by the flight check (4 Hz) while on the ground.
  *   - The Launch timer ends Launch with AdvancePhase. Leaving Launch by any route stops the shake and counts the
  *     shifted crates (CARGO STRAPS).
  *   - Flight check (4 Hz while in flight): timed consequences (cart kick at T+2, cart sways in Cruise, the unlatched
@@ -91,6 +105,10 @@ public:
 	static const FName ExteriorDepotTag;
 	static const FName CrewQuartersTag;
 
+	/** Earth launch E1: the field (ShipExterior_Ground). The launch sequence shows/hides it and its collision; the exterior
+	 *  root (physics-netcode) only moves it. */
+	static const FName ExteriorGroundTag;
+
 	// ---- Any side ----
 
 	const FLaunchSequenceNetState& GetNetState() const { return NetState; }
@@ -100,6 +118,21 @@ public:
 
 	/** The exterior is space: pawn wall on, lost overboard checked. */
 	bool IsExteriorSpace() const { return NetState.Exterior == EShipExterior::Space; }
+
+	/** Earth launch E1: off-block until the takeoff (the field outside, no collision, pawn wall on). */
+	bool IsExteriorGround() const { return NetState.Exterior == EShipExterior::Ground; }
+
+	/** The doorway pawn wall is on: Ground or Space. */
+	bool HasPawnWall() const { return IsExteriorGround() || IsExteriorSpace(); }
+
+	/** Earth launch: left the ground this mission (until MissionStart). */
+	bool HasTakenOff() const { return NetState.bTookOff; }
+
+	/** Earth launch: which part of the Launch the ship is in (replicated). */
+	ELaunchStep GetLaunchStep() const { return NetState.LaunchStep; }
+
+	/** "None" / "Taxi" / ... / "Ascent". */
+	static FString GetLaunchStepName(ELaunchStep Step);
 	bool IsExteriorDepot() const { return NetState.Exterior == EShipExterior::Depot; }
 	bool IsLaunchRunning() const { return NetState.bLaunchRunning; }
 
@@ -143,6 +176,17 @@ public:
 	 *  Returns the names shuttled. Skipped (with a warning) without an AShipInteriorVolume.
 	 */
 	TArray<FString> ShuttleCrewAboardAtDepot(EMissionPhase FeePhase);
+
+	/**
+	 *  Server (the nav state from E3: hold short, line up, roll, climb, punch): records which part of the Launch the
+	 *  ship is in and replicates it. Never moves the step back past the takeoff (Ascent stays until MissionStart), and
+	 *  Ascent itself is only set by the takeoff. Why is for the log.
+	 */
+	void SetLaunchStep(ELaunchStep NewStep, const TCHAR* Why);
+
+	/** Server (LaunchNow, debug): the next off-block takes off at once (skips the taxi, as the old launch did). Cleared
+	 *  by the off-block, MissionStart, or bRequest false. */
+	void DebugSkipGroundOnNextOffBlock(bool bRequest) { bSkipGroundRequested = bRequest; }
 
 	/** Any side: is a player at WorldPoint inside the ship (the whole-ship volume)? bOutKnown false without one. */
 	static bool IsCrewPointInsideShip(const UObject* WorldContextObject, const FVector& WorldPoint, bool& bOutKnown);
@@ -211,11 +255,21 @@ private:
 	void DoDeferredLiftoff();
 	void Liftoff();
 
+	/** Earth launch E1: the ship leaves the ground (see the class comment). Why is for the log. */
+	void Takeoff(const TCHAR* Why);
+
+	/** Server, while on the ground after off-block: takes off once the nav has left the ground modes. */
+	void CheckForTakeoff();
+
+	/** Off-block: the rear door shuts by itself if it is open (never latched: the checks keep their teeth). */
+	void CloseRearDoorAtOffBlock();
+
 	/** Lift-off by a debug jump straight into Arrival or later: snapshot, ground crew sweep, no flight events (they
 	 *  settle quietly), docked at once. */
 	void LiftoffWithoutFlight(EMissionPhase Phase);
 
-	/** Server: the exterior the state asks for (HomeDock until lift-off, then Space until docked, then Depot). */
+	/** Server: the exterior the state asks for (HomeDock until off-block, Ground until the takeoff, Space until docked,
+	 *  then Depot). */
 	EShipExterior ComputeExterior() const;
 
 	/** First entry into Cruise / In-flight Events: schedules the door pop and the cart sways. */
@@ -308,6 +362,12 @@ private:
 	bool bDraftOn = false;
 	bool bLiftoffQueued = false;
 	bool bWarnedNoExteriorVolume = false;
+
+	/** LaunchNow: the next off-block takes off at once. */
+	bool bSkipGroundRequested = false;
+
+	/** The loose crates' start points were recorded at off-block: leaving Launch by any route counts the shifted ones. */
+	bool bStrapsMeasurePending = false;
 
 	/** Lift-off went into a flight phase (Launch, Cruise...), not straight into Arrival or later by a debug jump. */
 	bool bFlewThisMission = false;

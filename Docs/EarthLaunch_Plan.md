@@ -165,9 +165,10 @@ The pilot sits at the existing flight deck; no new controls. **[Claude, 18 Dec 2
   full speed is a hard manoeuvre: one `KickAllLoose` outward, like a full-yoke turn in flight.
 - **Who stands:** the seat belt sign is lit from Boarding to the end of Launch, as today. Passengers standing in the
   aisle stumble on hard braking and fall in fast turns (the existing reactions to motion impulses).
-- **AUTO taxi:** on by default when nobody sits in the pilot seat, as AUTO is in flight. It follows the line at 8 m/s,
+- **AUTO taxi:** on by default when nobody sits in the pilot seat, as AUTO is in flight. It follows the line at 6 m/s
+  (was 8; see the decision under E1),
   stops at the bar, waits for clearance, and lines up. It never mows the infield but it is slow, so a crew that leaves
-  it to AUTO spends about 15 s more. The pilot takes over by moving the yoke past 0.35, as in flight.
+  it to AUTO spends about 13 s more (77 s, against 64 s for a scripted pilot at full throttle). The pilot takes over by moving the yoke past 0.35, as in flight.
 
 ### Hold short and the clearance (the co-op beat)
 
@@ -324,12 +325,68 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   exterior state Ground; nav mode Taxi with the 2D ground pose (throttle, steering, brake), AUTO taxi along a spline;
   a gray-box field (tarmac boxes, the line, the bar, a few tree cubes) in both test levels. Off-block moves the lift-off
   bookkeeping. [physics-netcode: nav and layer; gameplay-coder: off-block, the launch key's new label; editor-operator]
+  **E1 gameplay code, as built (gameplay-coder, 20 Dec 2026).** All of it runs on the server in `ULaunchSequenceComponent`.
+  Clients see it through its replicated state: `bLiftedOff`, the new `bTookOff`, `LaunchStep` and `Exterior`.
+  - **Off-block** is the old lift-off, still at the start of Launch, in this order:
+    1. the checklist snapshot;
+    2. the hose rip;
+    3. the ground crew sweep (forfeits, loose cargo, bags);
+    4. crew outside ride the baggage tug to the crew quarters;
+    5. the loose crates' start points (STRAPS);
+    6. the rear door shuts by itself;
+    7. exterior **Ground** and step **Taxi**.
+
+    Passengers outside are left behind at off-block, because the passenger manifest follows `HasLiftedOff`.
+  - **Takeoff** happens when the server nav first reaches Ascent, Flight, Docking or Docked. The flight check polls for it at 4 Hz. It brings:
+    - the gyro rough ride;
+    - the door-open consequence (the unlatched pop still waits for Cruise);
+    - the cart kick at +2 s;
+    - the old shake and its Launch timer;
+    - exterior **Space** and step **Ascent**.
+
+    It also comes at once in three cases: there is no nav state; `LaunchNow` was used; a debug jump left Launch first.
+  - **[Claude, 20 Dec 2026] The Launch timer starts at the takeoff, not at off-block.** Started at off-block, it would end the phase mid-taxi.
+  - **[Claude, 20 Dec 2026] The straps start points are taken at off-block**, so the taxi turns count toward "Load shifted". They are still measured when Launch ends by any route.
+  - **[Claude, 20 Dec 2026] The door shuts at off-block but is never latched.** The Door check still bites: a shut but unlatched door pops 8 s into Cruise.
+  - **[Claude, 20 Dec 2026] The baggage tug reuses the ground crew shuttle fee** (`GroundCrewShuttleFee` on the template). The ledger line is "Baggage tug ride: <name>". There is no new data field. The fee is **200 per player**, the built value (economy a2493c7; the plan's 100 was the old placeholder). economy-designer can split it later.
+  - **[Claude, 20 Dec 2026] Exterior Ground.**
+    - Actors tagged `ShipExterior_Ground` are shown with collision at HomeDock, so the gate deck stays walkable.
+    - At Ground they are shown with no collision; at Space and Depot they are hidden.
+    - The tag is checked before `ShipExterior_Dock`. A gate deck tagged with both stays in view as the ship pulls away; dock-only actors (the bridge) vanish at off-block.
+    - The pawn wall is on at Ground and in Space.
+    - Lost overboard is checked at Ground ("lost on the runway"). The draft stays space-only.
+    - `Ground` is appended last in `EShipExterior`.
+  - **[Claude, 20 Dec 2026] `ELaunchStep`** (None, Taxi, HoldShort, LineUp, TakeoffRoll, Climb, Punch, Ascent) lives in `Preflight/LaunchSequenceTypes.h`. E1 sets only Taxi and Ascent. From E3 the nav calls `ULaunchSequenceComponent::SetLaunchStep(ELaunchStep, const TCHAR* Why)`, which never sets or passes Ascent.
+  - **Wording.** The launch key reads "Start engines" ("Start engines with N unsigned (3 s)"). In Launch, the Next step line says who is taxiing (you, a crew member, AUTO or nobody) until the takeoff, then "Hold on! Lift-off."
+  - **Open hook (closed by 57a69fc: `ServerSkipGround` exists) (physics-netcode):** `LaunchNow` takes off at once on the gameplay side, but the nav still taxis. Wanted: `UShipNavComponent::ServerSkipGround(const TCHAR* Why)` to jump Taxi to Ascent. The call site has a TODO in `ULaunchSequenceComponent::Liftoff`.
+  - **[Claude, 20 Dec 2026] AUTO taxi speed 6 m/s** (`FShipTaxiTuning::AutoSpeedMs`, was 8; Economy.md item 96). At 8 m/s AUTO's 67 s tied a human pilot, so flying the taxi earned nothing. At 6 m/s AUTO takes 77 s in the headless test; a scripted pilot at full throttle (15 m/s, with a hard stop on the way) takes 64 s. The economy sims already pass at 6.
+  - **[Claude, 20 Dec 2026] AUTO rejoin and the stray hold (physics-netcode, editor round fix).**
+    - AUTO more than `AutoRejoinCrossM` (6 m) off the line, or facing more than 60 deg off it, drives back at most `AutoRejoinSpeedMs` (4 m/s). It aims 40 m along the line past the nearest point ahead of the ship's furthest progress, turning round at full lock if she faces away. It never heads for a point behind that progress (10 m slack) or before the line's start. Before this, AUTO once followed the line's backward extension 223 m behind the gate and drove back through the terminal area.
+    - Nobody steering (AUTO off, the yoke centred and the lever at idle, or no pilot input) more than `StrayHoldCrossM` (30 m) off the line: the nose wheel centres and she brakes to a stop until someone touches the yoke or the lever. The panel says so.
+    - Taking the yoke from AUTO with a small sideways tap holds AUTO's nose wheel for up to 0.6 s, so the tap does not swing the nose. The hold lets go at once when the yoke centres or goes past 0.5 (deliberate steering). The AUTO button never holds.
+    - The taxi always ends: if AUTO, once the backstop has handed it the taxi for good, still has not lined up by the hard limit, the nav skips the rest of the ground (`ServerSkipGround`, logged as a warning). The hard limit's clock starts at the backstop and is sized for what AUTO still has to drive: (distance left along the line + 2 x distance off it + 60 m) / `AutoSpeedMs` x 1.5 + 60 s. That is 174 s from the gate, so a pilot who dawdles until the backstop is not cut off mid-field. AUTO's rejoin aim runs on past the line's end along the runway and stays at least 30 m from the mains, so it cannot circle it; AUTO may line up anywhere along the runway past the end.
+    - Lined up now counts anywhere from 3 m short of the line's end to 150 m past it (was 40), so AUTO back from a rejoin can straighten up on the runway.
+
+  **E1 playtest checklist (reviewer-qa, 20 Dec 2026; run after the editor round).**
+  - Solo: start engines with everything signed. The gate door shuts, the field stays, the ship taxis on AUTO to the red stop bar and the climb follows. Take the yoke at the start: you steer and brake; let go and press AUTO: it carries on. Leave the seat: AUTO takes over. Do nothing for two minutes: the backstop ends the taxi.
+  - Solo: `LaunchNow` from Boarding and from the checklist (no door fee with an armed unlatched door, no stuck taxi), `MissionNext` during the taxi, `ttm.Taxi skip`, `ttm.Taxi start` on a level with no Launch phase.
+  - 2 players: the client sits in the pilot seat and drives; both screens show the field turning the same way. The host stands on the ramp at "Start engines": the tug takes them aboard once and bills "Baggage tug ride". A third join (late) mid-taxi sees the field in the right place, hears no old shake, and is not stuck outside.
+  - Lag (`Net PktLag=100`, then 200 with loss): the field does not jump or snap at the moment the Taxi ends; the pilot's steering feels late but steady; the nose wheel and line readout on the client match the server within a ping.
+  - Break it: stand in the doorway or leave a crate in it when the engines start; throw cargo out of the door during the taxi (lost on the runway, one fee); disconnect the pilot mid-taxi (AUTO takes over); disconnect the host's partner at off-block; press the launch key twice and spam the AUTO button; unlatch the door and press `LaunchNow`; die or respawn during the taxi (spawn at the crew quarters, inside); drive off the line to the grass (the field has no grass rule until E3); brake to a stop short of the end and wait.
 - **E2. Gibby Field art.** The gate deck and canopy, the terminal, the tower, the fuel truck, trees (two meshes, instanced),
   hills, runway markings, the sunny rig preset. The departure board, bag drop and crates move onto the gate deck.
   [art-director brief exists: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`; pipeline-artist; editor-operator]
+  **E2 art built offline (20 Dec 2026):** 21 field meshes plus landing gear (`build_earthfield.py`, FBX in
+  `Art/FirstPlayable/FBX/`, renders `50_*` and `51_*`), passed art-director Review 1 with its fixes; not imported yet.
+  **[Claude, 20 Dec 2026] The gear retracts after takeoff:** each leg folds 90 degrees about its top hinge (mains
+  inward, nose to starboard) in the Climb, with a felt clunk; it drops again before landing on Earth if that ever
+  exists. The apron-to-hold-floor height is 2.2 m (`GD_H`); E1's ground layer must match it.
 - **E3. Taxi gameplay.** The line offset on the course ball, grass and fees, edge posts, the hold-short bar and Gibby
   Ground's clearance, the incursion, felt motion on the ground (pushes, seam ticks, turn kicks), passengers reacting.
   [physics-netcode: felt motion; gameplay-coder: clearance, fees, lamps, PA lines; economy-designer: fees]
+  **Fee numbers for the E3 build (economy, 20 Dec 2026; rows in `Data/Milestone3_Economy.csv`):** `MowedInfieldFee` 50
+  once, `RunwayFurnitureFeePerPost` 40 with `RunwayFurnitureMaxPosts` 3, `RunwayIncursionFee` 150 once; category Other.
+  Not built yet.
 - **E4. Takeoff roll, rotate and climb.** Nav modes TakeoffRoll and Climb, the roll push (the old Launch push moved
   here), rotate, late rotate, the floor tilt, the climb band, altitude driving the Ground root, consequences re-timed.
   [physics-netcode; gameplay-coder for the consequence timing]
@@ -349,6 +406,20 @@ New fees (all PLACEHOLDER, small and silly; none should beat a pre-flight conseq
 "Baggage tug ride" (crew outside at off-block) 100, "Mowed the infield" 50 once, "Runway furniture" 40 per post capped at
 3, "Runway incursion" 200 once. No new pay. Check the longer Launch against Boarding and Pre-flight timers and the
 dock-slot pacing, and whether "By the book" should also need a clean taxi (my call: no, keep it about the checklist).
+
+**Done [economy, 20 Dec 2026]** (`Docs/Economy.md`, "Earth launch: the taxi fees and the longer launch"; rows in
+`Data/Milestone3_Economy.csv`):
+- **Fees:** `MowedInfieldFee` 50 once, `RunwayFurnitureFeePerPost` 40 with `RunwayFurnitureMaxPosts` 3, and
+  `RunwayIncursionFee` **150** once (not 200, so every taxi fee stays under the cheapest consequence, 200). Category
+  Other. The worst possible taxi (320) is under the hose rip (400).
+- **Baggage tug ride:** `GroundCrewShuttleFee` stays **200 per player**. That is the built value; 100 was the old
+  placeholder.
+- **Timing:** a run gets about 1.9 min longer (68 s AUTO taxi plus hold, line-up, roll, climb and punch). No timer
+  spans the taxi, so Boarding, Pre-flight, the dock clock and the leg's lateness do not move. Pay a minute drops for
+  every run type alike, and M2 holds (clean pair: mixed 200, cargo 179, passenger 147).
+- **"By the book":** no clean-taxi condition. AUTO always taxis clean, so a condition would pay crews to stop flying.
+- **Sims:** racing the taxi (flat out, jumping the clearance) loses 249 a run and 9 a minute (new rule M16). AUTO ties a
+  pilot (about 4 s slower, no fees). Every sim passes.
 
 ## Open questions for Jake (defaults chosen; change any)
 

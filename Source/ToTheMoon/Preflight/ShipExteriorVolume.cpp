@@ -63,7 +63,7 @@ void AShipExteriorVolume::BeginPlay()
 	// The launch sequence switches every exterior volume when its state changes; this covers a volume that begins
 	// play after that (late joiners). Without a game state yet, the launch sequence applies it when it arrives.
 	const ULaunchSequenceComponent* LaunchSequence = ULaunchSequenceComponent::Get(this);
-	SetPawnBlockerEnabled(LaunchSequence && LaunchSequence->IsExteriorSpace());
+	SetPawnBlockerEnabled(LaunchSequence && LaunchSequence->HasPawnWall());
 }
 
 void AShipExteriorVolume::FitPawnBlocker()

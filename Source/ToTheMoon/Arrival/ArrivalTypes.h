@@ -23,7 +23,11 @@ enum class EShipExterior : uint8
 	/** Lifted off and not docked: starfield, pawn wall in the doorway, lost overboard checked. */
 	Space,
 	/** Docked at the destination depot (after the clamp): the depot berth outside the same door, no pawn wall. */
-	Depot
+	Depot,
+	/** Earth launch E1 (Docs/EarthLaunch_Plan.md): off-block until the takeoff. The field (ShipExterior_Ground) stays in
+	 *  view with no collision, the home dock is gone, the pawn wall is on and lost overboard is checked ("lost on the
+	 *  runway"). Appended last so Blueprint ordinals do not move. */
+	Ground
 };
 
 /** A cargo crate's condition (Decision 4). Smashed is a Should (fragile crates, second hard impact); not used yet. */
