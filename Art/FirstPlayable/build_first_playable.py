@@ -4562,6 +4562,11 @@ EARTHFIELD_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_
 if os.path.isfile(EARTHFIELD_PY):
     exec(compile(open(EARTHFIELD_PY, encoding='utf-8').read(), EARTHFIELD_PY, 'exec'))
     earthfield_meshes()
+# ================================================================ 26. EARTH LAUNCH E5 (clouds, sky, Origin Earth): build_earthsky.py
+EARTHSKY_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_earthsky.py')
+if os.path.isfile(EARTHSKY_PY) and 'earthfield_meshes' in globals():
+    exec(compile(open(EARTHSKY_PY, encoding='utf-8').read(), EARTHSKY_PY, 'exec'))
+    earthsky_meshes()
 
 SECTION = 'Kit'
 
@@ -4590,6 +4595,8 @@ stage14c_post_build()                           # mixed runs 14c: the freight la
 stage14d_post_build()                           # mixed runs 14d: oversize items and tag: tris, bounds, sockets, dents
 if 'earthfield_post_build' in globals():
     earthfield_post_build()                     # Earth launch E2: tris, bounds, sockets (UE), the ship's extents
+if 'earthsky_post_build' in globals():
+    earthsky_post_build()                       # Earth launch E5: tris, bounds, the Earth's facet colours
 
 # ================================================================ preview layouts
 
@@ -5756,6 +5763,8 @@ stage14c_previews()                             # mixed runs 14c: C-03 with its 
 stage14d_previews()                             # mixed runs 14d: the oversize items intact / damaged, tags, a hold stand-in (render-hidden)
 if 'earthfield_previews' in globals():
     earthfield_previews()                       # Earth launch E2: Gibby Field assembled at X -20 km (render-hidden)
+if 'earthsky_previews' in globals():
+    earthsky_previews()                         # Earth launch E5: puffs, the punch shell, the Origin Earth, the cloud deck
 # outside hull and EVA (section 12) preview layouts: preview-only slabs and grey-box stand-ins, never exported.
 # Ship layout cleanup: only master's kept extras are shown (zone panel states, decals, the antenna and nozzle states,
 # the player bands); the retired pieces (pods, outer hatch, rails, suit parts, the CREW OUTSIDE lamp) are gone.
@@ -6361,6 +6370,8 @@ if not ONLY or ONLY == 'Stage14d':
     stage14d_renders()                      # mixed runs 14d: 49_Stage14d_Items, 49_Stage14d_Tag
 if (not ONLY or ONLY == 'EarthField') and 'earthfield_renders' in globals():
     earthfield_renders()                    # Earth launch E2: 50_EarthField_Assets, 50_EarthField_Layout
+if (not ONLY or ONLY == 'EarthSky') and 'earthsky_renders' in globals():
+    earthsky_renders()                      # Earth launch E5: 52_EarthSky, 52_EarthSky_Keyframes
 for _sec in ('HullExterior', 'HazardsEVA'):
     if ONLY and ONLY != _sec:
         continue

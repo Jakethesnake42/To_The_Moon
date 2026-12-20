@@ -2392,6 +2392,77 @@ Pivots and UE sockets (cm; UE = Blender (x, -y, z) x 100):
   `gear_check()` prints the clearances: stowed, the highest point is HF -23 (3 cm under the hull); down, the mount
   blocks stop 1 cm short of the belly.
 
+## Earth launch E5: clouds, the sky and the Origin Earth (built 20 Dec 2026; not imported yet, import `--set EarthSky`, all new)
+
+Brief `Docs/Art/EarthLaunch_DomeTerminal_Brief.md` (Part A cloud rows, Part B the climb), plan `Docs/EarthLaunch_Plan.md`
+("The transition", stage E5), `Docs/MotionIllusion_Plan.md` 4.4 (the Origin layer). Code: `build_earthsky.py`
+(section 26, exec'd after `build_earthfield.py`). Rebuild and render `52_EarthSky.png` (+ `_Gray`) and
+`52_EarthSky_Keyframes.png`: `blender -b --factory-startup --python build_first_playable.py -- <out> --only EarthSky`
+(`EARTHSKY_NORENDER=1` skips them); the build also writes `<out>/EarthSky_Keys.csv` (a copy is `EarthSky_Keys.csv` here).
+Existing palette cells only (no palette re-import). No mesh has collision.
+
+Sheet `52_EarthSky.png`, left to right, top then bottom: the four puffs; climbing into the cloud deck over Gibby Field
+(R+10 sky); fair-weather puffs from the field; the punch shell round the ship (white-out, gear stowed); R+13.5 above
+the cloud sea with the Origin Earth big below (R+14 sky: Earth Sky, Sunset Haze band); R+24 the Earth falling away
+(Deep Space, Nebula Violet, the thin Sunset Haze band, stars); the Origin Earth from orbit; its launch side and cloud
+sea. The sky in the renders is the M_SkyGradient formula below, built as a Blender world.
+
+- **Cumulus puffs** `SM_CloudPuff_01..04` (264 / 292 / 176 / 172 tris): 2-4 lumpy icosahedra squashed to 0.6 tall, cut
+  flat, flat-shaded; Starlight tops, a Station Panel base. 45-67 m across, 12-23 m tall: real scale for the cloud deck
+  at 1,200-1,600 m (scatter 120-2,700 m round the climb line, scale 1.2-3.6, random yaw: the preview deck is 130 of
+  them) and a few high puffs over the field. Pivot = the base under the biggest lump (not the bounds' middle).
+  MI_Palette, lit (never emissive: the brief's white comes from the sun).
+- **Punch shell** `SM_Cloud_PunchShell` (320): the cloud card round the ship for R+12 to R+13.5, a lumpy Starlight
+  ellipsoid 34 x 22 x 20 m with its normals facing in, centred at HF (12.7, 0, 2) m. Pivot = the HF origin (the
+  SM_ShipExt_Hull pivot): attach at (0, 0, 0) to the ship exterior. The ship reaches 0.88 of its inner ellipsoid
+  (gear stowed, fin, wings and pods included). Actor: Cast Shadow off, Render CustomDepth on, CustomDepth Stencil
+  Value 1 (M_PP_WhiteOut whitens only it).
+- **Origin Earth** `SM_Origin_Earth` (1,280): a faceted sphere r 10 m, pivot = the centre: Cabin Teal ocean (869
+  faces), Earth Sky coastal shallows (100), land in Canopy / Grass / Fir (121 / 92 / 33), Starlight polar caps (65).
+  There is no ocean swatch (the palette's 32 cells are full): Cabin Teal stands in. The launch continent faces +Z, so
+  unrotated the ship is over land. Material `MI_Palette_Planet` (M_Toon_Master, RimLight on, RimColour Earth Sky
+  (0.2705, 0.5906, 0.7913), RimStrength 1.0), made and assigned by `import_to_unreal.py`.
+- **Cloud sea** `SM_Origin_CloudSea` (2,540): flat chunky Starlight rafts lying on the Earth's surface, a dense sea over
+  the +Z launch side and loose bands elsewhere. Same pivot and transform as the Earth (attach at 0, 0, 0). MI_Palette.
+- **Scale in game:** the starfield sphere is 75 m in radius, and the Earth must stay inside it (centre distance +
+  radius under 75 m). The renders use scale 3.5 (r 35 m) with the centre 39.5 m under the hold floor at R+13.5, and
+  scale 1 at 35 m at R+24. If AShipExteriorRoot's Origin numbers want more, scale the starfield sphere up first.
+
+**The sky** (editor-built: `build_sky_materials.py`, run in the open editor; keyframes `EarthSky_Keys.csv`, preview
+`52_EarthSky_Keyframes.png`, one column per key from Ground to Cruise, elevation -0.15 at the bottom to 1 at the top):
+- `M_SkyGradient` (unlit, two-sided, Is Sky): e = |dot(normalize(WorldPosition - ObjectPositionWS), the object's +Z)|;
+  sky = lerp(lerp(Horizon, Band, smoothstep(0, BandHeight, e)), Zenith, smoothstep(BandHeight, 1, e)); Emissive =
+  sky x SkyStrength x EyeAdaptationInverse + T_Sky_Stars (UV x8 x4) x StarStrength (4) x StarAlpha. Parameters
+  ZenithColour, BandColour, HorizonColour, BandHeight, StarAlpha, StarStrength, SkyStrength (1).
+  `MI_Sky_Field` (Ground key) on a sky dome round Gibby Field (Ground layer, real scale: past the hills, about 6 km);
+  `MI_Sky_Space` (Swap key) replaces M_Starfield on PF_Starfield from R+12.75. Code drives a MID of each from the CSV,
+  blending the colours in linear: Ground 0 s, Climb 10, Swap 12.75, Booster 14, Dusk 19, StarsOn 20, Space 24, Cruise
+  34 (seconds from rotate). The zenith goes dark first (Dusk), the Sunset Haze band thins as BandHeight falls, the
+  stars come in from R+20 to R+24.
+- `M_PP_WhiteOut` (post process, before tonemapping) + `MI_PP_WhiteOut`: lerp(scene, WhiteColour (Starlight x 0.85) x
+  EyeAdaptationInverse, WhiteAlpha x shell), shell = CustomStencil = 1 and SceneDepth >= CustomDepth - 10 cm. The cabin
+  hides the shell, so it never whitens (the brief's rule; the plan's full-screen blend would). Needs Project Settings
+  > Rendering > Custom Depth-Stencil Pass = Enabled with Stencil. Code runs WhiteAlpha 0 -> 0.85 -> 0 over R+12 to
+  R+13.5 (never pure white, never black).
+
+### Import and placement (editor-operator, in order)
+1. Run `import_to_unreal.py --set EarthSky` (the usual way). It makes `MI_Palette_Planet` and assigns it to
+   SM_Origin_Earth; everything else gets MI_Palette. Check that the report lists no collision on any of the 7 meshes.
+2. Run `build_sky_materials.py` in the editor (`py "<repo>/Art/FirstPlayable/build_sky_materials.py"`) and read its
+   `SKY MATERIALS` log: every `links ok` must be True (a False names the pair to wire by hand from the formulas above).
+3. Turn on Custom Depth-Stencil Pass = Enabled with Stencil (Project Settings > Rendering > Postprocessing).
+4. In Lvl_CargoRun's E2 field: a sphere (engine `Sphere`, scale about 120, so 6 km) with `MI_Sky_Field`, tagged
+   `ShipExterior_Ground`, NoCollision, Cast Shadow off; check that no fog tints it (Gotchas: the fog and the starfield).
+   Scatter the cloud deck: about 130 puffs between 1,200 and 1,600 m over the climb line (scale 1.2-3.6, random yaw),
+   plus 6-10 at 1,500 m in view of the gate, tagged `ShipExterior_Ground`, NoCollision, Cast Shadow off.
+5. Attach SM_Cloud_PunchShell to the ship exterior at (0, 0, 0), hidden, NoCollision, Cast Shadow off, Render
+   CustomDepth on, Stencil 1. Put `MI_PP_WhiteOut` in a new unbound PostProcessVolume's blendables (weight 1,
+   WhiteAlpha 0).
+6. Place SM_Origin_Earth and SM_Origin_CloudSea as one actor (the cloud sea attached at 0, 0, 0), tagged
+   `ShipExterior_Origin`, NoCollision, Movable, hidden. physics-netcode wires the show/hide, the scale and the MIDs.
+7. Test shot: set WhiteAlpha 0.85 by hand with the shell shown: the view through the windows is white, the cockpit is
+   not. Screenshots of the field sky, the white-out and the Earth to art-director.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`
