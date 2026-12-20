@@ -28,7 +28,7 @@ L=$(mark); q "m14d.watch('Clock', 9, '$TAG', 0.5)" 0.1; $B "server|LaunchNow"; s
 since $L "Cmd: LaunchNow\|W $TAG\|WATCH $TAG done\|OversizeClock.*toppled\|OversizeClock.*HARD IMPACT\|Clock.*dent\|grandfather clock.*\(damag\|dent\)" | cut -c1-230
 q "m14d.ov('$TAG')" 1; since $L "OV $TAG Clock" | sed -E 's/ tag \[.*//'
 q "d._lookers.clear(); c=m14d.item('server','Clock').get_actor_location(); d.teleport('server', c.x+40, c.y-200, 90); d.teleport('client', c.x+120, c.y-170, 120); d.look_at('server', (c.x, c.y, c.z+20), True); d.look_at('client', (c.x, c.y, c.z+20), True)" 1.5
-cap14 m14d_B_clock_$TAG
+cap14 m14d_B_clock_$TAG${SFX:-}
 $B "server|CrateStatus"; sleep 1; since $L "O-01" | grep -av "LaunchNow\|W $TAG" | tail -3 | cut -c1-260
 echo "COM: $(grep -a 'OversizeClock.*centre of mass' $LOG | tail -1 | cut -c40-300)"
 echo "DONE $(mark)"

@@ -15,11 +15,11 @@ q "m14d.place('Tuba', $X, $Y, 36, 0)" 2.5
 S=$(mark); q "m14d.aim('server', 'Tuba', 'Grip', 70)" 0.6; q "d.key('server','LeftMouseButton')" 2
 since $S "\[Grab\]" | cut -c1-200
 q "m14d.watch('Tuba', 9, 'carry', 0.2)" 0.2
-q "d.set_view('server', 0, 0); d.walk('server', $X+250, $Y+40, timeout=2.5)" 1.2; cap14 m14d_D_tuba_carry; sleep 1.5
-q "d.turn('server', 180, 0.8)" 1.2; q "d.walk('server', $X+50, $Y+40, timeout=2.5)" 2.8
+q "d.set_view('server', 0, 0); d.walk('server', $X+250, $Y+40, timeout=2.5)" 1.2; cap14 m14d_D_tuba_carry${SFX:-}; sleep 1.5
+q "d.turn('server', 180, ${TURN:-0.8})" 1.2; q "d.walk('server', ${BX:-$X+50}, ${BY:-$Y+40}, timeout=3)" 3.3
 since $S "W carry\|WATCH carry done" | awk '{print}' | cut -c1-140
 q "m14d.spin('Tuba', 3.5, 'drop')" 0.1; q "d.key('server','LeftMouseButton')" 4
 q "m14d.spin('Tuba', 4, 'push'); m14d.push('Tuba', 250, 0, 0)" 4.5
-since $S "SPIN\|PUSH\|dropped" | cut -c1-200
+since $S "SPIN\|PUSH\|dropped\|slipped\|HARD IMPACT\|OversizeTuba.*toppled" | cut -c1-200
 q "m14d.ov('rolled')" 1; since $S "OV rolled Tuba server" | sed -E 's/ tag \[.*//'
 echo "DONE $(mark)"

@@ -15,6 +15,6 @@ P=$(mark); $B "server|MissionJump Payout"; waitlog $P "Run summary built" 30 >/d
 since $P "O-01\|Oversize\|Kowalski\|Run summary built" | head -8
 stmt server >/dev/null; stmt client >/dev/null; sleep 1
 q "m14probe.stmt_texts('server','S'); m14probe.stmt_texts('client','C')" 2
-since $P "TXT" | grep -a "O-01\|Oversize\|tuba\|Kowalski\|400" | cut -c1-220
-q "d._lookers.clear()"; cap14 m14d_E_results
+since $P "TXT" | grep -a "O-01\|Oversize\|tuba\|canoe\|clock\|Kowalski\|400" | cut -c1-220
+q "d._lookers.clear()"; cap14 m14d_E_results${SFX:-}
 echo "DONE $(mark)"

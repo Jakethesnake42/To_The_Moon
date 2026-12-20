@@ -47,6 +47,15 @@ since $B0 "Was that my\|slid \|Is my\|CheckCrate" | grep -a "$KOW\|Was that" | c
 q "d._lookers.clear(); d.teleport('server', -20, -520, -90); d.teleport('client', 70, -520, -90)" 0.5
 waitlog $B0 "Oh, my poor $(echo $ITEM | tr A-Z a-z)" 80 >/dev/null && echo "AT ITEM $(el)" || echo "NOT AT ITEM $(el)"
 since $B0 "Oh, my poor\|gave up\|stuck\|in the aisle\|walks aft" | grep -a "$KOW\|Oh, my" | cut -c1-200 | head -6
-sleep 2; q "m14d.pax_by('$ITEM', 'P-03', 'at+2s')" 4; q "m14d.pax_by('$ITEM', 'P-03', 'at+6s')" 1; since $B0 "BESIDE" | cut -c1-300
-q "import px; px.face('server', 'P-03', 170); k=px.pax(d.pc('server'))['P-03'].get_actor_location(); d.teleport('client', -100, -1560, 60); d.look_at('client', (k.x, k.y, k.z), True)" 1.5; cap14 m14d_D_kowalski_beside_${ITEM}
+sleep 2; q "m14d.pax_by('$ITEM', 'P-03', 'at+2s')" 4; q "m14d.pax_by('$ITEM', 'P-03', 'at+6s'); m14d.side_of('$ITEM', 'P-03', 'at+6s'); m14d.side_of('$ITEM', 'P-03', 'at+6s', 'client')" 1
+since $B0 "BESIDE\|SIDE \|wringing his hands" | grep -a "Kowalski\|BESIDE\|SIDE" | cut -c1-300
+q "import px; px.face('server', 'P-03', 170); k=px.pax(d.pc('server'))['P-03'].get_actor_location(); d.teleport('client', -100, -1560, 60); d.look_at('client', (k.x, k.y, k.z), True)" 1.5; cap14 m14d_D_kowalski_beside_${ITEM}${SFX:-}
+if [ "${VAN:-0}" = 1 ]; then
+  # C-03 regression: Vandersnoot's fret walk to his crate (loose at the port wall)
+  V0=$(mark); $B "server|PaxFret P-02"; sleep 1
+  waitlog $V0 "Oh, my poor crate" 80 >/dev/null && echo "VAN AT CRATE $(el)" || echo "VAN NOT AT CRATE $(el)"; sleep 2
+  q "m14d.side_of_crate('C-03', 'P-02', 'van')" 1
+  since $V0 "Vandersnoot\|SIDEC" | grep -a "Is my\|wringing\|Oh, my poor\|stuck\|can't get\|SIDEC" | cut -c1-300
+  q "import px; px.face('server', 'P-02', 170); k=px.pax(d.pc('server'))['P-02'].get_actor_location(); d.teleport('client', -40, -1560, 60); d.look_at('client', (k.x, k.y, k.z), True)" 1.5; cap14 m14d_D_vandersnoot_beside_C03${SFX:-}
+fi
 echo "DONE $(mark)"

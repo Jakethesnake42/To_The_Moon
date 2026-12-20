@@ -223,3 +223,47 @@ def pax_by(key, pid='P-03', tag=''):
     log('BESIDE %s %s %s at (%.0f,%.0f) feet z %.0f | item box x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f | 2D gap to box %s cm | centre to centre %.0f cm' % (
         tag, pid, key, l.x, l.y, feet, o.x - e.x, o.x + e.x, o.y - e.y, o.y + e.y, o.z - e.z, o.z + e.z,
         'INSIDE footprint' if inside else '%.0f' % gap, math.hypot(l.x - o.x, l.y - o.y)))
+
+
+def side_of(key, pid='P-03', tag='', who='server'):
+    """Which face of the item passenger pid stands off, in the item's own frame: 'long side' or 'end', the gap to that
+    face, and how far her facing is from the direction to the item (deg). Works for any yaw."""
+    import px
+    a = item(who, key)
+    p = px.pax(d.pc(who))[pid]
+    m = a.get_editor_property('crate_mesh')
+    bb = m.get_editor_property('static_mesh').get_bounding_box()
+    sc = m.get_world_scale()
+    cx, cy = (bb.min.x + bb.max.x) * 0.5 * sc.x, (bb.min.y + bb.max.y) * 0.5 * sc.y
+    ex, ey = (bb.max.x - bb.min.x) * 0.5 * sc.x, (bb.max.y - bb.min.y) * 0.5 * sc.y
+    l = p.get_actor_location()
+    lp = m.get_world_transform().inverse_transform_location(l)
+    ox, oy = lp.x - cx, lp.y - cy
+    gx, gy = max(abs(ox) - ex, 0.0), max(abs(oy) - ey, 0.0)
+    long_is_x = ex >= ey
+    # off the +-Y faces when the y gap dominates; the long faces are the ones parallel to the long axis
+    off_y = gy >= gx
+    face = 'long side' if (off_y == long_is_x) else 'end'
+    if gx > 0 and gy > 0:
+        face += ' (corner)'
+    near_local = unreal.Vector(max(-ex, min(ex, ox)) + cx, max(-ey, min(ey, oy)) + cy, lp.z)
+    near = m.get_world_transform().transform_location(near_local)
+    to = unreal.Vector(near.x - l.x, near.y - l.y, 0)
+    f = p.get_actor_forward_vector()
+    L = max(math.hypot(to.x, to.y), 1e-3)
+    face_err = math.degrees(math.acos(max(-1.0, min(1.0, (f.x * to.x + f.y * to.y) / L / max(math.hypot(f.x, f.y), 1e-3)))))
+    log(('SIDEC ' if key.startswith('C-') else 'SIDE ') + '%s %s %s: off the %s, %.0f cm from it (local gaps x %.0f y %.0f; item %.0f x %.0f cm), facing %.0f deg off the item, at (%.0f,%.0f) feet z %.0f' % (
+        tag, who, pid, face, math.hypot(gx, gy), gx, gy, ex * 2, ey * 2, face_err, l.x, l.y,
+        l.z - p.get_editor_property('CapsuleComponent').get_scaled_capsule_half_height()))
+
+
+def side_of_crate(cid, pid, tag=''):
+    """side_of for a manifest crate by id (C-03 and the like)."""
+    a = d.crates(d.pc('server'))[cid]
+    global item
+    _orig = item
+    try:
+        item = lambda who, key: d.crates(d.pc(who))[cid]
+        side_of(cid, pid, tag)
+    finally:
+        item = _orig
