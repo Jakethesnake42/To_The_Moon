@@ -1,0 +1,8 @@
+SM_Decal_OversizeTag: size 32 x 1 x 24 cm, slots 1 (MI_Palette), collision prims 0
+SM_Oversize_Canoe: size 300 x 82 x 42 cm, slots 1 (MI_Palette), collision prims 3, sockets ['Grip_Bow @(145.0, -0.0, 40.8) rot(P 0, Y 0, R -0) scale 1->1', 'Grip_Stern @(-145.0, -0.0, 40.8) rot(P 0, Y 0, R -0) scale 1->1', 'Tag @(147.0, 11.5, 40.8) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Oversize_Canoe_Damaged: size 299 x 82 x 42 cm, slots 1 (MI_Palette), collision prims 3, sockets ['Grip_Bow @(145.0, -0.0, 40.8) rot(P 0, Y 0, R -0) scale 1->1', 'Grip_Stern @(-145.0, -0.0, 40.8) rot(P 0, Y 0, R -0) scale 1->1', 'Tag @(147.0, 11.5, 40.8) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Oversize_Clock: size 50 x 40 x 200 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Grip_L @(-23.6, -0.0, 105.0) rot(P 0, Y 90, R -0) scale 1->1', 'Grip_R @(23.6, -0.0, 105.0) rot(P -0, Y -90, R -0) scale 1->1', 'Tag @(23.6, -0.0, 106.1) rot(P -0, Y -90, R -0) scale 1->1']
+SM_Oversize_Clock_Damaged: size 50 x 47 x 200 cm, slots 1 (MI_Palette), collision prims 2, sockets ['Grip_L @(-23.6, -0.0, 105.0) rot(P 0, Y 90, R -0) scale 1->1', 'Grip_R @(23.6, -0.0, 105.0) rot(P -0, Y -90, R -0) scale 1->1', 'Tag @(23.6, -0.0, 106.1) rot(P -0, Y -90, R -0) scale 1->1']
+SM_Oversize_Tuba: size 121 x 62 x 80 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Grip @(-15.0, -0.0, 77.5) rot(P 0, Y 0, R -0) scale 1->1', 'Tag @(-15.0, 32.2, 33.0) rot(P 0, Y 0, R -0) scale 1->1']
+SM_Oversize_Tuba_Damaged: size 121 x 64 x 81 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Grip @(-15.0, -0.0, 77.5) rot(P 0, Y 0, R -0) scale 1->1', 'Tag @(-15.0, 32.2, 33.0) rot(P 0, Y 0, R -0) scale 1->1']
+sounds via import_sfx.py: SFX_OversizeTubaParp, SFX_OversizeClockBong, SFX_OversizeCanoeThunk

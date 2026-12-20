@@ -67,7 +67,11 @@ def crates(world_ctx):
     for a in unreal.GameplayStatics.get_all_actors_of_class(world_ctx, unreal.CargoCrate):
         ci = a.get_component_by_class(unreal.CargoItemComponent)
         if ci:
-            res[str(ci.get_editor_property("ManifestId"))] = a
+            k = str(ci.get_editor_property("ManifestId"))
+            # Stage 14d: the three oversize items share O-01; keep the one in play (not hidden by the ground crew)
+            if k in res and a.get_editor_property("bHidden") and not res[k].get_editor_property("bHidden"):
+                continue
+            res[k] = a
     return res
 
 
