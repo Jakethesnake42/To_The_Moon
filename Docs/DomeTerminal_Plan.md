@@ -57,6 +57,11 @@ built and tested (`Docs/Mechanics.md`). The dome must not move any of them. So:
   everything on them stay exactly where they are. The port rail's lounge archway stays.
 - **The dome:** centred about 15 m beyond the far rail (in the test levels' frame, about world (0, 2,110, 35); the far
   rail is at Y 600-610). The far rail's middle 4 m becomes an orange parabolic arch, GATE 1, into the dome.
+  **As built (T1, 20 Dec 2026) [Claude]:** the dome sits at world **(0, 3,200, 35)**, r 15 m, 12.75 m high, reached by a
+  straight 4 m glass tube (Y 605-1,714) from GATE 1. At 2,110 it overlapped the lounge's service corridor, and sliding
+  starboard ran into the Googie saucer, so it slid straight back instead. The far rail is split for GATE 1, the berth
+  sign is raised 190 cm, and the depot starfield is recentred at r 250 m. **One spire:** the station reads as one
+  building, the dome's spire; the saucer's own spire and sign must not show beside it (T2 placement).
 - **editor-operator checks before placing:** the dome's footprint against the Starview Lounge's (if they clash, slide the
   dome starboard; the gangway then gets a short bend), the NavMesh link from the deck through GATE 1, and the DOCK camera
   (below).
