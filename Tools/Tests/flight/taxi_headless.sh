@@ -13,7 +13,7 @@ EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.e
 OUT="${OUT:-$ROOT/Saved/TaxiTest}"
 JOBS="${JOBS:-3}"
 RATES="${RATES:-30 60 120}"
-CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(auto drive swerve skip launch launchnow stray uturn tap end90 idle hold incursion grass laterotate stall lateauto latehard overrun fast83 fast87 cruise0)
+CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(auto drive swerve skip launch launchnow stray uturn tap end90 idle hold incursion grass laterotate stall lateauto latehard overrun fast83 fast87 cruise0 paxnow paxtaxi)
 mkdir -p "$OUT"
 
 run_case() {

@@ -33,6 +33,17 @@ namespace TTMShipNavLocal
 	/** Without an AutoAdvanceSeconds on the Cruise entry the leg is drawn this long (s), but the director ends Cruise. */
 	constexpr float NavFallbackLegSeconds = 45.0f;
 
+	/** Share of the leg's per-second burn (LegFuelPercentOnAuto / LegSeconds) spent at this speed (x AUTO speed). On the
+	 *  Cruise leg: speed cubed (faster costs more per km). Off the leg (the Boarding-pass Check, In-flight Events, the
+	 *  docking approach) the leg's budget is not spent: flying at AUTO speed or slower is free, only the speed above it
+	 *  costs (the cubed surplus), so full throttle there still burns. The tank then reads 100 - launch - leg at the dock
+	 *  (25 % with the defaults, Economy.md's arrival level) whatever the phases around the leg last. */
+	float NavLegFuelShare(float SpeedRatio, bool bOnLeg)
+	{
+		const float Cubed = SpeedRatio * SpeedRatio * SpeedRatio;
+		return bOnLeg ? Cubed : FMath::Max(0.0f, Cubed - 1.0f);
+	}
+
 	/** "Lined up" for the AUTO schedule at the start of Cruise. */
 	constexpr float NavAlignedOffsetM = 1.0f;
 	constexpr float NavAlignedAngleDeg = 1.0f;
@@ -978,7 +989,11 @@ void UShipNavComponent::UpdateWobble(float Dt)
 void UShipNavComponent::StepFlight(float Dt, double Now)
 {
 	const FShipNavTuning& T = ActiveTuning;
+	// The leg's own rate (LegFuelPercentOnAuto over its LegSeconds). Off the leg it only prices the speed above AUTO's
+	// (NavLegFuelShare): a passenger run's 60 s Boarding-pass Check burnt the whole rate at the 45 s fallback, 47 % of the
+	// tank before Cruise, and a LaunchNow run ran dry 49 s into its 120 s leg (dome T1 round)
 	const float AutoBurn = GetAutoFuelBurnPerSecond();
+	const bool bOnLeg = LegInfo.bLegActive;
 
 	// Out of fuel (design call, 16 Dec 2026): thrust off, the ship coasts and slows gently (ComputeShipSpeedChangeMs2), so
 	// the cabin stays calm, AUTO included. Said once per dry spell; a dry tank also leaves the AUTO rail (it has no thrust
@@ -1107,7 +1122,7 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 	{
 		FlyAutoWeaveStep(Dt, false);
 		const float WeaveSpeedRatio = Sim.Speed / FMath::Max(T.AutoCruiseSpeedMs, 1.0f);
-		Sim.FuelPercent = FMath::Max(0.0f, Sim.FuelPercent - AutoBurn * WeaveSpeedRatio * WeaveSpeedRatio * WeaveSpeedRatio * Dt);
+		Sim.FuelPercent = FMath::Max(0.0f, Sim.FuelPercent - AutoBurn * TTMShipNavLocal::NavLegFuelShare(WeaveSpeedRatio, bOnLeg) * Dt);
 		return;
 	}
 
@@ -1171,9 +1186,10 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 
 	StepLaneWalls(Dt, Velocity, Now);
 
-	// Fuel: AUTO's leg burn scaled by speed cubed (faster costs more per km), plus the manoeuvring thrusters
+	// Fuel: AUTO's leg burn scaled by speed cubed on the leg (only the surplus above AUTO speed off it), plus the
+	// manoeuvring thrusters
 	const float SpeedRatio = Sim.Speed / FMath::Max(T.AutoCruiseSpeedMs, 1.0f);
-	const float Burn = AutoBurn * SpeedRatio * SpeedRatio * SpeedRatio + T.ManoeuvreFuelPercentPerSecond * Command.GetYokeMagnitude();
+	const float Burn = AutoBurn * TTMShipNavLocal::NavLegFuelShare(SpeedRatio, bOnLeg) + T.ManoeuvreFuelPercentPerSecond * Command.GetYokeMagnitude();
 	Sim.FuelPercent = FMath::Max(0.0f, Sim.FuelPercent - Burn * Dt);
 }
 
