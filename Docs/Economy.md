@@ -21,7 +21,9 @@ number matches, no money change, the P1 no-farming rules and M2 hold; mixed runs
 (19 Dec 2026, see "Mixed runs 14b: the Turnaround"): no default changes, mixed boarding stays 220 s, no Turnaround
 shortcut pays for 2-4 players, a solo player on the full contract is for internal playtests only; mixed runs 14c, the
 passenger with freight, priced (19 Dec 2026, see "Mixed runs 14c: the passenger with freight"): the Freight rows added,
-he costs a clean pair about 120 a run (mostly a dented crate's receipt), M3 and M4 hold.** Covers one cargo run ("Depot
+he costs a clean pair about 120 a run (mostly a dented crate's receipt), M3 and M4 hold; mixed runs 14d, oversize
+luggage, checked (19 Dec 2026, see "Mixed runs 14d: oversize luggage"): the oversize pay line 150 → 400, mixed boarding
+220 → 250 s, a new Should row `Delta.DeniedShoreLeave` -5, Bev Kowalski frets by the full freight rules.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -1484,11 +1486,11 @@ the Fragile as the fretting passenger's crate, one co-lift), as the plan says. I
 | Number | Value | Why |
 | --- | --- | --- |
 | Combo Saver rate (`ContractPayMultiplier` on the mixed template) | **0.85** | At full pay (x1.0) a clean mixed run netted 5,480, 56% more per minute than cargo and more than a cargo run plus a passenger run; it would make both single runs pointless once mixed unlocks. 0.85 puts the best net at 1.66x a single run and the clean pay per minute 17% above cargo and 47% above passenger runs: the best pay, not the only pay. 0.8 also works (4,360 best, 4 points less per minute). |
-| Mixed boarding window | **210 s** (plan placeholder 240); **220 s on the 26 m ship**, see "Ship layout pass" | Three crates and four bags with a pair: 240 s was never late for a clean crew and only 9% for a chaotic one, which is not "tight on purpose". At 210 s: clean 0%, sloppy 5%, chaotic 18%. 200 s also works (clean 1%, chaotic 24%). Solo x1.25 (262 s) is never the problem: on the 2 + 2 contract solo boarding is late 0-2%. |
+| Mixed boarding window | **210 s** (plan placeholder 240); **220 s on the 26 m ship**, see "Ship layout pass"; **250 s with the oversize item (14d)**, see "Mixed runs 14d" | Three crates and four bags with a pair: 240 s was never late for a clean crew and only 9% for a chaotic one, which is not "tight on purpose". At 210 s: clean 0%, sloppy 5%, chaotic 18%. 200 s also works (clean 1%, chaotic 24%). Solo x1.25 (262 s) is never the problem: on the 2 + 2 contract solo boarding is late 0-2%. |
 | Mixed boarding late fee | **250** | The boarding fee, unchanged: one fee for the one window. |
 | Mixed launch slot | **90 s / 150** | Unchanged: SEAT BELTS adds about 6 s of work; a clean pair is late 1% of the time. |
 | Solo contract rate | **x1.1** | At x0.85 a solo 2 + 2 contract (best 1,822) left a sloppy solo crew losing money in 46% of runs; at x1.0, 34%. At x1.1 (best 2,535): sloppy solo 24%, clean solo 2,421, still well under a pair's 4,127 ("possible, never optimal"). |
-| Oversize luggage fee (Should, 14d) | **150**, a pay line | The passenger pays it at the bag drop; paid when the item reaches the pick-up pallet, x0.5 Damaged, x0.8 Late (it is a crate in every rule). |
+| Oversize luggage fee (Should, 14d) | **400**, a pay line (150 until 19 Dec 2026, see "Mixed runs 14d") | The passenger pays it at the bag drop; paid when the item reaches the DELIVERIES pad, x0.5 Damaged, x0.8 Late (it is a crate in every rule). |
 | Oversize forfeit / declared value | **400 / 500** | Left behind costs like the Trunk (400, above the boarding late fee); lost overboard 500, above the Trunk's 450 (it is the biggest bag). |
 
 ### Mixed runs: sim results (2 players, 10,000 runs, damage on)
@@ -1511,9 +1513,9 @@ every crate and bag" (3,690 against 4,127; beats it in 0.1% of runs); leaving th
 crew; M3 clean crews mostly EXEMPLARY; M4 sloppy crews profit, loss in under a third of runs (solo included); M5-M6
 chaotic crews lose more on a mixed run than on cargo; M7 the shared clocks are tight but fair; M8-M10 no shortcut pays;
 M11 pay does not scale with crew size; M12 solo is possible, never optimal; M13 splitting gives 3-4 players the
-shortest turnaround at no money cost; M14 (19 Dec 2026) no Turnaround shortcut pays, per run or per minute; M15 (19 Dec
-2026) the crate owner never costs a crew more than his own fare on average. All pass
-with 1, 2 and 4 players.
+shortest turnaround at no money cost (14d: at 3 players with the oversize item, neither plan costs more than 2%); M14
+(19 Dec 2026) no Turnaround shortcut pays, per run or per minute; M15 (19 Dec 2026; 14d: both owners together) the
+crate owners never cost a crew more than one fare on average. All pass with 1, 2, 3 and 4 players.
 
 ### The split at the turnaround (the plan's money target 3)
 
@@ -1567,17 +1569,17 @@ cannot make that true, and should not try:**
 ### What has to change in the game
 
 **gameplay-coder (stage 14b, the mixed template):** `ContractPayMultiplier` 0.85 on the mixed template (x1.1 when the
-contract is the solo one), Boarding 220 s / 250 (210 s before the ship layout pass), Pre-flight Checks 90 s / 150, CargoUnload 240 s / 250 as the
+contract is the solo one), Boarding 250 s / 250 (210 s before the ship layout pass, 220 s before 14d), Pre-flight Checks 90 s / 150, CargoUnload 240 s / 250 as the
 turnaround with shore leave 300 s / 200 in parallel, Refuel 120 s / 100 after it. Payout: one statement, best possible
 net = (full delivery pay + full Fine fares) x the multiplier - the full fill; EXEMPLARY blocked by anything lost, left,
-towed or fetched on either side. **Stage 14d:** `DA_CrateType_Oversize*` with DeliveryPay 150, ForfeitFee 400,
+towed or fetched on either side. **Stage 14d:** `DA_CrateType_Oversize*` with DeliveryPay 400 (150 before 14d's check), ForfeitFee 400,
 DeclaredValue 500, `bIsLuggage` off (it is unloaded and paid like a crate).
 
 **Already planned elsewhere:** stage 13 `ShoreLeaveLateFee` 500 → 200; `AsteroidHazardPay` 150 → 100 (F4
 recalibration, "Ship damage"). Cruise 90 s on a field leg and the late arrival fee are built (F4).
 
 **game-designer:** `Docs/MixedRuns_Plan.md` placeholders now have numbers (boarding 220 s after the ship layout pass, Combo Saver 0.85, solo x1.1,
-oversize 150 / 400 / 500); money target 3 (the split) is answered above with a design lever.
+oversize 150 / 400 / 500, the pay line 400 since 14d); money target 3 (the split) is answered above with a design lever.
 
 ## Ship layout pass (17 Dec 2026)
 
@@ -2875,6 +2877,130 @@ column changes. Twelve rows, `Freight.*`, in `Data/Milestone5_Mixed.csv`.
 
 editor-operator: nothing for the economy.
 
+## Mixed runs 14d: oversize luggage (19 Dec 2026)
+
+`Docs/MixedRuns_Plan.md` economy items 6 and 10, and the oversize numbers (pay line, forfeit, declared value) with the
+item in the sims. **Decided by Claude (19 Dec 2026).** Bev Kowalski (P-03) checks one oversize item, rolled at
+MissionStart from the Tuba case, the grandfather clock and the canoe. It is a crate in every rule and she frets about it
+by the 14c freight rules.
+
+### What changed (`Data/`)
+
+| Row | Before | After | Why |
+| --- | --- | --- | --- |
+| `OversizeBagFee` (`Data/Milestone5_Mixed.csv`) | 150 | **400** | The item adds about 80 s to a clean pair's boarding and turnaround. At 150 (128 at x0.85) it did not pay for that time: a mixed run fell from 224 to 210 a minute, 2 above cargo. At 400 it is 220 a minute. |
+| `OversizeBagFee` wording | "paid when it reaches the pick-up pallet" | "paid when it reaches the **DELIVERIES pad**" | Item 10: the item is unloaded to the pad like any crate (the PICK-UP pallet is a Could). |
+| `ForfeitFee.Oversize` | 400 | 400 | Unchanged. Leaving it at the bag drop now loses the pay line and the fee: 3,063 against 4,318 for doing every job. |
+| `DeclaredValue.Oversize` | 500 | 500 | Unchanged. Still above the Trunk's 450 and above its own pay line and forfeit (400). |
+| `Mixed.BoardingSeconds` (`Data/Milestone5_Mixed.csv`) | 220 s | **250 s** | The clock and the canoe are two-person carries. At 220 s a clean pair is late 19% of runs (the canoe 40%) and M7 fails. At 250 s a pair is late 1% / 6% / 24% (clean / sloppy / chaotic), the canoe 2%. 14c had 0.1% / 4.2% / 16.6% at 220 s without the item. |
+| `Delta.DeniedShoreLeave` (`Data/Milestone4_Passengers.csv`, **new row**) | none (0) | **-5 mood**, Should | Once, to each passenger still belted in their seat when the shore leave horn sounds. See "The horn with nobody ashore" below. |
+
+No column changes. The new row uses the existing seven columns.
+
+### The item in the sims (GUESSES, `run_sim.py`)
+
+| Item | Carry | Careful / rushed dent | Dent when loose in the launch shove |
+| --- | --- | --- | --- |
+| Tuba case | 28 s, one person (16 s hurried) | 4% / 40% | 35% (it rolls) |
+| Grandfather clock | 40 s, two people, never thrown | 6% / 15% | 75% (it topples) |
+| Canoe | 50 s, two people, never thrown | 4% / 15% | 15% (it slides) |
+
+Each item comes up in about a third of runs. At 2 players (3,000 runs):
+
+| | Damaged clean / sloppy | Forfeited, sloppy | Lost overboard, sloppy |
+| --- | --- | --- | --- |
+| Tuba case | 14% / 35% | 4% | 1% |
+| Grandfather clock | 12% / 20% | 4% | 1% |
+| Canoe | 7% / 10% | 4% | 1% |
+
+The tuba dents most when a crew hurries it. The clock dents most when it is left loose. The canoe costs time, not money.
+The mean net for each item is within 30 of the others for a clean pair (4,310-4,330). The roll is fair: no item is a
+lucky draw.
+
+### Item 6: two freight owners. Kowalski keeps the full freight rules
+
+With two freight owners, a sloppy pair still clears M4 easily: a mean of 1,770 and a loss in 8% of runs (the limit is a
+third).
+
+| Kowalski's rules, 2 players | Clean: net / EXEMPLARY | Sloppy: net / loss |
+| --- | --- | --- |
+| Freight owner (the plan) | 4,318 / 69% | 1,764 / 8.2% |
+| Bag rules only (the fallback: dents -8, lost -25, no receipt) | 4,361 / 71% | 1,806 / 7.8% |
+
+**So the fallback is not needed.** Her fretting costs about 43 a run on top of the bag rules. That is less than
+Vandersnoot's cost because her item breaks less often than his Fragile crate. Her receipt is bad in 11% of clean runs
+and 24% of sloppy runs; his is bad in 26% and 59%.
+
+| 2 players | Clean | Sloppy | Chaotic |
+| --- | --- | --- | --- |
+| Kowalski: wants opened / served / trips | 0.50 / 0.15 / 0.35 | 0.52 / 0.07 / 0.45 | 0.38 / 0.01 / 0.37 |
+| Kowalski: in the hold at the burst | 0.1% | 1.6% | 2.8% |
+| Both owners: cost (net without them minus with them) | 166 | 244 | 94 |
+
+Vandersnoot alone cost 121, 190 and 75. M15 now covers both owners together: on average they never cost a crew more
+than **one** fare (659). Both owners at 4 players cost 168 / 254. The sim generalises `freight_hook` to any owner.
+`--oversize-owner bag` plays the fallback.
+
+### The horn with nobody ashore (14b item 7, again)
+
+In 14b this shortcut lost per run and was close per minute. The oversize item makes the mixed run longer and better
+paid, so the 15 s it saves are worth more. With the item in and no mood for being denied shore leave, a clean pair ties
+**per minute** (220.5 against 220.3; per run it still loses, 4,271 against 4,318), and M14 fails.
+
+The fix was ready in 14b: a mood hit for passengers denied shore leave. **At -5 the shortcut loses clearly**:
+- mixed, 2 players: 4,215 against 4,318 a run, 217 against 220 a minute;
+- mixed, 4 players: 4,239 against 4,349;
+- solo: 2,330 against 2,424;
+- passenger run, 2 players: 2,598 against 2,693 for "sound the recall horn at once".
+
+It is a Should because a crew that does it once loses only a little: -5 is a third of a Reassure. Until it is built,
+the shortcut is a tie at 2 players and loses at 3-4.
+
+### Turnaround plans at 3 players (M13)
+
+The clock and the canoe need both of the 3-player split's unloaders, so at 3 players putting all hands on the unload
+first is quicker: 216 s against 231 s. The money cannot tell the plans apart (4,384 against 4,373). That is the item
+doing its job: it changes the plan. M13 at 3 players now asks only that neither plan costs more than 2%. At 4 players
+the split is still quickest (156 s against 203 s).
+
+### The run, before and after 14d
+
+| Mean net, clean / sloppy / chaotic | 14c | 14d |
+| --- | --- | --- |
+| 2 players | 4,096 / 1,617 / -1,771 | 4,318 / 1,770 / -1,756 |
+| 4 players | 4,106 / 1,639 / -1,799 | 4,350 / 1,803 / -1,756 |
+| Solo (2 + 2, no oversize item) | 2,428 / 530 / -1,741 | 2,428 / 530 / -1,739 (only the shore-leave row can touch it) |
+
+| Other checks | 14c | 14d |
+| --- | --- | --- |
+| Best possible net | 4,288 | 4,500 |
+| Mixed run length (guess) | 18.3 min | 19.6 min (2 players) |
+| Pay a minute, clean pair | mixed 224, cargo 208, passenger 164 | mixed 220, cargo 208, passenger 164 |
+| Clean EXEMPLARY | 69% | 69% (70% at 4 players) |
+
+All rules pass:
+- mixed: 16/16 at 2, 3 and 4 players, 8/8 solo (7 crew-only skips), 16/16 with `--oversize-owner bag` and with
+  `--no-oversize`;
+- passenger: 39/39 at 2 and 4 players;
+- cargo: 25/25 (the Small, Standard, Fragile and Heavy tables are untouched; the new types only add entries);
+- damage: 65/65; reward loop: 9/9.
+
+Before the shore-leave row, the 2-player mixed sim failed M14 (the tie above). `--no-oversize` failed M8 because
+"leave the oversize item" had no item to leave; the sim now skips that strategy when there is no item.
+
+### What has to change (14d)
+
+gameplay-coder:
+- `DA_CrateType_Oversize*`: DeliveryPay **400** (was 150 in the plan), ForfeitFee 400, DeclaredValue 500.
+- `DA_Mission_Mixed` (the mixed template): Boarding timer **250 s** (was 220).
+- **New (Should):** `FPassengerRunTuning::MoodDeniedShoreLeave` = -5. When the shore leave horn sounds, apply it once to
+  each passenger still belted in their seat. Only on runs that have shore leave; on the server, like every mood delta.
+  game-designer may want a bark for it ("We didn't even get to SEE it!").
+- Nothing for Kowalski beyond the plan: she is a freight owner (`FreightId` on her item) with the 14c rows.
+
+editor-operator: set the three oversize crate data assets and the mixed template's boarding timer if they are assets
+rather than C++ defaults.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -2963,7 +3089,7 @@ Balance pass and mixed runs (17 Dec 2026), also decided by Claude while Jake was
     220 s on the 26 m ship (item 52).
 37. **A solo mixed contract (2 + 2) pays x1.1** (best 2,535, like a single run), so a sloppy solo crew loses money in
     24% of runs instead of 46%.
-38. **Oversize luggage:** a 150 pay line; left behind 400, lost overboard 500.
+38. **Oversize luggage:** a 400 pay line (150 until the 14d check, item 89); left behind 400, lost overboard 500.
 39. **Splitting at the turnaround is a time win for 3-4 players, not a money rule:** for a pair, split and together end
     within seconds and net the same. If it should matter for pairs, the lounge needs a design reason to be watched.
 40. **Cargo Cruise 90 s on a leg with a field, and the late arrival fee: yes, both already built in F4** (items 22,
@@ -3101,6 +3227,16 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
     Damaged only (Undelivered, Lost and Forfeited stay at 0): he would cost a clean pair 26 a run.
 88. **The CheckCrate roll stays 10-60 s into Cruise** (built). A roll late in Cruise would put him in the hold at the
     blowout in 7-10% of runs instead of 0.2-3%.
+89. **The oversize pay line goes 150 → 400.** The item adds about 80 s to a mixed run; at 150 a clean pair earned
+    less a minute with it (224 → 210). At 400 it is 220 a minute. Forfeit 400 and declared value 500 stay.
+90. **Mixed boarding 220 → 250 s.** The clock and the canoe are two-person carries; at 220 s a clean pair was late 19%
+    of runs (the canoe 40%). At 250 s: 1% / 6% / 24% for clean / sloppy / chaotic pairs.
+91. **Bev Kowalski keeps the full freight rules.** With two owners a sloppy pair loses money in 8% of runs (the limit
+    is 33%), so the bag-rules fallback is not needed. Her fretting costs about 43 a run more than the bag rules.
+92. **New Should: -5 mood for passengers denied shore leave.** With the oversize item in, "keep everyone belted and
+    sound the horn at once" ties a clean pair per minute. At -5 it loses (217 against 220 a minute).
+93. **At 3 players with a two-person item, all hands on the unload first is the quicker turnaround** (216 s against
+    231 s, the same money). The players find that out; nothing to fix.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

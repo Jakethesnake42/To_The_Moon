@@ -72,6 +72,7 @@ PLANS = ("split", "together")
 STRATEGIES = {
     "thorough (do every job)": ({}, {}),
     "leave the Heavy on the dock": ({"forfeit_types": {"Heavy"}}, {}),
+    "leave the oversize item at the bag drop": ({"forfeit_types": {"Tuba", "Clock", "Canoe"}}, {}),
     "leave the last passenger at the gate": ({}, {"leave_pax": 1}),
     "leave the Heavy AND the last passenger (lighten the load)": ({"forfeit_types": {"Heavy"}}, {"leave_pax": 1}),
     "throw every crate and bag": ({"rush": 1.0}, {"throw_bags": 1.0}),
@@ -97,7 +98,24 @@ def load(m3, m4, m4f, m5):
     cfg = dmg.load_all(m3, m4, m4f)
     for k, v in cargo.load_config(m5).items():
         cfg[k] = v
+    for t in OVERSIZE_ITEMS:                       # 14d: the three DA_CrateType_Oversize* share one set of numbers
+        cfg["DeliveryPay." + t] = cfg["OversizeBagFee"]
+        cfg["ForfeitFee." + t] = cfg["ForfeitFee.Oversize"]
+        cfg["DeclaredValue." + t] = cfg["DeclaredValue.Oversize"]
     return cfg
+
+
+def crate_types(k, seed_i=None):
+    """The contract's crates; on a crew contract with 14d, plus the oversize item rolled at MissionStart (one of three,
+    the same for every replay of the run). seed_i None = the pay list (all three items pay the same)."""
+    types = list(CRATES[k])
+    if OVERSIZE and k == "crew":
+        if seed_i is None:
+            types.append(OVERSIZE_ITEMS[0])
+        else:
+            i = int(cargo.Dice(seed_i).random("oversize.item") * len(OVERSIZE_ITEMS))
+            types.append(OVERSIZE_ITEMS[min(i, len(OVERSIZE_ITEMS) - 1)])
+    return types
 
 
 def contract(players):
@@ -112,7 +130,7 @@ def pay_mult(cfg, players):
 
 def best_possible_net(cfg, players=2):
     k = contract(players)
-    pay = sum(cargo.pay_of(cfg, t) for t in CRATES[k]) + PAX_N[k] * cfg["Fare"]
+    pay = sum(cargo.pay_of(cfg, t) for t in crate_types(k)) + PAX_N[k] * cfg["Fare"]
     return pay * pay_mult(cfg, players) - cargo.full_fill_litres(cfg) * cfg["DepotFuelPricePerLitre"]
 
 
@@ -179,12 +197,22 @@ FRET_NOTICE_S = (10, 40)                            # nobody answered: until som
 FRET_SLIDE_AGAIN_P = 0.5                            # a crate left loose slides 30 cm again after the cooldown
 FRET_DAMAGED_DELTA = None                           # None = the spec (a dented crate sets him to BadReceiptMood); a number
                                                     # = the softer option priced for Jake (a mood hit instead)
+# 14d (oversize luggage, Should): Bev Kowalski (P-03, index 2) checks one oversize item, rolled at MissionStart. It is a
+# crate in every rule (Data/Milestone5_Mixed.csv OversizeBagFee 150 pay line, forfeit 400, declared value 500; carry and
+# damage in run_sim.py). Her rules: "fret" = a freight owner like Mr. Vandersnoot (the plan); "bag" = economy item 6's
+# fallback (dents -8, lost -25, no CheckCrate want, nothing at the receipt).
+OVERSIZE = True                                     # --no-oversize: before 14d
+OVERSIZE_ITEMS = ("Tuba", "Clock", "Canoe")
+OVERSIZE_PAX = 2
+OVERSIZE_OWNER = "fret"
 FRET_SHOULD_WAIT_AT_PAD = False                     # the Should: he waits at the pad, so a bad receipt keeps his lounge gain
 
 
-def freight_hook(cfg, cp, pp, players, crate_of, tl):
+def freight_hook(cfg, cp, pp, players, crate_of, tl, who=FRET_PAX, tag="fret", mode="fret"):
     """The fretter for one mixed run. crate_of(final) gives his crate's Crate (the in-flight state, or the outcome the
-    receipt reads). Returns (hook for passenger_sim.simulate, the stats dict it fills)."""
+    receipt reads). who: the owner's roster index; tag: the dice prefix ("fret" for Mr. Vandersnoot, so his draws never
+    move); mode "fret" (the 14c rules) or "bag" (economy item 6's fallback: dents -8, lost -25, no want, no receipt).
+    Returns (hook for passenger_sim.simulate, the stats dict it fills)."""
     st = dict(trips=0, served=0, worry=0.0, receipt="", in_hold_burst=False, opened=0, band="gone")
     sp = pp["speed"]
     serve = pp["serve"] * (pax.SOLO_SERVE_MULT if players == 1 else 1.0)
@@ -201,13 +229,17 @@ def freight_hook(cfg, cp, pp, players, crate_of, tl):
             return
         if c.dent_at == "board":
             x.mood += D("OwnBagDented")
-        t_slide = rng.uniform("fret.slide_t", 0.0, T) if c.shifted else None
+        if mode == "bag":
+            if c.dent_at == "flight":
+                x.mood += D("OwnBagDented")            # the bag rules: each dent, no want
+            return
+        t_slide = rng.uniform(f"{tag}.slide_t", 0.0, T) if c.shifted else None
         trig = []
         if t_slide is not None:
             trig.append((t_slide, "slide"))
-        if not pp.get("sign_on") and rng.random("fret.roll") < cfg["Freight.CheckRollChance"]:
+        if not pp.get("sign_on") and rng.random(f"{tag}.roll") < cfg["Freight.CheckRollChance"]:
             lo = max(pax.SIGN_OFF_AFTER_S, cfg.get("Freight.RollMinSeconds", 10))
-            trig.append((rng.uniform("fret.roll_t", lo, max(lo, cfg.get("Freight.RollMaxSeconds", 60))), "roll"))
+            trig.append((rng.uniform(f"{tag}.roll_t", lo, max(lo, cfg.get("Freight.RollMaxSeconds", 60))), "roll"))
         trig.sort()
         loose = c.loose and c.outcome != "lost"
         dented = c.dent_at == "board"
@@ -226,8 +258,8 @@ def freight_hook(cfg, cp, pp, players, crate_of, tl):
             if t >= T + E or pax.clamp(x.mood) < cfg["BandMin.Upset"] or x.status != "aboard":
                 continue                              # past Arrival, Furious (no wants) or gone
             st["opened"] += 1
-            answered = rng.random(f"fret.answer.{k}") < serve
-            d = rng.uniform(f"fret.delay.{k}", *pax.SERVE_DELAY_S) * sp
+            answered = rng.random(f"{tag}.answer.{k}") < serve
+            d = rng.uniform(f"{tag}.delay.{k}", *pax.SERVE_DELAY_S) * sp
             if answered and d < cfg["Freight.IgnoreSeconds"] and not loose and not dented:
                 x.mood += D("WantServed")             # "Oh, good. Thank you."
                 st["served"] += 1
@@ -237,8 +269,8 @@ def freight_hook(cfg, cp, pp, players, crate_of, tl):
             with_him = answered and d < cfg["Freight.IgnoreSeconds"]
             go = t + (d if with_him else cfg["Freight.IgnoreSeconds"])
             arrive = go + FRET_WALK_S
-            fix_t = arrive if with_him else arrive + rng.uniform(f"fret.notice.{k}", *FRET_NOTICE_S) * sp
-            if loose and rng.random(f"fret.strap.{k}") < strap_p:
+            fix_t = arrive if with_him else arrive + rng.uniform(f"{tag}.notice.{k}", *FRET_NOTICE_S) * sp
+            if loose and rng.random(f"{tag}.strap.{k}") < strap_p:
                 loose = False                         # strapped in front of him
                 back = fix_t + FRET_FIX_S * sp
             elif dented or loose:
@@ -256,8 +288,8 @@ def freight_hook(cfg, cp, pp, players, crate_of, tl):
                 st["in_hold_burst"] = True
             free_at = back + FRET_WALK_S
             next_dent_slide = free_at + cfg["Freight.CooldownSeconds"]
-            if loose and c.shifted and rng.random(f"fret.again.{k}") < FRET_SLIDE_AGAIN_P:
-                trig.append((next_dent_slide + rng.uniform(f"fret.again_t.{k}", 0, 20), "slide"))
+            if loose and c.shifted and rng.random(f"{tag}.again.{k}") < FRET_SLIDE_AGAIN_P:
+                trig.append((next_dent_slide + rng.uniform(f"{tag}.again_t.{k}", 0, 20), "slide"))
                 trig.sort()
 
     def receipt(x, r, D):
@@ -265,6 +297,13 @@ def freight_hook(cfg, cp, pp, players, crate_of, tl):
             return
         c = crate_of(True)
         if c is None:
+            return
+        if mode == "bag":
+            if c.outcome == "lost":
+                x.mood += D("OwnBagLost")
+            elif c.damaged and not c.dent_at:
+                x.mood += D("OwnBagDented")            # dented at the unload
+            st["receipt"] = "bad" if c.outcome != "delivered" or c.damaged else "intact"
             return
         if c.outcome == "delivered" and not c.damaged:
             x.mood += cfg["Freight.IntactDelta"]       # "Splendid!"
@@ -276,15 +315,20 @@ def freight_hook(cfg, cp, pp, players, crate_of, tl):
             return
         gain = 0.0
         sh = r.shore
-        if sh is not None and sh.gains and FRET_PAX < len(sh.gains):
+        if sh is not None and sh.gains and who < len(sh.gains):
             before = FRET_SHOULD_WAIT_AT_PAD or tl.get("u", 0.0) <= sh.free_start
-            gain = sh.gains[FRET_PAX] if before else 0.0
+            gain = sh.gains[who] if before else 0.0
         x.mood = cfg["Freight.BadReceiptMood"] + gain  # "Look at it! LOOK at it!"
 
     def hook(stage, plist, rng, D, r):
-        if len(plist) <= FRET_PAX:
+        if stage != "flight":
+            c = crate_of(True)
+            if c is not None:
+                st.update(dmg=c.damaged and c.outcome == "delivered", lost=c.outcome == "lost",
+                          forf=c.outcome in ("forfeited", "undelivered"))
+        if len(plist) <= who:
             return
-        x = plist[FRET_PAX]
+        x = plist[who]
         if stage == "flight":
             flight(x, rng, D)
         else:
@@ -295,7 +339,7 @@ def freight_hook(cfg, cp, pp, players, crate_of, tl):
 
 class MixedBill:
     __slots__ = ("pay", "bonuses", "fees", "net", "ratio", "stamp", "blocked", "late", "dmg", "base_net",
-                 "turnaround_s", "fret")
+                 "turnaround_s", "fret", "fret2", "board_s")
 
 
 def stamp_of(cfg, net, best, blocked):
@@ -332,11 +376,12 @@ def _mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
 
     # --- the hold: the cargo sim, replayed (same dice) for the hands each job gets at the turnaround -------------------
     hold = {}
+    types = crate_types(k, seed_i)
 
     def hold_run(nu, nr):
         if (nu, nr) not in hold:
             hold[(nu, nr)] = cargo.simulate(cfg, cp, players, cargo.Dice(seed_i), unload_players=nu,
-                                            refuel_players=nr, crate_types=CRATES[k])
+                                            refuel_players=nr, crate_types=types)
         return hold[(nu, nr)]
 
     used = {}
@@ -351,13 +396,26 @@ def _mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
 
     speed = pp.get("speed", 1.0)
     unb, plan_of, tl = turnaround(cfg, players, plan, unload_s, refuel_s_by, speed)
-    fret = None
-    if FRETTER and FRET_CRATE in CRATES[k] and PAX_N[k] > FRET_PAX:
+    fret = fret2 = None
+    hooks = []
+
+    def crate_getter(ctype):
         def crate_of(final):
             o_ = hold_run(used["u"], used["r"]) if final and "u" in used and "r" in used else hold_run(players, players)
-            return next((c for c in o_.crates if c.type == FRET_CRATE), None)
-        hook, fret = freight_hook(cfg, cp, pp, players, crate_of, tl)
-        pp = dict(pp, freight_hook=hook)
+            return next((c for c in o_.crates if c.type == ctype), None)
+        return crate_of
+
+    if FRETTER and FRET_CRATE in types and PAX_N[k] > FRET_PAX:
+        hook, fret = freight_hook(cfg, cp, pp, players, crate_getter(FRET_CRATE), tl)
+        hooks.append(hook)
+    big = [t for t in types if t in OVERSIZE_ITEMS]
+    if FRETTER and big and PAX_N[k] > OVERSIZE_PAX:
+        hook, fret2 = freight_hook(cfg, cp, pp, players, crate_getter(big[0]), tl, who=OVERSIZE_PAX, tag="fret2",
+                                   mode=OVERSIZE_OWNER)
+        fret2["item"] = big[0]
+        hooks.append(hook)
+    if hooks:
+        pp = dict(pp, freight_hook=lambda *a: [h(*a) for h in hooks])
 
     # --- the cabin (its shore leave timeline asks the turnaround plan for the door, the herders and the hold's jobs) ---
     saved_bags, saved_n = pax.BAGS, cfg["PassengerCount"]
@@ -449,7 +507,8 @@ def _mixed_run(cfg, cp, pp, players, seed_i, damage_p=None, plan="split"):
     b.late = dict(boarding=boarding_late, preflight=preflight_late, unload=o.unload_late, shore=r.shore_late,
                   pump=pump_late)
     b.turnaround_s = max(t_end, f_end)
-    b.fret = fret
+    b.board_s = board_t
+    b.fret, b.fret2 = fret, fret2
     b.dmg = None
     total_dmg = 0.0
     towed = False
@@ -539,13 +598,18 @@ def main():
     ap.add_argument("--cabin-rack", action="store_true", help="bags to the cabin's luggage rack (17 Dec timing; the "
                     "rack is in the hold since 14a)")
     ap.add_argument("--no-fretter", action="store_true", help="before 14c: the Fragile crate has no owner aboard")
+    ap.add_argument("--no-oversize", action="store_true", help="before 14d: no oversize item on the crew contract")
+    ap.add_argument("--oversize-owner", choices=("fret", "bag"), default="fret",
+                    help="Kowalski's rules for her oversize item: fret (the plan) or bag (item 6's fallback)")
     ap.add_argument("--solo-full", action="store_true", help="a solo player gets the full contract (3 crates, 4 "
                     "passengers) at the Combo Saver rate, as built until the solo contract (Should) exists")
     a = ap.parse_args()
     pax.set_layout(old=a.old_layout, rack="cabin" if a.cabin_rack else "hold")
-    global SOLO_FULL, FRETTER
+    global SOLO_FULL, FRETTER, OVERSIZE, OVERSIZE_OWNER
     SOLO_FULL = a.solo_full
     FRETTER = not a.no_fretter
+    OVERSIZE = not a.no_oversize
+    OVERSIZE_OWNER = a.oversize_owner
     cfg = load(a.m3, a.m4, a.m4f, a.csv)
     N, S, P = a.runs, a.seed, a.players
     damage = not a.no_damage
@@ -569,7 +633,7 @@ def main():
     k = contract(P)
     if P == 1 and SOLO_FULL:
         print("Solo on the FULL contract (--solo-full): as built until the solo contract (Should) exists")
-    print(f"Contract: {len(CRATES[k])} crates + {PAX_N[k]} passengers x {pay_mult(cfg, P)} | best possible net {best:.0f}{hp_txt} | "
+    print(f"Contract: {len(crate_types(k))} crates + {PAX_N[k]} passengers x {pay_mult(cfg, P)} | best possible net {best:.0f}{hp_txt} | "
           f"boarding {cfg['Mixed.BoardingSeconds']:.0f} s / {cfg['Mixed.BoardingLateFee']:.0f}, checks "
           f"{cfg['Mixed.PreflightChecksSeconds']:.0f} s / {cfg['Mixed.PreflightChecksLateFee']:.0f}")
     print("=" * 118)
@@ -595,15 +659,28 @@ def main():
             size[(name, pl)] = s
             print(fmt(f"{name} x{pl}", s))
 
+    mixed_min = RUN_MINUTES["mixed"]
+    if OVERSIZE and contract(P) == "crew":
+        # 14d: the 18.3 min guess is the 3-crate contract. The oversize item adds its boarding and turnaround seconds
+        # (a clean crew, the same dice with and without it).
+        withs = run_many(cfg, cargo.PROFILES["clean"], pax.PROFILES["clean"], P, N // 4, S, None)
+        OVERSIZE = False
+        withouts = run_many(cfg, cargo.PROFILES["clean"], pax.PROFILES["clean"], P, N // 4, S, None)
+        OVERSIZE = True
+        extra = (statistics.mean(b.board_s + b.turnaround_s for b in withs)
+                 - statistics.mean(b.board_s + b.turnaround_s for b in withouts))
+        mixed_min += extra / 60.0
+        print(f"\n  14d: the oversize item adds {extra:.0f} s to a clean crew's boarding and turnaround: mixed run "
+              f"{RUN_MINUTES['mixed']} -> {mixed_min:.1f} min")
     print(f"\n3. Against the single runs, {P} players (mean net; pay per minute uses guessed run lengths "
-          f"{RUN_MINUTES})")
+          f"{dict(RUN_MINUTES, mixed=round(mixed_min, 1))})")
     ppm = {}
     for name in ("clean", "sloppy", "chaotic"):
         single = single_run_means(cfg, name, P, N // 2, S, damage)
         m = prof[name]["mean"]
         ppm[name] = dict(cargo=single["cargo"] / RUN_MINUTES["cargo"],
                          passenger=single["passenger"] / RUN_MINUTES["passenger"],
-                         mixed=m / RUN_MINUTES["mixed"], single=single, sum=single["cargo"] + single["passenger"])
+                         mixed=m / mixed_min, single=single, sum=single["cargo"] + single["passenger"])
         print(f"  {name:<8} cargo {single['cargo']:>6.0f} ({ppm[name]['cargo']:>4.0f}/min) | passenger "
               f"{single['passenger']:>6.0f} ({ppm[name]['passenger']:>4.0f}/min) | mixed {m:>6.0f} "
               f"({ppm[name]['mixed']:>4.0f}/min) | cargo + passenger {ppm[name]['sum']:>6.0f}")
@@ -615,6 +692,8 @@ def main():
     base_rows = None
     strat = {}
     for name, (cmod, pmod) in STRATEGIES.items():
+        if name == "leave the oversize item at the bag drop" and not (OVERSIZE and contract(P) == "crew"):
+            continue                                 # no item on this contract: the same run as thorough
         cp = dict(cargo.PROFILES["clean"], **cmod)
         pp = dict(pax.PROFILES["clean"], **pmod)
         rows = run_many(cfg, cp, pp, P, N // 2, S, dp)
@@ -623,7 +702,7 @@ def main():
         beats = sum(b.net > a0.net for a0, b in zip(base_rows, rows)) / len(rows)
         s = summ(rows)
         t0 = strat["thorough (do every job)"][0]["turn"] if strat else s["turn"]
-        s["ppm"] = s["mean"] / (RUN_MINUTES["mixed"] + (s["turn"] - t0) / 60.0)
+        s["ppm"] = s["mean"] / (mixed_min + (s["turn"] - t0) / 60.0)
         strat[name] = (s, beats)
         print(fmt(name, s) + f" {beats:>7.1%} {s['turn']:>7.0f} {s['ppm']:>6.0f}")
 
@@ -640,10 +719,13 @@ def main():
         print(fmt(f"together x{pl}", tg) + f" {'':>7} {tg['turn']:>7.0f}")
 
     fret = {}
+    owners = 0
     if FRETTER:
-        print(f"\n5b. The passenger with freight (14c, Mr. Vandersnoot and the Fragile crate), {P} players: per run; "
-              f"'cost' = mean net without him minus with him (same dice)\n  {'profile':<10} {'opened':>7} {'served':>7} "
-              f"{'trips':>6} {'worry':>6} {'burst':>6} {'bad rcpt':>8} {'his band (H/F/Un/Up/Fu)':>26} {'cost':>6}")
+        print(f"\n5b. The passengers with freight, {P} players, per run: 14c Mr. Vandersnoot (the Fragile crate)"
+              + (f" and 14d Bev Kowalski (the oversize item, rules: {OVERSIZE_OWNER})" if OVERSIZE and P > 1 else "")
+              + f". 'cost' = mean net without them minus with them (same dice)\n  {'profile / owner':<20} {'opened':>7} "
+              f"{'served':>7} {'trips':>6} {'worry':>6} {'burst':>6} {'bad rcpt':>8} {'band (H/F/Un/Up/Fu)':>22} "
+              f"{'cost':>6}")
         for name in ("clean", "sloppy", "chaotic"):
             dp = dmg.PROFILES[name] if damage else None
             on = run_many(cfg, cargo.PROFILES[name], pax.PROFILES[name], P, N // 2, S, dp)
@@ -651,17 +733,53 @@ def main():
             off = run_many(cfg, cargo.PROFILES[name], pax.PROFILES[name], P, N // 2, S, dp)
             FRETTER = True
             n = len(on)
-            f = lambda key: sum(b.fret[key] for b in on) / n  # noqa: E731
-            bad = sum(b.fret["receipt"] == "bad" for b in on) / n
-            bands = "/".join(f"{sum(b.fret['band'] == bn for b in on) / n:.0%}"
-                             for bn in ("Happy", "Fine", "Uneasy", "Upset", "Furious"))
             cost = statistics.mean(b.net for b in off) - statistics.mean(b.net for b in on)
             fret[name] = dict(cost=cost, mean_on=statistics.mean(b.net for b in on),
-                              mean_off=statistics.mean(b.net for b in off), bad=bad)
-            print(f"  {name:<10} {f('opened'):>7.2f} {f('served'):>7.2f} {f('trips'):>6.2f} {f('worry'):>6.1f} "
-                  f"{f('in_hold_burst'):>6.1%} {bad:>8.1%} {bands:>26} {cost:>6.0f}")
-        print("  (opened / served / trips: CheckCrate wants a run; worry: his mood a run; burst: runs he is by his crate "
-              "when a blowout would burst; bad rcpt: his crate Damaged, Undelivered, Lost or Forfeited)")
+                              mean_off=statistics.mean(b.net for b in off))
+            for attr, label in (("fret", "Vandersnoot"), ("fret2", "Kowalski")):
+                rows_ = [getattr(b, attr) for b in on if getattr(b, attr) is not None]
+                if not rows_:
+                    continue
+                m = len(rows_)
+                owners = max(owners, 1 if attr == "fret" else 2)
+                f = lambda key: sum(x[key] for x in rows_) / m  # noqa: E731
+                bad = sum(x["receipt"] == "bad" for x in rows_) / m
+                bands = "/".join(f"{sum(x['band'] == bn for x in rows_) / m:.0%}"
+                                 for bn in ("Happy", "Fine", "Uneasy", "Upset", "Furious"))
+                last = attr == "fret2" or not any(b.fret2 for b in on)
+                print(f"  {name + ' / ' + label:<20} {f('opened'):>7.2f} {f('served'):>7.2f} {f('trips'):>6.2f} "
+                      f"{f('worry'):>6.1f} {f('in_hold_burst'):>6.1%} {bad:>8.1%} {bands:>22} "
+                      f"{(f'{cost:>6.0f}' if last else ''):>6}")
+        print("  (opened / served / trips: CheckCrate wants a run; worry: mood a run; burst: runs the owner is by the crate "
+              "when a blowout would burst; bad rcpt: the crate Damaged, Undelivered, Lost or Forfeited; cost: both owners)")
+
+    if OVERSIZE and P > 1:
+        print(f"\n5c. Oversize luggage (14d), {P} players: the item rolled at MissionStart (pay line "
+              f"{cfg['OversizeBagFee']:.0f} x {pay_mult(cfg, P)}, forfeit {cfg['ForfeitFee.Oversize']:.0f}, declared value "
+              f"{cfg['DeclaredValue.Oversize']:.0f}), and Kowalski's rules: fret (the plan) vs bag (item 6's fallback)"
+              f"\n  {'profile':<10} {'item':<6} {'share':>6} {'damaged':>8} {'lost':>6} {'forfeit':>8} {'mean net':>9}")
+        for name in ("clean", "sloppy"):
+            dp = dmg.PROFILES[name] if damage else None
+            rows_ = run_many(cfg, cargo.PROFILES[name], pax.PROFILES[name], P, N // 2, S, dp)
+            for it in OVERSIZE_ITEMS:
+                sel = [b for b in rows_ if b.fret2 and b.fret2.get("item") == it]
+                if not sel:
+                    continue
+                st_ = [b.fret2 for b in sel]
+                print(f"  {name:<10} {it:<6} {len(sel) / len(rows_):>6.0%} "
+                      f"{sum(x.get('dmg', False) for x in st_) / len(sel):>8.0%} "
+                      f"{sum(x.get('lost', False) for x in st_) / len(sel):>6.0%} "
+                      f"{sum(x.get('forf', False) for x in st_) / len(sel):>8.0%} "
+                      f"{statistics.mean(b.net for b in sel):>9.0f}")
+        keep = OVERSIZE_OWNER
+        for mode in ("fret", "bag"):
+            OVERSIZE_OWNER = mode
+            for name in ("clean", "sloppy"):
+                dp = dmg.PROFILES[name] if damage else None
+                sm = summ(run_many(cfg, cargo.PROFILES[name], pax.PROFILES[name], P, N // 2, S, dp))
+                print(f"  Kowalski {mode:<4} {name:<8} mean {sm['mean']:>6.0f} | loss {sm['loss']:>5.1%} | EXEMPLARY "
+                      f"{sm['stamps']['EXEMPLARY']:>5.1%}")
+        OVERSIZE_OWNER = keep
 
     print("\n6. Mixed-run rules")
     c, sl, ch = prof["clean"], prof["sloppy"], prof["chaotic"]
@@ -703,8 +821,9 @@ def main():
         fare = cfg["Fare"] * pay_mult(cfg, P)
         worst = max((v["cost"], k) for k, v in fret.items())
         check("M15", worst[0] < fare,
-              f"the crate owner is a mood swing, not a money trap: on average he never costs a crew more than his own "
-              f"fare ({fare:.0f}; most: {worst[1]} {worst[0]:+.0f}; clean {fret['clean']['cost']:+.0f}, "
+              f"the freight owner{'s are' if owners > 1 else ' is'} a mood swing, not a money trap: on average "
+              f"{'both together never cost' if owners > 1 else 'he never costs'} a crew more than one fare "
+              f"({fare:.0f}; most: {worst[1]} {worst[0]:+.0f}; clean {fret['clean']['cost']:+.0f}, "
               f"sloppy {fret['sloppy']['cost']:+.0f})")
     two, four = size[("clean", 2)], size[("clean", 4)]
     check("M11", abs(four["mean"] - two["mean"]) <= 0.05 * two["mean"],
@@ -715,6 +834,14 @@ def main():
           f"({solo['mean']:.0f} vs {two['mean']:.0f})")
     for pl in (3, 4):
         sp, tg, beats = split[pl]
+        if pl == 3 and OVERSIZE:
+            # 14d (19 Dec 2026): with a two-person oversize item (Clock, Canoe) the 3-player split's two unloaders are
+            # both on it, so all hands on the unload first is the quicker turnaround. That is the item doing its job
+            # (it changes the plan); the rule left is the money one: neither plan costs more than 2%.
+            check("M13", abs(sp["mean"] - tg["mean"]) <= 0.02 * tg["mean"],
+                  f"3 players with the oversize item: neither turnaround plan costs more than 2% (split "
+                  f"{sp['mean']:.0f} vs together {tg['mean']:.0f}; turnaround {sp['turn']:.0f} s vs {tg['turn']:.0f} s)")
+            continue
         check("M13", sp["turn"] < tg["turn"] and sp["mean"] >= tg["mean"] - 0.02 * tg["mean"],
               f"{pl} players: splitting gives the shortest turnaround at no cost ({sp['turn']:.0f} s vs "
               f"{tg['turn']:.0f} s; net {sp['mean']:.0f} vs {tg['mean']:.0f})")

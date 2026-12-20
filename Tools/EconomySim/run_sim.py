@@ -66,6 +66,19 @@ CART_OVERBOARD_P = 0.4
 CAREFUL_DAMAGE_P = {"Small": 0.01, "Standard": 0.03, "Fragile": 0.06, "Heavy": 0.04}
 RUSHED_DAMAGE_P = {"Small": 0.08, "Standard": 0.25, "Fragile": 0.80, "Heavy": 0.15}
 
+# Stage 14d (Docs/MixedRuns_Plan.md, oversize luggage, 19 Dec 2026): the three oversize items are crates in every rule;
+# mixed_sim.py rolls one per run. GUESSES (physics-netcode tunes the bodies; playtest the times):
+# - Tuba case: one person, bulky (wobbles when carried), can be hurried; round-bellied, it rolls when loose.
+# - Grandfather clock: a two-person lift, never thrown; top-heavy, it topples in the launch shove unless strapped.
+# - Canoe: two people, one per end; end-first through the rear door and turned together in the hold; long and flat, it
+#   slides rather than breaks.
+CARRY_S.update({"Tuba": 28, "Clock": 40, "Canoe": 50})     # Clock and Canoe = co-lift wall time, like the Heavy
+RUSH_S.update({"Tuba": 16, "Clock": 40, "Canoe": 50})
+SHIFT_DAMAGE_P.update({"Tuba": 0.35, "Clock": 0.75, "Canoe": 0.15})
+CAREFUL_DAMAGE_P.update({"Tuba": 0.04, "Clock": 0.06, "Canoe": 0.04})
+RUSHED_DAMAGE_P.update({"Tuba": 0.40, "Clock": 0.15, "Canoe": 0.15})
+CO_LIFT = {"Heavy", "Clock", "Canoe"}                      # two-person carries; never thrown; a solo drags them
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Crew profiles (2-player defaults). Probabilities are per crate, per check or per event.
 # ---------------------------------------------------------------------------------------------------------------------
@@ -282,8 +295,8 @@ def timer_mult(cfg, players):
     return cfg.get("SoloTimerMultiplier", 1.0) if players == 1 else 1.0
 
 
-def heavy_person_seconds(players, rushed=False):
-    base = CARRY_S["Heavy"]
+def heavy_person_seconds(players, rushed=False, t="Heavy"):
+    base = CARRY_S[t]
     return base * 2 if players >= 2 else base * SOLO_HEAVY_DRAG
 
 
@@ -301,10 +314,10 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
         if c.type in p.get("forfeit_types", ()) or rng.random("forfeit." + c.type) < fp:
             c.outcome = "forfeited"
             continue
-        rushed = c.type != "Heavy" and rng.random("rush.board." + c.type) < p["rush"]
+        rushed = c.type not in CO_LIFT and rng.random("rush.board." + c.type) < p["rush"]
         handling_rushed[c.type] = rushed
-        if c.type == "Heavy":
-            person_s += heavy_person_seconds(players)
+        if c.type in CO_LIFT:
+            person_s += heavy_person_seconds(players, t=c.type)
         else:
             person_s += (RUSH_S if rushed else CARRY_S)[c.type]
         dmg = (RUSHED_DAMAGE_P if rushed else CAREFUL_DAMAGE_P)[c.type]
@@ -384,9 +397,9 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
     to_unload.sort(key=lambda c: rng.random("order." + c.type))
     work = []
     for c in to_unload:
-        rushed = c.type != "Heavy" and rng.random("rush.unload." + c.type) < p["rush"]
-        if c.type == "Heavy":
-            ps = heavy_person_seconds(up)
+        rushed = c.type not in CO_LIFT and rng.random("rush.unload." + c.type) < p["rush"]
+        if c.type in CO_LIFT:
+            ps = heavy_person_seconds(up, t=c.type)
         else:
             ps = (RUSH_S if rushed else CARRY_S)[c.type]
         work.append(ps * UNLOAD_WALK)

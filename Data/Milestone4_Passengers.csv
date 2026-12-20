@@ -58,6 +58,7 @@ Mood,Delta.WitnessJettison,-15,mood,"FPassengerRunTuning::MoodWitnessJettison (s
 Mood,Delta.ShoreLeavePer10s,2,mood,"FPassengerRunTuning::MoodShoreLeave per ShoreLeaveMoodTickSeconds 10 (stage 13; only while at an attraction during free time; cap below)",2,Must (stage 13)
 Mood,Delta.ShoreLeaveCap,20,mood,"FPassengerRunTuning::MoodShoreLeaveCap (stage 13)",20,Must (stage 13)
 Mood,Delta.LateBack,-10,mood,"FPassengerRunTuning::MoodLateBack (stage 13; each passenger still ashore when the Shore Leave timer runs out)",-10,Must (stage 13)
+Mood,Delta.DeniedShoreLeave,-5,mood,"New: FPassengerRunTuning::MoodDeniedShoreLeave (14d economy, 19 Dec 2026): once, to each passenger still belted in their seat when the shore leave horn sounds on a run with shore leave (the crew never let them off; MixedRuns_Plan economy item 7). At 0 the horn-at-once shortcut ties a clean pair per minute on a mixed run with the oversize item (220.5 vs 220.3); at -5 it loses",none,Should (stage 14d)
 Mood,Delta.WaitingAtShutDoor,-2,mood,"New: FPassengerRunTuning::MoodShutDoorWait (stage 13; a passenger on the way out for shore leave who waits in front of a shut rear door or a sealed inner door, once per ShutDoorWaitSeconds of waiting; same size as Delta.CallButtonNeighbour)",none,Must (stage 13)
 Shore,ShoreLeaveSeconds,300,s,"Mission/MissionTemplate.cpp TTMMissionTemplateDefaults::ShoreLeaveSeconds",300,Built
 Shore,ShoreLeaveLateFee,200,credits,"Mission/MissionTemplate.cpp TTMMissionTemplateDefaults::ShoreLeaveLateFee (500 to 200 in stage 13)",500,Built (stage 13)

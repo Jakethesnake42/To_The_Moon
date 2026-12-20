@@ -296,9 +296,10 @@ is rolled once at MissionStart from three (one per contract, logged; `Oversize <
 are placed on the bag drop in the level; the two not rolled are held by the ground crew (hidden), the same gate as 14a.
 
 It is a crate in every rule (`bIsLuggage` off): it goes in the hold, is aboard by the hold volume, needs a tie-down,
-dents, can be forfeited, lost overboard, unloaded and paid (economy: pay line 150, forfeit 400, declared value 500). The
-LUGGAGE rack does not secure it (the rack only secures bags). It carries an OVERSIZE tag. Its owner is a freight owner by
-the twist 1 rules (`FreightId`), so Kowalski frets about her tuba too [Claude, 19 Dec 2026].
+dents, can be forfeited, lost overboard, unloaded and paid (economy: pay line 400 [economy, 19 Dec 2026; was 150],
+forfeit 400, declared value 500). The LUGGAGE rack does not secure it (the rack only secures bags). It carries an
+OVERSIZE tag. Its owner is a freight owner by the twist 1 rules (`FreightId`), so Kowalski frets about her tuba too
+[Claude, 19 Dec 2026].
 
 | Item | Size, mass (rough; physics-netcode tunes) | Why it is funny on this ship |
 | --- | --- | --- |
@@ -491,6 +492,13 @@ third card row. Nothing for 14a.
    instead of 0 (costs a clean pair 26). See `Docs/Economy.md` "Mixed runs 14c".
 6. **Two freight owners (14d):** with the oversize owner fretting too, check M4 (sloppy crews). If it fails, the
    oversize owner keeps the bag rules only (dents -8, lost -25) and no Furious on the receipt.
+   **Checked [economy, 19 Dec 2026]:** M4 holds with both owners: a sloppy pair makes 1,770 on average and loses
+   money in 8% of runs (limit 33%). Kowalski keeps the full freight rules; the fallback is not needed (it would save
+   about 43 a run). Both owners together cost a clean pair 166 a run and a sloppy pair 244, under one fare (M15). With
+   the item in: the oversize pay line 150 → 400 (the item adds about 80 s), mixed boarding 220 → 250 s (the clock and
+   the canoe are two-person carries; a clean pair was late 19% at 220 s), and a new Should row
+   `Delta.DeniedShoreLeave` -5 (the horn with nobody ashore tied a clean pair per minute). See `Docs/Economy.md`,
+   "Mixed runs 14d: oversize luggage".
 7. **Shortcut: the horn with nobody ashore.** A crew can leave everyone belted and sound the horn early, skipping the
    round-up and the free-time mood. Check it never beats doing shore leave (M8-M10). If it does, tell game-designer; the
    fix would be a mood hit for passengers denied shore leave, not a fee.
@@ -519,6 +527,7 @@ third card row. Nothing for 14a.
 
    Build the solo contract (Should) before outside playtests.
 10. **CSV wording:** `OversizeBagFee` "paid when it reaches the pick-up pallet" reads "the DELIVERIES pad" for 14d.
+    **Done [economy, 19 Dec 2026]:** the row reads "paid when it reaches the DELIVERIES pad" (and the value is 400).
 
 ## Build stages (milestone 5, one PR each)
 
