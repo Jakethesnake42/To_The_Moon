@@ -17,6 +17,8 @@ class AShipInteriorVolume;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipNavAutopilotChangedSignature, bool, bAutopilotOn);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipNavPilotChangedSignature, APawn*, NewPilot);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipNavLaneWallBumpSignature, float, SidewaysSpeedMs);
+/** Earth launch E3 (server only): a taxi event (ETaxiEvent says what Index means). */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FShipTaxiEventSignature, ETaxiEvent, Event, int32, Index);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FShipDockPhaseChangedSignature, EShipDockPhase, NewPhase, EShipDockPhase, OldPhase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FShipDockControllerChangedSignature, EShipDockController, NewController, EShipDockController, OldController);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShipDockContactSignature, const FShipDockContact&, Contact);
@@ -442,6 +444,45 @@ public:
 	/** The taxi knobs in use. */
 	const FShipTaxiTuning& GetTaxiTuning() const { return GetTuningAnySide().Taxi; }
 
+	// ---- Earth launch E3: the taxi gameplay interface (gameplay -> nav calls, nav -> OnTaxiEvent; Flight/ShipNavTaxi.cpp) ----
+	// The nav sets the launch step itself (ULaunchSequenceComponent::SetLaunchStep): Taxi at off-block, HoldShort when it
+	// stops at the bar, LineUp once past it (TakeoffRoll from E4).
+
+	/** Server only: a taxi event happened (grass, an edge post, the hold short, lined up). Bind on the server (the
+	 *  clearance timer, Gibby Ground's PA lines, the fees). Clients see the results through replicated state. */
+	UPROPERTY(BlueprintAssignable, Category = "Flight|Taxi")
+	FShipTaxiEventSignature OnTaxiEvent;
+
+	/** Any side: how far the nose wheel is along the taxi line (m; the server's track, clients from the render state).
+	 *  0 outside Taxi or without a line. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	float GetTaxiAlongM() const;
+
+	/** Any side: where the hold-short bar is along the taxi line (m, the nose wheel's distance at the bar), or -1 without
+	 *  one. */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	float GetHoldShortAlongM() const;
+
+	/** Any side: a wheel is on the grass (replicated in the nav snapshot). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	bool IsOnGrass() const { return RenderState.Mode == EShipNavMode::Taxi && RenderState.bOnGrass; }
+
+	/** Server: Gibby Ground clears (true) or un-clears the takeoff. AUTO waits at the hold-short bar until it is true;
+	 *  crossing the bar without it is an incursion (ETaxiEvent::CrossedHoldShort, Index 0). Reset at each new taxi. */
+	UFUNCTION(BlueprintCallable, Category = "Flight|Taxi")
+	void SetTakeoffClearance(bool bCleared);
+
+	/** Server: the takeoff is cleared (this taxi). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	bool HasTakeoffClearance() const { return bTakeoffCleared; }
+
+	/** Server: stopped at the hold-short bar now, waiting (fired StoppedAtHoldShort and not past the bar yet). */
+	UFUNCTION(BlueprintPure, Category = "Flight|Taxi")
+	bool IsHoldingShort() const { return TaxiStats.bHeldShort && !TaxiStats.bCrossedHoldShort && Sim.Mode == EShipNavMode::Taxi; }
+
+	/** Any side: the edge posts knocked over this mission (indices into AShipExteriorRoot's edge posts; replicated). */
+	const TArray<uint16>& GetKnockedEdgePosts() const { return KnockedEdgePosts; }
+
 	/** Server: what the current (or last) taxi did, for the logs and the headless test. */
 	struct FShipTaxiStats
 	{
@@ -473,6 +514,20 @@ public:
 		/** The hands-off stray hold is on (StrayHoldCrossM), and how often it engaged. */
 		bool bStrayHold = false;
 		int32 StrayHoldCount = 0;
+		/** E3: on the grass now, how often she went onto it, and the edge posts hit this taxi. */
+		bool bOnGrass = false;
+		int32 GrassCount = 0;
+		int32 PostHits = 0;
+		/** E3: stopped at the hold-short bar (once), when, and crossed it (cleared or not). */
+		bool bHeldShort = false;
+		double HeldShortAt = -1.0;
+		bool bCrossedHoldShort = false;
+		bool bCrossedUncleared = false;
+		/** E3: felt motion on the ground: seam ticks, grass bumps, turn kicks, and the peak felt push (g). */
+		int32 SeamTicks = 0;
+		int32 GrassBumps = 0;
+		int32 TurnKicks = 0;
+		float MaxFeltG = 0.0f;
 		FString EndReason;
 	};
 	const FShipTaxiStats& GetTaxiStats() const { return TaxiStats; }
@@ -612,6 +667,13 @@ private:
 
 	UFUNCTION()
 	void OnRep_FlyDamage();
+
+	/** Earth launch E3: the edge posts knocked over this mission (AShipExteriorRoot's order); every machine swaps them. */
+	UPROPERTY(ReplicatedUsing = OnRep_KnockedEdgePosts)
+	TArray<uint16> KnockedEdgePosts;
+
+	UFUNCTION()
+	void OnRep_KnockedEdgePosts();
 
 	/** The server's tuning (changes once per mission): clients work out the felt motion and camera from it. */
 	UPROPERTY(Replicated)
@@ -789,6 +851,23 @@ private:
 	float TaxiTakeoverWheelDeg = 0.0f;
 	/** Any side: the projection hint for GetTaxiLineOffset. */
 	mutable int32 RenderTaxiRouteHint = -1;
+
+	// ---- Earth launch E3 (server; Flight/ShipNavTaxi.cpp) ----
+	void BroadcastTaxiEvent(ETaxiEvent Event, int32 Index, const TCHAR* Why);
+	/** Grass, edge posts, the hold-short bar and the launch step, after the move. */
+	void UpdateTaxiGround(const FShipTaxiRoute& Route, float SpeedBefore, double Now);
+	/** Felt motion on the ground: the push, seam ticks, grass bumps, the turn kick. */
+	void UpdateTaxiFelt(float Dt, double Now);
+	/** The four wheel contact points on the field (m): nose, left main, right main (and the mains' centre). */
+	void GetTaxiWheelPoints(const FShipNavNetState& State, TArray<FVector2D, TInlineAllocator<4>>& OutPoints) const;
+	/** Every machine: the knocked posts drawn down (AShipExteriorRoot). */
+	void ApplyKnockedEdgePosts();
+
+	bool bTakeoffCleared = false;
+	double TaxiNextGrassBumpAt = 0.0;
+	float TaxiNextSeamOdometerM = 0.0f;
+	bool bTaxiTurnKickArmed = true;
+	int32 AppliedKnockedEdgePosts = 0;
 
 public:
 	/** Debug lines for ttm.Taxi status (any side; server adds the stats). */

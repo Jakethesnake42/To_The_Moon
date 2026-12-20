@@ -175,6 +175,10 @@ void UShipNavComponent::StartTaxi(const TCHAR* Why)
 	bTaxiTakeoverHold = false;
 	TaxiTakeoverAt = -1.0;
 	TaxiTakeoverWheelDeg = 0.0f;
+	bTakeoffCleared = false;
+	TaxiNextGrassBumpAt = 0.0;
+	TaxiNextSeamOdometerM = ActiveTuning.Taxi.SeamSpacingM;
+	bTaxiTurnKickArmed = true;
 
 	const FShipTaxiRoute* Route = GetTaxiRoute();
 	if (Route)
@@ -591,6 +595,77 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 	{
 		FinishTaxi(Sim.bAutopilot ? TEXT("AUTO lined up on the runway") : TEXT("lined up on the runway"));
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Earth launch E3: the taxi gameplay interface
+
+float UShipNavComponent::GetTaxiAlongM() const
+{
+	if (HasServerAuthority())
+	{
+		return Sim.Mode == EShipNavMode::Taxi ? TaxiStats.LastAlongM : 0.0f;
+	}
+	float Cross = 0.0f;
+	float Along = 0.0f;
+	return GetTaxiLineOffset(Cross, Along) ? Along : 0.0f;
+}
+
+float UShipNavComponent::GetHoldShortAlongM() const
+{
+	const FShipTaxiRoute* Route = GetTaxiRoute();
+	return Route ? Route->HoldShortAlongM : -1.0f;
+}
+
+void UShipNavComponent::SetTakeoffClearance(bool bCleared)
+{
+	if (!HasServerAuthority() || bTakeoffCleared == bCleared)
+	{
+		return;
+	}
+	bTakeoffCleared = bCleared;
+	UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: takeoff %s (%.0f m along, hold short at %.0f m)."),
+		bCleared ? TEXT("cleared") : TEXT("clearance withdrawn"), TaxiStats.LastAlongM, GetHoldShortAlongM());
+}
+
+void UShipNavComponent::BroadcastTaxiEvent(ETaxiEvent Event, int32 Index, const TCHAR* Why)
+{
+	UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi event %s (%d): %s (%.0f m along, %+.1f m off, %.1f m/s)."),
+		*UEnum::GetValueAsString(Event), Index, Why, TaxiStats.LastAlongM, TaxiStats.LastCrossM, Sim.Speed);
+	OnTaxiEvent.Broadcast(Event, Index);
+}
+
+void UShipNavComponent::OnRep_KnockedEdgePosts()
+{
+	ApplyKnockedEdgePosts();
+}
+
+void UShipNavComponent::ApplyKnockedEdgePosts()
+{
+	AShipExteriorRoot* Root = AShipExteriorRoot::Get(this);
+	if (!Root)
+	{
+		return;
+	}
+	const int32 Count = Root->GetEdgePostCount();
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		Root->SetEdgePostKnocked(Index, KnockedEdgePosts.Contains(static_cast<uint16>(Index)));
+	}
+	AppliedKnockedEdgePosts = KnockedEdgePosts.Num();
+}
+
+void UShipNavComponent::GetTaxiWheelPoints(const FShipNavNetState& State, TArray<FVector2D, TInlineAllocator<4>>& OutPoints) const
+{
+	OutPoints.Reset();
+}
+
+void UShipNavComponent::UpdateTaxiGround(const FShipTaxiRoute& Route, float SpeedBefore, double Now)
+{
+}
+
+void UShipNavComponent::UpdateTaxiFelt(float Dt, double Now)
+{
 }
 
 // ---------------------------------------------------------------------------------------------------------------

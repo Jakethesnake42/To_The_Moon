@@ -156,6 +156,17 @@ void FShipTaxiTuning::Sanitize()
 	LineUpToleranceDeg = FMath::Max(SanitizeNavAxis(LineUpToleranceDeg, 0.5f, 45.0f), 0.5f);
 	LineUpMaxSpeedMs = FMath::Max(SanitizeNavAxis(LineUpMaxSpeedMs, 0.1f, 100.0f), 0.1f);
 	BackstopSeconds = FMath::Max(SanitizeNavAxis(BackstopSeconds, 10.0f, 3600.0f), 10.0f);
+	HoldShortStopWindowM = FMath::Max(SanitizeNavAxis(HoldShortStopWindowM, 1.0f, 200.0f), 1.0f);
+	HoldShortAutoGapM = SanitizeNavAxis(HoldShortAutoGapM, 0.0f, FMath::Max(HoldShortStopWindowM - 0.5f, 0.0f));
+	GrassMaxSpeedMs = FMath::Clamp(SanitizeNavAxis(GrassMaxSpeedMs, 0.5f, 100.0f), 0.5f, MaxSpeedMs);
+	GrassDecelMs2 = FMath::Max(SanitizeNavAxis(GrassDecelMs2, 0.1f, 20.0f), 0.1f);
+	GrassBumpSeconds = FMath::Max(SanitizeNavAxis(GrassBumpSeconds, 0.1f, 10.0f), 0.1f);
+	GrassBumpKickCmS = SanitizeNavAxis(GrassBumpKickCmS, 0.0f, 300.0f);
+	EdgePostHitRadiusM = FMath::Max(SanitizeNavAxis(EdgePostHitRadiusM, 0.1f, 20.0f), 0.1f);
+	GroundFeltScale = SanitizeNavAxis(GroundFeltScale, 0.0f, 10.0f);
+	SeamSpacingM = FMath::Max(SanitizeNavAxis(SeamSpacingM, 1.0f, 1000.0f), 1.0f);
+	SeamTickCmS = SanitizeNavAxis(SeamTickCmS, 0.0f, 100.0f);
+	TurnKickG = FMath::Max(SanitizeNavAxis(TurnKickG, 0.01f, 5.0f), 0.01f);
 }
 
 float FShipNavTuning::GetOutOfFuelCoastDecelMs2() const
@@ -306,7 +317,9 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 
 	uint8 ModeByte = static_cast<uint8>(Mode);
 	// Earth launch E1: bit 8 = the ground block follows (any non-zero ground pose, so the field stays put after the taxi)
-	uint8 Flags = (bAutopilot ? 1 : 0) | (bOnSchedule ? 2 : 0) | (bInLaneWall ? 4 : 0) | (HasGroundPose() || Mode == EShipNavMode::Taxi ? 8 : 0);
+	// Earth launch E3: bit 16 = a wheel is on the grass
+	uint8 Flags = (bAutopilot ? 1 : 0) | (bOnSchedule ? 2 : 0) | (bInLaneWall ? 4 : 0) | (HasGroundPose() || Mode == EShipNavMode::Taxi ? 8 : 0)
+		| (bOnGrass ? 16 : 0);
 	Ar << ModeByte;
 	Ar << Flags;
 	Ar << WallBumpCount;
@@ -317,6 +330,7 @@ bool FShipNavNetState::NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSu
 		bAutopilot = (Flags & 1) != 0;
 		bOnSchedule = (Flags & 2) != 0;
 		bInLaneWall = (Flags & 4) != 0;
+		bOnGrass = (Flags & 16) != 0;
 	}
 
 	// Earth launch E1 ground block (11 bytes): position as full floats, heading in 0.01 deg, nose wheel and brake in bytes
@@ -421,6 +435,7 @@ FShipNavNetState FShipNavNetState::Interpolate(const FShipNavNetState& A, const 
 	Out.GroundHeadingDeg = FRotator::NormalizeAxis(A.GroundHeadingDeg + FMath::FindDeltaAngleDegrees(A.GroundHeadingDeg, B.GroundHeadingDeg) * T);
 	Out.NoseWheelDeg = FMath::Lerp(A.NoseWheelDeg, B.NoseWheelDeg, T);
 	Out.TaxiBrake = FMath::Lerp(A.TaxiBrake, B.TaxiBrake, T);
+	Out.bOnGrass = T < 0.5f ? A.bOnGrass : B.bOnGrass;
 	return Out;
 }
 

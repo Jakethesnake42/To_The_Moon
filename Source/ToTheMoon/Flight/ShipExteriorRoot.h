@@ -10,6 +10,7 @@
 class USceneComponent;
 class UArrowComponent;
 class UShipNavComponent;
+class UStaticMesh;
 
 /**
  *  "The outside moves, the ship doesn't" (Docs/ShipFlightDamage_Plan.md, "The key decision", point 2; stage F1).
@@ -94,6 +95,23 @@ public:
 	 */
 	int32 SpawnGrayBoxField();
 
+	// ---- Earth launch E3: edge posts and the tarmac (any side; the nav checks them on the server) ----
+
+	/** Edge posts: ground layer actors showing SM_Field_EdgePost, or tagged EdgePostTag (the gray box). */
+	static const FName EdgePostTag;
+
+	/** The edge posts, in a fixed order (by their field position) that is the same on every machine. */
+	int32 GetEdgePostCount() const;
+
+	/** Where post Index stands (m, field frame); zero for a bad index. */
+	FVector2D GetEdgePostFieldM(int32 Index) const;
+
+	/** Draws post Index knocked over (SM_Field_EdgePost_Down; a gray-box post turns red) or standing again. */
+	void SetEdgePostKnocked(int32 Index, bool bKnocked);
+
+	/** A field point (m) is on the tarmac (TarmacRectsM). */
+	bool IsOnTarmac(const FVector2D& FieldM) const;
+
 	virtual void Tick(float DeltaSeconds) override;
 
 protected:
@@ -144,6 +162,15 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior|Ground")
 	TObjectPtr<ATaxiRoute> TaxiRouteActor;
 
+	/** Earth launch E3: the tarmac in the field frame (m; axis-aligned boxes): off all of them a wheel is on the grass.
+	 *  Defaults are the E2 layout: the apron, taxiway A, runway 27. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior|Ground")
+	TArray<FBox2D> TarmacRectsM;
+
+	/** Earth launch E3: what a knocked-over edge post shows. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior|Ground")
+	TObjectPtr<UStaticMesh> EdgePostDownMesh;
+
 	/** F7: the ship's yaw (deg, route frame) when docked; the destination and gate actors are placed for it. 180 = the ship
 	 *  backs in tail-first (the F7 berth). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Exterior")
@@ -183,6 +210,18 @@ private:
 	mutable bool bHasRouteActor = false;
 	bool bGrayBoxSpawned = false;
 	FTransform LastGround;
+
+	/** Earth launch E3: the edge posts (built lazily from the ground layer). */
+	struct FEdgePost
+	{
+		TWeakObjectPtr<AActor> Actor;
+		FVector2D FieldM = FVector2D::ZeroVector;
+		TWeakObjectPtr<UStaticMesh> StandingMesh;
+		bool bKnocked = false;
+	};
+	void BuildEdgePosts() const;
+	mutable TArray<FEdgePost> EdgePosts;
+	mutable bool bEdgePostsBuilt = false;
 
 	/** F7: draws the gate layer (each actor on its own) and shows or hides it. */
 	void ApplyGateLayer(const FTransform& DockedFrame, bool bShow);

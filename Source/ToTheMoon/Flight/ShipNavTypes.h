@@ -308,7 +308,73 @@ struct FShipTaxiTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Line Up", meta = (ClampMin = "10", Units = "Seconds"))
 	float BackstopSeconds = 240.0f;
 
+	// ---- Earth launch E3: the hold short, grass, edge posts, felt motion on the ground ----
+
+	/** The hold-short bar: stopped (under LineUpMaxSpeedMs) with the nose wheel within this before the bar (m) counts as
+	 *  holding short (ETaxiEvent::StoppedAtHoldShort, launch step HoldShort). AUTO stops HoldShortAutoGapM before it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Hold Short", meta = (ClampMin = "1", Units = "Meters"))
+	float HoldShortStopWindowM = 15.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Hold Short", meta = (ClampMin = "0", Units = "Meters"))
+	float HoldShortAutoGapM = 1.0f;
+
+	/** Off the tarmac: the top speed on grass (m/s; the throttle above it only rumbles), the drag that slows her to it, and
+	 *  the bumps (a small random kick on every loose body every GrassBumpSeconds, KickAllLoose, cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0.5", Units = "MetersPerSecond"))
+	float GrassMaxSpeedMs = 5.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0.1", Units = "MetersPerSecondSquared"))
+	float GrassDecelMs2 = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float GrassBumpSeconds = 0.7f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0"))
+	float GrassBumpKickCmS = 25.0f;
+
+	/** An edge post is knocked over when a wheel passes within this of it (m, 2D in the field frame). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Grass", meta = (ClampMin = "0.1", Units = "Meters"))
+	float EdgePostHitRadiusM = 1.2f;
+
+	/** Felt motion on the ground: the ground's fore/aft and sideways acceleration pushes loose bodies (x this, through the
+	 *  same path as flight: the volume lets everything sleep under FeltMotion.CalmG, so AUTO's gentle taxi moves nothing). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "0"))
+	float GroundFeltScale = 1.0f;
+
+	/** Tarmac seams: a tiny tick (KickAllLoose, cm/s, straight down-and-up) every SeamSpacingM driven, so speed reads in the
+	 *  cabin. 0 = off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "1", Units = "Meters"))
+	float SeamSpacingM = 12.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "0"))
+	float SeamTickCmS = 6.0f;
+
+	/** A turn taken hard (sideways push over this, g) is a hard manoeuvre: one KickAllLoose outward (FeltKickSeconds, capped
+	 *  at FeltKickMaxCmS), re-armed under 70 % of it. AUTO never kicks. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Felt Motion", meta = (ClampMin = "0.01"))
+	float TurnKickG = 0.22f;
+
 	void Sanitize();
+};
+
+/** Earth launch E3: what happened on the taxi (server; UShipNavComponent::OnTaxiEvent). New values go at the end. */
+UENUM(BlueprintType)
+enum class ETaxiEvent : uint8
+{
+	/** A wheel left the tarmac (Index -1). Once per excursion; LeftGrass when all wheels are back on it. */
+	EnteredGrass,
+	LeftGrass,
+	/** A wheel ran over an edge post: Index = the post (AShipExteriorRoot's edge post order, the same on every machine).
+	 *  Once per post per mission. */
+	HitEdgePost,
+	/** Stopped with the nose wheel just before the hold-short bar (HoldShortStopWindowM) without clearance (Index -1).
+	 *  Once per taxi. */
+	StoppedAtHoldShort,
+	/** The nose wheel passed the bar: Index 1 = cleared (SetTakeoffClearance), 0 = not cleared (a runway incursion).
+	 *  Once per taxi. */
+	CrossedHoldShort,
+	/** Lined up on the runway, stopped: the taxi ends now (Index -1). */
+	LinedUp
 };
 
 /**
@@ -746,6 +812,10 @@ struct FShipNavNetState
 	/** The taxi brake (0..1). */
 	UPROPERTY()
 	float TaxiBrake = 0.0f;
+
+	/** Earth launch E3: a wheel is on the grass (rumble, the course ball). Rides in the flags byte. */
+	UPROPERTY()
+	bool bOnGrass = false;
 
 	bool HasGroundPose() const { return GroundX != 0.0f || GroundY != 0.0f || GroundHeadingDeg != 0.0f; }
 

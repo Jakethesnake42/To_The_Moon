@@ -78,7 +78,7 @@ namespace TTMShipNavLocal
 			&& A.Attitude.Equals(B.Attitude, 0.0) && A.Throttle == B.Throttle && A.ThrottleLever == B.ThrottleLever
 			&& A.YokePitch == B.YokePitch && A.YokeYaw == B.YokeYaw && A.YokeRoll == B.YokeRoll && A.FuelPercent == B.FuelPercent
 			&& A.GroundX == B.GroundX && A.GroundY == B.GroundY && A.GroundHeadingDeg == B.GroundHeadingDeg
-			&& A.NoseWheelDeg == B.NoseWheelDeg && A.TaxiBrake == B.TaxiBrake;
+			&& A.NoseWheelDeg == B.NoseWheelDeg && A.TaxiBrake == B.TaxiBrake && A.bOnGrass == B.bOnGrass;
 	}
 }
 
@@ -109,6 +109,7 @@ void UShipNavComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(UShipNavComponent, DockOperatorPawn);
 	DOREPLIFETIME(UShipNavComponent, LastDockContact);
 	DOREPLIFETIME(UShipNavComponent, FlyDamage);
+	DOREPLIFETIME(UShipNavComponent, KnockedEdgePosts);
 }
 
 void UShipNavComponent::BeginPlay()
@@ -250,6 +251,13 @@ void UShipNavComponent::ResetForNewMission()
 	bTaxiTakeoverHold = false;
 	TaxiTakeoverAt = -1.0;
 	TaxiTakeoverWheelDeg = 0.0f;
+	bTakeoffCleared = false;
+	if (KnockedEdgePosts.Num() > 0)
+	{
+		// A new mission: the ground crew stand the posts up again
+		KnockedEdgePosts.Reset();
+		ApplyKnockedEdgePosts();
+	}
 	StopScriptedRoll(TEXT("mission reset"));
 	ResetDockingState();
 	ResetFlyDamageState();
