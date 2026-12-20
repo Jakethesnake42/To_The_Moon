@@ -264,3 +264,92 @@ the grass. If the deck reads too dark, the fallback is `#414550` (grey 69).
 **Re-shoot after M1:** `cockpit_taxi`, `hold_short` and `lined_up`, from the pilot seat and standing, plus the
 VisualizeHDR shot that gives E.
 
+## Review 3: E5 clouds, white-out, sky and Origin Earth (art-director, 20 Dec 2026)
+
+Renders `52_EarthSky.png` (+ `_Gray`) and `52_EarthSky_Keyframes.png`; commit a72b29b; spec in the README's "Earth launch
+E5" and `EarthSky_Keys.csv`.
+
+**Verdict: pass with three must-fixes (M1 to M3).** The puffs, the punch shell and the white-out are right. The sky's
+middle beats and the Earth seen from orbit need fixing.
+
+### What passes
+
+- **Cumulus puffs:** lumpy, flat-shaded, Starlight tops on Station Panel bases. They are lit, not emissive, and read as
+  fair-weather cumulus from the field and in the deck.
+  - Nit: in grey, the field-sky puffs sit close to the pale sky (about 230 against 215). Judge it again in game at the
+    field exposure; no change now.
+- **Punch shell:** the ship inside a lumpy white card, with every part of the ship inside it. It works as built.
+- **The R+13.5 frame:** the ship over a lumpy white cloud sea with Earth Sky edges. This is the "we're above the
+  weather" beat.
+
+### The flags
+
+- **(a) Cabin Teal for the ocean: agreed.** A teal 1960s globe is on-period, and Cabin Teal (grey 97) sits well below
+  the white clouds and the Grass land. No new cell, and the palette texture is not grown for one sphere.
+  - Nit: draw most of the land in `Grass`, some in `Canopy`, and `Fir` only in small mountain patches. `Fir` (grey 90)
+    is too close to the ocean in grey.
+- **(b) White-out only where the shell is visible (custom stencil): agreed.** This is not really a conflict. The plan's
+  own reason says "the ship's own interior never goes white (only the glass and the open-door view)". "On every
+  machine" means every player sees it, not that it covers the whole screen.
+  - The stencil does exactly that: windows, the windshield and the open rear door go white, the cabin and the crates
+    don't, and the wing through a window stays visible inside the cloud.
+  - Keep the white multiplied by `EyeAdaptationInverse` (as built), so it is the same white in the cabin and on the
+    deck.
+- **(c) Sky keys and star fade:**
+  - **The key times are agreed**: Ground 0, Climb 10, Swap 12.75, Booster 14, Dusk 19, StarsOn 20, Space 24, Cruise 34.
+  - **The star fade from R+20 to R+24 is agreed**: the plan's R+20, and "stars last".
+  - **The in-between sky colours are agreed as gradient stops, not palette colours.** These are the pale Earth Sky
+    tints, the deeper Climb zenith, the Dusk navy and lilac.
+    - They live only in the sky material and `EarthSky_Keys.csv`.
+    - They are never used on a mesh, a light or the UI.
+    - Each one sits between two palette colours in the brief's sequence: Earth Sky, Sunset Haze, Nebula Violet,
+      Deep Space.
+  - Two key fixes, M1 and M2, follow.
+
+### Must-fix (pipeline-artist: `build_sky_materials.py`, `EarthSky_Keys.csv`, re-render the keyframe sheet)
+
+- **M1. The Booster key paints a striped flag.**
+  - Today the key is horizon Earth Sky, band Sunset Haze at 0.18, zenith Earth Sky. That gives a thin blue stripe on
+    the horizon under a thick pink band (keyframe column 4; frame 5 is mostly pink). At R+13.5 to R+14 the plan wants
+    "bright blue sky above a sea of cloud".
+  - **Change the Booster key to horizon `#FFB4A2` (Sunset Haze), band `#B0D8EA`, zenith `#8ECAE6`, BandHeight 0.18.**
+    The sunset then starts as a glow on the horizon and grows into Dusk, which already has Sunset Haze at the horizon.
+- **M2. At R+24 the sky is still mostly violet, not space.**
+  - The zenith blend runs from BandHeight all the way to 1, so in the Space key Nebula Violet fills most of the sky and
+    Deep Space shows only at the very top. It reads as a nebula or a dusk, not "we're in space".
+  - **Add a `ZenithHeight` parameter**: sky = lerp(lerp(Horizon, Band, smoothstep(0, BandHeight, e)), Zenith,
+    smoothstep(BandHeight, ZenithHeight, e)).
+  - Add a `zenith_height` column with these keys:
+
+    | Key | ZenithHeight |
+    | --- | --- |
+    | Ground | 1.0 (today's look) |
+    | Climb, Swap | 0.9 |
+    | Booster | 0.8 |
+    | Dusk | 0.6 |
+    | StarsOn | 0.5 |
+    | Space, Cruise | 0.25 |
+
+  - Target at R+24: Deep Space above about 25 degrees of elevation, and a thin violet and pink band on the curve of
+    the Earth.
+- **M3. From orbit, the cloud sea reads as cracked plates, not clouds.**
+  - The rafts are thick, with steep dark sides. In grey they read as broken crust or ice floes, and they hide the
+    launch continent (frame 8).
+  - Fixes:
+    - **Thin the rafts** to at most 0.08 m proud on the r 10 m sphere.
+    - **Slope the raft sides** (no vertical walls).
+    - **Keep the dense sea only within 30 degrees of the launch point.** That is all the R+13.5 camera sees: 4.5 m
+      above an r 35 m Earth, its horizon is 28 degrees out. Elsewhere, use loose bands.
+  - Target from orbit: about 55% ocean, 20% land and at most 30% cloud on the visible disc. The green coast of the
+    launch continent should show beside its cloud cap.
+
+### Nits
+
+- **N1.** The Earth Sky rim light washes the whole disc (the ocean reads about 170-190 in grey). Try RimStrength 0.5,
+  so the rim is a glow on the limb and the clouds pop against the ocean. Tune in game (editor-operator), since the
+  cabin exposure changes it.
+- **N2.** The stars are not multiplied by `EyeAdaptationInverse`. They are white dots either way, so leave them unless
+  they bloom in the cabin.
+
+**Re-render after the fixes:** the keyframe sheet, frames 5, 6 and 8, and their `_Gray` versions.
+
