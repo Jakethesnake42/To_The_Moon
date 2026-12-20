@@ -1080,9 +1080,43 @@ editor closed. The server owns every rule; clients draw from replicated state an
   17-25 degrees still swinging. `carrytubalean` (picked up leaning 25 degrees) now gives the same numbers.
 - **Tests.** `lever_headless.sh` runs `clockdoor` and `carrytubalean` by default. The clock cases pass on one dent in
   all (the old window check missed a dent from a fixture 1.5 s before the fall). The carry cases also fail on a rest
-  lean over 15 degrees. Known flake, not from this change: `canoeslide` at 120 Hz failed 2 of 5 runs (the launch slid the
-  canoe diagonally between the hull side and the luggage rack, where no straight back-out is free; or C-03 stuck behind
-  it at the door). It passed at 30 and 60 Hz.
+  lean over 15 degrees. `canoeslide` at 120 Hz failed 2 of 5 runs here; fixed in the next section.
+
+#### 14d physics: the canoe wedged by the launch (physics-netcode, 20 Dec 2026, `canoeslide` at 120 Hz)
+
+What failed: the launch slides the loose canoe aft until it lies across the hold just aft of the luggage rack, one end
+on the rack's 2 cm base plate or tucked under its bottom shelf. Under the lever's full pull (1.2 g) it then did not move
+for the whole 3.5 s burst in about 1 run in 5. Not a wall: friction from the pinch held it. Every planned move from
+that spot touched the rack, so the planner found no way out, and a straight back-out could not move it either. When it
+did get free, C-03 (blown up the hold behind it) rammed the canoe's swinging end and pinned it across the hold, or
+reached the door too late. Fixes, all in `AShipInteriorVolume` (server):
+- **Planning out of an overlapping start.** When the canoe's start pose already overlaps something (the rack, the hull's
+  curve), states within 3 cells and 3 heading steps of the start may overlap the same things, as long as they go no
+  deeper in. Depth is the box-against-box separation for solid boxes, and Chaos's penetration depth for meshes. The
+  search then backs it out instead of finding nothing.
+- **Turning on the spot.** The manoeuvre search can turn 10 degrees without moving a cell. Before, every turn was also a
+  25 cm step, and the canoe shuffled back and forth for 2-3 s. The follower holds the body on the spot and turns it at
+  up to 115 degrees/s, braking into the heading, then moves on within 12 degrees. The heading spring alone took 0.6 s
+  per 30 degrees.
+- **Slippery while wedged.** A jettison body that has not moved for 0.5 s under the pull, or is turning on the spot,
+  slides on friction 0.05 (an override material, the lower friction wins) until it has moved 40 cm. Its own material
+  comes back then, or at the end of the burst. Logged as "wedged at ... it slides on friction 0.05" and "has its grip
+  back".
+- **Waiting for a long body to turn.** A body farther from the door than a long body that is still turning (more than 12
+  degrees off its way-out heading) waits outside that body's turning circle (both bounding radii plus 20 cm), backing
+  straight away from the door if it is inside. It does not count as stuck while it waits.
+- **Tipped and upside-down long bodies** plan with their heading (a long body within 45 degrees of upright or upside
+  down). Upside down at 30 Hz, the canoe was planned as a world box, never turned lengthwise for the doorway, and wedged
+  across it.
+
+Headless, after the fix: `canoeslide` passed 10 of 10 at 120 Hz (worst 2.74 s; canoe out 1.49-2.49 s), 20 of 20 in an
+earlier batch with the same planner, 5 of 5 at 60 Hz (worst 2.98 s) and 5 of 5 at 30 Hz (2.47 s). The 24-case table
+passes at 30, 60 and 120 Hz. Before: 8 of 10 at 120 Hz, with several passes at 2.99 s.
+New on-demand case `clockhit`: as `clockr`, then in Cruise the Heavy (C-04, 120 kg) is driven at 500 cm/s into the
+lying, dented clock. It gives the second dent (497 cm/s, "against BP_Crate_Heavy_C_0") whenever the Heavy reaches the
+clock. The Fragile is too light to dent the 70 kg clock at 500 cm/s: a lighter body counts 2 x other / (mine + other).
+Placing the Heavy beside the clock failed in 4 of 10 runs (no free side, or it caught something on the way). A sweep-
+checked placement fixes that; it compiles but has not had a run yet, so `clockhit` is not in the default set.
 
 #### Playtest checklist (stage 14d, reviewer-qa, 20 Dec 2026)
 
