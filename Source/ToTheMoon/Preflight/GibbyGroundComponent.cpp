@@ -44,6 +44,9 @@ namespace TTMGibbyGroundLocal
 
 	/** Without a stop bar, look again at most this often (a gray-box field spawned later). */
 	constexpr double GibbyRegatherSeconds = 5.0;
+
+	/** Queued PA lines on one machine show this far apart (the PA shows one subtitle at a time; its dedup window is 3 s). */
+	constexpr float GibbyPAQueueGapSeconds = 3.2f;
 }
 
 UGibbyGroundComponent::UGibbyGroundComponent()
@@ -75,8 +78,17 @@ void UGibbyGroundComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// What already happened before this machine joined is old news (Docs/Gotchas.md, one-shot sounds)
-	ShownPACount = NetState.PACount;
+	// What already happened before this machine joined is old news (Docs/Gotchas.md, one-shot sounds). The server takes
+	// its baseline now; a client at its first update (OnRep, which bServerLive guarantees), or now if that already came.
+	if (HasServerAuthority())
+	{
+		NetState.bServerLive = true;
+	}
+	if (HasServerAuthority() || NetState.bServerLive)
+	{
+		ShownPASeq = NetState.PASeq;
+		bPABaselineTaken = true;
+	}
 
 	UWorld* World = GetWorld();
 	if (World && World->GetNetMode() != NM_DedicatedServer)
@@ -107,6 +119,7 @@ void UGibbyGroundComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		World->GetTimerManager().ClearTimer(ClearanceTimerHandle);
 		World->GetTimerManager().ClearTimer(PollTimerHandle);
 		World->GetTimerManager().ClearTimer(BlinkTimerHandle);
+		World->GetTimerManager().ClearTimer(PAQueueTimerHandle);
 	}
 	if (AActor* Owner = GetOwner())
 	{
@@ -134,8 +147,11 @@ void UGibbyGroundComponent::HandleMissionStarted(EMissionRunType RunType)
 	{
 		World->GetTimerManager().ClearTimer(ClearanceTimerHandle);
 	}
-	NetState = FGibbyGroundNetState();
+	// The PA ring and its sequence carry on (a reset would read as new lines on a client)
+	NetState.bCleared = false;
+	NetState.bIncursion = false;
 	bMowedCharged = false;
+	LastStrayPATime = -1000.0;
 	PostsCharged = 0;
 	const UShipNavComponent* Nav = UShipNavComponent::Get(this);
 	LastStrayHoldCount = Nav ? Nav->GetTaxiStats().StrayHoldCount : 0;
@@ -165,14 +181,37 @@ void UGibbyGroundComponent::ServerPoll()
 	else if (StrayCount > LastStrayHoldCount)
 	{
 		LastStrayHoldCount = StrayCount;
-		if (Nav->IsTaxiing())
+		const UWorld* PollWorld = GetWorld();
+		const double PollNow = PollWorld ? PollWorld->GetTimeSeconds() : 0.0;
+		if (Nav->IsTaxiing() && PollNow - LastStrayPATime >= StrayHoldPACooldownSeconds)
 		{
+			LastStrayPATime = PollNow;
 			UE_LOG(LogPreflight, Log, TEXT("Gibby Ground: the stray hold stopped her off the taxiway (PA)."));
 			PlayPA(EGibbyGroundPA::StrayHold);
 		}
 	}
 
-	// Back at the gate (a debug jump back, a new taxi): the bar is red again
+	// The nav's own clearance (its backstop forces AUTO and clears her after a long wait): the bar goes green and Gibby
+	// Ground catches up on the PA. A new taxi resets the nav's clearance: the bar goes red again.
+	if (Nav->IsTaxiing() && Nav->HasTakeoffClearance() != NetState.bCleared)
+	{
+		NetState.bCleared = Nav->HasTakeoffClearance();
+		if (NetState.bCleared)
+		{
+			if (UWorld* ClearWorld = GetWorld())
+			{
+				ClearWorld->GetTimerManager().ClearTimer(ClearanceTimerHandle);
+			}
+			UE_LOG(LogPreflight, Log, TEXT("Gibby Ground: the nav cleared the takeoff itself (backstop): the bar goes green."));
+			PlayPA(EGibbyGroundPA::ClearanceBackstop);
+		}
+		else
+		{
+			MarkChanged();
+		}
+	}
+
+	// Back at the gate (a debug jump back): the bar is red again
 	const ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(this);
 	if (NetState.bCleared && Launch && !Launch->HasLiftedOff())
 	{
@@ -295,8 +334,8 @@ void UGibbyGroundComponent::ChargeTaxiFee(const FText& Reason, int32 Amount)
 
 void UGibbyGroundComponent::PlayPA(EGibbyGroundPA Line)
 {
-	NetState.LastPA = Line;
-	NetState.PACount = static_cast<uint8>(NetState.PACount == 255 ? 1 : NetState.PACount + 1);
+	NetState.PASeq = static_cast<uint8>(NetState.PASeq == 255 ? 1 : NetState.PASeq + 1);
+	NetState.RecentPA[NetState.PASeq % GibbyGroundPARingSize] = Line;
 	MarkChanged();
 }
 
@@ -330,6 +369,12 @@ void UGibbyGroundComponent::GetDebugStatusLines(TArray<FString>& OutLines) const
 
 void UGibbyGroundComponent::OnRep_NetState()
 {
+	// A joiner's first update: everything in it is old news
+	if (!bPABaselineTaken)
+	{
+		bPABaselineTaken = true;
+		ShownPASeq = NetState.PASeq;
+	}
 	PlayCues();
 }
 
@@ -365,18 +410,62 @@ void UGibbyGroundComponent::PlayCues()
 {
 	ApplyStopBar();
 
-	if (NetState.PACount == ShownPACount)
+	if (!bPABaselineTaken || NetState.PASeq == ShownPASeq)
 	{
 		return;
 	}
-	ShownPACount = NetState.PACount;
 
-	// A counter back at 0 is MissionStart's reset: silent
+	// Every line since the last one this machine played, oldest first (at most the ring's worth; the sequence skips 0)
+	TArray<uint8> Missed;
+	uint8 Seq = ShownPASeq;
+	while (Seq != NetState.PASeq && Missed.Num() < 255)
+	{
+		Seq = static_cast<uint8>(Seq == 255 ? 1 : Seq + 1);
+		Missed.Add(Seq);
+	}
+	ShownPASeq = NetState.PASeq;
+	const int32 First = FMath::Max(0, Missed.Num() - GibbyGroundPARingSize);
+
 	UWorld* World = GetWorld();
-	if (NetState.PACount == 0 || !World || World->GetNetMode() == NM_DedicatedServer)
+	if (!World || World->GetNetMode() == NM_DedicatedServer)
 	{
 		return;
 	}
+	for (int32 Index = First; Index < Missed.Num(); ++Index)
+	{
+		const EGibbyGroundPA Line = NetState.RecentPA[Missed[Index] % GibbyGroundPARingSize];
+		if (Line != EGibbyGroundPA::None)
+		{
+			QueuedPA.Add(Line);
+		}
+	}
+	if (!World->GetTimerManager().IsTimerActive(PAQueueTimerHandle))
+	{
+		PlayNextQueuedLine();
+	}
+}
+
+void UGibbyGroundComponent::PlayNextQueuedLine()
+{
+	if (QueuedPA.Num() == 0)
+	{
+		return;
+	}
+	const EGibbyGroundPA Line = QueuedPA[0];
+	QueuedPA.RemoveAt(0);
+	PlayOneLine(Line);
+	if (QueuedPA.Num() > 0)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimer(PAQueueTimerHandle, this, &UGibbyGroundComponent::PlayNextQueuedLine,
+				TTMGibbyGroundLocal::GibbyPAQueueGapSeconds, false);
+		}
+	}
+}
+
+void UGibbyGroundComponent::PlayOneLine(EGibbyGroundPA LineId)
+{
 	UShipPASubsystem* PA = UShipPASubsystem::Get(this);
 	if (!PA)
 	{
@@ -386,7 +475,7 @@ void UGibbyGroundComponent::PlayCues()
 	using namespace TTMGibbyGroundLocal;
 	FText Speaker = GibbyGroundSpeakerTower();
 	FText Line;
-	switch (NetState.LastPA)
+	switch (LineId)
 	{
 	case EGibbyGroundPA::Clearance:
 		// The cockpit radio: the people up front hear it (the copilot's "Cleared! Go go go")
@@ -408,6 +497,10 @@ void UGibbyGroundComponent::PlayCues()
 	case EGibbyGroundPA::StrayHold:
 		Speaker = GibbyGroundSpeakerPA();
 		Line = LOCTEXT("PAStrayHold", "Folks, we've wandered off the taxiway, so we're stopping right here until somebody steers us back. Thank you for your patience!");
+		break;
+	case EGibbyGroundPA::ClearanceBackstop:
+		// The whole crew: they have waited long enough
+		Line = LOCTEXT("PAClearanceBackstop", "Gopher shuttle, Gibby Ground. Oh, go on then: cleared for takeoff. Off you pop!");
 		break;
 	default:
 		return;

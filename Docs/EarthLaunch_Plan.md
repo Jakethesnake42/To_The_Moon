@@ -404,6 +404,12 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
 
     This sets component visibility, so the exterior switch's actor hiding still wins in space.
   - **Debug.** `ttm.GibbyGround [status|clear]`; `clear` is the plan's `TaxiClear`.
+  - **Review fixes (20 Dec 2026).**
+    - **The nav's backstop clearance.** It is mirrored from `HasTakeoffClearance()`: the bar goes green and the whole crew hears "Oh, go on then: cleared for takeoff".
+    - **PA lines.** They replicate as a ring of the last 4 lines with a sequence number. Each machine shows every line it missed, oldest first, 3.2 s apart.
+    - **Late joiners.** A joiner takes its first update as the baseline and never hears old lines.
+    - **The stray-hold line.** It plays at most once per 30 s (`StrayHoldPACooldownSeconds`).
+  - **[Claude, 20 Dec 2026] AUTO can pay taxi fees.** If AUTO, after a pilot's swerve, drives back across grass or posts on its way to the line, the fees stand: the pilot caused them.
   - **[Claude, 20 Dec 2026] The clearance radio line is heard only in the cockpit.** That means the seated pilot, and anyone within 6 m of a flight-deck seat (`CockpitRadioRadiusCm`). Everyone sees the bar turn green. On a solo run the Next step line says "CLEARED"; in co-op it does not, so the copilot gets to call it. Every other line plays for the whole crew.
   - **[Claude, 20 Dec 2026] Passengers on the ground.** From off-block to the takeoff, a `Kick` impulse weaker than `ThrowMinJoltStrength` (0.5) is ignored: grass bumps and seam ticks are only a rattle. A stronger kick (a hard turn kick) throws unbelted seated passengers and may knock standing ones over. A throw counts for SEAT BELTS ("Passenger thrown from seat") as a launch throw does. A hard brake or turn push (`Sway`) makes standing passengers stumble, as in flight.
   - **[Claude, 20 Dec 2026] Next step lines.** HoldShort:

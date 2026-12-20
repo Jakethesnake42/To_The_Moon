@@ -24,8 +24,13 @@ enum class EGibbyGroundPA : uint8
 	/** An edge post knocked over. */
 	Furniture,
 	/** The nav's stray hold stopped her far off the line (Gibby on the cabin PA). */
-	StrayHold
+	StrayHold,
+	/** The nav's backstop cleared the takeoff itself (AUTO forced after a long wait): Gibby Ground catches up, whole crew. */
+	ClearanceBackstop
 };
+
+/** How many recent PA lines the replicated ring keeps (lines a client missed in one update are played in order). */
+static constexpr int32 GibbyGroundPARingSize = 4;
 
 /** Gibby Ground's replicated state (Earth launch E3). */
 USTRUCT()
@@ -41,12 +46,16 @@ struct FGibbyGroundNetState
 	UPROPERTY()
 	bool bIncursion = false;
 
-	/** Bumped for each PA line; LastPA says which (0 = reset by MissionStart, silent). */
+	/** The newest PA line's sequence number (0 = none yet; never reset, wraps 255 -> 1). Line N is RecentPA[N % ring size]. */
 	UPROPERTY()
-	uint8 PACount = 0;
+	uint8 PASeq = 0;
 
 	UPROPERTY()
-	EGibbyGroundPA LastPA = EGibbyGroundPA::None;
+	EGibbyGroundPA RecentPA[GibbyGroundPARingSize] = { EGibbyGroundPA::None, EGibbyGroundPA::None, EGibbyGroundPA::None, EGibbyGroundPA::None };
+
+	/** True from the server's BeginPlay, so a joiner's first update always fires OnRep (its PA baseline). */
+	UPROPERTY()
+	bool bServerLive = false;
 };
 
 /**
@@ -103,6 +112,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gibby Ground", meta = (ClampMin = "0.1", Units = "Seconds"))
 	float SignLampBlinkSeconds = 0.8f;
 
+	/** The stray hold's PA line plays at most this often (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gibby Ground", meta = (ClampMin = "0", Units = "Seconds"))
+	float StrayHoldPACooldownSeconds = 30.0f;
+
 	/** How long each PA line stays up (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gibby Ground", meta = (ClampMin = "1", Units = "Seconds"))
 	float PASeconds = 6.0f;
@@ -136,8 +149,12 @@ private:
 	UFUNCTION()
 	void OnRep_NetState();
 
-	/** Every machine: the PA line (once per counter) and the lamps. */
+	/** Every machine: the PA lines this machine has not played yet (in order) and the lamps. */
 	void PlayCues();
+
+	/** Every machine: the next queued line (one at a time, PAQueueGapSeconds apart, so two lines in one update both show). */
+	void PlayNextQueuedLine();
+	void PlayOneLine(EGibbyGroundPA Line);
 
 	/** Every machine: the stop bar meshes (found once), and the blink. */
 	void GatherStopBar();
@@ -155,11 +172,20 @@ private:
 	bool bMowedCharged = false;
 	int32 PostsCharged = 0;
 	int32 LastStrayHoldCount = 0;
+	double LastStrayPATime = -1000.0;
 
 	// ---- Every machine ----
 
 	FTimerHandle BlinkTimerHandle;
-	uint8 ShownPACount = 0;
+	uint8 ShownPASeq = 0;
+
+	/** This machine has its PA baseline (the server and host at once; a client at its first update): older lines are
+	 *  never played. */
+	bool bPABaselineTaken = false;
+
+	/** Lines waiting to be shown on this machine, oldest first. */
+	TArray<EGibbyGroundPA> QueuedPA;
+	FTimerHandle PAQueueTimerHandle;
 	bool bStopBarGathered = false;
 	double LastStopBarGatherTime = -1000.0;
 	TArray<TWeakObjectPtr<UStaticMeshComponent>> StopBarRed;
