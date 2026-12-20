@@ -363,7 +363,8 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
   - **[Claude, 20 Dec 2026] AUTO rejoin and the stray hold (physics-netcode, editor round fix).**
     - AUTO more than `AutoRejoinCrossM` (6 m) off the line, or facing more than 60 deg off it, drives back at most `AutoRejoinSpeedMs` (4 m/s). It aims 40 m along the line past the nearest point ahead of the ship's furthest progress, turning round at full lock if she faces away. It never heads for a point behind that progress (10 m slack) or before the line's start. Before this, AUTO once followed the line's backward extension 223 m behind the gate and drove back through the terminal area.
     - Nobody steering (AUTO off, the yoke centred and the lever at idle, or no pilot input) more than `StrayHoldCrossM` (30 m) off the line: the nose wheel centres and she brakes to a stop until someone touches the yoke or the lever. The panel says so.
-    - Taking the yoke from AUTO holds AUTO's nose wheel for 0.6 s, so the tap that takes the controls does not swing the nose.
+    - Taking the yoke from AUTO with a small sideways tap holds AUTO's nose wheel for up to 0.6 s, so the tap does not swing the nose. The hold lets go at once when the yoke centres or goes past 0.5 (deliberate steering). The AUTO button never holds.
+    - The taxi always ends: 60 s after the backstop (AUTO for good), if AUTO still has not lined up, the nav skips the rest of the ground (`ServerSkipGround`, logged as a warning). AUTO's rejoin aim runs on past the line's end along the runway and stays at least 30 m from the mains, so it cannot circle it; AUTO may line up anywhere along the runway past the end.
     - Lined up now counts anywhere from 3 m short of the line's end to 150 m past it (was 40), so AUTO back from a rejoin can straighten up on the runway.
 
   **E1 playtest checklist (reviewer-qa, 20 Dec 2026; run after the editor round).**

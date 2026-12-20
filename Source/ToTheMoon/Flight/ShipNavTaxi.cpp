@@ -61,8 +61,19 @@ namespace TTMShipNavTaxiLocal
 	 *  (about 12.5 m), so the aim point is never inside the turning circle and AUTO cannot orbit it. */
 	constexpr float TaxiRejoinLeadM = 40.0f;
 
-	/** The yoke takeover: AUTO's nose wheel is held this long (s), so a tap that takes the controls does not steer. */
+	/** The yoke takeover: AUTO's nose wheel is held at most this long (s), so a small tap that takes the controls does
+	 *  not steer. The hold lets go at once when the yoke comes back to centre (under TaxiTakeoverCentreInput) or is pushed
+	 *  past TaxiTakeoverDeliberateInput (the pilot means it). Only a yoke takeover holds; the AUTO button never does. */
 	constexpr float TaxiTakeoverGraceSeconds = 0.6f;
+	constexpr float TaxiTakeoverCentreInput = 0.1f;
+	constexpr float TaxiTakeoverDeliberateInput = 0.5f;
+
+	/** After the backstop (AUTO for good), the taxi ends at this long (s) even if AUTO never lines up: the nav skips the
+	 *  rest of the ground (ServerSkipGround) and logs it, so a launch always ends. */
+	constexpr double TaxiBackstopEndSeconds = 60.0;
+
+	/** The rejoin aim stays at least this far from the mains (m): over twice the mains' tightest turn radius. */
+	constexpr float TaxiRejoinMinAimDistanceM = 30.0f;
 
 	/** The stray hold's brake (share of BrakeDecelMs2): about 1 m/s^2, a gentle stop. */
 	constexpr float TaxiStrayHoldBrake = 0.35f;
@@ -356,6 +367,14 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 		bAutoWanted = true;
 		UE_LOG(LogShipNav, Warning, TEXT("[Nav] Taxi: %.0f s and not lined up: AUTO takes over for good (backstop)."), T.BackstopSeconds);
 	}
+	if (TaxiStats.bBackstop && Now - TaxiStats.StartServerTime > T.BackstopSeconds + TaxiBackstopEndSeconds)
+	{
+		// The hard limit: AUTO could not line up either. Skip the rest of the ground; the launch goes on from here.
+		UE_LOG(LogShipNav, Warning, TEXT("[Nav] Taxi: AUTO could not line up %.0f s after the backstop (%.0f m along, %+.1f m off, %+.0f deg, %.1f m/s): the taxi ends here."),
+			TaxiBackstopEndSeconds, TaxiStats.LastAlongM, TaxiStats.LastCrossM, TaxiStats.LastHeadingErrDeg, Sim.Speed);
+		ServerSkipGround(TEXT("taxi hard limit: AUTO could not line up"));
+		return;
+	}
 	Sim.bAutopilot = bAutoWanted || IsAutoForcedNow();
 
 	if (Route)
@@ -363,14 +382,8 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 		UpdateTaxiTrack(*Route);
 	}
 
-	// AUTO handed over by the yoke: hold its nose wheel for a moment (the takeover tap does not steer)
-	if (bTaxiAutoLastStep && !Sim.bAutopilot)
-	{
-		bTaxiTakeoverHold = true;
-		TaxiTakeoverAt = Now;
-		TaxiTakeoverWheelDeg = Sim.NoseWheelDeg;
-	}
-	else if (!bTaxiAutoLastStep && Sim.bAutopilot)
+	// AUTO back on: the track's low mark restarts (the takeover hold starts in ReceivePilotInput, on a yoke takeover only)
+	if (!bTaxiAutoLastStep && Sim.bAutopilot)
 	{
 		bTaxiTakeoverHold = false;
 		TaxiStats.MinAlongSinceAutoM = TaxiStats.LastAlongM;
@@ -397,7 +410,15 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 		}
 		if (TaxiStats.bRejoining)
 		{
-			TaxiStats.RejoinAimAlongM = TaxiStats.LastAlongM + TaxiRejoinLeadM;
+			// Never clamped to the line's end (past it, the aim runs on along the runway), and never inside the mains'
+			// turning circle, so AUTO cannot circle the aim point
+			float AimAlong = TaxiStats.LastAlongM + TaxiRejoinLeadM;
+			const FVector2D Mains(Sim.GroundX, Sim.GroundY);
+			for (int32 Push = 0; Push < 20 && FVector2D::Distance(Route->GetPointAt(AimAlong), Mains) < TaxiRejoinMinAimDistanceM; ++Push)
+			{
+				AimAlong += 5.0f;
+			}
+			TaxiStats.RejoinAimAlongM = AimAlong;
 		}
 	}
 	else
@@ -444,8 +465,9 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 			Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
 		}
 
-		// The takeover tap: AUTO's nose wheel stays put for a moment
-		if (bTaxiTakeoverHold && Now - TaxiTakeoverAt <= TaxiTakeoverGraceSeconds)
+		// The takeover tap: AUTO's nose wheel stays put for a moment, until the yoke centres or the pilot steers for real
+		if (bTaxiTakeoverHold && Now - TaxiTakeoverAt <= TaxiTakeoverGraceSeconds
+			&& FMath::Abs(Steer) >= TaxiTakeoverCentreInput && FMath::Abs(Steer) <= TaxiTakeoverDeliberateInput)
 		{
 			Steer = TaxiTakeoverWheelDeg / FMath::Max(TaxiMaxWheelDeg(T, Sim.Speed), 1.0f);
 		}
@@ -528,7 +550,8 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 
 	// Lined up: the nose wheel at (or a little past) the line's end, on it, the heading with the runway, stopped
 	const float Length = Route->GetLength();
-	const bool bAtEnd = TaxiStats.LastAlongM >= Length - T.LineUpToleranceM && TaxiStats.LastAlongM <= Length + TaxiLineUpPastEndM;
+	// AUTO may line up anywhere further along the runway (its rejoin aim runs on past the end); a pilot within the window
+	const bool bAtEnd = TaxiStats.LastAlongM >= Length - T.LineUpToleranceM && (Sim.bAutopilot || TaxiStats.LastAlongM <= Length + TaxiLineUpPastEndM);
 	if (bAtEnd && !TaxiStats.bRejoining && FMath::Abs(TaxiStats.LastCrossM) <= T.LineUpToleranceM && FMath::Abs(TaxiStats.LastHeadingErrDeg) <= T.LineUpToleranceDeg
 		&& Speed <= T.LineUpMaxSpeedMs)
 	{

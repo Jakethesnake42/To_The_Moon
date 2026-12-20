@@ -669,6 +669,13 @@ void UShipNavComponent::ReceivePilotInput(APlayerController* From, const FShipPi
 	{
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] %s takes the yoke: AUTO off."), *GetNameSafe(From->PlayerState));
 		SetAutopilot(false, From);
+
+		// Taxi: a takeover that steers holds AUTO's nose wheel for a moment (ShipNavTaxi.cpp), so the tap does not swing
+		// the nose; a pitch-only takeover has nothing to swallow
+		const float TakeoverSteer = FMath::Max(FMath::Abs(PilotInput.Roll), FMath::Abs(PilotInput.Yaw));
+		bTaxiTakeoverHold = Sim.Mode == EShipNavMode::Taxi && TakeoverSteer >= 0.1f;
+		TaxiTakeoverAt = GetServerNow();
+		TaxiTakeoverWheelDeg = Sim.NoseWheelDeg;
 	}
 }
 
