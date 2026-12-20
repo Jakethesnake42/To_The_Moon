@@ -483,6 +483,12 @@ third card row. Nothing for 14a.
 5. **The fretter (14c):** add CSV rows for the worry (-1 per 5 s, cap -15 a trip), the intact delivery (+10), the
    Furious set to 0 on a bad receipt, the 50% once-a-flight roll, the 20 s ignore time and the 30 s cooldown. Price the
    fret trips (served want +15 or the worry) in the sim and check M3 and M4.
+   **Done [economy, 19 Dec 2026]:** twelve `Freight.*` rows in `Data/Milestone5_Mixed.csv` (they match the
+   `FPassengerRunTuning` fields, the 10-60 s roll window included). In the sim his trips cost almost nothing; the bad
+   receipt is the price (the Fragile crate is dented in about a quarter of clean runs). He costs a clean pair about
+   121 a run and a sloppy pair 190. M3 holds (69% EXEMPLARY), M4 holds (sloppy pair 9% losses, solo sloppy 29%), and
+   new rule M15 (he never costs more than his own fare) passes. Softer option if playtests find it harsh: Damaged = -30
+   instead of 0 (costs a clean pair 26). See `Docs/Economy.md` "Mixed runs 14c".
 6. **Two freight owners (14d):** with the oversize owner fretting too, check M4 (sloppy crews). If it fails, the
    oversize owner keeps the bag rules only (dents -8, lost -25) and no Furious on the receipt.
 7. **Shortcut: the horn with nobody ashore.** A crew can leave everyone belted and sound the horn early, skipping the
@@ -806,6 +812,142 @@ route above). What changed, and which machine runs it:
   person); strap C-03 in front of him and Reassure: he walks back. Run 2: light the sign while he is in the hold: he walks
   back. Run 3: seal the inner door before he gets there: he knocks. Run 4: drop C-03 at the unload (a dent): he is
   Furious on the results; deliver it intact: +10. Run 5: the 50% roll with C-03 strapped: Reassure at the seat serves it.
+
+#### 14c code, as built (gameplay-coder, 19 Dec 2026; DebugGame builds, the Editor target is next)
+
+Headers changed (`PassengerTypes.h`, `PassengerCharacter.h`, `PassengerManifestComponent.h`, `CargoTypes.h`,
+`CargoManifestComponent.h`, `PayoutTypes.h`, `ToTheMoonPlayerController.h`), so the Editor target needs a full build with
+the editor closed. The server owns every rule below; clients draw from replicated state. Which machine runs what:
+- **The link (server, replicated).** `FPassengerRosterEntry::FreightId` (the C++ default roster gives P-02 Vandersnoot
+  `C-03`). It is copied to the passenger's net state (`FPassengerNetState::FreightId`, with `bFretting` while he is on a
+  trip) and to his manifest entry. It counts only when that crate is on this run's cargo manifest, so passenger and
+  cargo runs are untouched. On a mixed run the crate's cargo entry names him (`LuggageOwnerName`, reused):
+  `C-03 Vandersnoot's Fragile crate`.
+- **The label (every machine).** On every cargo manifest change (server) and replication (clients), a crate with an
+  owner gets `SM_Decal_FreightLabel` from `/Game/Art/FirstPlayable/Meshes/` (always cooked), attached to its root at the
+  identity transform, world scale 1, no collision, no navigation. If the mesh is not imported yet there is no label and
+  one log line per run. If he is left at the gate the label stays.
+- **Dents and loss (server, `CheckOwnFreight` next to `CheckOwnBags`).** -8 per dent ("Careful with that, it's
+  mine!"); forfeited at the gate or lost overboard, -25 once ("My crate! It's still on the dock!" / "My crate! Where is
+  my crate?!"). Skipped if he is left at the gate.
+- **The CheckCrate want (server; `EPassengerWant::CheckCrate`, replicated).** It opens from lift-off to Arrival on:
+  - a dent;
+  - the slide check, with physics-netcode's rules: every 0.5 s, the crate's flat move from its rest anchor of 30 cm or
+    more while loose. The anchor follows the crate every check. It re-anchors without triggering while the interior
+    shakes or drafts (and 1 s after), while the crate is secured or held, when it changes secured state, after a reset,
+    and on a jump over 300 cm. Banks count. Line: "Was that my crate?!";
+  - the once-per-flight roll: 50%, at a random 10-60 s into Cruise, waiting for the sign to go off and for him to be
+    no longer Furious. Line: "Is my crate all right back there?".
+
+  The dent and slide triggers have a 30 s cooldown after the want closes. It replaces Drink or Stretch with no penalty.
+  It never opens over Calm, while he is Furious, led, carried, outside, or already on a trip. It has no generic 60 s
+  ignore.
+- **Ignored (server).** With the sign off, 20 s unanswered and he unbuckles himself and walks to a spot beside his
+  crate. **Editor round fix:** the spot is the nearest of 24 tries around it (90 and 120 cm, every 30 degrees) that is on
+  the NavMesh, inside the hold (not the luggage rack) and has no wall between it and the crate. If none qualifies, or
+  his walk sticks 3 times, he gives up: "I can't get near it!", -1, and back to his seat. With the sign lit the count pauses; if seated he lights the call button (the Stretch
+  want's lamp and the 20 s neighbour ding).
+- **Doors (server, the stage 13 rules reused).** On the way there and back, a sealed inner door stops him 90 cm short
+  and he knocks every 4 s: "Hello? I just want to see my crate!" on the way out, "Hello? Let me back to my seat!" on the
+  way back. The door wait costs -2 per 20 s. Single file through the doorway.
+- **At the crate (server; goal `AtCrate`, "Oh, my poor crate...").** He counts as there only within 150 cm (or 250 cm
+  when his walk ends), in the hold, with no wall between them. -1 per 5 s, at most -15 a trip. If the crate slides more
+  than 250 cm away, or a wall comes between them, he follows it. He counts as standing about (nudges, step-aside).
+- **Reassure (new use action, hold 1 s, "Reassure Vandersnoot").** Its priority is after Serve-on-a-Drink-want and
+  Calm/Furious, and before the unasked drink.
+  - **At his seat (or standing, not on a trip):** strapped with no dents → served (+15, "Oh, good. Thank you.").
+    Otherwise "I'll see for myself!" and he goes at once. With the sign lit he says "I'll see for myself, the moment
+    that sign is off!" and goes when it is off.
+  - **On a trip:** dented → "It's DENTED!" (no change); loose → "It's not even strapped down!"; strapped and clean →
+    "That's better.", the want closes (no +15) and he walks back to his seat.
+- **Other ways back (server).** Leading or carrying him ends the trip (carrying costs -10 as built). The seat belt sign
+  sends him back from the way there, the crate or the door, and closes the want. When he sits in any seat the trip is
+  over. A tumble on the way does not end the trip: he gets up and carries on. Docked, or his crate is gone: the want
+  closes and he walks back. Blown or put out of the ship mid-trip: the want and the trip close (no walk back from
+  outside). **In practice the sign closes the trip first [Claude, 19 Dec 2026]:** every draft (blowout, lever) lights
+  the sign, which sends him back before anyone is pulled out, so the outside path is only a safety net.
+- **The Turnaround pad wait:** lounge mood (+2 a tick) starts only after he leaves the pad for the lounge.
+- **The receipt (server, `UCargoDeliveryComponent::FreezeReceipt` → `UPassengerManifestComponent::SettleFreightAtReceipt`).**
+  Delivered and not damaged (late counts): +10 "Splendid!". Damaged, Undelivered, Lost or Forfeited: mood set to 0
+  ("Look at it! LOOK at it!"). This happens once a run; not if he was left at the gate or removed.
+- **Results (every machine, from the replicated summary).** `FRunPassengerLine::FreightNote`: his Outcome column reads
+  "Crate arrived intact." or "Saw his crate. Furious." in place of "Flew".
+- **The Turnaround (Should, server).** While C-03 is still to be signed for, shore leave sends him (in his turn, once
+  unbelted) to stand 80 cm outside the side edge of the DELIVERIES pad (`ADeliveryZone`), on his side of the door-to-pad
+  lane: "I'll wait for my crate, thank you.". Once signed he waits 3 s (his verdict line), then goes to the lounge ("Now,
+  the lounge."). The horn overrides the wait. With no pad or airlock in the level he goes ashore as usual.
+- **HUD and labels (every machine).** Over his head the text stand-in is "WORRIED ABOUT HIS CRATE". The icon is
+  `T_Want_CheckCrate`, loaded in C++ from the icon folder when the Blueprint's `WantIconTextures` has no CheckCrate
+  entry. The next-step line reads "Passengers want: Vandersnoot a word about his crate"; PaxStatus and the mood line
+  show "CheckCrate".
+- **The post's CARGO line (14b leftover, every machine).** It moved from under the head (Z 130, where the HUD's use
+  prompt covered it from 150 cm) to the head's crown on face A (X 14, Z 211). The HUD prompt is screen-fixed, so the
+  line had to move, not the prompt.
+- **Debug (not in Shipping, host or client through the pax RPC).**
+  - `PaxFret <Id>`: the want now, no cooldown. The usual rules still refuse, and a refusal is logged.
+  - `PaxOwnCrate <Id> <CrateId|None>`: the link for this run. The cargo entry's name and the label follow.
+- **Built rules, checked in code, no new code:** CYCLE refused for any unsuited character in the hold (passengers
+  included), the stage 9 lever, the blowout pull, and the crate knock (physics-netcode: in-flight slides stay under its
+  300 cm/s threshold, so a sliding crate won't knock him; "Ow! My own crate!" stays a Could).
+
+**Editor steps for editor-operator (14c):**
+1. Close the editor and build `ToTheMoonEditor Win64 Development` (header changes).
+2. `DA_Mission_Mixed` → Passenger Tuning → Roster[1] (P-02 Vandersnoot) → **Freight Id = `C-03`**. Saved rosters keep
+   their own values, so the C++ default does not reach the asset. The Freight tuning fields keep their C++ defaults
+   (the CSV values); check that they show under Passengers|Freight.
+3. `DA_Mission_Passenger` (and any cargo template with a roster): leave Freight Id empty. It is harmless if it is set,
+   because C-03 is not on those manifests.
+4. Once pipeline-artist imports them: `SM_Decal_FreightLabel` into `/Game/Art/FirstPlayable/Meshes/` and
+   `T_Want_CheckCrate` into `/Game/Art/FirstPlayable/Textures/Icons/`. Code finds both by those names. Optionally add
+   CheckCrate → `T_Want_CheckCrate` to `BP_PassengerCharacter`'s Want Icon Textures (code fills it if empty).
+5. Nothing to place: the label attaches at MissionStart on a mixed run (check C-03 in `Lvl_PassengerRun` shows it).
+
+#### 14c result (editor rounds at dae9ccc and 895f2e8, 20 Dec 2026) [Claude]
+
+Passed in 2P: the label (owner line legible at 0.8 m after the art fix), the bank slide, the ignored 20 s walk, CYCLE
+refused with him in the hold, Reassure (+15 once a flight), the sign closing his trip, knocking at a sealed inner door,
+the receipt (intact +10, dented or undelivered Furious), waiting at the pad, the lounge mood only after "Now, the
+lounge.", the call lamp, the post's CARGO and SIGNED lines, and a 5 m drop at the berth dents his crate.
+
+Known limits (the lever items are being fixed next with a headless lever test, Jake 20 Dec 2026: fix real bugs,
+test faster; the rest is left for the playtest):
+- With C-03 parked in the aft corner by the inner bulkhead he can't get through to it: after 3 re-paths (about 15 s)
+  he says "I can't get near it!", loses 1 and sits down. Players or crates in the aisle trigger the same give-up.
+- Every draft lights the seat belt sign, which ends his crate trip first, so he is never blown out while fretting.
+- The lever: C-04 placed at (-80,-1500) can stop 17 cm short of the door; the cart and C-03 at x 64 get trapped at
+  x 84-109, y -1007..-1045 (the back-out always picks +Y and doesn't move); C-04 NEAR takes 3.06 s; the client's
+  largest one-frame move is up to 26-29 cm (target 15). First plans now succeed, no ship props are planned, every plan
+  is under 2 ms.
+- CARGO 3/3 on the post reads pale from the ramp against the bright wall.
+
+#### Playtest checklist (stage 14c, reviewer-qa, 19 Dec 2026)
+
+Solo:
+- [ ] Mixed run: C-03 reads "C-03 Vandersnoot's Fragile crate" in the manifest and on the post. `PaxFret P-02` in Cruise: "Is my crate all right back there?"; wait 20 s with the sign off: he unbuckles, walks aft through the inner door and stands by the crate ("Oh, my poor crate...").
+- [ ] Reassure at his seat with C-03 strapped and clean: "Oh, good. Thank you.", mood up, want closes. With it loose: "I'll see for myself!" and he goes. On the trip with it dented or loose he refuses; strap it, Reassure: "That's better." and he walks back.
+- [ ] Sign lit while the want is open: the count pauses, he lights the call button. Sign lit while he is on the trip: he heads back and the want closes.
+- [ ] Shove the loose crate 30 cm or more in Cruise: "Was that my crate?!". Strap it: no trigger. Launch shake and docking brake: no trigger.
+- [ ] Deliver C-03 intact: "Splendid!", results "Crate arrived intact.". Dent it (or leave it undelivered): mood 0, "Saw his crate. Furious.".
+- [ ] Turnaround: before the crate is signed he stands outside the pad's side edge, then 3 s after the signature he goes to the lounge. Horn while he waits: he goes anyway.
+- [ ] Lever with C-03 loose in the hold and other crates, the cart and strapped C-01: each body finds its way out; check the log lines "Jettison path" (plans, ms, no way out).
+
+2 players:
+- [ ] One player holds Use on him while the other straps the crate. Both players see the label on C-03 and the same want text; a client sees "Reassure Vandersnoot" only while the want is open.
+- [ ] Join late (or reconnect) while he is by the crate: the label, the want icon and the manifest name show on the late client.
+- [ ] Lead or carry him mid-trip (hold Use / carry): the trip ends, he is not left standing in the hold.
+
+With lag (100 ms / 2 percent, then 200 ms):
+- [ ] Reassure hold completes on the client but the server decides: no double mood gain; refused at the seat if the crate became loose in the meantime.
+- [ ] A client pushing the crate sees the want open without a stutter in his walk. Jettison burst: crates leave the door once, no ricochet or rubber-banding.
+
+Try to break it:
+- [ ] Toggle the sign on and off every second while he walks; hold him in a doorway; close the inner door on him (he knocks), open it.
+- [ ] Throw C-03 out of the rear door or lever it overboard while he is on the way: the want closes and he walks back; no stuck "walking to his crate".
+- [ ] Blow the hold (event blowout, bulkhead A shut) while he is by the crate; get him blown out while fretting, then tug-rescue him: he sits and the trip is over.
+- [ ] Farm it: unstrap, shove, strap, Reassure, repeat. Note the mood gain per cycle (30 s cooldown).
+- [ ] `PaxOwnCrate P-03 C-03` while he frets, `PaxOwnCrate P-02 None`, `PaxFret` twice: no stuck state or duplicate labels.
+- [ ] Skip the unload (depart without signing): his mood and the results line.
+- [ ] Stand in the hold lane during a lever burst: a body hits you, then replans after a stall; frame time stays smooth with 8 or more loose bodies.
 
 ### 14d. Oversize luggage (Should)
 

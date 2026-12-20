@@ -136,6 +136,11 @@ class Crate:
     outcome: str = "delivered"   # delivered / undelivered / lost / forfeited
     damaged: bool = False
     late: bool = False
+    # Read by mixed_sim's fretter (14c, 19 Dec 2026): where the first dent came from (board / flight / unload), and
+    # whether the crate flew loose and slid.
+    dent_at: str = ""
+    loose: bool = False
+    shifted: bool = False
 
 
 @dataclass
@@ -305,6 +310,7 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
         dmg = (RUSHED_DAMAGE_P if rushed else CAREFUL_DAMAGE_P)[c.type]
         if rng.random("dmg.board." + c.type) < min(0.95, dmg * (1 if rushed else p["damage_mult"])):
             c.damaged = True
+            c.dent_at = "board"
     o.board_work = person_s * p["speed"]
     o.board_fixed = BOARDING_OVERHEAD + chaos(rng, p, "board")
     t = o.board_work / n_eff(players) + o.board_fixed
@@ -324,6 +330,8 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
         if not loose and aboard:
             loose = [min(aboard, key=lambda c: rng.random("loose." + c.type))]
     strapped = [c for c in aboard if c not in loose]
+    for c in loose:
+        c.loose = True
     person_s += STRAP_S_PER_CRATE * len(strapped)
     key_s = 1 if not skipped else 3
     o.preflight_work = person_s * p["speed"]
@@ -356,9 +364,11 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
             continue
         if rng.random("shift." + c.type) < shift_p:
             o.shifted += 1
+            c.shifted = True
             dmg = SHIFT_DAMAGE_P[c.type] * (2 if o.rough_ride else 1)
             if rng.random("dmg.shift." + c.type) < min(0.95, dmg):
                 c.damaged = True
+                c.dent_at = c.dent_at or "flight"
         if door == "popped" and overboard(c):      # the pop comes 8 s into Cruise
             c.outcome = "lost"
     if door and o.runaway_cart and rng.random("overboard.cart") < CART_OVERBOARD_P:

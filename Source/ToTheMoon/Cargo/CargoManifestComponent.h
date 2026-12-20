@@ -78,6 +78,9 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Cargo")
 	FCargoManifestChangedSignature OnManifestChanged;
 
+	/** Server, stage 14c (PaxOwnCrate): names a crate's freight owner (empty clears it); the label follows. */
+	void SetFreightOwnerName(FName CrateId, const FString& OwnerName);
+
 	// ---- Server only (debug commands) ----
 
 	/** Teleports a crate into the hold (all crates for "All"). Returns false with a reason if it can't. */
@@ -136,6 +139,13 @@ private:
 	bool ResolveDebugTargets(const FString& IdOrAll, TArray<int32>& OutIndices, FString& OutMessage) const;
 
 	void MarkManifestChanged();
+
+	/** Any side, stage 14c: a crate with a freight owner carries SM_Decal_FreightLabel (attached at identity, no
+	 *  collision); one without loses it. Run on every manifest change. */
+	void RefreshFreightLabels();
+
+	/** SM_Decal_FreightLabel is not imported yet: skip the lookup until the next MissionStart. */
+	bool bFreightLabelMeshMissing = false;
 
 	UFUNCTION()
 	void OnRep_Manifest();

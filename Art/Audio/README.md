@@ -168,6 +168,9 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_ExpressJingle.wav` | The Express Disembarkation jingle: vibraphone G4 C5 E5 G5 up, a held C6 with tremolo, the button G5 then C6 + E6, over a plucked bass | 2D (the PA) 0.6 s after the fwoomp; carries Gibby's line (volume 0.7) | one-shot (2.4 s) | `/Game/Audio/SFX/SFX_ExpressJingle` |
 | `SFX/SFX_WalkUpFare.wav` | A 60s cash register 'ka-CHING': a key clunk, a drawer rumble, a bright bell | At the stowaway at the buy (volume 0.7). ATT_SFX_Medium | one-shot (0.9 s) | `/Game/Audio/SFX/SFX_WalkUpFare` |
 | `SFX/SFX_PocketPat.wav` | Four soft cloth pats at 0.4, 1.0, 1.6 and 2.2 s, a faint coin 'tink' on the third | At the stowaway at the start of Thinking (volume 0.4; Should). ATT_SFX_Small | one-shot (2.6 s) | `/Game/Audio/SFX/SFX_PocketPat` |
+| `SFX/SFX_OversizeTubaParp.wav` | Placeholder: a sad, deflating tuba 'parp' (breathy attack, sagging sawtooth, a flutter out) | `UCargoCrateType::DamageSound` on the tuba case's crate type (14d; volume 0.8). ATT_SFX_Medium | one-shot (0.7 s) | `/Game/Audio/SFX/SFX_OversizeTubaParp` |
+| `SFX/SFX_OversizeClockBong.wav` | Placeholder: one deep grandfather-clock BONG after a wooden knock, a tiny spring 'boing' at 0.25 s | `UCargoCrateType::DamageSound` on the clock's crate type (14d; volume 0.8). ATT_SFX_Medium | one-shot (2 s) | `/Game/Audio/SFX/SFX_OversizeClockBong` |
+| `SFX/SFX_OversizeCanoeThunk.wav` | Placeholder: a hollow aluminium canoe 'thunk' with a short ring | `UCargoCrateType::DamageSound` on the canoe's crate type (14d; volume 0.8). ATT_SFX_Medium | one-shot (0.6 s) | `/Game/Audio/SFX/SFX_OversizeCanoeThunk` |
 
 ## Setup suggestions
 

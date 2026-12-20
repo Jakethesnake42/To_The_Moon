@@ -99,7 +99,9 @@ AShoreLeavePost::AShoreLeavePost()
 	// its top head-on), in the palette's Signal Blue (deliveries) until signed, then Go Green (done)
 	CargoText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("CargoText"));
 	CargoText->SetupAttachment(Root);
-	CargoText->SetRelativeLocation(FVector(24.0f, 0.0f, 130.0f));
+	// Stage 14c: on the head's crown, face A (it sat under the head, where the HUD's use prompt covers it when you aim at
+	// the horn from 150 cm: Saved/Shots/Mixed14b/m14br_r6_post_cargo_150_zoom.png)
+	CargoText->SetRelativeLocation(FVector(14.0f, 0.0f, 211.0f));
 	CargoText->SetHorizontalAlignment(EHTA_Center);
 	CargoText->SetVerticalAlignment(EVRTA_TextCenter);
 	CargoText->SetWorldSize(11.0f);

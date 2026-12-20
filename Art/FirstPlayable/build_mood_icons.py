@@ -5,8 +5,8 @@ Brief: Docs/Art/PassengerMoods_Brief.md ("1-2. Icons"). Plain system Python with
 
 Writes into the output folder (default: this script's folder):
   Textures/Icons/T_Mood_{Happy,Fine,Uneasy,Upset,Furious}.png   RGBA 256, straight alpha, transparent background
-  Textures/Icons/T_Want_{Drink,Calm,Stretch}.png
-  Renders/08_PassengerMoods_Icons.png (+ _Gray.png)             preview sheet: 256 px, 32 px and 32 px shown 4x,
+  Textures/Icons/T_Want_{Drink,Calm,Stretch,CheckCrate}.png     (CheckCrate: mixed runs 14c, Brief_Stage14c_Freight.md)
+  Renders/08_PassengerMoods_Icons.png (+ _Gray.png)             preview sheet: 256 px, 32 px shown 4x, 64 px and 32 px,
                                                                 on a Hull Cream strip and a Deep Space strip
 
 Every icon is drawn at 1024 x 1024 and resized to 256 with LANCZOS. Colours come from Textures/Palette.csv by swatch
@@ -228,6 +228,18 @@ def sym_stretch(d):
     stroke(d, [A(-122, -84), A(0, 0), A(122, -84)], C('Ink'))           # arms up in a Y
 
 
+def sym_checkcrate(d):
+    """Mixed runs 14c (Brief_Stage14c_Freight.md, Review 1 fix A): the game's own cargo box, the Standard crate icon's
+    isometric box in Ink outline, a Sunset Haze band ruled in Ink across both side faces. No arrow, no text."""
+    for poly in ([(-130, -45), (0, 30), (0, 80), (-130, 5)], [(0, 30), (130, -45), (130, 5), (0, 80)]):
+        d.polygon([A(x, y) for x, y in poly], fill=C('SunsetHaze'))     # the band, under every stroke
+    for a_, b_ in (((-130, -45), (0, 30)), ((-130, 5), (0, 80)), ((0, 30), (130, -45)), ((0, 80), (130, 5))):
+        stroke(d, [A(*a_), A(*b_)], C('Ink'), 12)                       # its long edges, so it reads in grey (12: faces stay open)
+    stroke(d, [A(0, -150), A(130, -75), A(130, 75), A(0, 150), A(-130, 75), A(-130, -75)], C('Ink'), closed=True)
+    for e in ((0, 150), (-130, -75), (130, -75)):
+        stroke(d, [A(0, 0), A(*e)], C('Ink'), 32)                       # the inner Y (32: faces stay open)
+
+
 def want(sym):
     def fn(d):
         bubble(d)
@@ -238,10 +250,12 @@ def want(sym):
 
 
 want_drink, want_calm, want_stretch = want(sym_drink), want(sym_calm), want(sym_stretch)
+want_checkcrate = want(sym_checkcrate)
 
 ICONS = [('T_Mood_Happy', mood_happy), ('T_Mood_Fine', mood_fine), ('T_Mood_Uneasy', mood_uneasy),
          ('T_Mood_Upset', mood_upset), ('T_Mood_Furious', mood_furious),
-         ('T_Want_Drink', want_drink), ('T_Want_Calm', want_calm), ('T_Want_Stretch', want_stretch)]
+         ('T_Want_Drink', want_drink), ('T_Want_Calm', want_calm), ('T_Want_Stretch', want_stretch),
+         ('T_Want_CheckCrate', want_checkcrate)]
 
 
 def build_icon(fn):
@@ -308,9 +322,10 @@ def strip(bg, fg):
         y += FINAL + GAP
         small = im.resize((32, 32), Image.LANCZOS)
         st.alpha_composite(small.resize((128, 128), Image.NEAREST), (x, y))   # 32 px shown 4x (nearest)
-        st.alpha_composite(small, (x + 128 + GAP, y + 48))              # 32 px at true size
+        st.alpha_composite(im.resize((64, 64), Image.LANCZOS), (x + 144, y + 32))   # 64 px at true size (14c)
+        st.alpha_composite(small, (x + 224, y + 48))                    # 32 px at true size
         y += 128 + GAP
-    d.text((PAD, STRIP_H - PAD - 4), '256 px  /  32 px shown 4x (nearest)  /  32 px actual', fill=C(fg), font=font(16))
+    d.text((PAD, STRIP_H - PAD - 4), '256 px  /  32 px shown 4x (nearest)  /  64 px actual  /  32 px actual', fill=C(fg), font=font(16))
     return st
 
 

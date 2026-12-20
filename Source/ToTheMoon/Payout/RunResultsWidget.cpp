@@ -881,6 +881,8 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 					: LOCTEXT("PaxJettisonedRescued", "Reeled back in, unharmed. Disembarked early. Very early."))
 				: Line.bFetchedByTug ? LOCTEXT("PaxFetchedByTug", "Arrived home by tug. Furious.")
 				: Line.bTowedFromSpace ? LOCTEXT("PaxTowedFromSpace", "Towed back by the tug. Furious.")
+				: (Line.bFlew && Line.FreightNote == EPassengerFreightNote::Intact) ? LOCTEXT("PaxFreightIntact", "Crate arrived intact.")
+				: (Line.bFlew && Line.FreightNote == EPassengerFreightNote::Ruined) ? LOCTEXT("PaxFreightRuined", "Saw his crate. Furious.")
 				: (Line.bFlew ? LOCTEXT("PaxFlew", "Flew")
 				: (Line.bLeftBehind ? LOCTEXT("PaxLeftBehind", "Left at the gate (rebooked)") : LOCTEXT("PaxNoShow", "Did not fly")));
 			const FText Tumbles = Line.Tumbles > 0

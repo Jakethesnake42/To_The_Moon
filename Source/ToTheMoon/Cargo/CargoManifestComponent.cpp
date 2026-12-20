@@ -5,10 +5,13 @@
 #include "Cargo/CargoCrateType.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/HoldVolume.h"
+#include "EVA/EvaTypes.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Preflight/ShipMotionBridge.h"
+#include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
@@ -203,6 +206,11 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 		{
 			Entry.LuggageOwnerName = UPassengerManifestComponent::FindRosterShortName(this, RunType, Item->OwnerPassengerId);
 		}
+		else if (bCarriesLuggage)
+		{
+			// Stage 14c: a mixed run's crate a passenger travels with (the roster's FreightId) reads as his, like a bag
+			Entry.LuggageOwnerName = UPassengerManifestComponent::FindFreightOwnerShortName(this, RunType, Item->ManifestId);
+		}
 	}
 
 	NewManifest.Entries.Sort([](const FCargoManifestEntry& A, const FCargoManifestEntry& B)
@@ -212,6 +220,7 @@ void UCargoManifestComponent::ResetForNewMission(EMissionRunType RunType)
 
 	Manifest = MoveTemp(NewManifest);
 	UpdateAboardFlags();
+	bFreightLabelMeshMissing = false;
 
 	if (CratesLockedAtReset.Num() > 0)
 	{
@@ -486,6 +495,7 @@ void UCargoManifestComponent::MarkManifestChanged()
 	{
 		Owner->ForceNetUpdate();
 	}
+	RefreshFreightLabels();
 	OnManifestChanged.Broadcast();
 }
 
@@ -705,10 +715,13 @@ FString UCargoManifestComponent::GetEntryLabel(const FCargoManifestEntry& Entry)
 {
 	const FString TypeName = Entry.CrateType ? Entry.CrateType->GetDisplayNameOrAssetName().ToString() : FString(TEXT("(no type)"));
 
-	// Bags read as the owner's: "L-04 Fitch's trunk"
-	if (IsLuggageEntry(Entry) && !Entry.LuggageOwnerName.IsEmpty())
+	// Bags read as the owner's: "L-04 Fitch's trunk"; stage 14c: so does a passenger's crate ("C-03 Vandersnoot's Fragile
+	// crate")
+	if (!Entry.LuggageOwnerName.IsEmpty())
 	{
-		return FString::Printf(TEXT("%s %s's %s"), *Entry.ManifestId.ToString(), *Entry.LuggageOwnerName, *TypeName.ToLower());
+		return IsLuggageEntry(Entry)
+			? FString::Printf(TEXT("%s %s's %s"), *Entry.ManifestId.ToString(), *Entry.LuggageOwnerName, *TypeName.ToLower())
+			: FString::Printf(TEXT("%s %s's %s crate"), *Entry.ManifestId.ToString(), *Entry.LuggageOwnerName, *TypeName);
 	}
 	return FString::Printf(TEXT("%s %s"), *Entry.ManifestId.ToString(), *TypeName);
 }
@@ -720,7 +733,89 @@ bool UCargoManifestComponent::IsLuggageEntry(const FCargoManifestEntry& Entry)
 
 void UCargoManifestComponent::OnRep_Manifest()
 {
+	RefreshFreightLabels();
 	OnManifestChanged.Broadcast();
+}
+
+namespace TTMCargoFreightLocal
+{
+	const FName FreightLabelTag(TEXT("TTMFreightLabel"));
+}
+
+void UCargoManifestComponent::SetFreightOwnerName(FName CrateId, const FString& OwnerName)
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+	for (FCargoManifestEntry& Entry : Manifest.Entries)
+	{
+		if (Entry.ManifestId == CrateId && !IsLuggageEntry(Entry) && Entry.LuggageOwnerName != OwnerName)
+		{
+			Entry.LuggageOwnerName = OwnerName;
+			UE_LOG(LogCargo, Log, TEXT("%s: freight owner %s."), *CrateId.ToString(), OwnerName.IsEmpty() ? TEXT("cleared") : *OwnerName);
+			MarkManifestChanged();
+			return;
+		}
+	}
+}
+
+void UCargoManifestComponent::RefreshFreightLabels()
+{
+	using namespace TTMCargoFreightLocal;
+
+	for (const FCargoManifestEntry& Entry : Manifest.Entries)
+	{
+		AActor* Crate = Entry.Crate;
+		USceneComponent* Root = Crate ? Crate->GetRootComponent() : nullptr;
+		if (!Root || IsLuggageEntry(Entry))
+		{
+			continue;
+		}
+		UStaticMeshComponent* Label = nullptr;
+		TArray<UActorComponent*> Tagged = Crate->GetComponentsByTag(UStaticMeshComponent::StaticClass(), FreightLabelTag);
+		if (Tagged.Num() > 0)
+		{
+			Label = Cast<UStaticMeshComponent>(Tagged[0]);
+		}
+
+		const bool bWanted = !Entry.LuggageOwnerName.IsEmpty();
+		if (!bWanted)
+		{
+			if (Label)
+			{
+				Label->DestroyComponent();
+			}
+			continue;
+		}
+		if (Label || bFreightLabelMeshMissing)
+		{
+			continue;
+		}
+		// Docs/Art/Brief_Stage14c_Freight.md: one mesh with both faces' labels, its pivot the crate's (soft: no label
+		// until pipeline-artist's mesh is imported; /Game/Art/FirstPlayable/Meshes is always cooked)
+		UStaticMesh* Mesh = TTMEva::LoadEvaArt(TEXT("SM_Decal_FreightLabel"));
+		if (!Mesh)
+		{
+			bFreightLabelMeshMissing = true;
+			UE_LOG(LogCargo, Log, TEXT("%s is %s's freight; SM_Decal_FreightLabel is not imported yet, so no label."),
+				*Entry.ManifestId.ToString(), *Entry.LuggageOwnerName);
+			continue;
+		}
+		Label = NewObject<UStaticMeshComponent>(Crate, MakeUniqueObjectName(Crate, UStaticMeshComponent::StaticClass(), TEXT("FreightLabel")));
+		Label->ComponentTags.Add(FreightLabelTag);
+		Label->SetStaticMesh(Mesh);
+		Label->SetMobility(EComponentMobility::Movable);
+		Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Label->SetGenerateOverlapEvents(false);
+		Label->SetCanEverAffectNavigation(false);
+		Label->SetupAttachment(Root);
+		// Built in metres for the 0.7 m crate: world scale 1 whatever the crate root's scale
+		Label->SetUsingAbsoluteScale(true);
+		Label->SetRelativeTransform(FTransform::Identity);
+		Label->RegisterComponent();
+		Crate->AddInstanceComponent(Label);
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

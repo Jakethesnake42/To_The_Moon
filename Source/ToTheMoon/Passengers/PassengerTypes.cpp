@@ -16,6 +16,8 @@ FPassengerRunTuning::FPassengerRunTuning()
 		FLinearColor(FColor::FromHex(TEXT("E07A5F"))), 2);
 	Roster.Emplace(TEXT("P-04"), TEXT("Dr. Ambrose Fitch"), TEXT("Fitch"), TEXT("2B"), TEXT("L-04"),
 		FLinearColor(FColor::FromHex(TEXT("8D7AA8"))), 3);
+	// Stage 14c: Mr. Vandersnoot travels with the Fragile crate C-03 (only on runs whose cargo manifest has C-03: mixed)
+	Roster[1].FreightId = TEXT("C-03");
 	// More names for bigger contracts later: P-05 Gladys Okafor, P-06 Hank Pemberton (their looks are in GetDefaultLook)
 	// Body material and hat stay empty here: GetDefaultLook fills them by id, which also covers templates saved before
 	// these fields existed

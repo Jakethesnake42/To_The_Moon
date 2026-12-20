@@ -78,6 +78,10 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - Fixed (9f670e1): the 150 spacewalk report is keyed on the player's net id ([id:...] in EvaAdriftStatus), so it survives a rejoin ("adrift again: spacewalk report already filed this mission"); MissionStart clears it. `EvaTugNow now` collects EVERY adrift crew member, the one being towed included: to send the tug for one person, use `EvaBeacon 1` from that person's machine. (editor-operator, 18 Dec)
 
 - Unsaved scratch level for looking at meshes: `EditorLoadingAndSavingUtils.new_blank_map(False)` (only when no map is dirty). To leave it, call `new_blank_map(False)` again: it drops the dirty `/Temp/Untitled_N` with no Save dialog, and then `load_level` of the real map is clean. A `load_level` straight from a dirty untitled level may pop the Save Content dialog. A blank level has no sky: add a DirectionalLight and a SkyLight with `real_time_capture` off (on, it prints a red warning over every capture). (editor-operator)
+- Scripted Mixed-run tests: place crates in the hold before `ReadyToLaunch`; a crate teleported in afterwards was already forfeited and stays hidden with no collision. `PreflightAllDone` straps every crate in the hold to a tie-down, moving it there even from 2 m away, so a crate you need loose in flight has to be moved in Cruise. (editor-operator, 19 Dec)
+- Vandersnoot's slide check (14c) reads any crate move of 30-300 cm between 0.5 s checks as a slide, so a test `place` of C-03 under 300 cm opens his CheckCrate want ("Was that my crate?!"). Move it more than 300 cm (a re-anchor), in two hops if needed. (editor-operator, 19 Dec)
+- The hold's CYCLE panel `EVA_CyclePanel_Hold` is at the rear door (-200,-440), beside `PF_DoorLatch`; `p.go`/`p.use` on it presses the latch. Aim at the panel and press E. CYCLE checks the inner door before people, so to see "UNSUITED PERSON IN THE HOLD", seal the inner wheel first. (editor-operator, 19 Dec)
+- Every draft (the lever, `EventBlowout`, `DoorPop`) lights the seat belt sign at once, so a passenger trip (Vandersnoot at his crate) ends through the sign before the pull reaches him. (editor-operator, 19 Dec)
 
 ## Builds
 - Unity builds merge .cpp files: give file-local helpers and anonymous-namespace constants unique names.
@@ -133,6 +137,10 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
   "shore leave is on": use `UMissionDirectorComponent::IsShoreLeaveWindow()` (Shore Leave or the Turnaround),
   `IsTurnaround()`, or `RunHasShoreLeave()` for "this run has one". Player-facing phase names go through
   `GetPhaseNameForRun` ("Turnaround"), not the static `GetPhaseDisplayName`. (gameplay-coder, 19 Dec)
+- **New C++ defaults on roster entries never reach a saved mission asset.** `FPassengerRunTuning::Roster` is an array of
+  structs: a `DA_Mission_*` that saved its roster keeps each element's own values, and a new field (like `FreightId`)
+  reads the struct default (None), not the constructor's roster. Set new per-passenger fields in the asset too
+  (editor-operator), or the feature silently does nothing in that mission. (gameplay-coder, 19 Dec)
 
 ## Physics and co-op
 - A state flag that one system sets as part of an event can silence another system that checks the same flag in the same frame. The Express Disembarkation lever marks the hold vented (`AHoldDoor::IsAirlockVented`) right after its burst starts the draft, so `AShipInteriorVolume` read "vented, no air" 14 ms later and dropped the draft to 0: no loose crate moved. When a check means "already true before this event", record the flag when the event starts (`FShipMotionNetState::bDraftStartVented`), not each tick. (physics-netcode)
@@ -466,3 +474,10 @@ Read this before starting work. Add to it when you hit a crash, trap or rule the
 - A loose crate the lever must blow out can catch on the aft end of the luggage rack (x 24..180, y -1003): C-03 left after the launch shift at x 22..64, y -1035 stays aboard under the lever burst; at x 3 or -80 it goes out in about 2 s. Check a crate's x after the launch before calling a lever test. (editor-operator, 19 Dec)
 - `CargoToZone <id>` drops each single-crate call at pad slot 0 (`GetDebugDropTransform(0, 1)`), so crates sent one call at a time land on each other; with 15 s between calls the Heavy crate lands on the settled pile and slides off the pad (billed Undelivered). Use `CargoToZone All`, or calls 1 s apart, when a test needs every crate on the pad. (editor-operator, 19 Dec)
 - A test probe's "in the hold" is not the manifest's. A crate outside the level's `HoldVolume` at lift-off is forfeited ("left on dock") and the ground crew hides and freezes it. Move test crates after launch, or check `ManifestStatus` before blaming physics. (physics-netcode, 19 Dec)
+- Steering a physics body with a raw force on a low-friction body (the cart) makes it ricochet; track a desired velocity with a capped acceleration instead. (physics-netcode, 19 Dec)
+- Parallel UE builds can fail with C1076/C3859 when the PC is near its memory commit limit; retry with `-MaxParallelActions=2`. (physics-netcode, 19 Dec)
+- Don't stretch Cruise with AUTO off at zero throttle (`NavInput 0 0 0 0`): the ship drifts into the lane walls and the bumps (kicks up to 90 cm/s) knock and throw passengers. Keep AUTO on and fit the test into the 120 s leg. (editor-operator, 19 Dec)
+- The rear door's leaf is still shut at the burst's first frame (PopOpenSeconds 0.3): any query at t0 sees the doorway closed. (physics-netcode, 19 Dec)
+- A crate teleport turns off dents for 1 s; a test that places a crate up to ~5 m high landed inside that window. Clean falls now count. (physics-netcode, 19 Dec)
+- A test that parks players in front of a walking passenger (px.face, the rear doorway, a crate CargoToHold drops in the aisle) boxes him in: 3 stuck re-paths and a ToCrate trip gives up ("I can't get near it!"). Move players and loose crates clear before he walks. (editor-operator, 19 Dec)
+- `m14probe.place` on a strapped crate in flight leaves it frozen (sim off, client copy unmoved), so the loose-body guard never sees it. Unstrap or CargoToHold first for physics tests. (editor-operator, 19 Dec)

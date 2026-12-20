@@ -2439,6 +2439,50 @@ def s_pocket_pat(rng, n):
     return out
 
 
+# ---- Mixed runs 14d oversize luggage (Docs/Art/Brief_Stage14d_Oversize.md section 3): comic, personal dent sounds
+def s_oversize_tuba_parp(rng, n):
+    # a sad, deflating "parp": a breathy attack (bp 600 Hz, 40 ms), a sawtooth sagging 98 -> 78 Hz over 0.55 s
+    # through lp(900) with a 5 Hz +-3 Hz wobble, sat(1.3), the last 0.15 s fading out with a flutter
+    out = zeros(n)
+    m = ns(0.06)
+    add_into(out, bp(mul(noise(rng, m), env_gate(m, 0.004, 0.02, 0.016)), 600.0, 1.2), 0.0, 0.5)
+    k = ns(0.64)
+    sag = ns(0.55)
+    f = [98.0 * (78.0 / 98.0) ** min(1.0, i / sag) + 3.0 * math.sin(TAU * 5.0 * i / SR) for i in range(k)]
+    tone = lp(osc(f, k, "saw", max_harm=24), 900.0)
+    t0, t1 = 0.47, 0.62
+    env = []
+    for i in range(k):
+        t = i / SR
+        e = min(1.0, t / 0.03)
+        if t > t0:
+            u = min(1.0, (t - t0) / (t1 - t0))
+            e *= (1.0 - u) * (0.6 + 0.4 * math.sin(TAU * 17.0 * (t - t0)))
+        env.append(e)
+    add_into(out, sat(mul(tone, env), 1.3), 0.03, 1.0)
+    return out
+
+
+def s_oversize_clock_bong(rng, n):
+    # one deep BONG and a tiny spring twang: a wooden knock (click 600 + thump 180 -> 120), the bell modes, then a
+    # squeak-style spring "boing" 300 -> 420 Hz for 0.15 s at 0.25 s, -12 dB
+    out = zeros(n)
+    add_into(out, click(rng, ns(0.12), 600.0, 0.5), 0.0, 1.0)
+    add_into(out, thump(ns(0.4), 180.0, 120.0, 0.05, 0.08), 0.0, 0.6)
+    add_into(out, modes(ns(1.98), [130.8, 361.0, 705.0, 1170.0], [2.2, 1.4, 0.8, 0.4], [1.0, 0.45, 0.25, 0.1]), 0.004, 0.8)
+    add_into(out, _squeak(ns(0.15), 300.0, 420.0, rng), 0.25, 10.0 ** (-12.0 / 20.0))
+    return out
+
+
+def s_oversize_canoe_thunk(rng, n):
+    # a hollow aluminium thunk with a short ring: thump 160 -> 90 (decay 0.25), modes with a small bend, a bp 1200 tick
+    out = zeros(n)
+    add_into(out, thump(ns(0.6), 160.0, 90.0, 0.04, 0.25), 0.0, 0.9)
+    add_into(out, modes(ns(0.6), [210.0, 470.0, 890.0, 1400.0], [0.45, 0.3, 0.18, 0.1], [0.8, 0.4, 0.2, 0.1], bend=-0.01), 0.0, 0.7)
+    add_into(out, bp(burst(rng, ns(0.03), 0.004), 1200.0, 1.5), 0.0, 0.6)
+    return out
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -2925,6 +2969,15 @@ SOUNDS = [
     ("PocketPat", s_pocket_pat, 2.6, False, 0.1,
      "Four soft cloth pats at 0.4, 1.0, 1.6 and 2.2 s, a faint coin 'tink' on the third",
      "At the stowaway at the start of Thinking (volume 0.4; Should). ATT_SFX_Small"),
+    ("OversizeTubaParp", s_oversize_tuba_parp, 0.7, False, 0.05,
+     "Placeholder: a sad, deflating tuba 'parp' (breathy attack, sagging sawtooth, a flutter out)",
+     "`UCargoCrateType::DamageSound` on the tuba case's crate type (14d; volume 0.8). ATT_SFX_Medium"),
+    ("OversizeClockBong", s_oversize_clock_bong, 2.0, False, 0.2,
+     "Placeholder: one deep grandfather-clock BONG after a wooden knock, a tiny spring 'boing' at 0.25 s",
+     "`UCargoCrateType::DamageSound` on the clock's crate type (14d; volume 0.8). ATT_SFX_Medium"),
+    ("OversizeCanoeThunk", s_oversize_canoe_thunk, 0.6, False, 0.08,
+     "Placeholder: a hollow aluminium canoe 'thunk' with a short ring",
+     "`UCargoCrateType::DamageSound` on the canoe's crate type (14d; volume 0.8). ATT_SFX_Medium"),
 ]
 
 

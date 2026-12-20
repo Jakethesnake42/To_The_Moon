@@ -19,7 +19,9 @@ confirmed, Ticket Check +1 min on passenger and mixed runs, M2 still holds; stag
 Disembarkation checked as built (19 Dec 2026, see "Stage 9: the ticket offer and Express Disembarkation"): every
 number matches, no money change, the P1 no-farming rules and M2 hold; mixed runs 14b, the Turnaround, checked
 (19 Dec 2026, see "Mixed runs 14b: the Turnaround"): no default changes, mixed boarding stays 220 s, no Turnaround
-shortcut pays for 2-4 players, a solo player on the full contract is for internal playtests only.** Covers one cargo run ("Depot
+shortcut pays for 2-4 players, a solo player on the full contract is for internal playtests only; mixed runs 14c, the
+passenger with freight, priced (19 Dec 2026, see "Mixed runs 14c: the passenger with freight"): the Freight rows added,
+he costs a clean pair about 120 a run (mostly a dented crate's receipt), M3 and M4 hold.** Covers one cargo run ("Depot
 Run 001" to Gibby's Orbital Depot) and one passenger run ("Depot Shuttle 001", with "Depot Shuttle 002" adding a
 stowaway); see "Passenger runs" below. Nothing persists between runs in milestones 3 and 4: every run ends at its own
 results screen. The company bank, upgrades and reputation are the reward loop of **milestone 5** (`Docs/Roadmap.md`),
@@ -1509,7 +1511,8 @@ every crate and bag" (3,690 against 4,127; beats it in 0.1% of runs); leaving th
 crew; M3 clean crews mostly EXEMPLARY; M4 sloppy crews profit, loss in under a third of runs (solo included); M5-M6
 chaotic crews lose more on a mixed run than on cargo; M7 the shared clocks are tight but fair; M8-M10 no shortcut pays;
 M11 pay does not scale with crew size; M12 solo is possible, never optimal; M13 splitting gives 3-4 players the
-shortest turnaround at no money cost; M14 (19 Dec 2026) no Turnaround shortcut pays, per run or per minute. All pass
+shortest turnaround at no money cost; M14 (19 Dec 2026) no Turnaround shortcut pays, per run or per minute; M15 (19 Dec
+2026) the crate owner never costs a crew more than his own fare on average. All pass
 with 1, 2 and 4 players.
 
 ### The split at the turnaround (the plan's money target 3)
@@ -2764,6 +2767,114 @@ gameplay-coder:
 editor-operator: on `DA_Mission_Mixed`, drop the Shore Leave phase and leave `ShoreClockSeconds` 300 and
 `ShoreClockLateFee` 200 (the defaults). No other number changes.
 
+## Mixed runs 14c: the passenger with freight (19 Dec 2026)
+
+`Docs/MixedRuns_Plan.md` economy item 5: Mr. Vandersnoot (P-02) and his Fragile crate C-03. **Decided by Claude
+(19 Dec 2026)** unless it says otherwise. **No money line is new:** his fare is a fare, and his crate's pay is delivery
+pay. He changes the money only through his mood.
+
+### The numbers (`Data/Milestone5_Mixed.csv`, new rows, no column changes)
+
+| Row | Value | Field (`FPassengerRunTuning`) |
+| --- | --- | --- |
+| `Freight.WorryDelta` | -1 mood | `FreightWorryDelta`: standing by his crate, each tick |
+| `Freight.WorryTickSeconds` | 5 s | `FreightWorryTickSeconds` |
+| `Freight.WorryCapPerTrip` | -15 mood | `FreightWorryCapPerTrip`: a new trip starts a new cap |
+| `Freight.IntactDelta` | +10 mood | `FreightIntactDelta`: at the receipt, Delivered and not Damaged (Late counts as intact) |
+| `Freight.BadReceiptMood` | 0 (set, Furious) | `FreightBadReceiptMood`: Damaged, Undelivered, Lost or Forfeited |
+| `Freight.CheckRollChance` | 0.5 | `FreightCheckRollChance`: once per flight, sign off, strapped or not |
+| `Freight.RollMinSeconds` / `RollMaxSeconds` | 10 / 60 s | `FreightRollMinSeconds` / `FreightRollMaxSeconds`: when the roll comes, after Cruise starts |
+| `Freight.IgnoreSeconds` | 20 s | `FreightIgnoreSeconds`: unanswered with the sign off, he walks to the crate |
+| `Freight.CooldownSeconds` | 30 s | `FreightCooldownSeconds`: before a dent or slide can open the want again |
+| `Freight.SlideCm` / `SlideCheckSeconds` | 30 cm / 0.5 s | `FreightSlideCm` / `FreightSlideCheckSeconds`: his loose crate moved this far |
+
+Three built rows are reused:
+- `Delta.WantServed` +15: Reassure works on a strapped, undented crate.
+- `Delta.OwnBagDented` -8: each dent to his crate.
+- `Delta.OwnBagLost` -25: his crate forfeited at the gate.
+
+The roll window (10-60 s) is game-designer timing that gameplay-coder built. It is in the CSV because it decides the
+money question below: whether he can be in the hold at the blowout.
+
+### What the sim plays (`mixed_sim.py` `freight_hook`; GUESSES unless noted)
+
+- **What triggers the want.** The crate's state comes from the cargo sim, which now records where the first dent came
+  from and whether the crate flew loose and slid (`Crate.dent_at`, `loose`, `shifted`). A dent at boarding costs him
+  -8. A loose crate's slide opens the want at a random time in Cruise; if the slide dented it, he takes another -8. The
+  roll opens the want once per flight with the sign off. At most one want is open at a time, and slides wait out the
+  30 s cooldown.
+- **Answering at his seat.** The crew answers with the profile's serve chance. Answered inside 20 s with the crate
+  strapped and undented, the want is served (+15). Answered but the crate is loose or dented: he goes at once, with the
+  crew. Unanswered: he goes after 20 s, and the crew notices 10-40 s later.
+- **Getting him back.**
+  - The walk to the crate is about 4.5 s (5 m of cabin and 5 m of hold).
+  - If the crate is loose, the crew straps it in front of him (6 s strap, then Use 1 s). They do this with chance 0.5 +
+    serve / 2. Otherwise they lead him back by the hand, as for a dented crate.
+  - A crate left loose slides again with chance 0.5.
+  - The worry is -1 per 5 s by the crate, capped at -15 a trip.
+- **The blowout.** If his trip covers the burst (Cruise + 13 s), he is pulled from the hold (0.95, as built). A sealed
+  inner door doesn't help him.
+- **The receipt.** It reads the crate as delivered at the signature: +10 if intact. On a bad receipt his mood is set
+  to 0. Any lounge gain he got before the signature is lost, and the free time usually ends before it, so he stays
+  Furious (x0.3). The Should (he waits at the pad) changes nothing: the lounge gives +14.6 on average, short of the 20
+  that Upset needs.
+- **Not modelled:**
+  - Dents from the damage layer (the F5.7 freed crate, the engine's coughs) price the crate but don't reach his mood.
+  - Crew time spent on his trips is not taken from the other wants.
+  - The airlock nuisances: CYCLE refused, the lever.
+
+### Results (mixed, 10,000 runs, damage on, the blowout on half the runs)
+
+| Per run, 2 players | Clean | Sloppy | Chaotic |
+| --- | --- | --- | --- |
+| CheckCrate wants opened / served | 0.50 / 0.13 | 0.51 / 0.05 | 0.36 / 0.01 |
+| Trips to the crate / worry | 0.37 / -1.6 | 0.46 / -2.2 | 0.35 / -2.1 |
+| He is in the hold at the burst time | 0.2% | 1.3% | 3.0% |
+| Bad receipt (his crate Damaged, Undelivered, Lost or Forfeited) | 26% | 59% | 70% |
+| His band, Happy / Fine / Uneasy / Upset / Furious | 67 / 6 / 1 / 0 / 26% | 14 / 11 / 6 / 3 / 60% | 1 / 2 / 4 / 5 / 72% |
+| What he costs (mean net without him minus with him) | **121** | **190** | 75 |
+
+| Mean net, clean / sloppy / chaotic | 14b (no fretter) | 14c |
+| --- | --- | --- |
+| 2 players | 4,217 / 1,808 / -1,695 | 4,096 / 1,617 / -1,771 |
+| 4 players | 4,228 / 1,836 / -1,716 | 4,106 / 1,639 / -1,799 |
+| Solo (2 + 2 contract) | 2,579 / 778 / -1,633 | 2,428 / 530 / -1,741 |
+
+**M3 and M4 hold**, and so does every other M rule:
+- **M3:** EXEMPLARY for a clean crew is 69% at 2 players (was 83%), 70% at 4 and 67% solo; it needs 55%.
+- **M4:** a sloppy pair loses money in 9% of runs (was 7%). **Solo sloppy loses in 29% of runs (was 20%)**, close to
+  the one-third limit.
+- **M2:** mixed runs pay 224 a minute, against 208 for cargo and 164 for passengers.
+
+**The trips are almost free; the receipt is the price.** Pricing a dented crate's receipt at 0 mood instead of setting
+him to 0 isolates the trips. Then a clean pair comes out 6 ahead with him (+15 served and +10 intact against about -2 of
+worry), and he costs a sloppy pair 24. So all of the 121 he costs a clean pair is the dented-crate receipt. That is
+because the cargo sim dents the Fragile crate in 26% of clean runs: rushed 10% of the time at 80% damage, plus 6% for
+careful handling at each end. A dent now costs the delivery pay (-404 at x0.85) **and** his fare (Happy to Furious,
+-527).
+
+**The burst is safe with the built roll window.** With the roll 10-60 s into Cruise, his trips end before the burst
+at about 133 s. Only a slide late in Cruise can put him in the hold (0.2-3% of runs). With the roll anywhere in Cruise
+it would be 7-10%.
+
+**New rule M15**, the plan's money target 3: on average he never costs a crew more than his own fare (659 at x0.85,
+853 solo at x1.1). He costs 121 / 190 / 75 at 2 players and 151 / 248 / 109 solo. All rules pass: mixed 16/16 at 2 and
+4 players, 8/8 solo (2 + 2), with every earlier rule unchanged. `--no-fretter` plays the run without him.
+
+### The softer option for Jake (not recommended now)
+
+If playtests find the dented-crate receipt harsh, make Damaged a mood hit instead of "set to 0". Undelivered, Lost and
+Forfeited would stay at 0. At -30 he costs a clean pair 26 instead of 121 and a sloppy pair 115 instead of 190, and
+clean EXEMPLARY goes back to 81%. **Keep the spec for the first playtest.** "LOOK at it!" is the joke, M3 and M4 hold,
+and the cost is about one Fragile dent's worth of fare. Watch solo sloppy crews (29% losses).
+
+### What has to change (14c)
+
+gameplay-coder: the row names above match the `FPassengerRunTuning` fields on the branch, defaults included. No
+column changes. Twelve rows, `Freight.*`, in `Data/Milestone5_Mixed.csv`.
+
+editor-operator: nothing for the economy.
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -2983,6 +3094,13 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
 85. **A solo player on the full mixed contract is for internal playtests only.** It nets 3,599 (85% of a pair, the
     best solo pay per minute), is late at boarding 99% and at the shore clock 76%, and skipping shore leave pays +128
     for it. The solo contract (2 + 2 at x1.1, the 14b Should) fixes all three; build it before outside playtests.
+86. **Mr. Vandersnoot (14c) is a mood swing, as designed.** His trips cost almost nothing. A bad receipt sets him to
+    Furious, and since the Fragile crate is dented in about a quarter of clean runs, he costs a clean pair about 121 a
+    run, a sloppy pair 190 (clean EXEMPLARY 83% → 69%). M3 and M4 hold; solo sloppy losses go 20% → 29% (limit 33%).
+87. **Keep "set to 0" on a damaged crate for the first playtest.** If it feels harsh, the softer option is -30 for
+    Damaged only (Undelivered, Lost and Forfeited stay at 0): he would cost a clean pair 26 a run.
+88. **The CheckCrate roll stays 10-60 s into Cruise** (built). A roll late in Cruise would put him in the hold at the
+    blowout in 7-10% of runs instead of 0.2-3%.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).

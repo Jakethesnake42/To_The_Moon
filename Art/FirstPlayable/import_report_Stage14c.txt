@@ -1,0 +1,2 @@
+T_Want_CheckCrate: 256 x 256, sRGB True, <TextureCompressionSettings.TC_EDITOR_ICON: 7>, mips <TextureMipGenSettings.TMGS_SIMPLE_AVERAGE: 1>, never stream True
+SM_Decal_FreightLabel: size 42 x 71 x 12 cm, slots 1 (MI_Palette), collision prims 0

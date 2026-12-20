@@ -46,5 +46,5 @@ esac
 sleep 8; py "d._lookers.clear()"; py "s9.items('POST')"; sleep 0.5
 $B "server|ManifestStatus" "server|CrateStatus"; sleep 1.5
 if [ "${BAGS:-0}" = "1" ]; then sleep 2; $B "@py|import importlib, m14probe; importlib.reload(m14probe); m14probe.state('POST10', ['L-', 'C-'])"; sleep 2; fi
-tail -n +$L $LOG | grep -a "Blowout\|blowout\|popped\|Door pop\|Draft: jettison\|Draft started\|STATE POST10\|Lost luggage\|lost luggage\|\[Pull\]\|Lost overboard\|lost overboard\|Fee recorded\|CW PULL\|CWATCH\|\[S9\] ITEM POST\|clamp\|Clamp\|snapp\|Manifest (" | grep -av "Bridge\]\|CW PULL [0-9]" | cut -c12-24,30-330 | head -40
+tail -n +$L $LOG | grep -a "Blowout\|blowout\|popped\|Door pop\|Draft: jettison\|Jettison path\|Draft started\|STATE POST10\|Lost luggage\|lost luggage\|\[Pull\]\|Lost overboard\|lost overboard\|Fee recorded\|CW PULL\|CWATCH\|\[S9\] ITEM POST\|clamp\|Clamp\|snapp\|Manifest (" | grep -av "Bridge\]\|CW PULL [0-9]" | cut -c12-24,30-330 | head -40
 echo "DONE $(mark)"

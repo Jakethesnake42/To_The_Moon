@@ -277,7 +277,7 @@ def cwatch(cid, secs=6.0, tag='CW'):
     (a snap shows as a client jump much bigger than the server's own move)."""
     _cw.clear()
     _cw.update(dict(cid=cid, until=time.time() + secs, t0=time.time(), tag=tag, last=None, next=0.0, gap=0.0, jump=(0.0, 0.0, 0.0),
-                    gone=None))
+                    gone=None, live=(0.0, 0.0, 0.0)))
     if _cwh[0] is None:
         _cwh[0] = s8._reg(_cw_tick)
     log('CWATCH %s %s sampling %.1fs' % (tag, cid, secs))
@@ -304,6 +304,10 @@ def _cw_tick(dt):
                 if cj - sj > _cw['jump'][0] - _cw['jump'][1] or cj > _cw['jump'][0]:
                     if cj > _cw['jump'][0]:
                         _cw['jump'] = (cj, sj, now - _cw['t0'])
+                # The same, only while the server copy is aboard (a lost body is hidden and parked: the client's snap to the
+                # parking spot is not a smoothing jump)
+                if not s.get_editor_property('bHidden') and cj > _cw['live'][0]:
+                    _cw['live'] = (cj, sj, now - _cw['t0'])
             _cw['last'] = (sl, cl)
             if now >= _cw['next']:
                 _cw['next'] = now + 0.25
@@ -312,6 +316,8 @@ def _cw_tick(dt):
         log('CW err %s' % e)
     if now > _cw['until']:
         j = _cw['jump']
+        lv = _cw['live']
         log('CWATCH %s done: max gap %.0f cm | biggest client one-frame move %.0f cm (server moved %.0f that frame) at %.2f s | gone at %s'
-            % (_cw['tag'], _cw['gap'], j[0], j[1], j[2], ('%.2f s' % _cw['gone']) if _cw['gone'] is not None else 'never'))
+            ' | while aboard: biggest client one-frame move %.0f cm (server moved %.0f) at %.2f s'
+            % (_cw['tag'], _cw['gap'], j[0], j[1], j[2], ('%.2f s' % _cw['gone']) if _cw['gone'] is not None else 'never', lv[0], lv[1], lv[2]))
         _cw.clear()

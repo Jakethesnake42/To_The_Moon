@@ -2278,6 +2278,51 @@ render `47_Stage9.png` (+ `_Gray`): `blender -b --factory-startup --python build
   `S9_LAMP_BULK` / `S9_LAMP_WALL` lamps at panel height: the guard samples about (234-239, 92-97, 97-101), the swoosh
   (240, 134, 75) beside the dado's (239, 130, 67).
 
+## Mixed runs 14c: the passenger with freight (built 19 Dec 2026; import `--set Stage14c`, both new)
+
+Brief `Docs/Art/Brief_Stage14c_Freight.md`. Code: `build_stage14c.py` (section 23, exec'd after `build_stage9.py`).
+Rebuild and render `48_Stage14c.png` (+ `_Gray`): `blender -b --factory-startup --python build_first_playable.py -- <out>
+--only Stage14c` (`STAGE14C_NORENDER=1` skips the sheet). The want icon: `python build_mood_icons.py` (also rebuilds
+`Renders/08_PassengerMoods_Icons.png`, which now shows 256, 64 and 32 px).
+
+- **Freight label** `SM_Decal_FreightLabel` (1,196 tris, budget 1,200): both labels in one mesh, pivot = C-03's
+  (`SM_Crate_Fragile`) pivot, the bottom centre, so it attaches at the identity. Each label is centred at Z 59.5 on
+  the +-Y faces in crate()'s icon frames (the +Y copy at R(90, 0, 180), not mirrored), back on the face (Y 35), front
+  2 mm off (35.2), rolled 2 degrees; bounds Z 53.3..65.7, clear of the band top (53.2) and the top bevel (66). A
+  Starlight card 42 x 11 (r 0.8) with an Ink rule, a Shuttle Orange top stripe, the Ink arrow at u -16.5 (its tip
+  sits on the stripe), PROPERTY OF (cap 0.9), MR. VANDERSNOOT (cap 1.8, bold 0.5 mm: the editor round found the
+  one-line cap 1.0 owner a blur at 0.8 m), THIS SIDE UP. (cap 2.0, a touch bold) and on its row PLEASE. (cap 1.6,
+  slanted, 5 degrees up, two underlines inside the rule). All the kit font (`bm_text`): the brief's typewriter / sign /
+  hand-lettered faces are done with size, weight and slant. No collision.
+- **Want** `T_Want_CheckCrate` (`sym_checkcrate`, Review 1): the isometric cargo box, Ink hexagon (stroke 64), inner Y
+  (32), a Sunset Haze band on both side faces ruled in Ink (12); `clearance()` 70.
+
+## Mixed runs 14d: oversize luggage (built 19 Dec 2026; import `--set Stage14d`, all new)
+
+Brief `Docs/Art/Brief_Stage14d_Oversize.md`. Code: `build_stage14d.py` (section 24, exec'd after `build_stage14c.py`).
+Rebuild and render `49_Stage14d_Items.png` / `49_Stage14d_Tag.png` (+ `_Gray`): `blender -b --factory-startup --python
+build_first_playable.py -- <out> --only Stage14d` (`STAGE14D_NORENDER=1` skips them). Sounds: `Tools/Audio/synth_sfx.py`
+(OversizeTubaParp, OversizeClockBong, OversizeCanoeThunk); `--set Stage14d` also imports them through `import_sfx.py`.
+
+All items: pivot at the bottom centre, +X along the length, +Z up. Each `_Damaged` sibling has the same pivot, sockets
+and UCX; its crumples are split off and flat-shaded. UE socket positions (cm):
+- **Tuba** `SM_Oversize_Tuba` (712 tris; `_Damaged` 898): bell end at -X, the front (clasps, tag) faces UE +Y. `Grip`
+  (-15, 0, 77.5); `Tag` (-15, 32.2, 33) under the middle clasp, not on the handle's foot (a tag hanging there sinks 24
+  cm into the lid). One convex UCX, 10 sides round, no flat faces. Damaged: a belly crumple (7 verts, up to 4.5 cm),
+  the bell-end clasp flipped open, the lid ramping up to 3 cm open at the bell end over Ink insides, a chrome bell rim.
+- **Clock** `SM_Oversize_Clock` (519; `_Damaged` 627): the face looks UE +Y. `Grip_L` (-23.6, 0, 105) and `Grip_R`
+  (23.6, 0, 105), each with its +Y out of its side; `Tag` (23.6, 0, 106.1) on the right loop's top, turned so the tag
+  hangs along the side. Two UCX boxes (plinth + trunk 44 x 36 x 145; hood 50 x 40 x 55). Damaged: an Ink zigzag
+  crack, 6:30, the pendulum door open 30 degrees, the disc stuck 6 degrees over, a crumpled front-top-right hood corner.
+- **Canoe** `SM_Oversize_Canoe` (1,292; `_Damaged` 1,284): 14 stations plus two at X +-10.7 for the crumple, 12
+  segments round. `Grip_Bow` (145, 0, 40.8), `Grip_Stern` (-145, 0, 40.8); `Tag` (145, 9, 40.8) at the bow toggle's
+  end, turned so the tag hangs clear of the stem. Three convex UCX hulls (thirds). Damaged: a 40 cm crumple in the
+  UE +Y side, the stripe bitten out there, the bow kinked 10 degrees past X 115 (the bow toggle moves about 5 cm off
+  `Grip_Bow`).
+- **Tag** `SM_Decal_OversizeTag` (1,304 tris): pivot = the cord loop's top; the 32 x 18 card hangs 6 to 24 cm below
+  it in the XZ plane, running +X from the eyelet; both faces printed. Text at curve resolution 2 except GOPHER
+  SPACELINES (1). No collision.
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

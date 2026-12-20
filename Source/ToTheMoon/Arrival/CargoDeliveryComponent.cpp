@@ -2,6 +2,7 @@
 
 #include "Arrival/CargoDeliveryComponent.h"
 #include "Passengers/ShoreLeaveComponent.h"
+#include "Passengers/PassengerManifestComponent.h"
 #include "Arrival/DeliveryZone.h"
 #include "Cargo/CargoCrateBridge.h"
 #include "Cargo/CargoCrateType.h"
@@ -573,6 +574,14 @@ void UCargoDeliveryComponent::FreezeReceipt(const FString& How)
 	Receipt.SlotSecondsLeftAtFreeze = Receipt.bSlotTimed ? static_cast<float>(SlotSeconds - (GetNow() - UnloadStartServerTime)) : 0.0f;
 
 	UE_LOG(LogArrival, Log, TEXT("Receipt frozen (%s): %s; undelivered fees %d."), *How, *BuildReceiptLine(this), TotalFees);
+
+	// Stage 14c: a passenger travelling with a crate learns its fate now ("Splendid!" or Furious). Before the change
+	// broadcast: a skipped unload (FreezeSkippedUnload, a jump straight to Payout) builds the payout summary from that
+	// broadcast, and it must already carry his mood and results note. A skipped unload's crate is Undelivered: Furious.
+	if (UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
+	{
+		Passengers->SettleFreightAtReceipt(Receipt);
+	}
 	MarkReceiptChanged();
 }
 

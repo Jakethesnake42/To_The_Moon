@@ -5,6 +5,7 @@ state(tag, ids): for each manifest item (crates C-, bags L-) on the server and t
   An item missing on a machine is listed as MISSING.
 sleepwatch(ids, secs, tag): every 0.1 s for secs, logs when each item first sleeps on each machine and the largest gap.
 """
+import math
 import time
 import unreal
 import cargo_driver as d
@@ -361,3 +362,71 @@ def look_post(who='server', dist=260.0, side=0.0):
     p = l + f * dist + r * side
     d.teleport(who, p.x, p.y, 0.0)
     d.look_at(who, (l.x, l.y, l.z + 140.0), True)
+
+
+def label(tag='', cid='C-03'):
+    """Stage 14c: the freight label on crate cid on both machines: every StaticMeshComponent whose mesh is
+    SM_Decal_FreightLabel, its visibility, world location and the crate's location."""
+    for who in ('server', 'client'):
+        a = _items(who).get(cid)
+        if not a:
+            log('LABEL %s %s %s: no crate' % (tag, who, cid)); continue
+        comps = [c for c in a.get_components_by_class(unreal.StaticMeshComponent) if c.static_mesh and 'FreightLabel' in c.static_mesh.get_name()]
+        log('LABEL %s %s %s at %s: %d label comp(s) %s' % (tag, who, cid, _f(a.get_actor_location()), len(comps),
+            ' '.join('%s vis=%s at %s scale %s' % (c.get_name(), c.is_visible(), _f(c.get_world_location()), _f(c.get_world_scale())) for c in comps)))
+
+
+_sl = {}
+_slh = [None]
+
+
+def slidewatch(cid='C-03', secs=8.0, tag='SL'):
+    """Stage 14c: crate cid on the server, sampled every 0.5 s like the passenger's slide check; logs every 0.5 s flat
+    move of 10 cm or more and the largest one."""
+    a = _items('server').get(cid)
+    _sl.clear()
+    _sl.update(dict(cid=cid, until=time.time() + secs, tag=tag, next=time.time() + 0.5, last=a.get_actor_location() if a else None, best=0.0))
+    if _slh[0] is None:
+        _slh[0] = unreal.register_slate_post_tick_callback(_sl_tick)
+    log('SLIDEWATCH %s %s %.1fs from %s' % (tag, cid, secs, _f(_sl['last']) if a else None))
+
+
+def _sl_tick(dt):
+    if not _sl:
+        return
+    now = time.time()
+    if now < _sl['next']:
+        return
+    _sl['next'] = now + 0.5
+    try:
+        a = _items('server').get(_sl['cid'])
+        p = a.get_actor_location()
+        m = math.hypot(p.x - _sl['last'].x, p.y - _sl['last'].y)
+        _sl['last'] = p
+        _sl['best'] = max(_sl['best'], m)
+        if m >= 10.0:
+            log('SLIDEWATCH %s %s moved %.0f cm to %s' % (_sl['tag'], _sl['cid'], m, _f(p)))
+    except Exception as e:
+        log('SL error %s' % e)
+    if now >= _sl['until']:
+        log('SLIDEWATCH %s %s done: largest 0.5 s move %.0f cm' % (_sl['tag'], _sl['cid'], _sl['best']))
+        _sl.clear()
+
+
+def shove(cid='C-03', vx=-300.0, vy=0.0):
+    """Stage 14c: give the server copy of crate cid a flat velocity (cm/s), as a stand-in slide."""
+    a = _items('server').get(cid)
+    m = a.get_editor_property('RootComponent')
+    m.wake_all_rigid_bodies()
+    m.set_physics_linear_velocity(unreal.Vector(vx, vy, 0.0))
+    log('SHOVE %s from %s at (%.0f, %.0f) cm/s' % (cid, _f(a.get_actor_location()), vx, vy))
+
+
+def face_crate(who='server', cid='C-03', dist=110.0):
+    """Stage 14c: stand `who` dist cm aft of crate cid (toward the nose, -Y side) facing it, aimed at its top."""
+    a = _items('server').get(cid)
+    l = a.get_actor_location()
+    d._lookers.clear()
+    d.teleport(who, l.x, l.y - dist, 90.0)
+    d.look_at(who, (l.x, l.y, l.z + 10.0), True)
+    log('FACE_CRATE %s at %s' % (who, _f(l)))

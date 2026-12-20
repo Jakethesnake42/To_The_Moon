@@ -721,6 +721,7 @@ void UPayoutComponent::BuildSummary()
 			Line.Fare = (Entry.bAboardAtLiftoff && !bFaresRefunded && !Entry.bFetchedByTug && !Entry.bTowedFromSpace && !Entry.bJettisoned)
 				? FMath::RoundToInt(BaseFare * Line.MoodMultiplier) : 0;
 			Line.bVerified = Entry.bVerified;
+			Line.FreightNote = Entry.FreightNote;
 			Summary.PassengerFares += Line.Fare;
 			Summary.PassengersLeftBehind += Entry.bLeftBehind ? 1 : 0;
 			BestPay += FMath::RoundToInt(BaseFare * PaxTuning.FareMultiplierFine);

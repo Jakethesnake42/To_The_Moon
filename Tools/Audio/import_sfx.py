@@ -62,6 +62,10 @@ SETTINGS = {
     'ExpressJingle': (None, 0.7, False),
     'WalkUpFare': ('M', 0.7, False),
     'PocketPat': ('S', 0.4, False),
+    # Mixed runs 14d oversize luggage dent sounds (Docs/Art/Brief_Stage14d_Oversize.md section 3)
+    'OversizeTubaParp': ('M', 0.8, False),
+    'OversizeClockBong': ('M', 0.8, False),
+    'OversizeCanoeThunk': ('M', 0.8, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large'}
 

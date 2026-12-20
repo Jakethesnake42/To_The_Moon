@@ -19,8 +19,14 @@
 #include "EVA/OutsideStateComponent.h"
 #include "Cargo/CargoItemComponent.h"
 #include "Cargo/CargoCrateType.h"
+#include "Cargo/CargoManifestComponent.h"
+#include "Cargo/HoldVolume.h"
+#include "Arrival/CargoDeliveryComponent.h"
+#include "Arrival/DeliveryZone.h"
+#include "Components/BoxComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Physics/ShipInteriorVolume.h"
+#include "Physics/CargoCrate.h"
 #include "Physics/GrabberComponent.h"
 #include "Physics/GrabbableComponent.h"
 #include "Physics/PassengerPhysics.h"
@@ -107,6 +113,20 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxAttractionArriveCm = 50.0f;
 	constexpr float PaxAttractionEndedCm = 160.0f;
 	constexpr float PaxAttractionDriftCm = 140.0f;
+
+	/** Stage 14c slide check (physics-netcode): a jump this far in one sample is a teleport, not a slide (cm); the check
+	 *  stays quiet this long after the ship's shake or draft ends (s). */
+	constexpr float PaxFreightTeleportCm = 300.0f;
+	constexpr double PaxFreightQuietAfterShakeSeconds = 1.0;
+
+	/** Stage 14c (Should): he waits this far outside the DELIVERIES pad's side edge (cm). */
+	constexpr float PaxFreightPadClearCm = 80.0f;
+
+	/** Stage 14c (Should): signed for, he stays by the pad this long (his verdict line shows), then the lounge (s). */
+	constexpr double PaxFreightVerdictSeconds = 3.0;
+
+	/** Stage 14c: a once-per-flight roll that hit while the want could not open retries this often (s). */
+	constexpr double PaxFreightRollRetrySeconds = 2.0;
 
 	/** Stage 13: a shut door is looked for this often on a shore walk (s). */
 	constexpr double PaxDoorCheckSeconds = 0.3;
@@ -534,6 +554,15 @@ void APassengerCharacter::BeginPlay()
 	bShownComplaining = NetState.bComplaining;
 	// A late joiner's first copy of the speech line is old news: not shown, no sound
 	ShownSpeechCount = NetState.Speech.Count;
+
+	// Stage 14c: the CheckCrate want's icon, when the Blueprint's map has none (soft, like the stage 13 defaults below)
+	if (!WantIconTextures.FindRef(EPassengerWant::CheckCrate))
+	{
+		if (UTexture2D* CrateIcon = TTMEva::LoadEvaIcon(TEXT("T_Want_CheckCrate")))
+		{
+			WantIconTextures.Add(EPassengerWant::CheckCrate, CrateIcon);
+		}
+	}
 
 	// Stage 13 defaults (soft: skipped until the assets exist; /Game/Audio and the icon folder are cooked)
 	if (!KnockSound)
@@ -1306,7 +1335,8 @@ void APassengerCharacter::UpdateMoodDisplay()
 		else if (bShow && Want != EPassengerWant::None && !WantMaterial)
 		{
 			const TCHAR* WantLabel = Want == EPassengerWant::Drink ? TEXT("WANTS A DRINK")
-				: (Want == EPassengerWant::Calm ? TEXT("NEEDS CALMING") : TEXT("WANTS TO STRETCH"));
+				: Want == EPassengerWant::Calm ? TEXT("NEEDS CALMING")
+				: Want == EPassengerWant::CheckCrate ? TEXT("WORRIED ABOUT HIS CRATE") : TEXT("WANTS TO STRETCH");
 			Text = Text.IsEmpty() ? FString(WantLabel) : FString::Printf(TEXT("%s<br>%s"), WantLabel, *Text);
 		}
 		// Stage 8: the tick's stand-in until T_Pax_Verified is imported
@@ -1699,6 +1729,16 @@ void APassengerCharacter::InitPassenger(const FPassengerRosterEntry& InRoster, c
 	NetState.AssignedSeat = InRoster.AssignedSeat;
 	NetState.Tint = InRoster.Tint;
 	NetState.HatIndex = InRoster.HatIndex;
+	// Stage 14c: the crate they travel with (a fresh flight: no roll yet, no cooldown)
+	NetState.FreightId = InRoster.FreightId;
+	NetState.bFretting = false;
+	bFreightRolled = false;
+	bFreightRollHitPending = false;
+	FreightRollTime = -1.0;
+	bFreightSampleValid = false;
+	bCheckCrateServedPaid = false;
+	bWaitingAtFreightPad = false;
+	CheckCrateClosedTime = -1000.0;
 
 	// The look: the roster's own, else the brief's fixed look for this id (P-01..P-06)
 	TSoftObjectPtr<UMaterialInterface> DefaultMaterial;
@@ -1896,6 +1936,12 @@ bool APassengerCharacter::SitIn(APassengerSeat* Seat)
 	{
 		DetachFromSeatOrCarrier();
 	}
+	// Stage 14c: back in a seat (his own, any free one, or put there): the trip to the crate is over
+	if (NetState.bFretting)
+	{
+		EndFretTrip(TEXT("sat down"));
+		NetState.bFretting = false;
+	}
 
 	Seat->SetOccupant(this);
 	NetState.Seat = Seat;
@@ -2024,6 +2070,12 @@ void APassengerCharacter::StartFollow(APawn* Leader)
 		StandUp(false);
 	}
 	LeaveCockpit();
+	// Stage 14c: led away from his crate (or on the way to it): the trip and the want are over
+	if (NetState.bFretting)
+	{
+		EndFretTrip(TEXT("led by the crew"));
+		NetState.bFretting = false;
+	}
 
 	NetState.LedBy = Leader;
 	NetState.bComplaining = false;
@@ -2081,6 +2133,12 @@ void APassengerCharacter::StartCarry(APawn* Carrier)
 	}
 	AddMood(Tuning.MoodCarried, TEXT("picked up and carried"));
 	LeaveCockpit();
+	// Stage 14c: carried away from his crate: the trip and the want are over
+	if (NetState.bFretting)
+	{
+		EndFretTrip(TEXT("carried by the crew"));
+		NetState.bFretting = false;
+	}
 	DetachFromSeatOrCarrier();
 
 	NetState.LedBy = nullptr;
@@ -2412,8 +2470,9 @@ void APassengerCharacter::Think()
 		break;
 
 	case EPassengerGoal::ToSeat:
-		// Stage 13: on the way back from shore leave a shut door or a busy doorway stops them first
-		if (!IsShoreLeaveRunning() || !ThinkShoreDoors(Now))
+		// Stage 13: on the way back from shore leave a shut door or a busy doorway stops them first (stage 14c: and on the
+		// way back from the crate)
+		if (!(IsShoreLeaveRunning() || NetState.bFretting) || !ThinkShoreDoors(Now))
 		{
 			ThinkToSeat(Now);
 		}
@@ -2469,6 +2528,14 @@ void APassengerCharacter::Think()
 		}
 		break;
 
+	case EPassengerGoal::ToCrate:
+		ThinkToCrate(Now);
+		break;
+
+	case EPassengerGoal::AtCrate:
+		ThinkAtCrate(Now);
+		break;
+
 	case EPassengerGoal::Stretching:
 		if (Now >= GoalUntil)
 		{
@@ -2506,6 +2573,7 @@ bool APassengerCharacter::IsIdleStanding() const
 	case EPassengerGoal::AtAttraction:
 	case EPassengerGoal::WaitAtDoor:
 	case EPassengerGoal::Sulk:
+	case EPassengerGoal::AtCrate:
 		return true;
 	case EPassengerGoal::ToSeat:
 		// Waiting by their taken seat ("That's my seat!")
@@ -2733,7 +2801,7 @@ void APassengerCharacter::ThinkStuck(double Now)
 	const bool bWantsToMove = NetState.Reaction == EPassengerReaction::None && !NetState.Seat && !NetState.CarriedBy
 		&& Now >= DoorYieldUntil
 		&& (Goal == EPassengerGoal::ToDawdle || Goal == EPassengerGoal::ToCockpit || (Goal == EPassengerGoal::ToSeat && !NetState.bComplaining)
-			|| Goal == EPassengerGoal::ToAttraction || (Goal == EPassengerGoal::WaitAtDoor && !bAtDoorWaitSpot)
+			|| Goal == EPassengerGoal::ToAttraction || Goal == EPassengerGoal::ToCrate || (Goal == EPassengerGoal::WaitAtDoor && !bAtDoorWaitSpot)
 			|| bFollowWalking);
 	if (!bWantsToMove)
 	{
@@ -3296,7 +3364,8 @@ void APassengerCharacter::SetWant(EPassengerWant NewWant, const TCHAR* Why)
 	}
 
 	UE_LOG(LogPassengers, Log, TEXT("%s wants %s (%s)."), *NetState.DisplayName,
-		NewWant == EPassengerWant::Drink ? TEXT("a drink") : (NewWant == EPassengerWant::Calm ? TEXT("calming") : TEXT("to stretch")), Why);
+		NewWant == EPassengerWant::Drink ? TEXT("a drink") : NewWant == EPassengerWant::Calm ? TEXT("calming")
+		: NewWant == EPassengerWant::CheckCrate ? TEXT("to know his crate is all right") : TEXT("to stretch"), Why);
 	switch (NewWant)
 	{
 	case EPassengerWant::Drink:		Say(TEXT("Could I trouble you for a Gibby Fizz?")); break;
@@ -3385,6 +3454,22 @@ void APassengerCharacter::TickMood(double Now, float DeltaSeconds, bool bSignLit
 	// Stage 11: outside the ship the sign rules and wants wait (the ejection already cost them)
 	if (IsOutsideShip())
 	{
+		// Stage 14c: blown out (or put out) mid-trip: the trip and the crate want are over; the goal is the outside
+		// state's (no walk back from out there)
+		if (NetState.bFretting || NetState.Want == EPassengerWant::CheckCrate)
+		{
+			if (NetState.Want == EPassengerWant::CheckCrate)
+			{
+				SetWant(EPassengerWant::None, TEXT("outside the ship"));
+				CheckCrateClosedTime = Now;
+			}
+			NetState.bFretting = false;
+			FreightIgnoredSeconds = 0.0f;
+			FreightWorrySeconds = 0.0f;
+			FreightWorryTaken = 0.0f;
+			UE_LOG(LogPassengers, Log, TEXT("%s: outside the ship; the trip to his crate is over."), *NetState.DisplayName);
+			CommitNetState();
+		}
 		return;
 	}
 
@@ -3425,10 +3510,18 @@ void APassengerCharacter::TickMood(double Now, float DeltaSeconds, bool bSignLit
 	const EMissionPhase Phase = TTMPassengerCharLocal::PaxCurrentPhase(this);
 	const bool bSignPhase = static_cast<uint8>(Phase) >= static_cast<uint8>(EMissionPhase::TicketCheck)
 		&& static_cast<uint8>(Phase) <= static_cast<uint8>(EMissionPhase::Arrival);
+	// Stage 14c: on the way to his crate, by it, or knocking on the inner door to get to it, too
+	const bool bFretGoal = Goal == EPassengerGoal::ToCrate || Goal == EPassengerGoal::AtCrate
+		|| (Goal == EPassengerGoal::WaitAtDoor && GoalBeforeDoor == EPassengerGoal::ToCrate);
 	if (bSignLit && bInFlight && bSignPhase && !NetState.Seat && !NetState.LedBy && !NetState.CarriedBy
-		&& NetState.Reaction == EPassengerReaction::None && (Goal == EPassengerGoal::StandStill || Goal == EPassengerGoal::Stretching))
+		&& NetState.Reaction == EPassengerReaction::None && (Goal == EPassengerGoal::StandStill || Goal == EPassengerGoal::Stretching || bFretGoal))
 	{
 		UE_LOG(LogPassengers, Log, TEXT("%s: the seat belt sign is on; back to seat %s."), *NetState.DisplayName, *NetState.AssignedSeat.ToString());
+		if (NetState.bFretting)
+		{
+			// The sign is one way to get him back: the want closes; he keeps the door rules on the walk back
+			EndFretTrip(TEXT("the seat belt sign"));
+		}
 		NetState.bStretching = false;
 		NetState.bComplaining = false;
 		Goal = EPassengerGoal::ToSeat;
@@ -3438,6 +3531,7 @@ void APassengerCharacter::TickMood(double Now, float DeltaSeconds, bool bSignLit
 		CommitNetState();
 	}
 
+	TickFreight(Now, DeltaSeconds, bSignLit, bInFlight, bCruise);
 	TickWants(Now, bSignLit, bInFlight, bCruise);
 	TickFurious(Now, bSignLit, bInFlight);
 }
@@ -3452,10 +3546,24 @@ void APassengerCharacter::TickWants(double Now, bool bSignLit, bool bInFlight, b
 		{
 			SetWant(EPassengerWant::None, TEXT("docked"));
 		}
+		if (NetState.bFretting)
+		{
+			NetState.bFretting = false;
+			CommitNetState();
+		}
 		NextWantRollTime = -1.0;
 		return;
 	}
 
+	if (NetState.Want == EPassengerWant::CheckCrate)
+	{
+		// Stage 14c: TickFreight runs the crate want (no generic ignore); only the call button's ding is shared
+		if (CallLampSince >= 0.0 && Now >= NextNeighbourPenaltyTime)
+		{
+			DingCallButtonNeighbours(Now);
+		}
+		return;
+	}
 	if (NetState.Want != EPassengerWant::None)
 	{
 		if (NetState.Want == EPassengerWant::Stretch && (bSignLit || !IsBelted()))
@@ -3473,19 +3581,7 @@ void APassengerCharacter::TickWants(double Now, bool bSignLit, bool bInFlight, b
 		}
 		else if (CallLampSince >= 0.0 && Now >= NextNeighbourPenaltyTime)
 		{
-			// The ding-ding-ding: everyone seated near the lamp is annoyed
-			NextNeighbourPenaltyTime = Now + FMath::Max(1.0f, Tuning.CallButtonNeighbourSeconds);
-			const APassengerSeat* LampSeat = CallLampSeat.Get();
-			const FVector LampLocation = LampSeat ? LampSeat->GetSitTransform().GetLocation() : GetActorLocation();
-			for (TActorIterator<APassengerCharacter> It(GetWorld()); It; ++It)
-			{
-				APassengerCharacter* Other = *It;
-				if (Other != this && Other->GetNetState().Seat && !Other->GetNetState().bRemoved
-					&& FVector::Dist2D(Other->GetActorLocation(), LampLocation) <= Tuning.CallButtonNeighbourRadiusCm)
-				{
-					Other->AddMood(Tuning.MoodCallButtonNeighbour, TEXT("the call button next to them"));
-				}
-			}
+			DingCallButtonNeighbours(Now);
 		}
 		return;
 	}
@@ -3517,6 +3613,23 @@ void APassengerCharacter::TickWants(double Now, bool bSignLit, bool bInFlight, b
 	}
 	const bool bStretch = IsBelted() && FMath::FRand() < Tuning.StretchShare;
 	SetWant(bStretch ? EPassengerWant::Stretch : EPassengerWant::Drink, TEXT("rolled in Cruise"));
+}
+
+void APassengerCharacter::DingCallButtonNeighbours(double Now)
+{
+	// The ding-ding-ding: everyone seated near the lamp is annoyed
+	NextNeighbourPenaltyTime = Now + FMath::Max(1.0f, Tuning.CallButtonNeighbourSeconds);
+	const APassengerSeat* LampSeat = CallLampSeat.Get();
+	const FVector LampLocation = LampSeat ? LampSeat->GetSitTransform().GetLocation() : GetActorLocation();
+	for (TActorIterator<APassengerCharacter> It(GetWorld()); It; ++It)
+	{
+		APassengerCharacter* Other = *It;
+		if (Other != this && Other->GetNetState().Seat && !Other->GetNetState().bRemoved
+			&& FVector::Dist2D(Other->GetActorLocation(), LampLocation) <= Tuning.CallButtonNeighbourRadiusCm)
+		{
+			Other->AddMood(Tuning.MoodCallButtonNeighbour, TEXT("the call button next to them"));
+		}
+	}
 }
 
 void APassengerCharacter::TickFurious(double Now, bool bSignLit, bool bInFlight)
@@ -3620,6 +3733,573 @@ void APassengerCharacter::DebugMakeFurious()
 {
 	NextFuriousMarchTime = 0.0;
 	SetMood(FMath::Max(0.0f, FMath::Min(Mood, Tuning.BandMinUpset - 5.0f)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Stage 14c: the passenger with freight (server unless marked; Docs/MixedRuns_Plan.md, "The passenger with freight")
+
+namespace TTMPaxFreightLocal
+{
+	/** Stand spots tried around the crate: these radii (cm), this many angles each, nearest to him first. */
+	constexpr float FreightSpotRadii[] = { 90.0f, 120.0f };
+	constexpr int32 FreightSpotAngles = 12;
+
+	/** A walk to the crate stuck this many times (re-paths): he gives up ("I can't get near it!"). */
+	constexpr int32 FreightGiveUpRepaths = 3;
+
+	/** Inside the hold: any hold volume that is not the luggage rack (true if the level has none: nothing to test). */
+	bool FreightIsInHold(const UWorld* World, const FVector& Point)
+	{
+		bool bAnyHold = false;
+		for (TActorIterator<AHoldVolume> It(World); It; ++It)
+		{
+			if (It->IsLuggageRack())
+			{
+				continue;
+			}
+			bAnyHold = true;
+			if (It->ContainsPoint(Point))
+			{
+				return true;
+			}
+		}
+		return !bAnyHold;
+	}
+
+	/** No wall (world static) between From and the crate's middle. */
+	bool FreightHasClearLine(const UWorld* World, const FVector& From, const AActor* Crate, const AActor* Self)
+	{
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PaxFreightLine), false, Self);
+		Params.AddIgnoredActor(Crate);
+		FHitResult Hit;
+		const FVector To = Crate->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f);
+		return !World->LineTraceSingleByObjectType(Hit, From, To, FCollisionObjectQueryParams(ECC_WorldStatic), Params);
+	}
+}
+
+AActor* APassengerCharacter::FindFreightCrate() const
+{
+	if (NetState.FreightId.IsNone())
+	{
+		return nullptr;
+	}
+	const UCargoManifestComponent* Cargo = UCargoManifestComponent::Get(this);
+	const FCargoManifestEntry* Entry = Cargo ? Cargo->FindEntry(NetState.FreightId) : nullptr;
+	if (!Entry || !Entry->Crate || Entry->bForfeited || Entry->bLost || Entry->bRemoved || Entry->bDelivered
+		|| UCargoManifestComponent::IsLuggageEntry(*Entry))
+	{
+		return nullptr;
+	}
+	return Entry->Crate;
+}
+
+void APassengerCharacter::SetFreightId(FName InFreightId)
+{
+	if (!HasAuthority() || NetState.FreightId == InFreightId)
+	{
+		return;
+	}
+	if (NetState.bFretting || NetState.Want == EPassengerWant::CheckCrate)
+	{
+		EndFretTrip(TEXT("the freight link changed"));
+	}
+	NetState.FreightId = InFreightId;
+	bFreightSampleValid = false;
+	UE_LOG(LogPassengers, Log, TEXT("%s now travels with %s."), *NetState.DisplayName,
+		InFreightId.IsNone() ? TEXT("no freight") : *InFreightId.ToString());
+	CommitNetState();
+}
+
+bool APassengerCharacter::OpenCheckCrateWant(const TCHAR* Why, bool bIgnoreCooldown, const TCHAR* Line)
+{
+	if (!HasAuthority() || NetState.bRemoved || NetState.bStowaway || NetState.Status == EPassengerStatus::LeftBehind
+		|| NetState.FreightId.IsNone())
+	{
+		return false;
+	}
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	const UPassengerManifestComponent* Manifest = UPassengerManifestComponent::Get(this);
+	const bool bLiftedOff = Manifest && Manifest->GetManifest().bLiftedOff;
+	const TCHAR* Refusal = nullptr;
+	if (!bLiftedOff || !TTMPassengerCharLocal::PaxIsInFlightPhase(TTMPassengerCharLocal::PaxCurrentPhase(this)))
+	{
+		Refusal = TEXT("not in flight");
+	}
+	else if (!FindFreightCrate())
+	{
+		Refusal = TEXT("his crate is not aboard");
+	}
+	else if (NetState.Want == EPassengerWant::CheckCrate || NetState.bFretting)
+	{
+		Refusal = TEXT("already worried about it");
+	}
+	else if (NetState.Want == EPassengerWant::Calm)
+	{
+		Refusal = TEXT("a Calm want comes first");
+	}
+	else if (NetState.MoodBand == EPassengerMoodBand::Furious)
+	{
+		Refusal = TEXT("Furious: wants the captain, not the crate");
+	}
+	else if (NetState.CarriedBy || NetState.LedBy || IsOutsideShip())
+	{
+		Refusal = TEXT("carried, led or outside");
+	}
+	else if (!bIgnoreCooldown && Now - CheckCrateClosedTime < Tuning.FreightCooldownSeconds)
+	{
+		Refusal = TEXT("cooldown");
+	}
+	if (Refusal)
+	{
+		// The triggers and the roll's retries refuse often (cooldown, already open, a Calm want): quiet; PaxFret says why
+		if (FCString::Strcmp(Why, TEXT("debug")) == 0)
+		{
+			UE_LOG(LogPassengers, Log, TEXT("%s: no CheckCrate want (%s; %s)."), *NetState.DisplayName, Why, Refusal);
+		}
+		else
+		{
+			UE_LOG(LogPassengers, Verbose, TEXT("%s: no CheckCrate want (%s; %s)."), *NetState.DisplayName, Why, Refusal);
+		}
+		return false;
+	}
+
+	// Replaces an open Drink or Stretch want with no penalty
+	SetWant(EPassengerWant::CheckCrate, Why);
+	FreightIgnoredSeconds = 0.0f;
+	if (Line)
+	{
+		Say(Line);
+	}
+	return true;
+}
+
+void APassengerCharacter::TickFreight(double Now, float DeltaSeconds, bool bSignLit, bool bInFlight, bool bCruise)
+{
+	if (NetState.bStowaway || NetState.FreightId.IsNone())
+	{
+		return;
+	}
+
+	AActor* Crate = bInFlight ? FindFreightCrate() : nullptr;
+	if (!Crate)
+	{
+		// Docked, or the crate is gone (lost overboard, jettisoned): nothing to fret about; a trip turns back
+		if (NetState.bFretting || NetState.Want == EPassengerWant::CheckCrate)
+		{
+			EndFretTrip(bInFlight ? TEXT("his crate is gone") : TEXT("docked"));
+		}
+		bFreightSampleValid = false;
+		return;
+	}
+
+	// Trigger 2: his crate, not strapped, moved FreightSlideCm or more (flat) from its rest anchor in one check (every
+	// FreightSlideCheckSeconds). physics-netcode's rules: the anchor follows the crate whenever a check finds it under
+	// FreightSlideCm away; it re-anchors without triggering during the launch shake, the docking brake or a draft (and
+	// 1 s after), when it is strapped or unstrapped, while it is held, after a reset, and on a teleport-sized jump. Banks
+	// count: a hard bank sliding a loose crate is what should worry him.
+	if (Now >= NextFreightSampleTime)
+	{
+		using namespace TTMPassengerCharLocal;
+		NextFreightSampleTime = Now + FMath::Max(0.1f, Tuning.FreightSlideCheckSeconds);
+		const ACargoCrate* Body = Cast<ACargoCrate>(Crate);
+		const bool bSecured = Body ? Body->IsSecured() : TTMShipMotionBridge::IsPropSecured(Crate);
+		const bool bHeld = Body && Body->IsHeld();
+		const uint8 Resets = Body ? Body->GetResetCount() : 0;
+		const AShipInteriorVolume* Interior = AShipInteriorVolume::Get(this);
+		if (Interior && (Interior->IsShaking() || Interior->IsDrafting()))
+		{
+			FreightQuietUntil = Now + PaxFreightQuietAfterShakeSeconds;
+		}
+		const FVector Sample = Crate->GetActorLocation();
+		const float Moved = bFreightSampleValid ? FVector::Dist2D(Sample, LastFreightSample) : 0.0f;
+		const bool bReanchorOnly = !bFreightSampleValid || Now < FreightQuietUntil || bSecured || bSecured != bFreightWasSecured || bHeld
+			|| Resets != FreightResetCount || Moved > PaxFreightTeleportCm;
+		LastFreightSample = Sample;
+		bFreightSampleValid = true;
+		bFreightWasSecured = bSecured;
+		FreightResetCount = Resets;
+		if (!bReanchorOnly && Moved >= Tuning.FreightSlideCm
+			&& OpenCheckCrateWant(TEXT("his loose crate slid"), false, TEXT("Was that my crate?!")))
+		{
+			// Logged only when it opens the want (a bank slides it every check while the want is already open)
+			UE_LOG(LogPassengers, Log, TEXT("%s: his loose crate %s slid %.0f cm in one check."), *NetState.DisplayName, *NetState.FreightId.ToString(), Moved);
+		}
+	}
+
+	// Trigger 3: once per flight, at a random time in Cruise with the sign off, strapped or not (waits while Furious)
+	if (bCruise && !bFreightRolled)
+	{
+		if (FreightRollTime < 0.0)
+		{
+			const float RollMin = FMath::Max(0.0f, Tuning.FreightRollMinSeconds);
+			FreightRollTime = Now + FMath::FRandRange(RollMin, FMath::Max(RollMin, Tuning.FreightRollMaxSeconds));
+		}
+		else if (Now >= FreightRollTime && !bSignLit && NetState.MoodBand != EPassengerMoodBand::Furious)
+		{
+			// Rolled once; a hit the want refused (a Calm want open) tries again every PaxFreightRollRetrySeconds until it opens
+			bool bHit = bFreightRollHitPending;
+			if (!bHit)
+			{
+				bHit = FMath::FRand() < Tuning.FreightCheckRollChance;
+				UE_LOG(LogPassengers, Log, TEXT("%s: the once-per-flight crate roll %s."), *NetState.DisplayName, bHit ? TEXT("hits") : TEXT("misses"));
+			}
+			const bool bOpened = bHit && (NetState.Want == EPassengerWant::CheckCrate
+				|| OpenCheckCrateWant(TEXT("the once-per-flight roll"), true, TEXT("Is my crate all right back there?")));
+			if (bHit && !bOpened && !bFreightRollHitPending)
+			{
+				UE_LOG(LogPassengers, Log, TEXT("%s: the roll's CheckCrate want can't open yet (want %s%s); it tries again every %.0f s."),
+					*NetState.DisplayName, *UPassengerManifestComponent::GetWantName(NetState.Want),
+					NetState.bFretting ? TEXT(", on a trip to his crate") : TEXT(""), TTMPassengerCharLocal::PaxFreightRollRetrySeconds);
+			}
+			bFreightRollHitPending = bHit && !bOpened;
+			bFreightRolled = !bFreightRollHitPending;
+			if (bFreightRollHitPending)
+			{
+				FreightRollTime = Now + TTMPassengerCharLocal::PaxFreightRollRetrySeconds;
+			}
+		}
+	}
+
+	if (NetState.Want == EPassengerWant::CheckCrate && !NetState.bFretting)
+	{
+		if (bSignLit)
+		{
+			// The count pauses under the lit sign; seated, he presses the call button instead (the Stretch want's lamp)
+			if (NetState.Seat && CallLampSince < 0.0)
+			{
+				SetCallLamp(true);
+			}
+		}
+		else if (!NetState.CarriedBy && !NetState.LedBy && NetState.Reaction == EPassengerReaction::None
+			&& Goal != EPassengerGoal::ToCockpit && Goal != EPassengerGoal::BlockCockpit)
+		{
+			FreightIgnoredSeconds += DeltaSeconds;
+			if (FreightIgnoredSeconds >= Tuning.FreightIgnoreSeconds)
+			{
+				StartFretWalk(TEXT("ignored"));
+			}
+		}
+	}
+
+	if (!NetState.bFretting)
+	{
+		return;
+	}
+
+	// A trip interrupted (a tumble, a nudge, a let-go): back on the way, or back to the seat once the want is closed
+	if (!NetState.Seat && !NetState.LedBy && !NetState.CarriedBy && NetState.Reaction == EPassengerReaction::None
+		&& Goal == EPassengerGoal::StandStill)
+	{
+		Goal = (NetState.Want == EPassengerWant::CheckCrate && !bSignLit) ? EPassengerGoal::ToCrate : EPassengerGoal::ToSeat;
+		NextRepathTime = 0.0;
+		ProgressAnchorTime = -1.0;
+		StuckRepaths = 0;
+		CommitNetState();
+	}
+
+	// The worry tick: by his crate, FreightWorryDelta every FreightWorryTickSeconds, at most FreightWorryCapPerTrip a trip
+	if (Goal == EPassengerGoal::AtCrate && FreightWorryTaken > Tuning.FreightWorryCapPerTrip)
+	{
+		const float TickSeconds = FMath::Max(0.5f, Tuning.FreightWorryTickSeconds);
+		FreightWorrySeconds += DeltaSeconds;
+		if (FreightWorrySeconds >= TickSeconds)
+		{
+			FreightWorrySeconds -= TickSeconds;
+			const float Worry = FMath::Max(Tuning.FreightWorryDelta, Tuning.FreightWorryCapPerTrip - FreightWorryTaken);
+			FreightWorryTaken += Worry;
+			AddMood(Worry, TEXT("fretting by his crate"));
+		}
+	}
+}
+
+void APassengerCharacter::StartFretWalk(const TCHAR* Why)
+{
+	if (NetState.bFretting || NetState.bRemoved || NetState.CarriedBy || NetState.LedBy)
+	{
+		return;
+	}
+	SetCallLamp(false);
+	if (NetState.Seat)
+	{
+		// He unbuckles himself
+		StandUp(false);
+	}
+	if (APassengerAIController* AI = GetPassengerController())
+	{
+		AI->StopWalking();
+	}
+	NetState.bFretting = true;
+	NetState.bStretching = false;
+	NetState.bComplaining = false;
+	Goal = EPassengerGoal::ToCrate;
+	NextRepathTime = 0.0;
+	NextDoorCheckTime = 0.0;
+	ProgressAnchorTime = -1.0;
+	StuckRepaths = 0;
+	FreightWorrySeconds = 0.0f;
+	FreightWorryTaken = 0.0f;
+	SetWalkSpeed(Tuning.WalkSpeedCmS);
+	UE_LOG(LogPassengers, Log, TEXT("%s walks aft to check on %s (%s)."), *NetState.DisplayName, *NetState.FreightId.ToString(), Why);
+	CommitNetState();
+}
+
+void APassengerCharacter::EndFretTrip(const TCHAR* Why)
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (NetState.Want == EPassengerWant::CheckCrate)
+	{
+		SetWant(EPassengerWant::None, Why);
+		CheckCrateClosedTime = Now;
+	}
+	FreightIgnoredSeconds = 0.0f;
+	FreightWorrySeconds = 0.0f;
+	if (!NetState.bFretting)
+	{
+		return;
+	}
+	UE_LOG(LogPassengers, Log, TEXT("%s: the trip to his crate is over (%s; worry %.0f)."), *NetState.DisplayName, Why, FreightWorryTaken);
+	FreightWorryTaken = 0.0f;
+
+	// On his feet (walking there, by it, knocking to get to it, or stood up after a tumble): he walks back to his seat,
+	// still on the trip so the door rules apply on the way (SitIn ends it). Seated, led or carried: it ends here.
+	if (!NetState.Seat && !NetState.LedBy && !NetState.CarriedBy)
+	{
+		const bool bHeadingBack = Goal == EPassengerGoal::ToSeat || (Goal == EPassengerGoal::WaitAtDoor && GoalBeforeDoor == EPassengerGoal::ToSeat);
+		if (!bHeadingBack)
+		{
+			if (APassengerAIController* AI = GetPassengerController())
+			{
+				AI->StopWalking();
+			}
+			Goal = EPassengerGoal::ToSeat;
+			NextRepathTime = 0.0;
+			NextDoorCheckTime = 0.0;
+			ProgressAnchorTime = -1.0;
+			StuckRepaths = 0;
+			SeatStraightSteps = 0;
+		}
+	}
+	else
+	{
+		NetState.bFretting = false;
+	}
+	CommitNetState();
+}
+
+void APassengerCharacter::ThinkToCrate(double Now)
+{
+	if (ThinkShoreDoors(Now))
+	{
+		return;
+	}
+	const AActor* Crate = FindFreightCrate();
+	if (!Crate)
+	{
+		EndFretTrip(TEXT("his crate is gone"));
+		return;
+	}
+	FVector Spot;
+	if (!GetShoreWalkTarget(EPassengerGoal::ToCrate, Spot) || StuckRepaths >= TTMPaxFreightLocal::FreightGiveUpRepaths)
+	{
+		// No spot by it he can reach (wedged against a bulkhead, boxed in by cargo), or the walk keeps sticking
+		UE_LOG(LogPassengers, Log, TEXT("%s can't get near his crate %s (%s); back to his seat."), *NetState.DisplayName,
+			*NetState.FreightId.ToString(), StuckRepaths >= TTMPaxFreightLocal::FreightGiveUpRepaths ? TEXT("stuck") : TEXT("no reachable spot"));
+		AddMood(Tuning.FreightWorryDelta, TEXT("can't get near his crate"));
+		Say(TEXT("I can't get near it!"), EPassengerSpeechTone::Grumble);
+		EndFretTrip(TEXT("can't get near his crate"));
+		return;
+	}
+	APassengerAIController* AI = GetPassengerController();
+	const FVector Location = GetActorLocation();
+	const float Dist = FVector::Dist2D(Location, Crate->GetActorLocation());
+	const bool bWalkEnded = AI && !AI->IsWalking() && Now >= NextRepathTime;
+	// By it: close, in the hold, with nothing (a bulkhead) between them
+	const bool bClose = Dist <= Tuning.FreightAtCrateCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= Tuning.FreightFollowCm);
+	if (bClose && TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
+		&& TTMPaxFreightLocal::FreightHasClearLine(GetWorld(), Location, Crate, this))
+	{
+		if (AI)
+		{
+			AI->StopWalking();
+		}
+		Goal = EPassengerGoal::AtCrate;
+		FreightWorrySeconds = 0.0f;
+		const FVector ToCrate = (Crate->GetActorLocation() - Location).GetSafeNormal2D();
+		if (!ToCrate.IsNearlyZero())
+		{
+			SetActorRotation(FRotator(0.0f, ToCrate.Rotation().Yaw, 0.0f));
+		}
+		UE_LOG(LogPassengers, Log, TEXT("%s is by his crate %s, wringing his hands."), *NetState.DisplayName, *NetState.FreightId.ToString());
+		Say(TEXT("Oh, my poor crate..."), EPassengerSpeechTone::Grumble);
+		return;
+	}
+	if (bWalkEnded && AI)
+	{
+		AI->WalkTo(Spot, 40.0f);
+		NextRepathTime = Now + TTMPassengerCharLocal::PaxRepathSeconds;
+	}
+}
+
+void APassengerCharacter::ThinkAtCrate(double Now)
+{
+	const AActor* Crate = FindFreightCrate();
+	if (!Crate)
+	{
+		EndFretTrip(TEXT("his crate is gone"));
+		return;
+	}
+	// It slid off (or he was nudged away, or out of the hold, or something is now between them): after it
+	const FVector Location = GetActorLocation();
+	if (FVector::Dist2D(Location, Crate->GetActorLocation()) > Tuning.FreightFollowCm || !TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
+		|| !TTMPaxFreightLocal::FreightHasClearLine(GetWorld(), Location, Crate, this))
+	{
+		Goal = EPassengerGoal::ToCrate;
+		NextRepathTime = 0.0;
+		ProgressAnchorTime = -1.0;
+		CommitNetState();
+	}
+}
+
+void APassengerCharacter::Reassure(APlayerController* By)
+{
+	const AActor* Crate = FindFreightCrate();
+	const UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+	const bool bStrapped = Crate && TTMShipMotionBridge::IsPropSecured(Crate);
+	const int32 Dents = Item ? Item->GetDentCount() : 0;
+	const FString ByName = GetNameSafe(By ? By->PlayerState : nullptr);
+	if (!Crate)
+	{
+		EndFretTrip(TEXT("reassured; his crate is gone"));
+		return;
+	}
+
+	if (!NetState.bFretting)
+	{
+		// At his seat (or standing about, not on a trip): "It's fine. It's strapped." He takes your word for it only if
+		// it is true
+		if (bStrapped && Dents == 0)
+		{
+			// The served want's +15 is paid once a flight; later serves only close it (no strap-shove-strap farming)
+			if (!bCheckCrateServedPaid)
+			{
+				bCheckCrateServedPaid = true;
+				AddMood(Tuning.MoodWantServed, TEXT("reassured about his crate (want served)"));
+			}
+			EndFretTrip(TEXT("served"));
+			Say(TEXT("Oh, good. Thank you."), EPassengerSpeechTone::Happy);
+			UE_LOG(LogPassengers, Log, TEXT("%s reassured %s at his seat (crate strapped, no dents)."), *ByName, *NetState.DisplayName);
+			return;
+		}
+		UE_LOG(LogPassengers, Log, TEXT("%s: not believed (%s)."), *NetState.DisplayName, Dents > 0 ? TEXT("dented") : TEXT("loose"));
+		if (UPassengerManifestComponent::IsSeatBeltSignLit(this))
+		{
+			// Not while the sign is lit: he goes the moment it is off
+			FreightIgnoredSeconds = Tuning.FreightIgnoreSeconds;
+			Say(TEXT("I'll see for myself, the moment that sign is off!"), EPassengerSpeechTone::Grumble);
+			return;
+		}
+		Say(TEXT("I'll see for myself!"), EPassengerSpeechTone::Grumble);
+		StartFretWalk(TEXT("not believed"));
+		return;
+	}
+
+	// On a trip (on the way, at a shut door or by the crate): only the truth in front of him works
+	if (Dents > 0)
+	{
+		Say(TEXT("It's DENTED!"), EPassengerSpeechTone::Grumble);
+		UE_LOG(LogPassengers, Log, TEXT("%s: Reassure refused (his crate is dented)."), *NetState.DisplayName);
+		return;
+	}
+	if (!bStrapped)
+	{
+		Say(TEXT("It's not even strapped down!"), EPassengerSpeechTone::Grumble);
+		UE_LOG(LogPassengers, Log, TEXT("%s: Reassure refused (his crate is loose)."), *NetState.DisplayName);
+		return;
+	}
+	Say(TEXT("That's better."), EPassengerSpeechTone::Happy);
+	UE_LOG(LogPassengers, Log, TEXT("%s reassured %s by his crate; he walks back."), *ByName, *NetState.DisplayName);
+	EndFretTrip(TEXT("reassured by his crate"));
+}
+
+bool APassengerCharacter::IsWaitingForFreightSignature() const
+{
+	if (NetState.FreightId.IsNone())
+	{
+		return false;
+	}
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(this);
+	if (!Director || !Director->IsTurnaround() || !Delivery || Delivery->GetReceipt().bFrozen)
+	{
+		return false;
+	}
+	const FDeliveryReceiptEntry* Line = Delivery->GetReceipt().Entries.FindByPredicate(
+		[this](const FDeliveryReceiptEntry& E) { return E.ManifestId == NetState.FreightId; });
+	return Line && Line->bToDeliver;
+}
+
+void APassengerCharacter::ShoreWaitForFreight()
+{
+	// The pad's side, off the line from the rear door to it (the crate lane), just outside its edge
+	const ADeliveryZone* Pad = nullptr;
+	for (TActorIterator<ADeliveryZone> It(GetWorld()); It; ++It)
+	{
+		Pad = *It;
+		break;
+	}
+	const UBoxComponent* Box = Pad ? Pad->GetZoneBox() : nullptr;
+	const AEvaAirlock* Airlock = AEvaAirlock::Get(this);
+	if (!Box || !Airlock)
+	{
+		// No pad or no ship door to measure from: an ordinary shore outing
+		UE_LOG(LogPassengers, Warning, TEXT("%s: no DELIVERIES pad (ADeliveryZone) or airlock; goes ashore without waiting for his crate."), *NetState.DisplayName);
+		ShoreGoTo(nullptr, TEXT("Finally!"));
+		return;
+	}
+	FVector HatchCentre;
+	FVector Outward;
+	Airlock->GetHatchPlane(HatchCentre, Outward);
+	const FVector PadCentre = Box->GetComponentLocation();
+	const FVector Lane = (PadCentre - HatchCentre).GetSafeNormal2D();
+	FVector Side = FVector::CrossProduct(FVector::UpVector, Lane.IsNearlyZero() ? Outward.GetSafeNormal2D() : Lane);
+	// The side nearer the ship's centre line is as good as any: pick the one on his side of the lane
+	if (FVector::DotProduct(GetActorLocation() - PadCentre, Side) < 0.0f)
+	{
+		Side = -Side;
+	}
+	const FVector Extent = Box->GetScaledBoxExtent();
+	const FTransform& BoxTransform = Box->GetComponentTransform();
+	const float HalfAcross = FMath::Abs(FVector::DotProduct(Side, BoxTransform.GetUnitAxis(EAxis::X))) * Extent.X
+		+ FMath::Abs(FVector::DotProduct(Side, BoxTransform.GetUnitAxis(EAxis::Y))) * Extent.Y;
+
+	ShoreGoTo(nullptr, TEXT("I'll wait for my crate, thank you."));
+	AttractionSpot = PadCentre + Side * (HalfAcross + TTMPassengerCharLocal::PaxFreightPadClearCm);
+	AttractionSpot.Z = GetActorLocation().Z;
+	bWaitingAtFreightPad = true;
+	UE_LOG(LogPassengers, Log, TEXT("%s waits by the DELIVERIES pad for %s to be signed for."), *NetState.DisplayName, *NetState.FreightId.ToString());
+}
+
+void APassengerCharacter::SetMoodTo(float NewMood, const TCHAR* Why)
+{
+	AddMood(FMath::Clamp(NewMood, 0.0f, 100.0f) - Mood, Why);
+}
+
+void APassengerCharacter::SettleFreightAtReceipt(bool bIntact)
+{
+	if (!HasAuthority() || NetState.bRemoved)
+	{
+		return;
+	}
+	if (bIntact)
+	{
+		AddMood(Tuning.FreightIntactDelta, TEXT("his crate arrived intact"));
+		Say(TEXT("Splendid!"), EPassengerSpeechTone::Happy);
+	}
+	else
+	{
+		SetMoodTo(Tuning.FreightBadReceiptMood, TEXT("his crate on the receipt"));
+		Say(TEXT("Look at it! LOOK at it!"), EPassengerSpeechTone::Grumble);
+	}
 }
 
 void APassengerCharacter::ServeDrink(APlayerController* By)
@@ -3728,6 +4408,11 @@ EPassengerUseAction APassengerCharacter::GetUseActionFor(const APlayerController
 	{
 		return EPassengerUseAction::Calm;
 	}
+	// Stage 14c: "Is my crate all right back there?", at his seat or by the crate
+	if (NetState.Want == EPassengerWant::CheckCrate)
+	{
+		return EPassengerUseAction::Reassure;
+	}
 	if (bHoldingCup && NetState.Seat)
 	{
 		return EPassengerUseAction::Serve;
@@ -3753,6 +4438,8 @@ FText APassengerCharacter::GetUsePromptFor(const APlayerController* User) const
 			? FString::Printf(TEXT("Calm %s down"), *NetState.ShortName) : FString::Printf(TEXT("There, there (%s)"), *NetState.ShortName));
 	case EPassengerUseAction::Recall:
 		return FText::FromString(FString::Printf(TEXT("Time to go! (%s)"), *NetState.ShortName));
+	case EPassengerUseAction::Reassure:
+		return FText::FromString(FString::Printf(TEXT("Reassure %s"), *NetState.ShortName));
 	case EPassengerUseAction::Punch:
 		return FText::FromString(NetState.bVerified ? FString::Printf(TEXT("Already punched (%s)"), *NetState.ShortName)
 			: FString::Printf(TEXT("Punch %s's ticket"), *NetState.ShortName));
@@ -3785,6 +4472,10 @@ float APassengerCharacter::GetUseHoldSecondsFor(const APlayerController* User) c
 	if (Action == EPassengerUseAction::OfferTicket)
 	{
 		return Tuning.TicketOfferHoldSeconds;
+	}
+	if (Action == EPassengerUseAction::Reassure)
+	{
+		return Tuning.FreightReassureHoldSeconds;
 	}
 	if (Action == EPassengerUseAction::Calm)
 	{
@@ -3884,6 +4575,10 @@ bool APassengerCharacter::CanContinueUse(const APlayerController* User) const
 	if (*Locked == EPassengerUseAction::Recall)
 	{
 		return bAvailable && NetState.RoundUpBehaviour == EPassengerRoundUp::Engrossed;
+	}
+	if (*Locked == EPassengerUseAction::Reassure)
+	{
+		return bAvailable && NetState.Want == EPassengerWant::CheckCrate;
 	}
 	if (*Locked == EPassengerUseAction::Punch)
 	{
@@ -4012,6 +4707,10 @@ void APassengerCharacter::OnUseCompleted(APlayerController* User)
 	{
 		ShoreRecall(User);
 	}
+	else if (Action == EPassengerUseAction::Reassure)
+	{
+		Reassure(User);
+	}
 	else if (Action == EPassengerUseAction::Punch)
 	{
 		if (UTicketCheckComponent* TicketCheck = UTicketCheckComponent::Get(this))
@@ -4059,6 +4758,9 @@ FString APassengerCharacter::DescribeGoal() const
 	case EPassengerGoal::Bolt:			return FString::Printf(TEXT("bolting (%.0f s left)"), FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
 	case EPassengerGoal::Tired:			return FString::Printf(TEXT("tired, panting (%.0f s left)"), FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
 	case EPassengerGoal::Sulk:			return FString::Printf(TEXT("sulking, arms folded (%.0f s left)"), FMath::Max(0.0, GoalUntil - (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0)));
+	case EPassengerGoal::ToCrate:		return FString::Printf(TEXT("walking to his crate %s"), *NetState.FreightId.ToString());
+	case EPassengerGoal::AtCrate:		return FString::Printf(TEXT("by his crate %s, wringing his hands (worry %.0f of %.0f)"), *NetState.FreightId.ToString(),
+											FreightWorryTaken, Tuning.FreightWorryCapPerTrip);
 	default:							return TEXT("?");
 	}
 }
@@ -4491,7 +5193,56 @@ bool APassengerCharacter::GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& Ou
 		OutTarget = AttractionSpot;
 		return true;
 	}
-	if (ForGoal == EPassengerGoal::ToSeat && IsShoreLeaveRunning())
+	if (ForGoal == EPassengerGoal::ToCrate)
+	{
+		// Stage 14c: a spot beside his crate on his side of it
+		const AActor* Crate = FindFreightCrate();
+		if (!Crate)
+		{
+			return false;
+		}
+		// Stage 14c retest: the spot toward him can be behind the bulkhead (C-03 parked by the inner door). Try spots all
+		// round the crate, nearest to him first, and keep the first on the NavMesh, inside the hold, with a clear line
+		// to the crate. None: no spot (ThinkToCrate gives up).
+		using namespace TTMPaxFreightLocal;
+		const UWorld* World = GetWorld();
+		const UNavigationSystemV1* Nav = World ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World) : nullptr;
+		const FVector CrateLocation = Crate->GetActorLocation();
+		const FVector MyLocation = GetActorLocation();
+		FVector Toward = (MyLocation - CrateLocation).GetSafeNormal2D();
+		if (Toward.IsNearlyZero())
+		{
+			Toward = -TTMShipMotionBridge::GetShipAftDirection(this).GetSafeNormal2D();
+		}
+		TArray<FVector> Candidates;
+		for (const float Radius : FreightSpotRadii)
+		{
+			for (int32 Step = 0; Step < FreightSpotAngles; ++Step)
+			{
+				const FVector Dir = Toward.RotateAngleAxis(360.0f * Step / FreightSpotAngles, FVector::UpVector);
+				Candidates.Add(CrateLocation + Dir * Radius);
+			}
+		}
+		Candidates.Sort([&MyLocation](const FVector& A, const FVector& B) { return FVector::DistSquared2D(A, MyLocation) < FVector::DistSquared2D(B, MyLocation); });
+		for (const FVector& Candidate : Candidates)
+		{
+			FNavLocation OnMesh;
+			if (Nav && !Nav->ProjectPointToNavigation(Candidate + FVector(0.0f, 0.0f, 50.0f), OnMesh, FVector(30.0f, 30.0f, 150.0f)))
+			{
+				continue;
+			}
+			const FVector Spot = Nav ? OnMesh.Location : FVector(Candidate.X, Candidate.Y, MyLocation.Z);
+			const FVector Eye = Spot + FVector(0.0f, 0.0f, 60.0f);
+			if (!FreightIsInHold(World, Eye) || !FreightHasClearLine(World, Eye, Crate, this))
+			{
+				continue;
+			}
+			OutTarget = FVector(Spot.X, Spot.Y, MyLocation.Z);
+			return true;
+		}
+		return false;
+	}
+	if (ForGoal == EPassengerGoal::ToSeat && (IsShoreLeaveRunning() || NetState.bFretting))
 	{
 		if (const APassengerSeat* Seat = APassengerSeat::FindById(this, NetState.AssignedSeat))
 		{
@@ -4611,6 +5362,13 @@ void APassengerCharacter::ThinkToAttraction(double Now)
 			SetActorRotation(FRotator(0.0f, Point->GetActorRotation().Yaw, 0.0f));
 		}
 
+		if (bWaitingAtFreightPad && !HasHornSounded())
+		{
+			// Stage 14c: by the pad until his crate is signed for (ThinkAtAttraction sends him on)
+			GoalUntil = TNumericLimits<double>::Max();
+			CommitNetState();
+			return;
+		}
 		if (bHatTrip)
 		{
 			// Back for the hat: found it, home again (the roll was once per run)
@@ -4654,6 +5412,36 @@ void APassengerCharacter::ThinkAtAttraction(double Now)
 		CommitNetState();
 		return;
 	}
+	// Stage 14c: waiting by the DELIVERIES pad; signed for (or the horn): on to the lounge like the others
+	if (bWaitingAtFreightPad)
+	{
+		if (HasHornSounded())
+		{
+			bWaitingAtFreightPad = false;
+		}
+		else if (!IsWaitingForFreightSignature())
+		{
+			// Signed for: a moment for his verdict ("Splendid!" or Furious), then the lounge
+			if (GoalUntil == TNumericLimits<double>::Max())
+			{
+				GoalUntil = Now + TTMPassengerCharLocal::PaxFreightVerdictSeconds;
+				return;
+			}
+			if (Now < GoalUntil)
+			{
+				return;
+			}
+			bWaitingAtFreightPad = false;
+			const UShoreLeaveComponent* PadShore = UShoreLeaveComponent::Get(this);
+			ShoreGoTo(PadShore ? PadShore->PickAttraction(this, nullptr) : nullptr, TEXT("Now, the lounge."));
+			return;
+		}
+		else
+		{
+			return;
+		}
+	}
+
 	if (HasHornSounded() || Now < GoalUntil)
 	{
 		return;
@@ -4743,7 +5531,11 @@ void APassengerCharacter::ThinkWaitAtDoor(double Now)
 	if (Now >= NextKnockTime)
 	{
 		NextKnockTime = Now + FMath::Max(0.5f, Tuning.DoorKnockSeconds);
-		Say(bDoorWaitGoingOut ? TEXT("Hello? Is this the way out?") : TEXT("Hello? Let us back in!"), EPassengerSpeechTone::Knock);
+		// Stage 14c: on a trip to his crate, his own lines
+		const TCHAR* KnockLine = GoalBeforeDoor == EPassengerGoal::ToCrate ? TEXT("Hello? I just want to see my crate!")
+			: NetState.bFretting ? TEXT("Hello? Let me back to my seat!")
+			: bDoorWaitGoingOut ? TEXT("Hello? Is this the way out?") : TEXT("Hello? Let us back in!");
+		Say(KnockLine, EPassengerSpeechTone::Knock);
 	}
 	const double PenaltyTick = FMath::Max(1.0f, Tuning.ShutDoorWaitTickSeconds);
 	if (DoorWaitPenaltySince >= 0.0 && Now - DoorWaitPenaltySince >= PenaltyTick)
@@ -4767,7 +5559,7 @@ void APassengerCharacter::TickShoreLeave(double Now, float DeltaSeconds, bool bF
 
 	// Enjoying an attraction during free time: +MoodShoreLeave per tick, up to the cap (the horn stops it; an early
 	// horn costs what they would still have gained)
-	if (bFreeTimeRunning && Goal == EPassengerGoal::AtAttraction && ShoreMoodGained < Tuning.MoodShoreLeaveCap)
+	if (bFreeTimeRunning && Goal == EPassengerGoal::AtAttraction && !bWaitingAtFreightPad && ShoreMoodGained < Tuning.MoodShoreLeaveCap)
 	{
 		const float TickSeconds = FMath::Max(1.0f, Tuning.ShoreLeaveMoodTickSeconds);
 		ShoreMoodSeconds += DeltaSeconds;
