@@ -1022,6 +1022,31 @@ editor closed. The server owns every rule; clients draw from replicated state an
   wanted to see the sights!". The C++ mixed boarding default is 250 s; `DA_Mission_Mixed` saves its own Phases, so its
   Boarding timer must be set to 250 in the asset too.
 
+#### 14d physics fixes (physics-netcode, 20 Dec 2026: editor round fails B, D and G)
+
+- **One topple, one dent (design call, fail B).** A `bDentWhenToppled` item's topple dent opens a window: knocks while it
+  is still falling and landing are part of the topple and don't count (the clock's floor landing 0.67 s later, its
+  slide into the rear door). The window lasts at least 1.5 s, then closes once it has lain still for 0.3 s (under
+  40 cm/s and 30 deg/s), at 2.5 s at the latest, or when it is picked up or strapped. A knock after that is a new
+  dent: a loose crate sliding into it as it lies there counts. A knock that tips it over (a dent up to 1 s before it lies past 60 degrees, and any knock while it is
+  tipping in that second) is the topple's one dent; an earlier knock (sliding into a seat in the shove) counts on its
+  own.
+- **Held items and scenery (fail D).** A held item's knock counts only its own motion in the hands: the holders' walk is
+  taken off its closing speed (players never dent crates). Its swing or a drop still counts.
+- **The carry wobble cone (fail D).** Camera holds sway on the body's own soft spring within `CarryWobbleConeDeg` (18) of
+  upright; past it the hold's angular spring stiffens in to `CarryWobbleStiffness` (1000) and `CarryWobbleDampingRatio`
+  (0.8) by `CarryWobbleLimitDeg` (32). Angular damping never drops below `HoldMinAngularDampingRatio` (0.3). The tuba
+  case (BP scales 0.3 / 0.4 unchanged) now wobbles up to 30-31 degrees on start, stop and a 180 degree turn in half a
+  second (it went to 83-98), at 30, 60 and 120 Hz. Not changed: the clock's two-person lift height and lean.
+- **The canoe at the door (fail G).** The lengthwise attempt only turns where it has room for the whole turn. Otherwise a
+  long body gets a manoeuvre: a search over cells and headings (10 degrees apart) that can back off, swing an end into
+  the doorway and go out at an angle (about 7-12 ms, once per burst). It follows each waypoint's heading, at 1.5x the
+  corner speed while turning. The canoe across the doorway's mouth now leaves in 1.5-2.2 s, mid-hold in 2.5-2.75 s.
+  A body with no way out that has not moved for 0.5 s (the launch once slid the canoe into the luggage rack, tipped)
+  backs out the freest way and plans again, as a stuck path-follower already did.
+- **Floor joints.** Long bodies (150 cm and twice as long as wide: the canoe) slide with Chaos smooth edge collisions.
+  Without them the canoe's corner caught the joint between two hull floor meshes at y -800 at 120 Hz.
+
 #### Playtest checklist (stage 14d, reviewer-qa, 20 Dec 2026)
 
 Solo:
