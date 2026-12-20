@@ -471,3 +471,39 @@ What passes:
 (pipeline-artist). This overrides ArtStyle's "CRT screens are amber" for the Hull-O-Vision feed only; the radar
 scope stays amber. ArtStyle needs that one line (art-director, next ArtStyle commit). I'll review it when the renders come.
 
+## Review 6 (dome T2): renders 53_Dome_Assets and 54_Dome_Layout at b7c3655 (art-director, 20 Dec 2026)
+
+**Verdict: pass with one must-fix (D1).** The kit is the concept, built:
+- the geodesic dome on chrome ribs, the orange spire and starburst, the teal ring on cream terrazzo with orange
+  boomerangs;
+- the walnut and chrome pylon with its atom, the egg chairs, the orange parabolic arches, the sputnik lamps;
+- PANE 14 grinning from the far wall.
+
+The pass tests:
+- **From GATE 1** the eye goes down the arches to the pylon first and Earth second.
+- **In grey,** the ribs read as a grid against space from outside, and PANE 14 is the strongest dark shape inside.
+
+### Must-fix (pipeline-artist)
+
+- **D1. The CLOSED stamp on the customs shutter is Hazard Red.** Red is danger only, and a closed desk isn't danger.
+  Make the stamp `ShuttleOrange`, still crooked: the airline stamping its own excuse in company orange is the better
+  joke.
+
+### Rulings
+
+- **Over budget, all accepted:**
+  - **Customs shutter, 889 against 800:** the notice text is the joke, and text over budget stays (as in stage 9).
+  - **`SM_Dome_Pane14`, 746 against 20:** the 20 assumed a painted texture, but the kit is palette-only, so the stars,
+    planet and plaque have to be geometry. It is one hero gag seen up close. Cap it at 800.
+  - **`SM_Dock_Backboard`, 68 against 50.**
+- **No Signal Blue in the dome: correct.** It is the lounge rule, and nothing inside is a crew objective. The far
+  model's Signal Blue windows follow `Docking_Brief` item 7 (the orbit station palette), so they stay.
+
+### Nice-to-have, and checks for T3 (in game)
+
+- **The glass from inside reads warm tan in these renders.** That is the Blender preview of slot 1. In game the dome
+  uses the now-unlit `M_Windshield_Glass`, so check in T3 that space reads navy through the panes (grey 30 or under)
+  and Earth reads through them, with no veil. If there is a veil, it's the same fix as E5.
+- **The flip board** is dark and small from GATE 1. If cheap, add a cream `GOPHER SPACELINES` header band so the board
+  reads at 15 m. Optional.
+
