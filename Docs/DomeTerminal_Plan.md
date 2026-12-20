@@ -150,6 +150,22 @@ separate meshes with a fixed sort priority (dome behind gangway) so they never f
   editor-operator places]
 - **T3. Hooks.** The flip board's text from the mission state; the horn speakers in the dome; (Should) the dome's
   attraction points for shore leave. [gameplay-coder; economy-designer for any timer change]
+
+  **T3 code, as built (gameplay-coder, 20 Dec 2026).** Two placeable actors in `Source/ToTheMoon/Station/`. Every machine runs them; they are cosmetic and not replicated.
+  - **`AFlipBoard`**, the pylon's split-flap board. Its text is rebuilt 4 times a second from replicated state only: the mission director's phase and run type, the arrival's destination name, and the shore leave clock.
+    - On a mission: `FlightCode  FROM OriginName` / `GateName  CARGO|PASSENGERS|MIXED` / a status line.
+    - Status: ON TIME, EN ROUTE, ARRIVING, ARRIVED, REFUELLING, DEPARTED. During shore leave it reads `SHORE LEAVE m:ss`, then `RECALL  BOARD NOW`, then `ALL ABOARD`.
+    - No mission: `WELCOME TO` / the destination / `NO ARRIVALS DUE`.
+    - The first read snaps, so a late joiner sees the right board at once. Each later change flips every character through the flap alphabet, one flap per 0.045 s, with an `SFX_FlipClack` rattle.
+    - Faces go on `SM_Dome_InfoPylon`'s `Board_N/E/S/W` sockets. Until the pylon is imported, it shows text on a ring of 4 faces.
+  - **`ADomeHornSpeaker`.** It plays shore leave's recall horn and the station PA chime (Welcome, All aboard, Freight signed) at the speaker. The sound is at full volume within 12 m and fades to silence 15 m further out, so it is heard in and near the dome only.
+    - It takes its baseline from the replicated counters at BeginPlay, so nothing old replays for a late joiner.
+    - It is not tagged `ShoreLeaveHornSpeaker`: it plays the horn itself with this falloff. The subtitles stay on the ship PA, as before.
+  - **[Claude, 20 Dec 2026] Shore leave attraction points in the dome: no code.** Place the existing `APassengerAttractionPoint`:
+    - `Bench`, capacity 1, at each egg chair;
+    - `Telescope`, capacity 2, facing the pylon's board and PANE 14.
+
+    The existing weights apply (telescope 35, bench 20). The HUD will call them "bench" and "telescope" until a dome type is worth adding. No timer change.
 - **T4. Review.** 2-player test, art review against the brief, the Mechanics entry. [reviewer-qa, art-director]
 
 T1 can run in parallel with the Earth launch's E1 (different levels' areas, different code); T2 after the art-director's
