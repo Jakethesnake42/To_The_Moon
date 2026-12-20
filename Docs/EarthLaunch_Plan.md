@@ -442,6 +442,8 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     feels) as soon as the gentle profile can't make its stop point, so an early takeover reaches the bar slowly. The hard
     stop stays at the pilot's own full brake (3 m/s^2): AUTO never out-brakes the pilot. On at 8.3-8.7 m/s 10 m out
     (v^2/6 = 11.5-12.6 m), no brake stops her: index 2, stopped 1.5-2.6 m past the bar (headless fast83 / fast87).
+    **[Coordinator design call, 20 Dec 2026]** Keep the 3 m/s^2 cap: a takeover at top speed about 10 m out may end as
+    an index 2 overrun under 3 m, with no fee.
   - **Grass.** Any wheel (nose, either main at +-1.95 m) off `AShipExteriorRoot::TarmacRectsM` (E2 apron, taxiway A,
     runway 27). Speed bogs to `GrassMaxSpeedMs` 5 at `GrassDecelMs2` 2; LeftGrass after 0.5 s all on the tarmac. The
     `bOnGrass` bit rides in the nav snapshot.
