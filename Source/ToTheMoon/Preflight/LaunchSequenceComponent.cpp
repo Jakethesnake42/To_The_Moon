@@ -2073,6 +2073,10 @@ void ULaunchSequenceComponent::ApplyExteriorSwitch(EShipExterior InExterior, boo
 		return;
 	}
 
+	// Back at the gate from anywhere else (MissionStart, or a debug jump back): the field exposure snaps on every machine,
+	// not only on the server's forced reset
+	const bool bBackToGate = bExteriorApplied && AppliedExterior != EShipExterior::HomeDock && InExterior == EShipExterior::HomeDock;
+
 	bExteriorApplied = true;
 	AppliedExterior = InExterior;
 
@@ -2144,8 +2148,9 @@ void ULaunchSequenceComponent::ApplyExteriorSwitch(EShipExterior InExterior, boo
 		UE_LOG(LogPreflight, Warning, TEXT("Exterior is Depot but no actor is tagged %s: nothing outside the cargo door."), *ExteriorDepotTag.ToString());
 	}
 
-	// Art Review 2: the field's fixed-EV volume follows the exterior (a forced apply, BeginPlay or MissionStart, snaps)
-	TTMFieldExposureLocal::FieldExposureKick(this, bForce);
+	// Art Review 2: the field's fixed-EV volume follows the exterior (a forced apply, BeginPlay or MissionStart on the
+	// server, and any return to the gate on every machine, snaps)
+	TTMFieldExposureLocal::FieldExposureKick(this, bForce || bBackToGate);
 }
 
 #undef LOCTEXT_NAMESPACE
