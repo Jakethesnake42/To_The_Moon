@@ -914,6 +914,23 @@ the editor closed. The server owns every rule below; clients draw from replicate
   hold, strap it. Clock: leave it standing unstrapped and launch: it topples and bongs (dent). Tuba: Kowalski frets when
   it rolls. Deliver each to the pad: the oversize pay line on both screens.
 
+#### 14c result (editor rounds at dae9ccc and 895f2e8, 20 Dec 2026) [Claude]
+
+Passed in 2P: the label (owner line legible at 0.8 m after the art fix), the bank slide, the ignored 20 s walk, CYCLE
+refused with him in the hold, Reassure (+15 once a flight), the sign closing his trip, knocking at a sealed inner door,
+the receipt (intact +10, dented or undelivered Furious), waiting at the pad, the lounge mood only after "Now, the
+lounge.", the call lamp, the post's CARGO and SIGNED lines, and a 5 m drop at the berth dents his crate.
+
+Known limits, left for the playtest (Jake asked us to stop looping on the lever, 20 Dec 2026):
+- With C-03 parked in the aft corner by the inner bulkhead he can't get through to it: after 3 re-paths (about 15 s)
+  he says "I can't get near it!", loses 1 and sits down. Players or crates in the aisle trigger the same give-up.
+- Every draft lights the seat belt sign, which ends his crate trip first, so he is never blown out while fretting.
+- The lever: C-04 placed at (-80,-1500) can stop 17 cm short of the door; the cart and C-03 at x 64 get trapped at
+  x 84-109, y -1007..-1045 (the back-out always picks +Y and doesn't move); C-04 NEAR takes 3.06 s; the client's
+  largest one-frame move is up to 26-29 cm (target 15). First plans now succeed, no ship props are planned, every plan
+  is under 2 ms.
+- CARGO 3/3 on the post reads pale from the ramp against the bright wall.
+
 #### Playtest checklist (stage 14c, reviewer-qa, 19 Dec 2026)
 
 Solo:
