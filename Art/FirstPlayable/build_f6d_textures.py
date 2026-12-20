@@ -8,7 +8,7 @@ AUTO, 1 DOOR, 2 TAIL, 3 PORT, 4 STBD, 5 NOSE (F7a), DOCK (6: not a knob position
 Channel 0 today, 6 would show DOCK), row 7 blank), Starlight (#FFF6D8) pixel capitals at 2x a 5 x 7 font (glyphs
 10 x 14, advance 12), left aligned 2 px in, 1 px down; everything else transparent (straight alpha, the Starlight colour
 kept under alpha 0 so a filtered edge never goes dark). M_HullCamScreen picks the row with its Channel scalar:
-V = (Channel + v) / ROWS, ROWS = 8 (import_to_unreal.py HCS_HLSL must match: it was 5 before F7a).
+V = (Channel + v) / ROWS, ROWS = 8 (build_hullcam_screen.py HCS_HLSL must match: it was 5 before F7a).
 Import: sRGB on, filter Nearest, no mips (import_to_unreal.py --set F6d does this).
 """
 import os

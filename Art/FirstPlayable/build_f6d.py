@@ -29,6 +29,7 @@ MON_TARGET = (-0.22, 1.51)                # the screen centre in plan (brief: ab
 
 # ---- monitor (cabinet frame: +X out of the screen, +Z up the face, origin the cabinet centre)
 MON_TILT = 20.0
+MON_SCALE = float(os.environ.get('F6D_MON_SCALE', '1.25'))                        # Jake, 20 Dec 2026: "just a little bit bigger": the whole set scaled about its base
 MON_W, MON_H = 0.36, 0.30                 # brief 34 x 28: +2 each so the 3 cm plate and the knobs fit round the bezel
 MON_D0, MON_D1 = 0.13, 0.13               # full-section front block, tapered tube housing behind it
 SCR_W, SCR_H, SCR_R, SCR_BZ = 0.24, 0.18, 0.03, 0.025
@@ -224,6 +225,17 @@ def _f6d_monitor():
         mo.add(bm_cyl(0.014, 0.012, 10), 'ChromeTrim', mat=MON_CAB @ T(0.0, sy * (MON_W / 2 + 0.022), -0.02) @ R(90, 0, 0))
     mo.socket('Screen', mat=MON_CAB @ T(MON_D0 + 0.012, SCR_C[0], SCR_C[1]))
     mo.col((MON_D0 + MON_D1 + 0.012, MON_W + 0.06, MON_H), mat=MON_CAB @ T((MON_D0 + 0.012 - MON_D1) / 2, 0, 0))
+    if MON_SCALE != 1.0:                       # scale everything about the base pivot (the swivel disc stays on the block)
+        bmesh.ops.scale(mo.bm, vec=(MON_SCALE,) * 3, verts=list(mo.bm.verts))
+
+        def _sc(m_):
+            m2 = m_.copy()
+            m2.translation = m_.translation * MON_SCALE
+            return m2
+        mo.sockets = [(n_, _sc(m_)) for n_, m_ in mo.sockets]
+        mo.cols = [(tuple(c * MON_SCALE for c in sz), _sc(m_)) for sz, m_ in mo.cols]
+        mo.note += (f' Scaled x{MON_SCALE:g} about the base (Jake, 20 Dec 2026): cabinet {MON_W * MON_SCALE * 100:.0f} W x '
+                    f'{MON_H * MON_SCALE * 100:.0f} H, screen {SCR_W * MON_SCALE * 100:.0f} x {SCR_H * MON_SCALE * 100:.0f}.')
 
     # the channel selector plate (the F4 radar range plate's frame: back centre, +Z out, +X up; HB_F drawing frame)
     pl = Asset('SM_FlightDeck_HullCamPlate', 'Hull camera selector plate, F6d: Hull Cream 14 x 9, corner r 1.5, 0.4 thick; six Ink legends round the knob at its 30 deg detents, AUTO / 1 DOOR / 2 TAIL / 3 PORT / 4 STBD over it from the viewer\'s left and 5 NOSE (F7a) level with it on the right (cap 0.65), an Ink tick at each detent. SOCKET_Knob 2.5 below the plate centre on its face (+Z out, +X up) for SM_FlightDeck_RadarKnob (the F4 range knob, Hi-Vis): knob rotation about its local Z, AUTO = +60 deg, 1 DOOR = +30, 2 TAIL = 0, 3 PORT = -30, 4 STBD = -60, 5 NOSE = -90 (positive turns the pointer to the viewer\'s left; UE yaw is the negative: HullCamSelector DetentYawDeg -60 .. 90). Pivot at the plate back centre, +Z out, +X up; mount at the console\'s HullCamSelector socket. SFX_HullCamChannel plays from the knob. No collision.', nocol=True)
@@ -416,9 +428,11 @@ def _mon_solve():
         d = p - E
         return math.degrees(math.atan2(d.y, d.x)), math.degrees(math.atan2(d.z, d.xy.length))
     cands = []
-    for x0, px in ((-0.40, 0.0), (-0.46, 0.03), (-0.52, 0.06)):
-        for top, pen in ((0.64, 0.0), (0.58, 0.02), (0.52, 0.05)):
-            for i in range(-15, 9):
+    # Jake's bigger set (20 Dec 2026) only fits lower and further aft, where the cone is wider: blocks down to Z 40 and
+    # aft faces back to X -64 (still 9 cm forward of the yoke's pivot and 1 m outboard of it)
+    for x0, px in ((-0.40, 0.0), (-0.46, 0.03), (-0.52, 0.06), (-0.58, 0.09), (-0.64, 0.12)):
+        for top, pen in ((0.64, 0.0), (0.58, 0.02), (0.52, 0.05), (0.46, 0.08), (0.40, 0.11)):
+            for i in range(-22, 9):
                 for j in range(-45, 6):
                     tx, ty = MON_TARGET[0] + 0.02 * i, MON_TARGET[1] + 0.01 * j
                     cands.append((math.hypot(0.02 * i, 0.01 * j) + pen + px, tx, ty, top, x0))
@@ -442,7 +456,8 @@ def _mon_solve():
         M, psi = _mon_place(tx, ty, top)
         b = M.translation
         why = None
-        if not (CB_X0 + 0.07 <= b.x <= CB_X1 - 0.07 and CB_Y0 + 0.07 <= b.y <= _cb_out(b.x, top) - 0.07):
+        mr = 0.07 * MON_SCALE                                         # the swivel disc's radius
+        if not (CB_X0 + mr <= b.x <= CB_X1 - mr and CB_Y0 + mr <= b.y <= _cb_out(b.x, top) - mr):
             why = 'base'
         else:
             P = [M @ v for v in mv]
@@ -558,7 +573,7 @@ def _sel_solve(cn, HCM):
     front = [p - DS for k_ in ('Pilot', 'Copilot') for p in f6_pane_samples(PF_S, WS_PANES[k_], 0.03)]
     ds = (scr - E).normalized()
     SCRm = HCM @ dict(ASSETS['SM_FlightDeck_HullCamMonitor'].sockets)['Screen']
-    screen = [SCRm @ Vector((0.0, SCR_W * u / 8, SCR_H * w / 6)) for u in range(-4, 5) for w in range(-3, 4)]
+    screen = [SCRm @ Vector((0.0, SCR_W * MON_SCALE * u / 8, SCR_H * MON_SCALE * w / 6)) for u in range(-4, 5) for w in range(-3, 4)]
 
     def frame(c):
         n_ = (E - c).normalized()
@@ -723,6 +738,8 @@ def f6d_meshes():
     _f6d_camera()
     _f6d_console()
     _f6d_hull_sockets()
+    for n_ in ('SM_FlightDeck_Console', 'SM_FlightDeck_HullCamMonitor'):    # --only HullVision re-exports just these two
+        ASSETS[n_].also = tuple(getattr(ASSETS[n_], 'also', ())) + ('HullVision',)
     SECTION = 'Kit'
 
 
@@ -803,8 +820,9 @@ def f6d_post_build():
           f'{wp.y * 100:.0f}, {wp.z * 100:.0f})')
     # the swivel's base disc on the block top
     b = HCM.translation
-    inside = (CB_X0 + 0.07 <= b.x <= CB_X1 - 0.07) and (CB_Y0 + 0.07 <= b.y <= _cb_out(b.x, CB_TOP) - 0.07)
-    print(f'LAYOUT HULLCAM monitor base deck ({b.x * 100:.1f}, {b.y * 100:.1f}, {b.z * 100:.1f}): the r 7 disc '
+    mr = 0.07 * MON_SCALE
+    inside = (CB_X0 + mr <= b.x <= CB_X1 - mr) and (CB_Y0 + mr <= b.y <= _cb_out(b.x, CB_TOP) - mr)
+    print(f'LAYOUT HULLCAM monitor base deck ({b.x * 100:.1f}, {b.y * 100:.1f}, {b.z * 100:.1f}): the r {mr * 100:.1f} disc '
           f'{"sits on" if inside else "OVERHANGS"} the block top')
     # the cameras: lens positions in HF (Unreal-handed) for the report
     fnm = T(0, 0, 0.10)

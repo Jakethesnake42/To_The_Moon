@@ -173,9 +173,12 @@ The game is a satirical, cheery 1960s space airline that cuts corners, and the a
   Teal. The Hull Status Board hangs from the roof just behind the windshield's top. Spec: `Docs/Art/ShipLayout_Brief.md`.
 - **Hull-camera monitor (decided by Jake, 17 Dec 2026):** a 60s portable TV (cream cabinet, chrome bezel, a 4:3 rounded
   screen, HULL-O-VISION) on a cheek block at the pilot's left end of the console, with a channel knob (AUTO and four fixed
-  hull cameras: DOOR, TAIL, PORT, STBD). The feed follows the CRT rule: amber, posterized, scanlined, 160 x 120 at 10 fps.
-  The cameras are little 60s studio cameras with a lens turret. Spec: `Docs/Art/EVA_Brief.md` section 23.
-  **[art-director, 17 Dec 2026]**
+  hull cameras: DOOR, TAIL, PORT, STBD). The cameras are little 60s studio cameras with a lens turret. Spec:
+  `Docs/Art/EVA_Brief.md` section 23. **[art-director, 17 Dec 2026]**
+  **Clear feed, slightly bigger (decided by Jake, 20 Dec 2026):** the Hull-O-Vision is the one screen outside the CRT
+  rule: a clear full-colour picture (no amber, posterize, scanlines or barrel; feed 512 x 384), keeping only the channel
+  label, the rounded screen edge and the warm-up and roll. The set is 1.25x (cabinet 45 x 38, screen 30 x 23) on a
+  lower, longer cheek block. The docking station's screen is the same material, so it is clear too.
 
 ## Planets and destinations
 
@@ -537,7 +540,7 @@ not refused. **Art calls [art-director, 17 Dec 2026]**, Jake can overrule any (o
 
 Spec: `Docs/Art/Docking_Brief.md`; plan: `Docs/ShipFlightDamage_Plan.md` "F7 spec". **Jake's ask (18 Dec 2026):** dock from a
 monitor on the cabin wall beside the airlock CYCLE panel. **Art calls [art-director, 18 Dec 2026]**, Jake can overrule any:
-- **The docking station is a 60s wall TV and a parking console:** the Hull-O-Vision screen (amber, 160 x 120) in a Hull
+- **The docking station is a 60s wall TV and a parking console:** the Hull-O-Vision screen (clear full colour since Jake's call of 20 Dec 2026) in a Hull
   Cream cabinet, a Starlight crosshair with an Ink edge painted on the glass, F1-family dials at 0.56 scale (RANGE,
   CLOSING), annunciator tiles, a walnut ledge with a Hi-Vis stick and lever.
 - **Control lamps:** STAND BY Starlight, YOU HAVE CONTROL Signal Blue diamond (the cockpit's DOCKING STN repeater is the
@@ -545,7 +548,7 @@ monitor on the cabin wall beside the airlock CYCLE panel. **Art calls [art-direc
   red triangles that blink (off Ink), strikes steady red triangles. Unlit tiles show their legend in Regolith.
 - **The depot berth is an open carport:** a door-shaped collar ring with an Ink rubber seal and a hazard band, on arms
   from a Googie gantry that carries the lights and a **standoff target** (Hull Cream disc, Ink rings, an Ink cross 50 cm
-  in front) on the DOCK camera's axis. Black on white survives the amber posterize; the station never sits behind it.
+  in front) on the DOCK camera's axis. Black on white reads on any feed; the station never sits behind it.
 - **Gibby's Orbital Depot is a Googie saucer** (orbit station palette: Station Panel, Signal Blue windows, Deep Space glass
   dome) with an orange spire, a starburst and the GIBBY'S / ORBITAL DEPOT boomerang sign, off the berth's quarter.
 - **The approach gate is a hoop of Signal Blue diamonds** (the waypoint colour). No new palette cells.

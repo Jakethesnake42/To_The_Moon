@@ -1124,6 +1124,12 @@ def _sl_console():
     for v in cn.bm.verts:
         X = (v.co.x + 22.10) * 100.0
         lim = ck_wall_y(X, v.co.z) - 0.05              # 5 cm off the (flat, since Jake's folds) walls
+        if v.co.z > 1.038 and v.co.x < -0.021:          # (the hood face itself is at X > -2.1 above Z 103.8)
+            # Jake, 20 Dec 2026: the glare shield's overhang (the 2 cm lip and its chrome strip, aft of the hood face)
+            # took the cone wall's width at its own X (127 at X 2200.5) while the hood face's top 7.5 cm forward stops
+            # at 92 (the wall narrows fast there), so its ends stuck out as fins into the side panes. It now stops at
+            # the hood face's top end: one flush end face from the shield top down the hood
+            lim = min(lim, ck_wall_y((22.10 - 0.02) * 100.0, 1.04) - 0.05)
         if abs(v.co.y) > lim:
             v.co.y = math.copysign(lim, v.co.y)
     # sockets (deck frame)

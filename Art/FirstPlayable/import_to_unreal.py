@@ -87,7 +87,7 @@ collar and cuff, the Hull-O-Vision monitor, its selector plate, the hull camera 
 it rebuilt in place (helmet, backpack, chest box, tether segment, console, fin, wing, and the 104 cm tool board). It imports T_Palette_Player /
 _RMA (Textures, from build_first_playable.py) and T_UI_HullCamLabels (Textures/Icons, from build_f6d_textures.py:
 nearest, no mips), (re)builds MI_Suit_<colour> x 8 (children of M_Pax_Placeholder on the player palette, SwatchUV from
-Palette_Player.csv), MI_SuitTrim_Starlight / _Ink / _CabinTeal / _HullCream (the main palette), RT_HullCam (160 x 120)
+Palette_Player.csv), MI_SuitTrim_Starlight / _Ink / _CabinTeal / _HullCream (the main palette), RT_HullCam (512 x 384)
 and M_HullCamScreen. Slots are matched by name: PlayerColour gets MI_Suit_ShuttleOrange, PlayerTrim
 MI_SuitTrim_CabinTeal, TetherPair MI_SuitTrim_HullCream, the uniform's UniformBand / UniformPiping
 MI_SuitTrim_CabinTeal / MI_SuitTrim_Ink (the code swaps in each player's MIs from Palette_Player.csv),
@@ -256,6 +256,9 @@ SETS = {
     # cockpit walls review 2: mirrored shell UCX within 2 cm of the walls; the selector pod on the cheek block; the
     # pointer knob redrawn (the radar RANGE knob and the HullCam selector share it)
     'WallsSel': ['SM_Ship_CockpitShell', 'SM_FlightDeck_Console', 'SM_FlightDeck_RadarKnob'],
+    # Jake, 20 Dec 2026: the Hull-O-Vision set 1.25x on a lower, longer cheek block (the console's HullCamMonitor /
+    # HullCamSelector sockets move) and the glare shield's ends trimmed flush with the dash. Same slots and socket names.
+    'HullVision': ['SM_FlightDeck_Console', 'SM_FlightDeck_HullCamMonitor'],
     # Docs/Art/Pillbox_Brief.md (build_pillbox.py): the roof Rock-Buster turret (milestone 5, P1-P2)
     'Pillbox': [
         'SM_Pillbox_Collar', 'SM_Pillbox_Bubble', 'SM_Pillbox_Barrel', 'SM_Pillbox_HeatNeedle',
@@ -953,41 +956,12 @@ for n in ICON_NAMES:
 # ---------------------------------------------------------------- F6d: player colours and the hull camera screen
 F6D_MATS = ONLY_SET in (None, 'F6d')     # only these runs (re)build the suit MIs, RT_HullCam and M_HullCamScreen
 SUIT_DEFAULT = ('MI_Suit_ShuttleOrange', 'MI_SuitTrim_CabinTeal', 'MI_SuitTrim_HullCream')   # body, trim, tether pair
-HCS_HLSL = r"""
-// M_HullCamScreen (EVA_Brief section 23): UV = the screen slot's 0-1 UV (U right, V down). Returns the emissive colour.
-float2 c = UV - 0.5;
-float2 s = 0.5 + c * (1.0 + 0.06 * 4.0 * dot(c, c));                       // barrel, k = 0.06
-float inb = (s.x >= 0.0 && s.x < 1.0 && s.y >= 0.0 && s.y < 1.0) ? 1.0 : 0.0;
-float3 raw = Texture2DSample(Feed, FeedSampler, float2(s.x, frac(s.y + Roll))).rgb;
-float L = dot(raw, float3(0.2126, 0.7152, 0.0722));
-float st = min(floor(saturate(L) * 5.0), 4.0) / 4.0;                     // 5 steps
-float3 col = st <= 0.5 ? lerp(InkC, AmbC, saturate(st / 0.5)) : lerp(AmbC, StarC, saturate((st - 0.5) / 0.5));
-float rowN = floor(saturate(UV.y) * 120.0);
-col *= (fmod(rowN, 2.0) >= 1.0) ? 0.6 : 1.0;                             // scanlines: every other line at 60 %
-// the channel name, top left, on the undistorted UV: 2 atlas texels a feed pixel, a 1 px Ink drop shadow
-// (T_UI_HullCamLabels: 8 rows since F7a, row = EHullCamChannel: AUTO, 1 DOOR .. 5 NOSE, DOCK, blank)
-float2 lsz = float2(0.40, 8.0 / 120.0);
-float2 lu = (UV - 0.075 - float2(1.0 / 160.0, 1.0 / 120.0)) / lsz;
-if (lu.x >= 0.0 && lu.x < 1.0 && lu.y >= 0.0 && lu.y < 1.0)
-    if (Texture2DSample(Labels, LabelsSampler, float2(lu.x, (Channel + lu.y) / 8.0)).a > 0.5) col = InkC;
-lu = (UV - 0.075) / lsz;
-if (lu.x >= 0.0 && lu.x < 1.0 && lu.y >= 0.0 && lu.y < 1.0)
-    if (Texture2DSample(Labels, LabelsSampler, float2(lu.x, (Channel + lu.y) / 8.0)).a > 0.5) col = StarC;
-// the rounded-rectangle edge fading to Ink
-float2 p = (s - 0.5) * float2(4.0, 3.0);
-float2 q = abs(p) - float2(1.5, 1.0);
-float sdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.5;
-col = lerp(InkC, col, saturate(-sdf / 0.06) * inb);
-// PowerOn: 0 off (Ink); 0-0.3 a Starlight dot grows into a line across; 0.3-1 the line opens into the picture
-float pw = saturate(PowerOn);
-float w = saturate(pw / 0.3);
-float h = saturate((pw - 0.3) / 0.7);
-float2 d = abs(UV - 0.5);
-float m = (d.x < 0.5 * w && d.y < max(0.5 * h, 0.006)) ? 1.0 : 0.0;
-float3 o = lerp(InkC, lerp(StarC, col, h), m);
-o += StarC * exp(-dot(d, d) * 4000.0) * (1.0 - h) * step(0.001, pw);    // the dot
-return o;
-"""
+def _hullcam_lib():
+    """build_hullcam_screen.py: M_HullCamScreen (clear since Jake's call, 20 Dec 2026) and RT_HullCam (512 x 384)."""
+    _hp = os.path.join(SRC, 'build_hullcam_screen.py')
+    _hg = {'__name__': 'hullcam_lib', '__file__': _hp}
+    exec(compile(open(_hp, encoding='utf-8').read(), _hp, 'exec'), _hg)
+    return _hg
 
 
 def build_f6d_materials():
@@ -1028,90 +1002,14 @@ def build_f6d_materials():
             mel.set_material_instance_parent(mi, pax)
             mel.set_material_instance_vector_parameter_value(mi, 'SwatchUV', unreal.LinearColor(uv[sw][0], 1.0 - uv[sw][1], 0, 0))
             log.append(f'MI_SuitTrim_{sw}: T_Palette_BaseColor SwatchUV ({uv[sw][0]:.4f}, {1.0 - uv[sw][1]:.4f})')
-    # the feed: one 160 x 120 render target, captured by hand at 10 Hz (gameplay code)
-    rt = get_or_create('RT_HullCam', TEX_DIR, unreal.TextureRenderTarget2D, unreal.TextureRenderTargetFactoryNew())
-    rt.set_editor_property('size_x', 160)
-    rt.set_editor_property('size_y', 120)
-    rt.set_editor_property('render_target_format', unreal.TextureRenderTargetFormat.RTF_RGBA8)
-    rt.set_editor_property('address_x', unreal.TextureAddress.TA_CLAMP)
-    rt.set_editor_property('address_y', unreal.TextureAddress.TA_CLAMP)
-    rt.set_editor_property('clear_color', unreal.LinearColor(0, 0, 0, 1))
-    rt.modify()
-    log.append('RT_HullCam: 160 x 120 RGBA8, clamp')
-    build_hullcam_screen(rt)
+    # the feed and the screen: build_hullcam_screen.py (RT_HullCam 512 x 384; the clear screen material)
+    _hc = _hullcam_lib()
+    _hc['build_hullcam_screen_material'](log, _hc['build_feed_target'](log))
 
 
 def build_hullcam_screen(rt=None):
-    """M_HullCamScreen (EVA_Brief 23) on T_UI_HullCamLabels; on its own for --set F7aFix (the 8-row label atlas)."""
-    if rt is None:
-        rt = unreal.load_asset(TEX_DIR + '/RT_HullCam')
-    labels = unreal.load_asset(TEX_DIR + '/Icons/T_UI_HullCamLabels')
-    if not isinstance(labels, unreal.Texture2D):
-        log.append('NOTE T_UI_HullCamLabels missing: M_HullCamScreen not built (run build_f6d_textures.py, then --set F6d)')
-        return
-    # M_HullCamScreen: Unlit; the palette cells as parameters (InkUV / AmberUV / StarUV sample T_Palette_BaseColor)
-    mat = get_or_create('M_HullCamScreen', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
-    mel.delete_all_material_expressions(mat)
-    mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
-    mat.set_editor_property('blend_mode', unreal.BlendMode.BLEND_OPAQUE)
-    with open(f'{SRC}/Textures/Palette.csv', newline='') as f:
-        uv = {r['Name']: (float(r['U']), float(r['V'])) for r in csv.DictReader(f)}
-    cells = []
-    for k, (pn, sw) in enumerate((('InkUV', 'Ink'), ('AmberUV', 'ScopeAmber_Glow'), ('StarUV', 'Starlight'))):
-        vp = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -1300, -200 + 220 * k)
-        vp.set_editor_property('parameter_name', pn)
-        vp.set_editor_property('default_value', unreal.LinearColor(uv[sw][0], 1.0 - uv[sw][1], 0, 0))
-        mk = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -1100, -200 + 220 * k)
-        mk.set_editor_property('r', True); mk.set_editor_property('g', True)
-        mk.set_editor_property('b', False); mk.set_editor_property('a', False)
-        ts = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -900, -200 + 220 * k)
-        ts.set_editor_property('texture', tex_col)
-        ts.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
-        mel.connect_material_expressions(vp, '', mk, '')
-        mel.connect_material_expressions(mk, '', ts, 'UVs')
-        cells.append(ts)
-    uvn = mel.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -900, -500)
-    feed = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, -900, 500)
-    feed.set_editor_property('parameter_name', 'Feed')
-    feed.set_editor_property('texture', rt)
-    lab = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, -900, 650)
-    lab.set_editor_property('parameter_name', 'Labels')
-    lab.set_editor_property('texture', labels)
-    scal = {}
-    for k, (pn, dv) in enumerate((('Channel', 1.0), ('PowerOn', 1.0), ('Roll', 0.0), ('Brightness', 1.6))):
-        sp = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -900, 800 + 120 * k)
-        sp.set_editor_property('parameter_name', pn)
-        sp.set_editor_property('default_value', dv)
-        scal[pn] = sp
-    cu = mel.create_material_expression(mat, unreal.MaterialExpressionCustom, -400, 200)
-    cu.set_editor_property('code', HCS_HLSL)
-    cu.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-    cu.set_editor_property('description', 'HullCamScreen')
-    names = ['UV', 'Feed', 'Labels', 'Channel', 'PowerOn', 'Roll', 'InkC', 'AmbC', 'StarC']
-    ins = []
-    for n_ in names:
-        ci = unreal.CustomInput()
-        ci.set_editor_property('input_name', n_)
-        ins.append(ci)
-    cu.set_editor_property('inputs', ins)
-    for src_, n_ in ((uvn, 'UV'), (feed, 'Feed'), (lab, 'Labels'), (scal['Channel'], 'Channel'),
-                     (scal['PowerOn'], 'PowerOn'), (scal['Roll'], 'Roll')):
-        mel.connect_material_expressions(src_, '', cu, n_)
-    for ts, n_ in zip(cells, ('InkC', 'AmbC', 'StarC')):
-        mel.connect_material_expressions(ts, 'RGB', cu, n_)
-    m1 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -150, 200)
-    mel.connect_material_expressions(cu, '', m1, 'A')
-    mel.connect_material_expressions(scal['Brightness'], '', m1, 'B')
-    eai = mel.create_material_expression(mat, unreal.MaterialExpressionEyeAdaptationInverse, -150, 400)
-    m2 = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, 50, 200)
-    mel.connect_material_expressions(m1, '', m2, 'A')
-    mel.connect_material_expressions(eai, '', m2, 'B')
-    mel.connect_material_property(m2, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    mel.recompile_material(mat)
-    mat.modify()
-    log.append('M_HullCamScreen: Unlit, Custom HLSL (barrel 0.06, 5-step Ink / ScopeAmber_Glow / Starlight, scanlines, '
-               'label atlas, rounded edge, PowerOn, Roll) x Brightness x EyeAdaptationInverse; params Feed, Labels, '
-               'Channel (0 AUTO .. 5 NOSE, 6 DOCK; 8-row label atlas), PowerOn, Roll, Brightness, InkUV, AmberUV, StarUV')
+    """M_HullCamScreen on its own (--set F7aFix): build_hullcam_screen.py."""
+    _hullcam_lib()['build_hullcam_screen_material'](log, rt)
 
 
 if F6D_MATS:

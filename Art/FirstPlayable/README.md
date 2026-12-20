@@ -313,6 +313,11 @@ the material's glint mask is min(vertex alpha, saturate((U - 0.5) x 20)), so mis
 UVs only lose the glints. The 17 glass meshes are set `GlassVC`; `blender ... build_first_playable.py -- <out> --only
 GlassUV` re-exports just them. In the open editor: `py "<repo>/Art/FirstPlayable/fix_glass_glints.py"` rebuilds the
 material, re-imports the set and logs a `GLASSFIX` line per mesh.
+**Glints down to 0.07 (art Review 5 G1, 20 Dec 2026).** Unlit, the glints at `OpacityGlint` 0.30 read as solid cream
+planks over space (about 153 grey); the rule is at most 60 grey over space with the clear glass at 25-27. `OpacityGlint`
+is now 0.07 (nothing else changes). In the open editor: `py "<repo>/Art/FirstPlayable/build_glass_material.py"` (logs
+`GLASS before/after`, saves the material). Tune that one value: 0.05 if a strip still reads over 60, 0.09 if the strips
+vanish over the bright sky.
 
 **`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026; superseded by the unlit glass above).** The PIE check settled it:
 with the glass shown, empty space read (55,43,22)-(60,48,26); with `SM_FlightDeck_WindshieldGlass` hidden it read
@@ -1859,10 +1864,28 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
 
 ### The Hull-O-Vision (section 23)
 
+**Jake's call (20 Dec 2026): a clear feed, slightly bigger; the glare shield flush.**
+- `M_HullCamScreen` is built by `build_hullcam_screen.py` (the importer's F6d and F7aFix runs call it): the feed in full
+  colour, `pow(saturate(Feed), FeedGamma 2.2)` (the capture is FinalColorLDR), no barrel, posterize, amber or
+  scanlines; the channel label, the rounded edge (now a 3 % fade), `PowerOn` and `Roll` as before; x `Brightness` 1.0 x
+  `EyeAdaptationInverse`. Parameters Feed, Labels, Channel, PowerOn, Roll, Brightness, FeedGamma, InkUV, StarUV (AmberUV
+  is gone; nothing in code set it). `RT_HullCam` is 512 x 384. The docking station's screen slot uses the same material.
+  In the open editor: `py "<repo>/Art/FirstPlayable/build_hullcam_screen.py"` (logs `HULLCAM` lines), then save.
+- The monitor is 1.25x (`MON_SCALE` in `build_f6d.py`, env `F6D_MON_SCALE`), scaled about its base pivot with its
+  `Screen` socket and UCX: cabinet 45 W x 38 H x 33 D, screen 30 x 23, 1038 tris (unchanged). To fit the cone the solver
+  now also tries blocks down to Z 40 and aft faces back to X -58 / -64: it placed the screen target at deck (-56, +144),
+  the block from X -58 to -5 with its top at Z 40 (was -46 and 52), the base disc (r 8.8) on the block, 3.4 cm inside the
+  skin at its nearest; the selector pod re-solved to plate centre (-17, +147, 66), 25 cm over the block top.
+- The glare shield's ends (build_ship.py `_sl_console`): the overhang aft of the hood face (the 2 cm lip and its chrome
+  strip) took the cone wall's width at its own X (127 cm at HF X 2200.5) while the hood face's top, 7.5 cm forward,
+  stops at 92 (the wall narrows fast there), so each end stuck out as a fin into the side panes. The overhang is now
+  clamped to the hood top's width: one flush end face. Re-import set `HullVision` (console + monitor);
+  `blender ... build_first_playable.py -- <out> --only HullVision` re-exports just those two.
+
 | Mesh | Tris (budget) | Pivot | Sockets | Collision |
 | --- | --- | --- | --- | --- |
 | `SM_FlightDeck_Console` (rebuilt) | 1782 | unchanged | + `HullCamMonitor`, `HullCamSelector` | + one hull round the cheek block, + one round the selector pod |
-| `SM_FlightDeck_HullCamMonitor` | 1038 (1200) | the swivel's base centre, +X to the viewer, +Z up | `Screen` (the screen centre, +X out; the `SFX_HullCamOn` source) | one box round the cabinet |
+| `SM_FlightDeck_HullCamMonitor` | 1038 (1200) | the swivel's base centre, +X to the viewer, +Z up | `Screen` (the screen centre, +X out; the `SFX_HullCamOn` source) | one box round the cabinet (all 1.25x since 20 Dec 2026) |
 | `SM_FlightDeck_HullCamPlate` | 286 | the plate's back centre, +Z out of the face | `Knob` (the knob's axis, +Z out) | none |
 | `SM_ShipExt_HullCam` | 420 (500) | `Base` (the foot) | `Lens` (+X along the view: the scene capture goes here) | one box |
 | `SM_ShipExt_HullCamBoom` | 156 (200) | the root on the fin's trailing edge | `CamMount` (65 deg down, picture-up forward) | one box |
@@ -1886,9 +1909,10 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
 - `Textures/Icons/T_UI_HullCamLabels.png`: 128 x 128 since F7a, eight 16 px rows, row = `EHullCamChannel` (AUTO, 1 DOOR,
   2 TAIL, 3 PORT, 4 STBD, 5 NOSE, DOCK, blank), a 5 x 7 pixel font drawn at 2x in Starlight on transparent. Nearest
   filter, no mips. `HCS_HLSL` divides by the row count (8): change both together (Docs/Gotchas.md).
-- `RT_HullCam` (`Textures/`): 160 x 120 RGBA8, clamp. The capture code (one `SceneCaptureComponent2D`, 10 Hz, only for a
+- `RT_HullCam` (`Textures/`): 512 x 384 RGBA8, clamp (160 x 120 before Jake's clear-feed call). The capture code (one `SceneCaptureComponent2D`, 10 Hz, only for a
   client whose player is in the cockpit room) is gameplay-coder's.
-- `M_HullCamScreen` (built by `import_to_unreal.py --set F6d`): Unlit, opaque. A Custom node (`HCS_HLSL` in the script;
+- `M_HullCamScreen` (built by `import_to_unreal.py --set F6d`; the original amber look below, replaced by the clear feed
+  above on 20 Dec 2026): Unlit, opaque. A Custom node (`HCS_HLSL` in the script;
   checked with fxc ps_5_0) takes the slot's UV, `Feed` (texture object, default RT_HullCam), `Labels` (texture object,
   T_UI_HullCamLabels), `Channel` (0 AUTO .. 5 NOSE, 6 DOCK), `PowerOn` (0 off = Ink; 0-0.3 a dot grows into a line; 0.3-1 the
   line opens into the picture), `Roll` (scrolls the picture up by that fraction for the channel roll) and the three

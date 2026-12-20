@@ -13,9 +13,13 @@ Now: Translucent, UNLIT (no light can veil it), single-sided as before:
   glass_uv_mask). A mesh imported without vertex colours reads alpha 1 and the UVs still decide; a mesh with the old UVs
   (all 0.5) shows no glints, never a veil.
   BodyColour Earth Sky (linear 0.2705, 0.5906, 0.7913) x BodyGlow 0.15 at OpacityBase 0.03: a faint cool tint (about
-  +0.004 linear over black space; the bright field loses 3%). GlassColor Starlight at OpacityGlint 0.30 on the glint
+  +0.004 linear over black space; the bright field loses 3%). GlassColor Starlight at OpacityGlint 0.07 on the glint
   strips (vertex alpha 1) and EdgeOpacity 0.10 toward grazing angles: the hint that says "glass". The exposure
-  compensation keeps the glints the same white in the cabin, on the deck and in space.
+  compensation keeps the glints the same strength in the cabin, on the deck and in space.
+  Art Review 5 G1 (20 Dec 2026): at OpacityGlint 0.30 the unlit glints read as solid cream planks over space (about
+  153 grey); the rule is <= 60 grey over space with the clear glass at 25-27, so 0.07 (the glint's share over black
+  scales with it: about 0.28 -> 0.065 scene-linear, about 60 grey through the filmic curve). Tune OpacityGlint alone
+  (0.05 if it still reads over 60, 0.09 if the strips vanish over the bright sky); nothing else changes.
 Every mesh slot that uses M_Windshield_Glass gets it (windshield, portholes, airlock door, helmet, bubble, tug, lounge,
 vending, moon rock dome, pillbox).
 
@@ -28,7 +32,7 @@ Logs 'GLASS before:' and 'GLASS after:' lines.
 import unreal
 
 GLASS_PATH = '/Game/Art/FirstPlayable/Materials/M_Windshield_Glass'
-DEFAULTS = {'OpacityBase': 0.03, 'OpacityGlint': 0.30, 'EdgeOpacity': 0.10, 'BodyGlow': 0.15}
+DEFAULTS = {'OpacityBase': 0.03, 'OpacityGlint': 0.07, 'EdgeOpacity': 0.10, 'BodyGlow': 0.15}
 BODY = unreal.LinearColor(0.2705, 0.5906, 0.7913, 1)        # Earth Sky #8ECAE6, linear
 GLINT = unreal.LinearColor(1.0, 0.922, 0.686, 1)            # Starlight #FFF6D8, linear
 
