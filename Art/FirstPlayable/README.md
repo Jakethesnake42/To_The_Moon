@@ -2434,18 +2434,25 @@ sea. The sky in the renders is the M_SkyGradient formula below, built as a Blend
   faces), Earth Sky coastal shallows (100), land mostly Grass (174), some Canopy (76), Fir only on the highlands (15;
   Review 3 N2), Starlight polar caps (100). There is no ocean swatch (the palette's 32 cells are full): Cabin Teal
   stands in (agreed in Review 3). The launch continent faces +Z, so unrotated the ship is over land. Material
-  `MI_Palette_Planet` (M_Toon_Master, RimLight on, RimColour Earth Sky (0.2705, 0.5906, 0.7913), RimStrength 1.0),
-  made and assigned by `import_to_unreal.py`. Review 3 N1: the rim washes the whole disc at 1.0; try RimStrength 0.5
-  in game (editor-operator, at the cabin exposure) so it is a glow on the limb.
+  `MI_Planet_Earth` (see "Planet material" below; `MI_Palette_Planet`, the lit M_Toon_Master + RimLight version, is
+  retired: at the cabin exposure the sun lit the ocean to 166,231,232 even at RimStrength 0.5).
 - **Cloud sea** `SM_Origin_CloudSea` (2,440): thin Starlight rafts that follow the sphere, at most 0.08 m proud with
   sloped sides (Review 3 M3): a dense sea within 30 degrees of the +Z launch point (all the R+13.5 camera sees) and
   loose bands elsewhere. The build prints the visible disc from the two orbit frames (`E5 DISC`): side view ocean 65%,
   land 17%, ice 2%, cloud 17%; launch side ocean 57%, land 17%, ice 3%, cloud 22% (target about 55 / 20 / at most 30).
-  Same pivot and transform as the Earth (attach at 0, 0, 0). MI_Palette. Cast Shadow off on the Origin actor: the
+  Same pivot and transform as the Earth (attach at 0, 0, 0). `MI_Planet_Clouds`. Cast Shadow off on the Origin actor: the
   thin rafts' shadows draw dark cracks across the cloud cap.
 - **Scale in game:** the starfield sphere is 75 m in radius, and the Earth must stay inside it (centre distance +
   radius under 75 m). The renders use scale 3.5 (r 35 m) with the centre 39.5 m under the hold floor at R+13.5, and
   scale 1 at 35 m at R+24. If AShipExteriorRoot's Origin numbers want more, scale the starfield sphere up first.
+- **Planet material (art Review 4, 20 Dec 2026).** `M_Planet_Unlit` (opaque, UNLIT, built headless by
+  `build_planet_material.py`, which `import_to_unreal.py --set EarthSky` also calls): Emissive = (T_Palette_BaseColor(UV)
+  x `Brightness` x lerp(`ShadeMin`, 1, saturate(dot(VertexNormalWS, normalize(`LightDir`)))) + Fresnel(`RimExponent`) x
+  `RimColour` Earth Sky x `RimStrength`) x EyeAdaptationInverse. No sun or exposure reaches it: each swatch lands near
+  its own value (Cabin Teal ocean about 100 grey lit, 55% of that on the far side; Starlight clouds near white). A fixed
+  day side, `LightDir` (0.45, -0.35, 0.82) in world. `MI_Planet_Earth`: Brightness 1.0, ShadeMin 0.55, RimStrength
+  0.35, RimExponent 4. `MI_Planet_Clouds`: Brightness 1.0, ShadeMin 0.70, RimStrength 0. Tuning, one value at a time:
+  ocean under 90 -> Brightness 1.2; over 140 -> 0.85; rim too wide -> RimExponent 6.
 
 **The sky** (editor-built: `build_sky_materials.py`, run in the open editor; keyframes `EarthSky_Keys.csv`, preview
 `52_EarthSky_Keyframes.png`, one column per key from Ground to Cruise, elevation -0.15 at the bottom to 1 at the top):
@@ -2470,8 +2477,8 @@ sea. The sky in the renders is the M_SkyGradient formula below, built as a Blend
   R+13.5 (never pure white, never black).
 
 ### Import and placement (editor-operator, in order)
-1. Run `import_to_unreal.py --set EarthSky` (the usual way). It makes `MI_Palette_Planet` and assigns it to
-   SM_Origin_Earth; everything else gets MI_Palette. Check that the report lists no collision on any of the 7 meshes.
+1. Run `import_to_unreal.py --set EarthSky` (the usual way). It makes `M_Planet_Unlit`, `MI_Planet_Earth` and
+   `MI_Planet_Clouds` and assigns them to SM_Origin_Earth and SM_Origin_CloudSea; everything else gets MI_Palette. Check that the report lists no collision on any of the 7 meshes.
 2. Run `build_sky_materials.py` in the editor (`py "<repo>/Art/FirstPlayable/build_sky_materials.py"`) and read its
    `SKY MATERIALS` log: every `links ok` must be True (a False names the pair to wire by hand from the formulas above).
 3. Turn on Custom Depth-Stencil Pass = Enabled with Stencil (Project Settings > Rendering > Postprocessing).

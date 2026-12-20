@@ -392,7 +392,7 @@ SETS = {
                    # Review 1 M3: the landing gear (no collision; physics-netcode owns the wheels)
                    'SM_ShipExt_GearNose', 'SM_ShipExt_GearMain', 'SM_ShipExt_GearWheel', 'SM_ShipExt_GearWheel_Whitewall'],
     # Earth launch E5 (EarthLaunch_DomeTerminal_Brief, build_earthsky.py): the cloud puffs, the punch shell, the Origin
-    # Earth (MI_Palette_Planet, below) and its cloud sea. Existing palette cells only. All new packages, no collision
+    # Earth and its cloud sea (M_Planet_Unlit MIs, below). Existing palette cells only. All new packages, no collision
     'EarthSky': ['SM_CloudPuff_01', 'SM_CloudPuff_02', 'SM_CloudPuff_03', 'SM_CloudPuff_04', 'SM_Cloud_PunchShell',
                  'SM_Origin_Earth', 'SM_Origin_CloudSea'],
 }
@@ -854,30 +854,23 @@ if AF_MATS:
     mi_rock = build_asteroid_materials()
 else:
     mi_rock = unreal.load_asset(MAT_DIR + '/MI_Palette_Rock') if eal.does_asset_exist(MAT_DIR + '/MI_Palette_Rock') else mi_pal
-PLANETS_ = {'SM_Origin_Earth'}                    # E5: the Origin Earth gets the Earth Sky rim (ArtStyle: planets)
+PLANETS_ = {'SM_Origin_Earth', 'SM_Origin_CloudSea'}   # E5: unlit planet MIs (art Review 4), from build_planet_material.py
 
 
 def build_planet_material():
-    """E5: MI_Palette_Planet, M_Toon_Master with RimLight on and an Earth Sky rim (the soft glow round the Origin Earth)."""
-    ensure_rim_switch(master)
-    pl = get_or_create('MI_Palette_Planet', MAT_DIR, unreal.MaterialInstanceConstant,
-                       unreal.MaterialInstanceConstantFactoryNew())
-    mel.set_material_instance_parent(pl, master)
-    mel.set_material_instance_static_switch_parameter_value(pl, 'RimLight', True)
-    mel.set_material_instance_scalar_parameter_value(pl, 'RimStrength', 1.0)          # tune once in PIE, one value
-    mel.set_material_instance_vector_parameter_value(pl, 'RimColour', unreal.LinearColor(0.2705, 0.5906, 0.7913, 1))
-    mel.update_material_instance(pl)
-    eal.save_loaded_asset(pl)
-    log.append(f'MI_Palette_Planet: RimLight {mel.get_material_instance_static_switch_parameter_value(pl, "RimLight")}, '
-               f'RimStrength {mel.get_material_instance_scalar_parameter_value(pl, "RimStrength")}')
-    return pl
+    """E5 / art Review 4: M_Planet_Unlit with MI_Planet_Earth and MI_Planet_Clouds (build_planet_material.py), so the
+    Origin Earth holds its brief values at any sun and exposure. Returns {mesh name: MI}."""
+    _pp = os.path.join(SRC, 'build_planet_material.py')
+    _pg = {'__name__': 'planet_lib', '__file__': _pp}
+    exec(compile(open(_pp, encoding='utf-8').read(), _pp, 'exec'), _pg)
+    return _pg['build_planet_materials'](log)
 
 
 if ONLY_SET in (None, 'EarthSky'):
-    mi_planet = build_planet_material()
+    mi_planets = build_planet_material()
 else:
-    mi_planet = unreal.load_asset(MAT_DIR + '/MI_Palette_Planet') if eal.does_asset_exist(MAT_DIR + '/MI_Palette_Planet') \
-        else mi_pal
+    mi_planets = {n: unreal.load_asset(MAT_DIR + '/' + mi) for n, mi in (('SM_Origin_Earth', 'MI_Planet_Earth'),
+                  ('SM_Origin_CloudSea', 'MI_Planet_Clouds')) if eal.does_asset_exist(MAT_DIR + '/' + mi)}
 m_scope = unreal.load_asset(MAT_DIR + '/M_RadarScope') if eal.does_asset_exist(MAT_DIR + '/M_RadarScope') else None
 if AF_MATS and m_scope is None:
     log.append('NOTE M_RadarScope missing: the scope screen keeps MI_Palette until editor-operator builds it (README), '
@@ -1234,7 +1227,7 @@ for name in FBX_NAMES:
         elif name in ROCKS_:
             m_ = mi_rock
         elif name in PLANETS_:
-            m_ = mi_planet
+            m_ = mi_planets.get(name, mi_pal)
         elif name in SIGN_FACES:
             m_ = mi_sign
         elif name in LAMPS:
