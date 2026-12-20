@@ -511,6 +511,14 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     - **Climb:** the climb band state ("too steep", "too shallow", "STALL").
     - **Punch:** "Into the clouds! Hold on!"
     - **Not the pilot, or AUTO flying:** a hold-on line.
+
+  **E4 playtest checklist (reviewer-qa, 20 Dec 2026; after the headless and editor rounds).**
+  - Solo: AUTO lines up, the THROTTLE UP lamp is lit, 1.5 s later she rolls; ROTATE lights at 80 m/s; AUTO rotates, lifts off, holds the band, the gear folds from 15 to 70 m with one clunk, Ascent at 1,500 m. Fly it by hand: throttle up, pull at the lamp, hold 20 to 30 deg; pull to 40 deg and hear the horn, let go and see the nose drop. Never touch the throttle for 30 s (AUTO takes the roll). Pull back too early (under 72 m/s): nothing happens.
+  - Late rotate: roll but never pull; at 300 m left AUTO yanks her off, unbelted passengers are thrown and every passenger aboard loses 10 mood, no fee.
+  - Consequences: gyro off, door open, cart unclamped, one at a time: each bills once, at the throttle up (cart 2 s later), not twice at the takeoff. `LaunchNow` with each armed: billed once at the takeoff. `MissionNext` during the taxi, the roll and the climb: each bills once; the nav lands in Cruise (see the known limit for the roll and climb).
+  - 2 players: the client pilots the roll; both screens see the field drop and tilt smoothly, the gear fold and the stall horn only in the cockpit. A late join mid-climb sees the gear in the right state and the field at the right height, and hears no old PA.
+  - Lag (`Net PktLag=100` and 200): no jump of the field on lift-off or at Ascent that shows on screen; the pitch matches the floor tilt within a ping.
+  - Break it: open the cargo door and throw cargo out on the roll (billed "Lost on the runway"); unbuckle everyone before the late rotate; spam the AUTO button on the roll; disconnect the pilot on the roll and in the climb; try EVA cycling on the taxi, roll and climb (refused with a line); a crate on the floor at the rotate (slides aft).
 - **E5. The sky transition.** Cloud layer, the white-out, the swap at peak white, the sky gradient and star fade, the
   booster kick, the Origin Earth hand-off (builds the Origin layer if V1 hasn't), streaming rules (destination loaded in
   Boarding, field unloaded in Cruise). [physics-netcode: timeline and layers; pipeline-artist: clouds, sky material,
