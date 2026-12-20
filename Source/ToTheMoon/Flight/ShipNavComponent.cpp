@@ -360,11 +360,20 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 			TTMShipNavLocal::NavModeName(Sim.Mode), TTMShipNavLocal::NavModeName(NewMode), Why, Sim.Distance, Sim.Speed);
 	}
 
-	// A debug jump into flight skips the climb: start at AUTO speed
-	if ((NewMode == EShipNavMode::Flight) && (Sim.Mode == EShipNavMode::Parked || Sim.Mode == EShipNavMode::Docked || Sim.Mode == EShipNavMode::Taxi))
+	// A debug jump into flight skips the climb: start at AUTO speed (E4: from the roll or the climb too, level, not at the
+	// climb's 450 m/s with the nose 25 deg up)
+	if ((NewMode == EShipNavMode::Flight) && (Sim.Mode == EShipNavMode::Parked || Sim.Mode == EShipNavMode::Docked || Sim.Mode == EShipNavMode::Taxi
+		|| Sim.Mode == EShipNavMode::TakeoffRoll || Sim.Mode == EShipNavMode::Climb))
 	{
 		Sim.Speed = ActiveTuning.AutoCruiseSpeedMs;
 		Sim.Throttle = Sim.ThrottleLever = GetAutoThrottle();
+		if (Sim.Mode == EShipNavMode::TakeoffRoll || Sim.Mode == EShipNavMode::Climb)
+		{
+			Sim.Attitude = FRotator::ZeroRotator;
+			Sim.PitchRate = Sim.YawRate = Sim.RollRate = 0.0f;
+			Sim.YokePitch = Sim.YokeYaw = Sim.YokeRoll = 0.0f;
+			TakeoffStats.bStalling = false;
+		}
 	}
 	// F7: a debug jump back into flight from the docking or the dock (tail-first): nose forward again, at once
 	if (NewMode == EShipNavMode::Flight && (Sim.Mode == EShipNavMode::Docking || Sim.Mode == EShipNavMode::Docked)

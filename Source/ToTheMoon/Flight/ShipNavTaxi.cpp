@@ -16,6 +16,7 @@
 #include "Flight/ShipExteriorRoot.h"
 #include "Flight/TaxiRoute.h"
 #include "Physics/ShipInteriorVolume.h"
+#include "Preflight/GibbyGroundComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -101,10 +102,10 @@ namespace TTMShipNavTaxiLocal
 	/** Tests: how long after StoppedAtHoldShort the nav clears itself when nobody listens to OnTaxiEvent (s); < 0 never. */
 	static TAutoConsoleVariable<float> CVarTaxiTowerlessClear(
 		TEXT("ttm.Taxi.TowerlessClearSeconds"), 3.0f,
-		TEXT("Earth launch E3: with nobody bound to OnTaxiEvent (no Gibby Ground), the nav clears the takeoff itself this long (s) after stopping at the hold-short bar; < 0 = never (AUTO waits for SetTakeoffClearance)."));
+		TEXT("Earth launch E3: with no tower (no UGibbyGroundComponent on the game state), the nav clears the takeoff itself this long (s) after stopping at the hold-short bar; < 0 = never (AUTO waits for SetTakeoffClearance)."));
 #endif
 
-	/** Nobody bound to OnTaxiEvent (no tower): the nav clears itself this long after the stop at the bar (s; < 0 never). */
+	/** No tower (no Gibby Ground): the nav clears itself this long after the stop at the bar (s; < 0 never). */
 	float TaxiTowerlessClearSeconds()
 	{
 #if !UE_BUILD_SHIPPING
@@ -871,12 +872,13 @@ void UShipNavComponent::UpdateTaxiGround(const FShipTaxiRoute& Route, float Alon
 		}
 	}
 
-	// No tower listening (no Gibby Ground bound to OnTaxiEvent): the nav clears itself after a moment
+	// No tower (no Gibby Ground on the game state): the nav clears itself after a moment. Not "nobody bound to OnTaxiEvent":
+	// the launch sequence binds it too (E4), so that test was always false.
 	const float Towerless = TaxiTowerlessClearSeconds();
-	if (TaxiStats.bHeldShort && !TaxiStats.bCrossedHoldShort && !bTakeoffCleared && !OnTaxiEvent.IsBound() && Towerless >= 0.0f
-		&& Now - TaxiStats.HeldShortAt >= Towerless)
+	if (TaxiStats.bHeldShort && !TaxiStats.bCrossedHoldShort && !bTakeoffCleared && Towerless >= 0.0f
+		&& Now - TaxiStats.HeldShortAt >= Towerless && !UGibbyGroundComponent::Get(this))
 	{
-		UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: nobody listens to OnTaxiEvent (no tower): the nav clears the takeoff itself, %.1f s after the stop at the bar."),
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: no tower (no Gibby Ground): the nav clears the takeoff itself, %.1f s after the stop at the bar."),
 			Now - TaxiStats.HeldShortAt);
 		SetTakeoffClearance(true);
 	}
