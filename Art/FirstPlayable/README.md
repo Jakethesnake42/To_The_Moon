@@ -315,9 +315,9 @@ GlassUV` re-exports just them. In the open editor: `py "<repo>/Art/FirstPlayable
 material, re-imports the set and logs a `GLASSFIX` line per mesh.
 **Glints down to 0.07 (art Review 5 G1, 20 Dec 2026).** Unlit, the glints at `OpacityGlint` 0.30 read as solid cream
 planks over space (about 153 grey); the rule is at most 60 grey over space with the clear glass at 25-27. `OpacityGlint`
-is now 0.07 (nothing else changes). In the open editor: `py "<repo>/Art/FirstPlayable/build_glass_material.py"` (logs
-`GLASS before/after`, saves the material). Tune that one value: 0.05 if a strip still reads over 60, 0.09 if the strips
-vanish over the bright sky.
+is now 0.04 (0.07 measured 83-88 grey in game; nothing else changes). In the open editor:
+`py "<repo>/Art/FirstPlayable/build_glass_material.py"` (logs `GLASS before/after`, saves the material). Tune that one
+value: 0.03 if a strip still reads over 60, 0.05 if the strips vanish over the bright sky.
 
 **`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026; superseded by the unlit glass above).** The PIE check settled it:
 with the glass shown, empty space read (55,43,22)-(60,48,26); with `SM_FlightDeck_WindshieldGlass` hidden it read
@@ -1876,6 +1876,15 @@ The `SM_EVA_HelmetBand_*` meshes are retired by the crest (not deleted; nothing 
   now also tries blocks down to Z 40 and aft faces back to X -58 / -64: it placed the screen target at deck (-56, +144),
   the block from X -58 to -5 with its top at Z 40 (was -46 and 52), the base disc (r 8.8) on the block, 3.4 cm inside the
   skin at its nearest; the selector pod re-solved to plate centre (-17, +147, 66), 25 cm over the block top.
+- Round 2 (the same day): from the seat the selector was about 12 % aimable, because the launch key's UseZone (24 x 24 x
+  16, `PreflightControlBase`) sat on the sight line and E started the launch key. `_sel_solve` now counts the UseZones of
+  LaunchKey, GyroToggle and SeatBeltPlate as blockers and fires a 5 x 5 x 5 fan from PilotEye through the selector's
+  own UseZone (14 x 14 x 6): at least `SEL_AIM` 90 % must reach it first (past the zones, the monitor, the console, the
+  deck meshes and the skin), the pod may not hide any of the cabinet face (`F6D_SEL_FACE`), and it may not cut the
+  launch key's own fan (94 % with or without it). Pods up to 50 cm are tried (`F6D_SEL_KMAX`). Result: plate centre
+  deck (-20, +143, 84), a 43 cm pod right of the cabinet, 92 % aimable, 1.17 m from the eye, 19 deg from the screen
+  centre. Glints 0.07 -> 0.04. In the open editor: `py "<repo>/Art/FirstPlayable/apply_selector_aim.py"` (set
+  `SelectorAim`, the console only), then SnapToConsole on FD_HullCamSelector in both levels.
 - The glare shield's ends (build_ship.py `_sl_console`): the overhang aft of the hood face (the 2 cm lip and its chrome
   strip) took the cone wall's width at its own X (127 cm at HF X 2200.5) while the hood face's top, 7.5 cm forward,
   stops at 92 (the wall narrows fast there), so each end stuck out as a fin into the side panes. The overhang is now

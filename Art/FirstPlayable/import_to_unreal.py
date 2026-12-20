@@ -259,6 +259,8 @@ SETS = {
     # Jake, 20 Dec 2026: the Hull-O-Vision set 1.25x on a lower, longer cheek block (the console's HullCamMonitor /
     # HullCamSelector sockets move) and the glare shield's ends trimmed flush with the dash. Same slots and socket names.
     'HullVision': ['SM_FlightDeck_Console', 'SM_FlightDeck_HullCamMonitor'],
+    # the HullCam selector pod re-solved with the preflight controls' UseZones as blockers (the launch key's hid it)
+    'SelectorAim': ['SM_FlightDeck_Console'],
     # Docs/Art/Pillbox_Brief.md (build_pillbox.py): the roof Rock-Buster turret (milestone 5, P1-P2)
     'Pillbox': [
         'SM_Pillbox_Collar', 'SM_Pillbox_Bubble', 'SM_Pillbox_Barrel', 'SM_Pillbox_HeatNeedle',

@@ -519,6 +519,39 @@ def _sel_pedestal(M, top):
     return pts + foot, foot
 
 
+SEL_AIM = float(os.environ.get('F6D_SEL_AIM', '0.90'))   # share of the selector's UseZone fan aimable from PilotEye
+ZONE_SOCKETS = ('LaunchKey', 'GyroToggle', 'SeatBeltPlate')   # PreflightControlBase UseZones: 24 x 24 x 16, 3 cm up +Z
+
+
+def _box_polys(M, hx, hy, z0, z1, base=0):
+    """A box (local X +-hx, Y +-hy, Z z0..z1) under matrix M: (vertices, quads) for a BVH."""
+    vs = [M @ Vector((x, y, z)) for x in (-hx, hx) for y in (-hy, hy) for z in (z0, z1)]
+    fs = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return vs, [tuple(base + i for i in f) for f in fs]
+
+
+def _zone_fan(M, hx, hy, z0, z1):
+    """5 x 5 x 5 points through a UseZone box (the coordinator's 125-ray seat fan)."""
+    return [M @ Vector((hx * u / 2, hy * v / 2, z0 + (z1 - z0) * w / 4)) for u in range(-2, 3) for v in range(-2, 3)
+            for w in range(5)]
+
+
+def _aim_share(E, pts, own_t, blockers, skin=True):
+    """Share of rays from E to pts that reach own_t (the control's own UseZone) before any blocker or the skin."""
+    ok = 0
+    for p in pts:
+        d = p - E
+        n_ = d.normalized()
+        hit = own_t.ray_cast(E, n_, d.length + 0.2)
+        reach = hit[3] if hit[0] is not None else d.length
+        if any(t_.ray_cast(E, n_, reach - 0.002)[0] is not None for t_ in blockers):
+            continue
+        if skin and any(_skin_clear(E + n_ * (reach * k / 12)) < 0.0 for k in range(6, 12)):
+            continue
+        ok += 1
+    return ok / max(len(pts), 1)
+
+
 def _sel_solve(cn, HCM):
     """Cockpit walls review, item 2: the HullCam selector plate goes on a pedestal on the cheek block's top, beside the
     monitor screen, facing PilotEye (the plate's +Z points at the eye, +X up the plate). Candidates on a 1 cm grid over
@@ -567,6 +600,20 @@ def _sel_solve(cn, HCM):
         n_occ += 1
     deck_t = BVHTree.FromPolygons(dv, dp) if dp else None
     occ = [t_ for t_ in (mon_t, cn_t, deck_t) if t_ is not None]
+    # the preflight controls' UseZones block the pilot's interaction trace (Visibility) like walls: the 1.25x round's
+    # selector passed every sight line to its meshes, yet from the seat 93 of 125 rays hit the launch key's zone first
+    zv, zp = [], []
+    for sn in ZONE_SOCKETS:
+        if sn in cs_:
+            v_, f_ = _box_polys(cs_[sn], 0.12, 0.12, -0.05, 0.11, len(zv))
+            zv += v_
+            zp += f_
+    zone_t = BVHTree.FromPolygons(zv, zp) if zp else None
+    occ_aim = occ + ([zone_t] if zone_t else [])
+    key_M = cs_.get('LaunchKey')
+    key_fan = _zone_fan(key_M, 0.12, 0.12, -0.05, 0.11) if key_M else []
+    key_t = BVHTree.FromPolygons(*_box_polys(key_M, 0.12, 0.12, -0.05, 0.11)) if key_M else None
+    key_base = _aim_share(E, key_fan, key_t, [t_ for t_ in occ if t_ is not cn_t], skin=False) if key_M else 1.0
     scr = HCM @ dict(ASSETS['SM_FlightDeck_HullCamMonitor'].sockets)['Screen'].translation
     DS = Vector((22.10, 0, 0))
     side = [p - DS for p in f6_pane_samples(SF_S[-1][0], SP_OUT, 0.012)]
@@ -574,6 +621,9 @@ def _sel_solve(cn, HCM):
     ds = (scr - E).normalized()
     SCRm = HCM @ dict(ASSETS['SM_FlightDeck_HullCamMonitor'].sockets)['Screen']
     screen = [SCRm @ Vector((0.0, SCR_W * MON_SCALE * u / 8, SCR_H * MON_SCALE * w / 6)) for u in range(-4, 5) for w in range(-3, 4)]
+    if os.environ.get('F6D_SEL_FACE', '1') == '1':       # keep the pod off the whole cabinet face (knobs, plate), not just the screen
+        screen += [SCRm @ Vector((-0.01, 0.95 * MON_W * MON_SCALE * u / 8, 0.95 * MON_H * MON_SCALE * w / 6))
+                   for u in range(-4, 5) for w in range(-3, 4)]
 
     def frame(c):
         n_ = (E - c).normalized()
@@ -582,7 +632,7 @@ def _sel_solve(cn, HCM):
     cands = []
     for i in range(int(round((CB_X1 - CB_X0) / 0.01)) + 1):
         for j in range(0, 31):
-            for k in range(5, int(os.environ.get('F6D_SEL_KMAX', '36'))):
+            for k in range(5, int(os.environ.get('F6D_SEL_KMAX', '50'))):
                 c = Vector((CB_X0 + 0.01 * i, CB_Y0 + 0.01 * j, top + 0.01 * k))
                 if (c - E).length > 1.5:
                     continue
@@ -590,6 +640,7 @@ def _sel_solve(cn, HCM):
                 cands.append((ang + 40.0 * (c.z - top), c))
     cands.sort(key=lambda t: t[0])
     fails = {}
+    best_aim = [0.0, None]
     for sc, c in cands:
         M = frame(c)
         ped, foot = _sel_pedestal(M, top)
@@ -626,6 +677,13 @@ def _sel_solve(cn, HCM):
                     blocked += 1
             if blocked:
                 why = 'view'
+            else:
+                sel_t = BVHTree.FromPolygons(*_box_polys(M, 0.07, 0.07, 0.0, 0.06))
+                aim = _aim_share(E, _zone_fan(M, 0.07, 0.07, 0.0, 0.06), sel_t, occ_aim)
+                if aim < SEL_AIM:
+                    why = 'aim'
+                    if aim > best_aim[0]:
+                        best_aim[:] = [aim, c.copy()]
         if why is None:
             b = bmesh.new()
             bmesh.ops.convex_hull(b, input=[b.verts.new(p) for p in ped])
@@ -641,10 +699,19 @@ def _sel_solve(cn, HCM):
             if hid:
                 why = 'panes'
                 b.free()
+            elif key_M is not None:
+                key_aim = _aim_share(E, key_fan, key_t, [pb, pl] + [t_ for t_ in occ if t_ is not cn_t], skin=False)
+                if key_aim < key_base - 0.02:
+                    why = 'key'
+                    b.free()
         if why is None:
             v = c - E
             F6D['sel_view'] = (math.degrees(math.atan2(v.y, v.x)), math.degrees(math.atan2(v.z, v.xy.length)), v.length,
                                math.degrees(v.normalized().angle(ds)), c.z - top)
+            F6D['sel_aim'] = (aim, key_aim if key_M is not None else None, key_base)
+            print(f'F6D SELECTOR aim from PilotEye: {aim * 100:.0f} % of its UseZone fan (need {SEL_AIM * 100:.0f}; the '
+                  f'UseZones of {", ".join(ZONE_SOCKETS)} block), the launch key\'s fan {key_aim * 100 if key_M else 0:.0f} % '
+                  f'(without the selector {key_base * 100:.0f} %)')
             print(f'F6D SELECTOR placed: plate centre deck ({c.x * 100:.0f}, {c.y * 100:.0f}, {c.z * 100:.0f}), pedestal '
                   f'{(c.z - top) * 100:.0f} cm over the block top; from PilotEye {F6D["sel_view"][0]:.1f} deg left, '
                   f'{F6D["sel_view"][1]:.1f} deg, {v.length:.2f} m, {F6D["sel_view"][3]:.1f} deg from the screen centre; '
@@ -652,7 +719,7 @@ def _sel_solve(cn, HCM):
                   f'deck meshes')
             return M, b
         fails[why] = fails.get(why, 0) + 1
-    raise RuntimeError(f'F6D SELECTOR: no place passes ({fails})')
+    raise RuntimeError(f'F6D SELECTOR: no place passes ({fails}); best aim {best_aim[0] * 100:.0f} % at {best_aim[1]}')
 
 
 def _f6d_console():
