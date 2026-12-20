@@ -24,6 +24,7 @@ import e1t, e3t
 def log(s):
     unreal.log('[E4T] ' + s)
 
+REL_S = 0.4                 # keys up this long before NavAuto on (see _bar)
 BAR_ALONG = 316.0           # the hold-short bar, nose wheel along the E2 line (m)
 LINE_END = 413.0
 _S = {}
@@ -204,6 +205,8 @@ def _program(now, along, cross, sp, alt):
                 _S.pop('stopped_at', None)
         elif st == 'bar':
             _bar(now, along, cross, sp, xr)
+        elif st == 'barrel':
+            _barrel(now, along, sp)
         elif st in ('barauto', 'roll', 'lined', 'stall', 'pull', 'flown'):
             _after(now, along, cross, sp, alt)
         return
@@ -214,6 +217,8 @@ def _program(now, along, cross, sp, alt):
             _set('bar', '%.1f m before the bar' % (BAR_ALONG - along))
         elif st == 'bar':
             _bar(now, along, cross, sp, xr)
+        elif st == 'barrel':
+            _barrel(now, along, sp)
         else:
             _after(now, along, cross, sp, alt)
         return
@@ -226,11 +231,18 @@ def _bar(now, along, cross, sp, xr):
     to_bar = BAR_ALONG - along
     _steer(0.0, cross, xr, 0.5, 2.5)
     _speed(sp, _S['bar_speed'] - 0.4, _S['bar_speed'] + 0.4)
-    if to_bar <= _S['auto_at']:
+    # let go of every key REL_S before AUTO goes on (else the last lagged yoke input reaches the server after the AUTO on
+    # and reads as the pilot taking the yoke: "takes the yoke: AUTO off"), so release that far earlier
+    if to_bar <= _S['auto_at'] + sp * REL_S:
         for k in ('D', 'A', 'LeftShift', 'LeftControl', 'S'):
             _kd(k, False)
+        _S['until'] = now + REL_S
+        _set('barrel', 'keys released %.1f m before the bar at %.2f m/s' % (to_bar, sp))
+
+def _barrel(now, along, sp):
+    if now >= _S['until']:
         _send('client', 'NavAuto on')
-        _set('barauto', 'AUTO on %.1f m before the bar at %.2f m/s' % (to_bar, sp))
+        _set('barauto', 'AUTO on %.1f m before the bar at %.2f m/s' % (BAR_ALONG - along, sp))
 
 def _after(now, along, cross, sp, alt):
     """At the line-up: 'late' (full throttle, never pull) or 'stall' (pull from 72 m/s, hold until the STALL)."""
