@@ -625,6 +625,7 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     - Gibby Ground forgets the taxi: the clearance, the incursion and the fee flags reset (`ServerResetRun`).
     - Nothing is billed for the abandoned flight.
     - The nav parks itself on the pad in its own phase handler.
+    - The passenger manifest resets as at MissionStart, in its own phase handler. The roster respawns and the per-flight state (lift-off, rough ride, moods seen) clears. On a jump into Boarding, boarding opens again for the new roster.
 
   **E6 sign-off (reviewer-qa, 20 Dec 2026).** E1 to E5 passed their 2-player editor rounds; the 4-player run of the whole launch passed on 4 machines (crates within 0.6 cm, gear hides at about 69 m everywhere, NET 2,850). The break-it cases pass except C5 (a jump back to Boarding after the gate), fixed in 0c987b8; recheck pending. Code review of the E6 commits found no blockers. Open before the PR is called finished: the C5 recheck; check the 388 ms (first swap) and 400 ms (depot) hitches in a packaged build; the jump-back nav reset (knocked posts, launch roughness). Mechanics.md has the E1 to E6 sections and known limits.
 

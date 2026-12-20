@@ -839,6 +839,16 @@ void UPassengerManifestComponent::SpawnRoster()
 
 void UPassengerManifestComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
 {
+	// E6: a debug jump back to before the Launch after the ship left the gate (MissionJump Boarding from Cruise): a fresh
+	// manifest as at MissionStart (the roster respawns, the per-flight state clears), like the launch sequence's own
+	// reset. Into Boarding, the check below then opens boarding for the new roster.
+	const bool bBackBeforeLaunch = NewPhase == EMissionPhase::None || NewPhase == EMissionPhase::Boarding || NewPhase == EMissionPhase::PreflightChecks;
+	if (bBackBeforeLaunch && (Manifest.bLiftedOff || LiftoffTime >= 0.0) && HasServerAuthority())
+	{
+		UE_LOG(LogPassengers, Log, TEXT("Jumped back before the Launch after the gate: the passenger manifest resets as at MissionStart."));
+		ResetForNewMission(CurrentRunType);
+	}
+
 	if (Manifest.Entries.Num() == 0)
 	{
 		return;
