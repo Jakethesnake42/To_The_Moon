@@ -327,6 +327,11 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
 - **E2. Gibby Field art.** The gate deck and canopy, the terminal, the tower, the fuel truck, trees (two meshes, instanced),
   hills, runway markings, the sunny rig preset. The departure board, bag drop and crates move onto the gate deck.
   [art-director brief exists: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`; pipeline-artist; editor-operator]
+  **E2 art built offline (20 Dec 2026):** 21 field meshes plus landing gear (`build_earthfield.py`, FBX in
+  `Art/FirstPlayable/FBX/`, renders `50_*` and `51_*`), passed art-director Review 1 with its fixes; not imported yet.
+  **[Claude, 20 Dec 2026] The gear retracts after takeoff:** each leg folds 90 degrees about its top hinge (mains
+  inward, nose to starboard) in the Climb, with a felt clunk; it drops again before landing on Earth if that ever
+  exists. The apron-to-hold-floor height is 2.2 m (`GD_H`); E1's ground layer must match it.
 - **E3. Taxi gameplay.** The line offset on the course ball, grass and fees, edge posts, the hold-short bar and Gibby
   Ground's clearance, the incursion, felt motion on the ground (pushes, seam ticks, turn kicks), passengers reacting.
   [physics-netcode: felt motion; gameplay-coder: clearance, fees, lamps, PA lines; economy-designer: fees]

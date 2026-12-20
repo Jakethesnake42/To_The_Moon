@@ -382,6 +382,15 @@ SETS = {
     # and the three dent sounds (SET_SOUNDS, through Tools/Audio/import_sfx.py). All new packages
     'Stage14d': ['SM_Oversize_Tuba', 'SM_Oversize_Tuba_Damaged', 'SM_Oversize_Clock', 'SM_Oversize_Clock_Damaged',
                  'SM_Oversize_Canoe', 'SM_Oversize_Canoe_Damaged', 'SM_Decal_OversizeTag'],
+    # Earth launch E2 (EarthLaunch_DomeTerminal_Brief Part A, build_earthfield.py): Gibby Field. New palette cells 27-30
+    # (Tarmac, Fir, Canopy, 31 Grass), so this set re-imports the palette textures (PALETTE below). All new packages
+    'EarthField': ['SM_Field_GateDeck', 'SM_Field_Terminal', 'SM_Field_Pylon', 'SM_Field_Tower', 'SM_Field_FuelTruck',
+                   'SM_Tree_Fir', 'SM_Tree_Lollipop', 'SM_Field_Hill_01', 'SM_Field_Hill_02', 'SM_Field_Hill_03',
+                   'SM_Field_Hill_04', 'SM_Field_Runway', 'SM_Field_Taxiway', 'SM_Field_Taxiway_Corner', 'SM_Field_Apron',
+                   'SM_Field_TaxiLine', 'SM_Field_StopBar', 'SM_Field_StopBar_Clear', 'SM_Field_StopBar_SignLamps',
+                   'SM_Field_EdgePost', 'SM_Field_EdgePost_Down',
+                   # Review 1 M3: the landing gear (no collision; physics-netcode owns the wheels)
+                   'SM_ShipExt_GearNose', 'SM_ShipExt_GearMain', 'SM_ShipExt_GearWheel', 'SM_ShipExt_GearWheel_Whitewall'],
 }
 # Sound waves per set: Art/Audio/SFX/SFX_<name>.wav into /Game/Audio/SFX with the settings in Tools/Audio/import_sfx.py
 SET_SOUNDS = {
@@ -512,13 +521,17 @@ def recook_collision(sm):
     sm.set_editor_property('support_physical_material_masks', sm.get_editor_property('support_physical_material_masks'),
                            unreal.PropertyAccessChangeNotifyMode.ALWAYS)
 
+# Earth launch E2: the stop bar lamps (red / green) and the sign's blink lamps keep their hue; the pylon's starburst is
+# a lit sign face (its Ink letters sit on non-glow cells).
+LAMPS |= {'SM_Field_StopBar', 'SM_Field_StopBar_Clear', 'SM_Field_StopBar_SignLamps'}
+SIGN_FACES |= {'SM_Field_Pylon'}
 
 # ---------------------------------------------------------------- textures
 # A set-only run keeps the existing palette textures and M_Toon_Master (they are shared by every kit mesh).
 KIT_BASE = ONLY is None or not all(eal.does_asset_exist(p) for p in (
     TEX_DIR + '/T_Palette_BaseColor', TEX_DIR + '/T_Palette_RMA', MAT_DIR + '/M_Toon_Master', MAT_DIR + '/MI_Palette',
     MAT_DIR + '/MI_CRT_Screen'))
-PALETTE = KIT_BASE or ONLY_SET in ('FlightDeck', 'AsteroidField')   # cell 22 (Earth Sky); cells 24-26 (F4 rocks, scope)
+PALETTE = KIT_BASE or ONLY_SET in ('FlightDeck', 'AsteroidField', 'EarthField')   # cell 22 (Earth Sky); cells 24-26 (F4 rocks, scope); 27-31 (E2)
 if PALETTE:
     at.import_asset_tasks([task(f'{SRC}/Textures/T_Palette_BaseColor.png', TEX_DIR),
                            task(f'{SRC}/Textures/T_Palette_RMA.png', TEX_DIR)])

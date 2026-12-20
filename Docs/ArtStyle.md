@@ -662,7 +662,9 @@ station's main terminal is a retro-future glass dome. **Art calls [Claude, 18 De
   behind it.
 - **New palette cells (appended, never reordered):** 28 `Tarmac` `#5B6170` (matte; runways, taxiways, the apron;
   darker and cooler than Panel Slate so the Starlight markings and the Signal Blue line read), 29 `Fir` `#3E6B48` (matte;
-  fir trees), 30 `Canopy` `#5C8F4E` (matte; lollipop trees). Cell 27 stays held for `SignalBlue_Lamp`. Check: Canopy
+  fir trees), 30 `Canopy` `#5C8F4E` (matte; lollipop trees), 31 `Grass` `#7FB069` (matte; the field's ground, the
+  Launch base ground colour above) **[art-director, 20 Dec 2026]**. "Matte" is the 0.8 roughness band for all four.
+  Cell 27 stays held for `SignalBlue_Lamp` and no mesh uses it. Check: Canopy
   sits near the Avocado suit (`#6E8B2F`); trees never stand where suits are read (they are 300 m out), but art-director
   confirms in the grey test.
 
