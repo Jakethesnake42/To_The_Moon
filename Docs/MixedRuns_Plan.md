@@ -902,18 +902,6 @@ the editor closed. The server owns every rule below; clients draw from replicate
    CheckCrate → `T_Want_CheckCrate` to `BP_PassengerCharacter`'s Want Icon Textures (code fills it if empty).
 5. Nothing to place: the label attaches at MissionStart on a mixed run (check C-03 in `Lvl_PassengerRun` shows it).
 
-
-- **gameplay-coder:** the three `DA_CrateType_Oversize*` assets' rules (crate, not luggage, OVERSIZE tag, the pay line),
-  the MissionStart roll and the ground crew hold for the two not rolled, P-03's freight link, `Oversize <...>`.
-- **physics-netcode:** mass, centre of mass and collision for the three; the clock's topple; the canoe's co-lift grips at
-  both ends and its fit through the 180 cm door; strap fit (160 cm range from the item's centre).
-- **art-director, pipeline-artist:** the three meshes, damaged materials, dent sounds, the OVERSIZE tag.
-- **editor-operator:** place the three on the bag drop; the tests.
-- **economy-designer:** items 6 and 10.
-- **2-player test:** force each item in turn. Canoe: two players carry it end-first through the rear door, turn it in the
-  hold, strap it. Clock: leave it standing unstrapped and launch: it topples and bongs (dent). Tuba: Kowalski frets when
-  it rolls. Deliver each to the pad: the oversize pay line on both screens.
-
 #### 14c result (editor rounds at dae9ccc and 895f2e8, 20 Dec 2026) [Claude]
 
 Passed in 2P: the label (owner line legible at 0.8 m after the art fix), the bank slide, the ignored 20 s walk, CYCLE
@@ -921,7 +909,8 @@ refused with him in the hold, Reassure (+15 once a flight), the sign closing his
 the receipt (intact +10, dented or undelivered Furious), waiting at the pad, the lounge mood only after "Now, the
 lounge.", the call lamp, the post's CARGO and SIGNED lines, and a 5 m drop at the berth dents his crate.
 
-Known limits, left for the playtest (Jake asked us to stop looping on the lever, 20 Dec 2026):
+Known limits (the lever items are being fixed next with a headless lever test, Jake 20 Dec 2026: fix real bugs,
+test faster; the rest is left for the playtest):
 - With C-03 parked in the aft corner by the inner bulkhead he can't get through to it: after 3 re-paths (about 15 s)
   he says "I can't get near it!", loses 1 and sits down. Players or crates in the aisle trigger the same give-up.
 - Every draft lights the seat belt sign, which ends his crate trip first, so he is never blown out while fretting.
@@ -959,6 +948,19 @@ Try to break it:
 - [ ] `PaxOwnCrate P-03 C-03` while he frets, `PaxOwnCrate P-02 None`, `PaxFret` twice: no stuck state or duplicate labels.
 - [ ] Skip the unload (depart without signing): his mood and the results line.
 - [ ] Stand in the hold lane during a lever burst: a body hits you, then replans after a stall; frame time stays smooth with 8 or more loose bodies.
+
+### 14d. Oversize luggage (Should)
+
+- **gameplay-coder:** the three `DA_CrateType_Oversize*` assets' rules (crate, not luggage, OVERSIZE tag, the pay line),
+  the MissionStart roll and the ground crew hold for the two not rolled, P-03's freight link, `Oversize <...>`.
+- **physics-netcode:** mass, centre of mass and collision for the three; the clock's topple; the canoe's co-lift grips at
+  both ends and its fit through the 180 cm door; strap fit (160 cm range from the item's centre).
+- **art-director, pipeline-artist:** the three meshes, damaged materials, dent sounds, the OVERSIZE tag.
+- **editor-operator:** place the three on the bag drop; the tests.
+- **economy-designer:** items 6 and 10.
+- **2-player test:** force each item in turn. Canoe: two players carry it end-first through the rear door, turn it in the
+  hold, strap it. Clock: leave it standing unstrapped and launch: it topples and bongs (dent). Tuba: Kowalski frets when
+  it rolls. Deliver each to the pad: the oversize pay line on both screens.
 
 ## Design calls
 
