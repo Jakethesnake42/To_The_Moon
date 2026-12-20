@@ -542,7 +542,7 @@ BOARD_HALF, BOARD_Z, BOARD_H = 0.95, 2.70, 0.70
 
 
 def _pylon():
-    a = _dm('SM_Dome_InfoPylon', 'Info pylon (brief Part C): a Walnut Veneer octagon plinth r 1.2 (Z 0-0.95, slate kick, chrome band), a chrome column r 0.2 to Z 5.85, the four-faced flip board 1.9 x 1.9 x 0.7 (Z 2.35-3.05, Panel Slate box, chrome rims): on each face 3 rows x 26 Ink flap cards (6 cm pitch, 10 cm tall, row pitch 11 cm = AFlipBoard\'s defaults) with a slate hinge line, GOPHER SPACELINES in Starlight over them and an orange foot stripe; four chrome PA horns under the board; the atom on top (Shuttle Orange nucleus r 0.42 at Z 6.25, three chrome orbits 2.7 x 1.1 m, three chrome electrons). Never lit. Pivot = the dome floor centre (dome frame; it stands at the dome centre). Sockets Board_N / _E / _S / _W (UE +X / +Y / -X / -Y: the middle row\'s centre on the card fronts, +X out of the face, +Z up) and Board_<F>_Row1..3 (top to bottom), Horn (under the board, +X = N). UCX: the plinth (hull), the column, the board box.')
+    a = _dm('SM_Dome_InfoPylon', 'Info pylon (brief Part C): a Walnut Veneer octagon plinth r 1.2 (Z 0-0.95, slate kick, chrome band), a chrome column r 0.2 to Z 5.85, the four-faced flip board 1.9 x 1.9 x 0.7 (Z 2.35-3.05, Panel Slate box, chrome rims): on each face 3 rows x 26 Ink flap cards (6 cm pitch, 10 cm tall, row pitch 11 cm = AFlipBoard\'s defaults) with a slate hinge line, a Hull Cream header band (Z +0.19..+0.34 over the middle row) with GOPHER SPACELINES in Ink 9.5 cm caps, read from GATE 1, and an orange foot stripe; four chrome PA horns under the board; the atom on top (Shuttle Orange nucleus r 0.42 at Z 6.25, three chrome orbits 2.7 x 1.1 m, three chrome electrons). Never lit. Pivot = the dome floor centre (dome frame; it stands at the dome centre). Sockets Board_N / _E / _S / _W (UE +X / +Y / -X / -Y: the middle row\'s centre on the card fronts, +X out of the face, +Z up) and Board_<F>_Row1..3 (top to bottom), Horn (under the board, +X = N). UCX: the plinth (hull), the column, the board box.')
     a.add(bm_cyl(1.24, 0.08, 8), 'PanelSlate', mat=T(0, 0, 0.04) @ R(0, 0, 22.5))
     a.add(bm_cyl(1.20, 0.87, 8), 'WalnutVeneer', mat=T(0, 0, 0.08 + 0.435) @ R(0, 0, 22.5))
     a.add(bm_cyl(1.225, 0.05, 8), 'ChromeTrim', mat=T(0, 0, 0.975) @ R(0, 0, 22.5))
@@ -567,7 +567,9 @@ def _pylon():
         for row in range(3):
             y = 0.11 * (1 - row)
             a.add(bm_flat_polys([rect(-0.78, y - 0.003, 0.78, y + 0.003)], 0.0045), 'PanelSlate', mat=F)
-        text(a, 'GOPHER SPACELINES', 0.05, 'Starlight', F, 0, 0.245, 0.003, max_w=1.2, res=1)
+        # Review 6 option: a cream header band over the rows, read from GATE 1 at 15 m (the rows' sockets don't move)
+        a.add(bm_flat_polys([rect(-0.90, 0.185, 0.90, 0.335)], 0.003), 'HullCream', mat=F)
+        text(a, 'GOPHER SPACELINES', 0.095, 'Ink', F, 0, 0.26, 0.006, max_w=1.72, res=1, bold=0.002)
         a.add(bm_flat_polys([rect(-0.92, -0.31, 0.92, -0.28)], 0.003), 'ShuttleOrange', mat=F)
         S_ = _fr(o + d * 0.004, d, Z.cross(d), Z)
         a.socket(f'Board_{nm}', mat=S_)
@@ -745,8 +747,8 @@ def _deco_customs(a):
     text(a, 'YOUR OWN CARGO DOOR', 0.08, 'Ink', F @ R(0, 0, -4), 0, -0.04, 0.006, max_w=1.7, res=1)
     S = F @ T(0.05, -0.36, 0.009) @ R(0, 0, 12)
     o_, i_ = rrect(1.30, 0.42, 0.06, 2), rrect(1.18, 0.30, 0.03, 2)
-    a.add(bm_band(o_ + o_[:1], i_ + i_[:1], 0.0, 0.0005), 'HazardRed', mat=S)
-    text(a, 'CLOSED', 0.20, 'HazardRed', S, 0, 0, 0.0005, max_w=1.1, res=1, bold=0.004)
+    a.add(bm_band(o_ + o_[:1], i_ + i_[:1], 0.0, 0.0005), 'ShuttleOrange', mat=S)          # Review 6 D1: company
+    text(a, 'CLOSED', 0.20, 'ShuttleOrange', S, 0, 0, 0.0005, max_w=1.1, res=1, bold=0.004)  # orange, not red
 
 
 def _deco_lounge(a):
@@ -977,7 +979,7 @@ def dome_meshes():
     _arch_sign('Concourse', ['CONCOURSE B', 'ATTRACTIONS'])
     _arch_sign('Cargo', ['CARGO & CUSTOMS'])
     _shutter('OpeningSoon', 'Roll-down shutter, CONCOURSE B (brief Part C): a Station Panel shutter filling the arch\'s opening (5 cm into the dome from the face) with slate slat lines every 22 cm, a chrome bottom bar and an Ink handle, and a Hull Cream banner OPENING (orange) / SOON! (Ink). Pivot = the arch\'s (socket Arch_Concourse). UCX: one box over the opening.', _deco_soon)
-    _shutter('Customs', 'Roll-down shutter, CARGO & CUSTOMS (brief Part C: a shutter and a stamped sign): the same shutter with a cream notice CARGO & CUSTOMS / ALL FREIGHT VIA / YOUR OWN CARGO DOOR and a Hazard Red CLOSED stamp across it. Pivot = the arch\'s (socket Arch_Cargo). UCX: one box over the opening.', _deco_customs)
+    _shutter('Customs', 'Roll-down shutter, CARGO & CUSTOMS (brief Part C: a shutter and a stamped sign): the same shutter with a cream notice CARGO & CUSTOMS / ALL FREIGHT VIA / YOUR OWN CARGO DOOR and a crooked Shuttle Orange CLOSED stamp under it (art Review 6 D1: red is danger only). Pivot = the arch\'s (socket Arch_Cargo). UCX: one box over the opening.', _deco_customs)
     _shutter('Lounge', 'The STARVIEW LOUNGE arch\'s back panel (brief Part C: a signpost pointing back to the lounge, which is off the gangway): a Panel Slate panel filling the opening with a Hull Cream arrow toward GATE 1, GIBBY\'S STARVIEW LOUNGE / BACK THROUGH GATE 1, THEN LEFT in Starlight, an orange stripe. Pivot = the arch\'s (socket Arch_Lounge). UCX: one box over the opening.', _deco_lounge)
     _vault()
     _tube()

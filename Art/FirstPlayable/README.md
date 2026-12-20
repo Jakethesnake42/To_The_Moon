@@ -2579,7 +2579,8 @@ up the face, leaning out 3.9 degrees) faces GATE 1. The arches use the bottom tr
   0, 0) yaw 180, `Look_Pane14` (-728, -529, 0) yaw -144.
 - **Info pylon** `SM_Dome_InfoPylon` (2,696 / 4,000): walnut plinth r 1.2, chrome column, the four-faced board 1.9 x
   1.9 x 0.7 at Z 2.35-3.05, four PA horns, the atom at Z 6.25. Each face: 3 rows x 26 Ink cards (6 cm pitch, 10 cm
-  tall, 11 cm row pitch), GOPHER SPACELINES over them. **Flip board sockets** (for AFlipBoard): `Board_N` (95.4, 0,
+  tall, 11 cm row pitch), and over them a Hull Cream header band (Z 2.885-3.035) with GOPHER SPACELINES in Ink 9.5 cm
+  caps, so the board reads from GATE 1 at 15 m (art Review 6 option; the sockets did not move). **Flip board sockets** (for AFlipBoard): `Board_N` (95.4, 0,
   270) yaw 0, `Board_E` (0, 95.4, 270) yaw 90, `Board_S` (-95.4, 0, 270) yaw 180, `Board_W` (0, -95.4, 270) yaw -90:
   each on the card fronts at the middle row's centre, +X out of the face, +Z up. Per row: `Board_<F>_Row1..3` at Z
   281 / 270 / 259. These match AFlipBoard's defaults (RowCount 3, RowSpacingCm 11, FaceOutCm 0.6, 26 chars: the
@@ -2591,10 +2592,11 @@ up the face, leaning out 3.9 degrees) faces GATE 1. The arches use the bottom tr
 - **Arch kit** (all on the same `Arch_*` socket of `SM_Dome_Floor`): `SM_Dome_Arch` (200; the orange band, inner 3.8 m
   x 3.0 m, 2 UCX legs) on Lounge / Cargo / Concourse (GATE 1's doorway is the tube's mouth, no band);
   `SM_Dome_ArchSign_Gate` / `_Lounge` / `_Concourse` / `_Cargo` (253-322; no collision) on each;
-  `SM_Dome_Shutter_OpeningSoon` (226) on Concourse, `SM_Dome_Shutter_Customs` (689, the CLOSED stamp) on Cargo,
+  `SM_Dome_Shutter_OpeningSoon` (226) on Concourse, `SM_Dome_Shutter_Customs` (689, the crooked CLOSED stamp in
+  Shuttle Orange: art Review 6 D1, red is danger only) on Cargo,
   `SM_Dome_ArchBack_Lounge` (498, the arrow back through GATE 1) on Lounge; each 1 UCX box over the opening. The brief's
   800 for arch + shutter: Customs is 889 (the stamp and notice text).
-- **PANE 14** `SM_Dome_Pane14` (746 / 20, over: the stars, planet and plaque text are geometry): dome frame, plywood
+- **PANE 14** `SM_Dome_Pane14` (746; art Review 6 capped it at 800: the stars, planet and plaque text are geometry): dome frame, plywood
   painted night inside with a smiling planet, tape on the seams, the plaque PANE 14 ON BACKORDER / THANK YOU FOR YOUR
   PATIENCE; bare plywood and a tape X outside. 1 UCX.
 - **Vault** `SM_Gangway_Vault` (1,516 / 2,500): glass semi-ellipse hw 4.10, 5.20 high, hoops at world Y -185 / 165 /
