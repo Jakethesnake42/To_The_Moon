@@ -467,7 +467,7 @@ LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin
          # (the PR 25 CREW OUTSIDE lens, airlock lamps and chest box were cut in the ship layout cleanup; the DOORS & AIR
          # panel uses the F6a airlock lenses above)
          }
-# The one translucent mesh: slot 0 gets M_Windshield_Glass (opacity 0.0 body -> 0.30 by vertex alpha for the glints).
+# The one translucent mesh: slot 0 gets M_Windshield_Glass (unlit; build_glass_material.py: a faint body, glints by vertex alpha).
 GLASS = {'SM_FlightDeck_WindshieldGlass'}
 # F6a: two-slot meshes whose glass slot (the one imported from the Blender material M_Windshield_Glass) gets it; the
 # other slot stays on MI_Palette. Matched by slot name, not index, so an importer's slot order can't swap them.
@@ -719,35 +719,11 @@ def build_flightdeck_materials():
     log.append(f'MI_Palette_Lamp: EmissiveStrength {mel.get_material_instance_scalar_parameter_value(lamp, "EmissiveStrength")}, '
                f'ExposureCompensate {mel.get_material_instance_static_switch_parameter_value(lamp, "ExposureCompensate")}')
 
-    glass = get_or_create('M_Windshield_Glass', MAT_DIR, unreal.Material, unreal.MaterialFactoryNew())
-    glass.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
-    glass.set_editor_property('translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
-    glass.set_editor_property('two_sided', False)
-    mel.delete_all_material_expressions(glass)
-    g_col = mel.create_material_expression(glass, unreal.MaterialExpressionVectorParameter, -600, -100)
-    g_col.set_editor_property('parameter_name', 'GlassColor')
-    g_col.set_editor_property('default_value', unreal.LinearColor(1.0, 0.922, 0.686, 1))     # Starlight #FFF6D8, linear
-    g_rgh = mel.create_material_expression(glass, unreal.MaterialExpressionConstant, -600, 100)
-    g_rgh.set_editor_property('r', 0.2)
-    g_spc = mel.create_material_expression(glass, unreal.MaterialExpressionConstant, -600, 200)
-    g_spc.set_editor_property('r', 0.5)
-    g_vc = mel.create_material_expression(glass, unreal.MaterialExpressionVertexColor, -800, 400)
-    g_o0 = mel.create_material_expression(glass, unreal.MaterialExpressionScalarParameter, -800, 300)
-    g_o0.set_editor_property('parameter_name', 'OpacityBase')
-    g_o0.set_editor_property('default_value', 0.0)     # body: no veil (F4 Review 1; was 0.06, tinted space brown)
-    g_o1 = mel.create_material_expression(glass, unreal.MaterialExpressionScalarParameter, -800, 350)
-    g_o1.set_editor_property('parameter_name', 'OpacityGlint')
-    g_o1.set_editor_property('default_value', 0.30)
-    g_lp = mel.create_material_expression(glass, unreal.MaterialExpressionLinearInterpolate, -400, 350)
-    mel.connect_material_expressions(g_o0, '', g_lp, 'A')
-    mel.connect_material_expressions(g_o1, '', g_lp, 'B')
-    mel.connect_material_expressions(g_vc, 'A', g_lp, 'Alpha')
-    mel.connect_material_property(g_col, '', unreal.MaterialProperty.MP_BASE_COLOR)
-    mel.connect_material_property(g_rgh, '', unreal.MaterialProperty.MP_ROUGHNESS)
-    mel.connect_material_property(g_spc, '', unreal.MaterialProperty.MP_SPECULAR)
-    mel.connect_material_property(g_lp, '', unreal.MaterialProperty.MP_OPACITY)
-    mel.recompile_material(glass)
-    log.append('M_Windshield_Glass: translucent, Surface ForwardShading, Starlight, opacity lerp(0.0, 0.30, vertex alpha), roughness 0.2, specular 0.5')
+    # M_Windshield_Glass is built by build_glass_material.py (unlit since art Review 4 M1: the lit glass veiled space tan)
+    _gp = os.path.join(SRC, 'build_glass_material.py')
+    _gg = {'__name__': 'glass_lib', '__file__': _gp}
+    exec(compile(open(_gp, encoding='utf-8').read(), _gp, 'exec'), _gg)
+    glass = _gg['build_windshield_glass'](log)
     return lamp, glass
 
 

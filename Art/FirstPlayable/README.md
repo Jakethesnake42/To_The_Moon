@@ -287,12 +287,25 @@ when engaged), OFF COURSE lamp `_Off` / `_On`.
 
 **Materials:** `SM_FlightDeck_AutoCap_On` and `SM_FlightDeck_OffCourseLamp_On` use `MI_Palette_Lamp` (child of
 `M_Toon_Master` with `ExposureCompensate` on, EmissiveStrength 1.0: emissive x EyeAdaptationInverse, so the lamp keeps
-its swatch's hue at any exposure). `SM_FlightDeck_WindshieldGlass` uses `M_Windshield_Glass` (translucent, Surface
-ForwardShading, Starlight, opacity lerp(`OpacityBase` 0.0, `OpacityGlint` 0.30, vertex alpha), roughness 0.2, specular
-0.5, no refraction). Everything else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow and the glass
+its swatch's hue at any exposure). `SM_FlightDeck_WindshieldGlass` uses `M_Windshield_Glass` (UNLIT
+translucent since art Review 4 M1, built by `build_glass_material.py`; see "Glass: unlit" below). Everything else uses `MI_Palette`. In the Blender previews the lamps render at 1.0x glow and the glass
 with the same opacity rule (the previews were rendered with the old 0.06 body).
 
-**`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026).** The PIE check settled it:
+**Glass: unlit (art Review 4 M1, 20 Dec 2026).** Space still read tan through the windshield in E4 Cruise (181,163,126;
+navy 10,12,42 with `FD_WindshieldGlass` hidden or the DirectionalLight off) with `OpacityBase` already 0.0: a Default Lit
+translucent in Surface ForwardShading keeps its lit specular at any opacity, so the sun lit the glass into a veil at
+the cabin exposure. `M_Windshield_Glass` is now Translucent + **Unlit**, single-sided, built headless by
+`build_glass_material.py` (`import_to_unreal.py` calls the same function for FlightDeck):
+Emissive = lerp(`BodyColour` Earth Sky (0.2705, 0.5906, 0.7913) x `BodyGlow` 0.15, `GlassColor` Starlight (1.0, 0.922,
+0.686), vertex alpha) x EyeAdaptationInverse; Opacity = saturate(lerp(`OpacityBase` 0.03, `OpacityGlint` 0.30, vertex
+alpha) + Fresnel(exp 5) x `EdgeOpacity` 0.10). Before: Default Lit, Surface ForwardShading, GlassColor Starlight,
+OpacityBase 0.0, OpacityGlint 0.30, roughness 0.2, specular 0.5. Expected: Cruise space through the centre pane within
+about 10 grey of the glass-hidden navy (grey 21 -> about 30, target at most 40), the field 3% darker and a touch cooler,
+the glint strips Starlight white. Tuning, one value at a time: a tint visible on space -> `OpacityBase` 0.015; no glass
+read at all -> `EdgeOpacity` 0.2. Every slot on `M_Windshield_Glass` changes with it (windshield, hold portholes, the
+airlock door, helmet, bubble, tug, lounge window, vending, moon rock dome, pillbox).
+
+**`OpacityBase` 0.06 -> 0.0 (F4 Review 1, must-fix 1; confirmed in round 2, 17 Dec 2026; superseded by the unlit glass above).** The PIE check settled it:
 with the glass shown, empty space read (55,43,22)-(60,48,26); with `SM_FlightDeck_WindshieldGlass` hidden it read
 (0,0,0). The lit translucent body (GlassColor (1.0, 0.92, 0.69) at 0.06, lit by the cabin) was the brown veil, so the
 body is 0.0 for good: the import script's default (`g_o0` in `import_to_unreal.py`) stays 0.0 and the editor asset is set
