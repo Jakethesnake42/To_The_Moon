@@ -346,6 +346,8 @@ private:
 	double LastMoodTickTime = -1.0;
 	bool bRoughRideApplied = false;
 	bool bRoughRotationApplied = false;
+	/** Earth launch: each standing passenger's last stumble on the ground (GroundStumbleCooldownSeconds). */
+	TMap<TWeakObjectPtr<APassengerCharacter>, double> LastGroundStumbleTime;
 	/** Per bag or freight crate (cargo ManifestId): dents already charged to the owner's mood, and those whose loss was
 	 *  charged. */
 	TMap<FName, int32> BagDentsSeen;

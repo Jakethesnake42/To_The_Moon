@@ -402,6 +402,7 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	FieldNearMissMoods = 0;
 	BagDentsSeen.Reset();
 	BagLossSeen.Reset();
+	LastGroundStumbleTime.Reset();
 
 	if (RunType == EMissionRunType::Cargo)
 	{
@@ -2152,6 +2153,15 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 			continue;
 		}
 
+		// Earth launch, on the ground ([Claude, 20 Dec 2026], E3 editor round): grass bumps (NearMiss) and the roll and
+		// climb rattle (LaunchJolt with the gyro on) never make anyone stumble; only a hard brake or turn (a Sway at the
+		// hard-stop level, a Kick of 0.5 or more) does, at most once per GroundStumbleCooldownSeconds per passenger
+		if (bOnGround && (Kind == EPaxImpulseKind::NearMiss || bGentleGroundJolt
+			|| (Kind == EPaxImpulseKind::Sway && Strength < Tuning.GroundStumbleMinSwayStrength)))
+		{
+			continue;
+		}
+
 		bool bKnockDown = false;
 		bool bStumble = false;
 		switch (Kind)
@@ -2165,13 +2175,23 @@ void UPassengerManifestComponent::HandleShipMotion(uint8 KindValue, const FVecto
 			bKnockDown = true;
 			break;
 		default:
-			if (bGentleGroundJolt)
-			{
-				bStumble = true;
-				break;
-			}
 			bKnockDown = Now - Passenger->GetLastFallTime() >= Tuning.StandingFallCooldownSeconds && FMath::FRand() < Tuning.StandingFallChance;
+			// On the ground a hard kick that does not knock them down still rocks them
+			bStumble = !bKnockDown && bOnGround && Kind == EPaxImpulseKind::Kick;
 			break;
+		}
+
+		if (bStumble && bOnGround)
+		{
+			const double* Last = LastGroundStumbleTime.Find(Passenger);
+			if (Last && Now - *Last < Tuning.GroundStumbleCooldownSeconds)
+			{
+				bStumble = false;
+			}
+			else
+			{
+				LastGroundStumbleTime.Add(Passenger, Now);
+			}
 		}
 
 		if (bKnockDown)

@@ -427,6 +427,16 @@ struct FPassengerRunTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Reactions", meta = (ClampMin = "0", Units = "Seconds"))
 	float StandingFallCooldownSeconds = 3.0f;
 
+	/** Earth launch, on the ground (off-block to the takeoff): a standing passenger stumbles at most once per this (s).
+	 *  Grass bumps and seam ticks never make anyone stumble; only a hard brake or turn does. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Reactions", meta = (ClampMin = "0", Units = "Seconds"))
+	float GroundStumbleCooldownSeconds = 3.0f;
+
+	/** On the ground, a felt-motion Sway stumbles standing passengers only at this strength or more (felt g /
+	 *  PassengerSwayG; 1 = the nav's hard-stop/hard-turn level at the default tuning, TurnKickG = PassengerSwayG = 0.22 g). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Reactions", meta = (ClampMin = "0"))
+	float GroundStumbleMinSwayStrength = 1.0f;
+
 	/** Seated, unbelted passengers are thrown at the first launch jolt this long after the Launch starts (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Passengers|Reactions", meta = (ClampMin = "0", Units = "Seconds"))
 	float ThrowFromSeatAfterLaunchSeconds = 1.0f;

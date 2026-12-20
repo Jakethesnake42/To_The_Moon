@@ -34,7 +34,9 @@ enum class EGibbyGroundPA : uint8
 	/** E4: the gear clunks up (Gibby on the cabin PA). */
 	GearUp,
 	/** E4: the stall warning in the climb (cockpit only). */
-	Stall
+	Stall,
+	/** E3 editor round: AUTO overran the hold-short bar (CrossedHoldShort index 2): no fee, a mild word. */
+	Overrun
 };
 
 /** How many recent PA lines the replicated ring keeps (lines a client missed in one update are played in order). */

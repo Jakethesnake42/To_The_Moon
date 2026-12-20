@@ -5,6 +5,8 @@
 #include "Preflight/LaunchSequenceTypes.h"
 #include "Preflight/PreflightTypes.h"
 #include "Flight/PilotSeat.h"
+#include "Flight/CrewJumpSeat.h"
+#include "Docking/DockingStation.h"
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipPASubsystem.h"
 #include "EVA/EvaTypes.h"
@@ -267,6 +269,12 @@ void UGibbyGroundComponent::HandleTaxiEvent(ETaxiEvent Event, int32 Index)
 			ChargeTaxiFee(LOCTEXT("FeeIncursion", "Runway incursion"), Fees.RunwayIncursionFee);
 			PlayPA(EGibbyGroundPA::Incursion);
 		}
+		else if (Index == 2)
+		{
+			// AUTO overran the bar (a late takeover that could not stop): no fee, a mild word
+			UE_LOG(LogPreflight, Log, TEXT("Gibby Ground: AUTO overran the hold-short bar (no incursion billed)."));
+			PlayPA(EGibbyGroundPA::Overrun);
+		}
 		break;
 	case ETaxiEvent::EnteredGrass:
 		if (!bMowedCharged)
@@ -294,7 +302,7 @@ void UGibbyGroundComponent::HandleTaxiEvent(ETaxiEvent Event, int32 Index)
 		}
 		break;
 	case ETaxiEvent::HitEdgePost:
-		UE_LOG(LogPreflight, Log, TEXT("Gibby Ground: edge post %d knocked over (%d charged so far, cap %d)."), Index, PostsCharged, Fees.RunwayFurnitureMaxPosts);
+		UE_LOG(LogPreflight, Log, TEXT("Gibby Ground: edge post %d knocked over (%d charged so far, cap %d)."), Index + 1, PostsCharged, Fees.RunwayFurnitureMaxPosts);
 		if (PostsCharged < Fees.RunwayFurnitureMaxPosts)
 		{
 			++PostsCharged;
@@ -410,9 +418,15 @@ bool UGibbyGroundComponent::CanHearCockpitRadio() const
 		return true;
 	}
 
+	// The flight deck only: the pilot's and copilot's seats. The docking station and the crew jump seats in the hold are
+	// APilotSeats too, so they are skipped (by class, so a Blueprint pilot seat still counts)
 	bool bAnySeat = false;
 	for (TActorIterator<APilotSeat> It(World); It; ++It)
 	{
+		if (It->IsA<ADockingStation>() || It->IsA<ACrewJumpSeat>())
+		{
+			continue;
+		}
 		bAnySeat = true;
 		if (FVector::Dist(It->GetActorLocation(), Pawn->GetActorLocation()) <= CockpitRadioRadiusCm)
 		{
@@ -534,6 +548,9 @@ void UGibbyGroundComponent::PlayOneLine(EGibbyGroundPA LineId)
 		}
 		Speaker = LOCTEXT("SpeakerStall", "STALL WARNING");
 		Line = LOCTEXT("PAStall", "STALL! STALL! Nose down into the green band!");
+		break;
+	case EGibbyGroundPA::Overrun:
+		Line = LOCTEXT("PAOverrun", "Gopher shuttle, Gibby Ground. Bit of a skid past the bar there. We'll let that one slide.");
 		break;
 	case EGibbyGroundPA::ClearanceBackstop:
 		// The whole crew: they have waited long enough
