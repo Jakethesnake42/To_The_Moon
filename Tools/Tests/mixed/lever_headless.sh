@@ -3,7 +3,8 @@
 # case in its own -game -nullrhi listen-server process (fixed 60 Hz steps, faster than real time) and prints a table.
 # The editor must be CLOSED (the build and the Editor DLLs). Usage:
 #   bash Tools/Tests/mixed/lever_headless.sh [cases...]     default: a a62 a116 b c d22 d43 d64 dil e f clock clock90 clockr
-#     canoe canoedoor canoedoor90 canoemid canoeslide carrytuba carrysmall (carry<item> runs ttm.CarryTest <item>)
+#     clockdoor canoe canoedoor canoedoor90 canoemid canoeslide carrytuba carrytubalean carrysmall (carry<item> runs
+#     ttm.CarryTest <item>)
 #   (canoel, the canoe boxed in beside strapped C-01, is a measurement, not in the default set)
 #   JOBS=3  how many processes at once (default 3)
 #   OUT=<dir>  where the logs go (default Saved/LeverTest)
@@ -15,7 +16,7 @@ ROOT="C:/Users/Mulli/Projects/To_the_Moon"
 EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 OUT="${OUT:-$ROOT/Saved/LeverTest}"
 JOBS="${JOBS:-3}"
-CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(a a62 a116 b c d22 d43 d64 dil e f clock clock90 clockr canoe canoedoor canoedoor90 canoemid canoeslide carrytuba carrysmall)
+CASES=("$@"); [ ${#CASES[@]} -eq 0 ] && CASES=(a a62 a116 b c d22 d43 d64 dil e f clock clock90 clockr clockdoor canoe canoedoor canoedoor90 canoemid canoeslide carrytuba carrytubalean carrysmall)
 mkdir -p "$OUT"
 
 run_case() {

@@ -2,15 +2,18 @@
 
 // Headless carry test, physics-netcode (stage 14d). Not in shipping builds.
 //
-//   ttm.CarryTest <tuba|small> [quit]
+//   ttm.CarryTest <tuba|small>[lean] [quit]
 //
 // On the server of Lvl_PassengerRun (a Mixed run, the oversize item rolled with "Oversize Tuba"): the host's pawn picks the
 // item up by its grip (UGrabberComponent::DebugServerGrab, as a client's request would) in the empty hold before loading, then
-// walks a fixed script: stand, walk, stop, turn about, stand, walk, walk turning, stop. It logs the item's tilt (its up
-// axis from world up) and how far its centre swings from its rest place in the hands, per phase, and one line:
-//   LEVERTEST carry<item> PASS|FAIL max tilt <deg> (<phase>), max swing <cm>, <n> dent(s), held <yes|no>
+// walks a fixed script: pick up (looking down at the grip, as the 2-player check), stand, walk, stop, turn about (0.4 s), stand,
+// walk, walk turning, stop. <item>lean: it leans 25 degrees when picked up. It logs the item's mass, centre of mass, grip and
+// hold scales, its tilt (its up axis from world up) and how far its centre swings from its rest place in the hands, per
+// phase, and one line:
+//   LEVERTEST carry<item> PASS|FAIL max tilt <deg> (<phase>), at rest <deg>, max swing <cm>, <n> dent(s), held <yes|no>
 // (the LEVERTEST prefix so Tools/Tests/mixed/lever_headless.sh can table it). PASS: tilt at most CarryTestMaxTiltDeg in every
-// phase, never dropped, no dent. Run it through lever_headless.sh (cases carrytuba, carrysmall).
+// phase after the pick-up, at most CarryTestMaxRestTiltDeg at rest, never dropped, no dent. Run it through lever_headless.sh
+// (cases carrytuba, carrytubalean, carrysmall).
 
 #include "CoreMinimal.h"
 
@@ -28,13 +31,20 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
+#include "PhysicsEngine/PhysicsHandleComponent.h"
 
 namespace CarryTestLocal
 {
 	/** The most the carried item may lean in any phase (deg): a wobble, never a flip. */
-	constexpr double CarryTestMaxTiltDeg = 40.0;
-	/** The first this many seconds of the first phase are the pick-up (it comes off the floor at its resting lean). */
-	constexpr double CarryTestSettleSeconds = 0.5;
+	constexpr double CarryTestMaxTiltDeg = 35.0;
+	/** The most it may lean at rest (deg): the last CarryTestRestSeconds of the rest phases (1-2 s after the lift, 2-3 s
+	 *  after the last stop). */
+	constexpr double CarryTestMaxRestTiltDeg = 15.0;
+	constexpr double CarryTestRestSeconds = 1.0;
+	/** The view pitch at the grab (deg): looking down at the grip from about 70 cm, as the 2-player check aims (m14d.aim). */
+	constexpr float CarryTestGrabPitchDeg = -35.f;
+	/** The <item>lean cases: how far the item leans at the grab (deg). */
+	constexpr float CarryTestGrabLeanDeg = 25.f;
 
 	/** Where the carry happens: the dock floor (z 0) beside the ship, clear for 3 m round from y -1750 to 2250 (a probe,
 	 *  ttm.CarryTest probe). The hold is too tight for a 180 degree turn at walking speed: the tuba hit its walls and seats. */
@@ -46,17 +56,22 @@ namespace CarryTestLocal
 		double Seconds;
 		double Walk;		// forward input (0 or 1)
 		double TurnDeg;		// yaw turned over the phase
+		float PitchDeg;		// view pitch
+		bool bCounts;		// counts toward the pass (the pick-up does not: the hold presses it into the floor while looking down)
+		bool bRest;			// the holder has stood still a while: its last CarryTestRestSeconds are the rest lean
 	};
 
 	const FCarryTestPhase CarryTestPhases[] = {
-		{ TEXT("stand"), 2.0, 0.0, 0.0 },
-		{ TEXT("walk"), 1.2, 1.0, 0.0 },
-		{ TEXT("stop"), 1.5, 0.0, 0.0 },
-		{ TEXT("turn about"), 0.5, 0.0, 180.0 },
-		{ TEXT("stand 2"), 1.5, 0.0, 0.0 },
-		{ TEXT("walk 2"), 1.0, 1.0, 0.0 },
-		{ TEXT("walk turning"), 0.8, 1.0, 90.0 },
-		{ TEXT("stop 2"), 2.0, 0.0, 0.0 },
+		// As the 2-player check (m14d_d1.sh): grab looking down at the grip, keep looking down 2.3 s, then look level
+		{ TEXT("pick up"), 2.3, 0.0, 0.0, CarryTestGrabPitchDeg, false, false },
+		{ TEXT("stand"), 2.0, 0.0, 0.0, 0.f, true, true },
+		{ TEXT("walk"), 1.2, 1.0, 0.0, 0.f, true, false },
+		{ TEXT("stop"), 1.5, 0.0, 0.0, 0.f, true, false },
+		{ TEXT("turn about"), 0.4, 0.0, 180.0, 0.f, true, false },
+		{ TEXT("stand 2"), 1.5, 0.0, 0.0, 0.f, true, false },
+		{ TEXT("walk 2"), 1.0, 1.0, 0.0, 0.f, true, false },
+		{ TEXT("walk turning"), 0.8, 1.0, 90.0, 0.f, true, false },
+		{ TEXT("stop 2"), 3.0, 0.0, 0.0, 0.f, true, true },
 	};
 
 	enum class ECarryTestStep : uint8 { WaitWorld, Roll, Place, Grab, Carry, Done };
@@ -65,8 +80,14 @@ namespace CarryTestLocal
 	{
 	public:
 		FCarryTestRun(UWorld* InWorld, const FString& InItem, bool bInQuit)
-			: World(InWorld), Item(InItem.ToLower()), bQuit(bInQuit)
+			: World(InWorld), Item(InItem.ToLower()), Kind(InItem.ToLower()), bQuit(bInQuit)
 		{
+			// <item>lean: picked up while it leans (a regression case: the hold must stand it up, not keep the lean)
+			if (Kind.EndsWith(TEXT("lean")))
+			{
+				Kind.LeftChopInline(4);
+				GrabLeanDeg = CarryTestGrabLeanDeg;
+			}
 			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FCarryTestRun::Tick));
 			UE_LOG(LogCargoPhysics, Log, TEXT("CARRYTEST %s: started"), *Item);
 		}
@@ -84,7 +105,9 @@ namespace CarryTestLocal
 
 	private:
 		TWeakObjectPtr<UWorld> World;
-		FString Item;
+		FString Item;		// the case name (the LEVERTEST line)
+		FString Kind;		// the item: tuba, small or probe
+		float GrabLeanDeg = 0.f;
 		bool bQuit = false;
 		FTSTicker::FDelegateHandle Handle;
 		ECarryTestStep Step = ECarryTestStep::WaitWorld;
@@ -96,6 +119,7 @@ namespace CarryTestLocal
 		float StartYaw = 0.f;
 		double PhaseMaxTilt[UE_ARRAY_COUNT(CarryTestPhases)] = {};
 		double PhaseMaxSwing[UE_ARRAY_COUNT(CarryTestPhases)] = {};
+		double PhaseRestTilt[UE_ARRAY_COUNT(CarryTestPhases)] = {};	// stand-still phases: max tilt in their last second
 		FVector RestLocal = FVector::ZeroVector;	// the item's centre in the pawn's frame at the end of the first stand
 		bool bHaveRest = false;
 		int32 Dents = 0;
@@ -150,12 +174,12 @@ namespace CarryTestLocal
 					continue;
 				}
 				const FString ClassName = It->GetClass()->GetName();
-				if (Item == TEXT("tuba") && ClassName.StartsWith(TEXT("BP_Crate_OversizeTuba")))
+				if (Kind == TEXT("tuba") && ClassName.StartsWith(TEXT("BP_Crate_OversizeTuba")))
 				{
 					return *It;
 				}
 				const UCargoItemComponent* Cargo = It->FindComponentByClass<UCargoItemComponent>();
-				if (Item == TEXT("small") && Cargo && ClassName.StartsWith(TEXT("BP_Crate_Small")))
+				if (Kind == TEXT("small") && Cargo && ClassName.StartsWith(TEXT("BP_Crate_Small")))
 				{
 					return *It;
 				}
@@ -187,7 +211,7 @@ namespace CarryTestLocal
 			switch (Step)
 			{
 			case ECarryTestStep::WaitWorld:
-				if (InWorld->HasBegunPlay() && Character && Now > 2.0 && Item == TEXT("probe"))
+				if (InWorld->HasBegunPlay() && Character && Now > 2.0 && Kind == TEXT("probe"))
 				{
 					for (int32 PX = -1200; PX <= 1200; PX += 200)
 					{
@@ -223,7 +247,7 @@ namespace CarryTestLocal
 			case ECarryTestStep::Roll:
 				if (InStep > 1.5)
 				{
-					if (Item == TEXT("tuba"))
+					if (Kind == TEXT("tuba"))
 					{
 						Exec(InWorld, TEXT("Oversize Tuba"));
 					}
@@ -278,13 +302,35 @@ namespace CarryTestLocal
 						Finish(FString::Printf(TEXT("LEVERTEST carry%s FAIL no grabber or grabbable"), *Item), false);
 						break;
 					}
+					if (GrabLeanDeg != 0.f)
+					{
+						// Leaning back from the pawn about its base, as if it rested against something
+						UPrimitiveComponent* Body = Grabbable->GetPhysicsBody();
+						const FVector Base = Held->GetActorLocation();
+						Held->SetActorLocationAndRotation(Base + FVector(0.0, 0.0, 2.0), FRotator(0.f, 0.f, -GrabLeanDeg), false, nullptr,
+							ETeleportType::TeleportPhysics);
+						if (Body)
+						{
+							Body->SetPhysicsLinearVelocity(FVector::ZeroVector);
+							Body->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+						}
+					}
 					// As a client request: the grip (grab point 0), from where the pawn stands
 					if (!Grabber->DebugServerGrab(Grabbable, Grabbable->GetGrabPointWorld(0)))
 					{
 						Finish(FString::Printf(TEXT("LEVERTEST carry%s FAIL the grab was refused (see [Grab] lines)"), *Item), false);
 						break;
 					}
-					PC->SetControlRotation(FRotator(-10.f, 90.f, 0.f));
+					PC->SetControlRotation(FRotator(CarryTestGrabPitchDeg, 90.f, 0.f));
+					if (const UPrimitiveComponent* Body = Grabbable->GetPhysicsBody())
+					{
+						// What the real item brings (its BP): mass, centre of mass and grip in its own frame, its carry feel
+						const FTransform& BodyFrame = Body->GetComponentTransform();
+						UE_LOG(LogCargoPhysics, Display, TEXT("CARRYTEST %s: %.1f kg, centre of mass %s, grip %s (local), inertia %s, hold stiffness x%.2f damping x%.2f, tilt at the grab %.0f deg"),
+							*Item, Body->GetMass(), *BodyFrame.InverseTransformPosition(Body->GetCenterOfMass()).ToCompactString(),
+							*BodyFrame.InverseTransformPosition(Grabbable->GetGrabPointWorld(0)).ToCompactString(),
+							*Body->GetInertiaTensor().ToCompactString(), Grabbable->HoldAngularStiffnessScale, Grabbable->HoldAngularDampingScale, TiltDeg(Held));
+					}
 					StartYaw = 90.f;
 					Phase = 0;
 					PhaseAt = Now;
@@ -314,7 +360,7 @@ namespace CarryTestLocal
 				}
 				const double Alpha = FMath::Clamp(InPhase / Current.Seconds, 0.0, 1.0);
 				const float Yaw = StartYaw + static_cast<float>(YawSoFar + Current.TurnDeg * Alpha);
-				PC->SetControlRotation(FRotator(-10.f, Yaw, 0.f));
+				PC->SetControlRotation(FRotator(Current.PitchDeg, Yaw, 0.f));
 				if (Current.Walk > 0.0)
 				{
 					Character->AddMovementInput(FRotator(0.f, Yaw, 0.f).Vector(), static_cast<float>(Current.Walk));
@@ -326,9 +372,10 @@ namespace CarryTestLocal
 				const FTransform PawnFrame(FRotator(0.f, Yaw, 0.f), Character->GetActorLocation());
 				const FVector Local = PawnFrame.InverseTransformPosition(Centre);
 				const double Tilt = TiltDeg(Held);
-				if (Phase > 0 || InPhase > CarryTestSettleSeconds)
+				PhaseMaxTilt[Phase] = FMath::Max(PhaseMaxTilt[Phase], Tilt);
+				if (Current.bRest && InPhase >= Current.Seconds - CarryTestRestSeconds)
 				{
-					PhaseMaxTilt[Phase] = FMath::Max(PhaseMaxTilt[Phase], Tilt);	// not the pick-up itself (off the floor)
+					PhaseRestTilt[Phase] = FMath::Max(PhaseRestTilt[Phase], Tilt);
 				}
 				if (bHaveRest)
 				{
@@ -337,38 +384,49 @@ namespace CarryTestLocal
 				if (Now >= NextTrace)
 				{
 					NextTrace = Now + 0.1;
-					UE_LOG(LogCargoPhysics, Log, TEXT("CARRYTEST trace %s t %.1f tilt %.0f centre (%.0f,%.0f,%.0f) in the hands, pawn speed %.0f, spin %.0f deg/s"),
-						Current.Name, InPhase, Tilt, Local.X, Local.Y, Local.Z, Character->GetVelocity().Size2D(),
+					// Where the hands want the grip (the handle's target), in the pawn's frame
+					FVector HandsLocal = FVector::ZeroVector;
+					if (const UPhysicsHandleComponent* Hands = Character->FindComponentByClass<UPhysicsHandleComponent>())
+					{
+						FVector HandsAt;
+						FRotator HandsRotation;
+						Hands->GetTargetLocationAndRotation(HandsAt, HandsRotation);
+						HandsLocal = PawnFrame.InverseTransformPosition(HandsAt);
+					}
+					UE_LOG(LogCargoPhysics, Log, TEXT("CARRYTEST trace %s t %.1f tilt %.0f centre (%.0f,%.0f,%.0f) in the hands, target (%.0f,%.0f,%.0f), pawn speed %.0f, spin %.0f deg/s"),
+						Current.Name, InPhase, Tilt, Local.X, Local.Y, Local.Z, HandsLocal.X, HandsLocal.Y, HandsLocal.Z, Character->GetVelocity().Size2D(),
 						Body ? Body->GetPhysicsAngularVelocityInDegrees().Size() : 0.0);
 				}
 				if (InPhase >= Current.Seconds)
 				{
-					if (Phase == 0)
+					if (Phase == 1)
 					{
 						RestLocal = Local;
 						bHaveRest = true;
 					}
-					UE_LOG(LogCargoPhysics, Display, TEXT("CARRYTEST phase %s: max tilt %.0f deg, max swing %.0f cm"), Current.Name, PhaseMaxTilt[Phase],
-						PhaseMaxSwing[Phase]);
+					UE_LOG(LogCargoPhysics, Display, TEXT("CARRYTEST phase %s: max tilt %.0f deg, at rest %.0f deg, max swing %.0f cm"), Current.Name,
+						PhaseMaxTilt[Phase], PhaseRestTilt[Phase], PhaseMaxSwing[Phase]);
 					++Phase;
 					PhaseAt = Now;
 					if (Phase >= static_cast<int32>(UE_ARRAY_COUNT(CarryTestPhases)))
 					{
 						double WorstTilt = 0.0;
 						double WorstSwing = 0.0;
+						double WorstRest = 0.0;
 						const TCHAR* WorstPhase = TEXT("");
 						for (int32 Index = 0; Index < Phase; ++Index)
 						{
-							if (PhaseMaxTilt[Index] > WorstTilt)
+							if (CarryTestPhases[Index].bCounts && PhaseMaxTilt[Index] > WorstTilt)
 							{
 								WorstTilt = PhaseMaxTilt[Index];
 								WorstPhase = CarryTestPhases[Index].Name;
 							}
-							WorstSwing = FMath::Max(WorstSwing, PhaseMaxSwing[Index]);
+							WorstSwing = CarryTestPhases[Index].bCounts ? FMath::Max(WorstSwing, PhaseMaxSwing[Index]) : WorstSwing;
+							WorstRest = CarryTestPhases[Index].bCounts ? FMath::Max(WorstRest, PhaseRestTilt[Index]) : WorstRest;
 						}
-						const bool bPass = WorstTilt <= CarryTestMaxTiltDeg && !bDropped && Dents == 0;
-						Finish(FString::Printf(TEXT("LEVERTEST carry%s %s max tilt %.0f deg (%s), max swing %.0f cm, %d dent(s)%s, held %s"), *Item,
-							bPass ? TEXT("PASS") : TEXT("FAIL"), WorstTilt, WorstPhase, WorstSwing, Dents,
+						const bool bPass = WorstTilt <= CarryTestMaxTiltDeg && WorstRest <= CarryTestMaxRestTiltDeg && !bDropped && Dents == 0;
+						Finish(FString::Printf(TEXT("LEVERTEST carry%s %s max tilt %.0f deg (%s), at rest %.0f deg, max swing %.0f cm, %d dent(s)%s, held %s"), *Item,
+							bPass ? TEXT("PASS") : TEXT("FAIL"), WorstTilt, WorstPhase, WorstRest, WorstSwing, Dents,
 							Dents > 0 ? *FString::Printf(TEXT(" (first %.0f cm/s)"), FirstDent) : TEXT(""), bDropped ? TEXT("no (dropped)") : TEXT("yes")),
 							bPass);
 					}
@@ -386,7 +444,7 @@ namespace CarryTestLocal
 	{
 		if (!World || Args.Num() == 0)
 		{
-			UE_LOG(LogCargoPhysics, Warning, TEXT("ttm.CarryTest <tuba|small> [quit]"));
+			UE_LOG(LogCargoPhysics, Warning, TEXT("ttm.CarryTest <tuba|small>[lean] [quit]"));
 			return;
 		}
 		const bool bQuit = Args.Num() > 1 && Args[1].Equals(TEXT("quit"), ESearchCase::IgnoreCase);
@@ -395,7 +453,7 @@ namespace CarryTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GCarryTestCommand(
 		TEXT("ttm.CarryTest"),
-		TEXT("Headless carry test on the server: ttm.CarryTest <tuba|small> [quit]. The host picks the item up and walks a fixed script; logs CARRYTEST lines."),
+		TEXT("Headless carry test on the server: ttm.CarryTest <tuba|small>[lean] [quit]. The host picks the item up and walks a fixed script; logs CARRYTEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CarryTestCommand));
 }
 

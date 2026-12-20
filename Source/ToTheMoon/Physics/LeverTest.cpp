@@ -133,6 +133,13 @@ namespace LeverTestLocal
 			Out.bShoveOnly = true;
 			Out.ProxiesBeforeLaunch.Add({ TEXT("Clock"), FVector(0.0, -1530.0, 40.0), 0.f, true });
 		}
+		else if (Lower == TEXT("clockdoor"))
+		{
+			// The real clock unstrapped near the rear door, beside the plate rack (2P round: its launch slide aft banged it
+			// into the door latch or the plate rack and a tool, then it toppled: two dents). Still one topple, one dent.
+			Out.bShoveOnly = true;
+			Out.ProxiesBeforeLaunch.Add({ TEXT("Clock"), FVector(-130.0, -650.0, 40.0), 0.f, true });
+		}
 		else if (Lower == TEXT("canoedoor") || Lower == TEXT("canoedoor90") || Lower == TEXT("canoemid") || Lower == TEXT("canoeslide"))
 		{
 			// The real BP_Crate_OversizeCanoe and the lever. canoedoor / canoedoor90: across / along the doorway's mouth in
@@ -534,9 +541,10 @@ namespace LeverTestLocal
 				}
 				if (bExpectTopple)
 				{
-					// One topple, one dent: its landing is part of it. A knock before or after (sliding into a seat in the shove,
-					// a loose crate sliding into it as it lies there) is a dent of its own and doesn't fail the case.
-					bPass &= bStood && bToppled && ToppleDents == 1;
+					// One topple, one dent: its landing, and its slide into fixtures on the way there or after it, are part of it
+					// (one shove, one dent). The dent may come from a fixture seconds before it falls (the door latch, 2P), so
+					// ToppleDents is only reported. Only something else driven into it could dent it again; nothing is here.
+					bPass &= bStood && bToppled && Watch.Dents == 1;
 				}
 				Detail += FString::Printf(TEXT(" %s: stood %.0f deg before launch, %s (now %.0f deg, max %.0f), %d dent(s)%s, %d in its topple, at (%.0f,%.0f)"),
 					*Watch.Kind, Watch.StandingTilt, bToppled ? *FString::Printf(TEXT("TOPPLED %.2f s after LaunchNow"), Watch.ToppledAt) : TEXT("upright"),
@@ -1000,7 +1008,7 @@ namespace LeverTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GLeverTestCommand(
 		TEXT("ttm.LeverTest"),
-		TEXT("Headless lever (jettison) test on the server: ttm.LeverTest <a|a62|a116|b|c|d22|d43|d64|dil|e|f|clock|clock90|clockr|canoe|canoebox|canoel|canoedoor|canoedoor90|canoemid|canoeslide> [quit]. Logs LEVERTEST lines."),
+		TEXT("Headless lever (jettison) test on the server: ttm.LeverTest <a|a62|a116|b|c|d22|d43|d64|dil|e|f|clock|clock90|clockr|clockdoor|canoe|canoebox|canoel|canoedoor|canoedoor90|canoemid|canoeslide> [quit]. Logs LEVERTEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LeverTestCommand));
 }
 

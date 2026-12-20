@@ -100,8 +100,12 @@ namespace GrabberComponentLocal
 
 	/** Two-person lift upright drive: cap on the angular acceleration it may add (rad/s^2). */
 	constexpr float GrabberMaxUprightAccel = 200.f;
-	/** The wobble cone: the handle's drive is set again only when its share moves by this much (not every frame). */
-	constexpr float GrabberWobbleShareStep = 0.05f;
+	/** The wobble cone: the handle's drive is set again when its share moves by this much. Fine, so the stiffening
+	 *  follows the tilt: at 1500 one 0.05 step was 70 units of stiffness, about the tuba's whole soft spring (75). */
+	constexpr float GrabberWobbleShareStep = 0.005f;
+	/** Camera hold: a body picked up within this many degrees of upright is stood up by the hold (its own frame is the
+	 *  joint's); past it (a crate on its side, a plate on its edge) it is held the way it was picked up. */
+	constexpr float GrabberStandUpMaxTiltDeg = 45.f;
 
 	float GrabberDampingFromRatio(float Stiffness, float Ratio)
 	{
@@ -1103,7 +1107,10 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 	// Stage 14d: the body's own carry feel (the tuba case wobbles: a softer, less damped angular spring)
 	const float AngularStiffness = HoldAngularStiffness * Grabbable->HoldAngularStiffnessScale;
 	HandleBaseAngularStiffness = AngularStiffness;
-	HandleBaseAngularDampingRatio = FMath::Max(HoldAngularDampingRatio * Grabbable->HoldAngularDampingScale, HoldMinAngularDampingRatio);
+	// A soft carry (stiffness scale under 1) hangs from its grip like a pendulum: the drive's damping only works on the
+	// body's own inertia, a third of its swing's about the grip (the tuba), so it needs a high ratio to settle
+	const float DampingRatio = HoldAngularDampingRatio * Grabbable->HoldAngularDampingScale;
+	HandleBaseAngularDampingRatio = Grabbable->HoldAngularStiffnessScale < 1.f ? FMath::Max(DampingRatio, SoftCarryMinAngularDampingRatio) : DampingRatio;
 	HandleWobbleShare = 0.f;
 	PhysicsHandle->SetAngularStiffness(AngularStiffness);
 	PhysicsHandle->SetAngularDamping(GrabberDampingFromRatio(AngularStiffness, HandleBaseAngularDampingRatio));
@@ -1120,7 +1127,20 @@ void UGrabberComponent::SyncHandle(UGrabbableComponent* Grabbable, int32 GrabPoi
 		// Upright, keeping the crate's current yaw relative to the view
 		const float CrateYaw = Body->GetComponentRotation().Yaw;
 		HandleYawOffsetDeg = FRotator::NormalizeAxis(CrateYaw - GetViewRotation().Yaw);
-		PhysicsHandle->GrabComponentAtLocationWithRotation(Body, NAME_None, GrabPoint, FRotator(0.f, CrateYaw, 0.f));
+		const float GrabTiltDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Body->GetUpVector().Z, -1.0, 1.0)));
+		if (GrabTiltDeg <= GrabberStandUpMaxTiltDeg)
+		{
+			// The joint frame is the body's own frame and the target its upright self, so the spring stands it up. Grabbing
+			// with the upright rotation as the frame instead baked the lean at the grab into the joint, and the hold kept
+			// that lean for the whole carry (2P: a tuba hung at a steady 31 degrees)
+			PhysicsHandle->GrabComponentAtLocationWithRotation(Body, NAME_None, GrabPoint, Body->GetComponentRotation());
+			PhysicsHandle->SetTargetRotation(FRotator(0.f, CrateYaw, 0.f));
+		}
+		else
+		{
+			// On its side or edge: held the way it was picked up
+			PhysicsHandle->GrabComponentAtLocationWithRotation(Body, NAME_None, GrabPoint, FRotator(0.f, CrateYaw, 0.f));
+		}
 	}
 	else
 	{

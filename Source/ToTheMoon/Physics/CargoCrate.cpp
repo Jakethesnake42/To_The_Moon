@@ -44,9 +44,15 @@ namespace CargoCrateLocal
 	 *  sliding in the launch shove counts again after it. The minimum: the clock "settled" against a passenger seat 0.4 s
 	 *  after its topple and the cruise jolts knocked it on the seat again at once (472 cm/s with the x10, headless). */
 	constexpr double CargoCrateToppleLandingMinSeconds = 1.5;
-	/** A dent this soon (s) before it lies past 60 degrees is the knock that tipped it over: no second dent for the topple
-	 *  (the clock hit a seat at 491 cm/s and toppled 0.8 s later, headless at 120 Hz). */
+	/** A knock while it tips (past CargoCrateToppleTippingUpZ) this soon (s) after a dent is part of that fall (the clock
+	 *  hit a seat at 491 cm/s and toppled 0.8 s later, headless at 120 Hz). */
 	constexpr double CargoCrateToppleFallSeconds = 1.0;
+	/** One shove, one dent (bDentWhenToppled): after a dent the crate's own slide or fall into anything is the same crash
+	 *  until it has stood upright and still (CargoCrateToppleSettledCmS / DegS) this long, or is picked up or strapped.
+	 *  2P round: the clock by the rear door dented on the door latch 2.8 s into the launch and again on toppling (more
+	 *  than a second later), or toppled and then slid on into a fixture (771 cm/s with the launch's x10) after its
+	 *  landing window had closed. */
+	constexpr float CargoCrateShoveRestSeconds = 1.0f;
 	/** Tipping: its up axis this far over (cos 20 degrees). */
 	constexpr double CargoCrateToppleTippingUpZ = 0.94;
 	constexpr double CargoCrateToppleLandingMaxSeconds = 2.5;
@@ -364,6 +370,19 @@ void ACargoCrate::UpdateToppleDent()
 			ToppleLandingUntil = -1.0;
 		}
 	}
+	if (bShoveDented)
+	{
+		const bool bStill = CrateMesh && GetActorUpVector().Z >= CargoCrateToppleArmUpZ
+			&& CrateMesh->GetPhysicsLinearVelocity().SizeSquared() < FMath::Square(CargoCrateToppleSettledCmS)
+			&& CrateMesh->GetPhysicsAngularVelocityInDegrees().SizeSquared() < FMath::Square(CargoCrateToppleSettledDegS);
+		ShoveStillSeconds = bStill ? ShoveStillSeconds + GetWorld()->GetDeltaSeconds() : 0.f;
+		if (ShoveStillSeconds >= CargoCrateShoveRestSeconds || IsHeld() || SecuredState.bSecured)
+		{
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s: its shove is over (%s); its own knocks count again"), *GetName(),
+				ShoveStillSeconds >= CargoCrateShoveRestSeconds ? TEXT("stood still") : TEXT("picked up or strapped"));
+			bShoveDented = false;
+		}
+	}
 	if (!bDentWhenToppled || ActiveHardImpactThresholdCmS <= 0.f || !CrateMesh || !CrateMesh->IsSimulatingPhysics()
 		|| SecuredState.bSecured || IsHeld())
 	{
@@ -380,14 +399,15 @@ void ACargoCrate::UpdateToppleDent()
 	{
 		return;
 	}
-	// It stood and now lies past 60 degrees: one dent, unless a knock on the way down already made one (cooldown) or it
-	// was just teleported or grabbed
+	// It stood and now lies past 60 degrees: one dent, unless a knock in the same shove already made one (it slid into the
+	// door latch, then fell) or it was just teleported or grabbed
 	bToppleArmed = false;
 	ToppleLandingUntil = Now + CargoCrateToppleLandingMaxSeconds;
 	ToppleSettledSeconds = 0.f;
-	if (Now < HardImpactIgnoreUntil || Now - LastHardImpactTime < FMath::Max(static_cast<double>(HardImpactCooldownSeconds), CargoCrateToppleFallSeconds))
+	if (Now < HardImpactIgnoreUntil || bShoveDented || Now - LastHardImpactTime < HardImpactCooldownSeconds)
 	{
-		UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s toppled over (already dented on the way down, or in its grace time)"), *GetName());
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s toppled over (already dented in this shove, %.2f s ago, or in its grace time)"), *GetName(),
+			Now - LastHardImpactTime);
 		return;
 	}
 	// How hard: its top's speed (spin x height), at least the threshold
@@ -399,6 +419,8 @@ void ACargoCrate::UpdateToppleDent()
 	const FString Label = (Item && !Item->ManifestId.IsNone()) ? FString::Printf(TEXT("%s (%s)"), *Item->ManifestId.ToString(), *GetName()) : GetName();
 	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s HARD IMPACT %.0f cm/s: toppled over (top %.0f cm/s), threshold %.0f"), *Label, Counted,
 		TopSpeed, ActiveHardImpactThresholdCmS);
+	bShoveDented = true;
+	ShoveStillSeconds = 0.f;
 	OnHardImpact.Broadcast(this, Counted);
 }
 
@@ -466,6 +488,8 @@ void ACargoCrate::OnCrateTransformUpdated(USceneComponent* Component, EUpdateTra
 	if (Teleport != ETeleportType::None && !EnumHasAnyFlags(Flags, EUpdateTransformFlags::SkipPhysicsUpdate))
 	{
 		IgnoreHardImpactsFor(HardImpactIgnoreAfterTeleportSeconds);
+		bShoveDented = false;	// put somewhere new: a new shove
+		ShoveStillSeconds = 0.f;
 	}
 }
 
@@ -703,6 +727,8 @@ void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, c
 	float Closing = 0.f;		// raw closing speed of the hardest point (for the log)
 	float LinearClosing = 0.f;	// its centre-of-mass part
 	float Scaled = 0.f;			// closing + ship bonus, the hardest point
+	float HardestMineIn = 0.f;	// the hardest point: how fast this crate moves into the other (along the normal)
+	float HardestOtherIn = 0.f;	// and the other into this crate
 	bool bSetDownSkipped = false;
 	for (const FRigidBodyContactInfo& Contact : RigidCollisionData.ContactInfos)
 	{
@@ -742,6 +768,8 @@ void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, c
 			Scaled = PointScaled;
 			Closing = PointClosing;
 			LinearClosing = PointLinear;
+			HardestMineIn = -FVector::DotProduct(MyPointVelocity, Normal);
+			HardestOtherIn = FVector::DotProduct(OtherPointVelocity, Normal);
 		}
 	}
 	if (Scaled <= 0.f)
@@ -768,10 +796,25 @@ void ACargoCrate::EvaluateHardImpact(const FRigidBodyCollisionInfo& OtherInfo, c
 		return;
 	}
 
+	// One shove, one dent (bDentWhenToppled): already dented in this shove, its own slide or fall into something (a wall,
+	// a fixture, the floor) is the same crash. Something else driven into it harder than it moves (a loose crate sliding
+	// into it) is a dent of its own.
+	if (bShoveDented && HardestOtherIn <= HardestMineIn)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s knock %.0f cm/s against %s: its own slide after its dent in this shove (%.2f s ago), not counted"),
+			*Label, Counted, *GetNameSafe(OtherActor), Now - LastHardImpactTime);
+		return;
+	}
+
 	LastHardImpactTime = Now;
 	UE_LOG(LogCargoPhysics, Log, TEXT("[Crate] %s HARD IMPACT %.0f cm/s (closing %.0f, linear %.0f, ship x%.1f on up to %.0f, mass x%.2f) against %s, threshold %.0f%s"),
 		*Label, Counted, Closing, LinearClosing, ShipScale, ScaleCap, MassWeight, *GetNameSafe(OtherActor), ActiveHardImpactThresholdCmS,
 		bHeld ? TEXT(", held") : TEXT(""));
+	if (bDentWhenToppled)
+	{
+		bShoveDented = true;
+		ShoveStillSeconds = 0.f;
+	}
 	OnHardImpact.Broadcast(this, Counted);
 }
 

@@ -141,24 +141,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0.05", ClampMax="3"))
 	float HoldAngularDampingRatio = 0.5f;
 
-	/** Camera hold: the angular damping ratio never goes below this, whatever the held body's HoldAngularDampingScale
-	 *  (the tuba case at 0.4 x 0.5 = 0.2 kept swinging after every turn, 14d editor round). */
+	/** Camera hold of a soft carry (the body's HoldAngularStiffnessScale under 1, the tuba case): its angular damping ratio
+	 *  never goes below this, whatever its HoldAngularDampingScale. It hangs from its grip, and the hold's damping only
+	 *  acts on the body's own inertia (a third of its swing's about the grip), so it needs a high ratio to come to rest:
+	 *  at 0.3 the tuba still swung 17-25 degrees two seconds after the holder stopped (headless carry test); at 1.0 it
+	 *  rests under 12 degrees and still wobbles 20-25 degrees on the move. Other bodies keep their own ratio. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0.05", ClampMax="3"))
-	float HoldMinAngularDampingRatio = 0.3f;
+	float SoftCarryMinAngularDampingRatio = 1.0f;
 
 	/** Camera hold, the wobble cone: inside CarryWobbleConeDeg of upright a held body sways on its own (soft) hold spring;
 	 *  past it the hold's angular spring stiffens in, reaching CarryWobbleStiffness (angular acceleration per radian, the
 	 *  hold spring's units) and CarryWobbleDampingRatio at CarryWobbleLimitDeg, so a soft carry (the tuba case) wobbles
 	 *  15-30 degrees and never swings over. It swung to 83-98 degrees on every start, stop and turn (14d editor round).
-	 *  Never softer than the body's own hold spring. 0 stiffness = off. */
+	 *  Never softer than the body's own hold spring. 0 stiffness = off. 15 / 30 / 1500: the tuba peaks at 25 degrees
+	 *  headless through a 180 degree turn in 0.4 s (18 / 32 / 1000 gave 31 headless and 34-40 in 2P). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0", ClampMax="80"))
-	float CarryWobbleConeDeg = 18.f;
+	float CarryWobbleConeDeg = 15.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="1", ClampMax="90"))
-	float CarryWobbleLimitDeg = 32.f;
+	float CarryWobbleLimitDeg = 30.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0"))
-	float CarryWobbleStiffness = 1000.f;
+	float CarryWobbleStiffness = 1500.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grab|Feel", meta=(ClampMin="0.05", ClampMax="3"))
 	float CarryWobbleDampingRatio = 0.8f;

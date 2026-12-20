@@ -424,6 +424,9 @@ private:
 	/** Server: after a topple, knocks are its landing until this world time (or it settles first); -1 = none. */
 	double ToppleLandingUntil = -1.0;
 	float ToppleSettledSeconds = 0.f;
+	/** Server, bDentWhenToppled: dented in this shove (one shove, one dent) until it stands still a while or is picked up. */
+	bool bShoveDented = false;
+	float ShoveStillSeconds = 0.f;
 	void OnCrateTransformUpdated(USceneComponent* Component, EUpdateTransformFlags Flags, ETeleportType Teleport);
 
 	UFUNCTION()
