@@ -703,10 +703,13 @@ void ULaunchSequenceComponent::CloseRearDoorAtOffBlock()
 		return;
 	}
 
+	// The takeoff follows in the same call (LaunchNow, a debug jump past Launch): shut at once, so the takeoff never finds
+	// it still sliding (no "open in flight" fee, no draft through a closing door). Else the normal travel time.
+	const bool bInstant = bSkipGroundRequested || GetCurrentPhase() != EMissionPhase::Launch;
 	FText Refusal;
-	if (Door->StartClosing(-1.0f, Refusal))
+	if (Door->StartClosing(bInstant ? 0.0f : -1.0f, Refusal))
 	{
-		UE_LOG(LogPreflight, Log, TEXT("Off-block: the rear cargo door shuts by itself (not latched)."));
+		UE_LOG(LogPreflight, Log, TEXT("Off-block: the rear cargo door shuts by itself%s (not latched)."), bInstant ? TEXT(" at once") : TEXT(""));
 	}
 	else
 	{
@@ -1107,14 +1110,17 @@ void ULaunchSequenceComponent::ResolveDoorAtLiftoff()
 		return;
 	}
 
-	if (Door->IsFullyClosed())
+	// Shutting counts as shut (the off-block auto-close may still be sliding when the takeoff comes: no fee for that). A
+	// door reopened before the pop is billed then, as "open in flight".
+	if (Door->IsClosingOrClosed())
 	{
 		bDoorPopPending = true;
-		UE_LOG(LogPreflight, Log, TEXT("CARGO DOOR is shut but not latched: it will pop %.0f s into Cruise unless someone latches it."), GetTuning().DoorPopDelaySeconds);
+		UE_LOG(LogPreflight, Log, TEXT("CARGO DOOR is %s but not latched: it will pop %.0f s into Cruise unless someone latches it."),
+			Door->IsFullyClosed() ? TEXT("shut") : TEXT("shutting"), GetTuning().DoorPopDelaySeconds);
 		return;
 	}
 
-	UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open at lift-off: the hold is open to space."));
+	UE_LOG(LogPreflight, Warning, TEXT("CARGO DOOR is open at takeoff: the hold is open to space."));
 	FireConsequence(EPreflightItem::Door, LOCTEXT("FeeDoorOpen", "Cargo door open in flight"), GetFees().DoorOpenInFlightFee);
 }
 
