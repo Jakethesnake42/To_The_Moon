@@ -432,6 +432,12 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     pilot: one `KickAllLoose` (45-60 cm/s, Kick strength 0.56-0.75: throws the unbelted). Seam camera ticks every
     `SeamSpacingM` 12 (`SeamJolt` 0.12); grass bumps every ~`GrassBumpSeconds` 0.7 (vertical `GrassBumpKickCmS` 25,
     strength 0). Standing passengers sway over `PassengerSwayG`. Players are not pushed on the ground (limit).
+
+  **E3 playtest checklist (reviewer-qa, 20 Dec 2026; after the editor round).**
+  - Solo: AUTO stops at the bar, the lamps blink red, 3 to 8 s later the bar goes green and AUTO lines up; no fee. Drive by hand: stop 5 m short, wait, then cross. Cross without waiting: one "Runway incursion" 150 and no green bar. Put a wheel on the grass: speed drops to 5 m/s, one "Mowed the infield" 50 however often you return. Knock 4 edge posts: three bills of 40, four PA lines, all four lie down.
+  - 2 players: the copilot sits in the cockpit and hears the clearance, the other in the hold does not, both see the bar turn green. The client pilots and knocks a post: both screens show it down. A late join after a knocked post sees it down and hears no old line. Hard turn with an unbelted passenger and a loose crate: both are thrown once.
+  - Lag (`Net PktLag=100` and 200 with loss): the lamp change and the post swap arrive within a ping, no line plays twice.
+  - Break it: `LaunchNow` and `MissionNext` while holding short (no late clearance PA, nothing billed); disconnect the pilot at the bar; wait 120 s at the bar with a silent tower; stop 20 m short of the bar (outside the window) and cross; spam the AUTO button at the bar; start a second mission and check the posts stand and the fees can bill again.
 - **E4. Takeoff roll, rotate and climb.** Nav modes TakeoffRoll and Climb, the roll push (the old Launch push moved
   here), rotate, late rotate, the floor tilt, the climb band, altitude driving the Ground root, consequences re-timed.
   [physics-netcode; gameplay-coder for the consequence timing]
