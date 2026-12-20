@@ -28,7 +28,11 @@ enum class EShipNavMode : uint8
 	 *  EShipDockPhase. AUTO is only forced after the gate. */
 	Docking,
 	/** Docked at the destination (Cargo Unload to Payout). Everything at rest. */
-	Docked
+	Docked,
+	/** Earth launch E1 (Docs/EarthLaunch_Plan.md, "Taxi"): from off-block the ship taxis from the gate along the taxi line
+	 *  to the line-up point (the pilot drives, or AUTO). Still no motion of the ship: the airfield moves around it
+	 *  (AShipExteriorRoot's Ground layer, from the 2D ground pose GroundX/GroundY/GroundHeadingDeg). Ends in Ascent. */
+	Taxi
 };
 
 /**
@@ -189,6 +193,104 @@ struct FShipFeltMotionTuning
 	/** Loose bodies falling around the cabin during a roll are capped at this speed (cm/s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Felt Motion|Full Roll", meta = (ClampMin = "50"))
 	float ScriptedRollMaxBodySpeedCmS = 600.0f;
+
+	void Sanitize();
+};
+
+/**
+ *  Earth launch E1 taxi knobs (Docs/EarthLaunch_Plan.md, "Taxi"). Nested in FShipNavTuning::Taxi (per contract on the
+ *  mission template). A kinematic bicycle on the 2D field (not Chaos): the mains are the rear axle, the nose wheel steers.
+ *  All PLACEHOLDERS until the first playtest. Headline feel knobs: MaxSpeedMs and SpeedResponseSeconds (how heavy),
+ *  MinTurnRadiusM and MaxLateralG (how tight she turns, wider when fast), BrakeDecelMs2 (how hard the brake bites),
+ *  NoseWheelRateDegS (how lazy the steering is), AutoSpeedMs (how slow AUTO is).
+ */
+USTRUCT(BlueprintType)
+struct FShipTaxiTuning
+{
+	GENERATED_BODY()
+
+	/** Launch starts with a taxi when the level has a ground layer (ShipExterior_Ground actors or an ATaxiRoute). Off =
+	 *  straight to Ascent as before E1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi")
+	bool bGroundLaunch = true;
+
+	/** Speed at full throttle (m/s): fast for a taxi, it is a cheap airline. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Speed", meta = (ClampMin = "1", Units = "MetersPerSecond"))
+	float MaxSpeedMs = 15.0f;
+
+	/** Speed at idle throttle (m/s): she creeps unless braked. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Speed", meta = (ClampMin = "0", Units = "MetersPerSecond"))
+	float IdleCreepMs = 2.0f;
+
+	/** Time constant of the speed following the throttle (s), capped by the two rates below. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Speed", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float SpeedResponseSeconds = 3.0f;
+
+	/** Most speed gained per second (m/s^2) and lost per second rolling at idle (m/s^2, no brake). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Speed", meta = (ClampMin = "0.1", Units = "MetersPerSecondSquared"))
+	float MaxAccelMs2 = 1.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Speed", meta = (ClampMin = "0.1", Units = "MetersPerSecondSquared"))
+	float CoastDecelMs2 = 1.0f;
+
+	/** Full brake (m/s^2). The pilot brakes with the throttle at zero and the yoke pulled back (brake = pull past
+	 *  BrakeYokePull, full at full pull). 3 = 0.31 g: hard braking throws loose things forward (E3). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Speed", meta = (ClampMin = "0.1", Units = "MetersPerSecondSquared"))
+	float BrakeDecelMs2 = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Speed", meta = (ClampMin = "0", ClampMax = "0.95"))
+	float BrakeYokePull = 0.3f;
+
+	/** How fast the real throttle follows the lever (fraction per second). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Speed", meta = (ClampMin = "0.05"))
+	float ThrottleSlewPerSecond = 0.8f;
+
+	/** Nose wheel to main gear (m): the E2 gear, nose HF X 19 m, mains HF X 9 m. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Steering", meta = (ClampMin = "1", Units = "Meters"))
+	float WheelbaseM = 10.0f;
+
+	/** Tightest turn (m, measured at the mains) at walking pace: the nose wheel's full lock is atan(Wheelbase / this). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Steering", meta = (ClampMin = "2", Units = "Meters"))
+	float MinTurnRadiusM = 16.0f;
+
+	/** Faster, the lock is limited so the turn's sideways push stays under this (g): the turn radius is at least
+	 *  speed^2 / (this x 9.8). 0.3 g at 15 m/s = 77 m. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Steering", meta = (ClampMin = "0.02", ClampMax = "1"))
+	float MaxLateralG = 0.3f;
+
+	/** How fast the nose wheel turns toward the yoke (deg/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Steering", meta = (ClampMin = "1"))
+	float NoseWheelRateDegS = 30.0f;
+
+	/** AUTO taxi: cruising speed on the straights (m/s), the sideways push it allows in turns (g, under FeltMotion.CalmG
+	 *  so AUTO never wakes the hold), its gentle braking (m/s^2) for turns and the stop, and how hard it pulls the nose wheel
+	 *  back onto the line (Stanley gain, 1/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Auto", meta = (ClampMin = "0.5", Units = "MetersPerSecond"))
+	float AutoSpeedMs = 8.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Auto", meta = (ClampMin = "0.01", ClampMax = "0.5"))
+	float AutoLateralG = 0.08f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Auto", meta = (ClampMin = "0.1", Units = "MetersPerSecondSquared"))
+	float AutoDecelMs2 = 0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Auto", meta = (ClampMin = "0"))
+	float AutoLineGain = 1.2f;
+
+	/** Lined up (taxi done, on to Ascent): the nose wheel within this of the line's end (m, along and across) and the
+	 *  heading within this (deg) of the runway, stopped (under LineUpMaxSpeedMs). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Line Up", meta = (ClampMin = "0.5", Units = "Meters"))
+	float LineUpToleranceM = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Line Up", meta = (ClampMin = "0.5", ClampMax = "45"))
+	float LineUpToleranceDeg = 5.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Line Up", meta = (ClampMin = "0.1", Units = "MetersPerSecond"))
+	float LineUpMaxSpeedMs = 1.0f;
+
+	/** Safety net: after this long in Taxi AUTO takes over for good (logged), so a launch always ends. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi|Line Up", meta = (ClampMin = "10", Units = "Seconds"))
+	float BackstopSeconds = 240.0f;
 
 	void Sanitize();
 };
@@ -418,6 +520,10 @@ struct FShipNavTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fly Damage")
 	FShipFlyDamageTuning FlyDamage;
 
+	/** Earth launch E1: the taxi from the gate to the runway. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Taxi")
+	FShipTaxiTuning Taxi;
+
 	/** Clamps every axis to a sane range (bad asset values). */
 	void Sanitize();
 };
@@ -602,6 +708,30 @@ struct FShipNavNetState
 	/** The RCS is coughing right now (engine bay Holed). */
 	UPROPERTY()
 	bool bDockCough = false;
+
+	// ---- Earth launch E1: the ground pose (on the wire whenever it is not all zero; about 11 bytes) ----
+
+	/** Where the main gear is on the airfield (m, field frame: origin = the mains parked at the gate, +X the nose at the
+	 *  gate, +Y its right) and the heading (deg, + = right of the gate heading, -180..180). Full floats on the wire (the
+	 *  runway is 1.6 km long). */
+	UPROPERTY()
+	float GroundX = 0.0f;
+
+	UPROPERTY()
+	float GroundY = 0.0f;
+
+	UPROPERTY()
+	float GroundHeadingDeg = 0.0f;
+
+	/** The nose wheel's angle (deg, + = right), for the gear animation and the yoke. */
+	UPROPERTY()
+	float NoseWheelDeg = 0.0f;
+
+	/** The taxi brake (0..1). */
+	UPROPERTY()
+	float TaxiBrake = 0.0f;
+
+	bool HasGroundPose() const { return GroundX != 0.0f || GroundY != 0.0f || GroundHeadingDeg != 0.0f; }
 
 	bool NetSerialize(FArchive& Ar, class UPackageMap* Map, bool& bOutSuccess);
 

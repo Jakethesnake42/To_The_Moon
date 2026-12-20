@@ -591,8 +591,11 @@ void ULaunchSequenceComponent::Liftoff()
 	}
 	else if (bSkipGround)
 	{
-		// TODO(physics-netcode, E1): ask the nav to skip its taxi too (UShipNavComponent::ServerSkipGround(const TCHAR* Why),
-		// Taxi -> Ascent at once). Until then the nav may still taxi under a Space exterior until the Launch ends.
+		// The nav skips its taxi too (Taxi -> Ascent now, or straight to Ascent if it has not seen the Launch yet)
+		if (UShipNavComponent* SkipNav = UShipNavComponent::Get(this))
+		{
+			SkipNav->ServerSkipGround(TEXT("LaunchNow skips the taxi"));
+		}
 		Takeoff(TEXT("LaunchNow skips the taxi"));
 	}
 	else

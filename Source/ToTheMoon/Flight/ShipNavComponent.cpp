@@ -59,6 +59,7 @@ namespace TTMShipNavLocal
 		case EShipNavMode::Flight:	return TEXT("Flight");
 		case EShipNavMode::Docking:	return TEXT("Docking");
 		case EShipNavMode::Docked:	return TEXT("Docked");
+		case EShipNavMode::Taxi:	return TEXT("Taxi");
 		default:					return TEXT("?");
 		}
 	}
@@ -75,7 +76,9 @@ namespace TTMShipNavLocal
 			&& A.WallBumpCount == B.WallBumpCount && A.SnapCount == B.SnapCount
 			&& A.Distance == B.Distance && A.Lateral == B.Lateral && A.Vertical == B.Vertical && A.Speed == B.Speed
 			&& A.Attitude.Equals(B.Attitude, 0.0) && A.Throttle == B.Throttle && A.ThrottleLever == B.ThrottleLever
-			&& A.YokePitch == B.YokePitch && A.YokeYaw == B.YokeYaw && A.YokeRoll == B.YokeRoll && A.FuelPercent == B.FuelPercent;
+			&& A.YokePitch == B.YokePitch && A.YokeYaw == B.YokeYaw && A.YokeRoll == B.YokeRoll && A.FuelPercent == B.FuelPercent
+			&& A.GroundX == B.GroundX && A.GroundY == B.GroundY && A.GroundHeadingDeg == B.GroundHeadingDeg
+			&& A.NoseWheelDeg == B.NoseWheelDeg && A.TaxiBrake == B.TaxiBrake;
 	}
 }
 
@@ -210,7 +213,7 @@ void UShipNavComponent::HandleMissionStarted(EMissionRunType RunType)
 
 void UShipNavComponent::ResetForNewMission()
 {
-	const bool bMoved = Sim.Mode != EShipNavMode::Parked || Sim.Distance != 0.0f || !Sim.Attitude.IsNearlyZero();
+	const bool bMoved = Sim.Mode != EShipNavMode::Parked || Sim.Distance != 0.0f || !Sim.Attitude.IsNearlyZero() || Sim.HasGroundPose();
 
 	FShipNavNetState Fresh;
 	Fresh.WallBumpCount = Sim.WallBumpCount;
@@ -240,6 +243,9 @@ void UShipNavComponent::ResetForNewMission()
 	FeltPushShip = FVector::ZeroVector;
 	LastSwayTime = -100.0;
 	StepAccumulator = 0.0;
+	TaxiStats = FShipTaxiStats();
+	TaxiRouteHint = -1;
+	bSkipGroundPending = false;
 	StopScriptedRoll(TEXT("mission reset"));
 	ResetDockingState();
 	ResetFlyDamageState();
@@ -275,7 +281,17 @@ void UShipNavComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase
 		break;
 
 	case EMissionPhase::Launch:
-		EnterMode(EShipNavMode::Ascent, TEXT("Launch"));
+		// Earth launch E1: off-block starts a taxi when the level has a field; LaunchNow (ServerSkipGround before this)
+		// and levels without one go straight to the climb
+		if (Sim.Mode == EShipNavMode::Parked && !bSkipGroundPending && CanGroundLaunch())
+		{
+			StartTaxi(TEXT("Launch: off-block"));
+		}
+		else if (Sim.Mode != EShipNavMode::Taxi)
+		{
+			EnterMode(EShipNavMode::Ascent, bSkipGroundPending ? TEXT("Launch, ground skipped") : TEXT("Launch"));
+		}
+		bSkipGroundPending = false;
 		break;
 
 	case EMissionPhase::TicketCheck:
@@ -321,7 +337,7 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 	}
 
 	// A debug jump into flight skips the climb: start at AUTO speed
-	if ((NewMode == EShipNavMode::Flight) && (Sim.Mode == EShipNavMode::Parked || Sim.Mode == EShipNavMode::Docked))
+	if ((NewMode == EShipNavMode::Flight) && (Sim.Mode == EShipNavMode::Parked || Sim.Mode == EShipNavMode::Docked || Sim.Mode == EShipNavMode::Taxi))
 	{
 		Sim.Speed = ActiveTuning.AutoCruiseSpeedMs;
 		Sim.Throttle = Sim.ThrottleLever = GetAutoThrottle();
@@ -356,8 +372,9 @@ void UShipNavComponent::EnterMode(EShipNavMode NewMode, const TCHAR* Why)
 		StopScriptedRoll(TEXT("left Flight"));
 	}
 
-	// AUTO can only be off in Flight and (F7) the docking approach: every other mode (the climb, the pad, the dock) puts it
-	// back on. Entering Docking keeps the pilot's choice: if AUTO is off the pilot flies the approach.
+	// AUTO can only be off in Flight, (F7) the docking approach and (E1) the taxi: every other mode (the climb, the pad, the
+	// dock) puts it back on. Entering Docking keeps the pilot's choice: if AUTO is off the pilot flies the approach. The taxi
+	// starts on AUTO (the pilot takes over with the yoke).
 	if (NewMode != EShipNavMode::Flight && NewMode != EShipNavMode::Docking && !bAutoWanted)
 	{
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] AUTO back on for %s."), TTMShipNavLocal::NavModeName(NewMode));
@@ -721,6 +738,9 @@ void UShipNavComponent::StepSim(float Dt, double Now)
 		break;
 	case EShipNavMode::Docking:
 		StepDocking(Dt, Now);
+		break;
+	case EShipNavMode::Taxi:
+		StepTaxi(Dt, Now);
 		break;
 	case EShipNavMode::Parked:
 	case EShipNavMode::Docked:
@@ -1647,6 +1667,17 @@ FString UShipNavComponent::BuildNavLine(const UObject* WorldContextObject, FLine
 
 	const APawn* Pilot = Nav->PilotPawn;
 	const FString PilotName = Pilot ? (Pilot->GetPlayerState() ? Pilot->GetPlayerState()->GetPlayerName() : Pilot->GetName()) : TEXT("none");
+	if (S.Mode == EShipNavMode::Taxi)
+	{
+		// Earth launch E1: the taxi line
+		float Cross = 0.0f;
+		float Along = 0.0f;
+		const bool bLine = Nav->GetTaxiLineOffset(Cross, Along);
+		return FString::Printf(TEXT("Nav Taxi %s | pilot: %s | %.1f m/s thr %.0f%%%s | nose wheel %+.0f deg | field (%.0f, %.0f) m hdg %+.0f | %s"),
+			S.bAutopilot ? TEXT("AUTO") : TEXT("manual"), *PilotName, S.Speed, S.Throttle * 100.0f, S.TaxiBrake > 0.05f ? TEXT(" BRAKE") : TEXT(""),
+			S.NoseWheelDeg, S.GroundX, S.GroundY, S.GroundHeadingDeg,
+			bLine ? *FString::Printf(TEXT("line %s %.1f m, %.0f m along"), Cross >= 0.0f ? TEXT("R") : TEXT("L"), FMath::Abs(Cross), Along) : TEXT("no taxi line"));
+	}
 	const bool bDrifting = S.Mode == EShipNavMode::Flight && !S.bAutopilot && !Pilot;
 
 	FString Line = FString::Printf(TEXT("Nav %s %s | pilot: %s | %.0f m/s thr %.0f%% | lane R %.0f U %.0f m | P %.0f Y %.0f R %.0f | fuel %.0f%%"),
@@ -1718,6 +1749,10 @@ void UShipNavComponent::GetDebugLines(TArray<FString>& OutLines) const
 
 	GetDockDebugLines(OutLines);
 	GetFlyDamageDebugLines(OutLines);
+	if (RenderState.Mode == EShipNavMode::Taxi || RenderState.HasGroundPose())
+	{
+		GetTaxiDebugLines(OutLines);
+	}
 
 	if (HasServerAuthority())
 	{
