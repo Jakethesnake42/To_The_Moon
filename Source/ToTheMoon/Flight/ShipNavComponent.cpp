@@ -259,6 +259,13 @@ void UShipNavComponent::ResetForNewMission()
 
 void UShipNavComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
 {
+	// LaunchNow's skip is for the Launch that follows it: a refused or abandoned launch must not skip the next one's taxi
+	if (NewPhase != EMissionPhase::Launch && bSkipGroundPending)
+	{
+		UE_LOG(LogShipNav, Log, TEXT("[Nav] Ground skip dropped: the phase went to %d, not Launch."), static_cast<int32>(NewPhase));
+		bSkipGroundPending = false;
+	}
+
 	switch (NewPhase)
 	{
 	case EMissionPhase::None:
