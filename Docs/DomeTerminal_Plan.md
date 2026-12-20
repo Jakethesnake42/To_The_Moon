@@ -1,7 +1,7 @@
 # Dome Terminal Plan: the space station's main terminal is a retro-future glass dome (stages T1-T4)
 
-**Status (18 Dec 2026): spec only, nothing built.** Owner: game-designer. Queued on the roadmap after the current ship
-work and the cabin refit, alongside the Earth launch (`Docs/EarthLaunch_Plan.md`); see `Docs/Roadmap.md`, milestone 4E.
+**Status (18 Dec 2026): spec only, nothing built.** Owner: game-designer. Moved up by Jake (20 Dec 2026): next for the
+build thread right after mixed runs stage 14d merges, alongside the Earth launch (`Docs/EarthLaunch_Plan.md`); see `Docs/Roadmap.md`, milestone 4E.
 
 Decisions are marked **[Jake, 18 Dec 2026]**. Every other call was made by Claude while Jake was away and is marked
 **[Claude, 18 Dec 2026]**; change any. The look is art-director's (`Docs/Art/EarthLaunch_DomeTerminal_Brief.md`).
