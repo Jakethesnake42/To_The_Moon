@@ -860,9 +860,15 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 
 		UTextBlock* PayText = MakeText(UPayoutComponent::FormatMoney(Line.Pay), TEXT("Bold"), 15, RowColor);
 		PayText->SetJustification(ETextJustify::Right);
+		// Stage 14d: the label column is wider and both text columns wrap in their own share, so a long pay line
+		// ("O-01 Oversize luggage: grandfather clock") goes to two lines instead of running into the outcome
+		UTextBlock* LabelText = MakeText(FText::FromString(Line.Label), TEXT("Bold"), 15, ResultsInk());
+		LabelText->SetAutoWrapText(true);
+		UTextBlock* OutcomeText = MakeText(UPayoutComponent::GetCrateOutcomeText(Line.Outcome), TEXT("Regular"), 15, RowColor);
+		OutcomeText->SetAutoWrapText(true);
 		AddRow({
-			{ MakeText(FText::FromString(Line.Label), TEXT("Bold"), 15, ResultsInk()), 0.20f },
-			{ MakeText(UPayoutComponent::GetCrateOutcomeText(Line.Outcome), TEXT("Regular"), 15, RowColor), 0.32f },
+			{ LabelText, 0.28f },
+			{ OutcomeText, 0.24f },
 			{ MakeText(Condition, TEXT("Regular"), 15, Line.Condition == ECargoCondition::Intact ? ResultsInk() : ResultsRed()), 0.16f },
 			{ MakeText(Timing, TEXT("Regular"), 15, Line.bLate ? ResultsRed() : ResultsInk()), 0.12f },
 			{ MakeText(Multiplier, TEXT("Regular"), 15, ResultsSlate()), 0.08f },

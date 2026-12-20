@@ -3782,22 +3782,38 @@ namespace TTMPaxFreightLocal
 		return Reach == TNumericLimits<float>::Max() ? 0.0f : Reach;
 	}
 
-	/** How far he is from his crate on the 14c scale: the flat gap to its box + FreightNominalHalfCm (a 0.7 m crate reads
-	 *  as before; a canoe counts from its side, not its middle). */
-	float FreightDistCm(const AActor* Crate, const FVector& Point)
+	/** The point of the crate's box nearest to Point, at the box centre's height (the actor location without a box). */
+	FVector FreightClosestPoint(const AActor* Crate, const FVector& Point)
 	{
 		FVector Centre;
 		FQuat Rotation;
 		FVector Extent;
 		if (!FreightBox(Crate, Centre, Rotation, Extent))
 		{
-			return Crate ? FVector::Dist2D(Point, Crate->GetActorLocation()) : 0.0f;
+			return Crate ? Crate->GetActorLocation() : Point;
 		}
 		const FVector Local = Rotation.UnrotateVector(FVector(Point.X, Point.Y, Centre.Z) - Centre);
 		const FVector Clamped(FMath::Clamp(Local.X, -Extent.X, Extent.X), FMath::Clamp(Local.Y, -Extent.Y, Extent.Y),
 			FMath::Clamp(Local.Z, -Extent.Z, Extent.Z));
-		return FVector::Dist2D(Point, Centre + Rotation.RotateVector(Clamped)) + FreightNominalHalfCm;
+		return Centre + Rotation.RotateVector(Clamped);
 	}
+
+	/** How far he is from his crate on the 14c scale: the flat gap to its box + FreightNominalHalfCm (a 0.7 m crate reads
+	 *  as before; a canoe counts from its side, not its middle). */
+	float FreightDistCm(const AActor* Crate, const FVector& Point)
+	{
+		return FVector::Dist2D(Point, FreightClosestPoint(Crate, Point)) + FreightNominalHalfCm;
+	}
+
+	/** Stage 14d editor round: he is at his stand spot within this (cm, flat); the walk there accepts this much (without
+	 *  stop-on-overlap). Arriving by range on the way in (gap 115 cm) with a 40 cm + capsule acceptance stopped her
+	 *  1.5 m off the item's end, short of the spot. */
+	constexpr float FreightAtSpotCm = 30.0f;
+	constexpr float FreightSpotAcceptCm = 20.0f;
+
+	/** Each cm a spot's direction reaches further to the box side than the shortest reach costs this many cm of walk:
+	 *  he picks a long side over an end (a 0.7 m crate's faces over its corners). */
+	constexpr float FreightEndSpotPenalty = 2.0f;
 
 	/** A walk to the crate stuck this many times (re-paths): he gives up ("I can't get near it!"). */
 	constexpr int32 FreightGiveUpRepaths = 3;
@@ -4200,8 +4216,10 @@ void APassengerCharacter::ThinkToCrate(double Now)
 	const FVector Location = GetActorLocation();
 	const float Dist = TTMPaxFreightLocal::FreightDistCm(Crate, Location);
 	const bool bWalkEnded = AI && !AI->IsWalking() && Now >= NextRepathTime;
-	// By it: close, in the hold, with nothing (a bulkhead) between them
-	const bool bClose = Dist <= Tuning.FreightAtCrateCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= Tuning.FreightFollowCm);
+	// By it: at the stand spot beside it (stage 14d: not by range on the way in, which stopped him off a long item's end),
+	// or his walk ended near it (something in the way of the spot); in the hold, with nothing (a bulkhead) between them
+	const bool bClose = FVector::Dist2D(Location, Spot) <= TTMPaxFreightLocal::FreightAtSpotCm
+		|| (bWalkEnded && NextRepathTime > 0.0 && Dist <= Tuning.FreightAtCrateCm);
 	if (bClose && TTMPaxFreightLocal::FreightIsInHold(GetWorld(), Location)
 		&& TTMPaxFreightLocal::FreightHasClearLine(GetWorld(), Location, Crate, this))
 	{
@@ -4211,18 +4229,28 @@ void APassengerCharacter::ThinkToCrate(double Now)
 		}
 		Goal = EPassengerGoal::AtCrate;
 		FreightWorrySeconds = 0.0f;
-		const FVector ToCrate = (Crate->GetActorLocation() - Location).GetSafeNormal2D();
+		// Faces the nearest point of its side (a canoe's middle, not its far end)
+		const FVector Nearest = TTMPaxFreightLocal::FreightClosestPoint(Crate, Location);
+		const FVector ToCrate = (Nearest - Location).GetSafeNormal2D();
 		if (!ToCrate.IsNearlyZero())
 		{
 			SetActorRotation(FRotator(0.0f, ToCrate.Rotation().Yaw, 0.0f));
 		}
-		UE_LOG(LogPassengers, Log, TEXT("%s is by his crate %s, wringing his hands."), *NetState.DisplayName, *NetState.FreightId.ToString());
+		FVector BoxCentre;
+		FQuat BoxRotation;
+		FVector BoxExtent;
+		const bool bHasBox = TTMPaxFreightLocal::FreightBox(Crate, BoxCentre, BoxRotation, BoxExtent);
+		UE_LOG(LogPassengers, Log, TEXT("%s is by his crate %s, wringing his hands (%.0f cm from its side%s; box %.0f x %.0f x %.0f cm)."),
+			*NetState.DisplayName, *NetState.FreightId.ToString(), FVector::Dist2D(Location, Nearest),
+			FVector::Dist2D(Location, Spot) <= TTMPaxFreightLocal::FreightAtSpotCm ? TEXT(", at the spot") : TEXT(", the walk ended short"),
+			bHasBox ? BoxExtent.X * 2.0f : 0.0f, bHasBox ? BoxExtent.Y * 2.0f : 0.0f, bHasBox ? BoxExtent.Z * 2.0f : 0.0f);
 		Say(FString::Printf(TEXT("Oh, my poor %s..."), *TTMPaxFreightLocal::FreightNoun(this, NetState.FreightId)), EPassengerSpeechTone::Grumble);
 		return;
 	}
 	if (bWalkEnded && AI)
 	{
-		AI->WalkTo(Spot, 40.0f);
+		// No stop-on-overlap: that adds his capsule radius to the acceptance and leaves him short of the spot
+		AI->WalkTo(Spot, TTMPaxFreightLocal::FreightSpotAcceptCm, false);
 		NextRepathTime = Now + TTMPassengerCharLocal::PaxRepathSeconds;
 	}
 }
@@ -5307,18 +5335,29 @@ bool APassengerCharacter::GetShoreWalkTarget(EPassengerGoal ForGoal, FVector& Ou
 		{
 			Toward = -TTMShipMotionBridge::GetShipAftDirection(this).GetSafeNormal2D();
 		}
-		TArray<FVector> Candidates;
+		float Reaches[FreightSpotAngles];
+		float MinReach = TNumericLimits<float>::Max();
+		for (int32 Step = 0; Step < FreightSpotAngles; ++Step)
+		{
+			const FVector Dir = Toward.RotateAngleAxis(360.0f * Step / FreightSpotAngles, FVector::UpVector);
+			Reaches[Step] = FreightBoxReach(BoxRotation, BoxExtent, Dir);
+			MinReach = FMath::Min(MinReach, Reaches[Step]);
+		}
+		// Nearest to him first, a long side before an end
+		TArray<TPair<float, FVector>> Scored;
 		for (const float Margin : FreightSpotMargins)
 		{
 			for (int32 Step = 0; Step < FreightSpotAngles; ++Step)
 			{
 				const FVector Dir = Toward.RotateAngleAxis(360.0f * Step / FreightSpotAngles, FVector::UpVector);
-				Candidates.Add(CrateLocation + Dir * (FreightBoxReach(BoxRotation, BoxExtent, Dir) + Margin));
+				const FVector Point = CrateLocation + Dir * (Reaches[Step] + Margin);
+				Scored.Emplace(FVector::Dist2D(Point, MyLocation) + FreightEndSpotPenalty * (Reaches[Step] - MinReach), Point);
 			}
 		}
-		Candidates.Sort([&MyLocation](const FVector& A, const FVector& B) { return FVector::DistSquared2D(A, MyLocation) < FVector::DistSquared2D(B, MyLocation); });
-		for (const FVector& Candidate : Candidates)
+		Scored.Sort([](const TPair<float, FVector>& A, const TPair<float, FVector>& B) { return A.Key < B.Key; });
+		for (const TPair<float, FVector>& ScoredSpot : Scored)
 		{
+			const FVector& Candidate = ScoredSpot.Value;
 			FNavLocation OnMesh;
 			if (Nav && !Nav->ProjectPointToNavigation(Candidate + FVector(0.0f, 0.0f, 50.0f), OnMesh, FVector(30.0f, 30.0f, 150.0f)))
 			{

@@ -1012,6 +1012,11 @@ editor closed. The server owns every rule; clients draw from replicated state an
 - **Stand spots for long items (reviewer-qa).** The fretter's stand spots are 55 and 85 cm out from the crate's own box
   (16 directions), not 90 and 120 cm from its centre, and "by it" / "it slid away" measure the gap to the box + 35 cm.
   The 0.7 m crate reads as in 14c; the canoe and the clock (standing or toppled) get spots beside them.
+- **Editor round fixes (fail D, E).** She stopped 1.56 m off the item's end: the walk used stop-on-overlap (40 cm +
+  her capsule) and "by it" fired by range on the way in. Now she walks to the spot with 20 cm acceptance and no
+  stop-on-overlap, is "by it" within 30 cm of the spot (or, if the walk ends short, within the old range), spots on a
+  long side beat an end (2 cm of walk per cm of extra reach), and she faces the nearest point of its side. The arrival
+  log names the gap and the box size. Results: the crate label column is wider (0.28) and wraps, as does the outcome.
 - **Economy follow-ups (server).** `FPassengerRunTuning::MoodDeniedShoreLeave` -5 (CSV `Delta.DeniedShoreLeave`): when the
   recall horn sounds (shore leave runs only), each passenger still belted in a seat loses it once and grumbles "But I
   wanted to see the sights!". The C++ mixed boarding default is 250 s; `DA_Mission_Mixed` saves its own Phases, so its
