@@ -2,7 +2,7 @@
 
 // Headless taxi test, physics-netcode (Earth launch E1). Not in shipping builds.
 //
-//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90> [quit]
+//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle> [quit]
 //
 // On the server of Lvl_CargoRun (listen, -game -nullrhi): spawns the gray-box field (AShipExteriorRoot::SpawnGrayBoxField)
 // and taxis the default line, logging the pose, speed, nose wheel, line offset and the ground root's move once a second:
@@ -22,6 +22,9 @@
 //   tap        AUTO to 150 m, a small 0.3 s yoke tap (0.45, under the 0.5 that counts as deliberate steering) takes the
 //              controls, then the yoke is held centred for 5 s: the heading may move at most 1.5 deg off the line (the
 //              takeover hold), then AUTO lines up
+//   idle       the pilot holds her on the brake at the gate until the backstop (shortened to 20 s with
+//              ttm.Taxi.BackstopOverride): AUTO, now for good, must taxi the whole line and line up, not be cut off by
+//              the hard limit (sized from the backstop: the rest of the line at AutoSpeedMs, with slack, plus a minute)
 //   end90      AUTO to 25 m short of the line's end, the pilot swings her 90 deg off at full lock and stops, then AUTO:
 //              it must turn round onto the runway and line up (not circle; not the hard limit) without the backstop
 // Checks every frame that the ground layer is where the render state says: the field point under the mains is drawn at
@@ -72,6 +75,7 @@ namespace TaxiTestLocal
 	constexpr float TaxiTestTapYoke = 0.45f;
 	constexpr float TaxiTestEndShortM = 25.0f;
 	constexpr double TaxiTestEndMaxSeconds = 120.0;
+	constexpr float TaxiTestIdleBackstopSeconds = 20.0f;
 	constexpr double TaxiTestTapWatchSeconds = 5.0;
 	constexpr float TaxiTestTapMaxHeadingDeg = 1.5f;
 	/** After AUTO comes back on: the track may sit at most this far behind the progress at that moment (m; the slack is
@@ -180,6 +184,10 @@ namespace TaxiTestLocal
 			bFinished = true;
 			Step = ETaxiTestStep::Done;
 			UE_LOG(LogShipNav, Display, TEXT("%s"), *Summary);
+			if (IConsoleVariable* Backstop = IConsoleManager::Get().FindConsoleVariable(TEXT("ttm.Taxi.BackstopOverride")))
+			{
+				Backstop->Set(0.0f, ECVF_SetByConsole);
+			}
 			if (bQuit)
 			{
 				GLog->Flush();
@@ -374,6 +382,33 @@ namespace TaxiTestLocal
 					break;
 				}
 			}
+			else if (Case == TEXT("idle"))
+			{
+				switch (Phase)
+				{
+				case 0:
+					Nav.SetAutopilot(false, PC);
+					NextPhase(1);
+					break;
+				case 1:	// on the brake at the gate until the backstop takes over
+					if (St.bBackstop)
+					{
+						AutoOnAt = Now;
+						AutoOnAlong = St.LastAlongM;
+						AutoOnProgress = St.ProgressM;
+						AutoOnCross = St.LastCrossM;
+						AutoOnHeadingErr = St.LastHeadingErrDeg;
+						NextPhase(2);
+					}
+					else
+					{
+						SendBrake();
+					}
+					break;
+				default:
+					break;
+				}
+			}
 			else if (Case == TEXT("end90"))
 			{
 				switch (Phase)
@@ -449,6 +484,10 @@ namespace TaxiTestLocal
 				{
 					Exec(InWorld, TEXT("EventBlowoutRoll off"));
 					Exec(InWorld, TEXT("NavField off"));
+					if (Case == TEXT("idle"))
+					{
+						Exec(InWorld, *FString::Printf(TEXT("ttm.Taxi.BackstopOverride %.0f"), TaxiTestIdleBackstopSeconds));
+					}
 					const int32 Spawned = Root->SpawnGrayBoxField();
 					UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: gray box %d actor(s), ground layer %d, line %s %.1f m (hold short %.1f m), contact %s, pivot %s"),
 						*Case, Spawned, Root->GetGroundLayerCount(), *Root->GetTaxiRoute().Source, Root->GetTaxiRoute().GetLength(),
@@ -493,7 +532,7 @@ namespace TaxiTestLocal
 						Finish(FString::Printf(TEXT("LEVERTEST taxi%s FAIL the taxi would not start (mode %d)"), *Case, static_cast<int32>(Nav->GetServerSimState().Mode)), false);
 						break;
 					}
-					if (Case == TEXT("drive") || Case == TEXT("swerve") || Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap") || Case == TEXT("end90"))
+					if (Case == TEXT("drive") || Case == TEXT("swerve") || Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap") || Case == TEXT("end90") || Case == TEXT("idle"))
 					{
 						Nav->SetPilot(PC->GetPawn());
 					}
@@ -560,7 +599,7 @@ namespace TaxiTestLocal
 						}
 					}
 				}
-				if (S.Mode == EShipNavMode::Taxi && (Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap") || Case == TEXT("end90")))
+				if (S.Mode == EShipNavMode::Taxi && (Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap") || Case == TEXT("end90") || Case == TEXT("idle")))
 				{
 					RunScript(*Nav, PC, S, St, Now);
 					if (!ScriptFail.IsEmpty())
@@ -652,6 +691,14 @@ namespace TaxiTestLocal
 					Case == TEXT("stray") ? *FString::Printf(TEXT(", stray hold %s from %.1f m/s at %+.1f m off (%d)"), bStrayStopped ? TEXT("stopped her") : TEXT("NEVER stopped her"),
 						StrayHoldFromSpeed, StrayStopCross, St.StrayHoldCount) : TEXT(""));
 			}
+			else if (Case == TEXT("idle"))
+			{
+				const double AutoSeconds = St.EndServerTime - AutoOnAt;
+				const bool bHardLimit = St.EndReason.Contains(TEXT("hard limit"));
+				bPass &= bSawTaxi && bLinedUp && St.bBackstop && !bHardLimit && AutoOnAt >= 0.0 && AutoSeconds < St.HardLimitSeconds;
+				Extra = FString::Printf(TEXT(", backstop at %.0f s (%.0f m along): hard limit %.0f s, AUTO lined up %.1f s later, ended by \"%s\""),
+					AutoOnAt - TaxiStartAt, AutoOnAlong, St.HardLimitSeconds, AutoSeconds, *St.EndReason);
+			}
 			else if (Case == TEXT("end90"))
 			{
 				const double AutoSeconds = St.EndServerTime - AutoOnAt;
@@ -694,7 +741,7 @@ namespace TaxiTestLocal
 	{
 		if (!World || Args.Num() == 0)
 		{
-			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90> [quit]"));
+			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle> [quit]"));
 			return;
 		}
 		const bool bQuit = Args.Num() > 1 && Args[1].Equals(TEXT("quit"), ESearchCase::IgnoreCase);
@@ -703,7 +750,7 @@ namespace TaxiTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GTaxiTestCommand(
 		TEXT("ttm.TaxiTest"),
-		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90> [quit]. Logs TAXITEST lines."),
+		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle> [quit]. Logs TAXITEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TaxiTestCommand));
 }
 

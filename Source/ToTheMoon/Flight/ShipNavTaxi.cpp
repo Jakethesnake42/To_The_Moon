@@ -68,9 +68,32 @@ namespace TTMShipNavTaxiLocal
 	constexpr float TaxiTakeoverCentreInput = 0.1f;
 	constexpr float TaxiTakeoverDeliberateInput = 0.5f;
 
-	/** After the backstop (AUTO for good), the taxi ends at this long (s) even if AUTO never lines up: the nav skips the
-	 *  rest of the ground (ServerSkipGround) and logs it, so a launch always ends. */
+	/** After the backstop (AUTO for good), the taxi ends if AUTO has not lined up by the hard limit: the nav skips the
+	 *  rest of the ground (ServerSkipGround) and logs it, so a launch always ends. The limit is the time AUTO needs for the
+	 *  rest of the line (distance left, plus twice the distance off it and a rejoin's worth, over AutoSpeedMs, times the
+	 *  slack: AUTO averages about 5.1 m/s at 6 with the turns and the stop), plus this margin (s). */
 	constexpr double TaxiBackstopEndSeconds = 60.0;
+	constexpr float TaxiHardLimitRejoinM = 60.0f;
+	constexpr float TaxiHardLimitSlack = 1.5f;
+
+#if !UE_BUILD_SHIPPING
+	/** Tests: a shorter backstop (s) than the tuning's; 0 = the tuning's. */
+	static TAutoConsoleVariable<float> CVarTaxiBackstopOverride(
+		TEXT("ttm.Taxi.BackstopOverride"), 0.0f,
+		TEXT("Debug: the taxi backstop (s) instead of FShipTaxiTuning::BackstopSeconds; 0 = the tuning's."));
+#endif
+
+	float TaxiBackstopSeconds(const FShipTaxiTuning& T)
+	{
+#if !UE_BUILD_SHIPPING
+		const float Override = CVarTaxiBackstopOverride.GetValueOnGameThread();
+		if (Override > 0.0f)
+		{
+			return Override;
+		}
+#endif
+		return T.BackstopSeconds;
+	}
 
 	/** The rejoin aim stays at least this far from the mains (m): over twice the mains' tightest turn radius. */
 	constexpr float TaxiRejoinMinAimDistanceM = 30.0f;
@@ -365,17 +388,24 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] Taxi: the pilot seat is empty, AUTO takes the taxi."));
 		bAutoWanted = true;
 	}
-	if (!TaxiStats.bBackstop && TaxiStats.StartServerTime >= 0.0 && Now - TaxiStats.StartServerTime > T.BackstopSeconds)
+	const float BackstopSeconds = TaxiBackstopSeconds(T);
+	if (!TaxiStats.bBackstop && TaxiStats.StartServerTime >= 0.0 && Now - TaxiStats.StartServerTime > BackstopSeconds)
 	{
+		// The hard limit's clock starts now, sized for what AUTO still has to drive
+		const float Length = Route ? Route->GetLength() : 0.0f;
+		const float LeftM = FMath::Max(Length - TaxiStats.LastAlongM, 0.0f) + 2.0f * FMath::Abs(TaxiStats.LastCrossM) + TaxiHardLimitRejoinM;
 		TaxiStats.bBackstop = true;
+		TaxiStats.BackstopAt = Now;
+		TaxiStats.HardLimitSeconds = static_cast<float>(LeftM / FMath::Max(T.AutoSpeedMs, 0.5f) * TaxiHardLimitSlack + TaxiBackstopEndSeconds);
 		bAutoWanted = true;
-		UE_LOG(LogShipNav, Warning, TEXT("[Nav] Taxi: %.0f s and not lined up: AUTO takes over for good (backstop)."), T.BackstopSeconds);
+		UE_LOG(LogShipNav, Warning, TEXT("[Nav] Taxi: %.0f s and not lined up (%.0f m along, %+.1f m off): AUTO takes over for good (backstop); hard limit in %.0f s."),
+			BackstopSeconds, TaxiStats.LastAlongM, TaxiStats.LastCrossM, TaxiStats.HardLimitSeconds);
 	}
-	if (TaxiStats.bBackstop && Now - TaxiStats.StartServerTime > T.BackstopSeconds + TaxiBackstopEndSeconds)
+	if (TaxiStats.bBackstop && Now - TaxiStats.BackstopAt > TaxiStats.HardLimitSeconds)
 	{
 		// The hard limit: AUTO could not line up either. Skip the rest of the ground; the launch goes on from here.
 		UE_LOG(LogShipNav, Warning, TEXT("[Nav] Taxi: AUTO could not line up %.0f s after the backstop (%.0f m along, %+.1f m off, %+.0f deg, %.1f m/s): the taxi ends here."),
-			TaxiBackstopEndSeconds, TaxiStats.LastAlongM, TaxiStats.LastCrossM, TaxiStats.LastHeadingErrDeg, Sim.Speed);
+			TaxiStats.HardLimitSeconds, TaxiStats.LastAlongM, TaxiStats.LastCrossM, TaxiStats.LastHeadingErrDeg, Sim.Speed);
 		ServerSkipGround(TEXT("taxi hard limit: AUTO could not line up"));
 		return;
 	}

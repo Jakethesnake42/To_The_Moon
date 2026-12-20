@@ -458,6 +458,10 @@ public:
 		float LastLateralMs2 = 0.0f;
 		float LastLongitudinalMs2 = 0.0f;
 		bool bBackstop = false;
+		/** When the backstop handed the taxi to AUTO for good (server s), and the hard limit after it (s): the time AUTO
+		 *  needs for the rest of the line, with slack, plus a minute. Past it the taxi ends (ServerSkipGround). */
+		double BackstopAt = -1.0;
+		float HardLimitSeconds = 0.0f;
 		/** The furthest the nose wheel has been along the line while on it (m): AUTO never heads back behind it. */
 		float ProgressM = 0.0f;
 		/** The lowest along-the-line distance tracked since the last AUTO on (m), for the test. */
