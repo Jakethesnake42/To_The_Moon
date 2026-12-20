@@ -255,6 +255,12 @@ and opens up.
   cheap, set the sky light intensity to 0.8 so the shade stays a warm grey. Editor-operator, lighting rig only.
 - **Nit:** in shot, the chrome pylon reflects the grass and reads dark green. That's fine for chrome; no change.
 
+**Update (20 Dec 2026): M1 also needed a swatch change.** With the fixed exposure in place, the cockpit view still read
+the tarmac at 202-212 grey. pipeline-artist darkened cell 28 `Tarmac` from `#5B6170` to `#2F323B` (503e70f; grey 50,
+between Ink and Panel Slate), and ArtStyle is updated to match. editor-operator measures both views against the targets
+above: tarmac 95-130 from the cockpit, and from the gate deck still clearly lighter than the Ink tyres and darker than
+the grass. If the deck reads too dark, the fallback is `#414550` (grey 69).
+
 **Re-shoot after M1:** `cockpit_taxi`, `hold_short` and `lined_up`, from the pilot seat and standing, plus the
 VisualizeHDR shot that gives E.
 
