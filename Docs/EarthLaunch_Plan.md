@@ -438,6 +438,10 @@ reviewer-qa reviews and updates `Docs/Mechanics.md` after each.
     the cabin feels it and loose things get the hard-stop kick). If even that can't stop it, the crossing is
     `CrossedHoldShort` **2 (AUTO overrun: no incursion fee, a mild Gibby line)**; AUTO stops as soon as it can past the
     bar, waits 3 s (or the clearance, or the pilot's yoke), then lines up.
+    **[Claude, 20 Dec 2026, E4 2P fix]** Between the two, AUTO brakes firmly (up to 1.26 m/s^2, under the line the cabin
+    feels) as soon as the gentle profile can't make its stop point, so an early takeover reaches the bar slowly. The hard
+    stop stays at the pilot's own full brake (3 m/s^2): AUTO never out-brakes the pilot. On at 8.3-8.7 m/s 10 m out
+    (v^2/6 = 11.5-12.6 m), no brake stops her: index 2, stopped 1.5-2.6 m past the bar (headless fast83 / fast87).
   - **Grass.** Any wheel (nose, either main at +-1.95 m) off `AShipExteriorRoot::TarmacRectsM` (E2 apron, taxiway A,
     runway 27). Speed bogs to `GrassMaxSpeedMs` 5 at `GrassDecelMs2` 2; LeftGrass after 0.5 s all on the tarmac. The
     `bOnGrass` bit rides in the nav snapshot.

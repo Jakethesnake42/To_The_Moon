@@ -2,7 +2,7 @@
 
 // Headless taxi test, physics-netcode (Earth launch E1). Not in shipping builds.
 //
-//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun> [quit]
+//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87> [quit]
 //
 // On the server of Lvl_CargoRun (listen, -game -nullrhi): spawns the gray-box field (AShipExteriorRoot::SpawnGrayBoxField)
 // and taxis the default line, logging the pose, speed, nose wheel, line offset and the ground root's move once a second:
@@ -36,6 +36,9 @@
 //   lateauto   (E4 fix) AUTO taxis to 60 m before the bar, the pilot holds 5 m/s, then full throttle from 24 m (the 2P
 //              run: off the grass at full throttle), AUTO back on 18 m before the bar at about 5.4 m/s with the engine
 //              spooled up: AUTO must stop before the bar (braking hard if it must), wait, cross cleared
+//   fast83, fast87 (E4 2P fix) AUTO taxis to 60 m before the bar, the pilot drives on at 8.3 / 8.7 m/s (the engine
+//              spooled up), AUTO back on 10 m before the bar: it stops before the bar if the full brake can (v^2 / 6 m),
+//              else it overruns (CrossedHoldShort 2) and stops under 3 m past it
 //   latehard   the same, AUTO back on 11 m before the bar (about 6.5 m/s, the engine spooled up): only a hard stop (over
 //              1.5 m/s^2, up to the full brake) makes it; it must stop before the bar
 //   overrun    the same, AUTO back on 3 m before the bar: it cannot stop; CrossedHoldShort 2 (no incursion), it stops
@@ -106,6 +109,12 @@ namespace TaxiTestLocal
 	constexpr float TaxiTestOverrunAutoM = 3.0f;
 	constexpr float TaxiTestLateHardAutoM = 11.0f;
 	constexpr float TaxiTestOverrunSlackM = 2.0f;
+	/** E4 2P fix: fast83 / fast87 hold these speeds (m/s), AUTO back on this far before the bar (m), and an overrun stops
+	 *  under this past it (m). */
+	constexpr float TaxiTestFast83Ms = 8.3f;
+	constexpr float TaxiTestFast87Ms = 8.7f;
+	constexpr float TaxiTestFastAutoM = 10.0f;
+	constexpr float TaxiTestFastMaxPastM = 3.0f;
 	/** The tail strikes at about 12 deg nose up on the wheels. */
 	constexpr float TaxiTestTailStrikeDeg = 12.0f;
 	/** AUTO: the nose wheel may stray at most this far from the line (m), and line up within these. */
@@ -370,6 +379,11 @@ namespace TaxiTestLocal
 			}
 			return Input;
 		}
+
+		/** E4 fix: the cases where the pilot drives toward the bar and AUTO comes back on late. */
+		bool IsFastCase() const { return Case == TEXT("fast83") || Case == TEXT("fast87"); }
+		float GetFastSpeedMs() const { return Case == TEXT("fast87") ? TaxiTestFast87Ms : TaxiTestFast83Ms; }
+		bool IsLateAutoCase() const { return Case == TEXT("lateauto") || Case == TEXT("latehard") || Case == TEXT("overrun") || IsFastCase(); }
 
 		bool IsLaunchPilotCase() const
 		{
@@ -682,7 +696,7 @@ namespace TaxiTestLocal
 					}
 					if (Case == TEXT("drive") || Case == TEXT("swerve") || Case == TEXT("stray") || Case == TEXT("uturn") || Case == TEXT("tap") || Case == TEXT("end90") || Case == TEXT("idle")
 						|| Case == TEXT("incursion") || Case == TEXT("grass") || Case == TEXT("laterotate") || Case == TEXT("stall")
-						|| Case == TEXT("lateauto") || Case == TEXT("latehard") || Case == TEXT("overrun"))
+						|| Case == TEXT("lateauto") || Case == TEXT("latehard") || Case == TEXT("overrun") || Case == TEXT("fast83") || Case == TEXT("fast87"))
 					{
 						Nav->SetPilot(PC->GetPawn());
 					}
@@ -813,7 +827,7 @@ namespace TaxiTestLocal
 					}
 				}
 				// E4 fix: lateauto / overrun: the pilot takes over before the bar at a steady 5.4 m/s, AUTO back on late
-				if (S.Mode == EShipNavMode::Taxi && (Case == TEXT("lateauto") || Case == TEXT("latehard") || Case == TEXT("overrun")) && Route.HoldShortAlongM > 0.0f)
+				if (S.Mode == EShipNavMode::Taxi && IsLateAutoCase() && Route.HoldShortAlongM > 0.0f)
 				{
 					const float ToBar = Route.HoldShortAlongM - St.LastAlongM;
 					if (Phase == 0 && ToBar <= TaxiTestLateTakeM)
@@ -833,14 +847,18 @@ namespace TaxiTestLocal
 						const FVector2D To = Aim - Nose;
 						Input.Roll = FMath::Clamp(FMath::FindDeltaAngleDegrees(S.GroundHeadingDeg, FMath::RadiansToDegrees(FMath::Atan2(To.Y, To.X))) / 15.0f, -1.0f, 1.0f);
 						const FShipTaxiTuning& TT = Nav->GetTaxiTuning();
-						const float AutoAt = Case == TEXT("lateauto") ? TaxiTestLateAutoM : Case == TEXT("latehard") ? TaxiTestLateHardAutoM : TaxiTestOverrunAutoM;
-						Input.Throttle = FMath::Clamp((TaxiTestLateHoldMs - TT.IdleCreepMs) / (TT.MaxSpeedMs - TT.IdleCreepMs) + 0.5f * (TaxiTestLateHoldMs - S.Speed), 0.0f, 1.0f);
-						if (S.Speed > TaxiTestLateSpeedMs + 0.5f && ToBar > AutoAt + TaxiTestLateFullThrottleM)
+						const bool bFast = IsFastCase();
+						const float AutoAt = Case == TEXT("lateauto") ? TaxiTestLateAutoM : Case == TEXT("latehard") ? TaxiTestLateHardAutoM
+							: bFast ? TaxiTestFastAutoM : TaxiTestOverrunAutoM;
+						const float HoldMs = bFast ? GetFastSpeedMs() : TaxiTestLateHoldMs;
+						const float TopMs = bFast ? HoldMs : TaxiTestLateSpeedMs;
+						Input.Throttle = FMath::Clamp((HoldMs - TT.IdleCreepMs) / (TT.MaxSpeedMs - TT.IdleCreepMs) + 0.5f * (HoldMs - S.Speed), 0.0f, 1.0f);
+						if (S.Speed > TopMs + 0.5f && (bFast || ToBar > AutoAt + TaxiTestLateFullThrottleM))
 						{
 							Input.Throttle = 0.0f;
 							Input.Pitch = 0.8f;
 						}
-						else if (ToBar <= AutoAt + TaxiTestLateFullThrottleM)
+						else if (!bFast && ToBar <= AutoAt + TaxiTestLateFullThrottleM)
 						{
 							Input.Throttle = 1.0f;	// off the grass at full throttle, as in the 2P run
 						}
@@ -1111,11 +1129,25 @@ namespace TaxiTestLocal
 				bPass &= bSkipSent && TaxiEndAt >= 0.0 && TaxiEndAt - SkipAt < 0.1;
 				Extra = FString::Printf(TEXT(", skipped %.2f s after the call"), TaxiEndAt - SkipAt);
 			}
-			else if (Case == TEXT("lateauto") || Case == TEXT("latehard") || Case == TEXT("overrun"))
+			else if (IsLateAutoCase())
 			{
 				const float FullBrake = Nav.GetTaxiTuning().BrakeDecelMs2;
-				const bool bSetupOk = Phase >= 2 && LateAutoSpeedMs >= TaxiTestLateSpeedMs - 0.5f;
-				if (Case == TEXT("lateauto") || Case == TEXT("latehard"))
+				const bool bSetupOk = Phase >= 2 && LateAutoSpeedMs >= (IsFastCase() ? GetFastSpeedMs() : TaxiTestLateSpeedMs) - 0.5f;
+				const float BarM = E3Root ? E3Root->GetTaxiRoute().HoldShortAlongM : 0.0f;
+				if (IsFastCase())
+				{
+					// Stop before the bar when the full brake can (from where AUTO came on), else overrun and stop under 3 m past
+					const bool bCanStop = LateAutoSpeedMs * LateAutoSpeedMs / (2.0f * FullBrake) <= LateAutoToBarM - 0.1f;
+					const float PastM = St.bAutoOverrun ? St.OverrunStopAlongM - BarM : -1.0f;
+					bPass &= bSawTaxi && bLinedUp && bSetupOk && !St.bCrossedUncleared && !St.EventLog.Contains(TEXT("CrossedHoldShort 0"))
+						&& (bCanStop ? (St.bHeldShort && !St.bAutoOverrun)
+							: (St.bAutoOverrun && St.bOverrunReleased && St.EventLog.Contains(TEXT("CrossedHoldShort 2")) && PastM >= 0.0f && PastM <= TaxiTestFastMaxPastM));
+					Extra = FString::Printf(TEXT(", the full brake %s (needs %.1f m), %s"), bCanStop ? TEXT("can stop her") : TEXT("cannot stop her"),
+						LateAutoSpeedMs * LateAutoSpeedMs / (2.0f * FullBrake),
+						St.bAutoOverrun ? *FString::Printf(TEXT("stopped %.1f m past the bar (at most %.1f)"), PastM, TaxiTestFastMaxPastM)
+						: *FString::Printf(TEXT("held %s"), St.bHeldShort ? TEXT("short") : TEXT("NO")));
+				}
+				else if (Case == TEXT("lateauto") || Case == TEXT("latehard"))
 				{
 					bPass &= bSawTaxi && bLinedUp && bSetupOk && St.bHeldShort && (Case != TEXT("latehard") || St.AutoHardStops >= 1) && !St.bAutoOverrun && !St.bCrossedUncleared
 						&& St.EventLog.Contains(TEXT("CrossedHoldShort 1")) && St.EventLog.Contains(TEXT("StoppedAtHoldShort"));
@@ -1166,7 +1198,7 @@ namespace TaxiTestLocal
 	{
 		if (!World || Args.Num() == 0)
 		{
-			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun> [quit]"));
+			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87> [quit]"));
 			return;
 		}
 		const bool bQuit = Args.Num() > 1 && Args[1].Equals(TEXT("quit"), ESearchCase::IgnoreCase);
@@ -1175,7 +1207,7 @@ namespace TaxiTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GTaxiTestCommand(
 		TEXT("ttm.TaxiTest"),
-		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun> [quit]. Logs TAXITEST lines."),
+		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87> [quit]. Logs TAXITEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TaxiTestCommand));
 }
 

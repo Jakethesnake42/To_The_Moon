@@ -133,6 +133,10 @@ namespace TTMShipNavTaxiLocal
 	constexpr float TaxiHardStopMinSpeedMs = 1.0f;
 	/** Hard braking within this (s) of the last counts as the same hard stop. */
 	constexpr double TaxiHardStopEpisodeSeconds = 1.0;
+	/** E4 2P fix: between the gentle limit and the hard stop, AUTO brakes firmly for its own stop point (v^2 / 2d, with this
+	 *  margin), as early as the gentle profile is not enough, and under the line the cabin feels (TaxiHardStopFeltShare). */
+	constexpr float TaxiFirmBrakeMargin = 1.1f;
+	constexpr float TaxiFirmBrakeFeltRoom = 0.97f;
 
 	/** An AUTO overrun: stopped past the bar, it waits this long (s; or the clearance) and then lines up. */
 	constexpr double TaxiOverrunWaitSeconds = 3.0;
@@ -443,6 +447,13 @@ void UShipNavComponent::ComputeTaxiAutoInput(const FShipTaxiRoute& Route, float&
 			const float RoomM = FMath::Max(Route.HoldShortAlongM - TaxiHardStopShortM - Along, 0.05f);
 			const float NeedMs2 = Speed * Speed / (2.0f * RoomM);
 			OutBrake = FMath::Clamp(NeedMs2 * TaxiHardStopBrakeMargin / T.BrakeDecelMs2, GentleMs2 / T.BrakeDecelMs2, 1.0f);
+			return;
+		}
+		// Faster than the gentle profile allows but not a hard stop yet (AUTO came on early enough): brake for the stop
+		// point now, a little firmer than the gentle limit, so she reaches the bar slowly instead of running into the hard stop
+		if (Speed > TaxiHardStopMinSpeedMs && NeedGentleMs2 > GentleMs2)
+		{
+			OutBrake = FMath::Clamp(NeedGentleMs2 * TaxiFirmBrakeMargin, GentleMs2, TaxiFirmBrakeFeltRoom * TaxiHardStopFeltShare * GentleMs2) / T.BrakeDecelMs2;
 			return;
 		}
 	}

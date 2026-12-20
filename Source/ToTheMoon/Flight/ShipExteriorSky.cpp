@@ -515,7 +515,10 @@ void AShipExteriorRoot::TickSky(const UShipNavComponent& Nav, const FQuat& Inver
 		SkyApplyKey(FieldSkyMID, SkyBlendKeys(FieldSeconds, 0, SkyFieldLastKey), Sky);
 		SkyFieldSeconds = FieldSeconds;
 	}
-	const float SpaceSeconds = !bSpace ? SkyArtSwapSeconds
+	// No Ascent time yet: on a client the exterior can arrive before the leg info; in Ascent (or still climbing here) hold
+	// the Swap key, else (a debug jump past Ascent) the Cruise key
+	const bool bAscentPending = SinceAscent < 0.0 && (State.Mode == EShipNavMode::Ascent || State.IsGroundLaunchMode());
+	const float SpaceSeconds = !bSpace || bAscentPending ? SkyArtSwapSeconds
 		: (SinceAscent >= 0.0 ? FMath::Min(SkyArtSwapSeconds + static_cast<float>(SinceAscent), SkyArtCruiseSeconds) : SkyArtCruiseSeconds);
 	if (SpaceSkyMID && FMath::Abs(SpaceSeconds - SkySpaceSeconds) > 0.005f)
 	{
