@@ -146,6 +146,12 @@ struct FShipDraftParams
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0"))
 	float BurstSeconds = 3.f;
 
+	/** The lever's jettison burst (the whole hold, each body on its planned path) runs this long instead of BurstSeconds.
+	 *  Event blowouts and door pops keep BurstSeconds. 3.5: the Heavy from the hold's far aft corner was out at 2.98 s of a
+	 *  3 s burst (headless lever test, 14d design call). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft|Hold Burst", meta=(ClampMin="0.5", UIMax="6"))
+	float JettisonBurstSeconds = 3.5f;
+
 	/** Steady pull while the door stays open (g). Under crate friction on its own: it moves things already sliding. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Draft", meta=(ClampMin="0", UIMax="2"))
 	float SteadyAccelG = 0.25f;
@@ -236,6 +242,10 @@ struct FShipMotionNetState
 	 *  hold vented the moment its own burst starts; that vent must not quiet the burst it caused (see IsDraftQuietByVent). */
 	UPROPERTY()
 	bool bDraftStartVented = false;
+
+	/** This draft's burst is the lever's jettison (latched on its first tick): it runs DraftTuning.JettisonBurstSeconds. */
+	UPROPERTY()
+	bool bDraftJettison = false;
 
 	UPROPERTY()
 	double DraftStartServerTime = 0.0;
@@ -571,6 +581,9 @@ private:
 
 	/** Server: a jettison burst is running now (the lever's burst phase, UInFlightEventComponent::IsJettisonSource). */
 	bool IsJettisonBurstNow() const;
+
+	/** How long this draft's burst runs: DraftTuning.JettisonBurstSeconds for the lever's jettison, else BurstSeconds. */
+	float GetDraftBurstSeconds() const;
 
 	/** Server, jettison burst: one body's planned way out (flat world points, the first its centre when planned, the last
 	 *  outside the door), and how it is following it. */

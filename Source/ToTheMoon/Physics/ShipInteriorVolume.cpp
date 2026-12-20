@@ -599,6 +599,7 @@ void AShipInteriorVolume::StartDraft(const FVector& DoorwayCentre, const FVector
 	NetState.bDrafting = true;
 	NetState.bDraftBurst = bBurst;
 	NetState.bDraftStartVented = TTMEvaAccess::IsHoldVented(this);
+	NetState.bDraftJettison = false;	// latched on the first tick if the lever's burst caused it (it is set after this)
 	NetState.DraftStartServerTime = GetMotionTime();
 	NetState.DraftDoorwayCentre = DoorwayCentre;
 	NetState.DraftOutwardDir = Outward;
@@ -623,6 +624,11 @@ bool AShipInteriorVolume::IsJettisonBurstNow() const
 	}
 	const FBlowoutNetState& State = Events->GetBlowoutState();
 	return State.Phase == EBlowoutPhase::Burst && UInFlightEventComponent::IsJettisonSource(State.Source);
+}
+
+float AShipInteriorVolume::GetDraftBurstSeconds() const
+{
+	return NetState.bDraftJettison ? FMath::Max(DraftTuning.JettisonBurstSeconds, 0.5f) : DraftTuning.BurstSeconds;
 }
 
 namespace ShipInteriorVolumeLocal
@@ -1322,7 +1328,7 @@ bool AShipInteriorVolume::IsDraftQuietByVent(double Now) const
 	}
 	// The lever vents the hold in the same frame its burst starts the draft: that burst is the air leaving, so it blows for
 	// its BurstSeconds; the steady draft after it is quiet. A hold vented before the draft (the cycle) is quiet at once.
-	const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
+	const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < GetDraftBurstSeconds();
 	return NetState.bDraftStartVented || !bInBurst;
 }
 
@@ -1383,6 +1389,7 @@ void AShipInteriorVolume::ResetMotion()
 	NetState.bShaking = false;
 	NetState.bDrafting = false;
 	NetState.bDraftBurst = false;
+	NetState.bDraftJettison = false;
 	KickImpactUntilTime = -1.0;
 	ActiveKickImpactScale = 1.f;
 	LastDockingBrakeTime = -1000.0;
@@ -1787,13 +1794,22 @@ void AShipInteriorVolume::ServerTickMotion(float DeltaSeconds)
 	bool bDraftJettisonBurst = false;
 	if (NetState.bDrafting && !bDraftVented)
 	{
-		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
+		// The lever's burst: latched on its first tick (the in-flight event marks it the same frame, after StartDraft),
+		// then it runs JettisonBurstSeconds even after the event's own burst phase (BlowoutBurstSeconds) is over
+		if (NetState.bDraftBurst && !NetState.bDraftJettison && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds
+			&& IsJettisonBurstNow())
+		{
+			NetState.bDraftJettison = true;
+			ForceNetUpdate();
+			UE_LOG(LogCargoPhysics, Log, TEXT("[Ship] Draft: the lever's jettison burst, %.1f s"), GetDraftBurstSeconds());
+		}
+		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < GetDraftBurstSeconds();
 		DraftAccelG = bInBurst ? DraftTuning.BurstAccelG : DraftTuning.SteadyAccelG;
 		// A jettison (the lever) empties the hold through the door: the whole hold gets the burst, not only the first
 		// metres. With the plain distance fade a crate 6 m in (Lvl_PassengerRun's hold centre) felt 0.8 g against floor
 		// friction 0.8 and never moved. Design call [19 Dec 2026]: lever and interlock only; a pop or an event blowout
 		// keeps the fade, sealed hold or not.
-		bDraftJettisonBurst = bInBurst && IsJettisonBurstNow();
+		bDraftJettisonBurst = bInBurst && NetState.bDraftJettison;
 		if (bDraftJettisonBurst && !bLoggedDraftJettison)
 		{
 			bLoggedDraftJettison = true;
@@ -2393,7 +2409,7 @@ float AShipInteriorVolume::ComputeCameraScale(double Now) const
 	}
 	if (NetState.bDrafting && !IsDraftQuietByVent(Now))
 	{
-		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < DraftTuning.BurstSeconds;
+		const bool bInBurst = NetState.bDraftBurst && Now - NetState.DraftStartServerTime < GetDraftBurstSeconds();
 		Scale += bInBurst ? DraftTuning.CameraBurstScale : DraftTuning.CameraSteadyScale;
 	}
 	// F2: hard manoeuvres rumble (every machine, from the replicated nav state)
