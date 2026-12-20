@@ -44,6 +44,18 @@ Milestones and what's next. The main session keeps this current with Jake.
    the main terminal, a retro-future geodesic glass dome: stages T1-T4 in `Docs/DomeTerminal_Plan.md` (T1 can run beside
    E1). Art brief and concept renders: `Docs/Art/EarthLaunch_DomeTerminal_Brief.md`, `Docs/Art/*_Concept.png`. Replaces
    MotionIllusion V4 (climb-out); E5 builds V1's Origin Earth layer if it isn't in yet.
+4N. **Freer flying: navigation that matters (Jake, 20 Dec 2026)** — spec written, waiting for Jake's review; **not to
+   be started until he approves the plan.** Queued right after 4E (the Earth launch and the dome terminal) [Claude,
+   20 Dec 2026; Jake to confirm it goes before milestone 5 resumes, open question 1]. Jake kept the flight model (the
+   ship still never moves; he dropped his rotating-sphere idea) and asked for all five freer-flying ideas: a bending
+   course on a nav chart with currents that drift you off it and correction burns that cost fuel; hazards you route
+   round (off-centre asteroid fields, debris drifts, solar flares you dodge by showing the sun the belly); detours that
+   pay off a risk (a shortcut through the Static Patch, salvage brought aboard by a spacewalker, a distress call); fuel
+   as the limit (the refuel bill reads the real arrival level, a reserve valve aft, the recovery tug for a dry tank);
+   and a free approach to the station that you can overshoot. The copilot becomes the navigator with a chart
+   instrument, the Plot-O-Matic. Off by default per contract until N7 passes. Stages N0-N7 in `Docs/FreeFlight_Plan.md`
+   (N0 numbers and sims, N1 the chart and bending course, N2 fuel, N3 drift and the chart instrument, N4 hazards, N5
+   detours, N6 the free approach, N7 review).
 5. Mixed runs and the reward loop (cosmetics, ship upgrades) — **in progress (19 Dec 2026)**. Order [Claude, 19 Dec 2026]: R1 (company save and bank) first, because it is code only and every later reward stage reads it; then mixed runs 14a-14c (14a merged as PR 50; 14b the Turnaround is in its PR); then R2-R5. **Paused after 14d (Jake, 20 Dec 2026): 4E (Earth launch and the dome terminal) goes next, then milestone 5 resumes with stage 17 (vitals and death).** The UI pass stays queued behind milestone 5. Build specs written 17 Dec 2026: mixed runs
    (stage 14) in `Docs/MixedRuns_Plan.md`; side gigs, pranks, the Gibby Hotline and the reveal (stages 17-20) in
    `Docs/SideGigs_Plan.md`. **Redesigned 19 Dec 2026 (Jake):** stage 17 is now vitals, death and spectating
