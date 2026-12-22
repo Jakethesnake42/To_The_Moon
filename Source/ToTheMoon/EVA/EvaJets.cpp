@@ -158,13 +158,17 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 	}
 	FVector Target = (Move.EvaMoveView.Vector() * Input.X + Right2D * Input.Y + FVector::UpVector * Input.Z) * (T.JetThrustCmS2 * Scale);
 
-	// The sputter (under JetSputterPercent): on / off pulses counted from the press, so both machines agree
+	// The sputter (under JetSputterPercent): on / off pulses counted from the press, so both machines agree. An off pulse is
+	// a cough: the thrust stops at once (no spool-down), then spools up again on the next on pulse.
+	bool bCough = false;
 	if (!bInfinite && Move.EvaJetTank < T.JetSputterPercent && bInput)
 	{
 		const float Period = T.JetSputterOnSeconds + T.JetSputterOffSeconds;
-		if (Period > 0.0f && FMath::Fmod(Move.EvaJetPressSeconds, Period) >= T.JetSputterOnSeconds)
+		bCough = Period > 0.0f && FMath::Fmod(Move.EvaJetPressSeconds, Period) >= T.JetSputterOnSeconds;
+		if (bCough)
 		{
 			Target = FVector::ZeroVector;
+			Move.EvaJetSpool = FVector::ZeroVector;
 		}
 	}
 

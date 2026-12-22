@@ -1256,6 +1256,30 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - The pry's leverage is `HasToolLeverage`: braced, on a rail, or STATION HOLD. The hint reads "Brace (Ctrl), hold a rail or STATION HOLD (Space) for leverage."
       - Each mallet hit, and each pry pull that bites (the start of a pull with leverage), calls `ApplyToolRecoil`, away from the job point. Server only.
       - MissionStart needs no tank call: the airlock's MissionStart puts every suit back in its locker, and putting a suit on fills the tank.
+    - **Physics** (physics-netcode, 752f629 and the follow-up; `EVA/EvaJets.cpp`, numbers in `FEvaPhysicsTuning` "Jets"):
+      - Inside the predicted EVA_Float move. W/S/A/D come from the move's own input acceleration (as on a rail), so
+        `SetJetMoveInput` stores nothing. Up, Down and Hold ride in the move as 3 bits; a tool-recoil kick adds an 8-bit id.
+      - Spool: up 0.2 s, down 0.4 s. Reducing or reversing the push goes at the spool-down rate.
+      - Sputter under 10 %: 0.3 s on / 0.2 s off from the press. An off pulse is a cough: the thrust stops at once, with no spool-down.
+      - STATION HOLD: it waits for the spool to die, then brakes at up to 180 cm/s2 (fighting the felt push too). Under 3 cm/s
+        it anchors. The spring is 2.5/s, at most 30 cm/s. Pushed more than 30 cm off, the anchor slides along with you.
+        Idle cost: 0.3 %/s.
+      - The tank burns in step with the push (full thrust 2.5 %/s; braking counts too). It is saved per move for replays.
+        The server's tank wins: a set (suit on, `EvaJets`, the F6e-2 refills) goes to the owner as a serial plus level.
+        The debug `EvaHold` request rides along with it to the owner.
+      - Cut-out (unclipped, empty, the arrival reel-in, towed or on the ring): the spool and anchor reset at once, and the hold switches off.
+        Self-reel suspends thrust and the hold (no gas).
+      - Recoil: `ApplyToolRecoil` sends an additive 20 cm/s kick to the owner, like the F5d shove. The owner's next move adds it,
+        and the server adds the same kick on that move. After 1 s without it, the server adds it itself (a correction).
+      - Other players get the firing mask plus a hold bit, the tank in 5 % steps, and the jet state.
+      - Headless test: `Tools/Tests/eva/jets_headless.sh` (`ttm.EvaJetTest`, host pawn, no prediction).
+        - PASS at 30/60/120 Hz.
+        - The six directions each point the right way (cos 1.000). A 0.4 s burst reaches 34-36 cm/s; the glide past is 26-31 cm; the hold anchors 0.7 s after the release.
+        - The cap is 300.0 cm/s; the burn is 2.45 %/s.
+        - The hold stops you from 300 cm/s in 2.05 s, using 6.7 % of the tank.
+        - Three kicks with the hold on keep you within 1.4 cm of the anchor. With the hold off, a kick leaves you drifting at 20 cm/s.
+        - A 5 % tank lasts 4.7 s with 20 firing flips, then Jump puffs and W does nothing.
+        - Unclipping cuts out at once.
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.
