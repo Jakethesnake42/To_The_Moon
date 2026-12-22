@@ -342,6 +342,20 @@ struct FEvaPhysicsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "1", Units = "Centimeters"))
 	float HoldReanchorCm = 30.0f;
 
+	/** Station hold against a felt push stronger than HoldBrakeCmS2 (a hard turn it cannot win): after this long (s) it
+	 *  gives up gracefully. It still fights at HoldGiveUpBrakeCmS2, and its anchor follows you, so a hard turn costs a few
+	 *  percent instead of the whole tank. Coordinator's call, 22 Dec 2026. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", Units = "Seconds"))
+	float HoldGiveUpSeconds = 0.5f;
+
+	/** The given-up hold's brake (cm/s^2); it burns in step like any push: 25 = about 0.5 %/s. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0"))
+	float HoldGiveUpBrakeCmS2 = 25.0f;
+
+	/** The given-up hold catches again (full brake, then a new anchor) once the felt push is under HoldBrakeCmS2 x this. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0.1", ClampMax = "1"))
+	float HoldCatchShare = 0.9f;
+
 	/** Holding still on the anchor costs this much tank a second (%/s), plus the burn of any braking. Plan: 0.3. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "100"))
 	float HoldIdlePercentPerSecond = 0.3f;

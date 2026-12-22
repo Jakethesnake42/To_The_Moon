@@ -15,6 +15,7 @@
 #include "EVA/EvaTypes.h"
 #include "EVA/EvaPhysicsTypes.h"
 #include "EVA/EvaTetherComponent.h"
+#include "EVA/EvaWorldSubsystem.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/GameStateBase.h"
@@ -119,6 +120,8 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 		Move.EvaJetSpool = FVector::ZeroVector;
 		Move.bEvaHoldAnchored = false;
 		Move.EvaJetPressSeconds = 0.0f;
+		Move.EvaHoldOverpoweredSeconds = 0.0f;
+		Move.bEvaHoldGaveUp = false;
 		return;
 	}
 	const bool bInfinite = Move.IsEvaJetsInfinite();
@@ -195,9 +198,39 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 	// spring. Pushed further than HoldReanchorCm from the anchor (a hard turn wins), the anchor slides along with you.
 	FVector HoldPush = FVector::ZeroVector;
 	const bool bHold = (Move.EvaJetMoveFlags & TTMEvaJetFlag::Hold) != 0 && !bReeling;
+	// The felt push the hold is up against (the move's, the same on both machines)
+	const float FeltCmS2 = static_cast<float>(FVector(Move.EvaMoveFeltX, Move.EvaMoveFeltY, 0.0f).Size()) * UEvaWorldSubsystem::FeltStepCmS2
+		* T.FloatFeltScale;
+	if (!bHold)
+	{
+		Move.EvaHoldOverpoweredSeconds = 0.0f;
+		Move.bEvaHoldGaveUp = false;
+	}
+	else
+	{
+		// Overpowered for HoldGiveUpSeconds: give up gracefully (fight weakly, the anchor follows); catch again once it eases
+		Move.EvaHoldOverpoweredSeconds = FeltCmS2 > T.HoldBrakeCmS2 ? Move.EvaHoldOverpoweredSeconds + DeltaSeconds : 0.0f;
+		if (!Move.bEvaHoldGaveUp && Move.EvaHoldOverpoweredSeconds >= T.HoldGiveUpSeconds)
+		{
+			Move.bEvaHoldGaveUp = true;
+			LogTransition(Move, TEXT("station hold overpowered"), *FString::Printf(TEXT("felt %.0f cm/s2: fighting at %.0f, the anchor follows"),
+				FeltCmS2, T.HoldGiveUpBrakeCmS2));
+		}
+		else if (Move.bEvaHoldGaveUp && FeltCmS2 < T.HoldBrakeCmS2 * T.HoldCatchShare)
+		{
+			Move.bEvaHoldGaveUp = false;
+			LogTransition(Move, TEXT("station hold catching"), *FString::Printf(TEXT("felt %.0f cm/s2, %.0f cm/s"), FeltCmS2, InOutVelocity.Size()));
+		}
+	}
 	if (!bHold || bInput || !Move.EvaJetSpool.IsZero())
 	{
 		Move.bEvaHoldAnchored = false;
+	}
+	else if (Move.bEvaHoldGaveUp)
+	{
+		Move.bEvaHoldAnchored = false;
+		Move.EvaHoldAnchor = Centre;
+		HoldPush = (-InOutVelocity / DeltaSeconds).GetClampedToMaxSize(T.HoldGiveUpBrakeCmS2);
 	}
 	else
 	{
@@ -239,6 +272,79 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 			LogTransition(Move, TEXT("jets empty"), TEXT("click-click: the emergency puffs"));
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The move response: the jets' state on corrections of a floating spacewalker
+
+void FToTheMoonMoveResponseDataContainer::ServerFillResponseData(const UCharacterMovementComponent& CharacterMovement, const FClientAdjustment& PendingAdjustment)
+{
+	Super::ServerFillResponseData(CharacterMovement, PendingAdjustment);
+	const UToTheMoonCharacterMovementComponent& Move = static_cast<const UToTheMoonCharacterMovementComponent&>(CharacterMovement);
+	bHasEvaJets = IsCorrection() && Move.IsFloating();
+	if (bHasEvaJets)
+	{
+		EvaJetTank = Move.EvaJetTank;
+		EvaJetSpool = Move.EvaJetSpool;
+		EvaHoldAnchor = Move.EvaHoldAnchor;
+		bEvaHoldAnchored = Move.bEvaHoldAnchored;
+		bEvaHoldGaveUp = Move.bEvaHoldGaveUp;
+		EvaJetPressSeconds = Move.EvaJetPressSeconds;
+		EvaHoldOverpoweredSeconds = Move.EvaHoldOverpoweredSeconds;
+	}
+}
+
+bool FToTheMoonMoveResponseDataContainer::Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap)
+{
+	const bool bSuperOk = Super::Serialize(CharacterMovement, Ar, PackageMap);
+	if (IsGoodMove())
+	{
+		bHasEvaJets = false;
+		return bSuperOk;
+	}
+	uint8 JetsBit = bHasEvaJets ? 1 : 0;
+	Ar.SerializeBits(&JetsBit, 1);
+	bHasEvaJets = (JetsBit & 1) != 0;
+	if (bHasEvaJets)
+	{
+		// Full precision: the replay must start from exactly the server's numbers
+		Ar << EvaJetTank;
+		Ar << EvaJetSpool;
+		Ar << EvaHoldAnchor;
+		Ar << EvaJetPressSeconds;
+		Ar << EvaHoldOverpoweredSeconds;
+		uint8 Bits = (bEvaHoldAnchored ? 1 : 0) | (bEvaHoldGaveUp ? 2 : 0);
+		Ar.SerializeBits(&Bits, 2);
+		bEvaHoldAnchored = (Bits & 1) != 0;
+		bEvaHoldGaveUp = (Bits & 2) != 0;
+	}
+	return bSuperOk && !Ar.IsError();
+}
+
+void UToTheMoonCharacterMovementComponent::ClientHandleMoveResponse(const FCharacterMoveResponseDataContainer& MoveResponse)
+{
+	const FToTheMoonMoveResponseDataContainer& Response = static_cast<const FToTheMoonMoveResponseDataContainer&>(MoveResponse);
+	if (Response.IsCorrection())
+	{
+		++ClientCorrectionCount;
+	}
+	if (Response.IsCorrection() && Response.bHasEvaJets)
+	{
+		// Put the server's jets back before the engine replays the moves after the corrected one (PrepMoveFor carries on
+		// from them instead of each saved move's own start values)
+		const float AnchorGap = bEvaHoldAnchored == Response.bEvaHoldAnchored ? static_cast<float>(FVector::Dist(EvaHoldAnchor, Response.EvaHoldAnchor)) : -1.0f;
+		UE_LOG(LogEVA, Log, TEXT("[EVA] %s: correction with the server's jets (tank %.2f -> %.2f, anchor %s, gap %.1f cm)."),
+			*GetNameSafe(CharacterOwner), EvaJetTank, Response.EvaJetTank, Response.bEvaHoldAnchored ? TEXT("set") : TEXT("none"), AnchorGap);
+		EvaJetTank = Response.EvaJetTank;
+		EvaJetSpool = Response.EvaJetSpool;
+		EvaHoldAnchor = Response.EvaHoldAnchor;
+		bEvaHoldAnchored = Response.bEvaHoldAnchored;
+		bEvaHoldGaveUp = Response.bEvaHoldGaveUp;
+		EvaJetPressSeconds = Response.EvaJetPressSeconds;
+		EvaHoldOverpoweredSeconds = Response.EvaHoldOverpoweredSeconds;
+		bEvaJetStateFromServer = true;
+	}
+	Super::ClientHandleMoveResponse(MoveResponse);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -452,6 +558,8 @@ void UToTheMoonCharacterMovementComponent::OnRep_EvaKickNet()
 
 void UToTheMoonCharacterMovementComponent::PullLocalEvaJetState()
 {
+	// A new move: any replay from a correction's jets is over
+	bEvaJetStateFromServer = false;
 	uint8 Flags = 0;
 	if (EvaJetVerticalInput > 0.5f)
 	{

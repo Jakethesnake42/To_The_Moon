@@ -11,6 +11,12 @@
 //   empty   EvaJets 5: sputter pulses, the tank runs dry, then W does nothing and Jump puffs
 //   cutout  refill, unclip: TetheredOnly at once, the hold drops, W does nothing
 // One "JETTEST PASS|FAIL ..." summary line; JETTEST lines for each step.
+//
+//   ttm.EvaJetTest turn [quit]   the hard turn (the coordinator's 2P finding, 22 Dec): STATION HOLD on and anchored, then a
+//           scripted felt push (ttm.Eva.TestFeltCmS2 / StartS / Seconds, server time; set the same on every process, or
+//           left at 0 here for a host-only run, which scripts 300 cm/s2 for 6 s itself). Counts this machine's corrections
+//           before, during and after the push, the tank it cost, and how long the hold takes to catch and re-anchor.
+//           Run on a lagged client by Tools/Tests/eva/jets_lag_headless.sh.
 
 #if !UE_BUILD_SHIPPING
 
@@ -18,6 +24,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
+#include "Engine/Engine.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
 #include "EVA/EvaTypes.h"
@@ -26,6 +33,8 @@
 #include "EVA/EvaWorldSubsystem.h"
 #include "EVA/EvaAirlock.h"
 #include "ToTheMoonCharacterMovementComponent.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
 
 namespace EvaJetTestLocal
 {
@@ -61,7 +70,7 @@ namespace EvaJetTestLocal
 	class FEvaJetTestRun
 	{
 	public:
-		FEvaJetTestRun(UWorld* InWorld, bool bInQuit) : World(InWorld), bQuit(bInQuit)
+		FEvaJetTestRun(UWorld* InWorld, bool bInQuit, bool bInTurn) : World(InWorld), bQuit(bInQuit), bTurn(bInTurn)
 		{
 			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FEvaJetTestRun::Tick));
 			UE_LOG(LogEVA, Log, TEXT("JETTEST started"));
@@ -81,6 +90,16 @@ namespace EvaJetTestLocal
 	private:
 		TWeakObjectPtr<UWorld> World;
 		bool bQuit = false;
+		bool bTurn = false;
+		int32 TurnPhase = 0;
+		double TurnStart = 0.0;
+		double TurnSeconds = 0.0;
+		int32 Corr0 = 0;
+		int32 Corr1 = 0;
+		int32 Corr2 = 0;
+		float Tank0 = 0.0f;
+		float Tank1 = 0.0f;
+		double ReanchorSeconds = 0.0;
 		FTSTicker::FDelegateHandle Handle;
 		EEvaJetTestStep Step = EEvaJetTestStep::WaitWorld;
 		double StepAt = 0.0;
@@ -194,9 +213,144 @@ namespace EvaJetTestLocal
 			}
 		}
 
+		static IConsoleVariable* FindCVar(const TCHAR* Name)
+		{
+			return IConsoleManager::Get().FindConsoleVariable(Name);
+		}
+
+		void TickTurn(UWorld& W, ACharacter& Character, UToTheMoonCharacterMovementComponent& Move, double Now)
+		{
+			const AGameStateBase* GameState = W.GetGameState();
+			if (!GameState)
+			{
+				return;
+			}
+			const double ServerNow = GameState->GetServerWorldTimeSeconds();
+			const double In = Now - StepAt;
+			const float Speed = Move.Velocity.Size();
+			const float Tank = Move.GetEvaJetTankPercent();
+			switch (TurnPhase)
+			{
+			case 0:	// wait for the world (a client: the server's map, not its startup one), then out
+				if (W.GetNetMode() == NM_Standalone)
+				{
+					StartAt = Now;
+				}
+				else if (Now - StartAt > 3.0)
+				{
+					Exec(&W, TEXT("EvaOut"));
+					TurnPhase = 1;
+					StepAt = Now;
+				}
+				break;
+			case 1:	// floating: hold on
+				if (In > 1.5 && Move.AreEvaJetsLive() && Once(1))
+				{
+					Check(TTMEvaPhysicsBridge::ToggleStationHold(&Character), TEXT("turn: STATION HOLD on"));
+				}
+				if (Move.IsEvaStationHoldOn() && Move.IsEvaHoldAnchored() && In > 3.0)
+				{
+					IConsoleVariable* Push = FindCVar(TEXT("ttm.Eva.TestFeltCmS2"));
+					IConsoleVariable* Start = FindCVar(TEXT("ttm.Eva.TestFeltStartS"));
+					IConsoleVariable* Secs = FindCVar(TEXT("ttm.Eva.TestFeltSeconds"));
+					if (Push && Start && Secs && Push->GetFloat() == 0.0f)
+					{
+						// Host-only run: script it here
+						Push->Set(300.0f, ECVF_SetByConsole);
+						Start->Set(static_cast<float>(ServerNow + 2.0), ECVF_SetByConsole);
+						Secs->Set(6.0f, ECVF_SetByConsole);
+					}
+					TurnStart = Start ? Start->GetFloat() : 0.0;
+					TurnSeconds = Secs ? Secs->GetFloat() : 0.0;
+					if (TurnStart <= ServerNow + 0.5)
+					{
+						Check(false, FString::Printf(TEXT("turn: the scripted push starts at %.1f, server time is already %.1f"), TurnStart, ServerNow));
+						Finish();
+						break;
+					}
+					TurnPhase = 2;
+					StepAt = Now;
+				}
+				else if (In > 20.0)
+				{
+					Check(false, FString::Printf(TEXT("turn: no anchored hold (jets %d, hold %d)"), static_cast<int32>(Move.GetEvaJetState()), Move.IsEvaStationHoldOn() ? 1 : 0));
+					Finish();
+				}
+				break;
+			case 2:	// anchored: wait for the push
+				if (ServerNow >= TurnStart)
+				{
+					Corr0 = Move.GetClientCorrectionCount();
+					Tank0 = Tank;
+					MaxSpeed = 0.0f;
+					TurnPhase = 3;
+					StepAt = Now;
+				}
+				break;
+			case 3:	// the push
+				MaxSpeed = FMath::Max(MaxSpeed, Speed);
+				if (ServerNow >= TurnStart + TurnSeconds)
+				{
+					Corr1 = Move.GetClientCorrectionCount();
+					Tank1 = Tank;
+					TurnPhase = 4;
+					StepAt = Now;
+				}
+				break;
+			case 4:	// eased: the hold catches and re-anchors
+				if (Move.IsEvaHoldAnchored() && In > 0.5)
+				{
+					TurnPhase = 5;
+					ReanchorSeconds = In;
+					StepAt = Now;
+					Corr2 = Move.GetClientCorrectionCount();
+				}
+				else if (In > 10.0)
+				{
+					Check(false, FString::Printf(TEXT("turn: no re-anchor 10 s after the push (%.0f cm/s)"), Speed));
+					Finish();
+				}
+				break;
+			case 5:	// 2 s more on the anchor: late corrections count too
+				if (In > 2.0)
+				{
+					const int32 During = Corr1 - Corr0;
+					const int32 After = Move.GetClientCorrectionCount() - Corr1;
+					const float Cost = Tank0 - Tank;
+					const APlayerController* PC = W.GetFirstPlayerController();
+					const float PingMs = PC && PC->PlayerState ? PC->PlayerState->GetPingInMilliseconds() : 0.0f;
+					Results += FString::Printf(TEXT("ping %.0f ms | "), PingMs);
+					const FString Line = FString::Printf(TEXT("turn %s: push %.1f s, top %.0f cm/s, corrections during %d after %d (at the anchor %d), tank %.1f%% (push %.1f, catch %.1f), re-anchor %.2f s after"),
+						Character.HasAuthority() ? TEXT("host") : TEXT("client"), TurnSeconds, MaxSpeed, During, After, Move.GetClientCorrectionCount() - Corr2,
+						Cost, Tank0 - Tank1, Tank1 - Tank, ReanchorSeconds);
+					Results += Line;
+					Check(During <= 1 && After <= 1, FString::Printf(TEXT("turn: at most one correction during and after (%d / %d)"), During, After));
+					Check(Cost <= 12.0f, FString::Printf(TEXT("turn: the hard turn cost %.1f%% of the tank (<= 12)"), Cost));
+					Finish();
+				}
+				break;
+			default:
+				break;
+			}
+		}
+
 		bool Tick(float)
 		{
 			UWorld* W = World.Get();
+			if (!W && GEngine)
+			{
+				// A client's test starts in its startup world; follow the map it travels to
+				for (const FWorldContext& Context : GEngine->GetWorldContexts())
+				{
+					if (Context.WorldType == EWorldType::Game && Context.World())
+					{
+						W = Context.World();
+						World = W;
+						StartAt = -1.0;
+						break;
+					}
+				}
+			}
 			if (!W || bFinished)
 			{
 				return !bFinished;
@@ -217,6 +371,11 @@ namespace EvaJetTestLocal
 			if (!Move)
 			{
 				return true;
+			}
+			if (bTurn)
+			{
+				TickTurn(*W, *Character, *Move, Now);
+				return !bFinished;
 			}
 			const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
 			const double In = Now - StepAt;
@@ -488,16 +647,22 @@ namespace EvaJetTestLocal
 
 	void EvaJetTestCommand(const TArray<FString>& Args, UWorld* World)
 	{
-		const bool bQuit = Args.Num() > 0 && Args[0].Equals(TEXT("quit"), ESearchCase::IgnoreCase);
+		bool bQuit = false;
+		bool bTurn = false;
+		for (const FString& Arg : Args)
+		{
+			bQuit |= Arg.Equals(TEXT("quit"), ESearchCase::IgnoreCase);
+			bTurn |= Arg.Equals(TEXT("turn"), ESearchCase::IgnoreCase);
+		}
 		if (World)
 		{
-			FEvaJetTestRun::Active() = MakeUnique<FEvaJetTestRun>(World, bQuit);
+			FEvaJetTestRun::Active() = MakeUnique<FEvaJetTestRun>(World, bQuit, bTurn);
 		}
 	}
 
 	static FAutoConsoleCommandWithWorldAndArgs GEvaJetTestCommand(
 		TEXT("ttm.EvaJetTest"),
-		TEXT("F6e-1 headless jets test on the listen host's pawn: ttm.EvaJetTest [quit]. Logs JETTEST lines."),
+		TEXT("F6e-1 headless jets test on the listen host's pawn: ttm.EvaJetTest [turn] [quit]. Logs JETTEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&EvaJetTestCommand));
 }
 

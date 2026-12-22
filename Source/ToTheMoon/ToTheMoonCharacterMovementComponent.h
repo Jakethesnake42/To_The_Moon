@@ -53,6 +53,8 @@ public:
 	FVector EvaHoldAnchor = FVector::ZeroVector;
 	bool bEvaHoldAnchored = false;
 	float EvaJetPressSeconds = 0.f;
+	float EvaHoldOverpoweredSeconds = 0.f;
+	bool bEvaHoldGaveUp = false;
 	/** Stage 11 people pull: TTMPeopleMoveFlag (Physics/PeoplePullTypes.h) the move was simulated with. */
 	uint8 PeopleFlags = 0;
 
@@ -112,6 +114,27 @@ struct FToTheMoonCharacterNetworkMoveDataContainer : public FCharacterNetworkMov
 	FToTheMoonCharacterNetworkMoveDataContainer();
 
 	FToTheMoonCharacterNetworkMoveData CarryMoveData[3];
+};
+
+/** Server -> client move response plus, on a correction of a floating spacewalker, the F6e jets' state at the corrected
+ *  move (tank, spool, hold anchor and give-up clock), so the replay starts from the server's jets as well as its position.
+ *  Without it a correction fixed the position but left the owner's anchor where it had predicted it, and the next moves
+ *  were corrected again (a burst). 1 bit on acks and other corrections. */
+struct FToTheMoonMoveResponseDataContainer : public FCharacterMoveResponseDataContainer
+{
+	typedef FCharacterMoveResponseDataContainer Super;
+
+	bool bHasEvaJets = false;
+	float EvaJetTank = 100.f;
+	FVector EvaJetSpool = FVector::ZeroVector;
+	FVector EvaHoldAnchor = FVector::ZeroVector;
+	bool bEvaHoldAnchored = false;
+	bool bEvaHoldGaveUp = false;
+	float EvaJetPressSeconds = 0.f;
+	float EvaHoldOverpoweredSeconds = 0.f;
+
+	virtual void ServerFillResponseData(const UCharacterMovementComponent& CharacterMovement, const FClientAdjustment& PendingAdjustment) override;
+	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap) override;
 };
 
 /** A server shove sent to the owning client (UToTheMoonCharacterMovementComponent::ShoveCharacter). */
@@ -487,6 +510,13 @@ public:
 	bool bEvaHoldAnchored = false;
 	/** How long thrust has been held (s; the sputter pulses count from the press). */
 	float EvaJetPressSeconds = 0.f;
+	/** STATION HOLD against a felt push stronger than its brake: for how long (s), and whether it has given up (it fights
+	 *  at HoldGiveUpBrakeCmS2 and its anchor follows you until the push eases). */
+	float EvaHoldOverpoweredSeconds = 0.f;
+	bool bEvaHoldGaveUp = false;
+	/** Owning client: the jets' state came with a correction, so the replay now running starts from it (the saved moves'
+	 *  start values are rewritten as they replay). Cleared on the next new move. */
+	bool bEvaJetStateFromServer = false;
 	/** The latest move (not replayed; cosmetic and debug): the jets' whole push, the nozzles firing. */
 	FVector EvaJetPushNow = FVector::ZeroVector;
 	uint8 EvaJetFiringMaskNow = 0;
@@ -629,6 +659,12 @@ public:
 
 	/** Server: notes teleports that happened between the client's moves (see ServerTeleportDetectCm). */
 	virtual void ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData) override;
+
+	/** Owning client: a correction that carries the F6e jets' state (FToTheMoonMoveResponseDataContainer) puts it back too. */
+	virtual void ClientHandleMoveResponse(const FCharacterMoveResponseDataContainer& MoveResponse) override;
+
+	/** Owning client (tests): corrections received since spawn. */
+	int32 GetClientCorrectionCount() const { return ClientCorrectionCount; }
 
 	// ---- F7 docking station input (UShipNavComponent::SendDockInput routes through the operator's own pawn) ----
 
@@ -1032,4 +1068,9 @@ private:
 	uint8 EvaTowAppliedSerial = 0;
 
 	FToTheMoonCharacterNetworkMoveDataContainer CarryMoveDataContainer;
+
+	/** F6e: the move response with the jets' state on corrections. */
+	FToTheMoonMoveResponseDataContainer EvaMoveResponseContainer;
+
+	int32 ClientCorrectionCount = 0;
 };

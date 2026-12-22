@@ -1,0 +1,34 @@
+#!/bin/bash
+# Headless F6e hard-turn lag test, physics-netcode: a -game -nullrhi listen server on Lvl_CargoRun plus one client process
+# (127.0.0.1) with emulated lag. The client runs ttm.EvaJetTest turn: STATION HOLD anchored, then a scripted 300 cm/s2
+# felt push (ttm.Eva.TestFelt*, the same on both processes, by server time), then the catch and re-anchor. It counts the
+# client's corrections. Real time (t.MaxFPS 60), not -UseFixedTimeStep: a fixed step runs unthrottled, and the lag
+# emulation is in real milliseconds. The editor must be CLOSED.
+#   LAGS="0 100 200"   client -PktLag (ms) runs, each with -PktLoss (2, 0 for the 0 ms run). On the command line: an
+#                      ExecCmds "Net PktLag" runs before the client's game net driver exists and is lost.
+#   OUT=<dir>          absolute log folder (default Saved/JetLag)
+#   PUSH=300 START=45 SECS=6   the scripted push (cm/s2, server world time s, length s)
+#   SPIKE=500          a 0.25 s bump the other way 0.8 s after the push (the lane wall bump in the catch; 0 = none)
+ROOT="C:/Users/Mulli/Projects/To_the_Moon"
+EXE="C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+OUT="${OUT:-$ROOT/Saved/JetLag}"
+LAGS="${LAGS:-0 100 200}"
+PUSH="${PUSH:-300}"; START="${START:-45}"; SECS="${SECS:-6}"; SPIKE="${SPIKE:-500}"
+FELT="ttm.Eva.TestFeltCmS2 $PUSH,ttm.Eva.TestFeltStartS $START,ttm.Eva.TestFeltSeconds $SECS,ttm.Eva.TestFeltSpikeCmS2 $SPIKE"
+mkdir -p "$OUT"
+win() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
+for lag in $LAGS; do
+  loss=2; [ "$lag" = "0" ] && loss=0
+  slog="$OUT/server_${lag}.log"; clog="$OUT/client_${lag}.log"
+  rm -f "$slog" "$clog"
+  timeout 300 "$EXE" "$ROOT/ToTheMoon.uproject" "/Game/Maps/Test/Lvl_CargoRun?listen" -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
+    -log -abslog="$(win "$slog")" -ExecCmds="t.MaxFPS 60,$FELT" >/dev/null 2>&1 &
+  spid=$!
+  sleep 20
+  timeout 240 "$EXE" "$ROOT/ToTheMoon.uproject" 127.0.0.1 -game -nullrhi -nosound -unattended -nosplash -NoVerifyGC \
+    -PktLag=$lag -PktLoss=$loss -log -abslog="$(win "$clog")" \
+    -ExecCmds="t.MaxFPS 60,$FELT,ttm.EvaJetTest turn quit" >/dev/null 2>&1
+  kill $spid 2>/dev/null; wait $spid 2>/dev/null
+  line=$(grep -a "JETTEST \(PASS\|FAIL\)" "$clog" 2>/dev/null | tail -1 | sed 's/.*JETTEST //')
+  printf "lag %-4s %s\n" "$lag" "${line:-NO RESULT (see $clog)}"
+done

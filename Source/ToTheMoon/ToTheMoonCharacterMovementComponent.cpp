@@ -128,6 +128,7 @@ UToTheMoonCharacterMovementComponent::UToTheMoonCharacterMovementComponent(const
 	: Super(ObjectInitializer)
 {
 	SetNetworkMoveDataContainer(CarryMoveDataContainer);
+	SetMoveResponseDataContainer(EvaMoveResponseContainer);
 	// Only for the passenger carry mode (owner only, a byte that rarely changes)
 	SetIsReplicatedByDefault(true);
 }
@@ -1849,6 +1850,8 @@ void FSavedMove_ToTheMoon::Clear()
 	EvaHoldAnchor = FVector::ZeroVector;
 	bEvaHoldAnchored = false;
 	EvaJetPressSeconds = 0.f;
+	EvaHoldOverpoweredSeconds = 0.f;
+	bEvaHoldGaveUp = false;
 	PeopleFlags = 0;
 }
 
@@ -1882,6 +1885,8 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		EvaHoldAnchor = Movement->EvaHoldAnchor;
 		bEvaHoldAnchored = Movement->bEvaHoldAnchored;
 		EvaJetPressSeconds = Movement->EvaJetPressSeconds;
+		EvaHoldOverpoweredSeconds = Movement->EvaHoldOverpoweredSeconds;
+		bEvaHoldGaveUp = Movement->bEvaHoldGaveUp;
 		PeopleFlags = Movement->PeopleMoveFlags;
 	}
 }
@@ -1920,11 +1925,28 @@ void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
 		Movement->EvaJetMoveFlags = EvaJetFlags;
 		Movement->EvaMoveKickId = EvaKickId;
 		Movement->EvaMoveKickVelocity = EvaKickVelocity;
-		Movement->EvaJetTank = EvaJetTank;
-		Movement->EvaJetSpool = EvaJetSpool;
-		Movement->EvaHoldAnchor = EvaHoldAnchor;
-		Movement->bEvaHoldAnchored = bEvaHoldAnchored;
-		Movement->EvaJetPressSeconds = EvaJetPressSeconds;
+		if (C->bClientUpdating && Movement->bEvaJetStateFromServer)
+		{
+			// A replay after a correction that brought the server's jets: carry on from them, and this move starts from
+			// them from now on (a later replay of it must not put the owner's old prediction back)
+			EvaJetTank = Movement->EvaJetTank;
+			EvaJetSpool = Movement->EvaJetSpool;
+			EvaHoldAnchor = Movement->EvaHoldAnchor;
+			bEvaHoldAnchored = Movement->bEvaHoldAnchored;
+			EvaJetPressSeconds = Movement->EvaJetPressSeconds;
+			EvaHoldOverpoweredSeconds = Movement->EvaHoldOverpoweredSeconds;
+			bEvaHoldGaveUp = Movement->bEvaHoldGaveUp;
+		}
+		else
+		{
+			Movement->EvaJetTank = EvaJetTank;
+			Movement->EvaJetSpool = EvaJetSpool;
+			Movement->EvaHoldAnchor = EvaHoldAnchor;
+			Movement->bEvaHoldAnchored = bEvaHoldAnchored;
+			Movement->EvaJetPressSeconds = EvaJetPressSeconds;
+			Movement->EvaHoldOverpoweredSeconds = EvaHoldOverpoweredSeconds;
+			Movement->bEvaHoldGaveUp = bEvaHoldGaveUp;
+		}
 		// Stage 11: the pull and anchor the move was made with
 		Movement->PeopleMoveFlags = PeopleFlags;
 	}

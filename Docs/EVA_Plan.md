@@ -1206,7 +1206,7 @@ next time it is put on).
 | Jets cut-out on unclip, emergency puffs | Both, from the replicated Clipped flag already in the move | Nothing new |
 | Refill at the locker and the valve | Server (Use hold) | Tank serial and level as above |
 | Nozzle VFX and sounds for other players | Every machine | A 6-bit "firing" mask on the movement component, sent for simulated proxies |
-| Wrist strip, pilot line | Every machine from the above | Jets percent to everyone in 5 % steps (for the pilot line) |
+| Wrist strip, pilot line | Every machine from the above | The owner shows its predicted tank and the server its authoritative one, both in whole percent (they can differ by about 1 %, a round trip of burn; a correction brings the server's). Other players' machines get it in 5 % steps (for the pilot line) |
 
 The server keeps today's checks: it accepts a client position only if its own simulation agrees within the budget, and
 a client claiming thrust with an empty server tank is corrected.
@@ -1280,6 +1280,25 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
         - Three kicks with the hold on keep you within 1.4 cm of the anchor. With the hold off, a kick leaves you drifting at 20 cm/s.
         - A 5 % tank lasts 4.7 s with 20 firing flips, then Jump puffs and W does nothing.
         - Unclipping cuts out at once.
+    - **2P follow-up** (physics-netcode, after the editor round on a18c0d8):
+      - **The re-anchor correction burst** (15 small corrections at 100 ms / 2 % as the hold caught after a hard turn).
+        A correction put back the position and velocity but not the jets' own state (tank, spool, hold anchor, the anchored flag).
+        The replay then ran on from the owner's own predicted anchor and spool, so the next moves missed again and the corrections chained.
+        Fix: on a correction of a floating spacewalker, the server sends its jets' state with it (`FToTheMoonMoveResponseDataContainer`).
+        The replay starts from that state and rewrites the saved moves' start values as it goes.
+      - **The hold gives up gracefully** (coordinator's call, 22 Dec 2026). The trigger is a felt push stronger than its 180 cm/s2 brake, held for `HoldGiveUpSeconds` 0.5 s.
+        After that the hold fights at `HoldGiveUpBrakeCmS2` 25 (about 0.5 %/s), and its anchor follows you.
+        It catches again once the push is under `HoldCatchShare` 0.9 x 180: it brakes normally, then anchors.
+        Headless 300 cm/s2 for 6 s: 4.8 % during the push and 6.8 % to brake from the 300 cm/s cap, 11.6 % in all (it was about 50 %).
+        Most of the remainder is the cost of stopping from the cap, which no setting avoids.
+        It gives up on the felt push, not on brake saturation, so braking from your own 300 cm/s thrust still runs at full strength.
+      - The tank figure: see the server and client split table (whole percent on the owner and the server, 5 % steps elsewhere).
+      - Headless lag test: `Tools/Tests/eva/jets_lag_headless.sh` runs a listen server plus a client with `-PktLag` / `-PktLoss` on the command line, and `ttm.EvaJetTest turn` on the client.
+        A scripted felt push (`ttm.Eva.TestFeltCmS2`, `TestFeltStartS`, `TestFeltSeconds`, by server time, set on both processes) stands in for the hard turn.
+        It counts the client's corrections during and after the push.
+        Result on 22 Dec 2026, at a measured ping of 15, 128 and 225 ms (2 % loss on the lagged runs), with a 500 cm/s2 kick 0.8 s after the push as a lane-wall bump: PASS, 0 corrections during and after, tank 9.4 %.
+        The same run with the state-on-correction fix turned off also gave 0 corrections, so headless does not reproduce the 2P burst. The fix is reasoned from the code, not proven by this test.
+        The client now logs `[EVA] <name>: correction with the server's jets (tank, anchor, gap)` at Log level for each jets correction, so the next 2P run shows whether any remain.
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.

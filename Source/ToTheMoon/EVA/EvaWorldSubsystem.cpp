@@ -18,6 +18,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "HAL/IConsoleManager.h"
+#include "GameFramework/GameStateBase.h"
 
 namespace TTMEvaWorldLocal
 {
@@ -309,16 +310,53 @@ uint8 UEvaWorldSubsystem::GetRailIndex(const AGrabRail* Rail) const
 
 // ---- Felt push ----
 
+#if !UE_BUILD_SHIPPING
+namespace TTMEvaWorldLocal
+{
+	/** F6e test: a scripted felt push (world +X, cm/s^2) from server time Start for Seconds, on every machine that sets the
+	 *  same three values (the headless lag test sets them on the server and the client), so a "hard turn" needs no flight. */
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltCmS2(TEXT("ttm.Eva.TestFeltCmS2"), 0.0f,
+		TEXT("F6e test: scripted felt push (world +X, cm/s2) added between ttm.Eva.TestFeltStartS and + ttm.Eva.TestFeltSeconds (server time)."));
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltStartS(TEXT("ttm.Eva.TestFeltStartS"), 0.0f, TEXT("F6e test: scripted felt push start (server world s)."));
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltSeconds(TEXT("ttm.Eva.TestFeltSeconds"), 0.0f, TEXT("F6e test: scripted felt push length (s)."));
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltSpikeCmS2(TEXT("ttm.Eva.TestFeltSpikeCmS2"), 0.0f,
+		TEXT("F6e test: a sharp bump (world -X, cm/s2) for 0.25 s, 0.8 s after the scripted push ends (a lane wall bump in the catch)."));
+
+	float TTMEvaWorldTestFeltX(const UObject* WorldContextObject)
+	{
+		const float Push = CVarTTMEvaWorldTestFeltCmS2.GetValueOnGameThread();
+		const UWorld* World = Push != 0.0f && WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+		const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+		if (!GameState)
+		{
+			return 0.0f;
+		}
+		const double Now = GameState->GetServerWorldTimeSeconds();
+		const double Start = CVarTTMEvaWorldTestFeltStartS.GetValueOnGameThread();
+		const double End = Start + CVarTTMEvaWorldTestFeltSeconds.GetValueOnGameThread();
+		if (Now >= End + 0.8 && Now < End + 1.05)
+		{
+			return -CVarTTMEvaWorldTestFeltSpikeCmS2.GetValueOnGameThread();
+		}
+		return Now >= Start && Now < End ? Push : 0.0f;
+	}
+}
+#endif
+
 void UEvaWorldSubsystem::GetLocalFeltQ(const UObject* WorldContextObject, int16& OutX, int16& OutY)
 {
 	OutX = 0;
 	OutY = 0;
+	FVector Felt = FVector::ZeroVector;
 	if (const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject))
 	{
-		const FVector Felt = Nav->GetFeltPushWorldCmS2();
-		OutX = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.X);
-		OutY = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.Y);
+		Felt = Nav->GetFeltPushWorldCmS2();
 	}
+#if !UE_BUILD_SHIPPING
+	Felt.X += TTMEvaWorldLocal::TTMEvaWorldTestFeltX(WorldContextObject);
+#endif
+	OutX = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.X);
+	OutY = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.Y);
 }
 
 void UEvaWorldSubsystem::ServerResolveClientFelt(int16& InOutX, int16& InOutY, float WindowSeconds) const
