@@ -2541,6 +2541,82 @@ sea. The sky in the renders is the M_SkyGradient formula below, built as a Blend
 7. Test shot: set WhiteAlpha 0.85 by hand with the shell shown: the view through the windows is white, the cockpit is
    not. Screenshots of the field sky, the white-out and the Earth to art-director.
 
+## Dome terminal T2: the art kit (built 20 Dec 2026; not imported yet, import `--set DomeTerminal`, all new)
+
+Brief `Docs/Art/EarthLaunch_DomeTerminal_Brief.md` Part C, plan `Docs/DomeTerminal_Plan.md` (stage T2), layout =
+editor-operator's T1 gray box (`Tools/Tests/dome/t1_place.py`: the dome centre moved to world (0, 3200, 35), so a
+straight glass tube now runs from GATE 1 to it). Code: `build_dome.py` (section 27, exec'd after `build_earthsky.py`).
+Rebuild and render `53_Dome_Assets.png` / `54_Dome_Layout.png` (+ `_Gray`): `blender -b --factory-startup --python
+build_first_playable.py -- <out> --only Dome` (`DOME_NORENDER=1` skips them). The post-build prints every mesh's tris
+against the budget, its UCX count, bounds and sockets in UE cm, the arch fit, the tube's end and the lounge cut. The
+preview studio sits at Blender Y +20 km: the ship at the berth, the lounge, the gangway, the dome and the far model.
+
+Two frames (UE = Blender (x, -y, z) x 100):
+- **Dome frame** (`SM_Dome_Glass`, `_Ribs`, `_Cupola`, `_Floor`, `_Pane14`, `_InfoPylon`): pivot = the dome floor's
+  centre, the hull frame's axes (+X toward GATE 1 and the ship). Place at world (0, 3200, 35), yaw -90.
+- **Hull frame** (`SM_Gangway_Vault`, `_Tube`, `_Gate1`, `SM_Dock_Backboard`, `SM_Depot_FarModel`): pivot = the HF
+  origin, like `SM_Depot_Berth`. Place at the ship exterior transform, world (0, -400, 35), yaw -90.
+- Furniture and the arch kit go on sockets (+X = the way each faces, +Z up).
+
+The geodesic: a 3-frequency icosphere cut at its second ring below the equator (105 triangles, 61 nodes, 15 on the
+floor), the floor ring snapped flat, r 15 m, 12.75 m high, turned so a symmetric bottom triangle (base 6.16 m, 4.04
+up the face, leaning out 3.9 degrees) faces GATE 1. The arches use the bottom triangles at 72 (Lounge, port), -72
+(Cargo, starboard) and -144 (Concourse B); PANE 14 is the second-row triangle nearest azimuth 150 (port, far side).
+
+- **Glass** `SM_Dome_Glass` (544 tris / 2,000): 98 panes, each two single-sided faces 12 mm apart, plus the GATE 1
+  door group (3 triangles) as glass round the tube's mouth. One slot, M_Windshield_Glass (`GLASS`): glints by vertex
+  alpha (import vertex colours Replace, the importer does it) and UV0 U 0.75 (panes U 0.25). Translucency sort
+  priority 0. 98 UCX (one thin hull per pane; the door group has none, so the doorway is open).
+- **Ribs** `SM_Dome_Ribs` (3,820 / 6,000): chrome 6-sided tubes r 7.5 cm on every edge (the two that cross the tube's
+  mouth are cut back to it), slate nodes, slate infill round the three arch openings, ten drop rods to Z 7.6. Sockets
+  `Lamp_1..10` at Z 760 (r 927-1,048). No collision.
+- **Cupola** `SM_Dome_Cupola` (396 / 600): slate drum, the orange spire to Z 23 m, the Starlight starburst at Z 23.6
+  (socket `Beacon`). `LAMPS`. No collision.
+- **Floor** `SM_Dome_Floor` (668 / 1,500): 30 cm slab, top Z 0; terrazzo cream, the teal ring r 6-8.5 with 8 orange
+  boomerangs, a slate rim. 1 UCX (the slab). Sockets: `Chair_1..10` (r 1,100, +X out to the view; azimuths 27, 45,
+  99, 117, 153, 189, 243, 261, 315, 333), `Arch_Gate` (1473, 0, 0), `Arch_Lounge` (455, -1401, 0), `Arch_Cargo`
+  (455, 1401, 0), `Arch_Concourse` (-1191, 866, 0) (+X into the dome, pitch 4 = the face's lean), `Look_Board` (450,
+  0, 0) yaw 180, `Look_Pane14` (-728, -529, 0) yaw -144.
+- **Info pylon** `SM_Dome_InfoPylon` (2,696 / 4,000): walnut plinth r 1.2, chrome column, the four-faced board 1.9 x
+  1.9 x 0.7 at Z 2.35-3.05, four PA horns, the atom at Z 6.25. Each face: 3 rows x 26 Ink cards (6 cm pitch, 10 cm
+  tall, 11 cm row pitch), and over them a Hull Cream header band (Z 2.885-3.035) with GOPHER SPACELINES in Ink 9.5 cm
+  caps, so the board reads from GATE 1 at 15 m (art Review 6 option; the sockets did not move). **Flip board sockets** (for AFlipBoard): `Board_N` (95.4, 0,
+  270) yaw 0, `Board_E` (0, 95.4, 270) yaw 90, `Board_S` (-95.4, 0, 270) yaw 180, `Board_W` (0, -95.4, 270) yaw -90:
+  each on the card fronts at the middle row's centre, +X out of the face, +Z up. Per row: `Board_<F>_Row1..3` at Z
+  281 / 270 / 259. These match AFlipBoard's defaults (RowCount 3, RowSpacingCm 11, FaceOutCm 0.6, 26 chars: the
+  cards span 156 cm). Socket `Horn` (0, 0, 215) for ADomeHornSpeaker. 3 UCX (plinth hull, column, board box).
+- **Egg chairs** `SM_Dome_EggChair_Orange` / `_Teal` (428 / 500): pivot on the floor under the stem, +X = the sitter's
+  facing. Socket `Sit` (8, 0, 55). 2 UCX (seat block, the shell's back).
+- **Sputnik lamp** `SM_Dome_SputnikLamp` (300 / 300): pivot = the hang point (the ribs' `Lamp_*` sockets), the globe
+  1.15 m down (socket `Light`). `LAMPS`. No collision.
+- **Arch kit** (all on the same `Arch_*` socket of `SM_Dome_Floor`): `SM_Dome_Arch` (200; the orange band, inner 3.8 m
+  x 3.0 m, 2 UCX legs) on Lounge / Cargo / Concourse (GATE 1's doorway is the tube's mouth, no band);
+  `SM_Dome_ArchSign_Gate` / `_Lounge` / `_Concourse` / `_Cargo` (253-322; no collision) on each;
+  `SM_Dome_Shutter_OpeningSoon` (226) on Concourse, `SM_Dome_Shutter_Customs` (689, the crooked CLOSED stamp in
+  Shuttle Orange: art Review 6 D1, red is danger only) on Cargo,
+  `SM_Dome_ArchBack_Lounge` (498, the arrow back through GATE 1) on Lounge; each 1 UCX box over the opening. The brief's
+  800 for arch + shutter: Customs is 889 (the stamp and notice text).
+- **PANE 14** `SM_Dome_Pane14` (746; art Review 6 capped it at 800: the stars, planet and plaque text are geometry): dome frame, plywood
+  painted night inside with a smiling planet, tape on the seams, the plaque PANE 14 ON BACKORDER / THANK YOU FOR YOUR
+  PATIENCE; bare plywood and a tape X outside. 1 UCX.
+- **Vault** `SM_Gangway_Vault` (1,516 / 2,500): glass semi-ellipse hw 4.10, 5.20 high, hoops at world Y -185 / 165 /
+  465 / 605, slate mullions, the end wall at the far rail (glass between the vault and the tube's mouth). Port bay 1
+  (over the lounge's archway and blade sign) has no glass below Z 3.68 HF (world 403): a slate apron down to the
+  lounge roof's edge instead. Slots MI_Palette + glass (`GLASS_SLOTS`). Sort priority 1. 45 UCX (pane hulls).
+- **Tube** `SM_Gangway_Tube` (1,551): glass semi-ellipse hw 2.40, 3.30 high from world Y 605 to the dome's door faces
+  (Y 1705-1727; T1's TUBE_END 1714), hoops at 605 / 905 / 1205 / 1505, an orange gasket on the dome; the floor slab
+  X -200..200, top Z 35 (world), from the rail to the dome floor's edge, a teal runner and chevrons, chrome handrails.
+  Slots MI_Palette + glass. Sort priority 1. 49 UCX (pane hulls + the floor).
+- **GATE 1** `SM_Gangway_Gate1` (502 / 800): the orange arch in the far rail (world Y 605), inner X -200..200, apex Z
+  3.0 HF; the GATE 1 plate on top (Z 3.24-3.56 HF, both faces); a chrome threshold. 2 UCX legs.
+- **DOCK backboard** `SM_Dock_Backboard` (68 / 50, over: a 12-sided disc and two struts): slate disc r 1.2, front face
+  HF X -2.72 (world Y -128), centre Z 3.42 HF (the camera axis), struts to the gantry beam. Place it with
+  `DK_Depot_Berth` (same transform, Destination layer). No collision.
+- **Far model** `SM_Depot_FarModel` (3,280): the Googie saucer the dome stands on (rim r 15.6 under the floor slab,
+  30 Signal Blue lit windows below the rim: exterior only), the stalk and the cream pod, the pier truss from the
+  berth's stub, the chrome sign pylon on the starboard rim with GIBBY'S / ORBITAL DEPOT both ways. `LAMPS`. No
+  collision. It replaces `SM_Depot_Station` (hide that one).
+
 ## Import notes (re-run `import_to_unreal.py` in the editor after rebuilding)
 
 **Socket scale:** the FBX files are in metres (`UnitScaleFactor` 100, every node's scale 1). `convert_scene_unit`

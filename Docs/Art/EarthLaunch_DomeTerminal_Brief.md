@@ -471,3 +471,106 @@ What passes:
 (pipeline-artist). This overrides ArtStyle's "CRT screens are amber" for the Hull-O-Vision feed only; the radar
 scope stays amber. ArtStyle needs that one line (art-director, next ArtStyle commit). I'll review it when the renders come.
 
+## Review 6 (dome T2): renders 53_Dome_Assets and 54_Dome_Layout at b7c3655 (art-director, 20 Dec 2026)
+
+**Verdict: pass with one must-fix (D1).** The kit is the concept, built:
+- the geodesic dome on chrome ribs, the orange spire and starburst, the teal ring on cream terrazzo with orange
+  boomerangs;
+- the walnut and chrome pylon with its atom, the egg chairs, the orange parabolic arches, the sputnik lamps;
+- PANE 14 grinning from the far wall.
+
+The pass tests:
+- **From GATE 1** the eye goes down the arches to the pylon first and Earth second.
+- **In grey,** the ribs read as a grid against space from outside, and PANE 14 is the strongest dark shape inside.
+
+### Must-fix (pipeline-artist)
+
+- **D1. The CLOSED stamp on the customs shutter is Hazard Red.** Red is danger only, and a closed desk isn't danger.
+  Make the stamp `ShuttleOrange`, still crooked: the airline stamping its own excuse in company orange is the better
+  joke.
+
+### Rulings
+
+- **Over budget, all accepted:**
+  - **Customs shutter, 889 against 800:** the notice text is the joke, and text over budget stays (as in stage 9).
+  - **`SM_Dome_Pane14`, 746 against 20:** the 20 assumed a painted texture, but the kit is palette-only, so the stars,
+    planet and plaque have to be geometry. It is one hero gag seen up close. Cap it at 800.
+  - **`SM_Dock_Backboard`, 68 against 50.**
+- **No Signal Blue in the dome: correct.** It is the lounge rule, and nothing inside is a crew objective. The far
+  model's Signal Blue windows follow `Docking_Brief` item 7 (the orbit station palette), so they stay.
+
+### Nice-to-have, and checks for T3 (in game)
+
+- **The glass from inside reads warm tan in these renders.** That is the Blender preview of slot 1. In game the dome
+  uses the now-unlit `M_Windshield_Glass`, so check in T3 that space reads navy through the panes (grey 30 or under)
+  and Earth reads through them, with no veil. If there is a veil, it's the same fix as E5.
+- **The flip board** is dark and small from GATE 1. If cheap, add a cream `GOPHER SPACELINES` header band so the board
+  reads at 15 m. Optional.
+
+## Review 7 (dome in game): `Saved/Shots/DomeT2/` (art-director, 22 Dec 2026)
+
+**Verdict: the dome reads, but the whole interior is over-exposed. One must-fix, the dome exposure volume (X1).**
+
+What the shots show:
+- The cream floor is near white, the teal ring a pale cyan, the orange arches and chairs peach. Space through the
+  panes is grey 31-34.
+- Looking up at PANE 14, the sputnik lamps bloom into a veil of about 130 grey.
+
+Hiding the glass or the lights changed nothing, so the kit is not the cause. Auto exposure meters a frame that is
+mostly dark space and opens up. That lifts everything lit, and it turns the lamps' bloom into a haze. It is the same
+fault as the cockpit on the field (Review 2), and the same cure applies.
+
+### Must-fix X1 (editor-operator): `PPV_DomeExposure`
+
+1. **Add a PostProcessVolume** named `PPV_DomeExposure`.
+   - **Bounded**, not unbound: a box round the dome (r 15 m), the GATE 1 arch and the gangway vault to the berth
+     deck's door edge.
+   - Blend Radius 200 cm, Priority 10 (above the ship's cabin volumes, so a player at the rear door sees the dome
+     view).
+   - Level: the depot (wherever the dome lives).
+2. **Exposure settings:**
+   - Metering Mode: Auto Exposure Histogram;
+   - **Min EV100 = Max EV100 = E** (see step 3);
+   - Exposure Compensation 0;
+   - Speed Up 3, Speed Down 1.
+3. **Find E.** From GATE 1, looking level at the pylon, run `ShowFlag.VisualizeHDR 1` and read Average Scene EV100.
+   Start at **that value + 0.7** (a higher EV100 is darker). Then step by 0.25 until all of these hold, from GATE 1
+   and looking up at PANE 14:
+
+   | Surface | Target grey |
+   | --- | --- |
+   | Sunlit cream floor | 215-235, never clipped |
+   | Teal ring | 90-130 |
+   | Orange arch | reads orange, not peach |
+   | Space through the panes | 30 or under |
+
+4. **Bloom:** in the same volume, Bloom Intensity 0.15 and Lens Flares Intensity 0. The sputnik lamps should read as
+   bright globes, not a haze; the veil around PANE 14 must fall under 60 grey.
+5. **Re-shoot:** `t2_dome_back_and_earth`, `t2_pane14__customs` and `t2_gangway_door__dome_gate1`, plus the
+   VisualizeHDR shot that gives E.
+
+### Nothing else is a must-fix
+
+- PANE 14, the arches, the pylon, the chairs and Earth through the panes all read. Re-judge their colours after X1;
+  the peach is exposure, not the swatches.
+- The rear-door view into the gangway is already in band. It is a known-good reference for X1.
+
+### Review 7 result: X1 in game, T4 sign-off (art-director, 22 Dec 2026)
+
+**Pass. The dome is signed off for T4.** `PPV_DomeExposure` is at EV100 -0.5 with Bloom 0.15; shots are
+`t2r7_*` and `t3_chairs_client`.
+
+| Surface | Measured | Target | Verdict |
+| --- | --- | --- | --- |
+| Cream floor | 207-220 | 215-235 | Accepted: never clipped, and the terrazzo reads cream, not white |
+| Teal ring | 122-128 | 90-130 | In band; Cabin Teal reads as teal again |
+| Orange chairs and arches | about (235, 127, 48) | orange, not peach | Pass: true Shuttle Orange |
+| Space through the panes | 17-18 | 30 or under | Pass: navy with stars |
+| Around PANE 14's lamps | 14 | under 60 | Pass: the veil is gone; the lamps read as globes |
+
+- EV100 -0.75 pushed the teal out of band, so -0.5 is the setting.
+- The pylon, the arches, the CLOSED stamp (now orange), the chairs and Earth through the panes all read in their
+  palette colours. PANE 14's grin reads from the floor.
+- The gangway and the DELIVERIES deck seen from the gate are in band.
+- No further art changes for T4.
+

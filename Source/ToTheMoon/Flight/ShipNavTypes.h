@@ -707,6 +707,24 @@ struct FShipNavTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fuel", meta = (ClampMin = "0"))
 	float ManoeuvreFuelPercentPerSecond = 0.05f;
 
+	/** Off the Cruise leg (the Boarding-pass Check, In-flight Events, the docking approach) flying at AUTO speed or slower
+	 *  is free; speed above it costs the leg's planned rate (LegFuelPercentOnAuto / the template's Cruise seconds) x
+	 *  ((speed / AUTO speed)^3 - 1) x this. Design call (coordinator, 22 Dec 2026): a whole 60 s Check at full throttle
+	 *  costs about 15 % of the tank with a 120 s leg (0.24 gives 15.2 %). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fuel", meta = (ClampMin = "0"))
+	float OffLegOverspeedBurnScale = 0.24f;
+
+	/** ...and never more than this per minute off the leg, whatever the leg's rate (a short leg has a high rate): a 60 s
+	 *  Check at full throttle costs 20 % at most. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fuel", meta = (ClampMin = "0", Units = "Percent"))
+	float OffLegMaxBurnPercentPerMinute = 20.0f;
+
+	/** A dry tank in the docking approach: the depot's tug tows her to the gate and backs her in (TUG HAS CONTROL), and
+	 *  the statement gets "Towed in: out of fuel" under Consequences. Matches the F6c tug fetch (400); economy-designer
+	 *  to confirm. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fuel", meta = (ClampMin = "0"))
+	int32 OutOfFuelTowFee = 400;
+
 	/** Out of fuel (design call, 16 Dec 2026): the thrust stops and the ship coasts, slowing toward MinSpeedMs (so a flight
 	 *  still ends) at most this fast (m/s^2). Kept gentle so the felt fore/aft push stays under FeltMotion.CalmG: it is
 	 *  also capped at 0.8 x CalmG in the cabin (GetOutOfFuelCoastDecelMs2). With the defaults 3 m/s^2 is 0.05 g felt

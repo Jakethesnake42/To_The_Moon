@@ -19,6 +19,7 @@
 #include "Preflight/ShipMotionBridge.h"
 #include "Refuel/RefuelComponent.h"
 #include "Refuel/RefuelTypes.h"
+#include "Station/DomeHornSpeaker.h"
 #include "ToTheMoonGameMode.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -279,9 +280,10 @@ void UShoreLeaveComponent::PlayCues()
 			}
 			if (!Line.IsEmpty())
 			{
-				// The recall line comes with the horn, not the chime
-				PA->Announce(TTMShoreLeaveLocal::ShoreSpeakerGibby(), Line, ShoreState.LastPA == EShoreLeavePA::Recall ? nullptr : PAChime.Get(),
-					TTMShoreLeaveLocal::ShorePASeconds);
+				// The recall line comes with the horn, not the chime. In the dome its horn speaker plays the chime at the
+				// speaker (ADomeHornSpeaker): no 2D one on top of it there (dome T3 review: two chimes)
+				const bool bChime = ShoreState.LastPA != EShoreLeavePA::Recall && !ADomeHornSpeaker::CoversLocalListener(this);
+				PA->Announce(TTMShoreLeaveLocal::ShoreSpeakerGibby(), Line, bChime ? PAChime.Get() : nullptr, TTMShoreLeaveLocal::ShorePASeconds);
 			}
 		}
 	}

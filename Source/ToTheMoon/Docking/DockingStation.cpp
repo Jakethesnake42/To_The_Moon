@@ -277,6 +277,12 @@ FText ADockingStation::GetUsePromptFor(const APlayerController* User) const
 	{
 		return LOCTEXT("PromptStepAway", "Step away from the docking controls");
 	}
+	// The tow: nobody takes over (the station says so instead of offering the controls)
+	const UDockingControlComponent* Docking = UDockingControlComponent::Get(this);
+	if (Docking && Docking->GetControl() == EDockControl::Tug)
+	{
+		return LOCTEXT("PromptTug", "The tug has her. Hands off");
+	}
 	return GetUsePrompt();
 }
 
@@ -321,6 +327,12 @@ bool ADockingStation::CanStartUse(APlayerController* User, FText& OutRefusal) co
 	{
 		OutRefusal = FText::Format(LOCTEXT("RefuseManned", "[Ship] {0} has the docking controls."),
 			FText::FromString(UDockingControlComponent::DescribePawn(GetSeatedPawn())));
+		return false;
+	}
+	const UDockingControlComponent* Docking = UDockingControlComponent::Get(this);
+	if (Docking && Docking->GetControl() == EDockControl::Tug)
+	{
+		OutRefusal = LOCTEXT("RefuseTug", "[Ship] The tug has her. Hands off the docking controls till she's latched.");
 		return false;
 	}
 	if (FindSeatOccupiedBy(Pawn))

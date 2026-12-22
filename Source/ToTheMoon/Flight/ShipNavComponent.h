@@ -585,9 +585,11 @@ public:
 		bool bRejoining = false;
 		int32 RejoinCount = 0;
 		float RejoinAimAlongM = 0.0f;
-		/** The hands-off stray hold is on (StrayHoldCrossM), and how often it engaged. */
+		/** The hands-off stray hold is on (StrayHoldCrossM), and how often it engaged. StrayHoldLever: the lever when it
+		 *  engaged (the hold lets go when the lever goes up past it, or someone steers). */
 		bool bStrayHold = false;
 		int32 StrayHoldCount = 0;
+		float StrayHoldLever = 0.0f;
 		/** E3: on the grass now, how often she went onto it, and the edge posts hit this taxi. */
 		bool bOnGrass = false;
 		int32 GrassCount = 0;

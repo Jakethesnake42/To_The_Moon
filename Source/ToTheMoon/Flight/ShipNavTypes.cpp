@@ -124,6 +124,9 @@ void FShipNavTuning::Sanitize()
 	HardManoeuvreThresholdCmS2 = TTMShipNavWire::SanitizeNavAxis(HardManoeuvreThresholdCmS2, 0.0f, 100000.0f);
 	HardManoeuvreForeAftThresholdCmS2 = TTMShipNavWire::SanitizeNavAxis(HardManoeuvreForeAftThresholdCmS2, 0.0f, 100000.0f);
 	OutOfFuelCoastDecelMs2 = FMath::Max(TTMShipNavWire::SanitizeNavAxis(OutOfFuelCoastDecelMs2, 0.1f, 100.0f), 0.1f);
+	OffLegOverspeedBurnScale = TTMShipNavWire::SanitizeNavAxis(OffLegOverspeedBurnScale, 0.0f, 10.0f);
+	OffLegMaxBurnPercentPerMinute = TTMShipNavWire::SanitizeNavAxis(OffLegMaxBurnPercentPerMinute, 0.0f, 100.0f);
+	OutOfFuelTowFee = FMath::Clamp(OutOfFuelTowFee, 0, 100000);
 	FeltMotion.Sanitize();
 	Docking.Sanitize();
 	FlyDamage.Sanitize();

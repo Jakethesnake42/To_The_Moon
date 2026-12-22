@@ -929,6 +929,11 @@ wall; the rock-blaster is the roof pillbox. `Docs/ShipLayout_Plan.md`.)**
 - F2 test calls: bags slide off the luggage rack in a hard bank (0.42 g); that is intended chaos. A rack lip or
   cargo net can be a later ship upgrade (milestone 5). A throttle chop alone no longer kicks (fore/aft threshold
   450); running out of fuel coasts the ship gently down to 40 m/s.
+- Fuel calls from Jake's dome T1 playtest (coordinator, 22 Dec 2026; physics-netcode built them):
+  - **Fuel off the leg.** The leg's budget burns only on the Cruise leg, at its own rate. Before the leg exists, the rate is the template's planned Cruise seconds, never the 45 s fallback. Off the leg, AUTO speed is free; overspeed costs the planned rate x (cube - 1) x 0.24, capped at 20% a minute. A full-throttle 60 s Check costs about 15%.
+  - **Dry in Cruise.** The ship coasts at 40 m/s and the leg still ends on its distance. Headless: a 45 s cargo leg ended after 108 s, before its 180 s backstop.
+  - **Dry in the docking approach.** The approach's speed floor is 0, so the ship used to stop dead 3.6 km out while the station waited on STAND BY. Now the depot tug takes her: controller Tug, TUG HAS CONTROL, Gibby's PA "Gibby's tug is coming to fetch you." It tows her to the gate on AUTO's profile, then backs her in clean and latches. The fee is "Towed in: out of fuel", 400, Consequences. There is no fee if the hull-zero tow already has her.
+  - **Taxi stray hold.** It has hysteresis now: it holds until someone steers (0.1) or opens the lever 0.1 past where it was when the hold engaged, or until AUTO takes over.
 - F1 test calls: the course ball reads like a real attitude ball (nose up shows more sky), kept as built. AUTO can
   only be switched off in Flight. The pilot stays seated into the next run after CONTINUE. Follow-ups for F2: reset
   the throttle lever to idle on a new mission (it stayed at 50%), and the placeholder station and planet blow out

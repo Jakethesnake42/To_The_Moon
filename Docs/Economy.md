@@ -83,6 +83,11 @@ Money is in "credits" until Jake names the team money (see Open questions).
 - **Crew:** 200 per player the ground or depot crew has to shuttle aboard.
 - **Fuel mistakes:** pop-out spill (about 90), emergency top-up (250 call-out + 1.0/L), drove off with the hose (400),
   hose left out (150, Should).
+- **Fuel in flight** (coordinator's call, 22 Dec 2026, physics-netcode built it):
+  - The tank reaches the dock at 25% on AUTO: 100% minus 40% for the launch minus 35% for the Cruise leg.
+  - Off the leg (the Boarding-pass Check, In-flight Events, the docking approach), flying at AUTO speed or slower is free. Speed above AUTO costs the mission's planned leg rate, scaled by `OffLegOverspeedBurnScale` 0.24, capped at `OffLegMaxBurnPercentPerMinute` 20.
+  - A whole 60 s Check at full throttle costs about 15% (14% measured headless), never more than 20%.
+  - Running dry in the docking approach brings the depot tug: "Towed in: out of fuel", **400** (`OutOfFuelTowFee`, matching the F6c tug fetch), category Consequences. To confirm (economy-designer): the amount, and whether the line belongs under Airlock and Recovery, where the other tug tows sit.
 
 **Net profit = delivery pay + bonuses - fees.** It can go negative (NET LOSS in red).
 
