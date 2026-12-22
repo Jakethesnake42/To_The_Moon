@@ -507,3 +507,51 @@ The pass tests:
 - **The flip board** is dark and small from GATE 1. If cheap, add a cream `GOPHER SPACELINES` header band so the board
   reads at 15 m. Optional.
 
+## Review 7 (dome in game): `Saved/Shots/DomeT2/` (art-director, 22 Dec 2026)
+
+**Verdict: the dome reads, but the whole interior is over-exposed. One must-fix, the dome exposure volume (X1).**
+
+What the shots show:
+- The cream floor is near white, the teal ring a pale cyan, the orange arches and chairs peach. Space through the
+  panes is grey 31-34.
+- Looking up at PANE 14, the sputnik lamps bloom into a veil of about 130 grey.
+
+Hiding the glass or the lights changed nothing, so the kit is not the cause. Auto exposure meters a frame that is
+mostly dark space and opens up. That lifts everything lit, and it turns the lamps' bloom into a haze. It is the same
+fault as the cockpit on the field (Review 2), and the same cure applies.
+
+### Must-fix X1 (editor-operator): `PPV_DomeExposure`
+
+1. **Add a PostProcessVolume** named `PPV_DomeExposure`.
+   - **Bounded**, not unbound: a box round the dome (r 15 m), the GATE 1 arch and the gangway vault to the berth
+     deck's door edge.
+   - Blend Radius 200 cm, Priority 10 (above the ship's cabin volumes, so a player at the rear door sees the dome
+     view).
+   - Level: the depot (wherever the dome lives).
+2. **Exposure settings:**
+   - Metering Mode: Auto Exposure Histogram;
+   - **Min EV100 = Max EV100 = E** (see step 3);
+   - Exposure Compensation 0;
+   - Speed Up 3, Speed Down 1.
+3. **Find E.** From GATE 1, looking level at the pylon, run `ShowFlag.VisualizeHDR 1` and read Average Scene EV100.
+   Start at **that value + 0.7** (a higher EV100 is darker). Then step by 0.25 until all of these hold, from GATE 1
+   and looking up at PANE 14:
+
+   | Surface | Target grey |
+   | --- | --- |
+   | Sunlit cream floor | 215-235, never clipped |
+   | Teal ring | 90-130 |
+   | Orange arch | reads orange, not peach |
+   | Space through the panes | 30 or under |
+
+4. **Bloom:** in the same volume, Bloom Intensity 0.15 and Lens Flares Intensity 0. The sputnik lamps should read as
+   bright globes, not a haze; the veil around PANE 14 must fall under 60 grey.
+5. **Re-shoot:** `t2_dome_back_and_earth`, `t2_pane14__customs` and `t2_gangway_door__dome_gate1`, plus the
+   VisualizeHDR shot that gives E.
+
+### Nothing else is a must-fix
+
+- PANE 14, the arches, the pylon, the chairs and Earth through the panes all read. Re-judge their colours after X1;
+  the peach is exposure, not the swatches.
+- The rear-door view into the gangway is already in band. It is a known-good reference for X1.
+
