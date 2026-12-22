@@ -555,3 +555,22 @@ fault as the cockpit on the field (Review 2), and the same cure applies.
   the peach is exposure, not the swatches.
 - The rear-door view into the gangway is already in band. It is a known-good reference for X1.
 
+### Review 7 result: X1 in game, T4 sign-off (art-director, 22 Dec 2026)
+
+**Pass. The dome is signed off for T4.** `PPV_DomeExposure` is at EV100 -0.5 with Bloom 0.15; shots are
+`t2r7_*` and `t3_chairs_client`.
+
+| Surface | Measured | Target | Verdict |
+| --- | --- | --- | --- |
+| Cream floor | 207-220 | 215-235 | Accepted: never clipped, and the terrazzo reads cream, not white |
+| Teal ring | 122-128 | 90-130 | In band; Cabin Teal reads as teal again |
+| Orange chairs and arches | about (235, 127, 48) | orange, not peach | Pass: true Shuttle Orange |
+| Space through the panes | 17-18 | 30 or under | Pass: navy with stars |
+| Around PANE 14's lamps | 14 | under 60 | Pass: the veil is gone; the lamps read as globes |
+
+- EV100 -0.75 pushed the teal out of band, so -0.5 is the setting.
+- The pylon, the arches, the CLOSED stamp (now orange), the chairs and Earth through the panes all read in their
+  palette colours. PANE 14's grin reads from the floor.
+- The gangway and the DELIVERIES deck seen from the gate are in band.
+- No further art changes for T4.
+
