@@ -114,6 +114,15 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxAttractionEndedCm = 160.0f;
 	constexpr float PaxAttractionDriftCm = 140.0f;
 
+	/** A one-seat bench (the dome's egg chairs): the spot is the point itself (no spread) and counts as there only this
+	 *  close (2D, cm), so the straight last step brings them onto the chair (dome T3 review). */
+	constexpr float PaxAttractionSeatArriveCm = 15.0f;
+
+	bool PaxAttractionIsSeat(const APassengerAttractionPoint* Point)
+	{
+		return Point && Point->Type == EPassengerAttractionType::Bench && Point->Capacity <= 1;
+	}
+
 	/** The straight last bit to an attraction spot: the capsule's sweep is this much thinner and lifted this far off the
 	 *  floor, so the floor and a sill don't count as blocking (cm). */
 	constexpr float PaxAttractionSweepSkinCm = 2.0f;
@@ -4950,7 +4959,8 @@ void APassengerCharacter::SetAttraction(APassengerAttractionPoint* Point)
 	if (Point)
 	{
 		LastAttractionPoint = Point;
-		const FVector2D Spread = FMath::RandPointInCircle(FMath::Max(0.0f, Point->RadiusCm));
+		const FVector2D Spread = TTMPassengerCharLocal::PaxAttractionIsSeat(Point) ? FVector2D::ZeroVector
+			: FMath::RandPointInCircle(FMath::Max(0.0f, Point->RadiusCm));
 		AttractionSpot = Point->GetActorLocation() + FVector(Spread.X, Spread.Y, 0.0f);
 		NetState.AttractionType = Point->Type;
 		return;
@@ -5521,17 +5531,18 @@ void APassengerCharacter::ThinkToAttraction(double Now)
 	APassengerAIController* AI = GetPassengerController();
 	const float Dist = FVector::Dist2D(GetActorLocation(), AttractionSpot);
 	const bool bWalkEnded = AI && !AI->IsWalking() && Now >= NextRepathTime;
+	const float ArriveCm = PaxAttractionIsSeat(AttractionPoint.Get()) ? PaxAttractionSeatArriveCm : PaxAttractionArriveCm;
 
 	// The NavMesh walk ended short (the spot inside a prop's carve, e.g. 1 m in front of an egg chair): the last bit
 	// straight when nothing blocks the capsule on the way; blocked (a crowd, the prop itself) still counts as there
-	if (bWalkEnded && NextRepathTime > 0.0 && Dist > PaxAttractionArriveCm && Dist <= PaxAttractionEndedCm
+	if (bWalkEnded && NextRepathTime > 0.0 && Dist > ArriveCm && Dist <= PaxAttractionEndedCm
 		&& PaxAttractionStepClear(this, AttractionSpot))
 	{
-		AI->StepTo(FVector(AttractionSpot.X, AttractionSpot.Y, GetActorLocation().Z), PaxAttractionArriveCm * 0.5f, /*bStopOnOverlap*/ false);
+		AI->StepTo(FVector(AttractionSpot.X, AttractionSpot.Y, GetActorLocation().Z), ArriveCm * 0.5f, /*bStopOnOverlap*/ false);
 		NextRepathTime = Now + PaxRepathSeconds;
 		return;
 	}
-	if (Dist <= PaxAttractionArriveCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= PaxAttractionEndedCm))
+	if (Dist <= ArriveCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= PaxAttractionEndedCm))
 	{
 		if (AI)
 		{
@@ -5576,7 +5587,7 @@ void APassengerCharacter::ThinkToAttraction(double Now)
 	}
 	if (bWalkEnded && AI)
 	{
-		AI->WalkTo(AttractionSpot, PaxAttractionArriveCm * 0.5f);
+		AI->WalkTo(AttractionSpot, ArriveCm * 0.5f);
 		NextRepathTime = Now + PaxRepathSeconds;
 	}
 }
