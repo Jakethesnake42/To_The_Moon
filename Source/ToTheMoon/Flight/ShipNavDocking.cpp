@@ -9,6 +9,8 @@
 #include "Flight/ShipNavComponent.h"
 #include "Flight/ShipDockingTypes.h"
 #include "Damage/ShipDamageComponent.h"
+#include "Flight/ShipPASubsystem.h"
+#include "Mission/MissionDirectorComponent.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "GameFramework/Character.h"
@@ -63,6 +65,17 @@ namespace TTMShipDockLocal
 		case EShipDockPhase::GoAround:		return TEXT("GoAround");
 		case EShipDockPhase::Latched:		return TEXT("Latched");
 		default:							return TEXT("?");
+		}
+	}
+
+	/** Local, every machine: Gibby's PA when the depot's tug comes for a dry ship in the approach (the tug in the approach
+	 *  is only ever the fuel tow: the hull-zero tow takes over at the back-in). */
+	void DockAnnounceFuelTug(const UObject* WorldContextObject)
+	{
+		if (UShipPASubsystem* PA = UShipPASubsystem::Get(WorldContextObject))
+		{
+			PA->Announce(NSLOCTEXT("ShipNav", "SpeakerGibbyFuelTug", "GIBBY (PA)"),
+				NSLOCTEXT("ShipNav", "PAFuelTug", "Gibby's tug is coming to fetch you."), nullptr, 6.0f);
 		}
 	}
 
@@ -320,6 +333,10 @@ void UShipNavComponent::BroadcastDockStateChanges(const FShipNavNetState& State)
 		const EShipDockController Old = ShownDockController;
 		ShownDockController = Controller;
 		OnDockControllerChanged.Broadcast(Controller, Old);
+		if (Controller == EShipDockController::Tug && Phase == EShipDockPhase::Approach)
+		{
+			TTMShipDockLocal::DockAnnounceFuelTug(this);
+		}
 	}
 }
 
@@ -556,6 +573,10 @@ void UShipNavComponent::SetDockController(EShipDockController NewController, con
 		const EShipDockController Shown = ShownDockController;
 		ShownDockController = NewController;
 		OnDockControllerChanged.Broadcast(NewController, Shown);
+		if (NewController == EShipDockController::Tug && Sim.DockPhase == EShipDockPhase::Approach)
+		{
+			TTMShipDockLocal::DockAnnounceFuelTug(this);
+		}
 	}
 }
 
@@ -912,6 +933,31 @@ void UShipNavComponent::StepDockApproach(float Dt, double Now)
 		bAutoWanted = true;
 		UE_LOG(LogShipNav, Log, TEXT("[Dock] TOWED: the tug takes the approach."));
 	}
+
+	// Out of fuel in the approach (Jake's dome T1 playtest): the approach's speed floor is 0, so a dry ship coasted to a
+	// stop 3.6 km short of the gate and the station waited for a turnaround that never came. A dry ship never gets stuck:
+	// the depot's tug takes her (TUG HAS CONTROL, Gibby's PA), tows her to the gate on AUTO's approach profile (StepFlight
+	// gives the tow thrust), and backs her in (StartDockBackIn keeps the tug). One fee line, never with the hull-zero tow
+	// (that tow is billed already).
+	if (IsShipFuelDry(Sim) && Sim.DockController != EShipDockController::Tug)
+	{
+		const bool bHullTow = Damage && Damage->IsTowed();
+		UE_LOG(LogShipNav, Warning, TEXT("[Dock] OUT OF FUEL in the approach at %.1f m/s, %.0f m short of the gate: Gibby's tug tows her in (%s)."),
+			Sim.Speed, FMath::Max(0.0f, LegInfo.DockDistance - D.GateRangeM - Sim.Distance),
+			bHullTow ? TEXT("already TOWED, no fee") : *FString::Printf(TEXT("fee %d"), ActiveTuning.OutOfFuelTowFee));
+		SetDockController(EShipDockController::Tug, TEXT("out of fuel: the depot's tug"));
+		UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+		if (Director && !bHullTow && ActiveTuning.OutOfFuelTowFee > 0)
+		{
+			Director->RecordFee(Director->GetCurrentPhase(), NSLOCTEXT("ShipNav", "FeeFuelTow", "Towed in: out of fuel"),
+				ActiveTuning.OutOfFuelTowFee, EMissionFeeCategory::Consequences);
+		}
+	}
+	if (Sim.DockController == EShipDockController::Tug && !bAutoWanted)
+	{
+		// Nobody switches the tow off
+		bAutoWanted = true;
+	}
 	if (!bDockApproachTimedOut && Now - DockArrivalStartTime >= D.ApproachTimeoutSeconds)
 	{
 		bDockApproachTimedOut = true;
@@ -1044,6 +1090,13 @@ void UShipNavComponent::StartDockBackIn(double Now)
 	else if (bDockRefused)
 	{
 		Controller = EShipDockController::Refused;
+	}
+	else if (Sim.DockController == EShipDockController::Tug)
+	{
+		// The fuel tow (StepDockApproach): the tug that brought her to the gate backs her in, always clean
+		DockAutoPlan = FShipDockAutoPlan();
+		bDockAutoHasPlan = true;
+		Controller = EShipDockController::Tug;
 	}
 	else if (bDockAutoHasPlan)
 	{

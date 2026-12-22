@@ -233,11 +233,16 @@ EDockControl UDockingControlComponent::GetControl() const
 	{
 		return EDockControl::Latched;
 	}
+	const UShipNavComponent* Nav = GetNav();
+	// The fuel tow (physics-netcode, 22 Dec 2026): a dry ship in the approach is the depot tug's from there on
+	if (Phase == EShipDockPhase::Approach && Nav && Nav->GetDockController() == EShipDockController::Tug)
+	{
+		return EDockControl::Tug;
+	}
 	if (!TTMDockControlLocal::DockIsFlyingPhase(Phase))
 	{
 		return EDockControl::StandBy;
 	}
-	const UShipNavComponent* Nav = GetNav();
 	switch (Nav ? Nav->GetDockController() : EShipDockController::None)
 	{
 	case EShipDockController::Operator:	return EDockControl::Manual;

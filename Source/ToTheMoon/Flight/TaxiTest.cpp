@@ -2,7 +2,7 @@
 
 // Headless taxi test, physics-netcode (Earth launch E1). Not in shipping builds.
 //
-//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87|cruise0|paxnow|paxtaxi> [quit]
+//   ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87|cruise0|paxnow|paxtaxi|checkfull|drycruise|drytow> [quit]
 //
 // On the server of Lvl_CargoRun (listen, -game -nullrhi): spawns the gray-box field (AShipExteriorRoot::SpawnGrayBoxField)
 // and taxis the default line, logging the pose, speed, nose wheel, line offset and the ground root's move once a second:
@@ -25,6 +25,13 @@
 //              no fuel and nor may anything after the leg (In-flight Events, the docking), so the tank at the dock reads
 //              100 - launch - leg (25 % with the defaults)
 //   paxtaxi    the same on the real flow: MissionStart Passenger, MissionJump Launch (AUTO taxis, rolls, climbs)
+//   checkfull  Jake's dome T1 playtest: MissionStart Passenger, LaunchNow, then the pilot holds full throttle for the whole
+//              Boarding-pass Check (AUTO off). The Check must cost about 15 % (TaxiTestCheckBurnMin..Max) and leave at
+//              least TaxiTestCheckMinFuel at the Cruise leg's start
+//   drycruise  MissionStart Cargo, LaunchNow, NavFuel 0 as the Cruise leg starts: she coasts at the minimum speed, the leg
+//              must end on its distance (not the backstop), then the depot's tug must tow her in the approach (TUG HAS
+//              CONTROL), back her in and latch, with one "Towed in: out of fuel" line under Consequences
+//   drytow     the same, the tank emptied as the docking approach starts
 //   stray      the pilot drives straight on past the taxiway turn, swings right and away until 65+ m off the line, lets
 //              go (the stray hold must stop her), then AUTO: it must turn round, rejoin the line ahead of where she got
 //              to (never behind the progress or back past the gate) and line up without the backstop
@@ -125,6 +132,12 @@ namespace TaxiTestLocal
 	 *  (percent points). */
 	constexpr double TaxiTestPaxDockSeconds = 600.0;
 	constexpr float TaxiTestPaxCheckBurnMax = 0.5f;
+	/** checkfull: the full-throttle Check's burn (percent points) and the least fuel at the leg's start. */
+	constexpr float TaxiTestCheckBurnMin = 8.0f;
+	constexpr float TaxiTestCheckBurnMax = 20.0f;
+	constexpr float TaxiTestCheckMinFuel = 40.0f;
+	/** drycruise / drytow: docked this long after leaving the ground (s). */
+	constexpr double TaxiTestDryDockSeconds = 900.0;
 	/** E4 fix: lateauto / overrun: the pilot takes over this far before the bar (m), holds this speed (m/s), and AUTO comes
 	 *  back on this far before it (m). The overrun must stop within the full-brake distance past the bar plus this (m). */
 	constexpr float TaxiTestLateTakeM = 60.0f;
@@ -295,6 +308,13 @@ namespace TaxiTestLocal
 		bool bPaxWentDry = false;
 		bool bPaxLegSeen = false;
 		float PaxLegSeconds = 0.0f;
+		/** checkfull / drycruise / drytow. */
+		bool bFuelSetupDone = false;
+		bool bFuelTugSeen = false;
+		float FuelCaseMaxSpeedInCheck = 0.0f;
+		float FuelCaseMinApproachSpeed = 1000.0f;
+		double FuelCaseLegElapsed = -1.0;
+		float FuelCaseLegBackstop = 0.0f;
 		/** cruise0, then MissionJump Boarding: when, the hold's result line and pass, the fuel before the jump. */
 		double CruiseJumpAt = -1.0;
 		FString CruiseHoldLine;
@@ -696,8 +716,9 @@ namespace TaxiTestLocal
 			UShipNavComponent* Nav = UShipNavComponent::Get(InWorld);
 			AShipExteriorRoot* Root = AShipExteriorRoot::Get(InWorld);
 			ULaunchSequenceComponent* Launch = ULaunchSequenceComponent::Get(InWorld);
-			const bool bPaxCase = Case == TEXT("paxnow") || Case == TEXT("paxtaxi");
-			const bool bLaunchNowFlow = Case == TEXT("launchnow") || Case == TEXT("cruise0") || Case == TEXT("paxnow");
+			const bool bFuelCase = Case == TEXT("checkfull") || Case == TEXT("drycruise") || Case == TEXT("drytow");
+			const bool bPaxCase = Case == TEXT("paxnow") || Case == TEXT("paxtaxi") || Case == TEXT("checkfull");
+			const bool bLaunchNowFlow = Case == TEXT("launchnow") || Case == TEXT("cruise0") || Case == TEXT("paxnow") || bFuelCase;
 			const bool bLaunchCase = Case == TEXT("launch") || Case == TEXT("paxtaxi") || bLaunchNowFlow;
 
 			switch (Step)
@@ -1003,6 +1024,11 @@ namespace TaxiTestLocal
 					Next(ETaxiTestStep::After, Now);
 					break;
 				}
+				if (Step == ETaxiTestStep::After && bFuelCase)
+				{
+					RunFuelCase(InWorld, *Nav, PC, S, InStep);
+					break;
+				}
 				if (Step == ETaxiTestStep::After && bPaxCase)
 				{
 					RunPaxToDock(InWorld, *Nav, S, InStep);
@@ -1029,6 +1055,102 @@ namespace TaxiTestLocal
 				break;
 			}
 			return true;
+		}
+
+		/** checkfull / drycruise / drytow (Jake's dome T1 playtest fuel bugs). */
+		void RunFuelCase(UWorld* InWorld, UShipNavComponent& Nav, APlayerController* PC, const FShipNavNetState& S, double InStep)
+		{
+			const FShipNavLegInfo& Leg = Nav.GetLegInfo();
+			UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(InWorld);
+			const EMissionPhase MissionPhase = Director ? Director->GetCurrentPhase() : EMissionPhase::None;
+			bPaxWentDry |= IsShipFuelDry(S);
+			PaxMinFuel = FMath::Min(PaxMinFuel, S.FuelPercent);
+
+			if (Case == TEXT("checkfull"))
+			{
+				// The Check: AUTO off, full throttle every frame (the seat's packets)
+				if (S.Mode == EShipNavMode::Flight && MissionPhase == EMissionPhase::TicketCheck)
+				{
+					if (!bFuelSetupDone)
+					{
+						bFuelSetupDone = true;
+						PaxFuelAfterClimb = S.FuelPercent;
+						Nav.SetPilot(PC->GetPawn());
+						Nav.SetAutopilot(false, PC);
+						UE_LOG(LogShipNav, Display, TEXT("TAXITEST checkfull: the Check starts with %.1f%% fuel; full throttle, AUTO off"), S.FuelPercent);
+					}
+					FShipPilotInput Full;
+					Full.Throttle = 1.0f;
+					Nav.ReceivePilotInput(PC, Full);
+					FuelCaseMaxSpeedInCheck = FMath::Max(FuelCaseMaxSpeedInCheck, S.Speed);
+					return;
+				}
+				if (bFuelSetupDone && Leg.bLegActive)
+				{
+					const float Burn = PaxFuelAfterClimb - S.FuelPercent;
+					const bool bPass = S.FuelPercent >= TaxiTestCheckMinFuel && Burn >= TaxiTestCheckBurnMin && Burn <= TaxiTestCheckBurnMax && !bPaxWentDry;
+					Finish(FString::Printf(TEXT("LEVERTEST taxi%s %s full throttle for the whole Boarding-pass Check (top %.0f m/s): %.1f%% -> %.1f%% at the Cruise leg's start (%.0f s leg), the Check cost %.1f points (want %.0f-%.0f, at least %.0f%% left)"),
+						*Case, bPass ? TEXT("PASS") : TEXT("FAIL"), FuelCaseMaxSpeedInCheck, PaxFuelAfterClimb, S.FuelPercent, Leg.LegSeconds, Burn,
+						TaxiTestCheckBurnMin, TaxiTestCheckBurnMax, TaxiTestCheckMinFuel), bPass);
+					return;
+				}
+				if (InStep > TaxiTestCruiseWaitSeconds + 90.0)
+				{
+					Finish(FString::Printf(TEXT("LEVERTEST taxi%s FAIL no Boarding-pass Check then Cruise leg (phase %d, mode %s, setup %s)"), *Case,
+						static_cast<int32>(MissionPhase), *UEnum::GetValueAsString(S.Mode), bFuelSetupDone ? TEXT("yes") : TEXT("no")), false);
+				}
+				return;
+			}
+
+			// drycruise / drytow: empty the tank at the leg's start or the approach's
+			const bool bDryNow = Case == TEXT("drycruise") ? (Leg.bLegActive && S.Mode == EShipNavMode::Flight)
+				: (S.Mode == EShipNavMode::Docking && S.DockPhase == EShipDockPhase::Approach);
+			if (!bFuelSetupDone && bDryNow)
+			{
+				bFuelSetupDone = true;
+				Exec(InWorld, TEXT("NavFuel 0"));
+				UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: NavFuel 0 (mode %s, phase %d, %.0f m/s)"), *Case, *UEnum::GetValueAsString(S.Mode),
+					static_cast<int32>(MissionPhase), S.Speed);
+			}
+			if (Leg.bLegActive)
+			{
+				FuelCaseLegBackstop = Leg.LegSeconds * 4.0f;
+			}
+			if (FuelCaseLegElapsed < 0.0 && Leg.LegEndServerTime > 0.0)
+			{
+				FuelCaseLegElapsed = Leg.LegEndServerTime - Leg.LegStartServerTime;
+				UE_LOG(LogShipNav, Display, TEXT("TAXITEST %s: the leg ended after %.1f s at %.0f m/s"), *Case, FuelCaseLegElapsed, S.Speed);
+			}
+			if (S.Mode == EShipNavMode::Docking && S.DockPhase == EShipDockPhase::Approach)
+			{
+				FuelCaseMinApproachSpeed = FMath::Min(FuelCaseMinApproachSpeed, S.Speed);
+			}
+			bFuelTugSeen |= S.Mode == EShipNavMode::Docking && S.DockController == EShipDockController::Tug;
+
+			const bool bDocked = S.Mode == EShipNavMode::Docked;
+			if (!bDocked && InStep < TaxiTestDryDockSeconds)
+			{
+				return;
+			}
+			int32 TowLines = 0;
+			int32 TowFee = 0;
+			if (Director)
+			{
+				for (const FMissionFeeEntry& Fee : Director->GetFeeLedger())
+				{
+					if (Fee.Reason.ToString() == TEXT("Towed in: out of fuel") && Fee.Category == EMissionFeeCategory::Consequences)
+					{
+						++TowLines;
+						TowFee += Fee.Amount;
+					}
+				}
+			}
+			// drycruise: the dry leg must end on its distance, never the backstop
+			const bool bLegOk = Case != TEXT("drycruise") || (FuelCaseLegElapsed > 0.0 && FuelCaseLegElapsed < FuelCaseLegBackstop - 1.0);
+			const bool bPass = bFuelSetupDone && bDocked && bFuelTugSeen && TowLines == 1 && TowFee > 0 && bLegOk;
+			Finish(FString::Printf(TEXT("LEVERTEST taxi%s %s %s %.0f s after the climb: tug %s, tow lines %d (%d), leg %.1f s (backstop %.0f s), slowest in the approach %.1f m/s, fuel %.1f%%"),
+				*Case, bPass ? TEXT("PASS") : TEXT("FAIL"), bDocked ? TEXT("docked") : TEXT("NOT DOCKED"), InStep, bFuelTugSeen ? TEXT("yes") : TEXT("NO"),
+				TowLines, TowFee, FuelCaseLegElapsed, FuelCaseLegBackstop, FuelCaseMinApproachSpeed, S.FuelPercent), bPass);
 		}
 
 		/** paxnow / paxtaxi (dome T1 fuel bug): AUTO flies the passenger run to the dock; the fuel is watched on the way. */
@@ -1402,7 +1524,7 @@ namespace TaxiTestLocal
 	{
 		if (!World || Args.Num() == 0)
 		{
-			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87|cruise0|paxnow|paxtaxi> [quit]"));
+			UE_LOG(LogShipNav, Warning, TEXT("ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87|cruise0|paxnow|paxtaxi|checkfull|drycruise|drytow> [quit]"));
 			return;
 		}
 		const bool bQuit = Args.Num() > 1 && Args[1].Equals(TEXT("quit"), ESearchCase::IgnoreCase);
@@ -1411,7 +1533,7 @@ namespace TaxiTestLocal
 
 	static FAutoConsoleCommandWithWorldAndArgs GTaxiTestCommand(
 		TEXT("ttm.TaxiTest"),
-		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87|cruise0|paxnow|paxtaxi> [quit]. Logs TAXITEST lines."),
+		TEXT("Headless Earth launch taxi test on the server: ttm.TaxiTest <auto|drive|swerve|skip|launch|launchnow|stray|uturn|tap|end90|idle|hold|incursion|grass|laterotate|stall|lateauto|latehard|overrun|fast83|fast87|cruise0|paxnow|paxtaxi|checkfull|drycruise|drytow> [quit]. Logs TAXITEST lines."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TaxiTestCommand));
 }
 

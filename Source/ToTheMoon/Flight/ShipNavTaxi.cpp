@@ -165,6 +165,11 @@ namespace TTMShipNavTaxiLocal
 	/** A pilot input under this on the yoke's steering and the lever counts as hands off (the stray hold). */
 	constexpr float TaxiIdleInput = 0.05f;
 
+	/** Once on, the stray hold lets go only for this much steering, or the lever this much above where it was when the
+	 *  hold engaged (hysteresis: a lever left part-open, or a pilot's packets coming and going, flapped it every 0.2-1 s
+	 *  in Jake's dome T1 playtest). AUTO taking over always ends it. */
+	constexpr float TaxiStrayReleaseInput = 0.1f;
+
 	const TCHAR* TaxiOnOff(bool b) { return b ? TEXT("on") : TEXT("off"); }
 
 	/** The most nose wheel allowed at Speed (deg): the lock (MinTurnRadiusM), and narrower when fast (MaxLateralG). */
@@ -636,8 +641,24 @@ void UShipNavComponent::StepTaxi(float Dt, double Now)
 			bTaxiTakeoverHold = false;
 		}
 
-		// Nobody steering, far off the line: the nose wheel centres and she stops, until someone acts
-		const bool bStray = Route && T.StrayHoldCrossM > 0.0f && !bActing && FMath::Abs(TaxiStats.LastCrossM) > T.StrayHoldCrossM;
+		// Nobody steering, far off the line: the nose wheel centres and she stops, until someone steers or opens the lever
+		// past where it was (hysteresis), or AUTO takes over
+		bool bStray = false;
+		if (TaxiStats.bStrayHold)
+		{
+			const bool bFresh = HasFreshPilotInput(Now);
+			const bool bLetGo = !Route || T.StrayHoldCrossM <= 0.0f
+				|| (bFresh && (FMath::Abs(Steer) >= TaxiStrayReleaseInput || Lever >= TaxiStats.StrayHoldLever + TaxiStrayReleaseInput));
+			bStray = !bLetGo;
+		}
+		else
+		{
+			bStray = Route && T.StrayHoldCrossM > 0.0f && !bActing && FMath::Abs(TaxiStats.LastCrossM) > T.StrayHoldCrossM;
+			if (bStray)
+			{
+				TaxiStats.StrayHoldLever = Lever;
+			}
+		}
 		if (bStray != TaxiStats.bStrayHold)
 		{
 			TaxiStats.bStrayHold = bStray;

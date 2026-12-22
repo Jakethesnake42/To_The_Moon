@@ -33,15 +33,20 @@ namespace TTMShipNavLocal
 	/** Without an AutoAdvanceSeconds on the Cruise entry the leg is drawn this long (s), but the director ends Cruise. */
 	constexpr float NavFallbackLegSeconds = 45.0f;
 
-	/** Share of the leg's per-second burn (LegFuelPercentOnAuto / LegSeconds) spent at this speed (x AUTO speed). On the
-	 *  Cruise leg: speed cubed (faster costs more per km). Off the leg (the Boarding-pass Check, In-flight Events, the
-	 *  docking approach) the leg's budget is not spent: flying at AUTO speed or slower is free, only the speed above it
-	 *  costs (the cubed surplus), so full throttle there still burns. The tank then reads 100 - launch - leg at the dock
-	 *  (25 % with the defaults, Economy.md's arrival level) whatever the phases around the leg last. */
-	float NavLegFuelShare(float SpeedRatio, bool bOnLeg)
+	/** The fuel burnt per second for the speed (percent/s; SpeedRatio = speed / AUTO speed, LegRate = the leg's per-second
+	 *  burn, LegFuelPercentOnAuto / its seconds). On the Cruise leg: LegRate x speed cubed (faster costs more per km). Off
+	 *  the leg (the Boarding-pass Check, In-flight Events, the docking approach) the leg's budget is not spent: AUTO speed
+	 *  or slower is free and only the surplus costs, LegRate x (cube - 1) x OffLegOverspeedBurnScale, capped at
+	 *  OffLegMaxBurnPercentPerMinute. The tank then reads 100 - launch - leg at the dock (25 % with the defaults,
+	 *  Economy.md's arrival level) whatever the phases around the leg last, and a full-throttle Check costs about 15 %. */
+	float NavSpeedFuelBurn(float LegRate, float SpeedRatio, bool bOnLeg, const FShipNavTuning& T)
 	{
 		const float Cubed = SpeedRatio * SpeedRatio * SpeedRatio;
-		return bOnLeg ? Cubed : FMath::Max(0.0f, Cubed - 1.0f);
+		if (bOnLeg)
+		{
+			return LegRate * Cubed;
+		}
+		return FMath::Min(LegRate * FMath::Max(0.0f, Cubed - 1.0f) * T.OffLegOverspeedBurnScale, T.OffLegMaxBurnPercentPerMinute / 60.0f);
 	}
 
 	/** "Lined up" for the AUTO schedule at the start of Cruise. */
@@ -799,7 +804,33 @@ float UShipNavComponent::GetAutoThrottle() const
 
 float UShipNavComponent::GetAutoFuelBurnPerSecond() const
 {
-	const float LegSeconds = LegInfo.LegSeconds > 0.0f ? LegInfo.LegSeconds : TTMShipNavLocal::NavFallbackLegSeconds;
+	// The leg's own seconds once it started (kept after it, for In-flight Events and the approach). Before it (the
+	// Boarding-pass Check) the mission's planned Cruise: the template's Cruise seconds, at least the asteroid field's floor
+	// (StartCruiseLeg's rule). The 45 s fallback only for a mission with no timed Cruise (dome T1 playtest: the fallback
+	// priced a 120 s mission's Check at 2.7 x its rate).
+	float LegSeconds = LegInfo.LegSeconds;
+	if (LegSeconds <= 0.0f)
+	{
+		if (const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this))
+		{
+			for (const FMissionPhaseEntry& Entry : Director->GetActivePhases())
+			{
+				if (Entry.Phase == EMissionPhase::Cruise && Entry.AutoAdvanceSeconds > 0.0f)
+				{
+					LegSeconds = Entry.AutoAdvanceSeconds;
+					if (const UAsteroidFieldComponent* Field = UAsteroidFieldComponent::Get(this))
+					{
+						LegSeconds = FMath::Max(LegSeconds, Field->GetCruiseSecondsFloor());
+					}
+					break;
+				}
+			}
+		}
+	}
+	if (LegSeconds <= 0.0f)
+	{
+		LegSeconds = TTMShipNavLocal::NavFallbackLegSeconds;
+	}
 	return ActiveTuning.LegFuelPercentOnAuto / FMath::Max(LegSeconds, 1.0f);
 }
 
@@ -990,16 +1021,19 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 {
 	const FShipNavTuning& T = ActiveTuning;
 	// The leg's own rate (LegFuelPercentOnAuto over its LegSeconds). Off the leg it only prices the speed above AUTO's
-	// (NavLegFuelShare): a passenger run's 60 s Boarding-pass Check burnt the whole rate at the 45 s fallback, 47 % of the
+	// (NavSpeedFuelBurn): a passenger run's 60 s Boarding-pass Check burnt the whole rate at the 45 s fallback, 47 % of the
 	// tank before Cruise, and a LaunchNow run ran dry 49 s into its 120 s leg (dome T1 round)
 	const float AutoBurn = GetAutoFuelBurnPerSecond();
 	const bool bOnLeg = LegInfo.bLegActive;
+	// A dry tank in the docking approach: the depot's tug pulls her in (StepDockApproach), so she still has "thrust"
+	const bool bTugTow = Sim.Mode == EShipNavMode::Docking && Sim.DockController == EShipDockController::Tug;
 
 	// Out of fuel (design call, 16 Dec 2026): thrust off, the ship coasts and slows gently (ComputeShipSpeedChangeMs2), so
 	// the cabin stays calm, AUTO included. Said once per dry spell; a dry tank also leaves the AUTO rail (it has no thrust
 	// to hold today's schedule; with the default fuel numbers the rail never runs dry).
-	const bool bDry = IsShipFuelDry(Sim);
-	if (bDry && !bOutOfFuelAnnounced)
+	const bool bTankDry = IsShipFuelDry(Sim);
+	const bool bDry = bTankDry && !bTugTow;
+	if (bTankDry && !bOutOfFuelAnnounced)
 	{
 		bOutOfFuelAnnounced = true;
 		UE_LOG(LogShipNav, Warning, TEXT("[Nav] OUT OF FUEL at %.0f m/s (%s): thrust off, coasting down to %.0f m/s at most %.1f m/s^2 (felt %.2f g)."),
@@ -1015,7 +1049,7 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 			Owner->ForceNetUpdate();
 		}
 	}
-	else if (!bDry && bOutOfFuelAnnounced)
+	else if (!bTankDry && bOutOfFuelAnnounced)
 	{
 		bOutOfFuelAnnounced = false;
 		UE_LOG(LogShipNav, Log, TEXT("[Nav] Fuel back (%.1f%%): thrust on."), Sim.FuelPercent);
@@ -1122,7 +1156,7 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 	{
 		FlyAutoWeaveStep(Dt, false);
 		const float WeaveSpeedRatio = Sim.Speed / FMath::Max(T.AutoCruiseSpeedMs, 1.0f);
-		Sim.FuelPercent = FMath::Max(0.0f, Sim.FuelPercent - AutoBurn * TTMShipNavLocal::NavLegFuelShare(WeaveSpeedRatio, bOnLeg) * Dt);
+		Sim.FuelPercent = FMath::Max(0.0f, Sim.FuelPercent - TTMShipNavLocal::NavSpeedFuelBurn(AutoBurn, WeaveSpeedRatio, bOnLeg, T) * Dt);
 		return;
 	}
 
@@ -1189,7 +1223,7 @@ void UShipNavComponent::StepFlight(float Dt, double Now)
 	// Fuel: AUTO's leg burn scaled by speed cubed on the leg (only the surplus above AUTO speed off it), plus the
 	// manoeuvring thrusters
 	const float SpeedRatio = Sim.Speed / FMath::Max(T.AutoCruiseSpeedMs, 1.0f);
-	const float Burn = AutoBurn * TTMShipNavLocal::NavLegFuelShare(SpeedRatio, bOnLeg) + T.ManoeuvreFuelPercentPerSecond * Command.GetYokeMagnitude();
+	const float Burn = TTMShipNavLocal::NavSpeedFuelBurn(AutoBurn, SpeedRatio, bOnLeg, T) + T.ManoeuvreFuelPercentPerSecond * Command.GetYokeMagnitude();
 	Sim.FuelPercent = FMath::Max(0.0f, Sim.FuelPercent - Burn * Dt);
 }
 
