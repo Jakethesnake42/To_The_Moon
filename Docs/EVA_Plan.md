@@ -1252,6 +1252,10 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
     - **Debug:** `EvaJets <0-100>`, `EvaJetsInfinite [on|off]`, `EvaHold [on|off]` (server, your pawn).
       - The EvaStatus and HUD debug lines add `jets 72% | hold on (anchor 4 cm) | thrust F+U (120 cm/s2) | spool 0.6`.
       - `ttm.Eva.JetDebug 1` draws the anchor (green) and the thrust vector (orange) from the readout.
+    - **Jobs** (after physics 752f629):
+      - The pry's leverage is `HasToolLeverage`: braced, on a rail, or STATION HOLD. The hint reads "Brace (Ctrl), hold a rail or STATION HOLD (Space) for leverage."
+      - Each mallet hit, and each pry pull that bites (the start of a pull with leverage), calls `ApplyToolRecoil`, away from the job point. Server only.
+      - MissionStart needs no tank call: the airlock's MissionStart puts every suit back in its locker, and putting a suit on fills the tank.
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.

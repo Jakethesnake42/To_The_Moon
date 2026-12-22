@@ -229,7 +229,12 @@ private:
 		float StartPitch = 0.0f;
 		FRotator LastRotation = FRotator::ZeroRotator;
 		float SweepDeg = 0.0f;
+		/** F6e: the pry was being pulled (with leverage) last tick: a new pull kicks the floating prier back once. */
+		bool bWasPulling = false;
 	};
+
+	/** Server, F6e: a mallet hit's or a pry pull's recoil on User's pawn, away from Zone's job point. */
+	void ServerToolRecoil(EShipDamageZone Zone, const APlayerController* User, const TCHAR* Why) const;
 	TMap<TWeakObjectPtr<const APlayerController>, FLockedJobUse> LockedUses;
 
 	/** Every machine: the dish (and other job props) registered by physics-netcode. */

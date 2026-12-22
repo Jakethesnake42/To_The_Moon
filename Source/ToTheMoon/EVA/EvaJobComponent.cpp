@@ -712,9 +712,9 @@ bool UEvaJobComponent::GetUseWarningFor(EShipDamageZone Zone, const APlayerContr
 	if (Refusal.IsEmpty() && Step == EEvaJobStep::Pry)
 	{
 		const ACharacter* Character = User ? Cast<ACharacter>(User->GetPawn()) : nullptr;
-		if (!TTMEvaPhysicsBridge::IsBraced(Character) && !TTMEvaPhysicsBridge::IsOnRail(Character))
+		if (!TTMEvaPhysicsBridge::HasToolLeverage(Character))
 		{
-			Refusal = LOCTEXT("WarnBrace", "[Ship] Brace (Ctrl) or hold a rail for leverage.");
+			Refusal = LOCTEXT("WarnBrace", "[Ship] Brace (Ctrl), hold a rail or STATION HOLD (Space) for leverage.");
 		}
 	}
 	if (Refusal.IsEmpty())
@@ -855,6 +855,7 @@ void UEvaJobComponent::OnUseCompletedFor(EShipDamageZone Zone, APlayerController
 		Job.LastHitTime = World->GetTimeSeconds();
 		UE_LOG(LogEVA, Log, TEXT("[EVA] %s: mallet hit %d/%d by %s."), ShipDamage::GetZoneId(Zone), Job.Hits, Tuning.DentHits, *Who);
 		ServerStep(Zone, EEvaJobStepKind::Hit, User);
+		ServerToolRecoil(Zone, User, TEXT("mallet hit"));
 		if (Job.Hits >= Tuning.DentHits)
 		{
 			ServerFinishJob(Zone, EShipZoneFixedBy::BangedOut, User);
@@ -1201,9 +1202,16 @@ void UEvaJobComponent::ServerTick(float DeltaTime)
 			continue;
 		}
 		const ACharacter* Character = Cast<ACharacter>(PC->GetPawn());
-		const bool bLeverage = TTMEvaPhysicsBridge::IsBraced(Character) || TTMEvaPhysicsBridge::IsOnRail(Character);
+		const bool bLeverage = TTMEvaPhysicsBridge::HasToolLeverage(Character);
 		const bool bPulling = EvaJobPitch(PC) <= Lock.StartPitch - Tuning.PryPullDownDeg;
 		const int32 Index = EvaJobIndex(Lock.Zone);
+		// F6e: each pull that bites kicks a floating prier back (STATION HOLD soaks it)
+		const bool bBiting = bLeverage && bPulling;
+		if (bBiting && !Lock.bWasPulling)
+		{
+			ServerToolRecoil(Lock.Zone, PC, TEXT("pry pull"));
+		}
+		Lock.bWasPulling = bBiting;
 		if (bLeverage && bPulling && Jobs.IsValidIndex(Index))
 		{
 			Prying[Index] = true;
@@ -1238,6 +1246,23 @@ void UEvaJobComponent::ServerTick(float DeltaTime)
 			MarkJobsDirty();
 		}
 	}
+}
+
+void UEvaJobComponent::ServerToolRecoil(EShipDamageZone Zone, const APlayerController* User, const TCHAR* Why) const
+{
+	ACharacter* Character = User ? Cast<ACharacter>(User->GetPawn()) : nullptr;
+	if (!Character || !HasServerAuthority())
+	{
+		return;
+	}
+	// Away from the work: from the job point to the spacewalker (the view's back as a fallback)
+	const AEvaOuterJobPoint* Point = FindJobPoint(Zone);
+	FVector Away = Point ? Character->GetActorLocation() - Point->GetActorLocation() : FVector::ZeroVector;
+	if (Away.IsNearlyZero())
+	{
+		Away = -User->GetControlRotation().Vector();
+	}
+	TTMEvaPhysicsBridge::ApplyToolRecoil(Character, Away, Why);
 }
 
 // ---- Every machine: one-shots, PA, prediction ----
