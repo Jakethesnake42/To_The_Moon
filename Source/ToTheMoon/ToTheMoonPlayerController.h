@@ -705,6 +705,17 @@ public:
 	UFUNCTION(Exec)
 	void EvaUnclip();
 
+	/** F6e (the Gibby Jets), server: EvaJets <0-100> (your tank, percent), EvaJetsInfinite [on|off] (your tank never drops;
+	 *  no argument flips it), EvaHold [on|off] (STATION HOLD; no argument flips it). EvaStatus shows the jets. */
+	UFUNCTION(Exec)
+	void EvaJets(const FString& Percent);
+
+	UFUNCTION(Exec)
+	void EvaJetsInfinite(const FString& OnOff);
+
+	UFUNCTION(Exec)
+	void EvaHold(const FString& OnOff);
+
 	/** F6c (EVA/OutsideStateComponent.h), server: EvaAdriftStatus (everyone's outside state, beacon, report, distance from
 	 *  the hull), EvaBeacon [s] (your beacon has s left, default 5; adrift only), EvaTugNow [now] (call the tug for everyone
 	 *  adrift: honk and the wait, or "now" = picked up at once). */

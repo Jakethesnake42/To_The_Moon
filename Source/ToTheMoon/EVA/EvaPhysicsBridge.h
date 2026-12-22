@@ -128,4 +128,64 @@ namespace TTMEvaPhysicsBridge
 
 	/** Debug lines for EvaStatus: plates seated / drifting, belts and their tools, the dish. */
 	void GetJobPhysicsDebugLines(const UObject* WorldContextObject, TArray<FString>& OutLines);
+
+	// ---- F6e, the Gibby Jets (Docs/EVA_Plan.md "F6e: Suit thrusters, the Gibby Jets") ----
+	// GetJets, the Set* inputs, ToggleStationHold and the server setters live in EvaPhysicsBridgeJets.cpp: gameplay-coder's
+	// safe stubs (no jets: today's puffs) until physics-netcode fills them in against the EVA_Float jets; physics-netcode
+	// owns that file. DescribeJets is gameplay's (EvaPhysicsBridge.cpp), built from GetJets.
+
+	/** One spacewalker's jets as the wrist strip, the debug line and EvaStatus show them. Any side (the owner's predicted
+	 *  values on the owner, the replicated ones elsewhere). */
+	struct FEvaJetReadout
+	{
+		/** Suited and outside: the suit has a tank (shown even on a rail, where the jets are off). */
+		bool bHasJets = false;
+		/** Floating, clipped on and gas in the tank: W/S/A/D, up and down thrust, and Space is STATION HOLD. */
+		bool bLive = false;
+		/** Floating unclipped: the jets cut out (JETS: TETHERED USE ONLY), Space puffs. */
+		bool bCutOut = false;
+		/** The tank is empty: Space puffs, clipped or not. */
+		bool bEmpty = false;
+		/** Under the low-gas level (FEvaPhysicsTuning, 25 %): the beep. */
+		bool bLow = false;
+		/** Under the sputter level (10 %): thrust comes in pulses. */
+		bool bSputter = false;
+		/** STATION HOLD is on. */
+		bool bHold = false;
+		/** Debug EvaJetsInfinite: the tank never drops. */
+		bool bInfinite = false;
+		/** The tank, 0 to 1. */
+		float Tank01 = 0.0f;
+		/** The hold has an anchor (world) and how far from it the spacewalker is (cm). */
+		bool bHasAnchor = false;
+		FVector AnchorWorld = FVector::ZeroVector;
+		float AnchorOffsetCm = 0.0f;
+		/** The thrust being applied now, world (cm/s^2; zero when none), and the spool 0 to 1. */
+		FVector ThrustWorldCmS2 = FVector::ZeroVector;
+		float Spool01 = 0.0f;
+		/** The nozzle firing mask (for the VFX later; F6e-3). */
+		uint8 FiringMask = 0;
+	};
+
+	/** The jets of Character. False when it has none to show (inside, or unsuited). */
+	bool GetJets(const ACharacter* Character, FEvaJetReadout& OutJets);
+
+	/** "jets 72% | hold on (anchor 4 cm) | thrust F+U | spool 0.6"; empty without jets. Any side. */
+	FString DescribeJets(const ACharacter* Character);
+
+	/** Local (the owning machine's input): W/S and A/D (-1..1 each; forward along the view, right along the view's level
+	 *  right), every frame while held, zero on release. The movement may read its own acceleration instead. */
+	void SetJetMoveInput(ACharacter* Character, float Forward, float Right);
+
+	/** Local: Left Shift / Left Ctrl, -1 (down), 0 or +1 (up), along the ship's up. */
+	void SetJetVerticalInput(ACharacter* Character, float Up);
+
+	/** Local: Space while the jets are live toggles STATION HOLD (predicted). False when the jets are not live: Space is
+	 *  the suit puff then (the caller jumps as before). */
+	bool ToggleStationHold(ACharacter* Character);
+
+	/** Server (debug): the tank level (0..1), the infinite tank, STATION HOLD on or off. False when not possible. */
+	bool SetJetTank(ACharacter* Character, float Tank01);
+	bool SetJetsInfinite(ACharacter* Character, bool bInfinite);
+	bool SetStationHold(ACharacter* Character, bool bOn);
 }

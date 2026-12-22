@@ -272,6 +272,8 @@ void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 
 		// Moving
 		EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AToTheMoonCharacter::MoveInput);
+		// F6e: the jets need to hear the release (Triggered stops without a zero)
+		EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::MoveInputEnd);
 
 		// Looking/Aiming
 		EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &AToTheMoonCharacter::LookInput);
@@ -294,7 +296,8 @@ void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 			EnhancedInputComponent->BindAction(ThrowAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoThrowEnd);
 		}
 
-		// EVA Brace (Left Ctrl) and Reel (R): runtime actions until IA_Brace / IA_Reel are set on the Blueprint
+		// EVA Brace (Left Ctrl), Reel (R) and the F6e jets' up (Left Shift), down (Left Ctrl) and hold (Space): runtime
+		// actions until the IA_* assets are set on the Blueprint
 		SetupEvaFallbackInput();
 		if (BraceAction)
 		{
@@ -305,6 +308,20 @@ void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		{
 			EnhancedInputComponent->BindAction(ReelAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoReelStart);
 			EnhancedInputComponent->BindAction(ReelAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoReelEnd);
+		}
+		if (EvaUpAction)
+		{
+			EnhancedInputComponent->BindAction(EvaUpAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoEvaUpStart);
+			EnhancedInputComponent->BindAction(EvaUpAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoEvaUpEnd);
+		}
+		if (EvaDownAction)
+		{
+			EnhancedInputComponent->BindAction(EvaDownAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoEvaDownStart);
+			EnhancedInputComponent->BindAction(EvaDownAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoEvaDownEnd);
+		}
+		if (EvaHoldAction)
+		{
+			EnhancedInputComponent->BindAction(EvaHoldAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoEvaHold);
 		}
 	}
 	else
@@ -352,10 +369,25 @@ void AToTheMoonCharacter::DoMove(float Right, float Forward)
 		AddMovementInput(GetActorRightVector(), Right);
 		AddMovementInput(GetActorForwardVector(), Forward);
 	}
+	// F6e: the jets' W/S/A/D (the movement uses it only while the jets are live)
+	JetMoveInput = FVector2D(FMath::Clamp(Forward, -1.0f, 1.0f), FMath::Clamp(Right, -1.0f, 1.0f));
+	TTMEvaPhysicsBridge::SetJetMoveInput(this, JetMoveInput.X, JetMoveInput.Y);
+}
+
+void AToTheMoonCharacter::MoveInputEnd(const FInputActionValue& Value)
+{
+	JetMoveInput = FVector2D::ZeroVector;
+	TTMEvaPhysicsBridge::SetJetMoveInput(this, 0.0f, 0.0f);
 }
 
 void AToTheMoonCharacter::DoJumpStart()
 {
+	// F6e: while the jets are live Space is STATION HOLD (IA_EvaHold on the same key toggles it), never a puff
+	TTMEvaPhysicsBridge::FEvaJetReadout Jets;
+	if (TTMEvaPhysicsBridge::GetJets(this, Jets) && Jets.bLive)
+	{
+		return;
+	}
 	// pass Jump to the character
 	Jump();
 }
@@ -487,6 +519,9 @@ void AToTheMoonCharacter::UnPossessed()
 	// EVA input: nothing stays held, and the runtime mapping leaves with the player
 	if (bBraceInputHeld) { DoBraceEnd(); }
 	if (bReelInputHeld) { DoReelEnd(); }
+	if (bEvaUpInputHeld) { DoEvaUpEnd(); }
+	if (bEvaDownInputHeld) { DoEvaDownEnd(); }
+	if (!JetMoveInput.IsZero()) { MoveInputEnd(FInputActionValue()); }
 	RemoveEvaFallbackInput();
 	Super::UnPossessed();
 }
@@ -524,10 +559,45 @@ void AToTheMoonCharacter::DoReelEnd()
 	TTMEvaPhysicsBridge::SetReelInput(this, false);
 }
 
+void AToTheMoonCharacter::DoEvaUpStart()
+{
+	bEvaUpInputHeld = true;
+	SendJetVerticalInput();
+}
+
+void AToTheMoonCharacter::DoEvaUpEnd()
+{
+	bEvaUpInputHeld = false;
+	SendJetVerticalInput();
+}
+
+void AToTheMoonCharacter::DoEvaDownStart()
+{
+	bEvaDownInputHeld = true;
+	SendJetVerticalInput();
+}
+
+void AToTheMoonCharacter::DoEvaDownEnd()
+{
+	bEvaDownInputHeld = false;
+	SendJetVerticalInput();
+}
+
+void AToTheMoonCharacter::SendJetVerticalInput()
+{
+	TTMEvaPhysicsBridge::SetJetVerticalInput(this, GetJetVerticalInput());
+}
+
+void AToTheMoonCharacter::DoEvaHold()
+{
+	// Not live (inside, on a rail, unclipped, empty): nothing here; Jump on the same key puffs as before
+	TTMEvaPhysicsBridge::ToggleStationHold(this);
+}
+
 void AToTheMoonCharacter::SetupEvaFallbackInput()
 {
-	// Both assets set: nothing to do. (Once made, the runtime context is added again on every possession.)
-	if (!EvaFallbackInputContext && BraceAction && ReelAction)
+	// Every asset set: nothing to do. (Once made, the runtime context is added again on every possession.)
+	if (!EvaFallbackInputContext && BraceAction && ReelAction && EvaUpAction && EvaDownAction && EvaHoldAction)
 	{
 		return;
 	}
@@ -558,11 +628,31 @@ void AToTheMoonCharacter::SetupEvaFallbackInput()
 			ReelAction = MakeEvaAction(TEXT("IA_Reel_Runtime"));
 			EvaFallbackInputContext->MapKey(ReelAction, EKeys::R);
 		}
+		// F6e: Jake's binding (Left Shift up, Left Ctrl down, Space hold); Ctrl and Space share keys with Brace and Jump.
+		// They never consume their key: this context sits above IMC_Default, and a consuming Space here would swallow Jump
+		if (!EvaUpAction)
+		{
+			EvaUpAction = MakeEvaAction(TEXT("IA_EvaUp_Runtime"));
+			EvaUpAction->bConsumeInput = false;
+			EvaFallbackInputContext->MapKey(EvaUpAction, EKeys::LeftShift);
+		}
+		if (!EvaDownAction)
+		{
+			EvaDownAction = MakeEvaAction(TEXT("IA_EvaDown_Runtime"));
+			EvaDownAction->bConsumeInput = false;
+			EvaFallbackInputContext->MapKey(EvaDownAction, EKeys::LeftControl);
+		}
+		if (!EvaHoldAction)
+		{
+			EvaHoldAction = MakeEvaAction(TEXT("IA_EvaHold_Runtime"));
+			EvaHoldAction->bConsumeInput = false;
+			EvaFallbackInputContext->MapKey(EvaHoldAction, EKeys::SpaceBar);
+		}
 	}
 	// Priority 1: above IMC_Default (0), under the pilot seat's (it takes Left Ctrl while seated)
 	Subsystem->AddMappingContext(EvaFallbackInputContext, 1);
 	EvaFallbackInputPlayer = LocalPlayer;
-	UE_LOG(LogToTheMoon, Log, TEXT("%s: EVA input from runtime actions (set IA_Brace / IA_Reel on the character Blueprint)."), *GetNameSafe(this));
+	UE_LOG(LogToTheMoon, Log, TEXT("%s: EVA input from runtime actions (set IA_Brace / IA_Reel / IA_EvaUp / IA_EvaDown / IA_EvaHold on the character Blueprint)."), *GetNameSafe(this));
 }
 
 void AToTheMoonCharacter::RemoveEvaFallbackInput()

@@ -1231,6 +1231,27 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
   firing mask, all numbers in `FEvaPhysicsTuning`. gameplay-coder: the input actions (`IA_EvaUp`, `IA_EvaDown`,
   `IA_EvaHold`, with the same runtime fallback mapping as Brace and Reel), the wrist strip, the debug commands.
   Test with `EvaJets` (no refill yet; MissionStart refills).
+  - **F6e-1 gameplay side, as built (gameplay-coder, 22 Dec 2026).** Coded against a bridge, ahead of the movement API.
+    - **Input** (`AToTheMoonCharacter`): new slots `EvaUpAction` (IA_EvaUp, Left Shift), `EvaDownAction` (IA_EvaDown,
+      Left Ctrl) and `EvaHoldAction` (IA_EvaHold, Space).
+      - Empty slots get runtime actions in the same `IMC_EvaFallback` context as Brace and Reel (priority 1).
+      - The three never consume their key, so Space still reaches Jump and Ctrl still reaches Brace.
+      - W/S/A/D also reach the jets: the Move action's Completed event zeroes them.
+      - While the jets are live, Jump does not puff; Space toggles STATION HOLD instead.
+      - The owner's inputs: `GetJetMoveInput()` and `GetJetVerticalInput()` on the character, and pushed through the bridge.
+    - **Bridge** (`EVA/EvaPhysicsBridge.h`, F6e block):
+      - `FEvaJetReadout` and `GetJets` are what everything shows.
+      - Local: `SetJetMoveInput`, `SetJetVerticalInput` and `ToggleStationHold`.
+      - Server: `SetJetTank`, `SetJetsInfinite` and `SetStationHold`.
+      - `DescribeJets` gives the debug text.
+      - The bodies are in `EVA/EvaPhysicsBridgeJets.cpp`, safe stubs (no jets, puffs as today). physics-netcode owns that file and fills it in.
+    - **Wrist strip:** `JETS 72%`, plus `  |  HOLD`, replaces `PUFFS`.
+      - `JETS 22% LOW` under the low level; red blinking under the sputter level.
+      - `JETS EMPTY  |  PUFFS 4/6`; `JETS: TETHERED USE ONLY  |  PUFFS 4/6` unclipped.
+      - The strip has one warning colour (red), so the spec's amber at 25 % is the word LOW for now.
+    - **Debug:** `EvaJets <0-100>`, `EvaJetsInfinite [on|off]`, `EvaHold [on|off]` (server, your pawn).
+      - The EvaStatus and HUD debug lines add `jets 72% | hold on (anchor 4 cm) | thrust F+U (120 cm/s2) | spool 0.6`.
+      - `ttm.Eva.JetDebug 1` draws the anchor (green) and the thrust vector (orange) from the readout.
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.

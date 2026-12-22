@@ -5,6 +5,7 @@
 #include "EVA/EvaTetherReel.h"
 #include "EVA/GrabRail.h"
 #include "EVA/EvaWorldSubsystem.h"
+#include "ToTheMoonCharacter.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -21,6 +22,37 @@ namespace TTMEvaBridgeLocal
 	{
 		return UEvaTetherComponent::Get(Character);
 	}
+}
+
+FString TTMEvaPhysicsBridge::DescribeJets(const ACharacter* Character)
+{
+	FEvaJetReadout Jets;
+	if (!GetJets(Character, Jets) || !Jets.bHasJets)
+	{
+		return FString();
+	}
+	FString Out = FString::Printf(TEXT("jets %d%%%s"), FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f),
+		Jets.bInfinite ? TEXT(" (infinite)") : Jets.bCutOut ? TEXT(" CUT OUT (unclipped)") : Jets.bEmpty ? TEXT(" EMPTY")
+		: Jets.bSputter ? TEXT(" sputter") : Jets.bLow ? TEXT(" low") : !Jets.bLive ? TEXT(" off") : TEXT(""));
+	Out += Jets.bHold ? (Jets.bHasAnchor ? FString::Printf(TEXT(" | hold on (anchor %.0f cm)"), Jets.AnchorOffsetCm) : FString(TEXT(" | hold on (braking)")))
+		: FString(TEXT(" | hold off"));
+
+	// The held thrust keys (the owner's; elsewhere the thrust vector's size)
+	FString Keys;
+	if (const AToTheMoonCharacter* TTMCharacter = Cast<AToTheMoonCharacter>(Character); TTMCharacter && TTMCharacter->IsLocallyControlled())
+	{
+		const FVector2D Move = TTMCharacter->GetJetMoveInput();
+		const float Up = TTMCharacter->GetJetVerticalInput();
+		auto Add = [&Keys](const TCHAR* Key) { Keys += Keys.IsEmpty() ? FString(Key) : FString(TEXT("+")) + Key; };
+		if (Move.X > 0.1f) { Add(TEXT("F")); }
+		if (Move.X < -0.1f) { Add(TEXT("B")); }
+		if (Move.Y > 0.1f) { Add(TEXT("R")); }
+		if (Move.Y < -0.1f) { Add(TEXT("L")); }
+		if (Up > 0.1f) { Add(TEXT("U")); }
+		if (Up < -0.1f) { Add(TEXT("D")); }
+	}
+	Out += FString::Printf(TEXT(" | thrust %s (%.0f cm/s2) | spool %.1f"), Keys.IsEmpty() ? TEXT("-") : *Keys, Jets.ThrustWorldCmS2.Size(), Jets.Spool01);
+	return Out;
 }
 
 bool TTMEvaPhysicsBridge::IsOutside(const ACharacter* Character)

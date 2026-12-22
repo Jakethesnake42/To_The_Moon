@@ -34,6 +34,7 @@
 #include "EngineUtils.h"
 #include "Repair/ShipRepairComponent.h"
 #include "EVA/EvaAirlock.h"
+#include "EVA/EvaDebug.h"
 #include "EVA/EvaJobComponent.h"
 #include "EVA/EvaSuitColours.h"
 #include "EVA/EvaSuitComponent.h"
@@ -728,6 +729,9 @@ void AToTheMoonHUD::DrawHUD()
 				{ bWristDanger ? TTMHudDrawLocal::HudHazardRed() : TTMHudDrawLocal::HudStarlight() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.80f,
 				-1.0f, false, true);
 		}
+
+		// F6e debug (ttm.Eva.JetDebug 1): the hold's anchor and the thrust vector
+		TTMEvaDebug::DrawJetDebug(GetOwningPawn());
 
 		// F6b: the floating tool marker over the job the held tool fits, within 1.5 m ("MALLET 2/5")
 		FVector MarkerWorld;
