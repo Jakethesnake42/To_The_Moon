@@ -2,60 +2,115 @@
 
 // F6e bridge calls into physics-netcode's half (Docs/EVA_Plan.md "F6e: Suit thrusters, the Gibby Jets", build stage
 // F6e-1): thrust, spool, STATION HOLD and the tank inside EVA_Float (UToTheMoonCharacterMovementComponent).
-// gameplay-coder wrote the first versions as safe stubs: no jets anywhere, so the wrist strip shows today's PUFFS, Space
-// puffs as before, and the debug commands say the jets are not in yet. physics-netcode owns this file: fill each body in
-// against the movement component's jet API (keep the signatures in EvaPhysicsBridge.h, or change both together).
+// physics-netcode owns this file (gameplay-coder wrote the first stubs): thin calls into the movement component's jet API
+// (EVA/EvaJets.cpp). Keep the signatures in EvaPhysicsBridge.h, or change both together.
 
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/EvaPhysicsTypes.h"
+#include "ToTheMoonCharacterMovementComponent.h"
 #include "GameFramework/Character.h"
 
 namespace TTMEvaBridgeJetsLocal
 {
-	void EvaJetsStubLogOnce(const TCHAR* What)
+	UToTheMoonCharacterMovementComponent* EvaJetsMove(const ACharacter* Character)
 	{
-		static bool bLogged = false;
-		if (!bLogged)
-		{
-			bLogged = true;
-			UE_LOG(LogEVA, Warning, TEXT("[EVA] %s: the Gibby Jets are not in the movement yet (EvaPhysicsBridgeJets.cpp stubs)."), What);
-		}
+		return Character ? Cast<UToTheMoonCharacterMovementComponent>(Character->GetCharacterMovement()) : nullptr;
 	}
 }
 
 bool TTMEvaPhysicsBridge::GetJets(const ACharacter* Character, FEvaJetReadout& OutJets)
 {
 	OutJets = FEvaJetReadout();
-	return false;
+	const UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character);
+	if (!Move || !Move->IsOutside())
+	{
+		return false;
+	}
+	const ETTMEvaJetState State = Move->GetEvaJetState();
+	if (State == ETTMEvaJetState::None)
+	{
+		return false;
+	}
+	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
+	const float Tank = Move->GetEvaJetTankPercent();
+	OutJets.bHasJets = true;
+	OutJets.bLive = Move->AreEvaJetsLive();
+	OutJets.bCutOut = State == ETTMEvaJetState::TetheredOnly;
+	OutJets.bInfinite = Move->IsEvaJetsInfinite();
+	OutJets.bEmpty = !OutJets.bInfinite && Tank <= 0.0f;
+	OutJets.bLow = !OutJets.bInfinite && Tank < T.JetLowPercent;
+	OutJets.bSputter = !OutJets.bInfinite && Tank > 0.0f && Tank < T.JetSputterPercent;
+	OutJets.bHold = Move->IsEvaStationHoldOn();
+	OutJets.Tank01 = FMath::Clamp(Tank / 100.0f, 0.0f, 1.0f);
+	OutJets.bHasAnchor = OutJets.bHold && Move->IsEvaHoldAnchored();
+	if (OutJets.bHasAnchor)
+	{
+		OutJets.AnchorWorld = Move->GetEvaHoldAnchor();
+		OutJets.AnchorOffsetCm = static_cast<float>(FVector::Dist(OutJets.AnchorWorld, Character->GetActorLocation()));
+	}
+	OutJets.ThrustWorldCmS2 = OutJets.bLive ? Move->GetEvaJetPushNow() : FVector::ZeroVector;
+	OutJets.Spool01 = OutJets.bLive ? Move->GetEvaJetSpool() : 0.0f;
+	OutJets.FiringMask = Move->GetEvaJetFiringMask();
+	return true;
 }
 
 void TTMEvaPhysicsBridge::SetJetMoveInput(ACharacter* Character, float Forward, float Right)
 {
+	// Nothing to store: the float move reads W/S/A/D from its own input acceleration (IA_Move's AddMovementInput), which
+	// every saved move already carries and the server already gets, exactly as the rail move does.
 }
 
 void TTMEvaPhysicsBridge::SetJetVerticalInput(ACharacter* Character, float Up)
 {
+	if (UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character))
+	{
+		Move->SetEvaJetVerticalInput(Up);
+	}
 }
 
 bool TTMEvaPhysicsBridge::ToggleStationHold(ACharacter* Character)
 {
-	return false;
+	UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character);
+	return Move && Move->TryToggleEvaStationHold();
 }
 
 bool TTMEvaPhysicsBridge::SetJetTank(ACharacter* Character, float Tank01)
 {
-	TTMEvaBridgeJetsLocal::EvaJetsStubLogOnce(TEXT("SetJetTank"));
-	return false;
+	UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character);
+	if (!Move || !Character->HasAuthority())
+	{
+		return false;
+	}
+	Move->ServerSetEvaJetTank(FMath::Clamp(Tank01, 0.0f, 1.0f) * 100.0f, TEXT("EvaJets"));
+	return true;
 }
 
 bool TTMEvaPhysicsBridge::SetJetsInfinite(ACharacter* Character, bool bInfinite)
 {
-	TTMEvaBridgeJetsLocal::EvaJetsStubLogOnce(TEXT("SetJetsInfinite"));
-	return false;
+	UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character);
+	if (!Move || !Character->HasAuthority())
+	{
+		return false;
+	}
+	Move->ServerSetEvaJetsInfinite(bInfinite);
+	return true;
 }
 
 bool TTMEvaPhysicsBridge::SetStationHold(ACharacter* Character, bool bOn)
 {
-	TTMEvaBridgeJetsLocal::EvaJetsStubLogOnce(TEXT("SetStationHold"));
-	return false;
+	UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character);
+	return Move && Move->ServerSetEvaStationHold(bOn);
+}
+
+bool TTMEvaPhysicsBridge::HasToolLeverage(const ACharacter* Character)
+{
+	const UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character);
+	return Move && Move->HasEvaToolLeverage();
+}
+
+bool TTMEvaPhysicsBridge::ApplyToolRecoil(ACharacter* Character, const FVector& AwayDirection, const TCHAR* Why)
+{
+	UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character);
+	return Move && Move->ServerApplyEvaToolRecoil(AwayDirection, Why);
 }

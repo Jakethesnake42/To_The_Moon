@@ -43,6 +43,99 @@ namespace TTMEvaMoveFlag
 	constexpr int32 WireBits = 7;
 }
 
+/** F6e Gibby Jets: bits of UToTheMoonCharacterMovementComponent::EvaJetMoveFlags (the jets' inputs of one predicted move).
+ *  W/S/A/D need no bits: they are the move's own input acceleration (IA_Move, as on a rail). */
+namespace TTMEvaJetFlag
+{
+	/** IA_EvaUp held (Left Shift): thrust along the ship's up. */
+	constexpr uint8 Up = 1 << 0;
+	/** IA_EvaDown held (Left Ctrl while floating): thrust along the ship's down. */
+	constexpr uint8 Down = 1 << 1;
+	/** The station hold is switched on (Space toggles it while the jets are live). */
+	constexpr uint8 Hold = 1 << 2;
+	constexpr uint8 WireMask = 0x07;
+	constexpr int32 WireBits = 3;
+}
+
+/** F6e: the six firing directions of UToTheMoonCharacterMovementComponent::GetEvaJetFiringMask, as the push they give in
+ *  the body's frame (yaw only): PushForward fires the aft nozzles, and so on. Bits 0-5 go to other players. */
+namespace TTMEvaJetNozzle
+{
+	constexpr uint8 PushForward = 1 << 0;
+	constexpr uint8 PushBack = 1 << 1;
+	constexpr uint8 PushRight = 1 << 2;
+	constexpr uint8 PushLeft = 1 << 3;
+	constexpr uint8 PushUp = 1 << 4;
+	constexpr uint8 PushDown = 1 << 5;
+	constexpr uint8 All = 0x3F;
+}
+
+/** F6e: what the suit's Gibby Jets can do right now (UToTheMoonCharacterMovementComponent::GetEvaJetState). Any side. */
+UENUM(BlueprintType)
+enum class ETTMEvaJetState : uint8
+{
+	/** No suit (or not crew): no jets at all, the unsuited puffs outside. */
+	None = 0,
+	/** Suited but the jets are off: inside, on a rail, or on the arrival reel-in. The tank still shows. */
+	Standby,
+	/** Floating, suited, clipped on, gas in the tank: W/S/A/D, Shift/Ctrl and the station hold work; Space = hold. */
+	Live,
+	/** Live and under JetLowPercent: the gauge goes amber, the backpack beeps. */
+	Low,
+	/** Live and under JetSputterPercent: thrust comes in pulses. */
+	Sputter,
+	/** Floating, suited, the tank is empty: the emergency puffs (Space = puff). */
+	Empty,
+	/** Floating, suited, unclipped: the jets cut out ("JETS: TETHERED USE ONLY"), the emergency puffs. */
+	TetheredOnly
+};
+
+/** F6e, server -> owner: the tank as the server has it. A refill or a reset bumps Serial, and the owner's simulation jumps
+ *  to Level (both simulate the burn from the same moves in between). */
+USTRUCT()
+struct FTTMEvaJetTankNet
+{
+	GENERATED_BODY()
+
+	/** 1..255, wrapping (0 = never set: the owner keeps its own start value). */
+	UPROPERTY()
+	uint8 Serial = 0;
+
+	/** Percent x 100 (0..10000). */
+	UPROPERTY()
+	uint16 LevelQ = 10000;
+
+	/** Debug EvaJetsInfinite: the tank never goes down. */
+	UPROPERTY()
+	bool bInfinite = false;
+
+	/** Debug EvaHold on the server: the owner switches its hold input to bHoldRequest when this serial changes. */
+	UPROPERTY()
+	uint8 HoldRequestSerial = 0;
+
+	UPROPERTY()
+	bool bHoldRequest = false;
+};
+
+/** F6e, server -> owner: an additive kick (tool recoil) for the owner's next move to apply, so it is predicted. */
+USTRUCT()
+struct FTTMEvaKickNet
+{
+	GENERATED_BODY()
+
+	/** 1..255, wrapping (0 = none yet). */
+	UPROPERTY()
+	uint8 Id = 0;
+
+	/** The velocity added (world, cm/s). */
+	UPROPERTY()
+	FVector_NetQuantize10 Velocity = FVector::ZeroVector;
+
+	/** Server world time it was sent: a late joiner ignores an old kick. */
+	UPROPERTY()
+	float SentServerTime = 0.f;
+};
+
 /** One station of the nose cone for the tether wrap (hull-frame cm): its outside at HfXCm runs from BottomZCm to TopZCm and
  *  +-HalfWidthCm. Between stations the wrap section is the prism's section scaled to fit, linearly. */
 USTRUCT(BlueprintType)
@@ -184,6 +277,82 @@ struct FEvaPhysicsTuning
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Float", meta = (ClampMin = "1", Units = "Seconds"))
 	float PuffWindowSeconds = 10.0f;
+
+	// ---- F6e: the Gibby Jets (Docs/EVA_Plan.md "F6e: Suit thrusters"). Suited, floating and clipped on only. ----
+
+	/** Full thrust (cm/s^2) of one held direction; combined inputs are normalised (a diagonal is no faster). Plan: 120. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0"))
+	float JetThrustCmS2 = 120.0f;
+
+	/** The jets come to full this long after you press (s): the "wobble". Plan: 0.2. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "2", Units = "Seconds"))
+	float JetSpoolUpSeconds = 0.2f;
+
+	/** ... and die away over this long after you let go (s): you always glide a little past. Plan: 0.4. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "3", Units = "Seconds"))
+	float JetSpoolDownSeconds = 0.4f;
+
+	/** Thrust x this while carrying something that slows you inside (a hull plate, the dish: carry speed under 1). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0.1", ClampMax = "1"))
+	float JetCarryThrustScale = 0.8f;
+
+	/** Thrust x this while towing an adrift crewmate (F6c). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0.1", ClampMax = "1"))
+	float JetTowThrustScale = 0.6f;
+
+	/** Full thrust burns this much of the tank a second (%/s); a part-spooled jet burns in step. Plan: 2.5 (40 s a tank). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "100"))
+	float JetBurnPercentPerSecond = 2.5f;
+
+	/** Low tank (%): the gauge goes amber and the backpack beeps (gameplay's wrist strip). Plan: 25. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "100"))
+	float JetLowPercent = 25.0f;
+
+	/** Under this (%) the jets sputter: thrust in JetSputterOnSeconds / JetSputterOffSeconds pulses from the press. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "100"))
+	float JetSputterPercent = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0.05", Units = "Seconds"))
+	float JetSputterOnSeconds = 0.3f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", Units = "Seconds"))
+	float JetSputterOffSeconds = 0.2f;
+
+	/** A nozzle counts as firing (the replicated mask, the VFX) above this share of full thrust along its axis. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0.01", ClampMax = "1"))
+	float JetFiringMaskShare = 0.15f;
+
+	/** Station hold: the jets brake you relative to the hull at up to this (cm/s^2), fighting the felt push too. Plan: 180. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0"))
+	float HoldBrakeCmS2 = 180.0f;
+
+	/** Station hold: under this speed (cm/s) you are pinned to the spot (the anchor). Plan: 3. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0.1", Units = "CentimetersPerSecond"))
+	float HoldSettleSpeedCmS = 3.0f;
+
+	/** Anchored: the soft spring back to the anchor asks for (distance x this) cm/s, at most HoldSpringMaxSpeedCmS. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "10"))
+	float HoldSpringPerSecond = 2.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float HoldSpringMaxSpeedCmS = 30.0f;
+
+	/** Anchored and pushed further than this from the anchor (a felt push the brake loses to): the anchor slides along
+	 *  with you, so the hold re-anchors where you end up instead of hauling you back (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "1", Units = "Centimeters"))
+	float HoldReanchorCm = 30.0f;
+
+	/** Holding still on the anchor costs this much tank a second (%/s), plus the burn of any braking. Plan: 0.3. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "100"))
+	float HoldIdlePercentPerSecond = 0.3f;
+
+	/** Each mallet hit and each pry pull kicks a floating spacewalker back this much (cm/s); the hold soaks it. Plan: 20. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))
+	float ToolRecoilCmS = 20.0f;
+
+	/** Server: a kick (tool recoil) not taken by the owner's move within this long (s) is applied by the server. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0.2", Units = "Seconds"))
+	float KickAckTimeoutSeconds = 1.0f;
 
 	// ---- Felt motion and grip break (server decides) ----
 

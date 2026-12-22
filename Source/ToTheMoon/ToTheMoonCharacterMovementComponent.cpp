@@ -140,6 +140,11 @@ void UToTheMoonCharacterMovementComponent::GetLifetimeReplicatedProps(TArray<FLi
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedShove, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaRailIndex, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaFlags, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, EvaJetTankNet, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, EvaKickNet, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UToTheMoonCharacterMovementComponent, ReplicatedEvaJetMask, COND_SkipOwner);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedEvaJetPercent5);
+	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, ReplicatedEvaJetState);
 	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, EvaTowState);
 	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, EvaTowTarget);
 	DOREPLIFETIME(UToTheMoonCharacterMovementComponent, AnchorHandle);
@@ -208,6 +213,7 @@ void UToTheMoonCharacterMovementComponent::ControlledCharacterMove(const FVector
 		PullLocalCarryState();
 		PullLocalRollState();
 		PullLocalEvaState();
+		PullLocalEvaJetState();
 		PullLocalPeopleState();
 
 		// F5d: a server shove waiting for us starts this move (the saved move and the move data carry it, so replays
@@ -745,6 +751,7 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 
 		// F6a EVA: the client's inputs, felt push and tether limit, validated
 		ServerResolveClientEva(CarryData);
+		ServerResolveClientEvaJets(CarryData);
 		ApplyRollMoveGravity();
 
 		// Stage 11 people pull: the client's pull and anchor flags, within the grace window (after the EVA flags: a
@@ -1834,6 +1841,14 @@ void FSavedMove_ToTheMoon::Clear()
 	EvaRailIndex = 255;
 	EvaPuffTokens = -1.f;
 	EvaRegrabLeft = 0.f;
+	EvaJetFlags = 0;
+	EvaKickId = 0;
+	EvaKickVelocity = FVector::ZeroVector;
+	EvaJetTank = 100.f;
+	EvaJetSpool = FVector::ZeroVector;
+	EvaHoldAnchor = FVector::ZeroVector;
+	bEvaHoldAnchored = false;
+	EvaJetPressSeconds = 0.f;
 	PeopleFlags = 0;
 }
 
@@ -1859,6 +1874,14 @@ void FSavedMove_ToTheMoon::SetMoveFor(ACharacter* C, float InDeltaTime, FVector 
 		EvaRailIndex = Movement->EvaRailIndex;
 		EvaPuffTokens = Movement->EvaPuffTokens;
 		EvaRegrabLeft = Movement->EvaRegrabLeft;
+		EvaJetFlags = Movement->EvaJetMoveFlags;
+		EvaKickId = Movement->EvaMoveKickId;
+		EvaKickVelocity = Movement->EvaMoveKickVelocity;
+		EvaJetTank = Movement->EvaJetTank;
+		EvaJetSpool = Movement->EvaJetSpool;
+		EvaHoldAnchor = Movement->EvaHoldAnchor;
+		bEvaHoldAnchored = Movement->bEvaHoldAnchored;
+		EvaJetPressSeconds = Movement->EvaJetPressSeconds;
 		PeopleFlags = Movement->PeopleMoveFlags;
 	}
 }
@@ -1893,6 +1916,15 @@ void FSavedMove_ToTheMoon::PrepMoveFor(ACharacter* C)
 		Movement->EvaRailIndex = EvaRailIndex;
 		Movement->EvaPuffTokens = EvaPuffTokens;
 		Movement->EvaRegrabLeft = EvaRegrabLeft;
+		// F6e: the jet inputs, the kick, and the jets' state the move started from
+		Movement->EvaJetMoveFlags = EvaJetFlags;
+		Movement->EvaMoveKickId = EvaKickId;
+		Movement->EvaMoveKickVelocity = EvaKickVelocity;
+		Movement->EvaJetTank = EvaJetTank;
+		Movement->EvaJetSpool = EvaJetSpool;
+		Movement->EvaHoldAnchor = EvaHoldAnchor;
+		Movement->bEvaHoldAnchored = bEvaHoldAnchored;
+		Movement->EvaJetPressSeconds = EvaJetPressSeconds;
 		// Stage 11: the pull and anchor the move was made with
 		Movement->PeopleMoveFlags = PeopleFlags;
 	}
@@ -1917,7 +1949,7 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 		|| ShoveId != 0 || Other->ShoveId != 0 || ShoveSlideLeft > 0.f || Other->ShoveSlideLeft > 0.f
 		// F6a: never outside (the EVA start state of the older move would be lost), nor across an EVA input change
 		|| bEvaStart || Other->bEvaStart || EvaFlags != Other->EvaFlags || EvaFeltX != Other->EvaFeltX || EvaFeltY != Other->EvaFeltY
-		|| EvaLimitCm != Other->EvaLimitCm
+		|| EvaLimitCm != Other->EvaLimitCm || EvaJetFlags != Other->EvaJetFlags || EvaKickId != 0 || Other->EvaKickId != 0
 		// Stage 11: never across a pull or anchor change
 		|| PeopleFlags != Other->PeopleFlags)
 	{
@@ -1929,7 +1961,7 @@ bool FSavedMove_ToTheMoon::CanCombineWith(const FSavedMovePtr& NewMove, ACharact
 bool FSavedMove_ToTheMoon::IsImportantMove(const FSavedMovePtr& LastAckedMove) const
 {
 	// F5d: the move that took a server shove is resent until acked (the server applies the shove on it)
-	if (ShoveId != 0)
+	if (ShoveId != 0 || EvaKickId != 0)
 	{
 		return true;
 	}
@@ -1937,7 +1969,8 @@ bool FSavedMove_ToTheMoon::IsImportantMove(const FSavedMovePtr& LastAckedMove) c
 	if (const FSavedMove_ToTheMoon* Acked = static_cast<const FSavedMove_ToTheMoon*>(LastAckedMove.Get()))
 	{
 		if (CarrySpeedQ != Acked->CarrySpeedQ || bCarryNoJump != Acked->bCarryNoJump || PassengerMode != Acked->PassengerMode
-			|| bRollActive != Acked->bRollActive || EvaFlags != Acked->EvaFlags || PeopleFlags != Acked->PeopleFlags)
+			|| bRollActive != Acked->bRollActive || EvaFlags != Acked->EvaFlags || EvaJetFlags != Acked->EvaJetFlags
+			|| PeopleFlags != Acked->PeopleFlags)
 		{
 			return true;
 		}
@@ -1969,6 +2002,8 @@ void FToTheMoonCharacterNetworkMoveData::ClientFillNetworkMoveData(const FSavedM
 	EvaFeltY = Move.EvaFeltY;
 	EvaLimitCm = Move.EvaLimitCm;
 	EvaRailIndex = Move.bEvaStart ? Move.EvaRailIndex : 255;
+	EvaJetFlags = Move.EvaJetFlags;
+	EvaKickId = Move.EvaKickId;
 	PeopleFlags = Move.PeopleFlags;
 }
 
@@ -2007,7 +2042,7 @@ bool FToTheMoonCharacterNetworkMoveData::Serialize(UCharacterMovementComponent& 
 	}
 
 	// F6a EVA: one bit when there is nothing (inside, no suit, no tether), else the flags and what they need
-	FEvaMovementSim::SerializeMoveData(Ar, EvaFlags, EvaFeltX, EvaFeltY, EvaLimitCm, EvaRailIndex);
+	FEvaMovementSim::SerializeMoveData(Ar, EvaFlags, EvaFeltX, EvaFeltY, EvaLimitCm, EvaRailIndex, EvaJetFlags, EvaKickId);
 
 	// Stage 11 people pull: 3 bits
 	uint8 PeopleBits = PeopleFlags & TTMPeopleMoveFlag::All;

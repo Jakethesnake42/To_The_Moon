@@ -188,4 +188,15 @@ namespace TTMEvaPhysicsBridge
 	bool SetJetTank(ACharacter* Character, float Tank01);
 	bool SetJetsInfinite(ACharacter* Character, bool bInfinite);
 	bool SetStationHold(ACharacter* Character, bool bOn);
+
+	// ---- F6e, added by physics-netcode (EvaPhysicsBridgeJets.cpp) ----
+
+	/** Leverage for the pry and the mallet: braced, on a rail, or STATION HOLD on (the plan's third way). Any side. Use it
+	 *  in place of "IsBraced || IsOnRail" in the job code. */
+	bool HasToolLeverage(const ACharacter* Character);
+
+	/** Server: tool recoil for each mallet hit and each pry pull: a floating spacewalker is kicked ToolRecoilCmS (20 cm/s)
+	 *  along AwayDirection (any length; e.g. from the dent to the spacewalker), predicted on their machine. The hold soaks
+	 *  it. Nothing on a rail or inside (false). */
+	bool ApplyToolRecoil(ACharacter* Character, const FVector& AwayDirection, const TCHAR* Why);
 }

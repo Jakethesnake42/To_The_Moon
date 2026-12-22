@@ -36,7 +36,12 @@ struct FEvaMovementSim
 	static bool HandleLaunch(UToTheMoonCharacterMovementComponent& Move);
 
 	/** The move data's EVA part (see FToTheMoonCharacterNetworkMoveData). */
-	static void SerializeMoveData(FArchive& Ar, uint8& Flags, int16& FeltX, int16& FeltY, uint16& LimitCm, uint8& RailIndex);
+	static void SerializeMoveData(FArchive& Ar, uint8& Flags, int16& FeltX, int16& FeltY, uint16& LimitCm, uint8& RailIndex,
+		uint8& JetFlags, uint8& KickId);
+
+	/** F6e (EVA/EvaJets.cpp): the move's jets are live (floating, suited, clipped, not the arrival reel-in, not held by a
+	 *  rescuer or the ring, gas in the tank). Owner and server, from the move's values. */
+	static bool AreJetsLiveForMove(const UToTheMoonCharacterMovementComponent& Move);
 
 	/** The closest rail within Grab reach of a capsule at Centre, in line of sight (static geometry only). With
 	 *  bOnlyOutsideHatch, only rail points past the airlock's hatch plane count (reaching out of the open hatch). */
@@ -85,6 +90,14 @@ private:
 	/** F6c tow, after the move: back within TowLeashCm of the rescuer (taken in at most TowCatchUpSpeedCmS faster than
 	 *  the rescuer moves), and no speed away from them along the hand-hold. */
 	static void ApplyTowLeash(UToTheMoonCharacterMovementComponent& Move, const AActor& Rescuer, float DeltaSeconds);
+
+	/** F6e (EVA/EvaJets.cpp), floating: thrust with its spool, the station hold (brake, anchor, spring), the sputter and the
+	 *  tank's burn, added to InOutVelocity (after the felt push, before the speed cap). bReeling: self-reel owns the drift
+	 *  (no thrust, no hold, no gas). Off (cut-out, empty, ...): spool and anchor reset. */
+	static void ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVector& InOutVelocity, float DeltaSeconds, bool bReeling);
+
+	/** F6e: the move's tool-recoil kick (EvaMoveKickId), added at the start of a float move. */
+	static void ApplyMoveKick(UToTheMoonCharacterMovementComponent& Move);
 
 	/** F6c drift cap (EVA/EvaTow.cpp), unclipped floaters: far from the hull, the speed away from it dies out. */
 	static void ApplyDriftCap(const UToTheMoonCharacterMovementComponent& Move, FVector& InOutVelocity, float DeltaSeconds);
