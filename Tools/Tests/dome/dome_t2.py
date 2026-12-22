@@ -90,6 +90,14 @@ def _bw_tick(dt):
             if _bw['n'][w] <= _bw['maxlog'] or not mid:
                 log('BW %s %.2f %s%s | %s' % (_bw['tag'], now - _bw['t0'], w, ' H' if hid else '', ' | '.join('[%s]' % r.rstrip() for r in rows)))
             _bw['last'][w] = key
+            _bw.setdefault('since', {})[w] = now
+        elif now - _bw.get('since', {}).get(w, now) > 0.4 and _bw.get('settled', {}).get(w) != key:
+            # unchanged for 0.4 s: a settled text (the clock ticks each second, so log the status row's word only once)
+            _bw.setdefault('settled', {})[w] = key
+            word = key[2].rstrip()[:12] if len(key) > 2 else ''
+            if _bw.setdefault('words', {}).setdefault(w, []) == [] or _bw['words'][w][-1] != word:
+                _bw['words'][w].append(word)
+                log('BWSET %s %.2f %s%s | %s' % (_bw['tag'], now - _bw['t0'], w, ' H' if hid else '', ' | '.join('[%s]' % r.rstrip() for r in key)))
 
 
 def boardwatch(secs=20.0, tag='bw', who=('server', 'client'), maxlog=60):
@@ -121,15 +129,18 @@ def send_pt(pid, label):
 
 
 def at_points(tag=''):
-    """Server: each passenger within 1.5 m of a dome point, and the shore status words of the passengers."""
+    """Server: each passenger within 1.5 m (2D) of a dome point: the point, the 2D distance (cm) and the passenger's goal."""
     import px
     ps = [(_label(a), a.get_actor_location()) for a in _acts('server', 'DTK_Pt_')]
     r = []
     for pid, p in sorted(px.pax(d.pc('server')).items()):
         l = p.get_actor_location()
-        best = min(ps, key=lambda q: (q[1] - l).length()) if ps else None
-        dist = (best[1] - l).length() if best else 1e9
-        if dist < 150:
+        best, dist = None, 1e9
+        for q in ps:
+            dd = ((q[1].x - l.x) ** 2 + (q[1].y - l.y) ** 2) ** 0.5
+            if dd < dist:
+                best, dist = q, dd
+        if best and dist < 150:
             r.append('%s@%s %.0fcm' % (pid, best[0][7:], dist))
     log('ATPTS %s %d | %s' % (tag, len(r), ' '.join(r)))
 
@@ -153,3 +164,33 @@ def dtvis(on, tag=''):
 def fuel():
     """The tank as the server's nav sim has it (NavFuel with no argument prints it)."""
     d.pc('server').console_command('NavFuel')
+
+
+def ppv(ev=None, enabled=None, tag=''):
+    """Both machines: set PPV_DomeExposure's fixed EV100 (min = max) and/or enable it (X1 tuning in PIE)."""
+    for who in ('server', 'client'):
+        v = find(who, 'PPV_DomeExposure')
+        if not v:
+            log('PPV %s: none on %s' % (tag, who)); continue
+        if enabled is not None:
+            v.set_editor_property('enabled', enabled)
+        if ev is not None:
+            s = v.get_editor_property('settings')
+            s.set_editor_property('auto_exposure_min_brightness', float(ev))
+            s.set_editor_property('auto_exposure_max_brightness', float(ev))
+            v.set_editor_property('settings', s)
+        s = v.get_editor_property('settings')
+        log('PPV %s %s enabled %s hidden %s EV %.2f..%.2f bloom %.2f' % (tag, who, v.get_editor_property('enabled'), v.get_editor_property('hidden'),
+            s.get_editor_property('auto_exposure_min_brightness'), s.get_editor_property('auto_exposure_max_brightness'), s.get_editor_property('bloom_intensity')))
+
+
+def chair_ignore_pawn():
+    """PIE only (server and client copies): the hidden chair collision copy ignores Pawn, gameplay-coder's fallback 2."""
+    n = 0
+    for tag in ('server', 'client'):
+        for a in unreal.GameplayStatics.get_all_actors_of_class(d.pc(tag), unreal.Actor):
+            if _label(a) == 'DTK_Dome_ChairCollision':
+                for c in a.get_components_by_class(unreal.StaticMeshComponent):
+                    c.set_collision_response_to_channel(unreal.CollisionChannel.ECC_PAWN, unreal.CollisionResponseType.ECR_IGNORE)
+                    n += 1
+    log('CHAIRNOPAWN %d chair collision components ignore Pawn' % n)

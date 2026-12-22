@@ -19,7 +19,7 @@ What it does (pipeline-artist's placement notes in Art/FirstPlayable/README.md, 
 - DTK_FlipBoard (AFlipBoard, Depot, dome frame): BoardMesh = SM_Dome_InfoPylon set here (so the editor shows it; the
   board would load it at BeginPlay anyway), NoCollision (DT_Pylon_Collision blocks). It is the only pylon.
 - DTK_HornSpeaker (ADomeHornSpeaker, Depot) at the pylon's Horn socket, bShowMesh off.
-- DTK_Pt_* (APassengerAttractionPoint, Depot): a Bench (capacity 1, r 20) 1 m in front of each chair facing the
+- DTK_Pt_* (APassengerAttractionPoint, Depot): a Bench (capacity 1, r 20) 1 m in front of each chair (Review 7: 1.2 m tried, no closer: the arrive tolerance is 50 cm round a spot spread 20 cm) facing the
   chair's way (the lounge benches' convention: the sitter's view); Telescope (2, r 60) at Look_Board and at Look_Pane14
   (the sockets' yaw faces the prop).
 - DK_Depot_Station: mesh swapped to SM_Depot_FarModel (the saucer under the dome, one spire: the dome's), no shadow.
