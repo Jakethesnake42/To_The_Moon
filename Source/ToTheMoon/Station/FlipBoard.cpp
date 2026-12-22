@@ -2,10 +2,12 @@
 
 #include "Station/FlipBoard.h"
 #include "Arrival/ArrivalSequenceComponent.h"
+#include "Docking/DockingControlComponent.h"
 #include "EVA/EvaTypes.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTypes.h"
 #include "Passengers/ShoreLeaveComponent.h"
+#include "Preflight/PreflightChecklistComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
@@ -188,10 +190,23 @@ void AFlipBoard::BuildTargetRows(TArray<FString>& OutRows) const
 		OutRows.Add(FString::Printf(TEXT("%s  FROM %s"), *FlightCode, *OriginName));
 		OutRows.Add(FString::Printf(TEXT("%s  %s"), *GateName, *FlipBoardRunWord(Director->GetPhaseState().RunType)));
 
-		// The status: the flight as the station sees it, then shore leave's own clock (it repeats the post)
+		// The status: the flight as the station sees it, then shore leave's own clock (it repeats the post). Shore leave
+		// goes active at the latch, so ARRIVED holds for a few seconds after it first (dome T3 review)
 		FString Status;
 		const UShoreLeaveComponent* Shore = UShoreLeaveComponent::Get(this);
-		if (Shore && Shore->IsActive())
+		bool bJustDocked = false;
+		if (const UDockingControlComponent* Docking = UDockingControlComponent::Get(this))
+		{
+			const FDockingNetState& Dock = Docking->GetNetState();
+			const double SinceLatch = UPreflightChecklistComponent::GetServerWorldSeconds(this) - Dock.LatchedServerTime;
+			bJustDocked = Dock.bLatched && Dock.LatchedServerTime > 0.0 && SinceLatch >= 0.0 && SinceLatch < ArrivedHoldSeconds
+				&& (Phase == EMissionPhase::Arrival || Phase == EMissionPhase::CargoUnload || Phase == EMissionPhase::ShoreLeave);
+		}
+		if (bJustDocked)
+		{
+			Status = TEXT("ARRIVED");
+		}
+		else if (Shore && Shore->IsActive())
 		{
 			const FShoreLeaveNetState& State = Shore->GetShoreState();
 			if (State.bAllAboard)

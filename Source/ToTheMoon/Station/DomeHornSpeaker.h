@@ -36,6 +36,11 @@ public:
 	/** Any side: the point the sound comes from. */
 	FVector GetSpeakerLocation() const;
 
+	/** Local, cosmetic: a shown dome speaker carries the station PA's chime to this machine's listener (the audio
+	 *  listener within InnerRadiusCm + half the falloff of one, and not aboard the ship). Shore leave then plays its PA
+	 *  line without the ship PA's 2D chime, so the dome hears one chime, not two. */
+	static bool CoversLocalListener(const UObject* WorldContextObject);
+
 protected:
 
 	virtual void BeginPlay() override;

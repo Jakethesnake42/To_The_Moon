@@ -110,6 +110,11 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flip Board", meta = (ClampMin = "0.01", Units = "Seconds"))
 	float FlipStepSeconds = 0.045f;
 
+	/** ARRIVED stays up this long after the docking latch (s, from the latch; the ARRIVING to ARRIVED flip takes about
+	 *  2 s of it) before shore leave's clock takes the status row. 0: shore leave's row at once. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flip Board", meta = (ClampMin = "0", Units = "Seconds"))
+	float ArrivedHoldSeconds = 6.0f;
+
 	/** How often the text is rebuilt from the replicated state (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flip Board", meta = (ClampMin = "0.05", Units = "Seconds"))
 	float RefreshSeconds = 0.25f;

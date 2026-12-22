@@ -3,9 +3,12 @@
 #include "Station/DomeHornSpeaker.h"
 #include "EVA/EvaTypes.h"
 #include "Passengers/ShoreLeaveComponent.h"
+#include "Preflight/ShipMotionBridge.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
@@ -103,6 +106,37 @@ FVector ADomeHornSpeaker::GetSpeakerLocation() const
 		}
 	}
 	return GetActorLocation();
+}
+
+bool ADomeHornSpeaker::CoversLocalListener(const UObject* WorldContextObject)
+{
+	UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	if (!PC || !PC->IsLocalController())
+	{
+		return false;
+	}
+	FVector Listener;
+	FVector Front;
+	FVector Right;
+	PC->GetAudioListenerPosition(Listener, Front, Right);
+
+	// Aboard the ship the ship PA is the speaker (unchanged), even docked by the dome
+	bool bKnown = false;
+	if (TTMShipMotionBridge::IsPointInShip(WorldContextObject, Listener, bKnown) && bKnown)
+	{
+		return false;
+	}
+	for (TActorIterator<ADomeHornSpeaker> It(World); It; ++It)
+	{
+		const ADomeHornSpeaker* Speaker = *It;
+		if (Speaker && !Speaker->IsHidden() && Speaker->ChimeSound && Speaker->ChimeVolume > 0.0f
+			&& FVector::Dist(Listener, Speaker->GetSpeakerLocation()) <= Speaker->InnerRadiusCm + Speaker->FalloffCm * 0.5f)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void ADomeHornSpeaker::PlayHere(USoundBase* Sound, float Volume) const

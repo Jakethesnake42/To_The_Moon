@@ -114,6 +114,30 @@ namespace TTMPassengerCharLocal
 	constexpr float PaxAttractionEndedCm = 160.0f;
 	constexpr float PaxAttractionDriftCm = 140.0f;
 
+	/** The straight last bit to an attraction spot: the capsule's sweep is this much thinner and lifted this far off the
+	 *  floor, so the floor and a sill don't count as blocking (cm). */
+	constexpr float PaxAttractionSweepSkinCm = 2.0f;
+	constexpr float PaxAttractionSweepLiftCm = 6.0f;
+
+	/** Server: nothing the capsule collides with (a prop's collision, another passenger) lies between it and Spot. */
+	bool PaxAttractionStepClear(const ACharacter* Pax, const FVector& Spot)
+	{
+		const UCapsuleComponent* Capsule = Pax ? Pax->GetCapsuleComponent() : nullptr;
+		UWorld* World = Pax ? Pax->GetWorld() : nullptr;
+		if (!Capsule || !World)
+		{
+			return false;
+		}
+		const float Radius = FMath::Max(1.0f, Capsule->GetScaledCapsuleRadius() - PaxAttractionSweepSkinCm);
+		const float HalfHeight = FMath::Max(Radius, Capsule->GetScaledCapsuleHalfHeight() - PaxAttractionSweepLiftCm);
+		const FVector Start = Pax->GetActorLocation() + FVector(0.0f, 0.0f, PaxAttractionSweepLiftCm);
+		const FVector End(Spot.X, Spot.Y, Start.Z);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PaxAttractionStep), false, Pax);
+		FHitResult Hit;
+		return !World->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, Capsule->GetCollisionObjectType(),
+			FCollisionShape::MakeCapsule(Radius, HalfHeight), Params, FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()));
+	}
+
 	/** Stage 14c slide check (physics-netcode): a jump this far in one sample is a teleport, not a slide (cm); the check
 	 *  stays quiet this long after the ship's shake or draft ends (s). */
 	constexpr float PaxFreightTeleportCm = 300.0f;
@@ -5497,6 +5521,16 @@ void APassengerCharacter::ThinkToAttraction(double Now)
 	APassengerAIController* AI = GetPassengerController();
 	const float Dist = FVector::Dist2D(GetActorLocation(), AttractionSpot);
 	const bool bWalkEnded = AI && !AI->IsWalking() && Now >= NextRepathTime;
+
+	// The NavMesh walk ended short (the spot inside a prop's carve, e.g. 1 m in front of an egg chair): the last bit
+	// straight when nothing blocks the capsule on the way; blocked (a crowd, the prop itself) still counts as there
+	if (bWalkEnded && NextRepathTime > 0.0 && Dist > PaxAttractionArriveCm && Dist <= PaxAttractionEndedCm
+		&& PaxAttractionStepClear(this, AttractionSpot))
+	{
+		AI->StepTo(FVector(AttractionSpot.X, AttractionSpot.Y, GetActorLocation().Z), PaxAttractionArriveCm * 0.5f, /*bStopOnOverlap*/ false);
+		NextRepathTime = Now + PaxRepathSeconds;
+		return;
+	}
 	if (Dist <= PaxAttractionArriveCm || (bWalkEnded && NextRepathTime > 0.0 && Dist <= PaxAttractionEndedCm))
 	{
 		if (AI)

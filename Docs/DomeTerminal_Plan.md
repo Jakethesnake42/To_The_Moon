@@ -171,6 +171,10 @@ separate meshes with a fixed sort priority (dome behind gangway) so they never f
     - `Telescope`, capacity 2, facing the pylon's board and PANE 14.
 
     The existing weights apply (telescope 35, bench 20). The HUD will call them "bench" and "telescope" until a dome type is worth adding. No timer change.
+  - **Review 7 fixes (gameplay-coder, 22 Dec 2026).**
+    - The board holds `ARRIVED` for `ArrivedHoldSeconds` (6 s, per board) after the docking latch, from the replicated latch time. Shore leave goes active at the latch, so before this the board went from ARRIVING straight to SHORE LEAVE. The ARRIVING to ARRIVED flip takes about 2 s of the 6.
+    - Passengers reach the chair points. The point sits inside the chair collision's NavMesh carve, so the walk ended about 80 cm short and counted as arrived (within 160 cm). Now a walk that ends 50 to 160 cm short finishes in a straight step, if a capsule sweep to the spot is clear. If it is blocked (by the prop or a crowd), they stay where they are, as before. This applies to every attraction point. Server only.
+    - One chime in the dome. Shore leave's PA lines skip the ship PA's 2D chime on a machine whose audio listener is within a shown `ADomeHornSpeaker`'s inner radius plus half its falloff (12 + 7.5 m) and not aboard the ship. The dome speaker's own chime plays there instead. Aboard the ship, and for every other PA line, nothing changes. Local, cosmetic.
 - **T4. Review.** 2-player test, art review against the brief, the Mechanics entry. [reviewer-qa, art-director]
 
 T1 can run in parallel with the Earth launch's E1 (different levels' areas, different code); T2 after the art-director's
