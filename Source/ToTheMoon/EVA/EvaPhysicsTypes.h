@@ -344,21 +344,33 @@ struct FEvaPhysicsTuning
 
 	/** Station hold against a felt push stronger than HoldBrakeCmS2 (a hard turn it cannot win): after this long (s) it
 	 *  gives up gracefully. It still fights at HoldGiveUpBrakeCmS2, and its anchor follows you, so a hard turn costs a few
-	 *  percent instead of the whole tank. Coordinator's call, 22 Dec 2026. */
+	 *  percent instead of the whole tank. Short enough that the full-brake fight before it stays small, long enough that a
+	 *  0.25 s lane-wall bump does not trip it. Coordinator's calls, 22 and 24 Dec 2026 (was 0.5). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", Units = "Seconds"))
-	float HoldGiveUpSeconds = 0.5f;
+	float HoldGiveUpSeconds = 0.3f;
 
-	/** The given-up hold's brake (cm/s^2); it burns in step like any push: 25 = about 0.5 %/s. */
+	/** The given-up hold's brake (cm/s^2); it bills at its push: 15 = about 0.3 %/s (24 Dec 2026, was 25). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0"))
-	float HoldGiveUpBrakeCmS2 = 25.0f;
+	float HoldGiveUpBrakeCmS2 = 15.0f;
 
-	/** The given-up hold catches again (full brake, then a new anchor) once the felt push is under HoldBrakeCmS2 x this. */
+	/** The given-up hold catches again (full brake, then a new anchor) once the felt push is under HoldBrakeCmS2 x this,
+	 *  so the catch has a real margin to brake with (at 0.9 it netted only about 20 cm/s^2). Coordinator's call, 24 Dec
+	 *  2026 (was 0.9). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0.1", ClampMax = "1"))
-	float HoldCatchShare = 0.9f;
+	float HoldCatchShare = 0.5f;
+
+	/** ...for this long (s): one move of a felt dropout or bump does not end the give-up. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", Units = "Seconds"))
+	float HoldCatchSeconds = 0.2f;
 
 	/** Holding still on the anchor costs this much tank a second (%/s), plus the burn of any braking. Plan: 0.3. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "100"))
 	float HoldIdlePercentPerSecond = 0.3f;
+
+	/** Holding on the anchor against a steady felt push (a manual Cruise's 20-45 cm/s^2) is billed as the idle rate plus
+	 *  the push share, at most this (%/s): it does no useful braking. Coordinator's call, 24 Dec 2026. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", ClampMax = "100"))
+	float HoldAnchoredMaxPercentPerSecond = 0.8f;
 
 	/** Each mallet hit and each pry pull kicks a floating spacewalker back this much (cm/s); the hold soaks it. Plan: 20. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Jets", meta = (ClampMin = "0", Units = "CentimetersPerSecond"))

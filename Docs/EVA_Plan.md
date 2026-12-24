@@ -1111,7 +1111,8 @@ Shift/Ctrl]. (wrist strip `HOLD`, a two-note "ding-ding").
   puts every suit back full.
 - Full thrust burns `JetBurnPerSecond` 2.5 % a second (40 s of thrust in a tank; about 4,800 cm/s of speed change in
   all). The station hold costs `HoldIdlePerSecond` 0.3 % a second while holding still, plus the thrust rate for the
-  braking it does. Coasting is free. A typical job trip (out, one or two jobs, back) should use about half a tank with
+  braking it does. Coasting is free. (Billing since 24 Dec 2026: braking bills its useful braking, never above the
+  full-thrust rate; on the anchor against a steady push it bills at most 0.8 %/s. See the F6e-1 tank-cost follow-up.) A typical job trip (out, one or two jobs, back) should use about half a tank with
   the hold on (playtest target).
 - **Low (25 %):** the gauge turns amber and the backpack beeps every 2 s. **Under 10 %:** the jets sputter (thrust
   comes in 0.3 s on / 0.2 s off pulses from when you press; deterministic). **Empty:** a dry "click-click"; you are in
@@ -1299,6 +1300,21 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
         Result on 22 Dec 2026, at a measured ping of 15, 128 and 225 ms (2 % loss on the lagged runs), with a 500 cm/s2 kick 0.8 s after the push as a lane-wall bump: PASS, 0 corrections during and after, tank 9.4 %.
         The same run with the state-on-correction fix turned off also gave 0 corrections, so headless does not reproduce the 2P burst. The fix is reasoned from the code, not proven by this test.
         The client now logs `[EVA] <name>: correction with the server's jets (tank, anchor, gap)` at Log level for each jets correction, so the next 2P run shows whether any remain.
+        2P re-test (editor-operator, bb1af3c): hard turn 0 corrections at 100/2 twice and 200/2 once (15 before). The burst fix is proven.
+    - **Tank-cost follow-up** (physics-netcode, 24 Dec 2026, after the 2P re-test). A 2P hard turn (NavInput 0.5 1 1 0 for 6 s) still cost 20-22 % to re-anchor.
+      On one 100/2 trace: about 5 % fighting at the full brake before it gave up, about 4 % for the slide, about 11 % for the catch, then about 7 % holding against the manual Cruise's leftover push.
+      - Why the catch burned 3.6 %/s, above the 2.5 %/s full-thrust rate: the hold was billed by its push share of the jets' thrust, and its brake (180) is 1.5 x the thrust (120), so a full brake billed 3.75 %/s. Hold and thrust were not both billed (the spool is zero while the hold works).
+      - It caught at a felt push of 158 (0.9 share), so the full brake netted only about 20-85 cm/s2 of slowing while it billed for 180.
+      - Coordinator's calls, now in the code:
+        - Catch once the push is under `HoldCatchShare` 0.5 x 180 (was 0.9), held for `HoldCatchSeconds` 0.2 s, so a one-move felt dropout or a bump does not end the give-up early.
+        - Give up after `HoldGiveUpSeconds` 0.3 s over the brake (was 0.5). Not at once: a 0.25 s lane-wall bump should not trip it.
+        - Bill the brake by its useful braking: braking or catching bills the slowing along your motion less the felt push driving you, never above the full-thrust rate (thrust plus hold together capped at 2.5 %/s).
+        - On the anchor: idle 0.3 plus the push share, capped at `HoldAnchoredMaxPercentPerSecond` 0.8 %/s. Holding still does no useful braking, so this cap also covers the push ramping up before the give-up.
+        - The given-up fight bills at its push; I lowered `HoldGiveUpBrakeCmS2` to 15 (about 0.3 %/s, was 25) to leave margin under 12 %.
+      - The idle 0.4 %/s with zero push in 2P: headless measures exactly 0.30 %/s with no push. The 2P figure is most likely the whole-percent display over a short window, or a small leftover felt push (a 5 cm/s2 felt step bills about 0.1 %/s).
+      - The test: `ttm.EvaJetTest turn` now uses a shaped push like the 2P trace (`TestFeltRampS`, `TestFeltDecayS`, `TestFeltTailCmS2`, `TestFeltTailSeconds`): host-only, a 2.5 s ramp to 260 cm/s2, 8 s in all, a 4 s decay to a 35 cm/s2 tail.
+        It asserts the turn plus catch (push start to re-anchor) <= 12 %, idle with no push <= 0.32 %/s and on the anchor against the tail <= 0.82 %/s.
+        Host result: 9.8 % (6.3 during the push, 3.5 for the catch), re-anchor 1.4 s after the decay, idle 0.30 %/s, tail 0.80 %/s.
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.
@@ -1360,6 +1376,9 @@ meaningful). A softer option is weak jets (25 %) for 5 s after unclipping, enoug
 | `ToolRecoilCmS` | 20 cm/s | Kick per mallet hit or pry pull (soaked by the hold) |
 | `JetBurnPerSecond` | 2.5 % | Full-thrust burn (40 s a tank) |
 | `HoldIdlePerSecond` | 0.3 % | Holding still; braking costs the thrust rate on top |
+| `HoldAnchoredMaxPercentPerSecond` | 0.8 % | On the anchor against a steady felt push: idle plus push share, at most this |
+| `HoldGiveUpSeconds` / `HoldGiveUpBrakeCmS2` | 0.3 s / 15 cm/s² | Overpowered this long: give up, fight at this, the anchor follows |
+| `HoldCatchShare` / `HoldCatchSeconds` | 0.5 / 0.2 s | Catch again once the push is under 0.5 x 180 for 0.2 s |
 | `JetLowPercent` / `JetSputterPercent` | 25 % / 10 % | Amber and beeps / sputter (0.3 s on, 0.2 s off) |
 | `LockerRefillSeconds` (`FEvaAirlockTuning`) | 4 s | Suit locker, full |
 | `ValveRefillSeconds` (`FEvaAirlockTuning`) | 6 s | JET TOP-UP valve, empty to full |

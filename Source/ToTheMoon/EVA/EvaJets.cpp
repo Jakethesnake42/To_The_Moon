@@ -199,8 +199,10 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 	FVector HoldPush = FVector::ZeroVector;
 	const bool bHold = (Move.EvaJetMoveFlags & TTMEvaJetFlag::Hold) != 0 && !bReeling;
 	// The felt push the hold is up against (the move's, the same on both machines)
-	const float FeltCmS2 = static_cast<float>(FVector(Move.EvaMoveFeltX, Move.EvaMoveFeltY, 0.0f).Size()) * UEvaWorldSubsystem::FeltStepCmS2
-		* T.FloatFeltScale;
+	const FVector FeltVec = FVector(Move.EvaMoveFeltX, Move.EvaMoveFeltY, 0.0f) * (UEvaWorldSubsystem::FeltStepCmS2 * T.FloatFeltScale);
+	const float FeltCmS2 = static_cast<float>(FeltVec.Size());
+	// The hold's useful braking this move (cm/s^2): the slowing it delivers, net of the felt push it cancels (billing)
+	float HoldUsefulCmS2 = 0.0f;
 	if (!bHold)
 	{
 		Move.EvaHoldOverpoweredSeconds = 0.0f;
@@ -208,18 +210,29 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 	}
 	else
 	{
-		// Overpowered for HoldGiveUpSeconds: give up gracefully (fight weakly, the anchor follows); catch again once it eases
-		Move.EvaHoldOverpoweredSeconds = FeltCmS2 > T.HoldBrakeCmS2 ? Move.EvaHoldOverpoweredSeconds + DeltaSeconds : 0.0f;
-		if (!Move.bEvaHoldGaveUp && Move.EvaHoldOverpoweredSeconds >= T.HoldGiveUpSeconds)
+		// Overpowered for HoldGiveUpSeconds: give up gracefully (fight weakly, the anchor follows). Eased under the catch
+		// share for HoldCatchSeconds: catch again. One clock (EvaHoldOverpoweredSeconds) times whichever is next, so a
+		// single odd move (a bump, a felt dropout) neither gives up nor catches.
+		if (!Move.bEvaHoldGaveUp)
 		{
-			Move.bEvaHoldGaveUp = true;
-			LogTransition(Move, TEXT("station hold overpowered"), *FString::Printf(TEXT("felt %.0f cm/s2: fighting at %.0f, the anchor follows"),
-				FeltCmS2, T.HoldGiveUpBrakeCmS2));
+			Move.EvaHoldOverpoweredSeconds = FeltCmS2 > T.HoldBrakeCmS2 ? Move.EvaHoldOverpoweredSeconds + DeltaSeconds : 0.0f;
+			if (Move.EvaHoldOverpoweredSeconds >= T.HoldGiveUpSeconds)
+			{
+				Move.bEvaHoldGaveUp = true;
+				Move.EvaHoldOverpoweredSeconds = 0.0f;
+				LogTransition(Move, TEXT("station hold overpowered"), *FString::Printf(TEXT("felt %.0f cm/s2: fighting at %.0f, the anchor follows"),
+					FeltCmS2, T.HoldGiveUpBrakeCmS2));
+			}
 		}
-		else if (Move.bEvaHoldGaveUp && FeltCmS2 < T.HoldBrakeCmS2 * T.HoldCatchShare)
+		else
 		{
-			Move.bEvaHoldGaveUp = false;
-			LogTransition(Move, TEXT("station hold catching"), *FString::Printf(TEXT("felt %.0f cm/s2, %.0f cm/s"), FeltCmS2, InOutVelocity.Size()));
+			Move.EvaHoldOverpoweredSeconds = FeltCmS2 < T.HoldBrakeCmS2 * T.HoldCatchShare ? Move.EvaHoldOverpoweredSeconds + DeltaSeconds : 0.0f;
+			if (Move.EvaHoldOverpoweredSeconds >= T.HoldCatchSeconds)
+			{
+				Move.bEvaHoldGaveUp = false;
+				Move.EvaHoldOverpoweredSeconds = 0.0f;
+				LogTransition(Move, TEXT("station hold catching"), *FString::Printf(TEXT("felt %.0f cm/s2, %.0f cm/s"), FeltCmS2, InOutVelocity.Size()));
+			}
 		}
 	}
 	if (!bHold || bInput || !Move.EvaJetSpool.IsZero())
@@ -246,6 +259,14 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 			Desired = (ToAnchor * T.HoldSpringPerSecond).GetClampedToMaxSize(T.HoldSpringMaxSpeedCmS);
 		}
 		HoldPush = ((Desired - InOutVelocity) / DeltaSeconds).GetClampedToMaxSize(T.HoldBrakeCmS2);
+		if (!Move.bEvaHoldAnchored)
+		{
+			// Braking or catching: what slows you is the brake along your motion less the felt push that drives it
+			const FVector Dir = InOutVelocity.GetSafeNormal();
+			const float Along = static_cast<float>(FVector::DotProduct(HoldPush, -Dir));
+			const float Driving = FMath::Max(0.0f, static_cast<float>(FVector::DotProduct(FeltVec, Dir)));
+			HoldUsefulCmS2 = FMath::Clamp(Along - Driving, 0.0f, static_cast<float>(HoldPush.Size()));
+		}
 		if (!Move.bEvaHoldAnchored && (InOutVelocity + HoldPush * DeltaSeconds).Size() < T.HoldSettleSpeedCmS)
 		{
 			Move.bEvaHoldAnchored = true;
@@ -259,12 +280,30 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 	Move.EvaJetPushNow = Push;
 	Move.EvaJetFiringMaskNow = TTMEvaJetsMaskFor(Push, Move.EvaMoveView.Yaw, T.JetThrustCmS2 * T.JetFiringMaskShare);
 
-	// The tank: thrust and braking burn in step with the push (full thrust = JetBurnPercentPerSecond), holding still on the
-	// anchor costs HoldIdlePercentPerSecond on top. Coasting is free.
+	// The tank (coordinator's calls, 24 Dec 2026). Thrust burns in step with the spool (full thrust = JetBurnPercentPerSecond).
+	// The hold is billed by the work it does: braking or catching by its useful braking (net of the felt push it cancels),
+	// given up by its small fighting push, and on the anchor at the idle rate plus the push share, at most
+	// HoldAnchoredMaxPercentPerSecond. Thrust plus braking never bills above the full-thrust rate. Coasting is free.
 	if (!bInfinite)
 	{
-		const float PushShare = (Move.EvaJetSpool.Size() + HoldPush.Size()) / FMath::Max(T.JetThrustCmS2, 1.0f);
-		const float Burn = PushShare * T.JetBurnPercentPerSecond + (Move.bEvaHoldAnchored ? T.HoldIdlePercentPerSecond : 0.0f);
+		const float ThrustRef = FMath::Max(T.JetThrustCmS2, 1.0f);
+		float HoldShare = 0.0f;
+		float AnchoredBurn = 0.0f;
+		if (Move.bEvaHoldAnchored)
+		{
+			AnchoredBurn = FMath::Min(static_cast<float>(HoldPush.Size()) / ThrustRef * T.JetBurnPercentPerSecond + T.HoldIdlePercentPerSecond,
+				FMath::Max(T.HoldAnchoredMaxPercentPerSecond, T.HoldIdlePercentPerSecond));
+		}
+		else if (Move.bEvaHoldGaveUp)
+		{
+			HoldShare = static_cast<float>(HoldPush.Size()) / ThrustRef;
+		}
+		else
+		{
+			HoldShare = HoldUsefulCmS2 / ThrustRef;
+		}
+		const float PushShare = FMath::Min(static_cast<float>(Move.EvaJetSpool.Size()) / ThrustRef + HoldShare, 1.0f);
+		const float Burn = PushShare * T.JetBurnPercentPerSecond + AnchoredBurn;
 		const float Before = Move.EvaJetTank;
 		Move.EvaJetTank = FMath::Max(0.0f, Move.EvaJetTank - Burn * DeltaSeconds);
 		if (Before > 0.0f && Move.EvaJetTank <= 0.0f)

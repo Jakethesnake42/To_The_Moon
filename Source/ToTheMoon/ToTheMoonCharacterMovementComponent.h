@@ -510,8 +510,9 @@ public:
 	bool bEvaHoldAnchored = false;
 	/** How long thrust has been held (s; the sputter pulses count from the press). */
 	float EvaJetPressSeconds = 0.f;
-	/** STATION HOLD against a felt push stronger than its brake: for how long (s), and whether it has given up (it fights
-	 *  at HoldGiveUpBrakeCmS2 and its anchor follows you until the push eases). */
+	/** STATION HOLD's give-up clock (s): how long the felt push has beaten its brake, or once given up, how long it has
+	 *  been eased under the catch share. And whether it has given up (it fights at HoldGiveUpBrakeCmS2 and its anchor
+	 *  follows you until the push eases). */
 	float EvaHoldOverpoweredSeconds = 0.f;
 	bool bEvaHoldGaveUp = false;
 	/** Owning client: the jets' state came with a correction, so the replay now running starts from it (the saved moves'
