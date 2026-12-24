@@ -1324,6 +1324,11 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - A tool-recoil kick is a one-shot: the move clears it once applied, so a server re-run of the move (ForcePositionUpdate) cannot add it twice.
       - Self-reel cuts the jets at once (the spool too), as the comment always said.
       - `ttm.EvaJetTest` checks both: `shove` (anchored, 300 cm/s across the line, the stop must bill at least 3 %) and `railgrab` (thrust, out of the float and back, no leftover speed).
+    - **Known issue carried into F6e-2** (producer call, 24 Dec 2026): at 100/2 the first mallet hit on STATION HOLD gives one correction
+      (2.3 cm on 46d5633, 7.8 cm on 9915c6d); hits 2-5 give 0. The kick timing is right; the client drifts about 5 cm before the kick,
+      so something client-only (likely the held mallet's collision at the first swing) pushes it. It is one correction, inside the
+      allowance, so F6e-1 ships. F6e-2's editor round logs the client position per frame from E-down (mallet, hold off, empty hand)
+      and hands it to physics-netcode.
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.
