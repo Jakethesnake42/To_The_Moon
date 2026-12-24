@@ -1039,7 +1039,8 @@ full build):**
 
 ## F6e: Suit thrusters, the Gibby Jets (Jake, 20 Dec 2026)
 
-**Status (20 Dec 2026): spec only, nothing built.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
+**Status (24 Dec 2026): F6e-1 built, needs playtest (reviewed by reading at 9915c6d; checklist at the end of this doc);
+F6e-2 and F6e-3 not started.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
 dome terminal (T1-T4); the main session slots it in `Docs/Roadmap.md`. Every number is a PLACEHOLDER for playtest.
 Design calls are marked **[Claude, 20 Dec 2026]**; change any.
 
@@ -1391,3 +1392,32 @@ meaningful). A softer option is weak jets (25 %) for 5 s after unclipping, enoug
 | `LockerRefillSeconds` (`FEvaAirlockTuning`) | 4 s | Suit locker, full |
 | `ValveRefillSeconds` (`FEvaAirlockTuning`) | 6 s | JET TOP-UP valve, empty to full |
 | Emergency puffs | 80 cm/s, 6 per 10 s (unchanged) | Unclipped or empty tank |
+
+### F6e-1 playtest checklist (reviewer-qa, 24 Dec 2026)
+
+Use real keys, not only the debug commands. `EvaJets <0-100>` sets the tank.
+
+**Solo**
+- [ ] W / S / A / D, Left Shift, Left Ctrl and diagonals; Space toggles HOLD and never puffs while the jets are live.
+- [ ] Hammer a dent and pry a pod on HOLD with no rail; repeat with HOLD off (each hit drifts you away, no pry).
+- [ ] `EvaJets 12`: LOW, then sputter and a blinking strip, then EMPTY; Space puffs; self-reel home.
+- [ ] Grab a rail while thrusting, wait, push off: note any leftover shove. Push off with Ctrl held: note the downward thrust.
+
+**2 players**
+- [ ] The client does all of the above; the host sees smooth movement and the same glide-past.
+- [ ] The host flies a gentle turn and a hard turn while the client holds: the hold holds, then gives up and catches; note the tank cost.
+- [ ] Two spacewalkers hammering and prying together, both on HOLD.
+- [ ] One tows the other home with the jets; while towed, Space still puffs.
+- [ ] Suit off, suit on again: full tank. MissionStart with someone outside: suits back, full next time.
+- [ ] A late joiner sees a spacewalker floating and holding normally.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Thrust, hold, hard turn, rock hit on HOLD, mallet hits with HOLD off: no rubber-banding.
+- [ ] Let the tank run out mid-burn: one small correction at most, both screens agree.
+
+**Try to break it**
+- [ ] Unclip mid-burn; unclip with HOLD on; clip back on.
+- [ ] Jet into the end of the tether and through the hatch or rear door and back in while thrusting.
+- [ ] Hold Shift or Ctrl while opening the menu or alt-tabbing: no stuck thrust.
+- [ ] Freeze the client window for a second right after a mallet hit: note a double kick.
+- [ ] Disconnect mid-thrust: the suit returns to the locker and the next wearer has a full tank.
