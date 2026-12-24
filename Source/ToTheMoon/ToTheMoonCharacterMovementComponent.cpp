@@ -900,6 +900,21 @@ void UToTheMoonCharacterMovementComponent::OnMovementModeChanged(EMovementMode P
 {
 	Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
 
+	// F6e: leaving the float (a rail, inside, a correction) ends the jets' transient state, which only the float move
+	// updates: else a rail grab mid-thrust plays the leftover spool out after the push-off with no key held
+	const bool bWasFloat = PreviousMovementMode == MOVE_Custom && PreviousCustomMode == static_cast<uint8>(ETTMEvaMoveMode::Float);
+	const bool bIsFloat = MovementMode == MOVE_Custom && CustomMovementMode == static_cast<uint8>(ETTMEvaMoveMode::Float);
+	if (bWasFloat && !bIsFloat)
+	{
+		EvaJetSpool = FVector::ZeroVector;
+		EvaJetPushNow = FVector::ZeroVector;
+		EvaJetFiringMaskNow = 0;
+		EvaJetPressSeconds = 0.0f;
+		bEvaHoldAnchored = false;
+		EvaHoldOverpoweredSeconds = 0.0f;
+		bEvaHoldGaveUp = false;
+	}
+
 	// Passengers never stand on a seat, bag or rack (IsWalkable): one that ends up on one goes Walking -> Falling and
 	// would rest there at zero speed. The landing watch hops it to free floor (it ignores this while a watch runs).
 	if (MovementMode == MOVE_Falling && (PreviousMovementMode == MOVE_Walking || PreviousMovementMode == MOVE_NavWalking)

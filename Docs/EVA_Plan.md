@@ -1315,6 +1315,14 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - The test: `ttm.EvaJetTest turn` now uses a shaped push like the 2P trace (`TestFeltRampS`, `TestFeltDecayS`, `TestFeltTailCmS2`, `TestFeltTailSeconds`): host-only, a 2.5 s ramp to 260 cm/s2, 8 s in all, a 4 s decay to a 35 cm/s2 tail.
         It asserts the turn plus catch (push start to re-anchor) <= 12 %, idle with no push <= 0.32 %/s and on the anchor against the tail <= 0.82 %/s.
         Host result: 9.8 % (6.3 during the push, 3.5 for the catch), re-anchor 1.4 s after the decay, idle 0.30 %/s, tail 0.80 %/s.
+    - **Review fixes** (physics-netcode, 24 Dec 2026, reviewer-qa's should-fixes at 9915c6d):
+      - A shove while anchored (a bump or asteroid shake-off through `Launch`) knocks the anchor loose (`HandleLaunch`), and so does any speed over 2 x `HoldSpringMaxSpeedCmS` (60 cm/s; a 20 cm/s tool kick stays anchored).
+        The hold then brakes and bills it as a stop (about 4.5 % from 300 cm/s), not at the anchored 0.8 %/s cap (about 1.4 %).
+      - Leaving the float (a rail, inside, a correction) clears the jets' transient state: spool, push, firing mask, press clock, anchor, give-up (`OnMovementModeChanged`).
+        Before, a rail grab mid-thrust kept the spool, and the push-off played it out for up to 0.4 s (about 24 cm/s) with no key held.
+      - A tool-recoil kick is a one-shot: the move clears it once applied, so a server re-run of the move (ForcePositionUpdate) cannot add it twice.
+      - Self-reel cuts the jets at once (the spool too), as the comment always said.
+      - `ttm.EvaJetTest` checks both: `shove` (anchored, 300 cm/s across the line, the stop must bill at least 3 %) and `railgrab` (thrust, out of the float and back, no leftover speed).
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.

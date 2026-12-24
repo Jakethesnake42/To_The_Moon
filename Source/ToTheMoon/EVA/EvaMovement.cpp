@@ -473,6 +473,9 @@ bool FEvaMovementSim::HandleLaunch(UToTheMoonCharacterMovementComponent& Move)
 	Move.PendingLaunchVelocity = FVector::ZeroVector;
 	const bool bWasOnRail = GetMode(Move) == ETTMEvaMoveMode::Rail;
 	EnterFloat(Move, Launch, true, TEXT("thrown off"));
+	// F6e: a shove knocks STATION HOLD's anchor loose (already floating, EnterFloat changes no mode), so the hold brakes it
+	// off as a stop and bills it as one
+	Move.bEvaHoldAnchored = false;
 	if (bWasOnRail)
 	{
 		// Off a rail by a shove: the grip break (the server's ShoveCharacter, predicted on the owner by the shove id)

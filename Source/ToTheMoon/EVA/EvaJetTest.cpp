@@ -8,6 +8,10 @@
 //           the right way, the glide past after the release, and the hold anchors within EvaJetTestSettleSeconds
 //   cap     D for 4 s: the speed tops out at 300 cm/s (never above); the burn is about 2.5 %/s
 //   recoil  anchored: three tool kicks, the hold keeps you within 15 cm; hold off: a kick leaves you drifting at 20 cm/s
+//   shove   anchored, LaunchCharacter 300 cm/s across the line: the anchor is knocked loose and the hold bills the stop as a
+//           stop (at least EvaJetTestShoveMinCost %, like the 300 cm/s stop above), not at the anchored cap
+//   railgrab  hold off, D for 0.4 s, then out of the float and back (what a rail grab and push-off do to the mode): the
+//           spool is gone and, with no key held, the speed stays at the push-off's
 //   empty   EvaJets 5: sputter pulses, the tank runs dry, then W does nothing and Jump puffs
 //   cutout  refill, unclip: TetheredOnly at once, the hold drops, W does nothing
 // One "JETTEST PASS|FAIL ..." summary line; JETTEST lines for each step.
@@ -51,8 +55,11 @@ namespace EvaJetTestLocal
 	constexpr float EvaJetTestAnchorMaxCm = 15.0f;
 	constexpr float EvaJetTestCapSlackCmS = 0.5f;
 	constexpr float EvaJetTestOutCm = 300.0f;
+	constexpr float EvaJetTestShoveCmS = 300.0f;
+	// The anchored path bills at most 0.8 %/s (about 1.4 % for this stop); braking from 300 bills about 4.5 %
+	constexpr float EvaJetTestShoveMinCost = 3.0f;
 
-	enum class EEvaJetTestStep : uint8 { WaitWorld, Setup, Place, Dir, Cap, CapSettle, Recoil, Drift, Empty, Puff, CutOut, Done };
+	enum class EEvaJetTestStep : uint8 { WaitWorld, Setup, Place, Dir, Cap, CapSettle, Recoil, Drift, Shove, RailGrab, Empty, Puff, CutOut, Done };
 
 	struct FEvaJetTestDir
 	{
@@ -127,6 +134,8 @@ namespace EvaJetTestLocal
 		FVector ReleaseVel = FVector::ZeroVector;
 		float MaxSpeed = 0.0f;
 		float TankAt = 0.0f;
+		double ShoveAt = 0.0;
+		float SpoolAt = 0.0f;
 		int32 Kicks = 0;
 		float MaxAnchorOffset = 0.0f;
 		int32 MaskFlips = 0;
@@ -589,6 +598,65 @@ namespace EvaJetTestLocal
 				if (In > 1.5)
 				{
 					Check(FMath::Abs(Speed - T.ToolRecoilCmS) < 1.0f, FString::Printf(TEXT("recoil: hold off, drifting at %.1f cm/s after a kick"), Speed));
+					Reset(*Character, *Move);
+					Next(EEvaJetTestStep::Shove, Now);
+				}
+				break;
+
+			case EEvaJetTestStep::Shove:
+				// Hold on (after the teleport, so the anchor is here), anchored, then a shove across the line
+				if (In > 0.2 && Once(1))
+				{
+					Check(TTMEvaPhysicsBridge::ToggleStationHold(Character), TEXT("shove: STATION HOLD on"));
+				}
+				if (In > 1.0 && Move->IsEvaHoldAnchored() && Once(2))
+				{
+					const FVector Across = FRotationMatrix(FRotator(0.0f, BaseYaw, 0.0f)).GetUnitAxis(EAxis::Y);
+					TankAt = Move->GetEvaJetTankPercent();
+					Character->LaunchCharacter(Across * EvaJetTestShoveCmS, true, true);
+					ShoveAt = Now;
+				}
+				if ((Done & 2) != 0 && Now - ShoveAt > 0.5 && Move->IsEvaHoldAnchored())
+				{
+					const float Cost = TankAt - Move->GetEvaJetTankPercent();
+					Check(Cost >= EvaJetTestShoveMinCost, FString::Printf(TEXT("shove: anchored, %.0f cm/s: re-anchored after %.2f s for %.1f %% (>= %.1f: billed as a stop)"),
+						EvaJetTestShoveCmS, Now - ShoveAt, Cost, EvaJetTestShoveMinCost));
+					Results += FString::Printf(TEXT("shove %.2fs %.1f%% | "), Now - ShoveAt, Cost);
+					Check(TTMEvaPhysicsBridge::ToggleStationHold(Character), TEXT("shove: Space toggles the hold off"));
+					Reset(*Character, *Move);
+					Next(EEvaJetTestStep::RailGrab, Now);
+				}
+				else if (In > 10.0)
+				{
+					Check(false, FString::Printf(TEXT("shove: no re-anchor (%.0f cm/s, anchored %d)"), Speed, Move->IsEvaHoldAnchored() ? 1 : 0));
+					Finish();
+				}
+				break;
+
+			case EEvaJetTestStep::RailGrab:
+				if (In < EvaJetTestBurstSeconds)
+				{
+					Move->Velocity = FVector::ZeroVector;
+					Drive(*Character, 0.0f, 1.0f, 0.0f);
+					break;
+				}
+				if (Once(1))
+				{
+					// Mid-thrust: what a rail grab then a push-off do to the mode (no rail physics runs in between)
+					SpoolAt = Move->GetEvaJetSpool();
+					Drive(*Character, 0.0f, 0.0f, 0.0f);
+					Move->SetMovementMode(MOVE_Custom, static_cast<uint8>(ETTMEvaMoveMode::Rail));
+					Move->SetMovementMode(MOVE_Custom, static_cast<uint8>(ETTMEvaMoveMode::Float));
+					Move->Velocity = FVector::ZeroVector;
+					break;
+				}
+				Drive(*Character, 0.0f, 0.0f, 0.0f);
+				if (In > EvaJetTestBurstSeconds + 0.6)
+				{
+					Check(SpoolAt > 0.9f && Move->GetEvaJetSpool() <= 0.0f && Speed < 1.0f,
+						FString::Printf(TEXT("railgrab: spool %.2f before, %.2f after; %.1f cm/s 0.6 s after the push-off with no key"),
+							SpoolAt, Move->GetEvaJetSpool(), Speed));
+					Results += FString::Printf(TEXT("railgrab leftover %.1fcm/s | "), Speed);
 					Reset(*Character, *Move);
 					TTMEvaPhysicsBridge::SetJetTank(Character, 0.05f);
 					MaskFlips = 0;

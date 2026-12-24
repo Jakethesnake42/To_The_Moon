@@ -29,6 +29,10 @@ namespace TTMEvaJetsLocal
 	/** An input axis under this counts as released. */
 	constexpr float TTMEvaJetsInputDeadZone = 0.05f;
 
+	/** Anchored and moving faster than HoldSpringMaxSpeedCmS x this (a shove, an asteroid shake-off, a tether yank): the
+	 *  anchor is knocked loose, so the hold brakes (and bills) as a stop, not as holding still. A tool kick (20) stays. */
+	constexpr float TTMEvaJetsAnchorBreakShare = 2.0f;
+
 	/** The jet state from a move's values (owner and server). */
 	ETTMEvaJetState TTMEvaJetsStateFor(uint8 Flags, bool bFloating, float Tank, bool bInfinite)
 	{
@@ -106,6 +110,10 @@ void FEvaMovementSim::ApplyMoveKick(UToTheMoonCharacterMovementComponent& Move)
 	const FEvaPhysicsTuning& T = UEvaPhysicsSettings::GetTuning();
 	Move.Velocity = (Move.Velocity + Move.EvaMoveKickVelocity).GetClampedToMaxSize(T.FloatMaxSpeedCmS);
 	LogTransition(Move, TEXT("tool recoil"), *FString::Printf(TEXT("kick %d, %.0f cm/s"), Move.EvaMoveKickId, Move.EvaMoveKickVelocity.Size()));
+	// One shot: a server re-run of this move (ForcePositionUpdate, no new move data) must not add it again. The saved move
+	// and the move data already hold it (SetMoveFor runs before PerformMovement), and a replay's PrepMoveFor sets it back.
+	Move.EvaMoveKickId = 0;
+	Move.EvaMoveKickVelocity = FVector::ZeroVector;
 }
 
 void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVector& InOutVelocity, float DeltaSeconds, bool bReeling)
@@ -139,7 +147,9 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 		((Move.EvaJetMoveFlags & TTMEvaJetFlag::Up) != 0 ? 1.0f : 0.0f) - ((Move.EvaJetMoveFlags & TTMEvaJetFlag::Down) != 0 ? 1.0f : 0.0f));
 	if (bReeling)
 	{
+		// The reel owns the drift: the jets stop at once (no spool-down glide)
 		Input = FVector::ZeroVector;
+		Move.EvaJetSpool = FVector::ZeroVector;
 	}
 	if (Input.SizeSquared() > 1.0f)
 	{
@@ -247,6 +257,11 @@ void FEvaMovementSim::ApplyJets(UToTheMoonCharacterMovementComponent& Move, FVec
 	}
 	else
 	{
+		if (Move.bEvaHoldAnchored && InOutVelocity.SizeSquared() > FMath::Square(T.HoldSpringMaxSpeedCmS * TTMEvaJetsAnchorBreakShare))
+		{
+			Move.bEvaHoldAnchored = false;
+			LogTransition(Move, TEXT("station hold knocked loose"), *FString::Printf(TEXT("%.0f cm/s: braking"), InOutVelocity.Size()));
+		}
 		FVector Desired = FVector::ZeroVector;
 		if (Move.bEvaHoldAnchored)
 		{
