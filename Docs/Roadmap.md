@@ -32,8 +32,9 @@ Milestones and what's next. The main session keeps this current with Jake.
    - **F7a damage changes flying (spec 18 Dec 2026):** a broken pod pulls the ship and leans the cabin, a holed engine
      bay caps the speed and coughs, junk blinds the pilot's side of the glass (a fifth hull camera, 5 NOSE). Stages
      F7a-1 to F7a-3 in `Docs/ShipFlightDamage_Plan.md`, "F7a spec: damage changes flying".
-4E. **Earth launch and the glass dome terminal (Jake, 18 Dec 2026)** — **Earth launch E1-E6 done (PR 55, PR 57, 20 Dec
-   2026); the dome terminal T1-T4 is next.** PR 57 also carried Jake's cockpit fixes (a bigger Hull-O-Vision with a clear
+4E. **Earth launch and the glass dome terminal (Jake, 18 Dec 2026)** — **Done: Earth launch E1-E6 (PR 55, PR 57, 20 Dec
+   2026) and the dome terminal T1-T4 (PR 59, 22 Dec 2026, with Jake's playtest fixes: gentler fuel burn off the Cruise
+   leg, the depot tug tows a dry ship in for 400).** PR 57 also carried Jake's cockpit fixes (a bigger Hull-O-Vision with a clear
    picture, the glare shield trimmed flush). **Moved up (Jake,
    20 Dec 2026): it starts right after mixed runs stage 14d (oversize luggage) merges, ahead of vitals and death and the
    rest of milestone 5.** The cabin refit it waited on is merged (PR 46).
@@ -48,8 +49,7 @@ Milestones and what's next. The main session keeps this current with Jake.
    MotionIllusion V4 (climb-out); E5 builds V1's Origin Earth layer if it isn't in yet.
 4J. **EVA suit thrusters, the Gibby Jets (Jake, 20 Dec 2026)** — spec written (`Docs/EVA_Plan.md`, F6e): omnidirectional
    thrust for floating spacewalkers (Left Shift up, Left Ctrl down, Space toggles a station hold for repair work), a
-   40 s tank refilled free at the suit locker or a hold valve. Stages F6e-1 to F6e-3. Queued after 4E's dome terminal
-   and alongside 4N, ahead of milestone 5 [Claude, 20 Dec 2026]; it goes first if 4N is still waiting on Jake's review.
+   40 s tank refilled free at the suit locker or a hold valve. Stages F6e-1 to F6e-3. **In progress (22 Dec 2026), F6e-1 first;** 4N still waits on Jake's review [Claude].
 4N. **Freer flying: navigation that matters (Jake, 20 Dec 2026)** — spec written, waiting for Jake's review; **not to
    be started until he approves the plan.** Queued right after 4E (the Earth launch and the dome terminal) [Claude,
    20 Dec 2026; Jake to confirm it goes before milestone 5 resumes, open question 1]. Jake kept the flight model (the

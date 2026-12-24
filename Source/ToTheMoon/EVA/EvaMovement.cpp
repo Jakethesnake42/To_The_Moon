@@ -428,7 +428,9 @@ void FEvaMovementSim::UpdateState(UToTheMoonCharacterMovementComponent& Move, fl
 	// and rails are theirs to catch
 	const bool bTowed = Move.IsEvaTowed() || Move.GetLifeRingHold() != nullptr;
 	const float PuffScale = bTowed ? T.TowedPuffScale : 1.0f;
-	if (bJumpPress && PuffScale > 0.0f)
+	// F6e: a tool-recoil kick this move carries; and while the Gibby Jets are live Space is the station hold, never a puff
+	ApplyMoveKick(Move);
+	if (bJumpPress && PuffScale > 0.0f && !AreJetsLiveForMove(Move))
 	{
 		// The owner decides (a full puff in the budget) and its move says so (TTMEvaMoveFlag::Puff). The server simulating
 		// a remote client puffs only where the owner did, allowing a little clock drift in the budget, never more puffs.
@@ -471,6 +473,9 @@ bool FEvaMovementSim::HandleLaunch(UToTheMoonCharacterMovementComponent& Move)
 	Move.PendingLaunchVelocity = FVector::ZeroVector;
 	const bool bWasOnRail = GetMode(Move) == ETTMEvaMoveMode::Rail;
 	EnterFloat(Move, Launch, true, TEXT("thrown off"));
+	// F6e: a shove knocks STATION HOLD's anchor loose (already floating, EnterFloat changes no mode), so the hold brakes it
+	// off as a stop and bills it as one
+	Move.bEvaHoldAnchored = false;
 	if (bWasOnRail)
 	{
 		// Off a rail by a shove: the grip break (the server's ShoveCharacter, predicted on the owner by the shove id)
@@ -779,6 +784,8 @@ void FEvaMovementSim::PhysFloat(UToTheMoonCharacterMovementComponent& Move, floa
 	{
 		ApplyDoorFunnel(&Move, Centre, Velocity, DeltaSeconds);
 	}
+	// F6e: the Gibby Jets (thrust, the station hold, the tank); the speed cap below still holds them
+	ApplyJets(Move, Velocity, DeltaSeconds, bHasPath && (Move.EvaMoveFlags & TTMEvaMoveFlag::Reel) != 0);
 	if (T.FloatDampingPerSecond > 0.0f)
 	{
 		Velocity *= FMath::Max(0.0f, 1.0f - T.FloatDampingPerSecond * DeltaSeconds);
@@ -837,9 +844,10 @@ void FEvaMovementSim::ApplyTetherLimit(UToTheMoonCharacterMovementComponent& Mov
 	}
 }
 
-void FEvaMovementSim::SerializeMoveData(FArchive& Ar, uint8& Flags, int16& FeltX, int16& FeltY, uint16& LimitCm, uint8& RailIndex)
+void FEvaMovementSim::SerializeMoveData(FArchive& Ar, uint8& Flags, int16& FeltX, int16& FeltY, uint16& LimitCm, uint8& RailIndex,
+	uint8& JetFlags, uint8& KickId)
 {
-	uint8 AnyBit = (Flags != 0 || FeltX != 0 || FeltY != 0 || RailIndex != 255) ? 1 : 0;
+	uint8 AnyBit = (Flags != 0 || FeltX != 0 || FeltY != 0 || RailIndex != 255 || JetFlags != 0 || KickId != 0) ? 1 : 0;
 	Ar.SerializeBits(&AnyBit, 1);
 	if ((AnyBit & 1) == 0)
 	{
@@ -848,6 +856,8 @@ void FEvaMovementSim::SerializeMoveData(FArchive& Ar, uint8& Flags, int16& FeltX
 		FeltY = 0;
 		LimitCm = 0;
 		RailIndex = 255;
+		JetFlags = 0;
+		KickId = 0;
 		return;
 	}
 	uint8 FlagBits = Flags & TTMEvaMoveFlag::WireMask;
@@ -885,6 +895,21 @@ void FEvaMovementSim::SerializeMoveData(FArchive& Ar, uint8& Flags, int16& FeltX
 	else
 	{
 		RailIndex = 255;
+	}
+
+	// F6e: the jet inputs (3 bits) and the kick (1 bit, + 8 when set)
+	uint8 JetBits = JetFlags & TTMEvaJetFlag::WireMask;
+	Ar.SerializeBits(&JetBits, TTMEvaJetFlag::WireBits);
+	JetFlags = JetBits & TTMEvaJetFlag::WireMask;
+	uint8 KickBit = KickId != 0 ? 1 : 0;
+	Ar.SerializeBits(&KickBit, 1);
+	if ((KickBit & 1) != 0)
+	{
+		Ar << KickId;
+	}
+	else
+	{
+		KickId = 0;
 	}
 }
 
@@ -1245,9 +1270,13 @@ void UToTheMoonCharacterMovementComponent::ServerTrackSuit()
 		ReplicatedEvaFlags = FlagsForProxies;
 	}
 	const bool bSuited = TTMEvaAccess::IsSuited(CharacterOwner);
+	bool bSuitJustOn = false;
 	if (bSuited != bServerSuitSeen)
 	{
 		bServerSuitSeen = bSuited;
+		bSuitJustOn = bSuited;
 		ServerSuitChangeTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	}
+	// F6e: a suit out of the locker has a full tank; the kick timeout; the jets summary for other players
+	ServerUpdateEvaJets(bSuitJustOn);
 }

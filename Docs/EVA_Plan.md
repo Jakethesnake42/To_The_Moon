@@ -1039,7 +1039,8 @@ full build):**
 
 ## F6e: Suit thrusters, the Gibby Jets (Jake, 20 Dec 2026)
 
-**Status (20 Dec 2026): spec only, nothing built.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
+**Status (24 Dec 2026): F6e-1 built, needs playtest (reviewed by reading at 9915c6d; checklist at the end of this doc);
+F6e-2 and F6e-3 not started.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
 dome terminal (T1-T4); the main session slots it in `Docs/Roadmap.md`. Every number is a PLACEHOLDER for playtest.
 Design calls are marked **[Claude, 20 Dec 2026]**; change any.
 
@@ -1111,7 +1112,8 @@ Shift/Ctrl]. (wrist strip `HOLD`, a two-note "ding-ding").
   puts every suit back full.
 - Full thrust burns `JetBurnPerSecond` 2.5 % a second (40 s of thrust in a tank; about 4,800 cm/s of speed change in
   all). The station hold costs `HoldIdlePerSecond` 0.3 % a second while holding still, plus the thrust rate for the
-  braking it does. Coasting is free. A typical job trip (out, one or two jobs, back) should use about half a tank with
+  braking it does. Coasting is free. (Billing since 24 Dec 2026: braking bills its useful braking, never above the
+  full-thrust rate; on the anchor against a steady push it bills at most 0.8 %/s. See the F6e-1 tank-cost follow-up.) A typical job trip (out, one or two jobs, back) should use about half a tank with
   the hold on (playtest target).
 - **Low (25 %):** the gauge turns amber and the backpack beeps every 2 s. **Under 10 %:** the jets sputter (thrust
   comes in 0.3 s on / 0.2 s off pulses from when you press; deterministic). **Empty:** a dry "click-click"; you are in
@@ -1206,7 +1208,7 @@ next time it is put on).
 | Jets cut-out on unclip, emergency puffs | Both, from the replicated Clipped flag already in the move | Nothing new |
 | Refill at the locker and the valve | Server (Use hold) | Tank serial and level as above |
 | Nozzle VFX and sounds for other players | Every machine | A 6-bit "firing" mask on the movement component, sent for simulated proxies |
-| Wrist strip, pilot line | Every machine from the above | Jets percent to everyone in 5 % steps (for the pilot line) |
+| Wrist strip, pilot line | Every machine from the above | The owner shows its predicted tank and the server its authoritative one, both in whole percent (they can differ by about 1 %, a round trip of burn; a correction brings the server's). Other players' machines get it in 5 % steps (for the pilot line) |
 
 The server keeps today's checks: it accepts a client position only if its own simulation agrees within the budget, and
 a client claiming thrust with an empty server tank is corrected.
@@ -1231,6 +1233,102 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
   firing mask, all numbers in `FEvaPhysicsTuning`. gameplay-coder: the input actions (`IA_EvaUp`, `IA_EvaDown`,
   `IA_EvaHold`, with the same runtime fallback mapping as Brace and Reel), the wrist strip, the debug commands.
   Test with `EvaJets` (no refill yet; MissionStart refills).
+  - **F6e-1 gameplay side, as built (gameplay-coder, 22 Dec 2026).** Coded against a bridge, ahead of the movement API.
+    - **Input** (`AToTheMoonCharacter`): new slots `EvaUpAction` (IA_EvaUp, Left Shift), `EvaDownAction` (IA_EvaDown,
+      Left Ctrl) and `EvaHoldAction` (IA_EvaHold, Space).
+      - Empty slots get runtime actions in the same `IMC_EvaFallback` context as Brace and Reel (priority 1).
+      - The three never consume their key, so Space still reaches Jump and Ctrl still reaches Brace.
+      - W/S/A/D also reach the jets: the Move action's Completed event zeroes them.
+      - While the jets are live, Jump does not puff; Space toggles STATION HOLD instead.
+      - The owner's inputs: `GetJetMoveInput()` and `GetJetVerticalInput()` on the character, and pushed through the bridge.
+    - **Bridge** (`EVA/EvaPhysicsBridge.h`, F6e block):
+      - `FEvaJetReadout` and `GetJets` are what everything shows.
+      - Local: `SetJetMoveInput`, `SetJetVerticalInput` and `ToggleStationHold`.
+      - Server: `SetJetTank`, `SetJetsInfinite` and `SetStationHold`.
+      - `DescribeJets` gives the debug text.
+      - The bodies are in `EVA/EvaPhysicsBridgeJets.cpp`, safe stubs (no jets, puffs as today). physics-netcode owns that file and fills it in.
+    - **Wrist strip:** `JETS 72%`, plus `  |  HOLD`, replaces `PUFFS`.
+      - `JETS 22% LOW` under the low level; red blinking under the sputter level.
+      - `JETS EMPTY  |  PUFFS 4/6`; `JETS: TETHERED USE ONLY  |  PUFFS 4/6` unclipped.
+      - The strip has one warning colour (red), so the spec's amber at 25 % is the word LOW for now.
+    - **Debug:** `EvaJets <0-100>`, `EvaJetsInfinite [on|off]`, `EvaHold [on|off]` (server, your pawn).
+      - The EvaStatus and HUD debug lines add `jets 72% | hold on (anchor 4 cm) | thrust F+U (120 cm/s2) | spool 0.6`.
+      - `ttm.Eva.JetDebug 1` draws the anchor (green) and the thrust vector (orange) from the readout.
+    - **Jobs** (after physics 752f629):
+      - The pry's leverage is `HasToolLeverage`: braced, on a rail, or STATION HOLD. The hint reads "Brace (Ctrl), hold a rail or STATION HOLD (Space) for leverage."
+      - Each mallet hit, and each pry pull that bites (the start of a pull with leverage), calls `ApplyToolRecoil`, away from the job point. Server only.
+      - MissionStart needs no tank call: the airlock's MissionStart puts every suit back in its locker, and putting a suit on fills the tank.
+    - **Physics** (physics-netcode, 752f629 and the follow-up; `EVA/EvaJets.cpp`, numbers in `FEvaPhysicsTuning` "Jets"):
+      - Inside the predicted EVA_Float move. W/S/A/D come from the move's own input acceleration (as on a rail), so
+        `SetJetMoveInput` stores nothing. Up, Down and Hold ride in the move as 3 bits; a tool-recoil kick adds an 8-bit id.
+      - Spool: up 0.2 s, down 0.4 s. Reducing or reversing the push goes at the spool-down rate.
+      - Sputter under 10 %: 0.3 s on / 0.2 s off from the press. An off pulse is a cough: the thrust stops at once, with no spool-down.
+      - STATION HOLD: it waits for the spool to die, then brakes at up to 180 cm/s2 (fighting the felt push too). Under 3 cm/s
+        it anchors. The spring is 2.5/s, at most 30 cm/s. Pushed more than 30 cm off, the anchor slides along with you.
+        Idle cost: 0.3 %/s.
+      - The tank burns in step with the push (full thrust 2.5 %/s; braking counts too). It is saved per move for replays.
+        The server's tank wins: a set (suit on, `EvaJets`, the F6e-2 refills) goes to the owner as a serial plus level.
+        The debug `EvaHold` request rides along with it to the owner.
+      - Cut-out (unclipped, empty, the arrival reel-in, towed or on the ring): the spool and anchor reset at once, and the hold switches off.
+        Self-reel suspends thrust and the hold (no gas).
+      - Recoil: `ApplyToolRecoil` sends an additive 20 cm/s kick to the owner, like the F5d shove. The owner's next move adds it,
+        and the server adds the same kick on that move. After 1 s without it, the server adds it itself (a correction).
+      - Other players get the firing mask plus a hold bit, the tank in 5 % steps, and the jet state.
+      - Headless test: `Tools/Tests/eva/jets_headless.sh` (`ttm.EvaJetTest`, host pawn, no prediction).
+        - PASS at 30/60/120 Hz.
+        - The six directions each point the right way (cos 1.000). A 0.4 s burst reaches 34-36 cm/s; the glide past is 26-31 cm; the hold anchors 0.7 s after the release.
+        - The cap is 300.0 cm/s; the burn is 2.45 %/s.
+        - The hold stops you from 300 cm/s in 2.05 s, using 6.7 % of the tank.
+        - Three kicks with the hold on keep you within 1.4 cm of the anchor. With the hold off, a kick leaves you drifting at 20 cm/s.
+        - A 5 % tank lasts 4.7 s with 20 firing flips, then Jump puffs and W does nothing.
+        - Unclipping cuts out at once.
+    - **2P follow-up** (physics-netcode, after the editor round on a18c0d8):
+      - **The re-anchor correction burst** (15 small corrections at 100 ms / 2 % as the hold caught after a hard turn).
+        A correction put back the position and velocity but not the jets' own state (tank, spool, hold anchor, the anchored flag).
+        The replay then ran on from the owner's own predicted anchor and spool, so the next moves missed again and the corrections chained.
+        Fix: on a correction of a floating spacewalker, the server sends its jets' state with it (`FToTheMoonMoveResponseDataContainer`).
+        The replay starts from that state and rewrites the saved moves' start values as it goes.
+      - **The hold gives up gracefully** (coordinator's call, 22 Dec 2026). The trigger is a felt push stronger than its 180 cm/s2 brake, held for `HoldGiveUpSeconds` 0.5 s.
+        After that the hold fights at `HoldGiveUpBrakeCmS2` 25 (about 0.5 %/s), and its anchor follows you.
+        It catches again once the push is under `HoldCatchShare` 0.9 x 180: it brakes normally, then anchors.
+        Headless 300 cm/s2 for 6 s: 4.8 % during the push and 6.8 % to brake from the 300 cm/s cap, 11.6 % in all (it was about 50 %).
+        Most of the remainder is the cost of stopping from the cap, which no setting avoids.
+        It gives up on the felt push, not on brake saturation, so braking from your own 300 cm/s thrust still runs at full strength.
+      - The tank figure: see the server and client split table (whole percent on the owner and the server, 5 % steps elsewhere).
+      - Headless lag test: `Tools/Tests/eva/jets_lag_headless.sh` runs a listen server plus a client with `-PktLag` / `-PktLoss` on the command line, and `ttm.EvaJetTest turn` on the client.
+        A scripted felt push (`ttm.Eva.TestFeltCmS2`, `TestFeltStartS`, `TestFeltSeconds`, by server time, set on both processes) stands in for the hard turn.
+        It counts the client's corrections during and after the push.
+        Result on 22 Dec 2026, at a measured ping of 15, 128 and 225 ms (2 % loss on the lagged runs), with a 500 cm/s2 kick 0.8 s after the push as a lane-wall bump: PASS, 0 corrections during and after, tank 9.4 %.
+        The same run with the state-on-correction fix turned off also gave 0 corrections, so headless does not reproduce the 2P burst. The fix is reasoned from the code, not proven by this test.
+        The client now logs `[EVA] <name>: correction with the server's jets (tank, anchor, gap)` at Log level for each jets correction, so the next 2P run shows whether any remain.
+        2P re-test (editor-operator, bb1af3c): hard turn 0 corrections at 100/2 twice and 200/2 once (15 before). The burst fix is proven.
+    - **Tank-cost follow-up** (physics-netcode, 24 Dec 2026, after the 2P re-test). A 2P hard turn (NavInput 0.5 1 1 0 for 6 s) still cost 20-22 % to re-anchor.
+      On one 100/2 trace: about 5 % fighting at the full brake before it gave up, about 4 % for the slide, about 11 % for the catch, then about 7 % holding against the manual Cruise's leftover push.
+      - Why the catch burned 3.6 %/s, above the 2.5 %/s full-thrust rate: the hold was billed by its push share of the jets' thrust, and its brake (180) is 1.5 x the thrust (120), so a full brake billed 3.75 %/s. Hold and thrust were not both billed (the spool is zero while the hold works).
+      - It caught at a felt push of 158 (0.9 share), so the full brake netted only about 20-85 cm/s2 of slowing while it billed for 180.
+      - Coordinator's calls, now in the code:
+        - Catch once the push is under `HoldCatchShare` 0.5 x 180 (was 0.9), held for `HoldCatchSeconds` 0.2 s, so a one-move felt dropout or a bump does not end the give-up early.
+        - Give up after `HoldGiveUpSeconds` 0.3 s over the brake (was 0.5). Not at once: a 0.25 s lane-wall bump should not trip it.
+        - Bill the brake by its useful braking: braking or catching bills the slowing along your motion less the felt push driving you, never above the full-thrust rate (thrust plus hold together capped at 2.5 %/s).
+        - On the anchor: idle 0.3 plus the push share, capped at `HoldAnchoredMaxPercentPerSecond` 0.8 %/s. Holding still does no useful braking, so this cap also covers the push ramping up before the give-up.
+        - The given-up fight bills at its push; I lowered `HoldGiveUpBrakeCmS2` to 15 (about 0.3 %/s, was 25) to leave margin under 12 %.
+      - The idle 0.4 %/s with zero push in 2P: headless measures exactly 0.30 %/s with no push. The 2P figure is most likely the whole-percent display over a short window, or a small leftover felt push (a 5 cm/s2 felt step bills about 0.1 %/s).
+      - The test: `ttm.EvaJetTest turn` now uses a shaped push like the 2P trace (`TestFeltRampS`, `TestFeltDecayS`, `TestFeltTailCmS2`, `TestFeltTailSeconds`): host-only, a 2.5 s ramp to 260 cm/s2, 8 s in all, a 4 s decay to a 35 cm/s2 tail.
+        It asserts the turn plus catch (push start to re-anchor) <= 12 %, idle with no push <= 0.32 %/s and on the anchor against the tail <= 0.82 %/s.
+        Host result: 9.8 % (6.3 during the push, 3.5 for the catch), re-anchor 1.4 s after the decay, idle 0.30 %/s, tail 0.80 %/s.
+    - **Review fixes** (physics-netcode, 24 Dec 2026, reviewer-qa's should-fixes at 9915c6d):
+      - A shove while anchored (a bump or asteroid shake-off through `Launch`) knocks the anchor loose (`HandleLaunch`), and so does any speed over 2 x `HoldSpringMaxSpeedCmS` (60 cm/s; a 20 cm/s tool kick stays anchored).
+        The hold then brakes and bills it as a stop (about 4.5 % from 300 cm/s), not at the anchored 0.8 %/s cap (about 1.4 %).
+      - Leaving the float (a rail, inside, a correction) clears the jets' transient state: spool, push, firing mask, press clock, anchor, give-up (`OnMovementModeChanged`).
+        Before, a rail grab mid-thrust kept the spool, and the push-off played it out for up to 0.4 s (about 24 cm/s) with no key held.
+      - A tool-recoil kick is a one-shot: the move clears it once applied, so a server re-run of the move (ForcePositionUpdate) cannot add it twice.
+      - Self-reel cuts the jets at once (the spool too), as the comment always said.
+      - `ttm.EvaJetTest` checks both: `shove` (anchored, 300 cm/s across the line, the stop must bill at least 3 %) and `railgrab` (thrust, out of the float and back, no leftover speed).
+    - **Known issue carried into F6e-2** (producer call, 24 Dec 2026): at 100/2 the first mallet hit on STATION HOLD gives one correction
+      (2.3 cm on 46d5633, 7.8 cm on 9915c6d); hits 2-5 give 0. The kick timing is right; the client drifts about 5 cm before the kick,
+      so something client-only (likely the held mallet's collision at the first swing) pushes it. It is one correction, inside the
+      allowance, so F6e-1 ships. F6e-2's editor round logs the client position per frame from E-down (mallet, hold off, empty hand)
+      and hands it to physics-netcode.
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.
@@ -1292,7 +1390,39 @@ meaningful). A softer option is weak jets (25 %) for 5 s after unclipping, enoug
 | `ToolRecoilCmS` | 20 cm/s | Kick per mallet hit or pry pull (soaked by the hold) |
 | `JetBurnPerSecond` | 2.5 % | Full-thrust burn (40 s a tank) |
 | `HoldIdlePerSecond` | 0.3 % | Holding still; braking costs the thrust rate on top |
+| `HoldAnchoredMaxPercentPerSecond` | 0.8 % | On the anchor against a steady felt push: idle plus push share, at most this |
+| `HoldGiveUpSeconds` / `HoldGiveUpBrakeCmS2` | 0.3 s / 15 cm/s² | Overpowered this long: give up, fight at this, the anchor follows |
+| `HoldCatchShare` / `HoldCatchSeconds` | 0.5 / 0.2 s | Catch again once the push is under 0.5 x 180 for 0.2 s |
 | `JetLowPercent` / `JetSputterPercent` | 25 % / 10 % | Amber and beeps / sputter (0.3 s on, 0.2 s off) |
 | `LockerRefillSeconds` (`FEvaAirlockTuning`) | 4 s | Suit locker, full |
 | `ValveRefillSeconds` (`FEvaAirlockTuning`) | 6 s | JET TOP-UP valve, empty to full |
 | Emergency puffs | 80 cm/s, 6 per 10 s (unchanged) | Unclipped or empty tank |
+
+### F6e-1 playtest checklist (reviewer-qa, 24 Dec 2026)
+
+Use real keys, not only the debug commands. `EvaJets <0-100>` sets the tank.
+
+**Solo**
+- [ ] W / S / A / D, Left Shift, Left Ctrl and diagonals; Space toggles HOLD and never puffs while the jets are live.
+- [ ] Hammer a dent and pry a pod on HOLD with no rail; repeat with HOLD off (each hit drifts you away, no pry).
+- [ ] `EvaJets 12`: LOW, then sputter and a blinking strip, then EMPTY; Space puffs; self-reel home.
+- [ ] Grab a rail while thrusting, wait, push off: note any leftover shove. Push off with Ctrl held: note the downward thrust.
+
+**2 players**
+- [ ] The client does all of the above; the host sees smooth movement and the same glide-past.
+- [ ] The host flies a gentle turn and a hard turn while the client holds: the hold holds, then gives up and catches; note the tank cost.
+- [ ] Two spacewalkers hammering and prying together, both on HOLD.
+- [ ] One tows the other home with the jets; while towed, Space still puffs.
+- [ ] Suit off, suit on again: full tank. MissionStart with someone outside: suits back, full next time.
+- [ ] A late joiner sees a spacewalker floating and holding normally.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Thrust, hold, hard turn, rock hit on HOLD, mallet hits with HOLD off: no rubber-banding.
+- [ ] Let the tank run out mid-burn: one small correction at most, both screens agree.
+
+**Try to break it**
+- [ ] Unclip mid-burn; unclip with HOLD on; clip back on.
+- [ ] Jet into the end of the tether and through the hatch or rear door and back in while thrusting.
+- [ ] Hold Shift or Ctrl while opening the menu or alt-tabbing: no stuck thrust.
+- [ ] Freeze the client window for a second right after a mallet hit: note a double kick.
+- [ ] Disconnect mid-thrust: the suit returns to the locker and the next wearer has a full tank.

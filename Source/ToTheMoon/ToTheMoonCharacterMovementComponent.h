@@ -7,6 +7,7 @@
 #include "GameFramework/CharacterMovementReplication.h"
 #include "Physics/PassengerPhysicsTypes.h"
 #include "Flight/ShipDockingTypes.h"
+#include "EVA/EvaPhysicsTypes.h"
 #include "ToTheMoonCharacterMovementComponent.generated.h"
 
 class UGrabberComponent;
@@ -42,6 +43,18 @@ public:
 	uint8 EvaRailIndex = 255;
 	float EvaPuffTokens = -1.f;
 	float EvaRegrabLeft = 0.f;
+	/** F6e Gibby Jets: the move's jet inputs (TTMEvaJetFlag), the tool-recoil kick it applied (id, local velocity), and
+	 *  the jets' state at the start of the move (tank, spool, hold anchor, press clock) for replays. */
+	uint8 EvaJetFlags = 0;
+	uint8 EvaKickId = 0;
+	FVector EvaKickVelocity = FVector::ZeroVector;
+	float EvaJetTank = 100.f;
+	FVector EvaJetSpool = FVector::ZeroVector;
+	FVector EvaHoldAnchor = FVector::ZeroVector;
+	bool bEvaHoldAnchored = false;
+	float EvaJetPressSeconds = 0.f;
+	float EvaHoldOverpoweredSeconds = 0.f;
+	bool bEvaHoldGaveUp = false;
 	/** Stage 11 people pull: TTMPeopleMoveFlag (Physics/PeoplePullTypes.h) the move was simulated with. */
 	uint8 PeopleFlags = 0;
 
@@ -85,6 +98,10 @@ struct FToTheMoonCharacterNetworkMoveData : public FCharacterNetworkMoveData
 	int16 EvaFeltY = 0;
 	uint16 EvaLimitCm = 0;
 	uint8 EvaRailIndex = 255;
+	/** F6e: the jet inputs (TTMEvaJetFlag, 3 bits) and the kick the move applied (1 bit, + 8 when set), inside the EVA
+	 *  block (nothing extra when the EVA block is off). */
+	uint8 EvaJetFlags = 0;
+	uint8 EvaKickId = 0;
 	/** Stage 11 people pull: TTMPeopleMoveFlag (3 bits). The server validates them (ServerResolveClientPeople). */
 	uint8 PeopleFlags = 0;
 
@@ -97,6 +114,27 @@ struct FToTheMoonCharacterNetworkMoveDataContainer : public FCharacterNetworkMov
 	FToTheMoonCharacterNetworkMoveDataContainer();
 
 	FToTheMoonCharacterNetworkMoveData CarryMoveData[3];
+};
+
+/** Server -> client move response plus, on a correction of a floating spacewalker, the F6e jets' state at the corrected
+ *  move (tank, spool, hold anchor and give-up clock), so the replay starts from the server's jets as well as its position.
+ *  Without it a correction fixed the position but left the owner's anchor where it had predicted it, and the next moves
+ *  were corrected again (a burst). 1 bit on acks and other corrections. */
+struct FToTheMoonMoveResponseDataContainer : public FCharacterMoveResponseDataContainer
+{
+	typedef FCharacterMoveResponseDataContainer Super;
+
+	bool bHasEvaJets = false;
+	float EvaJetTank = 100.f;
+	FVector EvaJetSpool = FVector::ZeroVector;
+	FVector EvaHoldAnchor = FVector::ZeroVector;
+	bool bEvaHoldAnchored = false;
+	bool bEvaHoldGaveUp = false;
+	float EvaJetPressSeconds = 0.f;
+	float EvaHoldOverpoweredSeconds = 0.f;
+
+	virtual void ServerFillResponseData(const UCharacterMovementComponent& CharacterMovement, const FClientAdjustment& PendingAdjustment) override;
+	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap) override;
 };
 
 /** A server shove sent to the owning client (UToTheMoonCharacterMovementComponent::ShoveCharacter). */
@@ -325,6 +363,65 @@ public:
 	void EnterEvaFloat();
 	void ExitEva();
 
+	// ---- F6e Gibby Jets (Docs/EVA_Plan.md "F6e: Suit thrusters"; the simulation is in EVA/EvaJets.cpp; gameplay calls it
+	//      through TTMEvaPhysicsBridge's F6e block, EVA/EvaPhysicsBridgeJets.cpp). Suited, floating and clipped on: W/S
+	//      along the view (pitch included) and A/D strafe come from the move's own input acceleration (IA_Move, exactly as
+	//      on a rail), Shift/Ctrl along the ship's up, Space toggles the station hold. Unclipped or an empty tank: the jets
+	//      cut out and Space is the emergency puff, as before. Predicted by the owner like the rest of the float move (the
+	//      jet flags ride in every move); the server's tank wins. ----
+
+	/** Local input (the owner's machine): +1 Left Shift (up), -1 Left Ctrl (down), 0 neither. */
+	void SetEvaJetVerticalInput(float Up);
+
+	/** Local input, Space: with the jets live it toggles the station hold and returns true; otherwise false, nothing
+	 *  changes (Jump as usual). */
+	bool TryToggleEvaStationHold();
+
+	/** Local: the station hold on or off. Only sticks while the jets are live. */
+	void SetEvaStationHold(bool bOn);
+
+	/** Server (debug EvaHold): asks the owner's machine to switch the hold on or off (its input, so it is predicted). */
+	bool ServerSetEvaStationHold(bool bOn);
+
+	/** Any side: the jets' state now. Simulated proxies read the replicated summary. */
+	ETTMEvaJetState GetEvaJetState() const;
+
+	/** Any side: Live, Low or Sputter (Space is the hold, not a puff). */
+	bool AreEvaJetsLive() const;
+
+	/** The tank (0..100 %): predicted on the owner, the server's on the server, 5 % steps on other machines. */
+	float GetEvaJetTankPercent() const;
+
+	/** Any side: the station hold is switched on and the jets are live. Counts as leverage for tool work
+	 *  (HasEvaToolLeverage), never as a rail brace against grip breaks. */
+	bool IsEvaStationHoldOn() const;
+
+	/** Owner and server: the hold has stopped you and pins you to its anchor. */
+	bool IsEvaHoldAnchored() const { return bEvaHoldAnchored; }
+	FVector GetEvaHoldAnchor() const { return EvaHoldAnchor; }
+
+	/** Any side: the nozzles firing now (TTMEvaJetNozzle bits, the body's frame). Replicated to other players. */
+	uint8 GetEvaJetFiringMask() const;
+
+	/** Owner and server: the jets' push now (world cm/s^2, thrust and hold braking) and the thrust spool 0..1. */
+	FVector GetEvaJetPushNow() const { return EvaJetPushNow; }
+	float GetEvaJetSpool() const;
+
+	/** Any side: leverage for the pry and the mallet: braced, on a rail, or the station hold. */
+	bool HasEvaToolLeverage() const;
+
+	/** Server: set the tank (debug EvaJets, the suit going on, the F6e-2 refills). The owner's prediction jumps with it. */
+	void ServerSetEvaJetTank(float Percent, const TCHAR* Why);
+
+	/** Server (debug EvaJetsInfinite): the tank never goes down. */
+	void ServerSetEvaJetsInfinite(bool bInfinite);
+	bool IsEvaJetsInfinite() const { return EvaJetTankNet.bInfinite; }
+
+	/** Server: tool recoil (each mallet hit, each pry pull): a floating spacewalker gets ToolRecoilCmS along AwayDirection
+	 *  (normalised here), added to their speed on their own next move (predicted, like a shove, but added). The station
+	 *  hold soaks it. On a rail or inside: nothing. True if a kick was sent or applied. */
+	bool ServerApplyEvaToolRecoil(const FVector& AwayDirection, const TCHAR* Why);
+
 	// ---- F6c tow (EVA/EvaTow.cpp, Docs/EVA_Plan.md "Rescue without the life ring"): a spacewalker outside grabs an adrift
 	//      crewmate (floating, unclipped) and brings them back. The towed person floats on a short hand-hold (a damped
 	//      leash, TowLeashCm) behind the rescuer, simulated in their own predicted EVA_Float move against this machine's
@@ -399,6 +496,31 @@ public:
 	float EvaRegrabLeft = 0.f;
 	/** This move puffed (reset at the start of each EVA update; the saved move records it as TTMEvaMoveFlag::Puff). */
 	bool bEvaMovePuffed = false;
+
+	// Read and written by the saved move and the network move data (F6e jets): the move's jet inputs (TTMEvaJetFlag) and
+	// the kick it applies (0 = none) with its velocity; the jets' state (tank, spool, anchor, press clock) is the state
+	// at the start of the move in the saved move.
+	uint8 EvaJetMoveFlags = 0;
+	uint8 EvaMoveKickId = 0;
+	FVector EvaMoveKickVelocity = FVector::ZeroVector;
+	float EvaJetTank = 100.f;
+	/** The jets' spooled thrust (world, cm/s^2; the hold's braking is on top). */
+	FVector EvaJetSpool = FVector::ZeroVector;
+	FVector EvaHoldAnchor = FVector::ZeroVector;
+	bool bEvaHoldAnchored = false;
+	/** How long thrust has been held (s; the sputter pulses count from the press). */
+	float EvaJetPressSeconds = 0.f;
+	/** STATION HOLD's give-up clock (s): how long the felt push has beaten its brake, or once given up, how long it has
+	 *  been eased under the catch share. And whether it has given up (it fights at HoldGiveUpBrakeCmS2 and its anchor
+	 *  follows you until the push eases). */
+	float EvaHoldOverpoweredSeconds = 0.f;
+	bool bEvaHoldGaveUp = false;
+	/** Owning client: the jets' state came with a correction, so the replay now running starts from it (the saved moves'
+	 *  start values are rewritten as they replay). Cleared on the next new move. */
+	bool bEvaJetStateFromServer = false;
+	/** The latest move (not replayed; cosmetic and debug): the jets' whole push, the nozzles firing. */
+	FVector EvaJetPushNow = FVector::ZeroVector;
+	uint8 EvaJetFiringMaskNow = 0;
 
 	/** The view as the server gets it (pitch and yaw through 16-bit shorts, no roll). */
 	static FRotator QuantizeEvaView(const FRotator& View);
@@ -538,6 +660,12 @@ public:
 
 	/** Server: notes teleports that happened between the client's moves (see ServerTeleportDetectCm). */
 	virtual void ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData) override;
+
+	/** Owning client: a correction that carries the F6e jets' state (FToTheMoonMoveResponseDataContainer) puts it back too. */
+	virtual void ClientHandleMoveResponse(const FCharacterMoveResponseDataContainer& MoveResponse) override;
+
+	/** Owning client (tests): corrections received since spawn. */
+	int32 GetClientCorrectionCount() const { return ClientCorrectionCount; }
 
 	// ---- F7 docking station input (UShipNavComponent::SendDockInput routes through the operator's own pawn) ----
 
@@ -796,6 +924,59 @@ private:
 	bool bEvaGripInput = false;
 	bool bEvaBraceInput = false;
 	bool bEvaReelInput = false;
+	/** F6e local input: Shift / Ctrl (+1 / -1), the station hold toggle. */
+	float EvaJetVerticalInput = 0.f;
+	bool bEvaHoldInput = false;
+
+	// ---- F6e jets (private, EVA/EvaJets.cpp) ----
+
+	/** Server -> owner: the tank (serial, level, infinite) and the debug hold request. */
+	UPROPERTY(ReplicatedUsing = OnRep_EvaJetTankNet)
+	FTTMEvaJetTankNet EvaJetTankNet;
+
+	UFUNCTION()
+	void OnRep_EvaJetTankNet();
+
+	/** Owner: the tank serial and the hold request serial its simulation has taken. */
+	uint8 LocalEvaJetTankSerial = 0;
+	uint8 LocalEvaHoldRequestSerial = 0;
+
+	/** Server -> everyone but the owner: the firing nozzles (bits 0-5), hold on (bit 6). */
+	UPROPERTY(Replicated)
+	uint8 ReplicatedEvaJetMask = 0;
+
+	/** Server -> everyone: the tank in 5 % steps (0..20; the pilot's CREW OUTSIDE line), and the jet state. */
+	UPROPERTY(Replicated)
+	uint8 ReplicatedEvaJetPercent5 = 20;
+
+	UPROPERTY(Replicated)
+	ETTMEvaJetState ReplicatedEvaJetState = ETTMEvaJetState::None;
+
+	/** Server -> owner: the latest tool-recoil kick. */
+	UPROPERTY(ReplicatedUsing = OnRep_EvaKickNet)
+	FTTMEvaKickNet EvaKickNet;
+
+	UFUNCTION()
+	void OnRep_EvaKickNet();
+
+	/** Owner: the last kick id applied by a move, and one waiting for the next new move. */
+	uint8 LocalAppliedEvaKickId = 0;
+	uint8 LocalPendingEvaKickId = 0;
+	FVector LocalPendingEvaKickVelocity = FVector::ZeroVector;
+
+	/** Server, remote player: the kick waiting for the client's tagged move, and when it was sent. */
+	bool bServerEvaKickPending = false;
+	FVector ServerPendingEvaKickVelocity = FVector::ZeroVector;
+	double ServerEvaKickSentTime = 0.0;
+
+	/** Locally controlled, new move: the jet inputs and a waiting kick into the move (from PullLocalEvaState). */
+	void PullLocalEvaJetState();
+
+	/** Server, remote client's move: its jet flags and kick id (the kick's velocity is the server's own). */
+	void ServerResolveClientEvaJets(const FToTheMoonCharacterNetworkMoveData* MoveData);
+
+	/** Server tick (from ServerTrackSuit): the kick timeout, the suit-on refill, the summary for other players. */
+	void ServerUpdateEvaJets(bool bSuitJustOn);
 
 	/** Server: the suit state last seen and when it changed. */
 	bool bServerSuitSeen = false;
@@ -888,4 +1069,9 @@ private:
 	uint8 EvaTowAppliedSerial = 0;
 
 	FToTheMoonCharacterNetworkMoveDataContainer CarryMoveDataContainer;
+
+	/** F6e: the move response with the jets' state on corrections. */
+	FToTheMoonMoveResponseDataContainer EvaMoveResponseContainer;
+
+	int32 ClientCorrectionCount = 0;
 };

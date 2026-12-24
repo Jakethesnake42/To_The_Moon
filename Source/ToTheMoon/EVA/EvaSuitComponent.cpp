@@ -34,6 +34,50 @@ namespace TTMEvaSuitLocal
 	/** The wrist strip turns Hazard Red in the line's last 12 % (the reel dial's red end, Docs/Art/EVA_Brief.md). */
 	constexpr float EvaSuitLineWarnFraction = 0.88f;
 
+	/** F6e: the jets' red blink under the sputter level (s per on-off cycle). */
+	constexpr double EvaSuitJetsBlinkSeconds = 0.5;
+
+	/** F6e wrist strip section: "JETS 72%  |  HOLD", "JETS 22% LOW", "JETS: TETHERED USE ONLY  |  PUFFS 4/6",
+	 *  "JETS EMPTY  |  PUFFS 4/6". No jets to show: Puffs as before. Under the sputter level the strip blinks red. */
+	FString EvaSuitJetsSection(const ACharacter* Character, const FString& Puffs, bool& bInOutDanger)
+	{
+		TTMEvaPhysicsBridge::FEvaJetReadout Jets;
+		if (!TTMEvaPhysicsBridge::GetJets(Character, Jets) || !Jets.bHasJets)
+		{
+			return Puffs;
+		}
+		const FString AndPuffs = Puffs.IsEmpty() ? FString() : TEXT("  |  ") + Puffs;
+		if (Jets.bCutOut)
+		{
+			return TEXT("JETS: TETHERED USE ONLY") + AndPuffs;
+		}
+		if (Jets.bEmpty)
+		{
+			bInOutDanger = true;
+			return TEXT("JETS EMPTY") + AndPuffs;
+		}
+		FString Out = FString::Printf(TEXT("JETS %d%%"), FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f));
+		if (Jets.bInfinite)
+		{
+			Out += TEXT(" INF");
+		}
+		else if (Jets.bSputter || Jets.bLow)
+		{
+			Out += TEXT(" LOW");
+			if (Jets.bSputter)
+			{
+				const UWorld* World = Character->GetWorld();
+				const double Now = World ? World->GetRealTimeSeconds() : 0.0;
+				bInOutDanger |= FMath::Fmod(Now, EvaSuitJetsBlinkSeconds) < EvaSuitJetsBlinkSeconds * 0.5;
+			}
+		}
+		if (Jets.bHold)
+		{
+			Out += TEXT("  |  HOLD");
+		}
+		return Out;
+	}
+
 	/** "Zib" for a crewmate (the player's name, else the actor's). */
 	FString EvaSuitTowName(const ACharacter* Character)
 	{
@@ -582,9 +626,11 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		{
 			OutLine = TEXT("TETHER clipped");
 		}
-		if (bOutside && !Puffs.IsEmpty())
+		// F6e: the jets' tank and HOLD replace PUFFS while the jets work
+		const FString JetsOrPuffs = bOutside ? EvaSuitJetsSection(Character, Puffs, bOutDanger) : FString();
+		if (!JetsOrPuffs.IsEmpty())
 		{
-			OutLine += TEXT("  |  ") + Puffs;
+			OutLine += TEXT("  |  ") + JetsOrPuffs;
 		}
 		bool bLocked = false;
 		if (TTMEvaPhysicsBridge::GetReelLocked(TTMEvaPhysicsBridge::GetClippedReel(Character), bLocked) && bLocked)
@@ -656,9 +702,12 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		{
 			OutLine += TEXT("  |  HOLDING ") + TowHolding;
 		}
-		if (!Puffs.IsEmpty())
+		// F6e: unclipped, the jets cut out ("JETS: TETHERED USE ONLY  |  PUFFS 4/6")
+		bool bJetsDanger = false;
+		const FString JetsOrPuffs = EvaSuitJetsSection(Character, Puffs, bJetsDanger);
+		if (!JetsOrPuffs.IsEmpty())
 		{
-			OutLine += TEXT("  |  ") + Puffs;
+			OutLine += TEXT("  |  ") + JetsOrPuffs;
 		}
 		AppendLetGoHint(Pawn, OutLine);
 		bOutDanger = true;

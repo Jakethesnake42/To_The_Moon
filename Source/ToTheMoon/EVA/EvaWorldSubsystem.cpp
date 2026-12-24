@@ -18,6 +18,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "HAL/IConsoleManager.h"
+#include "GameFramework/GameStateBase.h"
 
 namespace TTMEvaWorldLocal
 {
@@ -309,16 +310,83 @@ uint8 UEvaWorldSubsystem::GetRailIndex(const AGrabRail* Rail) const
 
 // ---- Felt push ----
 
+#if !UE_BUILD_SHIPPING
+namespace TTMEvaWorldLocal
+{
+	/** F6e test: a scripted felt push (world +X, cm/s^2) from server time Start for Seconds, on every machine that sets the
+	 *  same three values (the headless lag test sets them on the server and the client), so a "hard turn" needs no flight. */
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltCmS2(TEXT("ttm.Eva.TestFeltCmS2"), 0.0f,
+		TEXT("F6e test: scripted felt push (world +X, cm/s2) added between ttm.Eva.TestFeltStartS and + ttm.Eva.TestFeltSeconds (server time)."));
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltStartS(TEXT("ttm.Eva.TestFeltStartS"), 0.0f, TEXT("F6e test: scripted felt push start (server world s)."));
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltSeconds(TEXT("ttm.Eva.TestFeltSeconds"), 0.0f, TEXT("F6e test: scripted felt push length (s)."));
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltSpikeCmS2(TEXT("ttm.Eva.TestFeltSpikeCmS2"), 0.0f,
+		TEXT("F6e test: a sharp bump (world -X, cm/s2) for 0.25 s, 0.8 s after the scripted push ends (a lane wall bump in the catch)."));
+	// The shape of a real hard turn (the 2P trace of 24 Dec 2026): it ramps up, holds, decays, and a manual Cruise leaves a tail
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltRampS(TEXT("ttm.Eva.TestFeltRampS"), 0.0f,
+		TEXT("F6e test: the scripted push ramps up from 0 over this long (s, inside TestFeltSeconds)."));
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltDecayS(TEXT("ttm.Eva.TestFeltDecayS"), 0.0f,
+		TEXT("F6e test: after TestFeltSeconds the push decays to TestFeltTailCmS2 over this long (s)."));
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltTailCmS2(TEXT("ttm.Eva.TestFeltTailCmS2"), 0.0f,
+		TEXT("F6e test: the leftover push after the decay (cm/s2, world +X), like a manual Cruise slowing down."));
+	TAutoConsoleVariable<float> CVarTTMEvaWorldTestFeltTailSeconds(TEXT("ttm.Eva.TestFeltTailSeconds"), 0.0f,
+		TEXT("F6e test: how long the tail lasts after the decay (s)."));
+
+	float TTMEvaWorldTestFeltShapeX(float Push, double Now, double Start, double End);
+
+	float TTMEvaWorldTestFeltX(const UObject* WorldContextObject)
+	{
+		const float Push = CVarTTMEvaWorldTestFeltCmS2.GetValueOnGameThread();
+		const UWorld* World = Push != 0.0f && WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+		const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+		if (!GameState)
+		{
+			return 0.0f;
+		}
+		const double Now = GameState->GetServerWorldTimeSeconds();
+		const double Start = CVarTTMEvaWorldTestFeltStartS.GetValueOnGameThread();
+		const double End = Start + CVarTTMEvaWorldTestFeltSeconds.GetValueOnGameThread();
+		// The bump rides on top of the push's shape (it used to replace it, so with no bump set it cut the push for 0.25 s)
+		const float Bump = Now >= End + 0.8 && Now < End + 1.05 ? -CVarTTMEvaWorldTestFeltSpikeCmS2.GetValueOnGameThread() : 0.0f;
+		return Bump + TTMEvaWorldTestFeltShapeX(Push, Now, Start, End);
+	}
+
+	float TTMEvaWorldTestFeltShapeX(float Push, double Now, double Start, double End)
+	{
+		const double Ramp = FMath::Max(0.0f, CVarTTMEvaWorldTestFeltRampS.GetValueOnGameThread());
+		const double Decay = FMath::Max(0.0f, CVarTTMEvaWorldTestFeltDecayS.GetValueOnGameThread());
+		const float Tail = CVarTTMEvaWorldTestFeltTailCmS2.GetValueOnGameThread();
+		const double TailEnd = End + Decay + FMath::Max(0.0f, CVarTTMEvaWorldTestFeltTailSeconds.GetValueOnGameThread());
+		if (Now < Start || Now >= TailEnd)
+		{
+			return 0.0f;
+		}
+		if (Now < End)
+		{
+			return Ramp > 0.0 && Now < Start + Ramp ? Push * static_cast<float>((Now - Start) / Ramp) : Push;
+		}
+		if (Now < End + Decay)
+		{
+			return FMath::Lerp(Push, Tail, static_cast<float>((Now - End) / Decay));
+		}
+		return Tail;
+	}
+}
+#endif
+
 void UEvaWorldSubsystem::GetLocalFeltQ(const UObject* WorldContextObject, int16& OutX, int16& OutY)
 {
 	OutX = 0;
 	OutY = 0;
+	FVector Felt = FVector::ZeroVector;
 	if (const UShipNavComponent* Nav = UShipNavComponent::Get(WorldContextObject))
 	{
-		const FVector Felt = Nav->GetFeltPushWorldCmS2();
-		OutX = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.X);
-		OutY = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.Y);
+		Felt = Nav->GetFeltPushWorldCmS2();
 	}
+#if !UE_BUILD_SHIPPING
+	Felt.X += TTMEvaWorldLocal::TTMEvaWorldTestFeltX(WorldContextObject);
+#endif
+	OutX = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.X);
+	OutY = TTMEvaWorldLocal::TTMEvaWorldQuantizeFelt(Felt.Y);
 }
 
 void UEvaWorldSubsystem::ServerResolveClientFelt(int16& InOutX, int16& InOutY, float WindowSeconds) const

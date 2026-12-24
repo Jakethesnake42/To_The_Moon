@@ -3057,6 +3057,27 @@ void AToTheMoonPlayerController::EvaUnclip()
 #endif
 }
 
+void AToTheMoonPlayerController::EvaJets(const FString& Percent)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Jets"), Percent);
+#endif
+}
+
+void AToTheMoonPlayerController::EvaJetsInfinite(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("JetsInfinite"), OnOff);
+#endif
+}
+
+void AToTheMoonPlayerController::EvaHold(const FString& OnOff)
+{
+#if !UE_BUILD_SHIPPING
+	ServerEvaCommand(TEXT("Hold"), OnOff);
+#endif
+}
+
 void AToTheMoonPlayerController::EvaAdriftStatus()
 {
 #if !UE_BUILD_SHIPPING

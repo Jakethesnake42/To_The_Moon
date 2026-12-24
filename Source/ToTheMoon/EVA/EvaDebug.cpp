@@ -9,7 +9,9 @@
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaTetherReel.h"
 #include "EVA/OutsideStateComponent.h"
+#include "DrawDebugHelpers.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
@@ -21,6 +23,12 @@ namespace TTMEvaDebugLocal
 {
 	/** Default sideways push of EvaShake (cm/s). */
 	constexpr float EvaDebugShakeCmS = 400.0f;
+
+	TAutoConsoleVariable<int32> CVarEvaDebugJetDebug(TEXT("ttm.Eva.JetDebug"), 0,
+		TEXT("F6e: 1 draws your STATION HOLD anchor (green) and the jets' thrust vector (orange, 1 cm per cm/s2) on this machine."));
+
+	/** ttm.Eva.JetDebug: the anchor's cross half size (cm). */
+	constexpr float EvaDebugJetAnchorCm = 12.0f;
 
 	bool EvaDebugWordIs(const FString& Word, const TCHAR* What)
 	{
@@ -333,6 +341,38 @@ bool TTMEvaDebug::RunServerCommand(APlayerController* PC, const FString& Command
 		return true;
 	}
 
+	// F6e: EvaJets <0-100>, EvaJetsInfinite [on|off], EvaHold [on|off] (your own pawn)
+	if (Command == TEXT("Jets") || Command == TEXT("JetsInfinite") || Command == TEXT("Hold"))
+	{
+		TTMEvaPhysicsBridge::FEvaJetReadout Jets;
+		const bool bHaveJets = TTMEvaPhysicsBridge::GetJets(Character, Jets);
+		bool bDone = false;
+		if (Command == TEXT("Jets"))
+		{
+			if (!First.IsNumeric())
+			{
+				OutLines.Add(TEXT("usage: EvaJets <0-100>"));
+				return true;
+			}
+			bDone = TTMEvaPhysicsBridge::SetJetTank(Character, FMath::Clamp(FCString::Atof(*First), 0.0f, 100.0f) / 100.0f);
+		}
+		else
+		{
+			const bool bWasOn = bHaveJets && (Command == TEXT("Hold") ? Jets.bHold : Jets.bInfinite);
+			const bool bOn = EvaDebugWordIs(First, TEXT("on")) || First == TEXT("1") || (!EvaDebugWordIs(First, TEXT("off")) && First != TEXT("0") && !bWasOn);
+			bDone = Command == TEXT("Hold") ? TTMEvaPhysicsBridge::SetStationHold(Character, bOn) : TTMEvaPhysicsBridge::SetJetsInfinite(Character, bOn);
+		}
+		if (!bDone)
+		{
+			OutLines.Add(bHaveJets ? TEXT("refused (suited, outside and floating? STATION HOLD needs the jets live).")
+				: TEXT("no Gibby Jets on your pawn (suit up and go outside; or the movement's jets are not in yet)."));
+			return true;
+		}
+		const FString Now = TTMEvaPhysicsBridge::DescribeJets(Character);
+		OutLines.Add(Now.IsEmpty() ? FString(TEXT("done.")) : Now);
+		return true;
+	}
+
 	if (Command == TEXT("Unclip"))
 	{
 		// F6c: the same as the own-D-ring hold (adrift, cause Self, once outside)
@@ -430,3 +470,31 @@ bool TTMEvaDebug::RunServerCommand(APlayerController* PC, const FString& Command
 }
 
 #endif
+
+void TTMEvaDebug::DrawJetDebug(const APawn* Pawn)
+{
+#if !UE_BUILD_SHIPPING
+	using namespace TTMEvaDebugLocal;
+	const ACharacter* Character = Cast<ACharacter>(Pawn);
+	UWorld* World = Pawn ? Pawn->GetWorld() : nullptr;
+	if (!Character || !World || CVarEvaDebugJetDebug.GetValueOnGameThread() == 0)
+	{
+		return;
+	}
+	TTMEvaPhysicsBridge::FEvaJetReadout Jets;
+	if (!TTMEvaPhysicsBridge::GetJets(Character, Jets) || !Jets.bHasJets)
+	{
+		return;
+	}
+	const FVector Here = Character->GetActorLocation();
+	if (Jets.bHold && Jets.bHasAnchor)
+	{
+		DrawDebugCrosshairs(World, Jets.AnchorWorld, FRotator::ZeroRotator, EvaDebugJetAnchorCm, FColor::Green, false, -1.0f);
+		DrawDebugLine(World, Here, Jets.AnchorWorld, FColor::Green, false, -1.0f, 0, 0.5f);
+	}
+	if (!Jets.ThrustWorldCmS2.IsNearlyZero())
+	{
+		DrawDebugDirectionalArrow(World, Here, Here + Jets.ThrustWorldCmS2, 10.0f, FColor::Orange, false, -1.0f, 0, 1.0f);
+	}
+#endif
+}

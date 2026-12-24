@@ -2324,6 +2324,12 @@ FString AEvaAirlock::BuildDebugLine(const UObject* WorldContextObject, FLinearCo
 		{
 			Entry += FString::Printf(TEXT(" | puffs %d/%d"), PuffsLeft, PuffsMax);
 		}
+		// F6e: "| jets 72% | hold on (anchor 4 cm) | thrust F+U (120 cm/s2) | spool 0.6"
+		const FString Jets = bOutside ? TTMEvaPhysicsBridge::DescribeJets(*It) : FString();
+		if (!Jets.IsEmpty())
+		{
+			Entry += TEXT(" | ") + Jets;
+		}
 		if (TTMEvaPhysicsBridge::IsBraced(*It))
 		{
 			Entry += TEXT(" BRACED");
@@ -2449,6 +2455,11 @@ void AEvaAirlock::GetDebugLines(const UObject* WorldContextObject, TArray<FStrin
 		if (TTMEvaPhysicsBridge::GetPuffs(*It, PuffsLeft, PuffsMax))
 		{
 			Line += FString::Printf(TEXT(" | puffs %d/%d"), PuffsLeft, PuffsMax);
+		}
+		const FString Jets = TTMEvaPhysicsBridge::DescribeJets(*It);
+		if (!Jets.IsEmpty())
+		{
+			Line += TEXT(" | ") + Jets;
 		}
 		Line += FString::Printf(TEXT(" | braced %s | move %s | walk x%.2f"), TTMEvaPhysicsBridge::IsBraced(*It) ? TEXT("yes") : TEXT("no"),
 			*TTMEvaPhysicsBridge::DescribeMovement(*It), Suit->GetWalkSpeedMultiplier());

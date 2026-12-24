@@ -74,6 +74,21 @@ protected:
 	UPROPERTY(EditAnywhere, Category ="Input")
 	UInputAction* ReelAction;
 
+	/** EVA (F6e, Gibby Jets): thrust up along the ship's up while floating (IA_EvaUp, Digital, Left Shift). Empty = a
+	 *  runtime action on Left Shift. */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	UInputAction* EvaUpAction;
+
+	/** EVA (F6e): thrust down (IA_EvaDown, Digital, Left Ctrl: also Brace, which only works on a rail, where the jets are
+	 *  off). Empty = a runtime action on Left Ctrl. */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	UInputAction* EvaDownAction;
+
+	/** EVA (F6e): STATION HOLD on / off while the jets are live (IA_EvaHold, Digital, Space: Jump's key; Jump does not
+	 *  puff while the jets are live). Empty = a runtime action on Space bar. */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	UInputAction* EvaHoldAction;
+
 	/** The space suit (F6a, EVA/EvaSuitComponent.h): put on at the suit locker. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UEvaSuitComponent> EvaSuit;
@@ -131,6 +146,15 @@ protected:
 	void DoReelStart();
 	void DoReelEnd();
 
+	/** EVA input (F6e), local: up / down held, the hold toggle, the move axes released (passed on through the bridge). */
+	void DoEvaUpStart();
+	void DoEvaUpEnd();
+	void DoEvaDownStart();
+	void DoEvaDownEnd();
+	void DoEvaHold();
+	void MoveInputEnd(const FInputActionValue& Value);
+	void SendJetVerticalInput();
+
 	/** Local: makes the runtime Brace / Reel actions and their mapping (Left Ctrl, R) when the input assets are not set. */
 	void SetupEvaFallbackInput();
 	void RemoveEvaFallbackInput();
@@ -141,6 +165,9 @@ protected:
 	TWeakObjectPtr<ULocalPlayer> EvaFallbackInputPlayer;
 	bool bBraceInputHeld = false;
 	bool bReelInputHeld = false;
+	bool bEvaUpInputHeld = false;
+	bool bEvaDownInputHeld = false;
+	FVector2D JetMoveInput = FVector2D::ZeroVector;
 
 protected:
 
@@ -184,6 +211,11 @@ public:
 	/** Local (the owning client): Brace (Left Ctrl) / Reel (R) held now. For physics-netcode's predicted move. */
 	bool IsBraceInputHeld() const { return bBraceInputHeld; }
 	bool IsReelInputHeld() const { return bReelInputHeld; }
+
+	/** Local (the owning client), F6e: the jets' inputs now. Move: X forward (W/S), Y right (A/D), -1..1. Vertical: +1
+	 *  Left Shift, -1 Left Ctrl, 0 neither or both. For physics-netcode's predicted move. */
+	FVector2D GetJetMoveInput() const { return JetMoveInput; }
+	float GetJetVerticalInput() const { return (bEvaUpInputHeld ? 1.0f : 0.0f) - (bEvaDownInputHeld ? 1.0f : 0.0f); }
 
 	// ---- Debug: ship motion (stage 3c). Exec on the pawn, forwarded to the server. No effect in Shipping. ----
 
