@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "EVA/EvaPhysicsBridge.h"
+#include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaTetherReel.h"
 #include "EVA/GrabRail.h"
@@ -151,6 +152,22 @@ bool TTMEvaPhysicsBridge::GetPuffs(const ACharacter* Character, int32& OutLeft, 
 	}
 	OutLeft = Move->GetPuffsLeft();
 	OutMax = Move->GetMaxPuffs();
+	return true;
+}
+
+bool TTMEvaPhysicsBridge::GetJetTankPercent(const ACharacter* Character, float& OutPercent, bool& bOutInfinite)
+{
+	OutPercent = 0.0f;
+	bOutInfinite = false;
+	// Suited from the suit itself (the move's Suited bit lags a move behind on the server)
+	const UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeLocal::EvaBridgeMove(Character);
+	const UEvaSuitComponent* Suit = UEvaSuitComponent::Get(Character);
+	if (!Move || !Suit || !Suit->IsSuited())
+	{
+		return false;
+	}
+	OutPercent = FMath::Clamp(Move->GetEvaJetTankPercent(), 0.0f, 100.0f);
+	bOutInfinite = Move->IsEvaJetsInfinite();
 	return true;
 }
 

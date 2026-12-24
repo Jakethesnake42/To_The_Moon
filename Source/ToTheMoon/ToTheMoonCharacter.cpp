@@ -621,6 +621,8 @@ void AToTheMoonCharacter::SetupEvaFallbackInput()
 		if (!BraceAction)
 		{
 			BraceAction = MakeEvaAction(TEXT("IA_Brace_Runtime"));
+			// F6e-2: never consumes Ctrl, so an IA_EvaDown in a lower context (IMC_Default) still hears it
+			BraceAction->bConsumeInput = false;
 			EvaFallbackInputContext->MapKey(BraceAction, EKeys::LeftControl);
 		}
 		if (!ReelAction)

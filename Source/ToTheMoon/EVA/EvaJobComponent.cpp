@@ -714,7 +714,7 @@ bool UEvaJobComponent::GetUseWarningFor(EShipDamageZone Zone, const APlayerContr
 		const ACharacter* Character = User ? Cast<ACharacter>(User->GetPawn()) : nullptr;
 		if (!TTMEvaPhysicsBridge::HasToolLeverage(Character))
 		{
-			Refusal = LOCTEXT("WarnBrace", "[Ship] Brace (Ctrl), hold a rail or STATION HOLD (Space) for leverage.");
+			Refusal = LOCTEXT("WarnBrace", "[Ship] Hold a rail (Ctrl braces on it) or STATION HOLD (Space) for leverage.");
 		}
 	}
 	if (Refusal.IsEmpty())

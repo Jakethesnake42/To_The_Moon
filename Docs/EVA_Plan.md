@@ -1332,6 +1332,28 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.
+  - **F6e-2 gameplay side, as built (gameplay-coder, 24 Dec 2026).** All refills are on the server: `TTMEvaPhysicsBridge::SetJetTank` sends the serial and level to the owner.
+    - **Suit locker:** suited with the tank under full (99.5 %), Use is "Refill your Gibby Jets (72%)". The hold is `LockerRefillSeconds` (4 s, `FEvaAirlockTuning`) and the tank is full at the end.
+      - It works at any locker; the "other locker" rule is only for taking the suit off.
+      - At full tank, Use is "Take off the space suit" as before.
+      - **[Claude, 24 Dec 2026]** This means taking a part-empty suit off costs a 4 s refill first. It is one key on one locker; the suit comes back full next time anyway.
+      - When vitals are built, their air joins the same test (`EvaLockerRefillWanted`).
+    - **JET TOP-UP valve:** `AEvaJetTopUpValve` (`EVA/EvaJetTopUpValve.h`), an `APreflightControlBase` like the CYCLE panel.
+      - Continuous hold. It fills empty to full in `ValveRefillSeconds` (6 s), sent every 0.25 s, so any fraction counts. The HUD shows "[E] Refill your Gibby Jets (hold)  72%" from the tank.
+      - The hold ends when the tank is full, past the rear door plane (10 cm margin), or with the suit off.
+      - Refused: unsuited, outside the rear door plane ("Pull yourself inside the rear door to top up."), full.
+      - Placeholder: a plate, a knob that turns a quarter while held, and a JET TOP-UP label. No sound until F6e-3.
+    - `TTMEvaPhysicsBridge::GetJetTankPercent` reads the tank anywhere, inside too (gameplay's, from the movement's public getters).
+    - **Pilot panel:** the CREW OUTSIDE line gives each spacewalker's tank in 5 % steps, rounded down: "CREW OUTSIDE: 1 (Zib, jets 40%)".
+    - **Wrist strip:** clipped on and floating with the jets on standby (towed, on the life ring), it shows `JETS 72%  |  PUFFS 4/6`, since Space puffs there.
+    - **Pry hint:** "Hold a rail (Ctrl braces on it) or STATION HOLD (Space) for leverage."
+    - **Input assets:** IA_EvaUp, IA_EvaDown and IA_EvaHold (Digital, Consume Input off) are mapped in IMC_Default.
+      - Keys: Left Shift, Left Ctrl, Space. That is the same context as IA_Brace (Ctrl) and IA_Jump (Space), so both actions on a key fire.
+      - They are set on BP_FirstPersonCharacter by `Tools/Input/make_eva_jet_inputs.py` (headless, editor closed).
+      - The runtime fallback stays for empty slots; its Brace no longer consumes Ctrl.
+    - **Headless check:** `Tools/Tests/eva/valve_headless.sh` (`ttm.EvaValveTest`, host pawn). PASS on 24 Dec 2026:
+      - 46 % at 3 s (the 0.25 s send step lags it a little), full and the hold ended at 6.02 s;
+      - 3 m outside the door refused, 3 m inside allowed.
 - **F6e-3. The look and sound (Should).** art-director brief, pipeline-artist backpack, VFX and sounds; editor-operator
   hooks them up. Until then the nozzles are invisible and the HUD carries it.
 

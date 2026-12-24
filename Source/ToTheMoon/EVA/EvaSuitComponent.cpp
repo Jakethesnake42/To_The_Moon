@@ -57,6 +57,11 @@ namespace TTMEvaSuitLocal
 			return TEXT("JETS EMPTY") + AndPuffs;
 		}
 		FString Out = FString::Printf(TEXT("JETS %d%%"), FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f));
+		// F6e-2: clipped on but the jets on standby while floating (towed, on the life ring): Space puffs, so show them
+		if (!Jets.bLive && !Puffs.IsEmpty() && !TTMEvaPhysicsBridge::IsOnRail(Character) && !TTMEvaPhysicsBridge::IsArrivalReeling(Character))
+		{
+			Out += AndPuffs;
+		}
 		if (Jets.bInfinite)
 		{
 			Out += TEXT(" INF");

@@ -170,6 +170,11 @@ namespace TTMEvaPhysicsBridge
 	/** The jets of Character. False when it has none to show (inside, or unsuited). */
 	bool GetJets(const ACharacter* Character, FEvaJetReadout& OutJets);
 
+	/** F6e-2: the suit's tank anywhere, inside too (GetJets is outside only): percent 0..100 (whole on the owner and the
+	 *  server, 5 % steps elsewhere) and the debug infinite tank. False without a suit. Any side. Gameplay's
+	 *  (EvaPhysicsBridge.cpp), from the movement component's public jets getters. */
+	bool GetJetTankPercent(const ACharacter* Character, float& OutPercent, bool& bOutInfinite);
+
 	/** "jets 72% | hold on (anchor 4 cm) | thrust F+U | spool 0.6"; empty without jets. Any side. */
 	FString DescribeJets(const ACharacter* Character);
 
