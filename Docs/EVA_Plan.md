@@ -1345,7 +1345,12 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - Placeholder: a plate, a knob that turns a quarter while held, and a JET TOP-UP label. No sound until F6e-3.
     - `TTMEvaPhysicsBridge::GetJetTankPercent` reads the tank anywhere, inside too (gameplay's, from the movement's public getters).
     - **Pilot panel:** the CREW OUTSIDE line gives each spacewalker's tank in 5 % steps, rounded down: "CREW OUTSIDE: 1 (Zib, jets 40%)".
-    - **Wrist strip:** clipped on and floating with the jets on standby (towed, on the life ring), it shows `JETS 72%  |  PUFFS 4/6`, since Space puffs there.
+      - **[Claude, 24 Dec 2026]** Rounding down stays: 59.x % shows 55 %, so the pilot never reads more gas than there is.
+    - **Wrist strip:** unclipped, the jets section reads `JETS: TETHER ONLY  |  PUFFS 4/6` (was "TETHERED USE ONLY", which ran past 960 px after "ADRIFT BEACON ..." on the life ring).
+      - The first build showed PUFFS for "clipped, floating, jets on standby" (towed or on the ring). That branch is gone: the tow and the ring only take unclipped crew, and the tow ends on clip-on. The one leftover case (clip on at the D-ring while still on the ring) is a moment, and Space does not puff there either.
+    - **Held keys from a rail (fix after the editor round):** Left Shift / Left Ctrl held while the jets are not live (on a rail, where Ctrl braces; inside; on standby) go stale. A stale key gives no thrust until it is released and pressed again, so pushing off a rail with Ctrl still down no longer thrusts down. Local, in the character's input (`DoEvaVerticalHeld`, every frame a key is held).
+      - Space carries nothing over: STATION HOLD and the jump only act on the press.
+    - **Use target check:** the client and the server log different names for the same outer job point (EvaOuterJobPoint_2 vs _0). The server spawns those points at run time, so each machine names its replicated copy itself; the RPC sends the actor, not its name. The server checks reach (UseReach + 1 m) and its own line of sight to that actor, and the job's zone comes from the server's actor.
     - **Pry hint:** "Hold a rail (Ctrl braces on it) or STATION HOLD (Space) for leverage."
     - **Input assets:** IA_EvaUp, IA_EvaDown and IA_EvaHold (Digital, Consume Input off) are mapped in IMC_Default.
       - Keys: Left Shift, Left Ctrl, Space. That is the same context as IA_Brace (Ctrl) and IA_Jump (Space), so both actions on a key fire.

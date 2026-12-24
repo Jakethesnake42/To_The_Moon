@@ -37,7 +37,7 @@ namespace TTMEvaSuitLocal
 	/** F6e: the jets' red blink under the sputter level (s per on-off cycle). */
 	constexpr double EvaSuitJetsBlinkSeconds = 0.5;
 
-	/** F6e wrist strip section: "JETS 72%  |  HOLD", "JETS 22% LOW", "JETS: TETHERED USE ONLY  |  PUFFS 4/6",
+	/** F6e wrist strip section: "JETS 72%  |  HOLD", "JETS 22% LOW", "JETS: TETHER ONLY  |  PUFFS 4/6",
 	 *  "JETS EMPTY  |  PUFFS 4/6". No jets to show: Puffs as before. Under the sputter level the strip blinks red. */
 	FString EvaSuitJetsSection(const ACharacter* Character, const FString& Puffs, bool& bInOutDanger)
 	{
@@ -49,7 +49,8 @@ namespace TTMEvaSuitLocal
 		const FString AndPuffs = Puffs.IsEmpty() ? FString() : TEXT("  |  ") + Puffs;
 		if (Jets.bCutOut)
 		{
-			return TEXT("JETS: TETHERED USE ONLY") + AndPuffs;
+			// Short: on the life ring this follows "ADRIFT BEACON ..." and must fit 960 px
+			return TEXT("JETS: TETHER ONLY") + AndPuffs;
 		}
 		if (Jets.bEmpty)
 		{
@@ -57,11 +58,6 @@ namespace TTMEvaSuitLocal
 			return TEXT("JETS EMPTY") + AndPuffs;
 		}
 		FString Out = FString::Printf(TEXT("JETS %d%%"), FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f));
-		// F6e-2: clipped on but the jets on standby while floating (towed, on the life ring): Space puffs, so show them
-		if (!Jets.bLive && !Puffs.IsEmpty() && !TTMEvaPhysicsBridge::IsOnRail(Character) && !TTMEvaPhysicsBridge::IsArrivalReeling(Character))
-		{
-			Out += AndPuffs;
-		}
 		if (Jets.bInfinite)
 		{
 			Out += TEXT(" INF");
@@ -707,7 +703,7 @@ bool UEvaSuitComponent::BuildWristStrip(const APawn* Pawn, FString& OutLine, boo
 		{
 			OutLine += TEXT("  |  HOLDING ") + TowHolding;
 		}
-		// F6e: unclipped, the jets cut out ("JETS: TETHERED USE ONLY  |  PUFFS 4/6")
+		// F6e: unclipped, the jets cut out ("JETS: TETHER ONLY  |  PUFFS 4/6")
 		bool bJetsDanger = false;
 		const FString JetsOrPuffs = EvaSuitJetsSection(Character, Puffs, bJetsDanger);
 		if (!JetsOrPuffs.IsEmpty())
