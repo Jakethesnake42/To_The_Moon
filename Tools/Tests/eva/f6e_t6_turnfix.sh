@@ -34,9 +34,9 @@ for n in $(seq 1 ${TURNS:-1}); do
   for i in 1 2 3 4 5 6; do sleep 1; py "f6e.snap('${T}H$n','turn +${i}s')"; done
   [ $n = 1 ] && cape f6e_fix_${T}_hardturn
   $B "server|NavInput 0 0 0 0"; L=$(mark)
-  for i in $(seq 1 24); do sleep 0.5; py "f6e.snap('${T}H$n','level +$((i*5/10)).$((i*5%10))s')"; done
+  for i in $(seq 1 24); do sleep 0.5; py "f6e.snap('${T}H$n','level +$((i*5/10)).$((i*5%10))s')"; [ $i = 12 ] && tm=$(tank); done
   t1=$(tank); sleep 1
-  echo "HARD $n: tank $t0 -> $t1 (cost $((t0-t1))%)"
+  echo "HARD $n: tank $t0 -> $t1 (cost $((t0-t1))%); at level +6 s (re-anchored) $tm: turn cost $((t0-tm))%, then $((tm-t1))% over the next ~7 s of holding"
   echo "  levelled at mark $L; corrections during the turn $(cc $a $L), after levelling $(cc $L)"
   counts $a
   sed -n "${a},\$p" $LOG | grep -a "\[F6E\] ${T}H$n SNAP" | cut -c50-200 > /tmp/f6e_h.txt; grep -a "turn +6s\|level +[0-9]*\.[05]s" /tmp/f6e_h.txt | head -26
