@@ -1040,7 +1040,7 @@ full build):**
 ## F6e: Suit thrusters, the Gibby Jets (Jake, 20 Dec 2026)
 
 **Status (24 Dec 2026): F6e-1 built, needs playtest (reviewed by reading at 9915c6d; checklist at the end of this doc);
-F6e-2 and F6e-3 not started.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
+F6e-2 (refills, pilot line) built, needs playtest (reviewed by reading at dd0f72c); F6e-3 not started.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
 dome terminal (T1-T4); the main session slots it in `Docs/Roadmap.md`. Every number is a PLACEHOLDER for playtest.
 Design calls are marked **[Claude, 20 Dec 2026]**; change any.
 
@@ -1453,3 +1453,27 @@ Use real keys, not only the debug commands. `EvaJets <0-100>` sets the tank.
 - [ ] Hold Shift or Ctrl while opening the menu or alt-tabbing: no stuck thrust.
 - [ ] Freeze the client window for a second right after a mallet hit: note a double kick.
 - [ ] Disconnect mid-thrust: the suit returns to the locker and the next wearer has a full tank.
+
+### F6e-2 playtest checklist (reviewer-qa, 24 Dec 2026)
+
+**Solo**
+- [ ] Locker with a part tank: 4 s refill, then Use takes the suit off. Let go early: tank unchanged. Try both lockers.
+- [ ] Valve: a 1 s squeeze adds about 17 %; empty to full in 6 s; refused full, unsuited and outside the rear door.
+- [ ] Grab a rail with Ctrl, push off still holding it: no down-thrust until pressed again. Same with Shift from indoors.
+
+**2 players**
+- [ ] Both hold the valve at once: both fill. One lets go: the other carries on.
+- [ ] Client refills while the host flies; the client's figure does not jump back.
+- [ ] Client is the pilot: compare the CREW OUTSIDE jets figure with the spacewalker's strip at 59 % and near empty.
+- [ ] MissionStart during a locker hold and during a valve hold.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Fill from empty while holding W with STATION HOLD on: no rubber-banding.
+- [ ] Release the valve early: both screens show the same tank.
+
+**Try to break it**
+- [ ] Mash Use on the valve and the locker: no extra gas, no stuck knob.
+- [ ] Disconnect while holding the valve; the knob returns and the other player can fill.
+- [ ] Fill at the valve and drift out past the rear door: the hold ends.
+- [ ] Try the valve from outside the hull, through a wall or porthole.
+- [ ] Catch the life ring, then clip on: note Space, HOLD and the strip.
