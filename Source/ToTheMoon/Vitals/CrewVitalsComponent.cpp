@@ -3,6 +3,7 @@
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/ShipAir.h"
 #include "Vitals/CrewVitalsRecords.h"
+#include "Vitals/CrewSpectate.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaTetherReel.h"
@@ -226,6 +227,21 @@ void UCrewVitalsComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 				if (DeathRecordIndex != INDEX_NONE)
 				{
 					Records->SetRecovered(DeathRecordIndex, false);
+				}
+				else if (State == EVitalState::BlackedOut)
+				{
+					// V3.6: leaving while blacked out is a death record at once ("left mid-nap"), never recovered; a leave
+					// for the all-dead rule (UCrewLossSubsystem::ServerNoteLeave)
+					FCrewDeathRecord Record;
+					Record.NetId = CachedNetId;
+					Record.Name = CachedName;
+					Record.Cause = BlackoutCause == ECrewDeathCause::None ? ECrewDeathCause::Air : BlackoutCause;
+					Record.Where = BlackoutReading.Space;
+					Record.Air = BlackoutReading;
+					Record.bRecovered = false;
+					Record.bLeftWhileDown = true;
+					Record.MissionSeconds = Records->GetMissionSeconds(TTMCrewVitalsLocal::CrewVitalsServerNow(GetWorld()));
+					DeathRecordIndex = Records->AddDeath(Record);
 				}
 			}
 			UE_LOG(LogVitals, Log, TEXT("[Vitals] %s left the game while %s."), *CachedName, TTMCrewVitalsLocal::CrewVitalsStateName(State));
@@ -830,6 +846,11 @@ bool UCrewVitalsComponent::ServerDie(ECrewDeathCause Cause, const TCHAR* Why)
 		Whole / 60, Whole % 60, Why ? Why : TEXT(""));
 	SendOwnerSample(true);
 	SendPublicSample(true);
+	// V3: the spectate step, the Lone Crew Policy, the all-dead check
+	if (UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(this))
+	{
+		Loss->ServerNoteDeath(this);
+	}
 	return true;
 }
 
@@ -846,7 +867,11 @@ bool UCrewVitalsComponent::ServerRevive(const TCHAR* Why)
 	DeathCause = ECrewDeathCause::None;
 	if (DeathRecordIndex != INDEX_NONE)
 	{
-		// A debug revive leaves the record (it happened); the body is alive again
+		// A debug revive leaves the record (it happened) but takes them off the dead list (V3); the body is alive again
+		if (UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+		{
+			Records->SetRevived(DeathRecordIndex);
+		}
 		DeathRecordIndex = INDEX_NONE;
 	}
 	State = EVitalState::Fine;
@@ -1323,6 +1348,38 @@ void UCrewVitalsComponent::ServerResetToFull(const TCHAR* Why, bool bMoveIfDown)
 	SendPublicSample(true);
 }
 
+void UCrewVitalsComponent::ServerApplyLoneCrewPolicy(const TCHAR* Why)
+{
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character || !Character->HasAuthority())
+	{
+		return;
+	}
+	if (UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+	{
+		Records->SetLoneCrewPolicy(DeathRecordIndex);
+	}
+	// No suit (the policy's uniform respawn): it goes back to its locker
+	if (UEvaSuitComponent* Suit = UEvaSuitComponent::Get(Character); Suit && Suit->IsSuited())
+	{
+		Suit->ServerSetSuited(false, nullptr, Why);
+	}
+	ServerResetToFull(Why, true);
+	Air = FMath::Clamp(Tuning.LoneCrewAir, 1.0f, 100.0f);
+	Warmth = FMath::Clamp(Tuning.LoneCrewWarmth, 1.0f, 100.0f);
+	Health = FMath::Clamp(Tuning.LoneCrewHealth, 1.0f, 100.0f);
+	if (Tuning.LoneCrewWoozySeconds > 0.0f)
+	{
+		TTMCrewBody::SetWoozyFactor(Character, Tuning.WoozySpeedMultiplier);
+		Phase = ECrewWakePhase::Woozy;
+		PhaseLeft = Tuning.LoneCrewWoozySeconds;
+	}
+	UE_LOG(LogVitals, Log, TEXT("[Vitals] %s: Gibby's Lone Crew Policy (Air %.0f, Warmth %.0f, Health %.0f, woozy %.0f s)."), *CachedName,
+		Air, Warmth, Health, Tuning.LoneCrewWoozySeconds);
+	SendOwnerSample(true);
+	SendPublicSample(true);
+}
+
 bool& UCrewVitalsComponent::TestForceDrains()
 {
 #if !UE_BUILD_SHIPPING
@@ -1407,6 +1464,25 @@ void UCrewVitalsComponent::RunDebugCommand(APlayerController* PC, const FString&
 	{
 		APawn* Target = Words.Num() > 0 ? FindPlayer(Words[0]) : PC->GetPawn<APawn>();
 		UCrewVitalsComponent* Vitals = Get(Target);
+		if (!Vitals && Command.Equals(TEXT("Revive"), ESearchCase::IgnoreCase))
+		{
+			// V3: a spectator (no pawn) is revived back into their own body, or a new pawn
+			APlayerController* Spectator = Words.Num() > 0 ? nullptr : PC;
+			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It && !Spectator; ++It)
+			{
+				APlayerController* Each = It->Get();
+				if (Each && Each->PlayerState && !Each->GetPawn() && Each->PlayerState->GetPlayerName().Contains(Words[0], ESearchCase::IgnoreCase))
+				{
+					Spectator = Each;
+				}
+			}
+			UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(World);
+			if (Spectator && !Spectator->GetPawn() && Loss && Loss->ServerReviveSpectator(Spectator, TEXT("debug Revive")))
+			{
+				OutLines.Add(FString::Printf(TEXT("%s is back in a body."), *Spectator->PlayerState->GetPlayerName()));
+				return;
+			}
+		}
 		if (!Vitals)
 		{
 			OutLines.Add(FString::Printf(TEXT("no player \"%s\" with vitals."), Words.Num() > 0 ? *Words[0] : TEXT("")));
@@ -1519,6 +1595,62 @@ void UCrewVitalsComponent::RunDebugCommand(APlayerController* PC, const FString&
 		UE_LOG(LogVitals, Log, TEXT("[Vitals] VitalsGod %s."), bOn ? TEXT("on") : TEXT("off"));
 		OutLines.Add(FString::Printf(TEXT("VitalsGod %s: %s"), bOn ? TEXT("on") : TEXT("off"),
 			bOn ? TEXT("no drains for anyone (this session)") : TEXT("drains back to the rules")));
+		return;
+	}
+	// V3: DeadList, CrewLostNow, Spectate <next|back|view|ping>
+	if (Command.Equals(TEXT("DeadList"), ESearchCase::IgnoreCase))
+	{
+		if (const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(World))
+		{
+			OutLines.Add(Records->Describe());
+			FString CrewLine;
+			TArray<FString> DeathLines;
+			Records->BuildResultsLines(CrewLine, DeathLines);
+			OutLines.Add(CrewLine);
+			OutLines.Append(DeathLines);
+		}
+		if (const UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(World))
+		{
+			OutLines.Add(Loss->Describe());
+		}
+		return;
+	}
+	if (Command.Equals(TEXT("CrewLostNow"), ESearchCase::IgnoreCase))
+	{
+		UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(World);
+		OutLines.Add(Loss && Loss->ServerBeginCrewLost(TEXT("debug CrewLostNow")) ? TEXT("CREW LOST: the all-dead end now.")
+			: TEXT("not now (no mission before Payout, or already lost)."));
+		return;
+	}
+	if (Command.Equals(TEXT("Spectate"), ESearchCase::IgnoreCase))
+	{
+		UCrewSpectateComponent* Spectate = UCrewSpectateComponent::Get(PC);
+		if (!Spectate || !Spectate->IsSpectating())
+		{
+			OutLines.Add(TEXT("not spectating (Kill yourself first)."));
+			return;
+		}
+		const FString Word = Words.Num() > 0 ? Words[0] : FString(TEXT("next"));
+		if (Word.Equals(TEXT("back"), ESearchCase::IgnoreCase))
+		{
+			Spectate->ServerStepWatch(-1);
+		}
+		else if (Word.Equals(TEXT("ping"), ESearchCase::IgnoreCase))
+		{
+			OutLines.Add(Spectate->ServerDoHecklePing() ? TEXT("ping.") : TEXT("no ping (not watching a crewmate, or within 3 s)."));
+		}
+		else if (!Word.Equals(TEXT("list"), ESearchCase::IgnoreCase))
+		{
+			Spectate->ServerStepWatch(+1);
+		}
+		TArray<AActor*> List;
+		Spectate->BuildWatchList(List);
+		TArray<FString> Names;
+		for (const AActor* Each : List)
+		{
+			Names.Add(Each == Spectate->GetWatchTarget() ? FString::Printf(TEXT("[%s]"), *GetNameSafe(Each)) : GetNameSafe(Each));
+		}
+		OutLines.Add(FString::Printf(TEXT("WATCHING: %s | list: %s"), *Spectate->DescribeWatchTarget(), *FString::Join(Names, TEXT(", "))));
 		return;
 	}
 	OutLines.Add(TEXT("unknown vitals command."));

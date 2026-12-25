@@ -482,6 +482,23 @@ void UShipDamageComponent::RecomputeHull(FName Source)
 		*FText::AsNumber(Tuning.TowFee).ToString()));
 }
 
+bool UShipDamageComponent::ServerTowForCrewLoss()
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (!HasServerAuthority() || Status.bTowed || Status.bBillFrozen || !Director || !Director->IsMissionActive())
+	{
+		return false;
+	}
+	// Stage 17 V3.8: the same tow as hull 0 (TOWED stamp, one tow line at the freeze), its own notice
+	Status.bTowed = true;
+	UE_LOG(LogShipDamage, Warning, TEXT("[Damage] Crew lost: the Gopher Recovery Tug is called. The run is TOWED (tow fee %d replaces the repair bill)."),
+		Tuning.TowFee);
+	NotifyAllPlayers(TEXT("[Ship] Gibby has called the Gopher Recovery Tug. Nobody answered the radio."));
+	MarkDirty();
+	BroadcastChanges();
+	return true;
+}
+
 void UShipDamageComponent::NotifyAllPlayers(const FString& Message) const
 {
 	const UWorld* World = GetWorld();

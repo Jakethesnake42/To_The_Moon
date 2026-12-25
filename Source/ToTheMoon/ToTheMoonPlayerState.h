@@ -40,6 +40,11 @@ public:
 	/** Any side: the next free colour after the current one (index order, wrapping), or -1 if none. */
 	int32 FindNextFreeColour() const;
 
+	/** Stage 17 V3.1, any side: dead this mission (a spectator with no pawn), the replicated copy of the server's dead
+	 *  list. Set and cleared by UCrewLossSubsystem. */
+	bool IsCrewDead() const { return bCrewDead; }
+	void ServerSetCrewDead(bool bDead);
+
 	virtual void CopyProperties(APlayerState* PlayerState) override;
 	virtual void OverrideWith(APlayerState* PlayerState) override;
 
@@ -56,4 +61,7 @@ protected:
 	/** 255 = none yet. */
 	UPROPERTY(ReplicatedUsing = OnRep_SuitColour)
 	uint8 SuitColour = 255;
+
+	UPROPERTY(Replicated)
+	bool bCrewDead = false;
 };

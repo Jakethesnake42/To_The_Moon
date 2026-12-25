@@ -124,6 +124,13 @@ public:
 	/** V2 debug Revive: Air and Warmth 100, Health at least 25, up at once (no woozy). False when not down. */
 	bool ServerRevive(const TCHAR* Why);
 
+	/** V3.8, Gibby's Lone Crew Policy (UCrewLossSubsystem, solo, once per mission): the death record flagged, the suit
+	 *  off, back up in the crew quarters at LoneCrewAir / Warmth / Health, woozy for LoneCrewWoozySeconds. */
+	void ServerApplyLoneCrewPolicy(const TCHAR* Why);
+
+	/** Server, V3: this body's death record on UCrewVitalsRecords, INDEX_NONE when not dead. */
+	int32 GetDeathRecordIndex() const { return DeathRecordIndex; }
+
 	/** V2.4: the Gopher Recovery Tug set this person down (UOutsideStateComponent::ServerTugPickup calls it, the immediate
 	 *  tug too): a blacked-out person's Air and Warmth to at least TugWakeFloor. */
 	void ServerOnTugPickup();

@@ -372,6 +372,21 @@ void URunResultsWidget::BuildLayout()
 	TowedStampText = MakeText(LOCTEXT("TowedStamp", "TOWED"), TEXT("Black"), 30, ResultsRed());
 	TowedInner->SetContent(TowedStampText);
 
+	// TOTAL LOSS (stage 17 V3.8): the TOWED stamp's style, shown only after the all-dead end
+	TotalLossStamp = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("TotalLossStamp"));
+	TotalLossStamp->SetPadding(FMargin(4.0f));
+	TotalLossStamp->SetBrushColor(ResultsRed());
+	TotalLossStamp->SetRenderTransformAngle(-4.0f);
+	TotalLossStamp->SetVisibility(ESlateVisibility::Collapsed);
+	UHorizontalBoxSlot* TotalLossSlot = Hero->AddChildToHorizontalBox(TotalLossStamp);
+	TotalLossSlot->SetVerticalAlignment(VAlign_Center);
+	TotalLossSlot->SetPadding(FMargin(16.0f, 0.0f, 0.0f, 0.0f));
+	UBorder* TotalLossInner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	TotalLossInner->SetBrushColor(ResultsCream());
+	TotalLossInner->SetPadding(FMargin(16.0f, 6.0f));
+	TotalLossStamp->SetContent(TotalLossInner);
+	TotalLossInner->SetContent(MakeText(LOCTEXT("TotalLossStamp", "TOTAL LOSS"), TEXT("Black"), 30, ResultsRed()));
+
 	// Gibby's stamp: a coloured frame round a cream box, tilted, slammed down last
 	StampOuter = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Stamp"));
 	StampOuter->SetPadding(FMargin(5.0f));
@@ -570,6 +585,10 @@ void URunResultsWidget::RefreshContent()
 		{
 			TowedStampText->SetText(Summary.bTowed ? LOCTEXT("TowedStamp", "TOWED") : LOCTEXT("BerthRefusedStamp", "BERTH REFUSED"));
 		}
+	}
+	if (TotalLossStamp)
+	{
+		TotalLossStamp->SetVisibility(Summary.bCrewLost ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
 	// The stamp slams down again only when it changes (a rebuild with the same rating keeps it in place)
@@ -1043,6 +1062,27 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 			{ MakeText(LOCTEXT("OutsideLabel", "OUTSIDE"), TEXT("Bold"), 15, ResultsInk()), 0.16f },
 			{ OutsideText, 0.84f }
 		}, FMargin(0.0f, 1.0f));
+	}
+
+	// Stage 17 V3.5: the crew ("Crew: 2 of 3 reported for duty") and one line per death
+	if (!Summary.CrewLine.IsEmpty())
+	{
+		UTextBlock* CrewText = MakeText(FText::FromString(Summary.CrewLine), Summary.bCrewLost ? TEXT("Bold") : TEXT("Regular"), 15,
+			Summary.bCrewLost ? ResultsRed() : ResultsInk());
+		CrewText->SetAutoWrapText(true);
+		AddRow({
+			{ MakeText(LOCTEXT("CrewLabel", "CREW"), TEXT("Bold"), 15, ResultsInk()), 0.16f },
+			{ CrewText, 0.84f }
+		}, FMargin(0.0f, 1.0f));
+		for (const FString& DeathLine : Summary.CrewDeathLines)
+		{
+			UTextBlock* DeathText = MakeText(FText::FromString(DeathLine), TEXT("Italic"), 15, ResultsInk());
+			DeathText->SetAutoWrapText(true);
+			AddRow({
+				{ MakeText(FText::GetEmpty(), TEXT("Bold"), 15, ResultsInk()), 0.16f },
+				{ DeathText, 0.84f }
+			}, FMargin(0.0f, 1.0f));
+		}
 	}
 
 	// Fees, grouped

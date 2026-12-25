@@ -130,6 +130,10 @@ public:
 	/** The berth was refused this mission (Arrival must not dock the ship). */
 	static bool IsBerthRefused(const UObject* WorldContextObject);
 
+	/** Server: every bag and passenger still aboard is returned to sender with its existing fine ("Returned to sender: X
+	 *  (Why)"), the F7D.5b rule; also stage 17 V3.8's all-dead stand-in before the unload. Returns the total billed. */
+	int32 ServerBillReturnedToSender(const FText& Why);
+
 	/** Seconds left on the hand-off / hold / 90 s countdown (-1: none). */
 	float GetCountdownSecondsLeft() const;
 

@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Flight/PilotSeat.h"
+#include "Vitals/CrewSpectate.h"
 #include "Physics/CrewBodyBridge.h"
 #include "Flight/FlightDeckAssets.h"
 #include "Flight/ShipNavComponent.h"
@@ -1304,6 +1305,12 @@ bool APilotSeat::BuildPilotPanelLines(const APlayerController* PC, TArray<FStrin
 	if (AEvaAirlock::BuildPilotPanelLine(PC, CrewOutsideLine))
 	{
 		OutLines.Add(CrewOutsideLine);
+	}
+	// Stage 17 V3.5: "CREW DOWN: Kit DECEASED (hold) | Zib BLACKED OUT 0:09 (cabin)" while anyone inside is down
+	FString CrewDownLine;
+	if (TTMCrewSpectate::BuildCrewDownLine(PC, CrewDownLine))
+	{
+		OutLines.Add(CrewDownLine);
 	}
 	// F7a: "Port thruster out: she pulls left.", the engine limit and the red line, the blind glass
 	bool bFlyAmber = false;

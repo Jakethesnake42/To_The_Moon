@@ -437,6 +437,19 @@ struct FRunSummary
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	bool bBerthRefused = false;
 
+	/** Stage 17 V3.8: every crew member died (the all-dead end): the TOTAL LOSS stamp, the berth-refusal pay rules until
+	 *  V4, always SEE ME. */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	bool bCrewLost = false;
+
+	/** Stage 17 V3.5: the CREW row ("Crew: 2 of 3 reported for duty") and one line per death, from UCrewVitalsRecords at
+	 *  the first build and kept after (the same text however often the summary is rebuilt). */
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	FString CrewLine;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Payout")
+	TArray<FString> CrewDeathLines;
+
 	/** F7: who docked her and how ("Docked by Zib: 0.3 m/s, 0.2 m off. Textbook."); "" without the docking station. */
 	UPROPERTY(BlueprintReadOnly, Category = "Payout")
 	FString DockingLine;

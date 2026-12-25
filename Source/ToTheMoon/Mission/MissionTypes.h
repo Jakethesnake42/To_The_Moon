@@ -164,4 +164,16 @@ struct FMissionPhaseState
 	/** Seconds that were left when the timer stopped (negative = it was already in overtime). */
 	UPROPERTY(BlueprintReadOnly, Category = "Mission")
 	float TimerStoppedSecondsLeft = 0.0f;
+
+	/** Stage 17 V3.8: every crew member died: the all-dead end (TOTAL LOSS). Set once, cleared by StartMission. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	bool bCrewLost = false;
+
+	/** Server world time the all-dead end began (the CREW LOST card runs from here). */
+	UPROPERTY()
+	double CrewLostServerTime = 0.0;
+
+	/** Where the ship was at the all-dead end (ECrewLostWhere: 0 the pad, 1 towed, 2 docked). */
+	UPROPERTY()
+	uint8 CrewLostWhere = 0;
 };

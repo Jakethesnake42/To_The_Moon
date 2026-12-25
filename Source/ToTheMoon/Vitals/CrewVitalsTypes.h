@@ -210,6 +210,56 @@ struct FCrewVitalsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Deceased cam", meta = (ClampMin = "0.01", Units = "Seconds"))
 	float DeceasedCamLagSeconds = 0.5f;
 
+	// ---- V3: spectating, the all-dead end, the Lone Crew Policy (Docs/Vitals_Plan.md "V3 numbers", PLACEHOLDER) ----
+
+	/** The deceased cam's time before the dead player becomes a spectator. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "0", Units = "Seconds"))
+	float SpectateDelaySeconds = 2.0f;
+
+	/** The last death to the all-dead end (the CREW LOST card then shows this long before the results). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "0", Units = "Seconds"))
+	float CrewLostDelaySeconds = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "0", Units = "Seconds"))
+	float CrewLostCardSeconds = 3.0f;
+
+	/** SHOULDER view: this far behind and above the watched crewmate's eyes (a spring arm: never through walls). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (Units = "Centimeters"))
+	float ShoulderBackCm = 250.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (Units = "Centimeters"))
+	float ShoulderUpCm = 60.0f;
+
+	/** The heckle ping: marker time, one per this per dead player, the trace length. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "0.1", Units = "Seconds"))
+	float HeckleMarkerSeconds = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "0", Units = "Seconds"))
+	float HeckleCooldownSeconds = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "100", Units = "Centimeters"))
+	float HeckleTraceCm = 2000.0f;
+
+	/** The watch list re-targets a spectator whose view went away at this interval. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "0.05", Units = "Seconds"))
+	float WatchRecheckSeconds = 0.25f;
+
+	/** Gibby's Lone Crew Policy (solo, once per mission): back up at these values, woozy for LoneCrewWoozySeconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate")
+	bool bLoneCrewPolicy = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "1", ClampMax = "100"))
+	float LoneCrewAir = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "1", ClampMax = "100"))
+	float LoneCrewWarmth = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "1", ClampMax = "100"))
+	float LoneCrewHealth = 50.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "0", Units = "Seconds"))
+	float LoneCrewWoozySeconds = 3.0f;
+
 	/** The tank's drain rate (percent per second). */
 	float GetSuitTankDrainPerSecond() const { return 100.0f / FMath::Max(SuitTankSeconds, 1.0f); }
 };
@@ -306,6 +356,15 @@ struct FCrewDeathRecord
 	FTTMAirReading Air;
 	/** The body is back in the ship (the hold or the fore), updated while it lies there; false for a body that left. */
 	bool bRecovered = false;
+	/** V3.6: not a death in the world: they left while blacked out ("left mid-nap"). A leave for the all-dead rule. */
+	bool bLeftWhileDown = false;
+	/** V3.8: Gibby's Lone Crew Policy brought them back (not on the dead list). */
+	bool bLoneCrewPolicy = false;
+	/** Up again by a debug Revive, or back in their body (not on the dead list; the record stays for the results). */
+	bool bRevived = false;
+
+	/** On the dead list: dead this mission and not brought back. */
+	bool IsStillDead() const { return !bLoneCrewPolicy && !bRevived; }
 };
 
 /** What the HUD, the prompt and the debug read: a crew member's vitals now (the server's live values, or the owner's

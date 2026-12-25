@@ -130,6 +130,9 @@ bool UMissionDirectorComponent::StartMission(EMissionRunType RunType, const UMis
 
 	ActivePhases = MoveTemp(CleanPhases);
 	PhaseState.RunType = RunType;
+	PhaseState.bCrewLost = false;
+	PhaseState.CrewLostServerTime = 0.0;
+	PhaseState.CrewLostWhere = 0;
 	SoloTimerMultiplier = FMath::Max(0.01f, UMissionTemplate::OrDefaults(Template)->SoloTimerMultiplier);
 
 	if (FeeLedger.Num() > 0)
@@ -227,6 +230,23 @@ bool UMissionDirectorComponent::JumpToPhase(EMissionPhase Phase)
 	}
 
 	EnterPhaseAtIndex(Index);
+	return true;
+}
+
+bool UMissionDirectorComponent::ServerSetCrewLost(uint8 Where)
+{
+	if (!HasServerAuthority() || !IsMissionActive() || PhaseState.bCrewLost)
+	{
+		return false;
+	}
+	PhaseState.bCrewLost = true;
+	PhaseState.CrewLostServerTime = GetServerWorldTime();
+	PhaseState.CrewLostWhere = Where;
+	UE_LOG(LogMission, Log, TEXT("CREW LOST during %s (where %d)."), *GetPhaseDisplayName(PhaseState.Phase).ToString(), static_cast<int32>(Where));
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->ForceNetUpdate();
+	}
 	return true;
 }
 

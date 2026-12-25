@@ -13,6 +13,16 @@ void AToTheMoonPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AToTheMoonPlayerState, SuitColour);
+	DOREPLIFETIME(AToTheMoonPlayerState, bCrewDead);
+}
+
+void AToTheMoonPlayerState::ServerSetCrewDead(bool bDead)
+{
+	if (HasAuthority() && bCrewDead != bDead)
+	{
+		bCrewDead = bDead;
+		ForceNetUpdate();
+	}
 }
 
 bool AToTheMoonPlayerState::IsColourTakenByOther(int32 Index) const

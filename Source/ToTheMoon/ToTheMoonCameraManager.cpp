@@ -2,6 +2,7 @@
 
 
 #include "ToTheMoonCameraManager.h"
+#include "Vitals/CrewSpectate.h"
 #include "Flight/ShipNavComponent.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "GameFramework/Character.h"
@@ -70,5 +71,11 @@ void AToTheMoonCameraManager::UpdateViewTarget(FTViewTarget& OutVT, float DeltaT
 	if (FMath::Abs(FeltRollDeg) > 0.01f)
 	{
 		OutVT.POV.Rotation.Roll += FeltRollDeg;
+	}
+
+	// Stage 17 V3: a spectator's EYES / SHOULDER / ship cam / remains view (local)
+	if (UCrewSpectateComponent* Spectate = UCrewSpectateComponent::Get(PCOwner))
+	{
+		Spectate->ApplyCamera(OutVT, DeltaTime);
 	}
 }

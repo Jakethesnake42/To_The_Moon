@@ -13,6 +13,7 @@
 #include "Cargo/LaunchReadyButton.h"
 #include "Cargo/CargoManifestComponent.h"
 #include "Passengers/PassengerManifestComponent.h"
+#include "Vitals/CrewSpectate.h"
 #include "EngineUtils.h"
 #include "TimerManager.h"
 #include "GameFramework/PlayerController.h"
@@ -62,7 +63,27 @@ void AToTheMoonGameMode::Logout(AController* Exiting)
 	if (GetWorld())
 	{
 		GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::RescaleBoardingTimerForCrew);
+		GetWorldTimerManager().SetTimerForNextTick(this, &AToTheMoonGameMode::NoteCrewLeaveNextTick);
 	}
+}
+
+void AToTheMoonGameMode::NoteCrewLeaveNextTick()
+{
+	if (UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(this))
+	{
+		Loss->ServerNoteLeave();
+	}
+}
+
+void AToTheMoonGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
+{
+	UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(this);
+	if (Loss && Loss->ServerHandleJoin(NewPlayer))
+	{
+		// Dead this mission: spectating with no pawn (no RestartPlayer)
+		return;
+	}
+	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
 }
 
 void AToTheMoonGameMode::RescaleBoardingTimerForCrew()

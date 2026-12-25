@@ -1,6 +1,8 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Payout/PayoutComponent.h"
+#include "Vitals/CrewSpectate.h"
+#include "Vitals/CrewVitalsRecords.h"
 #include "Payout/RunResultsWidget.h"
 #include "Arrival/CargoDeliveryComponent.h"
 #include "Damage/ShipDamageComponent.h"
@@ -601,9 +603,17 @@ void UPayoutComponent::BuildSummary()
 		Summary.RunTimeSeconds = RunSummary.RunTimeSeconds;
 		Summary.CrewNames = RunSummary.CrewNames;
 		Summary.HostName = RunSummary.HostName;
+		Summary.CrewLine = RunSummary.CrewLine;
+		Summary.CrewDeathLines = RunSummary.CrewDeathLines;
 	}
 	else
 	{
+		// Stage 17 V3.5: the CREW row from the death records, kept from here on (a body carried in during Payout must
+		// not change the lines)
+		if (const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+		{
+			Records->BuildResultsLines(Summary.CrewLine, Summary.CrewDeathLines);
+		}
 		Summary.RunTimeSeconds = RunStartServerTime >= 0.0 ? static_cast<float>(FMath::Max(0.0, GetServerNow() - RunStartServerTime)) : 0.0f;
 		if (const UWorld* World = GetWorld())
 		{
@@ -633,7 +643,10 @@ void UPayoutComponent::BuildSummary()
 	int32 BestPay = 0;
 	// F7D.5b: a refused berth pays no contract pay and refunds every fare (TOWED wins: the tug docks it)
 	const UShipDamageComponent* DamageForRefusal = UShipDamageComponent::Get(this);
-	const bool bNoContractPay = UDockingControlComponent::IsBerthRefused(this) && !(DamageForRefusal && DamageForRefusal->IsTowed());
+	// Stage 17 V3.8 until V4: the all-dead end pays as a refused berth (and the tow, if towed, is on the bill)
+	Summary.bCrewLost = Director->IsCrewLost();
+	const bool bNoContractPay = (UDockingControlComponent::IsBerthRefused(this) && !(DamageForRefusal && DamageForRefusal->IsTowed()))
+		|| Summary.bCrewLost;
 	auto AddCrateLine = [&](FName ManifestId, UCargoCrateType* CrateType, EDeliveryOutcome Outcome, ECargoCondition Condition, int32 DentCount, bool bLate)
 	{
 		FRunCrateLine& Line = Summary.Crates.AddDefaulted_GetRef();
@@ -978,7 +991,7 @@ void UPayoutComponent::BuildSummary()
 	Summary.BestPossibleNet = Summary.BestPossiblePay - Summary.BestPossibleFuelBill;
 	Summary.RatingRatio = Summary.BestPossibleNet > 0 ? static_cast<float>(Summary.NetProfit) / static_cast<float>(Summary.BestPossibleNet) : 0.0f;
 
-	if (Summary.NetProfit < 0 || Summary.bBerthRefused)	// F7D.5b: a refused berth is always SEE ME
+	if (Summary.NetProfit < 0 || Summary.bBerthRefused || Summary.bCrewLost)	// F7D.5b: a refused berth is always SEE ME; V3.8 TOTAL LOSS too
 	{
 		Summary.Rating = ECrewRating::SeeMe;
 	}
@@ -1043,6 +1056,11 @@ bool UPayoutComponent::ShouldShowRunResults(const UObject* WorldContextObject)
 		return false;
 	}
 	const EMissionPhase Phase = Director->GetCurrentPhase();
+	// Stage 17 V3.8: the CREW LOST card shows first
+	if (TTMCrewSpectate::IsCrewLostCardShowing(WorldContextObject))
+	{
+		return false;
+	}
 	return Phase == EMissionPhase::Payout || Phase == EMissionPhase::Complete;
 }
 

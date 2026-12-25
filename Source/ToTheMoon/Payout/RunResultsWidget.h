@@ -182,6 +182,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> TowedStampText;
 
+	/** Stage 17 V3.8: the red TOTAL LOSS stamp (the all-dead end), beside TOWED when both apply. Placeholder look (V5). */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> TotalLossStamp;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ContinueButton;
 
