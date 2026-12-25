@@ -1,6 +1,6 @@
 # Reward Loop Plan: the bank, the catalogue, cosmetics and ship upgrades (milestone 5)
 
-**Status (25 Dec 2026): R1 built (company save and bank); R2 build spec ready ("R2 build spec" under section 12); R3-R5 spec only.** Owner: game-designer, numbers by economy-designer. The build spec for
+**Status (25 Dec 2026): R1 built (company save and bank); R2 built (the Hangar and the Wish Book), reviewed by reading, needs playtest ("R2 playtest checklist"); R3-R5 spec only.** Owner: game-designer, numbers by economy-designer. The build spec for
 the part of milestone 5 that `Docs/Roadmap.md` said "still needs a spec": the company bank, the shop, cosmetics and ship
 upgrades, with the roof pillbox asteroid blaster (`Docs/ShipLayout_Plan.md` section 11) as the first big upgrade. Every
 design call here was made by Claude while Jake was away and is marked **[Claude, 18 Dec 2026]**; the full list is in
@@ -686,6 +686,34 @@ read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, Ho
 - **Numbers:** `DebtFloor` -2,250 (economy R2), `CountersignWindowSeconds` 20, `CountersignHoldSeconds` 1,
   `GateLeverHoldSeconds` 1, `bFullRefundUntilGateOpens` true (FCompanyTuning, matching Data/Milestone5_Rewards.csv;
   the two hold times have no row yet).
+
+### R2 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+In PIE, Esc may stop play instead of closing the book: rebind Stop or test in Standalone.
+
+Solo:
+- [ ] Session start and CONTINUE both open the Hangar; crates won't lift; Start engines is refused; the gate gives a full Boarding clock.
+- [ ] Order the lamp: paid at once, on the shelf. Return it: exact price back. Restart: the save matches.
+- [ ] Fresh company: bobblehead COMING SOON 0/1; after one run it orders at 0.
+- [ ] Open the book, press Esc, click the dimmed background then Esc: movement and mouse look come back every time.
+
+2 players (swap who requests):
+- [ ] Order, countersign at the lectern: both banks drop once, both see the decor, hear the till and the capsule.
+- [ ] Lapse, cancel by requester, cancel by host, requester leaves: nothing spent, the pending line clears on both.
+- [ ] Non-host pulls the lever: refused with the host's name. Host pulls it with an order pending and the client's book open: cancelled, book closed, client can move.
+- [ ] Late joiner in the Hangar sees bank, decor and pending line, with no till or puff replayed.
+
+With lag (200 ms):
+- [ ] Countersign as the clock reaches 0:00, and cancel against countersign: one outcome, one charge.
+- [ ] Double-click ORDER and RETURN: one purchase, one refund.
+
+Try to break it:
+- [ ] Both order at once: one wins. Countersign after the bank is changed with `CompanyBank -500`: refused, nothing spent.
+- [ ] Quit in the Hangar after buying (kept) and with an order pending (nothing spent).
+- [ ] Stand in the gateway as CONTINUE drops the shutter; push crates with your body before the gate.
+- [ ] TOTAL LOSS, CONTINUE: CREDIT HOLD stamp, floor -2,250 (solo -2,000), gate opens.
+- [ ] Die solo or with a friend dead at Payout, CONTINUE: everyone alive in the Hangar, lives reset.
+- [ ] Packaged build: book textures, catalogue copy, meshes and sounds appear.
 
 ## 13. Numbers and the sim
 

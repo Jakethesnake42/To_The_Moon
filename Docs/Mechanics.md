@@ -22,7 +22,7 @@ Rules:
 Placeholder numbers (built-in fallback, `MakeDefaultPhases`): Boarding 180 s / fee 250, Cargo Unload 240 s / fee 250, Shore Leave 300 s / fee 200 (the code and `Data/Milestone3_Economy.csv`; the older 500 / 750 / 500 was wrong). A Mixed run without an asset gets Boarding 220 s / 250 and Cruise 120 s. Pre-flight Checks 90 s / 150. Other phases are untimed unless a template auto-advances them. A `UMissionTemplate` data asset per run type, listed on the game mode (`MissionTemplates`), overrides these.
 
 Debug console commands (any player, forwarded to the server; the five Mission* gameplay commands are compiled out of Shipping):
-- `MissionStart [Cargo|Passenger|Mixed]` start or restart (default Cargo)
+- `MissionStart [Cargo|Passenger|Mixed] [hangar]` start or restart (default Cargo; straight to Boarding unless `hangar`)
 - `MissionNext` advance one phase
 - `MissionJump <Phase>` jump, for example `MissionJump CargoUnload`; `Complete` ends the mission
 - `MissionExpire` run out the current phase's timer now (charges the fee once; refused if untimed or already expired)
@@ -239,8 +239,8 @@ Rules:
 - **One company per host.** The server loads the most recently saved company slot (3 slots, `TTM_Company_1` to `_3`) when the game state starts. With none on disk it makes "Gopher Spacelines Franchise #0042" in the first free slot with a bank of 1,000 (`StartingBalance`). Clients never read or write a save: they play on the host's company and see it through replication. A client who hosts later uses their own saves.
 - **Paid once per run.** When the run summary is first built (Payout starts) the server records the opening bank and applies the statement: closing = opening + net - Easy Credit + written off. The save is written at once. A later rebuild of the same summary (a late fee, `MissionJump`, a second build) is applied against the same opening, so the bank moves to the new closing and never pays twice; a rebuild that changes nothing writes nothing. MissionStart (next run, restart, jump) closes the statement and clears the ledger. A run quit before lift-off banks nothing; quit after lift-off, it is billed on the next load as an abandoned flight (see "Crew vitals", "Deaths and money").
 - **Gibby's Easy Credit.** If opening + net is below 0, interest of 10% of the debt (at least 50) is taken, on every statement while in debt, even a profitable one that leaves the bank negative.
-- **The floor.** A statement never closes below -2,500 (a crew) or -2,000 (a crew of one: the statement lists 1 name). The rest is "Forgiven" (written off, counted on the company's Easy Credit totals).
-- **CREDIT HOLD** (`bCreditHold`) while the bank is below 0. R1 only shows it; team purchases (R2) will read it.
+- **The floor.** A statement never closes below -2,250 (a crew; -2,500 before R2) or -2,000 (a crew of one: the statement lists 1 name). The rest is "Forgiven" (written off, counted on the company's Easy Credit totals).
+- **CREDIT HOLD** (`bCreditHold`) while the bank is below 0. The Wish Book refuses team purchases while it is on (stage R2).
 - **Record.** Each banked run adds 1 to runs completed, +1 passenger runs if not cargo, +1 field runs if hazard pay was earned, +1 EXEMPLARY stamps for an Exemplary rating.
 - **Company switch mid-run.** `CompanyLoad` or `CompanyBank` after a run was banked stops that run's rebuilds moving the bank. `CompanyLoad` or `CompanyNew` also takes the old run's ledger off the results screen; that run stays banked in the old company.
 
@@ -262,6 +262,30 @@ Code: `Company/CompanyTypes.h` (`FCompanyTuning`, `FCompanyData`, `FCompanyRunLe
 - **`SaveVersion` is 2** (stage 17 V4); nothing reads it. A version 1 save loads with no pending flight.
 
 Playtest checklist: `Docs/RewardLoop_Plan.md`, "R1 playtest checklist".
+
+## The Hangar and Gibby's Wish Book (milestone 5, stage R2)
+
+Status: **Built, needs playtest.** Reviewed by reading only at be9f11b (25 Dec 2026); not built or run by the reviewer. Spec: `Docs/RewardLoop_Plan.md`, "R2 build spec" and "R2 build notes"; checklist "R2 playtest checklist". Art: `Docs/Art/RewardLoop_Brief.md`.
+
+- **The Hangar.** After CONTINUE, `NextRun` and a session's first auto-start, the crew waits on the Gate 3 deck: phase None with `bInHangar`, no timer, fees or drains. Crates can't be grabbed, Start engines is refused, the board reads GATE 3 CLOSED / BOARDING SOON, the bank shows top right. `ttm.SkipHangar 1`, `-unattended` and a plain `MissionStart` skip it.
+- **OPEN THE GATE.** The host holds Use 1 s (others are told who the host is). Boarding starts with the full clock (solo x1.25 read now), any pending order is cancelled, returns end, the shutter rolls up in 1.5 s.
+- **The book.** Tap Use on the lectern; Esc closes it, arrows or A/D turn pages, the reader stands still. It closes when the gate opens. Listed: lava lamp 400; bobblehead 0 after 1 completed run. Locked pages read COMING SOON TO YOUR DEPOT with progress.
+- **Orders.** Solo: paid and fitted at once. Two or more: a pending order, one per company; another crew member holds Use on the lectern 1 s within 20 s; otherwise it lapses and nothing is spent. The requester (1 s hold, or CANCEL in the open book) or the host (CANCEL or `WishBookCancel`) can cancel; the requester leaving cancels. While an order is pending, the lectern's Use countersigns or cancels, so it doesn't open the book.
+- **Refusals.** CREDIT HOLD (bank below 0, the free bobblehead too), not enough in the bank, already fitted, locked, not in the Hangar.
+- **Returns.** Anything bought in this Hangar visit goes back for the price paid (buyer or host) until the gate opens. Not saved: a host who quits in the Hangar keeps the purchase.
+- **Decor.** Lava lamp and bobblehead appear aboard from the saved `OwnedIds`, with a puff and clatter on a live fit; late joiners see them quietly. Not grabbable.
+- **Co-op split.** The server decides and saves everything (`UCompanyComponent::ServerShopAction`). Clients send requests and read `FCompanyNetState` (`PendingOrder`, `ReturnableIds`, `TubeSerial`, `PaidSerial`, `HostName`). Panel, sounds, capsule, shutter art and decor are local.
+- **Numbers** (`FCompanyTuning`): countersign window 20 s, countersign hold 1 s, lever hold 1 s, shop closed below 0, full refund until the gate.
+- **Catalogue.** `/Game/Data/DT_Catalogue`; non-Shipping falls back to `Data/Catalogue.csv`, then two built-in rows. `InShop` 1 lists a row.
+- **Debug (not in Shipping).** `WishBookList`, `WishBookOrder <id>`, `WishBookSign`, `WishBookCancel`, `WishBookReturn <id>`, `WishBookOpen` (Hangar only), `HangarOpen` (host), `CompanyGive/CompanyTake <id>` (host), `MissionNext` (opens the gate), `ttm.WishBookTest`.
+- **Code:** `Company/Catalogue`, `Company/CompanyShop.cpp`, `Company/HangarGate`, `Company/WishBookLectern`, `Company/WishBookWidget`, `Company/CompanyDecorSocket`, `Mission/MissionDirectorComponent` (`StartMission`, `ServerOpenGate`), `ToTheMoonGameMode` (`ShouldUseHangar`), `ToTheMoonPlayerController`. Actors are placed by hand in the run levels.
+
+### R2 known limits (reviewer-qa, 25 Dec 2026)
+- The server does not check that the sender is at the lectern (`ServerWishBookAction`); only a modified client could use that.
+- A countersign hold signs whatever order is pending when it ends, if the first one was replaced during the 1 s.
+- Switching company (debug commands) inside the Hangar stops the gate from closing that visit; a pending order then lapses instead.
+- RETURN shows to every reader; anyone but the buyer or host is refused.
+- `ttm.WishBookTest` works on the real company save and restores it at the end.
 
 ## Sounds (placeholder)
 
