@@ -739,6 +739,7 @@ queries (physics provides `IsBeingCarried`, gameplay reads the rest from built g
   capsule across the floor: at most `CrewLiftReachCm` 150 cm, with `CrewLiftServerSlackCm` 50 cm of lag slack on the
   server. Both are PLACEHOLDER tuning in `FCrewVitalsTuning`. You still pick the body by aiming within 3 m, and the
   `RMB: carry` prompt uses the same test.
+- **Carrier view [Claude, 25 Dec 2026].** The carried body's legs filled the carrier's downward view, so the floor and jump seats could not be aimed at. The carried body's mesh is hidden on the carrier's own machine only (its shadow stays); everyone else sees the shoulder pose. The carrier's cues are the shadow, the x0.5 walk and the HUD.
 - **Canister prompts.** An empty canister aimed at someone reads `[E] Canister empty`, with no hold; a press gets the
   refusal. Holding a canister aimed at nothing usable shows a quiet hint where the prompt goes: `Aim at a blacked-out
   crewmate`, or `Canister empty`.
