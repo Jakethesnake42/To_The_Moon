@@ -257,7 +257,17 @@ SMACK_P, SMACK_LOCKOUT_S = 0.5, 3               # F5.6: instant, works half the 
 SMACK_RETRY_S = {"solo": SMACK_LOCKOUT_S + 1, "crew": 1.5}   # after a zap: wait out the lockout / "you try!"
 RAIL_S = LOCKER_WALK_S + 2 + 3 + 1.5            # F5.7: fetch the wrench, slide the freed crate off, 3 bolts, re-strap
 RAIL_MAX_POPS = 1             # F5.7 Must: the first hold hit pops one point (Should: up to 3, --rail-pops 3)
-EVA_OUT_S, EVA_IN_S = 25, 20  # suit, helmet, clip the tether, cycle out / climb back, cycle in
+# The EVA trip, re-timed for stage 17 V4 [Claude, 25 Dec 2026] from the built steps and the F6e Gibby Jets (was 25 / 20,
+# a guess from before the airlock and the jets were built). Out: walk to the suit locker 4 s, suit on 5 s, to the D-ring
+# 4 s, clip 1 s, seal the inner door 2 s, CYCLE out 5 s plus the door opening 2 s (23 s to the hatch plane), then jet to
+# the job: 13 m on average from the rear door, 120 cm/s2 to the 300 cm/s cap and the station hold's 180 cm/s2 brake,
+# about 6.5 s plus 1.5 s to aim and settle (8 s). In: jet back 8 s, CYCLE in (shut, latch, repressurise) 7 s; the suit
+# stays on. Out 31 s, in 15 s: 46 s of overhead, about what the old guess had (45 s): the jets save about 12 s of rail
+# climbing, and the built seal and door steps add about the same. The suit's 4 min of air covers four such trips.
+EVA_LOCKER_TO_HATCH_S, EVA_JET_TRAVEL_S, EVA_CYCLE_IN_S = 4 + 5 + 4 + 1 + 2 + 5 + 2, 8, 7
+EVA_OUT_S = EVA_LOCKER_TO_HATCH_S + EVA_JET_TRAVEL_S     # 31: suit, clip, seal, cycle out, jet to the job
+EVA_IN_S = EVA_JET_TRAVEL_S + EVA_CYCLE_IN_S             # 15: jet back, cycle in
+EVA_RAIL_TRAVEL_S = 14        # the same 13 m hand over hand on the rails (jets empty or unclipped): about 1 m/s
 OUT_JOB_S = {"rivet": 20, "dent": 15, "part": 25}   # rivet a plate over a patch / bang out a dent / bolt a part back
 
 # The air leak and fire moods (F5.8, F5.9), priced in fares through the passenger mood bands (replaces the old money

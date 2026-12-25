@@ -203,6 +203,9 @@ included):
 
 ## Money and the results (V4) [Claude, 19 Dec 2026, PLACEHOLDERS for economy-designer]
 
+> Numbers set by economy-designer on 25 Dec 2026: see "V4 economy, as decided" just below. The 300 and "halves it"
+> placeholders are replaced.
+
 - **Crew death:** "Crew replacement and paperwork" 300 per dead crew member, category Airlock and recovery, shown as
   **Accidents and recovery** from V4 (display name only; `EMissionFeeCategory::AirlockRecovery` keeps its value).
   "Body recovered" halves it.
@@ -214,6 +217,40 @@ included):
   The canister and the locker are free.
 - Dying costs the dead player nothing personally, except what their gig says (most gigs need you alive, see
   `Docs/SideGigs_Plan.md`).
+
+### V4 economy, as decided (economy-designer) [Claude, 25 Dec 2026]
+
+Full reasoning, tables and sim results: `Docs/Economy.md`, "Vitals and death: the money". Rows:
+`Data/Milestone5_Vitals.csv` (new) and `OutOfFuelTowFee` in `Data/Milestone4F_Damage.csv`. Check:
+`Tools/EconomySim/vitals_sim.py`, 18 V rules, all pass.
+
+- **Death:** "Crew replacement and paperwork" **250** per death record, plus "Body not recovered" **150** when the body
+  is neither aboard nor tug-collected at Payout. So: hauled in 250, collected by the tug 350 (its crew tow 100), lost
+  400. Category Airlock and recovery, shown as "Accidents and recovery".
+- **Revive:** free, every path. A tug wake bills only the existing crew tow and spacewalk report.
+- **Rescue bonus:** crew stays **50** (Event only, under the passenger's 125, under the 150 report). **Never for a
+  body** (as built, a body reeled in after a blowout would earn it), never from the tug, never for a canister revive.
+- **Canister:** refill free; lost overboard **50**, confirmed.
+- **Gibby's Lone Crew Policy:** **500**, one line replacing the death lines; adrift adds the crew tow. Dearer than the
+  dearest co-op death (it gives the hand back) and than the 70 s it can save adrift at the best solo pay plus a late
+  fee (439).
+- **EXEMPLARY:** blocked by any death record (Lone Crew Policy, left mid-nap, last leaver).
+- **TOTAL LOSS pays nothing and bills everything.** No contract pay, fares and walk-up fares refunded, **no hazard
+  pay, no bonuses** (By the book included). Bills every fee so far, fuel actually pumped, the death lines, everything
+  not delivered returned to sender **wherever the ship is**, and in flight the **4,500** tow that replaces the repair
+  bill (as built). **No emergency fuel top-up** (the pad's 1,750 goes). Always SEE ME.
+- **Quitting:** leaving mid-nap and the last leaver bill as a death with no body (400). **New: the abandoned flight.**
+  A host who quits after lift-off gets the TOTAL LOSS bill, with no body recovered, as a statement on the next load.
+  It is kept in the save from lift-off and refreshed at every phase change. A save shape change: see Economy.md.
+- **The leftovers:** the out-of-fuel tow stays **400** and moves to Accidents and recovery. The EVA trip is re-timed
+  for the jets (out 31 s, in 15 s; one trip with a rivet 66 s, still inside the 74 s after the field).
+- **Exploit checks** (`vitals_sim.py`):
+  - Every crew's mean finish is at least 7,414 above the kindest TOTAL LOSS. With hindsight, at most 0.1% of finished
+    runs end below it.
+  - Against the worst finish the crew cannot avoid, from every subset of the manifest aboard, a TOTAL LOSS is always
+    worse (by 350 at the least).
+  - Quitting never costs less than dying in the same place.
+  - The Lone Crew Policy is never cheaper than being careful.
 
 ## Passengers and NPCs [Claude, 19 Dec 2026; scope 24 Dec 2026; open question 1 for Jake]
 
@@ -962,7 +999,7 @@ count **connected crew who are alive** (have a pawn and are not Dead; blacked ou
    will see to the ship.` (docked).
 6. **The results:** TOTAL LOSS stamp (and TOWED if towed), `Crew: 0 of 3 reported for duty` (the count is the crew who
    were aboard at lift-off or joined later), and the death lines.
-7. **Money until V4:** the payout reads `bCrewLost` and, until economy-designer sets V4's rules, pays the run exactly as
+7. **Money until V4** (replaced by "V4 economy, as decided" above, 25 Dec 2026): the payout reads `bCrewLost` and, until economy-designer sets V4's rules, pays the run exactly as
    the F7D.5b berth refusal does (no contract pay, the existing refusal fees and refunds), plus the tow when towed. V4
    replaces this with its own rules (the earlier plan's "cargo delivered Late and Damaged, passengers Furious" is
    economy-designer's call to confirm). No new numbers in V3.

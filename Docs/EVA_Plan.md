@@ -1226,6 +1226,10 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
   "Gibby Jets Deluxe", a bigger tank, in the Wish Book).
 - Check: job trips get shorter. Re-time the EVA trip in `damage_sim.py` (today 45-70 s) and say whether the 90 s field
   Cruise still fits; nothing should get easier to the point of a free EXEMPLARY.
+  - **Done [Claude, 25 Dec 2026], economy-designer, stage 17 V4.** The trip is out 31 s (locker, suit, clip, seal,
+    CYCLE, door, 8 s of jets) and in 15 s; it was 25 and 20. One trip with a rivet takes 66 s (was 65), so it still
+    fits in the 74 s after the field. No damage rule moves and there is no free EXEMPLARY. See `Docs/Economy.md`,
+    "Vitals and death: the money".
 - Check: tug and tow rates unchanged (adrift play is unchanged by design); spacewalk report unchanged.
 
 ### Build stages (one PR each, after the Earth launch and the dome terminal)
