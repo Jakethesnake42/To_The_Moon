@@ -12,8 +12,8 @@ vl() { tail -n +$1 $LOG | grep -a "\[Vitals\]\|\[CrewBody\]\|anister\|\[Rack\]\|
 v2go() {
   local run=${1:-Passenger}
   $B "@py|import unreal; unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).load_level('/Game/Maps/Test/Lvl_${run}Run')"; sleep 6
-  pie 2; loadf6e3; $B "server|EventBlowoutRoll off"; RUN=$run lmanual | tail -1
-  $B "server|NextStep off" "client|NextStep off" "server|MissionHUD" "client|MissionHUD" "server|EventBlowoutRoll off"
+  pie ${NP:-2}; loadf6e3; $B "server|EventBlowoutRoll off"; RUN=$run lmanual | tail -1
+  $B "server|NextStep off" "client|NextStep off" "client2|NextStep off" "server|MissionHUD" "client|MissionHUD" "client2|MissionHUD" "server|EventBlowoutRoll off"
   loadv2 >/dev/null
   local l=$(grep -a "\[V2\] grab" $LOG | tail -1)
   echo "H=$(echo "$l" | grep -o 'host [^ ]*' | cut -d' ' -f2); C=$(echo "$l" | grep -o 'client [^ ]*' | cut -d' ' -f2)" > $SH2/names.sh; cat $SH2/names.sh
