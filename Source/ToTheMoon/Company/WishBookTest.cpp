@@ -13,7 +13,8 @@
 //    order and closing the returns; the pair debt floor -2,250 and the solo floor -2,000;
 //  - the book's panel through Slate itself (R2 editor round): pointer clicks on ORDER, RETURN, CANCEL and CLOSE, then Esc
 //    and the Use key, each close giving the input back to the game. Slate skips drawing under -nullrhi, so the run turns
-//    Slate.SkipWidgetDrawingInHeadlessMode off for these steps (the hit-test grid is built while drawing).
+//    Slate.SkipWidgetDrawingInHeadlessMode off for these steps (the hit-test grid is built while drawing), after switching
+//    world rendering off (FViewport::SetGameRenderingEnabled) so the sized game viewport never asks for a back buffer.
 // The bank and the owned items are put back at the end.
 
 #include "Company/Catalogue.h"
@@ -37,6 +38,7 @@
 #include "HAL/IConsoleManager.h"
 #include "HAL/FileManager.h"
 #include "Misc/App.h"
+#include "UnrealClient.h"
 #include "Company/TTMCompanySave.h"
 
 #if !UE_BUILD_SHIPPING
@@ -243,6 +245,14 @@ namespace TTMWishBookTestLocal
 					Note(TEXT("no pawn, Slate or Slate.SkipWidgetDrawingInHeadlessMode: the panel's Slate checks are not run"));
 					bUiSkipped = true;
 					return 0.0f;
+				}
+				// Under -nullrhi, Slate's layout gives the game viewport a real size, and FViewport::Draw then asks the null
+				// renderer for a back buffer it doesn't have (check(Target), SceneViewport.cpp). World rendering is switched off
+				// first: Slate still lays out, ticks and hit-tests. It stays off for the rest of this headless process (the
+				// viewport keeps its size). Not touched when the process can render (PIE, a windowed run).
+				if (!FApp::CanEverRender())
+				{
+					FViewport::SetGameRenderingEnabled(false);
 				}
 				SavedSkipDrawing = CVar->GetInt();
 				CVar->Set(0, ECVF_SetByCode);

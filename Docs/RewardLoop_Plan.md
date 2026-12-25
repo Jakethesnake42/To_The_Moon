@@ -706,7 +706,13 @@ read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, Ho
   its queue points when the gate opens (`UPassengerManifestComponent::StartRoster`, from the phase change out of None),
   then boarding opens as before. A run that skips the Hangar spawns them at the start, as before. They do not walk out
   from behind the shutter (the nav mesh there is unchecked) [Claude, 25 Dec 2026]. Bags are luggage cargo and are
-  unchanged.
+  unchanged. The stowaway roll follows the roster, not MissionStart: `UPassengerManifestComponent::OnRosterStarted`
+  (server, once per run) queues it for the next tick (`UTicketCheckComponent::HandleRosterStarted`), so a Hangar run
+  rolls when the gate opens and a run without the Hangar can't roll twice (R2 review). Nothing else that listens to
+  MissionStart reads the roster (the blowout roll and shore leave don't). `DA_Mission_Mixed` has `StowawayCount` 0, so
+  mixed runs never roll. Tests: `ttm.Stowaway.ForceRoll 1` (not Shipping) puts the rolled stowaway aboard;
+  `ttm.HangarRosterTest` (Tools/Tests/passengers/hangar_roster_headless.sh, Lvl_CargoRun and Lvl_PassengerRun)
+  checks Passenger and Mixed runs with and without the Hangar: the roster and the roll once each, at the right time.
 - **The lever's ratchet** is one looping audio component on the handle, started with the hold and stopped on release,
   cancel, a hold left stale for 1 s (a disconnect) and EndPlay; it no longer spawns a sound every 0.5 s. The lectern
   plays one-shots only (nothing to fix).
@@ -731,7 +737,8 @@ read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, Ho
   "Order No. N (...) cleared: the requester X left the session"; anyone else leaving logs that the order stays.
 - **Test:** `ttm.WishBookTest` now clicks ORDER, RETURN, CANCEL and CLOSE through `FSlateApplication` pointer events,
   presses Esc and the Use key, and checks the cursor is off and the input mode is Game Only after each close. It turns
-  `Slate.SkipWidgetDrawingInHeadlessMode` off for those steps and puts it back.
+  `Slate.SkipWidgetDrawingInHeadlessMode` off for those steps and puts it back; under `-nullrhi` it first turns world
+  rendering off (`FViewport::SetGameRenderingEnabled(false)`), else the sized game viewport asserts for a back buffer.
 
 ### R2 playtest checklist (reviewer-qa, 25 Dec 2026)
 

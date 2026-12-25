@@ -1273,6 +1273,7 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 
 	if (bCrewCarryPose)
 	{
+		bCrewRagdollKneeling = false;
 		TickCrewCarryPose(DeltaTime);
 		return;
 	}
@@ -1280,6 +1281,12 @@ void UToTheMoonCharacterMovementComponent::TickCrewRagdoll(float DeltaTime)
 	if (bGravity && CrewRagdollBlendOut <= 0.0f)
 	{
 		TickCrewRagdollRighting(DeltaTime);
+	}
+	else
+	{
+		// No righting (outside, no gravity, blending out): the righting tick no longer clears the kneel, so clear it here,
+		// else a body that went outside kneeling could never force-sleep (R2 review)
+		bCrewRagdollKneeling = false;
 	}
 
 	// The leash: the pelvis follows the capsule (lying: near its bottom; floating: its centre)

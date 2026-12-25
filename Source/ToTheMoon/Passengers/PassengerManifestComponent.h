@@ -19,6 +19,8 @@ struct FDeliveryReceiptState;
 enum class EOutsideCause : uint8;
 
 DECLARE_MULTICAST_DELEGATE(FOnPassengerManifestChanged);
+/** Server: this run's roster has spawned (at MissionStart, or when the gate opens on a run that starts in the Hangar). */
+DECLARE_MULTICAST_DELEGATE(FOnPassengerRosterStarted);
 
 /** What a crew member asked to do with a passenger (Grab / Throw on a passenger; ServerPassengerAction). */
 enum class EPassengerHandAction : uint8
@@ -81,6 +83,13 @@ public:
 
 	/** Any side: fires when the replicated manifest changes. */
 	FOnPassengerManifestChanged OnManifestChanged;
+
+	/** Server: fires once per run when the roster spawns. Anything that needs this run's passengers (the stowaway roll)
+	 *  starts from here, not from OnMissionStarted: on a Hangar run the roster waits for the gate. */
+	FOnPassengerRosterStarted OnRosterStarted;
+
+	/** Server, tests: how often the roster has spawned since the last MissionStart (1 once it has; never 2). */
+	int32 GetRosterStartsThisMission() const { return RosterStartsThisMission; }
 
 	/** Any side: every passenger aboard is seated and belted (true with nobody aboard). SEAT BELTS truth. */
 	bool AreAllAboardBelted() const;
@@ -359,6 +368,7 @@ private:
 	/** R2: a passenger run that started into the Hangar: the roster spawns when the gate opens (the spec: nobody queues
 	 *  while the crew shops). */
 	bool bRosterWaitsForGate = false;
+	int32 RosterStartsThisMission = 0;
 	/** Earth launch: each standing passenger's last stumble on the ground (GroundStumbleCooldownSeconds). */
 	TMap<TWeakObjectPtr<APassengerCharacter>, double> LastGroundStumbleTime;
 	/** Per bag or freight crate (cargo ManifestId): dents already charged to the owner's mood, and those whose loss was

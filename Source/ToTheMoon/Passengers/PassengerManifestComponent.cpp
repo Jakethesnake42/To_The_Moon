@@ -402,6 +402,7 @@ void UPassengerManifestComponent::ResetForNewMission(EMissionRunType RunType)
 	bRoughRotationApplied = false;
 	FieldNearMissMoods = 0;
 	bRosterWaitsForGate = false;
+	RosterStartsThisMission = 0;
 	BagDentsSeen.Reset();
 	BagLossSeen.Reset();
 	LastGroundStumbleTime.Reset();
@@ -442,6 +443,8 @@ void UPassengerManifestComponent::StartRoster()
 		FMath::Max(0.05f, Tuning.AboardCheckIntervalSeconds), true);
 	RebuildEntries();
 	MarkManifestChanged();
+	++RosterStartsThisMission;
+	OnRosterStarted.Broadcast();
 }
 
 void UPassengerManifestComponent::DestroyPassengers()

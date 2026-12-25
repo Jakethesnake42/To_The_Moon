@@ -33,7 +33,6 @@ namespace TTMHangarGateLocal
 	constexpr float GateLeverPulledPitch = -35.0f;
 	/** The handle springs back (released early) or settles at this rate (deg/s). */
 	constexpr float GateLeverReturnDegPerSecond = 240.0f;
-	/** The ratchet clicks every this long while held (the 0.5 s loop). */
 	/** The ratchet loop stops this long after a full hold should have ended (a lost stop). */
 	constexpr double GateLeverRatchetStaleSeconds = 1.0;
 	/** Without the art: the post's Pivot and Lamp sockets (UE cm, the mesh notes). */
