@@ -1376,6 +1376,9 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
       - **[Claude, 24 Dec 2026]** The ticks follow hold time, not the tank, so other players hear them without the tank being replicated finely.
     - The suit locker's refill plays `SFX_FullDing` at the locker too (`MulticastJetsFullDing`, every machine).
     - A late joiner hears the valve's hiss if someone is already holding it (BeginPlay replays the press).
+    - **Backpack yaw (round 2 fix):** ABP_Unarmed holds the Manny torso about 23 deg off the actor's facing, and the pack inherited it, so the nozzle pairs were uneven.
+      - The pack now sits on BackpackSocket turned by `BackpackSocketYawDeg` (-23, on the suit component). Headless `ttm.EvaSuitYawTest` (`Tools/Tests/eva/suit_yaw_headless.sh`): pack within 0.6 deg of the actor at idle; Fwd nozzles at -32 / +30 deg, Aft at -134.7 / +134.7.
+      - **[Claude, 24 Dec 2026]** A fixed offset, since the twist barely moves (21.5 walking, 23 idle and floating). The chest box and belt keep the torso's twist: they have no direction to get right, and they sit on the body.
     - The wearer's muffle sets the audio component's `bEnableLowPassFilter` / `LowPassFilterFrequency` before `Play()`: the setters only reach a sound already playing.
 
 ### Test checklist (2-player PIE, listen server + 1 client; the client is the spacewalker unless it says otherwise)

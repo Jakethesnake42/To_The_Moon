@@ -106,8 +106,10 @@ protected:
 	/** Every machine: the bay number meshes from SuitNumber. */
 	void ApplySuitNumber();
 
-	/** Every machine: Part on the body's Socket, else at FromFeet (actor frame, cm above the feet) on the body. */
-	void AttachSuitPart(UStaticMeshComponent* Part, FName Socket, const FVector& FromFeet) const;
+	/** Every machine: Part on the body's Socket (turned by SocketRotation there), else at FromFeet (actor frame, cm above
+	 *  the feet) on the body. */
+	void AttachSuitPart(UStaticMeshComponent* Part, FName Socket, const FVector& FromFeet,
+		const FRotator& SocketRotation = FRotator::ZeroRotator) const;
 
 	/** Every machine: the lamp, the helmet, the tick, the cached walk factor from bSuited. */
 	void ApplySuited();
@@ -131,6 +133,12 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Look")
 	FName BackpackSocketName = TEXT("BackpackSocket");
+
+	/** F6e-3: the backpack's turn on BackpackSocket (deg, about its own up). ABP_Unarmed holds the Manny torso (pelvis to
+	 *  spine_05) about 23 deg left of the actor's facing (21.5 walking, 23 idle and floating), and the jets push in the
+	 *  actor's frame, so the pack is turned back to face the way the crew member does. ttm.EvaSuitYawTest measures it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Look")
+	float BackpackSocketYawDeg = -23.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Look")
 	FName ChestSocketName = TEXT("ChestSocket");
