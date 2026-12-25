@@ -1,6 +1,6 @@
 # Vitals, Death and Spectating Plan (milestone 5, stage 17)
 
-**Status (24 Dec 2026): spec, split into build stages V1-V5. V1 built and merged (PR 63, as-built notes under V1). V2 built, needs playtest (24 Dec 2026).** Owner:
+**Status (25 Dec 2026): spec, split into build stages V1-V5. V1 merged (PR 63) and V2 merged (PR 64), both need playtest. V3 spec ready to build.** Owner:
 game-designer. Build spec for stage 17 of `Docs/MissionFlow_Plan.md`. It comes first in the side gig block because the
 Saboteur and the Foil (stage 20), the bomb and the alien (stages 19-20) and the rough-housing tether unhook (stage 18)
 all need people who can die. Numbers marked PLACEHOLDER are starting points for economy-designer and playtest. Design
@@ -171,6 +171,8 @@ summary where they differ [Claude, 24 Dec 2026].
 
 ## Spectating (V3) [Claude, 19 Dec 2026]
 
+> Superseded in detail by "V3: spectating, the dead list, the all-dead end" below (25 Dec 2026).
+
 - A dead player becomes a **spectator** at once. The camera moves to the first living crew member's eyes (or a
   shoulder view, toggle with Jump); Next/Prev (left and right mouse) cycles through the living crew. With nobody alive,
   the camera is the Hull-O-Vision hull camera.
@@ -184,6 +186,8 @@ summary where they differ [Claude, 24 Dec 2026].
 - At `MissionStart` every dead player respawns in the crew quarters in uniform, all vitals full.
 
 ## When everyone is dead (V3) [Claude, 19 Dec 2026; leave rule 24 Dec 2026]
+
+> Superseded in detail by V3.8 below (25 Dec 2026): money waits for V4, solo gets Gibby's Lone Crew Policy by default.
 
 The mission can now end early for the first time. When a **death** leaves no connected crew member alive (solo
 included):
@@ -282,8 +286,8 @@ reviewer-qa's read and `Docs/Mechanics.md` entry.
 | --- | --- | --- | --- |
 | **V1** | Vitals component, suit air tank, air spaces, drains and refills, the vitals row, locker hold, pilot line, debug. **No blackout, no death.** | gameplay-coder (all); editor-operator (tests) | Suit locker (F6e-2 refill), wrist strip HUD area, pilot line, MissionStart reset. Reads only: outside state, airlock, hold door, leaks, interior volume, nav mode. |
 | **V2** | Blackout, revive (good air, crank, tow, ring, canister, tug), death, the limp body and its carry, the canister prop and rack | gameplay-coder (states, rules, canister, prompts); physics-netcode (limp movement, carrying a crew pawn, limp float, ring auto-catch); pipeline-artist (placeholder canister and rack, Could); editor-operator (rack placement in `Lvl_CargoRun` and `Lvl_PassengerRun`, tests) | Grabber carry, F6c tow and tug pickup, life ring, tether crank, people pull, seats (pilot, copilot, passenger seats untouched), suit `EndPlay`, MissionStart |
-| **V3** | Spectating, the dead list, rejoin rules, the all-dead end and the last-leaver rule | gameplay-coder; editor-operator | Player controller camera, Hull-O-Vision, game mode login and respawn, mission director `JumpToPhase`, hull-0 tow path |
-| **V4** | Death fee and "Body recovered", category label, EXEMPLARY rule, CREW row and cause lines, TOTAL LOSS stamp | economy-designer (numbers, `Data/` rows, `Docs/Economy.md`, balance check); gameplay-coder (payout and results code); editor-operator | `UPayoutComponent`, run summary, `RunResultsWidget`, the TOWED stamp, EXEMPLARY rules |
+| **V3** | Spectating, the dead list, rejoin rules, the all-dead end, the solo Lone Crew Policy, the last-leaver rule, the CREW row, cause lines and TOTAL LOSS stamp (text) | gameplay-coder; physics-netcode (ship at rest, eye-view smoothing, re-possess); editor-operator | Player controller camera and input, HUD, Hull-O-Vision, game mode login and respawn, mission director `JumpToPhase`, hull-0 tow path, docking, payout and results |
+| **V4** | Death fee and "Body recovered", category label, EXEMPLARY rule, the all-dead end money, the Lone Crew Policy price | economy-designer (numbers, `Data/` rows, `Docs/Economy.md`, balance check); gameplay-coder (payout and results code); editor-operator | `UPayoutComponent`, run summary, `RunResultsWidget`, the TOWED stamp, EXEMPLARY rules |
 | **V5** | Look and sound: frost, grey and red screen edges, blackout fade art, heartbeat, wake gasp, halo, economy hood look, canister final mesh, PA lines, row blink polish | art-director (brief `Docs/Art/Brief_Vitals.md` first); pipeline-artist (assets); gameplay-coder (hooks); editor-operator (shots, 2P sound check) | Helmet frame drawing, stage 11 bubble helmet (crew only get the hood swap), PA system |
 
 The smallest version worth playtesting is **V1 + V2**: tanks that run out and friends who can save you. V3 makes it
@@ -778,23 +782,316 @@ queries (physics provides `IsBeingCarried`, gameplay reads the rest from built g
 - [ ] Four players down at once: frame rate, and bodies settling without twitching.
 - [ ] Packaged build: canister and rack visible, ragdoll works.
 
-## V3: spectating, the dead list, the all-dead end
+## V3: spectating, the dead list, the all-dead end (ready to build)
 
-**Must:** the spectator view per "Spectating", Next/Prev, the shoulder toggle, the Hull-O-Vision fallback, the banner;
-the dead list by unique net id (rejoin stays dead, a blacked-out leaver is dead); `MissionStart` respawns the dead in
-the crew quarters; a death that leaves nobody alive jumps to Payout through the hull-0 tow path; the last-leaver rule.
-**Should:** dead players can ping a spot for the living (a small "!" for 3 s) for heckling with purpose.
-**Server/client:** the dead list and the end are server; the camera is the owner's client only.
-**Tests:** client dies and cycles the host and the hull camera; client rejoins: still a spectator; 3 players, two die:
-the third finishes the run; both die (2P) and solo death: Payout at once with TOWED; the last living player leaves:
-the dead respawn and the mission goes on; `MissionStart`: everyone alive in uniform; the dead never see the living's
-vitals row; regression: the hull-0 tow on its own, join in flight.
+**Status (25 Dec 2026): spec ready; builds on V2 as merged (PR 64).** Every call here is **[Claude, 25 Dec 2026]**
+unless marked. Where this section and the summaries above ("Spectating", "When everyone is dead", "Money and the
+results") differ, this section wins.
+
+**Goal:** dying stops being a dead end for the player. You watch your friends (and heckle them), you can see what they
+see, the ship knows who is gone, the results screen tells the story, and if nobody is left the run ends at once with a
+TOTAL LOSS. Nobody gets a free life by leaving and coming back.
+
+**Smallest version worth playtesting:** the spectator view with Next/Prev over the living crew, the dead list with
+rejoin, the all-dead end to the results with TOTAL LOSS, and `MissionStart` bringing everyone back.
+
+**Built hooks V3 uses (from V2):** `UCrewVitalsRecords` (death records with net id, cause, time, place and recovered,
+and the left-while-down list); `BodyUnpossess` (the body already falls, floats, is carried, towed and tug-picked with
+no controller, and keeps its replicated `CrewName`); the deceased cam (replaced here); the `OnMissionStarting` native
+delegate (the vitals' MissionStart reset runs before the airlock's set-downs); the F7D.5b berth-refused path
+(`UDockingControlComponent`), which already jumps from Arrival straight to Payout; the hull-0 tow (`bTowed`, the TOWED
+stamp).
+
+### V3.1 Dying makes you a spectator (server)
+
+1. At the death step (V2.5) the server waits **2 s** (`SpectateDelaySeconds`) so the dead player sees their own body go
+   limp from the deceased cam, then:
+2. **Unpossesses the body** through the same path as `BodyUnpossess`. The body stays in the world as an unpossessed
+   limp pawn with its `CrewName` (V3.3).
+3. **Marks the player dead:** `bIsDead` on `AToTheMoonPlayerState` (replicated to everyone), and the death record's net
+   id joins the server's **dead list** (V3.5).
+4. **Puts the controller in spectating with no pawn.** No spectator pawn and no free flying: the controller's view
+   target is set **by the server** (`SetViewTarget`, which the engine sends to the owner) to the first entry of the
+   watch list (V3.2). Server-set because the server must know where a pawnless player is looking: replication relevancy
+   and sound both go by the view target, so a dead player watching a spacewalker 60 m out still gets that spacewalker.
+5. Tells everyone with a notice: `[Ship] Kit has died (ran out of air). Gibby is sorry for your loss.`
+
+The 2 s wait is skipped for a player who rejoins dead (V3.6) and does not apply to the solo near-death (V3.8).
+
+### V3.2 What they can watch, and how they cycle
+
+**The watch list** (server-built, in this order):
+1. **Living crew** (connected, has a pawn, not Dead; blacked-out crew count as living), in the player state order
+   (`PlayerArray`), skipping yourself.
+2. **The ship's cameras:** the hull camera mounts `AHullCamMount` for DOOR, TAIL, PORT, STBD and NOSE (not DOCK), as
+   "SHIP CAM: TAIL" and so on. The camera actor itself is the view target; this needs no render target and does not
+   touch the pilot's monitor.
+3. **Your body** ("YOUR REMAINS"), if it still exists.
+
+- The first view after death is the first living crewmate; with nobody alive, the TAIL camera.
+- **Controls while dead** (a small spectate input context the controller adds while `bIsDead`, priority above the
+  default one; it is built at runtime the same way as the EVA fallback keys if no assets are set):
+  - **LMB:** next.
+  - **RMB:** back.
+  - **Space:** for a crewmate, toggles **EYES** (their first-person view, the default) and **SHOULDER** (250 cm behind
+    and 60 cm above them, a spring arm that never goes through walls).
+  - **E:** the heckle ping (Should, V3.4).
+  - Esc: the menu, as always.
+- The client sends `ServerSpectateStep(+1 or -1)`; the server moves along the current watch list and sets the view
+  target. The EYES or SHOULDER choice is local to the dead player's camera manager (no RPC).
+- **The list keeps up by itself:** when the person you watch dies, leaves, or (V3.8) the run ends, the server moves you
+  to the next entry within 0.5 s. A new player joining is added at their place in the order.
+- **EYES on a remote crewmate:** the camera sits at their eye height and uses their replicated aim pitch
+  (`RemoteViewPitch`) and yaw. The watched pawn's own body mesh is hidden on the spectator's machine only (like the
+  owner's view), their held item stays. physics-netcode smooths the remote eye view so a simulated proxy's corrections
+  don't shake the camera (V3.10).
+
+### V3.3 What the dead player sees and hears (owner client only)
+
+| Piece | Shows |
+| --- | --- |
+| **Banner** (top centre, small) | `You are deceased. Gibby is sorry for your loss.` |
+| **Watching line** (bottom centre, where the vitals row was) | `WATCHING: Zib  (BLACKED OUT 0:09)  |  EYES   [LMB] next  [RMB] back  [SPACE] view` (the state tag comes from the public vitals struct: nothing, `LOW`, `BLACKED OUT 0:09`; never the values), or `WATCHING: SHIP CAM: TAIL`, or `WATCHING: YOUR REMAINS` |
+| **Shared HUD** | The Next step line, notices, PA subtitles and the phase timer, as everyone sees them |
+| **Never** | Anyone's vitals row, wrist strip, Use prompts, dossier or wrist card (owner-only stays owner-only), the helmet frame, the crosshair |
+| **Sound** | The audio listener follows the view (the engine default for the view target). The V2 muffle on the dead player is off |
+
+- **Talking and emotes: nothing new.** The game has no in-game voice chat; players use their own voice app, so the
+  dead keep talking as they were. No emotes. The heckle ping (Should) is the only way the dead act in the world.
+
+### V3.4 The heckle ping (Should)
+
+- E while watching a crewmate in EYES or SHOULDER: a small Gibby-blue `!` marker appears for 3 s at the point the
+  watched view is aimed at (a line trace from the view, 20 m), seen by everyone, with a soft "boop". One ping per 3 s
+  per dead player. The marker reads `Kit says: look!`.
+- Server: `ServerHecklePing`, rate-limited, traces from the dead player's current view target; a multicast (unreliable)
+  draws it on every machine. It never moves anything.
+- Purpose: the dead can point at the hole, the drifting crate or the forgotten canister. Being dead should feel like
+  being the annoying back-seat driver, not being benched.
+
+### V3.5 The body, and the dead list
+
+**The body** stays an unpossessed limp pawn, all V2 rules: it can be carried, tossed, towed, cranked and tug-picked, its
+recovered flag follows it (V2: true while it lies in the hold or fore), and the limp label reads `Kit (deceased)`. No
+halo until V5. A body that falls out of the world is destroyed and stays "not recovered". The dead player owns nothing
+in it any more (their controller has no pawn).
+
+**The dead list** (server, `UCrewVitalsRecords`): every death record has the unique net id (or the name with no id).
+"Is this id dead this mission?" is one lookup used by the rejoin rule and the all-dead check. `bIsDead` on the player
+state is the replicated copy for every screen.
+
+**The pilot panel:** a new line under CREW OUTSIDE, shown only when someone is down:
+`CREW DOWN: Kit DECEASED (hold) | Zib BLACKED OUT 0:09 (cabin)`. Down crew outside keep their V2 tags on the CREW
+OUTSIDE line and are not repeated here. Place names: `hold`, `cabin` (any fore space), `outside`. The line is built on
+every machine from replicated state (player state `bIsDead`, the public vitals struct, the body's position, the V1 air
+space lookup).
+
+**The results screen (text only in V3; V4 adds the money lines):**
+- A **CREW** row on the run summary: `Crew 2/3 reported for duty`, then one line per death:
+  `Kit: forgot that the hold is the airlock. 4:12 into the flight. Body recovered.`
+- Cause lines (by cause and place; PLACEHOLDER copy for the art-director's tone pass):
+
+| Cause | Place | Line |
+| --- | --- | --- |
+| Air | outside | "{Name}: ran out of air outside. The view was lovely." |
+| Air | hold | "{Name}: forgot that the hold is the airlock." |
+| Air | cabin | "{Name}: couldn't find the hole in time." |
+| Cold | any | "{Name}: froze solid. Brave, though." |
+| Health | any | "{Name}: had an accident." (stages 18-20 add the real causes) |
+| Debug | any | "{Name}: deleted by management." |
+| Left while blacked out | any | "{Name}: left mid-nap. Presumed deceased." |
+
+- Then `Body recovered.` or `Body not recovered.` (from the record; a player who left is never recovered).
+- The run summary is built on the server by `UPayoutComponent` from `UCrewVitalsRecords` and replicates as today
+  (the records never leave the server). It must build the same lines however many times the summary is rebuilt
+  (`Docs/Gotchas.md`: "The run summary can be built more than once").
+- **Stamps:** a red **TOTAL LOSS** stamp beside Gibby's (next to TOWED when both apply), only for the all-dead end
+  (V3.8). Placeholder look: the TOWED stamp's style in red; the final art is V5.
+- Should: a revive line per rescue ("Zib had a little nap outside. Kit brought a canister."), which needs a small
+  blackout record (who, cause, woken how, by whom for a canister or a carry) added to `UCrewVitalsRecords`.
+
+### V3.6 Rejoining, and leaving while down
+
+- **A dead player who leaves:** their body stays (it is already unpossessed). On rejoin, the game mode looks the new
+  login's net id up in the dead list. Dead: no pawn is spawned; the controller goes straight into spectating (no 2 s
+  wait) and `bIsDead` is set on the new player state.
+- **A player who left while blacked out** (V2's left-while-down list): their body left with them (V2). On leaving, V3
+  turns this into a **death record** at once: cause "left while blacked out", place where they were, not recovered.
+  That death is checked by the all-dead rule as a leave, not a death (V3.8). On rejoin: spectator, as above.
+- **Players without a net id** (PIE, LAN with no online subsystem): keyed by the player name, as V2 does. A rename
+  between leaving and rejoining in PIE is a known gap, not a cheat worth closing.
+- **A spectator who leaves:** nothing changes in the world.
+
+### V3.7 Late joiners
+
+- A brand-new player (id not on the dead list) joins as today: alive, full vitals, in the crew quarters (the game mode's
+  CrewQuarters spawn after lift-off). They join the watch lists at their place in the order.
+- A new player joining during the all-dead card or Payout spawns alive as today and sees the results; they do not undo
+  the TOTAL LOSS.
+
+### V3.8 Who is left: the all-dead end, solo, and the last leaver
+
+**The check** (server, `UCrewVitalsComponent` or the records subsystem), run after every death and every leave:
+count **connected crew who are alive** (have a pawn and are not Dead; blacked out counts as alive).
+
+| Case | When | What happens |
+| --- | --- | --- |
+| **All-dead end** | A **death** leaves 0 alive and the mission is running and before Payout | The end below |
+| **Solo near-death** (default, see open question 4) | The mission has exactly one connected crew member and they die for the first time this mission | Gibby's Lone Crew Policy, below. A second solo death is the all-dead end. |
+| **Last leaver** | A **leave** leaves 0 alive while at least one dead player is connected, before Payout | The dead respawn alive in the crew quarters (V3.9 respawn), full vitals: notice `[Ship] HR found your paperwork. Back to work.` The death records stay (V4 still bills them); `bIsDead` clears. |
+| Nobody connected | A leave leaves no one | Nothing (the session ends as today) |
+| Payout or later | Any | Nothing: no deaths happen then (drains are off; Health hits are not built) |
+
+**The all-dead end:**
+1. The server waits **3 s** after the death (the PA line and the body landing). Late joiners in those 3 s don't cancel
+   it [Claude, 25 Dec 2026: simpler than re-checking, and the joiner sees the card].
+2. Sets a new mission flag **`bCrewLost`** (replicated with the mission state) and stores the time.
+3. **If the ship has lifted off and is not Docked:** the ship is towed. A new entry point on the ship damage component
+   (`ServerTowForCrewLoss`) sets `bTowed` exactly as the hull-0 tow does (TOWED stamp, its notice text replaced by
+   "Gibby has called the Gopher Recovery Tug. Nobody answered the radio."). The ship's flight is ended the way the
+   F7D.5b berth refusal ends it before its jump, so nothing flies, docks or bumps a lane wall during the payout
+   (gameplay-coder: reuse that path's nav handling; physics-netcode checks the ship comes to rest without a jolt).
+   **Docked or still on the pad:** no tow.
+4. **`JumpToPhase(Payout)`**, forward only, from any phase between Boarding and Refuel (never a phase inserted in the
+   middle, `Docs/Gotchas.md`). Systems that act on leaving their phase (In-flight Events, Arrival, the unload) see an
+   ordinary jump, as with the berth refusal.
+5. **Every client** shows a 3 s card over the spectator view, then the results: `CREW LOST` big, and under it
+   `Gopher Recovery Tug #7 is towing the ship home.` (towed), `The ship never left the pad.` (pad) or `The ground crew
+   will see to the ship.` (docked).
+6. **The results:** TOTAL LOSS stamp (and TOWED if towed), `Crew: 0 of 3 reported for duty` (the count is the crew who
+   were aboard at lift-off or joined later), and the death lines.
+7. **Money until V4:** the payout reads `bCrewLost` and, until economy-designer sets V4's rules, pays the run exactly as
+   the F7D.5b berth refusal does (no contract pay, the existing refusal fees and refunds), plus the tow when towed. V4
+   replaces this with its own rules (the earlier plan's "cargo delivered Late and Damaged, passengers Furious" is
+   economy-designer's call to confirm). No new numbers in V3.
+8. CONTINUE works for dead players (the V2 checklist's dead host case); the next `MissionStart` respawns everyone
+   (V3.9).
+
+**Gibby's Lone Crew Policy (the solo near-death, default; flagged for Jake as open question 4):**
+- Solo only (exactly one connected crew member at the moment of death), once per mission.
+- Instead of becoming a spectator, after the 2 s deceased cam the screen fades and you are **respawned alive in the
+  crew quarters** at Air and Warmth 25 and Health 50, woozy for 3 s, with no suit. Your old body is removed (so there is
+  no body to recover). PA: "Gibby's Lone Crew Policy has been applied. Please try harder."
+- The death record stays (cause and place as usual) with a `LoneCrewPolicy` flag; the results line reads
+  `Kit: {cause line} Revived under Gibby's Lone Crew Policy.` V4 decides whether it costs money.
+- A second solo death that mission is the all-dead end.
+- If a second player joins later, the policy is already spent or not, as it was; with two or more connected crew it
+  never applies.
+- Why: solo has nobody to revive you; one death ending a long solo run felt too harsh to ship as the default, but a
+  second death still ends it, so the danger stays real.
+
+### V3.9 MissionStart: everyone back in a pawn
+
+Inside the V2 `OnMissionStarting` handler (before the airlock's set-downs), for every connected crew controller:
+- **Dead with a body still in the world:** the body is reset by V2 (limp off, full, moved to its crew quarters spot);
+  then the controller **re-possesses its own body**. The view goes back to first person, the spectate input context is
+  removed, `bIsDead` clears.
+- **Dead with no body** (left and rejoined, fell out of the world, the solo policy removed it): `RestartPlayer` at the
+  crew quarters spot (a new pawn in uniform, no suit).
+- **Bodies of players who are not connected** are destroyed.
+- The dead list, the records, `bCrewLost`, the Lone Crew Policy use and the heckle timers clear (V2 already clears the
+  records).
+- A `MissionStart` after an all-dead Payout in mid-flight must leave the ship and the nav exactly as a normal
+  `MissionStart` does (back at home). This is the riskiest join of systems in V3 and gets its own test.
+
+### V3.10 Build split by owner
+
+| Owner | Work |
+| --- | --- |
+| **gameplay-coder** | The spectate step after death (delay, unpossess, `bIsDead`, the dead list lookup); the server watch list and `ServerSpectateStep`; the spectate input context; the local EYES and SHOULDER camera modes and hiding the watched mesh on the spectator's machine; the dead player's HUD (banner, watching line, hiding the private HUD); the death notice; the heckle ping (Should); the pilot CREW DOWN line; the run summary CREW row, cause lines and the TOTAL LOSS stamp; rejoin and late-join in the game mode; the left-while-blacked-out death record; the all-dead check, the end, `bCrewLost`, the card, the payout's stand-in rules; `ServerTowForCrewLoss`; the Lone Crew Policy; the `MissionStart` re-possess and `RestartPlayer`; debug; headless test (`ttm.VitalsTest` V3 cases) |
+| **physics-netcode** | The ship coming to rest at the all-dead end with no jolt or lane-wall bump; the remote EYES view smoothing (a simulated proxy's corrections and the aim pitch, so watching a spacewalker isn't jittery); re-possessing a body at `MissionStart` with no correction burst (the V2 `SetBodyState` and no-controller physics flags turned back cleanly); relevancy of far adrift bodies and spacewalkers for a pawnless viewer at 60 m and more |
+| **economy-designer** | Confirms the V3 stand-in money (berth-refusal rules plus the tow) is acceptable until V4; whether the Lone Crew Policy costs money (V4) |
+| **art-director** | A tone pass on the cause lines, the banner, the card and the PA copy (V5 does the look) |
+| **editor-operator** | Builds, the 2P and 3P tests, the spectate input assets if they are made as assets (a script like `Tools/Input/make_eva_jet_inputs.py`) |
+| **reviewer-qa** | Review (no private HUD leaks to a spectator; every leave and rejoin path; the all-dead jump from each phase), `Docs/Mechanics.md` entry |
+
+### V3.11 Server and client split
+
+| Piece | Server | Owner client (the dead player) | Other clients |
+| --- | --- | --- | --- |
+| Becoming a spectator | Delay, unpossess, `bIsDead`, dead list | Sees the view change | See the body, the notice |
+| Watch list and stepping | Builds the list, sets the view target | Sends `ServerSpectateStep`; EYES or SHOULDER locally | Nothing |
+| Watched view | View target drives relevancy and sound | Camera at the target; hides the watched mesh locally | Nothing |
+| Spectator HUD | Nothing | Banner and watching line from replicated state | Nothing |
+| Heckle ping (Should) | Rate limit, trace, multicast | Presses E | Draw the marker |
+| Pilot CREW DOWN line | Nothing new | Built from replicated state | Same |
+| Dead list, left-while-down death record | Server only | Nothing | Nothing |
+| Rejoin as spectator | Game mode login | Spectates at once | `bIsDead` on the new player state |
+| All-dead end, solo policy, last leaver | Server (director, damage, records) | The card and results | Same |
+| Results CREW row, TOTAL LOSS | Run summary built on the server | Results widget | Same |
+| MissionStart re-possess or restart | Server | View back to first person | See the pawn stand up |
+
+### V3.12 Touched built systems and their regression checks
+
+| Built system | What V3 does to it | Regression check |
+| --- | --- | --- |
+| **V2 vitals, body and carry** | Unpossess at death; re-possess at `MissionStart` | `ttm.VitalsTest`, `crewbody_headless.sh` at 0/100/200 ms; carry and tow a body |
+| **V2 deceased cam** | Kept for the first 2 s only | `Kill` shows it for 2 s, then the spectator view |
+| **Game mode login and spawn** (CrewQuarters after lift-off) | Rejoin as spectator; `RestartPlayer` at `MissionStart` | Join in flight (alive, crew quarters); join on the pad; two joiners at once |
+| **Player controller input** (default and EVA fallback contexts, Use, debug RPCs) | A spectate context while dead | Living players' every key unchanged; debug commands still run from a dead host and client |
+| **HUD** (Next step line, notices, prompts, helmet frame) | A pawnless owner path | Living HUD unchanged; nothing in the HUD crashes or draws stale with no pawn |
+| **Hull-O-Vision** (mounts, selector, monitor) | Mounts used as view targets | The pilot's monitor and selector still work while a spectator watches a mount |
+| **Mission director** `JumpToPhase` | Jump to Payout from every phase | The berth-refusal jump (F7D.5b); a normal full run; the In-flight Events phase-change trap (`Docs/Gotchas.md`: test an all-dead end during a blowout) |
+| **Ship damage tow** (hull 0) | New entry point | Hull-0 tow on its own: TOWED stamp, bill |
+| **Docking and arrival** | Ended flight at the all-dead end | AUTO approach and docking in a normal run; nothing docks during an all-dead Payout |
+| **Payout, run summary, results widget, company save** | CREW row, TOTAL LOSS, `bCrewLost` stand-in | A clean run's results and EXEMPLARY; TOWED alone; the bank after an all-dead run matches the bill |
+| **Pilot panel line** | CREW DOWN line | CREW OUTSIDE with jets, air and the V2 tags still fits with three spacewalkers |
+| **Passengers** | Nothing | Boarding and a passenger run to the end (no dead crew) |
+| **MissionStart** (airlock set-downs, suits back, canisters) | Re-possess first | `MissionStart` mid-EVA, mid-blowout, mid-carry, after an all-dead Payout in flight |
+
+### V3.13 Test list
+
+**2 players (listen server + 1 client)**
+- [ ] `Kill <client>`: deceased cam 2 s, then the client watches the host in EYES; Space: SHOULDER; LMB and RMB cycle:
+  host, SHIP CAM DOOR, TAIL, PORT, STBD, NOSE, YOUR REMAINS, host. The banner and the watching line show; the client
+  never sees the host's vitals row, wrist strip or prompts.
+- [ ] The host goes outside and drifts 60 m: the client watching sees them smoothly (no pop, no lost relevancy).
+- [ ] The host carries the client's body through the inner door; the client watches it from YOUR REMAINS.
+- [ ] The pilot panel shows `CREW DOWN: Kit DECEASED (hold)`; moving the body to the cabin changes it to `(cabin)`.
+- [ ] Client leaves and rejoins: spectator at once, no pawn, `bIsDead` set; the old body still lies where it was.
+- [ ] Client blacks out and leaves; rejoins: spectator; results line "left mid-nap".
+- [ ] Both die in flight (client first, then `Kill` host): 3 s, CREW LOST card on both, TOWED and TOTAL LOSS,
+  `Crew: 0 of 2`, two death lines; nothing flies or docks during the Payout; CONTINUE works; `MissionStart`: both alive
+  in the crew quarters in first person, ship at home.
+- [ ] All dead while docked (`Kill` both during Shore Leave): Payout, no TOWED, TOTAL LOSS.
+- [ ] All dead during a blowout (In-flight Events): the jump works and the next mission's blowout roll is not broken.
+- [ ] The client is dead and the host (the only one alive) quits: the session ends for the client as it does today, with
+  nothing stuck on its screen.
+- [ ] Heckle ping (Should): the dead client pings a hole; the host sees `Kit says: look!` for 3 s; spam E: one per 3 s.
+- [ ] Lag 100 ms / 2 %, then 200 ms / 2 %: the view steps within the ping; EYES on a moving host doesn't shake.
+
+**Solo**
+- [ ] First death: Gibby's Lone Crew Policy: respawn in the crew quarters at 25/25/50, woozy, old body gone, PA line.
+- [ ] Second death: CREW LOST, TOTAL LOSS, `Crew: 0 of 1`, both lines (the first with the policy note).
+
+**3 players (listen server + 2 clients)**
+- [ ] Two die: the survivor finishes the run; the dead cycle the survivor and the ship cameras only (not each other).
+- [ ] The survivor blacks out: the dead see `BLACKED OUT 0:09` on the watching line; the survivor dies: the all-dead end.
+- [ ] Client A dead, client B (the only living client) leaves while the host is dead: the last-leaver rule respawns the
+  host and A alive ("HR found your paperwork"), the run goes on, the deaths are still in the results.
+- [ ] A new player joins while two are dead: alive in the crew quarters, added to the dead players' watch lists.
+- [ ] `MissionStart` with one body carried, one body outside and one dead player whose body fell out of the world:
+  all three alive in the crew quarters, nobody inside anyone.
+- [ ] The regression list in V3.12.
+- [ ] Perf: two spectators watching a spacewalker, server frame time within the V2 budget.
+
+### V3 numbers (all PLACEHOLDER)
+
+| Number | Value |
+| --- | --- |
+| `SpectateDelaySeconds` | 2 s (deceased cam before spectating) |
+| `CrewLostDelaySeconds` | 3 s (last death to the end), card 3 s |
+| SHOULDER view | 250 cm behind, 60 cm up, spring arm |
+| Heckle ping | 3 s marker, 1 per 3 s, 20 m trace |
+| Lone Crew Policy respawn | Air 25, Warmth 25, Health 50, woozy 3 s, once per mission, solo only |
+| Watch list re-target | within 0.5 s |
 
 ## V4: money and the results
 
 **Must (economy-designer sets the numbers first):** the death fee and "Body recovered" half, the category label, the
-EXEMPLARY block, the CREW row and cause lines, the revived line, TOTAL LOSS and "Crew: 0 of 3 reported for duty"; a
-balance check that one death costs about one bad late fee.
+EXEMPLARY block, the money rules of the all-dead end (replacing V3's berth-refusal stand-in), whether Gibby's Lone Crew
+Policy costs anything; a balance check that one death costs about one bad late fee. The CREW row, cause lines and the
+TOTAL LOSS stamp text moved to V3 [Claude, 25 Dec 2026]; V4 adds the money lines beside them.
 **Tests:** one death recovered and one not; all dead (TOTAL LOSS with TOWED); a revive only (line, no fee); the saved
 company bank matches the bill; regression: a clean run still gets EXEMPLARY.
 
@@ -827,7 +1124,7 @@ replayed for a late joiner; art-director review against `Docs/ArtStyle.md`.
    stay non-lethal for them.
 7. Death costs the team a fee (300 crew, 1,000 plus the fare for a passenger), halved for a recovered crew body.
 
-## Design calls made (24 Dec 2026, Claude while Jake was away; change any)
+## Design calls made (24-25 Dec 2026, Claude while Jake was away; change any)
 
 1. One 4 s locker hold refills the jets and the air tank; the 10 s "Top up your air" is dropped. The valve stays jets
    only.
@@ -862,12 +1159,33 @@ replayed for a late joiner; art-director review against `Docs/ArtStyle.md`.
 23. V2: a player who leaves while blacked out or dead is noted for V3; in V2 they rejoin alive.
 24. V2: woozy is x0.5 for walking, jets and puffs, no jump.
 
+25. V3: a dead player spectates with no pawn; the server sets the view target (so relevancy and sound follow it) after a
+    2 s deceased cam.
+26. V3: the watch list is the living crew, then the five hull cameras, then your own body; LMB next, RMB back, Space
+    EYES or SHOULDER.
+27. V3: the spectator HUD is a banner and a watching line with the watched person's state tag only, never their values
+    or prompts.
+28. V3: no in-game voice or emotes (there is no voice chat in the game); the heckle ping is the only way the dead act
+    (Should).
+29. V3: the body stays an unpossessed V2 body; the dead player re-possesses it at `MissionStart`, or gets a new pawn if
+    it is gone.
+30. V3: a pilot panel CREW DOWN line for down crew inside; the results CREW row, cause lines and TOTAL LOSS stamp
+    (text) move from V4 to V3.
+31. V3: leaving while blacked out becomes a death record at once; rejoining dead (or "left while down") is a spectator.
+32. V3: the all-dead end waits 3 s, tows the ship if it is flying, jumps to Payout and pays by the F7D.5b
+    berth-refusal rules until V4.
+33. V3: solo gets Gibby's Lone Crew Policy by default (the first solo death respawns you at 25/25/50; the second ends
+    the run). Flagged for Jake (open question 4).
+34. V3: the last leaver rule respawns the connected dead and keeps their deaths on the bill.
+
 ## Open questions for Jake
 
 1. Should NPCs (passengers, stowaways) die only from the gig threats, as planned, or also from the blowout and the
    lever? (Kept non-lethal so far: those are built, tested and funny as they are.)
 2. Should the canister also top up a conscious friend (e.g. pass one out to a spacewalker), or stay a revive-only item?
 3. Is 4 min of suit air right, or should a long hull job force one trip in? (Playtest V1 first.)
-4. Is a solo death ending the run right, or should solo get one free tug "rescue" per mission?
+4. **Solo death. Default chosen, please confirm [Claude, 25 Dec 2026]:** Gibby's Lone Crew Policy. The first solo
+   death in a mission respawns you in the crew quarters (Air and Warmth 25, Health 50, old body gone, a PA quip); a
+   second one ends the run with TOTAL LOSS. The alternative is the strict rule: one solo death ends the run.
 5. Should a second blackout in the same mission be shorter (15 s, then 10, then 5), so the same person can't keep
    being saved? V2 gives the full 15 s every time.
