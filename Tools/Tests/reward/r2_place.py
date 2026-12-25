@@ -14,7 +14,7 @@ DOOR = (0.0, -408.0)
 SHUTTER = ((0.0, 975.0, 35.0), -90.0, 320.0 / 300.0)   # +X toward the deck; Y scale fits the 310 gap plus the rail posts
 LEVER = ((-210.0, 870.0, 35.0), -90.0)        # the puller (+X) stands on the deck side
 # the cockpit (attached to the cockpit shell)
-BOBBLE = ((-84.0, -2822.0, 137.0), 78.0)       # left end of the pilot's glare shield, +X toward the pilot's eye
+BOBBLE = ((-96.0, -2822.0, 135.0), 78.0)       # left end of the pilot's glare shield under the pillar root (R2 recheck: 12 cm left, clear of the windshield), +X toward the pilot's eye
 LAVA = ((105.0, -2415.0, 192.0), -90.0, 1.0)   # rear bulkhead (face Y -2415), over the starboard jump seat, by the door
 HULL = 'SL_CockpitShell'
 

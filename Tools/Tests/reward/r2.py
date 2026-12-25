@@ -50,3 +50,48 @@ def bank(tag=''):
     gs = unreal.GameplayStatics.get_game_state(d.pc('server'))
     _log('BANKQ %s' % tag)
     unreal.SystemLibrary.execute_console_command(d.pc('server'), 'CompanyList', d.pc('server'))
+
+
+# R2 recheck: the lever's ratchet sound, frame by frame. ratchet_watch(secs) logs "[R2] RATCHET t=<s> <machine> play=<0|1>"
+# whenever a machine's ratchet audio starts or stops, plus "[R2] RATCHET END" after secs.
+_rw = {}
+
+
+def _levers():
+    out = []
+    for m in ('server', 'client'):
+        try:
+            w = d.pc(m).get_world()
+            for a in unreal.GameplayStatics.get_all_actors_of_class(w, unreal.HangarGateLever):
+                out.append((m, a))
+        except Exception:
+            pass
+    return out
+
+
+def _rw_tick(dt):
+    import time
+    t = time.time() - _rw['t0']
+    for m, a in _rw['levers']:
+        playing = 0
+        for c in a.get_components_by_class(unreal.AudioComponent):
+            if c.is_playing():
+                playing = 1
+        if _rw['last'].get(m) != playing:
+            _rw['last'][m] = playing
+            _log('RATCHET t=%.3f %s play=%d' % (t, m, playing))
+    if t > _rw['secs']:
+        unreal.unregister_slate_post_tick_callback(_rw['h'])
+        _log('RATCHET END')
+
+
+def ratchet_watch(secs=6.0):
+    import time
+    if _rw.get('h'):
+        try:
+            unreal.unregister_slate_post_tick_callback(_rw['h'])
+        except Exception:
+            pass
+    _rw.update(t0=time.time(), secs=secs, levers=_levers(), last={})
+    _log('RATCHET watch %d levers' % len(_rw['levers']))
+    _rw['h'] = unreal.register_slate_post_tick_callback(_rw_tick)
