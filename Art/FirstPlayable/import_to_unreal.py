@@ -438,9 +438,17 @@ SETS = {
                  'SM_GateLever_Post', 'SM_GateLever_Handle', 'SM_GateLever_Lamp_On', 'SM_GateShutter',
                  'SM_GateShutter_Slat', 'SM_GateShutter_SlatPatch', 'SM_GateShutter_Sign', 'SM_Decor_LavaLamp',
                  'SM_Decor_LavaBlob', 'SM_Decor_Bobblehead_Body', 'SM_Decor_Bobblehead_Head', 'SM_FitOut_Sign'],
+    # Reward loop R3, the ship upgrades (build_reward_r3.py): the Quick-Ratchet head, the Long-Reach collar, the padded
+    # and tufted seat overlays, the port's split-out ring lamp (MI_Palette_Lamp) and SM_Fuel_ShipPort re-imported with its
+    # dark lens (replaces the existing asset: editor closed, then BP_FuelPort's RingLamp change, see the R3 report).
+    # No collision. Plus the 4 R3 sounds. The ad textures: Art/UI/WishBook/import_wishbook_r3.py. The red surge
+    # material: Art/FirstPlayable/make_refuel_lamp_red.py.
+    'RewardR3': ['SM_TieDown_QuickRatchet', 'SM_Fuel_LongReachCollar', 'SM_Cabin_Seat_Padded', 'SM_Cabin_Seat_Tufted',
+                 'SM_Fuel_ShipPort_RingLamp', 'SM_Fuel_ShipPort'],
 }
 # Sound waves per set: Art/Audio/SFX/SFX_<name>.wav into /Game/Audio/SFX with the settings in Tools/Audio/import_sfx.py
 SET_SOUNDS = {
+    'RewardR3': ['QuickRatchetStrap', 'QuickRatchetRelease', 'ClampHeld', 'CushionSit'],
     'RewardR2': ['TubeThunk', 'TillKaChing', 'RejectedHonk', 'FitOutClatter', 'GateLeverClunk', 'GateLeverRatchet',
                  'ShutterRattle', 'BookPageFlip'],
     'Vitals': ['BreathLoop', 'ColdChatter', 'HeartbeatLubDub', 'BlackoutDown', 'WakeUp', 'CanisterHissLoop', 'CanisterPop',
@@ -480,6 +488,7 @@ SIGN_FACES = {'SM_Cabin_SeatBeltSign_FaceOn', 'SM_Cockpit_JumpSeat_Fasten_On'}  
 # A --set PassengerMoods run only loads MI_Palette_Lamp (falls back to MI_Palette if a FlightDeck run never built it).
 # Follow-up: add SM_Cabin_Seat_BeltBuckled, SM_Ctrl_IndicatorLens_On.
 LAMPS = {'SM_FlightDeck_AutoCap_On', 'SM_FlightDeck_OffCourseLamp_On', 'SM_Cabin_Seat_CallLampOn',
+         'SM_Fuel_ShipPort_RingLamp',                            # R3: the port's ring (code swaps in MI_RefuelLamp_*)
          # F3 damage zones: the lit board lenses (their Ink marks sit on non-glow cells, so they stay dark) and the
          # glowing particle shapes. SM_HullBoard_Lens_Off, the puffs, the streaks and the shard stay on MI_Palette.
          'SM_HullBoard_Lens_Ok', 'SM_HullBoard_Lens_Dent', 'SM_HullBoard_Lens_Patch', 'SM_HullBoard_Lens_Hole',

@@ -202,6 +202,10 @@ on the imported Sound Wave: the code plays them with `UAudioComponent::Play()` a
 | `SFX/SFX_GateLeverRatchet.wav` | A lever ratchet: a pawl click every 0.125 s (8 Hz) | R2: looping while the lever's 1 s hold runs (stop on release or at the clunk). 3D ATT_SFX_Small | **loop** (0.5 s) | `/Game/Audio/SFX/SFX_GateLeverRatchet` |
 | `SFX/SFX_ShutterRattle.wav` | A roll-up shutter: slat clicks at 25 Hz slowing to 10 Hz over 1.5 s over a spring whir | R2: the GATE CLOSED shutter rolls up (1.5 s). 3D ATT_SFX_Medium at the shutter | one-shot (1.6 s) | `/Game/Audio/SFX/SFX_ShutterRattle` |
 | `SFX/SFX_BookPageFlip.wav` | A paper flip: a 120 ms noise burst band-passed 1.5 to 5 kHz | R2: a Wish Book tab change or page turn, owner 2D; also the Fit-Out sign's paper flap as it falls (3D Small) | one-shot (0.15 s) | `/Game/Audio/SFX/SFX_BookPageFlip` |
+| `SFX/SFX_QuickRatchetStrap.wav` | Zip-zip-clack: two fast ratchet runs (8 clicks at 3.5 kHz, 60 per s) 70 ms apart, then a 220 Hz latch thump and a click | R3: a strap completes with the Quick-Ratchet upgrade. 3D ATT_SFX_Small at the tie-down point | one-shot (0.45 s) | `/Game/Audio/SFX/SFX_QuickRatchetStrap` |
+| `SFX/SFX_QuickRatchetRelease.wav` | A pawl release tchk, then a strap slither (noise band-passed 1.8 kHz falling to 700 Hz over 0.2 s) | R3: an unstrap with the Quick-Ratchet upgrade (Should; else reuse QuickRatchetStrap). 3D ATT_SFX_Small | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_QuickRatchetRelease` |
+| `SFX/SFX_ClampHeld.wav` | A spring-loaded clack-CLACK: two metal hits 90 ms apart (400 Hz thump, 2.6 kHz ring), the second louder, a short hiss | R3: the Long-Reach clamp holds a surge, with the ring lamp's two green winks. 3D ATT_SFX_Small at the port | one-shot (0.5 s) | `/Game/Audio/SFX/SFX_ClampHeld` |
+| `SFX/SFX_CushionSit.wav` | A soft upholstery pfff (noise low-passed at 900 Hz, 0.25 s swell) with a faint spring creak | R3: a passenger sits in a padded seat (Could). 3D ATT_SFX_Small at the seat | one-shot (0.35 s) | `/Game/Audio/SFX/SFX_CushionSit` |
 
 ## Setup suggestions
 

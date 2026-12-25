@@ -103,6 +103,11 @@ SETTINGS = {
     'GateLeverRatchet': ('S', 0.5, True),
     'ShutterRattle': ('M', 0.7, False),
     'BookPageFlip': (None, 0.5, False),
+    # Reward loop R3, the ship upgrades (Docs/Art/RewardLoop_Brief.md R3.6): all 3D Small at the part.
+    'QuickRatchetStrap': ('S', 0.6, False),
+    'QuickRatchetRelease': ('S', 0.5, False),
+    'ClampHeld': ('S', 0.7, False),
+    'CushionSit': ('S', 0.5, False),
 }
 ATT = {'S': '/Game/Audio/ATT_SFX_Small', 'M': '/Game/Audio/ATT_SFX_Medium', 'L': '/Game/Audio/ATT_SFX_Large',
        'H': '/Game/Audio/ATT_SFX_Heartbeat'}
