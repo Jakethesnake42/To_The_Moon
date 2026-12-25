@@ -730,7 +730,14 @@ read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, Ho
 - **HUD:** the bank readout is now a line in the Next step panel ("Bank 1,000", red with " (CREDIT HOLD)" in debt),
   so it no longer overlaps the panel in narrow windows.
 - **The departure board** shows the same text on its back face (the black Ink back the crew see from the hold door):
-  `BackHeaderText` / `BackRowsText` mirror the front texts' place, size, colour and font (`bTextOnBothFaces`).
+  `BackHeaderText` / `BackRowsText` mirror the front texts' side, height, size and font (`bTextOnBothFaces`). R2 recheck:
+  each face's text sits `TextStandOffCm` 0.5 cm off the outermost mesh surface in front of it, found at BeginPlay by
+  tracing the mesh across the text's area (front: the flip cards at 14.5 cm; back: the panel at 12.5 cm; logged as
+  `[Board] ... traced`), whatever depth the Blueprint gave; dark ink on the pale front, amber on the dark back
+  (`bColourByFace`, `FrontTextColor`, `BackTextColor`).
+- **The requisition slip** prints only the number beside the art's own "REQUISITION No." (the drawn stand-in keeps "No.").
+- **Client clicks:** `ttm.WishBookClientClicks` on a client in 2-player PIE, standing at a lectern in the Hangar: ORDER
+  through Slate, waits up to 25 s for a crewmate's countersign, RETURN, CLOSE and the input back (WISHBOOKCLIENT lines).
 - **The key name after a reconnect:** if the live mapping query has no keyboard key for Use, the prompt reads it from
   the default mapping contexts before it falls back to a gamepad key name.
 - **Logs:** every shop notice to all is also logged (`[WishBook] Notice to all: ...`); a requester leaving logs

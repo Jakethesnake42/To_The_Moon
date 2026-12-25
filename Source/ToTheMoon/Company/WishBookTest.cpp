@@ -750,6 +750,154 @@ namespace TTMWishBookTestLocal
 		}
 	};
 
+	/** ttm.WishBookClientClicks: the panel's clicks on this machine's own player (a client in 2-player PIE, or the host),
+	 *  through FSlateApplication like the headless steps. Stand at a lectern in the Hangar with the money first. ORDER;
+	 *  solo it is paid at once, with a crew a crewmate has 25 s to countersign at the lectern; once bought, RETURN; then
+	 *  CLOSE and the input back. Not for -nullrhi (the headless test covers that). WISHBOOKCLIENT lines. */
+	struct FWishBookClientClicks
+	{
+		TWeakObjectPtr<UWorld> World;
+		FTSTicker::FDelegateHandle Handle;
+		int32 Step = 0;
+		int32 Failures = 0;
+		int32 Checks = 0;
+		double WaitUntil = 0.0;
+		double OrderedAt = 0.0;
+		bool bToldCountersign = false;
+
+		static TUniquePtr<FWishBookClientClicks>& Active()
+		{
+			static TUniquePtr<FWishBookClientClicks> Run;
+			return Run;
+		}
+
+		explicit FWishBookClientClicks(UWorld* InWorld) : World(InWorld)
+		{
+			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FWishBookClientClicks::Tick));
+		}
+
+		~FWishBookClientClicks()
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(Handle);
+		}
+
+		void Say(const TCHAR* Kind, const FString& What)
+		{
+			UE_LOG(LogCompany, Display, TEXT("WISHBOOKCLIENT %s %s"), Kind, *What);
+		}
+
+		void Check(bool bOk, const FString& What)
+		{
+			++Checks;
+			Failures += bOk ? 0 : 1;
+			Say(bOk ? TEXT("ok  ") : TEXT("BAD "), What);
+		}
+
+		bool Done()
+		{
+			Say(Failures == 0 && Checks > 0 ? TEXT("PASS") : TEXT("FAIL"), FString::Printf(TEXT("%d checks, %d bad"), Checks, Failures));
+			return false;
+		}
+
+		bool Tick(float DeltaSeconds)
+		{
+			UWorld* W = World.Get();
+			AToTheMoonPlayerController* PC = W ? Cast<AToTheMoonPlayerController>(W->GetFirstPlayerController()) : nullptr;
+			const UCompanyComponent* Company = UCompanyComponent::Get(W);
+			if (!PC || !PC->IsLocalController() || !PC->PlayerState || !Company)
+			{
+				Check(false, TEXT("a local player and the company"));
+				return Done();
+			}
+			if (W->GetTimeSeconds() < WaitUntil)
+			{
+				return true;
+			}
+			const FCompanyNetState& Net = Company->GetNetState();
+			const FString Me = UCrewLossSubsystem::GetPlayerKey(PC->PlayerState);
+			const FName Lamp = TTMWishBookTestLocal::WishTestLamp;
+			UWishBookWidget* Book = Cast<UWishBookWidget>(PC->GetWishBookWidget());
+			FString Where;
+			WaitUntil = W->GetTimeSeconds() + 0.5;
+			switch (Step)
+			{
+			case 0:
+				if (Net.Company.OwnedIds.Contains(Lamp))
+				{
+					Check(false, TEXT("the Lava lamp is not owned yet (CompanyTake DECOR_LavaLamp on the host first)"));
+					return Done();
+				}
+				PC->ShowWishBook(true);
+				Book = Cast<UWishBookWidget>(PC->GetWishBookWidget());
+				Check(Book != nullptr, TEXT("the book opens"));
+				if (!Book)
+				{
+					return Done();
+				}
+				Book->ShowItemForTest(Lamp);
+				++Step;
+				return true;
+			case 1:
+				Check(Book && FWishBookTestRun::ClickSlate(Book->GetButtonForTest(TEXT("ORDER")), Where), FString::Printf(TEXT("ORDER clicked (%s)"), *Where));
+				OrderedAt = W->GetTimeSeconds();
+				WaitUntil = W->GetTimeSeconds() + 1.0;
+				++Step;
+				return true;
+			case 2:
+			{
+				const bool bBought = Net.Company.OwnedIds.Contains(Lamp) && Company->GetReturnBuyerKey(Lamp) == Me;
+				const bool bMine = Net.PendingOrder.bValid && Net.PendingOrder.RequesterKey == Me;
+				if (bBought)
+				{
+					Check(true, TEXT("bought (solo at once, or countersigned): RETURN shows"));
+					Check(Book && FWishBookTestRun::ClickSlate(Book->GetButtonForTest(TEXT("RETURN")), Where), FString::Printf(TEXT("RETURN clicked (%s)"), *Where));
+					WaitUntil = W->GetTimeSeconds() + 1.0;
+					++Step;
+					return true;
+				}
+				if (bMine && W->GetTimeSeconds() - OrderedAt < 25.0)
+				{
+					if (!bToldCountersign)
+					{
+						bToldCountersign = true;
+						Say(TEXT("note"), FString::Printf(TEXT("order No. %04d pending: a crewmate holds Use 1 s on the lectern to countersign"), Net.PendingOrder.RequisitionNo));
+					}
+					return true;
+				}
+				Check(false, bMine ? TEXT("not countersigned within 25 s: RETURN not checked")
+					: TEXT("ORDER changed nothing (stand at a lectern, in the Hangar, with the money)"));
+				Step = 4;
+				return true;
+			}
+			case 3:
+				Check(!Net.Company.OwnedIds.Contains(Lamp), TEXT("returned: the lamp is gone, the charge back"));
+				++Step;
+				return true;
+			case 4:
+			{
+				Check(Book && FWishBookTestRun::ClickSlate(Book->GetButtonForTest(TEXT("CLOSE")), Where), FString::Printf(TEXT("CLOSE clicked (%s)"), *Where));
+				FString Mode = TEXT("?");
+#if UE_ENABLE_DEBUG_DRAWING
+				Mode = PC->GetCurrentInputModeDebugString();
+#endif
+				Check(!PC->IsWishBookShown() && !PC->ShouldShowMouseCursor() && (Mode == TEXT("?") || Mode.StartsWith(TEXT("Game Only"))),
+					FString::Printf(TEXT("the book closed; the input is the game's (%s)"), *Mode.Left(9)));
+				return Done();
+			}
+			default:
+				return Done();
+			}
+		}
+	};
+
+	FAutoConsoleCommandWithWorldAndArgs WishBookClientClicksCommand(
+		TEXT("ttm.WishBookClientClicks"),
+		TEXT("On this machine's player (a client in 2-player PIE): ORDER, RETURN (once bought) and CLOSE clicked through Slate. Stand at a lectern in the Hangar."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			FWishBookClientClicks::Active() = MakeUnique<FWishBookClientClicks>(World);
+		}));
+
 	FAutoConsoleCommandWithWorldAndArgs WishBookTestCommand(
 		TEXT("ttm.WishBookTest"),
 		TEXT("R2 headless check on the listen host: the catalogue, the Hangar hold, orders, countersign, cancel, returns, refusals, the gate. "

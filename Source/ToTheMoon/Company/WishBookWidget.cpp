@@ -805,7 +805,9 @@ void UWishBookWidget::Refresh()
 	CancelButton->SetVisibility((bPendingHere && (bMine || bHost)) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (bPendingHere)
 	{
-		SlipNo->SetText(FText::FromString(FString::Printf(TEXT("No. %04d"), Pending.RequisitionNo)));
+		// T_WB_Slip prints "REQUISITION No." itself: only the number on the art; the drawn stand-in needs the "No."
+		const FString SlipNumber = FString::Printf(TEXT("%04d"), Pending.RequisitionNo);
+		SlipNo->SetText(FText::FromString(BookTexture(TEXT("T_WB_Slip")) ? SlipNumber : TEXT("No. ") + SlipNumber));
 		SetFittedLine(SlipItem, TTMCatalogue::GetShortName(View.Row), TEXT("Mono"), 19, BookSlipItemWidth);
 		SlipAmount->SetText(FText::AsNumber(Pending.Price));
 		SetFittedLine(SlipRequested, Pending.RequesterName, TEXT("Italic"), 22, BookSlipNameWidth);

@@ -14,6 +14,8 @@ namespace TTMCabinSignsLocal
 {
 	/** Both signs poll the replicated state this often (s): cheap, and right for late joiners without binding order. */
 	constexpr float CabinSignRefreshSeconds = 0.25f;
+	/** The departure board's face traces start this far out from the centre plane (the board is about 32 cm deep). */
+	constexpr float BoardFaceTraceReachCm = 60.0f;
 
 	UTextRenderComponent* MakeSignText(AActor* Owner, USceneComponent* Parent, const TCHAR* Name, const FVector& Location, float Size)
 	{
@@ -56,7 +58,39 @@ void ADepartureBoard::OnConstruction(const FTransform& Transform)
 	MirrorBackFaces();
 }
 
-void ADepartureBoard::MirrorBackFaces()
+float ADepartureBoard::FindFaceDistance(const FVector& TextAt, const FVector& Normal) const
+{
+	using namespace TTMCabinSignsLocal;
+	if (!BoardMesh)
+	{
+		return -1.0f;
+	}
+	// A grid over the text's area (it hangs down from its top): the flip cards stand proud of the panel and have
+	// 1 cm gaps, so the outermost hit of several is the face the text must clear
+	const FTransform ToWorld = GetActorTransform();
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, Normal).GetSafeNormal();
+	const FVector Base = TextAt - Normal * FVector::DotProduct(TextAt, Normal);
+	const float SideSteps[] = { -90.0f, -47.0f, -3.0f, 41.0f, 88.0f };
+	const float DownSteps[] = { -2.0f, -10.0f, -18.0f, -26.0f };
+	float Best = -1.0f;
+	for (const float Across : SideSteps)
+	{
+		for (const float Down : DownSteps)
+		{
+			const FVector Point = Base + Side * Across + FVector(0.0f, 0.0f, Down);
+			FHitResult Hit;
+			const FVector Start = ToWorld.TransformPosition(Point + Normal * BoardFaceTraceReachCm);
+			const FVector End = ToWorld.TransformPosition(Point);
+			if (BoardMesh->LineTraceComponent(Hit, Start, End, FCollisionQueryParams(SCENE_QUERY_STAT(DepartureBoardFace), true)))
+			{
+				Best = FMath::Max(Best, static_cast<float>(FVector::DotProduct(ToWorld.InverseTransformPosition(Hit.ImpactPoint), Normal)));
+			}
+		}
+	}
+	return Best;
+}
+
+void ADepartureBoard::MirrorBackFaces(bool bLog)
 {
 	const TPair<UTextRenderComponent*, UTextRenderComponent*> Pairs[] = { { HeaderText, BackHeaderText }, { RowsText, BackRowsText } };
 	for (const TPair<UTextRenderComponent*, UTextRenderComponent*>& Pair : Pairs)
@@ -68,13 +102,35 @@ void ADepartureBoard::MirrorBackFaces()
 			continue;
 		}
 		Back->SetVisibility(bTextOnBothFaces);
+		// R2 recheck: each face's text just off that face (the Blueprint had both 8.5 cm out, past the frame). A text
+		// component reads from its +X, so that is the face's outward normal; the Blueprint's front placement keeps
+		// the side and height, the depth comes from the mesh.
+		const FVector Normal = Front->GetRelativeRotation().Vector().GetSafeNormal2D();
 		const FVector At = Front->GetRelativeLocation();
-		Back->SetRelativeLocationAndRotation(FVector(-At.X, -At.Y, At.Z), Front->GetRelativeRotation() + FRotator(0.0f, 180.0f, 0.0f));
+		const FVector Base = At - Normal * FVector::DotProduct(At, Normal);
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, Normal).GetSafeNormal();
+		const float FrontFace = FindFaceDistance(At, Normal);
+		const float BackFace = FindFaceDistance(Base - 2.0f * Side * FVector::DotProduct(Base, Side), -Normal);
+		const FVector FrontAt = Base + Normal * ((FrontFace > 0.0f ? FrontFace : FallbackFaceDistanceCm) + TextStandOffCm);
+		const FVector BackBase = Base - 2.0f * Side * FVector::DotProduct(Base, Side);
+		const FVector BackAt = BackBase - Normal * ((BackFace > 0.0f ? BackFace : FallbackFaceDistanceCm) + TextStandOffCm);
+		Front->SetRelativeLocation(FrontAt);
+		if (bLog)
+		{
+			UE_LOG(LogPassengers, Log, TEXT("[Board] %s %s: front face %.1f cm (%s), back face %.1f cm (%s); the text %.1f cm off each."),
+				*GetName(), *Front->GetName(), FrontFace > 0.0f ? FrontFace : FallbackFaceDistanceCm, FrontFace > 0.0f ? TEXT("traced") : TEXT("fallback"),
+				BackFace > 0.0f ? BackFace : FallbackFaceDistanceCm, BackFace > 0.0f ? TEXT("traced") : TEXT("fallback"), TextStandOffCm);
+		}
+		if (bColourByFace)
+		{
+			Front->SetTextRenderColor(FrontTextColor);
+		}
+		Back->SetRelativeLocationAndRotation(BackAt, Front->GetRelativeRotation() + FRotator(0.0f, 180.0f, 0.0f));
 		Back->SetRelativeScale3D(Front->GetRelativeScale3D());
 		Back->SetWorldSize(Front->WorldSize);
 		Back->SetXScale(Front->XScale);
 		Back->SetYScale(Front->YScale);
-		Back->SetTextRenderColor(Front->TextRenderColor);
+		Back->SetTextRenderColor(bColourByFace ? BackTextColor : Front->TextRenderColor);
 		Back->SetHorizontalAlignment(Front->HorizontalAlignment);
 		Back->SetVerticalAlignment(Front->VerticalAlignment);
 		if (Front->Font)
@@ -103,7 +159,7 @@ void ADepartureBoard::SetBoardText(const FString& Header, const FString& Rows)
 void ADepartureBoard::BeginPlay()
 {
 	Super::BeginPlay();
-	MirrorBackFaces();
+	MirrorBackFaces(true);
 	Refresh();
 	GetWorldTimerManager().SetTimer(RefreshTimerHandle, this, &ADepartureBoard::Refresh, TTMCabinSignsLocal::CabinSignRefreshSeconds, true);
 }
