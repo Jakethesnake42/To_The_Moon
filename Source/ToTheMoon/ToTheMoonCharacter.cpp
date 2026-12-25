@@ -15,6 +15,7 @@
 #include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaCrewLook.h"
 #include "EVA/EvaJetsFXComponent.h"
+#include "Vitals/CrewVitalsComponent.h"
 #include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaToolBelt.h"
@@ -216,6 +217,9 @@ AToTheMoonCharacter::AToTheMoonCharacter(const FObjectInitializer& ObjectInitial
 
 	// F6e-3: the Gibby Jets' plumes and sounds (every machine but a dedicated server, cosmetic, nothing replicated)
 	CreateDefaultSubobject<UEvaJetsFXComponent>(TEXT("EvaJetsFX"));
+
+	// Stage 17 V1: Air, Warmth, Health and the suit air tank (server-owned, 10 Hz; owner-only values, the state to everyone)
+	CreateDefaultSubobject<UCrewVitalsComponent>(TEXT("CrewVitals"));
 
 	// The suit belt's tool lanyards (F6b, physics-netcode): the clipped tools, replicated; found with UEvaToolBeltComponent::Get
 	CreateDefaultSubobject<UEvaToolBeltComponent>(TEXT("EvaToolBelt"));

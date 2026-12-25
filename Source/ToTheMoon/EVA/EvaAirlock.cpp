@@ -46,6 +46,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Vitals/CrewVitalsComponent.h"
 
 #define LOCTEXT_NAMESPACE "EvaAirlock"
 
@@ -2253,7 +2254,12 @@ bool AEvaAirlock::BuildPilotPanelLine(const UObject* WorldContextObject, FString
 					: Jets.bInfinite ? FString(TEXT(", jets INF"))
 					: JetsStep == 0 && Jets.Tank01 > 0.0f ? FString::Printf(TEXT(", jets <%d%%"), TTMEvaAirlockLocal::EvaAirlockJetsStepPercent)
 					: FString::Printf(TEXT(", jets %d%%"), JetsStep);
-				Names.Add(TTMSuitColours::ChipToken(It->GetPlayerState()) + TTMEvaAirlockLocal::EvaAirlockWho(*It) + JetsText
+				// Stage 17 V1 (Should): the suit air tank's time in 10 s steps ("Zib, air 2:10, jets 40%")
+				float AirSeconds = 0.0f;
+				const UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(*It);
+				const int32 AirWhole = Vitals && Vitals->GetOutsideTankSeconds(AirSeconds) ? FMath::FloorToInt(AirSeconds) : -1;
+				const FString AirText = AirWhole < 0 ? FString() : FString::Printf(TEXT(", air %d:%02d"), AirWhole / 60, AirWhole % 60);
+				Names.Add(TTMSuitColours::ChipToken(It->GetPlayerState()) + TTMEvaAirlockLocal::EvaAirlockWho(*It) + AirText + JetsText
 					+ (Beacon.IsEmpty() ? FString() : TEXT(" ") + Beacon));
 			}
 		}

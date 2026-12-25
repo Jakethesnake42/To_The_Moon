@@ -1,6 +1,6 @@
 # Vitals, Death and Spectating Plan (milestone 5, stage 17)
 
-**Status (24 Dec 2026): spec, split into build stages V1-V5; nothing built. V1 is ready to build.** Owner:
+**Status (24 Dec 2026): spec, split into build stages V1-V5. V1 built on `claude/vitals` (as-built notes under V1), waiting for the PIE test list.** Owner:
 game-designer. Build spec for stage 17 of `Docs/MissionFlow_Plan.md`. It comes first in the side gig block because the
 Saboteur and the Foil (stage 20), the bomb and the alien (stages 19-20) and the rough-housing tether unhook (stage 18)
 all need people who can die. Numbers marked PLACEHOLDER are starting points for economy-designer and playtest. Design
@@ -359,6 +359,25 @@ owner-only state; nothing in the movement or prediction changes (the jets tank s
 - [ ] Regression: F6e headless jets, lag and valve tests; stage 11 blowout tests (pull, ring, tug); F6c tug and tow
   tests. All unchanged: V1 adds no death.
 - [ ] Perf: vitals tick for 4 players under 0.05 ms on the server.
+
+**V1 as built (gameplay-coder, 24 Dec 2026)**
+- Files: `Source/ToTheMoon/Vitals/` `CrewVitalsTypes.h` (EVitalState, the air space and condition enums,
+  `FTTMAirReading`, `FCrewVitalsTuning`, the owner-only `FCrewVitalsOwnerNet`), `ShipAir.h/.cpp` (`TTMShipAir::Read`,
+  `CauseText`, `AirShow`), `CrewVitalsComponent.h/.cpp` (default subobject `CrewVitals` on `AToTheMoonCharacter`),
+  `VitalsTest.cpp` (`ttm.VitalsTest`, `Tools/Tests/vitals/vitals_headless.sh`).
+- Replication: `OwnerNet` (COND_OwnerOnly: the four values in 0.5 steps, their rates in 0.01/s, the packed air reading,
+  gated and suited flags, the server time of the sample; resent on any rate, air or suit change and at least once a
+  second), `State` (everyone), `OutsideTankStep` (everyone, one byte: an outside spacewalker's tank time / 10 s, 255 =
+  not outside). The owner's row counts the sample forward on `GetServerWorldTimeSeconds` (at most 5 s).
+- The tank is read "low" for the locker under 99.5 %, like the jets, so any use of the tank brings up "Refill your suit
+  (air N%, jets M%)"; jets only: the old "Refill your Gibby Jets (72%)". With infinite jets: "Refill your suit (air N%)".
+  One locker hold fills both; the ding plays once. [Claude, 24 Dec 2026]
+- The row's suited time is the tank's time at the nominal 4 min rate (`AIR 3:50` dim in good air with a 96 % tank).
+  Draining Air (tank empty or unsuited in bad air) shows the seconds to 0 at the current rate, red, blinking under 30.
+  Unsuited with Air not full and nothing draining: `AIR 64`. The seated pilot sees the row only when it isn't dim.
+  [Claude, 24 Dec 2026]
+- The suit tank fills to 100 on suit-up whatever it was (a suit from the locker is a full one). The gate also stops
+  drains in `VitalsGod`. The HUD debug line is shown with `AirShow` (one switch for both). [Claude, 24 Dec 2026]
 
 ## V2: blackout, revive, death
 

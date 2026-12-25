@@ -38,6 +38,8 @@
 #include "EVA/EvaJobComponent.h"
 #include "EVA/EvaSuitColours.h"
 #include "EVA/EvaSuitComponent.h"
+#include "Vitals/CrewVitalsComponent.h"
+#include "Vitals/ShipAir.h"
 #include "EVA/OutsideStateComponent.h"
 #include "EVA/EvaTypes.h"
 #include "GameFramework/Character.h"
@@ -720,7 +722,36 @@ void AToTheMoonHUD::DrawHUD()
 		// Red in the line's last 12 % or adrift
 		FString WristLine;
 		bool bWristDanger = false;
-		if (!bSeatedPilot && UEvaSuitComponent::BuildWristStrip(GetOwningPawn(), WristLine, bWristDanger))
+		const bool bWristShown = !bSeatedPilot && UEvaSuitComponent::BuildWristStrip(GetOwningPawn(), WristLine, bWristDanger);
+		// Stage 17 V1: the vitals row just above the wrist strip ("AIR 2:41  |  hold vented  |  COLD 55"), in its place when
+		// there is no strip; red (blinking when low, solid at 0), dim while the suit has air and nothing drains
+		{
+			FString VitalsLine;
+			bool bVitalsRed = false;
+			bool bVitalsDim = false;
+			if (!UTicketCheckComponent::IsPassCardShowing(this)
+				&& UCrewVitalsComponent::BuildVitalsRow(GetOwningPawn(), bSeatedPilot, VitalsLine, bVitalsRed, bVitalsDim))
+			{
+				FLinearColor VitalsColour = bVitalsRed ? TTMHudDrawLocal::HudHazardRed() : TTMHudDrawLocal::HudStarlight();
+				if (bVitalsDim)
+				{
+					VitalsColour.A = 0.55f;
+				}
+				TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { VitalsLine }, { VitalsColour },
+					Canvas->ClipX * 0.5f, Canvas->ClipY * (bWristShown ? 0.755f : 0.80f), -1.0f, false, false);
+			}
+			// Debug (AirShow): the spaces drawn in the world, and the owner's vitals line above the row
+			TTMShipAir::DrawAirShow(GetWorld());
+#if !UE_BUILD_SHIPPING
+			const UCrewVitalsComponent* OwnVitals = UCrewVitalsComponent::Get(GetOwningPawn());
+			if (TTMShipAir::AirShowEnabled() && OwnVitals)
+			{
+				TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { OwnVitals->DescribeForDebug() },
+					{ TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.71f, -1.0f, false, false);
+			}
+#endif
+		}
+		if (bWristShown)
 		{
 			// F6d: your colour chip at the strip's left end
 			WristLine = TTMSuitColours::ChipToken(PlayerOwner ? PlayerOwner->PlayerState.Get() : nullptr) + WristLine;
