@@ -28,8 +28,8 @@ if has valve; then
   echo "-- half"; $B "client|EvaJets 10"; sleep 0.8; a=$(mark); py "d.key('client','E',2.7)"; sleep 1.2; cape f6e2_${T}_valve_filling; sleep 2.2
   py "f6e.put('client', 0, 350, 320, 0, 0)"; sleep 1.5; echo "  after letting go (stepped outside to read it) $(tank)"; sleep 1.5; echo "  +1.5 s $(tank)"
   sed -n "$a,\$p" $LOG | grep -a "topping up\|stopped topping" | grep -av Bridge | cut -c12-24,40-200
-  echo "-- past the door plane"; $B "client|EvaJets 10"; sleep 0.3
-  py "f6e.put('client', -40, -412, 150, 180, 0)"; sleep 1.2; py "d.look_at('client', ($VX,$VY,$VZ), keep=True)"; sleep 0.8
+  echo "-- past the door plane"; $B "client|EvaJets 10" "client|EvaTether 30"; sleep 0.5
+  py "f6e.put('client', -40, -412, 140, 180, 0)"; sleep 1.2; py "d.look_at('client', ($VX,$VY,$VZ), keep=True)"; sleep 0.8
   py "f6e2.use_trace('client','${T}outside')"; a=$(mark); py "d.key('client','E',1.5)"; sleep 0.6; cape f6e2_${T}_valve_outside; sleep 1.5
   sed -n "$a,\$p" $LOG | grep -a "topping up\|stopped topping\|Pull yourself\|refused\|\[Ship\]" | grep -av Bridge | cut -c12-24,40-200 | head -5
   echo "  tank $(tank)"
