@@ -100,3 +100,8 @@ def pelvis(name='BP_FirstPersonCharacter_C_1', tag=''):
                 bv = m.get_physics_linear_velocity(b)
                 bad.append('%s %.1f' % (b, bv.length()))
             _log('PELVIS %s capsule v %.1f | %s | awake %s' % (tag, cv.length(), ', '.join(bad), m.is_any_rigid_body_awake()))
+def comps(label):
+    a = [x for x in unreal.GameplayStatics.get_all_actors_of_class(d.pc('server'), unreal.Actor) if x.get_actor_label() == label][0]
+    for c in a.get_components_by_class(unreal.PrimitiveComponent):
+        o, e, _ = unreal.SystemLibrary.get_component_bounds(c)
+        _log('COMP %s %s %s vis %s c (%.0f,%.0f,%.0f) e (%.0f,%.0f,%.0f)' % (label, c.get_name(), c.get_class().get_name(), c.is_visible(), o.x, o.y, o.z, e.x, e.y, e.z))
