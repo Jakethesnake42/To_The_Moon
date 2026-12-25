@@ -51,6 +51,7 @@
 #include "Passengers/TicketCheckComponent.h"
 #include "Company/HangarGate.h"
 #include "Company/UpgradeFit.h"
+#include "Preflight/TieDownPoint.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -807,7 +808,16 @@ void AToTheMoonHUD::DrawHUD()
 			StackBottom = SubtitleBottom;
 		}
 		const bool bSeatedPilot = IsLocalPlayerSeatedPilot();
-		const float PromptBottom = DrawUsePrompt();
+		float PromptBottom = DrawUsePrompt();
+		// R3 editor round: carrying a cargo crate with the Quick-Ratchet fitted, how to let go so it straps itself
+		// ("Look down and let go" from too high a hold); under the use prompt, in its style (local, from the crate's height)
+		FText LatchHint;
+		if (!bSeatedPilot && ATieDownPoint::GetLatchHintFor(GetOwningPawn(), LatchHint))
+		{
+			const float PromptTop = Canvas->ClipY * 0.55f;
+			PromptBottom = TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { LatchHint.ToString() },
+				{ TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.5f, PromptBottom > PromptTop ? PromptBottom + Gap : PromptTop, -1.0f);
+		}
 		if (bSeatedPilot)
 		{
 			const float NoticeTop = (StackBottom > 0.0f ? StackBottom : 0.02f * Canvas->ClipY) + Gap;

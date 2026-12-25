@@ -111,6 +111,51 @@ namespace TTMWishBookStyle
 		Border->SetBrushColor(FLinearColor::White);
 		return true;
 	}
+
+	/** The order form's item name (R3 editor round: "Quick-Ratchet Tie-Downs" ended in "Tie-D..."): one line, shrunk
+	 *  down to BookOneLineMinScale; past that, two lines split at the space that keeps the longer line shortest, shrunk
+	 *  only if that line still doesn't fit. Words are never split at their hyphens. OutSize: the font size to use. */
+	FString WishBookFormNameLines(const FString& Text, FName Typeface, int32 Size, float Width, int32& OutSize)
+	{
+		OutSize = Size;
+		if (!FSlateApplication::IsInitialized() || Width <= 0.0f)
+		{
+			return Text;
+		}
+		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+		const FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle(Typeface, Size);
+		const float Wide = Measure->Measure(Text, Font).X;
+		const int32 MinSize = FMath::FloorToInt(Size * BookOneLineMinScale);
+		if (Wide <= Width)
+		{
+			return Text;
+		}
+		if (FMath::FloorToInt(Size * Width / Wide) >= MinSize || !Text.Contains(TEXT(" ")))
+		{
+			OutSize = FMath::Max(MinSize, FMath::FloorToInt(Size * Width / Wide));
+			return Text;
+		}
+		FString Best = Text;
+		float BestWide = Wide;
+		for (int32 At = 0; At < Text.Len(); ++At)
+		{
+			if (Text[At] != TEXT(' '))
+			{
+				continue;
+			}
+			const float Longer = FMath::Max(Measure->Measure(Text.Left(At).TrimEnd(), Font).X, Measure->Measure(Text.Mid(At + 1).TrimStart(), Font).X);
+			if (Longer < BestWide)
+			{
+				BestWide = Longer;
+				Best = Text.Left(At).TrimEnd() + TEXT("\n") + Text.Mid(At + 1).TrimStart();
+			}
+		}
+		if (BestWide > Width)
+		{
+			OutSize = FMath::Max(MinSize, FMath::FloorToInt(Size * Width / BestWide));
+		}
+		return Best;
+	}
 }
 
 UWishBookWidget::UWishBookWidget(const FObjectInitializer& ObjectInitializer)
@@ -606,7 +651,8 @@ void UWishBookWidget::BuildLayout()
 		const float FormWidth = BookFormSize.X;
 		FormTitle = MakeText(TEXT("ORDER FORM"), TEXT("Black"), 38, BookInk());
 		Form->AddChildToVerticalBox(FormTitle);
-		// "Lava lamp . . . 400": the name shrinks, then ends in an ellipsis; the price always shows
+		// "Lava lamp . . . 400": the name shrinks, then takes two lines (the price beside the second), then ends in an
+		// ellipsis; the price always shows
 		UHorizontalBox* LineRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		FormLine = MakeText(TEXT(""), TEXT("Mono"), 24, BookInk());
 		MakeOneLine(FormLine);
@@ -928,7 +974,12 @@ void UWishBookWidget::Refresh()
 	{
 		PriceWidth = FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(PriceTail, FCoreStyle::GetDefaultFontStyle(TEXT("Mono"), 24)).X;
 	}
-	SetFittedLine(FormLine, TTMCatalogue::GetShortName(View.Row), TEXT("Mono"), 24, BookFormSize.X - PriceWidth);
+	{
+		int32 NameSize = 24;
+		const FString NameLines = WishBookFormNameLines(TTMCatalogue::GetShortName(View.Row), TEXT("Mono"), 24, BookFormSize.X - PriceWidth, NameSize);
+		FormLine->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Mono"), NameSize));
+		FormLine->SetText(FText::FromString(NameLines));
+	}
 	const bool bShowOrder = bForm && !View.bOwned;
 	OrderButton->SetVisibility(bShowOrder ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	OrderButton->SetIsEnabled(View.bCanOrder);

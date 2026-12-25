@@ -91,6 +91,14 @@ public:
 	/** Any side: the ratchet head is turned 180 deg (its tag faces the aisle). */
 	bool IsRatchetFlipped() const { return bRatchetFlipped; }
 
+	/** Local (the HUD, R3 editor round): how to let go of the held cargo crate so the Quick-Ratchet straps it. True with
+	 *  OutHint ("Look down and let go: it straps itself" when the drop from where it is held would land faster than the
+	 *  crate's SetDownMaxSpeedCmS, else "Let go: it straps itself") while Pawn holds a manifest cargo crate (never a bag),
+	 *  the Quick-Ratchet is owned and self-latching, the ship has not lifted off, the crate would land on the floor (not
+	 *  on cargo) and a free, unpopped point is within StrapRangeCm of where it would land. A guide only: the server's
+	 *  set-down mark and self-latch decide. One down trace per call. */
+	static bool GetLatchHintFor(const APawn* Pawn, FText& OutHint);
+
 	/** Server: the crate the self-latch is timing here and for how long it has rested (s; -1 = none). Tests and logs. */
 	AActor* GetSelfLatchCandidate(float& OutRestSeconds) const;
 
@@ -140,13 +148,15 @@ protected:
 	TObjectPtr<UStaticMeshComponent> RatchetMesh;
 
 	/** R3: turn the ratchet head 180 deg where its tag (+Y face) would point away from the hold's centre line (art brief
-	 *  R3.1). Off: as placed, plus RatchetYawDeg. */
+	 *  R3.1). Off: the tag keeps whichever side the along-rail yaw gives it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tie-down|Quick-Ratchet")
 	bool bRatchetFacesAisle = true;
 
-	/** R3: extra yaw on the ratchet head (deg) for a point whose X is not along its rail. */
+	/** R3: extra yaw on the ratchet head (deg), on top of the yaw the code derives: the head's +X is laid along the ship's
+	 *  aft axis (the rails run fore-aft), whatever the point's own yaw. Replaces RatchetYawDeg (R3 editor round), whose
+	 *  saved 90 on BP_TieDownPoint no longer loads, so the heads are not turned twice. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tie-down|Quick-Ratchet")
-	float RatchetYawDeg = 0.0f;
+	float RatchetExtraYawDeg = 0.0f;
 
 	/** R3: the self-latch's rest check runs this often on the server (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tie-down|Quick-Ratchet", meta = (ClampMin = "0", Units = "Seconds"))
@@ -242,6 +252,8 @@ private:
 	bool bQuickRatchetFitted = false;
 	bool bRatchetFlipped = false;
 	bool bRatchetYawSet = false;
+	/** The head's yaw relative to the point, before the flip: along the ship's aft axis plus RatchetExtraYawDeg. */
+	float RatchetYawRel = 0.0f;
 	/** Cosmetic: the lever dip on a strap (world time it started, -1 = none). */
 	double RatchetDipStart = -1.0;
 	double FitPuffAt = -1.0;

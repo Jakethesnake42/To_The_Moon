@@ -123,6 +123,8 @@ namespace TTMUpgradeTestLocal
 		// The cargo cases
 		int32 CaseIndex = 0;
 		int32 NudgeTries = 0;
+		/** The latch hint's look-up check in the long-hold case: 0 not yet, 1 looking straight ahead, 2 done. */
+		int32 HintPhase = 0;
 		TWeakObjectPtr<ATieDownPoint> Point;
 		TWeakObjectPtr<ACargoCrate> CrateA;
 		TWeakObjectPtr<ACargoCrate> Bag;
@@ -436,6 +438,7 @@ namespace TTMUpgradeTestLocal
 					}
 					PC->SetControlRotation(FRotator(Case.bStack ? 0.f : -40.f, (-Inward).Rotation().Yaw, 0.f));
 					NudgeTries = 0;
+					HintPhase = 0;
 					Next(EUpgradeStep::Nudge, Now);
 				}
 				break;
@@ -487,10 +490,39 @@ namespace TTMUpgradeTestLocal
 			case EUpgradeStep::Hold:
 			{
 				const FUpgradeLatchCase& Case = CurrentCase();
+				if (Case.HoldSeconds > 2.0f && Case.Release == EUpgradeLatchRelease::Drop && !Case.bBag && !Case.bStack && HintPhase < 2)
+				{
+					// The latch hint, held straight ahead (a drop of about a metre): look down first; then back to the floor
+					if (HintPhase == 0 && In > 0.6)
+					{
+						PC->SetControlRotation(FRotator(0.f, (-Inward).Rotation().Yaw, 0.f));
+						HintPhase = 1;
+					}
+					else if (HintPhase == 1 && In > 1.3)
+					{
+						FText Hint;
+						const bool bHint = ATieDownPoint::GetLatchHintFor(Me, Hint);
+						const bool bLookDown = bHint && Hint.ToString().StartsWith(TEXT("Look down"));
+						Check(bLookDown, FString::Printf(TEXT("%s: held straight ahead, the latch hint reads \"%s\""), Case.Name, bHint ? *Hint.ToString() : TEXT("(none)")));
+						PC->SetControlRotation(FRotator(-40.f, (-Inward).Rotation().Yaw, 0.f));
+						HintPhase = 2;
+					}
+				}
 				if (In > Case.HoldSeconds)
 				{
 					ACargoCrate* Crate = CaseCrate();
 					UGrabberComponent* Grabber = Me ? Me->FindComponentByClass<UGrabberComponent>() : nullptr;
+					if (Case.Release != EUpgradeLatchRelease::Teleport)
+					{
+						// The latch hint just before letting go: "Let go" over the floor at the lowest hold; none for a bag,
+						// over another crate, or without the upgrade
+						FText Hint;
+						const bool bHint = ATieDownPoint::GetLatchHintFor(Me, Hint);
+						const bool bWant = Case.bOwned && !Case.bBag && !Case.bStack;
+						const bool bHintRight = bWant ? (bHint && Hint.ToString().StartsWith(TEXT("Let go"))) : !bHint;
+						Check(bHintRight, FString::Printf(TEXT("%s: the latch hint reads \"%s\" (want %s)"), Case.Name,
+							bHint ? *Hint.ToString() : TEXT("(none)"), bWant ? TEXT("\"Let go: it straps itself\"") : TEXT("none")));
+					}
 					if (Case.HoldSeconds > 2.0f)
 					{
 						Check(PointsStrapping(W, Crate) == 0 && Grabber && Grabber->IsHolding(),
@@ -824,6 +856,13 @@ namespace TTMUpgradeTestLocal
 			}
 			const FName Ratchet = TTMUpgrades::QuickRatchet();
 			Check(P->IsRatchetShown(), FString::Printf(TEXT("owned: the ratchet head is drawn on %s (flipped %s)"), *P->GetName(), P->IsRatchetFlipped() ? TEXT("yes") : TEXT("no")));
+			const USceneComponent* Head = Cast<USceneComponent>(P->GetDefaultSubobjectByName(TEXT("RatchetMesh")));
+			if (const AShipInteriorVolume* Ship = AShipInteriorVolume::Get(W); Ship && Head)
+			{
+				// Along the rail: the head's +X on the ship's aft axis (either way), whatever the point's own yaw
+				const double Along = FMath::Abs(FVector::DotProduct(Head->GetForwardVector(), Ship->GetAftDirection()));
+				Check(Along > 0.99, FString::Printf(TEXT("owned: the ratchet head lies along the ship's aft axis (|cos| %.3f, point yaw %.0f)"), Along, P->GetActorRotation().Yaw));
+			}
 			const float Owned = P->GetUseHoldSeconds();
 			const FString Prompt = P->GetUsePromptFor(PC).ToString();
 			// A hold started owned keeps its time when the ownership changes under it

@@ -13,6 +13,8 @@
 #include "Mission/MissionDirectorComponent.h"
 #include "ToTheMoonPlayerController.h"
 #include "Physics/CargoCrate.h"
+#include "Physics/GrabbableComponent.h"
+#include "Physics/GrabberComponent.h"
 #include "Physics/ShipInteriorVolume.h"
 #include "Repair/ShipRepairComponent.h"
 #include "Components/BoxComponent.h"
@@ -65,6 +67,12 @@ namespace TTMTieDownHelpers
 	constexpr float TieDownDipDeg = 18.0f;
 	/** Clients check the popped state this often while fitted (s). */
 	constexpr float TieDownRatchetRefreshSeconds = 0.2f;
+
+	/** The latch hint asks for a look down below this share of the crate's SetDownMaxSpeedCmS (the hold's own sway and
+	 *  the player's step add a little to the drop's closing speed): 0.9 of 350 cm/s is about a 50 cm fall. */
+	constexpr float TieDownHintSpeedShare = 0.9f;
+	/** The latch hint's down trace looks this far under the held crate's bottom (cm). */
+	constexpr float TieDownHintTraceCm = 400.0f;
 
 	/** Tests: the self-latch checks every tick. */
 	bool GTieDownLatchEveryTick = false;
@@ -539,7 +547,7 @@ void ATieDownPoint::Tick(float DeltaSeconds)
 		const float Age = static_cast<float>(Now - RatchetDipStart);
 		const float Dip = Age < TTMTieDownHelpers::TieDownDipSeconds
 			? TTMTieDownHelpers::TieDownDipDeg * FMath::Sin(UE_PI * Age / TTMTieDownHelpers::TieDownDipSeconds) : 0.0f;
-		const float Yaw = RatchetYawDeg + (bRatchetFlipped ? 180.0f : 0.0f);
+		const float Yaw = RatchetYawRel + (bRatchetFlipped ? 180.0f : 0.0f);
 		RatchetMesh->SetRelativeRotation(FRotator(-Dip, Yaw, 0.0f));
 		if (Age >= TTMTieDownHelpers::TieDownDipSeconds)
 		{
@@ -668,6 +676,64 @@ void ATieDownPoint::UpdateSelfLatch()
 	MulticastQuickRatchetCue(true);
 }
 
+bool ATieDownPoint::GetLatchHintFor(const APawn* Pawn, FText& OutHint)
+{
+	using namespace TTMTieDownHelpers;
+	const UWorld* World = Pawn ? Pawn->GetWorld() : nullptr;
+	const UGrabberComponent* Grabber = Pawn ? Pawn->FindComponentByClass<UGrabberComponent>() : nullptr;
+	const UGrabbableComponent* Held = Grabber ? Grabber->GetHeldGrabbable() : nullptr;
+	const ACargoCrate* Crate = Held ? Cast<ACargoCrate>(Held->GetOwner()) : nullptr;
+	const UStaticMeshComponent* Body = Crate ? Crate->GetCrateMesh() : nullptr;
+	if (!World || !Body || !UCompanyComponent::IsOwned(Pawn, TTMUpgrades::QuickRatchet())
+		|| !UCompanyComponent::GetUpgradeTuningFor(Pawn).bQuickRatchetSelfLatch || ULaunchSequenceComponent::IsShipInFlight(Pawn))
+	{
+		return false;
+	}
+	// A cargo crate on the manifest, never a bag (bags go in the LUGGAGE rack)
+	const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(Pawn);
+	const UCargoItemComponent* Item = Crate->FindComponentByClass<UCargoItemComponent>();
+	const FCargoManifestEntry* Entry = Manifest ? Manifest->FindEntryForCrate(Crate) : nullptr;
+	if (!Entry || !Item || Entry->bRemoved || Item->IsRemovedByGroundCrew() || UCargoManifestComponent::IsLuggageEntry(*Entry))
+	{
+		return false;
+	}
+
+	// Where it would land: straight down from the middle of its bottom
+	const FBoxSphereBounds Bounds = Body->Bounds;
+	const double Bottom = Bounds.Origin.Z - Bounds.BoxExtent.Z;
+	const FVector Start(Bounds.Origin.X, Bounds.Origin.Y, Bottom + 1.0);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TieDownLatchHint), false, Crate);
+	Params.AddIgnoredActor(Pawn);
+	FHitResult Hit;
+	if (!World->LineTraceSingleByChannel(Hit, Start, Start - FVector(0.0, 0.0, TieDownHintTraceCm), ECC_WorldStatic, Params))
+	{
+		return false;
+	}
+	// Onto other cargo: the self-latch skips stacked crates (they are strapped by hand)
+	if (const AActor* Under = Hit.GetActor(); Under && (Under->IsA<ACargoCrate>() || Under->FindComponentByClass<UGrabbableComponent>()))
+	{
+		return false;
+	}
+	const double Drop = FMath::Max(0.0, Bottom - Hit.ImpactPoint.Z);
+	const FVector Landed = Item->GetCargoCentre() - FVector(0.0, 0.0, Drop);
+	bool bPointInReach = false;
+	for (TActorIterator<ATieDownPoint> It(World); It && !bPointInReach; ++It)
+	{
+		const ATieDownPoint* Point = *It;
+		bPointInReach = !Point->StrappedCrate && !UShipRepairComponent::IsTieDownPopped(Point)
+			&& FVector::DistSquared(Point->GetActorLocation(), Landed) <= FMath::Square(static_cast<double>(Point->StrapRangeCm));
+	}
+	if (!bPointInReach)
+	{
+		return false;
+	}
+	const double LandingSpeed = FMath::Sqrt(2.0 * FMath::Abs(World->GetGravityZ()) * Drop);
+	OutHint = LandingSpeed > Crate->SetDownMaxSpeedCmS * TieDownHintSpeedShare
+		? LOCTEXT("LatchHintLookDown", "Look down and let go: it straps itself")
+		: LOCTEXT("LatchHintLetGo", "Let go: it straps itself");
+	return true;
+}
+
 ATieDownPoint* ATieDownPoint::FindNearestPointLatching(AActor* Crate) const
 {
 	UWorld* World = GetWorld();
@@ -712,24 +778,33 @@ void ATieDownPoint::RefreshRatchet()
 	{
 		return;
 	}
-	// Turn the tag toward the aisle once (the points don't move in the hull): the hold's centre line runs through the
-	// ship interior volume along its aft axis
+	// Lay the head along the rail and turn the tag toward the aisle, once (the points don't move in the hull): the rails
+	// and the hold's centre line run fore-aft, along the ship interior volume's aft axis, so the yaw comes from the ship
+	// and not from how the point was placed (R3 editor round: the levels' points sit at yaw 0 with the rails along Y)
 	if (!bRatchetYawSet)
 	{
-		bRatchetYawSet = true;
 		bRatchetFlipped = false;
-		const AShipInteriorVolume* Ship = AShipInteriorVolume::Get(this);
-		if (bRatchetFacesAisle && Ship)
+		RatchetYawRel = RatchetExtraYawDeg;
+		if (const AShipInteriorVolume* Ship = AShipInteriorVolume::Get(this))
 		{
+			bRatchetYawSet = true; // without the ship yet: as placed for now, and try again at the next refresh
 			const FVector Aft = Ship->GetAftDirection();
-			const FVector Origin = Ship->GetActorLocation();
-			const FVector Here = GetActorLocation();
-			FVector ToAisle = (Origin + Aft * FVector::DotProduct(Here - Origin, Aft)) - Here;
-			ToAisle.Z = 0.0;
-			const FVector TagFace = GetActorQuat().RotateVector(FRotator(0.0f, RatchetYawDeg, 0.0f).RotateVector(FVector::RightVector));
-			bRatchetFlipped = ToAisle.SizeSquared() > FMath::Square(10.0) && FVector::DotProduct(TagFace, ToAisle) < 0.0;
+			const FVector AftHere = GetActorQuat().UnrotateVector(Aft);
+			if (FMath::Square(AftHere.X) + FMath::Square(AftHere.Y) > 0.01)
+			{
+				RatchetYawRel += FMath::RadiansToDegrees(FMath::Atan2(AftHere.Y, AftHere.X));
+			}
+			if (bRatchetFacesAisle)
+			{
+				const FVector Origin = Ship->GetActorLocation();
+				const FVector Here = GetActorLocation();
+				FVector ToAisle = (Origin + Aft * FVector::DotProduct(Here - Origin, Aft)) - Here;
+				ToAisle.Z = 0.0;
+				const FVector TagFace = GetActorQuat().RotateVector(FRotator(0.0f, RatchetYawRel, 0.0f).RotateVector(FVector::RightVector));
+				bRatchetFlipped = ToAisle.SizeSquared() > FMath::Square(10.0) && FVector::DotProduct(TagFace, ToAisle) < 0.0;
+			}
 		}
-		RatchetMesh->SetRelativeRotation(FRotator(0.0f, RatchetYawDeg + (bRatchetFlipped ? 180.0f : 0.0f), 0.0f));
+		RatchetMesh->SetRelativeRotation(FRotator(0.0f, RatchetYawRel + (bRatchetFlipped ? 180.0f : 0.0f), 0.0f));
 	}
 	const bool bShow = bQuickRatchetFitted && RatchetMesh->GetStaticMesh() && !UShipRepairComponent::IsTieDownPopped(this);
 	if (RatchetMesh->IsVisible() != bShow)
