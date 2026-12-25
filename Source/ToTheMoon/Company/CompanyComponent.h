@@ -25,7 +25,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCompanyStateChangedSignature);
  *    then Gibby's Easy Credit and the floor (ComputeLedger). The bank, the record and the Easy Credit totals are written
  *    to the save at once. Any rebuild of the statement in Payout is applied against the same opening, so a late fee
  *    moves the bank once and the run is never paid twice. MissionStart clears the ledger and opens the next run.
- *  - A host who quits mid-run never reached Payout: the bank is as the last save left it.
+ *  - Stage 17 V4: from lift-off the save holds the abandoned-flight bill (refreshed at every phase change, cleared when
+ *    Payout banks); a host who quits mid-run gets it as the statement "Abandoned flight" (SEE ME) on the next load.
  *  - The debug company menu (RunDebugCommand) until there is a main menu.
  *  Clients: read the replicated FCompanyNetState (the ledger strip, CREDIT HOLD).
  */
@@ -61,6 +62,20 @@ public:
 	 *  EasyCreditMinimum); anything below the floor (DebtFloorSolo for a crew of one) is written off.
 	 */
 	static FCompanyRunLedger ComputeLedger(int32 Opening, int32 Net, bool bSolo, const FCompanyTuning& InTuning);
+
+	/**
+	 *  Stage 17 V4, the abandoned flight: applies Data's leftover PendingFlight as a statement (the bill through Easy
+	 *  Credit and the debt floor, solo floor for a crew of one; not a completed run) and clears it. Returns the ledger
+	 *  (bValid false when there was none).
+	 */
+	static FCompanyRunLedger ApplyAbandonedFlight(FCompanyData& Data, const FCompanyTuning& InTuning);
+
+	/** Server, stage 17 V4: the bill a TOTAL LOSS would make now with no body recovered (fees so far, the tow if in flight
+	 *  and not docked, returned to sender, CrewDeathFee + BodyNotRecoveredFee per crew member). */
+	static int32 ComputeAbandonedFlightBill(const UObject* WorldContextObject);
+
+	/** Server, stage 17 V4: the pending-flight record for this moment (bValid false before lift-off or from Payout on). */
+	static FCompanyPendingFlight BuildPendingFlight(const UObject* WorldContextObject);
 
 	/** Lines for CompanyStatus (the company as this machine sees it). */
 	void GetDebugLines(TArray<FString>& OutLines) const;
@@ -99,6 +114,13 @@ private:
 
 	UFUNCTION()
 	void HandleMissionStarted(EMissionRunType RunType);
+
+	/** Stage 17 V4: the pending-flight record refreshed (and saved) at every phase change. */
+	UFUNCTION()
+	void HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase);
+
+	/** Server: PendingFlight from BuildPendingFlight, saved when it changed. */
+	void UpdatePendingFlight(const TCHAR* Why);
 
 	/** The run summary was built or rebuilt (or cleared). */
 	UFUNCTION()

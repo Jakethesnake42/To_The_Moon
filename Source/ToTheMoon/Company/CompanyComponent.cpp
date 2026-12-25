@@ -4,6 +4,11 @@
 #include "Company/TTMCompanySave.h"
 #include "Payout/PayoutComponent.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Mission/MissionTemplate.h"
+#include "Damage/ShipDamageComponent.h"
+#include "Docking/DockingControlComponent.h"
+#include "Preflight/LaunchSequenceComponent.h"
+#include "ToTheMoonGameMode.h"
 #include "ToTheMoonPlayerController.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -142,6 +147,7 @@ void UCompanyComponent::BeginPlay()
 	if (UMissionDirectorComponent* Director = GetOwner()->FindComponentByClass<UMissionDirectorComponent>())
 	{
 		Director->OnMissionStarted.AddDynamic(this, &UCompanyComponent::HandleMissionStarted);
+		Director->OnPhaseChanged.AddDynamic(this, &UCompanyComponent::HandlePhaseChanged);
 		bDirectorBound = true;
 	}
 	if (UPayoutComponent* Payout = GetOwner()->FindComponentByClass<UPayoutComponent>())
@@ -161,6 +167,7 @@ void UCompanyComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UMissionDirectorComponent* Director = (bDirectorBound && Owner) ? Owner->FindComponentByClass<UMissionDirectorComponent>() : nullptr)
 	{
 		Director->OnMissionStarted.RemoveDynamic(this, &UCompanyComponent::HandleMissionStarted);
+		Director->OnPhaseChanged.RemoveDynamic(this, &UCompanyComponent::HandlePhaseChanged);
 	}
 	if (UPayoutComponent* Payout = (bPayoutBound && Owner) ? Owner->FindComponentByClass<UPayoutComponent>() : nullptr)
 	{
@@ -203,6 +210,92 @@ FCompanyRunLedger UCompanyComponent::ComputeLedger(int32 Opening, int32 Net, boo
 	return Ledger;
 }
 
+FCompanyRunLedger UCompanyComponent::ApplyAbandonedFlight(FCompanyData& Data, const FCompanyTuning& InTuning)
+{
+	if (!Data.PendingFlight.bValid)
+	{
+		return FCompanyRunLedger();
+	}
+	const FCompanyPendingFlight Pending = Data.PendingFlight;
+	Data.PendingFlight = FCompanyPendingFlight();
+	const FCompanyRunLedger Ledger = ComputeLedger(Data.Bank, -FMath::Max(0, Pending.Amount), Pending.CrewNames.Num() <= 1, InTuning);
+	Data.Bank = Ledger.Closing;
+	if (Ledger.EasyCredit > 0)
+	{
+		++Data.EasyCredit.StatementsInDebt;
+		Data.EasyCredit.InterestPaid += Ledger.EasyCredit;
+	}
+	Data.EasyCredit.WrittenOff += Ledger.WrittenOff;
+	return Ledger;
+}
+
+int32 UCompanyComponent::ComputeAbandonedFlightBill(const UObject* WorldContextObject)
+{
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	if (!Director || !World)
+	{
+		return 0;
+	}
+	int64 Bill = 0;
+	for (const FMissionFeeEntry& Entry : Director->GetFeeLedger())
+	{
+		Bill += Entry.Amount;
+	}
+	// The tow (replacing the repair bill) in flight and not docked; a hull-zero tow already on the ledger is not counted twice
+	const EMissionPhase Phase = Director->GetCurrentPhase();
+	const bool bDockedPhase = Phase == EMissionPhase::CargoUnload || Phase == EMissionPhase::ShoreLeave || Phase == EMissionPhase::Refuel;
+	const UShipDamageComponent* Damage = UShipDamageComponent::Get(WorldContextObject);
+	if (ULaunchSequenceComponent::IsShipInFlight(WorldContextObject) && !bDockedPhase && Damage && !Damage->IsTowed())
+	{
+		Bill += Damage->GetTuning().TowFee;
+	}
+	if (const UDockingControlComponent* Docking = UDockingControlComponent::Get(WorldContextObject))
+	{
+		Bill += Docking->EstimateReturnedToSender();
+	}
+	// Every crew member as a death with no body (400 at the V4 numbers)
+	const AToTheMoonGameMode* GameMode = World->GetAuthGameMode<AToTheMoonGameMode>();
+	const FPayoutTuning& PayTuning = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(Director->GetPhaseState().RunType) : nullptr)->PayoutTuning;
+	const AGameStateBase* GameState = World->GetGameState();
+	const int32 Crew = GameState ? FMath::Max(1, GameState->PlayerArray.Num()) : 1;
+	Bill += static_cast<int64>(Crew) * (PayTuning.CrewDeathFee + PayTuning.BodyNotRecoveredFee);
+	return static_cast<int32>(FMath::Clamp<int64>(Bill, 0, MAX_int32));
+}
+
+FCompanyPendingFlight UCompanyComponent::BuildPendingFlight(const UObject* WorldContextObject)
+{
+	FCompanyPendingFlight Pending;
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(WorldContextObject);
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	if (!Director || !World || !Director->IsMissionActive())
+	{
+		return Pending;
+	}
+	// From lift-off (off-block: the first away phase) until Payout
+	const EMissionPhase Phase = Director->GetCurrentPhase();
+	if (!ULaunchSequenceComponent::IsAwayPhase(Phase) || Phase == EMissionPhase::Payout || Phase == EMissionPhase::Complete)
+	{
+		return Pending;
+	}
+	Pending.bValid = true;
+	Pending.Amount = ComputeAbandonedFlightBill(WorldContextObject);
+	Pending.RunType = Director->GetPhaseState().RunType;
+	const AToTheMoonGameMode* GameMode = World->GetAuthGameMode<AToTheMoonGameMode>();
+	Pending.ContractName = UMissionTemplate::GetContractName(GameMode ? GameMode->FindMissionTemplate(Pending.RunType) : nullptr, Pending.RunType).ToString();
+	if (const AGameStateBase* GameState = World->GetGameState())
+	{
+		for (const APlayerState* PlayerState : GameState->PlayerArray)
+		{
+			if (PlayerState)
+			{
+				Pending.CrewNames.Add(PlayerState->GetPlayerName());
+			}
+		}
+	}
+	return Pending;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Server: the run into the bank
 
@@ -220,6 +313,34 @@ void UCompanyComponent::HandleMissionStarted(EMissionRunType RunType)
 		NetState.Ledger = FCompanyRunLedger();
 		CommitNetState();
 	}
+	// A new mission starts at home: no flight in progress
+	UpdatePendingFlight(TEXT("MissionStart"));
+}
+
+void UCompanyComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
+{
+	if (!HasServerAuthority() || NewPhase == EMissionPhase::Payout)
+	{
+		return;	// Payout clears it when it banks the statement
+	}
+	UpdatePendingFlight(TEXT("phase change"));
+}
+
+void UCompanyComponent::UpdatePendingFlight(const TCHAR* Why)
+{
+	if (!HasServerAuthority() || NetState.Slot == 0)
+	{
+		return;
+	}
+	const FCompanyPendingFlight Pending = BuildPendingFlight(this);
+	const FCompanyPendingFlight& Old = NetState.Company.PendingFlight;
+	if (Pending.bValid == Old.bValid && (!Pending.bValid || (Pending.Amount == Old.Amount && Pending.CrewNames == Old.CrewNames
+		&& Pending.ContractName == Old.ContractName && Pending.RunType == Old.RunType)))
+	{
+		return;
+	}
+	NetState.Company.PendingFlight = Pending;
+	WriteSave(Pending.bValid ? *FString::Printf(TEXT("abandoned-flight bill %d (%s)"), Pending.Amount, Why) : TEXT("no flight in progress"));
 }
 
 void UCompanyComponent::HandleRunSummaryChanged()
@@ -246,6 +367,8 @@ void UCompanyComponent::BankRun(const FRunSummary& Summary)
 		// Payout starts: this run is paid once, against the bank as it stands now
 		bRunBanked = true;
 		bLedgerOpen = true;
+		// Stage 17 V4: the run reached Payout, so there is no abandoned flight (saved with the statement below)
+		NetState.Company.PendingFlight = FCompanyPendingFlight();
 		OpeningBank = NetState.Company.Bank;
 		OpeningRecord = NetState.Company.Record;
 		OpeningEasyCredit = NetState.Company.EasyCredit;
@@ -404,8 +527,20 @@ bool UCompanyComponent::LoadCompany(int32 Slot, FString& OutWhy)
 	// screen (it was the old company's)
 	bLedgerOpen = false;
 	NetState.Ledger = FCompanyRunLedger();
+	// Stage 17 V4: a flight that never reached Payout (the host quit or crashed) is billed now as "Abandoned flight"
+	const FCompanyPendingFlight Abandoned = NetState.Company.PendingFlight;
+	const FCompanyRunLedger AbandonedLedger = ApplyAbandonedFlight(NetState.Company, Tuning);
 	CommitNetState();
 	WriteSave(TEXT("load: now the active company"));
+	if (AbandonedLedger.bValid)
+	{
+		UE_LOG(LogCompany, Log, TEXT("[Company] Abandoned flight (%s, crew %s): bill %d, opening %d - Easy Credit %d + written off %d = closing %d. SEE ME."),
+			*Abandoned.ContractName, *FString::Join(Abandoned.CrewNames, TEXT(", ")), Abandoned.Amount, AbandonedLedger.Opening,
+			AbandonedLedger.EasyCredit, AbandonedLedger.WrittenOff, AbandonedLedger.Closing);
+		TTMCompanyLocal::CompanyTellHost(GetWorld(), FString::Printf(TEXT("[Company] Abandoned flight: %s billed %s. SEE ME. Bank %s."),
+			*Abandoned.ContractName, *TTMCompanyLocal::CompanyMoney(Abandoned.Amount), *TTMCompanyLocal::CompanyMoney(AbandonedLedger.Closing)),
+			TTMCompanyLocal::CompanyTellHostTries);
+	}
 	UE_LOG(LogCompany, Log, TEXT("[Company] Flying for %s (slot %d): bank %d, %d runs."), *NetState.Company.CompanyName, Slot,
 		NetState.Company.Bank, NetState.Company.Record.RunsCompleted);
 	return true;
@@ -464,6 +599,11 @@ void UCompanyComponent::GetDebugLines(TArray<FString>& OutLines) const
 	{
 		OutLines.Add(TEXT("Ledger: this run is not banked yet (Payout banks it)."));
 	}
+	const FCompanyPendingFlight& Pending = Company.PendingFlight;
+	OutLines.Add(Pending.bValid
+		? FString::Printf(TEXT("Abandoned-flight bill if the host quits now: %s (%s, crew %s)"), *CompanyMoney(Pending.Amount), *Pending.ContractName,
+			*FString::Join(Pending.CrewNames, TEXT(", ")))
+		: FString(TEXT("Abandoned-flight bill: none (not in flight)")));
 #endif
 }
 

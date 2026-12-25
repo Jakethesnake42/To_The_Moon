@@ -1222,8 +1222,45 @@ TOTAL LOSS stamp text moved to V3 [Claude, 25 Dec 2026]; V4 adds the money lines
 **Tests:** one death recovered and one not; all dead (TOTAL LOSS with TOWED); a revive only (line, no fee); the saved
 company bank matches the bill; regression: a clean run still gets EXEMPLARY.
 **Found in the V3 editor round (25 Dec 2026), left for V4's money rules:**
-- An all-dead run on the pad still bills the 1,750 emergency fuel top-up.
-- "By the book +150" is still paid on a TOTAL LOSS.
+- An all-dead run on the pad still bills the 1,750 emergency fuel top-up. (Fixed in V4 below.)
+- "By the book +150" is still paid on a TOTAL LOSS. (Fixed in V4 below.)
+
+### V4 as built (gameplay-coder, 25 Dec 2026; awaiting the editor round)
+
+- Numbers on `FPayoutTuning` (mission template, "Payout|Crew"): `CrewDeathFee` 250, `BodyNotRecoveredFee` 150,
+  `LoneCrewPolicyFee` 500, the defaults = `Data/Milestone5_Vitals.csv` (the usual way: C++ defaults kept in step with the
+  CSV, no runtime import).
+- `UPayoutComponent::BuildCrewFeeLines`: per death record "Crew replacement and paperwork: <Name>", plus "Body not
+  recovered: <Name>" when the record is not recovered or left mid-nap; a Lone Crew Policy record only "Gibby's Lone Crew
+  Policy: <Name>"; the last leaver 250 + 150. Category `AirlockRecovery`, shown as "Accidents and recovery".
+  [Claude, 25 Dec 2026] These lines are not on the director's ledger: they are taken with the CREW row (first build, or a
+  CREW refresh) and added to the statement's fees, so a body carried in during Payout changes neither the line nor the
+  fee. A debug-revived death record still bills (it was a death).
+- Any crew fee line blocks EXEMPLARY. On `bCrewLost`: no hazard pay, no bonus lines (By the book, Quick turnaround,
+  stowaway bounties, rescue bonuses; the outside gag lines stay, without "+$ rescue bonus").
+- `URefuelComponent` skips the emergency top-up when the director `IsCrewLost()`. Known edge: a berth refusal that
+  reached Payout before the all-dead wait ended has already billed it.
+- `UDockingControlComponent::ServerBillReturnedToSender`: now guarded once a mission (`bReturnedToSenderBilled`, reset
+  at MissionStart; there was no guard before, the refusal's phase check did it); the all-dead end calls it wherever the
+  ship is with "(crew lost)". Passengers count as delivered once the ship latched (or in Cargo Unload, Shore Leave,
+  Refuel); on the pad, passengers aboard now count. Crates go through the existing rules: left on the dock is the
+  forfeit (ForfeitFee), aboard is the skipped unload's Undelivered (x UndeliveredFeeMultiplier).
+- `UOutsideStateComponent::ServerRescued`: no crew rescue bonus for a Dead crew member (blacked out still earns it).
+- "Towed in: out of fuel" is filed under `AirlockRecovery`.
+- **Abandoned flight**: `FCompanyData::PendingFlight` (`FCompanyPendingFlight`: amount, contract name, crew names, run
+  type), `SaveVersion` 2 (a version 1 save loads with none). `UCompanyComponent` refreshes it at every phase change
+  (written only when it changed) from the first away phase (Launch, the off-block) until Payout, clears it at MissionStart
+  and when Payout banks the statement. On load a leftover one is applied (`ApplyAbandonedFlight`: through Easy Credit and
+  the debt floor, solo floor for one crew name; not counted as a completed run) with the notice "[Company] Abandoned
+  flight: <contract> billed <n>. SEE ME. Bank <n>." Amount (`ComputeAbandonedFlightBill`): the ledger so far, the 4,500
+  tow if in flight and not docked (not twice if already towed), `EstimateReturnedToSender`, and 400 a connected crew
+  member. `CompanyStatus` prints it. [Claude, 25 Dec 2026] The statement is a notice and the bank change, not a results
+  card (there is no run to show one for).
+- Headless (`ttm.VitalsTest`, V4 cases, 130 checks pass): the TOTAL LOSS bill in flight (Lone Crew 500, three death
+  lines, the last leaver's body line, all under Accidents and recovery; no bonus, hazard pay, pay or top-up); the
+  abandoned-flight bill in Cruise (7,100 solo) and none in Boarding; the pending record through a save round trip (in
+  memory) and applied on load once (to the floor); a body hauled in after a blowout: rescued, no bonus; a pad TOTAL LOSS
+  (no top-up, the forfeits, returned to sender once).
 
 ## V5: look and sound
 

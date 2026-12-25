@@ -54,6 +54,10 @@ public:
 	 *  "+N more" (empty when the summary has no CREW line). The front card and PayoutStatus. */
 	static FString BuildCrewSummaryText(const FRunSummary& Summary, int32 MaxDeathLines);
 
+	/** Stage 17 V4: the crew fee lines from this world's death records (per record: the death fee, plus the body fee when
+	 *  not recovered; a Lone Crew Policy record only its own line; the last leaver as a death with no body). */
+	static void BuildCrewFeeLines(const UObject* WorldContextObject, const FPayoutTuning& Tuning, TArray<FRunMoneyLine>& OutLines);
+
 	// ---- Any side ----
 
 	UFUNCTION(BlueprintPure, Category = "Payout")
@@ -148,6 +152,9 @@ private:
 
 	/** Server: the next BuildSummary takes the CREW row again (ServerRebuildSummary). */
 	bool bRefreshCrewLinesNext = false;
+
+	/** Server (stage 17 V4): the crew death fee lines, taken with the CREW row (first build, or a CREW refresh). */
+	TArray<FRunMoneyLine> CrewFeeLines;
 
 	// Server: event handlers
 	UFUNCTION()

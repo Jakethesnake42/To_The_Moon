@@ -48,6 +48,10 @@
 #include "Arrival/ArrivalTypes.h"
 #include "ToTheMoonGameMode.h"
 #include "ToTheMoonPlayerState.h"
+#include "Company/CompanyComponent.h"
+#include "Company/TTMCompanySave.h"
+#include "Docking/DockingControlComponent.h"
+#include "Kismet/GameplayStatics.h"
 
 #if !UE_BUILD_SHIPPING
 
@@ -256,6 +260,17 @@ namespace TTMVitalsTestLocal
 				Check(QuartersGap >= 0.0f && QuartersGap < 400.0f, FString::Printf(TEXT("V3: Lone Crew Policy: in the crew quarters (%.0f cm off)"), QuartersGap));
 				Check(Records->GetDeaths().Num() == 1 && Records->GetDeaths()[0].bLoneCrewPolicy && !Records->IsDeadThisMission(Records->GetDeaths()[0].NetId, Records->GetDeaths()[0].Name),
 					TEXT("V3: Lone Crew Policy: record flagged, not on the dead list"));
+				// V4: in flight the abandoned-flight bill is live (fees so far, the tow, 400 a crew member)
+				{
+					const FCompanyPendingFlight Pending = UCompanyComponent::BuildPendingFlight(W);
+					const int32 Floor = (Damage ? Damage->GetTuning().TowFee : 0) + 400;
+					Check(Pending.bValid && Pending.Amount >= Floor && Pending.CrewNames.Num() >= 1 && !Pending.ContractName.IsEmpty(),
+						FString::Printf(TEXT("V4: abandoned-flight bill in Cruise: valid %d, %d (at least %d), %s, crew %d"), Pending.bValid ? 1 : 0,
+							Pending.Amount, Floor, *Pending.ContractName, Pending.CrewNames.Num()));
+					const UCompanyComponent* Company = UCompanyComponent::Get(W);
+					Check(!Company || Company->GetNetState().Slot == 0 || Company->GetNetState().Company.PendingFlight.bValid,
+						TEXT("V4: the company holds the pending-flight record in Cruise"));
+				}
 				return 0.5f;
 			}
 			if (Step == 2)
@@ -321,6 +336,41 @@ namespace TTMVitalsTestLocal
 					FString::Printf(TEXT("V3: CREW row \"%s\" | %s"), Summary ? *Summary->CrewLine : TEXT(""),
 						Summary ? *FString::Join(Summary->CrewDeathLines, TEXT(" | ")) : TEXT("")));
 				Check(Summary && Summary->CrewLine == CrewLine && Summary->CrewDeathLines == DeathLines, TEXT("V3: the CREW row builds the same text again"));
+				// V4: the TOTAL LOSS bill: the death lines (Lone Crew Policy 500; the revived and the last death 250 each, plus
+				// 150 where the body was not recovered; the last leaver 250 + 150), no bonus, no hazard pay, no emergency top-up
+				if (Summary)
+				{
+					int32 LoneLines = 0, LoneAmount = 0, DeathFeeLines = 0, BodyLines = 0, TopUps = 0;
+					bool bKitBody = false;
+					FString FeeDump;
+					for (const FRunMoneyLine& Fee : Summary->Fees)
+					{
+						const FString Reason = Fee.Reason.ToString();
+						FeeDump += FString::Printf(TEXT("%s %d | "), *Reason, Fee.Amount);
+						if (Reason.StartsWith(TEXT("Gibby's Lone Crew Policy: ")))
+						{
+							++LoneLines;
+							LoneAmount += Fee.Amount;
+						}
+						DeathFeeLines += Reason.StartsWith(TEXT("Crew replacement and paperwork: ")) && Fee.Amount == 250 ? 1 : 0;
+						BodyLines += Reason.StartsWith(TEXT("Body not recovered: ")) && Fee.Amount == 150 ? 1 : 0;
+						bKitBody |= Reason == TEXT("Body not recovered: Kit");
+						TopUps += Reason.Contains(TEXT("Emergency top-up")) ? 1 : 0;
+						if (Reason.StartsWith(TEXT("Gibby's")) || Reason.StartsWith(TEXT("Crew replacement")) || Reason.StartsWith(TEXT("Body not")))
+						{
+							Check(Fee.Category == EMissionFeeCategory::AirlockRecovery, FString::Printf(TEXT("V4: \"%s\" is under Accidents and recovery"), *Reason));
+						}
+					}
+					Check(LoneLines == 1 && LoneAmount == 500, FString::Printf(TEXT("V4: one Lone Crew Policy line of 500 (%d lines, %d)"), LoneLines, LoneAmount));
+					Check(DeathFeeLines == 3 && BodyLines >= 1 && bKitBody, FString::Printf(TEXT("V4: death lines 3 (%d), body lines %d, the last leaver's body line %d"),
+						DeathFeeLines, BodyLines, bKitBody ? 1 : 0));
+					Check(Summary->Bonuses.Num() == 0 && Summary->BonusTotal == 0 && Summary->HazardPay == 0 && TopUps == 0 && Summary->GrossPay == 0,
+						FString::Printf(TEXT("V4: TOTAL LOSS pays nothing: bonuses %d, hazard %d, gross %d, top-ups %d"), Summary->Bonuses.Num(), Summary->HazardPay,
+							Summary->GrossPay, TopUps));
+					Check(UMissionDirectorComponent::GetFeeCategoryDisplayName(EMissionFeeCategory::AirlockRecovery).ToString() == TEXT("Accidents and recovery"),
+						TEXT("V4: the category reads Accidents and recovery"));
+					UE_LOG(LogVitals, Display, TEXT("VITALSTEST info: V4 fees: %s"), *FeeDump);
+				}
 				// Review V3 nit: the name whenever the id misses (a rejoin with another id)
 				const FCrewDeathRecord& LastDeath = Records->GetDeaths().Last();
 				Check(Records->IsDeadThisMission(TEXT("some-other-net-id"), LastDeath.Name) && !Records->IsDeadThisMission(TEXT("some-other-net-id"), TEXT("Nobody Here")),
@@ -352,6 +402,107 @@ namespace TTMVitalsTestLocal
 					FString::Printf(TEXT("V3: MissionStart: the nav is parked at home (mode %d, distance %.1f m)"), static_cast<int32>(Nav->GetNavMode()),
 						Nav->GetRouteDistanceM()));
 				Check(Damage && !Damage->IsTowed(), TEXT("V3: MissionStart: not towed"));
+
+				// V4: no flight in progress at home
+				Check(!UCompanyComponent::BuildPendingFlight(W).bValid, TEXT("V4: no abandoned-flight bill in Boarding"));
+				// V4: the pending record survives a save round trip (in memory: the real slots are left alone)
+				{
+					UTTMCompanySave* Save = NewObject<UTTMCompanySave>();
+					Save->Company.CompanyName = TEXT("Test Co");
+					Save->Company.Bank = 1000;
+					Save->Company.PendingFlight.bValid = true;
+					Save->Company.PendingFlight.Amount = 7100;
+					Save->Company.PendingFlight.ContractName = TEXT("Depot Run 001");
+					Save->Company.PendingFlight.CrewNames = { TEXT("Zib"), TEXT("Kit") };
+					Save->Company.PendingFlight.RunType = EMissionRunType::Mixed;
+					TArray<uint8> Bytes;
+					const bool bSaved = UGameplayStatics::SaveGameToMemory(Save, Bytes);
+					const UTTMCompanySave* Loaded = Cast<UTTMCompanySave>(UGameplayStatics::LoadGameFromMemory(Bytes));
+					const FCompanyPendingFlight* P = Loaded ? &Loaded->Company.PendingFlight : nullptr;
+					Check(bSaved && Loaded && Loaded->SaveVersion == 2 && P->bValid && P->Amount == 7100 && P->ContractName == TEXT("Depot Run 001")
+						&& P->CrewNames.Num() == 2 && P->CrewNames[1] == TEXT("Kit") && P->RunType == EMissionRunType::Mixed,
+						FString::Printf(TEXT("V4: the pending flight survives a save round trip (%d bytes, version %d)"), Bytes.Num(), Loaded ? Loaded->SaveVersion : -1));
+					// On load it is applied as the statement: 1,000 - 7,100 is below the floor (2 crew: -2,500); cleared after
+					FCompanyData Data = Loaded ? Loaded->Company : Save->Company;
+					const FCompanyTuning CompanyTuning;
+					const FCompanyRunLedger Ledger = UCompanyComponent::ApplyAbandonedFlight(Data, CompanyTuning);
+					Check(Ledger.bValid && Ledger.Net == -7100 && Data.Bank == CompanyTuning.DebtFloor && Ledger.WrittenOff > 0 && !Data.PendingFlight.bValid,
+						FString::Printf(TEXT("V4: the abandoned flight on load: net %d, closing %d (floor %d), written off %d, cleared %d"), Ledger.Net, Data.Bank,
+							CompanyTuning.DebtFloor, Ledger.WrittenOff, Data.PendingFlight.bValid ? 0 : 1));
+					Check(!UCompanyComponent::ApplyAbandonedFlight(Data, CompanyTuning).bValid && Data.Bank == CompanyTuning.DebtFloor,
+						TEXT("V4: applied once (nothing left on the second load)"));
+				}
+
+				// V4: a body reeled in after a blowout earns no rescue bonus. Blown out (Event), dies outside (the first solo
+				// death of this mission: the Lone Crew Policy is pending), then back inside before the policy runs
+				UInFlightEventComponent* Events = UInFlightEventComponent::Get(W);
+				UOutsideStateComponent* Outside = UOutsideStateComponent::Get(V3Body.Get());
+				ACharacter* BodyChar = Cast<ACharacter>(V3Body.Get());
+				if (Events && Outside && BodyChar)
+				{
+					TArray<FString> Lines;
+					Events->RunDebugCommand(PC, TEXT("CrewEject"), TEXT("me Event"), Lines);
+					Check(Outside->IsAdrift() && Outside->GetCause() == EOutsideCause::Event,
+						FString::Printf(TEXT("V4: blown out (Event): adrift %d (%s)"), Outside->IsAdrift() ? 1 : 0, Lines.Num() > 0 ? *Lines[0] : TEXT("")));
+					Vitals->ServerApplyHit(1000.0f, FName(TEXT("Debug")));
+					TTMEvaPhysicsBridge::ExitToWalking(BodyChar);
+					UCrewVitalsComponent::ServerMoveToCrewQuarters(BodyChar);
+					Outside->ServerNotifyReturned();
+					const UOutsideStateRecords* OutsideRecords = UOutsideStateRecords::Get(W);
+					const FOutsideRunRecord* Last = (OutsideRecords && OutsideRecords->GetRunRecords().Num() > 0) ? &OutsideRecords->GetRunRecords().Last() : nullptr;
+					Check(Vitals->GetVitalState() == EVitalState::Dead && Last && Last->Outcome == EOutsideRunOutcome::Rescued && Last->RescueBonus == 0,
+						FString::Printf(TEXT("V4: a body hauled in: rescued %d, bonus %d (dead %d, inside %d)"),
+							Last && Last->Outcome == EOutsideRunOutcome::Rescued ? 1 : 0, Last ? Last->RescueBonus : -1,
+							Vitals->GetVitalState() == EVitalState::Dead ? 1 : 0, Outside->IsOutside() ? 0 : 1));
+					Loss->TestFlushPending();
+				}
+				else
+				{
+					Check(false, TEXT("V4: pieces for the body rescue (events, outside state)"));
+				}
+				return 0.5f;
+			}
+			if (Step == 5)
+			{
+				// V4: a TOTAL LOSS on the pad (the debug CrewLostNow): no emergency top-up, everything not delivered returned
+				// to sender (the crates through the skipped unload, the returned-to-sender pass run once)
+				Check(Loss->ServerBeginCrewLost(TEXT("ttm.VitalsTest pad")), TEXT("V4: CrewLostNow on the pad"));
+				Check(Director->IsCrewLost() && Director->GetPhaseState().CrewLostWhere == static_cast<uint8>(ECrewLostWhere::Pad)
+					&& Director->GetCurrentPhase() == EMissionPhase::Payout,
+					FString::Printf(TEXT("V4: pad TOTAL LOSS: Payout, where %d"), Director->GetPhaseState().CrewLostWhere));
+				UDockingControlComponent* Docking = UDockingControlComponent::Get(W);
+				Check(Docking && Docking->ServerBillReturnedToSender(FText::FromString(TEXT("test"))) == 0 && Docking->EstimateReturnedToSender() == 0,
+					TEXT("V4: returned to sender already billed on the pad (once a mission)"));
+				return 2.0f;
+			}
+			if (Step == 6)
+			{
+				const UPayoutComponent* Payout = UPayoutComponent::Get(W);
+				const FRunSummary* Summary = Payout ? &Payout->GetRunSummary() : nullptr;
+				int32 TopUps = 0, Undelivered = 0, Lone = 0;
+				FString PadLedger;
+				for (const FMissionFeeEntry& Entry : Director->GetFeeLedger())
+				{
+					const FString Reason = Entry.Reason.ToString();
+					TopUps += Reason.Contains(TEXT("Emergency top-up")) ? 1 : 0;
+					// Crates left on the dock are forfeited, crates aboard undelivered ("returned to sender"), bags returned to sender
+					Undelivered += Reason.Contains(TEXT("returned to sender")) || Reason.Contains(TEXT("Returned to sender"))
+						|| Reason.StartsWith(TEXT("Forfeited cargo")) ? 1 : 0;
+					PadLedger += FString::Printf(TEXT("%s %d | "), *Reason, Entry.Amount);
+				}
+				if (Summary)
+				{
+					for (const FRunMoneyLine& Fee : Summary->Fees)
+					{
+						Lone += Fee.Reason.ToString().StartsWith(TEXT("Gibby's Lone Crew Policy: ")) && Fee.Amount == 500 ? 1 : 0;
+					}
+				}
+				Check(Summary && Summary->bBuilt && Summary->bCrewLost && TopUps == 0 && Summary->Bonuses.Num() == 0 && Summary->Rating == ECrewRating::SeeMe,
+					FString::Printf(TEXT("V4: pad TOTAL LOSS results: no top-up (%d), no bonus (%d), SEE ME"), TopUps, Summary ? Summary->Bonuses.Num() : -1));
+				Check(Summary && (Summary->Crates.Num() == 0 || Undelivered > 0),
+					FString::Printf(TEXT("V4: pad: %d crates on the manifest, %d not-delivered lines (%s)"), Summary ? Summary->Crates.Num() : -1, Undelivered, *PadLedger));
+				Check(Lone == 1, FString::Printf(TEXT("V4: the body's Lone Crew Policy line (500) is on this run (%d)"), Lone));
+				Check(GameMode->StartMission(EMissionRunType::Cargo), TEXT("V4: MissionStart after the pad TOTAL LOSS"));
 				UCrewVitalsComponent::SetGodMode(W, false);
 				return -1.0f;
 			}

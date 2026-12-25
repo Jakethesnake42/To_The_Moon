@@ -950,7 +950,7 @@ void UShipNavComponent::StepDockApproach(float Dt, double Now)
 		if (Director && !bHullTow && ActiveTuning.OutOfFuelTowFee > 0)
 		{
 			Director->RecordFee(Director->GetCurrentPhase(), NSLOCTEXT("ShipNav", "FeeFuelTow", "Towed in: out of fuel"),
-				ActiveTuning.OutOfFuelTowFee, EMissionFeeCategory::Consequences);
+				ActiveTuning.OutOfFuelTowFee, EMissionFeeCategory::AirlockRecovery);	// V4: with the other tug lines
 		}
 	}
 	if (Sim.DockController == EShipDockController::Tug && !bAutoWanted)

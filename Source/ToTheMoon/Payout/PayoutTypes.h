@@ -67,6 +67,20 @@ struct FPayoutTuning
 	 *  a field is never late. PLACEHOLDER (gameplay-coder; check against physics-netcode's knock-back). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Asteroid field", meta = (ClampMin = "0", Units = "Seconds"))
 	float LateArrivalGracePerHitSeconds = 5.0f;
+
+	/** Stage 17 V4 (Data/Milestone5_Vitals.csv CrewDeathFee): "Crew replacement and paperwork: <Name>", once per death
+	 *  record (left mid-nap and the last leaver too), category AirlockRecovery ("Accidents and recovery"). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Crew", meta = (ClampMin = "0"))
+	int32 CrewDeathFee = 250;
+
+	/** Vitals BodyNotRecoveredFee: "Body not recovered: <Name>" when the body is neither aboard nor tug-collected at the
+	 *  first build (left mid-nap and the last leaver always). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Crew", meta = (ClampMin = "0"))
+	int32 BodyNotRecoveredFee = 150;
+
+	/** Vitals LoneCrewPolicyFee: "Gibby's Lone Crew Policy: <Name>", replaces the two lines above for that death. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Payout|Crew", meta = (ClampMin = "0"))
+	int32 LoneCrewPolicyFee = 500;
 };
 
 /** One crate on the statement: outcome, condition, timing and what it paid. */

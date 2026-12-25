@@ -255,6 +255,7 @@ void UPayoutComponent::HandleMissionStarted(EMissionRunType RunType)
 	LastFieldLegStart = -1.0;
 	bLateArrivalCharged = false;
 	LegBehindAtArrival = 0.0;
+	CrewFeeLines.Reset();
 	if (const UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(LateArrivalTimer);
@@ -591,6 +592,48 @@ FString UPayoutComponent::BuildCrewSummaryText(const FRunSummary& Summary, int32
 	return FString::Join(Lines, TEXT("\n"));
 }
 
+void UPayoutComponent::BuildCrewFeeLines(const UObject* WorldContextObject, const FPayoutTuning& Tuning, TArray<FRunMoneyLine>& OutLines)
+{
+	OutLines.Reset();
+	const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(WorldContextObject);
+	if (!Records)
+	{
+		return;
+	}
+	const auto AddLine = [&OutLines](const FText& Reason, int32 Amount)
+	{
+		if (Amount <= 0)
+		{
+			return;
+		}
+		FRunMoneyLine& Line = OutLines.AddDefaulted_GetRef();
+		Line.Category = EMissionFeeCategory::AirlockRecovery;
+		Line.Phase = EMissionPhase::Payout;
+		Line.Reason = Reason;
+		Line.Amount = Amount;
+	};
+	for (const FCrewDeathRecord& Record : Records->GetDeaths())
+	{
+		const FText Name = FText::FromString(Record.Name);
+		if (Record.bLoneCrewPolicy)
+		{
+			AddLine(FText::Format(LOCTEXT("FeeLoneCrew", "Gibby's Lone Crew Policy: {0}"), Name), Tuning.LoneCrewPolicyFee);
+			continue;
+		}
+		AddLine(FText::Format(LOCTEXT("FeeCrewDeath", "Crew replacement and paperwork: {0}"), Name), Tuning.CrewDeathFee);
+		if (!Record.bRecovered || Record.bLeftWhileDown)
+		{
+			AddLine(FText::Format(LOCTEXT("FeeBodyLost", "Body not recovered: {0}"), Name), Tuning.BodyNotRecoveredFee);
+		}
+	}
+	if (!Records->GetLastLeaverName().IsEmpty())
+	{
+		const FText Name = FText::FromString(Records->GetLastLeaverName());
+		AddLine(FText::Format(LOCTEXT("FeeCrewDeath", "Crew replacement and paperwork: {0}"), Name), Tuning.CrewDeathFee);
+		AddLine(FText::Format(LOCTEXT("FeeBodyLost", "Body not recovered: {0}"), Name), Tuning.BodyNotRecoveredFee);
+	}
+}
+
 void UPayoutComponent::ServerRebuildSummary(const TCHAR* Why, bool bRefreshCrewLines)
 {
 	if (!HasServerAuthority())
@@ -645,10 +688,13 @@ void UPayoutComponent::BuildSummary()
 			{
 				Records->BuildResultsLines(Summary.CrewLine, Summary.CrewDeathLines);
 			}
+			BuildCrewFeeLines(this, Tuning, CrewFeeLines);
 		}
 	}
 	else
 	{
+		// Stage 17 V4: the crew's fee lines, kept with the CREW row (a body carried in during Payout changes neither)
+		BuildCrewFeeLines(this, Tuning, CrewFeeLines);
 		// Stage 17 V3.5: the CREW row from the death records, kept from here on (a body carried in during Payout must
 		// not change the lines)
 		if (const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
@@ -843,8 +889,9 @@ void UPayoutComponent::BuildSummary()
 		Summary.ChecklistLine = UPreflightChecklistComponent::BuildResultsLine(this);
 	}
 
-	// ---- Bonuses (stage 6d Should items, numbers in Docs/Economy.md) ----
-	if (Tuning.ByTheBookBonus > 0 && bAllChecksDone && !bLaunchSlotExpired)
+	// ---- Bonuses (stage 6d Should items, numbers in Docs/Economy.md). Stage 17 V4: a TOTAL LOSS pays no bonus at all ----
+	const bool bBonusesAllowed = !Summary.bCrewLost;
+	if (bBonusesAllowed && Tuning.ByTheBookBonus > 0 && bAllChecksDone && !bLaunchSlotExpired)
 	{
 		FRunMoneyLine& Line = Summary.Bonuses.AddDefaulted_GetRef();
 		Line.Category = EMissionFeeCategory::Bonuses;
@@ -853,7 +900,7 @@ void UPayoutComponent::BuildSummary()
 		Line.Amount = Tuning.ByTheBookBonus;
 	}
 
-	if (DeliveryFees.QuickTurnaroundBonus > 0 && Receipt && Receipt->bFrozen && Receipt->Entries.Num() > 0
+	if (bBonusesAllowed && DeliveryFees.QuickTurnaroundBonus > 0 && Receipt && Receipt->bFrozen && Receipt->Entries.Num() > 0
 		&& !Receipt->SignedBy.IsEmpty() && Receipt->bSlotTimed && Receipt->SlotSecondsLeftAtFreeze >= DeliveryFees.QuickTurnaroundMinSecondsLeft)
 	{
 		const bool bAllIntactOnTime = !Receipt->Entries.ContainsByPredicate([](const FDeliveryReceiptEntry& Entry)
@@ -876,7 +923,7 @@ void UPayoutComponent::BuildSummary()
 	{
 		for (const FStowawayManifestEntry& Entry : BountyManifest->GetManifest().Stowaways)
 		{
-			if (Entry.Bounty > 0)
+			if (bBonusesAllowed && Entry.Bounty > 0)
 			{
 				FRunMoneyLine& Bonus = Summary.Bonuses.AddDefaulted_GetRef();
 				Bonus.Category = EMissionFeeCategory::Bonuses;
@@ -925,7 +972,7 @@ void UPayoutComponent::BuildSummary()
 			{
 				Line += FString::Printf(TEXT(" Wrongful jettison penalty $%d."), Record.JettisonPenalty);
 			}
-			if (Record.RescueBonus > 0)
+			if (bBonusesAllowed && Record.RescueBonus > 0)
 			{
 				FRunMoneyLine& Bonus = Summary.Bonuses.AddDefaulted_GetRef();
 				Bonus.Category = EMissionFeeCategory::Bonuses;
@@ -944,7 +991,7 @@ void UPayoutComponent::BuildSummary()
 	}
 
 	// ---- F4c: hazard pay for a leg with an asteroid field (pay, so it is in the best possible net too) ----
-	if (FieldLegsThisRun > 0 && Tuning.AsteroidHazardPay > 0)
+	if (FieldLegsThisRun > 0 && Tuning.AsteroidHazardPay > 0 && !Summary.bCrewLost)	// V4: no hazard pay on a TOTAL LOSS
 	{
 		Summary.HazardPay = Tuning.AsteroidHazardPay * FieldLegsThisRun;
 		Summary.GrossPay += Summary.HazardPay;
@@ -981,6 +1028,12 @@ void UPayoutComponent::BuildSummary()
 		Line.Amount = Entry.Amount;
 		Summary.FeeTotal += Entry.Amount;
 		Summary.ShipRepairTotal += Entry.Category == EMissionFeeCategory::ShipRepairs ? Entry.Amount : 0;
+	}
+	// Stage 17 V4: the crew's death fee lines (not on the director's ledger: taken with the CREW row)
+	for (const FRunMoneyLine& CrewFee : CrewFeeLines)
+	{
+		Summary.Fees.Add(CrewFee);
+		Summary.FeeTotal += CrewFee.Amount;
 	}
 	for (const EMissionFeeCategory Category : TTMPayoutHelpers::PayoutCategoryOrder)
 	{
@@ -1043,6 +1096,7 @@ void UPayoutComponent::BuildSummary()
 	}
 	else if (Summary.RatingRatio >= Tuning.RatingExemplaryRatio && Summary.CratesLost == 0
 		&& Summary.PassengersLeftBehind == 0 && Summary.LuggageLost == 0 && !Summary.bTowed	// TOWED is never EXEMPLARY
+		&& CrewFeeLines.Num() == 0	// Stage 17 V4: any death record (Lone Crew Policy, left mid-nap, the last leaver) blocks it
 		// Stage 11 (Docs/Economy.md): a passenger the tug brought back is never EXEMPLARY either (a rescued one is fine)
 		&& !Summary.Passengers.ContainsByPredicate([](const FRunPassengerLine& Line) { return Line.bTowedFromSpace || Line.bFetchedByTug; }))
 	{

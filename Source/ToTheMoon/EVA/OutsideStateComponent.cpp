@@ -1277,7 +1277,10 @@ void UOutsideStateComponent::ServerRescued()
 	// The rescue bonus (Bonuses on the results, not the ledger): cause Event only, once per person per mission, never a stowaway
 	int32 Bonus = 0;
 	UOutsideStateRecords* Records = UOutsideStateRecords::Get(this);
-	if (Cause == EOutsideCause::Event && bInMission && !bStowaway && !NetState.bRescueBonusPaid)
+	// Stage 17 V4 (Data/Milestone5_Vitals.csv RescueBonusForABody): never for a dead crew member (a blacked-out one still counts)
+	const UCrewVitalsComponent* RescuedVitals = bPassenger ? nullptr : UCrewVitalsComponent::Get(GetOwner());
+	const bool bBody = RescuedVitals && RescuedVitals->GetVitalState() == EVitalState::Dead;
+	if (Cause == EOutsideCause::Event && bInMission && !bStowaway && !bBody && !NetState.bRescueBonusPaid)
 	{
 		const FString Key = UOutsideStateRecords::MakePersonKey(GetOwner());
 		if (!Records || !Records->HasRescueBonus(Key))
