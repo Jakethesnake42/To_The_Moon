@@ -281,7 +281,7 @@ No new saved fields. `SaveVersion` stays.
   - `Payout/PayoutComponent` (`TryRequestNextRun` reads the selection);
   - `Cargo/CargoItemComponent` (the run-type mask);
   - `Cargo/DepartureBoard` (the contract text); the ledger line; HUD lines.
-- **art-director:** a short brief (`Docs/Art/SwitchOn_Brief.md`): the console, three piano keys (Shuttle Orange,
+- **art-director:** a short brief (`Docs/Art/Brief_DispatchConsole.md`): the console, three piano keys (Shuttle Orange,
   Cabin Teal, Hi-Vis caps as use targets), flip cards, the tape strip, the bell.
 - **pipeline-artist:** the console meshes, the key states and the card textures (headless).
 - **editor-operator:**
