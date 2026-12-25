@@ -340,6 +340,7 @@ void FToTheMoonMoveResponseDataContainer::ServerFillResponseData(const UCharacte
 {
 	Super::ServerFillResponseData(CharacterMovement, PendingAdjustment);
 	const UToTheMoonCharacterMovementComponent& Move = static_cast<const UToTheMoonCharacterMovementComponent&>(CharacterMovement);
+	bServerCrouched = Move.GetServerCrouchAt(PendingAdjustment.TimeStamp);
 	bHasEvaJets = IsCorrection() && Move.IsFloating();
 	if (bHasEvaJets)
 	{
@@ -361,6 +362,10 @@ bool FToTheMoonMoveResponseDataContainer::Serialize(UCharacterMovementComponent&
 		bHasEvaJets = false;
 		return bSuperOk;
 	}
+	// V2: the server's crouch at the corrected move (Physics/CrewBody.cpp, ClientHandleMoveResponse)
+	uint8 CrouchBit = bServerCrouched ? 1 : 0;
+	Ar.SerializeBits(&CrouchBit, 1);
+	bServerCrouched = (CrouchBit & 1) != 0;
 	uint8 JetsBit = bHasEvaJets ? 1 : 0;
 	Ar.SerializeBits(&JetsBit, 1);
 	bHasEvaJets = (JetsBit & 1) != 0;
@@ -403,7 +408,17 @@ void UToTheMoonCharacterMovementComponent::ClientHandleMoveResponse(const FChara
 		EvaHoldOverpoweredSeconds = Response.EvaHoldOverpoweredSeconds;
 		bEvaJetStateFromServer = true;
 	}
+	if (Response.IsCorrection())
+	{
+		// V2: lie at the server's height before its location goes in (Physics/CrewBody.cpp)
+		ClientMatchServerCrouch(Response.bServerCrouched);
+	}
+	const FVector Before = UpdatedComponent ? UpdatedComponent->GetComponentLocation() : FVector::ZeroVector;
 	Super::ClientHandleMoveResponse(MoveResponse);
+	if (Response.IsCorrection() && UpdatedComponent)
+	{
+		ClientCorrectionMaxCm = FMath::Max(ClientCorrectionMaxCm, static_cast<float>(FVector::Dist(Before, UpdatedComponent->GetComponentLocation())));
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

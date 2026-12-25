@@ -2,7 +2,8 @@
 # Headless V2 limp body and crew carry test, physics-netcode: a -game -nullrhi listen server on Lvl_CargoRun (the host is
 # the carrier) plus one client process (the body, holding W the whole run) with emulated lag. The server runs
 # ttm.CrewBodyTest server (Source/ToTheMoon/Physics/CrewBodyTest.cpp): limp, carry to the rear door plane, set down,
-# toss, waking, woozy x0.5, and the body with no controller. Real time (t.MaxFPS 60). The editor must be CLOSED.
+# toss, waking, woozy x0.5, and the body with no controller; the client checks its own view (the blackout without a
+# correction or a camera under the floor, a smooth lift, no big snap after a carry ends). Real time (t.MaxFPS 60). The editor must be CLOSED.
 #   LAGS="0 100 200"   client -PktLag (ms) runs, each with -PktLoss 2 (0 for the 0 ms run)
 #   OUT=<dir>          absolute log folder (default Saved/CrewBody)
 ROOT="C:/Users/Mulli/Projects/To_the_Moon"
@@ -27,8 +28,12 @@ for lag in $LAGS; do
   wait $spid 2>/dev/null
   kill $cpid 2>/dev/null; wait $cpid 2>/dev/null
   line=$(grep -a "CREWTEST \(PASS\|FAIL\)" "$slog" 2>/dev/null | tail -1 | sed 's/.*CREWTEST //')
-  corr=$(grep -a "CREWWATCH" "$clog" 2>/dev/null | tail -1 | sed 's/.*CREWWATCH //')
+  corr=$(grep -a "CREWWATCH \(t \|corrections\)" "$clog" 2>/dev/null | tail -1 | sed 's/.*CREWWATCH //')
   printf "lag %-4s %s [client %s]\n" "$lag" "${line:-NO RESULT (see $slog)}" "${corr:-no watch line}"
   echo "$line" | grep -q "^PASS" || rc=1
+  # The owner's own view (blackout, each carry and its end): CREWWATCH ok|FAIL lines from the client
+  grep -a "CREWWATCH \(ok\|FAIL\)" "$clog" 2>/dev/null | sed 's/.*CREWWATCH /         client /'
+  grep -aq "CREWWATCH FAIL" "$clog" 2>/dev/null && rc=1
+  grep -aq "CREWWATCH ok blackout" "$clog" 2>/dev/null || { echo "         client: no blackout check line"; rc=1; }
 done
 exit $rc

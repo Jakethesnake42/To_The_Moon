@@ -142,6 +142,9 @@ struct FToTheMoonMoveResponseDataContainer : public FCharacterMoveResponseDataCo
 	bool bEvaHoldGaveUp = false;
 	float EvaJetPressSeconds = 0.f;
 	float EvaHoldOverpoweredSeconds = 0.f;
+	/** V2: on every correction, the server's crouch after the corrected move (1 bit), so the owner's capsule height matches
+	 *  the corrected location (a limp body lies down at crouch height; across the blackout the two could differ). */
+	bool bServerCrouched = false;
 
 	virtual void ServerFillResponseData(const UCharacterMovementComponent& CharacterMovement, const FClientAdjustment& PendingAdjustment) override;
 	virtual bool Serialize(UCharacterMovementComponent& CharacterMovement, FArchive& Ar, UPackageMap* PackageMap) override;
@@ -540,6 +543,12 @@ public:
 	/** Any side, for tests: the ragdoll's carried pose is on (the torso posed on the shoulder). */
 	bool IsCrewCarryPoseOn() const { return bCrewCarryPose; }
 
+	/** Server: after a carry ends for a remote player's body, its owner is sent the spot and speed (it moves itself from
+	 *  there) and its moves are not corrected for its round trip plus this long (s), so the toss or the drop settles on
+	 *  both sides before the positions are compared again. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Character Movement: Crew Body|Network", meta=(ClampMin="0"))
+	float CrewCarryEndSettleSeconds = 1.5f;
+
 	/** Owner and server: the jets' push now (world cm/s^2, thrust and hold braking) and the thrust spool 0..1. */
 	FVector GetEvaJetPushNow() const { return EvaJetPushNow; }
 	float GetEvaJetSpool() const;
@@ -819,6 +828,11 @@ public:
 
 	/** Owning client (tests): corrections received since spawn. */
 	int32 GetClientCorrectionCount() const { return ClientCorrectionCount; }
+	/** Owning client (tests): the largest jump a correction made (cm, before and after its replay) since the reset. */
+	float GetClientCorrectionMaxCm() const { return ClientCorrectionMaxCm; }
+	void ResetClientCorrectionMax() { ClientCorrectionMaxCm = 0.f; }
+	/** Server (the move response): the crouch after the remote client's move with this time stamp (the latest if unknown). */
+	bool GetServerCrouchAt(float ClientTimeStamp) const;
 
 	// ---- F7 docking station input (UShipNavComponent::SendDockInput routes through the operator's own pawn) ----
 
@@ -1310,8 +1324,40 @@ private:
 	FTransform CrewCameraRelative = FTransform::Identity;
 	void SetCrewCarryPose(bool bOn);
 	void TickCrewCarryPose(float DeltaTime);
-	void UpdateCrewCamera(float RagdollWeight);
+	void UpdateCrewCamera(float RagdollWeight, float DeltaTime);
 	void ReleaseCrewCamera();
+	/** The carry's end on the owner: the server's spot and speed (ServerEndCrewCarry), ahead of the carrier link. */
+	UFUNCTION(Client, Reliable)
+	void ClientCrewCarryEnded(FVector_NetQuantize10 Location, float Yaw, FVector_NetQuantize10 NewVelocity);
+	/** The carrier this machine treats as carrying us: the replicated one, unless the end RPC already took us off it. */
+	ACharacter* GetCrewCarrierHere() const;
+	/** Carried: the pawn does not turn with its controller (the view still turns), so it stays laid over the shoulder. */
+	void SetCrewCarryYawLock(bool bLock);
+	/** Server: remember the crouch after each remote move (for GetServerCrouchAt). */
+	void ServerRecordCrewMoveCrouch(float ClientTimeStamp);
+	/** Owning client, on a correction: the capsule to the server's crouch, in place (the location follows). */
+	void ClientMatchServerCrouch(bool bServerCrouched);
+	TWeakObjectPtr<ACharacter> CrewEndedCarrier;
+	double CrewCarryEndIgnoreUntil = 0.0;
+	bool bCrewYawLocked = false;
+	bool bCrewSavedUseYaw = false;
+	/** Hidden on the carrier's own machine (the carrier sees the floor; the body's shadow stays). */
+	bool bCrewHiddenFromCarrier = false;
+	/** While the ragdoll is on the mesh refreshes its bones even unseen (the owner never sees its own body, a headless
+	 *  server nothing): the shoulder pose and the camera read them. The option it had before (EVisibilityBasedAnimTickOption). */
+	bool bCrewAnimTickForced = false;
+	uint8 CrewSavedAnimTick = 0;
+	/** The held camera: last frame's spot, and a blend from where it was when it would jump (the lift, a set-down, a
+	 *  correction). */
+	FVector CrewCameraLastWorld = FVector::ZeroVector;
+	bool bCrewCameraLastValid = false;
+	float CrewCameraBlendLeft = 0.f;
+	FVector CrewCameraBlendFrom = FVector::ZeroVector;
+	static constexpr int32 CrewMoveCrouchRing = 16;
+	float CrewMoveCrouchStamp[CrewMoveCrouchRing] = {};
+	bool CrewMoveCrouched[CrewMoveCrouchRing] = {};
+	int32 CrewMoveCrouchNext = 0;
+	float ClientCorrectionMaxCm = 0.f;
 	/** Last seen (to log transitions once per machine). */
 	uint8 CrewLastSeenState = 0;
 };

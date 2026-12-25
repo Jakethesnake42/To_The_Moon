@@ -58,6 +58,10 @@ namespace CrewBodyTestLocal
 	 *  most CrewBodyTestHeadStepCm in one 60 Hz frame (the lift is blended, not a pop). */
 	constexpr float CrewBodyTestHeadDriftCm = 40.0f;
 	constexpr float CrewBodyTestHeadStepCm = 30.0f;
+	/** The owner's own screen (client checks, CREWWATCH ok|FAIL): the biggest correction across the blackout, and in the
+	 *  2.5 s after a carry ends (the drop, the toss). */
+	constexpr float CrewBodyTestBlackoutCorrectionCm = 30.0f;
+	constexpr float CrewBodyTestCarryEndCorrectionCm = 60.0f;
 	const FName CrewBodyTestHeadBone(TEXT("head"));
 
 	class FCrewBodyTestRun
@@ -125,7 +129,23 @@ namespace CrewBodyTestLocal
 		bool bHeadBone = false;
 		bool bSawCarryPose = false;
 		float ClientMaxHeadGap = 0.0f;
-		float ClientMinCameraRise = 1.0e6f;
+		// The owner's own view (client): the blackout window, each carry, and the second after each carry ends
+		bool bClientWasLimp = false;
+		bool bClientWasCarried = false;
+		double ClientBlackoutAt = -1.0;
+		double ClientCarryEndAt = -1.0;
+		float ClientFloorZ = 0.0f;
+		int32 ClientBlackoutCorrections0 = 0;
+		float ClientLowestBottom = 1.0e6f;
+		float ClientLowestCamera = 1.0e6f;
+		float ClientHeadStep = 0.0f;
+		float ClientCameraStep = 0.0f;
+		bool bClientHeadLast = false;
+		FVector ClientHeadLast = FVector::ZeroVector;
+		bool bClientCameraLast = false;
+		FVector ClientCameraLast = FVector::ZeroVector;
+		int32 ClientCarryCount = 0;
+		int32 ClientFails = 0;
 
 		bool Once(uint32 Bit)
 		{
@@ -165,8 +185,7 @@ namespace CrewBodyTestLocal
 			{
 				const ACharacter* Me = Local();
 				const UToTheMoonCharacterMovementComponent* Move = Me ? Cast<UToTheMoonCharacterMovementComponent>(Me->GetCharacterMovement()) : nullptr;
-				UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH corrections %d (%s); carried head gap max %.0f cm; limp camera lowest %.0f cm above the capsule bottom"),
-					Move ? Move->GetClientCorrectionCount() : -1, Why, ClientMaxHeadGap, ClientMinCameraRise > 1.0e5f ? -1.0f : ClientMinCameraRise);
+				UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH corrections %d (%s); %d owner-view fails"), Move ? Move->GetClientCorrectionCount() : -1, Why, ClientFails);
 			}
 			else
 			{
@@ -201,6 +220,102 @@ namespace CrewBodyTestLocal
 		static float FlatSpeed(const ACharacter* C)
 		{
 			return C ? static_cast<float>(C->GetVelocity().Size2D()) : 0.0f;
+		}
+
+		void ClientCheck(bool bOk, const FString& What)
+		{
+			UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH %s %s"), bOk ? TEXT("ok") : TEXT("FAIL"), *What);
+			ClientFails += bOk ? 0 : 1;
+		}
+
+		/** The body's owner, every frame: what its own screen shows across the blackout, the carry and the drop. */
+		void ClientWatchOwnView(ACharacter& Me, double Now)
+		{
+			UToTheMoonCharacterMovementComponent* Move = MoveOf(&Me);
+			const UCapsuleComponent* Capsule = Me.GetCapsuleComponent();
+			const UCameraComponent* Camera = Me.FindComponentByClass<UCameraComponent>();
+			if (!Move || !Capsule || !Camera)
+			{
+				return;
+			}
+			const float Bottom = static_cast<float>(Me.GetActorLocation().Z) - Capsule->GetScaledCapsuleHalfHeight();
+			const bool bLimp = TTMCrewBody::IsLimp(&Me);
+			const bool bCarried = TTMCrewBody::IsBeingCarried(&Me);
+			if (!bLimp && !bCarried && Move->IsMovingOnGround())
+			{
+				ClientFloorZ = Bottom;
+			}
+
+			// The blackout: no correction of note, the capsule and the camera never under the floor
+			if (bLimp && !bClientWasLimp && !bCarried)
+			{
+				ClientBlackoutAt = Now;
+				ClientBlackoutCorrections0 = Move->GetClientCorrectionCount();
+				Move->ResetClientCorrectionMax();
+				ClientLowestBottom = 1.0e6f;
+				ClientLowestCamera = 1.0e6f;
+			}
+			if (ClientBlackoutAt >= 0.0)
+			{
+				ClientLowestBottom = FMath::Min(ClientLowestBottom, Bottom - ClientFloorZ);
+				ClientLowestCamera = FMath::Min(ClientLowestCamera, static_cast<float>(Camera->GetComponentLocation().Z) - ClientFloorZ);
+				if (Now - ClientBlackoutAt > 1.5)
+				{
+					const int32 Corrections = Move->GetClientCorrectionCount() - ClientBlackoutCorrections0;
+					ClientCheck(Move->GetClientCorrectionMaxCm() < CrewBodyTestBlackoutCorrectionCm && ClientLowestBottom > -10.0f && ClientLowestCamera > 10.0f,
+						FString::Printf(TEXT("blackout on the owner: %d corrections, biggest %.0f cm (want < %.0f); capsule bottom lowest %.0f cm and camera lowest %.0f cm from the floor"),
+							Corrections, Move->GetClientCorrectionMaxCm(), CrewBodyTestBlackoutCorrectionCm, ClientLowestBottom, ClientLowestCamera));
+					ClientBlackoutAt = -1.0;
+				}
+			}
+
+			// Carried: the head and the camera move smoothly (the lift is blended on the owner too)
+			FVector Head;
+			const bool bHead = HeadOf(&Me, Head);
+			if (bCarried)
+			{
+				if (!bClientWasCarried)
+				{
+					ClientHeadStep = 0.0f;
+					ClientCameraStep = 0.0f;
+					ClientMaxHeadGap = 0.0f;
+				}
+				if (bHead)
+				{
+					ClientMaxHeadGap = FMath::Max(ClientMaxHeadGap, static_cast<float>(FVector::Dist(Head, Me.GetActorLocation())));
+					if (bClientHeadLast)
+					{
+						ClientHeadStep = FMath::Max(ClientHeadStep, static_cast<float>(FVector::Dist(Head, ClientHeadLast)));
+					}
+				}
+				if (bClientCameraLast)
+				{
+					ClientCameraStep = FMath::Max(ClientCameraStep, static_cast<float>(FVector::Dist(Camera->GetComponentLocation(), ClientCameraLast)));
+				}
+			}
+			else if (bClientWasCarried)
+			{
+				++ClientCarryCount;
+				ClientCheck(ClientHeadStep < CrewBodyTestHeadStepCm && ClientCameraStep < CrewBodyTestHeadStepCm,
+					FString::Printf(TEXT("carry %d on the owner: head step max %.0f cm, camera step max %.0f cm (want < %.0f), head gap max %.0f cm"),
+						ClientCarryCount, ClientHeadStep, ClientCameraStep, CrewBodyTestHeadStepCm, ClientMaxHeadGap));
+				ClientCarryEndAt = Now;
+				Move->ResetClientCorrectionMax();
+			}
+			// After the carry: the drop or the toss without a big snap
+			if (ClientCarryEndAt >= 0.0 && !bCarried && Now - ClientCarryEndAt > 2.5)
+			{
+				ClientCheck(Move->GetClientCorrectionMaxCm() < CrewBodyTestCarryEndCorrectionCm,
+					FString::Printf(TEXT("carry %d end on the owner: biggest correction %.0f cm (want < %.0f)"), ClientCarryCount,
+						Move->GetClientCorrectionMaxCm(), CrewBodyTestCarryEndCorrectionCm));
+				ClientCarryEndAt = -1.0;
+			}
+			bClientHeadLast = bHead;
+			ClientHeadLast = Head;
+			bClientCameraLast = true;
+			ClientCameraLast = Camera->GetComponentLocation();
+			bClientWasLimp = bLimp;
+			bClientWasCarried = bCarried;
 		}
 
 		/** The head bone, world (false when the mesh has no such bone). */
@@ -265,19 +380,7 @@ namespace CrewBodyTestLocal
 				if (ACharacter* Me = Local())
 				{
 					Me->AddMovementInput(FRotator(0.0f, Me->GetControlRotation().Yaw, 0.0f).Vector(), 1.0f);
-					// While carried: the head bone's distance from the carried capsule's centre; while limp on the floor: the
-					// camera's height above the capsule bottom (the view must stay out of the floor)
-					FVector Head;
-					if (TTMCrewBody::IsBeingCarried(Me) && HeadOf(Me, Head))
-					{
-						ClientMaxHeadGap = FMath::Max(ClientMaxHeadGap, static_cast<float>(FVector::Dist(Head, Me->GetActorLocation())));
-					}
-					const UCameraComponent* Camera = Me->FindComponentByClass<UCameraComponent>();
-					if (TTMCrewBody::IsLimp(Me) && !TTMCrewBody::IsBeingCarried(Me) && Camera && Me->GetCapsuleComponent())
-					{
-						const float Bottom = static_cast<float>(Me->GetActorLocation().Z) - Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-						ClientMinCameraRise = FMath::Min(ClientMinCameraRise, static_cast<float>(Camera->GetComponentLocation().Z) - Bottom);
-					}
+					ClientWatchOwnView(*Me, Now);
 					if (Now - LastWatchLog >= 1.0)
 					{
 						LastWatchLog = Now;

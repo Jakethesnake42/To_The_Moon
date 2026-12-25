@@ -838,10 +838,12 @@ void UToTheMoonCharacterMovementComponent::MoveAutonomous(float ClientTimeStamp,
 		if (IsCrewMoveLocked())
 		{
 			Super::MoveAutonomous(ClientTimeStamp, DeltaTime, CompressedFlags, FVector::ZeroVector);
+			ServerRecordCrewMoveCrouch(ClientTimeStamp);
 			return;
 		}
 	}
 	Super::MoveAutonomous(ClientTimeStamp, DeltaTime, CompressedFlags, NewAccel);
+	ServerRecordCrewMoveCrouch(ClientTimeStamp);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
