@@ -177,4 +177,10 @@ struct FMissionPhaseState
 	/** Where the ship was at the all-dead end (ECrewLostWhere: 0 the pad, 1 towed, 2 docked, 3 refused at the berth). */
 	UPROPERTY()
 	uint8 CrewLostWhere = 0;
+
+	/** R2 (Docs/RewardLoop_Plan.md "R2 build spec"): the Hangar on the Gate 3 deck. StartMission did every reset and
+	 *  holds here with the phase None (no timers, fees or drains) until the host pulls OPEN THE GATE (ServerOpenGate:
+	 *  Boarding). Cleared by any phase entry. Not a phase: phase ordinals are compared all over the code. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+	bool bInHangar = false;
 };

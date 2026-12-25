@@ -653,6 +653,40 @@ physics-netcode has nothing in R2 (the decor is not a physics prop yet).
 - **The order refusal line** "would take the bank below 0" uses `ShopClosedBelow` (0): confirm that is the rule, rather
   than letting an order take the bank down to exactly the floor.
 
+### R2 build notes (gameplay-coder, 25 Dec 2026)
+
+Built to the spec above; the Must list is in. Server-authoritative throughout: every order, countersign, cancel and
+return is decided in `UCompanyComponent::ServerShopAction` (Company/CompanyShop.cpp); clients only send requests and
+read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, HostName).
+
+- **The Hangar is not a phase.** It is phase None with `FMissionPhaseState::bInHangar`, so `IsMissionActive()` is false
+  there and every existing None handler keeps working. `StartMission(Type, Template, bHoldInHangar)` runs the
+  mission-start resets first, then holds; `UMissionDirectorComponent::ServerOpenGate` enters Boarding. The auto-start
+  and `NextRun` use the Hangar unless `ttm.SkipHangar 1` or the run is `-unattended` (every headless suite), so the
+  existing scripts still reach Boarding [Claude, 25 Dec 2026]. `MissionStart cargo hangar` enters it by hand; in the
+  Hangar `MissionNext` opens the gate.
+- **The catalogue** (Company/Catalogue.h/.cpp, `FCatalogueRow`, 13 columns incl. Pitch, WhatItDoes, FinePrint): loads
+  `/Game/Data/DT_Catalogue`; until it is imported, non-Shipping builds parse `Data/Catalogue.csv` and say so
+  (`WishBookList`, `ttm.WishBookTest`), else two built-in rows.
+- **Actors** (all placed by hand): `AWishBookLectern` (Read tap opens the book; with a crewmate's order pending a 1 s
+  hold countersigns; with your own a 1 s hold cancels; the mode is locked when the hold starts; the capsule rides the
+  tube's `CapsulePath_N` sockets sorted by number), `AHangarGateLever` (host only, 1 s hold, ratchet, clunk, lamp),
+  `AHangarGateShutter` (20 slats roll up in 1.5 s; the blocker clears at 60 %), `ACompanyDecorSocket` (ItemId; shown
+  when owned; the puff and clatter on a live fit only).
+- **The book** (Company/WishBookWidget.cpp): code-built UMG on the /Game/UI/WishBook textures, drawn stand-ins where a
+  texture is missing. Review 1 is in: W4 (the in-debt bank tag), W5 (the grey COMING SOON price flash, the headline
+  shrinks to 70 % then wraps, the Pitch / What it does / fine print lines), N1 (the slip at 84 %, clear of the tabs),
+  N5 (the "What happens next" box on a team order).
+- **Freight is locked in the Hangar** (`TTMHangar::IsFreightLocked`, checked in the grabber on both sides).
+- **HUD:** the Hangar line and the pending line with its countdown; a bank readout top right. The departure board reads
+  GATE 3 CLOSED / BOARDING SOON.
+- **Debug (any player unless marked):** `WishBookList`, `WishBookOrder <id>`, `WishBookSign`, `WishBookCancel`,
+  `WishBookReturn <id>`, `WishBookOpen` (local), `HangarOpen` (host), `CompanyGive/CompanyTake <id>` (host).
+- **Test:** `ttm.WishBookTest` (Tools/Tests/wishbook/wishbook_headless.sh); it puts the bank and owned items back.
+- **Numbers:** `DebtFloor` -2,250 (economy R2), `CountersignWindowSeconds` 20, `CountersignHoldSeconds` 1,
+  `GateLeverHoldSeconds` 1, `bFullRefundUntilGateOpens` true (FCompanyTuning, matching Data/Milestone5_Rewards.csv;
+  the two hold times have no row yet).
+
 ## 13. Numbers and the sim
 
 `Tools/EconomySim/reward_sim.py` draws each run's net from the existing sims (ship damage on, the measured starter field

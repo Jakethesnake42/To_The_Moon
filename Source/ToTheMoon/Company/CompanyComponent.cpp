@@ -179,6 +179,12 @@ void UCompanyComponent::BeginPlay()
 
 void UCompanyComponent::HandleCrewJoinOrLeave(AGameModeBase* GameMode, APlayerController* NewPlayer)
 {
+	// R2: the host's name for clients ("<host> opens the gate"): the host logs in first
+	if (HasServerAuthority() && NewPlayer && NewPlayer->IsLocalController() && NewPlayer->PlayerState
+		&& NetState.HostName != NewPlayer->PlayerState->GetPlayerName())
+	{
+		CommitNetState();
+	}
 	HandleCrewLeave(GameMode, NewPlayer);
 }
 
@@ -189,6 +195,8 @@ void UCompanyComponent::HandleCrewLeave(AGameModeBase* GameMode, AController* Ex
 	{
 		return;
 	}
+	// R2: the requester leaving cancels their pending order (a joiner never has one)
+	ShopHandleLeave(Exiting);
 	// After the player array and the leave's own bookkeeping settle (a left-mid-nap record, the last leaver: next tick)
 	World->GetTimerManager().SetTimer(CrewRefreshHandle, FTimerDelegate::CreateWeakLambda(this, [this]()
 	{
@@ -412,6 +420,8 @@ void UCompanyComponent::HandleMissionStarted(EMissionRunType RunType)
 	{
 		return;
 	}
+	// R2: a new mission drops any pending order and the last visit's returns (the Hangar, if any, opens a new visit)
+	ShopResetVisit(TEXT("a new mission"), true);
 	// A new run: the last statement is closed (the results screen closes on every machine)
 	bRunBanked = false;
 	bLedgerOpen = false;
@@ -426,6 +436,11 @@ void UCompanyComponent::HandleMissionStarted(EMissionRunType RunType)
 
 void UCompanyComponent::HandlePhaseChanged(EMissionPhase NewPhase, EMissionPhase OldPhase)
 {
+	// R2: into the Hangar opens a shop visit; out of it (the gate, a debug jump) closes it
+	if (HasServerAuthority())
+	{
+		ShopHandleHangarChange();
+	}
 	if (!HasServerAuthority() || NewPhase == EMissionPhase::Payout)
 	{
 		return;	// Payout clears it when it banks the statement
@@ -540,6 +555,18 @@ void UCompanyComponent::BankRun(const FRunSummary& Summary)
 void UCompanyComponent::CommitNetState()
 {
 	NetState.bCreditHold = NetState.Company.Bank < Tuning.ShopClosedBelow;
+	if (const UWorld* World = GetWorld())
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			const APlayerController* PC = It->Get();
+			if (PC && PC->IsLocalController() && PC->PlayerState)
+			{
+				NetState.HostName = PC->PlayerState->GetPlayerName();
+				break;
+			}
+		}
+	}
 	++NetState.ChangeSerial;
 	if (AActor* Owner = GetOwner())
 	{
@@ -627,6 +654,8 @@ bool UCompanyComponent::LoadCompany(int32 Slot, FString& OutWhy)
 	}
 	NetState.Slot = Slot;
 	NetState.Company = Save->Company;
+	// R2: an order or a return of the old company never carries over
+	ShopResetVisit(TEXT("company switched"), false);
 	if (NetState.Company.CompanyName.IsEmpty())
 	{
 		NetState.Company.CompanyName = UTTMCompanySave::GetDefaultCompanyName();
@@ -676,6 +705,7 @@ bool UCompanyComponent::MakeNewCompany(int32 Slot, const FString& Name, FString&
 	const FString Trimmed = Name.TrimStartAndEnd().Left(TTMCompany::CompanyNameMaxLength);
 	NetState.Slot = Slot;
 	NetState.Company = FCompanyData();
+	ShopResetVisit(TEXT("company switched"), false);
 	NetState.Company.CompanyName = Trimmed.IsEmpty() ? UTTMCompanySave::GetDefaultCompanyName() : Trimmed;
 	NetState.Company.Bank = Tuning.StartingBalance;
 	bLedgerOpen = false;
@@ -748,6 +778,11 @@ void UCompanyComponent::RunDebugCommand(const FString& Command, const FString& A
 			OutLines[0] += TEXT(" (NOT SAVED: the save failed)");
 		}
 	};
+	// R2: WishBookList, WishBookOrder, WishBookSign, WishBookCancel, WishBookReturn, HangarOpen, Give, Take
+	if (RunShopDebugCommand(Command, Args, By, OutLines))
+	{
+		return;
+	}
 	FString Why;
 	if (Command.Equals(TEXT("List"), ESearchCase::IgnoreCase) || Command.Equals(TEXT("Status"), ESearchCase::IgnoreCase))
 	{
@@ -867,7 +902,7 @@ void UCompanyComponent::RunDebugCommand(const FString& Command, const FString& A
 		OutLines.Add(FString::Printf(TEXT("Fee of %s on this run's statement."), *CompanyMoney(Credits)));
 		return;
 	}
-	OutLines.Add(TEXT("Company commands: CompanyList, CompanyNew <slot> [name], CompanyLoad <slot>, CompanyRename <name>, CompanyDelete <slot>, CompanyBank <n> (host only), CompanyTestFee <n>"));
+	OutLines.Add(TEXT("Company commands: CompanyList, CompanyNew <slot> [name], CompanyLoad <slot>, CompanyRename <name>, CompanyDelete <slot>, CompanyBank <n> (host only), CompanyTestFee <n>; R2: WishBookList, WishBookOrder <id>, WishBookSign, WishBookCancel, WishBookReturn <id>, HangarOpen, CompanyGive <id>, CompanyTake <id> (host only)"));
 #endif
 }
 

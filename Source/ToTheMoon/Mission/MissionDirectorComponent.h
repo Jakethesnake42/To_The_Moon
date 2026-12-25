@@ -40,9 +40,17 @@ public:
 
 	// ---- Server only ----
 
-	/** Starts (or restarts) a mission. Uses the template's phases, or the built-in fallback when Template is null. */
+	/** Starts (or restarts) a mission. Uses the template's phases, or the built-in fallback when Template is null.
+	 *  R2: bHoldInHangar does every reset, then holds in the Hangar (phase None, bInHangar) instead of entering Boarding. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")
-	bool StartMission(EMissionRunType RunType, const UMissionTemplate* Template);
+	bool StartMission(EMissionRunType RunType, const UMissionTemplate* Template, bool bHoldInHangar = false);
+
+	/** R2, server: the Hangar's OPEN THE GATE (the lever, HangarOpen): leaves the Hangar into the first phase (Boarding,
+	 *  the full clock, the solo scale read now). False when not in the Hangar. */
+	bool ServerOpenGate(const TCHAR* Why);
+
+	/** R2, any side: the Hangar holds (between StartMission and the gate). */
+	bool IsInHangar() const { return PhaseState.bInHangar; }
 
 	/** Moves to the next phase. Refuel goes straight to Payout; Payout completes the mission. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Mission")

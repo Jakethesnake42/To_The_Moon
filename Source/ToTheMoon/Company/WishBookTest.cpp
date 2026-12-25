@@ -1,0 +1,446 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+// Headless check (not in Shipping): ttm.WishBookTest [quit] on the listen host (reward loop R2, Docs/RewardLoop_Plan.md
+// "R2 build spec"). Tools/Tests/wishbook/wishbook_headless.sh. Logs WISHBOOKTEST lines.
+//  - the catalogue (DT_Catalogue, else the CSV, said plainly), the two InShop rows, the unlock rule and its progress text;
+//  - the Hangar hold (StartMission with the hold: phase None, not active), freight locked, the HUD line;
+//  - solo: an order pays at once, a return refunds exactly the charge;
+//  - CREDIT HOLD and "not enough" refused as money refusals; a return allowed on CREDIT HOLD;
+//  - two or more (the crew override, made-up second and third players): one pending order, a second refused, no own
+//    countersign, another's countersign charges once, a second countersign refused, a return only by the buyer or the host,
+//    cancel only by the requester or the host, the lapse spends nothing;
+//  - the lectern's prompts, the lever's host rule and its completion (the gate opens), the gate cancelling a pending
+//    order and closing the returns; the pair debt floor -2,250 and the solo floor -2,000.
+// The bank and the owned items are put back at the end.
+
+#include "Company/Catalogue.h"
+#include "Company/CompanyComponent.h"
+#include "Company/HangarGate.h"
+#include "Company/WishBookLectern.h"
+#include "Mission/MissionDirectorComponent.h"
+#include "Cargo/CargoItemComponent.h"
+#include "Vitals/CrewSpectate.h"
+#include "ToTheMoonGameMode.h"
+#include "Containers/Ticker.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "HAL/IConsoleManager.h"
+
+#if !UE_BUILD_SHIPPING
+
+// The condition first, then the description (it reads OutLine, which the condition's shop action fills in)
+#define WISHBOOKTEST_CHECK(Condition, Description) do { const bool bWishTestOk = (Condition); Check(bWishTestOk, (Description)); } while (0)
+
+namespace TTMWishBookTestLocal
+{
+	const FName WishTestLamp(TEXT("DECOR_LavaLamp"));
+	const FName WishTestBobble(TEXT("DECOR_Bobblehead"));
+	/** The made-up crew for the multi-player checks (keys never match a real player's). */
+	const TCHAR* const WishTestKeyB = TEXT("wishtest-b");
+	const TCHAR* const WishTestKeyC = TEXT("wishtest-c");
+
+	struct FWishBookTestRun
+	{
+		TWeakObjectPtr<UWorld> World;
+		FTSTicker::FDelegateHandle Handle;
+		bool bQuit = false;
+		int32 Failures = 0;
+		int32 Checks = 0;
+		int32 Step = 0;
+		double WaitUntil = 0.0;
+		int32 SavedBank = 0;
+		TArray<FName> SavedOwned;
+		bool bSaved = false;
+
+		static TUniquePtr<FWishBookTestRun>& Active()
+		{
+			static TUniquePtr<FWishBookTestRun> Run;
+			return Run;
+		}
+
+		FWishBookTestRun(UWorld* InWorld, bool bInQuit) : World(InWorld), bQuit(bInQuit)
+		{
+			Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateRaw(this, &FWishBookTestRun::Tick));
+		}
+
+		~FWishBookTestRun()
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(Handle);
+		}
+
+		void Check(bool bOk, const FString& What)
+		{
+			++Checks;
+			if (!bOk)
+			{
+				++Failures;
+			}
+			UE_LOG(LogCompany, Display, TEXT("WISHBOOKTEST %s %s"), bOk ? TEXT("ok  ") : TEXT("BAD "), *What);
+		}
+
+		void Note(const FString& What)
+		{
+			UE_LOG(LogCompany, Display, TEXT("WISHBOOKTEST note %s"), *What);
+		}
+
+		bool Finish(UCompanyComponent* Company, APlayerController* PC)
+		{
+			if (Company && PC && bSaved)
+			{
+				// Put the company back as it was
+				Company->DebugShopCrewOverride = 0;
+				TArray<FString> Lines;
+				for (const FName& Id : { WishTestLamp, WishTestBobble })
+				{
+					Company->RunDebugCommand(SavedOwned.Contains(Id) ? TEXT("Give") : TEXT("Take"), Id.ToString(), PC, Lines);
+				}
+				Company->RunDebugCommand(TEXT("Bank"), FString::FromInt(SavedBank), PC, Lines);
+			}
+			const bool bPass = Failures == 0 && Checks > 0;
+			UE_LOG(LogCompany, Display, TEXT("WISHBOOKTEST %s %d checks, %d bad"), bPass ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
+			if (bQuit)
+			{
+				GLog->Flush();
+				FPlatformMisc::RequestExitWithStatus(false, bPass ? 0 : 1);
+			}
+			return false;
+		}
+
+		/** A shop action; returns the line. */
+		bool Act(UCompanyComponent* Company, EWishBookAction Action, FName Id, const FString& Key, const FString& Name, bool bHost, FString& OutLine, bool& bOutMoney)
+		{
+			return Company->ServerShopAction(Action, Id, Key, Name, bHost, OutLine, bOutMoney);
+		}
+
+		void SetBank(UCompanyComponent* Company, APlayerController* PC, int32 Bank)
+		{
+			TArray<FString> Lines;
+			Company->RunDebugCommand(TEXT("Bank"), FString::FromInt(Bank), PC, Lines);
+		}
+
+		void Take(UCompanyComponent* Company, APlayerController* PC, FName Id)
+		{
+			TArray<FString> Lines;
+			Company->RunDebugCommand(TEXT("Take"), Id.ToString(), PC, Lines);
+		}
+
+		bool Tick(float DeltaSeconds)
+		{
+			UWorld* W = World.Get();
+			if (!W)
+			{
+				return false;
+			}
+			APlayerController* PC = W->GetFirstPlayerController();
+			UCompanyComponent* Company = UCompanyComponent::Get(W);
+			if (W->GetTimeSeconds() < 5.0 || !PC || !PC->PlayerState || !Company)
+			{
+				if (W->GetTimeSeconds() > 60.0)
+				{
+					Check(false, TEXT("no player or company after 60 s"));
+					return Finish(Company, PC);
+				}
+				return true;
+			}
+			if (W->GetTimeSeconds() < WaitUntil)
+			{
+				return true;
+			}
+			const float Wait = RunStep(W, PC, Company);
+			if (Wait < 0.0f)
+			{
+				return Finish(Company, PC);
+			}
+			WaitUntil = W->GetTimeSeconds() + Wait;
+			++Step;
+			return true;
+		}
+
+		/** One step; returns the seconds to wait before the next, or < 0 when done. */
+		float RunStep(UWorld* W, APlayerController* PC, UCompanyComponent* Company)
+		{
+			UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(W);
+			AToTheMoonGameMode* GameMode = W->GetAuthGameMode<AToTheMoonGameMode>();
+			const FString KeyA = UCrewLossSubsystem::GetPlayerKey(PC->PlayerState);
+			const FString NameA = PC->PlayerState->GetPlayerName();
+			const FCompanyNetState& Net = Company->GetNetState();
+			FString Line;
+			bool bMoney = false;
+
+			switch (Step)
+			{
+			case 0:
+			{
+				if (!Director || !GameMode || Net.Slot == 0)
+				{
+					WISHBOOKTEST_CHECK(false, TEXT("a director, the game mode and a company slot"));
+					return -1.0f;
+				}
+				SavedBank = Net.Company.Bank;
+				SavedOwned = Net.Company.OwnedIds;
+				bSaved = true;
+
+				// ---- The catalogue ----
+				const FString Source = TTMCatalogue::GetSourceName();
+				if (Source != TEXT("DT_Catalogue"))
+				{
+					Note(FString::Printf(TEXT("DT_Catalogue is MISSING (/Game/Data/DT_Catalogue): rows from %s"), *Source));
+				}
+				WISHBOOKTEST_CHECK(true, FString::Printf(TEXT("catalogue rows: %d from %s"), TTMCatalogue::GetRows().Num(), *Source));
+				TArray<FName> Ids;
+				TTMCatalogue::GetShopIds(Ids);
+				WISHBOOKTEST_CHECK(Ids.Num() == 2 && Ids.Contains(WishTestLamp) && Ids.Contains(WishTestBobble),
+					FString::Printf(TEXT("the book lists the two R2 items (%d listed)"), Ids.Num()));
+				const FCatalogueRow* Lamp = TTMCatalogue::FindRow(WishTestLamp);
+				const FCatalogueRow* Bobble = TTMCatalogue::FindRow(WishTestBobble);
+				WISHBOOKTEST_CHECK(Lamp && Lamp->Price == 400 && Lamp->UnlockType == TEXT("None") && !Lamp->FinePrint.IsEmpty(),
+					FString::Printf(TEXT("the lava lamp: 400, no unlock, fine print \"%s\""), Lamp ? *Lamp->FinePrint : TEXT("?")));
+				WISHBOOKTEST_CHECK(Bobble && Bobble->Price == 0 && Bobble->UnlockType == TEXT("RunsCompleted") && Bobble->UnlockCount == 1,
+					TEXT("the bobblehead: 0, RunsCompleted 1"));
+				WISHBOOKTEST_CHECK(TTMCatalogue::ResolveId(TEXT("lavalamp")) == WishTestLamp, TEXT("\"lavalamp\" resolves to DECOR_LavaLamp"));
+				if (Bobble)
+				{
+					FCompanyData Fresh;
+					FString Progress;
+					WISHBOOKTEST_CHECK(!TTMCatalogue::IsUnlocked(*Bobble, Fresh, &Progress) && Progress == TEXT("Complete your first run: 0/1"),
+						FString::Printf(TEXT("a fresh company: the bobblehead COMING SOON (\"%s\")"), *Progress));
+					Fresh.Record.RunsCompleted = 1;
+					WISHBOOKTEST_CHECK(TTMCatalogue::IsUnlocked(*Bobble, Fresh, &Progress) && Progress.IsEmpty(), TEXT("after one run: unlocked"));
+				}
+				WISHBOOKTEST_CHECK(TTMCatalogue::GetShortName(*Lamp) == TEXT("Lava lamp"), TEXT("short name \"Lava lamp\""));
+
+				// ---- The floors (economy R2) ----
+				const FCompanyTuning Defaults;
+				WISHBOOKTEST_CHECK(Defaults.DebtFloor == -2250 && Defaults.DebtFloorSolo == -2000,
+					FString::Printf(TEXT("debt floors: pair %d, solo %d"), Defaults.DebtFloor, Defaults.DebtFloorSolo));
+				WISHBOOKTEST_CHECK(UCompanyComponent::ComputeLedger(0, -10000, false, Defaults).Closing == -2250
+					&& UCompanyComponent::ComputeLedger(0, -10000, true, Defaults).Closing == -2000, TEXT("a huge loss closes on the floor (-2,250 / -2,000)"));
+				WISHBOOKTEST_CHECK(Defaults.CountersignWindowSeconds == 20.0f && Defaults.bFullRefundUntilGateOpens, TEXT("countersign window 20 s, full refund until the gate"));
+
+				// ---- The Hangar ----
+				WISHBOOKTEST_CHECK(GameMode->StartMission(EMissionRunType::Cargo, true), TEXT("StartMission Cargo with the Hangar hold"));
+				WISHBOOKTEST_CHECK(Director->IsInHangar() && Director->GetCurrentPhase() == EMissionPhase::None && !Director->IsMissionActive(),
+					TEXT("the Hangar: phase None, not active"));
+				WISHBOOKTEST_CHECK(Director->GetPhaseState().bInHangar, TEXT("bInHangar on the phase state"));
+				const AActor* Freight = nullptr;
+				for (TActorIterator<AActor> It(W); It; ++It)
+				{
+					if (It->FindComponentByClass<UCargoItemComponent>())
+					{
+						Freight = *It;
+						break;
+					}
+				}
+				FString Reason;
+				if (Freight)
+				{
+					WISHBOOKTEST_CHECK(TTMHangar::IsFreightLocked(Freight, &Reason) && Reason.Contains(TEXT("Open the gate first")),
+						FString::Printf(TEXT("freight locked in the Hangar (%s): %s"), *GetNameSafe(Freight), *Reason));
+				}
+				else
+				{
+					Note(TEXT("no manifest crate in this level: the freight lock is not checked"));
+				}
+				TArray<FString> Hud;
+				WISHBOOKTEST_CHECK(TTMHangar::BuildHudLines(PC, Hud) && Hud.Num() > 0 && Hud[0].StartsWith(TEXT("Hangar: shop at the Wish Book")),
+					FString::Printf(TEXT("the HUD's Hangar line: \"%s\""), Hud.Num() ? *Hud[0] : TEXT("")));
+				FString BankLine;
+				bool bRed = false;
+				WISHBOOKTEST_CHECK(TTMHangar::GetBankReadout(PC, BankLine, bRed), FString::Printf(TEXT("the bank readout: %s"), *BankLine));
+
+				// ---- Solo: paid at once, returned for the charge ----
+				Company->DebugShopCrewOverride = 1;
+				Take(Company, PC, WishTestLamp);
+				Take(Company, PC, WishTestBobble);
+				SetBank(Company, PC, 1000);
+				const int32 PaidBefore = Net.PaidSerial;
+				WISHBOOKTEST_CHECK(Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney) && Net.Company.Bank == 600
+					&& Net.Company.OwnedIds.Contains(WishTestLamp) && Net.ReturnableIds.Contains(WishTestLamp) && !Net.PendingOrder.bValid
+					&& Net.PaidSerial == PaidBefore + 1, FString::Printf(TEXT("solo order: paid at once, bank %d (%s)"), Net.Company.Bank, *Line));
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney) && Line.Contains(TEXT("already fitted")),
+					FString::Printf(TEXT("ordering it again: refused (%s)"), *Line));
+				WISHBOOKTEST_CHECK(Act(Company, EWishBookAction::Return, WishTestLamp, KeyA, NameA, true, Line, bMoney) && Net.Company.Bank == 1000
+					&& !Net.Company.OwnedIds.Contains(WishTestLamp) && !Net.ReturnableIds.Contains(WishTestLamp),
+					FString::Printf(TEXT("solo return: bank back to %d"), Net.Company.Bank));
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Return, WishTestLamp, KeyA, NameA, true, Line, bMoney), TEXT("a second return: refused"));
+
+				// ---- Money refusals ----
+				SetBank(Company, PC, -500);
+				WISHBOOKTEST_CHECK(Net.bCreditHold, TEXT("bank -500: CREDIT HOLD"));
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney) && bMoney && Line.StartsWith(TEXT("CREDIT HOLD")),
+					FString::Printf(TEXT("CREDIT HOLD refuses the order with the honk (%s)"), *Line));
+				SetBank(Company, PC, 300);
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney) && bMoney && Line.StartsWith(TEXT("Not enough in the bank")),
+					FString::Printf(TEXT("bank 300, lamp 400: refused (%s)"), *Line));
+				SetBank(Company, PC, 400);
+				WISHBOOKTEST_CHECK(Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney) && Net.Company.Bank == 0,
+					TEXT("bank 400, lamp 400: allowed down to exactly 0"));
+				SetBank(Company, PC, -500);
+				WISHBOOKTEST_CHECK(Act(Company, EWishBookAction::Return, WishTestLamp, KeyA, NameA, true, Line, bMoney) && Net.Company.Bank == -100,
+					FString::Printf(TEXT("a return on CREDIT HOLD still works (bank %d)"), Net.Company.Bank));
+
+				// ---- Two or more ----
+				Company->DebugShopCrewOverride = 2;
+				SetBank(Company, PC, 1000);
+				const int32 TubeBefore = Net.TubeSerial;
+				WISHBOOKTEST_CHECK(Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney) && Net.PendingOrder.bValid
+					&& Net.PendingOrder.ItemId == WishTestLamp && Net.PendingOrder.RequesterKey == KeyA && Net.Company.Bank == 1000
+					&& Net.TubeSerial == TubeBefore + 1, FString::Printf(TEXT("crew of 2: a pending order, nothing spent (%s)"), *Line));
+				WISHBOOKTEST_CHECK(Net.PendingOrder.RequisitionNo >= 42, FString::Printf(TEXT("requisition No. %04d"), Net.PendingOrder.RequisitionNo));
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney) && Line.Contains(TEXT("already pending")),
+					FString::Printf(TEXT("a second order: refused (%s)"), *Line));
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Countersign, NAME_None, KeyA, NameA, true, Line, bMoney) && Net.PendingOrder.bValid,
+					FString::Printf(TEXT("own countersign: refused (%s)"), *Line));
+				Hud.Reset();
+				TTMHangar::BuildHudLines(PC, Hud);
+				WISHBOOKTEST_CHECK(Hud.Num() == 2 && Hud[1].StartsWith(TEXT("Your order: the Lava lamp (400)")), FString::Printf(TEXT("the HUD's pending line: \"%s\""),
+					Hud.Num() > 1 ? *Hud[1] : TEXT("")));
+				WISHBOOKTEST_CHECK(Act(Company, EWishBookAction::Countersign, NAME_None, WishTestKeyB, TEXT("Bee"), false, Line, bMoney) && !Net.PendingOrder.bValid
+					&& Net.Company.Bank == 600 && Net.Company.OwnedIds.Contains(WishTestLamp), FString::Printf(TEXT("another's countersign: charged once, bank %d"), Net.Company.Bank));
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Countersign, NAME_None, WishTestKeyC, TEXT("Cee"), false, Line, bMoney) && Net.Company.Bank == 600,
+					TEXT("a second countersign: refused, no second charge"));
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Return, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney) && Net.Company.OwnedIds.Contains(WishTestLamp),
+					FString::Printf(TEXT("return by someone else: refused (%s)"), *Line));
+				WISHBOOKTEST_CHECK(Act(Company, EWishBookAction::Return, WishTestLamp, WishTestKeyC, TEXT("Cee"), true, Line, bMoney) && Net.Company.Bank == 1000,
+					TEXT("return by the host: allowed, the charge back"));
+
+				// Cancel
+				Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Cancel, NAME_None, WishTestKeyC, TEXT("Cee"), false, Line, bMoney) && Net.PendingOrder.bValid,
+					FString::Printf(TEXT("cancel by a third player: refused (%s)"), *Line));
+				WISHBOOKTEST_CHECK(Act(Company, EWishBookAction::Cancel, NAME_None, KeyA, NameA, true, Line, bMoney) && !Net.PendingOrder.bValid && Net.Company.Bank == 1000,
+					TEXT("cancel by the host: nothing spent"));
+				Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+				WISHBOOKTEST_CHECK(Act(Company, EWishBookAction::Cancel, NAME_None, WishTestKeyB, TEXT("Bee"), false, Line, bMoney) && !Net.PendingOrder.bValid,
+					TEXT("cancel by the requester"));
+				// The countersign re-checks the bank
+				Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+				SetBank(Company, PC, 100);
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Countersign, NAME_None, KeyA, NameA, true, Line, bMoney) && bMoney && !Net.PendingOrder.bValid
+					&& Net.Company.Bank == 100, FString::Printf(TEXT("the countersign re-checks the bank: refused, order dropped (%s)"), *Line));
+				SetBank(Company, PC, 1000);
+
+				// The lectern's prompts (spawned here: the level may not have one)
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				AWishBookLectern* Lectern = W->SpawnActor<AWishBookLectern>(FVector(0.0f, 0.0f, -10000.0f), FRotator::ZeroRotator, Params);
+				if (Lectern)
+				{
+					WISHBOOKTEST_CHECK(Lectern->CanUse(PC) && Lectern->GetUsePromptFor(PC).ToString() == TEXT("Read Gibby's Wish Book") && Lectern->GetUseHoldSecondsFor(PC) == 0.0f,
+						TEXT("lectern: Read (a tap)"));
+					Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+					WISHBOOKTEST_CHECK(Lectern->GetUsePromptFor(PC).ToString() == TEXT("Countersign: Bee's Lava lamp (400)") && Lectern->GetUseHoldSecondsFor(PC) == 1.0f,
+						FString::Printf(TEXT("lectern with Bee's order: \"%s\", 1 s hold"), *Lectern->GetUsePromptFor(PC).ToString()));
+					Lectern->OnUseStarted(PC);
+					Lectern->OnUseStopped(PC, true);
+					Lectern->OnUseCompleted(PC);
+					WISHBOOKTEST_CHECK(!Net.PendingOrder.bValid && Net.Company.OwnedIds.Contains(WishTestLamp) && Net.Company.Bank == 600,
+						TEXT("lectern countersign hold completes: paid"));
+					Act(Company, EWishBookAction::Return, WishTestLamp, KeyA, NameA, true, Line, bMoney);
+					Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney);
+					WISHBOOKTEST_CHECK(Lectern->GetUsePromptFor(PC).ToString() == TEXT("Cancel your order"), TEXT("lectern with your own order: Cancel your order"));
+					Lectern->OnUseStarted(PC);
+					Lectern->OnUseStopped(PC, true);
+					Lectern->OnUseCompleted(PC);
+					WISHBOOKTEST_CHECK(!Net.PendingOrder.bValid && Net.Company.Bank == 1000, TEXT("lectern cancel hold: order cancelled"));
+					Lectern->Destroy();
+				}
+				else
+				{
+					WISHBOOKTEST_CHECK(false, TEXT("spawn a lectern"));
+				}
+
+				// The lapse: an order, then wait out the window
+				Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+				WISHBOOKTEST_CHECK(Net.PendingOrder.bValid, TEXT("an order to lapse"));
+				return Company->GetTuning().CountersignWindowSeconds + 1.0f;
+			}
+			case 1:
+			{
+				WISHBOOKTEST_CHECK(!Net.PendingOrder.bValid && Net.Company.Bank == 1000 && !Net.Company.OwnedIds.Contains(WishTestLamp),
+					TEXT("the order lapsed: nothing spent"));
+
+				// The gate: a purchase stops being returnable, a pending order is cancelled
+				Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney);
+				Act(Company, EWishBookAction::Countersign, NAME_None, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+				WISHBOOKTEST_CHECK(Net.ReturnableIds.Contains(WishTestLamp), TEXT("bought: returnable in the Hangar"));
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				AHangarGateLever* Lever = W->SpawnActor<AHangarGateLever>(FVector(0.0f, 0.0f, -10000.0f), FRotator::ZeroRotator, Params);
+				if (Lever)
+				{
+					FText Refusal;
+					WISHBOOKTEST_CHECK(Lever->CanUse(PC) && Lever->CanStartUse(PC, Refusal) && Lever->GetUseHoldSeconds() == 1.0f, TEXT("lever: the host may pull it (1 s)"));
+					Lever->OnUseStarted(PC);
+					Lever->OnUseStopped(PC, true);
+					Lever->OnUseCompleted(PC);
+					Lever->Destroy();
+				}
+				else
+				{
+					WISHBOOKTEST_CHECK(false, TEXT("spawn a lever"));
+					Director->ServerOpenGate(TEXT("test"));
+				}
+				WISHBOOKTEST_CHECK(!Director->IsInHangar() && Director->GetCurrentPhase() == EMissionPhase::Boarding && Director->IsMissionActive(),
+					FString::Printf(TEXT("the gate opened: Boarding (%s)"), *UEnum::GetValueAsString(Director->GetCurrentPhase())));
+				WISHBOOKTEST_CHECK(Net.ReturnableIds.Num() == 0 && !Act(Company, EWishBookAction::Return, WishTestLamp, KeyA, NameA, true, Line, bMoney)
+					&& Net.Company.OwnedIds.Contains(WishTestLamp), TEXT("after the gate: no returns, the lamp stays"));
+				WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Order, WishTestBobble, KeyA, NameA, true, Line, bMoney) && Line.Contains(TEXT("Hangar only")),
+					FString::Printf(TEXT("after the gate: orders closed (%s)"), *Line));
+				if (Freight())
+				{
+					WISHBOOKTEST_CHECK(!TTMHangar::IsFreightLocked(Freight()), TEXT("after the gate: freight free"));
+				}
+				TArray<FString> Hud;
+				WISHBOOKTEST_CHECK(!TTMHangar::BuildHudLines(PC, Hud), TEXT("after the gate: no Hangar line"));
+
+				// A pending order when the gate opens is cancelled
+				GameMode->StartMission(EMissionRunType::Cargo, true);
+				Take(Company, PC, WishTestLamp);
+				SetBank(Company, PC, 1000);
+				Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+				WISHBOOKTEST_CHECK(Net.PendingOrder.bValid, TEXT("back in the Hangar: a pending order"));
+				Director->ServerOpenGate(TEXT("test"));
+				WISHBOOKTEST_CHECK(!Net.PendingOrder.bValid && Net.Company.Bank == 1000 && !Net.Company.OwnedIds.Contains(WishTestLamp),
+					TEXT("the gate opening cancels it: nothing spent"));
+
+				// The debug skip: the plain StartMission goes straight to Boarding
+				GameMode->StartMission(EMissionRunType::Cargo);
+				WISHBOOKTEST_CHECK(!Director->IsInHangar() && Director->GetCurrentPhase() == EMissionPhase::Boarding, TEXT("StartMission without the hold: Boarding"));
+				return -1.0f;
+			}
+			default:
+				return -1.0f;
+			}
+		}
+
+		static const AActor* Freight()
+		{
+			UWorld* W = Active() ? Active()->World.Get() : nullptr;
+			for (TActorIterator<AActor> It(W); W && It; ++It)
+			{
+				if (It->FindComponentByClass<UCargoItemComponent>())
+				{
+					return *It;
+				}
+			}
+			return nullptr;
+		}
+	};
+
+	FAutoConsoleCommandWithWorldAndArgs WishBookTestCommand(
+		TEXT("ttm.WishBookTest"),
+		TEXT("R2 headless check on the listen host: the catalogue, the Hangar hold, orders, countersign, cancel, returns, refusals, the gate. "
+			"\"quit\" exits with 0 on PASS."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const bool bQuit = Args.ContainsByPredicate([](const FString& Arg) { return Arg.Equals(TEXT("quit"), ESearchCase::IgnoreCase); });
+			FWishBookTestRun::Active() = MakeUnique<FWishBookTestRun>(World, bQuit);
+		}));
+}
+
+#undef WISHBOOKTEST_CHECK
+
+#endif

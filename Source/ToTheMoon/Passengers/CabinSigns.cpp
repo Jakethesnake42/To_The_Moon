@@ -70,6 +70,14 @@ void ADepartureBoard::Refresh()
 	}
 	const FPassengerManifestState& State = Passengers->GetManifest();
 
+	// R2: the Hangar holds: the gate stays closed until the host opens it (no chimes; boarding starts at the gate)
+	if (const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this); Director && Director->IsInHangar())
+	{
+		HeaderText->SetText(FText::FromString(TEXT("GATE 3  CLOSED")));
+		RowsText->SetText(FText::FromString(TEXT("BOARDING SOON")));
+		return;
+	}
+
 	FString Header;
 	if (State.Entries.Num() == 0)
 	{

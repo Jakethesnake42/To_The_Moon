@@ -569,6 +569,12 @@ UObject* TTMVitalsFx::LoadAudioAsset(const TCHAR* Name)
 	return TTMVitalsFxLocal::VitalsFxFind(Name, { TEXT("/Game/Audio/SFX"), TEXT("/Game/Audio") });
 }
 
+UObject* TTMVitalsFx::FindAsset(const TCHAR* Name, const TCHAR* Folder)
+{
+	// The cache is keyed by name alone: callers keep names unique across folders (the kit's prefixes do)
+	return Folder ? TTMVitalsFxLocal::VitalsFxFind(Name, { Folder }) : nullptr;
+}
+
 FLinearColor TTMVitalsFx::Ink(float Alpha)				{ return TTMVitalsFxLocal::VitalsFxHex(0x1B, 0x1B, 0x1F, Alpha); }
 FLinearColor TTMVitalsFx::HullCream(float Alpha)		{ return TTMVitalsFxLocal::VitalsFxHex(0xF4, 0xEA, 0xD5, Alpha); }
 FLinearColor TTMVitalsFx::Starlight(float Alpha)		{ return TTMVitalsFxLocal::VitalsFxHex(0xFF, 0xF6, 0xD8, Alpha); }

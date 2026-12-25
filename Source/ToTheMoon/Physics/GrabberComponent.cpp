@@ -25,6 +25,7 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Physics/CrewBodyBridge.h"
 #include "Vitals/CrewVitalsComponent.h"
+#include "Company/HangarGate.h"
 
 namespace GrabberComponentLocal
 {
@@ -278,6 +279,13 @@ void UGrabberComponent::RequestGrabOrDrop()
 		UE_LOG(LogCargoPhysics, Verbose, TEXT("[Grab] %s: %s is secured (%s)"), *GetNameSafe(Character), *GetNameSafe(HitActor), *Reason);
 		return;
 	}
+	// R2 (gameplay-coder): manifest freight is locked while the Hangar holds (the server refuses it too)
+	FString HangarReason;
+	if (TTMHangar::IsFreightLocked(HitActor, &HangarReason))
+	{
+		PC->ClientMessage(HangarReason);
+		return;
+	}
 	if (Target->FindFreeGrabPoint(Hit.ImpactPoint) == INDEX_NONE)
 	{
 		return;
@@ -466,7 +474,14 @@ void UGrabberComponent::ServerGrab_Implementation(UGrabbableComponent* Target, F
 		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (down, or carrying a crewmate)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
 	}
 
-	if (!bCoolingDown && !bSecured && !bTowing && !bAnchored && !bCrewBodyBusy && Character && TargetActor && !NetState.Grabbable && GetWorld())
+	// R2 (gameplay-coder): manifest freight is locked while the Hangar holds
+	const bool bHangarLocked = TTMHangar::IsFreightLocked(TargetActor);
+	if (bHangarLocked)
+	{
+		UE_LOG(LogCargoPhysics, Log, TEXT("[Grab] %s refused %s (the Hangar: freight locked until the gate opens)"), *GetNameSafe(Character), *GetNameSafe(TargetActor));
+	}
+
+	if (!bCoolingDown && !bSecured && !bTowing && !bAnchored && !bCrewBodyBusy && !bHangarLocked && Character && TargetActor && !NetState.Grabbable && GetWorld())
 	{
 		const FVector ViewLocation = GetViewLocation();
 		const bool bInReach = FVector::Dist(ViewLocation, HitLocation) <= ReachCm + ServerReachToleranceCm;

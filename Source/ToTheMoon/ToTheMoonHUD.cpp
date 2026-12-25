@@ -49,6 +49,7 @@
 #include "GameFramework/Character.h"
 #include "Passengers/InFlightEventComponent.h"
 #include "Passengers/TicketCheckComponent.h"
+#include "Company/HangarGate.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -821,6 +822,18 @@ void AToTheMoonHUD::DrawHUD()
 		}
 		DrawPilotPanel();
 
+		// R2: the bank in the top right corner while in the Hangar (red in debt)
+		{
+			FString BankLine;
+			bool bBankRed = false;
+			if (TTMHangar::GetBankReadout(GetOwningPlayerController(), BankLine, bBankRed))
+			{
+				TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale(), { BankLine },
+					{ bBankRed ? TTMHudDrawLocal::HudHazardRed() : TTMHudDrawLocal::HudCream() }, Canvas->ClipX * 0.86f, Canvas->ClipY * 0.02f,
+					-1.0f, false, false);
+			}
+		}
+
 		// F5 held-tool strip, bottom centre: "Extinguisher 9.5 s", "Welder: cable 6/9 m" (amber near the end), "Tape 3/4"
 		FString ToolLine;
 		bool bToolAmber = false;
@@ -1459,6 +1472,11 @@ void AToTheMoonHUD::BuildNextStepLines(const APlayerController* PC, TArray<FStri
 	OutLines.Reset();
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(PC);
 	if (!PC)
+	{
+		return;
+	}
+	// R2: the Hangar (phase None, before the gate): the shop and the gate
+	if (TTMHangar::BuildHudLines(PC, OutLines))
 	{
 		return;
 	}

@@ -624,7 +624,7 @@ namespace TTMVitalsTestLocal
 					Check(bSaved && Loaded && Loaded->SaveVersion == 2 && P->bValid && P->Amount == 7100 && P->ContractName == TEXT("Depot Run 001")
 						&& P->CrewNames.Num() == 2 && P->CrewNames[1] == TEXT("Kit") && P->RunType == EMissionRunType::Mixed,
 						FString::Printf(TEXT("V4: the pending flight survives a save round trip (%d bytes, version %d)"), Bytes.Num(), Loaded ? Loaded->SaveVersion : -1));
-					// On load it is applied as the statement: 1,000 - 7,100 is below the floor (2 crew: -2,500); cleared after
+					// On load it is applied as the statement: 1,000 - 7,100 is below the floor (2 crew: -2,250); cleared after
 					FCompanyData Data = Loaded ? Loaded->Company : Save->Company;
 					const FCompanyTuning CompanyTuning;
 					const FCompanyRunLedger Ledger = UCompanyComponent::ApplyAbandonedFlight(Data, CompanyTuning);

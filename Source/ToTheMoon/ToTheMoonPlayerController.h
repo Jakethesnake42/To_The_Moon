@@ -7,6 +7,7 @@
 #include "Mission/MissionTypes.h"
 #include "Preflight/PreflightTypes.h"
 #include "Flight/ShipNavTypes.h"
+#include "Company/CompanyTypes.h"
 #include "ToTheMoonPlayerController.generated.h"
 
 class UInputAction;
@@ -189,7 +190,8 @@ public:
 
 	// ---- Mission debug console commands (any player; forwarded to the server; disabled in Shipping) ----
 
-	/** MissionStart [Cargo|Passenger|Mixed]: starts (or restarts) a mission. Default Cargo. */
+	/** MissionStart [Cargo|Passenger|Mixed] [hangar]: starts (or restarts) a mission. Default Cargo. Straight to Boarding,
+	 *  unless "hangar" is added (R2: the Hangar holds until the host pulls OPEN THE GATE or types HangarOpen). */
 	UFUNCTION(Exec)
 	void MissionStart(const FString& RunTypeName);
 
@@ -383,6 +385,43 @@ public:
 	UFUNCTION(Exec)
 	void CompanyTestFee(const FString& Credits);
 
+	// ---- R2: Gibby's Wish Book debug (server; replies come back as [Company]). Any player unless marked. ----
+
+	/** WishBookList: the book's items and their state (ORDER, SOLD, COMING SOON), the pending order, the returns. */
+	UFUNCTION(Exec)
+	void WishBookList();
+
+	/** WishBookOrder <id>: ORDER as you ("LavaLamp" works). Solo pays at once; two or more makes a pending order. */
+	UFUNCTION(Exec)
+	void WishBookOrder(const FString& Id);
+
+	/** WishBookSign: countersign the pending order as you (not your own). */
+	UFUNCTION(Exec)
+	void WishBookSign();
+
+	/** WishBookCancel: cancel the pending order (yours, or any as the host). */
+	UFUNCTION(Exec)
+	void WishBookCancel();
+
+	/** WishBookReturn <id>: return something bought in this Hangar visit (yours, or any as the host). */
+	UFUNCTION(Exec)
+	void WishBookReturn(const FString& Id);
+
+	/** WishBookOpen: opens the panel here without the lectern (local, for looking at it). */
+	UFUNCTION(Exec)
+	void WishBookOpen();
+
+	/** HangarOpen: as the OPEN THE GATE lever (host only). */
+	UFUNCTION(Exec)
+	void HangarOpen();
+
+	/** CompanyGive <id> / CompanyTake <id>: adds or removes an owned item for free (host only, saved; for tests). */
+	UFUNCTION(Exec)
+	void CompanyGive(const FString& Id);
+
+	UFUNCTION(Exec)
+	void CompanyTake(const FString& Id);
+
 	// ---- Passengers (Docs/PassengerRuns_Plan.md, stage 7). All run on the server; replies come back as [Cabin]. ----
 
 	/** PaxStatus: the passenger line and every passenger's status, seat, belt, goal and tumbles. */
@@ -555,6 +594,25 @@ public:
 	 *  release was about a crew body (the passenger and grabber code sit out).
 	 */
 	bool HandleCrewBodyThrowInput(bool bPressed);
+
+	// ---- R2: Gibby's Wish Book panel (ships in Shipping) ----
+
+	/** Owning client: the lectern's Use opened the book (AWishBookLectern::OnUseCompleted). */
+	UFUNCTION(Client, Reliable)
+	void ClientOpenWishBook();
+
+	/** Server: a button on the book (ORDER, CANCEL, RETURN). UCompanyComponent::ServerShopActionBy checks everything. */
+	UFUNCTION(Server, Reliable)
+	void ServerWishBookAction(EWishBookAction Action, FName ItemId);
+
+	/** Local: shows the book (UI-only input with the mouse; the pawn stands still) or closes it (game input back). */
+	void ShowWishBook(bool bShow);
+
+	bool IsWishBookShown() const { return WishBookWidget != nullptr; }
+
+	/** The book's widget. Empty = the code-built UWishBookWidget; set a Blueprint subclass (WBP_WishBook) to restyle it. */
+	UPROPERTY(EditAnywhere, Category = "HUD")
+	TSubclassOf<UUserWidget> WishBookWidgetClass;
 
 	// ---- Run results screen (stage 6b; ships in Shipping) ----
 
@@ -859,8 +917,9 @@ protected:
 
 protected:
 
+	/** R2: bHangar holds in the Hangar ("MissionStart <type> hangar"). */
 	UFUNCTION(Server, Reliable)
-	void ServerMissionStart(EMissionRunType RunType);
+	void ServerMissionStart(EMissionRunType RunType, bool bHangar);
 
 	UFUNCTION(Server, Reliable)
 	void ServerMissionNext();
@@ -981,6 +1040,10 @@ protected:
 
 	/** Local: ShowRunResults took over the input mode (and must give it back). */
 	bool bRunResultsOwnsInput = false;
+
+	/** Local, R2: the Wish Book panel while open. */
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> WishBookWidget;
 
 	bool bWarnedNoRunResultsWidget = false;
 

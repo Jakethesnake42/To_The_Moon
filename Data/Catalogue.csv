@@ -1,34 +1,34 @@
-Id,Name,Kind,Currency,Price,UnlockType,UnlockCount,Requires,Removes,Status,InShop
-UPG_QuickRatchet,Quick-Ratchet Tie-Downs,ShipUpgrade,Credits,1200,None,0,,"Strapping a crate takes half as long (slow strapping under the boarding clock)",Must,0
-UPG_LongHose,Long-Reach Fuel Hose,ShipUpgrade,Credits,1500,RunsCompleted,2,,"Hose 50% longer and lighter, pop-outs half as likely (the hose fight at the pump)",Must,0
-UPG_PaddedSeats,Deluxe Padded Seats,ShipUpgrade,Credits,2000,PassengerRunsCompleted,1,,"Passenger mood falls 20% slower while seated (grumpy passengers on a long cruise); the first visible cabin swap",Must,0
-UPG_Pillbox,Rock-Buster Pillbox,ShipUpgrade,Credits,7500,FieldRunsCompleted,3,,"A gunner breaks small and medium rocks before they hit (asteroid field damage); never all of it",Must,0
-UPG_TurboWelder,Turbo Welder,ShipUpgrade,Credits,2500,PlatesWelded,5,,"Weld hold time x0.6 (holding a plate square while the ship shakes)",Should,0
-UPG_AutoBelts,Auto-Belt Seats,ShipUpgrade,Credits,3500,PassengerRunsCompleted,3,UPG_PaddedSeats,"The seat belt sign buckles every seated passenger; they still unbuckle for wants (belting by hand)",Should,0
-UPG_PillboxCoolJet,Cool-Jet Barrels,ShipUpgrade,Credits,2500,RocksBusted,50,UPG_Pillbox,"Pillbox cooldown 4 s to 2.5 s (the overheated gun)",Could,0
-UPG_TicketScanner,Ticket Scanner,ShipUpgrade,Credits,1000,PassengerRunsCompleted,2,,"Scans a boarding pass in one look instead of a punch (the ticket check); needs stage 8",Later,0
-UPG_MagBoots,Mag-Boots,ShipUpgrade,Credits,4000,SpacewalksCompleted,5,,"Walk the hull without the rail (EVA hand-over-hand); needs hull walking",Later,0
-PAINT_Classic,Gibby Classic livery,ShipPaint,Credits,0,None,0,,"Default: Hull Cream with the Shuttle Orange stripe",Must,0
-PAINT_Moonbeam,Moonbeam Cream and Teal,ShipPaint,Credits,1500,None,0,,,Must,0
-PAINT_Sunset,Sunset Stripe,ShipPaint,Credits,2000,RunsCompleted,3,,,Must,0
-PAINT_Checker,Checkered Racer,ShipPaint,Credits,3000,ExemplaryStamps,5,,,Should,0
-DECOR_Bobblehead,Dashboard Gibby bobblehead,CabinDecor,Credits,0,RunsCompleted,1,,"Free after the first run in R2 (RunsCompleted 1); R5's first-run commendation gives it instead",Must,1
-DECOR_LavaLamp,Lava lamp (cockpit shelf),CabinDecor,Credits,400,None,0,,,Must,1
-DECOR_ShagCarpet,Shag carpet (cabin aisle),CabinDecor,Credits,900,PassengerRunsCompleted,1,,,Should,0
-DECOR_Plaid,Plaid seat covers,CabinDecor,Credits,1200,PassengerRunsCompleted,3,UPG_PaddedSeats,,Should,0
-HAT_Propeller,Propeller beanie,Hat,GibbyBucks,250,None,0,,,Must,0
-HAT_Bowler,Bowler hat,Hat,GibbyBucks,250,None,0,,,Must,0
-HAT_Fez,Fez with tassel,Hat,GibbyBucks,250,RunsCompleted,2,,,Must,0
-HAT_SpaceCowboy,Space cowboy hat,Hat,GibbyBucks,400,RunsCompleted,5,,,Should,0
-HAT_GibbyAviator,Gibby aviator cap,Hat,GibbyBucks,0,GigReward,0,,"Docking Photo gig reward, not sold",Must,0
-ANT_Bobbles,Antenna bobbles,Antenna,GibbyBucks,150,None,0,,,Must,0
-ANT_Rings,Antenna rings,Antenna,GibbyBucks,150,RunsCompleted,2,,,Should,0
-DECAL_Stars,Helmet decal: stars,HelmetDecal,GibbyBucks,150,None,0,,,Must,0
-DECAL_Flames,Helmet decal: flames,HelmetDecal,GibbyBucks,250,ExemplaryStamps,1,,,Must,0
-DECAL_GibbyGrin,Helmet decal: Gibby grin,HelmetDecal,GibbyBucks,250,RunsCompleted,5,,,Should,0
-TRIM_RacingStripe,Suit trim: racing stripe,SuitTrim,GibbyBucks,250,None,0,,,Must,0
-TRIM_Chevrons,Suit trim: chevrons,SuitTrim,GibbyBucks,250,SpacewalksCompleted,1,,,Must,0
-TRIM_Polka,Suit trim: polka dots,SuitTrim,GibbyBucks,400,RunsCompleted,5,,,Should,0
-PIN_Gibby,Gibby lapel pin,Badge,GibbyBucks,0,GigReward,0,,"Secret Shopper gig reward, not sold",Should,0
-BADGE_FirstExemplary,"""Framed by Gibby"" badge",Badge,GibbyBucks,0,Commendation,0,,"First EXEMPLARY commendation, given to every player in that crew",Must,0
-LOCKER_SouvenirShelf,Locker souvenir shelf,Locker,GibbyBucks,0,GigReward,0,,"Souvenir Hunter gig reward, not sold",Should,0
+Id,Name,Kind,Currency,Price,UnlockType,UnlockCount,Requires,Removes,Status,InShop,Pitch,WhatItDoes,FinePrint
+UPG_QuickRatchet,Quick-Ratchet Tie-Downs,ShipUpgrade,Credits,1200,None,0,,"Strapping a crate takes half as long (slow strapping under the boarding clock)",Must,0,,,
+UPG_LongHose,Long-Reach Fuel Hose,ShipUpgrade,Credits,1500,RunsCompleted,2,,"Hose 50% longer and lighter, pop-outs half as likely (the hose fight at the pump)",Must,0,,,
+UPG_PaddedSeats,Deluxe Padded Seats,ShipUpgrade,Credits,2000,PassengerRunsCompleted,1,,"Passenger mood falls 20% slower while seated (grumpy passengers on a long cruise); the first visible cabin swap",Must,0,,,
+UPG_Pillbox,Rock-Buster Pillbox,ShipUpgrade,Credits,7500,FieldRunsCompleted,3,,"A gunner breaks small and medium rocks before they hit (asteroid field damage); never all of it",Must,0,,,
+UPG_TurboWelder,Turbo Welder,ShipUpgrade,Credits,2500,PlatesWelded,5,,"Weld hold time x0.6 (holding a plate square while the ship shakes)",Should,0,,,
+UPG_AutoBelts,Auto-Belt Seats,ShipUpgrade,Credits,3500,PassengerRunsCompleted,3,UPG_PaddedSeats,"The seat belt sign buckles every seated passenger; they still unbuckle for wants (belting by hand)",Should,0,,,
+UPG_PillboxCoolJet,Cool-Jet Barrels,ShipUpgrade,Credits,2500,RocksBusted,50,UPG_Pillbox,"Pillbox cooldown 4 s to 2.5 s (the overheated gun)",Could,0,,,
+UPG_TicketScanner,Ticket Scanner,ShipUpgrade,Credits,1000,PassengerRunsCompleted,2,,"Scans a boarding pass in one look instead of a punch (the ticket check); needs stage 8",Later,0,,,
+UPG_MagBoots,Mag-Boots,ShipUpgrade,Credits,4000,SpacewalksCompleted,5,,"Walk the hull without the rail (EVA hand-over-hand); needs hull walking",Later,0,,,
+PAINT_Classic,Gibby Classic livery,ShipPaint,Credits,0,None,0,,"Default: Hull Cream with the Shuttle Orange stripe",Must,0,,,
+PAINT_Moonbeam,Moonbeam Cream and Teal,ShipPaint,Credits,1500,None,0,,,Must,0,,,
+PAINT_Sunset,Sunset Stripe,ShipPaint,Credits,2000,RunsCompleted,3,,,Must,0,,,
+PAINT_Checker,Checkered Racer,ShipPaint,Credits,3000,ExemplaryStamps,5,,,Should,0,,,
+DECOR_Bobblehead,Dashboard Gibby bobblehead,CabinDecor,Credits,0,RunsCompleted,1,,"Free after the first run in R2 (RunsCompleted 1); R5's first-run commendation gives it instead",Must,1,He nods along to every bump. The perfect co-pilot!,"Sits on the left end of the pilot's glare shield, below the windshield, and wobbles.",*Nodding not guaranteed in zero g. Head may be replaced by the real Gibby without notice.
+DECOR_LavaLamp,Lava lamp (cockpit shelf),CabinDecor,Credits,400,None,0,,,Must,1,Groovy orange glow for the cockpit. Your pilot will love it!,"Sits on its own walnut shelf on the cockpit's rear wall, by the door, and glows. That's all it does.",*Bulb not included. Blobs may stick.
+DECOR_ShagCarpet,Shag carpet (cabin aisle),CabinDecor,Credits,900,PassengerRunsCompleted,1,,,Should,0,,,
+DECOR_Plaid,Plaid seat covers,CabinDecor,Credits,1200,PassengerRunsCompleted,3,UPG_PaddedSeats,,Should,0,,,
+HAT_Propeller,Propeller beanie,Hat,GibbyBucks,250,None,0,,,Must,0,,,
+HAT_Bowler,Bowler hat,Hat,GibbyBucks,250,None,0,,,Must,0,,,
+HAT_Fez,Fez with tassel,Hat,GibbyBucks,250,RunsCompleted,2,,,Must,0,,,
+HAT_SpaceCowboy,Space cowboy hat,Hat,GibbyBucks,400,RunsCompleted,5,,,Should,0,,,
+HAT_GibbyAviator,Gibby aviator cap,Hat,GibbyBucks,0,GigReward,0,,"Docking Photo gig reward, not sold",Must,0,,,
+ANT_Bobbles,Antenna bobbles,Antenna,GibbyBucks,150,None,0,,,Must,0,,,
+ANT_Rings,Antenna rings,Antenna,GibbyBucks,150,RunsCompleted,2,,,Should,0,,,
+DECAL_Stars,Helmet decal: stars,HelmetDecal,GibbyBucks,150,None,0,,,Must,0,,,
+DECAL_Flames,Helmet decal: flames,HelmetDecal,GibbyBucks,250,ExemplaryStamps,1,,,Must,0,,,
+DECAL_GibbyGrin,Helmet decal: Gibby grin,HelmetDecal,GibbyBucks,250,RunsCompleted,5,,,Should,0,,,
+TRIM_RacingStripe,Suit trim: racing stripe,SuitTrim,GibbyBucks,250,None,0,,,Must,0,,,
+TRIM_Chevrons,Suit trim: chevrons,SuitTrim,GibbyBucks,250,SpacewalksCompleted,1,,,Must,0,,,
+TRIM_Polka,Suit trim: polka dots,SuitTrim,GibbyBucks,400,RunsCompleted,5,,,Should,0,,,
+PIN_Gibby,Gibby lapel pin,Badge,GibbyBucks,0,GigReward,0,,"Secret Shopper gig reward, not sold",Should,0,,,
+BADGE_FirstExemplary,"""Framed by Gibby"" badge",Badge,GibbyBucks,0,Commendation,0,,"First EXEMPLARY commendation, given to every player in that crew",Must,0,,,
+LOCKER_SouvenirShelf,Locker souvenir shelf,Locker,GibbyBucks,0,GigReward,0,,"Souvenir Hunter gig reward, not sold",Should,0,,,
