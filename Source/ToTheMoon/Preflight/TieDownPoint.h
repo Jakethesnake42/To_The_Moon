@@ -97,6 +97,9 @@ public:
 	/** Server, tests: the self-latch's rest check runs every tick instead of at SelfLatchCheckSeconds. */
 	static void SetSelfLatchEveryTickForTest(bool bEveryTick);
 
+	/** Tests: how many times a self-latch has run the crate's on-cargo traces in this process (once per rest). */
+	static int32 GetOnCargoChecksForTest();
+
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 protected:

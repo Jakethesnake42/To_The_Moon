@@ -68,6 +68,8 @@ namespace TTMTieDownHelpers
 
 	/** Tests: the self-latch checks every tick. */
 	bool GTieDownLatchEveryTick = false;
+	/** Tests: how many times a self-latch ran ACargoCrate::IsRestingOnCargo (its five traces), this process. */
+	int32 GTieDownOnCargoChecks = 0;
 }
 
 ATieDownPoint::ATieDownPoint()
@@ -576,6 +578,11 @@ void ATieDownPoint::SetSelfLatchEveryTickForTest(bool bEveryTick)
 	TTMTieDownHelpers::GTieDownLatchEveryTick = bEveryTick;
 }
 
+int32 ATieDownPoint::GetOnCargoChecksForTest()
+{
+	return TTMTieDownHelpers::GTieDownOnCargoChecks;
+}
+
 AActor* ATieDownPoint::GetSelfLatchCandidate(float& OutRestSeconds) const
 {
 	const UWorld* World = GetWorld();
@@ -642,6 +649,7 @@ void ATieDownPoint::UpdateSelfLatch()
 		return;
 	}
 	// Stacked crates never self-latch (physics-netcode, five traces: once per rest)
+	++TTMTieDownHelpers::GTieDownOnCargoChecks;
 	if (Crate->IsRestingOnCargo())
 	{
 		LatchRestedOnCargo = Crate;

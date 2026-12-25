@@ -1134,6 +1134,57 @@ Questions 1-5 were answered in Economy.md "R3: the first three ship upgrades" (2
 8. **Pillbox (for P3, not R3):** keep 7,500 and 3 field runs until P2's `PillboxBot` numbers exist; note that a TOTAL
    LOSS run doesn't count as a field run.
 
+#### R3 build notes (gameplay-coder, 25 Dec 2026)
+
+As built on `claude/reward-r3`. Where this differs from the spec above, these notes say what was built.
+
+- **Ownership:** `UCompanyComponent::IsOwned(ctx, Id)` reads the replicated `OwnedIds`, so a late joiner sees it.
+  Outside Shipping, `ttm.Upgrade.Force <Id|ratchet|hose|seats> <on|off|auto>` overrides it in every game world of the
+  process (PIE host and clients alike). It isn't saved or replicated. `ttm.Upgrade.Status` lists what is owned, what is
+  forced, which parts are shown, the tuning and this run's strap counts. The tuning is `FUpgradeTuning` on the company
+  component. Its defaults are the `Upgrade.*` rows of `Data/Milestone5_Rewards.csv` (that file has no DataTable).
+- **Shown parts:** `UUpgradeFitSubsystem` runs on every machine, locally. It polls `IsOwned` for the three ids and tells
+  the tie-downs, the port and the seats. A live change to owned gives the Fit-Out puff and clatter, plus the HUD line
+  "Fitted: <name>" for 4 s. The first read (a level start or a late join) shows the parts with no puff.
+- **Quick-Ratchet:**
+  - The hold time is fixed when the hold starts, on the server and on the client.
+  - The self-latch runs on the server, every 0.05 s. Its gates: owned, not in flight, a free point not popped and
+    not in use, the candidate a hand strap would take (never a bag), `WasSetDownByHand() && IsRestingUntouched(20)`,
+    then the strap hold time at rest (0.75 s owned), then the nearer of two points, then `!IsRestingOnCargo()`.
+  - A crate found on cargo is not traced again until it has been disturbed.
+  - Strap and release play `SFX_QuickRatchetStrap` / `_Release` and a lever dip, through an unreliable multicast
+    (live only).
+  - The ratchet head sits on the point's pivot, yawed 180 when its tag (+Y) would face the wall. It is hidden while
+    the point is popped.
+  - No lever glow: the mesh has one palette slot. The "lever drop" is the whole head dipping 18 deg for 0.25 s,
+    because the mesh is one piece.
+  - The strap count (self-latched / by hand before lift-off / by hand in flight) resets at MissionStart and is logged
+    once at lift-off.
+- **Long-Reach hose:**
+  - At each refuel open the depot hose goes to 1,800 cm when owned, and back to its built length when not, through
+    `UHoseTetherComponent::SetHoseLengthAtRest`. A refused shorten waits for the next open.
+  - The clamp holds the 1st, 3rd, 5th... unbraced surge of a refuel (`FRefuelState::UnbracedSurges` / `ClampHolds`,
+    ownership read at the surge). The other unbraced surges pop out as before.
+  - The port ring lamp: dark, steady green when seated, red blinking at 2 Hz on the warning (`WarningBlinkHz` default
+    now 2; `LampAmberMaterial` = `MI_RefuelLamp_Red` on the Blueprint). On a clamp hold it goes dark twice for
+    0.12 s, with `SFX_ClampHeld` at the port.
+  - The collar `SM_Fuel_LongReachCollar` sits on the port's BaseMesh at zero offset.
+- **Padded Seats:**
+  - `APassengerCharacter::AddMood` multiplies a loss by 0.6 while the passenger is in a seat, is not a stowaway, and
+    the upgrade is owned. The log line says "padded seat".
+  - Never cushioned (`AddMoodUncushioned`): thrown from the seat, led or carried out of a wrong seat, picked up and
+    carried, knocked down, a stumble, debug sets and the tug fetches.
+  - The cushions: `SM_Cabin_Seat_Tufted` (else `_Padded`) on SeatMesh at zero offset. The fit ripples seat by seat
+    0.1 s apart, sorted by X, Y and name, with one clatter at the middle seat.
+- **Wish Book:**
+  - The tabs are SHIP (Shuttle Orange, first) and CABIN (Cabin Teal), plus YOU, faded and marked COMING SOON. Kind
+    `ShipUpgrade` lists under SHIP; everything else under CABIN.
+  - Page turns stay inside the tab. The book opens on the pending order's page, else the page open last time, else
+    SHIP's first page.
+  - Page numbers count through the whole book. The ad texture is `T_WB_Item_` + the id after its first underscore.
+- **Tests:** `ttm.UpgradeTest [seats] [quit]` (`Tools/Tests/reward/upgrade_headless.sh` runs both maps).
+  `ttm.WishBookTest` now expects the 5 InShop rows and clicks the two tabs.
+
 ## 13. Numbers and the sim
 
 `Tools/EconomySim/reward_sim.py` draws each run's net from the existing sims (ship damage on, the measured starter field
