@@ -20,6 +20,11 @@ Stage 17 V4 (25 Dec 2026): a vitals layer (on by default, --no-vitals for the ol
 TOTAL LOSS into the drawn runs at the V4 fees (Data/Milestone5_Vitals.csv, rates are GUESSES below), and section 6
 checks R2's first Wish Book page (lava lamp, bobblehead), CREDIT HOLD after a TOTAL LOSS, returns and the order rule.
 
+Stage R3 (25 Dec 2026): an upgrade layer (on by default, --no-upgrades to turn it off) adds what each owned R3 ship
+upgrade saves a run (Tools/EconomySim/upgrade_sim.py, paired runs without the damage layer) to the career's nets from
+the run after it is bought; --r3 spec plays the R3 build spec's effects, --r3 proposed (default) economy-designer's
+(Economy.md "R3: the first three ship upgrades"). W5 checks all four upgrades.
+
 Run from the repo root:  python Tools/EconomySim/reward_sim.py [--players 2] [--pool 3000] [--careers 4000]
 """
 
@@ -67,6 +72,7 @@ TOTAL_LOSS_P = {"clean": 0.002, "sloppy": 0.01, "chaotic": 0.04}
 TOTAL_LOSS_P_SOLO = {"clean": 0.0005, "sloppy": 0.003, "chaotic": 0.015}
 DEATH_KIND = ((0.7, 0.0), (0.2, "tug"), (0.1, "lost"))
 VITALS = True
+UPGRADE_GAIN = {}   # (catalogue id, profile, run kind) -> net a run the owned upgrade adds (filled by main)
 
 
 def load_catalogue(path):
@@ -159,6 +165,7 @@ def career(cfg, cat, pool, prof, runs, rng, players=2):
     for i in range(runs):
         kind = kind_of(i)
         net, stamp = rng.choice(pool[(prof, kind)])
+        net += sum(UPGRADE_GAIN.get((iid, prof, kind), 0.0) for iid in owned)
         bank += net
         if bank < 0:
             line = max(mini, -bank * rate)
@@ -272,6 +279,9 @@ def main():
     ap.add_argument("--career-runs", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--no-vitals", action="store_true", help="before stage 17 V4: no crew deaths or TOTAL LOSS runs")
+    ap.add_argument("--no-upgrades", action="store_true", help="before R3: owned upgrades change no run's net")
+    ap.add_argument("--r3", choices=("spec", "proposed"), default="proposed",
+                    help="which R3 upgrade effects the careers play (upgrade_sim.py VARIANTS)")
     a = ap.parse_args()
 
     cfg = mixed.load(os.path.join(DATA, "Milestone3_Economy.csv"), os.path.join(DATA, "Milestone4_Passengers.csv"),
@@ -304,6 +314,16 @@ def main():
         pool = add_vitals(cfg, pool, P, a.seed)
         print(f"Vitals layer (V4 fees): a death per player per run {DEATH_P}, a TOTAL LOSS per run "
               f"{TOTAL_LOSS_P_SOLO if P == 1 else TOTAL_LOSS_P}")
+
+    if not a.no_upgrades:
+        import upgrade_sim as up
+        UPGRADE_GAIN.update(up.gains(cfg, a.r3, P, min(a.pool, 1000), a.seed))
+        print(f"Upgrade layer (R3, {a.r3} effects): a run's net with each owned upgrade, added from the run after purchase")
+        for iid in ("UPG_QuickRatchet", "UPG_LongHose", "UPG_PaddedSeats"):
+            print(f"  {cat[iid]['Name']:<26} " + " | ".join(
+                f"{prof} " + " ".join(f"{k[0]}{UPGRADE_GAIN.get((iid, prof, k), 0.0):+.0f}"
+                                      for k in ("cargo", "passenger", "mixed"))
+                for prof in ("clean", "sloppy", "chaotic")))
 
     print("\n1. Mean net a run (damage layer on, starter field every run)")
     means = {}
@@ -361,7 +381,20 @@ def main():
           f"the pillbox is a few clean runs of savings, not one ({runs_of_savings:.1f} clean runs' mean net)")
     check("W4", 5 <= pill_clean <= 9, f"a clean crew owns the pillbox around run 5-9 (median run {pill_clean})")
     payback = price / max(1, max(save.values()))
-    check("W5", payback >= 10, f"no upgrade pays for itself in money in under 10 runs (pillbox {payback:.0f})")
+    # The R3 upgrades: price over the career mix's mean gain a run, for a crew that can buy them (a chaotic crew is in
+    # debt and never shops; its payback is printed)
+    share = {k: sum(kind_of(i) == k for i in range(a.career_runs)) / a.career_runs for k in ("cargo", "passenger", "mixed")}
+    pb = {}
+    for iid in ("UPG_QuickRatchet", "UPG_LongHose", "UPG_PaddedSeats"):
+        per = {prof: sum(share[k] * UPGRADE_GAIN.get((iid, prof, k), 0.0) for k in share)
+               for prof in ("clean", "sloppy", "chaotic")}
+        pb[iid] = {prof: cat[iid]["Price"] / v if v > 0 else float("inf") for prof, v in per.items()}
+    r3 = min((min(v["clean"], v["sloppy"]) for v in pb.values()), default=float("inf"))
+    check("W5", payback >= 10 and (a.no_upgrades or r3 >= 10),
+          f"no upgrade pays for itself in money in under 10 runs (pillbox {payback:.0f}"
+          + ("" if a.no_upgrades else "; " + ", ".join(
+              f"{cat[i]['Name'].split()[-1].lower()} {v['clean']:.0f}/{v['sloppy']:.0f}/{v['chaotic']:.0f}"
+              for i, v in pb.items()) + " clean/sloppy/chaotic") + ")")
     floor = cfg["Bank.DebtFloorSolo"] if P == 1 else cfg["Bank.DebtFloor"]
     climb = sum(n >= -floor for n, _ in pool[("clean", "cargo")]) / len(pool[("clean", "cargo")])
     check("W6", climb >= 0.5, f"one clean cargo run climbs out from the debt floor in at least half of runs "

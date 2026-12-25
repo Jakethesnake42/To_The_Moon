@@ -50,6 +50,19 @@ SURGE_FIRST_S = 6
 SURGE_GAP = (10, 16)
 SPILL_SECONDS = 2
 
+# Ship upgrades (stage R3, Docs/RewardLoop_Plan.md "R3 build spec"; switched by upgrade_sim.py, all off = as built).
+# The Long-Reach Fuel Hose's coupling clamp holds the 1st, 3rd, 5th... unbraced surge of each refuel (the rest pop).
+# The Quick-Ratchet is a change of STRAP_S_PER_CRATE / UNSTRAP_S_PER_CRATE (the 1.5 s / 1 s holds halve).
+# SELF_LATCH is economy-designer's proposed Quick-Ratchet (Economy.md "R3: the first three ship upgrades"): a crate set
+# on a tie-down spot latches itself, so no crate is left loose by a skipped strap.
+LONG_HOSE = False
+SELF_LATCH = False
+
+
+def clamp_holds(unbraced_index):
+    """True when the Long-Reach coupling holds this unbraced surge (0-based count of unbraced surges this refuel)."""
+    return LONG_HOSE and unbraced_index % 2 == 0
+
 
 def n_eff(players):
     """Useful pairs of hands: more players help, with diminishing returns (they get in each other's way)."""
@@ -230,6 +243,7 @@ class Outcome:
     pumped_l: float = 0.0
     shortfall_l: float = 0.0
     spills_l: list = field(default_factory=list)
+    clamp_holds: int = 0         # R3: unbraced surges the Long-Reach coupling held
     drove_off: bool = False
     hose_left_out: bool = False
     quick_turnaround: bool = False
@@ -398,6 +412,8 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
         loose = [c for c in aboard if rng.random("loose." + c.type) < p["loose_if_straps_skipped"]]
         if not loose and aboard:
             loose = [min(aboard, key=lambda c: rng.random("loose." + c.type))]
+    if SELF_LATCH:
+        loose = []
     strapped = [c for c in aboard if c not in loose]
     for c in loose:
         c.loose = True
@@ -498,13 +514,17 @@ def simulate(cfg, p, players, rng, unload_players=None, refuel_players=None, cra
         target = need - short
     flow = cfg["FullFlowLitresPerSecond"] if (refuel_players or players) >= 2 else cfg["ClippedFlowLitresPerSecond"]
     flow_s = target / flow
-    pops = 0
+    pops = unbraced = 0
     s = SURGE_FIRST_S
     k = 0
     while s < flow_s:
         if rng.random(f"brace.{k}") >= p["brace"]:
-            pops += 1
-            o.spills_l.append(flow * SPILL_SECONDS)
+            unbraced += 1
+            if clamp_holds(unbraced - 1):
+                o.clamp_holds += 1
+            else:
+                pops += 1
+                o.spills_l.append(flow * SPILL_SECONDS)
         s += rng.uniform(f"surge.{k}", *SURGE_GAP)
         k += 1
     o.pumped_l = target

@@ -337,6 +337,22 @@ class Run:
         self.bonuses[cat] = self.bonuses.get(cat, 0) + v
 
 
+# Deluxe Padded Seats (stage R3, RewardLoop_Plan "R3 build spec"; switched by upgrade_sim.py): every mood loss a
+# passenger takes while seated is x PaddedSeatMoodLossMultiplier. The losses taken in a seat (the spec's table); the
+# throw from the seat, knock-downs, stumbles, carries, seat swaps, shore leave and the ejection itself are not.
+PADDED_SEATS = False
+PADDED_SEAT_MULT = 0.8
+SEATED_LOSSES = {"RoughRide", "UnbeltedUnderSignPer30s", "WantIgnored", "CallButtonNeighbour", "OwnBagLost",
+                 "OwnBagDented", "WitnessEjection", "WitnessJettison"}
+
+
+def seat_delta(cfg, k):
+    v = cfg["Delta." + k]
+    if PADDED_SEATS and v < 0 and k in SEATED_LOSSES:
+        return v * PADDED_SEAT_MULT
+    return v
+
+
 def clamp(m):
     return max(0.0, min(100.0, m))
 
@@ -371,10 +387,11 @@ def refuel_seconds(cfg, p, hands, rng):
         target = need - min(need, cfg["TankLitres"] * rng.uniform("short_pct", 0.10, 0.50))
     flow = cfg["FullFlowLitresPerSecond"] if hands >= 2 else cfg["ClippedFlowLitresPerSecond"]
     flow_s = target / flow
-    s, k, pops = cargo.SURGE_FIRST_S, 0, 0
+    s, k, pops, unbraced = cargo.SURGE_FIRST_S, 0, 0, 0
     while s < flow_s:
         if rng.random(f"brace.{k}") >= p["brace"]:
-            pops += 1
+            unbraced += 1
+            pops += 0 if cargo.clamp_holds(unbraced - 1) else 1
         s += rng.uniform(f"surge.{k}", *cargo.SURGE_GAP)
         k += 1
     return (cargo.REFUEL_WALK_PLUG + flow_s + cargo.REPLUG_S * pops + cargo.REFUEL_DEPART_WALK
@@ -711,7 +728,7 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
     neff = cargo.n_eff(players)
     pax = [Pax(cfg["MoodStart"]) for _ in range(n)]
     r = Run(pax)
-    D = lambda k: cfg["Delta." + k] if moods else 0.0  # noqa: E731
+    D = lambda k: seat_delta(cfg, k) if moods else 0.0  # noqa: E731
     stow_mode = {True: "stage9", False: "none", None: "none"}.get(stowaway, stowaway)
     stow_forced = stowaway is True or p.get("force_stowaway")   # the stowaway policy table: one aboard every run
     if stage7:
@@ -1046,10 +1063,12 @@ def simulate(cfg, p, players, rng, stage7=False, stowaway=False, must_only=False
         target = need - min(need, cfg["TankLitres"] * rng.uniform("short_pct", 0.10, 0.50))
     flow = cfg["FullFlowLitresPerSecond"] if players >= 2 else cfg["ClippedFlowLitresPerSecond"]
     fuel = target * cfg["DepotFuelPricePerLitre"]
-    s, k = cargo.SURGE_FIRST_S, 0
+    s, k, unbraced = cargo.SURGE_FIRST_S, 0, 0
     while s < target / flow:
         if rng.random(f"brace.{k}") >= p["brace"]:
-            fuel += flow * cargo.SPILL_SECONDS * cfg["DepotFuelPricePerLitre"] + cfg["SpillCleaningFee"]
+            unbraced += 1
+            if not cargo.clamp_holds(unbraced - 1):
+                fuel += flow * cargo.SPILL_SECONDS * cfg["DepotFuelPricePerLitre"] + cfg["SpillCleaningFee"]
         s += rng.uniform(f"surge.{k}", *cargo.SURGE_GAP)
         k += 1
     if need - target > 0:
