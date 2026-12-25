@@ -1,0 +1,2 @@
+created /Game/Refuel/MI_RefuelLamp_Red
+MI_RefuelLamp_Red: Color (0.791, 0.041, 0.061) Glow 8, parent M_RefuelLamp, saved True
