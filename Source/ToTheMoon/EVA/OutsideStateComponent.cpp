@@ -471,9 +471,8 @@ FString UOutsideStateComponent::GetPersonName() const
 		const FString& Display = Passenger->GetNetState().DisplayName;
 		return Display.IsEmpty() ? GetNameSafe(Passenger) : Display;
 	}
-	const APawn* Pawn = Cast<APawn>(GetOwner());
-	const APlayerState* PlayerState = Pawn ? Pawn->GetPlayerState() : nullptr;
-	return PlayerState ? PlayerState->GetPlayerName() : GetNameSafe(GetOwner());
+	// Crew: the vitals' name, kept on an unpossessed body (never the pawn's actor name)
+	return UCrewVitalsComponent::GetCrewNameFor(GetOwner());
 }
 
 const TCHAR* UOutsideStateComponent::GetCauseName(EOutsideCause Cause)

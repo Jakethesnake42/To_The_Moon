@@ -194,6 +194,9 @@ public:
 	/** Server: depot security found this stowaway at the clamp (the ticket check records the fee). */
 	void MarkStowawayFined(APassengerCharacter* Stowaway);
 
+	/** Server: this stowaway was jettisoned (the lever or the interlock put it out of the ship; its bounty is set). */
+	bool IsStowawayJettisoned(const APassengerCharacter* Stowaway) const;
+
 	/** Server: a passenger or stowaway by id ("P-02", "S-01") or name, or null. */
 	APassengerCharacter* FindPerson(const FString& IdOrName) const;
 

@@ -37,6 +37,7 @@
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "Physics/CrewBodyBridge.h"
+#include "Vitals/CrewVitalsComponent.h"
 
 #define LOCTEXT_NAMESPACE "PassengerManifest"
 
@@ -70,8 +71,7 @@ namespace TTMPaxManifestLocal
 		{
 			return FString();
 		}
-		const APlayerState* PlayerState = Crew->GetPlayerState();
-		return PlayerState ? PlayerState->GetPlayerName() : Crew->GetName();
+		return UCrewVitalsComponent::GetCrewNameFor(Crew);
 	}
 
 	FString PaxShortLabel(const FPassengerManifestEntry& Entry)
@@ -570,6 +570,14 @@ void UPassengerManifestComponent::MarkStowawayFined(APassengerCharacter* Stowawa
 	MarkManifestChanged();
 }
 
+bool UPassengerManifestComponent::IsStowawayJettisoned(const APassengerCharacter* Stowaway) const
+{
+	return Stowaway && Manifest.Stowaways.ContainsByPredicate([Stowaway](const FStowawayManifestEntry& Entry)
+	{
+		return Entry.Passenger == Stowaway && Entry.bJettisoned;
+	});
+}
+
 APassengerCharacter* UPassengerManifestComponent::FindPerson(const FString& IdOrName) const
 {
 	if (APassengerCharacter* Passenger = FindPassenger(IdOrName))
@@ -728,6 +736,12 @@ void UPassengerManifestComponent::ServerNoteJettisoned(APassengerCharacter* Pers
 		if (Stowaway->bJettisoned)
 		{
 			UE_LOG(LogPassengers, Log, TEXT("[Lever] %s jettisoned again by %s: the bounty was paid once already."), *Stowaway->DisplayName, CauseWord);
+			return;
+		}
+		// [Claude, 25 Dec 2026] Fined by depot security first: it was found aboard, so no bounty (one outcome, never both)
+		if (Stowaway->bFined)
+		{
+			UE_LOG(LogPassengers, Log, TEXT("[Lever] stowaway %s jettisoned by %s after depot security fined it: no bounty."), *Stowaway->DisplayName, CauseWord);
 			return;
 		}
 		Stowaway->bJettisoned = true;

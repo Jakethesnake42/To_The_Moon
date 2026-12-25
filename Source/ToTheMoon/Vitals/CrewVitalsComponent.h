@@ -76,6 +76,10 @@ public:
 	/** Everyone: the player's name, kept on the body after the controller goes (BodyUnpossess, a leave). */
 	FString GetCrewName() const;
 
+	/** Everyone: the name for any crew pawn in lines and logs: its vitals' GetCrewName (kept on an unpossessed body), else
+	 *  the player state's name, else the actor name. Use it wherever a crew pawn is named. */
+	static FString GetCrewNameFor(const AActor* CrewActor);
+
 	/** Everyone: "Zib is blacked out (0:09)", "Zib (deceased)"; empty when not down. */
 	FString BuildDownLabel() const;
 

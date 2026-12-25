@@ -8,6 +8,7 @@
 #include "Passengers/ToiletCubicle.h"
 #include "Arrival/ArrivalSequenceComponent.h"
 #include "EVA/EvaTypes.h"
+#include "EVA/OutsideStateComponent.h"
 #include "Mission/MissionDirectorComponent.h"
 #include "Mission/MissionTemplate.h"
 #include "CanvasItem.h"
@@ -481,6 +482,15 @@ void UTicketCheckComponent::FineMissedStowaways()
 	{
 		if (!IsValid(Stowaway) || !TTMTicketCheckLocal::TicketIsStowawayLoose(Stowaway->GetNetState()))
 		{
+			continue;
+		}
+		// [Claude, 25 Dec 2026] Jettisoned (it left the ship: the bounty) or outside the ship now: security cannot find it
+		// aboard, so no fine (one outcome, never both)
+		const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(Stowaway);
+		if (Manifest->IsStowawayJettisoned(Stowaway) || (Outside && Outside->IsOutside()))
+		{
+			UE_LOG(LogPassengers, Log, TEXT("[Stowaway] Depot security skips %s: %s."), *Stowaway->GetNetState().DisplayName,
+				Manifest->IsStowawayJettisoned(Stowaway) ? TEXT("jettisoned (the bounty stands)") : TEXT("outside the ship"));
 			continue;
 		}
 		const FPassengerNetState& State = Stowaway->GetNetState();

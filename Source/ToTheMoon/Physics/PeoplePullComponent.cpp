@@ -23,6 +23,7 @@
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 
+#include "Vitals/CrewVitalsComponent.h"
 namespace TTMPeoplePullLocal
 {
 	/** In the hold for the path: in the airlock room box, or this close to the rear door's plane (either side) and within
@@ -84,8 +85,7 @@ namespace TTMPeoplePullLocal
 		{
 			return Passenger->GetNetState().DisplayName;
 		}
-		const APlayerState* State = Person ? Person->GetPlayerState() : nullptr;
-		return State ? State->GetPlayerName() : GetNameSafe(Person);
+		return UCrewVitalsComponent::GetCrewNameFor(Person);
 	}
 
 	const TCHAR* PeoplePullSourceName(ETTMPullSource Source)

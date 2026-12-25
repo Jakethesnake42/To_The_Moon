@@ -19,6 +19,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "Vitals/CrewVitalsComponent.h"
 
 namespace TTMShipDockLocal
 {
@@ -148,8 +149,7 @@ namespace TTMShipDockLocal
 		{
 			return TEXT("nobody");
 		}
-		const APlayerState* PlayerState = Pawn->GetPlayerState();
-		return PlayerState ? PlayerState->GetPlayerName() : Pawn->GetName();
+		return UCrewVitalsComponent::GetCrewNameFor(Pawn);
 	}
 }
 
