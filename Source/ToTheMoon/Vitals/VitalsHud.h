@@ -34,6 +34,9 @@ namespace TTMVitalsView
 	 *  at most CrewLiftReachCm plus SlackCm. */
 	bool IsWithinCrewLiftReach(const ACharacter* Carrier, const ACharacter* Body, float SlackCm = 0.0f);
 
+	/** Any side: the flat gap between A's and B's capsules (along A's floor, centre distance less both radii), cm. */
+	float GetCrewFlatGapCm(const ACharacter* A, const ACharacter* B);
+
 	/** The aim reach for picking a body to lift (the lift reach itself is IsWithinCrewLiftReach). */
 	constexpr float CrewLiftAimReachCm = 300.0f;
 

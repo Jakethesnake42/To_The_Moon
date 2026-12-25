@@ -24,8 +24,11 @@
 
 namespace TTMVitalsHudLocal
 {
-	/** Others see the label on a limp crewmate this close (cm). */
+	/** Others see the label on a limp crewmate this close (cm, capsule to capsule across the floor, like the lift). */
 	constexpr float VitalsHudLabelReachCm = 300.0f;
+
+	/** The label's aim cone looks this far from the eye (the flat reach above is the real limit). */
+	constexpr float VitalsHudLabelAimReachCm = 500.0f;
 
 	/** The aim cone: the body point within this of the view ray (cm) on top of the capsule radius (a lying body is long). */
 	constexpr float VitalsHudAimSlackCm = 35.0f;
@@ -112,21 +115,24 @@ FVector TTMVitalsView::GetCrewBodyPoint(const ACharacter* Crew)
 	return Crew->GetActorLocation();
 }
 
-bool TTMVitalsView::IsWithinCrewLiftReach(const ACharacter* Carrier, const ACharacter* Body, float SlackCm)
+float TTMVitalsView::GetCrewFlatGapCm(const ACharacter* A, const ACharacter* B)
 {
 	using namespace TTMVitalsHudLocal;
-	const UCapsuleComponent* A = Carrier ? Carrier->GetCapsuleComponent() : nullptr;
-	const UCapsuleComponent* B = Body ? Body->GetCapsuleComponent() : nullptr;
-	if (!A || !B)
+	const UCapsuleComponent* CapA = A ? A->GetCapsuleComponent() : nullptr;
+	const UCapsuleComponent* CapB = B ? B->GetCapsuleComponent() : nullptr;
+	if (!CapA || !CapB)
 	{
-		return false;
+		return TNumericLimits<float>::Max();
 	}
+	const FVector Flat = FVector::VectorPlaneProject(CapB->GetComponentLocation() - CapA->GetComponentLocation(), VitalsHudUp(A));
+	return Flat.Size() - CapA->GetScaledCapsuleRadius() - CapB->GetScaledCapsuleRadius();
+}
+
+bool TTMVitalsView::IsWithinCrewLiftReach(const ACharacter* Carrier, const ACharacter* Body, float SlackCm)
+{
 	const UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Carrier);
 	const float Reach = (Vitals ? Vitals->Tuning.CrewLiftReachCm : 150.0f) + SlackCm;
-	const FVector Up = VitalsHudUp(Carrier);
-	const FVector Flat = FVector::VectorPlaneProject(B->GetComponentLocation() - A->GetComponentLocation(), Up);
-	const float Gap = Flat.Size() - A->GetScaledCapsuleRadius() - B->GetScaledCapsuleRadius();
-	return Gap <= Reach;
+	return GetCrewFlatGapCm(Carrier, Body) <= Reach;
 }
 
 ACharacter* TTMVitalsView::FindAimedCrew(const APawn* Viewer, const FVector& ViewLocation, const FVector& ViewDirection, float ReachCm, bool bDownOnly)
@@ -338,7 +344,11 @@ void TTMVitalsView::DrawVitalsOverlay(const APlayerController* PC, UCanvas* Canv
 	}
 
 	// Others: the label on an aimed limp crewmate within 3 m
-	ACharacter* Aimed = FindAimedCrewFor(PC, VitalsHudLabelReachCm, true);
+	ACharacter* Aimed = FindAimedCrewFor(PC, VitalsHudLabelAimReachCm, true);
+	if (Aimed && GetCrewFlatGapCm(Own, Aimed) > VitalsHudLabelReachCm)
+	{
+		Aimed = nullptr;
+	}
 	const UCrewVitalsComponent* AimedVitals = UCrewVitalsComponent::Get(Aimed);
 	if (!AimedVitals)
 	{

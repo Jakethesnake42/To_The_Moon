@@ -143,6 +143,11 @@ bool AAirCanisterTool::FindAimTarget(const APlayerController* User, ACharacter*&
 
 FText AAirCanisterTool::GetRefusalFor(const APlayerController* User, ACharacter* Crew, AActor* Passenger) const
 {
+	// Empty first: an empty canister does nothing for anyone
+	if (IsEmpty())
+	{
+		return LOCTEXT("RefuseEmpty", "The canister is empty. The rack refills at the next flight.");
+	}
 	if (Passenger && !Crew)
 	{
 		return LOCTEXT("RefusePassenger", "Passenger hoods are for passengers. And this is for crew.");
@@ -160,10 +165,6 @@ FText AAirCanisterTool::GetRefusalFor(const APlayerController* User, ACharacter*
 	if (Vitals->GetVitalState() != EVitalState::BlackedOut)
 	{
 		return FText::Format(LOCTEXT("RefuseConscious", "{0} is breathing fine. Save it."), Name);
-	}
-	if (IsEmpty())
-	{
-		return LOCTEXT("RefuseEmpty", "The canister is empty. The rack refills at the next flight.");
 	}
 	return FText::GetEmpty();
 }
