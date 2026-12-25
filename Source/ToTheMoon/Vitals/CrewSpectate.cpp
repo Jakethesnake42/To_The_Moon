@@ -718,14 +718,15 @@ void AHecklePingMarker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 void AHecklePingMarker::BeginPlay()
 {
 	Super::BeginPlay();
-	// V5: the boop where it lands (3D), on every machine that sees it new (not a late joiner's first read of an old one)
+	// V5: the boop as a quiet 2D UI cue on every machine that sees it new (not a late joiner's first read of an old one);
+	// editor round: 3D at the marker, a ping 20 m out the rear door was silent everywhere
 	UWorld* World = GetWorld();
 	if (World && World->GetNetMode() != NM_DedicatedServer
 		&& TTMCrewSpectateLocal::CrewSpectateServerNow(World) - SpawnServerTime < 0.5)
 	{
 		if (USoundBase* Boop = Cast<USoundBase>(TTMVitalsFx::LoadAudioAsset(TEXT("SFX_HeckleBoop"))))
 		{
-			UGameplayStatics::PlaySoundAtLocation(this, Boop, GetActorLocation());
+			UGameplayStatics::PlaySound2D(this, Boop, 0.5f);
 		}
 	}
 }

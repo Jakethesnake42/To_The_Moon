@@ -748,14 +748,19 @@ void AToTheMoonHUD::DrawHUD()
 	const bool bSpectator = TTMCrewSpectate::IsLocalSpectator(GetOwningPlayerController());
 	if (Canvas && GEngine && (bSpectator || TTMVitalsView::IsOwnerDeceased(GetOwningPlayerController())))
 	{
-		TTMVitalsView::DrawDeceasedBanner(Canvas, GetTextScale());
-		if (bSpectator)
+		if (!bSpectator)
 		{
+			TTMVitalsView::DrawDeceasedBanner(Canvas, GetTextScale());
+		}
+		else
+		{
+			// V5 editor round: the top stack first (Next step, Gibby's PA), the condolence card under it, the notice under that
 			const float Gap = 0.012f * Canvas->ClipY;
 			const float NextStepBottom = bShowNextStep ? DrawNextStep() : 0.0f;
 			const float SubtitleTop = NextStepBottom > 0.0f ? NextStepBottom + Gap : 0.02f * Canvas->ClipY;
 			const float SubtitleBottom = DrawPASubtitle(SubtitleTop);
-			DrawNotice(FMath::Max(SubtitleBottom, 0.2f * Canvas->ClipY) + Gap, 0.7f);
+			const float CardBottom = TTMVitalsView::DrawDeceasedBanner(Canvas, GetTextScale(), FMath::Max(SubtitleBottom + Gap, 0.06f * Canvas->ClipY));
+			DrawNotice(FMath::Max(CardBottom, 0.2f * Canvas->ClipY) + Gap, 0.7f);
 			TTMCrewSpectate::DrawHeckleMarkers(this, Canvas, GetTextScale());
 			if (const UCrewSpectateComponent* Spectate = UCrewSpectateComponent::Get(GetOwningPlayerController()))
 			{

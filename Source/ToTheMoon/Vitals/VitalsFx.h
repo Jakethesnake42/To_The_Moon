@@ -108,8 +108,9 @@ namespace TTMVitalsFx
 
 	// ---- Cards ----
 
-	/** The dead owner's condolence card, top centre ("With Our Sympathies" / "You are deceased. ..."). */
-	TOTHEMOON_API void DrawCondolenceCard(UCanvas* Canvas, float TextScale);
+	/** The dead owner's condolence card, top centre ("With Our Sympathies" / "You are deceased. ..."), its top at TopY
+	 *  (< 0: 6 % down). Returns its bottom. */
+	TOTHEMOON_API float DrawCondolenceCard(UCanvas* Canvas, float TextScale, float TopY = -1.0f);
 
 	/** The CREW LOST memo: the world dimmed to 70 % and the INTEROFFICE MEMO card with WhereLine. */
 	TOTHEMOON_API void DrawCrewLostMemo(UCanvas* Canvas, float TextScale, const FString& WhereLine);

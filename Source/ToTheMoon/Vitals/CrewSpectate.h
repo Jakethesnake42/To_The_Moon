@@ -177,7 +177,7 @@ private:
 /**
  *  Stage 17 V3.4: the heckle ping's "!" marker ("Kit says: look!"), spawned by the server, seen by everyone for
  *  HeckleMarkerSeconds (its life span). Moves nothing. Drawn by the HUD (TTMCrewSpectate::DrawHeckleMarkers). V5: a Signal Blue
- *  diamond (TTMVitalsFx::DrawHeckleDiamond) and SFX_HeckleBoop at it (3D, every machine, only when it is new: a late joiner
+ *  diamond (TTMVitalsFx::DrawHeckleDiamond) and SFX_HeckleBoop (a quiet 2D cue, every machine, only when it is new: a late joiner
  *  gets no boop).
  */
 UCLASS(NotBlueprintable)

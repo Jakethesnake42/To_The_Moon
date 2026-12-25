@@ -52,8 +52,9 @@ namespace TTMVitalsView
 	/** Local: the owner is dead (the HUD draws only the banner). */
 	bool IsOwnerDeceased(const APlayerController* PC);
 
-	/** Local: the dead owner's banner, V5's condolence card ("You are deceased. Gibby is sorry for your loss."). */
-	void DrawDeceasedBanner(UCanvas* Canvas, float TextScale);
+	/** Local: the dead owner's banner, V5's condolence card ("You are deceased. Gibby is sorry for your loss."), its top at
+	 *  TopY (< 0: the default place). Returns its bottom. */
+	float DrawDeceasedBanner(UCanvas* Canvas, float TextScale, float TopY = -1.0f);
 
 	/** Local: the owner's blackout screen (V5: TTMVitalsFx::DrawOwnerScreen), or the label on an aimed limp crewmate. Draw last. */
 	void DrawVitalsOverlay(const APlayerController* PC, UCanvas* Canvas, float TextScale);

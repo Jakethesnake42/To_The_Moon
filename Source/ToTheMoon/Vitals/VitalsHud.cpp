@@ -256,15 +256,14 @@ bool TTMVitalsView::ApplyDeceasedCam(const APlayerController* PC, FMinimalViewIn
 	return true;
 }
 
-void TTMVitalsView::DrawDeceasedBanner(UCanvas* Canvas, float TextScale)
+float TTMVitalsView::DrawDeceasedBanner(UCanvas* Canvas, float TextScale, float TopY)
 {
-	using namespace TTMVitalsHudLocal;
 	if (!Canvas || !GEngine)
 	{
-		return;
+		return TopY;
 	}
 	// V5: the condolence card (Docs/Art/Brief_Stage17V5_Vitals.md section 3)
-	TTMVitalsFx::DrawCondolenceCard(Canvas, TextScale);
+	return TTMVitalsFx::DrawCondolenceCard(Canvas, TextScale, TopY);
 }
 
 void TTMVitalsView::DrawVitalsOverlay(const APlayerController* PC, UCanvas* Canvas, float TextScale)

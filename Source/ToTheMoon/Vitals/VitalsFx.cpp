@@ -76,7 +76,8 @@ namespace TTMVitalsFxLocal
 	constexpr float VitalsFxHaloTiltDeg = 12.0f;
 	constexpr float VitalsFxHaloBobCm = 2.0f;
 	constexpr float VitalsFxHaloBobHz = 0.5f;
-	constexpr float VitalsFxStarsAboveHeadCm = 22.0f;
+	/** [Claude, 25 Dec 2026] V5 editor round: 14, not the brief's 22 (they read about 25 cm above the helmet). */
+	constexpr float VitalsFxStarsAboveHeadCm = 14.0f;
 	constexpr float VitalsFxStarsRadiusCm = 18.0f;
 	constexpr float VitalsFxStarsRevPerSecond = 1.0f;
 	constexpr float VitalsFxStarsBobCm = 2.0f;
@@ -94,6 +95,9 @@ namespace TTMVitalsFxLocal
 	constexpr float VitalsFxRetrySeconds = 5.0f;
 
 	const FName VitalsFxHeadBone(TEXT("head"));
+
+	/** V5 editor round: the halo sits over the highest of these, so a body face-down still has it clear of the back. */
+	const FName VitalsFxHaloBones[] = { FName(TEXT("head")), FName(TEXT("neck_01")), FName(TEXT("spine_05")) };
 
 	FLinearColor VitalsFxHex(uint8 R, uint8 G, uint8 B, float Alpha)
 	{
@@ -906,12 +910,12 @@ float TTMVitalsFx::GetWoozyRollDeg(const APlayerController* PC)
 	return Alpha > 0.0f ? VitalsFxWoozyRollDeg * Alpha * FMath::Sin(2.0f * PI * VitalsFxWoozyRollHz * World->GetRealTimeSeconds()) : 0.0f;
 }
 
-void TTMVitalsFx::DrawCondolenceCard(UCanvas* Canvas, float TextScale)
+float TTMVitalsFx::DrawCondolenceCard(UCanvas* Canvas, float TextScale, float TopY)
 {
 	using namespace TTMVitalsFxLocal;
 	if (!Canvas || !GEngine)
 	{
-		return;
+		return TopY;
 	}
 	const float Px = VitalsFxPx(Canvas);
 	UFont* Medium = GEngine->GetMediumFont();
@@ -923,7 +927,7 @@ void TTMVitalsFx::DrawCondolenceCard(UCanvas* Canvas, float TextScale)
 	const float Pad = 14.0f * Px;
 	const float Badge = (HeaderSize.Y + LineSize.Y) * 0.55f;
 	const FVector2D Size(Pad * 3.0f + Badge * 2.0f + FMath::Max(HeaderSize.X, LineSize.X), Pad * 2.0f + HeaderSize.Y + LineSize.Y + 4.0f * Px);
-	const FVector2D Pos((Canvas->ClipX - Size.X) * 0.5f, Canvas->ClipY * 0.06f);
+	const FVector2D Pos((Canvas->ClipX - Size.X) * 0.5f, TopY >= 0.0f ? TopY : Canvas->ClipY * 0.06f);
 	if (UTexture2D* Card = LoadHudTexture(TEXT("T_HUD_CondolenceCard")))
 	{
 		DrawNineSlice(Canvas, Card, Pos, Size, FVector4f(16.0f, 16.0f, 16.0f, 16.0f), Px);
@@ -938,6 +942,7 @@ void TTMVitalsFx::DrawCondolenceCard(UCanvas* Canvas, float TextScale)
 	const float TextX = Pos.X + Pad * 2.0f + Badge * 2.0f;
 	DrawFxText(Canvas, Small, TextScale * 1.1f, Header, TextX, Pos.Y + Pad, Ink());
 	DrawFxText(Canvas, Medium, TextScale, Line, TextX, Pos.Y + Pad + HeaderSize.Y + 4.0f * Px, Ink());
+	return Pos.Y + Size.Y;
 }
 
 void TTMVitalsFx::DrawCrewLostMemo(UCanvas* Canvas, float TextScale, const FString& WhereLine)
@@ -1413,8 +1418,22 @@ void UVitalsFxSubsystem::UpdateHalo(FPawnFx& Fx, bool bShow, bool bHideHere, dou
 	const UCharacterMovementComponent* Move = Pawn->GetCharacterMovement();
 	const FVector Gravity = Move ? Move->GetGravityDirection() : FVector::DownVector;
 	const FVector Up = Gravity.IsNearlyZero() ? FVector::UpVector : -Gravity.GetSafeNormal();
-	const FVector Head = Body && Body->GetBoneIndex(VitalsFxHeadBone) != INDEX_NONE ? Body->GetBoneLocation(VitalsFxHeadBone)
+	FVector Head = Body && Body->GetBoneIndex(VitalsFxHeadBone) != INDEX_NONE ? Body->GetBoneLocation(VitalsFxHeadBone)
 		: Pawn->GetActorLocation() + Up * (Pawn->GetCapsuleComponent() ? Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.0f);
+	// Over the head, at the height (along up) of the highest of the head, the neck and the upper spine: a slumped body
+	// face-down has its back above its head
+	if (Body)
+	{
+		float Highest = Head | Up;
+		for (const FName& Bone : VitalsFxHaloBones)
+		{
+			if (Body->GetBoneIndex(Bone) != INDEX_NONE)
+			{
+				Highest = FMath::Max(Highest, static_cast<float>(Body->GetBoneLocation(Bone) | Up));
+			}
+		}
+		Head += Up * (Highest - static_cast<float>(Head | Up));
+	}
 	const float Bob = VitalsFxHaloBobCm * FMath::Sin(2.0f * PI * VitalsFxHaloBobHz * static_cast<float>(Now));
 	const FQuat Base = FRotationMatrix::MakeFromZX(Up, Pawn->GetActorForwardVector()).ToQuat();
 	const FQuat Tilt(FVector::RightVector, FMath::DegreesToRadians(VitalsFxHaloTiltDeg));
