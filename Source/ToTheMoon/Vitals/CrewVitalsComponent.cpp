@@ -961,6 +961,17 @@ FString UCrewVitalsComponent::GetCrewName() const
 	return PS ? PS->GetPlayerName() : (!CrewName.IsEmpty() ? CrewName : (CachedName.IsEmpty() ? GetNameSafe(GetOwner()) : CachedName));
 }
 
+FString UCrewVitalsComponent::GetCrewNameFor(const AActor* CrewActor)
+{
+	if (const UCrewVitalsComponent* Vitals = CrewActor ? CrewActor->FindComponentByClass<UCrewVitalsComponent>() : nullptr)
+	{
+		return Vitals->GetCrewName();
+	}
+	const APawn* Pawn = Cast<APawn>(CrewActor);
+	const APlayerState* PS = Pawn ? Pawn->GetPlayerState() : nullptr;
+	return PS ? PS->GetPlayerName() : GetNameSafe(CrewActor);
+}
+
 FString UCrewVitalsComponent::BuildDownLabel() const
 {
 	const APawn* Pawn = Cast<APawn>(GetOwner());

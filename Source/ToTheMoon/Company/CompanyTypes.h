@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Mission/MissionTypes.h"
 #include "CompanyTypes.generated.h"
 
 DECLARE_LOG_CATEGORY_EXTERN(LogCompany, Log, All);
@@ -107,6 +108,33 @@ struct FCompanyEasyCredit
 	int32 WrittenOff = 0;
 };
 
+/**
+ *  Stage 17 V4, the abandoned flight (Docs/Economy.md "Vitals and death: the money", Quitting): from lift-off the host's
+ *  save holds the bill a TOTAL LOSS would make now, with no body recovered. Refreshed at every phase change, cleared when
+ *  Payout banks the statement. A save that still holds one on load is applied as the statement "Abandoned flight".
+ */
+USTRUCT(BlueprintType)
+struct FCompanyPendingFlight
+{
+	GENERATED_BODY()
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	bool bValid = false;
+
+	/** Credits the statement bills (positive). */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	int32 Amount = 0;
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	FString ContractName;
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	TArray<FString> CrewNames;
+
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	EMissionRunType RunType = EMissionRunType::Cargo;
+};
+
 /** One company: what UTTMCompanySave holds and UCompanyComponent replicates. */
 USTRUCT(BlueprintType)
 struct FCompanyData
@@ -137,6 +165,10 @@ struct FCompanyData
 
 	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
 	FCompanyEasyCredit EasyCredit;
+
+	/** Stage 17 V4 (save version 2): the flight in progress, if the host never reached Payout. */
+	UPROPERTY(SaveGame, BlueprintReadOnly, Category = "Company")
+	FCompanyPendingFlight PendingFlight;
 };
 
 /**

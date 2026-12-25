@@ -67,7 +67,8 @@ public:
 	void BuildResultsLines(FString& OutCrewLine, TArray<FString>& OutDeathLines) const;
 
 	/** Server (review V3): the last living crew member left with dead crew still here and started the all-dead end. The
-	 *  results add "Kit: the last one out didn't turn off the lights." and count them as not reporting for duty. */
+	 *  results add "Kit: the last one out didn't turn off the lights." and count them as not reporting for duty. Ignored
+	 *  for a leaver already on the dead list (left mid-nap: billed and listed once, by that record). */
 	void NoteLastLeaver(const FString& NetIdOrName, const FString& Name);
 	const FString& GetLastLeaverName() const { return LastLeaverName; }
 	static FString BuildLastLeaverLine(const FString& Name);

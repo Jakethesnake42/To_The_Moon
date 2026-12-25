@@ -34,3 +34,12 @@ cont() { py "ws=[w for w in unreal.ObjectIterator(unreal.RunResultsWidget) if w.
 cap3() { capl "$1" >/dev/null; sleep 0.3; cp /c/Users/Mulli/Projects/To_the_Moon/Saved/Shots/ShipLayout/tests/$1_*.png $V3S/; echo "SHOT $1"; }
 # bodies: every crew body (server copy): name, owner, place, vitals state
 bodies() { v2py "import cargo_driver as d; [unreal.log('[V2] BODY %s %s owner %s' % (c.get_name(), c.get_actor_location(), c.player_state.get_player_name() if c.player_state else None)) for c in unreal.GameplayStatics.get_all_actors_of_class(d.pc('server'), unreal.Character) if 'FirstPerson' in c.get_name()]"; sleep 0.5; grep -a "\[V2\] BODY" $LOG | grep -v "py ok" | tail -${1:-3} | cut -c50-240 | sed 's/<Struct[^{]*//'; }
+# --- V4 money helpers
+# details: open FULL STATEMENT on the host's results card
+details() { py "ws=[w for w in unreal.ObjectIterator(unreal.RunResultsWidget) if w.get_owning_player()==d.pc('${1:-server}')]; ws[0].call_method('HandleDetailsClicked') if ws else unreal.log('[V3] no results widget')"; sleep 1; }
+# ps: the host's PayoutStatus, fee and bonus lines
+ps() { local m=$(mark); $B "server|PayoutStatus"; sleep 0.9; tail -n +$m $LOG | grep -av "Bridge\]\|Cmd:" | sed 's/.*ToTheMoonPlayerState_0\] //' | grep -v "^Server:"; }
+# bank: CompanyList's first line
+bank() { local m=$(mark); $B "server|CompanyList"; sleep 0.9; tail -n +$m $LOG | grep -a "| bank" | head -1 | sed 's/.*Franchise/Franchise/' | cut -c1-120; }
+# sscroll <frac>: scroll every results-card scroll box on the host world (0 top, 1 end)
+sscroll() { py "sb=[s for s in unreal.ObjectIterator(unreal.ScrollBox) if 'WBP_RunResults' in s.get_path_name() and 'UEDPIE_0' not in s.get_path_name()]; [s.set_scroll_offset(s.get_scroll_offset_of_end()*${1:-1}) for s in sb]; unreal.log('[V3] scroll boxes %d' % len(sb))"; sleep 0.6; }

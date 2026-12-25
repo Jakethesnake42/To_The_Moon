@@ -1175,14 +1175,11 @@ bool UCrewLossSubsystem::ServerBeginCrewLost(const TCHAR* Why, bool bFromWait)
 	}
 	Director->ServerSetCrewLost(static_cast<uint8>(Where));
 	// Money until V4 (V3.8 point 7): the F7D.5b berth-refusal rules (no contract pay, fares refunded: UPayoutComponent
-	// reads bCrewLost) and, in flight before the unload, everything aboard returned to sender (once: a refusal still
-	// counting down never bills after this jump, UDockingControlComponent::FinishRefusal checks the phase); plus the tow
-	if (Where != ECrewLostWhere::Pad && !bDockedPhase)
+	// reads bCrewLost) and everything not delivered returned to sender, wherever the ship is (stage 17 V4: the pad and
+	// docked too; once a mission: a refusal that billed first is not billed again); plus the tow in flight
+	if (UDockingControlComponent* Docking = UDockingControlComponent::Get(this))
 	{
-		if (UDockingControlComponent* Docking = UDockingControlComponent::Get(this))
-		{
-			Docking->ServerBillReturnedToSender(NSLOCTEXT("CrewSpectate", "CrewLostWhy", "crew lost"));
-		}
+		Docking->ServerBillReturnedToSender(NSLOCTEXT("CrewSpectate", "CrewLostWhy", "crew lost"));
 	}
 	// A Lone Crew Policy still pending (the debug CrewLostNow) spectates instead: nobody is left dead in their body
 	for (FPendingDeath& Entry : Pending)

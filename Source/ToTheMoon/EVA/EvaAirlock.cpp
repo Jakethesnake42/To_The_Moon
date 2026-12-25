@@ -171,8 +171,7 @@ namespace TTMEvaAirlockLocal
 	/** A character's name for lines: the player's name, else the actor's. */
 	FString EvaAirlockWho(const ACharacter* Character)
 	{
-		const APlayerState* PS = Character ? Character->GetPlayerState() : nullptr;
-		return PS ? PS->GetPlayerName() : GetNameSafe(Character);
+		return UCrewVitalsComponent::GetCrewNameFor(Character);
 	}
 
 	/** Is a character's capsule touching an (unscaled-extent) box component's volume? */

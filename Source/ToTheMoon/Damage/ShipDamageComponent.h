@@ -88,6 +88,10 @@ public:
 	 *  Payout calls it in case the ship never docked). Safe to call repeatedly. */
 	void FreezeBillIfOpen(const TCHAR* Why);
 
+	/** Server, stage 17 V4: what FreezeBillIfOpen would bill now (0 once frozen): the tow fee when towed (bAsTowed: as if
+	 *  the tug were called first, as the all-dead end in flight does), else the zone repair and fire crew lines. */
+	int32 EstimateOpenBill(bool bAsTowed) const;
+
 	/** Server, stage 17 V3.8: the all-dead end in flight. TOWED exactly as the hull-0 tow (the stamp, the tow line on the
 	 *  bill), with its own notice. False if already towed, the bill is frozen (docked) or no mission is running. */
 	bool ServerTowForCrewLoss();
@@ -170,6 +174,16 @@ protected:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 private:
+
+	/** One line of the repair bill (FreezeBillIfOpen and EstimateOpenBill). */
+	struct FDamageBillLine
+	{
+		FText Reason;
+		int32 Amount = 0;
+	};
+
+	/** The bill's lines for the zones now: one tow line when bTowed, else the repair and fire crew lines. */
+	void BuildBillLines(bool bTowed, TArray<FDamageBillLine>& OutLines) const;
 
 	bool HasServerAuthority() const;
 	double GetServerNow() const;

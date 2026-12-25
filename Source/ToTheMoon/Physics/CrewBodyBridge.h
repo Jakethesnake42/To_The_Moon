@@ -6,6 +6,7 @@
 #include "Delegates/Delegate.h"
 
 class ACharacter;
+class APawn;
 
 /**
  *  Stage 17 V2 (Docs/Vitals_Plan.md "V2.6 The limp body", "V2.9 Build split"): physics-netcode's limp body, woozy factor
@@ -60,6 +61,11 @@ namespace TTMCrewBody
 
 	/** Any: Limp (not Waking). */
 	bool IsLimp(const ACharacter* Crew);
+
+	/** Any: a crew member's pawn (it has the crew vitals), possessed or not. Use this, never IsPlayerControlled, to tell
+	 *  crew from passengers: V3 unpossesses the dead, and a dead crew member's body is still crew (held by the ring, on the
+	 *  tether, corking a hole). */
+	bool IsCrewPawn(const APawn* Pawn);
 
 	/** Any: Limp or Waking: no input on any machine. */
 	bool IsInputLocked(const ACharacter* Crew);

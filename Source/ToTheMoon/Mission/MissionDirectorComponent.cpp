@@ -763,7 +763,7 @@ FText UMissionDirectorComponent::GetFeeCategoryDisplayName(EMissionFeeCategory F
 	case EMissionFeeCategory::Bonuses:		return LOCTEXT("FeeCatBonuses", "Bonuses");
 	case EMissionFeeCategory::Passengers:	return LOCTEXT("FeeCatPassengers", "Passengers");
 	case EMissionFeeCategory::ShipRepairs:	return LOCTEXT("FeeCatShipRepairs", "Ship repairs");
-	case EMissionFeeCategory::AirlockRecovery:	return LOCTEXT("FeeCatAirlockRecovery", "Airlock and recovery");
+	case EMissionFeeCategory::AirlockRecovery:	return LOCTEXT("FeeCatAirlockRecovery", "Accidents and recovery");	// stage 17 V4: crew deaths too
 	default:								return LOCTEXT("FeeCatOther", "Other");
 	}
 }

@@ -11,6 +11,7 @@
 #include "Physics/LifeRing.h"
 #include "Flight/CockpitDoor.h"
 #include "Passengers/PassengerCharacter.h"
+#include "Physics/CrewBodyBridge.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Passengers/PassengerTypes.h"
 #include "Components/CapsuleComponent.h"
@@ -23,6 +24,7 @@
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 
+#include "Vitals/CrewVitalsComponent.h"
 namespace TTMPeoplePullLocal
 {
 	/** In the hold for the path: in the airlock room box, or this close to the rear door's plane (either side) and within
@@ -84,8 +86,7 @@ namespace TTMPeoplePullLocal
 		{
 			return Passenger->GetNetState().DisplayName;
 		}
-		const APlayerState* State = Person ? Person->GetPlayerState() : nullptr;
-		return State ? State->GetPlayerName() : GetNameSafe(Person);
+		return UCrewVitalsComponent::GetCrewNameFor(Person);
 	}
 
 	const TCHAR* PeoplePullSourceName(ETTMPullSource Source)
@@ -434,7 +435,8 @@ void UPeoplePullComponent::BeginBurst()
 			continue;
 		}
 		APassengerCharacter* Passenger = Cast<APassengerCharacter>(Character);
-		const bool bCrew = Character->IsPlayerControlled();
+		// Crew, possessed or not (a dead crew member's body is pulled and tracked like any crew member)
+		const bool bCrew = !Passenger && TTMCrewBody::IsCrewPawn(Character);
 		if (!Passenger && !bCrew)
 		{
 			continue;
@@ -725,7 +727,7 @@ void UPeoplePullComponent::StartOutsideDrift(APawn* Passenger, ETTMPullSource So
 	AActor* Owner = GetOwner();
 	ACharacter* Character = Cast<ACharacter>(Passenger);
 	UToTheMoonCharacterMovementComponent* Move = PeoplePullMove(Passenger);
-	if (!Owner || !Owner->HasAuthority() || !Character || !Move || Character->IsPlayerControlled() || IsPassengerOutside(Passenger))
+	if (!Owner || !Owner->HasAuthority() || !Character || !Move || TTMCrewBody::IsCrewPawn(Character) || IsPassengerOutside(Passenger))
 	{
 		return;
 	}

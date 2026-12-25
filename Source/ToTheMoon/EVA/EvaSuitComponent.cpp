@@ -25,6 +25,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
+#include "Vitals/CrewVitalsComponent.h"
 
 namespace TTMEvaSuitLocal
 {
@@ -84,8 +85,7 @@ namespace TTMEvaSuitLocal
 	/** "Zib" for a crewmate (the player's name, else the actor's). */
 	FString EvaSuitTowName(const ACharacter* Character)
 	{
-		const APlayerState* PS = Character ? Character->GetPlayerState() : nullptr;
-		return PS ? PS->GetPlayerName() : GetNameSafe(Character);
+		return UCrewVitalsComponent::GetCrewNameFor(Character);
 	}
 
 	/** F6c tow (physics-netcode's movement getters, replicated): who Character holds, and who holds Character. */

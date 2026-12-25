@@ -203,6 +203,9 @@ included):
 
 ## Money and the results (V4) [Claude, 19 Dec 2026, PLACEHOLDERS for economy-designer]
 
+> Numbers set by economy-designer on 25 Dec 2026: see "V4 economy, as decided" just below. The 300 and "halves it"
+> placeholders are replaced.
+
 - **Crew death:** "Crew replacement and paperwork" 300 per dead crew member, category Airlock and recovery, shown as
   **Accidents and recovery** from V4 (display name only; `EMissionFeeCategory::AirlockRecovery` keeps its value).
   "Body recovered" halves it.
@@ -214,6 +217,40 @@ included):
   The canister and the locker are free.
 - Dying costs the dead player nothing personally, except what their gig says (most gigs need you alive, see
   `Docs/SideGigs_Plan.md`).
+
+### V4 economy, as decided (economy-designer) [Claude, 25 Dec 2026]
+
+Full reasoning, tables and sim results: `Docs/Economy.md`, "Vitals and death: the money". Rows:
+`Data/Milestone5_Vitals.csv` (new) and `OutOfFuelTowFee` in `Data/Milestone4F_Damage.csv`. Check:
+`Tools/EconomySim/vitals_sim.py`, 18 V rules, all pass.
+
+- **Death:** "Crew replacement and paperwork" **250** per death record, plus "Body not recovered" **150** when the body
+  is neither aboard nor tug-collected at Payout. So: hauled in 250, collected by the tug 350 (its crew tow 100), lost
+  400. Category Airlock and recovery, shown as "Accidents and recovery".
+- **Revive:** free, every path. A tug wake bills only the existing crew tow and spacewalk report.
+- **Rescue bonus:** crew stays **50** (Event only, under the passenger's 125, under the 150 report). **Never for a
+  body** (as built, a body reeled in after a blowout would earn it), never from the tug, never for a canister revive.
+- **Canister:** refill free; lost overboard **50**, confirmed.
+- **Gibby's Lone Crew Policy:** **500**, one line replacing the death lines; adrift adds the crew tow. Dearer than the
+  dearest co-op death (it gives the hand back) and than the 70 s it can save adrift at the best solo pay plus a late
+  fee (439).
+- **EXEMPLARY:** blocked by any death record (Lone Crew Policy, left mid-nap, last leaver).
+- **TOTAL LOSS pays nothing and bills everything.** No contract pay, fares and walk-up fares refunded, **no hazard
+  pay, no bonuses** (By the book included). Bills every fee so far, fuel actually pumped, the death lines, everything
+  not delivered returned to sender **wherever the ship is**, and in flight the **4,500** tow that replaces the repair
+  bill (as built). **No emergency fuel top-up** (the pad's 1,750 goes). Always SEE ME.
+- **Quitting:** leaving mid-nap and the last leaver bill as a death with no body (400). **New: the abandoned flight.**
+  A host who quits after lift-off gets the TOTAL LOSS bill, with no body recovered, as a statement on the next load.
+  It is kept in the save from lift-off and refreshed at every phase change. A save shape change: see Economy.md.
+- **The leftovers:** the out-of-fuel tow stays **400** and moves to Accidents and recovery. The EVA trip is re-timed
+  for the jets (out 31 s, in 15 s; one trip with a rivet 66 s, still inside the 74 s after the field).
+- **Exploit checks** (`vitals_sim.py`):
+  - Every crew's mean finish is at least 7,414 above the kindest TOTAL LOSS. With hindsight, at most 0.1% of finished
+    runs end below it.
+  - Against the worst finish the crew cannot avoid, from every subset of the manifest aboard, a TOTAL LOSS is always
+    worse (by 350 at the least).
+  - Quitting never costs less than dying in the same place.
+  - The Lone Crew Policy is never cheaper than being careful.
 
 ## Passengers and NPCs [Claude, 19 Dec 2026; scope 24 Dec 2026; open question 1 for Jake]
 
@@ -962,7 +999,7 @@ count **connected crew who are alive** (have a pawn and are not Dead; blacked ou
    will see to the ship.` (docked).
 6. **The results:** TOTAL LOSS stamp (and TOWED if towed), `Crew: 0 of 3 reported for duty` (the count is the crew who
    were aboard at lift-off or joined later), and the death lines.
-7. **Money until V4:** the payout reads `bCrewLost` and, until economy-designer sets V4's rules, pays the run exactly as
+7. **Money until V4** (replaced by "V4 economy, as decided" above, 25 Dec 2026): the payout reads `bCrewLost` and, until economy-designer sets V4's rules, pays the run exactly as
    the F7D.5b berth refusal does (no contract pay, the existing refusal fees and refunds), plus the tow when towed. V4
    replaces this with its own rules (the earlier plan's "cargo delivered Late and Damaged, passengers Furious" is
    economy-designer's call to confirm). No new numbers in V3.
@@ -1185,8 +1222,84 @@ TOTAL LOSS stamp text moved to V3 [Claude, 25 Dec 2026]; V4 adds the money lines
 **Tests:** one death recovered and one not; all dead (TOTAL LOSS with TOWED); a revive only (line, no fee); the saved
 company bank matches the bill; regression: a clean run still gets EXEMPLARY.
 **Found in the V3 editor round (25 Dec 2026), left for V4's money rules:**
-- An all-dead run on the pad still bills the 1,750 emergency fuel top-up.
-- "By the book +150" is still paid on a TOTAL LOSS.
+- An all-dead run on the pad still bills the 1,750 emergency fuel top-up. (Fixed in V4 below.)
+- "By the book +150" is still paid on a TOTAL LOSS. (Fixed in V4 below.)
+
+### V4 as built (gameplay-coder, 25 Dec 2026; awaiting the editor round)
+
+- Numbers on `FPayoutTuning` (mission template, "Payout|Crew"): `CrewDeathFee` 250, `BodyNotRecoveredFee` 150,
+  `LoneCrewPolicyFee` 500, the defaults = `Data/Milestone5_Vitals.csv` (the usual way: C++ defaults kept in step with the
+  CSV, no runtime import).
+- `UPayoutComponent::BuildCrewFeeLines`: per death record "Crew replacement and paperwork: <Name>", plus "Body not
+  recovered: <Name>" when the record is not recovered or left mid-nap; a Lone Crew Policy record only "Gibby's Lone Crew
+  Policy: <Name>"; the last leaver 250 + 150. Category `AirlockRecovery`, shown as "Accidents and recovery".
+  [Claude, 25 Dec 2026] These lines are not on the director's ledger: they are taken with the CREW row (first build, or a
+  CREW refresh) and added to the statement's fees, so a body carried in during Payout changes neither the line nor the
+  fee. A debug-revived death record still bills (it was a death).
+- Any crew fee line blocks EXEMPLARY. On `bCrewLost`: no hazard pay, no bonus lines (By the book, Quick turnaround,
+  stowaway bounties, rescue bonuses; the outside gag lines stay, without "+$ rescue bonus").
+- `URefuelComponent` skips the emergency top-up when the director `IsCrewLost()`. Known edge: a berth refusal that
+  reached Payout before the all-dead wait ended has already billed it.
+- `UDockingControlComponent::ServerBillReturnedToSender`: now guarded once a mission (`bReturnedToSenderBilled`, reset
+  at MissionStart; there was no guard before, the refusal's phase check did it); the all-dead end calls it wherever the
+  ship is with "(crew lost)". Passengers count as delivered once the ship latched (or in Cargo Unload, Shore Leave,
+  Refuel); on the pad, passengers aboard now count. Crates go through the existing rules: left on the dock is the
+  forfeit (ForfeitFee), aboard is the skipped unload's Undelivered (x UndeliveredFeeMultiplier).
+- `UOutsideStateComponent::ServerRescued`: no crew rescue bonus for a Dead crew member (blacked out still earns it).
+- "Towed in: out of fuel" is filed under `AirlockRecovery`.
+- **Abandoned flight**: `FCompanyData::PendingFlight` (`FCompanyPendingFlight`: amount, contract name, crew names, run
+  type), `SaveVersion` 2 (a version 1 save loads with none). `UCompanyComponent` refreshes it at every phase change
+  (written only when it changed) from the first away phase (Launch, the off-block) until Payout, clears it at MissionStart
+  and when Payout banks the statement. On load a leftover one is applied (`ApplyAbandonedFlight`: through Easy Credit and
+  the debt floor, solo floor for one crew name; not counted as a completed run) with the notice "[Company] Abandoned
+  flight: <contract> billed <n>. SEE ME. Bank <n>." Amount (`ComputeAbandonedFlightBill`, [Claude, 25 Dec 2026] after
+  the V4 review): the ledger so far; the repair bill as the all-dead end would freeze it (`EstimateOpenBill`: nothing
+  once frozen, the tow in flight outside the docked phases and the berth refusal or after a hull-zero tow, else the
+  zone repairs); `EstimateReturnedToSender`; the crates still aboard as undelivered (`EstimateUndeliveredFees`, the
+  freeze's own tally and fee); `BuildCrewFeeLines` for every death record (players who left included); and 400 for each
+  living connected crew member. Refreshed at every phase change and 0.5 s after a join or a leave. `CompanyStatus`
+  prints it. [Claude, 25 Dec 2026] The statement is a notice and the bank change, not a results
+  card (there is no run to show one for). [Claude, 25 Dec 2026] Not in PIE, editor worlds, commandlets or -nullrhi test
+  runs (stopping PIE mid-flight is routine): there the record is not written, a leftover one found on load is not
+  applied (logged, then dropped at the next refresh), unless `ttm.Company.AbandonedFlightInEditor 1` (default 0; `ttm.VitalsTest` turns it on only for its
+  Cruise check). A packaged or standalone game always writes it.
+- Headless (`ttm.VitalsTest`, V4 cases, 130 checks pass): the TOTAL LOSS bill in flight (Lone Crew 500, three death
+  lines, the last leaver's body line, all under Accidents and recovery; no bonus, hazard pay, pay or top-up); the
+  abandoned-flight bill in Cruise (7,100 solo) and none in Boarding; the pending record through a save round trip (in
+  memory) and applied on load once (to the floor); a body hauled in after a blowout: rescued, no bonus; a pad TOTAL LOSS
+  (no top-up, the forfeits, returned to sender once).
+- V4 review fixes [Claude, 25 Dec 2026]: a leaver already on the dead list (left mid-nap) is not noted again as the last
+  one out (`NoteLastLeaver`: billed and listed once). On a TOTAL LOSS the results' stowaway rows read "bounty not paid".
+  Headless (not run yet: the editor was open; needs the Editor build): the exact abandoned total in Cruise on a cargo run
+  with the crates aboard (solo after the Lone Crew Policy: 500 + 400), the crate estimate equal to what the TOTAL LOSS
+  billed, the hull-zero tow billed once, a blacked-out last leaver billed 250 + 150 once.
+
+### V4 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+Turn the abandoned flight on for editor tests with `ttm.Company.AbandonedFlightInEditor 1` and set it back to 0.
+
+Solo:
+- [ ] Die once and finish: one 500 line, not EXEMPLARY, bank matches the statement.
+- [ ] Die once adrift after a blowout: 500 plus the crew tow, no rescue bonus.
+- [ ] TOTAL LOSS in flight and on the pad: no pay, bonus, hazard pay or top-up; crates, bags and passengers billed once.
+- [ ] Quit after lift-off (cargo run), reload: compare the abandoned bill with the TOTAL LOSS bill from the same spot.
+
+2 players (host dead, then client dead):
+- [ ] One body aboard (250) and one adrift or gone (400); statement and bank match on both screens.
+- [ ] Carry a body in during Payout: lines and fees do not change on rebuild.
+- [ ] Revive from a blackout: no fee, EXEMPLARY still possible.
+- [ ] Haul in a dead crewmate after a blowout: no bonus. Haul in a blacked-out one: 50.
+- [ ] Client quits mid-flight, host carries on: nothing billed for an awake leaver.
+
+With lag (200 ms):
+- [ ] Death during Arrival and during the berth refusal countdown: each line appears once on the client.
+
+Try to break it:
+- [ ] One dead, the other blacks out and quits: one death bill for the quitter, not two.
+- [ ] Refusal plus everyone dead, in both orders: returned to sender once.
+- [ ] Quit while hull-towed, while latched at the depot, during the taxi, and during the CREW LOST card.
+- [ ] Lone Crew Policy, then quit: the bill should not be less than dying again.
+- [ ] Load the same company twice after a quit: charged once.
 
 ## V5: look and sound
 

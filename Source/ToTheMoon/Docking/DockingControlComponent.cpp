@@ -483,6 +483,7 @@ void UDockingControlComponent::HandleMissionStarted(EMissionRunType RunType)
 	MissionSeed = DebugFixedSeed >= 0 ? DebugFixedSeed : FMath::Rand();
 	DockRandom.Initialize(MissionSeed);
 	bForceNext = false;
+	bReturnedToSenderBilled = false;
 	ResetDocking();
 	UE_LOG(LogDocking, Log, TEXT("Docking: new mission, seed %d (AUTO miss %.0f%%, bump %.0f%%, %d strikes)."), MissionSeed,
 		Tuning.AutoMissChance * 100.0f, Tuning.AutoBumpChance * 100.0f, Tuning.AutoMaxStrikes);
@@ -843,8 +844,28 @@ void UDockingControlComponent::BeginRefusal(const TCHAR* Why)
 
 int32 UDockingControlComponent::ServerBillReturnedToSender(const FText& Why)
 {
+	if (!GetOwner() || !GetOwner()->HasAuthority() || bReturnedToSenderBilled)
+	{
+		return 0;
+	}
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	if (!Director || !Director->IsMissionActive())
+	{
+		return 0;
+	}
+	bReturnedToSenderBilled = true;
+	return ReturnedToSenderLines(Why, true);
+}
+
+int32 UDockingControlComponent::EstimateReturnedToSender() const
+{
+	return bReturnedToSenderBilled ? 0 : ReturnedToSenderLines(FText::GetEmpty(), false);
+}
+
+int32 UDockingControlComponent::ReturnedToSenderLines(const FText& Why, bool bRecord) const
+{
 	UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
-	if (!GetOwner() || !GetOwner()->HasAuthority() || !Director || !Director->IsMissionActive())
+	if (!Director || !Director->IsMissionActive())
 	{
 		return 0;
 	}
@@ -862,7 +883,11 @@ int32 UDockingControlComponent::ServerBillReturnedToSender(const FText& Why)
 				continue;
 			}
 			const int32 Fee = Entry.CrateType ? Entry.CrateType->ForfeitFee : 0;
-			if (Fee > 0)
+			if (Fee > 0 && !bRecord)
+			{
+				Billed += Fee;
+			}
+			else if (Fee > 0)
 			{
 				Director->RecordFee(EMissionPhase::Arrival,
 					FText::Format(LOCTEXT("RefusedBag", "Returned to sender: {0} ({1})"), FText::FromString(UCargoManifestComponent::GetEntryLabel(Entry)), Why),
@@ -874,10 +899,20 @@ int32 UDockingControlComponent::ServerBillReturnedToSender(const FText& Why)
 	if (const UPassengerManifestComponent* Passengers = UPassengerManifestComponent::Get(this))
 	{
 		const int32 Fee = Template->PassengerTuning.LeftAtGateFee;
+		// Stage 17 V4: once the ship latched the passengers were delivered (a crew loss while docked bills only the bags)
+		const EMissionPhase PhaseNow = Director->GetCurrentPhase();
+		const bool bDelivered = NetState.bLatched || PhaseNow == EMissionPhase::CargoUnload || PhaseNow == EMissionPhase::ShoreLeave
+			|| PhaseNow == EMissionPhase::Refuel;
 		for (const FPassengerManifestEntry& Entry : Passengers->GetManifest().Entries)
 		{
-			if (!Entry.bAboardAtLiftoff || Entry.bLeftBehind || Fee <= 0)
+			// Aboard at lift-off, or aboard on the pad now (a crew loss before lift-off)
+			if (!(Entry.bAboardAtLiftoff || Entry.bAboard) || Entry.bLeftBehind || Fee <= 0 || bDelivered)
 			{
+				continue;
+			}
+			if (!bRecord)
+			{
+				Billed += Fee;
 				continue;
 			}
 			Director->RecordFee(EMissionPhase::Arrival,

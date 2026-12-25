@@ -1003,16 +1003,29 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 				: Line.bFined ? LOCTEXT("StowawayFined", "Found by depot security")
 				: (Line.Offer == EStowawayOffer::Refused ? LOCTEXT("StowawayRefused", "Caught. Refused a ticket.")
 				: (bCaught ? LOCTEXT("StowawayCaught", "Caught and seated") : LOCTEXT("StowawayLoose", "Not found")));
-			UTextBlock* FineText = Line.Bounty > 0
+			// V4 review: a TOTAL LOSS pays no bounty (no bonus lines at all): the row says so
+			UTextBlock* FineText = (Line.Bounty > 0 && Summary.bCrewLost)
+				? MakeText(LOCTEXT("StowawayBountyNotPaid", "bounty not paid"), TEXT("Italic"), 15, ResultsSlate())
+				: Line.Bounty > 0
 				? MakeText(FText::Format(LOCTEXT("StowawayBountyInBonuses", "+{0} (bonus)"), UPayoutComponent::FormatMoney(Line.Bounty)), TEXT("Bold"), 15, ResultsInk())
 				: MakeText(Line.bFined ? FText::Format(LOCTEXT("StowawayFineInFees", "{0} (fees)"), UPayoutComponent::FormatMoney(Line.Fine))
 				: FText::GetEmpty(), TEXT("Bold"), 15, ResultsRed());
 			FineText->SetJustification(ETextJustify::Right);
+			// Every text column wraps in its own share (as the crate rows), and the outcome column is the widest, so a long
+			// outcome ("Collected outside, unharmed. Disembarked early. Very early.") goes to two lines instead of running
+			// into the money column ("bounty not paid")
+			UTextBlock* LabelText = MakeText(FText::FromString(Line.Label), TEXT("Bold"), 15, ResultsInk());
+			LabelText->SetAutoWrapText(true);
+			UTextBlock* WhereText = MakeText(Where, TEXT("Regular"), 15, ResultsInk());
+			WhereText->SetAutoWrapText(true);
+			UTextBlock* OutcomeText = MakeText(Outcome, TEXT("Regular"), 15, Line.bFined ? ResultsRed() : ResultsInk());
+			OutcomeText->SetAutoWrapText(true);
+			FineText->SetAutoWrapText(true);
 			AddRow({
-				{ MakeText(FText::FromString(Line.Label), TEXT("Bold"), 15, ResultsInk()), 0.30f },
-				{ MakeText(Where, TEXT("Regular"), 15, ResultsInk()), 0.30f },
-				{ MakeText(Outcome, TEXT("Regular"), 15, Line.bFined ? ResultsRed() : ResultsInk()), 0.28f },
-				{ FineText, 0.12f }
+				{ LabelText, 0.22f },
+				{ WhereText, 0.20f },
+				{ OutcomeText, 0.40f },
+				{ FineText, 0.18f }
 			}, FMargin(0.0f, 1.0f));
 		}
 	}

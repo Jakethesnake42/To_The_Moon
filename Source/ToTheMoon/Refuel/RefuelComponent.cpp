@@ -428,7 +428,14 @@ void URefuelComponent::CloseRefuel(const FString& How, bool bWasOpen)
 
 	// Leaving short: the rest by tanker on the way home
 	const float Shortfall = FMath::Max(0.0f, RefuelState.TankCapacityLitres - RefuelState.TankLitres);
-	if (Shortfall >= TTMRefuelCompHelpers::RefuelLitreEpsilon)
+	// Stage 17 V4 (Data/Milestone5_Vitals.csv TotalLoss.EmergencyTopUp): no top-up on a TOTAL LOSS, anywhere (the tow
+	// "and yard repairs" brings her home fuelled)
+	const bool bCrewLostNoTopUp = Director && Director->IsCrewLost();
+	if (bCrewLostNoTopUp && Shortfall >= TTMRefuelCompHelpers::RefuelLitreEpsilon)
+	{
+		UE_LOG(LogRefuel, Log, TEXT("Refuel: crew lost: no emergency top-up (%.0f L short)."), Shortfall);
+	}
+	if (!bCrewLostNoTopUp && Shortfall >= TTMRefuelCompHelpers::RefuelLitreEpsilon)
 	{
 		Bill(FText::Format(LOCTEXT("FeeTopUp", "Emergency top-up on the way home: {0} L + tanker call-out"), FText::AsNumber(FMath::RoundToInt(Shortfall))),
 			FMath::RoundToInt(Shortfall * Prices.EmergencyFuelPricePerLitre) + Prices.EmergencyCallOutFee);

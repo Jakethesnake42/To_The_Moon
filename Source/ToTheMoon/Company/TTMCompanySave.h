@@ -42,9 +42,10 @@ public:
 	/** "Gopher Spacelines Franchise #0042". */
 	static FString GetDefaultCompanyName();
 
-	/** Bumped when the layout changes in a way a loader must handle. */
+	/** Bumped when the layout changes in a way a loader must handle. 2 (stage 17 V4): FCompanyData::PendingFlight (a
+	 *  version 1 save loads with none). */
 	UPROPERTY(SaveGame)
-	int32 SaveVersion = 1;
+	int32 SaveVersion = 2;
 
 	UPROPERTY(SaveGame)
 	FCompanyData Company;

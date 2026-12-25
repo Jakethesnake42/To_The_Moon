@@ -19,6 +19,9 @@
 //   nocontrol the body's controller unpossesses it: limp, it falls, it can be carried and set down
 //   repossess V3's MissionStart: the body is reset (limp off, moved to a fresh spot) and its controller possesses it again
 //             in the same frame; the owner then walks (holding W) with no burst of corrections (client check)
+//   ring      V4: the body floats outside the rear door, catches the life ring, goes limp and is unpossessed (death on the
+//             ring, then spectating): the ring keeps holding it, and the reel brings it back inside (LifeRing's crew test
+//             was IsPlayerControlled, which let go of every unpossessed body)
 // One line: CREWTEST PASS|FAIL <results> [| fails: ...]. The client logs CREWWATCH corrections <n> when it quits.
 // Run it through Tools/Tests/vitals/crewbody_headless.sh (the editor closed).
 
@@ -29,6 +32,8 @@
 #include "Physics/CrewBodyBridge.h"
 #include "Physics/CargoPhysicsLog.h"
 #include "Physics/PeoplePullComponent.h"
+#include "Physics/LifeRing.h"
+#include "EVA/EvaPhysicsBridge.h"
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -48,7 +53,7 @@ namespace CrewBodyTestLocal
 	enum class ECrewBodyTestStep : uint8
 	{
 		WaitClient, Place, Limp, CarryStart, CarryWalk, SetDownStart, SetDown, TossStart, Toss, Waking, WoozyHalf, WoozyFull,
-		NoControl, NoControlCarry, Repossess, Finish
+		NoControl, NoControlCarry, Repossess, RingCatch, RingDead, RingReel, Finish
 	};
 
 	/** The body may drift this far (cm) while limp with its owner holding W (after a half second for the news to arrive). */
@@ -72,6 +77,12 @@ namespace CrewBodyTestLocal
 	/** The toss comes to rest this far from the carrier (cm): the plan's "about 1.5 m". */
 	constexpr float CrewBodyTestTossRestMinCm = 110.0f;
 	constexpr float CrewBodyTestTossRestMaxCm = 190.0f;
+	/** V4 ring: the body floats this far (cm) out of the rear door; the ring is launched at it at this speed (cm/s). The reel
+	 *  must bring the unpossessed body back inside within CrewBodyTestRingReelSeconds, or at least this much closer (cm). */
+	constexpr float CrewBodyTestRingOutCm = 320.0f;
+	constexpr float CrewBodyTestRingLaunchCmS = 250.0f;
+	constexpr double CrewBodyTestRingReelSeconds = 30.0;
+	constexpr float CrewBodyTestRingReelMinCm = 200.0f;
 	const FName CrewBodyTestHeadBone(TEXT("head"));
 
 	class FCrewBodyTestRun
@@ -182,6 +193,12 @@ namespace CrewBodyTestLocal
 		bool bClientLostPawn = false;
 		double ClientRepossessAt = -1.0;
 		int32 ClientRepossessCorrections0 = 0;
+		// V4 ring (server)
+		TWeakObjectPtr<ALifeRing> TestRing;
+		TWeakObjectPtr<ALifeRingReel> TestReel;
+		bool bRingDropped = false;
+		float RingStartGap = 0.0f;
+		float RingMinGap = 0.0f;
 
 		bool Once(uint32 Bit)
 		{
@@ -458,7 +475,9 @@ namespace CrewBodyTestLocal
 							bStanding ? TEXT("standing") : TEXT("NOT standing"), bCameraHome ? TEXT("on its socket") : TEXT("STILL ON THE CAPSULE"), FlatSpeed(Mine)));
 					ClientRepossessAt = -1.0;
 				}
-				if (ACharacter* Me = Mine)
+				// Outside (the V4 ring step) the owner lets go of W: floating, it would only push against the catch
+				const UToTheMoonCharacterMovementComponent* MineMove = MoveOf(Mine);
+				if (ACharacter* Me = (MineMove && MineMove->IsOutside()) ? nullptr : Mine)
 				{
 					Me->AddMovementInput(FRotator(0.0f, Me->GetControlRotation().Yaw, 0.0f).Vector(), 1.0f);
 					if (Now - LastWatchLog >= 1.0)
@@ -857,9 +876,104 @@ namespace CrewBodyTestLocal
 				if (In > CrewBodyTestRepossessSeconds + 1.0)
 				{
 					Results.Add(FString::Printf(TEXT("repossess walked to %.0fcm/s"), FlatSpeed(B)));
+					// V4 ring: the body floats outside the rear door (as the CrewEject debug command puts it there), the host
+					// waits inside, and the ring is launched at the body
+					for (TActorIterator<ALifeRingReel> It(W); It; ++It)
+					{
+						TestReel = *It;
+						TestRing = It->GetRing();
+						break;
+					}
+					ALifeRing* Ring = TestRing.Get();
+					if (!Ring)
+					{
+						Check(false, TEXT("ring: no life ring reel in the level"));
+						Next(ECrewBodyTestStep::Finish, Now);
+						break;
+					}
+					Place(*H, HostSpot + FVector(0.0f, 0.0f, StandHalfHeight - HalfHeightOf(H)), -In2D);
+					B->TeleportTo(DoorCentre + DoorOut * CrewBodyTestRingOutCm, (-DoorOut).Rotation(), false, true);
+					TTMEvaPhysicsBridge::EnterFloat(B);
+					BM->Velocity = FVector::ZeroVector;
+					const FVector From = DoorCentre + DoorOut * 60.0f;
+					Ring->ServerDebugLaunch(From, (B->GetActorLocation() - From).GetSafeNormal() * CrewBodyTestRingLaunchCmS);
+					Next(ECrewBodyTestStep::RingCatch, Now);
+				}
+				break;
+
+			case ECrewBodyTestStep::RingCatch:
+			{
+				ALifeRing* Ring = TestRing.Get();
+				if (Ring && Ring->GetHeldPerson() == B && BM->GetLifeRingHold() == Ring)
+				{
+					Check(true, FString::Printf(TEXT("ring: the body caught the ring after %.1f s"), In));
+					// Death on the ring: limp, then V3 unpossesses the dead (spectating)
+					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest ring"));
+					if (APlayerController* PC = BodyPC.Get())
+					{
+						PC->UnPossess();
+					}
+					Next(ECrewBodyTestStep::RingDead, Now);
+				}
+				else if (In > 8.0)
+				{
+					Check(false, FString::Printf(TEXT("ring: no catch in 8 s (ring %s holds %s, body floating %d at %s)"), *GetNameSafe(Ring),
+						*GetNameSafe(Ring ? Ring->GetHeldPerson() : nullptr), BM->IsFloating() ? 1 : 0, *B->GetActorLocation().ToCompactString()));
 					Next(ECrewBodyTestStep::Finish, Now);
 				}
 				break;
+			}
+
+			case ECrewBodyTestStep::RingDead:
+			{
+				ALifeRing* Ring = TestRing.Get();
+				ALifeRingReel* Reel = TestReel.Get();
+				if (In > 2.5)
+				{
+					const bool bHeld = Ring && Ring->GetHeldPerson() == B && BM->GetLifeRingHold() == Ring;
+					Check(!B->GetController() && bHeld && BM->IsOutside(),
+						FString::Printf(TEXT("ring: unpossessed (controller %s) and limp, still on the ring (holds %s, outside %d)"),
+							*GetNameSafe(B->GetController()), *GetNameSafe(Ring ? Ring->GetHeldPerson() : nullptr), BM->IsOutside() ? 1 : 0));
+					if (!bHeld || !Reel)
+					{
+						Next(ECrewBodyTestStep::Finish, Now);
+						break;
+					}
+					bRingDropped = false;
+					RingStartGap = static_cast<float>(FVector::Dist(B->GetActorLocation(), Reel->GetRopeAnchor()));
+					RingMinGap = RingStartGap;
+					Reel->SetDebugReel(true);
+					Next(ECrewBodyTestStep::RingReel, Now);
+				}
+				break;
+			}
+
+			case ECrewBodyTestStep::RingReel:
+			{
+				ALifeRing* Ring = TestRing.Get();
+				ALifeRingReel* Reel = TestReel.Get();
+				const bool bOutside = BM->IsOutside();
+				// Let go of while still outside: the bug (the reel brings in an empty ring)
+				bRingDropped |= bOutside && (!Ring || Ring->GetHeldPerson() != B);
+				if (Reel)
+				{
+					RingMinGap = FMath::Min(RingMinGap, static_cast<float>(FVector::Dist(B->GetActorLocation(), Reel->GetRopeAnchor())));
+				}
+				const float Closer = RingStartGap - RingMinGap;
+				if (!bOutside || bRingDropped || In > CrewBodyTestRingReelSeconds)
+				{
+					Check(!bRingDropped && (!bOutside || Closer >= CrewBodyTestRingReelMinCm),
+						FString::Printf(TEXT("ring: reeled in %.0f cm in %.1f s, %s%s"), Closer, In, bOutside ? TEXT("still outside") : TEXT("back inside"),
+							bRingDropped ? TEXT(", LET GO OF while outside") : TEXT("")));
+					Results.Add(FString::Printf(TEXT("ring reeled %.0fcm %s"), Closer, bOutside ? TEXT("outside") : TEXT("inside")));
+					if (Reel)
+					{
+						Reel->SetDebugReel(false);
+					}
+					Next(ECrewBodyTestStep::Finish, Now);
+				}
+				break;
+			}
 
 			case ECrewBodyTestStep::Finish:
 				if (In > 1.0)

@@ -19,6 +19,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "Vitals/CrewVitalsComponent.h"
 
 namespace TTMShipDockLocal
 {
@@ -148,8 +149,7 @@ namespace TTMShipDockLocal
 		{
 			return TEXT("nobody");
 		}
-		const APlayerState* PlayerState = Pawn->GetPlayerState();
-		return PlayerState ? PlayerState->GetPlayerName() : Pawn->GetName();
+		return UCrewVitalsComponent::GetCrewNameFor(Pawn);
 	}
 }
 
@@ -950,7 +950,7 @@ void UShipNavComponent::StepDockApproach(float Dt, double Now)
 		if (Director && !bHullTow && ActiveTuning.OutOfFuelTowFee > 0)
 		{
 			Director->RecordFee(Director->GetCurrentPhase(), NSLOCTEXT("ShipNav", "FeeFuelTow", "Towed in: out of fuel"),
-				ActiveTuning.OutOfFuelTowFee, EMissionFeeCategory::Consequences);
+				ActiveTuning.OutOfFuelTowFee, EMissionFeeCategory::AirlockRecovery);	// V4: with the other tug lines
 		}
 	}
 	if (Sim.DockController == EShipDockController::Tug && !bAutoWanted)

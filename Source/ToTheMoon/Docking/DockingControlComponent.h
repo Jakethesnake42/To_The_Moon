@@ -134,6 +134,9 @@ public:
 	 *  (Why)"), the F7D.5b rule; also stage 17 V3.8's all-dead stand-in before the unload. Returns the total billed. */
 	int32 ServerBillReturnedToSender(const FText& Why);
 
+	/** Server (stage 17 V4, the abandoned flight): what ServerBillReturnedToSender would bill now (0 once it has billed). */
+	int32 EstimateReturnedToSender() const;
+
 	/** Seconds left on the hand-off / hold / 90 s countdown (-1: none). */
 	float GetCountdownSecondsLeft() const;
 
@@ -179,6 +182,13 @@ protected:
 	FDockStationTuning Tuning;
 
 private:
+
+	/** Server: the returned-to-sender lines, billed (bRecord) or only summed. Bags not delivered; passengers aboard
+	 *  unless the ship latched (they were delivered). */
+	int32 ReturnedToSenderLines(const FText& Why, bool bRecord) const;
+
+	/** Server (stage 17 V4): returned-to-sender billed this mission (once per mission: the refusal or the crew loss). */
+	bool bReturnedToSenderBilled = false;
 
 	UFUNCTION()
 	void HandleMissionStarted(EMissionRunType RunType);

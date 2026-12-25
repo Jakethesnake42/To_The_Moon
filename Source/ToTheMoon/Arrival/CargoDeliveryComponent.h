@@ -11,6 +11,8 @@
 class ADeliveryZone;
 class APlayerController;
 class UMissionDirectorComponent;
+class UCargoManifestComponent;
+class UCargoCrateType;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCargoDeliveryChangedSignature);
 
@@ -91,6 +93,14 @@ public:
 	/** The run's delivery fees (template, or the defaults). */
 	FDeliveryFees GetDeliveryFees() const;
 
+	/** Server, stage 17 V4: the undelivered fees a jump to Payout would bill now (the same tally and fee as the freeze:
+	 *  every crate still to deliver and off the pad, ForfeitFee x UndeliveredFeeMultiplier). 0 once the receipt is frozen
+	 *  or when the run has no Cargo Unload. For the abandoned-flight bill. */
+	int32 EstimateUndeliveredFees();
+
+	/** One undelivered crate's fee (ForfeitFee x UndeliveredFeeMultiplier, rounded). */
+	static int32 GetUndeliveredFee(const UCargoCrateType* CrateType, const FDeliveryFees& Fees);
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -128,6 +138,9 @@ private:
 
 	/** Server: one pass of the tally. Returns true if anything changed. */
 	bool UpdateTally();
+
+	/** Server: one entry's tally (still to deliver: aboard, not lost, forfeited or removed; on the pad: in a zone). */
+	void ReadEntryTally(const UCargoManifestComponent* Manifest, const FDeliveryReceiptEntry& Entry, bool& bOutToDeliver, bool& bOutOnPad);
 
 	void TickTally();
 

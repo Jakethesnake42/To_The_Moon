@@ -15,6 +15,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "Vitals/CrewVitalsComponent.h"
 
 namespace TTMShipNavLocal
 {
@@ -1818,7 +1819,7 @@ FString UShipNavComponent::BuildNavLine(const UObject* WorldContextObject, FLine
 	}
 
 	const APawn* Pilot = Nav->PilotPawn;
-	const FString PilotName = Pilot ? (Pilot->GetPlayerState() ? Pilot->GetPlayerState()->GetPlayerName() : Pilot->GetName()) : TEXT("none");
+	const FString PilotName = Pilot ? UCrewVitalsComponent::GetCrewNameFor(Pilot) : FString(TEXT("none"));
 	if (S.Mode == EShipNavMode::Taxi)
 	{
 		// Earth launch E1: the taxi line

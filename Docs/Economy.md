@@ -50,6 +50,8 @@ Jake was away and asked Claude to make the calls. Every number and rule in this 
 | `Data/Milestone5_Rewards.csv` | Milestone 5 reward loop tunables (`Docs/RewardLoop_Plan.md`): starting bank, debt floors, Easy Credit, the countersign window, vouchers, Gibby's Crew Allowance. Same columns as the milestone 3 file. |
 | `Data/Catalogue.csv` | Every catalogue item (ship upgrades, liveries, cabin decor, personal cosmetics): price, currency, unlock, what chaos it removes, status. Imported as `DT_Catalogue`. |
 | `Tools/EconomySim/reward_sim.py` | Careers of 20 runs drawn from the run sims (damage on): bank, Easy Credit, unlocks, the run each wish-list item is bought on, Gibby Bucks a mission, the pillbox's savings. Exit code 1 if a reward-loop rule (`W` numbers) fails. |
+| `Data/Milestone5_Vitals.csv` | Stage 17 V4 (`Docs/Vitals_Plan.md`): the death and body fees, the Lone Crew Policy, the canister, the TOTAL LOSS rules (recorded as rows: zeros and on/off flags where a rule has no number), the abandoned-flight bill. Same columns as the milestone 3 file. |
+| `Tools/EconomySim/vitals_sim.py` | Stage 17 V4 check: the ledger for a crew member in trouble (every revive, death, quit and Lone Crew outcome), the TOTAL LOSS bill against the finished runs of the cargo, passenger and mixed sims (damage on, every profile, 1-4 players) and against the worst finish for every subset of the manifest aboard, quitting, the Lone Crew Policy, the out-of-fuel tow and the re-timed EVA trip. Exit code 1 if a `V` rule fails. |
 
 **`Milestone3_Economy.csv` columns (keep stable; add columns at the end only):**
 
@@ -87,14 +89,14 @@ Money is in "credits" until Jake names the team money (see Open questions).
   - The tank reaches the dock at 25% on AUTO: 100% minus 40% for the launch minus 35% for the Cruise leg.
   - Off the leg (the Boarding-pass Check, In-flight Events, the docking approach), flying at AUTO speed or slower is free. Speed above AUTO costs the mission's planned leg rate, scaled by `OffLegOverspeedBurnScale` 0.24, capped at `OffLegMaxBurnPercentPerMinute` 20.
   - A whole 60 s Check at full throttle costs about 15% (14% measured headless), never more than 20%.
-  - Running dry in the docking approach brings the depot tug: "Towed in: out of fuel", **400** (`OutOfFuelTowFee`, matching the F6c tug fetch), category Consequences. To confirm (economy-designer): the amount, and whether the line belongs under Airlock and Recovery, where the other tug tows sit.
+  - Running dry in the docking approach brings the depot tug: "Towed in: out of fuel", **400** (`OutOfFuelTowFee`, matching the F6c tug fetch), category Consequences. **Confirmed [Claude, 25 Dec 2026]:** 400 stays (= the shore-leave tug fetch, above every late fee and the passenger tow with its report, `vitals_sim.py` V10; running dry also means pumping more at the depot), and the line moves to **Airlock and recovery** (shown as "Accidents and recovery" from V4), with the other tug lines. The hull-zero tow stays under Ship repairs.
 
 **Net profit = delivery pay + bonuses - fees.** It can go negative (NET LOSS in red).
 
 **Gibby's stamp** compares the net with the best the contract could pay: best possible net = full delivery pay -
 full-fill fuel bill = 3,100 - 600 = **2,500** (bonuses are not counted, so a perfect run scores above 1.0).
-EXEMPLARY at 0.85 or more with no crate lost, forfeited or undelivered; ADEQUATE at 0.25 or more; SEE ME below that
-or whenever the net is negative.
+EXEMPLARY at 0.85 or more with no crate lost, forfeited or undelivered (and, from stage 17 V4, no crew death of any kind);
+ADEQUATE at 0.25 or more; SEE ME below that or whenever the net is negative (a TOTAL LOSS is always SEE ME).
 
 **What each kind of run should feel like:**
 
@@ -3130,6 +3132,158 @@ gameplay-coder (E3):
 
 editor-operator: nothing for the economy.
 
+## Vitals and death: the money (stage 17 V4, 25 Dec 2026)
+
+Every call here is [Claude, 25 Dec 2026]. Spec: `Docs/Vitals_Plan.md` V4. Rows: `Data/Milestone5_Vitals.csv` (new
+file, the usual columns; a rule with no number is a row with a 0 or an on/off flag so the import sees every one) and one
+new row in `Data/Milestone4F_Damage.csv` (`OutOfFuelTowFee`). Check: `Tools/EconomySim/vitals_sim.py` (V rules).
+
+Jake's rules, all held: jettisoning people never profits; rescue bonuses only for Event ejections; a crew rescue pays
+less than a passenger rescue.
+
+### The fees for one crew member (category Airlock and recovery, shown as "Accidents and recovery")
+
+| Line | Amount | When |
+| --- | --- | --- |
+| "Crew replacement and paperwork: Zib" (`CrewDeathFee`) | **250** (plan 300) | Once per death record per mission. |
+| "Body not recovered: Zib" (`BodyNotRecoveredFee`) | **+150** | The body is neither aboard nor collected by the tug at Payout, or the player left mid-nap, or is the last leaver. |
+| Revive (any path) | **0** | Good air, carry, crank, crewmate tow, life ring, canister. A tug wake bills only the existing crew tow 100 and spacewalk report 150. |
+| "Gibby's Lone Crew Policy: Zib" (`LoneCrewPolicyFee`) | **500** | Solo, the first death; replaces the two lines above. Adrift adds the crew tow, never a bonus. |
+| Spare air canister | refill **0**, lost overboard **50** (confirmed) | Refilled at MissionStart; lost as a tool (Cargo losses). |
+| Crew rescue bonus | **50, unchanged** | Event cause only, once per person. Never for a body, never from the tug. |
+
+Why these:
+- **"About a bad late fee"** (the plan's target): a death is 250 to 400, between the biggest late fee (250) and twice
+  it (V3). For a clean pair (2,430 a cargo run) that is 10-16% of the net, plus no EXEMPLARY (Gibby's allowance drops
+  from 60 to 40 GB a player) and one pair of hands gone for the rest of the run. It stings; it never ruins a run.
+- **Split into a base and a surcharge** rather than "recovered halves it": the bill names what went wrong, and the order
+  hauled in (250) < tug-collected (250 + tow 100) < lost (400) makes fetching the body worth it (V2).
+- **Every revive is cheaper than the death it saves, in the same place** (V1): inside 0 against 250; adrift a living
+  pickup is at most 250 (report and tug), a death adrift at least 400.
+- **The rescue bonus stays 50** (< 125 for a passenger < the 150 report, so pushing someone out still loses, V4). With
+  vitals a crew rescue is already worth 250-400 in the death it prevents, so no bigger bonus is needed. One fix: as
+  built, `ServerRescued` would pay the 50 for a body reeled in after an Event ejection; a body earns nothing (it avoids
+  the 150 surcharge instead). The tug never pays a bonus. A canister revive is a revive, not a rescue: no bonus.
+- **The canister's 50** is the wrench's price: two lost (100) are well under the cheapest death (V4b), so throwing a
+  canister at a friend outside is always worth the try.
+
+### TOTAL LOSS (the all-dead end)
+
+One rule for the player: **a TOTAL LOSS pays nothing and bills everything.**
+- **Pays nothing:** no contract pay, every fare and walk-up fare refunded, **no hazard pay** (V3 kept it), **no bonuses**
+  (By the book, Quick turnaround, rescue bonuses, stowaway bounties: all gone; V3 kept those earned). Nobody is left to
+  collect them, and the crew who flew the field are the ones who then died.
+- **Bills:** every fee already on the ledger; fuel actually pumped; the death lines (each dead crew member, and the last
+  leaver's 400); every manifest crate and bag not delivered at its ForfeitFee x UndeliveredFeeMultiplier and every
+  passenger not delivered at LeftAtGateFee ("Returned to sender ... (crew lost)"), **wherever the ship is** (V3: in
+  flight only); in flight and not docked, **the 4,500 tow** "Recovery tug: tow and yard repairs" that replaces the
+  repair bill (as built in V3, kept). On the pad or docked: no tow, the repair bill as it stands.
+- **No emergency fuel top-up**, anywhere (the pad bug billed 1,750; in flight it would bill the burnt fuel too). The
+  tow "and yard repairs" brings her home fuelled.
+- Always SEE ME (as built); the allowance pays the SEE ME rate.
+
+Why the full 4,500 tow and not a smaller "crew lost" tow: it makes "dying on purpose never beats finishing" true by
+construction. 4,500 is above the largest repair bill (4,250), so a TOTAL LOSS always bills at least what wrecking the
+ship would, and loses all the pay on top (V6b). A 1,500 tow on top of the repairs as they stand was tried on paper (the V6 loop): it
+lets a TOTAL LOSS beat the worst finish the crew cannot avoid, by up to 2,650 for a pair with an empty hold and a
+healthy ship. The cost: a TOTAL LOSS
+is 6,600-10,550 below zero (table), more than the debt floor, so for most companies it lands on the floor.
+
+| Run (TOTAL LOSS in flight, the least it bills) | Solo | 2 players | 4 players | Mean finish, profile mix (2P) |
+| --- | --- | --- | --- | --- |
+| Cargo | -6,850 | -6,600 | -7,100 | +814 |
+| Passenger | -8,650 | -8,400 | -8,900 | +277 |
+| Mixed | -7,650 | -10,050 | -10,550 | +1,377 |
+
+(Solo bills the policy 500 and the second death 250. "The least it bills" leaves out everything already on the ledger,
+so a real one is worse.)
+
+**The safety net** is the bank's: the debt floor (-2,500, solo -2,000) holds any TOTAL LOSS from an empty bank, the
+shop closes below 0, and one clean run (0.6-1.0 of one) climbs back to 0. A rich company pays the whole bill: losing
+the whole crew should be the worst day the company has.
+
+### Quitting
+
+- **Leaving while blacked out** is a death with no body: 400, against 250 for dying there (adrift 550 against 500 for a
+  body the tug collects) (V7).
+- **The last one out** gets "the last one out didn't turn off the lights" and **400**, as a death with no body. Without
+  it the leaver would save a death fee by quitting.
+- **A host who quits after lift-off** (or crashes) never reached Payout, so as built the bank was untouched: the best
+  "strategy" in the game. New Must, the **abandoned flight**: from lift-off the host's save holds the bill a TOTAL LOSS
+  would make at that moment with no body recovered, refreshed at every phase change and cleared when Payout applies the
+  statement. Loading a save that still holds one applies it as the statement "Abandoned flight" (SEE ME). It is a
+  TOTAL LOSS plus 150 a crew member, so quitting never beats dying (V8). It bills a real crash too: see For Jake.
+- A player who leaves awake is never a death (connections drop); the run goes on without them.
+
+### Gibby's Lone Crew Policy: 500
+
+- Never cheaper than being careful (careful costs nothing) and dearer than any co-op death (400), because it gives the
+  hand back: a co-op death loses the player for the rest of the run (V9).
+- **Dying adrift on purpose does not pay:** the policy calls the tug at once, saving at most the 60 s beacon and the
+  10 s pickup. At the best solo pay (162 a minute, a clean solo cargo run) that is 189, plus at most one late fee
+  (250): 439, under 500 (V9b). A suited solo cannot die sooner anyway (4 min of air).
+- The second solo death is the all-dead end (V9c).
+
+### Dying on purpose against finishing (V5, V6)
+
+- **Against 72,000 finished runs** (2,000 a row: cargo, passenger and mixed; clean, sloppy and chaotic; 1-4 players;
+  damage on): every mean finish is at least 7,414 above the kindest TOTAL LOSS (V5). With perfect hindsight at most
+  0.1% of any profile's runs end below it (V5a), all of them chaotic crews towed with lost cargo, and a real TOTAL LOSS
+  would also carry the fees those runs had already run up.
+- **The worst finish the crew cannot avoid** (every crate aboard Damaged and Late, every passenger Furious, the hull
+  tow, the late arrival and unload late fees, no bonuses) against a TOTAL LOSS from the same state, for every subset
+  of the manifest aboard, every run type and crew size: the TOTAL LOSS is always worse, by 350 at the least (a pair with
+  an empty hold) (V6).
+- On the pad (no tow) a TOTAL LOSS is still 2,914 below every crew's average finish (V5b). It can hardly happen: no
+  drains run on the pad.
+- A TOTAL LOSS is always worse than a berth refusal of the same run (V6c).
+
+### The two leftovers
+
+- **The out-of-fuel tow: 400, confirmed**, moved to Airlock and recovery (V10).
+- **The spacewalk, re-timed** (`damage_sim.py`, `Docs/EVA_Plan.md` F6e economy hooks): from the built steps and the
+  Gibby Jets, out 31 s (locker 4, suit 5, to the D-ring 4, clip 1, seal 2, CYCLE 5, door 2, jet 8) and in 15 s (jet
+  8, CYCLE in 7), was 25 and 20. The jets save about 12 s of rail climbing; the built seal and door steps add about
+  the same, so one trip with a rivet is 66 s (was 65) and still fits in the 74 s after the field (D16a, V11). No EVA
+  rule moves; nothing gets easier, so no free EXEMPLARY. The suit's 4 min of air covers three trips; the jets' 40 s of
+  thrust covers four.
+
+### What has to change (V4)
+
+gameplay-coder:
+1. `FPayoutTuning`: new `CrewDeathFee` 250, `BodyNotRecoveredFee` 150, `LoneCrewPolicyFee` 500. `UPayoutComponent`
+   bills one "Crew replacement and paperwork: <Name>" per death record, plus "Body not recovered: <Name>" when the
+   record's body is not aboard or tug-collected at the build. A Lone Crew Policy record bills only "Gibby's Lone Crew
+   Policy: <Name>". Category `AirlockRecovery`; its display name becomes "Accidents and recovery" (enum unchanged). The
+   CREW row's per-death money comes from these lines.
+2. The last leaver's record bills as a death with no body (250 + 150); a left-mid-nap record already counts as a death
+   and bills the same.
+3. EXEMPLARY: blocked by any death record (Lone Crew Policy, left mid-nap and the last leaver included).
+4. On `bCrewLost` (`BuildSummary`):
+   - no hazard pay (`Summary.HazardPay` 0);
+   - no bonus lines (By the book, Quick turnaround, rescue bonuses, stowaway bounties);
+   - fares and walk-up fares refunded (as now).
+5. `URefuelComponent`: skip the "Emergency top-up on the way home" shortfall line when the director `IsCrewLost()`
+   (pad, flight or docked).
+6. `UDockingControlComponent::ServerBillReturnedToSender`: on `bCrewLost` run it wherever the ship is (pad and docked
+   too), for everything not delivered, once per mission (the berth-refusal guard stays). Reason text "(crew lost)".
+7. The tow: no change (`ServerTowForCrewLoss`, the 4,500 line replacing the repair bill, in flight and not docked).
+8. `UOutsideStateComponent::ServerRescued`: no `RescueBonusCrew` when the crew member is Dead (`UCrewVitalsComponent`);
+   blacked out still earns it.
+9. `ShipNavDocking.cpp`: "Towed in: out of fuel" category `Consequences` → `AirlockRecovery`.
+10. The abandoned flight (save shape change): `FCompanyData` (in `UTTMCompanySave`) gets a pending-flight record
+   (amount, contract name, crew names, run type), `SaveVersion` 1 → 2 (old saves load with none). The server writes it
+   at lift-off and at every phase change (`WriteSave`), clears it when Payout applies the statement, and on load
+   applies a leftover one as an "Abandoned flight" statement (SEE ME, through the usual debt floor). Amount: the
+   bill a TOTAL LOSS would make at that moment (fees so far, the tow if in flight, returned to sender, 400 a crew
+   member).
+11. Read the new rows from `Data/Milestone5_Vitals.csv`; no column changes anywhere.
+
+editor-operator: nothing to place. Test: a 2P all-dead end in flight (no By the book, no hazard pay, no emergency
+top-up, returned to sender, the 4,500 tow, death lines), one on the pad (debug `CrewLostNow`: no 1,750), a solo Lone
+Crew Policy (one 500 line), a body reeled in after a blowout (no bonus), and a host quit after lift-off then reload
+(the abandoned flight statement).
+
 ## Progression feel (direction for milestone 5)
 
 Not built. The three stages the money should feel like, for whoever designs the bank and upgrades:
@@ -3374,6 +3528,17 @@ Stage 13 shore leave on the 26 m ship (18 Dec 2026), also decided by Claude whil
 97. **The Earth launch makes every run about 1.9 minutes longer.** No timer changes. Pay a minute drops for all three
     run types alike (clean pair: cargo 208 → 179, mixed 220 → 200), so M2 holds. Sloppy solo mixed losses 29% → 31%
     (limit 33%).
+98. **Vitals and death (V4):** a death 250, body not recovered +150, every revive free, the Lone Crew Policy 500, the
+    canister 50 if lost. The crew rescue bonus stays 50; a body reeled in earns none.
+99. **A TOTAL LOSS pays nothing and bills everything:** no pay, no hazard pay, no bonuses (By the book included), no
+    emergency fuel; returned to sender wherever the ship is; the full 4,500 tow in flight. 6,600-10,550 below zero, so
+    most companies land on the debt floor. Softer option if playtests find it too harsh: a 1,500 crew-lost tow on top
+    of the repairs (dying could then beat the worst unavoidable finish by up to 2,650, with an empty hold).
+100. **Quitting is billed:** the last one out and a mid-nap leaver pay as a death with no body (400), and a host who quits
+    after lift-off gets the "Abandoned flight" statement on the next load. That bills a real crash or power cut too.
+    The alternative, a free crash, is also a free rage-quit. Jake to choose; the recommendation is to bill it.
+101. **The out-of-fuel tow stays 400**, now under Accidents and recovery. **The EVA trip is re-timed** for the jets and
+    the built airlock (out 31 s, in 15 s): one trip is still about 66 s, so nothing in the damage balance moves.
 
 Still open for Jake:
 - **Money name** on the bill (the code says "credits"; side gigs already call the personal money Gibby Bucks).
