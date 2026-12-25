@@ -735,6 +735,15 @@ read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, Ho
   tracing the mesh across the text's area (front: the flip cards at 14.5 cm; back: the panel at 12.5 cm; logged as
   `[Board] ... traced`), whatever depth the Blueprint gave; dark ink on the pale front, amber on the dark back
   (`bColourByFace`, `FrontTextColor`, `BackTextColor`).
+  R2 recheck 2: the pale front is laid out as a split-flap board on the mesh's three flip-card rows (constants from
+  build_first_playable.py: rows centred 2.9 / 2.5 / 2.1 m, cards 0.28 m tall, 2.65 m across): one line per row, centred
+  on it, the type 55 % of the card height and shrunk to fit the cards' width. Row 1 is the header ("DEPOT SHUTTLE 001
+  BOARDING", or "GATE 3  CLOSED" in the Hangar), rows 2 and 3 a passenger each ("BOARDING SOON" in the Hangar). With
+  more than two passengers the front pages two at a time every `BoardPageSeconds` 4 s on server time (every machine
+  shows the same page) and the header ends "1/2", "2/2", ... [Claude, 25 Dec 2026]. The dark back is unchanged: the
+  header and every passenger in one block. `ttm.HangarRosterTest` logs each front line's z range against its card row
+  and fails if one crosses a gap or overhangs the cards. The flip split line runs through the middle of each row (and
+  so of each line), as on a real split-flap board.
 - **The requisition slip** prints only the number beside the art's own "REQUISITION No." (the drawn stand-in keeps "No.").
 - **Client clicks:** `ttm.WishBookClientClicks` on a client in 2-player PIE, standing at a lectern in the Hangar: ORDER
   through Slate, waits up to 25 s for a crewmate's countersign, RETURN, CLOSE and the input back (WISHBOOKCLIENT lines).

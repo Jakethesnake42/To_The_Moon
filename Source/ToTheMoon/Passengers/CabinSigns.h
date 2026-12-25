@@ -25,6 +25,13 @@ public:
 
 	ADepartureBoard();
 
+	/** Tests: the front's lines against the flip-card rows, one line each ("row 2 \"P-01 ...\": z ... in card row ...:
+	 *  ok"); false if any line leaves its card row (crosses a gap) or overhangs the cards. */
+	bool DescribeFrontLayout(TArray<FString>& OutLines) const;
+
+	/** Tests: what the front's card row Row (0 = the top) shows now. */
+	FString GetFrontLineText(int32 Row) const;
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -53,6 +60,18 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Board")
 	TObjectPtr<UTextRenderComponent> RowsText;
+
+	/** R2 recheck 2 [Claude, 25 Dec 2026]: the pale front is a split-flap board with three flip-card rows (the mesh
+	 *  script's), one line per row: HeaderText in the top row, RowsText and this one a passenger each in the two below.
+	 *  More passengers than rows page every BoardPageSeconds (the header shows "1/2"). The back (BackHeaderText,
+	 *  BackRowsText) keeps the Blueprint's design: the header and every passenger in one block. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Board")
+	TObjectPtr<UTextRenderComponent> FrontRow3Text;
+
+	/** Seconds per page of passengers on the front when they outnumber its card rows (paged on server time: every
+	 *  machine shows the same page). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Board", meta = (ClampMin = "1.0"))
+	float BoardPageSeconds = 4.0f;
 
 	/** R2 art review [Claude, 25 Dec 2026]: the same text on the board's back face (crew come from the hold door and saw
 	 *  the mesh's black Ink back). Each mirrors its front text's side and height (turned 180 deg) with its size and font;
@@ -92,15 +111,22 @@ private:
 
 	void Refresh();
 
-	/** Places and styles the back texts from the front ones (OnConstruction and BeginPlay). */
+	/** Places and styles both faces (OnConstruction and BeginPlay): the front's lines on the card rows, the back from
+	 *  the Blueprint's design (its archetype's text components, never the moved front ones). */
 	void MirrorBackFaces(bool bLog = false);
+
+	/** The front's line for card row Row (0-2), or null. */
+	UTextRenderComponent* GetFrontLine(int32 Row) const;
+
+	/** A front line's type: the card row's height share, shrunk to fit the cards' span. */
+	void FitFrontLine(UTextRenderComponent* Line) const;
 
 	/** The outermost board surface in front of Text's area, as a distance along Normal (actor space) from the centre
 	 *  plane; < 0 without a hit. */
 	float FindFaceDistance(const FVector& TextAt, const FVector& Normal) const;
 
-	/** Both faces get the same lines. */
-	void SetBoardText(const FString& Header, const FString& Rows);
+	/** The front pages Rows onto its card rows under the header; the back shows them all. */
+	void SetBoardText(const FString& Header, const TArray<FString>& Rows);
 
 	FTimerHandle RefreshTimerHandle;
 	bool bSeenState = false;

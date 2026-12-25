@@ -7,6 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 
@@ -16,6 +17,17 @@ namespace TTMCabinSignsLocal
 	constexpr float CabinSignRefreshSeconds = 0.25f;
 	/** The departure board's face traces start this far out from the centre plane (the board is about 32 cm deep). */
 	constexpr float BoardFaceTraceReachCm = 60.0f;
+	/** The pale front's flip-card rows, taken from the mesh script (Art/FirstPlayable/build_first_playable.py,
+	 *  SM_Gate_DepartureBoard): rows centred 2.9, 2.5 and 2.1 m above the pivot, cards 0.28 m tall, 14 cards of 0.18 m
+	 *  every 0.19 m (2.65 m across), centred on the board. Mesh space in cm, turned into place through BoardMesh's
+	 *  transform; if the mesh changes, change these with it. */
+	constexpr int32 BoardCardRowCount = 3;
+	constexpr float BoardCardRowCentresCm[BoardCardRowCount] = { 290.0f, 250.0f, 210.0f };
+	constexpr float BoardCardHeightCm = 28.0f;
+	constexpr float BoardCardSpanCm = 265.0f;
+	/** A front line's type size as a share of the card height, and the margin it keeps inside the cards' span. */
+	constexpr float BoardLineSizeFraction = 0.55f;
+	constexpr float BoardLineSideMarginCm = 6.0f;
 
 	UTextRenderComponent* MakeSignText(AActor* Owner, USceneComponent* Parent, const TCHAR* Name, const FVector& Location, float Size)
 	{
@@ -48,6 +60,7 @@ ADepartureBoard::ADepartureBoard()
 	HeaderText->SetTextRenderColor(FColor(255, 122, 47));
 	RowsText = TTMCabinSignsLocal::MakeSignText(this, Root, TEXT("RowsText"), FVector(2.0f, 0.0f, 38.0f), 8.0f);
 	RowsText->SetTextRenderColor(FColor(244, 234, 213));
+	FrontRow3Text = TTMCabinSignsLocal::MakeSignText(this, Root, TEXT("FrontRow3Text"), FVector(2.0f, 0.0f, 20.0f), 8.0f);
 	BackHeaderText = TTMCabinSignsLocal::MakeSignText(this, Root, TEXT("BackHeaderText"), FVector(-2.0f, 0.0f, 60.0f), 14.0f);
 	BackRowsText = TTMCabinSignsLocal::MakeSignText(this, Root, TEXT("BackRowsText"), FVector(-2.0f, 0.0f, 38.0f), 8.0f);
 }
@@ -92,67 +105,204 @@ float ADepartureBoard::FindFaceDistance(const FVector& TextAt, const FVector& No
 
 void ADepartureBoard::MirrorBackFaces(bool bLog)
 {
-	const TPair<UTextRenderComponent*, UTextRenderComponent*> Pairs[] = { { HeaderText, BackHeaderText }, { RowsText, BackRowsText } };
-	for (const TPair<UTextRenderComponent*, UTextRenderComponent*>& Pair : Pairs)
+	using namespace TTMCabinSignsLocal;
+	// The Blueprint's design: its archetype's text components (the instance's own front ones are moved onto the rows)
+	const ADepartureBoard* Design = Cast<ADepartureBoard>(GetArchetype());
+	const UTextRenderComponent* DesignHeader = (Design && Design->HeaderText) ? Design->HeaderText.Get() : HeaderText.Get();
+	const UTextRenderComponent* DesignRows = (Design && Design->RowsText) ? Design->RowsText.Get() : RowsText.Get();
+	if (!DesignHeader || !DesignRows || !BoardMesh)
 	{
-		UTextRenderComponent* Front = Pair.Key;
+		return;
+	}
+	// A text component reads from its +X: the Blueprint's front text gives the front face's outward normal
+	const FRotator FrontRotation = DesignHeader->GetRelativeRotation();
+	const FVector Normal = FrontRotation.Vector().GetSafeNormal2D();
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, Normal).GetSafeNormal();
+	const FTransform MeshToActor = BoardMesh->GetRelativeTransform();
+	auto OnCentrePlane = [&Normal](const FVector& P) { return P - Normal * FVector::DotProduct(P, Normal); };
+
+	// ---- The back: the Blueprint's design mirrored (side and height kept, turned 180 deg), just off the back face ----
+	const TPair<const UTextRenderComponent*, UTextRenderComponent*> BackPairs[] = { { DesignHeader, BackHeaderText }, { DesignRows, BackRowsText } };
+	for (const TPair<const UTextRenderComponent*, UTextRenderComponent*>& Pair : BackPairs)
+	{
+		const UTextRenderComponent* From = Pair.Key;
 		UTextRenderComponent* Back = Pair.Value;
-		if (!Front || !Back)
+		if (!Back)
 		{
 			continue;
 		}
 		Back->SetVisibility(bTextOnBothFaces);
-		// R2 recheck: each face's text just off that face (the Blueprint had both 8.5 cm out, past the frame). A text
-		// component reads from its +X, so that is the face's outward normal; the Blueprint's front placement keeps
-		// the side and height, the depth comes from the mesh.
-		const FVector Normal = Front->GetRelativeRotation().Vector().GetSafeNormal2D();
-		const FVector At = Front->GetRelativeLocation();
-		const FVector Base = At - Normal * FVector::DotProduct(At, Normal);
-		const FVector Side = FVector::CrossProduct(FVector::UpVector, Normal).GetSafeNormal();
-		const float FrontFace = FindFaceDistance(At, Normal);
-		const float BackFace = FindFaceDistance(Base - 2.0f * Side * FVector::DotProduct(Base, Side), -Normal);
-		const FVector FrontAt = Base + Normal * ((FrontFace > 0.0f ? FrontFace : FallbackFaceDistanceCm) + TextStandOffCm);
+		const FVector Base = OnCentrePlane(From->GetRelativeLocation());
 		const FVector BackBase = Base - 2.0f * Side * FVector::DotProduct(Base, Side);
-		const FVector BackAt = BackBase - Normal * ((BackFace > 0.0f ? BackFace : FallbackFaceDistanceCm) + TextStandOffCm);
-		Front->SetRelativeLocation(FrontAt);
+		const float BackFace = FindFaceDistance(BackBase, -Normal);
+		Back->SetRelativeLocationAndRotation(BackBase - Normal * ((BackFace > 0.0f ? BackFace : FallbackFaceDistanceCm) + TextStandOffCm),
+			FrontRotation + FRotator(0.0f, 180.0f, 0.0f));
+		Back->SetRelativeScale3D(From->GetRelativeScale3D());
+		Back->SetWorldSize(From->WorldSize);
+		Back->SetXScale(From->XScale);
+		Back->SetYScale(From->YScale);
+		Back->SetTextRenderColor(bColourByFace ? BackTextColor : From->TextRenderColor);
+		Back->SetHorizontalAlignment(From->HorizontalAlignment);
+		Back->SetVerticalAlignment(From->VerticalAlignment);
+		if (From->Font)
+		{
+			Back->SetFont(From->Font);
+		}
+		if (From->TextMaterial)
+		{
+			Back->SetTextMaterial(From->TextMaterial);
+		}
 		if (bLog)
 		{
-			UE_LOG(LogPassengers, Log, TEXT("[Board] %s %s: front face %.1f cm (%s), back face %.1f cm (%s); the text %.1f cm off each."),
-				*GetName(), *Front->GetName(), FrontFace > 0.0f ? FrontFace : FallbackFaceDistanceCm, FrontFace > 0.0f ? TEXT("traced") : TEXT("fallback"),
+			UE_LOG(LogPassengers, Log, TEXT("[Board] %s %s: back face %.1f cm (%s); the text %.1f cm off it."), *GetName(), *Back->GetName(),
 				BackFace > 0.0f ? BackFace : FallbackFaceDistanceCm, BackFace > 0.0f ? TEXT("traced") : TEXT("fallback"), TextStandOffCm);
 		}
-		if (bColourByFace)
+	}
+
+	// ---- The front: one line centred on each flip-card row, just off the cards ----
+	const FVector TopRowTop = OnCentrePlane(MeshToActor.TransformPosition(FVector(0.0f, 0.0f, BoardCardRowCentresCm[0] + BoardCardHeightCm * 0.5f - 2.0f)));
+	const float FrontFace = FindFaceDistance(TopRowTop, Normal);
+	const float FrontDepth = (FrontFace > 0.0f ? FrontFace : FallbackFaceDistanceCm) + TextStandOffCm;
+	for (int32 Row = 0; Row < BoardCardRowCount; ++Row)
+	{
+		UTextRenderComponent* Line = GetFrontLine(Row);
+		if (!Line)
 		{
-			Front->SetTextRenderColor(FrontTextColor);
+			continue;
 		}
-		Back->SetRelativeLocationAndRotation(BackAt, Front->GetRelativeRotation() + FRotator(0.0f, 180.0f, 0.0f));
-		Back->SetRelativeScale3D(Front->GetRelativeScale3D());
-		Back->SetWorldSize(Front->WorldSize);
-		Back->SetXScale(Front->XScale);
-		Back->SetYScale(Front->YScale);
-		Back->SetTextRenderColor(bColourByFace ? BackTextColor : Front->TextRenderColor);
-		Back->SetHorizontalAlignment(Front->HorizontalAlignment);
-		Back->SetVerticalAlignment(Front->VerticalAlignment);
-		if (Front->Font)
+		const FVector RowCentre = OnCentrePlane(MeshToActor.TransformPosition(FVector(0.0f, 0.0f, BoardCardRowCentresCm[Row])));
+		Line->SetRelativeLocationAndRotation(RowCentre + Normal * FrontDepth, FrontRotation);
+		Line->SetRelativeScale3D(FVector::OneVector);
+		Line->SetXScale(1.0f);
+		Line->SetYScale(1.0f);
+		Line->SetHorizontalAlignment(EHTA_Center);
+		Line->SetVerticalAlignment(EVRTA_TextCenter);
+		Line->SetTextRenderColor(bColourByFace ? FrontTextColor : DesignHeader->TextRenderColor);
+		if (DesignHeader->Font)
 		{
-			Back->SetFont(Front->Font);
+			Line->SetFont(DesignHeader->Font);
 		}
-		if (Front->TextMaterial)
+		if (DesignHeader->TextMaterial)
 		{
-			Back->SetTextMaterial(Front->TextMaterial);
+			Line->SetTextMaterial(DesignHeader->TextMaterial);
 		}
-		Back->SetText(Front->Text);
+		FitFrontLine(Line);
+	}
+	if (bLog)
+	{
+		UE_LOG(LogPassengers, Log, TEXT("[Board] %s front: %d card rows, face %.1f cm (%s), the lines %.1f cm off it."), *GetName(), BoardCardRowCount,
+			FrontFace > 0.0f ? FrontFace : FallbackFaceDistanceCm, FrontFace > 0.0f ? TEXT("traced") : TEXT("fallback"), TextStandOffCm);
 	}
 }
 
-void ADepartureBoard::SetBoardText(const FString& Header, const FString& Rows)
+UTextRenderComponent* ADepartureBoard::GetFrontLine(int32 Row) const
 {
-	HeaderText->SetText(FText::FromString(Header));
-	RowsText->SetText(FText::FromString(Rows));
+	switch (Row)
+	{
+	case 0: return HeaderText;
+	case 1: return RowsText;
+	case 2: return FrontRow3Text;
+	default: return nullptr;
+	}
+}
+
+void ADepartureBoard::FitFrontLine(UTextRenderComponent* Line) const
+{
+	using namespace TTMCabinSignsLocal;
+	if (!Line || !BoardMesh)
+	{
+		return;
+	}
+	const FVector MeshScale = BoardMesh->GetRelativeScale3D();
+	const float Size = BoardCardHeightCm * FMath::Abs(MeshScale.Z) * BoardLineSizeFraction;
+	const float Room = (BoardCardSpanCm - 2.0f * BoardLineSideMarginCm) * FMath::Abs(MeshScale.X);
+	Line->SetWorldSize(Size);
+	// The text box is measured in the text's own space: Y across, Z up
+	const float Wide = Line->GetTextLocalSize().Y;
+	if (Wide > Room && Wide > 0.0f)
+	{
+		Line->SetWorldSize(Size * Room / Wide);
+	}
+}
+
+FString ADepartureBoard::GetFrontLineText(int32 Row) const
+{
+	const UTextRenderComponent* Line = GetFrontLine(Row);
+	return Line ? Line->Text.ToString() : FString();
+}
+
+bool ADepartureBoard::DescribeFrontLayout(TArray<FString>& OutLines) const
+{
+	using namespace TTMCabinSignsLocal;
+	if (!BoardMesh)
+	{
+		OutLines.Add(TEXT("no board mesh"));
+		return false;
+	}
+	bool bAllIn = true;
+	const FTransform MeshToWorld = BoardMesh->GetComponentTransform();
+	const float HalfSpan = BoardCardSpanCm * 0.5f * FMath::Abs(MeshToWorld.GetScale3D().X);
+	for (int32 Row = 0; Row < BoardCardRowCount; ++Row)
+	{
+		const UTextRenderComponent* Line = GetFrontLine(Row);
+		const FString Text = Line ? Line->Text.ToString() : FString();
+		if (Text.IsEmpty())
+		{
+			OutLines.Add(FString::Printf(TEXT("row %d: empty"), Row + 1));
+			continue;
+		}
+		const float CardBottom = MeshToWorld.TransformPosition(FVector(0.0f, 0.0f, BoardCardRowCentresCm[Row] - BoardCardHeightCm * 0.5f)).Z;
+		const float CardTop = MeshToWorld.TransformPosition(FVector(0.0f, 0.0f, BoardCardRowCentresCm[Row] + BoardCardHeightCm * 0.5f)).Z;
+		// The line's box in its own space (Y across, Z up), placed at its world height (the text stands upright).
+		// CalcBounds always boxes the text as top-aligned; the render lifts a centred line by half its height
+		// (ComputeVerticalAlignmentOffset in TextRenderComponent.cpp), so the same lift is applied here.
+		const FBox Box = Line->CalcBounds(FTransform::Identity).GetBox();
+		const float Height = Box.Max.Z - Box.Min.Z;
+		const float Lift = Line->VerticalAlignment == EVRTA_TextCenter ? Height * 0.5f : (Line->VerticalAlignment == EVRTA_TextBottom ? Height : 0.0f);
+		const float Z = Line->GetComponentLocation().Z + Lift;
+		const float LineBottom = Z + Box.Min.Z;
+		const float LineTop = Z + Box.Max.Z;
+		const float HalfWide = FMath::Max(FMath::Abs(Box.Min.Y), FMath::Abs(Box.Max.Y));
+		const bool bIn = LineBottom >= CardBottom && LineTop <= CardTop && HalfWide <= HalfSpan;
+		bAllIn &= bIn;
+		OutLines.Add(FString::Printf(TEXT("row %d \"%s\": z %.1f-%.1f in card row %.1f-%.1f, %.0f cm wide of %.0f: %s"), Row + 1, *Text,
+			LineBottom, LineTop, CardBottom, CardTop, HalfWide * 2.0f, HalfSpan * 2.0f, bIn ? TEXT("on its row") : TEXT("CROSSES a gap or the edge")));
+	}
+	return bAllIn;
+}
+
+void ADepartureBoard::SetBoardText(const FString& Header, const TArray<FString>& Rows)
+{
+	using namespace TTMCabinSignsLocal;
+	// The front: the header in the top card row, a passenger in each row below; more passengers page (server time)
+	constexpr int32 PerPage = BoardCardRowCount - 1;
+	const int32 Pages = FMath::Max(1, FMath::DivideAndRoundUp(Rows.Num(), PerPage));
+	int32 Page = 0;
+	if (Pages > 1)
+	{
+		const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+		const double Now = GameState ? GameState->GetServerWorldTimeSeconds() : (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0);
+		Page = static_cast<int32>(FMath::FloorToDouble(Now / FMath::Max(1.0f, BoardPageSeconds))) % Pages;
+	}
+	auto SetFront = [this](int32 Row, const FString& Text)
+	{
+		if (UTextRenderComponent* Line = GetFrontLine(Row); Line && !Line->Text.ToString().Equals(Text, ESearchCase::CaseSensitive))
+		{
+			Line->SetText(FText::FromString(Text));
+			FitFrontLine(Line);
+		}
+	};
+	SetFront(0, Pages > 1 ? FString::Printf(TEXT("%s  %d/%d"), *Header, Page + 1, Pages) : Header);
+	for (int32 Slot = 0; Slot < PerPage; ++Slot)
+	{
+		const int32 Index = Page * PerPage + Slot;
+		SetFront(Slot + 1, Rows.IsValidIndex(Index) ? Rows[Index] : FString());
+	}
+	// The back: everything, in the Blueprint's block
 	if (bTextOnBothFaces)
 	{
 		BackHeaderText->SetText(FText::FromString(Header));
-		BackRowsText->SetText(FText::FromString(Rows));
+		BackRowsText->SetText(FText::FromString(FString::Join(Rows, TEXT("<br>"))));
 	}
 }
 
@@ -182,7 +332,7 @@ void ADepartureBoard::Refresh()
 	// R2: the Hangar holds: the gate stays closed until the host opens it (no chimes; boarding starts at the gate)
 	if (const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this); Director && Director->IsInHangar())
 	{
-		SetBoardText(TEXT("GATE 3  CLOSED"), TEXT("BOARDING SOON"));
+		SetBoardText(TEXT("GATE 3  CLOSED"), { TEXT("BOARDING SOON") });
 		return;
 	}
 
@@ -217,7 +367,7 @@ void ADepartureBoard::Refresh()
 		Rows.Add(FString::Printf(TEXT("%s  %-12s  %s  %s"), *Entry.PassengerId.ToString(), *Entry.ShortName.ToUpper(), *Entry.AssignedSeat.ToString(), Word));
 	}
 
-	SetBoardText(Header, FString::Join(Rows, TEXT("<br>")));
+	SetBoardText(Header, Rows);
 
 	// Chimes on changes only (a late joiner's first look is silent)
 	const bool bBoardingStarted = bAnyReleased && State.bOpen;

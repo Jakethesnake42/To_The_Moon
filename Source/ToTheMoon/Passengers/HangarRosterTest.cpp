@@ -6,9 +6,12 @@
 //  - Passenger and Mixed runs into the Hangar: no roster, no stowaway roll and no stowaway until the gate opens; then
 //    the roster once and the roll once (the template's stowaway count decides whether there is a roll at all);
 //  - Passenger and Mixed runs without the Hangar: the roster and the roll once each, at the start, as before R2;
-//  - a second later nothing has spawned or rolled twice.
+//  - a second later nothing has spawned or rolled twice;
+//  - the departure board's pale front (R2 recheck 2): every line sits inside its flip-card row (no line crosses a gap
+//    or overhangs the cards), the Hangar shows GATE 3 CLOSED / BOARDING SOON, and 4 passengers page two at a time.
 // ttm.Stowaway.ForceRoll 1 for the run (put back at the end), so a rolled stowaway is always aboard.
 
+#include "Passengers/CabinSigns.h"
 #include "Passengers/PassengerManifestComponent.h"
 #include "Passengers/PassengerTypes.h"
 #include "Passengers/TicketCheckComponent.h"
@@ -17,6 +20,7 @@
 #include "ToTheMoonGameMode.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
 
@@ -143,6 +147,38 @@ namespace TTMHangarRosterTestLocal
 			return true;
 		}
 
+		/** The board's front lines against its card rows (every board in the level). */
+		void CheckBoards(UWorld* W, const FString& When, bool bHangar)
+		{
+			int32 Boards = 0;
+			for (TActorIterator<ADepartureBoard> It(W); It; ++It)
+			{
+				++Boards;
+				TArray<FString> Lines;
+				const bool bIn = It->DescribeFrontLayout(Lines);
+				for (const FString& Line : Lines)
+				{
+					Note(FString::Printf(TEXT("%s board %s: %s"), *When, *It->GetName(), *Line));
+				}
+				Check(bIn, FString::Printf(TEXT("%s: every line of %s's front sits on its own flip-card row"), *When, *It->GetName()));
+				if (bHangar)
+				{
+					Check(It->GetFrontLineText(0) == TEXT("GATE 3  CLOSED") && It->GetFrontLineText(1) == TEXT("BOARDING SOON") && It->GetFrontLineText(2).IsEmpty(),
+						FString::Printf(TEXT("%s: the front reads GATE 3 CLOSED / BOARDING SOON (\"%s\" / \"%s\")"), *When, *It->GetFrontLineText(0), *It->GetFrontLineText(1)));
+				}
+				else
+				{
+					const bool bPaged = It->GetFrontLineText(0).EndsWith(TEXT("/2"));
+					Check(bPaged && !It->GetFrontLineText(1).IsEmpty() && !It->GetFrontLineText(2).IsEmpty(),
+						FString::Printf(TEXT("%s: 4 passengers page two to a row pair (header \"%s\")"), *When, *It->GetFrontLineText(0)));
+				}
+			}
+			if (Boards == 0)
+			{
+				Note(FString::Printf(TEXT("%s: no departure board in this level"), *When));
+			}
+		}
+
 		/** Rolls the run should have: 1 when the template (or, without one, a Passenger run) carries a stowaway. */
 		static int32 ExpectedRolls(const UPassengerManifestComponent* Manifest, EMissionRunType RunType)
 		{
@@ -171,6 +207,7 @@ namespace TTMHangarRosterTestLocal
 			}
 			if (Case.bHangar && Sub == 1)
 			{
+				CheckBoards(Director->GetWorld(), Name + TEXT(", the gate shut"), true);
 				Check(Director->IsInHangar() && Starts == 0 && Entries == 0 && Rolls == 0 && Stowaways == 0,
 					FString::Printf(TEXT("%s, the gate shut: no roster yet (starts %d, %d passenger(s)), no roll (%d), no stowaway (%d)"),
 					*Name, Starts, Entries, Rolls, Stowaways));
@@ -189,6 +226,14 @@ namespace TTMHangarRosterTestLocal
 				}
 				Check(Stowaways <= Expected, FString::Printf(TEXT("%s: %d stowaway(s), at most %d"), *Name, Stowaways, Expected));
 				StowawaysAfterRoll = Stowaways;
+				if (Entries == 4)
+				{
+					CheckBoards(Director->GetWorld(), Name + TEXT(", boarding"), false);
+				}
+				else
+				{
+					Note(FString::Printf(TEXT("%s: %d passenger(s), not 4: the board's paging is not checked"), *Name, Entries));
+				}
 				++Sub;
 				return;
 			}
