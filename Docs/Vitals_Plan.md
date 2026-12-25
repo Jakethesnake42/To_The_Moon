@@ -1,6 +1,6 @@
 # Vitals, Death and Spectating Plan (milestone 5, stage 17)
 
-**Status (25 Dec 2026): spec, split into build stages V1-V5. V1 merged (PR 63) and V2 merged (PR 64), both need playtest. V3 spec ready to build.** Owner:
+**Status (25 Dec 2026): spec, split into build stages V1-V5. V1 merged (PR 63) and V2 merged (PR 64), both need playtest. V3 built on `claude/vitals-v3`, reviewed by reading, not yet built or tested; one blocker open (see `Docs/Mechanics.md`).** Owner:
 game-designer. Build spec for stage 17 of `Docs/MissionFlow_Plan.md`. It comes first in the side gig block because the
 Saboteur and the Foil (stage 20), the bomb and the alien (stages 19-20) and the rough-housing tether unhook (stage 18)
 all need people who can die. Numbers marked PLACEHOLDER are starting points for economy-designer and playtest. Design
@@ -1110,6 +1110,38 @@ Inside the V2 `OnMissionStarting` handler (before the airlock's set-downs), for 
 - Headless: `ttm.VitalsTest` V3 cases. The solo first death triggers the Lone Crew Policy. The second death in Cruise
   gives spectating, CREW LOST, TOWED and Payout. The results line is checked, then MissionStart, with the body back in
   first person, the ship at the home dock and the nav Parked.
+
+### V3 playtest checklist (reviewer-qa, 25 Dec 2026)
+
+Solo:
+- [ ] Die once mid-flight: 2 s deceased view, then back in the crew quarters at 25 / 25 / 50, woozy, unsuited, first person, normal controls.
+- [ ] Die a second time: CREW LOST card, TOTAL LOSS and TOWED, `0 of 1 reported for duty`, two death lines. The same lines stay if the results rebuild.
+- [ ] Die adrift after a blowout (first death): where you come back, any tow fee, any rescue bonus on the results.
+- [ ] Die on the pad and while docked: no tow, the right card line.
+- [ ] Start the next mission after TOTAL LOSS in mid-flight: ship home, nav parked, no spectator keys or banner left.
+
+2 players (try each with the host dead and with the client dead):
+- [ ] Spectate: LMB / RMB through crew, the five cameras and your body; Space; E marker seen by both; the ping rate limit.
+- [ ] No vitals row, wrist strip or use prompts while spectating; Use does nothing.
+- [ ] Watched player crouches, sits, carries, goes outside, and leaves the game.
+- [ ] Both die: card and results on both screens, CONTINUE from a dead host, both respawn at `MissionStart`.
+- [ ] Dead player quits and rejoins: spectator, no pawn (test in a packaged build as well as PIE, ids can differ).
+- [ ] Blacked-out player quits: "left mid-nap" line, rejoins as a spectator.
+- [ ] A third player joins while someone is dead, during the 3 s wait, and during Payout.
+
+With lag (100 and 200 ms):
+- [ ] EYES view of a walking, jumping and turning crewmate is smooth; SHOULDER does not clip badly.
+- [ ] Far apart (one adrift, spectator watching them): the watched player and nearby props keep updating.
+- [ ] Re-possess at `MissionStart`: no rubber-banding, no stuck crouch or limp.
+
+Try to break it:
+- [ ] The living player quits within 2 s of the other's death (known blocker: the dead player is stuck).
+- [ ] The living player quits at 5 s after the death, then rejoins.
+- [ ] Both die in the same instant (hull vented, both unsuited).
+- [ ] Everyone dies during a BERTH CLOSED countdown: count the returned-to-sender lines.
+- [ ] Die while seated in the pilot seat, at the docking station, holding a crate, leading a passenger, carrying a crewmate.
+- [ ] Die with the tug already on the way.
+- [ ] `CrewLostNow` in each phase from Boarding to Refuel.
 
 ## V4: money and the results
 
