@@ -135,20 +135,26 @@ def ensure_vitals_audio_assets():
                                                                      unreal.SoundMixFactory())
     ref_w = unreal.load_asset(DST + '/SFX_BoltClunk')
     sc = ref_w.get_editor_property('sound_class_object') if ref_w else None
+    if sc is None:
+        # The project waves carry no class, so they play through the engine default class (Master): muffle that.
+        sc = unreal.load_asset('/Engine/EngineSounds/Master')
     if mix and sc:
         adj = unreal.SoundClassAdjuster()
         adj.set_editor_property('sound_class_object', sc)
         adj.set_editor_property('volume_adjuster', 0.4)          # -8 dB
         adj.set_editor_property('pitch_adjuster', 1.0)
-        adj.set_editor_property('lowpass_filter_frequency', 800.0)
+        adj.set_editor_property('low_pass_filter_frequency', 800.0)
         adj.set_editor_property('apply_to_children', True)
         mix.set_editor_property('sound_class_effects', [adj])
-        mix.set_editor_property('fade_in_time', 0.3)
-        mix.set_editor_property('fade_out_time', 0.4)
+        for prop, val in (('fade_in_time', 0.3), ('fade_out_time', 0.4)):
+            try:
+                mix.set_editor_property(prop, val)
+            except Exception as e:      # not exposed to Python in every engine version
+                log('WARN SMX_Blackout: %s not set (%s)' % (prop, e))
         log('SMX_Blackout: class %s, volume 0.40, low-pass 800 Hz, saved %s' % (
             sc.get_name(), eal.save_loaded_asset(mix, only_if_is_dirty=False)))
     elif not sc:
-        log('ERROR SMX_Blackout: no sound class on SFX_BoltClunk to adjust')
+        log('ERROR SMX_Blackout: no sound class on SFX_BoltClunk and no /Engine/EngineSounds/Master')
 
 
 if any(SETTINGS[n][0] == 'H' for n in names):

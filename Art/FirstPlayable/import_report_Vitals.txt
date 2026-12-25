@@ -1,0 +1,7 @@
+SM_AirCanister: size 54 x 13 x 13 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Grip @(21.5, -0.0, 0.0) rot(P 0, Y 0, R -0) scale 1->1', 'Nozzle @(31.3, 0.0, -1.3) rot(P -20, Y 0, R -0) scale 1->1', 'Tag @(19.5, 0.0, -3.4) rot(P 0, Y 0, R -0) scale 1->1']
+SM_AirCanister_EmptyTag: size 7 x 0 x 7 cm, slots 1 (MI_Palette), collision prims 0
+SM_Body_Halo: size 31 x 31 x 2 cm, slots 1 (MI_Palette_Sign), collision prims 0
+SM_FX_DizzyStar: size 2 x 7 x 7 cm, slots 1 (MI_Palette), collision prims 0
+SM_Float_Hood_Crew: size 33 x 40 x 58 cm, slots 2 (MI_Palette), collision prims 0
+SM_SpareAirRack: size 20 x 70 x 72 cm, slots 1 (MI_Palette), collision prims 1, sockets ['Bay_0 @(12.8, 22.0, -11.5) rot(P 90, Y -180, R 0) scale 1->1', 'Bay_1 @(12.8, 0.0, -11.5) rot(P 90, Y -180, R 0) scale 1->1', 'Home_CanisterL @(12.8, 22.0, -11.5) rot(P 90, Y -180, R 0) scale 1->1', 'Home_CanisterR @(12.8, 0.0, -11.5) rot(P 90, Y -180, R 0) scale 1->1']
+sounds via import_sfx.py: SFX_BreathLoop, SFX_ColdChatter, SFX_HeartbeatLubDub, SFX_BlackoutDown, SFX_WakeUp, SFX_CanisterHissLoop, SFX_CanisterPop, SFX_DeathSting, SFX_HaloChime, SFX_HeckleBoop, SFX_CrewLostSting
