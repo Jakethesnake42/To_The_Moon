@@ -874,7 +874,7 @@ that stage. This agrees with the coordinator's leaning. Why:
 | When | The ship hasn't lifted off this run (off-block, the same moment the tie-downs switch to their in-flight range) | Placing cargo on the ground is the job it eases. In flight, strapping stays a hands-on fight |
 | What | A cargo crate (`ACargoCrate`). **Not bags** (`bIsLuggage`: they go in the rack), not the hold cart, not cups or props | The upgrade is for freight |
 | Carried | The crate's last move came from a player's hands: released with **Drop** (not Throw) by its last holder, a co-lift included | "Placing cargo stays a job for people" |
-| Set down, not dropped | It lands from the release at under **200 cm/s** closing speed (about a 20 cm fall; a gentle set-down when looking at the floor is far under it). Faster is a dropped crate | A crate dropped from chest height bounces, and shouldn't latch |
+| Set down, not dropped | It lands from the release at under **350 cm/s** closing speed (about a 60 cm fall). It was 200; measured 25 Dec 2026: even held as low as the arms go, a crate leaves the hands about 32 cm up and lands at 226-283 cm/s, while a waist-height drop lands at about 420. Faster is a dropped crate | A crate dropped from chest height bounces, and shouldn't latch |
 | Not shoved or bumped since | Any walk shove (the mass-aware push), throw, kick, launch or docking push, or knock by another crate or a passenger clears the "set down" mark. Only a new carry and set-down gives it back | Shoving crates into place is the clumsy way, and it stays manual |
 | Free spot | It passes the same candidate test as a manual strap (`FindStrapCandidate`: within the strap range of a tie-down point that holds no crate) | One crate per point, as built |
 | On the floor, not stacked | **A crate resting on another crate, a bag or the cart never self-latches** (`ACargoCrate::IsRestingOnCargo()`, checked once when the rest timer completes). It gets the normal hand prompt; strapping it by hand stays as built | **[physics-netcode, 25 Dec 2026: the open stacked-crate question, decided]** A floor D-ring's band would run up over the crate below to the top one, and the strap locks only the top crate: pull the bottom one out and the strapped crate hangs in the air. A stacked crate is also the careless way to load. Physically, only a crate standing on the deck the ring is bolted to latches |
@@ -896,7 +896,7 @@ that stage. This agrees with the coordinator's leaning. Why:
   unstrapping (0.5 s), carrying it and setting it down again.
 - **Code:**
   - **physics-netcode** (cargo and grab are theirs): a server-only "set down by hand" mark on `ACargoCrate`. It is set
-    on a Drop by the last holder, kept only if the first landing is under 200 cm/s, and cleared by a shove, throw,
+    on a Drop by the last holder, kept only if the first landing is under 350 cm/s, and cleared by a shove, throw,
     impulse, knock or reset. It is exposed as `bool ACargoCrate::WasSetDownByHand() const`, and nothing new replicates.
   - **gameplay-coder:** the latch in `ATieDownPoint` (server, from `Tick` while owned and before lift-off: the rest
     timer per candidate, then `StrapCrate`); `GetUseHoldSeconds()` × 0.5 when owned; the Should cues.
@@ -1308,7 +1308,7 @@ The catalogue must grow faster than a clean crew's bank, or money stops meaning 
     unbraced surge ("lighter" dropped); Padded Seats make every mood loss x0.8 while seated, except being thrown out.
     **Changed by 14 and 15.**
 14. After economy-designer's check, the Quick-Ratchet also self-latches before lift-off: a cargo crate carried and set
-    down gently (under 200 cm/s) on a free tie-down spot straps itself after 0.75 s at rest, with nobody holding it.
+    down gently (under 350 cm/s) on a free tie-down spot straps itself after 0.75 s at rest, with nobody holding it.
     Shoved, thrown, dropped, bumped crates and bags don't latch. In flight, strapping is by hand at 0.75 s. Agreed with
     the coordinator; a "tap the lever" version is kept in reserve if playtests find it too automatic.
 15. Padded Seats are x0.6 on seated mood losses (was x0.8); the tufted seat ships; the port's ring lamp is its own mesh

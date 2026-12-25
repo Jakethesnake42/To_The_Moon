@@ -3423,7 +3423,7 @@ needed on any price.
 
 The rule as built (`Docs/RewardLoop_Plan.md` 60efcfb, R3 build spec, Quick-Ratchet): before off-block, only a cargo
 crate that a player carried and **set down** on a free tie-down spot latches. That means released with Drop (not
-Throw), landing under 200 cm/s, not shoved, thrown or knocked since, then 0.75 s at rest with nobody holding it. Every
+Throw), landing under 350 cm/s, not shoved, thrown or knocked since, then 0.75 s at rest with nobody holding it. Every
 other crate is strapped by hand at the halved hold (0.75 s); unstrap is 0.5 s.
 
 **How the sim splits the crates** (`run_sim.SELF_LATCH`; GUESSES, no playtest has measured them):
@@ -3477,12 +3477,12 @@ The Data rows below go in on the R3 branch, after R2 is merged; this commit chan
 - `Data/Catalogue.csv`: the three upgrade rows take `InShop` 1 and new copy (the rows are in the R3 report and in
   `Data/` once applied). No column change.
 - `Data/Milestone5_Rewards.csv`: six new `Upgrade` rows: `Upgrade.QuickRatchetSelfLatch` 1,
-  `Upgrade.QuickRatchetHoldMultiplier` 0.5, `Upgrade.QuickRatchetSetDownMaxSpeedCmS` 200 (the landing limit for a
+  `Upgrade.QuickRatchetHoldMultiplier` 0.5, `Upgrade.QuickRatchetSetDownMaxSpeedCmS` 350 (the landing limit for a
   set-down), `Upgrade.LongHoseLengthCm` 1800, `Upgrade.LongHoseClampEvery` 2, `Upgrade.PaddedSeatMoodLossMultiplier`
   0.6. No column change.
 - gameplay-coder: the self-latch, hand straps and seats as in the R3 build spec (60efcfb). The seat table there is
   already at x0.6.
-- physics-netcode: the "set down by hand" mark (`ACargoCrate::WasSetDownByHand`) reads the 200 cm/s landing limit from
+- physics-netcode: the "set down by hand" mark (`ACargoCrate::WasSetDownByHand`) uses the 350 cm/s landing limit (200 until it was measured on 25 Dec 2026), as in
   `Upgrade.QuickRatchetSetDownMaxSpeedCmS`.
 - For the first R3 playtest: count, per run, the crates that latch on their own against those strapped by hand, so the
   set-down GUESSES above can be replaced.
