@@ -49,8 +49,9 @@ def sounds(world):
             if not s or not any(s.get_name().startswith(k) for k in ('SFX_Jet', 'SFX_Valve', 'SFX_Full')):
                 continue
             sp = '3D' if a.get_attach_parent() else '2D'
-            out.append('%s v%.2f p%.2f %s' % (s.get_name().replace('SFX_', ''), a.get_editor_property('volume_multiplier'),
-                                             a.get_editor_property('pitch_multiplier'), sp))
+            lp = ' LP%.0f' % a.get_editor_property('low_pass_filter_frequency') if a.get_editor_property('enable_low_pass_filter') else ''
+            out.append('%s v%.2f p%.2f %s%s' % (s.get_name().replace('SFX_', ''), a.get_editor_property('volume_multiplier'),
+                                             a.get_editor_property('pitch_multiplier'), sp, lp))
         except Exception:
             pass
     return out
@@ -112,8 +113,8 @@ def vis(tag=''):
             for c in bp.get_children_components(False) if isinstance(c, unreal.NiagaraComponent))))
     for a in unreal.ObjectIterator(unreal.AudioComponent):
         s = a.get_editor_property('sound')
-        if s and s.get_name() == 'SFX_JetFwipLoop' and a.is_playing():
-            log('%s LOOP %s parent %s lowpass %s %.0f Hz' % (tag, a.get_world().get_name(), a.get_attach_parent().get_name() if a.get_attach_parent() else None,
+        if s and s.get_name().startswith('SFX_Jet') and a.is_playing():
+            log('%s LOOP %s %s parent %s lowpass %s %.0f Hz' % (tag, s.get_name(), a.get_world().get_name(), a.get_attach_parent().get_name() if a.get_attach_parent() else None,
                 a.get_editor_property('enable_low_pass_filter'), a.get_editor_property('low_pass_filter_frequency')))
 
 def sockets(machine='client', who='client'):
@@ -164,3 +165,27 @@ def frametime(tag, n=300):
     if _ft['h'] is None:
         _ft['h'] = unreal.register_slate_post_tick_callback(_ftick)
     _ft.update(left=n, tag=tag, dts=[])
+
+def ed_fx_clear():
+    """Destroy every Niagara component spawned into the EDITOR world (spawn_system_at_location leaves looping ones
+    alive; a save or recompile with them alive crashed the VectorVM once)."""
+    w = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    n = 0
+    for c in unreal.ObjectIterator(unreal.NiagaraComponent):
+        try:
+            if c.get_world() == w and (c.get_owner() is None or isinstance(c.get_owner(), unreal.WorldSettings)):
+                c.deactivate(); c.destroy_component(c); n += 1
+        except Exception:
+            pass
+    log('ED_FX_CLEAR %d' % n)
+
+def ed_fx_spawn():
+    w = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    j = unreal.load_asset('/Game/Art/FirstPlayable/FX/NS_GibbyJet')
+    c = unreal.load_asset('/Game/Art/FirstPlayable/FX/NS_GibbyJetCutOut')
+    unreal.NiagaraFunctionLibrary.spawn_system_at_location(w, j, unreal.Vector(0, 0, 8000), unreal.Rotator(0, 0, 0), unreal.Vector(1, 1, 1), True, True)
+    b = unreal.NiagaraFunctionLibrary.spawn_system_at_location(w, j, unreal.Vector(0, 0, 8500), unreal.Rotator(0, 0, 0), unreal.Vector(1, 1, 1), False, True)
+    b.set_variable_float('Thin', 1.0)
+    b.activate(True)
+    unreal.NiagaraFunctionLibrary.spawn_system_at_location(w, c, unreal.Vector(0, 0, 9000), unreal.Rotator(0, 0, 0), unreal.Vector(1, 1, 1), True, True)
+    log('ED_FX_SPAWN')

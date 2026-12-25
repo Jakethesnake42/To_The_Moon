@@ -6,7 +6,7 @@ em = None; n = 0
 for l in open(log, encoding='utf-8', errors='replace').read().splitlines()[start - 1:]:
     g = re.search(r'Tick \[ ([^\]]*) \] =', l)
     if g and 'END OF' not in l:
-        em = g.group(1).split(':')[-1] if flt.search(g.group(1)) else None
+        em = g.group(1).split('/')[-1].split('.')[-1] if flt.search(g.group(1)) else None
         continue
     if 'END OF' in l:
         em = None; continue
@@ -17,5 +17,5 @@ for l in open(log, encoding='utf-8', errors='replace').read().splitlines()[start
         p = [float(x) for x in re.findall(r'[-\d.]+', v('Position'))] if v('Position') != '-' else None
         q = [float(x) for x in re.findall(r'[-\d.]+', v('Previous.Position'))] if v('Previous.Position') != '-' else None
         dl = sum((a - b) ** 2 for a, b in zip(p, q)) ** 0.5 if p and q else -1
-        print('%-8s age %-9s pos %-40s step %.3f scale %s' % (em, v('Age'), v('Position'), dl, v('Scale').split(' Y')[0]))
+        print('life %-6s %-26s age %-9s pos %-40s step %.3f scale %s' % (v('Lifetime'), em, v('Age'), v('Position'), dl, v('Scale').split(' Y')[0]))
         n += 1
