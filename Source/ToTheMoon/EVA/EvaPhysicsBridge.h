@@ -170,6 +170,11 @@ namespace TTMEvaPhysicsBridge
 	/** The jets of Character. False when it has none to show (inside, or unsuited). */
 	bool GetJets(const ACharacter* Character, FEvaJetReadout& OutJets);
 
+	/** F6e-2: the suit's tank anywhere, inside too (GetJets is outside only): percent 0..100 (whole on the owner and the
+	 *  server, 5 % steps elsewhere) and the debug infinite tank. False without a suit. Any side. Gameplay's
+	 *  (EvaPhysicsBridge.cpp), from the movement component's public jets getters. */
+	bool GetJetTankPercent(const ACharacter* Character, float& OutPercent, bool& bOutInfinite);
+
 	/** "jets 72% | hold on (anchor 4 cm) | thrust F+U | spool 0.6"; empty without jets. Any side. */
 	FString DescribeJets(const ACharacter* Character);
 
@@ -184,8 +189,9 @@ namespace TTMEvaPhysicsBridge
 	 *  the suit puff then (the caller jumps as before). */
 	bool ToggleStationHold(ACharacter* Character);
 
-	/** Server (debug): the tank level (0..1), the infinite tank, STATION HOLD on or off. False when not possible. */
-	bool SetJetTank(ACharacter* Character, float Tank01);
+	/** Server (debug): the tank level (0..1), the infinite tank, STATION HOLD on or off. False when not possible.
+	 *  SetJetTank's Why goes in the log line ("jets tank 40% (Why)"); null logs nothing. */
+	bool SetJetTank(ACharacter* Character, float Tank01, const TCHAR* Why = TEXT("EvaJets"));
 	bool SetJetsInfinite(ACharacter* Character, bool bInfinite);
 	bool SetStationHold(ACharacter* Character, bool bOn);
 

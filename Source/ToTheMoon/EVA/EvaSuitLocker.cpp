@@ -2,6 +2,7 @@
 
 #include "EVA/EvaSuitLocker.h"
 #include "EVA/EvaAirlock.h"
+#include "EVA/EvaPhysicsBridge.h"
 #include "EVA/EvaSuitColourBoard.h"
 #include "EVA/EvaSuitColours.h"
 #include "EVA/EvaSuitComponent.h"
@@ -48,6 +49,21 @@ namespace TTMEvaLockerLocal
 	UEvaSuitComponent* EvaLockerSuitOf(const APlayerController* User)
 	{
 		return User ? UEvaSuitComponent::Get(User->GetPawn()) : nullptr;
+	}
+
+	/** F6e-2: under this the tank counts as not full (percent; the owner's figure is whole percent). */
+	constexpr float EvaLockerTankFullPercent = 99.5f;
+
+	/** F6e-2, any side: the suited hold here is a refill: the Gibby Jets tank is under full (OutPercent). Stage 17's air
+	 *  joins this test when vitals are built (one hold, LockerRefillSeconds then the longer air time). */
+	bool EvaLockerRefillWanted(const APlayerController* User, float& OutPercent)
+	{
+		const UEvaSuitComponent* Suit = EvaLockerSuitOf(User);
+		const ACharacter* Character = User ? Cast<ACharacter>(User->GetPawn()) : nullptr;
+		bool bInfinite = false;
+		OutPercent = 100.0f;
+		return Suit && Suit->IsSuited() && TTMEvaPhysicsBridge::GetJetTankPercent(Character, OutPercent, bInfinite) && !bInfinite
+			&& OutPercent < EvaLockerTankFullPercent;
 	}
 
 	/** The colour board counts as "above the locker" within this far sideways (cm) and at least this high above its
@@ -296,6 +312,7 @@ void AEvaSuitLocker::HandleMissionStarted(EMissionRunType RunType)
 		ForceNetUpdate();
 	}
 	LockedHoldSeconds.Reset();
+	LockedRefills.Reset();
 	RecountSuits();
 }
 
@@ -453,6 +470,11 @@ FText AEvaSuitLocker::GetUsePromptFor(const APlayerController* User) const
 	{
 		return GetUsePrompt();
 	}
+	float Tank = 100.0f;
+	if (TTMEvaLockerLocal::EvaLockerRefillWanted(User, Tank))
+	{
+		return FText::Format(LOCTEXT("PromptRefill", "Refill your Gibby Jets ({0}%)"), FMath::FloorToInt(Tank));
+	}
 	if (Suit->IsSuited())
 	{
 		return LOCTEXT("PromptOff", "Take off the space suit");
@@ -484,6 +506,11 @@ float AEvaSuitLocker::GetUseHoldSecondsFor(const APlayerController* User) const
 	}
 	const FEvaAirlockTuning Tuning = AEvaAirlock::GetTuningFor(this);
 	const UEvaSuitComponent* Suit = TTMEvaLockerLocal::EvaLockerSuitOf(User);
+	float Tank = 100.0f;
+	if (TTMEvaLockerLocal::EvaLockerRefillWanted(User, Tank))
+	{
+		return Tuning.LockerRefillSeconds;
+	}
 	return Suit && Suit->IsSuited() ? Tuning.SuitOffSeconds : Tuning.SuitOnSeconds;
 }
 
@@ -499,6 +526,11 @@ bool AEvaSuitLocker::GetUseWarningFor(const APlayerController* User, FText& OutW
 	{
 		OutWarning = LOCTEXT("WarnEmpty", "No suits left: someone's wearing them");
 		return true;
+	}
+	float Tank = 100.0f;
+	if (TTMEvaLockerLocal::EvaLockerRefillWanted(User, Tank))
+	{
+		return false;	// any locker refills
 	}
 	if (Suit->IsSuited() && Suit->GetSuitLocker() && Suit->GetSuitLocker() != this)
 	{
@@ -521,6 +553,11 @@ bool AEvaSuitLocker::CanStartUse(APlayerController* User, FText& OutRefusal) con
 		OutRefusal = LOCTEXT("RefuseEmpty", "[Ship] No suits left: someone's wearing them.");
 		return false;
 	}
+	float Tank = 100.0f;
+	if (TTMEvaLockerLocal::EvaLockerRefillWanted(User, Tank))
+	{
+		return true;
+	}
 	if (Suit->IsSuited() && Suit->GetSuitLocker() && Suit->GetSuitLocker() != this)
 	{
 		OutRefusal = LOCTEXT("RefuseOtherLocker", "[Ship] Your suit hangs in the other locker.");
@@ -541,6 +578,21 @@ void AEvaSuitLocker::OnUseStarted(APlayerController* User)
 	}
 	// The hold is locked to what it was when it started (Docs/Gotchas.md per-player hold times)
 	LockedHoldSeconds.Add(User, GetUseHoldSecondsFor(User));
+	for (auto It = LockedRefills.CreateIterator(); It; ++It)
+	{
+		if (!It->IsValid())
+		{
+			It.RemoveCurrent();
+		}
+	}
+	float Tank = 100.0f;
+	if (TTMEvaLockerLocal::EvaLockerRefillWanted(User, Tank))
+	{
+		// F6e-2: the refill (no suit wiggle; the hiss comes with F6e-3)
+		LockedRefills.Add(User);
+		return;
+	}
+	LockedRefills.Remove(User);
 
 	// The wiggle into (or out of) the suit plays through the hold for everyone nearby
 	const UEvaSuitComponent* Suit = TTMEvaLockerLocal::EvaLockerSuitOf(User);
@@ -556,6 +608,10 @@ void AEvaSuitLocker::OnUseStopped(APlayerController* User, bool bCompleted)
 	if (!bCompleted)
 	{
 		LockedHoldSeconds.Remove(User);
+		if (LockedRefills.Remove(User) > 0)
+		{
+			return;
+		}
 		if (HasAuthority())
 		{
 			MulticastSuitHoldSound(TTMEvaLockerLocal::EvaLockerHoldStop);
@@ -566,9 +622,21 @@ void AEvaSuitLocker::OnUseStopped(APlayerController* User, bool bCompleted)
 void AEvaSuitLocker::OnUseCompleted(APlayerController* User)
 {
 	LockedHoldSeconds.Remove(User);
+	const bool bRefill = LockedRefills.Remove(User) > 0;
 	UEvaSuitComponent* Suit = TTMEvaLockerLocal::EvaLockerSuitOf(User);
 	if (!HasAuthority() || !Suit)
 	{
+		return;
+	}
+	if (bRefill)
+	{
+		// F6e-2: the server's tank, full; the owner's prediction jumps with the serial
+		ACharacter* Character = Cast<ACharacter>(User->GetPawn());
+		if (Suit->IsSuited() && TTMEvaPhysicsBridge::SetJetTank(Character, 1.0f, TEXT("suit locker refill")))
+		{
+			UE_LOG(LogEVA, Log, TEXT("[EVA] %s refilled their Gibby Jets at %s."), *GetNameSafe(User->PlayerState.Get()), *GetName());
+			User->ClientMessage(LOCTEXT("Refilled", "[Ship] Gibby Jets full. Go Further, Faster, Free-er!").ToString());
+		}
 		return;
 	}
 	if (Suit->IsSuited())

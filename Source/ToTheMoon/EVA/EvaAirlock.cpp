@@ -114,6 +114,9 @@ namespace TTMEvaAirlockLocal
 	constexpr float EvaAirlockSetDownSpreadCm = 60.0f;
 	/** Hold mode: set-down rows back from the rear door (60 cm apart) before the hold runs out. */
 	constexpr int32 EvaAirlockSetDownHoldRows = 12;
+	/** F6e-2: the pilot panel's CREW OUTSIDE line shows each spacewalker's tank in steps of this (percent, rounded down). */
+	constexpr int32 EvaAirlockJetsStepPercent = 5;
+
 	/** MissionStart: seconds before the set-down and suit return (after every prop has been reset and settled). */
 	constexpr float EvaAirlockMissionStartSetDownDelay = 0.3f;
 	/** The set-down probe: a standing capsule this wide when the character's own is unknown, lifted this far off the
@@ -2241,7 +2244,16 @@ bool AEvaAirlock::BuildPilotPanelLine(const UObject* WorldContextObject, FString
 				// F6c: an adrift one carries their beacon ("Kit BEACON 0:41", "Kit ON HULL", "Kit TUG 0:08")
 				const UOutsideStateComponent* Outside = UOutsideStateComponent::Get(*It);
 				const FString Beacon = Outside ? Outside->BuildBeaconShortText() : FString();
-				Names.Add(TTMSuitColours::ChipToken(It->GetPlayerState()) + TTMEvaAirlockLocal::EvaAirlockWho(*It)
+				// F6e-2: each spacewalker's tank in 5 % steps ("Zib, jets 40%"), so the reel minder can call the pit stop
+				TTMEvaPhysicsBridge::FEvaJetReadout Jets;
+				// (rounded down; a living tank under the first step shows "<5%", never 0)
+				const bool bHaveJets = TTMEvaPhysicsBridge::GetJets(*It, Jets) && Jets.bHasJets;
+				const int32 JetsStep = bHaveJets ? FMath::FloorToInt(Jets.Tank01 * 100.0f / TTMEvaAirlockLocal::EvaAirlockJetsStepPercent) * TTMEvaAirlockLocal::EvaAirlockJetsStepPercent : 0;
+				const FString JetsText = !bHaveJets ? FString()
+					: Jets.bInfinite ? FString(TEXT(", jets INF"))
+					: JetsStep == 0 && Jets.Tank01 > 0.0f ? FString::Printf(TEXT(", jets <%d%%"), TTMEvaAirlockLocal::EvaAirlockJetsStepPercent)
+					: FString::Printf(TEXT(", jets %d%%"), JetsStep);
+				Names.Add(TTMSuitColours::ChipToken(It->GetPlayerState()) + TTMEvaAirlockLocal::EvaAirlockWho(*It) + JetsText
 					+ (Beacon.IsEmpty() ? FString() : TEXT(" ") + Beacon));
 			}
 		}

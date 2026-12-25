@@ -154,6 +154,9 @@ protected:
 	void DoEvaHold();
 	void MoveInputEnd(const FInputActionValue& Value);
 	void SendJetVerticalInput();
+	/** Local, every frame Up / Down is held (ETriggerEvent::Triggered): a key held while the jets are not live (on a
+	 *  rail, where Ctrl braces; inside; on Standby) goes stale and thrusts only after it is released and pressed again. */
+	void DoEvaVerticalHeld();
 
 	/** Local: makes the runtime Brace / Reel actions and their mapping (Left Ctrl, R) when the input assets are not set. */
 	void SetupEvaFallbackInput();
@@ -167,6 +170,9 @@ protected:
 	bool bReelInputHeld = false;
 	bool bEvaUpInputHeld = false;
 	bool bEvaDownInputHeld = false;
+	/** F6e-2: the held Up / Down key was down while the jets were not live, so it does not thrust (see DoEvaVerticalHeld). */
+	bool bEvaUpInputStale = false;
+	bool bEvaDownInputStale = false;
 	FVector2D JetMoveInput = FVector2D::ZeroVector;
 
 protected:
@@ -213,9 +219,13 @@ public:
 	bool IsReelInputHeld() const { return bReelInputHeld; }
 
 	/** Local (the owning client), F6e: the jets' inputs now. Move: X forward (W/S), Y right (A/D), -1..1. Vertical: +1
-	 *  Left Shift, -1 Left Ctrl, 0 neither or both. For physics-netcode's predicted move. */
+	 *  Left Shift, -1 Left Ctrl, 0 neither or both. A key still held from a rail (Ctrl braces there) or from inside counts
+	 *  as 0 until it is pressed again. For physics-netcode's predicted move. */
 	FVector2D GetJetMoveInput() const { return JetMoveInput; }
-	float GetJetVerticalInput() const { return (bEvaUpInputHeld ? 1.0f : 0.0f) - (bEvaDownInputHeld ? 1.0f : 0.0f); }
+	float GetJetVerticalInput() const
+	{
+		return (bEvaUpInputHeld && !bEvaUpInputStale ? 1.0f : 0.0f) - (bEvaDownInputHeld && !bEvaDownInputStale ? 1.0f : 0.0f);
+	}
 
 	// ---- Debug: ship motion (stage 3c). Exec on the pawn, forwarded to the server. No effect in Shipping. ----
 

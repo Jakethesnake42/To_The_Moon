@@ -1040,7 +1040,7 @@ full build):**
 ## F6e: Suit thrusters, the Gibby Jets (Jake, 20 Dec 2026)
 
 **Status (24 Dec 2026): F6e-1 built, needs playtest (reviewed by reading at 9915c6d; checklist at the end of this doc);
-F6e-2 and F6e-3 not started.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
+F6e-2 (refills, pilot line) built, needs playtest (reviewed by reading at dd0f72c); F6e-3 not started.** Owner: game-designer. Built after the Earth launch (E1-E6) and the
 dome terminal (T1-T4); the main session slots it in `Docs/Roadmap.md`. Every number is a PLACEHOLDER for playtest.
 Design calls are marked **[Claude, 20 Dec 2026]**; change any.
 
@@ -1332,6 +1332,35 @@ hold and anchor; `ttm.Eva.JetDebug 1` draws the anchor and the thrust vector.
 - **F6e-2. Refills and the pilot line (Must).** gameplay-coder: the locker refill hold, `AEvaJetTopUpValve`, prompts,
   the pilot panel's jets figure. editor-operator: place the valve in both levels (hold port wall by the CYCLE panel),
   bind the input assets, run the tests.
+  - **F6e-2 gameplay side, as built (gameplay-coder, 24 Dec 2026).** All refills are on the server: `TTMEvaPhysicsBridge::SetJetTank` sends the serial and level to the owner.
+    - **Suit locker:** suited with the tank under full (99.5 %), Use is "Refill your Gibby Jets (72%)". The hold is `LockerRefillSeconds` (4 s, `FEvaAirlockTuning`) and the tank is full at the end.
+      - It works at any locker; the "other locker" rule is only for taking the suit off.
+      - At full tank, Use is "Take off the space suit" as before.
+      - **[Claude, 24 Dec 2026]** This means taking a part-empty suit off costs a 4 s refill first. It is one key on one locker; the suit comes back full next time anyway.
+      - When vitals are built, their air joins the same test (`EvaLockerRefillWanted`).
+    - **JET TOP-UP valve:** `AEvaJetTopUpValve` (`EVA/EvaJetTopUpValve.h`), an `APreflightControlBase` like the CYCLE panel.
+      - Continuous hold. It fills empty to full in `ValveRefillSeconds` (6 s), sent every 0.25 s, so any fraction counts. The HUD shows "[E] Refill your Gibby Jets (hold)  72%" from the tank.
+      - The hold ends when the tank is full, past the rear door plane (10 cm margin), or with the suit off.
+      - Refused: unsuited, outside the rear door plane ("Pull yourself inside the rear door to top up."), full.
+      - Placeholder: a plate, a knob that turns a quarter while held, and a JET TOP-UP label. No sound until F6e-3.
+    - `TTMEvaPhysicsBridge::GetJetTankPercent` reads the tank anywhere, inside too (gameplay's, from the movement's public getters).
+    - **Pilot panel:** the CREW OUTSIDE line gives each spacewalker's tank in 5 % steps, rounded down: "CREW OUTSIDE: 1 (Zib, jets 40%)".
+      - **[Claude, 24 Dec 2026]** Rounding down stays: 59.x % shows 55 %, so the pilot never reads more gas than there is.
+    - **Wrist strip:** unclipped, the jets section reads `JETS: TETHER ONLY  |  PUFFS 4/6` (was "TETHERED USE ONLY", which ran past 960 px after "ADRIFT BEACON ..." on the life ring).
+      - The first build showed PUFFS for "clipped, floating, jets on standby" (towed or on the ring). That branch is gone: the tow and the ring only take unclipped crew.
+        Clipping on ends both: the tow lets go (EvaTow), and since the F6e-2 review the life ring lets go too (`ALifeRing::ServerCheckHeldPerson`, "clipped on").
+        Before that fix a crewman who clipped on at the D-ring while on the ring stayed on it until they went indoors: jets on standby the whole time, Space still puffing (the ring's own puff rules), and the strip not showing the puffs.
+    - **Held keys from a rail (fix after the editor round):** Left Shift / Left Ctrl held while the jets are not live (on a rail, where Ctrl braces; inside; on standby) go stale. A stale key gives no thrust until it is released and pressed again, so pushing off a rail with Ctrl still down no longer thrusts down. Local, in the character's input (`DoEvaVerticalHeld`, every frame a key is held).
+      - Space carries nothing over: STATION HOLD and the jump only act on the press.
+    - **Use target check:** the client and the server log different names for the same outer job point (EvaOuterJobPoint_2 vs _0). The server spawns those points at run time, so each machine names its replicated copy itself; the RPC sends the actor, not its name. The server checks reach (UseReach + 1 m) and its own line of sight to that actor, and the job's zone comes from the server's actor.
+    - **Pry hint:** "Hold a rail (Ctrl braces on it) or STATION HOLD (Space) for leverage."
+    - **Input assets:** IA_EvaUp, IA_EvaDown and IA_EvaHold (Digital, Consume Input off) are mapped in IMC_Default.
+      - Keys: Left Shift, Left Ctrl, Space. That is the same context as IA_Brace (Ctrl) and IA_Jump (Space), so both actions on a key fire.
+      - They are set on BP_FirstPersonCharacter by `Tools/Input/make_eva_jet_inputs.py` (headless, editor closed).
+      - The runtime fallback stays for empty slots; its Brace no longer consumes Ctrl.
+    - **Headless check:** `Tools/Tests/eva/valve_headless.sh` (`ttm.EvaValveTest`, host pawn). PASS on 24 Dec 2026:
+      - 46 % at 3 s (the 0.25 s send step lags it a little), full and the hold ended at 6.02 s;
+      - 3 m outside the door refused, 3 m inside allowed.
 - **F6e-3. The look and sound (Should).** art-director brief, pipeline-artist backpack, VFX and sounds; editor-operator
   hooks them up. Until then the nozzles are invisible and the HUD carries it.
 
@@ -1426,3 +1455,27 @@ Use real keys, not only the debug commands. `EvaJets <0-100>` sets the tank.
 - [ ] Hold Shift or Ctrl while opening the menu or alt-tabbing: no stuck thrust.
 - [ ] Freeze the client window for a second right after a mallet hit: note a double kick.
 - [ ] Disconnect mid-thrust: the suit returns to the locker and the next wearer has a full tank.
+
+### F6e-2 playtest checklist (reviewer-qa, 24 Dec 2026)
+
+**Solo**
+- [ ] Locker with a part tank: 4 s refill, then Use takes the suit off. Let go early: tank unchanged. Try both lockers.
+- [ ] Valve: a 1 s squeeze adds about 17 %; empty to full in 6 s; refused full, unsuited and outside the rear door.
+- [ ] Grab a rail with Ctrl, push off still holding it: no down-thrust until pressed again. Same with Shift from indoors.
+
+**2 players**
+- [ ] Both hold the valve at once: both fill. One lets go: the other carries on.
+- [ ] Client refills while the host flies; the client's figure does not jump back.
+- [ ] Client is the pilot: compare the CREW OUTSIDE jets figure with the spacewalker's strip at 59 % and near empty.
+- [ ] MissionStart during a locker hold and during a valve hold.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Fill from empty while holding W with STATION HOLD on: no rubber-banding.
+- [ ] Release the valve early: both screens show the same tank.
+
+**Try to break it**
+- [ ] Mash Use on the valve and the locker: no extra gas, no stuck knob.
+- [ ] Disconnect while holding the valve; the knob returns and the other player can fill.
+- [ ] Fill at the valve and drift out past the rear door: the hold ends.
+- [ ] Try the valve from outside the hull, through a wall or porthole.
+- [ ] Catch the life ring, then clip on: note Space, HOLD and the strip.

@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "EVA/EvaPhysicsBridge.h"
+#include "EVA/EvaSuitComponent.h"
 #include "EVA/EvaTetherComponent.h"
 #include "EVA/EvaTetherReel.h"
 #include "EVA/GrabRail.h"
@@ -31,7 +32,8 @@ FString TTMEvaPhysicsBridge::DescribeJets(const ACharacter* Character)
 	{
 		return FString();
 	}
-	FString Out = FString::Printf(TEXT("jets %d%%%s"), FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f),
+	const int32 Whole = FMath::RoundToInt(FMath::Clamp(Jets.Tank01, 0.0f, 1.0f) * 100.0f);
+	FString Out = FString::Printf(TEXT("jets %s%%%s"), *(Whole == 0 && Jets.Tank01 > 0.0f ? FString(TEXT("<1")) : FString::FromInt(Whole)),
 		Jets.bInfinite ? TEXT(" (infinite)") : Jets.bCutOut ? TEXT(" CUT OUT (unclipped)") : Jets.bEmpty ? TEXT(" EMPTY")
 		: Jets.bSputter ? TEXT(" sputter") : Jets.bLow ? TEXT(" low") : !Jets.bLive ? TEXT(" off") : TEXT(""));
 	Out += Jets.bHold ? (Jets.bHasAnchor ? FString::Printf(TEXT(" | hold on (anchor %.0f cm)"), Jets.AnchorOffsetCm) : FString(TEXT(" | hold on (braking)")))
@@ -151,6 +153,22 @@ bool TTMEvaPhysicsBridge::GetPuffs(const ACharacter* Character, int32& OutLeft, 
 	}
 	OutLeft = Move->GetPuffsLeft();
 	OutMax = Move->GetMaxPuffs();
+	return true;
+}
+
+bool TTMEvaPhysicsBridge::GetJetTankPercent(const ACharacter* Character, float& OutPercent, bool& bOutInfinite)
+{
+	OutPercent = 0.0f;
+	bOutInfinite = false;
+	// Suited from the suit itself (the move's Suited bit lags a move behind on the server)
+	const UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeLocal::EvaBridgeMove(Character);
+	const UEvaSuitComponent* Suit = UEvaSuitComponent::Get(Character);
+	if (!Move || !Suit || !Suit->IsSuited())
+	{
+		return false;
+	}
+	OutPercent = FMath::Clamp(Move->GetEvaJetTankPercent(), 0.0f, 100.0f);
+	bOutInfinite = Move->IsEvaJetsInfinite();
 	return true;
 }
 

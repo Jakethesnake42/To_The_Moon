@@ -67,6 +67,14 @@ struct FEvaAirlockTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Suit", meta = (ClampMin = "0", ClampMax = "8"))
 	int32 SuitsPerLocker = 2;
 
+	/** F6e-2: suited, hold Use on the suit locker this long to fill the Gibby Jets tank (s; all at the end). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Suit", meta = (ClampMin = "0", Units = "Seconds"))
+	float LockerRefillSeconds = 4.0f;
+
+	/** F6e-2: the JET TOP-UP valve fills a tank from empty to full in this long (s; held, any fraction counts). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Suit", meta = (ClampMin = "0.5", Units = "Seconds"))
+	float ValveRefillSeconds = 6.0f;
+
 	/** Walk speed while suited, as a share of normal (physics-netcode reads UEvaSuitComponent::GetWalkSpeedMultiplier). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "EVA|Suit", meta = (ClampMin = "0.1", ClampMax = "1"))
 	float SuitWalkSpeedMultiplier = 0.8f;

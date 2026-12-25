@@ -72,6 +72,16 @@ namespace TTMCharacterEvaGrabLocal
 	}
 }
 
+namespace TTMCharacterJetKeyLocal
+{
+	/** The owner's (predicted) jets are live: floating, clipped on, gas in the tank. */
+	bool AreJetsLiveNow(const ACharacter* Character)
+	{
+		TTMEvaPhysicsBridge::FEvaJetReadout Jets;
+		return TTMEvaPhysicsBridge::GetJets(Character, Jets) && Jets.bLive;
+	}
+}
+
 namespace ToTheMoonCharacterLocal
 {
 	/** ServerShipMotionDebug commands. */
@@ -312,11 +322,13 @@ void AToTheMoonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		if (EvaUpAction)
 		{
 			EnhancedInputComponent->BindAction(EvaUpAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoEvaUpStart);
+			EnhancedInputComponent->BindAction(EvaUpAction, ETriggerEvent::Triggered, this, &AToTheMoonCharacter::DoEvaVerticalHeld);
 			EnhancedInputComponent->BindAction(EvaUpAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoEvaUpEnd);
 		}
 		if (EvaDownAction)
 		{
 			EnhancedInputComponent->BindAction(EvaDownAction, ETriggerEvent::Started, this, &AToTheMoonCharacter::DoEvaDownStart);
+			EnhancedInputComponent->BindAction(EvaDownAction, ETriggerEvent::Triggered, this, &AToTheMoonCharacter::DoEvaVerticalHeld);
 			EnhancedInputComponent->BindAction(EvaDownAction, ETriggerEvent::Completed, this, &AToTheMoonCharacter::DoEvaDownEnd);
 		}
 		if (EvaHoldAction)
@@ -562,25 +574,45 @@ void AToTheMoonCharacter::DoReelEnd()
 void AToTheMoonCharacter::DoEvaUpStart()
 {
 	bEvaUpInputHeld = true;
+	bEvaUpInputStale = !TTMCharacterJetKeyLocal::AreJetsLiveNow(this);
 	SendJetVerticalInput();
 }
 
 void AToTheMoonCharacter::DoEvaUpEnd()
 {
 	bEvaUpInputHeld = false;
+	bEvaUpInputStale = false;
 	SendJetVerticalInput();
 }
 
 void AToTheMoonCharacter::DoEvaDownStart()
 {
 	bEvaDownInputHeld = true;
+	bEvaDownInputStale = !TTMCharacterJetKeyLocal::AreJetsLiveNow(this);
 	SendJetVerticalInput();
 }
 
 void AToTheMoonCharacter::DoEvaDownEnd()
 {
 	bEvaDownInputHeld = false;
+	bEvaDownInputStale = false;
 	SendJetVerticalInput();
+}
+
+void AToTheMoonCharacter::DoEvaVerticalHeld()
+{
+	// Grab a rail with Ctrl (brace) and push off still holding it: the jets come live with Ctrl down, and that must not
+	// be down-thrust. Any frame the jets are off while a key is held marks it stale until it is pressed again.
+	if (!(bEvaUpInputHeld && !bEvaUpInputStale) && !(bEvaDownInputHeld && !bEvaDownInputStale))
+	{
+		return;
+	}
+	if (!TTMCharacterJetKeyLocal::AreJetsLiveNow(this))
+	{
+		bEvaUpInputStale = bEvaUpInputStale || bEvaUpInputHeld;
+		bEvaDownInputStale = bEvaDownInputStale || bEvaDownInputHeld;
+		SendJetVerticalInput();
+	}
 }
 
 void AToTheMoonCharacter::SendJetVerticalInput()
@@ -621,6 +653,8 @@ void AToTheMoonCharacter::SetupEvaFallbackInput()
 		if (!BraceAction)
 		{
 			BraceAction = MakeEvaAction(TEXT("IA_Brace_Runtime"));
+			// F6e-2: never consumes Ctrl, so an IA_EvaDown in a lower context (IMC_Default) still hears it
+			BraceAction->bConsumeInput = false;
 			EvaFallbackInputContext->MapKey(BraceAction, EKeys::LeftControl);
 		}
 		if (!ReelAction)

@@ -29,6 +29,9 @@ namespace TTMEvaJetsLocal
 	/** An input axis under this counts as released. */
 	constexpr float TTMEvaJetsInputDeadZone = 0.05f;
 
+	/** A proxy's tank under the first 5 % step with gas left: shown as "<5%", read as this (percent). */
+	constexpr float TTMEvaJetsProxySliverPercent = 1.0f;
+
 	/** Anchored and moving faster than HoldSpringMaxSpeedCmS x this (a shove, an asteroid shake-off, a tether yank): the
 	 *  anchor is knocked loose, so the hold brakes (and bills) as a stop, not as holding still. A tool kick (20) stays. */
 	constexpr float TTMEvaJetsAnchorBreakShare = 2.0f;
@@ -466,7 +469,13 @@ bool UToTheMoonCharacterMovementComponent::AreEvaJetsLive() const
 
 float UToTheMoonCharacterMovementComponent::GetEvaJetTankPercent() const
 {
-	return IsEvaSimulatedProxy() ? ReplicatedEvaJetPercent5 * 5.0f : EvaJetTank;
+	if (IsEvaSimulatedProxy())
+	{
+		// 5 % steps, rounded down; under the first step with gas left reads as a sliver, never as empty
+		return ReplicatedEvaJetPercent5 == 0 ? 0.0f : ReplicatedEvaJetPercent5 == 1 ? TTMEvaJetsLocal::TTMEvaJetsProxySliverPercent
+			: (ReplicatedEvaJetPercent5 - 1) * 5.0f;
+	}
+	return EvaJetTank;
 }
 
 bool UToTheMoonCharacterMovementComponent::IsEvaStationHoldOn() const
@@ -508,7 +517,10 @@ void UToTheMoonCharacterMovementComponent::ServerSetEvaJetTank(float Percent, co
 	EvaJetTankNet.LevelQ = LevelQ;
 	EvaJetTankNet.Serial = static_cast<uint8>(EvaJetTankNet.Serial >= 255 ? 1 : EvaJetTankNet.Serial + 1);
 	CharacterOwner->ForceNetUpdate();
-	UE_LOG(LogEVA, Log, TEXT("[EVA] %s: jets tank %.0f%% (%s)."), *GetNameSafe(CharacterOwner), EvaJetTank, Why);
+	if (Why)
+	{
+		UE_LOG(LogEVA, Log, TEXT("[EVA] %s: jets tank %.0f%% (%s)."), *GetNameSafe(CharacterOwner), EvaJetTank, Why);
+	}
 }
 
 void UToTheMoonCharacterMovementComponent::ServerSetEvaJetsInfinite(bool bInfinite)
@@ -690,7 +702,9 @@ void UToTheMoonCharacterMovementComponent::ServerUpdateEvaJets(bool bSuitJustOn)
 	{
 		ReplicatedEvaJetMask = Mask;
 	}
-	const uint8 Percent5 = static_cast<uint8>(FMath::Clamp(FMath::CeilToInt(EvaJetTank / 5.0f - 0.01f), 0, 20));
+	// 0 = empty, else 1 + the 5 % step rounded down (never more gas than there is; the pilot's CREW OUTSIDE line floors
+	// too), so a sliver under 5 % (1) is never read as empty
+	const uint8 Percent5 = EvaJetTank <= 0.0f ? 0 : static_cast<uint8>(1 + FMath::Clamp(FMath::FloorToInt(EvaJetTank / 5.0f + 0.001f), 0, 20));
 	if (ReplicatedEvaJetPercent5 != Percent5)
 	{
 		ReplicatedEvaJetPercent5 = Percent5;

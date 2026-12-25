@@ -507,6 +507,12 @@ void ALifeRing::ServerCheckHeldPerson()
 	if (!Move || !Move->IsOutside() || Move->GetLifeRingHold() != this)
 	{
 		ServerReleasePerson(TEXT("back inside, or taken"));
+		return;
+	}
+	// Clipped on (as the tow lets go, EvaTow): the line has them now, and their Gibby Jets and puffs come back
+	if (const UEvaTetherComponent* Tether = UEvaTetherComponent::Get(Person); Tether && Tether->IsClipped())
+	{
+		ServerReleasePerson(TEXT("clipped on"));
 	}
 }
 

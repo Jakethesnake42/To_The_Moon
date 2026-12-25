@@ -75,14 +75,14 @@ bool TTMEvaPhysicsBridge::ToggleStationHold(ACharacter* Character)
 	return Move && Move->TryToggleEvaStationHold();
 }
 
-bool TTMEvaPhysicsBridge::SetJetTank(ACharacter* Character, float Tank01)
+bool TTMEvaPhysicsBridge::SetJetTank(ACharacter* Character, float Tank01, const TCHAR* Why)
 {
 	UToTheMoonCharacterMovementComponent* Move = TTMEvaBridgeJetsLocal::EvaJetsMove(Character);
 	if (!Move || !Character->HasAuthority())
 	{
 		return false;
 	}
-	Move->ServerSetEvaJetTank(FMath::Clamp(Tank01, 0.0f, 1.0f) * 100.0f, TEXT("EvaJets"));
+	Move->ServerSetEvaJetTank(FMath::Clamp(Tank01, 0.0f, 1.0f) * 100.0f, Why);
 	return true;
 }
 

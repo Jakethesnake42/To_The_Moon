@@ -21,6 +21,9 @@ class UTextRenderComponent;
  *  The suit locker (Docs/EVA_Plan.md "The airlock room" and "The suit", F6a): beside the inner door (ship
  *  layout L2: on its cabin side, the pressurised side, since the hold is the airlock; the reels on wall mounts beside
  *  it), two suits (the airlock tuning's SuitsPerLocker). Hold Use 5 s to suit up, 3 s to take the suit off (it goes back in).
+ *  F6e-2: suited with a Gibby Jets tank under full, Use is "Refill your Gibby Jets" first (LockerRefillSeconds 4 s, at
+ *  any locker); at full it is the suit coming off. Server: the refill sets the tank through the bridge (the owner's
+ *  prediction jumps with it). When vitals (stage 17) are built, their air joins the same hold (EvaLockerRefillWanted).
  *
  *  Server: which suits are out (the wearers' UEvaSuitComponents); SuitsAvailable replicates for the prompt and the
  *  placeholder suits on the rack. Two players racing for the last suit: whoever finishes the hold first gets it, the
@@ -165,4 +168,7 @@ private:
 
 	/** Server: the hold time locked for each player at OnUseStarted (Docs/Gotchas.md, per-player hold times). */
 	TMap<TWeakObjectPtr<const APlayerController>, float> LockedHoldSeconds;
+
+	/** Server, F6e-2: the players whose hold (locked at OnUseStarted) is the suited refill, not the suit coming off. */
+	TSet<TWeakObjectPtr<const APlayerController>> LockedRefills;
 };
