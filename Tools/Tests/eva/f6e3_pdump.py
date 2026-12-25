@@ -10,7 +10,7 @@ for l in open(log, encoding='utf-8', errors='replace').read().splitlines()[start
         continue
     if 'END OF' in l:
         em = None; continue
-    if em and '| Age(' in l and n < 40:
+    if em and '| Age(' in l and n < 2000:
         def v(k):
             m = re.search(r'\| %s\(([^)]*)\)' % re.escape(k), l)
             return m.group(1).strip() if m else '-'

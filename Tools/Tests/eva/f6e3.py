@@ -307,3 +307,55 @@ def tetherend(tag):
             if n:
                 best.append('%s n%d nearest %.1f cm' % (c.get_name(), n, dmin))
         log('%s TETHEREND %s: TetherPoint (%.0f, %.0f, %.0f) | %s' % (tag, m, tp.x, tp.y, tp.z, ' ; '.join(best)))
+
+def allfx(tag):
+    """Every Niagara component on the client's character, per machine: parent, active, visible, owner-only, world yaw/pitch."""
+    for m in MACHINES:
+        ch = walker(m)
+        a = ch.get_actor_rotation().yaw
+        parts = []
+        for c in ch.get_components_by_class(unreal.NiagaraComponent):
+            par = c.get_attach_parent()
+            r = c.get_world_rotation()
+            parts.append('%s<%s:%s>%s%s%s y%+.0f p%+.0f' % (c.get_name()[-14:], par.get_name() if par else None, c.get_attach_socket_name(),
+                ' act' if c.is_active() else ' off', '' if c.is_visible() else ' INVIS',
+                ' ownerOnly' if c.get_editor_property('only_owner_see') else (' ownerNoSee' if c.get_editor_property('owner_no_see') else ''),
+                (r.yaw - a + 180.0) % 360.0 - 180.0, r.pitch))
+        log('%s ALLFX %s actor %.0f: %s' % (tag, m, a, ' | '.join(parts)))
+
+def hostshot(view, cy=-250.0, cz=200.0, dist=150.0):
+    """Suited host floating outside: put the client still at (0, cy, cz) facing +Y (yaw 90), and the host at 'back'
+    (behind it, toward the door) or 'side' (on the client's right, +X... client right is -X at yaw 90) looking at it."""
+    import usetrace as u
+    if view == 'back':
+        hp = (0.0, cy - dist, cz + 5.0)
+    elif view == 'side':
+        hp = (-dist, cy, cz + 5.0)
+    else:
+        hp = (dist, cy, cz + 5.0)
+    u.put_still('server', hp[0], hp[1], hp[2] - 64.0)
+    u.put_still('client', 0.0, cy, cz)
+    d.set_view('client', 0, 90)
+    log('HOSTSHOT %s host %s client (0, %.0f, %.0f)' % (view, hp, cy, cz))
+
+def hostlook():
+    c = d.server_pawn('client').get_actor_location()
+    d.look_at('server', (c.x, c.y, c.z + 25))
+
+# --- timed key script on one machine: [(t, '+'|'-'), ...] relative to start, run from a tick callback ---
+_ks = {'h': None, 'steps': [], 't0': 0.0, 'who': 'client', 'k': 'E'}
+
+def _kstick(dt):
+    import time
+    while _ks['steps'] and time.time() - _ks['t0'] >= _ks['steps'][0][0]:
+        t, s = _ks['steps'].pop(0)
+        p = d.pc(_ks['who'])
+        unreal.SystemLibrary.execute_console_command(p, 'Input.%skey %s' % (s, _ks['k']), p)
+        log('KEYSCRIPT %s %s%s at %.3f s' % (_ks['who'], s, _ks['k'], time.time() - _ks['t0']))
+
+def keyscript(who, k, steps):
+    """steps: list of (seconds, '+' or '-'), e.g. [(0, '+'), (0.6, '-'), (0.68, '+'), (1.6, '-')]."""
+    import time
+    if _ks['h'] is None:
+        _ks['h'] = unreal.register_slate_post_tick_callback(_kstick)
+    _ks.update(steps=sorted(steps), t0=time.time(), who=who, k=k)
