@@ -18,7 +18,7 @@ import unreal
 PROJECT = 'C:/Users/Mulli/Projects/To_the_Moon'
 CSV = PROJECT + '/Data/Catalogue.csv'
 DST_DIR, DST_NAME = '/Game/Data', 'DT_Catalogue'
-ROW_STRUCT = '/Script/ToTheMoon.CatalogueRow'            # FCatalogueRow in Source/ToTheMoon/Company/ (not written yet)
+ROW_STRUCT = '/Script/ToTheMoon.CatalogueRow'            # FCatalogueRow, Source/ToTheMoon/Company/Catalogue.h
 REPORT = PROJECT + '/Tools/Data/import_report_Catalogue.txt'
 
 log = []
