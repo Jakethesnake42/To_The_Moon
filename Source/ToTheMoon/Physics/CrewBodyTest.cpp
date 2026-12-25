@@ -79,6 +79,7 @@ namespace CrewBodyTestLocal
 		TArray<FString> Fails;
 		TArray<FString> Results;
 		uint32 Done = 0;
+		double LastWatchLog = -10.0;
 
 		TWeakObjectPtr<ACharacter> Host;
 		TWeakObjectPtr<ACharacter> Body;
@@ -223,6 +224,15 @@ namespace CrewBodyTestLocal
 				if (ACharacter* Me = Local())
 				{
 					Me->AddMovementInput(FRotator(0.0f, Me->GetControlRotation().Yaw, 0.0f).Vector(), 1.0f);
+					if (Now - LastWatchLog >= 1.0)
+					{
+						LastWatchLog = Now;
+						const UToTheMoonCharacterMovementComponent* Move = MoveOf(Me);
+						UE_LOG(LogCargoPhysics, Display, TEXT("CREWWATCH t %.1f speed %.0f mode %d locked %d woozy %.2f accel %.0f corrections %d max %.0f carry %.2f at %s"),
+							Now - StartAt, FlatSpeed(Me), Move ? static_cast<int32>(Move->MovementMode) : -1, Move && Move->IsCrewInputLocked() ? 1 : 0,
+							Move ? Move->GetCrewWoozyFactor() : -1.0f, Move ? Move->GetCurrentAcceleration().Size() : -1.0, Move ? Move->GetClientCorrectionCount() : -1,
+							Move ? Move->GetMaxSpeed() : -1.0f, Move ? Move->GetCarrySpeedMultiplier() : -1.0f, *Me->GetActorLocation().ToCompactString());
+					}
 				}
 				if (Now - StartAt > 75.0)
 				{
@@ -438,7 +448,9 @@ namespace CrewBodyTestLocal
 			case ECrewBodyTestStep::Waking:
 				if (Once(1))
 				{
-					Place(*B, BodySpot - In2D * 0.0f, In2D);
+					// The host out of the body's way (it walks inward for the woozy check), toward the door
+					Place(*H, BodySpot + DoorOut * 120.0f, In2D);
+					Place(*B, BodySpot, In2D);
 				}
 				if (In > 1.5)
 				{
@@ -453,11 +465,11 @@ namespace CrewBodyTestLocal
 				break;
 
 			case ECrewBodyTestStep::WoozyHalf:
-				if (In > 0.5 && In < 1.0)
+				if (In > 0.8 && In < 2.0)
 				{
 					HalfSpeed = FMath::Max(HalfSpeed, FlatSpeed(B));
 				}
-				if (In > 1.2)
+				if (In > 2.2)
 				{
 					TTMCrewBody::SetWoozyFactor(B, 1.0f);
 					Place(*B, BodySpot, In2D);
@@ -467,11 +479,11 @@ namespace CrewBodyTestLocal
 				break;
 
 			case ECrewBodyTestStep::WoozyFull:
-				if (In > 0.5 && In < 1.0)
+				if (In > 0.8 && In < 2.0)
 				{
 					FullSpeed = FMath::Max(FullSpeed, FlatSpeed(B));
 				}
-				if (In > 1.2)
+				if (In > 2.2)
 				{
 					const float Ratio = FullSpeed > 1.0f ? HalfSpeed / FullSpeed : 0.0f;
 					Check(FullSpeed > 100.0f && Ratio > 0.4f && Ratio < 0.6f,
