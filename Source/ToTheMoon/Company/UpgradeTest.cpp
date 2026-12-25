@@ -679,8 +679,8 @@ namespace TTMUpgradeTestLocal
 		{
 			const FName Ratchet = TTMUpgrades::QuickRatchet();
 			FString FitLine;
-			Check(Fit->IsFitted(Ratchet) && Fit->GetRecentFitLine(FitLine) && FitLine == TEXT("Fitted: Quick-Ratchet Tie-Downs"),
-				FString::Printf(TEXT("the fit seen live: fitted, the HUD line \"%s\""), *FitLine));
+			const bool bFitted = Fit->IsFitted(Ratchet) && Fit->GetRecentFitLine(FitLine) && FitLine == TEXT("Fitted: Quick-Ratchet Tie-Downs");
+			Check(bFitted, FString::Printf(TEXT("the fit seen live: fitted, the HUD line \"%s\""), *FitLine));
 			const FString KeyA = UCrewLossSubsystem::GetPlayerKey(PC->PlayerState);
 			FString Line;
 			bool bMoney = false;
@@ -700,12 +700,15 @@ namespace TTMUpgradeTestLocal
 			Company->DebugShopCrewOverride = 2;
 			FString Line;
 			bool bMoney = false;
-			Check(Company->ServerShopAction(EWishBookAction::Order, Ratchet, KeyA, NameA, true, Line, bMoney) && Net.PendingOrder.bValid && Net.Company.Bank == 2000
-				&& !UCompanyComponent::IsOwned(W, Ratchet), TEXT("a crew of two: the order is pending, nothing paid, not owned"));
-			Check(Company->ServerShopAction(EWishBookAction::Countersign, NAME_None, UpgradeTestKeyB, TEXT("Bee"), false, Line, bMoney) && !Net.PendingOrder.bValid
-				&& Net.Company.Bank == 800 && UCompanyComponent::IsOwned(W, Ratchet), FString::Printf(TEXT("countersigned by the other: paid, owned (bank %d)"), Net.Company.Bank));
-			Check(Company->ServerShopAction(EWishBookAction::Return, Ratchet, KeyA, NameA, true, Line, bMoney) && Net.Company.Bank == 2000 && !UCompanyComponent::IsOwned(W, Ratchet),
-				TEXT("returned by the host: refunded, not owned"));
+			const bool bPending = Company->ServerShopAction(EWishBookAction::Order, Ratchet, KeyA, NameA, true, Line, bMoney) && Net.PendingOrder.bValid
+				&& Net.Company.Bank == 2000 && !UCompanyComponent::IsOwned(W, Ratchet);
+			Check(bPending, FString::Printf(TEXT("a crew of two: the order is pending, nothing paid, not owned (%s)"), *Line));
+			const bool bSigned = Company->ServerShopAction(EWishBookAction::Countersign, NAME_None, UpgradeTestKeyB, TEXT("Bee"), false, Line, bMoney) && !Net.PendingOrder.bValid
+				&& Net.Company.Bank == 800 && UCompanyComponent::IsOwned(W, Ratchet);
+			Check(bSigned, FString::Printf(TEXT("countersigned by the other: paid, owned (bank %d)"), Net.Company.Bank));
+			const bool bBack = Company->ServerShopAction(EWishBookAction::Return, Ratchet, KeyA, NameA, true, Line, bMoney) && Net.Company.Bank == 2000
+				&& !UCompanyComponent::IsOwned(W, Ratchet);
+			Check(bBack, FString::Printf(TEXT("returned by the host: refunded, not owned (bank %d)"), Net.Company.Bank));
 			Company->DebugShopCrewOverride = 0;
 		}
 
@@ -736,22 +739,23 @@ namespace TTMUpgradeTestLocal
 			}
 			ATieDownPoint::SetSelfLatchEveryTickForTest(false);
 			ReleaseAllStraps(W);
-			// The liftable manifest crates (not bags) and one liftable bag, if any
+			// The liftable crates on the manifest (the ones a tie-down sees; not bags, not the depot nozzle) and one bag, if any
 			TArray<ACargoCrate*> Liftable;
-			for (TActorIterator<ACargoCrate> It(W); It; ++It)
+			const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(W);
+			for (const FCargoManifestEntry& Entry : Manifest ? Manifest->GetManifest().Entries : TArray<FCargoManifestEntry>())
 			{
-				const UCargoItemComponent* Item = It->FindComponentByClass<UCargoItemComponent>();
-				const UGrabbableComponent* Grab = It->GetGrabbable();
-				if (It->IsHidden() || !Item || Item->ManifestId.IsNone() || Item->ManifestId == TEXT("DEPOT_NOZZLE") || !Grab || !Grab->CanLiftWith(1, Grabber->LiftCapacityKg))
+				ACargoCrate* Crate = Cast<ACargoCrate>(Entry.Crate);
+				const UGrabbableComponent* Grab = Crate ? Crate->GetGrabbable() : nullptr;
+				if (!Crate || Entry.bRemoved || Crate->IsHidden() || !Grab || !Grab->CanLiftWith(1, Grabber->LiftCapacityKg) || Grab->GetMassKg() <= 0.0f)
 				{
 					continue;
 				}
-				if (Item->CrateType && Item->CrateType->bIsLuggage)
+				if (UCargoManifestComponent::IsLuggageEntry(Entry))
 				{
-					Bag = Bag.IsValid() ? Bag : TWeakObjectPtr<ACargoCrate>(*It);
+					Bag = Bag.IsValid() ? Bag : TWeakObjectPtr<ACargoCrate>(Crate);
 					continue;
 				}
-				Liftable.Add(*It);
+				Liftable.Add(Crate);
 			}
 			Liftable.Sort([](const ACargoCrate& X, const ACargoCrate& Y) { return X.GetGrabbable()->GetMassKg() < Y.GetGrabbable()->GetMassKg(); });
 			// The point nearest the hold's middle that isn't popped

@@ -25,7 +25,7 @@ run_one() {
   grep -aq "UPGRADETEST PASS" "$log" || status=1
 }
 run_one "/Game/Maps/Test/Lvl_CargoRun" "quit" "upgrade_cargo"
-run_one "/Game/Maps/Test/Lvl_PassengerRun" "seats quit" "upgrade_seats"
+[ -z "$CARGO_ONLY" ] && run_one "/Game/Maps/Test/Lvl_PassengerRun" "seats quit" "upgrade_seats"
 real_after=$(real_saves)
 if [ "$real_before" != "$real_after" ]; then echo "REALSAVE BAD the real company saves changed ($real_before ->$real_after)"; exit 1; fi
 echo "REALSAVE ok every TTM_Company_<n>.sav unchanged ($real_after )"
