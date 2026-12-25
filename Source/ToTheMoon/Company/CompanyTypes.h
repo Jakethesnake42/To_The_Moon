@@ -17,6 +17,48 @@ namespace TTMCompany
 	constexpr int32 CompanyNameMaxLength = 48;
 }
 
+/** R3 (Docs/RewardLoop_Plan.md "R3 build spec"): the catalogue ids of the ship upgrades that change play. */
+namespace TTMUpgrades
+{
+	inline FName QuickRatchet() { static const FName Id(TEXT("UPG_QuickRatchet")); return Id; }
+	inline FName LongHose() { static const FName Id(TEXT("UPG_LongHose")); return Id; }
+	inline FName PaddedSeats() { static const FName Id(TEXT("UPG_PaddedSeats")); return Id; }
+}
+
+/**
+ *  R3: the ship upgrades' effects. The defaults ARE the Upgrade rows of Data/Milestone5_Rewards.csv (economy-designer owns
+ *  them; keep the two in step). Upgrade.QuickRatchetSetDownMaxSpeedCmS is physics-netcode's (ACargoCrate's set-down mark),
+ *  not here. On UCompanyComponent (EditDefaultsOnly); read with UCompanyComponent::GetUpgradeTuning on any side.
+ */
+USTRUCT(BlueprintType)
+struct FUpgradeTuning
+{
+	GENERATED_BODY()
+
+	/** Upgrade.QuickRatchetSelfLatch: with UPG_QuickRatchet, before lift-off a crate set down by hand on a free tie-down
+	 *  spot straps itself after StrapHoldSeconds x QuickRatchetHoldMultiplier at rest with nobody holding it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Upgrades|Quick-Ratchet")
+	bool bQuickRatchetSelfLatch = true;
+
+	/** Upgrade.QuickRatchetHoldMultiplier: the strap and unstrap holds (and the self-latch's rest time) x this. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Upgrades|Quick-Ratchet", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float QuickRatchetHoldMultiplier = 0.5f;
+
+	/** Upgrade.LongHoseLengthCm: the depot hose's length at refuel open with UPG_LongHose (as built: 1200). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Upgrades|Long-Reach Hose", meta = (ClampMin = "100", Units = "Centimeters"))
+	float LongHoseLengthCm = 1800.0f;
+
+	/** Upgrade.LongHoseClampEvery: the coupling holds the 1st, 1+N th, 1+2N th... unbraced surge of each refuel (2: every
+	 *  other one). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Upgrades|Long-Reach Hose", meta = (ClampMin = "1"))
+	int32 LongHoseClampEvery = 2;
+
+	/** Upgrade.PaddedSeatMoodLossMultiplier: a seated passenger's mood losses x this with UPG_PaddedSeats (never the
+	 *  thrown-from-seat one; gains unchanged). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Upgrades|Padded Seats", meta = (ClampMin = "0", ClampMax = "1"))
+	float PaddedSeatMoodLossMultiplier = 0.6f;
+};
+
 /**
  *  The bank's tuning (Docs/RewardLoop_Plan.md section 1, Docs/Economy.md "Other decisions in this pass" 4). The
  *  defaults ARE the Bank rows of Data/Milestone5_Rewards.csv (economy-designer owns them; keep the two in step). On

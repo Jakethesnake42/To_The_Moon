@@ -29,6 +29,11 @@ namespace TTMRefuelBridge
 	/** Server (replicates): the prop on the hose (null = none). */
 	void SetHoseTetheredActor(USceneComponent* Tether, AActor* Prop);
 
+	/** Server (replicates): the hose's length (cm), at rest only (UHoseTetherComponent::SetHoseLengthAtRest: a shorter hose
+	 *  waits while the nozzle is held or beyond it). False when not applied or without a tether. R3: the Long-Reach hose at
+	 *  refuel open; never during flow. */
+	bool SetHoseLengthCm(USceneComponent* Tether, float LengthCm);
+
 	/** Any side: hose length and current distance (cm); 0 without a tether. */
 	float GetHoseLengthCm(const USceneComponent* Tether);
 	float GetHoseDistanceCm(const USceneComponent* Tether);

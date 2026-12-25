@@ -50,6 +50,7 @@
 #include "Passengers/InFlightEventComponent.h"
 #include "Passengers/TicketCheckComponent.h"
 #include "Company/HangarGate.h"
+#include "Company/UpgradeFit.h"
 
 namespace TTMMissionHUDHelpers
 {
@@ -821,6 +822,14 @@ void AToTheMoonHUD::DrawHUD()
 			DrawNotice(PromptBottom + Gap, 0.7f);
 		}
 		DrawPilotPanel();
+
+		// R3: "Fitted: Quick-Ratchet Tie-Downs" under the top stack for 4 s after a live fit (every machine)
+		FString FitLine;
+		if (const UUpgradeFitSubsystem* Fit = UUpgradeFitSubsystem::Get(this); Fit && Fit->GetRecentFitLine(FitLine))
+		{
+			TTMHudDrawLocal::HudDrawPanel(Canvas, GEngine->GetMediumFont(), GetTextScale() * NextStepScaleFactor, { FitLine },
+				{ TTMHudDrawLocal::HudGoGreen() }, Canvas->ClipX * 0.5f, (StackBottom > 0.0f ? StackBottom : 0.02f * Canvas->ClipY) + Gap, -1.0f, false, false);
+		}
 
 		// F5 held-tool strip, bottom centre: "Extinguisher 9.5 s", "Welder: cable 6/9 m" (amber near the end), "Tape 3/4"
 		FString ToolLine;

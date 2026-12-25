@@ -43,8 +43,15 @@ public:
 	/** Test hook (ttm.WishBookTest): turns to this item's page. */
 	void ShowItemForTest(FName Id);
 
-	/** Test hook: ORDER, RETURN, CANCEL, CLOSE, PREV or NEXT (null if unknown). */
+	/** Test hook: ORDER, RETURN, CANCEL, CLOSE, PREV, NEXT, or the tabs SHIP and CABIN (null if unknown). */
 	UButton* GetButtonForTest(const FString& Which) const;
+
+	/** Test hooks (R3): the open tab (0 SHIP, 1 CABIN) and the item on the open page. */
+	int32 GetTabForTest() const;
+	FName GetShownItemForTest() const;
+
+	/** R3: the tab an item is listed under (0 SHIP for Kind ShipUpgrade, 1 CABIN for the rest). */
+	static int32 GetTabForId(FName Id);
 
 protected:
 
@@ -76,6 +83,15 @@ private:
 
 	UFUNCTION()
 	void HandleCloseClicked();
+
+	UFUNCTION()
+	void HandleShipTabClicked();
+
+	UFUNCTION()
+	void HandleCabinTabClicked();
+
+	/** R3: opens a tab (0 SHIP, 1 CABIN) on its first page; PageIds become that tab's items. */
+	void SetTab(int32 Tab, bool bSound);
 
 	// Builders: everything sits on the 1600 x 1000 canvas at the art's pixel positions
 	UTextBlock* AddText(const FString& Text, FName Typeface, int32 Size, const FLinearColor& Color, const FVector2D& At, const FVector2D& Box = FVector2D::ZeroVector);
@@ -162,9 +178,15 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UButton> NextButton;
 	UPROPERTY(Transient) TObjectPtr<UButton> CloseButton;
 
-	/** The book's pages (InShop ids) and the one open. */
+	/** R3: the tab images (SHIP, CABIN, YOU) and the clear buttons over the live ones (SHIP, CABIN). */
+	UPROPERTY(Transient) TArray<TObjectPtr<UImage>> TabImages;
+	UPROPERTY(Transient) TArray<TObjectPtr<UButton>> TabButtons;
+
+	/** The whole book (InShop ids, table order), the open tab's pages and the one open. Page turns stay in the tab. */
+	TArray<FName> AllPageIds;
 	TArray<FName> PageIds;
 	int32 PageIndex = 0;
+	int32 TabIndex = 0;
 
 	/** What the page was last built from (a change rebuilds it). */
 	int32 ShownCompanySerial = -1;

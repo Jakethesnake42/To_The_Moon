@@ -212,8 +212,16 @@ public:
 
 	// ---- Stage 12: mood, wants, speech (server unless marked) ----
 
-	/** Mood change with a reason for the log; clamps 0-100, updates the band (a band change says a line). */
+	/** Mood change with a reason for the log; clamps 0-100, updates the band (a band change says a line). R3: a loss
+	 *  while seated (NetState.Seat set, belted or not; not a stowaway) is x PaddedSeatMoodLossMultiplier when
+	 *  UPG_PaddedSeats is owned. */
 	void AddMood(float Delta, const TCHAR* Why);
+
+	/** AddMood without the padded seats (being thrown from the seat, led or carried out of one, falls, debug sets). */
+	void AddMoodUncushioned(float Delta, const TCHAR* Why);
+
+	/** Any side: Delta as a seated passenger would take it now (the padded seats on a loss), for logs and tests. */
+	float GetCushionedMoodDelta(float Delta) const;
 
 	/** Debug: set the mood outright. */
 	void SetMood(float NewMood);

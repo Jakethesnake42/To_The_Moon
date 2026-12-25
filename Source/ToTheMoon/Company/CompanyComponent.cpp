@@ -131,6 +131,51 @@ UCompanyComponent* UCompanyComponent::Get(const UObject* WorldContextObject)
 	return GameState ? GameState->FindComponentByClass<UCompanyComponent>() : nullptr;
 }
 
+bool UCompanyComponent::IsOwned(const UObject* WorldContextObject, FName ItemId)
+{
+	const UCompanyComponent* Company = Get(WorldContextObject);
+	if (!Company || ItemId.IsNone())
+	{
+		return false;
+	}
+#if !UE_BUILD_SHIPPING
+	if (const bool* bForced = Company->ForcedOwnership.Find(ItemId))
+	{
+		return *bForced;
+	}
+#endif
+	return Company->NetState.Company.OwnedIds.Contains(ItemId);
+}
+
+const FUpgradeTuning& UCompanyComponent::GetUpgradeTuningFor(const UObject* WorldContextObject)
+{
+	static const FUpgradeTuning Defaults;
+	const UCompanyComponent* Company = Get(WorldContextObject);
+	return Company ? Company->UpgradeTuning : Defaults;
+}
+
+void UCompanyComponent::SetForcedOwnership(FName ItemId, int32 State)
+{
+	if (State < 0)
+	{
+		ForcedOwnership.Remove(ItemId);
+	}
+	else
+	{
+		ForcedOwnership.Add(ItemId, State != 0);
+	}
+}
+
+bool UCompanyComponent::GetForcedOwnership(FName ItemId, bool& bOutOwned) const
+{
+	if (const bool* bForced = ForcedOwnership.Find(ItemId))
+	{
+		bOutOwned = *bForced;
+		return true;
+	}
+	return false;
+}
+
 bool UCompanyComponent::HasServerAuthority() const
 {
 	return GetOwner() && GetOwner()->HasAuthority();

@@ -25,6 +25,21 @@ class UStaticMeshComponent;
  *  Server: strap rules, StrappedCrate, the secure switch; lets go of a crate that ends up far away (debug teleports).
  *  Clients: StrappedCrate replicates; each machine stretches the Hi-Vis band (two scaled segments of StrapBandMesh:
  *           point to the crate's near top edge, then across the top) while it is strapped. Cosmetic.
+ *
+ *  R3 Quick-Ratchet (UPG_QuickRatchet, Docs/RewardLoop_Plan.md "R3 build spec" 1), read live through
+ *  UCompanyComponent::IsOwned:
+ *   - the strap and unstrap holds x QuickRatchetHoldMultiplier (0.75 s / 0.5 s), fixed when each hold starts (server:
+ *     OnUseStarted; client: the first read of its local hold), so a change mid-hold never cuts a hold short;
+ *   - server, before lift-off: the self-latch. The candidate FindStrapCandidate picks (the nearest strappable crate in
+ *     reach) straps itself when it is a cargo crate (never a bag) that was set down by hand
+ *     (ACargoCrate::WasSetDownByHand) and has rested untouched (IsRestingUntouched, MaxStrapSpeedCmS) for
+ *     StrapHoldSeconds x the multiplier, unless it rests on other cargo (IsRestingOnCargo, checked once per rest). When
+ *     two free points both have the crate as their candidate, the nearer one latches it. Not while the point is pressed,
+ *     popped or holds a crate.
+ *   - every machine: the ratchet head (SM_TieDown_QuickRatchet) beside the D-ring while fitted, hidden while the point
+ *     is popped, yawed 180 deg when its tag would face away from the aisle; the Fit-Out ripple; "zip-zip-clack"
+ *     (SFX_QuickRatchetStrap) and a lever dip on a strap with the upgrade, SFX_QuickRatchetRelease on a hand unstrap
+ *     (an unreliable multicast: live only).
  *  Place the actor on the floor at the D-ring (its location is the strap anchor). Never place one in the cargo doorway
  *  or the leaf's path: the kinematic door leaf passes through a strapped (secured) crate. Set Strap Band Mesh to a cube
  *  centred on its pivot (e.g. /Engine/BasicShapes/Cube) with a Hi-Vis material.
@@ -45,6 +60,7 @@ public:
 	virtual FText GetUsePrompt() const override;
 	virtual FText GetUsePromptFor(const APlayerController* User) const override;
 	virtual float GetUseHoldSeconds() const override;
+	virtual float GetUseHoldSecondsFor(const APlayerController* User) const override;
 	virtual bool GetUseWarningFor(const APlayerController* User, FText& OutWarning) const override;
 	virtual bool CanContinueUse(const APlayerController* User) const override;
 	virtual bool CanStartUse(APlayerController* User, FText& OutRefusal) const override;
@@ -68,6 +84,20 @@ public:
 
 	/** Server: lets go of the strapped crate, if any (unstrap, mission reset). */
 	void ReleaseStrap(const TCHAR* Why);
+
+	/** Any side: the Quick-Ratchet's ratchet head is drawn here now (fitted, the mesh imported, the point not popped). */
+	bool IsRatchetShown() const;
+
+	/** Any side: the ratchet head is turned 180 deg (its tag faces the aisle). */
+	bool IsRatchetFlipped() const { return bRatchetFlipped; }
+
+	/** Server: the crate the self-latch is timing here and for how long it has rested (s; -1 = none). Tests and logs. */
+	AActor* GetSelfLatchCandidate(float& OutRestSeconds) const;
+
+	/** Server, tests: the self-latch's rest check runs every tick instead of at SelfLatchCheckSeconds. */
+	static void SetSelfLatchEveryTickForTest(bool bEveryTick);
+
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 protected:
 
@@ -101,6 +131,23 @@ protected:
 	/** Hold time to unstrap. Tuning (spec: 1 s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tie-down", meta = (ClampMin = "0", Units = "Seconds"))
 	float UnstrapHoldSeconds = 1.0f;
+
+	/** R3: the Quick-Ratchet's ratchet head (SM_TieDown_QuickRatchet, pivot at the D-ring, +X along the rail). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tie-down|Quick-Ratchet")
+	TObjectPtr<UStaticMeshComponent> RatchetMesh;
+
+	/** R3: turn the ratchet head 180 deg where its tag (+Y face) would point away from the hold's centre line (art brief
+	 *  R3.1). Off: as placed, plus RatchetYawDeg. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tie-down|Quick-Ratchet")
+	bool bRatchetFacesAisle = true;
+
+	/** R3: extra yaw on the ratchet head (deg) for a point whose X is not along its rail. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tie-down|Quick-Ratchet")
+	float RatchetYawDeg = 0.0f;
+
+	/** R3: the self-latch's rest check runs this often on the server (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tie-down|Quick-Ratchet", meta = (ClampMin = "0", Units = "Seconds"))
+	float SelfLatchCheckSeconds = 0.05f;
 
 	/** Server: a strapped crate whose centre ends up further than this from the point is let go (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tie-down", meta = (ClampMin = "50", Units = "Centimeters"))
@@ -139,6 +186,30 @@ private:
 	/** Server: straps Crate here and locks it. */
 	void StrapCrate(AActor* Crate, const TCHAR* Why);
 
+	/** The strap and unstrap hold right now (x QuickRatchetHoldMultiplier when the Quick-Ratchet is owned). */
+	float GetStrapHoldSecondsNow() const;
+	float GetUnstrapHoldSecondsNow() const;
+
+	/** Server: one step of the self-latch (see the class comment). */
+	void UpdateSelfLatch();
+	void ResetSelfLatch();
+
+	/** Server: the free point (no crate, not pressed, not popped) nearest to Crate whose own candidate is Crate. */
+	ATieDownPoint* FindNearestPointLatching(AActor* Crate) const;
+
+	/** Any side: the ratchet head's mesh, yaw and visibility from the fit, the popped state and the art. */
+	void RefreshRatchet();
+
+	/** UUpgradeFitSubsystem: an upgrade was fitted or removed on this machine. */
+	void HandleUpgradeFit(FName ItemId, bool bOwned, bool bLive);
+	FDelegateHandle UpgradeFitHandle;
+
+	/** Every machine, live only: the Quick-Ratchet's strap (zip-zip-clack and the lever dip) or release sound. */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastQuickRatchetCue(bool bStrap);
+
+	void UpdateTickEnabled();
+
 	UFUNCTION()
 	void OnRep_StrappedCrate();
 
@@ -149,4 +220,28 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_StrappedCrate)
 	TObjectPtr<AActor> StrappedCrate;
+
+	/** R3: hold times fixed at the start of each hold. Server: per player (OnUseStarted to OnUseStopped). Client: the
+	 *  local player's current hold (by its hold number). */
+	TMap<TWeakObjectPtr<const APlayerController>, float> LockedHoldSeconds;
+	mutable TWeakObjectPtr<const APlayerController> ClientLockedUser;
+	mutable uint8 ClientLockedHoldId = 0;
+	mutable float ClientLockedSeconds = -1.0f;
+
+	/** Server: the self-latch's rest timer. LatchRestedCargo: the crate timed here was found resting on cargo (no new
+	 *  traces until it is disturbed or another crate takes its place). */
+	TWeakObjectPtr<AActor> LatchCandidate;
+	double LatchRestStart = -1.0;
+	double NextLatchCheckTime = 0.0;
+	TWeakObjectPtr<AActor> LatchRestedOnCargo;
+
+	/** Every machine: the Quick-Ratchet is fitted here (UUpgradeFitSubsystem). */
+	bool bQuickRatchetFitted = false;
+	bool bRatchetFlipped = false;
+	bool bRatchetYawSet = false;
+	/** Cosmetic: the lever dip on a strap (world time it started, -1 = none). */
+	double RatchetDipStart = -1.0;
+	double FitPuffAt = -1.0;
+	bool bFitPuffClatter = false;
+	double NextRatchetRefreshTime = 0.0;
 };

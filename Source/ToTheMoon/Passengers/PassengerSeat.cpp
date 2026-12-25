@@ -5,6 +5,10 @@
 #include "Passengers/PassengerManifestComponent.h"
 #include "Passengers/PassengerTypes.h"
 #include "Mission/MissionDirectorComponent.h"
+#include "Company/CompanyTypes.h"
+#include "Company/UpgradeFit.h"
+#include "EVA/EvaTypes.h"
+#include "TimerManager.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -95,6 +99,14 @@ APassengerSeat::APassengerSeat()
 		CallDingSound = DingFinder.Get();
 	}
 
+	// R3: the Deluxe Padded Seats overlay (same pivot as the seat; no collision; hidden until fitted)
+	CushionMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CushionMesh"));
+	CushionMesh->SetupAttachment(SeatMesh);
+	CushionMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CushionMesh->SetCanEverAffectNavigation(false);
+	CushionMesh->SetGenerateOverlapEvents(false);
+	CushionMesh->SetVisibility(false);
+
 	SeatLabel = CreateDefaultSubobject<UTextRenderComponent>(TEXT("SeatLabel"));
 	SeatLabel->SetupAttachment(Root);
 	SeatLabel->SetRelativeLocation(FVector(-20.0f, 0.0f, 125.0f));
@@ -122,6 +134,66 @@ void APassengerSeat::BeginPlay()
 	ShownCallPress = CallState.PressCount;
 	RefreshBeltMeshes();
 	RefreshCallLamp();
+
+	// R3: the tufted cushions ship; the flat pads only if the tufted mesh is missing; neither = not shown
+	if (CushionMesh && !CushionMesh->GetStaticMesh())
+	{
+		UStaticMesh* Cushion = TTMEva::LoadEvaArt(TEXT("SM_Cabin_Seat_Tufted"));
+		CushionMesh->SetStaticMesh(Cushion ? Cushion : TTMEva::LoadEvaArt(TEXT("SM_Cabin_Seat_Padded")));
+	}
+	if (UUpgradeFitSubsystem* Fit = UUpgradeFitSubsystem::Get(this))
+	{
+		UpgradeFitHandle = Fit->OnFitChanged.AddUObject(this, &APassengerSeat::HandleUpgradeFit);
+		if (CushionMesh)
+		{
+			CushionMesh->SetVisibility(Fit->IsFitted(TTMUpgrades::PaddedSeats()));
+		}
+	}
+}
+
+void APassengerSeat::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UUpgradeFitSubsystem* Fit = UUpgradeFitSubsystem::Get(this))
+	{
+		Fit->OnFitChanged.Remove(UpgradeFitHandle);
+	}
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(FitPuffHandle);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+bool APassengerSeat::IsCushionShown() const
+{
+	return CushionMesh && CushionMesh->IsVisible() && CushionMesh->GetStaticMesh() != nullptr;
+}
+
+void APassengerSeat::HandleUpgradeFit(FName ItemId, bool bOwned, bool bLive)
+{
+	if (ItemId != TTMUpgrades::PaddedSeats() || !CushionMesh)
+	{
+		return;
+	}
+	CushionMesh->SetVisibility(bOwned);
+	// The Fit-Out Crew: a ripple seat by seat, 0.1 s apart, one clatter (art brief R3.4)
+	UWorld* World = GetWorld();
+	if (!bLive || !bOwned || !World || GetNetMode() == NM_DedicatedServer || !CushionMesh->GetStaticMesh())
+	{
+		return;
+	}
+	int32 Count = 0;
+	const int32 Index = UUpgradeFitSubsystem::GetRippleIndex(this, Count);
+	const bool bClatter = Index == Count / 2;
+	World->GetTimerManager().SetTimer(FitPuffHandle, FTimerDelegate::CreateWeakLambda(this, [this, bClatter]()
+	{
+		const FVector At = CushionMesh ? CushionMesh->Bounds.Origin : GetActorLocation();
+		UUpgradeFitSubsystem::PlayFitOutPuff(this, At, 1.0f);
+		if (bClatter)
+		{
+			UUpgradeFitSubsystem::PlayFitOutClatter(this, At);
+		}
+	}), FMath::Max(0.01f, 0.1f * Index), false);
 }
 
 void APassengerSeat::RefreshCallLamp()

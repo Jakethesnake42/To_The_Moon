@@ -213,4 +213,11 @@ private:
 
 	/** Server: set by TryDepart around AdvancePhase, for the close's "how". */
 	FString PendingDepartHow;
+
+	/** Server, R3: the depot hose's length as built (read at the first refuel open; the Long-Reach hose replaces it while
+	 *  owned, and it goes back when not). -1 = not read yet. */
+	float AsBuiltHoseLengthCm = -1.0f;
+
+	/** Server, R3: the depot hose's length for this refuel (Long-Reach when owned), set at the open. */
+	void ApplyHoseLengthAtOpen(USceneComponent* Tether);
 };

@@ -58,6 +58,25 @@ public:
 
 	const FCompanyTuning& GetTuning() const { return Tuning; }
 
+	// ---- R3: ship upgrades (Docs/RewardLoop_Plan.md "R3 build spec", "Shared code") ----
+
+	/**
+	 *  Any side, static: the replicated company's OwnedIds holds ItemId, unless ttm.Upgrade.Force overrides it in this
+	 *  world (not in Shipping). Every upgrade reads ownership through this one call, live at the moment of use (never the
+	 *  save, never cached at MissionStart). False with no company yet (a client before its first update).
+	 */
+	static bool IsOwned(const UObject* WorldContextObject, FName ItemId);
+
+	/** Any side: the upgrades' tuning (Data/Milestone5_Rewards.csv Upgrade rows); the defaults with no company yet. */
+	static const FUpgradeTuning& GetUpgradeTuningFor(const UObject* WorldContextObject);
+	const FUpgradeTuning& GetUpgradeTuning() const { return UpgradeTuning; }
+
+	/** Debug (ttm.Upgrade.Force, tests): this world's override for ItemId: 1 owned, 0 not owned, -1 back to the company. */
+	void SetForcedOwnership(FName ItemId, int32 State);
+
+	/** The override for ItemId, if any (OutOwned is it). */
+	bool GetForcedOwnership(FName ItemId, bool& bOutOwned) const;
+
 	/**
 	 *  The statement's bank math (Economy decision 4, Tools/EconomySim/reward_sim.py career()): closing = opening + net;
 	 *  if that is below zero, Easy Credit takes EasyCreditRatePercent of the debt (rounded to whole credits, at least
@@ -170,7 +189,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Company")
 	FCompanyTuning Tuning;
 
+	/** R3: the ship upgrades' numbers (defaults = Data/Milestone5_Rewards.csv, the Upgrade rows). */
+	UPROPERTY(EditDefaultsOnly, Category = "Company")
+	FUpgradeTuning UpgradeTuning;
+
 private:
+
+	/** R3 debug: ttm.Upgrade.Force overrides in this world (never replicated, never saved; Shipping never sets any). */
+	TMap<FName, bool> ForcedOwnership;
 
 	UFUNCTION()
 	void HandleMissionStarted(EMissionRunType RunType);
