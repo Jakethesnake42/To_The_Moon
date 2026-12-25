@@ -1276,7 +1276,7 @@ Status: **Built, needs playtest** (reviewed by reading at 9915c6d, 24 Dec 2026; 
 ### Refills and the pilot line (F6e-2)
 Status: **Built, needs playtest** (reviewed by reading at dd0f72c, 24 Dec 2026; editor round passed the valve, locker, pilot line, input assets and keys at 0 ms and 100 ms / 2 %; the rail Ctrl carry-over fix was being hand-tested at review time). Refills are free. Times are in `FEvaAirlockTuning`, not `Data/`.
 
-- **Suit locker.** Suited with the tank under 99.5 percent, Use is "Refill your Gibby Jets (72%)": hold 4 s (`LockerRefillSeconds`), full at the end, nothing if let go early. Any locker. With a full tank Use takes the suit off, so a part-empty suit is refilled before it can be taken off.
+- **Suit locker.** Suited with the tank under 99.5 percent, Use is "Refill your Gibby Jets (72%)": hold 4 s (`LockerRefillSeconds`), full at the end, nothing if let go early. Any locker. With a full tank Use takes the suit off, so a part-empty suit is refilled before it can be taken off. The same hold fills the suit air tank (see "Crew vitals").
 - **JET TOP-UP valve (`AEvaJetTopUpValve`).** On the hold's port wall by the rear-door CYCLE panel, at (-200, -485, 200) in `Lvl_CargoRun` and `Lvl_PassengerRun`. Hold Use: empty to full in 6 s (`ValveRefillSeconds`), any part of the hold counts, sent every 0.25 s. Only suited and inside the rear door plane (10 cm margin); works in a vented hold. Refused unsuited, outside, or full. The hold ends when full, past the plane, or with the suit off. Two players can fill at once, each at full rate. Look and sound: see "Look and sound (F6e-3)" below.
 - **Pilot line.** CREW OUTSIDE shows each spacewalker's tank in 5 percent steps, rounded down: "CREW OUTSIDE: 1 (Zib, jets 40%)".
 - **Co-op split.** The server does both refills and sends the level to the owner as a serial plus level. It checks suit, place, reach and sight itself. The prompt and the knob show on every machine.
@@ -1303,8 +1303,31 @@ Status: **Built, needs playtest** (reviewed by reading at 180334b, 24 Dec 2026; 
 - **The pack's turn is fixed,** measured idle, walking and floating. Poses with another torso twist would leave the nozzles off line.
 - **A second player joining or leaving the valve** restarts its ticks.
 
+## Crew vitals (stage 17 V1)
+Status: **Built, needs playtest** (reviewed by reading at 2033f31, 24 Dec 2026; the headless vitals test passes 35 checks and the jets, lag and valve tests still pass; the 2P editor test was running at review time). Spec and checklists: `Docs/Vitals_Plan.md`. All numbers are PLACEHOLDER in `FCrewVitalsTuning` (not in `Data/`). No blackout and no death yet: at 0 only a log line and a red row.
+
+- **Who.** Every crew member has Air, Warmth and Health (0-100), and a suit air tank while suited. Passengers have none. Nothing hurts Health yet except debug; it comes back 1 a second after 10 s without a hit.
+- **Good air** refills Air (20 a second) and Warmth (10 a second). The suit tank is not used.
+- **Bad air, suited.** The tank feeds you (4 min from full) and Warmth holds. Empty tank: Air to 0 in 10 s.
+- **Bad air, unsuited** (seconds from full to 0, Air / Warmth): outside on the float ring 30 / 45; outside with no ring 10 / 30; vented or drafted room 60 / 90; holed room 180 per hole / none.
+- **Rooms.** The hold is Vented (cycling or vented), else Drafted (rear door open in flight), else Holed (cargo hold leaking), else good. Fore (cabin, service bay, cockpit) is Drafted when the hold is vented or drafted and the inner door is not sealed, else Holed (nose or either cabin side), else good. Sealed or plugged holes don't count. Off the ship is good air.
+- **When it drains.** Only in a running mission with the ship in Flight or Docking. No drain on the pad, taxi, takeoff, climb, ascent, docked, shore leave or after the mission. Refills always run.
+- **HUD row** (owner only, above the wrist strip): `AIR 2:41  |  hold vented`, `AIR 0:08  |  outside, no suit`, `COLD 55`, `HURT 80`. Red and blinking when low, solid at 0. Dim while the suit has air and nothing drains; the seated pilot does not see it then.
+- **Suit tank.** Full when the suit goes on, gone when it comes off. One 4 s locker hold fills the air tank and the jets ("Refill your suit (air 40%, jets 72%)"). The JET TOP-UP valve fills jets only.
+- **Pilot line.** CREW OUTSIDE adds the air time in 10 s steps: "Zib, air 2:10, jets 40%".
+- **Reset.** `MissionStart` puts everyone back to full. Late joiners start full.
+- **Co-op split.** The server owns and steps every value at 10 Hz. The values go to their owner only; everyone gets Fine or Low, and an outside spacewalker's tank time. The room lookup reads only state that already replicates.
+- **Debug (not in Shipping).** `Vitals [player]`, `VitalsSet <Air|Warmth|Health> <0-100> [player]`, `SuitAir <0-100> [player]`, `VitalsGod [on|off]`, `AirShow`, `ttm.VitalsTest`.
+- **Code:** `Vitals/CrewVitalsComponent`, `Vitals/CrewVitalsTypes.h`, `Vitals/ShipAir`, `Vitals/VitalsTest.cpp`, `EVA/EvaSuitLocker`, `EVA/EvaAirlock` (pilot line), `ToTheMoonHUD`, `ToTheMoonPlayerController` (debug), `Tools/Tests/vitals/vitals_headless.sh`.
+
+### Crew vitals known limits and open issues (reviewer-qa, 24 Dec 2026, reading only)
+- **Walking out of an open rear door unsuited gives the float ring rate (30 s), not 10 s:** every unsuited person adrift is given the ring.
+- **The state drops back to Fine for about 7 s when the suit tank runs dry,** until Air is under 30.
+- **Empty tank in good air** shows `AIR 0:00`, dim.
+- **A rear door open during Docking** leaves the hold reading good air (Drafted counts in Flight only).
+
 ## Planned: vitals, death, rough-housing and side gigs (milestone 5, stages 17-21)
-Status: **Planned (19 Dec 2026), nothing built; waiting on Jake's go-ahead.** Replaces the old stages 17-20 (side gigs with catches, prank charges, the Gibby Hotline). Specs: `Docs/Vitals_Plan.md` (17), `Docs/SideGigs_Plan.md` (18-21), summary in `Docs/MissionFlow_Plan.md` section 11.
+Status: **Planned (19 Dec 2026). Stage 17 V1 is built (see "Crew vitals"); the rest is not.** Replaces the old stages 17-20 (side gigs with catches, prank charges, the Gibby Hotline). Specs: `Docs/Vitals_Plan.md` (17), `Docs/SideGigs_Plan.md` (18-21), summary in `Docs/MissionFlow_Plan.md` section 11.
 
 - **Vitals (17):** Air, Warmth, Health per crew member (server, values owner-only). Outside unsuited, a vented hold and a holed room drain them; the suit tank lasts 4 min. Air or Warmth at 0: a 15 s blackout a crewmate can revive (carry to air, reel, tow, spare air canister); then death. Health 0 kills at once. Dead players spectate the living until the mission ends; all crew dead ends the mission (towed, TOTAL LOSS).
 - **Rough-housing (18):** thrown props knock out crew, passengers and stowaways for 1-3 s (ragdoll, 4 s immunity); a crewmate's tether can be unhooked (1.5 s, the victim can brace).

@@ -388,6 +388,30 @@ owner-only state; nothing in the movement or prediction changes (the jets tank s
 - The suit tank fills to 100 on suit-up whatever it was (a suit from the locker is a full one). The gate also stops
   drains in `VitalsGod`. The HUD debug line is shown with `AirShow` (one switch for both). [Claude, 24 Dec 2026]
 
+### V1 playtest checklist (reviewer-qa, 24 Dec 2026; on top of the V1 test list)
+
+**Solo**
+- [ ] `SuitAir 3` in a vented hold: watch the row and `Vitals` as the tank runs dry (the state should stay Low).
+- [ ] Empty tank, then cycle in: what the row says while Air comes back.
+- [ ] Walk out of an open rear door unsuited: note the rate (the list says 10 s; the code gives the ring's 30 s).
+- [ ] `AirShow`: stand by each hold wall, both doorways and in the pilot seat; the space named is right.
+
+**2 players**
+- [ ] Client is the pilot: the CREW OUTSIDE line with air, jets and a beacon still fits, with three spacewalkers if possible.
+- [ ] The row does not overlap the adrift or ring text, the tool strip or the use prompt, in the seat too.
+- [ ] One refills at the locker while the other is outside; both lockers at once.
+
+**With lag (100 ms / 2 %, then 200 ms / 2 %)**
+- [ ] Cycle out and in, and open the inner door in a blowout: the row's cause and countdown change within the ping.
+- [ ] Locker with the tank just used: the prompt and hold time match what happens.
+
+**Try to break it**
+- [ ] Take the suit off and on to dodge an empty tank (only possible in good air).
+- [ ] Disconnect while adrift with air draining, then rejoin: fresh vitals, no stuck pilot line.
+- [ ] `MissionStart` during a locker hold and while adrift.
+- [ ] Leave `VitalsGod` on, stop PIE, start again: it stays on until turned off.
+- [ ] Throw the rear door open during the Docking approach: note what the hold reads.
+
 ## V2: blackout, revive, death
 
 **Must:** blackout at 0 Air or Warmth (15 s), everything it drops and leaves; revive by good air (to 25), canister
