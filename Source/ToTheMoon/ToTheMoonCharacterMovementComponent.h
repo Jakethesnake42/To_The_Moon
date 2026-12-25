@@ -1374,5 +1374,7 @@ private:
 	TWeakObjectPtr<AController> CrewLastController;
 	bool bCrewWasLocallyControlled = false;
 	bool bCrewControlSeen = false;
+	/** World time of the last control change here (the moves and corrections after it are logged for a few seconds). */
+	double CrewControlChangedAt = -1000.0;
 	void UpdateCrewControlChange();
 };

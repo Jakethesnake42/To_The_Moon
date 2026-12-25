@@ -70,6 +70,8 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyLeashMaxAccel = 6000.0f;
 	/** The held camera moving more than this in one frame (cm) is blended instead. */
 	constexpr float TTMCrewBodyCameraJumpCm = 40.0f;
+	/** V3 re-possess: a body this close above the floor (cm) is set on it when its owner takes it back. */
+	constexpr float TTMCrewBodyRepossessSettleCm = 150.0f;
 	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. */
 	constexpr float TTMCrewBodyRagdollStartMaxCmS = 200.0f;
 
@@ -830,6 +832,7 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewControlChange()
 	const bool bWasLocal = bCrewWasLocallyControlled;
 	bCrewControlSeen = true;
 	CrewLastController = Controller;
+	CrewControlChangedAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	bCrewWasLocallyControlled = bLocal;
 	if (bFirst)
 	{
@@ -867,10 +870,39 @@ void UToTheMoonCharacterMovementComponent::UpdateCrewControlChange()
 		// back to the engine default. A body reset at MissionStart is still and standing: the new owner's client starts from
 		// zero speed (ACharacter::PawnClientRestart), so the server does too, or the first move is corrected
 		bRunPhysicsWithNoController = Controller == nullptr || !bNormal;
-		if (bGained && bNormal && !bCarried)
+		if (bGained && bNormal && !bCarried && UpdatedComponent)
 		{
+			// A remote owner's pawn only moves when its moves arrive: one left lying crouched or a little above the floor
+			// (the reset's teleport) would hang there on the server while the owner's copy has already stood up and dropped
+			// onto the floor, and the first moves would be corrected. Stand it up and set it on the floor now, still
 			StopMovementImmediately();
+			if (CharacterOwner->bIsCrouched)
+			{
+				UnCrouch(false);
+			}
+			if (!IsMovingOnGround())
+			{
+				const FVector Start = UpdatedComponent->GetComponentLocation();
+				FHitResult Hit;
+				SafeMoveUpdatedComponent(FVector(0.0f, 0.0f, -TTMCrewBodyLocal::TTMCrewBodyRepossessSettleCm), UpdatedComponent->GetComponentQuat(), true, Hit);
+				if (Hit.IsValidBlockingHit() && IsWalkable(Hit))
+				{
+					SetMovementMode(MOVE_Walking);
+					UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: set on the floor at the re-possess (%.0f cm down)."),
+						*GetNameSafe(CharacterOwner), Start.Z - UpdatedComponent->GetComponentLocation().Z);
+				}
+				else
+				{
+					UpdatedComponent->SetWorldLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);	// no floor near: leave it falling
+				}
+			}
+			CharacterOwner->ForceNetUpdate();
 		}
+		// The teleport watch measures from where the server last saw the old owner: a body moved while it had no owner
+		// (the MissionStart reset) is not a teleport the new owner has to catch up with, it starts there
+		bServerTrackedLocationValid = false;
+		TrackServerLocation();
+		TeleportTrustBlockStart = -1.0;
 	}
 	if (bLocal && !bWasLocal && !bCrewRagdollOn)
 	{

@@ -1309,13 +1309,13 @@ void UToTheMoonCharacterMovementComponent::UpdateAttachedPawnIgnores()
 
 void UToTheMoonCharacterMovementComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
+	UpdateCrewControlChange();	// V3: a re-possess or an unpossess resets the crew-body move state before this tick's move
 	// Server, remote player: a teleport between its moves (a debug command RPC, a timer) shows up here at the latest
 	CheckServerDisplacement(TEXT("tick"));
 	ServerCheckShoveTimeout();
 	ServerTrackSuit();
 	ServerUpdateEvaTow();
 	ServerUpdateLeadDrag();
-	UpdateCrewControlChange();	// V3: a re-possess or an unpossess resets the crew-body move state before this tick's move
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	TrackServerLocation();	// based movement (standing on a moving crate) moves it inside the tick
 	UpdateClientCrateStandIgnores();
@@ -1388,8 +1388,17 @@ void UToTheMoonCharacterMovementComponent::OnTeleported()
 
 void UToTheMoonCharacterMovementComponent::ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData)
 {
+	UpdateCrewControlChange();	// V3: a re-possess seen before its first move judges anything
 	CheckServerDisplacement(TEXT("between moves"));
+	const FVector BeforeMove = UpdatedComponent ? UpdatedComponent->GetComponentLocation() : FVector::ZeroVector;
 	Super::ServerMove_PerformMovement(MoveData);
+	if (const UWorld* World = GetWorld(); World && UpdatedComponent && World->GetTimeSeconds() - CrewControlChangedAt < 4.0)
+	{
+		// V3: the first moves after a re-possess, in detail
+		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s: move stamp %.3f after the control change (+%.2f s): client at %s, server %s -> %s, mode %d."),
+			*GetNameSafe(CharacterOwner), MoveData.TimeStamp, World->GetTimeSeconds() - CrewControlChangedAt, *MoveData.Location.ToCompactString(),
+			*BeforeMove.ToCompactString(), *UpdatedComponent->GetComponentLocation().ToCompactString(), static_cast<int32>(MovementMode));
+	}
 	// After the move and its error handling (a trusted or engine adopt moves the capsule too)
 	TrackServerLocation();
 }
