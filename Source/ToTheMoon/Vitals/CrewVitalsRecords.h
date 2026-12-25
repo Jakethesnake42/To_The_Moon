@@ -51,15 +51,17 @@ public:
 
 	/** Server: the record at Index is off the dead list (a debug Revive, a re-possess at MissionStart). The record stays for the results. */
 	void SetRevived(int32 Index);
-	void SetLoneCrewPolicy(int32 Index);
+	void SetLoneCrewPolicy(int32 Index, bool bOn = true);
 
 	/** Server, V3.8: the crew this mission (aboard at MissionStart or joined later; "Crew: 2 of 3"). Once per key. */
 	void NoteCrewMember(const FString& NetIdOrName);
 	int32 GetCrewCount() const { return CrewSeen.Num(); }
 
-	/** Server, V3.8: Gibby's Lone Crew Policy was used this mission. */
-	bool IsLoneCrewPolicyUsed() const { return bLoneCrewPolicyUsed; }
-	void SetLoneCrewPolicyUsed() { bLoneCrewPolicyUsed = true; }
+	/** Server, V3.8: Gibby's Lone Crew Policy uses this mission ([Jake, 25 Dec 2026] a solo crew has LoneCrewLives lives:
+	 *  every death but the last is a use). Cleared at MissionStart; a join mid-mission keeps it. */
+	int32 GetLoneCrewPolicyUses() const { return LoneCrewPolicyUses; }
+	bool IsLoneCrewPolicyUsed() const { return LoneCrewPolicyUses > 0; }
+	void NoteLoneCrewPolicyUse() { ++LoneCrewPolicyUses; }
 
 	/** Server, V3.5: the results' CREW row, the same text however often it is built: "Crew: 2 of 3 reported for duty",
 	 *  then one line per death in record order ("Kit: forgot that the hold is the airlock. 4:12 into the flight. Body
@@ -86,7 +88,7 @@ private:
 	TArray<FString> LeftWhileDown;
 	double MissionStartTime = -1.0;
 	TArray<FString> CrewSeen;
-	bool bLoneCrewPolicyUsed = false;
+	int32 LoneCrewPolicyUses = 0;
 	FString LastLeaverKey;
 	FString LastLeaverName;
 };

@@ -244,9 +244,14 @@ struct FCrewVitalsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "0.05", Units = "Seconds"))
 	float WatchRecheckSeconds = 0.25f;
 
-	/** Gibby's Lone Crew Policy (solo, once per mission): back up at these values, woozy for LoneCrewWoozySeconds. */
+	/** Gibby's Lone Crew Policy (solo): back up at these values, woozy for LoneCrewWoozySeconds. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate")
 	bool bLoneCrewPolicy = true;
+
+	/** [Jake, 25 Dec 2026] A solo crew member's lives per mission: every death but the last is a Lone Crew Policy use
+	 *  (500 each), the last is the all-dead end. 3: two uses, the third death is TOTAL LOSS. 1: no policy. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "1", ClampMax = "9"))
+	int32 LoneCrewLives = 3;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Spectate", meta = (ClampMin = "1", ClampMax = "100"))
 	float LoneCrewAir = 25.0f;
@@ -304,6 +309,15 @@ struct FCrewVitalsOwnerNet
 	/** Drains are gated off now (no mission, a docked or parked ship, VitalsGod): bit 0. Suited: bit 1. */
 	UPROPERTY()
 	uint8 Flags = 0;
+
+	/** Solo with Gibby's Lone Crew Policy on, in a running mission: the lives left this mission (this one included); 0 hides
+	 *  the row's LIVES section. */
+	UPROPERTY()
+	uint8 LoneCrewLives = 0;
+
+	/** The policy's lives per mission (the row's pips), with LoneCrewLives. */
+	UPROPERTY()
+	uint8 LoneCrewLivesMax = 0;
 
 	/** The server's world time of the sample (AGameStateBase::GetServerWorldTimeSeconds). */
 	UPROPERTY()
@@ -382,4 +396,7 @@ struct FCrewVitalsView
 	FTTMAirReading Reading;
 	bool bSuited = false;
 	bool bGated = false;
+	/** Solo under the Lone Crew Policy: lives left (this one included) of LoneCrewLivesMax; 0 when not solo. */
+	int32 LoneCrewLives = 0;
+	int32 LoneCrewLivesMax = 0;
 };

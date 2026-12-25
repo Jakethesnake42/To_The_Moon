@@ -558,7 +558,28 @@ void UCrewVitalsComponent::ServerStep(float DeltaSeconds)
 	}
 	OutsideTankStep = NewStep;
 
-	const bool bChanged = Reading.Pack() != LastReading.Pack() || bSuited != bLastSuited || !bDrainsOn != bLastGated
+	// [Jake, 25 Dec 2026] solo under Gibby's Lone Crew Policy: the owner's lives left (the row's LIVES section)
+	uint8 NewLives = 0;
+	uint8 NewLivesMax = 0;
+	const APawn* OwnerPawn = Cast<APawn>(Owner);
+	if (OwnerPawn && OwnerPawn->IsPlayerControlled())
+	{
+		if (const UCrewLossSubsystem* Loss = UCrewLossSubsystem::Get(this))
+		{
+			int32 Max = 0;
+			const int32 Left = Loss->GetLoneCrewLivesLeft(&Max);
+			if (Left > 0)
+			{
+				NewLives = static_cast<uint8>(FMath::Clamp(Left, 0, 255));
+				NewLivesMax = static_cast<uint8>(FMath::Clamp(Max, 0, 255));
+			}
+		}
+	}
+	const bool bLivesChanged = NewLives != LastLoneCrewLives || NewLivesMax != LastLoneCrewLivesMax;
+	LastLoneCrewLives = NewLives;
+	LastLoneCrewLivesMax = NewLivesMax;
+
+	const bool bChanged = bLivesChanged || Reading.Pack() != LastReading.Pack() || bSuited != bLastSuited || !bDrainsOn != bLastGated
 		|| CrewVitalsRate100(AirRate) != OwnerNet.AirRate100 || CrewVitalsRate100(WarmthRate) != OwnerNet.WarmthRate100
 		|| CrewVitalsRate100(HealthRate) != OwnerNet.HealthRate100 || CrewVitalsRate100(TankRate) != OwnerNet.TankRate100;
 	LastReading = Reading;
@@ -1026,6 +1047,8 @@ void UCrewVitalsComponent::SendOwnerSample(bool bForce)
 	Sample.TankRate100 = CrewVitalsRate100(TankRate);
 	Sample.AirPacked = LastReading.Pack();
 	Sample.Flags = (bLastGated ? 1 : 0) | (bLastSuited ? 2 : 0);
+	Sample.LoneCrewLives = LastLoneCrewLives;
+	Sample.LoneCrewLivesMax = LastLoneCrewLivesMax;
 	Sample.ServerTime = CrewVitalsServerNow(World);
 	OwnerNet = Sample;
 }
@@ -1051,6 +1074,8 @@ bool UCrewVitalsComponent::GetView(FCrewVitalsView& OutView) const
 		OutView.Reading = LastReading;
 		OutView.bSuited = bLastSuited;
 		OutView.bGated = bLastGated;
+		OutView.LoneCrewLives = LastLoneCrewLives;
+		OutView.LoneCrewLivesMax = LastLoneCrewLivesMax;
 		return true;
 	}
 	const APawn* Pawn = Cast<APawn>(Owner);
@@ -1075,6 +1100,8 @@ bool UCrewVitalsComponent::GetView(FCrewVitalsView& OutView) const
 	OutView.Reading = FTTMAirReading::Unpack(OwnerNet.AirPacked);
 	OutView.bGated = (OwnerNet.Flags & 1) != 0;
 	OutView.bSuited = (OwnerNet.Flags & 2) != 0;
+	OutView.LoneCrewLives = OwnerNet.LoneCrewLives;
+	OutView.LoneCrewLivesMax = OwnerNet.LoneCrewLivesMax;
 	return true;
 }
 
@@ -1207,6 +1234,17 @@ bool UCrewVitalsComponent::BuildVitalsRowSections(const APawn* Pawn, bool bSeate
 		Woozy.Text = TEXT("WOOZY");
 		Sections.Insert(Woozy, 0);
 		bDim = false;
+	}
+	// [Jake, 25 Dec 2026] solo under Gibby's Lone Crew Policy: LIVES 2 and its pips, last. Alone in the row it is drawn dim
+	// (and off the seated pilot's view, as a full tank's AIR is)
+	if (View.LoneCrewLives > 0)
+	{
+		const bool bOnlyLives = Sections.Num() == 0;
+		FCrewVitalsRowSection& Lives = Sections.AddDefaulted_GetRef();
+		Lives.Text = FString::Printf(TEXT("LIVES %d"), View.LoneCrewLives);
+		Lives.PipsFilled = View.LoneCrewLives;
+		Lives.PipsTotal = FMath::Max(View.LoneCrewLivesMax, View.LoneCrewLives);
+		bDim = bOnlyLives ? true : bDim;
 	}
 	if (Sections.Num() == 0)
 	{

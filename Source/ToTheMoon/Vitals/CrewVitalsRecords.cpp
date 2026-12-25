@@ -35,7 +35,7 @@ void UCrewVitalsRecords::NoteMissionStart(double Now)
 	Deaths.Reset();
 	LeftWhileDown.Reset();
 	CrewSeen.Reset();
-	bLoneCrewPolicyUsed = false;
+	LoneCrewPolicyUses = 0;
 	LastLeaverKey.Reset();
 	LastLeaverName.Reset();
 }
@@ -80,11 +80,11 @@ void UCrewVitalsRecords::SetRevived(int32 Index)
 	}
 }
 
-void UCrewVitalsRecords::SetLoneCrewPolicy(int32 Index)
+void UCrewVitalsRecords::SetLoneCrewPolicy(int32 Index, bool bOn)
 {
 	if (Deaths.IsValidIndex(Index))
 	{
-		Deaths[Index].bLoneCrewPolicy = true;
+		Deaths[Index].bLoneCrewPolicy = bOn;
 	}
 }
 
@@ -218,8 +218,8 @@ FString UCrewVitalsRecords::Describe() const
 			Dead.AddUnique(Record.Name);
 		}
 	}
-	return FString::Printf(TEXT("Deaths %d: %s | dead list: %s | left while down: %s | crew %d | Lone Crew Policy %s"), Deaths.Num(),
+	return FString::Printf(TEXT("Deaths %d: %s | dead list: %s | left while down: %s | crew %d | Lone Crew Policy uses %d"), Deaths.Num(),
 		Parts.Num() > 0 ? *FString::Join(Parts, TEXT(", ")) : TEXT("none"), Dead.Num() > 0 ? *FString::Join(Dead, TEXT(", ")) : TEXT("none"),
 		LeftWhileDown.Num() > 0 ? *FString::Join(LeftWhileDown, TEXT(", ")) : TEXT("none"), CrewSeen.Num(),
-		bLoneCrewPolicyUsed ? TEXT("used") : TEXT("unused"));
+		LoneCrewPolicyUses);
 }

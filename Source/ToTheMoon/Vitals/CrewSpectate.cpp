@@ -911,18 +911,24 @@ void UCrewLossSubsystem::ServerNoteDeath(UCrewVitalsComponent* Vitals)
 	Entry.Body = Body;
 	Entry.DueTime = GetServerNow() + T.SpectateDelaySeconds;
 	Entry.Cause = Vitals->GetPublicNet().DeathCause;
-	// V3.8: Gibby's Lone Crew Policy: solo (one connected crew member), once per mission, in a running mission
-	Entry.bLoneCrewPolicy = PC && T.bLoneCrewPolicy && Connected == 1 && bRunning && Records && !Records->IsLoneCrewPolicyUsed();
+	// V3.8: Gibby's Lone Crew Policy: solo (one connected crew member), in a running mission. [Jake, 25 Dec 2026] LoneCrewLives
+	// lives a mission: every death but the last is a use. [Claude, 25 Dec 2026] the record is flagged now, not after the
+	// delay: off the dead list at once, so the abandoned-flight bill reads the same before, during and after the delay
+	Entry.bLoneCrewPolicy = PC && T.bLoneCrewPolicy && Connected == 1 && bRunning && Records
+		&& Records->GetLoneCrewPolicyUses() < T.LoneCrewLives - 1;
 	if (Entry.bLoneCrewPolicy)
 	{
-		Records->SetLoneCrewPolicyUsed();
+		Records->NoteLoneCrewPolicyUse();
+		Entry.RecordIndex = Vitals->GetDeathRecordIndex();
+		Records->SetLoneCrewPolicy(Entry.RecordIndex);
 	}
 	if (PC)
 	{
 		Pending.Add(Entry);
 	}
-	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] %s died: %s in %.1f s."), *Vitals->GetCrewName(),
-		Entry.bLoneCrewPolicy ? TEXT("Gibby's Lone Crew Policy") : (PC ? TEXT("spectating") : TEXT("no controller, nothing")), T.SpectateDelaySeconds);
+	UE_LOG(LogCrewSpectate, Log, TEXT("[Spectate] %s died: %s in %.1f s (policy uses %d of %d)."), *Vitals->GetCrewName(),
+		Entry.bLoneCrewPolicy ? TEXT("Gibby's Lone Crew Policy") : (PC ? TEXT("spectating") : TEXT("no controller, nothing")), T.SpectateDelaySeconds,
+		Records ? Records->GetLoneCrewPolicyUses() : 0, FMath::Max(T.LoneCrewLives - 1, 0));
 	if (!Entry.bLoneCrewPolicy)
 	{
 		CheckAllDeadAfterDeath(T);
@@ -1077,8 +1083,35 @@ void UCrewLossSubsystem::ServerApplyLoneCrewPolicy(APlayerController* PC, APawn*
 	Vitals->ServerApplyLoneCrewPolicy(TEXT("Gibby's Lone Crew Policy"));
 	if (PC)
 	{
-		PC->ClientMessage(TEXT("[Gibby] Gibby's Lone Crew Policy has been applied. Please try harder."));
+		// [Claude, 25 Dec 2026] the lives left with it (this one included); the last spare is used on the last life
+		const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this);
+		const int32 Left = FMath::Max(FindTuning(this).LoneCrewLives - (Records ? Records->GetLoneCrewPolicyUses() : 0), 1);
+		PC->ClientMessage(Left <= 1 ? FString(TEXT("[Gibby] Gibby's Lone Crew Policy has been applied. That was your last spare. Please try much harder."))
+			: FString::Printf(TEXT("[Gibby] Gibby's Lone Crew Policy has been applied. %d lives left. Please try harder."), Left));
 	}
+}
+
+int32 UCrewLossSubsystem::GetLoneCrewLivesLeft(int32* OutMax) const
+{
+	const FCrewVitalsTuning& T = FindTuning(this);
+	if (OutMax)
+	{
+		*OutMax = T.LoneCrewLives;
+	}
+	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
+	const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this);
+	if (!T.bLoneCrewPolicy || T.LoneCrewLives <= 1 || !Records || !Director || !Director->IsMissionActive()
+		|| !TTMCrewSpectateLocal::CrewSpectateIsRunPhase(Director->GetCurrentPhase()) || Director->IsCrewLost())
+	{
+		return -1;
+	}
+	int32 Connected = 0;
+	CountAliveCrew(nullptr, &Connected);
+	if (Connected != 1)
+	{
+		return -1;
+	}
+	return FMath::Max(T.LoneCrewLives - Records->GetLoneCrewPolicyUses(), 1);
 }
 
 void UCrewLossSubsystem::ServerRepossessBody(APlayerController* PC, APawn* Body, const TCHAR* Why)
@@ -1232,6 +1265,13 @@ bool UCrewLossSubsystem::ServerBeginCrewLost(const TCHAR* Why, bool bFromWait)
 	// A Lone Crew Policy still pending (the debug CrewLostNow) spectates instead: nobody is left dead in their body
 	for (FPendingDeath& Entry : Pending)
 	{
+		if (Entry.bLoneCrewPolicy)
+		{
+			if (UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+			{
+				Records->SetLoneCrewPolicy(Entry.RecordIndex, false);
+			}
+		}
 		Entry.bLoneCrewPolicy = false;
 	}
 	// Forward only, from any phase between Boarding and Refuel: systems that act on leaving their phase see an ordinary
@@ -1289,6 +1329,14 @@ void UCrewLossSubsystem::RunPending(bool bFlushAll)
 		// Revived meanwhile, left, or someone else's pawn now: nothing to do
 		if (!PC || !Body || !Vitals || Vitals->GetVitalState() != EVitalState::Dead || PC->GetPawn() != Body)
 		{
+			// A policy use that never ran on a body still dead (someone else's pawn now): back on the dead list
+			if (Entry.bLoneCrewPolicy && Vitals && Vitals->GetVitalState() == EVitalState::Dead)
+			{
+				if (UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(this))
+				{
+					Records->SetLoneCrewPolicy(Entry.RecordIndex, false);
+				}
+			}
 			continue;
 		}
 		if (Entry.bLoneCrewPolicy)
