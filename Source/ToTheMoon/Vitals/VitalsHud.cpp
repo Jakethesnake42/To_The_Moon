@@ -3,6 +3,7 @@
 #include "Vitals/VitalsHud.h"
 #include "Vitals/CrewVitalsComponent.h"
 #include "Vitals/AirCanister.h"
+#include "ToTheMoonPlayerController.h"
 #include "Physics/CrewBodyBridge.h"
 #include "Physics/GrabberComponent.h"
 #include "Physics/GrabbableComponent.h"
@@ -109,6 +110,23 @@ FVector TTMVitalsView::GetCrewBodyPoint(const ACharacter* Crew)
 		return Mesh->GetBoneLocation(TTMVitalsHudLocal::VitalsHudPelvisBone);
 	}
 	return Crew->GetActorLocation();
+}
+
+bool TTMVitalsView::IsWithinCrewLiftReach(const ACharacter* Carrier, const ACharacter* Body, float SlackCm)
+{
+	using namespace TTMVitalsHudLocal;
+	const UCapsuleComponent* A = Carrier ? Carrier->GetCapsuleComponent() : nullptr;
+	const UCapsuleComponent* B = Body ? Body->GetCapsuleComponent() : nullptr;
+	if (!A || !B)
+	{
+		return false;
+	}
+	const UCrewVitalsComponent* Vitals = UCrewVitalsComponent::Get(Carrier);
+	const float Reach = (Vitals ? Vitals->Tuning.CrewLiftReachCm : 150.0f) + SlackCm;
+	const FVector Up = VitalsHudUp(Carrier);
+	const FVector Flat = FVector::VectorPlaneProject(B->GetComponentLocation() - A->GetComponentLocation(), Up);
+	const float Gap = Flat.Size() - A->GetScaledCapsuleRadius() - B->GetScaledCapsuleRadius();
+	return Gap <= Reach;
 }
 
 ACharacter* TTMVitalsView::FindAimedCrew(const APawn* Viewer, const FVector& ViewLocation, const FVector& ViewDirection, float ReachCm, bool bDownOnly)
@@ -306,6 +324,19 @@ void TTMVitalsView::DrawVitalsOverlay(const APlayerController* PC, UCanvas* Canv
 		return;
 	}
 
+	// Holding a canister with nothing to give it to and no other Use in view: a quiet hint where the prompt goes
+	if (const AAirCanisterTool* HeldCanister = AAirCanisterTool::GetHeldCanister(Own))
+	{
+		const AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC);
+		ACharacter* CanCrew = nullptr;
+		AActor* CanPassenger = nullptr;
+		if ((!TTMPC || !TTMPC->GetUseFocusActor()) && !HeldCanister->FindAimTarget(PC, CanCrew, CanPassenger))
+		{
+			VitalsHudCentredText(Canvas, GEngine->GetMediumFont(), TextScale * 0.85f,
+				HeldCanister->IsEmpty() ? TEXT("Canister empty") : TEXT("Aim at a blacked-out crewmate"), Canvas->ClipY * 0.55f, VitalsHudDim);
+		}
+	}
+
 	// Others: the label on an aimed limp crewmate within 3 m
 	ACharacter* Aimed = FindAimedCrewFor(PC, VitalsHudLabelReachCm, true);
 	const UCrewVitalsComponent* AimedVitals = UCrewVitalsComponent::Get(Aimed);
@@ -317,21 +348,11 @@ void TTMVitalsView::DrawVitalsOverlay(const APlayerController* PC, UCanvas* Canv
 	Lines.Add(AimedVitals->BuildDownLabel());
 	const UGrabberComponent* Grabber = Own->FindComponentByClass<UGrabberComponent>();
 	const bool bEmptyHands = (!Grabber || !Grabber->IsHolding()) && !TTMCrewBody::GetCarriedCrew(Own);
-	// The lift's own reach (the controller's crew-body finder uses the grab reach): the name shows from 3 m, the prompt
-	// only where RMB would take them
-	FVector ViewLocation;
-	FRotator ViewRotation;
-	PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
-	const float LiftReach = Grabber ? Grabber->ReachCm : 200.0f;
-	const bool bInLiftReach = FVector::DistSquared(ViewLocation, GetCrewBodyPoint(Aimed)) <= FMath::Square(LiftReach);
+	// The name shows from 3 m, the prompt only where RMB would take them (the lift's flat capsule reach)
+	const bool bInLiftReach = IsWithinCrewLiftReach(Own, Aimed);
 	if (bEmptyHands && bInLiftReach && !TTMEvaPhysicsBridge::IsOutside(Aimed) && !TTMCrewBody::IsBeingCarried(Aimed))
 	{
 		Lines.Add(TEXT("RMB: carry"));
-	}
-	const AAirCanisterTool* Canister = AAirCanisterTool::GetHeldCanister(Own);
-	if (Canister && Canister->IsEmpty())
-	{
-		Lines.Add(TEXT("(the canister is empty)"));
 	}
 	float Y = Canvas->ClipY * 0.38f;
 	for (int32 Index = 0; Index < Lines.Num(); ++Index)

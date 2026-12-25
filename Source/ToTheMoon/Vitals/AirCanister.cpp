@@ -175,6 +175,10 @@ FText AAirCanisterTool::GetUsePrompt() const
 
 FText AAirCanisterTool::GetUsePromptFor(const APlayerController* User) const
 {
+	if (IsEmpty())
+	{
+		return LOCTEXT("PromptEmpty", "Canister empty");
+	}
 	ACharacter* Crew = nullptr;
 	AActor* Passenger = nullptr;
 	if (FindAimTarget(User, Crew, Passenger) && Crew)
@@ -186,12 +190,22 @@ FText AAirCanisterTool::GetUsePromptFor(const APlayerController* User) const
 
 float AAirCanisterTool::GetUseHoldSecondsFor(const APlayerController* User) const
 {
+	// Empty: no hold (a press just gets the refusal)
+	if (IsEmpty())
+	{
+		return 0.0f;
+	}
 	const UCrewVitalsComponent* Own = User ? UCrewVitalsComponent::Get(User->GetPawn()) : nullptr;
 	return Own ? Own->Tuning.CanisterHoldSeconds : TTMAirCanisterLocal::AirCanisterDefaultHoldSeconds;
 }
 
 bool AAirCanisterTool::GetUseWarningFor(const APlayerController* User, FText& OutWarning) const
 {
+	if (IsEmpty())
+	{
+		// The prompt already says it
+		return false;
+	}
 	ACharacter* Crew = nullptr;
 	AActor* Passenger = nullptr;
 	FindAimTarget(User, Crew, Passenger);

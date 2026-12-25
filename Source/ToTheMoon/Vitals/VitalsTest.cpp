@@ -215,9 +215,13 @@ namespace TTMVitalsTestLocal
 			// The use path (aim forced: a headless camera is not the point here)
 			AAirCanisterTool::TestAimOverride() = Body;
 			Refusal = FText::GetEmpty();
+			// The controller's order: CanStartUse, OnUseStarted (sets the target), then CanContinueUse every tick
 			const bool bStart = Canister->CanStartUse(PC, Refusal);
+			if (bStart)
+			{
+				Canister->OnUseStarted(PC);
+			}
 			Check(bStart && Canister->CanContinueUse(PC), FString::Printf(TEXT("V2 canister: use starts on the blacked-out body (%s)"), *Refusal.ToString()));
-			Canister->OnUseStarted(PC);
 			Canister->OnUseStopped(PC, true);
 			Canister->OnUseCompleted(PC);
 			FCrewVitalsView View;

@@ -2497,8 +2497,8 @@ bool AToTheMoonPlayerController::HandleCrewBodyThrowInput(bool bPressed)
 	{
 		return false;
 	}
-	ACharacter* Body = TTMVitalsView::FindAimedCrewFor(this, Grabber ? Grabber->ReachCm : 200.0f, true);
-	if (!Body || TTMEvaPhysicsBridge::IsOutside(Body) || TTMCrewBody::IsBeingCarried(Body))
+	ACharacter* Body = TTMVitalsView::FindAimedCrewFor(this, TTMVitalsView::CrewLiftAimReachCm, true);
+	if (!Body || !TTMVitalsView::IsWithinCrewLiftReach(Own, Body) || TTMEvaPhysicsBridge::IsOutside(Body) || TTMCrewBody::IsBeingCarried(Body))
 	{
 		return false;
 	}
@@ -2519,13 +2519,14 @@ void AToTheMoonPlayerController::ServerCrewBodyAction_Implementation(ACharacter*
 	{
 		// Reach and empty hands are ours; the body's and the carrier's own rules are physics-netcode's
 		const UGrabberComponent* Grabber = Own->FindComponentByClass<UGrabberComponent>();
-		const float Reach = (Grabber ? Grabber->ReachCm : 200.0f) + 100.0f;
+		const UCrewVitalsComponent* OwnVitals = UCrewVitalsComponent::Get(Own);
+		const float Slack = OwnVitals ? OwnVitals->Tuning.CrewLiftServerSlackCm : 50.0f;
 		FString WhyNot;
 		if (Grabber && Grabber->IsHolding())
 		{
 			WhyNot = TEXT("hands full");
 		}
-		else if (FVector::DistSquared(Own->GetActorLocation(), TTMVitalsView::GetCrewBodyPoint(Body)) > FMath::Square(Reach))
+		else if (!TTMVitalsView::IsWithinCrewLiftReach(Own, Body, Slack))
 		{
 			WhyNot = TEXT("out of reach");
 		}

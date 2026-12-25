@@ -30,6 +30,13 @@ namespace TTMVitalsView
 	/** Same, from PC's view point. */
 	ACharacter* FindAimedCrewFor(const APlayerController* PC, float ReachCm, bool bDownOnly);
 
+	/** Any side: Body is within Carrier's lift reach: the flat gap between the two capsules (along the carrier's floor)
+	 *  at most CrewLiftReachCm plus SlackCm. */
+	bool IsWithinCrewLiftReach(const ACharacter* Carrier, const ACharacter* Body, float SlackCm = 0.0f);
+
+	/** The aim reach for picking a body to lift (the lift reach itself is IsWithinCrewLiftReach). */
+	constexpr float CrewLiftAimReachCm = 300.0f;
+
 	/** Any side: where to aim at a crew body (the ragdoll's pelvis while limp, else the capsule centre). */
 	FVector GetCrewBodyPoint(const ACharacter* Crew);
 

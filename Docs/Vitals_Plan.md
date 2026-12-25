@@ -730,10 +730,18 @@ queries (physics provides `IsBeingCarried`, gameplay reads the rest from built g
 - **Editor-round fixes (25 Dec 2026).**
   - The canister keeps its target through `OnUseStopped(true)`, which the controller calls before `OnUseCompleted`.
   - A use aimed at nobody is refused at the start: "Aim at a blacked-out crewmate."
-  - `RMB: carry` shows only within lift reach (the grab reach, 200 cm). The name label still shows from 3 m.
+  - `RMB: carry` shows only within lift reach. The name label still shows from 3 m.
   - A death record keeps the full air reading from the blackout (or from the death, if they died from Fine or Low).
   - Logs name the body by its kept `CrewName`.
   - `ttm.VitalsTest` drives the canister's use path on a second blacked-out body.
+- **Lift reach [Claude, 25 Dec 2026].** Measuring the lift from the eye meant a standing carrier could only lift a body
+  within about 1 m of floor distance. A crew-body lift now measures the gap between the carrier's capsule and the body's
+  capsule across the floor: at most `CrewLiftReachCm` 150 cm, with `CrewLiftServerSlackCm` 50 cm of lag slack on the
+  server. Both are PLACEHOLDER tuning in `FCrewVitalsTuning`. You still pick the body by aiming within 3 m, and the
+  `RMB: carry` prompt uses the same test.
+- **Canister prompts.** An empty canister aimed at someone reads `[E] Canister empty`, with no hold; a press gets the
+  refusal. Holding a canister aimed at nothing usable shows a quiet hint where the prompt goes: `Aim at a blacked-out
+  crewmate`, or `Canister empty`.
 - **Pilot tag.** The tag goes on the CREW OUTSIDE names only (`Zib, BLACKED OUT 0:09`, `Zib, DECEASED`). An inside crew
   member who is down has no pilot line yet.
 - **Debug Blackout** sets Air to 0 and blacks out at once, with drains on or off. With drains off the gate wakes them on the

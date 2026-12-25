@@ -191,6 +191,15 @@ struct FCrewVitalsTuning
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Canister")
 	float CanisterSuitTankAdd = 50.0f;
 
+	/** Lifting a crew body (RMB): the carrier's capsule within this of the body's capsule, measured flat (across the
+	 *  floor, gap between the two capsules), and the server's lag slack on top. The "RMB: carry" prompt uses the same
+	 *  test. [Claude, 25 Dec 2026] */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Carry", meta = (ClampMin = "20", Units = "Centimeters"))
+	float CrewLiftReachCm = 150.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Carry", meta = (ClampMin = "0", Units = "Centimeters"))
+	float CrewLiftServerSlackCm = 50.0f;
+
 	/** The dead owner's camera: this far up and back from the body, following with this lag (s). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Deceased cam", meta = (Units = "Centimeters"))
 	float DeceasedCamUpCm = 250.0f;
