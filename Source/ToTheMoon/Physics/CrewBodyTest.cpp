@@ -37,6 +37,7 @@
 #include "ToTheMoonCharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "PhysicsEngine/BodyInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
@@ -77,6 +78,11 @@ namespace CrewBodyTestLocal
 	/** The toss comes to rest this far from the carrier (cm): the plan's "about 1.5 m". */
 	constexpr float CrewBodyTestTossRestMinCm = 110.0f;
 	constexpr float CrewBodyTestTossRestMaxCm = 190.0f;
+	/** V5 settle (server's cosmetic ragdoll): the body counts as settled once no bone moves faster than this (cm/s); it must
+	 *  settle within CrewBodyTestSettleSeconds of going limp, and lie (its front not facing the floor: face up or on its side). */
+	constexpr float CrewBodyTestSettleBoneCmS = 30.0f;
+	constexpr float CrewBodyTestSettleSeconds = 1.5f;
+	constexpr float CrewBodyTestFaceDownZ = -0.6f;
 	/** V4 ring: the body floats this far (cm) out of the rear door; the ring is launched at it at this speed (cm/s). The reel
 	 *  must bring the unpossessed body back inside within CrewBodyTestRingReelSeconds, or at least this much closer (cm). */
 	constexpr float CrewBodyTestRingOutCm = 320.0f;
@@ -193,6 +199,9 @@ namespace CrewBodyTestLocal
 		bool bClientLostPawn = false;
 		double ClientRepossessAt = -1.0;
 		int32 ClientRepossessCorrections0 = 0;
+		// V5 settle (server): the last time a bone moved faster than CrewBodyTestSettleBoneCmS since the fall began
+		double SettleFastAt = 0.0;
+		float SettleFastest = 0.0f;
 		// V4 ring (server)
 		TWeakObjectPtr<ALifeRing> TestRing;
 		TWeakObjectPtr<ALifeRingReel> TestReel;
@@ -387,6 +396,54 @@ namespace CrewBodyTestLocal
 		}
 
 		/** The head bone, world (false when the mesh has no such bone). */
+		/** The fastest simulating bone of the body's mesh (cm/s), 0 when no ragdoll. */
+		static float FastestBone(const ACharacter* C)
+		{
+			const USkeletalMeshComponent* Mesh = C ? C->GetMesh() : nullptr;
+			float Fastest = 0.0f;
+			for (const FBodyInstance* Body : Mesh ? Mesh->Bodies : TArray<FBodyInstance*>())
+			{
+				if (Body && Body->IsValidBodyInstance() && Body->IsInstanceSimulatingPhysics())
+				{
+					Fastest = FMath::Max(Fastest, static_cast<float>(Body->GetUnrealWorldVelocity().Size()));
+				}
+			}
+			return Fastest;
+		}
+
+		void SettleSample(const ACharacter* C, double Now)
+		{
+			const float Fastest = FastestBone(C);
+			SettleFastest = FMath::Max(SettleFastest, Fastest);
+			if (Fastest > CrewBodyTestSettleBoneCmS)
+			{
+				SettleFastAt = Now;
+			}
+		}
+
+		/** The settle check: how long after FellAt the bones came to rest, and how the body lies (pelvis height over the
+		 *  capsule bottom; its front, from the hips and the head: the face's world Z, -1 face down). */
+		void SettleReport(const ACharacter* C, double FellAt, const TCHAR* What)
+		{
+			const USkeletalMeshComponent* Mesh = C ? C->GetMesh() : nullptr;
+			const UCapsuleComponent* Capsule = C ? C->GetCapsuleComponent() : nullptr;
+			if (!Mesh || !Capsule || Mesh->GetBoneIndex(TEXT("pelvis")) == INDEX_NONE || Mesh->GetBoneIndex(TEXT("thigh_l")) == INDEX_NONE)
+			{
+				Check(false, FString::Printf(TEXT("settle %s: no Manny bones"), What));
+				return;
+			}
+			const FVector Pelvis = Mesh->GetSocketLocation(TEXT("pelvis"));
+			const FVector Head = Mesh->GetSocketLocation(CrewBodyTestHeadBone);
+			const FVector Right = Mesh->GetSocketLocation(TEXT("thigh_r")) - Mesh->GetSocketLocation(TEXT("thigh_l"));
+			const float FrontZ = static_cast<float>(FVector::CrossProduct(Right, Head - Pelvis).GetSafeNormal().Z);
+			const float PelvisUp = static_cast<float>(Pelvis.Z - (Capsule->GetComponentLocation().Z - Capsule->GetScaledCapsuleHalfHeight()));
+			const float Settle = static_cast<float>(FMath::Max(SettleFastAt - FellAt, 0.0));
+			Check(Settle <= CrewBodyTestSettleSeconds && FrontZ > CrewBodyTestFaceDownZ,
+				FString::Printf(TEXT("settle %s: bones at rest %.2f s after the fall (want <= %.1f, fastest %.0f cm/s); lies front Z %.2f (want > %.1f: not face down), pelvis %.0f cm up"),
+					What, Settle, CrewBodyTestSettleSeconds, SettleFastest, FrontZ, CrewBodyTestFaceDownZ, PelvisUp));
+			Results.Add(FString::Printf(TEXT("settle %s %.2fs front %.2f pelvis %.0fcm"), What, Settle, FrontZ, PelvisUp));
+		}
+
 		static bool HeadOf(const ACharacter* C, FVector& Out)
 		{
 			const USkeletalMeshComponent* Mesh = C ? C->GetMesh() : nullptr;
@@ -568,6 +625,8 @@ namespace CrewBodyTestLocal
 				if ((In > 0.6 && SlidePeak > CrewBodyTestBlackoutMinSpeed && FlatSpeed(B) > 0.95f * SlidePeak) || In > 3.0)
 				{
 					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest"));
+					SettleFastAt = Now;
+					SettleFastest = 0.0f;
 					bSlideStarted = false;
 					bSlideEnded = false;
 					SlideCm = -1.0f;
@@ -594,8 +653,10 @@ namespace CrewBodyTestLocal
 				{
 					Mark = B->GetActorLocation();
 				}
+				SettleSample(B, Now);
 				if (In > 3.0)
 				{
+					SettleReport(B, StepAt, TEXT("blackout"));
 					Check(SlidePeak > CrewBodyTestBlackoutMinSpeed, FString::Printf(TEXT("blackout: walking at %.0f cm/s when it hit (want > %.0f)"), SlidePeak, CrewBodyTestBlackoutMinSpeed));
 					Check(bSlideEnded && SlideCm < CrewBodyTestBlackoutSlideCm,
 						FString::Printf(TEXT("blackout: slid %.1f cm once braking (want < %.0f)%s"), SlideCm, CrewBodyTestBlackoutSlideCm, bSlideEnded ? TEXT("") : TEXT(", never stopped")));
@@ -823,13 +884,17 @@ namespace CrewBodyTestLocal
 					TTMCrewBody::SetLimp(B, true, TEXT("CrewBodyTest no controller"));
 					Place(*B, BodySpot + FVector(0.0f, 0.0f, 80.0f), In2D);
 					Mark = B->GetActorLocation();
+					SettleFastAt = Now;
+					SettleFastest = 0.0f;
 					Next(ECrewBodyTestStep::NoControl, Now);
 				}
 				break;
 
 			case ECrewBodyTestStep::NoControl:
+				SettleSample(B, Now);
 				if (In > 2.0)
 				{
+					SettleReport(B, StepAt, TEXT("standing"));
 					const float Fell = static_cast<float>(Mark.Z - B->GetActorLocation().Z);
 					Check(B->GetController() == nullptr, TEXT("nocontrol: no controller"));
 					Check(Fell > 60.0f && BM->IsMovingOnGround(), FString::Printf(TEXT("nocontrol: fell %.0f cm to the floor"), Fell));

@@ -81,14 +81,19 @@ namespace TTMCrewBodyLocal
 	constexpr float TTMCrewBodyCarryCameraMaxFrameS = 1.0f / 60.0f;
 	/** V3 re-possess: a body this close above the floor (cm) is set on it when its owner takes it back. */
 	constexpr float TTMCrewBodyRepossessSettleCm = 150.0f;
-	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. */
-	constexpr float TTMCrewBodyRagdollStartMaxCmS = 200.0f;
+	/** The ragdoll starts with at most this speed (cm/s) of the capsule's. V5: 100 (was 200), so a body that blacks out at a
+	 *  run lands near its capsule and the leash does not drag it back for a second after the fall (the settle). */
+	constexpr float TTMCrewBodyRagdollStartMaxCmS = 100.0f;
 
 	/** V5 pose profiles of the cosmetic ragdoll (CrewRagdollProfile). */
 	enum class ECrewRagdollProfile : uint8 { None, Inside, Outside, Carried };
 
-	/** The Manny skeleton's joints, by child bone: hinges (knees, elbows), neck, spine, and the arms the outside drive lifts. */
-	const FName TTMCrewBodyHingeBones[] = { TEXT("calf_l"), TEXT("calf_r"), TEXT("lowerarm_l"), TEXT("lowerarm_r") };
+	/** The Manny skeleton's joints: the hinges by child and parent bone (PA_Mannequin also ties each calf to the pelvis,
+	 *  a joint that is not a knee), then the neck, spine and the arms the outside drive lifts, by child bone. */
+	struct FTTMCrewBodyHinge { const TCHAR* Child; const TCHAR* Parent; bool bElbow; };
+	const FTTMCrewBodyHinge TTMCrewBodyHinges[] = {
+		{ TEXT("calf_l"), TEXT("thigh_l"), false }, { TEXT("calf_r"), TEXT("thigh_r"), false },
+		{ TEXT("lowerarm_l"), TEXT("upperarm_l"), true }, { TEXT("lowerarm_r"), TEXT("upperarm_r"), true } };
 	const FName TTMCrewBodyNeckBones[] = { TEXT("neck_01"), TEXT("neck_02"), TEXT("head") };
 	const FName TTMCrewBodySpineBones[] = { TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05") };
 	const FName TTMCrewBodyFloatArmBones[] = { TEXT("upperarm_l"), TEXT("upperarm_r") };
@@ -1137,6 +1142,10 @@ void UToTheMoonCharacterMovementComponent::SetCrewRagdoll(bool bOn)
 			// A stumble, not a dive: the capsule stops within the blackout's 30 cm, so the limbs keep only part of the speed
 			// (full speed sent a sprinter's ragdoll 1.5 m past its capsule, and it was put to sleep there)
 			Mesh->SetAllPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(TTMCrewBodyLocal::TTMCrewBodyRagdollStartMaxCmS));
+			if (bCrewRagdollGravity && GetCrewCarrierHere() == nullptr)
+			{
+				ApplyCrewRagdollFallKick();
+			}
 			bCrewLeashTargetValid = false;
 			bCrewLeashResting = false;
 			CrewLeashStillSeconds = 0.0f;
@@ -1364,23 +1373,30 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollLimits()
 			continue;
 		}
 		const FName Bone = C->GetChildBoneName();
-		bool bAny = false;
-		if (TTMCrewBodyBoneIn(Bone, TTMCrewBodyHingeBones))
+		const FName Parent = C->GetParentBoneName();
+		const FTTMCrewBodyHinge* Hinge = nullptr;
+		for (const FTTMCrewBodyHinge& Each : TTMCrewBodyHinges)
 		{
-			// The hinge is the asset's widest axis; the other two are held nearly still. The asset's limits are symmetric
-			// about its reference frame: a one-way knee (0 to 120, not -60 to 60) is the asset's frame (editor-operator)
+			Hinge = (Bone == FName(Each.Child) && Parent == FName(Each.Parent)) ? &Each : Hinge;
+		}
+		bool bAny = false;
+		if (Hinge)
+		{
+			// The bend axis is the asset's widest (Twist on PA_Mannequin's four, editor-operator); the other two are held
+			// nearly still. The asset's frames are turned about 60 deg, so the symmetric limit already bends one way
 			const float Limits[3] = {
 				TTMCrewBodyAxisLimit(C->GetAngularSwing1Motion(), C->GetAngularSwing1Limit()),
 				TTMCrewBodyAxisLimit(C->GetAngularSwing2Motion(), C->GetAngularSwing2Limit()),
 				TTMCrewBodyAxisLimit(C->GetAngularTwistMotion(), C->GetAngularTwistLimit()) };
-			int32 Hinge = 0;
+			int32 BendAxis = 0;
 			for (int32 Axis = 1; Axis < 3; ++Axis)
 			{
-				Hinge = Limits[Axis] > Limits[Hinge] ? Axis : Hinge;
+				BendAxis = Limits[Axis] > Limits[BendAxis] ? Axis : BendAxis;
 			}
+			const float BendCap = (Hinge->bElbow ? RagdollElbowRangeDeg : RagdollHingeRangeDeg) * 0.5f;
 			for (int32 Axis = 0; Axis < 3; ++Axis)
 			{
-				bAny |= TTMCrewBodyCapAxis(*C, Axis, Axis == Hinge ? RagdollHingeRangeDeg * 0.5f : RagdollHingeSideLimitDeg);
+				bAny |= TTMCrewBodyCapAxis(*C, Axis, Axis == BendAxis ? BendCap : RagdollHingeSideLimitDeg);
 			}
 		}
 		else if (TTMCrewBodyBoneIn(Bone, TTMCrewBodyNeckBones) || TTMCrewBodyBoneIn(Bone, TTMCrewBodySpineBones))
@@ -1408,6 +1424,47 @@ void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollLimits()
 		UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s ragdoll limits: %d of %d knee, elbow, neck and spine joints tightened."),
 			*GetNameSafe(CharacterOwner), Changed, Joints);
 	}
+}
+
+void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollFallKick()
+{
+	USkeletalMeshComponent* Mesh = CharacterOwner ? CharacterOwner->GetMesh() : nullptr;
+	if (!Mesh || (RagdollFallSweepCmS <= 0.0f && RagdollFallBackCmS <= 0.0f))
+	{
+		return;
+	}
+	// The same side for a body on every machine (its name), so each player sees it go down the same way
+	const FVector Up = -GetGravityDirection();
+	const uint32 Seed = GetTypeHash(CharacterOwner->GetFName());
+	const float SideDeg = (static_cast<float>(Seed % 1001u) / 500.0f - 1.0f) * RagdollFallSideMaxDeg;
+	const FVector Forward = FVector::VectorPlaneProject(CharacterOwner->GetActorForwardVector(), Up).GetSafeNormal();
+	const FVector Dir = Forward.RotateAngleAxis(SideDeg, Up);
+	const FName PelvisBone = RagdollLeashBone;
+	static const FName ThighL(TEXT("thigh_l"));
+	static const FName ThighR(TEXT("thigh_r"));
+	int32 Legs = 0;
+	int32 Upper = 0;
+	for (FBodyInstance* Body : Mesh->Bodies)
+	{
+		const FName Bone = Body && Body->BodySetup.IsValid() ? Body->BodySetup->BoneName : NAME_None;
+		if (Bone == NAME_None || Bone == PelvisBone || !Body->IsInstanceSimulatingPhysics())
+		{
+			continue;
+		}
+		const bool bLeg = Bone == ThighL || Bone == ThighR || Mesh->BoneIsChildOf(Bone, ThighL) || Mesh->BoneIsChildOf(Bone, ThighR);
+		if (bLeg)
+		{
+			Body->SetLinearVelocity(Dir * RagdollFallSweepCmS, true);
+			++Legs;
+		}
+		else if (Mesh->BoneIsChildOf(Bone, PelvisBone))
+		{
+			Body->SetLinearVelocity(-Dir * RagdollFallBackCmS, true);
+			++Upper;
+		}
+	}
+	UE_LOG(LogCargoPhysics, Log, TEXT("[CrewBody] %s falls back (%.0f deg to the side): %d leg and %d upper bodies kicked."),
+		*GetNameSafe(CharacterOwner), SideDeg, Legs, Upper);
 }
 
 void UToTheMoonCharacterMovementComponent::ApplyCrewRagdollProfile(uint8 InProfile)
