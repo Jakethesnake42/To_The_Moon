@@ -558,11 +558,34 @@ void UCrewSpectateComponent::LocalToggleView()
 
 void UCrewSpectateComponent::RestoreHiddenMesh()
 {
+	RestoreWatchedMesh();
+	SetHiddenCarriedMesh(nullptr);
+}
+
+void UCrewSpectateComponent::RestoreWatchedMesh()
+{
 	if (USkeletalMeshComponent* Mesh = HiddenMesh.Get())
 	{
 		Mesh->SetVisibility(true);
 	}
 	HiddenMesh.Reset();
+}
+
+void UCrewSpectateComponent::SetHiddenCarriedMesh(USkeletalMeshComponent* Mesh)
+{
+	if (HiddenCarriedMesh.Get() == Mesh)
+	{
+		return;
+	}
+	if (USkeletalMeshComponent* Old = HiddenCarriedMesh.Get())
+	{
+		Old->SetVisibility(true);
+	}
+	HiddenCarriedMesh = Mesh;
+	if (Mesh)
+	{
+		Mesh->SetVisibility(false);
+	}
 }
 
 bool UCrewSpectateComponent::ApplyCamera(FTViewTarget& InOutViewTarget, float DeltaSeconds)
@@ -621,13 +644,16 @@ bool UCrewSpectateComponent::ApplyCamera(FTViewTarget& InOutViewTarget, float De
 	FRotator Aim = Pawn->GetActorRotation();
 	TTMSpectateView::GetRemoteEyeView(Pawn, DeltaSeconds, Eye, Aim);
 	ACharacter* Character = Cast<ACharacter>(Pawn);
+	// V5 editor round: a body over their shoulder is hidden here in EYES and SHOULDER (it filled the view looking down)
+	ACharacter* Carried = Character ? TTMCrewBody::GetCarriedCrew(Character) : nullptr;
+	SetHiddenCarriedMesh(Carried ? Carried->GetMesh() : nullptr);
 	if (ViewMode == ECrewSpectateView::Eyes)
 	{
 		// Their body mesh hidden on this machine only (their held item stays)
 		USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
 		if (Mesh && HiddenMesh.Get() != Mesh)
 		{
-			RestoreHiddenMesh();
+			RestoreWatchedMesh();
 			Mesh->SetVisibility(false);
 			HiddenMesh = Mesh;
 		}
@@ -636,7 +662,7 @@ bool UCrewSpectateComponent::ApplyCamera(FTViewTarget& InOutViewTarget, float De
 		bHaveArm = false;
 		return true;
 	}
-	RestoreHiddenMesh();
+	RestoreWatchedMesh();
 	const FVector Desired = Eye - Aim.Vector() * T.ShoulderBackCm + Up * T.ShoulderUpCm;
 	InOutViewTarget.POV.Location = Smooth(CrewSpectateArm(World, Pawn, Eye, Desired));
 	InOutViewTarget.POV.Rotation = Aim;

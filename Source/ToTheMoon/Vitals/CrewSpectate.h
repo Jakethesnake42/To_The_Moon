@@ -136,7 +136,12 @@ protected:
 	void OnBackPressed();
 	void OnViewPressed();
 	void OnPingPressed();
+	/** Both hidden meshes back (the watched player's and the body they carry). */
 	void RestoreHiddenMesh();
+	/** The watched player's mesh only. */
+	void RestoreWatchedMesh();
+	/** V5 editor round: the body the watched player carries hidden on this machine (EYES and SHOULDER); null restores. */
+	void SetHiddenCarriedMesh(USkeletalMeshComponent* Mesh);
 
 	UPROPERTY(ReplicatedUsing = OnRep_Spectating)
 	bool bSpectating = false;
@@ -169,6 +174,7 @@ private:
 	bool bLocalBound = false;
 	double LastPingServerTime = -1000.0;
 	TWeakObjectPtr<USkeletalMeshComponent> HiddenMesh;
+	TWeakObjectPtr<USkeletalMeshComponent> HiddenCarriedMesh;
 	/** Owner: the smoothed SHOULDER / remains camera. */
 	FVector LastArmLocation = FVector::ZeroVector;
 	bool bHaveArm = false;
