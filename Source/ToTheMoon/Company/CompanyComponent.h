@@ -8,6 +8,8 @@
 #include "Mission/MissionTypes.h"
 #include "CompanyComponent.generated.h"
 
+class AController;
+class AGameModeBase;
 class APlayerController;
 class UTTMCompanySave;
 struct FRunSummary;
@@ -70,9 +72,14 @@ public:
 	 */
 	static FCompanyRunLedger ApplyAbandonedFlight(FCompanyData& Data, const FCompanyTuning& InTuning);
 
-	/** Server, stage 17 V4: the bill a TOTAL LOSS would make now with no body recovered (fees so far, the tow if in flight
-	 *  and not docked, returned to sender, CrewDeathFee + BodyNotRecoveredFee per crew member). */
+	/** Server, stage 17 V4: the bill a TOTAL LOSS would make now with no body recovered: fees so far, the repair bill as
+	 *  the all-dead end would freeze it (the tow in flight), returned to sender, crates still aboard as undelivered, the
+	 *  crew fee lines for every death record (UPayoutComponent::BuildCrewFeeLines), and CrewDeathFee + BodyNotRecoveredFee
+	 *  for each living crew member. */
 	static int32 ComputeAbandonedFlightBill(const UObject* WorldContextObject);
+
+	/** Server: connected crew not on the dead list (each bills as a death with no body in the abandoned-flight bill). */
+	static int32 CountLivingCrew(const UObject* WorldContextObject);
 
 	/** Server, stage 17 V4: the pending-flight record for this moment (bValid false before lift-off or from Payout on). */
 	static FCompanyPendingFlight BuildPendingFlight(const UObject* WorldContextObject);
@@ -150,6 +157,13 @@ private:
 
 	bool bDirectorBound = false;
 	bool bPayoutBound = false;
+
+	/** V4 review: a join or a leave refreshes the abandoned-flight bill (FGameModeEvents, this world's game mode only). */
+	void HandleCrewJoinOrLeave(AGameModeBase* GameMode, APlayerController* NewPlayer);
+	void HandleCrewLeave(AGameModeBase* GameMode, AController* Exiting);
+	FDelegateHandle PostLoginHandle;
+	FDelegateHandle LogoutHandle;
+	FTimerHandle CrewRefreshHandle;
 
 	/** Server: a debug command is running (its own reply reports a failed save, so WriteSave sends no separate notice). */
 	bool bInDebugCommand = false;

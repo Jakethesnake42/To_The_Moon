@@ -161,6 +161,13 @@ void UCrewVitalsRecords::BuildResultsLines(FString& OutCrewLine, TArray<FString>
 
 void UCrewVitalsRecords::NoteLastLeaver(const FString& NetIdOrName, const FString& Name)
 {
+	// V4 review: a leaver already on the dead list (left mid-nap: that record is their death and their bill) is not
+	// billed or listed a second time as the last one out
+	if (FindStillDead(NetIdOrName, Name) != INDEX_NONE)
+	{
+		NoteCrewMember(NetIdOrName);
+		return;
+	}
 	LastLeaverKey = NetIdOrName;
 	LastLeaverName = Name.IsEmpty() ? NetIdOrName : Name;
 	NoteCrewMember(NetIdOrName);

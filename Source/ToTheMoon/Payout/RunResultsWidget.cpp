@@ -1003,7 +1003,10 @@ void URunResultsWidget::RefreshDetailsPage(const FRunSummary& Summary)
 				: Line.bFined ? LOCTEXT("StowawayFined", "Found by depot security")
 				: (Line.Offer == EStowawayOffer::Refused ? LOCTEXT("StowawayRefused", "Caught. Refused a ticket.")
 				: (bCaught ? LOCTEXT("StowawayCaught", "Caught and seated") : LOCTEXT("StowawayLoose", "Not found")));
-			UTextBlock* FineText = Line.Bounty > 0
+			// V4 review: a TOTAL LOSS pays no bounty (no bonus lines at all): the row says so
+			UTextBlock* FineText = (Line.Bounty > 0 && Summary.bCrewLost)
+				? MakeText(LOCTEXT("StowawayBountyNotPaid", "bounty not paid"), TEXT("Italic"), 15, ResultsSlate())
+				: Line.Bounty > 0
 				? MakeText(FText::Format(LOCTEXT("StowawayBountyInBonuses", "+{0} (bonus)"), UPayoutComponent::FormatMoney(Line.Bounty)), TEXT("Bold"), 15, ResultsInk())
 				: MakeText(Line.bFined ? FText::Format(LOCTEXT("StowawayFineInFees", "{0} (fees)"), UPayoutComponent::FormatMoney(Line.Fine))
 				: FText::GetEmpty(), TEXT("Bold"), 15, ResultsRed());

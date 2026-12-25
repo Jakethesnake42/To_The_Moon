@@ -52,6 +52,12 @@
 #include "Company/TTMCompanySave.h"
 #include "Docking/DockingControlComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Arrival/CargoDeliveryComponent.h"
+#include "Cargo/CargoManifestComponent.h"
+#include "Cargo/CargoCrateType.h"
+#include "Cargo/CargoTypes.h"
+#include "Damage/ShipDamageTypes.h"
+#include "Payout/PayoutTypes.h"
 
 #if !UE_BUILD_SHIPPING
 
@@ -202,6 +208,39 @@ namespace TTMVitalsTestLocal
 		int32 V3Step = -1;
 		double V3NextAt = 0.0;
 		TWeakObjectPtr<APawn> V3Body;
+		bool bV4CratesLoaded = false;
+		/** V4 review: the crate estimate just before the all-dead end in step 2, against the lines it bills (step 3). */
+		int32 V4CrateEstimate = -1;
+
+		/** V4: the abandoned-flight bill rebuilt from its parts (ledger, repair bill, returned to sender, crates, crew lines,
+		 *  400 a living crew member). */
+		static int32 V4ExpectedAbandonedBill(UWorld* W, bool bAsTowed, FString& OutParts)
+		{
+			const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(W);
+			int32 Ledger = 0;
+			for (const FMissionFeeEntry& Entry : Director ? Director->GetFeeLedger() : TArray<FMissionFeeEntry>())
+			{
+				Ledger += Entry.Amount;
+			}
+			const UShipDamageComponent* Damage = UShipDamageComponent::Get(W);
+			const int32 Repairs = Damage ? Damage->EstimateOpenBill(bAsTowed) : 0;
+			const UDockingControlComponent* Docking = UDockingControlComponent::Get(W);
+			const int32 Returned = Docking ? Docking->EstimateReturnedToSender() : 0;
+			UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(W);
+			const int32 Crates = Delivery ? Delivery->EstimateUndeliveredFees() : 0;
+			const FPayoutTuning PayTuning;
+			TArray<FRunMoneyLine> CrewLines;
+			UPayoutComponent::BuildCrewFeeLines(W, PayTuning, CrewLines);
+			int32 Crew = 0;
+			for (const FRunMoneyLine& Line : CrewLines)
+			{
+				Crew += Line.Amount;
+			}
+			const int32 Living = UCompanyComponent::CountLivingCrew(W);
+			OutParts = FString::Printf(TEXT("ledger %d + repairs %d + returned %d + crates %d + crew lines %d + %d living x 400"), Ledger, Repairs, Returned,
+				Crates, Crew, Living);
+			return Ledger + Repairs + Returned + Crates + Crew + Living * (PayTuning.CrewDeathFee + PayTuning.BodyNotRecoveredFee);
+		}
 
 		/** One V3 step; returns the wait before the next (s), or -1 when done. */
 		float RunV3Step(UWorld* W, APlayerController* PC)
@@ -222,10 +261,20 @@ namespace TTMVitalsTestLocal
 				return -1.0f;
 			}
 			const int32 Step = V3Step++;
-			if (Step == 0)
+			if (Step == 0 && !bV4CratesLoaded)
 			{
+				// V4 review: the crates go aboard first (the abandoned bill counts them as undelivered); step 0 again after
 				UCrewVitalsComponent::SetGodMode(W, true);
 				Check(GameMode->StartMission(EMissionRunType::Cargo), TEXT("V3: MissionStart Cargo"));
+				FString HoldMessage;
+				UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(W);
+				Check(Manifest && Manifest->DebugMoveCrateToHold(TEXT("All"), HoldMessage), FString::Printf(TEXT("V4: every crate into the hold (%s)"), *HoldMessage));
+				bV4CratesLoaded = true;
+				V3Step = 0;
+				return 2.0f;
+			}
+			if (Step == 0)
+			{
 				V3Body = PC->GetPawn();
 				Check(!Director->IsCrewLost() && !Records->IsLoneCrewPolicyUsed() && Records->GetCrewCount() >= 1,
 					FString::Printf(TEXT("V3: fresh mission: no crew lost, policy unused, crew %d"), Records->GetCrewCount()));
@@ -274,6 +323,50 @@ namespace TTMVitalsTestLocal
 					Check(Pending.bValid && Pending.Amount >= Floor && Pending.CrewNames.Num() >= 1 && !Pending.ContractName.IsEmpty(),
 						FString::Printf(TEXT("V4: abandoned-flight bill in Cruise: valid %d, %d (at least %d), %s, crew %d"), Pending.bValid ? 1 : 0,
 							Pending.Amount, Floor, *Pending.ContractName, Pending.CrewNames.Num()));
+					// V4 review 1: the crates aboard, worked out here from the manifest (ForfeitFee x UndeliveredFeeMultiplier)
+					UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(W);
+					const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(W);
+					int32 CratesAboard = 0, CrateFees = 0;
+					if (Delivery && Manifest)
+					{
+						const FDeliveryFees Fees = Delivery->GetDeliveryFees();
+						for (const FCargoManifestEntry& Entry : Manifest->GetManifest().Entries)
+						{
+							if (!UCargoManifestComponent::IsLuggageEntry(Entry) && Entry.bAboard && !Entry.bLost && !Entry.bForfeited && !Entry.bRemoved)
+							{
+								++CratesAboard;
+								CrateFees += FMath::RoundToInt(static_cast<float>(Entry.CrateType ? Entry.CrateType->ForfeitFee : 0) * Fees.UndeliveredFeeMultiplier);
+							}
+						}
+					}
+					Check(Delivery && CratesAboard > 0 && CrateFees > 0 && Delivery->EstimateUndeliveredFees() == CrateFees,
+						FString::Printf(TEXT("V4: the abandoned bill's crates: %d aboard, %d from the manifest, estimate %d"), CratesAboard, CrateFees,
+							Delivery ? Delivery->EstimateUndeliveredFees() : -1));
+					// The exact total; review 3: solo after the Lone Crew Policy, its 500 plus 400 for the one living crew member
+					FString Parts;
+					const int32 Expected = V4ExpectedAbandonedBill(W, true, Parts);
+					TArray<FRunMoneyLine> SoloCrewLines;
+					UPayoutComponent::BuildCrewFeeLines(W, FPayoutTuning(), SoloCrewLines);
+					Check(Pending.Amount == Expected && SoloCrewLines.Num() == 1 && SoloCrewLines[0].Amount == 500 && UCompanyComponent::CountLivingCrew(W) == 1,
+						FString::Printf(TEXT("V4: the exact abandoned total in Cruise %d = %d (%s); solo after the Lone Crew Policy: %d crew line(s)"),
+							Pending.Amount, Expected, *Parts, SoloCrewLines.Num()));
+					// Review 2: the hull-zero tow still bills the tow once (not none); repaired again after
+					if (UShipDamageComponent* LiveDamage = UShipDamageComponent::Get(W))
+					{
+						const int32 TowFee = LiveDamage->GetTuning().TowFee;
+						const int32 BeforeTow = UCompanyComponent::ComputeAbandonedFlightBill(W);
+						for (int32 Index = 0; Index < ShipDamage::ZoneCount && LiveDamage->GetHullIntegrity() > 0; ++Index)
+						{
+							LiveDamage->SetZoneState(ShipDamage::ZoneFromIndex(Index), EShipZoneState::Holed, FName(TEXT("VitalsTest")));
+						}
+						const int32 AfterTow = UCompanyComponent::ComputeAbandonedFlightBill(W);
+						Check(LiveDamage->IsTowed() && !LiveDamage->IsBillFrozen() && AfterTow == BeforeTow && TowFee > 0,
+							FString::Printf(TEXT("V4: hull-zero tow: towed %d, the bill %d (before %d: the %d tow once)"), LiveDamage->IsTowed() ? 1 : 0,
+								AfterTow, BeforeTow, TowFee));
+						LiveDamage->RepairAll(FName(TEXT("VitalsTest")));
+						Check(!LiveDamage->IsTowed() && LiveDamage->GetHullIntegrity() == LiveDamage->GetStatus().HullMax,
+							TEXT("V4: repaired after the hull-zero check (not towed)"));
+					}
 					const UCompanyComponent* Company = UCompanyComponent::Get(W);
 					Check(!Company || Company->GetNetState().Slot == 0 || Company->GetNetState().Company.PendingFlight.bValid,
 						TEXT("V4: the company holds the pending-flight record in Cruise"));
@@ -307,6 +400,10 @@ namespace TTMVitalsTestLocal
 				Check(Vitals->GetVitalState() == EVitalState::Dead && Loss->Describe().Contains(TEXT("crew lost in")),
 					FString::Printf(TEXT("V3: solo death 3: the all-dead end pending (%s)"), *Loss->Describe()));
 				Loss->TestCancelCrewLostWait();
+				if (UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(W))
+				{
+					V4CrateEstimate = Delivery->EstimateUndeliveredFees();
+				}
 				Loss->ServerNoteLeave(TEXT("TestLeaverKey"), TEXT("Kit"));
 				Check(Loss->IsCrewLostWaitPending() && Records->GetLastLeaverName() == TEXT("Kit"),
 					FString::Printf(TEXT("V3: the last living leaver starts the all-dead wait (%s)"), *Loss->Describe()));
@@ -382,6 +479,14 @@ namespace TTMVitalsTestLocal
 					Check(UMissionDirectorComponent::GetFeeCategoryDisplayName(EMissionFeeCategory::AirlockRecovery).ToString() == TEXT("Accidents and recovery"),
 						TEXT("V4: the category reads Accidents and recovery"));
 					UE_LOG(LogVitals, Display, TEXT("VITALSTEST info: V4 fees: %s"), *FeeDump);
+					// V4 review 1: the crate estimate before the end is what the jump to Payout billed
+					int32 UndeliveredBilled = 0;
+					for (const FMissionFeeEntry& Entry : Director->GetFeeLedger())
+					{
+						UndeliveredBilled += Entry.Reason.ToString().StartsWith(TEXT("Undelivered: ")) ? Entry.Amount : 0;
+					}
+					Check(V4CrateEstimate > 0 && UndeliveredBilled == V4CrateEstimate,
+						FString::Printf(TEXT("V4: the crate estimate %d is what the TOTAL LOSS billed (%d)"), V4CrateEstimate, UndeliveredBilled));
 				}
 				// Review V3 nit: the name whenever the id misses (a rejoin with another id)
 				const FCrewDeathRecord& LastDeath = Records->GetDeaths().Last();
@@ -514,6 +619,30 @@ namespace TTMVitalsTestLocal
 				Check(Summary && (Summary->Crates.Num() == 0 || Undelivered > 0),
 					FString::Printf(TEXT("V4: pad: %d crates on the manifest, %d not-delivered lines (%s)"), Summary ? Summary->Crates.Num() : -1, Undelivered, *PadLedger));
 				Check(Lone == 1, FString::Printf(TEXT("V4: the body's Lone Crew Policy line (500) is on this run (%d)"), Lone));
+				// V4 review 4: a blacked-out last leaver (left mid-nap: a still-dead record) is billed once, not again as the
+				// last one out; the left player's record is in the abandoned bill's crew lines (review 3)
+				{
+					FCrewDeathRecord Nap;
+					Nap.NetId = TEXT("NapTestKey");
+					Nap.Name = TEXT("Nap Test");
+					Nap.bLeftWhileDown = true;
+					Records->AddDeath(Nap);
+					Records->NoteLastLeaver(TEXT("NapTestKey"), TEXT("Nap Test"));
+					TArray<FRunMoneyLine> NapLines;
+					UPayoutComponent::BuildCrewFeeLines(W, FPayoutTuning(), NapLines);
+					int32 NapLineCount = 0, NapAmount = 0;
+					for (const FRunMoneyLine& Line : NapLines)
+					{
+						if (Line.Reason.ToString().EndsWith(TEXT(": Nap Test")))
+						{
+							++NapLineCount;
+							NapAmount += Line.Amount;
+						}
+					}
+					Check(Records->GetLastLeaverName().IsEmpty() && NapLineCount == 2 && NapAmount == 400,
+						FString::Printf(TEXT("V4: a blacked-out last leaver is billed once: last leaver \"%s\", %d line(s), %d"),
+							*Records->GetLastLeaverName(), NapLineCount, NapAmount));
+				}
 				Check(GameMode->StartMission(EMissionRunType::Cargo), TEXT("V4: MissionStart after the pad TOTAL LOSS"));
 				if (const UCompanyComponent* EndCompany = UCompanyComponent::Get(W))
 				{

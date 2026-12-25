@@ -471,12 +471,11 @@ bool UCargoDeliveryComponent::UpdateTally()
 	bool bChanged = false;
 	for (FDeliveryReceiptEntry& Entry : Receipt.Entries)
 	{
-		const FCargoManifestEntry* Source = Manifest->FindEntry(Entry.ManifestId);
-		const bool bToDeliver = Source && Source->bAboard && !Source->bLost && !Source->bForfeited && !Source->bRemoved;
-
+		bool bToDeliver = false;
+		bool bOnPad = false;
+		ReadEntryTally(Manifest, Entry, bToDeliver, bOnPad);
 		const AActor* Crate = Entry.Crate;
 		const UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
-		const bool bOnPad = bToDeliver && Item && !Item->IsRemovedByGroundCrew() && IsPointInAnyZone(Item->GetCargoCentre());
 		const ECargoCondition Condition = Item ? Item->GetCondition() : ECargoCondition::Intact;
 		const int32 Dents = Item ? Item->GetDentCount() : 0;
 
@@ -490,6 +489,53 @@ bool UCargoDeliveryComponent::UpdateTally()
 		}
 	}
 	return bChanged;
+}
+
+void UCargoDeliveryComponent::ReadEntryTally(const UCargoManifestComponent* Manifest, const FDeliveryReceiptEntry& Entry, bool& bOutToDeliver, bool& bOutOnPad)
+{
+	const FCargoManifestEntry* Source = Manifest ? Manifest->FindEntry(Entry.ManifestId) : nullptr;
+	bOutToDeliver = Source && Source->bAboard && !Source->bLost && !Source->bForfeited && !Source->bRemoved;
+	const AActor* Crate = Entry.Crate;
+	const UCargoItemComponent* Item = Crate ? Crate->FindComponentByClass<UCargoItemComponent>() : nullptr;
+	bOutOnPad = bOutToDeliver && Item && !Item->IsRemovedByGroundCrew() && IsPointInAnyZone(Item->GetCargoCentre());
+}
+
+int32 UCargoDeliveryComponent::GetUndeliveredFee(const UCargoCrateType* CrateType, const FDeliveryFees& Fees)
+{
+	const int32 BaseFee = CrateType ? CrateType->ForfeitFee : 0;
+	return FMath::Max(0, FMath::RoundToInt(static_cast<float>(BaseFee) * Fees.UndeliveredFeeMultiplier));
+}
+
+int32 UCargoDeliveryComponent::EstimateUndeliveredFees()
+{
+	const UCargoManifestComponent* Manifest = UCargoManifestComponent::Get(this);
+	// Frozen: already on the ledger. Not open and Payout not past Cargo Unload: a jump to Payout bills no crate
+	if (!HasServerAuthority() || !Manifest || Receipt.bFrozen || (!Receipt.bOpen && !IsPastCargoUnload(EMissionPhase::Payout)))
+	{
+		return 0;
+	}
+	const FDeliveryFees Fees = GetDeliveryFees();
+	int64 Total = 0;
+	for (const FCargoManifestEntry& Source : Manifest->GetManifest().Entries)
+	{
+		// The entries the freeze would build (BuildEntriesFromManifest: no bags)
+		if (UCargoManifestComponent::IsLuggageEntry(Source))
+		{
+			continue;
+		}
+		FDeliveryReceiptEntry Entry;
+		Entry.ManifestId = Source.ManifestId;
+		Entry.CrateType = Source.CrateType;
+		Entry.Crate = Source.Crate;
+		bool bToDeliver = false;
+		bool bOnPad = false;
+		ReadEntryTally(Manifest, Entry, bToDeliver, bOnPad);
+		if (bToDeliver && !bOnPad)
+		{
+			Total += GetUndeliveredFee(Entry.CrateType, Fees);
+		}
+	}
+	return static_cast<int32>(FMath::Clamp<int64>(Total, 0, MAX_int32));
 }
 
 void UCargoDeliveryComponent::TickTally()
@@ -546,8 +592,7 @@ void UCargoDeliveryComponent::FreezeReceipt(const FString& How)
 		else if (Entry.bToDeliver)
 		{
 			Entry.Outcome = EDeliveryOutcome::Undelivered;
-			const int32 BaseFee = Entry.CrateType ? Entry.CrateType->ForfeitFee : 0;
-			Entry.FeeCharged = FMath::Max(0, FMath::RoundToInt(static_cast<float>(BaseFee) * Fees.UndeliveredFeeMultiplier));
+			Entry.FeeCharged = GetUndeliveredFee(Entry.CrateType, Fees);
 			if (Director && Entry.FeeCharged > 0)
 			{
 				const FText Reason = FText::Format(LOCTEXT("UndeliveredFee", "Undelivered: {0} (returned to sender)"),

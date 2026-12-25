@@ -596,48 +596,13 @@ void UShipDamageComponent::FreezeBillIfOpen(const TCHAR* Why)
 	Status.bBillFrozen = true;
 	Status.HullAtFreeze = Status.Hull;
 
-	if (Status.bTowed)
+	TArray<FDamageBillLine> Lines;
+	BuildBillLines(Status.bTowed, Lines);
+	for (const FDamageBillLine& Line : Lines)
 	{
-		// One flat line replaces every zone and fire line
-		if (Tuning.TowFee > 0)
-		{
-			Director->RecordFee(Phase, LOCTEXT("FeeTow", "Recovery tug: tow and yard repairs"), Tuning.TowFee, EMissionFeeCategory::ShipRepairs);
-			Total += Tuning.TowFee;
-			++LineCount;
-		}
-	}
-	else
-	{
-		for (int32 Index = 0; Index < ShipDamage::ZoneCount; ++Index)
-		{
-			const EShipDamageZone Zone = ShipDamage::ZoneFromIndex(Index);
-			const int32 Price = Tuning.GetRepairPrice(Zone, Zones[Index].State);
-			if (Price > 0)
-			{
-				// F5.10: a taped hole bills as a hole, worded "hole (taped over)" (the yard does not count tape as a repair)
-				const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
-				const bool bTaped = Repair && Zones[Index].State == EShipZoneState::Holed && Repair->IsZoneTaped(Zone);
-				const FText StateText = bTaped
-					? FText::Format(LOCTEXT("FeeZoneTaped", "{0} (taped over)"), ShipDamage::GetStateDisplayName(Zone, Zones[Index].State))
-					: ShipDamage::GetStateDisplayName(Zone, Zones[Index].State);
-				Director->RecordFee(Phase, FText::Format(LOCTEXT("FeeZoneRepair", "{0}: {1}"), ShipDamage::GetZoneDisplayName(Zone), StateText),
-					Price, EMissionFeeCategory::ShipRepairs);
-				Total += Price;
-				++LineCount;
-			}
-		}
-		for (int32 Index = 0; Index < ShipDamage::ZoneCount; ++Index)
-		{
-			const EShipDamageZone Zone = ShipDamage::ZoneFromIndex(Index);
-			const int32 Fee = Tuning.GetZone(Zone).FireCrewFee;
-			if (Zones[Index].bOnFire && Fee > 0)
-			{
-				Director->RecordFee(Phase, FText::Format(LOCTEXT("FeeFireCrew", "Depot fire crew: {0}"), ShipDamage::GetZoneDisplayName(Zone)),
-					Fee, EMissionFeeCategory::ShipRepairs);
-				Total += Fee;
-				++LineCount;
-			}
-		}
+		Director->RecordFee(Phase, Line.Reason, Line.Amount, EMissionFeeCategory::ShipRepairs);
+		Total += Line.Amount;
+		++LineCount;
 	}
 	Status.FrozenBill = Total;
 
@@ -658,6 +623,60 @@ void UShipDamageComponent::FreezeBillIfOpen(const TCHAR* Why)
 
 	MarkDirty();
 	BroadcastChanges();
+}
+
+void UShipDamageComponent::BuildBillLines(bool bTowed, TArray<FDamageBillLine>& OutLines) const
+{
+	OutLines.Reset();
+	if (bTowed)
+	{
+		// One flat line replaces every zone and fire line
+		if (Tuning.TowFee > 0)
+		{
+			OutLines.Add({ LOCTEXT("FeeTow", "Recovery tug: tow and yard repairs"), Tuning.TowFee });
+		}
+		return;
+	}
+	const UShipRepairComponent* Repair = UShipRepairComponent::Get(this);
+	for (int32 Index = 0; Index < ShipDamage::ZoneCount && Index < Zones.Num(); ++Index)
+	{
+		const EShipDamageZone Zone = ShipDamage::ZoneFromIndex(Index);
+		const int32 Price = Tuning.GetRepairPrice(Zone, Zones[Index].State);
+		if (Price > 0)
+		{
+			// F5.10: a taped hole bills as a hole, worded "hole (taped over)" (the yard does not count tape as a repair)
+			const bool bTaped = Repair && Zones[Index].State == EShipZoneState::Holed && Repair->IsZoneTaped(Zone);
+			const FText StateText = bTaped
+				? FText::Format(LOCTEXT("FeeZoneTaped", "{0} (taped over)"), ShipDamage::GetStateDisplayName(Zone, Zones[Index].State))
+				: ShipDamage::GetStateDisplayName(Zone, Zones[Index].State);
+			OutLines.Add({ FText::Format(LOCTEXT("FeeZoneRepair", "{0}: {1}"), ShipDamage::GetZoneDisplayName(Zone), StateText), Price });
+		}
+	}
+	for (int32 Index = 0; Index < ShipDamage::ZoneCount && Index < Zones.Num(); ++Index)
+	{
+		const EShipDamageZone Zone = ShipDamage::ZoneFromIndex(Index);
+		const int32 Fee = Tuning.GetZone(Zone).FireCrewFee;
+		if (Zones[Index].bOnFire && Fee > 0)
+		{
+			OutLines.Add({ FText::Format(LOCTEXT("FeeFireCrew", "Depot fire crew: {0}"), ShipDamage::GetZoneDisplayName(Zone)), Fee });
+		}
+	}
+}
+
+int32 UShipDamageComponent::EstimateOpenBill(bool bAsTowed) const
+{
+	if (Status.bBillFrozen)
+	{
+		return 0;
+	}
+	TArray<FDamageBillLine> Lines;
+	BuildBillLines(Status.bTowed || bAsTowed, Lines);
+	int32 Total = 0;
+	for (const FDamageBillLine& Line : Lines)
+	{
+		Total += Line.Amount;
+	}
+	return Total;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

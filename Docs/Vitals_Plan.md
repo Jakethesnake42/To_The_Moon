@@ -1252,18 +1252,27 @@ company bank matches the bill; regression: a clean run still gets EXEMPLARY.
   (written only when it changed) from the first away phase (Launch, the off-block) until Payout, clears it at MissionStart
   and when Payout banks the statement. On load a leftover one is applied (`ApplyAbandonedFlight`: through Easy Credit and
   the debt floor, solo floor for one crew name; not counted as a completed run) with the notice "[Company] Abandoned
-  flight: <contract> billed <n>. SEE ME. Bank <n>." Amount (`ComputeAbandonedFlightBill`): the ledger so far, the 4,500
-  tow if in flight and not docked (not twice if already towed), `EstimateReturnedToSender`, and 400 a connected crew
-  member. `CompanyStatus` prints it. [Claude, 25 Dec 2026] The statement is a notice and the bank change, not a results
+  flight: <contract> billed <n>. SEE ME. Bank <n>." Amount (`ComputeAbandonedFlightBill`, [Claude, 25 Dec 2026] after
+  the V4 review): the ledger so far; the repair bill as the all-dead end would freeze it (`EstimateOpenBill`: nothing
+  once frozen, the tow in flight outside the docked phases and the berth refusal or after a hull-zero tow, else the
+  zone repairs); `EstimateReturnedToSender`; the crates still aboard as undelivered (`EstimateUndeliveredFees`, the
+  freeze's own tally and fee); `BuildCrewFeeLines` for every death record (players who left included); and 400 for each
+  living connected crew member. Refreshed at every phase change and 0.5 s after a join or a leave. `CompanyStatus`
+  prints it. [Claude, 25 Dec 2026] The statement is a notice and the bank change, not a results
   card (there is no run to show one for). [Claude, 25 Dec 2026] Not in PIE, editor worlds, commandlets or -nullrhi test
-  runs (stopping PIE mid-flight is routine): there the record is not written, and a leftover one is cleared at the next
-  phase change, unless `ttm.Company.AbandonedFlightInEditor 1` (default 0; `ttm.VitalsTest` turns it on only for its
+  runs (stopping PIE mid-flight is routine): there the record is not written, a leftover one found on load is not
+  applied (logged, then dropped at the next refresh), unless `ttm.Company.AbandonedFlightInEditor 1` (default 0; `ttm.VitalsTest` turns it on only for its
   Cruise check). A packaged or standalone game always writes it.
 - Headless (`ttm.VitalsTest`, V4 cases, 130 checks pass): the TOTAL LOSS bill in flight (Lone Crew 500, three death
   lines, the last leaver's body line, all under Accidents and recovery; no bonus, hazard pay, pay or top-up); the
   abandoned-flight bill in Cruise (7,100 solo) and none in Boarding; the pending record through a save round trip (in
   memory) and applied on load once (to the floor); a body hauled in after a blowout: rescued, no bonus; a pad TOTAL LOSS
   (no top-up, the forfeits, returned to sender once).
+- V4 review fixes [Claude, 25 Dec 2026]: a leaver already on the dead list (left mid-nap) is not noted again as the last
+  one out (`NoteLastLeaver`: billed and listed once). On a TOTAL LOSS the results' stowaway rows read "bounty not paid".
+  Headless (not run yet: the editor was open; needs the Editor build): the exact abandoned total in Cruise on a cargo run
+  with the crates aboard (solo after the Lone Crew Policy: 500 + 400), the crate estimate equal to what the TOTAL LOSS
+  billed, the hull-zero tow billed once, a blacked-out last leaver billed 250 + 150 once.
 
 ### V4 playtest checklist (reviewer-qa, 25 Dec 2026)
 

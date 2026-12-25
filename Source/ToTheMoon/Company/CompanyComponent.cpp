@@ -8,10 +8,14 @@
 #include "Damage/ShipDamageComponent.h"
 #include "Docking/DockingControlComponent.h"
 #include "Preflight/LaunchSequenceComponent.h"
+#include "Arrival/CargoDeliveryComponent.h"
+#include "Vitals/CrewSpectate.h"
+#include "Vitals/CrewVitalsRecords.h"
 #include "ToTheMoonGameMode.h"
 #include "ToTheMoonPlayerController.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "GameFramework/GameModeBase.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -74,6 +78,9 @@ namespace TTMCompanyLocal
 	/** How often, and how many times, a host warning waits for the host's controller (BeginPlay can run before it). */
 	constexpr float CompanyTellHostRetrySeconds = 0.5f;
 	constexpr int32 CompanyTellHostTries = 20;
+
+	/** How long after a join or a leave the abandoned-flight bill is refreshed (past the leave's next-tick bookkeeping). */
+	constexpr float CompanyCrewRefreshSeconds = 0.5f;
 
 	/** Server: Line on the listen-server host's screen (its ClientMessage, the HUD message path). Waits for the host's
 	 *  controller if it has not logged in yet. */
@@ -165,6 +172,28 @@ void UCompanyComponent::BeginPlay()
 	{
 		UE_LOG(LogCompany, Error, TEXT("[Company] No payout on %s: runs will never reach the bank."), *GetNameSafe(GetOwner()));
 	}
+	// V4 review: the abandoned-flight bill counts the crew, so a join or a leave refreshes it
+	PostLoginHandle = FGameModeEvents::GameModePostLoginEvent.AddUObject(this, &UCompanyComponent::HandleCrewJoinOrLeave);
+	LogoutHandle = FGameModeEvents::GameModeLogoutEvent.AddUObject(this, &UCompanyComponent::HandleCrewLeave);
+}
+
+void UCompanyComponent::HandleCrewJoinOrLeave(AGameModeBase* GameMode, APlayerController* NewPlayer)
+{
+	HandleCrewLeave(GameMode, NewPlayer);
+}
+
+void UCompanyComponent::HandleCrewLeave(AGameModeBase* GameMode, AController* Exiting)
+{
+	UWorld* World = GetWorld();
+	if (!HasServerAuthority() || !World || !GameMode || GameMode->GetWorld() != World)
+	{
+		return;
+	}
+	// After the player array and the leave's own bookkeeping settle (a left-mid-nap record, the last leaver: next tick)
+	World->GetTimerManager().SetTimer(CrewRefreshHandle, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		UpdatePendingFlight(TEXT("crew joined or left"));
+	}), TTMCompanyLocal::CompanyCrewRefreshSeconds, false);
 }
 
 void UCompanyComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -181,6 +210,14 @@ void UCompanyComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 	bDirectorBound = false;
 	bPayoutBound = false;
+	FGameModeEvents::GameModePostLoginEvent.Remove(PostLoginHandle);
+	FGameModeEvents::GameModeLogoutEvent.Remove(LogoutHandle);
+	PostLoginHandle.Reset();
+	LogoutHandle.Reset();
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(CrewRefreshHandle);
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -248,25 +285,59 @@ int32 UCompanyComponent::ComputeAbandonedFlightBill(const UObject* WorldContextO
 	{
 		Bill += Entry.Amount;
 	}
-	// The tow (replacing the repair bill) in flight and not docked; a hull-zero tow already on the ledger is not counted twice
+	// The repair bill as the all-dead end would freeze it (UCrewLossSubsystem::ServerBeginCrewLost): nothing once frozen
+	// (docked: on the ledger already); the tow in flight, not in a docked phase and not refused at the berth, or after a
+	// hull-zero tow; else the zone repairs (the pad, the berth refusal, a docked phase before the clamps)
 	const EMissionPhase Phase = Director->GetCurrentPhase();
 	const bool bDockedPhase = Phase == EMissionPhase::CargoUnload || Phase == EMissionPhase::ShoreLeave || Phase == EMissionPhase::Refuel;
-	const UShipDamageComponent* Damage = UShipDamageComponent::Get(WorldContextObject);
-	if (ULaunchSequenceComponent::IsShipInFlight(WorldContextObject) && !bDockedPhase && Damage && !Damage->IsTowed())
+	if (const UShipDamageComponent* Damage = UShipDamageComponent::Get(WorldContextObject))
 	{
-		Bill += Damage->GetTuning().TowFee;
+		const bool bTugNow = ULaunchSequenceComponent::IsShipInFlight(WorldContextObject) && !bDockedPhase
+			&& !UDockingControlComponent::IsBerthRefused(WorldContextObject);
+		Bill += Damage->EstimateOpenBill(bTugNow);
 	}
 	if (const UDockingControlComponent* Docking = UDockingControlComponent::Get(WorldContextObject))
 	{
 		Bill += Docking->EstimateReturnedToSender();
 	}
-	// Every crew member as a death with no body (400 at the V4 numbers)
+	// Crates still aboard: undelivered, as the jump to Payout freezes them (UCargoDeliveryComponent's own tally and fee)
+	if (UCargoDeliveryComponent* Delivery = UCargoDeliveryComponent::Get(WorldContextObject))
+	{
+		Bill += Delivery->EstimateUndeliveredFees();
+	}
+	// The crew: every death record as the results would bill it (dead players who left included, the last leaver), plus
+	// each living crew member as a death with no body (400 at the V4 numbers)
 	const AToTheMoonGameMode* GameMode = World->GetAuthGameMode<AToTheMoonGameMode>();
 	const FPayoutTuning& PayTuning = UMissionTemplate::OrDefaults(GameMode ? GameMode->FindMissionTemplate(Director->GetPhaseState().RunType) : nullptr)->PayoutTuning;
-	const AGameStateBase* GameState = World->GetGameState();
-	const int32 Crew = GameState ? FMath::Max(1, GameState->PlayerArray.Num()) : 1;
-	Bill += static_cast<int64>(Crew) * (PayTuning.CrewDeathFee + PayTuning.BodyNotRecoveredFee);
+	TArray<FRunMoneyLine> CrewLines;
+	UPayoutComponent::BuildCrewFeeLines(WorldContextObject, PayTuning, CrewLines);
+	for (const FRunMoneyLine& Line : CrewLines)
+	{
+		Bill += Line.Amount;
+	}
+	Bill += static_cast<int64>(CountLivingCrew(WorldContextObject)) * (PayTuning.CrewDeathFee + PayTuning.BodyNotRecoveredFee);
 	return static_cast<int32>(FMath::Clamp<int64>(Bill, 0, MAX_int32));
+}
+
+int32 UCompanyComponent::CountLivingCrew(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (!GameState)
+	{
+		return 0;
+	}
+	const UCrewVitalsRecords* Records = UCrewVitalsRecords::Get(WorldContextObject);
+	int32 Living = 0;
+	for (const APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		if (PlayerState && !PlayerState->IsInactive()
+			&& !(Records && Records->IsDeadThisMission(UCrewLossSubsystem::GetPlayerKey(PlayerState), PlayerState->GetPlayerName())))
+		{
+			++Living;
+		}
+	}
+	return Living;
 }
 
 FCompanyPendingFlight UCompanyComponent::BuildPendingFlight(const UObject* WorldContextObject)
@@ -550,8 +621,15 @@ bool UCompanyComponent::LoadCompany(int32 Slot, FString& OutWhy)
 	bLedgerOpen = false;
 	NetState.Ledger = FCompanyRunLedger();
 	// Stage 17 V4: a flight that never reached Payout (the host quit or crashed) is billed now as "Abandoned flight"
+	// (V4 review: not in PIE, editor or test worlds unless the cvar is on, as the write; the next refresh drops the record)
 	const FCompanyPendingFlight Abandoned = NetState.Company.PendingFlight;
-	const FCompanyRunLedger AbandonedLedger = ApplyAbandonedFlight(NetState.Company, Tuning);
+	const bool bApplyAbandoned = IsAbandonedFlightBilled(this);
+	if (Abandoned.bValid && !bApplyAbandoned)
+	{
+		UE_LOG(LogCompany, Log, TEXT("[Company] Abandoned flight (%s, bill %d) not applied in this world (ttm.Company.AbandonedFlightInEditor 0): dropped at the next refresh."),
+			*Abandoned.ContractName, Abandoned.Amount);
+	}
+	const FCompanyRunLedger AbandonedLedger = bApplyAbandoned ? ApplyAbandonedFlight(NetState.Company, Tuning) : FCompanyRunLedger();
 	CommitNetState();
 	WriteSave(TEXT("load: now the active company"));
 	if (AbandonedLedger.bValid)
