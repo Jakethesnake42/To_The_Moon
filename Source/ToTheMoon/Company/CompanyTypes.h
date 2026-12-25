@@ -66,6 +66,11 @@ struct FCompanyTuning
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company|Shop", meta = (ClampMin = "0.1", Units = "Seconds"))
 	float GateLeverHoldSeconds = 1.0f;
+
+	/** R2 review [Claude, 25 Dec 2026]: letting go of the lectern's hold within this long is a tap and opens the book (so
+	 *  a crewmate can read before signing and the requester can reach CANCEL). Server time, so lag barely moves it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Company|Shop", meta = (ClampMin = "0.05", Units = "Seconds"))
+	float LecternTapSeconds = 0.4f;
 };
 
 /** R2: what a player does at Gibby's Wish Book (UCompanyComponent::ServerShopAction). */
@@ -314,6 +319,11 @@ struct FCompanyNetState
 	 *  the server. Not saved. */
 	UPROPERTY(BlueprintReadOnly, Category = "Company")
 	TArray<FName> ReturnableIds;
+
+	/** R2: who bought each of ReturnableIds (same order; UCrewLossSubsystem::GetPlayerKey), so the panel shows RETURN to the
+	 *  buyer and the host only. */
+	UPROPERTY(BlueprintReadOnly, Category = "Company")
+	TArray<FString> ReturnableBuyerKeys;
 
 	/** R2 cosmetics, every machine (seeded at the first read, so a late joiner hears nothing): the capsule went up the
 	 *  tube (an order sent, a countersign, a return), a purchase was paid (the till). */

@@ -179,6 +179,11 @@ namespace TTMVitalsTestLocal
 
 		bool Finish()
 		{
+			// The company back as it was before the test (its runs, fees and payouts were never saved)
+			if (UCompanyComponent* SandboxCompany = World.IsValid() ? UCompanyComponent::Get(World.Get()) : nullptr)
+			{
+				SandboxCompany->EndTestSandbox();
+			}
 			const bool bPass = Failures == 0 && Checks > 0;
 			UE_LOG(LogVitals, Display, TEXT("VITALSTEST %s %d checks, %d bad"), bPass ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
 			if (bQuit)
@@ -210,6 +215,11 @@ namespace TTMVitalsTestLocal
 			}
 			if (V3Step < 0)
 			{
+				// Nothing this test does reaches the company save on disk (a crash midway leaves it as it was)
+				if (UCompanyComponent* SandboxCompany = UCompanyComponent::Get(W))
+				{
+					SandboxCompany->BeginTestSandbox(TEXT("ttm.VitalsTest"));
+				}
 				Run(W, PC, Character);
 				V3Step = 0;
 				V3NextAt = 0.0;

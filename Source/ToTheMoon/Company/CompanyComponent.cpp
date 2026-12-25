@@ -577,6 +577,43 @@ void UCompanyComponent::CommitNetState()
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Tests: the sandbox (nothing written while a test runs)
+
+#if !UE_BUILD_SHIPPING
+void UCompanyComponent::BeginTestSandbox(const TCHAR* Who)
+{
+	if (!HasServerAuthority() || bTestSandbox)
+	{
+		return;
+	}
+	bTestSandbox = true;
+	TestSandboxCompany = NetState.Company;
+	TestSandboxSlot = NetState.Slot;
+	TestSandboxWho = Who ? Who : TEXT("a");
+	UE_LOG(LogCompany, Display, TEXT("[Company] Test sandbox on (%s): %s (slot %d, bank %d) is kept in memory; nothing is saved until it ends."),
+		*TestSandboxWho, *NetState.Company.CompanyName, NetState.Slot, NetState.Company.Bank);
+}
+
+void UCompanyComponent::EndTestSandbox()
+{
+	if (!HasServerAuthority() || !bTestSandbox)
+	{
+		return;
+	}
+	// The company as it was: this visit's shop state and an open run statement go with it
+	ShopResetVisit(TEXT("the test sandbox ended"), false);
+	NetState.Company = TestSandboxCompany;
+	NetState.Slot = TestSandboxSlot;
+	bLedgerOpen = false;
+	bTestSandbox = false;
+	DebugShopCrewOverride = 0;
+	CommitNetState();
+	UE_LOG(LogCompany, Display, TEXT("[Company] Test sandbox off (%s): %s is back as it was (bank %d); the save was never written."),
+		*TestSandboxWho, *NetState.Company.CompanyName, NetState.Company.Bank);
+}
+#endif
+
+// ---------------------------------------------------------------------------------------------------------------
 // Server: slots
 
 bool UCompanyComponent::WriteSave(const TCHAR* Why)
@@ -584,6 +621,12 @@ bool UCompanyComponent::WriteSave(const TCHAR* Why)
 	if (!HasServerAuthority() || !UTTMCompanySave::IsValidSlot(NetState.Slot))
 	{
 		return false;
+	}
+	if (bTestSandbox)
+	{
+		// A test runs: the save on disk stays as it was (EndTestSandbox puts the company back)
+		UE_LOG(LogCompany, Verbose, TEXT("[Company] Not saved (%s): the %s test sandbox is on."), Why, *TestSandboxWho);
+		return true;
 	}
 	UTTMCompanySave* Save = NewObject<UTTMCompanySave>(GetTransientPackage());
 	Save->Company = NetState.Company;

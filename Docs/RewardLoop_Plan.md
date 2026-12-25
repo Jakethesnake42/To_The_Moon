@@ -668,15 +668,22 @@ read `FCompanyNetState` (PendingOrder, ReturnableIds, TubeSerial, PaidSerial, Ho
 - **The catalogue** (Company/Catalogue.h/.cpp, `FCatalogueRow`, 13 columns incl. Pitch, WhatItDoes, FinePrint): loads
   `/Game/Data/DT_Catalogue`; until it is imported, non-Shipping builds parse `Data/Catalogue.csv` and say so
   (`WishBookList`, `ttm.WishBookTest`), else two built-in rows.
-- **Actors** (all placed by hand): `AWishBookLectern` (Read tap opens the book; with a crewmate's order pending a 1 s
-  hold countersigns; with your own a 1 s hold cancels; the mode is locked when the hold starts; the capsule rides the
-  tube's `CapsulePath_N` sockets sorted by number), `AHangarGateLever` (host only, 1 s hold, ratchet, clunk, lamp),
+- **Actors** (all placed by hand): `AWishBookLectern` (a tap always opens the book, a pending order or not; with a
+  crewmate's order pending a 1 s hold countersigns, with your own a 1 s hold cancels: "Tap: read · Hold: countersign
+  Zib's Lava lamp (400)"; letting go within `LecternTapSeconds` 0.4 s is the tap [Claude, 25 Dec 2026, review]; the
+  mode and the order's requisition number are locked when the hold starts, and the server refuses the hold if the
+  pending order changed meanwhile; the capsule rides the tube's `CapsulePath_N` sockets sorted by number), `AHangarGateLever` (host only, 1 s hold, ratchet, clunk, lamp),
   `AHangarGateShutter` (20 slats roll up in 1.5 s; the blocker clears at 60 %), `ACompanyDecorSocket` (ItemId; shown
   when owned; the puff and clatter on a live fit only).
 - **The book** (Company/WishBookWidget.cpp): code-built UMG on the /Game/UI/WishBook textures, drawn stand-ins where a
   texture is missing. Review 1 is in: W4 (the in-debt bank tag), W5 (the grey COMING SOON price flash, the headline
   shrinks to 70 % then wraps, the Pitch / What it does / fine print lines), N1 (the slip at 84 %, clear of the tabs),
   N5 (the "What happens next" box on a team order).
+- **The book's buttons** (`ServerWishBookAction`: ORDER, CANCEL, RETURN) work only within the Use reach of a lectern
+  (250 cm plus 100 cm of lag slack, checked on the server), and never countersign: the lectern hold is the only way to
+  sign. RETURN shows to the buyer and the host only (`FCompanyNetState::ReturnableBuyerKeys`).
+- **Tests don't touch the save:** `ttm.WishBookTest` and `ttm.VitalsTest` run in the company test sandbox
+  (`UCompanyComponent::BeginTestSandbox` / `EndTestSandbox`: saving off, the company put back in memory at the end).
 - **Freight is locked in the Hangar** (`TTMHangar::IsFreightLocked`, checked in the grabber on both sides).
 - **HUD:** the Hangar line and the pending line with its countdown; a bank readout top right. The departure board reads
   GATE 3 CLOSED / BOARDING SOON.

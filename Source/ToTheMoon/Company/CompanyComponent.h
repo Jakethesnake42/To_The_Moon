@@ -114,13 +114,28 @@ public:
 	 *  name; the test passes made-up ones), bHost the listen-server host. Every rule is checked here (the panel's state
 	 *  is only a hint). OutLine is the reply for that player; bOutMoneyRefusal for CREDIT HOLD and "not enough" (the honk).
 	 *  Lines for everyone go out as [Company] notices. True when it did something.
+	 *  ExpectedRequisitionNo (Countersign, Cancel): the pending order's number when the lectern hold started; a different
+	 *  order now is refused (0 = whatever is pending: the debug commands).
 	 */
 	bool ServerShopAction(EWishBookAction Action, FName ItemId, const FString& PlayerKey, const FString& PlayerName, bool bHost,
-		FString& OutLine, bool& bOutMoneyRefusal);
+		FString& OutLine, bool& bOutMoneyRefusal, int32 ExpectedRequisitionNo = 0);
 
 	/** Server: ServerShopAction for a player controller (its key, name and host flag); the reply line and the honk go
 	 *  to it (a [Company] notice). */
-	bool ServerShopActionBy(APlayerController* By, EWishBookAction Action, FName ItemId);
+	bool ServerShopActionBy(APlayerController* By, EWishBookAction Action, FName ItemId, int32 ExpectedRequisitionNo = 0);
+
+	/** Any side: the buyer's key of a purchase that can still go back (empty if it can't). */
+	FString GetReturnBuyerKey(FName ItemId) const;
+
+#if !UE_BUILD_SHIPPING
+	/**
+	 *  Tests: the test sandbox. Begin keeps a copy of the company and turns saving off, so a test (or a crash in one)
+	 *  never touches the save on disk; End puts the copy back (nothing written) and saving on. Server.
+	 */
+	void BeginTestSandbox(const TCHAR* Who);
+	void EndTestSandbox();
+#endif
+	bool IsTestSandbox() const { return bTestSandbox; }
 
 	/** Server, tests only: counts this many crew for the solo rule (0 = the real count). */
 	int32 DebugShopCrewOverride = 0;
@@ -207,6 +222,15 @@ private:
 	/** The Hangar was entered or left (HandlePhaseChanged): a visit opens, or closes (the pending order cancelled, the
 	 *  return list dropped). */
 	void ShopHandleHangarChange();
+
+	/** NetState.ReturnableIds / ReturnableBuyerKeys from ShopReturns (call after any change to it). */
+	void ShopSyncReturnables();
+
+	/** Tests: saving off and the company copy to put back (BeginTestSandbox). */
+	bool bTestSandbox = false;
+	FCompanyData TestSandboxCompany;
+	int32 TestSandboxSlot = 0;
+	FString TestSandboxWho;
 
 	/** Drops the pending order and this visit's returns (a new mission, a company switch). bCommit commits NetState. */
 	void ShopResetVisit(const TCHAR* Why, bool bCommit);

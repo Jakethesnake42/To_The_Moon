@@ -15,10 +15,12 @@ class USoundBase;
  *  R2: Gibby's Wish Book lectern and its pneumatic tube on the Gate 3 deck (Docs/RewardLoop_Plan.md "R2 build spec" 4-6,
  *  brief sections 1 and 7). Place one per level, by the departure board. Usable only in the Hangar.
  *
- *  Use, per player (decided on the server when the hold completes; the prompt reads the replicated company):
- *  - "Read Gibby's Wish Book" (a tap): the panel opens on that player's machine (ClientOpenWishBook).
- *  - An order is pending and it isn't yours: "Countersign: Zib's Lava lamp (400)", a 1 s hold (CountersignHoldSeconds).
- *  - It is yours: "Cancel your order", a 1 s hold.
+ *  Use, per player (decided on the server; the prompt reads the replicated company):
+ *  - A tap always opens the panel on that player's machine (ClientOpenWishBook): "Read Gibby's Wish Book".
+ *  - An order is pending and it isn't yours: "Tap: read | Hold: countersign Zib's Lava lamp (400)". A 1 s hold
+ *    (CountersignHoldSeconds) countersigns; letting go within LecternTapSeconds (0.4) reads [Claude, 25 Dec 2026].
+ *  - It is yours: "Tap: read | Hold: cancel your order", the same split.
+ *  The hold signs the order it started on: the requisition number is kept at the start and the server refuses another.
  *  Every machine (cosmetic): the capsule rides the tube's CapsulePath_* sockets (sorted by number) in 0.6 s on each
  *  TubeSerial change (an order, a countersign, a return), the thunk at the top; the till (2D) on each PaidSerial change.
  *  Both serials are seeded at the first read, so a late joiner hears nothing.
@@ -79,8 +81,15 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Wish Book")
 	TObjectPtr<UBoxComponent> UseZone;
 
-	/** Server: the mode each player's hold started in (it decides the hold time, which must not change mid-hold). */
-	TMap<TWeakObjectPtr<const APlayerController>, EUseMode> HeldModes;
+	/** Server: each player's hold as it started: the mode (it decides the hold time, which must not change mid-hold), the
+	 *  pending order's number (the one it signs or cancels) and the server time (a short one is a tap). */
+	struct FLecternHold
+	{
+		EUseMode Mode = EUseMode::Read;
+		int32 RequisitionNo = 0;
+		double StartTime = 0.0;
+	};
+	TMap<TWeakObjectPtr<const APlayerController>, FLecternHold> HeldModes;
 
 	/** The tube's path sockets in travel order (CapsulePath_0, _1, ... _17: UE lists them alphabetically). */
 	TArray<FName> CapsulePath;

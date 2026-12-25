@@ -459,9 +459,9 @@ void UWishBookWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	const UMissionDirectorComponent* Director = UMissionDirectorComponent::Get(this);
-	if (!Director || !Director->IsInHangar())
+	if ((!Director || !Director->IsInHangar()) && !bDebugKeepOpen)
 	{
-		// The gate opened: the book closes
+		// The gate opened: the book closes (not the debug look)
 		HandleCloseClicked();
 		return;
 	}
@@ -590,6 +590,7 @@ void UWishBookWidget::Refresh()
 	SetShown(SlipCountdown, bPendingHere);
 	SetShown(SlipHint, bPendingHere);
 	const bool bMine = bPendingHere && Pending.RequesterKey == MyKey;
+	const bool bMayReturn = bHost || (!MyKey.IsEmpty() && Company->GetReturnBuyerKey(Id) == MyKey);
 	CancelButton->SetVisibility((bPendingHere && (bMine || bHost)) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (bPendingHere)
 	{
@@ -616,7 +617,9 @@ void UWishBookWidget::Refresh()
 	SetShown(OrderNote, bForm && !View.bLocked);
 	if (View.bOwned)
 	{
-		OrderNote->SetText(FText::FromString(View.bReturnable ? TEXT("") : TEXT("Fitted. Thank you for your custom!")));
+		// RETURN is for the buyer and the host (the server checks it too); the others see who may
+		OrderNote->SetText(FText::FromString(!View.bReturnable ? TEXT("Fitted. Thank you for your custom!")
+			: bMayReturn ? TEXT("") : TEXT("Fitted. The buyer or the host can return it until the gate opens.")));
 		OrderNote->SetColorAndOpacity(FSlateColor(BookInk()));
 	}
 	else if (!View.bCanOrder)
@@ -631,7 +634,7 @@ void UWishBookWidget::Refresh()
 		OrderNote->SetColorAndOpacity(FSlateColor(BookInk()));
 	}
 	SetShown(NextBox, bShowOrder && View.bCanOrder && !bSolo);
-	const bool bReturn = bForm && View.bReturnable;
+	const bool bReturn = bForm && View.bReturnable && bMayReturn;
 	SetShown(CouponImage, bReturn);
 	SetShown(CouponText, bReturn && !BookTexture(TEXT("T_WB_Coupon")));
 	ReturnButton->SetVisibility(bReturn ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);

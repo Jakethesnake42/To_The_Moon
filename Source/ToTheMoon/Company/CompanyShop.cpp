@@ -88,7 +88,24 @@ bool UCompanyComponent::IsPendingOrderBy(const FString& PlayerKey) const
 	return NetState.PendingOrder.bValid && !PlayerKey.IsEmpty() && NetState.PendingOrder.RequesterKey == PlayerKey;
 }
 
-bool UCompanyComponent::ServerShopActionBy(APlayerController* By, EWishBookAction Action, FName ItemId)
+FString UCompanyComponent::GetReturnBuyerKey(FName ItemId) const
+{
+	const int32 Index = NetState.ReturnableIds.IndexOfByKey(ItemId);
+	return NetState.ReturnableBuyerKeys.IsValidIndex(Index) ? NetState.ReturnableBuyerKeys[Index] : FString();
+}
+
+void UCompanyComponent::ShopSyncReturnables()
+{
+	NetState.ReturnableIds.Reset();
+	NetState.ReturnableBuyerKeys.Reset();
+	for (const FShopReturn& Entry : ShopReturns)
+	{
+		NetState.ReturnableIds.Add(Entry.Id);
+		NetState.ReturnableBuyerKeys.Add(Entry.BuyerKey);
+	}
+}
+
+bool UCompanyComponent::ServerShopActionBy(APlayerController* By, EWishBookAction Action, FName ItemId, int32 ExpectedRequisitionNo)
 {
 	if (!HasServerAuthority() || !By || !By->PlayerState)
 	{
@@ -97,7 +114,8 @@ bool UCompanyComponent::ServerShopActionBy(APlayerController* By, EWishBookActio
 	FString Line;
 	bool bMoney = false;
 	const FString Key = UCrewLossSubsystem::GetPlayerKey(By->PlayerState);
-	const bool bDone = ServerShopAction(Action, ItemId, Key, By->PlayerState->GetPlayerName(), By->IsLocalController(), Line, bMoney);
+	const bool bDone = ServerShopAction(Action, ItemId, Key, By->PlayerState->GetPlayerName(), By->IsLocalController(), Line, bMoney,
+		ExpectedRequisitionNo);
 	if (!Line.IsEmpty())
 	{
 		By->ClientMessage(FString::Printf(TEXT("[Company] %s"), *Line));
@@ -110,7 +128,7 @@ bool UCompanyComponent::ServerShopActionBy(APlayerController* By, EWishBookActio
 }
 
 bool UCompanyComponent::ServerShopAction(EWishBookAction Action, FName ItemId, const FString& PlayerKey, const FString& PlayerName, bool bHost,
-	FString& OutLine, bool& bOutMoneyRefusal)
+	FString& OutLine, bool& bOutMoneyRefusal, int32 ExpectedRequisitionNo)
 {
 	using namespace TTMCompanyShopLocal;
 
@@ -128,6 +146,17 @@ bool UCompanyComponent::ServerShopAction(EWishBookAction Action, FName ItemId, c
 		return false;
 	}
 	FCompanyPendingOrder& Pending = NetState.PendingOrder;
+
+	// A lectern hold signs (or cancels) the order it started on, never one that replaced it mid-hold
+	if ((Action == EWishBookAction::Countersign || Action == EWishBookAction::Cancel) && ExpectedRequisitionNo != 0 && Pending.bValid
+		&& Pending.RequisitionNo != ExpectedRequisitionNo)
+	{
+		OutLine = FString::Printf(TEXT("That order changed while you held the pen (%s is %s's %s now). Nothing was signed."),
+			*ShopRequisition(Pending.RequisitionNo), *Pending.RequesterName, *ShopItemName(Pending.ItemId));
+		UE_LOG(LogCompany, Log, TEXT("[WishBook] %s's hold on %s refused: the pending order is %s now."), *PlayerName,
+			*ShopRequisition(ExpectedRequisitionNo), *ShopRequisition(Pending.RequisitionNo));
+		return false;
+	}
 
 	switch (Action)
 	{
@@ -247,7 +276,7 @@ bool UCompanyComponent::ServerShopAction(EWishBookAction Action, FName ItemId, c
 			return false;
 		}
 		ShopReturns.RemoveAt(Index);
-		NetState.ReturnableIds.Remove(ItemId);
+		ShopSyncReturnables();
 		if (!NetState.Company.OwnedIds.Contains(ItemId))
 		{
 			CommitNetState();
@@ -288,7 +317,7 @@ void UCompanyComponent::ShopPay(FName Id, int32 Price, const FString& BuyerKey, 
 	Entry.BuyerKey = BuyerKey;
 	ShopReturns.RemoveAll([Id](const FShopReturn& Old) { return Old.Id == Id; });
 	ShopReturns.Add(Entry);
-	NetState.ReturnableIds.AddUnique(Id);
+	ShopSyncReturnables();
 	++NetState.PaidSerial;
 	++NetState.TubeSerial;
 	CommitNetState();
@@ -378,8 +407,8 @@ void UCompanyComponent::ShopResetVisit(const TCHAR* Why, bool bCommit)
 		World->GetTimerManager().ClearTimer(ShopLapseHandle);
 	}
 	NetState.PendingOrder = FCompanyPendingOrder();
-	NetState.ReturnableIds.Reset();
 	ShopReturns.Reset();
+	ShopSyncReturnables();
 	bShopVisitOpen = false;
 	if (bChanged)
 	{
@@ -535,7 +564,7 @@ bool UCompanyComponent::RunShopDebugCommand(const FString& Command, const FStrin
 			NetState.Company.OwnedIds.Remove(Id);
 		}
 		ShopReturns.RemoveAll([Id](const FShopReturn& Entry) { return Entry.Id == Id; });
-		NetState.ReturnableIds.Remove(Id);
+		ShopSyncReturnables();
 		CommitNetState();
 		WriteSave(*FString::Printf(TEXT("Company%s %s"), *Command, *Id.ToString()));
 		OutLines.Add(FString::Printf(TEXT("%s %s%s."), bGive ? TEXT("Fitted") : TEXT("Removed"), *Id.ToString(), (bGive != bHad) ? TEXT("") : TEXT(" (no change)")));

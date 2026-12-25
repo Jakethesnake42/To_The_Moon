@@ -32,6 +32,9 @@ public:
 
 	UWishBookWidget(const FObjectInitializer& ObjectInitializer);
 
+	/** Debug (WishBookOpen): stays open outside the Hangar instead of closing itself when the gate opens. */
+	bool bDebugKeepOpen = false;
+
 protected:
 
 	virtual TSharedRef<SWidget> RebuildWidget() override;

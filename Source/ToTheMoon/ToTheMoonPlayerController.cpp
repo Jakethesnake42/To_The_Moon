@@ -70,6 +70,7 @@
 #include "EVA/OutsideStateComponent.h"
 #include "Company/CompanyComponent.h"
 #include "Company/WishBookWidget.h"
+#include "Company/WishBookLectern.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "GameFramework/PawnMovementComponent.h"
@@ -2092,7 +2093,12 @@ void AToTheMoonPlayerController::WishBookReturn(const FString& Id)
 void AToTheMoonPlayerController::WishBookOpen()
 {
 #if !UE_BUILD_SHIPPING
+	// The debug look: stays open outside the Hangar too (its buttons still go to the server, which refuses there)
 	ShowWishBook(true);
+	if (UWishBookWidget* Book = Cast<UWishBookWidget>(WishBookWidget))
+	{
+		Book->bDebugKeepOpen = true;
+	}
 #endif
 }
 
@@ -2788,11 +2794,32 @@ void AToTheMoonPlayerController::ClientOpenWishBook_Implementation()
 
 void AToTheMoonPlayerController::ServerWishBookAction_Implementation(EWishBookAction Action, FName ItemId)
 {
-	// Everything is checked on the company (the Hangar, listed, unlocked, owned, pending, CREDIT HOLD, the bank, signer)
-	if (UCompanyComponent* Company = UCompanyComponent::Get(this))
+	UCompanyComponent* Company = UCompanyComponent::Get(this);
+	if (!Company)
 	{
-		Company->ServerShopActionBy(this, Action, ItemId);
+		return;
 	}
+	// R2 review [Claude, 25 Dec 2026]: only the lectern hold countersigns (a crewmate has to walk over and hold the pen)
+	if (Action == EWishBookAction::Countersign)
+	{
+		ClientMessage(TEXT("[Company] Countersign at the Wish Book lectern: hold Use for 1 s."));
+		return;
+	}
+	// The book's buttons work at the lectern only: the Use reach (with its lag slack) from any lectern
+	bool bNear = false;
+	for (TActorIterator<AWishBookLectern> It(GetWorld()); It && !bNear; ++It)
+	{
+		bNear = IsWithinUseReach(*It);
+	}
+	if (!bNear)
+	{
+		UE_LOG(LogCompany, Log, TEXT("[WishBook] %s's %s refused: not at a Wish Book lectern."), *GetNameSafe(PlayerState),
+			*UEnum::GetValueAsString(Action));
+		ClientMessage(TEXT("[Company] The Wish Book's order forms are at the lectern: walk back to it."));
+		return;
+	}
+	// Everything else is checked on the company (the Hangar, listed, unlocked, owned, pending, CREDIT HOLD, the bank, who)
+	Company->ServerShopActionBy(this, Action, ItemId);
 }
 
 void AToTheMoonPlayerController::ShowWishBook(bool bShow)

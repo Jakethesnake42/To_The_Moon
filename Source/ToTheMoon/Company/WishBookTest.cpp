@@ -21,6 +21,7 @@
 #include "Cargo/CargoItemComponent.h"
 #include "Vitals/CrewSpectate.h"
 #include "ToTheMoonGameMode.h"
+#include "ToTheMoonPlayerController.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -87,16 +88,12 @@ namespace TTMWishBookTestLocal
 
 		bool Finish(UCompanyComponent* Company, APlayerController* PC)
 		{
-			if (Company && PC && bSaved)
+			if (Company && bSaved)
 			{
-				// Put the company back as it was
-				Company->DebugShopCrewOverride = 0;
-				TArray<FString> Lines;
-				for (const FName& Id : { WishTestLamp, WishTestBobble })
-				{
-					Company->RunDebugCommand(SavedOwned.Contains(Id) ? TEXT("Give") : TEXT("Take"), Id.ToString(), PC, Lines);
-				}
-				Company->RunDebugCommand(TEXT("Bank"), FString::FromInt(SavedBank), PC, Lines);
+				// The company back as it was, in memory; the save on disk was never written (the sandbox)
+				Company->EndTestSandbox();
+				Check(Company->GetNetState().Company.Bank == SavedBank && Company->GetNetState().Company.OwnedIds == SavedOwned && !Company->IsTestSandbox(),
+					FString::Printf(TEXT("the sandbox ends: bank %d and the owned items as before"), Company->GetNetState().Company.Bank));
 			}
 			const bool bPass = Failures == 0 && Checks > 0;
 			UE_LOG(LogCompany, Display, TEXT("WISHBOOKTEST %s %d checks, %d bad"), bPass ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
@@ -109,9 +106,10 @@ namespace TTMWishBookTestLocal
 		}
 
 		/** A shop action; returns the line. */
-		bool Act(UCompanyComponent* Company, EWishBookAction Action, FName Id, const FString& Key, const FString& Name, bool bHost, FString& OutLine, bool& bOutMoney)
+		bool Act(UCompanyComponent* Company, EWishBookAction Action, FName Id, const FString& Key, const FString& Name, bool bHost, FString& OutLine, bool& bOutMoney,
+			int32 ExpectedNo = 0)
 		{
-			return Company->ServerShopAction(Action, Id, Key, Name, bHost, OutLine, bOutMoney);
+			return Company->ServerShopAction(Action, Id, Key, Name, bHost, OutLine, bOutMoney, ExpectedNo);
 		}
 
 		void SetBank(UCompanyComponent* Company, APlayerController* PC, int32 Bank)
@@ -181,6 +179,9 @@ namespace TTMWishBookTestLocal
 				SavedBank = Net.Company.Bank;
 				SavedOwned = Net.Company.OwnedIds;
 				bSaved = true;
+				// Nothing below touches the save on disk (a crash midway leaves it as it was)
+				Company->BeginTestSandbox(TEXT("ttm.WishBookTest"));
+				WISHBOOKTEST_CHECK(Company->IsTestSandbox(), TEXT("the test sandbox is on: saving off"));
 
 				// ---- The catalogue ----
 				const FString Source = TTMCatalogue::GetSourceName();
@@ -331,20 +332,83 @@ namespace TTMWishBookTestLocal
 					WISHBOOKTEST_CHECK(Lectern->CanUse(PC) && Lectern->GetUsePromptFor(PC).ToString() == TEXT("Read Gibby's Wish Book") && Lectern->GetUseHoldSecondsFor(PC) == 0.0f,
 						TEXT("lectern: Read (a tap)"));
 					Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
-					WISHBOOKTEST_CHECK(Lectern->GetUsePromptFor(PC).ToString() == TEXT("Countersign: Bee's Lava lamp (400)") && Lectern->GetUseHoldSecondsFor(PC) == 1.0f,
+					WISHBOOKTEST_CHECK(Lectern->GetUsePromptFor(PC).ToString() == TEXT("Tap: read \u00B7 Hold: countersign Bee's Lava lamp (400)")
+						&& Lectern->GetUseHoldSecondsFor(PC) == 1.0f,
 						FString::Printf(TEXT("lectern with Bee's order: \"%s\", 1 s hold"), *Lectern->GetUsePromptFor(PC).ToString()));
+					// A tap reads (the book opens on this machine), even with an order pending; nothing is signed
+					AToTheMoonPlayerController* TTMPC = Cast<AToTheMoonPlayerController>(PC);
+					Lectern->OnUseStarted(PC);
+					Lectern->OnUseStopped(PC, false);
+					WISHBOOKTEST_CHECK(TTMPC && TTMPC->IsWishBookShown() && Net.PendingOrder.bValid && Net.Company.Bank == 1000,
+						TEXT("a tap with Bee's order pending: the book opens, nothing signed"));
+					if (TTMPC)
+					{
+						TTMPC->ShowWishBook(false);
+					}
+					// Review 2: the hold signs the order it started on, not one that replaced it mid-hold
+					const int32 HeldNo = Net.PendingOrder.RequisitionNo;
+					Lectern->OnUseStarted(PC);
+					Act(Company, EWishBookAction::Cancel, NAME_None, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+					Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+					const int32 NewNo = Net.PendingOrder.RequisitionNo;
+					Lectern->OnUseStopped(PC, true);
+					Lectern->OnUseCompleted(PC);
+					WISHBOOKTEST_CHECK(Net.PendingOrder.bValid && NewNo != HeldNo && Net.PendingOrder.RequisitionNo == NewNo && Net.Company.Bank == 1000
+						&& !Net.Company.OwnedIds.Contains(WishTestLamp), FString::Printf(TEXT("a hold started on No. %04d, the order replaced by No. %04d: refused, nothing spent"),
+						HeldNo, NewNo));
+					WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Countersign, NAME_None, KeyA, NameA, true, Line, bMoney, HeldNo) && Line.Contains(TEXT("changed")),
+						FString::Printf(TEXT("a countersign naming the old number: refused (%s)"), *Line));
+					WISHBOOKTEST_CHECK(!Act(Company, EWishBookAction::Cancel, NAME_None, WishTestKeyB, TEXT("Bee"), false, Line, bMoney, HeldNo) && Net.PendingOrder.bValid,
+						TEXT("a cancel naming the old number: refused"));
 					Lectern->OnUseStarted(PC);
 					Lectern->OnUseStopped(PC, true);
 					Lectern->OnUseCompleted(PC);
 					WISHBOOKTEST_CHECK(!Net.PendingOrder.bValid && Net.Company.OwnedIds.Contains(WishTestLamp) && Net.Company.Bank == 600,
 						TEXT("lectern countersign hold completes: paid"));
+					WISHBOOKTEST_CHECK(Company->GetReturnBuyerKey(WishTestLamp) == WishTestKeyB && Net.ReturnableBuyerKeys.Num() == Net.ReturnableIds.Num(),
+						TEXT("the buyer (Bee, not the signer) replicated for RETURN"));
 					Act(Company, EWishBookAction::Return, WishTestLamp, KeyA, NameA, true, Line, bMoney);
 					Act(Company, EWishBookAction::Order, WishTestLamp, KeyA, NameA, true, Line, bMoney);
-					WISHBOOKTEST_CHECK(Lectern->GetUsePromptFor(PC).ToString() == TEXT("Cancel your order"), TEXT("lectern with your own order: Cancel your order"));
+					WISHBOOKTEST_CHECK(Lectern->GetUsePromptFor(PC).ToString() == TEXT("Tap: read \u00B7 Hold: cancel your order"),
+						TEXT("lectern with your own order: Tap: read | Hold: cancel your order"));
 					Lectern->OnUseStarted(PC);
 					Lectern->OnUseStopped(PC, true);
 					Lectern->OnUseCompleted(PC);
 					WISHBOOKTEST_CHECK(!Net.PendingOrder.bValid && Net.Company.Bank == 1000, TEXT("lectern cancel hold: order cancelled"));
+
+					// Review 3: the book's buttons (ServerWishBookAction) work at a lectern only, and never countersign
+					if (TTMPC && TTMPC->GetPawn())
+					{
+						bool bLevelLecternNear = false;
+						for (TActorIterator<AWishBookLectern> It(W); It; ++It)
+						{
+							// Generous: the reach is the Use reach (250) plus 100 of slack, from the eyes to the bounds
+							bLevelLecternNear |= (*It != Lectern && FVector::Dist(It->GetActorLocation(), TTMPC->GetPawn()->GetActorLocation()) < 800.0f);
+						}
+						if (bLevelLecternNear)
+						{
+							Note(TEXT("the level's own lectern is in reach of the start: the far-away refusal is not checked"));
+						}
+						else
+						{
+							TTMPC->ServerWishBookAction(EWishBookAction::Order, WishTestLamp);
+							WISHBOOKTEST_CHECK(!Net.PendingOrder.bValid && !Net.Company.OwnedIds.Contains(WishTestLamp), TEXT("ORDER from 100 m away: refused"));
+						}
+						const APawn* Pawn = TTMPC->GetPawn();
+						Lectern->SetActorLocation(Pawn->GetActorLocation() + Pawn->GetActorForwardVector() * 120.0f - FVector(0.0f, 0.0f, 90.0f));
+						TTMPC->ServerWishBookAction(EWishBookAction::Order, WishTestLamp);
+						WISHBOOKTEST_CHECK(Net.PendingOrder.bValid && Net.PendingOrder.RequesterKey == KeyA, TEXT("ORDER at the lectern: a pending order"));
+						Act(Company, EWishBookAction::Cancel, NAME_None, KeyA, NameA, true, Line, bMoney);
+						Act(Company, EWishBookAction::Order, WishTestLamp, WishTestKeyB, TEXT("Bee"), false, Line, bMoney);
+						TTMPC->ServerWishBookAction(EWishBookAction::Countersign, NAME_None);
+						WISHBOOKTEST_CHECK(Net.PendingOrder.bValid && Net.Company.Bank == 1000, TEXT("a Countersign from the book's RPC: refused (the lectern hold only)"));
+						TTMPC->ServerWishBookAction(EWishBookAction::Cancel, NAME_None);
+						WISHBOOKTEST_CHECK(!Net.PendingOrder.bValid && Net.Company.Bank == 1000, TEXT("CANCEL at the lectern by the host: cancelled"));
+					}
+					else
+					{
+						Note(TEXT("no pawn: the book's reach check is not run"));
+					}
 					Lectern->Destroy();
 				}
 				else

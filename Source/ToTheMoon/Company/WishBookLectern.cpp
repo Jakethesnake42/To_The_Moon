@@ -179,11 +179,11 @@ FText AWishBookLectern::GetUsePromptFor(const APlayerController* User) const
 	{
 		const FCompanyPendingOrder& Pending = Company->GetNetState().PendingOrder;
 		const FCatalogueRow* Row = TTMCatalogue::FindRow(Pending.ItemId);
-		return FText::Format(LOCTEXT("Countersign", "Countersign: {0}'s {1} ({2})"), FText::FromString(Pending.RequesterName),
+		return FText::Format(LOCTEXT("Countersign", "Tap: read \u00B7 Hold: countersign {0}'s {1} ({2})"), FText::FromString(Pending.RequesterName),
 			FText::FromString(Row ? TTMCatalogue::GetShortName(*Row) : Pending.ItemId.ToString()), FText::AsNumber(Pending.Price));
 	}
 	case EUseMode::CancelOwn:
-		return LOCTEXT("CancelOwn", "Cancel your order");
+		return LOCTEXT("CancelOwn", "Tap: read \u00B7 Hold: cancel your order");
 	default:
 		return GetUsePrompt();
 	}
@@ -193,9 +193,9 @@ float AWishBookLectern::GetUseHoldSecondsFor(const APlayerController* User) cons
 {
 	// Locked for a hold in progress (server); else from the mode now
 	EUseMode Mode = GetUseModeFor(User);
-	if (const EUseMode* Held = HeldModes.Find(User))
+	if (const FLecternHold* Held = HeldModes.Find(User))
 	{
-		Mode = *Held;
+		Mode = Held->Mode;
 	}
 	if (Mode == EUseMode::Read)
 	{
@@ -222,28 +222,50 @@ bool AWishBookLectern::CanStartUse(APlayerController* User, FText& OutRefusal) c
 
 void AWishBookLectern::OnUseStarted(APlayerController* User)
 {
-	HeldModes.Add(User, GetUseModeFor(User));
+	const UCompanyComponent* Company = UCompanyComponent::Get(this);
+	const UWorld* World = GetWorld();
+	FLecternHold Hold;
+	Hold.Mode = GetUseModeFor(User);
+	Hold.RequisitionNo = (Company && Company->GetNetState().PendingOrder.bValid) ? Company->GetNetState().PendingOrder.RequisitionNo : 0;
+	Hold.StartTime = World ? World->GetTimeSeconds() : 0.0;
+	HeldModes.Add(User, Hold);
 }
 
 void AWishBookLectern::OnUseStopped(APlayerController* User, bool bCompleted)
 {
 	// OnUseCompleted reads it after a completed hold, then drops it
-	if (!bCompleted)
+	if (bCompleted)
 	{
-		HeldModes.Remove(User);
+		return;
+	}
+	FLecternHold Hold;
+	if (!HeldModes.RemoveAndCopyValue(User, Hold) || Hold.Mode == EUseMode::Read)
+	{
+		return;
+	}
+	// Let go early: a tap reads the book (a longer, broken-off hold does nothing)
+	const UCompanyComponent* Company = UCompanyComponent::Get(this);
+	const UWorld* World = GetWorld();
+	const float TapSeconds = Company ? Company->GetTuning().LecternTapSeconds : 0.4f;
+	if (World && World->GetTimeSeconds() - Hold.StartTime <= TapSeconds && TTMWishBookLecternLocal::LecternInHangar(this))
+	{
+		if (AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(User))
+		{
+			PC->ClientOpenWishBook();
+		}
 	}
 }
 
 void AWishBookLectern::OnUseCompleted(APlayerController* User)
 {
-	EUseMode Mode = EUseMode::Read;
-	HeldModes.RemoveAndCopyValue(User, Mode);
+	FLecternHold Hold;
+	HeldModes.RemoveAndCopyValue(User, Hold);
 	UCompanyComponent* Company = UCompanyComponent::Get(this);
-	// Decided again now: a countersign hold on an order that lapsed or was paid meanwhile just opens the book
-	const EUseMode Now = GetUseModeFor(User);
-	if (Company && Mode != EUseMode::Read && Mode == Now)
+	if (Company && Hold.Mode != EUseMode::Read)
 	{
-		Company->ServerShopActionBy(User, Mode == EUseMode::Countersign ? EWishBookAction::Countersign : EWishBookAction::Cancel, NAME_None);
+		// The order the hold started on, only: the server refuses one that lapsed, was paid or was replaced meanwhile
+		Company->ServerShopActionBy(User, Hold.Mode == EUseMode::Countersign ? EWishBookAction::Countersign : EWishBookAction::Cancel, NAME_None,
+			FMath::Max(1, Hold.RequisitionNo));
 		return;
 	}
 	if (AToTheMoonPlayerController* PC = Cast<AToTheMoonPlayerController>(User))
