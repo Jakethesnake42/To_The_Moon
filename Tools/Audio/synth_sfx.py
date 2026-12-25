@@ -2719,6 +2719,128 @@ def s_crew_lost_sting(rng, n):
     return y
 
 
+# ---------------------------------------------------------------- reward loop R2: the Hangar and Gibby's Wish Book
+# (Docs/Art/RewardLoop_Brief.md section 6)
+def svf_bp(x, fr, q=1.5):
+    """A time-varying band-pass (Chamberlin state-variable filter): fr = centre Hz, a number or a per-sample list."""
+    lo = bd = 0.0
+    out = [0.0] * len(x)
+    damp = 1.0 / q
+    const = not isinstance(fr, list)
+    for i, v in enumerate(x):
+        f = 2.0 * math.sin(math.pi * min(0.2 * SR, fr if const else fr[i]) / SR)
+        hi = v - lo - damp * bd
+        bd += f * hi
+        lo += f * bd
+        out[i] = bd
+    return out
+
+
+def s_tube_thunk(rng, n):
+    # a pneumatic whoosh: noise through a band-pass sweeping 400 Hz to 3 kHz over 0.35 s (rising), then the hollow thunk
+    # from the canopy: a 110 Hz thump and a metallic ring at 900 Hz decaying 0.2 s
+    y = zeros(n)
+    w = ns(0.4)
+    fr = [400.0 * (3000.0 / 400.0) ** min(1.0, i / ns(0.35)) for i in range(w)]
+    wh = svf_bp(noise(rng, w), fr, 2.0)
+    wh = mul(wh, [math.sin(math.pi * min(1.0, i / w)) ** 1.5 for i in range(w)])
+    add_into(y, wh, 0.0, 1.2)
+    add_into(y, thump(ns(0.3), 160.0, 110.0, 0.02, 0.07), 0.36, 0.9)
+    add_into(y, modes(ns(0.35), [900.0, 900.0 * 2.31, 900.0 * 3.4], [0.2, 0.09, 0.05], [0.35, 0.15, 0.06]), 0.36, 1.0)
+    add_into(y, bp(burst(rng, ns(0.05), 0.006), 1800.0, 1.0), 0.36, 0.5)
+    return y
+
+
+def s_till_ka_ching(rng, n):
+    # a cash register: two mechanical key clacks, a bell ping at E6 with a 1.5 s tail, and the drawer slide-clunk
+    y = zeros(n)
+    for t, f in ((0.0, 2400.0), (0.09, 2100.0)):
+        add_into(y, click(rng, ns(0.08), f, 0.9, 0.01), t)
+    e6 = 1318.5
+    add_into(y, modes(ns(1.25), [e6, e6 * 2.0, e6 * 2.76, e6 * 5.4], [0.5, 0.3, 0.12, 0.05], [1.0, 0.35, 0.2, 0.06]), 0.17, 0.8)
+    sl = ns(0.16)
+    add_into(y, mul(lp(noise(rng, sl), 1800.0), env_gate(sl, 0.02, 0.1, 0.04)), 0.2, 0.18)
+    add_into(y, thump(ns(0.2), 140.0, 90.0, 0.015, 0.05), 0.36, 0.6)
+    add_into(y, click(rng, ns(0.1), 700.0, 0.6, 0.03), 0.36)
+    return y
+
+
+def s_rejected_honk(rng, n):
+    # a bulb-horn honk, two notes falling (A3 then F3), a nasal square through a 1.5 kHz band-pass, a quick bend down
+    y = zeros(n)
+    for t, f0, L in ((0.0, 220.0, 0.24), (0.27, 174.6, 0.3)):
+        m = ns(L)
+        fr = [f0 * (1.0 + 0.06 * math.exp(-i / SR / 0.03)) * (1.0 - 0.04 * i / m) for i in range(m)]
+        v = osc(fr, m, "square", max_harm=30)
+        v = [a * 0.4 + b for a, b in zip(v, bp(v, 1500.0, 2.5))]
+        add_into(y, mul(sat(v, 2.0), env_gate(m, 0.012, L - 0.07, 0.05)), t, 1.0)
+    return y
+
+
+def s_fit_out_clatter(rng, n):
+    # a toolbox clatter: 6 random metallic clinks over 0.5 s, a wrench drop (a thump and a 2.2 kHz ring), the puff's pop
+    y = zeros(n)
+    for k in range(6):
+        t = 0.02 + k * 0.08 + rng.uniform(-0.02, 0.02)
+        f = rng.uniform(1800.0, 4200.0)
+        add_into(y, ping(ns(0.25), f, rng.uniform(0.04, 0.09), 1.0), t, rng.uniform(0.35, 0.6))
+        add_into(y, bp(burst(rng, ns(0.02), 0.002), f * 1.4, 1.2), t, 0.3)
+    add_into(y, thump(ns(0.25), 180.0, 100.0, 0.02, 0.05), 0.5, 0.8)
+    add_into(y, modes(ns(0.4), [2200.0, 2200.0 * 2.7, 2200.0 * 4.1], [0.18, 0.08, 0.04], [0.5, 0.2, 0.08]), 0.5, 1.0)
+    pop = ns(0.12)
+    add_into(y, mul(lp(noise(rng, pop), 1200.0), env_perc(pop, 0.002, 0.03)), 0.66, 0.7)
+    add_into(y, thump(ns(0.1), 300.0, 140.0, 0.01, 0.025), 0.66, 0.5)
+    return y
+
+
+def s_gate_lever_clunk(rng, n):
+    # a heavy railway lever's latch: a big low clunk with a steel ring, and a short ratchet tooth before it
+    y = zeros(n)
+    add_into(y, click(rng, ns(0.06), 1500.0, 0.5, 0.01), 0.0)
+    add_into(y, thump(ns(0.3), 120.0, 70.0, 0.02, 0.08), 0.03, 1.0)
+    add_into(y, modes(ns(0.35), [640.0, 640.0 * 2.2, 640.0 * 3.7], [0.12, 0.06, 0.03], [0.45, 0.2, 0.08]), 0.03, 1.0)
+    add_into(y, bp(burst(rng, ns(0.04), 0.005), 1100.0, 1.0), 0.03, 0.6)
+    return y
+
+
+def s_gate_lever_ratchet(rng, n):
+    # the ratchet while the 1 s hold runs: a pawl click every 0.125 s (8 Hz), four per 0.5 s loop (whole periods)
+    y = zeros(n)
+    per = ns(0.125)
+    k = 0
+    while k * per < n:
+        add_into(y, click(rng, ns(0.05), 1700.0 + 120.0 * ((k % 2) * 2 - 1), 1.0, 0.008), k * per / SR)
+        k += 1
+    return y
+
+
+def s_shutter_rattle(rng, n):
+    # a roll-up shutter going up: slat clicks at 25 Hz slowing to 10 Hz over 1.5 s, and a spring whir under them
+    y = zeros(n)
+    t = 0.0
+    while t < 1.5:
+        r = 25.0 + (10.0 - 25.0) * (t / 1.5)
+        add_into(y, click(rng, ns(0.04), rng.uniform(900.0, 1300.0), rng.uniform(0.5, 0.8), 0.006), t)
+        t += 1.0 / r
+    m = ns(1.55)
+    fr = [220.0 - 90.0 * i / m for i in range(m)]
+    wh = osc(fr, m, "saw", max_harm=12)
+    wh = mul(bp(wh, 600.0, 1.2), env_gate(m, 0.08, 1.2, 0.27))
+    add_into(y, wh, 0.0, 0.18)
+    add_into(y, thump(ns(0.12), 150.0, 100.0, 0.01, 0.03), 1.5, 0.5)
+    return y
+
+
+def s_book_page_flip(rng, n):
+    # a paper flip: a noise burst through a 1.5 to 5 kHz band-pass, 120 ms, with a soft swish envelope
+    m = ns(0.12)
+    x = hp(lp(noise(rng, m), 5000.0), 1500.0)
+    x = mul(x, [math.sin(math.pi * i / m) ** 2 * (0.6 + 0.4 * math.sin(TAU * 38.0 * i / SR) ** 2) for i in range(m)])
+    y = zeros(n)
+    add_into(y, x, 0.005)
+    return y
+
+
 SOUNDS = [
     ("CrateDent", s_crate_dent, 0.5, False, 0.05,
      "Sheet-metal crate dent: thud, cartoony bonk, crumple crunch",
@@ -3282,6 +3404,30 @@ SOUNDS = [
     ("CrewLostSting", s_crew_lost_sting, 2.8, False, 0.4,
      "An airline jingle on vibraphone (C5, E5, G5, C6) whose last note sags flat, over a soft organ chord",
      "V5: CrewLostBegin (the CREW LOST card), 2D on every machine"),
+    ("TubeThunk", s_tube_thunk, 0.7, False, 0.12,
+     "A pneumatic whoosh (noise through a band-pass sweeping 400 Hz to 3 kHz), then a hollow 110 Hz thunk with a 900 Hz ring",
+     "R2: Wish Book ORDER sent, countersign done, a return (the capsule reaching the canopy). 3D ATT_SFX_Small at the lectern"),
+    ("TillKaChing", s_till_ka_ching, 1.4, False, 0.3,
+     "A cash register: two key clacks, a bell ping at E6 with a long tail, the drawer slide-clunk",
+     "R2: a purchase paid. 2D for everyone (a UI sound, -3 dB)"),
+    ("RejectedHonk", s_rejected_honk, 0.6, False, 0.06,
+     "A bulb-horn honk, two notes falling A3 to F3, nasal (square through a 1.5 kHz band-pass)",
+     "R2: an order refused (CREDIT HOLD, not enough money) and the CREDIT HOLD stamp slam, 2D for the requester; an order lapsed at -6 dB"),
+    ("FitOutClatter", s_fit_out_clatter, 0.9, False, 0.1,
+     "A toolbox clatter: six metal clinks, a wrench drop (thump and 2.2 kHz ring), a puff pop",
+     "R2: a decor item appears (live OwnedIds change only). 3D ATT_SFX_Small at the decor"),
+    ("GateLeverClunk", s_gate_lever_clunk, 0.4, False, 0.08,
+     "A heavy railway lever latch: a low clunk with a steel ring",
+     "R2: the OPEN THE GATE hold completes. 3D ATT_SFX_Medium at the lever"),
+    ("GateLeverRatchet", s_gate_lever_ratchet, 0.5, True, 0.0,
+     "A lever ratchet: a pawl click every 0.125 s (8 Hz)",
+     "R2: looping while the lever's 1 s hold runs (stop on release or at the clunk). 3D ATT_SFX_Small"),
+    ("ShutterRattle", s_shutter_rattle, 1.6, False, 0.1,
+     "A roll-up shutter: slat clicks at 25 Hz slowing to 10 Hz over 1.5 s over a spring whir",
+     "R2: the GATE CLOSED shutter rolls up (1.5 s). 3D ATT_SFX_Medium at the shutter"),
+    ("BookPageFlip", s_book_page_flip, 0.15, False, 0.02,
+     "A paper flip: a 120 ms noise burst band-passed 1.5 to 5 kHz",
+     "R2: a Wish Book tab change or page turn, owner 2D; also the Fit-Out sign's paper flap as it falls (3D Small)"),
 ]
 
 

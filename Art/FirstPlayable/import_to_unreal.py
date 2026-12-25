@@ -39,6 +39,7 @@ Import one set only (leaves every other mesh, the palette textures and M_Toon_Ma
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set DomeTerminal   (dome terminal T2: all new meshes; headless is fine)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set F6e   (F6e-3 Gibby Jets: backpack + locker re-import, the valve new, 12 sounds; headless with the editor CLOSED)
   py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set Vitals   (stage 17 V5: 6 new meshes, 11 sounds, ATT_SFX_Heartbeat, SMX_Blackout; headless is fine)
+  py "C:/Users/Mulli/Projects/To_the_Moon/Art/FirstPlayable/import_to_unreal.py" --set RewardR2   (reward loop R2: 16 new meshes, 8 sounds; headless is fine)
 Headless (editor closed, or the assets not loaded in it):
   UnrealEditor-Cmd "<project>/ToTheMoon.uproject" -run=pythonscript -script="<this file> --set PassengerBoarding"
 A full run and a PassengerBoarding run (re)build the passenger materials (M_Pax_Placeholder, MI_Pax_*) and
@@ -429,9 +430,19 @@ SETS = {
     # ATT_SFX_Heartbeat and SMX_Blackout (made by import_sfx.py). The HUD textures: Art/UI/HUD/import_vitals_hud.py.
     'Vitals': ['SM_Body_Halo', 'SM_FX_DizzyStar', 'SM_Float_Hood_Crew', 'SM_AirCanister', 'SM_AirCanister_EmptyTag',
                'SM_SpareAirRack'],
+    # Reward loop R2, the Hangar and Wish Book (build_reward_r2.py): the lectern, book, tube (glass slot) and capsule; the
+    # OPEN THE GATE post, handle and lit lamp (MI_Palette_Lamp); the GATE CLOSED shutter frame, slat, slate patch slat and
+    # sign; the lava lamp and its blob (MI_Palette_Sign); the bobblehead body and head; the Fit-Out clipboard. All new.
+    # Plus the 8 R2 sounds. The panel textures: Art/UI/WishBook/import_wishbook_ui.py; DT_Catalogue: Tools/Data.
+    'RewardR2': ['SM_WishBook_Lectern', 'SM_WishBook_Book', 'SM_WishBook_Tube', 'SM_WishBook_Capsule',
+                 'SM_GateLever_Post', 'SM_GateLever_Handle', 'SM_GateLever_Lamp_On', 'SM_GateShutter',
+                 'SM_GateShutter_Slat', 'SM_GateShutter_SlatPatch', 'SM_GateShutter_Sign', 'SM_Decor_LavaLamp',
+                 'SM_Decor_LavaBlob', 'SM_Decor_Bobblehead_Body', 'SM_Decor_Bobblehead_Head', 'SM_FitOut_Sign'],
 }
 # Sound waves per set: Art/Audio/SFX/SFX_<name>.wav into /Game/Audio/SFX with the settings in Tools/Audio/import_sfx.py
 SET_SOUNDS = {
+    'RewardR2': ['TubeThunk', 'TillKaChing', 'RejectedHonk', 'FitOutClatter', 'GateLeverClunk', 'GateLeverRatchet',
+                 'ShutterRattle', 'BookPageFlip'],
     'Vitals': ['BreathLoop', 'ColdChatter', 'HeartbeatLubDub', 'BlackoutDown', 'WakeUp', 'CanisterHissLoop', 'CanisterPop',
                'DeathSting', 'HaloChime', 'HeckleBoop', 'CrewLostSting'],
     'F6e': ['JetFwipLoop', 'JetFwipStart_01', 'JetFwipStart_02', 'JetFwipStart_03', 'JetSputter', 'JetCutOut',
@@ -575,6 +586,11 @@ GLASS_SLOTS |= {'SM_Gangway_Vault', 'SM_Gangway_Tube'}
 # Stage 17 V5: the crew economy hood's bag is its glass slot; the halo is a neutral lit face (Starlight_Glow, 1.5x)
 GLASS_SLOTS |= {'SM_Float_Hood_Crew'}
 SIGN_FACES |= {'SM_Body_Halo'}
+# Reward loop R2: the tube's clear section is its glass slot; the lava blobs glow low (MI_Palette_Sign, never a warning);
+# the lever's lit lamp is Go Green on MI_Palette_Lamp (the gate is open: done)
+GLASS_SLOTS |= {'SM_WishBook_Tube'}
+SIGN_FACES |= {'SM_Decor_LavaBlob'}
+LAMPS |= {'SM_GateLever_Lamp_On'}
 LAMPS |= {'SM_Dome_Cupola', 'SM_Dome_SputnikLamp', 'SM_Depot_FarModel'}
 
 # ---------------------------------------------------------------- textures
